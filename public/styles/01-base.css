@@ -52,6 +52,8 @@
   /* ── 시맨틱 토큰(#1683 다크모드) — 흩어져 있던 리터럴을 계열로 정규화. 라이트 값 = 종전 리터럴 그대로(픽셀 불변).
      다크 값은 90-dark.css 가 전량 재정의한다(두 파일이 쌍이며 scripts/dark-theme-contract.test.mjs 가 맞물림을 지킨다). ── */
   --surface:       #FFFFFF;   /* 카드·모달·팝오버 '떠 있는 면' — 다크에선 --bg 보다 한 층 밝다 */
+  --on-blue-fill: var(--on-fill);
+  --on-mint-fill: #15233B;  /* (theme-invariant) 밝은 민트 위 글자 */
   --on-fill:       #FFFFFF;   /* 채운 색(블루 버튼 등) 위 글자 — 양 테마 공통 백색 (theme-invariant) */
   --blue-fill:     #2D6BF0;   /* (theme-invariant) 채움용 블루(버튼·배지 배경) — 다크에서도 채도 유지, --blue 는 글자·라인용으로 밝아진다 */
   --blue-fill-deep:#1E54CC;   /* (theme-invariant) 채움 블루의 hover/눌림 */
@@ -96,8 +98,8 @@
   --liv-tint:      #E9F8F2;   /* 행·카드 바탕의 진한 쪽 */
   --liv-tint-2:    #F4FBF8;   /* 그 바탕이 옅어지는 중간 */
   --liv-sum-bg:    #E7F8F2;   /* 목록 머리 요약의 바탕 */
-  --liv-sum-ink:   #0B6B4F;   /* 그 글자 */
-  --liv-fill:      #0E8F6E;   /* (theme-invariant) 채운 이름표 «리브가 세팅» — 위 글자는 --on-fill */
+  --liv-sum-ink:   var(--ink); /* 그 글자 */
+  --liv-fill:      var(--mint); /* 채운 이름표 «리브가 세팅» */
 
   /* 컴포넌트 토큰 — 전역 팔레트에 없는 계열(보라·하이라이트)의 자리 토큰 */
   --md-mark-bg:          #FFF3C4;
@@ -131,13 +133,13 @@
   --gi-tile-line:  rgba(255, 255, 255, .95);
   --gi-c-home:  #5B6B8C;  --gi-c-chat:  #2D6BF0;  --gi-c-proj:  #6B5BE6;  --gi-c-wiki:  #2A9049;
   --gi-c-src:   #B36E18;  --gi-c-tags:  #D6457A;  --gi-c-ctx:   #0D88A7;  --gi-c-sess:  #717F95;
-  --gi-c-learn: #D5541F;  --gi-c-web:   #2280D9;  --gi-c-liv:   #118E6E;  --gi-c-term:  #41516E;
+  --gi-c-learn: #D5541F;  --gi-c-web:   #2280D9;  --gi-c-liv:   #15233B;  --gi-c-term:  #41516E;
   --gi-c-sys:   #576889;  --gi-c-apps:  #576889;  --gi-c-bell:  #A245C9;  --gi-c-agent: #2D6BF0;
   --gi-c-deck:  #B0323F;   /* 장표 수정(#4596) — 와인색. 다른 앱 색과 안 겹치는 붉은 계열 */
   --gi-c-builder: #8A3FD1;   /* 앱빌더(#4632) — 자주 쪽 보라. 프로젝트(남보라 #6B5BE6)와 갈린다 */
   --gi-c-link: #0E7C86;  --gi-c-archive: #8A6D3B;  --gi-c-trash: #C2410C;   /* 외부 앱 연결 · 지난 세션 · 휴지통(#5568) — 청록 · 황갈 · 적갈 */
   --gi-c-lock: #4F5BD5;   /* 암호 관리(#5918) — 남보라 */
-  --gi-c-agile: #0F8A5F;   /* 애자일(#5975) — 짙은 초록. 리브(청록 #118E6E)보다 노란 쪽 */
+  --gi-c-agile: #0F8A5F;   /* 애자일(#5975) — 짙은 초록. 리브 민트와 구분하는 앱 아이콘 색 */
   /* 런치패드 스포트라이트 칸 — 흐린 배경 위 유리 한 겹. 다크에서 뒤집힌다. */
   --v2-pad-field:      rgba(255, 255, 255, .70);
   --v2-pad-field-line: rgba(255, 255, 255, .82);

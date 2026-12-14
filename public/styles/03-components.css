@@ -98,7 +98,7 @@
 /* 눌림 — 누르는 순간 3% 줄었다가 떼면 돌아온다(hover 엔 움직임 없음 · 반동 없음). 움직임 줄이기는 40-v2.css 끝. (Emil 레퍼런스 안 03) */
 .btn:active:not(:disabled) { transform: scale(.97); }
 /* §0.5 예산: 채운 블루 primary 는 화면당 1개만 — 나머지는 전부 btn-ghost(화이트+헤어라인+잉크) */
-.btn-primary { background: var(--blue-fill); color: var(--on-fill); }
+.btn-primary { background: var(--blue-fill); color: var(--on-blue-fill); }
 .btn-primary:hover { background: var(--blue-fill-deep); }
 .btn-ghost { background: var(--bg); border: 1px solid var(--line); color: var(--ink); }
 .btn-ghost:hover { border-color: var(--blue); }
@@ -193,7 +193,7 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 12px; fo
 .tm-seg { display: inline-flex; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
 .tm-seg-btn { font: inherit; font-size: 12.5px; font-weight: 700; color: var(--ink-sub); background: transparent; border: 0; border-radius: 6px; padding: 5px 11px; cursor: pointer; white-space: nowrap; }
 .tm-seg-btn:hover { background: var(--bg-tint); }
-.tm-seg-btn.on { background: var(--blue-fill); color: var(--on-fill); }
+.tm-seg-btn.on { background: var(--blue-fill); color: var(--on-blue-fill); }
 .tm-hint { font-size: 12.5px; color: var(--ink-sub); line-height: 1.5; margin: 8px 0 0; }
 /* 폼에 남는 요약 한 줄 — 구성원 표 자체는 모달로 뺐다(42명을 인라인으로 깔면 [저장]이 화면 밖으로 밀린다) */
 .tm-members { margin-top: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -645,10 +645,10 @@ a.wikicat-owner:hover { text-decoration: underline; }
 .liv-row { --liv-bg: linear-gradient(90deg, var(--liv-tint) 0, var(--liv-tint-2) 34%, var(--bg) 72%); background: var(--liv-bg); box-shadow: inset 4px 0 0 var(--mint); }
 .liv-card { --liv-bg: linear-gradient(180deg, var(--liv-tint) 0, var(--bg) 96px); background: var(--liv-bg); box-shadow: inset 4px 0 0 var(--mint); }
 .liv-mark { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 9px 0 3px; border-radius: 999px;
-  background: var(--liv-fill); color: var(--on-fill); font-size: 11.5px; font-weight: 800; white-space: nowrap; }
-.liv-mark .liv-ic { width: 14px; height: 14px; padding: 1.5px; border-radius: 99px; background: var(--on-fill); color: var(--liv-fill); flex: none; }
+  background: var(--liv-fill); color: var(--on-mint-fill); font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+.liv-mark .liv-ic { width: 14px; height: 14px; padding: 1.5px; border-radius: 99px; background: var(--on-mint-fill); color: var(--liv-fill); flex: none; }
 .liv-sum { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; height: 24px; padding: 0 10px 0 5px; border-radius: 999px;
   background: var(--liv-sum-bg); color: var(--liv-sum-ink); font-size: 12px; font-weight: 600; letter-spacing: 0; white-space: nowrap; }
-.liv-sum .liv-ic { width: 16px; height: 16px; padding: 2px; border-radius: 99px; background: var(--liv-fill); color: var(--on-fill); flex: none; }
+.liv-sum .liv-ic { width: 16px; height: 16px; padding: 2px; border-radius: 99px; background: var(--liv-fill); color: var(--on-mint-fill); flex: none; }
 .liv-sum b { font-weight: 800; }
 @media (max-width: 640px) { .liv-sum { margin-left: 0; } }   /* 좁은 화면에서는 다음 줄로 접히므로 왼쪽을 제목에 맞춘다 */

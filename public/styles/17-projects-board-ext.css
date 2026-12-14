@@ -53,7 +53,7 @@
 .pjv-groupseg-btn { border: none; background: var(--bg); padding: 4px 12px; font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; font-family: inherit; }
 .pjv-groupseg-btn + .pjv-groupseg-btn { border-left: 1px solid var(--line); }
 .pjv-groupseg-btn:hover { background: var(--bg-tint); color: var(--ink-sub); }
-.pjv-groupseg-btn.active { background: var(--blue-fill); color: var(--on-fill); }
+.pjv-groupseg-btn.active { background: var(--blue-fill); color: var(--on-blue-fill); }
 /* 2단계(리스트›상태) — 리스트 안의 상태 하위그룹: 헤더만 살짝 들여쓰고 라벨은 작게(행 그리드는 정렬 유지) */
 .pjv-list-group .pjv-tgroup-body .pjv-tgroup > .pjv-tgroup-head { padding-left: 26px; }
 /* 상태 알약(.pjv-status-pill)은 제외 — 이 규칙이 특이도(4)로 알약의 흰 글자(color:#fff, 특이도 2)를 덮어써
@@ -169,7 +169,7 @@
 .cp-recents { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .cp-recents-lbl { font-size: 11px; font-weight: 700; color: var(--muted); }
 .cp-recent { font-size: 12px; font-weight: 600; color: var(--blue); background: var(--bg-punch); border: 1px solid var(--line-note); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
-.cp-recent.on { color: var(--on-fill); background: var(--blue-fill); border-color: var(--blue); }
+.cp-recent.on { color: var(--on-blue-fill); background: var(--blue-fill); border-color: var(--blue); }
 .cp-list { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; }
 .cp-item { display: flex; gap: 8px; align-items: center; cursor: pointer; padding: 5px 3px; font-size: 13.5px; border-radius: 6px; }
 .cp-item:hover { background: var(--bg-sel); }
@@ -331,7 +331,7 @@ body.pjv-side-dragging, body.pjv-side-dragging .pjv-side-navitem { cursor: grabb
 .proj-mp-count { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 2px; }
 .proj-mp-check { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1.6px solid var(--line-net); display: inline-flex; align-items: center; justify-content: center; color: transparent; font-size: 11px; font-weight: 800; box-sizing: border-box; transition: background-color .12s ease, border-color .12s ease; }
 .proj-mp-row:hover .proj-mp-check { border-color: var(--blue); }
-.proj-mp-row.on .proj-mp-check { background: var(--blue-fill); border-color: var(--blue); color: var(--on-fill); }
+.proj-mp-row.on .proj-mp-check { background: var(--blue-fill); border-color: var(--blue); color: var(--on-blue-fill); }
 
 /* 아바타 이니셜 세로 중앙정렬 교정 — body line-height(1.55) 상속으로 글자가 살짝 위로 뜨는 것 바로잡음.
    (.pava.topbar-ava 는 이미 line-height:1 로 올바름 — 나머지 이니셜 아바타도 동일 기준으로 통일) */
@@ -454,7 +454,7 @@ body[data-route="domainmap"] .app-foot { display: none; }   /* 캔버스가 하�
 .dmx-panel-close:hover{color:var(--ink);border-color:var(--line-net);}
 @media (prefers-reduced-motion:reduce){.dmx-panel{transition:none;}}
 /* 위치 저장 버튼 · 도메인 관리 링크 */
-.dmx-save-btn{appearance:none;border:1px solid var(--blue);background:var(--blue-fill);color:var(--on-fill);font:inherit;font-size:12.5px;font-weight:700;padding:6px 12px;border-radius:8px;cursor:pointer;box-shadow:0 1px 3px rgba(45,107,240,.25);}
+.dmx-save-btn{appearance:none;border:1px solid var(--blue);background:var(--blue-fill);color:var(--on-blue-fill);font:inherit;font-size:12.5px;font-weight:700;padding:6px 12px;border-radius:8px;cursor:pointer;box-shadow:0 1px 3px rgba(45,107,240,.25);}
 .dmx-save-btn:hover{filter:brightness(1.06);}
 .dmx-mng-btn{font-size:12.5px;font-weight:600;color:var(--ink-sub);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 11px;background:var(--bg);}
 .dmx-mng-btn:hover{border-color:var(--blue);color:var(--blue);}
@@ -471,7 +471,7 @@ body[data-route="domainmap"] .app-foot { display: none; }   /* 캔버스가 하�
 .dmx-add-to{flex:1 1 46%;min-width:0;font:inherit;font-size:11.5px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);}
 .dmx-add-rel{flex:1 1 46%;min-width:0;font:inherit;font-size:11.5px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);}
 .dmx-add-btn{flex:1 1 100%;font:inherit;font-size:11.5px;font-weight:700;padding:6px;border:1px solid var(--blue);background:var(--bg-tint-2);color:var(--blue);border-radius:6px;cursor:pointer;}
-.dmx-add-btn:hover{background:var(--blue-fill);color:var(--on-fill);}
+.dmx-add-btn:hover{background:var(--blue-fill);color:var(--on-blue-fill);}
 .dmx-ph{padding:14px 16px 12px;border-bottom:1px solid var(--line-row);}
 .dmx-pk{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:var(--muted);}
 .dmx-pn{font-size:16px;font-weight:800;color:var(--ink);margin-top:3px;}

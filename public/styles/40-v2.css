@@ -231,7 +231,7 @@ body.v2-splitting-x iframe, body.v2-splitting-y iframe { pointer-events: none; }
 .v2-flt-btn:hover, .v2-flt-btn.open { color: var(--ink); background: var(--bg); border-color: var(--line); }
 .v2-flt-btn.has { color: var(--blue-deep); }
 .v2-flt-ic { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.v2-flt-n { min-width: 15px; height: 15px; border-radius: 999px; background: var(--blue-fill); color: var(--on-fill); font-size: 10px; font-weight: 800; display: inline-grid; place-items: center; padding: 0 3px; }
+.v2-flt-n { min-width: 15px; height: 15px; border-radius: 999px; background: var(--blue-fill); color: var(--on-blue-fill); font-size: 10px; font-weight: 800; display: inline-grid; place-items: center; padding: 0 3px; }
 .v2-flt-pop { position: absolute; top: calc(100% + 6px); right: -40px; width: 236px; z-index: 30; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(var(--shadow-ink), .14); padding: 6px; }
 /*  ⚠ 위 `right: -40px` 은 구 머리줄(.v2-side-sec)에서 필터가 **끝이 아니던** 시절의 값이다. 구역 머리글
     (.v2-app-space-head)에서는 필터가 맨 오른쪽이라 그대로 두면 팝오버가 사이드바 밖으로 나가 잘린다
@@ -481,7 +481,7 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-resume-step svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .v2-resume-step em { font-style: normal; font-size: 11.5px; color: var(--muted-2); }
 .v2-resume-step[data-state="cur"] { color: var(--ink); font-weight: 600; }
-.v2-resume-step[data-state="cur"] i { background: var(--blue-fill); color: #fff; }
+.v2-resume-step[data-state="cur"] i { background: var(--blue-fill); color: var(--on-blue-fill); }
 .v2-resume-step[data-state="done"] i { background: var(--mint-fill); color: #fff; }
 .v2-resume-acts { flex: none; display: flex; align-items: center; gap: 6px; }
 .v2-resume-go { padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: 12.5px; font-weight: 650; color: var(--ink); text-decoration: none; }
@@ -2985,8 +2985,8 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-axisbtn:hover { color: var(--ink); background: var(--bg-tint-2); }
 /*  켜짐은 **채운 파랑** — 연한 틴트로는 켜졌는지 안 읽혔다(상민님 2026-08-26).
     `-fill` 계열 배경 위에는 --on-fill 백색 글자가 앉는다(DS '채움 vs 글자' 축). */
-.v2-axisbtn.on { color: var(--on-fill); background: var(--blue-fill); }
-.v2-axisbtn.on:hover { color: var(--on-fill); background: var(--blue-fill-deep); }
+.v2-axisbtn.on { color: var(--on-blue-fill); background: var(--blue-fill); }
+.v2-axisbtn.on:hover { color: var(--on-blue-fill); background: var(--blue-fill-deep); }
 .v2-axisbtn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 /*  #4233 — 그림은 폴더 안 줄 둘(icons.ts folderRows). 검토판 1판과 같은 15px · 1.9 선. */
 .v2-axisbtn-ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
@@ -3656,7 +3656,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 
 /* ③ 막대 — 지금 보는 꼴 · 앱 전체 코멘트 칸(원준 2026-10-16 «위젯 창인지 앱 전체 창인지 · 막대에서 바로 앱 전체 코멘트») */
 .v2-review-mode { flex: none; font-size: 11.5px; font-weight: 800; line-height: 20px; padding: 0 8px; border-radius: 10px; white-space: nowrap; }
-.v2-review-mode.app { color: #0E7A55; background: rgba(31, 157, 107, .12); }
+.v2-review-mode.app { color: var(--ink); background: color-mix(in srgb, var(--mint) 12%, transparent); }
 .v2-review-mode.widget { color: #1F4FC4; background: rgba(34, 99, 239, .1); }
 .v2-review-gen { flex: 1 1 220px; min-width: 160px; max-width: 360px; min-height: 30px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; line-height: 18px; background: var(--bg); color: var(--ink); }
 .v2-review-gen:focus { outline: none; border-color: var(--purple, #7B61E0); box-shadow: 0 0 0 3px rgba(123, 97, 224, .14); }

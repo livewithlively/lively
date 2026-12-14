@@ -631,7 +631,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-sa-ta { width: 100%; min-height: 44px; border: 0; outline: 0; resize: none; padding: 0; background: transparent; font: inherit; font-size: 13.5px; line-height: 1.6; color: var(--ink); }
 .v2-sa-cmp .rw { display: flex; align-items: center; gap: 8px; }
 .v2-sa-cmp .hint { font-size: 12px; color: var(--muted); }
-.v2-sa-cmp .send { margin-left: auto; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 8px; background: var(--blue-fill); color: var(--on-fill); cursor: pointer; }
+.v2-sa-cmp .send { margin-left: auto; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 8px; background: var(--blue-fill); color: var(--on-blue-fill); cursor: pointer; }
 .v2-sa-cmp .send:disabled { opacity: .4; cursor: default; }
 @media (max-width: 1280px) {
   .v2-sa-head, .v2-sa-gh, .v2-sa-row { grid-template-columns: minmax(0, 1fr) 150px 108px 40px 84px 88px 32px; }

@@ -92,8 +92,8 @@
 .v2-src-dacts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .v2-src-dacts .btn { display: inline-flex; align-items: center; gap: 6px; }
 .v2-src-dacts .btn svg { width: 14px; height: 14px; }
-.v2-src-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-fill); }
-.v2-src-primary:hover { background: var(--blue-fill-deep); border-color: var(--blue-fill-deep); color: var(--on-fill); }
+.v2-src-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-blue-fill); }
+.v2-src-primary:hover { background: var(--blue-fill-deep); border-color: var(--blue-fill-deep); color: var(--on-blue-fill); }
 .v2-srd-kchip { margin-left: auto; padding: 5px 10px; border-radius: 999px; background: var(--bg-success); color: var(--mint-deep); font-size: 11.5px; font-weight: 700; }
 .v2-srd-body { margin-top: 18px; }
 .v2-srd-body.md-rendered { font-size: 13.5px; line-height: 1.65; }

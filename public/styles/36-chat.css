@@ -507,7 +507,7 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
   border: 1px solid var(--line-net); background: var(--bg); color: var(--ink-sub); }
 .cxl-ask-btn:hover { border-color: var(--muted-3-line); color: var(--ink); }
 .cxl-ask-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.cxl-ask-btn.is-go { border-color: var(--blue-fill); background: var(--blue-fill); color: var(--on-fill); font-weight: 600; }
+.cxl-ask-btn.is-go { border-color: var(--blue-fill); background: var(--blue-fill); color: var(--on-blue-fill); font-weight: 600; }
 .cxl-ask-btn.is-go:hover { background: var(--blue-fill-deep); border-color: var(--blue-fill-deep); }
 /* 답하는 동안 — 버튼을 지우지 않고 잠근다(무엇을 눌렀는지 그대로 보인다). */
 .cxl-ask.is-busy { opacity: .55; }
@@ -602,7 +602,7 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
   background: var(--bg); color: var(--ink); box-shadow: 0 6px 20px rgba(0,0,0,.18); max-height: 42vh; overflow-y: auto; }
 .stk-slash-row { display: flex; align-items: baseline; gap: 10px; padding: 7px 11px; cursor: pointer; font-size: 13px; }
 .stk-slash-row + .stk-slash-row { border-top: 1px solid var(--line); }
-.stk-slash-row.is-sel { background: var(--blue-fill, #2563eb); color: var(--on-fill, #fff); }
+.stk-slash-row.is-sel { background: var(--blue-fill, #2563eb); color: var(--on-blue-fill, #fff); }
 .stk-slash-row.is-sel .stk-slash-desc { color: inherit; opacity: .85; }
 .stk-slash-name { flex: 0 0 auto; font-family: var(--livc-mono, monospace); font-weight: 600; }
 .stk-slash-desc { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
@@ -627,7 +627,7 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
   border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .stk-q-opt:hover { border-color: var(--blue-fill); }
 .stk-q-opt:focus-visible { outline: 2px solid var(--blue-fill); outline-offset: 1px; }
-.stk-q-opt.is-on { border-color: var(--blue-fill); background: var(--blue-fill); color: var(--on-fill); }
+.stk-q-opt.is-on { border-color: var(--blue-fill); background: var(--blue-fill); color: var(--on-blue-fill); }
 .stk-q-label { font-weight: 600; font-size: 13px; }
 .stk-q-desc { font-size: 11.5px; line-height: 1.45; color: var(--muted); }
 .stk-q-opt.is-on .stk-q-desc { color: inherit; opacity: .9; }

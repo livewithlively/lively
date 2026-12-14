@@ -58,7 +58,7 @@
 /* '딱 한 줄' 강조 */
 .guide-remember { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding: 13px 16px;
   background: rgba(45,107,240,.06); border: 1px solid var(--line-note); border-radius: 12px; }
-.guide-remember-key { flex: none; font-size: 11.5px; font-weight: 800; letter-spacing: .5px; color: var(--on-fill);
+.guide-remember-key { flex: none; font-size: 11.5px; font-weight: 800; letter-spacing: .5px; color: var(--on-blue-fill);
   background: var(--blue-fill); border-radius: 999px; padding: 4px 11px; }
 .guide-remember p { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.55; color: var(--ink); }
 
@@ -91,7 +91,7 @@ a.tabguide-card:hover .tabguide-go-arrow { transform: translateX(3px); }
 .guide-path-step { display: flex; gap: 14px; align-items: flex-start; padding: 15px 16px;
   border: 1px solid var(--line-net); border-radius: 13px; background: var(--bg-tint); }
 .guide-path-num { flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
-  font-size: 14px; font-weight: 800; color: var(--on-fill); background: var(--blue-fill); border-radius: 999px; }
+  font-size: 14px; font-weight: 800; color: var(--on-blue-fill); background: var(--blue-fill); border-radius: 999px; }
 .guide-path-body { min-width: 0; flex: 1; }
 .guide-path-title { font-size: 15px; font-weight: 800; color: var(--ink); margin-bottom: 3px; }
 .guide-path-desc { font-size: 13.5px; line-height: 1.6; color: var(--ink-sub); margin: 0 0 10px; }
@@ -192,7 +192,7 @@ a.tabguide-card:hover .tabguide-go-arrow { transform: translateX(3px); }
 .step { display: flex; gap: 14px; align-items: flex-start; padding: 18px 0; border-top: 1px solid var(--line-row); }
 .step:first-child { border-top: none; padding-top: 6px; }
 .step-num { flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
-  font-size: 14px; font-weight: 800; color: var(--on-fill); background: var(--blue-fill); border-radius: 999px; }
+  font-size: 14px; font-weight: 800; color: var(--on-blue-fill); background: var(--blue-fill); border-radius: 999px; }
 .step-body { min-width: 0; flex: 1; }
 .step-title { font-size: 15.5px; font-weight: 800; color: var(--ink); margin-bottom: 6px; }
 .step-p { font-size: 14px; line-height: 1.6; color: var(--ink); margin: 0 0 6px; }
@@ -289,7 +289,7 @@ a.tabguide-card:hover .tabguide-go-arrow { transform: translateX(3px); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink-sub); cursor: pointer; transition: border-color .12s, color .12s, background .12s; }
 .chip:hover { border-color: var(--muted-3-line); color: var(--ink); }
-.chip.on { background: var(--blue-fill); border-color: var(--blue); color: var(--on-fill); }
+.chip.on { background: var(--blue-fill); border-color: var(--blue); color: var(--on-blue-fill); }
 /* 서비스 로그인 아이템 행(등록 자격·OAuth 커넥터 공통) — 카드 안 목록을 균일한 보더 행으로(#762). */
 .svc-list { display: flex; flex-direction: column; gap: 8px; }
 .svc-item { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }

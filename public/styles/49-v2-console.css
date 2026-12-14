@@ -8,8 +8,8 @@
 .pn-con-foot[hidden] { display: none; }
 .pn-con-fb { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line-net); background: var(--surface); border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 12px; font-weight: 700; color: var(--ink); cursor: pointer; }
 .pn-con-fb:hover { border-color: var(--blue); color: var(--blue); }
-.pn-con-fb.pri { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-fill); }
-.pn-con-fb.pri:hover { background: var(--blue-fill-deep); border-color: var(--blue-fill-deep); color: var(--on-fill); }
+.pn-con-fb.pri { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-blue-fill); }
+.pn-con-fb.pri:hover { background: var(--blue-fill-deep); border-color: var(--blue-fill-deep); color: var(--on-blue-fill); }
 .pn-con-fb.warn { margin-left: auto; color: var(--coral-text); }
 .pn-con-fb[hidden] { display: none; }
 /* 머리 */
@@ -36,7 +36,7 @@
 .pn-con-ck-v.todo { color: var(--coral-text); }
 .pn-con-a { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; font-weight: 700; color: var(--blue); white-space: nowrap; cursor: pointer; }
 .pn-con-a:hover { text-decoration: underline; }
-.pn-con-a.pri { background: var(--blue-fill); color: var(--on-fill); border-radius: 7px; padding: 3px 10px; }
+.pn-con-a.pri { background: var(--blue-fill); color: var(--on-blue-fill); border-radius: 7px; padding: 3px 10px; }
 .pn-con-a.pri:hover { background: var(--blue-fill-deep); text-decoration: none; }
 /* 지식 후보 */
 .pn-con-cand { padding: 2px 14px 8px 38px; display: flex; flex-direction: column; gap: 4px; }

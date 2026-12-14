@@ -39,7 +39,7 @@ p.md-p > .md-img:only-child { margin: 10px 0; }
 .md-step { display: flex; gap: 14px; align-items: flex-start; padding: 16px 0; border-top: 1px solid var(--line-row); counter-increment: mdstep; }
 .md-step:first-child { border-top: none; padding-top: 4px; }
 .md-step-num { flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
-  font-size: 14px; font-weight: 800; color: var(--on-fill); background: var(--blue-fill); border-radius: 999px; }
+  font-size: 14px; font-weight: 800; color: var(--on-blue-fill); background: var(--blue-fill); border-radius: 999px; }
 .md-step-num::before { content: counter(mdstep); }
 .md-step-body { min-width: 0; flex: 1; }
 .md-step-body > :first-child { margin-top: 0; }

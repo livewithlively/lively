@@ -12,7 +12,7 @@
   --ink: var(--d3-ink); --ink2: var(--d3-ink-2); --sub: var(--d3-ink-3);
   --muted: color-mix(in srgb, var(--d3-ink-3) 55%, var(--d3-ink-4)); --faint: var(--d3-ink-4);
   --line: var(--d3-line); --line2: color-mix(in srgb, var(--d3-line) 60%, var(--d3-surface));
-  --mint: var(--d3-mint); --mint2: var(--d3-mint-ink); --mint-bg: var(--d3-mint-tint); --mint-ink: var(--d3-surface);
+  --mint: var(--d3-mint); --mint2: var(--d3-mint-ink); --mint-bg: var(--d3-mint-tint); --mint-ink: var(--on-mint-fill);
   --sel: color-mix(in srgb, var(--d3-mint) 24%, transparent);
   --blue: var(--d3-blue); --blue-bg: var(--d3-blue-tint);
   --amber: var(--d3-amber-ink); --amber-bg: var(--d3-amber-tint); --red: var(--d3-red); --red-bg: var(--d3-red-tint);
@@ -281,7 +281,7 @@
 .aj-menu-i:not([disabled]):hover,.aj-menu-i:focus{background:var(--mint);color:var(--mint-ink);outline:0}
 .aj-menu-i[disabled]{color:var(--faint);cursor:default}
 .aj-menu-i.aj-danger{color:var(--red)}
-.aj-menu-i.aj-danger:not([disabled]):hover,.aj-menu-i.aj-danger:focus{background:var(--red);color:var(--mint-ink)}
+.aj-menu-i.aj-danger:not([disabled]):hover,.aj-menu-i.aj-danger:focus{background:var(--red);color:var(--d3-surface)}
 .aj-menu-i kbd{margin-left:auto;font:12px var(--font);color:var(--faint);letter-spacing:.5px}
 .aj-menu-i:hover kbd,.aj-menu-i:focus kbd{color:inherit;opacity:.85}
 .aj-menu-sep{height:1px;background:var(--line);margin:4px 6px}

@@ -9,9 +9,8 @@
 .ob-root{
   --ghost:var(--muted-3-line); --blue-soft:var(--bg-tint-2); --hover:var(--bg-tint); --card:var(--surface);
   --ob-sub:var(--line-row); --ob-sub-hover:var(--line);
-  --ob-on-fill:#fff;         /* 채운 파랑(--blue-fill, 두 테마 같은 값) 위의 글자 */
   --ob-on-ink:var(--bg);     /* --ink 로 채운 자리(토스트·걸음 번호·보내기) 위의 글자 — 테마를 따라 뒤집힌다 */
-  --ob-mint-ring:#CDEFE3; --ob-mint-ic:#0C8265;   /* 민트 틴트 위 4.54 — --mint-deep(3.04)은 배경으로 27곳 쓰여 토큰째 못 내린다 */ --ob-amber:#A9750F; --ob-amber-soft:#FFF4D6;
+  --ob-mint-ring:#CDEFE3; --ob-mint-ic:var(--ink); --ob-amber:#A9750F; --ob-amber-soft:#FFF4D6;
   --ob-amber-ink:#8F6309;    /* 흰 카드 위 «글로 읽는» 앰버(5.31) — --ob-amber(4.01)는 앰버판 위 배지용이라 카드 위 본문엔 모자란다 */
   /* 파일 종류 색 — 흰 글자를 얹는 **채움**이라 두 테마에서 대체로 같다. 다크에서 점으로 보기 어두운 둘만 아래에서 밝힌다. */
   --ob-f-doc:#2f6bff; --ob-f-sheet:#1a9c5b; --ob-f-slide:#e0741a; --ob-f-img:#8b5cf6;
@@ -79,7 +78,7 @@
 .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card{border-color:transparent; border-radius:0; box-shadow:none}
 .ob-ai .ob-ai-item.ob-ai-open > .aiacct-login{margin:0; border:0; border-top:1px solid var(--line); border-radius:0}
 /* 막 연결한 줄 — «연결됨» 을 잠깐 보이고 다음 단계로 넘어간다(onboarding-ai.ts AI_ADVANCE_MS). */
-.ob-ai .ob-ai-item .ob-ai-card.ob-ai-just{border-color:var(--ob-mint-ic); background:color-mix(in srgb, var(--mint) 9%, var(--card)); transition:background-color .2s, border-color .2s}
+.ob-ai .ob-ai-item .ob-ai-card.ob-ai-just{border-color:var(--mint); background:color-mix(in srgb, var(--mint) 9%, var(--card)); transition:background-color .2s, border-color .2s}
 .ob-ai .ob-ai-just .ob-ai-ok{font-weight:700}
 /* 번호 붙은 안내(ai-login-panel.ts paintGuide) — 할 일만 차례로, 할 일이 있는 걸음에 그 자리의 단추. */
 .ob-guide{background:var(--bg-tint)}
@@ -124,7 +123,7 @@
 .ob-guide .aiacct-copy{background:var(--bg); border-color:var(--line); color:var(--ink)}
 .ob-guide .aiacct-foot{padding:10px 20px; background:var(--card)}
 .ob-btn{display:block; width:100%; text-align:center; border-radius:8px; padding:10px 14px; font-weight:600; font-size:14px; margin-top:18px}
-.ob-btn-pri{background:var(--blue-fill); color:var(--ob-on-fill)}
+.ob-btn-pri{background:var(--blue-fill); color:var(--on-blue-fill)}
 .ob-btn-pri:hover{background:var(--blue-fill-deep)}
 .ob-btn-pri:disabled{background:var(--line-row); color:var(--muted-2); cursor:default}
 .ob-btn-sub{background:var(--ob-sub); color:var(--ink-sub); margin-top:8px}

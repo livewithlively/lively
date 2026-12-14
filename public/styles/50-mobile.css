@@ -50,39 +50,34 @@
   /* ── 0. 뿌리 ─────────────────────────────────────────────────────────────── */
   #v2-root { --v2-mtabs-h: 0px; }
   #v2-root, .v2-pad--phone {
-    --phone-accent: var(--brand-mint);
-    --phone-accent-text: color-mix(in srgb, var(--brand-mint) 53%, var(--ink));
+    --phone-accent: var(--mint);
+    --phone-accent-text: var(--ink);
     --phone-dock-shine: rgb(255 255 255 / .7);
-    --mint: var(--phone-accent);
     --teal: var(--phone-accent);
     --accent: var(--phone-accent);
-    --blue: var(--phone-accent-text);
-    --blue-deep: var(--phone-accent-text);
-    /* 흰 글자가 놓이는 채움은 브랜드 민트와 잉크색을 섞어 대비를 확보한다. */
-    --blue-fill: color-mix(in srgb, var(--brand-mint) 52%, #15233B);
-    --blue-fill-deep: color-mix(in srgb, var(--brand-mint) 43%, #15233B);
+    --blue-fill: var(--phone-accent);
+    --blue-fill-deep: #13B68C;
+    --on-blue-fill: var(--on-mint-fill);
     --bg-sel: color-mix(in srgb, var(--phone-accent) 11%, var(--bg));
     --bg-punch: color-mix(in srgb, var(--phone-accent) 8%, var(--bg));
     --bg-note: color-mix(in srgb, var(--phone-accent) 7%, var(--bg));
-    --gi-c-chat: var(--phone-accent);
-    --gi-c-proj: var(--phone-accent);
-    --gi-c-wiki: var(--phone-accent);
-    --gi-c-ctx: var(--phone-accent);
-    --gi-c-web: var(--phone-accent);
-    --gi-c-agent: var(--phone-accent);
-    --gi-c-link: var(--phone-accent);
-    --gi-c-lock: var(--phone-accent);
-    --gi-c-liv: var(--phone-accent);
-    --gi-c-agile: var(--phone-accent);
+    --gi-c-chat: var(--phone-accent-text);
+    --gi-c-proj: var(--phone-accent-text);
+    --gi-c-wiki: var(--phone-accent-text);
+    --gi-c-ctx: var(--phone-accent-text);
+    --gi-c-web: var(--phone-accent-text);
+    --gi-c-agent: var(--phone-accent-text);
+    --gi-c-link: var(--phone-accent-text);
+    --gi-c-lock: var(--phone-accent-text);
+    --gi-c-liv: var(--phone-accent-text);
+    --gi-c-agile: var(--phone-accent-text);
     font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
   html[data-theme="dark"] :is(#v2-root,.v2-pad--phone) {
-    --phone-accent-text: var(--brand-mint);
     --phone-dock-shine: rgb(255 255 255 / .22);
   }
   @media (prefers-color-scheme: dark) {
     html:not([data-theme]) :is(#v2-root,.v2-pad--phone) {
-      --phone-accent-text: var(--brand-mint);
       --phone-dock-shine: rgb(255 255 255 / .22);
     }
   }

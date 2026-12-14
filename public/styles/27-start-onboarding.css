@@ -138,7 +138,7 @@ a.ob-banner .ob-banner-go { flex: none; color: var(--blue); font-weight: 700; fo
   border: 1px solid var(--line-net); border-radius: 999px; padding: 1px 8px; }
 .ob-step-badge.req { color: var(--blue); background: var(--bg-punch); border-color: var(--line-net-2); }
 /* 필수 미완의 '필수' 뱃지 = 채운 파랑(지금 해야 할 것). 완료된 필수는 조용한 틴트 그대로. */
-.ob-step.todo.req .ob-step-badge.req { color: var(--on-fill); background: var(--blue-fill); border-color: var(--blue); }
+.ob-step.todo.req .ob-step-badge.req { color: var(--on-blue-fill); background: var(--blue-fill); border-color: var(--blue); }
 /* 하네스 관리(#891) 대조 뱃지 — off(내가 끔)·muted(라이블리가 설치)·warn(가림)·own(내 것). */
 .ob-step-badge.off { color: var(--ink-faint); background: transparent; }
 .ob-step-badge.muted { color: var(--ink-faint); }
@@ -190,7 +190,7 @@ a.ob-banner .ob-banner-go { flex: none; color: var(--blue); font-weight: 700; fo
 .ob-quest.is-done .ob-quest-node { background: var(--mint-fill); color: var(--on-fill);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--mint-deep) 14%, transparent); }
 .ob-quest.is-skipped .ob-quest-node { background: var(--bg-tint); color: var(--muted-2); border: 1.5px dashed var(--line-net); }
-.ob-quest.is-active .ob-quest-node { background: var(--blue-fill); color: var(--on-fill);
+.ob-quest.is-active .ob-quest-node { background: var(--blue-fill); color: var(--on-blue-fill);
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--blue) 16%, transparent); animation: obPulse 2.1s ease-in-out infinite; }
 .ob-quest.is-upcoming .ob-quest-node { background: var(--bg); color: var(--muted-2); border: 2px solid var(--line); }
 /* 프로젝트 체험(#/start/project) — 진행판정 없는 손수 투어라 번호 노드로 정적 표시(흐리지 않게). */
@@ -211,7 +211,7 @@ a.ob-banner .ob-banner-go { flex: none; color: var(--blue); font-weight: 700; fo
 .ob-quest-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ob-quest-name { font-weight: 800; color: var(--ink); letter-spacing: -.2px; }
 .ob-quest-badge { flex: none; font-size: 10.5px; font-weight: 800; border-radius: 999px; padding: 2px 9px; letter-spacing: -.01em; }
-.ob-quest-badge.now { background: var(--blue-fill); color: var(--on-fill); }
+.ob-quest-badge.now { background: var(--blue-fill); color: var(--on-blue-fill); }
 .ob-quest-badge.req { color: var(--blue); background: var(--bg-punch); }
 
 /* 지금 이 단계 — 크게, 강조 카드 */
