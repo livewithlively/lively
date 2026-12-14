@@ -10,6 +10,7 @@
 //  값은 이 화면을 지나지 않는다 — 앱이 준 메타(값 없음)와 서명만 다룬다.
 import { localVault, registerLocalMeta, vaultBridge, vapi } from './vault-api.js';
 import { type ServerItemLike, type SyncResult, friendlyVaultError, syncWith } from '../lib/vault-sync-plan.js';
+import { loginBridge } from './login-upgrade.js';   // #6238 — 새 앱이면 안내가 [계정으로 로그인] 을 말한다
 
 export interface VaultStateLike { me: string; this_device: string | null; items: ServerItemLike[]; tombstones?: string[] }
 export type { SyncResult };
@@ -30,7 +31,7 @@ export async function connectThisComputer(member: string): Promise<{ existed: bo
   let r: any;
   //  토큰으로만 로그인한 앱이면 서버가 사람 문에서 거절한다 — 그 문구를 할 일로 바꿔 던진다(friendlyVaultError).
   try { r = await vapi('/api/ui/vault/devices', 'POST', { label: id.label, enc_pub: id.enc_pub, sign_pub: id.sign_pub, ts, proof: s.sig }); }
-  catch (e) { throw new Error(friendlyVaultError((e as Error)?.message || String(e))); }
+  catch (e) { throw new Error(friendlyVaultError((e as Error)?.message || String(e), !!loginBridge())); }
   return { existed: !!r?.existed };
 }
 
@@ -47,7 +48,7 @@ export async function syncThisComputer(member: string, given?: VaultStateLike): 
   if (!v?.local || !member) return { local: 0, uploaded: 0, connectedNow: false, connected: false, failed: 0 };
   return syncWith({
     local: () => v.local!({ member }),
-    state: () => vapi('/api/ui/vault/state').catch((e: unknown) => { throw new Error(friendlyVaultError((e as Error)?.message || String(e))); }),
+    state: () => vapi('/api/ui/vault/state').catch((e: unknown) => { throw new Error(friendlyVaultError((e as Error)?.message || String(e), !!loginBridge())); }),
     connect: () => connectThisComputer(member),
     upload: (meta, sig) => registerLocalMeta(meta, sig),
     kept: keptDrops(),

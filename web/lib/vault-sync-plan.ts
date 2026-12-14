@@ -90,9 +90,23 @@ export async function syncWith<T extends { meta: MetaLike; sig: string }>(
 export const TOKEN_LOGIN_HELP =
   '이 데스크톱 앱은 이 컴퓨터의 연결 토큰으로만 로그인돼 있어서, 라이블리가 이 컴퓨터를 [암호 관리]에 연결하지 못합니다(새 컴퓨터 연결은 사람이 로그인한 화면에서만 받습니다). ' +
   '이 컴퓨터의 웹 브라우저에서 라이블리에 로그인한 뒤 [앱에서 열기]로 앱을 열면, 앱이 그 로그인을 넘겨받아 연결할 수 있습니다';
+/**
+ * (#6238) 새 앱 — [계정으로 로그인] 단추가 있다(livelyDesktop.login). 매니지드는 계정 서버, 셀프호스팅은 그 회사 서버에서 브라우저 로그인을
+ *  넘겨받는다(앱이 정한다). 넘겨받은 뒤 앱 창은 사람 로그인으로 열리고, 토큰은 AI 도구용으로만 남는다.
+ */
+export const TOKEN_LOGIN_UPGRADE_HELP =
+  '이 데스크톱 앱은 이 컴퓨터의 연결 토큰으로만 로그인돼 있어서, 라이블리가 이 컴퓨터를 [암호 관리]에 연결하지 못합니다(새 컴퓨터 연결은 사람이 로그인한 화면에서만 받습니다). ' +
+  '[계정으로 로그인]을 누르면 브라우저에서 로그인을 넘겨받아 앱이 사람 로그인으로 다시 열립니다';
 const TOKEN_LOGIN_RE = /사람만 열고 고칠 수 있습니다|새 컴퓨터 등록은 웹에 로그인한 화면에서만/;
 
-/** 서버의 [암호 관리] 거절 문구 → 사람에게 보일 말. 토큰 로그인 앱이 받는 두 문구는 할 일로 바꾸고, 나머지는 그대로. */
-export function friendlyVaultError(msg: string): string {
-  return TOKEN_LOGIN_RE.test(String(msg || '')) ? TOKEN_LOGIN_HELP : String(msg || '');
+/** 이 거절이 «토큰으로만 로그인한 앱» 의 것인가(서버 문구 두 가지). */
+export function isTokenLoginRefusal(msg: string): boolean {
+  return TOKEN_LOGIN_RE.test(String(msg || ''));
+}
+
+/** 서버의 [암호 관리] 거절 문구 → 사람에게 보일 말. 토큰 로그인 앱이 받는 두 문구는 할 일로 바꾸고, 나머지는 그대로.
+ *  canUpgrade — 앱에 [계정으로 로그인] 다리가 있나(#6238). 있으면 그 단추를, 없으면(구 앱) 웹의 [앱에서 열기]를 말한다. */
+export function friendlyVaultError(msg: string, canUpgrade = false): string {
+  if (!isTokenLoginRefusal(msg)) return String(msg || '');
+  return canUpgrade ? TOKEN_LOGIN_UPGRADE_HELP : TOKEN_LOGIN_HELP;
 }

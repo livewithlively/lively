@@ -107,7 +107,8 @@ const pw = code(read("web/v2/passwords.ts"));
 const syncFn = /async function syncLocal\([\s\S]*?\n\}/.exec(pw)?.[0] ?? "";
 ok(!/if \(!v\?\.local \|\| !st\.this_device\) return;/.test(syncFn) && /if \(!st\.this_device\) \{\s*const r = await syncThisComputer\(st\.me, st\)/.test(syncFn), "W3 ★ 연결 전 컴퓨터에서도 이 컴퓨터의 로그인을 맞춘다");
 const pwRender = /export async function renderPasswords\([\s\S]*?\n\}/.exec(pw)?.[0] ?? "";
-ok(/const said = friendlyVaultError\(errMsg\(e\)\);/.test(pwRender) && /vaultBridge\(\) && !tokenOnly \? registerButton\(/.test(pwRender), "T2 ★ 토큰 로그인 앱에는 실패할 연결 단추 대신 할 일을 보인다");
+//  #6238 — 안내는 앱에 [계정으로 로그인] 다리가 있는지에 따라 갈린다(그 판정은 scripts/desktop-login-return.test.mjs). 실패할 연결 단추를 숨기는 것은 그대로다.
+ok(/const said = friendlyVaultError\(errMsg\(e\), !!bridge\);/.test(pwRender) && /vaultBridge\(\) && !tokenOnly \? registerButton\(/.test(pwRender), "T2 ★ 토큰 로그인 앱에는 실패할 연결 단추 대신 할 일을 보인다");
 const vsync = code(read("web/v2/vault-sync.ts"));
 ok(/catch \(e\) \{ throw new Error\(friendlyVaultError\(/.test(vsync) && /state: \(\) => vapi\('\/api\/ui\/vault\/state'\)\.catch\(\(e: unknown\) => \{ throw new Error\(friendlyVaultError\(/.test(vsync), "T2 ★ 연결 · 목록 받기의 거절도 같은 말로 바꾼다");
 const save = /async function opSaveLogin\([\s\S]*?\n\}/.exec(host)?.[0] ?? "";

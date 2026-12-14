@@ -82,6 +82,13 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
   },
   // 웹의 logout() 이 데스크톱 안이면 이걸 부른다(web/core.ts) — 메인이 계정 세션과 CLI 로그인을 지우고 창을 로그인 창으로 바꾼다.
   logout: () => ipcRenderer.invoke("lively-web:logout"),
+  // 토큰으로 열린 창을 사람 로그인으로(#6238) — 인자 없는 고정 동작 셋. 어디서 받을지(계정 서버 · 회사 서버)는 메인이 정한다.
+  //  있고 없음이 곧 능력 선언이다: 구 앱이면 이 객체가 없어 웹은 단추 대신 안내 글을 보인다.
+  login: {
+    state: () => ipcRenderer.invoke("lively-web:login-state"),
+    upgrade: () => ipcRenderer.invoke("lively-web:login-upgrade"),
+    cancel: () => ipcRenderer.invoke("lively-web:login-upgrade-cancel"),
+  },
   // 이 컴퓨터 설정(#5965 2026-12-07 «창은 하나») — 종전 설치 창이 하던 일을 워크스페이스 화면의 설정 칸이 하게 하는 다리.
   //  · 있고 없음이 곧 능력 선언이다: 구 앱이면 이 객체가 없어 웹은 설정 칸을 그리지 않는다(브라우저에서 연 웹 UI 도 같다).
   //  · 함수 하나 = 고정 동작 하나. 페이지가 주는 값은 둘뿐이다 — setAutolaunch 의 켬/끔 · setupApply 의 도구 id 목록.

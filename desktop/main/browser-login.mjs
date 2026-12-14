@@ -37,10 +37,10 @@ export function loginKeys({ randomBytes, createHash }) {
   return { verifier, challenge: s256(verifier, createHash), state: randomBytes(18).toString("base64url") };
 }
 
-/** 브라우저로 여는 주소. */
-export function browserLoginUrl({ base, port, challenge, state }) {
+/** 브라우저로 여는 주소. path 는 입구 — 계정 서버(기본 BROWSER_LOGIN_PATH) 또는 회사 서버(gateway-login.mjs GATEWAY_LOGIN_PATH, #6238). */
+export function browserLoginUrl({ base, port, challenge, state, path = BROWSER_LOGIN_PATH }) {
   const root = String(base || "").replace(/\/+$/, "");
-  return `${root}${BROWSER_LOGIN_PATH}?${new URLSearchParams({ port: String(port), challenge, state })}`;
+  return `${root}${path}?${new URLSearchParams({ port: String(port), challenge, state })}`;
 }
 
 function sameText(a, b) {
@@ -151,17 +151,18 @@ const ERR = {
  * 한 판 — 기다림 열기 → 브라우저 열기 → 코드 받기 → 교환 → 탭에 결과 → 닫기.
  *  · fallback:true — 이 컴퓨터에서 기다릴 수 없다(포트를 못 열었다). 부른 쪽이 종전 기기 코드 로그인으로 간다.
  *  · onUrl(url) — 연 주소(부른 쪽의 [브라우저 다시 열기] 가 같은 주소를 다시 연다 — 같은 판의 기다림이 그대로 받는다).
- *  · exchange({code, verifier}) — app-first.exchangeCode 의 답을 그대로 돌려준다.
+ *  · exchange({code, verifier}) — app-first.exchangeCode(계정 서버) · gateway-login.exchangeGatewayCode(회사 서버, #6238)의 답을 그대로 돌려준다.
+ *  · path — 입구. 기본은 계정 서버의 /app/desktop-login, 회사 서버는 /api/ui/desktop-login(그쪽은 브라우저에서 [계속] 을 한 번 누른다).
  * @returns {Promise<{ok:true, session:object, account:object, workspaces:object[]} | {ok:false, fallback?:true, cancelled?:true, error?:string}>}
  */
-export async function browserLogin({ base, createServer, randomBytes, createHash, openUrl, exchange, signal, onUrl, timeoutMs = BROWSER_LOGIN_WAIT_MS, setTimer, clearTimer }) {
+export async function browserLogin({ base, path = BROWSER_LOGIN_PATH, createServer, randomBytes, createHash, openUrl, exchange, signal, onUrl, timeoutMs = BROWSER_LOGIN_WAIT_MS, setTimer, clearTimer }) {
   const keys = loginKeys({ randomBytes, createHash });
   const lb = await openLoopback({ createServer, state: keys.state });
   if (!lb.ok) return { ok: false, fallback: true, error: lb.error };
   //  계정 서버는 OS 가 앱에 주는 범위의 포트로만 코드를 보낸다(lvly-cloud appdl.ts DESKTOP_LOGIN_PORT_MIN). 그 밖이면 기기 코드로.
   if (!(lb.port >= EPHEMERAL_MIN)) { lb.close(); return { ok: false, fallback: true, error: "port" }; }
   try {
-    const url = browserLoginUrl({ base, port: lb.port, challenge: keys.challenge, state: keys.state });
+    const url = browserLoginUrl({ base, path, port: lb.port, challenge: keys.challenge, state: keys.state });
     try { onUrl?.(url); } catch { /* 기록 못 해도 로그인은 계속한다 */ }
     //  기다림을 먼저 건다 — 이미 로그인된 브라우저는 openUrl 이 돌아오기 전에 코드를 보낼 수 있다(그때 기다림이 없으면 탭에 실패를 준다).
     const waiting = lb.next({ signal, timeoutMs, setTimer, clearTimer });
@@ -172,6 +173,7 @@ export async function browserLogin({ base, createServer, randomBytes, createHash
     try { x = await exchange({ code: got.code, verifier: keys.verifier }); } catch { x = { ok: false, reason: "network" }; }
     got.reply(x && x.ok ? "ok" : "bad");
     if (x && x.ok) return x;
-    return { ok: false, error: x && x.reason === "network" ? ERR.network : ERR.other };
+    //  사유도 돌려준다(#6238) — 회사 서버가 이 입구를 모르면(not_here) 부른 쪽이 «서버를 올려 달라» 고 말한다.
+    return { ok: false, reason: (x && x.reason) || null, error: x && x.reason === "network" ? ERR.network : ERR.other };
   } finally { lb.close(); }
 }
