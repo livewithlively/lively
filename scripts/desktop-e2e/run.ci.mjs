@@ -125,7 +125,7 @@ const printNew = () => {
     if (e.kind === "dialog") console.log(`  [앱 ${at}] 확인 창 «${e.message}» → ${e.buttons[e.response] ?? e.response}`);
     else if (e.kind === "ipc" && e.result !== undefined) console.log(`  [앱 ${at}] 다리 ${e.channel.replace("lively-web:computer:", "")} ${JSON.stringify(e.args)} → ${JSON.stringify(e.result)} (${secs(e.ms)})`);
     else if (e.kind === "ipc" && e.error) console.log(`  [앱 ${at}] 다리 ${e.channel} 오류 ${e.error}`);
-    else if (e.kind !== "ipc") console.log(`  [앱 ${at}] ${e.kind} ${JSON.stringify({ ...e, t: undefined, kind: undefined })}`);
+    else if (e.kind !== "ipc" && e.kind !== "ipc-start") console.log(`  [앱 ${at}] ${e.kind} ${JSON.stringify({ ...e, t: undefined, kind: undefined })}`);
   }
   seenEvents = ev.length;
 };
@@ -136,6 +136,12 @@ while (Date.now() < deadline) {
   if (exited) { console.log(`앱이 먼저 끝났다: ${JSON.stringify(exited)}`); break; }
   await sleep(1000);
 }
+//  화면이 먼저 끝나도 앱이 받은 설치 요청이 아직 돌고 있으면 끝날 때까지 기다린다 — 설치 도중에 끄면 «안 깔렸다» 가 엉뚱한 이유로 나온다.
+const pendingTools = () => {
+  const ev = readEvents();
+  return ev.filter((e) => e.kind === "ipc-start" && e.channel === TOOL_CH).length - ev.filter((e) => e.kind === "ipc" && e.channel === TOOL_CH).length;
+};
+while (!exited && Date.now() < deadline && pendingTools() > 0) { printNew(); await sleep(1000); }
 printNew();
 const timedOut = Date.now() >= deadline;
 

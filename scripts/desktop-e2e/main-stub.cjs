@@ -58,6 +58,8 @@ if (process.versions.electron && process.type === "browser") {
   ipcMain.handle = (channel, fn) => handle(channel, async (e, ...args) => {
     if (!/^lively-web:computer:/.test(channel)) return fn(e, ...args);
     const t0 = Date.now();
+    //  시작도 적는다 — 시험이 «아직 답하지 않은 설치» 를 기다렸다가 앱을 끈다(설치 도중에 끄면 판정이 엉뚱한 이유로 빨개진다).
+    if (FULL.test(channel)) write({ kind: "ipc-start", channel, args });
     try {
       const result = await fn(e, ...args);
       write(FULL.test(channel) ? { kind: "ipc", channel, args, result, ms: Date.now() - t0 } : { kind: "ipc", channel, ms: Date.now() - t0 });
