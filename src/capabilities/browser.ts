@@ -174,8 +174,9 @@ const browserStatus: Capability = {
         ...tabsPart(tabsOf[0]),
       };
     }
-    //  사람이 가장 최근에 만진 컴퓨터 하나(같은 시각이면 앞의 것) — 둘이 같이 «최근» 이면 AI 가 고를 수 없다.
-    const recentId = computers.reduce((best, c) => (c.active_at > best.active_at ? c : best), computers[0]).computer;
+    //  사람이 가장 최근에 만진 컴퓨터 하나 — 같은 시각이면 창이 앞에 있는 쪽, 그것도 같으면 앞의 것. 둘이 같이 «최근» 이면 AI 가 고를 수 없다.
+    const recentId = computers.reduce((best, c) =>
+      (c.active_at > best.active_at || (c.active_at === best.active_at && c.focused && !best.focused) ? c : best), computers[0]).computer;
     const rows = computers.map((c, i) => {
       const t = tabsPart(tabsOf[i]);
       return {
