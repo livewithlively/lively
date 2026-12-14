@@ -35,8 +35,8 @@ const norm = (p) => String(p).replace(/\\/g, "/");
 test("E1 안 골랐고 하네스가 있으면 아무것도 묻지 않는다", () => {
   assert.equal(installTarget("", ["claude"]), "");
 });
-test("E2 안 골랐고 하네스가 하나도 없으면 claude (종전 규약 보존)", () => {
-  assert.equal(installTarget("", []), "claude");
+test("E2 ★ 안 골랐으면 하네스가 하나도 없어도 아무것도 깔지 않는다(#6220 — 종전엔 claude)", () => {
+  assert.equal(installTarget("", []), "", "고르지 않은 설치가 Claude Code 를 깐다 — 터미널 한 줄 설치가 Node 와 함께 Claude Code 까지 깔던 길");
 });
 test("E3 고른 것이 이미 있으면 묻지 않는다", () => {
   assert.equal(installTarget("claude", ["claude", "codex"]), "");
@@ -292,4 +292,29 @@ test("H4 여럿이면 쉼표 목록(순서 그대로)", () => {
 test("H5 syncKit 이 «하네스 없이 진행» 에서 claude 로 바꿔치지 않는다", () => {
   assert.ok(!/harnesses\s*=\s*\[\s*"claude"\s*\]/.test(CLI), "syncKit 에 harnesses = [\"claude\"] 폴백이 남아 있다");
   assert.ok(/userInstallHarnessArgs\(harnesses\)/.test(CLI), "syncKit 이 설치기 인자를 userInstallHarnessArgs 로 만들지 않는다");
+});
+
+// ── I. #6220 — 고르지 않은 설치는 어떤 AI 도구도 깔지 않는다 ───────────────────────────────────────
+//  (상민 2026-12-14 «디폴트로 하네스 그냥 깔지말고, 가져오기에서 클로드 누르면 그때 클로드코드 깔게»)
+//  종전엔 안 골랐고 이 PC 에 AI 도구가 하나도 없으면 claude 를 깔았다 — 터미널 한 줄(`curl … | sh` → `lively setup`)이 Node · 명령어와 함께
+//  Claude Code 까지 깔던 길이다. 이제 AI 도구는 고른 것(`--harness` · LIVELY_INSTALL_HARNESS · 앱의 [연결])만 깐다.
+//  실제 설치 흐름(키트 · 이벤트 · 설치기 호출 · 서버 welcome 요청)은 lively.test.mjs ㉒ 가 픽스처 게이트웨이로 본다.
+test("I1 ★ 안 골랐고 이 PC 에 AI 도구가 하나도 없어도 깔 것은 없다", () => {
+  assert.deepEqual(M.planHarnessInstalls("", [], { known: KNOWN }).toInstall, [], "고르지 않은 설치 계획에 AI 도구가 들어 있다");
+});
+test("I2 공백 · 쉼표만 준 값도 고르지 않은 것이다", () => {
+  for (const w of [" ", ",", " , ", "\n", ",,"]) assert.deepEqual(M.planHarnessInstalls(w, [], { known: KNOWN }).toInstall, [], JSON.stringify(w));
+  assert.equal(installTarget("  \n", []), "");
+});
+test("I3 고르면 그대로 깐다 — 명시 통로는 바뀌지 않는다", () => {
+  assert.deepEqual(M.planHarnessInstalls("claude", [], { known: KNOWN }).toInstall, ["claude"]);
+  assert.deepEqual(M.planHarnessInstalls("codex,claude", ["codex"], { known: KNOWN }).toInstall, ["claude"]);
+  assert.equal(installTarget("claude", ["codex"]), "claude");
+});
+test("I4 설치 끝 안내 — Claude Code 가 없으면 까는 명령부터 · 있으면 종전 onboarding 안내만", () => {
+  const said = (claude) => { const out = []; M.setupDoneHints((l) => out.push(M.stripAnsi(l)), { claude }); return out.join("\n"); };
+  assert.match(said(false), /lively install --harness claude/, "claude 가 없는데 곧바로 lively onboarding 을 하라고 한다(그 명령은 claude 를 연다)");
+  assert.match(said(false), /lively onboarding/);
+  assert.doesNotMatch(said(true), /lively install --harness/, "claude 가 있는데 또 깔라고 한다");
+  assert.match(said(true), /lively onboarding/);
 });
