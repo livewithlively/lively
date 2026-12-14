@@ -140,3 +140,56 @@ export async function runAppAiLogin(o: {
   if (r.reason === 'unsupported') return { state: 'unsupported' };
   return failed(r);
 }
+
+// ── 연결할 때 도구만 까는 길 (#6220, 상민 2026-12-14 «디폴트로 하네스 그냥 깔지 말고, 가져오기에서 클로드 누르면 그때 클로드 코드 깔게») ──
+//  라이블리 설치가 더는 Claude Code 를 저절로 깔지 않는다(CLI installTarget). 그래서 앱 안에서 Claude 의 [연결] 을 누르면 먼저 앱에게
+//  «이 PC 에 Claude Code 가 있게» 를 청하고(computer.aiTool — 없으면 앱이 네이티브 확인 뒤에 깐다), 그다음 종전 로그인(서버가 띄우는
+//  붙여넣기)을 이어 간다. 로그인은 바뀌지 않는다 — 바뀌는 것은 «이 PC 에 그 도구가 있나» 하나다.
+//  언제 이 길인가 — 둘 다 맞을 때만: 표(APP_TOOL_KEYS)에 있는 AI · 앱이 다리를 내어 줬다(구 앱 · 브라우저엔 없다 → 종전 길 그대로).
+
+/** 연결할 때 앱이 이 PC 에 도구를 까는 AI — 데스크톱 ai-login-local.mjs 의 AI_TOOL_ON_CONNECT 와 같아야 한다(시험이 둘을 견준다). */
+export const APP_TOOL_KEYS: readonly string[] = Object.freeze(['claude']);
+
+/** 앱이 내어 주는 다리(window.livelyDesktop.computer)의 이 일에 쓰는 부분. */
+export interface AppToolBridge {
+  aiTool(o: { harness: string }): Promise<unknown>;
+  /** 앱이 도는 작업의 진행을 알린다(`{ step, text }`) — 구독 해제 함수를 돌려준다. */
+  onProgress?(cb: (p: unknown) => void): () => void;
+}
+
+/** 다리에서 이 일에 쓸 부분을 읽는다 — `aiTool` 이 함수가 아니면 null(구 앱 · 브라우저). */
+export function readAppToolBridge(computer: unknown): AppToolBridge | null {
+  if (!computer || typeof computer !== 'object') return null;
+  const c = computer as Record<string, unknown>;
+  if (typeof c.aiTool !== 'function') return null;
+  return {
+    aiTool: (c.aiTool as AppToolBridge['aiTool']).bind(c),
+    onProgress: typeof c.onProgress === 'function' ? (c.onProgress as NonNullable<AppToolBridge['onProgress']>).bind(c) : undefined,
+  };
+}
+
+/** 이 AI 의 [연결] 이 앱에게 도구를 먼저 청하나 — 표에 있는 AI 이고 다리가 있고, 사람이 «설치 없이 로그인» 을 고르지 않았을 때만. */
+export function appToolRoute(o: { key: string; bridge: unknown; skipped?: boolean }): 'ensure' | 'none' {
+  return !!o.bridge && APP_TOOL_KEYS.includes(o.key) && o.skipped !== true ? 'ensure' : 'none';
+}
+
+export type AppToolOutcome =
+  /** 이 PC 에 도구가 있다 — installed 는 이번에 깔았나(거짓 = 이미 있었다). */
+  | { state: 'ready'; installed: boolean }
+  | { state: 'cancelled' }
+  | { state: 'failed'; error: string };
+
+/**
+ * 앱에게 도구를 한 번 청하고 답을 읽는다. 던지지 않는다.
+ *  `ok === true` 만 준비됨이다 — 객체가 아니거나 칸이 빠진 답 · 다리가 던짐은 실패로 읽는다(이 PC 에 있다고 거짓말하지 않는다).
+ *  화면이 이미 사라졌으면(alive 가 거짓) 다리를 부르지 않는다.
+ */
+export async function runAppTool(o: { key: string; bridge: AppToolBridge; alive?: () => boolean }): Promise<AppToolOutcome> {
+  if (o.alive && o.alive() !== true) return { state: 'cancelled' };
+  let raw: unknown = null;
+  try { raw = await o.bridge.aiTool({ harness: o.key }); } catch (_) { raw = null; }
+  const r = readAppLoginReply(raw);
+  if (r.ok) return { state: 'ready', installed: (raw as Record<string, unknown>).installed === true };
+  if (r.cancelled) return { state: 'cancelled' };
+  return { state: 'failed', error: r.error || '이 컴퓨터에 설치하지 못했어요.' };
+}

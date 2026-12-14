@@ -112,6 +112,11 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     }),
     aiLoginCancel: () => ipcRenderer.invoke("lively-web:computer:ai-login-cancel"),
     aiLoginReopen: () => ipcRenderer.invoke("lively-web:computer:ai-login-reopen"),
+    //  (#6220) 가져오기의 [연결] 이 그 AI 도구(Claude Code)를 이 PC 에 있게 한다 — **한 칸만** 넘긴다(AI id). 로그인은 하지 않는다.
+    //   없으면 메인이 네이티브 확인 뒤에만 깐다. 있고 없음이 능력 선언이다(구 앱엔 이 함수가 없다 — 화면은 종전 길로 간다).
+    aiTool: (opts) => ipcRenderer.invoke("lively-web:computer:ai-tool", {
+      harness: opts && typeof opts.harness === "string" ? opts.harness.slice(0, 64) : null,
+    }),
     onChange: (cb) => subscribe("lively-web:computer:change", cb),
     onProgress: (cb) => subscribe("lively-web:computer:progress", cb),
   },
