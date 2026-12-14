@@ -157,7 +157,7 @@ test("C9b 부팅(me)은 «끝냈다» 는 서버의 사실이 있을 때만, 기
   for (const m of WHOAMI.matchAll(/\{ firstRun: false, pending: false, lockSession: null([^}]*)\}/g)) assert.doesNotMatch(m[1], /onboarded: true/, "모를 때의 폴백이 «끝냈다» 고 말한다");
   assert.equal([...WHOAMI.matchAll(/\{ firstRun: false, pending: false, lockSession: null/g)].length, 2);
   assert.match(FIRST_RUN, /onboarded: !!facts\.onboardedAt,/);
-  assert.match(FIRST_RUN, /if \(!memberId\) return \{ firstRun: false, pending: false, lockSession: null, onboarded: false \};/);
+  assert.match(FIRST_RUN, /if \(!memberId\) return \{ firstRun: false, pending: false, lockSession: null, onboarded: false, cardHidden: false \};/);
 });
 
 test("C9c 신호는 계정 서버의 완료 창구로, 워크스페이스를 키에 넣고, 계정 id 는 서버가 뽑는다", () => {
