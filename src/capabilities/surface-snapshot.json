@@ -4696,7 +4696,7 @@
   "input_hash": "74667b1fd9ca3fc0"
  },
  {
-  "name": "recall_quality",
+  "name": "knowledge_recall_quality",
   "scope": "memory",
   "mcp": true,
   "mutates": false,
