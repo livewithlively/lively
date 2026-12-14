@@ -505,6 +505,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const openSidebar = opts.onOpenSidebar;
   const sideBtn = openSidebar ? el('button', { class: 'sc-side', type: 'button', 'aria-label': '사이드바 열기', title: '사이드바 열기', onclick: () => openSidebar() },
     sv('svg', { viewBox: '0 0 24 24', class: 'sc-side-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M4 7h16M4 12h16M4 17h16' }))) as HTMLButtonElement : null;
+  const phoneHome = openSidebar ? el('a', { class: 'sc-phone-home', href: '#/', 'aria-label': '홈' },
+    sv('svg', { viewBox: '0 0 24 24', class: 'sc-side-ic', 'aria-hidden': 'true' },
+      sv('path', { d: 'm3 10 9-7 9 7M6 9v11h4v-5h4v5h4V9' }))) : null;
   // ★ 프로젝트 이름은 이 줄에 두지 않는다(원준님 2026-08-20) — 세션 이름을 걷어낸 것과 **같은 이유**다.
   //  그 이름은 화면에 이미 있다: 왼쪽 사이드바의 고정된 프로젝트 줄과 우패널 머리의 사실 줄(v2-sfacts). 머리줄에
   //  한 번 더 적으면 같은 말이 세 자리를 차지하고, 길면(실측: 40자 넘는 프로젝트명) 조작부까지 밀어냈다.
@@ -644,12 +647,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const head = el('div', { class: 'sc-head' + (opts.bigHead ? ' sc-head--big' : ''), 'data-ctx': 'session', 'data-sid': first.id },
     opts.bigHead
       ? el('div', { class: 'sc-head-l' },
-        sideBtn,
+        sideBtn, phoneHome,
         el('div', { class: 'sc-head-main' }, topRow, subEl))
       : el('div', { class: 'sc-head-l' },
         //  ★ 얼굴 스택은 **세션 이름 바로 오른쪽**이다(원준 2026-09-10) — «이 세션은 무엇이고 누가 보나»가
         //   한 덩어리로 읽힌다. 종전엔 오른쪽 조작부에 섞여 있어 조작 단추처럼 보였다.
-        sideBtn, dot, titleHost, facesEl, chatBadge,
+        sideBtn, phoneHome, dot, titleHost, facesEl, chatBadge,
         el('span', { class: 'sc-meta' }, runEl)),
     headR);
   placeHead();

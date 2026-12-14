@@ -31,7 +31,9 @@ import { appGlassIcon } from './glass-icon.js';
 import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub, type HubTile } from './apps.js';
 import { openMeModal } from './me-modal.js';
 import { notifyBell } from './notify-bell.js';
-import { unreadCount } from './notifications.js';
+import { onUnread, unreadCount } from './notifications.js';
+import { omniOpen } from './omni.js';
+import { phoneDock, type DockPage } from './phone-dock.js';
 import { openWorkspaceMenu, workspaceFace, workspaceInfo } from './switcher.js';
 import { openWorkspaceSettingsNow, railLitSection, railSections, setRailSection, type RailSection } from './rail.js';
 
@@ -68,8 +70,8 @@ export interface MobileChrome {
   bellBtn: HTMLElement;
   /** 폰 맨 윗줄의 [모든 앱](#5820) — 앱 찾기를 연다. 그 맨 위 「바로가기」 줄이 옛 아래 탭 바(홈 · 세션 목록 · 프로젝트 · 위키 · 나)다. 폰 밖에선 CSS 가 숨긴다. */
   appsBtn: HTMLElement;
-  /** 지금 화면이 홈인가 — 워크스페이스 타일을 다시 칠한다. (종전엔 폰 홈에서 ☰ 를 걷었다 — #5820 에서 탭 바를 걷으며 되살렸다.) */
-  setHome(on: boolean): void;
+  /** 활성 탭의 주소에 따라 워크스페이스 타일과 폰 독을 맞춘다. */
+  setRoute(route: string): void;
   /** 우측 서랍이 무엇인가 — 우패널(타임라인)인가, 칸 셸의 곁칸(자료·지식·타임라인)인가. 단추의 아이콘·이름이 따라 바뀐다(#4088 후속). */
   setAsideKind(kind: 'timeline' | 'panes'): void;
   /** 우측 서랍으로 열릴 **실제 판**(칸 셸의 곁칸) — 열 때 초점을 여기로 보낸다. null 이면 우패널(.v2-aside). */
@@ -257,8 +259,20 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   //  ⚠ .v2-mtabs 는 남는다 — [나] 판을 얹는 높이 0 의 받침이다(50-mobile.css). main.ts 잠금(#5058)도 이 이름을 읽는다.
   const tabs = el('div', { class: 'v2-mtabs' }) as HTMLElement;
   const sheet = el('div', { class: 'v2-msheet', hidden: true, role: 'dialog', 'aria-label': '나' }) as HTMLElement;
+  let dockPage: DockPage | null = null;
+  const dock = phoneDock((page) => {
+    closeAll();
+    switch (page) {
+      case 'home': onSectionTap('home'); break;
+      case 'apps': openLaunchpad(); break;
+      case 'projects': setRailSection('proj', { navigate: true }); break;
+      case 'inbox': location.hash = '#/inbox'; break;
+      case 'search': omniOpen(); break;
+    }
+  });
   bindDrag(sheet, 'y', 1, () => sheet.querySelector('.v2-msheet-list'), () => sheetOpen);
-  tabs.append(sheet);
+  tabs.append(dock.el, sheet);
+  onUnread(paintTabs);
   function onSectionTap(sec: RailSection): void {
     if (!isPhone()) return;
     //  홈은 **화면**이다(목록이 아니라) — 그 화면으로 간다. 이미 그 구역이면 setRailSection 이 changed=false 라
@@ -320,7 +334,13 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     const t = e.target as HTMLElement | null;
     if (t && t.closest && t.closest('a[href]')) closeAll();
   });
-  function paintTabs(): void { sheet.hidden = !sheetOpen; }
+  function paintTabs(): void {
+    sheet.hidden = !sheetOpen;
+    const on = isPhone() && dockPage !== null && !open && !sheetOpen;
+    dock.el.hidden = !on;
+    root.classList.toggle('phone-has-dock', on);
+    if (on) dock.sync(dockPage, unreadCount());
+  }
   //  앱 찾기 「바로가기」 줄(#5820) — 폰에서만 선다. 칸을 누르면 앱 찾기를 닫고 종전 탭과 같은 일을 한다.
   setLaunchpadHub((): HubTile[] | null => {
     if (!isPhone()) return null;
@@ -351,7 +371,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const onMq = (): void => { if (!mq.matches) closeAll(); placeStrip(); for (const fn of [...changeFns]) { try { fn(); } catch (_) { /* 한 구독이 넘어져도 나머지는 간다 */ } } };
   if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMq); else (mq as any).addListener(onMq);
   //  폰 문턱을 벗어나면 [나] 판도 접는다 — 탭 바가 사라지는데 판만 떠 있으면 닫을 길이 없다.
-  const onPmq = (): void => { if (!pmq.matches && sheetOpen) closeAll(); };
+  const onPmq = (): void => { if (!pmq.matches && sheetOpen) closeAll(); else paintTabs(); };
   if (typeof pmq.addEventListener === 'function') pmq.addEventListener('change', onPmq); else (pmq as any).addListener(onPmq);
 
   return {
@@ -381,9 +401,13 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     },
     setAsideTarget(target: HTMLElement | null): void { asideTarget = target; if (target) bindDrag(target, 'x', 1, () => null, () => open === 'aside' && asideTarget === target); },
     onChange(fn: () => void): () => void { changeFns.add(fn); return () => { changeFns.delete(fn); }; },
-    syncTabs(): void { paintTabs(); },   // 구역 칸은 앱 찾기를 열 때마다 새로 짓는다(#5820) — 여기선 [나] 판만 맞춘다
+    syncTabs(): void { paintTabs(); },
     menuBtn, asideBtn, wsBtn, bellBtn, appsBtn,
-    setHome(_on: boolean): void {
+    setRoute(route: string): void {
+      const [first, second] = route.replace(/^#\/?/, '').split('?')[0].split('/');
+      dockPage = !first ? 'home' : first === 'inbox' ? 'inbox'
+        : first === 'projects2' || (first === 'app' && second === 'projects2') ? 'projects' : null;
+      paintTabs();
       paintWs();   // 워크스페이스 이름 · 얼굴은 설정 모달에서 바뀔 수 있다 — 화면을 옮길 때마다 다시 칠한다(싸다)
     },
   };
