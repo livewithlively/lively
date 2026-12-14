@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 // 데스크톱 앱 e2e — 가져오기에서 Claude [연결] 을 누르면 이 PC 에 Claude Code 가 깔리고 로그인 걸음으로 이어지는가 (#6220).
+//  (#6237 2026-12-15) 앱 안의 [연결] 은 이제 **이 PC 에 로그인**한다(aiPcLogin — 상민 «AI 로그인은 PC 에 한 번 · 서버 로그인을 시키지 않는다»).
+//   그래서 «설치 → 서버 로그인 붙여넣기» 가 아니라 «설치 → 이 PC 의 브라우저 로그인(claude auth login)» 을 본다. CI 에는 브라우저에서
+//   끝낼 사람이 없으므로 그 단계에 닿으면 앱이 받은 로그인 주소(다시 열기)를 확인하고 멈춘다 — 멈추라 했을 때 «취소» 로 답하면
+//   진짜 CLI 가 터미널 없이(앱과 같은 자리에서) 브라우저를 기다리고 있었다는 뜻이다.
 //
 // 왜 있나 (상민 2026-12-15 «애초에 이런 건 자동 테스트화 못 함? 언제까지 일일이 사람이나 AI 가 확인하냐»)
 //  앱 다리 · 네이티브 확인 창 · 명령어 설치 · 공급사 설치기 · 화면이 한 줄로 이어지는지는 단위 시험이 원리적으로 못 본다 —
@@ -42,8 +46,10 @@ if (!SAFE && !CI_OK) {
 }
 
 const INSTALL_TITLE = "Claude Code를 설치할까요?";
-const INSTALL_WHY = "Claude를 이 컴퓨터에서 쓰려면 Claude Code가 필요합니다.";
+const INSTALL_WHY = "Claude 로그인에 Claude Code가 필요합니다.";   // (#6237) 이 PC 로그인 길의 확인 창(computer-bridge aiToolInstallConfirmSpec)
 const TOOL_CH = "lively-web:computer:ai-tool";
+const PC_CH = "lively-web:computer:ai-pc-login";   // (#6237) [연결] 이 부르는 다리 — 설치도 이 안에서 한다
+const CLAUDE_ORIGIN = "https://claude.ai";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
 const j = (v) => JSON.stringify(v);
@@ -88,7 +94,7 @@ catch { console.error("일렉트론이 없습니다 — 먼저 (cd desktop && np
 // ── 시험용 게이트웨이 · 화면 ──────────────────────────────────────────────────
 const plan = SAFE
   ? { steps: [{ id: "cancel", expect: "cancelled", timeoutMs: 90_000 }] }
-  : { steps: [{ id: "first", expect: "paste", timeoutMs: 15 * 60_000 }, { id: "again", expect: "paste", timeoutMs: 90_000 }] };
+  : { steps: [{ id: "first", expect: "login", timeoutMs: 15 * 60_000 }, { id: "again", expect: "login", timeoutMs: 3 * 60_000 }] };
 const gw = await startFixtureGateway({ root: ROOT, box: BOX, token: TOKEN, page: buildPage({ root: ROOT, plan }) });
 console.log(`게이트웨이 ${gw.url} · 계정 서버 자리 ${gw.cloudUrl} · 홈 ${HOME} · 기록 ${OUT}`);
 
@@ -136,6 +142,8 @@ try {
       if (e.kind === "dialog") console.log(`  [앱 ${at}] 확인 창 «${e.message}» → ${e.buttons[e.response] ?? e.response}`);
       else if (e.kind === "ipc" && e.result !== undefined) console.log(`  [앱 ${at}] 다리 ${e.channel.replace("lively-web:computer:", "")} ${j(e.args)} → ${j(e.result)} (${secs(e.ms)})`);
       else if (e.kind === "ipc" && e.error) console.log(`  [앱 ${at}] 다리 ${e.channel} 오류 ${e.error}`);
+      //  브라우저 열기는 출처만 찍는다 — 로그인 주소의 state · code_challenge 를 CI 로그에 남기지 않는다(기록 파일에는 있다).
+      else if (e.kind === "open-external") console.log(`  [앱 ${at}] 브라우저 열기(막음) ${(() => { try { return new URL(e.url).origin; } catch { return "?"; } })()}`);
       else if (e.kind !== "ipc" && e.kind !== "ipc-start") console.log(`  [앱 ${at}] ${e.kind} ${j({ ...e, t: undefined, kind: undefined })}`);
     }
     seenEvents = ev.length;
@@ -150,7 +158,8 @@ try {
   //  화면이 먼저 끝나도 앱이 받은 설치 요청이 아직 돌고 있으면 끝날 때까지 기다린다 — 설치 도중에 끄면 «안 깔렸다» 가 엉뚱한 이유로 나온다.
   const pendingTools = () => {
     const ev = readEvents();
-    return ev.filter((e) => e.kind === "ipc-start" && e.channel === TOOL_CH).length - ev.filter((e) => e.kind === "ipc" && e.channel === TOOL_CH).length;
+    const mine = (e) => e.channel === TOOL_CH || e.channel === PC_CH;
+    return ev.filter((e) => e.kind === "ipc-start" && mine(e)).length - ev.filter((e) => e.kind === "ipc" && mine(e)).length;
   };
   while (!exited && Date.now() < deadline && pendingTools() > 0) { printNew(); await sleep(1000); }
   printNew();
@@ -173,14 +182,20 @@ const installAsks = dialogs.filter((e) => e.message === INSTALL_TITLE);
 const toolDone = events.filter((e) => e.kind === "ipc" && e.channel === TOOL_CH);
 const toolCalls = events.filter((e) => e.kind === "ipc-start" && e.channel === TOOL_CH)
   .map((s) => toolDone.find((d) => d.id === s.id) || { ...s, kind: "ipc", result: undefined, pending: true });
+//  (#6237) 이 PC 로그인 다리 — 같은 짝짓기.
+const pcDone = events.filter((e) => e.kind === "ipc" && e.channel === PC_CH);
+const pcCalls = events.filter((e) => e.kind === "ipc-start" && e.channel === PC_CH)
+  .map((s) => pcDone.find((d) => d.id === s.id) || { ...s, kind: "ipc", result: undefined, pending: true });
+const opened = events.filter((e) => e.kind === "open-external").map((e) => { try { return new URL(e.url).origin; } catch { return null; } });
+const cancelSent = (id) => gw.reports.find((r) => r.kind === "cancel-sent" && r.id === id);
 const boot = gw.reports.find((r) => r.kind === "boot");
 const stepOf = (id) => gw.reports.find((r) => r.kind === "step" && r.id === id);
 const done = gw.reports.find((r) => r.kind === "done");
 const fatal = gw.reports.find((r) => r.kind === "fatal");
 const claudeStarts = gw.starts.filter((s) => s.harness === "claude");
 
-//  --safe 인데 앱이 이 PC 의 Claude Code 를 찾았다(묻지 않고 «이미 있음») — 설치 길을 못 봤으니 판정하지 않는다.
-if (SAFE && !installAsks.length && toolCalls[0] && toolCalls[0].result && toolCalls[0].result.ok === true && toolCalls[0].result.installed === false) {
+//  --safe 인데 앱이 이 PC 의 Claude Code 를 찾았다(묻지 않고 곧바로 로그인 단계) — 설치 길을 못 봤으니 판정하지 않는다.
+if (SAFE && !installAsks.length && stepOf("cancel") && stepOf("cancel").outcome === "login") {
   console.log("\n이 PC 에 이미 Claude Code 가 있어 앱이 묻지 않고 넘어갔습니다(앱은 로그인 셸의 PATH 로 찾습니다).\n"
     + "설치 길은 Claude Code 가 없는 PC 나 CI(desktop-e2e 워크플로)에서 보세요.");
   await gw.close();
@@ -192,8 +207,8 @@ const rows = [];
 const check = (id, label, ok, detail = "") => { rows.push({ id, label, ok: !!ok, detail }); if (!ok) failed++; };
 
 check("R0", "앱 메인에 시험 장치(main-stub)가 실렸다", events.some((e) => e.kind === "stub-loaded"), `기록 ${events.length}줄`);
-check("R1", "앱 창이 시험 페이지를 워크스페이스로 싣고 토큰 · 도구 다리를 받았다",
-  boot && boot.token === true && boot.bridge && boot.bridge.aiTool === "function", j(boot && { token: boot.token, bridge: boot.bridge, origin: boot.origin }));
+check("R1", "앱 창이 시험 페이지를 워크스페이스로 싣고 토큰 · 이 PC 로그인 다리(aiPcLogin)를 받았다",
+  boot && boot.token === true && boot.bridge && boot.bridge.aiPcLogin === "function", j(boot && { token: boot.token, bridge: boot.bridge, origin: boot.origin }));
 check("R2", `설치 확인 창이 한 번 떴다 — «${INSTALL_TITLE}» · 이유 «${INSTALL_WHY}» · [설치]/[취소]`,
   installAsks.length === 1 && installAsks[0].detail.includes(INSTALL_WHY) && j(installAsks[0].buttons) === j(["설치", "취소"]),
   j(dialogs.map((d) => ({ message: d.message, buttons: d.buttons, response: d.response }))));
@@ -203,15 +218,17 @@ check("R3", "시험이 고르지 않은 확인 창은 하나도 승인하지 않
 
 if (SAFE) {
   const s = stepOf("cancel");
-  check("S1", "[취소] → 다리가 «취소» 로 답했다", toolCalls[0] && toolCalls[0].result && toolCalls[0].result.ok === false && toolCalls[0].result.cancelled === true, j(toolCalls.map((c) => c.result)));
+  check("S1", "[취소] → 이 PC 로그인 다리가 «취소» 로 답했다", pcCalls[0] && pcCalls[0].result && pcCalls[0].result.ok === false && pcCalls[0].result.cancelled === true, j(pcCalls.map((c) => c.result)));
   check("S2", "서버 로그인을 시작하지 않았다 · 화면이 취소했다는 말과 [다시 시도] 를 보였다", claudeStarts.length === 0 && s && s.outcome === "cancelled", j({ starts: claudeStarts.length, step: s && { outcome: s.outcome, view: s.view } }));
   check("S3", "이 PC 에 아무것도 깔지 않았다(명령어 · Claude Code)", !existsSync(join(LV, "lib", "lively.mjs")) && !findHarnessBin({ id: "claude", exists: existsSync, env: baseEnv, home: HOME }),
     j(existsSync(LV) ? readdirSync(LV) : []));
 } else {
   const first = stepOf("first"), again = stepOf("again");
-  const c1 = toolCalls[0], c2 = toolCalls[1];
-  check("I1", "처음 [연결] — 다리가 {ok:true, installed:true} 로 답했다(확인 → 설치 → 실행 파일 확인)",
-    c1 && c1.result && c1.result.ok === true && c1.result.installed === true, j(c1 && { result: c1.result, ms: c1.ms }));
+  const c1 = pcCalls[0], c2 = pcCalls[1];
+  const s1 = cancelSent("first"), s2 = cancelSent("again");
+  check("I1", "처음 [연결] — 이 PC 로그인 다리 {harness:claude} → 설치 확인 창(승인) → 설치 → 이 PC 의 브라우저 로그인 단계",
+    c1 && j(c1.args) === j([{ harness: "claude" }]) && first && first.outcome === "login" && installAsks.length === 1 && !toolCalls.length,
+    j({ args: c1 && c1.args, outcome: first && first.outcome, phases: first && first.view && first.view.phases, asks: installAsks.length, toolCalls: toolCalls.length }));
   // 앱이 찾은 것과 따로 — 공급사 설치기의 자리에서 찾고 진짜로 실행해 본다. 윈도우의 .cmd 는 셸 없이 못 띄운다(Node 가 거부한다).
   const bin = findHarnessBin({ id: "claude", exists: existsSync, env: process.env, home: HOME });
   const verEnv = { ...inherited, CLAUDE_CONFIG_DIR: join(HOME, ".claude") };
@@ -220,12 +237,13 @@ if (SAFE) {
       : spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 120_000, env: verEnv });
   check("I2", "Claude Code 가 이 PC 에 실제로 깔렸고 실행된다(claude --version)", !!bin && ver && ver.status === 0 && /\d+\.\d+/.test(ver.stdout || ""),
     j({ bin, status: ver && ver.status, out: ver && String(ver.stdout || ver.stderr || "").trim().slice(0, 120) }));
-  check("I3", "설치가 끝난 **뒤에** Claude 서버 로그인을 시작했고 화면이 붙여넣기 걸음에 닿았다",
-    first && first.outcome === "paste" && c1 && claudeStarts[0] && claudeStarts[0].t >= c1.t,
-    j({ step: first && { outcome: first.outcome, ms: first.ms, view: first.view }, tool: c1 && c1.t, start: claudeStarts[0] && claudeStarts[0].t }));
-  check("I4", "다시 [연결] — 확인 창 없이 {ok:true, installed:false} → 서버 로그인 → 붙여넣기",
-    again && again.outcome === "paste" && c2 && c2.result && c2.result.ok === true && c2.result.installed === false && installAsks.length === 1 && claudeStarts.length >= 2 && claudeStarts[1].t >= c2.t,
-    j({ step: again && { outcome: again.outcome, ms: again.ms }, result: c2 && c2.result, asks: installAsks.length, starts: claudeStarts.length }));
+  check("I3", "★ 진짜 CLI 가 터미널 없이 브라우저 로그인을 기다렸다 — 앱이 claude.ai 로그인 주소를 받았고(다시 열기) 멈추라 하니 «취소» 로 답했다",
+    s1 && s1.reopen && s1.reopen.ok === true && opened.includes(CLAUDE_ORIGIN) && c1 && c1.result && c1.result.ok === false && c1.result.cancelled === true,
+    j({ reopen: s1 && s1.reopen, tries: s1 && s1.tries, opened, result: c1 && c1.result }));
+  check("I4", "다시 [연결] — 확인 창 없이 곧바로 이 PC 의 브라우저 로그인 단계 → 멈춤 «취소»",
+    again && again.outcome === "login" && c2 && c2.result && c2.result.cancelled === true && installAsks.length === 1 && s2 && s2.reopen && s2.reopen.ok === true,
+    j({ outcome: again && again.outcome, phases: again && again.view && again.view.phases, result: c2 && c2.result, asks: installAsks.length, reopen: s2 && s2.reopen }));
+  check("I5", "★ 서버(중앙 컴퓨터) 로그인은 한 번도 시작하지 않았다 — [연결] 은 이 PC 에 로그인한다", claudeStarts.length === 0, j({ starts: claudeStarts.length }));
 }
 check("R9", "화면 오류 없음 · 제한 시간 안에 끝났다", !fatal && done && done.errors.length === 0 && !timedOut, j({ fatal: fatal && fatal.message, errors: done && done.errors, timedOut }));
 
