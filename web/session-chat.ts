@@ -21,6 +21,7 @@
 import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replaceKids, spin12, state, sv, toast, TOKEN_KEY } from './core.js';
 import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = 초대 명단(보는 사람은 진하게)
 import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
+import { safeAreaBottomPx } from './lib/safe-area.js';   // #6197 — 액자 안 터미널에 아래 시스템 막대 높이를 넘긴다
 import { isIdLabel, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
 import { livWorkWhy, taskMarkOf } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
@@ -1374,6 +1375,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //  #4996 — 액자 안의 손길(치기·누르기·휠)은 부모 창에 안 올라온다 — 같은 출처라 여기서 받아 «보고 있다» 의 재료로 알린다(v2/presence.ts activeNow).
     const fr = termFrame;
     fr.addEventListener('load', () => {
+      syncTermSafeArea();
       try {
         const w = fr.contentWindow;
         if (w) for (const t of ['keydown', 'pointerdown', 'wheel', 'touchstart']) w.addEventListener(t, noteActivity, { capture: true, passive: true });
@@ -1721,6 +1723,17 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (m.paneShell === true || m.paneShell === false) { paneShell = m.paneShell; paintShellBar(); }
   };
   window.addEventListener('message', onTermMsg);
+  //  #6197 — 휴대폰 앱(안드로이드 웹뷰 140+ · Capacitor SystemBars «native» + viewport-fit=cover)은 시스템 막대 밑까지 그리고, 막대 높이는
+  //   env(safe-area-inset-*) 로 **바깥 문서에만** 준다(상민 갤럭시 실측 2026-12-14: 액자 안 터미널의 아래 입력 줄이 내비 막대 밑에 깔렸다 —
+  //   바깥 화면의 맨 윗줄은 멀쩡했다). 바깥이 잰 아래 값을 액자 문서의 --sa-b 로 넘긴다 — 터미널이 그만큼 입력 줄을 띄운다(terminal.html #mdock).
+  //   액자가 막대 밑까지 그대로 깔리니 화면은 위아래로 꽉 찬다(막대 자리도 입력 줄 바탕색이다). 키보드가 뜨고 지면 크기가 바뀌어 다시 잰다.
+  const syncTermSafeArea = (): void => {
+    try {
+      const root = termFrame?.contentDocument?.documentElement;
+      if (root) root.style.setProperty('--sa-b', `${safeAreaBottomPx()}px`);
+    } catch { /* 다른 출처의 액자면 못 넣는다 — 그쪽은 제 env() 를 쓴다 */ }
+  };
+  window.addEventListener('resize', syncTermSafeArea);
 
   // ── [⋯] — 겉에 두기엔 가끔 쓰는 것들. 열 때마다 지금 상태로 다시 그린다(보기 전환 라벨이 모드를 따른다). ──
   // 휴지통으로 보내기(#3778, 원준 2026-09-20 «삭제 경로는 전부 휴지통으로») — 종전엔 이 자리가 [대화 기록 완전 삭제]였다:
@@ -3776,7 +3789,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     viewMode() { return viewNow(); },
     reshown() { reshown(); },
     revivedHere() { return !destroyed && revivedAt > 0 && Date.now() - revivedAt < REVIVE_TRUST_MS && !goneByFrame; },
-    destroy() { destroyed = true; if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead); duoClose?.(); live?.destroy(); tasksDock?.destroy(); window.removeEventListener('message', onTermMsg); view.destroy(); },
+    destroy() { destroyed = true; if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead); duoClose?.(); live?.destroy(); tasksDock?.destroy(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
   };
 }
 

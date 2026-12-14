@@ -466,16 +466,17 @@
   #v2-root.has-topbar.m-side:has(.v2-main .sc-wrap) > .v2-side { --v2-tb-h: 48px; }
   #v2-root:has(.v2-main .sc-wrap.sc-kb) > .v2-mtabs { display: none; }
   .sc-wrap { position: relative; }
-  .sc-wrap > .sc-head { position: absolute; z-index: 6; top: 6px; left: 6px; right: 6px; padding: 0; min-height: 0; border: 0; background: none;
+  /* #6197 — 휴대폰 앱(안드로이드 웹뷰 140+)은 상태 표시줄 밑까지 그린다 — 떠 있는 머리줄은 그 높이(env)만큼 내린다(바깥 문서는 값을 받는다). */
+  .sc-wrap > .sc-head { position: absolute; z-index: 6; top: calc(6px + env(safe-area-inset-top, 0px)); left: 6px; right: 6px; padding: 0; min-height: 0; border: 0; background: none;
     overflow: visible; pointer-events: none; justify-content: space-between; gap: 8px; flex-wrap: nowrap; }
   .sc-wrap > .sc-head > .sc-head-l, .sc-wrap > .sc-head > .sc-head-r { pointer-events: auto; background: color-mix(in srgb, var(--bg) 88%, transparent);
     -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-radius: 999px; border: 1px solid var(--line); box-shadow: 0 2px 12px rgba(20, 33, 58, .16); }
   .sc-wrap > .sc-head > .sc-head-l { flex: 0 1 auto; min-width: 0; gap: 4px; padding: 0 12px 0 0; }
   .sc-wrap > .sc-head > .sc-head-r { flex: none; gap: 2px; padding: 1px 3px; }
   /* 떠 있는 단추가 가리는 자리 — 이어서 여는 중 같은 안내 줄은 그 아래로 내린다. */
-  .sc-wrap > .sc-wait { margin-top: 56px; }
+  .sc-wrap > .sc-wait { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
   /* #4940 — 터미널을 볼 때 머리줄 아래로 옮긴 리브 물음 카드도 같은 이유로 내린다(바로 위 안내 줄이 보이면 그 줄이 이미 내려 준다). */
-  .sc-wrap > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: 56px; }
+  .sc-wrap > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
   .sc-wrap .sc-titlebox { min-width: 0; flex: 0 1 auto; }
   .sc-wrap button.sc-title, .sc-wrap .sc-title { font-size: 15.5px; }
   .sc-wrap .sc-title-pen { display: none; }
