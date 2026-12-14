@@ -557,7 +557,7 @@ interface RowOpts {
   /** 압정·× 를 그리나. **목록의 성질**이 정한다(아래 renderSessions 머리말) — 행의 성질이 아니다. */
   pin?: boolean;
   close?: boolean;
-  /** 「고정」 세션 카드: 상태점은 아이콘 위, 압정과 더보기는 오른쪽 한 칸을 쓴다. */
+  /** 「고정」 세션 카드: 상태점과 더보기 단추가 같은 칸을 쓴다. */
   pinnedMenu?: boolean;
 }
 let pinnedMenuOutsideBound = false;
@@ -584,7 +584,7 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
   const act = inst.close;
   const canClose = o.close !== false && act !== null;
   const pinRail = !!o.pinnedMenu;
-  const pinnedMenu = pinRail && (canPin || canClose);
+  const pinnedMenu = pinRail && canClose;
   if (pinnedMenu) bindPinnedMenuOutside();
   //  ★ 내 세션 줄의 단추는 둘이다(#3870, 원준 2026-10-05): **✓ 완료**(목록에서 내리고 태스크를 끝낸다 — 종전 × 의 자리) ·
   //   **휴지통**(도는 세션이면 멈추고 버린다). 종전엔 × 하나였고 휴지통은 지난 세션 줄에만 있어, 잘못 만든 세션을 버리려면
@@ -624,7 +624,7 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
           role: 'img', 'aria-label': inst.status.label })
       : null,
     //  압정 — 고른 것만 맨 위로(#1954). 호버·고정 상태에서만 보인다(늘 보이면 행마다 단추 둘이 늘어선다).
-    !canPin ? null : el('button', { class: 'v2-app-inst-pin' + (inst.pinned ? ' on' : ''), type: 'button', tabindex: pinnedMenu ? '-1' : null, 'aria-pressed': String(!!inst.pinned),
+    !canPin ? null : el('button', { class: 'v2-app-inst-pin' + (inst.pinned ? ' on' : ''), type: 'button', 'aria-pressed': String(!!inst.pinned),
       'aria-label': inst.pinned ? `「${inst.title}」 고정 해제` : `「${inst.title}」 위에 고정`,
       title: inst.pinned ? '고정 해제' : '위에 고정 — 맨 위로 올려 둡니다',
       onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); toggleAppPin(inst.id, e); } },   // 사건을 넘긴다 — 포인터인지 키보드인지 가르려고(Emil 안 04)
@@ -660,17 +660,13 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
       } },
       el('summary', { 'aria-label': `「${inst.title}」 더 보기`, title: '더 보기', text: '⋯' }),
       el('div', { class: 'v2-app-inst-menu' },
-        canPin ? el('button', { type: 'button',
-          onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); toggleAppPin(inst.id, e); } },
-          sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: PIN_NEEDLE }), sv('path', { d: PIN_BODY })),
-          el('span', { text: inst.pinned ? '고정 해제' : '위에 고정' })) : null,
         acts ? el('button', { type: 'button',
           onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); doDone(acts); } },
           sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.check })), el('span', { text: '완료' })) : null,
         acts ? el('button', { class: 'danger', type: 'button',
           onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); void doTrash(acts); } },
           sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.trash })), el('span', { text: '휴지통으로' }))
-          : !canClose ? null : el('button', { class: act?.kind === 'trash' ? 'danger' : '', type: 'button',
+          : el('button', { class: act?.kind === 'trash' ? 'danger' : '', type: 'button',
               text: act ? act.label : '목록에서 치우기',
               onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); if (act) act.run(); else hooks.onCloseInstance?.(inst.id); } }))) : null,
     //  ⚠ 한 줄 모드(#2033)에서는 둘째 줄을 **만들지 않는다** — 숨기기(display:none)로 두면 빈 그리드 행이 남아

@@ -864,25 +864,27 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2-home-cards .v2-pg--rows .v2-app-inst-ask, .v2-home-cards .v2-pg--rows .v2-app-inst-pj { line-height: 16px; }
 /* 「고정」 세션 카드의 둘째 줄 = 소속 프로젝트(카드 머리가 없으니 줄이 소속을 말한다). 마지막 말 줄과 같은 기둥에 선다. */
 .v2-app-inst-pj { grid-column: 1 / 3; grid-row: 2; min-width: 0; margin-left: 26px; align-self: center; display: flex; align-items: center; gap: 5px; }
-/* #5577 — 상태점은 말풍선 우상단, 오른쪽은 압정/더보기 한 칸이다. */
-.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu { grid-template-columns: minmax(0, 1fr) 22px; column-gap: 4px; }
+/* #5577 — 고정 세션의 프로젝트명은 둘째 줄에 둔다. 오른쪽은 상태/더보기, 압정 순서의 두 칸이다.
+   상태 점이 없는 줄도 같은 칸을 비우고, 호버 시 점을 숨기고 압정을 왼칸으로, ⋯를 오른칸으로 옮긴다. */
+.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu { grid-template-columns: minmax(0, 1fr) 22px 22px; column-gap: 4px; }
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-open,
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:hover .v2-app-inst-open,
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:focus-within .v2-app-inst-open { padding-right: 0; }
-.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-pin.on { position: static; grid-column: 2; grid-row: 1; justify-self: center; align-self: center; margin: 0; }
-.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-st { grid-area: auto; position: absolute; left: 21px; top: 4px; margin: 0; visibility: visible; box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-pin.on { position: static; grid-column: 3; grid-row: 1; justify-self: center; align-self: center; margin: 0; }
+.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-st { grid-column: 2; grid-row: 1; justify-self: center; margin: 0; }
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-pj { grid-column: 1; overflow: hidden; }
-/* 선택·열린 메뉴·닫기 없는 줄에서도 상태를 계속 보여준다. */
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu.on:not(:hover):not(:focus-within) .v2-app-inst-st { visibility: visible; }
-.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:has(.v2-app-inst-more[open]) .v2-app-inst-st { visibility: visible; }
-.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:not(.v2-app-inst--has-menu):hover .v2-app-inst-st { visibility: visible; }
-
-.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-more { grid-column: 2; grid-row: 1; align-self: center; justify-self: center; position: relative; width: 22px; height: 22px; display: none; }
+.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-more { grid-column: 3; grid-row: 1; align-self: center; justify-self: center; position: relative; width: 22px; height: 22px; display: none; }
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:is(:hover, :focus-within) .v2-app-inst-more,
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-more[open] { display: block; }
-.v2-home-cards .v2-pg--pins .v2-app-inst--has-menu:is(:hover, :focus-within) .v2-app-inst-pin,
-.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:has(.v2-app-inst-more[open]) .v2-app-inst-pin { visibility: hidden; }
+.v2-home-cards .v2-pg--pins .v2-app-inst--has-menu:is(:hover, :focus-within) .v2-app-inst-st,
+.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:has(.v2-app-inst-more[open]) .v2-app-inst-st { visibility: hidden; }
+.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:not(.v2-app-inst--has-menu):hover .v2-app-inst-st { visibility: visible; }
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:has(.v2-app-inst-more[open]) { z-index: 5; }
+.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:has(.v2-app-inst-more[open]) .v2-app-inst-pin { visibility: visible; }
+.v2-home-cards .v2-pg--pins .v2-app-inst--has-menu:is(:hover, :focus-within) .v2-app-inst-pin.on,
+.v2-home-cards .v2-pg--pins .v2-app-inst--has-menu:has(.v2-app-inst-more[open]) .v2-app-inst-pin.on { grid-column: 2; }
+
 .v2-app-inst-more summary { list-style: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 6px; color: var(--muted-head); font-size: 18px; line-height: 1; cursor: pointer; }
 .v2-app-inst-more summary::-webkit-details-marker { display: none; }
 .v2-app-inst-more summary:hover { background: var(--bg-punch); color: var(--ink); }
@@ -893,8 +895,9 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2-app-inst-menu button:hover { background: var(--bg-tint); color: var(--ink); }
 .v2-app-inst-menu button.danger { color: var(--coral-text); }
 @media (hover: none) {
+  .v2-home-cards .v2-pg--pins .v2-app-inst--has-menu .v2-app-inst-pin.on { grid-column: 2; }
   .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-more { display: block; }
-  .v2-home-cards .v2-pg--pins .v2-app-inst--has-menu .v2-app-inst-pin { visibility: hidden; }
+  .v2-home-cards .v2-pg--pins .v2-app-inst--has-menu .v2-app-inst-st { visibility: hidden; }
 }
 /* 세션별 축 둘째 줄 끝의 소속 — 마지막 말이 먼저 자리를 갖고, 좁으면 이쪽이 먼저 잘린다. */
 .v2-app-inst-askp { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-2); }
