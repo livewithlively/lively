@@ -404,7 +404,7 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
 }
 
 //  이 앱에 대한 모든 것이 여기 있다 — 두 얼굴의 상태 · 범위 · 방식 · 해제.
-export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null } = {}): Promise<void> {
+export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null; aiVia?: ((provider: 'chatgpt') => void) | null } = {}): Promise<void> {
   //  먼저 읽고 나서 앱을 찾는다 — 이 키가 표에 없는 커넥터일 수 있고, 그건 서버 응답에만 있다.
   host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), skeleton('연결 상태를 불러오는 중')));
   let v: SvcView;
@@ -676,6 +676,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   const parts = connApp ? routeParts(connApp, {
     startAppConnect, toCollect, openToken: svc.token ? () => openToken(svc, reload) : null, reload, canManage: isAdmin,
     aiConnect: opts.ai ? () => opts.ai!.connect() : null,
+    aiVia: opts.aiVia ?? null,   // (#5999) ChatGPT 길의 [ChatGPT 로 연결] — 이미 이어진 앱의 상세에도 온다(opts.ai 와 따로)
   }) : null;
   //  «지식으로 정리» — 이 앱의 정리 규칙(증류기)이 있을 때만 줄이 선다. 워크스페이스 설정이라 관리 권한이 있는 사람만 켜고 끈다.
   const distillHost = el('div');
@@ -687,6 +688,8 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   if (collect.quiet) scopeBox.hidden = true;   // 지금 켤 수 없는 줄 — 빈 범위 칸을 펴 보이지 않는다
   const moreKids: HTMLElement[] = [];
   if (parts?.claude) moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '내 Claude 계정으로 모으기' }), parts.claude.node));
+  //  (#5999) ChatGPT 길 — «모으기» 라 하지 않는다(아직 연결까지만 된다 — 칸 안의 «준비 중» 한 줄이 말한다).
+  if (parts?.chatgpt) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-chatgpt' }, el('b', { class: 'cn-more-h', text: '내 ChatGPT 계정에 연결하기' }), parts.chatgpt.node));
   moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '누가 보나요' }), whos));
   if (outbound) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-out' }, el('b', { class: 'cn-more-h', text: svc.key === 'notion' ? '우리 위키를 노션으로 내보내기' : '우리 프로젝트를 ClickUp으로 내보내기' }), outbound));
   if (bridgeBox) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-bridge' }, el('b', { class: 'cn-more-h', text: '슬랙에서 앱 부르기' }), bridgeBox));

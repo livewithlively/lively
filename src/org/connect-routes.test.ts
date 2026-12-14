@@ -1,7 +1,7 @@
 // 외부 앱 연결 «길» 판정(org/connect-routes.ts) — 사양 R1~R18(#4970 — 설계 지식 onboarding-single-flow-connect-in-own-ai-4970 의 «길» 절).
 //  실행: npm run build && node dist/org/connect-routes.test.js
 import assert from "node:assert/strict";
-import { decideRoutes, pickMemberTokenRoute, type AppRouteFacts, type RouteState } from "./connect-routes.js";
+import { chatgptRoute, chatgptRouteState, decideRoutes, pickMemberTokenRoute, type AppRouteFacts, type RouteState } from "./connect-routes.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
@@ -174,6 +174,102 @@ t("R18 서버에 Claude 로그인이 없으면(마지막 확인 not-logged-in) a
   //  추천은 그대로 — 로그인은 그 길의 첫 걸음일 뿐 길을 막지 않는다.
   const d = decideRoutes({ app: app({ ready: false, heldBy: "lively" }), ai: { aiApp: "slack", policy: "allowed", mine: null, login: false } });
   assert.equal(d.routes[d.recommended]!.kind, "ai");
+});
+
+// ── (#5999 · 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도») ChatGPT 길 — 연결까지만 ──
+// 엣지 표(chatgpt 사실 × 앞 길 → 길 목록 · 권하는 길):
+//  C1 chatgpt 사실 없음(스위치 꺼짐 · 길을 여는 앱이 아님)          → 결과 전체가 이 길이 생기기 전과 같다 · provider 칸이 어디에도 없다
+//  C2 사실 있음 · 기록 없음                                        → 맨 뒤에 ai/chatgpt «connect» · 화면 주소 · 로그인 없음이면 needs chatgpt_login
+//  C3 기록 connected / needs-auth · failed / unknown · pending     → connected / reconnect / connect — ★ 어느 입력에도 collecting 은 없다
+//  C4 앞 길들 · 권하는 길 · 막힌 길 · 숨긴 길은 chatgpt 사실과 무관하게 같다(전 조합) — ChatGPT 길은 권하는 길이 되지 않는다
+//  C5 정책 blocked / unknown                                       → off + 왜 · 열 주소를 싣지 않는다
+//  C6 Claude 길은 provider 칸을 싣지 않는다(종전 꼴 그대로)
+//  C7 구성원 토큰 길(app · token)과 함께 — 하나만 보이는 규칙은 그대로 · ChatGPT 길은 구성원 토큰 길이 아니다
+type Gpt = NonNullable<AppRouteFacts["chatgpt"]>;
+const URL_GMAIL = "https://chatgpt.com/apps/gmail/connector_x";
+const gpt = (o: Partial<Gpt> = {}): Gpt => ({ aiApp: "gmail", policy: "allowed", mine: null, login: null, connectUrl: URL_GMAIL, ...o });
+const gmailAi = (mine: NonNullable<AppRouteFacts["ai"]>["mine"], o: Partial<NonNullable<AppRouteFacts["ai"]>> = {}) => ({ aiApp: "gmail", policy: "allowed" as const, mine, ...o });
+
+t("C1 chatgpt 사실이 없으면 응답이 종전과 같다 — 길 수 · 꼴 · 권하는 길 · provider 칸 없음(대조 행)", () => {
+  const google = { app: app({ ready: false, heldBy: "lively" }), ai: gmailAi(null) };
+  const d = decideRoutes(google);
+  assert.deepEqual(d, { routes: [{ kind: "app", state: "preparing" }, { kind: "ai", state: "connect", ai_app: "gmail" }], recommended: 1, blocked_before: [0], hidden: [], member_token_kinds: ["app"] });
+  assert.equal(JSON.stringify(d).includes("provider"), false, "스위치가 꺼진 워크스페이스의 응답에 새 칸이 실린다");
+  assert.equal(JSON.stringify(d).includes("chatgpt"), false);
+});
+
+t("C2 스위치 켜짐 · 기록 없음 → 맨 뒤에 ChatGPT 길 «connect» · 화면 주소 · 로그인이 없으면 needs chatgpt_login", () => {
+  const d = decideRoutes({ app: app({ ready: false, heldBy: "lively" }), ai: gmailAi(null), chatgpt: gpt() });
+  assert.deepEqual(d.routes[2], { kind: "ai", provider: "chatgpt", state: "connect", ai_app: "gmail", ai_connect_url: URL_GMAIL });
+  assert.equal(d.routes.length, 3);
+  assert.equal(chatgptRoute(gpt({ login: false })).needs, "chatgpt_login", "★ Codex 가 ChatGPT 로 로그인돼 있지 않으면 로그인부터");
+  assert.equal(chatgptRoute(gpt({ login: true })).needs, undefined);
+  assert.equal(chatgptRoute(gpt({ login: null })).needs, undefined, "모르면 로그인하라고 시키지 않는다(스킬의 첫 걸음이 잰다)");
+  assert.equal(chatgptRoute(gpt({ connectUrl: null })).ai_connect_url, undefined, "잰 적 없는 앱은 주소 칸이 없다 — 지어내지 않는다");
+  assert.equal("ai_connect_url" in chatgptRoute(gpt({ connectUrl: null })), false);
+});
+
+t("C3 기록 → 상태: connected · reconnect(needs-auth · failed) · connect(그 밖) — ★ collecting 은 어느 입력에도 없다", () => {
+  const st = (mine: Gpt["mine"], o: Partial<Gpt> = {}) => chatgptRoute(gpt({ mine, ...o }));
+  assert.equal(st("connected").state, "connected", "★ Gmail 이 연결돼 있으면 연결됨(모으는 중이 아니다)");
+  assert.equal(st("needs-auth").state, "reconnect");
+  assert.equal(st("failed").state, "reconnect");
+  for (const m of ["unknown", "pending", "removed", null] as const) assert.equal(st(m).state, "connect", String(m));
+  assert.equal(st("connected", { login: false }).needs, undefined, "이미 연결됨이면 로그인을 먼저 말하지 않는다");
+  assert.equal(st("needs-auth", { login: false }).needs, "chatgpt_login", "다시 로그인도 ChatGPT 로그인이 먼저다");
+  assert.equal(st("connected").ai_connect_url, URL_GMAIL);
+  for (const policy of ["allowed", "blocked", "unknown"] as const) for (const mine of [null, "connected", "needs-auth", "failed", "pending", "unknown", "removed"] as const) for (const login of [null, true, false]) {
+    assert.notEqual(chatgptRouteState(gpt({ policy, mine, login })), "collecting", `${policy}/${mine}/${login}`);
+  }
+});
+
+t("C4 ★ ChatGPT 길은 권하는 길을 바꾸지 않는다 — 앞 길들 · recommended · blocked_before · 숨긴 길이 chatgpt 사실과 무관하게 같다(전 조합)", () => {
+  const B = [true, false];
+  let n = 0;
+  for (const ready of B) for (const heldBy of ["lively", "workspace"] as const) for (const canRegister of B) for (const canCollect of B) for (const meConnected of B) for (const collecting of B)
+    for (const policy of ["allowed", "blocked", "unknown"] as const) for (const mine of [null, "connected", "needs-auth"] as const) for (const withToken of B)
+      for (const gm of [null, "connected", "needs-auth", "unknown"] as const) for (const glogin of [null, false]) {
+        const base: AppRouteFacts = { app: app({ ready, heldBy, canRegister, canCollect, meConnected, collecting }), ai: gmailAi(mine, { policy }), ...(withToken ? { token: token() } : {}) };
+        const a = decideRoutes(base);
+        const b = decideRoutes({ ...base, chatgpt: gpt({ policy, mine: gm, login: glogin }) });
+        assert.deepEqual(b.routes.slice(0, -1), a.routes, "앞 길들이 달라졌다");
+        assert.equal(b.routes.length, a.routes.length + 1);
+        assert.equal(b.routes[b.routes.length - 1]!.provider, "chatgpt", "ChatGPT 길은 맨 뒤다");
+        assert.equal(b.recommended, a.recommended, `권하는 길이 달라졌다 — app ready=${ready} ai=${mine} chatgpt=${gm}`);
+        assert.deepEqual(b.blocked_before, a.blocked_before);
+        assert.deepEqual(b.hidden, a.hidden);
+        assert.deepEqual(b.member_token_kinds, a.member_token_kinds);
+        n++;
+      }
+  assert.ok(n > 1000, `조합 ${n}`);
+  //  대표 행 — ChatGPT 에만 연결돼 있고 Claude 는 연결 전: 권하는 길은 여전히 Claude(지금 모을 수 있는 길)다.
+  const d = decideRoutes({ app: app({ ready: false, heldBy: "lively" }), ai: gmailAi(null), chatgpt: gpt({ mine: "connected" }) });
+  assert.deepEqual(d.routes.map((r) => `${r.kind}${r.provider ? "/" + r.provider : ""}:${r.state}`), ["app:preparing", "ai:connect", "ai/chatgpt:connected"]);
+  assert.equal(d.recommended, 1, "★ «ChatGPT 에 연결됨» 이 «이미 이어진 길» 로 읽혀 Claude 길을 밀어냈다");
+  //  앞 길이 전부 막혀도 ChatGPT 길을 권하지 않는다(아직 모으지 못하는 길이다) — 첫 길이 막힌 사정을 말한다.
+  const allBlocked = decideRoutes({ app: app({ ready: false, heldBy: "lively" }), ai: gmailAi(null, { policy: "blocked" }), chatgpt: gpt({ policy: "allowed" }) });
+  assert.equal(allBlocked.recommended, 0);
+});
+
+t("C5 정책이 막혔거나 못 읽었으면 off + 왜 — 쓰지 않는 길에 열 주소를 싣지 않는다", () => {
+  assert.deepEqual(chatgptRoute(gpt({ policy: "blocked", mine: "connected" })), { kind: "ai", provider: "chatgpt", state: "off", ai_app: "gmail", off_reason: "blocked" });
+  assert.deepEqual(chatgptRoute(gpt({ policy: "unknown", login: false })), { kind: "ai", provider: "chatgpt", state: "off", ai_app: "gmail", off_reason: "unknown" });
+});
+
+t("C6 Claude 길은 provider 칸을 싣지 않는다 — ChatGPT 길이 함께 있어도 종전 꼴 그대로", () => {
+  const d = decideRoutes({ app: app({ ready: false, heldBy: "lively" }), ai: gmailAi("needs-auth", { login: false }), chatgpt: gpt() });
+  assert.deepEqual(d.routes[1], { kind: "ai", state: "reconnect", ai_app: "gmail", needs: "claude_login" });
+  assert.equal("provider" in d.routes[1]!, false);
+  assert.equal("provider" in d.routes[0]!, false);
+});
+
+t("C7 구성원 토큰 길은 여전히 하나 — ChatGPT 길은 그 규칙 밖이다(숨기지도 세지도 않는다)", () => {
+  const d = decideRoutes({ app: app(), token: token(), chatgpt: gpt() }, { pref: "token" });
+  assert.deepEqual(d.routes.map((r) => r.kind), ["token", "ai"]);
+  assert.deepEqual(d.hidden.map((r) => r.kind), ["app"]);
+  assert.deepEqual(d.member_token_kinds, ["app", "token"]);
+  assert.equal(d.recommended, 0);
+  assert.equal(pickMemberTokenRoute(d.routes)!.kind, "token", "ChatGPT 길을 구성원 토큰 길로 고르지 않는다");
 });
 
 console.log(`connect-routes.test: ${pass} ok`);

@@ -29,8 +29,9 @@ import { connectRoutePrefs, setConnectRoutePref } from "../org/store/connect-rou
 import { TOGGLE_APPS, memberToolsOffApps, setMemberTools } from "../org/store/connect-pref.js";
 import { registrationView, type RegistrationView } from "../org/connect-registration.js";
 import { registrationEditable } from "../org/connect-unregister.js";
-import { memberAiConnectorsPolicy, listMemberAiConnectors, type AiConnectorStatus } from "../org/store/member-ai-connectors.js";
+import { chatgptCollectEnabled, memberAiConnectorsPolicy, listMemberAiConnectors, type AiConnectorStatus } from "../org/store/member-ai-connectors.js";
 import { connectorOfApp } from "../org/collect/connector-names.js";
+import { chatgptLoginOf, chatgptWorkAppOfKey } from "../org/collect/chatgpt-apps.js";
 import { listMemberSecretsPublic, memberOwner } from "../org/credentials/member-secret-store.js";
 import { GITHUB_TOKEN_KIND, isGithubAppToken, pickGithubSlot } from "../org/credentials/github-token-source.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
@@ -60,8 +61,11 @@ interface AppSpec {
    * (#4970) 이 앱에 있는 «길» — 우선순위 판정은 org/connect-routes.ts.
    *  app = 라이블리 앱(OAuth 앱 · 공식 API) · aiApp = 구성원 Claude 커넥터로 모으는 앱 키(수집은 슬랙·지메일·노션만 — web/lib/claude-connectors CLAUDE_COLLECT_APP_KEYS)
    *  · token = 개인 토큰·API 키.
+   *  · chatgptApp = (#5999) 구성원 ChatGPT 계정에 연결해 둔 앱으로 잇는 길의 앱 키 — **ChatGPT 길을 여는 앱 표가 이 칸이다.**
+   *    지금은 구글 하나(gmail)다: 슬랙 · 노션은 라이블리 앱 길이 기본이라 ChatGPT 길을 더해도 얻는 것이 없고(상민 2026-12-14),
+   *    구글은 라이블리 앱이 준비 중인 워크스페이스에서 AI 계정 길이 유일한 길이다. 출시 스위치가 켜진 워크스페이스에서만 길이 나간다.
    */
-  routes: { app?: true; aiApp?: string; token?: true };
+  routes: { app?: true; aiApp?: string; token?: true; chatgptApp?: string };
 }
 
 /**
@@ -152,7 +156,7 @@ export const CONNECT_APPS: readonly AppSpec[] = [
   },
   { app: "gitlab", label: "깃랩", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(gitlabCollectCapabilities, "gitlab") },
   {
-    app: "google", label: "구글", needsApp: true, registerBy: "admin", routes: { app: true, aiApp: "gmail" },
+    app: "google", label: "구글", needsApp: true, registerBy: "admin", routes: { app: true, aiApp: "gmail", chatgptApp: "gmail" },
     probe: async (user) => {
       const s = await googleCollectState(user.userId);
       //  켜진 수집기마다 그 token_source 의 사람이 아직 구글 연결을 쥐고 있나 — 지워졌으면 모으는 중이 아니다.
@@ -188,7 +192,10 @@ export interface ConnectAppStatus {
   next: ConnectNext | null;
   connect_url: string | null;
   note: string | null;
-  /** (#4970) 이 앱의 길 — 우선순위 순서(app → ai → token, 있는 것만). 화면·스킬은 이것만 읽는다. 조회 실패면 null. */
+  /**
+   * (#4970) 이 앱의 길 — 우선순위 순서(app → ai → token, 있는 것만). 화면·스킬은 이것만 읽는다. 조회 실패면 null.
+   *  (#5999) ChatGPT 길(ai · provider chatgpt)은 켜진 워크스페이스의 그 앱에만, 늘 맨 뒤에 온다 — recommended · blocked_before 가 가리키지 않는다.
+   */
   routes: ConnectRoute[] | null;
   /** 권하는 길(routes 의 자리) · 그보다 앞의 막힌 길들(관리자에게 요청 · 라이블리 준비 중 · 꺼짐). */
   recommended: number | null;
@@ -277,12 +284,27 @@ export function claudeLoginOf(scan: { ok: boolean; error: string | null } | null
   return scan.error === "not-logged-in" || scan.error === "not-claude-ai-login" ? false : null;
 }
 
+/**
+ * (#5999) 내 chatgpt 기록에서 그 앱의 상태. 순수. 기록의 이름은 업무 앱 표의 이름이다(collect/chatgpt-apps.ts — id 로 맞춰 표의 이름을 적는다).
+ *  그래서 Claude 커넥터 이름 표(connectorOfApp)가 아니라 **그 표**로 앱 키를 이름으로 바꾼다. 표에 없는 앱은 null.
+ */
+export function chatgptStatusOf(byName: ReadonlyMap<string, AiConnectorStatus> | null, aiApp: string): AiConnectorStatus | null {
+  const name = chatgptWorkAppOfKey(aiApp)?.name;
+  if (!byName || !name) return null;
+  return byName.get(name.trim().toLowerCase()) ?? null;
+}
+
 /** (#4970) 프로브 결과 → 길 사실. 순수 — 시험이 직접 부른다. */
 export function routeFactsOf(
   spec: Pick<AppSpec, "routes">, p: Probe,
   ctx: {
     heldBy: "lively" | "workspace"; canRegister: boolean; canCollect: boolean;
     aiPolicy: "allowed" | "blocked" | "unknown"; aiMine: ReadonlyMap<string, AiConnectorStatus> | null; aiLogin?: boolean | null;
+    /**
+     * (#5999) ChatGPT 길의 사실 — **출시 스위치가 켜진 워크스페이스에서만** 넘긴다. 없으면(null · 생략) 어느 앱에도 ChatGPT 길을 내지 않는다.
+     *  mine = 내 chatgpt 기록의 이름별 상태(못 읽었으면 null) · login = 마지막 확인 기준 ChatGPT 로그인(chatgptLoginOf).
+     */
+    chatgpt?: { mine: ReadonlyMap<string, AiConnectorStatus> | null; login?: boolean | null } | null;
   },
 ): AppRouteFacts {
   const f: AppRouteFacts = {};
@@ -306,6 +328,13 @@ export function routeFactsOf(
   if (spec.routes.token) {
     f.token = { canCollect: ctx.canCollect, meConnected: shared ? !!p.via?.token : p.me_connected, collecting: shared ? viaToken : p.collecting };
   }
+  //  (#5999) 정책은 Claude 길과 한 칸이다(구성원 AI 계정 커넥터) — 관리자가 끄면 두 길이 함께 «쓰지 않아요» 다.
+  if (spec.routes.chatgptApp && ctx.chatgpt) {
+    f.chatgpt = {
+      aiApp: spec.routes.chatgptApp, policy: ctx.aiPolicy, mine: chatgptStatusOf(ctx.chatgpt.mine, spec.routes.chatgptApp),
+      login: ctx.chatgpt.login ?? null, connectUrl: chatgptWorkAppOfKey(spec.routes.chatgptApp)?.installUrl ?? null,
+    };
+  }
   return f;
 }
 
@@ -318,6 +347,8 @@ const orgConnectStatus: Capability = {
     "routes[](연결할 수 있는 길, 우선순위 순: kind app=라이블리 앱 · ai=구성원 Claude 커넥터(ai_app) · token=개인 토큰 — " +
     "구성원 토큰 길(app·token)은 둘 다 되는 앱이어도 이 사람이 쓸 길 하나만 온다 / " +
     "state collecting·set_scope·connected·connect·register·reconnect·ask_admin·preparing·off / needs=claude_login 이면 Claude 로그인부터 / " +
+    "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 오고, 늘 맨 뒤이며 권하는 길이 되지 않는다. " +
+    "이 길은 연결까지만 된다(ChatGPT 로 모으기는 준비 중 — collecting 이 되지 않는다) · needs=chatgpt_login 이면 ChatGPT 로그인부터 · ai_connect_url = ChatGPT 웹에서 그 앱을 붙이는 화면 주소(있을 때만) / " +
     "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다) / " +
     "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다)) · " +
     "stalled_collectors[]{id·label·note}(멈춘 수집기와 그 이유 — 원인을 고친 뒤 org_collector_upsert {id, enabled:true} 로 다시 켠다) · " +
@@ -349,6 +380,14 @@ const orgConnectStatus: Capability = {
     ]);
     const aiMine = aiMe === undefined ? null : aiStatusByName(aiMe?.connectors ?? []);
     const aiLogin = aiMe === undefined ? null : claudeLoginOf(aiMe?.scan);
+    //  (#5999) ChatGPT 길 — 출시 스위치가 켜진 워크스페이스에서만 연다(못 읽으면 꺼짐 — chatgptCollectEnabled 가 fail-closed).
+    //   꺼져 있으면 chatgpt 기록을 읽지도 않는다(«꺼진 동안은 없는 것» — member_ai_connectors 와 같은 규칙). 기록을 못 읽으면
+    //   상태 · 로그인을 모르는 채로 «연결» 을 권한다(Claude 길의 R14 와 같다 — 스킬의 첫 걸음이 새로 확인한다).
+    const chatgpt = (await chatgptCollectEnabled())
+      ? await listMemberAiConnectors({ memberId: user.userId, provider: "chatgpt" }).then((ms) => ms[0] ?? null)
+        .then((me) => ({ mine: aiStatusByName(me?.connectors ?? []), login: chatgptLoginOf(me?.scan) }))
+        .catch(() => ({ mine: null, login: null }))
+      : null;
     //  (#5040) 자동 수집 멈춤 — 수집기 목록을 한 번 읽어 앱마다 가른다. 못 읽으면 멈춤 표시 없이 종전대로(fail-open).
     const collectors = await listCollectors().catch(() => [] as CollectorView[]);
     //  (#5999 결정 6) 워크스페이스가 정한 길 — 못 읽으면 정하지 않은 것으로(자동).
@@ -368,7 +407,7 @@ const orgConnectStatus: Capability = {
           canRegister, canCollect, meConnected: p.me_connected, collecting: p.collecting,
         });
         const pref = prefs[a.app] ?? null;
-        const d = decideRoutes(routeFactsOf(a, p, { heldBy, canRegister, canCollect, aiPolicy, aiMine, aiLogin }), { pref });
+        const d = decideRoutes(routeFactsOf(a, p, { heldBy, canRegister, canCollect, aiPolicy, aiMine, aiLogin, chatgpt }), { pref });
         const routeChoice = d.member_token_kinds.length > 1
           ? { kinds: d.member_token_kinds, pref: pref && d.member_token_kinds.includes(pref) ? pref : null, can_set: admin } : null;
         const appRoute = d.routes.find((r) => r.kind === "app");

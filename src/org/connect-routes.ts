@@ -19,17 +19,32 @@ export type RouteState =
   | "collecting" | "set_scope" | "connect" | "register" | "ask_admin" | "preparing"
   | "connected" | "reconnect" | "off";
 
+/**
+ * (#5999) ai 길의 제공자 — 어느 AI 계정에 연결해 둔 앱인가. **Claude 길은 이 칸을 싣지 않는다**(칸이 없으면 claude) — 이 칸이 생기기 전의
+ *  응답과 글자 하나 다르지 않게(화면 · 잠긴 연결 스킬 · 시험이 그 꼴을 읽는다). 그래서 칸에 실리는 값은 chatgpt 하나다.
+ */
+export type AiRouteProvider = "chatgpt";
+
 export interface ConnectRoute {
   kind: RouteKind;
   state: RouteState;
-  /** ai 길일 때 그 Claude 커넥터의 앱 키(slack · gmail · notion) — 구글은 지메일만 모은다. */
+  /** ai 길일 때 그 커넥터(Claude) · 앱(ChatGPT)의 앱 키(slack · gmail · notion) — 구글은 지메일만 모은다. */
   ai_app?: string;
+  /** (#5999) ai 길의 제공자 — 없으면 Claude(AiRouteProvider 머리말). */
+  provider?: AiRouteProvider;
   /**
    * 그 길을 시작하기 전에 먼저 할 일 — 화면이 첫 단추를 고르고 스킬이 첫 걸음을 고른다.
    *  claude_login = 서버가 이 사람의 Claude 로그인을 확인하지 못했다(마지막 확인이 not-logged-in · not-claude-ai-login).
    *   Claude 에 커넥터를 연결해도 서버의 수집 실행이 그 로그인으로 읽으므로, 로그인부터 해야 한다.
+   *  chatgpt_login = (ChatGPT 길) 이 사람의 Codex 가 ChatGPT 계정으로 로그인돼 있지 않다(마지막 확인이 not-logged-in ·
+   *   not-chatgpt-login · api-key-login · login-expired). 라이블리는 그 로그인으로 «ChatGPT 에 무엇을 연결했나» 를 읽는다.
    */
-  needs?: "claude_login";
+  needs?: "claude_login" | "chatgpt_login";
+  /**
+   * (#5999 · ChatGPT 길) 그 AI 계정의 웹에서 이 앱을 붙이는 화면 주소 — 업무 앱 표의 실측 값(collect/chatgpt-apps.ts installUrl).
+   *  앱의 connect_url(라이블리 화면 주소)과 다른 것이다. 화면 · 연결 스킬은 이 값만 연다(주소를 지어내지 않는다). 잰 적 없는 앱은 칸이 없다.
+   */
+  ai_connect_url?: string;
   /** off 일 때 왜 — blocked = 관리자가 이 길을 껐다 · unknown = 설정을 지금 못 읽었다(막음으로 읽는다, fail-closed). 사람에게 하는 말이 다르다. */
   off_reason?: "blocked" | "unknown";
   /**
@@ -66,6 +81,21 @@ export interface AppRouteFacts {
     /** 서버에서 이 사람의 Claude 로그인 — 마지막 확인 기준. false = 로그인이 없다 · null = 모른다(확인한 적 없음 · 다른 사유로 실패). */
     login?: boolean | null;
   };
+  /**
+   * (#5999) C′ — 구성원 ChatGPT 계정에 연결해 둔 앱. **출시 스위치가 켜진 워크스페이스의, ChatGPT 길을 여는 앱에만** 온다 —
+   *  그 밖에는 생략이고 길 자체가 나가지 않는다(스위치가 꺼진 워크스페이스의 응답은 이 길이 생기기 전과 같다).
+   */
+  chatgpt?: {
+    aiApp: string;
+    /** 워크스페이스 정책(구성원 AI 계정 커넥터 — 두 제공자가 한 칸이다). allowed 가 아니면 쓰지 않는다(fail-closed). */
+    policy: "allowed" | "blocked" | "unknown";
+    /** 이 사람의 chatgpt 기록에서 그 앱의 상태. 기록이 없거나 못 읽었으면 null. */
+    mine: AiConnectorStatus | null;
+    /** 이 사람의 Codex 가 ChatGPT 계정으로 로그인돼 있나 — 마지막 확인 기준. false = 아니다 · null = 모른다. */
+    login?: boolean | null;
+    /** ChatGPT 웹에서 그 앱을 붙이는 화면 주소(잰 앱만). */
+    connectUrl?: string | null;
+  };
   /** D — 개인 토큰·API 키. 없는 앱은 생략. */
   token?: {
     canCollect: boolean;
@@ -89,6 +119,30 @@ export function aiRouteState(f: NonNullable<AppRouteFacts["ai"]>): RouteState {
   if (f.mine === "connected") return "connected";
   if (f.mine === "needs-auth" || f.mine === "failed") return "reconnect";
   return "connect";                                       // 없음 · 끊음 · 아직 모름 — 권해도 해롭지 않다(사람이 Claude 에서 연결하면 다음 확인에 보인다)
+}
+
+/**
+ * (#5999) ChatGPT 길의 상태 — connected · reconnect · connect · off.
+ *  ★ **collecting 을 내지 않는다.** ChatGPT 에 연결해 둔 앱으로 모으는 실행(codex 러너 · 저장 단계)이 아직 없다 — 이 길은 «연결해 두기»
+ *   까지다. 러너를 놓는 판에서 «모으는 중» 을 여기에 더한다(그때 recommend 의 자리도 함께 정한다 — chatgptRoute 머리말).
+ */
+export function chatgptRouteState(f: NonNullable<AppRouteFacts["chatgpt"]>): RouteState {
+  return aiRouteState({ aiApp: f.aiApp, policy: f.policy, mine: f.mine });
+}
+
+/**
+ * (#5999) ChatGPT 길 한 줄. Claude 길과 같은 칸 규칙이다 — 연결이 필요한 때만 로그인을 먼저 말하고, off 에는 왜를 싣는다.
+ *  화면 주소는 쓰지 않는 길(off)에만 싣지 않는다 — 열 일이 없는 주소를 주지 않는다. 연결됨에는 싣는다(다시 붙이거나 살펴볼 때 같은 화면이다).
+ */
+export function chatgptRoute(f: NonNullable<AppRouteFacts["chatgpt"]>): ConnectRoute {
+  const state = chatgptRouteState(f);
+  const acts = state === "connect" || state === "reconnect";
+  return {
+    kind: "ai", provider: "chatgpt", state, ai_app: f.aiApp,
+    ...(acts && f.login === false ? { needs: "chatgpt_login" as const } : {}),
+    ...(state === "off" ? { off_reason: f.policy === "blocked" ? "blocked" as const : "unknown" as const } : {}),
+    ...(state !== "off" && f.connectUrl ? { ai_connect_url: f.connectUrl } : {}),
+  };
 }
 
 export function tokenRouteState(f: NonNullable<AppRouteFacts["token"]>): RouteState {
@@ -133,7 +187,7 @@ export function pickMemberTokenRoute(routes: readonly ConnectRoute[], pref?: Mem
 }
 
 export interface RoutesDecision {
-  /** 보이는 길 — 구성원 토큰 길 하나(있으면) + Claude 커넥터(있으면). 우선순위 순서. */
+  /** 보이는 길 — 구성원 토큰 길 하나(있으면) + Claude 커넥터(있으면) + ChatGPT 길(열려 있으면 · 늘 맨 뒤). 우선순위 순서. */
   routes: ConnectRoute[];
   /** 보이지 않는 구성원 토큰 길 — 선택지로 내밀지 않는다. 사실 기록용(진단 · 관리자 설정 칸). */
   hidden: ConnectRoute[];
@@ -168,7 +222,14 @@ export function decideRoutes(f: AppRouteFacts, opts: { pref?: MemberTokenRoute |
   const picked = pickMemberTokenRoute(all, opts.pref ?? null);
   const shown = all.filter((r) => !MEMBER_TOKEN.has(r.kind) || r === picked);
   const hidden = all.filter((r) => MEMBER_TOKEN.has(r.kind) && r !== picked);
-  return { ...recommend(shown), hidden, member_token_kinds };
+  const d = { ...recommend(shown), hidden, member_token_kinds };
+  //  (#5999) ChatGPT 길은 **권하는 길을 정한 뒤에, 맨 뒤에** 붙인다.
+  //   · 권하는 길 계산에 넣지 않는다 — 이 길은 아직 모으지 못한다(chatgptRouteState). 넣으면 «ChatGPT 에 연결됨» 이 «이미 이어진 길» 로
+  //     읽혀 Claude 길 · 라이블리 앱의 «지금 연결» 을 밀어내고, 사람은 모이지 않는 길을 권받는다.
+  //   · 맨 뒤라 앞 길들의 자리(recommended · blocked_before 가 가리키는 번호)가 밀리지 않는다 — 같은 앱의 Claude 길보다 늘 뒤다.
+  //   · 구성원 토큰 길이 아니다(member_token_kinds · hidden 과 무관) — «구성원 토큰 길은 한 사람에게 하나» 규칙은 app · token 사이의 일이다.
+  if (f.chatgpt) d.routes = [...d.routes, chatgptRoute(f.chatgpt)];
+  return d;
 }
 
 function recommend(routes: ConnectRoute[]): Pick<RoutesDecision, "routes" | "recommended" | "blocked_before"> {

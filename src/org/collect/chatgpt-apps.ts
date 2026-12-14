@@ -18,13 +18,20 @@ export interface ChatgptWorkApp {
   name: string;
   /** 앱 키 — 수집 단위·자료의 외부 시스템 키(web/lib/claude-connectors.ts 의 (b) 이름공간). */
   key: string;
+  /**
+   * ChatGPT 웹에서 이 앱을 붙이는 화면 주소 — `app/read` 가 준 `installUrl` 그대로(`https://chatgpt.com/apps/<슬러그>/<id>`).
+   *  **잰 앱에만 있다**(슬러그는 id 로 만들 수 없다 — 지어내지 않는다). 연결 길(connect-routes 의 ai_connect_url)과 연결 스킬
+   *  (liv-connect-chatgpt)이 이 값만 연다. 없으면 스킬이 ChatGPT 의 앱 메뉴에서 이름으로 찾게 안내한다.
+   */
+  installUrl?: string;
 }
 
 /** ChatGPT 앱 id → 업무 앱. 표에 없는 id 는 기록하지 않는다(머리말). 앱을 더할 때는 `app/list` 로 id 를 재서 넣는다 — 지어내지 않는다. */
 export const CHATGPT_WORK_APPS: Readonly<Record<string, ChatgptWorkApp>> = {
   asdk_app_69a1d78e929881919bba0dbda1f6436d: { name: "Slack", key: "slack" },
   asdk_app_69c18c28f1188191bf5b8445c4ab0a2e: { name: "Notion", key: "notion" },
-  connector_2128aebfecb84f64a069897515042a44: { name: "Gmail", key: "gmail" },
+  //  installUrl 실측: 맥 codex-cli 0.172.0 `app/read {appIds:[<id>], includeTools:false}`(2026-12-14 · 읽기 전용 · 모델 실행 없음).
+  connector_2128aebfecb84f64a069897515042a44: { name: "Gmail", key: "gmail", installUrl: "https://chatgpt.com/apps/gmail/connector_2128aebfecb84f64a069897515042a44" },
   connector_5f3c8c41a1e54ad7a76272c89e2554fa: { name: "Google Drive", key: "gdrive" },
   connector_947e0d954944416db111db556030eea6: { name: "Google Calendar", key: "gcal" },
   connector_246af0940da3457da0e751171dc1ce60: { name: "Microsoft Teams", key: "microsoft-teams" },
@@ -39,6 +46,30 @@ export const CHATGPT_WORK_APPS: Readonly<Record<string, ChatgptWorkApp>> = {
   asdk_app_693ca6ce2db08191bb52d66743c65184: { name: "Airtable", key: "airtable" },
   asdk_app_697acb8e53d88191bf7a79e62012ae14: { name: "HubSpot", key: "hubspot" },
 };
+
+/**
+ * (순수) 앱 키(gmail · slack …) → 업무 앱 표의 줄. 표에 없으면 null. 연결 길(org_connect_status)이 «그 사람의 chatgpt 기록에서
+ *  이 앱이 어느 이름인가 · 어느 화면에서 붙이나» 를 이 표 하나로 읽는다 — Claude 커넥터 이름 표(connector-names.ts)를 빌려 쓰면
+ *  두 제공자의 이름이 갈리는 날 조용히 어긋난다.
+ */
+export function chatgptWorkAppOfKey(key: string | null | undefined): ChatgptWorkApp | null {
+  const k = String(key ?? "").trim().toLowerCase();
+  if (!k) return null;
+  for (const id of Object.keys(CHATGPT_WORK_APPS)) if (CHATGPT_WORK_APPS[id].key === k) return CHATGPT_WORK_APPS[id];
+  return null;
+}
+
+/**
+ * (순수 · #5999) 마지막 ChatGPT 앱 확인(기록의 확인 줄) → 그 사람의 Codex 가 ChatGPT 계정으로 로그인돼 있나. 연결 길의 «로그인부터» 가 읽는다.
+ *  false = 로그인이 없거나 · ChatGPT 계정 로그인이 아니거나(API 키 — ChatGPT 앱이 안 뜬다) · 로그인이 만료됐다 — 넷 다 사람이 할 일이 «ChatGPT 로그인» 이다.
+ *  그 밖의 실패(시간 초과 · 워크스페이스가 앱을 막음 · 출력 깨짐)는 로그인 탓이 아니라 모른다(null) — 로그인하라고 잘못 시키지 않는다.
+ *  확인한 적이 없어도(null) 모른다. 사유 코드는 확인 해석기(terminal/member-ai-connector-probe-codex.ts parseCodexProbeOutput)가 낸다.
+ */
+export function chatgptLoginOf(scan: { ok: boolean; error: string | null } | null | undefined): boolean | null {
+  if (!scan) return null;
+  if (scan.ok) return true;
+  return scan.error === "not-logged-in" || scan.error === "not-chatgpt-login" || scan.error === "api-key-login" || scan.error === "login-expired" ? false : null;
+}
 
 /** `app/installed` 의 한 줄(실측 0.157.1 · 0.163.0 · 0.172.0 같은 모양). runtimeName 은 읽지 않는다(머리말). */
 export interface ChatgptInstalledApp {

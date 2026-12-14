@@ -25,6 +25,16 @@
 //  G8 조회 실패 → «불러오지 못했어요» + [다시 불러오기] → 다시 조회해 그린다.
 //  G9 이 칸들에 «null»·«undefined» 가 없다.  G10 등록 전 칸은 종전대로 [등록](바꾸기 모드가 새지 않는다).
 //  G11 지운 결과마다 말이 다르다(지울 것 없음 · 서버 설정의 앱이 남음).  G12 확인 창 직전에 다시 읽어 그새 지워졌으면 묻지 않는다.
+//  (#5999 ChatGPT 길 — 사양 H1~H8 · 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도»)
+//  H1 ★ ChatGPT 길 칸 — 머리 «ChatGPT 앱» · 맡길 길이 있으면 [ChatGPT 로 연결](주) + [ChatGPT 에서 직접 열기 ↗](서버가 준 주소) + [다시 확인]
+//  H2 ★ [ChatGPT 로 연결] · [ChatGPT 로 다시 연결] 은 aiVia('chatgpt') 를 부른다 — 그 앱의 [연결](aiConnect)을 부르지 않는다
+//  H3 ★ 연결됨 칸에 «ChatGPT 로 모으기는 준비 중 … 수집은 아직 시작되지 않아요» 한 줄 · 연결 전 칸은 «연결은 지금 해 둘 수 있어요» · 꺼진 칸은 줄 없음
+//  H4 로그인부터(needs chatgpt_login) → [ChatGPT 로그인하기] + [다시 확인](로그인 뒤 다시 재야 카드가 풀린다) · 꺼짐 → 단추 없음 · 웹(맡길 길 없음) → [ChatGPT 에서 연결 ↗] 가 주 단추
+//  H5 주소가 없으면 링크를 세우지 않는다 · https 가 아닌 주소(javascript:)도 세우지 않는다
+//  H6 ★ ChatGPT 칸의 [다시 확인] 은 {provider:"chatgpt"} 로 묻고 건너뜀을 사람 말로 · Claude 칸의 [다시 확인] 은 종전대로 빈 본문
+//  H7 ★ Claude 칸은 종전 그대로(머리 «Claude 커넥터» · 상태 말 · 단추 · «준비 중» 줄 없음) · ChatGPT 칸에는 Claude 의 구성원 표가 서지 않는다
+//  H8 길 칸 자리 — ChatGPT 길이 없으면 chatgpt 자리가 비고 · Claude 길이 없는 앱에서 ChatGPT 길이 Claude 자리에 서지 않는다
+//  H9 서버가 낼 수 있는 ChatGPT 길까지 넣은 전수(C1)에서도 막다른 칸 · «null» 이 없다
 //
 // 왜 런타임인가: 결함은 DOM 쪽에서 나왔다(replaceChildren 에 null · li 를 flex 로 만들어 번호가 사라짐). 말 표 시험
 //  (connect-routes-view.test.mjs)은 그것을 못 본다. 실제 화면 모듈(web/v2/connect-routes.ts)을 묶어 진짜 DOM 에서 돌리고,
@@ -63,7 +73,9 @@ const seenKey = new Set();
 for (const ready of B) for (const heldBy of ["lively", "workspace"]) for (const canRegister of B) for (const canCollect of B) for (const meConnected of B) for (const collecting of B)
   for (const policy of ["allowed", "blocked", "unknown"]) for (const mine of [null, "connected", "needs-auth"]) for (const login of [null, false])
     for (const tk of [{ canCollect, meConnected: false, collecting: false }, { canCollect, meConnected: true, collecting }]) {
-      const d = decideRoutes({ app: { ready, heldBy, canRegister, canCollect, meConnected, collecting }, ai: { aiApp: "slack", policy, mine, login }, token: tk });
+     for (const gp of [null, { mine: null, login: null }, { mine: "connected", login: null }, { mine: "needs-auth", login: false }]) {   // (#5999 H9) ChatGPT 길까지
+      const d = decideRoutes({ app: { ready, heldBy, canRegister, canCollect, meConnected, collecting }, ai: { aiApp: "slack", policy, mine, login }, token: tk,
+        ...(gp ? { chatgpt: { aiApp: "slack", policy, ...gp, connectUrl: "https://chatgpt.com/apps/slack/x" } } : {}) });
       const key = JSON.stringify([ready, d.routes, d.recommended, d.blocked_before]);
       if (seenKey.has(key)) continue;
       seenKey.add(key);
@@ -72,6 +84,7 @@ for (const ready of B) for (const heldBy of ["lively", "workspace"]) for (const 
         ? registrationView("slack", { callbackUrl: "https://lively.acme.example/oauth/callback", gatewayUrl: "https://lively.acme.example" }) : null;
       scen.push({ app: "slack", label: "슬랙", app_ready: ready, routes: d.routes, recommended: d.recommended, blocked_before: d.blocked_before,
         registration, can_register: canRegister, connect_url: "https://lively.acme.example/ui/#/connect/slack", skill: "liv-connect-slack", note: null });
+     }
     }
 
 const regApp = (app, label, opts = {}) => ({
@@ -127,6 +140,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     if (u.indexOf('/api/ui/org/connect/registration') >= 0) return window.__regFail ? json({ error: '잠시 읽지 못했어요' }, 500) : json(window.__regInfo[window.__regSource]);
     if (u.indexOf('/api/ui/org/connect/unregister') >= 0) return json({ ok: true, app: JSON.parse(opts.body).app, ...(window.__unregResult || { deleted: 1, app_ready: false }) });
     if (u.indexOf('/api/ui/org/connect/register') >= 0) return json({ ok: true, app: JSON.parse(opts.body).app });
+    if (u.indexOf('/api/ui/me/ai-connectors/refresh') >= 0) return json(window.__refresh || { ok: true, probed: true, record: { scan: { ok: true, error: null }, connectors: [] } });
     if (u.indexOf('/api/ui/member-ai-connectors') >= 0) return json({ policy: { state: 'allowed' }, members: [{ member_id: 'me', scan: { ok: true, error: null }, connectors: [{ app: 'Slack', status: 'connected' }] }] });
     if (u.indexOf('/api/ui/collect/units') >= 0) return json({ hidden: 0, visibility_enforced: true, units: [{ id: 1, app: 'slack', kind: 'channel', name: 'general', route: 'member_ai', state: 'active', visibility: 'all', access: 'full', candidates: [] }] });
     if (u.indexOf('/api/ui/org/members') >= 0) return json({ members: [{ id: 'me', display_name: '나', is_person: true, state: 'active' }] });
@@ -191,6 +205,57 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
       pa.connect.querySelectorAll('.cn-rt-acts button')[1].click(); pt.connect.querySelectorAll('.cn-rt-acts button')[1].click();
       R.a1 = { app: names(pa), token: names(pt), scope: names(ps), plain: names(pn), linked: names(pl), aiAfter, aiN, ownN, tokN,
         blurb: (pa.connect.querySelector('.cn-rt-bl') || {}).textContent || '', plainBlurb: (pn.connect.querySelector('.cn-rt-bl') || {}).textContent || '' };
+      box.remove();
+    }
+    // H (#5999) — ChatGPT 길 칸
+    {
+      const box = document.createElement('div'); document.body.appendChild(box);
+      const via = []; let claudeN = 0;
+      const hctx = { ...ctx('gpt'), aiConnect: () => { claudeN++; }, aiVia: (p) => { via.push(p); } };
+      const URL_G = 'https://chatgpt.com/apps/gmail/connector_x';
+      const G = (state, o) => Object.assign({ kind: 'ai', provider: 'chatgpt', state, ai_app: 'gmail', ai_connect_url: URL_G }, o || {});
+      const mk = (gptRoute) => ({ app: 'google', label: '구글', app_ready: false, routes: [{ kind: 'app', state: 'preparing' }, { kind: 'ai', state: 'connected', ai_app: 'gmail' }, gptRoute], recommended: 1, blocked_before: [0], can_register: false });
+      const txt = (n, q) => { const x = n.querySelector(q); return x ? x.textContent : null; };
+      const face = (n) => ({ head: txt(n, '.cn-rt-hd b'), st: txt(n, '.cn-rt-st'), bl: txt(n, '.cn-rt-bl'), soon: txt(n, '.cn-rt-soon'),
+        btns: Array.from(n.querySelectorAll('.cn-rt-acts button, .cn-rt-acts a')).map((b) => b.textContent),
+        primary: Array.from(n.querySelectorAll('.cn-rt-acts .btn-primary')).map((b) => b.textContent),
+        hrefs: Array.from(n.querySelectorAll('.cn-rt-acts a')).map((a) => a.getAttribute('href')), who: !!n.querySelector('.cn-rt-who') });
+      const pc = CR.routeParts(mk(G('connect')), hctx);
+      const pr = CR.routeParts(mk(G('reconnect')), hctx);
+      const pl = CR.routeParts(mk(G('connect', { needs: 'chatgpt_login' })), hctx);
+      const pd = CR.routeParts(mk(G('connected')), hctx);
+      const po = CR.routeParts(mk({ kind: 'ai', provider: 'chatgpt', state: 'off', ai_app: 'gmail', off_reason: 'blocked' }), hctx);
+      const pw = CR.routeParts(mk(G('connect')), ctx('gptweb'));
+      const pn = CR.routeParts(mk({ kind: 'ai', provider: 'chatgpt', state: 'connect', ai_app: 'gmail' }), hctx);
+      const pj = CR.routeParts(mk(G('connect', { ai_connect_url: 'javascript:alert(1)' })), ctx('gptweb'));
+      const none = CR.routeParts({ ...mk(G('connect')), routes: [{ kind: 'app', state: 'preparing' }, { kind: 'ai', state: 'connect', ai_app: 'gmail' }] }, hctx);
+      const only = CR.routeParts({ ...mk(G('connect')), routes: [{ kind: 'app', state: 'preparing' }, G('connect')], recommended: 0, blocked_before: [] }, hctx);
+      for (const x of [pc, pr, pl, pd, po, pw, pn, pj]) { box.appendChild(x.chatgpt.node); box.appendChild(x.claude.node); }
+      //  칸의 얼굴은 누르기 전에 적는다 — [다시 확인] 은 누르면 «확인하는 중…» 으로 남고 화면이 다시 그려진다(종전 동작).
+      const faces = { connect: face(pc.chatgpt.node), reconnect: face(pr.chatgpt.node), login: face(pl.chatgpt.node), linked: face(pd.chatgpt.node), off: face(po.chatgpt.node),
+        web: face(pw.chatgpt.node), noUrl: face(pn.chatgpt.node), js: face(pj.chatgpt.node), claude: face(pc.claude.node), noNull: !bad(box.innerText) };
+      const byText = (n, t) => Array.from(n.querySelectorAll('button')).find((b) => b.textContent === t);
+      const c1 = byText(pc.chatgpt.node, 'ChatGPT 로 연결'); if (c1) c1.click();
+      const c2 = byText(pr.chatgpt.node, 'ChatGPT 로 다시 연결'); if (c2) c2.click();
+      const refreshCalls = () => window.__calls.filter((c) => c.u.indexOf('/api/ui/me/ai-connectors/refresh') >= 0);
+      const n0 = refreshCalls().length;
+      window.__refresh = { ok: true, probed: false, skipped: 'switch-off', record: null };
+      const rb = byText(pd.chatgpt.node, '다시 확인'); if (rb) rb.click();
+      const call = await until(() => refreshCalls()[n0]);
+      await until(() => reloadsOf('gpt') > 0);
+      const skipToast = toasts().indexOf('이 워크스페이스는 아직 ChatGPT 길을 쓰지 않아요.') >= 0;
+      window.__refresh = { ok: true, probed: true, record: { scan: { ok: false, error: 'not-logged-in' }, connectors: [] } };
+      const n1 = refreshCalls().length, r1 = reloadsOf('gpt');
+      const rb2 = byText(pc.chatgpt.node, '다시 확인'); if (rb2) rb2.click();
+      await until(() => refreshCalls()[n1]); await until(() => reloadsOf('gpt') > r1);
+      const errToast = toasts().indexOf('ChatGPT 에 로그인돼 있지 않아요') >= 0;
+      window.__refresh = null;
+      const n2 = refreshCalls().length, r2 = reloadsOf('gpt');
+      const cb = byText(pc.claude.node, '다시 확인'); if (cb) cb.click();
+      const call2 = await until(() => refreshCalls()[n2]);
+      await until(() => reloadsOf('gpt') > r2);
+      R.h = { ...faces, none: none.chatgpt === null && !!none.claude, only: only.claude === null && !!only.chatgpt, via, claudeN,
+        refreshBody: call ? call.body : null, claudeRefreshBody: call2 ? call2.body : null, skipToast, errToast, url: URL_G };
       box.remove();
     }
     // C2 — 권하는 Claude 길이 구성원·모으는 곳을 다 그린 뒤
@@ -431,6 +496,34 @@ check("c1_no_null", "C1 어느 칸에도 «null» · «undefined» 글자가 없
 check("a1_app", `A1 ★ 맡길 길이 있으면 [연결] 이 앞이고 직접 연결은 옆에 남는다 — ${JSON.stringify([R.a1 && R.a1.app, R.a1 && R.a1.token, R.a1 && R.a1.scope])}`);
 check("a1_click", "A1 ★ [연결] 은 세션에 맡기고(직접 연결을 부르지 않는다), 옆 단추는 종전의 직접 연결 · 토큰 창을 연다");
 check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어진 칸에는 단추가 서지 않는다 · 맡길 때만 «AI가 대신» 을 말한다");
+{
+  const h = R.h || {};
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  const f = (k) => h[k] || {};
+  const SOON_ON = "ChatGPT 로 모으기는 준비 중이에요 — 연결은 돼 있고, 수집은 아직 시작되지 않아요.";
+  const SOON_OFF = "ChatGPT 로 모으기는 준비 중이에요 — 연결은 지금 해 둘 수 있어요.";
+  R.h1_card = f("connect").head === "ChatGPT 앱" && same(f("connect").btns, ["ChatGPT 로 연결", "ChatGPT 에서 직접 열기 ↗", "다시 확인"]) && same(f("connect").primary, ["ChatGPT 로 연결"])
+    && same(f("connect").hrefs, [h.url]) && /^\[ChatGPT 로 연결\]을 누르면 AI가 옆 브라우저에서 ChatGPT 에 대신 연결해요\./.test(f("connect").bl || "")
+    && same(f("reconnect").btns, ["ChatGPT 로 다시 연결", "ChatGPT 에서 직접 열기 ↗", "다시 확인"]) && f("connect").st === "ChatGPT 에서 Gmail 앱을 연결하면 여기서 보여요.";
+  R.h2_via = same(h.via, ["chatgpt", "chatgpt"]) && h.claudeN === 0;
+  R.h3_soon = f("linked").soon === SOON_ON && f("linked").st === "ChatGPT 에 Gmail 앱이 연결돼 있어요." && f("connect").soon === SOON_OFF && f("reconnect").soon === SOON_OFF
+    && f("login").soon === SOON_OFF && f("off").soon === null && same(f("linked").btns, ["다시 확인"]);
+  R.h4_states = same(f("login").btns, ["ChatGPT 로그인하기", "다시 확인"]) && same(f("login").primary, ["ChatGPT 로그인하기"]) && same(f("off").btns, []) && same(f("web").btns, ["ChatGPT 에서 연결 ↗", "다시 확인"]) && same(f("web").primary, ["ChatGPT 에서 연결 ↗"])
+    && f("web").bl === "내 ChatGPT 계정에 Gmail 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.";
+  R.h5_url = same(f("noUrl").btns, ["ChatGPT 로 연결", "다시 확인"]) && same(f("noUrl").hrefs, []) && same(f("js").btns, ["다시 확인"]) && same(f("js").hrefs, []);
+  R.h6_refresh = h.refreshBody === JSON.stringify({ provider: "chatgpt" }) && h.claudeRefreshBody === "{}" && h.skipToast === true && h.errToast === true;
+  R.h7_claude = f("claude").head === "Claude 커넥터" && f("claude").st === "Claude 에 Gmail 커넥터가 연결돼 있어요." && same(f("claude").btns, ["다시 확인"]) && f("claude").soon === null
+    && f("claude").who === true && ["connect", "reconnect", "login", "linked", "web"].every((k) => f(k).who === false) && h.noNull === true;
+  R.h8_parts = h.none === true && h.only === true;
+}
+check("h1_card", `H1 ★ ChatGPT 길 칸 — «ChatGPT 앱» · [ChatGPT 로 연결](주) · 서버가 준 주소의 직접 열기 · [다시 확인] — ${JSON.stringify(R.h && R.h.connect)}`);
+check("h2_via", `H2 ★ [ChatGPT 로 연결] 은 그 길을 맡기는 문(aiVia chatgpt)을 부르고, 그 앱의 [연결] 을 부르지 않는다 — ${JSON.stringify([R.h && R.h.via, R.h && R.h.claudeN])}`);
+check("h3_soon", `H3 ★ 연결됨이어도 «ChatGPT 로 모으기는 준비 중 · 수집은 아직 시작되지 않아요» · 연결 전은 «연결은 지금 해 둘 수 있어요» · 꺼진 칸은 줄 없음 — ${JSON.stringify(R.h && R.h.linked)}`);
+check("h4_states", `H4 로그인부터 → [ChatGPT 로그인하기] + [다시 확인] · 꺼짐 → 단추 없음 · 웹 → [ChatGPT 에서 연결 ↗] 가 주 단추 — ${JSON.stringify([R.h && R.h.login, R.h && R.h.web])}`);
+check("h5_url", `H5 주소가 없거나 https 가 아니면 링크를 세우지 않는다 — ${JSON.stringify([R.h && R.h.noUrl && R.h.noUrl.btns, R.h && R.h.js && R.h.js.btns])}`);
+check("h6_refresh", `H6 ★ ChatGPT 칸의 [다시 확인] 은 {provider:"chatgpt"} · 건너뜀 · 사유를 사람 말로 / Claude 칸은 빈 본문 그대로 — ${JSON.stringify([R.h && R.h.refreshBody, R.h && R.h.claudeRefreshBody, R.h && R.h.skipToast, R.h && R.h.errToast])}`);
+check("h7_claude", `H7 ★ Claude 칸은 종전 그대로 · ChatGPT 칸에 Claude 의 구성원 표가 서지 않는다 · «null» 없음 — ${JSON.stringify(R.h && R.h.claude)}`);
+check("h8_parts", "H8 ChatGPT 길이 없으면 그 자리가 비고 · Claude 길이 없는 앱에서 ChatGPT 길이 Claude 자리에 서지 않는다");
 check("c2_loaded", "C2 (배선) 권하는 Claude 길이 구성원·모으는 곳을 실제로 그렸다");
 check("c2_no_null", "★C2 다 그린 뒤에도 «null» 이 없다(숨은 곳 0)");
 check("c3_lazy", "C3 접힌 «다른 길» 의 Claude 칸은 펼 때 불러온다");
