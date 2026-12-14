@@ -183,6 +183,8 @@ export const GATE_CURVE_GAPS: readonly number[] = Object.freeze([0, 0.01, 0.02, 
 /** 회수 기록 한 줄에서 통계가 쓰는 것. cands = 첫 단계 후보(순서 그대로), scores = 읽는 모델 점수(cands 순서), reader_ok = 읽는 모델이 답했나. */
 export interface GateStatsRow {
   mode: "shadow" | "on"; cands: { name: string; vec: number | null }[] | null; scores: number[] | null; immediate: string[] | null; reader_ok: boolean;
+  /** 넣은 자리 — 'prompt' 면 결정모델이 요청 안에 고른 것을 넣은 줄이라 즉시 넣기 문턱을 거치지 않았다. */
+  delivered_via?: string | null;
 }
 export interface GateCurvePoint { gap: number; items_per_request: number; reader_agree: number | null; reader_recall: number | null }
 export interface ImmediateGateStats {
@@ -196,11 +198,12 @@ const rate = (a: number, b: number): number | null => (b > 0 ? Math.round((a / b
  * 즉시 넣기의 실제 모양(on 줄)과 문턱 곡선(읽는 모델이 답한 줄 전부)을 낸다. 사람 판정 없이 읽는 모델 점수를 기준으로 삼는다 —
  *  동의율(즉시 넣은 것 중 읽는 모델도 65 이상 준 몫)은 정밀도 대용, 재현율(앞 2건 중 읽는 모델이 65 이상 준 것 가운데 문턱을 넘는 몫)은 놓침의 반대다.
  *  후보가 없는 줄(첫 단계 실패 · 늦음)은 어디에도 안 센다. 읽는 모델이 실패한 줄은 통과율에만 센다.
+ *  요청 시점에 결정모델이 고른 것을 넣은 줄(delivered_via='prompt')은 문턱을 거치지 않았으니 즉시 넣기 모양에서 뺀다(곡선에는 센다).
  */
 export function immediateGateStats(rows: readonly GateStatsRow[], gaps: readonly number[] = GATE_CURVE_GAPS, thr = READER_THRESHOLD, k = NO_READER_TOP): ImmediateGateStats {
   let req = 0, passed = 0, items = 0, judged = 0, agreed = 0;
   for (const r of rows) {
-    if (r.mode !== "on" || !Array.isArray(r.cands) || !r.cands.length) continue;
+    if (r.mode !== "on" || !Array.isArray(r.cands) || !r.cands.length || r.delivered_via === "prompt") continue;
     req++;
     const imm = Array.isArray(r.immediate) ? r.immediate : [];
     if (imm.length) passed++;

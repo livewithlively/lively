@@ -46,16 +46,21 @@ export async function saveStage1(id: number, s: { cands: RecallCand[]; pieces: n
     [id, JSON.stringify(s.cands), s.pieces, Math.round(s.ms), s.reader, s.note ? String(s.note).slice(0, 300) : null]);
 }
 
-/** 끝 — 고른 것과 읽는 모델의 결과. picked 가 비어도 done 이다(넣을 것이 없다는 답). */
+/**
+ * 끝 — 고른 것과 읽는 모델의 결과. picked 가 비어도 done 이다(넣을 것이 없다는 답).
+ *  reader = 실제로 고른 읽는 모델(결정모델이 실패해 대체 읽는 모델이 골랐을 때) — 주면 첫 단계 때 적은 계획을 덮는다.
+ */
 export async function finishRecallAttempt(id: number, f: {
   status: "done" | "failed"; picked: readonly string[]; readerStatus?: "ok" | "failed" | "skipped"; readerError?: string | null;
-  readerMs?: number | null; usage?: { input_tokens?: number; output_tokens?: number } | null; scores?: readonly number[] | null;
+  readerMs?: number | null; usage?: { input_tokens?: number; output_tokens?: number; cost_usd?: number } | null; scores?: readonly number[] | null;
+  reader?: string | null;
 }): Promise<void> {
   await itemsPool.query(
-    `UPDATE knowledge_recall_log SET status=$2, picked=$3, reader_status=$4, reader_error=$5, reader_ms=$6, reader_usage=$7::jsonb, scores=$8, done_at=now() WHERE id=$1`,
+    `UPDATE knowledge_recall_log SET status=$2, picked=$3, reader_status=$4, reader_error=$5, reader_ms=$6, reader_usage=$7::jsonb, scores=$8,
+            reader=COALESCE($9, reader), done_at=now() WHERE id=$1`,
     [id, f.status, [...f.picked], f.readerStatus ?? null, f.readerError ? String(f.readerError).slice(0, 300) : null,
       f.readerMs != null ? Math.round(f.readerMs) : null, f.usage ? JSON.stringify(f.usage) : null,
-      f.scores ? f.scores.map((x) => Math.max(0, Math.min(100, Math.round(x)))) : null]);
+      f.scores ? f.scores.map((x) => Math.max(0, Math.min(100, Math.round(x)))) : null, f.reader ?? null]);
 }
 
 /** 그 구성원의 줄 하나. 다른 사람의 줄 · 없는 줄은 null 이다. 오래 진행 중인 줄은 실패로 읽는다. */
@@ -80,9 +85,10 @@ export async function getRecallAttempt(id: number, member: string, nowMs = Date.
 
 /**
  * 넣었다고 적는다 — 한 번만이다. 같은 요청을 두 도구 호출이 동시에 물어도 한쪽만 true 를 받는다(받은 쪽만 넣는다).
- *  names = 실제로 넣을 것(훅이 이미 넣은 것을 빼기 전 — 빼는 것은 훅이 한다). via = 넣은 자리('tool' · 'stop').
+ *  names = 실제로 넣을 것(훅이 이미 넣은 것을 빼기 전 — 빼는 것은 훅이 한다).
+ *  via = 넣은 자리('tool' 도구 결과 뒤 · 'stop' 턴 끝 · 'prompt' 요청 시점 — 결정모델이 요청 안에 고른 것).
  */
-export async function markDelivered(id: number, member: string, names: readonly string[], via?: "tool" | "stop"): Promise<boolean> {
+export async function markDelivered(id: number, member: string, names: readonly string[], via?: "tool" | "stop" | "prompt"): Promise<boolean> {
   const sql = (withVia: boolean) => `UPDATE knowledge_recall_log SET delivered=$3, delivered_at=now()${withVia ? ", delivered_via=$4" : ""}
      WHERE id=$1 AND member=$2 AND delivered_at IS NULL RETURNING id`;
   try {
@@ -129,6 +135,7 @@ export async function recallV2GateStats(days = 7): Promise<ImmediateGateStats & 
         scores: Array.isArray(o.scores) ? (o.scores as number[]) : null,
         immediate: Array.isArray(o.immediate) ? (o.immediate as string[]) : null,
         reader_ok: o.reader_status === "ok",
+        delivered_via: typeof o.delivered_via === "string" ? o.delivered_via : null,
       };
     });
     return { days: d, ...immediateGateStats(rows) };

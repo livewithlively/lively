@@ -163,6 +163,17 @@ const CRED_KINDS: Array<{ kind: string; label: string; secretLabel: string; secr
       '**Settings ▸ API Keys ▸ [Create Key]** — 이름은 «lively 앱 AI 실행» 정도',
       '만들어진 `sk-ant-…` 는 그 화면에서 한 번만 보입니다 — 바로 아래 칸에 붙여넣고 [저장]',
     ] },
+  // #6183 자동 소환 v2 의 결정모델 읽는 방식(reader=decision) — Microsoft Decision-1.1 · OpenAI luna 를 OpenRouter Decisions 로 부른다.
+  //  owner=gateway(조직 통합)로만 읽는다(v6/recall-v2-reader.ts DECISION_KEY_KIND) — 구성원 개인 칸에 넣어도 쓰이지 않는다.
+  { kind: 'openrouter_api_key', label: 'OpenRouter API 키(자동 소환 결정모델)', secretLabel: 'API 키', secretPh: 'sk-or-v1-…',
+    docUrl: 'https://openrouter.ai/settings/keys',
+    help: '자동 소환 v2 의 읽는 모델을 «결정모델»(org_recall_v2_set reader=decision)로 둘 때 쓰는 워크스페이스 키입니다. 요청마다 직전 대화 끝부분 · 요청 · 후보 지식의 일부가 OpenRouter 를 거쳐 Microsoft(Azure) · OpenAI 로 가고, 데이터를 학습 · 보관하는 공급자로는 보내지 않게 요청합니다. 요청당 약 $0.002 입니다.',
+    steps: [
+      'openrouter.ai 에 로그인 ▸ **Credits** 에서 선불 크레딧을 넣습니다 — 잔액이 없으면 호출이 거절되고 자동 소환은 Haiku 로 돌아갑니다',
+      '**Settings ▸ Privacy** 에서 학습 · 프롬프트 기록이 꺼져 있는지 확인합니다',
+      '**Keys ▸ [New key]** — 이름은 «lively 자동 소환» 정도, 월 한도(Credit limit)를 걸어 둡니다',
+      '만들어진 `sk-or-v1-…` 는 그 화면에서 한 번만 보입니다 — 바로 아래 칸에 붙여넣고 [저장]',
+    ] },
   // #1101(b)/#1299 — 헤드리스 claude -p(위탁) 실행 인증. task-scheduler 가 requester 의 member_secret(kind=claude_setup_token)을 CLAUDE_CODE_OAUTH_TOKEN 으로 리스한다. member 전용(격리 박스엔 공유 폴백 없음 — #1014) → 조직 자격 폼에선 숨긴다(memberOnly).
   //  ⚠ kind 는 member-secret-store 의 KIND_RE(소문자·숫자·_)를 지켜야 한다 — 하이픈이면 저장 단계에서 거부된다(#1299 초판 결함).
   { kind: 'claude_setup_token', label: 'Claude 헤드리스 토큰(setup-token)', secretLabel: 'setup-token', help: '터미널에서 `claude setup-token` 을 실행해 나온 토큰을 붙여넣으세요(클로드에 로그인된 상태에서 발급). 헤드리스 분류·에이전트 크론(claude -p)이 이 토큰으로 내 Claude 계정으로 인증·실행됩니다(구독 크레딧 과금). 내 세션·에이전트 실행에만 쓰이고 타 구성원에게 노출되지 않습니다.', memberOnly: true },

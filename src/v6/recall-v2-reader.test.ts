@@ -6,10 +6,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  API_CONCURRENCY, CLAUDE_ARGS, READER_MODEL, SUBSCRIPTION_CONCURRENCY, type ReaderDeps,
-  parseCliResult, planReader, runClaudeCli, runReader,
+  API_CONCURRENCY, CLAUDE_ARGS, DECISION_CONCURRENCY, READER_MODEL, SUBSCRIPTION_CONCURRENCY, type ReaderDeps,
+  decisionUrl, parseCliResult, planReader, runClaudeCli, runDecision, runReader,
 } from "./recall-v2-reader.js";
 import { parseRecallV2Config } from "./recall-v2-config.js";
+import { decisionToReaderScore } from "./recall-v2-decision.js";
 
 // ── 설정 ─────────────────────────────────────────────────────────────────────
 test("설정 — 빈 칸 · 배열 · 모르는 값은 그 칸만 기본값(off · auto)", () => {
@@ -210,3 +211,150 @@ test("C1~C4 immediate_gap — 없으면 기본 0.025 · 0~0.2 의 숫자만 받�
   for (const bad of [-0.01, 0.21, "0.03", Number.NaN, null, Infinity]) assert.equal(parseRecallV2Config({ immediate_gap: bad }).immediate_gap, 0.025, String(bad));
 });
 
+
+// ── 결정모델(reader=decision · #6183 · 2026-12-14) — 엣지 표 spec-decision.md ──
+test("D1 설정 — reader=decision 을 받는다(모르는 값은 여전히 auto)", () => {
+  assert.equal(parseRecallV2Config({ mode: "on", reader: "decision" }).reader, "decision");
+  assert.equal(parseRecallV2Config({ reader: "Decision" }).reader, "auto");
+});
+
+function ddeps(o: { dkey?: string | null; dthrow?: boolean; key?: string | null; tokens?: Record<string, string> } = {}) {
+  const calls: string[] = [];
+  const d: ReaderDeps = {
+    apiKey: async () => { calls.push("key"); return o.key ?? null; },
+    apiWorkspaceId: async () => null,
+    memberToken: async (m) => { calls.push(`token:${m}`); return o.tokens?.[m] ?? null; },
+    claudeBin: () => "/bin/claude",
+    decisionKey: async () => { calls.push("dkey"); if (o.dthrow) throw new Error("금고"); return o.dkey ?? null; },
+  };
+  return { d, calls };
+}
+
+test("E1 자격 — decision: OpenRouter 키가 있으면 결정모델 · API 키 · 구독은 보지도 않는다", async () => {
+  const { d, calls } = ddeps({ dkey: " sk-or-1 ", key: "sk-ant", tokens: { amy: "t" } });
+  assert.deepEqual(await planReader("decision", "amy", d), { kind: "decision", key: "sk-or-1" });
+  assert.deepEqual(calls, ["dkey"]);
+});
+
+test("E2 · E3 자격 — decision 인데 키가 없으면 auto 차례(API 키 → 본인 구독) · 다른 사람의 토큰은 안 본다", async () => {
+  assert.deepEqual(await planReader("decision", "amy", ddeps({ key: "sk-ant" }).d), { kind: "api_key", apiKey: "sk-ant", workspaceId: null });
+  const { d, calls } = ddeps({ tokens: { amy: "tok-amy", bob: "tok-bob" } });
+  assert.deepEqual(await planReader("decision", "amy", d), { kind: "subscription", token: "tok-amy", bin: "/bin/claude" });
+  assert.deepEqual(calls, ["dkey", "key", "token:amy"]);
+  const none = await planReader("decision", "amy", ddeps({}).d);
+  assert.equal(none.kind, "none");
+  assert.match((none as { why: string }).why, /openrouter_api_key/);
+});
+
+test("E4 자격 — 결정모델 키 조회가 던지거나 빈 값 · 공백 · 의존이 없으면 없음으로 보고 다음 차례", async () => {
+  assert.equal((await planReader("decision", "amy", ddeps({ dthrow: true, key: "sk-ant" }).d)).kind, "api_key");
+  for (const dkey of ["", "   "]) assert.equal((await planReader("decision", "amy", ddeps({ dkey, key: "sk-ant" }).d)).kind, "api_key", JSON.stringify(dkey));
+  const { d } = ddeps({ key: "sk-ant" });
+  delete (d as { decisionKey?: unknown }).decisionKey;
+  assert.equal((await planReader("decision", "amy", d)).kind, "api_key");
+  //  auto 는 결정모델 키를 보지 않는다(E28 — 요청 길에서 자격을 더 읽지 않는다)
+  const a = ddeps({ dkey: "sk-or", key: "sk-ant" });
+  assert.equal((await planReader("auto", "amy", a.d)).kind, "api_key");
+  assert.ok(!a.calls.includes("dkey"));
+});
+
+/** 가짜 OpenRouter — 모델마다 답을 정한다. 받은 요청(주소 · 헤더 · 본문)을 남긴다. */
+function fakeOpenRouter(reply: (model: string, body: Record<string, unknown>) => { status?: number; json?: unknown; raw?: string; hang?: boolean; delayMs?: number }) {
+  const seen: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+  const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    seen.push({ url: String(url), headers: Object.fromEntries(new Headers(init?.headers).entries()), body });
+    const r = reply(String(body.model), body);
+    if (r.hang) return new Promise<Response>((_, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal!.reason)));
+    if (r.delayMs) await new Promise((res) => setTimeout(res, r.delayMs));
+    return new Response(r.raw ?? JSON.stringify(r.json ?? {}), { status: r.status ?? 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  return { seen, fetchImpl };
+}
+const answersFor = (body: Record<string, unknown>, p: (name: string) => number) =>
+  Object.fromEntries(Object.keys(body.questions as Record<string, unknown>).map((n) => [n, { type: "noul", noul: p(n) }]));
+const cands15 = Array.from({ length: 15 }, (_, k) => ({ name: `k${k}`, title: `제목${k}`, snippet: `절${k}`, summary: null }));
+const plan = { kind: "decision" as const, key: "sk-or-test" };
+
+test("E19 요청 — 두 모델을 OpenRouter 결정 주소로 · Bearer 키 · 모델 슬러그 · 질문 60 · 45 · data_collection deny · 같은 상태 글", async () => {
+  const keep = process.env.LIVELY_OPENROUTER_BASE_URL;
+  delete process.env.LIVELY_OPENROUTER_BASE_URL;
+  try {
+    assert.equal(decisionUrl(), "https://openrouter.ai/api/alpha/decisions");
+    const { seen, fetchImpl } = fakeOpenRouter((_m, b) => ({ json: { answers: answersFor(b, () => 0.5), usage: { input_tokens: 10, output_tokens: 0, cost: 0.001 } } }));
+    const r = await runDecision(plan, { ctx: "[사용자] 앞 대화", request: "찰스 PR 봐 줘", cands: cands15 }, { fetchImpl, timeoutMs: 5_000 });
+    assert.equal(r.ok, true);
+    assert.deepEqual(seen.map((s) => s.body.model).sort(), ["microsoft/microsoft-decision-1.1", "openai/gpt-6-luna-decisions"]);
+    assert.ok(seen.every((s) => s.url === "https://openrouter.ai/api/alpha/decisions" && s.headers.authorization === "Bearer sk-or-test"));
+    assert.ok(seen.every((s) => JSON.stringify(s.body.provider) === '{"data_collection":"deny"}'));
+    const qn = (m: string) => Object.keys(seen.find((s) => s.body.model === m)!.body.questions as object).length;
+    assert.deepEqual([qn("microsoft/microsoft-decision-1.1"), qn("openai/gpt-6-luna-decisions")], [60, 45]);
+    assert.equal(seen[0].body.state, seen[1].body.state);
+    assert.ok(String(seen[0].body.state).includes("찰스 PR 봐 줘") && String(seen[0].body.state).includes("[사용자] 앞 대화") && String(seen[0].body.state).includes("[14] 제목14"));
+    process.env.LIVELY_OPENROUTER_BASE_URL = "http://127.0.0.1:9/api/";
+    assert.equal(decisionUrl(), "http://127.0.0.1:9/api/alpha/decisions");
+  } finally {
+    if (keep === undefined) delete process.env.LIVELY_OPENROUTER_BASE_URL; else process.env.LIVELY_OPENROUTER_BASE_URL = keep;
+  }
+});
+
+test("E8 결과 — 두 모델의 질문 7개 평균을 읽는 모델 눈금으로 · 사용량(토큰 · 비용)은 더한다", async () => {
+  //  후보 0: Microsoft 넷 0.9 · luna 셋 0.2 → 평균 (3.6 + 0.6)/7 = 0.6 → 65점(경계). 후보 1: 모두 1 → 100.
+  const { fetchImpl } = fakeOpenRouter((m, b) => ({ json: {
+    answers: answersFor(b, (n) => (n.startsWith("c1_") ? 1 : n.startsWith("c0_") ? (m.startsWith("microsoft") ? 0.9 : 0.2) : 0)),
+    usage: { input_tokens: m.startsWith("microsoft") ? 9000 : 13000, output_tokens: 0, cost: m.startsWith("microsoft") ? 0.0004 : 0.0014 },
+  } }));
+  const r = await runDecision(plan, { ctx: "", request: "q", cands: cands15.slice(0, 3) }, { fetchImpl, timeoutMs: 5_000 });
+  assert.equal(r.ok, true);
+  assert.ok(Math.abs(r.scores![0] - 65) < 1e-6, String(r.scores![0]));
+  assert.equal(r.scores![1], 100);
+  assert.equal(r.scores![2], 0);
+  assert.equal(r.usage!.input_tokens, 22000);
+  assert.ok(Math.abs(r.usage!.cost_usd - 0.0018) < 1e-12);
+  assert.equal(r.error, null);
+});
+
+test("E9 한쪽 실패 — luna 가 500 이면 Microsoft 넷만으로 · 성공이되 error 에 luna 사유", async () => {
+  const { fetchImpl } = fakeOpenRouter((m, b) => (m.startsWith("openai")
+    ? { status: 500, json: { error: { message: "upstream down" } } }
+    : { json: { answers: answersFor(b, () => 0.8), usage: { input_tokens: 5, output_tokens: 0, cost: 0.0001 } } }));
+  const r = await runDecision(plan, { ctx: "", request: "q", cands: cands15.slice(0, 2) }, { fetchImpl, timeoutMs: 5_000 });
+  assert.equal(r.ok, true);
+  assert.equal(r.scores![0], decisionToReaderScore(0.8));
+  assert.match(String(r.error), /^luna: HTTP 500 upstream down$/);
+});
+
+test("E10 둘 다 실패 — ok:false · 두 사유 · 깨진 JSON · answers 없음도 실패로 · 던지지 않는다", async () => {
+  const { fetchImpl } = fakeOpenRouter((m) => (m.startsWith("openai") ? { status: 402, json: { error: { message: "Insufficient credits" } } } : { raw: "not json" }));
+  const r = await runDecision(plan, { ctx: "", request: "q", cands: cands15.slice(0, 2) }, { fetchImpl, timeoutMs: 5_000 });
+  assert.equal(r.ok, false);
+  assert.equal(r.scores, null);
+  assert.match(String(r.error), /microsoft: 답\(answers\)이 없다 · luna: HTTP 402 Insufficient credits/);
+  const boom = (async () => { throw new Error("ECONNRESET"); }) as unknown as typeof fetch;
+  const r2 = await runDecision(plan, { ctx: "", request: "q", cands: cands15.slice(0, 1) }, { fetchImpl: boom, timeoutMs: 5_000 });
+  assert.deepEqual([r2.ok, /ECONNRESET/.test(String(r2.error))], [false, true]);
+});
+
+test("E17 시간 초과 — 상한에 끊고 ok:false «시간 초과»", async () => {
+  //  AbortSignal.timeout 의 타이머는 이벤트 루프를 붙잡지 않는다 — 시험 프로세스에선 멈춘 가짜 말고 붙잡을 것이 없어 루프를 잡아 둔다(게이트웨이는 늘 떠 있다).
+  const hold = setInterval(() => {}, 1_000);
+  try {
+    const { fetchImpl } = fakeOpenRouter(() => ({ hang: true }));
+    const t0 = Date.now();
+    const r = await runDecision(plan, { ctx: "", request: "q", cands: cands15.slice(0, 2) }, { fetchImpl, timeoutMs: 80 });
+    assert.equal(r.ok, false);
+    assert.match(String(r.error), /microsoft: 시간 초과 · luna: 시간 초과/);
+    assert.ok(Date.now() - t0 < 3_000);
+  } finally { clearInterval(hold); }
+});
+
+test("E18 동시 상한 — 넘친 요청만 «동시 실행 상한» · 끝나면 다시 받는다 · 후보 0건은 부르지 않고 빈 점수", async () => {
+  const { fetchImpl, seen } = fakeOpenRouter((_m, b) => ({ delayMs: 150, json: { answers: answersFor(b, () => 0.7) } }));
+  const rs = await Promise.all(Array.from({ length: DECISION_CONCURRENCY + 1 }, () => runDecision(plan, { ctx: "", request: "q", cands: cands15.slice(0, 1) }, { fetchImpl, timeoutMs: 5_000 })));
+  assert.equal(rs.filter((r) => !r.ok).length, 1);
+  assert.equal(rs.find((r) => !r.ok)?.error, "동시 실행 상한");
+  assert.equal((await runDecision(plan, { ctx: "", request: "q", cands: cands15.slice(0, 1) }, { fetchImpl, timeoutMs: 5_000 })).ok, true);
+  const before = seen.length;
+  const empty = await runDecision(plan, { ctx: "", request: "q", cands: [] }, { fetchImpl, timeoutMs: 5_000 });
+  assert.deepEqual([empty.ok, empty.scores, seen.length], [true, [], before]);
+});

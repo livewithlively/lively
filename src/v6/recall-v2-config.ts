@@ -12,6 +12,9 @@
 //   · api_key      — 워크스페이스 API 키만.
 //   · subscription — 그 구성원 본인의 구독만. ⚠ 남의 구독으로 다른 사람의 요청을 읽지 않는다(#4423 — Pro·Max 금지 · 앱 AI 구독 선 결정과 같다).
 //   · none         — 읽는 모델 없이 첫 단계 상위 2건(실험에서 지금 소환과 같은 주입량).
+//   · decision     — 결정모델 둘(Microsoft Decision-1.1 · OpenAI luna 결정 API)을 워크스페이스 OpenRouter 키(openrouter_api_key)로 동시에(2026-12-14 상민).
+//                    0.7초 안팎이라 on 에서는 요청 안에서 기다려 고른 것을 곧바로 넣는다(늦거나 실패하면 두 단계 전달 · 대체 읽는 모델).
+//                    키가 없으면 auto 와 같은 차례로 간다. 규칙은 recall-v2-decision.ts.
 //  immediate_gap — on 의 요청 즉시 넣기 문턱(후보 벡터 점수 중앙값보다 이만큼 튀어야 즉시 넣는다 · 0~0.2 · 기본 0.025 · recall-v2-logic IMMEDIATE_GAP).
 import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
@@ -20,7 +23,7 @@ import { tenantTtlCache } from "../org/tenant-ttl-cache.js";
 import { IMMEDIATE_GAP, IMMEDIATE_GAP_MAX } from "./recall-v2-logic.js";
 
 export const RECALL_V2_MODES = ["off", "shadow", "on"] as const;
-export const RECALL_V2_READERS = ["auto", "api_key", "subscription", "none"] as const;
+export const RECALL_V2_READERS = ["auto", "api_key", "subscription", "none", "decision"] as const;
 export type RecallV2Mode = (typeof RECALL_V2_MODES)[number];
 export type RecallV2Reader = (typeof RECALL_V2_READERS)[number];
 export interface RecallV2Config { mode: RecallV2Mode; reader: RecallV2Reader; immediate_gap: number }
