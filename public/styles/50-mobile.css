@@ -380,10 +380,15 @@
   .v2-omni { padding: 0; }   /* #4530 — 통합검색은 폰에서 전체 화면(43-v2-topbar-search.css 폰 절) */
   .v2-pad--phone { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; overscroll-behavior: contain; }
   .v2-pad--phone[data-by="pointer"] { animation: none; }
-  .v2-pad--phone::before {
+  .v2-pad--phone::before, .v2-pad--phone::after {
     content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    background: linear-gradient(180deg,color-mix(in srgb,var(--surface) 55%,transparent),color-mix(in srgb,var(--bg) 76%,transparent));
+  }
+  .v2-pad--phone::before {
+    background: color-mix(in srgb,var(--bg) 27%,transparent);
     -webkit-backdrop-filter: blur(16px) saturate(125%); backdrop-filter: blur(16px) saturate(125%);
+  }
+  .v2-pad--phone::after {
+    background: linear-gradient(180deg,color-mix(in srgb,var(--surface) 40%,transparent),color-mix(in srgb,var(--bg) 67%,transparent));
   }
   .v2-pad--phone .v2-pad-field { box-shadow: 0 3px 14px rgba(var(--shadow-ink),.09); }
   .v2-pad--phone .v2-pad-item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: pan-y; }
@@ -393,12 +398,13 @@
   }
   @media (prefers-reduced-transparency: reduce) {
     .v2-pad--phone::before { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .v2-pad--phone::after { content: none; }
   }
   @media (prefers-reduced-motion: no-preference) {
-    .v2-pad--phone[data-by="pointer"]::before { animation: v2-phone-pad-veil-in 240ms ease-out both; }
+    .v2-pad--phone[data-by="pointer"]::after { animation: v2-phone-pad-veil-in 210ms ease-out both; }
     .v2-pad--phone[data-by="pointer"] > :is(.v2-pad-top,.v2-pad-body) { animation: v2-phone-pad-content-in 250ms var(--ease-out) both; }
-    .v2-pad--phone[data-by="pointer"] > .v2-pad-body { animation-delay: 24ms; }
-    .v2-pad--phone.is-closing::before { animation: v2-phone-pad-veil-out 170ms ease-in both; }
+    .v2-pad--phone[data-by="pointer"] > .v2-pad-body { animation-delay: 36ms; }
+    .v2-pad--phone.is-closing::before, .v2-pad--phone.is-closing::after { animation: v2-phone-pad-veil-out 170ms ease-in both; }
     .v2-pad--phone.is-closing > :is(.v2-pad-top,.v2-pad-body) { animation: v2-phone-pad-content-out 160ms ease-in both; }
   }
   @keyframes v2-phone-pad-veil-in { from { opacity: 0; } to { opacity: 1; } }
