@@ -242,7 +242,8 @@
   .gate-retry:hover { color: var(--fg); }
   /* ── 모바일 입력 바(#1719) — 보이는 입력칸에서 네이티브 IME 로 쓰고 한 번에 보낸다. 데스크톱엔 안 그린다(body.mobile 에서만). ── */
   #mdock { flex: none; display: flex; flex-direction: column; background: var(--bg2); border-top: 1px solid var(--border);
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); gap: 6px; }
+    padding: 6px 8px calc(6px + var(--sa-b, env(safe-area-inset-bottom))); gap: 6px; }
+  /* #6197 — --sa-b: 세션 화면 액자 안이면 바깥이 잰 아래 시스템 막대 높이(session-chat.ts). 안드로이드 앱 웹뷰는 액자에 env() 를 0 으로 준다. */
   #mdock[hidden] { display: none; }
   .mkeys { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 1px; }
   .mkeys::-webkit-scrollbar { display: none; }
@@ -293,7 +294,7 @@
   /* ── 폰 시트(설정·사용법) — 아래에서 올라오고, 머리는 고정, 몸통만 밀린다 ── */
   .msheet-back { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .38); display: flex; align-items: flex-end; }
   .msheet { width: 100%; max-height: calc(100% - 16px); display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
-    border-radius: 16px 16px 0 0; box-shadow: 0 -6px 24px rgba(0, 0, 0, .18); padding-bottom: env(safe-area-inset-bottom); }
+    border-radius: 16px 16px 0 0; box-shadow: 0 -6px 24px rgba(0, 0, 0, .18); padding-bottom: var(--sa-b, env(safe-area-inset-bottom)); }
   .msheet-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 18px; border-bottom: 1px solid var(--border); }
   .msheet-head h3 { flex: 1; margin: 0; font-size: 17px; font-weight: 700; }
   .msheet-done { border: 0; background: none; color: var(--accent); font: inherit; font-size: 16px; font-weight: 700; padding: 6px 8px; }
