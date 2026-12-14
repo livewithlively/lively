@@ -525,7 +525,12 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(attach, /브라우저가 있으면 \*\*당신이 한다\*\*/);
   assert.match(attach, /구글 계정 고르기가 나오면 \*\*라이블리 계정 이메일\*\*\(`whoami` 의 `email`\)을 고른다/, "S14e 구글 계정을 고르는 기준이 없다");
   assert.match(attach, /창이 스스로 닫혀 탭이 비거나[^\n]*실패가 아니라 연결 창이 닫힌 것이다[^\n]*`browser_navigate \{ url:"about:blank" \}`[^\n]*1\(«ChatGPT 에 연결된 앱을 확인한다»\)을 다시/, "S14e 창이 닫히는 것을 실패로 읽는다 · 다시 확인하지 않는다");
-  assert.match(attach, /\*\*읽기 밖의 권한\*\*\(메일 보내기 · 지우기 · 설정 바꾸기\)이 목록에 있으면 누르지 않고 `browser_handoff` 로 넘긴다/, "★ S14e 보내기 · 지우기 권한까지 AI 가 허용한다");
+  //  격리 리뷰: 이 허용은 사람의 메일함을 ChatGPT(OpenAI)에 여는 일이다 — 공통 규칙(앱 이름이 라이블리가 아니면 누르지 않는다) 그대로 사람이 누른다.
+  assert.match(attach, /허용 화면은 \*\*사람이 누른다\*\* — 당신은 누르지 않는다\.[^\n]*`browser_handoff` 로 넘긴다/, "★ S14e 구글 허용을 AI 가 누른다(사람의 메일함을 ChatGPT 에 여는 일이다)");
+  assert.match(attach, /\*\*읽기 밖의 권한\*\*\(메일 보내기 · 지우기 · 설정 바꾸기\)이 목록에 있으면 그 사실을 그 한 줄에 함께 말한다/, "S14e 읽기 밖 권한을 알리지 않는다");
+  assert.doesNotMatch(attach, /\[허용\]\(Allow · 계속\)을 누른다/, "★ S14e AI 가 허용을 누르는 문장이 남았다");
+  assert.match(rule, /\*\*ChatGPT 웹에서는 이 앱을 붙이는 일만 한다\.\*\*[^\n]*다른 앱을 연결하거나 끊지 않고[^\n]*결제를 건드리지 않고[^\n]*메시지를 보내지 않는다/, "★ S14e ChatGPT 웹에서 연결 말고 다른 일을 막는 문장이 없다");
+  assert.match(fs.readFileSync(path.join(SRC_DIR, "claude-connector.md"), "utf8"), /\*\*`provider` 칸이 없는\*\* `ai` 길의 `state` 를 본다[^\n]*`provider:"chatgpt"` 인 `ai` 길은 이 스킬의 것이 아니다/, "S14f Claude 스킬이 ChatGPT 길을 제 길로 집을 수 있다");
   assert.match(attach, /ChatGPT 로그인 화면이면 «라이블리에 로그인해 둔 그 ChatGPT 계정으로 로그인해 주세요» 한 줄로 `browser_handoff`/);
   assert.match(attach, /브라우저가 없으면 한 걸음씩 안내한다/);
 
@@ -538,7 +543,10 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   const router = fs.readFileSync(path.join(SRC_DIR, "_router.md"), "utf8");
   assert.match(router, /`ai` 길에 `provider:"chatgpt"` 가 있으면[^\n]*`recommended` 가 가리키지 않는다[^\n]*`liv-connect-chatgpt`/, "S14f 입구 스킬이 provider chatgpt 를 모른다");
   const claude = fs.readFileSync(path.join(SRC_DIR, "claude-connector.md"), "utf8");
-  assert.doesNotMatch(claude, /chatgpt|ChatGPT/, "S14f Claude 커넥터 스킬 원본이 바뀌었다(이 길은 그 스킬을 건드리지 않는다)");
+  //  Claude 스킬은 ChatGPT 길을 다루지 않는다 — 그 말이 나오는 곳은 «그 길은 내 것이 아니다» 라고 제 길을 한정하는 0절의 한 줄뿐이다(격리 리뷰).
+  const gptLines = claude.split("\n").filter((l) => /chatgpt|ChatGPT/.test(l));
+  assert.equal(gptLines.length, 1, "S14f Claude 커넥터 스킬이 ChatGPT 길을 다룬다(그 길은 liv-connect-chatgpt 의 것이다)");
+  assert.match(gptLines[0]!, /\*\*`provider` 칸이 없는\*\* `ai` 길의 `state` 를 본다/, "S14f ChatGPT 가 나오는 줄이 길을 한정하는 줄이 아니다");
 
   // S14g
   const zero = sec("## 0. 길 상태", "## 원칙");

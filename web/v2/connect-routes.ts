@@ -335,6 +335,8 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     const ai = aiBrand(r);
     if (r.needs === 'chatgpt_login') {
       acts.appendChild(btn(`${ai} 로그인하기`, () => openMeModal({ tab: 'aiacct' }), true));
+      //  «로그인부터» 는 마지막 확인 기록의 사유다 — 로그인을 마친 뒤 다시 재야 풀린다. 이 단추가 없으면 카드가 «로그인부터» 에 머문다(격리 리뷰).
+      acts.appendChild(refreshBtn(ctx.reload, 'chatgpt'));
     } else {
       if (r.state === 'connect' || r.state === 'reconnect') {
         const again = r.state === 'reconnect';

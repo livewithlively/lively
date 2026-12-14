@@ -4,7 +4,7 @@
 
 ## 0. 길 상태
 
-`org_connect_status` 의 그 앱 줄에서 `ai` 길의 `state` 를 본다(`ai_app` 이 이 길로 모으는 앱 — 구글은 `gmail`):
+`org_connect_status` 의 그 앱 줄에서 **`provider` 칸이 없는** `ai` 길의 `state` 를 본다(`ai_app` 이 이 길로 모으는 앱 — 구글은 `gmail`). `provider:"chatgpt"` 인 `ai` 길은 이 스킬의 것이 아니다(`liv-connect-chatgpt`):
 - `connected` → 3(목록 훑기)부터.
 - `reconnect` → 그 앱에 다시 로그인해야 한다 — 2의 «다시 로그인»으로 간다(브라우저가 있으면 당신이 한다). 이 길에도 `needs:"claude_login"` 이 있으면 아래 `connect` 줄처럼 Claude 로그인이 먼저다.
 - `connect` → 2(Claude 웹에서 커넥터 붙이기)의 «빠졌을 때»부터. 그 길에 `needs:"claude_login"` 이 있으면 먼저 Claude 로그인이다 — «라이블리 [내 설정 ▸ AI 계정 연결]에서 Claude 로그인을 먼저 해 주세요. 라이블리가 그 로그인으로 Claude 에 연결된 앱을 읽어요.» 로그인한 뒤 1로 확인한다.
