@@ -53,6 +53,7 @@
     --phone-accent: #0a927e;
     --phone-accent-text: #087d6e;
     --phone-dock-mint: #0a9d8a;
+    --phone-dock-shine: rgb(255 255 255 / .7);
     --phone-pulse: #16c79a;
     --blue: var(--phone-accent);
     --blue-deep: var(--phone-accent-text);
@@ -74,6 +75,7 @@
     --phone-accent: #43c9ae;
     --phone-accent-text: #60d7bf;
     --phone-dock-mint: #58e1c4;
+    --phone-dock-shine: rgb(255 255 255 / .22);
     --phone-pulse: #36e0a8;
   }
   @media (prefers-color-scheme: dark) {
@@ -81,6 +83,7 @@
       --phone-accent: #43c9ae;
       --phone-accent-text: #60d7bf;
       --phone-dock-mint: #58e1c4;
+      --phone-dock-shine: rgb(255 255 255 / .22);
       --phone-pulse: #36e0a8;
     }
   }
@@ -118,7 +121,15 @@
 
   /* 독과 [나] 판은 화면 아래 같은 받침을 쓴다. */
   .v2-mtabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 43; display: block; height: 0; }
-  #v2-root.phone-has-dock { --phone-dock-space: calc(78px + env(safe-area-inset-bottom, 0px)); }
+  #v2-root.phone-has-dock {
+    --phone-dock-height: 62px;
+    --phone-dock-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    --phone-dock-space: calc(var(--phone-dock-height) + var(--phone-dock-bottom) + 6px);
+  }
+  @supports (-webkit-touch-callout: none) {
+    /* 아이폰에서는 홈 표시줄 위에 앱 탐색 막대를 낮게 띄운다. */
+    #v2-root.phone-has-dock { --phone-dock-bottom: max(10px, calc(env(safe-area-inset-bottom, 0px) - 12px)); }
+  }
   #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]) { padding-bottom: var(--phone-dock-space); }
   #v2-root:is(.ob-ghost,.ob-import) .v2-phone-dock { display: none; }
   @media (hover: none) {
@@ -126,17 +137,19 @@
     #v2-root.phone-has-dock:has(.v2-home-launch :is(textarea,input:not([type=file]):not([readonly])):focus) { --phone-dock-space: 0px; }
   }
   .v2-phone-dock:not([hidden]) {
-    position: absolute; inset: auto max(20px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));
-    display: block; padding: 4px; border: 1px solid color-mix(in srgb,var(--line-net) 84%,transparent); border-radius: 999px;
-    background: color-mix(in srgb,var(--surface) 70%,transparent);
-    box-shadow: inset 0 1px 2px color-mix(in srgb,var(--surface) 80%,transparent), 0 3px 12px rgba(var(--shadow-ink),.09);
-    -webkit-backdrop-filter: blur(20px) saturate(155%); backdrop-filter: blur(20px) saturate(155%);
+    position: absolute; inset: auto max(20px,env(safe-area-inset-right,0px)) var(--phone-dock-bottom) max(20px,env(safe-area-inset-left,0px));
+    display: block; padding: 4px; border: 1px solid color-mix(in srgb,var(--line-net) 54%,transparent); border-radius: 999px;
+    background: linear-gradient(180deg,color-mix(in srgb,var(--surface) 42%,transparent),transparent 68%),
+      color-mix(in srgb,var(--surface) 24%,transparent);
+    box-shadow: inset 0 1px 1px var(--phone-dock-shine), inset 0 -1px 1px color-mix(in srgb,var(--surface) 45%,transparent),
+      0 3px 10px rgba(var(--shadow-ink),.10);
+    -webkit-backdrop-filter: blur(12px) saturate(165%); backdrop-filter: blur(12px) saturate(165%);
     -webkit-user-select: none; user-select: none;
   }
   .v2-phone-dock-track { position: relative; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); touch-action: pan-y; }
   .v2-phone-dock-tab {
     position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 2px; min-width: 0; min-height: 52px; padding: 0; border: 0; border-radius: 999px;
+    gap: 2px; min-width: 0; min-height: calc(var(--phone-dock-height) - 10px); padding: 0; border: 0; border-radius: 999px;
     background: transparent; color: var(--ink); font: inherit; font-size: 10.5px; font-weight: 650; line-height: 1.12; white-space: nowrap;
     cursor: pointer; -webkit-tap-highlight-color: transparent;
   }
@@ -145,22 +158,25 @@
   .v2-phone-dock-icon { width: 29px; height: 29px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .v2-phone-dock-icon.filled { fill: currentColor; stroke: none; }
   .v2-phone-dock-tab[aria-current="page"] .v2-phone-dock-icon, .v2-phone-dock-tab[data-dock-tint] .v2-phone-dock-icon { color: var(--phone-dock-mint); }
+  .v2-phone-dock-tab:is([aria-current="page"],[data-dock-tint]) > span:last-child { color: var(--phone-accent-text); }
   .v2-phone-dock-count { position: absolute; top: -3px; right: -6px; min-width: 12px; padding: 0 2px; border-radius: 999px;
     background: var(--danger); color: white; font-size: 9px; font-style: normal; text-align: center; }
   .v2-phone-dock-lens {
     position: absolute; inset: 4px auto 4px 4px; overflow: hidden; pointer-events: none; border-radius: 999px;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--line-net) 65%,transparent), inset 0 2px 4px color-mix(in srgb,var(--surface) 74%,transparent);
-    background: color-mix(in srgb,var(--ink) 3%,transparent); contain: paint;
+    box-shadow: inset 0 1px 1px var(--phone-dock-shine);
+    background: color-mix(in srgb,var(--ink) 9%,transparent); contain: paint;
   }
   .v2-phone-dock-lens:not(.dragging) { transition: scale .2s ease; }
   .v2-phone-dock-lens.dragging { scale: 1.09 1.07; }
-  .v2-phone-dock-optics { position: absolute; inset: 0; opacity: 0; background: var(--surface); }
+  .v2-phone-dock-optics { position: absolute; inset: 0; opacity: 0; background: color-mix(in srgb,var(--surface) 28%,transparent); }
   .v2-phone-dock-optics .v2-phone-dock-track { position: absolute; inset: 0 auto auto 0; }
   .v2-phone-dock-defs { position: absolute; pointer-events: none; }
   @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
     .v2-phone-dock-lens { transition: none; }
     .v2-phone-dock-lens.dragging { scale: 1; }
-    .v2-phone-dock { background: var(--surface); }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .v2-phone-dock:not([hidden]) { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
   }
   .v2-mtab-ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }   /* [나] 판 줄의 아이콘 붓 */
 
