@@ -32,6 +32,42 @@ export const BROWSER_SURFACE_VERSION = 1;
 /** 남의 사이트 전용 저장소 — 게이트웨이 세션(토큰이 든 기본 파티션)과 절대 섞지 않는다. */
 export const BROWSER_SURFACE_PARTITION = "persist:lively-browser";
 
+// ── «AI 웹 칸» 표시(#6238 · 상민 2026-12-14) ─────────────────────────────────────
+//  이 칸은 사람과 AI 가 같이 쓴다. 사람이 여기서 라이블리에 로그인하면 그 웹 세션이 칸에 남고, AI 는 칸을 browser_* 로 움직인다 —
+//   서버의 «웹 로그인 세션 = 사람» 판정이 AI 손에서도 참이 된다. 그래서 이 칸에서 **라이블리 주소로 가는** 요청에 표시 머리줄을 붙이고,
+//   서버(src/auth/ai-surface.ts)는 그 표시가 붙은 세션을 «사람만» 하는 일에서 사람으로 보지 않는다. 화면을 띄워 보는 것은 그대로다.
+//  남의 사이트에는 붙이지 않는다(그 사이트에 «라이블리 AI 칸» 이라는 표지를 흘리지 않고 · 낯선 머리줄로 봇 판정을 부르지 않게 — 위 UA 머리말과 같은 조심).
+export const AI_SURFACE_HEADER = "x-lively-surface";
+/** 이 칸에서 «라이블리 주소» 로 익힐 쿠키 이름 — 워크스페이스 웹 세션 · 계정 서버 세션. */
+export const LIVELY_SESSION_COOKIE_NAMES = Object.freeze(["lively_sess", "lvly_sid"]);
+/** **순수** — 쿠키의 도메인 → 익힐 호스트 이름(앞 점 · IPv6 괄호를 뗀다). 라이블리 세션 쿠키가 아니면 null. */
+export function learnedHostOf(cookie) {
+  if (!cookie || !LIVELY_SESSION_COOKIE_NAMES.includes(cookie.name)) return null;
+  const d = String(cookie.domain || "").replace(/^\./, "").replace(/^\[|\]$/g, "").toLowerCase();
+  return d || null;
+}
+const hostOfUrl = (u) => { try { return new URL(String(u || "")).hostname.toLowerCase(); } catch { return ""; } };
+/**
+ * **순수** — 이 요청에 «AI 웹 칸» 표시를 붙이나. 라이블리 주소(이 앱이 아는 워크스페이스 주소 · 계정 서버와 그 아래)일 때만 참.
+ * @param {string} url  요청 주소(http · https · ws · wss)
+ * @param {{ gateways?: Array<string|null|undefined>, cloudUrl?: string|null, learnedHosts?: Set<string>|null }} o
+ */
+export function surfaceMarkTarget(url, { gateways = [], cloudUrl = null, learnedHosts = null } = {}) {
+  let host = "";
+  try {
+    const u = new URL(String(url || ""));
+    if (!/^(https?|wss?):$/.test(u.protocol)) return false;
+    host = u.hostname.toLowerCase();
+  } catch { return false; }
+  if (!host) return false;
+  //  이 칸에 라이블리 로그인 쿠키를 가진 주소(앱이 그 칸의 쿠키에서 익힌다 — main.mjs) — 앱이 아는 이름과 다른 이름
+  //   (localhost · 127.0.0.1 · 사내 IP · 별칭)으로 연 회사 서버도 여기서 잡힌다(격리 리뷰 2026-12-14).
+  if (learnedHosts && typeof learnedHosts.has === "function" && learnedHosts.has(host.replace(/^\[|\]$/g, ""))) return true;
+  for (const g of gateways) { const h = hostOfUrl(g); if (h && h === host) return true; }
+  const cloud = hostOfUrl(cloudUrl);
+  return !!cloud && (host === cloud || host.endsWith(`.${cloud}`));
+}
+
 /**
  * `<webview>` 에 **강제로** 덮어쓸 설정. 페이지가 태그 속성으로 무엇을 적었든 이 값이 이긴다(머리말 ③).
  *  preload 는 여기 없다 — Object.assign 으로는 지울 수 없어 호출부가 `delete` 한다(WEBVIEW_DROPPED_PREFS).

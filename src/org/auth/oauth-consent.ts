@@ -15,6 +15,7 @@ import express from "express";
 import { readAuthRequest, approveAuthRequest, denyAuthRequest } from "../store/oauth.js";
 import { grantableScopes } from "./grant-util.js";
 import { parseSessionCookie, userFromSession, createSession, sessionCookie } from "../../auth/sessions.js";
+import { AI_SURFACE_REFUSAL, fromAiSurface } from "../../auth/ai-surface.js";   // #6238 AI 웹 칸에서는 연결을 승인하지 않는다
 import { verifyLogin } from "../../auth/local-accounts.js";
 import { activeProviders, type AuthProviderInfo } from "../../auth/providers.js"; // #1520 외부 IdP 버튼(로컬 폼은 폴백으로 유지)
 import { esc, page, errorPage } from "../../auth/auth-pages.js"; // 페이지 셸 공용(#1520 계정 연결 화면과 동일 스타일)
@@ -60,6 +61,8 @@ export function registerOAuthConsent(app: express.Express): void {
   // ── 동의 화면 ──
   app.get(OAUTH_CONSENT_PATH, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
+    //  #6238 AI 웹 칸 — 그 칸의 세션으로 외부 앱 연결을 승인하면 AI 가 제 연결을 스스로 허락하게 된다. 무엇을 읽기도 전에 거절한다.
+    if (fromAiSurface(req.headers)) { res.status(403).send(errorPage(AI_SURFACE_REFUSAL)); return; }
     const rid = String(req.query?.rid ?? "");
     const notice = String(req.query?.notice ?? "");
     try {
@@ -82,6 +85,8 @@ export function registerOAuthConsent(app: express.Express): void {
 
   // ── 로그인 / 승인 / 거부 ──
   app.post(OAUTH_CONSENT_PATH, form, async (req, res) => {
+    //  #6238 AI 웹 칸에서는 로그인 · 거부 · 승인 어느 것도 받지 않는다(무엇을 읽기도 전에).
+    if (fromAiSurface(req.headers)) { res.status(403).send(errorPage(AI_SURFACE_REFUSAL)); return; }
     res.setHeader("Cache-Control", "no-store");
     const body = (req.body ?? {}) as Record<string, unknown>;
     const rid = String(body.rid ?? "");

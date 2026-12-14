@@ -32,6 +32,7 @@ import { audit, sha256 } from "../org/store/audit.js";
 import { wrap } from "../http/rest-util.js";
 import { gatewayUrlForRequest } from "../gateway-url.js";
 import { createSession, parseSessionCookie, userFromSession } from "./sessions.js";
+import { AI_SURFACE_REFUSAL, fromAiSurface } from "./ai-surface.js";
 
 export const DESKTOP_LOGIN_PATH = "/api/ui/desktop-login";
 export const DESKTOP_EXCHANGE_PATH = "/api/ui/desktop-login/exchange";
@@ -118,6 +119,10 @@ const escapeHtml = (s: string): string => s.replace(/[<>&"']/g, (c) => ({ "<": "
 export const DESKTOP_LOGIN_BAD = shell(
   `<h1 style="font-size:20px;margin:0 0 8px">로그인을 이어 가지 못했습니다</h1>`
   + `<p style="margin:0;color:#57606a">라이블리 앱에서 다시 시도하세요.</p>`);
+/** AI 웹 칸 — 이 입구를 쓰지 않는다(#6238). */
+export const DESKTOP_LOGIN_AI_SURFACE = shell(
+  `<h1 style="font-size:20px;margin:0 0 8px">AI 웹 칸에서는 로그인을 넘기지 않습니다</h1>`
+  + `<p style="margin:0;color:#57606a">${escapeHtml(AI_SURFACE_REFUSAL)}</p>`);
 /** 매니지드 — 이 입구를 쓰지 않는다. */
 export const DESKTOP_LOGIN_NOT_HERE = shell(
   `<h1 style="font-size:20px;margin:0 0 8px">이 서버는 이 로그인을 쓰지 않습니다</h1>`
@@ -247,6 +252,8 @@ export function registerDesktopLoginRoutes(app: express.Express, deps: DesktopLo
   app.get(DESKTOP_LOGIN_PATH, wrap(async (req, res) => {
     headers(res);
     if (deps.managed()) return sendHtml(res, 404, DESKTOP_LOGIN_NOT_HERE);
+    //  AI 웹 칸에서는 이 입구를 열지 않는다 — 그 칸은 AI 가 [계속] 을 누를 수 있다(auth/ai-surface.ts).
+    if (fromAiSurface(req.headers)) return sendHtml(res, 403, DESKTOP_LOGIN_AI_SURFACE);
     const q = req.query as Record<string, unknown>;
     const given = q.port !== undefined || q.challenge !== undefined || q.state !== undefined;
     const secure = deps.secure();
@@ -267,6 +274,7 @@ export function registerDesktopLoginRoutes(app: express.Express, deps: DesktopLo
   app.post(DESKTOP_LOGIN_PATH, express.urlencoded({ extended: false, limit: "4kb" }), wrap(async (req, res) => {
     headers(res);
     if (deps.managed()) return sendHtml(res, 404, DESKTOP_LOGIN_NOT_HERE);
+    if (fromAiSurface(req.headers)) return sendHtml(res, 403, DESKTOP_LOGIN_AI_SURFACE);
     const self = await deps.selfOrigin(req);
     if (!self || !confirmPostAllowed(req.headers, self)) return sendHtml(res, 403, DESKTOP_LOGIN_BAD);
     const b = (req.body ?? {}) as Record<string, unknown>;

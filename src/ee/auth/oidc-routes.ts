@@ -13,6 +13,7 @@ import type express from "express";
 import { wrap } from "../../http/rest-util.js";
 import { gatewayUrlForRequest } from "../../gateway-url.js";
 import { parseSessionCookie, userFromSession, createSession, sessionCookie } from "../../auth/sessions.js";
+import { fromAiSurface } from "../../auth/ai-surface.js";   // #6238 AI 웹 칸의 세션으로는 회사 계정을 잇지 않는다
 import { logger } from "../../log.js";
 import { oidcConfig, discover, buildAuthorizeUrl, exchangeCode, emailFromClaims } from "./oidc.js";
 import { resolveOidcMember, linkOidcToMember } from "./oidc-login.js";
@@ -40,7 +41,7 @@ export function registerOidcRoutes(app: express.Express): void {
     if (!redirectUri) { res.status(500).json({ error: "게이트웨이 공개 주소를 확정할 수 없습니다" }); return; }
     let linkMember: string | null = null;
     if (String(req.query?.link ?? "") === "1") {
-      const sid = parseSessionCookie(req.headers.cookie);
+      const sid = fromAiSurface(req.headers) ? null : parseSessionCookie(req.headers.cookie);   // #6238
       const user = sid ? await userFromSession(sid) : null;
       if (!user) { res.status(401).json({ error: "로그인이 필요합니다" }); return; }
       linkMember = user.userId;
@@ -84,7 +85,7 @@ export function registerOidcRoutes(app: express.Express): void {
       //  ⚠ 개시 때 인증했더라도 **콜백 시점에 다시 확인**한다: 그 사이 로그아웃했거나 다른 사람이 이 브라우저를
       //   쓰고 있을 수 있고, 그때 붙이면 엉뚱한 계정에 IdP 가 달린다.
       if (pending.linkMember) {
-        const sid = parseSessionCookie(req.headers.cookie);
+        const sid = fromAiSurface(req.headers) ? null : parseSessionCookie(req.headers.cookie);   // #6238
         const user = sid ? await userFromSession(sid) : null;
         if (!user || user.userId !== pending.linkMember) { fail("oidc_link_session"); return; }
         const email = emailFromClaims(claims, cfg);
