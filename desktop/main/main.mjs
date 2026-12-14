@@ -1325,7 +1325,8 @@ function showApp() {
   if (!url) return { ok: false, error: "게이트웨이 주소가 없습니다." };
   //  #6238 — 회사 서버의 사람 로그인이 있으면 토큰을 넣지 않는다(서버가 이 창을 사람으로 본다 · preload 가 옛 토큰도 지운다).
   const token = selectedGatewayUrl || state.gatewaySession ? null : readTrim(join(LIVELY_DIR, "token"));
-  if (token || (!selectedGatewayUrl && state.gatewaySession)) watchTokenRejection(state.gatewayUrl);   // 사람 로그인 판도 거부를 본다(#6238)
+  if (token) watchTokenRejection(state.gatewayUrl);
+  else if (!selectedGatewayUrl && state.gatewaySession) watchTokenRejection(state.gatewayUrl);   // #6238 사람 로그인 판도 거부를 본다
   const made = createAppWindow();
   if (!made.ok) return made;
   // 주소나 토큰이 바뀌었으면(다른 게이트웨이·다시 로그인) 다시 싣는다 — preload 가 문서 시작 때 새 토큰을 넣는다.
@@ -2176,17 +2177,20 @@ async function gatewaySessionPresent(gatewayUrl) {
   catch { return false; }
   if (!has) return false;
   if (bindMatches(readGatewayBind(), currentGatewayBind(gatewayUrl))) return true;
-  await dropGatewaySession(gatewayUrl);
+  //  상태 갱신(refreshState)은 자주 돈다 — 서버 회수는 기다리지 않는다(쿠키 · 묶음은 지금 지운다 · 재검토 2026-12-14).
+  await dropGatewaySession(gatewayUrl, { waitRevoke: false });
   return false;
 }
 /** 회사 서버의 웹 세션을 그 주소의 쿠키로 심고 지금의 토큰에 묶는다 — httpOnly · 유한한 수명. 화면의 스크립트는 이 값을 못 본다. */
 async function plantGatewaySession(gatewayUrl, ses) {
   if (!ses || typeof ses.value !== "string" || !/^[^\s;,]{8,4000}$/.test(ses.value)) throw new Error("세션 값이 올바르지 않습니다.");
+  //  묶음을 **먼저** 쓴다 — 쿠키를 먼저 심으면 그 사이 도는 refreshState 가 «묶음 없음» 으로 방금 심은 세션을 지운다.
+  //   묶음을 못 쓰면(디스크) 쿠키도 심지 않는다(묶이지 않은 사람 로그인을 남기지 않는다).
+  writeFileSync(GATEWAY_SESSION_BIND_FILE, JSON.stringify(currentGatewayBind(gatewayUrl)) + "\n", { mode: 0o600 });
   await session.defaultSession.cookies.set({
     url: gatewayUrl, name: GATEWAY_SESSION_COOKIE, value: ses.value, path: "/", httpOnly: true, secure: gatewayUrl.startsWith("https:"), sameSite: "lax",
     expirationDate: sessionCookieExpiry(ses.expiresIn, Date.now()),
   });
-  writeFileSync(GATEWAY_SESSION_BIND_FILE, JSON.stringify(currentGatewayBind(gatewayUrl)) + "\n", { mode: 0o600 });
 }
 /** 서버 쪽 세션도 끝낸다(쿠키만 지우면 새어 나간 값이 수명 끝까지 산다) — 가장 짧게 기다리고, 못 닿아도 로컬 정리는 한다. */
 async function revokeGatewaySession(gatewayUrl, value) {
@@ -2198,14 +2202,15 @@ async function revokeGatewaySession(gatewayUrl, value) {
   } catch { /* 서버에 못 닿았다 — 쿠키는 아래에서 지운다 */ }
 }
 /** 회사 서버의 사람 로그인을 끝낸다(로그아웃 · 묶음 어긋남 · 서버가 거부) — 서버 세션 회수 → 쿠키 · 묶음 지우기. 매니지드 주소는 dropCloudCookies 가 맡는다. */
-async function dropGatewaySession(gatewayUrl = state.gatewayUrl) {
+async function dropGatewaySession(gatewayUrl = state.gatewayUrl, { waitRevoke = true } = {}) {
   const gw = gatewayUrl;
   if (!gw || upgradeRoute({ gatewayUrl: gw, cloudUrl: safeCloudUrl() }) !== "gateway") return;
   try {
     const host = cookieHost(gw);
     for (const c of await session.defaultSession.cookies.get({ name: GATEWAY_SESSION_COOKIE })) {
       if (c.domain.replace(/^\./, "").replace(/^\[|\]$/g, "").toLowerCase() !== host) continue;
-      await revokeGatewaySession(gw, c.value);
+      const revoking = revokeGatewaySession(gw, c.value);
+      if (waitRevoke) await revoking;
       await session.defaultSession.cookies.remove(`${c.secure ? "https" : "http"}://${new URL(gw).host}${c.path || "/"}`, c.name);
     }
   } catch { /* 지울 것이 없다 */ }
@@ -2263,7 +2268,8 @@ async function upgradeLogin() {
       await refreshState();
       if (!state.accountLoggedIn) return { ok: false, error: "로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요." };
       accountEmail = handed.account.email; accountEmailFor = handed.session.value;
-      accountByApp = true;   // 사람이 이 앱에서 누른 로그인이다(loginStart 와 같다)
+      //  accountByApp(이 PC 준비를 묻지 않음)은 세우지 않는다 — 그 표시는 로그인 창의 로그인(loginStart) 한 곳만 세운다(auto-tool D7).
+      //   토큰 판 앱은 이미 이 PC 를 설정한 판이라 물을 일도 거의 없다.
       const opened = await openSignedIn({ list: handed.workspaces });
       if (!opened || opened.ok === false) return { ok: false, error: (opened && opened.error) || "라이블리 화면을 열지 못했습니다." };
       bringAppFront();

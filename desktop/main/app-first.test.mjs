@@ -493,7 +493,12 @@ function fnBody(name) {
 }
 
 test("W4 ★ 계정 세션을 심는 자리는 하나 — httpOnly · 유한한 수명 · 심기 전에 앞 계정의 워크스페이스 세션을 지운다", () => {
-  assert.equal(MAIN.split("cookies.set(").length - 1, 1, "쿠키를 심는 자리가 하나가 아니다");
+  //  #6238 — 심는 자리는 둘이다: 계정 세션(plantAccountSession)과 회사 서버의 사람 로그인(plantGatewaySession). 둘 다 같은 규약이다.
+  assert.equal(MAIN.split("cookies.set(").length - 1, 2, "쿠키를 심는 자리가 늘었다 — 새 곳도 httpOnly · 유한한 수명 · 값 꼴 검사를 지키는지 보고 이 수를 고친다");
+  const gwPlant = fnBody("plantGatewaySession");
+  assert.match(gwPlant, /name: GATEWAY_SESSION_COOKIE, value: ses\.value, path: "\/", httpOnly: true, secure: gatewayUrl\.startsWith\("https:"\), sameSite: "lax"/);
+  assert.match(gwPlant, /expirationDate: sessionCookieExpiry\(ses\.expiresIn, Date\.now\(\)\),/);
+  assert.match(gwPlant, /if \(!ses \|\| typeof ses\.value !== "string" \|\| !\/\^\[\^\\s;,\]\{8,4000\}\$\/\.test\(ses\.value\)\) throw/);
   const plant = fnBody("plantAccountSession");
   assert.match(plant, /url: cloud, name: ACCOUNT_COOKIE, value: ses\.value, path: "\/", httpOnly: true, secure: cloud\.startsWith\("https:"\), sameSite: "lax"/);
   assert.match(plant, /expirationDate: sessionCookieExpiry\(ses\.expiresIn, Date\.now\(\)\),/, "수명 없는 쿠키로 심는다 — 앱을 끄면 사라져 매번 다시 로그인한다");
@@ -507,7 +512,9 @@ test("W4 ★ 계정 세션을 심는 자리는 하나 — httpOnly · 유한한 
   assert.match(fnBody("routeDeepLink"), /await switchAccountSession\(x\.session\);/);
   //  #6004 — [브라우저에서 로그인] 은 넘겨받은 세션(수명 포함)을, 기기 코드 길은 받은 값을 심는다. 한 자리에서 고른다.
   assert.match(fnBody("loginStart"), /await switchAccountSession\(r\.handoff \? r\.handoff\.session : \{ value: r\.accountSession, expiresIn: null \}\)/);
-  assert.equal(MAIN.split("switchAccountSession(").length - 1, 3, "세션을 바꿔 심는 곳이 늘었다 — 새 곳도 위 규약(코드 · 세션 비노출)을 지키는지 보고 이 수를 고친다");
+  //  #6238 — 토큰으로 열린 창의 [계정으로 로그인](upgradeLogin)이 넷째다. 넘겨받은 세션을 그대로 바꿔 심고, 그 전에 같은 사람인지 본다.
+  assert.match(fnBody("upgradeLogin"), /try \{ await switchAccountSession\(handed\.session\); \} catch/);
+  assert.equal(MAIN.split("switchAccountSession(").length - 1, 4, "세션을 바꿔 심는 곳이 늘었다 — 새 곳도 위 규약(코드 · 세션 비노출)을 지키는지 보고 이 수를 고친다");
 });
 
 test("W5 앱 주소 — 설치본만 등록하고, 받은 주소는 읽기 모듈을 거쳐 한 자리(routeDeepLink)로 간다", () => {

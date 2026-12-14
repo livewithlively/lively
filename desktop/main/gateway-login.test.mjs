@@ -169,15 +169,16 @@ test("G8 사람 로그인의 묶음 — 토큰이나 주소가 바뀌면 어긋�
 test("G9 배선 — 묶음 어긋남 · 서버 세션 회수 · 거부 뒤 토큰 판 · 심기 전 같은 사람 확인", async () => {
   const main = code(read("./main.mjs"));
   const present = /async function gatewaySessionPresent\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
-  assert.match(present, /if \(bindMatches\(readGatewayBind\(\), currentGatewayBind\(gatewayUrl\)\)\) return true;\s*await dropGatewaySession\(gatewayUrl\);\s*return false;/, "묶음이 어긋난 사람 로그인을 그대로 썼다");
+  assert.match(present, /if \(bindMatches\(readGatewayBind\(\), currentGatewayBind\(gatewayUrl\)\)\) return true;\s*await dropGatewaySession\(gatewayUrl, \{ waitRevoke: false \}\);\s*return false;/, "묶음이 어긋난 사람 로그인을 그대로 썼다(또는 상태 갱신이 서버 회수를 기다린다)");
   const plant = /async function plantGatewaySession\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
   assert.match(plant, /writeFileSync\(GATEWAY_SESSION_BIND_FILE, JSON\.stringify\(currentGatewayBind\(gatewayUrl\)\)/, "심을 때 토큰에 묶지 않았다");
+  assert.ok(plant.indexOf("writeFileSync(GATEWAY_SESSION_BIND_FILE") < plant.indexOf("cookies.set("), "쿠키를 묶음보다 먼저 심는다(그 사이 refreshState 가 지운다)");
   const drop = /async function dropGatewaySession\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
   assert.ok(drop.indexOf("revokeGatewaySession(") > 0 && drop.indexOf("revokeGatewaySession(") < drop.indexOf("cookies.remove("), "쿠키를 지우기 전에 서버 세션을 끊지 않는다");
   assert.match(drop, /rmSync\(GATEWAY_SESSION_BIND_FILE/);
   const watch = /function watchTokenRejection\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
   assert.match(watch, /if \(!selectedGatewayUrl && state\.gatewaySession\) \{ void verifySessionAfter401\(gatewayUrl\); return; \}/, "사람 로그인 창의 거부를 보지 않는다");
-  assert.match(main, /if \(token \|\| \(!selectedGatewayUrl && state\.gatewaySession\)\) watchTokenRejection\(state\.gatewayUrl\);/);
+  assert.match(main, /if \(token\) watchTokenRejection\(state\.gatewayUrl\);\s*else if \(!selectedGatewayUrl && state\.gatewaySession\) watchTokenRejection\(state\.gatewayUrl\);/, "사람 로그인 창에 거부 감시를 걸지 않는다");
   const ver = /async function verifySessionAfter401\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
   assert.ok(/if \(res\.status !== 401\) return;/.test(ver) && ver.indexOf("dropGatewaySession(") > ver.indexOf("res.status !== 401"), "확인 없이 401 하나로 사람 로그인을 버린다");
   const up = /async function upgradeLogin\(\)[\s\S]*?\n\}/.exec(main)?.[0] ?? "";
