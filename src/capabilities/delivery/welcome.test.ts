@@ -4,7 +4,7 @@
 // 실행: npm run build && node dist/capabilities/delivery/welcome.test.js
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { drawerKey, parseDrawers, lastAssistantText, tallySources, repeatedForms, analyzePrompt, squeezeExcerpt, normalizeProgress, PROGRESS_MAX_BYTES, welcomeFlowMarks, isSourceDrawer } from "./welcome.js";
+import { drawerKey, tallySources, repeatedForms, normalizeProgress, PROGRESS_MAX_BYTES, welcomeFlowMarks, isSourceDrawer } from "./welcome.js";
 
 let pass = 0, fail = 0;
 // 실패해도 멈추지 않는다 — 어느 행이 빨간불인지 **전부** 봐야 red 입증이 된다.
@@ -39,87 +39,6 @@ t("④ 만들어진 key 는 카테고리 규칙을 통과한다", () => {
     const k = drawerKey(n);
     assert.match(k, KEY_RE, `${n} → ${k}`);
   }
-});
-
-// ── LLM 답에서 갈래 뽑기 ────────────────────────────────────────────────────
-
-t("⑤ 코드펜스 안의 배열을 읽는다", () => {
-  const out = parseDrawers('앞말\n```json\n[{"name":"회의록","why":"주간회의 12개"}]\n```\n뒷말');
-  assert.deepEqual(out, [{ name: "회의록", why: "주간회의 12개" }]);
-});
-
-t("⑥ 펜스가 없어도 본문에 박힌 배열을 읽는다", () => {
-  assert.deepEqual(parseDrawers('제안: [{"name":"월간 보고"}] 입니다'), [{ name: "월간 보고" }]);
-});
-
-t("⑦ {\"drawers\":[…]} 로 감싸 와도 읽는다", () => {
-  assert.deepEqual(parseDrawers('```json\n{"drawers":[{"name":"계약·견적"}]}\n```'), [{ name: "계약·견적" }]);
-});
-
-t("⑧ 원소가 그냥 문자열이어도 읽는다", () => {
-  assert.deepEqual(parseDrawers('["회의록","월간 보고"]'), [{ name: "회의록" }, { name: "월간 보고" }]);
-});
-
-t("⑨ 깨졌으면 **빈 배열** — 온보딩 한복판에서 예외를 던지지 않는다", () => {
-  for (const bad of ["", "그냥 설명만 했습니다", "```json\n{oops\n```", '```json\n"문자열"\n```',
-                     '```json\n{"a":1}\n```', "[[[", "null", "```json\n[]\n```"]) {
-    assert.deepEqual(parseDrawers(bad), [], JSON.stringify(bad));
-  }
-});
-
-t("⑩ 같은 이름은 한 번만 담는다", () => {
-  assert.deepEqual(parseDrawers('[{"name":"회의록"},{"name":"회의록"},{"name":" 회의록 "}]'), [{ name: "회의록" }]);
-});
-
-t("⑪ 서랍이 열 개를 넘으면 열 개로 자른다", () => {
-  const many = JSON.stringify(Array.from({ length: 15 }, (_, i) => ({ name: `갈래${i}` })));
-  assert.equal(parseDrawers(many).length, 10);
-});
-
-t("⑫ 이름이 공백뿐이면 버린다", () => {
-  assert.deepEqual(parseDrawers('[{"name":"   "},{"name":"회의록"},{"name":""}]'), [{ name: "회의록" }]);
-});
-
-t("⑬ 설명이 섞여 있어도 배열만 뽑는다", () => {
-  const text = "파일을 살펴봤습니다. 아래처럼 나누는 게 좋겠습니다.\n\n```json\n" +
-    '[{"name":"회의록","why":"a"},{"name":"그 밖의 자료","why":"b"}]' +
-    "\n```\n\n필요하면 더 나눌 수 있습니다.";
-  assert.deepEqual(parseDrawers(text).map((d) => d.name), ["회의록", "그 밖의 자료"]);
-});
-
-// ── 진행 스트림에서 마지막 AI 말 ────────────────────────────────────────────
-
-t("⑭ assistant 가 여러 번 말하면 **마지막** 것이 답이다", () => {
-  const jsonl = [
-    JSON.stringify({ type: "assistant", message: { role: "assistant", content: "생각 중" } }),
-    JSON.stringify({ type: "assistant", message: { role: "assistant", content: "최종 답" } }),
-  ].join("\n");
-  assert.equal(lastAssistantText(jsonl), "최종 답");
-});
-
-t("⑮ content 가 블록 배열이면 text 블록만 이어 붙인다", () => {
-  const jsonl = JSON.stringify({
-    type: "assistant",
-    message: { role: "assistant", content: [
-      { type: "text", text: "앞" }, { type: "tool_use", name: "x", input: {} }, { type: "text", text: "뒤" },
-    ] },
-  });
-  assert.equal(lastAssistantText(jsonl), "앞\n뒤");
-});
-
-t("⑯ 사람 줄과 JSON 이 아닌 줄은 무시한다", () => {
-  const jsonl = [
-    "그냥 로그 한 줄",
-    JSON.stringify({ type: "user", message: { role: "user", content: "사람 말" } }),
-    JSON.stringify({ type: "assistant", message: { role: "assistant", content: "AI 말" } }),
-    "",
-  ].join("\n");
-  assert.equal(lastAssistantText(jsonl), "AI 말");
-});
-
-t("⑰ assistant 가 하나도 없으면 빈 문자열", () => {
-  assert.equal(lastAssistantText(""), "");
-  assert.equal(lastAssistantText('{"type":"user","message":{"role":"user","content":"x"}}'), "");
 });
 
 // ── 올린 자료 세기 ──────────────────────────────────────────────────────────
@@ -220,35 +139,9 @@ t("㉛ 묶음이 여럿이면 큰 것부터", () => {
   assert.deepEqual(g.map((x) => x.names.length), [3, 2]);
 });
 
-// ── 프롬프트 비용 ───────────────────────────────────────────────────────────
-//  실측(2026-08-26): 파일 이름 200개(21KB)를 그대로 넣었더니 온보딩 한 번에 $1.22 가 나갔다.
-
-t("㉜ 프롬프트에 넣는 파일 이름은 120개로 자르고, 자른 사실을 밝힌다", () => {
-  const many = Array.from({ length: 300 }, (_, i) => `파일_${i}.md`);
-  const p = analyzePrompt(many, null);
-  const lines = p.split("\n").filter((l) => l.startsWith("- 파일_"));
-  assert.equal(lines.length, 120, `${lines.length}개가 들어갔다`);
-  assert.match(p, /그 밖에 180건 더 있습니다/);
-});
-
-t("㉝ 긴 이름은 잘라서 넣는다 — 이름 하나가 프롬프트를 먹지 않게", () => {
-  const long = "가".repeat(300) + ".md";
-  const p = analyzePrompt([long], null);
-  const line = p.split("\n").find((l) => l.startsWith("- 가"));   // 규칙 줄도 "- " 로 시작한다 — 파일 줄만 고른다
-  assert.ok(line!.length < 120, `안 잘렸다(${line!.length}자)`);
-  assert.match(line!, /…$/);
-});
-
-t("㉞ 파일이 적으면 자르지 않고 '더 있습니다' 도 안 붙인다", () => {
-  const p = analyzePrompt(["a.md", "b.csv"], "제품·기획");
-  assert.match(p, /- a\.md/);
-  assert.match(p, /- b\.csv/);
-  assert.doesNotMatch(p, /더 있습니다/);
-  assert.match(p, /이 사람이 하는 일: 제품·기획/);
-});
-
 // ── 자격 리스 배선 ──────────────────────────────────────────────────────────
-//  이 셋은 **소스를 읽어** 계약을 못박는다. 흔치 않은 형태지만 여기서는 그게 맞다:
+//  (#6237 2026-12-15 — 분석 문을 걷으며 그 문의 실행 배선을 재던 ㊱ · ㊲ 도 걷었다. 남은 둘은 조회의 AI 준비 판정이다.)
+//  이 둘은 **소스를 읽어** 계약을 못박는다. 흔치 않은 형태지만 여기서는 그게 맞다:
 //   리스가 안 붙어도 **아무 오류가 안 난다**(#1289 — 등록해도 영영 안 붙던 결함이 last_used_at
 //   null 로만 드러났다). 격리 컨테이너에선 토큰 없이 띄우면 fast-fail 이 아니라 hang 이라(#1014·#1101)
 //   증상은 "5분 뒤 무출력 사망"이다. 런타임 테스트로 잡으려면 DB·컨테이너·벤더 인증이 다 필요하다.
@@ -265,93 +158,12 @@ t("㉟ 판정 기준은 **로그인한 하네스**다 — setup-token 유무가 
   assert.match(SRC, /HEADLESS_KEYS\.includes\(k\)/, "헤드리스 규약을 아는 하네스로 거르지 않는다");
 });
 
-t("㊱ 하네스를 claude 로 박지 않는다 — codex 만 로그인한 사람이 hang 하지 않게", () => {
-  // #1884 가 고친 사고: codex 로만 로그인한 멤버의 잡이 전부 자격 없는 `claude -p` 로 떠서
-  //  무출력 hang → stall 종결이 됐다. 같은 실수를 여기서 되풀이하지 않는다.
-  const spawn = SRC.slice(SRC.indexOf("await spawnTaskSession({"));
-  assert.doesNotMatch(spawn.slice(0, 700), /harness: "claude"/,
-    "하네스가 claude 로 박혀 있다 — codex 사용자의 분석이 무출력으로 죽는다");
-  assert.match(SRC, /resolveHeadlessHarness\(userId\)/, "크론·위탁과 같은 하네스 선택 함수를 쓰지 않는다");
-  // claude 전용 플래그를 다른 하네스에 실으면 기동이 깨진다.
-  assert.match(SRC, /harness === "claude" \? livTurnArgs/,
-    "claude 전용 플래그(livTurnArgs)를 하네스 무관하게 싣는다");
-});
-
-t("㊲ 자격이 **아무것도** 없을 때만 막는다 — 로그인한 사람은 통과시킨다", () => {
-  assert.match(SRC, /if \(!loggedIn\.length && !env\) \{[\s\S]{0,240}HttpError\(402/,
-    "'로그인 없음 AND 리스 없음' 이 아니면 되는 사람을 막는 회귀다");
-  assert.ok(SRC.indexOf("HttpError(402") < SRC.indexOf("await spawnTaskSession({"),
-    "402 가드가 spawn 뒤에 있다 — 이미 띄운 뒤라 아무것도 못 막는다(#1101 hang)");
-});
-
 t("㊳ 자격 값은 응답에 절대 싣지 않는다", () => {
   // 리스 env 는 {CLAUDE_CODE_OAUTH_TOKEN: '<토큰>'} 이다 — 통째로 실으면 토큰 유출.
   assert.doesNotMatch(SRC, /(ai|lease)\w*:\s*env\b/, "리스 env 를 응답에 그대로 실었다");
   assert.doesNotMatch(SRC, /ai_env/, "자격 env 를 응답 필드로 열었다");
   // 하네스 **이름**은 비밀이 아니다 — 화면이 '무엇으로 도는지' 말하려면 필요하다.
   assert.match(SRC, /ai_harnesses: aiHarnesses/, "무엇으로 도는지 화면이 알 방법이 없다");
-});
-
-// ── 내용으로 가른다 (#1813, 원준님 2026-08-27) ──────────────────────────────
-//  실측 신고: 이미지 4개를 올렸더니 «이미지 4개» 라고만 하고 무엇에 대한 것인지 하나도 안 봤다.
-//  이름만 보내던 프롬프트가 원인이었다 — 발췌를 실어야 «무엇»이 판단에 들어온다.
-
-t("㊴ 발췌를 실으면 프롬프트에 내용 줄이 붙는다 — 이름만으로는 판단이 안 된다", () => {
-  const p = analyzePrompt([{ title: "image-1.png", excerpt: "3월 정기회의: 가격 정책 재검토, 담당 김" }], null);
-  assert.match(p, /image-1\.png/);
-  assert.match(p, /· 내용: 3월 정기회의/, "발췌가 프롬프트에 안 실렸다");
-  assert.match(p, /파일 이름이 아니라 내용으로 가릅니다/, "판단 기준을 안 알려 준다");
-});
-
-t("㊵ 형식 이름을 서랍으로 쓰지 말라고 명시한다 — 그게 이번 신고의 증상이었다", () => {
-  const p = analyzePrompt([{ title: "a.png" }], null);
-  assert.match(p, /'이미지'·'PDF'·'문서' 같은 이름을 쓰지 마세요/);
-});
-
-t("㊶ 하는 일·일하는 방식이 있으면 프롬프트에 싣는다 — 같은 자료도 직무마다 서랍이 다르다", () => {
-  const p = analyzePrompt([{ title: "a.md" }], "제품·기획", "회사·조직에서 팀과 함께 일한다 · 제품·기획");
-  assert.match(p, /이 사람이 하는 일: 제품·기획/);
-  assert.match(p, /이 사람이 일하는 방식: 회사·조직에서/);
-});
-
-t("㊷ 옛 호출(문자열 배열)도 그대로 받는다 — 호출부를 한 번에 못 바꿔도 깨지지 않게", () => {
-  const p = analyzePrompt(["a.md", "b.csv"], null);
-  assert.match(p, /- a\.md/);
-  assert.match(p, /- b\.csv/);
-});
-
-t("㊸ 발췌는 앞쪽 N건에만 — 120개 전부 실으면 프롬프트가 수만 자가 된다", () => {
-  const many = Array.from({ length: 120 }, (_, i) => ({ title: `f${i}.md`, excerpt: `내용${i} 입니다` }));
-  const p = analyzePrompt(many, null);
-  const bodyLines = p.split("\n").filter((l) => l.includes("· 내용:"));
-  assert.ok(bodyLines.length <= 40, `발췌 줄이 ${bodyLines.length}개 — 상한(40)을 넘었다`);
-  assert.ok(bodyLines.length >= 1, "발췌가 하나도 안 실렸다");
-});
-
-// ── 발췌 다듬기 ──
-t("㊹ 발췌는 줄바꿈·공백을 접어 한 줄로 만든다", () => {
-  assert.equal(squeezeExcerpt("가\n\n나   다\t라"), "가 나 다 라");
-});
-
-t("㊺ 스텁 인용문(> …)은 내용이 아니다 — 실으면 그 문구를 주제로 착각한다", () => {
-  const stub = "> 이 파일은 읽을 수 없습니다 — 형식 미지원\n실제 제목: 3월 매출 정리";
-  const out = squeezeExcerpt(stub);
-  assert.doesNotMatch(out, /읽을 수 없습니다/);
-  assert.match(out, /3월 매출 정리/);
-});
-
-t("㊻ 빈 본문·없음은 빈 문자열 — 프롬프트에 빈 '내용:' 줄을 만들지 않는다", () => {
-  assert.equal(squeezeExcerpt(null), "");
-  assert.equal(squeezeExcerpt(undefined), "");
-  assert.equal(squeezeExcerpt("   \n  "), "");
-  const p = analyzePrompt([{ title: "a.md", excerpt: "" }], null);
-  assert.doesNotMatch(p, /· 내용:/);
-});
-
-t("㊼ 긴 발췌는 잘라서 싣고 잘린 것을 표시한다", () => {
-  const out = squeezeExcerpt("가".repeat(900));
-  assert.ok(out.length <= 401, `안 잘렸다(${out.length}자)`);
-  assert.match(out, /…$/);
 });
 
 // ── 승인이 곧 스위치다 (#1881 L3 · #1813) ──────────────────────────────────
@@ -368,13 +180,6 @@ t("㊽ 갈래를 만들면 로컬 증류기를 켠다 — 안 켜면 위키가 �
 t("㊾ 증류기 켜기가 실패해도 온보딩은 끝난다 — 마무리를 막지 않는다", () => {
   const seg = SRC.slice(SRC.indexOf("ensureLocalFilesDistiller"));
   assert.match(seg.slice(0, 300), /catch/, "실패가 마무리를 통째로 깨뜨린다");
-});
-
-// ── 분석이 본문을 실제로 읽는가 ──
-t("㊿ 분석은 자료 본문을 읽어 발췌를 만든다 — 목록 조회만으로는 body_md 가 없다", () => {
-  assert.match(SRC, /getSource\(r\.id, null\)/, "본문을 안 읽는다 — 이름만 보내던 그 상태로 되돌아갔다");
-  assert.match(SRC, /squeezeExcerpt\(\(full as \{ body_md\?: string \} \| null\)\?\.body_md\)/);
-  assert.match(SRC, /analyzePrompt\(files, job, work\)/, "하는 일을 프롬프트에 안 싣는다");
 });
 
 // ── 하다 만 자리 저장 (#2207) ───────────────────────────────────────────────
@@ -507,11 +312,5 @@ t("S4 반영은 출처 갈래로 카테고리도 레인도 만들지 않는다",
   const lanes = apply.slice(apply.indexOf("const skeletonDrawers"), apply.indexOf("applyLaneSkeleton("));
   assert.match(lanes, /!isSourceDrawer\(n\)/, "레인 뼈대에 출처 갈래가 들어간다");
 });
-t("S5 분석 프롬프트가 출처 서랍과 나머지 칸 서랍을 만들지 말라고 한다", () => {
-  const p = analyzePrompt([{ title: "a.md" }], null);
-  assert.match(p, /'슬랙'·'메일' 같은 이름을 쓰지 마세요/);
-  assert.match(p, /그 밖의 자료\)은 만들지 않습니다/);
-});
-
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

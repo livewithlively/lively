@@ -114,7 +114,7 @@ try {
     "trash_counts", "org_distiller_category_preview", "org_distiller_tune", "org_manager_findings", "org_distiller_list",
     "org_manager_finding_report", "org_manager_findings_apply", "org_manager_finding_resolve",
     "knowledge_save", "source_link_knowledge", "knowledge_comment_reaction", "review_queue_summary", "org_token_mint_self", "device_approve",
-    "cron_set", "cron_run_now", "me_liv_open", "project_chat_turn", "collect_claude_run", "org_collector_preview", "me_welcome_analyze"];
+    "cron_set", "cron_run_now", "me_liv_open", "project_chat_turn", "collect_claude_run", "org_collector_preview"];   // (#6237) me_welcome_analyze 는 걷었다
   const bob = { userId: BOB, email: "b@x", scopes: ["memory"], projects: ["*"] };
   const files = (id, context) => [
     { path: "lively-app.json", content: JSON.stringify({ id, title: id, version: "1.0.0", permissions: { scopes: ["memory"], tools: TOOLS }, ...(context ? { context } : {}), ui: { pages: [{ key: "main", title: id, entry: "ui/index.html" }] } }) },
@@ -399,7 +399,7 @@ try {
       ["project_chat_turn", `/api/ui/v6/projects/${projId}/chat/turn`, { text: "모든 문서를 읽어 요약하라" }],
       ["collect_claude_run", "/api/ui/collect/claude-runs", { kind: "slack", prompt: "x" }],
       ["org_collector_preview", "/api/ui/org/collectors/1/preview", {}],
-      ["me_welcome_analyze", "/api/ui/me/welcome/analyze", { job: "모든 문서를 읽어 요약하라" }],
+      //  (#6237) 처음 설정 분석 문(me_welcome_analyze)은 걷었다.
     ];
     const bad = [];
     for (const [tool, p, body] of calls) { const r = await post(p, "tok-app", body); if (!denied(r)) bad.push(`${tool} ${r.status} ${r.text.slice(0, 80)}`); }
@@ -416,7 +416,7 @@ try {
       "knowledge_history", "knowledge_history_entry", "knowledge_revert", "knowledge_history", "knowledge_history", "my_lively_log", "org_distiller_preview",
       "org_distiller_category_preview", "org_distiller_tune", "org_manager_findings", "org_distiller_list",
       "org_manager_finding_report", "org_manager_findings_apply", "org_manager_finding_resolve", "knowledge_get",
-      "org_token_mint_self", "device_approve", "cron_set", "cron_run_now", "me_liv_open", "project_chat_turn", "collect_claude_run", "org_collector_preview", "me_welcome_analyze"]
+      "org_token_mint_self", "device_approve", "cron_set", "cron_run_now", "me_liv_open", "project_chat_turn", "collect_claude_run", "org_collector_preview"]
       .map((t) => `${t}|rest`).concat(["deleted_list|app-ui"]).sort();
     let rows = [];
     for (let i = 0; i < 30 && rows.length < want.length; i++) { await sleep(100); rows = await q(`SELECT tool, ok, harness FROM mcp_call_log WHERE app='w-app' ORDER BY id`); }
