@@ -260,8 +260,11 @@ check(/if \(home === 'top'\) return;\s+\/\/[^\n]*\n\s*if \(t\.closest\('\.pn-doc
   "W16b 머리 줄 독은 붙박이 — 독 끌기 · 크기 끌기 · 접기 · 확대가 없고, 본문이 비킬 여백도 없다");
 check(/if \(home === 'top'\) return \[\{ label: '고정한 앱 되돌리기'/.test(DOCK) && /home === 'top' \? 'bottom'/.test(DOCK) && /\.pn-dock-tip\[data-side="bottom"\]/.test(read("public/styles/42-v2-dock.css")),
   "W16c 머리 줄 독의 설정은 고정 되돌리기 하나 · 이름표는 아래로");
+const topTail = /if \(top\) \{\s+sideHide = null;[\s\S]*?pane\.tail\.replaceChildren\(\.\.\.\[([\s\S]*?)\]\.filter\(Boolean\) as HTMLElement\[\]\);/.exec(PANES_TS)?.[1] || '';
 check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-name/.test(PANES_TS)
-  && /\[열린 탭 ∨\] 은 세우지 않는다/.test(PANES_TS) && /!loose && act && isFileTab\(act\)/.test(PANES_TS) && /sessionOnly \? null : addBtn\(zone\),/.test(PANES_TS)
+  && !!topTail && /!loose && act && isFileTab\(act\)/.test(topTail)
+  && /'aria-label': '보던 자료 목록으로 돌아가기'/.test(topTail)
+  && /sessionOnly \? null : addBtn\(zone\),/.test(topTail) && !/moreBtn\(/.test(topTail)
   && /\.pn-pane\.dock-top > \.pn-tabbar > \.pn-tabs \{ display: none; \}/.test(DOCK_CSS),
   "W16d 머리 줄 독이면 곁칸 탭 띠를 감추고 [＋] 와 파일의 자료 목록 복귀를 둔다([열린 탭 ∨] 없음 — 독 아래 탭 줄이 하나하나를 다 보인다) · 켜진 앱 이름은 아이콘 아래 이름표가 말한다");
 {
