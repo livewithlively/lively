@@ -31,14 +31,24 @@
 //  격리 리뷰(2026-12-12) 반영 — P16 공유 컴퓨터에 내 로그인이 없으면 null · C30 그때 중앙에서 · C31 로그인 하나도 없으면 ai:false(공유에서 멈추지 않게)
 //   C32 고른 컴퓨터가 여는 순간 꺼졌다(409 · 404) → 중앙에서 한 번 더 · C33 중앙 하네스도 없으면 그 오류 그대로 · C34 그 밖의 오류(403)는 그대로
 //   C35 컴퓨터 목록을 못 읽으면 기억한 세션을 버리지 않는다
+//  연결이 끝나면 도우미를 닫는다(2026-12-14 상민 «연결 완료되면 바로 닫으면 안 됨?») — 문 me_connect_close(closeConnectRun). 판정 · 닫기 본체는 sessions/connect-helper-close.test.ts
+//   red 입증(mutation — 고친 뒤 되돌렸다): not-helper 를 403 으로 안 던짐 → X3 · gone 을 already 로 안 접음 → X4 · 맡길 때 «방금 맡김» 을 안 적음 → X7
+//   X1 인증 없음 → 401 · 닫기 0회   X2 session_id 꼴이 아니면 400 · 닫기 0회 / 빈 문자열은 없는 것과 같다
+//   X3 ★ 내 도우미 기록에 없는 세션(남의 세션 · 내 일반 세션) → 403
+//   X4 ★ 내 도우미가 닫혔다 → closed:true / 이미 멈춘 세션(gone) → 오류 없이 closed:true · already
+//   X5 일하는 중 · 물음 · 방금 맡김 → closed:false · why · retry:true / 도우미 기록이 없다(none) · 내 것이 아님 → retry:false
+//   X6 ★ 닫은 뒤 다음 맡기기는 새 세션을 연다(replaced = 닫은 세션) · 도우미 기록은 닫은 세션을 «지난 것» 으로 남겨 «도우미» 표시가 유지된다
+//   X7 ★ 맡길 때마다 «방금 맡김» 을 적는다(넣었을 때 · 새로 열었을 때) — 닫기가 그 직후엔 물러나는 근거 · 맡기기와 닫기가 같은 줄(helperGate)
+//   X8 배선(소스) — 문의 주소 · 실제 닫기는 내 도우미만(closeMyHelper) · 앱 맥락에서는 못 부른다
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { HttpError } from "../../http-error.js";
 import {
-  CONNECT_HELPER_KEEP, CONNECT_RUN_LABEL, NODE_UNKNOWN, chooseConnectPlace, connectRunMemo, nextHelperRef, nodeHarnessFor, openConnectRun,
+  CONNECT_HELPER_KEEP, CONNECT_RUN_LABEL, NODE_UNKNOWN, chooseConnectPlace, closeConnectRun, connectRunMemo, nextHelperRef, nodeHarnessFor, openConnectRun,
   stoppedOrGone, welcomeRebindOf, type ConnectRunDeps, type PlaceNode,
 } from "./connect-run.js";
 import { CONNECT_HELPER_MARK, helperIdsOf, helperLogKeys, markHelperRows } from "../../sessions/connect-helper.js";
+import { helperSentAt, resetHelperClose, type MyHelperClose } from "../../sessions/connect-helper-close.js";
 import { LIV_JOBS } from "./liv-chat.js";
 
 let pass = 0, fail = 0;
@@ -566,6 +576,107 @@ await t("D7 배선 — 세션 목록이 보는 사람의 도우미 자리(지금
   assert.match(run, /export const CONNECT_RUN_LABEL = CONNECT_HELPER_LABEL;/, "가져오기 세션 이름이 대기 알림과 같은 상수가 아니다");
   const members = readFileSync(new URL("../../../src/org/store/members.ts", import.meta.url), "utf8");
   assert.match(members, /WORKSPACE_SCOPED_KEYS = \[[^\]]*"connect_helper"[^\]]*\]/, "도우미 자리가 워크스페이스 층이 아니다(다른 워크스페이스의 세션을 가리킨다)");
+});
+
+// ── 연결이 끝나면 도우미를 닫는다 — 문(me_connect_close) ─────────────────────────────────────────────
+
+/** 닫기 본체의 가짜 — 부른 기록을 남기고 정해 둔 결말을 돌려준다. */
+function closer(answer: (sessionId: string | null) => MyHelperClose) {
+  const calls: Array<{ userId: string; sessionId: string | null; key: string }> = [];
+  return { calls, d: { close: async (userId: string, sessionId: string | null, key: string) => { calls.push({ userId, sessionId, key }); return answer(sessionId); }, tenant: () => "t1" } };
+}
+
+await t("X1 인증 없음 → 401 · X2 session_id 꼴이 아니면 400 — 닫기 0회 / 빈 문자열은 없는 것과 같다", async () => {
+  const c = closer(() => ({ id: "box-h", closed: true }));
+  assert.equal(await status(closeConnectRun({} as never, { session_id: "box-h" }, c.d)), 401);
+  assert.equal(await status(closeConnectRun(user, { session_id: "../etc" }, c.d)), 400);
+  assert.equal(await status(closeConnectRun(user, { session_id: 7 }, c.d)), 400);
+  assert.equal(c.calls.length, 0, "거절한 요청인데 닫기를 불렀다");
+  await closeConnectRun(user, { session_id: "" }, c.d);
+  await closeConnectRun(user, null, c.d);
+  assert.deepEqual(c.calls, [{ userId: "u1", sessionId: null, key: "t1|u1" }, { userId: "u1", sessionId: null, key: "t1|u1" }]);
+});
+
+await t("X3 ★ 내 도우미 기록에 없는 세션 → 403", async () => {
+  const c = closer((sid) => ({ id: sid ?? "", closed: false, why: "not-helper" }));
+  assert.equal(await status(closeConnectRun(user, { session_id: "box-u2-theirs" }, c.d)), 403, "★ 남의 세션 · 일반 세션을 이 문으로 닫으려는데 거절하지 않는다");
+  assert.deepEqual(c.calls.map((x) => x.sessionId), ["box-u2-theirs"]);
+});
+
+await t("X4 ★ 닫혔다 → closed:true / 이미 멈춘 세션 → 오류 없이 closed:true · already", async () => {
+  const ok = closer((sid) => ({ id: sid ?? "box-h", closed: true, quietSec: 12 }));
+  assert.deepEqual(await closeConnectRun(user, { session_id: "box-h" }, ok.d), { closed: true, session_id: "box-h" });
+  const gone = closer((sid) => ({ id: sid ?? "box-h", closed: false, why: "gone" }));
+  assert.deepEqual(await closeConnectRun(user, { session_id: "box-h" }, gone.d), { closed: true, session_id: "box-h", already: true }, "★ 이미 멈춘 세션을 오류 · 미완으로 돌려준다");
+});
+
+await t("X5 일하는 중 · 물음 · 방금 맡김 → 닫지 않고 다시 불러 보라고 / 기록 없음 · 내 것이 아님 → 다시 불러도 같다", async () => {
+  //  handoff — 사람이 로그인 넘김을 하는 중(격리 리뷰 2026-12-14) · unseen — 목록에 안 보이는데 «없다» 확답이 없다 · unknown — 판정 재료를 못 읽었다
+  for (const why of ["working", "handoff", "background", "scheduled", "asking", "ask-open", "queued", "just-sent", "viewing", "view-unknown", "unobserved", "jobs", "jobs-unknown", "unseen", "unknown", "failed"] as const) {
+    const c = closer(() => ({ id: "box-h", closed: false, why }));
+    assert.deepEqual(await closeConnectRun(user, { session_id: "box-h" }, c.d), { closed: false, session_id: "box-h", why, retry: true }, why);
+  }
+  for (const why of ["not-mine", "no-state", "kind", "second-turn"] as const) {
+    const c = closer(() => ({ id: "box-h", closed: false, why }));
+    assert.deepEqual(await closeConnectRun(user, { session_id: "box-h" }, c.d), { closed: false, session_id: "box-h", why, retry: false }, why);
+  }
+  const none = closer(() => ({ id: "", closed: false, why: "none" }));
+  assert.deepEqual(await closeConnectRun(user, {}, none.d), { closed: false, session_id: null, why: "none", retry: false });
+});
+
+await t("X6 ★ 닫은 뒤 다음 맡기기는 새 세션을 연다 · 닫은 세션은 도우미 기록에 «지난 것» 으로 남는다", async () => {
+  resetHelperClose();
+  //  도우미 box-u1-new1 이 떠 있다 → 닫는다(닫힌 세션은 말을 받지 못한다 — 넣기가 409 stopped)
+  const stopped = new Set<string>();
+  const { deps, log } = fake({ helper: null });
+  const realDeliver = deps.deliver;
+  deps.deliver = async (sid, uid, text) => { if (stopped.has(sid)) { log.deliver.push({ sid, text }); throw STOPPED(); } return realDeliver(sid, uid, text); };
+  const first = await openConnectRun(user, { text: "슬랙 연결해 줘" }, deps);
+  assert.ok(first.ai && first.created);
+  const helperId = first.ai ? first.session_id : "";
+  const c = closer((sid) => { stopped.add(sid ?? helperId); return { id: sid ?? helperId, closed: true }; });
+  assert.deepEqual(await closeConnectRun(user, { session_id: helperId }, c.d), { closed: true, session_id: helperId });
+  //  다음 연결 — 화면은 이번 차례의 세션(닫힌 것)을 그대로 준다
+  const next = await openConnectRun(user, { text: "노션 연결해 줘", session_id: helperId }, deps);
+  assert.ok(next.ai && next.created, "★ 닫힌 도우미를 «살아 있다» 로 보고 거기 넣었다");
+  assert.notEqual(next.ai && next.session_id, helperId);
+  assert.equal(next.ai && next.replaced, helperId);
+  assert.equal(log.open.length, 2);
+  //  기록 — 새 세션이 지금 것, 닫은 세션은 지난 것으로 남는다 → 세션 목록 · 기록 목록의 «도우미» 표시가 그대로다
+  assert.deepEqual(log.helperPut.map((x) => x.id), [helperId, next.ai ? next.session_id : ""]);
+  const ref = nextHelperRef(nextHelperRef(null, helperId, "", "T1"), next.ai ? next.session_id : "", "", "T2");
+  assert.deepEqual(ref.ids, [next.ai ? next.session_id : "", helperId]);
+  const rows: Array<{ id: string; helper?: string }> = [{ id: helperId }, { id: "box-u1-normal" }];
+  markHelperRows(rows, new Set(helperIdsOf(ref)), (r) => r.id);
+  assert.deepEqual(rows.map((r) => r.helper ?? null), [CONNECT_HELPER_MARK, null], "★ 닫은 도우미의 줄이 «도우미» 표시를 잃었다(사이드바에 다시 선다)");
+});
+
+await t("X7 ★ 맡길 때마다 «방금 맡김» 을 적는다(넣었을 때 · 새로 열었을 때) · 맡기기와 닫기가 같은 줄", async () => {
+  resetHelperClose();
+  const before = Date.now();
+  const { deps } = fake({ alive: ["box-u1-live"] });
+  await openConnectRun(user, { text: "x", session_id: "box-u1-live" }, deps);
+  assert.ok(helperSentAt("t1|u1", "box-u1-live") >= before, "★ 떠 있는 도우미에 말을 넣고도 «방금 맡김» 을 안 적었다");
+  const b = fake({ tenant: "t2" });
+  const r = await openConnectRun(user, { text: "y" }, b.deps);
+  assert.ok(r.ai && helperSentAt("t2|u1", r.session_id) >= before, "★ 새로 연 도우미에 «방금 맡김» 을 안 적었다");
+  assert.equal(helperSentAt("t2|u1", "box-u1-live"), 0, "워크스페이스가 다른데 맡긴 때가 섞였다");
+  const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
+  assert.match(run, /const opening = helperGate;/, "맡기기가 닫기와 다른 줄에 선다 — 맡기는 사이에 닫힐 수 있다");
+});
+
+await t("X8 배선 — 문의 주소 · 실제 닫기는 내 도우미만 · 앱 맥락에서는 못 부른다", () => {
+  const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
+  assert.match(run, /restRead\("me_connect_close", "연결 도우미 닫기",[\s\S]{0,700}?\[\{ method: "POST", paths: \["\/api\/ui\/me\/connect\/close"\]/, "문의 주소가 화면이 부르는 주소와 다르다");
+  assert.match(run, /closeConnectRun\(user, input, \{ close: \(userId, sessionId, key\) => closeMyHelper\(userId, sessionId, \{\}, key\), tenant: realDeps\.tenant \}\)/, "★ 문이 내 도우미 닫기(closeMyHelper)가 아닌 다른 길로 세션을 끈다");
+  assert.doesNotMatch(run, /killSession|reapCentralSession|deleteSessionState/, "문이 세션을 직접 끈다 — 기록 대조를 건너뛸 수 있다");
+  const ctx = readFileSync(new URL("../../../src/apps/app-context.ts", import.meta.url), "utf8");
+  assert.match(ctx, /\["me_connect_close", NEW_TOKEN_OR_RUN_WHY\]/, "앱 맥락에서 구성원의 세션을 끌 수 있다");
+  const hub = readFileSync(new URL("../../../web/v2/connect-hub.ts", import.meta.url), "utf8");
+  assert.match(hub, /api\('\/api\/ui\/me\/connect\/close', \{ method: 'POST', body: JSON\.stringify\(\{ session_id: sid \}\) \}\)/, "화면이 닫기 문을 부르지 않는다");
+  //  화면의 «일하는 중» 은 세션 목록의 행 그대로다(턴 · 질문 · 띄운 작업) — 셸이 준다(main.ts hubDrive).
+  const main = readFileSync(new URL("../../../web/v2/main.ts", import.meta.url), "utf8");
+  assert.match(main, /busy: \(sid\) => \{[\s\S]{0,400}?return !!\(r\.working \|\| r\.harnessWorking \|\| r\.awaiting \|\| r\.background\);/, "셸이 화면에 «일하는 중» 을 주지 않는다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

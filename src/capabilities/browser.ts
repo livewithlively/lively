@@ -16,6 +16,7 @@ import type { Capability, CapabilityCtx, McpContent } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { currentTenant } from "../org/tenant-context.js";
+import { beginHandoffCall } from "../sessions/handoff-wait.js";   // #5999 — 넘김 대기 표시(잎 모듈)
 import { browserRelay, relayKey, BrowserRelayError, NO_HOST_MESSAGE, APP_PRINCIPAL_REFUSAL, isAppPrincipal, type Delivery, type HostSummary } from "../browser/relay.js";
 import { vaultEnabledSafe } from "../vault/enabled.js";
 import { listItems, ownerKeysOf } from "../vault/store.js";
@@ -516,7 +517,12 @@ const browserHandoff: Capability = {
     //   떠나도 단추는 남고, 사람이 누르면 화면이 그 세션에 말을 넣어 AI 를 깨운다(web/v2/browser-host.ts opHandoff).
     const w = asked > SHORT_WAIT_S ? SHORT_WAIT_S : asked;
     const keep = w < asked ? { keep: true } : {};
-    const out = await run(user, ctx, "handoff", args({ ...input, wait_seconds: w, ...keep }), (w + 20) * 1_000);
+    //  (#5999) 넘김 대기를 세션에 적는다 — 호출이 도는 동안과, «아직 하는 중»(waiting)으로 돌아온 뒤. AI 가 다시 부르지 않고 턴을 끝내도
+    //   단추는 남으므로, 그 세션을 «조용하다» 고 닫는 판정(sessions/connect-helper-close.ts)이 이 표시를 읽는다. 응답은 그대로다.
+    const endWait = beginHandoffCall(String(currentTenant()?.id ?? ""), ctx.session, input.tab === undefined || input.tab === null ? "" : String(input.tab));
+    //  실패하면 대기 표시는 건드리지 않는다(모른다). 아래 두 줄의 꼴은 scripts/vault-local.test.mjs E10 이 고정한다.
+    const out = await run(user, ctx, "handoff", args({ ...input, wait_seconds: w, ...keep }), (w + 20) * 1_000).catch((e: unknown) => { endWait(); throw e; });
+    endWait(out);
     const hint = await saveHintAfterHandoff(out, user);
     return hint ? { ...(out as Record<string, unknown>), save_hint: hint } : out;
   },

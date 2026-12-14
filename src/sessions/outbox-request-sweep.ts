@@ -74,6 +74,11 @@ export const STOP_RULE_SWEEP_MS = 30_000;
  */
 export const NODE_STOP_RULE_SWEEP_MS = 60_000;
 
+/**
+ * 연결 도우미 닫기(#5999) 판정 주기(정본). 시계가 분 단위(조용한 지 10분 — connect-helper-close.ts HELPER_QUIET_MIN)라 «N분 ± 1분» 이면 충분하다.
+ */
+export const CONNECT_HELPER_CLOSE_SWEEP_MS = 60_000;
+
 export const SWEEP_JOBS: readonly SweepJob[] = [
   // 아웃박스 — 좀비 회수 + 끝난 행 청소 + 대기 세션 재-kick. RLS 가 이 테넌트로 스코프한다.
   { key: "outbox", intervalMs: SWEEP_MIN_INTERVAL_MS,
@@ -243,6 +248,16 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //  ⚠ 테넌트 스코프 — 노드 스냅샷·장부·정책 전부 그 워크스페이스 것이다.
   { key: "node-stop-rule", intervalMs: NODE_STOP_RULE_SWEEP_MS,
     run: () => import("./node-stop-rule.js").then((m) => m.sweepNodeStopRule()) },
+  // 연결 도우미 닫기(#5999) — 연결이 끝난 뒤 일도 물음도 없이 10분 조용한 «연결 도우미» 세션을 닫는다(보관 — 행 · 대화 기록 보존).
+  //  ⚠ 위 «파괴적 동작은 이 표에 얹지 않는다» 의 넷째 예외다 — 판단의 주인은 상민님(2026-12-14 «연결 완료되면 바로 닫으면 안 됨? 리소스 아깝게»):
+  //   연결이 끝난 도우미 컨테이너가 2시간째 «실행 중»(예약 1GB)이었다. 화면이 끝을 알면 화면이 곧바로 닫고(me_connect_close), 이 정비는 화면이
+  //   없을 때(창을 닫았다 · 앱을 껐다 · 가져오기 밖에서 시작됐다)를 맡는다.
+  //  ⚠ 닫는 것은 **그 사람의 도우미 기록(liv_profile.connect_helper)에 든 세션뿐**이다 — 일반 세션은 이 정비에 걸리지 않는다. 판정은 «모르면 안 닫는다»
+  //   (일하는 중 · 백그라운드 · 예약 · 질문 · 열린 물음 · 대기 줄 · 방금 맡김 · 보는 중 · 관측 못 함 — connect-helper-close.ts 머리말).
+  //  ⓘ 매니지드에서 실제로 도는 자리가 이 표다(하우스키핑 타이머는 매니지드에서 안 돈다). 셀프호스트 · registry 는 housekeeping 표시로 같은 정의가 돈다.
+  //  ⚠ 테넌트 스코프 — 세션 목록 · 도우미 기록 · 장부 · 물음 전부 그 워크스페이스 것이다.
+  { key: "connect-helper-close", intervalMs: CONNECT_HELPER_CLOSE_SWEEP_MS, housekeeping: true,
+    run: () => import("./connect-helper-close.js").then((m) => m.sweepConnectHelperIdle()) },
   // 앱 폴더 주기 재조정(#4786) — 사건(붙이기 · 떼기 · 앱 끄기 · 동의 회수 …)으로 맞추다 실패한 세션(브로커 무응답 · 시간초과 · 노드 재기동)을
   //  다시 맞춘다. 대상 고르기 · 동시 수 · 고친 횟수는 apps/session-app-folders.ts 의 «주기 재조정» 절. 요약(대상 · 고침 · 실패 …)이 이 로그에 찍힌다.
   //  ⚠ 테넌트 스코프 — 세션 · 붙은 앱 · 맞춘 기록 전부 그 워크스페이스 것이고(RLS), 브로커 중계도 tenantSlug() 로 그 워크스페이스에 간다.
