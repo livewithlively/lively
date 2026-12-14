@@ -56,8 +56,9 @@
 .pn-con-findw { padding: 4px 14px 0; }
 .pn-con-find { width: 100%; border: 1px solid var(--line-net); border-radius: 9px; padding: 6px 10px; font: inherit; font-size: 12.5px; color: var(--ink); background: var(--bg); }
 .pn-con-find:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
-.pn-con-chips { display: flex; gap: 5px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 8px 14px 4px; }
-.pn-con-chips::-webkit-scrollbar { display: none; }
+.pn-con-chips { display: flex; gap: 5px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding: 8px 14px 4px; }
+.pn-con-chips::-webkit-scrollbar { height: 6px; }
+.pn-con-chips::-webkit-scrollbar-thumb { background: var(--line-net); border-radius: 999px; }
 .pn-con-chip { flex: none; border: 1px solid var(--line-net); background: var(--bg); border-radius: 999px; padding: 2px 9px; font: inherit; font-size: 11.5px; font-weight: 700; color: var(--ink-sub); cursor: pointer; }
 .pn-con-chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 /* 목록 줄 */

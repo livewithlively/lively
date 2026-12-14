@@ -1900,10 +1900,15 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  ★ 이미 있어도 **multi 부품이면 하나 더** 낼 수 있다(#762) — 셸은 그 선언만 본다(부품 이름이 여기 안 박힌다).
     const has = (t: PartType): boolean => zoneTabs(zone).some((k) => tabBase(k) === t);
     //  «앱» 칸은 pickable:false — 세션에 앱을 붙이는 일은 아래 «이 세션에 붙이기» 묶음이 한다(원준 10-05 «애초에 어떻게 앱을 +해서 탭으로»).
-    const rest = PART_DEFS.filter((d) => d.pickable !== false && (d.multi || !has(d.type))   // pickable:false(뷰어 · 앱) — 파일에서만 · 묶음으로 연다
+    const rest = PART_DEFS.filter((d) => d.pickable !== false   // pickable:false(뷰어 · 앱) — 파일에서만 · 묶음으로 연다
       && !(d.type === 'sessions' && zone !== 'main')     // 세션은 가운데 칸의 것 — 여기 넣으면 뺄 수가 없다(위 불변식)
       && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks' || d.type === 'liv')));   // 뷰어는 세션 폴더 파일도 열므로 남긴다
-    const side: DrawerItem[] = rest.map((d) => ({ id: d.type, name: d.name, hint: d.hint, more: has(d.type), ic: () => dockTile(d.icon, d.type), pick: () => { addPart(zone, d.type); } }));
+    const side: DrawerItem[] = rest.map((d) => {
+      const existing = zoneTabs(zone).find((k) => tabBase(k) === d.type);
+      return { id: d.type, name: d.name, hint: existing && !d.multi ? '이미 열려 있어요. 누르면 열린 앱으로 이동합니다.' : d.hint,
+        more: !!d.multi && has(d.type), opened: !!existing, ic: () => dockTile(d.icon, d.type),
+        pick: () => { if (existing && !d.multi) bringUp(zone, existing); else addPart(zone, d.type); } };
+    });
     const sid = curSession();
     const attachSec = (apps: Awaited<ReturnType<typeof listSessionApps>> | null) => ({
       title: '이 세션에 붙이기', note: sid ? 'AI 도 같이 써요 · 누르면 사이드바에 붙어요' : '세션을 열면 붙일 수 있어요',
@@ -2052,6 +2057,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       sideHide = null;
       //  [열린 탭 ∨] 은 세우지 않는다 — 독 아래 탭 줄이 줄을 바꿔 하나하나를 다 보인다(같은 것을 두 번 말하지 않게 · 독 줄 폭도 아낀다).
       pane.tail.replaceChildren(...[
+        !loose && act && isFileTab(act) ? el('button', { class: 'pn-web-btn', type: 'button', text: '자료 목록',
+          'aria-label': '보던 자료 목록으로 돌아가기', title: '파일을 닫지 않고 보던 폴더로 돌아갑니다', onclick: () => {
+            const key = recent.side.find((k) => tabBase(k) === 'files' && zoneTabs('side').includes(k));
+            if (key) bringUp('side', key); else showPart('files');
+          } }) : null,
         sessionOnly ? null : addBtn(zone),
       ].filter(Boolean) as HTMLElement[]);
       pane.bar.hidden = false;

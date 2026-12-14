@@ -399,9 +399,29 @@ async function PAGE_MAIN() {
     d.hover = descNow();
     await clickRow("자료");
     d.more = { closed: !$(DR), tabs: tabNames("side") };
+    await openAdd();
+    const existingSearch = $(DR + " input"); existingSearch.value = "지식"; existingSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    const existingTile = tileOf("지식"), beforeExisting = tabNames("side").length;
+    d.existingFound = !!existingTile && !existingTile.querySelector('.pn-adraw-plus');
+    existingTile?.click(); await sleep(60);
+    d.existingOpened = !$(DR) && actTab("side") === "지식" && tabNames("side").length === beforeExisting;
     await openAdd(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(40);
     d.esc = !$(DR);
   } catch (e) { R.errD = String(e && e.stack || e); }
+
+  // #6229: 파일을 닫지 않고, 보던 폴더의 목록으로 돌아온다.
+  try {
+    fresh(); await mount(); await clk(tabBtn("side", "자료"));
+    await openAdd(); await clickRow("자료"); await sleep(100);
+    const openedFiles = $$('#app .pn-files').find(n=>!n.hidden);
+    openedFiles.querySelector('[data-fp="docs"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await sleep(100);
+    $('#app .pn-wrap').dispatchEvent(new CustomEvent('pn-viewer-open', {detail:{path:'docs/inner.txt'}})); await sleep(200);
+    const back = $('#app [aria-label="보던 자료 목록으로 돌아가기"]');
+    const before = tabNames('side').length;
+    R.listBackPresent = shown(back);
+    back?.click(); await sleep(100);
+    R.listBack = actTab('side') === '자료 2' && openedFiles.querySelector('.pn-fcrumbs')?.textContent.includes('docs') && tabNames('side').length === before;
+  } catch(e) { R.listBackError=String(e); }
 
   // ── T — 세션이 있으면 «이 세션에 붙이기» 를 고른다 ──
   try {
@@ -794,14 +814,14 @@ check(h.H1 === "", "H1 머리줄 [자료] — 보이고 켜져 있으면 맨 위
 check(h.collapsed === true && !!h.H2a && h.H2a.side && h.H2a.crumb === "⌂/docs" && !!h.H2b && h.H2b.act === "자료" && h.H2b.crumb === "⌂/docs", "H2 곁칸이 접혀 있거나 다른 탭이 켜져 있으면 보이게만(폴더 그대로)", { a: h.H2a, b: h.H2b });
 check(i.count === 2 && i.first === "" && i.second === "⌂/docs", "I1 자료가 둘이면 누른 탭의 자료만 맨 위로", i);
 //  (#4970) 옛 «리브»(프로젝트 대화)는 이름이 «프로젝트 대화» 다 — «리브» 는 워크스페이스 담당자(리브 세션의 곁칸 livdesk, [+] 로 못 넣는다)만 가리킨다.
-//  (#5319) 콘솔은 기본 앱이라 늘 열려 있고 하나뿐(multi 아님) — 서랍에는 서지 않는다(«콘솔은 늘 열려 있어요»). 곁칸은 콘솔이 앞.
-//  (#5577) 프로젝트 · 지식도 늘 열려 있는 하나뿐인 앱이 됐다 — 서랍에 서지 않는다. 자료는 둘 이상 띄울 수 있어 «하나 더» 로 남는다.
-const WANT = ["자료", "세션 파일", "타임라인", "프로젝트 대화", "지난 세션", "웹", "미리보기"];
+//  #6229 열린 단일 앱도 서랍에서 찾고 그 탭으로 이동한다. 곁칸은 콘솔이 앞이다.
+//  자료는 둘 이상 띄울 수 있어 «하나 더» 로 남는다.
+const WANT = ["콘솔", "자료", "세션 파일", "지식", "프로젝트", "타임라인", "프로젝트 대화", "지난 세션", "웹", "미리보기"];
 check(J(d.sideTabs) === J(["콘솔", "자료", "프로젝트", "지식"]) && !!d.open && d.open.has && d.open.focus && d.open.top >= 0 && d.open.top <= 12 && d.open.inPane, "AD1 [＋] = 앱 서랍 — [＋] 바로 아래 · 곁칸 안 · 열리면 검색칸에 초점 · (E6) 기본 탭 넷엔 × 가 없어 그대로 남는다", { tabs: d.sideTabs, open: d.open });
 const s1 = (d.secs || [])[0] || { tiles: [] }, s2 = (d.secs || [])[1] || { tiles: [] };
 check(J((d.secs || []).map((x) => x.t)) === J(["사이드바 앱", "이 세션에 붙이기"]) && J(s1.tiles.map((x) => x.n)) === J(WANT) && s1.tiles.every((x) => x.gi && !x.off)
-  && s1.tiles.filter((x) => x.plus).map((x) => x.n).join() === "자료" && s1.tiles[0].sel && s1.tiles.filter((x) => x.sel).length === 1 && /^자료/.test(d.desc0 || ""),
-  "AD2 묶음 둘 — «사이드바 앱» 열(콘솔 · 프로젝트 · 지식은 늘 열려 있어 서랍에 없다 · 독과 같은 타일 · 이미 열린 자료엔 ＋ · 첫 타일이 Enter 의 과녁 · 설명 한 줄)", { secs: d.secs && d.secs.map((x) => [x.t, x.tiles.map((y) => y.n + (y.plus ? "+" : "") + (y.sel ? "*" : "") + (y.off ? "~" : ""))]), desc: d.desc0 });
+  && s1.tiles.filter((x) => x.plus).map((x) => x.n).join() === "자료" && s1.tiles[0].sel && s1.tiles.filter((x) => x.sel).length === 1 && /^콘솔/.test(d.desc0 || ""),
+  "AD2 묶음 둘 — «사이드바 앱» 열(열린 단일 앱도 검색된다 · 독과 같은 타일 · 이미 열린 자료엔 ＋ · 첫 타일이 Enter 의 과녁 · 설명 한 줄)", { secs: d.secs && d.secs.map((x) => [x.t, x.tiles.map((y) => y.n + (y.plus ? "+" : "") + (y.sel ? "*" : "") + (y.off ? "~" : ""))]), desc: d.desc0 });
 check(J(s2.tiles.map((x) => x.n)) === J(["메모", "보고서 점검표"]) && s2.tiles.every((x) => x.off && !x.sel) && s2.note === "세션을 열면 붙일 수 있어요",
   "AD2b «이 세션에 붙이기» — 화면 · 데이터가 있는 설치 앱만(시스템 · ai-session · 도구만 · 꺼짐 제외) · 세션이 없으면 흐리고 고를 수 없다", s2);
 check(d.noNewTab === true, "AD3 «새 탭으로 여는 앱» 도, «앱» 칸도 없다 — 여기서 여는 것은 모두 사이드바에 선다");
@@ -809,9 +829,11 @@ check(!!d.typed && J(d.typed.tiles) === J(["타임라인*"]) && /^타임라인/.
   "AD4 치면 거르고 Enter 로 연다 — 그 칸에 탭 · 서랍 닫힘", { typed: d.typed, entered: d.entered });
 check(d.imeKept === true, "AD5 한글 조합 중의 Enter 는 열지 않는다(글자 확정)");
 check(!!d.none && d.none.tiles === 0 && d.none.desc === "「zzz」에 맞는 앱이 없어요.", "AD6 없는 이름 — 타일 없이 안내 한 줄", d.none);
-check(!!d.arrows && d.arrows.first === "자료" && d.arrows.now === "세션 파일" && /^세션 파일/.test(d.arrows.desc || "") && d.backToInput === true, "AD7 ↓ 로 타일에 들어가 → 로 옮기면 설명이 따라간다 · 첫 줄에서 ↑ 면 검색칸", { arrows: d.arrows, back: d.backToInput });
+check(!!d.arrows && d.arrows.first === "콘솔" && d.arrows.now === "자료" && /^자료/.test(d.arrows.desc || "") && d.backToInput === true, "AD7 ↓ 로 타일에 들어가 → 로 옮기면 설명이 따라간다 · 첫 줄에서 ↑ 면 검색칸", { arrows: d.arrows, back: d.backToInput });
 check(/^웹/.test(d.hover || "") && !!d.more && d.more.closed && d.more.tabs.includes("자료 2"), "AD8 올리면 그 앱의 설명 · 이미 열린 자료를 누르면 «자료 2» 가 선다", { hover: d.hover, more: d.more });
 check(d.esc === true, "AD9 Esc 로 닫힌다");
+check(R.listBackPresent && R.listBack, "AD11 파일에서 자료 목록으로 돌아갈 때 폴더와 열린 파일을 유지한다", {present:R.listBackPresent,back:R.listBack,error:R.listBackError});
+check(d.existingFound && d.existingOpened, "AD10 열린 단일 앱을 검색해 누르면 중복 생성 없이 그 앱으로 이동한다", {found:d.existingFound,opened:d.existingOpened});
 check(t.enabled === true && t.note === "AI 도 같이 써요 · 누르면 사이드바에 붙어요" && /^메모/.test(t.desc || "") && t.closed === true && J(t.calls) === J([{ sid: "s1", body: { app_id: "memo" } }]),
   "T1 세션이 있으면 «이 세션에 붙이기» 를 고른다 — 누르면 그 세션에 붙이기 요청이 나가고 서랍이 닫힌다", t);
 check(kn.K0 === true, "K0 연결된 지식이 없으면 첫 그림부터 안내가 선다", kn.K0);

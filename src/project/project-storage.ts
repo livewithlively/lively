@@ -63,7 +63,7 @@ export interface ProjectStorage {
   search(q: string, limit?: number, opts?: { skipHeavy?: boolean }): Promise<StorageHit[]>;
   /** 동기화 매니페스트(project-manifest 규칙). under(절대경로)를 주면 그 폴더부터 걷고 경로도 그 폴더 기준이다(폴더 내려받기 #6005).
    *  ⚠ under 는 부르는 쪽이 봉쇄(confined)를 이미 지난 자리여야 한다 — 걷기는 링크를 따라가지 않지만 출발점은 가리지 않는다. */
-  manifest(limit?: number, under?: string): Promise<Manifest>;
+  manifest(limit?: number, under?: string, includeDirectories?: boolean): Promise<Manifest>;
   stat(abs: string): Promise<StorageStat | null>;
   /** range(양끝 포함)가 오면 그 구간만 흘린다 — HTTP Range(#5480) */
   readTo(abs: string, dest: Writable, range?: { start: number; end: number } | null): Promise<void>;
@@ -162,7 +162,7 @@ function localStorage(base: string, project: StorageProject | null): ProjectStor
     base, osUser: null, localBase: base, project,
     list: localList,
     search: (q, limit, opts) => localSearch(base, q, limit, !!opts?.skipHeavy),
-    manifest: (limit = MANIFEST_FILE_CAP, under) => manifestFiles(under ?? base, limit),
+    manifest: (limit = MANIFEST_FILE_CAP, under, includeDirectories = false) => manifestFiles(under ?? base, limit, includeDirectories),
     async stat(abs) {
       try { const s = await fsp.stat(abs); return { file: s.isFile(), dir: s.isDirectory(), size: s.size, mtime: Math.floor(s.mtimeMs) }; }
       catch { return null; }
@@ -238,12 +238,12 @@ export const PROJECT_SEARCH_JS = stdinJs(
 
 /** project-manifest.manifestFiles 와 같은 사양 — 파일만 · 숨김 제외 · git 레포 서브트리 제외 · 상한이면 truncated */
 export const PROJECT_MANIFEST_JS = stdinJs(
-  "const files=[];let truncated=false;" +
+  "const files=[],directories=[];let truncated=false;" +
   "const walk=(dir,rel,depth)=>{if(depth>24)return;let es;try{es=fs.readdirSync(dir,{withFileTypes:true})}catch(e){return}" +
   "for(const e of es){if(files.length>=q.limit){truncated=true;return}if(e.name.startsWith('.'))continue;const cr2=rel?rel+'/'+e.name:e.name;" +
-  "if(e.isDirectory()){const c=p.join(dir,e.name);let repo=false;try{fs.statSync(p.join(c,'.git'));repo=true}catch(x){}if(repo)continue;walk(c,cr2,depth+1);continue}" +
+  "if(e.isDirectory()){const c=p.join(dir,e.name);let repo=false;try{fs.statSync(p.join(c,'.git'));repo=true}catch(x){}if(repo)continue;if(q.includeDirectories){if(directories.length>=q.limit){truncated=true;return}directories.push(cr2)}walk(c,cr2,depth+1);continue}" +
   "if(!e.isFile())continue;try{const st=fs.statSync(p.join(dir,e.name));files.push({path:cr2,mtime:Math.floor(st.mtimeMs),size:st.size})}catch(x){}}};" +
-  "walk(q.base,'',0);" + out("{files,truncated}"));
+  "walk(q.base,'',0);" + out("{files,truncated,...(q.includeDirectories?{directories}:{})}"));
 
 export const PROJECT_READ_TEXT_JS = stdinJs(
   "try{const st=fs.statSync(q.path);if(!st.isFile()||st.size>q.max){" + out("null") + "return}" +
@@ -284,8 +284,8 @@ function memberStorage(base: string, osUser: string, localBase: string, project:
     base, osUser, localBase, project,
     list: (abs) => memberNodeJson<StorageEntry[] | null>(osUser, PROJECT_LIST_JS, { dir: abs }),
     search: async (q, limit = 100, opts) => (await memberNodeJson<StorageHit[] | null>(osUser, PROJECT_SEARCH_JS, { base, q, limit, skipHeavy: !!opts?.skipHeavy })) ?? [],
-    manifest: async (limit = MANIFEST_FILE_CAP, under) =>
-      (await memberNodeJson<Manifest | null>(osUser, PROJECT_MANIFEST_JS, { base: under ?? base, limit })) ?? { files: [], truncated: false },
+    manifest: async (limit = MANIFEST_FILE_CAP, under, includeDirectories = false) =>
+      (await memberNodeJson<Manifest | null>(osUser, PROJECT_MANIFEST_JS, { base: under ?? base, limit, includeDirectories })) ?? { files: [], truncated: false },
     async stat(abs) {
       const s = await memberStat(osUser, abs);
       return s ? { file: s.file, dir: s.dir, size: s.size, mtime: s.mtime ?? 0 } : null;
