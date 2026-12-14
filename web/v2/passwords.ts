@@ -23,7 +23,8 @@ import { applyDesktopUpdate, desktopUpdateState } from '../desktop-update.js';
 import { connectState as connectStateOf, type ConnectAction, type ConnectState } from '../lib/vault-connect.js';
 import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './vault-api.js';
 import { syncThisComputer } from './vault-sync.js';   // #6211 — 연결 전 컴퓨터에 저장된 로그인을 올린다
-import { TOKEN_LOGIN_HELP, friendlyVaultError } from '../lib/vault-sync-plan.js';
+import { friendlyVaultError, isTokenLoginRefusal } from '../lib/vault-sync-plan.js';
+import { loginBridge, upgradeLoginButton } from './login-upgrade.js';   // #6238 토큰으로 열린 앱 → [계정으로 로그인]
 import { approveAsOld, canPair, declinePair, pairAsNew, type PairResult, type PairStep, type PairView } from './vault-pair.js';   // 다른 컴퓨터 승인 — 번호는 앱 창에만   // 사람 문 요청 · 데스크톱 앱 다리(browser-host 와 같이 쓴다)   // 이 컴퓨터 연결 상태 — 순수 판정   // 구 데스크톱 앱 — 받아 둔 새 버전으로 그 자리에서 바꾸기(#1838 발치 띠와 같은 길)
 
 type Field = 'username' | 'password' | 'otp';
@@ -301,13 +302,16 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
   catch (e) {
     ctx = null;
     //  (#6211) 토큰으로만 로그인한 데스크톱 앱 — [이 컴퓨터 연결하기]도 같은 문에서 거절된다. 누르면 실패할 단추 대신 할 일을 말한다.
-    const said = friendlyVaultError(errMsg(e));
-    const tokenOnly = said === TOKEN_LOGIN_HELP;
+    //  (#6238) 새 앱이면 그 할 일이 [계정으로 로그인] 단추다 — 앱이 브라우저 로그인을 넘겨받아 창을 사람 로그인으로 다시 싣는다.
+    const bridge = loginBridge();
+    const tokenOnly = isTokenLoginRefusal(errMsg(e));
+    const said = friendlyVaultError(errMsg(e), !!bridge);
     replaceKids(host, el('div', { class: 'pw-app pw-app-msg' }, el('div', { class: 'pw-locked' },
       el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),
       el('h2', { text: '암호 관리를 열 수 없습니다' }),
       el('p', { text: said }),
       tokenOnly ? null : el('p', { class: 'pw-muted', text: '암호 관리는 사람만 엽니다 — 웹에 로그인한 화면이나, 연결한 컴퓨터의 데스크톱 앱에서 여세요.' }),
+      tokenOnly && bridge ? upgradeLoginButton(bridge) : null,
       vaultBridge() && !tokenOnly ? registerButton(null, () => void renderPasswords(host), '이 컴퓨터 연결하기') : null)));
     return;
   }

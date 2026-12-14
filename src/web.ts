@@ -46,6 +46,7 @@ import { activeProviders } from "./auth/providers.js";
 import { ssoLogoutRedirect } from "./auth/logout-redirect.js";
 import { ee } from "./enterprise/registry.js"; // #1601 외부 IdP 로그인(SSO)은 Enterprise — 미탑재면 local 만 남는다
 import { gatewayUrlForRequest } from "./gateway-url.js";
+import { registerDesktopLoginRoutes } from "./auth/desktop-login.js";   // #6238 데스크톱 앱이 이 서버의 브라우저 로그인을 넘겨받는 입구(셀프호스팅)
 import { startDeviceAuth, pollDeviceAuth } from "./org/auth/device-auth.js";
 import { exchangeSessionCode, exchangeLandingPath } from "./org/store.js"; // #1454 S1 — 세션 SSO 브리지(1회용 코드 → 세션)
 import { registerAppFrontRoutes } from "./apps/app-front-routes.js"; // #4480 v2-1 — 앱 주소 앞단(CP 라우터)이 부르는 기계 엔드포인트(redeem · me · page · #4482 lively)
@@ -240,8 +241,10 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
   //  테넌트의 자체 로그인 화면은 셀프호스팅용이다: 매니지드에선 계정이 CP(app.lvly.io)에 있어
   //  그 화면이 막다른 길이 된다. 값이 없으면(셀프호스팅) null — 프론트 게이트가 종전대로 뜬다.
   //  인증 불요(공개 설정값 하나뿐) · DB 무접촉(테넌트 컨텍스트 무관).
+  //  desktop_login(#6238) — 데스크톱 앱이 이 서버의 브라우저 로그인을 넘겨받을 수 있나(셀프호스팅만 · auth/desktop-login.ts).
+  //   앱은 브라우저를 열기 **전에** 이 값을 본다 — 옛 서버면 탭에 404 만 남고 앱은 10분을 기다리게 된다.
   app.get("/api/ui/auth-config", (_req, res) => {
-    res.json({ login_redirect_url: process.env.LIVELY_LOGIN_REDIRECT_URL || null });
+    res.json({ login_redirect_url: process.env.LIVELY_LOGIN_REDIRECT_URL || null, desktop_login: !process.env.LIVELY_LOGIN_REDIRECT_URL });
   });
 
   app.post("/api/ui/login", wrap(async (req, res) => {
@@ -284,6 +287,10 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
     res.setHeader("Set-Cookie", sessionCookie(sessionId, expiresAt));
     res.redirect(302, exchangeLandingPath(req.query?.to));
   }));
+
+  // ── 데스크톱 앱의 사람 로그인 넘겨받기(#6238) — 셀프호스팅 전용(매니지드는 계정 서버의 [Lively 앱 열기]). **비인증**(세션을 얻기 전의 문).
+  //  언제나 브라우저의 [계속] 한 번을 거친다 — 이 컴퓨터의 다른 프로그램(AI 포함)이 연 탭도 앱이 연 탭과 똑같이 보이기 때문이다(auth/desktop-login.ts 머리말).
+  registerDesktopLoginRoutes(app);
 
   // ── 앱 주소 앞단의 기계 엔드포인트(#4480 v2-1) — /api/app-front/{redeem,me,page}. **사람 로그인을 타지 않는다**:
   //  앱 주소(<앱>-<워크스페이스>.lvly.app)의 앞단(CP 라우터)만 부르고, 그 문은 `x-lvly-app-front` 서명이다(테넌트 헤더만으론 부족 —

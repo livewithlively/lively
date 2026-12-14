@@ -198,6 +198,19 @@ export async function initMemberAuth(pool: Pool): Promise<void> {
       created_by TEXT);
   `);
 
+  // ── pending_desktop_login — 데스크톱 앱이 이 서버의 브라우저 로그인을 넘겨받는 1회용 코드(#6238 · auth/desktop-login.ts). ──
+  //  pending_session_mint 와 같은 관례(평문 미저장 · 짧은 TTL · used_at 1회성)에 PKCE challenge 하나를 더 묶는다 —
+  //  코드는 그 challenge 의 verifier 를 쥔 앱만 바꿀 수 있다. 매니지드에서는 입구가 닫혀 있어 빈 표로 남는다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pending_desktop_login(
+      code_hash TEXT PRIMARY KEY,
+      member_id TEXT NOT NULL,
+      challenge TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      expires_at TIMESTAMPTZ NOT NULL,
+      used_at TIMESTAMPTZ);
+  `);
+
   // ── pending_oidc_auth — 외부 IdP 로그인(OIDC)의 진행 중 인가요청(#1520). auth/oidc.ts 참조. ──
   //  왜 서버 저장인가: 우리가 **클라이언트**라 state·nonce·PKCE verifier 를 콜백까지 우리가 들고 있어야 하는데,
   //   이 시점엔 세션이 없다(로그인 전이다). 쿠키에 담으면 서명·크기·SameSite 를 우리가 다시 발명해야 해서

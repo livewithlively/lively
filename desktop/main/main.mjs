@@ -32,6 +32,7 @@ import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway, DESKTO
 import { createServer as createHttpServer } from "node:http";
 import { browserLogin } from "./browser-login.mjs";   // #6004 [브라우저에서 로그인] — 브라우저에 된 로그인을 넘겨받는다(코드 · 승인 단추 없음)
 import { exchangeCode, grantToken, sessionCookieExpiry, ACCOUNT_COOKIE } from "./app-first.mjs";   // #5965 계정 서버의 앱 창구 — 로그인 넘겨받기 · 워크스페이스 토큰 받기
+import { upgradeRoute, exchangeGatewayCode, probeGatewayLogin, upgradeErrorText, GATEWAY_LOGIN_PATH, GATEWAY_SESSION_COOKIE } from "./gateway-login.mjs";   // #6238 토큰으로 열린 창을 사람 로그인으로
 import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, openLinkPlan, accountSwitchPlan, takeHash, TAKE_TTL_MS } from "./deep-link.mjs";    // #5965 lively:// — 웹의 «앱에서 열기»
 import { detectHarnesses, HARNESS_ORDER } from "./harness-detect.mjs";
 import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploadAiLogin, toolsWith, LOGIN_URL_ORIGIN, aiLoginFlow, createAiLoginSlot, sameLoginTarget } from "./ai-login-local.mjs";   // #6015 이 컴퓨터에서 받는 AI 로그인(ChatGPT 를 기기 코드 없이)
@@ -172,6 +173,9 @@ async function refreshState({ deep = false } = {}) {
   // 토큰이 **있다**와 **먹힌다**는 다르다 — 게이트웨이가 401 로 거부한 그 토큰이 그대로면 로그인이 필요한 상태다.
   //  파일의 토큰이 바뀌면(다시 로그인) 저절로 풀린다 — 따로 초기화할 자리가 없어 빠뜨릴 일이 없다.
   next.tokenRejected = !!(rejectedToken && readTrim(join(LIVELY_DIR, "token")) === rejectedToken);
+  // #6238 회사 서버(셀프호스팅)의 사람 로그인 — 토큰 판 위에 얹는다. 그 서버 주소에 웹 세션 쿠키가 있으면 창은 토큰 없이 그 세션으로 연다
+  //  (토큰은 AI 도구용으로 그대로 남는다). 매니지드는 이 판이 없다 — 사람 로그인은 계정 판(selectedGatewayUrl)이 맡는다.
+  next.gatewaySession = await gatewaySessionPresent(next.gatewayUrl);
   next.kitInstalled = existsSync(join(LIVELY_DIR, "kit-version"));
   // «이 컴퓨터 설정» 을 나중으로 미뤘나 — 창을 고르지 않는다(로그인된 사람은 어차피 워크스페이스 화면이다). 설정 칸이 다시 권할지에만 쓴다.
   next.setupSkipped = existsSync(SETUP_SKIPPED_FILE);
@@ -1094,6 +1098,11 @@ async function notifyConnection() {
     return sid ? { gw: selectedGatewayUrl, headers: { Cookie: `lively_sess=${sid}` } } : null;
   }
   // 회사 서버에 직접 로그인한 판 — 로그인돼 있으면 알림을 받는다(이 컴퓨터 설정을 마쳤는지와 무관하다 — 워크스페이스 화면을 쓰는 사람이다).
+  //  #6238 그 서버의 사람 로그인(웹 세션)이 있으면 그것으로 — 창과 같은 신원이다.
+  if (state.gatewaySession && state.gatewayUrl && signedInOf(state)) {
+    const sid = (await session.defaultSession.cookies.get({ url: state.gatewayUrl, name: GATEWAY_SESSION_COOKIE }).catch(() => [])).find((c) => c.name === GATEWAY_SESSION_COOKIE)?.value;
+    if (sid) return { gw: state.gatewayUrl, headers: { Cookie: `${GATEWAY_SESSION_COOKIE}=${sid}` } };
+  }
   const token = signedInOf(state) ? readTrim(join(LIVELY_DIR, "token")) : "";
   return token && state.gatewayUrl ? { gw: state.gatewayUrl, headers: { Authorization: `Bearer ${token}` } } : null;
 }
@@ -1314,7 +1323,8 @@ function showApp() {
   const displayGateway = selectedGatewayUrl || state.gatewayUrl;
   const url = selectedGatewayUrl === cloudUrl() ? `${cloudUrl()}/home` : webUiUrl(displayGateway);
   if (!url) return { ok: false, error: "게이트웨이 주소가 없습니다." };
-  const token = selectedGatewayUrl ? null : readTrim(join(LIVELY_DIR, "token"));
+  //  #6238 — 회사 서버의 사람 로그인이 있으면 토큰을 넣지 않는다(서버가 이 창을 사람으로 본다 · preload 가 옛 토큰도 지운다).
+  const token = selectedGatewayUrl || state.gatewaySession ? null : readTrim(join(LIVELY_DIR, "token"));
   if (token) watchTokenRejection(state.gatewayUrl);
   const made = createAppWindow();
   if (!made.ok) return made;
@@ -2135,6 +2145,100 @@ async function switchAccountSession(ses) {
   await plantAccountSession(ses);
 }
 
+// ── 토큰으로 열린 창을 사람 로그인으로(#6238 · 상민 2026-12-14 «1번 ㄱㄱ») ─────────────────────────────
+//  앱 창이 `~/.lively/token` 으로 열리면 서버는 그 요청을 AI 와 가르지 못한다(같은 파일을 CLI · MCP 가 쓴다) — «사람만» 하는 일
+//   (이 컴퓨터를 암호 관리에 등록)이 막힌다. 웹의 [계정으로 로그인] 이 여기로 온다(livelyDesktop.login.upgrade):
+//   · 매니지드 — 계정 서버의 넘겨받기(#6004) → 계정 판. 앱이 계정의 워크스페이스를 연다(#5430). 토큰은 그대로 남는다.
+//   · 셀프호스팅 — 그 회사 서버의 넘겨받기(src/auth/desktop-login.ts — 브라우저에서 [계속] 한 번) → 그 서버 주소에 웹 세션을 심고
+//     창을 토큰 없이 다시 싣는다(gatewaySession). 토큰은 AI 도구용으로 그대로 남는다.
+//  ⚠ 답에는 세션 · 코드가 없다 — { ok, mode?, already?, cancelled?, error? } 뿐.
+let upgrading = null;   // 진행 중인 사람 로그인 받기의 AbortController — 두 번 돌지 않게 · 웹의 [취소] 가 끊는다
+
+function safeCloudUrl() { try { return cloudUrl(); } catch { return null; } }
+/** 그 서버(셀프호스팅) 주소에 이 앱의 웹 세션 쿠키가 있나. 매니지드 주소 · 계정 판이면 false(그 판의 사람 로그인은 계정 판이 맡는다). */
+async function gatewaySessionPresent(gatewayUrl) {
+  if (!gatewayUrl || selectedGatewayUrl) return false;
+  if (upgradeRoute({ gatewayUrl, cloudUrl: safeCloudUrl() }) !== "gateway") return false;
+  try { return (await session.defaultSession.cookies.get({ url: gatewayUrl, name: GATEWAY_SESSION_COOKIE })).some((c) => c.name === GATEWAY_SESSION_COOKIE); }
+  catch { return false; }
+}
+/** 회사 서버의 웹 세션을 그 주소의 쿠키로 심는다 — httpOnly · 유한한 수명. 화면의 스크립트는 이 값을 못 본다. */
+async function plantGatewaySession(gatewayUrl, ses) {
+  if (!ses || typeof ses.value !== "string" || !/^[^\s;,]{8,4000}$/.test(ses.value)) throw new Error("세션 값이 올바르지 않습니다.");
+  await session.defaultSession.cookies.set({
+    url: gatewayUrl, name: GATEWAY_SESSION_COOKIE, value: ses.value, path: "/", httpOnly: true, secure: gatewayUrl.startsWith("https:"), sameSite: "lax",
+    expirationDate: sessionCookieExpiry(ses.expiresIn, Date.now()),
+  });
+}
+/** 회사 서버의 웹 세션 쿠키를 지운다(로그아웃). 매니지드 주소는 dropCloudCookies 가 맡는다. */
+async function dropGatewaySession() {
+  const gw = state.gatewayUrl;
+  if (!gw || upgradeRoute({ gatewayUrl: gw, cloudUrl: safeCloudUrl() }) !== "gateway") return;
+  try {
+    const host = new URL(gw).hostname;
+    for (const c of await session.defaultSession.cookies.get({ name: GATEWAY_SESSION_COOKIE })) {
+      if (c.domain.replace(/^\./, "") !== host) continue;
+      await session.defaultSession.cookies.remove(`${c.secure ? "https" : "http"}://${host}${c.path || "/"}`, c.name);
+    }
+  } catch { /* 지울 것이 없다 */ }
+}
+/** 웹이 묻는 지금의 로그인 판 — 단추를 보일지 정한다. 값(토큰 · 세션)은 없다. */
+function loginModeView() {
+  if (!signedInOf(state)) return { mode: "none", upgrade: null };
+  if (selectedGatewayUrl) return { mode: "account", upgrade: null };
+  if (state.gatewaySession) return { mode: "session", upgrade: null };
+  return { mode: "token", upgrade: upgradeRoute({ gatewayUrl: state.gatewayUrl, cloudUrl: safeCloudUrl() }) };
+}
+async function upgradeLogin() {
+  const now = loginModeView();
+  if (now.mode === "account" || now.mode === "session") return { ok: true, mode: now.mode, already: true };
+  if (now.mode !== "token" || !now.upgrade) return { ok: false, error: "로그인이 필요합니다." };
+  if (running || signingIn || linkBusy || upgrading) return { ok: false, error: "이미 진행 중인 작업이 있습니다." };
+  const gw = state.gatewayUrl;
+  const cloud = safeCloudUrl();
+  const ctl = new AbortController();
+  upgrading = ctl;
+  signingIn = true;
+  try {
+    if (now.upgrade === "account") {
+      const handed = await browserLogin({
+        base: cloud, createServer: createHttpServer, randomBytes, createHash, signal: ctl.signal,
+        openUrl: (u) => shell.openExternal(u),
+        exchange: ({ code, verifier }) => exchangeCode({ base: cloud, code, verifier, fetchImpl: fetch }),
+      });
+      if (handed.fallback) return { ok: false, error: upgradeErrorText("port") };
+      if (!handed.ok) return handed.cancelled ? { ok: false, cancelled: true } : { ok: false, error: handed.error || upgradeErrorText(null) };
+      try { await switchAccountSession(handed.session); } catch { return { ok: false, error: "로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요." }; }
+      await refreshState();
+      if (!state.accountLoggedIn) return { ok: false, error: "로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요." };
+      accountEmail = handed.account.email; accountEmailFor = handed.session.value;
+      accountByApp = true;   // 사람이 이 앱에서 누른 로그인이다(loginStart 와 같다)
+      const opened = await openSignedIn({ list: handed.workspaces });
+      if (!opened || opened.ok === false) return { ok: false, error: (opened && opened.error) || "라이블리 화면을 열지 못했습니다." };
+      bringAppFront();
+      return { ok: true, mode: "account" };
+    }
+    //  셀프호스팅 — 그 서버가 이 입구를 아는지 **먼저** 본다(옛 서버면 탭에 404 만 남고 10분을 기다리게 된다).
+    const probe = await probeGatewayLogin({ gateway: gw, fetchImpl: fetch });
+    if (probe !== true) return { ok: false, error: upgradeErrorText(probe) };
+    const handed = await browserLogin({
+      base: gw, path: GATEWAY_LOGIN_PATH, createServer: createHttpServer, randomBytes, createHash, signal: ctl.signal,
+      openUrl: (u) => shell.openExternal(u),
+      exchange: ({ code, verifier }) => exchangeGatewayCode({ gateway: gw, code, verifier, fetchImpl: fetch }),
+    });
+    if (handed.fallback) return { ok: false, error: upgradeErrorText("port") };
+    if (!handed.ok) return handed.cancelled ? { ok: false, cancelled: true } : { ok: false, error: handed.reason ? upgradeErrorText(handed.reason) : (handed.error || upgradeErrorText(null)) };
+    //  그 사이 다른 워크스페이스로 다시 로그인했으면 받은 세션을 심지 않는다(다른 서버의 세션이다).
+    if (state.gatewayUrl !== gw || selectedGatewayUrl) return { ok: false, error: "그 사이 워크스페이스가 바뀌었습니다. 다시 시도하세요." };
+    try { await plantGatewaySession(gw, handed.session); } catch { return { ok: false, error: "로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요." }; }
+    await refreshState();
+    if (!state.gatewaySession) return { ok: false, error: "로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요." };
+    showApp();   // 토큰이 빠졌다(appLoaded.token 이 달라졌다) — 창을 사람 로그인으로 다시 싣는다
+    bringAppFront();
+    return { ok: true, mode: "session" };
+  } finally { upgrading = null; signingIn = false; }
+}
+
 // ── 앱 주소(lively://) ───────────────────────────────────────────────────────
 /**
  * `lively://…` 을 받았다(#5965). 할 일은 순수 함수가 정한다 — deep-link.externalLinkUrl · openLinkPlan(표로 못박음).
@@ -2703,9 +2807,10 @@ ipcMain.on(IPC_WEB.BOOT, (e) => {
   // frameless 는 출처와 무관하다 — 이 창이 frameless 로 떠 있다는 사실이므로, 어떤 페이지가 실렸든 타이틀바는 있어야 창을 끈다.
   e.returnValue = {
     ...webBootPayload({ gatewayUrl: selectedGatewayUrl || state.gatewayUrl,
-      token: ok && !selectedGatewayUrl ? readTrim(join(LIVELY_DIR, "token")) : null,
+      token: ok && !selectedGatewayUrl && !state.gatewaySession ? readTrim(join(LIVELY_DIR, "token")) : null,
       appVersion: safeAppVersion(), platform: process.platform }),
-    accountMode: !!selectedGatewayUrl,
+    //  웹 세션으로 여는 판 — 계정 판, 그리고 회사 서버의 사람 로그인(#6238). preload 가 예전에 넣어 둔 토큰을 지운다.
+    accountMode: !!selectedGatewayUrl || !!state.gatewaySession,
     frameless: framelessOn(process.platform),
     // 브라우저 서피스 능력(#1829) — 웹은 이 값의 **존재 여부로** `<webview>` 를 쓸지 폴백을 그릴지 정한다.
     //  게이트웨이 출처일 때만 준다: 남의 사이트가 이 창에 실렸다면 우리 능력을 알려 줄 이유가 없다.
@@ -3329,11 +3434,24 @@ ipcMain.handle(IPC_WEB.BROWSER_DIALOG_ANSWER, (e, arg) => {
   if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
   return dialogBroker.answer(e.sender, arg);
 });
+// #6238 [계정으로 로그인] — 토큰으로 열린 창을 사람 로그인으로(upgradeLogin). 페이지가 주는 값은 없다 — 어디서 받을지는 메인이 정한다.
+ipcMain.handle(IPC_WEB.LOGIN_STATE, (e) => (fromGateway(e) ? loginModeView() : { mode: "none", upgrade: null }));
+ipcMain.handle(IPC_WEB.LOGIN_UPGRADE, async (e) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  return upgradeLogin();
+});
+ipcMain.handle(IPC_WEB.LOGIN_UPGRADE_CANCEL, (e) => {
+  if (!fromGateway(e)) return { ok: false };
+  upgrading?.abort();
+  return { ok: true };
+});
 ipcMain.handle(IPC_WEB.LOGOUT, async (e) => {
   if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
   loginAbort?.abort();
+  upgrading?.abort();
   // 계정 세션과, 그 계정으로 들어가 둔 워크스페이스들의 웹 세션을 지운다. 지난번 워크스페이스 기록도 — 다음에 로그인하는 사람이 앞사람의 곳을 두드리지 않게.
   await dropCloudCookies([ACCOUNT_COOKIE, "lively_sess"]);
+  await dropGatewaySession();   // #6238 회사 서버의 사람 로그인도 끝낸다
   selectedGatewayUrl = null; pendingWorkspace = null; pendingSettings = null;
   pendingTake = null;
   enteredWorkspaces.clear(); accountEmail = null; accountEmailFor = null;

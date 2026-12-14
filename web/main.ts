@@ -32,6 +32,7 @@ import { endTour } from './tour.js';
 import { installGlobalUndo } from './undo.js';
 import { setUnauthorizedHandler } from './lib/net.js';
 import { relayReturnOf, renderPublicRelayLanding } from './lib/relay-return.js';   // #5965 [허용] 뒤 돌아온 탭 — 로그인 없이 결과 한 장
+import { DESKTOP_LOGIN_RESUME, desktopLoginPending, oidcReturnTo } from './lib/desktop-login-return.js';   // #6238 앱 넘겨받기 도중의 로그인 — 마치면 넘김 입구로
 import { initScreenLang } from './lib/screen-lang.js';   // #5141 화면 영어 보기 — 켜져 있으면 셸·액자 모두 영어로
 import { takeShellSwitch, uiMode } from './lib/state.js';
 import { mountDesktopUpdate } from './desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 클래식 셸 상단 띠(#1838)
@@ -321,6 +322,8 @@ async function boot() {
     return;
   }
   if (!state.me || !state.me.userId) { gateOrRelayLanding(); return; }
+  //  #6238 데스크톱 앱 넘겨받기 도중의 로그인이었다 — 로그인을 마쳤으니 넘김 입구로 돌아간다(서버가 쿠키의 값으로 앱에 코드를 보낸다).
+  if (desktopLoginPending(location.search)) { location.replace(apiUrl(DESKTOP_LOGIN_RESUME)); return; }
   //  ★ #2460 — 이 브라우저에 남은 기억이 **누구 것인가**. 로그아웃은 토큰만 지우므로(core.ts logout),
   //   같은 브라우저에서 계정이 바뀌면 앞사람의 열린 창·세션 이름 캐시가 그대로 사이드바에 섰다.
   //   주인이 바뀌었으면 겉모습(테마·글꼴·폭)만 남기고 비운 뒤 **새로고침**한다 — 워크스페이스별 키는
@@ -527,8 +530,8 @@ async function renderAuthProviders() {
     box.appendChild(el('button', {
       type: 'button', class: 'btn gate-btn', onclick: () => {
         // 보고 있던 화면(해시)을 로그인 후 그대로 복귀시킨다. 서버는 same-origin 경로만 받는다(safeReturnTo).
-        const h = location.hash && location.hash.indexOf('#/login') !== 0 ? location.hash : '';
-        location.href = apiUrl('/api/ui/auth/oidc/start') + '?to=' + encodeURIComponent('/ui/' + h);
+        //  #6238 데스크톱 앱 넘겨받기 도중이면 그 표지도 함께 돌아온다(oidcReturnTo).
+        location.href = apiUrl('/api/ui/auth/oidc/start') + '?to=' + encodeURIComponent(oidcReturnTo(location.search, location.hash));
       },
     }, String(oidc.label || '회사 SSO 로 로그인')));
     box.appendChild(el('p', { class: 'gate-idp-hint' }, '회사 계정이 없으면 위 이메일·비밀번호로 로그인하세요.'));

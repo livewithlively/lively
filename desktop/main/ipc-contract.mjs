@@ -48,6 +48,13 @@ export const IPC = {
 export const IPC_WEB = {
   BOOT: "lively-web:boot",
   LOGOUT: "lively-web:logout",
+  // 토큰으로 열린 창을 사람 로그인으로(#6238) — 웹의 [계정으로 로그인]. 페이지가 주는 값은 없다(어디서 받을지는 메인이 정한다).
+  //   LOGIN_STATE           { mode: "none"|"token"|"account"|"session", upgrade: "account"|"gateway"|null } — 값(토큰 · 세션)은 없다
+  //   LOGIN_UPGRADE         브라우저 넘겨받기 한 판 → { ok, mode?, already?, cancelled?, error? }
+  //   LOGIN_UPGRADE_CANCEL  기다리던 판을 끊는다
+  LOGIN_STATE: "lively-web:login-state",
+  LOGIN_UPGRADE: "lively-web:login-upgrade",
+  LOGIN_UPGRADE_CANCEL: "lively-web:login-upgrade-cancel",
   // 커스텀 타이틀바(#1541) — preload 가 페이지의 실제 배경/글자색을 읽어 보고하면, 메인이 Windows 의
   //  네이티브 창 버튼(WCO overlay) 색을 거기 맞춘다. 페이지(웹 UI)는 이 채널을 모른다 — preload 전용.
   TITLEBAR: "lively-web:titlebar",
