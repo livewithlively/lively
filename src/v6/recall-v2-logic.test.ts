@@ -273,3 +273,15 @@ test("S8 아무것도 안 넘는 문턱 — 건수 0 · 동의율 null · 재현
   assert.deepEqual([p.items_per_request, p.reader_agree, p.reader_recall], [0, null, 0]);
 });
 
+
+// ── E26(#6183 결정모델 · 2026-12-14) — 요청 시점에 결정모델이 고른 것을 넣은 줄은 즉시 넣기 문턱을 거치지 않았다 ──
+test("E26 요청 시점 전달(prompt) 줄은 즉시 넣기 모양에서 빠진다 · 곡선에는 센다", () => {
+  const normal = row({ immediate: ["a"] });
+  const prompt = row({ immediate: null, delivered_via: "prompt" });
+  const st = immediateGateStats([normal, prompt]);
+  assert.equal(st.immediate.requests, 1, "prompt 줄이 즉시 넣기 요청으로 셌다");
+  assert.equal(st.immediate.pass_rate, 1);
+  assert.equal(st.curve_requests, 2, "곡선에서도 빠졌다");
+  const toolRow = row({ immediate: null, delivered_via: "tool" });
+  assert.equal(immediateGateStats([normal, toolRow]).immediate.requests, 2, "나중 전달 줄까지 뺐다");
+});

@@ -8,11 +8,18 @@
 //       그래서 실행 파일을 거친다. 남의 구독으로 다른 사람의 요청을 읽지 않는다 — 토큰 주인 = 요청한 사람일 때만 쓴다(앱 AI 구독 선 결정과 같은 선).
 //       본인 토큰을 금고에 두고 본인 일에 쓰는 것은 기존 헤드리스 위탁과 같은 자리(#4423 1a)다.
 //  모델은 실험(#6183 E5)과 같은 Claude Haiku 5.5 — 기준선 65점은 그 모델의 점수 분포에서 잰 값이라 모델을 바꾸면 다시 잰다.
+//
+//  셋째 갈래(2026-12-14) — decision: 결정모델 둘(Microsoft Decision-1.1 · OpenAI luna 결정 API)을 OpenRouter Decisions 로 동시에 부른다.
+//   워크스페이스 자격 openrouter_api_key(조직 통합 · 관리자 [자격] 화면)로 나간다. 규칙(상태 글 · 질문 · 평균 · 눈금)은 recall-v2-decision.ts.
+//   ⚠ 보내는 것: 직전 대화 끝부분(2,000자) · 요청(1,200자) · 후보 15건의 제목 · 절 · 요약. 요청마다 provider.data_collection="deny" 를 실어
+//     데이터를 학습 · 보관하는 공급자로는 보내지 않는다. 받는 쪽은 Microsoft(Azure) · OpenAI 다.
 import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { RecallV2Reader } from "./recall-v2-config.js";
+import { DECISION_MODELS, aggregateDecision, buildDecisionState, decisionQuestions, decisionToReaderScore } from "./recall-v2-decision.js";
+import type { ReaderCandidate } from "./recall-v2-logic.js";
 
 export const READER_MODEL = "claude-haiku-5-5";
 export const READER_TIMEOUT_MS = 30_000;
@@ -23,10 +30,20 @@ export const API_CONCURRENCY = 8;
 /** 헤드리스 토큰의 자격 금고 kind — 위탁 리스(node/task-scheduler LEASE_SECRET)와 같은 칸이다. */
 export const CLAUDE_TOKEN_KIND = "claude_setup_token";
 
+/** 결정모델 자격(OpenRouter 키)의 금고 kind — 조직 통합(owner=gateway)으로만 읽는다. */
+export const DECISION_KEY_KIND = "openrouter_api_key";
+/** 결정모델 한 번(두 모델 동시)의 시간 상한 — 뒤에서 기다릴 때. 요청 안에서는 부르는 쪽이 더 짧게 끊는다(recall-v2 DECISION_SYNC_MS). */
+export const DECISION_TIMEOUT_MS = 10_000;
+/** 한 프로세스에서 동시에 도는 결정모델 요청(두 모델 한 쌍이 하나) 상한 — HTTP 한 번이라 가볍다. 넘치면 그 요청은 대체 읽는 모델로 간다. */
+export const DECISION_CONCURRENCY = 16;
+
 export type ReaderPlan =
   | { kind: "api_key"; apiKey: string; workspaceId: string | null }
   | { kind: "subscription"; token: string; bin: string }
+  | { kind: "decision"; key: string }
   | { kind: "none"; why: string };
+/** 지시문 한 덩어리를 읽는 갈래(Haiku) — runReader 가 받는다. 결정모델은 runDecision. */
+export type PromptReaderPlan = Extract<ReaderPlan, { kind: "api_key" | "subscription" }>;
 
 export interface ReaderDeps {
   apiKey: () => Promise<string | null>;
@@ -34,11 +51,14 @@ export interface ReaderDeps {
   /** 그 구성원 본인의 헤드리스 토큰 — 활성 구성원이 아니면 null. */
   memberToken: (member: string) => Promise<string | null>;
   claudeBin: () => string | null;
+  /** 워크스페이스 OpenRouter 키(결정모델) — 없으면 null. 안 주면 없음으로 본다. */
+  decisionKey?: () => Promise<string | null>;
 }
 
 /**
  * 이번 요청을 무엇으로 읽나. member = 요청한 사람(구독은 그 사람 것만 쓴다).
  *  auto 는 API 키를 먼저 본다 — 워크스페이스가 비용을 지기로 한 자격이 있으면 구성원 구독 한도를 쓰지 않는다.
+ *  decision 은 OpenRouter 키를 먼저 보고, 없으면 auto 와 같은 차례로 간다(키를 빼먹었다고 소환이 읽는 모델 없이 가지 않게).
  */
 export async function planReader(pref: RecallV2Reader, member: string | null, deps: ReaderDeps): Promise<ReaderPlan> {
   if (pref === "none") return { kind: "none", why: "읽는 모델 꺼짐(reader=none)" };
@@ -57,16 +77,21 @@ export async function planReader(pref: RecallV2Reader, member: string | null, de
   };
   if (pref === "api_key") return (await api()) ?? { kind: "none", why: "워크스페이스 API 키가 없다" };
   if (pref === "subscription") return (await sub()) ?? { kind: "none", why: subWhy };
+  if (pref === "decision") {
+    const k = String((await deps.decisionKey?.().catch(() => null)) ?? "").trim();
+    if (k) return { kind: "decision", key: k };
+    return (await api()) ?? (await sub()) ?? { kind: "none", why: `결정모델 키(${DECISION_KEY_KIND})와 API 키가 없고 ${subWhy}` };
+  }
   return (await api()) ?? (await sub()) ?? { kind: "none", why: `API 키가 없고 ${subWhy}` };
 }
 
 export interface ReaderRun { ok: boolean; text: string; ms: number; error: string | null; usage: { input_tokens: number; output_tokens: number } | null }
 
-const busy = { api_key: 0, subscription: 0 };
+const busy = { api_key: 0, subscription: 0, decision: 0 };
 
 /** 읽는 모델 한 번. 실패는 던지지 않고 ok:false 로 — 부르는 쪽이 첫 단계 상위 2건으로 간다. */
 export async function runReader(
-  plan: Exclude<ReaderPlan, { kind: "none" }>, prompt: string,
+  plan: PromptReaderPlan, prompt: string,
   o: { timeoutMs?: number; fetchImpl?: typeof fetch; spawnImpl?: typeof nodeSpawn } = {},
 ): Promise<ReaderRun> {
   const timeoutMs = o.timeoutMs ?? READER_TIMEOUT_MS;
@@ -90,6 +115,81 @@ async function runApi(apiKey: string, workspaceId: string | null, prompt: string
   } catch (e) {
     return { ok: false, text: "", ms: Date.now() - t0, error: (e as Error)?.name === "TimeoutError" ? "시간 초과" : String((e as Error)?.message ?? e).slice(0, 200), usage: null };
   }
+}
+
+// ── 결정모델(OpenRouter Decisions) ──────────────────────────────────────────────
+export interface DecisionInput { ctx: string; request: string; cands: readonly ReaderCandidate[] }
+export interface DecisionUsage { input_tokens: number; output_tokens: number; cost_usd: number }
+/** scores = 읽는 모델 눈금(0~100 · 후보 순서). error = 실패 사유 — 성공이어도 한쪽 모델이 실패했으면 그 사유가 실린다. */
+export interface DecisionRun { ok: boolean; scores: number[] | null; ms: number; error: string | null; usage: DecisionUsage | null }
+
+/** 요청 주소 — LIVELY_OPENROUTER_BASE_URL(시험 · 사설 중계)이 있으면 그 아래, 없으면 OpenRouter. */
+export function decisionUrl(): string {
+  const base = String(process.env.LIVELY_OPENROUTER_BASE_URL ?? "").trim().replace(/\/+$/, "") || "https://openrouter.ai/api";
+  return `${base}/alpha/decisions`;
+}
+
+type OneDecision = { ok: true; answers: Record<string, unknown>; usage: DecisionUsage } | { ok: false; error: string; usage: DecisionUsage | null };
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const usageOf = (u: unknown): DecisionUsage | null => {
+  if (!u || typeof u !== "object") return null;
+  const o = u as Record<string, unknown>;
+  return { input_tokens: num(o.input_tokens), output_tokens: num(o.output_tokens), cost_usd: num(o.cost) };
+};
+
+async function callDecision(key: string, slug: string, state: string, questions: Record<string, unknown>, timeoutMs: number, f: typeof fetch): Promise<OneDecision> {
+  try {
+    const res = await f(decisionUrl(), {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: slug, state, questions, provider: { data_collection: "deny" } }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await res.text();
+    let j: Record<string, unknown> | null = null;
+    try { j = JSON.parse(text) as Record<string, unknown>; } catch { /* 아래에서 사유로 */ }
+    if (!res.ok) {
+      const e = j?.error && typeof j.error === "object" ? (j.error as Record<string, unknown>).message : null;
+      return { ok: false, error: `HTTP ${res.status}${e ? ` ${String(e).slice(0, 120)}` : ""}`, usage: usageOf(j?.usage) };
+    }
+    const answers = j?.answers;
+    if (!answers || typeof answers !== "object" || Array.isArray(answers)) return { ok: false, error: "답(answers)이 없다", usage: usageOf(j?.usage) };
+    return { ok: true, answers: answers as Record<string, unknown>, usage: usageOf(j?.usage) ?? { input_tokens: 0, output_tokens: 0, cost_usd: 0 } };
+  } catch (e) {
+    const name = (e as Error)?.name;
+    return { ok: false, error: name === "TimeoutError" || name === "AbortError" ? "시간 초과" : String((e as Error)?.message ?? e).slice(0, 160), usage: null };
+  }
+}
+
+/**
+ * 결정모델 한 번 — 두 모델을 같은 상태로 동시에 묻고 후보마다 «예» 확률을 평균해 읽는 모델 눈금으로 돌려준다.
+ *  한쪽만 답하면 그쪽만으로(그때도 성공 · error 에 실패한 쪽). 둘 다 못 읽으면 ok:false. 실패는 던지지 않는다.
+ */
+export async function runDecision(
+  plan: Extract<ReaderPlan, { kind: "decision" }>, input: DecisionInput,
+  o: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
+): Promise<DecisionRun> {
+  if (busy.decision >= DECISION_CONCURRENCY) return { ok: false, scores: null, ms: 0, error: "동시 실행 상한", usage: null };
+  busy.decision++;
+  const t0 = Date.now();
+  try {
+    const n = input.cands.length;
+    if (!n) return { ok: true, scores: [], ms: 0, error: null, usage: null };
+    const state = buildDecisionState(input.ctx, input.request, input.cands);
+    const f = o.fetchImpl ?? fetch;
+    const rs = await Promise.all(DECISION_MODELS.map((m) =>
+      callDecision(plan.key, m.slug, state, decisionQuestions(n, m.questions), o.timeoutMs ?? DECISION_TIMEOUT_MS, f)));
+    const usage = rs.reduce<DecisionUsage | null>((acc, r) => {
+      if (!r.usage) return acc;
+      const a = acc ?? { input_tokens: 0, output_tokens: 0, cost_usd: 0 };
+      return { input_tokens: a.input_tokens + r.usage.input_tokens, output_tokens: a.output_tokens + r.usage.output_tokens, cost_usd: a.cost_usd + r.usage.cost_usd };
+    }, null);
+    const failed = rs.map((r, i) => (r.ok ? null : `${DECISION_MODELS[i].key}: ${r.error}`)).filter((x): x is string => !!x).join(" · ") || null;
+    const probs = aggregateDecision(rs.map((r) => (r.ok ? r.answers : null)), n);
+    const ms = Date.now() - t0;
+    if (!probs) return { ok: false, scores: null, ms, error: failed ?? "답을 읽지 못했다", usage };
+    return { ok: true, scores: probs.map((p) => decisionToReaderScore(p)), ms, error: failed, usage };
+  } finally { busy.decision--; }
 }
 
 /** `claude -p` 에 넘기는 인자 — 실험(#6183 llm.py)과 같은 깃발. 도구 · MCP · 설정 파일 · 세션 저장을 모두 끈다. */
@@ -199,5 +299,11 @@ export async function liveReaderDeps(): Promise<ReaderDeps> {
       return v ? v : null;
     },
     claudeBin: () => claudeBin(),
+    decisionKey: async () => {
+      const { getMemberSecret, GATEWAY_OWNER } = await import("../org/credentials/member-secret-store.js");
+      const s = await getMemberSecret(GATEWAY_OWNER, DECISION_KEY_KIND, "").catch(() => null);
+      const v = s?.secret?.trim();
+      return v ? v : null;
+    },
   };
 }

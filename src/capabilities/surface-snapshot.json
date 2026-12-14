@@ -4693,7 +4693,7 @@
   "rest": [
    "POST /api/ui/org/recall-v2"
   ],
-  "input_hash": "5af690578b2a3d13"
+  "input_hash": "1c27f126edc935c1"
  },
  {
   "name": "me_credentials",
@@ -4713,7 +4713,7 @@
   "rest": [
    "POST /api/ui/me/credential"
   ],
-  "input_hash": "45e4d93896affcc4"
+  "input_hash": "9c3a9833eed13fa9"
  },
  {
   "name": "me_credential_verify",
@@ -4723,7 +4723,7 @@
   "rest": [
    "POST /api/ui/me/credential/verify"
   ],
-  "input_hash": "e7c70bc43b6e4859"
+  "input_hash": "5709375ecf13c81f"
  },
  {
   "name": "me_credential_delete",
@@ -4733,7 +4733,7 @@
   "rest": [
    "POST /api/ui/me/credential/delete"
   ],
-  "input_hash": "4b3642de33789657"
+  "input_hash": "07d4b9b6868ce694"
  },
  {
   "name": "org_credentials",
@@ -4753,7 +4753,7 @@
   "rest": [
    "POST /api/ui/org/credential"
   ],
-  "input_hash": "7bd6eea84e53543a"
+  "input_hash": "a9006b54cc90f9c7"
  },
  {
   "name": "org_credential_delete",
@@ -4763,7 +4763,7 @@
   "rest": [
    "POST /api/ui/org/credential/delete"
   ],
-  "input_hash": "dc622876b0852fd0"
+  "input_hash": "136dfccaaed0eb6a"
  },
  {
   "name": "me_aws_credentials",

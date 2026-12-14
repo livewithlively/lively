@@ -110,7 +110,8 @@ const knowledgeRecall: Capability = {
     if (member && cfg.mode === "on" && defer && await deliverHookOn(member).catch(() => false)) {
       try {
         //  두 단계(2026-12-14) — 첫 단계 상위 2건은 지금 넣고, 읽는 모델이 고른 나머지는 첫 도구 결과 뒤나 턴 끝에 넣는다.
-        const { id, immediate } = await startRecallV2On({ ...v2Base, mode: "on" });
+        //   reader=decision 이 제때 고르면 고른 것을 지금 다 넣는다(pending:false — 훅이 안내 없이 넣고 나중 전달을 걸지 않는다).
+        const { id, immediate, pending } = await startRecallV2On({ ...v2Base, mode: "on" });
         if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: "v2", names: immediate.map((e) => e.name), n: immediate.length, ms: Date.now() - t0 });
         //  견주기(2026-12-14 상민 «2번») — 같은 요청에 지금 소환이 넣었을 것을 뒤에서 계산해 회수 기록에만 남긴다(넣지 않는다 · 찾기 기록에도 안 남긴다).
         //   응답을 기다리게 하지 않는다. 같은 요청 쌍으로 v1 · v2 를 판정 모델로 견주는 재료다.
@@ -118,7 +119,7 @@ const knowledgeRecall: Capability = {
           .then((v1) => saveV1Names(id, v1.map((e) => e.name)))
           .catch(() => { /* 견주기 재료만 빠진다 */ });
         //  v2 — 훅이 다음 요청에서 직전 대화 끝부분을 만들지 정하는 표시(꺼진 워크스페이스에서는 대화 기록을 읽지 않는다).
-        return { entries: immediate, recall_id: id, pending: true, v2: "on" };
+        return { entries: immediate, recall_id: id, pending, v2: "on" };
       } catch (e) { console.warn(`[recall-v2] 줄을 열지 못해 지금 소환으로: ${(e as Error)?.message}`); }
     }
     const diag: RecallDiag = {};
@@ -175,7 +176,7 @@ const orgRecallV2: Capability = {
   name: "org_recall_v2",
   mutates: false,
   title: "자동 소환 v2 — 상태",
-  description: "자동 소환 v2 설정(mode: off · shadow · on / reader: auto · api_key · subscription · none), 읽는 모델을 지금 부를 수 있는지(워크스페이스 API 키 · 게이트웨이의 claude 실행 파일), "
+  description: "자동 소환 v2 설정(mode: off · shadow · on / reader: auto · api_key · subscription · none · decision), 읽는 모델을 지금 부를 수 있는지(워크스페이스 API 키 · 게이트웨이의 claude 실행 파일 · 결정모델 OpenRouter 키), "
     + "최근 며칠(days, 기본 7)의 회수 기록 요약(요청 수 · 읽는 모델 실패 · 지연 · 고른 수 · 지금 소환과 겹친 수), "
     + "gate — 요청 즉시 넣기의 통과율 · 줄당 건수 · 읽는 모델 동의율(즉시 넣은 것 중 읽는 모델도 65 이상 준 몫)과 "
     + "문턱(immediate_gap)별 곡선(줄당 즉시 건수 · 동의율 = 정밀도 대용 · 재현율 = 앞 2건 중 읽는 모델이 고른 것을 즉시 넣는 몫).",
@@ -189,14 +190,20 @@ const orgRecallV2: Capability = {
     const days = Number((input as { days?: number }).days ?? 7);
     const [config, stats, gate, deps] = await Promise.all([recallV2Config(), recallV2Stats(days), recallV2GateStats(days), liveReaderDeps()]);
     const apiKey = !!(await deps.apiKey().catch(() => null));
+    const decisionKey = !!(await deps.decisionKey?.().catch(() => null));
     const { getOrgHook } = await import("../org/store/hooks.js");
     const hook = await getOrgHook(DELIVER_HOOK_ID).catch(() => null);
     const stopHook = await getOrgHook(STOP_HOOK_ID).catch(() => null);
     const deliverHook = hook?.enabled === true;
     //  on 인데 전달 훅이 꺼져 있으면 v2 는 지금 소환으로 돌아간다(입구가 그렇게 고른다) — 관리자가 알아보게 말한다.
-    const warning = config.mode === "on" && !deliverHook ? "mode=on 인데 전달 훅(knowledge-recall-deliver)이 꺼져 있어 v2 대신 지금 소환이 들어갑니다 — org_recall_v2_set {mode:\"on\"} 을 다시 부르면 켭니다" : undefined;
+    const warnings = [
+      config.mode === "on" && !deliverHook ? "mode=on 인데 전달 훅(knowledge-recall-deliver)이 꺼져 있어 v2 대신 지금 소환이 들어갑니다 — org_recall_v2_set {mode:\"on\"} 을 다시 부르면 켭니다" : null,
+      //  결정모델을 골랐는데 키가 없으면 auto 차례(API 키 → 본인 구독)로 읽는다 — 느린 두 단계 전달이 된다.
+      config.reader === "decision" && !decisionKey ? "reader=decision 인데 결정모델 키(관리탭 ▸ 자격 «OpenRouter API 키» · openrouter_api_key)가 없어 API 키 · 본인 구독으로 읽습니다" : null,
+    ].filter((x): x is string => !!x);
+    const warning = warnings.length ? warnings.join(" / ") : undefined;
     //  gate — 즉시 넣기의 실제 모양(on) · 문턱 곡선(읽는 모델 점수 기준 동의율 = 정밀도 대용 · 재현율). 문턱(immediate_gap)을 고를 때 본다.
-    return { config, reader: { api_key: apiKey, claude_bin: deps.claudeBin() ? true : false }, deliver_hook: deliverHook, stop_hook: stopHook?.enabled === true, ...(warning ? { warning } : {}), stats, gate };
+    return { config, reader: { api_key: apiKey, claude_bin: deps.claudeBin() ? true : false, decision: decisionKey }, deliver_hook: deliverHook, stop_hook: stopHook?.enabled === true, ...(warning ? { warning } : {}), stats, gate };
   },
 };
 
@@ -205,7 +212,8 @@ const orgRecallV2Set: Capability = {
   mutates: true,
   title: "자동 소환 v2 — 설정",
   description: "자동 소환 v2 를 바꾼다. mode: off(지금 소환 그대로) · shadow(지금 소환을 넣고 v2 는 뒤에서 기록만) · on(v2 가 고른 것을 첫 도구 호출 때 넣는다). "
-    + "reader: auto(워크스페이스 API 키 → 없으면 요청한 구성원 본인의 Claude 구독) · api_key · subscription · none(읽는 모델 없이 첫 단계 상위 2건). "
+    + "reader: auto(워크스페이스 API 키 → 없으면 요청한 구성원 본인의 Claude 구독) · api_key · subscription · none(읽는 모델 없이 첫 단계 상위 2건) · "
+    + "decision(결정모델 Microsoft Decision-1.1 + OpenAI luna 를 워크스페이스 OpenRouter 키로 — 0.7초 안팎이라 on 이면 요청 시점에 고른 것을 바로 넣는다 · 키가 없으면 auto 차례). "
     + "immediate_gap: on 의 요청 즉시 넣기 문턱 — 후보 벡터 점수 중앙값보다 이만큼 튀어야 즉시 넣는다(0~0.2, 기본 0.025 · 낮추면 더 많이 · 높이면 더 깐깐하게, org_recall_v2 의 gate.curve 로 고른다). 준 칸만 바뀐다. 관리자만.",
   scope: "admin",
   input: { mode: z.enum(RECALL_V2_MODES).optional(), reader: z.enum(RECALL_V2_READERS).optional(), immediate_gap: z.number().min(0).max(IMMEDIATE_GAP_MAX).optional() },

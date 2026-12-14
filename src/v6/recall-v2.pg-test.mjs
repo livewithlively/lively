@@ -29,6 +29,8 @@
 //   V13+ on 의 즉시 넣기 문턱 — 후보 점수가 고르면 즉시 0건 · 거른 것은 나중 전달로
 //   V13+ on 의 견주기 — 같은 요청에 지금 소환이 넣었을 것을 v1_names 에 기록한다(넣지 않는다)
 //   V21 두 단계 — on 은 첫 단계 상위 2건을 즉시 주고 기록한다 · 나중 전달은 그것을 뺀다 · 넣은 자리(tool · stop)를 남긴다 · 고르는 중이면 기다려 준다 · 첫 단계가 늦으면 즉시 넣을 것 없이 뒤에서 끝낸다
+//   V22 결정모델(reader=decision · 가짜 OpenRouter) — 제때면 고른 것을 요청 시점에 · 늦으면 두 단계(다시 안 부른다) · 실패면 대체 읽는 모델 ·
+//       그림자는 기록만 · auto 는 키를 안 읽는다 · 즉시 통계에서 요청 시점 줄을 뺀다 · 상태가 키를 말한다 · 키가 빠지면 예전처럼(spec-decision.md E19~E28)
 import pg from "pg";
 import http from "node:http";
 import fs from "node:fs";
@@ -66,6 +68,29 @@ const anth = http.createServer((req, res) => {
 });
 await new Promise((r) => anth.listen(0, "127.0.0.1", r));
 process.env.LIVELY_ANTHROPIC_BASE_URL = `http://127.0.0.1:${anth.address().port}`;
+
+// ── 가짜 OpenRouter 결정모델(V22 · reader=decision) — 상태 글의 후보 제목으로 «예» 확률을 정한다. 받은 요청을 남긴다. ──
+const orCalls = [];
+let orMode = "ok";        // ok · fail(두 모델 다 500) · low(모두 낮음)
+let orDelayMs = 0;
+const OR_P = { "메인 문서": 0.9, "조각 문서": 0.7, "낱말 문서": 0.55 };
+const orsrv = http.createServer((req, res) => {
+  let body = ""; req.on("data", (c) => { body += c; });
+  req.on("end", async () => {
+    const j = JSON.parse(body || "{}");
+    orCalls.push({ path: req.url, auth: req.headers.authorization, body: j });
+    if (orDelayMs) await new Promise((r) => setTimeout(r, orDelayMs));
+    if (orMode === "fail") { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { message: "upstream down" } })); return; }
+    const titles = {};
+    for (const m of String(j.state ?? "").matchAll(/^\[(\d+)\] ([^\n]*)$/gm)) titles[m[1]] = m[2];
+    const answers = Object.fromEntries(Object.keys(j.questions ?? {}).map((n) => [n, { type: "noul", noul: orMode === "low" ? 0.05 : (OR_P[titles[/^c(\d+)_/.exec(n)?.[1]]] ?? 0.05) }]));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ answers, usage: { input_tokens: 1000, output_tokens: 0, cost: 0.0005 }, model: j.model }));
+  });
+});
+await new Promise((r) => orsrv.listen(0, "127.0.0.1", r));
+process.env.LIVELY_OPENROUTER_BASE_URL = `http://127.0.0.1:${orsrv.address().port}/api`;
+process.env.CONNECTOR_SECRET_KEY ??= "pgt-only-key-not-for-prod-0123456789abcdef";
 
 const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
@@ -400,6 +425,101 @@ process.stdin.on("end", () => {
   const r20 = (await q(`SELECT status, reader_error FROM knowledge_recall_log WHERE id=$1`, [id20]))[0];
   chk("V20 읽는 모델 준비가 던져도 줄은 failed 로 닫힌다", r20.status === "failed" && /금고가 내려갔다/.test(r20.reader_error ?? ""), JSON.stringify(r20));
 
+  // ── V22 결정모델 읽는 방식(reader=decision · 2026-12-14) — 엣지 표 spec-decision.md E19~E28 ──
+  const { setMemberSecret, deleteMemberSecret, GATEWAY_OWNER } = await import(`${D}/org/credentials/member-secret-store.js`);
+  /** 결정모델 키를 주는 읽는 모델 의존 — o.dcalls 에 키를 몇 번 읽었는지 센다. */
+  const decDeps = (o = {}) => async () => ({
+    apiKey: async () => o.apiKey ?? null, apiWorkspaceId: async () => null, memberToken: async () => null, claudeBin: () => null,
+    decisionKey: async () => { o.dcalls = (o.dcalls ?? 0) + 1; return o.dkey === undefined ? "sk-or-pgt" : o.dkey; },
+  });
+  const cfgD = (reader) => ({ mode: "on", reader, immediate_gap: 0.025 });
+  await setMemberSecret(GATEWAY_OWNER, "openrouter_api_key", "", { secret: "sk-or-pgt-not-real" }, "pgt");
+  await set({ mode: "on", reader: "decision" });
+  fresh();
+  orCalls.length = 0; orMode = "ok"; orDelayMs = 0;
+  const dec = await recall({ text: REQ, defer: true, ctx: "[사용자] 결정 앞 대화" });
+  const decRow = (await q(`SELECT * FROM knowledge_recall_log WHERE id=$1`, [dec.recall_id]))[0];
+  chk("V22 E20 on+decision 제때 — 고른 것(0.9 메인 · 0.7 조각)을 곧바로 · pending 없음 · v2 on",
+    dec.pending === false && dec.v2 === "on" && JSON.stringify(dec.entries.map((e) => e.name)) === '["v-main","v-piece"]' && dec.entries[0].line > 0 && dec.entries[0].similarity > 0.9, JSON.stringify(dec));
+  chk("V22 E20 줄 — done · decision · ok · 요청 시점 전달(prompt) · 즉시 칸 비움 · 넘긴 것 · 시각",
+    decRow?.status === "done" && decRow.reader === "decision" && decRow.reader_status === "ok" && decRow.delivered_via === "prompt" && decRow.immediate === null
+    && JSON.stringify(decRow.delivered) === '["v-main","v-piece"]' && !!decRow.delivered_at,
+    JSON.stringify([decRow?.status, decRow?.reader, decRow?.reader_status, decRow?.reader_error, decRow?.delivered_via, decRow?.immediate, decRow?.delivered]));
+  const decLater = await cap("knowledge_recall_result").handler({ id: dec.recall_id, via: "tool" }, user, rctx);
+  chk("V22 E20 나중 전달은 아무것도 안 준다", decLater.status === "done" && decLater.entries.length === 0, JSON.stringify(decLater));
+  chk("V22 E19 두 모델 · 워크스페이스 키 · deny · 질문 60 · 45",
+    orCalls.length === 2 && orCalls.every((c) => c.path === "/api/alpha/decisions" && c.auth === "Bearer sk-or-pgt-not-real" && c.body.provider?.data_collection === "deny")
+    && JSON.stringify(orCalls.map((c) => Object.keys(c.body.questions).length).sort((a, b) => a - b)) === "[45,60]",
+    JSON.stringify(orCalls.map((c) => [c.path, c.auth, c.body.model])));
+  chk("V22 E27 기록에 요청 글 · 대화가 안 남는다 · 사용량(토큰 · 비용)은 남는다",
+    !JSON.stringify(decRow).includes("희귀낱말다라") && !JSON.stringify(decRow).includes("결정 앞 대화") && decRow?.reader_usage?.input_tokens === 2000 && decRow?.reader_usage?.cost_usd > 0,
+    JSON.stringify(decRow?.reader_usage));
+  orMode = "low";
+  const decLow = await recall({ text: REQ, defer: true });
+  const lowRow = (await q(`SELECT status, picked, delivered_via FROM knowledge_recall_log WHERE id=$1`, [decLow.recall_id]))[0];
+  chk("V22 넘는 후보가 없으면 빈 목록 · pending 없음(훅은 아무것도 안 넣는다)",
+    decLow.pending === false && decLow.entries.length === 0 && lowRow?.status === "done" && lowRow.picked.length === 0 && lowRow.delivered_via === "prompt", JSON.stringify([decLow, lowRow]));
+  orMode = "ok";
+
+  //  E21 — 늦으면 두 단계로. 결정모델은 다시 부르지 않고 뒤에서 그 결과를 기다린다.
+  orCalls.length = 0; orDelayMs = 700;
+  const lateD = await v2.startRecallV2On({ ...base, mode: "on", cfg: cfgD("decision") }, liveEmbedOnly(decDeps()), { decisionSyncMs: 200 });
+  chk("V22 E21 늦으면 두 단계 — 튀는 v-main 만 즉시 · pending", lateD.pending === true && JSON.stringify(lateD.immediate.map((e) => e.name)) === '["v-main"]', JSON.stringify(lateD));
+  const lateDStatus = await untilDone(lateD.id);
+  const lateDRow = (await q(`SELECT reader, reader_status, picked FROM knowledge_recall_log WHERE id=$1`, [lateD.id]))[0];
+  const lateDel = await v2.recallV2Deliver(lateD.id, AMY, AMY, { via: "tool" });
+  chk("V22 E21 결정모델은 한 번만 · 뒤에서 끝낸다 · 나중 전달은 즉시 넣은 것을 뺀 나머지",
+    lateDStatus === "done" && lateDRow.reader === "decision" && lateDRow.reader_status === "ok" && JSON.stringify(lateDRow.picked) === '["v-main","v-piece"]'
+    && orCalls.length === 2 && JSON.stringify(lateDel.entries.map((e) => e.name)) === '["v-piece"]', JSON.stringify([lateDStatus, lateDRow, orCalls.length, lateDel]));
+  orDelayMs = 0;
+
+  //  E22 — 결정모델이 실패하면 두 단계 · 뒤에서 대체 읽는 모델(API 키 → 가짜 Anthropic: 메인 90 · 조각 66).
+  orMode = "fail";
+  const failD = await v2.startRecallV2On({ ...base, mode: "on", cfg: cfgD("decision") }, liveEmbedOnly(decDeps({ apiKey: "sk-pgt" })));
+  const failStatus = await untilDone(failD.id);
+  const failRow = (await q(`SELECT reader, reader_status, reader_error, picked FROM knowledge_recall_log WHERE id=$1`, [failD.id]))[0];
+  chk("V22 E22 결정모델 실패 → pending · 뒤에서 API 키(Haiku)가 고르고 기록에 그 사실",
+    failD.pending === true && failStatus === "done" && failRow.reader === "api_key" && failRow.reader_status === "ok" && /결정모델 실패/.test(failRow.reader_error ?? "")
+    && JSON.stringify(failRow.picked) === '["v-main","v-piece"]', JSON.stringify([failD.pending, failStatus, failRow]));
+  const id22n = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+  await v2.runRecallV2(id22n, { ...base, mode: "on", cfg: cfgOf("on", "decision") }, liveEmbedOnly(decDeps()));
+  const r22n = (await q(`SELECT reader_status, reader_error, picked FROM knowledge_recall_log WHERE id=$1`, [id22n]))[0];
+  chk("V22 결정모델 실패 · 대체 읽는 모델도 없음 → 첫 단계 상위 2건 · failed", r22n.reader_status === "failed" && r22n.picked.length === 2 && /대체 읽는 모델 없음/.test(r22n.reader_error ?? ""), JSON.stringify(r22n));
+  orMode = "ok";
+
+  //  E24 — 그림자 · decision: 결정모델로 기록만.
+  orCalls.length = 0;
+  const id22s = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "shadow" });
+  await v2.runRecallV2(id22s, { ...base, mode: "shadow", cfg: cfgOf("shadow", "decision") }, liveEmbedOnly(decDeps()));
+  const r22s = (await q(`SELECT reader, reader_status, picked, delivered_at FROM knowledge_recall_log WHERE id=$1`, [id22s]))[0];
+  chk("V22 E24 그림자 · decision — 결정모델로 기록만(넘기지 않는다)",
+    r22s.reader === "decision" && r22s.reader_status === "ok" && JSON.stringify(r22s.picked) === '["v-main","v-piece"]' && !r22s.delivered_at && orCalls.length === 2, JSON.stringify(r22s));
+
+  //  E28 — reader 가 decision 이 아니면 결정모델 키를 읽지 않는다(요청 길 · 뒤의 일 모두).
+  const counter = {};
+  const autoOn = await v2.startRecallV2On({ ...base, mode: "on", cfg: cfgD("auto") }, liveEmbedOnly(decDeps(counter)));
+  await untilDone(autoOn.id);
+  chk("V22 E28 auto 는 결정모델 키를 안 읽는다 · 두 단계 그대로", autoOn.pending === true && !counter.dcalls, JSON.stringify([autoOn.pending, counter]));
+
+  //  E26 — 즉시 넣기 통계는 요청 시점 전달 줄을 뺀다.
+  const gs = await store.recallV2GateStats(7);
+  const expectReq = Number((await q(`SELECT count(*)::int AS n FROM knowledge_recall_log WHERE mode='on' AND cands IS NOT NULL AND jsonb_array_length(cands) > 0 AND delivered_via IS DISTINCT FROM 'prompt'`))[0].n);
+  chk("V22 E26 즉시 넣기 통계는 요청 시점 전달 줄을 뺀다", gs.immediate.requests === expectReq && expectReq > 0, JSON.stringify([gs.immediate, expectReq]));
+
+  //  E25 — 상태 도구 · E2 키가 빠지면 예전처럼.
+  const st22 = await cap("org_recall_v2").handler({}, admin, { source: "web" });
+  chk("V22 E25 상태 — 결정모델 키가 있으면 decision true · 경고 없음", st22.reader.decision === true && st22.config.reader === "decision" && !/결정모델 키/.test(st22.warning ?? ""), JSON.stringify([st22.reader, st22.warning]));
+  await deleteMemberSecret(GATEWAY_OWNER, "openrouter_api_key", "");
+  fresh();
+  const st22b = await cap("org_recall_v2").handler({}, admin, { source: "web" });
+  chk("V22 E25 상태 — reader=decision 인데 키가 없으면 경고", st22b.reader.decision === false && /결정모델 키/.test(st22b.warning ?? ""), JSON.stringify([st22b.reader, st22b.warning]));
+  orCalls.length = 0;
+  const noKey = await recall({ text: REQ, defer: true });
+  chk("V22 E2 키가 빠지면 두 단계(pending) — 요청이 막히지 않고 결정모델을 부르지 않는다", noKey.pending === true && noKey.v2 === "on" && orCalls.length === 0, JSON.stringify([noKey, orCalls.length]));
+  await untilDone(noKey.recall_id);
+  await set({ mode: "off", reader: "none" });
+  fresh();
+
   // ── V15 기록 ──
   const old = await store.openRecallAttempt({ member: AMY, session: null, mode: "on" });
   await q(`UPDATE knowledge_recall_log SET ts = now() - interval '5 minutes' WHERE id=$1`, [old]);
@@ -412,7 +532,7 @@ process.stdin.on("end", () => {
   fail++; console.error("FAIL (예외)", e?.stack || e);
 } finally {
   await itemsPool.end().catch(() => {});
-  emb.close(); anth.close();
+  emb.close(); anth.close(); orsrv.close();
   const su2 = new pg.Client({ connectionString: BASE }); await su2.connect();
   await su2.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`).catch(() => {});
   await su2.end(); await su.end();
