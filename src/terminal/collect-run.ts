@@ -34,6 +34,9 @@ import {
 } from "../org/collect/collect-plan.js";
 import { PLANNED_LINKS_PER_RUN, SAME_APP_LINKS_PER_UNIT } from "../org/collect/link-plan.js";   // #4744 링크 따라 읽기(순수 상수)
 import { collectProviderOf, planWithProvider, type CollectProvider } from "../org/collect/run-provider.js";   // #5999 이 판의 제공자(순수)
+import { aiOffHas, aiOffIndex, aiOffPairs, aiOffRunMessage } from "../org/connect-ai-off.js";   // #5999 본인이 끈 «AI 계정으로 모으기»(순수)
+import { loadAiOffRows } from "../org/store/connect-pref.js";
+import { itemsPool } from "../db/client.js";
 import {
   COLLECT_CAPTURE_JS, COLLECT_GATE_JS, COLLECT_PROBE_PROMPT, COLLECT_RUNNER_JS, COLLECT_RUN_ID_RE, COLLECT_SESSION_LABEL,
   collectCapsReadSh, collectJob, collectReadSh, collectRunDir, collectRunStartedAt, collectSessionNoteSh, collectWriteSh, newCollectRunId,
@@ -118,6 +121,7 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
   const provider = collectProviderOf(input.provider);
   if (!provider) throw new HttpError(400, "provider 는 claude · chatgpt 가운데 하나입니다");
   if (provider !== "claude") throw new HttpError(400, "ChatGPT 에 연결한 앱으로 모으는 수집 실행은 아직 띄울 수 없습니다");
+  await refuseMemberOff(memberOf(user), input, provider);
   //  한 사람(같은 워크스페이스)에 한 번에 하나 — 확인과 자리 잡기를 **같은 동기 구간**에서 한다. 사이에 await 이 끼면 사람이 누른
   //   «지금 수집» 과 기본 주기 틱(#4744)이 겹쳐 둘 다 통과한다(리뷰 2026-10-17). 중앙 모드는 한 프로세스가 여러 워크스페이스를 돈다 —
   //   구성원 id 는 워크스페이스 안에서만 유일하므로 워크스페이스로도 가른다.
@@ -133,6 +137,28 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
   } finally {
     starting.delete(slot);
   }
+}
+
+/**
+ * (#5999 · 2026-12-14) 본인이 가져오기에서 끈 앱이면 띄우지 않는다 — 목록 실행(그 앱) · 수집 실행(그 앱을 정했을 때). 409 와 사유.
+ *  · 앱을 정하지 않은 수집 실행은 여기서 막지 않는다: 끈 앱의 단위는 담당 판정(unit-plan — member_off)이, 확인 읽기는 대기 고르기
+ *    (unit-proof)가 빼므로 판에 실리지 않는다. 다른 앱의 단위는 그대로 모은다(끈 것은 그 앱 하나다).
+ *  · 점검 판(probe)은 막지 않는다 — 자료로 넣지 않는 판이다(원문은 그 사람 홈에만).
+ *  · ★ 설정을 못 읽으면 띄우지 않는다(503) — «끈 것 없음» 으로 접으면 꺼 둔 사람의 계정으로 모은다(connect-pref 머리말).
+ *  기본 주기 틱(collect-schedule)도 이 문을 지난다 — 사람이 띄우든 서버가 띄우든 같은 판정이다.
+ */
+export async function refuseMemberOff(member: string, input: Pick<CollectRunStart, "mode" | "app">, provider: CollectProvider,
+  q: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> } = itemsPool): Promise<void> {
+  const mode = input.mode === "listing" || input.mode === "collect" ? input.mode : "probe";
+  const app = input.app ? String(input.app).trim().toLowerCase() : null;
+  if (mode === "probe" || !app || !member) return;
+  let off: ReturnType<typeof aiOffIndex>;
+  try { off = aiOffIndex(aiOffPairs(await loadAiOffRows(q, [member]))); }
+  catch (e) {
+    logger.error({ err: String(e) }, "구성원이 끈 «AI 계정으로 모으기» 설정을 읽지 못했다 — 수집 실행을 띄우지 않는다(fail-closed, #5999)");
+    throw new HttpError(503, "«AI 계정으로 모으기» 설정을 읽지 못해 수집 실행을 띄우지 않았습니다 — 잠시 뒤 다시 시도해 주세요");
+  }
+  if (aiOffHas(off, member, provider, app)) throw new HttpError(409, aiOffRunMessage(app, provider));
 }
 
 /** 자리를 잡은 뒤의 띄우기(startCollectRun 의 몸통). */

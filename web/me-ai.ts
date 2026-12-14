@@ -5,7 +5,8 @@
 //   있으면 어느 쪽이 정본인지 아무도 모른다. 직렬화 규약(PROF_* · profChips · parseMyProfile)은 그대로
 //   me-profile.ts 소유이고, 이제 그 창(v2/me-modal.ts)만 쓴다.
 import { api, busy, cardHead, el, errorNote, relTime, state, toast, uiText, withTip } from './core.js';
-import { overlay } from './ui-primitives.js';
+import { confirmDialog, overlay } from './ui-primitives.js';
+import { aiLogoutConfirm, showAiLogout } from './lib/ai-account-view.js';   // #5999 [로그아웃] 을 세울지 · 확인 창의 글(순수)
 import { sectionHead } from './admin-widgets.js';
 //  헤드리스 토큰을 다시 넣는 폼 — 자격 금고 소유 그대로 부른다(여기서 폼을 다시 만들지 않는다).
 import { svcTokenForm } from './admin-credentials.js';
@@ -31,7 +32,7 @@ import { myServiceSeatNotice } from './lib/ai-service-seat.js';
 //  ⚠ codex 는 하네스 세션을 열어선 안 된다(#1516) — 그 사연과 «터미널에서 직접 로그인» 의 규칙은 ai-login-panel.ts 머리말에 있다.
 //   device-auth 인 이유: 웹터미널은 원격이라 기본 플로우의 `http://localhost:1455`(서버의 localhost)에
 //   사용자 브라우저가 닿지 못한다. device-auth 는 주소+일회용 코드라 어느 브라우저에서든 된다(실측).
-function aiAccountParts(a, mySessions, reload, opts: { grid?: boolean } = {}) {
+function aiAccountParts(a, mySessions, reload, opts: { grid?: boolean; onLogout?: () => void } = {}) {
   const mine = (mySessions || []).filter((s) => s.harness === a.key);
   const live = mine.filter((s) => s.agentState && s.agentState !== 'exited' && s.agentState !== 'offline');
   // 공유 계정 = 이 서버의 호스트 홈 자격을 전 구성원이 함께 쓰는 상태. 로그아웃하면 남의 세션까지 끊기므로 잠근다.
@@ -65,12 +66,17 @@ function aiAccountParts(a, mySessions, reload, opts: { grid?: boolean } = {}) {
     run(true);
     btn.disabled = false;
   };
+  //  (#5999 · 2026-12-14) 확인은 화면의 확인 창으로 — 무엇이 멈추고 무엇이 남는지를 말한다(lib aiLogoutConfirm). 끝나면 칸을 다시 그린다(reload).
+  //   ⚠ 단추는 확인 창을 기다리기 **전에** 잡아 둔다 — 기다린 뒤에는 ev.currentTarget 이 비어 있다.
   const logout = async (ev) => {
-    if (!confirm(a.label + ' 에서 로그아웃할까요?\n\n내 자격증명만 지웁니다(다시 로그인하면 복구됩니다). 이미 떠 있는 세션의 AI 는 그 자리에서 끊기지 않고, 다음 로그인부터 적용됩니다.')) return;
-    const btn = ev.currentTarget; btn.disabled = true;
+    const btn = ev.currentTarget as HTMLButtonElement;
+    if (!await confirmDialog({ ...aiLogoutConfirm(a, live.length), danger: true })) return;
+    btn.disabled = true;
     try { await api('/api/ui/me/ai-accounts/logout', { method: 'POST', body: JSON.stringify({ harness: a.key }) }); toast(a.label + ' 로그아웃됨'); }
     catch (e: any) { toast('로그아웃하지 못했습니다 — ' + ((e && e.message) || e), true); }
     void reload();
+    //  이 표를 품은 화면(가져오기)이 제 AI 칸도 다시 읽게 — 표만 다시 그리면 그 화면의 «연결됨» 이 그대로 남는다.
+    try { opts.onLogout?.(); } catch (_) { /* 비치명 */ }
   };
   // 부제는 **한 줄**만 — 지금 이 AI 로 도는 내 세션이 몇 개인지(이 화면에서 사람이 실제로 궁금해하는 것).
   //  공유 계정 같은 단서는 짧은 꼬리표로만 붙이고 사연은 툴팁에 둔다.
@@ -101,7 +107,8 @@ function aiAccountParts(a, mySessions, reload, opts: { grid?: boolean } = {}) {
       el('button', { type: 'button', class: a.loggedIn === true ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm',
         //  표(새 창)에서 주소·코드로 안 끝나는 AI(agy)는 이 자리에 로그인 터미널이 열린다 — 그래서 «AI 세션에서 로그인».
         text: a.loggedIn === true ? '다시 로그인' : (opts.grid && !isInlineCardHarness(a.key) ? 'AI 세션에서 로그인' : '로그인'), onclick: openLogin }),
-      a.canLogout ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '로그아웃', onclick: logout }) : null);
+      //  로그인돼 있지 않은 칸 · 서버 공용 계정에는 세우지 않는다(lib showAiLogout).
+      showAiLogout(a) ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '로그아웃', onclick: logout }) : null);
   //  ⚠ panel 은 **부른 쪽이 화면에 붙인다.** 안 붙이면 `panel.hidden=false` 가 아무 데도 안 보이고,
   //   `alive: () => document.body.contains(panel)` 이 늘 false 라 폴링도 즉시 죽는다 — 눌러도
   //   **아무 일도 안 일어난다**(오류도 없다). 실측(2026-09-01, 상민님 신고)으로 밟았다.
@@ -407,7 +414,7 @@ function runnerSentence(st: any): string {
   if (r.member) return `이 워크스페이스의 수집·증류는 ${r.name || r.member}님 계정으로 실행됩니다.`;
   return '';
 }
-function myAiAccountsGrid() {
+function myAiAccountsGrid(gridOpts: { onLogout?: () => void } = {}) {
   const body = el('div', { class: 'v2me-pgrid' });
   const load = async () => {
     busy(body, el('p', { class: 'admin-hint' }, ...uiText('불러오는 중…')));
@@ -432,7 +439,7 @@ function myAiAccountsGrid() {
       for (const k of keys) {
         const a = accounts.find((x) => x.key === k);
         const h = hl.find((x) => x.key === k);
-        const ap = a ? aiAccountParts(a, mine, load, { grid: true }) : null;
+        const ap = a ? aiAccountParts(a, mine, load, { grid: true, onLogout: gridOpts.onLogout }) : null;
         const hp = h ? headlessParts(h, load, headlessCtxOf(headless, h)) : null;
         const cell = (badge: HTMLElement | null, meta: string, extra: HTMLElement | null, acts: HTMLElement | null) =>
           el('div', { class: 'v2me-pcell' },

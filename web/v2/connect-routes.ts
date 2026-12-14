@@ -14,7 +14,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { CLAUDE_CONNECTORS_URL, scanErrorText } from '../lib/claude-connectors.js';
 import {
-  aiBrand, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, regValues, routeBlurb, routeChoiceView, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView,
+  aiBrand, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView,
   type ConnectAppIn, type RegistrationIn, type RouteIn, type RowBucket,
 } from '../lib/connect-routes-view.js';
 import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
@@ -270,7 +270,8 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
     //  이미 이어진 «연결» 칸에는 길 설명을 되풀이하지 않는다 — 연결할 때만 읽을 글이다.
     //  (#5999) 맡길 길이 있고 아직 연결 전이면 «AI 가 대신 한다» 를 먼저 말한다 — 그때 사람이 읽을 것은 길의 절차가 아니라 자기 몫(로그인)이다.
     //  (#5999) ChatGPT 길은 제 말을 쓴다 — 그 칸의 단추는 [연결] 이 아니라 [ChatGPT 로 연결] 이고, 로그인할 곳도 그 앱이 아니라 ChatGPT 다.
-    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: isChatgptRoute(r)
+    //  (#5999) 내가 꺼 둔 길 — 길의 절차 대신 «다시 켜면 어떻게 되나» 한 줄(켜는 단추가 바로 아래 선다).
+    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: memberOffRoute(r) ? MEMBER_OFF_BLURB : isChatgptRoute(r)
       ? (ctx.aiVia && !r.needs && (r.state === 'connect' || r.state === 'reconnect') ? aiViaBlurb(r) : routeBlurb(r, a.label, a.app))
       : ctx.aiConnect && (r.state === 'connect' || r.state === 'set_scope' || (r.state === 'register' && !!a.registration))
         ? aiConnectBlurb(a.label, r.state) : routeBlurb(r, a.label, a.app) }),
@@ -291,6 +292,33 @@ function aiConnectBlurb(label: string, state: string): string {
 function aiViaBlurb(r: RouteIn): string {
   const ai = aiBrand(r);
   return `[${ai} 로 ${r.state === 'reconnect' ? '다시 ' : ''}연결]을 누르면 AI가 옆 브라우저에서 ${ai} 에 대신 연결해요. 로그인만 해 주시면 돼요.`;
+}
+
+/** (#5999) 내가 꺼 둔 길의 한 줄 — 다시 켜면 무엇이 일어나고 무엇이 그대로인지. */
+const MEMBER_OFF_BLURB = '다시 켜면 그때부터 이어서 모아요. 이미 모은 자료는 그대로 있어요.';
+
+/**
+ * (#5999 · 2026-12-14) 이 앱의 그 `ai` 길을 나에게만 켜고 끈다(서버 me_connect_route_set). 성공하면 true — 알림은 여기서 낸다.
+ *  끄기 전 확인은 부르는 쪽이 한다(v2/connect.ts appDisconnector) — 켜기는 묻지 않는다(잃는 것이 없다).
+ */
+export async function setAiRoutes(a: Pick<ConnectAppIn, 'app' | 'label'>, routes: ReadonlyArray<Pick<RouteIn, 'kind' | 'provider'>>, on: boolean): Promise<boolean> {
+  try {
+    for (const r of routes) {
+      await api('/api/ui/me/connect/route', { method: 'POST', body: JSON.stringify({ app: a.app, provider: aiRouteProvider(r), enabled: on }) });
+    }
+    toast(aiOffToast(a.label, routes, on));
+    return true;
+  } catch (e: any) { toast(`${on ? '다시 켜지' : '끄지'} 못했어요 — ${(e && e.message) || e}`, true); return false; }
+}
+
+/** (#5999) 내가 꺼 둔 길의 [다시 켜기] — 켜고 나면 화면을 다시 그린다(길 상태가 바뀐다). */
+function turnOnBtn(a: ConnectAppStatus, r: RouteIn, reload: () => void): HTMLButtonElement {
+  const b = btn('다시 켜기', async () => {
+    b.disabled = true; b.textContent = '켜는 중…';
+    await setAiRoutes(a, [r], true);
+    reload();
+  }, true);
+  return b;
 }
 
 function btn(text: string, onclick: () => void, primary = false): HTMLButtonElement {
@@ -331,6 +359,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     }
   } else if (isChatgptRoute(r)) {
     //  (#5999) ChatGPT 길 — 연결까지만. 모으는 곳 · 구성원 표(renderAppClaude)는 Claude 수집의 것이라 여기 세우지 않는다.
+    if (memberOffRoute(r)) { body.append(el('div', { class: 'cn-rt-acts' }, turnOnBtn(a, r, ctx.reload))); return null; }
     if (r.state === 'off') return null;
     const ai = aiBrand(r);
     if (r.needs === 'chatgpt_login') {
@@ -354,6 +383,8 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     body.append(acts);
     return null;
   } else if (r.kind === 'ai') {
+    //  (#5999) 내가 꺼 둔 길 — [다시 켜기] 하나. 관리자가 끈 길 · 못 읽은 길은 종전대로 단추가 없다(내가 켤 수 없다).
+    if (memberOffRoute(r)) { body.append(el('div', { class: 'cn-rt-acts' }, turnOnBtn(a, r, ctx.reload))); return null; }
     if (r.state === 'off') return null;
     if (r.needs === 'claude_login') acts.appendChild(btn('Claude 로그인하기', () => openMeModal({ tab: 'aiacct' }), true));
     else if (r.state === 'connect' || r.state === 'reconnect') {

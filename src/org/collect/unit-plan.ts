@@ -86,6 +86,12 @@ export interface PlanCandidate {
    *  비면 ['claude'] — 이 칸이 생기기 전의 줄은 모두 Claude 계정으로 본 것이다. 빈 배열이면 어느 제공자로도 후보가 아니다.
    */
   seen_via?: readonly CollectProvider[];
+  /**
+   * (#5999 · 2026-12-14) 이 사람이 **이 단위의 앱을 모으지 않기로 한** 제공자들 — 가져오기에서 그 앱의 «AI 계정으로 모으기» 를 본인이 껐다
+   *  (member_connect_pref.ai_off). 그 (구성원, 제공자) 쌍은 후보에서 건너뛴다. 비면 끈 것이 없다(종전). 단위의 앱에 맞춰 부르는 쪽이
+   *  채운다(unit-store.toPlanUnit — 앱 키 대응은 org/connect-ai-off.ts 한 곳).
+   */
+  off_via?: readonly CollectProvider[];
 }
 export interface PlanHealth {
   member_id: string;
@@ -128,11 +134,18 @@ export type PlanAssignee =
   | { kind: "member"; member_id: string; rank: number; provider?: CollectProvider };
 export type PlanReason = "ok" | "not_active" | "collector_off" | "no_viewer" | "all_unhealthy";
 /**
- * 건너뛴 후보 한 쌍. state «gated» = 그 제공자의 길이 이 워크스페이스에서 닫혀 있다(출시 스위치) — 건강 표에 적는 상태가 아니라 판정이
- *  그 자리에서 내는 값이다(저장하지 않는다 · 알림 대상이 아니다). 건강 상태 넷으로 담으면 «로그인 끊김» 알림이나 «한도» 표시가 잘못 뜬다.
- *  provider 는 claude 면 싣지 않는다(위 PlanAssignee 와 같은 까닭).
+ * 건강 때문이 아닌 건너뜀 — 건강 표에 적는 상태가 아니라 판정이 그 자리에서 내는 값이다(저장하지 않는다 · 알림 대상이 아니다).
+ *  건강 상태 넷으로 담으면 «로그인 끊김» 알림이나 «한도» 표시가 잘못 뜬다.
+ *  · gated — 그 제공자의 길이 이 워크스페이스에서 닫혀 있다(출시 스위치).
+ *  · member_off — (#5999 · 2026-12-14) 그 사람이 이 앱의 «그 AI 계정으로 모으기» 를 본인이 껐다. 끊긴 것이 아니라 정한 것이다.
+ *  · pref_unknown — 그 «끈 설정» 을 지금 못 읽었다. 못 읽으면 **모으지 않는 쪽**이라 구성원 쌍을 모두 건너뛴다(PlanOpts.prefUnread).
+ *    member_off 와 가르는 까닭: 끄지 않은 사람에게 «본인이 껐다» 고 말하지 않으려고.
  */
-export interface PlanSkip { member_id: string; state: AssigneeState | "gated"; connector: string; provider?: CollectProvider }
+export const SKIP_NOT_HEALTH = ["gated", "member_off", "pref_unknown"] as const;
+export type SkipNotHealth = (typeof SKIP_NOT_HEALTH)[number];
+const notHealth = (s: string): s is SkipNotHealth => (SKIP_NOT_HEALTH as readonly string[]).includes(s);
+/** 건너뛴 후보 한 쌍. provider 는 claude 면 싣지 않는다(위 PlanAssignee 와 같은 까닭). */
+export interface PlanSkip { member_id: string; state: AssigneeState | SkipNotHealth; connector: string; provider?: CollectProvider }
 export interface UnitPlan {
   unit_id: number;
   assignee: PlanAssignee | null;
@@ -148,6 +161,12 @@ export interface PlanOpts {
    *  부르는 자리가 여럿이라(맡은 단위 · 주기 틱 · 읽은 위치 · 단위 보기) 한 자리만 관문을 보면 자리마다 다른 담당을 본다.
    */
   providers?: readonly CollectProvider[];
+  /**
+   * (#5999 · 2026-12-14) 구성원이 끈 «AI 계정으로 모으기» 설정을 **못 읽었다** — 참이면 구성원 쌍을 하나도 담당으로 세우지 않는다
+   *  (pref_unknown 으로 건너뛴다). tools_off 는 못 읽으면 열린 쪽이지만 이 설정은 «내 메일함을 모으지 마라» 는 뜻이라 반대다:
+   *  못 읽은 사이에 꺼 둔 사람의 계정으로 한 판이라도 모으면 그 사람이 막으려던 바로 그 일이 일어난다. 수집기(토큰) 담당은 그대로다.
+   */
+  prefUnread?: boolean;
 }
 
 /** 담당(구성원)의 제공자 — 칸이 없으면 claude. */
@@ -231,14 +250,20 @@ export function planUnit(unit: PlanUnit, idx: HealthIndex, opts: PlanOpts): Unit
         skipped.push({ member_id: m.member_id, state: "gated", connector: unit.connector, ...tag });
         continue;
       }
+      //  (#5999 · 2026-12-14) 본인이 끈 쌍 · 끈 설정을 못 읽은 판정 — 건강을 보기 **전에** 건너뛴다. 끈 사람의 로그인이 마침 끊겨 있어도
+      //   «끊김» 으로 세지 않는다(끊김 알림은 고치라는 말인데, 그 사람은 고칠 것이 없다 — 모으지 않기로 했다).
+      if (opts.prefUnread || m.off_via?.includes(provider)) {
+        skipped.push({ member_id: m.member_id, state: opts.prefUnread ? "pref_unknown" : "member_off", connector: unit.connector, ...tag });
+        continue;
+      }
       const h = healthOf(idx, m.member_id, provider, unit.connector, opts.now);
       if (h.ok) return { ...base, assignee: { kind: "member", member_id: m.member_id, rank: i + 1, ...tag }, reason: "ok", skipped };
       skipped.push({ member_id: m.member_id, state: h.row.state, connector: h.row.connector, ...tag });
     }
   }
-  //  건강 때문에 건너뛴 쌍이 하나도 없으면(관문에 걸린 쌍뿐 · 본 제공자가 없는 줄뿐) «모을 수 있는 사람이 없다» 다 — 끊긴 사람이 없는데
-  //   «모두 끊김» 이라 하면 멈춘 단위 알림 · 화면이 고칠 수 없는 끊김을 찾는다.
-  return { ...base, assignee: null, reason: skipped.some((s) => s.state !== "gated") ? "all_unhealthy" : "no_viewer", skipped };
+  //  건강 때문에 건너뛴 쌍이 하나도 없으면(관문에 걸린 쌍뿐 · 본인이 끈 쌍뿐 · 본 제공자가 없는 줄뿐) «모을 수 있는 사람이 없다» 다 —
+  //   끊긴 사람이 없는데 «모두 끊김» 이라 하면 멈춘 단위 알림 · 화면이 고칠 수 없는 끊김을 찾는다.
+  return { ...base, assignee: null, reason: skipped.some((s) => !notHealth(s.state)) ? "all_unhealthy" : "no_viewer", skipped };
 }
 
 // ── ② «다시 로그인» 알림 대상 ─────────────────────────────────────────────────

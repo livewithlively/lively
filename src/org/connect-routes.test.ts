@@ -272,4 +272,77 @@ t("C7 구성원 토큰 길은 여전히 하나 — ChatGPT 길은 그 규칙 밖
   assert.equal(pickMemberTokenRoute(d.routes)!.kind, "token", "ChatGPT 길을 구성원 토큰 길로 고르지 않는다");
 });
 
+// ── (#5999 · 2026-12-14) 본인이 끈 `ai` 길 — 윤상민 «클로드로 연결돼 있는데 해제 왜 못하냐» ──
+// 엣지 표(정책 × 본인 설정 × 내 커넥터 상태 → 길):
+//  F1 본인 설정 없음(생략 · false)                       → 종전과 글자 하나 같은 길(칸이 늘지 않는다)
+//  F2 정책 allowed · 본인이 끔 · 연결됨                    → off · member(needs 없음)
+//  F3 정책 blocked · 본인이 끔                           → off · blocked(정책이 먼저 — 다시 켜도 쓸 수 없는 길에 «내가 꺼 둔 길» 이라 하지 않는다)
+//  F4 정책 unknown · 본인이 끔                           → off · unknown
+//  F5 정책 allowed · 본인 설정을 못 읽음("unknown")        → off · unknown(«내가 껐다» 고도 «관리자가 껐다» 고도 하지 않는다)
+//  F6 권하는 길 — 끈 길은 권하지 않는다: 다른 길이 지금 할 수 있으면 그 길 · 끄기 전엔 «이어진 길» 로 권해지던 자리
+//  F7 길이 전부 막혔으면 종전 규칙(첫 길 — 막힌 사정을 말하려고)
+//  F8 ChatGPT 길은 따로 끈다 — Claude 만 끄면 ChatGPT 길은 그대로 · ChatGPT 만 끄면 Claude 길은 그대로 · 끈 ChatGPT 길에는 열 주소가 없다
+//  F9 본인이 끈 길은 «구성원 토큰 길은 하나» 규칙 밖이다(숨기지도 세지도 않는다)
+t("F1 본인 설정이 없으면(생략 · false) 길이 종전과 글자 하나 같다", () => {
+  const base = decideRoutes({ app: app({ ready: false, heldBy: "lively" }), ai: gmailAi("connected"), chatgpt: gpt({ mine: "connected" }) });
+  for (const memberOff of [undefined, false] as const) {
+    const d = decideRoutes({ app: app({ ready: false, heldBy: "lively" }), ai: { ...gmailAi("connected"), memberOff }, chatgpt: { ...gpt({ mine: "connected" }), memberOff } });
+    assert.equal(JSON.stringify(d), JSON.stringify(base));
+  }
+  assert.deepEqual(base.routes[1], { kind: "ai", state: "connected", ai_app: "gmail" });
+});
+
+t("F2 ★ 본인이 끈 Claude 길 → off · member — 연결돼 있어도 · 다시 로그인이 필요해도 · 로그인이 없어도(needs 를 싣지 않는다)", () => {
+  for (const mine of ["connected", "needs-auth", "failed", null] as const) {
+    const d = decideRoutes({ ai: { ...gmailAi(mine, { login: false }), memberOff: true } });
+    assert.deepEqual(d.routes, [{ kind: "ai", state: "off", ai_app: "gmail", off_reason: "member" }], String(mine));
+  }
+});
+
+t("F3·F4 ★ 워크스페이스 정책이 먼저다 — 관리자가 막았으면 blocked · 정책을 못 읽었으면 unknown(본인이 껐어도)", () => {
+  assert.equal(decideRoutes({ ai: { ...gmailAi("connected", { policy: "blocked" }), memberOff: true } }).routes[0]!.off_reason, "blocked");
+  assert.equal(decideRoutes({ ai: { ...gmailAi("connected", { policy: "unknown" }), memberOff: true } }).routes[0]!.off_reason, "unknown");
+  assert.equal(chatgptRoute({ ...gpt({ policy: "blocked", mine: "connected" }), memberOff: true }).off_reason, "blocked");
+});
+
+t("F5 ★ 본인 설정을 못 읽었으면 off · unknown — 집행(못 읽으면 모으지 않는다)과 같은 쪽 · «내가 껐다» 고 말하지 않는다", () => {
+  const d = decideRoutes({ ai: { ...gmailAi("connected"), memberOff: "unknown" }, chatgpt: { ...gpt({ mine: "connected" }), memberOff: "unknown" } });
+  assert.deepEqual(d.routes.map((r) => `${r.state}:${r.off_reason}`), ["off:unknown", "off:unknown"]);
+});
+
+t("F6 ★ 끈 길은 권하지 않는다 — 끄기 전엔 «이어진 길» 로 권해지던 자리를 지금 할 수 있는 다른 길이 받는다", () => {
+  const before = decideRoutes({ app: app(), ai: gmailAi("connected") });
+  assert.equal(before.routes[before.recommended]!.kind, "ai", "끄기 전 — 이미 이어진 Claude 길을 권한다(시험 전제)");
+  const after = decideRoutes({ app: app(), ai: { ...gmailAi("connected"), memberOff: true } });
+  assert.deepEqual(after.routes.map((r) => `${r.kind}:${r.state}`), ["app:connect", "ai:off"]);
+  assert.equal(after.routes[after.recommended]!.kind, "app", "★ 꺼 둔 길을 권하는 길로 되돌려 내밀지 않는다");
+  //  끈 길이 앞에 있으면 «앞의 막힌 길» 로 센다(왜 그 길이 아닌지 말한다).
+  const tok = decideRoutes({ ai: { ...gmailAi("connected"), memberOff: true }, token: token() });
+  assert.equal(tok.routes[tok.recommended]!.kind, "token");
+  assert.deepEqual(tok.blocked_before, [0]);
+});
+
+t("F7 길이 전부 막혔으면 종전 규칙 — 첫 길(막힌 사정을 말하려고)", () => {
+  const d = decideRoutes({ app: app({ ready: false, heldBy: "lively" }), ai: { ...gmailAi("connected"), memberOff: true } });
+  assert.deepEqual(d.routes.map((r) => `${r.kind}:${r.state}`), ["app:preparing", "ai:off"]);
+  assert.equal(d.recommended, 0);
+  assert.equal(decideRoutes({ ai: { ...gmailAi("connected"), memberOff: true } }).recommended, 0, "길이 그것 하나면 그 길 — 꺼 둔 사정을 말한다");
+});
+
+t("F8 ChatGPT 길은 따로 끈다 — 한쪽을 꺼도 다른 쪽은 그대로 · 끈 ChatGPT 길에는 열 주소가 없다", () => {
+  const onlyClaude = decideRoutes({ ai: { ...gmailAi("connected"), memberOff: true }, chatgpt: gpt({ mine: "connected" }) });
+  assert.deepEqual(onlyClaude.routes.map((r) => `${r.provider ?? "claude"}:${r.state}`), ["claude:off", "chatgpt:connected"]);
+  const onlyGpt = decideRoutes({ ai: gmailAi("connected"), chatgpt: { ...gpt({ mine: "connected" }), memberOff: true } });
+  assert.deepEqual(onlyGpt.routes[0], { kind: "ai", state: "connected", ai_app: "gmail" });
+  assert.deepEqual(onlyGpt.routes[1], { kind: "ai", provider: "chatgpt", state: "off", ai_app: "gmail", off_reason: "member" }, "★ 쓰지 않는 길에 ChatGPT 화면 주소 · 로그인 먼저를 싣지 않는다");
+  assert.equal(chatgptRouteState({ ...gpt({ mine: "connected" }), memberOff: true }), "off");
+});
+
+t("F9 본인이 끈 길은 «구성원 토큰 길은 하나» 규칙 밖이다", () => {
+  const d = decideRoutes({ app: app(), token: token(), ai: { ...gmailAi("connected"), memberOff: true } });
+  assert.deepEqual(d.routes.map((r) => r.kind), ["app", "ai"]);
+  assert.deepEqual(d.hidden.map((r) => r.kind), ["token"]);
+  assert.deepEqual(d.member_token_kinds, ["app", "token"]);
+});
+
 console.log(`connect-routes.test: ${pass} ok`);

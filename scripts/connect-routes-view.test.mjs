@@ -270,4 +270,100 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   ok(n === 126, `X6 서버가 낼 수 있는 ChatGPT 길 ${n}가지`);
 }
 
+// ── (#5999 · 2026-12-14 상민 «클로드로 연결돼 있는데 해제 왜 못하냐») 내가 끄는 ai 길 — 끊기 판정 · 확인 창 · 꺼 둔 길의 말 ──
+//  엣지 표
+//   M1 ★ [연결 끊기] 판정 — 로그인 정보가 없고 ai 길로만 이어져 있으면 그 길을 끈다(연결됨 · 다시 로그인 필요 · 모으는 중)
+//   M2 ★ 로그인 정보(계정 연결 · 토큰)가 있으면 종전 해제가 먼저다 — ai 길이 함께 이어져 있어도
+//   M3 ★ 끊을 것이 없으면 단추가 없다 — 연결 전 · 관리자가 끔 · 이미 내가 끔 · 라이블리 앱 길만 · 길을 못 읽음
+//   M4 두 제공자가 다 이어져 있으면 둘 다 끈다(Claude 먼저)
+//   M5 ★ 확인 창 — 잃는 것(앞으로 내 Claude 계정으로 모으지 않는다)과 남는 것(이미 모은 자료 · Claude 안의 연결)을 말한다 · 로그인 정보를 지운다고 하지 않는다
+//   M6 확인 창 — ChatGPT 길만 끌 때는 «모으지 않아요» 라 하지 않는다(모으고 있지 않았다) · 둘을 함께 끌 때는 두 이름
+//   M7 ★ 꺼 둔 길의 말 — 목록 줄 · 막힌 길 한 마디 · 상세 한 마디가 «내가 꺼 둔» 이라 말한다. «이 워크스페이스는 … 쓰지 않아요» · «관리자» 가 없다
+//   M8 관리자가 끈 길 · 못 읽은 길의 말은 종전 그대로다(다시 켜기를 내밀지 않는다)
+//   M9 잣대 — 내가 꺼 둔 길인가(off + member 만) · 제공자 · 끈 뒤 알림 말
+//   M10 서버가 낼 수 있는 «내가 끈» 길 전부에 말이 있다(계약 — decideRoutes 가 낸 길로)
+{
+  const AI = (state, o = {}) => ({ kind: "ai", state, ai_app: "gmail", ...o });
+  const GPT = (state, o = {}) => ({ kind: "ai", provider: "chatgpt", state, ai_app: "gmail", ...o });
+  const NONE = { viaOAuth: false, viaToken: false };
+  const plan = (cred, routes) => V.disconnectPlan(cred, routes === undefined ? null : { routes });
+  // M1
+  for (const st of ["connected", "reconnect", "collecting"]) {
+    eq(plan(NONE, [{ kind: "app", state: "preparing" }, AI(st)]), { kind: "ai", routes: [AI(st)] }, `★ M1 ai 길이 ${st} 인데 끊을 길이 없다 — [연결 끊기] 가 뜨지 않는다`);
+  }
+  // M2
+  eq(plan({ viaOAuth: true, viaToken: false }, [{ kind: "app", state: "collecting" }, AI("connected")]), { kind: "cred" }, "★ M2 계정 연결이 있으면 종전 해제");
+  eq(plan({ viaOAuth: false, viaToken: true }, [{ kind: "token", state: "collecting" }, AI("connected")]), { kind: "cred" }, "M2 토큰이 있으면 종전 해제");
+  eq(plan({ viaOAuth: true, viaToken: false }, undefined), { kind: "cred" }, "M2 길을 못 읽어도 지울 로그인 정보가 있으면 종전 해제");
+  // M3
+  for (const routes of [
+    [{ kind: "app", state: "connect" }, AI("connect")],
+    [AI("connect", { needs: "claude_login" })],
+    [AI("off", { off_reason: "blocked" })], [AI("off", { off_reason: "unknown" })], [AI("off", { off_reason: "member" })],
+    [{ kind: "app", state: "collecting" }], [{ kind: "token", state: "set_scope" }], [],
+  ]) eq(plan(NONE, routes), null, `★ M3 끊을 것이 없는데 단추가 선다 — ${JSON.stringify(routes)}`);
+  eq(plan(NONE, undefined), null, "M3 길을 못 읽었다");
+  eq(V.disconnectPlan(NONE, { routes: null }), null, "M3 routes=null");
+  // M4
+  eq(plan(NONE, [AI("connected"), GPT("connected")]), { kind: "ai", routes: [AI("connected"), GPT("connected")] }, "M4 두 길 다");
+  eq(plan(NONE, [AI("off", { off_reason: "member" }), GPT("connected")]), { kind: "ai", routes: [GPT("connected")] }, "M4 이미 끈 길은 다시 끄지 않는다");
+  // M5
+  const c = V.aiOffConfirm("구글", [AI("connected")]);
+  eq(c, {
+    title: "구글을 Claude 로 모으는 것을 끌까요?",
+    message: "앞으로 내 Claude 계정으로 구글 자료를 모으지 않아요.",
+    note: "이미 모은 자료는 남아요. Claude 안의 구글 연결은 그대로예요 — 그것까지 끊으려면 Claude 설정에서 해제해 주세요.",
+    confirmText: "끄기",
+  }, "★ M5 확인 창 글");
+  ok(!/로그인 정보|지워|처음부터/.test(c.title + c.message + c.note), "★ M5 로그인 정보를 지운다고 말하지 않는다(지울 것이 없는 길이다)");
+  eq(V.aiOffConfirm("Slack", [AI("connected", { ai_app: "slack" })]).title, "Slack를 Claude 로 모으는 것을 끌까요?", "M5 한글이 아닌 이름의 조사");
+  ok(!/을\(를\)|\(을\)|undefined|null/.test(JSON.stringify(V.aiOffConfirm("노션", [AI("reconnect")]))), "M5 조사 자국 · 빈 값이 없다");
+  // M6
+  const g = V.aiOffConfirm("구글", [GPT("connected")]);
+  ok(/ChatGPT/.test(g.title) && !/모으/.test(g.title + g.message) && /ChatGPT 설정에서 해제/.test(g.note), `M6 ChatGPT 길만 — ${JSON.stringify(g)}`);
+  const both = V.aiOffConfirm("구글", [AI("connected"), GPT("connected")]);
+  ok(/Claude 와 ChatGPT/.test(both.title) && /모으지 않아요/.test(both.message), `M6 둘 다 — ${JSON.stringify(both)}`);
+  // M7
+  const mine = AI("off", { off_reason: "member" });
+  const rowMine = V.rowView(app({ app: "google", label: "구글", routes: [mine], recommended: 0 }));
+  eq([rowMine.word, rowMine.button, rowMine.bucket], ["내가 꺼 둔 길이에요 — 다시 켜면 이어서 모아요", "다시 켜기", "soon"], "★ M7 목록 줄");
+  eq(V.blockedWord(mine, true), "Claude 커넥터는 내가 꺼 두었어요", "★ M7 막힌 길 한 마디");
+  eq(V.routeStateText(mine, { label: "구글", app_ready: false }), "내가 꺼 둔 길이에요. 내 Claude 계정으로 Gmail 자료를 모으지 않아요.", "★ M7 상세 한 마디");
+  const gptMine = GPT("off", { off_reason: "member" });
+  eq([V.rowView(app({ routes: [gptMine], recommended: 0 })).word, V.blockedWord(gptMine, true), V.routeStateText(gptMine, { label: "구글", app_ready: false })],
+    ["내가 꺼 둔 길이에요", "ChatGPT 앱은 내가 꺼 두었어요", "내가 꺼 둔 길이에요."], "M7 ChatGPT 길");
+  for (const r of [mine, gptMine]) {
+    const all = [V.rowView(app({ routes: [r], recommended: 0 })).word, V.blockedWord(r, true), V.routeStateText(r, { label: "구글", app_ready: false })].join(" ");
+    ok(!/워크스페이스|관리자|확인하지 못했/.test(all), `★ M7 본인이 끈 길에 «워크스페이스 · 관리자 · 못 읽음» 말이 나온다 — ${all}`);
+    eq(V.routeSoonNote(r), null, "M7 꺼 둔 길에 «준비 중» 줄을 붙이지 않는다");
+  }
+  const v = V.rowView(app({ routes: [{ kind: "token", state: "connect" }, mine], recommended: 0, blocked_before: [] }));
+  eq(v.blockedNote, null, "M7 권하는 길 뒤의 꺼 둔 길은 «앞의 막힌 길» 이 아니다");
+  eq(V.rowView(app({ routes: [mine, { kind: "token", state: "connect" }], recommended: 1, blocked_before: [0] })).blockedNote, "Claude 커넥터는 내가 꺼 두었어요", "M7 앞의 막힌 길로는 선다");
+  // M8
+  eq(pick(V.rowView(app({ routes: [AI("off", { off_reason: "blocked" })], recommended: 0 }))), [null, "soon"], "M8 관리자가 끈 길 — 단추 없음");
+  eq(V.rowView(app({ routes: [AI("off", { off_reason: "blocked" })], recommended: 0 })).word, "이 워크스페이스는 이 길을 쓰지 않아요", "M8 종전 말");
+  eq(V.rowView(app({ routes: [AI("off", { off_reason: "unknown" })], recommended: 0 })).word, "지금 확인하지 못했어요 — 잠시 뒤 다시 열어 주세요", "M8 못 읽음 종전 말");
+  eq(V.routeStateText(AI("off", { off_reason: "blocked" }), { label: "구글", app_ready: true }), "이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않아요.", "M8 상세 종전 말");
+  eq(V.blockedWord(AI("off", { off_reason: "blocked" }), true), "Claude 커넥터는 이 워크스페이스에서 쓰지 않아요", "M8 막힌 길 종전 말");
+  // M9
+  eq([mine, AI("off", { off_reason: "blocked" }), AI("off", { off_reason: "unknown" }), AI("off"), AI("connected"), { kind: "app", state: "off", off_reason: "member" }, null].map((r) => V.memberOffRoute(r)),
+    [true, false, false, false, false, false, false], "★ M9 내가 꺼 둔 길 = off + member 인 ai 길만");
+  eq([V.aiRouteProvider(AI("connected")), V.aiRouteProvider(GPT("connected"))], ["claude", "chatgpt"], "M9 제공자");
+  eq(["connected", "collecting", "reconnect", "connect", "off"].map((st) => V.aiRouteLinked(AI(st))), [true, true, true, false, false], "M9 이어진 ai 길");
+  eq(V.aiRouteLinked({ kind: "app", state: "collecting" }), false, "M9 라이블리 앱 길은 ai 길이 아니다");
+  ok(/껐어요/.test(V.aiOffToast("구글", [AI("connected")], false)) && /이미 모은 자료는 남아요/.test(V.aiOffToast("구글", [AI("connected")], false)) && /다시 켰어요/.test(V.aiOffToast("구글", [mine], true)), "M9 알림 말");
+  // M10
+  let n = 0;
+  for (const mineSt of [null, "connected", "needs-auth", "failed"]) for (const login of [null, false, true]) {
+    const d = R.decideRoutes({ app: { ready: false, heldBy: "lively", canRegister: false, canCollect: true, meConnected: false, collecting: false },
+      ai: { aiApp: "gmail", policy: "allowed", mine: mineSt, login, memberOff: true }, chatgpt: { aiApp: "gmail", policy: "allowed", mine: mineSt, login, memberOff: true } });
+    for (const r of d.routes.filter((x) => x.kind === "ai")) {
+      ok(V.memberOffRoute(r) && /내가 꺼 둔/.test(V.routeStateText(r, { label: "구글", app_ready: false })) && /내가 꺼 두었어요/.test(V.blockedWord(r, false)), `M10 서버가 낸 길 — ${JSON.stringify(r)}`);
+      n++;
+    }
+  }
+  ok(n === 24, `M10 서버가 낼 수 있는 «내가 끈» 길 ${n}가지`);
+}
+
 console.log(`connect-routes-view.test: ${pass} ok`);

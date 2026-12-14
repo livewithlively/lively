@@ -681,4 +681,34 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok("E11 잠금 거절 — upsert·끄기·remove·adopt·관리자/구성원 개인설정 전부 409");
 }
 
+// ── (#5999 · 2026-12-14) 본인이 꺼 둔 `ai` 길 — off_reason 을 가르는 스킬마다 member 갈래가 있다 ──
+//  엣지 표
+//   M1 off_reason 을 말하는 스킬은 빠짐없이 member 를 말한다(한 스킬만 빠지면 그 앱에서 AI 가 꺼 둔 길을 «관리자가 껐다» 로 말하거나 권한다)
+//   M2 그 갈래는 «대신 켜지 않는다» 와 켜는 도구(me_connect_route_set — 등록된 도구)를 함께 말한다
+//   M3 ChatGPT 스킬은 provider:"chatgpt" 로 켜라고 말한다(없으면 Claude 길이 켜진다) · Claude 스킬은 provider 를 싣지 않는다
+//   M4 종전 갈래(blocked · unknown)의 문장은 그대로 남아 있다(덧붙였지 지우지 않았다)
+//   M5 수집 실행의 거절(409 «꺼 두었습니다»)을 Claude 스킬이 안다
+{
+  const WITH = ["_router", "claude-connector", "chatgpt-connector", "google", "notion", "slack"];
+  const said = Object.entries(CONNECT_SKILL_SOURCES).filter(([, src]) => src.includes("off_reason")).map(([k]) => k).sort();
+  assert.deepEqual(said, [...WITH].sort(), "M1 off_reason 을 말하는 스킬 목록이 바뀌었다 — 새 스킬에도 member 갈래를 넣는다");
+  for (const k of WITH) {
+    const src = CONNECT_SKILL_SOURCES[k]!;
+    assert.ok(/`member` 면|`off_reason=member` 면/.test(src), `M1 ${k}: member 갈래가 없다`);
+    assert.ok(/대신 켜지 (않|말)/.test(src), `M2 ${k}: «대신 켜지 않는다» 가 없다`);
+    assert.ok(src.includes("me_connect_route_set"), `M2 ${k}: 켜는 도구 이름이 없다`);
+    assert.ok(/직접 꺼 둔 길/.test(src), `M2 ${k}: 누가 껐는지(이 사람이 직접)를 말하지 않는다`);
+  }
+  assert.ok(registry.get("me_connect_route_set"), "M2 스킬이 부르라는 도구가 등록돼 있다");
+  assert.ok(CONNECT_SKILL_SOURCES["chatgpt-connector"]!.includes('me_connect_route_set { app, provider:"chatgpt", enabled:true }'), "M3 ChatGPT 길은 provider 를 실어 켠다");
+  assert.ok(CONNECT_SKILL_SOURCES["claude-connector"]!.includes("me_connect_route_set { app, enabled:true }"), "M3 Claude 길은 provider 없이 켠다");
+  for (const k of ["claude-connector", "chatgpt-connector"]) {
+    assert.ok(CONNECT_SKILL_SOURCES[k]!.includes("`off_reason` 이 `blocked` 면 이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않는다") && CONNECT_SKILL_SOURCES[k]!.includes("`unknown` 이면 설정을 지금 못 읽은 것이다"), `M4 ${k}`);
+  }
+  for (const k of ["google", "notion", "slack"]) assert.ok(CONNECT_SKILL_SOURCES[k]!.includes("`off_reason=blocked` 면 이 워크스페이스는 구성원 Claude 커넥터를 쓰지 않게 해 두었다"), `M4 ${k}`);
+  assert.ok(CONNECT_SKILL_SOURCES["_router"]!.includes("`off_reason` 이 `blocked` 면 관리자 설정 · `unknown` 이면 설정을 지금 못 읽었다"), "M4 _router");
+  assert.ok(/409 에 «꺼 두었습니다» 가 실려 오면/.test(CONNECT_SKILL_SOURCES["claude-connector"]!), "M5");
+  ok("M1~M5 본인이 꺼 둔 ai 길 — off_reason 을 가르는 스킬마다 member 갈래 · 대신 켜지 않는다 · 켜는 도구");
+}
+
 console.log(`\n${pass} passed`);

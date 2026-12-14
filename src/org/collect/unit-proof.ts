@@ -22,6 +22,7 @@ import { logger } from "../../log.js";
 import { connectorOfApp, loadHealth, syncUnitAudience } from "./unit-store.js";
 import { healthIndex, healthOf } from "./unit-plan.js";
 import { chatgptCollectEnabled } from "../store/member-ai-connectors.js";
+import { aiOffExistsSql } from "../connect-ai-off.js";   // #5999 본인이 끈 «AI 계정으로 모으기» — 그 사람의 그 앱 확인 읽기도 싣지 않는다
 import type { CollectProvider } from "./run-provider.js";
 import {
   PROOF_MAX_ATTEMPTS, PROOF_MISS_AS_ATTEMPT, PROOF_RECENT, PROOF_RECHECK_SEC, PROOF_RETRY_SEC, PROOF_TTL_SEC, type ProofOutcome,
@@ -97,6 +98,14 @@ const ACTIONABLE_SQL = `
               SELECT 1 FROM collect_unit_source us JOIN source s ON s.id = us.source_id
                WHERE us.unit_id = p.unit_id AND s.parent_external_id IS NULL AND ${SLACK_TS_SQL})))`;
 
+/**
+ * (#5999 · 2026-12-14) 그 사람이 이 단위의 앱을 이 제공자로 모으지 않기로 했으면(가져오기에서 본인이 끔) 확인 읽기도 싣지 않는다
+ *  (p = collect_proof · u = collect_unit). 확인 읽기는 담당이 아닌 사람의 계정으로 그 앱을 읽는 일이라, 담당 판정(unit-plan)만 건너뛰면
+ *  꺼 둔 사람의 계정이 이 길로 계속 그 앱을 읽는다. 대기 줄은 지우지 않는다 — 다시 켜면 이어서 확인한다.
+ *  설정 표를 못 읽으면 문장이 통째로 실패한다 = 싣지 않는다(모으지 않는 쪽).
+ */
+const notMemberOffSql = (provider: string) => `NOT ${aiOffExistsSql("p.member_id", "u.app", provider)}`;
+
 /** 그 구성원 줄이 이 제공자로 본 줄인가(p = collect_proof) — 확인 읽기를 그 제공자의 판에만 싣는 조건. */
 const seenViaSql = (provider: string) => `EXISTS (SELECT 1 FROM collect_unit_member sv
           WHERE sv.unit_id = p.unit_id AND sv.member_id = p.member_id AND sv.seen_via @> ARRAY[${provider}::text])`;
@@ -117,7 +126,7 @@ export async function pendingProofs(member: string, limit: number, opts: { app?:
                 WHERE us.unit_id = p.unit_id AND s.parent_external_id IS NULL AND ${SLACK_TS_SQL}
                 ORDER BY (s.fields->>'ts')::numeric DESC LIMIT $2) x), '{}') AS newest_ts
        FROM collect_proof p JOIN collect_unit u ON u.id = p.unit_id
-      WHERE p.member_id = $1 AND ($4::text IS NULL OR u.app = $4) AND ${ACTIONABLE_SQL} AND ${seenViaSql("$5")}
+      WHERE p.member_id = $1 AND ($4::text IS NULL OR u.app = $4) AND ${ACTIONABLE_SQL} AND ${seenViaSql("$5")} AND ${notMemberOffSql("$5")}
       ORDER BY p.last_at NULLS FIRST, p.requested_at, p.unit_id LIMIT $3`,
     [member, PROOF_RECENT, take, opts.app ?? null, provider]);
   let rows = r.rows as any[];
@@ -143,7 +152,7 @@ export async function proofDueMembers(limit = 500, provider: CollectProvider = "
   const r = await itemsPool.query(
     `SELECT p.member_id, count(*)::int AS units, (extract(epoch FROM min(p.requested_at)) * 1000)::bigint AS oldest_ms
        FROM collect_proof p JOIN collect_unit u ON u.id = p.unit_id
-      WHERE ${ACTIONABLE_SQL} AND p.requested_at > now() - make_interval(secs => ${PROOF_TTL_SEC}) AND ${seenViaSql("$2")}
+      WHERE ${ACTIONABLE_SQL} AND p.requested_at > now() - make_interval(secs => ${PROOF_TTL_SEC}) AND ${seenViaSql("$2")} AND ${notMemberOffSql("$2")}
       GROUP BY p.member_id ORDER BY min(p.requested_at), p.member_id LIMIT $1`, [Math.max(0, limit), provider]);
   const out = (r.rows as any[]).map((x) => ({ member: String(x.member_id), units: Number(x.units), oldest_ms: Number(x.oldest_ms) }));
   if (provider === "claude") return out;

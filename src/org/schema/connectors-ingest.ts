@@ -127,6 +127,11 @@ export async function initCollectorRegistry(pool: Pool): Promise<void> {
       tools_off BOOLEAN NOT NULL DEFAULT false,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (member_id, app));
+    -- (#5999 · 2026-12-14) 이 앱을 이 제공자(claude · chatgpt)의 내 AI 계정으로 모으지 않는다 — 끈 제공자들. 빈 배열 = 켬(줄이 없는 것과 같다).
+    --  «ai» 길(내 AI 계정에 연결해 둔 앱)은 라이블리에 지울 로그인 정보가 없어, 구성원이 그 길의 수집을 끄는 자리가 이것 하나다.
+    --  집행: 담당 판정(collect/unit-plan — 끈 쌍을 건너뛴다) · 수집 실행(terminal/collect-run — 띄우지 않는다) · 확인 읽기(collect/unit-proof).
+    --  상수 기본값의 ADD COLUMN 이라 표를 다시 쓰지 않는다. 옛 게이트웨이(롤 도중)는 이 칸을 모른 채 INSERT 해도 기본값이 선다.
+    ALTER TABLE member_connect_pref ADD COLUMN IF NOT EXISTS ai_off TEXT[] NOT NULL DEFAULT '{}';
   `);
 }
 

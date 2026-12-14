@@ -396,4 +396,81 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   ok("H1~H7 ChatGPT 길 — 꺼지면 종전과 같다 · 켜지면 구글에만 맨 뒤 · 기록 → 상태 · 로그인 → 먼저 할 일 · 다른 앱과 권하는 길은 그대로");
 }
 
+// ── (#5999 · 2026-12-14) 본인이 끈 `ai` 길 — 사실 옮기기 · 앱 키 대응 한 곳 · 도구의 문(DB 없이 닿는 갈래) ──
+//  엣지 표
+//   J1 본인 설정을 안 넘기거나(생략 · null) 끄지 않았으면(false) 길 사실이 종전과 같다(memberOff 칸이 생기지 않는다)
+//   J2 claude 만 끔 → ai 사실에만 memberOff · chatgpt 만 끔 → chatgpt 사실에만 · 못 읽음("unknown")도 그대로 옮긴다
+//   J3 ai 길이 없는 앱(깃허브)은 본인 설정을 넘겨도 사실이 그대로다
+//   J4 ★ 길을 내는 표(CONNECT_APPS)의 aiApp · chatgptApp 은 앱 키 대응 표(AI_ROUTE_APPS)와 같다 — 표에만 있고 길이 없는 앱도 없다
+//   J5 me_connect_route_set — 등록 · 본인 도구(scope null) · 바꾸는 도구 · REST 문
+//   J6 문 — 로그인 없음 401 · 모르는 앱 · ai 길이 없는 앱 · 그 제공자의 길이 없는 앱 404 · enabled 가 참거짓이 아니면 400 · 모르는 제공자 400
+//   J7 ChatGPT 길 — 출시 스위치를 못 읽으면(DB 없음) 꺼진 것 = 그 길이 없다(404)
+{
+  const { AI_ROUTE_APPS } = await import("../org/connect-ai-off.js");
+  const google = CONNECT_APPS.find((a) => a.app === "google")!;
+  const github = CONNECT_APPS.find((a) => a.app === "github")!;
+  const p = { app_ready: false, me_connected: false, collecting: false };
+  const ctx = { heldBy: "lively" as const, canRegister: false, canCollect: true, aiPolicy: "allowed" as const, aiMine: aiStatusByName([{ app: "Gmail", status: "connected" }]), aiLogin: true,
+    chatgpt: { mine: aiStatusByName([{ app: "Gmail", status: "connected" }]), login: true } };
+
+  // J1
+  const base = routeFactsOf(google, p, ctx);
+  for (const memberOff of [undefined, null, {}, { claude: false, chatgpt: false }] as const) {
+    assert.equal(JSON.stringify(routeFactsOf(google, p, { ...ctx, memberOff })), JSON.stringify(base), `J1 ${JSON.stringify(memberOff)}`);
+  }
+  assert.equal("memberOff" in base.ai!, false, "J1 종전 사실에 칸이 생기지 않는다");
+  assert.equal(JSON.stringify(decideRoutes(routeFactsOf(google, p, { ...ctx, memberOff: { claude: false, chatgpt: false } }))), JSON.stringify(decideRoutes(base)), "J1 길도 같다");
+
+  // J2
+  const offClaude = routeFactsOf(google, p, { ...ctx, memberOff: { claude: true } });
+  assert.equal(offClaude.ai!.memberOff, true);
+  assert.equal("memberOff" in offClaude.chatgpt!, false, "J2 Claude 만 껐다 — ChatGPT 길의 사실은 그대로");
+  assert.deepEqual(decideRoutes(offClaude).routes.map((r) => `${r.kind}${r.provider ? "/" + r.provider : ""}:${r.state}${r.off_reason ? "/" + r.off_reason : ""}`),
+    ["app:preparing", "ai:off/member", "ai/chatgpt:connected"]);
+  const offGpt = routeFactsOf(google, p, { ...ctx, memberOff: { chatgpt: true } });
+  assert.equal("memberOff" in offGpt.ai!, false);
+  assert.equal(offGpt.chatgpt!.memberOff, true);
+  const unread = routeFactsOf(google, p, { ...ctx, memberOff: { claude: "unknown", chatgpt: "unknown" } });
+  assert.deepEqual(decideRoutes(unread).routes.slice(1).map((r) => r.off_reason), ["unknown", "unknown"], "J2 못 읽음은 unknown 으로");
+
+  // J3
+  const gh = { app_ready: true, me_connected: false, collecting: false, via: { app: false, token: false } };
+  assert.equal(JSON.stringify(routeFactsOf(github, gh, { ...ctx, memberOff: { claude: true, chatgpt: true } })), JSON.stringify(routeFactsOf(github, gh, ctx)), "J3");
+
+  // J4
+  for (const a of CONNECT_APPS) {
+    assert.equal(a.routes.aiApp, AI_ROUTE_APPS[a.app]?.claude, `J4 ${a.app}: Claude 길의 앱 키가 대응 표와 다르다 — 끈 설정이 그 단위를 못 찾는다`);
+    assert.equal(a.routes.chatgptApp, AI_ROUTE_APPS[a.app]?.chatgpt, `J4 ${a.app}: ChatGPT 길의 앱 키가 대응 표와 다르다`);
+  }
+  for (const app of Object.keys(AI_ROUTE_APPS)) assert.ok(CONNECT_APPS.some((a) => a.app === app), `J4 ${app}: 대응 표에만 있고 길을 내는 앱이 없다`);
+  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.aiApp).map((a) => `${a.app}:${a.routes.aiApp}`), ["slack:slack", "notion:notion", "google:gmail"], "J4 Claude 길을 내는 앱은 종전 그대로");
+
+  // J5
+  const cap = registry.get("me_connect_route_set");
+  assert.ok(cap, "J5 me_connect_route_set 이 등록돼 있다");
+  assert.equal(cap!.scope, null, "J5 본인 도구 — 로그인만");
+  assert.equal(cap!.mutates, true);
+  const rest = Array.isArray(cap!.expose.rest) ? cap!.expose.rest : [];
+  assert.deepEqual(rest.map((r) => `${r.method} ${r.paths.join(",")}`), ["POST /api/ui/me/connect/route"]);
+  const tools = registry.get("me_connect_tools_set")!;
+  assert.deepEqual([cap!.scope, cap!.mutates, cap!.expose.mcp], [tools.scope, tools.mutates, tools.expose.mcp], "J5 me_connect_tools_set 과 같은 꼴");
+
+  // J6 · J7
+  const me = { userId: "u1", email: "u1@example.invalid", scopes: ["memory"], projects: ["*"], tokenSource: "db" } as never;
+  const status = async (input: Record<string, unknown>, user: unknown = me): Promise<number | null> => {
+    try { await cap!.handler(input as never, user as never); return 200; }
+    catch (e) { return (e as { status?: number }).status ?? null; }
+  };
+  assert.equal(await status({ app: "google", enabled: false }, { userId: "" }), 401, "J6 로그인 없음");
+  assert.equal(await status({ app: "nope", enabled: false }), 404, "J6 모르는 앱");
+  assert.equal(await status({ app: "github", enabled: false }), 404, "J6 ai 길이 없는 앱");
+  assert.equal(await status({ app: "gmail", enabled: false }), 404, "J6 ★ 단위의 앱 키(gmail)는 가져오기의 앱 키가 아니다");
+  assert.equal(await status({ app: "slack", provider: "chatgpt", enabled: false }), 404, "J6 슬랙에는 ChatGPT 길이 없다");
+  assert.equal(await status({ app: "google", enabled: "no" }), 400, "J6 enabled 가 참거짓이 아니다");
+  assert.equal(await status({ app: "google" }), 400, "J6 enabled 가 없다");
+  assert.equal(await status({ app: "google", provider: "gemini", enabled: false }), 400, "J6 모르는 제공자");
+  assert.equal(await status({ app: "google", provider: "chatgpt", enabled: false }), 404, "J7 출시 스위치를 못 읽으면 ChatGPT 길은 없는 길이다");
+  ok("J1~J7 본인이 끈 ai 길 — 사실 옮기기 · 앱 키 대응 한 곳 · me_connect_route_set 의 문");
+}
+
 console.log(`\n${pass} passed`);

@@ -40,6 +40,16 @@
 //   G3   ★ ChatGPT 에만 연결된 구글 — 가져오기 칸이 «연결됨» 이 아니다(그 길은 아직 모으지 못한다) · 상세에 «모으기는 준비 중» 한 줄
 //   G4   웹(맡길 세션 없음) — [ChatGPT 로 연결] 대신 서버가 준 주소의 [ChatGPT 에서 연결 ↗] · 맡기기 0
 //   G5   ChatGPT 길이 없는 응답(스위치 꺼짐) — 상세에 ChatGPT 칸이 없다
+//  내가 끄는 AI 계정 길 · AI 계정 로그아웃(#5999 · 2026-12-14 상민 «이미 가져오기에선 클로드로 연결돼 있고 이거 해제 왜 못하냐 · 다시 로그인 눌러도 해제는 안 되네»)
+//   K1   ★ Claude 로만 이어진 구글의 서랍에 [연결 끊기] 가 선다(종전엔 숨어 있었다) · 누르면 확인 창이 잃는 것(앞으로 모으지 않는다)과 남는 것(모은 자료 · Claude 안의 연결)을 말한다
+//        · [취소] → 보내지 않는다 · 서랍 그대로
+//   K2   ★ 확인 → POST /api/ui/me/connect/route {app:"google", provider:"claude", enabled:false} · 상세가 닫히고 칸이 «연결됨» 이 아니다 · «껐어요» · 로그인 정보 해제 문은 부르지 않는다
+//   K3   ★ 끈 뒤 그 앱 상세 — «더 보기» 가 펴져 있고 «내가 꺼 둔 길이에요» + [다시 켜기] · 누르면 {enabled:true} · 칸이 다시 «연결됨»
+//   K4   ★ 계정 연결(OAuth)과 ai 길이 둘 다 있으면 종전 해제가 먼저다 — 확인 창 글도 종전 그대로(«… 연결을 해제할까요?» · 로그인 정보가 지워집니다) · ai 길을 끄는 문은 부르지 않는다
+//   K5   끊을 것이 없는 연결된 칸(라이블리 앱으로 모으는 중 · 내 로그인 정보 없음 · ai 길 없음)에는 [연결 끊기] 가 서지 않는다(종전)
+//   K6   다시 로그인이 필요한 Claude 길(손볼 것)의 서랍에도 [연결 끊기] 가 선다 — 로그인을 고치기 전에 끌 수 있다
+//   L2   ★ AI 계정 화면 — 로그인된 계정 칸에 [로그아웃] · 로그인돼 있지 않은 칸에는 없다 · 누르면 확인 창(새 세션 · 자료 가져오기 · 자료 정리가 멈춘다) · [취소] → 보내지 않는다
+//   L3   ★ 확인 → POST /api/ui/me/ai-accounts/logout {harness:"claude"} · 칸을 다시 그린다(그 칸의 [로그아웃] 이 사라진다) · 이 화면의 AI 줄도 다시 읽는다
 //  자동으로 가져올 폴더
 //   A1   ★ 데스크톱 — 정해 둔 폴더 줄 · [폴더 고르기] → 고르기 창 → 묻는 창(자동이 기본) → [가져오기] → 훑고 읽고 올린다(경로 = 폴더 이름/…) · [그만 가져오기] → 뺀다
 //   A2   웹 — 앱에서 정할 수 있다는 한 줄
@@ -70,6 +80,8 @@ const bundle = buildSync({
 
 async function PAGE_MAIN() {
   const R = {};
+  //  브라우저 기본 확인 창은 화면을 멈춘다(헤드리스에서는 시험이 통째로 서 버린다) — 가로채 몇 번 불렸나만 센다. 화면은 제 확인 창(confirmDialog)을 쓴다.
+  let nativeConfirms = 0; window.confirm = () => { nativeConfirms++; return true; };
   const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
   const J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
   const calls = [];
@@ -101,10 +113,32 @@ async function PAGE_MAIN() {
   window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
+    //  (#5999) 로그아웃할 수 있나(canLogout)는 서버가 준다 — 로그인된 내 계정일 때만 참(srv.canLogout 을 켠 장면에서만 싣는다).
     if (p === "/api/ui/me/ai-accounts") return J({ accounts: srv.noAi ? [] : [
-      { key: "claude", label: "Claude Code", installed: true, loggedIn: srv.claude },
-      { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex },
+      { key: "claude", label: "Claude Code", installed: true, loggedIn: srv.claude, ...(srv.canLogout ? { canLogout: srv.claude === true, scope: "isolated", where: "내 홈" } : {}) },
+      { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex, ...(srv.canLogout ? { canLogout: srv.codex === true, scope: "isolated", where: "내 홈" } : {}) },
     ] });
+    if (post && p === "/api/ui/me/ai-accounts/logout") {
+      const b = JSON.parse(String(init.body || "{}")); (srv.logouts = srv.logouts || []).push(b);
+      if (b.harness === "claude") srv.claude = false; if (b.harness === "codex") srv.codex = false;
+      return J({ ok: true });
+    }
+    //  (#5999) 내 연결 표 — 계정 연결(OAuth)이 있는 장면만 srv.oauth 를 준다.
+    if (p === "/api/ui/me/oauth/connectors") return J({ connectors: srv.oauth || [] });
+    if (post && p === "/api/ui/me/oauth/disconnect") { (srv.disconnects = srv.disconnects || []).push(JSON.parse(String(init.body || "{}"))); srv.oauth = []; return J({ ok: true }); }
+    //  (#5999) 내가 끄는 ai 길 — 받은 값대로 그 앱의 그 길을 off · member 로(다시 켜면 연결됨으로) 바꿔, 다시 읽은 화면이 그 상태를 보게 한다.
+    if (post && p === "/api/ui/me/connect/route") {
+      const b = JSON.parse(String(init.body || "{}")); (srv.routeCalls = srv.routeCalls || []).push(b);
+      const hit = (r) => r.kind === "ai" && (b.provider === "chatgpt" ? r.provider === "chatgpt" : !r.provider);
+      srv.apps = srv.apps.map((a) => {
+        if (a.app !== b.app) return a;
+        const routes = a.routes.map((r) => (hit(r) ? (b.enabled ? { kind: "ai", state: "connected", ai_app: r.ai_app, ...(r.provider ? { provider: r.provider } : {}) }
+          : { kind: "ai", state: "off", ai_app: r.ai_app, off_reason: "member", ...(r.provider ? { provider: r.provider } : {}) }) : r));
+        const rec = routes.findIndex((r) => r.state === "connected");
+        return { ...a, routes, recommended: rec >= 0 ? rec : 0, blocked_before: rec > 0 ? [0] : [] };
+      });
+      return J({ ok: true, app: b.app, provider: b.provider, enabled: b.enabled, changed: true });
+    }
     if (p === ST) return J({ prereq: { vault_ready: true, callback_url: null }, can_collect: true, gateway_url: null, apps: srv.apps });
     if (p === "/api/ui/repos") return J({ repos: srv.repos });
     //  개인 폴더 uploads/ — 올린 파일 창이 읽고 지운다. 지우면 목록에서도 빠진다.
@@ -726,7 +760,95 @@ async function PAGE_MAIN() {
       const r = { more: !!q("#cn-who"), gptPart: !!part(), heads: Array.from(document.querySelectorAll(".cn-more-h")).map((h) => h.textContent) };
       srv = base(); return r;
     });
+
+    /* ── 내가 끄는 AI 계정 길(#5999 · 2026-12-14) — 서랍의 [연결 끊기] · 끈 뒤의 [다시 켜기] ── */
+    const offLink = () => Array.from(host.querySelectorAll(".cnh-d-link.cnh-d-red")).find((b) => !b.hidden) || null;
+    const waitOff = async () => { for (let i = 0; i < 40 && !offLink(); i++) await sleep(25); return offLink(); };
+    const confirmBox = () => { const c = document.querySelector(".ov-back:not(.closing) > .ov-confirm"); return c ? { title: c.querySelector("h3").textContent, msg: c.querySelector(".ov-confirm-msg")?.textContent ?? null,
+      note: c.querySelector(".ov-confirm-note")?.textContent ?? null, btns: Array.from(c.querySelectorAll(".ov-confirm-acts button")).map((b) => b.textContent),
+      ok: c.querySelector(".ov-confirm-acts button:last-child"), cancel: c.querySelector(".ov-confirm-acts .btn-ghost") } : null; };
+    const routeCalls = () => (srv.routeCalls || []).slice();
+    await step("k1", async () => {
+      const D = mkDrive(); withGoogle(google("connected", null));
+      await mount("normal", { drive: D, pane: "google", userId: "u-k1" });
+      const link = await waitOff();
+      const seen = { drawer: vis(".cnh-page"), link: link ? link.textContent : null };
+      await press(link, 150);
+      const c = confirmBox();
+      const ask = c ? { title: c.title, msg: c.msg, note: c.note, btns: c.btns } : null;
+      if (c) await press(c.cancel, 150);
+      const stay = { calls: routeCalls().length, drawer: vis(".cnh-page"), confirm: !!confirmBox(), link: !!offLink() };
+      //  K2 — 이번엔 확인
+      await press(offLink(), 150);
+      const c2 = confirmBox(); if (c2) await press(c2.ok, 500);
+      const after = { calls: routeCalls(), disconnects: (srv.disconnects || []).length, drawer: vis(".cnh-page"), hash: location.hash, tile: snap().tiles["app:google"] ?? null, toast: toasts(), start: D.start.length };
+      //  K3 — 끈 뒤 그 앱의 상세(같은 서버 상태 — 방금 끈 그대로)
+      await mount("normal", { drive: D, pane: "google", userId: "u-k1c" });
+      for (let i = 0; i < 40 && !q("#cn-who"); i++) await sleep(25);
+      await sleep(120);
+      const more = q("#cn-who");
+      const card = Array.from(more ? more.querySelectorAll(".cn-more-part") : []).find((x) => x.querySelector(".cn-more-h")?.textContent === "내 Claude 계정으로 모으기") || null;
+      const offView = { open: !!more && more.open === true, st: card?.querySelector(".cn-rt-st")?.textContent ?? null, bl: card?.querySelector(".cn-rt-bl")?.textContent ?? null,
+        btns: Array.from(card?.querySelectorAll(".cn-rt-acts button, .cn-rt-acts a") || []).map((b) => b.textContent), way: q(".cnh-detail")?.dataset.way ?? null };
+      await press(btnOf(card, "다시 켜기"), 500);
+      await mount("normal", { drive: D, userId: "u-k1d" });
+      const back = { calls: routeCalls(), tile: snap().tiles["app:google"] ?? null };
+      srv = base(); return { seen, ask, stay, after, offView, back };
+    });
+    await step("k4", async () => {
+      const D = mkDrive(); withGoogle(google("connected", null)); srv.oauth = [{ server: "google", connected: true }];
+      await mount("normal", { drive: D, pane: "google", userId: "u-k4" });
+      const link = await waitOff();
+      await press(link, 150);
+      const c = confirmBox();
+      const ask = c ? { title: c.title, msg: c.msg, note: c.note, btns: c.btns } : null;
+      if (c) await press(c.ok, 400);
+      const r = { link: link ? link.textContent : null, ask, disconnects: (srv.disconnects || []).slice(), routeCalls: routeCalls().length };
+      srv = base(); return r;
+    });
+    await step("k5", async () => {
+      //  라이블리 앱으로 모으는 중인 칸(클릭업) — 내 로그인 정보도, ai 길도 없다.
+      const D = mkDrive(); srv = base();
+      await mount("normal", { drive: D, pane: "clickup", userId: "u-k5" });
+      await sleep(900);
+      const r = { drawer: vis(".cnh-page"), dRe: Array.from(host.querySelectorAll(".cnh-d-link")).some((b) => /다시 로그인/.test(b.textContent)), link: !!offLink() };
+      srv = base(); return r;
+    });
+    await step("k6", async () => {
+      const D = mkDrive(); withGoogle(google("reconnect", null));
+      await mount("normal", { drive: D, pane: "google", userId: "u-k6" });
+      const link = await waitOff();
+      const r = { drawer: vis(".cnh-page"), link: link ? link.textContent : null };
+      srv = base(); return r;
+    });
   }
+
+  /* ── AI 계정 화면의 [로그아웃](#5999 · 2026-12-14) ── */
+  await step("l2", async () => {
+    const D = mkDrive(); srv = base(); srv.canLogout = true;
+    await mount("normal", { drive: D, userId: "u-l2" });
+    const aiOk = Array.from(document.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => x.querySelector(".ob-ai-ok"));
+    aiOk?.querySelector(".ob-oc-t")?.click();
+    const rows = () => Array.from(host.querySelectorAll(".cnh-detail .v2me-pblock")).map((b) => ({ name: b.querySelector(".v2me-pname")?.textContent ?? "",
+      btns: Array.from(b.querySelectorAll(".aiacct-act button")).map((x) => x.textContent), out: Array.from(b.querySelectorAll(".aiacct-act button")).find((x) => x.textContent === "로그아웃") || null }));
+    for (let i = 0; i < 60 && !rows().length; i++) await sleep(25);
+    await sleep(60);
+    const before = rows().map((x) => [x.name, x.btns]);
+    const claude = rows().find((x) => x.name === "Claude");
+    await press(claude?.out, 150);
+    const c = document.querySelector(".ov-back:not(.closing) > .ov-confirm");
+    const ask = c ? { title: c.querySelector("h3").textContent, msg: c.querySelector(".ov-confirm-msg")?.textContent ?? null, note: c.querySelector(".ov-confirm-note")?.textContent ?? null,
+      btns: Array.from(c.querySelectorAll(".ov-confirm-acts button")).map((b) => b.textContent) } : null;
+    c?.querySelector(".ov-confirm-acts .btn-ghost")?.click(); await sleep(150);
+    const stay = { logouts: (srv.logouts || []).length, still: !!rows().find((x) => x.name === "Claude")?.out };
+    //  L3 — 이번엔 확인
+    const aiGets = gets("/api/ui/me/ai-accounts");
+    await press(rows().find((x) => x.name === "Claude")?.out, 150);
+    document.querySelector(".ov-back:not(.closing) > .ov-confirm .ov-confirm-acts button:last-child")?.click();
+    await sleep(600);
+    const r = { title: snap().pageT, before, ask, stay, logouts: (srv.logouts || []).slice(), after: rows().map((x) => [x.name, x.btns]), aiReads: gets("/api/ui/me/ai-accounts") - aiGets, toast: toasts(), nativeConfirms };
+    srv = base(); return r;
+  });
 
   /* ── 자동으로 가져올 폴더(데스크톱 앱) ── */
   await step("a1", async () => {
@@ -1147,6 +1269,71 @@ t("G5 ChatGPT 길이 없는 응답(스위치 꺼진 워크스페이스) — 상�
   assert.equal(r.gptPart, false);
   assert.ok(r.heads.includes("내 Claude 계정으로 모으기"));
   assert.ok(!r.heads.some((h) => /ChatGPT/.test(h)));
+});
+//  (#5999 · 2026-12-14 상민 «이미 가져오기에선 클로드로 연결돼 있고 이거 해제 왜 못하냐») ai 길로만 이어진 칸의 [연결 끊기] · 끈 뒤의 [다시 켜기] · AI 계정 [로그아웃].
+t("K1 ★ Claude 로만 이어진 구글의 서랍에 [연결 끊기] 가 서고, 확인 창이 잃는 것과 남는 것을 말한다 · [취소] 는 보내지 않는다", () => {
+  const r = got("k1");
+  assert.deepEqual(r.seen, { drawer: true, link: "연결 끊기" }, "★ ai 길로만 이어진 앱의 서랍에 [연결 끊기] 가 없다 — 해제할 길이 없다");
+  assert.deepEqual(r.ask, {
+    title: "구글을 Claude 로 모으는 것을 끌까요?",
+    msg: "앞으로 내 Claude 계정으로 구글 자료를 모으지 않아요.",
+    note: "이미 모은 자료는 남아요. Claude 안의 구글 연결은 그대로예요 — 그것까지 끊으려면 Claude 설정에서 해제해 주세요.",
+    btns: ["취소", "끄기"],
+  });
+  assert.deepEqual(r.stay, { calls: 0, drawer: true, confirm: false, link: true }, "[취소] 인데 보냈거나 서랍이 닫혔다");
+});
+t("K2 ★ 확인 → 그 길을 끄는 문으로 보낸다(app · provider · enabled:false) · 상세가 닫히고 칸이 «연결됨» 이 아니다 · 로그인 정보 해제는 부르지 않는다", () => {
+  const r = got("k1").after;
+  assert.deepEqual(r.calls, [{ app: "google", provider: "claude", enabled: false }]);
+  assert.equal(r.disconnects, 0, "지울 로그인 정보가 없는 길인데 해제 문을 불렀다");
+  assert.deepEqual({ drawer: r.drawer, hash: r.hash, start: r.start }, { drawer: false, hash: "#/connect", start: 0 }, "상세가 닫혀야 한다 · AI 에게 맡기지 않는다");
+  assert.ok(r.tile && !r.tile.startsWith("ok:"), `★ 껐는데 칸이 아직 연결됨이다 — ${r.tile}`);
+  assert.match(r.toast, /껐어요 — 내 Claude 계정으로 구글 자료를 모으지 않아요\. 이미 모은 자료는 남아요\./);
+});
+t("K3 ★ 끈 뒤 그 앱 상세 — «더 보기» 가 펴져 «내가 꺼 둔 길이에요» + [다시 켜기] · 누르면 다시 켜지고 칸이 «연결됨» 으로 돌아온다", () => {
+  const r = got("k1");
+  assert.equal(r.offView.open, true, "★ «더 보기» 가 접혀 있다 — 꺼 둔 사실과 [다시 켜기] 가 숨는다");
+  assert.equal(r.offView.st, "내가 꺼 둔 길이에요. 내 Claude 계정으로 Gmail 자료를 모으지 않아요.");
+  assert.equal(r.offView.bl, "다시 켜면 그때부터 이어서 모아요. 이미 모은 자료는 그대로 있어요.");
+  assert.deepEqual(r.offView.btns, ["다시 켜기"]);
+  assert.deepEqual(r.back.calls, [{ app: "google", provider: "claude", enabled: false }, { app: "google", provider: "claude", enabled: true }]);
+  assert.ok(String(r.back.tile).startsWith("ok:"), `다시 켰는데 칸이 연결됨이 아니다 — ${r.back.tile}`);
+});
+t("K4 ★ 계정 연결(OAuth)과 ai 길이 둘 다 있으면 종전 해제가 먼저다 — 글도 종전 그대로 · ai 길을 끄는 문은 부르지 않는다", () => {
+  const r = got("k4");
+  assert.equal(r.link, "연결 끊기");
+  assert.deepEqual(r.ask, { title: "Google 연결을 해제할까요?", msg: "AI가 이 앱을 내 계정으로 쓰지 못하게 됩니다.", note: "저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.", btns: ["취소", "연결 해제"] });
+  assert.deepEqual(r.disconnects, [{ server: "google" }]);
+  assert.equal(r.routeCalls, 0, "★ 종전 해제인데 ai 길을 끄는 문을 불렀다");
+});
+t("K5 끊을 것이 없는 연결된 칸(내 로그인 정보도 ai 길도 없음)에는 [연결 끊기] 가 서지 않는다", () => {
+  const r = got("k5");
+  assert.deepEqual({ drawer: r.drawer, dRe: r.dRe }, { drawer: true, dRe: true }, "서랍이 서지 않았다(시험 전제)");
+  assert.equal(r.link, false);
+});
+t("K6 다시 로그인이 필요한 Claude 길의 서랍에도 [연결 끊기] 가 선다", () => {
+  const r = got("k6");
+  assert.deepEqual(r, { drawer: true, link: "연결 끊기" }, JSON.stringify(r));
+});
+t("L2 ★ AI 계정 화면 — 로그인된 계정 칸에만 [로그아웃] · 확인 창이 멈추는 것과 남는 것을 말한다 · [취소] 는 보내지 않는다", () => {
+  const r = got("l2");
+  assert.equal(r.title, "AI 계정");
+  assert.deepEqual(r.before, [["Claude", ["다시 로그인", "로그아웃"]], ["ChatGPT", ["로그인"]]], "★ 로그인된 칸에 [로그아웃] 이 없거나, 로그인돼 있지 않은 칸에 섰다");
+  assert.deepEqual(r.ask, {
+    title: "Claude Code 에서 로그아웃할까요?",
+    msg: "이 계정으로 새 AI 세션을 열 수 없고, 이 로그인으로 하던 자료 가져오기 · 자료 정리가 멈춰요.",
+    note: "내 로그인 정보만 지워요 — 다시 로그인하면 이어져요.",
+    btns: ["취소", "로그아웃"],
+  });
+  assert.deepEqual(r.stay, { logouts: 0, still: true }, "[취소] 인데 로그아웃을 보냈다");
+  assert.equal(r.nativeConfirms, 0, "브라우저 기본 확인 창을 썼다 — 화면의 확인 창(무엇이 멈추는지 말하는 창)을 거쳐야 한다");
+});
+t("L3 ★ 확인 → 로그아웃 문으로 보내고 칸을 다시 그린다(그 칸의 [로그아웃] 이 사라진다) · 이 화면의 AI 줄도 다시 읽는다", () => {
+  const r = got("l2");
+  assert.deepEqual(r.logouts, [{ harness: "claude" }]);
+  assert.deepEqual(r.after, [["Claude", ["로그인"]], ["ChatGPT", ["로그인"]]], "★ 로그아웃했는데 칸이 그대로다(다시 그리지 않았다)");
+  assert.ok(r.aiReads >= 2, `표와 이 화면의 AI 줄을 다시 읽어야 한다 — 다시 읽은 횟수 ${r.aiReads}`);
+  assert.match(r.toast, /Claude Code 로그아웃됨/);
 });
 const q0 = (x) => String(x ?? "");
 //  원준 2026-12-11 — [폴더 고르기] 는 «파일이냐 폴더냐» 로 읽힌다. 한 번 올리기는 [폴더째 올리기], 계속 가져오기는 따로 선 «자동으로 가져올 폴더» 줄의 [폴더 경로 정하기].

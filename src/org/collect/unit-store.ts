@@ -40,6 +40,8 @@ import {
 import { unitEmbeddingText } from "./unit-find-plan.js";   // #4744 설명 벡터의 글(순수) — 바뀌었을 때만 다시 임베딩
 import { collectProviderOf, isCollectProvider, type CollectProvider } from "./run-provider.js";   // #5999 건강 칸의 제공자 축(순수)
 import { chatgptCollectEnabled } from "../store/member-ai-connectors.js";   // #5999 ChatGPT 길의 출시 스위치(담당 판정의 관문)
+import { loadAiOffRows } from "../store/connect-pref.js";   // #5999 구성원이 끈 «AI 계정으로 모으기»(담당 판정이 그 쌍을 건너뛴다)
+import { aiOffIndex, aiOffPairs, aiOffProvidersFor, type AiOffIndex } from "../connect-ai-off.js";
 
 type Q = Pick<pg.PoolClient, "query">;
 
@@ -344,17 +346,26 @@ export function unitCollectors(
   return rows.map(({ c }) => ({ id: c.id, enabled: c.enabled, broken: c.broken }));
 }
 
-function toPlanUnit(u: UnitRow, collectors: readonly CollectorInfo[]): PlanUnit {
+function toPlanUnit(u: UnitRow, collectors: readonly CollectorInfo[], off: AiOffIndex = NO_OFF): PlanUnit {
+  const connector = u.connector ?? connectorOfApp(u.app);
   return {
     id: u.id, route: u.route, state: u.state,
-    connector: u.connector ?? connectorOfApp(u.app),
+    connector,
     collector: null,
     collectors: isCollectorRoute(u.route) ? unitCollectors(u, collectors) : undefined,
     candidates: u.members.filter((m) => m.active)
-      .map((m) => ({ member_id: m.member_id, priority: m.priority, added_at: ms(m.added_at) ?? 0, verified: m.verified, ai: m.ai, seen_via: m.seen_via })),
+      .map((m) => {
+        //  (#5999) 이 사람이 이 단위의 앱을 모으지 않기로 한 제공자 — 끈 줄이 없으면 칸 자체를 싣지 않는다(종전 후보와 같은 모양).
+        const offVia = aiOffProvidersFor(off, m.member_id, { app: u.app, connector });
+        return {
+          member_id: m.member_id, priority: m.priority, added_at: ms(m.added_at) ?? 0, verified: m.verified, ai: m.ai, seen_via: m.seen_via,
+          ...(offVia.length ? { off_via: offVia } : {}),
+        };
+      }),
     visibility: u.visibility, owner: u.owner_member,
   };
 }
+const NO_OFF: AiOffIndex = new Set<string>();
 
 export interface PlannedUnits { units: UnitRow[]; plans: Map<number, UnitPlan>; idx: HealthIndex }
 
@@ -370,6 +381,26 @@ async function openProviders(units: readonly UnitRow[], q: Q): Promise<CollectPr
   return seen && (await chatgptCollectEnabled({ q })) ? ["chatgpt"] : [];
 }
 
+/**
+ * (#5999 · 2026-12-14) 구성원이 가져오기에서 끈 «내 AI 계정으로 모으기» — 담당 판정이 그 (구성원, 제공자) 쌍을 건너뛰게 색인으로 준다.
+ *  · AI 계정으로 모을 수 있는 후보(ai)가 하나도 없으면 **읽지 않는다** — 수집기만 있는 워크스페이스의 판정은 문장이 늘지 않는다.
+ *    후보가 있으면 문장 하나다(끈 줄이 없어도 — 없다는 것을 알려면 읽어야 한다). 캐시하지 않는다: 끄자마자 다음 판정부터 건너뛴다.
+ *  · 받은 q 로 읽는다 — openProviders 와 같은 까닭(단위 행을 잡은 트랜잭션 안에서 풀의 연결을 하나 더 집지 않는다).
+ *  · ★ 못 읽으면 **모으지 않는 쪽**이다(unread — planUnit 이 구성원 쌍을 모두 건너뛴다). «내 직접 사용»(tools_off)은 못 읽으면 열린
+ *    쪽이지만(편의 설정 — DB 순단 한 번에 모든 도구가 멈추는 쪽이 더 나쁘다), 이것은 «내 메일함을 모으지 마라» 는 뜻이다. 못 읽은 사이에
+ *    한 판이라도 모으면 되돌릴 수 없고, 안 모은 쪽은 다음 판정에 이어서 모으면 된다(읽은 위치는 그대로다).
+ */
+async function memberAiOff(units: readonly UnitRow[], q: Q): Promise<{ off: AiOffIndex; unread: boolean }> {
+  const members = [...new Set(units.flatMap((u) => u.members.filter((m) => m.active && m.ai).map((m) => m.member_id)))];
+  if (!members.length) return { off: NO_OFF, unread: false };
+  try {
+    return { off: aiOffIndex(aiOffPairs(await loadAiOffRows(q, members))), unread: false };
+  } catch (err) {
+    logger.error({ err: String(err) }, "[collect-unit] 구성원이 끈 «AI 계정으로 모으기» 설정을 읽지 못했다 — 이번 판정은 구성원 계정으로 모으지 않는다(fail-closed, #5999)");
+    return { off: NO_OFF, unread: true };
+  }
+}
+
 /** 단위들의 담당을 지금 기준으로 정한다(저장하지 않는다 — 담당은 늘 그 자리에서 다시 판정한다: 건강·수집기·구성원이 바뀌면 바로 따라간다). */
 export async function planUnits(units: UnitRow[], q: Q = itemsPool, now = Date.now()): Promise<PlannedUnits> {
   const members = [...new Set(units.flatMap((u) => u.members.map((m) => m.member_id)))];
@@ -378,9 +409,10 @@ export async function planUnits(units: UnitRow[], q: Q = itemsPool, now = Date.n
     units.some((u) => isCollectorRoute(u.route)) ? loadCollectors(q) : Promise.resolve([] as CollectorInfo[]),
   ]);
   const providers = await openProviders(units, q);
+  const { off, unread } = await memberAiOff(units, q);
   const idx = healthIndex(health);
   const plans = new Map<number, UnitPlan>();
-  for (const u of units) plans.set(u.id, planUnit(toPlanUnit(u, collectors), idx, { now, providers }));
+  for (const u of units) plans.set(u.id, planUnit(toPlanUnit(u, collectors, off), idx, { now, providers, ...(unread ? { prefUnread: true } : {}) }));
   return { units, plans, idx };
 }
 
