@@ -524,7 +524,7 @@ const meConnectRouteSet: Capability = {
   description:
     "내 AI 계정(Claude · ChatGPT)에 연결해 둔 앱으로 자료를 모으는 길(org_connect_status 의 ai 길)을 **나에게만** 켜고 끈다. " +
     "끄면 앞으로 내 그 AI 계정으로는 이 앱을 모으지 않는다 — 수집 단위의 담당에서 나를 건너뛰고(다른 사람 · 수집기가 볼 수 있으면 그쪽이 이어 모은다), " +
-    "수집 실행(collect_claude_run)도 이 앱으로는 뜨지 않는다. 이미 모은 자료 · 모으는 곳 · 읽은 위치는 그대로 남고, 다시 켜면 이어서 모은다. " +
+    "목록 · 수집 실행(collect_claude_run 의 listing · collect)도 이 앱으로는 뜨지 않는다(자료로 넣지 않는 점검 판 probe 는 막지 않는다). 이미 모은 자료 · 모으는 곳 · 읽은 위치는 그대로 남고, 다시 켜면 이어서 모은다. " +
     "AI 계정 안의 연결 자체(Claude 의 커넥터 · ChatGPT 의 앱)는 끊지 않는다 — 그것은 그 AI 의 설정에서 한다. " +
     "다른 구성원 · 워크스페이스 설정은 그대로다(워크스페이스 전체를 끄는 것은 관리자의 member_ai_connectors_policy_set). " +
     "지금 값은 org_connect_status 의 그 ai 길 — 꺼 두었으면 state=off · off_reason=member. 그 앱에 그 AI 계정의 길이 없으면 404. " +

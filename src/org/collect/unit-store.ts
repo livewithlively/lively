@@ -389,6 +389,8 @@ async function openProviders(units: readonly UnitRow[], q: Q): Promise<CollectPr
  *  · ★ 못 읽으면 **모으지 않는 쪽**이다(unread — planUnit 이 구성원 쌍을 모두 건너뛴다). «내 직접 사용»(tools_off)은 못 읽으면 열린
  *    쪽이지만(편의 설정 — DB 순단 한 번에 모든 도구가 멈추는 쪽이 더 나쁘다), 이것은 «내 메일함을 모으지 마라» 는 뜻이다. 못 읽은 사이에
  *    한 판이라도 모으면 되돌릴 수 없고, 안 모은 쪽은 다음 판정에 이어서 모으면 된다(읽은 위치는 그대로다).
+ *  · 트랜잭션 안(q 가 BEGIN 뒤의 연결 — unit-schedule.noteUnitRead)에서 이 문장이 실패하면 아래 catch 로 접어도 그 트랜잭션은 이미
+ *    깨져 있다: 뒤따르는 문장이 던지고 부른 쪽이 통째로 되돌린다(읽은 위치를 옮기지 않는다). 끝은 같은 쪽이다 — 모으지 않는다.
  */
 async function memberAiOff(units: readonly UnitRow[], q: Q): Promise<{ off: AiOffIndex; unread: boolean }> {
   const members = [...new Set(units.flatMap((u) => u.members.filter((m) => m.active && m.ai).map((m) => m.member_id)))];

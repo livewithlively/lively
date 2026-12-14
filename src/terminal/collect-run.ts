@@ -145,7 +145,8 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
  *    (unit-proof)가 빼므로 판에 실리지 않는다. 다른 앱의 단위는 그대로 모은다(끈 것은 그 앱 하나다).
  *  · 점검 판(probe)은 막지 않는다 — 자료로 넣지 않는 판이다(원문은 그 사람 홈에만).
  *  · ★ 설정을 못 읽으면 띄우지 않는다(503) — «끈 것 없음» 으로 접으면 꺼 둔 사람의 계정으로 모은다(connect-pref 머리말).
- *  기본 주기 틱(collect-schedule)도 이 문을 지난다 — 사람이 띄우든 서버가 띄우든 같은 판정이다.
+ *  기본 주기 틱(collect-schedule)도 이 문을 지나지만 앱을 정하지 않은 수집 실행이라 여기서 걸러지지 않는다 — 틱에서 끈 앱의 단위를 빼는 것은
+ *   담당 판정(planUnit 의 member_off)이다.
  */
 export async function refuseMemberOff(member: string, input: Pick<CollectRunStart, "mode" | "app">, provider: CollectProvider,
   q: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> } = itemsPool): Promise<void> {

@@ -302,13 +302,19 @@ const MEMBER_OFF_BLURB = '다시 켜면 그때부터 이어서 모아요. 이미
  *  끄기 전 확인은 부르는 쪽이 한다(v2/connect.ts appDisconnector) — 켜기는 묻지 않는다(잃는 것이 없다).
  */
 export async function setAiRoutes(a: Pick<ConnectAppIn, 'app' | 'label'>, routes: ReadonlyArray<Pick<RouteIn, 'kind' | 'provider'>>, on: boolean): Promise<boolean> {
+  let done = 0;
   try {
     for (const r of routes) {
       await api('/api/ui/me/connect/route', { method: 'POST', body: JSON.stringify({ app: a.app, provider: aiRouteProvider(r), enabled: on }) });
+      done++;
     }
     toast(aiOffToast(a.label, routes, on));
     return true;
-  } catch (e: any) { toast(`${on ? '다시 켜지' : '끄지'} 못했어요 — ${(e && e.message) || e}`, true); return false; }
+  } catch (e: any) {
+    //  두 길을 차례로 바꾸다 둘째에서 실패하면 첫째는 이미 바뀌었다 — 그렇게 말하고 true 를 돌려 부른 쪽이 화면을 다시 읽게 한다.
+    toast(`${done ? '일부만 ' : ''}${on ? '다시 켜지' : '끄지'} 못했어요 — ${(e && e.message) || e}`, true);
+    return done > 0;
+  }
 }
 
 /** (#5999) 내가 꺼 둔 길의 [다시 켜기] — 켜고 나면 화면을 다시 그린다(길 상태가 바뀐다). */
