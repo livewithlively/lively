@@ -10,7 +10,7 @@ import { logger } from "../log.js";
 import { servedAgentVersion } from "./agent-bundle.js";   // #1713 — 노드에게 알려줄 서빙 번들 지문(단일 출처)
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
 import {
-  NODE_WS_PATH, PROTO_VER, CLOSE_SELF_NODE, decodeChanFrame, parseMsg, nodeSessionVisible, projectNodeSession, nodeCaps, nodeHarnesses, NODE_BASELINE_OPS, NODE_BASELINE_HARNESSES,
+  NODE_WS_PATH, PROTO_VER, CLOSE_SELF_NODE, decodeChanFrame, parseMsg, nodeSessionVisible, projectNodeSession, nodeCaps, nodeHarnesses, harnessesFromUpdate, NODE_BASELINE_OPS, NODE_BASELINE_HARNESSES,
   type NodeToGwMsg, type GwToNodeMsg, type NodeOp, type NodeResources, type TaskDoneMsg,
 } from "./protocol.js";
 import { authNodeTokenDetailed, getNode, touchNode, appendNodeLinkEvent, type OrgNode } from "./store.js";
@@ -1065,6 +1065,18 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     void touchNode(c.node.id, { caps: [...c.caps] }).catch(() => { /* 비치명 — 다음 hello 가 다시 싣는다 */ });
     void Promise.resolve(nodeCapsHandler?.(c.node.id, [...c.caps])).catch((err) =>
       logger.warn({ err, node: c.node.id }, "노드 능력 후속 처리 실패(비치명 — 다음 재연결이 재시도)"));
+    return;
+  }
+  //  #6218 — hello 뒤 이 PC 에 AI 가 새로 깔렸다(앱의 처음 설정은 노드를 먼저 켜고 AI 를 나중에 깐다). hello 와 같은 규칙으로 받아
+  //   DB 미러까지 갱신한다 — 새 세션 칸(/terminal/config 의 nodes)은 연결이 아니라 DB(org_node.agent_harnesses)를 읽는다.
+  //   이게 없으면 노드가 다시 붙을 때까지 «셸만» 으로 남아 홈이 그 컴퓨터를 «AI를 못 찾음» 으로 잠갔다.
+  //  ⚠ 꼴이 틀린 알림은 아무것도 바꾸지 않는다(harnessesFromUpdate 머리말 — 기준선으로 읽으면 «모른다» 가 «둘 다 있다» 가 된다).
+  if (m.t === "harnesses") {
+    const next = harnessesFromUpdate(m.harnesses);
+    if (!next) return;
+    c.harnesses = next;
+    void touchNode(c.node.id, { harnesses: [...c.harnesses] }).catch(() => { /* 비치명 — 다음 hello 가 다시 싣는다 */ });
+    logger.info({ node: c.node.id, harnesses: c.harnesses }, "노드가 띄울 수 있는 AI 가 바뀌었다(연결 중 알림)");
     return;
   }
   if (m.t === "workerState") {
