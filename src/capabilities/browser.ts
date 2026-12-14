@@ -169,17 +169,19 @@ const browserStatus: Capability = {
         connected: true,
         computer: c.name,
         hosts: hosts.map((h) => ({ focused: h.focused, active_at: new Date(h.active_at).toISOString(), app: h.app, platform: h.platform, ...(h.silent ? { responding: false } : {}) })),
-        ...(pinned && pinned.id !== c.computer ? { moved_from: pinned.name } : {}),
+        //  이 세션이 쓰던 컴퓨터가 지금 없다 — 다음 명령은 남은 이 컴퓨터로 간다(그 컴퓨터가 방금 끊겼으면 몇 초 기다렸다가).
+        ...(pinned && pinned.id !== c.computer ? { note: `이 세션이 쓰던 «${pinned.name}» 의 데스크톱 앱이 지금 연결돼 있지 않습니다 — 다음 명령은 «${c.name}» 로 갑니다(그 브라우저엔 로그인이 없을 수 있습니다).` } : {}),
         ...tabsPart(tabsOf[0]),
       };
     }
-    const recent = Math.max(...computers.map((c) => c.active_at));
+    //  사람이 가장 최근에 만진 컴퓨터 하나(같은 시각이면 앞의 것) — 둘이 같이 «최근» 이면 AI 가 고를 수 없다.
+    const recentId = computers.reduce((best, c) => (c.active_at > best.active_at ? c : best), computers[0]).computer;
     const rows = computers.map((c, i) => {
       const t = tabsPart(tabsOf[i]);
       return {
         computer: c.name,
         ai_uses: !!target && target.computer === c.computer,
-        human_recent: c.active_at === recent,
+        human_recent: c.computer === recentId,
         human_active_at: new Date(c.active_at).toISOString(),
         ...(c.node ? { node: c.node } : {}),
         app: c.app, platform: c.platform,

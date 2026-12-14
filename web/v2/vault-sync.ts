@@ -9,22 +9,10 @@
 //   서버에 없거나 다른 메타를 올린다. 이 컴퓨터에 로그인을 저장했다는 것이 곧 이 컴퓨터를 암호 관리에 쓰겠다는 뜻이다.
 //  값은 이 화면을 지나지 않는다 — 앱이 준 메타(값 없음)와 서명만 다룬다.
 import { localVault, registerLocalMeta, vaultBridge, vapi } from './vault-api.js';
-import { type ServerItemLike, toUpload } from '../lib/vault-sync-plan.js';
+import { type ServerItemLike, type SyncResult, syncWith } from '../lib/vault-sync-plan.js';
 
 export interface VaultStateLike { me: string; this_device: string | null; items: ServerItemLike[]; tombstones?: string[] }
-export interface SyncResult {
-  /** 이 컴퓨터에 저장된(이 사람 · 이 워크스페이스) 로그인 수 */
-  local: number;
-  /** 이번에 서버 목록에 올린 수 */
-  uploaded: number;
-  /** 이 컴퓨터를 이번에 새로 연결했나 */
-  connectedNow: boolean;
-  /** 끝난 뒤 이 컴퓨터가 연결돼 있나 */
-  connected: boolean;
-  /** 올리지 못한 수 */
-  failed: number;
-  error?: string;
-}
+export type { SyncResult };
 
 /**
  * 이 컴퓨터를 [연결된 컴퓨터]에 올린다 — 이미 올라가 있으면 그대로(서버가 existed 로 답한다).
@@ -48,30 +36,17 @@ const KEPT_KEY = 'lively.vault.keptDrops';
 function keptDrops(): Set<string> { try { return new Set(JSON.parse(localStorage.getItem(KEPT_KEY) || '[]') as string[]); } catch { return new Set(); } }
 
 /**
- * 이 컴퓨터의 로그인(메타)을 서버 목록과 맞춘다. 이 컴퓨터에 로그인이 있는데 연결 전이면 먼저 연결한다.
- *  st — 이미 받아 둔 상태(암호 관리 화면). 없으면 받는다. 이 컴퓨터에 로그인이 하나도 없으면 아무것도 하지 않는다(연결도 안 한다).
+ * 이 컴퓨터의 로그인(메타)을 서버 목록과 맞춘다. 이 컴퓨터에 로그인이 있는데 연결 전이면 먼저 연결한다(판정은 lib/vault-sync-plan.ts syncWith).
+ *  given — 이미 받아 둔 상태(암호 관리 화면). 없으면 받는다. 이 컴퓨터에 로그인이 하나도 없으면 아무것도 하지 않는다(연결도 안 한다).
  */
 export async function syncThisComputer(member: string, given?: VaultStateLike): Promise<SyncResult> {
   const v = localVault();
-  const out: SyncResult = { local: 0, uploaded: 0, connectedNow: false, connected: false, failed: 0 };
-  if (!v?.local || !member) return out;
-  const mine = await v.local({ member });
-  if (!mine?.ok || !Array.isArray(mine.items)) { out.error = mine?.error || '이 컴퓨터의 로그인 목록을 읽지 못했습니다'; return out; }
-  out.local = mine.items.length;
-  let st: VaultStateLike = given ?? await vapi('/api/ui/vault/state');
-  out.connected = !!st.this_device;
-  if (!out.local) return out;
-  if (!out.connected) {
-    try { await connectThisComputer(member); }
-    catch (e) { out.error = (e as Error)?.message || String(e); return out; }
-    out.connectedNow = true;
-    st = await vapi('/api/ui/vault/state');
-    out.connected = !!st.this_device;
-    if (!out.connected) { out.error = '컴퓨터를 연결했지만 서버가 이 컴퓨터의 서명을 아직 알아보지 못했습니다 — 화면을 새로 고쳐 보세요'; return out; }
-  }
-  for (const { meta, sig } of toUpload(mine.items, st.items, st.tombstones || [], keptDrops())) {
-    try { await registerLocalMeta(meta, sig); out.uploaded++; }
-    catch (e) { out.failed++; out.error = out.error || (e as Error)?.message || String(e); }
-  }
-  return out;
+  if (!v?.local || !member) return { local: 0, uploaded: 0, connectedNow: false, connected: false, failed: 0 };
+  return syncWith({
+    local: () => v.local!({ member }),
+    state: () => vapi('/api/ui/vault/state'),
+    connect: () => connectThisComputer(member),
+    upload: (meta, sig) => registerLocalMeta(meta, sig),
+    kept: keptDrops(),
+  }, given);
 }

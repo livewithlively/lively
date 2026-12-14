@@ -197,8 +197,11 @@ export interface RelayOpts {
   newId?: () => string;
 }
 
-/** 기억할 «세션이 쓰는 컴퓨터» 수의 상한 — 넘으면 가장 오래 안 쓴 것부터 잊는다(잊은 세션은 다음 명령이 다시 고른다). */
-export const MAX_PINS = 5_000;
+/** 한 사람이 기억해 둘 «세션이 쓰는 컴퓨터» 수의 상한 — 넘으면 그 사람의 가장 오래 안 쓴 세션부터 잊는다(잊은 세션은 다음 명령이 다시 고른다).
+ *  사람마다 따로 센다 — 한 사람의 세션이 많아도 남의 세션 기억을 밀어내지 않는다(격리 리뷰 2026-12-14). */
+export const MAX_PINS_PER_KEY = 1_000;
+/** 기억해 둘 사람(열쇠) 수의 상한 — 넘으면 가장 오래 안 쓴 사람의 기억부터 잊는다. */
+export const MAX_KEYS = 20_000;
 
 /** 고른 컴퓨터의 앱이 방금 끊겼으면(다시 실리는 중) 이만큼 안에서는 다시 붙기를 기다린다 — 그 사이 명령이 다른 컴퓨터로 새지 않게(#6211). */
 export const RECENT_GONE_MS = 30_000;
@@ -219,14 +222,14 @@ export class BrowserRelay {
   /**
    * (사람 열쇠 + 세션) → 그 세션이 쓰는 컴퓨터 id(#6211). 첫 명령이 간 컴퓨터, 또는 AI 가 computer 로 고른 컴퓨터다.
    *  다음 명령은 사람이 어느 창을 앞에 두든 그 컴퓨터로 간다 — 바뀌는 것은 AI 가 다른 컴퓨터를 고를 때뿐이다.
-   *  Map 삽입 순서 = 최근에 쓴 순서(쓸 때마다 지웠다 다시 넣는다) — 상한을 넘으면 앞에서부터 잊는다.
+   *  사람 열쇠 → (세션 → 컴퓨터 id). Map 삽입 순서 = 최근에 쓴 순서(쓸 때마다 지웠다 다시 넣는다) — 상한을 넘으면 앞에서부터 잊는다.
    */
-  private pins = new Map<string, string>();
+  private pins = new Map<string, Map<string, string>>();
   /** 사람 열쇠 → AI 가 마지막으로 쓴 컴퓨터 id — 새 세션의 첫 명령이 «그동안 AI 가 일하던 컴퓨터» 로 가게(#6211). */
   private lastUsed = new Map<string, string>();
-  /** 컴퓨터 id → 마지막으로 안 이름 — 그 컴퓨터가 끊긴 뒤에도 안내 문구에 이름을 쓴다. */
+  /** (사람 열쇠 + 컴퓨터 id) → 마지막으로 안 이름 — 그 컴퓨터가 끊긴 뒤에도 안내 문구에 이름을 쓴다. 사람마다 따로다(남의 화면이 같은 id 를 대도 섞이지 않게). */
   private known = new Map<string, string>();
-  /** 컴퓨터 id → 그 컴퓨터의 마지막 화면이 끊긴 시각 — 다시 실리는 중인지 가른다(RECENT_GONE_MS). */
+  /** (사람 열쇠 + 컴퓨터 id) → 그 컴퓨터의 마지막 화면이 끊긴 시각 — 다시 실리는 중인지 가른다(RECENT_GONE_MS). */
   private goneAt = new Map<string, number>();
   /** 화면이 붙거나 컴퓨터를 알릴 때 깨울 기다림들. */
   private waiters = new Set<() => void>();
@@ -273,9 +276,10 @@ export class BrowserRelay {
     if (!h) return;
     this.hosts.delete(id);
     if (h.computer && !this.keyHosts(h.key).some((x) => computerOf(x) === computerOf(h))) {
-      this.goneAt.delete(computerOf(h));
-      this.goneAt.set(computerOf(h), this.now());
-      trim(this.goneAt, MAX_PINS);
+      const gk = pairKey(h.key, computerOf(h));
+      this.goneAt.delete(gk);
+      this.goneAt.set(gk, this.now());
+      trim(this.goneAt, MAX_KEYS);
     }
     if (reason !== "closed") { try { h.end(); } catch { /* 이미 닫혔다 */ } }
     for (const [cid, p] of this.pending) {
@@ -298,7 +302,12 @@ export class BrowserRelay {
     if (st.computer !== undefined) {
       //  컴퓨터 id 는 처음 안 값을 지킨다 — 한 화면이 도중에 다른 컴퓨터라고 말을 바꿔 남의 세션이 고른 컴퓨터로 끼어들지 못하게.
       const c = cleanComputer(st.computer);
-      if (c && (!h.computer || h.computer.id === c.id)) { h.computer = c; this.remember(h); this.wake(); }
+      if (c && (!h.computer || h.computer.id === c.id)) {
+        //  컴퓨터 표시를 처음 알렸다 — 그때까지 이 화면 id 로 묶어 둔 기억(AI 가 이 화면을 골랐던 세션)을 컴퓨터 id 로 옮긴다.
+        //   안 옮기면 그 세션의 컴퓨터가 «없는 컴퓨터» 가 되어 다음 명령이 computer_gone 으로 끝난다(격리 리뷰 2026-12-14 2번).
+        if (!h.computer) this.rename(h.key, h.id, c.id);
+        h.computer = c; this.remember(h); this.wake();
+      }
     }
     return true;
   }
@@ -322,8 +331,8 @@ export class BrowserRelay {
   /** 이 세션이 고른 컴퓨터(#6211) — { id, name }. 아직 고르지 않았으면 null. 그 컴퓨터가 지금 연결돼 있지 않아도 돌려준다. */
   pinnedComputer(key: string, session: string | null): { id: string; name: string } | null {
     if (!session) return null;
-    const id = this.pins.get(pinKey(key, session));
-    return id ? { id, name: this.known.get(id) ?? id } : null;
+    const id = this.pins.get(key)?.get(session);
+    return id ? { id, name: this.known.get(pairKey(key, id)) ?? id } : null;
   }
 
   /**
@@ -467,17 +476,17 @@ export class BrowserRelay {
       }
       return { ok: true, order: ranked.filter((h) => computerOf(h) === id), peek: false };
     }
-    const pinned = session ? this.pins.get(pinKey(key, session)) : undefined;
+    const pinned = session ? this.pins.get(key)?.get(session) : undefined;
     if (pinned) {
       const mine = ranked.filter((h) => computerOf(h) === pinned);
       if (mine.length) return { ok: true, order: mine, peek: false };
       //  방금 끊겼다 — 화면을 다시 싣는 중일 수 있다. 잠깐 기다린다(send).
-      const gone = this.goneAt.get(pinned) ?? 0;
+      const gone = this.goneAt.get(pairKey(key, pinned)) ?? 0;
       if (!want.noWait && gone && this.now() - gone < RECENT_GONE_MS) return { ok: false, wait: pinned };
       //  연결된 컴퓨터가 하나뿐이면 고를 것이 없다 — 그 컴퓨터로 옮기고 옮겼다고 알린다(결과의 moved_from).
-      if (namedComputers(ranked).length === 1) return { ok: true, order: ranked, peek: false, movedFrom: this.known.get(pinned) ?? pinned };
+      if (namedComputers(ranked).length === 1) return { ok: true, order: ranked, peek: false, movedFrom: this.known.get(pairKey(key, pinned)) ?? pinned };
       return { ok: false, error: new BrowserRelayError("computer_gone",
-        `이 세션이 쓰던 컴퓨터(«${this.known.get(pinned) ?? pinned}»)의 데스크톱 앱이 지금 연결돼 있지 않습니다 — 꺼졌거나 다시 실리는 중입니다(몇 초 뒤 다시 해 보세요). ` +
+        `이 세션이 쓰던 컴퓨터(«${this.known.get(pairKey(key, pinned)) ?? pinned}»)의 데스크톱 앱이 지금 연결돼 있지 않습니다 — 꺼졌거나 다시 실리는 중입니다(몇 초 뒤 다시 해 보세요). ` +
         `다른 컴퓨터를 쓰려면 computer 에 이름을 주세요 — 지금 연결된 컴퓨터: ${this.namesOf(ranked)}. 사이트 로그인은 컴퓨터마다 따로입니다.`) };
     }
     return { ok: true, order: ranked, peek: false };
@@ -493,19 +502,31 @@ export class BrowserRelay {
     const c = computerOf(h);
     this.lastUsed.delete(key);
     this.lastUsed.set(key, c);
-    trim(this.lastUsed, MAX_PINS);
+    trim(this.lastUsed, MAX_KEYS);
     if (!session) return;
-    const pk = pinKey(key, session);
-    this.pins.delete(pk);
-    this.pins.set(pk, c);
-    trim(this.pins, MAX_PINS);
+    let mine = this.pins.get(key);
+    if (mine) this.pins.delete(key);
+    else mine = new Map();
+    this.pins.set(key, mine);
+    trim(this.pins, MAX_KEYS);
+    mine.delete(session);
+    mine.set(session, c);
+    trim(mine, MAX_PINS_PER_KEY);
+  }
+
+  /** 화면 id 로 적어 둔 기억을 컴퓨터 id 로 옮긴다(그 화면이 컴퓨터 표시를 처음 알렸을 때). */
+  private rename(key: string, from: string, to: string): void {
+    if (from === to) return;
+    const mine = this.pins.get(key);
+    if (mine) for (const [s, c] of mine) if (c === from) mine.set(s, to);
+    if (this.lastUsed.get(key) === from) this.lastUsed.set(key, to);
   }
 
   private remember(h: Host): void {
-    const c = computerOf(h);
-    this.known.delete(c);
-    this.known.set(c, displayName(h));
-    trim(this.known, MAX_PINS);
+    const k = pairKey(h.key, computerOf(h));
+    this.known.delete(k);
+    this.known.set(k, displayName(h));
+    trim(this.known, MAX_KEYS);
   }
 
   /** 이름 · id · 노드로 컴퓨터를 찾는다 — 대소문자 무시 · 같으면 그것, 아니면 하나로만 걸리는 부분 일치. */
@@ -569,7 +590,8 @@ export interface SendCmd {
   host?: string | null;
 }
 
-const pinKey = (key: string, session: string): string => `${key}\u0000${session}`;
+/** (사람 열쇠 + 컴퓨터 id) — 사람마다 따로 적는 칸의 열쇠. */
+const pairKey = (key: string, id: string): string => `${key}\u0000${id}`;
 function trim(m: Map<string, unknown>, max: number): void {
   while (m.size > max) { const first = m.keys().next().value; if (first === undefined) break; m.delete(first); }
 }

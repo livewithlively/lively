@@ -13,7 +13,14 @@
 //   W1 ★ 화면 배선 — 스트림 주소와 상태 보고에 컴퓨터 표시를 싣고, 페이지가 열린 탭의 세션만 «그 세션 탭» 으로 알린다
 //   W2 ★ 자동 묻기 배선 — 저장 메타 올리기가 막히면 삼키지 않고 이 컴퓨터를 연결해 다시 올린다 · 켜질 때 한 번 올린다
 //   W3 ★ 암호 관리 화면 — 연결 전 컴퓨터여도 이 컴퓨터의 로그인을 맞춘다(연결하고 올린다)
-//   W4 ★ AI 의 저장 부탁(save_login) — 연결 전 컴퓨터면 거절하지 않고 먼저 연결한다
+//   W4 ★ AI 의 저장 부탁(save_login) — 연결 전 컴퓨터여도 저장 창은 띄우고, 사람이 [저장]한 **뒤에만** 연결한다(부탁만으로는 연결하지 않는다)
+//   S1 ★ 이 컴퓨터에 로그인이 없으면 연결하지 않는다(저절로 연결하는 근거는 «사람이 이 컴퓨터에 저장했다» 뿐)
+//   S2 ★ 로그인이 있고 연결 전이면 연결한 뒤 서버에 없는 것만 올린다
+//   S3 연결이 거절되면(토큰으로만 로그인한 앱 등) 올리지 않고 까닭과 로그인 수를 돌려준다
+//   S4 ★ 서버 목록을 못 받아도 로그인 수는 잃지 않는다(사람에게 «N개가 목록에 없다» 를 말할 수 있게)
+//   S5 이미 연결된 컴퓨터면 연결하지 않고 다른 것만 올린다
+//   S6 하나를 못 올려도 나머지는 올리고, 못 올린 수와 첫 까닭을 돌려준다
+//   S7 받아 둔 목록(given)이 있으면 처음엔 다시 받지 않는다 · 앱 목록을 못 읽으면 아무것도 안 한다
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -87,9 +94,71 @@ const pw = code(read("web/v2/passwords.ts"));
 const syncFn = /async function syncLocal\([\s\S]*?\n\}/.exec(pw)?.[0] ?? "";
 ok(!/if \(!v\?\.local \|\| !st\.this_device\) return;/.test(syncFn) && /if \(!st\.this_device\) \{\s*const r = await syncThisComputer\(st\.me, st\)/.test(syncFn), "W3 ★ 연결 전 컴퓨터에서도 이 컴퓨터의 로그인을 맞춘다");
 const save = /async function opSaveLogin\([\s\S]*?\n\}/.exec(host)?.[0] ?? "";
-ok(/if \(!keys\.includes\(me\.key_id\)\) \{\s*try \{ await connectThisComputer\(/.test(save), "W4 ★ 연결 전 컴퓨터면 먼저 연결한다");
-const sync = code(read("web/v2/vault-sync.ts"));
-ok(/if \(!out\.local\) return out;/.test(sync) && sync.indexOf("if (!out.local) return out;") < sync.indexOf("await connectThisComputer(member)"), "W3 이 컴퓨터에 로그인이 없으면 연결하지 않는다(연결은 그 컴퓨터에 저장했을 때만 저절로)");
+const atSave = save.indexOf("await v.save(");
+const atConnect = save.indexOf("await connectThisComputer(");
+const atSavedCheck = save.indexOf("if (r?.outcome !== 'saved'");
+ok(atSave > 0 && atConnect > atSave && atConnect > atSavedCheck && atSavedCheck > atSave, "W4 ★ 연결은 사람이 [저장]한 뒤에만(저장 창 앞에서 연결하지 않는다)", { atSave, atSavedCheck, atConnect });
+ok(save.split("connectThisComputer(").length === 2, "W4 연결을 부르는 자리는 하나뿐이다", save.split("connectThisComputer(").length - 1);
+ok(/if \(!connected\) \{\s*try \{ await connectThisComputer\(/.test(save), "W4 이미 연결된 컴퓨터면 연결하지 않는다");
+
+//  ── S. 맞추기 흐름(syncWith — 가짜 다리) ──
+if (typeof P.syncWith === "function") {
+  const meta = (id, title = "깃허브") => ({ id, title, hosts: ["github.com"], fields: ["password"], ai_policy: "always" });
+  const row = (id, title = "깃허브") => ({ id, store: "device", title, hosts: ["github.com"], fields: ["password"], ai_policy: "always" });
+  const rig = (o = {}) => {
+    const log = [];
+    let connected = !!o.connected;
+    const deps = {
+      local: async () => { log.push("local"); if (o.localThrows) throw new Error("앱 다리 실패"); return o.local ?? { ok: true, items: [] }; },
+      state: async () => { log.push("state"); if (o.stateThrows) throw new Error("사람만 열 수 있습니다"); return { this_device: connected ? "k1" : null, items: o.items ?? [], tombstones: o.tombstones ?? [] }; },
+      connect: async () => { log.push("connect"); if (o.connectThrows) throw new Error("새 컴퓨터 등록은 웹에 로그인한 화면에서만 합니다"); connected = o.connectWorks !== false; return { existed: false }; },
+      upload: async (m) => { log.push(`up:${m.id}`); if ((o.failIds ?? []).includes(m.id)) throw new Error(`올리기 실패 ${m.id}`); return {}; },
+      kept: new Set(o.kept ?? []),
+    };
+    return { deps, log };
+  };
+  {
+    const { deps, log } = rig({ local: { ok: true, items: [] } });
+    const r = await P.syncWith(deps);
+    eq([r.local, r.connectedNow, r.uploaded, log.includes("connect")], [0, false, 0, false], "S1 ★ 로그인이 없으면 연결하지 않는다");
+  }
+  {
+    const items = [{ meta: meta("vi_a"), sig: "sa" }, { meta: meta("vi_b"), sig: "sb" }];
+    const { deps, log } = rig({ local: { ok: true, items }, items: [row("vi_b")] });
+    const r = await P.syncWith(deps);
+    eq({ local: r.local, connectedNow: r.connectedNow, connected: r.connected, uploaded: r.uploaded, failed: r.failed }, { local: 2, connectedNow: true, connected: true, uploaded: 1, failed: 0 }, "S2 ★ 연결한 뒤 서버에 없는 것만 올린다");
+    eq(log, ["local", "state", "connect", "state", "up:vi_a"], "S2 순서 — 목록 · 연결 · 다시 목록 · 올리기");
+  }
+  {
+    const { deps, log } = rig({ local: { ok: true, items: [{ meta: meta("vi_a"), sig: "sa" }] }, connectThrows: true });
+    const r = await P.syncWith(deps);
+    ok(r.local === 1 && r.uploaded === 0 && /웹에 로그인한 화면/.test(r.error ?? "") && !log.some((x) => x.startsWith("up:")), "S3 연결이 거절되면 올리지 않고 까닭과 로그인 수를 준다", r);
+  }
+  {
+    const { deps } = rig({ local: { ok: true, items: [{ meta: meta("vi_a"), sig: "sa" }, { meta: meta("vi_b"), sig: "sb" }] }, stateThrows: true });
+    const r = await P.syncWith(deps);
+    ok(r.local === 2 && /사람만/.test(r.error ?? ""), "S4 ★ 서버 목록을 못 받아도 로그인 수를 잃지 않는다", r);
+  }
+  {
+    const { deps, log } = rig({ connected: true, local: { ok: true, items: [{ meta: meta("vi_a", "새 이름"), sig: "sa" }, { meta: meta("vi_b"), sig: "sb" }] }, items: [row("vi_a"), row("vi_b")] });
+    const r = await P.syncWith(deps);
+    ok(!log.includes("connect") && r.uploaded === 1 && log.includes("up:vi_a") && !log.includes("up:vi_b"), "S5 이미 연결됐으면 연결하지 않고 다른 것만 올린다", { r, log });
+  }
+  {
+    const items = [{ meta: meta("vi_a"), sig: "sa" }, { meta: meta("vi_b"), sig: "sb" }, { meta: meta("vi_c"), sig: "sc" }];
+    const { deps } = rig({ connected: true, local: { ok: true, items }, failIds: ["vi_a"] });
+    const r = await P.syncWith(deps);
+    ok(r.uploaded === 2 && r.failed === 1 && /vi_a/.test(r.error ?? ""), "S6 하나를 못 올려도 나머지는 올린다", r);
+  }
+  {
+    const { deps, log } = rig({ connected: true, local: { ok: true, items: [{ meta: meta("vi_a"), sig: "sa" }] } });
+    const r = await P.syncWith(deps, { this_device: "k1", items: [], tombstones: [] });
+    ok(!log.includes("state") && r.uploaded === 1, "S7 받아 둔 목록이 있으면 다시 받지 않는다", { r, log });
+    const bad = rig({ local: { ok: false, error: "키체인을 열지 못했습니다" } });
+    const r2 = await P.syncWith(bad.deps);
+    ok(r2.local === 0 && /키체인/.test(r2.error ?? "") && bad.log.join() === "local", "S7 앱 목록을 못 읽으면 아무것도 안 한다", { r2, log: bad.log });
+  }
+}
 
 console.log(`\n${pass} 통과 · ${fail} 실패`);
 if (fail) process.exit(1);

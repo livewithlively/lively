@@ -22,7 +22,7 @@ import {
   dialogAnswer, dialogHeadText, dialogOpenedNote, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
 import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
 import { localVault, registerLocalMeta, vaultBridge } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
-import { connectThisComputer } from './vault-sync.js';   // #6211 — 저장 창을 띄우기 전에 이 컴퓨터를 [연결된 컴퓨터]에
+import { connectThisComputer } from './vault-sync.js';   // #6211 — 사람이 저장 창에서 [저장]한 뒤 이 컴퓨터를 [연결된 컴퓨터]에
 import { type ComputerMark, COMPUTER_STORE_KEY, computerIdFrom, computerQuery, computerReport, mergeComputer, newComputerId } from './browser-computer.js';   // #6211
 import { featureOn } from '../lib/state.js';
 import { sessionRoute } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
@@ -337,18 +337,14 @@ async function opSaveLogin(S: string, a: Record<string, any>): Promise<Record<st
   if (!v?.save) {
     return { outcome: 'refused', reason: '이 데스크톱 앱은 «이 컴퓨터에 로그인 저장» 이 들어가기 전 판입니다 — 사람에게 앱을 새 버전으로 다시 시작해 달라고 하거나, browser_handoff 로 직접 로그인을 부탁하세요.' };
   }
-  //  이 컴퓨터가 [암호 관리]에 연결돼 있어야 한다 — 아니면 사람은 «저장했습니다» 를 보는데 서버는 그 서명을 받지 않는다(격리 리뷰 1번).
-  //   (#6211) 연결 전이면 먼저 연결한다 — 사람이 로그인한 이 화면의 세션으로만 된다(서버 문). 종전엔 거절만 해서, 사람이 연결 단추를
-  //   눌러 본 적 없는 컴퓨터에서는 저장이 늘 막히거나(이 길) 서버 목록에 안 올라간 채 그 컴퓨터에만 남았다(자동 묻기 길).
+  //  이 컴퓨터가 [암호 관리]에 연결돼 있어야 서버가 저장 결과(서명 메타)를 받는다(격리 리뷰 2026-12-06 1번).
+  //   (#6211) 연결 전이어도 저장 창은 띄운다 — 그리고 사람이 창에서 [저장]을 누른 **뒤에만** 이 컴퓨터를 연결한다(아래).
+  //   연결은 동의가 있어야 한다: AI 의 부탁만으로는 연결하지 않는다(격리 리뷰 2026-12-14 막음 1번 — 부탁이 오자마자 연결하면
+  //   사람이 아무것도 누르지 않았는데 이 컴퓨터가 [연결된 컴퓨터]에 오른다). 사람이 이 컴퓨터에 로그인을 저장했다는 것이 그 동의다.
   const keys: string[] = Array.isArray(a.keys) ? a.keys.map(String) : [];
   const me = await v.identity().catch(() => null);
   if (!me?.ok || !me.key_id) return { outcome: 'failed', reason: '이 컴퓨터의 암호 관리 열쇠를 열지 못했습니다 — ' + (me?.error || '키체인을 확인하세요') };
-  if (!keys.includes(me.key_id)) {
-    try { await connectThisComputer(String(a.member || '')); }
-    catch (e) {
-      return { outcome: 'refused', reason: '지금 이 컴퓨터는 [암호 관리]에 연결돼 있지 않고, 연결하지 못했습니다 — ' + ((e as Error)?.message || String(e)) + ' 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 연결한 뒤에 저장할 수 있습니다. 그 전에는 browser_handoff.' };
-    }
-  }
+  const connected = keys.includes(me.key_id);
   const t = pickTab(S, a.tab, false);
   let site = '';
   try { site = new URL(t.url).host; } catch { /* about:blank — 메인이 거절한다 */ }
@@ -369,6 +365,15 @@ async function opSaveLogin(S: string, a: Record<string, any>): Promise<Record<st
   catch (e) { return { outcome: 'failed', reason: (e as Error)?.message || String(e) }; }
   if (r?.outcome === 'declined') saveDeclinedAt.set(hold, Date.now());
   if (r?.outcome !== 'saved' || !r.meta || !r.sig) return { outcome: r?.outcome || 'failed', reason: r?.reason || null };
+  //  사람이 [저장]했다 — 이제(이때만) 연결 전 컴퓨터를 연결한다. 못 하면 값은 이 컴퓨터에 남았고 목록에는 못 올랐다고 그대로 알린다.
+  if (!connected) {
+    try { await connectThisComputer(String(a.member || '')); }
+    catch (e) {
+      const why = (e as Error)?.message || String(e);
+      toast(`이 컴퓨터에 저장했지만 [암호 관리] 목록에는 올리지 못했습니다 — ${why}`, true);
+      return { outcome: 'failed', reason: `사람이 이 컴퓨터에 저장했지만, 이 컴퓨터를 [암호 관리]에 연결하지 못해 목록에 올리지 못했습니다 — ${why} 사람에게 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해 달라고 하세요(연결하면 저장해 둔 로그인이 목록에 오릅니다). 그 전에는 browser_handoff.` };
+    }
+  }
   try { await registerLocalMeta(r.meta, r.sig); } catch { /* 서버 도구가 다시 올린다 · 암호 관리 화면을 열면 다시 올린다 */ }
   toast(r.where ? `저장했습니다 — ${r.where}` : '로그인을 저장했습니다');
   //  값은 없다 — 메타 · 서명 · 그 컴퓨터 이름만 서버 도구로 돌려보낸다(도구가 서명을 다시 확인한다).

@@ -176,7 +176,8 @@ const browserFillSecret: Capability = {
       await refuse(409, "no_device", "값을 받을 기기가 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 합니다. 등록 전에는 browser_handoff 로 사람에게 입력을 부탁하세요.");
     }
     //  (#6211) 명령이 갈 컴퓨터를 먼저 본다 — 그 컴퓨터에서 넣을 수 없는 로그인이면 화면에 보내기 전에 «어느 컴퓨터에서» 를 알려 준다.
-    //   (모르는 경우 — 옛 화면이라 컴퓨터 열쇠를 안 알렸거나 고를 컴퓨터가 없음 — 는 종전대로 화면이 판정한다.)
+    //   모르면 판정하지 않고 종전대로 화면(데스크톱 앱)이 판정한다 — 옛 화면이라 열쇠 번호를 안 알렸거나, 고를 컴퓨터가 없거나,
+    //   이 세션의 컴퓨터가 방금 끊겨 다시 붙기를 기다리는 중일 때(pick 이 null — 그 뒤 하나 남은 컴퓨터로 옮겨 가도 앱이 제 파일로 거절한다).
     const target = browserRelay.pick(relayKey(currentTenant()?.slug, member), session, input.computer ?? null);
     const verdict = fillPlace(item, target, devices.map((d) => d.key_id), browserRelay.hostsFor(relayKey(currentTenant()?.slug, member)), new Map(devices.map((d) => [d.key_id, d.label])));
     if (verdict) await refuse(409, verdict.reason, verdict.message);
@@ -262,13 +263,14 @@ const vaultSaveAsk: Capability = {
     await requireVaultOn();
     const member = memberOf(user);
     if (!ctx?.session) throw new HttpError(400, "vault_save_ask 는 세션 안에서만 부를 수 있습니다 — 저장 창은 그 세션을 보는 사람의 데스크톱 앱에 뜹니다.");
-    //  연결된 컴퓨터가 아직 없어도 묻는다(#6211) — 화면(web/v2/browser-host.ts opSaveLogin)이 저장 창을 띄우기 전에 이 컴퓨터를
-    //   [연결된 컴퓨터]에 올린다(사람이 로그인한 화면의 세션으로만 — 서버 문은 그대로다). 못 올리면 화면이 왜 못 하는지 돌려준다.
+    //  연결된 컴퓨터가 아직 없어도 묻는다(#6211) — 화면(web/v2/browser-host.ts opSaveLogin)이 저장 창을 띄우고, 사람이 [저장]한 **뒤에만**
+    //   이 컴퓨터를 [연결된 컴퓨터]에 올린다(사람이 로그인한 화면의 세션으로만 — 서버 문은 그대로다). AI 의 부탁만으로는 연결하지 않는다.
+    //   못 올리면 화면이 왜 못 했는지 돌려준다(값은 그 컴퓨터에 남는다).
     const devices = await listDevices(member, { active: true });
     const w = input.wait_seconds ?? 300;
     const out = (await browserRun(user, ctx, "save_login", {
       ...(input.title ? { title: input.title } : {}), ...(input.message ? { message: input.message } : {}), ...(input.tab ? { tab: input.tab } : {}), member,
-      //  연결된(끊기지 않은) 컴퓨터의 열쇠 번호 — 화면이 «지금 이 컴퓨터가 그중 하나인가» 를 보고 아니면 먼저 연결한다.
+      //  연결된(끊기지 않은) 컴퓨터의 열쇠 번호 — 화면이 «지금 이 컴퓨터가 그중 하나인가» 를 보고, 아니면 사람이 [저장]한 뒤 연결한다.
       keys: devices.map((d) => d.key_id),
       ...(input.computer ? { computer: input.computer } : {}),
     }, (w + 20) * 1_000)) as Record<string, unknown>;
