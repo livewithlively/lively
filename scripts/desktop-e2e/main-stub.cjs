@@ -67,18 +67,21 @@ if (process.versions.electron && process.type === "browser") {
 
   //  «이 컴퓨터» 다리 — 도구 설치 · 로그인 채널은 입출력을 통째로, 나머지는 이름과 걸린 시간만 적는다(상태 스냅샷은 크고 잦다).
   const FULL = /^lively-web:computer:(ai-tool|ai-login|setup-apply)/;
+  //  부른 차례 번호 — 답은 끝난 차례로 적히므로(늦게 부른 «작업 중» 이 먼저 끝날 수 있다) 시험이 시작 줄과 번호로 짝짓는다.
+  let seq = 0;
   const handle = ipcMain.handle.bind(ipcMain);
   ipcMain.handle = (channel, fn) => handle(channel, async (e, ...args) => {
     if (!/^lively-web:computer:/.test(channel)) return fn(e, ...args);
     const t0 = Date.now();
+    const id = ++seq;
     //  시작도 적는다 — 시험이 «아직 답하지 않은 설치» 를 기다렸다가 앱을 끈다(설치 도중에 끄면 판정이 엉뚱한 이유로 빨개진다).
-    if (FULL.test(channel)) write({ kind: "ipc-start", channel, args });
+    if (FULL.test(channel)) write({ kind: "ipc-start", id, channel, args });
     try {
       const result = await fn(e, ...args);
-      write(FULL.test(channel) ? { kind: "ipc", channel, args, result, ms: Date.now() - t0 } : { kind: "ipc", channel, ms: Date.now() - t0 });
+      write(FULL.test(channel) ? { kind: "ipc", id, channel, args, result, ms: Date.now() - t0 } : { kind: "ipc", id, channel, ms: Date.now() - t0 });
       return result;
     } catch (err) {
-      write({ kind: "ipc", channel, args, error: String((err && err.message) || err), ms: Date.now() - t0 });
+      write({ kind: "ipc", id, channel, args, error: String((err && err.message) || err), ms: Date.now() - t0 });
       throw err;
     }
   });

@@ -169,7 +169,10 @@ try {
 const events = readEvents();
 const dialogs = events.filter((e) => e.kind === "dialog");
 const installAsks = dialogs.filter((e) => e.message === INSTALL_TITLE);
-const toolCalls = events.filter((e) => e.kind === "ipc" && e.channel === TOOL_CH);
+//  다리 부름 — **부른 차례대로**(끝난 차례가 아니다). 답 줄은 시작 줄과 번호(id)로 짝짓는다. 답이 없으면 result 가 비어 있다.
+const toolDone = events.filter((e) => e.kind === "ipc" && e.channel === TOOL_CH);
+const toolCalls = events.filter((e) => e.kind === "ipc-start" && e.channel === TOOL_CH)
+  .map((s) => toolDone.find((d) => d.id === s.id) || { ...s, kind: "ipc", result: undefined, pending: true });
 const boot = gw.reports.find((r) => r.kind === "boot");
 const stepOf = (id) => gw.reports.find((r) => r.kind === "step" && r.id === id);
 const done = gw.reports.find((r) => r.kind === "done");
