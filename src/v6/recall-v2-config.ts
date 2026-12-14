@@ -29,15 +29,20 @@ export const RECALL_V2_MODES = ["off", "shadow", "on"] as const;
 export const RECALL_V2_READERS = ["auto", "api_key", "subscription", "none", "decision"] as const;
 export type RecallV2Mode = (typeof RECALL_V2_MODES)[number];
 export type RecallV2Reader = (typeof RECALL_V2_READERS)[number];
-export interface RecallV2Config { mode: RecallV2Mode; reader: RecallV2Reader; immediate_gap: number }
+/**
+ * compare_rate · judge_rate(#6183, 2026-12-14 상민 «세 방식 나란히 기록 · 품질 관리») — 요청 가운데 몇 몫을
+ *  다른 읽는 방식으로도 돌려 기록할지(넣지 않는다) · 판정 모델(Sonnet)로 채점할지. 0~1. 규칙은 recall-v2.ts sideRuns.
+ */
+export interface RecallV2Config { mode: RecallV2Mode; reader: RecallV2Reader; immediate_gap: number; compare_rate: number; judge_rate: number }
 
 /** 셀프호스트 · 구축형의 기본값 — 꺼짐(외부 LLM 을 못 쓰는 고객이 있고 «우리 키» 도 없다). 구성원이 아닌 요청(앱 토큰)도 이 값으로 본다. */
-export const RECALL_V2_DEFAULT: Readonly<RecallV2Config> = Object.freeze({ mode: "off", reader: "auto", immediate_gap: IMMEDIATE_GAP });
+export const RECALL_V2_DEFAULT: Readonly<RecallV2Config> = Object.freeze({ mode: "off", reader: "auto", immediate_gap: IMMEDIATE_GAP, compare_rate: 0, judge_rate: 0 });
 /**
  * 매니지드의 기본값 — 결정모델로 켜짐(2026-12-14 상민 «다른 워크스페이스도 기본을 v2 결정모델 방식으로»). 키는 워크스페이스 것이 없으면
  *  «우리 키»(recall-v2-platform-key), 나중 전달 훅 둘도 시딩 때 켠다(promoteDeliverHooks). 관리자가 저장한 칸은 그대로다.
  */
-export const RECALL_V2_MANAGED_DEFAULT: Readonly<RecallV2Config> = Object.freeze({ mode: "on", reader: "decision", immediate_gap: IMMEDIATE_GAP });
+//  나란히 기록 10% · 판정 2% — 품질 · 시간 · 비용을 워크스페이스마다 재되, 우리 키로 내는 몫을 작게 둔다(우리 워크스페이스는 설정으로 올린다).
+export const RECALL_V2_MANAGED_DEFAULT: Readonly<RecallV2Config> = Object.freeze({ mode: "on", reader: "decision", immediate_gap: IMMEDIATE_GAP, compare_rate: 0.1, judge_rate: 0.02 });
 
 /** 이 배포의 기본값 — 매니지드(테넌트 머리 비밀이 있는 중앙 게이트웨이)면 결정모델 on, 아니면 꺼짐. */
 export function defaultRecallV2Config(env: NodeJS.ProcessEnv = process.env): Readonly<RecallV2Config> {
@@ -46,7 +51,10 @@ export function defaultRecallV2Config(env: NodeJS.ProcessEnv = process.env): Rea
 
 /** 받는 문턱인가 — 0 이상 상한 이하의 유한한 숫자(문자열 숫자는 받지 않는다 · 저장 쪽이 숫자로 넣는다). */
 export const validImmediateGap = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= IMMEDIATE_GAP_MAX;
-const sameConfig = (a: RecallV2Config, b: RecallV2Config) => a.mode === b.mode && a.reader === b.reader && a.immediate_gap === b.immediate_gap;
+/** 받는 비율인가 — 0 이상 1 이하의 유한한 숫자(문자열 숫자는 받지 않는다). */
+export const validRate = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+const sameConfig = (a: RecallV2Config, b: RecallV2Config) => a.mode === b.mode && a.reader === b.reader && a.immediate_gap === b.immediate_gap
+  && a.compare_rate === b.compare_rate && a.judge_rate === b.judge_rate;
 
 /** 저장된 값 → 설정. 모르는 값 · 빈 칸은 기본값(base — 이 배포의 기본값)이다(읽기가 설정 때문에 깨지지 않게). */
 export function parseRecallV2Config(v: unknown, base: Readonly<RecallV2Config> = defaultRecallV2Config()): RecallV2Config {
@@ -54,7 +62,9 @@ export function parseRecallV2Config(v: unknown, base: Readonly<RecallV2Config> =
   const mode = (RECALL_V2_MODES as readonly string[]).includes(String(o.mode)) ? o.mode as RecallV2Mode : base.mode;
   const reader = (RECALL_V2_READERS as readonly string[]).includes(String(o.reader)) ? o.reader as RecallV2Reader : base.reader;
   const immediate_gap = validImmediateGap(o.immediate_gap) ? o.immediate_gap : base.immediate_gap;
-  return { mode, reader, immediate_gap };
+  const compare_rate = validRate(o.compare_rate) ? o.compare_rate : base.compare_rate;
+  const judge_rate = validRate(o.judge_rate) ? o.judge_rate : base.judge_rate;
+  return { mode, reader, immediate_gap, compare_rate, judge_rate };
 }
 
 /** Postgres: 없는 칸(42703) · 없는 표(42P01) — 이 기능이 올라오기 전의 DB. */

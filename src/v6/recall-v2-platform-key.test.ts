@@ -33,11 +33,11 @@ function deps(o: { managed?: boolean; ws?: string | null; op?: string | null; op
 // ── 1~4 배포별 기본값 ──
 test("1 매니지드 · 저장값 없음 → on · decision", () => {
   assert.deepEqual(defaultRecallV2Config(MANAGED), RECALL_V2_MANAGED_DEFAULT);
-  assert.deepEqual(parseRecallV2Config(null, defaultRecallV2Config(MANAGED)), { mode: "on", reader: "decision", immediate_gap: RECALL_V2_MANAGED_DEFAULT.immediate_gap });
+  assert.deepEqual(parseRecallV2Config(null, defaultRecallV2Config(MANAGED)), { mode: "on", reader: "decision", immediate_gap: RECALL_V2_MANAGED_DEFAULT.immediate_gap, compare_rate: 0.1, judge_rate: 0.02 });
 });
 
 test("2 셀프호스트 · 저장값 없음 → off · auto", () => {
-  assert.deepEqual(parseRecallV2Config(undefined, defaultRecallV2Config(SELF)), { mode: "off", reader: "auto", immediate_gap: RECALL_V2_DEFAULT.immediate_gap });
+  assert.deepEqual(parseRecallV2Config(undefined, defaultRecallV2Config(SELF)), { mode: "off", reader: "auto", immediate_gap: RECALL_V2_DEFAULT.immediate_gap, compare_rate: 0, judge_rate: 0 });
 });
 
 test("3 매니지드 · mode=off 저장 → off(저장값이 이긴다)", () => {
@@ -47,7 +47,7 @@ test("3 매니지드 · mode=off 저장 → off(저장값이 이긴다)", () => 
 });
 
 test("4 매니지드 · immediate_gap 만 저장 → on · decision · 그 gap", () => {
-  assert.deepEqual(parseRecallV2Config({ immediate_gap: 0.05 }, defaultRecallV2Config(MANAGED)), { mode: "on", reader: "decision", immediate_gap: 0.05 });
+  assert.deepEqual(parseRecallV2Config({ immediate_gap: 0.05 }, defaultRecallV2Config(MANAGED)), { mode: "on", reader: "decision", immediate_gap: 0.05, compare_rate: 0.1, judge_rate: 0.02 });
 });
 
 // ── 5~11 고르기 ──

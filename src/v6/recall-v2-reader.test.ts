@@ -14,10 +14,10 @@ import { decisionToReaderScore } from "./recall-v2-decision.js";
 
 // ── 설정 ─────────────────────────────────────────────────────────────────────
 test("설정 — 빈 칸 · 배열 · 모르는 값은 그 칸만 기본값(off · auto)", () => {
-  for (const v of [null, undefined, [], "on", 3]) assert.deepEqual(parseRecallV2Config(v), { mode: "off", reader: "auto", immediate_gap: 0.025 });
-  assert.deepEqual(parseRecallV2Config({ mode: "on", reader: "api_key" }), { mode: "on", reader: "api_key", immediate_gap: 0.025 });
-  assert.deepEqual(parseRecallV2Config({ mode: "켜기", reader: "subscription" }), { mode: "off", reader: "subscription", immediate_gap: 0.025 });
-  assert.deepEqual(parseRecallV2Config({ mode: "shadow", reader: "gpt" }), { mode: "shadow", reader: "auto", immediate_gap: 0.025 });
+  for (const v of [null, undefined, [], "on", 3]) assert.deepEqual(parseRecallV2Config(v), { mode: "off", reader: "auto", immediate_gap: 0.025, compare_rate: 0, judge_rate: 0 });
+  assert.deepEqual(parseRecallV2Config({ mode: "on", reader: "api_key" }), { mode: "on", reader: "api_key", immediate_gap: 0.025, compare_rate: 0, judge_rate: 0 });
+  assert.deepEqual(parseRecallV2Config({ mode: "켜기", reader: "subscription" }), { mode: "off", reader: "subscription", immediate_gap: 0.025, compare_rate: 0, judge_rate: 0 });
+  assert.deepEqual(parseRecallV2Config({ mode: "shadow", reader: "gpt" }), { mode: "shadow", reader: "auto", immediate_gap: 0.025, compare_rate: 0, judge_rate: 0 });
 });
 
 // ── 자격 고르기 ───────────────────────────────────────────────────────────────
