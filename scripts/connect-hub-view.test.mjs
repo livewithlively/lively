@@ -64,6 +64,9 @@ try {
   M = await import(path.join(out, "connect-hub-view.js"));
 } catch (_) { /* 고치기 전 코드에는 이 모듈이 없다 — 아래 행마다 빨갛게 떨어진다 */ }
 const need = () => { assert.ok(M, "web/lib/connect-hub-view.ts 가 없다 — 연결 화면의 판정이 없다"); return M; };
+//  목록 줄 판정(connect-routes-view) — 칸 판정이 끌어다 쓰는 모듈이라 같은 자리에 함께 컴파일된다(K2b 가 «목록 줄 → 칸» 을 한 줄로 본다).
+let RV = null;
+try { RV = await import(path.join(out, "connect-routes-view.js")); } catch (_) { /* K2b 가 빨갛게 떨어진다 */ }
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -824,6 +827,18 @@ t("K1 ★ 넘기는 열쇠 — 앱 키 꼴만 · 소문자 · 겹치지 않게 �
   assert.equal(need().takeKeys(Array.from({ length: 20 }, (_, i) => "a" + i).join(",")).length, 12);
   assert.deepEqual(need().takeKeys("-x,_y,9z"), ["9z"]);
   assert.deepEqual(need().takeKeys("a".repeat(40) + "," + "b".repeat(41)), ["a".repeat(40)]);
+});
+t("K2b ★ 내가 꺼 둔 앱의 칸(#5999) — 아랫줄이 «내가 꺼 두었어요» · 고르는 칸이 아니다 · 다른 말은 그대로", () => {
+  const off = tile({ tone: "soon", word: "내가 꺼 둔 길이에요 — 다시 켜면 이어서 모아요" });
+  assert.deepEqual(need().tileFace(off, { run: null, picked: false }), { state: "off", mark: null, sub: "내가 꺼 두었어요", act: "" }, "★ 칸만 보고도 내가 끈 것임을 안다(종전: «라이블리가 준비하고 있어요»)");
+  assert.equal(need().pickable(off), false, "★ 내가 꺼 둔 앱을 연결 차례에 올리지 않는다");
+  assert.equal(need().needsFix(off), false, "손볼 것으로 세지 않는다");
+  assert.equal(need().tileFace(tile({ tone: "soon", word: "라이블리가 준비하고 있어요" }), { run: null, picked: false }).sub, "라이블리가 준비하고 있어요", "다른 말은 그대로");
+  assert.deepEqual(["내가 꺼 둔 길이에요", "내가 꺼 둔 길이에요 — 다시 켜면 이어서 모아요", "연결 전", "", null].map((w) => need().restWord(w)), ["내가 꺼 두었어요", "내가 꺼 두었어요", "연결 전", "", ""]);
+  //  목록 줄(rowView)이 내는 말이 이 줄임에 걸린다 — 말이 바뀌면 칸이 긴 말을 그대로 싣는다.
+  assert.ok(RV, "connect-routes-view 를 불러오지 못했다");
+  const row = RV.rowView({ app: "google", label: "구글", app_ready: false, routes: [{ kind: "app", state: "preparing" }, { kind: "ai", state: "off", off_reason: "member", ai_app: "gmail" }], recommended: 0 });
+  assert.equal(need().restWord(row.word), "내가 꺼 두었어요", "★ 서버 응답 → 목록 줄 → 칸 아랫줄이 한 줄로 이어진다");
 });
 t("K2 ★ 칸의 얼굴 — 연결 전은 체크칸(고르면 sel) · 연결됨은 차례 얼굴보다 앞선다 · 연결 끝 확인 필요는 손볼 것", () => {
   const T = (o) => tile(o);

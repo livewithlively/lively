@@ -11,7 +11,7 @@ delete process.env.ITEMS_DATABASE_URL;
 delete process.env.LIVELY_TENANT_HEADER_SECRET;
 const { decideConnectNext } = await import("../org/connect-next.js");
 const { registry } = await import("./index.js");
-const { CONNECT_APPS, routeFactsOf, githubViaOf, githubSlotKindOf, claudeLoginOf, chatgptStatusOf, aiStatusByName, stalledOf, markStalled } = await import("./connect-status.js");
+const { CONNECT_APPS, routeFactsOf, githubViaOf, githubSlotKindOf, claudeLoginOf, chatgptStatusOf, aiStatusByName, stalledOf, markStalled, memberRouteReenabledWarning } = await import("./connect-status.js");
 const { CHATGPT_WORK_APPS, chatgptLoginOf, chatgptWorkAppOfKey } = await import("../org/collect/chatgpt-apps.js");
 const { tokenMeta } = await import("../org/credentials/oauth-broker.js");
 const { decideRoutes, appRouteState } = await import("../org/connect-routes.js");
@@ -471,6 +471,29 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(await status({ app: "google", provider: "gemini", enabled: false }), 400, "J6 모르는 제공자");
   assert.equal(await status({ app: "google", provider: "chatgpt", enabled: false }), 404, "J7 출시 스위치를 못 읽으면 ChatGPT 길은 없는 길이다");
   ok("J1~J7 본인이 끈 ai 길 — 사실 옮기기 · 앱 키 대응 한 곳 · me_connect_route_set 의 문");
+
+  // J8 (#5999 · 2026-12-14 윤상민 «AI 도 켤 수 있게. 단 AI 에게 경고 응답을 줘서 유저에게 해당 사실을 알리게 유도해»)
+  //   꺼 둔 길을 다시 켠 호출이 돌려주는 경고 글 — 무엇이 바뀌었나 · 사람이 직접 껐던 길임 · 알리라는 지시 · 사람에게 할 말 · 되돌리는 길.
+  //   (언제 싣는지 — 다시 켰을 때만 — 는 DB 가 필요하다: connect-route-off.pg-test R15)
+  const w = memberRouteReenabledWarning("구글", "claude", "Gmail");
+  for (const [re, what] of [
+    [/직접 꺼 두었던 길/, "사람이 직접 껐던 길임"], [/다시 켜졌다/, "무엇이 바뀌었나"], [/Claude 계정에 구글\(Gmail\) 연결이 살아 있으면 그 계정으로 다시 모은다/, "어느 계정 · 무엇을 · 조건"],
+    [/반드시 알려라/, "알리라는 지시"], [/«꺼 두셨던 구글\(Gmail\)의 Claude 계정 연결을 다시 켰어요\. Claude 에 연결돼 있으면 그 계정으로 다시 모아요\./, "사람에게 할 말"], [/가져오기에서 다시 끌 수 있어요/, "되돌리는 길"],
+  ] as Array<[RegExp, string]>) assert.ok(re.test(w), `J8 경고 글에 ${what} 이(가) 없다 — ${w}`);
+  //  ★ 사실만 말한다(격리 리뷰) — 구글의 Claude 길은 지메일만 모은다(드라이브까지 모은다고 읽히면 안 된다) · 켠 뒤의 길이 연결 전일 수도 있다.
+  assert.ok(!/구글 자료/.test(w), `J8 ★ «구글 자료» 라고 말한다 — 이 길은 Gmail 만 모은다: ${w}`);
+  assert.ok(/연결 전 · 다시 로그인이 필요한 상태면 그것부터다/.test(w), "J8 «다시 모은다» 를 단정한다 — 켠 뒤 연결 전 · 다시 로그인일 수 있다");
+  assert.ok(/슬랙의 Claude 계정 연결을 다시 켰어요/.test(memberRouteReenabledWarning("슬랙", "claude")) && !/\(/.test(memberRouteReenabledWarning("슬랙", "claude").split("«")[1]!), "J8 앱과 모으는 것이 같으면 앱 이름만");
+  //  ★ ChatGPT 길은 아직 모으지 못한다 — «다시 모은다» 고 말하면 AI 가 사람에게 거짓을 전한다.
+  const wg = memberRouteReenabledWarning("구글", "chatgpt", "Gmail");
+  assert.ok(/ChatGPT 계정으로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않는다/.test(wg) && /«꺼 두셨던 구글\(Gmail\)의 ChatGPT 계정 연결을 다시 켰어요\. ChatGPT 로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않아요\./.test(wg), `J8 ★ ChatGPT 길의 경고 — ${wg}`);
+  assert.ok(!/다시 모(은다|아요)/.test(wg) && !/Claude/.test(wg), `J8 ★ ChatGPT 길의 경고가 «다시 모은다» 고 말한다 — ${wg}`);
+  assert.ok(/반드시 알려라/.test(wg) && /가져오기에서 다시 끌 수 있어요/.test(wg) && /직접 꺼 두었던 길/.test(wg), "J8 ChatGPT 길의 경고에도 지시 · 되돌리는 길");
+  assert.ok(!/undefined|null|\$\{/.test(w + wg), "J8 빈 값 · 틀 자국이 없다");
+  assert.ok(/enabled:true 인데 changed:true\) 응답에 warning/.test(cap!.description) && /AI 도 켤 수 있다 — 사람이 켜 달라고 했을 때 켠다\(스스로 켜지 않는다\)/.test(cap!.description), "J8 도구 설명이 경고 칸과 «AI 도 켤 수 있다» 를 말한다(스킬의 «켜 달라고 하면» 과 같은 말)");
+  assert.ok(!/AI 가 스스로 켜지 않는다 — 사람이 켜 달라고 했을 때만/.test(cap!.description), "J8 «AI 는 켜지 않는다» 는 옛 문장이 남아 있다");
+  assert.ok(/켜면 응답의 warning 대로 다시 켰다고 알린다/.test(registry.get("org_connect_status")!.description), "J8 상태 도구의 member 안내가 경고를 말한다");
+  ok("J8 꺼 둔 길을 다시 켰을 때의 경고 글 · 도구 설명");
 }
 
 console.log(`\n${pass} passed`);

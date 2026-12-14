@@ -723,6 +723,14 @@ export function fixWord(word: string): string {
   if (/멈췄/.test(w)) return '자동 수집이 멈췄어요';
   return w;
 }
+/**
+ * 연결 전 · 준비 필요 칸의 아랫줄 — 칸 안에 한 줄로 들어가게 짧게. 지금은 «내가 꺼 둔 길»(#5999 — connect-routes-view rowView)만 줄인다:
+ *  끈 사람이 칸만 보고도 자기가 끈 것임을 알아야 한다(다시 켜기는 칸을 누르면 열리는 상세에 있다). 모르는 말은 그대로.
+ */
+export function restWord(word: string): string {
+  const w = String(word ?? '');
+  return /^내가 꺼 둔 길/.test(w) ? '내가 꺼 두었어요' : w;
+}
 /** 손볼 것인가 — 앱 줄인데 한 걸음이 남았다(다시 로그인 · 범위 정하기 · 멈춘 수집). 페이지 맨 위 알림 줄과 레일 배지가 센다. */
 export function needsFix(t: Pick<HubTile, 'kind' | 'tone' | 'pane'>): boolean {
   return t.kind === 'app' && !!t.pane && t.tone === 'half';
@@ -740,7 +748,7 @@ export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean; 
   if (needsFix(t)) return fix();
   if (pickable(t)) return { state: o.picked ? 'sel' : 'pick', mark: 'check', sub: what || t.word, act: '' };
   if (t.kind === 'data' && t.pane && (t.tone === 'off' || t.tone === 'unknown')) return { state: 'add', mark: null, sub: t.pane === PANE_DB ? '읽기 전용 조회' : '저장소', act: '' };
-  return { state: 'off', mark: null, sub: t.word, act: '' };
+  return { state: 'off', mark: null, sub: restWord(t.word), act: '' };
 }
 
 /**
