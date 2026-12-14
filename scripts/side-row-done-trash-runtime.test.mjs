@@ -26,7 +26,7 @@
 //  C2 손을 얹은 줄 — 왼쪽부터 압정 · ✓ · 휴지통 순서로 서고 서로 안 겹친다 · 제목이 그 셋 밑으로 안 들어간다(원준 2026-10-05 «순서 [압정] [✓] [휴지통]으로»)
 //  C6 ✓ 는 손을 얹든 말든 같은 자리다(켜진 줄 — 손을 얹을 때 ✓ 가 움직이지 않는다) · 켜진 줄의 제목이 ✓ 밑으로 안 들어간다
 //  C3 한 줄 모드(프로젝트 카드 안)에서도 휴지통이 ✓ 와 같은 높이에 선다
-//  C4 고정된 줄에 손을 얹음 — 고정 압정 · 휴지통 · ✓ 가 안 겹친다
+//  C4 고정된 줄에 손을 얹음 — 프로젝트명은 남고, 압정 · 상태점/더보기는 고정된 두 칸을 쓴다(#5577)
 //  C5 터치 화면(호버 없음) — 휴지통이 늘 보이고 ✓ 와 안 겹치며, 제목 · 상태 점이 두 단추 밑으로 안 들어간다
 //  S1 서버 라우트 — stop_live 는 op 가 trash 이고 값이 정확히 true 일 때만 «멈추고 넣는다» 로 넘긴다
 //  W1 우클릭 메뉴 — 내 세션: «완료» 와 휴지통(도는 세션도) · 휴지통에 든 세션엔 둘 다 없다
@@ -91,7 +91,8 @@ const CSS = RAW_CSS.replace(/@media \(hover: none\)/g, "@media not all");
 
 //  손을 얹은 모양 — 헤드리스 dump 로는 :hover 를 못 만든다. 같은 스타일시트에서 :hover 를 클래스(.h)로 바꾼 사본을 뒤에 얹고,
 //   **실제로 그려진 줄**에 .h 를 달아 잰다(손으로 지은 줄은 그리드 · 여백이 실제와 달라 고정된 줄의 자리가 11px 어긋났다).
-const HCSS = CSS.replace(/\.v2-app-inst(--acts|--1)?:hover/g, ".v2-app-inst$1.h");
+const HCSS = CSS.replace(/\.v2-app-inst(--acts|--1|--pinmenu)?:hover/g, ".v2-app-inst$1.h")
+  .replace(/\.v2-app-inst--pinmenu:is\(:hover, :focus-within\)/g, ".v2-app-inst--pinmenu:is(.h, :focus-within)");
 const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><style>${CSS.replace(/<\/style/gi, "<\\/style")}
   html,body{margin:0} #v2-root{display:block} .v2-side{width:300px;height:800px}
 </style><style>${HCSS.replace(/<\/style/gi, "<\\/style")}</style>
@@ -142,7 +143,7 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
       row('inst:app1', 'ROW-APP', { icon: 'app' }),
       row('sess:box-ghost', 'ROW-GHOST'),
       row('sess:box-live2', 'ROW-ACTIVE', { active: true }),
-      row('sess:box-pin', 'ROW-PINNED-WITH-A-VERY-LONG-TITLE-THAT-MUST-ELLIPSIZE-0123456789', { pinned: true }),
+      row('sess:box-pin', 'ROW-PINNED-WITH-A-VERY-LONG-TITLE-THAT-MUST-ELLIPSIZE-0123456789', { pinned: true, status: { key: 'busy', label: '작업 중' }, project: { id: 55, name: 'PINNED-PROJECT' } }),
       row('sess:box-long', 'ROW-LONG-WITH-A-VERY-LONG-TITLE-THAT-MUST-ELLIPSIZE-0123456789'),
       row('sess:box-on', 'ROW-ON-WITH-A-VERY-LONG-TITLE-THAT-MUST-ELLIPSIZE-0123456789', { active: true }),
       row('sess:box-past2', 'ROW-OWN-TRASH', { past: true, close: { kind: 'trash', label: 'OWN-TRASH', title: 'OWN-TRASH', run: () => { ownRuns.push('ran'); } } }),
@@ -172,7 +173,11 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
     //  손을 얹은 모양(실제 줄에 .h)
     const geo = (id) => { const e = rowEl(id); e.classList.add('h'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), d: getComputedStyle(x).display }; };
       const out = { pin: g('.v2-app-inst-pin'), trash: g('.v2-app-inst-trash'), done: g('.v2-app-inst-close--done'), title: g('.v2-app-inst-title') }; e.classList.remove('h'); return out; };
-    R.geo = { plain: geo('sess:box-long'), pinned: geo('sess:box-pin') };
+    R.geo = { plain: geo('sess:box-long') };
+    { const e = rowEl('sess:box-pin'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); const s = getComputedStyle(x); return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), d: s.display, v: s.visibility }; };
+      const idle = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), project: g('.v2-app-inst-pj') };
+      e.classList.add('h'); const hover = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), more: g('.v2-app-inst-more'), title: g('.v2-app-inst-title'), project: g('.v2-app-inst-pj') }; e.classList.remove('h');
+      R.geo.pinned = { idle, hover, actions: Array.from(e.querySelectorAll('.v2-app-inst-menu button')).map((b) => b.textContent) }; }
     { const e = rowEl('sess:box-on'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), d: getComputedStyle(x).display }; };
       const snap = () => ({ done: g('.v2-app-inst-close--done'), trash: g('.v2-app-inst-trash'), title: g('.v2-app-inst-title') });
       const idle = snap(); e.classList.add('h'); const hover = snap(); e.classList.remove('h'); R.geoOn = { idle: idle, hover: hover }; }
@@ -284,7 +289,12 @@ check(R.c1.trashIdle === "none" && R.c1.doneIdle === "none" && R.c1.trashOn === 
   const on = R.geoOn;
   check(!!on && on.idle.done.d !== "none" && on.idle.trash.d === "none" && on.idle.done.l === on.hover.done.l && on.idle.title.r <= on.idle.done.l,
     "C6 ✓ 는 손을 얹든 말든 같은 자리 · 켜진 줄의 제목이 ✓ 밑으로 안 들어간다", j(on));
-  check(seq(pn), "C4 고정된 줄에 손을 얹음 — 고정 압정 · ✓ · 휴지통 순서로 안 겹친다", j(pn));
+  check(pn.idle.pin.l === pn.hover.pin.l && pn.idle.pin.r === pn.hover.pin.r
+    && pn.idle.dot.v === 'visible' && pn.hover.dot.v === 'hidden' && pn.hover.more.d !== 'none'
+    && pn.hover.title.r <= pn.hover.pin.l && pn.hover.project.r <= pn.hover.pin.l
+    && pn.hover.pin.r <= pn.hover.more.l && pn.idle.project.d !== 'none'
+    && j(pn.actions) === j(['완료', '휴지통으로']),
+    "C4 고정 줄 — 프로젝트명 유지 · 핀 고정 · 점 자리에 더보기 · 완료/휴지통 메뉴", j(pn));
 }
 // ── C3 — 한 줄 모드(프로젝트 카드 안)의 높이. 그 모드는 묶는 축이 프로젝트일 때만 서서, 여기서는 줄을 손으로 지어 높이만 본다.
 {
