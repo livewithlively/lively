@@ -21,7 +21,10 @@ import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
   dialogAnswer, dialogHeadText, dialogOpenedNote, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
 import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
-import { localVault, registerLocalMeta } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
+import { localVault, registerLocalMeta, vaultBridge } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
+import { connectThisComputer } from './vault-sync.js';   // #6211 — 저장 창을 띄우기 전에 이 컴퓨터를 [연결된 컴퓨터]에
+import { type ComputerMark, COMPUTER_STORE_KEY, computerIdFrom, computerQuery, computerReport, mergeComputer, newComputerId } from './browser-computer.js';   // #6211
+import { featureOn } from '../lib/state.js';
 import { sessionRoute } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
@@ -55,11 +58,44 @@ const viewOf = (el: FocusEl): 'shown' | 'hidden' | null => {
 };
 const focusGuard = createFocusGuard({ doc: document, now: () => performance.now(), later: (fn, ms) => { window.setTimeout(fn, ms); }, viewOf });
 
+/**
+ * 이 컴퓨터의 표시(#6211 — browser-computer.ts 머리말). id 는 앱 저장소에 두어 화면을 다시 실어도 같다 —
+ *  그래야 게이트웨이가 «그 세션이 쓰던 컴퓨터» 로 곧바로 이어 준다. 이름 · 노드 · 열쇠 번호는 다리에서 늦게 알아 와 상태로 다시 알린다.
+ */
+const computer: ComputerMark = { id: '' };
+function loadComputerId(): string {
+  const fresh = (): string => newComputerId((n) => crypto.getRandomValues(new Uint8Array(n)));
+  try {
+    const r = computerIdFrom(localStorage.getItem(COMPUTER_STORE_KEY), fresh);
+    if (r.save) localStorage.setItem(COMPUTER_STORE_KEY, r.id);
+    return r.id;
+  } catch { return fresh(); }   // 저장소를 못 쓰면 이번 화면만 쓰는 id(종전과 같다 — 다시 실으면 새 컴퓨터로 보인다)
+}
+let learning = false;
+/** 다리에서 컴퓨터 이름 · 노드 · 암호 관리 열쇠 번호를 알아 온다(바뀌었으면 상태를 다시 보고). 암호 관리 열쇠는 그 기능이 켜진 워크스페이스에서만 묻는다. */
+async function learnComputer(): Promise<void> {
+  if (learning) return;
+  learning = true;
+  try {
+    const d = (window as unknown as { livelyDesktop?: { computer?: { state?: () => Promise<any> } } }).livelyDesktop;
+    let node: unknown;
+    try { node = (await d?.computer?.state?.())?.node?.id; } catch { /* 구 앱 · 설정 다리 없음 */ }
+    let vault: { ok?: unknown; key_id?: unknown; label?: unknown } | null = null;
+    if (featureOn('vault')) { try { vault = (await vaultBridge()?.identity()) ?? null; } catch { /* 키체인을 못 씀 — 이름 없이 */ } }
+    if (mergeComputer(computer, { node, vault })) scheduleState();
+  } finally { learning = false; }
+}
+
 /** 셸이 부른다 — 데스크톱 앱 안의 본 창에서 한 번. */
 export function startBrowserHost(): void {
   if (started) return;
   started = true;
   hostId = 'h' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 20);
+  computer.id = loadComputerId();
+  void learnComputer();
+  //  내 정보(암호 관리가 켜졌나)는 조금 뒤에 온다 — 한 번 더, 그 뒤로는 드물게 다시 본다(노드를 나중에 등록했을 때).
+  window.setTimeout(() => { void learnComputer(); }, 15_000);
+  window.setInterval(() => { void learnComputer(); }, 10 * 60_000);
   void connect();
   onTabEvent((ev) => {
     if (ev.type === 'tabs') scheduleState();
@@ -112,7 +148,7 @@ async function connect(): Promise<void> {
   let openedAt = 0;
   try {
     const d = (window as any).livelyDesktop || {};
-    const q = '?host=' + encodeURIComponent(hostId) + '&app=' + encodeURIComponent(String(d.appVersion || '')) + '&platform=' + encodeURIComponent(String(d.platform || ''));
+    const q = '?host=' + encodeURIComponent(hostId) + '&app=' + encodeURIComponent(String(d.appVersion || '')) + '&platform=' + encodeURIComponent(String(d.platform || '')) + computerQuery(computer);
     // apiUrl 이 프리뷰 접두사와 워크스페이스 표(lvly_ws)를 붙인다 — 쿼리를 먼저 붙여 넘겨야 '&' 로 잇는다.
     const res = await fetch(apiUrl('/api/ui/browser/host/stream' + q), {
       headers: { ...h, Accept: 'text/event-stream' }, signal: mine.signal,
@@ -160,8 +196,10 @@ function scheduleState(active = false): void {
   stateTimer = window.setTimeout(() => {
     stateTimer = 0;
     if (!ctl) return;
-    const sessions = [...new Set(allTabs().map((t) => sessionOfKey(t.key)))];
-    void hostPost('/api/ui/browser/host/state', { host: hostId, focused: document.hasFocus() && document.visibilityState === 'visible', active_at: lastActive, sessions }).catch(() => { /* 다음 보고에서 맞는다 */ });
+    //  (#6211) 페이지가 열린 탭의 세션만 «그 세션 탭을 쥔 화면» 으로 알린다 — 칸을 열기만 해서 생긴 빈 탭이 있다고
+    //   그 컴퓨터로 첫 명령을 끌어오면, 사람이 로그인해 둔 다른 컴퓨터를 두고 빈 브라우저에서 시작한다.
+    const sessions = [...new Set(allTabs().filter((t) => t.url && !isBlankUrl(t.url)).map((t) => sessionOfKey(t.key)))];
+    void hostPost('/api/ui/browser/host/state', { host: hostId, focused: document.hasFocus() && document.visibilityState === 'visible', active_at: lastActive, sessions, computer: computerReport(computer) }).catch(() => { /* 다음 보고에서 맞는다 */ });
   }, 400);
 }
 
@@ -300,10 +338,16 @@ async function opSaveLogin(S: string, a: Record<string, any>): Promise<Record<st
     return { outcome: 'refused', reason: '이 데스크톱 앱은 «이 컴퓨터에 로그인 저장» 이 들어가기 전 판입니다 — 사람에게 앱을 새 버전으로 다시 시작해 달라고 하거나, browser_handoff 로 직접 로그인을 부탁하세요.' };
   }
   //  이 컴퓨터가 [암호 관리]에 연결돼 있어야 한다 — 아니면 사람은 «저장했습니다» 를 보는데 서버는 그 서명을 받지 않는다(격리 리뷰 1번).
+  //   (#6211) 연결 전이면 먼저 연결한다 — 사람이 로그인한 이 화면의 세션으로만 된다(서버 문). 종전엔 거절만 해서, 사람이 연결 단추를
+  //   눌러 본 적 없는 컴퓨터에서는 저장이 늘 막히거나(이 길) 서버 목록에 안 올라간 채 그 컴퓨터에만 남았다(자동 묻기 길).
   const keys: string[] = Array.isArray(a.keys) ? a.keys.map(String) : [];
   const me = await v.identity().catch(() => null);
-  if (!me?.ok || !me.key_id || !keys.includes(me.key_id)) {
-    return { outcome: 'refused', reason: '지금 이 컴퓨터는 [암호 관리]에 연결돼 있지 않습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 저장할 수 있습니다. 그 전에는 browser_handoff.' };
+  if (!me?.ok || !me.key_id) return { outcome: 'failed', reason: '이 컴퓨터의 암호 관리 열쇠를 열지 못했습니다 — ' + (me?.error || '키체인을 확인하세요') };
+  if (!keys.includes(me.key_id)) {
+    try { await connectThisComputer(String(a.member || '')); }
+    catch (e) {
+      return { outcome: 'refused', reason: '지금 이 컴퓨터는 [암호 관리]에 연결돼 있지 않고, 연결하지 못했습니다 — ' + ((e as Error)?.message || String(e)) + ' 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 연결한 뒤에 저장할 수 있습니다. 그 전에는 browser_handoff.' };
+    }
   }
   const t = pickTab(S, a.tab, false);
   let site = '';

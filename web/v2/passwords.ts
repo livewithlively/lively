@@ -22,6 +22,7 @@ import { icon } from './icons.js';
 import { applyDesktopUpdate, desktopUpdateState } from '../desktop-update.js';
 import { connectState as connectStateOf, type ConnectAction, type ConnectState } from '../lib/vault-connect.js';
 import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './vault-api.js';
+import { syncThisComputer } from './vault-sync.js';   // #6211 — 연결 전 컴퓨터에 저장된 로그인을 올린다
 import { approveAsOld, canPair, declinePair, pairAsNew, type PairResult, type PairStep, type PairView } from './vault-pair.js';   // 다른 컴퓨터 승인 — 번호는 앱 창에만   // 사람 문 요청 · 데스크톱 앱 다리(browser-host 와 같이 쓴다)   // 이 컴퓨터 연결 상태 — 순수 판정   // 구 데스크톱 앱 — 받아 둔 새 버전으로 그 자리에서 바꾸기(#1838 발치 띠와 같은 길)
 
 type Field = 'username' | 'password' | 'otp';
@@ -241,7 +242,16 @@ const KEPT_KEY = 'lively.vault.keptDrops';
 const keptDrops = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(KEPT_KEY) || '[]') as string[]); } catch { return new Set(); } };
 async function syncLocal(st: VState): Promise<void> {
   const v = localVault();
-  if (!v?.local || !st.this_device) return;
+  if (!v?.local) return;
+  //  (#6211) 이 컴퓨터가 연결 전인데 이 컴퓨터에 저장해 둔 로그인이 있다 — 종전엔 여기서 멈춰, 그 로그인이 목록에 영영 안 올라갔다
+  //   (자동 묻기로 저장한 것). 컴퓨터를 연결하고 올린다(vault-sync.ts). 로그인이 없으면 아무것도 하지 않는다(연결은 사람이 단추로).
+  if (!st.this_device) {
+    const r = await syncThisComputer(st.me, st).catch((e) => ({ local: 0, uploaded: 0, connectedNow: false, connected: false, failed: 1, error: errMsg(e) }));
+    if (r.connectedNow) toast(`이 컴퓨터를 연결했습니다${r.uploaded ? ` — 이 컴퓨터에 저장해 둔 로그인 ${r.uploaded}개를 목록에 올렸습니다` : ''}`);
+    else if (r.error && r.local > 0) toast(`이 컴퓨터에 저장한 로그인 ${r.local}개가 아직 목록에 없습니다 — ${r.error}`, true);
+    if ((r.connectedNow || r.uploaded) && ctx?.st === st) reload();
+    return;
+  }
   const kept = keptDrops();
   const drop = (st.tombstones || []).filter((id) => !kept.has(id));
   const r = await v.local({ member: st.me, drop }).catch(() => null);

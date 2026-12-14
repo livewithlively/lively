@@ -16,8 +16,9 @@ import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
-import { APP_PRINCIPAL_REFUSAL, isAppPrincipal } from "../browser/relay.js";
-import { run as browserRun } from "./browser.js";
+import { APP_PRINCIPAL_REFUSAL, browserRelay, isAppPrincipal, relayKey, type HostSummary } from "../browser/relay.js";
+import { computerField, run as browserRun } from "./browser.js";
+import { currentTenant } from "../org/tenant-context.js";
 import { MAX_ITEMS, AI_POLICY_LABEL, FIELD_LABEL, VAULT_FIELDS, urlAllowed, type VaultField } from "../vault/plan.js";
 import { sealFill, type FillPayload } from "../vault/seal.js";
 import { deviceByKey, finishUse, getItem, itemValue, listDevices, listItems, logUse, ownerKeysOf, putDeviceItem, touchItem, type VaultItem } from "../vault/store.js";
@@ -48,6 +49,28 @@ export function pickItem(items: readonly VaultItem[], ref: string): VaultItem {
   if (byName.length === 1) return byName[0] as VaultItem;
   if (byName.length > 1) throw new HttpError(409, `이름이 «${s}» 인 칸이 ${byName.length}개입니다 — vault_list 의 id 로 짚으세요: ${byName.map((i) => i.id).join(", ")}`);
   throw new HttpError(404, `«${s}» 칸이 없습니다 — vault_list 로 쓸 수 있는 칸을 보세요. 없으면 사람에게 암호 관리에 넣어 달라고 하세요.`);
+}
+
+/**
+ * (#6211) 이 로그인을 명령이 갈 컴퓨터(target)에서 넣을 수 있나 — 못 넣으면 AI 에게 줄 안내. 판정 못 하면(옛 화면 · 고를 컴퓨터 없음) null.
+ *  · 컴퓨터에만 있는 로그인(store=device): target 의 열쇠가 그 로그인을 가진 컴퓨터(holders) 중 하나여야 한다.
+ *  · 서버 로그인(공유 그룹 · 옛 개인): target 이 [연결된 컴퓨터] 중 하나여야 한다(서버가 그 컴퓨터 앞으로 잠가 보낸다).
+ */
+export function fillPlace(
+  item: Pick<VaultItem, "title" | "store" | "holders">, target: HostSummary | null, activeKeys: string[], browsers: HostSummary[], labelOf: Map<string, string>,
+): { reason: string; message: string } | null {
+  if (!target?.vault_key) return null;
+  const may = item.store === "device" ? item.holders.filter((k) => activeKeys.includes(k)) : activeKeys;
+  if (!may.length) return null;   // 가진 컴퓨터가 모두 끊겼다 — 뒤의 device_gone · no_device 가 알린다
+  if (may.includes(target.vault_key)) return null;
+  const live = browsers.filter((h) => h.vault_key && may.includes(h.vault_key) && h.computer !== target.computer);
+  const where = item.store === "device"
+    ? `«${item.title}» 은(는) ${may.map((k) => `«${labelOf.get(k) ?? k.slice(0, 8)}»`).join(" · ") || "다른"} 컴퓨터에만 저장돼 있습니다`
+    : `«${target.name}» 은(는) [암호 관리]에 연결되지 않은 컴퓨터라 «${item.title}» 을(를) 넣을 수 없습니다`;
+  if (live.length) {
+    return { reason: "other_computer", message: `${where} — 지금 이 세션은 «${target.name}» 브라우저를 씁니다. computer: "${live[0].name}" 로 그 컴퓨터를 골라 로그인 화면을 연 뒤(browser_navigate) 다시 넣으세요(사이트 로그인도 그 컴퓨터 것을 씁니다).` };
+  }
+  return { reason: "computer_off", message: `${where} — 그 컴퓨터의 데스크톱 앱이 지금 연결돼 있지 않습니다. 사람에게 그 컴퓨터의 앱을 켜 달라고 하거나, «${target.name}» 의 [암호 관리]에서 다른 컴퓨터의 로그인을 가져오게(다른 컴퓨터 승인) 부탁하세요. 그 전에는 browser_handoff.` };
 }
 
 // ── vault_list ─────────────────────────────────────────────────────────────
@@ -81,18 +104,26 @@ const vaultList: Capability = {
     const all = await listDevices(member);
     const devices = all.filter((d) => !d.revoked_at).length;
     const labelOf = new Map(all.map((d) => [d.key_id, d.label]));
+    //  (#6211) 컴퓨터에만 있는 로그인은 그 컴퓨터 브라우저에서만 넣는다 — 그 컴퓨터의 데스크톱 앱이 지금 연결돼 있는지, browser_* 의 computer 에 줄 이름이 무엇인지 함께 준다.
+    const browsers = browserRelay.hostsFor(relayKey(currentTenant()?.slug, member));
+    const onComputers = (keys: string[]) => keys.map((k) => {
+      const live = browsers.find((h) => h.vault_key === k);
+      return { computer: live?.name ?? labelOf.get(k) ?? k.slice(0, 8), connected: !!live };
+    });
     return {
       items: items.map((i) => ({
         id: i.id, title: i.title, hosts: i.hosts, fields: i.fields, ai: i.ai_policy, ai_label: AI_POLICY_LABEL[i.ai_policy],
         shared: i.owner.startsWith("member:") ? "나" : shareName.get(i.owner) ?? i.owner,
-        stored: i.store === "device" ? `${i.holders.map((k) => labelOf.get(k)).filter(Boolean).join(" · ") || "어느"} 컴퓨터에만(그 컴퓨터에서만 넣는다)` : "라이블리 서버",
+        stored: i.store === "device" ? `${i.holders.map((k) => labelOf.get(k)).filter(Boolean).join(" · ") || "어느"} 컴퓨터에만(그 컴퓨터 브라우저에서만 넣는다)` : "라이블리 서버",
+        ...(i.store === "device" ? { on_computers: onComputers(i.holders) } : {}),
       })),
       devices,
       note: devices === 0
-        ? "값을 받을 기기가 아직 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 browser_fill_secret · vault_save_ask 가 됩니다."
+        ? "값을 받을 기기가 아직 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 browser_fill_secret 이 됩니다. " +
+          "사람이 «데스크톱 앱에 저장해 뒀다» 고 하는데 목록이 비어 있으면, 그 컴퓨터가 연결 전이라 목록에 아직 안 올라간 것입니다 — 그 컴퓨터의 데스크톱 앱이 켜져 있으면 앱이 화면을 새로 실을 때 저절로 연결하고 올립니다([암호 관리]를 한 번 열어도 됩니다)."
         : items.length === 0 && site
           ? "이 사이트의 로그인이 없습니다 — vault_save_ask 로 사람에게 저장할지 물어보세요(사람이 데스크톱 앱 창에 직접 넣습니다). 사람이 원하지 않으면 browser_handoff."
-          : "값은 보이지 않습니다. browser_fill_secret { item, field, ref } 로 넣으세요.",
+          : "값은 보이지 않습니다. browser_fill_secret { item, field, ref } 로 넣으세요. on_computers 가 있는 로그인은 그 컴퓨터 브라우저에서만 넣습니다 — 다른 컴퓨터를 쓰고 있으면 computer 로 그 컴퓨터를 고른 뒤 로그인 화면을 여세요.",
     };
   },
 };
@@ -103,6 +134,7 @@ const fillInput = {
   field: z.enum(VAULT_FIELDS).describe("넣을 칸 — username(아이디) · password(비밀번호) · otp(지금의 일회용 번호)"),
   ref: z.string().min(1).max(16).describe("browser_read 가 준 입력칸 ref"),
   tab: z.string().max(16).optional().describe("탭 번호(browser_tabs 가 주는 tab). 생략하면 이 세션이 지금 쓰는 탭"),
+  computer: computerField,
 };
 type FillInput = z.infer<z.ZodObject<typeof fillInput>>;
 
@@ -143,6 +175,11 @@ const browserFillSecret: Capability = {
     if (!devices.length) {
       await refuse(409, "no_device", "값을 받을 기기가 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 합니다. 등록 전에는 browser_handoff 로 사람에게 입력을 부탁하세요.");
     }
+    //  (#6211) 명령이 갈 컴퓨터를 먼저 본다 — 그 컴퓨터에서 넣을 수 없는 로그인이면 화면에 보내기 전에 «어느 컴퓨터에서» 를 알려 준다.
+    //   (모르는 경우 — 옛 화면이라 컴퓨터 열쇠를 안 알렸거나 고를 컴퓨터가 없음 — 는 종전대로 화면이 판정한다.)
+    const target = browserRelay.pick(relayKey(currentTenant()?.slug, member), session, input.computer ?? null);
+    const verdict = fillPlace(item, target, devices.map((d) => d.key_id), browserRelay.hostsFor(relayKey(currentTenant()?.slug, member)), new Map(devices.map((d) => [d.key_id, d.label])));
+    if (verdict) await refuse(409, verdict.reason, verdict.message);
     let relayArgs: Record<string, unknown>;
     let waitMs: number;
     if (item.store === "device") {
@@ -174,7 +211,7 @@ const browserFillSecret: Capability = {
     const use = Number(relayArgs.use);
     let out: Record<string, unknown>;
     try {
-      out = (await browserRun(user, ctx, "fill_secret", relayArgs, waitMs)) as Record<string, unknown>;
+      out = (await browserRun(user, ctx, "fill_secret", { ...relayArgs, ...(input.computer ? { computer: input.computer } : {}) }, waitMs)) as Record<string, unknown>;
     } catch (e) {
       //  시간이 넘어도 기기는 아직 사람의 답을 기다리다 나중에 넣을 수 있다 — 기록에 그렇게 적는다(«안 넣었다» 로 단정하지 않는다).
       await finishUse(use, "failed", ("답을 받지 못했습니다(기기가 나중에 넣었을 수 있음) — " + String((e as Error)?.message || e)).slice(0, 300), null);
@@ -200,6 +237,7 @@ const saveAskInput = {
   message: z.string().max(400).optional().describe("저장 창에 보일 한 줄 — 왜 저장을 부탁하는지. 예 «다음부터 제가 대신 로그인할 수 있게 저장해 둘까요?»"),
   tab: z.string().max(16).optional().describe("로그인 화면이 열린 탭(browser_tabs 의 tab). 생략하면 이 세션이 지금 쓰는 탭 — 그 탭의 실제 주소가 저장할 사이트가 된다"),
   wait_seconds: z.number().int().min(30).max(880).optional().describe("사람이 저장 창을 끝낼 때까지 기다릴 최대 초(기본 300)"),
+  computer: computerField,
 };
 type SaveAskInput = z.infer<z.ZodObject<typeof saveAskInput>>;
 
@@ -224,15 +262,15 @@ const vaultSaveAsk: Capability = {
     await requireVaultOn();
     const member = memberOf(user);
     if (!ctx?.session) throw new HttpError(400, "vault_save_ask 는 세션 안에서만 부를 수 있습니다 — 저장 창은 그 세션을 보는 사람의 데스크톱 앱에 뜹니다.");
+    //  연결된 컴퓨터가 아직 없어도 묻는다(#6211) — 화면(web/v2/browser-host.ts opSaveLogin)이 저장 창을 띄우기 전에 이 컴퓨터를
+    //   [연결된 컴퓨터]에 올린다(사람이 로그인한 화면의 세션으로만 — 서버 문은 그대로다). 못 올리면 화면이 왜 못 하는지 돌려준다.
     const devices = await listDevices(member, { active: true });
-    if (!devices.length) {
-      throw new HttpError(409, "로그인을 저장할 컴퓨터가 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 먼저 연결해야 합니다. 그 전에는 browser_handoff 로 사람에게 직접 로그인을 부탁하세요.", { body: { code: "no_device" } });
-    }
     const w = input.wait_seconds ?? 300;
     const out = (await browserRun(user, ctx, "save_login", {
       ...(input.title ? { title: input.title } : {}), ...(input.message ? { message: input.message } : {}), ...(input.tab ? { tab: input.tab } : {}), member,
-      //  연결된(끊기지 않은) 컴퓨터의 열쇠 번호 — 화면이 «지금 이 컴퓨터가 그중 하나인가» 를 보고 아니면 창을 띄우지 않는다.
+      //  연결된(끊기지 않은) 컴퓨터의 열쇠 번호 — 화면이 «지금 이 컴퓨터가 그중 하나인가» 를 보고 아니면 먼저 연결한다.
       keys: devices.map((d) => d.key_id),
+      ...(input.computer ? { computer: input.computer } : {}),
     }, (w + 20) * 1_000)) as Record<string, unknown>;
     const outcome = String(out?.outcome || "failed");
     if (outcome === "declined") {

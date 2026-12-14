@@ -21,6 +21,15 @@
 //  알림 버스(v6/notify-bus.ts)와 같은 전제다. SSE 를 물고 있는 것도 MCP 를 받는 것도 같은 프로세스다.
 //  여러 인스턴스로 늘면 그때 외부 버스가 필요해진다.
 //
+// ── 컴퓨터가 여럿이면 (#6211) ──────────────────────────────────────────────────
+//  한 사람이 데스크톱 앱을 여러 컴퓨터(맥미니 · 맥북)에서 켜 두면 화면이 여럿 붙는다. 컴퓨터마다 브라우저가 따로고 사이트 로그인도 따로다.
+//  종전엔 명령마다 «지금 사람이 앞에 둔 창» 을 골라, 사람이 다른 컴퓨터를 만질 때마다 AI 의 명령이 그리로 옮겨 갔다 — 로그인이 없는
+//  브라우저에서 일을 이어 하거나, 탭이 «없습니다» 가 됐다(상민 2026-12-14 «가장 마지막 세션 붙은 노드로 라우팅되는 문제»).
+//  이제는: ① 화면이 컴퓨터 표시(고정 id · 이름 · 노드)를 알린다 ② 세션마다 «쓰는 컴퓨터» 를 기억한다 — 첫 명령이 간 컴퓨터, 또는 AI 가
+//  computer 로 고른 컴퓨터 ③ 그 뒤 명령은 사람이 어느 창을 앞에 두든 그 컴퓨터로만 간다(끊겼으면 잠깐 기다리고, 그래도 없으면 알린다)
+//  ④ 처음 고르기는 «그 세션 탭이 있는 컴퓨터 › AI 가 마지막으로 일한 컴퓨터 › 앞에 있는 창» 이다. AI 는 browser_status 로 컴퓨터마다
+//  탭을 한 번에 보고 고른다.
+//
 // ⚠ 이 모듈은 **명령의 뜻을 모른다.** op·args 는 그대로 나르고, 판정(무엇을 할 수 있나)은 화면이 한다.
 //  여기가 지키는 것은 셋뿐이다 — 주소(남의 브라우저로 가지 않는다) · 시간(답이 안 오면 끝낸다) · 끊김(기다리던 것을 깨운다).
 
@@ -38,6 +47,41 @@ export interface HostInfo {
   /** 화면을 띄운 앱 판(데스크톱 앱 버전) — 진단용. */
   app?: string;
   platform?: string;
+  /** 이 화면이 도는 컴퓨터(#6211) — 스트림을 열 때부터 안다(다시 실린 화면이 같은 컴퓨터로 곧바로 이어지게). */
+  computer?: ComputerReport;
+}
+
+/**
+ * 컴퓨터 표시(#6211) — 화면(web/v2/browser-host.ts)이 스트림 주소 · 상태 보고에 싣는다.
+ *  사람의 데스크톱 앱이 여러 대면(맥미니 · 맥북) 컴퓨터마다 브라우저가 따로고 사이트 로그인도 따로다. 그래서 AI 가 컴퓨터를
+ *  이름으로 보고 고르고, 한 번 고른(또는 처음 쓴) 컴퓨터를 그 세션이 계속 쓴다. 종전엔 명령마다 «지금 사람이 앞에 둔 창» 으로 가서
+ *  두 컴퓨터 사이를 오갔다(상민 2026-12-14 «가장 마지막 세션 붙은 노드로 라우팅되는 문제»).
+ */
+export interface ComputerReport {
+  /** 그 컴퓨터(데스크톱 앱 한 벌)의 고정 id — 화면이 저장소에 지어 둔 난수라 화면을 다시 실어도 같다. */
+  id?: string;
+  /** 사람이 읽는 이름 — 컴퓨터 이름(호스트 이름) · 노드 이름. */
+  name?: string;
+  /** 이 컴퓨터의 라이블리 노드 id(등록돼 있으면). */
+  node?: string;
+  /** 이 컴퓨터의 암호 관리 기기 열쇠 번호 — 어느 로그인이 이 컴퓨터에 있는지 맞춰 본다(값 아님 · 공개 열쇠 지문). */
+  vault_key?: string;
+}
+export const COMPUTER_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const NODE_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
+const VAULT_KEY_RE = /^[0-9a-f]{24}$/;
+
+interface Computer { id: string; name: string | null; node: string | null; vault_key: string | null }
+
+/** 화면이 보낸 컴퓨터 표시를 믿을 수 있는 모양으로만 받는다 — 모양이 틀린 칸은 버린다(없는 것과 같다). */
+export function cleanComputer(c: ComputerReport | null | undefined): Computer | null {
+  if (!c || typeof c !== "object") return null;
+  const id = typeof c.id === "string" && COMPUTER_ID_RE.test(c.id) ? c.id : null;
+  if (!id) return null;
+  const name = typeof c.name === "string" ? c.name.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || null : null;
+  const node = typeof c.node === "string" && NODE_ID_RE.test(c.node) ? c.node : null;
+  const vault_key = typeof c.vault_key === "string" && VAULT_KEY_RE.test(c.vault_key) ? c.vault_key : null;
+  return { id, name, node, vault_key };
 }
 
 export interface HostState {
@@ -47,6 +91,8 @@ export interface HostState {
   focused?: boolean;
   /** 이 화면이 탭을 쥐고 있는 세션들 — 같은 세션의 명령은 그 탭이 있는 화면으로 간다. */
   sessions?: string[];
+  /** 이 화면이 도는 컴퓨터(#6211). */
+  computer?: ComputerReport;
 }
 
 export interface HostSummary {
@@ -59,6 +105,20 @@ export interface HostSummary {
   platform: string | null;
   /** 이 화면 앞으로 보낸 명령이 답 없이 시간을 넘겼고, 그 뒤 화면이 아무 말도 없다(잠든 컴퓨터 · 끊긴 줄 · 멈춘 화면). */
   silent: boolean;
+  /** 컴퓨터 고정 id — 표시가 없는 옛 화면은 화면 id(#6211). */
+  computer: string;
+  /** 사람이 읽는 컴퓨터 이름 — 표시가 없으면 «맥 컴퓨터 1a2b» 처럼 짓는다. */
+  name: string;
+  node: string | null;
+  vault_key: string | null;
+}
+
+/** 명령 한 건이 실제로 간 곳(#6211) — 툴이 결과에 «어느 컴퓨터에서 했나» 를 싣는다. */
+export interface Delivery {
+  result: unknown;
+  host: HostSummary;
+  /** 이 세션이 쓰던 컴퓨터가 끊겨 하나 남은 컴퓨터로 옮겼으면 그 옛 컴퓨터 이름. */
+  moved_from?: string;
 }
 
 /** 화면에 미는 명령 한 건. */
@@ -91,6 +151,8 @@ interface Host {
   focused: boolean;
   sessions: Set<string>;
   info: HostInfo;
+  /** 이 화면이 도는 컴퓨터(#6211) — 표시가 없는 옛 화면은 null(그 화면 하나를 한 컴퓨터로 친다). */
+  computer: Computer | null;
   /**
    * 이 화면 앞으로 보낸 명령이 **답 없이** 시간을 넘긴 시각(0 = 없음). 그 뒤 화면이 무엇이든 보내면(답 · 상태) 지운다.
    *  살아 있는 화면은 시간 한도(ttl)보다 먼저 답한다 — 페이지가 멈춰도 «답하지 않았습니다» 오류로라도(browser-host run). 그러니 한도를
@@ -120,7 +182,7 @@ export function isAppPrincipal(u: { appId?: unknown; appServer?: unknown } | nul
 
 /** 사람이 읽을 오류 — 무엇이 안 됐고 무엇을 하면 되는지까지 말한다(이 문구가 곧 AI 의 다음 행동이다). */
 export class BrowserRelayError extends Error {
-  constructor(public code: "no_host" | "timeout" | "disconnected" | "busy" | "host_error", message: string) {
+  constructor(public code: "no_host" | "timeout" | "disconnected" | "busy" | "host_error" | "no_computer" | "computer_gone", message: string) {
     super(message);
     this.name = "BrowserRelayError";
   }
@@ -135,9 +197,39 @@ export interface RelayOpts {
   newId?: () => string;
 }
 
+/** 기억할 «세션이 쓰는 컴퓨터» 수의 상한 — 넘으면 가장 오래 안 쓴 것부터 잊는다(잊은 세션은 다음 명령이 다시 고른다). */
+export const MAX_PINS = 5_000;
+
+/** 고른 컴퓨터의 앱이 방금 끊겼으면(다시 실리는 중) 이만큼 안에서는 다시 붙기를 기다린다 — 그 사이 명령이 다른 컴퓨터로 새지 않게(#6211). */
+export const RECENT_GONE_MS = 30_000;
+/** 다시 붙기를 기다리는 최대 시간. */
+export const REATTACH_WAIT_MS = 10_000;
+
+/** 명령을 어디로 보낼지 — send 와 pick 이 같은 판정을 쓴다(#6211). */
+type Route =
+  | { ok: true; order: Host[]; peek: boolean; movedFrom?: string }
+  | { ok: false; error: BrowserRelayError }
+  | { ok: false; wait: string };
+
+const PLATFORM_KO: Record<string, string> = { darwin: "맥 ", win32: "윈도우 ", linux: "리눅스 " };
+
 export class BrowserRelay {
   private hosts = new Map<string, Host>();
   private pending = new Map<string, Pending>();
+  /**
+   * (사람 열쇠 + 세션) → 그 세션이 쓰는 컴퓨터 id(#6211). 첫 명령이 간 컴퓨터, 또는 AI 가 computer 로 고른 컴퓨터다.
+   *  다음 명령은 사람이 어느 창을 앞에 두든 그 컴퓨터로 간다 — 바뀌는 것은 AI 가 다른 컴퓨터를 고를 때뿐이다.
+   *  Map 삽입 순서 = 최근에 쓴 순서(쓸 때마다 지웠다 다시 넣는다) — 상한을 넘으면 앞에서부터 잊는다.
+   */
+  private pins = new Map<string, string>();
+  /** 사람 열쇠 → AI 가 마지막으로 쓴 컴퓨터 id — 새 세션의 첫 명령이 «그동안 AI 가 일하던 컴퓨터» 로 가게(#6211). */
+  private lastUsed = new Map<string, string>();
+  /** 컴퓨터 id → 마지막으로 안 이름 — 그 컴퓨터가 끊긴 뒤에도 안내 문구에 이름을 쓴다. */
+  private known = new Map<string, string>();
+  /** 컴퓨터 id → 그 컴퓨터의 마지막 화면이 끊긴 시각 — 다시 실리는 중인지 가른다(RECENT_GONE_MS). */
+  private goneAt = new Map<string, number>();
+  /** 화면이 붙거나 컴퓨터를 알릴 때 깨울 기다림들. */
+  private waiters = new Set<() => void>();
   private seq = 0;
   private readonly now: () => number;
   private readonly newId: () => string;
@@ -163,11 +255,15 @@ export class BrowserRelay {
       this.detach(oldest.id, "evicted");
     }
     const at = this.now();
+    const { computer: report, ...info } = h.info ?? {};
     const host: Host = {
       id: h.id, key: h.key, push: h.push, end: h.end,
-      connectedAt: at, activeAt: at, focused: false, sessions: new Set(), info: h.info ?? {}, silentSince: 0, silentCount: 0,
+      connectedAt: at, activeAt: at, focused: false, sessions: new Set(), info, silentSince: 0, silentCount: 0,
+      computer: cleanComputer(report),
     };
     this.hosts.set(h.id, host);
+    this.remember(host);
+    this.wake();
     return () => { if (this.hosts.get(h.id) === host) this.detach(h.id, "closed"); };
   }
 
@@ -176,6 +272,11 @@ export class BrowserRelay {
     const h = this.hosts.get(id);
     if (!h) return;
     this.hosts.delete(id);
+    if (h.computer && !this.keyHosts(h.key).some((x) => computerOf(x) === computerOf(h))) {
+      this.goneAt.delete(computerOf(h));
+      this.goneAt.set(computerOf(h), this.now());
+      trim(this.goneAt, MAX_PINS);
+    }
     if (reason !== "closed") { try { h.end(); } catch { /* 이미 닫혔다 */ } }
     for (const [cid, p] of this.pending) {
       if (p.host !== id) continue;
@@ -186,7 +287,7 @@ export class BrowserRelay {
     }
   }
 
-  /** 화면이 보낸 상태(사람이 만진 시각 · 창이 앞에 있나 · 쥔 세션). 내 열쇠의 화면이 아니면 false. */
+  /** 화면이 보낸 상태(사람이 만진 시각 · 창이 앞에 있나 · 쥔 세션 · 컴퓨터). 내 열쇠의 화면이 아니면 false. */
   setState(key: string, id: string, st: HostState): boolean {
     const h = this.hosts.get(id);
     if (!h || h.key !== key) return false;
@@ -194,51 +295,73 @@ export class BrowserRelay {
     if (typeof st.active_at === "number" && Number.isFinite(st.active_at)) h.activeAt = Math.min(this.now(), Math.max(h.activeAt, st.active_at));
     if (typeof st.focused === "boolean") { h.focused = st.focused; if (st.focused) h.activeAt = this.now(); }
     if (Array.isArray(st.sessions)) h.sessions = new Set(st.sessions.filter((s) => typeof s === "string" && s.length <= 128).slice(0, 200));
+    if (st.computer !== undefined) {
+      //  컴퓨터 id 는 처음 안 값을 지킨다 — 한 화면이 도중에 다른 컴퓨터라고 말을 바꿔 남의 세션이 고른 컴퓨터로 끼어들지 못하게.
+      const c = cleanComputer(st.computer);
+      if (c && (!h.computer || h.computer.id === c.id)) { h.computer = c; this.remember(h); this.wake(); }
+    }
     return true;
   }
 
-  /** 이 사람의 화면들 — 진단·browser_status 용. */
+  /** 이 사람의 화면들 — 진단·browser_status 용(고르기 순서 — 세션 없는 명령 기준). */
   hostsFor(key: string): HostSummary[] {
-    return this.keyHosts(key)
-      .sort((a, b) => this.rank(b, null) - this.rank(a, null))
-      .map((h) => ({
-        id: h.id, connected_at: h.connectedAt, active_at: h.activeAt, focused: h.focused,
-        sessions: Array.from(h.sessions), app: h.info.app ?? null, platform: h.info.platform ?? null, silent: h.silentSince > 0,
-      }));
+    const hs = this.keyHosts(key).sort((a, b) => this.rank(b, null, key) - this.rank(a, null, key));
+    return hs.map((h) => this.summary(h, hs));
   }
 
   /**
-   * 명령을 받을 화면을 고른다.
-   *  ① 그 세션의 탭을 이미 쥔 화면 — 같은 탭을 이어 써야 한다(다른 화면에 새 탭을 열면 사람이 보던 페이지와 갈라진다).
-   *  ② 지금 앞에 있는 창 ③ 사람이 가장 최근에 만진 화면 ④ 가장 최근에 붙은 화면.
+   * 이 세션의 명령이 갈 화면(보내지는 않는다) — 고른 컴퓨터가 있으면 그 컴퓨터, 없으면 첫 명령이 갈 곳.
+   *  고른 컴퓨터가 지금 연결돼 있지 않으면 null(그때 명령은 computer_gone 으로 끝난다).
    */
-  pick(key: string, session: string | null): HostSummary | null {
-    const best = this.ranked(key, session)[0];
-    return best ? this.hostsFor(key).find((s) => s.id === best.id) ?? null : null;
+  pick(key: string, session: string | null, computer?: string | null): HostSummary | null {
+    //  기다림(고른 컴퓨터가 방금 끊김)이면 null — 다음 명령은 그 컴퓨터가 다시 붙기를 기다린다(다른 컴퓨터로 가지 않는다).
+    const r = this.route(key, session, { computer: computer ?? null });
+    return r.ok && r.order[0] ? this.summary(r.order[0], this.keyHosts(key)) : null;
   }
 
-  /** 그 사람의 화면들을 고를 순서대로(pick 과 call 이 같은 순서를 쓴다). */
-  private ranked(key: string, session: string | null): Host[] {
-    return this.keyHosts(key).sort((a, b) => this.rank(b, session) - this.rank(a, session));
+  /** 이 세션이 고른 컴퓨터(#6211) — { id, name }. 아직 고르지 않았으면 null. 그 컴퓨터가 지금 연결돼 있지 않아도 돌려준다. */
+  pinnedComputer(key: string, session: string | null): { id: string; name: string } | null {
+    if (!session) return null;
+    const id = this.pins.get(pinKey(key, session));
+    return id ? { id, name: this.known.get(id) ?? id } : null;
   }
 
   /**
    * 명령 한 건을 화면으로 밀고 답을 기다린다.
    * @param timeoutMs 이 안에 답이 없으면 끝낸다(화면이 멈췄거나 페이지가 응답하지 않는 것).
    */
-  call(key: string, cmd: { op: string; session: string | null; args?: Record<string, unknown> }, timeoutMs: number): Promise<unknown> {
-    const hs = this.keyHosts(key);
-    if (!hs.length) return Promise.reject(new BrowserRelayError("no_host", NO_HOST_MESSAGE));
+  async call(key: string, cmd: SendCmd, timeoutMs: number): Promise<unknown> {
+    return (await this.send(key, cmd, timeoutMs)).result;
+  }
+
+  /**
+   * call 과 같고, 명령이 실제로 간 화면(컴퓨터)을 함께 돌려준다(#6211).
+   *  cmd.computer — AI 가 고른 컴퓨터(이름 · id). 주면 그 컴퓨터로만 가고, 그 세션은 이후로도 그 컴퓨터를 쓴다.
+   *  cmd.host — 그 화면 하나에만 묻는다(browser_status 가 컴퓨터마다 탭을 볼 때). 세션이 쓰는 컴퓨터를 바꾸지 않는다.
+   */
+  async send(key: string, cmd: SendCmd, timeoutMs: number): Promise<Delivery> {
+    const want = { computer: cmd.computer ?? null, host: cmd.host ?? null };
+    let route = this.route(key, cmd.session, want);
+    //  고른 컴퓨터의 앱이 방금 끊겼다(화면을 다시 싣는 중) — 잠깐 기다렸다 다시 고른다. 기다리지 않으면 그 몇 초 사이의 명령이
+    //   «하나 남은 다른 컴퓨터» 로 가서 그 세션이 엉뚱한 컴퓨터로 옮겨 앉는다.
+    if (!route.ok && "wait" in route) {
+      await this.waitForComputer(key, route.wait, REATTACH_WAIT_MS);
+      route = this.route(key, cmd.session, { ...want, noWait: true });
+    }
+    if (!route.ok) throw "error" in route ? route.error : new BrowserRelayError("disconnected", "브라우저 연결이 방금 끊겼습니다 — 잠시 뒤 다시 시도하세요.");
+    const order = route.order;
+    const peek = route.peek;
+    const movedFrom = route.movedFrom;
     let mine = 0;
     for (const p of this.pending.values()) if (p.key === key) mine++;
     if (mine >= MAX_PENDING_PER_KEY) {
-      return Promise.reject(new BrowserRelayError("busy", `브라우저 명령이 ${mine}건 밀려 있습니다 — 앞의 명령이 끝난 뒤 다시 시도하세요.`));
+      throw new BrowserRelayError("busy", `브라우저 명령이 ${mine}건 밀려 있습니다 — 앞의 명령이 끝난 뒤 다시 시도하세요.`);
     }
-    const order = this.ranked(key, cmd.session);
     const id = this.newId();
     const ms = Math.max(1_000, Math.min(Number(timeoutMs) || 30_000, 15 * 60_000));
     const frame: BrowserCmd = { id, op: cmd.op, session: cmd.session, args: cmd.args ?? {}, ttl_ms: ms };
-    return new Promise<unknown>((resolve, reject) => {
+    return new Promise<Delivery>((resolve, reject) => {
+      let sentTo: Host | null = null;
       const timer = setTimeout(() => {
         const p = this.pending.get(id);
         if (!p) return;
@@ -247,21 +370,47 @@ export class BrowserRelay {
         const silentHost = this.hosts.get(p.host);
         if (silentHost) { if (!silentHost.silentSince) silentHost.silentSince = this.now(); silentHost.silentCount++; }
         reject(new BrowserRelayError("timeout",
-          `브라우저가 ${Math.round(ms / 1000)}초 안에 답하지 않았습니다(${cmd.op}) — 페이지가 응답하지 않거나 데스크톱 앱이 멈췄습니다. 상태를 browser_screenshot 으로 확인하세요.`));
+          `브라우저가 ${Math.round(ms / 1000)}초 안에 답하지 않았습니다(${cmd.op}) — 페이지가 응답하지 않거나 데스크톱 앱이 멈췄습니다. 상태를 browser_screenshot 으로 확인하세요.` +
+          this.otherComputersHint(key, sentTo)));
       }, ms);
+      const done = (v: unknown) => {
+        const all = this.keyHosts(key);
+        resolve({ result: v, host: this.summary(sentTo as Host, all.includes(sentTo as Host) ? all : [...all, sentTo as Host]), ...(movedFrom ? { moved_from: movedFrom } : {}) });
+      };
       // unref 하지 않는다 — 기다리는 명령이 있는 동안은 그 기다림이 곧 할 일이다(끝나면 위 콜백·reply·detach 가 지운다).
       //  밀기가 실패한 화면은 끊긴 것이다 — 떼어 내고 **다음 순서의 화면**에 민다(같은 사람의 다른 화면이 살아 있으면 첫 시도가 헛되지 않게).
+      //  고른 컴퓨터가 있으면 순서에 그 컴퓨터의 화면만 있다 — 다른 컴퓨터로 넘어가지 않는다(#6211).
       for (const host of order) {
-        this.pending.set(id, { host: host.id, key, op: cmd.op, resolve, reject, timer });
+        this.pending.set(id, { host: host.id, key, op: cmd.op, resolve: done, reject, timer });
         let ok = false;
         try { ok = host.push("cmd", frame); } catch { ok = false; }
-        if (ok) return;
+        if (ok) {
+          sentTo = host;
+          if (!peek) this.noteUse(key, cmd.session, host, !!want.computer);
+          return;
+        }
         this.pending.delete(id);
         this.detach(host.id, "closed");
       }
       clearTimeout(timer);
       reject(new BrowserRelayError("disconnected", "브라우저 연결이 방금 끊겼습니다 — 잠시 뒤 다시 시도하세요."));
     });
+  }
+
+  /** 그 컴퓨터의 화면이 다시 붙을 때까지(최대 ms) 기다린다 — 붙었으면 true. */
+  private waitForComputer(key: string, computer: string, ms: number): Promise<boolean> {
+    const here = () => this.keyHosts(key).some((h) => computerOf(h) === computer);
+    if (here()) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      const check = () => { if (here()) finish(true); };
+      const timer = setTimeout(() => finish(false), ms);
+      const finish = (v: boolean) => { clearTimeout(timer); this.waiters.delete(check); resolve(v); };
+      this.waiters.add(check);
+    });
+  }
+
+  private wake(): void {
+    for (const w of [...this.waiters]) { try { w(); } catch { /* 기다림 하나의 오류가 다른 기다림을 막지 않게 */ } }
   }
 
   /**
@@ -293,17 +442,160 @@ export class BrowserRelay {
   }
 
   /**
-   * 고르기 점수 — 큰 쪽이 이긴다. 말이 없는 화면(답 없이 한도를 넘김) ≪ 나머지 전부, 그 안에서 세션 적중 ≫ 앞에 있는 창 ≫ 최근에 만짐 ≫ 최근에 붙음.
+   * 어디로 보낼지(#6211).
+   *  ① host — 그 화면 하나(엿보기 · 세션이 쓰는 컴퓨터는 그대로).
+   *  ② computer — AI 가 고른 컴퓨터의 화면만. 이름을 못 찾으면 no_computer(연결된 컴퓨터 이름을 함께 준다).
+   *  ③ 이 세션이 고른 컴퓨터가 있으면 그 컴퓨터의 화면만 — 사람이 다른 컴퓨터 창을 앞에 둬도 따라가지 않는다.
+   *     그 컴퓨터가 지금 연결돼 있지 않으면 computer_gone — 다른 컴퓨터로 몰래 넘어가지 않는다(넘어가면 로그인이 다른 브라우저에서 이어 하게 된다).
+   *  ④ 아직 안 골랐으면 고르기 순서(rank) — 처음 간 컴퓨터가 그 세션의 컴퓨터가 된다.
+   *  세션 밖 명령(session=null)은 ③을 두지 않는다(묶을 세션이 없다 — 종전 고르기 그대로).
+   */
+  private route(key: string, session: string | null, want: { computer?: string | null; host?: string | null; noWait?: boolean }): Route {
+    const hs = this.keyHosts(key);
+    if (!hs.length) return { ok: false, error: new BrowserRelayError("no_host", NO_HOST_MESSAGE) };
+    if (want.host) {
+      const h = this.hosts.get(want.host);
+      if (!h || h.key !== key) return { ok: false, error: new BrowserRelayError("disconnected", "그 화면은 이미 끊겼습니다 — browser_status 로 다시 보세요.") };
+      return { ok: true, order: [h], peek: true };
+    }
+    const ranked = hs.sort((a, b) => this.rank(b, session, key) - this.rank(a, session, key));
+    if (want.computer) {
+      const id = this.resolveComputer(ranked, want.computer);
+      if (!id) {
+        return { ok: false, error: new BrowserRelayError("no_computer",
+          `«${String(want.computer).slice(0, 60)}» 컴퓨터를 찾지 못했습니다 — 지금 연결된 컴퓨터: ${this.namesOf(ranked)}. browser_status 의 computers[].computer 이름을 그대로 주세요.`) };
+      }
+      return { ok: true, order: ranked.filter((h) => computerOf(h) === id), peek: false };
+    }
+    const pinned = session ? this.pins.get(pinKey(key, session)) : undefined;
+    if (pinned) {
+      const mine = ranked.filter((h) => computerOf(h) === pinned);
+      if (mine.length) return { ok: true, order: mine, peek: false };
+      //  방금 끊겼다 — 화면을 다시 싣는 중일 수 있다. 잠깐 기다린다(send).
+      const gone = this.goneAt.get(pinned) ?? 0;
+      if (!want.noWait && gone && this.now() - gone < RECENT_GONE_MS) return { ok: false, wait: pinned };
+      //  연결된 컴퓨터가 하나뿐이면 고를 것이 없다 — 그 컴퓨터로 옮기고 옮겼다고 알린다(결과의 moved_from).
+      if (namedComputers(ranked).length === 1) return { ok: true, order: ranked, peek: false, movedFrom: this.known.get(pinned) ?? pinned };
+      return { ok: false, error: new BrowserRelayError("computer_gone",
+        `이 세션이 쓰던 컴퓨터(«${this.known.get(pinned) ?? pinned}»)의 데스크톱 앱이 지금 연결돼 있지 않습니다 — 꺼졌거나 다시 실리는 중입니다(몇 초 뒤 다시 해 보세요). ` +
+        `다른 컴퓨터를 쓰려면 computer 에 이름을 주세요 — 지금 연결된 컴퓨터: ${this.namesOf(ranked)}. 사이트 로그인은 컴퓨터마다 따로입니다.`) };
+    }
+    return { ok: true, order: ranked, peek: false };
+  }
+
+  /**
+   * 명령이 간 컴퓨터를 이 세션의 컴퓨터 · 이 사람이 마지막으로 쓴 컴퓨터로 적는다.
+   *  컴퓨터 표시가 없는 옛 화면(배포 전에 실린 화면)은 저절로는 묶지 않는다 — 화면 id 는 다시 실으면 바뀌어 묶음이 헛것이 된다.
+   *  AI 가 computer 로 고른 것(explicit)은 그 화면이라도 묶는다.
+   */
+  private noteUse(key: string, session: string | null, h: Host, explicit: boolean): void {
+    if (!h.computer && !explicit) return;
+    const c = computerOf(h);
+    this.lastUsed.delete(key);
+    this.lastUsed.set(key, c);
+    trim(this.lastUsed, MAX_PINS);
+    if (!session) return;
+    const pk = pinKey(key, session);
+    this.pins.delete(pk);
+    this.pins.set(pk, c);
+    trim(this.pins, MAX_PINS);
+  }
+
+  private remember(h: Host): void {
+    const c = computerOf(h);
+    this.known.delete(c);
+    this.known.set(c, displayName(h));
+    trim(this.known, MAX_PINS);
+  }
+
+  /** 이름 · id · 노드로 컴퓨터를 찾는다 — 대소문자 무시 · 같으면 그것, 아니면 하나로만 걸리는 부분 일치. */
+  private resolveComputer(hs: Host[], query: string): string | null {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return null;
+    const names = namedComputers(hs);
+    const exact = names.filter((c) => c.keys.some((k) => k === q));
+    if (exact.length) return exact[0].id;
+    const part = names.filter((c) => c.keys.some((k) => k.includes(q)));
+    return part.length === 1 ? part[0].id : null;
+  }
+
+  private namesOf(hs: Host[]): string {
+    return namedComputers(hs).map((c) => `«${c.name}»`).join(", ") || "(없음)";
+  }
+
+  /** 시간 초과 안내 꼬리 — 다른 컴퓨터가 연결돼 있으면 고를 수 있다고 알린다(같은 컴퓨터만 있으면 빈 글). */
+  private otherComputersHint(key: string, sentTo: Host | null): string {
+    if (!sentTo) return "";
+    const others = namedComputers(this.keyHosts(key)).filter((c) => c.id !== computerOf(sentTo));
+    if (!others.length) return "";
+    return ` 이 명령은 «${displayName(sentTo)}» 컴퓨터로 갔습니다 — 그 컴퓨터가 잠들었으면 computer 로 다른 컴퓨터(${others.map((c) => `«${c.name}»`).join(", ")})를 고를 수 있습니다(사이트 로그인은 컴퓨터마다 따로입니다).`;
+  }
+
+  private summary(h: Host, all: Host[]): HostSummary {
+    const named = namedComputers(all.length ? all : [h]).find((c) => c.id === computerOf(h));
+    return {
+      id: h.id, connected_at: h.connectedAt, active_at: h.activeAt, focused: h.focused,
+      sessions: Array.from(h.sessions), app: h.info.app ?? null, platform: h.info.platform ?? null, silent: h.silentSince > 0,
+      computer: computerOf(h), name: named?.name ?? displayName(h), node: h.computer?.node ?? null, vault_key: h.computer?.vault_key ?? null,
+    };
+  }
+
+  /**
+   * 고르기 점수 — 큰 쪽이 이긴다. 말이 없는 화면(답 없이 한도를 넘김) ≪ 나머지 전부, 그 안에서
+   *  세션 적중 ≫ AI 가 마지막으로 쓴 컴퓨터(#6211) ≫ 앞에 있는 창 ≫ 최근에 만짐 ≫ 최근에 붙음.
+   *  «AI 가 마지막으로 쓴 컴퓨터» 가 «앞에 있는 창» 보다 앞이다 — 사람이 다른 컴퓨터 창을 앞에 뒀다고 새 세션의 브라우저 일이
+   *   그리로 가면, 로그인해 둔 컴퓨터를 두고 로그인이 없는 브라우저에서 시작한다(상민 2026-12-14 «이전 pc에 로그인돼있거나 하는건 거기서»).
    *  말이 없어도 하나뿐이면 그 화면이 받는다(고를 것이 없다 — 다시 말하면 표시가 풀린다).
    *  ⚠ 그 세션의 탭을 쥔 화면은 **두 번 연달아** 말이 없어야 뒤로 보낸다 — 살아 있는 화면도 답이 한도를 아슬하게 넘기면(느린 줄 · 답 POST 가
    *   늦음) 한 번은 걸린다. 그때 다음 명령(이동 등)이 다른 컴퓨터로 가면 사람이 보던 탭과 갈라진 탭이 생긴다(격리 리뷰). 세션 없는 명령은 한 번에 뒤로.
    */
-  private rank(h: Host, session: string | null): number {
+  private rank(h: Host, session: string | null, key?: string): number {
     const hit = session && h.sessions.has(session) ? 4e15 : 0;
     const quiet = h.silentSince && (!hit || h.silentCount >= 2) ? -8e15 : 0;
-    const front = h.focused ? 2e15 : 0;
-    return quiet + hit + front + h.activeAt + h.connectedAt / 1e6;
+    const used = key && this.lastUsed.get(key) === computerOf(h) ? 2e15 : 0;
+    const front = h.focused ? 1e15 : 0;
+    return quiet + hit + used + front + h.activeAt + h.connectedAt / 1e6;
   }
+}
+
+/** send 의 명령 꼴. */
+export interface SendCmd {
+  op: string;
+  session: string | null;
+  args?: Record<string, unknown>;
+  /** AI 가 고른 컴퓨터(이름 · id · 노드) — #6211. */
+  computer?: string | null;
+  /** 이 화면 하나에만(엿보기) — browser_status 가 컴퓨터마다 묻는다. */
+  host?: string | null;
+}
+
+const pinKey = (key: string, session: string): string => `${key}\u0000${session}`;
+function trim(m: Map<string, unknown>, max: number): void {
+  while (m.size > max) { const first = m.keys().next().value; if (first === undefined) break; m.delete(first); }
+}
+/** 컴퓨터 id — 표시가 없는 옛 화면은 화면 id(그 화면 하나를 한 컴퓨터로 친다). */
+const computerOf = (h: Host): string => h.computer?.id ?? h.id;
+/** 사람이 읽는 이름 — 컴퓨터 이름 › 노드 › «맥 컴퓨터 1a2b». */
+function displayName(h: Host): string {
+  if (h.computer?.name) return h.computer.name;
+  if (h.computer?.node) return h.computer.node;
+  return `${PLATFORM_KO[String(h.info.platform || "")] ?? ""}컴퓨터 ${computerOf(h).slice(-4)}`;
+}
+/**
+ * 이 사람의 컴퓨터들 — 컴퓨터마다 한 줄(창이 여럿이어도), 이름이 겹치면 id 꼬리를 붙여 가른다.
+ *  keys = 찾기에 쓰는 낱말(소문자) — 보이는 이름 · 컴퓨터 이름 · 노드 · id.
+ */
+function namedComputers(hs: Host[]): Array<{ id: string; name: string; keys: string[] }> {
+  const seen = new Map<string, Host>();
+  for (const h of hs) if (!seen.has(computerOf(h))) seen.set(computerOf(h), h);
+  const list = [...seen.entries()].map(([id, h]) => ({ id, base: displayName(h), h }));
+  const count = new Map<string, number>();
+  for (const c of list) count.set(c.base, (count.get(c.base) ?? 0) + 1);
+  return list.map((c) => {
+    const name = (count.get(c.base) ?? 0) > 1 ? `${c.base} (${c.id.slice(-4)})` : c.base;
+    const keys = [name, c.base, c.h.computer?.name, c.h.computer?.node, c.id].filter((x): x is string => !!x).map((x) => x.toLowerCase());
+    return { id: c.id, name, keys };
+  });
 }
 
 /** 프로세스 하나에 하나 — 라우트(화면 쪽)와 능력(AI 쪽)이 같은 인스턴스를 본다. */
