@@ -65,6 +65,7 @@ execFileSync(path.join(HERE, "node_modules/typescript/bin/tsc"),
   { stdio: "inherit" });
 const { appLoginRoute, readAppLoginBridge, readAppLoginReply, headlessWanted, runAppAiLogin, readAppLoginProgress, APP_LOGIN_STEP } = await import(path.join(out, "app-ai-login.js"));
 const { APP_TOOL_KEYS, readAppToolBridge, appToolRoute, runAppTool } = await import(path.join(out, "app-ai-login.js"));   // #6220
+const { APP_PC_KEYS, readAppPcBridge, appPcRoute } = await import(path.join(out, "app-ai-login.js"));   // #6237
 
 let pass = 0, fail = 0;
 const t = async (name, fn) => {
@@ -267,6 +268,33 @@ await t("TR1 어느 길 — 표의 AI · 다리 있음 · 건너뛰지 않음일
   for (const bridge of [null, undefined, 0, ""]) assert.equal(appToolRoute({ key: "claude", bridge }), "none");
   assert.equal(appToolRoute({ key: "claude", bridge: B, skipped: true }), "none", "«설치 없이 로그인» 을 골랐는데 또 도구를 청한다");
 });
+//  (#6237) 이 PC 에 로그인하는 다리 — 내 세션용(login)은 이 PC 로그인, 자료 정리용(headless)은 종전 올리는 로그인.
+await t("PB1 다리 읽기 — aiPcLogin 이 함수가 아니면 null · login 은 aiPcLogin(AI id 한 칸) · headless 는 aiLogin · aiLogin 이 없으면 unsupported", async () => {
+  for (const c of [null, undefined, "x", 1, {}, { aiPcLogin: "fn" }, { aiLogin() {} }, { aiTool() {} }]) assert.equal(readAppPcBridge(c), null, JSON.stringify(c));
+  const computer = { tag: "bridge", seen: [],
+    aiPcLogin(o) { this.seen.push([this.tag, "pc", o]); return Promise.resolve({ ok: true, already: false }); },
+    aiLogin(o) { this.seen.push([this.tag, "up", o]); return Promise.resolve({ ok: true }); },
+    aiLoginCancel() { this.seen.push([this.tag, "cancel"]); return Promise.resolve({ ok: true }); } };
+  const b = readAppPcBridge(computer);
+  await b.aiLogin({ harness: "codex", purpose: "login" });
+  await b.aiLogin({ harness: "codex", purpose: "headless" });
+  await b.aiLoginCancel();
+  assert.deepEqual(computer.seen, [["bridge", "pc", { harness: "codex" }], ["bridge", "up", { harness: "codex", purpose: "headless" }], ["bridge", "cancel"]],
+    "★ 내 세션용이 이 PC 로그인으로 가지 않았거나 · 넘기는 값이 AI id 한 칸이 아니다");
+  assert.equal(b.aiLoginReopen, undefined, "없는 함수를 만들어 냈다");
+  const only = readAppPcBridge({ aiPcLogin: () => Promise.resolve({ ok: true }) });
+  const r = await only.aiLogin({ harness: "codex", purpose: "headless" });
+  assert.equal(r.ok, false); assert.equal(r.reason, "unsupported");
+});
+await t("PR1 어느 길 — 표의 AI(claude · codex) · 다리 있음 · 중앙 로그인 자리 아님 · 중앙을 고르지 않음일 때만 pc", () => {
+  const B = { aiPcLogin() {} };
+  assert.deepEqual([...APP_PC_KEYS], ["claude", "codex"]);
+  for (const key of ["claude", "codex"]) assert.equal(appPcRoute({ key, bridge: B }), "pc", key);
+  for (const key of ["grok", "cursor", "Claude", "", "codex "]) assert.equal(appPcRoute({ key, bridge: B }), "other", key);
+  for (const bridge of [null, undefined, 0, ""]) assert.equal(appPcRoute({ key: "claude", bridge }), "other");
+  assert.equal(appPcRoute({ key: "claude", bridge: B, central: true }), "other", "★ 중앙 로그인 자리에서 이 PC 에 로그인한다");
+  assert.equal(appPcRoute({ key: "claude", bridge: B, forced: true }), "other", "[중앙 컴퓨터에 로그인] 을 골랐는데 또 이 PC 로그인");
+});
 await t("TF1 답 읽기 — ok === true 만 ready, 취소 두 꼴, 실패 사유(비면 기본 글), 던짐 · 객체 아님은 실패", async () => {
   const run = (reply) => runAppTool({ key: "claude", bridge: { aiTool: async () => (typeof reply === "function" ? reply() : reply) } });
   assert.deepEqual(await run({ ok: true, installed: false }), { state: "ready", installed: false });
@@ -313,7 +341,7 @@ if (!chrome) {
       const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
       let body = {}; if (post) { try { body = JSON.parse(String(init.body || "{}")); } catch (_) { /* 빈 몸 */ } }
       if (p === "/api/ui/me/ai-accounts") return J({ accounts: [
-        { key: "claude", label: "Claude Code", scope: "member", installed: true, loggedIn: false, how: "file" },
+        { key: "claude", label: "Claude Code", scope: "member", installed: true, loggedIn: false, how: "file", ...(srv.claudePc ? { pc: { loggedIn: true, node: "MacBook-Pro" } } : {}) },
         { key: "codex", label: "Codex", scope: "member", installed: true, loggedIn: srv.codex, how: "file", ...(srv.appLogin ? { appLogin: true } : {}) },
       ] });
       if (p === "/api/ui/me/ai-login/prepare") return J({ ok: true, state: "none" });
@@ -334,8 +362,8 @@ if (!chrome) {
 
     //  가짜 앱 다리 — 부른 기록을 남기고, aiLogin 의 답은 시험이 쥐고 있다가 준다.
     let br = null;
-    const bridge = ({ withAiLogin = true, withAiTool = false } = {}) => {
-      br = { calls: [], pending: [], cancels: 0, reopens: 0, progress: null, events: [], toolCalls: [], toolPending: [] };
+    const bridge = ({ withAiLogin = true, withAiTool = false, withPc = false } = {}) => {
+      br = { calls: [], pending: [], cancels: 0, reopens: 0, progress: null, events: [], toolCalls: [], toolPending: [], pcCalls: [], pcPending: [] };
       const computer = {
         state: async () => ({ tools: [] }),
         onChange: () => () => {},
@@ -346,10 +374,13 @@ if (!chrome) {
       if (withAiLogin) computer.aiLogin = (o) => { br.calls.push(o); br.events.push("aiLogin"); return new Promise((res) => br.pending.push(res)); };
       //  (#6220) 연결할 때 도구만 까는 다리 — 답은 시험이 쥐고 있다가 준다(toolAnswer).
       if (withAiTool) computer.aiTool = (o) => { br.toolCalls.push(o); br.events.push("aiTool"); return new Promise((res) => br.toolPending.push(res)); };
+      //  (#6237) 이 PC 에 로그인하는 다리 — 답은 시험이 쥐고 있다가 준다(pcAnswer).
+      if (withPc) computer.aiPcLogin = (o) => { br.pcCalls.push(o); br.events.push("aiPcLogin"); return new Promise((res) => br.pcPending.push(res)); };
       window.livelyDesktop = { computer };
     };
     const answer = (v) => { const f = br.pending.shift(); if (f) f(v); };
     const toolAnswer = (v) => { const f = br.toolPending.shift(); if (f) f(v); };
+    const pcAnswer = (v) => { const f = br.pcPending.shift(); if (f) f(v); };
 
     const HUB = (new Function(document.getElementById("src").textContent + "\n;return HUB;"))();
     HUB.state.me = { email: "me@example.test", display_name: "김하나", first_run: true, welcome_pending: true, scopes: ["read", "write"], workspace: { kind: "team", hub_url: "https://app.example.test" } };
@@ -358,7 +389,7 @@ if (!chrome) {
       if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } } if (host) host.remove();
       if (HUB.resetHubRun) HUB.resetHubRun();
       document.getElementById("toasts").replaceChildren();
-      srv.codex = false; srv.starts = [];
+      srv.codex = false; srv.starts = []; srv.claudePc = false;
       location.hash = "#/welcome"; await sleep(10);
       host = document.createElement("div"); document.getElementById("root").append(host);
       cur = HUB.renderConnectHub(host, { mode: "onboarding", pane: null, drive: null, onDone: () => {} });
@@ -396,6 +427,9 @@ if (!chrome) {
         calls: br ? br.calls.map((c) => ({ ...c })) : null, cancels: br ? br.cancels : null, reopens: br ? br.reopens : null,
         //  (#6220) 도구 다리를 부른 기록 · [설치 없이 로그인] · 붙여넣기 칸(서버 로그인이 섰다는 표시).
         toolCalls: br ? br.toolCalls.map((c) => ({ ...c })) : null,
+        pcCalls: br ? br.pcCalls.map((c) => ({ ...c })) : null,
+        ok: g && g.querySelector(".aiacct-ok") ? g.querySelector(".aiacct-ok").textContent.trim() : null,
+        codeLink: shown(g && g.querySelector(".aiacct-code-login")) ? g.querySelector(".aiacct-code-login").textContent.trim() : null,
         skip: shown(g && g.querySelector(".aiacct-tool-skip")),
         retry: shown(g && Array.from(g.querySelectorAll(".aiacct-foot .ob-linkbtn")).find((b) => /다시 시도/.test(b.textContent))),
         paste: shown(g && g.querySelector(".ob-gs-paste, .aiacct-paste")),
@@ -668,6 +702,66 @@ if (!chrome) {
       br.progress({ step: "install:codex", text: "Codex 설치 — 진행 중" }); await sleep(80);
       const btn = document.querySelector(".cnh-coach-later"); if (btn) btn.click(); await sleep(150);
       return { coach: coach(), panel: view(gpt()).panel, calls: br.calls.length };
+    });
+
+    /* PC1~PC6 (#6237) — 이 PC 에 로그인하는 다리(aiPcLogin)가 있는 앱: [연결] 은 이 PC 에 로그인한다(서버로 올리지 않는다) */
+    //  PC1 — Claude: aiPcLogin {claude} 1번 · 도구 다리 · 서버 로그인 0번 · 링크는 [중앙 컴퓨터에 로그인] → 끝 → 노드가 알려 줄로 «연결됨»
+    bridge({ withAiTool: true, withPc: true }); srv.appLogin = true; srv.hlNeeded = true; await mount();
+    await step("pc1", async () => {
+      await press(claude(), ".ob-ai-go"); await sleep(200);
+      const asked = view(claude());
+      srv.claudePc = true;   // 앱이 노드에 알렸고 노드가 다시 재서 알렸다
+      pcAnswer({ ok: true, already: false }); await sleep(300);
+      const done = view(claude());
+      for (let i = 0; i < 200; i++) { if (claude().querySelector(".ob-ai-ok")) break; await sleep(25); }
+      return { asked, done, after: view(claude()) };
+    });
+    //  PC2 — ChatGPT · 이 서버가 앱의 로그인을 넘겨받는다 · 자료 정리용이 필요 → 자료 정리용(올리기) 먼저 → 이 PC 로그인
+    bridge({ withAiTool: true, withPc: true }); srv.appLogin = true; srv.hlNeeded = true; await mount();
+    await step("pc2", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(200);
+      const first = view(gpt());
+      answer({ ok: true }); await sleep(300);
+      const second = view(gpt());
+      pcAnswer({ ok: true, already: false }); await sleep(300);
+      return { first, second, done: view(gpt()) };
+    });
+    //  PC3 — ChatGPT · 이 서버가 넘겨받지 않는다 → 올리는 로그인 없이 이 PC 로그인만(중앙으로 밀려나지 않는다)
+    bridge({ withAiTool: true, withPc: true }); srv.appLogin = false; srv.hlNeeded = true; await mount();
+    await step("pc3", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(250);
+      const asked = view(gpt());
+      pcAnswer({ ok: true, already: true }); await sleep(300);
+      return { asked, done: view(gpt()) };
+    });
+    //  PC4 — [중앙 컴퓨터에 로그인] → 도는 이 PC 로그인을 멈추고 종전 길(Claude: 도구 확인 → 서버 로그인)
+    bridge({ withAiTool: true, withPc: true }); srv.appLogin = true; await mount();
+    await step("pc4", async () => {
+      await press(claude(), ".ob-ai-go"); await sleep(200);
+      await press(claude(), ".aiacct-code-login"); await sleep(250);
+      const moved = view(claude());
+      toolAnswer({ ok: true, installed: false }); await sleep(400);
+      return { moved, after: view(claude()) };
+    });
+    //  PC5 — 실패 → 사유 한 줄 · 서버 로그인 없음
+    bridge({ withAiTool: true, withPc: true }); await mount();
+    await step("pc5", async () => {
+      await press(claude(), ".ob-ai-go"); await sleep(200);
+      pcAnswer({ ok: false, reason: "failed", error: "로그인이 끝나지 않았습니다. 브라우저에서 허용을 누른 뒤 다시 시도하세요." }); await sleep(300);
+      return view(claude());
+    });
+    //  PC6 — 중앙 로그인 자리(가져오기 #/connect/_ai?login=claude) → 이 PC 다리가 있어도 서버 로그인(중앙 컴퓨터에)
+    bridge({ withAiTool: true, withPc: true }); await mount();
+    await step("pc6", async () => {
+      if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } } host.remove();
+      if (HUB.resetHubRun) HUB.resetHubRun();
+      srv.starts = [];
+      location.hash = "#/connect/_ai"; await sleep(10);
+      host = document.createElement("div"); document.getElementById("root").append(host);
+      cur = HUB.renderConnectHub(host, { mode: "normal", pane: "_ai", central: { ai: "claude", back: "#/p/7" } });
+      for (let i = 0; i < 120; i++) { if (srv.starts.length) break; await sleep(25); }
+      await sleep(200);
+      return view(claude());
     });
 
     document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -948,6 +1042,48 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(e.coach && e.coach.lit, "files", JSON.stringify(e.coach));
     assert.match(e.coach.s, /^ChatGPT 연결은 뒤에서 계속돼요/, e.coach.s);
     assert.equal(e.panel, true, "넘어가면서 로그인 칸을 걷었다"); assert.equal(e.calls, 1);
+  });
+  //  ── #6237 이 PC 에 로그인하는 다리(aiPcLogin)가 있는 앱의 [연결] ──
+  const PCC = { harness: "claude" }, PCX = { harness: "codex" };
+  await t("PC1 ★ 앱(aiPcLogin) · Claude [연결] — 이 PC 로그인 1번 · 도구 다리 · 서버 로그인 · 올리는 로그인 0번 · 끝나면 «이 컴퓨터에 연결됐어요» → 노드가 알려 «연결됨»", () => {
+    const d = ok("pc1");
+    assert.deepEqual(d.asked.pcCalls, [PCC], `★ 이 PC 로그인을 부르지 않았다: ${JSON.stringify(d.asked.pcCalls)}`);
+    assert.deepEqual([d.asked.toolCalls, d.asked.calls, d.asked.starts], [[], [], []], "★ 이 PC 로그인 말고 다른 길(도구 다리 · 올리는 로그인 · 서버 로그인)도 탔다");
+    assert.deepEqual(d.asked.steps.slice(0, 1), ["이 컴퓨터에 설치"]);
+    assert.equal(d.asked.codeLink, "중앙 컴퓨터에 로그인", "이 PC 로그인 칸의 다른 길이 «코드로 로그인» 이다");
+    assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
+    assert.equal(d.after.connected, true, "노드가 알린 뒤에도 줄이 «연결됨» 이 아니다(다시 읽지 않았다)");
+  });
+  await t("PC2 앱(aiPcLogin) · ChatGPT · 이 서버가 넘겨받음 · 자료 정리용 필요 — 올리는 로그인(자료 정리용) 1번 → 이 PC 로그인 1번(내 세션용을 올리지 않는다)", () => {
+    const d = ok("pc2");
+    assert.deepEqual([d.first.calls, d.first.pcCalls], [[HL], []]);
+    assert.deepEqual([d.second.calls, d.second.pcCalls], [[HL], [PCX]], "자료 정리용 다음에 이 PC 로그인으로 가지 않았다");
+    assert.ok(!d.done.calls.some((c) => c.purpose === "login"), "★ 내 세션용 로그인을 서버로 올렸다");
+    assert.deepEqual(d.done.starts, []);
+    assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
+  });
+  await t("PC3 ★ 앱(aiPcLogin) · ChatGPT · 이 서버가 넘겨받지 않음 — 올리는 로그인 없이 이 PC 로그인만 · 중앙(코드 로그인)으로 밀려나지 않는다", () => {
+    const d = ok("pc3");
+    assert.deepEqual([d.asked.calls, d.asked.pcCalls, d.asked.starts], [[], [PCX], []]);
+    assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
+    assert.deepEqual(d.done.starts, [], "중앙 로그인으로 밀려났다");
+  });
+  await t("PC4 [중앙 컴퓨터에 로그인] — 도는 이 PC 로그인을 멈추고(취소 1번) 종전 길: 도구 확인 → 서버 로그인 · 이 PC 로그인은 다시 부르지 않는다", () => {
+    const d = ok("pc4");
+    assert.equal(d.moved.cancels, 1, "도는 이 PC 로그인을 멈추지 않았다");
+    assert.deepEqual(d.moved.toolCalls, [{ harness: "claude" }]);
+    assert.deepEqual(d.after.starts, ["claude"], "서버 로그인을 시작하지 않았다");
+    assert.deepEqual(d.after.pcCalls, [PCC], "이 PC 로그인을 또 불렀다");
+  });
+  await t("PC5 이 PC 로그인 실패 — 사유 한 줄 · 서버 로그인을 시작하지 않는다", () => {
+    const d = ok("pc5");
+    assert.match(d.fail ? d.fail.text : "", /허용을 누른 뒤/, JSON.stringify(d.fail));
+    assert.deepEqual(d.starts, []);
+  });
+  await t("PC6 ★ 중앙 로그인 자리 — 이 PC 다리가 있어도 서버 로그인(중앙 컴퓨터)이다 · 이 PC 로그인 · 도구 다리 0번", () => {
+    const d = ok("pc6");
+    assert.deepEqual(d.starts, ["claude"], `중앙 로그인을 시작하지 않았다: ${JSON.stringify(d.starts)}`);
+    assert.deepEqual([d.pcCalls, d.toolCalls, d.calls], [[], [], []]);
   });
   await t("화면 오류 없음", () => { assert.deepEqual(R.errors, []); });
 }

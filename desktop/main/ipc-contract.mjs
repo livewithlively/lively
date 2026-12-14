@@ -153,6 +153,11 @@ export const IPC_WEB = {
   //     가져오기의 [연결] 이 그 AI 도구를 이 PC 에 있게 한다(로그인은 하지 않는다). 이미 있으면 묻지도 깔지도 않고 installed:false,
   //     없으면 네이티브 확인 뒤에만 깐다(ChatGPT 로그인의 도구 설치와 같은 걸음). 규약: ai-login-local.mjs 머리말의 «연결할 때 도구만 까는 길».
   COMPUTER_AI_TOOL: "lively-web:computer:ai-tool",
+  //   COMPUTER_AI_PC_LOGIN (#6237) { harness:"claude"|"codex" } → { ok:true, already } | { ok:false, reason, error, cancelled? }
+  //     가져오기의 [연결] 이 **이 PC 의 평소 자리**에 로그인한다(서버로 올리지 않는다 — 이 PC 세션이 그 로그인으로 돈다). 이미 로그인돼 있으면
+  //     브라우저를 열지 않고 already:true. 도구가 없으면 네이티브 확인 뒤 깔고 잇는다. 취소 · 다시 열기는 COMPUTER_AI_LOGIN_* 를 같이 쓴다(한 번에 하나).
+  //     규약: ai-login-local.mjs 의 «이 PC 에 남기는 AI 로그인».
+  COMPUTER_AI_PC_LOGIN: "lively-web:computer:ai-pc-login",
   COMPUTER_CHANGE: "lively-web:computer:change",
   COMPUTER_PROGRESS: "lively-web:computer:progress",
   OPEN_SETTINGS: "lively-web:open-settings",
