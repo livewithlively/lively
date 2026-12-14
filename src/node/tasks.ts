@@ -27,25 +27,20 @@ import { grantSharedGroupWrite, SHARED_FILE_MODE } from "../project/project-fs.j
 import type { NodeResources } from "./protocol.js";
 import { deriveWriteCap } from "../terminal/terminal-sessions.js";
 import { muxGenerationsActive, muxTmux } from "../terminal/mux-generations.js";   // #4931 — 노드 tmux 세대
+import { tmuxCliEnv } from "../terminal/tmux-exec.js";   // #6218 — tmux CLI env 한 벌(노드가 PATH 를 다시 만들면 거기에 넣는다)
 import { memAvailableMb } from "../ops/host-mem.js"; // #1059 공용 메모리 지표(백필 게이트와 단일 소스)
 import { tryRunMetrics, type RunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록(토큰 · 비용 · 왕복 · 도구 호출)
 
 const execFileAsync = promisify(execFile);
 
-// tmux CLI 호출 — terminal-sessions 의 TMUX_ENV 와 동일한 UTF-8 강제(로케일 사고 방지, 런북 불변식).
-const TMUX_ENV: NodeJS.ProcessEnv = (() => {
-  const env = { ...process.env };
-  if (!/utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || "")) {
-    env.LANG = "en_US.UTF-8";
-    env.LC_CTYPE = "en_US.UTF-8";
-  }
-  return env;
-})();
+// tmux CLI 호출의 env — terminal 쪽(tmux-exec.ts TMUX_ENV)과 **같은 한 벌**을 쓴다(UTF-8 강제 — 로케일 사고 방지, 런북 불변식).
+//  종전엔 여기에 같은 내용의 사본이 따로 있었다. #6218 — 노드는 새로 깔린 AI 를 찾으면 PATH 를 다시 만들어 그 env 에도 넣는데
+//   (첫 tmux 서버가 그 PATH 로 떠야 pane 이 새 AI 를 찾는다), 사본이 둘이면 위탁 세션이 띄운 서버만 옛 PATH 로 남는다.
 async function tmux(args: string[]): Promise<string> {
   //  #4931 — 노드(멤버 PC)면 세대 규칙으로: 새 위탁 세션은 고정판 전용 소켓에, 옛 세션 정리는 그 세션이 사는 서버로.
   //   게이트웨이(중앙 위탁)에선 거짓이라 종전 그대로다.
-  if (muxGenerationsActive()) return muxTmux(args, { timeoutMs: 8000, env: TMUX_ENV });
-  const { stdout } = await execFileAsync(TMUX_BIN, args, { timeout: 8000, env: TMUX_ENV });
+  if (muxGenerationsActive()) return muxTmux(args, { timeoutMs: 8000, env: tmuxCliEnv() });
+  const { stdout } = await execFileAsync(TMUX_BIN, args, { timeout: 8000, env: tmuxCliEnv() });
   return stdout;
 }
 
@@ -77,11 +72,13 @@ export async function detectDocker(): Promise<boolean> {
 //  게이트웨이는 남의 PC 에 무엇이 깔렸는지 알 방법이 없다. 그래서 노드가 hello 로 직접 답하고, 세션 폼이 그걸로
 //  선택지를 거른다 — 종전엔 사용자가 [생성하기]를 누른 **뒤에야** 알았다(옛 번들이면 502 "허용되지 않은 하네스",
 //  바이너리가 없으면 세션이 뜨자마자 즉사).
-//  ⚠ 판정은 `--version` 1회(네 하네스 모두 무부작용). 노드 기동 시 한 번만 도는 자리다.
+//  ⚠ 판정은 `--version` 1회(네 하네스 모두 무부작용). 노드가 붙을 때(hello)와, 붙은 뒤 새 AI 의 실행 파일이 보일 때(#6218 — only 에
+//   아직 못 찾은 것만 실어 부른다) 돈다. 실행 파일은 **지금 이 프로세스의 PATH** 로 찾는다(env 를 따로 주지 않는다 — agent 가 다시 만든 PATH).
 //  ⚠ Windows 는 claude·codex 가 .cmd 셰임이라 shell 없이는 ENOENT 다(work.mjs 가 같은 이유로 shell:true 를 쓴다).
-export async function detectHarnesses(): Promise<string[]> {
+export async function detectHarnesses(only?: readonly string[]): Promise<string[]> {
   const out: string[] = [];
   for (const h of HARNESSES) {
+    if (only && !only.includes(h.key)) continue;
     if (!h.bin) { out.push(h.key); continue; }   // 셸 — 실행 파일이 필요 없다(어느 PC 에서나 열린다)
     try {
       await execFileAsync(h.bin, ["--version"], { timeout: 5000, shell: process.platform === "win32" });

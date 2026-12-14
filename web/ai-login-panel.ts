@@ -16,6 +16,7 @@ import {
   type InlineLoginHandle, type LoginTerminal,
 } from './lib/ai-login-inline.js';
 import { APP_LOGIN_STEP, appLoginRoute, readAppLoginBridge, readAppLoginProgress, runAppAiLogin, type AppLoginBridge } from './lib/app-ai-login.js';   // #6015 — 앱에서는 ChatGPT 를 기기 코드 없이
+import { appToolRoute, readAppToolBridge, runAppTool, type AppToolBridge } from './lib/app-ai-login.js';   // #6220 — 앱에서는 Claude [연결] 이 Claude Code 를 먼저 깐다
 
 /**
  * 칸이 다루는 AI 한 줄 — /api/ui/me/ai-accounts 의 행.
@@ -26,6 +27,11 @@ export interface AiLoginAccount { key: string; label: string; scope?: string; ap
 /** 앱이 내어 주는 «이 컴퓨터» 다리에서 AI 로그인에 쓸 부분 — 구 앱 · 브라우저면 null. */
 function appBridge(): AppLoginBridge | null {
   try { return readAppLoginBridge((window as unknown as { livelyDesktop?: { computer?: unknown } }).livelyDesktop?.computer); }
+  catch (_) { return null; }
+}
+/** (#6220) 같은 다리에서 «이 PC 에 그 AI 도구가 있게» 에 쓸 부분 — 구 앱 · 브라우저면 null. */
+function appToolBridge(): AppToolBridge | null {
+  try { return readAppToolBridge((window as unknown as { livelyDesktop?: { computer?: unknown } }).livelyDesktop?.computer); }
   catch (_) { return null; }
 }
 
@@ -131,6 +137,46 @@ export function creepCap(target: number): number {
 const onWindows = (): boolean => { try { return /Windows/i.test(navigator.userAgent); } catch (_) { return false; } };
 
 /**
+ * 설치 막대 — 앱이 설치 도구의 걸음 · 글줄을 그대로 보내오는데, 사람에게는 막대 하나만 보인다(CLI 글을 비추지 않는다 — 원준 2026-12-11).
+ *  Windows 는 설치 중에 확인 창(UAC)이 뜨는데, 작업 표시줄에 숨어 뜨기도 해 사람이 못 보고 기다린다 — 막대 아래에 무엇을 누를지 적는다.
+ *  (#6205 원준 2026-12-14 «프로그레스바가 가만히 멈춰 있어서 진척되는 느낌이 없다») 앱은 걸음이 끝날 때만 알린다 — 한 걸음이 몇 분이면
+ *   막대가 몇 분 서 있다. 그래서 다음 눈금(creepCap)을 향해 조금씩 기어가게 한다(남은 거리의 3% 씩 · 눈금은 넘지 않는다).
+ *   막대 위에는 빛이 흐른다(41-onboarding.css .ob-gs-bar i::after) — 숫자가 멈춰도 «돌고 있다» 가 보인다.
+ *  (#6220) ChatGPT 의 앱 로그인(runApp)과 Claude 의 도구 설치(runTool)가 같이 쓴다.
+ *  alive — 거짓이면 기어가기를 멈춘다 · onPct — 보이는 % 가 바뀔 때마다(정수).
+ */
+function installBar(alive: () => boolean, onPct: (pct: number) => void): { node: HTMLElement; step(step: string, text: string): void; stop(): void } {
+  const bar = el('i');
+  const winAsk = onWindows() ? noteLine('shield', 'ob-gs-win', APP_GUIDE.winAsk) : null;
+  const pctEl = el('b', { class: 'ob-gs-inst-p' });
+  const node = el('div', { class: 'ob-gs-inst', hidden: true }, el('span', { class: 'ob-gs-inst-t' }, el('span', { text: '설치하는 중' }), pctEl), el('div', { class: 'ob-gs-bar', 'aria-hidden': 'true' }, bar), winAsk) as HTMLElement;
+  const done = new Set<string>();
+  let shown = 0; let target = 0; let now: number | null = null;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const show = (v: number): void => {
+    shown = v; bar.style.width = v.toFixed(1) + '%';
+    const r = Math.round(v);
+    if (r !== now) { now = r; pctEl.textContent = r + '%'; onPct(r); }
+  };
+  const stop = (): void => { if (timer !== undefined) { clearInterval(timer); timer = undefined; } };
+  return {
+    node, stop,
+    step(step: string, text: string): void {
+      if (!done.has(step) && /— (완료|건너뜀)$/.test(text)) done.add(step);
+      //  모두 몇 걸음인지 앱이 말하지 않는다 — 끝난 걸음마다 남은 길의 반씩 채워 90% 에서 멈춘다(로그인 화면이 뜨면 걷힌다).
+      target = Math.min(90, Math.round(100 - 88 * Math.pow(0.55, done.size)));
+      node.hidden = false;
+      if (shown < target) show(target); else if (now === null) show(shown);
+      if (timer === undefined) timer = setInterval(() => {
+        if (!alive() || node.hidden) { stop(); return; }
+        const cap = creepCap(target);
+        if (shown < cap - 0.05) show(shown + Math.max(0.08, (cap - shown) * 0.03));
+      }, 900);
+    },
+  };
+}
+
+/**
  * (#6173) 앱 로그인 칸이 지금 어디에 있나 — 칸(panel)의 data-phase 와 같은 값이고, 바뀔 때마다 칸에서 AI_LOGIN_PHASE 사건이 위로 오른다.
  *  가져오기(connect-hub)가 이걸 읽어 처음 설정의 말풍선에 진행을 적고(설치 몇 % · 브라우저에서 로그인), 사람 차례(login)인 칸을 밝힌다.
  *  · prep — 준비 · install — 설치 중(pct) · login — 브라우저에서 사람이 로그인할 차례(칸에 data-wait="login") · done · failed · cancelled · code(코드로 옮김)
@@ -150,6 +196,8 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   let handle: InlineLoginHandle | null = null;
   //  (#6015) 앱 로그인 — 사람이 [코드로 로그인] 을 골랐거나 이 서버가 넘겨받지 않으면 종전 길로 옮기고 돌아오지 않는다.
   let viaCode = false;
+  //  (#6220) 사람이 [설치 없이 로그인] 을 골랐다 — 이 칸에서는 다시 도구를 청하지 않고 종전 로그인으로 간다(viaCode 와 같은 뜻).
+  let toolSkipped = false;
   let appSeq = 0;   // [다시 시도] 로 밀린 앞 로그인의 늦은 답을 칠하지 않는다
   let term: LoginTerminal | null = null;
   let fellBack = false;   // 카드가 못 떠서 터미널로 옮겼나(한 번만)
@@ -348,36 +396,11 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       try { const r = await bridge.aiLoginReopen?.() as { ok?: unknown } | undefined; ok = !!r && r.ok === true; } catch (_) { ok = false; }
       if (!ok && live()) note('브라우저를 열지 못했어요.');
     };
-    //  설치 — 앱이 설치 도구의 걸음 · 글줄을 그대로 보내온다. 사람에게는 막대 하나만 보인다(CLI 글을 비추지 않는다 — 원준 2026-12-11).
-    //   Windows 는 설치 중에 확인 창(UAC)이 뜨는데, 작업 표시줄에 숨어 뜨기도 해 사람이 못 보고 기다린다 — 막대 아래에 무엇을 누를지 적는다.
-    const instBar = el('i');
-    const winAsk = onWindows() ? noteLine('shield', 'ob-gs-win', APP_GUIDE.winAsk) : null;
-    const instPct = el('b', { class: 'ob-gs-inst-p' });
-    const inst = el('div', { class: 'ob-gs-inst', hidden: true }, el('span', { class: 'ob-gs-inst-t' }, el('span', { text: '설치하는 중' }), instPct), el('div', { class: 'ob-gs-bar', 'aria-hidden': 'true' }, instBar), winAsk);
-    const instDone = new Set<string>();
-    //  (#6205 원준 2026-12-14 «프로그레스바가 가만히 멈춰 있어서 진척되는 느낌이 없다») 앱은 걸음이 끝날 때만 알린다 — 한 걸음이 몇 분이면
-    //   막대가 몇 분 서 있다. 그래서 다음 눈금(creepCap)을 향해 조금씩 기어가게 한다(남은 거리의 3% 씩 · 눈금은 넘지 않는다).
-    //   막대 위에는 빛이 흐른다(41-onboarding.css .ob-gs-bar i::after) — 숫자가 멈춰도 «돌고 있다» 가 보인다.
-    let pctShown = 0; let pctTarget = 0;
-    let creepT: ReturnType<typeof setInterval> | undefined;
-    const showPct = (v: number): void => {
-      pctShown = v; instBar.style.width = v.toFixed(1) + '%';
-      const r = Math.round(v);
-      if (r !== pctNow) { pctNow = r; instPct.textContent = r + '%'; phase('install'); }
-    };
-    const creepStop = (): void => { if (creepT !== undefined) { clearInterval(creepT); creepT = undefined; } };
-    const installing = (step: string, text: string): void => {
-      if (!instDone.has(step) && /— (완료|건너뜀)$/.test(text)) instDone.add(step);
-      //  모두 몇 걸음인지 앱이 말하지 않는다 — 끝난 걸음마다 남은 길의 반씩 채워 90% 에서 멈춘다(로그인 화면이 뜨면 걷힌다).
-      pctTarget = Math.min(90, Math.round(100 - 88 * Math.pow(0.55, instDone.size)));
-      prep.hidden = true; inst.hidden = false;
-      if (pctShown < pctTarget) showPct(pctTarget); else if (pctNow === null) showPct(pctShown);
-      if (creepT === undefined) creepT = setInterval(() => {
-        if (!live() || ended || inst.hidden) { creepStop(); return; }
-        const cap = creepCap(pctTarget);
-        if (pctShown < cap - 0.05) showPct(pctShown + Math.max(0.08, (cap - pctShown) * 0.03));
-      }, 900);
-    };
+    //  설치 — 앱이 설치 도구의 걸음 · 글줄을 그대로 보내온다. 사람에게는 막대 하나만 보인다(installBar 머리말).
+    const bar = installBar(() => live() && !ended, (r) => { pctNow = r; phase('install'); });
+    const inst = bar.node;
+    const creepStop = bar.stop;
+    const installing = (step: string, text: string): void => { prep.hidden = true; bar.step(step, text); };
     //  (#6205 원준 2026-12-14 «카드 옆에 빨간 줄 · 디자인 너무 짜침») 빨간 글 · 빨간 왼쪽 띠를 걷고 아이콘 줄로 — 1/2 는 흐린 보조 줄,
     //   2/2 는 걸음의 유일한 할 일이라 흰 판(data-round="2")으로 세운다.
     const twice = noteLine('again', 'ob-gs-twice'); twice.hidden = true;
@@ -494,13 +517,86 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     }
   };
 
+  /** 종전 로그인 — 서버가 띄우는 주소 · 코드 카드(처음 설정은 번호 안내). 카드로 안 끝나는 AI 는 이 칸에 터미널을 얹는다. */
+  const startServer = (restart?: boolean) => {
+    if (!isInlineCardHarness(a.key)) { void paintTerminal(); return; }
+    const view = opts.guide ? paintGuide() : paintCard();
+    handle = startInlineAiLogin(a.key, view, { restart, alive: () => document.body.contains(panel) });
+  };
+
+  /**
+   * (#6220, 상민 2026-12-14 «하네스는 가져오기에서 클로드 누르면 그때 클로드 코드 깔게») 연결할 때 도구만 까는 길 —
+   *  앱 안에서 Claude 의 [연결] 을 누르면 먼저 앱이 이 PC 에 Claude Code 가 있게 하고(없으면 앱이 무엇을 까는지 적어 묻고 깐다),
+   *  그다음 종전 로그인(startServer)을 이어 간다. 이미 있으면 앱이 묻지 않고 곧바로 답해 사람은 곧장 로그인 걸음을 본다.
+   *  · 까는 동안은 «이 컴퓨터에 설치» 걸음과 설치 막대(installBar — ChatGPT 의 앱 로그인과 같은 막대).
+   *  · 취소 · 실패면 로그인을 시작하지 않고 그 사실을 적는다. [다시 시도] 와 [설치 없이 로그인] 을 준다 — 막다른 칸을 만들지 않는다
+   *    (로그인은 서버에서 받을 수 있다. 이 PC 에서 Claude 세션을 열려면 나중에라도 Claude Code 가 있어야 한다).
+   */
+  const runTool = (tool: AppToolBridge, restart?: boolean) => {
+    const seq = ++appSeq;
+    const live = () => seq === appSeq && document.body.contains(panel);
+    const brand = AI_BRAND[a.key] || a.label;
+    let ended = false;
+    let pct: number | null = null;
+    /** 지금 단계를 칸에 적고 위로 알린다(runApp 과 같은 사건 — 처음 설정의 말풍선이 설치 % 를 말한다). 서버 로그인으로 넘어가면 code. */
+    const phase = (ph: AiLoginPhase): void => {
+      if (!live()) return;
+      panel.dataset.phase = ph; delete panel.dataset.wait;
+      const detail: AiLoginPhaseDetail = { key: a.key, brand, phase: ph, pct: ph === 'install' ? pct : null, index: 1, total: 1 };
+      try { panel.dispatchEvent(new CustomEvent(AI_LOGIN_PHASE, { bubbles: true, detail })); } catch (_) { /* 비치명 — 칸은 그대로 돈다 */ }
+    };
+    panel.classList.add('ob-guide');
+    const prep = el('span', { class: 'ob-gs-wait', text: '준비하는 중…' });
+    const bar = installBar(() => live() && !ended, (r) => { pct = r; phase('install'); });
+    const failEl = el('p', { class: 'ob-gs-fail', role: 'alert', hidden: true });
+    const sInst = el('li', { class: 'ob-gs', 'data-step': '1', 'data-state': 'on' },
+      el('span', { class: 'ob-gs-n', 'aria-hidden': 'true', text: '1' }),
+      el('div', { class: 'ob-gs-b' }, el('span', { class: 'ob-gs-t', text: APP_GUIDE.install }), prep, bar.node));
+    //  [설치 없이 로그인] — 까는 중(몇 분일 수 있다)에는 기다리지 않고 로그인으로 갈 길, 끝난 뒤(취소 · 실패)에는 막다른 칸을 막는 길.
+    //   설치는 앱이 뒤에서 마저 한다(멈추지 않는다). 도구가 있는지 아직 모를 때(준비하는 중)는 보이지 않는다 — 있으면 곧바로 로그인이다.
+    const skip = el('button', { type: 'button', class: 'ob-linkbtn aiacct-tool-skip', text: '설치 없이 로그인', hidden: true }) as HTMLButtonElement;
+    //  [다시 시도] 는 이 걸음이 끝난 뒤(취소 · 실패)에만 — 까는 중에 누르면 앱이 «작업 중» 으로 거절하고, 도는 설치의 답은 밀려 버려진다(격리 리뷰 2026-12-14).
+    const retry = el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', hidden: true }) as HTMLButtonElement;
+    noteEl = el('span', { class: 'aiacct-note' });
+    let off: (() => void) | undefined;
+    const stop = (): void => { ended = true; bar.stop(); try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
+    /** 서버 로그인으로 — 앱 길에서 붙인 번호 안내 모양을 걷고(처음 설정이면 종전 안내가 다시 붙인다) 종전 칸을 그린다. */
+    const toServer = (): void => { stop(); phase('code'); appSeq++; panel.classList.toggle('ob-guide', !!opts.guide); note(''); startServer(restart); };
+    skip.onclick = () => { toolSkipped = true; toServer(); };
+    retry.onclick = () => { stop(); run(true); };
+    panel.replaceChildren(el('ol', { class: 'ob-guide-steps' }, sInst), failEl,
+      el('div', { class: 'aiacct-foot' }, retry, noteEl, skip));
+    phase('prep');
+    try {
+      off = tool.onProgress?.((raw) => {
+        if (!live() || ended) return;
+        const p = readAppLoginProgress(raw);
+        //  설치 걸음만 막대로 — 글줄(log) · 알림(notice) · 오류 · 로그인 걸음은 비추지 않는다(runApp 과 같다).
+        if (!p || p.step === 'error' || p.step === 'log' || p.step === 'notice' || p.step === APP_LOGIN_STEP) return;
+        prep.hidden = true; skip.hidden = false; bar.step(p.step, p.text);
+      });
+    } catch (_) { off = undefined; }
+    void runAppTool({ key: a.key, bridge: tool, alive: live }).then((out) => {
+      const mine = live();
+      if (!mine) { if (seq === appSeq) stop(); return; }
+      if (out.state === 'ready') { toServer(); return; }
+      stop();
+      bar.node.hidden = true; prep.hidden = true; skip.hidden = false; retry.hidden = false;
+      phase(out.state === 'failed' ? 'failed' : 'cancelled');
+      //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
+      if (out.state === 'failed') { failEl.textContent = out.error; failEl.hidden = false; note(''); }
+      else note('취소했어요.');
+    });
+  };
+
   const run = (restart?: boolean) => {
     panel.hidden = false;
     const bridge = appBridge();
     if (bridge && appLoginRoute({ appLogin: a.appLogin, bridge, forced: viaCode }) === 'app') { handle?.stop(); handle = null; runApp(bridge); return; }
-    if (!isInlineCardHarness(a.key)) { void paintTerminal(); return; }
-    const view = opts.guide ? paintGuide() : paintCard();
-    handle = startInlineAiLogin(a.key, view, { restart, alive: () => document.body.contains(panel) });
+    //  (#6220) 앱 안의 Claude — 이 PC 에 Claude Code 가 있게 한 뒤 종전 로그인으로 잇는다(runTool 머리말). 구 앱 · 브라우저는 곧바로 종전 로그인.
+    const tool = appToolBridge();
+    if (tool && appToolRoute({ key: a.key, bridge: tool, skipped: toolSkipped }) === 'ensure') { handle?.stop(); handle = null; runTool(tool, restart); return; }
+    startServer(restart);
   };
   return { panel, run };
 }

@@ -2,13 +2,14 @@
 //
 //  영상은 셋이다(원준 2026-11-19 «앞으로 사용 가이드 같은 거 영상으로 하는 거 좋은 것 같아» · 상민 2026-11-24 둘러보기 영상 추가).
 //   · 라이블리 둘러보기 INTRO_FILM — 개념(AI 세션 · 프로젝트 · 자료 · 지식)과 누구에게 보이는지. CLI 설치 끝 상자의 링크가 연다. 2분 30초 남짓.
-//   · 온보딩 영상(기초) WELCOME_FILM — 처음 설정을 지나 평소 화면(셸)에 온 사람에게 창으로 한 번 뜬다(#5598, 상민 2026-11-24 —
-//     종전엔 처음 설정의 인사 장면에 있었다. 화면 둘러보기는 그 화면이 뒤에 보일 때 봐야 «저게 저기구나» 가 된다. 인사 장면에는
-//     안내 카드 5장이 선다 — share-guide.ts). 맞이 인사 → 사이드바(워크스페이스 · 고정 앱 둘 ·
+//   · 온보딩 영상(기초) WELCOME_FILM — 앱의 처음 설정에서 설치를 기다리며 한 번 뜬다(setup-film.ts · 원준 2026-12-14). 옛 처음 설정이
+//     표식(welcome_film_due_at)만 남기고 아직 못 본 사람은 평소 화면(셸)에서 한 번 뜬다(share-guide.ts · #5598).
+//     맞이 인사 → 사이드바(워크스페이스 · 고정 앱 둘 ·
 //     최근 연 앱 · 앱 · 내 프로필) → 홈(프로젝트 · 선행 · 시키기) → 세션 → 곁칸(프로젝트 태스크 · 자료 · 웹) → 앱 찾기. 1분 40초 남짓(1.15배로 굽는다).
 //   · 사용 가이드(라이블리 동작원리) GUIDE_FILM — 모으기 · 정리하기 · 건네기 · 다시 쌓기를 원리 그림과 실제 화면(수집기 · 증류기 ·
 //     실시간 현황 · WIKI · AI 주입기 · 세션 터미널)으로 보여 준다. 3분 40초 남짓.
-//  ★ 홍보 장면 없이 **제품 화면 그대로**, 밝은 바탕(원준 2026-11-17). 끝까지 봐야 하는 것이 아니다 — 창은 언제든 닫힌다.
+//  ★ 홍보 장면 없이 **제품 화면 그대로**, 밝은 바탕(원준 2026-11-17). 끝까지 봐야 하는 것이 아니다 — 창은 언제든 닫힌다
+//   (하나만 다르다 — 처음 설정의 설치 영상은 이 컴퓨터 준비가 끝나기 전에는 닫히지 않는다 · setup-film.ts · 원준 2026-12-14).
 //  둘 다 [사용 가이드] 첫 화면에서 다시 본다(openWelcomeFilm(film)).
 //
 //  · 영상 파일은 정적 자산이다(public/media/welcome-film.mp4 · welcome-guide.mp4 와 각 포스터 *-poster.jpg).
@@ -236,13 +237,14 @@ export const FILM_REMIND = {
 export function filmRemindDue(firstWindow: boolean, seen: string | null): boolean {
   return firstWindow && !seen;
 }
-function openFilmRemind(back: HTMLElement | null): void {
-  if (document.querySelector('.wf-remind')) return;
-  const ok = el('button', { class: 'wf-remind-ok', type: 'button', text: FILM_REMIND.ok }) as HTMLButtonElement;
+/** 영상 창 위의 작은 알림 하나(제목 · 한 줄 · 단추). 돌려주는 함수로 걷는다. 이미 떠 있으면 새로 띄우지 않고 null. */
+export function openFilmNotice(copy: { title: string; body: string; ok: string }, back: HTMLElement | null = document.activeElement as HTMLElement | null): (() => void) | null {
+  if (document.querySelector('.wf-remind')) return null;
+  const ok = el('button', { class: 'wf-remind-ok', type: 'button', text: copy.ok }) as HTMLButtonElement;
   const tid = 'wf-remind-t-' + Math.random().toString(36).slice(2, 8);
   const box = el('div', { class: 'wf-remind-box' },
-    el('b', { class: 'wf-remind-t', id: tid, text: FILM_REMIND.title }),
-    el('p', { class: 'wf-remind-b', text: FILM_REMIND.body }),
+    el('b', { class: 'wf-remind-t', id: tid, text: copy.title }),
+    el('p', { class: 'wf-remind-b', text: copy.body }),
     el('div', { class: 'wf-remind-act' }, ok)) as HTMLElement;
   const dlg = el('div', { class: 'wf-remind', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': tid }, box) as HTMLElement;
   const shut = (): void => {
@@ -256,24 +258,43 @@ function openFilmRemind(back: HTMLElement | null): void {
   document.addEventListener('keydown', onKey, true);
   document.body.append(dlg);
   ok.focus();
+  return shut;
 }
 
-/** 영상을 창으로 띄운다 — [사용 가이드] 첫 화면의 다시 보기, 그리고 처음 설정을 지나 셸에 온 사람에게 한 번(share-guide.ts).
- *  Esc · 바깥 누르기 · [닫기]로 닫는다. 창은 한 번에 하나다. head 를 주면 영상 위에 머리말(제목 · 한 줄)이 서고,
- *  뒤의 화면이 비쳐 보이게 바탕을 옅게 깐다(처음 뜨는 창 — 워크스페이스 위에 떴다는 것이 보여야 한다).
- *  ★ head 가 있는 창(처음 뜬 창 — 처음 설정의 [홈으로] connect-hub · 셸의 자동 영상 share-guide)을 닫으면 다시 볼 곳을 한 번 알린다(#6173).
+/** 창을 부리는 쪽이 더 정하는 것. */
+export interface FilmWindowOpts {
+  /** 영상 아래에 붙일 것(처음 설정의 설치 진행 줄 — setup-film.ts). */
+  foot?: HTMLElement;
+  /** 지금 닫아도 되나 — 아니면 창은 남고 onBlocked 를 부른다(✕ · Esc · 바깥 누르기 모두). */
+  canClose?: () => boolean;
+  onBlocked?: () => void;
+  /** 사람이 창을 닫았다. */
+  onClose?: () => void;
+}
+
+/** 영상을 창으로 띄운다 — [사용 가이드] 첫 화면의 다시 보기, 처음 설정의 설치 영상(setup-film.ts), 옛 처음 설정을
+ *  지나 셸에 온 사람에게 한 번(share-guide.ts). Esc · 바깥 누르기 · [닫기]로 닫는다. 창은 한 번에 하나다(이미 있으면 false).
+ *  head 를 주면 영상 위에 머리말(제목 · 한 줄)이 서고, 뒤의 화면이 비쳐 보이게 바탕을 옅게 깐다(처음 뜨는 창).
+ *  ★ head 가 있는 창(처음 뜬 창)을 닫으면 다시 볼 곳을 한 번 알린다(#6173).
  *   다시 보기 창(사용 가이드 · #/film/…)은 head 가 없다 — 이미 그 자리에서 연 사람에게는 알리지 않는다. */
-export function openWelcomeFilm(film: FilmSpec = WELCOME_FILM, head?: { title: string; note?: string }): void {
-  if (document.querySelector('.wf-modal')) return;
+export function openWelcomeFilm(film: FilmSpec = WELCOME_FILM, head?: { title: string; note?: string }, win: FilmWindowOpts = {}): boolean {
+  if (document.querySelector('.wf-modal')) return false;
   const back = document.activeElement as HTMLElement | null;
   const close = el('button', { class: 'wf-close', type: 'button', 'aria-label': '닫기' },
     sv('svg', { class: 'wf-ic', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12 M18 6 6 18' }))) as HTMLButtonElement;
-  const note = el('p', { class: 'wf-note', hidden: true, text: '영상을 불러오지 못했어요. 잠시 뒤에 다시 열어 주세요.' }) as HTMLElement;
+  //  닫기를 막는 창에서는 «다시 열어 주세요» 를 말하지 않는다 — 닫을 수 없는 동안이다.
+  const note = el('p', { class: 'wf-note', hidden: true, text: win.canClose ? '영상을 불러오지 못했어요.' : '영상을 불러오지 못했어요. 잠시 뒤에 다시 열어 주세요.' }) as HTMLElement;
   const player = mountWelcomeFilm({ film, autoplay: true, onError: () => { player.root.hidden = true; note.hidden = false; } });
   const headEl = head ? el('div', { class: 'wf-head' }, el('b', { text: head.title }), ...(head.note ? [el('span', { text: head.note })] : [])) as HTMLElement : null;
-  const box = el('div', { class: 'wf-modal-box' }, ...(headEl ? [headEl] : []), player.root, note, close) as HTMLElement;
-  const modal = el('div', { class: 'wf-modal' + (head ? ' wf-first' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': head ? head.title : film.label }, box) as HTMLElement;
+  const box = el('div', { class: 'wf-modal-box' }, ...(headEl ? [headEl] : []), player.root, note, ...(win.foot ? [win.foot] : []), close) as HTMLElement;
+  const modal = el('div', { class: 'wf-modal' + (head ? ' wf-first' : '') + (win.foot ? ' wf-setup' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': head ? head.title : film.label }, box) as HTMLElement;
+  //  닫기를 막는 창이면 뒤 화면을 잠근다 — 누르기만이 아니라 Tab 으로도 못 간다(아니면 뒤의 단추로 처음 설정을 끝낼 수 있다).
+  //   이미 떠 있는 대화창은 영상보다 위에 있으니 그대로 둔다. 원래 잠겨 있던 것은 풀지 않는다.
+  const locked: HTMLElement[] = [];
   const shut = (): void => {
+    if (win.canClose && !win.canClose()) { win.onBlocked?.(); return; }
+    locked.splice(0).forEach((n) => { n.inert = false; });
+    win.onClose?.();
     player.destroy();
     modal.remove();
     document.removeEventListener('keydown', onKey, true);
@@ -281,15 +302,26 @@ export function openWelcomeFilm(film: FilmSpec = WELCOME_FILM, head?: { title: s
     try { seen = localStorage.getItem(FILM_REMIND_KEY); } catch (_) { /* 못 읽으면 알린다 */ }
     if (filmRemindDue(!!head, seen)) {
       try { localStorage.setItem(FILM_REMIND_KEY, new Date().toISOString()); } catch (_) { /* 이번엔 알린다 */ }
-      openFilmRemind(back);
+      openFilmNotice(FILM_REMIND, back);
       return;
     }
     try { back?.focus(); } catch (_) { /* 사라진 요소 */ }
   };
-  const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !document.fullscreenElement) { e.stopPropagation(); shut(); } };
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || document.fullscreenElement) return;
+    if (win.canClose && document.querySelector('.ov-back:not(.closing)')) return;   // 영상 위에 대화창이 있다 — Esc 는 그 창의 것이다
+    e.stopPropagation(); shut();
+  };
   modal.addEventListener('click', (e) => { if (e.target === modal) shut(); });
   close.addEventListener('click', shut);
   document.addEventListener('keydown', onKey, true);
   document.body.append(modal);
+  if (win.canClose) {
+    for (const n of Array.from(document.body.children) as HTMLElement[]) {
+      if (n === modal || n.inert || n.matches('script, .ov-back')) continue;
+      n.inert = true; locked.push(n);
+    }
+  }
   close.focus();
+  return true;
 }

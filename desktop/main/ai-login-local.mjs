@@ -15,6 +15,11 @@
 //  ④ 이 컴퓨터의 평소 Codex 로그인(~/.codex)은 건드리지 않는다 — 따로 된 홈(CODEX_HOME)에서 받고, 끝나면 그 홈을 지운다.
 //     같은 로그인 파일을 이 컴퓨터와 서버가 같이 쓰면 한쪽의 갱신이 다른 쪽을 무효화한다(서버 headless-login-flow 머리말).
 //
+// ── 연결할 때 도구만 까는 길 (#6220, 상민 2026-12-14 «디폴트로 하네스 그냥 깔지 말고, 가져오기에서 클로드 누르면 그때 클로드 코드 깔게») ──
+//  `livelyDesktop.computer.aiTool` — 라이블리 설치가 더는 Claude Code 를 저절로 깔지 않는다(CLI installTarget). 대신 가져오기에서 그 AI 의
+//  [연결] 을 누르면 «이 PC 에 그 도구가 있게» 만 한다. 로그인은 하지 않는다(Claude 로그인은 종전대로 화면이 서버에서 받는다).
+//  페이지가 주는 값은 AI id 하나다(허용 목록: AI_TOOL_ON_CONNECT). 이미 있으면 묻지도 깔지도 않고, 없으면 ③ 처럼 네이티브 확인 뒤에만 깐다.
+//
 // ⚠ 이 파일엔 Electron 이 없다(spawn · 파일 · fetch · 시계를 주입받는다) — ai-login-local.test.mjs 가 표로 시험한다.
 import { join, win32 as pwin, delimiter as pathDelimiter } from "node:path";
 import { HARNESS_BIN, extraBinDirs } from "./harness-detect.mjs";
@@ -52,6 +57,26 @@ export function parseAiLoginArg(arg) {
   if (typeof harness !== "string" || !Object.hasOwn(AI_LOGIN_LOCAL, harness)) return bad;
   if (typeof purpose !== "string" || !AI_LOGIN_PURPOSES.includes(purpose)) return bad;
   return { ok: true, harness, purpose };
+}
+
+/**
+ * (#6220) 연결할 때 도구만 까는 AI — 로그인은 이 컴퓨터가 아니라 화면이 서버에서 받는다. service = 사람이 연결하는 것 · tool = 깔 도구.
+ *  Codex 는 여기 없다 — ChatGPT 는 AI_LOGIN_LOCAL 의 길(도구 확인 · 설치 · 브라우저 로그인 · 올리기)이 이미 도구를 깐다.
+ */
+export const AI_TOOL_ON_CONNECT = Object.freeze({
+  claude: Object.freeze({ label: "Claude", tool: "Claude Code" }),
+});
+
+/**
+ * (#6220) aiTool 다리의 입력 — `{ harness }` 한 칸만 읽는다. 허용 목록(AI_TOOL_ON_CONNECT)의 id 그대로여야 한다(다듬어 받지 않는다).
+ * @returns {{ok:true, harness:"claude"} | {ok:false, error:string}}
+ */
+export function parseAiToolArg(arg) {
+  const bad = { ok: false, error: "설치할 AI 도구가 올바르지 않습니다." };
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) return bad;
+  const { harness } = arg;
+  if (typeof harness !== "string" || !Object.hasOwn(AI_TOOL_ON_CONNECT, harness)) return bad;
+  return { ok: true, harness };
 }
 
 /**
@@ -264,7 +289,30 @@ export function sameLoginTarget(a, b) {
 }
 
 /**
- * 로그인 한 판의 순서 — 도구 확인(없으면 묻고 깐다) → 브라우저 로그인 → 대상 재확인 → 토큰 받기 → 올리기.
+ * 도구가 이 컴퓨터에 있게 — 있으면 그대로, 없으면 무엇을 까는지 적어 묻고(네이티브) 깐 뒤 다시 찾는다. 로그인(aiLoginFlow) ·
+ *  연결할 때 도구만 까는 길(#6220 main computerAiTool)이 같은 순서를 쓴다.
+ *  [취소] 면 깔지 않는다. 깔고도 못 찾으면 no-tool(설치가 준 사유가 있으면 그것, 없으면 missingText). 실행 파일 경로는 메인 안에서만 쓴다.
+ * @param {object} d
+ * @param {AbortSignal} [d.signal]
+ * @param {() => string|null} d.findBin  그 도구의 실행 파일
+ * @param {() => Promise<boolean>} d.confirmInstall  무엇을 까는지 적어 묻는다(네이티브)
+ * @param {() => Promise<{ok:boolean, error?:string}>} d.install  확인 창에 적은 그것만 깐다
+ * @param {string} d.missingText  깔았는데도 못 찾았을 때의 글
+ * @returns {Promise<{ok:true, bin:string, installed:boolean} | {ok:false, reason:string, error:string, cancelled?:true}>}
+ */
+export async function ensureAiTool(d) {
+  const found = d.findBin();
+  if (found) return { ok: true, bin: found, installed: false };
+  if (!(await d.confirmInstall())) return cancelledReply();
+  const r = await d.install();
+  if (d.signal?.aborted === true) return cancelledReply();
+  const bin = d.findBin();
+  if (!bin) return { ok: false, reason: "no-tool", error: (r && r.ok === false && typeof r.error === "string" && r.error) || d.missingText };
+  return { ok: true, bin, installed: true };
+}
+
+/**
+ * 로그인 한 판의 순서 — 도구 확인(없으면 묻고 깐다 — ensureAiTool) → 브라우저 로그인 → 대상 재확인 → 토큰 받기 → 올리기.
  *  **걸음마다 취소를 본다**: 취소된 뒤에는 다음 걸음을 밟지 않는다(창이 닫힌 뒤에 로그인 파일을 올리지 않는다).
  *  배선(무엇이 설치 · 확인 · 로그인 · 올리기인가)은 main computerAiLogin 이 준다 — 여기는 순서와 판단뿐이다.
  * @param {object} d
@@ -283,14 +331,9 @@ export function sameLoginTarget(a, b) {
 export async function aiLoginFlow(d) {
   const fail = (reason, error) => ({ ok: false, reason, error });
   const gone = () => d.signal?.aborted === true;
-  let bin = d.findBin();
-  if (!bin) {
-    if (!(await d.confirmInstall())) return cancelledReply();
-    const r = await d.install();
-    if (gone()) return cancelledReply();
-    bin = d.findBin();
-    if (!bin) return fail("no-tool", (r && r.ok === false && typeof r.error === "string" && r.error) || d.missingText);
-  }
+  const tool = await ensureAiTool(d);
+  if (!tool.ok) return tool;
+  const bin = tool.bin;
   if (gone()) return cancelledReply();
   d.progress();
   const got = await d.login(bin);

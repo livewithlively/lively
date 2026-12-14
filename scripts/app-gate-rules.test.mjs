@@ -53,8 +53,6 @@
 //   D6 묻기를 멈출 때 — 계정 서버가 끝을 말했을 때만(done · aborted · direct). 모름 · 받는 중은 계속 묻는다
 //   DA 다 받은 뒤 설치 안내로 넘어가기까지의 시간
 //   ID  설치 안내의 «다운로드 완료» 머리 — 맥 · 윈도우만(그 밖은 받는 곳 페이지를 열었을 뿐)
-//   IL ★ 받는 동안 소개 카드 아래 한 줄 — 늘 «앱 설치 · » 로 시작하고 걸음 번호(1/4 등)를 붙이지 않는다(#6173 — 앱의 준비는 1/3~3/3 로 따로 센다) / 누른 직후=run / 윈도우 다 받음=info(Lively-Setup 파일을 열어) /
-//       맥=info(다운로드가 끝나면 Lively 파일을 열어 설치) / 그 밖=info. 글은 비지 않고 겹화살괄호 없고 짧다
 //  I. 설치 안내 — 맥 · 윈도우가 다르고(파일 이름) 마지막 걸음은 둘 다 «라이블리 열기» / 그 밖은 받는 곳 안내 / 걸음은 셋
 //  E. 초대 주소 — E1 쉼표 E2 공백·줄바꿈·세미콜론 E3 대문자·중복 E4 모양 아님 E5 내 주소 E6 빈 글 E7 내 주소 모름
 //  ── #6173(2026-12-13 공동창업자 윈도우 실측) ──
@@ -89,7 +87,6 @@ const { installDone, DL_DONE_ADVANCE_MS } = M;
 //  2026-12-12(#6152) — 운영체제마다 한 길: 받는 길의 얼굴 · 줄 번호.
 const { dlFaceFor, HELPER_READY_MS } = M;
 //  2026-12-12 — 받는 동안 띄우는 소개 카드 아래의 한 줄.
-const { introLine } = M;
 //  2026-12-13(#6173) — 윈도우는 곧장 설치 안내 · 걸음 그림 · 초대 칩 · 부팅 덮개.
 const { dlWay: dlWayOf, afterGetStep, installStepArt, splitInviteDraft, addInviteChips, coverAtBoot, COVER_MAX_MS, GATE_CLEAR_KEY, readGateClear, noteGateClear } = M;
 
@@ -398,31 +395,6 @@ t("ID ★ 설치 안내의 머리 «다운로드 완료» — 이 화면이 설�
 
 t("DA 다 받은 뒤 설치 안내로 넘어가기까지 «다운로드 완료» 를 보이는 시간", () => {
   assert.equal(DL_DONE_ADVANCE_MS, 1200);
-});
-
-t("IL ★ 받는 동안 소개 카드 아래 한 줄 — «앱 설치 · » 로 시작하고(걸음 번호 없음 · 앱의 준비 1/3~3/3 과 겹치지 않게) 할 일을 말한다", () => {
-  assert.equal(M.PREP_TOTAL_STEPS, undefined, "웹 줄의 걸음 수(4)가 남아 있다 — 앱의 준비 번호(1/3~3/3)와 어긋난다");
-  const w0 = introLine({ kind: "waiting" }, "win");
-  assert.equal(w0.kind, "run"); assert.match(w0.text, /^앱 설치 · /);
-  const dw = introLine({ kind: "done" }, "win");
-  assert.equal(dw.kind, "info", "다 받아도 사람이 할 일(설치)이 남았다 — 체크로 끝난 것처럼 보이지 않는다");
-  assert.match(dw.text, /Lively-Setup 파일을 열어/);
-  const bm = introLine({ kind: "blind" }, "mac");
-  assert.equal(bm.kind, "info"); assert.match(bm.text, /다운로드가 끝나면 Lively 파일을 열어 설치/); assert.doesNotMatch(bm.text, /Setup/);
-  assert.match(introLine({ kind: "blind" }, "linux").text, /받은 파일을 열어 설치/);
-  //  맥 중계 — 받는 중에는 퍼센트, 다 받으면 «다 받았어요» 로 열라고 한다, 끊기면 다시 받으라고 한다
-  const pm = introLine({ kind: "progress", pct: 42, sent: 42, total: 100 }, "mac");
-  assert.equal(pm.kind, "run"); assert.match(pm.text, /42%$/);
-  assert.equal(introLine({ kind: "counting", sent: 3 * 1024 * 1024 }, "mac").kind, "run");
-  const dm = introLine({ kind: "done" }, "mac");
-  assert.equal(dm.kind, "info"); assert.match(dm.text, /다 받았어요\. Lively 파일을 열어 설치/);
-  const sm = introLine({ kind: "stopped" }, "mac");
-  assert.equal(sm.kind, "fail"); assert.match(sm.text, /다시 받아/);
-  for (const f of [{ kind: "waiting" }, { kind: "done" }, { kind: "blind" }, { kind: "progress", pct: 1, sent: 1, total: 100 }, { kind: "counting", sent: 1 }, { kind: "stopped" }]) for (const os of ["mac", "win", "linux", null]) {
-    const l = introLine(f, os);
-    assert.match(l.text, /^앱 설치 · /, `${f.kind}/${os}`); assert.doesNotMatch(l.text, /\d\/\d/, `걸음 번호가 붙었다: ${l.text}`);
-    assert.ok(l.text.trim(), `${f.kind}/${os} 빈 글`); assert.doesNotMatch(l.text, /[«»]/, l.text); assert.ok(l.text.length <= 48, `${l.text.length}자: ${l.text}`);
-  }
 });
 
 t("E1·E2 초대 주소 — 쉼표 · 공백 · 줄바꿈 · 세미콜론으로 나눈다", () => {

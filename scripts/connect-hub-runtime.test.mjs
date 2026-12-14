@@ -11,7 +11,7 @@
 //   P3   ★ AI 0 — 띠 [나중에 할게요](주 아님) · AI 칸 먼저 표시 · 팀이 이어 둔 앱이 있으면 팀 환영 말
 //   P4   ★ 평소 주소인데 처음 설정이 남은 사람 — 같은 띠가 선다(두 길이 같은 화면)
 //  처음 설정 끝내기
-//   F1   ★ [나중에 할게요] → 확인창 없이 POST 1 · 끝냄 표식 · 홈 · 사용 가이드 영상 창
+//   F1   ★ [나중에 할게요] → 확인창 → POST 1 · 끝냄 표식 · 곧바로 홈(영상 창 없음)
 //   F2   AI 1 · 자료 정리 승인이 남음 · [홈으로] → 승인 창이 먼저 · 끝내기 요청 0
 //  여러 개 골라 한 번에
 //   S1   ★ 칸을 누르면 체크 · 아래 띠 «2개 한 번에 가져오기» · 다시 누르면 풂 · [선택 해제] → 띠 사라짐 · 맡기기 0
@@ -26,6 +26,8 @@
 //   O2   평소 주소(가져오기) · 처음 설정이 남은 사람 · AI 0 — 밝히지 않는다(처음 설정 주소에서만 — 띠는 서도)
 //   O3   처음 설정 · AI 1 — 밝히지 않는다
 //   O4   ★ 처음 설정 · AI 0 → AI 가 연결되면(창으로 돌아옴) 밝힘이 저절로 걷힌다
+//   O5   ★ 파일 걸음(원준 2026-12-14) — 파일을 올려도 저절로 넘어가지 않는다 · [다음] 이 서고 말풍선의 [건너뛰기] 는 걷힌다 · 더 올릴 수 있다 · [다음] 을 눌러야 넘어간다
+//   O6   ★ 지난번에 정해 둔 폴더가 있어도 파일 걸음은 보인다(건너뛰지 않는다) · [다음] 이 처음부터 선다
 //  데이터베이스도 골라 맡긴다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네»)
 //   B1   ★ 연결 전 데이터베이스 칸에 체크칸(연결된 칸은 연결됨 그대로) · 앱 칸과 함께 골라 [가져오기] → 첫 말 = 그 데이터베이스 연결
 //   B2   ★ 웹 — 고른 데이터베이스 칸을 앱으로 넘기는 열쇠는 db-<종류>(앱이 받는 꼴)
@@ -246,9 +248,8 @@ async function PAGE_MAIN() {
     await press(q(".cnh-w-btn"), 120);
     document.querySelector(".ov-confirm .btn-primary")?.click();
     await sleep(300);
-    const film = document.querySelector(".wf-modal"); const head = film && film.querySelector(".wf-head b");
-    const r = { posts: posts(W).length - n0, hash: location.hash, done: done(), onDone: log.done, film: !!film, src: film?.querySelector('video')?.getAttribute('src'), head: head ? head.textContent : null, oldGuide: !!document.querySelector('.sg-back'), marks: posts('/api/ui/me/liv-profile').slice(p0), confirm: !!document.querySelector(".ov-confirm"), lockOn, lockOff: cur.firstRun() === false, ask, stay };
-    if (film) film.querySelector(".wf-close").click();
+    const film = document.querySelector(".wf-modal");
+    const r = { posts: posts(W).length - n0, hash: location.hash, done: done(), onDone: log.done, film: !!film, oldGuide: !!document.querySelector('.sg-back'), marks: posts('/api/ui/me/liv-profile').slice(p0), confirm: !!document.querySelector(".ov-confirm"), lockOn, lockOff: cur.firstRun() === false, ask, stay };
     srv = base(); return r;
   });
   await step("f2", async () => {
@@ -276,8 +277,7 @@ async function PAGE_MAIN() {
     cel?.querySelector('.cnh-celeb-go')?.click();
     await sleep(300);
     const film = document.querySelector('.wf-modal');
-    const r = { before, hash: location.hash, done: log.done, src: film?.querySelector('video')?.getAttribute('src'), oldGuide: !!document.querySelector('.sg-back'), celebGone: !document.querySelector('.cnh-celeb') };
-    film?.querySelector('.wf-close')?.click();
+    const r = { before, hash: location.hash, done: log.done, film: !!film, oldGuide: !!document.querySelector('.sg-back'), celebGone: !document.querySelector('.cnh-celeb') };
     return r;
   });
 
@@ -328,7 +328,6 @@ async function PAGE_MAIN() {
     cel?.querySelector(".cnh-celeb-go")?.click(); await sleep(300);
     const film = document.querySelector(".wf-modal");
     const r = { mid, fin, celeb, mid2, after: { posts: posts(W).length - n0, hash: location.hash, film: !!film, sheet: vis(".cnh-sheet") } };
-    film?.querySelector(".wf-close")?.click();
     srv = base(); return r;
   });
   //  다음 앱으로 넘어갔는데 브라우저에 앞 앱의 끝 화면이 남았다(원준 2026-12-11) — 덮는 판 · 새 주소가 오면 걷힌다.
@@ -755,6 +754,39 @@ async function PAGE_MAIN() {
     srv = base(); return { a, b };
   });
 
+  /* ── 파일 걸음 — 올려도 머문다 ── */
+  const fileStep = () => {
+    const next = q('[data-up="next"]');
+    return { on: q(".cnh").classList.contains("cnh-spot"), coach: vis(".cnh-coach") ? q(".cnh-coach-t").textContent : null,
+      next: vis(next) ? next.textContent : null, skip: vis(".cnh-coach-later"),
+      filesInert: q('[data-sec="files"]').hasAttribute("inert"), rows: qa(".cnh-fi").length };
+  };
+  const addFile = async (name) => {
+    (q('.cnh-more:not([hidden]) [data-up="files"]') || q('[data-up="files"]')).click();
+    const inp = document.body.querySelector(':scope > input[type="file"]');
+    const dt = new DataTransfer(); dt.items.add(new File(["x"], name, { type: "text/plain" }));
+    inp.files = dt.files; inp.dispatchEvent(new Event("change"));
+    await sleep(120);
+  };
+  await step("o5", async () => {
+    await mount("onboarding", { drive: mkDrive() });
+    const before = fileStep();
+    await addFile("a.txt");
+    await sleep(1800);                       // 종전엔 1.2초 뒤 저절로 다음 칸으로 넘어갔다
+    const one = fileStep();
+    await addFile("b.txt"); await sleep(120);
+    const two = fileStep();
+    q('[data-up="next"]')?.click(); await sleep(150);
+    const after = fileStep();
+    return { before, one, two, after, hash: location.hash };
+  });
+  await step("o6", async () => {
+    const folders = { list: async () => [{ path: "/Users/me/docs", name: "docs" }], pick: async () => null, remove: async () => true, scan: async () => [], read: async () => null, onChange: () => () => {} };
+    await mount("onboarding", { drive: mkDrive(), desk: { folders } });
+    await sleep(200);
+    return fileStep();
+  });
+
   /* ── 데이터베이스도 골라 맡긴다 ── */
   const face = (k) => { const n = tile(k); return n ? { state: n.dataset.state, role: n.getAttribute("role"), cbx: !!n.querySelector(".cnh-cbx") } : null; };
   await step("b1", async () => {
@@ -889,8 +921,8 @@ t("P4 ★ 평소 주소 · 처음 설정이 남은 사람 — 같은 띠가 선�
 t("P5 관리자 — 데이터베이스 칸도 같은 페이지에(이름표 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], ["코드 · 데이터베이스", ["all", "work", "code", "db"]]));
 
 //  원준 2026-12-11 — [나중에 할게요] 를 누르기 전까지 셸은 잠기고(firstRun), 누르면 가운데 확인 창 하나: 아직 안 끝났다 · 이 안내로 못 돌아온다.
-t("F1 ★ [나중에 할게요] → 가운데 확인 창([계속하기]면 그대로) → [끝내기]로 끝내고 홈 · 온보딩 영상(기초) · 잠금 풀림", () => {
-  assert.deepEqual(got("f1"), { posts: 1, hash: "#/", done: "1", onDone: 1, film: true, src: 'media/welcome-film.mp4', head: "라이블리 화면은 이렇게 생겼어요", oldGuide: false, marks: [{ share_guide_seen: true, welcome_film_seen: true }], confirm: false,
+t("F1 ★ [나중에 할게요] → 가운데 확인 창([계속하기]면 그대로) → [끝내기]로 끝내고 곧바로 홈(영상 없음) · 잠금 풀림", () => {
+  assert.deepEqual(got("f1"), { posts: 1, hash: "#/", done: "1", onDone: 1, film: false, oldGuide: false, marks: [{ share_guide_seen: true, welcome_film_seen: true }], confirm: false,
     lockOn: true, lockOff: true,
     ask: { title: "처음 설정을 여기서 끝낼까요?", lines: ["아직 다 끝나지 않았어요. 지금 끝내면 이 안내 화면으로 다시 돌아올 수 없어요.", "가져오기는 나중에도 왼쪽 가져오기에서 할 수 있어요."], btns: ["계속하기", "끝내기"] },
     stay: { posts: 0, hash: "#/welcome", lock: true } });
@@ -906,8 +938,8 @@ t("F2b ★ 승인 창의 [시작하기] — 승인 칸이 차례에 오르고 AI
   assert.match(r.start[0], /자료 정리 승인/);
   assert.equal(r.sheet, true);
 });
-t("F3 ★ AI 연결 후 [홈으로] → 축하 창 → [닫기] → 구 안내 없이 홈 · 온보딩 영상(기초)", () => {
-  assert.deepEqual(got("f3"), { before: { celeb: ["환영해요! 준비를 모두 마쳤어요", "닫기"], posts: 0, film: false }, hash: '#/', done: 1, src: 'media/welcome-film.mp4', oldGuide: false, celebGone: true });
+t("F3 ★ AI 연결 후 [홈으로] → 축하 창 → [닫기] → 구 안내도 영상도 없이 곧바로 홈", () => {
+  assert.deepEqual(got("f3"), { before: { celeb: ["환영해요! 준비를 모두 마쳤어요", "닫기"], posts: 0, film: false }, hash: '#/', done: 1, film: false, oldGuide: false, celebGone: true });
 });
 
 t("S1 ★ 칸을 눌러 여러 개 고른다 — 아래 띠 · 풀기 · 선택 해제", () => {
@@ -939,12 +971,12 @@ t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내
   //  [AI에게 물어보기] — 왼쪽이 AI 와의 대화로 바뀐다(머리 «문제 해결 · AI와 대화», 지금 할 일 · 차례는 접힌다)
   assert.deepEqual([r.talk.sheet.term, r.talk.head, r.talk.nowShown], [true, true, false]);
 });
-t("S5 ★ 다 끝나면 끝 칸 하나 · 지금 할 일 · [AI에게 물어보기] 걷힘 → [닫기] → 축하 창 → [닫기] → 홈 · 영상", () => {
+t("S5 ★ 다 끝나면 끝 칸 하나 · 지금 할 일 · [AI에게 물어보기] 걷힘 → [닫기] → 축하 창 → [닫기] → 홈(영상 없음)", () => {
   assert.deepEqual(got("s5"), {
     mid: { now: true, help: true, end: false },
     fin: { name: "가져오기 완료", now: false, help: false, end: ["다 가져왔어요", "가져온 자료는 AI가 정리해 둘게요."], allDoneTimes: 1, posts: 0 },
     celeb: "환영해요! 준비를 모두 마쳤어요", mid2: { posts: 0, hash: "#/welcome" },
-    after: { posts: 1, hash: "#/", film: true, sheet: false },
+    after: { posts: 1, hash: "#/", film: false, sheet: false },
   });
 });
 t("S6 ★ 빈 탭 · 앞 앱의 끝 화면은 덮는다 · 새 주소면 걷는다 · AI 물음은 브라우저 아래에(대화창 아님)", () => {
@@ -1155,6 +1187,19 @@ t("O1 ★ 처음 설정 · AI 0 — 1 AI → [나중에] → 2 파일 → [건�
 t("O2 평소 주소 · 처음 설정이 남은 사람 · AI 0 — 밝히지 않는다(처음 설정 주소에서만)", () => assert.deepEqual(got("o2"), OFF));
 t("O3 처음 설정 · AI 1 — 끝난 1 은 건너뛰고 2 파일부터", () => { const r = got("o3"); assert.deepEqual([r.on, r.coach, r.aiInert], [true, "내 파일을 올려 두세요", true]); });
 t("O4 ★ AI 가 연결되면 저절로 2 파일로 넘어간다", () => { const r = got("o4"); assert.equal(r.a.coach, "AI 계정부터 연결하세요"); assert.deepEqual([r.b.on, r.b.coach], [true, "내 파일을 올려 두세요"]); });
+t("O5 ★ 파일을 올려도 머문다 — [다음] 을 눌러야 넘어간다(더 올릴 수 있다)", () => {
+  const r = got("o5");
+  assert.deepEqual(r.before, { on: true, coach: "내 파일을 올려 두세요", next: null, skip: true, filesInert: false, rows: 0 });
+  assert.deepEqual(r.one, { on: true, coach: "더 올리거나 다음을 누르세요", next: "다음→", skip: false, filesInert: false, rows: 1 }, "★ 파일 하나에 저절로 다음 칸으로 넘어갔거나 [다음] 이 없다");
+  assert.deepEqual(r.two, { ...r.one, rows: 2 }, "★ 둘째 파일을 올릴 수 없다");
+  //  이어진 앱이 있는 서버라 다음 걸음(쓰던 앱)은 끝난 것 — 따라하기가 끝나고 [다음] 도 걷힌다
+  assert.deepEqual([r.after.on, r.after.next, r.after.filesInert], [false, null, false]);
+  assert.equal(r.hash, "#/welcome");
+});
+t("O6 ★ 정해 둔 폴더가 있어도 파일 걸음은 보인다 — [다음] 이 처음부터 선다", () => {
+  const r = got("o6");
+  assert.deepEqual([r.on, r.coach, r.next, r.filesInert], [true, "더 올리거나 다음을 누르세요", "다음→", false]);
+});
 const MYSQL = "라이블리 liv-connect-db 스킬로 MySQL 데이터베이스를 연결해 줘." + HOW;
 t("B1 ★ 연결 전 데이터베이스 칸에 체크칸 · 앱 칸과 함께 골라 맡긴다", () => {
   const r = got("b1");

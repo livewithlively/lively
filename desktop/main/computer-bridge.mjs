@@ -226,11 +226,14 @@ export function setupConfirmSpec({ rows, target }) {
 /**
  * (#6015) AI 로그인에 그 도구가 이 컴퓨터에 없을 때 띄우는 확인 창 — 무엇을 까는지 전부 적는다(줄 목록 = setupRows 의 toolsOnly).
  *  service = 사람이 연결하려는 것(ChatGPT) · tool = 깔 도구(Codex). 둘 다 메인의 고정 표에서 온다(ai-login-local AI_LOGIN_LOCAL).
+ *  (#6220) 가져오기의 Claude [연결] 도 이 창으로 묻는다(표 AI_TOOL_ON_CONNECT · use:true).
  */
-export function aiToolInstallConfirmSpec({ rows, target, service, tool }) {
+export function aiToolInstallConfirmSpec({ rows, target, service, tool, use = false }) {
   const lines = (rows || []).map((r) => `· ${r.label}`);
+  //  use(#6220) — 연결할 때 도구만 까는 길(Claude). 로그인은 이 컴퓨터에서 하지 않으므로 «로그인에 필요» 가 아니라 «이 컴퓨터에서 쓰려면» 이다.
+  const why = use ? `${service}를 이 컴퓨터에서 쓰려면 ${tool}가 필요합니다.` : `${service} 로그인에 ${tool}가 필요합니다.`;
   return confirmSpec("설치", `${tool}를 설치할까요?`,
-    `${service} 로그인에 ${tool}가 필요합니다.\n\n${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
+    `${why}\n\n${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
 }
 /** kitUpdate 전에 띄우는 확인 창. */
 export function kitUpdateConfirmSpec({ kitVersion }) {

@@ -13,10 +13,10 @@ import { type RecallDiag, recallKnowledge } from "../v6/knowledge-chunk-search.j
 import { logKnowledgeSearch } from "../v6/knowledge-search-log-store.js";
 import { isSessionCall } from "./knowledge/shared.js";
 import {
-  DELIVER_HOOK_ID, STOP_HOOK_ID, RECALL_V2_DEFAULT, RECALL_V2_MODES, RECALL_V2_READERS, type RecallV2Mode, type RecallV2Reader, deliverHookOn, recallV2Config, setRecallV2Config, validImmediateGap,
+  DELIVER_HOOK_ID, STOP_HOOK_ID, RECALL_V2_DEFAULT, RECALL_V2_MODES, RECALL_V2_READERS, type RecallV2Mode, type RecallV2Reader, deliverHookOn, recallV2Config, setRecallV2Config, validImmediateGap, validRate,
 } from "../v6/recall-v2-config.js";
 import { DELIVER_WAIT_MAX_MS, recallV2Deliver, startRecallV2, startRecallV2On } from "../v6/recall-v2.js";
-import { markDelivered, recallV2GateStats, recallV2Stats, saveV1Names } from "../v6/recall-v2-store.js";
+import { markDelivered, recallV2GateStats, recallV2QualityStats, recallV2Stats, saveArm, saveV1Names } from "../v6/recall-v2-store.js";
 import { IMMEDIATE_GAP_MAX } from "../v6/recall-v2-logic.js";
 import { liveReaderDeps } from "../v6/recall-v2-reader.js";
 
@@ -104,7 +104,7 @@ const knowledgeRecall: Capability = {
     const member = !user?.appId && user?.userId ? user.userId : null;
     const cfg = member ? await recallV2Config() : RECALL_V2_DEFAULT;
     //  공개범위의 신원 — 디스패처가 viewer 를 안 실었으면 요청한 사람으로 좁힌다(null 은 특권 = 거르지 않음이라 열린 쪽으로 실패하면 안 된다).
-    const v2Base = { text, ctx: convo ?? "", member: member ?? "", session: ctx?.session ?? null, viewer: ctx?.viewer ?? member, cfg };
+    const v2Base = { text, prev: prev ?? null, ctx: convo ?? "", member: member ?? "", session: ctx?.session ?? null, viewer: ctx?.viewer ?? member, cfg };
     //  on — 뒤에서 고르고 첫 도구 호출 때 넘긴다. 그 사람에게 전달 훅이 돌 때만이다(훅이 꺼져 있으면 아무도 결과를 안 가져가 소환이 통째로 사라진다).
     //   줄을 못 열면(표가 아직 없는 DB 등) 지금 소환으로 간다.
     if (member && cfg.mode === "on" && defer && await deliverHookOn(member).catch(() => false)) {
@@ -118,15 +118,21 @@ const knowledgeRecall: Capability = {
           const entries = await recallKnowledge({ text, prev }, v2Base.viewer, diag);
           const names = entries.map((e) => e.name);
           if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: diag.route, names, n: entries.length, ms: Date.now() - t0 });
-          void saveV1Names(id, names).then(() => markDelivered(id, member, names, "prompt")).catch(() => { /* 기록만 빠진다 */ });
+          void saveV1Names(id, names).then(() => markDelivered(id, member, names, "prompt"))
+            .then(() => saveArm(id, "v1", { role: "baseline", status: "ok", picked: names, ms: Date.now() - t0 })).catch(() => { /* 기록만 빠진다 */ });
           const { route: _r, ...why } = diag;
           return { entries, ...why, v2: "on" };
         }
         if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: "v2", names: immediate.map((e) => e.name), n: immediate.length, ms: Date.now() - t0 });
         //  견주기(2026-12-14 상민 «2번») — 같은 요청에 지금 소환이 넣었을 것을 뒤에서 계산해 회수 기록에만 남긴다(넣지 않는다 · 찾기 기록에도 안 남긴다).
         //   응답을 기다리게 하지 않는다. 같은 요청 쌍으로 v1 · v2 를 판정 모델로 견주는 재료다.
+        const tv1 = Date.now();
         void recallKnowledge({ text, prev }, v2Base.viewer, {})
-          .then((v1) => saveV1Names(id, v1.map((e) => e.name)))
+          .then(async (v1) => {
+            const ms = Date.now() - tv1, names = v1.map((e) => e.name);
+            await saveV1Names(id, names);
+            await saveArm(id, "v1", { role: "baseline", status: "ok", picked: names, ms });   // 세 방식 나란히 기록(#6183) — 지금 소환의 시간까지
+          })
           .catch(() => { /* 견주기 재료만 빠진다 */ });
         //  v2 — 훅이 다음 요청에서 직전 대화 끝부분을 만들지 정하는 표시(꺼진 워크스페이스에서는 대화 기록을 읽지 않는다).
         return { entries: immediate, recall_id: id, pending, v2: "on" };
@@ -138,7 +144,12 @@ const knowledgeRecall: Capability = {
     if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member: user.userId, session: ctx?.session, route: diag.route, names: entries.map((e) => e.name), n: entries.length, ms: Date.now() - t0 });
     //  shadow(또는 나중 전달을 못 받는 경우의 on) — 지금 소환을 넣고 v2 는 뒤에서 기록만. 응답을 기다리게 하지 않는다.
     const shadow = !!member && cfg.mode !== "off";
-    if (shadow) void startRecallV2({ ...v2Base, mode: "shadow", v1Names: entries.map((e) => e.name) }).catch(() => { /* 기록만 빠진다 */ });
+    if (shadow) {
+      const v1ms = Date.now() - t0, names = entries.map((e) => e.name);
+      void startRecallV2({ ...v2Base, mode: "shadow", v1Names: names })
+        .then((id) => saveArm(id, "v1", { role: "baseline", status: "ok", picked: names, ms: v1ms }))
+        .catch(() => { /* 기록만 빠진다 */ });
+    }
     const { route: _route, ...why } = diag;
     return { entries, ...why, ...(shadow ? { v2: "shadow" } : {}) };
   },
@@ -199,7 +210,7 @@ const orgRecallV2: Capability = {
   },
   handler: async (input) => {
     const days = Number((input as { days?: number }).days ?? 7);
-    const [config, stats, gate, deps] = await Promise.all([recallV2Config(), recallV2Stats(days), recallV2GateStats(days), liveReaderDeps()]);
+    const [config, stats, gate, quality, deps] = await Promise.all([recallV2Config(), recallV2Stats(days), recallV2GateStats(days), recallV2QualityStats(days), liveReaderDeps()]);
     //  peek — 상태 화면은 «우리 키» 하루 상한을 세지 않는다. 어디 것인지(workspace · platform «우리 키»)를 함께 보인다.
     const srcOf = (v: unknown): "workspace" | "platform" | null =>
       !v ? null : typeof v === "string" ? "workspace" : (v as { source?: string }).source === "platform" ? "platform" : "workspace";
@@ -221,7 +232,7 @@ const orgRecallV2: Capability = {
     return {
       config,
       reader: { api_key: apiKey, api_key_source: apiKeySource, claude_bin: deps.claudeBin() ? true : false, decision: decisionKey, decision_key_source: decisionKeySource },
-      deliver_hook: deliverHook, stop_hook: stopHook?.enabled === true, ...(warning ? { warning } : {}), stats, gate,
+      deliver_hook: deliverHook, stop_hook: stopHook?.enabled === true, ...(warning ? { warning } : {}), stats, gate, quality,
     };
   },
 };
@@ -233,20 +244,48 @@ const orgRecallV2Set: Capability = {
   description: "자동 소환 v2 를 바꾼다(정하지 않은 칸은 배포 기본값 — 매니지드 on · decision, 셀프호스트 off · auto). mode: off(지금 소환 그대로) · shadow(지금 소환을 넣고 v2 는 뒤에서 기록만) · on(v2 가 고른 것을 첫 도구 호출 때 넣는다). "
     + "reader: auto(워크스페이스 API 키 → 없으면 요청한 구성원 본인의 Claude 구독) · api_key · subscription · none(읽는 모델 없이 첫 단계 상위 2건) · "
     + "decision(결정모델 Microsoft Decision-1.1 + OpenAI luna 를 워크스페이스 OpenRouter 키로 — 0.7초 안팎이라 on 이면 요청 시점에 고른 것을 바로 넣는다 · 키가 없으면 auto 차례). "
-    + "immediate_gap: on 의 요청 즉시 넣기 문턱 — 후보 벡터 점수 중앙값보다 이만큼 튀어야 즉시 넣는다(0~0.2, 기본 0.025 · 낮추면 더 많이 · 높이면 더 깐깐하게, org_recall_v2 의 gate.curve 로 고른다). 준 칸만 바뀐다. 관리자만.",
+    + "immediate_gap: on 의 요청 즉시 넣기 문턱 — 후보 벡터 점수 중앙값보다 이만큼 튀어야 즉시 넣는다(0~0.2, 기본 0.025 · 낮추면 더 많이 · 높이면 더 깐깐하게, org_recall_v2 의 gate.curve 로 고른다). "
+    + "compare_rate · judge_rate: 세 방식 나란히 기록 — 요청 가운데 이 몫은 아직 안 돈 다른 읽는 방식(Haiku · 결정모델)도 돌려 기록만 하고(넣지 않는다), 이 몫은 판정 모델(Sonnet)이 후보를 채점한다(0~1 · 매니지드 기본 0.1 · 0.02 · 결과는 recall_quality). 준 칸만 바뀐다. 관리자만.",
   scope: "admin",
-  input: { mode: z.enum(RECALL_V2_MODES).optional(), reader: z.enum(RECALL_V2_READERS).optional(), immediate_gap: z.number().min(0).max(IMMEDIATE_GAP_MAX).optional() },
+  input: {
+    mode: z.enum(RECALL_V2_MODES).optional(), reader: z.enum(RECALL_V2_READERS).optional(), immediate_gap: z.number().min(0).max(IMMEDIATE_GAP_MAX).optional(),
+    compare_rate: z.number().min(0).max(1).optional(), judge_rate: z.number().min(0).max(1).optional(),
+  },
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/recall-v2"], parse: (req) => req.body ?? {} }] },
   handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
     if (user?.appId) throw new HttpError(403, "앱의 자격으로는 자동 소환 설정을 바꿀 수 없습니다 — 관리자가 바꿉니다");
-    const mode = input?.mode, reader = input?.reader, gap = input?.immediate_gap;
+    const mode = input?.mode, reader = input?.reader, gap = input?.immediate_gap, cmp = input?.compare_rate, jdg = input?.judge_rate;
     if (mode !== undefined && !(RECALL_V2_MODES as readonly unknown[]).includes(mode)) throw new HttpError(400, `mode 는 ${RECALL_V2_MODES.join(" · ")} 중 하나입니다`);
     if (reader !== undefined && !(RECALL_V2_READERS as readonly unknown[]).includes(reader)) throw new HttpError(400, `reader 는 ${RECALL_V2_READERS.join(" · ")} 중 하나입니다`);
     if (gap !== undefined && !validImmediateGap(gap)) throw new HttpError(400, `immediate_gap 은 0 이상 ${IMMEDIATE_GAP_MAX} 이하의 숫자입니다`);
-    if (mode === undefined && reader === undefined && gap === undefined) throw new HttpError(400, "mode · reader · immediate_gap 중 하나는 줘야 합니다");
-    return setRecallV2Config({ mode: mode as RecallV2Mode | undefined, reader: reader as RecallV2Reader | undefined, immediate_gap: gap as number | undefined }, actorOf(user), ctx?.source ?? "web",
+    for (const [k, v] of [["compare_rate", cmp], ["judge_rate", jdg]] as const) if (v !== undefined && !validRate(v)) throw new HttpError(400, `${k} 는 0 이상 1 이하의 숫자입니다`);
+    if (mode === undefined && reader === undefined && gap === undefined && cmp === undefined && jdg === undefined) throw new HttpError(400, "mode · reader · immediate_gap · compare_rate · judge_rate 중 하나는 줘야 합니다");
+    return setRecallV2Config({ mode: mode as RecallV2Mode | undefined, reader: reader as RecallV2Reader | undefined, immediate_gap: gap as number | undefined, compare_rate: cmp as number | undefined, judge_rate: jdg as number | undefined }, actorOf(user), ctx?.source ?? "web",
       { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
   },
 };
 
-export const recallCapabilities: Capability[] = [recallRoute, knowledgeRecall, knowledgeRecallResult, orgRecallV2, orgRecallV2Set];
+// 자동 소환 품질(#6183, 2026-12-14 상민 «세 방식 나란히 기록하고 품질 관리하는 애는 에이전트로») — 방식별 시간 · 비용 · 품질.
+//  관리자 도구가 아니다: 품질 관리 에이전트(관리자 도구를 받지 못한다)와 구성원이 읽는다. 숫자만 돌려준다 — 지식 이름 · 요청 글은 없다.
+const recallQuality: Capability = {
+  name: "recall_quality",
+  mutates: false,
+  title: "지식 자동 소환 — 방식별 품질 · 시간 · 비용",
+  description: "자동 소환의 세 방식(v1 = 지금 소환 · haiku = 읽는 모델 · decision = 결정모델)을 최근 며칠(days, 기본 7) 회수 기록으로 견준다. "
+    + "방식마다 rows · ok_rate · picked_avg · ms_p50/ms_p95 · cost_usd(합) · cost_per_row, 판정 모델(Sonnet)이 채점한 표본의 precision · recall · irrelevant_rate(무관률) · miss_rate(놓침률)(점수 65 이상 = 쓸모), "
+    + "방식 쌍의 평균 자카드(agreement), 판정 비용(judge_cost_usd). role: primary = 그 요청이 넣는 데 쓴 방식, compare = 표본으로 더 돌려 기록만 한 방식. "
+    + "설정(mode · reader · compare_rate · judge_rate)을 함께 준다. 숫자만 — 지식 이름 · 요청 글은 돌려주지 않는다.",
+  scope: "memory",
+  input: { days: z.number().int().min(1).max(90).optional() },
+  expose: {
+    mcp: true,
+    rest: [{ method: "GET", paths: ["/api/ui/recall/quality"], parse: (req) => ({ days: req.query?.days != null ? Number(req.query.days) : undefined }) }],
+  },
+  handler: async (input) => {
+    const days = Number((input as { days?: number }).days ?? 7);
+    const [config, quality] = await Promise.all([recallV2Config(), recallV2QualityStats(days)]);
+    return { config: { mode: config.mode, reader: config.reader, compare_rate: config.compare_rate, judge_rate: config.judge_rate }, ...quality };
+  },
+};
+
+export const recallCapabilities: Capability[] = [recallRoute, knowledgeRecall, knowledgeRecallResult, orgRecallV2, orgRecallV2Set, recallQuality];

@@ -289,30 +289,6 @@ export function installDone(os: 'mac' | 'win' | 'linux' | null): boolean {
   return os === 'mac' || os === 'win';
 }
 
-/**
- * 받는 동안 띄우는 소개 카드(#6066) 아래의 한 줄 — 받기가 어디까지 왔고, 다 받았으면 무엇을 하면 되나.
- *  ★ 2026-12-12 원준 «다운 받는 도중에 우리 그 모달 보여주려 했었는데» — 12-07 에 정한 흐름은 «앱 받기 → [다운로드 중] 라이블리 소개 →
- *   온보딩 이어서 하기» 다. 카드가 받는 화면을 가리니, 할 일(받은 파일을 열어 설치)을 카드 아래 이 줄이 대신 말한다
- *   (카드를 넘기는 동안 설치를 시작해도 된다 — 설치 창은 카드와 따로 돈다).
- *  ★ 번호를 붙이지 않는다(#6173 2026-12-13) — 종전(#6152)엔 «1/4 앱 설치» 로 앱의 준비(2/4~4/4)와 한 번호로 셌는데, 앱의 준비 줄이
- *   제 걸음만 세게(1/3~3/3 · intro-tour-rules prepText) 바뀌어 «1/4» 는 어디에도 없는 넷째 걸음을 말하게 됐다. 이 줄은 «앱 설치 · …» 로 시작한다.
- *  kind: run(도는 표시) · info(표시 없음 — 사람이 할 일이 남았다 · 끝을 모르는 채 돌지 않는다).
- */
-export interface IntroLine { kind: 'run' | 'done' | 'info' | 'fail'; text: string }
-export function introLine(face: DlFace, os: 'mac' | 'win' | 'linux' | null): IntroLine {
-  const head = '앱 설치';
-  if (face.kind === 'waiting') return { kind: 'run', text: `${head} · 앱을 내려받고 있어요` };
-  if (face.kind === 'progress') return { kind: 'run', text: `${head} · 앱을 내려받고 있어요 · ${face.pct}%` };
-  if (face.kind === 'counting') return { kind: 'run', text: `${head} · 앱을 내려받고 있어요 · ${fmtBytes(face.sent)}` };
-  if (face.kind === 'stopped') return { kind: 'fail', text: `${head} · 내려받기가 멈췄어요. 다시 받아 주세요` };
-  if (os === 'win') return { kind: 'info', text: `${head} · 다운로드 목록에서 Lively-Setup 파일을 열어 주세요` };
-  //  맥 — 다 받은 것을 안다(중계)면 «다 받았다» 를 먼저 말한다. 모르면(원본) 끝나면 열라고 한다.
-  if (os === 'mac') return face.kind === 'done'
-    ? { kind: 'info', text: `${head} · 다 받았어요. Lively 파일을 열어 설치해 주세요` }
-    : { kind: 'info', text: `${head} · 다운로드가 끝나면 Lively 파일을 열어 설치해 주세요` };
-  return { kind: 'info', text: `${head} · 받은 파일을 열어 설치해 주세요` };
-}
-
 // ── 얼굴의 머리 — 워크스페이스 타일과 제목 ─────────────────────────────────────────
 
 /** 타일에 넣을 한 글자 — 이름의 첫 글자(영문은 대문자). 이름이 없으면 L(라이블리). 서로게이트 쌍은 가르지 않는다. */

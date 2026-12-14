@@ -416,7 +416,12 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     return { ...pick(), node: ch.id };
   };
 
-  void loadConfig().then((c) => { harnesses = c.harnesses; nodes = c.nodes; loaded = true; paint(); });
+  void loadConfig().then((c) => {
+    harnesses = c.harnesses; nodes = c.nodes; loaded = true; paint();
+    //  #6218 — 칸이 새로 설 때도 노드 축은 «지금» 을 읽는다(5초 안에 읽었으면 요청 없음). config 는 화면이 처음 뜰 때 한 번 받아 세션 내내 쓰므로,
+    //   처음 설정(AI 연결)을 지나 홈으로 온 사람의 칸이 그 전에 받은 «AI를 못 찾음» 과 «자동 · 중앙 컴퓨터» 로 남았다 — 그 PC 가 방금 AI 를 알렸어도.
+    freshenNodes();
+  });
   if (!chosen) {
     void connectedAi().then((v) => takeLinked(v));
     //  줄에 손이 닿을 때 다시 읽는다(방금 읽었으면 요청 없음) — 다른 자리에서 연결을 바꾸고 돌아온 사람의 칸이 옛 값으로 남지 않게.

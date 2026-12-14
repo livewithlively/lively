@@ -2,7 +2,7 @@
 //  누가 읽나 — 그 요청을 한 구성원만(member 가 같아야 한다). 표는 db_query 내장 소스 목록에 없어 기본 차단이다.
 //  프롬프트 원문 · 대화는 남기지 않는다. 후보 이름 · 점수 · 시간만 남긴다.
 import { itemsPool } from "../db/client.js";
-import { type GateStatsRow, type ImmediateGateStats, immediateGateStats } from "./recall-v2-logic.js";
+import { type ArmKey, type GateStatsRow, type ImmediateGateStats, type QualityRow, type QualityStats, armQualityStats, immediateGateStats } from "./recall-v2-logic.js";
 
 export const RECALL_LOG_KEEP_DAYS = 90;
 /** 이보다 오래 «진행 중» 인 줄은 실패로 본다 — 게이트웨이가 그 사이 내려가 뒤의 일이 끊긴 것이다. */
@@ -100,6 +100,51 @@ export async function markDelivered(id: number, member: string, names: readonly 
     const r = await itemsPool.query(sql(false), [id, member, [...names]]);
     return (r.rowCount ?? 0) > 0;
   }
+}
+
+// ── 세 방식 나란히 기록(#6183, 2026-12-14) ─────────────────────────────────────────
+/**
+ * 방식 하나의 기록 — role: baseline(지금 소환) · primary(그 요청의 설정이 고른 읽는 방식) · compare(표본으로 더 돌린 다른 방식 — 넣지 않는다).
+ *  usage.key = 누구 자격으로 냈나. 요청 글 · 대화는 싣지 않는다(이름 · 점수 · 시간 · 사용량만).
+ */
+export interface ArmRecord {
+  role: "baseline" | "primary" | "compare"; status: "ok" | "failed"; picked: string[];
+  scores?: number[] | null; ms?: number | null; error?: string | null;
+  usage?: { input_tokens?: number; output_tokens?: number; cost_usd?: number; key?: string | null } | null;
+}
+export interface JudgeRecord {
+  model: string; status: "ok" | "failed"; scores: Record<string, number> | null; ms: number | null; error?: string | null;
+  usage?: { input_tokens?: number; output_tokens?: number; key?: string | null } | null;
+}
+
+/** 방식 하나를 적는다 — 같은 줄의 다른 방식은 그대로 둔다(동시에 적어도 한 문장 안의 합치기라 서로 지우지 않는다). 칸이 없는 DB 면 넘어간다. */
+export async function saveArm(id: number, arm: ArmKey, rec: ArmRecord): Promise<void> {
+  const r = { ...rec, error: rec.error ? String(rec.error).slice(0, 300) : rec.error ?? null };
+  try { await itemsPool.query(`UPDATE knowledge_recall_log SET arms = COALESCE(arms, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb) WHERE id=$1`, [id, arm, JSON.stringify(r)]); }
+  catch (e) { if (!isMissingColumn(e)) throw e; }
+}
+
+/** 표본 판정을 적는다. 칸이 없는 DB 면 넘어간다. */
+export async function saveJudge(id: number, j: JudgeRecord): Promise<void> {
+  const r = { ...j, error: j.error ? String(j.error).slice(0, 300) : j.error ?? null };
+  try { await itemsPool.query(`UPDATE knowledge_recall_log SET judge=$2::jsonb WHERE id=$1`, [id, JSON.stringify(r)]); }
+  catch (e) { if (!isMissingColumn(e)) throw e; }
+}
+
+/** 방식별 품질 · 시간 · 비용(recall-v2-logic armQualityStats). 줄째 읽어 칸이 없는 DB 에서도 돈다. 못 읽으면 빈 통계. 숫자만 — 지식 이름은 안 나간다. */
+export async function recallV2QualityStats(days = 7): Promise<QualityStats & { days: number }> {
+  const d = Math.max(1, Math.min(90, Math.round(days)));
+  try {
+    const r = await itemsPool.query(
+      `SELECT to_jsonb(k) AS row FROM knowledge_recall_log k
+        WHERE k.ts > now() - ($1 || ' days')::interval ORDER BY k.ts DESC LIMIT ${GATE_STATS_MAX_ROWS}`, [String(d)]);
+    const rows: QualityRow[] = r.rows.map((x) => {
+      const o = (x as { row: Record<string, unknown> }).row;
+      const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v : null);
+      return { arms: obj(o.arms) as QualityRow["arms"], judge: obj(o.judge) as QualityRow["judge"] };
+    }).filter((x) => x.arms || x.judge);
+    return { days: d, ...armQualityStats(rows) };
+  } catch { return { days: d, ...armQualityStats([]) }; }
 }
 
 /** 묵은 기록을 지운다 — 세션 기록 보존 정리(session-log-reap, 6시간)에 얹혀 돈다. */

@@ -1183,40 +1183,17 @@ function probeHarness(bin) {
 }
 
 /**
- * 하네스가 없으면 **깔아 준다**. 반환 = 갱신된 하네스 목록(설치를 안 했으면 받은 그대로).
- *  want = 사람이 «이걸 쓰겠다» 고 고른 하네스(온보딩·`--harness`). 비면 종전 규약(아무것도 없을 때만 claude).
- */
-// 온보딩에서 고른 AI 를 **서버에 묻는다** (#2255 구멍 ③).
-//  왜 CLI 가 묻나 — 입구가 셋이다(데스크톱 앱 · 터미널 한 줄 · 손으로 lively install). 앱이 묻고 앱이 넘기게 하면
-//   나머지 둘은 영영 못 받고, 무엇보다 **웹 UI 에는 CLI 를 돌리는 IPC 가 없다**(desktop/main/ipc-contract.mjs
-//   머리말의 보안 경계 — 원격 페이지의 XSS 한 방이 이 PC 의 임의 실행으로 승격되면 안 된다). 그래서 값은
-//   서버에 있고, 그걸 읽는 자리는 **설치를 실제로 하는 쪽** 한 곳이면 된다.
-//  값은 온보딩 화면이 진행 저장(POST /api/ui/me/welcome/progress)에 실어 둔 `state.aiHarness` — **라벨이 아니라 id** 다
-//   (라벨→id 표를 여기 또 두면 사본이 둘이 되고, 그 순간 «Gemini 를 골랐는데 claude 가 깔리는» 상태가 생긴다).
-//  실패는 전부 무해: 구 게이트웨이·네트워크·이미 온보딩을 끝낸 사람(progress 가 null) → "" 로 떨어져 종전 규약.
-async function onboardingHarness() {
-  const gw = gateway(), tok = token();
-  if (!gw || !tok) return "";
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 5000);   // 설치 흐름을 네트워크가 붙잡지 못하게 — 이건 편의값이다
-  try {
-    const res = await fetch(gw + "/api/ui/me/welcome", { signal: ctl.signal, headers: { authorization: `Bearer ${tok}` } });
-    if (!res.ok) return "";
-    const j = await res.json();
-    const id = String(j?.progress?.state?.aiHarness || "").trim().toLowerCase();
-    return /^[a-z][a-z0-9-]{0,31}$/.test(id) ? id : "";   // 서버 값이라도 그대로 안 믿는다(표가 다시 거른다)
-  } catch { return ""; } finally { clearTimeout(timer); }
-}
-
-/**
  * (순수) 무엇을 깔지 고른다 — **이 한 줄이 구멍 ②의 자리다.**
  *  종전 조건은 `if (!harnesses.length)` 였다: 「하나도 없을 때만」 묻는다. 그래서 codex 만 깔린 사람이
  *  claude 를 쓰겠다고 해도 아무도 안 물었고, 그 사람은 스스로 찾아 깔아야 했다.
- *  규칙: 고른 게 있으면 **그것**을(다른 하네스가 있어도) · 안 골랐으면 종전대로 하나도 없을 때만 claude.
+ *  규칙: 고른 게 있으면 **그것**을(다른 하네스가 있어도) · 안 골랐으면 **아무것도 깔지 않는다**.
+ *  ★ #6220(상민 2026-12-14 «디폴트로 하네스 그냥 깔지말고, 가져오기에서 클로드 누르면 그때 클로드코드 깔게») — 종전엔 안 골랐고
+ *   하나도 없으면 claude 를 깔았다. 그래서 터미널 한 줄 설치(`lively setup`)가 Node · 명령어와 함께 Claude Code 까지 깔았다.
+ *   이제 AI 도구는 사람이 고른 것만 깐다 — 데스크톱 앱 가져오기의 [연결] · 설정의 «AI 도구 연결» · `--harness`.
  *  반환 "" = 물을 것 없음.
  */
 export function installTarget(want, harnesses = []) {
-  const t = String(want || "").trim().toLowerCase() || (harnesses.length ? "" : "claude");
+  const t = String(want || "").trim().toLowerCase();
   return !t || harnesses.includes(t) ? "" : t;
 }
 
@@ -1239,17 +1216,16 @@ export function parseHarnessList(want, known = KNOWN_HARNESS_IDS) {
 }
 
 /**
- * (순수) 무엇을 깔지 — 고른 것 중 이 컴퓨터에 없는 것(고른 순서). 아무것도 안 골랐으면 installTarget 의 종전 규약
- *  (하나도 없을 때만 claude). 하나만 고르면 installTarget 과 같은 답이다 — 모르는 id 만 다르다: 종전엔 표 조회에서
+ * (순수) 무엇을 깔지 — 고른 것 중 이 컴퓨터에 없는 것(고른 순서). 아무것도 안 골랐으면 아무것도 깔지 않는다(#6220 — installTarget 머리말).
+ *  하나만 고르면 installTarget 과 같은 답이다 — 모르는 id 만 다르다: 종전엔 표 조회에서
  *  «모르는 하네스» 로 떨어졌고, 여기선 unknown 으로 먼저 걸러 같은 경고를 낸다(어느 쪽도 claude 를 깔지 않는다).
  */
 export function planHarnessInstalls(want, detected = [], { known = KNOWN_HARNESS_IDS } = {}) {
   const { ids, unknown } = parseHarnessList(want, known);
-  const listed = ids.length + unknown.length > 0;
   return {
     ids, unknown,
     present: ids.filter((id) => detected.includes(id)),
-    toInstall: listed ? ids.filter((id) => !detected.includes(id)) : [installTarget("", detected)].filter(Boolean),
+    toInstall: ids.filter((id) => !detected.includes(id)),
   };
 }
 
@@ -1441,11 +1417,16 @@ export async function installHarnesses({ toInstall = [], present = [], unknown =
   return { installed, failed };
 }
 
+/**
+ * 고른 하네스가 이 컴퓨터에 없으면 **깔아 준다**. 반환 = 갱신된 하네스 목록(설치를 안 했으면 받은 그대로).
+ *  want = 사람이 «이걸 쓰겠다» 고 고른 하네스(`--harness` · LIVELY_INSTALL_HARNESS). 쉼표 목록일 수 있다(#5650 — 앱이 고른 도구 여럿을 한 번에).
+ *  비면 아무것도 깔지 않는다(#6220 — installTarget 머리말).
+ *  ⚠ #6220 에서 «온보딩에서 고른 AI»(서버 welcome 진행의 state.aiHarness, #2255 구멍 ③)를 읽던 것을 걷었다. 그 값을 쓰는 화면이 이제 없고
+ *   (처음 설정 = 가져오기 페이지 — 거기서는 AI 의 [연결] 이 곧 설치다), 옛 진행에 남은 값이 사람이 고르지 않은 설치를 부를 수 있었다.
+ */
 async function offerHarnessInstall({ want = "", harnesses = [], bundleRoot = null, yes = false }) {
-  //  우선순위: 명시(`--harness`·LIVELY_INSTALL_HARNESS) > 온보딩에서 고른 것 > 종전 규약(아무것도 없으면 claude).
-  //  명시가 있으면 서버에 묻지 않는다 — 사람이 방금 말한 것보다 저장된 값을 앞세울 이유가 없다.
-  //  명시는 쉼표 목록일 수 있다(#5650 — 앱이 고른 도구 여럿을 한 번에). 하나만 주면 종전과 같은 답(planHarnessInstalls 머리말).
-  const pick = String(want || "").trim().toLowerCase() || await onboardingHarness();
+  const pick = String(want || "").trim().toLowerCase();
+  if (!pick) return harnesses;
   const reg = await loadHarnessRegistry(bundleRoot);
   const known = Array.isArray(reg?.HARNESS_IDS) && reg.HARNESS_IDS.length ? reg.HARNESS_IDS : KNOWN_HARNESS_IDS;
   const plan = planHarnessInstalls(pick, harnesses, { known });
@@ -1490,7 +1471,8 @@ export async function preloadHarnessAssets(harnesses, { timeoutMs = 15000 } = {}
   return results.map((r) => ({ ...r, skills: Object.values(man[r.harness] || {}).filter((e) => e?.kind === "skill").length }));
 }
 
-//  install 과 update 는 같은 일을 한다(멱등). 다른 건 문구와, install 이 claude 부재 시 설치를 제안한다는 것뿐.
+//  install 과 update 는 같은 일을 한다(멱등). 다른 건 문구와, install 이 `--harness` 로 고른 AI 도구가 없으면 깔아 준다는 것뿐
+//   (고르지 않으면 어떤 AI 도구도 깔지 않는다 — #6220).
 async function syncKit({ label, offerHarness, want = "", yes = false, only = false }) {
   if (!gateway()) die("게이트웨이 주소를 모릅니다 — `lively login --gateway <url>` 로 지정하세요.");
   if (!token()) die("로그인이 필요합니다 — 먼저 `lively login` 을 실행하세요.");
@@ -1525,8 +1507,9 @@ async function syncKit({ label, offerHarness, want = "", yes = false, only = fal
       //   status 의 harness.claude.wired 라 앱 «내 컴퓨터» 가 «Claude Code 연결됨» 이라 했고(Codex 만 연결한 윈도우 PC 실측 — 새 PC 의
       //   키트 복구 `lively update` 가 AI 를 깔기 전에 돈다), 다음 update 부터는 그 배선이 detectHarnesses 의 «있음» 이 되어 영영 남았다.
       //   이제 공용 자산(~/.lively)만 깐다 — AI 를 깐 뒤 `lively install`(앱은 [연결])이 그 AI 에 잇는다.
+      //  #6220 — 이제 Claude Code 도 저절로 깔지 않으므로, 새 PC 의 터미널 설치는 늘 여기로 온다. 다음 할 일을 명령 하나로 준다.
       warn("연결할 AI 가 없어 공용 파일만 설치합니다 — 어떤 AI 에도 연결하지 않았습니다.");
-      info("AI 를 설치한 뒤 `lively install` 을 다시 실행하면 배선이 완료됩니다.");
+      info(`쓸 AI 도구를 설치하고 연결하려면 ${bold("lively install --harness claude")} 를 실행하세요. ${dim(`(claude 자리에 ${KNOWN_HARNESS_IDS.filter((h) => h !== "claude").join(" · ")} 도 됩니다)`)}`);
     }
     say(dim(`  하네스: ${harnesses.join(", ") || "없음"}`));
 
@@ -2122,8 +2105,8 @@ async function cmdWorkspace(rest) {
   say(dim(`\n  다른 워크스페이스로: ${bold("lively workspace switch")}`));
 }
 
-// `--harness <id>` = 「내가 쓸 AI」. 온보딩이 고른 값을 앱·웹이 그대로 실어 보내는 자리다(#2255).
-//  없으면 종전 규약: 하네스가 하나도 없을 때만 claude 를 제안한다.
+// `--harness <id>` = 「내가 쓸 AI」. 사람이 고른 값을 앱이 그대로 실어 보내는 자리다(#2255).
+//  없으면 어떤 AI 도구도 깔지 않는다(#6220 — 종전엔 하네스가 하나도 없을 때 claude 를 제안했다. installTarget 머리말).
 //  LIVELY_INSTALL_HARNESS 는 **부트스트랩 한 줄**이 값을 실어 보내는 통로다(`curl … | LIVELY_INSTALL_HARNESS=grok sh`).
 //   기존 LIVELY_HARNESS 를 재사용하지 않는 이유: 그건 「지금 도는 하네스가 누구냐」(resolveHarness)라 뜻이 다르고,
 //   설치기 자식들이 그걸 자기 신원으로 읽는다 — 두 뜻을 한 이름에 얹으면 조용히 엉킨다.
@@ -4011,8 +3994,10 @@ async function cmdGuide() { await sayShareGuide({ pause: false }); }
 
 // 설치 완료 안내 — 클라우드·자체 호스팅 **두 출구가 같은 말**을 하도록 한 자리에 둔다(정적 문구만 · #1024).
 //  자동 실행·Y/n 프롬프트 없음 — 대화형/비대화형 모두 안전.
-export function setupDoneHints(out = say) {
-  out(dim("\n  ") + bold("lively onboarding") + dim(" 을 실행하여 라이블리 초기 설정을 진행하세요."));
+export function setupDoneHints(out = say, { claude = has("claude") } = {}) {
+  //  #6220 — 설치가 이제 Claude Code 를 저절로 깔지 않는다. `lively onboarding` 은 claude 를 여는 명령이라, 없으면 까는 명령부터 준다.
+  if (claude) out(dim("\n  ") + bold("lively onboarding") + dim(" 을 실행하여 라이블리 초기 설정을 진행하세요."));
+  else out(dim("\n  ") + bold("lively install --harness claude") + dim(" 로 Claude Code 를 설치한 뒤 ") + bold("lively onboarding") + dim(" 을 실행하여 라이블리 초기 설정을 진행하세요."));
   // 노드 연결은 **login·install 과 별개의 단계**다 — 이 안내가 없으면 설치를 끝낸 사람이 [내 컴퓨터] 목록에
   //  자기 기계가 없는 것을 보고 "연결이 실패했다"고 읽는다(실제로는 아무도 시키지 않은 명령이 남아 있는 것).
   //  문서(#/learn/docs/nodes)엔 두 줄로 적혀 있지만 설치 흐름의 어느 출력에도 나오지 않았다.
@@ -4038,7 +4023,7 @@ ${bold("시작하기")}
 ${bold("설치 · 유지보수")}
   install                키트 설치 / 재설치 (멱등)
       --harness <name>   ${dim("내가 쓸 AI. 이 컴퓨터에 없으면 동의를 받고 깔아 줍니다. 쉼표로 여러 개를 줄 수 있습니다(예: claude,codex,cursor)")}
-                         ${dim("claude · codex · opencode · antigravity · grok · cursor  (생략하면: 하나도 없을 때만 claude 를 제안)")}
+                         ${dim("claude · codex · opencode · antigravity · grok · cursor  (생략하면 AI 도구는 깔지 않습니다)")}
       --only             ${dim("--harness 로 고른 AI 만 연결합니다(생략하면 이 컴퓨터에서 찾은 AI 를 모두 연결)")}
       --yes, -y          ${dim("AI 설치 동의를 묻지 않고 바로 설치합니다(설치 안내 카드는 그대로 보여 줍니다)")}
   update                 지금 최신으로 맞춤 ${dim("(MCP 재등록 포함 — 자동 업데이트가 못 하는 축)")}
@@ -4282,7 +4267,8 @@ function cmdOnboarding(rest) {
   const printOnly = rest.includes("--print") || rest.includes("--dry-run");
   const prompt = rest.filter((a) => a !== "--print" && a !== "--dry-run").join(" ").trim() || "온보딩 도와줘";
   if (printOnly) { say(`claude ${JSON.stringify(prompt)}`); return; }
-  if (!has("claude")) { say(red("claude 실행파일을 못 찾았습니다 — 먼저 `lively install` 로 하네스를 설치하세요.")); process.exit(1); }
+  //  #6220 — `lively install` 만으로는 이제 Claude Code 를 깔지 않는다. 까는 명령을 그대로 준다.
+  if (!has("claude")) { say(red("claude 실행파일을 못 찾았습니다 — 먼저 `lively install --harness claude` 로 Claude Code 를 설치하세요.")); process.exit(1); }
   say(dim(`  · 온보딩 세션을 엽니다 — "${prompt}"`));
   const st = spawnSync("claude", [prompt], { stdio: "inherit", cwd: process.cwd() }).status;
   process.exit(st ?? 0);

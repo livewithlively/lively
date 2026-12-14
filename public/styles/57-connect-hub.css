@@ -86,6 +86,11 @@
 .cnh-coach-later { all: unset; cursor: pointer; padding: 4px 10px; border-radius: 8px; font-size: 13px; color: inherit; opacity: .72; }
 .cnh-coach-later:hover { opacity: 1; background: color-mix(in srgb, var(--surface) 14%, transparent); }
 .cnh-coach-later:focus-visible { outline: 2px solid var(--surface); outline-offset: 1px; }
+.cnh-coach-later[hidden] { display: none; }   /* all: unset 이 hidden 도 걷는다 */
+/* 처음 설정 파일 걸음의 [다음] — 파일 칸 오른쪽 아래 */
+.cnh-next { display: flex; justify-content: flex-end; margin-top: 14px; }
+.cnh-next[hidden] { display: none; }
+.cnh-next-go { display: inline-flex; align-items: center; gap: 8px; min-width: 112px; justify-content: center; }
 /* 위의 띠(1 · 2 · 3)는 흐리지 않는다 — 지금 몇 번째인지 거기서 보인다 */
 .cnh.cnh-spot .cnh-hd, .cnh.cnh-spot .cnh-lede, .cnh.cnh-spot .cnh-note, .cnh.cnh-spot .cnh-attn-list, .cnh.cnh-spot .cnh-qbar,
 .cnh.cnh-spot .cnh-duo > [data-sec]:not(.cnh-lit), .cnh.cnh-spot .cnh-body > [data-sec]:not(.cnh-lit) {   /* 바깥 칸만 — 안에 든 칸(코드 · 데이터베이스)까지 흐리면 두 번 흐려진다 */ filter: blur(2px); opacity: .32; pointer-events: none; user-select: none; -webkit-user-select: none; }

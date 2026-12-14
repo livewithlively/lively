@@ -449,9 +449,12 @@ export async function goneByGeneration(sid: string, d: MuxRouteDeps): Promise<bo
  *    레거시가 기본 소켓이 아니라 그 판의 서버가 된다.
  */
 const clientEnvCache = new WeakMap<NodeJS.ProcessEnv, NodeJS.ProcessEnv>();
+//  #6218 — 노드는 새로 깔린 AI 를 찾으면 tmux CLI env 의 PATH 를 **그 자리에서** 바꾼다(node/agent.ts applyFreshPath). 사본을 그대로 쓰면
+//   다음 세대 서버가 옛 PATH 로 떠 pane 이 새 AI 를 못 찾는다 — PATH 가 달라졌으면 사본을 다시 뜬다(윈도우 사본의 키는 `Path` 다).
+const envPathOf = (e: NodeJS.ProcessEnv): string | undefined => e.PATH ?? e.Path;
 export function muxClientEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   let out = clientEnvCache.get(env);
-  if (!out) {
+  if (!out || envPathOf(out) !== envPathOf(env)) {
     out = { ...env };
     delete out.LIVELY_NODE_TOKEN; delete out.TMUX; delete out.TMUX_PANE;
     clientEnvCache.set(env, out);

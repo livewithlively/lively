@@ -107,6 +107,10 @@ export interface OpenFailMsg { t: "openfail"; chan: number; code: number; reason
 //  옛 번들은 이 칸을 안 싣는다 — 없으면 종전대로 받는다(옛 번들의 보고를 버리면 위탁이 timeout 까지 멈춘다).
 // capsUpdate(#6097) — hello 뒤에 능력이 바뀌었다(노드의 kit 이 갱신돼 새 작업을 알게 됐다 등). 옛 게이트웨이는 모르는 t 를 무시한다.
 export interface CapsUpdateMsg { t: "capsUpdate"; caps: string[] }
+// harnesses(#6218) — hello 뒤에 이 PC 에서 띄울 수 있는 AI 가 늘었다. hello.harnesses 와 같은 꼴(그 노드가 지금 띄울 수 있는 **전체** 목록).
+//  앱의 처음 설정은 노드를 먼저 켜고 AI 를 나중에 깐다 — 이 알림이 없으면 노드는 다시 붙을 때까지 «셸만» 으로 남아 홈이 «AI를 못 찾음» 으로
+//  잠근다. 옛 게이트웨이는 모르는 t 를 무시한다(그때는 종전처럼 다음 hello 가 싣는다).
+export interface HarnessesMsg { t: "harnesses"; harnesses: string[] }
 export interface TaskDoneMsg { t: "taskdone"; taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; metrics?: unknown; sessionId?: string }
 export interface WorkerStateMsg { t: "workerState"; snapshot: WorkerRunSnapshot }
 /**
@@ -218,6 +222,17 @@ export function nodeHarnesses(reported: readonly string[] | null | undefined): s
   return list && list.length ? [...new Set(list)] : [...NODE_BASELINE_HARNESSES];
 }
 
+/**
+ * (순수, #6218) 붙은 뒤 온 harnesses 알림의 값 — 꼴이 아니면 null(= 아무것도 바꾸지 않는다).
+ *  hello 와 달리 «미보고 → 기준선» 으로 읽지 않는다: 이미 hello 로 아는 노드라, 꼴이 틀린 알림(배열 아님 · 쓸 값 없음)을
+ *  기준선(claude·codex·shell)으로 받으면 «모른다» 가 «둘 다 있다» 로 바뀐다.
+ */
+export function harnessesFromUpdate(reported: unknown): string[] | null {
+  if (!Array.isArray(reported)) return null;
+  const list = reported.filter((h): h is string => typeof h === "string" && !!h);
+  return list.length ? nodeHarnesses(list) : null;
+}
+
 // 이 노드가 최신 번들을 도는가 — **3상**이다(#905 C4). 순수 함수로 둬 라우트 없이 검증한다.
 //  · true  = 서빙본과 같은 바이트
 //  · false = 다른 바이트(업데이트 필요)
@@ -253,7 +268,7 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
   return code === "EACCES" || code === "EPERM" || code === "EROFS";
 }
 
-export type NodeToGwMsg = HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg;
+export type NodeToGwMsg = HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg | HarnessesMsg;
 
 // ── 노드 작업 능력(#6097) — caps 의 `action:<key>@<계약버전>`. 게이트웨이가 아는 버전과 교집합이 있고 runAction 을 선언했을 때만 보낸다.
 //  계약 버전이 다르면 보내지 않는다 — 새 안전 인자가 옛 러너에서 조용히 무시되지 않게.
