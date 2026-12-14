@@ -8,10 +8,10 @@
 <!--
   앱 자체의 시작 화면 — 로그인 전과 로그아웃 뒤에만 보인다. 로그인한 사람은 켜자마자 지난번 워크스페이스로 간다.
   이 화면은 글과 단추만 둔다. 무엇을 할지는 셸(lively-shell.js · 원본 mobile/src/shell/main.mjs)이 정한다 — 이 파일에 판단을 두지 않는다.
-  색은 브랜드 키트 v1(#4526): 잉크 #15233B · 민트 #16C79A(점) · 진한 민트 #0E7F62(글자) · 슬레이트 #5A6B85.
+  색은 브랜드 키트 v1(#4526): 민트 #16C79A(점·단추) · 잉크 #15233B(글자) · 슬레이트 #5A6B85.
 -->
 <style>
-  :root { --ink: #15233B; --mint: #16C79A; --mint-deep: #0E7F62; --slate: #5A6B85; --line: #DCE6F5; }
+  :root { --ink: #15233B; --mint: #16C79A; --slate: #5A6B85; --line: #DCE6F5; }
   /* 한글은 한글 글꼴로 — 시스템 글꼴(-apple-system)이 한글을 다른 글꼴로 넘겨 주지 못하는 판이 있다(iOS 26.3 시뮬레이터 실측:
      -apple-system · system-ui 로 지정한 한글이 네모로 나오고, «Apple SD Gothic Neo» 로 지정하면 나온다 — 사파리에서도 같다).
      한글 범위에만 이 이름을 걸어 두면 영문은 그대로 시스템 글꼴이다(iOS 가 스스로 섞는 모양과 같다). 웹 화면은 Pretendard 를 먼저 둬서 이 일이 없다.
@@ -29,11 +29,11 @@
   .mark { width: 104px; height: 104px; margin-bottom: 28px; }
   h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.01em; margin: 0 0 10px; }
   p.lead { font-size: 16px; line-height: 1.6; color: var(--slate); margin: 0 0 36px; max-width: 320px; word-break: keep-all; }
-  button { appearance: none; border: 0; border-radius: 14px; background: var(--ink); color: #FFFFFF;
+  button { appearance: none; border: 0; border-radius: 14px; background: var(--mint); color: var(--ink);
     font: inherit; font-size: 17px; font-weight: 700; padding: 16px 20px; width: 100%; max-width: 320px; }
   button:active { opacity: .85; }
   button:disabled { opacity: .55; }
-  #status { min-height: 1.6em; margin: 18px 0 0; font-size: 14px; line-height: 1.6; color: var(--mint-deep); max-width: 320px; }
+  #status { min-height: 1.6em; margin: 18px 0 0; font-size: 14px; line-height: 1.6; color: var(--ink); max-width: 320px; }
   footer { margin-top: 40px; font-size: 12px; color: var(--slate); }
   footer a { color: var(--slate); }
 </style>

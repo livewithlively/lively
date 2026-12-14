@@ -726,7 +726,7 @@ button.wk-crumb { border: none; background: none; cursor: pointer; padding: 0; }
 
 /* 편집 토글 · 힌트 */
 .wk-bld-mode { margin-left: 2px; }
-.wk-bld-mode.on { background: var(--blue-fill); color: var(--on-fill); border-color: var(--blue); }
+.wk-bld-mode.on { background: var(--blue-fill); color: var(--on-blue-fill); border-color: var(--blue); }
 .wk-bld-mode.on:hover { background: var(--blue-fill-deep); border-color: var(--blue-deep); }
 .wk-bld-hint { display: none; align-items: center; gap: 9px; margin: 6px 0 24px; padding: 12px 16px;
   background: var(--bg-tint); border: 1px solid var(--line-row); border-radius: 12px; font-size: 13px;

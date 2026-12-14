@@ -4,7 +4,7 @@
 .sg-root {
   --surface-2: var(--bg-tint, #F6F8FD);
   --mine: var(--accent, #4558FF); --mine-ink: #3343E0; --mine-soft: #ECEFFF; --mine-glow: rgba(69, 88, 255, .22);
-  --team: #10A37F; --team-ink: #0B7F63; --team-soft: #E4F7F1;
+  --team: #16C79A; --team-ink: var(--ink); --team-soft: #E4F7F1;
   --off: #A3ADC0; --off-soft: #EFF2F7; --hl: #C9F2E3; --bad: #E0517A;
   --sg-shadow: 0 40px 80px -30px rgba(20, 33, 58, .45), 0 2px 10px rgba(20, 33, 58, .08);
   --win-shadow: 0 18px 40px -18px rgba(20, 33, 58, .35), 0 1px 3px rgba(20, 33, 58, .08);

@@ -35,8 +35,8 @@ body[data-route="f"] main { max-width: none; margin: 0; padding: 0; flex: 1 1 au
   border-radius: 9px; background: var(--bg); color: var(--ink-sub); font: inherit; font-size: 13px;
   font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; }
 .fpg-btn:hover { border-color: var(--muted-2); color: var(--ink); background: var(--bg-tint); }
-.fpg-btn-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-fill); }
-.fpg-btn-primary:hover { background: var(--blue-fill-deep); border-color: transparent; color: var(--on-fill); }
+.fpg-btn-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-blue-fill); }
+.fpg-btn-primary:hover { background: var(--blue-fill-deep); border-color: transparent; color: var(--on-blue-fill); }
 .fpg-btn-ghost { border-color: transparent; color: var(--muted-2); }
 .fpg-btn-lg { margin-top: 14px; padding: 10px 18px; font-size: 14px; }
 

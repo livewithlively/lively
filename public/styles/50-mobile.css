@@ -50,15 +50,12 @@
   /* ── 0. 뿌리 ─────────────────────────────────────────────────────────────── */
   #v2-root {
     --v2-mtabs-h: 0px;
-    --phone-accent: #0a927e;
-    --phone-accent-text: #087d6e;
-    --phone-dock-mint: #0a9d8a;
+    --phone-accent: var(--mint);
+    --phone-accent-text: var(--ink);
     --phone-dock-shine: rgb(255 255 255 / .7);
-    --phone-pulse: #16c79a;
-    --blue: var(--phone-accent);
-    --blue-deep: var(--phone-accent-text);
-    --blue-fill: #087d6e;
-    --blue-fill-deep: #076a5e;
+    --blue-fill: var(--phone-accent);
+    --blue-fill-deep: #13B68C;
+    --on-blue-fill: var(--on-mint-fill);
     --bg-sel: color-mix(in srgb, var(--phone-accent) 11%, var(--bg));
     --bg-punch: color-mix(in srgb, var(--phone-accent) 8%, var(--bg));
     --bg-note: color-mix(in srgb, var(--phone-accent) 7%, var(--bg));
@@ -72,19 +69,11 @@
     font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
   html[data-theme="dark"] #v2-root {
-    --phone-accent: #43c9ae;
-    --phone-accent-text: #60d7bf;
-    --phone-dock-mint: #58e1c4;
     --phone-dock-shine: rgb(255 255 255 / .22);
-    --phone-pulse: #36e0a8;
   }
   @media (prefers-color-scheme: dark) {
     html:not([data-theme]) #v2-root {
-      --phone-accent: #43c9ae;
-      --phone-accent-text: #60d7bf;
-      --phone-dock-mint: #58e1c4;
       --phone-dock-shine: rgb(255 255 255 / .22);
-      --phone-pulse: #36e0a8;
     }
   }
   /* 레일은 없다 — 여백도 서랍의 왼쪽 자리도 0. */
@@ -157,7 +146,7 @@
   .v2-phone-dock-glyph { position: relative; display: inline-flex; }
   .v2-phone-dock-icon { width: 29px; height: 29px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .v2-phone-dock-icon.filled { fill: currentColor; stroke: none; }
-  .v2-phone-dock-tab[aria-current="page"] .v2-phone-dock-icon, .v2-phone-dock-tab[data-dock-tint] .v2-phone-dock-icon { color: var(--phone-dock-mint); }
+  .v2-phone-dock-tab[aria-current="page"] .v2-phone-dock-icon, .v2-phone-dock-tab[data-dock-tint] .v2-phone-dock-icon { color: var(--phone-accent); }
   .v2-phone-dock-tab:is([aria-current="page"],[data-dock-tint]) > span:last-child { color: var(--phone-accent-text); }
   .v2-phone-dock-count { position: absolute; top: -3px; right: -6px; min-width: 12px; padding: 0 2px; border-radius: 999px;
     background: var(--danger); color: white; font-size: 9px; font-style: normal; text-align: center; }
@@ -292,7 +281,7 @@
     border: 1px solid var(--line-net); border-radius: 13px; background: var(--bg-tint); color: var(--phone-accent); }
   .v2-home-launch .v2-launch-send:not([aria-busy="true"]):hover { background: var(--bg-sel); }
   .v2-launch-send .v2-send-t { display: none; }
-  .v2-phone-home-pulse { display: block; height: 29px; width: 29px; fill: var(--phone-pulse); }
+  .v2-phone-home-pulse { display: block; height: 29px; width: 29px; fill: var(--phone-accent); }
   .v2-phone-home-pulse .inner { opacity: .22; }
   .v2-phone-home-pulse .outer { opacity: .11; }
   .v2-launch-send[aria-busy="true"] .v2-phone-home-pulse { opacity: 0; }

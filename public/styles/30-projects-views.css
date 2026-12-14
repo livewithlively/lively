@@ -126,7 +126,7 @@
 /* 오늘 — 세로선 + 배지. 좌측 시트(z-index 3)보다 아래로 깔려 시트를 뚫지 않는다. */
 .pjv-gt-todayline { position: absolute; top: 44px; bottom: 0; width: 1px; background: var(--blue-fill); opacity: .5; z-index: 2; }
 .pjv-gt-todaybadge { position: absolute; top: 26px; transform: translateX(-1px); z-index: 7;
-  background: var(--blue-fill); color: var(--on-fill); font-size: 10px; font-weight: 700; line-height: 1;
+  background: var(--blue-fill); color: var(--on-blue-fill); font-size: 10px; font-weight: 700; line-height: 1;
   padding: 3px 5px; border-radius: 3px; white-space: nowrap; }
 
 /* ── 간트: 계획을 '만드는' 부분 (#1067) ── */

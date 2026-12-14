@@ -48,7 +48,7 @@
 .pjv-fe-actions { display: flex; align-items: center; gap: 6px; }
 .pjv-fe-btn { font-size: 12.5px; font-weight: 600; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--line-net); background: var(--bg); color: var(--ink-sub); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
 .pjv-fe-btn:hover { background: var(--bg-tint-2); }
-.pjv-fe-btn.primary { background: var(--blue-fill); border-color: var(--blue); color: var(--on-fill); }
+.pjv-fe-btn.primary { background: var(--blue-fill); border-color: var(--blue); color: var(--on-blue-fill); }
 .pjv-fe-btn.primary:hover { filter: brightness(1.05); background: var(--blue-fill); }
 .pjv-fe-btn.danger { color: var(--coral-text); border-color: transparent; margin-left: auto; }
 .pjv-fe-btn.danger:hover { background: var(--bg-tint-2); }
@@ -141,7 +141,7 @@
 .pjv-fcfg-name, .pjv-fcfg-sel { width: 100%; box-sizing: border-box; font-size: 13.5px; padding: 8px 10px; border: 1px solid var(--line-net); border-radius: 8px; color: var(--ink); font-family: inherit; outline: none; background: var(--bg); }
 .pjv-fcfg-name:focus, .pjv-fcfg-sel:focus { border-color: var(--blue); }
 .pjv-fcfg-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.pjv-fcfg-create { flex: 1; font-size: 13px; font-weight: 700; padding: 9px; border-radius: 8px; border: none; background: var(--blue-fill); color: var(--on-fill); cursor: pointer; }
+.pjv-fcfg-create { flex: 1; font-size: 13px; font-weight: 700; padding: 9px; border-radius: 8px; border: none; background: var(--blue-fill); color: var(--on-blue-fill); cursor: pointer; }
 .pjv-fcfg-create:hover { filter: brightness(1.05); }
 .pjv-fcfg-cancel { font-size: 13px; font-weight: 600; padding: 9px 14px; border-radius: 8px; border: 1px solid var(--line-net); background: var(--bg); color: var(--ink-sub); cursor: pointer; }
 .pjv-fcfg-cancel:hover { background: var(--bg-tint-2); }
@@ -353,7 +353,7 @@ body.pjv-tm-resizing { cursor: col-resize; user-select: none; -webkit-user-selec
 .pjv-tm-composer-wrap { display: flex; align-items: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--bg); }
 .pjv-tm-composer { flex: 1; border: 1px solid var(--line-net); border-radius: 10px; padding: 9px 12px; font-size: 13.5px; line-height: 1.5; resize: none; font-family: inherit; max-height: 160px; }
 .pjv-tm-composer:focus { outline: none; border-color: var(--blue); }
-.pjv-tm-send { border: none; background: var(--blue-fill); color: var(--on-fill); cursor: pointer; width: 34px; height: 34px; border-radius: 9px; font-size: 14px; flex: none; }
+.pjv-tm-send { border: none; background: var(--blue-fill); color: var(--on-blue-fill); cursor: pointer; width: 34px; height: 34px; border-radius: 9px; font-size: 14px; flex: none; }
 .pjv-tm-send:disabled { opacity: .5; }
 
 /* 클릭 가능 태스크 행(리스트뷰) — 제목에 hover 강조 */

@@ -536,7 +536,7 @@ body.lv-dragselect .tsess-checkwrap { width: 18px; opacity: 1; margin-right: 4px
    헤더 = 'N 안 읽음' 뱃지 + '모두 읽음' + ⚙(설정 아이콘). */
 .dash-wh-gear { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); cursor: pointer; color: var(--muted); }
 .dash-wh-gear:hover { color: var(--ink); border-color: var(--muted-2); background: var(--bg-tint); }
-.dash-ntf-unreadn { font-size: 11.5px; font-weight: 800; color: var(--on-fill); background: var(--blue-fill); border-radius: 999px; padding: 1.5px 8px; letter-spacing: -.01em; }
+.dash-ntf-unreadn { font-size: 11.5px; font-weight: 800; color: var(--on-blue-fill); background: var(--blue-fill); border-radius: 999px; padding: 1.5px 8px; letter-spacing: -.01em; }
 .dash-ntf-alldone { font-size: 12px; font-weight: 600; color: var(--muted-2); }
 .dash-ntf-markall { font-size: 12px; font-weight: 700; color: var(--blue); background: none; border: none; cursor: pointer; font-family: inherit; padding: 2px 6px; border-radius: 6px; }
 .dash-ntf-markall:hover { background: var(--bg-punch); }
@@ -619,7 +619,7 @@ a.dash-ntf:hover { background: var(--bg-tint); }
   line-height: 1; display: grid; place-items: center; cursor: pointer; padding: 0;
 }
 .dash-pop-i:hover { color: var(--blue); border-color: var(--blue); }
-.dash-pop-i.on { color: var(--on-fill); background: var(--blue-fill); border-color: var(--blue); }
+.dash-pop-i.on { color: var(--on-blue-fill); background: var(--blue-fill); border-color: var(--blue); }
 .dash-pop-i:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 /* #req 설정 팝오버 세그먼트(라디오 한 줄) — 태스크 수 표시·기본 필터 등. */
 .dash-pop-seg { display: flex; gap: 4px; padding: 2px 8px 6px; }
@@ -844,7 +844,7 @@ a.dash-ntf:hover { background: var(--bg-tint); }
 .dash-prev:focus-visible{outline:2px solid var(--accent,#2d6be4);outline-offset:1px}
 .dash-prev.is-open{background:var(--surface-2,#f4f6f8);border-color:var(--accent,#2d6be4)}
 .dash-prev-st{width:8px;height:8px;border-radius:50%;flex:0 0 8px;margin-top:6px;background:var(--muted,#8a929e)}
-.dash-prev-st--on{background:#0e9f87}
+.dash-prev-st--on{background:var(--mint)}
 .dash-prev-st--busy{background:#a9660c}
 .dash-prev-st--bad{background:#b3261e}
 .dash-prev-b{flex:1;min-width:0}

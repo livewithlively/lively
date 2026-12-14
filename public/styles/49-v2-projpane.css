@@ -69,7 +69,7 @@
 .pj-acts { display: flex; align-items: center; gap: 1px; flex: none; }
 .pn-tk-row.pj-row .pn-tk-chip.pj-act { display: inline-flex; max-width: none; gap: 4px; font-size: 11px; line-height: 18px; padding: 1px 8px 1px 6px; }
 .pj-act.take, .pj-act.put { border-color: var(--line-note); color: var(--blue); background: var(--bg-punch); }
-.pj-act.picked { background: var(--blue-fill); border-color: transparent; color: var(--on-fill); }
+.pj-act.picked { background: var(--blue-fill); border-color: transparent; color: var(--on-blue-fill); }
 .pj-act.picked:hover:not(:disabled) { color: var(--on-fill); border-color: transparent; opacity: .88; }
 .pj-act .pn-i.sm { width: 12px; height: 12px; }
 .pj-ib { width: 24px; height: 24px; border: 0; background: none; color: var(--muted-2); display: grid; place-items: center; border-radius: 6px; cursor: pointer; padding: 0; flex: none; }
@@ -120,7 +120,7 @@ body.pj-lock { overflow: hidden; }
 .pn-att-c.pj-tchip { display: inline-flex; align-items: center; gap: 6px; max-width: 320px; padding: 3px 6px 3px 3px; border-radius: 999px; background: var(--bg-punch); border: 1px solid var(--line-note); color: var(--ink); font-size: 12.5px; cursor: grab; }
 .pj-tchip .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-tchip .n b { color: var(--blue); font-weight: 800; }
-.pj-tnum { width: 20px; height: 20px; border-radius: 99px; border: 0; background: var(--blue-fill); color: var(--on-fill); font: inherit; font-size: 11.5px; font-weight: 900; display: grid; place-items: center; flex: none; cursor: pointer; padding: 0; }
+.pj-tnum { width: 20px; height: 20px; border-radius: 99px; border: 0; background: var(--blue-fill); color: var(--on-blue-fill); font: inherit; font-size: 11.5px; font-weight: 900; display: grid; place-items: center; flex: none; cursor: pointer; padding: 0; }
 .pj-tnum:hover { box-shadow: 0 0 0 3px rgba(45,107,240,.25); }
 .pj-tchip .pn-att-x { border: 0; background: none; color: var(--muted-2); display: grid; place-items: center; padding: 0 2px; cursor: pointer; }
 .pj-tchip.lift { opacity: .3; }
@@ -145,7 +145,7 @@ body.pj-lock { overflow: hidden; }
 .pp-row.pj-lift { opacity: .35; }
 .pp-num { width: 18px; height: 18px; border-radius: 99px; display: grid; place-items: center; font-size: 10.5px; font-weight: 800; color: var(--muted-head); box-shadow: inset 0 0 0 1.5px var(--line-net); flex: none; cursor: grab; }
 .pp-num.ghost { box-shadow: none; border: 1.5px dashed var(--muted-3-line); color: var(--muted-3); box-sizing: border-box; cursor: inherit; }
-.pp-row.now .pp-num { background: var(--blue-fill); color: var(--on-fill); box-shadow: none; }
+.pp-row.now .pp-num { background: var(--blue-fill); color: var(--on-blue-fill); box-shadow: none; }
 .pp-main { flex: 1; min-width: 0; }
 .pp-l1 { display: flex; align-items: center; gap: 7px; }
 .pp-l1 .pn-tk-rname.pp-name { flex: 1; min-width: 0; height: auto; font-size: 13px; line-height: 1.4; color: var(--ink); }
@@ -213,7 +213,7 @@ body.pj-lock { overflow: hidden; }
 .pj-add-foot { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-row); }
 .pj-add-hint { min-width: 0; font-size: 10.5px; color: var(--muted-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pj-add-x { font-size: 12px; padding: 3px 6px; color: var(--ink-sub); flex: none; }
-.pj-add-ok { flex: none; height: 24px; padding: 0 11px; border: 0; border-radius: 7px; background: var(--blue-fill); color: var(--on-fill); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.pj-add-ok { flex: none; height: 24px; padding: 0 11px; border: 0; border-radius: 7px; background: var(--blue-fill); color: var(--on-blue-fill); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .pj-add-ok:disabled { opacity: .4; cursor: default; }
 /* 줄의 «고치기» — 펼친 줄 속에서 같은 상자. 세션에 이미 넣은 태스크면 한 줄 알림. */
 .pj-card.pj-edit { margin: 0; }

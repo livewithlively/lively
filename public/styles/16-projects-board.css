@@ -96,7 +96,7 @@ body.pjv-col-resizing { cursor: col-resize; user-select: none; -webkit-user-sele
 .pjv-reorder-src { opacity: .4; }
 /* 놓일 자리 가로 삽입선 + 커서 따라다니는 고스트('N개 태스크'). */
 .pjv-reorder-marker { height: 2px; margin: -1px 0; background: var(--blue-fill); border-radius: 2px; box-shadow: 0 0 0 1px rgba(45,107,240,.25); pointer-events: none; }
-.pjv-reorder-ghost { position: fixed; z-index: 10000; pointer-events: none; background: var(--blue-fill); color: var(--on-fill);
+.pjv-reorder-ghost { position: fixed; z-index: 10000; pointer-events: none; background: var(--blue-fill); color: var(--on-blue-fill);
   padding: 3px 11px; border-radius: 7px; font-size: 12.5px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.28);
   white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 /* 제목 우측 아이콘 3개 — margin-left:auto 로 제목셀 우측 끝에. 평소 숨김, 행 호버 시 표시. */
@@ -144,7 +144,7 @@ body.pjv-col-resizing { cursor: col-resize; user-select: none; -webkit-user-sele
 .pjv-bulkbar { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(16px); z-index: 1200; display: none; align-items: center; gap: 6px; padding: 10px 12px 10px 20px; background: #1B2942; color: var(--on-fill); border-radius: 16px; box-shadow: 0 14px 40px rgba(var(--shadow-ink), .4); opacity: 0; transition: opacity .16s ease, transform .16s ease; max-width: calc(100vw - 32px); }
 .pjv-bulkbar.show { display: inline-flex; opacity: 1; transform: translateX(-50%) translateY(0); }
 .pjv-bulk-count { display: inline-flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 600; padding-right: 8px; }
-.pjv-bulk-n { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: 8px; background: var(--blue-fill); color: var(--on-fill); font-size: 14px; font-weight: 700; }
+.pjv-bulk-n { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: 8px; background: var(--blue-fill); color: var(--on-blue-fill); font-size: 14px; font-weight: 700; }
 .pjv-bulk-lbl { color: var(--dark-sub); font-weight: 500; white-space: nowrap; }
 .pjv-bulk-x { width: 28px; height: 28px; border: none; background: rgba(255,255,255,.08); color: var(--dark-sub); border-radius: 8px; cursor: pointer; font-size: 14px; line-height: 1; }
 .pjv-bulk-x:hover { background: rgba(255,255,255,.16); color: var(--on-fill); }

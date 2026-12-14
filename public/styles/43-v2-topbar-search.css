@@ -434,7 +434,7 @@ button.v2-opv-trow { cursor: pointer; } button.v2-opv-trow:hover { background: v
 .v2-opv-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--line-net); border-radius: 8px; background: var(--surface);
   font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; text-decoration: none; white-space: nowrap; }
 .v2-opv-btn:hover { border-color: var(--blue); }
-.v2-opv-btn.pri { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-fill); }
+.v2-opv-btn.pri { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-blue-fill); }
 .v2-opv-btn.pri:hover { background: var(--blue-fill-deep); border-color: var(--blue-fill-deep); }
 .v2-opv-btn.pri .v2-opv-kbd { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .3); color: var(--on-fill); }
 .v2-opv-btn .v2-opv-kbd { margin: 0 0 0 2px; }

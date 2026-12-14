@@ -138,7 +138,7 @@ a.gd-crumb:hover { color: var(--ink); text-decoration: none; }
 .gd-asof { margin: 28px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
 
 /* 첫 화면 */
-.gd-no { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--blue-fill); color: var(--on-fill); font-size: 12px; font-weight: 800; font-style: normal; line-height: 1; }
+.gd-no { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--blue-fill); color: var(--on-blue-fill); font-size: 12px; font-weight: 800; font-style: normal; line-height: 1; }
 .gd-no.is-mint { background: var(--mint-fill); }
 .gd-path { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
 .gd-path-a { display: flex; gap: 12px; padding: 16px; border: 1px solid var(--line-net); border-radius: 14px; background: var(--bg-tint); text-decoration: none; color: var(--ink); }

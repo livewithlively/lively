@@ -87,7 +87,7 @@ select.aud-sel {
 .aud-pager { display:flex; gap:5px; align-items:center; flex-wrap:wrap; margin-top:12px; }
 .aud-pg { min-width:32px; height:32px; padding:0 10px; border:1px solid var(--line); border-radius:9px; background:var(--bg); color:var(--ink); font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; font-variant-numeric:tabular-nums; }
 .aud-pg:hover { border-color:var(--blue); }
-.aud-pg-on { background:var(--blue-fill); border-color:var(--blue); color:var(--on-fill); cursor:default; }
+.aud-pg-on { background:var(--blue-fill); border-color:var(--blue); color:var(--on-blue-fill); cursor:default; }
 .aud-pg-on:hover { border-color:var(--blue); }
 .aud-pg-off { opacity:.38; cursor:default; }
 .aud-pg-off:hover { border-color:var(--line); }

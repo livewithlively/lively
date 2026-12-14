@@ -16,12 +16,12 @@
   --d3-line: #E5E7EC;    --d3-line-2: #D3D8E0;
   --d3-ink: #15233B;     --d3-ink-2: #3B4658;    --d3-ink-3: #5F6B7E;   --d3-ink-4: #8C95A5;
   --d3-primary: #15233B; --d3-primary-hover: #26395D; --d3-on-primary: #FFFFFF;
-  --d3-mint: #12B88D;    --d3-mint-ink: #0A7A5E;   --d3-mint-tint: #E0F5EE;
+  --d3-mint: #16C79A;    --d3-mint-ink: var(--d3-ink);   --d3-mint-tint: #E0F5EE;
   --d3-blue: #2D6BF0;    --d3-blue-ink: #1F55CC;   --d3-blue-tint: #E7EEFE;
   --d3-amber: #E38A00;   --d3-amber-ink: #8A5300;  --d3-amber-tint: #FCEFD8;
   --d3-red: #E5484D;     --d3-red-ink: #A3282C;    --d3-red-tint: #FDE9E9;
   --d3-violet: #6B5BE6;  --d3-violet-ink: #4C3DC4; --d3-violet-tint: #EEECFD;
-  --d3-aura-a: rgba(18, 184, 141, .13);  --d3-aura-b: rgba(45, 107, 240, .10);
+  --d3-aura-a: rgba(22, 199, 154, .13);  --d3-aura-b: rgba(45, 107, 240, .10);
   --d3-shadow-1: 0 0 0 1px rgba(21, 35, 59, .055), 0 1px 2px rgba(21, 35, 59, .04);
   --d3-shadow-2: 0 0 0 1px rgba(21, 35, 59, .06), 0 2px 4px rgba(21, 35, 59, .04), 0 14px 28px -14px rgba(21, 35, 59, .16);
   --d3-shadow-pop: 0 0 0 1px rgba(21, 35, 59, .08), 0 14px 36px -8px rgba(21, 35, 59, .24);

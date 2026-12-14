@@ -481,7 +481,7 @@ main.doc-mode .kn-side-tools .kn-side-toolitem:hover { background: var(--bg-tint
   border: 1px solid var(--line); border-radius: 10px; padding: 7px; box-shadow: 0 16px 40px rgba(var(--shadow-ink), .16); }
 .be-linkpop-in { width: 240px; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; font-size: 13px; font-family: inherit; }
 .be-linkpop-in:focus { outline: none; border-color: var(--blue); }
-.be-linkpop-btn { border: none; background: var(--blue-fill); color: var(--on-fill); border-radius: 7px; padding: 6px 11px;
+.be-linkpop-btn { border: none; background: var(--blue-fill); color: var(--on-blue-fill); border-radius: 7px; padding: 6px 11px;
   font-size: 12.5px; font-weight: 700; cursor: pointer; font-family: inherit; }
 .be-linkpop-btn:hover { background: var(--blue-fill-deep); }
 .be-linkpop-un { background: var(--bg); color: var(--ink-sub); border: 1px solid var(--line); }
