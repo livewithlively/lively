@@ -475,6 +475,18 @@ export function pcLoginUrlOf(text, origin) {
   return null;
 }
 
+/**
+ * 출력에서 지금 읽어도 되는 로그인 주소 — 끝까지 온 것만.
+ *  ① OSC 8 하이퍼링크(`ESC ] 8 ; ; 주소 ST`)는 닫는 글자(ST)까지 왔으면 주소가 온전하다 — 줄이 끝나지 않아도 된다
+ *     (claude 는 주소 뒤에 같은 줄로 붙여넣기 물음을 찍을 수 있다 — 그러면 줄 끝을 기다리는 동안 주소를 영영 못 읽는다).
+ *  ② 그 밖의 맨 주소는 줄이 끝난 뒤에만 — 조각으로 나뉘어 오면 앞 조각만으로는 잘린 주소다([브라우저 다시 열기] 가 그것을 연다).
+ */
+export function pcLoginUrlReady(tail, origin) {
+  const t = String(tail ?? "");
+  const links = [...t.matchAll(/\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]+)(?:\x07|\x1b\\)/g)].map((m) => m[1]).join("\n");
+  return (links && pcLoginUrlOf(links + "\n", origin)) || pcLoginUrlOf(t.slice(0, t.lastIndexOf("\n") + 1), origin);
+}
+
 /** 어떻게 띄우나 — localLoginLaunch 와 같은 규칙(윈도우 `.cmd` 만 셸 + 따옴표, 풀리는 글자가 든 경로는 거절). */
 export function pcLaunch({ bin, args, platform = process.platform }) {
   if (typeof bin !== "string" || !bin || !Array.isArray(args)) return null;
@@ -510,7 +522,7 @@ export async function runPcAiLogin(o) {
     launch, env: o.env || {}, spawn: o.spawn, signal: o.signal, timeoutMs, platform,
     onData: (tail) => {
       if (sawUrl || typeof o.onUrl !== "function") return;
-      const u = pcLoginUrlOf(tail.slice(0, tail.lastIndexOf("\n") + 1), spec.origin);
+      const u = pcLoginUrlReady(tail, spec.origin);
       if (u) { sawUrl = true; try { o.onUrl(u); } catch { /* 알림 실패는 로그인을 막지 않는다 */ } }
     },
   });

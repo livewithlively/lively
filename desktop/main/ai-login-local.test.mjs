@@ -34,7 +34,7 @@ import {
   AI_LOGIN_LOCAL, AI_LOGIN_PURPOSES, AI_LOGIN_TIMEOUT_MS, AUTH_FILE_MAX, LOGIN_URL_ORIGIN, IMPORT_PATH,
   parseAiLoginArg, findHarnessBin, localLoginLaunch, loginUrlOf, readLocalAuth, runLocalAiLogin, uploadAiLogin, toolsWith, maskLoginText,
   hideLocalPaths, sameLoginTarget, aiLoginFlow, createAiLoginSlot,
-  AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, readPcLoginStatus, stripTerm, pcLoginUrlOf, pcLaunch, pcLoginStatus, runPcAiLogin, aiPcLoginFlow,
+  AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, readPcLoginStatus, stripTerm, pcLoginUrlOf, pcLoginUrlReady, pcLaunch, pcLoginStatus, runPcAiLogin, aiPcLoginFlow,
 } from "./ai-login-local.mjs";
 import { setupRows, aiToolInstallConfirmSpec } from "./computer-bridge.mjs";
 import { HARNESS_ORDER } from "./harness-detect.mjs";
@@ -1065,9 +1065,28 @@ test("P3 ★ 주소 — OSC 8 로 감싼 claude 주소를 걷어 읽는다 · �
   assert.equal(pcLoginUrlOf("visit https://auth.openai.com/oauth/authorize?x=1\n", "https://auth.openai.com"), "https://auth.openai.com/oauth/authorize?x=1");
 });
 
+test("P3b ★ 주소를 읽을 때 — OSC 8 링크는 닫는 글자까지 오면 줄이 안 끝나도 읽고 · 맨 주소는 줄이 끝나야 · 반쯤 온 것은 읽지 않는다", () => {
+  const O = "https://claude.ai";
+  const osc = `\x1b]8;;${CLAUDE_URL}\x1b\\${CLAUDE_URL}\x1b]8;;\x1b\\`;
+  //  로컬 e2e 실측(2026-12-15): 주소 줄 뒤 줄바꿈 없이 붙여넣기 물음이 이어지면 줄 끝만 기다리던 판은 주소를 영영 못 읽었다.
+  assert.equal(pcLoginUrlReady(`visit:\n${osc}Paste code here if prompted > `, O), CLAUDE_URL);
+  assert.equal(pcLoginUrlReady(`visit:\n\x1b]8;;${CLAUDE_URL}\x07${CLAUDE_URL}`, O), CLAUDE_URL, "BEL 로 닫아도");
+  assert.equal(pcLoginUrlReady(`visit:\n\x1b]8;;${CLAUDE_URL.slice(0, 30)}`, O), null, "닫히지 않은 링크(반쯤 온 주소)를 읽었다");
+  assert.equal(pcLoginUrlReady(`visit: ${CLAUDE_URL.slice(0, 30)}`, O), null, "줄이 안 끝난 맨 주소를 읽었다");
+  assert.equal(pcLoginUrlReady(`visit: ${CLAUDE_URL}\n`, O), CLAUDE_URL);
+  assert.equal(pcLoginUrlReady(`\x1b]8;;https://claude.ai.evil.example/x\x1b\\x`, O), null, "닮은 출처");
+});
+
 test("P4 ★ 로그인 — 고정 인자 · 평소 env 그대로(따로 된 홈 · 파일 저장 방식 인자가 없다) · 주소는 줄이 끝난 뒤 한 번 · 종료 0 이면 됐다", async () => {
   const urls = [];
   const w = world({ plan: (c) => { c.stdout.emit("data", CLAUDE_OUT.slice(0, 60)); c.stdout.emit("data", CLAUDE_OUT.slice(60)); c.emit("close", 0); } });
+  //  (P3b) 주소 줄 뒤에 줄바꿈 없이 물음이 붙어도 — 조각으로 와도 다시 열 주소를 받는다.
+  const NOLF = CLAUDE_OUT.replace(/\x1b\\\nPaste/, "\x1b\\Paste");
+  assert.notEqual(NOLF, CLAUDE_OUT, "시험 글을 못 바꿨다");
+  const urls2 = [];
+  const w2 = world({ plan: (c) => { c.stdout.emit("data", NOLF.slice(0, 90)); c.stdout.emit("data", NOLF.slice(90)); setTimeout(() => c.emit("close", 0), 5); } });
+  await runPcAiLogin({ harness: "claude", bin: CLAUDE, spawn: w2.spawn, env: PC_ENV, platform: "darwin", onUrl: (u) => urls2.push(u) });
+  assert.deepEqual(urls2, [CLAUDE_URL], "★ 줄바꿈 없이 이어진 물음 앞의 링크 주소를 못 받았다");
   const r = await runPcAiLogin({ harness: "claude", bin: CLAUDE, spawn: w.spawn, env: PC_ENV, platform: "darwin", onUrl: (u) => urls.push(u) });
   assert.deepEqual(r, { ok: true });
   assert.equal(w.spawns.length, 1);
