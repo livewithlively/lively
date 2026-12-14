@@ -48,11 +48,13 @@
 
 @media (max-width: 640px) {
   /* ── 0. 뿌리 ─────────────────────────────────────────────────────────────── */
-  #v2-root {
-    --v2-mtabs-h: 0px;
+  #v2-root { --v2-mtabs-h: 0px; }
+  #v2-root, .v2-pad--phone {
     --phone-accent: var(--mint);
     --phone-accent-text: var(--ink);
     --phone-dock-shine: rgb(255 255 255 / .7);
+    --teal: var(--phone-accent);
+    --accent: var(--phone-accent);
     --blue-fill: var(--phone-accent);
     --blue-fill-deep: #13B68C;
     --on-blue-fill: var(--on-mint-fill);
@@ -61,18 +63,21 @@
     --bg-note: color-mix(in srgb, var(--phone-accent) 7%, var(--bg));
     --gi-c-chat: var(--phone-accent-text);
     --gi-c-proj: var(--phone-accent-text);
+    --gi-c-wiki: var(--phone-accent-text);
     --gi-c-ctx: var(--phone-accent-text);
     --gi-c-web: var(--phone-accent-text);
     --gi-c-agent: var(--phone-accent-text);
     --gi-c-link: var(--phone-accent-text);
     --gi-c-lock: var(--phone-accent-text);
+    --gi-c-liv: var(--phone-accent-text);
+    --gi-c-agile: var(--phone-accent-text);
     font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
-  html[data-theme="dark"] #v2-root {
+  html[data-theme="dark"] :is(#v2-root,.v2-pad--phone) {
     --phone-dock-shine: rgb(255 255 255 / .22);
   }
   @media (prefers-color-scheme: dark) {
-    html:not([data-theme]) #v2-root {
+    html:not([data-theme]) :is(#v2-root,.v2-pad--phone) {
       --phone-dock-shine: rgb(255 255 255 / .22);
     }
   }
@@ -146,7 +151,7 @@
   .v2-phone-dock-glyph { position: relative; display: inline-flex; }
   .v2-phone-dock-icon { width: 29px; height: 29px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .v2-phone-dock-icon.filled { fill: currentColor; stroke: none; }
-  .v2-phone-dock-tab[aria-current="page"] .v2-phone-dock-icon, .v2-phone-dock-tab[data-dock-tint] .v2-phone-dock-icon { color: var(--phone-accent); }
+  .v2-phone-dock-tab:is([aria-current="page"],[data-dock-tint]) .v2-phone-dock-icon { color: var(--phone-accent); }
   .v2-phone-dock-tab:is([aria-current="page"],[data-dock-tint]) > span:last-child { color: var(--phone-accent-text); }
   .v2-phone-dock-count { position: absolute; top: -3px; right: -6px; min-width: 12px; padding: 0 2px; border-radius: 999px;
     background: var(--danger); color: white; font-size: 9px; font-style: normal; text-align: center; }
@@ -242,6 +247,7 @@
      아래 여백 clamp(40px,14vh,130px) 도 폰에선 93px 을 그냥 먹었다. 위에서부터 쌓고, 넘치면 판(.v2-tabpane)이 굴린다. */
   .v2-home { flex: 1 0 auto; padding: 12px 16px 16px; }
   .v2-home-launch { justify-content: flex-start; padding: clamp(14px, 2.5dvh, 22px) 20px 18px; }
+  .v2-home-launch .v2-home-eyebrow { line-height: 20px; }
   .v2-home-launch .v2-h1 { margin-top: 5px; font-size: clamp(21px, 6.6vw, 28px); line-height: 1.16; letter-spacing: -.052em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .v2-home-launch .v2-home-sub, .v2-home-eyebrow > :is(.st, .sep) { display: none; }
   /* 「프로젝트」·「선행」 두 칸은 폰에서 **나란히 한 줄**(#5615) — 세로로 두 줄이면 시키는 칸이 화면 가운데 아래로 밀려 첫 화면의
@@ -367,6 +373,39 @@
   .v2me-nav { gap: 2px; padding: 6px 8px; }
   .v2me-nav-b { padding: 8px 10px; font-size: 13.5px; }
   .v2-omni { padding: 0; }   /* #4530 — 통합검색은 폰에서 전체 화면(43-v2-topbar-search.css 폰 절) */
+  .v2-pad--phone { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; overscroll-behavior: contain; }
+  .v2-pad--phone[data-by="pointer"] { animation: none; }
+  .v2-pad--phone::before, .v2-pad--phone::after {
+    content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  }
+  .v2-pad--phone::before {
+    background: color-mix(in srgb,var(--bg) 27%,transparent);
+    -webkit-backdrop-filter: blur(16px) saturate(125%); backdrop-filter: blur(16px) saturate(125%);
+  }
+  .v2-pad--phone::after {
+    background: linear-gradient(180deg,color-mix(in srgb,var(--surface) 40%,transparent),color-mix(in srgb,var(--bg) 67%,transparent));
+  }
+  .v2-pad--phone .v2-pad-field { box-shadow: 0 3px 14px rgba(var(--shadow-ink),.09); }
+  .v2-pad--phone .v2-pad-item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: pan-y; }
+  .v2-pad--phone .v2-pad-more:not(:focus-visible) { opacity: 0; pointer-events: none; }
+  @media (hover: none) {
+    .v2-pad--phone .v2-pad-item:hover:not(.on,.is-first) { background: transparent; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .v2-pad--phone::before { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .v2-pad--phone::after { content: none; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .v2-pad--phone[data-by="pointer"]::after { animation: v2-phone-pad-veil-in 210ms ease-out both; }
+    .v2-pad--phone[data-by="pointer"] > :is(.v2-pad-top,.v2-pad-body) { animation: v2-phone-pad-content-in 250ms var(--ease-out) both; }
+    .v2-pad--phone[data-by="pointer"] > .v2-pad-body { animation-delay: 36ms; }
+    .v2-pad--phone.is-closing::before, .v2-pad--phone.is-closing::after { animation: v2-phone-pad-veil-out 170ms ease-in both; }
+    .v2-pad--phone.is-closing > :is(.v2-pad-top,.v2-pad-body) { animation: v2-phone-pad-content-out 160ms ease-in both; }
+  }
+  @keyframes v2-phone-pad-veil-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes v2-phone-pad-veil-out { to { opacity: 0; } }
+  @keyframes v2-phone-pad-content-in { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+  @keyframes v2-phone-pad-content-out { to { opacity: 0; transform: translateY(8px) scale(.99); } }
   .v2-pad-grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
   /* #5820 「바로가기」(옛 아래 탭 바 다섯 칸) — 한 줄에 다 선다(390px ÷ 5 ≈ 70px). 아이콘을 조금 줄여 이름이 안 잘리게. */
   .v2-pad-hub .v2-pad-grid { grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 2px; }
