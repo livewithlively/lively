@@ -9,11 +9,11 @@
 //  탭에 있으면 그 탭으로 간다(한 세션 = 한 탭). Alt+클릭 = 새 탭에서 열기.
 //  데스크톱(일렉트론)에서 그대로 쓰기 위한 규약: 정적 자산 + 해시 라우트 + api()(상대 경로·bearer/쿠키)만 쓴다.
 import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화면 새로고침 복귀
-import { renderOnboarding, onboardingDone, markWelcomeSeen } from './onboarding.js'; // #/welcome 처음 설정(#1813·#2171)
+import { onboardingDone, markWelcomeSeen } from './welcome-state.js'; // #/welcome 처음 설정의 표식(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
 import { unlockDest } from '../lib/app-gate-rules.js';
-import { appGateOnce, coverAppGate, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
+import { coverAppGate, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
 import { closeIntroTour, introDueNow, maybeOpenIntroTour, openIntroTour } from './intro-tour.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
@@ -2174,34 +2174,26 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         sessionHref: (sid) => { const s = findSess(sid); return s ? '#/s/' + encodeURIComponent(s.id) : null; },
       });
     } else if (page === 'welcome') {
-      // 처음 설정(#1813) — 리브가 이름·무대·자료·AI 를 묻고 채팅으로 이어진다. 막1(이름)에서는 사이드바·탭 줄을 숨긴다(노션 p1).
-      tab.center.replaceChildren();
-      markActive('liv');
-      //  #6065(2026-12-10 원준 «온보딩 퍼널은 외부 앱 연결과 같게 — 온보딩에서 그냥 가져오기로 보낸다고 생각하면 됨») —
-      //   앱 문 대상(관리형)의 처음 설정은 **가져오기 페이지 그 자체**다. 셸(왼쪽 줄)도 그대로 서고, 페이지 맨 위에 처음 설정 띠 하나가 더 선다.
-      //   문 상태를 못 읽었거나 대상이 아니면(셀프호스트) 종전 처음 설정이 선다.
-      const gate = await appGateOnce();
-      if (seq !== tab.seq) return;
-      if (gate.state != null) {
-        const hubHost = el('div', { class: 'cnh-host' });
-        tab.center.append(hubHost);
-        const obHub = renderConnectHub(hubHost, { mode: 'onboarding', drive: hubDrive(), onDone: () => { void loadData().then(() => drawSide()); } });
-        //  가져오기와 같은 셸로 — 레일은 가져오기에 켜고 사이드바는 걷고, 다른 곳은 잠근다. 잠금은 이 탭이 앞에 있는 동안만이다
-        //   (applyTabChrome 이 지금 탭의 importShell 표식을 보고 켜고 끈다 — 위 setObImport). 떠날 때 푼다.
-        (tab as any).ob = { importShell: true, destroy: () => { obHub.destroy(); setObImport(false); drawRail(); } };
-        markActive('connect');
-        if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); }
-        //  #6066 — 처음 온 사람에게 소개 카드를 한 번. 앱 안이면 그 사이 앱이 뒤에서 이 컴퓨터를 준비한다(카드 아래에 진행이 보인다).
-        void maybeOpenIntroTour();
-        return;
+      //  #6207 — 끝낸 사람에게는 처음 설정을 다시 세우지 않는다. 뒤로 가기 · 열려 있던 창 · 주소 직접 입력 어느 길로 와도 홈이다.
+      if ((state.me as { welcome_done?: boolean } | null)?.welcome_done === true) {
+        tab.route = '#/';
+        if (tabsApi?.current() === tab && location.hash !== '#/') { suppressHash++; location.replace(location.pathname + location.search + '#/'); }
+        tabsApi?.routed(tab); void renderRoute(tab); return;
       }
-      const host = el('div', { class: 'ob-root' });
-      tab.center.append(host);
-      (tab as any).ob = renderOnboarding(host, {
-        onBare: (bare) => root?.classList.toggle('ob-bare', bare),
-        onGhost: (on) => setObGhost(on),
-        onDone: () => { void loadData().then(() => drawSide()); },
-      });
+      //  #6065(2026-12-10 원준 «온보딩 퍼널은 외부 앱 연결과 같게 — 온보딩에서 그냥 가져오기로 보낸다고 생각하면 됨») —
+      //   처음 설정은 **가져오기 페이지 그 자체**다. 셸(왼쪽 줄)도 그대로 서고, 페이지 맨 위에 처음 설정 띠 하나가 더 선다.
+      //  #6207 — 앱 문 대상이 아닌 사람(셀프호스트 · 문 정책 이전 가입)에게 서던 옛 처음 설정 화면을 걷고 모두 여기로 온다.
+      tab.center.replaceChildren();
+      const hubHost = el('div', { class: 'cnh-host' });
+      tab.center.append(hubHost);
+      const obHub = renderConnectHub(hubHost, { mode: 'onboarding', drive: hubDrive(), onDone: () => { void loadData().then(() => drawSide()); } });
+      //  가져오기와 같은 셸로 — 레일은 가져오기에 켜고 사이드바는 걷고, 다른 곳은 잠근다. 잠금은 이 탭이 앞에 있는 동안만이다
+      //   (applyTabChrome 이 지금 탭의 importShell 표식을 보고 켜고 끈다 — 위 setObImport). 떠날 때 푼다.
+      (tab as any).ob = { importShell: true, destroy: () => { obHub.destroy(); setObImport(false); drawRail(); } };
+      markActive('connect');
+      if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); }
+      //  #6066 — 처음 온 사람에게 소개 카드를 한 번. 앱 안이면 그 사이 앱이 뒤에서 이 컴퓨터를 준비한다(카드 아래에 진행이 보인다).
+      void maybeOpenIntroTour();
     } else if (page === 'p' && segs[1]) {
       //  #4632 앱빌더 프로젝트는 프로젝트 화면이 없다 — 어느 길로 오든 앱빌더가 열린다(새 세션 자리 = 새 앱).
       { const bp = data.projects.find((x) => Number(x.id) === Number(segs[1]));

@@ -94,6 +94,8 @@ const me: Capability = {
       //  ★ #2171 — 자동 진입은 **평생 한 번**이다(보낸 사실을 서버가 기억한다). 끌고 가지 않을 뿐 버리지도
       //   않는다 — 못 끝낸 사람에겐 아래 welcome_pending 으로 홈에 «이어서 하기» 를 띄운다.
       first_run: !!(welcome as { firstRun?: boolean }).firstRun,
+      // #6207 — 처음 설정을 끝냈나(서버의 사실). 끝낸 사람이 #/welcome 에 오면 화면이 홈으로 보낸다. 못 읽었으면 false.
+      welcome_done: (welcome as { onboarded?: boolean }).onboarded === true,
       // #2171 — 보여는 줬는데 아직 안 끝냈나. 홈(web/v2/views.ts)이 «처음 설정 이어서 하기» 줄을 그린다.
       welcome_pending: !!(welcome as { pending?: boolean }).pending,
       // #5058 — 처음 설정이 아직 리브 대화 안에서 이어지는 중이면 그 세션 id. 화면이 그 세션으로 데려가고 사이드바를 잠근다(first-run.ts onboardingLockSession).
