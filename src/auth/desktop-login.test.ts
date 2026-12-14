@@ -11,9 +11,10 @@
 //  D5  POST [계속] 같은 출처 + 로그인됨 → 303 127.0.0.1:<port>/lively-login?code&state · issue(사람, challenge) · 쥠 쿠키 지움
 //  D6  POST [계속] 다른 출처 · cross-site · same-site → 403 · 코드 안 만듦
 //  D7  POST [계속] 로그인 안 됨 → 303 /ui/?desktop_login=1#/login · 쥠 쿠키(HttpOnly · Lax · 600 · https 면 __Host- · Secure)
-//  D8  GET 값 없음 + 쥠 쿠키 + 로그인됨 → 302 루프백(쿠키는 [계속] 에서만 쥔다)
+//  D8  ★ GET 값 없음 + 쥠 쿠키 + 로그인됨 → [계속] 화면(쿠키의 값을 숨은 칸에) · 코드 안 만듦 — 쿠키는 위조될 수 있다
+//       (http 배포: 같은 호스트의 다른 포트 페이지가 심는다 · 격리 리뷰 2026-12-14)
 //  D9  GET 값 없음 + 쿠키 없음/깨짐/포트 틀림/https 에서 __Host- 없는 이름 → 400 · 쿠키 지움
-//  D10 GET 값 없음 + 쥠 쿠키 + 로그인 안 됨 → 302 로그인 화면(쿠키 다시 쥠)
+//  D10 GET 값 없음 + 쥠 쿠키 + 로그인 안 됨 → 역시 [계속] 화면 · 코드 안 만듦
 //  D11 매니지드(LIVELY_LOGIN_REDIRECT_URL) → GET · POST · 교환 모두 404 · 코드 · 세션 안 만듦
 //  D12 교환 — 맞으면 200 {ok, session, expires_at, expires_in} · mintSession(사람) / 틀리면 400 bad_code · 세션 안 만듦
 //  D13 [계속] POST 의 출처 판정 표
@@ -167,13 +168,17 @@ test("D7 [계속] + 로그인 안 됨 → 로그인 화면으로, 세 값을 쥔
   } finally { await h.close(); }
 });
 
-test("D8 값 없는 GET + 쥠 쿠키 + 로그인됨 → 302 루프백(로그인하고 돌아온 길)", async () => {
+test("D8 ★ 쿠키로 돌아온 GET 도 [계속] 화면 — 서버가 준 적 없는(위조한) 쿠키로 로그인된 브라우저를 열어도 코드가 나가지 않는다", async () => {
   const r = await rig();
   try {
-    const res = await go(r.url + "/api/ui/desktop-login", { ...nav, cookie: `__Host-lively_desktop_login=${PORT}.${CHALLENGE}.${STATE}` });
-    assert.equal(res.status, 302);
-    assert.equal(res.headers.get("location"), `http://127.0.0.1:${PORT}/lively-login?code=${CODE}&state=${STATE}`);
-    assert.deepEqual(r.issued, [["alice", CHALLENGE]]);
+    //  AI 가 제 포트 · challenge · state 를 쿠키에 심고(http 배포의 다른 포트 페이지) 값 없는 주소를 연 경우.
+    const res = await go(r.url + "/api/ui/desktop-login", { ...nav, "sec-fetch-site": "none", cookie: `__Host-lively_desktop_login=${PORT}.${CHALLENGE}.${STATE}` });
+    assert.equal(res.status, 200, "쿠키만 보고 127.0.0.1 로 넘겼다 — 사람 클릭 없이 로그인이 넘어간다");
+    const html = await res.text();
+    assert.match(html, new RegExp(`name="port" value="${PORT}"`));
+    assert.match(html, new RegExp(`name="challenge" value="${CHALLENGE}"`));
+    assert.match(String(res.headers.get("content-security-policy")), /frame-ancestors 'none'/);
+    assert.deepEqual(r.issued, [], "[계속] 전에 코드를 만들었다");
   } finally { await r.close(); }
 });
 
@@ -189,13 +194,12 @@ test("D9 값 없는 GET + 쿠키 없음/깨짐/포트 틀림/https 의 __Host- �
   } finally { await r.close(); }
 });
 
-test("D10 값 없는 GET + 쥠 쿠키 + 로그인 안 됨 → 다시 로그인 화면(쿠키 다시 쥠)", async () => {
+test("D10 쿠키로 돌아왔는데 아직 로그인 안 됨 → [계속] 화면(누르면 다시 로그인 화면) · 코드 안 만듦", async () => {
   const r = await rig({ who: null });
   try {
     const res = await go(r.url + "/api/ui/desktop-login", { ...nav, cookie: `__Host-lively_desktop_login=${PORT}.${CHALLENGE}.${STATE}` });
-    assert.equal(res.status, 302);
-    assert.equal(res.headers.get("location"), DESKTOP_LOGIN_RETURN);
-    assert.match(String(res.headers.get("set-cookie")), /Max-Age=600/);
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /계속하면 로그인 화면으로 갑니다/);
     assert.deepEqual(r.issued, []);
   } finally { await r.close(); }
 });

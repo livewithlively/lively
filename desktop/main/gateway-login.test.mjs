@@ -8,6 +8,10 @@
 //  G3 탐침 — desktop_login true → true / false · 칸 없음 → not_here / 500 · 던짐 → network
 //  G4 browserLoginUrl — path 를 주면 그 입구, 안 주면 계정 서버의 /app/desktop-login
 //  G6 배선 — 채널 셋(인자 없음) · preload 의 다리 · 창은 사람 로그인이면 토큰을 넣지 않는다 · 로그아웃은 그 세션도 지운다
+//  G7 같은 사람 — 세션과 토큰의 userId 가 같을 때만 true · 다르거나 한쪽이 거부면 mismatch · 못 닿음/5xx 면 network
+//  G8 묶음 — 토큰이 바뀌거나 주소가 바뀌면 어긋남 · 묶음이 없으면 어긋남 · 묶음에 토큰 자체는 없다
+//  G9 배선(격리 리뷰 2026-12-14) — 묶음이 어긋나면 사람 로그인을 버린다 · 서버 세션도 끊는다 · 사람 로그인이 거부되면 토큰 판으로 ·
+//     심기 전에 같은 사람인지 본다(회사 서버 · 계정 서버 둘 다)
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -126,4 +130,57 @@ test("G6 배선 — 채널 셋은 인자 없는 고정 동작 · 사람 로그�
   //  회사 서버 길은 브라우저를 열기 전에 탐침한다(옛 서버면 10분을 기다리지 않게).
   const up = main.slice(main.indexOf("async function upgradeLogin()"));
   assert.ok(up.indexOf("probeGatewayLogin(") > 0 && up.indexOf("probeGatewayLogin(") < up.indexOf("path: GATEWAY_LOGIN_PATH"), "탐침 전에 브라우저를 연다");
+});
+
+test("G7 같은 사람인가 — 세션과 토큰이 같은 userId 일 때만", async () => {
+  const { sameMember } = await mod();
+  const by = (ids) => fakeFetch((url, init) => {
+    const h = init.headers || {};
+    if (h.cookie) return ids.cookie instanceof Error ? ids.cookie : { status: ids.cookie[0], body: { userId: ids.cookie[1] } };
+    return ids.bearer instanceof Error ? ids.bearer : { status: ids.bearer[0], body: { userId: ids.bearer[1] } };
+  });
+  const f = by({ cookie: [200, "alice"], bearer: [200, "alice"] });
+  assert.equal(await sameMember({ gateway: GW, session: "lvs_" + "x".repeat(32), token: "lvk_tok", fetchImpl: f }), true);
+  assert.equal(f.calls.length, 2);
+  assert.ok(f.calls.every((c) => c.url === GW + "/api/ui/me"));
+  assert.ok(f.calls.some((c) => c.init.headers.cookie === "lively_sess=lvs_" + "x".repeat(32)), "세션으로 묻지 않았다");
+  assert.ok(f.calls.some((c) => c.init.headers.authorization === "Bearer lvk_tok"), "토큰으로 묻지 않았다");
+  assert.equal(await sameMember({ gateway: GW, session: "lvs_" + "x".repeat(32), token: "t", fetchImpl: by({ cookie: [200, "alice"], bearer: [200, "bob"] }) }), "mismatch", "다른 사람인데 같다고 봤다");
+  assert.equal(await sameMember({ gateway: GW, session: "lvs_" + "x".repeat(32), token: "t", fetchImpl: by({ cookie: [401, null], bearer: [200, "alice"] }) }), "mismatch");
+  assert.equal(await sameMember({ gateway: GW, session: "lvs_" + "x".repeat(32), token: "t", fetchImpl: by({ cookie: [200, ""], bearer: [200, ""] }) }), "mismatch", "빈 id 끼리를 같다고 봤다");
+  assert.equal(await sameMember({ gateway: GW, session: "lvs_" + "x".repeat(32), token: "t", fetchImpl: by({ cookie: [200, "alice"], bearer: new Error("offline") }) }), "network");
+  assert.equal(await sameMember({ gateway: GW, session: "lvs_" + "x".repeat(32), token: "t", fetchImpl: by({ cookie: [503, null], bearer: [200, "alice"] }) }), "network");
+});
+
+test("G8 사람 로그인의 묶음 — 토큰이나 주소가 바뀌면 어긋난다 · 토큰 자체는 담지 않는다", async () => {
+  const { sessionBind, bindMatches } = await mod();
+  const { createHash } = await import("node:crypto");
+  const a = sessionBind({ gateway: GW + "/", token: "lvk_alice", createHash });
+  assert.equal(a.gateway, GW, "주소 끝의 / 를 가르지 않았다");
+  assert.ok(!JSON.stringify(a).includes("lvk_alice"), "토큰을 그대로 담았다");
+  assert.equal(bindMatches(a, sessionBind({ gateway: GW, token: "lvk_alice", createHash })), true);
+  assert.equal(bindMatches(a, sessionBind({ gateway: GW, token: "lvk_bob", createHash })), false, "토큰이 바뀌었는데 앞사람의 사람 로그인을 썼다");
+  assert.equal(bindMatches(a, sessionBind({ gateway: "https://other.acme.test", token: "lvk_alice", createHash })), false);
+  assert.equal(bindMatches(null, a), false, "묶음이 없는 쿠키를 믿었다");
+  assert.equal(bindMatches({ gateway: GW }, a), false);
+  assert.equal(bindMatches(a, sessionBind({ gateway: GW, token: "", createHash })), false, "토큰이 없어졌는데 사람 로그인을 썼다");
+});
+
+test("G9 배선 — 묶음 어긋남 · 서버 세션 회수 · 거부 뒤 토큰 판 · 심기 전 같은 사람 확인", async () => {
+  const main = code(read("./main.mjs"));
+  const present = /async function gatewaySessionPresent\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
+  assert.match(present, /if \(bindMatches\(readGatewayBind\(\), currentGatewayBind\(gatewayUrl\)\)\) return true;\s*await dropGatewaySession\(gatewayUrl\);\s*return false;/, "묶음이 어긋난 사람 로그인을 그대로 썼다");
+  const plant = /async function plantGatewaySession\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
+  assert.match(plant, /writeFileSync\(GATEWAY_SESSION_BIND_FILE, JSON\.stringify\(currentGatewayBind\(gatewayUrl\)\)/, "심을 때 토큰에 묶지 않았다");
+  const drop = /async function dropGatewaySession\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
+  assert.ok(drop.indexOf("revokeGatewaySession(") > 0 && drop.indexOf("revokeGatewaySession(") < drop.indexOf("cookies.remove("), "쿠키를 지우기 전에 서버 세션을 끊지 않는다");
+  assert.match(drop, /rmSync\(GATEWAY_SESSION_BIND_FILE/);
+  const watch = /function watchTokenRejection\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
+  assert.match(watch, /if \(!selectedGatewayUrl && state\.gatewaySession\) \{ void verifySessionAfter401\(gatewayUrl\); return; \}/, "사람 로그인 창의 거부를 보지 않는다");
+  assert.match(main, /if \(token \|\| \(!selectedGatewayUrl && state\.gatewaySession\)\) watchTokenRejection\(state\.gatewayUrl\);/);
+  const ver = /async function verifySessionAfter401\([\s\S]*?\n\}/.exec(main)?.[0] ?? "";
+  assert.ok(/if \(res\.status !== 401\) return;/.test(ver) && ver.indexOf("dropGatewaySession(") > ver.indexOf("res.status !== 401"), "확인 없이 401 하나로 사람 로그인을 버린다");
+  const up = /async function upgradeLogin\(\)[\s\S]*?\n\}/.exec(main)?.[0] ?? "";
+  assert.ok(up.indexOf("sameMember(") > 0 && up.indexOf("sameMember(") < up.indexOf("plantGatewaySession("), "같은 사람인지 보기 전에 심는다");
+  assert.ok(up.indexOf("tokenEmail !== ") > 0 && up.indexOf("tokenEmail !== ") < up.indexOf("switchAccountSession("), "계정 서버 길에서 같은 사람인지 보기 전에 바꾼다");
 });

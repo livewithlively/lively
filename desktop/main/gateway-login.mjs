@@ -65,6 +65,7 @@ export function upgradeErrorText(reason) {
   if (reason === "not_here") return "이 서버는 아직 이 로그인을 지원하지 않습니다. 관리자에게 서버를 최신 버전으로 올려 달라고 요청하세요.";
   if (reason === "network") return "서버에 연결하지 못했습니다. 네트워크를 확인하고 다시 시도하세요.";
   if (reason === "port") return "이 컴퓨터에서 브라우저 로그인을 기다릴 수 없습니다. 앱을 다시 켠 뒤 시도하세요.";
+  if (reason === "mismatch") return "브라우저에 로그인된 계정이 이 앱에 로그인된 계정과 다릅니다. 브라우저에서 같은 계정으로 로그인한 뒤 다시 시도하세요.";
   return "로그인 정보를 받지 못했습니다. 다시 시도하세요.";
 }
 
@@ -85,4 +86,37 @@ export async function probeGatewayLogin({ gateway, fetchImpl }) {
     try { j = JSON.parse(await res.text()); } catch { j = null; }
     return res.status === 200 && j && j.desktop_login === true ? true : "not_here";
   } catch { return "network"; }
+}
+
+/**
+ * 받은 사람 로그인이 이 앱의 토큰과 **같은 사람**인가 — 창(사람 로그인)과 AI 도구(토큰)가 다른 사람이면 안 된다(격리 리뷰 2026-12-14).
+ *  두 자격으로 그 서버의 /api/ui/me 를 물어 userId 를 견준다. 답: true · "mismatch" · "network".
+ *  ⚠ 값(세션 · 토큰)은 요청 머리줄에만 싣는다 — 돌려주지도 기록하지도 않는다.
+ */
+export async function sameMember({ gateway, session, token, fetchImpl }) {
+  const root = String(gateway || "").replace(/\/+$/, "");
+  const me = async (headers) => {
+    try {
+      const res = await fetchImpl(root + "/api/ui/me", {
+        method: "GET", headers: { accept: "application/json", ...headers },
+        ...(typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? { signal: AbortSignal.timeout(10_000) } : {}),
+      });
+      if (res.status !== 200) return { status: res.status, id: null };
+      let j = null;
+      try { j = JSON.parse(await res.text()); } catch { j = null; }
+      return { status: 200, id: j && typeof j.userId === "string" && j.userId ? j.userId : null };
+    } catch { return { status: 0, id: null }; }
+  };
+  const [a, b] = await Promise.all([me({ cookie: `${GATEWAY_SESSION_COOKIE}=${session}` }), me({ authorization: `Bearer ${token}` })]);
+  if (a.status === 0 || b.status === 0 || a.status >= 500 || b.status >= 500) return "network";
+  return a.id && b.id && a.id === b.id ? true : "mismatch";
+}
+
+/** 사람 로그인을 이 앱의 토큰에 묶는 표 — 토큰이 바뀌면(다른 사람이 다시 로그인) 앞사람의 사람 로그인을 쓰지 않는다. 토큰 자체는 담지 않는다(지문만). */
+export function sessionBind({ gateway, token, createHash }) {
+  return { gateway: String(gateway || "").replace(/\/+$/, ""), token_sha: createHash("sha256").update(String(token || "")).digest("hex") };
+}
+/** **순수** — 저장된 묶음이 지금의 주소 · 토큰과 맞나. 묶음이 없거나 깨졌으면 false(그 사람 로그인은 버린다). */
+export function bindMatches(saved, now) {
+  return !!(saved && typeof saved === "object" && saved.gateway === now.gateway && typeof saved.token_sha === "string" && saved.token_sha === now.token_sha);
 }

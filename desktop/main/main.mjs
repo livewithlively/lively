@@ -32,7 +32,7 @@ import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway, DESKTO
 import { createServer as createHttpServer } from "node:http";
 import { browserLogin } from "./browser-login.mjs";   // #6004 [브라우저에서 로그인] — 브라우저에 된 로그인을 넘겨받는다(코드 · 승인 단추 없음)
 import { exchangeCode, grantToken, sessionCookieExpiry, ACCOUNT_COOKIE } from "./app-first.mjs";   // #5965 계정 서버의 앱 창구 — 로그인 넘겨받기 · 워크스페이스 토큰 받기
-import { upgradeRoute, exchangeGatewayCode, probeGatewayLogin, upgradeErrorText, GATEWAY_LOGIN_PATH, GATEWAY_SESSION_COOKIE } from "./gateway-login.mjs";   // #6238 토큰으로 열린 창을 사람 로그인으로
+import { upgradeRoute, exchangeGatewayCode, probeGatewayLogin, sameMember, sessionBind, bindMatches, upgradeErrorText, GATEWAY_LOGIN_PATH, GATEWAY_SESSION_COOKIE } from "./gateway-login.mjs";   // #6238 토큰으로 열린 창을 사람 로그인으로
 import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, openLinkPlan, accountSwitchPlan, takeHash, TAKE_TTL_MS } from "./deep-link.mjs";    // #5965 lively:// — 웹의 «앱에서 열기»
 import { detectHarnesses, HARNESS_ORDER } from "./harness-detect.mjs";
 import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploadAiLogin, toolsWith, LOGIN_URL_ORIGIN, aiLoginFlow, createAiLoginSlot, sameLoginTarget } from "./ai-login-local.mjs";   // #6015 이 컴퓨터에서 받는 AI 로그인(ChatGPT 를 기기 코드 없이)
@@ -1325,7 +1325,7 @@ function showApp() {
   if (!url) return { ok: false, error: "게이트웨이 주소가 없습니다." };
   //  #6238 — 회사 서버의 사람 로그인이 있으면 토큰을 넣지 않는다(서버가 이 창을 사람으로 본다 · preload 가 옛 토큰도 지운다).
   const token = selectedGatewayUrl || state.gatewaySession ? null : readTrim(join(LIVELY_DIR, "token"));
-  if (token) watchTokenRejection(state.gatewayUrl);
+  if (token || (!selectedGatewayUrl && state.gatewaySession)) watchTokenRejection(state.gatewayUrl);   // 사람 로그인 판도 거부를 본다(#6238)
   const made = createAppWindow();
   if (!made.ok) return made;
   // 주소나 토큰이 바뀌었으면(다른 게이트웨이·다시 로그인) 다시 싣는다 — preload 가 문서 시작 때 새 토큰을 넣는다.
@@ -1419,6 +1419,8 @@ function watchTokenRejection(gatewayUrl) {
   session.defaultSession.webRequest.onHeadersReceived(filter, (details, cb) => {
     cb({});
     if (!isTokenRejection(details, gatewayUrl)) return;
+    //  #6238 회사 서버의 사람 로그인으로 연 창이면 그 세션을 확인한다(거부면 토큰 판으로 되돌린다).
+    if (!selectedGatewayUrl && state.gatewaySession) { void verifySessionAfter401(gatewayUrl); return; }
     // ⚠ 401 을 그대로 믿지 않는다(#1541 실측: 원준님 맥 — 유효한 토큰인데 어떤 웹 요청 하나의 401 로 '만료' 오판
     //  → 재로그인은 CLI 가 "이미 로그인됨"으로 즉시 끝나 파일이 안 바뀌고 → 오판 플래그가 영영 안 풀리는 루프).
     //  onHeadersReceived 는 그 요청이 bearer 를 실었는지도 모른다(무인증 요청의 401 일 수 있다). 그래서 감지는
@@ -2155,32 +2157,76 @@ async function switchAccountSession(ses) {
 let upgrading = null;   // 진행 중인 사람 로그인 받기의 AbortController — 두 번 돌지 않게 · 웹의 [취소] 가 끊는다
 
 function safeCloudUrl() { try { return cloudUrl(); } catch { return null; } }
-/** 그 서버(셀프호스팅) 주소에 이 앱의 웹 세션 쿠키가 있나. 매니지드 주소 · 계정 판이면 false(그 판의 사람 로그인은 계정 판이 맡는다). */
+//  사람 로그인을 이 앱의 토큰에 묶는 표(토큰 지문만 — 토큰 자체는 없다). 토큰이 바뀌면(다른 사람이 다시 로그인) 앞사람의 사람 로그인을 쓰지 않는다
+//   (격리 리뷰 2026-12-14 — 창은 앞사람, AI 도구는 뒷사람이 되는 섞임을 막는다).
+const GATEWAY_SESSION_BIND_FILE = join(LIVELY_DIR, "desktop-gateway-session.json");
+function readGatewayBind() { try { return JSON.parse(readFileSync(GATEWAY_SESSION_BIND_FILE, "utf8")); } catch { return null; } }
+function currentGatewayBind(gatewayUrl) { return sessionBind({ gateway: gatewayUrl, token: readTrim(join(LIVELY_DIR, "token")), createHash }); }
+const cookieHost = (u) => { try { return new URL(u).hostname.replace(/^\[|\]$/g, "").toLowerCase(); } catch { return ""; } };
+
+/**
+ * 그 서버(셀프호스팅) 주소에 이 앱의 사람 로그인이 있고, 그것이 **지금의 토큰과 같은 묶음**인가. 매니지드 주소 · 계정 판이면 false.
+ *  묶음이 어긋났으면(토큰이 바뀌었다 · 묶음이 없다) 그 사람 로그인을 끝내고 false — 창은 토큰 판으로 돌아간다.
+ */
 async function gatewaySessionPresent(gatewayUrl) {
   if (!gatewayUrl || selectedGatewayUrl) return false;
   if (upgradeRoute({ gatewayUrl, cloudUrl: safeCloudUrl() }) !== "gateway") return false;
-  try { return (await session.defaultSession.cookies.get({ url: gatewayUrl, name: GATEWAY_SESSION_COOKIE })).some((c) => c.name === GATEWAY_SESSION_COOKIE); }
+  let has = false;
+  try { has = (await session.defaultSession.cookies.get({ url: gatewayUrl, name: GATEWAY_SESSION_COOKIE })).some((c) => c.name === GATEWAY_SESSION_COOKIE); }
   catch { return false; }
+  if (!has) return false;
+  if (bindMatches(readGatewayBind(), currentGatewayBind(gatewayUrl))) return true;
+  await dropGatewaySession(gatewayUrl);
+  return false;
 }
-/** 회사 서버의 웹 세션을 그 주소의 쿠키로 심는다 — httpOnly · 유한한 수명. 화면의 스크립트는 이 값을 못 본다. */
+/** 회사 서버의 웹 세션을 그 주소의 쿠키로 심고 지금의 토큰에 묶는다 — httpOnly · 유한한 수명. 화면의 스크립트는 이 값을 못 본다. */
 async function plantGatewaySession(gatewayUrl, ses) {
   if (!ses || typeof ses.value !== "string" || !/^[^\s;,]{8,4000}$/.test(ses.value)) throw new Error("세션 값이 올바르지 않습니다.");
   await session.defaultSession.cookies.set({
     url: gatewayUrl, name: GATEWAY_SESSION_COOKIE, value: ses.value, path: "/", httpOnly: true, secure: gatewayUrl.startsWith("https:"), sameSite: "lax",
     expirationDate: sessionCookieExpiry(ses.expiresIn, Date.now()),
   });
+  writeFileSync(GATEWAY_SESSION_BIND_FILE, JSON.stringify(currentGatewayBind(gatewayUrl)) + "\n", { mode: 0o600 });
 }
-/** 회사 서버의 웹 세션 쿠키를 지운다(로그아웃). 매니지드 주소는 dropCloudCookies 가 맡는다. */
-async function dropGatewaySession() {
-  const gw = state.gatewayUrl;
+/** 서버 쪽 세션도 끝낸다(쿠키만 지우면 새어 나간 값이 수명 끝까지 산다) — 가장 짧게 기다리고, 못 닿아도 로컬 정리는 한다. */
+async function revokeGatewaySession(gatewayUrl, value) {
+  if (!value) return;
+  try {
+    await fetch(`${String(gatewayUrl).replace(/\/+$/, "")}/api/ui/logout`, {
+      method: "POST", headers: { cookie: `${GATEWAY_SESSION_COOKIE}=${value}`, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(5000),
+    });
+  } catch { /* 서버에 못 닿았다 — 쿠키는 아래에서 지운다 */ }
+}
+/** 회사 서버의 사람 로그인을 끝낸다(로그아웃 · 묶음 어긋남 · 서버가 거부) — 서버 세션 회수 → 쿠키 · 묶음 지우기. 매니지드 주소는 dropCloudCookies 가 맡는다. */
+async function dropGatewaySession(gatewayUrl = state.gatewayUrl) {
+  const gw = gatewayUrl;
   if (!gw || upgradeRoute({ gatewayUrl: gw, cloudUrl: safeCloudUrl() }) !== "gateway") return;
   try {
-    const host = new URL(gw).hostname;
+    const host = cookieHost(gw);
     for (const c of await session.defaultSession.cookies.get({ name: GATEWAY_SESSION_COOKIE })) {
-      if (c.domain.replace(/^\./, "") !== host) continue;
-      await session.defaultSession.cookies.remove(`${c.secure ? "https" : "http"}://${host}${c.path || "/"}`, c.name);
+      if (c.domain.replace(/^\./, "").replace(/^\[|\]$/g, "").toLowerCase() !== host) continue;
+      await revokeGatewaySession(gw, c.value);
+      await session.defaultSession.cookies.remove(`${c.secure ? "https" : "http"}://${new URL(gw).host}${c.path || "/"}`, c.name);
     }
   } catch { /* 지울 것이 없다 */ }
+  try { rmSync(GATEWAY_SESSION_BIND_FILE, { force: true }); } catch { /* 없음 */ }
+}
+//  서버가 그 사람 로그인을 거부했다(만료 · 회수 · 비밀번호 바꿈) — 확인한 뒤에만 끝내고 토큰 판으로 되돌린다(창이 로그인 화면에 갇히지 않게).
+let verifyingSession = false;
+async function verifySessionAfter401(gatewayUrl) {
+  if (verifyingSession || !state.gatewaySession) return;
+  verifyingSession = true;
+  try {
+    const sid = (await session.defaultSession.cookies.get({ url: gatewayUrl, name: GATEWAY_SESSION_COOKIE }).catch(() => [])).find((c) => c.name === GATEWAY_SESSION_COOKIE)?.value;
+    if (!sid) return;
+    const res = await fetch(`${String(gatewayUrl).replace(/\/+$/, "")}/api/ui/me`, { headers: { cookie: `${GATEWAY_SESSION_COOKIE}=${sid}` }, signal: AbortSignal.timeout(8000) });
+    if (res.status !== 401) return;   // 사람 로그인은 멀쩡하다 — 그 401 은 다른 요청의 사정
+    logLine({ stream: "raw", line: "회사 서버가 사람 로그인을 거부했습니다(만료 또는 회수) — 창을 토큰 로그인으로 되돌립니다." });
+    await dropGatewaySession(gatewayUrl);
+    await refreshState();
+    if (signedInOf(state)) showApp();
+  } catch { /* 판정 불가 — 다음 401 에서 다시 본다 */ }
+  finally { verifyingSession = false; }
 }
 /** 웹이 묻는 지금의 로그인 판 — 단추를 보일지 정한다. 값(토큰 · 세션)은 없다. */
 function loginModeView() {
@@ -2208,6 +2254,11 @@ async function upgradeLogin() {
       });
       if (handed.fallback) return { ok: false, error: upgradeErrorText("port") };
       if (!handed.ok) return handed.cancelled ? { ok: false, cancelled: true } : { ok: false, error: handed.error || upgradeErrorText(null) };
+      //  같은 사람인가 — 브라우저의 계정과 이 앱의 토큰(AI 도구)이 다른 사람이면 바꾸지 않는다(창과 AI 도구의 신원이 섞이지 않게).
+      const tokenMe = await fetchProfile({ gateway: gw, token: readTrim(join(LIVELY_DIR, "token")), fetchImpl: fetch }).catch(() => null);
+      const tokenEmail = tokenMe && tokenMe.ok && typeof tokenMe.email === "string" ? tokenMe.email.trim().toLowerCase() : "";
+      if (!tokenEmail) return { ok: false, error: upgradeErrorText("network") };
+      if (tokenEmail !== String(handed.account.email || "").trim().toLowerCase()) return { ok: false, error: upgradeErrorText("mismatch") };
       try { await switchAccountSession(handed.session); } catch { return { ok: false, error: "로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요." }; }
       await refreshState();
       if (!state.accountLoggedIn) return { ok: false, error: "로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요." };
@@ -2229,7 +2280,10 @@ async function upgradeLogin() {
     if (handed.fallback) return { ok: false, error: upgradeErrorText("port") };
     if (!handed.ok) return handed.cancelled ? { ok: false, cancelled: true } : { ok: false, error: handed.reason ? upgradeErrorText(handed.reason) : (handed.error || upgradeErrorText(null)) };
     //  그 사이 다른 워크스페이스로 다시 로그인했으면 받은 세션을 심지 않는다(다른 서버의 세션이다).
-    if (state.gatewayUrl !== gw || selectedGatewayUrl) return { ok: false, error: "그 사이 워크스페이스가 바뀌었습니다. 다시 시도하세요." };
+    if (state.gatewayUrl !== gw || selectedGatewayUrl) { await revokeGatewaySession(gw, handed.session.value); return { ok: false, error: "그 사이 워크스페이스가 바뀌었습니다. 다시 시도하세요." }; }
+    //  같은 사람인가 — 받은 사람 로그인과 이 앱의 토큰(AI 도구)이 다른 사람이면 심지 않고 그 세션을 끝낸다.
+    const same = await sameMember({ gateway: gw, session: handed.session.value, token: readTrim(join(LIVELY_DIR, "token")), fetchImpl: fetch });
+    if (same !== true) { await revokeGatewaySession(gw, handed.session.value); return { ok: false, error: upgradeErrorText(same) }; }
     try { await plantGatewaySession(gw, handed.session); } catch { return { ok: false, error: "로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요." }; }
     await refreshState();
     if (!state.gatewaySession) return { ok: false, error: "로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요." };

@@ -13,12 +13,15 @@
 //   ② 이 서버: **[계속] 화면을 언제나 먼저** 보인다(아래 ⚠).
 //   ③ [계속](같은 출처 POST): 로그인돼 있으면 challenge 에 묶인 1회용 코드를 만들어 303 http://127.0.0.1:<port>/lively-login?code=&state=.
 //      로그인 안 돼 있으면 세 값을 쿠키에 쥐고 로그인 화면(/ui/?desktop_login=1#/login)으로 — 로그인한 화면이 값 없이 이 입구로
-//      돌아오면(web/main.ts boot) 쿠키의 값으로 ③을 마친다. 그 쿠키는 [계속] 에서만 쥔다.
+//      돌아오면(web/main.ts boot) 쿠키의 값으로 **[계속] 화면을 다시** 보인다. 코드는 언제나 [계속] POST 에서만 나간다.
 //   ④ 앱: POST /api/ui/desktop-login/exchange {code, code_verifier} → 이 서버의 웹 세션(사람 로그인).
 //
 //  ⚠ 계정 서버와 다른 점 — **묻지 않고 넘기는 길이 없다.** 앱이 연 탭과, 이 컴퓨터의 다른 프로그램(AI 포함)이 `open <주소>` 로 연 탭은
 //   브라우저가 똑같이 Sec-Fetch-Site: none 으로 보낸다(#6004 실측). 묻지 않으면 AI 가 제 verifier 로 판을 열어 사람 브라우저의 로그인을
 //   제 포트로 받아 갈 수 있다(127.0.0.1 의 빈 포트는 AI 도 기다릴 수 있는 자리다). 그래서 사람의 [계속] 한 번을 언제나 거친다.
+//  ⚠ 쥠 쿠키를 믿고 넘기지 않는다(격리 리뷰 2026-12-14) — http 배포에서는 __Host- 를 못 쓰고 쿠키는 포트로 갈리지 않아, 같은 호스트의
+//   다른 포트에 띄운 페이지가 그 이름의 쿠키를 심을 수 있다(서버가 준 값을 curl 로 받아 심을 수도 있다). 그래서 쿠키로 돌아온 길도 [계속] 을 거친다 —
+//   코드가 나가는 곳은 사람 브라우저의 세션 쿠키를 실은 같은 출처 POST 하나뿐이다.
 //  ⚠ 매니지드(LIVELY_LOGIN_REDIRECT_URL — 계정이 컨트롤플레인에 있다)에서는 열지 않는다(404) — 앱은 계정 서버로 넘겨받는다.
 import crypto from "node:crypto";
 import express from "express";
@@ -227,7 +230,7 @@ export function registerDesktopLoginRoutes(app: express.Express, deps: DesktopLo
     res.setHeader("Referrer-Policy", "no-referrer");
   };
   //  [계속] 뒤 — 로그인돼 있으면 코드를 만들어 앱으로, 아니면 세 값을 쿠키에 쥐고 로그인 화면으로.
-  const proceed = async (req: express.Request, res: express.Response, ask: DesktopLoginAsk, status: 302 | 303): Promise<void> => {
+  const proceed = async (req: express.Request, res: express.Response, ask: DesktopLoginAsk, status: 303): Promise<void> => {
     const secure = deps.secure();
     const name = desktopLoginCookieName(secure);
     const who = await deps.whoIs(req);
@@ -253,16 +256,12 @@ export function registerDesktopLoginRoutes(app: express.Express, deps: DesktopLo
       if (!given) res.setHeader("Set-Cookie", holdCookie(name, "", 0, secure));
       return sendHtml(res, 400, DESKTOP_LOGIN_BAD);
     }
-    if (given) {
-      //  주소에 값이 실려 온 요청은 누가 열었는지 모른다 — 언제나 사람의 [계속] 을 받는다(머리말 ⚠).
-      res.setHeader("Content-Security-Policy", DESKTOP_LOGIN_CONFIRM_CSP);
-      res.setHeader("X-Frame-Options", "DENY");
-      //  [계속] 의 POST 가 진짜 Origin 을 싣게(no-referrer 면 Origin 이 null 이 된다) — 이 화면 주소의 값은 이 서버 안으로만 간다.
-      res.setHeader("Referrer-Policy", "same-origin");
-      return sendHtml(res, 200, desktopLoginConfirmPage(ask, await deps.whoIs(req)));
-    }
-    //  값 없이 — [계속] 뒤 로그인하고 돌아왔다(쿠키는 [계속] 에서만 쥔다).
-    await proceed(req, res, ask, 302);
+    //  주소에 값이 실려 왔든, [계속] 뒤 로그인하고 쿠키로 돌아왔든 — 언제나 사람의 [계속] 을 받는다(머리말 ⚠ 둘).
+    res.setHeader("Content-Security-Policy", DESKTOP_LOGIN_CONFIRM_CSP);
+    res.setHeader("X-Frame-Options", "DENY");
+    //  [계속] 의 POST 가 진짜 Origin 을 싣게(no-referrer 면 Origin 이 null 이 된다) — 이 화면 주소의 값은 이 서버 안으로만 간다.
+    res.setHeader("Referrer-Policy", "same-origin");
+    return sendHtml(res, 200, desktopLoginConfirmPage(ask, await deps.whoIs(req)));
   }));
 
   app.post(DESKTOP_LOGIN_PATH, express.urlencoded({ extended: false, limit: "4kb" }), wrap(async (req, res) => {
