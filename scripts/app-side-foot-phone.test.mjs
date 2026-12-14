@@ -220,6 +220,38 @@ async function PAGE_PHONE(inner) {
     R.p9wide = w.f.contentDocument.querySelectorAll(".v2-pad-item--hub").length;
     w.f.remove();
   }
+  // P10 — 모바일 앱 찾기는 터치로 부드럽게 열리고, 길게 누르면 앱 메뉴가 열린다.
+  {
+    const t = await make(390);
+    const W = t.f.contentWindow, D = t.f.contentDocument;
+    D.querySelector(".v2-topbar").append(t.mc.appsBtn);
+    const press = (node, type, y = 300) => node.dispatchEvent(new W.PointerEvent(type, {
+      bubbles: true, isPrimary: true, pointerType: "touch", pointerId: 1, button: 0, clientX: 65, clientY: y,
+    }));
+    const open = () => { press(t.mc.appsBtn, "pointerdown"); t.mc.appsBtn.click(); };
+    open(); await sleep(35);
+    const pad = D.querySelector(".v2-pad");
+    const tile = pad.querySelector(".v2-pad-item:has(.v2-pad-more)");
+    const dots = [...pad.querySelectorAll(".v2-pad-more")];
+    R.p10 = {
+      clean: dots.length > 0 && dots.every((dot) => W.getComputedStyle(dot).pointerEvents === "none"),
+      opens: W.getComputedStyle(pad.querySelector(".v2-pad-body")).animationName !== "none",
+    };
+    if (tile) {
+      press(tile, "pointerdown"); press(tile, "pointermove", 322); await sleep(510);
+      R.p10.scrollKeepsMenuClosed = !D.querySelector(".pn-ctx");
+      press(tile, "pointerup"); press(tile, "pointerdown"); await sleep(510);
+      R.p10.holdOpensMenu = !!D.querySelector(".pn-ctx-i");
+      press(tile, "pointerup");
+      R.p10.holdDoesNotLaunch = !tile.dispatchEvent(new W.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    }
+    const cancel = pad.querySelector(".v2-pad-cancel");
+    press(cancel, "pointerdown"); cancel.click();
+    R.p10.dismissStarts = pad.isConnected && pad.inert;
+    open(); await sleep(220);
+    R.p10.reopens = !pad.isConnected && D.querySelectorAll(".v2-pad").length === 1;
+    t.f.remove();
+  }
   // P7 — setSide 를 부르지 않은 셸(종전 임베더)
   {
     const t = await make(800);
@@ -272,6 +304,8 @@ same(P.p9, { home: { menu: true, drawer: false, sheet: null }, afterClick: { men
 same([P.p9SessionDock, P.p9Inbox, P.p9DockApps], [false, "inbox", true], "P9 터미널에서 독 숨김 · 알림 선택 표시 · 앱 찾기 열기");
 same((P.p9hub || []).slice(-1)[0] === "me" && (P.p9hub || []).includes("sec:home") && (P.p9hub || []).includes("sec:wiki"), true, "P9 #5820 폰 [모든 앱] 맨 위 「바로가기」 — 홈 · … · 위키 · 나");
 same(P.p9wide, 0, "P9 #5820 넓은 폭 앱 찾기엔 「바로가기」 가 없다(경계)");
+same(P.p10, { clean: true, opens: true, scrollKeepsMenuClosed: true, holdOpensMenu: true, holdDoesNotLaunch: true, dismissStarts: true, reopens: true },
+  "P10 모바일 앱 찾기 — 메뉴 표시 억제, 터치 전환, 스크롤과 길게 누르기 구분, 닫는 도중 다시 열기");
 same(P.p6close, no, "P6 [모든 앱] 을 누르면 그 목록 서랍이 닫힌다(#5820 — 종전: 같은 탭을 다시 누르면 닫힌다)");
 same(P.p7, { before: { menu: true, drawer: false, sheet: null }, after: { menu: true, drawer: true, sheet: null } }, "P7 setSide 를 부르지 않은 셸 — 종전 그대로(☰ 가 서고 서랍이 열린다)");
 same(P.errors, [], "P  페이지 예외 없음");

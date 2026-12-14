@@ -48,8 +48,8 @@
 
 @media (max-width: 640px) {
   /* ── 0. 뿌리 ─────────────────────────────────────────────────────────────── */
-  #v2-root {
-    --v2-mtabs-h: 0px;
+  #v2-root { --v2-mtabs-h: 0px; }
+  #v2-root, .v2-pad--phone {
     --phone-accent: #0a927e;
     --phone-accent-text: #087d6e;
     --phone-dock-mint: #0a9d8a;
@@ -71,7 +71,7 @@
     --gi-c-lock: var(--phone-accent-text);
     font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
-  html[data-theme="dark"] #v2-root {
+  html[data-theme="dark"] :is(#v2-root,.v2-pad--phone) {
     --phone-accent: #43c9ae;
     --phone-accent-text: #60d7bf;
     --phone-dock-mint: #58e1c4;
@@ -79,7 +79,7 @@
     --phone-pulse: #36e0a8;
   }
   @media (prefers-color-scheme: dark) {
-    html:not([data-theme]) #v2-root {
+    html:not([data-theme]) :is(#v2-root,.v2-pad--phone) {
       --phone-accent: #43c9ae;
       --phone-accent-text: #60d7bf;
       --phone-dock-mint: #58e1c4;
@@ -378,6 +378,33 @@
   .v2me-nav { gap: 2px; padding: 6px 8px; }
   .v2me-nav-b { padding: 8px 10px; font-size: 13.5px; }
   .v2-omni { padding: 0; }   /* #4530 — 통합검색은 폰에서 전체 화면(43-v2-topbar-search.css 폰 절) */
+  .v2-pad--phone { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; overscroll-behavior: contain; }
+  .v2-pad--phone[data-by="pointer"] { animation: none; }
+  .v2-pad--phone::before {
+    content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: linear-gradient(180deg,color-mix(in srgb,var(--surface) 55%,transparent),color-mix(in srgb,var(--bg) 76%,transparent));
+    -webkit-backdrop-filter: blur(16px) saturate(125%); backdrop-filter: blur(16px) saturate(125%);
+  }
+  .v2-pad--phone .v2-pad-field { box-shadow: 0 3px 14px rgba(var(--shadow-ink),.09); }
+  .v2-pad--phone .v2-pad-item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: pan-y; }
+  .v2-pad--phone .v2-pad-more:not(:focus-visible) { opacity: 0; pointer-events: none; }
+  @media (hover: none) {
+    .v2-pad--phone .v2-pad-item:hover:not(.on,.is-first) { background: transparent; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .v2-pad--phone::before { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .v2-pad--phone[data-by="pointer"]::before { animation: v2-phone-pad-veil-in 240ms ease-out both; }
+    .v2-pad--phone[data-by="pointer"] > :is(.v2-pad-top,.v2-pad-body) { animation: v2-phone-pad-content-in 250ms var(--ease-out) both; }
+    .v2-pad--phone[data-by="pointer"] > .v2-pad-body { animation-delay: 24ms; }
+    .v2-pad--phone.is-closing::before { animation: v2-phone-pad-veil-out 170ms ease-in both; }
+    .v2-pad--phone.is-closing > :is(.v2-pad-top,.v2-pad-body) { animation: v2-phone-pad-content-out 160ms ease-in both; }
+  }
+  @keyframes v2-phone-pad-veil-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes v2-phone-pad-veil-out { to { opacity: 0; } }
+  @keyframes v2-phone-pad-content-in { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+  @keyframes v2-phone-pad-content-out { to { opacity: 0; transform: translateY(8px) scale(.99); } }
   .v2-pad-grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
   /* #5820 「바로가기」(옛 아래 탭 바 다섯 칸) — 한 줄에 다 선다(390px ÷ 5 ≈ 70px). 아이콘을 조금 줄여 이름이 안 잘리게. */
   .v2-pad-hub .v2-pad-grid { grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 2px; }
