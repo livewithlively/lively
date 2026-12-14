@@ -611,7 +611,8 @@ await t("X4 ★ 닫혔다 → closed:true / 이미 멈춘 세션 → 오류 없�
 });
 
 await t("X5 일하는 중 · 물음 · 방금 맡김 → 닫지 않고 다시 불러 보라고 / 기록 없음 · 내 것이 아님 → 다시 불러도 같다", async () => {
-  for (const why of ["working", "background", "scheduled", "asking", "ask-open", "queued", "just-sent", "viewing", "view-unknown", "unobserved", "jobs", "jobs-unknown", "failed"] as const) {
+  //  handoff — 사람이 로그인 넘김을 하는 중(격리 리뷰 2026-12-14) · unseen — 목록에 안 보이는데 «없다» 확답이 없다 · unknown — 판정 재료를 못 읽었다
+  for (const why of ["working", "handoff", "background", "scheduled", "asking", "ask-open", "queued", "just-sent", "viewing", "view-unknown", "unobserved", "jobs", "jobs-unknown", "unseen", "unknown", "failed"] as const) {
     const c = closer(() => ({ id: "box-h", closed: false, why }));
     assert.deepEqual(await closeConnectRun(user, { session_id: "box-h" }, c.d), { closed: false, session_id: "box-h", why, retry: true }, why);
   }

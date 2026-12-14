@@ -330,13 +330,15 @@ export type ConnectCloseResult =
 
 /** 잠깐 뒤 다시 부르면 닫힐 수 있는 까닭 — 화면이 이 값으로 다시 부를지 정한다(그 밖은 다시 불러도 같다). */
 const CLOSE_RETRY_WHYS: ReadonlySet<string> = new Set([
-  "unobserved", "working", "background", "scheduled", "asking", "ask-open", "queued", "just-sent", "viewing", "view-unknown", "jobs", "jobs-unknown", "failed",
+  "unobserved", "working", "handoff", "background", "scheduled", "asking", "ask-open", "queued", "just-sent", "viewing", "view-unknown", "jobs", "jobs-unknown",
+  "unseen", "unknown", "failed",
 ]);
 
 /**
  * (#5999 · 2026-12-14 상민 «연결 완료되면 바로 닫으면 안 됨?») 내 연결 도우미를 닫는다 — 가져오기 창이 차례가 다 끝났을 때 부른다.
  *  **이 사람의 도우미 기록에 든 세션만** 닫는다: session_id 를 줘도 기록에 없으면 403(남의 세션 · 일반 세션을 이 문으로 닫을 수 없다).
- *  일하는 중 · 물음이 걸림 · 방금 말을 맡김이면 닫지 않고 까닭을 돌려준다(retry). 이미 멈춘 세션은 오류 없이 끝난다(already).
+ *  일하는 중 · 로그인 넘김 대기 · 물음이 걸림 · 방금 말을 맡김이면 닫지 않고 까닭을 돌려준다(retry). 이미 멈춘 세션은 오류 없이 끝난다(already) —
+ *  «없다» 는 확답을 받았을 때만이다(목록에 안 보일 뿐이면 unseen · 다시 부르기).
  *  닫아도 도우미 기록은 그대로다 — 그 세션은 세션 목록 · 기록 목록에서 계속 «도우미» 로 표시되고, 다음 맡기기가 새 세션을 연다.
  */
 export async function closeConnectRun(

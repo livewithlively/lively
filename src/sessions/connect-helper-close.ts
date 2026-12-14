@@ -15,9 +15,15 @@
 //  둘 다 같은 판정(helperCloseVerdict) · 같은 닫기(closeHelperSession)를 쓴다 — 다른 것은 시계 하나다.
 //
 // ── 닫지 않는 때(모르면 안 닫는다) ────────────────────────────────────────────────────────────────
-//  일하는 중(로그인 넘김을 기다리는 동안도 AI 는 도구 호출 안이라 «일하는 중» 이다) · 백그라운드 작업 · 예약 깨움 · 화면에 질문을 띄움 ·
+//  일하는 중 · 로그인 넘김을 기다리는 중(아래) · 백그라운드 작업 · 예약 깨움 · 화면에 질문을 띄움 ·
 //  세션 물음(session_ask_*)이 열려 있음 · 넣지 못한 말이 대기 줄에 있음 · 방금 말을 맡김 · 누가 그 세션 화면을 보는 중 · 관측 못 한 행 ·
-//  처음 설정의 정리 지시(2턴)가 이 세션으로 올 참(org/liv/second-turn.ts — 닫으면 그 지시가 새 세션을 따로 연다).
+//  처음 설정의 정리 지시(2턴)가 이 세션으로 올 참(org/liv/second-turn.ts — 닫으면 그 지시가 새 세션을 따로 연다) ·
+//  장부 · 물음 · 대기 줄을 못 읽음(unknown) · 목록에 없는데 «없다» 는 확답도 없음(unseen).
+//
+//  ★ 로그인 넘김(격리 리뷰 2026-12-14) — AI 가 browser_handoff 를 50초마다 다시 부르는 동안은 «일하는 중» 이지만, 다시 부르지 않고 턴을
+//   끝내도 단추는 남고 사람이 [완료] 를 누르면 화면이 세션을 깨운다. 그 사이 세션은 일하는 중도 아니고 열린 물음에도 안 잡힌다. 그래서 넘김을
+//   중계하는 서버 능력이 «이 세션은 넘김 대기 중» 을 적고(handoff-wait.ts — 호출이 도는 동안 · waiting 으로 돌아온 뒤 · 상한 60분), 이 판정이
+//   읽는다. 표시는 프로세스 메모리다(«방금 맡김» 기억과 같은 한계 — 게이트웨이가 다시 뜨면 종전처럼 조용함 시계만 남는다).
 //
 // ── 범위 ─────────────────────────────────────────────────────────────────────────────────────────
 //  **그 사람의 도우미 기록(liv_profile.connect_helper 의 id · ids)에 든 세션만** 닫는다. 이름(«연결 도우미»)으로는 닫지 않는다 —
@@ -30,6 +36,7 @@ import { createKeyedSerializer } from "../terminal/restore-adopt.js";
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
 import type { ViewState } from "../terminal/session-presence.js";
 import { helperIdsOf } from "./connect-helper.js";
+import { handoffWaiting } from "./handoff-wait.js";
 
 /** B — 도우미가 일도 물음도 없이 이만큼(분) 조용하면 닫는다. */
 export const HELPER_QUIET_MIN = 10;
@@ -82,6 +89,8 @@ export interface HelperFacts {
   scheduled: boolean;
   /** 화면에 질문(승인 · 선택)을 띄우고 사람을 기다린다 */
   asking: boolean;
+  /** 사람의 로그인 넘김을 기다리는 중(browser_handoff — handoff-wait.ts). AI 가 턴을 끝냈어도 단추는 떠 있다 */
+  handoffWait: boolean;
   /** 이 세션이 건 열린 물음(session_ask_*) 수 */
   openAsks: number;
   /** 넣지 못한 채 대기 줄에 있는 말 수 */
@@ -95,7 +104,7 @@ export interface HelperFacts {
 }
 
 export type HelperKeepWhy =
-  | "unobserved" | "working" | "background" | "scheduled" | "asking" | "ask-open" | "queued" | "just-sent"
+  | "unobserved" | "working" | "handoff" | "background" | "scheduled" | "asking" | "ask-open" | "queued" | "just-sent"
   | "viewing" | "view-unknown" | "no-clock" | "quiet-clock";
 export type HelperVerdict =
   | { act: "close"; quietSec: number }
@@ -111,6 +120,8 @@ export function helperCloseVerdict(
 ): HelperVerdict {
   if (!f.observed) return { act: "keep", why: "unobserved" };
   if (f.working) return { act: "keep", why: "working" };
+  //  사람이 로그인 넘김을 하는 중 — AI 가 턴을 끝냈어도 단추는 떠 있고, [완료] 를 누르면 화면이 이 세션을 깨운다(handoff-wait.ts).
+  if (f.handoffWait) return { act: "keep", why: "handoff" };
   if (f.background) return { act: "keep", why: "background" };
   if (f.scheduled) return { act: "keep", why: "scheduled" };
   if (f.asking) return { act: "keep", why: "asking" };
@@ -133,7 +144,7 @@ export function helperCloseVerdict(
 
 /** 목록 행 → 판정 재료(열린 물음 · 대기 줄 · 맡긴 때는 부르는 쪽이 채운다). */
 export function helperFactsOf(
-  s: SessionInfo, extra: { openAsks: number; queued: number; sentAtMs: number }, nowSec: number,
+  s: SessionInfo, extra: { openAsks: number; queued: number; sentAtMs: number; handoffWait?: boolean }, nowSec: number,
 ): HelperFacts {
   const r = s.lastReport ?? null;
   const idle = r?.phase === "idle";
@@ -143,16 +154,18 @@ export function helperFactsOf(
     background: !!s.background || (idle && (r?.bg ?? 0) > 0),
     scheduled: idle && r?.wake !== undefined && ((r.wake > 0 && r.wake > nowSec - WAKE_GRACE_SEC) || (r.cron ?? 0) > 0),
     asking: !!s.awaiting || s.agentState === "waiting",
+    handoffWait: !!extra.handoffWait,
     openAsks: extra.openAsks, queued: extra.queued, sentAtMs: extra.sentAtMs,
     lastActive: Number(s.lastActive) || 0, lastViewed: Number(s.lastViewed) || 0, created: Number(s.created) || 0,
   };
 }
 
 /**
- * 닫기 한 번의 결말. gone — 떠 있는 목록에 없다(이미 멈췄다) · not-mine · no-state · kind — 이 문이 닫는 세션이 아니다 ·
- *  second-turn — 처음 설정의 정리 지시(2턴)가 이 세션으로 올 참이다 · failed — 닫기가 실패했다.
+ * 닫기 한 번의 결말. gone — 떠 있는 목록에 없고 «없다» 는 확답도 받았다(이미 멈췄다) · unseen — 목록에 없는데 확답은 못 받았다(목록이 잠깐
+ *  비었을 수 있다 — 멈췄다고 말하지 않는다) · not-mine · no-state · kind — 이 문이 닫는 세션이 아니다 · second-turn — 처음 설정의 정리 지시(2턴)가
+ *  이 세션으로 올 참이다 · unknown — 판정 재료(장부 · 물음 · 대기 줄 · 목록)를 못 읽었다 · failed — 닫기가 실패했다.
  */
-export type HelperCloseWhy = HelperKeepWhy | "gone" | "not-mine" | "no-state" | "kind" | "jobs" | "jobs-unknown" | "second-turn" | "failed";
+export type HelperCloseWhy = HelperKeepWhy | "gone" | "unseen" | "not-mine" | "no-state" | "kind" | "jobs" | "jobs-unknown" | "second-turn" | "unknown" | "failed";
 export interface HelperCloseOutcome { id: string; closed: boolean; why?: HelperCloseWhy; node?: string; quietSec?: number; dueAtSec?: number }
 
 /**
@@ -185,6 +198,13 @@ export interface HelperCloseDeps {
   view: (sessionId: string) => ViewState;
   /** 그 세션에 말을 맡긴 때(ms · 없으면 0). */
   sentAt: (key: string, sessionId: string) => number;
+  /** 그 세션이 사람의 로그인 넘김을 기다리는 중인가(handoff-wait.ts — 서버의 browser_handoff 가 적는다). */
+  handoffWaiting: (sessionId: string, nowMs: number) => boolean;
+  /**
+   * 목록에 없는 세션이 정말 없나 — true 없다(확답) · false 있다 · null 모른다. 말 넣기 통로의 멈춤 판정(deliver-prompt promptStopDeps)과 같은
+   *  재료다: 구성원 컴퓨터면 그 컴퓨터에 직접 묻고, 중앙이면 tmux 에 묻는다. 장부에도 없으면 닫을 것이 없다(true).
+   */
+  confirmGone: (sessionId: string) => Promise<boolean | null>;
   /** 백그라운드 표시가 있는 중앙 세션에 실제로 도는 작업이 있나(하네스 종료 규칙과 같은 판별자). */
   jobs: (ids: ReadonlySet<string>) => Promise<{ jobs: ReadonlySet<string>; unknown: ReadonlySet<string> }>;
   /** 중앙 세션을 보관으로 끈다(행 보존). */
@@ -206,6 +226,16 @@ function defaultDeps(): HelperCloseDeps {
     queued: async (sid) => (await (await import("./session-outbox.js")).listOutbox(sid)).filter((r) => r.status === "queued" || r.status === "sending").length,
     view: () => ({ viewing: false, unknown: true, endedAtMs: 0 }),   // realDeps 가 갈아 끼운다(열람 도장 모듈은 동적으로 가져온다)
     sentAt: helperSentAt,
+    handoffWaiting: (id, nowMs) => handoffWaiting(tenantKey(), id, nowMs),
+    confirmGone: async (id) => {
+      const st = await (await import("./session-state.js")).getSessionState(id);
+      if (!st) return true;
+      const [reg, { relayNodeId }] = await Promise.all([import("../node/registry.js"), import("../node/self-node.js")]);
+      const n = relayNodeId(st.node_id, reg.isSelfNode);
+      const pc = n && !reg.isSessionHostNode(n) ? n : "";
+      if (pc) return reg.nodeOnline(pc) ? reg.nodeRpc<boolean>(pc, "gone", { id }).catch(() => null) : null;
+      return (await import("../terminal/tmux-exec.js")).sessionGoneVerdict(id);
+    },
     jobs: async (ids) => (await import("./session-reaper.js")).liveJobVerdicts(ids),
     //  끝난 사유는 «시스템이 껐다»(reclaim) · 안 본 결과는 없다(seen) — 숨은 세션에 «작업 완료» 점을 남기지 않는다.
     reapCentral: async (id) => (await import("../terminal/terminal-sessions.js")).reapCentralSession(id, { why: "reclaim", seen: true }),
@@ -254,12 +284,24 @@ export const helperKey = (member: string, tenant: string = tenantKey()): string 
 /**
  * 도우미 세션 하나를 판정하고 닫는다. **그 사람의 도우미 기록에 든 id 인지는 부르는 쪽이 먼저 가른다**(문 · 정비) — 여기는 그 다음을 본다:
  *  떠 있나 → 값싼 판정(목록 행) → 장부(주인 · 종류) → 열린 물음 · 대기 줄 → 백그라운드면 실제 작업 → 닫기.
- *  던지지 않는다 — 결말을 돌려준다(닫기 실패는 failed).
+ *  던지지 않는다 — 결말을 돌려준다(닫기 실패는 failed · 판정 재료를 못 읽으면 unknown).
  *  @param opts.live 이미 읽은 목록 행과 그 자리(정비가 넘긴다). 안 주면 목록을 읽는다.
  */
 export async function closeHelperSession(
   member: string, id: string, mode: "done" | "idle", over: Partial<HelperCloseDeps> = {},
   opts: { live?: HelperLive | null; key?: string; quietMin?: number } = {},
+): Promise<HelperCloseOutcome> {
+  //  판정 재료를 읽다 던지면(DB · 중계 오류) 닫지 않는다 — 던지지 않고 «모른다» 로 돌려준다(정비가 한 사람의 실패로 남은 후보를 건너뛰지 않게).
+  try { return await judgeAndClose(member, id, mode, over, opts); }
+  catch (err) {
+    logger.warn({ err, id, member, mode }, "연결 도우미 닫기 — 판정 재료를 못 읽음(닫지 않는다 · 다음 판에 다시)");
+    return { id, closed: false, why: "unknown" };
+  }
+}
+
+async function judgeAndClose(
+  member: string, id: string, mode: "done" | "idle", over: Partial<HelperCloseDeps>,
+  opts: { live?: HelperLive | null; key?: string; quietMin?: number },
 ): Promise<HelperCloseOutcome> {
   const d = await realDeps(over);
   const key = opts.key ?? helperKey(member);
@@ -267,13 +309,18 @@ export async function closeHelperSession(
   const nowSec = Math.floor(nowMs / 1000);
   const sent = d.sentAt(key, id);
   const live = opts.live !== undefined ? opts.live : (await d.list()).find((x) => x.row.id === id) ?? null;
-  //  목록에 없다 — 방금 맡긴 세션이면 아직 목록에 안 올라온 것이다(새로 연 세션 · 스냅샷 지연). 그 밖은 이미 멈춘 세션이다.
-  if (!live) return { id, closed: false, why: sent > 0 && nowMs - sent < HELPER_SENT_GRACE_MS ? "just-sent" : "gone" };
+  //  목록에 없다 — 방금 맡긴 세션이면 아직 목록에 안 올라온 것이다(새로 연 세션 · 스냅샷 지연).
+  //   그 밖은 «없다» 는 확답을 받았을 때만 이미 멈춘 세션(gone)이다. 목록은 일시 오류로 빌 수 있고(비엄격 읽기) 끊긴 컴퓨터의 세션은 목록에서
+  //   빠진다 — 살아 있는 세션을 «이미 멈췄다» 로 돌려주면 화면이 그 세션의 대화 · 브라우저를 걷는다. 확답이 없으면 unseen(닫지 않고 다시).
+  if (!live) {
+    if (sent > 0 && nowMs - sent < HELPER_SENT_GRACE_MS) return { id, closed: false, why: "just-sent" };
+    return { id, closed: false, why: (await d.confirmGone(id).catch(() => null)) === true ? "gone" : "unseen" };
+  }
   const { row, node } = live;
-  //  목록 행의 주인(tmux 표식)이 다른 사람이면 닫지 않는다 — 장부를 읽기 전의 첫 가드.
+  //  주인 가드는 둘이다(일부러 겹친 이중 방어) — 여기는 목록 행의 주인(tmux 표식 · DB 를 읽기 전), 아래는 장부의 주인(정본).
   if (row.owner && row.owner !== member) return { id, closed: false, why: "not-mine" };
   if (row.managed) return { id, closed: false, why: "kind" };
-  const facts = helperFactsOf(row, { openAsks: 0, queued: 0, sentAtMs: sent }, nowSec);
+  const facts = helperFactsOf(row, { openAsks: 0, queued: 0, sentAtMs: sent, handoffWait: d.handoffWaiting(id, nowMs) }, nowSec);
   const keep = (v: Extract<HelperVerdict, { act: "keep" }>, node = ""): HelperCloseOutcome =>
     ({ id, closed: false, why: v.why, ...(v.dueAtSec ? { dueAtSec: v.dueAtSec } : {}), ...(node ? { node } : {}) });
   //  값싼 판정 먼저 — 일하는 중 · 시계가 가는 중이면 DB 도 컨테이너도 묻지 않는다(정비는 분마다 돈다).
@@ -361,7 +408,7 @@ export async function sweepConnectHelperIdle(over: Partial<HelperCloseDeps> = {}
   //  값싼 거르기 — 주인이 있고, 목록 행만으로 «닫을 수 있어 보이는» 세션(백그라운드 표시는 닫기 직전에 실제 작업으로 가른다).
   const quiet = live.filter(({ row: s }) => {
     if (!s.owner || s.managed) return false;
-    const f = helperFactsOf(s, { openAsks: 0, queued: 0, sentAtMs: d.sentAt(helperKey(s.owner, tenant), s.id) }, nowSec);
+    const f = helperFactsOf(s, { openAsks: 0, queued: 0, sentAtMs: d.sentAt(helperKey(s.owner, tenant), s.id), handoffWait: d.handoffWaiting(s.id, nowMs) }, nowSec);
     return helperCloseVerdict({ ...f, background: false }, d.view(s.id), "idle", nowMs).act === "close";
   });
   if (!quiet.length) return { scanned: live.length, quiet: 0, closed: [], kept };
@@ -386,7 +433,9 @@ export async function sweepConnectHelperIdle(over: Partial<HelperCloseDeps> = {}
     if (closed.length >= MAX_HELPER_CLOSES_PER_SWEEP) { count("capped"); continue; }
     const key = helperKey(s.owner, tenant);
     //  맡기기와 한 줄로 — 줄 안에서 «방금 맡김» 을 다시 본다(목록을 읽은 뒤 그새 말이 들어왔을 수 있다).
-    const r = await helperGate.run(key, () => closeHelperSession(s.owner, s.id, "idle", over, { live: hit, key }));
+    //  한 세션의 실패가 이 판의 남은 후보를 막지 않는다(closeHelperSession 은 던지지 않지만 줄 서기까지 포함해 한 번 더 받는다).
+    const r = await helperGate.run(key, () => closeHelperSession(s.owner, s.id, "idle", over, { live: hit, key }))
+      .catch((err): HelperCloseOutcome => { logger.warn({ err, id: s.id, owner: s.owner }, "연결 도우미 정비 — 한 세션 판정 실패(다음 후보로)"); return { id: s.id, closed: false, why: "unknown" }; });
     if (r.closed) closed.push(s.id);
     else count(r.why ?? "failed");
   }

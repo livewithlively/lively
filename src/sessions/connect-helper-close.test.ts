@@ -15,6 +15,9 @@
 //   · 백그라운드의 실제 작업 판정 제거                           → H6
 //   · 한 판 상한 제거                                           → S5
 //   · 2턴 대기 가드 제거                                        → H8
+//   · «넘김 대기» 가드 — 넣기 전(판정에 그 줄이 없는 나무)에 먼저 빨강을 봤다 → V8 · H9 · S10. 넣은 뒤 제거 돌연변이도 같은 행.
+//   · 목록에 없으면 확답 없이 gone                              → H3
+//   · 판정 재료 던짐을 안 잡음                                  → H10 (S11 은 정비 쪽의 둘째 받기가 한 번 더 지킨다)
 //
 //  엣지 표(행마다 단언)
 //   판정(helperCloseVerdict · helperFactsOf)
@@ -25,10 +28,11 @@
 //    V5 ★ 방금 말을 맡김(유예 안) → 안 닫는다 · 유예가 지나면 닫는다 · 맡긴 때가 조용함 시계를 다시 세운다
 //    V6 누가 세션 화면을 보는 중 · 모름(게이트웨이가 막 뜸) → 안 닫는다 · 안 보기 시작한 때부터 시계가 간다
 //    V7 관측 못 한 행 → 안 닫는다 · 시계 재료가 없으면 정비는 안 닫는다
+//    V8 ★ 사람의 로그인 넘김을 기다리는 중(격리 리뷰 2026-12-14) → 두 길 모두 안 닫는다 — 조용한 지 N분이 지나도
 //   닫기(closeHelperSession)
 //    H1 ★ 조용한 중앙 도우미 → 중앙 닫기 1회 · 구성원 컴퓨터 닫기 0회
 //    H2 ★ 구성원 컴퓨터의 도우미 → 그 컴퓨터에 닫기(노드 · id · 주인) · 대기 줄은 읽지 않는다
-//    H3 목록에 없다 → gone(닫기 0) · 방금 맡긴 세션이면 just-sent(«없는 세션» 으로 읽지 않는다)
+//    H3 목록에 없다 — «없다» 는 확답이 있을 때만 gone · 확답이 없으면(모름 · 살아 있음 · 묻다 실패) unseen · 방금 맡긴 세션이면 just-sent(닫기 0)
 //    H4 ★ 장부 주인이 다른 사람 · 장부 없음 · 사람 세션이 아님(위탁) · 상시 세션 · 목록 행 주인이 다름 → 안 닫는다
 //    H5 ★ 열린 물음 · 대기 줄 → 안 닫는다(닫기 0)
 //    H6 백그라운드 표시 — 중앙: 실제 작업이 없으면 닫는다 · 있으면 안 닫고 한동안 다시 묻지 않는다 · 판정 불가면 안 닫는다
@@ -36,6 +40,9 @@
 //    H7 닫기가 실패하면 failed(던지지 않는다)
 //    H8 ★ 처음 설정의 정리 지시(2턴)가 이 세션으로 올 참이면 안 닫는다 · 못 읽어도 안 닫는다 / 2턴이 나갔거나 · 포기했거나 · 다른 세션에 묶였거나 ·
 //        끝낸 지 상한이 지났으면 붙들지 않는다(secondTurnBound)
+//    H9 ★ 넘김 대기(실제 기억 handoff-wait) — AI 가 턴을 끝냈어도 «아직 하는 중» 으로 돌아온 세션은 조용한 지 N분이 지나도 안 닫는다 ·
+//        done 으로 끝나면 표시가 지워져 닫힌다 · 상한(60분)이 지나면 표시가 힘을 잃어 닫힌다 · 다른 세션의 표시로는 안 붙든다
+//    H10 판정 재료(장부 · 물음 · 대기 줄 · 목록)를 읽다 던지면 unknown — 던지지 않는다 · 닫기 0
 //   내 도우미 닫기(closeMyHelper — 문이 부른다)
 //    M1 도우미 기록이 없다 → none · 아무것도 읽지 않는다
 //    M2 ★ 준 세션이 내 기록에 없다(남의 세션 · 내 일반 세션) → not-helper · 목록도 장부도 닫기도 0
@@ -48,6 +55,8 @@
 //    S4 사람마다 자기 기록만 — 남의 세션 id 가 내 기록에 있어도 안 닫는다
 //    S5 한 판 상한 · S6 방금 맡긴 도우미는 안 닫는다 · S7 기록을 못 읽은 사람은 건너뛴다 · S8 구성원 컴퓨터의 도우미도 닫는다
 //    S9 조용한 세션이 없으면 도우미 기록을 읽지 않는다
+//    S10 ★ 넘김 대기 중인 도우미는 정비가 닫지 않는다(값싼 거르기에서 빠진다) · 문도 닫지 않는다(handoff)
+//    S11 한 세션의 판정이 던져도 그 판의 남은 후보는 닫는다
 //   배선(소스)
 //    W1 요청 정비표에 올라 있다(테넌트 · 1분 · 하우스키핑 표시) · W2 실제 닫기 = 보관(reclaim · 안 본 결과 없음) · W3 목록 출처 · W4 기록 기억 < 조용함 시계
 import assert from "node:assert/strict";
@@ -58,11 +67,12 @@ import {
   type HelperCloseDeps, type HelperFacts, type HelperLive,
 } from "./connect-helper-close.js";
 import { CONNECT_HELPER_CLOSE_SWEEP_MS, SWEEP_JOBS } from "./outbox-request-sweep.js";
+import { HANDOFF_WAIT_MAX_MS, beginHandoffCall, resetHandoffWait } from "./handoff-wait.js";
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
 
 let pass = 0, fail = 0;
 const t = async (name: string, fn: () => void | Promise<void>) => {
-  resetHelperClose();
+  resetHelperClose(); resetHandoffWait();
   try { await fn(); pass++; console.log(`ok  ${name}`); }
   catch (e) { fail++; console.log(`FAIL ${name}\n     ${(e as Error).message.split("\n")[0]}`); }
 };
@@ -74,7 +84,7 @@ const NOT_VIEWED = { viewing: false, unknown: false, endedAtMs: 0 };
 
 /** 조용한 도우미의 재료 — 마지막 작업이 ago 초 전. */
 const facts = (ago: number, over: Partial<HelperFacts> = {}): HelperFacts => ({
-  observed: true, working: false, background: false, scheduled: false, asking: false, openAsks: 0, queued: 0, sentAtMs: 0,
+  observed: true, working: false, background: false, scheduled: false, asking: false, handoffWait: false, openAsks: 0, queued: 0, sentAtMs: 0,
   lastActive: NOW_SEC - ago, lastViewed: 0, created: NOW_SEC - ago - 600, ...over,
 });
 /** 목록 행 — 마지막 작업이 ago 초 전인 쉬는 세션. */
@@ -90,15 +100,18 @@ function fake(o: {
   asks?: Record<string, number>; queued?: Record<string, number>; helpers?: Record<string, string[]>; helperThrows?: string[];
   view?: Record<string, { viewing: boolean; unknown: boolean; endedAtMs: number }>;
   jobs?: { jobs?: string[]; unknown?: string[]; throws?: boolean }; reapThrows?: boolean; now?: number; sent?: Record<string, number>;
-  secondTurn?: string[]; secondTurnThrows?: boolean;
+  secondTurn?: string[]; secondTurnThrows?: boolean; handoff?: string[]; gone?: Record<string, boolean | null>; goneThrows?: boolean;
+  stateThrows?: string[]; asksThrows?: boolean; queuedThrows?: boolean; listThrows?: boolean;
 } = {}) {
   const log = { list: 0, state: [] as string[], asks: [] as string[], queued: [] as string[], jobs: [] as string[], helperIds: [] as string[],
     central: [] as string[], node: [] as Array<{ node: string; id: string; owner: string }> };
   const deps: HelperCloseDeps = {
-    list: async () => { log.list++; return o.live ?? []; },
-    state: async (id) => { log.state.push(id); return o.states && id in o.states ? o.states[id] : { owner: (o.live ?? []).find((x) => x.row.id === id)?.row.owner ?? "", kind: "human" }; },
-    openAsks: async (_m, id) => { log.asks.push(id); return o.asks?.[id] ?? 0; },
-    queued: async (id) => { log.queued.push(id); return o.queued?.[id] ?? 0; },
+    list: async () => { log.list++; if (o.listThrows) throw new Error("목록 오류"); return o.live ?? []; },
+    state: async (id) => { log.state.push(id); if (o.stateThrows?.includes(id)) throw new Error("장부 DB 오류"); return o.states && id in o.states ? o.states[id] : { owner: (o.live ?? []).find((x) => x.row.id === id)?.row.owner ?? "", kind: "human" }; },
+    openAsks: async (_m, id) => { log.asks.push(id); if (o.asksThrows) throw new Error("물음 DB 오류"); return o.asks?.[id] ?? 0; },
+    queued: async (id) => { log.queued.push(id); if (o.queuedThrows) throw new Error("대기 줄 DB 오류"); return o.queued?.[id] ?? 0; },
+    handoffWaiting: (id) => !!o.handoff?.includes(id),
+    confirmGone: async (id) => { if (o.goneThrows) throw new Error("중계 오류"); return o.gone && id in o.gone ? o.gone[id] : true; },
     view: (id) => o.view?.[id] ?? NOT_VIEWED,
     sentAt: (_k, id) => o.sent?.[id] ?? 0,
     jobs: async (ids) => {
@@ -192,6 +205,15 @@ await t("V7 관측 못 한 행 → 안 닫는다 · 시계 재료가 없으면 �
   assert.deepEqual(helperCloseVerdict(facts(0, { lastActive: 0, created: 0 }), NOT_VIEWED, "idle", NOW), { act: "keep", why: "no-clock" });
 });
 
+await t("V8 ★ 사람의 로그인 넘김을 기다리는 중 → 두 길 모두 안 닫는다(조용한 지 N분이 지나도)", () => {
+  for (const mode of ["done", "idle"] as const) {
+    assert.deepEqual(helperCloseVerdict(facts(QUIET * 3, { handoffWait: true }), NOT_VIEWED, mode, NOW), { act: "keep", why: "handoff" },
+      `★ 사람이 로그인하는 중인 도우미를 닫는다(${mode}) — [완료] 를 눌러도 받을 세션이 없다`);
+  }
+  assert.equal(helperFactsOf(row("b", "u1", 900), { openAsks: 0, queued: 0, sentAtMs: 0, handoffWait: true }, NOW_SEC).handoffWait, true);
+  assert.equal(helperFactsOf(row("b", "u1", 900), { openAsks: 0, queued: 0, sentAtMs: 0 }, NOW_SEC).handoffWait, false);
+});
+
 // ── 닫기 ──────────────────────────────────────────────────────────────────────────────────────────
 
 await t("H1 ★ 조용한 중앙 도우미 → 중앙 닫기 1회", async () => {
@@ -209,10 +231,16 @@ await t("H2 ★ 구성원 컴퓨터의 도우미 → 그 컴퓨터에 닫기 · 
   assert.deepEqual([log.central.length, log.queued.length], [0, 0], "구성원 컴퓨터의 세션인데 중앙 대기 줄을 읽거나 중앙에서 껐다");
 });
 
-await t("H3 목록에 없다 → gone(닫기 0) · 방금 맡긴 세션이면 just-sent", async () => {
-  const a = fake({ live: [] });
+await t("H3 목록에 없다 — 확답이 있을 때만 gone · 확답이 없으면 unseen · 방금 맡긴 세션이면 just-sent", async () => {
+  const a = fake({ live: [], gone: { "box-h": true } });
   assert.deepEqual(await closeHelperSession("u1", "box-h", "done", a.deps, { key: "t1|u1" }), { id: "box-h", closed: false, why: "gone" });
   assert.deepEqual([a.log.central.length, a.log.state.length], [0, 0]);
+  //  목록이 잠깐 비었을 뿐일 수 있다 — «없다» 는 확답이 없으면 이미 멈췄다고 말하지 않는다
+  for (const f of [fake({ live: [], gone: { "box-h": null } }), fake({ live: [], gone: { "box-h": false } }), fake({ live: [], goneThrows: true })]) {
+    assert.deepEqual(await closeHelperSession("u1", "box-h", "done", f.deps, { key: "t1|u1" }), { id: "box-h", closed: false, why: "unseen" },
+      "★ 목록에 안 보일 뿐인 세션을 «이미 멈췄다» 로 돌려준다");
+    assert.equal(f.log.central.length, 0);
+  }
   const b = fake({ live: [], sent: { "box-h": NOW - 3_000 } });
   assert.equal((await closeHelperSession("u1", "box-h", "done", b.deps, { key: "t1|u1" })).why, "just-sent", "★ 방금 새로 연 세션을 «이미 멈춘 세션» 으로 읽는다");
 });
@@ -287,6 +315,46 @@ await t("H8 ★ 처음 설정의 정리 지시(2턴)가 이 세션으로 올 참
   assert.equal(secondTurnBound({ ...w, done_at: new Date(NOW - DAY).toISOString() }, "box-h", NOW, DAY), true);
   assert.equal(secondTurnBound({ ...w, done_at: "언젠가" }, "box-h", NOW, DAY), false, "끝낸 때를 못 읽는데 붙든다");
   assert.deepEqual([secondTurnBound(null, "box-h", NOW, DAY), secondTurnBound(undefined, "box-h", NOW, DAY)], [false, false]);
+});
+
+await t("H9 ★ 넘김 대기(실제 기억) — «아직 하는 중» 으로 돌아온 세션은 N분이 지나도 안 닫는다 · done 이면 닫힌다 · 상한이 지나면 닫힌다", async () => {
+  //  AI 는 50초 기다린 뒤 다시 부르지 않고 턴을 끝냈다 — 세션은 쉬는 중이고 열린 물음도 없다. 단추는 사람 화면에 떠 있다.
+  const live = [central(row("box-h", "u1", QUIET + 600)), central(row("box-other", "u1", QUIET + 600))];
+  const real = (f: ReturnType<typeof fake>): Partial<HelperCloseDeps> => { const d: Partial<HelperCloseDeps> = { ...f.deps }; delete d.handoffWaiting; return d; };
+  const call = (out: unknown, at: number) => beginHandoffCall("", "box-h", "", at - 50_000)(out, at);
+  call({ tab: "1", done: false, waiting: true }, NOW - 11 * 60_000);
+  const a = fake({ live });
+  for (const mode of ["idle", "done"] as const) {
+    const r = await closeHelperSession("u1", "box-h", mode, real(a), { key: "|u1" });
+    assert.deepEqual([r.closed, r.why], [false, "handoff"], `★ 사람이 로그인하는 중인데 닫았다(${mode})`);
+  }
+  assert.deepEqual([a.log.central.length, a.log.state.length], [0, 0], "넘김 대기 중인데 닫았거나 장부까지 읽었다");
+  //  다른 세션에는 표시가 서지 않는다
+  assert.equal((await closeHelperSession("u1", "box-other", "idle", real(a), { key: "|u1" })).closed, true, "다른 세션의 넘김 대기로 이 세션을 붙든다");
+  //  상한 1ms 전 — 아직 붙든다 / 상한 — 힘을 잃는다
+  const waitedAt = NOW - 11 * 60_000;
+  const near = fake({ live: [central(row("box-h", "u1", 2 * 3600, { lastActive: Math.floor((waitedAt - 2 * 3600_000) / 1000) }))], now: waitedAt + HANDOFF_WAIT_MAX_MS - 1 });
+  assert.equal((await closeHelperSession("u1", "box-h", "idle", real(near), { key: "|u1" })).why, "handoff");
+  const late = fake({ live: [central(row("box-h", "u1", 2 * 3600, { lastActive: Math.floor((waitedAt - 2 * 3600_000) / 1000) }))], now: waitedAt + HANDOFF_WAIT_MAX_MS });
+  assert.equal((await closeHelperSession("u1", "box-h", "idle", real(late), { key: "|u1" })).closed, true, "★ 상한이 지났는데 넘김 대기 표시가 도우미를 붙든다");
+  assert.equal(HANDOFF_WAIT_MAX_MS, 60 * 60_000);
+  //  사람이 [완료] 를 눌러 done 으로 끝났다 — 표시가 지워지고 다시 닫힐 수 있다
+  resetHandoffWait();
+  call({ tab: "1", done: false, waiting: true }, NOW - 11 * 60_000);
+  call({ tab: "1", done: true }, NOW - 10 * 60_000 - 5_000);
+  const b = fake({ live: [central(row("box-h", "u1", QUIET + 5))] });
+  assert.equal((await closeHelperSession("u1", "box-h", "idle", real(b), { key: "|u1" })).closed, true, "★ 넘김이 끝났는데 표시가 남아 닫히지 않는다");
+});
+
+await t("H10 판정 재료를 읽다 던지면 unknown — 던지지 않는다 · 닫기 0", async () => {
+  const live = [central(row("box-h", "u1", QUIET + 60))];
+  for (const f of [fake({ live, stateThrows: ["box-h"] }), fake({ live, asksThrows: true }), fake({ live, queuedThrows: true })]) {
+    const r = await closeHelperSession("u1", "box-h", "idle", f.deps, { key: "t1|u1" });
+    assert.deepEqual([r.closed, r.why, f.log.central.length], [false, "unknown", 0], "★ 재료를 못 읽었는데 던지거나 닫았다");
+  }
+  //  목록을 직접 읽는 길(문)에서 목록이 던져도 같다
+  const l = fake({ listThrows: true });
+  assert.deepEqual(await closeHelperSession("u1", "box-h", "done", l.deps, { key: "t1|u1" }), { id: "box-h", closed: false, why: "unknown" });
 });
 
 // ── 내 도우미 닫기(문) ────────────────────────────────────────────────────────────────────────────
@@ -391,6 +459,24 @@ await t("S5 한 판 상한 · S6 방금 맡긴 도우미 · S7 기록을 못 읽
   assert.equal(busy.log.helperIds.length, 0, "조용한 세션이 없는데 도우미 기록을 읽었다");
 });
 
+await t("S10 ★ 넘김 대기 중인 도우미는 정비가 닫지 않는다 · 문도 닫지 않는다", async () => {
+  const live = [central(row("box-wait", "u1", 86_400)), central(row("box-free", "u1", 86_400))];
+  const { deps, log } = fake({ live, helpers: { u1: ["box-wait", "box-free"] }, handoff: ["box-wait"] });
+  const r = await sweepConnectHelperIdle(deps);
+  assert.deepEqual([r.closed, log.central], [["box-free"], ["box-free"]], "★ 사람이 로그인하는 중인 도우미를 정비가 닫았다");
+  assert.equal(r.quiet, 1, "넘김 대기 세션은 값싼 거르기에서 빠진다(DB 를 읽지 않는다)");
+  const door = fake({ live: [central(row("box-wait", "u1", 86_400))], helpers: { u1: ["box-wait"] }, handoff: ["box-wait"] });
+  const m = await closeMyHelper("u1", "box-wait", door.deps, "t1|u1");
+  assert.deepEqual([m.closed, m.why, door.log.central.length], [false, "handoff", 0], "★ 문이 넘김 대기 중인 도우미를 닫았다");
+});
+
+await t("S11 한 세션의 판정이 던져도 그 판의 남은 후보는 닫는다", async () => {
+  const live = [central(row("box-bad", "u1", 86_400)), central(row("box-ok", "u2", 86_400))];
+  const { deps, log } = fake({ live, helpers: { u1: ["box-bad"], u2: ["box-ok"] }, stateThrows: ["box-bad"] });
+  const r = await sweepConnectHelperIdle(deps);
+  assert.deepEqual([r.closed, log.central, r.kept.unknown], [["box-ok"], ["box-ok"], 1], "★ 한 세션의 실패로 남은 후보를 건너뛰었다");
+});
+
 // ── 배선 ──────────────────────────────────────────────────────────────────────────────────────────
 
 await t("W1 요청 정비표에 올라 있다 — 테넌트 · 1분 · 하우스키핑 표시(매니지드는 이 표가, 셀프호스트는 하우스키핑이 같은 정의로 돈다)", () => {
@@ -417,6 +503,12 @@ await t("W2 실제 닫기 = 보관(reclaim · 안 본 결과 없음) · W3 목�
   //  닫는 대상은 기록의 id 뿐 — 이름으로 가르는 코드가 없다
   assert.doesNotMatch(src.replace(/^\s*(\/\/|\*|\/\*).*$/gm, ""), /CONNECT_HELPER_LABEL|\.label\b/, "이름으로 도우미를 가른다");
   assert.ok(HELPER_IDS_MEMO_MS < HELPER_QUIET_MIN * 60_000, "기록 기억이 조용함 시계보다 길면 새 도우미를 놓친다");
+  //  넘김 대기는 서버의 browser_handoff 가 적은 기억을 같은 열쇠(워크스페이스)로 읽는다 · «없다» 확답은 말 넣기 통로와 같은 재료
+  assert.match(src, /handoffWaiting: \(id, nowMs\) => handoffWaiting\(tenantKey\(\), id, nowMs\)/, "실제 의존이 넘김 대기 기억을 안 읽는다");
+  assert.match(src, /sessionGoneVerdict\(id\)/);
+  assert.match(src, /reg\.nodeRpc<boolean>\(pc, "gone", \{ id \}\)/);
+  const browser = readFileSync(new URL("../../src/capabilities/browser.ts", import.meta.url), "utf8");
+  assert.match(browser, /beginHandoffCall\(String\(currentTenant\(\)\?\.id \?\? ""\), ctx\.session,/, "browser_handoff 가 넘김 대기를 같은 열쇠로 적지 않는다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
