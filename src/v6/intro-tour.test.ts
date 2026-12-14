@@ -167,8 +167,8 @@ test("W2 · W3 화면 배선", () => {
   const main = readFileSync("web/v2/main.ts", "utf8");
   const at = main.indexOf("} else if (page === 'welcome') {");
   const blk = main.slice(at, main.indexOf("} else if (page === 'p'", at));
-  const hub = blk.indexOf("renderConnectHub(hubHost"), intro = blk.indexOf("void maybeOpenIntroTour();"), legacy = blk.indexOf("renderOnboarding(host");
-  assert.ok(hub > 0 && intro > hub && legacy > intro, "가져오기 페이지를 세운 뒤에 띄우지 않는다 · 또는 종전 처음 설정에도 띄운다");
+  const hub = blk.indexOf("renderConnectHub(hubHost"), intro = blk.indexOf("void maybeOpenIntroTour();");
+  assert.ok(hub > 0 && intro > hub, "가져오기 페이지를 세운 뒤에 띄우지 않는다");
   const tour = readFileSync("web/v2/intro-tour.ts", "utf8");
   assert.match(tour, /JSON\.stringify\(\{ intro_seen: true \}\)/, "끝까지 넘겨도 표식을 남기지 않는다");
   assert.match(tour, /const finishLabel = o\.finishLabel \|\| '연결 시작하기';/);

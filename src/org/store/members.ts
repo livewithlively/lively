@@ -423,7 +423,7 @@ export async function setLivWelcomeProgress(id: string, progress: LivWelcomeProg
   //  ⚠ #2232 — 여기서 미룸(welcome_deferred_at)을 지우면 안 된다(한 번 그렇게 썼다가 실측으로 잡았다).
   //   [나중에 할게요] 는 «미룸 표식 POST» 와 «나가면서 밀리는 진행 flush» 를 거의 동시에 보내는데, 순서가
   //   뒤집히면 방금 찍은 미룸이 그 자리에서 지워져 다음 입장에 또 끌려간다. 미룸을 푸는 자리는 **사람이
-  //   처음 설정 화면을 다시 연 순간**이다(web/v2/onboarding.ts clearWelcomeDeferred) — 그건 나가기보다
+  //   처음 설정 화면을 다시 연 순간**이다(web/v2/welcome-state.ts clearWelcomeDeferred) — 그건 나가기보다
   //   한참 앞서 일어나므로 경합이 없다.
   return await writeLivProfile(id, next as unknown as Record<string, unknown>);
 }

@@ -1,32 +1,30 @@
 #!/usr/bin/env node
-// 처음 설정 «AI 연결» 장면 — 서버 계정 준비(격리 박스)를 기다리는 흐름 (#4970, 런타임).
+// AI 계정 줄(onboarding-ai.ts mountAiList — 가져오기 화면이 쓴다) — 서버 계정 준비(격리 박스)를 기다리는 흐름 (#4970, 런타임).
+//  (#6207) 옛 처음 설정 화면(장면 넘기기)을 걷어 줄 부품을 직접 세워 잰다. 장면 차례를 재던 행(Q0)은 화면과 함께 뺐다.
 //
 //  왜: 격리 박스에서 그 사람의 서버 계정(box_<사람>)이 다 만들어지기 전에 목록을 그리면 챗GPT·그록이 «이 서버 공용 계정» 으로
 //   보이고([연결]이 거짓 물음을 띄운다) 로그인은 깔리는 중인 codex 를 «없음» 으로 만난다(격리 리뷰 2026-10-23). 장면은 서버에 준비를
 //   묻고(POST /api/ui/me/ai-login/prepare → state), 준비 중이면 안내만 보이며 4초마다 다시 묻고, 다 되면 그린다.
 //
 //  엣지 표(행마다 단언):
-//   Q1  준비 중 → 안내만 · 목록 안 그림 · 계정 목록도 안 묻는다 · [다음] 꺼짐 · «PC에서 쓰는 AI로» 살아 있음 · 첫 물음은 retry 아님
+//   Q1  준비 중 → 안내만 · 목록 안 그림 · 계정 목록도 안 묻는다 · «연결됨» 아님 · 첫 물음은 retry 아님
 //   Q2  4초 뒤 다시 묻는다 · 아직 준비 중이면 그대로
 //   Q3  준비 중을 본 뒤 한 번 못 물으면(500 — 배포 중) 그리지 않고 다시 묻는다
 //   Q4  ready → 넷을 그린다 · 그 뒤엔 더 묻지 않는다
 //   Q5  failed → 안내 + «다시 해 보기» · 묻기 멈춤 · 누르면 retry:true · 그 뒤 준비 중 → ready 면 그린다
 //   Q6  옛 서버(prepare 404) → 곧바로 그린다(처음 설정이 막히면 안 된다)
-//   Q7  준비 중에 장면을 떠나면(PC 경로) 묻기를 멈춘다 — 이미 걸어 둔 다음 묻기도 나가지 않는다(종전엔 한 번 더 나갔다)
-//   Q0  (#5031) 처음부터 열어도 인사·이름 장면은 계정 준비를 묻지 않는다(종전 #4970 은 인사 장면에서 미리 만들어 PC 길을 고를 사람도 치렀다) ·
-//       AI 장면이 한 번 묻는다 — **묻기만**(start:false).
+//   Q7  준비 중에 화면을 떠나면 묻기를 멈춘다 — 이미 걸어 둔 다음 묻기도 나가지 않는다(종전엔 한 번 더 나갔다)
 //   Q1~Q7 의 장면 물음도 전부 start:false(묻기만) — 만들기는 사람이 [연결]을 누를 때다.
 //   Q8  계정 없음(absent · 줄 pending) → 곧바로 넷 · 줄마다 [연결] · «공용» 문구 없음 · [다음] 꺼짐 · 만들기 물음(start:true) 0
 //   Q9  Q8 에서 한 줄 [연결] → start:true 1회 · «만들고 있어요» 안내 · 다른 [연결] 막힘 · 묻기(start:false)로 기다림 → ready → 목록 다시 읽음 →
 //       **그 AI** 의 로그인 시작(ai-login/start harness=그 줄)
 //   Q10 [연결] → failed → 실패 안내 + «다시 해 보기» · 로그인 시작 0 · 누르면 retry:true → ready → 그 AI 로그인 시작
-//   Q11 계정 없음에서 «PC에서 쓰는 AI로» → 만들기 물음(start:true) 0
+//   Q11 계정 없음에서 아무것도 안 누르고 떠남 → 만들기 물음(start:true) 0
 //   Q12 옛 서버(줄에 pending 없음) → [연결]이 곧바로 로그인 시작(만들기 물음 없음)
 //   Q13 ★ [연결]의 첫 요청이 못 물으면(500 — 배포 중) 시작을 다시 부탁한다(start:true) → preparing → ready → 그 AI 로그인 (격리 리뷰: 종전엔
 //       묻기만 되풀이하며 «만들고 있어요» 에 갇혔다)
 //   Q14 서버가 계속 «absent»(시작이 안 됨)면 갇히지 않는다 — 몇 번 뒤 «시작하지 못했어요» + 다시 해 보기 · 로그인 0 · [연결] 다시 살아남
-//  fail-first(2026-10-23): `SRC_ROOT=<옛 트리>`(web/ · public/styles 가 있는 곳)로 옛 코드를 물린다 — 88fb373c4(v0.1.379)는 Q7 만
-//   빨갛다(«떠난 뒤에도 1번 더 물었다»), 그 전 판(v0.1.378)은 AI 장면 자체가 없어 장면이 죽는다. 크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
+//  크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -37,9 +35,9 @@ const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 처음 설정 AI 장면 준비 흐름 런타임 검증 미실행"); process.exit(0); }
 
-const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
+const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", "57-connect-hub.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 const bundle = buildSync({
-  stdin: { contents: "export { renderOnboarding } from './web/v2/onboarding.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: "export { mountAiList } from './web/v2/onboarding-ai.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "OB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -91,18 +89,20 @@ async function PAGE_MAIN() {
   localStorage.setItem("lively_ui_token", "t");
   const OB = (new Function(document.getElementById("src").textContent + "\n;return OB;"))();
   const mount = () => {
-    sessionStorage.setItem("lively-ob-v2", JSON.stringify({ scene: "ai", name: "민", nameSet: true, trail: ["intro", "name"], viaPc: false }));
     const old = document.getElementById("root"); const host = document.createElement("div"); host.id = "root"; old.replaceWith(host);
-    OB.renderOnboarding(host, {});
+    const list = document.createElement("div"); list.id = "aiList"; host.append(list);
+    OB.mountAiList(list, {
+      alive: () => list.isConnected, noneText: "연결할 AI 가 없어요",
+      esc: (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+      onRows: (ready) => { host.dataset.ready = ready ? "1" : "0"; }, onEmpty: () => {},
+    });
     return host;
   };
   const view = (host) => ({
     rows: host.querySelectorAll(".ob-ai-item").length,
     text: (host.querySelector("#aiList")?.innerText || "").replace(/\s+/g, " ").slice(0, 90),
-    next: host.querySelector("#aiNext")?.disabled === true,
-    pc: !!host.querySelector("#aiPc"),
+    ready: host.dataset.ready === "1",
     retry: !!host.querySelector("#aiList .ob-ai-retry"),
-    scene: host.dataset.scene || "",
   });
   const n = () => calls.prepare.length;
   const starts = () => calls.prepare.filter((c) => c.start).length;
@@ -152,39 +152,11 @@ async function PAGE_MAIN() {
   PREP = []; PREP_DEFAULT = "preparing";
   host = mount();
   await sleep(500);
-  host.querySelector("#aiPc").click();
+  host.querySelector("#aiList").remove();
   await sleep(300);
   R.q7 = { asksAtLeave: n() };
   await sleep(9000);
   R.q7 = { ...R.q7, ...view(host), asksLater: n() };
-
-  //  Q0 — 처음부터 연다(탭에 남은 자리 없음 · 서버도 없음) → 인사 → 이름 → AI
-  const mountFresh = () => {
-    sessionStorage.removeItem("lively-ob-v2");
-    const old = document.getElementById("root"); const h = document.createElement("div"); h.id = "root"; old.replaceWith(h);
-    OB.renderOnboarding(h, {});
-    return h;
-  };
-  calls.prepare = []; calls.accounts = 0;
-  PREP = []; PREP_DEFAULT = "ready";
-  host = mountFresh();
-  await sleep(600);
-  R.q0a = { intro: !!host.querySelector("#introGo"), asks: n(), accounts: calls.accounts };
-  host.querySelector("#introGo")?.click();
-  await sleep(300);
-  R.q0b = { name: !!host.querySelector("#nameIn"), asks: n() };
-  const nameIn = host.querySelector("#nameIn");
-  if (nameIn) nameIn.value = "민";
-  host.querySelector("#nameGo")?.click();
-  await sleep(300);
-  //  (#5060) 이름 다음은 — 윈도우·맥 브라우저면 «앱으로 이어 하기»(웹에서 계속), 그다음 파일 올리기(올릴 것 없음). 둘 다 계정 준비를 묻지 않는다.
-  R.q0app = { asks: n() };
-  host.querySelector("#appWeb")?.click();
-  await sleep(300);
-  R.q0u = { upload: !!host.querySelector("#upDrop"), asks: n() };
-  host.querySelector("#upSkip")?.click();
-  await sleep(900);
-  R.q0c = { ...view(host), ai: !!host.querySelector("#aiList"), asks: n(), starts: starts() };
 
   //  Q8·Q9 — 계정 없음 → 곧바로 그림 → 한 줄 [연결] → 만들기 → 기다림 → ready → 그 AI 로그인
   calls.prepare = []; calls.accounts = 0; calls.login = [];
@@ -214,14 +186,14 @@ async function PAGE_MAIN() {
   await sleep(1200);
   R.q10b = { lastRetry: calls.prepare.length ? calls.prepare[calls.prepare.length - 1].retry : null, login: calls.login.slice() };
 
-  //  Q11 — 계정 없음 → PC 길
+  //  Q11 — 계정 없음 → 안 누르고 떠남
   calls.prepare = []; calls.accounts = 0; calls.login = [];
   PREP = ["absent"]; ACC_PENDING = true;
   host = mount();
   await sleep(600);
-  host.querySelector("#aiPc")?.click();
+  host.querySelector("#aiList").remove();
   await sleep(1500);
-  R.q11 = { asks: n(), starts: starts(), scene: host.dataset.scene || "" };
+  R.q11 = { asks: n(), starts: starts() };
 
   //  Q13 — [연결]의 첫 요청이 500 → 다시 시작 부탁 → preparing → ready → 그 AI 로그인
   calls.prepare = []; calls.accounts = 0; calls.login = [];
@@ -272,12 +244,11 @@ let pass = 0;
 const t = (name, fn) => { fn(); pass++; console.log(`ok  ${name}`); };
 const PREPARING = /개인 계정을 준비하고 있어요/;
 
-t("Q1 준비 중 → 안내만 · 목록·계정 목록 안 묻기 · [다음] 꺼짐 · PC 링크 · 첫 물음은 retry 아님", () => {
+t("Q1 준비 중 → 안내만 · 목록·계정 목록 안 묻기 · «연결됨» 아님 · 첫 물음은 retry 아님", () => {
   assert.match(R.q1.text, PREPARING, `준비 안내가 없다: ${R.q1.text}`);
   assert.equal(R.q1.rows, 0, "★ 준비 중인데 목록을 그렸다(«이 서버 공용 계정» 거짓 문구)");
   assert.equal(R.q1.accounts, 0, "준비 중인데 계정 목록을 물었다");
-  assert.equal(R.q1.next, true, "[다음] 이 켜져 있다");
-  assert.equal(R.q1.pc, true, "«PC에서 쓰는 AI로» 가 없다 — 준비 중에도 다른 길이 있어야 한다");
+  assert.equal(R.q1.ready, false, "준비 중인데 «연결됨» 으로 알렸다");
   assert.equal(R.q1.firstRetry, false, "첫 물음이 retry 다 — 실패 뒤 5분 막음을 사람 몰래 푼다");
   assert.equal(R.q1.starts, 0, "★ 장면을 열자마자 계정 만들기를 시작했다(start:true) — PC 길을 고를 사람도 치른다");
 });
@@ -310,29 +281,14 @@ t("Q6 옛 서버(prepare 404) → 곧바로 그린다", () => {
   assert.equal(R.q6.rows, 4, `옛 서버에서 처음 설정이 막혔다: ${JSON.stringify(R.q6)}`);
 });
 t("Q7 준비 중에 장면을 떠나면 묻기를 멈춘다 — 걸어 둔 다음 묻기도 나가지 않는다", () => {
-  assert.notEqual(R.q7.scene, "ai", "배선 — 장면을 안 떠났다");
   assert.ok(R.q7.asksAtLeave >= 1, "배선 — 떠나기 전에 한 번도 안 물었다");
   assert.equal(R.q7.asksLater, R.q7.asksAtLeave, `★ 장면을 떠난 뒤에도 ${R.q7.asksLater - R.q7.asksAtLeave}번 더 물었다`);
-});
-t("Q0 ★ 처음부터 열어도 인사·이름 장면은 계정 준비를 묻지 않는다 · AI 장면이 한 번 묻는다(묻기만) · 그린다", () => {
-  assert.equal(R.q0a.intro, true, "배선 — 인사 장면이 아니다");
-  assert.equal(R.q0a.asks, 0, `★ 인사 장면에서 계정 준비를 물었다(${R.q0a.asks}) — PC 길을 고를 사람도 계정을 치른다`);
-  assert.equal(R.q0a.accounts, 0, "인사 장면에서 계정 목록을 물었다");
-  assert.equal(R.q0b.name, true, "배선 — 이름 장면이 아니다");
-  assert.equal(R.q0b.asks, 0, "이름 장면에서 계정 준비를 물었다");
-  assert.equal(R.q0app.asks, 0, "앱 장면에서 계정 준비를 물었다");
-  assert.equal(R.q0u.upload, true, "배선 — 이름(·앱 장면) 다음이 파일 올리기 장면이 아니다(#5060)");
-  assert.equal(R.q0u.asks, 0, "파일 올리기 장면에서 계정 준비를 물었다");
-  assert.equal(R.q0c.ai, true, "배선 — AI 장면이 아니다");
-  assert.equal(R.q0c.asks, 1, `AI 장면이 묻지 않았다(${R.q0c.asks})`);
-  assert.equal(R.q0c.starts, 0, "AI 장면이 열자마자 만들기를 시작했다");
-  assert.equal(R.q0c.rows, 4, `ready 인데 넷을 안 그렸다: ${JSON.stringify(R.q0c)}`);
 });
 t("Q8 ★ 계정 없음 → 곧바로 넷 · 줄마다 [연결] · «공용» 문구 없음 · [다음] 꺼짐 · 만들기 0", () => {
   assert.equal(R.q8.rows, 4, `★ 계정이 없다고 목록을 안 그렸다(준비를 기다린다): ${JSON.stringify(R.q8)}`);
   assert.equal(R.q8.goOn, 4, "줄의 [연결]이 다 살아 있지 않다");
   assert.equal(R.q8.shared, false, "«이 서버 공용 계정» 문구가 보인다");
-  assert.equal(R.q8.next, true, "[다음] 이 켜져 있다");
+  assert.equal(R.q8.ready, false, "로그인한 AI 가 없는데 «연결됨» 으로 알렸다");
   assert.equal(R.q8.starts, 0, "★ 아무것도 안 눌렀는데 계정 만들기를 시작했다");
 });
 t("Q9 ★ 한 줄 [연결] → 만들기 1회 · 안내 · 다른 [연결] 막힘 → ready → 그 AI 로그인 시작", () => {
@@ -354,9 +310,8 @@ t("Q10 [연결] → failed → 실패 안내 + 다시 해 보기 · 로그인 0 
   assert.equal(R.q10b.lastRetry, true, "★ «다시 해 보기» 가 retry:true 를 안 보낸다");
   assert.deepEqual(R.q10b.login, ["codex"], `다시 해 본 뒤 그 AI 로그인을 잇지 않았다: ${JSON.stringify(R.q10b.login)}`);
 });
-t("Q11 ★ 계정 없음 → PC 길 → 계정 만들기 0", () => {
-  assert.notEqual(R.q11.scene, "ai", "배선 — 장면을 안 떠났다");
-  assert.ok(R.q11.asks >= 1, "배선 — AI 장면이 묻지 않았다");
+t("Q11 ★ 계정 없음 → 안 누르고 떠남 → 계정 만들기 0", () => {
+  assert.ok(R.q11.asks >= 1, "배선 — 줄이 묻지 않았다");
   assert.equal(R.q11.starts, 0, "★ PC 길을 골랐는데 계정 만들기를 시작했다");
 });
 t("Q13 ★ 첫 요청이 못 물어도(500) 시작을 다시 부탁한다 → ready → 그 AI 로그인", () => {

@@ -41,7 +41,7 @@ export function sideOwnerOf(ak: string, page = ''): SideOwner {
   //  #5568 — 지난 세션 · 휴지통은 앱이 됐다(상민님 2026-11-16 «모두 앱 안에 넣고 사이드바에선 지워»). 종전엔 구역 발치 도크가 여는 화면이라 구역 목록이 그대로 섰다.
   //   앱의 기본은 «사이드바 없음» 이라(위) 아래 'none' 으로 떨어진다 — 외부 앱 연결과 같다.
   if (isSessionScreen(ak) || DOOR[ak]) return 'section';
-  //  'app:' — 앱 인스턴스(#/i/…)와 크게 보기(#/full/…)는 앱이 화면 가득. 처음 설정(#/welcome)은 제 단계에서 사이드바를 여닫고(ob-bare),
+  //  'app:' — 앱 인스턴스(#/i/…)와 크게 보기(#/full/…)는 앱이 화면 가득. 처음 설정(#/welcome)은 가져오기 셸(ob-import)로 선다,
   //   모르는 주소는 셸이 홈을 그린다 — 둘 다 구역 그대로.
   if (ak === 'app:' || ak === '') return page === 'i' || page === 'full' ? 'none' : 'section';
   return 'none';
