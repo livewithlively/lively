@@ -29,7 +29,7 @@
 //  H1 ★ ChatGPT 길 칸 — 머리 «ChatGPT 앱» · 맡길 길이 있으면 [ChatGPT 로 연결](주) + [ChatGPT 에서 직접 열기 ↗](서버가 준 주소) + [다시 확인]
 //  H2 ★ [ChatGPT 로 연결] · [ChatGPT 로 다시 연결] 은 aiVia('chatgpt') 를 부른다 — 그 앱의 [연결](aiConnect)을 부르지 않는다
 //  H3 ★ 연결됨 칸에 «ChatGPT 로 모으기는 준비 중 … 수집은 아직 시작되지 않아요» 한 줄 · 연결 전 칸은 «연결은 지금 해 둘 수 있어요» · 꺼진 칸은 줄 없음
-//  H4 로그인부터(needs chatgpt_login) → [ChatGPT 로그인하기] 하나 · 꺼짐 → 단추 없음 · 웹(맡길 길 없음) → [ChatGPT 에서 연결 ↗] 가 주 단추
+//  H4 로그인부터(needs chatgpt_login) → [ChatGPT 로그인하기] + [다시 확인](로그인 뒤 다시 재야 카드가 풀린다) · 꺼짐 → 단추 없음 · 웹(맡길 길 없음) → [ChatGPT 에서 연결 ↗] 가 주 단추
 //  H5 주소가 없으면 링크를 세우지 않는다 · https 가 아닌 주소(javascript:)도 세우지 않는다
 //  H6 ★ ChatGPT 칸의 [다시 확인] 은 {provider:"chatgpt"} 로 묻고 건너뜀을 사람 말로 · Claude 칸의 [다시 확인] 은 종전대로 빈 본문
 //  H7 ★ Claude 칸은 종전 그대로(머리 «Claude 커넥터» · 상태 말 · 단추 · «준비 중» 줄 없음) · ChatGPT 칸에는 Claude 의 구성원 표가 서지 않는다
@@ -508,7 +508,7 @@ check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어�
   R.h2_via = same(h.via, ["chatgpt", "chatgpt"]) && h.claudeN === 0;
   R.h3_soon = f("linked").soon === SOON_ON && f("linked").st === "ChatGPT 에 Gmail 앱이 연결돼 있어요." && f("connect").soon === SOON_OFF && f("reconnect").soon === SOON_OFF
     && f("login").soon === SOON_OFF && f("off").soon === null && same(f("linked").btns, ["다시 확인"]);
-  R.h4_states = same(f("login").btns, ["ChatGPT 로그인하기"]) && same(f("off").btns, []) && same(f("web").btns, ["ChatGPT 에서 연결 ↗", "다시 확인"]) && same(f("web").primary, ["ChatGPT 에서 연결 ↗"])
+  R.h4_states = same(f("login").btns, ["ChatGPT 로그인하기", "다시 확인"]) && same(f("login").primary, ["ChatGPT 로그인하기"]) && same(f("off").btns, []) && same(f("web").btns, ["ChatGPT 에서 연결 ↗", "다시 확인"]) && same(f("web").primary, ["ChatGPT 에서 연결 ↗"])
     && f("web").bl === "내 ChatGPT 계정에 Gmail 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.";
   R.h5_url = same(f("noUrl").btns, ["ChatGPT 로 연결", "다시 확인"]) && same(f("noUrl").hrefs, []) && same(f("js").btns, ["다시 확인"]) && same(f("js").hrefs, []);
   R.h6_refresh = h.refreshBody === JSON.stringify({ provider: "chatgpt" }) && h.claudeRefreshBody === "{}" && h.skipToast === true && h.errToast === true;
@@ -519,7 +519,7 @@ check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어�
 check("h1_card", `H1 ★ ChatGPT 길 칸 — «ChatGPT 앱» · [ChatGPT 로 연결](주) · 서버가 준 주소의 직접 열기 · [다시 확인] — ${JSON.stringify(R.h && R.h.connect)}`);
 check("h2_via", `H2 ★ [ChatGPT 로 연결] 은 그 길을 맡기는 문(aiVia chatgpt)을 부르고, 그 앱의 [연결] 을 부르지 않는다 — ${JSON.stringify([R.h && R.h.via, R.h && R.h.claudeN])}`);
 check("h3_soon", `H3 ★ 연결됨이어도 «ChatGPT 로 모으기는 준비 중 · 수집은 아직 시작되지 않아요» · 연결 전은 «연결은 지금 해 둘 수 있어요» · 꺼진 칸은 줄 없음 — ${JSON.stringify(R.h && R.h.linked)}`);
-check("h4_states", `H4 로그인부터 → [ChatGPT 로그인하기] · 꺼짐 → 단추 없음 · 웹 → [ChatGPT 에서 연결 ↗] 가 주 단추 — ${JSON.stringify([R.h && R.h.login, R.h && R.h.web])}`);
+check("h4_states", `H4 로그인부터 → [ChatGPT 로그인하기] + [다시 확인] · 꺼짐 → 단추 없음 · 웹 → [ChatGPT 에서 연결 ↗] 가 주 단추 — ${JSON.stringify([R.h && R.h.login, R.h && R.h.web])}`);
 check("h5_url", `H5 주소가 없거나 https 가 아니면 링크를 세우지 않는다 — ${JSON.stringify([R.h && R.h.noUrl && R.h.noUrl.btns, R.h && R.h.js && R.h.js.btns])}`);
 check("h6_refresh", `H6 ★ ChatGPT 칸의 [다시 확인] 은 {provider:"chatgpt"} · 건너뜀 · 사유를 사람 말로 / Claude 칸은 빈 본문 그대로 — ${JSON.stringify([R.h && R.h.refreshBody, R.h && R.h.claudeRefreshBody, R.h && R.h.skipToast, R.h && R.h.errToast])}`);
 check("h7_claude", `H7 ★ Claude 칸은 종전 그대로 · ChatGPT 칸에 Claude 의 구성원 표가 서지 않는다 · «null» 없음 — ${JSON.stringify(R.h && R.h.claude)}`);
