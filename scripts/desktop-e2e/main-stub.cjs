@@ -66,7 +66,7 @@ if (process.versions.electron && process.type === "browser") {
   app.setLoginItemSettings = (s) => { write({ kind: "login-item", openAtLogin: !!(s && s.openAtLogin) }); };
 
   //  «이 컴퓨터» 다리 — 도구 설치 · 로그인 채널은 입출력을 통째로, 나머지는 이름과 걸린 시간만 적는다(상태 스냅샷은 크고 잦다).
-  const FULL = /^lively-web:computer:(ai-tool|ai-login|setup-apply)/;
+  const FULL = /^lively-web:computer:(ai-tool|ai-login|ai-pc-login|setup-apply)/;   // (#6237) ai-pc-login — [연결] 이 이 PC 에 로그인한다
   //  부른 차례 번호 — 답은 끝난 차례로 적히므로(늦게 부른 «작업 중» 이 먼저 끝날 수 있다) 시험이 시작 줄과 번호로 짝짓는다.
   let seq = 0;
   const handle = ipcMain.handle.bind(ipcMain);
