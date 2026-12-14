@@ -17,6 +17,13 @@
 .v2-mtabs { display: none; }
 .v2-mws, .v2-mbar-bell, .v2-mbar-apps { display: none !important; }
 .v2-phone-home-recents, .v2-phone-home-run-toggle, .v2-phone-home-pulse, .v2-phone-dock { display: none; }
+
+@font-face {
+  font-family: "Lively Hangul Fallback";
+  src: url('../fonts/D2Coding.woff2') format('woff2');
+  font-display: swap;
+  unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7FF;
+}
 /* 창 맨 윗줄로 옮긴 [타임라인](web/v2/main.ts) — 데스크톱(>900)은 제 단추(.v2-tl-btn)가 있으니 숨긴다. */
 @media (min-width: 901px) { #v2-root.has-topbar > .v2-topbar > .v2-mbar-aside { display: none; } }
 /* 좁은 폭(≤900) 공통 — [타임라인] 은 맨 윗줄 오른쪽 끝, 둘째 바는 서지 않는다(단추가 없으니 43-v2-topbar-search 의 :has 규칙이 접는다). */
@@ -60,6 +67,7 @@
     --gi-c-agent: var(--phone-accent-text);
     --gi-c-link: var(--phone-accent-text);
     --gi-c-lock: var(--phone-accent-text);
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
   html[data-theme="dark"] #v2-root {
     --phone-accent: #3dbd97;
@@ -224,7 +232,7 @@
      아래 여백 clamp(40px,14vh,130px) 도 폰에선 93px 을 그냥 먹었다. 위에서부터 쌓고, 넘치면 판(.v2-tabpane)이 굴린다. */
   .v2-home { flex: 1 0 auto; padding: 12px 16px 16px; }
   .v2-home-launch { justify-content: flex-start; padding: clamp(14px, 3.1dvh, 27px) 20px 18px; }
-  .v2-home-launch .v2-h1 { margin-top: 5px; font-size: clamp(21px, 6.6vw, 28px); line-height: 1.16; letter-spacing: -.052em; }
+  .v2-home-launch .v2-h1 { margin-top: 5px; font-size: clamp(21px, 6.6vw, 28px); line-height: 1.16; letter-spacing: -.052em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .v2-home-launch .v2-home-sub, .v2-home-eyebrow > :is(.st, .sep) { display: none; }
   /* 「프로젝트」·「선행」 두 칸은 폰에서 **나란히 한 줄**(#5615) — 세로로 두 줄이면 시키는 칸이 화면 가운데 아래로 밀려 첫 화면의
      주인공(시키는 칸)보다 비워 둬도 되는 칸이 먼저 읽혔다. 칸 안 안내문은 말줄임. */
