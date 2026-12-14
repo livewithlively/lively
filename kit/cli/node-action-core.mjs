@@ -60,6 +60,17 @@ export function defaultThresholds(totalBytes) {
 }
 
 /**
+ * (순수) 쉬는 기간 기본값 — 그 회차의 남은 공간으로 정한다(#6183 · 대표 2026-12-15 «3일 너무 보수적»):
+ *  시작 기준 아래면 1일, 그 절반 아래(심각)면 6시간, 압박이 없으면 3일(자동이면 어차피 아무것도 안 한다 — 미리보기용).
+ *  지우는 것은 다시 만들 수 있는 산출물뿐이라 디스크가 찰수록 더 최근 것까지 내준다. 작업 중 워크트리는 기간과 상관없이 늘 남는다.
+ */
+export function idleDaysFor(freeBytes, pressureFreeBytes) {
+  const f = Number(freeBytes), p = Number(pressureFreeBytes);
+  if (!Number.isFinite(f) || !Number.isFinite(p) || !(f < p)) return 3;
+  return f < p / 2 ? 0.25 : 1;
+}
+
+/**
  * (순수) 계약 v1 params 정규화. 모르는 값은 기본으로(실패하지 않는다) — 단 mode 는 셋 중 하나여야 하고,
  *  apply_plan 은 plan_task_id 가 있어야 한다(없으면 null = 거절).
  */
@@ -74,7 +85,8 @@ export function normalizeEvictParams(raw, totalBytes) {
   const pressureFreeBytes = gbOr(p.pressure_free_gb, def.pressureFreeBytes);
   const targetFreeBytes = Math.max(pressureFreeBytes, gbOr(p.target_free_gb, def.targetFreeBytes));
   const idle = Number(p.idle_days);
-  const idleDays = Number.isFinite(idle) && idle >= 1 && idle <= 365 ? idle : 3;
+  //  idleDays null = 정해 두지 않았다 — 회차마다 남은 공간으로 정한다(idleDaysFor). 정해 둔 값(1~365일)은 남은 공간과 상관없이 쓴다.
+  const idleDays = Number.isFinite(idle) && idle >= 1 && idle <= 365 ? idle : null;
   return { mode, planTaskId: mode === "apply_plan" ? planTaskId : null, pressureFreeBytes, targetFreeBytes, idleDays };
 }
 
@@ -317,12 +329,14 @@ export async function runStorageEvict(d) {
     if (!disk || !Number.isFinite(disk.freeBytes) || !Number.isFinite(disk.totalBytes)) return result({ ok: false, outcome: "disk_unknown" });
     const prm = normalizeEvictParams(d.params, disk.totalBytes);
     if (!prm) return result({ ok: false, outcome: "bad_params" });
+    const idleDays = prm.idleDays ?? idleDaysFor(disk.freeBytes, prm.pressureFreeBytes);
+    const idleHours = Math.round(idleDays * 24);
     const policy = prm.mode === "preview"
-      ? { force: true, idleDays: prm.idleDays }
-      : { pressureFreeBytes: prm.pressureFreeBytes, targetFreeBytes: prm.targetFreeBytes, idleDays: prm.idleDays, force: prm.mode === "apply_plan" };
+      ? { force: true, idleDays }
+      : { pressureFreeBytes: prm.pressureFreeBytes, targetFreeBytes: prm.targetFreeBytes, idleDays, force: prm.mode === "apply_plan" };
 
     //  압박부터(자동만) — 넉넉하면 아무것도 훑지 않는다.
-    if (prm.mode === "auto" && disk.freeBytes >= prm.pressureFreeBytes) return result({ outcome: "no_pressure" });
+    if (prm.mode === "auto" && disk.freeBytes >= prm.pressureFreeBytes) return result({ outcome: "no_pressure", idle_hours: idleHours });
     const need = prm.mode === "auto" ? Math.ceil(prm.targetFreeBytes - disk.freeBytes) : 0;
 
     //  스캔 캐시(자동만) — 직전 전수 스캔이 고른 게 없고 디스크가 거의 그대로면 6시간까지 다시 훑지 않는다(맥미니 1회 37초).
@@ -330,15 +344,16 @@ export async function runStorageEvict(d) {
     if (prm.mode === "auto") {
       const c = await fsp.readFile(cacheFile, "utf8").then((t) => JSON.parse(t)).catch(() => null);
       const ttl = (c?.skip_counts?.active ?? 0) > 0 ? SCAN_CACHE_ACTIVE_MAX_AGE_MS : SCAN_CACHE_MAX_AGE_MS;
-      if (c && c.picks === 0 && d.now() - c.at < ttl && Math.abs(disk.freeBytes - c.freeBytes) < SCAN_CACHE_DISK_DELTA) {
-        return result({ need_bytes: need, shortfall_bytes: need, skip_counts: c.skip_counts ?? emptySkip(), fresh_by: c.fresh_by ?? emptyFresh(), cached: true });
+      //  쉬는 기간이 바뀌었으면(남은 공간이 심각으로 내려가 1일 → 6시간) 디스크가 거의 그대로여도 다시 훑는다.
+      if (c && c.picks === 0 && c.idle_days === idleDays && d.now() - c.at < ttl && Math.abs(disk.freeBytes - c.freeBytes) < SCAN_CACHE_DISK_DELTA) {
+        return result({ need_bytes: need, shortfall_bytes: need, skip_counts: c.skip_counts ?? emptySkip(), fresh_by: c.fresh_by ?? emptyFresh(), cached: true, idle_hours: idleHours });
       }
     }
 
     let active;
     try { active = await withRealDirs(await d.collectActive()); } catch { return result({ outcome: "activity_unknown" }); }
 
-    const cutoff = d.now() - prm.idleDays * 86_400_000;
+    const cutoff = d.now() - idleDays * 86_400_000;
     const skip = emptySkip(), freshBy = emptyFresh();
     let picks = [];   // [{ worktree, root, rels:[{rel,bytes}], bytes, lastUsedMs }]
     let pickedBytes = 0, shortfall = 0;
@@ -389,7 +404,7 @@ export async function runStorageEvict(d) {
         v: NODE_ACTION_CONTRACT, created_at: d.now(), free_bytes: disk.freeBytes, total_bytes: disk.totalBytes,
         picks: picks.map((p) => ({ worktree: p.worktree, bytes: p.bytes, last_used: p.lastUsedMs, rels: p.rels })),
       }, null, 2));
-      return result({ picked_bytes: pickedBytes, skip_counts: skip, fresh_by: freshBy, picks: picks.length });
+      return result({ picked_bytes: pickedBytes, skip_counts: skip, fresh_by: freshBy, picks: picks.length, idle_hours: idleHours });
     }
 
     //  지우기 — 워크트리마다 **직전에** 다시 본다(작업 중인가 · 그 사이 쓰였나). 판정이 실패하면 그 자리에서 멈춘다.
@@ -433,14 +448,14 @@ export async function runStorageEvict(d) {
     await fsp.writeFile(path.join(d.runDir, "evicted.json"), JSON.stringify({ evicted }, null, 2));
     if (prm.mode === "auto") {
       const after = await d.disk().catch(() => null);
-      await fsp.writeFile(cacheFile, JSON.stringify({ at: d.now(), freeBytes: after?.freeBytes ?? disk.freeBytes, picks: picks.length, skip_counts: skip, fresh_by: freshBy })).catch(() => {});
+      await fsp.writeFile(cacheFile, JSON.stringify({ at: d.now(), freeBytes: after?.freeBytes ?? disk.freeBytes, picks: picks.length, skip_counts: skip, fresh_by: freshBy, idle_days: idleDays })).catch(() => {});
     }
     await pruneRuns(d.runsRoot).catch(() => {});
     return result({
       outcome: stoppedForActivity ? "activity_unknown" : "done",
       need_bytes: need, picked_bytes: pickedBytes, freed_bytes: freed,
       shortfall_bytes: prm.mode === "auto" ? Math.max(0, need - freed) : shortfall,
-      skip_counts: skip, fresh_by: freshBy,
+      skip_counts: skip, fresh_by: freshBy, idle_hours: idleHours,
     });
   } finally {
     await lock.release();

@@ -185,12 +185,40 @@ export function blockedWord(r: RouteIn, appReady: boolean | null): string | null
   return null;
 }
 
-/** 목록 한 줄 — 권하는 길 하나로 말과 단추 글을 정한다(서버가 고른 길을 바꾸지 않는다). */
+/**
+ * 목록 한 줄 — 권하는 길 하나로 말과 단추 글을 정한다(서버가 고른 길을 바꾸지 않는다).
+ *  ★ (#5999 · 2026-12-14 윤상민 «권고대로») 내가 꺼 둔 길이 있는데 권하는 길로는 **지금 할 것도 이어진 것도 없으면**(준비 중 · 관리자가 먼저 ·
+ *   길 없음) 그 줄은 «내가 꺼 둔 길» 을 말한다. 종전엔 구글에서 Claude 길을 끄면 줄이 «라이블리가 준비하고 있어요» 로 돌아가, 끈 사람이
+ *   자기가 끈 것인지 원래 안 되는 앱인지 가를 수 없었고 다시 켜는 자리(상세의 «더 보기»)도 찾지 못했다.
+ *   권하는 길이 이어져 있거나(모으는 중 · 연결됨 · 범위만 남음 · 수집은 관리자가 켬) 지금 연결할 수 있으면 종전 그대로다 — 그 길이 먼저다.
+ */
 export function rowView(a: ConnectAppIn): RowView {
   const routes = Array.isArray(a.routes) ? a.routes : null;
   if (a.error || !routes) return { word: '상태를 불러오지 못했어요', button: null, bucket: 'err', blockedNote: null };
+  const base = rowOfRecommended(a, routes);
+  const mine = routes.filter((x) => memberOffRoute(x));
+  if (base.bucket !== 'soon' || base.linked || !mine.length) return base.row;
+  //  앞의 막힌 길 줄에서 «내가 꺼 두었어요» 는 뺀다 — 윗줄이 이미 그 말이다.
+  const blockedNote = (a.blocked_before || [])
+    .map((j) => routes[j]).filter((x): x is RouteIn => !!x && !memberOffRoute(x))
+    .map((x) => blockedWord(x, a.app_ready)).filter((x): x is string => !!x)
+    .join(' · ') || null;
+  //  «다시 켜면 이어서 모아요» 는 모을 수 있는 길을 껐을 때만 참이다 — 아직 모으지 못하는 길(ChatGPT)만 껐으면 그 말을 뺀다(chatgptRowView 와 같은 말).
+  return mine.some((x) => routeCollects(x))
+    ? { blockedNote, ...offRow({ kind: 'ai', state: 'off', off_reason: 'member' } as RouteIn) }
+    : { blockedNote, word: '내가 꺼 둔 길이에요', button: '다시 켜기', bucket: 'soon' };
+}
+
+/** 권하는 길 하나의 줄. linked — 그 길로 이미 이어져 있다(«연결됨 — 수집은 관리자가 켜요» 는 묶음이 soon 이어도 이어진 것이다). */
+function rowOfRecommended(a: ConnectAppIn, routes: RouteIn[]): { row: RowView; bucket: RowBucket; linked: boolean } {
   const i = typeof a.recommended === 'number' ? a.recommended : -1;
   const r = i >= 0 && i < routes.length ? routes[i]! : null;
+  const row = rowOfRoute(a, routes, r);
+  const linked = !!r && r.state === 'ask_admin' && !(r.kind === 'app' && a.app_ready === false);
+  return { row, bucket: row.bucket, linked };
+}
+
+function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowView {
   if (!r) return { word: '연결할 길이 없어요', button: null, bucket: 'soon', blockedNote: null };
   const blockedNote = (a.blocked_before || [])
     .map((j) => routes[j]).filter((x): x is RouteIn => !!x)

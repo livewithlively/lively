@@ -12,7 +12,7 @@ import { evictJobId } from "./node-action-defaults.js";
 import { parseEvictThresholds, artifactReadAllowed } from "./node-action-jobs.js";
 import { evictRunnerParams } from "./actions/node-action.js";
 import { extractResult } from "../node/tasks.js";
-import { defaultThresholdsBytes } from "../node/node-storage-view.js";
+import { defaultThresholdsBytes, defaultThresholdsGb } from "../node/node-storage-view.js";
 
 const CAPS = ["runAction", actionCap("storage.evict", 1)];
 
@@ -166,5 +166,19 @@ test("[D1] 화면의 기본 기준 식 = 노드 러너의 식(10GB · 100GB · 1
     const a = defaultThresholdsBytes(total);
     const b = kit.defaultThresholds(total);
     assert.deepEqual({ p: a.pressureFreeBytes, t: a.targetFreeBytes }, { p: b.pressureFreeBytes, t: b.targetFreeBytes }, `total=${total}`);
+  }
+});
+
+//  I15(#6183) — 화면 기본값의 쉬는 기간은 고정 «3일» 이 아니다: 정해 두지 않으면 남은 공간으로(kit idleDaysFor).
+//   화면이 말하는 심각 선(critical_free_gb)이 kit 이 6시간으로 넘어가는 선과 같아야 한다.
+test("I15 화면 기본값 — idle_days null · 심각 선 = 시작 기준의 절반(kit idleDaysFor 와 같은 선)", async () => {
+  const kit = await import(pathToFileURL(path.resolve(import.meta.dirname, "../../kit/cli/node-action-core.mjs")).href);
+  for (const total of [245e9, 50e9, 2000e9]) {
+    const v = defaultThresholdsGb(total);
+    assert.equal(v.idle_days, null);
+    const p = kit.defaultThresholds(total).pressureFreeBytes;
+    assert.equal(v.critical_free_gb, Math.round(p / 2 / 1e9 * 10) / 10);
+    assert.equal(kit.idleDaysFor(p / 2 - 1, p), 0.25);
+    assert.equal(kit.idleDaysFor(p / 2, p), 1);
   }
 });

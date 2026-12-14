@@ -688,6 +688,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 //   M3 ChatGPT 스킬은 provider:"chatgpt" 로 켜라고 말한다(없으면 Claude 길이 켜진다) · Claude 스킬은 provider 를 싣지 않는다
 //   M4 종전 갈래(blocked · unknown)의 문장은 그대로 남아 있다(덧붙였지 지우지 않았다)
 //   M5 수집 실행의 거절(409 «꺼 두었습니다»)을 Claude 스킬이 안다
+//   M6 켠 뒤에는 도구가 돌려주는 경고(warning)대로 사람에게 «다시 켰다» 고 알린다
 {
   const WITH = ["_router", "claude-connector", "chatgpt-connector", "google", "notion", "slack"];
   const said = Object.entries(CONNECT_SKILL_SOURCES).filter(([, src]) => src.includes("off_reason")).map(([k]) => k).sort();
@@ -708,7 +709,13 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   for (const k of ["google", "notion", "slack"]) assert.ok(CONNECT_SKILL_SOURCES[k]!.includes("`off_reason=blocked` 면 이 워크스페이스는 구성원 Claude 커넥터를 쓰지 않게 해 두었다"), `M4 ${k}`);
   assert.ok(CONNECT_SKILL_SOURCES["_router"]!.includes("`off_reason` 이 `blocked` 면 관리자 설정 · `unknown` 이면 설정을 지금 못 읽었다"), "M4 _router");
   assert.ok(/409 에 «꺼 두었습니다» 가 실려 오면/.test(CONNECT_SKILL_SOURCES["claude-connector"]!), "M5");
-  ok("M1~M5 본인이 꺼 둔 ai 길 — off_reason 을 가르는 스킬마다 member 갈래 · 대신 켜지 않는다 · 켜는 도구");
+  //  M6 (#5999 · 2026-12-14 윤상민) 켠 뒤에는 도구의 경고(warning)대로 사람에게 «다시 켰다» 고 알린다 — 켜는 법을 말하는 스킬마다.
+  for (const k of WITH) {
+    const src = CONNECT_SKILL_SOURCES[k]!;
+    assert.ok(/켜면 도구가 `warning` 을 돌려준다/.test(src) && /«꺼 두셨던 길을 다시 켰어요» 라고 사람에게 반드시 알린다/.test(src), `M6 ${k}: 켠 뒤 알리라는 말이 없다`);
+    assert.ok(src.indexOf("me_connect_route_set") < src.indexOf("켜면 도구가 `warning` 을 돌려준다"), `M6 ${k}: 알리라는 말이 켜는 도구 뒤에 있다`);
+  }
+  ok("M1~M6 본인이 꺼 둔 ai 길 — off_reason 을 가르는 스킬마다 member 갈래 · 대신 켜지 않는다 · 켜는 도구 · 켠 뒤 알린다");
 }
 
 console.log(`\n${pass} passed`);
