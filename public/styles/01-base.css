@@ -52,7 +52,7 @@
      다크 값은 90-dark.css 가 전량 재정의한다(두 파일이 쌍이며 scripts/dark-theme-contract.test.mjs 가 맞물림을 지킨다). ── */
   --surface:       #FFFFFF;   /* 카드·모달·팝오버 '떠 있는 면' — 다크에선 --bg 보다 한 층 밝다 */
   --on-blue-fill: var(--on-fill);
-  --on-mint-fill: #15233B;
+  --on-mint-fill: #15233B;  /* (theme-invariant) 밝은 민트 위 글자 */
   --on-fill:       #FFFFFF;   /* 채운 색(블루 버튼 등) 위 글자 — 양 테마 공통 백색 (theme-invariant) */
   --blue-fill:     #2D6BF0;   /* (theme-invariant) 채움용 블루(버튼·배지 배경) — 다크에서도 채도 유지, --blue 는 글자·라인용으로 밝아진다 */
   --blue-fill-deep:#1E54CC;   /* (theme-invariant) 채움 블루의 hover/눌림 */
@@ -132,7 +132,7 @@
   --gi-tile-line:  rgba(255, 255, 255, .95);
   --gi-c-home:  #5B6B8C;  --gi-c-chat:  #2D6BF0;  --gi-c-proj:  #6B5BE6;  --gi-c-wiki:  #2A9049;
   --gi-c-src:   #B36E18;  --gi-c-tags:  #D6457A;  --gi-c-ctx:   #0D88A7;  --gi-c-sess:  #717F95;
-  --gi-c-learn: #D5541F;  --gi-c-web:   #2280D9;  --gi-c-liv:   var(--mint);  --gi-c-term:  #41516E;
+  --gi-c-learn: #D5541F;  --gi-c-web:   #2280D9;  --gi-c-liv:   #15233B;  --gi-c-term:  #41516E;
   --gi-c-sys:   #576889;  --gi-c-apps:  #576889;  --gi-c-bell:  #A245C9;  --gi-c-agent: #2D6BF0;
   --gi-c-deck:  #B0323F;   /* 장표 수정(#4596) — 와인색. 다른 앱 색과 안 겹치는 붉은 계열 */
   --gi-c-builder: #8A3FD1;   /* 앱빌더(#4632) — 자주 쪽 보라. 프로젝트(남보라 #6B5BE6)와 갈린다 */

@@ -25,6 +25,7 @@
   --blue-deep: #8FB2FA;
   --blue-fill: #2D6BF0;
   --blue-fill-deep: #1E54CC;
+  --on-blue-fill: var(--on-fill);
   --mint: #2BD3A5;
   --mint-deep: #3DBD97;
   --mint-bright: #43E5B0;
@@ -121,7 +122,7 @@
   --gi-tile-line:  rgba(234, 240, 250, .15);
   --gi-c-home:  #919EB8;  --gi-c-chat:  #739DF5;  --gi-c-proj:  #9D92EE;  --gi-c-wiki:  #34B45B;
   --gi-c-src:   #E08A1E;  --gi-c-tags:  #E37EA3;  --gi-c-ctx:   #10ACD3;  --gi-c-sess:  #949EAF;
-  --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   var(--mint);  --gi-c-term:  #8E9EBC;
+  --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   #2BD3A5;  --gi-c-term:  #8E9EBC;
   --gi-c-sys:   #909EB8;  --gi-c-apps:  #909EB8;  --gi-c-bell:  #D0A1E4;  --gi-c-agent: #739DF5;
   --gi-c-deck:  #E8737F;
   --gi-c-builder: #C084FC;
@@ -154,6 +155,7 @@
   --blue-deep: #8FB2FA;
   --blue-fill: #2D6BF0;
   --blue-fill-deep: #1E54CC;
+  --on-blue-fill: var(--on-fill);
   --mint: #2BD3A5;
   --mint-deep: #3DBD97;
   --mint-bright: #43E5B0;
@@ -250,7 +252,7 @@
   --gi-tile-line:  rgba(234, 240, 250, .15);
   --gi-c-home:  #919EB8;  --gi-c-chat:  #739DF5;  --gi-c-proj:  #9D92EE;  --gi-c-wiki:  #34B45B;
   --gi-c-src:   #E08A1E;  --gi-c-tags:  #E37EA3;  --gi-c-ctx:   #10ACD3;  --gi-c-sess:  #949EAF;
-  --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   var(--mint);  --gi-c-term:  #8E9EBC;
+  --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   #2BD3A5;  --gi-c-term:  #8E9EBC;
   --gi-c-sys:   #909EB8;  --gi-c-apps:  #909EB8;  --gi-c-bell:  #D0A1E4;  --gi-c-agent: #739DF5;
   --gi-c-deck:  #E8737F;
   --gi-c-builder: #C084FC;
