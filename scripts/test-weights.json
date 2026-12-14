@@ -115,7 +115,6 @@
  "scripts/omni-rank.test.mjs": 3,
  "scripts/omni-search-runtime.test.mjs": 4,
  "scripts/onboarding-ai-prepare-runtime.test.mjs": 5,
- "scripts/onboarding-app-scene-runtime.test.mjs": 4,
  "scripts/onboarding-google-soon-lock.test.mjs": 2,
  "scripts/outbox-echo.test.mjs": 5,
  "scripts/outbox-late-echo-runtime.test.mjs": 3,

@@ -22,7 +22,7 @@ import {
 } from "./recall-v2-logic.js";
 import { type RecallCand, finishRecallAttempt, getRecallAttempt, markDelivered, openRecallAttempt, saveImmediate, saveStage1 } from "./recall-v2-store.js";
 import {
-  type DecisionInput, type DecisionRun, type PromptReaderPlan, type ReaderDeps, type ReaderPlan, liveReaderDeps, planReader, runDecision, runReader,
+  type DecisionInput, type DecisionRun, type PromptReaderPlan, type ReaderDeps, type ReaderPlan, keySourceOf, liveReaderDeps, planReader, runDecision, runReader,
 } from "./recall-v2-reader.js";
 import type { RecallV2Config } from "./recall-v2-config.js";
 
@@ -178,8 +178,12 @@ const candRows = (cands: readonly Stage1Cand[]): RecallCand[] =>
 const decisionInputOf = (i: Pick<RecallV2Start, "ctx" | "text">, cands: readonly Stage1Cand[]): DecisionInput =>
   ({ ctx: i.ctx ?? "", request: i.text, cands: cands.map((c) => ({ name: c.name, title: c.title, summary: c.summary, snippet: c.body })) });
 
-/** 뒤의 일에 넘기는 것 — 요청 안에서 이미 정한 계획 · 이미 시작한 결정모델(다시 부르지 않는다). */
-export interface RecallV2Pre { plan?: ReaderPlan; decision?: Promise<DecisionRun> }
+/** 뒤의 일에 넘기는 것 — 요청 안에서 이미 정한 계획 · 이미 시작한 결정모델(다시 부르지 않는다) · 요청 안에서 잰 첫 단계 시간. */
+export interface RecallV2Pre { plan?: ReaderPlan; decision?: Promise<DecisionRun>; s1ms?: number }
+
+/** 기록 줄의 사용량에 «누구 자격으로 냈나»(workspace · platform · member)를 붙인다 — 우리가 낸 몫을 워크스페이스별로 센다. */
+const withKey = <U extends object>(u: U | null | undefined, plan: ReaderPlan): (U & { key: string | null }) | null =>
+  (u ? { ...u, key: keySourceOf(plan) } : null);
 
 /**
  * on — 두 단계 전달(2026-12-14 상민 결정).
@@ -194,7 +198,7 @@ export interface RecallV2Pre { plan?: ReaderPlan; decision?: Promise<DecisionRun
  */
 export async function startRecallV2On(
   i: RecallV2Start, deps: RecallV2Deps = liveDeps, o: { syncMs?: number; decisionSyncMs?: number } = {},
-): Promise<{ id: number; immediate: KnowledgeRecallRow[]; pending: boolean }> {
+): Promise<{ id: number; immediate: KnowledgeRecallRow[]; pending: boolean; fallback?: "v1" }> {
   const id = await openRecallAttempt({ member: i.member, session: i.session, mode: "on" });
   const t0 = Date.now();
   const s1p = recallStage1(i.text, i.viewer, deps).catch((e) => { logger.warn({ err: (e as Error)?.message }, "[recall-v2] 첫 단계 실패"); return null; });
@@ -205,9 +209,17 @@ export async function startRecallV2On(
     await later(() => runRecallV2(id, { ...i, mode: "on" }, deps, s1p, t0));
     return { id, immediate: [], pending: true };
   }
+  //  첫 단계를 못 세웠다(조각 색인이 덜 참 · 임베딩 꺼짐 · 다른 임베딩 모델) — 뒤에서 다시 해도 같다. 이 요청은 지금 소환(v1)이 넣는다
+  //   (부르는 쪽 capabilities/recall.ts — fallback:'v1'). 전에는 pending 으로 답하고 아무것도 넣지 않았다(매니지드 기본 on 에서 색인이 덜 찬
+  //   워크스페이스의 소환이 통째로 사라진다).
+  if (!raced) {
+    await finishRecallAttempt(id, { status: "failed", picked: [], readerStatus: "skipped", readerError: "첫 단계를 세우지 못했다(조각 색인 · 임베딩) — 지금 소환을 넣었다" });
+    return { id, immediate: [], pending: false, fallback: "v1" };
+  }
+  const s1ms = Date.now() - t0;   // 첫 단계 시간 — 결정모델을 기다린 시간은 섞지 않는다(그건 reader_ms)
   //  결정모델 — 요청 안에서 기다린다. 다른 읽는 모델의 워크스페이스는 요청 길에서 자격을 읽지 않는다(지금과 같다).
   let pre: RecallV2Pre | undefined;
-  if (raced && i.cfg?.reader === "decision") {
+  if (i.cfg?.reader === "decision") {
     const plan = await planReader("decision", i.member, await deps.reader()).catch(() => null);
     if (plan?.kind === "decision") {
       const dp = runDecision(plan, decisionInputOf(i, raced.cands));
@@ -218,8 +230,8 @@ export async function startRecallV2On(
       if (r !== "late" && r.ok && r.scores) {
         const sel = selectInjection(raced.cands, r.scores);
         const names = sel.map((x) => x.item.name);
-        await saveStage1(id, { cands: candRows(raced.cands), pieces: raced.pieces, ms: Date.now() - t0, reader: "decision", note: raced.note });
-        await finishRecallAttempt(id, { status: "done", picked: names, readerStatus: "ok", readerMs: r.ms, usage: r.usage, scores: r.scores, readerError: r.error });
+        await saveStage1(id, { cands: candRows(raced.cands), pieces: raced.pieces, ms: s1ms, reader: "decision", note: raced.note });
+        await finishRecallAttempt(id, { status: "done", picked: names, readerStatus: "ok", readerMs: r.ms, usage: withKey(r.usage, plan), scores: r.scores, readerError: r.error });
         await markDelivered(id, i.member, names, "prompt");
         return { id, immediate: sel.map((x) => entryOf(x.item, x.score / 100)), pending: false };
       }
@@ -227,9 +239,9 @@ export async function startRecallV2On(
     } else if (plan) pre = { plan };
   }
   //  즉시 넣기 문턱 — 앞 2건 중 후보 중앙값보다 튀는 것만(selectImmediate). 없으면 훅이 안내만 넣는다.
-  const first = raced ? selectImmediate(raced.cands, NO_READER_TOP, i.cfg?.immediate_gap ?? IMMEDIATE_GAP) : [];
+  const first = selectImmediate(raced.cands, NO_READER_TOP, i.cfg?.immediate_gap ?? IMMEDIATE_GAP);
   if (first.length) await saveImmediate(id, first.map((c) => c.name)).catch(() => { /* 훅의 «이미 넣음» 기록이 겹침을 뺀다 */ });
-  await later(() => runRecallV2(id, { ...i, mode: "on" }, deps, Promise.resolve(raced), t0, pre));
+  await later(() => runRecallV2(id, { ...i, mode: "on" }, deps, Promise.resolve(raced), t0, { ...pre, s1ms }));
   return { id, immediate: first.map((c) => entryOf(c, c.vec ?? 0)), pending: true };
 }
 
@@ -268,9 +280,10 @@ async function runRecallV2Inner(
     await finishRecallAttempt(id, { status: "failed", picked: [], readerStatus: "skipped", readerError: "첫 단계를 세우지 못했다(조각 색인 · 임베딩)" });
     return;
   }
+  const s1ms = pre?.s1ms ?? Date.now() - t0;   // 요청 안에서 잰 것이 있으면 그것(뒤의 일이 돌기 시작한 때까지 늘어난 시간을 섞지 않는다)
   const rdeps = await deps.reader();
   const plan = pre?.plan ?? await planReader(readerPrefFor(i.mode, i.cfg.reader), i.member, rdeps);
-  await saveStage1(id, { cands: candRows(s1.cands), pieces: s1.pieces, ms: Date.now() - t0, reader: plan.kind, note: s1.note });
+  await saveStage1(id, { cands: candRows(s1.cands), pieces: s1.pieces, ms: s1ms, reader: plan.kind, note: s1.note });
   const topN = s1.cands.slice(0, NO_READER_TOP).map((c) => c.name);
   if (!s1.cands.length) { await finishRecallAttempt(id, { status: "done", picked: [], readerStatus: "skipped" }); return; }
   if (plan.kind === "none") { await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "skipped", readerError: plan.why }); return; }
@@ -279,14 +292,14 @@ async function runRecallV2Inner(
   const dr = await (pre?.decision ?? runDecision(plan, decisionInputOf(i, s1.cands)));
   if (dr.ok && dr.scores) {
     const picked = selectInjection(s1.cands, dr.scores).map((x) => x.item.name);
-    await finishRecallAttempt(id, { status: "done", picked, readerStatus: "ok", readerMs: dr.ms, usage: dr.usage, scores: dr.scores, readerError: dr.error });
+    await finishRecallAttempt(id, { status: "done", picked, readerStatus: "ok", readerMs: dr.ms, usage: withKey(dr.usage, plan), scores: dr.scores, readerError: dr.error });
     return;
   }
   //  결정모델이 못 고르면(키 · 잔액 · 공급자 장애 · 동시 상한) 그 모드의 auto 차례로 다시 읽는다 — on: API 키 → 본인 구독 · 그림자: API 키.
   const why = `결정모델 실패(${dr.error ?? "답 없음"})`;
   const fb = await planReader(readerPrefFor(i.mode, "auto"), i.member, rdeps);
   if (fb.kind === "api_key" || fb.kind === "subscription") { await readWithPrompt(id, i, s1.cands, fb, topN, why); return; }
-  await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "failed", readerError: `${why} · 대체 읽는 모델 없음`, readerMs: dr.ms, usage: dr.usage });
+  await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "failed", readerError: `${why} · 대체 읽는 모델 없음`, readerMs: dr.ms, usage: withKey(dr.usage, plan) });
 }
 
 /**
@@ -302,11 +315,11 @@ async function readWithPrompt(id: number, i: RecallV2Start, cands: readonly Stag
   if (!scores) {
     //  읽는 모델이 실패하면 첫 단계 상위 2건 — 실험에서 지금 소환보다 놓침이 적고 무관은 같았다.
     const err = run.ok ? "답을 읽지 못했다" : run.error;
-    await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "failed", readerError: note ? `${note} → ${plan.kind}: ${err}` : err, readerMs: run.ms, usage: run.usage, reader });
+    await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "failed", readerError: note ? `${note} → ${plan.kind}: ${err}` : err, readerMs: run.ms, usage: withKey(run.usage, plan), reader });
     return;
   }
   const picked = selectInjection([...cands], scores).map((x) => x.item.name);
-  await finishRecallAttempt(id, { status: "done", picked, readerStatus: "ok", readerMs: run.ms, usage: run.usage, scores, readerError: note ? `${note} → ${plan.kind}` : null, reader });
+  await finishRecallAttempt(id, { status: "done", picked, readerStatus: "ok", readerMs: run.ms, usage: withKey(run.usage, plan), scores, readerError: note ? `${note} → ${plan.kind}` : null, reader });
 }
 
 export type RecallV2Delivery = { status: "pending" | "done" | "failed" | "gone"; entries: KnowledgeRecallRow[] };

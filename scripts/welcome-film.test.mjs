@@ -1,13 +1,9 @@
 #!/usr/bin/env node
-// 소개 영상(#5550, 원준님 2026-11-16 «리니어는 온보딩하면 맨 처음에 온보딩 영상 띄워 주잖아») — 인사 장면 · 재생기 · 자산.
+// 소개 영상(#5550, 원준님 2026-11-16 «리니어는 온보딩하면 맨 처음에 온보딩 영상 띄워 주잖아») — 재생기 · 자산.
 //
-//  (#5598, 상민 2026-11-24) 처음 설정의 영상과 셸의 안내 카드가 자리를 바꿨다 — 인사 장면에는 안내 카드 5장이, 온보딩 영상(기초)은
-//   처음 설정을 지나 셸에 온 사람에게 창으로 한 번. 둘러보기 영상(INTRO_FILM)이 더해져 영상은 셋이다.
+//  (#6207) 옛 처음 설정 화면(인사 장면의 안내 카드)을 걷으며 그 장면을 재던 O1~O3 를 뺐다.
 //
 //  엣지 표 — 행마다 단언 하나 이상.
-//   O1 인사 장면 = 안내 카드가 선다 · 영상은 없다 · [계속하기]는 숨는다(카드의 마지막 단추가 대신 누른다)
-//   O2 카드 마지막 단추 → 확인 표식 · «영상 띄울 차례» 표식(★한 요청 — 둘로 나누면 서버의 통째 쓰기가 한쪽을 지운다) → 이름 장면 · 카드는 걷힌다 · 그 전에는 표식을 남기지 않는다
-//   O3 카드를 못 세우면 그 자리에 종전 그림 · [계속하기]가 보이고 눌린다 → 이름
 //   P1 처음 뜨는 영상 창 — 처음 설정을 지난 사람(due)에게 머리말과 함께 · «띄웠다» 표식을 남긴다 · 카드 팝업은 안 뜬다 · 소리 없음 · 인라인 · 상대경로 · 스스로 튼다
 //   P2 ★ 처음 뜬 창(머리말 있음)을 닫으면 «영상은 언제든 다시 볼 수 있어요» 확인 창이 한 번(#6173) — 다시 볼 곳(왼쪽 아래 [앱] › [사용 가이드]) ·
 //      [확인] · Esc 로 닫힌다 · 이 기기에 표식 · 두 번째로 닫을 땐 안 뜬다 · 다시 보기 창(머리말 없음)을 닫을 땐 안 뜬다
@@ -17,7 +13,7 @@
 //   F6 영상 주소 — #/film/intro · tour · guide 가 제 영상을 가리킨다 · 모르는 이름 · 다른 주소는 null
 //   S1 자산이 영상마다 있고(mp4 · 포스터), 영상은 머리(moov)가 앞에 있어 받는 대로 튼다 · 크기 상한
 //   S2 사용 가이드 첫 화면에 영상 셋(라이블리 둘러보기 · 온보딩 영상(기초) · 사용 가이드(라이블리 동작원리))을 다시 보는 문이 있다 · 프리뷰가 mp4 를 영상 타입으로 준다
-//  크롬이 없는 면에서는 런타임 행(O·P·F)을 조용히 건너뛴다(종료코드 0) — 정적 행(S1·S2)은 늘 돈다.
+//  크롬이 없는 면에서는 런타임 행(P·F)을 조용히 건너뛴다(종료코드 0) — 정적 행(S1·S2)은 늘 돈다.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -59,18 +55,16 @@ t("S2 다시 보는 문 셋 · 프리뷰의 영상 타입 · 원본 도구", () 
   assert.match(wf, /src: 'media\/welcome-intro\.mp4'/, "둘러보기 영상 주소가 문서 기준 상대경로가 아니다");
   assert.match(wf, /label: '라이블리 둘러보기'/, "둘러보기 영상 제목");
   assert.match(wf, /FILMS: readonly FilmSpec\[\] = \[INTRO_FILM, WELCOME_FILM, GUIDE_FILM\]/, "첫 화면에 늘어놓는 영상이 셋(개념 → 화면 → 원리)이 아니다");
-  const ob = read("web/v2/onboarding.ts");
-  assert.ok(!/mountWelcomeFilm|welcome-film\.js/.test(ob), "★ 처음 설정이 아직 영상을 문다 — 인사 장면에는 안내 카드가 선다");
   assert.ok(!/from '\.\/(apps|rail|shell-prefs|side)\.js'/.test(wf), "재생기가 셸을 문다 — 사용 가이드(클래식 번들)가 셸 전부를 끌고 온다");
   for (const f of ["film.html", "film.css", "film.js", "engine.js", "render.mjs", "gen-assets.mjs", "tour.html", "tour.js", "gen-tour.mjs", "guide.html", "guide.js", "guide.css", "gen-guide.mjs", "gen-common.mjs", "intro.html", "intro.css", "intro.js", "gen-intro.mjs", "share.css"]) assert.ok(existsSync(path.join(ROOT, "scripts/welcome-film", f)), `원본 도구가 없다: ${f}`);
 });
 
 // ── 런타임 ──
 const chrome = findChrome();
-if (!chrome) { console.log("skip  크롬을 못 찾아 런타임 행(O·P·F)을 건너뜁니다(CHROME_BIN 으로 지정)"); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }
+if (!chrome) { console.log("skip  크롬을 못 찾아 런타임 행(P·F)을 건너뜁니다(CHROME_BIN 으로 지정)"); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }
 const CSS = ["01-base.css", "41-onboarding.css", "54-share-guide.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 const bundle = buildSync({
-  stdin: { contents: "export { renderOnboarding } from './web/v2/onboarding.ts'; export { mountWelcomeFilm, openWelcomeFilm, filmOfRoute, WELCOME_FILM, GUIDE_FILM, INTRO_FILM, FILM_REMIND_KEY } from './web/v2/welcome-film.ts'; export { maybeShowShareGuide, FIRST_FILM_HEAD } from './web/v2/share-guide.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: "export { mountWelcomeFilm, openWelcomeFilm, filmOfRoute, WELCOME_FILM, GUIDE_FILM, INTRO_FILM, FILM_REMIND_KEY } from './web/v2/welcome-film.ts'; export { maybeShowShareGuide, FIRST_FILM_HEAD } from './web/v2/share-guide.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "OB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -98,44 +92,8 @@ async function PAGE_MAIN() {
   let reduce = false;
   const oMM = window.matchMedia.bind(window);
   window.matchMedia = (q) => (/prefers-reduced-motion/.test(q) ? { matches: reduce, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : oMM(q));
-  //  O3 — 카드를 세우는 순간(.sg-root 를 붙일 때)만 깨뜨린다.
-  let failGuide = false;
-  const oAppend = Node.prototype.appendChild;
-  Node.prototype.appendChild = function (n) { if (failGuide && n && n.className === "sg-root") throw new Error("카드를 못 세운다(시험)"); return oAppend.call(this, n); };
   const OB = (new Function(document.getElementById("src").textContent + "\n;return OB;"))();
-  let cur = null;
-  const mount = () => {
-    if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } }
-    sessionStorage.removeItem("lively-ob-v2");
-    history.replaceState(null, "", "?scene=intro");
-    const old = document.getElementById("root"); const host = document.createElement("div"); host.id = "root"; old.replaceWith(host);
-    cur = OB.renderOnboarding(host, {});
-    return host;
-  };
   const shown = (n) => !!n && getComputedStyle(n).display !== "none";
-
-  // O1
-  let host = mount(); await sleep(30);
-  const col = () => host.querySelector("#qcol");
-  R.o1 = {
-    scene: host.dataset.scene, card: !!host.querySelector("#qcol .ob-in-guide .sg-root"), steps: host.querySelectorAll('[data-sg="dots"] button').length,
-    video: !!host.querySelector("video"), cls: col().classList.contains("ob-has-guide"), goShown: shown(host.querySelector("#introGo")), art: !!host.querySelector(".ob-in-art"),
-    next: (host.querySelector('[data-sg="next"]') || {}).textContent, lead: shown(host.querySelector(".ob-in-lead")),
-  };
-  // O2 — 넷째 장까지는 표식 없이 넘어가고, 마지막 단추에서만 남긴다
-  const n0 = livPosts().length;
-  for (let i = 0; i < 4; i++) { host.querySelector('[data-sg="next"]').click(); await sleep(10); }
-  R.o2 = { midScene: host.dataset.scene, midMarks: livPosts().slice(n0).filter((b) => /share_guide_seen|welcome_film_due/.test(b)), last: host.querySelector('[data-sg="next"]').textContent };
-  host.querySelector('[data-sg="next"]').click(); await sleep(60);
-  Object.assign(R.o2, { scene: host.dataset.scene, marks: livPosts().slice(n0).filter((b) => /share_guide_seen|welcome_film_due/.test(b)), card: !!document.querySelector(".sg-root"), cls: col().classList.contains("ob-has-guide") });
-  // O3
-  failGuide = true;
-  host = mount(); await sleep(30);
-  failGuide = false;
-  R.o3 = { card: !!host.querySelector(".sg-root"), art: !!host.querySelector(".ob-in-art"), cls: col().classList.contains("ob-has-guide"), goShown: shown(host.querySelector("#introGo")), lead: shown(host.querySelector(".ob-in-lead")), slot: !!host.querySelector("#introGuide") };
-  host.querySelector("#introGo").click(); await sleep(50);
-  R.o3.after = host.dataset.scene;
-  if (cur) { cur.destroy(); cur = null; }
 
   // P1 — 처음 설정을 지난 사람(due)이 셸에 왔다
   plays = 0; history.replaceState(null, "", location.pathname + "#/");
@@ -226,32 +184,6 @@ assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
 const R = JSON.parse(res.text);
 assert.ok(!R.fatal, R.fatal);
 
-t("O1 인사 장면에 안내 카드가 선다 — 영상은 없고 [계속하기]는 숨는다", () => {
-  assert.equal(R.o1.scene, "intro");
-  assert.equal(R.o1.card, true, "★ 인사 장면에 안내 카드가 없다");
-  assert.equal(R.o1.steps, 5, `카드 장 수: ${R.o1.steps}`);
-  assert.equal(R.o1.video, false, "★ 인사 장면에 아직 영상이 선다");
-  assert.equal(R.o1.art, false, "카드와 종전 그림이 함께 선다");
-  assert.equal(R.o1.cls, true); assert.equal(R.o1.lead, true, "«다섯 장으로 보여 드릴게요» 가 안 보인다");
-  assert.equal(R.o1.goShown, false, "★ [계속하기]와 카드의 [다음]이 함께 보인다 — 어느 쪽이 다음인지 헷갈린다");
-  assert.equal(R.o1.next, "다음");
-});
-t("O2 카드 마지막 단추 → 확인 표식 · «영상 띄울 차례» 표식 → 이름 · 카드는 걷힌다", () => {
-  assert.equal(R.o2.midScene, "intro", "마지막 장 전에 장면이 넘어갔다");
-  assert.deepEqual(R.o2.midMarks, [], "★ 끝까지 넘기기 전에 표식을 남긴다");
-  assert.equal(R.o2.last, "확인 · 설정 시작하기", "마지막 단추 글");
-  assert.equal(R.o2.scene, "name", "★ 마지막 단추가 다음 장면으로 안 간다");
-  assert.deepEqual(R.o2.marks, ['{"share_guide_seen":true,"welcome_film_due":true}'], "★ 표식 둘을 한 요청으로 남기지 않는다 — 둘로 나눠 동시에 보내면 서버의 통째 쓰기가 한쪽을 지운다(카드 팝업이 또 뜨거나 영상 창이 안 뜬다)");
-  assert.equal(R.o2.card, false, "떠난 카드가 남아 있다(키 입력을 계속 듣는다)"); assert.equal(R.o2.cls, false, "이름 장면까지 인사 칸 모양이다");
-});
-t("O3 카드를 못 세우면 종전 그림 + [계속하기] — 처음 설정은 그대로 간다", () => {
-  assert.equal(R.o3.card, false);
-  assert.equal(R.o3.art, true, "★ 종전 그림으로 되돌아가지 않는다(빈 자리)");
-  assert.equal(R.o3.cls, false); assert.equal(R.o3.slot, false);
-  assert.equal(R.o3.goShown, true, "★ 카드도 없고 [계속하기]도 없다 — 처음 설정이 막힌다");
-  assert.equal(R.o3.lead, false, "카드가 없는데 «다섯 장으로 보여 드릴게요» 가 남았다");
-  assert.equal(R.o3.after, "name", "[계속하기]가 죽었다");
-});
 t("P1 처음 설정을 지난 사람이 셸에 오면 온보딩 영상(기초)이 창으로 한 번 — 머리말 · «띄웠다» 표식 · 카드 팝업 없음", () => {
   assert.equal(R.p1.modal, true, "★ 영상 창이 안 뜬다");
   assert.equal(R.p1.first, true); assert.equal(R.p1.head, "라이블리 화면은 이렇게 생겼어요"); assert.match(R.p1.note || "", /사용 가이드/, "다시 볼 곳을 말하지 않는다");

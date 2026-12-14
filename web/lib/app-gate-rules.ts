@@ -92,7 +92,7 @@ export function nextGateStep(cur: GateStep): GateStep {
   return GATE_STEPS[Math.min(i + 1, GATE_STEPS.length - 1)]!;
 }
 
-/** 처음 설정에서 **아직 아무것도 답하지 않은** 장면 — 여기 머문 진행은 덮어써도 잃는 것이 없다(v2/onboarding.ts BEFORE_ANSWER 와 같은 뜻). */
+/** 처음 설정에서 **아직 아무것도 답하지 않은** 장면 — 여기 머문 진행은 덮어써도 잃는 것이 없다(옛 처음 설정의 «답하기 전» 장면들). */
 const BEFORE_ANSWER: readonly string[] = ['intro', 'name'];
 export interface PriorProgress { scene: string; state: Record<string, unknown> }
 /** 서버가 준 진행(GET /api/ui/me/welcome 의 progress)에서 장면과 상태만 — 모양이 아니면 null. */

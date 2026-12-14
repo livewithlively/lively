@@ -49,7 +49,7 @@ LIVELY_HARNESS = "codex"
 | UserPromptSubmit | work-flag · 러너 |
 | PreToolUse | 러너 (**조직 거버넌스 deny 게이트**) |
 | PostToolUse | work-flag ×3(lively MCP · 편집툴+셸 · 서브에이전트 띄우기 `spawn_agent`) · 러너 — #4219 교정 넛지는 claude 전용, codex 는 기록을 메인이 바로 쓴다(#4220) |
-| PermissionRequest | work-flag (claude 의 Notification = '확인 필요' 자리) |
+| PermissionRequest | work-flag (claude 의 Notification = '확인 필요' 자리. 자동 검토(`approvals_reviewer=auto_review`) 턴은 사람에게 안 가므로 '일하는 중' 으로 보고) |
 | Stop | stop-writeback-gate · work-flag · 러너 |
 | SessionEnd | work-flag · 러너 (codex 0.149.1+ 에서 발화) |
 | SubagentStop | work-flag · 러너 |

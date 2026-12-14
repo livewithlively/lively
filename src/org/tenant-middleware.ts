@@ -21,7 +21,7 @@
 //  수 있고, 비밀 하나만 알면 임의 테넌트가 된다. 이 전제가 깨지는 배포에서는 이 기능을 켜지 마라.
 
 import type { RequestHandler } from "express";
-import { resolveTenantFromHeaders, withTenant, type TenantContext } from "./tenant-context.js";
+import { noteSeenTenant, resolveTenantFromHeaders, withTenant, type TenantContext } from "./tenant-context.js";
 import { registryModeActive } from "./tenancy/state.js";   // #2599 T3 — 테넌시 축 술어의 정본(인라인 재구현 금지)
 
 /** 셀프호스트 다중 워크스페이스(#1750 S1)의 요청 헤더 — 프론트 api()/하네스가 선택한 워크스페이스 slug. */
@@ -149,6 +149,7 @@ export function tenantContextMiddleware(env: NodeJS.ProcessEnv = process.env, lo
       res.status(status).json({ message: r.detail });
       return;
     }
+    noteSeenTenant(r.tenant);   // 인증된 머리의 slug → id 짝(자동 소환 v2 «우리 키» 가 운영 워크스페이스의 문맥을 열 때 쓴다)
     withTenant(r.tenant, () => next());
   };
 }

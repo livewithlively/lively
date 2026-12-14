@@ -7,10 +7,7 @@
 //   AI 세션(대화창) · 프로젝트 · 자료 · 지식이 무엇이고 어떻게 이어지는지를 설명하고, 마지막 장만 «누가 무엇을 볼 수 있나요» 다.
 //
 //  ── 어디서 뜨나 ─────────────────────────────────────────────────────────────
-//   · 처음 설정의 인사 장면(v2/onboarding.ts) — 처음 오는 사람은 여기서 카드 5장을 넘긴다(상민 2026-11-24: 종전엔 이 자리에 온보딩
-//     영상이 있었다. 개념 설명은 화면을 보기 전에, 화면 둘러보기 영상은 화면이 뒤에 보일 때가 자연스럽다). 넘기면 확인 표식과
-//     «영상 띄울 차례»(welcome_film_due_at)가 남고, 셸에 돌아오면 온보딩 영상(기초)이 창으로 한 번 뜬다(welcomeFilmAutoDue).
-//   · 웹 · 앱 첫 진입 — 처음 설정을 지나지 않는 사람(기존 구성원)에게 사람마다 한 번(서버 표식 liv_profile.share_guide_seen_at).
+//   · 웹 · 앱 첫 진입 — 처음 설정(가져오기 화면)을 지나지 않는 사람(기존 구성원)에게 사람마다 한 번(서버 표식 liv_profile.share_guide_seen_at).
 //     처음 설정(#/welcome) · 앱 전체 화면(#/full) · 승인(#/activate) 같은 지나가는 자리에서는 띄우지 않고, 셸로 돌아온 뒤에 띄운다.
 //   · 설치 승인 직후(web/activate.ts) — 브라우저 승인 페이지 아래에 그대로 붙인다(CLI · 앱으로 설치하는 사람도 한 번은 보게).
 //   · 다시 보기 — 주소 `#/share-guide`(CLI 설치 끝 상자의 링크가 여기로 온다).
@@ -237,16 +234,6 @@ export async function maybeShowShareGuide(): Promise<void> {
 
 /** 처음 뜨는 영상 창의 머리말 — 무엇인지와, 닫아도 다시 볼 곳이 있다는 것. */
 export const FIRST_FILM_HEAD = { title: '라이블리 화면은 이렇게 생겼어요', note: '1분 40초 · 소리 없음 · 닫아도 [사용 가이드]에서 다시 볼 수 있어요' };
-/**
- * 처음 설정 인사 장면의 안내 카드를 끝까지 넘겼다 — 확인 표식과 «셸에서 영상을 띄울 차례» 를 **한 요청으로** 남긴다.
- *  ⚠ 둘로 나눠 동시에 보내면 안 된다: 서버의 프로필 쓰기는 읽고-합쳐-통째로 쓰기라(appendLivProfile) 겹친 두 요청 중 하나의 칸이 사라진다 —
- *   확인 표식이 사라지면 방금 넘긴 카드가 셸에서 팝업으로 또 뜨고, 차례 표식이 사라지면 영상이 영영 안 뜬다.
- *  합친 요청이 거절되면(새 칸을 모르는 서버) 확인 표식만이라도 남긴다. 실패해도 삼킨다 — 영상은 [사용 가이드] 에 있다.
- */
-export function markIntroGuideDone(): void {
-  void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ share_guide_seen: true, welcome_film_due: true }) })
-    .catch(() => { markShareGuideSeen(); });
-}
 /** 영상 창을 띄웠다(서버 표식) — 자동으로 뜨는 것은 한 번이다. */
 export function markWelcomeFilmSeen(): void {
   void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ welcome_film_seen: true }) }).catch(() => { /* 비치명 */ });

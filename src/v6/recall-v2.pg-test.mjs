@@ -517,6 +517,64 @@ process.stdin.on("end", () => {
   const noKey = await recall({ text: REQ, defer: true });
   chk("V22 E2 키가 빠지면 두 단계(pending) — 요청이 막히지 않고 결정모델을 부르지 않는다", noKey.pending === true && noKey.v2 === "on" && orCalls.length === 0, JSON.stringify([noKey, orCalls.length]));
   await untilDone(noKey.recall_id);
+
+  // ── V23 매니지드 기본값 · 나중 전달 훅 기본 켜기 · 첫 단계 못 섬 → 지금 소환 · 첫 단계 시간 · 자격 출처 (spec-default-on 16~23) ──
+  const MANAGED = { LIVELY_TENANT_HEADER_SECRET: "pgt-managed" };
+  const RH = ["knowledge-recall-deliver", "knowledge-recall-stop"];
+  const rhRows = async () => Object.fromEntries((await q(`SELECT id, enabled, updated_by FROM org_hook WHERE id = ANY($1::text[])`, [RH])).map((h) => [h.id, h]));
+  const untouchOff = async () => { await q(`UPDATE org_hook SET enabled=false, updated_by='system' WHERE id = ANY($1::text[])`, [RH]); conf.resetRecallV2Config(); };
+  await q(`UPDATE org_runtime_config SET recall_v2=NULL WHERE id=1`);
+  await untouchOff();
+  const p16 = await conf.promoteDeliverHooks(MANAGED);
+  const h16 = await rhRows();
+  chk("V23-16 매니지드 · 저장값 없음(기본 on) · 손 안 댄 꺼진 행 → 둘 다 켠다(손 안 댄 표시는 그대로)",
+    p16 === 2 && RH.every((id) => h16[id]?.enabled === true && h16[id]?.updated_by === "system"), JSON.stringify([p16, h16]));
+  await q(`UPDATE org_runtime_config SET recall_v2='{"mode":"off"}'::jsonb WHERE id=1`);
+  await untouchOff();
+  const p17 = await conf.promoteDeliverHooks(MANAGED);
+  const h17 = await rhRows();
+  chk("V23-17 매니지드 · mode=off 저장 → 안 켠다", p17 === 0 && RH.every((id) => h17[id]?.enabled === false), JSON.stringify([p17, h17]));
+  await q(`UPDATE org_runtime_config SET recall_v2=NULL WHERE id=1`);
+  await untouchOff();
+  await q(`UPDATE org_hook SET updated_by='pgt-admin' WHERE id=$1`, [RH[0]]);
+  const p18 = await conf.promoteDeliverHooks(MANAGED);
+  const h18 = await rhRows();
+  chk("V23-18 관리자가 만진(끈) 행은 그대로 · 손 안 댄 행만 켠다", p18 === 1 && h18[RH[0]]?.enabled === false && h18[RH[1]]?.enabled === true, JSON.stringify([p18, h18]));
+  await untouchOff();
+  const v23p19a = await conf.promoteDeliverHooks({});
+  await q(`UPDATE org_runtime_config SET recall_v2='{"mode":"on"}'::jsonb WHERE id=1`);
+  conf.resetRecallV2Config();
+  const v23p19b = await conf.promoteDeliverHooks({});
+  const v23h19 = await rhRows();
+  chk("V23-19 셀프호스트 → 안 켠다(기본 꺼짐이든 on 저장이든 — 셀프호스트는 org_recall_v2_set 이 켠다)", v23p19a === 0 && v23p19b === 0 && RH.every((id) => v23h19[id]?.enabled === false), JSON.stringify([v23p19a, v23p19b, v23h19]));
+
+  //  20 — 첫 단계를 못 세우면(조각 검색 스위치 끔) 그 요청은 지금 소환(문서 벡터)을 넣는다. 전에는 pending 으로 답하고 아무것도 안 넣었다.
+  await set({ mode: "on", reader: "decision" });
+  await q(`UPDATE org_runtime_config SET knowledge_chunk_search=false WHERE id=1`);
+  await q(`UPDATE knowledge SET embedding_vector=$1::vector, embedding_model='bge-m3' WHERE name='v-main'`, [lit(basis(4))]);
+  fresh();
+  const v23n = await rows();
+  const v23fb = await recall({ text: REQ, defer: true });
+  let v23Row = null;
+  for (let k = 0; k < 40; k++) { v23Row = (await q(`SELECT * FROM knowledge_recall_log ORDER BY id DESC LIMIT 1`))[0]; if (v23Row?.delivered_at && v23Row?.v1_names) break; await sleep(50); }
+  const v23v1 = (await cs.recallKnowledge({ text: REQ }, AMY, {})).map((e) => e.name);
+  chk("V23-20 첫 단계를 못 세우면 지금 소환을 넣는다 — pending 없음 · v2 on · 넣은 것 = 지금 소환(문서 벡터 v-main)",
+    v23fb.pending === undefined && v23fb.v2 === "on" && v23v1.includes("v-main") && JSON.stringify(v23fb.entries.map((e) => e.name)) === JSON.stringify(v23v1), JSON.stringify([v23fb, v23v1]));
+  chk("V23-20 줄 — 한 줄 · failed · 사유 · 넣은 것(prompt) · 견주기 칸에 지금 소환",
+    (await rows()) === v23n + 1 && v23Row?.status === "failed" && /지금 소환을 넣었다/.test(v23Row.reader_error ?? "") && v23Row.delivered_via === "prompt"
+    && JSON.stringify(v23Row.delivered) === JSON.stringify(v23v1) && JSON.stringify(v23Row.v1_names) === JSON.stringify(v23v1), JSON.stringify(v23Row));
+  await q(`UPDATE org_runtime_config SET knowledge_chunk_search=true WHERE id=1`);
+  await q(`UPDATE knowledge SET embedding_vector=NULL, embedding_model=NULL WHERE name='v-main'`);
+  fresh();
+
+  //  21 · 23 — 결정모델이 제때 골라도 stage1_ms 에 그 기다림이 안 섞인다 · 기록에 자격 출처(key)가 남는다.
+  orCalls.length = 0; orMode = "ok"; orDelayMs = 400;
+  const v23t = await v2.startRecallV2On({ ...base, mode: "on", cfg: cfgD("decision") }, liveEmbedOnly(decDeps({ dkey: { key: "sk-or-pgt", source: "platform" } })));
+  const v23r = (await q(`SELECT stage1_ms, reader_ms, reader_usage, delivered_via FROM knowledge_recall_log WHERE id=$1`, [v23t.id]))[0];
+  chk("V23-21 결정모델 제때 — stage1_ms 는 첫 단계만(결정모델 400ms 기다림이 안 섞인다)",
+    v23t.pending === false && v23r?.delivered_via === "prompt" && v23r.reader_ms >= 400 && v23r.stage1_ms < v23r.reader_ms, JSON.stringify(v23r));
+  chk("V23-23 기록에 자격 출처 — 우리 키(platform)", v23r?.reader_usage?.key === "platform" && orCalls.every((c) => c.auth === "Bearer sk-or-pgt"), JSON.stringify([v23r?.reader_usage, orCalls.map((c) => c.auth)]));
+  orDelayMs = 0;
   await set({ mode: "off", reader: "none" });
   fresh();
 

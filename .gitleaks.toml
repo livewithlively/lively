@@ -65,6 +65,15 @@ regexes = [
   #  → 그 두 리터럴만 정확히 뺀다(파일 단위 제외 아님).
   '''abc\.DEF_ghi-123\.4567890''',
   '''correct-horse-battery-0005''',
+  # 수집 가림 시험(#5308, src/org/ingest/content-scrub.test.ts)의 가림 전 원문 흉내 넷 — 자격증명이 아니다. generic-api-key 가
+  #  커밋 80519032b(PR #1659 브랜치 project/5308) · f36bc918b(같은 커밋을 stage 로 옮긴 것 — stage-snapshot/* 40여 브랜치에도 남았다)의
+  #  `api_key: …` · `x-api-key: …` · `apiKey: '…'` 를, curl-auth-user 가 `curl -u user:${M.password}`(오른쪽 템플릿 식 — 값이 아니다)를 잡았다.
+  #  그 파일은 main 에 없지만 main push 스캔은 히스토리 전수(--all)라 2026-11-16 부터 main push 가 매번 빨갰다(#6201)
+  #  → 그 셋과 식 하나만 **통째 일치**로 뺀다(^…$ — 비밀값 안에 이 글자가 섞인 경우는 빼지 않는다 · 파일 단위 제외 아님).
+  '''^abcd1234efgh5678$''',
+  '''^abcdef123456$''',
+  '''^abcdefgh1234$''',
+  '''^user:\$\{M\.password\}$''',
 ]
 
 # ── 벤더링한 서드파티 번들의 압축 코드 (#3537) ────────────────────────────────

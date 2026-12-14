@@ -178,6 +178,22 @@ const INJECTIONS = new Set(["always", "recalled"]);
   ok("대화 캡처 SessionEnd 판 — 같은 소스 · 같은 하네스 · 상한 안 · 처음 켜짐은 턴 끝 판을 따른다(#5611)");
 }
 
+// ── 자동 소환 v2 나중 전달 훅(#6183, 2026-12-14) — 매니지드는 v2 가 기본 on 이라 시딩이 이 훅 둘을 켠다. ──
+//  규칙(켜는 조건)은 recall-v2-config promoteDeliverHooks 의 PG 시험(recall-v2.pg-test V23)이 본다. 여기는 «시딩이 그것을 부르나» 와
+//  «시드 정의는 꺼짐 그대로(셀프호스트 기본)» 를 잠근다 — 정의를 켜짐으로 바꾸면 구축형 박스의 도구 호출마다 쓸모없는 훅이 돈다.
+{
+  for (const id of ["knowledge-recall-deliver", "knowledge-recall-stop"]) {
+    const h = DEFAULT_HOOKS.find((x) => x.id === id);
+    assert.ok(h, `시드 훅 '${id}' 이 없음`);
+    assert.equal(h!.enabled, false, `'${id}' 의 시드 정의는 꺼짐이어야 한다(셀프호스트 기본) — 매니지드는 시딩이 켠다`);
+  }
+  const seedSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "org", "delivery", "seed-content.ts"), "utf8");
+  const loopEnd = seedSrc.indexOf("디폴트 훅 시딩 실패(건너뜀)");
+  const call = seedSrc.indexOf("promoteDeliverHooks()");
+  assert.ok(loopEnd > 0 && call > loopEnd, "시딩이 시드 훅 행을 만든 뒤 promoteDeliverHooks() 를 불러야 한다 — 그래야 매니지드 워크스페이스의 나중 전달 훅이 켜진다");
+  ok("자동 소환 v2 나중 전달 훅 — 시드 정의는 꺼짐 · 시딩이 훅 행을 만든 뒤 매니지드 켜기를 부른다(#6183)");
+}
+
 // ── 앞뒤가 있는 시드 훅 짝은 sort 가 **엄격히** 달라야 한다 — 러너는 같은 sort 를 동시에 돌린다. ──
 //  같으면 둘이 겹쳐 돌아, 같은 동기화 원장을 다시 쓰는 짝은 한쪽 기록이 덮이고(push-tool/pull-tool),
 //  프로젝트가 붙기 전에 받고·규칙을 싣는 짝은 첫 지시 턴을 빈손으로 지나간다(auto-bind 뒤의 둘).
