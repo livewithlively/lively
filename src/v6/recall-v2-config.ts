@@ -2,8 +2,10 @@
 //  값은 org_runtime_config.recall_v2 한 칸(JSONB)이다. 그 표의 긴 읽기 · 쓰기 문장(org/store/runtime-config)에 끼우지 않고 여기서 따로 읽고 쓴다 —
 //   새 판이 떴는데 칸이 아직 없는 DB 에서 다른 설정의 읽기가 «없는 칸» 으로 깨지지 않게(그때 이 설정은 꺼짐으로 읽힌다 · vault/enabled.ts 와 같은 까닭).
 //
+//  기본값 — 매니지드는 mode=on · reader=decision(2026-12-14 상민 — 키가 없으면 «우리 키» · 나중 전달 훅도 시딩 때 켠다),
+//   셀프호스트 · 구축형은 mode=off · reader=auto(외부 LLM 을 못 쓰는 고객 · 우리 키 없음). 관리자가 저장한 칸이 언제나 이긴다.
 //  mode
-//   · off    — 지금 소환 그대로(기본).
+//   · off    — 지금 소환 그대로(셀프호스트 기본).
 //   · shadow — 지금 소환을 그대로 넣고, v2 는 뒤에서 돌려 기록(knowledge_recall_log)만 남긴다. 넣는 것은 바뀌지 않는다.
 //   · on     — v2 가 고른 것을 넣는다. 읽는 모델이 훅 시간(4초) 안에 못 끝나므로 첫 도구 호출 때 넣는다(실험 E6 — 정답 512건 중 480건이 도구 1번 이상 뒤에 열렸다).
 //              나중 전달을 못 받는 하네스(훅이 defer 를 안 보낸 요청)는 shadow 처럼 지금 소환을 넣는다.
@@ -19,6 +21,7 @@
 import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { audit } from "../org/store/audit.js";
+import { managedMode } from "../org/tenancy/state.js";
 import { tenantTtlCache } from "../org/tenant-ttl-cache.js";
 import { IMMEDIATE_GAP, IMMEDIATE_GAP_MAX } from "./recall-v2-logic.js";
 
@@ -28,30 +31,42 @@ export type RecallV2Mode = (typeof RECALL_V2_MODES)[number];
 export type RecallV2Reader = (typeof RECALL_V2_READERS)[number];
 export interface RecallV2Config { mode: RecallV2Mode; reader: RecallV2Reader; immediate_gap: number }
 
+/** 셀프호스트 · 구축형의 기본값 — 꺼짐(외부 LLM 을 못 쓰는 고객이 있고 «우리 키» 도 없다). 구성원이 아닌 요청(앱 토큰)도 이 값으로 본다. */
 export const RECALL_V2_DEFAULT: Readonly<RecallV2Config> = Object.freeze({ mode: "off", reader: "auto", immediate_gap: IMMEDIATE_GAP });
+/**
+ * 매니지드의 기본값 — 결정모델로 켜짐(2026-12-14 상민 «다른 워크스페이스도 기본을 v2 결정모델 방식으로»). 키는 워크스페이스 것이 없으면
+ *  «우리 키»(recall-v2-platform-key), 나중 전달 훅 둘도 시딩 때 켠다(promoteDeliverHooks). 관리자가 저장한 칸은 그대로다.
+ */
+export const RECALL_V2_MANAGED_DEFAULT: Readonly<RecallV2Config> = Object.freeze({ mode: "on", reader: "decision", immediate_gap: IMMEDIATE_GAP });
+
+/** 이 배포의 기본값 — 매니지드(테넌트 머리 비밀이 있는 중앙 게이트웨이)면 결정모델 on, 아니면 꺼짐. */
+export function defaultRecallV2Config(env: NodeJS.ProcessEnv = process.env): Readonly<RecallV2Config> {
+  return managedMode(env) ? RECALL_V2_MANAGED_DEFAULT : RECALL_V2_DEFAULT;
+}
 
 /** 받는 문턱인가 — 0 이상 상한 이하의 유한한 숫자(문자열 숫자는 받지 않는다 · 저장 쪽이 숫자로 넣는다). */
 export const validImmediateGap = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= IMMEDIATE_GAP_MAX;
 const sameConfig = (a: RecallV2Config, b: RecallV2Config) => a.mode === b.mode && a.reader === b.reader && a.immediate_gap === b.immediate_gap;
 
-/** 저장된 값 → 설정. 모르는 값 · 빈 칸은 기본값이다(읽기가 설정 때문에 깨지지 않게). */
-export function parseRecallV2Config(v: unknown): RecallV2Config {
+/** 저장된 값 → 설정. 모르는 값 · 빈 칸은 기본값(base — 이 배포의 기본값)이다(읽기가 설정 때문에 깨지지 않게). */
+export function parseRecallV2Config(v: unknown, base: Readonly<RecallV2Config> = defaultRecallV2Config()): RecallV2Config {
   const o = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
-  const mode = (RECALL_V2_MODES as readonly string[]).includes(String(o.mode)) ? o.mode as RecallV2Mode : RECALL_V2_DEFAULT.mode;
-  const reader = (RECALL_V2_READERS as readonly string[]).includes(String(o.reader)) ? o.reader as RecallV2Reader : RECALL_V2_DEFAULT.reader;
-  const immediate_gap = validImmediateGap(o.immediate_gap) ? o.immediate_gap : RECALL_V2_DEFAULT.immediate_gap;
+  const mode = (RECALL_V2_MODES as readonly string[]).includes(String(o.mode)) ? o.mode as RecallV2Mode : base.mode;
+  const reader = (RECALL_V2_READERS as readonly string[]).includes(String(o.reader)) ? o.reader as RecallV2Reader : base.reader;
+  const immediate_gap = validImmediateGap(o.immediate_gap) ? o.immediate_gap : base.immediate_gap;
   return { mode, reader, immediate_gap };
 }
 
 /** Postgres: 없는 칸(42703) · 없는 표(42P01) — 이 기능이 올라오기 전의 DB. */
 const NOT_INSTALLED: ReadonlySet<string> = new Set(["42703", "42P01"]);
 
-async function loadRecallV2Config(): Promise<RecallV2Config> {
+/** 저장값 + 이 배포의 기본값(env — 시험이 매니지드를 흉내 낼 때 준다). */
+async function loadRecallV2Config(env: NodeJS.ProcessEnv = process.env): Promise<RecallV2Config> {
   try {
     const r = await itemsPool.query(`SELECT recall_v2 FROM org_runtime_config WHERE id = 1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`);
-    return parseRecallV2Config((r.rows[0] as { recall_v2?: unknown } | undefined)?.recall_v2);
+    return parseRecallV2Config((r.rows[0] as { recall_v2?: unknown } | undefined)?.recall_v2, defaultRecallV2Config(env));
   } catch (e) {
-    if (NOT_INSTALLED.has(String((e as { code?: string })?.code))) return { ...RECALL_V2_DEFAULT };
+    if (NOT_INSTALLED.has(String((e as { code?: string })?.code))) return { ...defaultRecallV2Config(env) };
     throw e;
   }
 }
@@ -109,6 +124,29 @@ async function syncOneHook(id: string, on: boolean, actor?: string): Promise<"on
     }, { actor, source: "recall-v2" });
     return "on";
   } catch { return "failed"; }
+}
+
+/**
+ * 시딩 때 — 매니지드에서 v2 가 실제로 on(저장값이든 기본값이든)이면 나중 전달 훅 둘을 켠다(2026-12-14 상민 «나중 전달 훅을 기본 시딩해서
+ *  우리 워크스페이스랑 recall 동작을 똑같이»). 손 안 댄 행(updated_by='system')만 — 관리자가 한 번이라도 만진 행(끈 행)은 그대로다.
+ *  셀프호스트는 켜지 않는다(org_recall_v2_set mode=on 때 syncDeliverHook 이 켠다). seed-content 가 시드 훅 행을 만든 뒤 부른다.
+ *  켠 수를 돌려준다. 던지지 않는다(시딩을 막지 않는다).
+ */
+export async function promoteDeliverHooks(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  if (!managedMode(env)) return 0;
+  try {
+    if ((await loadRecallV2Config(env)).mode !== "on") return 0;
+    const { getOrgHook, upsertOrgHook } = await import("../org/store/hooks.js");
+    let n = 0;
+    for (const id of DELIVER_HOOK_IDS) {
+      const h = await getOrgHook(id);
+      if (!h || h.enabled || h.updated_by !== "system") continue;
+      await upsertOrgHook({ id, enabled: true }, { actor: "system", source: "migration" });
+      n++;
+    }
+    if (n) hookCache.invalidateAll();
+    return n;
+  } catch { return 0; }
 }
 
 /**

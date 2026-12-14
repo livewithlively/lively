@@ -52,7 +52,8 @@ export async function saveStage1(id: number, s: { cands: RecallCand[]; pieces: n
  */
 export async function finishRecallAttempt(id: number, f: {
   status: "done" | "failed"; picked: readonly string[]; readerStatus?: "ok" | "failed" | "skipped"; readerError?: string | null;
-  readerMs?: number | null; usage?: { input_tokens?: number; output_tokens?: number; cost_usd?: number } | null; scores?: readonly number[] | null;
+  //  usage.key = 누구 자격으로 냈나(workspace · platform «우리 키» · member 본인 구독) — 우리가 낸 몫을 워크스페이스별로 센다.
+  readerMs?: number | null; usage?: { input_tokens?: number; output_tokens?: number; cost_usd?: number; key?: string | null } | null; scores?: readonly number[] | null;
   reader?: string | null;
 }): Promise<void> {
   await itemsPool.query(
