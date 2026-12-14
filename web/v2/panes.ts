@@ -48,7 +48,7 @@ import { type CtxRow } from './ctx-menu.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
 //  #3870 «곁칸 탭 관리» — 닫은 뒤 갈 곳 · 한꺼번에 닫기 · 끌어 옮길 자리 · 폭 · 닫은 탭 다시 열기(규칙은 lib, 끌기 손은 v2/pane-tabdrag).
-import { bottomShown, bulkTargets, dropAppsTab, fitName, foldBottom, landZone, landingAfterClose, landingInApp, normalizePins, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
+import { bottomShown, bulkTargets, dropAppsTab, fitName, foldBottom, landZone, landingAfterClose, landingInApp, normalizePins, newTabPart, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
 import { beginTabDrag, cancelTabDrag, consumeDragClick, type DragBar, type TabDragHost } from './pane-tabdrag.js';
 import { seedTasksTab } from '../lib/task-pane.js';   // #4084 — 저장된 배치에 «태스크» 탭을 한 번만 들인다
 import { hasBrowserSurface } from './browser-surface.js';
@@ -758,7 +758,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
    *  #3870 «곁칸 탭 관리»(2026-09-30) — 종전엔 «전부 펴거나 · 켜진 탭만 남기고 전부 접거나» 둘뿐이라, 곁칸을 620px 로
    *  넓혀도 탭 열 개 중 아홉이 같은 눈 아이콘이었다. 이제 세 단계다(lib/pane-tabs planTabs):
    *   ① 들어가면 이름을 다 편다 → ② 모자라면 **긴 이름부터** 줄인다(짧은 이름은 그대로) → ③ 그래도 모자라면 켜진 탭만 이름을
-   *   남기고 아이콘으로 접는다 → 그래도 넘치면 띠가 미끄러지고 ⌄ 목록이 나머지를 말한다.
+   *   남기는 단계까지 줄인다 → 밀집 상태에서는 선택 탭도 정사각 아이콘 → 넘치면 스크롤과 전체 목록을 쓴다.
    *
    *  ⚠ 잴 때는 **가장 너그러운 상태**(이름 다 펴고 ⌄ 숨긴 채)로 되돌려 놓고 잰다. 접힌 상태에서 재면 '한 번 접히면 넓혀도
    *   안 펴지는' 이력(hysteresis)이 생긴다. ②·③ 이면 ⌄ 가 서므로 그 폭을 뺀 줄에 다시 앉힌다. 폭을 읽는 순간 레이아웃이
@@ -767,8 +767,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   function fit(p: Pane): void {
     if (p.frozen) { syncMore(p); return; }
     const wraps = wrapsOf(p);
-    p.bar.classList.remove('compact', 'shrunk', 'has-more');
-    for (const w of wraps) w.style.width = '';
+    p.bar.classList.remove('compact', 'shrunk', 'has-more', 'icon-tabs');
+    for (const w of wraps) { w.style.width = ''; w.style.height = ''; }
     restoreTitles(p);
     const full = p.tabs.clientWidth;
     if (!full || !wraps.length) { syncMore(p); return; }       // 접힌 칸·숨은 칸 — 보일 때 ResizeObserver 가 다시 부른다
@@ -790,7 +790,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     }
     //  아주 좁은 곁칸(240 안팎)에선 탭 하나도 줄보다 넓다 — 줄 폭에서 멈추고 이름은 가운데를 줄인다(아이콘 · × 가 잘려 나가지 않게).
     if (sub) { const cap = Math.max(met.icon, Math.floor(room(p.tabs.clientWidth))); plan = { ...plan, widths: plan.widths.map((w) => Math.min(w, cap)) }; }
-    wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; });
+    wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; w.style.height = plan.iconOnly ? plan.widths[i] + 'px' : ''; });
+    p.bar.classList.toggle('icon-tabs', !!plan.iconOnly);
     //  #5577 독 아래 줄은 늘 접힌다(nameOnly) — 켜진 탭만 아이콘을 지키고 나머지는 이름만(lib/pane-tabs SUB_TAB_METRICS 머리말 · CSS 42-v2-dock «이름만 남은 탭»).
     p.bar.classList.toggle('compact', plan.mode === 'icons');
     fitTitles(p);
@@ -850,7 +851,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       const k = w.dataset.tab || '';
       const px = m.get(k);
       const newlyOn = w.classList.contains('on') && k !== p.frozenAct;
-      w.style.width = px != null && !newlyOn ? px + 'px' : '';
+      const square = p.bar.classList.contains('icon-tabs');
+      w.style.width = px != null && (!newlyOn || square) ? px + 'px' : '';
+      w.style.height = square && px != null ? px + 'px' : '';
     }
     fitTitles(p);
     syncMore(p);
@@ -1083,6 +1086,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     return p;
   }
   function activate(zone: Zone, key: TabKey | null): void {
+    const pane = panes.get(zone);
+    if (pane?.frozen && appOf(pane.act || '') !== appOf(key || '')) thaw(pane);
     //  좁은 폭의 서랍에서 아래 칸의 탭(접혀 들어온 것)을 켰다 — 그 켜짐은 **제 칸**(bottom)의 것으로 적는다(배치를 안 흔든다).
     const real: Zone = narrow() && zone === 'side' && key && lay.bottom.includes(key) ? 'bottom' : zone;
     if (zone !== 'main') sideActNarrow = key;
@@ -1889,7 +1894,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   }
 
   function addBtn(zone: Zone): HTMLElement {
-    const b = el('button', { class: 'pn-tab-add', type: 'button', title: '이 칸에 내용을 더합니다', 'aria-label': '내용 더하기' }, pnIcon('plus', 'pn-i sm')) as HTMLElement;
+    const b = el('button', { class: 'pn-tab-add', type: 'button', title: '사이드바에 앱을 더합니다', 'aria-label': '앱 추가' }, pnIcon('plus', 'pn-i sm')) as HTMLElement;
     b.onclick = () => openPicker(b, zone);
     return b;
   }
@@ -1956,6 +1961,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const key = nextTabKey(app as PartType, allKeys());
     if (app === 'web' && url) openInWebPart(ctxFor(key), url);   // 부품이 서며 그 탭의 주소를 읽는다(서기 전에 적는다)
     addTab('side', key);
+    const input = sidePane.parts.get(key)?.root.querySelector<HTMLInputElement>('input:not([type=file]):not([hidden])');
+    input?.focus({ preventScroll: true });
   }
   function blankNewBtn(app: string): HTMLElement {
     return el('button', { class: 'pn-blank-new', type: 'button', title: '새 탭을 엽니다', 'aria-label': `${partDef(app as PartType).name} 새 탭`, onclick: () => openFromBlank(app) },
@@ -2051,8 +2058,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     pane.root.classList.toggle('dock-sub', sub);
     pane.root.classList.toggle('pn-blank-on', !!blank);
     for (const [k, w] of tabNodes(pane)) w.classList.toggle('pn-sub-off', top && !inSub(k));
-    if (zone === 'side') subList.replaceChildren(...(blank ? (partDef(blank as PartType).multi ? [blankNewBtn(blank)] : [])
-      : sub && list.filter(inSub).length >= 2 ? [moreBtn(zone, inSub)] : []));
+    const newType = actApp ? newTabPart(actApp, !loose) : null;
+    if (zone === 'side') subList.replaceChildren(...[
+      sub && !blank && list.filter(inSub).length >= 2 ? moreBtn(zone, inSub) : null,
+      sub && newType ? blankNewBtn(newType) : null,
+    ].filter(Boolean) as HTMLElement[]);
     if (top) {
       sideHide = null;
       //  [열린 탭 ∨] 은 세우지 않는다 — 독 아래 탭 줄이 줄을 바꿔 하나하나를 다 보인다(같은 것을 두 번 말하지 않게 · 독 줄 폭도 아낀다).
@@ -2068,6 +2078,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     } else {
       pane.tail.replaceChildren(...[
         pane.tabs.childElementCount > 1 ? moreBtn(zone) : null,
+        zone === 'side' && n && newType ? blankNewBtn(newType) : null,
         sessionOnly || zone === 'bottom' ? null : addBtn(zone),   // #4443 아래 칸에는 새로 열지 않는다(남은 옛 탭만 보인다)
         hideBtn,
       ].filter(Boolean) as HTMLElement[]);

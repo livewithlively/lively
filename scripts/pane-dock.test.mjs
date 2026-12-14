@@ -300,15 +300,16 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
   //  #5577(원준 2026-12-11 «제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → 12-12 «여전히 너무 긴데» → «다른 탭은 늘 이름만») — 종전
   //   «아이콘으로 접지 않고 이름 일곱 자쯤(190)에서 멈춘 뒤 미끄러진다» 를 걷었다: 이 줄은 늘 접힌다 — 켜진 탭만 아이콘 · 이름(216 까지), 다른 탭은
   //   아이콘을 빼고 이름만(84). 값은 pane-tabs SW0 · NO1–NO7, 화면은 pane-shell-runtime TW.
-  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true \};/.test(TABS_LIB)
+  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 \};/.test(TABS_LIB)
     && /const met = sub \? SUB_TAB_METRICS : TAB_METRICS;/.test(PANES_TS)
     && !/if \(sub && plan\.mode === 'icons'\)/.test(PANES_TS)
     && /p\.bar\.classList\.toggle\('compact', plan\.mode === 'icons'\);/.test(PANES_TS)
+    && /p\.bar\.classList\.toggle\('icon-tabs', !!plan\.iconOnly\);/.test(PANES_TS)
     && /return fitName\(full, px, \(t\) => ctx\.measureText\(t\)\.width\);/.test(PANES_TS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar\.compact \.pn-tabwrap:not\(\.on\) \.pn-tab-lead \{ display: none; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar\.compact \.pn-tabwrap:not\(\.on\) \.pn-tab-t \{ display: block; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-tabs \{ flex-wrap: nowrap;[^}]*overflow-x: auto;/.test(DOCK_CSS),
-    "W16m 3안 — 파일 탭 줄은 한 줄 · #5577 늘 접힌다 — 켜진 탭만 아이콘 · 이름, 다른 탭은 이름만(아이콘이 하나라 이름이 가른다) · 셸이 lib fitName 으로 이름을 줄인다 · 그 너머는 미끄러짐");
+    "W16m 3안 — 파일 탭 줄은 한 줄 · #5577 늘 접힌다 — 켜진 탭만 아이콘 · 이름, 다른 탭은 이름만(아이콘이 하나라 이름이 가른다) · 셸이 lib fitName 으로 이름을 줄인다 · 밀집 시에는 선택 탭까지 정사각 아이콘으로 바뀐다");
   check(/function dockViewerBar\(pane: Pane, key: TabKey \| null\): void \{/.test(PANES_TS)
     && /dockViewerBar\(pane, top && pane\.root\.classList\.contains\('dock-sub'\) && !!act && isFileTab\(act\) \? act : null\)/.test(PANES_TS)
     && /\.pn-sub-acts \.pn-ed-name \{ display: none; \}/.test(DOCK_CSS)
