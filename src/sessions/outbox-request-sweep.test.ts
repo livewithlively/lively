@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { withTenant } from "../org/tenant-context.js";
 import { JOB_SESSION_ID_RE } from "../agent-jobs/plan.js";
 import { outboxRequestSweepMiddleware, resetSweepDebounce, shouldSweep, jobIntervalMs, sweptKeys, sweptAt,
-  SWEEP_JOBS, SWEEP_MIN_INTERVAL_MS, AWAITING_SWEEP_INTERVAL_MS, TEN_MIN_MS, SIX_HOURS_MS, TASK_TICK_MS, META_HEAL_SWEEP_MS, CONV_INDEX_SWEEP_MS, KNOWLEDGE_LEX_SWEEP_MS, STOP_RULE_SWEEP_MS, NODE_STOP_RULE_SWEEP_MS,
+  SWEEP_JOBS, SWEEP_MIN_INTERVAL_MS, AWAITING_SWEEP_INTERVAL_MS, TEN_MIN_MS, SIX_HOURS_MS, TASK_TICK_MS, META_HEAL_SWEEP_MS, CONV_INDEX_SWEEP_MS, KNOWLEDGE_LEX_SWEEP_MS, STOP_RULE_SWEEP_MS, NODE_STOP_RULE_SWEEP_MS, CONNECT_HELPER_CLOSE_SWEEP_MS,
   type SweepJob } from "./outbox-request-sweep.js";
 
 let pass = 0;
@@ -240,8 +240,10 @@ t("[G1] 표에 열 정비가 있고 첫 목격에 전부 발사한다", () => {
   //   옮길 수 있고, 매니지드에서 워크스페이스마다 도는 길이 요청에 얹는 것뿐이다. 구성원 행의 역할 칸을 채우고 DB 지정을 더할 뿐이다(지우는 것 없음 · 잃는 권한 없음).
   //  #6197 — 휴대폰 푸시 사람 알림(push-person)이 테넌트 정비로 하나 늘었다. 휴대폰이 묶인 사람의 사람 알림 피드가 그 워크스페이스 것이라(RLS)
   //   그 컨텍스트 안에서만 읽을 수 있고, 매니지드에서 30초마다 도는 길이 요청에 얹는 것뿐이다. 읽고 계정 서버로 넘기기만 한다(파괴적 동작 없음).
-  assert.equal(perTenant.length, 30, "테넌트 정비 서른(휴대폰 푸시 사람 알림 #6197 + 옛 방식 구성원 자동 이관 #5799 + 슬랙 다리 #1782 + 초안 풀기 #5522 + 옮기기 배치 정리 #5458 + background-sweeps 일곱 + 아웃박스 + 빌트인앱 시딩 + 표식 되채우기 + 묶음 보정 + 로그인 판 정리 + 대화 색인 + 세션 요약 카드 + 하네스 종료 규칙 + 원격 PC 하네스 종료 규칙 + 작업 컨테이너 감시 + 앱 폴더 주기 재조정 + 앱 AI 실행 정비 + 작업 기록 보존 정리 + 앱 백그라운드 작업 감시 + 그 기록 보존 + 앱 서버 동기 부르기 기록 + 지식 낱말 색인)");
-  assert.equal(SWEEP_JOBS.length, 31, "전역 하나(task-dispatch)가 더 있다");
+  //  #5999 — 연결 도우미 닫기(connect-helper-close)가 테넌트 정비로 하나 늘었다. 세션 목록 · 도우미 기록 · 장부 · 물음이 그 워크스페이스 것이고,
+  //   화면이 없을 때(창을 닫았다 · 앱을 껐다) 연결이 끝난 도우미를 닫는 길이 매니지드에선 요청에 얹는 것뿐이다 — 파괴적 정비의 넷째 예외다([G4b]).
+  assert.equal(perTenant.length, 31, "테넌트 정비 서른하나(연결 도우미 닫기 #5999 + 휴대폰 푸시 사람 알림 #6197 + 옛 방식 구성원 자동 이관 #5799 + 슬랙 다리 #1782 + 초안 풀기 #5522 + 옮기기 배치 정리 #5458 + background-sweeps 일곱 + 아웃박스 + 빌트인앱 시딩 + 표식 되채우기 + 묶음 보정 + 로그인 판 정리 + 대화 색인 + 세션 요약 카드 + 하네스 종료 규칙 + 원격 PC 하네스 종료 규칙 + 작업 컨테이너 감시 + 앱 폴더 주기 재조정 + 앱 AI 실행 정비 + 작업 기록 보존 정리 + 앱 백그라운드 작업 감시 + 그 기록 보존 + 앱 서버 동기 부르기 기록 + 지식 낱말 색인)");
+  assert.equal(SWEEP_JOBS.length, 32, "전역 하나(task-dispatch)가 더 있다");
   asManaged(() => { run(); });
   //  ⚠ 전역 정비의 키는 `<정비>:*` 다 — 전부 `키:테넌트` 로 가정하면 안 된다.
   assert.deepEqual(sweptKeys().sort(),
@@ -280,6 +282,7 @@ t("[G2] 각 정비의 주기가 원래 하우스키핑과 같은 값이다 — �
     "bridge": STOP_RULE_SWEEP_MS,                    // #1782 → 공통 다리 맞추기 — 게이트웨이가 다시 뜬 뒤 30초 안에 슬랙 소켓 모드로 다시 붙는다(작업 감시와 같은 박자)
     "push-person": AWAITING_SWEEP_INTERVAL_MS,       // #6197 — 새 정비. 데스크톱 앱이 사람 알림 피드를 받는 박자(30초)와 같다 — 휴대폰이 데스크톱보다 늦지 않게
     "member-role-migration": TEN_MIN_MS,             // #5799 — 새 정비. 옛 방식 구성원을 역할로 옮긴다 — 옮길 사람이 없으면 조회 한 번이라 10분이면 넉넉하다
+    "connect-helper-close": CONNECT_HELPER_CLOSE_SWEEP_MS,   // #5999 — 새 정비. 조용함 시계가 분 단위(10분)라 원격 PC 종료 규칙과 같은 1분이면 충분하다
   };
   for (const j of SWEEP_JOBS) assert.equal(j.intervalMs, want[j.key], `${j.key} 의 주기가 다르다`);
   assert.deepEqual(Object.keys(want).sort(), SWEEP_JOBS.map((j) => j.key).sort(), "표와 기대가 같은 집합이어야 한다");
@@ -306,7 +309,7 @@ t("[G4] 파괴적 정비(reapIdleSessions)는 표에 없다 — tmux 를 죽이�
   //  ⚠ 그 짝인 백필은 **있어야** 한다 — 없으면 그 세션들이 회수 면역이면서 복원도 안 된다.
   assert.ok(SWEEP_JOBS.some((j) => j.key === "session-state-backfill"), "회수 전 백필은 올려야 한다");
 });
-t("[G4b] 하네스·컨테이너를 끄는 정비는 셋 — 하네스 종료 규칙(#4690 · 사람 세션) · 원격 PC 하네스 종료 규칙(#5043 · 그 후속) · 작업 컨테이너 감시(#4490 · `job-` 만). 넷째가 생기면 새 판단이다", () => {
+t("[G4b] 하네스·컨테이너를 끄는 정비는 넷 — 하네스 종료 규칙(#4690 · 사람 세션) · 원격 PC 하네스 종료 규칙(#5043 · 그 후속) · 작업 컨테이너 감시(#4490 · `job-` 만) · 연결 도우미 닫기(#5999 · 도우미 기록의 세션만). 다섯째가 생기면 새 판단이다", () => {
   const src = readFileSync(SRC, "utf8");
   const table = src.slice(src.indexOf("export const SWEEP_JOBS"), src.indexOf("const lastSweep"));
   assert.ok(SWEEP_JOBS.some((j) => j.key === "session-stop-rule" && (j.scope ?? "tenant") === "tenant"), "테넌트 정비로 올라가 있어야 한다");
@@ -316,8 +319,12 @@ t("[G4b] 하네스·컨테이너를 끄는 정비는 셋 — 하네스 종료 �
   assert.match(table, /#5043/, "원격 PC 판의 근거를 표 주석에 남긴다");
   //  끄는 정비가 셋이 되면 그건 새 판단이다 — 이 시험이 먼저 빨개져야 한다. 매처는 두 꼴(stop·reap·kill · agent-job)을 다 잡는다
   //   (종전 매처는 `agent-job-sweep` 을 못 잡아 «하나» 가 둘이 된 뒤에도 참이었다 — 격리 리뷰).
-  const killers = SWEEP_JOBS.filter((j) => /stop|reap-idle|idle-reap|kill|agent-job/.test(j.key)).map((j) => j.key).sort();
-  assert.deepEqual(killers, ["agent-job-sweep", "node-stop-rule", "session-stop-rule"]);
+  //  #5999 — 넷째: 연결 도우미 닫기. 판단의 주인은 상민님(2026-12-14 «연결 완료되면 바로 닫으면 안 됨? 리소스 아깝게») — 근거를 표 주석에 남긴다.
+  //   닫는 대상이 그 사람의 도우미 기록에 든 세션뿐이라는 것은 connect-helper-close.test S2 · S4 · M2 가 지킨다. 매처에 `close` 꼴을 더했다.
+  assert.ok(SWEEP_JOBS.some((j) => j.key === "connect-helper-close" && (j.scope ?? "tenant") === "tenant"), "연결 도우미 닫기도 테넌트 정비다");
+  assert.match(table, /#5999/, "연결 도우미 닫기의 근거를 표 주석에 남긴다");
+  const killers = SWEEP_JOBS.filter((j) => /stop|reap-idle|idle-reap|kill|close|agent-job/.test(j.key)).map((j) => j.key).sort();
+  assert.deepEqual(killers, ["agent-job-sweep", "connect-helper-close", "node-stop-rule", "session-stop-rule"]);
 });
 t("[G4c] 작업 컨테이너 감시(#4490)는 테넌트 정비다 — 걷는 것은 자기가 띄운 `job-` 컨테이너뿐(행동은 agent-jobs service.test R3 · launch.test K1)", () => {
   const src = readFileSync(SRC, "utf8");
@@ -444,8 +451,8 @@ t("[I5] 테넌트가 둘이면 **각각** 시드된다 — 전역 디바운스�
 // ── H1~H3 · 하우스키핑이 도는 배포에도 거는 정비 (#5082) ─────────────────────────────
 //  이 표는 셀프호스트 · registry 에서 무동작이다(maybeSweep) — 박스 위 작업(LIVELY_AGENT_JOBS=host)의 감시 · 보존 · 앱 AI 실행 정비가
 //   거기서 돌 길은 하우스키핑뿐이다(격리 리뷰 · 막을 것). 표시(housekeeping)와 하우스키핑의 배선을 함께 본다.
-t("[H1] 하우스키핑에도 거는 정비는 아홉 — 작업 감시 · 작업 기록 보존 · 앱 AI 실행 정비 · 앱 도구 부르기 정비(#5053) · 지식 낱말 색인(#5201) · 지식 조각 임베딩(#5203) · 옮기기 배치 정리(#5458) · 초안 풀기(#5522) · 슬랙 다리 맞추기(#1782 — 사내 IP 로 막힌 셀프호스트가 주 사용처) · 휴대폰 푸시 사람 알림(#6197 — 계정 서버가 없는 셀프호스트에선 곧바로 끝난다)", () => {
-  assert.deepEqual(SWEEP_JOBS.filter((j) => j.housekeeping).map((j) => j.key).sort(), ["agent-job-sweep", "ai-run-sweep", "app-call-sweep", "bridge", "draft-release", "job-record-prune", "knowledge-chunk-embed", "knowledge-lex", "member-role-migration", "push-person", "transfer-housekeeping"]);
+t("[H1] 하우스키핑에도 거는 정비 — 작업 감시 · 작업 기록 보존 · 앱 AI 실행 정비 · 앱 도구 부르기 정비(#5053) · 지식 낱말 색인(#5201) · 지식 조각 임베딩(#5203) · 옮기기 배치 정리(#5458) · 초안 풀기(#5522) · 슬랙 다리 맞추기(#1782 — 사내 IP 로 막힌 셀프호스트가 주 사용처) · 휴대폰 푸시 사람 알림(#6197 — 계정 서버가 없는 셀프호스트에선 곧바로 끝난다) · 연결 도우미 닫기(#5999 — 셀프호스트의 도우미도 같은 규칙으로 닫는다)", () => {
+  assert.deepEqual(SWEEP_JOBS.filter((j) => j.housekeeping).map((j) => j.key).sort(), ["agent-job-sweep", "ai-run-sweep", "app-call-sweep", "bridge", "connect-helper-close", "draft-release", "job-record-prune", "knowledge-chunk-embed", "knowledge-lex", "member-role-migration", "push-person", "transfer-housekeeping"]);
   for (const j of SWEEP_JOBS.filter((x) => x.housekeeping)) assert.equal(j.scope ?? "tenant", "tenant", `${j.key} 은 워크스페이스마다 돈다`);
 });
 
@@ -462,7 +469,7 @@ t("[H2] 하우스키핑은 표시가 붙은 정비를 그 표의 정의 · 그 �
 t("[H3] 하우스키핑에 그 넷을 따로 또 걸지 않는다 — 두 번 돌지 않는다", () => {
   const hk = readFileSync("src/boot/housekeeping.ts", "utf8");
   //  #5458 — 옮기기 배치 정리도 표의 정의로만 건다(한때 하우스키핑에 제 타이머를 따로 달았다가 표로 옮겼다 — 두 벌이면 두 번 돈다).
-  for (const k of ["agent-job-sweep", "job-record-prune", "ai-run-sweep", "app-call-sweep", "sweepAgentJobs", "pruneAgentJobRecords", "sweepAiRuns", "sweepAppCalls", "transfer-housekeeping", "transferHousekeeping", "bridge", "reconcileBridges", "slack-bridge", "reconcileSlackBridges", "push-person", "sweepPersonPush"]) {
+  for (const k of ["agent-job-sweep", "job-record-prune", "ai-run-sweep", "app-call-sweep", "sweepAgentJobs", "pruneAgentJobRecords", "sweepAiRuns", "sweepAppCalls", "transfer-housekeeping", "transferHousekeeping", "bridge", "reconcileBridges", "slack-bridge", "reconcileSlackBridges", "push-person", "sweepPersonPush", "connect-helper-close", "sweepConnectHelperIdle"]) {
     assert.ok(!hk.includes(`"${k}"`) && !hk.includes(`.${k}(`), `하우스키핑이 ${k} 를 따로 부른다`);
   }
 });

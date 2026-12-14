@@ -27,10 +27,10 @@ import { HttpError } from "../rest-util.js";
 import type { LivelyUser } from "../../context.js";
 import { restRead } from "./shared.js";
 import { livInstruction, livSessionHref, markWelcomeSession, pickLivHarness } from "./liv-chat.js";
-import { serialByKey } from "../../org/liv/session.js";
 import { currentTenant } from "../../org/tenant-context.js";
 import { logger } from "../../log.js";
 import { CONNECT_HELPER_LABEL } from "../../sessions/connect-helper.js";   // #5999 — 대기 알림이 같은 이름으로 알아본다
+import { closeMyHelper, helperGate, noteHelperSent, type MyHelperClose } from "../../sessions/connect-helper-close.js";   // #5999 — 연결이 끝나면 닫는다
 
 /**
  * 가져오기 세션의 이름 — 사람마다 하나인 «연결 도우미»(#5999 · 2026-12-12 상민 «연결 하나당 세션 하나씩 뜨기보다 연결 돕는 에이전트 하나»).
@@ -186,8 +186,12 @@ export function connectRunMemo(now: () => number = Date.now, ttl: number = CONNE
   };
 }
 
-/** 같은 사람의 가져오기 세션 열기를 한 줄로 — 두 요청이 겹쳐도 세션이 둘 서지 않게(뒤 요청은 앞이 연 세션에 넣는다). */
-const opening = serialByKey();
+/**
+ * 같은 사람의 가져오기 세션 열기를 한 줄로 — 두 요청이 겹쳐도 세션이 둘 서지 않게(뒤 요청은 앞이 연 세션에 넣는다).
+ *  (#5999 · 2026-12-14) 도우미 닫기(문 me_connect_close · 조용한 도우미 정비)와 **같은 줄**이다(sessions/connect-helper-close.ts helperGate) —
+ *  맡기는 사이에 닫히거나, 닫는 사이에 맡겨지지 않게.
+ */
+const opening = helperGate;
 
 /**
  * 가져오기에 일 맡기기 — 판정 순서: 말 검사 → (맡길 세션: 화면이 준 것 → 기억한 것) 에 넣기 → 멈췄거나 없으면 새로 열기.
@@ -246,6 +250,7 @@ export async function openConnectRun(
         //  기억을 새로 적는다(시각 갱신). 기억한 그 세션이면 자리도 그대로 · 화면이 준 다른 세션이면 «모르는 자리»(NODE_UNKNOWN) — 어느
         //   컴퓨터인지 여기서 모르니, 다음에 화면이 세션을 안 주면 거기 넣지 않고 지금 규칙의 자리에서 새로 연다(엉뚱한 곳에 넣는 것보다 낫다).
         d.memo.set(key, sid, sid === remembered ? (d.memo.nodeOf(key) ?? "") : NODE_UNKNOWN);
+        noteHelperSent(key, sid);   // (#5999) 방금 맡겼다 — 닫기가 이 직후엔 물러난다
         return { ai: true, session_id: sid, href: livSessionHref(sid), created: false };
       } catch (e) {
         if (!stoppedOrGone(e)) throw e;
@@ -282,6 +287,7 @@ export async function openConnectRun(
       try { made = await d.open(user, text, harness, ""); } catch (e2) { failed(e2); }
     }
     d.memo.set(key, made!.session_id, nodeId);
+    noteHelperSent(key, made!.session_id);   // (#5999) 새로 연 세션은 목록에 오르기 전이다 — 닫기가 «없는 세션» 으로 읽지 않게
     //  도우미 자리를 새 세션으로 — 실패해도 맡기기는 끝났다(다음엔 기억에서 잇는다).
     await d.helper.put(userId, made!.session_id, nodeId).catch((err) => logger.warn({ err, member: userId }, "가져오기 — 도우미 자리를 못 적음(비치명)"));
     return {
@@ -315,6 +321,42 @@ async function rebindWelcomeSession(userId: string, replaced: string, next: stri
   } catch (err) {
     logger.warn({ err, member: userId, from: replaced, to: next }, "처음 설정 2턴 묶음을 새 가져오기 세션으로 옮기지 못함(비치명)");
   }
+}
+
+/** 가져오기 문이 받는 «도우미 닫기» 의 답 — closed: 닫았다(already = 이미 멈춰 있었다) · 아니면 까닭(why)과 다시 불러 볼 만한가(retry). */
+export type ConnectCloseResult =
+  | { closed: true; session_id: string; already?: true }
+  | { closed: false; session_id: string | null; why: string; retry: boolean };
+
+/** 잠깐 뒤 다시 부르면 닫힐 수 있는 까닭 — 화면이 이 값으로 다시 부를지 정한다(그 밖은 다시 불러도 같다). */
+const CLOSE_RETRY_WHYS: ReadonlySet<string> = new Set([
+  "unobserved", "working", "background", "scheduled", "asking", "ask-open", "queued", "just-sent", "viewing", "view-unknown", "jobs", "jobs-unknown", "failed",
+]);
+
+/**
+ * (#5999 · 2026-12-14 상민 «연결 완료되면 바로 닫으면 안 됨?») 내 연결 도우미를 닫는다 — 가져오기 창이 차례가 다 끝났을 때 부른다.
+ *  **이 사람의 도우미 기록에 든 세션만** 닫는다: session_id 를 줘도 기록에 없으면 403(남의 세션 · 일반 세션을 이 문으로 닫을 수 없다).
+ *  일하는 중 · 물음이 걸림 · 방금 말을 맡김이면 닫지 않고 까닭을 돌려준다(retry). 이미 멈춘 세션은 오류 없이 끝난다(already).
+ *  닫아도 도우미 기록은 그대로다 — 그 세션은 세션 목록 · 기록 목록에서 계속 «도우미» 로 표시되고, 다음 맡기기가 새 세션을 연다.
+ */
+export async function closeConnectRun(
+  user: LivelyUser,
+  input: { session_id?: unknown } | null | undefined,
+  d: { close: (userId: string, sessionId: string | null, key: string) => Promise<MyHelperClose>; tenant: () => string },
+): Promise<ConnectCloseResult> {
+  const userId = String(user?.userId ?? "");
+  if (!userId) throw new HttpError(401, "인증이 필요합니다");
+  const askedRaw = input?.session_id;
+  const asked = typeof askedRaw === "string" ? askedRaw.trim() : "";
+  if (askedRaw !== undefined && askedRaw !== null && askedRaw !== "" && !SESSION_ID_RE.test(asked)) {
+    throw new HttpError(400, "session_id 꼴이 아닙니다");
+  }
+  const r = await d.close(userId, asked || null, `${d.tenant()}|${userId}`);
+  if (r.why === "not-helper") throw new HttpError(403, "연결 도우미 세션이 아닙니다 — 이 문은 내 연결 도우미만 닫습니다");
+  if (r.closed) return { closed: true, session_id: r.id };
+  if (r.why === "gone") return { closed: true, session_id: r.id, already: true };
+  const why = String(r.why ?? "failed");
+  return { closed: false, session_id: r.id || null, why, retry: CLOSE_RETRY_WHYS.has(why) };
 }
 
 const memo = connectRunMemo();
@@ -395,5 +437,17 @@ export const connectRunCapabilities: Capability[] = [
       session_id: z.string().optional().describe("이번 차례의 세션 — 떠 있으면 거기 넣고, 멈췄거나 없으면 새로 연다"),
       node: z.string().optional().describe("«실행 컴퓨터» 설정값 — '' 자동(켜 둔 내 컴퓨터 → 공유 → 중앙) · 'central' 늘 중앙 · 노드 id"),
       from: z.enum(["welcome"]).optional().describe("처음 설정에서 부를 때 — 이 세션이 연결을 마친 뒤 정리 지시(2턴)를 받는다"),
+    }),
+  restRead("me_connect_close", "연결 도우미 닫기",
+    "가져오기 화면이 차례를 다 끝낸 뒤 내 연결 도우미 세션을 닫는다(보관 — 대화 기록과 «도우미» 표시는 남는다). " +
+    "내 도우미 기록에 든 세션만 닫는다 — session_id 를 줘도 기록에 없으면 403. 일하는 중 · 물음이 걸려 있음 · 방금 말을 맡김이면 닫지 않고 " +
+    "closed:false 와 까닭(why) · 다시 불러 볼 만한지(retry)를 준다. 이미 멈춘 세션은 closed:true · already. 다음 맡기기(me_connect_open)는 새 세션을 연다.",
+    [{ method: "POST", paths: ["/api/ui/me/connect/close"], parse: (req) => req.body ?? {} }],
+    async (input: Record<string, unknown>, user: LivelyUser) =>
+      closeConnectRun(user, input, { close: (userId, sessionId, key) => closeMyHelper(userId, sessionId, {}, key), tenant: realDeps.tenant }),
+    false,
+    {
+      // ⚠ zod .max() 를 두지 않는다 — 꼴 판정은 핸들러가 사람이 읽는 말로 한다.
+      session_id: z.string().optional().describe("닫을 세션 — 생략하면 지금 도우미. 내 도우미 기록에 없으면 403"),
     }),
 ];
