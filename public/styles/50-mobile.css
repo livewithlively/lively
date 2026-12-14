@@ -50,41 +50,38 @@
   /* ── 0. 뿌리 ─────────────────────────────────────────────────────────────── */
   #v2-root { --v2-mtabs-h: 0px; }
   #v2-root, .v2-pad--phone {
-    --phone-accent: #0a927e;
-    --phone-accent-text: #087d6e;
-    --phone-dock-mint: #0a9d8a;
+    --phone-accent: var(--brand-mint);
+    --phone-accent-text: color-mix(in srgb, var(--brand-mint) 53%, var(--ink));
     --phone-dock-shine: rgb(255 255 255 / .7);
-    --phone-pulse: #16c79a;
-    --blue: var(--phone-accent);
+    --mint: var(--phone-accent);
+    --teal: var(--phone-accent);
+    --accent: var(--phone-accent);
+    --blue: var(--phone-accent-text);
     --blue-deep: var(--phone-accent-text);
-    --blue-fill: #087d6e;
-    --blue-fill-deep: #076a5e;
+    /* 흰 글자가 놓이는 채움은 브랜드 민트와 잉크색을 섞어 대비를 확보한다. */
+    --blue-fill: color-mix(in srgb, var(--brand-mint) 52%, #15233B);
+    --blue-fill-deep: color-mix(in srgb, var(--brand-mint) 43%, #15233B);
     --bg-sel: color-mix(in srgb, var(--phone-accent) 11%, var(--bg));
     --bg-punch: color-mix(in srgb, var(--phone-accent) 8%, var(--bg));
     --bg-note: color-mix(in srgb, var(--phone-accent) 7%, var(--bg));
-    --gi-c-chat: var(--phone-accent-text);
-    --gi-c-proj: var(--phone-accent-text);
-    --gi-c-ctx: var(--phone-accent-text);
-    --gi-c-web: var(--phone-accent-text);
-    --gi-c-agent: var(--phone-accent-text);
-    --gi-c-link: var(--phone-accent-text);
-    --gi-c-lock: var(--phone-accent-text);
+    --gi-c-chat: var(--phone-accent);
+    --gi-c-proj: var(--phone-accent);
+    --gi-c-wiki: var(--phone-accent);
+    --gi-c-ctx: var(--phone-accent);
+    --gi-c-web: var(--phone-accent);
+    --gi-c-agent: var(--phone-accent);
+    --gi-c-link: var(--phone-accent);
+    --gi-c-lock: var(--phone-accent);
     font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
   html[data-theme="dark"] :is(#v2-root,.v2-pad--phone) {
-    --phone-accent: #43c9ae;
-    --phone-accent-text: #60d7bf;
-    --phone-dock-mint: #58e1c4;
+    --phone-accent-text: var(--brand-mint);
     --phone-dock-shine: rgb(255 255 255 / .22);
-    --phone-pulse: #36e0a8;
   }
   @media (prefers-color-scheme: dark) {
     html:not([data-theme]) :is(#v2-root,.v2-pad--phone) {
-      --phone-accent: #43c9ae;
-      --phone-accent-text: #60d7bf;
-      --phone-dock-mint: #58e1c4;
+      --phone-accent-text: var(--brand-mint);
       --phone-dock-shine: rgb(255 255 255 / .22);
-      --phone-pulse: #36e0a8;
     }
   }
   /* 레일은 없다 — 여백도 서랍의 왼쪽 자리도 0. */
@@ -157,7 +154,7 @@
   .v2-phone-dock-glyph { position: relative; display: inline-flex; }
   .v2-phone-dock-icon { width: 29px; height: 29px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .v2-phone-dock-icon.filled { fill: currentColor; stroke: none; }
-  .v2-phone-dock-tab[aria-current="page"] .v2-phone-dock-icon, .v2-phone-dock-tab[data-dock-tint] .v2-phone-dock-icon { color: var(--phone-dock-mint); }
+  .v2-phone-dock-tab:is([aria-current="page"],[data-dock-tint]) .v2-phone-dock-icon { color: var(--phone-accent); }
   .v2-phone-dock-tab:is([aria-current="page"],[data-dock-tint]) > span:last-child { color: var(--phone-accent-text); }
   .v2-phone-dock-count { position: absolute; top: -3px; right: -6px; min-width: 12px; padding: 0 2px; border-radius: 999px;
     background: var(--danger); color: white; font-size: 9px; font-style: normal; text-align: center; }
@@ -253,6 +250,7 @@
      아래 여백 clamp(40px,14vh,130px) 도 폰에선 93px 을 그냥 먹었다. 위에서부터 쌓고, 넘치면 판(.v2-tabpane)이 굴린다. */
   .v2-home { flex: 1 0 auto; padding: 12px 16px 16px; }
   .v2-home-launch { justify-content: flex-start; padding: clamp(14px, 2.5dvh, 22px) 20px 18px; }
+  .v2-home-launch .v2-home-eyebrow { line-height: 20px; }
   .v2-home-launch .v2-h1 { margin-top: 5px; font-size: clamp(21px, 6.6vw, 28px); line-height: 1.16; letter-spacing: -.052em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .v2-home-launch .v2-home-sub, .v2-home-eyebrow > :is(.st, .sep) { display: none; }
   /* 「프로젝트」·「선행」 두 칸은 폰에서 **나란히 한 줄**(#5615) — 세로로 두 줄이면 시키는 칸이 화면 가운데 아래로 밀려 첫 화면의
@@ -292,7 +290,7 @@
     border: 1px solid var(--line-net); border-radius: 13px; background: var(--bg-tint); color: var(--phone-accent); }
   .v2-home-launch .v2-launch-send:not([aria-busy="true"]):hover { background: var(--bg-sel); }
   .v2-launch-send .v2-send-t { display: none; }
-  .v2-phone-home-pulse { display: block; height: 29px; width: 29px; fill: var(--phone-pulse); }
+  .v2-phone-home-pulse { display: block; height: 29px; width: 29px; fill: var(--phone-accent); }
   .v2-phone-home-pulse .inner { opacity: .22; }
   .v2-phone-home-pulse .outer { opacity: .11; }
   .v2-launch-send[aria-busy="true"] .v2-phone-home-pulse { opacity: 0; }
