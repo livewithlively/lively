@@ -26,7 +26,7 @@
 //  C2 손을 얹은 줄 — 왼쪽부터 압정 · ✓ · 휴지통 순서로 서고 서로 안 겹친다 · 제목이 그 셋 밑으로 안 들어간다(원준 2026-10-05 «순서 [압정] [✓] [휴지통]으로»)
 //  C6 ✓ 는 손을 얹든 말든 같은 자리다(켜진 줄 — 손을 얹을 때 ✓ 가 움직이지 않는다) · 켜진 줄의 제목이 ✓ 밑으로 안 들어간다
 //  C3 한 줄 모드(프로젝트 카드 안)에서도 휴지통이 ✓ 와 같은 높이에 선다
-//  C4 고정된 줄에 손을 얹음 — 프로젝트명은 남고, 압정 · 상태점/더보기는 고정된 두 칸을 쓴다(#5577)
+//  C4 고정된 줄에 손을 얹음 — 프로젝트명은 남고, 상태점은 아이콘 위, 압정/더보기는 같은 한 칸을 쓴다(#5577)
 //  C5 터치 화면(호버 없음) — 휴지통이 늘 보이고 ✓ 와 안 겹치며, 제목 · 상태 점이 두 단추 밑으로 안 들어간다
 //  S1 서버 라우트 — stop_live 는 op 가 trash 이고 값이 정확히 true 일 때만 «멈추고 넣는다» 로 넘긴다
 //  W1 우클릭 메뉴 — 내 세션: «완료» 와 휴지통(도는 세션도) · 휴지통에 든 세션엔 둘 다 없다
@@ -177,10 +177,10 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
     const geo = (id) => { const e = rowEl(id); e.classList.add('h'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), d: getComputedStyle(x).display }; };
       const out = { pin: g('.v2-app-inst-pin'), trash: g('.v2-app-inst-trash'), done: g('.v2-app-inst-close--done'), title: g('.v2-app-inst-title') }; e.classList.remove('h'); return out; };
     R.geo = { plain: geo('sess:box-long') };
-    { const e = rowEl('sess:box-pin'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); const s = getComputedStyle(x); return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), d: s.display, v: s.visibility }; };
-      const idle = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), project: g('.v2-app-inst-pj') };
-      e.classList.add('h'); const hover = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), more: g('.v2-app-inst-more'), title: g('.v2-app-inst-title'), project: g('.v2-app-inst-pj') }; e.classList.remove('h');
-      R.geo.pinned = { idle, hover, actions: Array.from(e.querySelectorAll('.v2-app-inst-menu button')).map((b) => b.textContent) }; }
+    { const e = rowEl('sess:box-pin'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); const s = getComputedStyle(x); return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), t: Math.round(r.top), b: Math.round(r.bottom), d: s.display, v: s.visibility }; };
+      const idle = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), project: g('.v2-app-inst-pj'), icon: g('.v2-app-inst-ic') };
+      e.classList.add('h'); const hover = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), more: g('.v2-app-inst-more'), title: g('.v2-app-inst-title'), project: g('.v2-app-inst-pj'), icon: g('.v2-app-inst-ic') }; e.classList.remove('h');
+      R.geo.pinned = { icons: Array.from(e.querySelectorAll('.v2-app-inst-menu button')).map((b) => b.querySelectorAll('svg').length), idle, hover, actions: Array.from(e.querySelectorAll('.v2-app-inst-menu button')).map((b) => b.textContent) }; }
     { const e = rowEl('sess:box-pin-locked'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), v: getComputedStyle(x).visibility }; };
       const idle = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st') };
       e.classList.add('h'); const hover = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st') }; e.classList.remove('h');
@@ -297,15 +297,15 @@ check(R.c1.trashIdle === "none" && R.c1.doneIdle === "none" && R.c1.trashOn === 
   check(!!on && on.idle.done.d !== "none" && on.idle.trash.d === "none" && on.idle.done.l === on.hover.done.l && on.idle.title.r <= on.idle.done.l,
     "C6 ✓ 는 손을 얹든 말든 같은 자리 · 켜진 줄의 제목이 ✓ 밑으로 안 들어간다", j(on));
   check(pn.idle.pin.l === pn.hover.pin.l && pn.idle.pin.r === pn.hover.pin.r
-    && pn.idle.dot.v === 'visible' && pn.hover.dot.v === 'hidden' && pn.hover.more.d !== 'none'
+    && pn.idle.dot.v === 'visible' && pn.hover.dot.v === 'visible' && pn.hover.pin.v === 'hidden' && pn.hover.more.d !== 'none'
     && pn.hover.title.r <= pn.hover.pin.l && pn.hover.project.r <= pn.hover.pin.l
-    && pn.hover.pin.r <= pn.hover.more.l && pn.idle.project.d !== 'none'
-    && j(pn.actions) === j(['완료', '휴지통으로']),
-    "C4 고정 줄 — 프로젝트명 유지 · 핀 고정 · 점 자리에 더보기 · 완료/휴지통 메뉴", j(pn));
+    && pn.hover.pin.l === pn.hover.more.l && pn.hover.dot.l < pn.hover.icon.r && pn.hover.dot.b <= pn.hover.icon.b && pn.idle.project.d !== 'none'
+    && j(pn.actions) === j(['고정 해제', '완료', '휴지통으로']) && pn.icons.every((n) => n === 1),
+    "C4 고정 줄 — 프로젝트명 유지 · 아이콘 위 점 유지 · 핀 자리에 더보기 · 메뉴 아이콘", j(pn));
   const noAction = R.geo.pinnedNoAction;
   check(noAction.idle.pin.l === pn.idle.pin.l && noAction.idle.dot.l === pn.idle.dot.l
-    && noAction.hover.pin.l === noAction.idle.pin.l && noAction.hover.dot.v === 'visible' && noAction.menu === 0,
-    "C4′ 동작 없는 고정 줄 — 같은 핀·상태 칸을 쓰고 점은 호버해도 남는다", j(noAction));
+    && noAction.hover.pin.l === noAction.idle.pin.l && noAction.hover.dot.v === 'visible' && noAction.menu === 1,
+    "C4′ 닫기 없는 고정 줄 — 고정 해제 메뉴와 상태 점이 남는다", j(noAction));
 }
 // ── C3 — 한 줄 모드(프로젝트 카드 안)의 높이. 그 모드는 묶는 축이 프로젝트일 때만 서서, 여기서는 줄을 손으로 지어 높이만 본다.
 {
