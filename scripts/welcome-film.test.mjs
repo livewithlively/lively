@@ -64,7 +64,7 @@ const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 런타임 행(P·F)을 건너뜁니다(CHROME_BIN 으로 지정)"); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }
 const CSS = ["01-base.css", "41-onboarding.css", "54-share-guide.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 const bundle = buildSync({
-  stdin: { contents: "export { mountWelcomeFilm, openWelcomeFilm, filmOfRoute, WELCOME_FILM, GUIDE_FILM, INTRO_FILM, FILM_REMIND_KEY } from './web/v2/welcome-film.ts'; export { maybeShowShareGuide, FIRST_FILM_HEAD } from './web/v2/share-guide.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: "export { mountWelcomeFilm, openWelcomeFilm, filmOfRoute, WELCOME_FILM, GUIDE_FILM, INTRO_FILM, FILM_REMIND_KEY } from './web/v2/welcome-film.ts'; export { maybeShowShareGuide } from './web/v2/share-guide.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "OB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -105,7 +105,7 @@ async function PAGE_MAIN() {
     const m = document.querySelector(".wf-modal"), v = m && m.querySelector("video.wf-v");
     R.p1 = {
       modal: !!m, first: !!m && m.classList.contains("wf-first"), label: m && m.getAttribute("aria-label"),
-      head: m && (m.querySelector(".wf-head b") || {}).textContent, note: m && (m.querySelector(".wf-head span") || {}).textContent,
+      head: !!(m && m.querySelector(".wf-head")), words: m ? m.textContent : "",
       cards: !!document.querySelector(".sg-back"), marks: livPosts().slice(n1),
       src: v && v.getAttribute("src"), poster: v && v.getAttribute("poster"), muted: !!(v && v.muted), inline: !!(v && v.playsInline), controls: !!(v && v.controls), plays,
     };
@@ -121,16 +121,16 @@ async function PAGE_MAIN() {
     if (d) d.querySelector(".wf-remind-ok").click(); await sleep(10);
     R.p2.afterOk = document.querySelectorAll(".wf-remind").length;
     //  두 번째 처음 창(같은 기기) — 닫아도 안 뜬다
-    OB.openWelcomeFilm(OB.WELCOME_FILM, OB.FIRST_FILM_HEAD); await sleep(10);
+    OB.openWelcomeFilm(OB.WELCOME_FILM, { first: true }); await sleep(10);
     document.querySelector(".wf-modal .wf-close").click(); await sleep(10);
     R.p2.second = document.querySelectorAll(".wf-remind").length;
-    //  다시 보기 창(머리말 없음) — 표식이 없어도 안 뜬다
+    //  다시 보기 창(처음 창이 아님) — 표식이 없어도 안 뜬다
     localStorage.removeItem(OB.FILM_REMIND_KEY);
     OB.openWelcomeFilm(OB.WELCOME_FILM); await sleep(10);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(10);
     R.p2.again = document.querySelectorAll(".wf-remind").length;
     //  Esc 로도 닫힌다(바깥 누르기와 같이)
-    OB.openWelcomeFilm(OB.WELCOME_FILM, OB.FIRST_FILM_HEAD); await sleep(10);
+    OB.openWelcomeFilm(OB.WELCOME_FILM, { first: true }); await sleep(10);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(10);
     R.p2.escShown = document.querySelectorAll(".wf-remind").length; R.p2.escFilm = document.querySelectorAll(".wf-modal").length;
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(10);
@@ -184,10 +184,11 @@ assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
 const R = JSON.parse(res.text);
 assert.ok(!R.fatal, R.fatal);
 
-t("P1 처음 설정을 지난 사람이 셸에 오면 온보딩 영상(기초)이 창으로 한 번 — 머리말 · «띄웠다» 표식 · 카드 팝업 없음", () => {
+t("P1 처음 설정을 지난 사람이 셸에 오면 온보딩 영상(기초)이 창으로 한 번 — 머리말 글 없음 · «띄웠다» 표식 · 카드 팝업 없음", () => {
   assert.equal(R.p1.modal, true, "★ 영상 창이 안 뜬다");
-  assert.equal(R.p1.first, true); assert.equal(R.p1.head, "라이블리 화면은 이렇게 생겼어요"); assert.match(R.p1.note || "", /사용 가이드/, "다시 볼 곳을 말하지 않는다");
-  assert.equal(R.p1.label, "라이블리 화면은 이렇게 생겼어요");
+  assert.equal(R.p1.first, true); assert.equal(R.p1.head, false, "★ 영상 위에 머리말이 남았다");
+  assert.doesNotMatch(R.p1.words, /이렇게 생겼어요|1분 40초/);
+  assert.equal(R.p1.label, "온보딩 영상(기초)");
   assert.equal(R.p1.cards, false, "★ 카드 팝업이 함께 뜬다");
   assert.deepEqual(R.p1.marks, ['{"welcome_film_seen":true}'], "★ «띄웠다» 를 안 남긴다 — 켤 때마다 뜬다");
   assert.equal(R.p1.src, "media/welcome-film.mp4"); assert.equal(R.p1.poster, "media/welcome-film-poster.jpg");
