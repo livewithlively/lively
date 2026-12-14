@@ -14,6 +14,7 @@
 //  S5 ☰ 를 누르면 서랍이 닫히고 맨 윗줄은 다시 걷힌다
 //  S6 탭 바로 연 구역 목록(«AI 세션» 등)도 같은 맨 윗줄이 서고 ☰ 로 닫힌다
 //  N1 세션이 아닌 화면 — 맨 윗줄은 흐름 안(fixed 아님)이고 서랍은 그 밑에서 선다(경계 · 종전 그대로)
+//  N2 열린 세션에서 홈으로 돌아온다 — 숨은 세션이 홈의 상단 줄이나 독을 가리지 않는다(#6213).
 //  E  페이지 예외 없음
 //
 // fail-first: `SRC_ROOT=<다른 트리>` 로 그 트리의 web/ · public/styles 를 물린다(이 변경 전 origin/main 에서 S1 · S2 · S3 · S6 이 빨갛다).
@@ -47,9 +48,9 @@ const shell = (session) => `<!doctype html><html data-theme="light" lang="ko"><m
 </style>
 <div id="v2-root" class="rail-mode has-topbar topbar-web">
  <nav class="v2-side" id="v2-side"><div class="v2-side-sec">세션</div><a href="#/s/x">다른 세션</a></nav>
- <main class="v2-main" style="display:flex;flex-direction:column;min-height:0;flex:1 1 auto">${session
+ <main class="v2-main" style="display:flex;flex-direction:column;min-height:0;flex:1 1 auto"><div class="v2-tabpane">${session
     ? `<div class="sc-wrap" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0"><div class="sc-head"><div class="sc-head-l"><button class="sc-side" type="button">≡</button><span class="sc-title">세션</span></div><div class="sc-head-r"></div></div><div class="sc-term" style="flex:1 1 auto"></div></div>`
-    : `<div class="v2-center">홈</div>`}</main>
+    : `<div class="v2-center">홈</div>`}</div></main>
  <aside class="v2-aside" id="v2-aside"></aside>
 </div>
 ${FETCH}
@@ -78,6 +79,7 @@ async function PAGE(inners) {
     const box = (n) => { if (!n) return null; const r = n.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; };
     const st = () => {
       const cs = W.getComputedStyle(top), side = D.getElementById("v2-side");
+      const dock = D.querySelector(".v2-phone-dock");
       const m = mc.menuBtn.getBoundingClientRect();
       const hit = m.width ? D.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2) : null;
       return {
@@ -86,6 +88,8 @@ async function PAGE(inners) {
         menuHit: !!hit && (hit === mc.menuBtn || mc.menuBtn.contains(hit)),
         sideTop: Math.round(side.getBoundingClientRect().top),
         wrap: box(D.querySelector(".sc-wrap")),
+        dock: !!dock?.getClientRects().length,
+        contentTop: Math.round(D.querySelector(".v2-tabpane:not([hidden])").getBoundingClientRect().top),
       };
     };
     return { f, D, mc, st, click: async (n) => { n.click(); await sleep(40); } };
@@ -101,6 +105,12 @@ async function PAGE(inners) {
     const b = t.D.querySelector('.v2-pad-item--hub[data-hub^="sec:"]:not([data-hub="sec:home"]):not([data-hub="sec:inbox"])');
     R.s6tab = !!b;
     if (b) { await t.click(b); R.s6 = t.st(); await t.click(t.mc.menuBtn); R.s6close = t.st(); }
+    const session = t.D.querySelector(".v2-tabpane");
+    session.querySelector(".sc-wrap").classList.add("sc-kb");
+    session.hidden = true;
+    const home = t.D.createElement("div"); home.className = "v2-tabpane"; home.textContent = "홈";
+    session.after(home);
+    t.mc.setRoute?.("#/"); await sleep(40); R.n2 = t.st();
     t.f.remove();
   }
   {
@@ -133,6 +143,9 @@ same(s1.wrap, s0.wrap, "S4 서랍을 열어도 세션 판(터미널)의 크기 �
 same([s5.drawer, s5.bar, s5.wrap], [false, false, s0.wrap], "S5 ☰ 를 누르면 서랍이 닫히고 맨 윗줄은 다시 걷힌다");
 same([R.s6tab, s6.drawer, s6.bar, s6.menuHit, R.s6close && R.s6close.drawer], [true, true, true, true, false], "S6 탭 바로 연 구역 목록도 같은 줄이 서고 ☰ 로 닫힌다");
 same([n1.drawer, n1.bar, n1.pos !== "fixed", under(n1)], [true, true, true, true], "N1 세션이 아닌 화면 — 맨 윗줄은 흐름 안 · 서랍은 그 밑(종전 그대로)");
+const n2 = R.n2 || {};
+same([n2.bar, n2.menuHit, n2.dock, n2.contentTop >= n2.barBox?.h], [true, true, true, true],
+  "N2 활성 홈과 숨은 터미널 — 상단 메뉴에 닿고 본문은 상단 줄 아래에 서며 독이 보인다");
 same(R.errors, [], "E  페이지 예외 없음");
 
 console.log(`\n#4998 폰 세션 사이드바 닫기: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);

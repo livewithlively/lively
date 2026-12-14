@@ -50,13 +50,14 @@
   /* ── 0. 뿌리 ─────────────────────────────────────────────────────────────── */
   #v2-root {
     --v2-mtabs-h: 0px;
-    --phone-accent: #0b7e60;
-    --phone-accent-text: #08775a;
+    --phone-accent: #0a927e;
+    --phone-accent-text: #087d6e;
+    --phone-dock-mint: #0a9d8a;
     --phone-pulse: #16c79a;
     --blue: var(--phone-accent);
     --blue-deep: var(--phone-accent-text);
-    --blue-fill: #0b7e60;
-    --blue-fill-deep: #096b52;
+    --blue-fill: #087d6e;
+    --blue-fill-deep: #076a5e;
     --bg-sel: color-mix(in srgb, var(--phone-accent) 11%, var(--bg));
     --bg-punch: color-mix(in srgb, var(--phone-accent) 8%, var(--bg));
     --bg-note: color-mix(in srgb, var(--phone-accent) 7%, var(--bg));
@@ -70,14 +71,16 @@
     font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
   html[data-theme="dark"] #v2-root {
-    --phone-accent: #3dbd97;
-    --phone-accent-text: #58cea9;
+    --phone-accent: #43c9ae;
+    --phone-accent-text: #60d7bf;
+    --phone-dock-mint: #58e1c4;
     --phone-pulse: #36e0a8;
   }
   @media (prefers-color-scheme: dark) {
     html:not([data-theme]) #v2-root {
-      --phone-accent: #3dbd97;
-      --phone-accent-text: #58cea9;
+      --phone-accent: #43c9ae;
+      --phone-accent-text: #60d7bf;
+      --phone-dock-mint: #58e1c4;
       --phone-pulse: #36e0a8;
     }
   }
@@ -115,7 +118,7 @@
 
   /* 독과 [나] 판은 화면 아래 같은 받침을 쓴다. */
   .v2-mtabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 43; display: block; height: 0; }
-  #v2-root.phone-has-dock { --phone-dock-space: calc(74px + env(safe-area-inset-bottom, 0px)); }
+  #v2-root.phone-has-dock { --phone-dock-space: calc(78px + env(safe-area-inset-bottom, 0px)); }
   #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]) { padding-bottom: var(--phone-dock-space); }
   #v2-root:is(.ob-ghost,.ob-import) .v2-phone-dock { display: none; }
   @media (hover: none) {
@@ -123,25 +126,25 @@
     #v2-root.phone-has-dock:has(.v2-home-launch :is(textarea,input:not([type=file]):not([readonly])):focus) { --phone-dock-space: 0px; }
   }
   .v2-phone-dock:not([hidden]) {
-    position: absolute; inset: auto max(14px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(14px,env(safe-area-inset-left,0px));
+    position: absolute; inset: auto max(20px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));
     display: block; padding: 4px; border: 1px solid color-mix(in srgb,var(--line-net) 84%,transparent); border-radius: 999px;
-    background: color-mix(in srgb,var(--surface) 83%,transparent);
-    box-shadow: inset 0 1px 1px color-mix(in srgb,var(--surface) 68%,transparent), 0 4px 18px rgba(var(--shadow-ink),.13);
-    -webkit-backdrop-filter: blur(18px) saturate(135%); backdrop-filter: blur(18px) saturate(135%);
+    background: color-mix(in srgb,var(--surface) 70%,transparent);
+    box-shadow: inset 0 1px 2px color-mix(in srgb,var(--surface) 80%,transparent), 0 3px 12px rgba(var(--shadow-ink),.09);
+    -webkit-backdrop-filter: blur(20px) saturate(155%); backdrop-filter: blur(20px) saturate(155%);
     -webkit-user-select: none; user-select: none;
   }
   .v2-phone-dock-track { position: relative; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); touch-action: pan-y; }
   .v2-phone-dock-tab {
     position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 1px; min-width: 0; min-height: 49px; padding: 0; border: 0; border-radius: 999px;
-    background: transparent; color: var(--ink-sub); font: inherit; font-size: 10px; font-weight: 650; white-space: nowrap;
+    gap: 2px; min-width: 0; min-height: 52px; padding: 0; border: 0; border-radius: 999px;
+    background: transparent; color: var(--ink); font: inherit; font-size: 10.5px; font-weight: 650; line-height: 1.12; white-space: nowrap;
     cursor: pointer; -webkit-tap-highlight-color: transparent;
   }
   .v2-phone-dock-track > .v2-phone-dock-tab:focus-visible { outline: 2px solid var(--phone-accent); outline-offset: -2px; z-index: 2; }
   .v2-phone-dock-glyph { position: relative; display: inline-flex; }
-  .v2-phone-dock-icon { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .v2-phone-dock-icon { width: 29px; height: 29px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .v2-phone-dock-icon.filled { fill: currentColor; stroke: none; }
-  .v2-phone-dock-tab[aria-current="page"] .v2-phone-dock-icon, .v2-phone-dock-tab[data-dock-tint] .v2-phone-dock-icon { color: var(--phone-accent); }
+  .v2-phone-dock-tab[aria-current="page"] .v2-phone-dock-icon, .v2-phone-dock-tab[data-dock-tint] .v2-phone-dock-icon { color: var(--phone-dock-mint); }
   .v2-phone-dock-count { position: absolute; top: -3px; right: -6px; min-width: 12px; padding: 0 2px; border-radius: 999px;
     background: var(--danger); color: white; font-size: 9px; font-style: normal; text-align: center; }
   .v2-phone-dock-lens {
@@ -233,7 +236,7 @@
      (390×664 실측: 날짜 줄이 y=-12, 인사말이 검색 줄 밑 — 원준 2026-09-20 "위에 검색 바 때문에 잘려 보여"). 데스크톱의
      아래 여백 clamp(40px,14vh,130px) 도 폰에선 93px 을 그냥 먹었다. 위에서부터 쌓고, 넘치면 판(.v2-tabpane)이 굴린다. */
   .v2-home { flex: 1 0 auto; padding: 12px 16px 16px; }
-  .v2-home-launch { justify-content: flex-start; padding: clamp(14px, 3.1dvh, 27px) 20px 18px; }
+  .v2-home-launch { justify-content: flex-start; padding: clamp(14px, 2.5dvh, 22px) 20px 18px; }
   .v2-home-launch .v2-h1 { margin-top: 5px; font-size: clamp(21px, 6.6vw, 28px); line-height: 1.16; letter-spacing: -.052em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .v2-home-launch .v2-home-sub, .v2-home-eyebrow > :is(.st, .sep) { display: none; }
   /* 「프로젝트」·「선행」 두 칸은 폰에서 **나란히 한 줄**(#5615) — 세로로 두 줄이면 시키는 칸이 화면 가운데 아래로 밀려 첫 화면의
@@ -586,15 +589,15 @@
    · 글 상자에 쓰는 동안 아래 탭 바를 걷는다(.sc-kb = 터미널 페이지가 postMessage 로 알려 준 글 상자 포커스, session-chat.ts). */
 .sc-side, .sc-phone-home { display: none; }
 @media (max-width: 640px) {
-  #v2-root.has-topbar:has(.v2-main .sc-wrap) > .v2-topbar { display: none; }
-  #v2-root:has(.v2-main .sc-wrap) { --v2-tb-h: 0px; }
+  #v2-root.has-topbar:has(.v2-main > .v2-tabpane:not([hidden]) .sc-wrap) > .v2-topbar { display: none; }
+  #v2-root:has(.v2-main > .v2-tabpane:not([hidden]) .sc-wrap) { --v2-tb-h: 0px; }
   /* #4998(상민님 2026-10-25 «세션보다가 사이드바 열면 … 다시 닫을 길이 없음») — 사이드바 서랍은 화면 한 장이라 머리줄의 ≡ 를 덮고,
      닫는 단추(☰)는 걷어 둔 맨 윗줄에 있었다(배경막도 서랍 밑에 깔려 못 누른다). 서랍이 열린 동안만 맨 윗줄을 **위에 띄워** 되살린다 —
      다른 폰 화면과 같은 자리 · 같은 ☰ 로 닫는다. 띄우는(fixed) 까닭: 흐름에 다시 넣으면 본문이 48px 내려가 터미널 크기가 바뀐다(PTY 다시 그리기).
      서랍 꼭대기는 그 줄 밑으로 — 변수는 줄과 서랍에만 준다(본문은 0px 그대로). */
-  #v2-root.has-topbar.m-side:has(.v2-main .sc-wrap) > .v2-topbar { --v2-tb-h: 48px; display: flex; position: fixed; top: 0; left: 0; right: 0; z-index: 41; }
-  #v2-root.has-topbar.m-side:has(.v2-main .sc-wrap) > .v2-side { --v2-tb-h: 48px; }
-  #v2-root:has(.v2-main .sc-wrap.sc-kb) > .v2-mtabs { display: none; }
+  #v2-root.has-topbar.m-side:has(.v2-main > .v2-tabpane:not([hidden]) .sc-wrap) > .v2-topbar { --v2-tb-h: 48px; display: flex; position: fixed; top: 0; left: 0; right: 0; z-index: 41; }
+  #v2-root.has-topbar.m-side:has(.v2-main > .v2-tabpane:not([hidden]) .sc-wrap) > .v2-side { --v2-tb-h: 48px; }
+  #v2-root:has(.v2-main > .v2-tabpane:not([hidden]) .sc-wrap.sc-kb) > .v2-mtabs { display: none; }
   .sc-wrap { position: relative; }
   /* #6197 — 휴대폰 앱(안드로이드 웹뷰 140+)은 상태 표시줄 밑까지 그린다 — 떠 있는 머리줄은 그 높이(env)만큼 내린다(바깥 문서는 값을 받는다). */
   .sc-wrap > .sc-head { position: absolute; z-index: 6; top: calc(6px + env(safe-area-inset-top, 0px)); left: 6px; right: 6px; padding: 0; min-height: 0; border: 0; background: none;
