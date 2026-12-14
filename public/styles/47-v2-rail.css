@@ -891,7 +891,7 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2-app-inst-more summary:focus-visible, .v2-app-inst-menu button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .v2-app-inst-menu { position: absolute; top: 26px; right: 0; z-index: 6; width: 146px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); box-shadow: 0 12px 32px rgba(var(--shadow-ink), .14); }
 .v2-app-inst-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 9px; border: 0; border-radius: 6px; background: none; color: var(--ink-sub); font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
-.v2-app-inst-menu svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.v2-app-inst-menu svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
 .v2-app-inst-menu button:hover { background: var(--bg-tint); color: var(--ink); }
 .v2-app-inst-menu button.danger { color: var(--coral-text); }
 @media (hover: none) {
