@@ -37,6 +37,7 @@ import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, ope
 import { detectHarnesses, HARNESS_ORDER } from "./harness-detect.mjs";
 import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploadAiLogin, toolsWith, LOGIN_URL_ORIGIN, aiLoginFlow, createAiLoginSlot, sameLoginTarget } from "./ai-login-local.mjs";   // #6015 이 컴퓨터에서 받는 AI 로그인(ChatGPT 를 기기 코드 없이)
 import { AI_TOOL_ON_CONNECT, parseAiToolArg, ensureAiTool } from "./ai-login-local.mjs";   // #6220 가져오기의 [연결] 이 그 AI 도구를 깐다(Claude Code)
+import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLogin, pcLoginStatus } from "./ai-login-local.mjs";   // #6237 [연결] 이 이 PC 에 로그인한다
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
@@ -2698,10 +2699,62 @@ async function computerAiTool(arg) {
       ...aiToolSteps({ harness: v.harness, target, service: spec.label, tool: spec.tool, use: true }),
       missingText: `${spec.tool}를 설치했지만 찾지 못했습니다. 앱을 다시 연 뒤 시도하세요.`,
     });
+    if (r.ok && r.installed === true) pokeNodeAi();   // (#6237) 노드가 새 AI 를 곧바로 알게(15초 판을 기다리지 않는다)
     return r.ok ? { ok: true, installed: r.installed === true } : r;
   } catch (e) {
     return fail("failed", progressOfError(e)?.text || `${spec.tool}를 설치하지 못했습니다.`);
   } finally { computerBusy = null; pushComputerChange(); }
+}
+
+/** (#6237) 노드에게 «이 PC 의 AI 를 깔았다 · 로그인했다» 고 알린다 — 노드가 이 파일의 시각을 보고 곧바로 다시 잰다(src/node/agent.ts). 못 적으면 노드의 주기가 잡는다. */
+function pokeNodeAi() {
+  try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(join(LIVELY_DIR, PC_LOGIN_POKE), new Date().toISOString() + "\n"); }
+  catch { /* 노드는 다음 판(15초 · 1분)에 다시 잰다 */ }
+}
+
+/**
+ * livelyDesktop.computer.aiPcLogin (#6237, 상민 2026-12-14 «당연히 앱에서 AI 로그인하면 그 PC 에도 반영돼야지 · AI 로그인은 PC 에 한 번») —
+ *  가져오기의 [연결] 이 **이 PC 의 평소 자리**에 로그인한다. 서버로 올리지 않는다(이 PC 의 세션이 그 로그인으로 돈다 · 중앙 로그인은 따로다).
+ *  · 이미 로그인돼 있으면 브라우저를 열지 않고 `{ ok:true, already:true }` — 도구가 없으면 무엇을 까는지 적어 묻고 깐 뒤 잇는다.
+ *  · 한 번에 하나 — ChatGPT 의 올리는 로그인과 같은 자리(aiLoginSlot)를 쓴다(취소 · 브라우저 다시 열기도 같다). 끝나면 노드에 알린다.
+ *  순서 판단은 ai-login-local.mjs 의 aiPcLoginFlow 가 한다(시험은 그쪽) — 여기는 무엇이 무엇인지 잇기만 한다.
+ */
+async function computerAiPcLogin(arg) {
+  const fail = (reason, error) => ({ ok: false, reason, error });
+  const v = parseAiPcLoginArg(arg);
+  if (!v.ok) return fail("input", v.error);
+  await aiLoginSlot.clear();
+  await autoTool.wait();
+  if (running || computerBusy || signingIn || aiLoginSlot.current()) return fail("busy", COMPUTER_BUSY);
+  if (!appWinVisible() || appWin.isMinimized()) return fail("busy", "라이블리 창을 연 뒤 다시 시도하세요.");
+  let target;
+  try { target = aiLoginTargetNow(); } catch (e) { return fail("target", e.message); }
+  if (target.error) return fail("target", target.error);
+  const spec = AI_LOGIN_PC[v.harness];
+  computerBusy = "ai-login"; pushComputerChange();
+  const run = aiLoginSlot.start((r) => {
+    r.origin = spec.origin;   // [브라우저 다시 열기] 가 받는 출처 — 이 로그인의 것
+    return aiPcLoginFlow({
+      harness: v.harness, signal: r.ctl.signal,
+      findBin: () => findHarnessBin({ id: v.harness, exists: existsSync, env: process.env, home: homedir() }),
+      ...aiToolSteps({ harness: v.harness, target, service: spec.label, tool: spec.tool }),
+      missingText: `${spec.tool}를 설치했지만 찾지 못했습니다. 앱을 다시 연 뒤 시도하세요.`,
+      status: (bin) => pcLoginStatus({ harness: v.harness, bin, spawn, env: process.env, signal: r.ctl.signal }),
+      progress: () => webProgress({ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." }),
+      login: (bin) => runPcAiLogin({ harness: v.harness, bin, spawn, env: process.env, signal: r.ctl.signal, onUrl: (u) => { r.url = u; } }),
+      poke: pokeNodeAi,
+    });
+  }, {
+    onError: (e) => fail("failed", progressOfError(e)?.text || "로그인하지 못했습니다."),
+    onEnd: () => { computerBusy = null; pushComputerChange(); },
+  });
+  const out = await run.done;
+  //  브라우저에서 끝냈다 — 사람이 돌아올 자리(라이블리 창)를 앞으로 가져온다(이미 로그인돼 있었으면 브라우저를 열지 않았으니 그대로).
+  if (out.ok && !out.already) setTimeout(() => {
+    if (aiLoginSlot.current()) return;
+    try { app.focus({ steal: true }); if (appWin && !appWin.isDestroyed()) { appWin.show(); appWin.focus(); } } catch { /* 앞으로 못 와도 연결은 됐다 */ }
+  }, 700);
+  return out;
 }
 
 /**
@@ -2834,14 +2887,18 @@ onComputer(IPC_WEB.COMPUTER_SET_AUTOLAUNCH, async (arg) => {
 onComputer(IPC_WEB.COMPUTER_SETUP_APPLY, (arg) => computerSetupApply(arg));
 //  (#6220) 가져오기의 [연결] 이 그 AI 도구를 이 PC 에 있게 한다 — 페이지가 주는 값은 AI id 하나(parseAiToolArg). 없으면 네이티브 확인 뒤에만 깐다.
 onComputer(IPC_WEB.COMPUTER_AI_TOOL, (arg) => computerAiTool(arg));
+//  (#6237) 이 PC 에 남기는 AI 로그인 — 페이지가 주는 값은 AI id 하나(parseAiPcLoginArg). 결과(토큰)는 페이지로도 서버로도 가지 않는다.
+onComputer(IPC_WEB.COMPUTER_AI_PC_LOGIN, (arg) => computerAiPcLogin(arg));
 //  (#6015) 이 컴퓨터에서 받는 AI 로그인 — 페이지가 주는 값은 AI id · 용도 둘(parseAiLoginArg). 결과(토큰)는 페이지로 가지 않는다.
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN, (arg) => computerAiLogin(arg));
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN_CANCEL, () => { aiLoginSlot.abort(); return { ok: true }; });
 //  다시 여는 주소는 **메인이 CLI 에게서 받아 둔 것**이다(페이지가 주지 못한다) — 그마저도 허용 출처일 때만 연다.
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN_REOPEN, async () => {
-  const u = aiLoginSlot.current()?.url;
+  const cur = aiLoginSlot.current();
+  const u = cur?.url;
   let ok = false;
-  try { ok = !!u && new URL(u).origin === LOGIN_URL_ORIGIN; } catch { ok = false; }
+  //  (#6237) 출처는 그 로그인의 것(이 PC 의 Claude 로그인은 claude.ai) — 정하지 않은 판(#6015 올리는 로그인)은 종전 OpenAI 출처.
+  try { ok = !!u && new URL(u).origin === (cur?.origin || LOGIN_URL_ORIGIN); } catch { ok = false; }
   if (ok) await shell.openExternal(u).catch(() => { ok = false; });
   return { ok };
 });

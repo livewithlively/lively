@@ -193,3 +193,41 @@ export async function runAppTool(o: { key: string; bridge: AppToolBridge; alive?
   if (r.cancelled) return { state: 'cancelled' };
   return { state: 'failed', error: r.error || '이 컴퓨터에 설치하지 못했어요.' };
 }
+
+// ── 이 PC 에 남기는 로그인 (#6237, 상민 2026-12-14 «당연히 앱에서 AI 로그인하면 그 PC 에도 반영돼야지 · AI 로그인은 PC 에 한 번») ──
+//  앱 안에서 가져오기의 [연결] 은 **이 PC 의 평소 자리**에 로그인한다(`livelyDesktop.computer.aiPcLogin` — 서버로 올리지 않는다).
+//  이 PC 의 세션은 그 로그인으로 돈다. 중앙 컴퓨터 로그인은 따로다(가져오기의 중앙 로그인 자리 — 거기서는 이 길을 쓰지 않는다).
+//  화면은 종전 앱 로그인 칸(runApp)을 그대로 쓴다 — 아래 다리가 «내 세션용(login)» 을 이 PC 로그인으로 바꿔 준다.
+//  자료 정리용(headless)은 종전대로 올리는 로그인이다(서버가 사람 없이 돌리는 일 — ChatGPT 만. Claude 는 처음 설정 끝의 승인 칸).
+
+/** 이 PC 에 로그인하는 AI — 앱 표(desktop/main/ai-login-local.mjs AI_LOGIN_PC)와 같아야 한다. */
+export const APP_PC_KEYS: readonly string[] = Object.freeze(['claude', 'codex']);
+
+/**
+ * 다리에서 이 PC 로그인을 읽는다 — `aiPcLogin` 이 함수가 아니면 null(구 앱 · 브라우저).
+ *  돌려주는 것은 AppLoginBridge 꼴이다: purpose 'login' → 이 PC 로그인(aiPcLogin) · 'headless' → 종전 올리는 로그인(aiLogin — 없으면 unsupported).
+ *  취소 · 다시 열기 · 진행 알림은 같은 자리를 쓴다(앱이 한 번에 하나만 돌린다).
+ */
+export function readAppPcBridge(computer: unknown): AppLoginBridge | null {
+  if (!computer || typeof computer !== 'object') return null;
+  const c = computer as Record<string, unknown>;
+  if (typeof c.aiPcLogin !== 'function') return null;
+  const fn = (k: string) => (typeof c[k] === 'function' ? (c[k] as (...a: unknown[]) => Promise<unknown>).bind(c) : undefined);
+  const pc = (c.aiPcLogin as (o: { harness: string }) => Promise<unknown>).bind(c);
+  const up = fn('aiLogin') as AppLoginBridge['aiLogin'] | undefined;
+  return {
+    aiLogin: (o) => (o.purpose === 'login' ? pc({ harness: o.harness })
+      : up ? up(o) : Promise.resolve({ ok: false, reason: 'unsupported', error: '' })),
+    aiLoginCancel: fn('aiLoginCancel') as AppLoginBridge['aiLoginCancel'],
+    aiLoginReopen: fn('aiLoginReopen') as AppLoginBridge['aiLoginReopen'],
+    onProgress: fn('onProgress') as unknown as AppLoginBridge['onProgress'],
+  };
+}
+
+/**
+ * 이 AI 의 [연결] 이 이 PC 에 로그인하나 — 표에 있는 AI · 다리가 있음 · 중앙 로그인 자리가 아님 · 사람이 «중앙 컴퓨터에 로그인» 을 고르지 않았을 때만.
+ *  아니면 종전 길(ChatGPT 의 올리는 로그인 · Claude 의 도구 설치 + 서버 로그인 · 코드 로그인).
+ */
+export function appPcRoute(o: { key: string; bridge: unknown; central?: boolean; forced?: boolean }): 'pc' | 'other' {
+  return !!o.bridge && APP_PC_KEYS.includes(o.key) && o.central !== true && o.forced !== true ? 'pc' : 'other';
+}

@@ -17,6 +17,7 @@ import {
 } from './lib/ai-login-inline.js';
 import { APP_LOGIN_STEP, appLoginRoute, readAppLoginBridge, readAppLoginProgress, runAppAiLogin, type AppLoginBridge } from './lib/app-ai-login.js';   // #6015 — 앱에서는 ChatGPT 를 기기 코드 없이
 import { appToolRoute, readAppToolBridge, runAppTool, type AppToolBridge } from './lib/app-ai-login.js';   // #6220 — 앱에서는 Claude [연결] 이 Claude Code 를 먼저 깐다
+import { appPcRoute, readAppPcBridge } from './lib/app-ai-login.js';   // #6237 — 앱에서는 [연결] 이 이 PC 에 로그인한다
 
 /**
  * 칸이 다루는 AI 한 줄 — /api/ui/me/ai-accounts 의 행.
@@ -27,6 +28,11 @@ export interface AiLoginAccount { key: string; label: string; scope?: string; ap
 /** 앱이 내어 주는 «이 컴퓨터» 다리에서 AI 로그인에 쓸 부분 — 구 앱 · 브라우저면 null. */
 function appBridge(): AppLoginBridge | null {
   try { return readAppLoginBridge((window as unknown as { livelyDesktop?: { computer?: unknown } }).livelyDesktop?.computer); }
+  catch (_) { return null; }
+}
+/** (#6237) 같은 다리에서 «이 PC 의 평소 자리에 로그인» 에 쓸 부분(AppLoginBridge 꼴 — login 이 이 PC 로그인) — 구 앱 · 브라우저면 null. */
+function appPcBridge(): AppLoginBridge | null {
+  try { return readAppPcBridge((window as unknown as { livelyDesktop?: { computer?: unknown } }).livelyDesktop?.computer); }
   catch (_) { return null; }
 }
 /** (#6220) 같은 다리에서 «이 PC 에 그 AI 도구가 있게» 에 쓸 부분 — 구 앱 · 브라우저면 null. */
@@ -369,8 +375,11 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
    *  사람은 거기서 허용만 한다. 결과는 앱이 워크스페이스로 올린다(화면으로 오지 않는다). 규칙은 lib/app-ai-login.ts.
    *  · opts.headless(처음 설정) — 자료 정리용도 이어서 받는다. 그러면 허용을 두 번 묻는다는 말을 2번 걸음에 적는다.
    *  · [코드로 로그인] — 종전 길(서버가 띄우는 로그인)로 옮긴다. 이 서버가 넘겨받지 않으면 스스로 옮긴다.
+   *  (#6237) pc — 이 PC 의 평소 자리에 로그인하는 길(readAppPcBridge — 같은 칸 · 같은 걸음). 이 PC 에서 끝나므로 아래 링크는 [중앙 컴퓨터에 로그인]
+   *   (종전 서버 로그인으로 옮긴다)이고, 자료 정리용은 ChatGPT 만 이어 받는다(Claude 의 그 승인은 처음 설정 끝의 승인 칸).
+   *   끝나면 노드가 다시 재서 알릴 때까지 몇 번 더 읽는다(앱이 노드에 알린다 — 보통 몇 초).
    */
-  const runApp = (bridge: AppLoginBridge) => {
+  const runApp = (bridge: AppLoginBridge, pc = false) => {
     const seq = ++appSeq;
     const live = () => seq === appSeq && document.body.contains(panel);
     panel.classList.add('ob-guide');
@@ -438,7 +447,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         //   그 결과는 올라가는데 이 칸은 그 답을 버리고 또 묻게 된다.
         el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { stop(); void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); run(true); } }),
         noteEl,
-        el('button', { type: 'button', class: 'ob-linkbtn aiacct-code-login', text: '코드로 로그인', onclick: toCode })));
+        el('button', { type: 'button', class: 'ob-linkbtn aiacct-code-login', text: pc ? '중앙 컴퓨터에 로그인' : '코드로 로그인', onclick: toCode })));
     //  앱이 알리는 진행 — 도구를 깔 때는 그 걸음을, 브라우저 로그인을 띄웠으면 그 말을 1번 걸음에 적는다.
     //   브라우저는 앱이 연다. 띄우고 잠깐 뒤에도 사람이 여기 있으면 다시 열 길을 준다.
     let reopenTimer: ReturnType<typeof setTimeout> | undefined;
@@ -464,7 +473,9 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       });
     } catch (_) { off = undefined; }
     void runAppAiLogin({
-      key: a.key, bridge, withHeadless: opts.headless === true,
+      //  (#6237) 이 PC 로그인 길에서 자료 정리용(서버로 올리는 로그인)은 ChatGPT 이고 이 서버가 앱의 로그인을 넘겨받을 때만 잇는다 —
+      //   못 받는 서버에서 «unsupported» 가 나면 이 PC 로그인까지 중앙 로그인으로 밀려난다.
+      key: a.key, bridge, withHeadless: opts.headless === true && (!pc || (a.key === 'codex' && a.appLogin === true)),
       readHeadless: () => api('/api/ui/me/headless'),
       alive: live,
       onStage: (st) => {
@@ -486,7 +497,15 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       stop(); clearTimeout(reopenTimer);
       if (!mine) return;
       phase(out.state === 'done' ? 'done' : out.state === 'failed' ? 'failed' : out.state === 'cancelled' ? 'cancelled' : 'code');
-      if (out.state === 'done') { finish(opts.guide ? '✓ 연결됐어요' : '✓ 로그인이 끝났어요'); return; }
+      if (out.state === 'done') {
+        if (pc) {
+          finish('✓ 이 컴퓨터에 연결됐어요');
+          //  노드가 다시 재서 알리는 데 몇 초 걸린다(앱이 알림 파일을 바꾼다 → 노드가 2초 안에 본다) — 줄이 «연결됨» 으로 바뀔 때까지 몇 번 더 읽는다.
+          for (const ms of [2500, 6000, 12000]) setTimeout(() => { if (document.body.contains(panel)) void reload(); }, ms);
+          return;
+        }
+        finish(opts.guide ? '✓ 연결됐어요' : '✓ 로그인이 끝났어요'); return;
+      }
       if (out.state === 'unsupported') { toCode(); return; }
       wait.hidden = true; prep.hidden = true; reopen.hidden = true; twice.hidden = true; inst.hidden = true;
       //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
@@ -593,6 +612,10 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
 
   const run = (restart?: boolean) => {
     panel.hidden = false;
+    //  (#6237) 앱 안의 Claude · ChatGPT — [연결] 은 이 PC 에 로그인한다(서버로 올리지 않는다). 중앙 로그인 자리(opts.central) ·
+    //   사람이 [중앙 컴퓨터에 로그인] 을 고른 뒤(viaCode)는 아래 종전 길이다.
+    const pcb = appPcBridge();
+    if (pcb && appPcRoute({ key: a.key, bridge: pcb, central: opts.central, forced: viaCode }) === 'pc') { handle?.stop(); handle = null; runApp(pcb, true); return; }
     const bridge = appBridge();
     if (bridge && appLoginRoute({ appLogin: a.appLogin, bridge, forced: viaCode }) === 'app') { handle?.stop(); handle = null; runApp(bridge); return; }
     //  (#6220) 앱 안의 Claude — 이 PC 에 Claude Code 가 있게 한 뒤 종전 로그인으로 잇는다(runTool 머리말). 구 앱 · 브라우저는 곧바로 종전 로그인.

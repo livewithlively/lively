@@ -34,6 +34,7 @@ import {
   AI_LOGIN_LOCAL, AI_LOGIN_PURPOSES, AI_LOGIN_TIMEOUT_MS, AUTH_FILE_MAX, LOGIN_URL_ORIGIN, IMPORT_PATH,
   parseAiLoginArg, findHarnessBin, localLoginLaunch, loginUrlOf, readLocalAuth, runLocalAiLogin, uploadAiLogin, toolsWith, maskLoginText,
   hideLocalPaths, sameLoginTarget, aiLoginFlow, createAiLoginSlot,
+  AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, readPcLoginStatus, stripTerm, pcLoginUrlOf, pcLaunch, pcLoginStatus, runPcAiLogin, aiPcLoginFlow,
 } from "./ai-login-local.mjs";
 import { setupRows, aiToolInstallConfirmSpec } from "./computer-bridge.mjs";
 import { HARNESS_ORDER } from "./harness-detect.mjs";
@@ -885,8 +886,9 @@ test("L14 배선 — 메인: 입력 · 자리 · 창을 본 뒤 순서 함수에
   //  다시 열기 — 메인이 받아 둔 주소만, 허용 출처일 때만.
   const ro = main.slice(main.indexOf("onComputer(IPC_WEB.COMPUTER_AI_LOGIN_REOPEN,"), main.indexOf("onComputer(IPC_WEB.COMPUTER_SETUP_SKIP,"));
   assert.match(ro, /onComputer\(IPC_WEB\.COMPUTER_AI_LOGIN_REOPEN, async \(\) => \{/, "다시 열기가 페이지의 값을 받는다");
-  assert.match(ro, /const u = aiLoginSlot\.current\(\)\?\.url;/);
-  assert.match(ro, /new URL\(u\)\.origin === LOGIN_URL_ORIGIN/);
+  assert.match(ro, /const cur = aiLoginSlot\.current\(\);\s*const u = cur\?\.url;/);
+  //  (#6237) 출처는 그 판의 것 — 메인이 판을 시작할 때 정한다(이 PC 의 Claude 로그인 = claude.ai). 정하지 않은 판은 종전 OpenAI 출처.
+  assert.match(ro, /new URL\(u\)\.origin === \(cur\?\.origin \|\| LOGIN_URL_ORIGIN\)/);
   assert.ok(ro.indexOf("LOGIN_URL_ORIGIN") < ro.indexOf("shell.openExternal(u)"), "출처를 보기 전에 연다");
 });
 
@@ -1018,5 +1020,183 @@ test("T8 배선 — 채널 · preload 한 칸 · 메인: 입력 → (있으면 �
   assert.match(fn, /finally \{ computerBusy = null; pushComputerChange\(\); \}/, "끝나도 «작업 중» 을 내리지 않는다");
   assert.ok(!/applySetup\(/.test(fn), "확인 없이 까는 자리가 있다(설치는 aiToolSteps 의 confirm 뒤에만)");
   //  공용 걸음 — 로그인의 도구 설치와 같은 함수다(확인 → 그 목록 그대로 설치).
-  assert.equal(main.split("...aiToolSteps(").length - 1, 2, "공용 걸음을 쓰는 자리가 둘(ChatGPT 로그인 · Claude 연결)이 아니다");
+  assert.equal(main.split("...aiToolSteps(").length - 1, 3, "공용 걸음을 쓰는 자리가 셋(ChatGPT 로그인 · Claude 연결 · #6237 이 PC 로그인)이 아니다");
+});
+
+
+// ── P. 이 PC 에 남기는 로그인 (#6237, 상민 2026-12-14 «당연히 앱에서 AI 로그인하면 그 PC 에도 반영돼야지 · AI 로그인은 PC 에 한 번») ──
+//  [연결] 이 이 PC 의 평소 자리에 로그인한다 — 따로 된 홈 · 파일 읽기 · 올리기가 없다(같은 로그인을 서버와 나눠 쓰면 한쪽이 끊긴다).
+//  이미 로그인돼 있으면 브라우저를 열지 않는다. 끝나면 노드가 보는 파일을 바꾼다(노드가 곧바로 다시 잰다 — src/node/harness-login.ts).
+const PC_ENV = { PATH: "/usr/bin", HOME };
+const CLAUDE = join(HOME, ".local", "bin", "claude");
+//  실측 꼴(2026-12-14 맥 · Claude Code 2.1.346 · 터미널 없이): 주소를 OSC 8 하이퍼링크로 감싸 찍고, 붙여넣기 물음으로 끝난다.
+const CLAUDE_URL = "https://claude.ai/oauth/authorize?code=true&client_id=c1&state=s1";
+const CLAUDE_OUT = `Opening browser to sign in…\nIf the browser didn't open, visit:\n\x1b]8;;${CLAUDE_URL}\x1b\\${CLAUDE_URL}\x1b]8;;\x1b\\\nPaste code here if prompted > `;
+
+test("P1 입력 — claude · codex 의 AI id 한 칸만 통과한다 · 다른 칸은 버린다", () => {
+  assert.deepEqual(parseAiPcLoginArg({ harness: "claude", purpose: "login", extra: 1 }), { ok: true, harness: "claude" });
+  assert.deepEqual(parseAiPcLoginArg({ harness: "codex" }), { ok: true, harness: "codex" });
+  for (const bad of [null, "claude", ["claude"], {}, { harness: "grok" }, { harness: "Claude" }, { harness: "toString" }, { harness: "__proto__" }]) {
+    assert.equal(parseAiPcLoginArg(bad).ok, false, JSON.stringify(bad));
+  }
+  assert.deepEqual(Object.keys(AI_LOGIN_PC).sort(), ["claude", "codex"]);
+  assert.equal(PC_LOGIN_POKE, "ai-login-changed", "노드가 보는 이름(src/node/harness-login.ts LOGIN_POKE_FILE)과 같아야 한다");
+});
+
+test("P2 확인 읽기 — 노드와 같은 규칙(claude 는 loggedIn 칸만 · codex 는 0 / 1+Not logged in) · 그 밖은 모름", () => {
+  assert.equal(readPcLoginStatus("claude", { code: 0, stdout: '{"loggedIn":true,"email":"x@y.z"}' }), true);
+  assert.equal(readPcLoginStatus("claude", { code: 1, stdout: '{"loggedIn":false}' }), false);
+  assert.equal(readPcLoginStatus("claude", { code: 1, stdout: "error: unknown command 'auth'" }), null, "옛 판");
+  assert.equal(readPcLoginStatus("claude", { code: 0, stdout: '{"loggedIn":"yes"}' }), null);
+  assert.equal(readPcLoginStatus("codex", { code: 0, stdout: "", stderr: "Logged in using ChatGPT" }), true);
+  assert.equal(readPcLoginStatus("codex", { code: 1, stdout: "", stderr: "Not logged in" }), false);
+  assert.equal(readPcLoginStatus("codex", { code: 1, stdout: "", stderr: "config error" }), null);
+  assert.equal(readPcLoginStatus("grok", { code: 0, stdout: "" }), null);
+});
+
+test("P3 ★ 주소 — OSC 8 로 감싼 claude 주소를 걷어 읽는다 · 허용 출처만(닮은 호스트 · http · 자격 섞인 주소는 아니다)", () => {
+  assert.equal(pcLoginUrlOf(CLAUDE_OUT, "https://claude.ai"), CLAUDE_URL);
+  assert.ok(!/\x1b/.test(stripTerm(CLAUDE_OUT)), "꾸밈이 남았다");
+  for (const bad of ["https://claude.ai.evil.example/x", "http://claude.ai/oauth", "https://u:p@claude.ai/oauth", "https://evil.example/?u=https://claude.ai"]) {
+    assert.equal(pcLoginUrlOf(`visit:\n${bad}\n`, "https://claude.ai"), null, bad);
+  }
+  assert.equal(pcLoginUrlOf("visit https://auth.openai.com/oauth/authorize?x=1\n", "https://auth.openai.com"), "https://auth.openai.com/oauth/authorize?x=1");
+});
+
+test("P4 ★ 로그인 — 고정 인자 · 평소 env 그대로(따로 된 홈 · 파일 저장 방식 인자가 없다) · 주소는 줄이 끝난 뒤 한 번 · 종료 0 이면 됐다", async () => {
+  const urls = [];
+  const w = world({ plan: (c) => { c.stdout.emit("data", CLAUDE_OUT.slice(0, 60)); c.stdout.emit("data", CLAUDE_OUT.slice(60)); c.emit("close", 0); } });
+  const r = await runPcAiLogin({ harness: "claude", bin: CLAUDE, spawn: w.spawn, env: PC_ENV, platform: "darwin", onUrl: (u) => urls.push(u) });
+  assert.deepEqual(r, { ok: true });
+  assert.equal(w.spawns.length, 1);
+  assert.deepEqual([w.spawns[0].cmd, w.spawns[0].args], [CLAUDE, ["auth", "login"]]);
+  assert.deepEqual(w.spawns[0].opts.env, PC_ENV, "★ env 를 바꿨다(이 PC 의 평소 자리가 아니게 된다)");
+  assert.deepEqual(urls, [CLAUDE_URL], "다시 열 주소");
+  const c = world({ plan: (ch) => ch.emit("close", 0) });
+  await runPcAiLogin({ harness: "codex", bin: BIN, spawn: c.spawn, env: PC_ENV, platform: "darwin" });
+  assert.deepEqual(c.spawns[0].args, ["login"], "★ codex 는 평소 저장 방식(-c cli_auth_credentials_store=file 이 없다)");
+  assert.ok(!("CODEX_HOME" in c.spawns[0].opts.env), "따로 된 홈을 주지 않는다");
+  assert.equal(c.mkdirs.length + c.rms.length + c.reads.length, 0, "폴더 · 파일을 만지지 않는다");
+});
+
+test("P5 로그인 끝 — 종료 1 은 failed(주소 줄 · 붙여넣기 물음 · 토큰은 사유에 싣지 않는다) · 상한 · 취소 · 못 띄움", async () => {
+  //  가림의 규약은 토큰 꼴(sk- · rt_ · lv)과 43자 넘는 글이다(위 «가림») — Claude 의 OAuth 토큰 꼴(sk-ant-oat01-…)과 갱신 토큰으로 본다.
+  const OAT = ["sk", "ant", "oat01", "Q".repeat(40)].join("-");
+  const f = world({ plan: (c) => { c.stderr.emit("data", `${CLAUDE_OUT}\nOAuth error: ${OAT} ${REFRESH} invalid_grant\n`); c.emit("close", 1); } });
+  const r = await runPcAiLogin({ harness: "claude", bin: CLAUDE, spawn: f.spawn, env: PC_ENV, platform: "darwin" });
+  assert.equal(r.ok, false); assert.equal(r.reason, "failed");
+  assert.ok(/invalid_grant/.test(r.error) && !r.error.includes(OAT) && !r.error.includes(REFRESH) && !/https?:\/\//.test(r.error) && !/Paste code/i.test(r.error), r.error);
+  const t = world({ plan: () => {} });
+  const tr = await runPcAiLogin({ harness: "codex", bin: BIN, spawn: t.spawn, env: PC_ENV, platform: "darwin", timeoutMs: 20 });
+  assert.deepEqual([tr.reason, t.kills], ["timeout", 1]);
+  const ctl = new AbortController();
+  const k = world({ plan: () => { setTimeout(() => ctl.abort(), 5); } });
+  const kr = await runPcAiLogin({ harness: "codex", bin: BIN, spawn: k.spawn, env: PC_ENV, platform: "darwin", signal: ctl.signal });
+  assert.deepEqual([kr.reason, k.kills], ["cancelled", 1]);
+  const n = world({ spawnThrows: true });
+  assert.equal((await runPcAiLogin({ harness: "codex", bin: BIN, spawn: n.spawn, env: PC_ENV, platform: "darwin" })).reason, "no-tool");
+  assert.equal((await runPcAiLogin({ harness: "codex", bin: null, spawn: n.spawn, env: PC_ENV })).reason, "no-tool");
+});
+
+test("P6 확인 명령 — 고정 인자 · env 그대로 · 답(이메일이 섞여도)에서 참 · 거짓만 · 걸리면 끊고 모름", async () => {
+  const w = world({ plan: (c) => { c.stdout.emit("data", '{"loggedIn": true, "email": "who@example.com"}\n'); c.emit("close", 0); } });
+  assert.equal(await pcLoginStatus({ harness: "claude", bin: CLAUDE, spawn: w.spawn, env: PC_ENV, platform: "darwin" }), true);
+  assert.deepEqual(w.spawns[0].args, ["auth", "status", "--json"]);
+  assert.deepEqual(w.spawns[0].opts.env, PC_ENV);
+  const c = world({ plan: (ch) => { ch.stderr.emit("data", "Not logged in\n"); ch.emit("close", 1); } });
+  assert.equal(await pcLoginStatus({ harness: "codex", bin: BIN, spawn: c.spawn, env: PC_ENV, platform: "darwin" }), false);
+  assert.deepEqual(c.spawns[0].args, ["login", "status"]);
+  const h = world({ plan: () => {} });
+  assert.equal(await pcLoginStatus({ harness: "codex", bin: BIN, spawn: h.spawn, env: PC_ENV, platform: "darwin", timeoutMs: 20 }), null, "걸린 확인은 모름");
+  assert.equal(h.kills, 1, "걸린 확인을 끊는다");
+  assert.equal(await pcLoginStatus({ harness: "codex", bin: null, spawn: h.spawn }), null);
+});
+
+test("P7 윈도우 — .cmd 만 셸 + 따옴표(풀리는 글자가 든 경로는 띄우지 않는다) · .exe 는 셸 없이", () => {
+  assert.deepEqual(pcLaunch({ bin: "C:\\Users\\a\\AppData\\Roaming\\npm\\claude.cmd", args: ["auth", "login"], platform: "win32" }),
+    { cmd: "\"C:\\Users\\a\\AppData\\Roaming\\npm\\claude.cmd\"", args: ["auth", "login"], shell: true });
+  assert.deepEqual(pcLaunch({ bin: "C:\\Users\\a\\.local\\bin\\claude.exe", args: ["auth", "login"], platform: "win32" }).shell, false);
+  assert.equal(pcLaunch({ bin: "C:\\x%PATH%\\claude.cmd", args: [], platform: "win32" }), null);
+});
+
+/** 순서 시험의 가짜 배선 — 부른 차례를 적는다. status 는 차례대로 답한다. */
+function pcFlow(o = {}) {
+  const calls = [];
+  const statuses = [...(o.statuses ?? [false, true])];
+  const d = {
+    signal: o.signal,
+    findBin: () => { calls.push("find"); return o.bin === undefined ? CLAUDE : o.bin; },
+    confirmInstall: async () => { calls.push("confirm"); return o.confirm !== false; },
+    install: async () => { calls.push("install"); if (o.installFinds) { o.bin = CLAUDE; } return { ok: true }; },
+    missingText: "못 찾음",
+    status: async () => { calls.push("status"); return statuses.length ? statuses.shift() : null; },
+    progress: () => { calls.push("progress"); },
+    login: async () => { calls.push("login"); return o.login ?? { ok: true }; },
+    poke: () => { calls.push("poke"); },
+  };
+  return { d, calls };
+}
+test("P8 ★ 순서 — 이미 로그인돼 있으면 브라우저를 열지 않는다(already) · 아니면 진행 알림 → 로그인 → 다시 확인 → 노드에 알림", async () => {
+  const a = pcFlow({ statuses: [true] });
+  assert.deepEqual(await aiPcLoginFlow(a.d), { ok: true, already: true });
+  assert.deepEqual(a.calls, ["find", "status"], "★ 이미 로그인된 PC 에서 로그인을 띄웠다");
+  const b = pcFlow({ statuses: [false, true] });
+  assert.deepEqual(await aiPcLoginFlow(b.d), { ok: true, already: false });
+  assert.deepEqual(b.calls, ["find", "status", "progress", "login", "status", "poke"]);
+  const u = pcFlow({ statuses: [null, null] });
+  assert.deepEqual(await aiPcLoginFlow(u.d), { ok: true, already: false }, "확인이 모름이면 로그인을 띄우고(«됐다» 로 접지 않는다) 종료 0 을 믿는다");
+  assert.deepEqual(u.calls, ["find", "status", "progress", "login", "status", "poke"]);
+});
+test("P9 순서 — 로그인 실패 · 다시 확인이 «로그인 전» 이면 실패이고 노드에 알리지 않는다 · 취소는 cancelled", async () => {
+  const f = pcFlow({ statuses: [false], login: { ok: false, reason: "timeout", error: "시간이 지났습니다." } });
+  assert.deepEqual(await aiPcLoginFlow(f.d), { ok: false, reason: "timeout", error: "시간이 지났습니다." });
+  assert.ok(!f.calls.includes("poke"));
+  const s = pcFlow({ statuses: [false, false] });
+  const sr = await aiPcLoginFlow(s.d);
+  assert.equal(sr.reason, "failed"); assert.ok(!s.calls.includes("poke"));
+  const c = pcFlow({ statuses: [false], login: { ok: false, reason: "cancelled", error: "취소했습니다." } });
+  const cr = await aiPcLoginFlow(c.d);
+  assert.equal(cr.cancelled, true); assert.equal(cr.reason, "cancelled");
+  const ctl = new AbortController(); ctl.abort();
+  const g = pcFlow({ signal: ctl.signal });
+  assert.equal((await aiPcLoginFlow(g.d)).cancelled, true);
+  assert.ok(!g.calls.includes("login"), "취소된 뒤 로그인을 띄웠다");
+});
+test("P10 순서 — 도구가 없으면 묻고 깐다([취소] 면 아무것도 안 한다) · 방금 깔았는데 이미 로그인돼 있으면 노드에 알린다(새 AI)", async () => {
+  const n = pcFlow({ bin: null, confirm: false });
+  assert.equal((await aiPcLoginFlow(n.d)).cancelled, true);
+  assert.deepEqual(n.calls, ["find", "confirm"]);
+  const i = pcFlow({ bin: null, installFinds: true, statuses: [true] });
+  assert.deepEqual(await aiPcLoginFlow(i.d), { ok: true, already: true });
+  assert.deepEqual(i.calls, ["find", "confirm", "install", "find", "status", "poke"]);
+});
+
+test("P11 배선 — 메인: 입력 · 자리 · 창 · 대상을 본 뒤 순서 함수에 · 평소 env 그대로 · 다시 열 출처는 그 AI 의 것 · 노드 알림 파일 이름이 노드와 같다", () => {
+  const main = read("./main.mjs");
+  const at = main.indexOf("async function computerAiPcLogin(arg) {");
+  assert.ok(at > 0, "computerAiPcLogin 이 없다");
+  const fn = main.slice(at, main.indexOf("\n}\n", at));
+  const order = (a, b, why) => { const i = fn.indexOf(a), j = fn.indexOf(b); assert.ok(i >= 0 && j >= 0 && i < j, why); };
+  order("const v = parseAiPcLoginArg(arg);", "await aiLoginSlot.clear();", "입력을 거르기 전에 도는 로그인을 멈춘다");
+  order('if (running || computerBusy || signingIn || aiLoginSlot.current()) return fail("busy", COMPUTER_BUSY);', "const run = aiLoginSlot.start(", "작업 중인데 시작한다");
+  order("if (!appWinVisible() || appWin.isMinimized()) return fail(", "const run = aiLoginSlot.start(", "창이 안 보여도 로그인을 띄운다");
+  order('if (target.error) return fail("target", target.error);', "const run = aiLoginSlot.start(", "걸 곳이 없는데 시작한다");
+  assert.match(fn, /r\.origin = spec\.origin;/, "다시 열 출처를 그 AI 의 것으로 정하지 않는다");
+  assert.match(fn, /login: \(bin\) => runPcAiLogin\(\{ harness: v\.harness, bin, spawn, env: process\.env, signal: r\.ctl\.signal, onUrl: \(u\) => \{ r\.url = u; \} \}\),/, "★ 이 PC 로그인에 평소 env 말고 다른 것을 준다");
+  assert.match(fn, /status: \(bin\) => pcLoginStatus\(\{ harness: v\.harness, bin, spawn, env: process\.env, signal: r\.ctl\.signal \}\),/);
+  assert.match(fn, /poke: pokeNodeAi,/);
+  assert.ok(!/upload|workspaceLogin|tmpHome/.test(fn), "★ 이 PC 로그인이 서버로 올리거나 따로 된 홈을 쓴다");
+  assert.match(fn, /onEnd: \(\) => \{ computerBusy = null; pushComputerChange\(\); \},/);
+  assert.equal(main.split("onComputer(IPC_WEB.COMPUTER_AI_PC_LOGIN, (arg) => computerAiPcLogin(arg));").length - 1, 1);
+  assert.equal(IPC_WEB.COMPUTER_AI_PC_LOGIN, "lively-web:computer:ai-pc-login");
+  //  노드 쪽 이름과 같은 글자 — 다르면 노드가 알림을 못 본다(15초 · 1분 판으로만 알아챈다).
+  const nodeSrc = readFileSync(fileURLToPath(new URL("../../src/node/harness-login.ts", import.meta.url)), "utf8");
+  assert.match(nodeSrc, new RegExp(`LOGIN_POKE_FILE = "${PC_LOGIN_POKE}"`), "노드가 보는 파일 이름과 다르다");
+  assert.match(main, /writeFileSync\(join\(LIVELY_DIR, PC_LOGIN_POKE\), /, "알림 파일을 라이블리 폴더 아래에 쓰지 않는다");
+  //  도구만 깐 길(#6220)도 새 AI 를 노드에 알린다.
+  const tool = main.slice(main.indexOf("async function computerAiTool(arg) {"), main.indexOf("\n}\n", main.indexOf("async function computerAiTool(arg) {")));
+  assert.match(tool, /if \(r\.ok && r\.installed === true\) pokeNodeAi\(\);/);
+  //  preload — AI id 한 칸만.
+  const pre = readFileSync(fileURLToPath(new URL("../preload/web.cjs", import.meta.url)), "utf8");
+  assert.match(pre, /aiPcLogin: \(opts\) => ipcRenderer\.invoke\("lively-web:computer:ai-pc-login", \{\s*harness: opts && typeof opts\.harness === "string" \? opts\.harness\.slice\(0, 64\) : null,\s*\}\),/);
 });
