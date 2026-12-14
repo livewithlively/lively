@@ -412,13 +412,22 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   // N5
   eq(row({ app_ready: false, routes: [MINE, { kind: "app", state: "preparing" }], recommended: 1, blocked_before: [0] }).blockedNote, null, "★ N5 «내가 꺼 두었어요» 를 두 번 말하지 않는다");
   eq(row({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, MINE, AI("off", { off_reason: "blocked" })], recommended: 2, blocked_before: [0, 1] }).blockedNote, "라이블리 앱은 라이블리가 준비하고 있어요", "N5 다른 막힌 길의 말은 남는다");
-  // N7 ★ 서버와 화면의 «모으는 길» 잣대가 같다 — 어긋나면 서버의 경고(다시 켠 호출)와 화면의 말이 갈린다
+  // N6
+  eq(V.rowSummary([app({ app: "google", app_ready: false, routes: [{ kind: "app", state: "preparing" }, MINE], recommended: 0 })]).soon, 1, "N6 묶음은 soon");
+  // N7 ★ «모으는 길» 잣대 셋이 한 값이다 — 서버의 표(AI_ROUTE_COLLECTS · 다시 켠 호출의 경고가 읽는다) · 화면(routeCollects) · 서버의 길 판정(decideRoutes 가
+  //   ChatGPT 길에 collecting 을 내는가). 하나만 바꾸면 서버의 경고 · 화면의 말 · 길 상태가 갈린다(격리 리뷰 2026-12-15).
   {
     const off = await import(join(root, "dist/org/connect-ai-off.js"));
     eq([off.AI_ROUTE_COLLECTS.claude, off.AI_ROUTE_COLLECTS.chatgpt], [V.routeCollects({ kind: "ai" }), V.routeCollects({ kind: "ai", provider: "chatgpt" })], "★ N7 AI_ROUTE_COLLECTS(서버) = routeCollects(화면)");
+    const states = new Set();
+    for (const mine of [null, "connected", "needs-auth", "failed"]) for (const login of [null, false, true]) for (const collecting of [false, true]) {
+      const d = R.decideRoutes({ app: { ready: false, heldBy: "lively", canRegister: false, canCollect: true, meConnected: false, collecting },
+        ai: { aiApp: "gmail", policy: "allowed", mine, login }, chatgpt: { aiApp: "gmail", policy: "allowed", mine, login } });
+      for (const r of d.routes.filter((x) => x.kind === "ai" && x.provider === "chatgpt")) states.add(r.state);
+    }
+    ok(states.size > 0, "N7 서버가 ChatGPT 길을 낸다(시험 재료)");
+    eq(states.has("collecting"), off.AI_ROUTE_COLLECTS.chatgpt, `★ N7 서버의 길 판정이 ChatGPT 길에 collecting 을 내는가 = AI_ROUTE_COLLECTS.chatgpt — 낸 상태: ${[...states].join(" · ")}`);
   }
-  // N6
-  eq(V.rowSummary([app({ app: "google", app_ready: false, routes: [{ kind: "app", state: "preparing" }, MINE], recommended: 0 })]).soon, 1, "N6 묶음은 soon");
 }
 
 console.log(`connect-routes-view.test: ${pass} ok`);
