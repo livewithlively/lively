@@ -71,6 +71,8 @@ export interface PlaceNode {
   connectedAt: number | null;
   /** 그 컴퓨터가 띄울 수 있는 하네스(노드가 보고한 것 · 미보고면 기준선). */
   harnesses: readonly string[];
+  /** (#6237) 그 컴퓨터의 AI 로그인 표(노드 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null · 생략 = 구 번들(모름). */
+  logins?: Readonly<Record<string, boolean>> | null;
 }
 
 /** 정한 자리 — nodeId '' 면 중앙. fellBack = 설정값의 컴퓨터를 못 써서 규칙으로 돌아왔다(왜). */
@@ -82,6 +84,10 @@ export interface ConnectPlace {
 }
 
 const aiHarnessesOf = (n: PlaceNode): string[] => n.harnesses.filter((k) => !!k && k !== "shell");
+/** (#6237) 그 컴퓨터에서 그 AI 가 로그인돼 있나 — 표가 없거나 그 AI 를 잴 줄 모르면 null(모름). */
+const loginOn = (n: PlaceNode, k: string): boolean | null => (n.logins && typeof n.logins[k] === "boolean" ? n.logins[k] : null);
+/** (#6237) 내 컴퓨터에 로그인됐거나 모르는 AI 가 하나라도 있나 — 깔린 AI 가 모두 «로그인 전» 이라고 알린 컴퓨터만 거짓. */
+const readyAi = (n: PlaceNode): boolean => aiHarnessesOf(n).some((k) => loginOn(n, k) !== false);
 
 /**
  * (순수) 실행 컴퓨터를 정한다 — 화면 run-prefs 의 defaultNodeId · resolveNodeChoice 와 같은 규칙(서버 판).
@@ -99,7 +105,11 @@ export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string): C
     fellBack = { id: pref, why: !n ? "gone" : !n.online ? "offline" : "no-ai" };
   }
   const rank = (n: PlaceNode): number => (n.mine ? 1 : 0);
-  const best = nodes.filter(usableNode).slice().sort((a, b) =>
+  //  (#6237) AI 가 로그인된(또는 모르는) 내 컴퓨터가 있으면 그 가운데서 고른다 — 깔린 AI 가 모두 로그인 전인 PC 에서 열면 도우미가 로그인 화면에서 멈춘다.
+  //   그런 내 컴퓨터가 없으면 종전 규칙 그대로다(내 것 먼저 — 그 다음 nodeHarnessFor 가 중앙으로 돌릴지 정한다. 공유 컴퓨터로 새지 않는다).
+  const pool = nodes.filter(usableNode);
+  const mineReady = pool.filter((n) => n.mine && readyAi(n));
+  const best = (mineReady.length ? mineReady : pool).slice().sort((a, b) =>
     rank(b) - rank(a)
     || (rank(a) === 1 ? b.sessions - a.sessions : 0)
     || (b.connectedAt ?? 0) - (a.connectedAt ?? 0))[0];
@@ -107,15 +117,22 @@ export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string): C
 }
 
 /**
- * (순수) 노드에서 띄울 하네스 — 이 사람이 로그인한 순서대로 그 노드가 띄울 수 있는 첫째.
- *  없으면 내 컴퓨터는 그 PC 의 첫 AI(그 PC 의 로그인으로 돈다) · 공유 컴퓨터는 null — 거기엔 내 자격이 없어 로그인에서 멈춘다
- *  (node-access #1101 — 멈춤 감시가 5분쯤 뒤에 죽인다). null 이면 부르는 쪽이 중앙으로 돌아간다(격리 리뷰 2026-12-12).
+ * (순수) 노드에서 띄울 하네스. null 이면 부르는 쪽이 중앙으로 돌아간다(격리 리뷰 2026-12-12).
+ *  · 공유 컴퓨터 — 이 사람이 (중앙에) 로그인한 순서대로 그 노드가 띄울 수 있는 첫째, 없으면 null(거기엔 내 자격이 없어 로그인에서 멈춘다 —
+ *    node-access #1101, 멈춤 감시가 5분쯤 뒤에 죽인다).
+ *  · 내 컴퓨터(#6237) — 그 PC 의 평소 로그인으로 돈다(#1541). 그래서 **그 PC 에 로그인된 AI** 가 먼저다(중앙 로그인 순서 → PC 순서).
+ *    없으면 로그인을 모르는 AI(구 번들 · 잴 줄 모름)를 종전 규칙으로(중앙 로그인 순서 → PC 의 첫 AI).
+ *    깔린 AI 가 모두 로그인 전이면: 중앙에 로그인한 AI 가 있으면 null(중앙에서 연다 — 바로 된다), 없으면 PC 의 첫 AI(세션 안에서 로그인을 묻는다).
  */
 export function nodeHarnessFor(n: PlaceNode, usable: readonly string[]): string | null {
   const ai = aiHarnessesOf(n);
-  const hit = usable.find((k) => k !== "shell" && ai.includes(k));
-  if (hit) return hit;
-  return n.mine ? (ai[0] ?? null) : null;
+  const order = [...new Set([...usable.filter((k) => k !== "shell" && ai.includes(k)), ...ai])];
+  if (!n.mine) return order.find((k) => usable.includes(k)) ?? null;
+  const ok = order.find((k) => loginOn(n, k) === true);
+  if (ok) return ok;
+  const unknown = order.find((k) => loginOn(n, k) === null);
+  if (unknown) return unknown;
+  return usable.some((k) => k !== "shell") ? null : (ai[0] ?? null);
 }
 
 /** 최근에 연 가져오기 세션을 기억하는 시간 — 그 사이 다시 맡기면 같은 세션에 넣는다(멈췄으면 새로 연다). */
@@ -387,6 +404,7 @@ const realDeps: ConnectRunDeps = {
         return {
           id: n.id, name: n.name, mine: n.owner_member === userId, online: !!lv?.online,
           sessions: lv?.sessions ?? 0, connectedAt: lv?.connectedAt ?? null, harnesses: nodeHarnesses(n.agent_harnesses),
+          logins: lv?.logins ?? null,   // #6237 — 그 PC 의 AI 로그인(연결 중에만 안다)
         };
       });
   },

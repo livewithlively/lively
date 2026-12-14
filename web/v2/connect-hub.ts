@@ -32,7 +32,9 @@ import {
 import { loadConnectStatus } from './connect-routes.js';
 import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from './connect.js';
 import { desktopDownloader, openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';
-import { mountAiList, visibleAiRows, type AiAccountRow } from './onboarding-ai.js';
+import { aiRowOn, mountAiList, visibleAiRows, type AiAccountRow, type AiList } from './onboarding-ai.js';
+import { requestOpenRoute } from './ctx-registry.js';   // #6237 — 중앙 로그인을 마치고 하던 화면(탭)으로 돌아간다
+import { aiObj } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
 import { AI_LOGIN_PHASE, type AiLoginPhaseDetail } from '../ai-login-panel.js';
 import { clearWelcomeDeferred, markWelcomeSeen, OB_DONE_KEY, onboardingDone } from './welcome-state.js';
 import { startSetupWatch } from './setup-watch.js';
@@ -84,6 +86,8 @@ export interface HubOpts {
   drive?: HubDrive | null;
   /** 처음 설정 띠가 서거나 걷혔다 — 셸이 잠금을 다시 정한다(Hub.firstRun). */
   onFirstRun?: () => void;
+  /** (#6237) 중앙 컴퓨터 로그인 자리로 왔다(#/connect/_ai?login=<AI>&back=<주소> — central-login.ts). 처음 그릴 때 그 AI 의 중앙 로그인을 편다. */
+  central?: { ai: string; back: string | null } | null;
 }
 
 /**
@@ -127,6 +131,8 @@ export interface Hub {
   alive(): boolean;
   /** 처음 설정 띠가 서 있나 — 서 있는 동안 셸은 다른 곳으로 못 가게 잠근다([나중에 할게요] · [홈으로]가 유일한 나가는 문 · 원준 2026-12-11). */
   firstRun(): boolean;
+  /** (#6237) 중앙 컴퓨터 로그인 자리를 세운다 — 그 AI 의 중앙 로그인 칸을 펴고 까닭 · 돌아갈 길을 띠로 말한다(central-login.ts). */
+  centralLogin(ai: string, back: string | null): void;
   destroy(): void;
 }
 
@@ -243,7 +249,7 @@ export const HUB_COPY = {
   //  연결된 앱의 서랍
   dOk: '연결됨', dGot: '가져옴', dWhere: '모으는 곳', dWay: '가져오는 길', dLast: '마지막으로 가져온 때', dNone: '아직 가져온 것이 없어요',
   dScope: '범위를 바꾸려면 말로 하세요.', dScopeGo: 'AI에게 바꿔 달라고 하기', dScopeEx: '예: 비공개 채널도 모아 줘',
-  pageBack: '가져오기', aiPageT: 'AI 계정', aiPageD: 'AI 세션과 수집·증류는 따로 로그인해요. 둘 다 연결돼야 라이블리가 이 AI로 모든 일을 합니다.',
+  pageBack: '가져오기', aiPageT: 'AI 계정', aiPageD: '로그인은 자리마다 따로예요. 내 컴퓨터에서 연 세션은 그 컴퓨터의 로그인을, 중앙 컴퓨터에서 연 세션은 중앙 컴퓨터의 로그인을 씁니다. 수집·증류는 서버가 자동으로 하는 일에 씁니다.',
   dAdv: '수집 · 지식 설정 (고급)', dRe: '다시 로그인', dOff: '연결 끊기', dMore: '연결 방법 자세히', dBack: '‹ 요약으로',
   qbar: '가져오는 중', qNext: '다음',
   needAi: 'AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 합니다.',
@@ -317,7 +323,8 @@ async function loadAll(): Promise<Loaded> {
   ]);
   return {
     groups: hubTiles({
-      ai: ai ? ai.map((a) => ({ key: a.key, label: AI_BRAND[a.key] || a.label, loggedIn: a.loggedIn })) : null,
+      //  (#6237) 내 컴퓨터에만 로그인한 AI 도 «연결됨» 이다(aiRowOn) — 세는 수 · 도우미에게 맡길 수 있나(connectWay 의 aiOn)가 이 값을 본다.
+      ai: ai ? ai.map((a) => ({ key: a.key, label: AI_BRAND[a.key] || a.label, loggedIn: aiRowOn(a) ? true : a.loggedIn })) : null,
       apps: hubApps(status ? status.apps.map((a) => { const v = rowView(a); return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), direct: directConnect(a) }; }) : null, mine),
       repos, dbs, canDb: hasScope('admin'),
     }),
@@ -380,7 +387,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let help = false;
   /** (#6173) 첫 말을 맡기는 중 — 세션이 아직 없어도 창은 먼저 선다(윈도우 피드백 «창 뜨는 게 너무 오래 걸려 · 무조건 먼저 띄우고 로딩»). */
   let booting = false;
-  let aiList: { reload(): Promise<void> } | null = null;
+  let aiList: AiList | null = null;
   let busy = false;
   const starting = new Set<string>();
   let handoff = false;
@@ -445,8 +452,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const aiR = el('span', { class: 'cnh-ph-r' }) as HTMLElement;
   const aiHost = el('div', { class: 'ob-opt-cards ob-ai', id: 'cnhAiList' }, el('p', { class: 'ob-q-help', text: '이 서버에서 쓸 수 있는 AI를 보고 있어요.' })) as HTMLElement;
   //  웹의 AI [연결] 은 그대로 둔다 — 서버의 AI 를 코드로 로그인하는 길이라 앱 없이도 된다(앱으로 넘기는 것은 쓰던 앱 가져오기뿐).
+  //  (#6237) 중앙 컴퓨터 로그인 자리의 띠 — 왜 여기 왔나 · 무엇을 하나 · 어디로 돌아가나(paintCentral).
+  const aiCentral = el('div', { class: 'cnh-central', role: 'status', 'aria-live': 'polite', hidden: true }) as HTMLElement;
   const secAi = el('section', { class: 'cnh-panel', 'data-sec': 'ai' },
     ph(HUB_COPY.sAi, aiChip, aiR), el('p', { class: 'cnh-pd', text: HUB_COPY.aiPd }),
+    aiCentral,
     el('div', { class: 'ob-root cnh-ai' }, aiHost)) as HTMLElement;
 
   //  파일 칸
@@ -847,11 +857,44 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     aiList = mountAiList(aiHost, {
       esc, noneText: HUB_COPY.aiNone,
       alive: () => !gone && aiHost.isConnected,
-      onRows: () => { decorateAi(); void reloadTiles(); },
-      onEmpty: () => { /* 줄이 없다는 말은 목록이 스스로 한다 */ },
+      onRows: () => { decorateAi(); paintCentral(); void reloadTiles(); },
+      onEmpty: () => { paintCentral(); },
       onOpen: () => openAiPage(),
     });
   };
+
+  /* ── (#6237) 중앙 컴퓨터 로그인 자리 ──
+   *  새 세션이 중앙에서 열리려는데 중앙 컴퓨터에 그 AI 로그인이 없어 넘어온 사람(central-login.ts). 띠가 까닭과 돌아갈 길을 말하고,
+   *  그 AI 의 중앙 로그인 칸을 곧바로 편다(목록이 그 줄을 그린 뒤 한 번). 로그인이 끝나면 띠가 «연결했어요» 와 [하던 화면으로] 를 앞세운다.
+   *  돌아가기는 늘 있다(탈출로는 상시) — 로그인 중에도 하던 화면을 먼저 볼 수 있다. 하던 화면은 그 탭 그대로 남아 있다(쓰던 글 포함). */
+  let central: { ai: string; back: string | null; opened: boolean } | null = opts.central ? { ai: opts.central.ai, back: opts.central.back, opened: false } : null;
+  const goBack = (): void => { if (central?.back) requestOpenRoute(central.back, true); };
+  function paintCentral(): void {
+    if (gone) return;
+    if (!central) { aiCentral.hidden = true; aiCentral.replaceChildren(); return; }
+    const label = AI_BRAND[central.ai] || central.ai;
+    const row = aiList ? aiList.row(central.ai) : null;
+    const done = !!row && row.loggedIn === true;
+    //  목록이 그 줄을 그렸고 아직 중앙 로그인 전이면 한 번만 칸을 편다(열어 둔 칸을 사람이 닫았으면 다시 펴지 않는다).
+    if (row && !done && !central.opened && aiList) central.opened = aiList.openCentral(central.ai);
+    const ai = aiObj(label);
+    const head = done ? `중앙 컴퓨터에 ${label} 연결을 마쳤어요` : !row && aiList ? `이 서버에서는 ${ai} 쓸 수 없어요` : `중앙 컴퓨터에서 ${ai} 쓰려고 로그인해요`;
+    const sub = done ? '이제 중앙 컴퓨터에서도 이 AI로 세션을 열 수 있어요. 하던 화면에서 다시 보내 주세요.'
+      : !row && aiList ? '중앙 컴퓨터에 이 AI가 없어요. 하던 화면에서 내 컴퓨터를 고르거나 다른 AI를 골라 주세요.'
+      : '내 컴퓨터의 로그인은 그대로 두고, 중앙 컴퓨터에만 한 번 연결해요. 아래 안내를 따라 주세요.';
+    aiCentral.hidden = false;
+    aiCentral.dataset.state = done ? 'done' : 'wait';
+    aiCentral.replaceChildren(
+      el('div', { class: 'cnh-central-m' }, el('b', { text: (done ? '✓ ' : '') + head }), el('span', { text: sub })),
+      central.back ? el('button', { class: 'btn btn-sm ' + (done ? 'btn-primary' : 'btn-ghost'), type: 'button', 'data-act': 'back', text: '하던 화면으로', onclick: goBack }) : null);
+  }
+  /** 중앙 로그인 자리를 세운다 — AI 칸으로 데려가 띠를 그리고, 목록이 있으면 곧바로 그 AI 의 중앙 로그인을 편다. */
+  function centralLogin(ai: string, back: string | null): void {
+    if (gone) return;
+    central = { ai, back, opened: false };
+    if (groups) { select(PANE_AI); ensureAi(); }
+    paintCentral();
+  }
 
   /* ── 파일 칸 ── */
   const EXT: Record<string, string> = { pdf: 'PDF', xls: 'XLS', xlsx: 'XLS', csv: 'CSV', doc: 'DOC', docx: 'DOC', hwp: 'HWP', ppt: 'PPT', pptx: 'PPT', key: 'KEY', md: 'MD', txt: 'TXT' };
@@ -1481,7 +1524,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (curDirect()) { if (sheet) { dropRun(); ensurePage(); } else dropPage(); }
     else { dropPage(); if (sheet === 'open') ensureRun(); else if (!sheet) dropRun(); }
     //  접힌 동안에도 세션 · 브라우저는 그대로 둔다(접었다 펴도 같은 브라우저) — 창만 숨긴다.
-    paintWelcome(); paintAttn(); paintAiHead(); paintFiles(); paintTiles(); paintSel(); paintDetail(); paintSheet(); paintQbar(); decorateAi(); syncPoll();
+    paintWelcome(); paintAttn(); paintAiHead(); paintFiles(); paintTiles(); paintSel(); paintDetail(); paintSheet(); paintQbar(); decorateAi(); paintCentral(); syncPoll();
   }
 
   function select(next: string | null): void {
@@ -1831,7 +1874,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
 
   //  (#6173) 브라우저에서 로그인하다 앱으로 돌아오면 — 로그인 칸이 아직 사람을 기다리면(대개 둘째 로그인) 그 칸을 밝힌다.
-  const onFocus = (): void => { void reloadTiles(); if (!lspotDismissed) spotLogin(); };
+  //  (#6237) 중앙 로그인 자리면 AI 줄도 다시 읽는다 — 브라우저에서 로그인을 마치고 돌아온 사람의 띠가 곧바로 «마쳤어요» 로 바뀌게.
+  const onFocus = (): void => { void reloadTiles(); if (central && aiList) void aiList.reload(); if (!lspotDismissed) spotLogin(); };
   window.addEventListener('focus', onFocus);
 
   /* ── 처음 설정 끝내기 — [나중에 할게요] · [홈으로] 둘 다 곧바로 홈으로 간다(영상은 띄우지 않는다 · 원준 2026-12-14) ── */
@@ -1913,6 +1957,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   void reloadTiles();
   return {
     select,
+    centralLogin,
     alive: () => !gone && root.isConnected,
     firstRun: () => !gone && firstRun && !!groups,
     destroy(): void {

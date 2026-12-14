@@ -32,7 +32,7 @@ globalThis.document = { createElement: () => ({ style: {}, setAttribute() {}, ap
 const { defaultNodeId, nodeCanRunAi } = await import(join(root, "public/app/v2/run-picker.js"));
 // #3778 — 규칙의 집은 run-prefs.ts 로 옮겨졌다(run-picker 는 재수출). [⚙] 기본값 창의 «실행 컴퓨터» 설정을 실제 노드로
 //  푸는 resolveNodeDefault 도 거기 산다 — 설정이 비었으면(규칙대로) 이 규칙과 **같은 답**이어야 한다.
-const { resolveNodeDefault, resolveNodeChoice, NODE_CENTRAL, nodeOptions, nodeWhere, saveRunPrefs, saveSessionDefaults, runPrefs } = await import(join(root, "public/app/v2/run-prefs.js"));
+const { resolveNodeDefault, resolveNodeChoice, NODE_CENTRAL, nodeOptions, nodeWhere, saveRunPrefs, saveSessionDefaults, runPrefs, needsLoginAt, nodeAiLogin } = await import(join(root, "public/app/v2/run-prefs.js"));
 
 const n = (id, o) => ({ id, name: id, ...o });
 
@@ -186,10 +186,11 @@ const PREFS = read("web/v2/run-prefs.ts");
 const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 const codeOnly = strip(PICKER);
 const prefsOnly = strip(PREFS);
-ok(/const nodeKey = \(\): string => resolveNodeDefault\(nodes, nodePref\(\)\)/.test(codeOnly)
+//  (#6237) 규칙이 쓸 AI(want — 그 AI 가 로그인된 곳을 먼저)를 함께 넘긴다. 설정 → 규칙으로 매번 다시 정하는 것은 그대로다.
+ok(/const nodeKey = \(\): string => resolveNodeDefault\(nodes, nodePref\(\)(?:, want\(\))?\)/.test(codeOnly)
   && /const nodePref = \(\): string => \(remember \? sessionDefaults\(\)\.nodeDefault : nodePrefLocal\)/.test(codeOnly),
   "E1 노드 값은 매번 «실행 컴퓨터 설정(nodeDefault) → 규칙» 으로 다시 정한다(캐시된 직전 값을 되살리지 않는다)");
-ok(/id: defaultNodeId\(nodes\)/.test(prefsOnly) && /if \(pref === NODE_CENTRAL\) return \{ id: '', fellBack: null \};/.test(prefsOnly),
+ok(/id: defaultNodeId\(nodes(?:, want)?\)/.test(prefsOnly) && /if \(pref === NODE_CENTRAL\) return \{ id: '', fellBack: null \};/.test(prefsOnly),
   "E2 설정이 비었거나 못 쓰면 규칙(defaultNodeId)으로 떨어진다");
 ok(!/prefs\.node\b/.test(codeOnly) && !/\bp\.node\b/.test(prefsOnly) && !/prefs\.node\b/.test(prefsOnly),
   "E3 실행 노드는 기억(prefs.node)을 기본으로 읽지 않는다 — 이 지시의 핵심(nodeDefault 는 사람이 창에서 고른 설정이지 직전 값이 아니다)");
@@ -227,7 +228,8 @@ ok(/config\?only=nodes/.test(codeOnly), "N2 그 문은 전체 config 가 아니�
 ok(/const freshenNodes = \(\): void => \{\s*void refreshNodes\(/.test(codeOnly)
   && /nodeSel\.addEventListener\('pointerenter', freshenNodes\)/.test(codeOnly) && /nodeSel\.addEventListener\('focus', freshenNodes\)/.test(codeOnly),
   "N3 줄의 실행 컴퓨터 칸은 손이 닿는 순간 노드 축을 다시 읽는다 — «지금 꺼짐» 은 지금 사실이어야 한다");
-ok(/const resolve = async \(\): Promise<RunPick> => \{[\s\S]{0,120}await refreshNodes\(/.test(codeOnly),
+//  (#6237) 답이 «보내지 않는다(null)» 일 수 있고, 다시 읽기 전에 중앙 로그인 답도 읽는다 — 다시 읽는다는 사실은 그대로다.
+ok(/const resolve = async \(\): Promise<RunPick(?: \| null)?> => \{[\s\S]{0,320}await refreshNodes\(/.test(codeOnly),
   "N4 [시키기] 직전에도 다시 읽는다");
 ok(/toast\(/.test(codeOnly) && /fellBack/.test(codeOnly), "N5 폴백이 났으면 화면이 그 사실을 말한다");
 for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "프로젝트"]]) {
@@ -297,6 +299,45 @@ for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "�
   ok(/nodeSel\.addEventListener\('change', \(\) => \{[\s\S]{0,120}saveRunPrefs\(\{ nodeDefault: nodeSel\.value \}\)/.test(codeOnly), "K5c 칸에서 고르면 nodeDefault 에 쓴다");
   ok(/for \(const s of \[nodeSel, provSel, modelSel, effortSel\]\)/.test(codeOnly), "K5d 칸 폭 = 고른 값 규칙(fit)이 실행 컴퓨터 칸에도 걸린다");
   ok(!/nodeDefault|실행 컴퓨터'|HELP\.node/.test(DEFAULTS), "K5e [⚙] 창은 실행 컴퓨터 항목을 더 이상 들고 있지 않다");
+}
+
+// ── L. 로그인 — 그 AI 가 로그인된 곳을 먼저(#6237, 상민 2026-12-14 «AI 로그인은 PC 에 한 번 · 중앙은 고를 때 안내») ──────────
+//  내 PC 세션은 그 PC 의 평소 로그인으로 돈다(#1541). 노드가 알린 표(logins)와 중앙 컴퓨터의 로그인(want.central)으로 «자동» 의 자리를 정하고,
+//  로그인 전인 자리에 «(로그인 필요)» 를 붙인다. 잠그지는 않는다(중앙: [시키기] 때 로그인하러 가기 · 내 PC: 세션 안에서 로그인).
+{
+  const mac = (logins) => n("mac", { mine: true, online: true, connectedAt: 10, sessions: 3, harnesses: ["claude", "codex", "shell"], ...(logins === undefined ? {} : { logins }) });
+  const want = (central, ai = "claude") => ({ ai, label: ai === "claude" ? "Claude" : "ChatGPT", central });
+  eq(defaultNodeId([mac({ claude: false })]), "mac", "L1 쓸 AI 를 모르면 종전 규칙(로그인을 보지 않는다)");
+  eq(defaultNodeId([mac({ claude: true })], want(false)), "mac", "L2 내 PC 에 그 AI 로그인 → 그 PC");
+  eq(defaultNodeId([mac({ claude: false })], want(true)), "", "L3 ★ 내 PC 의 그 AI 는 로그인 전 · 중앙엔 로그인 → 중앙(로그인 화면에서 멈추는 PC 대신)");
+  eq(defaultNodeId([mac({ claude: false })], want(false)), "mac", "L4 어디에도 로그인이 없다 → 종전 규칙(내 PC — 세션 안에서 로그인)");
+  eq(defaultNodeId([mac({ claude: false })], want(null)), "mac", "L4b 중앙 로그인을 모른다 → 종전 규칙");
+  eq(defaultNodeId([mac(undefined)], want(true)), "mac", "L5 로그인 표가 없는 PC(구 번들 · 모름)는 로그인된 것처럼 — 종전과 같다");
+  eq(defaultNodeId([mac({ codex: true })], want(true)), "mac", "L5b 그 AI 를 잴 줄 모르는 표 → 모름(로그인 전으로 단정하지 않는다)");
+  const shared = n("box", { mine: false, shared: true, online: true, connectedAt: 50, harnesses: ["claude"], logins: { claude: true } });
+  eq(nodeAiLogin(shared, "claude"), null, "L6 ★ 공유 컴퓨터의 로그인 표는 내 것이 아니다 — 모름");
+  eq(defaultNodeId([mac({ claude: false }), shared], want(true)), "", "L6b 내 PC 는 로그인 전 · 공유 컴퓨터 표는 보지 않는다 · 중앙엔 로그인 → 중앙");
+  const two = [n("busy", { mine: true, online: true, sessions: 9, connectedAt: 1, harnesses: ["claude"], logins: { claude: false } }),
+    n("idle", { mine: true, online: true, sessions: 0, connectedAt: 1, harnesses: ["claude"], logins: { claude: true } })];
+  eq(defaultNodeId(two, want(false)), "idle", "L7 ★ 로그인된 내 PC 가 세션 많은 내 PC 보다 앞선다");
+  eq(resolveNodeDefault([mac({ claude: true })], "mac", want(false)), "mac", "L8 사람이 고른 PC 는 그대로(로그인과 무관)");
+  eq(resolveNodeDefault([mac({ claude: false })], NODE_CENTRAL, want(false)), "", "L8b 사람이 고른 중앙도 그대로");
+  eq(resolveNodeChoice([mac({ claude: false })], "", want(true)).id, "", "L8c 자동 → 규칙(L3)");
+  //  문구
+  const optT = (nodes, w) => nodeOptions(nodes, w).map((o) => o.t);
+  ok(optT([mac({ claude: false })], want(true)).includes("🖥 mac (로그인 필요)"), "L9 로그인 전인 내 PC 줄 «(로그인 필요)»");
+  ok(optT([mac({ claude: true })], want(false)).includes("중앙 컴퓨터 (로그인 필요)"), "L10 중앙에 로그인이 없으면 중앙 줄 «(로그인 필요)»");
+  ok(optT([mac({ claude: true })], want(null)).includes("중앙 컴퓨터"), "L10b 중앙 로그인을 모르면 붙이지 않는다");
+  ok(optT([mac(undefined)], want(false)).includes("🖥 mac"), "L10c 로그인 표가 없는 PC 는 붙이지 않는다");
+  ok(nodeOptions([mac({ claude: false })], want(false)).every((o) => o.off === false), "L11 로그인 전인 자리는 잠그지 않는다(고를 수 있다)");
+  eq(optT([mac({ claude: false })], want(true))[0], "자동 · 중앙 컴퓨터", "L12 «자동» 줄이 풀린 자리(L3)를 말한다");
+  ok(/로그인 전이에요/.test(nodeWhere([mac({ claude: false })], "", want(true))), "L13 중앙으로 풀린 까닭(내 PC 의 그 AI 가 로그인 전)을 말한다");
+  ok(/세션이 열리면 먼저 로그인을 물어요/.test(nodeWhere([mac({ claude: false })], "mac", want(true))), "L14 고른 PC 가 로그인 전이면 무엇이 일어날지");
+  ok(/중앙 컴퓨터에 Claude 로그인이 필요해요/.test(nodeWhere([mac({ claude: true })], NODE_CENTRAL, want(false))), "L15 중앙을 골랐는데 로그인 없음");
+  eq(needsLoginAt([mac({ claude: false })], "", want(null)), false, "L16 중앙 로그인 모름 → «필요» 라고 하지 않는다(경계)");
+  eq(needsLoginAt([mac({ claude: false })], "mac", null), false, "L16b 쓸 AI 를 모르면 «필요» 라고 하지 않는다");
+  eq(needsLoginAt([mac({ codex: false })], "mac", want(false, "claude")), false, "L16c 그 AI 를 잴 줄 모르는 표 → 아니다");
+  eq(needsLoginAt([n("mac", { mine: true, online: true, harnesses: ["codex"], logins: { claude: false } })], "mac", want(false, "claude")), false, "L16d 그 PC 에 그 AI 가 안 깔렸다 → 로그인 문제가 아니다");
 }
 
 console.log(`\n${pass} assertions passed`);

@@ -414,6 +414,18 @@ function runnerSentence(st: any): string {
   if (r.member) return `이 워크스페이스의 수집·증류는 ${r.name || r.member}님 계정으로 실행됩니다.`;
   return '';
 }
+/**
+ * (#6237) «내 컴퓨터» 칸 — 서버가 줄에 실은 pc(켜 둔 내 컴퓨터의 로그인 · src/terminal/pc-login.ts). 칸 없음 = 켜 둔 내 컴퓨터에 이 AI 가 없다.
+ *  로그인 전이면 어떻게 하는지 한 줄로 말한다 — 그 컴퓨터에서 세션을 열면 그 AI 가 먼저 로그인을 묻는다.
+ */
+function pcCell(a: any, cell: (badge: HTMLElement | null, meta: string, extra: HTMLElement | null, acts: HTMLElement | null) => HTMLElement): HTMLElement {
+  const pc = a && a.pc && typeof a.pc === 'object' ? a.pc : null;
+  if (!pc) return cell(el('span', { class: 'pill pill-na', text: '없음' }), '켜 둔 내 컴퓨터에 이 AI가 없어요', null, null);
+  const at = typeof pc.node === 'string' && pc.node ? '🖥 ' + pc.node : '';
+  if (pc.loggedIn === true) return cell(el('span', { class: 'pill pill-ok', text: '로그인됨' }), at, null, null);
+  if (pc.loggedIn === false) return cell(el('span', { class: 'pill pill-warn', text: '로그인 전' }), [at, '그 컴퓨터에서 세션을 열면 먼저 로그인을 물어요'].filter(Boolean).join(' · '), null, null);
+  return cell(el('span', { class: 'pill', text: '확인 중' }), at, null, null);
+}
 function myAiAccountsGrid(gridOpts: { onLogout?: () => void } = {}) {
   const body = el('div', { class: 'v2me-pgrid' });
   const load = async () => {
@@ -432,9 +444,12 @@ function myAiAccountsGrid(gridOpts: { onLogout?: () => void } = {}) {
         ...accounts.map((a) => a.key).filter((k) => !AI_ORDER.includes(k))];
       const tipHeadless = ['수집, 증류, 점검처럼 라이블리가 서버에서 자동으로 실행하는 작업에 쓰는 계정입니다. AI 세션 로그인과 별도로 연결하며, Claude와 ChatGPT만 지원합니다.',
         runnerSentence(headless)].filter(Boolean).join(' ');
-      const rows: HTMLElement[] = [el('div', { class: 'v2me-phead' },
+      //  (#6237 상민 2026-12-14 «AI 로그인은 PC 에 한 번») 로그인은 자리마다 따로다 — 내 컴퓨터(그 PC 의 평소 로그인 · 노드가 알린다) ·
+      //   중앙 컴퓨터(서버의 내 홈 — 종전 «AI 세션» 칸) · 수집·증류. 같은 로그인을 두 자리에 나눠 쓰면 한쪽이 끊기므로 합치지 않고 나란히 보인다.
+      const rows: HTMLElement[] = [el('div', { class: 'v2me-phead v2me-p4' },
         el('span', { class: 'v2me-pk', text: 'AI' }),
-        el('span', { class: 'v2me-pk' }, 'AI 세션', qmark('내가 직접 열어서 사용하는 AI 세션입니다. 여기서 연결한 계정으로 실행됩니다.')),
+        el('span', { class: 'v2me-pk' }, '내 컴퓨터', qmark('켜 둔 내 컴퓨터에서 이 AI에 로그인돼 있는지입니다. 내 컴퓨터에서 여는 세션은 그 컴퓨터의 로그인으로 실행됩니다.')),
+        el('span', { class: 'v2me-pk' }, '중앙 컴퓨터', qmark('중앙 컴퓨터(서버)에서 여는 AI 세션과, Claude·ChatGPT에 연결해 둔 앱을 읽는 데 쓰는 로그인입니다. 내 컴퓨터에서만 쓰면 없어도 됩니다.')),
         el('span', { class: 'v2me-pk' }, '수집·증류', qmark(tipHeadless)))];
       for (const k of keys) {
         const a = accounts.find((x) => x.key === k);
@@ -446,10 +461,11 @@ function myAiAccountsGrid(gridOpts: { onLogout?: () => void } = {}) {
             el('div', { class: 'v2me-pst' }, badge, extra, meta ? el('span', { class: 'v2me-pm', text: meta }) : null),
             acts);
         rows.push(el('div', { class: 'v2me-pblock' },
-          el('div', { class: 'v2me-prow' },
+          el('div', { class: 'v2me-prow v2me-p4' },
             el('div', { class: 'v2me-pid' }, aiLogo(k),
               el('div', {}, el('div', { class: 'v2me-pname', text: AI_BRAND[k] || (a && a.label) || k }),
                 el('div', { class: 'v2me-pprod', text: (a && a.label) || (h && h.label) || '' }))),
+            pcCell(a, cell),
             ap ? cell(ap.badge, ap.meta, ap.sharedTag, ap.acts) : cell(el('span', { class: 'pill', text: '없음' }), '', null, null),
             hp ? cell(hp.badge, hp.meta, null, hp.act) : cell(el('span', { class: 'pill pill-na', text: '지원 안 함' }), '', null, null)),
           ap ? ap.panel : null, hp ? hp.panel : null));

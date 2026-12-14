@@ -391,8 +391,10 @@ function sessionsPart(ctx: PartCtx): Part {
     // 첨부는 지시의 꼬리에 절대경로로 적는다 — 세션이 열리자마자 그 파일을 읽을 수 있게(이름은 사람이 알아보는 단서).
     const prompt = text + mention.tail() + att.tail();
     // resolve() — value() 가 아니다(#3833): 노드 축을 다시 읽고 정한다(홈과 같은 규칙).
-    const run = runPicker ? await runPicker.resolve() : null;
-    const made = await spawnSession(prompt.trim(), { projectId: ctx.id > 0 ? ctx.id : null, projectName: projectName(), run, invites: mention.invites(), ...(taskIds.length ? { taskIds } : {}) });
+    //  null(#6237) — 보내지 않는다(중앙 컴퓨터 로그인 창). 칸이 없으면(undefined) 종전대로 run 없이 연다.
+    const run = runPicker ? await runPicker.resolve() : undefined;
+    if (run === null) { sending = false; idle(); return; }
+    const made = await spawnSession(prompt.trim(), { projectId: ctx.id > 0 ? ctx.id : null, projectName: projectName(), run: run ?? null, invites: mention.invites(), ...(taskIds.length ? { taskIds } : {}) });
     sending = false; idle();
     if (!made) { ta.focus(); return; }
     seedSessName(made.id, taskIds.length ? String(projTasks().find((t) => Number(t.id) === taskIds[0])?.name || text) : text);

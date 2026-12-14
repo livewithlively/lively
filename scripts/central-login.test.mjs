@@ -1,0 +1,46 @@
+// #6237 — 중앙 컴퓨터 로그인 자리의 주소 · 창 글(web/v2/central-login.ts 순수부).
+//  새 세션이 중앙에서 열리려는데 중앙에 그 AI 로그인이 없으면, 창 → [중앙 컴퓨터에 로그인] → 새 탭의 가져오기(#/connect/_ai?login=&back=) →
+//  [하던 화면으로]. 주소가 틀리면 엉뚱한 탭으로 돌아가거나(가져오기 자신으로 맴돎) 로그인 칸이 안 펴진다.
+// 실행: npm run build && node scripts/central-login.test.mjs
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+let pass = 0;
+const eq = (got, want, name) => { assert.deepEqual(got, want, `${name} — got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); pass++; console.log(`ok  ${name}`); };
+
+globalThis.window = globalThis;
+globalThis.location = { href: "http://localhost/", hash: "", search: "", pathname: "/", origin: "http://localhost" };
+globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+globalThis.document = { createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }), addEventListener() {}, documentElement: {}, body: {} };
+const C = await import(join(root, "public/app/v2/central-login.js"));
+
+eq(C.centralLoginHref("claude", "#/p/7"), "#/connect/_ai?login=claude&back=%23%2Fp%2F7", "X1 AI 와 돌아올 주소를 싣는다");
+eq(C.centralLoginHref("codex", "#/"), "#/connect/_ai?login=codex&back=%23%2F", "X1b 홈");
+eq(C.centralLoginHref("claude", null), "#/connect/_ai?login=claude", "X2 돌아올 주소가 없으면 싣지 않는다");
+for (const [bad, why] of [["https://evil.example/#/", "셸 주소가 아니다"], ["#/connect", "가져오기 자신(맴돈다)"], ["#/connect/_ai?login=claude", "가져오기 자신"], ["#/connect?take=slack", "가져오기 자신"], ["#/" + "x".repeat(600), "너무 길다"], ["", "빈 값"]]) {
+  eq(C.centralLoginHref("claude", bad), "#/connect/_ai?login=claude", `X2b 돌아올 주소로 받지 않는다 — ${why}`);
+}
+eq(C.centralLoginHref("claude", "#/connector-x"), "#/connect/_ai?login=claude&back=%23%2Fconnector-x", "X2c ★ #/connect 로 «시작만» 하는 다른 주소는 받는다(경계)");
+
+const read = (q) => C.readCentralLogin(new URLSearchParams(q));
+eq(read("login=claude&back=%23%2Fp%2F7"), { ai: "claude", back: "#/p/7" }, "X3 읽기");
+eq(read("login=codex"), { ai: "codex", back: null }, "X3b 돌아올 주소 없음");
+for (const q of ["", "login=", "login=Claude", "login=..%2Fx", "login=" + "a".repeat(40), "take=slack"]) eq(read(q), null, `X3c AI 키 꼴이 아니면 null — «${q}»`);
+eq(read("login=claude&back=%23%2Fconnect"), { ai: "claude", back: null }, "X3d 가져오기로 돌아가는 주소는 버린다");
+eq(read("login=claude&back=javascript%3Aalert(1)"), { ai: "claude", back: null }, "X3e 셸 주소가 아닌 것은 버린다");
+const href = C.centralLoginHref("claude", "#/p/7?tab=files");
+eq(read(href.split("?").slice(1).join("?")), { ai: "claude", back: "#/p/7?tab=files" }, "X4 ★ 만든 주소를 그대로 읽으면 같은 값(돌아올 주소에 ? 가 있어도)");
+
+eq(C.centralLoginCopy("Claude", null), {
+  title: "중앙 컴퓨터에 Claude 로그인이 필요해요",
+  msg: "이 세션은 중앙 컴퓨터에서 열려요. 중앙 컴퓨터에서 Claude를 쓰려면 Claude 계정을 한 번 연결해야 해요.",
+  line: "내 컴퓨터의 로그인은 그대로예요. 쓰던 글도 이 자리에 남겨 둘게요.",
+  login: "중앙 컴퓨터에 로그인",
+  alt: null,
+}, "X5 창 글 — 왜 · 무엇이 그대로인가 · 고를 것");
+eq(C.centralLoginCopy("ChatGPT", "mac").alt, "🖥 mac 에서 열기", "X5b 그 AI 가 로그인된 내 컴퓨터가 있으면 그 단추");
+eq(["Claude", "ChatGPT", "Gemini", "Cursor", "Grok"].map(C.aiObj), ["Claude를", "ChatGPT를", "Gemini를", "Cursor를", "Grok을"], "X6 AI 이름 + 을/를 — 이름을 낱말로 읽는다(그록 → 을)");
+
+console.log(`\ncentral-login: ${pass}건 통과`);

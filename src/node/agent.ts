@@ -36,7 +36,7 @@ import {
 import { statePushKind, pushesStateAfter } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
 import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models.js";   // #5962 — 이 PC 의 codex 가 받아 둔 모델 목록(손으로 적는 카탈로그 대신)
-import { sampleResources, detectDocker, detectHarnesses, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
+import { sampleResources, detectDocker, detectHarnesses, detectLogins, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
 import { freezeExecTopology, tmuxNeedsTenantSlug } from "../exec-topology.js";   // #2599 T2 — 부팅 때 한 번 확정
@@ -46,6 +46,7 @@ import { planNodeMux, ensurePinnedTmux, installedPinnedTmux, muxSocketDir, type 
 import { configureMuxGenerations, liveGenerations, muxUnansweredSessionIds, muxDedicatedSessionsAlive, MUX_GENERATIONS_MARK } from "../terminal/mux-generations.js";
 import { tmuxPinAssetFor } from "../terminal/mux-pin.js";
 import { decodeConsole, envGet, expandWinVars, freshPath, mergeReported, pathDirs, presentBins, regPathValue, setEnvPath, vendorBinDirs } from "./harness-path.js";   // #6218 — 새로 깔린 AI 를 다시 안다
+import { LOGIN_POKE_FILE, loginProbeKeys, mergeLogins, nextLoginCheckIn, sameLogins } from "./harness-login.js";   // #6237 — 이 PC 의 AI 로그인을 알린다
 
 const GW_URL = process.env.LIVELY_GATEWAY_URL || "";
 const TOPOLOGY = freezeExecTopology();   // #2599 T2 — 노드 진입점에서 토폴로지를 확정한다(이 프로세스는 sessionHost="node")
@@ -577,6 +578,14 @@ function connect(): void {
   const binTries = new Map<string, number>();        // 실행 파일은 보이는데 아직 못 잰 AI → 다시 잰 횟수
   let lastFullCheck = 0;
   let harnessChecking = false;
+  //  #6237 — 이 PC 의 AI 로그인(harness-login.ts 머리말). 알린 표 · AI 마다 다음에 잴 시각 · 이어서 «로그인 전 · 모름» 이었던 횟수.
+  let loginsReported: Record<string, boolean> = {};
+  const loginNext = new Map<string, number>();
+  const loginMisses = new Map<string, number>();
+  let loginChecking = false;
+  //  앱이 이 PC 의 AI 를 깔았거나 로그인했다고 알리는 파일 — 바뀐 시각만 본다(내용은 읽지 않는다).
+  const loginPokeFile = path.join(process.env.LIVELY_HOME || os.homedir(), ".lively", LOGIN_POKE_FILE);
+  let loginPokeOn = false;
   let lastPushed = "";
   // 링크 생존 감시(#1541 · link-liveness.ts 머리말) — 게이트웨이는 10초마다 ping 한다. 그게(또는 어떤 메시지든) LINK_STALE_MS
   //  동안 안 오면 **우리가 먼저 끊는다**(terminate → close → 아래 teardown 의 재연결). 안 그러면 PC 절전 뒤 소켓이
@@ -699,6 +708,45 @@ function connect(): void {
     } finally { harnessChecking = false; }
   };
 
+  //  #6237 — 깔린 AI 의 로그인을 잰다. AI 마다 다음에 잴 시각을 정한다(로그인 전: 처음 여덟 번 15초 · 그 뒤 1분 / 로그인됨: 5분).
+  const measureLogins = async (keys: readonly string[]): Promise<Record<string, boolean | null>> => {
+    const { logins: got, slow } = await detectLogins(keys);
+    const now = Date.now();
+    for (const k of keys) {
+      const v = Object.hasOwn(got, k) ? got[k] : null;
+      const misses = v === true ? 0 : (loginMisses.get(k) ?? 0) + 1;
+      loginMisses.set(k, misses);
+      loginNext.set(k, now + nextLoginCheckIn(v, misses, slow.includes(k)));
+    }
+    return got;
+  };
+  //  15초 판 — 잴 때가 된 AI 만 잰다. 표가 바뀌었으면 게이트웨이에 알린다(로그인 · 로그아웃 · 새로 깔린 AI 의 첫 측정).
+  //   이번에 «모름» 이면 앞서 알린 답을 지킨다(mergeLogins — 한 번의 시간 초과로 로그인된 PC 를 떨구지 않는다).
+  const recheckLogins = async (): Promise<void> => {
+    if (loginChecking || ws.readyState !== WebSocket.OPEN) return;
+    loginChecking = true;
+    try {
+      const now = Date.now();
+      const due = loginProbeKeys(reported).filter((k) => (loginNext.get(k) ?? 0) <= now);
+      if (!due.length) return;
+      const next = mergeLogins(loginsReported, await measureLogins(due), reported);
+      if (!sameLogins(next, loginsReported) && ws.readyState === WebSocket.OPEN) {
+        loginsReported = next;
+        ws.send(JSON.stringify({ t: "logins", logins: next } satisfies NodeToGwMsg));
+        logger.info({ logins: next }, "이 PC 의 AI 로그인이 바뀌었다 — 게이트웨이에 알렸다");
+      }
+    } catch (err) {
+      logger.warn({ err: (err as Error)?.message ?? String(err) }, "AI 로그인 다시 재기 실패(비치명 — 다음 판에 다시)");
+    } finally { loginChecking = false; }
+  };
+  //  앱이 AI 를 깔거나 로그인했다(LOGIN_POKE_FILE 이 바뀌었다) — 못 찾은 AI 와 로그인을 곧바로 다시 잰다(15초 판을 기다리지 않는다).
+  const onLoginPoke = (cur: fs.Stats, prev: fs.Stats): void => {
+    if (cur.mtimeMs === prev.mtimeMs) return;
+    lastFullCheck = 0;
+    loginNext.clear();
+    void recheckHarnesses().then(() => recheckLogins());
+  };
+
   ws.on("open", () => {
     attempt = 0;
     workerStateSocket = ws;
@@ -723,6 +771,9 @@ function connect(): void {
       reported = [...harnesses];
       lastFullCheck = Date.now();
       binTries.clear();
+      //  #6237 — 로그인은 hello 를 붙잡지 않는다(AI 가 느리게 뜨는 PC 에서 잴 때마다 hello 가 늦어진다 — 격리 리뷰). hello 뒤 곧바로 재서 logins 로
+      //   알린다(라이블리를 깔기 전부터 로그인돼 있던 AI 는 붙자마자 «로그인됨» 이 된다). 그 사이 게이트웨이는 «모름»(null)이다.
+      loginNext.clear(); loginMisses.clear(); loginsReported = {};
       //  #5962 — 이 PC 의 codex 가 서버에서 받아 둔 모델 목록(models_cache.json). 새 모델은 codex 를 올리지 않아도 생기므로
       //   손으로 적는 카탈로그가 늘 뒤처졌다(원준 «맥미니 기준 또 안뜬다 6.2sol»). 못 읽으면 안 보낸다 → 게이트웨이·화면은 카탈로그.
       const modelsFile = codexModelsCacheFile();
@@ -767,7 +818,10 @@ function connect(): void {
       }, ACTION_CAPS_RECHECK_MS);
       //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(hello 는 연결 때 한 번뿐이다 — 앱의 처음 설정은 노드를 켠 뒤 AI 를 깐다).
       if (harnessWatch) clearInterval(harnessWatch);
-      if (ws.readyState === WebSocket.OPEN) harnessWatch = setInterval(() => { void recheckHarnesses(); }, HARNESS_RECHECK_MS);
+      if (ws.readyState === WebSocket.OPEN) harnessWatch = setInterval(() => { void recheckHarnesses().then(() => recheckLogins()); }, HARNESS_RECHECK_MS);
+      void recheckLogins();   // #6237 — hello 뒤 첫 측정(다시 잴 때가 비어 있어 깔린 AI 를 모두 잰다)
+      //  #6237 — 앱이 알리는 파일을 2초마다 본다(stat 하나). 파일이 아직 없어도 된다 — 생기면 바뀐 것으로 본다.
+      if (!loginPokeOn && ws.readyState === WebSocket.OPEN) { fs.watchFile(loginPokeFile, { interval: 2000, persistent: false }, onLoginPoke); loginPokeOn = true; }
       await pushState(true);
       pusher = setInterval(() => { void pushState(); }, STATE_PUSH_MS);
     })();
@@ -820,6 +874,7 @@ function connect(): void {
     if (modelsWatch) { clearInterval(modelsWatch); modelsWatch = null; }
     if (actionCapsWatch) { clearInterval(actionCapsWatch); actionCapsWatch = null; }
     if (harnessWatch) { clearInterval(harnessWatch); harnessWatch = null; }
+    if (loginPokeOn) { fs.unwatchFile(loginPokeFile, onLoginPoke); loginPokeOn = false; }
     if (watch) { clearInterval(watch); watch = null; }
     for (const sock of chans.values()) sock.feedClose(); // attach pty 정리(#687 — 고아 방지)
     chans.clear();
