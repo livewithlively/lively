@@ -37,6 +37,17 @@ import type { SessionInfo } from "../terminal/terminal-sessions.js";
 import type { ViewState } from "../terminal/session-presence.js";
 import { helperIdsOf } from "./connect-helper.js";
 import { handoffWaiting } from "./handoff-wait.js";
+import { normalizeSessionKind, type SessionKind } from "./session-kind.js";
+
+/**
+ * 이 모듈이 닫아도 되는 세션 종류(장부의 kind). 연결 도우미는 가져오기 문이 리브 세션과 같은 문(org/liv/session.ts openLivSession)으로 열어
+ *  장부에 **task** 로 적힌다 — human 은 종류 칸이 생기기 전의 행(빈 값)과 사람이 연 세션이 도우미 기록에 든 경우다.
+ *  그 밖(상시 · 앱 · 로그인 · 수집 실행)은 저마다 수명 관리자가 따로 있어 도우미 기록에 들어 있어도 닫지 않는다.
+ *  ⚠ 운영 실측(2026-12-14): 처음엔 하네스 종료 규칙을 따라 «human 만» 으로 두었고, 그래서 도우미가 **하나도** 닫히지 않았다
+ *   (정비 로그 kept:{kind:1} · 장부의 도우미 두 줄 모두 kind=task). 시험의 가짜 장부가 human 을 돌려줘 초록이었다 —
+ *   시험이 openLivSession 의 종류를 소스에서 읽어 이 표와 맞춘다(connect-helper-close.test H4b).
+ */
+export const HELPER_SESSION_KINDS: ReadonlySet<SessionKind> = new Set<SessionKind>(["task", "human"]);
 
 /** B — 도우미가 일도 물음도 없이 이만큼(분) 조용하면 닫는다. */
 export const HELPER_QUIET_MIN = 10;
@@ -330,7 +341,7 @@ async function judgeAndClose(
   const st = await d.state(id);
   if (!st) return { id, closed: false, why: "no-state" };          // 장부에 없는 세션 — 누구 것인지 모른다
   if (st.owner !== member) return { id, closed: false, why: "not-mine" };
-  if ((st.kind || "human") !== "human") return { id, closed: false, why: "kind" };
+  if (!HELPER_SESSION_KINDS.has(normalizeSessionKind(st.kind))) return { id, closed: false, why: "kind" };
   //  백그라운드 표시 — 턴 끝 보고의 수는 작업이 끝난 뒤에도 옛 값으로 굳는다(session-stop-rule #6174). 중앙 세션은 그 컨테이너에 실제로
   //   도는 작업이 있는지 물어 가른다(작업이 있던 세션은 JOB_HOLD_MS 동안 다시 묻지 않는다). 구성원 컴퓨터는 물을 길이 없어 남긴다.
   if (facts.background) {
