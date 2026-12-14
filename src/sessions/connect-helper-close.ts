@@ -37,6 +37,17 @@ import type { SessionInfo } from "../terminal/terminal-sessions.js";
 import type { ViewState } from "../terminal/session-presence.js";
 import { helperIdsOf } from "./connect-helper.js";
 import { handoffWaiting } from "./handoff-wait.js";
+import { normalizeSessionKind, type SessionKind } from "./session-kind.js";
+
+/**
+ * 이 모듈이 닫아도 되는 세션 종류(장부의 kind). 연결 도우미는 가져오기 문이 리브 세션과 같은 문(org/liv/session.ts openLivSession)으로 열어
+ *  장부에 **task** 로 적힌다 — human 은 종류 칸이 생기기 전의 행(빈 값)과 사람이 연 세션이 도우미 기록에 든 경우다.
+ *  그 밖(상시 · 앱 · 로그인 · 수집 실행)은 저마다 수명 관리자가 따로 있어 도우미 기록에 들어 있어도 닫지 않는다.
+ *  ⚠ 운영 실측(2026-12-14): 처음엔 하네스 종료 규칙을 따라 «human 만» 으로 두었고, 그래서 도우미가 **하나도** 닫히지 않았다
+ *   (정비 로그 kept:{kind:1} · 장부의 도우미 두 줄 모두 kind=task). 시험의 가짜 장부가 human 을 돌려줘 초록이었다 —
+ *   시험이 openLivSession 의 종류를 소스에서 읽어 이 표와 맞춘다(connect-helper-close.test H4b).
+ */
+export const HELPER_SESSION_KINDS: ReadonlySet<SessionKind> = new Set<SessionKind>(["task", "human"]);
 
 /** B — 도우미가 일도 물음도 없이 이만큼(분) 조용하면 닫는다. */
 export const HELPER_QUIET_MIN = 10;
@@ -284,6 +295,8 @@ export const helperKey = (member: string, tenant: string = tenantKey()): string 
 /**
  * 도우미 세션 하나를 판정하고 닫는다. **그 사람의 도우미 기록에 든 id 인지는 부르는 쪽이 먼저 가른다**(문 · 정비) — 여기는 그 다음을 본다:
  *  떠 있나 → 값싼 판정(목록 행) → 장부(주인 · 종류) → 열린 물음 · 대기 줄 → 백그라운드면 실제 작업 → 닫기.
+ *  ⚠ 종류 가드는 task 도 받는다(HELPER_SESSION_KINDS) — 위탁 워커 · 리브 세션도 task 다. 그것들을 걸러 주는 것은 «도우미 기록에 든 id» 라는
+ *   앞단 가드 하나뿐이니, 기록 확인 없이 이 함수를 부르는 길을 만들지 않는다.
  *  던지지 않는다 — 결말을 돌려준다(닫기 실패는 failed · 판정 재료를 못 읽으면 unknown).
  *  @param opts.live 이미 읽은 목록 행과 그 자리(정비가 넘긴다). 안 주면 목록을 읽는다.
  */
@@ -330,7 +343,7 @@ async function judgeAndClose(
   const st = await d.state(id);
   if (!st) return { id, closed: false, why: "no-state" };          // 장부에 없는 세션 — 누구 것인지 모른다
   if (st.owner !== member) return { id, closed: false, why: "not-mine" };
-  if ((st.kind || "human") !== "human") return { id, closed: false, why: "kind" };
+  if (!HELPER_SESSION_KINDS.has(normalizeSessionKind(st.kind))) return { id, closed: false, why: "kind" };
   //  백그라운드 표시 — 턴 끝 보고의 수는 작업이 끝난 뒤에도 옛 값으로 굳는다(session-stop-rule #6174). 중앙 세션은 그 컨테이너에 실제로
   //   도는 작업이 있는지 물어 가른다(작업이 있던 세션은 JOB_HOLD_MS 동안 다시 묻지 않는다). 구성원 컴퓨터는 물을 길이 없어 남긴다.
   if (facts.background) {

@@ -62,7 +62,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  HELPER_IDS_MEMO_MS, HELPER_QUIET_MIN, HELPER_SENT_GRACE_MS, JOB_HOLD_MS, MAX_HELPER_CLOSES_PER_SWEEP,
+  HELPER_IDS_MEMO_MS, HELPER_QUIET_MIN, HELPER_SENT_GRACE_MS, HELPER_SESSION_KINDS, JOB_HOLD_MS, MAX_HELPER_CLOSES_PER_SWEEP,
   closeHelperSession, closeMyHelper, helperCloseVerdict, helperFactsOf, helperGate, helperKey, noteHelperSent, resetHelperClose, secondTurnBound, sweepConnectHelperIdle,
   type HelperCloseDeps, type HelperFacts, type HelperLive,
 } from "./connect-helper-close.js";
@@ -107,7 +107,7 @@ function fake(o: {
     central: [] as string[], node: [] as Array<{ node: string; id: string; owner: string }> };
   const deps: HelperCloseDeps = {
     list: async () => { log.list++; if (o.listThrows) throw new Error("목록 오류"); return o.live ?? []; },
-    state: async (id) => { log.state.push(id); if (o.stateThrows?.includes(id)) throw new Error("장부 DB 오류"); return o.states && id in o.states ? o.states[id] : { owner: (o.live ?? []).find((x) => x.row.id === id)?.row.owner ?? "", kind: "human" }; },
+    state: async (id) => { log.state.push(id); if (o.stateThrows?.includes(id)) throw new Error("장부 DB 오류"); return o.states && id in o.states ? o.states[id] : { owner: (o.live ?? []).find((x) => x.row.id === id)?.row.owner ?? "", kind: "task" }; },   // 도우미가 태어나는 종류(openLivSession) — H4b 가 소스와 맞춘다
     openAsks: async (_m, id) => { log.asks.push(id); if (o.asksThrows) throw new Error("물음 DB 오류"); return o.asks?.[id] ?? 0; },
     queued: async (id) => { log.queued.push(id); if (o.queuedThrows) throw new Error("대기 줄 DB 오류"); return o.queued?.[id] ?? 0; },
     handoffWaiting: (id) => !!o.handoff?.includes(id),
@@ -254,9 +254,33 @@ await t("H4 ★ 장부 주인이 다름 · 장부 없음 · 위탁 세션 · 상
   };
   assert.equal(await why(fake({ live, states: { "box-h": { owner: "u2", kind: "human" } } })), "not-mine", "★ 장부 주인이 다른 세션을 닫는다");
   assert.equal(await why(fake({ live, states: { "box-h": undefined } })), "no-state");
-  assert.equal(await why(fake({ live, states: { "box-h": { owner: "u1", kind: "task" } } })), "kind");
+  for (const kind of ["managed", "app", "login", "collect"])
+    assert.equal(await why(fake({ live, states: { "box-h": { owner: "u1", kind } } })), "kind", `수명 관리자가 따로 있는 종류(${kind})를 닫는다`);
   assert.equal(await why(fake({ live: [central(row("box-h", "u1", QUIET + 60, { managed: "m1" }))] })), "kind");
   assert.equal(await why(fake({ live }), "u9"), "not-mine", "목록 행의 주인이 다른데 장부까지 갔다");
+});
+
+await t("H4b ★ 장부 종류 — 도우미가 태어나는 종류(task)는 닫는다 · 종류 칸이 빈 옛 행 · human 도 · 문(A)과 정비(B) 둘 다 (운영 실측 2026-12-14: human 만 받아 하나도 안 닫혔다)", async () => {
+  //  도우미를 여는 문이 장부에 적는 종류를 소스에서 읽는다 — 가짜 장부가 실제와 다른 종류를 돌려줘 초록이던 것이 이 결함의 원인이다.
+  const liv = readFileSync(new URL("../../src/org/liv/session.ts", import.meta.url), "utf8");
+  const born = /launchSession\(user, \{\s*kind: "([a-z]+)"/.exec(liv)?.[1];
+  assert.ok(born, "openLivSession 이 launchSession 에 주는 kind 를 소스에서 못 찾았다(꼴이 바뀌었으면 이 시험을 맞춘다)");
+  assert.ok((HELPER_SESSION_KINDS as ReadonlySet<string>).has(born), `★ 도우미가 태어나는 종류(${born})를 닫기 판정이 받지 않는다 — 도우미가 하나도 안 닫힌다`);
+  const run = readFileSync(new URL("../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
+  assert.ok(/openLivSession\(user, \{[^}]*recordAsLiv: false/.test(run), "가져오기 문이 도우미를 openLivSession 으로 여는 꼴이 바뀌었다 — 도우미의 종류를 다시 확인한다");
+  for (const kind of [born, "human", null, ""]) {
+    const live = [central(row("box-h", "u1", QUIET + 60))];
+    const a = fake({ live, states: { "box-h": { owner: "u1", kind } } });
+    const r = await closeHelperSession("u1", "box-h", "done", a.deps, { key: "t1|u1" });
+    assert.deepEqual([r.closed, a.log.central], [true, ["box-h"]], `★ 문(A) — 종류 ${JSON.stringify(kind)} 인 도우미를 안 닫는다(${r.why})`);
+    const b = fake({ live, states: { "box-h": { owner: "u1", kind } }, helpers: { u1: ["box-h"] } });
+    const sw = await sweepConnectHelperIdle(b.deps);
+    assert.deepEqual([sw.closed, b.log.central, sw.kept], [["box-h"], ["box-h"], {}], `★ 정비(B) — 종류 ${JSON.stringify(kind)} 인 조용한 도우미를 안 닫는다`);
+  }
+  //  구성원 컴퓨터의 도우미도 같다(운영에서 안 닫힌 세션이 이 자리였다).
+  const n = fake({ live: [{ row: row("box-n", "u1", QUIET + 60), node: "pc1" }], states: { "box-n": { owner: "u1", kind: born } }, helpers: { u1: ["box-n"] } });
+  const sn = await sweepConnectHelperIdle(n.deps);
+  assert.deepEqual([sn.closed, n.log.node], [["box-n"], [{ node: "pc1", id: "box-n", owner: "u1" }]]);
 });
 
 await t("H5 ★ 열린 물음 · 대기 줄 → 안 닫는다", async () => {
