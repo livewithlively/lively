@@ -72,6 +72,8 @@
     --gi-c-agent: var(--phone-accent);
     --gi-c-link: var(--phone-accent);
     --gi-c-lock: var(--phone-accent);
+    --gi-c-liv: var(--phone-accent);
+    --gi-c-agile: var(--phone-accent);
     font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
   html[data-theme="dark"] :is(#v2-root,.v2-pad--phone) {
