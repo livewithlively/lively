@@ -217,7 +217,16 @@ async function PAGE_PHONE(inner) {
     t.f.remove();
     const w = await make(1400);
     w.mc.appsBtn && w.mc.appsBtn.click(); await sleep(30);
-    R.p9wide = w.f.contentDocument.querySelectorAll(".v2-pad-item--hub").length;
+    const desktop = w.f.contentDocument;
+    R.p9wide = desktop.querySelectorAll(".v2-pad-item--hub").length;
+    const more = desktop.querySelector(".v2-pad-more");
+    const menuRows = () => [...desktop.querySelectorAll(".pn-ctx-i .pn-ctx-l")].map((row) => row.textContent);
+    more?.closest(".v2-pad-item").dispatchEvent(new w.f.contentWindow.MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: 180, clientY: 150,
+    }));
+    const rightMenu = menuRows();
+    more?.click();
+    R.p9wideMenu = { rightMenu, buttonMenu: menuRows() };
     w.f.remove();
   }
   // P10 — 모바일 앱 찾기는 터치로 부드럽게 열리고, 길게 누르면 앱 메뉴가 열린다.
@@ -304,6 +313,7 @@ same(P.p9, { home: { menu: true, drawer: false, sheet: null }, afterClick: { men
 same([P.p9SessionDock, P.p9Inbox, P.p9DockApps], [false, "inbox", true], "P9 터미널에서 독 숨김 · 알림 선택 표시 · 앱 찾기 열기");
 same((P.p9hub || []).slice(-1)[0] === "me" && (P.p9hub || []).includes("sec:home") && (P.p9hub || []).includes("sec:wiki"), true, "P9 #5820 폰 [모든 앱] 맨 위 「바로가기」 — 홈 · … · 위키 · 나");
 same(P.p9wide, 0, "P9 #5820 넓은 폭 앱 찾기엔 「바로가기」 가 없다(경계)");
+same(P.p9wideMenu, { rightMenu: ["목록에서 빼기"], buttonMenu: ["목록에서 빼기"] }, "P9 데스크톱 앱 타일의 우클릭과 단추는 같은 메뉴를 연다");
 same(P.p10, { clean: true, opens: true, scrollKeepsMenuClosed: true, holdOpensMenu: true, holdDoesNotLaunch: true, dismissStarts: true, reopens: true },
   "P10 모바일 앱 찾기 — 메뉴 표시 억제, 터치 전환, 스크롤과 길게 누르기 구분, 닫는 도중 다시 열기");
 same(P.p6close, no, "P6 [모든 앱] 을 누르면 그 목록 서랍이 닫힌다(#5820 — 종전: 같은 탭을 다시 누르면 닫힌다)");
