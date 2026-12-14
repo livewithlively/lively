@@ -1039,8 +1039,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const box = el('div', { class: 'cnh-detail' }) as HTMLElement;
     detailBox.append(box);
     if (want === PAGE_AI) {
+      //  (#5999) 계정마다 [로그아웃] 이 선다(me-ai aiAccountParts — 로그인된 내 계정에만). 로그아웃하면 이 화면의 AI 칸도 다시 읽는다.
       box.append(el('div', { class: 'cnh-pg-h' }, el('h1', { class: 'v2-title', text: HUB_COPY.aiPageT }), el('p', { class: 'v2-desc', text: HUB_COPY.aiPageD })),
-        myAiAccountsGrid());
+        myAiAccountsGrid({ onLogout: () => { if (aiList) void aiList.reload(); else void reloadTiles(); } }));
       return;
     }
     const named = allTiles().find((t) => t.pane === want && t.key === detailRow) || null;

@@ -35,6 +35,13 @@
 //  H7 ★ Claude 칸은 종전 그대로(머리 «Claude 커넥터» · 상태 말 · 단추 · «준비 중» 줄 없음) · ChatGPT 칸에는 Claude 의 구성원 표가 서지 않는다
 //  H8 길 칸 자리 — ChatGPT 길이 없으면 chatgpt 자리가 비고 · Claude 길이 없는 앱에서 ChatGPT 길이 Claude 자리에 서지 않는다
 //  H9 서버가 낼 수 있는 ChatGPT 길까지 넣은 전수(C1)에서도 막다른 칸 · «null» 이 없다
+//  (#5999 내가 꺼 둔 길 — 사양 K1~K6 · 2026-12-14 상민 «클로드로 연결돼 있는데 해제 왜 못하냐»)
+//  K1 ★ 내가 꺼 둔 Claude 길 칸 — «내가 꺼 둔 길이에요 …» · 길의 절차 대신 «다시 켜면 …» 한 줄 · 단추는 [다시 켜기] 하나(주) · 구성원 표가 서지 않는다
+//  K2 ★ [다시 켜기] → POST /api/ui/me/connect/route {app, provider:"claude", enabled:true} · «다시 켰어요» · 다시 그린다
+//  K3 ★ 내가 꺼 둔 ChatGPT 길 칸도 [다시 켜기] 하나 · {provider:"chatgpt"} 로 보낸다 · «준비 중» 줄을 붙이지 않는다
+//  K4 ★ 관리자가 끈 길 · 못 읽은 길은 종전대로 단추가 없다(내가 켤 수 없는 길에 [다시 켜기] 를 내밀지 않는다) · «내가 꺼 둔» 이라 하지 않는다
+//  K5 서버가 거절하면 «다시 켜지 못했어요» + 서버 말 · 그래도 다시 그린다(단추가 «켜는 중…» 에 머물지 않는다)
+//  K6 서버가 낼 수 있는 «내가 끈» 길을 넣은 전수에서도 «null» 이 없고, 그 칸에는 누를 것([다시 켜기])이 있다
 //
 // 왜 런타임인가: 결함은 DOM 쪽에서 나왔다(replaceChildren 에 null · li 를 flex 로 만들어 번호가 사라짐). 말 표 시험
 //  (connect-routes-view.test.mjs)은 그것을 못 본다. 실제 화면 모듈(web/v2/connect-routes.ts)을 묶어 진짜 DOM 에서 돌리고,
@@ -86,6 +93,22 @@ for (const ready of B) for (const heldBy of ["lively", "workspace"]) for (const 
         registration, can_register: canRegister, connect_url: "https://lively.acme.example/ui/#/connect/slack", skill: "liv-connect-slack", note: null });
      }
     }
+
+// ── (#5999 K6) 서버가 낼 수 있는 «내가 끈» 길 — 같은 전수에 본인 끔을 입힌다(정책이 열려 있을 때만 member 가 된다) ──
+const scenOff = [];
+{
+  const seenOff = new Set();
+  for (const ready of B) for (const heldBy of ["lively", "workspace"]) for (const meConnected of B) for (const collecting of B)
+    for (const mine of [null, "connected", "needs-auth"]) for (const login of [null, false]) for (const [offC, offG] of [[true, false], [false, true], [true, true]]) {
+      const d = decideRoutes({ app: { ready, heldBy, canRegister: false, canCollect: true, meConnected, collecting }, ai: { aiApp: "slack", policy: "allowed", mine, login, memberOff: offC },
+        chatgpt: { aiApp: "slack", policy: "allowed", mine, login, connectUrl: "https://chatgpt.com/apps/slack/x", memberOff: offG } });
+      const key = JSON.stringify([ready, d.routes, d.recommended, d.blocked_before]);
+      if (seenOff.has(key)) continue;
+      seenOff.add(key);
+      scenOff.push({ app: "slack", label: "슬랙", app_ready: ready, routes: d.routes, recommended: d.recommended, blocked_before: d.blocked_before,
+        registration: null, can_register: false, connect_url: "https://lively.acme.example/ui/#/connect/slack", skill: "liv-connect-slack", note: null });
+    }
+}
 
 const regApp = (app, label, opts = {}) => ({
   app, label, app_ready: false, routes: [{ kind: "app", state: "register" }], recommended: 0, blocked_before: [],
@@ -140,6 +163,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     if (u.indexOf('/api/ui/org/connect/registration') >= 0) return window.__regFail ? json({ error: '잠시 읽지 못했어요' }, 500) : json(window.__regInfo[window.__regSource]);
     if (u.indexOf('/api/ui/org/connect/unregister') >= 0) return json({ ok: true, app: JSON.parse(opts.body).app, ...(window.__unregResult || { deleted: 1, app_ready: false }) });
     if (u.indexOf('/api/ui/org/connect/register') >= 0) return json({ ok: true, app: JSON.parse(opts.body).app });
+    if (u.indexOf('/api/ui/me/connect/route') >= 0) return window.__routeFail ? json({ error: '잠시 저장하지 못했어요' }, 500) : json({ ok: true, changed: true });
     if (u.indexOf('/api/ui/me/ai-connectors/refresh') >= 0) return json(window.__refresh || { ok: true, probed: true, record: { scan: { ok: true, error: null }, connectors: [] } });
     if (u.indexOf('/api/ui/member-ai-connectors') >= 0) return json({ policy: { state: 'allowed' }, members: [{ member_id: 'me', scan: { ok: true, error: null }, connectors: [{ app: 'Slack', status: 'connected' }] }] });
     if (u.indexOf('/api/ui/collect/units') >= 0) return json({ hidden: 0, visibility_enforced: true, units: [{ id: 1, app: 'slack', kind: 'channel', name: 'general', route: 'member_ai', state: 'active', visibility: 'all', access: 'full', candidates: [] }] });
@@ -256,6 +280,60 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
       await until(() => reloadsOf('gpt') > r2);
       R.h = { ...faces, none: none.chatgpt === null && !!none.claude, only: only.claude === null && !!only.chatgpt, via, claudeN,
         refreshBody: call ? call.body : null, claudeRefreshBody: call2 ? call2.body : null, skipToast, errToast, url: URL_G };
+      box.remove();
+    }
+    // K (#5999) — 내가 꺼 둔 길 칸
+    {
+      const box = document.createElement('div'); document.body.appendChild(box);
+      const mk = (routes) => ({ app: 'google', label: '구글', app_ready: false, routes: [{ kind: 'app', state: 'preparing' }, ...routes], recommended: 0, blocked_before: [], can_register: false });
+      const txt = (n, q) => { const x = n.querySelector(q); return x ? x.textContent : null; };
+      const face = (n) => ({ head: txt(n, '.cn-rt-hd b'), st: txt(n, '.cn-rt-st'), bl: txt(n, '.cn-rt-bl'), soon: txt(n, '.cn-rt-soon'),
+        btns: Array.from(n.querySelectorAll('.cn-rt-acts button, .cn-rt-acts a')).map((b) => b.textContent),
+        primary: Array.from(n.querySelectorAll('.cn-rt-acts .btn-primary')).map((b) => b.textContent), who: !!n.querySelector('.cn-rt-who'), load: null });
+      const OFF = (reason, o) => Object.assign({ kind: 'ai', state: 'off', ai_app: 'gmail', off_reason: reason }, o || {});
+      const pm = CR.routeParts(mk([OFF('member'), OFF('member', { provider: 'chatgpt' })]), ctx('off'));
+      const pb = CR.routeParts(mk([OFF('blocked'), OFF('blocked', { provider: 'chatgpt' })]), ctx('off-b'));
+      const pu = CR.routeParts(mk([OFF('unknown'), OFF('unknown', { provider: 'chatgpt' })]), ctx('off-u'));
+      const pf = CR.routeParts(mk([OFF('member')]), ctx('off-f'));
+      for (const x of [pm, pb, pu]) { box.appendChild(x.claude.node); box.appendChild(x.chatgpt.node); }
+      box.appendChild(pf.claude.node);
+      const faces = { claude: face(pm.claude.node), gpt: face(pm.chatgpt.node), blocked: face(pb.claude.node), blockedGpt: face(pb.chatgpt.node), unknown: face(pu.claude.node), unknownGpt: face(pu.chatgpt.node),
+        claudeLoad: pm.claude.load === null, noNull: !bad(box.innerText) };
+      const routeCalls = () => window.__calls.filter((c) => c.u.indexOf('/api/ui/me/connect/route') >= 0);
+      const byText = (n, t) => Array.from(n.querySelectorAll('button')).find((b) => b.textContent === t);
+      //  K2 — Claude 칸
+      const n0 = routeCalls().length;
+      const b1 = byText(pm.claude.node, '다시 켜기'); if (b1) b1.click();
+      const c1 = await until(() => routeCalls()[n0]);
+      const re1 = !!(await until(() => reloadsOf('off') > 0));
+      const toast1 = toasts().indexOf('다시 켰어요 — 내 Claude 계정으로 구글 자료를 이어서 모아요.') >= 0;
+      //  K3 — ChatGPT 칸
+      const n1 = routeCalls().length, r1 = reloadsOf('off');
+      const b2 = byText(pm.chatgpt.node, '다시 켜기'); if (b2) b2.click();
+      const c2 = await until(() => routeCalls()[n1]);
+      await until(() => reloadsOf('off') > r1);
+      //  K5 — 서버가 거절
+      window.__routeFail = true;
+      const n2 = routeCalls().length;
+      const b3 = byText(pf.claude.node, '다시 켜기'); if (b3) b3.click();
+      await until(() => routeCalls()[n2]);
+      const re3 = !!(await until(() => reloadsOf('off-f') > 0));
+      const failToast = toasts().indexOf('다시 켜지 못했어요') >= 0 && toasts().indexOf('잠시 저장하지 못했어요') >= 0;
+      window.__routeFail = false;
+      //  K6 — 서버가 낼 수 있는 «내가 끈» 길 전부(전수 장면에 본인 끔을 입힌 것)
+      const KS = ${JSON.stringify(scenOff)};
+      const dead = [];
+      const all2 = document.createElement('div'); box.appendChild(all2);
+      for (const a of KS) {
+        const sec = CR.routesSection(a, ctx());
+        all2.appendChild(sec);
+        for (const card of sec.querySelectorAll('.cn-rt-card.s-off')) {
+          const st = (card.querySelector('.cn-rt-st') || {}).textContent || '';
+          if (!/내가 꺼 둔 길이에요/.test(st) || !Array.from(card.querySelectorAll('button')).some((b) => b.textContent === '다시 켜기')) dead.push(st + ' ' + JSON.stringify(a.routes));
+        }
+      }
+      R.k = { ...faces, method1: c1 ? c1.method : null, body1: c1 ? c1.body : null, body2: c2 ? c2.body : null, re1, toast1, re3, failToast,
+        calls: routeCalls().length - n0, ksN: KS.length, ksCards: all2.querySelectorAll('.cn-rt-card.s-off').length, ksDead: dead.slice(0, 3), ksNoNull: !bad(all2.innerText) };
       box.remove();
     }
     // C2 — 권하는 Claude 길이 구성원·모으는 곳을 다 그린 뒤
@@ -516,6 +594,27 @@ check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어�
     && f("claude").who === true && ["connect", "reconnect", "login", "linked", "web"].every((k) => f(k).who === false) && h.noNull === true;
   R.h8_parts = h.none === true && h.only === true;
 }
+{
+  const k = R.k || {};
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  const f = (name) => k[name] || {};
+  const BL = "다시 켜면 그때부터 이어서 모아요. 이미 모은 자료는 그대로 있어요.";
+  R.k1_card = f("claude").head === "Claude 커넥터" && f("claude").st === "내가 꺼 둔 길이에요. 내 Claude 계정으로 Gmail 자료를 모으지 않아요." && f("claude").bl === BL
+    && same(f("claude").btns, ["다시 켜기"]) && same(f("claude").primary, ["다시 켜기"]) && f("claude").who === false && k.claudeLoad === true;
+  R.k2_on = k.method1 === "POST" && k.body1 === JSON.stringify({ app: "google", provider: "claude", enabled: true }) && k.toast1 === true && k.re1 === true;
+  R.k3_gpt = f("gpt").head === "ChatGPT 앱" && f("gpt").st === "내가 꺼 둔 길이에요." && f("gpt").bl === BL && same(f("gpt").btns, ["다시 켜기"]) && f("gpt").soon === null
+    && k.body2 === JSON.stringify({ app: "google", provider: "chatgpt", enabled: true });
+  R.k4_others = ["blocked", "blockedGpt", "unknown", "unknownGpt"].every((n) => same(f(n).btns, []) && !/내가 꺼/.test(f(n).st || "") && f(n).bl !== BL)
+    && f("blocked").st === "이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않아요." && f("unknown").st === "이 길의 설정을 지금 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.";
+  R.k5_fail = k.failToast === true && k.re3 === true && k.calls === 3;
+  R.k6_all = k.ksN > 0 && k.ksCards >= k.ksN && same(k.ksDead, []) && k.ksNoNull === true && k.noNull === true;
+}
+check("k1_card", `K1 ★ 내가 꺼 둔 Claude 길 칸 — «내가 꺼 둔 길이에요» · «다시 켜면 …» · [다시 켜기] 하나 · 구성원 표 없음 — ${JSON.stringify(R.k && R.k.claude)}`);
+check("k2_on", `K2 ★ [다시 켜기] → POST /api/ui/me/connect/route {app, provider:"claude", enabled:true} · «다시 켰어요» · 다시 그린다 — ${JSON.stringify([R.k && R.k.method1, R.k && R.k.body1, R.k && R.k.toast1, R.k && R.k.re1])}`);
+check("k3_gpt", `K3 ★ 내가 꺼 둔 ChatGPT 길 칸도 [다시 켜기] 하나 · provider chatgpt · «준비 중» 줄 없음 — ${JSON.stringify([R.k && R.k.gpt, R.k && R.k.body2])}`);
+check("k4_others", `K4 ★ 관리자가 끈 길 · 못 읽은 길은 단추가 없고 «내가 꺼 둔» 이라 하지 않는다 — ${JSON.stringify([R.k && R.k.blocked, R.k && R.k.unknown])}`);
+check("k5_fail", `K5 서버가 거절하면 «다시 켜지 못했어요» + 서버 말 · 그래도 다시 그린다 — ${JSON.stringify([R.k && R.k.failToast, R.k && R.k.re3, R.k && R.k.calls])}`);
+check("k6_all", `K6 서버가 낼 수 있는 «내가 끈» 길 전부 — «null» 없음 · 그 칸마다 [다시 켜기] — ${JSON.stringify([R.k && R.k.ksN, R.k && R.k.ksCards, R.k && R.k.ksDead])}`);
 check("h1_card", `H1 ★ ChatGPT 길 칸 — «ChatGPT 앱» · [ChatGPT 로 연결](주) · 서버가 준 주소의 직접 열기 · [다시 확인] — ${JSON.stringify(R.h && R.h.connect)}`);
 check("h2_via", `H2 ★ [ChatGPT 로 연결] 은 그 길을 맡기는 문(aiVia chatgpt)을 부르고, 그 앱의 [연결] 을 부르지 않는다 — ${JSON.stringify([R.h && R.h.via, R.h && R.h.claudeN])}`);
 check("h3_soon", `H3 ★ 연결됨이어도 «ChatGPT 로 모으기는 준비 중 · 수집은 아직 시작되지 않아요» · 연결 전은 «연결은 지금 해 둘 수 있어요» · 꺼진 칸은 줄 없음 — ${JSON.stringify(R.h && R.h.linked)}`);

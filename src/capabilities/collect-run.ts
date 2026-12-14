@@ -53,6 +53,8 @@ const collectRunStart: Capability = {
     "mode listing(app 필수)은 볼 수 있는 대화·페이지·메일함 목록을 수집 단위 표에 올리고, mode collect 는 지금 담당인 단위를 읽어 자료로 넣는다. " +
     "이미 자료가 모인 비공개 단위(공개범위가 «모두» 가 아닌 단위 · 메일함 제외)는 목록만으로 열리지 않고 «확인 대기» 로 남는다 — 다음 mode collect " +
     "판이 작은 확인 읽기(가장 새로 저장된 글과 같은 글을 내 커넥터로 읽어 오는지)로 확인한다. 맡은 단위가 없어도 확인할 것이 있으면 판을 띄운다. " +
+    "내가 가져오기에서 그 앱의 «내 Claude 계정으로 모으기» 를 꺼 두었으면(me_connect_route_set) 그 앱의 목록 실행 · 그 앱을 정한 수집 실행은 409 로 거절된다 — " +
+    "대신 켜지 말고 그 사실을 알린다(앱을 정하지 않은 수집 실행은 꺼 둔 앱의 단위만 빼고 돈다). " +
     "REST 등가: POST /api/ui/collect/claude-runs {mode?, app?, due_only?, apps?, prompt?, model?, max_turns?, timeout_sec?}.",
   scope: "memory",
   input: startInput,

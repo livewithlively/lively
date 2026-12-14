@@ -45,8 +45,13 @@ export interface ConnectRoute {
    *  앱의 connect_url(라이블리 화면 주소)과 다른 것이다. 화면 · 연결 스킬은 이 값만 연다(주소를 지어내지 않는다). 잰 적 없는 앱은 칸이 없다.
    */
   ai_connect_url?: string;
-  /** off 일 때 왜 — blocked = 관리자가 이 길을 껐다 · unknown = 설정을 지금 못 읽었다(막음으로 읽는다, fail-closed). 사람에게 하는 말이 다르다. */
-  off_reason?: "blocked" | "unknown";
+  /**
+   * off 일 때 왜 — 사람에게 하는 말이 다르다.
+   *  blocked = 관리자가 이 길을 껐다(워크스페이스 정책) · unknown = 설정을 지금 못 읽었다(막음으로 읽는다, fail-closed — 정책이든 본인 설정이든) ·
+   *  member = (#5999 · 2026-12-14) **이 사람이** 가져오기에서 이 길을 꺼 두었다(me_connect_route_set). 정책이 먼저다 — 관리자가 막은 길은
+   *   본인이 껐든 아니든 blocked 다(다시 켜도 쓸 수 없는 길에 «내가 꺼 둔 길 · 다시 켜기» 를 내밀지 않는다).
+   */
+  off_reason?: OffReason;
   /**
    * (#5040) collecting 인데 자동 수집이 멈췄다 — 수집기는 켜져 있지만 그 주기 잡이 연속 실패로 자동 정지됐다.
    *  상태는 collecting 그대로 둔다(길 순위·권하는 길은 바뀌지 않는다). 화면과 스킬은 이걸 보고 «모으는 중» 대신 멈춤과
@@ -54,6 +59,14 @@ export interface ConnectRoute {
    */
   stalled?: true;
 }
+
+export type OffReason = "blocked" | "unknown" | "member";
+
+/**
+ * (#5999 · 2026-12-14) 이 사람이 이 길을 꺼 두었나 — true = 껐다 · "unknown" = 그 설정을 지금 못 읽었다(막음으로 읽는다 — 집행과 같은 쪽:
+ *  담당 판정도 못 읽으면 그 사람 계정으로 모으지 않는다) · false · 생략 = 켜 둠(종전).
+ */
+export type MemberOff = boolean | "unknown";
 
 export interface AppRouteFacts {
   /** B — 라이블리 앱(OAuth 앱으로 공식 API). 없는 앱은 생략. */
@@ -80,6 +93,8 @@ export interface AppRouteFacts {
     mine: AiConnectorStatus | null;
     /** 서버에서 이 사람의 Claude 로그인 — 마지막 확인 기준. false = 로그인이 없다 · null = 모른다(확인한 적 없음 · 다른 사유로 실패). */
     login?: boolean | null;
+    /** (#5999) 이 사람이 이 앱의 «Claude 계정으로 모으기» 를 꺼 두었나(MemberOff). */
+    memberOff?: MemberOff;
   };
   /**
    * (#5999) C′ — 구성원 ChatGPT 계정에 연결해 둔 앱. **출시 스위치가 켜진 워크스페이스의, ChatGPT 길을 여는 앱에만** 온다 —
@@ -95,6 +110,8 @@ export interface AppRouteFacts {
     login?: boolean | null;
     /** ChatGPT 웹에서 그 앱을 붙이는 화면 주소(잰 앱만). */
     connectUrl?: string | null;
+    /** (#5999) 이 사람이 이 앱의 «ChatGPT 계정으로 모으기» 를 꺼 두었나(MemberOff) — Claude 길과 따로 끈다. */
+    memberOff?: MemberOff;
   };
   /** D — 개인 토큰·API 키. 없는 앱은 생략. */
   token?: {
@@ -114,8 +131,19 @@ export function appRouteState(f: NonNullable<AppRouteFacts["app"]>): RouteState 
   return f.canCollect ? "set_scope" : "ask_admin";
 }
 
+/**
+ * (#5999) `ai` 길이 꺼진 까닭 — 켜져 있으면 null. **순서가 뜻이다**: 워크스페이스 정책(막음 → 못 읽음)이 본인 설정보다 먼저다.
+ *  본인 설정을 못 읽은 것도 unknown 이다 — «내가 껐다» 고도 «관리자가 껐다» 고도 말하지 않는다.
+ */
+export function aiOffReason(f: { policy: "allowed" | "blocked" | "unknown"; memberOff?: MemberOff }): OffReason | null {
+  if (f.policy === "blocked") return "blocked";
+  if (f.policy !== "allowed") return "unknown";
+  if (f.memberOff === "unknown") return "unknown";
+  return f.memberOff === true ? "member" : null;
+}
+
 export function aiRouteState(f: NonNullable<AppRouteFacts["ai"]>): RouteState {
-  if (f.policy !== "allowed") return "off";
+  if (aiOffReason(f)) return "off";
   if (f.mine === "connected") return "connected";
   if (f.mine === "needs-auth" || f.mine === "failed") return "reconnect";
   return "connect";                                       // 없음 · 끊음 · 아직 모름 — 권해도 해롭지 않다(사람이 Claude 에서 연결하면 다음 확인에 보인다)
@@ -127,7 +155,7 @@ export function aiRouteState(f: NonNullable<AppRouteFacts["ai"]>): RouteState {
  *   까지다. 러너를 놓는 판에서 «모으는 중» 을 여기에 더한다(그때 recommend 의 자리도 함께 정한다 — chatgptRoute 머리말).
  */
 export function chatgptRouteState(f: NonNullable<AppRouteFacts["chatgpt"]>): RouteState {
-  return aiRouteState({ aiApp: f.aiApp, policy: f.policy, mine: f.mine });
+  return aiRouteState({ aiApp: f.aiApp, policy: f.policy, mine: f.mine, memberOff: f.memberOff });
 }
 
 /**
@@ -140,7 +168,7 @@ export function chatgptRoute(f: NonNullable<AppRouteFacts["chatgpt"]>): ConnectR
   return {
     kind: "ai", provider: "chatgpt", state, ai_app: f.aiApp,
     ...(acts && f.login === false ? { needs: "chatgpt_login" as const } : {}),
-    ...(state === "off" ? { off_reason: f.policy === "blocked" ? "blocked" as const : "unknown" as const } : {}),
+    ...(state === "off" ? { off_reason: aiOffReason(f) ?? "unknown" } : {}),
     ...(state !== "off" && f.connectUrl ? { ai_connect_url: f.connectUrl } : {}),
   };
 }
@@ -151,7 +179,10 @@ export function tokenRouteState(f: NonNullable<AppRouteFacts["token"]>): RouteSt
   return f.canCollect ? "set_scope" : "ask_admin";
 }
 
-/** 막힌 길 — 이 사람이 지금 할 수 있는 일이 없는 상태(남이 해야 하거나 꺼져 있다). */
+/**
+ * 막힌 길 — 권하지 않는 상태(남이 해야 하거나 꺼져 있다).
+ *  (#5999) 본인이 꺼 둔 길(off · member)도 여기다 — 다시 켤 수는 있지만, 꺼 둔 길을 «권하는 길» 로 되돌려 내밀지 않는다(끈 데엔 이유가 있다).
+ */
 const BLOCKED: ReadonlySet<RouteState> = new Set(["ask_admin", "preparing", "off"]);
 /** 이미 연결된 길 — 다시 연결하라고 하지 않는다(A 규칙). */
 const LINKED: ReadonlySet<RouteState> = new Set(["connected", "set_scope", "reconnect"]);
@@ -214,7 +245,7 @@ export function decideRoutes(f: AppRouteFacts, opts: { pref?: MemberTokenRoute |
     const state = aiRouteState(f.ai);
     //  연결이 필요한 때만 로그인을 먼저 말한다 — 이미 «연결됨» 이면 그 기록이 앞선 확인이어도 사람에게 할 일을 늘리지 않는다.
     const needs = (state === "connect" || state === "reconnect") && f.ai.login === false ? { needs: "claude_login" as const } : {};
-    const off = state === "off" ? { off_reason: f.ai.policy === "blocked" ? "blocked" as const : "unknown" as const } : {};
+    const off = state === "off" ? { off_reason: aiOffReason(f.ai) ?? "unknown" } : {};
     routes.push({ kind: "ai", state, ai_app: f.ai.aiApp, ...needs, ...off });
   }
   if (f.token) all.push({ kind: "token", state: tokenRouteState(f.token) });

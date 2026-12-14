@@ -68,6 +68,8 @@ async function fakeQuery(sqlIn: unknown, p: unknown[] = []): Promise<{ rows: Arr
   if (sql.startsWith("SELECT member_id, connector, state, reason, since, retry_at, notified_at FROM collect_assignee_state")) {
     return done(healthRows.filter((h) => (p[0] as string[]).includes(String(h.member_id))));
   }
+  //  (#5999 · 2026-12-14) 구성원이 끈 «AI 계정으로 모으기» — 이 파일의 장면에는 끈 사람이 없다(그 집행은 unit-member-off.test.ts 가 본다).
+  if (sql.startsWith("SELECT member_id, app, ai_off FROM member_connect_pref")) return done();
   if (sql.startsWith("SELECT u.id, u.app")) {
     const scope = typeof p[0] === "string" ? [p[0]] : null;
     return done(unitRows.filter((u) => !scope || (u.members as Array<{ member_id: string }>).some((m) => scope.includes(m.member_id))));

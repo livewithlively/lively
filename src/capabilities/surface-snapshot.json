@@ -5436,6 +5436,16 @@
   "input_hash": "f48572336db7e32a"
  },
  {
+  "name": "me_connect_route_set",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/connect/route"
+  ],
+  "input_hash": "9d9f916afc79f21d"
+ },
+ {
   "name": "app_instance_list",
   "scope": null,
   "mcp": false,

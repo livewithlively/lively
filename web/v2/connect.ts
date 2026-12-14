@@ -22,8 +22,8 @@ import { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from 
 //  #3778 — 상세 «연결 두 가지» 의 잣대(순수). 화면은 그리기만 하고 판정은 저기서 한다(그래서 시험된다).
 import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';   // #1968 — 노션 고르기 안내·모은 페이지 수(처음 설정과 한 벌)
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
-import { loadConnectStatus, routesAppFor, routeParts } from './connect-routes.js';
-import { routeLinked } from '../lib/connect-routes-view.js';   // (#5999) «이미 이어졌나» 의 잣대 — 길 칸과 한 벌   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
+import { loadConnectStatus, routesAppFor, routeParts, setAiRoutes } from './connect-routes.js';
+import { aiOffConfirm, disconnectPlan, memberOffRoute, routeLinked } from '../lib/connect-routes-view.js';   // (#5999) «이미 이어졌나» 의 잣대 — 길 칸과 한 벌   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
 import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
 //   레포·DB 는 아래 [코드와 데이터] 두 화면이, 아웃바운드 둘은 노션·클릭업 **앱 상세의 [내보내기] 칸**이 편다.
@@ -54,8 +54,13 @@ const findSvc = (v: SvcView, key: string): Svc | undefined =>
   (v.all as Svc[]).find((s) => s.key === key) || LOGIN_SERVICES.find((s) => s.key === key);
 
 /**
- * (#6065 가져오기 서랍의 [연결 끊기]) 내 계정 연결(OAuth · 토큰)을 끊는 길 — 끊을 것이 없거나 못 읽었으면 null.
- *  돌려준 함수는 상세의 해제와 같다: 잃는 것만 묻고(확인 창) 끊는다. 끊었으면 true, 그만뒀으면 false, 실패는 알림 뒤 false.
+ * (#6065 가져오기 서랍의 [연결 끊기]) 내 연결을 끊는 길 — 끊을 것이 없거나 못 읽었으면 null.
+ *  · 내 계정 연결(OAuth · 토큰)이 있으면 종전대로 그것을 끊는다(로그인 정보 삭제 — 상세의 해제와 같다).
+ *  · (#5999 · 2026-12-14 상민 «클로드로 연결돼 있는데 해제 왜 못하냐») 로그인 정보는 없고 **내 AI 계정에 연결해 둔 앱의 길**(`ai` 길)로만
+ *    이어져 있으면 그 길을 끈다 — 라이블리에 지울 로그인 정보가 없는 길이라 종전엔 단추가 서지 않았다. 끄면 앞으로 내 그 AI 계정으로
+ *    이 앱을 모으지 않는다(서버 me_connect_route_set). AI 계정 안의 연결 · 이미 모은 자료는 그대로다 — 확인 창이 그대로 말한다.
+ *  어느 쪽인지는 lib disconnectPlan(순수 — 시험 있음)이 정한다. 돌려준 함수: 잃는 것을 묻고(확인 창) 끊는다. 끊었으면 true, 그만뒀으면 false,
+ *   실패는 알림 뒤 false.
  */
 export async function appDisconnector(key: string): Promise<(() => Promise<boolean>) | null> {
   let v: SvcView;
@@ -65,7 +70,17 @@ export async function appDisconnector(key: string): Promise<(() => Promise<boole
   const cred = svc.token ? v.credMap.get(svc.token) : null;
   const viaOAuth = !!(svc.oauth && v.oauthMap.get(svc.oauth)?.connected);
   const viaToken = !!cred?.has_secret;
-  if (!viaOAuth && !viaToken) return null;
+  //  길은 로그인 정보가 없을 때만 읽는다 — 있으면 종전 해제라 길을 볼 일이 없다. 못 읽으면 끊을 `ai` 길을 모른다(단추를 세우지 않는다).
+  const connApp = viaOAuth || viaToken ? null : routesAppFor(await loadConnectStatus().catch(() => null), svc.key, svc.label);
+  const plan = disconnectPlan({ viaOAuth, viaToken }, connApp && !connApp.error ? connApp : null);
+  if (!plan) return null;
+  if (plan.kind === 'ai') {
+    const app = { app: svc.key, label: connApp?.label || svc.label };
+    return async () => {
+      if (!await confirmDialog({ ...aiOffConfirm(app.label, plan.routes), danger: true })) return false;
+      return setAiRoutes(app, plan.routes, false);
+    };
+  }
   return async () => {
     if (!await confirmDialog({
       title: svc.label + ' 연결을 해제할까요?', danger: true, confirmText: '연결 해제',
@@ -699,6 +714,8 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  접힌 칸은 펼 때 불러온다 — Claude 길의 구성원·모으는 곳 조회를 아무도 안 보는 칸 때문에 매번 부르지 않게.
   let moreLoaded = false;
   more.addEventListener('toggle', () => { if (more.open && !moreLoaded) { moreLoaded = true; parts?.claude?.load?.(); } });
+  //  (#5999) 내가 꺼 둔 길이 있으면 «더 보기» 를 펴 둔다 — 그 사실과 [다시 켜기] 가 접힌 칸 안에 숨으면, 끈 사람이 왜 안 모이는지 찾지 못한다.
+  if (connApp && Array.isArray(connApp.routes) && connApp.routes.some((r) => memberOffRoute(r))) more.open = true;
 
   host.replaceChildren(el('div', { class: 'v2-wide v2-connect-app' },
     backLink(),
