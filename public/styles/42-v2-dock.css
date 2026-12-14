@@ -428,3 +428,26 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
 .pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabtail { padding-top: clamp(0px, calc(var(--pn-bighead-h, 52px) - 105px), 8px); }
 .pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs > .pn-tabwrap { margin-block: 3px 7px; }
 .pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-head-grip { top: auto; bottom: 0; }
+
+/* #6229 이름이 읽히지 않을 만큼 탭이 많으면 작은 정사각 아이콘으로 표시한다. */
+.pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap .pn-tab,
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap .pn-tab { gap: 0; padding: 0; justify-content: center; }
+.pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap .pn-tab-t,
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap .pn-tab-t { display: none; }
+.pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap .pn-tab-lead,
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap .pn-tab-lead { display: flex; visibility: visible; }
+.pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap .pn-tab-x,
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap .pn-tab-x { left: auto; right: 0; top: 0; margin-top: 0; width: 12px; height: 12px; border-radius: 999px; box-shadow: none; opacity: 0; }
+.pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap .pn-tab-x .pn-i,
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap .pn-tab-x .pn-i { width: 10px; height: 10px; }
+.pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap:hover .pn-tab-x,
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap:hover .pn-tab-x { opacity: 1; }
+.pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap:focus-within .pn-tab-x,
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap:focus-within .pn-tab-x { opacity: 1; }
+.pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap:hover:has(.pn-tab-x) .pn-tab-lead,
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap:hover:has(.pn-tab-x) .pn-tab-lead { visibility: visible; }
+
+@media (hover: none) {
+  .pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap.on .pn-tab-x,
+  .pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab-x { opacity: 1; }
+}
