@@ -315,6 +315,16 @@ async function loadAll(): Promise<Loaded> {
   };
 }
 
+/** 홈의 «이어서 하기» 카드가 보이는 세 걸음 — 처음 설정 띠와 같은 셈(welcomeFace). 못 읽었으면 null. */
+export async function welcomeSteps(): Promise<Array<'done' | 'cur' | ''> | null> {
+  try {
+    const [l, w] = await Promise.all([loadAll(), api('/api/ui/me/welcome') as Promise<{ progress?: unknown } | null>]);
+    const n = hubCounts(l.groups);
+    const files = Math.max(readGateUpload(readPrior(w?.progress)?.state).uploaded, hubUploadNow().uploaded);
+    return welcomeFace({ ai: n.ai, files, apps: n.apps + n.data, team: false }).checks;
+  } catch (_) { return null; }
+}
+
 /** 처음 설정을 아직 안 끝낸 사람인가 — 처음 설정 주소로 왔거나, 서버가 «처음 설정이 남았다» 고 하고 이 기기에서 끝낸 적이 없다. */
 function firstRunOf(onb: boolean): boolean {
   if (onb) return true;
