@@ -44,9 +44,10 @@ test("[P5] 목표 < 시작 → 목표 = 시작", () => {
   const p = nac.normalizeEvictParams({ mode: "auto", pressure_free_gb: 30, target_free_gb: 10 }, 1000 * GB);
   assert.equal(p.targetFreeBytes, 30 * GB);
 });
-test("[P6] idle_days 범위 밖 → 3", () => {
-  assert.equal(nac.normalizeEvictParams({ mode: "auto", idle_days: 0 }, GB).idleDays, 3);
-  assert.equal(nac.normalizeEvictParams({ mode: "auto", idle_days: 400 }, GB).idleDays, 3);
+test("[P6·I11] idle_days 정해 두지 않음 · 범위 밖 → null(회차마다 남은 공간으로) · 1~365 → 그 값", () => {
+  assert.equal(nac.normalizeEvictParams({ mode: "auto" }, GB).idleDays, null);
+  assert.equal(nac.normalizeEvictParams({ mode: "auto", idle_days: 0 }, GB).idleDays, null);
+  assert.equal(nac.normalizeEvictParams({ mode: "auto", idle_days: 400 }, GB).idleDays, null);
   assert.equal(nac.normalizeEvictParams({ mode: "auto", idle_days: 7 }, GB).idleDays, 7);
 });
 
@@ -411,5 +412,110 @@ test("[C2] 고른 게 없던 까닭에 «작업 중» 이 섞였으면 캐시는
     const r2 = await nac.runStorageEvict(deps(ctx, { now: () => t, taskId: 78, runDir: path.join(ctx.runs, "78") }));
     assert.notEqual(r2.cached, true, "1시간 넘으면 다시 훑는다");
     assert.equal(exists(path.join(wt, "node_modules")), false, "쉬게 된 워크트리를 이번에 지운다");
+  } finally { cleanup(ctx); }
+});
+
+// ── I: 쉬는 기간을 남은 공간으로(#6183 · 대표 2026-12-15 «3일 너무 보수적» → 시작 기준 아래 1일 · 그 절반 아래 6시간) ──
+test("[I12] idleDaysFor — 시작 기준 이상 3일 · 아래 1일 · 절반 아래 6시간 · 정확히 절반은 1일", () => {
+  assert.equal(nac.idleDaysFor(20 * GB, 20 * GB), 3);
+  assert.equal(nac.idleDaysFor(50 * GB, 20 * GB), 3);
+  assert.equal(nac.idleDaysFor(19.9 * GB, 20 * GB), 1);
+  assert.equal(nac.idleDaysFor(10 * GB, 20 * GB), 1);
+  assert.equal(nac.idleDaysFor(9.99 * GB, 20 * GB), 0.25);
+  assert.equal(nac.idleDaysFor(0, 20 * GB), 0.25);
+});
+
+const diskAt = (freeGb, totalGb = 1000) => async () => ({ totalBytes: totalGb * GB, freeBytes: freeGb * GB });
+const nm = (ctx, name) => exists(path.join(ctx.project, name, "repo", "node_modules"));
+
+test("[I1·I2·I9] 남은 15GB(시작 20GB 아래) · 정해 둔 기간 없음 → 1일: 2일 쉰 것은 지우고 12시간 쉰 것은 남긴다 · idle_hours 24", async () => {
+  const ctx = await fixture((c) => { makeRepo(path.join(c.project, "d2", "repo"), { idleDays: 2 }); makeRepo(path.join(c.project, "h12", "repo"), { idleDays: 0.5 }); });
+  try {
+    const r = await nac.runStorageEvict(deps(ctx, { disk: diskAt(15) }));
+    assert.equal(r.outcome, "done", JSON.stringify(r));
+    assert.equal(nm(ctx, "d2"), false, "2일 쉰 것은 지운다");
+    assert.equal(nm(ctx, "h12"), true, "12시간 쉰 것은 남는다");
+    assert.equal(r.idle_hours, 24);
+  } finally { cleanup(ctx); }
+});
+
+test("[I3·I4·I9] 남은 5GB(시작의 절반 아래 · 심각) → 6시간: 12시간 쉰 것은 지우고 3시간 쉰 것은 남긴다 · idle_hours 6", async () => {
+  const ctx = await fixture((c) => { makeRepo(path.join(c.project, "h12", "repo"), { idleDays: 0.5 }); makeRepo(path.join(c.project, "h3", "repo"), { idleDays: 0.125 }); });
+  try {
+    const r = await nac.runStorageEvict(deps(ctx, { disk: diskAt(5) }));
+    assert.equal(r.outcome, "done", JSON.stringify(r));
+    assert.equal(nm(ctx, "h12"), false, "12시간 쉰 것은 지운다");
+    assert.equal(nm(ctx, "h3"), true, "3시간 쉰 것은 남는다");
+    assert.equal(r.idle_hours, 6);
+  } finally { cleanup(ctx); }
+});
+
+test("[I5] 경계 — 남은 정확히 10GB(절반)는 심각이 아니다 → 1일: 12시간 쉰 것은 남는다", async () => {
+  const ctx = await fixture((c) => makeRepo(path.join(c.project, "h12", "repo"), { idleDays: 0.5 }));
+  try {
+    const r = await nac.runStorageEvict(deps(ctx, { disk: diskAt(10) }));
+    assert.equal(nm(ctx, "h12"), true);
+    assert.equal(r.idle_hours, 24);
+  } finally { cleanup(ctx); }
+});
+
+test("[I6] 경계 — 남은 정확히 20GB(시작 기준)는 압박이 아니다 → no_pressure", async () => {
+  const ctx = await fixture((c) => makeRepo(path.join(c.project, "d2", "repo"), { idleDays: 2 }));
+  try {
+    const r = await nac.runStorageEvict(deps(ctx, { disk: diskAt(20) }));
+    assert.equal(r.outcome, "no_pressure");
+    assert.equal(nm(ctx, "d2"), true);
+  } finally { cleanup(ctx); }
+});
+
+test("[I7·I9] 정해 둔 쉬는 기간(3일)은 심각해도 그대로 — 2일 쉰 것은 남는다 · idle_hours 72", async () => {
+  const ctx = await fixture((c) => makeRepo(path.join(c.project, "d2", "repo"), { idleDays: 2 }));
+  try {
+    const r = await nac.runStorageEvict(deps(ctx, { disk: diskAt(5), params: { v: 1, mode: "auto", pressure_free_gb: 20, target_free_gb: 40, idle_days: 3 } }));
+    assert.equal(nm(ctx, "d2"), true);
+    assert.equal(r.idle_hours, 72);
+  } finally { cleanup(ctx); }
+});
+
+test("[I8] 작업 중 워크트리는 심각해도 남는다", async () => {
+  const ctx = await fixture((c) => makeRepo(path.join(c.project, "busy", "repo"), { idleDays: 2 }));
+  const busy = path.join(ctx.project, "busy", "repo");
+  try {
+    await nac.runStorageEvict(deps(ctx, { disk: diskAt(5), collectActive: async () => { ctx.calls.active++; return [busy]; } }));
+    assert.equal(nm(ctx, "busy"), true);
+    assert.equal(ctx.calls.plan.includes(busy), false);
+  } finally { cleanup(ctx); }
+});
+
+test("[I10] 스캔 캐시 — 앞 회차(1일 · 고른 것 0) 뒤 심각으로 내려가면(변화 1GB 미만) 다시 훑어 6시간으로 고른다", async () => {
+  const ctx = await fixture((c) => makeRepo(path.join(c.project, "h12", "repo"), { idleDays: 0.5 }));
+  try {
+    const r1 = await nac.runStorageEvict(deps(ctx, { disk: diskAt(10.2) }));
+    assert.equal(nm(ctx, "h12"), true, "1일 기준에선 남는다");
+    assert.equal(r1.idle_hours, 24);
+    const r2 = await nac.runStorageEvict(deps(ctx, { disk: diskAt(9.8), taskId: 78, runDir: path.join(ctx.runs, "78") }));
+    assert.notEqual(r2.cached, true, "쉬는 기간이 바뀌었으니 캐시를 쓰지 않는다");
+    assert.equal(nm(ctx, "h12"), false, "6시간 기준으로 다시 훑어 지운다");
+  } finally { cleanup(ctx); }
+});
+
+test("[I13] 작은 디스크(총 50GB → 시작 5GB · 절반 2.5GB) · 남은 2GB → 6시간: 12시간 쉰 것은 지운다", async () => {
+  const ctx = await fixture((c) => makeRepo(path.join(c.project, "h12", "repo"), { idleDays: 0.5 }));
+  try {
+    const r = await nac.runStorageEvict(deps(ctx, { disk: diskAt(2, 50), params: { v: 1, mode: "auto" } }));
+    assert.equal(r.outcome, "done", JSON.stringify(r));
+    assert.equal(nm(ctx, "h12"), false);
+    assert.equal(r.idle_hours, 6);
+  } finally { cleanup(ctx); }
+});
+
+test("[I14] 미리보기 · 압박 없음(남은 50GB) · 정해 둔 기간 없음 → 3일: 2일 쉰 것은 고르지 않는다", async () => {
+  const ctx = await fixture((c) => makeRepo(path.join(c.project, "d2", "repo"), { idleDays: 2 }));
+  try {
+    const r = await nac.runStorageEvict(deps(ctx, { disk: diskAt(50), params: { v: 1, mode: "preview" }, taskId: 10, runDir: path.join(ctx.runs, "10") }));
+    assert.equal(r.outcome, "done", JSON.stringify(r));
+    const plan = JSON.parse(fs.readFileSync(path.join(ctx.runs, "10", "plan.json"), "utf8"));
+    assert.equal(plan.picks.length, 0);
+    assert.equal(r.idle_hours, 72);
   } finally { cleanup(ctx); }
 });

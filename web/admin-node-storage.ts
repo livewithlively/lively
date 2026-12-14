@@ -134,7 +134,7 @@ export function openNodeStorage(n, reload) {
     const numIn = (val, ph) => { const i = el('input', { type: 'number', min: '1', step: '1', style: psInputStyle, placeholder: ph }); i.value = typeof val === 'number' ? String(val) : ''; return i; };
     const pIn = numIn(job && job.pressure_free_gb, '비우면 ' + (def.pressure_free_gb ?? 20) + ' (디스크 크기 비례)');
     const tIn = numIn(job && job.target_free_gb, '비우면 ' + (def.target_free_gb ?? 40) + ' (디스크 크기 비례)');
-    const iIn = numIn(job && job.idle_days, '비우면 ' + (def.idle_days ?? 3));
+    const iIn = numIn(job && job.idle_days, '비우면 남은 공간에 따라 — ' + (def.pressure_free_gb ?? 20) + 'GB 아래 1일 · ' + (def.critical_free_gb ?? 10) + 'GB 아래 6시간');
     if (!can.widen) { pIn.disabled = true; tIn.disabled = true; iIn.disabled = true; }
     const msg = el('p', { class: 'admin-hint' });
     const save = el('button', { class: 'btn btn-primary', text: '저장' });
