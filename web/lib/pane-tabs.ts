@@ -17,7 +17,7 @@
 //  ② bulkTargets — 다른 탭 닫기 · 오른쪽 탭 닫기 · 파일 탭 모두 닫기(크롬·사파리 우클릭 메뉴). 고정 탭과
 //     «닫으면 다른 일이 생기는 탭»(붙은 앱 = 떼기)은 한꺼번에 닫기에서 빠진다.
 //  ③ placeKey · dragSlot · dropSlot — 끌어 옮기기. 고정 탭은 고정 탭끼리, 나머지는 고정 탭 뒤에서만(크롬).
-//  ④ planTabs — 폭. 들어가면 이름을 다 편다 → 모자라면 **긴 이름부터** 줄인다 → 그래도 모자라면 켜진 탭만 이름을 남기고
+//  ④ planTabs — 폭. 들어가면 이름을 다 편다 → 모자라면 **긴 이름부터** 줄인다 → 그래도 모자라면 선택 탭까지 정사각 아이콘으로 바꾸고
 //     아이콘으로 접는다 → 그래도 넘치면 가로로 미끄러진다(⌄ 목록이 나머지를 말한다).
 //  ⑤ pushClosed · popClosed — 닫은 탭 다시 열기. 한꺼번에 닫은 것은 한꺼번에 되살린다(크롬).
 //  ⑥ touchRecent — 최근에 본 순서(독이 «최근에 쓴 것» 을 보여 줄 때 쓴다 — 닫은 뒤 켤 탭은 2026-12-06 부터 이것을 안 본다).
@@ -162,8 +162,10 @@ export interface Metrics {
   activeMin: number;
   /** 자리가 넉넉해도 늘 접는다 — 켜진 탭만 펴고 나머지는 icon 폭(#5577 독 아래 줄 «다른 탭은 늘 이름만»). 없으면 넉넉할 땐 편다. */
   nameOnly?: boolean;
+  /** 이름이 더는 읽히지 않을 때 모든 탭에 쓸 정사각 아이콘 크기. */
+  squareSize?: number;
 }
-export const TAB_METRICS: Metrics = { icon: 34, minLabel: 64, max: 184, activeMax: 220, activeMin: 120 };
+export const TAB_METRICS: Metrics = { icon: 34, minLabel: 64, max: 184, activeMax: 220, activeMin: 120, squareSize: 34 };
 /** #5319 독 아래 파일 탭 줄(3안 · 15px · 40px) — 한 줄.
  *  #5577 원준 2026-12-11 «그 탭에 제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → 크롬처럼 나눠 줄였더니(상한 176/216 ·
  *   바닥 112 · 붐비면 이름만) 2026-12-12 «여전히 너무 긴데» → 고른 안 «다른 탭은 늘 이름만»:
@@ -172,7 +174,13 @@ export const TAB_METRICS: Metrics = { icon: 34, minLabel: 64, max: 184, activeMa
  *     선택할수가 없음») — 구별하는 것은 이름이다. 그래서 «icon» 치수가 이 줄에선 «이름만 남은 탭» 의 폭이다(셸 CSS 42-v2-dock).
  *   · 켜진 탭만 아이콘 · 이름 · × — 216 까지. 줄이 넘치면 136 까지만 양보하고 그 너머는 옆으로 미끄러진다(끝 흐림 · [n ▾] 목록).
  *   · 온전한 이름은 마우스를 올리면(툴팁) 본다. minLabel · max 는 nameOnly 라 쓰이지 않는다(icon 과 같게 둔다). */
-export const SUB_TAB_METRICS: Metrics = { icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true };
+export const SUB_TAB_METRICS: Metrics = { icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 };
+/** 앱을 여는 것과 별개로, 현재 앱 안에서 새로 고를 수 있는 탭의 종류. */
+export function newTabPart(app: string, hasProject: boolean): 'files' | 'knowledge' | 'web' | 'sessfiles' | null {
+  if (app === 'files') return hasProject ? 'files' : 'sessfiles';
+  if (app === 'knowledge') return hasProject ? 'knowledge' : null;
+  return app === 'web' || app === 'sessfiles' ? app : null;
+}
 /**
  * 탭을 «보이게» 할 때 어느 칸에서 켜나 — **닫힌 아래 칸(터미널 밑)은 펼치지 않는다**, 곁칸으로 옮겨 켠다.
  *  원준(2026-10-01): «타임라인 쟨 왜 터미널 밑에서 갑자기 앱이 튀어나와. 밑에서 나오는거 없게해줘» — 옛 기본 배치가 타임라인을
@@ -316,8 +324,10 @@ export function fitName(full: string, px: number, measure: (s: string) => number
   return chars.slice(0, n).join('') + '…';
 }
 export interface Plan {
-  /** full = 이름을 다 폈다 · shrink = 긴 이름부터 줄였다 · icons = 켜진 탭만 이름, 나머지는 아이콘(독 아래 줄에선 «아이콘 없이 이름만» — SUB_TAB_METRICS). */
+  /** full = 이름을 다 폈다 · shrink = 긴 이름부터 줄였다 · icons = 접힌 표시. iconOnly면 선택 탭도 정사각 아이콘이다. */
   mode: 'full' | 'shrink' | 'icons';
+  /** 선택 탭도 이름 없이 같은 크기의 아이콘으로 표시한다. */
+  iconOnly?: boolean;
   widths: number[];
   /** 그래도 줄보다 길다 — 가로로 미끄러지고 ⌄ 목록이 나머지를 말한다. */
   overflow: boolean;
@@ -326,7 +336,7 @@ const sum = (a: readonly number[]): number => a.reduce((s, x) => s + x, 0);
 
 /**
  * 줄 폭 avail 안에 탭들을 앉힌다.
- *  · 켜진 탭은 이름을 끝까지 지킨다(지금 보는 것이 무엇인지는 접혀도 남아야 한다 — 종전 규칙 그대로).
+ *  · 이름을 읽을 폭이 있으면 선택 탭의 이름을 지킨다. 밀집 상태에서는 선택 탭도 같은 정사각 아이콘으로 표시한다.
  *  · 줄일 때는 **물높이** 방식: 가장 긴 이름부터 같은 폭으로 깎는다. 짧은 이름(앱·지식)은 긴 파일 이름 때문에 잘리지 않는다.
  */
 export function planTabs(tabs: readonly TabIn[], avail: number, m: Metrics = TAB_METRICS): Plan {
@@ -357,10 +367,14 @@ export function planTabs(tabs: readonly TabIn[], avail: number, m: Metrics = TAB
   }
 
   //  접는다(nameOnly 면 늘 여기) — 켜진 탭만 이름을 남긴다. 그래도 넘치면 켜진 탭도 activeMin 까지는 양보하고(이름이 읽히는 폭), 그 너머는
-  //   줄이 미끄러진다(켜진 탭은 늘 보이는 자리로 끌려온다 — paintPane). «한…» 처럼 이름을 잃는 것보다 줄이 미는 편이 낫다(실측).
+  //   squareSize가 있으면 이보다 더 줄이지 않고 모든 탭을 정사각 아이콘으로 바꾼다. 넘치면 줄 안에서 스크롤한다.
   const out = tabs.map((t, i) => (t.active && !t.pinned ? w[i] : m.icon));
   const ai = tabs.findIndex((t) => t.active && !t.pinned);
   if (ai >= 0 && sum(out) > avail) out[ai] = Math.max(Math.min(w[ai], m.activeMin), Math.floor(avail - (sum(out) - out[ai])));
+  if (m.squareSize && tabs.length > 1 && (!m.nameOnly || sum(out) > avail + 0.5)) {
+    const widths = tabs.map(() => m.squareSize!);
+    return { mode: 'icons', widths, overflow: sum(widths) > avail + 0.5, iconOnly: true };
+  }
   return { mode: 'icons', widths: out, overflow: sum(out) > avail + 0.5 };
 }
 

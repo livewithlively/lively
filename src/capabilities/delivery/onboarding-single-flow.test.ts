@@ -251,7 +251,9 @@ await t("P4 올리기 줄 — 자료로 안 만든 것의 수와 «파일은 그
 
 await t("P5 배선 — 띠 시작·이어 보기 · 리브 즉시 판정 · 리브보다 먼저 정리하지 않기", () => {
   const fin = HUB.slice(HUB.indexOf("async function finishOnce("), HUB.indexOf("wBtn.onclick = "));
-  assert.match(fin, /if \(up\.uploaded\) startSetupWatch\(\);/, "★ 처음 설정을 파일과 함께 끝냈는데 띠가 안 이어진다");
+  assert.match(fin, /await markSetupDone\(\);/, "띠의 끝내기가 완료를 남기지 않는다");
+  const done = HUB.slice(HUB.indexOf("async function markSetupDone("), HUB.indexOf("function renderConnectHub("));
+  assert.match(done, /if \(up\.uploaded\) startSetupWatch\(\);/, "★ 처음 설정을 파일과 함께 끝냈는데 띠가 안 이어진다");
   const MAIN = code(readFileSync(new URL("../../../web/v2/main.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
   assert.match(MAIN, /if \(!EMBEDDED\) resumeSetupWatch\(\);/, "새로고침하면 띠가 끊긴다");
   const APPLY_ALL = WELCOME.slice(WELCOME.indexOf('restRead("me_welcome_apply"'));

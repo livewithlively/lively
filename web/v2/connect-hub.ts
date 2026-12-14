@@ -25,7 +25,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { directConnect, rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, appOpenUrl, connectWay, dataKindOf, directAnswer, directBackLate, directOpenUrl, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directOpenUrl, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -340,6 +340,22 @@ function firstRunOf(onb: boolean): boolean {
   if (onboardingDone()) return false;
   const me = state.me as { welcome_pending?: boolean } | null | undefined;
   return !!me && me.welcome_pending === true;
+}
+
+/**
+ * 처음 설정을 «마쳤다» 로 남긴다 — 띠의 [나중에 할게요] · [홈으로] 와 홈 카드의 [닫기] 가 같이 쓴다(#6207).
+ *  저장에 실패하면 던진다(부른 쪽이 화면을 그대로 둔다). 화면 이동은 부른 쪽이 정한다.
+ */
+export async function markSetupDone(): Promise<void> {
+  const w: any = await api('/api/ui/me/welcome').catch(() => null);
+  const up = laterUpload(hubUploadNow(), readGateUpload(readPrior(w?.progress)?.state));
+  await api('/api/ui/me/welcome', { method: 'POST', body: JSON.stringify(hubFinishBody(up)) });
+  try { localStorage.setItem(OB_DONE_KEY, '1'); } catch (_) { /* 사파리 프라이빗 */ }
+  try { if (state.me) { (state.me as { welcome_pending?: boolean }).welcome_pending = false; (state.me as { first_run?: boolean }).first_run = false; (state.me as { welcome_done?: boolean }).welcome_done = true; } } catch (_) { /* 비치명 */ }
+  if (up.uploaded) startSetupWatch();
+  skipShareGuideAuto();
+  //  옛 안내 카드와 자동 영상이 다음 접속에 뜨지 않게 두 표식을 함께 남긴다.
+  await api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ share_guide_seen: true, welcome_film_seen: true }) }).catch(() => null);
 }
 
 export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
@@ -1030,13 +1046,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const named = allTiles().find((t) => t.pane === want && t.key === detailRow) || null;
     const first = named || allTiles().find((t) => t.pane === want) || null;
     const linked = !!first && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
+    //  (#5999) 상세의 [ChatGPT 로 연결] — 앱을 정하지 않은 일감처럼 도우미에게 말로 맡긴다(차례 칸으로 올리지 않는다). 차례 칸은 «그 앱이 연결됐나»
+    //   로 끝을 재는데, ChatGPT 길은 이미 다른 길로 이어진 앱에도 있고(그 칸은 올리자마자 끝난 것이 된다) 이어도 앱 칸의 연결 여부를 바꾸지 않는다.
+    //   앱 안에서만(맡길 세션이 있을 때) 준다 — 웹에서는 상세의 직접 여는 링크가 남는다. AI 가 없으면 begin 이 AI 계정부터 연결하게 한다.
+    const aiVia = first && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && drive
+      ? (provider: 'chatgpt'): void => { closeDetail(); void begin(null, connectSayVia(first.label, provider)); } : null;
     //  연결된 앱 — 옛 상세 위에 «지금» 한 칸(모으는 곳 · 마지막으로 가져온 때 · 말로 범위 바꾸기 · 다시 로그인)을 얹는다.
     if (linked) {
       const now = el('div', { class: 'cnh-pg-now' }) as HTMLElement;
       const rest = el('div') as HTMLElement;
       box.append(now, rest);
       appDrawer(now, first!);
-      void renderConnectApp(rest, want, { ai: null }).then(() => {
+      void renderConnectApp(rest, want, { ai: null, aiVia }).then(() => {
         //  옛 상세의 머리(로고 · 이름)를 «지금» 칸 위로 올린다 — 이름이 두 번 서지 않게 «지금» 칸의 머리는 걷는다.
         const h = rest.querySelector('.cn-head');
         if (h && box.isConnected) { now.querySelector('.cnh-d-h')?.remove(); box.insertBefore(h, now); }
@@ -1051,7 +1072,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         void begin(!named && dk ? { ...now, label: DATA_GROUP_LABEL[dk] } : now);
       } } : null;
     box.dataset.way = ai ? 'ai' : 'manual';   // 어느 길로 연 상세인가 — AI 에게 맡김 · 사람이 직접(시험 · 진단이 읽는다)
-    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, { ai }));
+    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, { ai, aiVia }));
   }
   /** 연결된 앱의 서랍. 모으는 곳은 수집 단위(/api/ui/collect/units)에서 센다 — 못 읽으면 그 줄만 비운다. */
   function appDrawer(box: HTMLElement, t: HubTile): void {
@@ -1833,18 +1854,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!later) { await celebrate(); if (gone) return; }
     busy = true; wBtn.disabled = true; wBtn.textContent = HUB_COPY.starting;
     try {
-      const w: any = await api('/api/ui/me/welcome').catch(() => null);
-      const up = laterUpload(hubUploadNow(), readGateUpload(readPrior(w?.progress)?.state));
-      await api('/api/ui/me/welcome', { method: 'POST', body: JSON.stringify(hubFinishBody(up)) });
-      try { localStorage.setItem(OB_DONE_KEY, '1'); } catch (_) { /* 사파리 프라이빗 */ }
-      try { if (state.me) { (state.me as { welcome_pending?: boolean }).welcome_pending = false; (state.me as { first_run?: boolean }).first_run = false; (state.me as { welcome_done?: boolean }).welcome_done = true; } } catch (_) { /* 비치명 */ }
-      if (up.uploaded) startSetupWatch();
+      await markSetupDone();
       firstRun = false;
       opts.onFirstRun?.();
       //  가져오는 중인 차례는 그대로 둔다 — 처음 설정이 끝나도 가져오기는 이어진다(맨 위 한 줄이 남는다).
-      skipShareGuideAuto();
-      //  옛 안내 카드와 자동 영상이 다음 접속에 뜨지 않게 두 표식을 함께 남긴다.
-      await api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ share_guide_seen: true, welcome_film_seen: true }) }).catch(() => null);
       opts.onDone?.();
       location.hash = '#/';
     } catch (e: any) {

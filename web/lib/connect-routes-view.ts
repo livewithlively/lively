@@ -7,14 +7,22 @@
 //
 //  ⚠ 이 파일은 DOM 을 모른다 — 말만 정한다(그래서 scripts/connect-routes-view.test.mjs 가 표를 돈다).
 import { appLabel } from './claude-connectors.js';
+import { AI_BRAND } from './ai-logos.js';
 
 export type RouteKind = 'app' | 'ai' | 'token';
 export type RouteState =
   | 'collecting' | 'set_scope' | 'connect' | 'register' | 'ask_admin' | 'preparing'
   | 'connected' | 'reconnect' | 'off';
 
-/** stalled — (#5040) collecting 인데 자동 수집이 연속 실패로 멈췄다(서버 org/connect-routes.ts). «모으는 중» 이라 말하지 않는다. */
-export interface RouteIn { kind: RouteKind; state: RouteState; ai_app?: string; needs?: 'claude_login'; off_reason?: 'blocked' | 'unknown'; stalled?: true }
+/**
+ * stalled — (#5040) collecting 인데 자동 수집이 연속 실패로 멈췄다(서버 org/connect-routes.ts). «모으는 중» 이라 말하지 않는다.
+ * provider — (#5999) ai 길의 제공자. 없으면 Claude · 'chatgpt' 면 구성원 ChatGPT 계정에 연결해 둔 앱의 길(켜진 워크스페이스에서만 온다).
+ * ai_connect_url — (ChatGPT 길) ChatGPT 웹에서 그 앱을 붙이는 화면 주소(서버가 준 것만 연다 · 없을 수 있다).
+ */
+export interface RouteIn {
+  kind: RouteKind; state: RouteState; ai_app?: string; provider?: 'chatgpt'; needs?: 'claude_login' | 'chatgpt_login';
+  off_reason?: 'blocked' | 'unknown'; stalled?: true; ai_connect_url?: string;
+}
 
 export interface RegistrationIn {
   who: string; minutes: number; what: string;
@@ -54,6 +62,35 @@ export interface RowView {
 
 export const ROUTE_NAME: Readonly<Record<RouteKind, string>> = { app: '라이블리 앱', ai: 'Claude 커넥터', token: '개인 토큰' };
 
+/** (#5999) ChatGPT 길인가 — ai 길이고 제공자가 chatgpt. Claude 길은 제공자 칸이 없다. */
+export function isChatgptRoute(r: { kind: string; provider?: string | null } | null | undefined): boolean {
+  return !!r && r.kind === 'ai' && r.provider === 'chatgpt';
+}
+/** 그 길의 AI 이름 — 사람이 아는 이름(Claude · ChatGPT). 실행 프로그램 이름(Codex)을 화면에 내지 않는다. */
+export function aiBrand(r: { kind: string; provider?: string | null }): string {
+  return isChatgptRoute(r) ? AI_BRAND.codex! : AI_BRAND.claude!;
+}
+/** 길 이름 — 칸 머리 · 막힌 길 한 마디에 쓴다. ChatGPT 는 연결한 것을 «앱» 이라 부른다(Claude 는 «커넥터»). */
+export function routeName(r: Pick<RouteIn, 'kind' | 'provider'>): string {
+  return isChatgptRoute(r) ? `${aiBrand(r)} 앱` : ROUTE_NAME[r.kind];
+}
+/**
+ * (#5999) 이 길로 **지금 자료를 모을 수 있나.** ChatGPT 길은 아직 아니다 — ChatGPT 에 연결해 둔 앱을 읽어 오는 실행이 없다(연결까지만).
+ *  화면이 «연결됨» 을 «모으는 중» 처럼 말하지 않게 하는 잣대 하나다: 칸의 «준비 중» 한 줄(routeSoonNote) · 가져오기 칸의 «연결을 마쳤나»
+ *  (connect-hub-view appLinked)가 같은 값을 본다. 모으는 실행이 놓이는 판에서 이 함수 하나를 고친다.
+ */
+export function routeCollects(r: { kind: string; provider?: string | null }): boolean {
+  return !isChatgptRoute(r);
+}
+/** (#5999) 아직 모으지 못하는 길의 한 줄 — 연결은 지금 해 둘 수 있다는 것과, 해 두어도 수집이 시작되지 않는다는 것. 모을 수 있는 길 · 꺼진 길은 null. */
+export function routeSoonNote(r: RouteIn): string | null {
+  if (routeCollects(r) || r.state === 'off') return null;
+  const ai = aiBrand(r);
+  return r.state === 'connected'
+    ? `${ai} 로 모으기는 준비 중이에요 — 연결은 돼 있고, 수집은 아직 시작되지 않아요.`
+    : `${ai} 로 모으기는 준비 중이에요 — 연결은 지금 해 둘 수 있어요.`;
+}
+
 /** Claude 길이 모으는 커넥터의 이름 — 구글의 Claude 길은 «Gmail» 이다(드라이브가 아니다). */
 function aiName(r: RouteIn, label: string): string {
   return r.ai_app ? appLabel(r.ai_app, label) : label;
@@ -63,7 +100,7 @@ function aiName(r: RouteIn, label: string): string {
 export function blockedWord(r: RouteIn, appReady: boolean | null): string | null {
   if (r.kind === 'app' && r.state === 'preparing') return '라이블리 앱은 라이블리가 준비하고 있어요';
   if (r.kind === 'app' && r.state === 'ask_admin') return appReady === false ? '라이블리 앱은 관리자가 먼저 등록해야 해요' : '라이블리 앱은 관리자가 수집을 켜야 해요';
-  if (r.kind === 'ai' && r.state === 'off') return r.off_reason === 'unknown' ? 'Claude 커넥터는 지금 확인하지 못했어요' : 'Claude 커넥터는 이 워크스페이스에서 쓰지 않아요';
+  if (r.kind === 'ai' && r.state === 'off') return r.off_reason === 'unknown' ? `${routeName(r)}${isChatgptRoute(r) ? '은' : '는'} 지금 확인하지 못했어요` : `${routeName(r)}${isChatgptRoute(r) ? '은' : '는'} 이 워크스페이스에서 쓰지 않아요`;
   if (r.state === 'ask_admin') return `${ROUTE_NAME[r.kind]}은 관리자가 수집을 켜야 해요`;
   return null;
 }
@@ -79,6 +116,8 @@ export function rowView(a: ConnectAppIn): RowView {
     .map((j) => routes[j]).filter((x): x is RouteIn => !!x)
     .map((x) => blockedWord(x, a.app_ready)).filter((x): x is string => !!x)
     .join(' · ') || null;
+  //  (#5999) ChatGPT 길 — 지금은 권하는 길이 되지 않아(서버 decideRoutes) 목록 줄에 서지 않지만, 서더라도 «모을 수 있다» 고 말하지 않는다.
+  if (isChatgptRoute(r)) return { blockedNote, ...chatgptRowView(r) };
   const name = ROUTE_NAME[r.kind];
   switch (r.state) {
     case 'collecting':
@@ -109,6 +148,20 @@ export function rowView(a: ConnectAppIn): RowView {
   }
 }
 
+/** (#5999) ChatGPT 길의 목록 한 줄 — Claude 길과 같은 자리의 말을 ChatGPT 이름으로. 모으지 못하는 동안에는 «모으기는 준비 중» 을 붙인다. */
+function chatgptRowView(r: RouteIn): Omit<RowView, 'blockedNote'> {
+  const ai = aiBrand(r);
+  const soon = routeCollects(r) ? '' : ' — 모으기는 준비 중이에요';
+  switch (r.state) {
+    case 'connected': return { word: `${ai} 로 연결됨${soon}`, button: null, bucket: 'on' };
+    case 'reconnect': return { word: `${ai} — 다시 로그인이 필요해요`, button: '다시 연결', bucket: 'half' };
+    case 'off': return { word: r.off_reason === 'unknown' ? '지금 확인하지 못했어요 — 잠시 뒤 다시 열어 주세요' : '이 워크스페이스는 이 길을 쓰지 않아요', button: null, bucket: 'soon' };
+    default:
+      if (r.needs === 'chatgpt_login') return { word: `${ai} 로그인부터 하면 연결할 수 있어요`, button: `${ai} 로그인`, bucket: 'off' };
+      return { word: `${ai} 에 앱을 연결해 둘 수 있어요${soon}`, button: `${ai} 로 연결`, bucket: 'off' };
+  }
+}
+
 /** 연결이 사람이 아니라 그 앱의 워크스페이스 단위인 앱 — 한 사람이 연결하면 다 같이 모은다(노션: 동의 화면에서 고른 페이지가 범위). */
 const WORKSPACE_LINKED: ReadonlySet<string> = new Set(['notion']);
 
@@ -123,6 +176,7 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
       ? `${label}의 공식 연결이에요. 한 사람이 연결하면 워크스페이스가 함께 모아요.`
       : `${label}의 공식 연결이에요. 내 계정으로 한 번 허용하면 내가 볼 수 있는 것을 모아요. 다른 구성원도 각자 연결하면 그 사람이 보는 것까지 모여요.`;
   }
+  if (isChatgptRoute(r)) return `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.`;
   if (r.kind === 'ai') return `내가 Claude 에 연결해 둔 ${aiName(r, label)} 커넥터로 모아요. 내가 볼 수 있는 것만 모아요.`;
   return `${label}에서 만든 토큰으로 연결해요. 그 토큰이 볼 수 있는 것을 모아요.`;
 }
@@ -150,6 +204,7 @@ export function routeLinked(r: Pick<RouteIn, 'state'> | null | undefined): boole
 /** 상세의 길 칸 — 지금 상태 한 마디. */
 export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_ready' | 'registration'>): string {
   const L = a.label;
+  if (isChatgptRoute(r)) return chatgptStateText(r, L);
   switch (r.state) {
     case 'collecting': return r.stalled ? '자동 수집이 멈췄어요 — 같은 실패가 이어져 자동으로 껐어요.' : '모으고 있어요.';
     case 'connected': return `Claude 에 ${aiName(r, L)} 커넥터가 연결돼 있어요.`;
@@ -169,6 +224,49 @@ export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_
       return r.kind === 'app' && a.app_ready === false ? '관리자가 먼저 앱을 등록해야 해요.' : '연결은 됐어요. 수집을 켜는 건 관리자가 해요.';
     case 'preparing': return '라이블리가 준비하고 있어요. 준비를 마치면 여기서 바로 연결할 수 있어요.';
     case 'off': return r.off_reason === 'unknown' ? '이 길의 설정을 지금 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.' : '이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않아요.';
+  }
+}
+
+/** (#5999) ChatGPT 길 칸의 상태 한 마디 — 연결 사실만 말한다(«모으기는 준비 중» 은 routeSoonNote 가 따로 한 줄). */
+function chatgptStateText(r: RouteIn, label: string): string {
+  const ai = aiBrand(r), app = aiName(r, label);
+  switch (r.state) {
+    case 'connected': return `${ai} 에 ${app} 앱이 연결돼 있어요.`;
+    case 'reconnect': return `${ai} 에서 ${app} 앱에 다시 로그인해야 해요.`;
+    case 'off': return r.off_reason === 'unknown' ? '이 길의 설정을 지금 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.' : '이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않아요.';
+    default:
+      return r.needs === 'chatgpt_login'
+        ? `먼저 라이블리에 ${ai} 로그인이 필요해요 — 라이블리가 그 로그인으로 ${ai} 에 연결된 앱을 읽어요.`
+        : `${ai} 에서 ${app} 앱을 연결하면 여기서 보여요.`;
+  }
+}
+
+/**
+ * (#5999) ChatGPT 앱 확인이 실패한 사유 → 사람 말(서버 member_ai_connectors_refresh {provider:'chatgpt'} 의 record.scan.error).
+ *  Claude 쪽 말(lib/claude-connectors scanErrorText)과 사유 코드가 다르다 — ChatGPT 로그인이 아닌 로그인 · 워크스페이스가 앱을 막음.
+ *  모르는 사유는 뭉뚱그린다(내부 코드를 그대로 보이지 않는다).
+ */
+export function chatgptScanErrorText(error: string | null | undefined): string {
+  switch (String(error || '')) {
+    case 'not-logged-in': return 'ChatGPT 에 로그인돼 있지 않아요 — AI 계정에서 ChatGPT 로그인을 해 주세요.';
+    case 'not-chatgpt-login': case 'api-key-login': return 'ChatGPT 계정이 아니라 API 키로 로그인돼 있어 연결한 앱이 보이지 않아요.';
+    case 'login-expired': return 'ChatGPT 로그인이 만료됐어요 — AI 계정에서 다시 로그인해 주세요.';
+    case 'external-policy': return '그 ChatGPT 워크스페이스가 앱 사용을 막아 두었어요 — ChatGPT 워크스페이스 관리자에게 물어봐 주세요.';
+    case 'no-cli': return '이 자리에 ChatGPT 를 확인할 프로그램이 없어요.';
+    case 'timeout': return '확인하는 데 시간이 너무 오래 걸렸어요.';
+    case 'unconfirmed-empty': return '연결해 둔 앱이 한 번에 모두 보이지 않았어요. 로그인이 풀렸을 수도 있어 한 번 더 확인하면 반영합니다.';
+    default: return '확인하지 못했어요.';
+  }
+}
+/** (#5999) 확인을 건너뛴 사유(skipped) → 사람 말. 건너뛰지 않았거나 모르는 값이면 null. */
+export function chatgptSkipText(skipped: string | null | undefined): string | null {
+  switch (String(skipped || '')) {
+    case 'switch-off': return '이 워크스페이스는 아직 ChatGPT 길을 쓰지 않아요.';
+    case 'shared-home': return '이 자리는 여럿이 함께 쓰는 자리라 ChatGPT 연결이 누구 것인지 알 수 없어요 — 확인하지 않았어요.';
+    case 'policy-off': return '이 워크스페이스는 구성원이 AI 계정에 연결한 앱을 쓰지 않아요(관리자 설정).';
+    case 'policy-unknown': return '이 길의 설정을 지금 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+    case 'recent': return '방금 확인한 값이에요. 잠시 뒤 다시 눌러 주세요.';
+    default: return null;
   }
 }
 

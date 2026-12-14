@@ -20,6 +20,8 @@ export interface DrawerItem {
   ic: () => SVGElement;
   /** 이미 이 칸에 열려 있다 — 고르면 «하나 더». */
   more?: boolean;
+  /** 이미 열린 단일 앱 — 새로 만들지 않고 그 앱으로 이동한다. */
+  opened?: boolean;
   /** 지금은 고를 수 없다(세션이 없을 때의 «붙이기» 등) — 흐리게 서고, 키보드 · Enter 가 건너뛴다. */
   off?: boolean;
   pick: () => void;
@@ -50,6 +52,12 @@ export function openAppDrawer(anchor: HTMLElement, o: DrawerOpts): DrawerHandle 
       pnIcon(f.icon, 'pn-i sm' + (f.flip ? ' pn-adraw-flip' : '')), el('span', { text: f.label })))) : null;
   const panel = el('div', { class: 'pn-adraw', role: 'dialog', 'aria-label': o.label },
     el('div', { class: 'pn-dock-more-h' }, pnIcon('search', 'pn-i sm'), input), body, desc, foot) as HTMLElement;
+
+  panel.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || e.isComposing) return;
+    e.preventDefault(); e.stopPropagation(); close();
+    if (anchor.isConnected) anchor.focus({ preventScroll: true });
+  });
 
   let shown: DrawerItem[] = [];      // 지금 보이는 고를 수 있는 타일(묶음 순서대로) — Enter · 화살표 · 설명의 차례
   let tiles: HTMLElement[] = [];
@@ -82,7 +90,7 @@ export function openAppDrawer(anchor: HTMLElement, o: DrawerOpts): DrawerHandle 
       const list = q ? sec.items.filter((a) => appMatches(key(a), q)).sort((a, b) => appRank(key(a), q) - appRank(key(b), q)) : sec.items;
       if (!list.length) return;
       const btns = list.map((it) => {
-        const b = el('button', { class: 'pn-dock-tile' + (it.more ? ' run' : ''), type: 'button', role: 'option', tabindex: '-1', disabled: !!it.off,
+        const b = el('button', { class: 'pn-dock-tile' + (it.more || it.opened ? ' run' : ''), type: 'button', role: 'option', tabindex: '-1', disabled: !!it.off,
           id: `pn-adraw-${si}-${it.id}`, 'data-id': it.id, title: it.off ? it.hint : null, 'aria-label': it.more ? `${it.name} 하나 더` : it.name },
           el('span', { class: 'pn-dock-tile-ic' }, it.ic()),
           el('span', { class: 'pn-dock-tile-n', text: it.name }),
@@ -135,6 +143,17 @@ export function openAppDrawer(anchor: HTMLElement, o: DrawerOpts): DrawerHandle 
   return {
     close,
     //  늦게 온 묶음(«이 세션에 붙이기» 의 설치 앱 목록) — 닫힌 뒤면 아무 일 없음. 검색어 · 초점은 그대로 둔다.
-    setSection: (i: number, s: DrawerSec): void => { if (closed || !secs[i]) return; secs[i] = s; const f = document.activeElement === input; draw(); if (f) input.focus({ preventScroll: true }); },
+    setSection: (i: number, s: DrawerSec): void => {
+      if (closed || !panel.isConnected || !secs[i]) return;
+      const active = document.activeElement as HTMLElement | null;
+      const tileId = active && body.contains(active) ? active.id : null;
+      const inPanel = !!active && panel.contains(active);
+      secs[i] = s;
+      draw();
+      if (tileId) {
+        const next = tiles.find((t) => t.id === tileId) || input;
+        next.focus({ preventScroll: true });
+      } else if (inPanel && active === input) input.focus({ preventScroll: true });
+    },
   };
 }

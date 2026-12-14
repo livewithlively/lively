@@ -229,11 +229,9 @@ export async function maybeShowShareGuide(): Promise<void> {
   if (autoSkipped) return; // 프로필을 읽는 사이 처음 설정을 마쳤다면 오래된 안내를 띄우지 않는다.
   if (!p?.share_guide_seen_at) { openShareGuide(); return; }
   //  안내 카드는 이미 확인했다 — 처음 설정의 인사 장면에서 넘긴 사람이면 온보딩 영상(기초)을 창으로 한 번 띄운다(welcomeFilmAutoDue).
-  if (welcomeFilmAutoDue(p, location.hash)) { markWelcomeFilmSeen(); openWelcomeFilm(WELCOME_FILM, FIRST_FILM_HEAD); }
+  if (welcomeFilmAutoDue(p, location.hash)) { markWelcomeFilmSeen(); openWelcomeFilm(WELCOME_FILM, { first: true }); }
 }
 
-/** 처음 뜨는 영상 창의 머리말 — 무엇인지와, 닫아도 다시 볼 곳이 있다는 것. */
-export const FIRST_FILM_HEAD = { title: '라이블리 화면은 이렇게 생겼어요', note: '1분 40초 · 소리 없음 · 닫아도 [사용 가이드]에서 다시 볼 수 있어요' };
 /** 영상 창을 띄웠다(서버 표식) — 자동으로 뜨는 것은 한 번이다. */
 export function markWelcomeFilmSeen(): void {
   void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ welcome_film_seen: true }) }).catch(() => { /* 비치명 */ });

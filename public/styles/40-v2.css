@@ -467,10 +467,9 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 /*  홈 — 시키는 칸 아래 최근에 연 앱 한 줄(#1954). 전체는 [모든 앱]이 런치패드로 연다. */
 /* 처음 설정 이어서 하기(#2171·#6207) — 시키는 칸 아래 카드 하나. 홈의 첫 문장은 «무엇을 할까요?» 이므로 면은 조용하게 두고,
    남은 일은 [가져오기] 처음 설정 띠와 같은 세 걸음으로 보인다. 표는 라이블리 점(앱 아이콘과 같은 형태). */
-.v2-home-resume { display: flex; align-items: center; gap: 14px; margin-top: 14px; padding: 14px 14px 14px 18px; border: 1px solid var(--line);
+.v2-home-resume { position: relative; display: flex; align-items: center; gap: 14px; margin-top: 14px; padding: 14px 14px 14px 18px; border: 1px solid var(--line);
   border-radius: 16px; background: var(--surface); text-decoration: none; color: inherit; text-align: left; }
 .v2-home-resume:hover { border-color: var(--muted-3-line); }
-.v2-home-resume:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .v2-resume-mark { flex: none; width: 10px; height: 10px; margin: 0 4px; border-radius: 50%; background: var(--mint);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--mint) 26%, transparent), 0 0 0 8px color-mix(in srgb, var(--mint) 10%, transparent); }
 .v2-resume-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1 1 auto; }
@@ -484,12 +483,22 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-resume-step[data-state="cur"] { color: var(--ink); font-weight: 600; }
 .v2-resume-step[data-state="cur"] i { background: var(--blue-fill); color: #fff; }
 .v2-resume-step[data-state="done"] i { background: var(--mint-fill); color: #fff; }
-.v2-resume-go { flex: none; padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: 12.5px; font-weight: 650; color: var(--ink); }
+.v2-resume-acts { flex: none; display: flex; align-items: center; gap: 6px; }
+.v2-resume-go { padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: 12.5px; font-weight: 650; color: var(--ink); text-decoration: none; }
 .v2-home-resume:hover .v2-resume-go { background: var(--bg-tint); }
+/* 카드 어디를 눌러도 «이어서 하기» — 링크의 면을 카드 전체로 늘린다. [닫기] 는 그 위에 선다. */
+.v2-resume-go::after { content: ''; position: absolute; inset: 0; border-radius: 16px; }
+.v2-resume-go:focus-visible { outline: none; }
+.v2-resume-go:focus-visible::after { outline: 2px solid var(--blue); outline-offset: 2px; }
+.v2-resume-close { position: relative; z-index: 1; padding: 7px 10px; border: 0; border-radius: 9px; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.v2-resume-close:hover { background: var(--bg-tint); color: var(--ink); }
+.v2-resume-close:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (max-width: 560px) {
   .v2-home-resume { flex-wrap: wrap; row-gap: 12px; }
   .v2-resume-body { flex-basis: calc(100% - 44px); }
-  .v2-resume-go { flex: 1 1 100%; text-align: center; padding: 10px 12px; }
+  .v2-resume-acts { flex: 1 1 100%; justify-content: flex-end; }
+  .v2-resume-go { flex: 1 1 auto; order: 2; text-align: center; padding: 10px 12px; }
+  .v2-resume-close { padding: 10px 14px; }
 }
 
 .v2-home-apps { margin-top: 26px; }

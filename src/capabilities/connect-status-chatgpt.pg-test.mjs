@@ -1,0 +1,117 @@
+// #5999 가져오기의 ChatGPT 길 — org_connect_status 가 «출시 스위치 → 내 chatgpt 기록 → 길» 을 실제로 잇는지. **실제 Postgres 필요**
+//  (기본 npm test 체인 밖). CI 의 pg 잡에서, 또는 로컬에서 수동 실행:
+//    npm run build && ITEMS_DATABASE_URL=postgres://… node src/capabilities/connect-status-chatgpt.pg-test.mjs
+//
+// 왜 이 계층인가: 유닛(connect-routes.test · connect-status.test)은 판정 함수에 사실을 손으로 넣는다. «스위치가 꺼진 워크스페이스는
+//  chatgpt 기록이 있어도 길이 안 나간다» · «켜지면 그 사람의 chatgpt 기록(Claude 기록이 아니라)이 길의 상태가 된다» 는 핸들러가
+//  스위치 칸과 기록 표를 실제로 읽어야 보인다 — 배선이 빠지면 유닛은 초록인 채로 길이 영영 안 나가거나, 꺼진 곳에 나간다.
+//
+//  사양 행(스위치 × 내 chatgpt 기록 → 구글의 길):
+//   P1 스위치 NULL(기본) · chatgpt 기록에 Gmail connected  → ChatGPT 길 없음(꺼진 동안은 없는 것) · 응답에 chatgpt 글자가 없다
+//   P2 스위치 true · 기록 없음                              → 구글 맨 뒤에 ai/chatgpt «connect» + 화면 주소 · 다른 앱에는 없다
+//   P3 스위치 true · Gmail connected                        → «connected»(모으는 중이 아니다) · Claude 기록은 ChatGPT 길을 바꾸지 않는다
+//   P4 스위치 true · 마지막 확인이 not-logged-in            → needs chatgpt_login
+//   P5 스위치 true 여도 앞 길 · 권하는 길 · 다른 앱은 스위치가 꺼졌을 때와 같다
+//   P6 스위치 false(명시)                                   → 길 없음
+//   P7 남의 chatgpt 기록은 내 길의 상태가 되지 않는다
+//   P8 ChatGPT 에만 연결된 사람(Claude 는 연결 전)                → 권하는 길은 스위치가 꺼졌을 때와 같다(ChatGPT 길을 권하지 않는다)
+for (const k of ["LIVELY_TENANT_HEADER_SECRET", "GOOGLE_OAUTH_RELAY_URL", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "SLACK_OAUTH_RELAY_URL", "NOTION_OAUTH_RELAY_URL"]) delete process.env[k];
+
+const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
+const { itemsPool } = await import(`${DIST}/db/client.js`);
+const { registry } = await import(`${DIST}/capabilities/index.js`);
+const st = await import(`${DIST}/org/store/member-ai-connectors.js`);
+const { chatgptWorkAppOfKey } = await import(`${DIST}/org/collect/chatgpt-apps.js`);
+
+let pass = 0, fail = 0;
+const ok = (n) => { pass++; console.log(`ok  ${n}`); };
+const bad = (n, why) => { fail++; console.error(`FAIL ${n} — ${why}`); };
+const chk = (n, c, why) => (c ? ok(n) : bad(n, why || ""));
+
+const P = "__cs5999_";
+const ME = `${P}me`, OTHER = `${P}other`, GPT_ONLY = `${P}gptonly`;
+const user = (id) => ({ userId: id, email: `${id}@example.invalid`, scopes: ["memory"], projects: ["*"], tokenSource: "db" });
+const STATUS = registry.get("org_connect_status");
+if (!STATUS) throw new Error("registry 에 org_connect_status 가 없다");
+const read = async (id = ME) => {
+  const r = await STATUS.handler({}, user(id));
+  const by = Object.fromEntries(r.apps.map((a) => [a.app, a]));
+  return { r, by, google: by.google, gpt: (by.google.routes ?? []).find((x) => x.provider === "chatgpt") ?? null };
+};
+const setSwitch = (v) => itemsPool.query(`UPDATE org_runtime_config SET collect_chatgpt_enabled=$1 WHERE id=1`, [v]);
+const S = (name, status) => ({ name, status });
+
+const ORIGINAL = (await itemsPool.query(`SELECT collect_chatgpt_enabled FROM org_runtime_config WHERE id=1`)).rows[0]?.collect_chatgpt_enabled ?? null;
+async function cleanup() {
+  await itemsPool.query(`DELETE FROM member_ai_connector WHERE left(member_id, $2) = $1`, [P, P.length]);
+  await itemsPool.query(`DELETE FROM member_ai_connector_scan WHERE left(member_id, $2) = $1`, [P, P.length]);
+  await setSwitch(ORIGINAL);
+}
+
+try {
+  await cleanup();
+  const URL_GMAIL = chatgptWorkAppOfKey("gmail").installUrl;
+
+  // ── P1 스위치 NULL — 기록이 있어도 길이 없다 ──
+  await setSwitch(null);
+  await st.recordMemberAiConnectors({ memberId: ME, provider: "chatgpt", origin: "probe", servers: [S("Gmail", "connected")] });
+  const off = await read();
+  chk("P1 배선 — 구글의 길을 읽었다(조회 실패가 아니다)", Array.isArray(off.google.routes) && off.google.routes.length >= 2, JSON.stringify(off.google));
+  chk("P1 스위치가 꺼졌으면 chatgpt 기록이 있어도 ChatGPT 길이 없다", off.gpt === null, JSON.stringify(off.google.routes));
+  chk("P1 응답 전체에 chatgpt 가 없다(종전 응답)", !JSON.stringify(off.r.apps.map((a) => a.routes)).includes("chatgpt"));
+  await itemsPool.query(`DELETE FROM member_ai_connector WHERE member_id=$1`, [ME]);
+  await itemsPool.query(`DELETE FROM member_ai_connector_scan WHERE member_id=$1`, [ME]);
+
+  // ── P2 스위치 true · 기록 없음 ──
+  await setSwitch(true);
+  const fresh = await read();
+  chk("P2 ★ 구글에 ChatGPT 길 «connect» — 맨 뒤 · 지메일 · 화면 주소", JSON.stringify(fresh.gpt) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "connect", ai_app: "gmail", ai_connect_url: URL_GMAIL })
+    && fresh.google.routes[fresh.google.routes.length - 1] === fresh.gpt, JSON.stringify(fresh.google.routes));
+  chk("P2 다른 앱에는 ChatGPT 길이 없다", fresh.r.apps.filter((a) => a.app !== "google").every((a) => !JSON.stringify(a.routes).includes("chatgpt")));
+
+  // ── P5 앞 길 · 권하는 길 · 다른 앱은 스위치와 무관하게 같다 ──
+  chk("P5 구글의 앞 길은 그대로", JSON.stringify(fresh.google.routes.slice(0, -1)) === JSON.stringify(off.google.routes), `${JSON.stringify(fresh.google.routes)} vs ${JSON.stringify(off.google.routes)}`);
+  chk("P5 구글의 권하는 길 · 막힌 길은 그대로", fresh.google.recommended === off.google.recommended && JSON.stringify(fresh.google.blocked_before) === JSON.stringify(off.google.blocked_before));
+  chk("P5 ★ 다른 앱의 응답은 글자까지 같다", JSON.stringify(fresh.r.apps.filter((a) => a.app !== "google")) === JSON.stringify(off.r.apps.filter((a) => a.app !== "google")));
+
+  // ── P3 Gmail connected → connected · Claude 기록은 ChatGPT 길을 바꾸지 않는다 ──
+  await st.recordMemberAiConnectors({ memberId: ME, provider: "claude", origin: "probe", servers: [S("claude.ai Gmail", "connected")] });
+  const claudeOnly = await read();
+  chk("P3 Claude 기록의 Gmail 은 ChatGPT 길의 상태가 아니다", claudeOnly.gpt?.state === "connect", JSON.stringify(claudeOnly.gpt));
+  chk("P3 (배선) 그 Claude 기록은 Claude 길에 닿는다", claudeOnly.google.routes.find((x) => x.kind === "ai" && !x.provider)?.state === "connected", JSON.stringify(claudeOnly.google.routes));
+  await st.recordMemberAiConnectors({ memberId: ME, provider: "chatgpt", origin: "probe", servers: [S("Gmail", "connected")] });
+  const linked = await read();
+  chk("P3 ★ chatgpt 기록의 Gmail connected → «connected»(collecting 이 아니다)", linked.gpt?.state === "connected" && linked.gpt.needs === undefined, JSON.stringify(linked.gpt));
+  chk("P3 ChatGPT 에 연결돼도 권하는 길은 그대로(Claude 길)", linked.google.recommended === claudeOnly.google.recommended && linked.google.routes[linked.google.recommended].provider === undefined,
+    JSON.stringify({ rec: linked.google.recommended, routes: linked.google.routes }));
+
+  // ── P8 ChatGPT 에만 연결된 사람 — 권하는 길은 그대로 ──
+  await st.recordMemberAiConnectors({ memberId: GPT_ONLY, provider: "chatgpt", origin: "probe", servers: [S("Gmail", "connected")] });
+  const only = await read(GPT_ONLY);
+  chk("P8 (배선) 그 사람의 ChatGPT 길은 연결됨 · Claude 길은 연결 전", only.gpt?.state === "connected" && only.google.routes.find((x) => x.kind === "ai" && !x.provider)?.state === "connect", JSON.stringify(only.google.routes));
+  chk("P8 ★ ChatGPT 에만 연결돼도 권하는 길은 스위치가 꺼졌을 때와 같다 — ChatGPT 길을 권하지 않는다",
+    only.google.recommended === off.google.recommended && only.google.routes[only.google.recommended].provider === undefined,
+    JSON.stringify({ rec: only.google.recommended, off: off.google.recommended, routes: only.google.routes }));
+
+  // ── P7 남의 기록 ──
+  const other = await read(OTHER);
+  chk("P7 남의 chatgpt 기록은 내 길의 상태가 되지 않는다", other.gpt?.state === "connect", JSON.stringify(other.gpt));
+
+  // ── P4 마지막 확인이 not-logged-in → 로그인부터 ──
+  await st.recordMemberAiConnectors({ memberId: OTHER, provider: "chatgpt", origin: "probe", servers: null, error: "not-logged-in" });
+  const noLogin = await read(OTHER);
+  chk("P4 ★ ChatGPT 로그인이 없으면 needs chatgpt_login", noLogin.gpt?.state === "connect" && noLogin.gpt.needs === "chatgpt_login", JSON.stringify(noLogin.gpt));
+  await st.recordMemberAiConnectors({ memberId: OTHER, provider: "chatgpt", origin: "probe", servers: null, error: "timeout" });
+  chk("P4 시간 초과는 로그인 탓이 아니다 — 로그인하라고 시키지 않는다", (await read(OTHER)).gpt?.needs === undefined);
+
+  // ── P6 스위치 false(명시) ──
+  await setSwitch(false);
+  chk("P6 명시로 끈 워크스페이스는 길이 없다", (await read()).gpt === null);
+} catch (e) {
+  bad("실행 중 예외", String(e?.stack || e));
+} finally {
+  await cleanup().catch(() => {});
+  await itemsPool.end().catch(() => {});
+}
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

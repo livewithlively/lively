@@ -177,4 +177,97 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   ok(true, "D 바로 연결할 수 있는 앱 — 로그인형 다섯 앱 · 권하는 길이 지금 시작할 수 있는 라이블리 앱 길일 때만");
 }
 
+// ── (#5999 · 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도») ChatGPT 길 — ai 길의 이름이 제공자로 갈린다 ──
+// 엣지 표(길 × 상태 → 말):
+//  X1 ★ Claude 길(provider 칸 없음)의 말은 한 글자도 바뀌지 않는다 — 목록 한 줄 · 상세 상태 · 길 설명 · 막힌 길 한 마디
+//  X2 ★ ChatGPT 길(provider chatgpt)의 말은 ChatGPT 이름으로 — 어느 상태에도 «Claude» · 실행 프로그램 이름(Codex)이 없다
+//  X3 ★ 아직 모으지 못하는 길 — 연결됨이면 «모으기는 준비 중 · 수집은 아직 시작되지 않아요», 연결 전이면 «연결은 지금 해 둘 수 있어요» · 꺼진 길 · 모을 수 있는 길은 줄이 없다
+//  X4 ChatGPT 길이 목록 줄에 서더라도(지금 서버는 권하지 않는다) «모을 수 있어요» · «모으는 중» 이라 하지 않는다
+//  X5 ChatGPT 앱 확인의 사유 · 건너뜀 → 사람 말(내부 코드가 새지 않는다)
+//  X6 계약 — 서버가 낼 수 있는 ChatGPT 길 전부(dist chatgptRoute)에 말이 있다 · 상세의 길 순서에서 «다른 길» 로 선다
+{
+  const claude = (state, o = {}) => ({ kind: "ai", state, ai_app: "gmail", ...o });
+  const gpt = (state, o = {}) => ({ kind: "ai", provider: "chatgpt", state, ai_app: "gmail", ...o });
+  const A = { label: "구글", app_ready: false };
+  const row = (r) => V.rowView({ app: "google", label: "구글", app_ready: false, routes: [{ kind: "app", state: "preparing" }, r], recommended: 1, blocked_before: [0] });
+
+  // X1 — 고치기 전 글자 그대로(이 표가 종전 문구의 대조 행이다)
+  eq([row(claude("connected")).word, row(claude("connected")).button], ["Claude 커넥터로 연결됨", null], "X1 목록 — 연결됨");
+  eq([row(claude("connect")).word, row(claude("connect")).button], ["Claude 에 연결해 둔 앱으로 모을 수 있어요", "Claude 로 연결"], "X1 목록 — 연결 전");
+  eq([row(claude("connect", { needs: "claude_login" })).word, row(claude("connect", { needs: "claude_login" })).button], ["Claude 로그인부터 하면 모을 수 있어요", "Claude 로그인"], "X1 목록 — 로그인부터");
+  eq([row(claude("reconnect")).word, row(claude("reconnect")).button], ["Claude 커넥터 — 다시 로그인이 필요해요", "다시 연결"], "X1 목록 — 다시 로그인");
+  eq(V.routeStateText(claude("connected"), A), "Claude 에 Gmail 커넥터가 연결돼 있어요.", "X1 상세 — 연결됨");
+  eq(V.routeStateText(claude("reconnect"), A), "Claude 에서 Gmail 커넥터에 다시 로그인해야 해요.", "X1 상세 — 다시 로그인");
+  eq(V.routeStateText(claude("connect"), A), "Claude 에서 Gmail 커넥터를 연결하면 여기서 보여요.", "X1 상세 — 연결 전");
+  eq(V.routeStateText(claude("connect", { needs: "claude_login" }), A), "먼저 라이블리에 Claude 로그인이 필요해요 — 라이블리가 그 로그인으로 Claude 에 연결된 앱을 읽어요.", "X1 상세 — 로그인부터");
+  eq(V.routeBlurb(claude("connect"), "구글", "google"), "내가 Claude 에 연결해 둔 Gmail 커넥터로 모아요. 내가 볼 수 있는 것만 모아요.", "X1 길 설명");
+  eq(V.blockedWord(claude("off", { off_reason: "blocked" }), true), "Claude 커넥터는 이 워크스페이스에서 쓰지 않아요", "X1 막힌 길");
+  eq(V.blockedWord(claude("off", { off_reason: "unknown" }), true), "Claude 커넥터는 지금 확인하지 못했어요", "X1 막힌 길(못 읽음)");
+  eq([V.routeName(claude("connect")), V.aiBrand(claude("connect")), V.routeName({ kind: "app" }), V.routeName({ kind: "token" })], ["Claude 커넥터", "Claude", "라이블리 앱", "개인 토큰"], "X1 길 이름");
+  eq([V.isChatgptRoute(claude("connect")), V.routeCollects(claude("connect")), V.routeSoonNote(claude("connected")), V.routeSoonNote(claude("connect"))], [false, true, null, null], "X1 Claude 길은 모을 수 있는 길 — «준비 중» 줄이 없다");
+
+  // X2
+  eq([V.routeName(gpt("connect")), V.aiBrand(gpt("connect")), V.isChatgptRoute(gpt("connect"))], ["ChatGPT 앱", "ChatGPT", true], "★ X2 길 이름이 제공자로 갈린다");
+  eq(V.routeStateText(gpt("connected"), A), "ChatGPT 에 Gmail 앱이 연결돼 있어요.", "★ X2 상세 — 연결됨");
+  eq(V.routeStateText(gpt("reconnect"), A), "ChatGPT 에서 Gmail 앱에 다시 로그인해야 해요.", "X2 상세 — 다시 로그인");
+  eq(V.routeStateText(gpt("connect"), A), "ChatGPT 에서 Gmail 앱을 연결하면 여기서 보여요.", "X2 상세 — 연결 전");
+  eq(V.routeStateText(gpt("connect", { needs: "chatgpt_login" }), A), "먼저 라이블리에 ChatGPT 로그인이 필요해요 — 라이블리가 그 로그인으로 ChatGPT 에 연결된 앱을 읽어요.", "★ X2 상세 — ChatGPT 로그인부터");
+  eq(V.routeBlurb(gpt("connect"), "구글", "google"), "내 ChatGPT 계정에 Gmail 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.", "X2 길 설명 — «모아요» 라 하지 않는다");
+  eq(V.blockedWord(gpt("off", { off_reason: "blocked" }), true), "ChatGPT 앱은 이 워크스페이스에서 쓰지 않아요", "X2 막힌 길");
+  eq([row(gpt("reconnect")).word, row(gpt("reconnect")).button, row(gpt("reconnect")).bucket], ["ChatGPT — 다시 로그인이 필요해요", "다시 연결", "half"], "X2 목록 — 다시 로그인");
+  eq([row(gpt("connect", { needs: "chatgpt_login" })).word, row(gpt("connect", { needs: "chatgpt_login" })).button], ["ChatGPT 로그인부터 하면 연결할 수 있어요", "ChatGPT 로그인"], "★ X2 목록 — ChatGPT 로그인부터");
+  eq(row(gpt("connect")).button, "ChatGPT 로 연결", "★ X2 목록 — [ChatGPT 로 연결]");
+  eq(row(gpt("connected")).word.startsWith("ChatGPT 로 연결됨"), true, "★ X2 목록 — ChatGPT 로 연결됨");
+
+  // X3
+  eq(V.routeSoonNote(gpt("connected")), "ChatGPT 로 모으기는 준비 중이에요 — 연결은 돼 있고, 수집은 아직 시작되지 않아요.", "★ X3 연결됨인데 아직 모으지 못한다는 한 줄");
+  eq(V.routeSoonNote(gpt("connect")), "ChatGPT 로 모으기는 준비 중이에요 — 연결은 지금 해 둘 수 있어요.", "★ X3 연결 전 — 연결은 해 둘 수 있다");
+  eq(V.routeSoonNote(gpt("reconnect")), V.routeSoonNote(gpt("connect")), "X3 다시 로그인도 같은 줄");
+  eq(V.routeSoonNote(gpt("connect", { needs: "chatgpt_login" })), V.routeSoonNote(gpt("connect")), "X3 로그인부터여도 같은 줄");
+  eq([V.routeSoonNote(gpt("off", { off_reason: "blocked" })), V.routeSoonNote({ kind: "app", state: "connect" }), V.routeSoonNote({ kind: "token", state: "collecting" })], [null, null, null], "X3 꺼진 길 · 모을 수 있는 길에는 줄이 없다");
+  eq(V.routeCollects(gpt("connected")), false, "★ X3 ChatGPT 길은 아직 모으지 못한다(가져오기 칸의 «연결을 마쳤나» 가 같은 잣대를 본다)");
+  eq([V.routeCollects({ kind: "app" }), V.routeCollects({ kind: "token" }), V.routeCollects({ kind: "ai", provider: null })], [true, true, true], "X3 그 밖의 길은 모은다");
+
+  // X2·X4 — ChatGPT 길의 어느 말에도 다른 AI 이름 · 실행 프로그램 이름 · 거짓 수집 말이 없다
+  const said = [];
+  for (const state of ["connected", "reconnect", "connect", "off"]) for (const needs of [undefined, "chatgpt_login"]) for (const off_reason of [undefined, "blocked", "unknown"]) {
+    const r = gpt(state, { ...(needs ? { needs } : {}), ...(off_reason ? { off_reason } : {}) });
+    const v = row(r);
+    said.push(v.word, v.button || "", V.routeStateText(r, A), V.routeBlurb(r, "구글", "google"), V.routeSoonNote(r) || "", V.blockedWord(r, true) || "", V.routeName(r));
+  }
+  ok(said.every((w) => !/Claude|Codex|커넥터/.test(w)), `★ X2 ChatGPT 길의 말에 Claude · Codex · 커넥터가 섞였다 — ${said.find((w) => /Claude|Codex|커넥터/.test(w))}`);
+  ok(said.every((w) => !/모을 수 있어요|모으는 중|모으고 있어요|모아요/.test(w)), `★ X4 ChatGPT 길이 모은다고 말한다 — ${said.find((w) => /모을 수 있어요|모으는 중|모으고 있어요|모아요/.test(w))}`);
+  ok(said.every((w) => !/undefined|null/.test(w)), "X2 말에 undefined · null 이 없다");
+  ok(/모으기는 준비 중/.test(row(gpt("connected")).word) && /모으기는 준비 중/.test(row(gpt("connect")).word), "★ X4 목록 줄에 서더라도 «모으기는 준비 중» 을 붙인다");
+
+  // X5
+  eq(V.chatgptScanErrorText("not-logged-in"), "ChatGPT 에 로그인돼 있지 않아요 — AI 계정에서 ChatGPT 로그인을 해 주세요.", "X5 로그인 없음");
+  eq(V.chatgptScanErrorText("api-key-login"), V.chatgptScanErrorText("not-chatgpt-login"), "X5 API 키 로그인 = ChatGPT 계정 로그인이 아니다");
+  ok(/ChatGPT 워크스페이스/.test(V.chatgptScanErrorText("external-policy")), "X5 워크스페이스가 앱을 막음 — 누구에게 물을지");
+  ok(/다시 로그인/.test(V.chatgptScanErrorText("login-expired")), "X5 만료");
+  for (const e of ["not-logged-in", "not-chatgpt-login", "api-key-login", "login-expired", "external-policy", "no-cli", "timeout", "unconfirmed-empty", "probe-output", "app-server-exit-1", "", null, undefined]) {
+    const w = V.chatgptScanErrorText(e);
+    ok(w.length > 0 && !/Claude|Codex|codex|probe|exit/.test(w), `X5 사유 ${e} 의 말에 내부 이름이 샌다 — ${w}`);
+  }
+  eq(V.chatgptScanErrorText("no-such-code"), "확인하지 못했어요.", "X5 모르는 사유는 뭉뚱그린다");
+  eq(V.chatgptSkipText("switch-off"), "이 워크스페이스는 아직 ChatGPT 길을 쓰지 않아요.", "X5 건너뜀 — 스위치 꺼짐");
+  ok(/누구 것인지/.test(V.chatgptSkipText("shared-home")), "X5 건너뜀 — 여럿이 쓰는 자리");
+  ok(!/관리자 설정/.test(V.chatgptSkipText("policy-unknown")) && /관리자 설정/.test(V.chatgptSkipText("policy-off")), "X5 설정을 못 읽은 것을 «관리자가 껐다» 고 말하지 않는다");
+  eq([V.chatgptSkipText(null), V.chatgptSkipText(""), V.chatgptSkipText("busy")], [null, null, null], "X5 건너뛰지 않았으면 말이 없다");
+
+  // X6
+  let n = 0;
+  for (const policy of ["allowed", "blocked", "unknown"]) for (const mine of [null, "connected", "needs-auth", "failed", "pending", "unknown", "removed"]) for (const login of [null, false, true]) for (const connectUrl of [null, "https://chatgpt.com/apps/gmail/x"]) {
+    const r = R.chatgptRoute({ aiApp: "gmail", policy, mine, login, connectUrl });
+    ok(V.isChatgptRoute(r) && V.routeStateText(r, A).length > 0 && V.routeBlurb(r, "구글", "google").length > 0 && row(r).word.length > 0, `X6 ${r.state} 말`);
+    n++;
+  }
+  const d = R.decideRoutes({ app: { ready: false, heldBy: "lively", canRegister: false, canCollect: true, meConnected: false, collecting: false }, ai: { aiApp: "gmail", policy: "allowed", mine: "connected" },
+    chatgpt: { aiApp: "gmail", policy: "allowed", mine: null } });
+  const ord = V.routeOrder({ routes: d.routes, recommended: d.recommended });
+  eq([ord.first.provider ?? null, ord.rest.map((r) => r.provider ?? r.kind)], [null, ["app", "chatgpt"]], "X6 상세의 길 순서 — 권하는 길은 Claude · ChatGPT 길은 «다른 길» 맨 뒤");
+  eq(V.directConnect({ app: "google", routes: d.routes, recommended: d.recommended }), false, "X6 «바로 연결» 판정은 ChatGPT 길과 무관하다");
+  ok(n === 126, `X6 서버가 낼 수 있는 ChatGPT 길 ${n}가지`);
+}
+
 console.log(`connect-routes-view.test: ${pass} ok`);

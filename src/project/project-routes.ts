@@ -647,9 +647,10 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const { store } = await projStore(Number(req.params.id), req);
     if (isV6) await ensureAgentsMd(Number(req.params.id), store).catch(() => { /* 비치명 */ });
     res.setHeader("Cache-Control", "no-store");
-    const { files, truncated } = await store.manifest();
+    const includeDirectories = req.query.directories === "1";
+    const { files, truncated, directories } = await store.manifest(undefined, undefined, includeDirectories);
     const newest = files.reduce((m, f) => (f.mtime > m ? f.mtime : m), 0);
-    res.json({ files, newest, count: files.length, truncated });
+    res.json({ files, newest, count: files.length, truncated, ...(includeDirectories ? { directories: directories || [] } : {}) });
   }));
 
   // ── ①-c 프로젝트 규칙(AGENTS.md 의 '규칙' 영역) — 로드/저장. digest 는 자동, 규칙만 사람이 편집. v6 전용. ──

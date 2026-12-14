@@ -102,3 +102,15 @@ test("16 비용 — 결정모델은 공급자 cost_usd · Haiku 는 토큰×단�
   assert.equal(usageCost({ cost_usd: 0.5, input_tokens: 9_999_999 }, PRICE_PER_M.haiku), 0.5, "공급자가 준 값이 이긴다");
   assert.equal(usageCost(null, PRICE_PER_M.haiku), 0);
 });
+
+// 품질 관리 에이전트가 이 도구를 손발로 받을 수 있어야 한다 — 에이전트 손발은 이름 묶음 허용 목록으로 고른다(agent-run agentToolAllowed).
+//  처음 이름(recall_quality)은 어느 묶음에도 안 들어 agent_define 이 «라이블리 도구가 아니다» 로 거절했다(2026-12-14 실측).
+test("품질 도구는 에이전트가 손발로 받을 수 있는 이름이다 · 관리자 도구가 아니다", async () => {
+  const { recallCapabilities } = await import("../capabilities/recall.js");
+  const { agentToolAllowed } = await import("./record/agent-run.js");
+  const cap = recallCapabilities.find((c) => Array.isArray(c.expose?.rest) && c.expose.rest.some((r) => r.paths.includes("/api/ui/recall/quality")));
+  assert.ok(cap, "품질 도구가 등록돼 있지 않다");
+  assert.equal(agentToolAllowed(cap!.name), true, `에이전트가 '${cap!.name}' 을(를) 받지 못한다`);
+  assert.notEqual(cap!.scope, "admin");
+  assert.equal(cap!.expose?.mcp, true);
+});

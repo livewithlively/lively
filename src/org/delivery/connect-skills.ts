@@ -118,13 +118,21 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     summary: "Claude 에 연결해 둔 슬랙·지메일·노션으로 자료를 모읍니다.",
     description: "구성원이 Claude 에 이미 연결해 둔 앱(슬랙·지메일·노션)으로 자료를 모은다 — 사람이 그 길을 골랐거나, 이미 Claude 에 연결해 둔 앱이거나, 라이블리 앱 길이 준비 중일 때. 트리거 «Claude 커넥터로 모아 줘» / «Claude 에 연결된 앱으로 모아 줘».",
   },
+  // (#5999) 또 하나의 «길» — 구성원의 ChatGPT 계정에 앱을 연결해 둔다(지금은 지메일 · 연결까지만 — 모으는 실행은 아직 없다).
+  //  가져오기 상세의 [ChatGPT 로 연결] 이 «liv-connect 스킬로 ○○을 ChatGPT 로 연결해 줘» 로 부르면 앱 스킬의 «길 고르기» 가 여기로 넘긴다.
+  //  길은 출시 스위치가 켜진 워크스페이스에만 나가지만 스킬은 모두에게 간다(잠긴 스킬은 스위치를 모른다) — 길이 없으면 본문 0절이 그렇게 말하고 돌아간다.
+  {
+    id: "liv-connect-chatgpt", source: "chatgpt-connector", label: "ChatGPT 에 앱 연결하기",
+    summary: "내 ChatGPT 계정에 지메일을 연결해 둡니다(모으기는 준비 중).",
+    description: "구성원의 ChatGPT 계정에 앱(지금은 지메일)을 연결해 둔다 — 연결까지만 하고 수집은 아직 시작되지 않는다. 사람이 그 길을 골랐을 때만. 트리거 «ChatGPT 로 연결해 줘» / «ChatGPT 에 지메일 연결».",
+  },
 ];
 
 /**
  * 앱 스킬이 아닌 것 — 상태 도구(org_connect_status)의 앱 목록과 짝이 없고 «길 고르기» 절도 없다: 입구(liv-connect) ·
- *  Claude 커넥터 길 · 코드 저장소(#5999). 시험이 «앱 스킬» 을 셀 때 이 표를 뺀다.
+ *  Claude 커넥터 길 · ChatGPT 길 · 코드 저장소(#5999). 시험이 «앱 스킬» 을 셀 때 이 표를 뺀다.
  */
-export const CONNECT_NON_APP_SKILLS: ReadonlySet<string> = new Set(["liv-connect", "liv-connect-claude", "liv-connect-git", "liv-connect-db"]);
+export const CONNECT_NON_APP_SKILLS: ReadonlySet<string> = new Set(["liv-connect", "liv-connect-claude", "liv-connect-chatgpt", "liv-connect-git", "liv-connect-db"]);
 
 /** 모든 연결 스킬 끝에 붙는 공통 부분의 원본 키. */
 export const CONNECT_COMMON_SOURCE = "_common";

@@ -6,7 +6,8 @@
 //  같은 날 다시(원준 «AI 계정 연결과 외부 앱 연결은 단계가 다른 것처럼 보여야 … 지금은 AI 계정부터»):
 //   처음 설정은 **두 단계** 다 — ① AI 계정 → ② 외부 앱(코드 저장소 · 데이터베이스 포함). 한 번에 한 단계만 보인다. 평상시는 같은 줄을 한 장에 차례로 세운다.
 //  여기는 «무엇을 어떤 줄로 보일까 · 지금 어느 단계의 무엇을 보일까 · 단계 단추가 무엇인가 · 처음 설정을 끝낼 때 무엇을 보낼까» 만 정한다.
-import type { RowBucket } from './connect-routes-view.js';
+import { routeCollects, type RowBucket } from './connect-routes-view.js';
+import { AI_BRAND } from './ai-logos.js';
 
 /** 칸의 빛깔 — 연결됨 · 하나만 더 · 연결 전 · 먼저 준비 필요 · 못 읽음 · 모름(재 보지 않았다). */
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
@@ -77,10 +78,13 @@ export function hubApps(status: readonly HubAppIn[] | null, mine: readonly MyApp
  *  무엇을 모을지만 남음(set_scope) · 연결은 됐고 수집은 관리자가 켬(ask_admin — 앱 길은 앱이 준비됐을 때만, 토큰 길은 늘).
  *  다시 로그인이 필요함(reconnect) · 연결 전 · 준비 중 · 못 읽음은 끝이 아니다.
  *  ⚠ 목록 묶음(bucket)으로 가르지 않는다 — set_scope 는 «확인 필요»(half)라 그것으로 가르면 연결을 마친 앱이 영영 «연결 중» 으로 남는다.
+ *  ⚠ (#5999) **아직 모으지 못하는 길(ChatGPT)은 세지 않는다** — ChatGPT 에 지메일을 붙여 둔 것만으로 구글 칸이 «연결됨» 이 되면
+ *   모이는 것이 없는데 칸은 끝났다고 말하고, 사람은 실제로 모으는 길(Claude 커넥터 · 라이블리 앱)을 잇지 않는다(routeCollects 한 잣대).
  */
-export function appLinked(a: { routes?: ReadonlyArray<{ kind: string; state: string }> | null; app_ready?: boolean | null; error?: string | null } | null | undefined): boolean {
+export function appLinked(a: { routes?: ReadonlyArray<{ kind: string; state: string; provider?: string }> | null; app_ready?: boolean | null; error?: string | null } | null | undefined): boolean {
   if (!a || a.error || !Array.isArray(a.routes)) return false;
-  return a.routes.some((r) => !!r && (r.state === 'collecting' || r.state === 'connected' || r.state === 'set_scope'
+  return a.routes.some((r) => !!r && routeCollects(r)
+    && (r.state === 'collecting' || r.state === 'connected' || r.state === 'set_scope'
     || (r.state === 'ask_admin' && (r.kind === 'token' || (r.kind === 'app' && a.app_ready !== false)))));
 }
 
@@ -256,6 +260,21 @@ const SAY_HOW = '옆 브라우저를 직접 조작해서 끝까지 진행하고,
 export function connectSay(label: string): string {
   const name = String(label ?? '').trim();
   return name ? `라이블리 liv-connect 스킬로 ${name} 연결해 줘. ${SAY_HOW}` : `라이블리 liv-connect 스킬로 외부 앱 연결 도와줘. ${SAY_HOW}`;
+}
+/** 받침이 있으면 «을», 없으면 «를» — 구글을 · 노션을 · 지라를. 한글이 아니면 «를». */
+function objJ(w: string): string {
+  const c = w.charCodeAt(w.length - 1);
+  return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 !== 0 ? '을' : '를';
+}
+/**
+ * (#5999) 앱을 **그 AI 계정에 연결하는 길**로 맡기는 말 — 상세의 [ChatGPT 로 연결] 이 넣는다. 앱 이름과 AI 이름(ChatGPT)을 함께 싣는다:
+ *  입구 스킬(liv-connect)이 앱 스킬로 넘기고, 앱 스킬의 «길 고르기» 가 말에 든 «ChatGPT 로» 를 보고 그 길의 스킬(liv-connect-chatgpt)로 간다.
+ *  이름을 싣지 않으면 도우미는 권하는 길(Claude 커넥터 · 라이블리 앱)을 고른다 — 사람이 누른 길이 아니다.
+ */
+export function connectSayVia(label: string, provider: 'chatgpt'): string {
+  const name = String(label ?? '').trim();
+  const ai = provider === 'chatgpt' ? AI_BRAND.codex! : String(provider);
+  return name ? `라이블리 liv-connect 스킬로 ${name}${objJ(name)} ${ai} 로 연결해 줘. ${SAY_HOW}` : `라이블리 liv-connect 스킬로 ${ai} 에 앱을 연결하는 걸 도와줘. ${SAY_HOW}`;
 }
 /**
  * 데이터베이스 · 코드 저장소 줄을 맡기는 말(#5999) — 스킬 이름과 그 줄의 이름(Supabase · 다른 Git 서버 …)을 그대로 싣는다.

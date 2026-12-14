@@ -113,11 +113,11 @@ const tight = [T(100, true), T(150), T(150), T(150)];
 p = L.planTabs(tight, 100 + 3 * 64);
 eq([p.mode, p.widths], ["shrink", [100, 64, 64, 64]], "W3 64px 로 딱 들어가면(경계) 이름을 남긴다");
 p = L.planTabs(tight, 100 + 3 * 64 - 1);
-eq([p.mode, p.widths, p.overflow], ["icons", [100, 34, 34, 34], false], "W3b 1px 모자라면 켜진 탭만 이름 — 나머지는 아이콘(34)");
+eq([p.mode, p.widths, p.overflow], ["icons", [34, 34, 34, 34], false], "W3b 이름을 읽을 폭이 없으면 선택 탭도 34px 아이콘");
 p = L.planTabs([T(200, true), ...Array(9).fill(0).map(() => T(150))], 243);
-eq([p.mode, p.widths[0], p.overflow], ["icons", 120, true], "W4 그래도 넘치면 켜진 탭은 120 까지만 양보하고 줄이 미끄러진다(«한…» 이 되지 않게)");
+eq([p.mode, p.widths[0], p.overflow], ["icons", 34, true], "W4 아이콘으로 바꿔도 넘치면 34px를 유지하고 스크롤");
 p = L.planTabs([T(90, true), ...Array(9).fill(0).map(() => T(150))], 243);
-eq([p.widths[0], p.overflow], [90, true], "W4b 켜진 탭 이름이 120 보다 짧으면 그 폭 그대로");
+eq([p.widths[0], p.overflow], [34, true], "W4b 원래 이름 길이와 관계없이 밀집 탭은 같은 크기");
 p = L.planTabs([T(90, false, true), T(120, true), T(80)], 1000);
 eq(p.widths, [34, 120, 80], "W5 고정 탭은 넓어도 아이콘(34)");
 p = L.planTabs([T(300, true), T(300)], 1000);
@@ -142,9 +142,24 @@ eq([p.widths, p.overflow], [[84, 84, 84, 84, 216], false], "NO5 경계 — 다�
 p = L.planTabs(crowd, 4 * 84 + 216 - 1, SM);
 eq([p.widths, p.overflow], [[84, 84, 84, 84, 215], false], "NO5b 1px 모자라면 켜진 탭이 1px 양보(215) — 다른 탭 84 그대로");
 p = L.planTabs([T(250, true), ...Array(7).fill(0).map(() => T(300))], 238, SM);
-eq([p.mode, p.widths[0], p.widths.slice(1).every((w) => w === 84), p.overflow], ["icons", 136, true, true], "NO6 신고 그 자리(곁칸 340 · 줄 238 · 여덟 탭) — 켜진 탭은 136 까지 양보, 그 너머는 미끄러짐");
+eq([p.mode, p.widths[0], p.widths.slice(1).every((w) => w === 34), p.overflow], ["icons", 34, true, true], "NO6 좁은 곁칸의 여덟 탭 — 모두 34px 아이콘, 넘치면 스크롤");
 p = L.planTabs([T(300, true), T(300)], 1000);
 eq([p.mode, p.widths], ["full", [220, 184]], "NO7 옛 곁칸 줄(TAB_METRICS · nameOnly 없음)은 넉넉하면 그대로 편다");
+
+// #6229: 조밀한 아이콘의 경계, 넓혔을 때 복원, 새 탭 대상.
+p = L.planTabs(crowd, 4 * 84 + 136, SM);
+check(!p.iconOnly, "SQ1 최소 이름 폭에 정확히 들어가면 이름 유지");
+p = L.planTabs(crowd, 4 * 84 + 136 - 1, SM);
+check(p.iconOnly && p.widths.every(w => w === 34), "SQ2 1px 모자라면 선택 탭까지 정사각 아이콘");
+p = L.planTabs(crowd, 1000, SM);
+check(!p.iconOnly && p.widths.at(-1) === 216, "SQ3 넓히면 이름 표시로 복원");
+eq(L.planTabs([], 0, SM).widths, [], "SQ4 빈 탭 목록에도 크기 없음");
+eq(L.newTabPart?.('files', true), 'files', "NT1 자료 앱은 자료를 고르는 새 탭");
+eq(L.newTabPart?.('knowledge', true), 'knowledge', "NT2 지식 앱은 지식을 고르는 새 탭");
+eq(L.newTabPart?.('web', true), 'web', "NT3 웹 앱은 새 웹 탭");
+eq(L.newTabPart?.('files', false), 'sessfiles', "NT4 프로젝트 없는 파일은 세션 파일 탭");
+eq(L.newTabPart?.('console', true), null, "NT5 단일 화면 앱에는 불필요한 새 탭 없음");
+eq(L.newTabPart?.('', false), null, "NT6 앱이 없으면 새 탭 대상 없음");
 
 // 파일 이름 줄이기 (FN1–FN6) — 글자마다 10px 인 가짜 자(측정은 셸이 캔버스로 한다)
 const W10 = (s) => [...s].length * 10;
@@ -307,7 +322,7 @@ check(/const bottomVisible = \(\): boolean => bottomShown\(\{ bottomOn: lay\.bot
 const pickFn = fn("  function openPicker(anchor: HTMLElement, zone: Zone): void {");
 check(!!pickFn && !/label: '아래 칸 열기'/.test(pickFn) && !/openPicker\(anchor, 'bottom'\)/.test(pickFn) && /foot: \[\{ label: '기본 배치로'/.test(pickFn), "X4 [＋] 발치엔 «기본 배치로» 만 — «아래 칸 열기» 는 없다(원준 10-05 «아래칸에 여는거 우리 안하기로»)");
 //  #4443(원준 10-05 «① 앱 서랍 + ② 의 키보드»): [＋] 는 앱 서랍(v2/pane-drawer) — 이 칸에 넣을 수 있는 것만, 타일 그림은 독과 같은 것(glyph = 부품 아이콘).
-check(/const h = openAppDrawer\(anchor, \{/.test(pickFn) && /more: has\(d\.type\), ic: \(\) => dockTile\(d\.icon, d\.type\), pick: \(\) => \{ addPart\(zone, d\.type\); \}/.test(pickFn)
+check(/const h = openAppDrawer\(anchor, \{/.test(pickFn) && /more: !!d\.multi && has\(d\.type\)/.test(pickFn) && /ic: \(\) => dockTile\(d\.icon, d\.type\)/.test(pickFn) && /if \(existing && !d\.multi\) bringUp\(zone, existing\); else addPart\(zone, d\.type\);/.test(pickFn)
   && /sections: \[\{ title: '사이드바 앱', note: '누르면 사이드바에 탭으로 열려요', items: side \}, attachSec\(null\)\]/.test(pickFn) && !/anchoredPopover\(/.test(pickFn),
   "X4c [＋] 는 앱 서랍 — «사이드바 앱»(넣을 수 있는 부품 · 독과 같은 타일 · 이미 열린 multi 는 하나 더) + «이 세션에 붙이기»");
 check(/title: '이 세션에 붙이기'/.test(pickFn) && /a\.id !== 'ai-session' && !a\.system && \(hasAppScreen\(a\) \|\| a\.tables\.length > 0\)/.test(pickFn) && /off: !sid/.test(pickFn)

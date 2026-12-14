@@ -51,6 +51,8 @@ export interface FirstRunFacts {
   progressAt?: string | null;
   /** 사람이 스스로 [나중에 할게요] 로 **미룬** 시각(#2232 — liv_profile.welcome_deferred_at). 있으면 끌고 가지 않는다. */
   deferredAt?: string | null;
+  /** 홈의 처음 설정 카드를 [닫기] 로 닫은 시각(#6207 — liv_profile.welcome_card_hidden_at). 있으면 끌고 가지 않는다. */
+  cardHiddenAt?: string | null;
   /** 이 신원으로 MCP 툴이 성공 호출된 적 있나. */
   everCalledMcp: boolean;
   /** 이 사람 소유의 터미널 세션이 하나라도 있었나. */
@@ -69,6 +71,7 @@ function withinLock(iso: string | null | undefined, now: number | undefined): bo
 export function isFirstRun(f: FirstRunFacts): boolean {
   if (f.onboardedAt) return false;                          // 끝냈다
   if (f.deferredAt) return false;                           // 사람이 스스로 미뤘다 — 끌고 가지 않는다(#2232)
+  if (f.cardHiddenAt) return false;                         // 홈 카드를 닫았다 — 닫은 사람을 다시 끌고 가지 않는다(#6207)
   //  ★ 하다 만 자리가 있으면 다시 연다(#2207·#2232) — 단 **하루 안에** 손댄 것만(#6207 원준 2026-12-14). 오래 두고 그냥 쓰는 사람에게는
   //   켤 때마다 띄우지 않고 홈의 «이어서 하기» 한 줄만 남긴다(isWelcomePending 은 그대로 참). 저장 시각을 모르면 오래된 것으로 친다.
   if (f.welcomeInProgress) return withinLock(f.progressAt, f.now);
@@ -138,10 +141,10 @@ async function used(sql: string, params: unknown[]): Promise<boolean> {
 }
 
 /** 지금 이 사람의 처음 설정 상태. 실패는 전부 '보여주지 않음'으로 접는다. */
-export async function memberWelcomeState(memberId: string): Promise<{ firstRun: boolean; pending: boolean; lockSession: string | null; onboarded: boolean }> {
-  if (!memberId) return { firstRun: false, pending: false, lockSession: null, onboarded: false };
+export async function memberWelcomeState(memberId: string): Promise<{ firstRun: boolean; pending: boolean; lockSession: string | null; onboarded: boolean; cardHidden: boolean }> {
+  if (!memberId) return { firstRun: false, pending: false, lockSession: null, onboarded: false, cardHidden: false };
   const [profile, everCalledMcp, everHadSession] = await Promise.all([
-    getLivProfile(memberId).catch(() => ({} as { onboarded_at?: string | null; welcome?: { done_at?: string | null } | null; welcome_shown_at?: string | null; welcome_deferred_at?: string | null; welcome_progress?: { at?: string | null } | null })),
+    getLivProfile(memberId).catch(() => ({} as { onboarded_at?: string | null; welcome?: { done_at?: string | null } | null; welcome_shown_at?: string | null; welcome_deferred_at?: string | null; welcome_card_hidden_at?: string | null; welcome_progress?: { at?: string | null } | null })),
     used("SELECT 1 FROM mcp_call_log WHERE actor=$1 AND ok LIMIT 1", [memberId]),
     used("SELECT 1 FROM session WHERE owner=$1 LIMIT 1", [memberId]),
   ]);
@@ -152,6 +155,7 @@ export async function memberWelcomeState(memberId: string): Promise<{ firstRun: 
     welcomeInProgress: !!profile?.welcome_progress,
     progressAt: profile?.welcome_progress?.at ?? null,
     deferredAt: profile?.welcome_deferred_at ?? null,
+    cardHiddenAt: profile?.welcome_card_hidden_at ?? null,
     everCalledMcp, everHadSession,
     now: Date.now(),
   };
@@ -159,6 +163,7 @@ export async function memberWelcomeState(memberId: string): Promise<{ firstRun: 
     firstRun: isFirstRun(facts), pending: isWelcomePending(facts), lockSession: onboardingLockSession(profile as OnboardingLockFacts, Date.now()),
     //  (#5965) 처음 설정을 끝냈다는 **서버의 사실**. 못 읽었으면 false 다(모르면 «끝냈다» 고 하지 않는다 — 계정 서버에 알리는 근거로 쓴다).
     onboarded: !!facts.onboardedAt,
+    cardHidden: !!facts.cardHiddenAt,
   };
 }
 
