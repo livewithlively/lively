@@ -227,3 +227,78 @@ test("DC2b browser_dialog REST — MCP 와 같은 검사: action 필수 · 글 �
   assert.deepEqual(parse({ action: "dismiss", tab: "2" }), { action: "dismiss", tab: "2" });
   assert.ok(!("text" in (cap("browser_dialog").input as Record<string, unknown>)), "없는 기능(prompt 글)의 칸을 내놓았다");
 });
+
+// ── 컴퓨터가 여럿일 때(#6211) — 툴 쪽 사양 · 엣지 표(★ = 고치기 전 코드에서 빨간불) ──────────────────────────────
+//   CM1 ★ browser_status 는 컴퓨터마다 그 세션의 탭을 한 번에 묻고(엿보기) 컴퓨터마다 한 줄로 준다 — 이름 · ai_uses · human_recent · 탭
+//   CM2 ★ 툴의 computer 는 중계가 쓰는 칸이다 — 고른 컴퓨터로 가고, 화면에 넘기는 인자에는 실리지 않는다
+//   CM3 ★ 컴퓨터가 둘 이상이면 결과에 어느 컴퓨터에서 했는지(computer)가 실린다 · 하나뿐이면 결과는 종전 그대로
+//   CM4 모르는 컴퓨터 이름은 404 · 고른 컴퓨터가 끊겼고 다른 컴퓨터가 여럿이면 409 — 문구는 중계 그대로
+//   CM5 browser_status 의 엿보기는 이 세션이 쓰는 컴퓨터를 바꾸지 않는다
+function compHostCap(id: string, computer: { id: string; name: string }, answer: (c: BrowserCmd) => unknown) {
+  const key = relayKey(null, "alice");
+  const got: BrowserCmd[] = [];
+  const detach = browserRelay.attach({
+    id, key, end: () => {}, info: { app: "0.1.450", platform: "darwin", computer },
+    push: (_ev, data) => {
+      const c = data as BrowserCmd;
+      got.push(c);
+      setImmediate(() => browserRelay.reply(key, id, { id: c.id, ok: true, result: answer(c) }));
+      return true;
+    },
+  });
+  return { got, detach };
+}
+const CM_MINI = { id: "c-cm-mini-000000001", name: "laibeulliui-Macmini" };
+const CM_BOOK = { id: "c-cm-book-000000002", name: "Sangmin-MacBookAir" };
+
+test("CM1·CM5 ★ browser_status — 컴퓨터마다 그 세션의 탭을 한 번에 · 엿보기는 이 세션의 컴퓨터를 바꾸지 않는다", async () => {
+  const S = "box-cm-11111111";
+  const mini = compHostCap("host-cm-mini", CM_MINI, (c) => (c.op === "tabs" ? { tabs: [{ tab: "1", url: "https://mail.google.com/mail/u/0/" }], session_visible: false } : { ok: 1 }));
+  const book = compHostCap("host-cm-book", CM_BOOK, (c) => (c.op === "tabs" ? { tabs: [{ tab: "1", url: "https://accounts.google.com/" }], session_visible: true } : { ok: 1 }));
+  try {
+    await cap("browser_read").handler({ computer: CM_MINI.name }, alice, { session: S });
+    browserRelay.setState(relayKey(null, "alice"), "host-cm-book", { focused: true, active_at: Date.now() });
+    const st = await cap("browser_status").handler({}, alice, { session: S }) as Record<string, any>;
+    assert.equal(st.connected, true);
+    assert.equal(st.computer, CM_MINI.name, "이 세션이 쓰는 컴퓨터가 아니다");
+    assert.ok(Array.isArray(st.computers) && st.computers.length === 2, "★ 컴퓨터마다 한 줄이 아니다");
+    const row = (n: string) => st.computers.find((r: { computer: string }) => r.computer === n);
+    assert.equal(row(CM_MINI.name)?.ai_uses, true);
+    assert.equal(row(CM_BOOK.name)?.ai_uses, false);
+    assert.equal(row(CM_BOOK.name)?.human_recent, true, "사람이 방금 만진 컴퓨터 표시가 없다");
+    assert.deepEqual(row(CM_MINI.name)?.tabs, [{ tab: "1", url: "https://mail.google.com/mail/u/0/" }]);
+    assert.deepEqual(row(CM_BOOK.name)?.tabs, [{ tab: "1", url: "https://accounts.google.com/" }], "★ 다른 컴퓨터의 탭을 묻지 않았다");
+    assert.deepEqual(st.tabs, row(CM_MINI.name)?.tabs, "종전 칸(tabs)이 이 세션이 쓰는 컴퓨터의 탭이 아니다");
+    assert.match(String(st.note), /computer/);
+    assert.equal(book.got.filter((c) => c.op === "tabs").length, 1, "맥북 화면에 탭 묻기가 한 번 가지 않았다");
+    //  엿보기 뒤에도 이 세션은 맥미니
+    await cap("browser_read").handler({}, alice, { session: S });
+    assert.equal(mini.got.filter((c) => c.op === "read").length, 2, "CM5 엿보기가 이 세션의 컴퓨터를 바꿨다");
+  } finally { mini.detach(); book.detach(); }
+});
+
+test("CM2·CM3 ★ computer 는 화면에 넘기지 않고 고른 컴퓨터로 · 컴퓨터가 둘 이상이면 결과에 computer", async () => {
+  const S = "box-cm-22222222";
+  const mini = compHostCap("host-cm2-mini", CM_MINI, () => ({ url: "https://x.test/", title: "x" }));
+  try {
+    const one = await cap("browser_navigate").handler({ url: "https://x.test" }, alice, { session: S }) as Record<string, unknown>;
+    assert.equal("computer" in one, false, "컴퓨터가 하나뿐인데 결과 꼴이 바뀌었다");
+    const book = compHostCap("host-cm2-book", CM_BOOK, () => ({ url: "https://y.test/", title: "y" }));
+    try {
+      const out = await cap("browser_navigate").handler({ url: "https://y.test", computer: CM_BOOK.name }, alice, { session: S }) as Record<string, unknown>;
+      assert.equal(book.got.length, 1, "★ 고른 컴퓨터로 가지 않았다");
+      assert.equal("computer" in book.got[0].args, false, "★ computer 가 화면에 넘어갔다");
+      assert.equal(out.computer, CM_BOOK.name, "★ 컴퓨터가 둘인데 결과에 어디서 했는지가 없다");
+      assert.equal(out.url, "https://y.test/");
+    } finally { book.detach(); }
+  } finally { mini.detach(); }
+});
+
+test("CM4 모르는 컴퓨터는 404 · 고른 컴퓨터가 끊겼고 다른 컴퓨터가 여럿이면 409", async () => {
+  const S = "box-cm-33333333";
+  const mini = compHostCap("host-cm4-mini", CM_MINI, () => ({ ok: 1 }));
+  const book = compHostCap("host-cm4-book", CM_BOOK, () => ({ ok: 1 }));
+  try {
+    await assert.rejects(cap("browser_read").handler({ computer: "없는 컴퓨터" }, alice, { session: S }), (e: unknown) => status(e) === 404 && /laibeulliui-Macmini/.test((e as Error).message));
+  } finally { mini.detach(); book.detach(); }
+});

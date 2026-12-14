@@ -92,7 +92,14 @@ export function registerBrowserRoutes(
       detach = relay.attach({
         id: host, key, push,
         end: () => { closed = true; try { res.end(); } catch { /* 이미 닫혔다 */ } },
-        info: { app: clip(req.query.app, 40) || undefined, platform: clip(req.query.platform, 20) || undefined },
+        info: {
+          app: clip(req.query.app, 40) || undefined, platform: clip(req.query.platform, 20) || undefined,
+          //  (#6211) 이 화면이 도는 컴퓨터 — 처음부터 알아야 다시 실린 화면이 그 세션이 고른 컴퓨터로 곧바로 이어진다(모양은 relay 가 거른다).
+          computer: req.query.computer ? {
+            id: clip(req.query.computer, 80), name: clip(req.query.cname, 120) || undefined,
+            node: clip(req.query.node, 80) || undefined, vault_key: clip(req.query.vkey, 40) || undefined,
+          } : undefined,
+        },
       });
     } catch (e) {
       push("error", { error: e instanceof Error ? e.message : String(e) });
@@ -137,10 +144,16 @@ export function registerBrowserRoutes(
     const b = (req.body ?? {}) as Record<string, unknown>;
     const host = clip(b.host, 80);
     if (!HOST_ID_RE.test(host)) { res.status(400).json({ error: "host 형식이 올바르지 않습니다" }); return; }
+    const c = b.computer && typeof b.computer === "object" && !Array.isArray(b.computer) ? b.computer as Record<string, unknown> : null;
     const ok = relay.setState(key, host, {
       active_at: typeof b.active_at === "number" ? b.active_at : undefined,
       focused: typeof b.focused === "boolean" ? b.focused : undefined,
       sessions: Array.isArray(b.sessions) ? b.sessions.map((s) => String(s)) : undefined,
+      //  (#6211) 컴퓨터 표시 — 모양 검사는 relay(cleanComputer)가 한다. 글이 아닌 칸은 여기서 버린다.
+      computer: c ? {
+        id: typeof c.id === "string" ? c.id : undefined, name: typeof c.name === "string" ? c.name : undefined,
+        node: typeof c.node === "string" ? c.node : undefined, vault_key: typeof c.vault_key === "string" ? c.vault_key : undefined,
+      } : undefined,
     });
     res.json({ ok });
   });
