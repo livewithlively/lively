@@ -8,10 +8,9 @@
 //  이제: 이 컴퓨터에 저장한 로그인이 있으면 컴퓨터를 먼저 [연결된 컴퓨터]에 올리고(사람이 로그인한 이 화면의 세션으로만 — 서버 문은 그대로),
 //   서버에 없거나 다른 메타를 올린다. 이 컴퓨터에 로그인을 저장했다는 것이 곧 이 컴퓨터를 암호 관리에 쓰겠다는 뜻이다.
 //  값은 이 화면을 지나지 않는다 — 앱이 준 메타(값 없음)와 서명만 다룬다.
-import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalMeta } from './vault-api.js';
+import { localVault, registerLocalMeta, vaultBridge, vapi } from './vault-api.js';
+import { type ServerItemLike, toUpload } from '../lib/vault-sync-plan.js';
 
-/** 서버 칸(/api/ui/vault/state 의 items 한 줄)에서 맞추기에 쓰는 것. */
-export interface ServerItemLike { id: string; store?: string; title: string; hosts: string[]; fields: string[]; ai_policy: string }
 export interface VaultStateLike { me: string; this_device: string | null; items: ServerItemLike[]; tombstones?: string[] }
 export interface SyncResult {
   /** 이 컴퓨터에 저장된(이 사람 · 이 워크스페이스) 로그인 수 */
@@ -44,19 +43,6 @@ export async function connectThisComputer(member: string): Promise<{ existed: bo
   return { existed: !!r?.existed };
 }
 
-/** 메타가 서버 칸과 같은가 — 이름 · 사이트 · 칸 종류 · 권한(passwords.ts syncLocal 과 같은 견주기). */
-export function sameMeta(meta: Pick<LocalMeta, 'id' | 'title' | 'hosts' | 'fields' | 'ai_policy'>, cur: ServerItemLike | undefined): boolean {
-  if (!cur || cur.store !== 'device') return false;
-  return `${cur.id}|${cur.title}|${cur.hosts.join(',')}|${cur.fields.join(',')}|${cur.ai_policy}` === `${meta.id}|${meta.title}|${meta.hosts.join(',')}|${meta.fields.join(',')}|${meta.ai_policy}`;
-}
-
-/** 올릴 것 — 이 컴퓨터의 칸 중 서버에 없거나 다른 것. 다른 곳에서 지운 칸(무덤표)과 사람이 [남겨 두기]로 고른 칸은 뺀다(되살리지 않는다). */
-export function toUpload<T extends { meta: LocalMeta }>(local: readonly T[], st: Pick<VaultStateLike, 'items' | 'tombstones'>, kept: ReadonlySet<string>): T[] {
-  const byId = new Map(st.items.map((i) => [i.id, i]));
-  const tomb = new Set(st.tombstones || []);
-  return local.filter(({ meta }) => !tomb.has(meta.id) && !kept.has(meta.id) && !sameMeta(meta, byId.get(meta.id)));
-}
-
 /** 다른 곳에서 지운 칸을 사람이 [남겨 두기]로 고른 것(passwords.ts 와 같은 자리) — 다시 올리지 않는다. */
 const KEPT_KEY = 'lively.vault.keptDrops';
 function keptDrops(): Set<string> { try { return new Set(JSON.parse(localStorage.getItem(KEPT_KEY) || '[]') as string[]); } catch { return new Set(); } }
@@ -83,7 +69,7 @@ export async function syncThisComputer(member: string, given?: VaultStateLike): 
     out.connected = !!st.this_device;
     if (!out.connected) { out.error = '컴퓨터를 연결했지만 서버가 이 컴퓨터의 서명을 아직 알아보지 못했습니다 — 화면을 새로 고쳐 보세요'; return out; }
   }
-  for (const { meta, sig } of toUpload(mine.items, st, keptDrops())) {
+  for (const { meta, sig } of toUpload(mine.items, st.items, st.tombstones || [], keptDrops())) {
     try { await registerLocalMeta(meta, sig); out.uploaded++; }
     catch (e) { out.failed++; out.error = out.error || (e as Error)?.message || String(e); }
   }
