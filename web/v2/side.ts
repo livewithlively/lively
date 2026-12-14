@@ -557,6 +557,24 @@ interface RowOpts {
   /** 압정·× 를 그리나. **목록의 성질**이 정한다(아래 renderSessions 머리말) — 행의 성질이 아니다. */
   pin?: boolean;
   close?: boolean;
+  /** 「고정」 세션 카드: 상태점과 더보기 단추가 같은 칸을 쓴다. */
+  pinnedMenu?: boolean;
+}
+let pinnedMenuOutsideBound = false;
+function bindPinnedMenuOutside(): void {
+  if (pinnedMenuOutsideBound) return;
+  pinnedMenuOutsideBound = true;
+  document.addEventListener('pointerdown', (e) => {
+    if ((e.target as Element | null)?.closest?.('.v2-app-inst-more')) return;
+    document.querySelectorAll<HTMLDetailsElement>('.v2-app-inst-more[open]').forEach((menu) => { menu.open = false; });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    document.querySelectorAll<HTMLDetailsElement>('.v2-app-inst-more[open]').forEach((menu) => {
+      menu.open = false;
+      menu.querySelector<HTMLElement>('summary')?.focus();
+    });
+  });
 }
 function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
   const one = !!o.one, canPin = o.pin !== false;
@@ -565,6 +583,9 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
   //   × 가 안 서는 행에서 상태 점을 호버에 숨기면 그 자리가 빈다.
   const act = inst.close;
   const canClose = o.close !== false && act !== null;
+  const pinRail = !!o.pinnedMenu;
+  const pinnedMenu = pinRail && canClose;
+  if (pinnedMenu) bindPinnedMenuOutside();
   //  ★ 내 세션 줄의 단추는 둘이다(#3870, 원준 2026-10-05): **✓ 완료**(목록에서 내리고 태스크를 끝낸다 — 종전 × 의 자리) ·
   //   **휴지통**(도는 세션이면 멈추고 버린다). 종전엔 × 하나였고 휴지통은 지난 세션 줄에만 있어, 잘못 만든 세션을 버리려면
   //   «치우기 → 지난 세션 화면에서 찾기 → 휴지통» 을 거쳐야 했다. 남의 세션 · 세션 아닌 줄은 종전 그대로(× 하나)다.
@@ -585,7 +606,7 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
   return el('div',
     //  ⚠ `--plain` = **행 조작이 없는 목록**(압정·× 안 그림). 그 CSS 가 '상태 점은 호버에도 안 숨는다'를
     //   이미 갖고 있다 — 홈에서 점이 숨는 건 그 자리를 × 가 받기 때문이고, 받을 것이 없으면 숨을 이유도 없다.
-    { class: 'v2-app-inst' + (one ? ' v2-app-inst--1' : '') + (acts ? ' v2-app-inst--acts' : '') + (!canPin && !canClose ? ' v2-app-inst--plain' : '') + (inst.active ? ' on' : '') + (inst.status ? ' st-' + inst.status.key : '') + (inst.past ? ' v2-app-inst--past' : '') + (inst.owner ? ' other' : ''), role: 'listitem', 'data-instance': inst.id, 'data-anch': inst.id, 'data-ctx': 'inst' },
+    { class: 'v2-app-inst' + (one ? ' v2-app-inst--1' : '') + (acts && !pinnedMenu ? ' v2-app-inst--acts' : '') + (pinRail ? ' v2-app-inst--pinmenu' : '') + (pinnedMenu ? ' v2-app-inst--has-menu' : '') + (!canPin && !canClose ? ' v2-app-inst--plain' : '') + (inst.active ? ' on' : '') + (inst.status ? ' st-' + inst.status.key : '') + (inst.past ? ' v2-app-inst--past' : '') + (inst.owner ? ' other' : ''), role: 'listitem', 'data-instance': inst.id, 'data-anch': inst.id, 'data-ctx': 'inst' },
     el('button', { class: 'v2-app-inst-open', type: 'button', title: tip, 'aria-current': inst.active ? 'page' : null,
       onclick: () => hooks.onActivateInstance?.(inst.id, inst.route) },
       instanceIcon(inst), el('span', { class: 'v2-app-inst-title', text: inst.title })),
@@ -613,13 +634,13 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
     //   치울 목록이 없다 — 거기서는 행이 프로젝트 트리와 같은 뜻(보관 · 휴지통)을 들고 온다(inst.close).
     //  휴지통(#3870) — 손을 얹었을 때만, **맨 오른쪽**. 순서는 [압정] [✓] [휴지통] 이다(원준 2026-10-05 — 첫 판은 ✓ 가 맨 오른쪽이었다).
     //   자리는 CSS 가 정한다(40-v2 .v2-app-inst--acts …) — 여기 적힌 차례(휴지통 · ✓)는 그리는 차례일 뿐이다.
-    !acts ? null : el('button', { class: 'v2-app-inst-trash', type: 'button',
+    !acts || pinnedMenu ? null : el('button', { class: 'v2-app-inst-trash', type: 'button',
       'aria-label': `「${inst.title}」 휴지통으로`,
       title: isLive(acts) ? '휴지통으로 보내기 — 켜져 있는 세션이라 멈추고 보냅니다(묻고 나서). 휴지통에서 되돌릴 수 있어요'
         : '휴지통으로 보내기 — 목록에서 빠지고, 휴지통에서 되돌리거나 완전히 지울 수 있어요',
       onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); void doTrash(acts); } },
       sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.trash }))),
-    acts ? el('button', { class: 'v2-app-inst-close v2-app-inst-close--done', type: 'button',
+    pinnedMenu ? null : acts ? el('button', { class: 'v2-app-inst-close v2-app-inst-close--done', type: 'button',
       'aria-label': `「${inst.title}」 완료`,
       title: '완료 — 목록에서 내리고 태스크를 끝냅니다. 세션은 그대로 두고, 「지난 세션」 에서 다시 열 수 있어요',
       onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); doDone(acts); } },
@@ -632,6 +653,20 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
         ? sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' },
             sv('path', { d: ICONS.trash }))
         : sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12M18 6L6 18' }))),
+    pinnedMenu ? el('details', { class: 'v2-app-inst-more',
+      ontoggle: (e: Event) => {
+        const details = e.currentTarget as HTMLDetailsElement;
+        if (details.open) document.querySelectorAll<HTMLDetailsElement>('.v2-app-inst-more[open]').forEach((other) => { if (other !== details) other.open = false; });
+      } },
+      el('summary', { 'aria-label': `「${inst.title}」 더 보기`, title: '더 보기', text: '⋯' }),
+      el('div', { class: 'v2-app-inst-menu' },
+        acts ? el('button', { type: 'button', text: '완료',
+          onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); doDone(acts); } }) : null,
+        acts ? el('button', { class: 'danger', type: 'button', text: '휴지통으로',
+          onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); void doTrash(acts); } })
+          : el('button', { class: act?.kind === 'trash' ? 'danger' : '', type: 'button',
+              text: act ? act.label : '목록에서 치우기',
+              onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); if (act) act.run(); else hooks.onCloseInstance?.(inst.id); } }))) : null,
     //  ⚠ 한 줄 모드(#2033)에서는 둘째 줄을 **만들지 않는다** — 숨기기(display:none)로 두면 빈 그리드 행이 남아
     //   행 높이가 두 축에서 어긋난다. 소속은 머리글이, 시각·상태어는 툴팁이 말한다.
     //  둘째 줄 — 세션이면 **소속 프로젝트**(projLineEl — 마지막 말은 툴팁), 그 밖의 앱은 종전대로 프로젝트 단추.
@@ -1070,7 +1105,7 @@ const projPinnedId = (id: number): boolean => !!id && isPinned('p:' + id);
 /** #4233 — 「고정」 세션 카드. 머리 없이 줄만 든다(바로 위 「고정」 이름표가 말한다). 줄은 두 줄 — 둘째 줄이 소속 프로젝트(projLineEl). */
 function pinCard(rows: SideInstance[], o: RowOpts): HTMLElement {
   return el('div', { class: 'v2-pg open v2-pg--rows v2-pg--pins', role: 'presentation', 'data-anch': 'pins:' },
-    el('div', { class: 'v2-pg-list', role: 'presentation' }, ...rows.map((r) => appRowEl(r, { ...o, one: false })))) as HTMLElement;
+    el('div', { class: 'v2-pg-list', role: 'presentation' }, ...rows.map((r) => appRowEl(r, { ...o, one: false, pinnedMenu: true })))) as HTMLElement;
 }
 
 /**
