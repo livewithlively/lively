@@ -20,7 +20,7 @@
 .sf-prep[data-kind="done"] .sf-prep-i::after, .sf-chip[data-kind="done"] .sf-prep-i::after { content: "✓"; color: #fff; font-size: 10px; font-weight: 900; line-height: 1; }
 .sf-prep[data-kind="fail"] .sf-prep-i, .sf-chip[data-kind="fail"] .sf-prep-i { animation: none; border: 0; background: var(--bad, #E0517A); width: 9px; height: 9px; margin: 3px; }
 @media (max-width: 560px) { .sf-prep-bar { display: none; } }
-@media (prefers-reduced-motion: reduce) { .sf-prep-i { animation-duration: 2.4s; } .sf-prep-bar i[data-s="now"] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sf-prep-i { animation-duration: 2.4s; } .sf-prep-bar i[data-s="now"] { animation: none; background-position: 50% 0; } }   /* 멈춰도 반쪽 색 — 끝난 칸과 갈린다 */
 
 /* 영상이 없는 사람 · 너무 오래 걸려 영상을 닫은 판 — 오른쪽 아래에 같은 줄이 남는다 */
 .sf-chip { position: fixed; right: 20px; bottom: 20px; z-index: 1400; max-width: min(420px, calc(100vw - 40px)); padding: 10px 12px 10px 14px; border-radius: 14px; gap: 8px;
