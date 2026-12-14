@@ -22,6 +22,8 @@ import { DECISION_MODELS, aggregateDecision, buildDecisionState, decisionQuestio
 import type { ReaderCandidate } from "./recall-v2-logic.js";
 
 export const READER_MODEL = "claude-haiku-5-5";
+/** 표본 판정 모델(#6183 세 방식 나란히 기록) — 읽는 모델과 같은 지시문 · 같은 눈금으로 후보를 채점한다. API 키로만 부른다. */
+export const JUDGE_MODEL = "claude-sonnet-5-5";
 export const READER_TIMEOUT_MS = 30_000;
 export const READER_MAX_TOKENS = 4_000;
 /** 한 프로세스에서 동시에 띄우는 `claude -p` 상한 — 넘치면 그 요청은 읽는 모델 없이 간다(첫 단계 상위 2건). */
@@ -104,6 +106,15 @@ export async function planReader(pref: RecallV2Reader, member: string | null, de
   return (await api()) ?? (await sub()) ?? { kind: "none", why: `API 키가 없고 ${subWhy}` };
 }
 
+/**
+ * 결정모델 계획 — 결정모델 키가 있을 때만(없으면 null). planReader("decision") 와 달리 API 키 · 구독으로 갈아타지 않는다
+ *  (나란히 기록의 비교 갈래 — 없는 방식을 다른 방식으로 채우면 비교가 아니다). API 키 칸을 읽지 않으므로 우리 키 상한도 건드리지 않는다.
+ */
+export async function decisionPlanOnly(deps: ReaderDeps): Promise<Extract<ReaderPlan, { kind: "decision" }> | null> {
+  const k = normKey(await deps.decisionKey?.().catch(() => null));
+  return k ? { kind: "decision", key: k.key, source: k.source } : null;
+}
+
 export interface ReaderRun { ok: boolean; text: string; ms: number; error: string | null; usage: { input_tokens: number; output_tokens: number } | null }
 
 const busy = { api_key: 0, subscription: 0, decision: 0 };
@@ -111,7 +122,7 @@ const busy = { api_key: 0, subscription: 0, decision: 0 };
 /** 읽는 모델 한 번. 실패는 던지지 않고 ok:false 로 — 부르는 쪽이 첫 단계 상위 2건으로 간다. */
 export async function runReader(
   plan: PromptReaderPlan, prompt: string,
-  o: { timeoutMs?: number; fetchImpl?: typeof fetch; spawnImpl?: typeof nodeSpawn } = {},
+  o: { timeoutMs?: number; fetchImpl?: typeof fetch; spawnImpl?: typeof nodeSpawn; model?: string } = {},
 ): Promise<ReaderRun> {
   const timeoutMs = o.timeoutMs ?? READER_TIMEOUT_MS;
   const cap = plan.kind === "api_key" ? API_CONCURRENCY : SUBSCRIPTION_CONCURRENCY;
@@ -119,16 +130,16 @@ export async function runReader(
   busy[plan.kind]++;
   try {
     return plan.kind === "api_key"
-      ? await runApi(plan.apiKey, plan.workspaceId, prompt, timeoutMs, o.fetchImpl)
+      ? await runApi(plan.apiKey, plan.workspaceId, prompt, timeoutMs, o.fetchImpl, o.model ?? READER_MODEL)
       : await runClaudeCli(plan.bin, plan.token, prompt, timeoutMs, o.spawnImpl);
   } finally { busy[plan.kind]--; }
 }
 
-async function runApi(apiKey: string, workspaceId: string | null, prompt: string, timeoutMs: number, f?: typeof fetch): Promise<ReaderRun> {
+async function runApi(apiKey: string, workspaceId: string | null, prompt: string, timeoutMs: number, f?: typeof fetch, model: string = READER_MODEL): Promise<ReaderRun> {
   const t0 = Date.now();
   try {
     const { singleShot } = await import("../ai-runs/anthropic.js");
-    const r = await singleShot(apiKey, { model: READER_MODEL, prompt, system: null, maxTokens: READER_MAX_TOKENS, workspaceId }, AbortSignal.timeout(timeoutMs), f);
+    const r = await singleShot(apiKey, { model, prompt, system: null, maxTokens: READER_MAX_TOKENS, workspaceId }, AbortSignal.timeout(timeoutMs), f);
     const usage = { input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens };
     return r.ok ? { ok: true, text: r.text, ms: Date.now() - t0, error: null, usage } : { ok: false, text: "", ms: Date.now() - t0, error: r.error ?? `HTTP ${r.status}`, usage };
   } catch (e) {

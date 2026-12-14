@@ -243,3 +243,105 @@ export function selectInjection<T>(cands: T[], scores: number[], thr = READER_TH
     .filter((x) => x.score >= thr)
     .slice(0, max);
 }
+
+// ── 세 방식 나란히 기록의 품질 통계(#6183, 2026-12-14 상민 «나중에 품질/비용/시간 평가 가능하게») ──────────────
+//  회수 기록 줄의 arms({v1, haiku, decision}) · judge(표본 판정 — Sonnet 이 후보마다 0~100) 로 방식마다 시간 · 비용 · 품질을 잰다.
+//  품질은 판정 점수 ≥ READER_THRESHOLD(65) 를 «쓸모» 로 본다 — 읽는 모델과 같은 눈금 · 같은 지시문이다(판정 모델만 크다).
+export type ArmKey = "v1" | "haiku" | "decision";
+export const ARM_KEYS: readonly ArmKey[] = Object.freeze(["v1", "haiku", "decision"] as const);
+export interface ArmUsage { input_tokens?: number; output_tokens?: number; cost_usd?: number; key?: string | null }
+export interface ArmRec { role?: string; status?: string; picked?: string[] | null; ms?: number | null; usage?: ArmUsage | null }
+export interface JudgeRec { status?: string; scores?: Record<string, number> | null; usage?: ArmUsage | null; ms?: number | null }
+export interface QualityRow { arms: Partial<Record<ArmKey, ArmRec>> | null; judge: JudgeRec | null }
+
+/** 1M 토큰당 달러 — Claude Haiku 5.5 · Sonnet 5.5(2026-11 가격표). 결정모델은 공급자가 비용을 준다(usage.cost_usd). */
+export const PRICE_PER_M = Object.freeze({ haiku: { in: 0.10, out: 0.50 }, sonnet: { in: 2, out: 10 } });
+
+/** 사용량 → 달러. 공급자가 준 cost_usd 가 있으면 그것, 없으면 토큰 × 단가(단가가 없으면 0). */
+export function usageCost(u: ArmUsage | null | undefined, price: { in: number; out: number } | null): number {
+  if (!u) return 0;
+  if (typeof u.cost_usd === "number" && Number.isFinite(u.cost_usd)) return u.cost_usd;
+  if (!price) return 0;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return (n(u.input_tokens) * price.in + n(u.output_tokens) * price.out) / 1e6;
+}
+
+/** percentile_disc 와 같은 꼴 — 누적 몫이 p 이상인 가장 작은 값. */
+function pctDisc(xs: number[], p: number): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.max(0, Math.ceil(p * s.length) - 1)];
+}
+
+export interface ArmStats {
+  rows: number; ok: number; ok_rate: number | null; picked_avg: number | null; ms_p50: number | null; ms_p95: number | null;
+  cost_usd: number; cost_per_row: number | null;
+  judged: number; precision: number | null; recall: number | null; irrelevant_rate: number | null; miss_rate: number | null;
+}
+export interface QualityStats {
+  rows: number; judged_rows: number; judge_cost_usd: number;
+  arms: Record<ArmKey, ArmStats>;
+  agreement: Record<string, { rows: number; jaccard: number | null }>;
+}
+
+/**
+ * 방식마다 줄 수 · 성공률 · 평균 고른 수 · 시간 p50/p95 · 비용, 판정된 줄의 정밀도 · 재현율 · 무관률 · 놓침률, 방식 쌍의 평균 자카드.
+ *  그 방식이 없는 줄은 그 방식의 분모 밖이다. 실패한 줄은 성공률에만 들어가고 품질 · 고른 수 · 시간 분모에서는 빠진다.
+ *  정밀도 = 고른 것 중 쓸모 / 고른 것 중 판정된 것 · 재현율 = 고른 쓸모 / (그 방식이 성공한 판정 줄의) 쓸모 전체. 분모 0 이면 null.
+ */
+export function armQualityStats(rows: readonly QualityRow[], thr: number = READER_THRESHOLD): QualityStats {
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
+  const scoresOf = (row: QualityRow): Record<string, number> | null => {
+    const j = row.judge;
+    return j && j.status === "ok" && j.scores && typeof j.scores === "object" && !Array.isArray(j.scores) ? j.scores : null;
+  };
+  let judgedRows = 0, judgeCost = 0;
+  for (const row of rows) {
+    if (row.judge?.usage) judgeCost += usageCost(row.judge.usage, PRICE_PER_M.sonnet);
+    if (scoresOf(row)) judgedRows++;
+  }
+  const arms = {} as Record<ArmKey, ArmStats>;
+  for (const k of ARM_KEYS) {
+    let n = 0, ok = 0, pickedSum = 0, cost = 0, judged = 0, tp = 0, pj = 0, useful = 0;
+    const ms: number[] = [];
+    for (const row of rows) {
+      const a = row.arms?.[k];
+      if (!a) continue;
+      n++;
+      cost += usageCost(a.usage, k === "haiku" ? PRICE_PER_M.haiku : null);
+      if (a.status !== "ok") continue;
+      ok++;
+      const picked = Array.isArray(a.picked) ? a.picked : [];
+      pickedSum += picked.length;
+      if (typeof a.ms === "number" && Number.isFinite(a.ms)) ms.push(a.ms);
+      const sc = scoresOf(row);
+      if (!sc) continue;
+      judged++;
+      const good = new Set(Object.entries(sc).filter(([, v]) => Number(v) >= thr).map(([name]) => name));
+      useful += good.size;
+      for (const p of picked) if (Object.hasOwn(sc, p)) { pj++; if (good.has(p)) tp++; }
+    }
+    const precision = pj ? tp / pj : null, recall = useful ? tp / useful : null;
+    arms[k] = {
+      rows: n, ok, ok_rate: n ? r3(ok / n) : null, picked_avg: ok ? r3(pickedSum / ok) : null, ms_p50: pctDisc(ms, 0.5), ms_p95: pctDisc(ms, 0.95),
+      cost_usd: r6(cost), cost_per_row: n ? r6(cost / n) : null,
+      judged, precision: precision == null ? null : r3(precision), recall: recall == null ? null : r3(recall),
+      irrelevant_rate: precision == null ? null : r3(1 - precision), miss_rate: recall == null ? null : r3(1 - recall),
+    };
+  }
+  const agreement: Record<string, { rows: number; jaccard: number | null }> = {};
+  for (let x = 0; x < ARM_KEYS.length; x++) for (let y = x + 1; y < ARM_KEYS.length; y++) {
+    const a = ARM_KEYS[x], b = ARM_KEYS[y];
+    let n = 0, sum = 0;
+    for (const row of rows) {
+      const A = row.arms?.[a], B = row.arms?.[b];
+      if (A?.status !== "ok" || B?.status !== "ok") continue;
+      const sa = new Set(A.picked ?? []), sb = new Set(B.picked ?? []);
+      const inter = [...sa].filter((v) => sb.has(v)).length, uni = new Set([...sa, ...sb]).size;
+      n++; sum += uni ? inter / uni : 1;   // 둘 다 아무것도 안 골랐으면 같은 답이다
+    }
+    agreement[`${a}_${b}`] = { rows: n, jaccard: n ? r3(sum / n) : null };
+  }
+  return { rows: rows.length, judged_rows: judgedRows, judge_cost_usd: r6(judgeCost), arms, agreement };
+}

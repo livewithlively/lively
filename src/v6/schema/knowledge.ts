@@ -205,6 +205,9 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
     -- 두 단계 전달(#6183, 2026-12-14): on 은 요청 즉시 첫 단계 상위 2건을 넣고, 읽는 모델이 고른 나머지는 첫 도구 결과 뒤나 턴 끝에 넣는다.
     ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS immediate TEXT[];      -- on: 요청 즉시 넣은 것(첫 단계 상위 2건)
     ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS delivered_via TEXT;    -- on: 나중 전달 자리 — 'tool'(도구 결과 뒤) · 'stop'(턴 끝)
+    -- 세 방식 나란히 기록(#6183, 2026-12-14): 방식마다 고른 것 · 시간 · 사용량 {v1, haiku, decision} · 표본 판정(Sonnet) 점수 {model, scores:{이름: 0~100}}.
+    ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS arms JSONB;
+    ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS judge JSONB;
   `);
 
   // ── knowledge_revision — 지식 '수정' 검토 큐(#783). 신규 지식은 lifecycle='pending' 으로 격리되지만, ──
