@@ -5,6 +5,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isFirstRun, isWelcomePending, onboardingLockSession, ONBOARDING_LOCK_MS } from "./first-run.js";
 
+//  «방금 저장한 자리» — 하루 상한(#6207) 안. 진행 중 케이스는 이 둘을 함께 준다.
+const NOW = Date.parse("2026-08-28T00:00:00Z");
+const RECENT = { progressAt: "2026-08-27T23:00:00Z", now: NOW };
+
 test("아무 흔적도 없는 사람만 처음 설정을 본다", () => {
   assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: false, everCalledMcp: false, everHadSession: false }), true);
 });
@@ -50,21 +54,21 @@ test("아직 안 보낸 사람에겐 이어서 하기가 아니라 자동 진입
 //   P6 welcomeInProgress 를 아예 안 준 옛 호출부       → 종전 판정 그대로
 
 test("P1 하다 만 자리가 있으면 이어서 한다", () => {
-  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, everCalledMcp: false, everHadSession: false }), true);
+  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, ...RECENT, everCalledMcp: false, everHadSession: false }), true);
 });
 
 test("P2 ★ 온보딩 도중 생긴 MCP 흔적이 그 사람을 홈으로 밀어내지 못한다", () => {
   // 「내 컴퓨터에 잇기」 장면이 데스크톱 앱을 깔게 하고, 그 앱이 붙는 순간 mcp_call_log 에 성공 호출이 남는다.
   //  그 흔적으로 '이미 쓰던 사람' 판정을 하면 **자기가 하던 설정으로 돌아갈 길이 사라진다**.
-  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, everCalledMcp: true, everHadSession: false }), true);
+  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, ...RECENT, everCalledMcp: true, everHadSession: false }), true);
 });
 
 test("P3 ★ 터미널 세션 흔적도 마찬가지", () => {
-  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, everCalledMcp: false, everHadSession: true }), true);
+  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, ...RECENT, everCalledMcp: false, everHadSession: true }), true);
 });
 
 test("P4 끝냈으면 하던 자리가 남아 있어도 홈", () => {
-  assert.equal(isFirstRun({ onboardedAt: "2026-08-27T00:00:00Z", shownAt: null, welcomeInProgress: true, everCalledMcp: false, everHadSession: false }), false);
+  assert.equal(isFirstRun({ onboardedAt: "2026-08-27T00:00:00Z", shownAt: null, welcomeInProgress: true, ...RECENT, everCalledMcp: false, everHadSession: false }), false);
 });
 
 test("P5 하던 자리가 없으면 종전 규칙 그대로 — 흔적이 있으면 홈(회귀락)", () => {
@@ -97,17 +101,17 @@ test("보여준 적 있어도 답 없이 보기만 했으면 자동 진입 안 �
 //   R5 끝냄 + 진행중 + 미룸               → false, pending false (끝냈다는 사실이 전부보다 세다)
 //   R6 deferredAt 을 안 주는 옛 호출부    → R1 과 같다(undefined 는 '안 미룸')
 test("R1 ★ 보여줬어도 하다 만 자리가 있으면 그 장면으로 자동 복귀", () => {
-  const f = { onboardedAt: null, shownAt: "2026-08-27T14:48:04Z", welcomeInProgress: true, deferredAt: null, everCalledMcp: true, everHadSession: true };
+  const f = { onboardedAt: null, shownAt: "2026-08-27T14:48:04Z", welcomeInProgress: true, ...RECENT, deferredAt: null, everCalledMcp: true, everHadSession: true };
   assert.equal(isFirstRun(f), true, "하다 만 사람은 끌려가는 게 아니라 돌아가는 것이다");
   assert.equal(isWelcomePending(f), true);
 });
 test("R2 [나중에 할게요] 로 미뤘으면 끌고 가지 않는다 — 홈 + 이어서 하기", () => {
-  const f = { onboardedAt: null, shownAt: "2026-08-27T14:48:04Z", welcomeInProgress: true, deferredAt: "2026-08-27T15:00:00Z", everCalledMcp: false, everHadSession: false };
+  const f = { onboardedAt: null, shownAt: "2026-08-27T14:48:04Z", welcomeInProgress: true, ...RECENT, deferredAt: "2026-08-27T15:00:00Z", everCalledMcp: false, everHadSession: false };
   assert.equal(isFirstRun(f), false);
   assert.equal(isWelcomePending(f), true);
 });
 test("R3 미룸은 보여줌과 무관하게 이긴다", () => {
-  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, deferredAt: "2026-08-27T15:00:00Z", everCalledMcp: false, everHadSession: false }), false);
+  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, ...RECENT, deferredAt: "2026-08-27T15:00:00Z", everCalledMcp: false, everHadSession: false }), false);
 });
 test("R4 미뤘는데 진행이 없어도 이어서 하기 줄은 남는다", () => {
   const f = { onboardedAt: null, shownAt: null, welcomeInProgress: false, deferredAt: "2026-08-27T15:00:00Z", everCalledMcp: false, everHadSession: false };
@@ -115,17 +119,17 @@ test("R4 미뤘는데 진행이 없어도 이어서 하기 줄은 남는다", ()
   assert.equal(isWelcomePending(f), true);
 });
 test("R5 끝냈으면 진행중·미룸이 있어도 홈, 이어서 하기도 없음", () => {
-  const f = { onboardedAt: "2026-08-27T16:00:00Z", shownAt: "2026-08-27T14:48:04Z", welcomeInProgress: true, deferredAt: "2026-08-27T15:00:00Z", everCalledMcp: true, everHadSession: true };
+  const f = { onboardedAt: "2026-08-27T16:00:00Z", shownAt: "2026-08-27T14:48:04Z", welcomeInProgress: true, ...RECENT, deferredAt: "2026-08-27T15:00:00Z", everCalledMcp: true, everHadSession: true };
   assert.equal(isFirstRun(f), false);
   assert.equal(isWelcomePending(f), false);
 });
 test("R6 deferredAt 을 안 주는 옛 호출부는 '안 미룸'으로 본다", () => {
-  assert.equal(isFirstRun({ onboardedAt: null, shownAt: "2026-08-27T14:48:04Z", welcomeInProgress: true, everCalledMcp: false, everHadSession: false }), true);
+  assert.equal(isFirstRun({ onboardedAt: null, shownAt: "2026-08-27T14:48:04Z", welcomeInProgress: true, ...RECENT, everCalledMcp: false, everHadSession: false }), true);
 });
 
 test("아직 안 보여준 사람은 하다 만 자리가 흔적을 이긴다(#2207 유지)", () => {
   // 온보딩이 스스로 흔적을 만든다(「내 컴퓨터에 잇기」→ MCP 호출) — 그래도 하던 자리로 돌아가야 한다.
-  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, everCalledMcp: true, everHadSession: true }), true);
+  assert.equal(isFirstRun({ onboardedAt: null, shownAt: null, welcomeInProgress: true, ...RECENT, everCalledMcp: true, everHadSession: true }), true);
 });
 
 // ── #5058 — 처음 설정은 리브 대화(앱 연결)까지가 한 덩어리다. 끝나기 전엔 화면이 그 세션을 지킨다.
@@ -167,4 +171,27 @@ test("L7 방금 보낸 처음 설정은 새로고침·창 닫기 뒤에도 다�
   assert.equal(isFirstRun({ ...f, now: t + ONBOARDING_LOCK_MS + 1 }), false);
   assert.equal(isFirstRun({ ...f, deferredAt: "2026-10-27T12:01:00Z", now: t + 60_000 }), false);
   assert.equal(isFirstRun({ ...f, onboardedAt: "2026-10-27T12:02:00Z", now: t + 60_000 }), false);
+});
+
+// ── #6207 (원준 2026-12-14) — 하다 만 지 하루가 지나면 자동으로 띄우지 않는다. 홈의 «이어서 하기» 줄만 남긴다.
+const HALF = { onboardedAt: null, shownAt: "2026-08-20T00:00:00Z", welcomeInProgress: true, everCalledMcp: true, everHadSession: true, now: NOW };
+test("D1 하루 안에 손댄 자리는 자동으로 연다", () => {
+  assert.equal(isFirstRun({ ...HALF, progressAt: new Date(NOW - ONBOARDING_LOCK_MS).toISOString() }), true);
+});
+test("D2 하루가 지난 자리는 자동으로 안 연다 — 이어서 하기는 남는다", () => {
+  const f = { ...HALF, progressAt: new Date(NOW - ONBOARDING_LOCK_MS - 1).toISOString() };
+  assert.equal(isFirstRun(f), false);
+  assert.equal(isWelcomePending(f), true);
+});
+test("D3 흔적이 없는 사람도 하루가 지난 자리는 자동으로 안 연다", () => {
+  assert.equal(isFirstRun({ ...HALF, shownAt: null, everCalledMcp: false, everHadSession: false, progressAt: "2026-08-01T00:00:00Z" }), false);
+});
+test("D4 저장 시각을 모르면 오래된 것으로 친다", () => {
+  assert.equal(isFirstRun({ ...HALF, progressAt: null }), false);
+  assert.equal(isFirstRun({ ...HALF, progressAt: "언젠가" }), false);
+});
+test("H1 홈 카드를 [닫기] 로 닫았으면 하루 안의 자리도 자동으로 안 연다 — 남은 처음 설정이라는 사실은 그대로", () => {
+  const f = { ...HALF, progressAt: "2026-08-27T23:00:00Z", cardHiddenAt: "2026-08-27T23:30:00Z" };
+  assert.equal(isFirstRun(f), false);
+  assert.equal(isWelcomePending(f), true);   // [가져오기] 의 처음 설정 띠는 남는다
 });

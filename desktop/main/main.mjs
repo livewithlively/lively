@@ -35,6 +35,7 @@ import { exchangeCode, grantToken, sessionCookieExpiry, ACCOUNT_COOKIE } from ".
 import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, openLinkPlan, accountSwitchPlan, takeHash, TAKE_TTL_MS } from "./deep-link.mjs";    // #5965 lively:// — 웹의 «앱에서 열기»
 import { detectHarnesses, HARNESS_ORDER } from "./harness-detect.mjs";
 import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploadAiLogin, toolsWith, LOGIN_URL_ORIGIN, aiLoginFlow, createAiLoginSlot, sameLoginTarget } from "./ai-login-local.mjs";   // #6015 이 컴퓨터에서 받는 AI 로그인(ChatGPT 를 기기 코드 없이)
+import { AI_TOOL_ON_CONNECT, parseAiToolArg, ensureAiTool } from "./ai-login-local.mjs";   // #6220 가져오기의 [연결] 이 그 AI 도구를 깐다(Claude Code)
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
@@ -2410,7 +2411,7 @@ const autoTool = createAutoTool({
   visible: () => appWinVisible() && !appWin.isMinimized(),
   hold: () => { computerBusy = "tool-install"; pushComputerChange(); },
   //  네이티브 확인 — 워크스페이스 창에 붙여 띄우고, 사람이 누른 단추 번호를 그대로 돌려준다(창을 못 띄웠으면 null — «묻지 못했다»).
-  //  사람이 이 앱에서 로그인을 시작했으면 묻지 않고 곧바로 준비한다 — 그동안 화면은 소개 카드와 그 아래 진행 줄을 보인다(#6066).
+  //  사람이 이 앱에서 로그인을 시작했으면 묻지 않고 곧바로 준비한다 — 그동안 화면은 온보딩 영상과 그 아래 진행 줄을 보인다(#6066).
   //   링크로 들어온 판(누가 시작했는지 모른다)만 [설정하기] · [취소] 로 묻는다.
   askless: (target) => asklessFor({ accountByApp, appLoginGateway, target }),
   confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec({ canCancel: true })).then((r) => r.response, () => null),
@@ -2460,6 +2461,68 @@ function aiLoginTargetNow() {
   });
 }
 /**
+ * 그 AI 도구를 이 PC 에 깔 때의 두 걸음 — 무엇을 까는지 적어 묻고(네이티브 확인) · 그 목록 그대로 깐다.
+ *  computerAiLogin(ChatGPT → Codex) · computerAiTool(#6220 Claude → Claude Code) 이 같이 쓴다 — 무엇을 어떤 확인으로 까는지가 한 곳이다.
+ *  · 이미 연결된 도구는 그대로 두고 이 도구를 더해 깐다. 줄 목록 = 실제로 밟을 걸음(확인 창에 적은 그 목록을 그대로 깐다).
+ *  · ★ 이 PC 에 명령어가 아직 없으면(처음 설정 — 앱이 권한 설치를 [나중에] 로 넘겼다) 작업 폴더 · 웹에서 이 PC 쓰기도 함께 한다(#6004).
+ *    AI 는 이 PC 에서 돈다 — 도구만 깔고 웹에서 이 PC 쓰기가 꺼져 있으면 연결한 AI 를 쓸 곳이 없다. 명령어가 이미 있으면 도구만 깐다.
+ *  use — 연결할 때 도구만 까는 길(로그인은 이 PC 에서 하지 않는다)이면 확인 창이 «이 컴퓨터에서 쓰려면» 이라고 말한다.
+ */
+function aiToolSteps({ harness, target, service, tool, use = false }) {
+  let tools = [], rows = [];   // 깔 것 — 확인 창에 적은 그 목록을 그대로 깐다
+  return {
+    confirmInstall: () => {
+      tools = toolsWith(HARNESS_ORDER, state.harnessWired, harness, detectNow());   // 깔린 것만 «이미 연결» (#6173 — 라이블리가 써 둔 훅만 있는 Claude 를 함께 깔던 것)
+      const firstRun = !state.cliFound;
+      rows = setupRows({
+        tools, detected: detectNow(), cliUsable: !!(state.cliFound && !state.cliOutdated && !state.cliBroken),
+        workRoot: tildePath(WORK_ROOT), node: firstRun, toolsOnly: !firstRun,
+      });
+      return confirmOnApp(aiToolInstallConfirmSpec({ rows, target: hostOf(target.gateway), service, tool, use }));
+    },
+    install: async () => {
+      const done = await applySetup({ tools, target, rows });
+      await refreshState({ deep: true });   // 방금 깐 것을 실측으로 되읽는다 — 설정 칸에도 간다
+      return done;
+    },
+  };
+}
+
+/**
+ * livelyDesktop.computer.aiTool (#6220, 상민 2026-12-14 «하네스는 가져오기에서 클로드 누르면 그때 클로드 코드 깔게») —
+ *  가져오기에서 그 AI 의 [연결] 을 누르면 **그 도구가 이 PC 에 있게** 한다. 로그인은 하지 않는다(Claude 로그인은 종전대로 화면이 서버에서 받는다).
+ *  · 이미 있으면 묻지도 깔지도 않는다 — 다른 작업이 돌고 있어도 «있음» 은 답한다(읽기만 한다).
+ *  · 없으면 무엇을 까는지 적어 묻고(네이티브 · [취소] 가 기본), 승인하면 그것만 깐다(aiToolSteps — ChatGPT 로그인의 도구 설치와 같은 걸음).
+ *  답은 `{ ok:true, installed }`(installed 거짓 = 이미 있었다) · `{ ok:false, reason, error, cancelled? }` 뿐이다 — 실행 파일 경로는 싣지 않는다.
+ *  순서 판단은 ai-login-local.mjs 의 ensureAiTool 이 한다(시험은 그쪽) — 여기는 무엇이 무엇인지 잇기만 한다.
+ */
+async function computerAiTool(arg) {
+  const fail = (reason, error) => ({ ok: false, reason, error });
+  const v = parseAiToolArg(arg);
+  if (!v.ok) return fail("input", v.error);
+  const findBin = () => findHarnessBin({ id: v.harness, exists: existsSync, env: process.env, home: homedir() });
+  if (findBin()) return { ok: true, installed: false };
+  await autoTool.wait();   // 앱이 권한 도구 설치가 도는 중이면(묻는 중 포함) 거절하지 않고 끝나길 기다린다 — 처음 온 사람이 곧바로 [연결] 을 누른다
+  if (running || computerBusy || signingIn || aiLoginSlot.current()) return fail("busy", COMPUTER_BUSY);
+  if (!appWinVisible() || appWin.isMinimized()) return fail("busy", "라이블리 창을 연 뒤 다시 시도하세요.");
+  let target;
+  try { target = aiLoginTargetNow(); } catch (e) { return fail("target", e.message); }
+  if (target.error) return fail("target", target.error);
+  const spec = AI_TOOL_ON_CONNECT[v.harness];
+  computerBusy = "ai-tool"; pushComputerChange();
+  try {
+    const r = await ensureAiTool({
+      findBin,
+      ...aiToolSteps({ harness: v.harness, target, service: spec.label, tool: spec.tool, use: true }),
+      missingText: `${spec.tool}를 설치했지만 찾지 못했습니다. 앱을 다시 연 뒤 시도하세요.`,
+    });
+    return r.ok ? { ok: true, installed: r.installed === true } : r;
+  } catch (e) {
+    return fail("failed", progressOfError(e)?.text || `${spec.tool}를 설치하지 못했습니다.`);
+  } finally { computerBusy = null; pushComputerChange(); }
+}
+
+/**
  * livelyDesktop.computer.aiLogin — 이 컴퓨터의 그 AI 도구로 브라우저 로그인을 돌리고, 결과를 **지금 보는 워크스페이스**로 올린다.
  *  답은 `{ ok, reason?, error?, cancelled? }` 뿐이다 — 로그인 결과(토큰)는 싣지 않는다.
  *  · 로그인 자체엔 네이티브 확인이 없다(사람의 확인은 브라우저의 허용 화면이다). 다만 워크스페이스 창이 보일 때만 한다 — 안 보이는 화면이 브라우저를 열지 못한다.
@@ -2479,28 +2542,11 @@ async function computerAiLogin(arg) {
   try { target = aiLoginTargetNow(); } catch (e) { return fail("target", e.message); }
   if (target.error) return fail("target", target.error);
   const spec = AI_LOGIN_LOCAL[v.harness];
-  let tools = [], rows = [];   // 깔 것 — 확인 창에 적은 그 목록을 그대로 깐다
   computerBusy = "ai-login"; pushComputerChange();
   const run = aiLoginSlot.start((r) => aiLoginFlow({
     harness: v.harness, purpose: v.purpose, signal: r.ctl.signal,
     findBin: () => findHarnessBin({ id: v.harness, exists: existsSync, env: process.env, home: homedir() }),
-    //  도구가 없다 — 이미 연결된 도구는 그대로 두고 이 도구를 더해 깐다. 줄 목록 = 실제로 밟을 걸음.
-    //   ★ 이 PC 에 명령어가 아직 없으면(처음 설정 — 앱이 권한 설치를 [나중에] 로 넘겼다) 작업 폴더 · 웹에서 이 PC 쓰기도 함께 한다(#6004).
-    //    AI 는 이 PC 에서 돈다 — 도구만 깔고 웹에서 이 PC 쓰기가 꺼져 있으면 연결한 AI 를 쓸 곳이 없다. 명령어가 이미 있으면 도구만 깐다.
-    confirmInstall: () => {
-      tools = toolsWith(HARNESS_ORDER, state.harnessWired, v.harness, detectNow());   // 깔린 것만 «이미 연결» (#6173 — 라이블리가 써 둔 훅만 있는 Claude 를 함께 깔던 것)
-      const firstRun = !state.cliFound;
-      rows = setupRows({
-        tools, detected: detectNow(), cliUsable: !!(state.cliFound && !state.cliOutdated && !state.cliBroken),
-        workRoot: tildePath(WORK_ROOT), node: firstRun, toolsOnly: !firstRun,
-      });
-      return confirmOnApp(aiToolInstallConfirmSpec({ rows, target: hostOf(target.gateway), service: spec.label, tool: spec.tool }));
-    },
-    install: async () => {
-      const done = await applySetup({ tools, target, rows });
-      await refreshState({ deep: true });   // 방금 깐 것을 실측으로 되읽는다 — 설정 칸에도 간다
-      return done;
-    },
+    ...aiToolSteps({ harness: v.harness, target, service: spec.label, tool: spec.tool }),
     missingText: `${spec.tool}를 설치했지만 찾지 못했습니다. 앱을 다시 연 뒤 시도하세요.`,
     progress: () => webProgress({ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." }),   // 화면이 이 걸음을 보고 «브라우저를 여는 중» · [브라우저 다시 열기] 를 그린다
     login: (bin) => runLocalAiLogin({
@@ -2604,6 +2650,8 @@ onComputer(IPC_WEB.COMPUTER_SET_AUTOLAUNCH, async (arg) => {
   return computerState();
 });
 onComputer(IPC_WEB.COMPUTER_SETUP_APPLY, (arg) => computerSetupApply(arg));
+//  (#6220) 가져오기의 [연결] 이 그 AI 도구를 이 PC 에 있게 한다 — 페이지가 주는 값은 AI id 하나(parseAiToolArg). 없으면 네이티브 확인 뒤에만 깐다.
+onComputer(IPC_WEB.COMPUTER_AI_TOOL, (arg) => computerAiTool(arg));
 //  (#6015) 이 컴퓨터에서 받는 AI 로그인 — 페이지가 주는 값은 AI id · 용도 둘(parseAiLoginArg). 결과(토큰)는 페이지로 가지 않는다.
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN, (arg) => computerAiLogin(arg));
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN_CANCEL, () => { aiLoginSlot.abort(); return { ok: true }; });

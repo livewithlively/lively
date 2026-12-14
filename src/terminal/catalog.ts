@@ -1144,7 +1144,7 @@ export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: s
 //   · antigravity(agy): 로그인 서브커맨드가 여전히 없다(agy 1.1.22 --help 재확인 — install·update·plugin·mcp·
 //     mic-serve·models·agent·changelog뿐). 인증은 하네스를 켜면 하네스가 띄운다(원격이면 주소+코드).
 //     `agy -p` 가 인증을 띄우긴 하지만 **파이프 stdin 을 거절**하고(주소도 없이 즉시 실패) 대기가 60초
-//     하드 타임아웃이라 무인 한 줄로 못 쓴다 — 그래서 agy 는 **인라인 터미널**로 간다(#2477, web/v2/onboarding.ts).
+//     하드 타임아웃이라 무인 한 줄로 못 쓴다 — 그래서 agy 는 **인라인 터미널**로 간다(#2477).
 //   · opencode: `opencode auth login` 이 있으나 **제공자를 고르는 대화형 TUI** 라 codex 의 device-auth 처럼
 //     비대화형 한 줄이 아니다(실측). 셸에서 그대로 치는 게 나아 failHint 로 안내한다.
 //

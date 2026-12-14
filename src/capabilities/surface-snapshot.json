@@ -1574,7 +1574,7 @@
   "rest": [
    "POST /api/ui/me/liv-profile"
   ],
-  "input_hash": "ca604736c513196f"
+  "input_hash": "879eee2d196ff5a5"
  },
  {
   "name": "me_liv_profile_get",
@@ -4693,7 +4693,17 @@
   "rest": [
    "POST /api/ui/org/recall-v2"
   ],
-  "input_hash": "1c27f126edc935c1"
+  "input_hash": "74667b1fd9ca3fc0"
+ },
+ {
+  "name": "knowledge_recall_quality",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/recall/quality"
+  ],
+  "input_hash": "de825c55b76864a3"
  },
  {
   "name": "me_credentials",

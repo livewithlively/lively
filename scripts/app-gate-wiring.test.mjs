@@ -145,14 +145,15 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
 {
   const wel = (MAIN.match(/\} else if \(page === 'welcome'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
   ok(wel.length > 200, "W8 처음 설정 가지를 읽었다(빈 글에 대고 통과하지 않는다)", wel.length);
-  const iGate = wel.indexOf("const gate = await appGateOnce();"), iHub = wel.indexOf("renderConnectHub(hubHost, { mode: 'onboarding'"), iOld = wel.indexOf("renderOnboarding(host, {");
-  ok(iGate > 0 && iHub > iGate && iOld > iHub, "W8 ★ 처음 설정은 문 상태를 먼저 읽고, 대상이면 연결 화면(처음 설정 모드) · 아니면 종전 처음 설정", `gate@${iGate} hub@${iHub} old@${iOld}`);
-  ok(/const gate = await appGateOnce\(\);\s*\n\s*if \(seq !== tab\.seq\) return;\s*\n\s*if \(gate\.state != null\) \{/.test(wel), "W8 ★ 기다리는 사이에 다른 화면으로 갔으면 그리지 않는다 · 대상 판정은 문 상태가 있나(null 이 아닌가)");
-  ok(!/ob-bare/.test(wel.slice(0, iOld)) && /markActive\('connect'\);/.test(wel.slice(iGate, iOld)) && /\(tab as any\)\.ob = \{ importShell: true, destroy: \(\) => \{ obHub\.destroy\(\); setObImport\(false\); drawRail\(\); \} \};/.test(wel),
-    "W8 ★ 셸 안에 선다(민낯으로 만들지 않는다) · 떠날 때 걷고 가져오기 셸을 푼다 · 종전 처음 설정을 함께 세우지 않는다");
+  const iDone = wel.indexOf("welcome_done === true"), iHub = wel.indexOf("renderConnectHub(hubHost, { mode: 'onboarding'");
+  ok(iDone > 0 && iHub > iDone && /welcome_done === true\) \{\s*\n\s*tab\.route = '#\/';[\s\S]*?location\.replace\([\s\S]*?return;/.test(wel),
+    "W8 ★ 끝낸 사람은 홈으로 보내고 처음 설정을 세우지 않는다(#6207)", `done@${iDone} hub@${iHub}`);
+  ok(!/appGateOnce|renderOnboarding|gate\.state/.test(wel), "W8 ★ 문 상태로 화면을 가르지 않는다 — 처음 설정은 가져오기 화면 하나다(#6207)");
+  ok(!/ob-bare/.test(wel) && /markActive\('connect'\);/.test(wel.slice(iHub)) && /\(tab as any\)\.ob = \{ importShell: true, destroy: \(\) => \{ obHub\.destroy\(\); setObImport\(false\); drawRail\(\); \} \};/.test(wel),
+    "W8 ★ 셸 안에 선다(민낯으로 만들지 않는다) · 떠날 때 걷고 가져오기 셸을 푼다");
   //  G3 — 켜는 자리: 표식을 단 뒤 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(이 탭은 이미 «모르는 화면» 으로 칠해진 뒤다). 직접 켜는 자리는 없다(G5 가 켠다).
-  { const seg = wel.slice(wel.indexOf("(tab as any).ob = { importShell: true"), iOld);
-    ok(/\(tab as any\)\.ob = \{ importShell: true,[^\n]*\n\s*markActive\('connect'\);\s*\n\s*if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \}\s*\n(?:\s*\/\/[^\n]*\n)*(?:\s*void maybeOpenIntroTour\(\);\s*\n)?\s*return;/.test(seg)
+  { const seg = wel.slice(wel.indexOf("(tab as any).ob = { importShell: true"));
+    ok(/\(tab as any\)\.ob = \{ importShell: true,[^\n]*\n\s*markActive\('connect'\);\s*\n\s*if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \}\s*\n(?:\s*\/\/[^\n]*\n)*\s*void maybeOpenSetupFilm\(\);\s*\n/.test(seg)
       && !/setObImport\(true\)/.test(MAIN),
       "G3 ★ 처음 설정 가지는 표식을 달고, 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(잠금을 직접 켜지 않는다)"); }
   ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', drive: hubDrive\(\), onDone: /.test(wel),

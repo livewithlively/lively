@@ -20,6 +20,7 @@
   "dist/node/agent.js",
   "dist/node/chat-on-node.js",
   "dist/node/conv-probe.js",
+  "dist/node/harness-path.js",
   "dist/node/keep-awake.js",
   "dist/node/link-liveness.js",
   "dist/node/local-chat-transcript.js",

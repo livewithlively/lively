@@ -859,9 +859,11 @@ test("L14 배선 — 메인: 입력 · 자리 · 창을 본 뒤 순서 함수에
   order("target = aiLoginTargetNow();", "const run = aiLoginSlot.start(", "걸 곳을 정하기 전에 시작한다");
   order('if (target.error) return fail("target", target.error);', "const run = aiLoginSlot.start(", "걸 곳이 없는데 시작한다");
   assert.match(fn, /const run = aiLoginSlot\.start\(\(r\) => aiLoginFlow\(\{\s*harness: v\.harness, purpose: v\.purpose, signal: r\.ctl\.signal,/, "순서 함수에 취소 신호 · 입력을 잇지 않는다");
-  //  까는 일은 네이티브 확인이 적은 그 목록으로, 도구만.
-  assert.match(fn, /confirmInstall: \(\) => \{[\s\S]*?const firstRun = !state\.cliFound;[\s\S]*?node: firstRun, toolsOnly: !firstRun,[\s\S]*?return confirmOnApp\(aiToolInstallConfirmSpec\(\{ rows, target: hostOf\(target\.gateway\), service: spec\.label, tool: spec\.tool \}\)\);\s*\},/, "(#6004 N3·N4 — 처음 설정이면 작업 폴더 · 웹에서 이 PC 쓰기까지) 확인 창이 다르거나 도구만 까는 판이 아니다");
-  assert.match(fn, /install: async \(\) => \{\s*const done = await applySetup\(\{ tools, target, rows \}\);/, "확인 창에 적은 것과 다른 것을 깐다");
+  //  까는 일은 네이티브 확인이 적은 그 목록으로, 도구만 — 두 걸음은 aiToolSteps 한 곳이다(#6220 연결할 때 도구만 까는 길과 같이 쓴다).
+  assert.match(fn, /\.\.\.aiToolSteps\(\{ harness: v\.harness, target, service: spec\.label, tool: spec\.tool \}\),/, "로그인의 도구 설치가 공용 걸음(aiToolSteps)을 쓰지 않는다");
+  const steps = main.slice(main.indexOf("function aiToolSteps("), main.indexOf("\n}\n", main.indexOf("function aiToolSteps(")));
+  assert.match(steps, /confirmInstall: \(\) => \{[\s\S]*?const firstRun = !state\.cliFound;[\s\S]*?node: firstRun, toolsOnly: !firstRun,[\s\S]*?return confirmOnApp\(aiToolInstallConfirmSpec\(\{ rows, target: hostOf\(target\.gateway\), service, tool, use \}\)\);\s*\},/, "(#6004 N3·N4 — 처음 설정이면 작업 폴더 · 웹에서 이 PC 쓰기까지) 확인 창이 다르거나 도구만 까는 판이 아니다");
+  assert.match(steps, /install: async \(\) => \{\s*const done = await applySetup\(\{ tools, target, rows \}\);/, "확인 창에 적은 것과 다른 것을 깐다");
   //  올리는 곳 · 토큰은 workspaceLogin(target) 이 준 것, 대상 재확인은 처음 대상과 지금 대상을 견준다.
   assert.match(fn, /sameTarget: \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\),/);
   assert.match(fn, /workspaceLogin: \(\) => workspaceLogin\(target\),/);
@@ -901,4 +903,120 @@ test("L14 배선 — 설치 루틴: 줄이 있는 걸음만 밟고, 도구만 �
   assert.match(fn, /const login = await workspaceLogin\(target\);/);
   const wl = main.slice(main.indexOf("async function workspaceLogin(target) {"), at);
   assert.match(wl, /if \(normGateway\(g\.gateway\) !== normGateway\(target\.gateway\)\) return \{ ok: false,/, "서버가 답한 곳이 화면과 달라도 건다");
+});
+
+// ── T · #6220 연결할 때 도구만 까는 길(aiTool) ─────────────────────────────────────────────────
+//  상민 2026-12-14 «디폴트로 하네스 그냥 깔지말고, 하네스는 다른 코덱스 등처럼 가져오기에서 클로드 누르면 그때 클로드코드 깔게».
+//  라이블리 설치가 Claude Code 를 저절로 깔지 않게 된 대신, 가져오기의 Claude [연결] 이 앱에게 «이 PC 에 Claude Code 가 있게» 를 청한다.
+//  엣지 표(사양 spec.md T1~T9): 입력 거절 · 있으면 묻지도 깔지도 않음 · 없으면 확인 → 설치 → 다시 찾기 · 취소 · 깔고도 없음 · 설치 중 취소 ·
+//   확인 창 글 · 배선 · 공용 순서(aiLoginFlow 가 같은 함수를 쓴다 — L21 이 그대로 지킨다).
+const { AI_TOOL_ON_CONNECT, parseAiToolArg, ensureAiTool } = await import("./ai-login-local.mjs");
+
+/** 가짜 배선 — 부른 순서를 적는다. bins = findBin 이 차례로 돌려줄 값(마지막 값을 되풀이). */
+function tool({ bins = [BIN], ...over } = {}) {
+  const f = { log: [], ctl: new AbortController() };
+  const left = [...bins];
+  f.d = {
+    signal: f.ctl.signal, missingText: "MISSING",
+    findBin: () => { f.log.push("findBin"); return left.length > 1 ? left.shift() : left[0]; },
+    confirmInstall: async () => { f.log.push("confirm"); return true; },
+    install: async () => { f.log.push("install"); return { ok: true }; },
+    ...over,
+  };
+  f.run = () => ensureAiTool(f.d);
+  return f;
+}
+
+test("T1 입력 — {harness:\"claude\"} 만 받는다 · 다른 AI · 다듬어야 하는 값 · 모양이 다른 값은 거절, 섞인 칸은 결과에 없다", () => {
+  assert.deepEqual(parseAiToolArg({ harness: "claude" }), { ok: true, harness: "claude" });
+  assert.deepEqual(parseAiToolArg({ harness: "claude", cmd: "rm -rf ~", path: "/x" }), { ok: true, harness: "claude" }, "섞인 칸이 결과에 실렸다");
+  for (const bad of [null, undefined, "claude", 1, [], ["claude"], {}, { harness: "codex" }, { harness: "Claude" }, { harness: " claude" }, { harness: "claude " },
+    { harness: ["claude"] }, { harness: 1 }, { harness: "toString" }, { harness: "__proto__" }, { harness: "grok" }]) {
+    const r = parseAiToolArg(bad);
+    assert.equal(r.ok, false, `받았다: ${JSON.stringify(bad)}`);
+    assert.equal(typeof r.error, "string"); assert.ok(r.error);
+  }
+});
+test("T1b 표 — 연결할 때 도구만 까는 AI 는 Claude 하나 · Codex 는 이 표가 아니라 로그인 길(AI_LOGIN_LOCAL)이 깐다 · 화면의 표와 같다", () => {
+  assert.deepEqual(Object.keys(AI_TOOL_ON_CONNECT), ["claude"]);
+  assert.deepEqual({ ...AI_TOOL_ON_CONNECT.claude }, { label: "Claude", tool: "Claude Code" });
+  for (const id of Object.keys(AI_TOOL_ON_CONNECT)) {
+    assert.ok(HARNESS_ORDER.includes(id), `${id} 는 앱이 아는 도구가 아니다`);
+    assert.ok(!Object.hasOwn(AI_LOGIN_LOCAL, id), `${id} 가 두 길에 다 있다`);
+  }
+  //  화면(web/lib/app-ai-login.ts APP_TOOL_KEYS)이 다리를 부르는 AI 와 앱이 받는 AI 가 같아야 한다 — 어긋나면 [연결] 이 늘 «입력 거절» 로 실패한다.
+  const web = read("../../web/lib/app-ai-login.ts");
+  const m = /export const APP_TOOL_KEYS: readonly string\[\] = Object\.freeze\(\[([^\]]*)\]\);/.exec(web);
+  assert.ok(m, "화면의 APP_TOOL_KEYS 를 못 찾았다");
+  assert.deepEqual(m[1].split(",").map((s) => s.trim().replace(/^'|'$/g, "")).filter(Boolean), Object.keys(AI_TOOL_ON_CONNECT));
+});
+test("T2 ★ 이미 있으면 묻지도 깔지도 않는다 — installed:false", async () => {
+  const f = tool();
+  assert.deepEqual(await f.run(), { ok: true, bin: BIN, installed: false });
+  assert.deepEqual(f.log, ["findBin"]);
+});
+test("T3 ★ 없으면 묻고(확인) → 깔고 → 다시 찾는다 — installed:true, 확인 전엔 깔지 않는다", async () => {
+  const f = tool({ bins: [null, BIN] });
+  assert.deepEqual(await f.run(), { ok: true, bin: BIN, installed: true });
+  assert.deepEqual(f.log, ["findBin", "confirm", "install", "findBin"]);
+});
+test("T4 ★ 확인에서 [취소] — cancelled, 깔지 않는다", async () => {
+  const f = tool({ bins: [null], confirmInstall: async () => { f.log.push("confirm"); return false; } });
+  const r = await f.run();
+  assert.deepEqual(r, { ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." });
+  assert.deepEqual(f.log, ["findBin", "confirm"]);
+});
+test("T5 깔았는데도 없다 — no-tool(설치가 준 사유 · 없으면 기본 글), 경로 칸이 없다", async () => {
+  const a = tool({ bins: [null], install: async () => { a.log.push("install"); return { ok: false, error: "설치 실패 글" }; } });
+  assert.deepEqual(await a.run(), { ok: false, reason: "no-tool", error: "설치 실패 글" });
+  const b = tool({ bins: [null] });
+  assert.deepEqual(await b.run(), { ok: false, reason: "no-tool", error: "MISSING" });
+  //  설치가 성공이라 말해도 실행 파일이 없으면 실패다 — «반쪽 설치» 를 준비됐다고 말하지 않는다.
+  const c = tool({ bins: [null], install: async () => ({ ok: true }) });
+  assert.equal((await c.run()).reason, "no-tool");
+  //  설치의 답이 이상해도(던지지 않고 다른 모양) 기본 글로 접는다.
+  for (const odd of [undefined, null, "x", { ok: false }, { ok: false, error: 3 }]) {
+    const d = tool({ bins: [null], install: async () => odd });
+    assert.deepEqual(await d.run(), { ok: false, reason: "no-tool", error: "MISSING" }, JSON.stringify(odd));
+  }
+});
+test("T6 설치 중 취소 신호 — 설치가 끝나도 cancelled(못 찾았다는 오류로 말하지 않는다)", async () => {
+  const f = tool({ bins: [null, BIN], install: async () => { f.log.push("install"); f.ctl.abort(); return { ok: true }; } });
+  assert.deepEqual(await f.run(), { ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." });
+  const g = tool({ bins: [null], install: async () => { g.log.push("install"); g.ctl.abort(); return { ok: false, error: "설치 실패 글" }; } });
+  assert.equal((await g.run()).reason, "cancelled");
+});
+test("T7 확인 창 — «Claude Code를 설치할까요?» · 이 컴퓨터에서 쓰려면 · 줄을 전부 적고 기본은 [취소] · ChatGPT 글은 그대로", () => {
+  const rows = setupRows({ tools: ["claude"], detected: [], cliUsable: false, workRoot: "~/workspace", node: true, toolsOnly: false });
+  const s = aiToolInstallConfirmSpec({ rows, target: "ws.example.com", service: "Claude", tool: "Claude Code", use: true });
+  assert.equal(s.message, "Claude Code를 설치할까요?");
+  assert.match(s.detail, /^Claude를 이 컴퓨터에서 쓰려면 Claude Code가 필요합니다\./, "로그인에 필요하다고 말한다 — Claude 로그인은 이 PC 에서 하지 않는다");
+  assert.match(s.detail, /ws\.example\.com/);
+  for (const r of rows) assert.ok(s.detail.includes(r.label), `확인 창에 없는 걸음: ${r.label}`);
+  assert.equal(s.defaultId, 1); assert.equal(s.cancelId, 1); assert.deepEqual(s.buttons, ["설치", "취소"]);
+  const g = aiToolInstallConfirmSpec({ rows, target: "ws.example.com", service: "ChatGPT", tool: "Codex" });
+  assert.match(g.detail, /^ChatGPT 로그인에 Codex가 필요합니다\./, "ChatGPT 로그인의 글이 바뀌었다");
+});
+test("T8 배선 — 채널 · preload 한 칸 · 메인: 입력 → (있으면 곧바로) → 기다림 · 작업 중 · 창 · 대상 → 공용 걸음(확인 뒤에만 설치) · 끝에 작업 중 해제", () => {
+  assert.equal(IPC_WEB.COMPUTER_AI_TOOL, "lively-web:computer:ai-tool");
+  const pre = read("../preload/web.cjs");
+  assert.match(pre, /aiTool: \(opts\) => ipcRenderer\.invoke\("lively-web:computer:ai-tool", \{\s*harness: opts && typeof opts\.harness === "string" \? opts\.harness\.slice\(0, 64\) : null,\s*\}\),/, "aiTool 이 AI id 한 칸 말고 다른 것도 넘긴다");
+  const main = read("./main.mjs");
+  assert.match(main, /onComputer\(IPC_WEB\.COMPUTER_AI_TOOL, \(arg\) => computerAiTool\(arg\)\);/, "채널이 등록되지 않았다(onComputer — 워크스페이스 화면만 부른다)");
+  const at = main.indexOf("async function computerAiTool(arg) {");
+  assert.ok(at > 0, "computerAiTool 이 없다");
+  const fn = main.slice(at, main.indexOf("\n}\n", at));
+  const order = (a, b, why) => { const i = fn.indexOf(a), j = fn.indexOf(b); assert.ok(i >= 0 && j >= 0 && i < j, why); };
+  order("const v = parseAiToolArg(arg);", "if (findBin()) return { ok: true, installed: false };", "입력을 거르기 전에 무언가를 한다");
+  order("if (findBin()) return { ok: true, installed: false };", "await autoTool.wait();", "이미 있는데도 다른 작업을 기다린다");
+  order("await autoTool.wait();", 'if (running || computerBusy || signingIn || aiLoginSlot.current()) return fail("busy", COMPUTER_BUSY);', "앱이 권한 설치를 기다리지 않고 «작업 중» 으로 거절한다");
+  order('return fail("busy", COMPUTER_BUSY);', "if (!appWinVisible() || appWin.isMinimized()) return fail(", "작업 중인데 확인 창을 띄울 수 있다");
+  order("if (!appWinVisible() || appWin.isMinimized()) return fail(", "const r = await ensureAiTool({", "안 보이는 창에 확인을 띄운다");
+  order('if (target.error) return fail("target", target.error);', "const r = await ensureAiTool({", "걸 곳을 정하기 전에 시작한다");
+  assert.match(fn, /\.\.\.aiToolSteps\(\{ harness: v\.harness, target, service: spec\.label, tool: spec\.tool, use: true \}\),/, "확인 · 설치가 공용 걸음이 아니거나 «쓰려면» 글이 아니다");
+  assert.match(fn, /return r\.ok \? \{ ok: true, installed: r\.installed === true \} : r;/, "답에 실행 파일 경로가 실린다(화면으로 가면 안 된다)");
+  assert.match(fn, /finally \{ computerBusy = null; pushComputerChange\(\); \}/, "끝나도 «작업 중» 을 내리지 않는다");
+  assert.ok(!/applySetup\(/.test(fn), "확인 없이 까는 자리가 있다(설치는 aiToolSteps 의 confirm 뒤에만)");
+  //  공용 걸음 — 로그인의 도구 설치와 같은 함수다(확인 → 그 목록 그대로 설치).
+  assert.equal(main.split("...aiToolSteps(").length - 1, 2, "공용 걸음을 쓰는 자리가 둘(ChatGPT 로그인 · Claude 연결)이 아니다");
 });

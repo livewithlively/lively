@@ -1,0 +1,29 @@
+/* 처음 설정의 설치 영상(v2/setup-film.ts) — 영상 아래의 «이 컴퓨터 준비» 줄과, 영상이 없는 사람에게 남는 구석 표시.
+   영상 창 자체(.wf-*)는 41-onboarding.css. */
+.sf-prep, .sf-chip { display: flex; align-items: center; gap: 12px; font-size: 13px; line-height: 1.45; text-align: left; color: var(--muted); }
+.sf-prep[hidden], .sf-chip[hidden] { display: none; }
+.sf-prep { margin-top: 12px; padding: 13px 18px; border-radius: 14px; background: var(--surface, #fff); box-shadow: 0 18px 40px -20px rgba(var(--shadow-ink), .6); }
+/* 영상 창 — 아래 줄 몫만큼 영상 높이를 덜 잡고, 폭은 넓게 둔다 */
+.wf-first.wf-setup .wf-modal-box { width: min(1120px, 92%, calc((100vh - 250px) * 16 / 9)); }
+.sf-prep-b { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.sf-prep-t { color: var(--ink, #1B2232); font-weight: 700; }
+.sf-prep-s { font-size: 12.5px; color: var(--muted); }
+.sf-prep-s[hidden], .sf-prep-bar[hidden] { display: none; }
+.sf-prep-bar { display: flex; gap: 4px; flex: none; }
+.sf-prep-bar i { width: 26px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--muted, #8A93A6) 25%, transparent); }
+.sf-prep-bar i[data-s="done"] { background: var(--team, #10A37F); }
+.sf-prep-bar i[data-s="now"] { background: linear-gradient(90deg, var(--team, #10A37F) 0 50%, color-mix(in srgb, var(--team, #10A37F) 25%, transparent) 50% 100%); background-size: 200% 100%; animation: sf-bar 1.4s ease-in-out infinite alternate; }
+@keyframes sf-bar { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.sf-prep-i { width: 15px; height: 15px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--team, #10A37F) 30%, transparent); border-top-color: var(--team, #10A37F); animation: sf-spin .9s linear infinite; }
+@keyframes sf-spin { to { transform: rotate(360deg); } }
+.sf-prep[data-kind="done"] .sf-prep-i, .sf-chip[data-kind="done"] .sf-prep-i { animation: none; border: 0; background: var(--team, #10A37F); display: grid; place-items: center; }
+.sf-prep[data-kind="done"] .sf-prep-i::after, .sf-chip[data-kind="done"] .sf-prep-i::after { content: "✓"; color: #fff; font-size: 10px; font-weight: 900; line-height: 1; }
+.sf-prep[data-kind="fail"] .sf-prep-i, .sf-chip[data-kind="fail"] .sf-prep-i { animation: none; border: 0; background: var(--bad, #E0517A); width: 9px; height: 9px; margin: 3px; }
+@media (max-width: 560px) { .sf-prep-bar { display: none; } }
+@media (prefers-reduced-motion: reduce) { .sf-prep-i { animation-duration: 2.4s; } .sf-prep-bar i[data-s="now"] { animation: none; background-position: 50% 0; } }   /* 멈춰도 반쪽 색 — 끝난 칸과 갈린다 */
+
+/* 영상이 없는 사람 · 너무 오래 걸려 영상을 닫은 판 — 오른쪽 아래에 같은 줄이 남는다 */
+.sf-chip { position: fixed; right: 20px; bottom: 20px; z-index: 1400; max-width: min(420px, calc(100vw - 40px)); padding: 10px 12px 10px 14px; border-radius: 14px; gap: 8px;
+  background: var(--surface, #fff); box-shadow: 0 18px 40px -18px rgba(20, 33, 58, .45), 0 0 0 1px var(--line, #E5E7EC); }
+.sf-chip-x { margin-left: 4px; border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; padding: 2px 4px; }
+.sf-chip-x[hidden] { display: none; }

@@ -10,7 +10,7 @@
 //     ③ 받는 중 — 맥만(계정 서버 중계로 퍼센트 · 끝을 안다 — 아래 «받는 길»). ★ 윈도우는 이 장면이 없다(#6173 2026-12-13 공동창업자
 //        «다운로드 완료 · Lively-Setup.exe 파일 열기 그림이 먼저») — 도우미(90KB)는 누르는 순간 받아져 곧장 ④ 로 간다(lib afterGetStep).
 //        ④ 윈도우는 세 걸음 · 걸음마다 그림: 1 다운로드 목록의 Lively-Setup · 2 설치 도우미 창(앱 약 100MB 를 더 받는다) · 3 끝나면 열린다.
-//        받는 동안 소개 카드(#6066)가 이 화면 위에 뜬다 — 그 아래 줄이 «앱 설치 · …» 로 할 일을 말한다(걸음 번호 없음 — 앱의 준비는 1/3~3/3 로 따로 센다, #6173).
+//        받는 동안 이 화면 위에는 아무것도 띄우지 않는다(원준 2026-12-14 — 소개 카드를 걷었다. 영상은 앱에서 설치를 기다리며 본다 · setup-film.ts).
 //        2026-12-10(원준 «앱 받는 파이차트 뜨는 거에 동시에 굳이 파일 올리는 거 있을 필요 없을 것 같음») — 여기 있던 파일 올리기는
 //        앱의 처음 설정 첫 단계로 옮겼다(connect-hub.ts · hub-upload.ts). 이 화면은 이미 남은 올린 수를 지우지 않을 뿐, 올리지 않는다.
 //        ★ 종전 «다 받아도 저절로 넘어가지 않는다»(2026-12-09 원준)는 여기서 파일을 올리던 때의 규칙이다(올리던 사람이 끊겼다).
@@ -30,8 +30,8 @@
 //  ── 받는 길 — 운영체제마다 하나(#6152 · 2026-12-12 원준 «어디서는 108MB 어디서는 83KB, 이게 더 문제 아니냐») ──
 //   윈도우는 늘 설치 도우미(90KB · SmartScreen 평판을 모은 고정 파일 — 누르자마자 받아진다), 맥은 늘 같은 .dmg.
 //   ★ 맥은 계정 서버 중계로 받는다(2026-12-12 원준 «다 받았는지 감지를 못하고 계속 받는 중이라고 해») — 파일은 GitHub 원본과 같고,
-//    계정 서버가 보낸 양을 적어 두므로 화면이 퍼센트와 끝을 안다. 다 받으면 저절로 설치 안내(그림)로 간다. 소개 카드가 떠 있으면
-//    보던 장을 남기고 걷는다(앱이 그 장부터 잇는다). 중계를 못 타면(계정 로그인 없음 등) 계정 서버가 원본으로 돌려보낸다 — 그때만 끝을 모른다.
+//    계정 서버가 보낸 양을 적어 두므로 화면이 퍼센트와 끝을 안다. 다 받으면 저절로 설치 안내(그림)로 간다.
+//    중계를 못 타면(계정 로그인 없음 등) 계정 서버가 원본으로 돌려보낸다 — 그때만 끝을 모른다.
 //   판정은 lib/app-gate-rules.ts dlWay · dlFaceFor · dlFace.
 //  ── 앱은 어떻게 열리나 ──
 //   [라이블리 열기] 는 이 탭을 계정 서버의 «바로 열기» 주소(gate.launch_url)로 보낸다. 계정 서버는 로그인을 확인하고 곧장 앱 주소
@@ -50,7 +50,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import { desktopDownloader, desktopOs } from './connect-own-ai.js';
 import { bgUploadLeaveOnce } from './bg-upload.js';
 import {
-  addInviteChips, afterGetStep, coverAtBoot, dlFace, dlFaceFor, dlFinal, dlWay, fmtBytes, gatePlan, gateProgress, gateTitle, installArt, installDone, installStepArt, installSteps, introLine, markWebChosen, nextGateStep,
+  addInviteChips, afterGetStep, coverAtBoot, dlFace, dlFaceFor, dlFinal, dlWay, fmtBytes, gatePlan, gateProgress, gateTitle, installArt, installDone, installStepArt, installSteps, markWebChosen, nextGateStep,
   noteGateClear, parseInviteEmails, readGateClear, readGateSaved, readGateUpload, readPrior, readWebChosen, splitInviteDraft, wsInitial, COVER_MAX_MS, DL_DONE_ADVANCE_MS, HELPER_READY_MS, PID_RE,
   type DlFace, type DlProgress, type GatePlan, type GateState, type GateStep, type GateUpload, type InviteChip, type PriorProgress,
 } from '../lib/app-gate-rules.js';
@@ -103,8 +103,6 @@ export const AG_COPY = {
   recvStoppedSay: '내려받기가 멈췄어요. 다시 받아 주세요.',
   recvAgain: '다시 받기', recvNext: '다음',
   installTitle: '앱 설치', installDoneTitle: '다운로드 완료',
-  //  받는 동안 띄우는 소개 카드의 마지막 단추 — 카드가 걷히면 이 화면(설치 안내)으로 돌아온다(12-07 흐름 «온보딩 이어서 하기»).
-  introFinish: '이어서 하기',
   installOpen: '라이블리 열기', installLost: '파일이 없나요? ', installAgain: '다시 받기',
   launching: '여는 중…',
   launchMiss: '앱이 열리지 않았나요? 설치를 끝낸 뒤 다시 눌러 주세요.',
@@ -263,16 +261,6 @@ export interface AppGateOpts {
   helperReadyMs?: number;
   /** 다 받은 뒤 설치 안내로 넘어가기까지(기본 DL_DONE_ADVANCE_MS) — 시험이 줄인다. */
   doneAdvanceMs?: number;
-  /**
-   * 받는 동안 띄울 소개 카드(#6066) — 셸이 준다(v2/intro-tour.ts 의 introDueNow · openIntroTour). 없으면 띄우지 않는다.
-   *  open 이 false 를 돌려주면 카드를 못 띄운 것이다(이미 떠 있다 · 시안이 바뀌었다).
-   *  close — 앱이 열렸다: 보던 카드를 표식 없이 걷는다(앱이 보던 장부터 잇는다 · #6152). onDone 은 부르지 않는다.
-   */
-  intro?: {
-    due(): Promise<boolean>;
-    open(x: { finishLabel: string; line: { now(): { kind: 'run' | 'done' | 'info' | 'fail'; text: string }; subscribe(fn: () => void): () => void }; onDone(): void }): boolean;
-    close?(): void;
-  };
   /** 열린 뒤 탭을 닫기까지(기본 10초) · 한 번 세는 간격(기본 1초) — 시험이 줄인다. */
   closeAfterMs?: number;
   closeTickMs?: number;
@@ -385,51 +373,10 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     getFile();
   };
 
-  // ── 받는 동안의 소개 카드(#6066 · 2026-12-12 원준 «다운 받는 도중에 우리 그 모달 보여주려 했었는데») ─────────────
-  //   12-07 흐름: 앱 받기 → [다운로드 중] 라이블리 소개 → 이어서 하기. [앱 받기] 를 눌러 받는 화면에 처음 들어설 때 한 번, 아직 끝까지 넘기지
-  //   않은 사람에게만 띄운다. 카드가 받는 화면을 가리니 «받은 파일을 열어 설치» 는 카드 아래 한 줄이 말한다(introLine — 앱 설치 · …).
-  //   ★ (#6152) 앱이 열리면 웹의 카드는 표식 없이 걷히고(o.intro.close), 앱이 보던 장부터 잇는다 — 앱은 2/4~4/4 준비를 같은 줄에 센다.
-  //   카드가 떠 있는 동안 이 화면은 초점 · Tab 을 가져가지 않는다(뒤에서 설치 안내로 넘어가도). 걷히면 받기가 끝났거나 끝을 모를 때 설치 안내로 간다.
-  let introPhase: 'idle' | 'asking' | 'open' | 'done' = 'idle';
-  let dlNow: DlFace = { kind: 'waiting' };
-  const dlSubs = new Set<() => void>();
-  const setDlNow = (f: DlFace): void => { dlNow = f; dlSubs.forEach((fn) => { try { fn(); } catch (_) { /* 카드 줄을 못 그려도 받기는 계속 */ } }); };
-  //  윈도우(설치 도우미)는 누르자마자 받아져 곧 설치 안내로 간다 — 카드를 띄웠다 곧 걷으면 깜빡일 뿐이라 웹에서는 띄우지 않는다(앱이 처음부터 보인다).
-  const maybeIntro = (): void => {
-    const intro = o.intro;
-    if (!intro || introPhase !== 'idle' || way === 'helper') return;
-    introPhase = 'asking';
-    const os = desktopOs();
-    void intro.due().catch(() => false).then((due) => {
-      if (!due || gone || opened || step !== 'recv') { introPhase = 'done'; return; }
-      introPhase = 'open';
-      const shown = intro.open({
-        finishLabel: AG_COPY.introFinish,
-        line: { now: () => introLine(dlNow, os), subscribe: (fn) => { dlSubs.add(fn); return () => { dlSubs.delete(fn); }; } },
-        onDone: () => {
-          introPhase = 'done'; dlSubs.clear();
-          if (gone || opened) return;
-          if (step === 'recv' && (dlNow.kind === 'done' || dlNow.kind === 'blind')) go('install'); else paint();
-        },
-      });
-      if (!shown) introPhase = 'done';
-    });
-  };
-
-  /**
-   * 다 받았다 — 설치 안내(그림)로 간다. 소개 카드가 떠 있으면 보던 장을 남기고 걷는다(끝까지 본 표식은 달지 않는다 · 앱이 그 장부터 잇는다).
-   *  2026-12-12 원준 «다운 다 받았으면 그 그림이 뜨게» — 카드 밑에서 넘어가면 그림이 가려져 «받는 중» 으로 보였다.
-   */
-  const toInstall = (): void => {
-    if (introPhase === 'open') { introPhase = 'done'; dlSubs.clear(); try { o.intro?.close?.(); } catch (_) { /* 카드를 못 걷어도 설치 안내는 선다 */ } }
-    go('install');
-  };
-
   //  Esc · 바깥 누르기로 닫히지 않는다 — «그 화면에서는 워크스페이스를 조작할 수 없다». Tab 은 모달 안에서 돈다.
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Tab') return;
     if (document.querySelector('.ov-back')) return;   // 이 위에 확인창이 떠 있다 — 초점은 그 창의 것이다
-    if (introPhase === 'open') return;                 // 소개 카드가 떠 있다 — 초점은 카드의 것이다
     const f = Array.from(back.querySelectorAll<HTMLElement>('button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])')).filter((x) => !x.hasAttribute('disabled') && x.offsetParent !== null);
     if (!f.length) { e.preventDefault(); return; }
     const first = f[0]!, last = f[f.length - 1]!;
@@ -601,7 +548,6 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const next = el('button', { class: 'btn btn-ghost', type: 'button', text: AG_COPY.recvNext, 'data-act': 'next', onclick: () => go('install') }) as HTMLButtonElement;
     const show = (face: DlFace): void => {
       ring.set(face);
-      setDlNow(face);
       head.textContent = face.kind === 'done' ? AG_COPY.recvDoneTitle : AG_COPY.recvTitle;
       say.textContent = face.kind === 'waiting' ? AG_COPY.recvWaiting : face.kind === 'blind' ? AG_COPY.recvBlind : face.kind === 'stopped' ? AG_COPY.recvStoppedSay : '';
       //  끝을 모르거나 다 받았으면 [다음] 이 앞에 선다 — 모르면 사람이 직접 넘어간다(다 받았으면 곧 저절로 넘어간다). 멈췄으면 [다시 받기] 가 앞에 선다.
@@ -611,7 +557,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     };
     const gen = ++recvGen;
     const advance = (mark: DlMark | null): void => {
-      dlT = setTimeout(() => { if (!gone && !opened && step === 'recv' && dl === mark) toInstall(); }, o.doneAdvanceMs ?? DL_DONE_ADVANCE_MS);
+      dlT = setTimeout(() => { if (!gone && !opened && step === 'recv' && dl === mark) go('install'); }, o.doneAdvanceMs ?? DL_DONE_ADVANCE_MS);
     };
     /** 중계 길 — 계정 서버에 받은 양을 묻는다. 끝을 말하면(다 받음 · 끊김 · 원본으로 돌림) 묻기를 멈춘다. */
     let lastKind = '';
@@ -651,7 +597,6 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     };
     again.onclick = () => { startDownload(); watch(); };
     watch();
-    maybeIntro();
     const left = el('section', { class: 'apg-dl', 'aria-label': '내려받기' }, ring.node, say) as HTMLElement;
     return [head, left, el('div', { class: 'apg-acts' }, again, next) as HTMLElement];
   }
@@ -833,9 +778,8 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     card.appendChild(dots());
     back.setAttribute('aria-labelledby', 'apg-title');
     //  초점 — 앞에 선 단추, 없으면(여는 중 · 열림) 첫 링크.
-    //   설치 안내는 주 단추가 없다 — 초점을 받을 자리(제목)에 data-focus 를 단다. 소개 카드가 떠 있으면 초점은 카드의 것이다.
-    //   그것도 없으면(받는 중 — 두 단추가 다 보조다) 제목 — 소개 카드가 걷힌 뒤 초점이 갈 곳 없이 몸으로 빠지지 않게.
-    if (introPhase === 'open') return;
+    //   설치 안내는 주 단추가 없다 — 초점을 받을 자리(제목)에 data-focus 를 단다.
+    //   그것도 없으면(받는 중 — 두 단추가 다 보조다) 제목 — 초점이 갈 곳 없이 몸으로 빠지지 않게.
     //   초대는 주소 칸이 먼저다(#6173) — 적을 곳에 커서가 있어야 «어디에 쓰지» 를 묻지 않는다.
     let target = (card.querySelector('[data-autofocus]') ?? card.querySelector('.btn-primary:not([disabled])') ?? card.querySelector('[data-focus]:not([disabled])') ?? card.querySelector('.apg-a:not([disabled])')) as HTMLElement | null;
     if (!target) { target = card.querySelector<HTMLElement>('.apg-title'); if (target) { target.tabIndex = -1; target.dataset.focus = ''; } }
@@ -858,8 +802,6 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
       void fetchAppGate().then((g) => {
         if (gone || opened) return;
         if (g.state === 'done') {
-          //  앱이 열렸다 — 웹에서 보던 소개 카드는 표식 없이 걷는다. 앱이 그 장부터 잇는다(#6152).
-          if (introPhase === 'open') { introPhase = 'done'; dlSubs.clear(); try { o.intro?.close?.(); } catch (_) { /* 카드를 못 걷어도 열린 얼굴은 선다 */ } }
           opened = true; paint(); return;
         }
         schedulePoll();

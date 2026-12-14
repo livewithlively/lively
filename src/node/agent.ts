@@ -11,7 +11,8 @@ import path from "node:path";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import crypto from "node:crypto";
-import { spawnSync } from "node:child_process";   // #1713 자가 갱신 — 받은 tar.gz 해제
+import { spawnSync, execFile } from "node:child_process";   // #1713 자가 갱신 — 받은 tar.gz 해제 · #6218 레지스트리 PATH 읽기
+import { promisify } from "node:util";
 import { linkIsStale, LINK_CHECK_MS, LINK_STALE_MS } from "./link-liveness.js";   // #1541 — 클라이언트 쪽 생존 감시
 import { startKeepAwake } from "./keep-awake.js";        // #1849 — 이 PC 가 자지 않게 붙잡는다
 import { reconnectDelayMs } from "./reconnect-delay.js";   // #1865 — 재연결 지연(두 구간)
@@ -19,7 +20,7 @@ import {
   listSessionsRaw, killEmptyTmuxServer, sessionDir, sharedRoot,
 } from "../terminal/terminal-sessions.js";
 import { sweepSessionTokenFiles, sessionTokenFileIds, envCarriesSessionToken, sessionTokenPresence } from "../terminal/session-token-file.js";   // #4135 — 죽은 세션의 세션 토큰 파일 정리 · 세션별 신원 보유 보고
-import { tmux } from "../terminal/tmux-exec.js";   // #4135 — pane env 에 세션 신원이 실려 떴는지(세션당 한 번)
+import { tmux, tmuxCliEnv } from "../terminal/tmux-exec.js";   // #4135 — pane env 에 세션 신원이 실려 떴는지(세션당 한 번) · #6218 tmux CLI env 의 PATH
 import { type AttachSocket } from "../terminal/terminal-pty.js";
 // #2600 T1 — 세션을 소유하는 살림과 세션 op 는 **코어 한 곳**이다. 이 파일에 남는 것은 WS 중계 전송뿐.
 import { SessionHost } from "../terminal/session-host.js";
@@ -39,11 +40,12 @@ import { sampleResources, detectDocker, detectHarnesses, spawnTaskSession, check
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
 import { freezeExecTopology, tmuxNeedsTenantSlug } from "../exec-topology.js";   // #2599 T2 — 부팅 때 한 번 확정
-import { installTenantSlugResolver, tenantSlugIsWellFormed, TENANT_SLUG_SHAPE, TMUX_BIN } from "../terminal/catalog.js";   // #2600 T2 — 매니지드 세션 호스트는 테넌트가 프로세스에 붙는다 · #4931 레거시 세대 바이너리
+import { installTenantSlugResolver, tenantSlugIsWellFormed, TENANT_SLUG_SHAPE, TMUX_BIN, HARNESSES } from "../terminal/catalog.js";   // #2600 T2 — 매니지드 세션 호스트는 테넌트가 프로세스에 붙는다 · #4931 레거시 세대 바이너리
 import { WorkerHost, WorkerBundleStager, type WorkerStartSpec, type WorkerStopReason } from "../apps/worker-host.js";
 import { planNodeMux, ensurePinnedTmux, installedPinnedTmux, muxSocketDir, type MuxInstallDeps } from "./mux-install.js";   // #4931 — tmux 고정판·세대
 import { configureMuxGenerations, liveGenerations, muxUnansweredSessionIds, muxDedicatedSessionsAlive, MUX_GENERATIONS_MARK } from "../terminal/mux-generations.js";
 import { tmuxPinAssetFor } from "../terminal/mux-pin.js";
+import { decodeConsole, envGet, expandWinVars, freshPath, mergeReported, pathDirs, presentBins, regPathValue, setEnvPath, vendorBinDirs } from "./harness-path.js";   // #6218 — 새로 깔린 AI 를 다시 안다
 
 const GW_URL = process.env.LIVELY_GATEWAY_URL || "";
 const TOPOLOGY = freezeExecTopology();   // #2599 T2 — 노드 진입점에서 토폴로지를 확정한다(이 프로세스는 sessionHost="node")
@@ -511,6 +513,52 @@ async function runOp(op: string, args: Record<string, unknown>): Promise<unknown
   }
 }
 
+// ── 새로 깔린 AI 를 다시 안다 (#6218) — 판정은 harness-path.ts(순수), 여기는 배선 ─────────────────────────────────
+//  노드는 붙을 때(hello) 한 번만 «띄울 수 있는 AI» 를 알렸다. 앱의 처음 설정은 노드를 먼저 켜고 AI 를 나중에 까므로 그 목록이
+//   «셸만» 으로 굳어, 홈이 이 컴퓨터를 «AI를 못 찾음» 으로 잠그고 «자동» 을 중앙으로 풀었다(원준 2026-12-14 윈도우 실측).
+//  그래서 ① 뜰 때 · 붙을 때 PATH 를 다시 만들고(윈도우 = 레지스트리 다시 읽기 + 설치 자리) ② 붙어 있는 동안 아직 못 찾은 AI 의 실행 파일이
+//   설치 자리에 나타나는지 15초마다 보고(파일 확인 — 띄우지 않는다), 나타나면 PATH 를 다시 만들고 `--version` 으로 재서 알린다.
+//   설치 자리 밖(npm · winget 등)으로 깔린 것은 5분마다 PATH 를 다시 만들어 못 찾은 것만 다시 잰다.
+const execFileAsync = promisify(execFile);
+const HARNESS_RECHECK_MS = 15_000;
+const HARNESS_FULL_RECHECK_MS = 5 * 60_000;
+/** 실행 파일은 보이는데 `--version` 이 아직 안 되는 AI 를 몇 번까지 15초 간격으로 다시 재나 — 설치기가 쓰는 도중이거나 백신이 붙잡고 있을 수 있다.
+ *  넘으면 5분 판에 맡긴다(고장 난 설치 하나로 15초마다 프로세스를 띄우지 않는다). */
+const HARNESS_BIN_TRIES = 4;
+const REG_EXE = path.join(process.env.SystemRoot || process.env.windir || "C:\\Windows", "System32", "reg.exe");
+
+/** 레지스트리의 PATH 한 칸 — 못 읽으면 null. reg.exe 는 System32 절대경로로 부른다(빈약한 PATH 에서도 잡히고, 맨 이름이면 현재 폴더부터 뒤진다). */
+async function readRegistryPath(hive: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync(REG_EXE, ["query", hive, "/v", "Path"], { encoding: "buffer", timeout: 8000, windowsHide: true });
+    const v = regPathValue(decodeConsole(stdout));
+    return v === null ? null : expandWinVars(v, process.env);
+  } catch { return null; }
+}
+
+/**
+ * 이 프로세스의 PATH 를 다시 만든다 — 바뀌었으면 참. 바꾼 값은 tmux CLI env(한 벌 — tmux-exec tmuxCliEnv)에도 넣는다:
+ *  pane 은 tmux 서버의 PATH 로 하네스를 찾고(sessions.ts killEmptyTmuxServer 머리말), 그 서버는 처음 띄운 tmux CLI 의 env 를 물려받는다.
+ *  ⚠ 떠 있는 서버(세션이 있는)의 PATH 는 못 바꾼다 — 빈 서버만 내려 다음 새 세션이 새 PATH 로 서버를 띄우게 한다(부르는 쪽).
+ */
+async function applyFreshPath(why: string): Promise<boolean> {
+  const platform = process.platform;
+  const current = envGet(process.env, "PATH", platform) ?? "";
+  const [machine, user] = platform === "win32"
+    ? await Promise.all([
+      readRegistryPath("HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"),
+      readRegistryPath("HKCU\\Environment"),
+    ])
+    : [null, null];
+  const next = freshPath({ current, machine, user, vendor: vendorBinDirs(os.homedir(), process.env, platform), exists: fs.existsSync, platform });
+  if (!next || next === current) return false;
+  process.env.PATH = next;   // 윈도우의 process.env 는 대소문자를 가리지 않는다 — `Path` 가 바뀐다
+  setEnvPath(tmuxCliEnv(), next, platform);
+  const before = new Set(pathDirs(current, platform));
+  logger.info({ why, added: pathDirs(next, platform).filter((d) => !before.has(d)) }, "PATH 를 다시 만들었다 — 새로 깔린 AI 를 찾고 세션에서 띄울 수 있게");
+  return true;
+}
+
 let attempt = 0;
 
 /** 세션 id → pane env 에 세션 신원이 실려 떴나(#4135). 세션 수명 동안 안 바뀌므로 한 번만 묻는다. 재연결해도 유지한다. */
@@ -524,6 +572,11 @@ function connect(): void {
   let pusher: NodeJS.Timeout | null = null;
   let modelsWatch: NodeJS.Timeout | null = null;   // #5962 — 모델 목록 파일이 바뀌면 다시 보고한다
   let actionCapsWatch: NodeJS.Timeout | null = null;   // #6097 — kit 의 노드 작업 능력이 바뀌면 다시 알린다
+  let harnessWatch: NodeJS.Timeout | null = null;   // #6218 — 붙은 뒤 새로 깔린 AI 를 알린다
+  let reported: string[] = [];                       // 이 연결에서 게이트웨이에 알린 AI 목록(hello · harnesses)
+  const binTries = new Map<string, number>();        // 실행 파일은 보이는데 아직 못 잰 AI → 다시 잰 횟수
+  let lastFullCheck = 0;
+  let harnessChecking = false;
   let lastPushed = "";
   // 링크 생존 감시(#1541 · link-liveness.ts 머리말) — 게이트웨이는 10초마다 ping 한다. 그게(또는 어떤 메시지든) LINK_STALE_MS
   //  동안 안 오면 **우리가 먼저 끊는다**(terminate → close → 아래 teardown 의 재연결). 안 그러면 PC 절전 뒤 소켓이
@@ -611,6 +664,41 @@ function connect(): void {
     }
   };
 
+  //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(머리말은 applyFreshPath 위). 15초 판은 파일 확인만 하고, 다시 잴 까닭이 있을 때만 띄운다:
+  //   ① 아직 못 찾은 AI 의 실행 파일이 설치 자리에 보인다(지금까지 HARNESS_BIN_TRIES 번 미만으로 쟀다) ② 5분 판이 됐다.
+  //  알린 목록은 더하기만 한다(mergeReported) — 한 번의 `--version` 실패로 잘 되던 컴퓨터를 잠그지 않는다.
+  const recheckHarnesses = async (): Promise<void> => {
+    if (harnessChecking || ws.readyState !== WebSocket.OPEN) return;
+    harnessChecking = true;
+    try {
+      const missing = HARNESSES.filter((h) => !!h.bin && !reported.includes(h.key));
+      if (!missing.length) return;
+      const onDisk = presentBins(missing, vendorBinDirs(os.homedir(), process.env, process.platform), fs.existsSync, process.platform);
+      for (const k of [...binTries.keys()]) if (!onDisk.includes(k)) binTries.delete(k);   // 사라졌으면 다음에 나타날 때 처음부터
+      const retry = onDisk.filter((k) => (binTries.get(k) ?? 0) < HARNESS_BIN_TRIES);
+      const due = Date.now() - lastFullCheck >= HARNESS_FULL_RECHECK_MS;
+      if (!retry.length && !due) return;
+      if (due) lastFullCheck = Date.now();
+      const pathChanged = await applyFreshPath(due ? "periodic" : "new-ai-bin");
+      const keys = due ? missing.map((h) => h.key) : retry;
+      const found = await detectHarnesses(keys);
+      for (const k of keys) if (!found.includes(k) && onDisk.includes(k)) binTries.set(k, (binTries.get(k) ?? 0) + 1);
+      const next = mergeReported(reported, found, HARNESSES.map((h) => h.key));
+      const listChanged = next.join("|") !== reported.join("|");
+      //  재는 사이 끊겼으면 알리지 않는다 — 다음 연결의 hello 가 싣는다.
+      if (listChanged && ws.readyState === WebSocket.OPEN) {
+        reported = next;
+        ws.send(JSON.stringify({ t: "harnesses", harnesses: next } satisfies NodeToGwMsg));
+        logger.info({ harnesses: next, found, pathChanged }, "이 PC 에서 띄울 수 있는 AI 가 늘었다 — 게이트웨이에 알렸다");
+      }
+      //  PATH 가 바뀌었거나 새 AI 를 알렸으면 빈 tmux 서버는 내린다 — 다음 새 세션이 지금 PATH 로 서버를 띄워야 pane 이 새 자리의
+      //   실행 파일을 찾는다(hello 자리와 같은 규칙). 세션이 있으면 그대로 둔다(무손실).
+      if (listChanged || pathChanged) await killEmptyTmuxServer().catch(() => { /* 다음 새 세션이 서버를 띄운다 */ });
+    } catch (err) {
+      logger.warn({ err: (err as Error)?.message ?? String(err) }, "새로 깔린 AI 다시 재기 실패(비치명 — 다음 판에 다시)");
+    } finally { harnessChecking = false; }
+  };
+
   ws.on("open", () => {
     attempt = 0;
     workerStateSocket = ws;
@@ -628,7 +716,13 @@ function connect(): void {
     logger.info({ url }, "게이트웨이 연결됨");
     void (async () => {
       const hasDocker = await detectDocker();
+      //  #6218 — 재기 전에 PATH 를 다시 만든다(윈도우는 레지스트리 다시 읽기). 에이전트가 뜬 뒤 깔린 AI 도 hello 에 실리게.
+      //   PATH 가 바뀌었으면 빈 tmux 서버를 내린다 — 옛 PATH 로 떠 있던 빈 서버가 새 세션의 pane 을 받지 않게(세션이 있으면 그대로).
+      if (await applyFreshPath("hello").catch(() => false)) await killEmptyTmuxServer().catch(() => { /* 다음 새 세션이 서버를 띄운다 */ });
       const harnesses = await detectHarnesses();   // #1713 — 이 PC 에 실제로 있는 하네스(폼이 이걸로 선택지를 거른다)
+      reported = [...harnesses];
+      lastFullCheck = Date.now();
+      binTries.clear();
       //  #5962 — 이 PC 의 codex 가 서버에서 받아 둔 모델 목록(models_cache.json). 새 모델은 codex 를 올리지 않아도 생기므로
       //   손으로 적는 카탈로그가 늘 뒤처졌다(원준 «맥미니 기준 또 안뜬다 6.2sol»). 못 읽으면 안 보낸다 → 게이트웨이·화면은 카탈로그.
       const modelsFile = codexModelsCacheFile();
@@ -671,6 +765,9 @@ function connect(): void {
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: [...NODE_OPS, ...actionCaps] } satisfies NodeToGwMsg));
         });
       }, ACTION_CAPS_RECHECK_MS);
+      //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(hello 는 연결 때 한 번뿐이다 — 앱의 처음 설정은 노드를 켠 뒤 AI 를 깐다).
+      if (harnessWatch) clearInterval(harnessWatch);
+      if (ws.readyState === WebSocket.OPEN) harnessWatch = setInterval(() => { void recheckHarnesses(); }, HARNESS_RECHECK_MS);
       await pushState(true);
       pusher = setInterval(() => { void pushState(); }, STATE_PUSH_MS);
     })();
@@ -722,6 +819,7 @@ function connect(): void {
     if (pusher) { clearInterval(pusher); pusher = null; }
     if (modelsWatch) { clearInterval(modelsWatch); modelsWatch = null; }
     if (actionCapsWatch) { clearInterval(actionCapsWatch); actionCapsWatch = null; }
+    if (harnessWatch) { clearInterval(harnessWatch); harnessWatch = null; }
     if (watch) { clearInterval(watch); watch = null; }
     for (const sock of chans.values()) sock.feedClose(); // attach pty 정리(#687 — 고아 방지)
     chans.clear();
@@ -824,5 +922,8 @@ function applyMux(plan: ReturnType<typeof planNodeMux>): void {
 // 부팅 자가치유(#869) — 과거 최소 PATH 로 뜬 stale tmux 서버가 빈 채 남아 있으면 죽인다(세션 0개일 때만 = 무손실).
 //  이래야 첫 new-session 이 이 데몬의 PATH(env 파일에 baked 된 사용자 로그인 PATH)로 새 서버를 띄워 pane 이 claude 등을 찾는다.
 //  #4931 — 세대가 켜져 있으면 전용 세대만 본다(기본 소켓은 사람·다른 게이트웨이의 서버일 수 있다).
+//  #6218 — 그 전에 PATH 를 다시 만든다. 윈도우 런처의 `node --env-file` 은 env 파일의 PATH 를 쓰지 않으므로(이미 있는 변수는 안 덮는다)
+//   이 프로세스의 PATH 는 런처가 뜬 때의 것이다 — 그 뒤 깔린 claude · codex 의 자리를 여기서 더한다.
+await applyFreshPath("boot").catch(() => false);
 await killEmptyTmuxServer();
 connect();

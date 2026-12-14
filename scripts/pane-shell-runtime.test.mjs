@@ -145,7 +145,13 @@ async function PAGE_MAIN() {
     return J({ error: "no" }, 404);
   };
   localStorage.setItem("lively_ui_token", "t");
-  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  const resizeHooks = new Set();
+  window.ResizeObserver = class {
+    constructor(cb) { this.cb=cb; this.nodes=new Set(); resizeHooks.add(this); }
+    observe(n) { this.nodes.add(n); } unobserve(n) { this.nodes.delete(n); }
+    disconnect() { this.nodes.clear(); resizeHooks.delete(this); }
+  };
+  const refitTabs = () => { for(const ro of resizeHooks) if([...ro.nodes].some(n=>n.isConnected && n.matches('.pn-tabs'))) ro.cb([]); };
   window.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(e) { setTimeout(() => this.cb([{ target: e, isIntersecting: true }]), 0); } unobserve() {} disconnect() {} };
 
   let handle = null;
@@ -399,9 +405,48 @@ async function PAGE_MAIN() {
     d.hover = descNow();
     await clickRow("자료");
     d.more = { closed: !$(DR), tabs: tabNames("side") };
+    await openAdd();
+    const existingSearch = $(DR + " input"); existingSearch.value = "지식"; existingSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    const existingTile = tileOf("지식"), beforeExisting = tabNames("side").length;
+    d.existingFound = !!existingTile && !existingTile.querySelector('.pn-adraw-plus');
+    existingTile?.click(); await sleep(60);
+    d.existingOpened = !$(DR) && actTab("side") === "지식" && tabNames("side").length === beforeExisting;
     await openAdd(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(40);
     d.esc = !$(DR);
   } catch (e) { R.errD = String(e && e.stack || e); }
+
+  // #6229: 파일을 닫지 않고, 보던 폴더의 목록으로 돌아온다.
+  try {
+    fresh(); await mount(); await clk(tabBtn("side", "자료"));
+    await openAdd(); await clickRow("자료"); await sleep(100);
+    const openedFiles = $$('#app .pn-files').find(n=>!n.hidden);
+    openedFiles.querySelector('[data-fp="docs"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await sleep(100);
+    $('#app .pn-wrap').dispatchEvent(new CustomEvent('pn-viewer-open', {detail:{path:'docs/inner.txt'}})); await sleep(200);
+    const back = $('#app [aria-label="보던 자료 목록으로 돌아가기"]');
+    const before = tabNames('side').length;
+    R.listBackPresent = shown(back);
+    back?.click(); await sleep(100);
+    R.listBack = actTab('side') === '자료 2' && openedFiles.querySelector('.pn-fcrumbs')?.textContent.includes('docs') && tabNames('side').length === before;
+  } catch(e) { R.listBackError=String(e); }
+
+  // #6229: 상단 앱 추가와 별개인 앱 안 새 탭.
+  try {
+    const n = R.newTabs = {};
+    fresh(); await mount(); await clk(tabBtn('side', '자료'));
+    const addFiles = $('#app .pn-sub-acts [aria-label="자료 새 탭"]');
+    n.filesButton = shown(addFiles); addFiles?.click(); await sleep(100);
+    n.files = actTab('side') === '자료 2' && !document.querySelector('.pn-adraw');
+    await clk(tabBtn('side', '지식'));
+    const addKn = $('#app .pn-sub-acts [aria-label="지식 새 탭"]');
+    n.knButton = shown(addKn); addKn?.click(); await sleep(100);
+    n.knowledge = actTab('side') === '지식 2' && !document.querySelector('.pn-adraw');
+    await openAdd(); await clickRow('웹'); await sleep(100);
+    const countWeb = ()=>tabNames('side').filter(x=>/^웹/.test(x)).length;
+    const before = countWeb(), addWeb = $('#app .pn-sub-acts [aria-label="웹 새 탭"]');
+    n.webButton = shown(addWeb); addWeb?.click(); await sleep(100);
+    n.web = countWeb() === before+1 && !document.querySelector('.pn-adraw');
+    n.appButton = !!$('#app .pn-tab-add[aria-label="앱 추가"]');
+  } catch(e) { R.newTabsError=String(e); }
 
   // ── T — 세션이 있으면 «이 세션에 붙이기» 를 고른다 ──
   try {
@@ -674,14 +719,19 @@ async function PAGE_MAIN() {
       const b = ts.getBoundingClientRect();
       const tabs = $$(".pn-tabwrap:not(.pn-sub-off)", p).map((w) => {
         const r = w.getBoundingClientRect(); const t = $(".pn-tab-t", w); const lead = $(".pn-tab-lead", w);
-        return { k: w.dataset.tab, w: Math.round(r.width), on: w.classList.contains("on"), inRow: r.left >= b.left - 0.5 && r.right <= b.right + 0.5,
+        return { k: w.dataset.tab, w: Math.round(r.width), h: Math.round(r.height), on: w.classList.contains("on"), inRow: r.left >= b.left - 0.5 && r.right <= b.right + 0.5,
           text: t && shown(t) ? t.textContent : null, over: t && shown(t) ? t.scrollWidth > t.clientWidth + 1 : null, lead: shown(lead), tip: $(".pn-tab", w).title };
       });
-      return { side: Math.round(p.getBoundingClientRect().width), sub: p.classList.contains("dock-sub"), compact: $(".pn-tabbar", p).classList.contains("compact"),
+      return { side: Math.round(p.getBoundingClientRect().width), sub: p.classList.contains("dock-sub"), compact: $(".pn-tabbar", p).classList.contains("compact"), iconOnly: $(".pn-tabbar", p).classList.contains("icon-tabs"), hoverNone: matchMedia('(hover: none)').matches, activeCloseOpacity: $(".pn-tabwrap.on .pn-tab-x", p) ? getComputedStyle($(".pn-tabwrap.on .pn-tab-x", p)).opacity : null,
         rowW: ts.clientWidth, slides: ts.scrollWidth > ts.clientWidth + 1, more: shown($(".pn-tab-more", p)), tabs };
     };
     await setup(2, 720, 0); tw.R1 = row();
     await setup(8, 720, 7); tw.R2 = row();
+    $('#app .pn-body').style.setProperty('--pn-side-w', '1200px'); refitTabs(); tw.Rwide = row();
+    $('#app .pn-body').style.setProperty('--pn-side-w', '340px'); refitTabs();
+    const closeDense = $('#app .pn-tabwrap[data-tab="editor#8"] .pn-tab-x');
+    closeDense?.dispatchEvent(new MouseEvent('click', {bubbles:true,detail:1})); await sleep(60); tw.Rclosed = row();
+    await clk(tabBtn('side', '지식')); tw.RappChanged = row();
     await setup(7, 340, 6); tw.R3 = row(true);
   } catch (e) { R.errTW = String(e && e.stack || e); }
 
@@ -738,7 +788,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <style>html,body{margin:0}</style><div id="toasts"></div><pre id="out">PENDING</pre>
 <script type="text/plain" id="pfsrc">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
-const dom = await dumpDom(chrome, { html: PAGE, copy: CSS, prefix: "pane-shell-", virtualTimeBudget: 120000, args: ["--window-size=1400,900"] });
+const dom = await dumpDom(chrome, { html: PAGE, copy: CSS, prefix: "pane-shell-", virtualTimeBudget: 120000, args: ["--window-size=1600,900"] });
 const res = readOut(dom);
 if (res.text === null) { console.error(`FAIL  페이지가 결과를 안 냈다(out=${JSON.stringify(res.out)})\n` + dom.slice(0, 1500)); process.exit(1); }
 const R = JSON.parse(res.text);
@@ -794,14 +844,14 @@ check(h.H1 === "", "H1 머리줄 [자료] — 보이고 켜져 있으면 맨 위
 check(h.collapsed === true && !!h.H2a && h.H2a.side && h.H2a.crumb === "⌂/docs" && !!h.H2b && h.H2b.act === "자료" && h.H2b.crumb === "⌂/docs", "H2 곁칸이 접혀 있거나 다른 탭이 켜져 있으면 보이게만(폴더 그대로)", { a: h.H2a, b: h.H2b });
 check(i.count === 2 && i.first === "" && i.second === "⌂/docs", "I1 자료가 둘이면 누른 탭의 자료만 맨 위로", i);
 //  (#4970) 옛 «리브»(프로젝트 대화)는 이름이 «프로젝트 대화» 다 — «리브» 는 워크스페이스 담당자(리브 세션의 곁칸 livdesk, [+] 로 못 넣는다)만 가리킨다.
-//  (#5319) 콘솔은 기본 앱이라 늘 열려 있고 하나뿐(multi 아님) — 서랍에는 서지 않는다(«콘솔은 늘 열려 있어요»). 곁칸은 콘솔이 앞.
-//  (#5577) 프로젝트 · 지식도 늘 열려 있는 하나뿐인 앱이 됐다 — 서랍에 서지 않는다. 자료는 둘 이상 띄울 수 있어 «하나 더» 로 남는다.
-const WANT = ["자료", "세션 파일", "타임라인", "프로젝트 대화", "지난 세션", "웹", "미리보기"];
+//  #6229 열린 단일 앱도 서랍에서 찾고 그 탭으로 이동한다. 곁칸은 콘솔이 앞이다.
+//  자료는 둘 이상 띄울 수 있어 «하나 더» 로 남는다.
+const WANT = ["콘솔", "자료", "세션 파일", "지식", "프로젝트", "타임라인", "프로젝트 대화", "지난 세션", "웹", "미리보기"];
 check(J(d.sideTabs) === J(["콘솔", "자료", "프로젝트", "지식"]) && !!d.open && d.open.has && d.open.focus && d.open.top >= 0 && d.open.top <= 12 && d.open.inPane, "AD1 [＋] = 앱 서랍 — [＋] 바로 아래 · 곁칸 안 · 열리면 검색칸에 초점 · (E6) 기본 탭 넷엔 × 가 없어 그대로 남는다", { tabs: d.sideTabs, open: d.open });
 const s1 = (d.secs || [])[0] || { tiles: [] }, s2 = (d.secs || [])[1] || { tiles: [] };
 check(J((d.secs || []).map((x) => x.t)) === J(["사이드바 앱", "이 세션에 붙이기"]) && J(s1.tiles.map((x) => x.n)) === J(WANT) && s1.tiles.every((x) => x.gi && !x.off)
-  && s1.tiles.filter((x) => x.plus).map((x) => x.n).join() === "자료" && s1.tiles[0].sel && s1.tiles.filter((x) => x.sel).length === 1 && /^자료/.test(d.desc0 || ""),
-  "AD2 묶음 둘 — «사이드바 앱» 열(콘솔 · 프로젝트 · 지식은 늘 열려 있어 서랍에 없다 · 독과 같은 타일 · 이미 열린 자료엔 ＋ · 첫 타일이 Enter 의 과녁 · 설명 한 줄)", { secs: d.secs && d.secs.map((x) => [x.t, x.tiles.map((y) => y.n + (y.plus ? "+" : "") + (y.sel ? "*" : "") + (y.off ? "~" : ""))]), desc: d.desc0 });
+  && s1.tiles.filter((x) => x.plus).map((x) => x.n).join() === "자료" && s1.tiles[0].sel && s1.tiles.filter((x) => x.sel).length === 1 && /^콘솔/.test(d.desc0 || ""),
+  "AD2 묶음 둘 — «사이드바 앱» 열(열린 단일 앱도 검색된다 · 독과 같은 타일 · 이미 열린 자료엔 ＋ · 첫 타일이 Enter 의 과녁 · 설명 한 줄)", { secs: d.secs && d.secs.map((x) => [x.t, x.tiles.map((y) => y.n + (y.plus ? "+" : "") + (y.sel ? "*" : "") + (y.off ? "~" : ""))]), desc: d.desc0 });
 check(J(s2.tiles.map((x) => x.n)) === J(["메모", "보고서 점검표"]) && s2.tiles.every((x) => x.off && !x.sel) && s2.note === "세션을 열면 붙일 수 있어요",
   "AD2b «이 세션에 붙이기» — 화면 · 데이터가 있는 설치 앱만(시스템 · ai-session · 도구만 · 꺼짐 제외) · 세션이 없으면 흐리고 고를 수 없다", s2);
 check(d.noNewTab === true, "AD3 «새 탭으로 여는 앱» 도, «앱» 칸도 없다 — 여기서 여는 것은 모두 사이드바에 선다");
@@ -809,9 +859,15 @@ check(!!d.typed && J(d.typed.tiles) === J(["타임라인*"]) && /^타임라인/.
   "AD4 치면 거르고 Enter 로 연다 — 그 칸에 탭 · 서랍 닫힘", { typed: d.typed, entered: d.entered });
 check(d.imeKept === true, "AD5 한글 조합 중의 Enter 는 열지 않는다(글자 확정)");
 check(!!d.none && d.none.tiles === 0 && d.none.desc === "「zzz」에 맞는 앱이 없어요.", "AD6 없는 이름 — 타일 없이 안내 한 줄", d.none);
-check(!!d.arrows && d.arrows.first === "자료" && d.arrows.now === "세션 파일" && /^세션 파일/.test(d.arrows.desc || "") && d.backToInput === true, "AD7 ↓ 로 타일에 들어가 → 로 옮기면 설명이 따라간다 · 첫 줄에서 ↑ 면 검색칸", { arrows: d.arrows, back: d.backToInput });
+check(!!d.arrows && d.arrows.first === "콘솔" && d.arrows.now === "자료" && /^자료/.test(d.arrows.desc || "") && d.backToInput === true, "AD7 ↓ 로 타일에 들어가 → 로 옮기면 설명이 따라간다 · 첫 줄에서 ↑ 면 검색칸", { arrows: d.arrows, back: d.backToInput });
 check(/^웹/.test(d.hover || "") && !!d.more && d.more.closed && d.more.tabs.includes("자료 2"), "AD8 올리면 그 앱의 설명 · 이미 열린 자료를 누르면 «자료 2» 가 선다", { hover: d.hover, more: d.more });
+check(R.newTabs?.filesButton && R.newTabs.files, "NT1 자료 줄의 새 탭은 앱 선택 없이 자료 탭 추가", R.newTabs);
+check(R.newTabs?.knButton && R.newTabs.knowledge, "NT2 지식 줄의 새 탭은 앱 선택 없이 지식 탭 추가", R.newTabs);
+check(R.newTabs?.webButton && R.newTabs.web, "NT3 웹 줄의 새 탭은 앱 선택 없이 웹 탭 추가", R.newTabs);
+check(R.newTabs?.appButton, "NT4 앱 추가 입구도 별도 유지", R.newTabsError);
 check(d.esc === true, "AD9 Esc 로 닫힌다");
+check(R.listBackPresent && R.listBack, "AD11 파일에서 자료 목록으로 돌아갈 때 폴더와 열린 파일을 유지한다", {present:R.listBackPresent,back:R.listBack,error:R.listBackError});
+check(d.existingFound && d.existingOpened, "AD10 열린 단일 앱을 검색해 누르면 중복 생성 없이 그 앱으로 이동한다", {found:d.existingFound,opened:d.existingOpened});
 check(t.enabled === true && t.note === "AI 도 같이 써요 · 누르면 사이드바에 붙어요" && /^메모/.test(t.desc || "") && t.closed === true && J(t.calls) === J([{ sid: "s1", body: { app_id: "memo" } }]),
   "T1 세션이 있으면 «이 세션에 붙이기» 를 고른다 — 누르면 그 세션에 붙이기 요청이 나가고 서랍이 닫힌다", t);
 check(kn.K0 === true, "K0 연결된 지식이 없으면 첫 그림부터 안내가 선다", kn.K0);
@@ -878,12 +934,16 @@ check(!!T1 && T1.compact && !!on1 && on1.lead && !!on1.text && on1.w <= 216 && o
   T1 && { compact: T1.compact, on: on1, off: off1.map((t) => [t.k, t.w, t.lead, t.text, t.over]) });
 check(f1.length === 2 && f1.every((t, i) => t.tip.includes(["세션복제_띄울컴퓨터_지금라이브.png", "세션복제_띄울컴퓨터_고친판.png"][i])), "TW1b 줄어든 이름의 온전한 이름은 툴팁에", f1.map((t) => t.tip));
 const T2 = tw.R2, f2 = files(T2), on2 = f2.find((t) => t.on), off2 = (T2 ? T2.tabs : []).filter((t) => !t.on);
-check(!!T2 && T2.compact && f2.length === 8 && !!on2 && on2.lead && !!on2.text && off2.length === 8 && off2.every((t) => !t.lead && !!t.text && t.over === false && t.w === 84) && T2.more,
-  "TW2 파일 여덟 — 켜진 탭만 아이콘을 지키고 다른 탭은 아이콘 없이 이름만(84 · 이름이 탭 안에 든다) · [n ▾]", T2 && { compact: T2.compact, on: on2, off: off2.map((t) => [t.w, t.lead, t.text, t.over]), more: T2.more });
+check(!!T2 && T2.iconOnly && f2.length === 8 && T2.tabs.every(t => t.w === 34 && t.h === 34 && t.lead && t.text === null) && T2.more,
+  "TW2 파일 여덟 — 선택 탭까지 34×34 아이콘, 이름 글자는 숨기고 전체 목록 유지", T2);
+check(!T2?.hoverNone || T2.activeCloseOpacity === '1', "TW8 터치 환경에서는 활성 아이콘 탭의 닫기를 표시한다", {hoverNone:T2?.hoverNone,opacity:T2?.activeCloseOpacity});
 const live = off2.find((t) => t.k === "editor"), fixed = off2.find((t) => t.k === "editor#2");
-check(!!live && !!fixed && live.text !== fixed.text, "TW4 이름만 남은 두 탭(끝만 다른 이름)의 글자가 서로 다르다 — 확장자를 빼고 끝을 남긴다", live && fixed && [live.text, fixed.text]);
+check(!!live && !!fixed && live.tip !== fixed.tip && live.tip.includes('지금라이브') && fixed.tip.includes('고친판'), "TW4 아이콘 탭의 전체 이름은 서로 다른 툴팁으로 유지", live && fixed && [live.tip, fixed.tip]);
+check(tw.Rwide && !tw.Rwide.iconOnly && tw.Rwide.tabs.every(t=>!!t.text), "TW5 넓히면 같은 탭들의 이름 표시가 복원된다", tw.Rwide);
+check(tw.RappChanged && !tw.RappChanged.iconOnly && tw.RappChanged.tabs.length===1 && tw.RappChanged.tabs[0].text, "TW7 닫기 직후 다른 앱으로 이동하면 그 앱의 이름 표시로 복원", tw.RappChanged);
+check(tw.Rclosed && tw.Rclosed.iconOnly && tw.Rclosed.tabs.every(t=>t.w===34 && t.h===34 && t.lead && !t.text), "TW6 밀집 탭을 연달아 닫을 때도 정사각 크기를 유지한다", tw.Rclosed);
 const T3 = tw.R3, in3 = T3 ? T3.tabs.filter((t) => t.inRow) : [];
-check(!!T3 && T3.side === 340 && in3.length >= 2 && in3.some((t) => t.on), "TW3 신고 그 자리(곁칸 340 · 자료 + 파일 일곱) — 줄 안에 온전히 보이는 탭이 둘 이상이고 켜진 탭이 그중(종전 하나)", T3 && { side: T3.side, inRow: in3.map((t) => [t.k, t.w]), all: T3.tabs.map((t) => [t.k, t.w]) });
+check(!!T3 && T3.side === 340 && in3.length >= 2 && in3.some((t) => t.on) && T3.tabs.every(t=>t.w===34 && t.h===34 && t.lead && !t.text), "TW3 신고 그 자리(곁칸 340 · 자료 + 파일 일곱) — 줄 안에 온전히 보이는 탭이 둘 이상이고 켜진 탭이 그중(종전 하나)", T3 && { side: T3.side, inRow: in3.map((t) => [t.k, t.w]), all: T3.tabs.map((t) => [t.k, t.w]) });
 {
   //  RK — #6165 세션 이름표 바꾸기(rekeySession)
   const Js = (v) => JSON.stringify(v);

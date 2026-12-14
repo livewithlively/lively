@@ -10,6 +10,7 @@
 //     본문 속 지식 링크(#/k/… · [[이름]])는 그 탭 안에서 이어 읽고(브라우저 탭의 링크처럼) [‹ 뒤로] 로 한 칸씩 돌아간다.
 //     탭이 지금 펴 둔 문서는 셸이 기억한다(panes-kit rememberKdoc — 같은 문서를 또 열면 그 탭으로 · 새로고침해도 그 문서).
 //   · 정독 · 고치기는 [위키에서 열기] — 그때만 화면을 떠난다.
+import { findMatcher } from '../lib/find.js';
 import { api, el, relTime, renderMarkdown, replaceKids, toast } from '../core.js';
 import { dropTitleH1, knHref, knNameOfHref, plainMd, wikiLinksToMd } from '../lib/kn-links.js';
 import { KDOC_EVT, kdocOf, knTitle, pnIcon, pnNote, rememberKdoc } from './panes-kit.js';
@@ -39,8 +40,19 @@ export function knowledgePart(ctx: PartCtx): Part {
   const root = el('div', { class: 'pn-part pn-kn' });
   const note = pnNote('lively_pn_kn_note',
     '지식은 세션들이 일하면서 계속 쓰고 고치는 글이고, 이 워크스페이스의 모든 세션이 함께 봐요. 문서를 누르면 탭으로 열려요.');
-  const list = el('div', { class: 'pn-knlist' });
-  root.append(note, list);
+  const list = el('div', { class: 'pn-knlist' }) as HTMLElement;
+  const search = el('input', { class: 'pn-ffind', type: 'search', placeholder: '연결된 지식 찾기', 'aria-label': '연결된 지식 찾기' }) as HTMLInputElement;
+  const tools = el('div', { class: 'pn-ftools' }, search);
+  root.append(note, tools, list);
+  let composing = false;
+  search.addEventListener('compositionstart', () => { composing = true; });
+  search.addEventListener('compositionend', () => { composing = false; paint(); });
+  search.addEventListener('input', () => { if (!composing) paint(); });
+  search.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (composing || e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); search.value = ''; paint(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); list.querySelector<HTMLButtonElement>('button')?.focus(); }
+  });
   let sig: string | null = null;                 // null — 첫 그림은 빈 목록이어도 그린다(빈 서명 '' 와 겹치면 안내가 안 섰다)
 
   function paint(): void {
@@ -49,7 +61,8 @@ export function knowledgePart(ctx: PartCtx): Part {
       name: String(k.name), title: String(k.title || ''), rel, type: k.type ?? null,
     }));
     const all: KnRow[] = [...pick(kn.required, '필요'), ...pick(kn.produced, '산출')];
-    const s2 = all.map((k) => k.rel + k.name + k.title).join('|');
+    const q = search.value.trim();
+    const s2 = JSON.stringify([q, all]);
     if (s2 === sig) return;
     sig = s2;
     if (!all.length) {
@@ -59,7 +72,14 @@ export function knowledgePart(ctx: PartCtx): Part {
         el('p', { class: 'pn-fine', text: '세션이 만든 결론을 지식으로 남기면 여기 모입니다.' })));
       return;
     }
-    replaceKids(list, all.map((k) => {
+    const match = findMatcher(q);
+    const matches = q ? all.filter((k) => match(k.title, k.name)) : all;
+    if (!matches.length) {
+      replaceKids(list, el('div', { class: 'pn-empty', role: 'status' }, pnIcon('search', 'pn-i big'),
+        el('b', { text: '찾는 지식이 없어요.' }), el('p', { class: 'pn-fine', text: '제목이나 이름 일부로 다시 찾아보세요. 초성으로도 찾을 수 있어요.' })));
+      return;
+    }
+    replaceKids(list, matches.map((k) => {
       // 제목은 **한 줄**만 — 전문은 title 속성과 문서 탭이 갖는다(knTitle 머리말 참조).
       const row = el('button', {
         class: 'pn-knrow', type: 'button', 'data-kn': k.name, title: (k.title || k.name) + '\n눌러서 문서 탭으로 엽니다',

@@ -2508,7 +2508,8 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.ok(cAt > 0, "웹 preload 에 computer 다리가 없다");
     const comp = src.slice(cAt, src.indexOf("\n  },", cAt));
     assert.deepEqual([...comp.matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]).sort(),
-      ["aiLogin", "aiLoginCancel", "aiLoginReopen", "checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
+      //  aiTool(#6220) — 가져오기의 Claude [연결] 이 Claude Code 를 이 PC 에 있게 한다(AI id 한 칸 · 없으면 메인이 네이티브 확인 뒤에만 깐다 — ai-login-local.test.mjs T8).
+      ["aiLogin", "aiLoginCancel", "aiLoginReopen", "aiTool", "checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
       "computer 다리의 함수가 계약과 다르다");
     //  페이지가 주는 값은 그 칸만 골라 넘긴다 — 켬/끔은 boolean 이 아니면 null(메인이 거절), 도구는 id 글자 목록만.
     assert.match(comp, /setAutolaunch: \(on\) => ipcRenderer\.invoke\("lively-web:computer:set-autolaunch", \{ on: typeof on === "boolean" \? on : null \}\)/);
@@ -4247,7 +4248,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.ok(main.indexOf("const fromGateway =") < main.indexOf("const onComputer ="), "판정이 선언되기 전에 등록한다");
     const PUSH = ["COMPUTER_CHANGE", "COMPUTER_PROGRESS"];
     const invoke = Object.keys(IPC_WEB).filter((k) => k.startsWith("COMPUTER_") && !PUSH.includes(k));
-    assert.equal(invoke.length, 13, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);   // #6015 — AI 로그인 셋(AI_LOGIN · _CANCEL · _REOPEN)이 늘었다
+    assert.equal(invoke.length, 14, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);   // #6015 — AI 로그인 셋(AI_LOGIN · _CANCEL · _REOPEN)이 늘었다 · #6220 — AI_TOOL(연결할 때 도구만 깐다)
     for (const k of invoke) {
       assert.equal(main.split(`onComputer(IPC_WEB.${k},`).length - 1, 1, `${k} 가 onComputer 로 한 번 등록되지 않았다`);
       assert.ok(!new RegExp(`ipcMain\\.(handle|on|once|handleOnce)\\(IPC_WEB\\.${k}\\b`).test(main), `${k} 를 출처 확인 없이 등록했다`);
@@ -4275,8 +4276,9 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.match(sa, /return \{ \.\.\.out, state: computerState\(\) \};/, "답에 새 상태를 안 싣는다");
     //  그 동작들을 부르는 다른 길이 없다 — 설치는 확인 뒤 한 곳, 키트 업데이트는 다리 한 곳.
     //  #6015 — AI 로그인이 그 도구가 없을 때 도구만 깐다(computerAiLogin). 그 자리도 확인 뒤다(ai-login-local.test.mjs L21 이 순서를 동작으로 본다).
+    //   #6220 — 그 두 걸음(확인 → 설치)은 aiToolSteps 한 곳이고, 가져오기의 Claude [연결](computerAiTool)도 그것을 쓴다(ai-login-local.test.mjs T3 · T4 · T8).
     //  #6015 — 새 PC 에서 앱이 먼저 권하는 «라이블리 도구 설치»(auto-tool.mjs). 그 자리도 네이티브 확인 뒤다(auto-tool.test.mjs B1 · B10 · B11 이 순서를 동작으로 보고, D2 가 묻는 창을 본다).
-    assert.equal(main.split("applySetup(").length - 1, 4, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 설정 + AI 로그인의 도구 설치 + 앱이 권한 도구 설치여야 한다)");
+    assert.equal(main.split("applySetup(").length - 1, 4, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 설정 + AI 도구 설치의 공용 걸음(aiToolSteps) + 앱이 권한 도구 설치여야 한다)");
     const at = main.indexOf("const autoTool = createAutoTool({"); assert.ok(at > 0);
     const auto = main.slice(at, main.indexOf("\n});\n", at));
     order(auto, "confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec(", "apply: (target) => applySetup(", "앱이 권한 설치가 확인 창 없이 깐다");

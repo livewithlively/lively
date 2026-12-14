@@ -1,5 +1,6 @@
-/* 41-onboarding.css — 처음 설정(#/welcome) 화면. 프로토타입 public/onboarding-proto/v2.html 을 v2 셸 안으로 옮긴 것(#1813).
-   토큰은 01-base 것만 쓴다. 클래스는 전부 ob- 접두 — 전역 .chip/.btn/.card 와 겹치지 않게. 사이드바는 실제 것(40-v2.css). */
+/* 41-onboarding.css — AI 계정 연결 줄·로그인 안내(가져오기 화면 · [AI 계정 연결]) · 처음 설정의 셸 잠금 · 영상 재생기.
+   토큰은 01-base 것만 쓴다. 클래스는 ob- 접두(영상 재생기는 wf-) — 전역 .chip/.btn/.card 와 겹치지 않게.
+   (#6207) 옛 처음 설정 장면 화면의 규칙은 화면과 함께 걷었다. */
 /* ★ 색은 **전부 토큰으로** 나간다 (2026-08-30).
    종전엔 이 줄에서 `--card:#FFFFFF` 처럼 밝은 값을 못박아 두었다. 그래서 다크에서 **흰 판 위에 흰 글자**가 얹혀
    무대 카드 제목·파일 목록이 통째로 안 보였다(원준님 실측). 지역 토큰은 01-base 것을 가리키고
@@ -42,29 +43,14 @@
    막1 이름만(민낯) · 막2 왼쪽 사이드바가 유령으로 서 있고 답할수록 실체가 됨 · 막3 컨설팅이 곧 채팅.
    문구는 기존 프로토(교정 31건 반영본)에서 그대로 가져왔다 — 여기서 새로 쓴 문구는 주석에 [새문구] 표시. */
 
-
-/* ── 오른쪽 본문 ─────────────────────────────────────────────── */
-.ob-main{flex:1; display:flex; flex-direction:column; min-width:0; position:relative}
-.ob-crumb{display:flex; align-items:center; gap:6px; padding:10px 16px; font-size:13px; color:var(--ink-sub); border-bottom:1px solid transparent; min-height:41px}
 /* 막1(이름)은 민낯이라 빵부스러기를 숨긴다 — 다만 **나가는 문은 남긴다**(#2171).
    종전엔 줄 전체를 숨겨서, 첫 화면에 떨어진 사람은 스스로 나갈 길이 아예 없었다. */
-/*  ⚠ visibility 가 아니라 display 로 걷는다 — visibility 는 자리를 남겨서, 나가는 문의 margin-left:auto 가
-    빈 자리 뒤에서 멈춘다(줄 가운데에 뜬다). 줄 높이는 .ob-crumb 의 min-height 가 지킨다. */
-.ob-root.ob-stage-name .ob-crumb>*:not(.ob-q-exit){display:none}
-.ob-crumb .ob-lm{width:18px;height:18px;font-size:9px}
-.ob-crumb .ob-sep{color:var(--muted-3)}   /* 선 토큰(--ghost)이 아니라 글자 사다리의 맨 아래 칸 — 1.62 였다(#2232) */
+
+   /* 선 토큰(--ghost)이 아니라 글자 사다리의 맨 아래 칸 — 1.62 였다(#2232) */
 
 /* 막1·막2 — 가운데 질문 기둥 (노션 p1~p4 참조) */
-.ob-qwrap{flex:1; overflow-y:auto; display:flex; justify-content:center}
-.ob-qcol{width:min(560px, 92%); padding:8vh 0 60px; animation:rise .45s ease-out}
-.ob-qcol.ob-wide{width:min(820px, 94%)}
-@keyframes rise{from{opacity:0; transform:translateY(10px)}to{opacity:1; transform:none}}
-.ob-q-ic{width:40px; height:40px; border-radius:50%; background:var(--bg-success); border:1px solid var(--ob-mint-ring); display:grid; place-items:center; color:var(--ob-mint-ic); font-size:15px; font-weight:800; margin-bottom:14px}
-.ob-q-prog{display:flex; gap:4px; margin:0 0 22px; width:96px}
-.ob-q-prog i{flex:1; height:3px; border-radius:2px; background:var(--ghost)}
-.ob-q-prog i.ob-on,.ob-q-prog button.ob-on{background:var(--ink)}
-.ob-q-lead{font-size:14px; color:var(--ink-sub); margin-bottom:8px}
-.ob-q-title{font-size:26px; font-weight:700; letter-spacing:-.01em; margin-bottom:6px; word-break:keep-all; text-wrap:balance}   /* 좁은 폭에서 «주세 / 요» 처럼 낱말 가운데서 끊지 않는다(#4970 — 인사 제목과 같은 규칙) */
+
+   /* 좁은 폭에서 «주세 / 요» 처럼 낱말 가운데서 끊지 않는다(#4970 — 인사 제목과 같은 규칙) */
 .ob-q-help{font-size:14px; color:var(--ink-sub); margin-bottom:26px; word-break:keep-all}
 /* 노션식 선택 카드 */
 .ob-opt-cards{display:flex; flex-direction:column; gap:10px}
@@ -72,22 +58,10 @@
 .ob-opt-card:hover{border-color:var(--muted-3-line); box-shadow:var(--shadow)}
 .ob-opt-card.ob-on{border-color:var(--blue); box-shadow:0 0 0 1px var(--blue)}
 .ob-opt-card .ob-oc-ic{width:22px; display:grid; place-items:center; flex:0 0 22px}
-.ob-blogo{width:17px; height:17px; flex:none; display:block}
-.ob-opt-cards .ob-oc-ic .ob-blogo{width:20px; height:20px}
-.ob-oc-st{margin-left:auto; display:grid; place-items:center; width:16px; flex:0 0 16px}
+
 .ob-opt-card .ob-oc-t{font-weight:600; font-size:14.5px}
 .ob-opt-card .ob-oc-d{display:block; font-size:12.5px; color:var(--muted); margin-top:1px}
-.ob-opt-card .ob-oc-chk{margin-left:auto; width:16px; height:16px; border-radius:4px; border:1.5px solid var(--ghost); flex:0 0 16px; display:grid; place-items:center; color:transparent; font-size:10px}
-/*  ↑ 안 고른 상태의 체크는 **안 보이는 게 맞다**. 예전엔 흰 글자(--ob-on-fill)로 숨겼는데, 그건 «흰 판 위 흰 글자»와
-    글자 그대로 같은 코드라 대비 감사가 매번 19건씩 울렸다. 뜻대로 transparent 로 적고, 고른 순간 색을 준다. */
-.ob-opt-card.ob-on .ob-oc-chk{background:var(--blue-fill); border-color:var(--blue-fill); color:var(--ob-on-fill)}
-.ob-opt-grid{display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:8px; margin-bottom:10px}
-.ob-opt-grid .ob-opt-card{padding:9px 11px; gap:9px}
-.ob-opt-grid .ob-opt-card .ob-oc-t{font-size:13.5px}
-.ob-opt-group{margin:2px 0 4px; font-size:11.5px; font-weight:600; color:var(--muted)}
-.ob-q-write{display:flex; gap:8px; margin-top:12px}
-.ob-q-write input{flex:1; border:1px solid var(--line); border-radius:8px; padding:9px 12px; outline:none}
-.ob-q-write input:focus{border-color:var(--blue); box-shadow:0 0 0 1px var(--blue)}
+
 /* (#4970) AI 연결 — 줄은 위 카드(.ob-opt-card) 모양을 빌리되 누르는 자리가 아니다(오른쪽 [연결]만 누른다).
    줄 아래 로그인 칸은 [AI 계정 연결]과 같은 .aiacct-login(06-learn.css) — 여기서는 간격만 맞춘다. */
 .ob-ai .ob-ai-item{display:flex; flex-direction:column}
@@ -156,56 +130,6 @@
 .ob-btn-sub{background:var(--ob-sub); color:var(--ink-sub); margin-top:8px}
 .ob-btn-sub:hover{background:var(--ob-sub-hover)}
 .ob-btn-inline{width:auto; display:inline-block; padding:8px 14px}
-.ob-q-skip{display:block; margin:16px auto 0; font-size:13px; color:var(--muted)}
-.ob-q-skip:hover{color:var(--ink-sub); text-decoration:underline}
-.ob-q-fine{margin-top:18px; font-size:12px; color:var(--muted); text-align:center}
-.ob-benefit{display:flex; align-items:center; gap:10px; font-size:13px; color:var(--ink-sub); padding:3px 0}
-.ob-benefit::before{content:''; width:5px; height:5px; border-radius:50%; background:var(--muted-2); flex:none}
-.ob-benefits{margin:0 0 18px}
-
-/* 막3 — 채팅 (노션 p5·p6 참조) */
-.ob-chat{flex:1; overflow-y:auto; display:flex; justify-content:center}
-.ob-thread{width:min(680px,94%); padding:26px 0 20px; display:flex; flex-direction:column; gap:14px}
-.ob-msg{display:flex; gap:10px; animation:rise .35s ease-out}
-.ob-msg .ob-ava{width:26px; height:26px; border-radius:50%; background:var(--bg-success); border:1px solid var(--ob-mint-ring); flex:0 0 26px; display:grid; place-items:center; color:var(--ob-mint-ic); font-size:11px; font-weight:800; margin-top:2px}
-.ob-msg .ob-body{max-width:86%; font-size:14.5px; line-height:1.65}
-.ob-msg .ob-body p{margin-bottom:6px}
-.ob-msg .ob-body p:last-child{margin-bottom:0}
-.ob-msg.ob-user{justify-content:flex-end}
-.ob-msg.ob-user .ob-body{background:var(--ob-sub); border-radius:14px; padding:8px 14px; font-size:14px}
-.ob-chips{display:flex; flex-wrap:wrap; gap:8px; padding-left:36px; animation:rise .35s ease-out}
-.ob-chip{border:1px solid var(--line); border-radius:100px; padding:7px 14px; font-size:13.5px; font-weight:500; background:var(--card)}
-.ob-chip:hover{background:var(--hover); border-color:var(--muted-3-line)}
-.ob-chip.ob-cta{background:var(--blue-soft); color:var(--blue); border-color:transparent; font-weight:600}
-.ob-chip.ob-cta:hover{background:var(--bg-note)}
-.ob-chip.ob-ghost{color:var(--ink-sub)}
-.ob-tags{display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 2px}
-.ob-tag{border:1px solid var(--line); border-radius:6px; padding:3px 9px; font-size:12.5px; color:var(--ink-sub); background:var(--canvas)}
-.ob-tag b{color:var(--ink); font-variant-numeric:tabular-nums}
-.ob-excard{border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:8px 0 0; cursor:pointer; transition:border-color .12s, box-shadow .12s; background:var(--card)}
-.ob-excard:hover{border-color:var(--muted-3-line); box-shadow:var(--shadow)}
-.ob-excard .ob-xt{font-size:14px; font-weight:600; margin-bottom:5px}
-.ob-excard .ob-xd{font-size:12.5px; color:var(--muted)}
-.ob-excard .ob-xd b{color:var(--ob-amber); font-weight:600}
-.ob-fine{font-size:12.5px; color:var(--muted); padding-left:36px}
-.ob-readline{display:flex; align-items:center; gap:8px; font-size:13px; color:var(--ink-sub)}
-.ob-readbar{flex:0 0 120px; height:4px; border-radius:2px; background:var(--line-net); overflow:hidden}
-.ob-readbar i{display:block; height:100%; background:var(--blue); width:0; transition:width .25s linear}
-
-/* 채팅 입력 (노션 'Describe your own' 참조) */
-.ob-composer{padding:12px 0 18px; display:flex; justify-content:center; border-top:1px solid transparent}
-.ob-composer-in{width:min(680px,94%); border:1.5px solid var(--blue); border-radius:14px; padding:10px 14px 8px; box-shadow:0 4px 18px rgba(35,131,226,.08)}
-.ob-composer-in input{width:100%; border:0; outline:none; font-size:14.5px; padding:2px 0 8px; background:none}
-.ob-composer-row{display:flex; align-items:center; gap:10px; color:var(--muted); font-size:12px}
-.ob-composer-row .ob-send{margin-left:auto; width:26px; height:26px; border-radius:50%; background:var(--ink); color:var(--ob-on-ink); display:grid; place-items:center; font-size:12px}
-.ob-composer-row .ob-send:disabled{background:var(--ghost); cursor:default}
-.ob-root:not(.ob-stage-chat) .ob-composer{display:none}
-.ob-chat, .ob-composer{background:var(--bg)}
-.ob-root:not(.ob-stage-chat) .ob-chat{display:none}
-.ob-root.ob-stage-chat .ob-qwrap{display:none}
-
-.ob-toast{position:fixed; left:50%; bottom:70px; transform:translateX(-50%); background:var(--ink); color:var(--ob-on-ink); border-radius:100px; padding:8px 18px; font-size:13px; opacity:0; transition:opacity .25s; pointer-events:none; z-index:60}
-.ob-toast.ob-on{opacity:1}
 
 /* 막1(이름) — 노션 p1 처럼 아무것도 없는 가운데 카드. 셸(사이드바·손잡이·탭 줄)을 잠깐 숨긴다. */
 /* 막1 = 민낯(사이드바·레일·탭 없이 가운데 한 칸).
@@ -215,19 +139,10 @@
     ② 자동 배치 — 숨긴 형제(.v2-side·손잡이·레일)가 display:none 이면 칸을 안 먹어 본문이 **한 칸씩 당겨진다**.
    그 둘이 겹쳐 본문이 사이드바(316px)·레일(68px) 칸에 앉았다(실측 2026-08-26: 실서비스·프리뷰 양쪽).
    그래서 폭을 다투지 않고 **본문을 전 열에 걸친다** — 열이 몇 개든(5열·레일 6열), 어느 규칙이 이기든 같다. */
-/*  ⚠ 막1에서는 **그리드 자체를 끈다.** 열 폭·열 수·grid-column 을 규칙 하나씩 이기려던 시도가 세 번
-     연달아 졌다(레일 6열 · 열 어긋남 · has-topbar 의 grid-area). 셸은 상태에 따라 열 정의를 계속 바꾸는데,
-     민낯은 «가운데 한 칸» 이라 애초에 그리드가 필요 없다. display:block 이면 숨긴 형제는 그대로 빠지고
-     본문만 폭을 다 쓴다 — 셸이 열을 어떻게 바꾸든 무관해진다. */
-#v2-root.ob-bare.has-topbar, #v2-root.ob-bare { display: block; padding-left: 0; }
-#v2-root.ob-bare > .v2-main { width: 100%; height: calc(100vh - var(--v2-pv-h, 0px)); }   /* --v2-pv-h: 미리보기 띠(#5581) */
-#v2-root.ob-bare .v2-side, #v2-root.ob-bare > .v2-split-x, #v2-root.ob-bare .v2-tabs, #v2-root.ob-bare .v2-tl-btn,
-#v2-root.ob-bare > .v2-rail,
-/* 맨 윗줄(뒤로·앞으로·검색·레일 토글)은 **사이드바 밖**에 산다 — 브라우저는 .v2-topbar, 데스크톱은 창 제목줄
-   (main.ts navHost). 그래서 위 사이드바 규칙으로는 안 지워지고, 막1에 그 줄만 남아 본문을 오른쪽으로 밀었다
-   (원준님 실측 2026-08-27). 민낯은 **가운데 한 칸**이어야 하므로 이 줄도 함께 걷는다. */
+
+   /* --v2-pv-h: 미리보기 띠(#5581) */
 /*  ⚠ `.has-topbar` 까지 붙여 **명시도를 하나 더** 올린다. 43-v2-topbar-search.css 의
-     `#v2-root.has-topbar > .v2-topbar { display:flex }` 와 동점(1,2,1)이면 나중에 실리는 43 이 이긴다
+     `#v2-root.has-topbar > .v2-topbar{ display:flex }` 와 동점(1,2,1)이면 나중에 실리는 43 이 이긴다
      — 이 파일(41)이 앞이라 순서로는 못 이긴다. 이 화면에서 두 번 밟은 함정이다(레일·버튼 리셋). */
 #v2-root.ob-bare.has-topbar > .v2-topbar, #v2-root.ob-bare > .v2-topbar { display: none; }
 /* (좁은 화면에서 레일이 fixed 로 서며 붙는 padding-left 도 위 규칙이 함께 걷는다.) */
@@ -284,78 +199,19 @@
   #v2-root.ob-ghost.has-topbar.topbar-web.side-closed:not(.rail-hidden) .ob-root { top: 0; }
   /* #5568 — 사이드바가 없는 화면(app-ctx)도 레일이 보이면 줄이 레일 칸 위에만 선다(47-v2-rail.css) — 위 side-closed 와 같은 답. 레일까지 걷으면 ①-c(전폭) 그대로. */
   #v2-root.ob-ghost.has-topbar.topbar-web.app-ctx:not(.rail-hidden) .ob-root { top: 0; }
-  #v2-root.ob-ghost .ob-root .ob-crumb { width: min(560px, 92%); margin: 0 auto; padding-left: 0; padding-right: 0; }
-  #v2-root.ob-ghost .ob-root[data-scene="sources"] .ob-crumb { width: min(820px, 94%); }
+
 }
 
-/* 되돌아가기 + 파일 받는 자리 (2026-08-25 플로우 재배치 — 로컬 업로드를 앞으로, 앱 연결을 뒤로) */
-.ob-q-top{display:flex;align-items:center;gap:10px;margin-bottom:14px}
-.ob-q-back{margin-left:auto;font-size:12.5px;font-weight:600;color:var(--muted);padding:4px 9px;border-radius:8px;border:1px solid transparent;background:none;cursor:pointer}
-.ob-q-back[hidden]{display:none}
-/* 나가는 문(#2171) — 줄의 오른쪽 끝. [← 이전] 이 함께 보일 때만 그 뒤에 붙는다(그때는 [← 이전] 이 밀린다). */
-.ob-q-exit{margin-left:auto}
-.ob-q-back:not([hidden])~.ob-q-exit{margin-left:8px}
-.ob-q-back:hover{color:var(--ink);background:var(--bg-tint);border-color:var(--line)}
-.ob-q-prog{gap:5px;width:118px}
-.ob-q-prog button.ob-go{cursor:pointer}
-.ob-q-prog button.ob-go:hover{background:var(--blue)}
-.ob-drop{border:1.5px dashed var(--line-net);border-radius:14px;padding:26px 20px;text-align:center;transition:border-color .15s,background .15s;display:flex;flex-direction:column;align-items:center;gap:6px}
-.ob-drop:hover,.ob-drop.ob-over{border-color:var(--blue);background:var(--blue-soft)}
-.ob-drop.ob-has{padding:18px 20px;border-style:solid}
-.ob-drop-t{display:block;font-size:15px;font-weight:700;color:var(--ink)}
-.ob-drop-d{display:block;font-size:12.5px;color:var(--muted)}
-/* 올리는 동안의 진행 막대(#1968) — 바이트 기준 백분율. «올리는 중 7개» 숫자만으로는 큰 파일 하나에서 화면이 멈춘 듯
-   보였다(원준님 2026-09-13). 막대는 상자 안 글 아래 한 줄, 다 오르면 사라진다. */
-.ob-drop-bar{display:block;width:min(280px,80%);height:4px;border-radius:2px;background:var(--line-net);overflow:hidden;margin-top:6px}
-.ob-drop-bar[hidden]{display:none}
-.ob-drop-bar i{display:block;height:100%;width:0;border-radius:2px;background:var(--blue-fill);transition:width .12s linear}
+   /* 옛 인라인 패널의 테두리 상자 — 모달 안에서는 겹상자가 된다 */
 
-/* AI 잇기 — setup-token 붙여넣기 (#1813). 토큰은 화면에 남기지 않는다(type=password). */
-.ob-tok{display:flex; flex-direction:column; gap:9px; margin:2px 0 16px}
-
-/* ── 연결 모달(#2232, 원준님 2026-08-31: «드롭다운 말고 모달로, 한 걸음씩») ─────────────────────────
-   ⚠ «모달 금지» 규칙(2026-08-27)은 파일 고르기(OS 창을 바로 열라) 이야기다 — 이 모달은 그 규칙과 별개.
-   색은 전부 토큰 — 다크는 90-dark.css 의 토큰 재정의가 그대로 입힌다(#2232 다크 사고 재발 방지). */
-.ob-veil{position:fixed; inset:0; background:rgba(9,14,24,.52); display:grid; place-items:center; z-index:90; padding:22px}
-.ob-modal{width:min(560px,94vw); max-height:min(86vh,760px); display:flex; flex-direction:column; background:var(--card); border:1px solid var(--ob-sub); border-radius:14px; box-shadow:var(--shadow)}
-.ob-modal-hd{display:flex; align-items:center; gap:10px; padding:13px 16px; border-bottom:1px solid var(--ob-sub); flex:none}
-.ob-modal-hd b{font-size:15px; color:var(--ink)}
-.ob-modal-hd .ob-oc-ic{width:22px; height:22px; flex:none; display:grid; place-items:center}
-.ob-modal-x{margin-left:auto; border:0; background:none; font-size:21px; line-height:1; color:var(--muted); cursor:pointer; padding:3px 9px; border-radius:8px}
-.ob-modal-x:hover{background:var(--hover); color:var(--ink)}
-.ob-modal:focus{outline:none}   /* Esc 청취용 프로그램 포커스(tabindex=-1) — 마우스 사용자에게 링을 그리지 않는다 */
-.ob-modal-bd{padding:12px 16px 16px; overflow:auto}
-.ob-modal-bd .ob-tok{margin:0}
-.ob-modal-bd .ob-tok-in{margin:0; padding:0; background:none; border:0; box-shadow:none}   /* 옛 인라인 패널의 테두리 상자 — 모달 안에서는 겹상자가 된다 */
-.ob-pick{display:flex; flex-direction:column; gap:1px; max-height:280px; overflow:auto; border:1px solid var(--ob-sub); border-radius:10px; padding:5px; margin:2px 0}
-.ob-pick label{display:flex; gap:9px; align-items:baseline; padding:6px 9px; border-radius:8px; cursor:pointer; font-size:13.5px; color:var(--ink)}
-.ob-pick label:hover{background:var(--hover)}
-.ob-pick input[type=checkbox]{flex:none; transform:translateY(1px)}
-.ob-pick .t{min-width:0; overflow-wrap:anywhere}
-.ob-pick .h{margin-left:auto; flex:none; color:var(--muted); font-size:12px}
 #scQ{border:1px solid var(--line); border-radius:9px; padding:9px 12px; font-size:13.5px; background:var(--card); color:var(--ink)}
 /* 토큰 만드는 걸음(아직 없다면) — 입력 아래 단으로 접어 내린 안내(#2232 이탈 점검) */
-.ob-howto{border-top:1px solid var(--line-row); margin-top:6px; padding-top:12px; display:flex; flex-direction:column; gap:9px}
-.ob-howto-t{margin:0; font-size:13px; font-weight:700; color:var(--ink-sub)}
+
 .ob-linkbtn{background:none; border:0; padding:0; text-align:left; font-size:13px; color:var(--blue); cursor:pointer; align-self:flex-start}
 .ob-linkbtn:hover{text-decoration:underline}
 /* 주소 생김새 보여 주기 — 진짜 주소창이 아니라는 뜻으로 잠금 아이콘·회색 바탕 */
-.ob-urlmock{display:flex; align-items:center; gap:2px; font-family:ui-monospace,Menlo,monospace; font-size:12.5px; color:var(--ink-sub); background:var(--line-row); border:1px solid var(--ob-sub); border-radius:9px; padding:9px 12px; overflow-x:auto; white-space:nowrap}
-.ob-urlmock b{color:var(--blue); font-weight:700}
-.ob-urlmock .ob-um-lock{flex:none; margin-right:5px; font-size:11px; opacity:.7}
+
 #scQ:focus{border-color:var(--blue); box-shadow:0 0 0 1px var(--blue); outline:none}
-.ob-tok ol{margin:0; padding-left:19px; font-size:13.5px; color:var(--ink-sub); line-height:1.85}
-.ob-tok code{background:var(--line-row); border-radius:5px; padding:2px 7px; font-size:12.5px;
-  font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--ink)}
-.ob-tok input{border:1px solid var(--line); border-radius:9px; padding:11px 13px; outline:none;
-  font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px}
-.ob-tok input:focus{border-color:var(--blue); box-shadow:0 0 0 1px var(--blue)}
-.ob-tok .ob-err{font-size:13px; color:var(--danger); min-height:1px}
-.ob-tok .ob-ok{font-size:13px; color:var(--mint-deep)}
-/* #1879 — 사실을 덧붙이는 줄(다른 AI 가 이미 이어져 있음·판정 불가 등). 오류(빨강)도 성공(민트)도 아닌
-   '그냥 알려 드리는 것' 이라 본문과 같은 톤으로 낮춰 둔다. */
-.ob-tok .ob-note{font-size:13px; color:var(--ink-sub); line-height:1.7}
-.ob-tok .ob-note code{font-size:12px}
 
 /* ══ #1879 «내 컴퓨터에 잇기» — 설치 걸음표 · 명령 한 줄 · OS 토글 ══════════════════
    기준은 리브 페르소나의 성립 조건("컴맹인 중학생도 따라올 수 있어야 한다")이다. 그래서 이 블록의
@@ -368,11 +224,10 @@
   display:grid; place-items:center; font-variant-numeric:tabular-nums}
 .ob-ins-t{display:block; font-size:15px; font-weight:700; margin:1px 0 7px; line-height:1.45}
 .ob-ins-p{font-size:13.5px; color:var(--ink-sub); line-height:1.8; margin:0 0 8px}
-.ob-ins-ul{margin:0 0 8px; padding-left:17px; font-size:13.5px; color:var(--ink-sub); line-height:1.8}
-.ob-ins-ul li{margin-bottom:3px}
+
 .ob-ins-n{font-size:12.5px; color:var(--muted); line-height:1.75; margin:0}
-.ob-ins-n2{color:var(--muted)}
-.ob-ins-n code,.ob-ins-ul code{background:var(--line-row); border-radius:5px; padding:2px 6px; font-size:12px;
+
+.ob-ins-n code{background:var(--line-row); border-radius:5px; padding:2px 6px; font-size:12px;
   font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--ink)}
 
 /* 붙여넣을 줄 — 길면 감싸지 말고 가로로 흐르게 둔다(한 줄이라는 사실이 눈에 보여야 한다). */
@@ -389,292 +244,17 @@
   background:var(--card); padding:1px 6px; font-size:12px; font-weight:600; color:var(--ink);
   font-family:inherit; line-height:1.6; white-space:nowrap}
 
-.ob-tok .ob-fine2{font-size:12.5px; color:var(--muted)}
-/* 안 1(#2232, 2026-08-28) — 로그인 안내는 사람이 손대는 3걸음만 기본 노출, 나머지 화면은 한 줄(.ob-between) + 그 자리 펼침(.ob-detail).
-   펼침은 인라인이다 — 팝오버·모달은 원준님 규칙으로 금지. 열림 상태는 저장하지 않는다(매번 접힌 채). */
-.ob-tok .ob-more{display:inline-block; margin-left:6px; padding:0; background:none; border:0; font:inherit; font-size:13px; font-weight:600; color:var(--blue); cursor:pointer}
-.ob-tok .ob-more:hover{text-decoration:underline}
-.ob-tok .ob-detail{margin:-3px 0 0; padding:6px 0 6px 12px; border-left:2px solid var(--line)}
-.ob-tok .ob-detail ol{font-size:12.5px; color:var(--muted); line-height:1.75}
-.ob-tok .ob-detail[hidden]{display:none}
-/* 터미널 갈래 접힘 — 주된 길(앱) 아래에 조용히. 여는 사람만 본다. */
-.ob-ins-alt{margin-top:22px; border-top:1px solid var(--line); padding-top:14px; margin-bottom:40px}   /* 아래 여백 — 펼치면 화면 끝에 붙어 잘려 보였다(#2232) */
-.ob-ins-alt>summary{font-size:13px; color:var(--muted); cursor:pointer; list-style:none}
-.ob-ins-alt>summary::-webkit-details-marker{display:none}
-.ob-ins-alt>summary::before{content:'＋ '; color:var(--ghost)}
-.ob-ins-alt[open]>summary::before{content:'－ '}
-.ob-ins-alt>summary:hover{color:var(--ink-sub)}
-.ob-ins-alt .ob-ins-n{margin:10px 0 8px}
+   /* mint-deep 은 흰 카드 위 3.2 — 읽는 글자는 잉크판(#2232 라이트 대비) */
 
-/* ── #1879 «가져올 곳 잇기» 실배선 ─────────────────────────────────────────────
-   고를 수 없는 카드(이미 이어짐 · 회사가 아직 안 열어 둠)와, 카드 아래에서 펼쳐지는 «글자 받아 오기». */
-.ob-opt-card.ob-locked{cursor:default}
-.ob-opt-card.ob-locked:hover{border-color:var(--line); box-shadow:none}
-/* 회사가 안 열어 둔 것만 흐리게 — 이미 이어진 것은 흐리면 '꺼졌다'로 읽힌다(정반대 뜻이 된다). */
-.ob-opt-card.ob-locked[data-ask]{opacity:.66; cursor:pointer}
-/* 곧 지원(#1813) — **눌러도 되는 것처럼 보이면 안 된다.** 흐리게 + 점선 테두리로 «아직 아니다» 를 형태로 말하고,
-   설명 줄은 대기 색(앰버)으로 둔다. 체크 자리는 아예 비운다(고를 수 없으므로). */
-.ob-opt-card.ob-soon{opacity:.58; background:var(--bg); border-style:dashed}
-.ob-opt-card.ob-soon:hover{border-color:var(--line); box-shadow:none}
-/* «준비 중»은 둘째 줄이 아니라 이름 옆 미니 배지 — 둘째 줄은 카드를 키워 그리드 행 높이를 흩뜨린다(#2232, 2026-08-31).
-   이름이 길어도 배지째 다음 줄로 떨어지지 않게 한 몸(nowrap)으로 묶고, 넘치면 이름 쪽을 말줄임한다. */
-.ob-opt-card .ob-oc-one{display:flex; align-items:center; gap:6px; min-width:0; white-space:nowrap}
-.ob-opt-card .ob-oc-one .ob-oc-t{overflow:hidden; text-overflow:ellipsis}
-.ob-soon-tag{flex:none; padding:1px 6px 2px; border-radius:999px; background:var(--ob-amber-soft); color:var(--ob-amber); font-size:10px; font-weight:700; line-height:1.4}
-
-/* ── AI 로그인 스테퍼(#2232, 안 1 확정 — 아티팩트 «AI 로그인 스테퍼» 그대로) ──────────────────────
-   원칙: 지금 할 칸만 켜지고 끝난 칸은 ✓ 로 접힘 · 화면(카드)을 통째로 갈아치우지 않음 ·
-   탈출로는 하단 상시 · 색은 전부 토큰(다크는 90-dark 재정의가 입힌다). */
-.ob-lgs{display:flex; flex-direction:column}
-/* ★ «AI 연결» 로그인 화면은 **한 화면에 들어간다**(#1968, 원준님 2026-09-13: 세로가 길어져 스크롤이 생기던 것).
-   설명(머리말·잔글씨)은 왼쪽, 걸음표·버튼은 오른쪽 — 두 단. 한 단으로 쌓으면 걸음 ②의 브라우저 그림까지 1,095px 이라
-   1280×720 창(본문 670px)에서 늘 스크롤이 생겼고, 그림을 빼고 여백을 다 줄여도 720 에는 못 들어갔다(실측).
-   두 단이면 가장 긴 상태(걸음 ② 켜짐)도 오른쪽 단 약 550px — 그림을 버리지 않고 선다.
-   기둥(560px)보다 넓은 880px 을 쓰되 **기둥의 가운데를 그대로 가운데로** 삼는다(breakout) — 다른 갈래(연결됨·없음·오류)는
-   기둥 폭 그대로라 장면을 통째로 넓히지 않는다. 좁은 창(<1000px)은 한 단으로 쌓인다(왼쪽 → 오른쪽 = 종전 순서). */
-@media (min-width: 1000px) {
-  .ob-lg-cols{width:min(880px, 94vw); margin-left:calc(50% - min(440px, 47vw)); display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.2fr); column-gap:44px; align-items:start}
-  .ob-lg-cols .ob-lg-left, .ob-lg-cols .ob-lg-right{min-width:0}   /* 그리드 칸이 긴 주소(code)에 밀려 넓어지지 않게 */
-  .ob-lg-cols .ob-lg-right{padding-top:14px}   /* 걸음 ① 을 왼쪽 L 배지와 눈높이로 */
-  /* 아직 차례가 아닌 칸(idle)은 제목만 — 몸통은 켜질 때 펼쳐진다. 종전엔 흐린 채로 몸통까지 다 서 있어(걸음 ②의 그림 226px)
-     걸음 ① 상태가 가장 길었다(실측 709px > 670). «지금 할 칸만 켜진다» 는 그대로다 — 세 칸 제목은 늘 한 장에 있다. */
-  .ob-lg-cols .ob-lg-step.idle .ob-lg-in{display:none}
-  .ob-root[data-scene="claude"] .ob-qcol{padding-bottom:24px}   /* 아래 여백 60 → 24: 이 장면은 아래에 더 올 것이 없다 */
-}
-.ob-lg-notes .ob-note{line-height:1.6}
-.ob-lg-step{display:flex; gap:12px; padding:13px 0; border-top:1px solid var(--line-row); transition:opacity .25s}
-.ob-lg-step:first-child{border-top:0; padding-top:2px}
-.ob-lg-n{flex:none; width:23px; height:23px; border-radius:50%; display:grid; place-items:center; font-size:12px; font-weight:800; background:var(--bg-tint-2); color:var(--blue); transition:all .25s}
-.ob-lg-step.done .ob-lg-n{background:var(--mint-fill); color:#fff}
-.ob-lg-step.now .ob-lg-n{background:var(--blue-fill); color:var(--ob-on-fill); box-shadow:0 0 0 4px var(--bg-tint-2)}
-.ob-lg-body{flex:1; min-width:0}
-.ob-lg-body>b{font-size:13.5px; display:block}
-.ob-lg-d{font-size:12.5px; color:var(--muted); margin-top:2px; line-height:1.6}
-.ob-lg-step.idle{opacity:.42}
-.ob-lg-step.idle .ob-btn, .ob-lg-step.idle input, .ob-lg-step.idle .ob-copychip{pointer-events:none}
-.ob-lg-step.done .ob-lg-in{display:none}
-.ob-lg-done{display:none; font-size:12px; color:var(--ob-mint-ic); font-weight:600}   /* mint-deep 은 흰 카드 위 3.2 — 읽는 글자는 잉크판(#2232 라이트 대비) */
-.ob-lg-step.done .ob-lg-done{display:block}
-.ob-lg-in{margin-top:8px}
-.ob-lg-addr{display:flex; gap:8px; align-items:center; min-width:0}
-.ob-lg-addr code{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:var(--line-row); border-radius:8px; padding:9px 11px; font-size:11.5px; color:var(--ink-sub); font-family:ui-monospace,Menlo,monospace}
-.ob-lg-row{display:flex; gap:8px; margin-top:8px}
-.ob-lg-row input{flex:1; min-width:0; border:1.5px solid var(--line); border-radius:10px; padding:11px 13px; font-size:14.5px; font-family:ui-monospace,Menlo,monospace; letter-spacing:.5px; background:var(--card); color:var(--ink); outline:none}
-.ob-lg-row input:focus{border-color:var(--blue); box-shadow:0 0 0 1px var(--blue)}
-.ob-copychip{display:inline-flex; align-items:center; gap:7px; background:var(--ink); color:var(--bg); border-radius:9px; padding:8px 14px; font-family:ui-monospace,monospace; font-size:13.5px; font-weight:800; letter-spacing:1.2px; cursor:pointer; border:0}
-.ob-copychip small{font-size:9.5px; font-weight:600; opacity:.6; letter-spacing:0}
-.ob-bmock{border:1px solid var(--line); border-radius:11px; overflow:hidden; font-size:11px; margin-top:10px}
-.ob-bmock .bar{display:flex; gap:5px; align-items:center; background:var(--line-row); padding:6px 10px}
-.ob-bmock .dot{width:7px; height:7px; border-radius:50%; background:var(--muted-3-line)}
-.ob-bmock .url{flex:1; background:var(--card); border-radius:5px; padding:3px 9px; font-family:ui-monospace,monospace; font-size:10px; color:var(--muted)}
-.ob-bmock .bd{padding:13px 12px; text-align:center; background:var(--card)}
-.ob-bmock .t{font-size:11px; color:var(--muted); margin-bottom:7px}
-.ob-bchip{display:inline-block; background:var(--ink); color:var(--mint-bright); border-radius:8px; padding:8px 16px; font-family:ui-monospace,monospace; font-size:12.5px; font-weight:700; letter-spacing:.5px}
-.ob-bcap{margin-top:6px; font-size:10.5px; color:var(--ob-amber); font-weight:700}
-.ob-tmock{background:var(--ink); border-radius:11px; padding:11px 14px; font-family:ui-monospace,Menlo,monospace; font-size:11.5px; color:var(--bg-tint); line-height:1.75; margin-top:10px; overflow-x:auto}
-.ob-tmock .dim{opacity:.55}
-.ob-tmock .okx{color:var(--mint-bright); font-weight:700}
-.ob-tmock .sel{background:rgba(127,177,255,.16); border-radius:4px; padding:0 4px}
-.ob-lg-wait{display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--blue); font-weight:700; margin-top:9px}
-.ob-lg-pulse{width:8px; height:8px; border-radius:50%; background:var(--blue); animation:oblgpu 1.5s infinite}
-@keyframes oblgpu{0%,100%{opacity:1}50%{opacity:.25}}
-.ob-lg-ok{display:flex; align-items:center; gap:9px; background:var(--bg-success); border:1px solid var(--ob-mint-ring); border-radius:11px; padding:12px 14px; font-size:13.5px; font-weight:700; color:var(--ob-mint-ic); margin-top:10px}
-/* ★ 인라인 터미널(#2477) — 로그인 «창» 을 이 카드 안에 띄운다(새 탭 금지).
-   높이: agy 의 첫 화면은 «로그인 방법 → 인증 → 색 테마 → 동의 → 폴더 신뢰» 가 차례로 뜬다. 너무 낮으면
-   사람이 액자 안에서 스크롤을 찾게 되므로 24행이 들어갈 만큼 준다(vh 로 잡아 작은 화면에서도 안 넘친다). */
-.ob-lg-term{margin-top:10px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--ink)}
-.ob-lg-term-bar{display:flex; align-items:center; gap:9px; padding:8px 12px; background:var(--bg-tint); border-bottom:1px solid var(--line); font-size:11.5px; color:var(--muted)}
-.ob-lg-term-out{margin-left:auto; color:var(--blue); font-weight:700; text-decoration:none; white-space:nowrap}
-.ob-lg-term-f{display:block; width:100%; height:min(420px, 52vh); border:0; background:var(--ink)}
-.ob-lg-term .ob-lg-d{padding:8px 12px; margin-top:0; background:var(--bg-tint); border-top:1px solid var(--line)}
-.ob-lg-fb{margin-top:12px; padding-top:11px; border-top:1px dashed var(--line); font-size:11.5px; color:var(--muted)}
-.ob-lg-fb button{background:none; border:0; padding:0; color:var(--blue); font-weight:700; cursor:pointer; font-size:11.5px}
-.ob-peek{margin-top:9px; border:1px solid var(--line); border-radius:10px; background:var(--bg-tint)}
-.ob-peek summary{cursor:pointer; padding:8px 13px; font-size:12px; font-weight:700; color:var(--blue); list-style:none}
-.ob-peek summary::before{content:"▸ "} .ob-peek[open] summary::before{content:"▾ "}
-.ob-peek .in{padding:0 13px 12px}
-.ob-peek .pk{font-size:11.5px; font-weight:700; color:var(--ink-sub); margin:10px 0 4px}
-.ob-peek .pk .ans{color:var(--mint-deep)}
-.ob-peek .ob-tmock{margin-top:0}
-.ob-stuck{margin-top:10px; border:1px solid var(--line); border-radius:10px; background:var(--ob-amber-soft)}
-.ob-stuck summary{cursor:pointer; padding:8px 13px; font-size:12px; font-weight:700; color:var(--ob-amber); list-style:none}
-.ob-stuck summary::before{content:"⚠ "}
-.ob-stuck .in{padding:2px 13px 12px; font-size:12px; color:var(--ink-sub); line-height:1.7}
-
-/* ══ #2232 외부 앱 연결 스테퍼 — 목업 속 그림 부품(누르는 물건이 아니다)·완료 띠·좁히기 링크 ══ */
-.ob-bmock .cap{margin-top:6px; font-size:10.5px; color:var(--ob-amber-ink); font-weight:700}
-.ob-bmock .ntc{font-size:11px; color:var(--muted); margin-top:6px}
-.ob-bmock .chip{display:inline-block; background:var(--ink); color:var(--bg); border-radius:8px; padding:8px 16px; font-family:ui-monospace,Menlo,monospace; font-size:12.5px; font-weight:700; letter-spacing:.5px}
-.ob-bbtn{display:inline-block; margin-top:9px; background:var(--blue-fill); color:var(--ob-on-fill); border-radius:8px; padding:7px 18px; font-size:12px; font-weight:700}
-.ob-bb-slack{background:#611F69; color:#fff}   /* 슬랙 실제 로그인 버튼 색(오버진) — 두 테마 같은 값, 흰 글자 10.9:1 */
-.ob-bb-dark{background:var(--ink); color:var(--bg)}
-.ob-bb-linear{background:#4E59BD; color:#fff}
-.ob-wsrow{display:flex; align-items:center; gap:4px; justify-content:center; font-family:ui-monospace,Menlo,monospace; font-size:12.5px; margin-top:4px; color:var(--muted)}
-.ob-wsrow .in{border:1.5px solid var(--blue); border-radius:8px; padding:6px 10px; color:var(--ink); background:var(--card)}
-.ob-consent{display:flex; flex-direction:column; gap:5px; text-align:left; width:max-content; margin:8px auto 0; font-size:11.5px; color:var(--ink-sub)}
-/* #1968 — 노션 페이지 선택 화면 목업: 체크박스 목록이 아니라 «추가» 줄 + 검색창 + 최근·즐겨찾기 몇 개(실제 화면 그대로) */
-.ob-npick{width:min(100%, 250px); margin:8px auto 0; text-align:left; border:1px solid var(--line); border-radius:9px; background:var(--card); overflow:hidden; font-size:11px; color:var(--ink-sub)}
-.ob-npick .add{padding:6px 10px; background:var(--line-row); color:var(--muted)}
-.ob-npick .q{margin:7px 8px 4px; padding:5px 8px; border:1.5px solid var(--blue); border-radius:6px; color:var(--muted)}
-.ob-npick .h{padding:5px 10px 2px; font-size:10px; color:var(--muted)}
-.ob-npick .i{position:relative; padding:3px 10px 3px 25px; color:var(--ink)}
-/* 문서 아이콘(접힌 모서리 + 줄 두 개) — 빈 네모로 그리면 체크박스로 읽혀 «체크박스 목록이 아니다»는 그림의 요지를 거스른다 */
-.ob-npick .i::before{content:""; position:absolute; left:10px; top:4px; width:7px; height:10px; border:1px solid var(--muted); border-radius:1px 3px 1px 1px; background:linear-gradient(var(--muted), var(--muted)) 1px 3px / 4px 1px no-repeat, linear-gradient(var(--muted), var(--muted)) 1px 6px / 4px 1px no-repeat}
-.ob-npick .i:last-child{padding-bottom:8px}
-.ob-linkline{margin-top:10px; font-size:12.5px}
-.ob-linkline a{color:var(--blue); font-weight:700; cursor:pointer}
-.ob-linkline .ob-fine{color:var(--muted); font-size:11.5px}
-.ob-lg-ok{flex-wrap:wrap}
-.ob-lg-ok .ob-btn{margin:0 0 0 auto; flex:none}
-.ob-modal-tr{flex:none; font-size:12px; color:var(--muted); background:var(--bg-tint); padding:10px 16px; border-top:1px solid var(--ob-sub); line-height:1.65; border-radius:0 0 13px 13px}
-.ob-modal-bd .ob-peek ol{margin:8px 0 0; padding-left:20px; font-size:12.5px; color:var(--ink-sub); line-height:1.7}
-.ob-modal-bd .ob-peek ol li{margin:4px 0}
-.ob-opt-card.ob-soon .ob-blogo{filter:grayscale(1)}
-.ob-opt-card.ob-locked[data-ask]:hover{opacity:1; border-color:var(--muted-3-line); box-shadow:var(--shadow)}
 /* 펼쳐 둔 카드 — 아래 패널과 한 덩어리로 읽히게 아랫모서리를 편다. */
-.ob-opt-card.ob-open{border-color:var(--blue); box-shadow:0 0 0 1px var(--blue);
-  border-bottom-left-radius:0; border-bottom-right-radius:0}
-.ob-tok-in{margin:-10px 0 0; padding:14px 15px 16px; background:var(--card);
-  border:1px solid var(--blue); border-top:0; border-radius:0 0 10px 10px}
-.ob-tok-in ol{margin:2px 0}
-.ob-tok-in .ob-btn{margin-top:0}
-.ob-tok-in .ob-btn-inline{align-self:flex-start}
-.ob-tok-in .ob-err:empty{display:none}
+
 .ob-root a.ob-btn{text-decoration:none}
-/* #2232 — 본문 안에서 실제로 갈 수 있는 자리로 보내는 링크(«외부 앱 연결» 등). 문구로만 이름을 부르면 사람이 못 찾는다. */
-.ob-link{color:var(--accent); text-underline-offset:2px}
-.ob-link:hover{text-decoration:underline}
 
-/* 자료 올리기 — 고르기 버튼 둘을 드롭존 안에 나란히(팝오버 메뉴 폐기, #1813).
-   폴더 올리기가 메뉴 안에 숨어 있어 사람이 못 찾았다 — 고를 것이 둘뿐이면 숨기지 않는다. */
-.ob-drop-pick{display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:12px}
-.ob-drop-pick .ob-btn{margin-top:0}
-
-/* ══ #2232 받은 파일 목록 — 요약 칩 한 줄 + 여섯 줄 높이에서 멈추는 촘촘한 목록(안에서 스크롤). 타일 격자는 8개만 돼도 화면을 다 먹었다. ══ */
-.ob-files{display:flex; flex-direction:column; gap:8px; margin:12px 0 2px}
-.ob-files-sum{display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12.5px; color:var(--muted)}
-.ob-files-n{font-weight:700; color:var(--ink); font-size:13px; margin-right:4px}
-.ob-fchip{display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border:1px solid var(--line); border-radius:999px; background:var(--card)}
-.ob-fchip b{color:var(--ink); font-weight:600}
-.ob-fchip i{width:7px; height:7px; border-radius:50%; background:var(--ob-f-etc); display:inline-block}
-.ob-fchip.ob-fi-doc i{background:var(--ob-f-doc)} .ob-fchip.ob-fi-sheet i{background:var(--ob-f-sheet)} .ob-fchip.ob-fi-slide i{background:var(--ob-f-slide)} .ob-fchip.ob-fi-img i{background:var(--ob-f-img)} .ob-fchip.ob-fi-code i{background:var(--ob-f-code)} .ob-fchip.ob-fi-zip i{background:var(--ob-f-zip)} .ob-fchip.ob-fi-dir i{background:var(--ob-amber)}
-.ob-files-list{border:1px solid var(--line); border-radius:11px; background:var(--card); max-height:228px; overflow-y:auto; overscroll-behavior:contain}
-.ob-file{display:flex; align-items:center; gap:10px; padding:7px 12px; border-bottom:1px solid var(--line-row); min-width:0}
-.ob-file:last-child{border-bottom:0}
-.ob-fi{position:relative; width:22px; height:26px; flex:0 0 22px; border-radius:5px; background:var(--line-row); display:grid; place-items:center; overflow:hidden; color:var(--ob-amber)}
-.ob-fi img{width:100%; height:100%; object-fit:cover; display:block}
-.ob-fi i{font-style:normal; font-size:7.5px; font-weight:800; letter-spacing:.02em; color:var(--ob-on-fill); padding:1px 3px; border-radius:3px; background:var(--ob-f-etc); max-width:22px; overflow:hidden}
-.ob-fi-doc i{background:var(--ob-f-doc)} .ob-fi-sheet i{background:var(--ob-f-sheet)} .ob-fi-slide i{background:var(--ob-f-slide)} .ob-fi-img i{background:var(--ob-f-img)} .ob-fi-code i{background:var(--ob-f-code)} .ob-fi-zip i{background:var(--ob-f-zip)}
-.ob-fi-dir{background:var(--ob-amber-soft)} .ob-fi-dir .ob-blogo{width:15px; height:15px}
-.ob-file-n{flex:1; min-width:0; font-size:13px; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-.ob-file-m{flex:none; font-size:11.5px; color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums}
-.ob-file.ob-up .ob-file-m{color:var(--blue)}
-.ob-file.ob-err .ob-file-m{color:var(--danger)}
-.ob-files-more{font-size:12px; color:var(--muted); text-align:center}
 /* ══ #2232 AI 로그인 안내 — 누르면 복사되는 글자 · 글 안의 작은 버튼 ══ */
-.ob-tok code.ob-copy{cursor:pointer; border:1px dashed var(--line); user-select:all}
-.ob-tok code.ob-copy:hover{border-color:var(--blue); color:var(--blue)}
-.ob-tok code.ob-copy::after{content:' ⧉'; font-size:11px; opacity:.6}
-.ob-tok ol .ob-kbd{font-size:12px}
+
 .ob-btn.ob-btn-mini{padding:2px 9px; font-size:12.5px; margin:0 1px; vertical-align:baseline; line-height:1.5; border-radius:7px; min-height:0}
 
-/* ══ #2232 연결된 앱 카드의 «연결 해제» — 잠긴 카드지만 되돌릴 문은 열려 있다(인라인 확인 한 번) ══ */
-.ob-opt-card.ob-done{cursor:default}
-.ob-oc-act{margin-left:auto; display:flex; align-items:center; gap:10px; flex:none}
-.ob-oc-unlink{font:inherit; font-size:12px; color:var(--muted); background:none; border:0; padding:2px 4px; cursor:pointer; text-decoration:underline; text-underline-offset:2px; white-space:nowrap}
-.ob-oc-unlink:hover{color:var(--ink)}
-.ob-oc-unlink.ob-danger{color:var(--danger); font-weight:700}
-.ob-oc-unlink:disabled{opacity:.6; cursor:default}
-
-/* 로그인 카드(#2055 후속) — 주소·코드를 이 자리에서 준다. 종전 «새 탭 검은 창» 을 대신한다. */
-.ob-login-card { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.ob-login-card:empty { display: none; }
-.ob-login-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ob-login-k { color: var(--muted); font-size: 12px; min-width: 74px; }
-.ob-login-v {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--line-row);
-  border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; cursor: pointer;
-  overflow-wrap: anywhere; max-width: 100%;
-}
-.ob-login-v:hover { border-color: var(--blue); }
-
-/* ══ #1631 막0 인사(intro) — 「Lively Beta의 유저가 되어주셔서 감사합니다!」 (원준님 2026-09-13) ══
-   무엇을 묻기 전에 Lively 가 하는 일을 한 장면으로 보여 준다. 그림은 첫 문장을 그대로 옮긴 흐름도다:
-   내 맥락(문서·대화·업무) ─┤ Lively ● ── 점 하나가 건너감 ──▶ AI(답을 냄 ✓).
-   ★ 디자인 시스템 v2 §7 — 입장 리빌 250ms · 시차 80ms · ease-out, 상태 플래시 600ms 한 번. 계속 움직이는 것은 워드마크의 숨 쉬는 점 하나.
-     2초 안에 끝난다(마지막 AI 플래시 1360+600=1960ms). 바운스·회전·무한 장식은 없다.
-   ★ 기본값이 곧 «끝난 그림» 이다 — 움직임은 전부 아래 no-preference 블록 안에만 둔다. 움직임 줄이기 설정이면 그 블록이 빠져
-     끝난 그림이 그대로 보인다(04-domain-curation.css 의 전역 킬과 이중 안전).
-   ⚠ 선 긋기는 SVG 점선이 아니라 clip-path 로 드러낸다 — 늘어나는 상자에 SVG 점선 + non-scaling-stroke 를 쓰면 사파리에서 선이 안 닫힌다.
-   색은 전부 토큰이다(다크에서 스스로 뒤집힌다). */
-.ob-qcol.ob-intro{margin-block:auto; animation:none}   /* 기둥 전체의 rise 는 끈다 — 안의 부품이 제 차례에 들어온다 */
-.ob-in-art{display:flex; justify-content:center; border:1px solid var(--line); border-radius:16px; background:var(--surface); padding:26px 18px; margin-bottom:30px}
-.ob-in-flow{display:flex; align-items:center; width:100%; max-width:440px}
-.ob-in-src{display:flex; flex-direction:column; gap:8px; flex:none}
-.ob-in-chip{display:flex; align-items:center; gap:7px; height:30px; padding:0 12px 0 9px; border:1px solid var(--line); border-radius:8px; background:var(--bg); font-size:12.5px; font-weight:600; color:var(--ink-sub); white-space:nowrap}
-.ob-in-ic{width:15px; height:15px; flex:none; display:block}
-.ob-in-chip .ob-in-ic{color:var(--muted)}
-/* 세 칸을 하나로 묶는 괄호 — 높이 = 첫 칩 가운데에서 끝 칩 가운데까지(칩 30 + 틈 8, 두 번 = 76) + 선 굵기 1.5.
-   가운데 가로줄은 괄호를 지나 Lively 까지 이어진다. */
-.ob-in-join{position:relative; flex:none; width:30px; height:77.5px}
-.ob-in-join::before{content:''; position:absolute; left:0; top:0; width:16px; height:100%; border:1.5px solid var(--line-net-2); border-left:0; border-radius:0 10px 10px 0}
-.ob-in-join::after{content:''; position:absolute; left:0; right:0; top:50%; border-top:1.5px solid var(--line-net-2); transform:translateY(-50%)}
-.ob-in-hub{display:inline-flex; align-items:center; gap:7px; flex:none; padding:7px 13px; border:1px solid var(--line); border-radius:999px; background:var(--surface); font-size:17px; font-weight:800; letter-spacing:-.3px; line-height:1.2; color:var(--ink); white-space:nowrap}
-/* AI 로 가는 선 — 가운데 한 줄 + 화살촉. 점(.ob-in-run i)은 평소엔 안 보이고 한 번 건너갈 때만 뜬다. */
-.ob-in-wire{position:relative; flex:1; min-width:36px; height:18px; overflow:hidden}   /* 건너간 점의 끝 자리(translateX 100%)가 스크롤 넘침으로 남지 않게 선 안에 가둔다 */
-.ob-in-wire::before{content:''; position:absolute; left:6px; right:8px; top:50%; border-top:1.5px solid var(--line-net-2); transform:translateY(-50%)}
-.ob-in-wire::after{content:''; position:absolute; right:8px; top:50%; width:7px; height:7px; border-top:1.5px solid var(--line-net-2); border-right:1.5px solid var(--line-net-2); transform:translateY(-50%) rotate(45deg)}
-.ob-in-run{position:absolute; left:6px; right:16px; top:50%; height:0; opacity:0}
-.ob-in-run i{position:absolute; left:0; top:-3.5px; width:7px; height:7px; border-radius:50%; background:var(--mint)}
-.ob-in-ai{position:relative; flex:none; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; width:62px; height:62px; border:1px solid var(--ob-mint-ring); border-radius:12px; background:var(--bg-success); color:var(--ob-mint-ic); font-size:12.5px; font-weight:700}
-.ob-in-ai .ob-in-ic{width:20px; height:20px}
-.ob-in-ok{position:absolute; top:-7px; right:-7px; width:20px; height:20px; border-radius:50%; display:grid; place-items:center; background:var(--mint-fill); color:var(--ob-on-fill); box-shadow:0 0 0 2px var(--surface)}
-.ob-in-ok .ob-in-ic{width:12px; height:12px; stroke-width:2.6}
-.ob-in-title{margin-bottom:12px; word-break:keep-all; text-wrap:balance}
-.ob-in-p{font-size:15px; line-height:1.7; color:var(--ink-sub); margin:0 0 8px; word-break:keep-all; text-wrap:pretty}
-.ob-in-next{color:var(--ink)}
-.ob-in-go{margin-top:26px}
-@media (max-width: 480px){
-  .ob-in-art{padding:20px 12px; border-radius:12px; margin-bottom:24px}
-  .ob-in-src{gap:6px}
-  .ob-in-chip{height:28px; gap:6px; padding:0 9px 0 7px; font-size:12px}
-  .ob-in-join{width:24px; height:69.5px}   /* 칩 28 + 틈 6, 두 번 = 68 + 선 굵기 1.5 */
-  .ob-in-join::before{width:12px}
-  .ob-in-hub{gap:6px; padding:6px 10px; font-size:15px}
-  .ob-in-ai{width:54px; height:54px}
-  .ob-in-ai .ob-in-ic{width:18px; height:18px}
-  .ob-in-title{font-size:22px}
-  .ob-in-p{font-size:14.5px}
-}
-@media (prefers-reduced-motion: no-preference){
-  .ob-in-art, .ob-in-title, .ob-in-p, .ob-in-go{animation:obInRise 250ms ease-out both}
-  .ob-in-title{animation-delay:120ms}
-  .ob-in-p{animation-delay:200ms}
-  .ob-in-next{animation-delay:280ms}
-  .ob-in-go{animation-delay:360ms}
-  .ob-in-chip{animation:obInRise 250ms ease-out both}
-  .ob-in-chip:nth-child(1){animation-delay:160ms}
-  .ob-in-chip:nth-child(2){animation-delay:240ms}
-  .ob-in-chip:nth-child(3){animation-delay:320ms}
-  .ob-in-join{animation:obInDraw 250ms ease-out 500ms both}
-  .ob-in-hub{animation:obInRise 250ms ease-out 680ms both}
-  .ob-in-wire{animation:obInDraw 300ms ease-out 880ms both}
-  .ob-in-run{animation:obInRun 420ms ease-in-out 1020ms both}
-  .ob-in-ai{animation:obInLit 600ms ease-out 1360ms both}
-  .ob-in-ok{animation:obInPop 250ms ease-out 1440ms both}
-}
-@keyframes obInRise{from{opacity:0; transform:translateY(8px)}}
-@keyframes obInDraw{from{clip-path:inset(0 100% 0 0)} to{clip-path:inset(0 0 0 0)}}
-@keyframes obInRun{0%{opacity:0; transform:translateX(0)} 20%{opacity:1} 80%{opacity:1} 100%{opacity:0; transform:translateX(100%)}}
-@keyframes obInLit{0%{border-color:var(--line); background:var(--surface); color:var(--muted)} 45%{border-color:var(--mint); background:var(--bg-success); color:var(--ob-mint-ic)}}
-@keyframes obInPop{from{opacity:0; transform:scale(.6)}}
-/* (#5060) 파일 올리기 장면 — 끌어다 놓는 자리 하나와 고르기 단추 둘. 고른 뒤엔 몇 개를 받았는지 한 줄(ob-up-stat). */
-.ob-up-drop{border:1.5px dashed var(--line); border-radius:12px; padding:22px 16px 18px; text-align:center; background:var(--card); transition:border-color .15s, background .15s}
-.ob-up-drop.drop-active{border-color:var(--blue); background:var(--blue-soft)}
-.ob-up-hint{margin:0; color:var(--ink-sub); font-size:13.5px}
-.ob-up-btns{display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:12px}
-.ob-up-btns .ob-btn{margin-top:0}
-.ob-up-stat:empty{display:none}
+   /* 건너간 점의 끝 자리(translateX 100%)가 스크롤 넘침으로 남지 않게 선 안에 가둔다 */
 
 /* ── 영상 재생기(#5550) — 처음 설정을 지나 셸에 온 사람에게 뜨는 창 · 사용 가이드의 영상 다시 보기 (web/v2/welcome-film.ts) ──────────────
    영상은 늘 밝은 제품 화면이다(테마와 무관) — 그 위의 단추 · 조작줄은 테마 토큰이 아니라 흰 잉크(--on-fill)와 검은 스크림만 쓴다.
@@ -713,16 +293,8 @@
 .wf:fullscreen .wf-v{object-fit:contain}
 @media (prefers-reduced-motion: reduce){ .wf-big, .wf-bar{transition:none} }
 
-/* (#5598, 상민 2026-11-24) 인사 장면의 안내 카드 — 문장 아래에 카드 5장이 선다. 카드가 서 있는 동안 [계속하기]는 숨는다(카드의 마지막 단추가 대신 누른다). */
-.ob-qcol.ob-has-guide{width:min(600px, 94%); padding-top:0; padding-bottom:24px}
-.ob-qcol.ob-has-guide .ob-in-title{margin-bottom:8px}
-.ob-qcol.ob-has-guide .ob-in-go{display:none}
-.ob-qcol.ob-has-guide .ob-in-p{font-size:14px; line-height:1.6; margin-bottom:4px}
-.ob-in-lead{color:var(--ink)}
-.ob-qcol:not(.ob-has-guide) .ob-in-lead{display:none}   /* 카드를 못 세웠으면 «다섯 장으로 보여 드릴게요» 도 뺀다 */
-.ob-in-guide{margin:12px auto 0; width:min(100%, max(340px, calc(100vh - 350px)))}   /* 낮은 화면에서도 카드의 [다음]이 접히지 않게 높이에 맞춰 줄인다(카드는 너비만큼 높다) */
-.ob-in-guide .sg-card{box-shadow:0 0 0 1px var(--line), 0 18px 44px -24px rgba(var(--shadow-ink), .32)}
-@media (prefers-reduced-motion: no-preference){ .ob-in-guide{animation:obInRise 250ms ease-out both; animation-delay:240ms} }
+   /* 낮은 화면에서도 카드의 [다음]이 접히지 않게 높이에 맞춰 줄인다(카드는 너비만큼 높다) */
+
 @media (max-width: 640px){ .wf{border-radius:12px} .wf-time{display:none} }
 
 /* 다시 보기 창 */
@@ -731,14 +303,11 @@
 .wf-close{position:absolute; right:0; top:-42px; width:34px; height:34px; border:0; border-radius:50%; display:grid; place-items:center; cursor:pointer; background:rgba(255, 255, 255, .16); color:var(--on-fill)}
 .wf-close:hover{background:rgba(255, 255, 255, .28)}
 .wf-note{margin:0; padding:40px 20px; text-align:center; font-size:14px; color:var(--on-fill)}
-/* 처음 뜨는 창(#5598) — 처음 설정을 지나 셸에 온 사람에게 한 번. 뒤의 워크스페이스가 비쳐 보이게 바탕을 옅게 깔고, 영상 위에 머리말을 세운다. */
+/* 처음 뜨는 창(#5598) — 처음 설정을 지나 셸에 온 사람에게 한 번. 뒤의 워크스페이스가 비쳐 보이게 바탕을 옅게 깐다(영상 위에 글은 두지 않는다 · 2026-12-14). */
 /* (원준 2026-12-11 «영상이 좀 많이 컸으면») 960px 상한을 걷었다가, 화면을 거의 채우니 «너무 큼»(2026-12-12) — 1120px · 창 폭 82% · 위아래 여백을 넉넉히 둔 높이 중 작은 값. */
-.wf-modal.wf-first{padding:76px 28px 20px; background:rgba(var(--shadow-ink), .5); -webkit-backdrop-filter:blur(1.5px); backdrop-filter:blur(1.5px)}
+.wf-modal.wf-first{padding:56px 28px 20px; background:rgba(var(--shadow-ink), .5); -webkit-backdrop-filter:blur(1.5px); backdrop-filter:blur(1.5px)}
 .wf-first .wf-modal-box{width:min(1120px, 82%, calc((100vh - 240px) * 16 / 9))}
 .wf-first .wf{box-shadow:0 30px 80px -20px rgba(var(--shadow-ink), .6)}
-.wf-head{position:absolute; left:2px; right:48px; bottom:calc(100% + 12px); display:flex; flex-direction:column; gap:3px; color:var(--on-fill); text-shadow:0 1px 8px rgba(var(--shadow-ink), .5)}
-.wf-head b{font-size:19px; font-weight:800; letter-spacing:-.02em; color:inherit}
-.wf-head span{font-size:13px; opacity:.86; word-break:keep-all}
 .wf-first .wf-close{top:-44px}
 @media (prefers-reduced-motion: no-preference){ .wf-modal{animation:wfFade .18s ease-out both} .wf-modal-box{animation:wfRise .26s cubic-bezier(.16, 1, .3, 1) both} }
 @keyframes wfFade{ from{opacity:0} to{opacity:1} }

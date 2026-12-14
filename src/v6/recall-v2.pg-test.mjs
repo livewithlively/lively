@@ -575,7 +575,147 @@ process.stdin.on("end", () => {
     v23t.pending === false && v23r?.delivered_via === "prompt" && v23r.reader_ms >= 400 && v23r.stage1_ms < v23r.reader_ms, JSON.stringify(v23r));
   chk("V23-23 기록에 자격 출처 — 우리 키(platform)", v23r?.reader_usage?.key === "platform" && orCalls.every((c) => c.auth === "Bearer sk-or-pgt"), JSON.stringify([v23r?.reader_usage, orCalls.map((c) => c.auth)]));
   orDelayMs = 0;
-  await set({ mode: "off", reader: "none" });
+
+  // ── V24 세 방식 나란히 기록 · 표본 판정 · 품질 도구 (spec-arms 2~13 · 17 · 18) ──
+  const v24_armsOf = async (id, want, ms = 4000) => {
+    let v24_row = null;
+    for (let v24_k = 0; v24_k < ms / 50; v24_k++) {
+      v24_row = (await q(`SELECT arms, judge FROM knowledge_recall_log WHERE id=$1`, [id]))[0];
+      if (want(v24_row)) return v24_row;
+      await sleep(50);
+    }
+    return v24_row;
+  };
+  const v24_cfgA = (reader, compare_rate, judge_rate) => ({ mode: "on", reader, immediate_gap: 0.025, compare_rate, judge_rate });
+  /** 키 · 토큰 · 난수를 주는 의존 — 몇 번 읽었나 센다. */
+  const v24_armDeps = (o = {}) => ({
+    ...liveEmbedOnly(async () => ({
+      apiKey: async () => { o.apiReads = (o.apiReads ?? 0) + 1; return o.apiKey === undefined ? "sk-pgt-api" : o.apiKey; },
+      apiWorkspaceId: async () => null,
+      memberToken: async () => { o.tokenReads = (o.tokenReads ?? 0) + 1; return "tok-should-not-be-used"; },
+      claudeBin: () => "/bin/false",
+      decisionKey: async () => (o.dkey === undefined ? "sk-or-pgt" : o.dkey),
+    })),
+    rng: () => 0,
+    ...(o.v1 ? { v1: o.v1 } : {}),
+  });
+
+  //  2 — 범위 밖 비율은 400.
+  let v24_bad = null;
+  try { await set({ compare_rate: 1.2 }); } catch (e) { v24_bad = e; }
+  chk("V24-2 compare_rate 1.2 → 400", v24_bad?.status === 400 || /compare_rate/.test(String(v24_bad?.message ?? "")), String(v24_bad?.message));
+
+  //  3 — 결정모델이 넣음(요청 안) · compare 1 → decision=primary · haiku=compare(Haiku 한 번).
+  llm.length = 0; orCalls.length = 0; orMode = "ok"; llmFail = false;
+  const v24_a3 = await v2.startRecallV2On({ ...base, mode: "on", cfg: v24_cfgA("decision", 1, 0) }, v24_armDeps());
+  const v24_r3 = await v24_armsOf(v24_a3.id, (r) => r?.arms?.haiku);
+  chk("V24-3 결정모델이 넣음 → decision primary · haiku compare(Haiku 1회)",
+    v24_a3.pending === false && v24_r3?.arms?.decision?.role === "primary" && v24_r3.arms.decision.status === "ok" && JSON.stringify(v24_r3.arms.decision.picked) === '["v-main","v-piece"]'
+    && v24_r3.arms.haiku?.role === "compare" && v24_r3.arms.haiku.status === "ok" && Array.isArray(v24_r3.arms.haiku.picked) && v24_r3.arms.haiku.usage?.key === "workspace"
+    && llm.length === 1 && llm[0].body.model === "claude-haiku-5-5" && v24_r3.judge === null, JSON.stringify([v24_r3, llm.map((c) => c.body.model)]));
+
+  //  4 — Haiku 가 넣음(reader auto) · compare 1 · 결정모델 키 있음 → haiku primary · decision compare(두 모델).
+  llm.length = 0; orCalls.length = 0;
+  const v24_a4 = await v2.startRecallV2On({ ...base, mode: "on", cfg: v24_cfgA("auto", 1, 0) }, v24_armDeps());
+  const v24_r4 = await v24_armsOf(v24_a4.id, (r) => r?.arms?.decision && r?.arms?.haiku);
+  chk("V24-4 Haiku 가 넣음 → haiku primary · decision compare(결정모델 2호출)",
+    v24_r4?.arms?.haiku?.role === "primary" && v24_r4.arms.haiku.status === "ok" && v24_r4.arms.decision?.role === "compare" && v24_r4.arms.decision.status === "ok"
+    && orCalls.length === 2 && llm.length === 1, JSON.stringify([v24_r4, orCalls.length, llm.length]));
+
+  //  5 — Haiku 가 넣음 · 결정모델 키 없음 → decision 칸 없음 · 추가 호출 0.
+  llm.length = 0; orCalls.length = 0;
+  const v24_a5 = await v2.startRecallV2On({ ...base, mode: "on", cfg: v24_cfgA("auto", 1, 0) }, v24_armDeps({ dkey: null }));
+  const v24_r5 = await v24_armsOf(v24_a5.id, (r) => r?.arms?.haiku);
+  await sleep(300);
+  const v24_r5b = (await q(`SELECT arms FROM knowledge_recall_log WHERE id=$1`, [v24_a5.id]))[0];
+  chk("V24-5 결정모델 키 없음 → decision 칸 없음 · 결정모델 호출 0 · Haiku 는 넣는 1회뿐",
+    v24_r5?.arms?.haiku?.role === "primary" && !v24_r5b?.arms?.decision && orCalls.length === 0 && llm.length === 1, JSON.stringify([v24_r5b, orCalls.length, llm.length]));
+
+  //  6 — 결정모델이 넣음 · API 키 없음 · 구독 토큰 있음 → haiku 칸 없음 · 구독 토큰을 안 읽는다.
+  llm.length = 0; orCalls.length = 0;
+  const v24_o6 = { apiKey: null };
+  const v24_a6 = await v2.startRecallV2On({ ...base, mode: "on", cfg: v24_cfgA("decision", 1, 0) }, v24_armDeps(v24_o6));
+  await sleep(400);
+  const v24_r6 = (await q(`SELECT arms FROM knowledge_recall_log WHERE id=$1`, [v24_a6.id]))[0];
+  chk("V24-6 API 키 없음 → haiku 비교 없음 · 구성원 구독 토큰 0회",
+    v24_a6.pending === false && v24_r6?.arms?.decision?.role === "primary" && !v24_r6.arms.haiku && (v24_o6.tokenReads ?? 0) === 0 && llm.length === 0, JSON.stringify([v24_r6, v24_o6, llm.length]));
+
+  //  7 — compare 0 → 비교 호출 0 · compare 칸 없음.
+  llm.length = 0; orCalls.length = 0;
+  const v24_a7 = await v2.startRecallV2On({ ...base, mode: "on", cfg: v24_cfgA("decision", 0, 0) }, v24_armDeps());
+  await sleep(400);
+  const v24_r7 = (await q(`SELECT arms, judge FROM knowledge_recall_log WHERE id=$1`, [v24_a7.id]))[0];
+  chk("V24-7 compare 0 → 비교 없음(Haiku 0회) · judge 없음", v24_a7.pending === false && v24_r7?.arms?.decision?.role === "primary" && !v24_r7.arms.haiku && v24_r7.judge === null && llm.length === 0, JSON.stringify([v24_r7, llm.length]));
+
+  //  8 — 비교 Haiku 가 500 → haiku={compare, failed, error}.
+  llm.length = 0; llmFail = true;
+  const v24_a8 = await v2.startRecallV2On({ ...base, mode: "on", cfg: v24_cfgA("decision", 1, 0) }, v24_armDeps());
+  const v24_r8 = await v24_armsOf(v24_a8.id, (r) => r?.arms?.haiku);
+  llmFail = false;
+  chk("V24-8 비교가 실패하면 failed · 사유", v24_r8?.arms?.haiku?.role === "compare" && v24_r8.arms.haiku.status === "failed" && v24_r8.arms.haiku.error && v24_r8.arms.haiku.picked.length === 0, JSON.stringify(v24_r8?.arms?.haiku));
+
+  //  9 — judge 1 → Sonnet 으로 후보 전부 + 지금 소환만의 것 채점.
+  llm.length = 0;
+  const v24_extraV1 = async () => [{ name: "v-extra", title: "추가 문서", similarity: 0.7, snippet: "지금 소환만 고른 것" }, { name: "v-main", title: "메인 문서", similarity: 0.9, snippet: "겹침" }];
+  const v24_a9 = await v2.startRecallV2On({ ...base, mode: "on", cfg: v24_cfgA("decision", 0, 1) }, v24_armDeps({ v1: v24_extraV1 }));
+  const v24_r9 = await v24_armsOf(v24_a9.id, (r) => r?.judge);
+  const v24_sc9 = v24_r9?.judge?.scores ?? {};
+  chk("V24-9 판정 — Sonnet · 첫 단계 후보 15 + 지금 소환만의 것 1 · 사용량 출처",
+    v24_r9?.judge?.model === "claude-sonnet-5-5" && v24_r9.judge.status === "ok" && Object.keys(v24_sc9).length === 16 && v24_sc9["v-extra"] !== undefined && v24_sc9["v-main"] === 90
+    && v24_r9.judge.usage?.key === "workspace" && llm.length === 1 && llm[0].body.model === "claude-sonnet-5-5" && !v24_r9.arms?.haiku, JSON.stringify([Object.keys(v24_sc9).length, v24_sc9["v-extra"], v24_sc9["v-main"], llm.map((c) => c.body.model)]));
+
+  //  10 — judge 0 → 판정 없음.
+  llm.length = 0;
+  const v24_a10 = await v2.startRecallV2On({ ...base, mode: "on", cfg: v24_cfgA("decision", 0, 0) }, v24_armDeps({ v1: v24_extraV1 }));
+  await sleep(400);
+  const v24_r10 = (await q(`SELECT judge FROM knowledge_recall_log WHERE id=$1`, [v24_a10.id]))[0];
+  chk("V24-10 judge 0 → 판정 없음 · 호출 0", v24_r10?.judge === null && llm.length === 0, JSON.stringify([v24_r10, llm.length]));
+
+  //  11 — judge 1 · API 키 없음 → 판정 없음 · 요청은 정상.
+  llm.length = 0;
+  const v24_a11 = await v2.startRecallV2On({ ...base, mode: "on", cfg: v24_cfgA("decision", 0, 1) }, v24_armDeps({ apiKey: null, v1: v24_extraV1 }));
+  await sleep(400);
+  const v24_r11 = (await q(`SELECT judge, status FROM knowledge_recall_log WHERE id=$1`, [v24_a11.id]))[0];
+  chk("V24-11 API 키 없으면 판정 안 함 · 요청은 done", v24_a11.pending === false && v24_r11?.judge === null && v24_r11?.status === "done" && llm.length === 0, JSON.stringify([v24_r11, llm.length]));
+
+  //  12 — 입구의 v1 칸: on(뒤에서 견주기) · shadow(넣은 것).
+  await setMemberSecret(GATEWAY_OWNER, "openrouter_api_key", "", { secret: "sk-or-pgt-not-real" }, "pgt");
+  await set({ mode: "on", reader: "decision", compare_rate: 0, judge_rate: 0 });
+  fresh();
+  const v24_h12 = await recall({ text: REQ, defer: true });
+  const v24_r12 = await v24_armsOf(v24_h12.recall_id, (r) => r?.arms?.v1);
+  await set({ mode: "shadow", reader: "none" });
+  fresh();
+  await recall({ text: REQ, defer: true });
+  await sleep(150);
+  const v24_sh12 = (await q(`SELECT id FROM knowledge_recall_log ORDER BY id DESC LIMIT 1`))[0];
+  const v24_r12s = await v24_armsOf(Number(v24_sh12.id), (r) => r?.arms?.v1);
+  chk("V24-12 v1 칸 — on 의 견주기 · shadow 의 넣은 것 모두 {baseline, picked, ms}",
+    v24_r12?.arms?.v1?.role === "baseline" && Array.isArray(v24_r12.arms.v1.picked) && v24_r12.arms.v1.picked.length > 0 && Number.isFinite(v24_r12.arms.v1.ms)
+    && v24_r12s?.arms?.v1?.role === "baseline" && Array.isArray(v24_r12s.arms.v1.picked) && Number.isFinite(v24_r12s.arms.v1.ms), JSON.stringify([v24_r12?.arms?.v1, v24_r12s?.arms?.v1]));
+
+  //  13 — 요청 글 · 대화 글자가 어디에도 없다(arms · judge 포함 줄 전체).
+  const v24_ctx13 = "[사용자] 아주특이한대화글자열";
+  const v24_a13 = await v2.startRecallV2On({ ...base, ctx: v24_ctx13, mode: "on", cfg: v24_cfgA("decision", 1, 1) }, v24_armDeps({ v1: v24_extraV1 }));
+  const v24_r13 = await v24_armsOf(v24_a13.id, (r) => r?.arms?.haiku && r?.judge, 6000);
+  const v24_all13 = JSON.stringify((await q(`SELECT to_jsonb(v24_k) AS v24_row FROM knowledge_recall_log v24_k WHERE id=$1`, [v24_a13.id]))[0]);
+  chk("V24-13 기록에 요청 글 · 대화가 없다(비교 · 판정까지)", !!v24_r13?.judge && !!v24_r13?.arms?.haiku && !v24_all13.includes("희귀낱말다라") && !v24_all13.includes("아주특이한대화글자열") && !v24_all13.includes("가".repeat(40)), v24_all13.slice(0, 300));
+
+  //  17 — 일반 구성원이 품질 도구를 부른다 · 숫자만.
+  const v24_qual = await cap("knowledge_recall_quality").handler({ days: 7 }, { userId: BOB, scopes: ["memory"] }, { source: "web" });
+  const v24_qs = JSON.stringify(v24_qual);
+  chk("V24-17 knowledge_recall_quality — 구성원 · 방식별 숫자 · 지식 이름 없음",
+    v24_qual?.arms?.decision?.rows > 0 && v24_qual.arms.haiku.rows > 0 && v24_qual.arms.v1.rows > 0 && v24_qual.judged_rows >= 2 && typeof v24_qual.agreement?.haiku_decision?.rows === "number"
+    && !/v-main|v-piece|v-lex|v-extra/.test(v24_qs) && cap("knowledge_recall_quality").scope === "memory", v24_qs.slice(0, 400));
+
+  //  18 — arms · judge 칸이 없는 DB 에서도 기록이 던지지 않는다.
+  await q(`ALTER TABLE knowledge_recall_log RENAME COLUMN arms TO arms_hidden`);
+  let v24_thrown = null;
+  try { await store.saveArm(v24_a13.id, "v1", { role: "baseline", status: "ok", picked: [], ms: 1 }); } catch (e) { v24_thrown = e; }
+  finally { await q(`ALTER TABLE knowledge_recall_log RENAME COLUMN arms_hidden TO arms`); }
+  chk("V24-18 칸이 없는 DB — saveArm 이 던지지 않는다", v24_thrown === null, String(v24_thrown?.message));
+
+  await set({ mode: "off", reader: "none", compare_rate: 0, judge_rate: 0 });
   fresh();
 
   // ── V15 기록 ──

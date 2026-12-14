@@ -43,47 +43,11 @@ await t("E14 반영은 리브 세션을 열지 않는다 · 갈래는 welcomeFlo
   assert.match(APPLY, /const fresh = welcomeFlowMarks\(\{ admin, /, "★ 갈래를 관리 권한 판정 없이 정한다");
 });
 
-// ── C. 처음 설정 화면 ────────────────────────────────────────────────────────
-const OB_RAW = readFileSync(new URL("../../../web/v2/onboarding.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
-const OB = code(OB_RAW);
+// ── C. 처음 설정 화면 — 가져오기 화면의 처음 설정 모드(#6065·#6207). 옛 장면 화면(web/v2/onboarding.ts)은 걷었다. ─────
+const HUB = code(readFileSync(new URL("../../../web/v2/connect-hub.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
 
-await t("E15 차례는 인사 → 이름 → 앱으로 이어 하기 → 파일 올리기 → AI 연결 → 연결 물음(첫 관리자·합류자 같음) — (PR4) AI 연결이 외부 앱 앞 · (#5060) 파일 올리기가 AI 연결 앞 · 앱 장면은 이름 다음(어디서 건너뛰나는 onboarding-app-scene-runtime A3~A5)", () => {
-  const m = OB.match(/const ORDER = (\[[^\]]*\]);/);
-  assert.ok(m, "차례표를 못 찾았다 — 검사가 헛돈다");
-  assert.deepEqual(JSON.parse(m![1]!.replace(/'/g, '"')), ["intro", "name", "desktop", "upload", "ai", "connect-ask"]);
-  assert.doesNotMatch(OB, /ORDER_JOIN|isJoin\(|JOIN\b/, "합류자 갈래가 남아 있다");
-});
-
-await t("E16 옛 판의 저장된 자리를 알아본다(team→name · done→connect-ask · 그 밖의 옛 장면→ai · 빈 값→null)", () => {
-  const fn = OB.match(/function fitScene\(scene: unknown\): string \| null \{([\s\S]*?)\n  \}/);
-  assert.ok(fn, "fitScene 을 못 찾았다");
-  //  타입 표기만 걷어 그대로 돌린다(본문은 화면이 쓰는 그 글자다).
-  const body = fn![1]!.replace(/: string \| null/g, "");
-  const fitScene = new Function("STEP_OF", "scene", body) as (steps: Record<string, number>, s: unknown) => string | null;
-  const STEP_OF = { intro: 0, name: 1, desktop: 2, upload: 3, ai: 4, "connect-ask": 5 };
-  const cases: Array<[unknown, string | null]> = [
-    ["intro", "intro"], ["name", "name"], ["desktop", "desktop"], ["upload", "upload"], ["ai", "ai"], ["connect-ask", "connect-ask"],
-    //  (PR4) 옛 «AI 연결»(claude)·질문 장면들은 AI 연결부터 — 외부 앱 물음으로 건너뛰면 AI 를 안 잇고 지나간다.
-    ["team", "name"], ["claude", "ai"], ["done", "connect-ask"], ["stage", "ai"], ["app", "ai"],
-    ["", null], [null, null],
-  ];
-  for (const [inp, want] of cases) assert.equal(fitScene(STEP_OF, inp), want, `fitScene(${JSON.stringify(inp)})`);
-});
-
-await t("E17 [연결할게요] — 반영 성공 뒤에만 연결 세션 문 · ai:false 면 세 걸음 · ai:true 면 그 주소", () => {
-  const yes = OB.slice(OB.indexOf("async function connectYes"), OB.indexOf("function renderScene"));
-  const applyAt = yes.indexOf("await finishOnboarding('connect')");
-  const openAt = yes.indexOf("openConnectSession({ fromWelcome: true })");
-  assert.ok(applyAt > 0 && openAt > applyAt, "반영보다 먼저 연결 세션을 연다 — 반영이 실패해도 세션이 열린다");
-  assert.match(yes, /if \(!\(await finishOnboarding\('connect'\)\)\) \{[^}]*return;/, "반영이 실패해도 계속 간다");
-  assert.match(yes, /if \(r\.ai\) \{[\s\S]*?location\.hash = r\.href;/, "AI 있음인데 그 세션으로 안 간다");
-  assert.match(yes, /ownAiStepsHtml\(\)/, "AI 없음인데 «쓰는 AI 에서 하기» 를 안 그린다");
-  const FIN = OB.slice(OB.indexOf("async function finishOnboarding"), OB.indexOf("async function connectYes"));
-  assert.match(FIN, /api\('\/api\/ui\/me\/welcome', \{ method: 'POST'/, "반영 문(POST /api/ui/me/welcome)을 안 부른다");
-  //  승인받은 적 없는 분류(서랍)를 조용히 만들지 않는다 — 처음 설정은 서랍을 묻지 않으므로 보내지도 않는다(옛 onboarding-no-chat ③).
-  assert.doesNotMatch(FIN, /drawers|stage:|job:/, "묻지 않은 서랍·용도·직무를 반영에 싣는다");
-  //  (#5999 · 2026-12-12 상민 «리브는 제품에서 사라졌다») 연결은 리브가 아니라 가져오기 세션에 맡긴다(me_connect_open) — 리브 좌표의 세션이
-  //   멈춰 있으면 말이 숨은 입력칸에 묻혀 «가져오는 중» 만 떠 있었다. 종전(PR3)의 «리브에게 맡긴다» 단언을 갈음한다.
+await t("E17 [연결할게요] 의 연결 문 — 가져오기 문(me_connect_open)에 맡기고 리브 세션에 맡기지 않는다", () => {
+  //  (#5999 · 2026-12-12 상민 «리브는 제품에서 사라졌다») 연결은 리브가 아니라 가져오기 세션에 맡긴다(me_connect_open).
   const OWN = code(readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
   assert.match(OWN, /const r = await openConnectRun\(\{ fromWelcome: !!o\.fromWelcome \}\);/, "★ [연결할게요]가 가져오기 문으로 맡기지 않는다");
   assert.match(OWN, /api\('\/api\/ui\/me\/connect\/open', \{ method: 'POST'/, "가져오기에 일 맡기기 문(POST /api/ui/me/connect/open)을 안 부른다");
@@ -108,14 +72,13 @@ await t("E18 리브 진입점 세 자리가 한 스위치를 본다 — 켜짐 �
 });
 
 // ── F. (PR4 · 상민님 2026-10-23) AI 연결 장면 — 설계: 지식 onboarding-single-flow-connect-in-own-ai-4970 §16 · 표 = 아래 F 행 ─────────────────
-//  화면 틀([다음]·PC 길)은 onboarding.ts 의 bindAi, 줄·로그인 칸은 onboarding-ai.ts(mountAiList)다.
-const AI = OB.slice(OB.indexOf("function bindAi("), OB.indexOf("function say("));
+//  줄·로그인 칸은 onboarding-ai.ts(mountAiList)다.
 const OAI_RAW = readFileSync(new URL("../../../web/v2/onboarding-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
 const OAI = code(OAI_RAW);
 
 await t("F3 이 서버에서 띄울 수 있는(설치된) AI 만 줄로 — installed 가 false 면 안 보인다 · 모름은 보인다 · 순서는 [AI 계정 연결]과 같다", () => {
-  assert.ok(AI.length > 200 && OAI.length > 2000, "bindAi·mountAiList 를 못 찾았다 — 검사가 헛돈다");
-  assert.match(AI, /mountAiList\(list, \{/, "장면이 목록 부품을 안 붙인다");
+  assert.ok(OAI.length > 2000, "mountAiList 를 못 찾았다 — 검사가 헛돈다");
+  assert.match(HUB, /mountAiList\(/, "화면이 목록 부품을 안 붙인다");
   assert.match(OAI, /api\('\/api\/ui\/me\/ai-accounts'\)/, "목록을 서버에 안 묻는다");
   //  고르는 규칙 그 자체를 돌린다 — 타입만 걷어 화면이 쓰는 그 글자를 실행한다.
   const m = OAI_RAW.match(/export function visibleAiRows\(accounts: readonly AiAccountRow\[\]\): AiAccountRow\[\] \{([\s\S]*?)\n\}/);
@@ -128,7 +91,7 @@ await t("F3 이 서버에서 띄울 수 있는(설치된) AI 만 줄로 — inst
     { key: "antigravity" }, { key: "opencode", installed: true },
   ]).map((a) => a.key);
   assert.deepEqual(got, ["claude", "antigravity", "grok"], "★ 설치 안 된 AI 를 고르게 하거나(위시스트는 클로드뿐) · 모름을 숨기거나 · 순서가 표와 다르다");
-  assert.match(OB, /aiNone: '/, "띄울 AI 가 하나도 없을 때 할 말이 없다");
+  assert.match(HUB, /noneText: HUB_COPY\.aiNone,/, "띄울 AI 가 하나도 없을 때 할 말이 없다");
 });
 
 //  F4(#5965 개정 · 원준 2026-12-09) — [다음]은 로그인한 AI 가 하나라도 있으면 켠다. 종전(#5167)엔 클로드·코덱스는 «자동 정리 승인» 까지
@@ -138,9 +101,7 @@ await t("F3 이 서버에서 띄울 수 있는(설치된) AI 만 줄로 — inst
 //   R5 하나는 로그인 · 하나는 아님 → 켠다(하나면 된다)
 //  동작(승인 칸 없음 · 하나 연결되면 다음 단계로)은 scripts/onboarding-ai-guide-runtime.test.mjs A1~A4.
 await t("F4 [다음]은 로그인한 AI 가 하나라도 있을 때 켜진다 — 처음 설정에는 자동 정리 승인 칸이 없다(#5965)", () => {
-  assert.match(AI, /onRows: \(ready\) => \{ next\.hidden = false; next\.disabled = !ready; S\.serverAi = ready; save\(\); \}/, "다 되지 않았는데 [다음]이 켜진다");
   assert.match(OAI, /hooks\.onRows\(ready\(\)\)/, "줄을 그린 뒤 판정을 안 다시 잰다");
-  assert.match(OB, /<button class="ob-btn ob-btn-pri" id="aiNext" disabled>/, "처음부터 켜져 있다");
   const m = OAI_RAW.match(/export function aiStepReady\([^)]*\): boolean \{([\s\S]*?)\n\}/);
   assert.ok(m, "aiStepReady 를 못 찾았다 — 검사가 헛돈다");
   type Row = { key: string; loggedIn: boolean | null };
@@ -153,14 +114,6 @@ await t("F4 [다음]은 로그인한 AI 가 하나라도 있을 때 켜진다 �
   assert.doesNotMatch(OAI, /headlessParts|api\('\/api\/ui\/me\/headless'\)|HEADLESS_INLINE/, "★ 처음 설정 AI 목록이 아직 자동 정리 승인을 묻거나 그린다");
 });
 
-await t("F5 «PC에서 쓰는 AI로» — 다음 장면으로 가고, [연결할게요]가 서버 세션 대신 «쓰는 AI 에서 하기» 를 그린다", () => {
-  assert.match(AI, /pc\.onclick = \(\) => \{ S\.viaPc = true; goScene\(nextScene\('ai'\)!\); \};/);
-  assert.match(AI, /next\.onclick = \(\) => \{ S\.viaPc = false; goScene\(nextScene\('ai'\)!\); \};/, "AI 를 이은 사람의 PC 표식을 안 지운다");
-  const yes = OB.slice(OB.indexOf("async function connectYes"), OB.indexOf("function renderScene"));
-  const fin = yes.indexOf("await finishOnboarding('connect')"), pc = yes.indexOf("if (S.viaPc) { showOwnAi(el); return; }"), open = yes.indexOf("await openOrGuide(el)");
-  assert.ok(fin > 0 && pc > fin && open > pc, "반영 뒤 · 세션 열기 전에 PC 길을 가르지 않는다");
-  assert.match(OB, /viaPc: v\.viaPc === true,/, "이어 열기에서 PC 표식을 잃는다");
-});
 
 await t("F6 로그인 칸은 한 벌 — [AI 계정 연결](me-ai)과 처음 설정이 같은 부품(ai-login-panel)을 쓴다", () => {
   assert.match(OAI_RAW, /from '\.\.\/ai-login-panel\.js';/, "처음 설정이 공용 칸을 안 쓴다");
@@ -171,36 +124,9 @@ await t("F6 로그인 칸은 한 벌 — [AI 계정 연결](me-ai)과 처음 설
   assert.doesNotMatch(ME + OAI, /ensureLoginTerminal|const paintCard|const paintTerminal/, "★ 로그인 칸이 두 벌이다 — 실측 처방이 갈린다");
 });
 
-// ── G. (#5060 원준님 2026-10-27) 파일 올리기 — AI 연결 앞 · 기다리지 않는다 · 정리는 세션(리브 2턴)이 ──────────────────
-//  G1 고른 파일은 백그라운드 대기열로 — 장면은 올라가길 기다리지 않는다([다음]이 올리기 완료에 묶이지 않는다)
-//  G2 반영에 올리기(running|done — uploadVerdict)와 다음 걸음(connect|later)을 싣는다 · PC 의 AI 를 고른 사람은 늘 later(서버가 연결 대화를 안 연다)
-//  G3 «리브가 정리해 둘게요» 는 서버가 files 갈래를 세웠을 때만
-//  G4 올리기 끝(upload_done)은 판정(uploadVerdict)이 done 일 때만 · 바뀔 때마다 다시 잰다([다시 시도] 뒤에도) · 반영·연결 대화 묶기 뒤 한 번 더
-//  G5 대기열 — 주소는 apiUrl(워크스페이스를 싣는다) · 탭 닫기 경고(도는 동안만) · 올린 것 건너뛰기 표지는 워크스페이스마다(동작은 scripts/bg-upload-runtime.test B1~B7)
-const UP = OB.slice(OB.indexOf("function bindUpload("), OB.indexOf("function say("));
+// ── G. (#5060) 백그라운드 올리기 대기열(동작은 scripts/bg-upload-runtime.test B1~B7) ──────────────────────────
+//  G5 대기열 — 주소는 apiUrl(워크스페이스를 싣는다) · 탭 닫기 경고(도는 동안만) · 올린 것 건너뛰기 표지는 워크스페이스마다
 const BG = code(readFileSync(new URL("../../../web/v2/bg-upload.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
-await t("G1 고른 파일은 대기열로 — 장면은 기다리지 않는다", () => {
-  assert.ok(UP.length > 300 && BG.length > 1000, "bindUpload·bg-upload 를 못 찾았다 — 검사가 헛돈다");
-  assert.match(UP, /bgUploadAdd\(/, "고른 파일을 대기열에 안 넣는다");
-  assert.match(UP, /next\.onclick = \(\) => \{ off\(\); goScene\(nextScene\('upload'\)!\); \};/, "[다음]이 바로 다음 장면으로 가지 않는다");
-  assert.doesNotMatch(UP, /await\s+bgUpload|await\s+send|whenIdle\([^)]*goScene/, "★ 다 올라갈 때까지 사람을 세운다");
-});
-await t("G2 반영에 올리기·다음 걸음을 싣는다", () => {
-  const FIN = OB.slice(OB.indexOf("async function finishOnboarding"), OB.indexOf("async function connectYes"));
-  assert.match(FIN, /const upload = S\.uploaded \? uploadVerdict\(bgUploadState\(\), S\.uploaded\) : undefined;/, "올리기 상태를 판정 없이 싣는다 — 실패만 남아도 «다 올렸다» 가 나간다");
-  assert.match(FIN, /next: S\.viaPc \? 'later' : next,/, "PC 의 AI 를 고른 사람의 [연결할게요]가 서버 연결 대화를 기다리는 갈래가 된다");
-  assert.match(OB, /finishOnboarding\('later'\)/, "[나중에 할게요]가 다음 걸음을 안 싣는다");
-});
-await t("G3 «정리해 둘게요» 는 서버가 세운 갈래를 따른다", () => {
-  assert.match(OB, /appliedFlow === 'files' \? OB_COPY\.uploadLater/, "★ 서버가 갈래를 안 세웠는데 정리해 두겠다고 약속한다");
-});
-await t("G4 올리기 끝을 서버에 알린다", () => {
-  const POST = OB.slice(OB.indexOf("function postUploadDoneIfSettled("), OB.indexOf("function watchWelcomeUploads("));
-  assert.match(POST, /if \(uploadVerdict\(s, welcomeUploadExpected\) !== 'done'/, "★ 판정 없이 «올리기 끝» 을 보낸다(실패만 남아도 2턴이 풀린다)");
-  assert.match(POST, /body: JSON\.stringify\(\{ upload_done: true \}\)/, "올리기 끝(upload_done)을 안 보낸다 — 2턴이 상한(90분)까지 기다린다");
-  assert.match(OB, /bgUploadOnChange\(\(\) => postUploadDoneIfSettled\(\)\)/, "바뀔 때마다 다시 재지 않는다 — [다시 시도]로 풀린 뒤 알림이 안 간다");
-  assert.match(OB, /if \(upload === 'running'\) \{ welcomeUploadExpected = S\.uploaded; welcomeUploadSentAt = -1; postUploadDoneIfSettled\(\); \}/, "반영 직전에 끝난 올리기의 알림이 버려진다");
-});
 await t("G5 대기열 — 주소는 apiUrl · 탭 닫기 경고 · 표지는 워크스페이스마다", () => {
   assert.match(BG, /xhr\.open\('PUT', apiUrl\(/, "★ 주소를 apiUrl 로 안 만든다 — 셀프호스트 다중 워크스페이스에서 primary 로 올라간다");
   assert.match(BG, /addEventListener\('beforeunload', onBeforeUnload\)/, "탭을 닫아도 묻지 않는다");
@@ -324,8 +250,10 @@ await t("P4 올리기 줄 — 자료로 안 만든 것의 수와 «파일은 그
 });
 
 await t("P5 배선 — 띠 시작·이어 보기 · 리브 즉시 판정 · 리브보다 먼저 정리하지 않기", () => {
-  const fin = OB.slice(OB.indexOf("async function finishOnboarding("), OB.indexOf("async function connectYes(") > 0 ? OB.indexOf("async function connectYes(") : undefined);
-  assert.match(fin, /if \(S\.uploaded\) startSetupWatch\(\);/, "★ 처음 설정을 파일과 함께 끝냈는데 띠가 안 이어진다");
+  const fin = HUB.slice(HUB.indexOf("async function finishOnce("), HUB.indexOf("wBtn.onclick = "));
+  assert.match(fin, /await markSetupDone\(\);/, "띠의 끝내기가 완료를 남기지 않는다");
+  const done = HUB.slice(HUB.indexOf("async function markSetupDone("), HUB.indexOf("function renderConnectHub("));
+  assert.match(done, /if \(up\.uploaded\) startSetupWatch\(\);/, "★ 처음 설정을 파일과 함께 끝냈는데 띠가 안 이어진다");
   const MAIN = code(readFileSync(new URL("../../../web/v2/main.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
   assert.match(MAIN, /if \(!EMBEDDED\) resumeSetupWatch\(\);/, "새로고침하면 띠가 끊긴다");
   const APPLY_ALL = WELCOME.slice(WELCOME.indexOf('restRead("me_welcome_apply"'));

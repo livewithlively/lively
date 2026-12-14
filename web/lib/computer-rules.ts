@@ -87,6 +87,7 @@ const BUSY_TEXT: Record<string, string> = {
   'tool-install': '라이블리 도구를 설치하고 있습니다.',
   setup: '이 PC를 설정하고 있습니다.',
   'ai-login': 'AI 계정에 로그인하고 있습니다.',
+  'ai-tool': 'AI 도구를 설치하고 있습니다.',
   doctor: '이 PC를 점검하고 있습니다.',
   'kit-update': '라이블리 도구를 업데이트하고 있습니다.',
   update: '라이블리 도구를 업데이트하고 있습니다.',

@@ -235,6 +235,35 @@ test("S2d 매니페스트 — 파일만 · 숨김 제외 · 레포 서브트리 
   assert.equal(local.truncated, false);
 });
 
+// #6229: 디렉터리는 요청한 읽기 화면에만 포함하고, 동기화 파일 목록에는 섞지 않는다.
+test("S2d2 검색 매니페스트 — 빈 중첩 폴더 포함, 숨김·레포 제외, 기본 응답 유지", async () => {
+  const dir = path.join(TMP, "search-directories");
+  fs.mkdirSync(path.join(dir, "자료", "빈 폴더"), { recursive: true });
+  fs.mkdirSync(path.join(dir, ".hidden", "nested"), { recursive: true });
+  put(path.join(dir, "repo", ".git"), "gitdir: /unused");
+  put(path.join(dir, "자료", "보고서.txt"), "hello");
+  const legacy = await manifestFiles(dir);
+  assert.equal(legacy.directories, undefined);
+  const found = await manifestFiles(dir, 5000, true);
+  assert.deepEqual(found.directories?.slice().sort(), ["자료", "자료/빈 폴더"]);
+  assert.deepEqual(found.files, legacy.files);
+  assert.deepEqual(runJs(S.PROJECT_MANIFEST_JS, { base: dir, limit: 5000, includeDirectories: true }), found);
+});
+
+test("S2d3 검색 매니페스트 — 폴더 상한 정확히 일치와 초과", async () => {
+  const dir = path.join(TMP, "directory-cap");
+  fs.mkdirSync(path.join(dir, "a"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "b"), { recursive: true });
+  const exact = await manifestFiles(dir, 2, true);
+  assert.equal(exact.directories?.length, 2);
+  assert.equal(exact.truncated, false);
+  fs.mkdirSync(path.join(dir, "c"));
+  const over = await manifestFiles(dir, 2, true);
+  assert.equal(over.directories?.length, 2);
+  assert.equal(over.truncated, true);
+  assert.deepEqual(runJs(S.PROJECT_MANIFEST_JS, { base: dir, limit: 2, includeDirectories: true }), over);
+});
+
 test("S2e 매니페스트 상한 경계 — 정확히 상한 개면 잘리지 않았고, 하나 더 있으면 잘렸다", async () => {
   const dir = path.join(TMP, "cap");
   for (const n of ["1", "2", "3"]) put(path.join(dir, `${n}.txt`), n);

@@ -7,7 +7,7 @@ import path from "node:path";
 export const MANIFEST_FILE_CAP = 5000;
 
 export interface ManifestFile { path: string; mtime: number; size: number; }
-export interface Manifest { files: ManifestFile[]; truncated: boolean; }
+export interface Manifest { files: ManifestFile[]; truncated: boolean; directories?: string[]; }
 
 // 디렉터리가 git 레포 루트인가(.git 은 clone 이면 디렉터리·worktree 면 gitdir 포인터 파일 — 존재만으로 판정).
 export async function isGitRepoRoot(dir: string): Promise<boolean> {
@@ -21,8 +21,9 @@ export async function isGitRepoRoot(dir: string): Promise<boolean> {
 //   들어가면 매니페스트가 부풀어(#714: 레포 4,965개가 5,002개 매니페스트의 99%) pull 이 순차 다운로드 타임아웃 나고
 //   정작 올린 문서가 안 내려온다. 코드는 git 이 로컬에서 재구성(work.mjs)하므로 문서 sync 대상이 아니다.
 //   truncated=파일 상한(cap) 도달 → 문서가 조용히 매니페스트에서 탈락했을 수 있다는 신호(클라이언트가 경고에 사용).
-export async function manifestFiles(base: string, limit = MANIFEST_FILE_CAP): Promise<Manifest> {
+export async function manifestFiles(base: string, limit = MANIFEST_FILE_CAP, includeDirectories = false): Promise<Manifest> {
   const out: ManifestFile[] = [];
+  const directories: string[] = [];
   let truncated = false;
   async function walk(dir: string, rel: string, depth: number): Promise<void> {
     if (depth > 24) return;
@@ -36,6 +37,10 @@ export async function manifestFiles(base: string, limit = MANIFEST_FILE_CAP): Pr
         // provision 레포/워크트리(.git 보유)는 문서 sync 대상 아님 — git 이 로컬에서 재구성. 서브트리 통째 스킵(#828).
         const child = path.join(dir, e.name);
         if (await isGitRepoRoot(child)) continue;
+        if (includeDirectories) {
+          if (directories.length >= limit) { truncated = true; return; }
+          directories.push(childRel);
+        }
         await walk(child, childRel, depth + 1);
         continue;
       }
@@ -45,5 +50,5 @@ export async function manifestFiles(base: string, limit = MANIFEST_FILE_CAP): Pr
     }
   }
   await walk(base, "", 0);
-  return { files: out, truncated };
+  return { files: out, truncated, ...(includeDirectories ? { directories } : {}) };
 }

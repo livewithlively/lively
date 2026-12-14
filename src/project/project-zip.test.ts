@@ -219,7 +219,7 @@ test("W1 라우트 배선 — projStore → planProjectZip → 머리 → writeZ
 });
 
 test("W2 멤버 저장소 manifest 가 under 를 넘긴다", () => {
-  assert.match(SRC("project-storage.ts"), /PROJECT_MANIFEST_JS, \{ base: under \?\? base, limit \}/);
+  assert.match(SRC("project-storage.ts"), /PROJECT_MANIFEST_JS, \{ base: under \?\? base, limit, includeDirectories \}/);
 });
 
 void crypto;

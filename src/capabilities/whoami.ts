@@ -45,7 +45,7 @@ const me: Capability = {
           getOrgProfile().catch(() => null),     // 상단 워드마크 태그라인('for <조직명>') — 미설정이면 태그라인 자체를 숨긴다
           getUiSurface(),                        // #1454 S2~S5 — 매니지드 표면 노브 4종(자체 fail-open: 실패=기본값)
           // #2039·#2171 — 아래 first_run·welcome_pending. 모르면 홈(둘 다 false)
-          memberWelcomeState(memberId).catch(() => ({ firstRun: false, pending: false, lockSession: null })),
+          memberWelcomeState(memberId).catch(() => ({ firstRun: false, pending: false, lockSession: null, cardHidden: false })),
           agentRecordEnabledSafe(),              // #5827 — 에이전트 기록의 워크스페이스 스위치(읽지 못하면 꺼짐)
           vaultEnabledSafe(),                    // #5918 — 암호 관리의 워크스페이스 스위치(읽지 못하면 꺼짐)
           recordSessionApplyEnabled(),           // #6107 — 관리자 세션의 바로 확정(읽지 못하면 꺼짐)
@@ -94,8 +94,12 @@ const me: Capability = {
       //  ★ #2171 — 자동 진입은 **평생 한 번**이다(보낸 사실을 서버가 기억한다). 끌고 가지 않을 뿐 버리지도
       //   않는다 — 못 끝낸 사람에겐 아래 welcome_pending 으로 홈에 «이어서 하기» 를 띄운다.
       first_run: !!(welcome as { firstRun?: boolean }).firstRun,
+      // #6207 — 처음 설정을 끝냈나(서버의 사실). 끝낸 사람이 #/welcome 에 오면 화면이 홈으로 보낸다. 못 읽었으면 false.
+      welcome_done: (welcome as { onboarded?: boolean }).onboarded === true,
       // #2171 — 보여는 줬는데 아직 안 끝냈나. 홈(web/v2/views.ts)이 «처음 설정 이어서 하기» 줄을 그린다.
       welcome_pending: !!(welcome as { pending?: boolean }).pending,
+      // #6207 — 그 홈 카드를 [닫기] 로 닫았나. welcome_pending 과 따로 준다 — 닫아도 [가져오기] 의 처음 설정 띠는 남는다.
+      welcome_card_hidden: !!(welcome as { cardHidden?: boolean }).cardHidden,
       // #5058 — 처음 설정이 아직 리브 대화 안에서 이어지는 중이면 그 세션 id. 화면이 그 세션으로 데려가고 사이드바를 잠근다(first-run.ts onboardingLockSession).
       onboarding_session: (welcome as { lockSession?: string | null }).lockSession ?? null,
       // #1750 — 이 워크스페이스의 종류(personal|team)와 계정 허브 URL. 좌상단 스위처(web/v2/switcher.ts)가 배지·동선을 정한다.

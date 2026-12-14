@@ -366,6 +366,9 @@ export interface LivProfile {
    *  '지금은 말고'지 '영영 말고'가 아니다.
    */
   welcome_deferred_at?: string | null;
+  /** (#6207) 홈의 «처음 설정이 끝나지 않았어요» 카드를 [닫기] 로 닫은 시각. 끝냈다는 뜻이 아니다 — 카드만 다시 안 뜨고
+   *  자동 진입도 하지 않는다. 처음 설정은 [가져오기] 에서 이어 할 수 있다. 워크스페이스마다 따로다. */
+  welcome_card_hidden_at?: string | null;
   /** (#5060) 처음 설정을 **데스크톱 앱 안에서** 마지막으로 연 시각. 브라우저에서 [앱 받기]를 누른 사람의 탭이 이 값을 보고
    *  «앱에서 이어 하고 있어요» 로 접힌다(같은 처음 설정을 두 곳에서 하지 않게). 마지막 시각이 뜻이 있다(매번 갱신). */
   desktop_seen_at?: string | null;
@@ -423,7 +426,7 @@ export async function setLivWelcomeProgress(id: string, progress: LivWelcomeProg
   //  ⚠ #2232 — 여기서 미룸(welcome_deferred_at)을 지우면 안 된다(한 번 그렇게 썼다가 실측으로 잡았다).
   //   [나중에 할게요] 는 «미룸 표식 POST» 와 «나가면서 밀리는 진행 flush» 를 거의 동시에 보내는데, 순서가
   //   뒤집히면 방금 찍은 미룸이 그 자리에서 지워져 다음 입장에 또 끌려간다. 미룸을 푸는 자리는 **사람이
-  //   처음 설정 화면을 다시 연 순간**이다(web/v2/onboarding.ts clearWelcomeDeferred) — 그건 나가기보다
+  //   처음 설정 화면을 다시 연 순간**이다(web/v2/welcome-state.ts clearWelcomeDeferred) — 그건 나가기보다
   //   한참 앞서 일어나므로 경합이 없다.
   return await writeLivProfile(id, next as unknown as Record<string, unknown>);
 }
@@ -486,7 +489,7 @@ export async function livAnswerStats(): Promise<Array<{
 /** 워크스페이스마다 달라야 하는 키 — 이 표가 이 변경의 전부다.
  *  `join`(#1631) — 이 워크스페이스에 만든 사람으로 왔나 초대로 왔나. 워크스페이스마다 다르다.
  *  `liv_session`(#4032) — 리브 세션. 세션은 워크스페이스마다 따로 산다. */
-export const WORKSPACE_SCOPED_KEYS = ["welcome", "welcome_progress", "onboarded_at", "decisions", "join", "liv_session", "connect_helper"] as const;
+export const WORKSPACE_SCOPED_KEYS = ["welcome", "welcome_progress", "onboarded_at", "decisions", "join", "liv_session", "connect_helper", "welcome_card_hidden_at"] as const;
 export type WorkspaceScopedKey = (typeof WORKSPACE_SCOPED_KEYS)[number];
 
 /** 워크스페이스 층이 사는 자리. */
@@ -671,7 +674,7 @@ export function withUploadDone(welcome: LivWelcome | null | undefined, at: Date)
 }
 
 export async function appendLivProfile(
-  id: string, patch: { work?: LivWork; decision?: LivDecision; declined?: LivDeclined; welcome?: LivWelcome; onboarded?: boolean; welcomeSeen?: boolean; welcomeDeferred?: boolean; collectDone?: boolean; uploadDone?: boolean; desktopSeen?: boolean; shareGuideSeen?: boolean; welcomeFilmDue?: boolean; welcomeFilmSeen?: boolean; introSeen?: boolean; introStep?: number },
+  id: string, patch: { work?: LivWork; decision?: LivDecision; declined?: LivDeclined; welcome?: LivWelcome; onboarded?: boolean; welcomeSeen?: boolean; welcomeDeferred?: boolean; welcomeCardHidden?: boolean; collectDone?: boolean; uploadDone?: boolean; desktopSeen?: boolean; shareGuideSeen?: boolean; welcomeFilmDue?: boolean; welcomeFilmSeen?: boolean; introSeen?: boolean; introStep?: number },
 ): Promise<LivProfile> {
   const cur = await getLivProfile(id);
   const next: LivProfile = { ...cur };
@@ -701,6 +704,8 @@ export async function appendLivProfile(
   // #2232 — [나중에 할게요]. true=미룸(매번 갱신 — 마지막으로 미룬 시각이 뜻이 있다) · false=미룸 해제(다시 열었다).
   if (patch.welcomeDeferred === true) next.welcome_deferred_at = new Date().toISOString();
   else if (patch.welcomeDeferred === false) delete next.welcome_deferred_at;
+  // #6207 — 홈 카드를 [닫기] 로 닫았다. 처음 시각을 지킨다.
+  if (patch.welcomeCardHidden && !cur.welcome_card_hidden_at) next.welcome_card_hidden_at = new Date().toISOString();
   if (patch.decision) next.decisions = [...(cur.decisions ?? []), patch.decision].slice(-LIV_LIST_CAP);
   if (patch.declined) {
     const rest = (cur.declined ?? []).filter((d) => d.key !== patch.declined!.key);

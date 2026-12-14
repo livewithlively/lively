@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";  // ⚠ 절대경로 동적 import 는 반드시 file:// URL 로 — 윈도우는 "d:" 를 프로토콜로 읽는다(#1510)
 import { pathWith, writeStubBin } from "../testlib/os-sandbox.mjs";   // 스텁은 윈도우에서도 실행 가능해야 한다(#1510)
+import { closedPath } from "../testlib/os-sandbox.mjs";   // #6220 ㉒ — 이 컴퓨터의 진짜 AI 도구가 잡히지 않게
 import { WIN, writeTgz } from "../testlib/os-sandbox.mjs";
 import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
 // CLI 런처 심의 파일명 — 윈도우는 `.cmd` 배치다(user-install.mjs 의 CLI_SHIM_CMD). 이름을 가정하면 윈도우에서 어긋난다(#1510).
@@ -108,6 +109,10 @@ const server = createServer((req, res) => {
     }
   } else if (path === "/cli/lively.mjs") {
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(readFileSync(CLI, "utf8"));
+  } else if (path === "/api/ui/me/welcome" && serving.welcome) {
+    //  #6220 ㉒ — 옛 온보딩 진행(aiHarness 가 적힌 것). 설치가 이걸 묻는지 · 그 AI 를 까는지 본다.
+    serving.welcomeHits = (serving.welcomeHits || 0) + 1;
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(serving.welcome));
   } else {
     res.writeHead(404).end();
   }
@@ -793,6 +798,65 @@ try {
     const errNode = await loginFrom(withNode);
     check("㉑ 노드가 등록된 PC(cmd-node.mjs 없음) — 노드 경고는 그대로 낸다",
       errNode.includes("노드를 새 게이트웨이로 옮기지 못했습니다"), errNode.slice(-300));
+  }
+
+  // ㉒ #6220 — 고르지 않은 설치는 어떤 AI 도구도 깔지 않는다(상민 2026-12-14 «디폴트로 하네스 그냥 깔지말고,
+  //   가져오기에서 클로드 누르면 그때 클로드코드 깔게»). 종전엔 이 PC 에 AI 도구가 하나도 없으면 Claude Code 를 깔았고
+  //   (터미널 한 줄 → `lively setup` 이 Node · 명령어와 함께 Claude Code 까지), 서버의 옛 온보딩 진행에 AI 가 적혀 있으면(aiHarness)
+  //   그것을 깔았다. 이제 고른 것(--harness · LIVELY_INSTALL_HARNESS)만 깐다.
+  //   ⚠ 닫힌 PATH — 이 컴퓨터에 깔린 진짜 claude 가 잡히면 «하나도 없다» 가 성립하지 않아 공허하게 통과한다.
+  //   단언은 부작용으로 한다: 이벤트의 도구 설치 걸음(harness-install:*) · 서버 welcome 요청 수 · 키트 파일.
+  //   도구 설치 걸음(start)은 공급사 설치기를 띄우기 **전에** 나간다 — 시험 모드(HostEffects sandbox)는 sh · PowerShell 을 띄우지 못하게
+  //   막으므로(회귀가 생겨도 진짜 설치기를 내려받지 않는다) «깔려고 했나» 는 이 걸음으로 본다. 스텁 curl 은 그 막음이 꺼진 판(사람이 손으로
+  //   돌림)에서도 내려받지 않게 하는 두 번째 울타리다.
+  {
+    const mk = (name) => {
+      const home = join(BOX, name), bin = join(home, "stub-bin"), curlLog = join(home, "curl-argv.log");
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      writeStubBin(bin, "curl", [
+        'import { appendFileSync } from "node:fs";',
+        `appendFileSync(${JSON.stringify(curlLog)}, process.argv.slice(2).join(" ") + "\\n");`,
+        "process.exit(22);",
+      ].join("\n"));
+      return { home, bin, curled: () => (existsSync(curlLog) ? readFileSync(curlLog, "utf8").trim() : "") };
+    };
+    const events = (out) => out.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    const toolSteps = (ev) => ev.filter((e) => e.t === "step" && String(e.id || "").startsWith("harness-install:")).map((e) => `${e.id}:${e.status}`);
+    const closed = (h, extra = {}) => ({ env: { PATH: closedPath(h.bin), ...extra } });
+    //  사람이 신고한 그 길 — 온보딩 기록도 없고 AI 도구도 없는 새 PC(종전 CLI 는 여기서 Claude Code 를 깔았다).
+    {
+      const n = mk("h-6220-fresh");
+      await lively(n, ["login", "--gateway", GW, "--token", TOKEN], closed(n));
+      const rn = await lively(n, ["install", "--yes", "--json-events"], closed(n));
+      const evn = events(rn.out);
+      check("㉒ #6220 — 새 PC(온보딩 기록 없음 · AI 도구 0)의 설치가 Claude Code 를 깔지 않는다",
+        rn.code === 0 && toolSteps(evn).length === 0 && !n.curled(), `code=${rn.code} steps=${JSON.stringify(toolSteps(evn))} err=${rn.err.slice(-300)}`);
+    }
+    //  옛 온보딩 진행 — codex 를 골랐다고 적혀 있다(종전 CLI 는 이걸 읽어 codex 를 깔았다).
+    serving.welcome = { done: false, progress: { scene: "ai", state: { aiHarness: "codex" } } };
+    serving.welcomeHits = 0;
+    try {
+      const h = mk("h-6220-none");
+      await lively(h, ["login", "--gateway", GW, "--token", TOKEN], closed(h));
+      const before = serving.welcomeHits;
+      const r = await lively(h, ["install", "--yes", "--json-events"], closed(h));
+      const ev = events(r.out);
+      check("㉒ #6220 — 고르지 않았고 AI 도구가 하나도 없어도 깔지 않는다(설치 걸음 0 · 설치기 호출 0)",
+        r.code === 0 && ev.some((e) => e.t === "end" && e.ok) && toolSteps(ev).length === 0 && !h.curled(),
+        `code=${r.code} steps=${JSON.stringify(toolSteps(ev))} curl=${h.curled()} err=${r.err.slice(-300)}`);
+      check("㉒ #6220 — 서버의 옛 온보딩 선택(aiHarness)을 묻지 않는다", serving.welcomeHits === before, `welcome 요청 ${serving.welcomeHits - before}번`);
+      check("㉒ #6220 — 키트(공용 파일)는 그대로 깔린다", existsSync(join(h.home, ".lively", "hooks", "session-preload.mjs")), r.err.slice(-300));
+      check("㉒ #6220 — 끝 안내가 AI 도구를 까는 명령을 준다", r.err.includes("lively install --harness claude"), r.err.slice(-400));
+      //  대조(관측 장치 배선) — 고르면(부트스트랩 한 줄의 LIVELY_INSTALL_HARNESS) 그대로 깔려고 한다. 위의 «0» 이 장치가 죽어서가 아님을 보인다.
+      const p = mk("h-6220-picked");
+      await lively(p, ["login", "--gateway", GW, "--token", TOKEN], closed(p));
+      const rp = await lively(p, ["install", "--yes", "--json-events"], closed(p, { LIVELY_INSTALL_HARNESS: "claude" }));
+      const evp = events(rp.out);
+      check("㉒ 대조 — LIVELY_INSTALL_HARNESS=claude 면 Claude Code 를 깔려고 한다(설치 걸음이 나간다)",
+        toolSteps(evp).includes("harness-install:claude:start"), `steps=${JSON.stringify(toolSteps(evp))} err=${rp.err.slice(-300)}`);
+    } finally {
+      serving.welcome = null;
+    }
   }
 } finally {
   server.close();
