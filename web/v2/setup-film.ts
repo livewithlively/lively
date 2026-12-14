@@ -10,7 +10,6 @@
 //  ── 영상이 뜨지 않는 사람 ────────────────────────────────────────────────────
 //   이미 영상을 본 사람(다른 컴퓨터에서 다시 설치)은 화면 오른쪽 아래 줄로만 준비를 본다.
 import { api } from '../core.js';
-import { FIRST_FILM_HEAD } from './share-guide.js';
 import { openFilmNotice, openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
 import { filmCloseGate, filmDue, prepText, prepView, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, PREP_RETRY_WHERE, type CloseGate, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
 
@@ -125,7 +124,8 @@ export function openSetupFilm(): boolean {
   const timers = [PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS].map((ms) => setTimeout(paint, ms + 50));
   const off = prep.subscribe(paint);
   const release = (): void => { timers.forEach(clearTimeout); off(); };
-  const opened = openWelcomeFilm(WELCOME_FILM, FIRST_FILM_HEAD, {
+  const opened = openWelcomeFilm(WELCOME_FILM, {
+    first: true,
     foot,
     canClose: () => gateNow().enabled,
     //  안내가 이미 떠 있으면 새로 띄우지 않는다(null) — 떠 있는 것을 걷을 길은 지킨다.

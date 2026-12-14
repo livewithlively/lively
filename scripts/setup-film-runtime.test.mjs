@@ -87,6 +87,7 @@ async function PAGE_MAIN() {
     const SF = fresh();
     await SF.maybeOpenSetupFilm(); await sleep(60);
     R.f1 = look();
+    R.f1head = { el: !!q(".wf-modal .wf-head"), words: /이렇게 생겼어요|1분 40초/.test(q(".wf-modal")?.textContent || ""), first: !!q(".wf-modal.wf-first") };
     q(".wf-close")?.click(); await sleep(30);
     R.f2 = { x: look(), posts: posts().length };
     q(".wf-remind-ok")?.click(); await sleep(20);
@@ -242,6 +243,7 @@ t("F1 ★ 앱 · 처음 · 준비 중 — 영상 창 아래에 1/3 과 막대 3�
   assert.equal(R.f1.aside, "설치가 끝나면 영상을 닫을 수 있어요");
   assert.deepEqual(R.f1.bar, ["now", "todo", "todo"]);
 });
+t("F1b ★ 영상 위에 머리말 글이 없다(처음 창의 모양은 그대로)", () => assert.deepEqual(R.f1head, { el: false, words: false, first: true }));
 t("F2 ★ 설치 중엔 ✕ · Esc · 바깥으로 닫히지 않고 기다려 달라고 알린다", () => {
   for (const [k, v] of Object.entries({ x: R.f2.x, esc: R.f2.esc, back: R.f2.back })) assert.deepEqual([v.film, v.notice], [true, NOTICE], k);
   assert.deepEqual([R.f2.afterOk.film, R.f2.afterOk.notice], [true, ""]);
