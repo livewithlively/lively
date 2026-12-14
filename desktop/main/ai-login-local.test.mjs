@@ -433,8 +433,10 @@ test("L12 토큰 · 로그인 글 · 주소가 비었으면 보내지 않는다"
 
 test("가림 — OpenAI 꼴(sk- · rt_) · 라이블리 토큰 · 접두 없는 긴 글을 가리고 짧은 글은 둔다", () => {
   const long = "A".repeat(43);
-  const out = maskLoginText(`a ${API_KEY} b ${REFRESH} c ${WS_TOKEN} d ${long} e 0123456789abcdef0123456789abcdef01234567 f`);
-  for (const secret of [API_KEY, REFRESH, WS_TOKEN, long]) assert.ok(!out.includes(secret), `남았다: ${secret.slice(0, 8)}…`);
+  const MAIL = ["who.am-i", "example.co.kr"].join("@");
+  const out = maskLoginText(`a ${API_KEY} b ${REFRESH} c ${WS_TOKEN} d ${long} e 0123456789abcdef0123456789abcdef01234567 f (${MAIL}) g`);
+  for (const secret of [API_KEY, REFRESH, WS_TOKEN, long, MAIL]) assert.ok(!out.includes(secret), `남았다: ${secret.slice(0, 8)}…`);
+  assert.ok(!out.includes("@"), "(#6237) 이메일의 일부가 남았다");
   assert.ok(out.includes("0123456789abcdef0123456789abcdef01234567"), "40자(커밋 해시)를 가렸다");
   assert.equal(maskLoginText(null), "");
 });
@@ -1082,10 +1084,12 @@ test("P4 ★ 로그인 — 고정 인자 · 평소 env 그대로(따로 된 홈 
 test("P5 로그인 끝 — 종료 1 은 failed(주소 줄 · 붙여넣기 물음 · 토큰은 사유에 싣지 않는다) · 상한 · 취소 · 못 띄움", async () => {
   //  가림의 규약은 토큰 꼴(sk- · rt_ · lv)과 43자 넘는 글이다(위 «가림») — Claude 의 OAuth 토큰 꼴(sk-ant-oat01-…)과 갱신 토큰으로 본다.
   const OAT = ["sk", "ant", "oat01", "Q".repeat(40)].join("-");
-  const f = world({ plan: (c) => { c.stderr.emit("data", `${CLAUDE_OUT}\nOAuth error: ${OAT} ${REFRESH} invalid_grant\n`); c.emit("close", 1); } });
+  const MAIL = ["owner", "example.com"].join("@");
+  const f = world({ plan: (c) => { c.stderr.emit("data", `${CLAUDE_OUT}\nOAuth error for ${MAIL}: ${OAT} ${REFRESH} invalid_grant\n`); c.emit("close", 1); } });
   const r = await runPcAiLogin({ harness: "claude", bin: CLAUDE, spawn: f.spawn, env: PC_ENV, platform: "darwin" });
   assert.equal(r.ok, false); assert.equal(r.reason, "failed");
   assert.ok(/invalid_grant/.test(r.error) && !r.error.includes(OAT) && !r.error.includes(REFRESH) && !/https?:\/\//.test(r.error) && !/Paste code/i.test(r.error), r.error);
+  assert.ok(!r.error.includes(MAIL) && !r.error.includes("@"), `★ 이메일이 화면으로 간다: ${r.error}`);
   const t = world({ plan: () => {} });
   const tr = await runPcAiLogin({ harness: "codex", bin: BIN, spawn: t.spawn, env: PC_ENV, platform: "darwin", timeoutMs: 20 });
   assert.deepEqual([tr.reason, t.kills], ["timeout", 1]);
@@ -1136,10 +1140,10 @@ function pcFlow(o = {}) {
   };
   return { d, calls };
 }
-test("P8 ★ 순서 — 이미 로그인돼 있으면 브라우저를 열지 않는다(already) · 아니면 진행 알림 → 로그인 → 다시 확인 → 노드에 알림", async () => {
+test("P8 ★ 순서 — 이미 로그인돼 있으면 브라우저를 열지 않고 노드에 알린다(already) · 아니면 진행 알림 → 로그인 → 다시 확인 → 노드에 알림", async () => {
   const a = pcFlow({ statuses: [true] });
   assert.deepEqual(await aiPcLoginFlow(a.d), { ok: true, already: true });
-  assert.deepEqual(a.calls, ["find", "status"], "★ 이미 로그인된 PC 에서 로그인을 띄웠다");
+  assert.deepEqual(a.calls, ["find", "status", "poke"], "★ 이미 로그인된 PC 에서 로그인을 띄웠다(또는 노드에 알리지 않았다 — 앱 밖에서 로그인한 판)");
   const b = pcFlow({ statuses: [false, true] });
   assert.deepEqual(await aiPcLoginFlow(b.d), { ok: true, already: false });
   assert.deepEqual(b.calls, ["find", "status", "progress", "login", "status", "poke"]);
