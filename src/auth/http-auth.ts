@@ -8,6 +8,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import type { BearerVerifier } from "./bearer.js";
 import { confinedToAppTools, type LivelyUser } from "../context.js";
 import { parseSessionCookie, userFromSession } from "./sessions.js";
+import { fromAiSurface } from "./ai-surface.js";   // #6238 AI 웹 칸의 세션은 사람이 아니다
 import { resourceIds } from "./resource-id.js";
 import { isAppServerToken, resolveAppServerPrincipal } from "../apps/app-server-auth.js";
 import { APP_IDENTITY_HEADER } from "../apps/app-identity.js";
@@ -92,6 +93,11 @@ export function bearerWithResourceMetadata(verifier: BearerVerifier, mode: AppPr
   };
 }
 
+/** **순수** — 세션 신원에 AI 웹 칸 표시를 반영한다(#6238). 표시가 있으면 tokenSource 를 "surface" 로 — 사람 판정은 모두 "session" 만 본다. */
+export function surfaceMarked<U extends { tokenSource?: string }>(user: U, headers: Parameters<typeof fromAiSurface>[0]): U {
+  return fromAiSurface(headers) ? { ...user, tokenSource: "surface" } : user;
+}
+
 /** opts.appServer — 앱 서버 토큰을 사람 신원으로 바꿔 받는가(능력 REST 만 true, 머리말 «앱 서버 토큰»). */
 export function sessionOrBearer(verifier: BearerVerifier, opts: { appServer?: boolean } = {}): express.RequestHandler {
   const plainBearer = requireBearerAuth({ verifier });
@@ -100,8 +106,10 @@ export function sessionOrBearer(verifier: BearerVerifier, opts: { appServer?: bo
   return (req, res, next) => {
     const sid = parseSessionCookie(req.headers.cookie);
     if (!sid) { bearer(req, res, next); return; }
-    userFromSession(sid).then((user) => {
-      if (user) {
+    userFromSession(sid).then((found) => {
+      if (found) {
+        //  #6238 AI 웹 칸에서 온 세션 — 화면은 그대로 쓰되 «사람만» 판정(tokenSource === "session")에서는 사람이 아니다.
+        const user = surfaceMarked(found, req.headers);
         (req as unknown as { auth: unknown }).auth = { token: "", clientId: user.userId, scopes: user.scopes, extra: user };
         next();
       } else {

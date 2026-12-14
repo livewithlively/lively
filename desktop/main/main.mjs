@@ -45,7 +45,7 @@ import {
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
 import { asklessFor, createAutoTool, firstRunRows } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
-import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
+import { AI_SURFACE_HEADER, surfaceMarkTarget, BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
 import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elementCheckSource, keychainSwitchFor } from "./vault-device.mjs";   // #5918 암호 관리 — 이 컴퓨터의 열쇠
@@ -1458,6 +1458,16 @@ function browserSurfaceSession() {
     // 요구를 조용히 삼키지 않고 거부한다. 사람이 허용하는 흐름이 생기면 surfacePermissionAllowed 를 그때 넓힌다.
     try { s.setPermissionRequestHandler((_wc, permission, cb) => cb(surfacePermissionAllowed(permission))); } catch { /* 비치명 */ }
     try { s.setPermissionCheckHandler((_wc, permission) => surfacePermissionAllowed(permission)); } catch { /* 비치명 */ }
+    // ④ #6238 — 이 칸에서 라이블리 주소로 가는 요청엔 «AI 웹 칸» 표시를 붙인다(서버가 이 칸의 세션을 «사람만» 하는 일에서 사람으로 보지 않게 ·
+    //  src/auth/ai-surface.ts). 페이지 스크립트는 이 단계의 머리줄을 바꾸지 못한다. 남의 사이트엔 붙이지 않는다(surfaceMarkTarget).
+    try {
+      s.webRequest.onBeforeSendHeaders((details, cb) => {
+        let mark = false;
+        try { mark = surfaceMarkTarget(details.url, { gateways: [state.gatewayUrl, selectedGatewayUrl], cloudUrl: safeCloudUrl() }); } catch { mark = false; }
+        if (mark) cb({ requestHeaders: { ...details.requestHeaders, [AI_SURFACE_HEADER]: "browser" } });
+        else cb({});
+      });
+    } catch { /* 비치명 */ }
     void reloadInstalledExtensions(s);   // ③ 저장해 둔 확장을 다시 건다 — Electron 은 확장을 기억하지 않는다
   }
   return s;

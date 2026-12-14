@@ -15,6 +15,7 @@ import express from "express";
 import { readAuthRequest, approveAuthRequest, denyAuthRequest } from "../store/oauth.js";
 import { grantableScopes } from "./grant-util.js";
 import { parseSessionCookie, userFromSession, createSession, sessionCookie } from "../../auth/sessions.js";
+import { AI_SURFACE_REFUSAL, fromAiSurface } from "../../auth/ai-surface.js";   // #6238 AI 웹 칸에서는 연결을 승인하지 않는다
 import { verifyLogin } from "../../auth/local-accounts.js";
 import { activeProviders, type AuthProviderInfo } from "../../auth/providers.js"; // #1520 외부 IdP 버튼(로컬 폼은 폴백으로 유지)
 import { esc, page, errorPage } from "../../auth/auth-pages.js"; // 페이지 셸 공용(#1520 계정 연결 화면과 동일 스타일)
@@ -68,6 +69,8 @@ export function registerOAuthConsent(app: express.Express): void {
       const client = await clients.getClient(reqRow.client_id);
       const disp = clientDisplay(reqRow.client_id, client?.client_name ?? null);
 
+      //  #6238 AI 웹 칸 — 그 칸의 세션으로 외부 앱 연결을 승인하면 AI 가 제 연결을 스스로 허락하게 된다.
+      if (fromAiSurface(req.headers)) { res.status(403).send(errorPage(AI_SURFACE_REFUSAL)); return; }
       const sid = parseSessionCookie(req.headers.cookie);
       const user = sid ? await userFromSession(sid) : null;
       if (!user) { res.send(loginView(rid, disp, notice, undefined, await oidcProvider())); return; }
@@ -117,6 +120,7 @@ export function registerOAuthConsent(app: express.Express): void {
 
       // ③ 승인 — 세션 필수. 인가코드 발급(요청 소비와 한 트랜잭션) 후 클라이언트로 302.
       if (action !== "approve") { res.status(400).send(errorPage("알 수 없는 요청입니다.")); return; }
+      if (fromAiSurface(req.headers)) { res.status(403).send(errorPage(AI_SURFACE_REFUSAL)); return; }   // #6238
       const sid = parseSessionCookie(req.headers.cookie);
       const user = sid ? await userFromSession(sid) : null;
       if (!user) { res.status(401).send(errorPage("로그인이 필요합니다. 이 창을 새로고침해 주세요.")); return; }
