@@ -13,9 +13,9 @@
 //   (실측 2026-12-14, Node v22: PATH=… 를 적은 파일을 줘도 process.env.PATH 는 그대로, 없던 변수만 들어왔다).
 //
 // ── 무엇을 하나 ─────────────────────────────────────────────────────────────────
-//  · freshPath      — PATH 를 다시 만든다. 윈도우는 레지스트리(머신 → 사용자) PATH 를 지금 PATH 앞에 합치고, 모든 OS 에서
-//                     공급사 설치 자리(vendorBinDirs)가 있으면 맨 뒤에 붙인다(사람이 정한 순서를 앞지르지 않는다).
-//  · presentBins    — 실행 파일이 PATH · 설치 자리에 **있는지만** 본다(파일 확인 — 프로세스를 띄우지 않아 15초마다 돌려도 싸다).
+//  · freshPath      — PATH 를 다시 만든다. 지금 PATH 는 그대로 두고, 그 안에 없는 자리만 맨 뒤에 붙인다 — 윈도우는 레지스트리
+//                     (머신 → 사용자) PATH 에 새로 생긴 자리, 모든 OS 는 있는 공급사 설치 자리(vendorBinDirs).
+//  · presentBins    — 실행 파일이 주어진 폴더(agent 는 설치 자리)에 **있는지만** 본다(파일 확인 — 띄우지 않아 15초마다 돌려도 싸다).
 //  · mergeReported  — 알린 목록에 새로 찾은 것을 **더하기만** 한다. 한 번 잰 `--version` 이 잠깐 실패했다고(자동 업데이트 중 ·
 //                     백신 검사) 잘 되던 컴퓨터를 «AI를 못 찾음» 으로 잠그지 않는다. 지운 AI 는 종전처럼 다음 연결(hello) 때 빠진다.
 //
@@ -73,45 +73,40 @@ export function vendorBinDirs(home: string, env: Env, platform: string): string[
 const winKey = (e: string): string => e.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
 const posixKey = (e: string): string => e.replace(/\/+$/, "") || "/";
 
-/**
- * (순수) PATH 조각들을 순서대로 합친다 — 빈 항목 · 중복을 뺀다(앞에 나온 것이 이긴다).
- *  깨진 글자(U+FFFD)가 든 항목도 뺀다: 한국어 윈도우의 `reg.exe` 는 콘솔 코드페이지(cp949)로 답해, 못 푼 한글 경로는
- *  어디에도 없는 폴더가 될 뿐이다(그 자리의 실행 파일은 설치 자리 목록이 따로 잡는다).
- */
-export function mergePathEntries(chunks: ReadonlyArray<string | null | undefined>, platform: string): string {
-  const sep = sepOf(platform);
-  const key = platform === "win32" ? winKey : posixKey;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const chunk of chunks) {
-    for (const raw of String(chunk ?? "").split(sep)) {
-      const e = platform === "win32" ? raw.trim() : raw;
-      if (!e || e.includes("�")) continue;
-      const k = key(e);
-      if (seen.has(k)) continue;
-      seen.add(k);
-      out.push(e);
-    }
-  }
-  return out.join(sep);
-}
+/** 이 PATH 항목을 붙일 만한가 — 빈 항목과 깨진 글자(U+FFFD)가 든 항목은 붙이지 않는다. 한국어 윈도우의 `reg.exe` 는 콘솔 코드페이지(cp949)로
+ *  답해, 못 푼 한글 경로는 어디에도 없는 폴더가 될 뿐이다(그 자리의 실행 파일은 설치 자리 목록이 따로 잡는다). */
+const usableEntry = (e: string): boolean => !!e && !e.includes("\uFFFD");
 
 /**
- * (순수) 다시 만든 PATH.
- *  · 윈도우: 머신 → 사용자(레지스트리) → 지금 → 설치 자리. 윈도우가 새 프로세스에 주는 순서(머신 → 사용자)를 따르고,
- *    지금 PATH 는 뒤에 두되 버리지 않는다(런처가 일부러 넣은 항목이 있을 수 있다 — kit mergeWindowsRegistryPath 와 같은 순서).
- *    레지스트리를 못 읽었으면(둘 다 null) 지금 PATH 에 설치 자리만 붙는다.
- *  · 그 밖: 지금 → 설치 자리.
- *  설치 자리는 **있는 폴더만** 붙인다(없는 폴더로 PATH 를 늘리지 않는다).
+ * (순수) 다시 만든 PATH — **지금 PATH 는 글자 하나 바꾸지 않고**, 그 안에 없는 자리만 맨 뒤에 붙인다. 붙일 것이 없으면 지금 값 그대로다.
+ *  · 붙일 후보: 윈도우 = 레지스트리 머신 → 사용자 PATH(윈도우가 새 프로세스에 주는 순서) → 설치 자리 / 그 밖 = 설치 자리.
+ *  · 설치 자리는 **있는 폴더만** 붙인다(없는 폴더로 PATH 를 늘리지 않는다).
+ *  · 같은 자리는 한 번만 — 윈도우는 대소문자 · 끝 빗금 · 빗금 방향을 무시하고 본다. 레지스트리를 못 읽었으면(null) 설치 자리만 본다.
+ *  왜 «덧붙이기만» 인가: 이미 잘 돌던 노드(맥미니처럼 PATH 에 다 들어 있는 PC)는 이 판으로 아무것도 달라지지 않아야 한다. 지금 값을
+ *   다시 정렬하거나 중복 · 빈 항목을 정리하면 그 노드도 «PATH 가 바뀌었다» 가 되어 실행 파일의 우선순위가 바뀔 수 있다(격리 리뷰 지적).
  */
 export function freshPath(o: {
   current: string; machine?: string | null; user?: string | null;
   vendor: readonly string[]; exists: (p: string) => boolean; platform: string;
 }): string {
+  const sep = sepOf(o.platform);
+  const key = o.platform === "win32" ? winKey : posixKey;
+  const have = new Set(pathDirs(o.current, o.platform).map(key));
   const vendor = o.vendor.filter((d) => { try { return o.exists(d); } catch { return false; } });
-  const tail = vendor.join(sepOf(o.platform));
-  const chunks = o.platform === "win32" ? [o.machine, o.user, o.current, tail] : [o.current, tail];
-  return mergePathEntries(chunks, o.platform);
+  const chunks = o.platform === "win32" ? [o.machine, o.user, vendor.join(sep)] : [vendor.join(sep)];
+  const add: string[] = [];
+  for (const chunk of chunks) {
+    for (const raw of String(chunk ?? "").split(sep)) {
+      const e = o.platform === "win32" ? raw.trim() : raw;
+      if (!usableEntry(e)) continue;
+      const k = key(e);
+      if (have.has(k)) continue;
+      have.add(k);
+      add.push(e);
+    }
+  }
+  if (!add.length) return o.current;
+  return o.current ? `${o.current}${sep}${add.join(sep)}` : add.join(sep);
 }
 
 /** (순수) `reg.exe query <hive> /v Path` 출력에서 값 — 이름 · 형식 뒤 전부(값에 빈칸이 흔하다). 못 찾으면 null. */
@@ -127,15 +122,15 @@ export function expandWinVars(value: string, env: Env): string {
 
 /**
  * (순수) 콘솔 출력 바이트를 글로 — UTF-8 로 먼저 풀고, 깨지면 한국어 윈도우의 코드페이지(cp949 — WHATWG «euc-kr» 디코더가 곧 그것)로.
- *  둘 다 깨지면 UTF-8 판을 그대로 준다 — 깨진 항목은 mergePathEntries 가 거르고, 영문 항목은 살린다.
+ *  둘 다 깨지면 UTF-8 판을 그대로 준다 — 깨진 항목은 freshPath 가 거르고, 영문 항목은 살린다.
  */
 export function decodeConsole(raw: Uint8Array | string): string {
   if (typeof raw === "string") return raw;
   const utf8 = Buffer.from(raw).toString("utf8");
-  if (!utf8.includes("�")) return utf8;
+  if (!utf8.includes("\uFFFD")) return utf8;
   try {
     const t = new TextDecoder("euc-kr").decode(raw);
-    if (!t.includes("�")) return t;
+    if (!t.includes("\uFFFD")) return t;
   } catch { /* ICU 가 없는 빌드 */ }
   return utf8;
 }

@@ -45,6 +45,8 @@ test("W1 ★ 게이트웨이 — harnesses 알림을 그 연결의 목록과 DB 
   const body = reg.slice(at, reg.indexOf("return;\n  }", at));
   assert.match(body, /harnessesFromUpdate\(m\.harnesses\)/, "꼴 검사를 거치지 않는다");
   assert.match(body, /c\.harnesses = next/, "연결의 목록을 안 바꾼다(세션 생성 관문이 이 값을 본다)");
+  const guard = body.indexOf("if (!next) return;");
+  assert.ok(guard > 0 && guard < body.indexOf("c.harnesses = next"), "꼴이 틀린 알림(null)은 목록을 바꾸기 **전에** 돌아가야 한다");
   assert.match(body, /touchNode\(c\.node\.id, \{ harnesses: \[\.\.\.c\.harnesses\] \}\)/, "DB 미러를 안 바꾼다(홈의 실행 컴퓨터 칸이 이 값을 본다)");
 });
 

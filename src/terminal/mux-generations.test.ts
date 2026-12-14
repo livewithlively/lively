@@ -390,6 +390,23 @@ test("배선 — 실제 execFile 이 `-L <세대>` 로 나가고 노드 토큰·
   assert.equal(muxClientEnv(fakeEnv(sc.dir)).FAKE_TMUX_DIR, sc.dir, "나머지 env 는 그대로");
 });
 
+test("E1 PATH 가 바뀌면 tmux 클라이언트 env 사본을 다시 뜬다(#6218) — 노드가 새로 깔린 AI 의 자리를 PATH 에 넣은 뒤 다음 서버가 그 PATH 로 떠야 한다 · 그대로면 같은 사본", () => {
+  const env: NodeJS.ProcessEnv = { PATH: "/a", LIVELY_NODE_TOKEN: "lvk_x", KEEP: "1" };
+  const first = muxClientEnv(env);
+  assert.equal(first.PATH, "/a");
+  assert.equal(muxClientEnv(env), first, "PATH 가 그대로면 사본을 다시 뜨지 않는다(호출마다 env 를 복사하지 않는다)");
+  env.PATH = "/a:/h/.local/bin";
+  const second = muxClientEnv(env);
+  assert.equal(second.PATH, "/a:/h/.local/bin", "옛 PATH 사본을 그대로 쓰면 다음 서버의 pane 이 새 AI 를 못 찾는다");
+  assert.equal(second.LIVELY_NODE_TOKEN, undefined, "다시 뜬 사본에서도 노드 토큰은 빠진다");
+  assert.equal(second.KEEP, "1", "나머지 env 는 그대로");
+  //  윈도우의 env 사본은 키가 `Path` 다.
+  const win: NodeJS.ProcessEnv = { Path: "C:\\a" };
+  assert.equal(muxClientEnv(win).Path, "C:\\a");
+  win.Path = "C:\\a;C:\\b";
+  assert.equal(muxClientEnv(win).Path, "C:\\a;C:\\b", "윈도우 사본(Path 키)도 바뀐 PATH 를 따른다");
+});
+
 test("D1·D2·D4 빈 서버 정리 — 비어 있는 전용 세대만 끈다 · 레거시(현재가 아님)는 비어도 안 끈다 · 목록 실패한 세대도 안 끈다", { skip: skipPosix }, async () => {
   const sc = scenario("kill-empty", { "lively-mux-3.7c": [], default: [] });
   resetMuxGenerationsForTest(); setupFake({ ...CUR, bin: FAKE_BIN }, path.join(FAKE, "no-socket-dir"));

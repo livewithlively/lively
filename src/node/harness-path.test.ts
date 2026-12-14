@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  decodeConsole, envGet, expandWinVars, freshPath, mergePathEntries, mergeReported, newlyPresent, pathDirs,
+  decodeConsole, envGet, expandWinVars, freshPath, mergeReported, newlyPresent,
   presentBins, regPathValue, setEnvPath, vendorBinDirs,
 } from "./harness-path.js";
 
@@ -56,20 +56,18 @@ test("V3 ★ 설치 자리 목록이 kit 하네스 표(install.*.binDir)를 빠�
 });
 
 // ── PATH 다시 만들기 ─────────────────────────────────────────────────────────────
-test("P1 ★ 윈도우 — 레지스트리 사용자 PATH 에 새로 생긴 설치 자리가 들어온다(사고 재현: 에이전트는 설치 전 PATH 를 쥐고 있었다) · 머신 → 사용자 → 지금", () => {
+test("P1 ★ 윈도우 — 레지스트리 사용자 PATH 에 새로 생긴 설치 자리를 붙인다(사고 재현: 에이전트는 설치 전 PATH 를 쥐고 있었다) · 지금 PATH 는 그대로, 새 자리만 맨 뒤에", () => {
   const current = "C:\\Windows\\system32;C:\\Windows;C:\\Users\\wonjoon\\.lively\\bin";
   const machine = "C:\\Windows\\system32;C:\\Windows";
   const user = `${CLAUDE_DIR};${CODEX_DIR};C:\\Users\\wonjoon\\.lively\\bin`;
-  const got = pathDirs(freshPath({ current, machine, user, vendor: [], exists: () => true, platform: "win32" }), "win32");
-  assert.deepEqual(got, ["C:\\Windows\\system32", "C:\\Windows", CLAUDE_DIR, CODEX_DIR, "C:\\Users\\wonjoon\\.lively\\bin"]);
+  const got = freshPath({ current, machine, user, vendor: [], exists: () => true, platform: "win32" });
+  assert.equal(got, `${current};${CLAUDE_DIR};${CODEX_DIR}`);
 });
 
-test("P2 윈도우 — 같은 자리는 대소문자 · 끝 빗금 · 빗금 방향이 달라도 한 번만(앞의 것이 이긴다)", () => {
-  const got = freshPath({
-    current: "c:\\windows\\System32\\;C:/Users/wonjoon/.local/bin", machine: "C:\\Windows\\System32", user: CLAUDE_DIR,
-    vendor: [], exists: () => true, platform: "win32",
-  });
-  assert.deepEqual(pathDirs(got, "win32"), ["C:\\Windows\\System32", CLAUDE_DIR]);
+test("P2 ★ 붙일 것이 없으면 지금 값 그대로(글자 하나 안 바뀜) — 대소문자 · 끝 빗금 · 빗금 방향만 다른 자리는 이미 있는 자리다", () => {
+  const current = "c:\\windows\\System32\\;C:/Users/wonjoon/.local/bin";
+  const got = freshPath({ current, machine: "C:\\Windows\\System32", user: CLAUDE_DIR, vendor: [], exists: () => true, platform: "win32" });
+  assert.equal(got, current);
 });
 
 test("P3 ★ 레지스트리를 못 읽어도(둘 다 null) 설치 자리에 있으면 붙는다 — 있는 폴더만, 맨 뒤에", () => {
@@ -77,10 +75,10 @@ test("P3 ★ 레지스트리를 못 읽어도(둘 다 null) 설치 자리에 있
     current: "C:\\Windows", machine: null, user: null,
     vendor: vendorBinDirs(WHOME, WENV, "win32"), exists: has([CLAUDE_DIR, CODEX_DIR]), platform: "win32",
   });
-  assert.deepEqual(pathDirs(got, "win32"), ["C:\\Windows", CLAUDE_DIR, CODEX_DIR]);
+  assert.equal(got, `C:\\Windows;${CLAUDE_DIR};${CODEX_DIR}`);
 });
 
-test("P4 맥 · 리눅스 — 지금 PATH 뒤에 있는 설치 자리만 붙인다(사람이 정한 순서를 앞지르지 않는다) · 이미 있으면 그대로", () => {
+test("P4 맥 · 리눅스 — 지금 PATH 뒤에 있는 설치 자리만 붙인다(사람이 정한 순서를 앞지르지 않는다) · 이미 있으면(끝 빗금만 달라도) 그대로", () => {
   const vendor = vendorBinDirs("/Users/w", {}, "darwin");
   const got = freshPath({ current: "/opt/homebrew/bin:/usr/bin", vendor, exists: has(["/Users/w/.local/bin"]), platform: "darwin" });
   assert.equal(got, "/opt/homebrew/bin:/usr/bin:/Users/w/.local/bin");
@@ -89,14 +87,24 @@ test("P4 맥 · 리눅스 — 지금 PATH 뒤에 있는 설치 자리만 붙인�
 });
 
 test("P5 맥 · 리눅스 — 레지스트리 값은 쓰지 않는다(윈도우 전용) · 대소문자가 다른 자리는 다른 자리다", () => {
-  const got = freshPath({ current: "/usr/bin", machine: "/evil", user: "/evil2", vendor: [], exists: () => true, platform: "linux" });
-  assert.equal(got, "/usr/bin");
-  assert.equal(mergePathEntries(["/A:/a"], "linux"), "/A:/a");
+  assert.equal(freshPath({ current: "/usr/bin", machine: "/evil", user: "/evil2", vendor: [], exists: () => true, platform: "linux" }), "/usr/bin");
+  assert.equal(freshPath({ current: "/A", vendor: ["/a"], exists: () => true, platform: "linux" }), "/A:/a");
 });
 
-test("P6 못 푼 한글 경로(U+FFFD)는 버리고 영문 자리는 살린다 — 한국어 윈도우의 reg.exe 는 cp949 로 답한다", () => {
-  const got = mergePathEntries(["C:\\Users\\\uFFFD\uFFFD\\.local\\bin;C:\\Windows", null, ""], "win32");
-  assert.equal(got, "C:\\Windows");
+test("P6 못 푼 한글 경로(U+FFFD)는 붙이지 않고 영문 자리는 붙인다 — 한국어 윈도우의 reg.exe 는 cp949 로 답한다", () => {
+  const got = freshPath({ current: "C:\\Windows", machine: null, user: "C:\\Users\\\uFFFD\uFFFD\\.local\\bin;D:\\tools", vendor: [], exists: () => true, platform: "win32" });
+  assert.equal(got, "C:\\Windows;D:\\tools");
+});
+
+test("P7 ★ 이미 잘 돌던 노드는 아무것도 안 바뀐다 — 지금 PATH 의 중복 · 빈 항목(POSIX 에선 «지금 폴더») · 순서를 정리하지 않는다", () => {
+  const posix = "/usr/bin::/usr/bin:/opt/homebrew/bin:";
+  assert.equal(freshPath({ current: posix, vendor: ["/usr/bin"], exists: () => true, platform: "darwin" }), posix);
+  const win = "C:\\Windows;;c:\\windows;C:\\Users\\wonjoon\\.local\\bin;";
+  assert.equal(freshPath({ current: win, machine: "C:\\Windows", user: CLAUDE_DIR, vendor: [CLAUDE_DIR], exists: () => true, platform: "win32" }), win);
+});
+
+test("P8 지금 PATH 가 비었으면 붙일 자리만", () => {
+  assert.equal(freshPath({ current: "", vendor: ["/h/.local/bin"], exists: () => true, platform: "linux" }), "/h/.local/bin");
 });
 
 // ── 레지스트리 출력 ──────────────────────────────────────────────────────────────

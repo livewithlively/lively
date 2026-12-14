@@ -684,13 +684,16 @@ function connect(): void {
       const found = await detectHarnesses(keys);
       for (const k of keys) if (!found.includes(k) && onDisk.includes(k)) binTries.set(k, (binTries.get(k) ?? 0) + 1);
       const next = mergeReported(reported, found, HARNESSES.map((h) => h.key));
-      if (next.join("|") === reported.join("|")) return;
-      if (ws.readyState !== WebSocket.OPEN) return;   // 재는 사이 끊겼다 — 다음 연결의 hello 가 싣는다
-      reported = next;
-      ws.send(JSON.stringify({ t: "harnesses", harnesses: next } satisfies NodeToGwMsg));
-      logger.info({ harnesses: next, found, pathChanged }, "이 PC 에서 띄울 수 있는 AI 가 늘었다 — 게이트웨이에 알렸다");
-      //  빈 tmux 서버는 내린다 — 다음 새 세션이 지금 PATH 로 서버를 띄워야 pane 이 새 AI 를 찾는다. 세션이 있으면 그대로 둔다(무손실).
-      await killEmptyTmuxServer().catch(() => { /* 다음 새 세션이 서버를 띄운다 */ });
+      const listChanged = next.join("|") !== reported.join("|");
+      //  재는 사이 끊겼으면 알리지 않는다 — 다음 연결의 hello 가 싣는다.
+      if (listChanged && ws.readyState === WebSocket.OPEN) {
+        reported = next;
+        ws.send(JSON.stringify({ t: "harnesses", harnesses: next } satisfies NodeToGwMsg));
+        logger.info({ harnesses: next, found, pathChanged }, "이 PC 에서 띄울 수 있는 AI 가 늘었다 — 게이트웨이에 알렸다");
+      }
+      //  PATH 가 바뀌었거나 새 AI 를 알렸으면 빈 tmux 서버는 내린다 — 다음 새 세션이 지금 PATH 로 서버를 띄워야 pane 이 새 자리의
+      //   실행 파일을 찾는다(hello 자리와 같은 규칙). 세션이 있으면 그대로 둔다(무손실).
+      if (listChanged || pathChanged) await killEmptyTmuxServer().catch(() => { /* 다음 새 세션이 서버를 띄운다 */ });
     } catch (err) {
       logger.warn({ err: (err as Error)?.message ?? String(err) }, "새로 깔린 AI 다시 재기 실패(비치명 — 다음 판에 다시)");
     } finally { harnessChecking = false; }
