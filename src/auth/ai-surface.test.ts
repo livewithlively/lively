@@ -6,10 +6,13 @@
 //  AS2 세션 신원에 반영 — 표시가 있으면 tokenSource "surface"(원본은 그대로) · 없으면 그대로 "session"
 //  AS3 ★ «사람만» 판정 셋이 surface 를 사람으로 보지 않는다 — 암호 관리 문(vault/gate) · 사람 화면(record-identity) · 구성원 따르는 토큰(grant-util)
 //      (대조: 같은 신원이 session 이면 통과한다 — 판정이 살아 있다)
-//  AS4 ★ 배선 — 세션 인증(http-auth)이 표시를 반영한다 · OAuth 연결 승인(보기 · 승인)과 회사 계정 잇기(시작 · 콜백)가 그 칸을 거절한다
+//  AS4 ★ 배선 — 세션 인증(http-auth)이 표시를 반영한다 · 회사 계정 잇기(시작 · 콜백)가 그 칸의 세션을 받지 않는다
+//  AS5 ★ 외부 앱 연결 승인(OAuth 동의)에 진짜 요청 — 그 칸의 보기 · 로그인 · 승인 · 거부는 무엇을 읽기도 전에 403
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import express from "express";
 import { fromAiSurface, AI_SURFACE_HEADER } from "./ai-surface.js";
 import { surfaceMarked } from "./http-auth.js";
 import { requireVaultHuman, HUMAN_ONLY } from "../vault/gate.js";
@@ -55,15 +58,30 @@ test("AS3 ★ «사람만» 판정은 AI 웹 칸의 세션(surface)을 사람으
 const src = (rel: string): string => readFileSync(new URL(`../../src/${rel}`, import.meta.url).pathname.replace("/dist/src/", "/src/").replace("/dist/", "/"), "utf8");
 const code = (s: string): string => s.split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
 
-test("AS4 ★ 배선 — 세션 인증이 표시를 반영하고, OAuth 연결 승인 · 회사 계정 잇기가 그 칸을 거절한다", () => {
+test("AS4 ★ 배선 — 세션 인증이 표시를 반영하고, 회사 계정 잇기(시작 · 콜백)가 그 칸의 세션을 받지 않는다", () => {
   const auth = code(src("auth/http-auth.ts"));
   assert.match(auth, /const user = surfaceMarked\(found, req\.headers\);/, "세션 인증이 AI 웹 칸 표시를 반영하지 않는다");
-  const consent = code(src("org/auth/oauth-consent.ts"));
-  const guards = consent.split("if (fromAiSurface(req.headers)) { res.status(403).send(errorPage(AI_SURFACE_REFUSAL)); return; }").length - 1;
-  assert.equal(guards, 2, "연결 승인의 보기 · 승인 두 자리에서 AI 웹 칸을 거절해야 한다");
-  for (const at of [consent.indexOf("fromAiSurface(req.headers)"), consent.lastIndexOf("fromAiSurface(req.headers)")]) {
-    assert.ok(at > 0 && consent.indexOf("userFromSession(", at) > at, "세션을 읽은 뒤에 거절한다(앞이어야 한다)");
-  }
   const oidc = code(src("ee/auth/oidc-routes.ts"));
   assert.equal(oidc.split("const sid = fromAiSurface(req.headers) ? null : parseSessionCookie(req.headers.cookie);").length - 1, 2, "회사 계정 잇기의 시작 · 콜백이 AI 웹 칸의 세션을 받는다");
+});
+
+test("AS5 ★ 외부 앱 연결 승인(OAuth 동의) — AI 웹 칸에서 온 보기 · 로그인 · 승인은 무엇을 읽기도 전에 403", async () => {
+  const { registerOAuthConsent, OAUTH_CONSENT_PATH } = await import("../org/auth/oauth-consent.js");
+  const app = express();
+  registerOAuthConsent(app);
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}${OAUTH_CONSENT_PATH}`;
+  try {
+    const view = await fetch(`${base}?rid=r_x`, { headers: { cookie: "lively_sess=lvs_x", "x-lively-surface": "browser" } });
+    assert.equal(view.status, 403, "AI 웹 칸에 연결 승인 화면을 그렸다");
+    assert.match(await view.text(), /AI 웹 칸에서는 이 일을 할 수 없습니다/);
+    for (const action of ["approve", "login", "deny"]) {
+      const post = await fetch(base, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", cookie: "lively_sess=lvs_x", "x-lively-surface": "browser" },
+        body: new URLSearchParams({ rid: "r_x", action }).toString(), redirect: "manual",
+      });
+      assert.equal(post.status, 403, `AI 웹 칸의 ${action} 를 받았다`);
+    }
+  } finally { await new Promise((r) => server.close(() => r(undefined))); }
 });
