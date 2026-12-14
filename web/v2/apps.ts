@@ -317,6 +317,7 @@ export { appGlassIcon };
 //  설치된 앱(org_app) 중 **우리가 만든 빌트인**은 제 아이콘을 갖는다(glass-icon.ts builtinAppIcon). 남의 앱은 기본 그림이고, 세션 앱에만 배지가 붙는다.
 
 let padEl: HTMLElement | null = null;
+let closingPad: HTMLElement | null = null;
 //  #4632 셸이 아는 세션 · 프로젝트 — 앱 찾기가 «앱빌더가 새로 만드는 중인 앱» 을 가르는 데 쓴다(그 앱의 만들기 세션이 앱빌더 세션인가). 셸(main.ts)이 건다.
 type PadCtx = { sessions: ReadonlyArray<{ id: string; label: string; projectId: number | null; owned?: boolean; task?: unknown }>; projects: ReadonlyArray<{ id: number; name: string }> };
 let padCtx: (() => PadCtx) | null = null;
@@ -349,8 +350,40 @@ function myBuildSession(a: SessionApp): string {
 let lastInput: 'pointer' | 'key' = 'key';
 document.addEventListener('pointerdown', () => { lastInput = 'pointer'; }, true);
 document.addEventListener('keydown', () => { lastInput = 'key'; }, true);
+
+function bindPadTileMenu(tile: HTMLElement, show: (x: number, y: number) => void, phone: boolean): void {
+  let timer = 0, held = false, x = 0, y = 0;
+  const cancelHold = (): void => { window.clearTimeout(timer); timer = 0; };
+  tile.addEventListener('contextmenu', (e) => {
+    const touchMenu = phone && (timer !== 0 || (e as PointerEvent).pointerType === 'touch');
+    e.preventDefault(); e.stopPropagation(); cancelHold();
+    if (held) return;
+    held = touchMenu;
+    show(e.clientX, e.clientY);
+  });
+  if (!phone) return;
+  tile.addEventListener('pointerdown', (e) => {
+    cancelHold(); held = false;
+    if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0) return;
+    x = e.clientX; y = e.clientY;
+    timer = window.setTimeout(() => {
+      timer = 0;
+      if (!tile.isConnected || !padEl?.contains(tile)) return;
+      held = true; show(x, y);
+    }, 480);
+  });
+  tile.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - x, e.clientY - y) > 8) cancelHold(); });
+  for (const event of ['pointerup', 'pointercancel', 'pointerleave']) tile.addEventListener(event, cancelHold);
+  tile.addEventListener('click', (e) => {
+    if (!held || (!e.detail && (e as PointerEvent).pointerType !== 'touch')) return;
+    held = false; e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+}
+
 export function openLaunchpad(): void {
   closeLaunchpad();
+  const phone = matchMedia('(max-width: 640px)').matches;
+  const dismiss = (): void => closeLaunchpad(phone && lastInput === 'pointer');
   const apps = visibleApps();
   let sApps: SessionApp[] = [];
   //  묶음 둘(#4554) — 「기본 앱」 · 「워크스페이스 앱」. 묶음마다 제목 한 줄 + 격자 하나. 빈 묶음은 제목째 안 선다.
@@ -383,7 +416,7 @@ export function openLaunchpad(): void {
         { label: isHidden ? '다시 넣기' : '목록에서 빼기', icon: isHidden ? 'plus' : 'minus', hint: isHidden ? '앱 찾기에 다시 보여요' : '앱은 그대로 두고 나한테만 안 보여요',
           run: () => { togglePadHidden(tid); draw(); } },
       ], { title });
-      node.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); menu(e.clientX, e.clientY); });
+      bindPadTileMenu(node, menu, phone);
       const more = el('span', { class: 'v2-pad-more', role: 'button', tabindex: '0', title: isHidden ? '다시 넣기' : '목록에서 빼기', 'aria-label': `「${title}」 ${isHidden ? '다시 넣기' : '목록에서 빼기'}`,
         onclick: (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); menu(r.right, r.bottom + 4); },
         onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); menu(r.right, r.bottom + 4); } } },
@@ -468,7 +501,7 @@ export function openLaunchpad(): void {
       //  접힌 채로 선다 — 뺐다는 사실은 보이되 자리는 안 차지하게. 펴면 칸이 그대로(누르면 열리고, ⋯ · 우클릭으로 다시 넣는다).
       body.append(el('details', { class: 'v2-pad-sec v2-pad-hid', 'data-group': 'hidden' },
         el('summary', { class: 'v2-pad-sec-h v2-pad-hid-sum', text: `뺀 앱 ${gone.length}` }),
-        el('p', { class: 'v2-pad-hid-note', text: '격자에서 뺀 앱이에요. 앱은 그대로 있고 주소로도 열려요. ⋯ 또는 우클릭 → 「다시 넣기」.' }),
+        el('p', { class: 'v2-pad-hid-note', text: phone ? '앱을 길게 누른 뒤 「다시 넣기」를 선택하세요.' : '⋯ 또는 우클릭한 뒤 「다시 넣기」를 선택하세요.' }),
         el('div', { class: 'v2-pad-grid', role: 'list' }, ...gone.map((t) => t.node))));
     }
     //  검색 중이면 Enter 로 열릴 칸 하나를 보인다. 묶음이 둘이라 «맨 앞 칸» 이 아니라 **가장 잘 맞은 칸**이다 —
@@ -487,14 +520,13 @@ export function openLaunchpad(): void {
     const first = (body.querySelector('.v2-pad-item.is-first') || body.querySelector('.v2-pad-item')) as HTMLElement | null;
     if (first) { e.preventDefault(); first.click(); }
   });
-  void listSessionApps().then((a) => { if (padEl) { sApps = a; draw(); } });
   // 검색칸 하나만 띄운다(맥 스포트라이트) — 제목·설명 줄은 없앴다.
   //  데스크톱의 닫기는 Esc 와 배경 클릭이고, 칸 오른쪽 esc 키캡이 그걸 알린다.
   //  ⚠ 폰·태블릿엔 Esc 가 없고 격자가 화면을 거의 다 덮어 «배경» 을 누를 자리도 없다 — 나갈 길이 없었다(#4230).
   //   그래서 칸 오른쪽에 [취소](아이폰 스포트라이트와 같은 자리)를 두고, 터치 화면에서만 세운다(40-v2.css).
   //   격자의 빈칸(항목 사이·마지막 줄 뒤 · 묶음 사이)을 누르는 것도 배경을 누른 것으로 친다 — 앱 칸 · 검색 줄 · 묶음 제목만 뺀다.
-  padEl = el('div', { class: 'v2-pad', role: 'dialog', 'aria-label': '앱 찾기', 'data-by': lastInput,
-    onclick: (e) => { if (!(e.target as Element).closest('.v2-pad-item, .v2-pad-top, .v2-pad-sec-h, .v2-pad-hid-note, .pn-ctx')) closeLaunchpad(); } },
+  const pad = el('div', { class: 'v2-pad' + (phone ? ' v2-pad--phone' : ''), role: 'dialog', 'aria-label': '앱 찾기', 'data-by': lastInput,
+    onclick: (e) => { if (!(e.target as Element).closest('.v2-pad-item, .v2-pad-top, .v2-pad-sec-h, .v2-pad-hid-note, .pn-ctx')) dismiss(); } },
     el('div', { class: 'v2-pad-top' },
       el('div', { class: 'v2-pad-field' },
         sv('svg', { class: 'v2-pad-mag', viewBox: '0 0 24 24', 'aria-hidden': 'true' },
@@ -502,14 +534,30 @@ export function openLaunchpad(): void {
           sv('path', { d: 'M16.1 16.1 21 21' })),
         input,
         el('kbd', { class: 'v2-pad-esc', text: 'esc' })),
-      el('button', { class: 'v2-pad-cancel', type: 'button', text: '취소', 'aria-label': '앱 찾기 닫기', onclick: () => closeLaunchpad() })),
-    body);
+      el('button', { class: 'v2-pad-cancel', type: 'button', text: '취소', 'aria-label': '앱 찾기 닫기', onclick: dismiss })),
+    body) as HTMLElement;
   //  #5820 폰(바로가기 줄이 선 때)은 검색칸에 초점을 주지 않는다 — 주면 키보드가 올라와 바로가기 · 격자를 가린다. 찾으려면 칸을 누르면 된다.
-  document.body.append(padEl as HTMLElement); draw(); if (!hub) input.focus();
+  padEl = pad;
+  document.body.append(pad); draw(); if (!phone && !hub) input.focus();
+  void listSessionApps().then((a) => { if (padEl === pad) { sApps = a; draw(); } });
   document.addEventListener('keydown', padKey);
 }
 function padKey(e: KeyboardEvent): void { if (e.key === 'Escape') closeLaunchpad(); }
-export function closeLaunchpad(): void { if (padEl) { padEl.remove(); padEl = null; } document.removeEventListener('keydown', padKey); }
+export function closeLaunchpad(animate = false): void {
+  closingPad?.remove(); closingPad = null;
+  const pad = padEl;
+  padEl = null;
+  document.removeEventListener('keydown', padKey);
+  if (!pad) return;
+  if (animate !== true || matchMedia('(prefers-reduced-motion: reduce)').matches) { pad.remove(); return; }
+  closingPad = pad;
+  pad.inert = true;
+  pad.classList.add('is-closing');
+  window.setTimeout(() => {
+    pad.remove();
+    if (closingPad === pad) closingPad = null;
+  }, 190);
+}
 
 // ── 앱 프레임 — 중앙에 iframe 하나. 헤더 한 줄(앱 이름 · 새 탭 · 클래식으로) 외엔 크롬이 없다. ──
 //  #1841 — 안의 화면이 프로젝트 탭 문법의 머리(빵부스러기·뷰 탭·툴바)를 스스로 그리는 앱(FRAMELESS)은 이 띠를 안 단다.

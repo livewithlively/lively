@@ -15,7 +15,8 @@
   /* 브랜드 */
   --blue:          #2263EF;   /* 5.12 — 글자·라인용. 채움은 --blue-fill(#2D6BF0) 이 따로 유지한다 */
   --blue-deep:     #1E54CC;
-  --mint:          #16C79A;
+  --brand-mint:    #16C79A;  /* (theme-invariant) 브랜드 키트 기준색 */
+  --mint:          var(--brand-mint);
   --mint-deep:     #0FA37E;
   --mint-bright:   #36E0A8;
   --teal:          #1BAEB0;

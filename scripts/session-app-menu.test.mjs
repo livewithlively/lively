@@ -156,7 +156,8 @@ const pad = await import(join(root, "public/app/lib/pad-hidden.js"));
   ok(/padPlacement\(t\.tid, hidden, !!q\) !== 'hidden'/.test(APPS) && /padPlacement\(t\.tid, hidden, !!q\) === 'hidden'/.test(APPS), "S6-5 격자는 순수 판정(padPlacement)으로 가른다");
   ok(/class: 'v2-pad-sec v2-pad-hid'/.test(APPS) && /text: `뺀 앱 \$\{gone\.length\}`/.test(APPS), "S6-5 뺀 칸은 격자 아래 접힌 「뺀 앱 N」 묶음");
   ok(/'\.v2-pad-item, \.v2-pad-top, \.v2-pad-sec-h, \.v2-pad-hid-note, \.pn-ctx'/.test(APPS), "S6-5 뺀 묶음의 머리·안내·메뉴를 눌러도 앱 찾기가 닫히지 않는다");
-  ok(/node\.addEventListener\('contextmenu', \(e\) => \{ e\.preventDefault\(\); e\.stopPropagation\(\); menu\(e\.clientX, e\.clientY\); \}\);/.test(APPS) && /class: 'v2-pad-more'/.test(APPS), "S6-5 칸의 우클릭과 ⋯ 가 같은 메뉴(빼기/다시 넣기)");
+  // 메뉴 동작은 app-side-foot-phone.test.mjs 의 데스크톱·폰 런타임 검사에서 확인한다.
+  ok(/bindPadTileMenu\(node, menu, phone\)/.test(APPS) && /class: 'v2-pad-more'/.test(APPS), "S6-5 앱 타일에 메뉴와 키보드용 단추를 연결한다");
   const DOCS = read("web/docs-content.ts");
   ok(/「목록에서 빼기」로 격자에서 치웁니다/.test(DOCS) && /「다시 넣기」로 언제든 돌려 둡니다/.test(DOCS), "사용 가이드 「앱」에 빼기·다시 넣기 한 줄");
 }
