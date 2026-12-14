@@ -189,8 +189,8 @@ export const APP_CONTEXT_UNSAFE_TOOLS: ReadonlyMap<string, string> = new Map([
   ["trash_counts", TRASH_WHY],
   ["content_undo", "그 사람의 마지막 웹 변경을 되돌립니다 — 지운 범위 밖 문서도 되살리고 제목을 돌려줍니다"],
   ["my_lively_log", "그 사람이 읽은 지식의 이름 · 제목을 도구 호출 기록에서 곧바로 읽습니다"],
-  ["me_app_gate", "그 사람의 계정 서버 멤버십(앱 문 상태 · 초대 권한)을 계정 서버에 묻습니다 — 처음 설정 화면만 쓰고, 실행 모듈을 부르는 파일(welcome)에 있습니다"],
-  ["me_usage", "그 사람의 계정 사용량과 한도를 계정 서버에 묻습니다 — 설정 창의 사용량 칸만 쓰고, 실행 모듈을 부르는 파일(welcome)에 있습니다"],
+  ["me_app_gate", "그 사람의 계정 서버 멤버십(앱 문 상태 · 초대 권한)을 계정 서버에 묻습니다 — 처음 설정 화면만 씁니다"],
+  ["me_usage", "그 사람의 계정 사용량과 한도를 계정 서버에 묻습니다 — 설정 창의 사용량 칸만 씁니다"],
   //  새 자격 · 실행(격리 재재재검토) — 새 토큰엔 앱이 없고(appId 없음 → 범위 없음), 구성원 이름으로 띄운 실행(위탁 · 브로커)은 그 사람의 토큰으로 읽는다.
   ["org_token_mint_self", NEW_TOKEN_OR_RUN_WHY],
   ["org_token_mint", NEW_TOKEN_OR_RUN_WHY],
@@ -218,7 +218,7 @@ export const APP_CONTEXT_UNSAFE_FAMILIES: ReadonlyArray<{ label: string; match: 
   { label: "리브", match: /^me_liv_/, why: NEW_TOKEN_OR_RUN_WHY },                // 구성원의 도우미 세션(지시와 함께 열기 · 그 세션 · 물음)
   //  #5713 — 세션 요청(옛 리브 물음): 구성원 화면에 입력칸을 띄워 그 사람 금고에 값을 받고, 답을 그 사람의 세션에 말로 넣는다(앱 범위 밖의 쓰기 · 실행).
   { label: "세션 요청", match: /^session_ask_/, why: NEW_TOKEN_OR_RUN_WHY },
-  { label: "첫 분석", match: /^me_welcome_/, why: NEW_TOKEN_OR_RUN_WHY },         // 처음 설정의 분석 세션(구성원 이름으로 띄움 · 그 스트림 · 적용)
+  { label: "처음 설정", match: /^me_welcome_/, why: NEW_TOKEN_OR_RUN_WHY },         // 처음 설정(적용 · 진행 저장 · 조회) — 분석 세션 문은 #6237 에서 걷었다(남은 것도 앱이 부를 까닭이 없다)
 ];
 
 /** 범위를 못 지키는 도구면 거절 까닭, 아니면 null(순수). */

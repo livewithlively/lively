@@ -6,15 +6,10 @@
 //   아무 일도 일어나지 않았다. 여기 셋을 두어 그 세 가지를 전부 실물로 바꾼다.
 //
 //   ① GET  /api/ui/me/welcome          — 실측 조회(내가 올린 자료·종류별 집계·지금 갈래·끝냈는지)
-//   ② POST /api/ui/me/welcome/analyze  — 올린 자료를 **LLM 에게 실제로 보여** 갈래를 제안받는다
-//      GET  /api/ui/me/welcome/analyze/:id — 그 판정을 읽는다(끝났으면 파싱된 갈래 목록)
+//   ② (걷음 #6237 2026-12-15) 올린 자료를 LLM 에게 보여 갈래를 제안받던 문(me_welcome_analyze · _read) —
+//      화면 · 앱 어디에서도 부르지 않았다(2026-12-14 확인). 걷기 전 모습은 git 이력에 있다.
 //   ③ POST /api/ui/me/welcome/progress — **하다 만 자리**를 남긴다(#2207 — 창을 닫아도 그 장면부터 잇게)
 //   ④ POST /api/ui/me/welcome          — 사람이 승인한 것을 **진짜로 반영**(갈래 생성·프로필·완료)
-//
-//  ⚠ LLM 은 이 제품에서 **사람의 AI 구독으로 헤드리스 세션을 띄우는 것**이 유일한 길이다
-//   (박스에 API 키가 없다 — 그게 설계다). 그래서 ②는 위탁·프로젝트 대화와 같은 spawnTaskSession 을 쓰고,
-//   AI 가 아직 안 붙었으면 **실패를 감추지 않고** 그대로 알린다. 화면은 그때 ①의 결정적 집계로
-//   내려앉는다 — 그 숫자도 가짜가 아니라 **그 사람이 방금 올린 파일을 실제로 센 것**이다.
 
 import crypto from "node:crypto";
 import { z } from "zod";
@@ -28,17 +23,6 @@ import type { SetupWelcome } from "../../org/liv/setup-status.js";
 const MAX_DRAWERS = 10;
 /** 집계·목록에 쓰는 자료 표본 상한. */
 const SAMPLE_CAP = 200;
-/** LLM 에게 **보여 줄** 파일 이름 수·길이 상한.
- *  실측(2026-08-26): 이름 200개(21KB)를 그대로 넣었더니 한 번에 $1.22 가 나갔다. 온보딩 한 번에 그 값은 과하다.
- *  갈래를 정하는 데는 이름 120개면 충분하고, 긴 이름은 앞부분만으로도 무엇인지 드러난다. */
-const PROMPT_FILE_CAP = 120;
-const PROMPT_NAME_CAP = 80;
-/** 한 파일에서 LLM 에게 보여 줄 **본문 발췌** 길이. 이름만으로는 «이미지 4개» 같은 답밖에 안 나온다 —
- *  무엇에 대한 파일인지는 첫 몇 줄에 거의 다 있다(제목·머리말·표 머리). 그 이상은 값만 오른다.
- *  ⚠ 발췌를 실을 파일 수는 따로 조인다(PROMPT_BODY_FILES) — 120개 × 400자면 프롬프트가 5만 자가 된다. */
-const PROMPT_BODY_CHARS = 400;
-const PROMPT_BODY_FILES = 40;
-const TURN_ID_RE = /^t[0-9a-f]{16}$/;
 
 /**
  * 자료 kind → 사람이 읽는 이름. source.ts 의 SOURCE_KINDS 와 짝이다.
@@ -103,68 +87,6 @@ export function normalizeProgress(input: Record<string, unknown>, now: string): 
   return { at: now, scene, state: JSON.parse(json) as Record<string, unknown> };
 }
 
-/**
- * LLM 이 돌려준 말에서 갈래 목록을 꺼낸다. **순수** — 파싱 실패는 예외가 아니라 빈 배열이다
- * (온보딩 한복판에서 500 을 띄우느니 결정적 집계로 내려앉는 편이 낫다).
- *
- * 받아들이는 모양: ```json 펜스 안의 배열/객체, 또는 본문에 그냥 박힌 배열.
- */
-export function parseDrawers(text: string): Array<{ name: string; why?: string }> {
-  if (!text) return [];
-  const blocks: string[] = [];
-  const fence = /```(?:json)?\s*([\s\S]*?)```/g;
-  for (let m = fence.exec(text); m; m = fence.exec(text)) blocks.push(m[1]!);
-  blocks.push(text);   // 펜스가 없으면 본문 자체에서 찾는다
-  for (const b of blocks) {
-    const start = b.indexOf("[");
-    const objStart = b.indexOf("{");
-    for (const s of [start, objStart].filter((i) => i >= 0).sort((a, z) => a - z)) {
-      const open = b[s]!, close = open === "[" ? "]" : "}";
-      const end = b.lastIndexOf(close);
-      if (end <= s) continue;
-      let parsed: unknown;
-      try { parsed = JSON.parse(b.slice(s, end + 1)); } catch { continue; }
-      const arr = Array.isArray(parsed) ? parsed
-        : (parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).drawers))
-          ? (parsed as { drawers: unknown[] }).drawers : null;
-      if (!arr) continue;
-      const out: Array<{ name: string; why?: string }> = [];
-      for (const it of arr) {
-        const name = typeof it === "string" ? it
-          : (it && typeof it === "object" ? String((it as Record<string, unknown>).name ?? "") : "");
-        const t = name.trim().slice(0, 60);
-        if (!t || out.some((x) => x.name === t)) continue;
-        const why = it && typeof it === "object" ? String((it as Record<string, unknown>).why ?? "").trim().slice(0, 200) : "";
-        out.push(why ? { name: t, why } : { name: t });
-        if (out.length >= MAX_DRAWERS) break;
-      }
-      if (out.length) return out;
-    }
-  }
-  return [];
-}
-
-/** 턴 진행 JSONL 에서 **마지막 assistant 텍스트**만 뽑는다. 하네스 스트림 모양이 조금씩 달라 넓게 받는다. */
-export function lastAssistantText(chunk: string): string {
-  let out = "";
-  for (const line of chunk.split("\n")) {
-    const t = line.trim();
-    if (!t.startsWith("{")) continue;
-    let j: Record<string, unknown>;
-    try { j = JSON.parse(t) as Record<string, unknown>; } catch { continue; }
-    const msg = (j.message ?? j) as Record<string, unknown>;
-    if (j.type && j.type !== "assistant" && msg.role !== "assistant") continue;
-    const content = msg.content;
-    if (typeof content === "string") { out = content; continue; }
-    if (Array.isArray(content)) {
-      const text = content.filter((c) => c && typeof c === "object" && (c as Record<string, unknown>).type === "text")
-        .map((c) => String((c as Record<string, unknown>).text ?? "")).join("\n").trim();
-      if (text) out = text;
-    }
-  }
-  return out;
-}
-
 /** 올린 자료를 종류·확장자로 **실제로** 센다(순수). LLM 이 없어도 이 숫자는 진짜다. */
 export function tallySources(entries: Array<{ kind?: string | null; title?: string | null }>): Array<{ key: string; name: string; n: number }> {
   const byKind = new Map<string, number>();
@@ -218,61 +140,6 @@ export function repeatedForms(names: string[]): Array<{ skel: string; names: str
     .sort((a, b) => b.names.length - a.names.length || a.skel.localeCompare(b.skel));
 }
 
-/** LLM 에게 줄 지시문. 서버가 만든다 — 화면이 만들면 사람마다 다른 프롬프트가 나간다. */
-/** 분석에 실을 파일 한 건 — 이름과(있으면) 본문 발췌. */
-export interface AnalyzeFile { title: string; excerpt?: string | null }
-
-/** 발췌 한 토막 — 줄바꿈·공백을 접고 길이를 조인다(프롬프트에서 한 줄로 읽히게). */
-export function squeezeExcerpt(body: string | null | undefined, cap = PROMPT_BODY_CHARS): string {
-  const t = String(body ?? "")
-    // 로컬 자료의 '읽을 수 없는 파일' 스텁은 내용이 아니다 — 실으면 LLM 이 그 문구를 주제로 착각한다.
-    .replace(/^\s*>\s.*$/gm, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!t) return "";
-  return t.length > cap ? t.slice(0, cap) + "…" : t;
-}
-
-export function analyzePrompt(files: Array<string | AnalyzeFile>, job: string | null, work?: string | null): string {
-  const rows: AnalyzeFile[] = files.map((f) => (typeof f === "string" ? { title: f } : f));
-  const shown = rows.slice(0, PROMPT_FILE_CAP);
-  const cut = (t: string): string => (t.length > PROMPT_NAME_CAP ? t.slice(0, PROMPT_NAME_CAP) + "…" : t);
-  // 발췌는 앞쪽 N건에만 싣는다 — 전부 실으면 프롬프트가 수만 자가 되고 값이 그만큼 오른다.
-  let withBody = 0;
-  const lines = shown.map((f) => {
-    const ex = withBody < PROMPT_BODY_FILES ? squeezeExcerpt(f.excerpt) : "";
-    if (ex) withBody++;
-    return ex ? `- ${cut(f.title)}\n    · 내용: ${ex}` : `- ${cut(f.title)}`;
-  });
-  return [
-    "이 사람이 방금 라이블리에 올린 자료입니다. 이 사람의 **자료함 서랍**을 정해 주세요.",
-    "서랍은 나중에 이 워크스페이스의 **위키 분류**가 됩니다 — 앞으로 쌓일 자료도 그 서랍으로 들어갑니다.",
-    job ? `이 사람이 하는 일: ${job}` : "",
-    work ? `이 사람이 일하는 방식: ${work}` : "",
-    "",
-    "규칙",
-    `- 서랍은 3~${MAX_DRAWERS}개.`,
-    "- **파일 이름이 아니라 내용으로 가릅니다.** 아래 「내용」 줄이 있으면 그것이 판단의 주된 근거입니다.",
-    "  이름이 'image-1.png' 처럼 아무 뜻이 없어도 내용이 회의 기록이면 그 서랍으로 넣습니다.",
-    "- 확장자·형식은 서랍이 아닙니다. '이미지'·'PDF'·'문서' 같은 이름을 쓰지 마세요 — 그건 무엇에 대한 것인지 말해 주지 않습니다.",
-    "- 출처도 서랍이 아닙니다. '슬랙'·'메일' 같은 이름을 쓰지 마세요 — 어디서 왔는지는 자료마다 이미 기록됩니다.",
-    "- 위에 적힌 **하는 일**에 맞춰 가릅니다. 같은 자료도 마케터와 개발자에게는 다른 서랍이 맞습니다.",
-    "- 이름은 한국어 명사구로 짧게(예: 회의록, 월간 보고, 계약·견적).",
-    "- 실제로 보이는 것만 근거로 삼습니다. 없는 종류를 지어내지 마세요.",
-    `- 어디에도 안 들어가는 것을 담을 서랍(예: ${OTHER_DRAWER})은 만들지 않습니다 — 그런 자료는 따로 받아 내용에 맞는 분류로 보냅니다.`,
-    "",
-    "답은 **JSON 배열 하나만** 코드펜스에 담아 주세요. 설명은 펜스 밖에 적으세요.",
-    "why 에는 **무엇을 보고 그렇게 판단했는지**를 한 줄로 적습니다(파일 이름이 아니라 내용의 근거).",
-    '```json',
-    '[{"name":"회의록","why":"주간 정기회의 논의와 결정이 적힌 자료 12건"}]',
-    '```',
-    "",
-    "자료:",
-    ...lines,
-    rows.length > PROMPT_FILE_CAP ? `(그 밖에 ${rows.length - PROMPT_FILE_CAP}건 더 있습니다)` : "",
-  ].filter(Boolean).join("\n");
-}
-
 export const welcomeCapabilities: Capability[] = [
   // ── ① 실측 조회 ──────────────────────────────────────────────────────────
   restRead("me_welcome_get", "처음 설정 현황",
@@ -295,120 +162,6 @@ export const welcomeCapabilities: Capability[] = [
       if (!userId) throw new HttpError(401, "인증이 필요합니다");
       const { getLivProfile } = await import("../../org/store.js");
       return { setup: await welcomeSetup(userId, (await getLivProfile(userId)).welcome ?? null) };
-    }),
-
-  // ── ② LLM 분석 ───────────────────────────────────────────────────────────
-  restRead("me_welcome_analyze", "올린 자료를 AI 가 본다",
-    "방금 올린 자료의 **파일 목록을 실제로 AI 에게 보여** 자료함 서랍을 제안받는다. 리브 턴과 같은 길로 " +
-    "헤드리스 세션이 돌고, 진행은 me_welcome_analyze_read 로 읽는다. " +
-    "⚠ 이 제품의 LLM 은 **그 사람 본인 AI 구독**으로 돈다 — 아직 AI 를 안 이었으면 여기서 실패한다(감추지 않는다).",
-    [{ method: "POST", paths: ["/api/ui/me/welcome/analyze"], parse: (req) => req.body ?? {} }],
-    async (input: Record<string, unknown>, user: LivelyUser) => {
-      const userId = user?.userId;
-      if (!userId) throw new HttpError(401, "인증이 필요합니다");
-      const { listSources, getSource } = await import("../../v6/source-store.js");
-      //  ⚠ 뷰어는 **이 사람**이다(2026-09-12). null(특권)로 부르면 이 사람에게 안 보이는 남의 자료까지 AI 에게 넘어간다.
-      const rows = await listSources({ limit: SAMPLE_CAP, offset: 0 }, userId).catch(() => [] as Array<Record<string, unknown>>);
-      const listed = (rows as Array<{ id?: number; title?: string | null }>)
-        .map((r) => ({ id: Number(r.id ?? 0), title: String(r.title ?? "") }))
-        .filter((r) => r.title);
-      if (!listed.length) throw new HttpError(400, "아직 올라온 자료가 없습니다 — 파일을 먼저 올려 주세요");
-
-      // ── 본문 발췌 ── 이름만 보내면 «이미지 4개» 같은 답밖에 안 나온다(원준님 실측 2026-08-27).
-      //  목록 조회(listSources)는 body_md 를 주지 않으므로(목록용 SELECT) 앞쪽 N건만 따로 읽는다.
-      //  ⚠ 하나 실패해도 분석은 돈다 — 발췌는 있으면 좋은 것이지 없으면 못 하는 것이 아니다.
-      const files: AnalyzeFile[] = [];
-      for (const r of listed) {
-        const need = files.filter((f) => f.excerpt).length < PROMPT_BODY_FILES;
-        if (!need || !r.id) { files.push({ title: r.title }); continue; }
-        const full = await getSource(r.id, null).catch(() => null);
-        files.push({ title: r.title, excerpt: squeezeExcerpt((full as { body_md?: string } | null)?.body_md) });
-      }
-
-      const job = input.job == null ? null : String(input.job).trim().slice(0, 200) || null;
-      // 하는 일(무대·직무)은 리브 프로필에 이미 있다 — 같은 답을 화면이 또 보내게 하지 않는다.
-      const work = await (async () => {
-        try {
-          const { getLivProfile } = await import("../../org/store.js");
-          const liv = await getLivProfile(userId);
-          return String(liv?.work?.asis ?? "").trim() || null;
-        } catch { return null; }
-      })();
-      const turnId = `t${crypto.randomBytes(8).toString("hex")}`;
-      const { spawnTaskSession } = await import("../../node/tasks.js");
-      const { livTurnArgs } = await import("../../org/delivery/liv-turn.js");
-
-      // ── 어느 AI 로 도나 ── 이 사람이 **실제로 로그인한** 하네스로 돈다. 크론·위탁과 같은 함수를 쓴다.
-      //  ⚠ `harness: "claude"` 로 박으면 안 된다: codex 로만 로그인한 사람의 잡이 전부 자격 없는 `claude -p`
-      //   로 떠서 무출력 hang → stall 종결이 된 사고가 이미 있다(#1884 가 고친 그 자리).
-      const { memberLoggedInHarnessesAny } = await import("../../terminal/profiles.js");
-      const { HEADLESS_KEYS } = await import("../../node/headless-harness.js");
-      const { resolveHeadlessHarness } = await import("../../node/headless-harness.js");
-      const loggedIn = (await memberLoggedInHarnessesAny(userId).catch(() => [] as string[]))
-        .filter((k) => HEADLESS_KEYS.includes(k));
-
-      // ── 자격 리스(보조) ── 프로필 로그인이 주 경로이고, 이건 그게 없는 자리를 위한 것이다.
-      //  위탁과 **같은 함수**를 쓴다(leaseEnvFor): owner 키(`member:<id>`)·active 검사·fail-closed 가 그 안에 있고,
-      //  손으로 다시 짜면 그중 하나를 빠뜨려도 아무 오류가 안 난다 — 리스가 조용히 안 붙을 뿐이다(#1289).
-      const { leaseEnvFor } = await import("../../node/task-scheduler.js");
-      const env = await leaseEnvFor({ requester: userId, harness: "claude" }).catch(() => undefined);
-
-      // ⚠ 자격이 **아무 것도** 없으면 미리 막는다. 격리 컨테이너엔 공유 ~/.claude 폴백이 없어(#1014) 자격 없이
-      //  띄우면 fast-fail 이 아니라 **hang** 한다 — 사람은 도는 줄 알고 기다리다 5분 뒤 무출력 사망을 본다(#1101).
-      //  단 조건은 '로그인도 없고 리스도 없을 때' 다: 웹 터미널에서 이미 로그인한 사람을 막으면 안 된다.
-      if (!loggedIn.length && !env) {
-        throw new HttpError(402, "AI 를 아직 잇지 않으셨어요 — 분석은 본인 AI 구독으로 돕니다. 터미널에서 한 번 로그인해 주세요");
-      }
-      const harness = loggedIn.length ? await resolveHeadlessHarness(userId).catch(() => "claude") : "claude";
-
-      try {
-        await spawnTaskSession({
-          user, taskId: turnId, rootKey: "personal", subpath: "liv",
-          prompt: analyzePrompt(files, job, work), harness,
-          // 온보딩 분석은 **한 번 묻고 끝**이다 — 이어가는 대화가 아니라 새 세션으로 띄운다.
-          //  ⚠ livTurnArgs 는 claude 플래그다(--disallowedTools·--include-partial-messages·--session-id).
-          //   다른 하네스에 실으면 인자가 안 먹거나 기동이 깨진다 — 실측하지 않은 플래그를 추측해 넣지 않는다.
-          extraFlags: harness === "claude" ? livTurnArgs({ sessionId: crypto.randomUUID(), resume: false }) : [],
-          bypassPermissions: false,   // ⚠ 리브와 같은 안전선. 승인 우회는 여기서도 쓰지 않는다.
-          env,
-        });
-      } catch (e) {
-        throw new HttpError(503, `AI 분석을 시작하지 못했습니다 — ${(e as Error).message}`);
-      }
-      return { turn_id: turnId, files: files.length, harness };
-    }, false, {
-      job: z.string().optional().describe("이 사람이 하는 일(있으면 갈래 제안이 그 일에 맞춰진다)"),
-    }),
-
-  restRead("me_welcome_analyze_read", "AI 판정 읽기",
-    "분석 턴의 진행을 읽는다. 끝났으면 파싱된 갈래 목록(drawers)을 함께 준다. " +
-    "AI 가 형식을 안 지켰거나 실패했으면 drawers 는 비고, 화면은 조회로 센 집계로 내려앉는다.",
-    [{ method: "GET", paths: ["/api/ui/me/welcome/analyze/:id"], parse: (req) => ({
-      id: String(req.params?.id ?? ""), from: req.query?.from ? Number(req.query.from) : 0,
-    }) }],
-    async (input: { id: string; from: number }, user: LivelyUser) => {
-      if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
-      if (!TURN_ID_RE.test(input.id)) throw new HttpError(400, "턴 id 형식이 아닙니다");
-      const path = await import("node:path");
-      const { resolveRootPath, ensureMemberOsUser } = await import("../../terminal/profiles.js");
-      const osUser = await ensureMemberOsUser(user).catch(() => null);
-      const { abs } = await resolveRootPath(user, "personal", "liv", osUser ?? null);
-      const dir = path.join(abs, ".lively-task", input.id);
-      const { tailTask } = await import("../../node/tasks.js");
-      const from = Number.isFinite(input.from) && input.from >= 0 ? Math.floor(input.from) : 0;
-      const t = await tailTask(dir, from, osUser) as { chunk?: string; done?: boolean; exit?: number | null; next?: number };
-      // ⚠ 판정은 **스트림 전체**에서 읽는다. 화면은 진행을 이어 읽느라 from 을 앞으로 밀어서,
-      //  끝났을 때의 조각에는 정작 답이 안 들어 있다(실측 2026-08-26: AI 는 제대로 답했는데
-      //  화면은 "판정을 읽지 못했다"로 떨어졌다 — 우리 읽기 쪽 결함이었다).
-      //  done 일 때 한 번 더 처음부터 읽는 비용은 턴 하나 분량이라 무시할 만하다.
-      if (!t.done) return { ...t, drawers: [] };
-      const full = from > 0
-        ? await tailTask(dir, 0, osUser) as { chunk?: string }
-        : t;
-      return { ...t, drawers: parseDrawers(lastAssistantText(String(full.chunk ?? ""))) };
-    }, false, {
-      id: z.string().describe("me_welcome_analyze 가 준 턴 id"),
-      from: z.number().optional().describe("이어 읽기 시작할 바이트 오프셋(기본 0)"),
     }),
 
   // ── ③ 하다 만 자리 저장(#2207) ─────────────────────────────────────────────

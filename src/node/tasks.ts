@@ -531,7 +531,7 @@ export async function spawnTaskSession(input: RunTaskInput): Promise<RunTaskResu
 
 async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskResult> {
   // 루트 축 — 위탁(delegate)은 **공유 루트**다: 결과물이 남고 팀이 본다.
-  //  처음 설정 분석(me_welcome_analyze)만 **개인 루트**(<개인 루트>/liv)다 — 그 사람이 올린 자료를 그 사람 몫으로 읽는 한 번짜리 턴이다.
+  //  **개인 루트**(<개인 루트>/liv)는 처음 설정 분석(me_welcome_analyze — #6237 에서 걷었다)이 쓰던 자리다. 받는 값으로는 남겨 둔다.
   //  (홈 리브의 대화 턴도 여기였다 — #4032 에서 진짜 세션(org/liv/session.ts)으로 옮겼다. 이 함수의 tmux 는 게이트웨이가 도는
   //   기계의 것이라, 세션을 노드의 세션 컨테이너에 띄우는 매니지드에서는 판이 뜨지 않는다.)
   //  그 외 값은 계속 막는다 — 임의 루트를 여는 순간 이 함수가 범용 실행기가 된다.
