@@ -192,7 +192,7 @@ function wireSound(root: HTMLElement): () => void {
     if (c.contains('nx-klbl')) return 'chime';
     if (c.contains('sg-fnote')) return 'note';
     if (c.contains('nx-a-slide')) return 'whoosh';
-    if (c.contains('nx-a-drop')) return 'drop';
+    if (c.contains('nx-a-drop') || c.contains('nx-meh-tag')) return 'drop';   // 꼬리표(뻔한 말 …)는 내려앉는 소리
     if (c.contains('sg-i-pop')) return 'pop';
     if (c.contains('sg-i-rise')) return 'tick';
     return null;

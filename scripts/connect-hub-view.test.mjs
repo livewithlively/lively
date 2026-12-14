@@ -644,6 +644,26 @@ t("DR5 ★ 허용을 마치고 돌아왔나 — 중계 결과 표지(성공 · �
     assert.equal(f(u), null, `★ 아직 허용 전인 화면을 «돌아왔다» 로 읽는다: ${u}`);
   }
 });
+t("DR9 ★ 슬랙은 로그인 화면부터 — 허용 주소를 바로 열면 «워크스페이스의 Slack URL» 화면이 뜬다(#6205 원준 2026-12-14)", () => {
+  const f = need().directOpenUrl;
+  const auth = "https://slack.com/oauth/v2/authorize?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fapp.lvly.io%2Foauth%2Fslack%2Fcallback&state=abc";
+  const o = new URL(f("slack", auth));
+  assert.equal(o.origin + o.pathname, "https://slack.com/signin", `★ 슬랙인데 로그인 화면이 아니라 다른 곳을 연다: ${o}`);
+  assert.equal(o.searchParams.get("redir"), "/oauth/v2/authorize?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fapp.lvly.io%2Foauth%2Fslack%2Fcallback&state=abc", "로그인 뒤 허용 화면으로 돌아갈 길(redir)이 허용 주소와 다르다");
+  //  다른 앱 · 슬랙이 아닌 호스트 · 깨진 주소는 그대로(남의 주소를 슬랙 로그인으로 감싸지 않는다)
+  for (const [app, u] of [["notion", "https://api.notion.com/v1/oauth/authorize?x=1"], ["google", "https://accounts.google.com/o/oauth2/v2/auth?x=1"], ["slack", "https://evil.example/oauth?x=1"], ["slack", "not a url"]]) {
+    assert.equal(f(app, u), u, `${app} · ${u} 를 바꿔 연다`);
+  }
+});
+t("DR10 로그인을 먼저 연 칸 — 슬랙 앱 화면(app.slack.com/client)에 서면 «로그인은 끝났다» 로 읽어 허용 주소로 보낸다 · 로그인 · 허용 화면은 아니다", () => {
+  const f = need().directSignedIn;
+  assert.equal(f("slack", "https://app.slack.com/client/T0123/C0456"), true);
+  assert.equal(f("slack", "https://app.slack.com/client"), true);
+  for (const u of ["https://slack.com/signin#/signin", "https://slack.com/signin?redir=%2Foauth", "https://slack.com/workspace-signin", "https://slack.com/oauth/v2/authorize?x=1", "https://app.slack.com/", "https://app.slack.com.evil.example/client", "about:blank", ""]) {
+    assert.equal(f("slack", u), false, `★ 로그인 · 허용 전인 화면을 «로그인 끝» 으로 읽는다: ${u}`);
+  }
+  assert.equal(f("notion", "https://app.slack.com/client/T1"), false, "슬랙이 아닌 칸에서 슬랙 주소를 본다");
+});
 t("DR6 ★ 바로 연결 칸의 끝 — 연결만 되면 끝(범위를 정할 AI 가 없다 — halfOk)", () => {
   const it = { key: "app:outlook", kind: "app", label: "Outlook", icon: "outlook", way: "direct" };
   const half = [{ key: "app:outlook", tone: "half", linked: true }];

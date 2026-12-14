@@ -82,13 +82,13 @@ export const IT_CARD = `<section class="sg-card" data-sg="card" role="dialog" ar
             <div class="sg-chat-h"><svg class="sg-ic"><use href="#it-i-chat"/></svg>새 대화<span class="nx-chat-ai"><svg><use href="#it-ai-codex"/></svg>ChatGPT</span></div>
             <div class="sg-chat-b">
               <div class="sg-msg sg-me sg-i-rise" style="--d:0.45s">이번 분기 매출 어떻게 늘리지?</div>
-              <div class="sg-msg sg-ai sg-i-rise" style="--d:1.05s">매출을 늘리려면 다음을 고려해 보세요.
-                <ol class="nx-gen"><li class="sg-i-rise" style="--d:1.4s">고객 만족도를 높여 재구매를 늘리세요</li><li class="sg-i-rise" style="--d:1.6s">마케팅 채널을 다양화하세요</li><li class="sg-i-rise" style="--d:1.8s">불필요한 비용을 줄이세요</li></ol>
+              <div class="sg-msg sg-ai sg-i-rise nx-meh-msg" style="--d:1.05s">매출을 늘리려면 다음을 고려해 보세요.
+                <ol class="nx-gen"><li class="sg-i-rise" style="--d:1.4s"><span class="nx-meh" style="--s:2.3s">고객 만족도를 높여 재구매를 늘리세요</span><em class="nx-meh-tag sg-i-pop" style="--d:2.55s">뻔한 말</em></li><li class="sg-i-rise" style="--d:1.6s"><span class="nx-meh" style="--s:2.75s">마케팅 채널을 다양화하세요</span><em class="nx-meh-tag sg-i-pop" style="--d:3s">어디에나 하는 말</em></li><li class="sg-i-rise" style="--d:1.8s"><span class="nx-meh" style="--s:3.2s">불필요한 비용을 줄이세요</span><em class="nx-meh-tag sg-i-pop" style="--d:3.45s">우리 회사 얘기 없음</em></li></ol>
               </div>
             </div>
           </div>
         </div>
-        <div class="sg-p" style="--x:50%;--y:91%"><span class="sg-fnote sg-i-pop" style="--d:2.4s">틀린 말은 아닌데, 쓸 데가 없어요</span></div>
+        <div class="sg-p" style="--x:50%;--y:91%"><span class="sg-fnote sg-i-pop" style="--d:4.3s">틀린 말은 아닌데, 쓸 데가 없어요</span></div>
       </div>
       <div class="sg-scene" data-sg="s2" hidden>
         <div class="sg-p" style="--x:50%;--y:50%">

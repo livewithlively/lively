@@ -446,6 +446,23 @@ async function PAGE_MAIN() {
     const c = { plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), end: vis(".cnh-plan-end"), start: D.start.length, session: D.session.length };
     srv = base(); return { a, b, c };
   });
+  //  (#6205 원준 2026-12-14 «슬랙 아이디 · 비번 로그인 먼저 하기로 하지 않았냐») 바로 연결의 슬랙 — 허용 주소(slack.com)를 바로 열면
+  //   «워크스페이스의 Slack URL» 화면이 뜬다. 로그인 화면(+ 돌아갈 곳)을 먼저 열고, 슬랙 앱으로 빠지면 허용 주소로 다시 싣는다.
+  await step("s33", async () => {
+    const D = mkDriveP(); srv = base();
+    const AUTH = "https://slack.com/oauth/v2/authorize?client_id=1.2&state=s";
+    srv.authz = { slack: { ok: true, authorization_url: AUTH } };
+    await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const a = { pages: D.page.map((x) => x.key + "|" + x.url), who: q(".cnh-now")?.dataset.who ?? null };
+    D.pnav("https://slack.com/signin#/signin"); await sleep(60);
+    const b = { pages: D.page.length, pDestroy: D.pDestroy };
+    D.pnav("https://app.slack.com/client/T01/C02"); await sleep(80);
+    const c = { pages: D.page.map((x) => x.url), pDestroy: D.pDestroy };
+    D.pnav("https://app.slack.com/client/T01/C03"); await sleep(60);
+    const d = { pages: D.page.length };
+    srv = base(); return { a, b, c, d, AUTH };
+  });
   await step("s12", async () => {
     const D = mkDriveP(); srv = base(); srv.claude = false; srv.apps = [...srv.apps, APP("figma", "피그마", "connect")];
     await mount("normal", { drive: D });
@@ -938,6 +955,15 @@ t("S10 ★ 알리미(지금 상태) — 마지막 말 하나를 보이고 · 말
   assert.equal(r.shown.trouble, true, "대화로 가는 [AI에게 물어보기] 가 없다 — 답할 길이 사라졌다");
   assert.doesNotMatch(r.shown.sheetText, /도우미/, `창에 «도우미» 가 남았다: ${r.shown.sheetText}`);
   assert.match(r.qbar || "", /슬랙 · 확인이 필요해요/, `접은 띠가 사람 차례를 안 말한다: ${r.qbar}`);
+});
+t("S33 ★ 바로 연결의 슬랙은 로그인 화면부터(돌아갈 곳 = 허용 주소) · 로그인 화면에서는 그대로 · 슬랙 앱으로 빠지면 허용 주소로 한 번 다시 싣는다", () => {
+  const r = got("s33");
+  assert.deepEqual(r.a.pages, ["connect-direct|https://slack.com/signin?redir=" + encodeURIComponent("/oauth/v2/authorize?client_id=1.2&state=s")], "★ 슬랙 허용 주소를 바로 열었다(«워크스페이스의 Slack URL» 화면이 뜬다)");
+  assert.equal(r.a.who, "me");
+  assert.deepEqual(r.b, { pages: 1, pDestroy: 0 }, "로그인 화면 안에서 움직였는데 칸을 다시 세웠다");
+  assert.deepEqual(r.c.pages, [r.a.pages[0].slice("connect-direct|".length), r.AUTH], "★ 로그인 뒤 슬랙 앱으로 빠졌는데 허용 화면으로 보내지 않았다");
+  assert.equal(r.c.pDestroy, 1);
+  assert.deepEqual(r.d, { pages: 2 }, "허용 주소로 연 칸에서 또 바꿔 싣는다(돌고 돈다)");
 });
 t("S31 ★ 창은 누르자마자 선다 — 세션이 서기 전엔 «슬랙 여는 중이에요 · AI가 준비하고 있어요» · 서면 브라우저 · 접으면 접힌 채 · 실패면 창을 걷는다", () => {
   const r = got("s31");

@@ -34,14 +34,14 @@
 //   D7  ★ 다리가 «넘겨받지 않음» → 스스로 서버 로그인으로(시작 1번)
 //   D8  appLogin 이 없는 서버 · aiLogin 이 없는 앱 → 종전 길(서버 시작 · 다리 0번)
 //   D9  Claude 는 앱 안에서도 종전 길
-//   D10 진행 알림 — 설치 걸음의 글이 1번 걸음에 · 브라우저를 띄운 뒤 잠깐 지나면 [브라우저 다시 열기] → 다리 다시 열기 1번
+//   D10 진행 알림 — 설치는 막대 하나 · 알림이 없어도 조금씩 찬다(#6205) · 브라우저를 띄운 뒤 잠깐 지나면 [브라우저 다시 열기] → 다리 다시 열기 1번
 //   D11 자료 정리용이 필요 없는 서버 → 다리 {codex, login} 1번 · «두 번» 말 없음
 //   D12 ★ [다시 시도] 로 밀린 앞 로그인의 늦은 답(실패 사유)은 칸에 칠하지 않는다
 //   D14 도는 중의 [다시 시도] 는 앱에 취소를 먼저 보내고 새 로그인을 부른다(앞 브라우저 탭에서 끝낸 결과가 버려지지 않게)
 //  (#6173 윈도우 피드백 2026-12-13)
 //   O5  ★ 처음 설정 — [연결] 뒤에도 AI 걸음에 머문다(파일로 넘어가지 않는다) · 말풍선이 진행(준비 · 설치 % · 브라우저 로그인 1/2)을 말하고 단추는 [다음으로]
 //   O6  ★ 로그인이 사람을 기다리는데 앱으로 돌아오면(창 focus) 그 AI 줄만 밝고 로그인 걸음에 고리 · 다음 로그인 준비로 넘어가면 걷힌다 · 줄 밖을 누르면 걷힌다
-//   O7  ★ 둘째 로그인(2/2) — «열어 둔 창으로 돌아가 한 번 더» 빨간 한 줄이 단추 위에 하나만(검은 같은 말 0) · 걸음 제목 크기
+//   O7  ★ 둘째 로그인(2/2) — «열어 둔 창으로 돌아가 한 번 더» 안내 판 하나(#6205 빨간 띠 아님)가 단추 위에 하나만(검은 같은 말 0) · 걸음 제목 크기
 //   O8  ★ 연결이 끝나면 저절로 2 파일로 · [다음으로] 를 누르면 «연결은 뒤에서 계속돼요» 를 말하며 넘어간다
 //  크롬이 없는 면에서는 화면 행(D)을 건너뛴다 — 순수 행은 늘 돈다.
 import assert from "node:assert/strict";
@@ -328,9 +328,10 @@ if (!chrome) {
         //  (#6173) 로그인 걸음(2번)의 검은 기다리는 말 — 둘째 로그인에서는 빨간 한 줄만 남아야 한다.
         loginWait: g && shown(g.querySelector('.ob-gs[data-step="2"] .ob-gs-wait:not(.ob-gs-twice)')) ? g.querySelector('.ob-gs[data-step="2"] .ob-gs-wait:not(.ob-gs-twice)').textContent.trim() : null,
         //  설치 막대(#6065) — 설치 도구의 걸음 글 · 글줄은 비추지 않고 막대 하나만
-        inst: g && shown(g.querySelector(".ob-gs-inst")) ? { t: g.querySelector(".ob-gs-inst-t").textContent.trim(), w: g.querySelector(".ob-gs-bar i").style.width } : null,
+        inst: g && shown(g.querySelector(".ob-gs-inst")) ? { t: g.querySelector(".ob-gs-inst-t > span").textContent.trim(), p: (g.querySelector(".ob-gs-inst-p") || {}).textContent || "", w: g.querySelector(".ob-gs-bar i").style.width } : null,
         //  허용을 두 번 요청한다는 말 · 끝나지 않은 사유 — 글과 보이는 모습(색 · 크기).
-        twice: shown(g && g.querySelector(".ob-gs-twice")) ? { text: g.querySelector(".ob-gs-twice").textContent.trim(), color: getComputedStyle(g.querySelector(".ob-gs-twice")).color } : null,
+        twice: shown(g && g.querySelector(".ob-gs-twice")) ? (() => { const x = g.querySelector(".ob-gs-twice"), cs = getComputedStyle(x);
+          return { text: x.textContent.trim(), color: cs.color, bg: cs.backgroundColor, bl: cs.borderLeftWidth, br: cs.borderRightWidth, icon: !!x.querySelector(".ob-gs-note-i svg") }; })() : null,
         fail: shown(g && g.querySelector(".ob-gs-fail")) ? { text: g.querySelector(".ob-gs-fail").textContent.trim(), color: getComputedStyle(g.querySelector(".ob-gs-fail")).color, size: getComputedStyle(g.querySelector(".ob-gs-fail")).fontSize, inFoot: !!g.querySelector(".aiacct-foot .ob-gs-fail") } : null,
         stepSize: g && g.querySelector(".ob-gs-t") ? getComputedStyle(g.querySelector(".ob-gs-t")).fontSize : null,
         connected: !!(it && it.querySelector(".ob-ai-ok")),
@@ -444,6 +445,8 @@ if (!chrome) {
       if (br.progress) br.progress({ step: "notice", text: "PATH 에 추가했습니다" });
       await sleep(60);
       const installing = view(gpt());
+      await sleep(3000);
+      const crept = view(gpt());   // (#6205) 새 알림 없이 3초 — 막대가 서 있지 않고 조금 더 찬다
       if (br.progress) br.progress({ step: "install:codex", text: "Codex 설치 — 완료" });
       await sleep(60);
       const installed = view(gpt());
@@ -453,7 +456,7 @@ if (!chrome) {
       await sleep(4300);
       const waited = view(gpt());
       await press(gpt(), ".ob-gs-reopen");
-      return { start, installing, installed, opening, waited, after: view(gpt()), subscribed: !!br.progress };
+      return { start, installing, crept, installed, opening, waited, after: view(gpt()), subscribed: !!br.progress };
     });
 
     /* D11 — 자료 정리용이 필요 없는 서버 */
@@ -535,6 +538,12 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
   const ok = (k) => { assert.ok(R[k] && !R[k].threw, `${k} 단계가 죽었다: ${R[k] && R[k].threw}`); return R[k]; };
   const GUILLEMET = /[«»]/;
   const RED = "rgb(229, 72, 77)";   // --danger(#E5484D) — 밝은 테마에서 계산된 값
+  //  (#6205 원준 2026-12-14 «빨간 줄 카드 · 노란 박스 디자인 너무 짜침») 걸음 안의 안내는 빨간 글 · 왼쪽 색 띠 없이 아이콘 줄이다.
+  const notRedLine = (tw, what) => {
+    assert.notEqual(tw.color, RED, `${what}: 아직 빨간 글이다`);
+    assert.equal(tw.icon, true, `${what}: 아이콘이 없다`);
+    assert.equal(tw.bl, tw.br, `${what}: 왼쪽에만 색 띠가 있다(${tw.bl} / ${tw.br})`);
+  };
   const HL = { harness: "codex", purpose: "headless" }, LG = { harness: "codex", purpose: "login" };
 
   await t("D1 ★ 앱 + appLogin → [연결] → 3걸음 안내(설치 · 브라우저 로그인 1/2 · 허용) · 다리 {codex, headless} 1번 · 서버 로그인 시작 0번 · 코드 칸 없음", () => {
@@ -547,7 +556,8 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.toCode, true, "[코드로 로그인] 이 없다");
     //  (#6173) «첫 로그인을 마치면 저희가 한 번 더 띄워 드린다» 가 느껴지게.
     assert.equal(d.twice && d.twice.text, "로그인은 두 번이에요. 첫 로그인을 마치면 저희가 브라우저에 로그인 창을 한 번 더 띄워 드려요.", `로그인을 두 번 한다는 말이 다르다: ${JSON.stringify(d.twice)}`);
-    assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
+    notRedLine(d.twice, "로그인 두 번 안내(1/2)");
+    assert.equal(d.twice.bg, "rgba(0, 0, 0, 0)", `1/2 안내가 상자로 섰다: ${d.twice.bg}`);
     assert.doesNotMatch(d.text, GUILLEMET, `안내에 겹화살괄호: ${d.text}`);
     assert.equal(d.stage, "ai"); assert.equal(d.connected, false);
   });
@@ -560,7 +570,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.panel, true);
     //  (#6173) 둘째 탭은 이미 브라우저에 열려 있다 — «거기로 돌아가 한 번 더» · 검은 같은 말은 걷는다(위 검정 · 아래 빨강 두 줄이었다).
     assert.equal(d.twice && d.twice.text, "브라우저에 로그인 창을 하나 더 열어 두었어요. 브라우저로 돌아가 같은 ChatGPT 계정으로 한 번 더 로그인해 주세요.", `둘째 로그인의 말이 다르다: ${JSON.stringify(d.twice)}`);
-    assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
+    notRedLine(d.twice, "둘째 로그인(2/2)");
     assert.equal(d.loginWait, null, `둘째 로그인에 검은 기다리는 말이 남았다: ${d.loginWait}`);
     assert.deepEqual(d.steps, ["이 컴퓨터에 설치", "브라우저에서 ChatGPT 로그인 (2/2)", "권한 허용"]);
   });
@@ -640,8 +650,12 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     //  #6065 — 설치 도구의 글(걸음 이름 · 글줄 · 알림)은 화면에 나오지 않는다. «설치하는 중» 막대 하나가 걸음이 끝날 때마다 찬다.
     assert.equal(d.installing.wait, null, `설치 글이 보인다: ${d.installing.wait}`);
     assert.ok(d.installing.inst && d.installing.inst.t === "설치하는 중", JSON.stringify(d.installing.inst));
+    assert.match(d.installing.inst.p, /^\d+%$/, `막대 옆에 % 가 없다: ${d.installing.inst.p}`);
+    //  (#6205 원준 «설치 중 막대가 가만히 멈춰 있다») 새 알림이 없어도 막대가 조금씩 찬다 — 다음 눈금은 넘지 않는다.
+    assert.ok(parseFloat(d.crept.inst.w) > parseFloat(d.installing.inst.w), `★ 알림이 없는 동안 막대가 서 있다: ${d.installing.inst.w} → ${d.crept.inst.w}`);
+    assert.ok(parseFloat(d.crept.inst.w) < parseFloat(d.installed.inst.w), `기어가다 다음 눈금을 넘었다: ${d.crept.inst.w} ≥ ${d.installed.inst.w}`);
     assert.ok(!/npm|PATH|Codex 설치/.test(d.installing.text), d.installing.text);
-    assert.ok(parseInt(d.installed.inst.w) > parseInt(d.installing.inst.w), `막대가 차지 않는다: ${d.installing.inst.w} → ${d.installed.inst.w}`);
+    assert.ok(parseFloat(d.installed.inst.w) > parseFloat(d.installing.inst.w), `막대가 차지 않는다: ${d.installing.inst.w} → ${d.installed.inst.w}`);
     assert.equal(d.opening.inst, null, "브라우저를 띄웠는데 설치 막대가 남았다");
     assert.equal(d.installing.reopen, false);
     assert.equal(d.opening.reopen, false, "띄우자마자 다시 열기를 준다");
@@ -691,12 +705,13 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.out.on, false, "줄 밖을 눌러도 밝힘이 안 걷힌다");
     assert.equal(d.out.root, false);
   });
-  await t("O7 ★ 둘째 로그인(2/2) — 빨간 한 줄이 단추 위에 하나만 · 걸음 제목 크기 · 말풍선은 «돌아가 한 번 더»", () => {
+  await t("O7 ★ 둘째 로그인(2/2) — 안내 판 하나가 단추 위에 하나만(빨간 띠 아님) · 걸음 제목 크기 · 말풍선은 «돌아가 한 번 더»", () => {
     const d = ok("o5").waitingAt;
     assert.equal(d.said, 1, `★ «한 번 더 로그인해 주세요» 가 ${d.said}번 보인다(위 검정 · 아래 빨강)`);
     assert.equal(d.view.loginWait, null, `검은 기다리는 말이 남았다: ${d.view.loginWait}`);
-    assert.equal(d.view.twice && d.view.twice.color, RED);
-    assert.equal(d.aboveBtn, true, "빨간 줄이 [브라우저 다시 열기] 위에 있지 않다");
+    assert.ok(d.view.twice, "둘째 로그인 안내가 없다"); notRedLine(d.view.twice, "둘째 로그인(2/2)");
+    assert.notEqual(d.view.twice.bg, "rgba(0, 0, 0, 0)", "둘째 로그인 안내가 판으로 서지 않았다");
+    assert.equal(d.aboveBtn, true, "안내 판이 [브라우저 다시 열기] 위에 있지 않다");
     assert.equal(d.size, "14px", `둘째 로그인의 말이 걸음 제목보다 작다: ${d.size}`);
     assert.equal(d.view.reopen, true, "둘째 로그인에 [브라우저 다시 열기] 가 없다");
     assert.equal(d.coach.s, "브라우저로 돌아가 한 번 더 로그인해 주세요 (2/2)");

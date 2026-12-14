@@ -127,7 +127,7 @@ async function PAGE_MAIN() {
     if (p === "/api/ui/me/welcome") return J({ progress: srv.progress });
     if (p === "/api/ui/me/liv-profile" && !post) return J(srv.liv);
     if (p === "/api/ui/me/workspaces/people") return J({ kind_effective: srv.kind });
-    if (p === "/api/ui/me/workspaces/invite") return J({ invite: { delivery: "email" } });
+    if (p === "/api/ui/me/workspaces/invite") return J({ invite: srv.noMail ? { delivery: "link", url: "https://app.example.test/invite/abc" } : { delivery: "email" } });
     return J({ ok: true });
   };
   const posts = (p) => calls.filter((c) => c.post && c.p === p).map((c) => JSON.parse(c.body));
@@ -207,12 +207,19 @@ async function PAGE_MAIN() {
   typeIn("A@example.test, b@example.test me@example.test");   // 한 줄 칸이라 줄바꿈은 붙여 넣기로만 온다(M3c)
   acts()[1].click(); await sleep(80);
   R.m3.sent = posts("/api/ui/me/workspaces/invite");
-  R.m3.rows = document.querySelectorAll(".apg-sent li").length;
   R.m3.stepAfter = step();
-  R.m3.boxAfter = boxText();
-  { const a = acts(); const last = a[a.length - 1]; R.m3.after = { buttons: a.length, primaries: a.filter((x) => x.classList.contains("btn-primary")).length, lastIsPrimary: last.classList.contains("btn-primary") };
+  R.m3.toast = Array.from(document.querySelectorAll("#toasts .toast, #toasts [data-sonner-toast], #toasts li")).map((x) => x.textContent.trim()).join(" | ") || (document.getElementById("toasts").textContent || "").trim();
+
+  // M3d — 메일이 못 나간 주소가 있으면 초대에 남아 링크를 보인다 · [다음] 이 주 단추로 오른쪽 끝
+  srv.noMail = true;
+  log = start({ mode: "web-lock", step: "invite" }); await sleep(20);
+  typeIn("d@example.test");
+  acts()[1].click(); await sleep(80);
+  R.m3d = { step: step(), rows: document.querySelectorAll(".apg-sent li").length, link: ((document.querySelector(".apg-sent .apg-link") || {}).textContent || "").trim(), box: boxText() };
+  { const a = acts(); const last = a[a.length - 1]; R.m3d.after = { buttons: a.length, primaries: a.filter((x) => x.classList.contains("btn-primary")).length, lastIsPrimary: last.classList.contains("btn-primary") };
     const n3n = posts("/api/ui/me/workspaces/invite").length; last.click(); await sleep(40);
-    R.m3.after.step = step(); R.m3.after.sentMore = posts("/api/ui/me/workspaces/invite").length - n3n; }
+    R.m3d.after.step = step(); R.m3d.after.sentMore = posts("/api/ui/me/workspaces/invite").length - n3n; }
+  srv.noMail = false;
 
   // M3b — 개인 워크스페이스: 확인창 → 그만두기
   srv.kind = "personal";
@@ -250,7 +257,7 @@ async function PAGE_MAIN() {
     const n = posts("/api/ui/me/workspaces/invite").length;
     acts()[1].click(); await sleep(120);
     R.m3c.sent = posts("/api/ui/me/workspaces/invite").slice(n).map((b) => b.email);
-    R.m3c.left = { chips: chips().length, input: chipIn().value }; }
+    R.m3c.step = step(); }
 
   // M4 — 앱 받기 → 받는 중(맥: 끝을 모른다)
   sessionStorage.clear();
@@ -782,11 +789,15 @@ t("M3 ★ 초대 — 모양이 아닌 주소가 섞이면 한 건도 보내지 �
     { slug: WS_ID, email: "a@example.test", role: "member" },
     { slug: WS_ID, email: "b@example.test", role: "member" },
   ]);
-  assert.equal(R.m3.rows, 2, "보낸 주소가 화면에 남지 않는다");
-  assert.equal(R.m3.stepAfter, "invite", "보낸 뒤 스스로 넘어가 버린다 — 더 초대할 수 있어야 한다");
-  assert.equal(R.m3.boxAfter, "", "보낸 주소가 칸에 남아 다시 보내게 된다");
-  //  보낸 뒤 — 주 단추는 하나, 오른쪽 끝이고, 누르면 (또 보내지 않고) 앱 받기로 간다
-  assert.deepEqual(R.m3.after, { buttons: 2, primaries: 1, lastIsPrimary: true, step: "get", sentMore: 0 });
+  //  (#6205 원준 2026-12-14 «깜빡하고 똑같은 창이 또 뜨는데 어색함») 모두 메일로 나갔으면 같은 창에 머물지 않고 알림 한 줄 뒤 앱 받기로 간다.
+  assert.equal(R.m3.stepAfter, "get", "★ 다 보냈는데 같은 초대 창이 다시 선다");
+  assert.match(R.m3.toast, /초대 메일 2통을 보냈어요/, `보냈다는 알림이 없다: ${R.m3.toast}`);
+});
+t("M3d ★ 메일이 못 나간 주소 — 초대에 남아 링크를 보이고, [다음] 이 주 단추(오른쪽 끝)이며 누르면 (또 보내지 않고) 앱 받기로", () => {
+  assert.equal(R.m3d.step, "invite", "★ 링크를 직접 전해야 하는데 넘어가 버렸다");
+  assert.equal(R.m3d.rows, 1); assert.equal(R.m3d.link, "https://app.example.test/invite/abc");
+  assert.equal(R.m3d.box, "", "보낸 주소가 칸에 남아 다시 보내게 된다");
+  assert.deepEqual(R.m3d.after, { buttons: 2, primaries: 1, lastIsPrimary: true, step: "get", sentMore: 0 });
 });
 t("M3b ★ 개인 워크스페이스의 첫 초대 — 확인창이 뜨고, 그만두면 보내지 않는다", () => {
   assert.equal(R.m3b.confirm, true, "★ 확인 없이 팀 워크스페이스로 바뀔 초대를 보낸다");
@@ -815,7 +826,7 @@ t("M3c ★ 초대 칸 — 한 줄 칩 칸: Enter · 쉼표로 한 명씩, 붙여
   assert.match(c.xLabel, /잘못된주소 빼기/);
   assert.deepEqual(c.afterX, { chips: ["x@example.test", "y@example.test", "p@example.test", "q@example.test"], note: "", focusIn: true });
   assert.deepEqual(c.sent, ["x@example.test", "y@example.test", "p@example.test", "q@example.test"], "★ 칩마다 한 번씩 보내지 않는다");
-  assert.deepEqual(c.left, { chips: 0, input: "" }, "보낸 칩이 남아 다시 보내게 된다");
+  assert.equal(c.step, "get", "다 보냈는데 초대 창에 남았다");
 });
 t("M4 ★ 맥 — 계정 서버 중계로 한 번 받고, 받은 양을 퍼센트로 그리다 다 받으면 스스로 설치 안내(그림)로 간다", () => {
   assert.deepEqual(R.m4.before, { step: "get", ring: false, buttons: 1 });
