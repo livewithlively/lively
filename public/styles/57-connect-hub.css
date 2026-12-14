@@ -93,8 +93,10 @@
 .cnh.cnh-spot .cnh-gal.cnh-lit { margin: -14px -14px 12px; padding: 14px; border-radius: 18px; background: var(--surface); }
 /* (#6173) AI 로그인이 사람을 기다린다 — 그 로그인 안내 칸만 밝고 나머지는 어둡다(칸의 넓은 그림자가 가져오기 화면을 덮는다 · connect-hub.ts spotLogin).
    지금 할 걸음(브라우저에서 로그인)에는 파란 고리. 줄 밖을 누르거나 Esc 면 걷힌다. */
-.cnh .ob-ai .ob-ai-item.cnh-lspot > .aiacct-login { position: relative; z-index: 6; box-shadow: 0 0 0 3px var(--blue), 0 0 0 100vmax rgba(18, 24, 38, .5); }   /* 줄은 display: contents(아래 .cnh-ai) — 그림자는 안내 칸이 진다 */
-.cnh .ob-ai .ob-ai-item.cnh-lspot .ob-gs.cnh-lspot-step { margin: -6px -8px; padding: 6px 8px; border-radius: 10px; background: color-mix(in srgb, var(--blue) 9%, var(--card)); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--blue) 55%, transparent); }
+/* (#6205 원준 2026-12-14 «여백 · 카드 디자인이 다 엉망») 테두리를 겹치지 않는다 — 밝힌 칸은 흰 바탕 + 그림자로 떠오르고(파란 고리 없음),
+   지금 할 걸음은 옅은 파란 바탕만(안쪽 테두리 없음) · 칸 가장자리와 같은 안쪽 여백을 둔다. */
+.cnh .ob-ai .ob-ai-item.cnh-lspot > .aiacct-login { position: relative; z-index: 6; border-color: transparent; background: var(--card); box-shadow: 0 24px 60px -20px rgba(18, 24, 38, .45), 0 0 0 100vmax rgba(18, 24, 38, .5); }   /* 줄은 display: contents(아래 .cnh-ai) — 그림자는 안내 칸이 진다 */
+.cnh .ob-ai .ob-ai-item.cnh-lspot .ob-gs.cnh-lspot-step { margin: -12px -12px; padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--blue) 7%, var(--card)); }
 /* 처음 설정 말풍선 — AI 가 연결되는 중이면 진행 한 줄(설치 몇 % · 브라우저에서 로그인)이 조금 더 또렷하다 */
 .cnh-coach[data-phase="install"] .cnh-coach-s, .cnh-coach[data-phase="login"] .cnh-coach-s { opacity: .9; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) {
@@ -348,7 +350,11 @@
 /* 오래 걸릴 때 — 지난 시간과 기다려 달라는 말(원준 2026-12-11). 내 차례의 암호 키 안내는 주의 상자. */
 .cnh-now-time { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); word-break: keep-all; }
 .cnh-now-time b { color: var(--blue); }
-.cnh-now-key { margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--warn-line); border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink); font-size: 12.5px; line-height: 1.5; word-break: keep-all; }
+/* (#6205 원준 2026-12-14 «노란 카드 혼자 다 깬다») 상자 없이 카드 안의 한 줄 — 위에 가는 선, 열쇠 아이콘, 카드 글색을 따른다. */
+.cnh-now-key { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink-sub); font-size: 12.5px; line-height: 1.5; word-break: keep-all; }
+.cnh-now-key-i { flex: none; display: inline-flex; width: 15px; height: 15px; margin-top: 2px; opacity: .85; }
+.cnh-now-key-i svg { width: 100%; height: 100%; }
+.cnh-now[data-who="me"] .cnh-now-key { border-top-color: rgba(255, 255, 255, .28); color: rgba(255, 255, 255, .92); }
 /* [AI에게 물어보기] — 마지막 수단이라 작은 글 링크로 둔다(원준 2026-12-11 «누르는 일은 최대한 없어야»). */
 .cnh-help-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
 .cnh-help-cap { font-size: 12px; color: var(--muted); }
@@ -468,9 +474,14 @@
 .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card, .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card:hover { border: 2px solid var(--blue); border-radius: 14px; padding: 15px 9px 13px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 14%, transparent); background: var(--surface); }
 /* 설치 막대(ai-login-panel.ts) — 설치 도구가 내는 글은 보이지 않고 막대 하나만 */
 .ob-gs-inst { display: flex; flex-direction: column; gap: 5px; max-width: 440px; margin-top: 4px; }
-.ob-gs-inst-t { font-size: 12.5px; color: var(--ink-sub); }
+.ob-gs-inst-t { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--ink-sub); }
+.ob-gs-inst-p { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .ob-gs-bar { height: 6px; border-radius: 3px; background: var(--bg-tint-2); overflow: hidden; }
-.ob-gs-bar i { display: block; height: 100%; width: 12%; border-radius: 3px; background: var(--blue); transition: width .6s ease; }
+.ob-gs-bar i { position: relative; display: block; height: 100%; width: 12%; border-radius: 3px; background: var(--blue); transition: width .9s linear; overflow: hidden; }
+/* (#6205 원준 2026-12-14 «설치 중 막대가 가만히 멈춰 있다 · 진척되는 느낌») 채운 부분 위로 빛이 흐른다 — 숫자가 서 있어도 돌고 있는 게 보인다. */
+.ob-gs-bar i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 0, rgba(255, 255, 255, .55) 50%, transparent 100%); transform: translateX(-100%); animation: ob-gs-shine 1.6s ease-in-out infinite; }
+@keyframes ob-gs-shine { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .ob-gs-bar i::after { animation: none; display: none; } }
 .cnh-ai-chips { display: flex; gap: 4px; }
 .cnh-ai-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--ok-bg); color: var(--ok); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 /* AI 로고 칸(차례 · 창) — 앱 로고 칸(.svc-tile)과 같은 크기 · 무채 바탕. */

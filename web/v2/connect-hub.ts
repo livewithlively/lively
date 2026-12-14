@@ -25,7 +25,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { directConnect, rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, appOpenUrl, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, connectWay, dataKindOf, directAnswer, directBackLate, directOpenUrl, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -1090,13 +1090,25 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!d || !d.url || !drive || !drive.page) { dropPage(); return; }
     if (stoodPage && stoodPage.url === d.url) return;
     dropPage();
+    openDirect(d, directOpenUrl(d.key.slice(4), d.url));
+  };
+  /** 허용 화면 칸을 세운다 — open 은 처음 실을 주소(슬랙은 로그인 화면 · directOpenUrl). stoodPage 의 열쇠는 늘 허용 주소(d.url)다. */
+  const openDirect = (d: DirectNow, open: string): void => {
+    if (!drive || !drive.page) return;
+    const app = d.key.slice(4);
     let h: { destroy(): void } | null = null;
     try {
-      h = drive.page(webHost, DIRECT_TAB, d.url, (url) => {
+      h = drive.page(webHost, DIRECT_TAB, open, (url) => {
         if (gone || webUrl === url) return;
         webUrl = url;
         const cur = RUN.direct;
         if (!cur || cur.url !== d.url) return;
+        //  (#6205) 로그인부터 연 칸 — 로그인 뒤 허용 화면이 아니라 슬랙 앱으로 갔으면 허용 주소로 다시 싣는다(한 번만).
+        if (open !== d.url && directSignedIn(app, url)) {
+          //  알림 안에서 그 칸을 부수지 않는다 — 한 박자 뒤에 같은 차례일 때만 바꿔 싣는다.
+          setTimeout(() => { if (!gone && RUN.direct === d && stoodPage?.url === d.url) { dropPage(); openDirect(d, d.url); } }, 0);
+          return;
+        }
         const back = directReturned(url, relayReturnOf);
         if (!back) return;
         if (back.ok) { cur.back = true; cur.backAt = Date.now(); cur.err = ''; } else { cur.err = back.err || HUB_COPY.openFail; }
@@ -1265,7 +1277,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, aiNow ? el('span', { class: 'cnh-live', 'aria-hidden': 'true' }) : null, me ? HUB_COPY.nowK : HUB_COPY.nowKAi),
       el('b', { class: 'cnh-now-t', text: t }), sub ? el('p', { class: 'cnh-now-s', text: sub }) : el('span'),
       //  (#5999) «바로 연결» 칸도 사람이 로그인하는 자리다 — 같은 안내를 보인다(운영 실측 2026-12-13: 윈도우에서 구글 비밀번호 뒤 [다음]이 한동안 안 넘어갔다).
-      it && (handoff || (dir && !!dnow && !!dnow.url && !dnow.back && !dnow.err)) && onWindows() ? el('p', { class: 'cnh-now-key', text: HUB_COPY.nowPasskey }) : el('span'),
+      it && (handoff || (dir && !!dnow && !!dnow.url && !dnow.back && !dnow.err)) && onWindows() ? el('p', { class: 'cnh-now-key' }, svgNode('cnh-now-key-i', M_ICON.key), el('span', { text: HUB_COPY.nowPasskey })) : el('span'),
       //  (#5999) 바로 연결 칸이 막혔으면(주소를 못 받았다 · 허용이 실패했다) 다시 열어 볼 수 있다 — 같은 칸을 한 번 더 시작한다.
       dnow && dnow.err ? el('button', { class: 'btn btn-sm cnh-now-retry', type: 'button', text: HUB_COPY.directRetry,
         onclick: () => { if (gone || sending) return; RUN.sent = null; RUN.direct = null; dropPage(); void advance(); } }) : el('span'),

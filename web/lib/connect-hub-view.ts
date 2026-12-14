@@ -428,6 +428,26 @@ export function directAnswer(r: unknown): { url: string } | { authorized: true }
   try { return u && new URL(u).protocol === 'https:' ? { url: u } : null; } catch { return null; }
 }
 /**
+ * (#6205) 바로 연결 칸이 브라우저에 **처음** 여는 주소. 대개 허용 화면 주소 그대로다.
+ *  슬랙만 다르다 — 로그인 안 된 브라우저에서 허용 주소를 바로 열면 슬랙이 «워크스페이스의 Slack URL을 입력하세요» 화면으로 돌린다.
+ *  그건 로그인이 아니고 사람이 주소를 알 리도 없다(원준 2026-12-13 «맨 처음부터 로그인창» · 2026-12-14 다시 지적 — 바로 연결 길이
+ *  AI 스킬의 «slack.com/signin 먼저» 를 거치지 않았다). 그래서 이메일 로그인 화면(slack.com/signin)을 열고, 로그인 뒤 돌아갈 곳(redir)으로
+ *  허용 주소를 준다. 슬랙이 redir 을 따르지 않고 슬랙 앱 화면으로 가면 directSignedIn 이 잡아 허용 주소로 다시 보낸다.
+ */
+export function directOpenUrl(app: string, url: string): string {
+  if (app !== 'slack') return url;
+  try {
+    const u = new URL(url);
+    if (u.hostname !== 'slack.com') return url;
+    return 'https://slack.com/signin?redir=' + encodeURIComponent(u.pathname + u.search);
+  } catch { return url; }
+}
+/** (#6205) 로그인을 먼저 연 칸(directOpenUrl)에서 «로그인은 끝났는데 허용 화면이 아닌 곳» 에 섰나 — 슬랙 앱 화면(app.slack.com/client). 서면 허용 주소로 보낸다. */
+export function directSignedIn(app: string, url: string): boolean {
+  if (app !== 'slack') return false;
+  try { const u = new URL(url); return u.hostname === 'app.slack.com' && u.pathname.startsWith('/client'); } catch { return false; }
+}
+/**
  * 브라우저 칸의 주소가 «허용을 마치고 돌아온 화면» 인가 — 매니지드 중계의 결과 표지(`?<앱>=ok` · `?<앱>_error=`)나 직결 콜백(`/oauth/callback`).
  *  돌아왔으면 가져오기 창이 상태를 곧바로 다시 읽는다(8초 틱을 기다리지 않는다). err — 실패 사유(없으면 '').
  */

@@ -108,6 +108,26 @@ export const APP_GUIDE = {
   allowDo: '로그인한 뒤 나오는 화면에서 [허용]을 눌러 주세요.',
   installed: '설치됐어요',
 } as const;
+/** (#6205) 안내 줄 아이콘 — 방패(Windows 확인 창) · 두 창(한 번 더 로그인). 상자 · 색 띠 대신 아이콘 하나로 «할 일» 을 알린다. */
+const NOTE_ICON = {
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.4 3 8.3 7 9.5 4-1.2 7-5.1 7-9.5V6z"/><path d="m9.2 12 2 2 3.6-3.8"/></svg>',
+  again: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="14" height="13" rx="2.5"/><path d="M7 4h11.5A2.5 2.5 0 0 1 21 6.5V16"/><path d="M7 12h6"/><path d="M7 15.5h4"/></svg>',
+} as const;
+/** 안내 한 줄 — 아이콘 + 글. tone: note(흐린 보조) · act(지금 할 일 — 흰 판 위 진한 글). */
+const noteLine = (icon: keyof typeof NOTE_ICON, cls: string, text = ''): HTMLElement => {
+  const i = el('span', { class: 'ob-gs-note-i', 'aria-hidden': 'true' }) as HTMLElement; i.innerHTML = NOTE_ICON[icon];
+  const t = el('span', { class: 'ob-gs-note-t', text });
+  return el('div', { class: 'ob-gs-note ' + cls }, i, t) as HTMLElement;
+};
+/**
+ * (#6205) 설치 막대가 기어갈 수 있는 끝 — 지금 눈금(target)과 다음 걸음이 끝났을 때의 눈금 사이 85% 지점(88% 를 넘지 않는다).
+ *  눈금은 «100 - 88 × 0.55^끝난 걸음» 이라, 다음 눈금은 100 - (100 - target) × 0.55 다. 다음 알림이 오면 막대는 그 눈금으로 건너뛴다.
+ */
+export function creepCap(target: number): number {
+  const t = Math.max(0, Math.min(90, target));
+  const next = Math.min(90, 100 - (100 - t) * 0.55);
+  return Math.min(88, t + (next - t) * 0.85);
+}
 const onWindows = (): boolean => { try { return /Windows/i.test(navigator.userAgent); } catch (_) { return false; } };
 
 /**
@@ -331,18 +351,37 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     //  설치 — 앱이 설치 도구의 걸음 · 글줄을 그대로 보내온다. 사람에게는 막대 하나만 보인다(CLI 글을 비추지 않는다 — 원준 2026-12-11).
     //   Windows 는 설치 중에 확인 창(UAC)이 뜨는데, 작업 표시줄에 숨어 뜨기도 해 사람이 못 보고 기다린다 — 막대 아래에 무엇을 누를지 적는다.
     const instBar = el('i');
-    const winAsk = onWindows() ? el('span', { class: 'ob-gs-hint ob-gs-win', text: APP_GUIDE.winAsk }) : null;
-    const inst = el('div', { class: 'ob-gs-inst', hidden: true }, el('span', { class: 'ob-gs-inst-t', text: '설치하는 중' }), el('div', { class: 'ob-gs-bar', 'aria-hidden': 'true' }, instBar), winAsk);
+    const winAsk = onWindows() ? noteLine('shield', 'ob-gs-win', APP_GUIDE.winAsk) : null;
+    const instPct = el('b', { class: 'ob-gs-inst-p' });
+    const inst = el('div', { class: 'ob-gs-inst', hidden: true }, el('span', { class: 'ob-gs-inst-t' }, el('span', { text: '설치하는 중' }), instPct), el('div', { class: 'ob-gs-bar', 'aria-hidden': 'true' }, instBar), winAsk);
     const instDone = new Set<string>();
+    //  (#6205 원준 2026-12-14 «프로그레스바가 가만히 멈춰 있어서 진척되는 느낌이 없다») 앱은 걸음이 끝날 때만 알린다 — 한 걸음이 몇 분이면
+    //   막대가 몇 분 서 있다. 그래서 다음 눈금(creepCap)을 향해 조금씩 기어가게 한다(남은 거리의 3% 씩 · 눈금은 넘지 않는다).
+    //   막대 위에는 빛이 흐른다(41-onboarding.css .ob-gs-bar i::after) — 숫자가 멈춰도 «돌고 있다» 가 보인다.
+    let pctShown = 0; let pctTarget = 0;
+    let creepT: ReturnType<typeof setInterval> | undefined;
+    const showPct = (v: number): void => {
+      pctShown = v; instBar.style.width = v.toFixed(1) + '%';
+      const r = Math.round(v);
+      if (r !== pctNow) { pctNow = r; instPct.textContent = r + '%'; phase('install'); }
+    };
+    const creepStop = (): void => { if (creepT !== undefined) { clearInterval(creepT); creepT = undefined; } };
     const installing = (step: string, text: string): void => {
       if (!instDone.has(step) && /— (완료|건너뜀)$/.test(text)) instDone.add(step);
       //  모두 몇 걸음인지 앱이 말하지 않는다 — 끝난 걸음마다 남은 길의 반씩 채워 90% 에서 멈춘다(로그인 화면이 뜨면 걷힌다).
-      const pct = Math.min(90, Math.round(100 - 88 * Math.pow(0.55, instDone.size)));
-      instBar.style.width = pct + '%';
+      pctTarget = Math.min(90, Math.round(100 - 88 * Math.pow(0.55, instDone.size)));
       prep.hidden = true; inst.hidden = false;
-      pctNow = pct; phase('install');
+      if (pctShown < pctTarget) showPct(pctTarget); else if (pctNow === null) showPct(pctShown);
+      if (creepT === undefined) creepT = setInterval(() => {
+        if (!live() || ended || inst.hidden) { creepStop(); return; }
+        const cap = creepCap(pctTarget);
+        if (pctShown < cap - 0.05) showPct(pctShown + Math.max(0.08, (cap - pctShown) * 0.03));
+      }, 900);
     };
-    const twice = el('span', { class: 'ob-gs-wait ob-gs-twice', hidden: true });   // 빨간색(41-onboarding.css) — 한 번만 허용하면 연결이 끝나지 않는다
+    //  (#6205 원준 2026-12-14 «카드 옆에 빨간 줄 · 디자인 너무 짜침») 빨간 글 · 빨간 왼쪽 띠를 걷고 아이콘 줄로 — 1/2 는 흐린 보조 줄,
+    //   2/2 는 걸음의 유일한 할 일이라 흰 판(data-round="2")으로 세운다.
+    const twice = noteLine('again', 'ob-gs-twice'); twice.hidden = true;
+    const twiceT = twice.querySelector('.ob-gs-note-t') as HTMLElement;
     //  (#6173) 둘째 로그인(2/2)에서는 이 한 줄이 그 걸음의 유일한 말이다 — 검은 «기다리는 말» 은 걷고(같은 글이 위아래로 두 번 섰다),
     //   이 빨간 줄을 [브라우저 다시 열기] 위로 올려 크게 보인다(data-round="2").
     const loginRow = el('div', { class: 'ob-gs-row' }, wait, reopen);
@@ -365,7 +404,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     noteEl = el('span', { class: 'aiacct-note' });
     let ended = false;
     let off: (() => void) | undefined;
-    const stop = () => { ended = true; try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
+    const stop = () => { ended = true; creepStop(); try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
     const toCode = () => { phase('code'); stop(); viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
     phase('prep');
     panel.replaceChildren(list, failEl,
@@ -381,7 +420,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     //  브라우저가 뜨면 설치는 끝났다(이미 깔려 있었으면 곧바로 여기) — 1번에 체크, 2 · 3번이 지금 할 일이다(둘 다 브라우저에서 한다).
     //  (#6173) 둘째 로그인(2/2)이면 기다리는 말은 세우지 않는다 — 빨간 한 줄(twice2)이 이미 «열어 둔 창으로 돌아가라» 를 말한다.
     const browserUp = () => {
-      inst.hidden = true; prep.hidden = false; prep.textContent = APP_GUIDE.installed;
+      creepStop(); inst.hidden = true; prep.hidden = false; prep.textContent = APP_GUIDE.installed;
       mark(sInst, 'done'); mark(sLogin, 'on'); mark(sAllow, 'on');
       const second = round.index > 1;
       wait.hidden = second; wait.textContent = '브라우저를 여는 중…'; reopen.hidden = true;
@@ -409,7 +448,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         const t = sLogin.querySelector('.ob-gs-t');
         if (t) t.textContent = `${APP_GUIDE.login(brand)} (${st.index}/${st.total})`;
         twice.hidden = false;
-        twice.textContent = st.index < 2 ? APP_GUIDE.twice1 : APP_GUIDE.twice2(brand);
+        twiceT.textContent = st.index < 2 ? APP_GUIDE.twice1 : APP_GUIDE.twice2(brand);
         if (st.index >= 2) {
           //  둘째 로그인 — 빨간 줄을 걸음 제목 바로 아래(단추 위)로 올리고 검은 말은 걷는다. 앞 로그인은 끝났다 — 사람 차례는 브라우저가 뜰 때 다시 알린다.
           twice.dataset.round = '2'; loginRow.before(twice);

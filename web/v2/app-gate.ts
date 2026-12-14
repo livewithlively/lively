@@ -45,7 +45,7 @@
 //  판정은 lib/app-gate-rules.ts(순수), 문 상태는 서버(GET /api/ui/me/app-gate — 계정 서버의 멤버십 app_gate)가 준다.
 //  ⚠ 이 잠금은 «앱을 쓰게 이끄는» 것이지 접근 통제가 아니다. 계정 서버는 웹 입장을 막지 않는다 — 사람은 이미 이 워크스페이스의 구성원이다.
 //  ⚠ 못 읽으면 잠그지 않는다 — 계정 서버가 잠깐 죽었다고 화면이 통째로 막히면 안 된다.
-import { api, el, state, sv } from '../core.js';
+import { api, el, state, sv, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { desktopDownloader, desktopOs } from './connect-own-ai.js';
 import { bgUploadLeaveOnce } from './bg-upload.js';
@@ -77,6 +77,7 @@ export const AG_COPY = {
   inviteTitle: '동료 초대',
   inviteBody: '함께 쓸 동료의 이메일을 입력하세요.',
   inviteGo: '초대 보내기', inviteSkip: '건너뛰기', inviteNext: '다음',
+  inviteDone: (n: number): string => n > 1 ? `초대 메일 ${n}통을 보냈어요` : '초대 메일을 보냈어요',
   //  초대 칸(#6173) — 한 명씩 칩으로. 아래 줄은 해요체로(2026-12-13).
   inviteHint: '이메일을 입력하고 Enter를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.',
   inviteMore: '한 명 더 추가',
@@ -551,10 +552,12 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
       }
       send.disabled = true; skip.disabled = true; note.textContent = AG_COPY.inviteSending;
       const failed: string[] = [];
+      let allMailed = true;
       for (const email of p.ok) {
         try {
           const r: any = await api('/api/ui/me/workspaces/invite', { method: 'POST', body: JSON.stringify({ slug: ws.id, email, role: 'member' }) });
           const mailed = r?.invite?.delivery === 'email';
+          if (!mailed) allMailed = false;
           //  메일이 못 나갔으면 링크를 그대로 보여 준다 — «보냈다» 고 말하지 않는다(우리가 안 보냈다).
           sent.appendChild(el('li', {}, el('b', { text: email }), el('span', { text: mailed ? ' — 초대 메일을 보냈습니다' : ' — 메일을 보내지 못했습니다. 아래 링크를 직접 전달하세요.' }),
             !mailed && r?.invite?.url ? el('code', { class: 'apg-link', text: String(r.invite.url) }) : null));
@@ -562,6 +565,9 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
         } catch (e: any) { failed.push(`${email} — ${e?.message || e}`); }
       }
       send.disabled = false; skip.disabled = false;
+      //  (#6205 원준 2026-12-14 «깜빡하고 똑같은 창이 또 뜨는데 어색함») 모두 메일로 나갔으면 이 창에 머물지 않는다 —
+      //  알림 한 줄을 띄우고 다음 단계로 간다. 메일이 못 나간 주소(링크를 직접 전해야 함)나 실패가 있을 때만 남아서 보여 준다.
+      if (!failed.length && allMailed) { toast(AG_COPY.inviteDone(p.ok.length)); go(nextGateStep('invite')); return; }
       //  보낸 칩은 걷고 못 보낸 칩만 남긴다(다시 보낼 수 있게). 내 주소 칩도 걷는다 — 보내지 않는다고 이미 말했다.
       if (sentAny) { chips = chips.filter((c) => c.kind === 'ok' && failed.some((f) => f.startsWith(c.email + ' '))); drawChips(); skip.textContent = AG_COPY.inviteNext; skip.className = 'btn btn-primary'; send.className = 'btn btn-ghost'; acts.appendChild(skip); }
       note.textContent = failed.length ? AG_COPY.inviteFailed(failed) : '';

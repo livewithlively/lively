@@ -109,7 +109,7 @@
 .ob-ai .ob-ai-just .ob-ai-ok{font-weight:700}
 /* 번호 붙은 안내(ai-login-panel.ts paintGuide) — 할 일만 차례로, 할 일이 있는 걸음에 그 자리의 단추. */
 .ob-guide{background:var(--bg-tint)}
-.ob-guide-steps{list-style:none; margin:0; padding:16px 18px 14px; display:flex; flex-direction:column; gap:14px}
+.ob-guide-steps{list-style:none; margin:0; padding:18px 20px 18px; display:flex; flex-direction:column; gap:20px}
 .ob-gs{display:grid; grid-template-columns:24px minmax(0,1fr); column-gap:12px; align-items:start}
 .ob-gs-n{width:24px; height:24px; border-radius:50%; display:grid; place-items:center; background:color-mix(in srgb, var(--blue) 14%, var(--card)); color:var(--blue); font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums}
 .ob-gs-b{min-width:0; display:flex; flex-direction:column; gap:8px; padding-top:2px}
@@ -121,24 +121,34 @@
 .ob-gs[data-state="done"] .ob-gs-n{background:var(--ok-bg); color:var(--ok)}
 .ob-gs[data-state="done"] .ob-gs-t{color:var(--ink-sub); font-weight:500}
 .ob-gs-hint{font-size:12.5px; line-height:1.5; color:var(--ink-sub); word-break:keep-all}
-/* Windows 확인 창 안내 — 설치 막대 아래 눈에 띄게(확인 창이 작업 표시줄에 숨어 뜨면 사람이 못 보고 기다린다) */
-.ob-gs-win{display:block; margin-top:4px; padding:8px 10px; border:1px solid var(--warn-line); border-radius:8px; background:var(--warn-bg); color:var(--warn-ink); font-weight:600}
+/* (#6205 원준 2026-12-14 «노란 박스 · 빨간 줄 카드 너무 안 어울린다») 걸음 안의 안내는 상자 · 색 띠 없이 «아이콘 + 글» 한 줄이다.
+   아이콘만 파랑(할 일이라는 표지), 글은 걸음 글과 같은 계열. 같은 줄이 Windows 확인 창 · 로그인 두 번 · 둘째 로그인에 쓰인다. */
+.ob-gs-note{display:flex; align-items:flex-start; gap:8px; font-size:12.5px; line-height:1.55; color:var(--ink-sub); word-break:keep-all}
+.ob-gs-note[hidden]{display:none}
+.ob-gs-note-i{flex:none; width:16px; height:16px; margin-top:1px; color:var(--blue)}
+.ob-gs-note-i svg{display:block; width:100%; height:100%}
+.ob-gs-note-t{min-width:0}
+/* Windows 확인 창 — 막대 바로 아래(확인 창이 작업 표시줄에 숨어 뜨면 사람이 못 보고 기다린다) */
+.ob-gs-win{margin-top:6px; color:var(--ink)}
 /* 안내는 한 번에 하나 — 숨은 안내가 있는 칸은 «진행 중» · 누르면 그 안내가 펴진다 */
 .ob-ai-item.ob-ai-has:not(.ob-ai-open) > .ob-ai-card{cursor:pointer}
 .ob-ai-busy{font-size:11.5px; font-weight:700; color:var(--blue); white-space:nowrap}
-/* (#6015 원준 2026-12-09) 허용을 두 번 요청한다는 말 — 한 번만 허용하고 돌아오면 연결이 끝나지 않는다. 빨간색으로. */
-.ob-gs-wait.ob-gs-twice{color:var(--danger); font-weight:600}
-/* (#6173 윈도우 피드백) 둘째 로그인(2/2) — 이 걸음의 유일한 말. 단추 위로 올라와 걸음 제목 크기 · 옅은 빨간 바탕으로 크게 보인다. */
-.ob-gs-wait.ob-gs-twice[data-round="2"]{display:block; padding:8px 10px; border-left:3px solid var(--danger); border-radius:6px; background:var(--danger-bg); font-size:14px; line-height:20px; font-weight:700; word-break:keep-all}
+/* 로그인은 두 번이라는 말(1/2) — 한 번만 허용하고 돌아오면 연결이 끝나지 않는다. 보조 줄보다 한 단계 진하게. */
+.ob-gs-note.ob-gs-twice{color:var(--ink)}
+/* 둘째 로그인(2/2) — 이 걸음의 유일한 할 일. 흰 판 하나(걸음 바탕 위에 뜬다) · 아이콘은 파란 바탕 칸 · 글은 걸음 제목 크기.
+   단추([브라우저 다시 열기])는 이 판 아래 줄에 선다. */
+.ob-gs-note.ob-gs-twice[data-round="2"]{align-items:center; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--card);
+  box-shadow:0 1px 2px rgba(18,24,38,.04), 0 6px 16px -10px rgba(18,24,38,.18); font-size:14px; line-height:20px}
+.ob-gs-note.ob-gs-twice[data-round="2"] .ob-gs-note-i{width:32px; height:32px; margin:0; padding:7px; box-sizing:border-box; border-radius:9px; background:color-mix(in srgb, var(--blue) 12%, var(--card))}
 /* (#6015 원준 2026-12-09) 로그인이 끝나지 않은 사유 — 다음에 할 일을 정하는 글이다. 바닥줄의 작은 글씨가 아니라 걸음 제목 크기로, 걸음 글과 같은 줄에 맞춘다. */
-.ob-gs-fail{margin:0; padding:0 18px 16px 54px; font-size:14px; line-height:20px; font-weight:600; color:var(--danger)}
+.ob-gs-fail{margin:0; padding:0 20px 18px 56px; font-size:14px; line-height:20px; font-weight:600; color:var(--danger)}
 .ob-gs-open{align-self:flex-start; text-decoration:none}
 .ob-gs-paste{display:flex; gap:6px; align-items:center}
 .ob-gs-paste .ob-gs-in{flex:1; min-width:0; height:34px; font-family:ui-monospace, Menlo, monospace; font-size:13px}
 .ob-gs-paste .btn{flex:none; height:34px}
 .ob-guide .aiacct-coderow{margin:0}
 .ob-guide .aiacct-copy{background:var(--bg); border-color:var(--line); color:var(--ink)}
-.ob-guide .aiacct-foot{padding:9px 18px; background:var(--card)}
+.ob-guide .aiacct-foot{padding:10px 20px; background:var(--card)}
 .ob-btn{display:block; width:100%; text-align:center; border-radius:8px; padding:10px 14px; font-weight:600; font-size:14px; margin-top:18px}
 .ob-btn-pri{background:var(--blue-fill); color:var(--ob-on-fill)}
 .ob-btn-pri:hover{background:var(--blue-fill-deep)}

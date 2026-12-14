@@ -176,3 +176,15 @@
 .it-tour .nx-snd { right: auto; left: 12px; }
 .it-tour .nx-snd .nx-mute { display: none; }
 .it-tour .nx-snd.nx-off .nx-wave { display: none; } .it-tour .nx-snd.nx-off .nx-mute { display: inline; }
+
+/* 1 · 일반론 세 줄이 «쓸 데 없음» 을 보여 준다(#6205 원준 2026-12-14 «흔들리던지 옆에 뭐라고 적던지»).
+   줄이 차례로 그어지고 흐려진 뒤 옆에 꼬리표가 붙고, 마지막에 답 말풍선이 고개를 젓듯 흔들린다.
+   기본(움직임 없음 · 다시 보기 끝)은 끝 모습 — 그어진 줄 · 꼬리표. */
+.it-tour .nx-meh { color: color-mix(in srgb, var(--muted) 70%, transparent);
+  background: linear-gradient(#E0517A, #E0517A) no-repeat 0 58% / 100% .18cqw; }
+.it-tour .nx-meh-tag { display: inline-block; margin-left: 1cqw; padding: .15cqw 1cqw; border-radius: 99px; vertical-align: .1cqw;
+  background: #FDECF1; color: #B8325A; font-style: normal; font-weight: 800; font-size: max(6.5px, 1.3cqw); line-height: 1.6; white-space: nowrap; }
+@keyframes nx-strike { from { background-size: 0% .18cqw; color: var(--ink-sub); } }
+@keyframes nx-nope { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-1.1cqw); } 40% { transform: translateX(.9cqw); } 60% { transform: translateX(-.6cqw); } 80% { transform: translateX(.3cqw); } }
+.it-tour .sg-play .nx-meh { animation: nx-strike .45s ease-out var(--s, 0s) both; }
+.it-tour .sg-play .nx-meh-msg { animation: sg-rise .5s ease var(--d, 0s) both, nx-nope .6s ease-in-out 3.85s; }
