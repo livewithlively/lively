@@ -47,6 +47,7 @@
 //   TB1 다리 읽기 · TR1 어느 길(claude · 다리 · 건너뜀) · TF1 답 읽기(ready · 취소 · 실패 · 던짐) · TF2 떠난 화면은 부르지 않는다 · 넘기는 값 한 칸
 //   CL1 ★ 이미 있음 → 다리 1번 뒤에야 서버 로그인 · CL2 ★ 설치 막대 · Windows 안내 → 서버 로그인 · CL3 ★ 취소 · [다시 시도]
 //   CL4 ★ 실패 · [설치 없이 로그인] · CL5(=D9) 구 앱은 종전 · CL6 브라우저는 종전 · CL7 ChatGPT 는 aiTool 을 안 부른다 · CL9 밀린 앞 답
+//   CL10 까는 중 [설치 없이 로그인] → 서버 로그인 1번 · 늦은 설치 답이 다시 시작하지 않는다 · ([다시 시도] 는 끝난 뒤에만 — CL1 · CL2 · CL3 · CL4)
 //  크롬이 없는 면에서는 화면 행(D)을 건너뛴다 — 순수 행은 늘 돈다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -396,6 +397,7 @@ if (!chrome) {
         //  (#6220) 도구 다리를 부른 기록 · [설치 없이 로그인] · 붙여넣기 칸(서버 로그인이 섰다는 표시).
         toolCalls: br ? br.toolCalls.map((c) => ({ ...c })) : null,
         skip: shown(g && g.querySelector(".aiacct-tool-skip")),
+        retry: shown(g && Array.from(g.querySelectorAll(".aiacct-foot .ob-linkbtn")).find((b) => /다시 시도/.test(b.textContent))),
         paste: shown(g && g.querySelector(".ob-gs-paste, .aiacct-paste")),
         events: br ? [...br.events] : null,
         starts: srv.starts.slice(), stage: stage(), toast: document.getElementById("toasts").textContent,
@@ -531,8 +533,9 @@ if (!chrome) {
     //  CL7 — 도구 다리가 있어도 ChatGPT 는 종전 앱 로그인 길(aiTool 0번)
     bridge({ withAiTool: true }); srv.appLogin = true; await mount();
     await step("w7", async () => { await press(gpt(), ".ob-ai-go"); await sleep(150); return view(gpt()); });
-    //  CL9 — [다시 시도] 로 밀린 앞 답들은 칸을 바꾸지 않는다: 늦게 온 «준비됨» 이 서버 로그인을 먼저 열지 않고,
+    //  CL9 — 다시 부르기(run)로 밀린 앞 답들은 칸을 바꾸지 않는다: 늦게 온 «준비됨» 이 서버 로그인을 먼저 열지 않고,
     //   늦게 온 «취소» 가 새 칸에 «취소했어요.» 를 적지 않는다. 새 답만 서버 로그인을 연다.
+    //   다시 부르기는 [내 설정 ▸ AI 계정] 의 [로그인] 이 누를 때마다 한다(me-ai.ts). 이 화면에선 [다시 시도] 가 도는 동안 숨어 있어 그 단추를 직접 눌러 흉내 낸다.
     bridge({ withAiTool: true }); await mount();
     await step("w9", async () => {
       const retry = () => { const b = Array.from(claude().querySelectorAll(".aiacct-foot .ob-linkbtn")).find((x) => /다시 시도/.test(x.textContent)); if (b) b.click(); };
@@ -544,6 +547,19 @@ if (!chrome) {
       const late = view(claude());
       toolAnswer({ ok: true, installed: false }); await sleep(400);                              // 지금 칸의 답
       return { late, after: view(claude()) };
+    });
+    //  CL10 — 까는 중에 [설치 없이 로그인] → 곧바로 서버 로그인 1번 · 늦게 온 설치의 «준비됨» 은 서버 로그인을 다시 시작하지 않는다
+    bridge({ withAiTool: true }); await mount();
+    await step("w10", async () => {
+      await press(claude(), ".ob-ai-go"); await sleep(150);
+      const before = view(claude());
+      if (br.progress) br.progress({ step: "install:claude", text: "Claude Code 설치 — 진행 중" });
+      await sleep(80);
+      const installing = view(claude());
+      await press(claude(), ".aiacct-tool-skip"); await sleep(400);
+      const skipped = view(claude());
+      toolAnswer({ ok: true, installed: true }); await sleep(400);   // 뒤에서 마저 끝난 설치의 답
+      return { before, installing, skipped, late: view(claude()) };
     });
     //  CL5 — 구 앱(aiTool 없음)은 D9 · CL6 — 브라우저(다리 없음)는 아래 w6
     br = null; delete window.livelyDesktop; await mount();
@@ -784,6 +800,8 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.deepEqual(d.asked.toolCalls, [CT], `도구 다리를 안 불렀다(또는 다른 값): ${JSON.stringify(d.asked.toolCalls)}`);
     assert.deepEqual(d.asked.starts, [], "★ 이 PC 를 확인하기도 전에 서버 로그인을 시작했다");
     assert.deepEqual(d.asked.steps, ["이 컴퓨터에 설치"], JSON.stringify(d.asked.steps));
+    assert.equal(d.asked.retry, false, "도구를 확인하는 중에 [다시 시도] 가 보인다(누르면 앱이 «작업 중» 으로 거절한다)");
+    assert.equal(d.asked.skip, false, "있는지 모르는 동안 [설치 없이 로그인] 이 깜빡인다");
     assert.deepEqual(d.after.starts, ["claude"], `준비됐는데 서버 로그인을 시작하지 않았다: ${JSON.stringify(d.after.starts)}`);
     assert.deepEqual(d.after.toolCalls, [CT], "도구를 두 번 청했다");
     assert.equal(d.after.paste, true, "서버 로그인의 붙여넣기 칸이 없다");
@@ -796,6 +814,8 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.match(d.installing.inst.p, /^\d+%$/);
     assert.ok(!/curl|downloading/.test(d.installing.text), `설치 도구의 글줄이 보인다: ${d.installing.text}`);
     assert.ok(d.installing.win && /Windows 확인 창/.test(d.installing.win), `Windows 확인 창 안내가 없다: ${d.installing.win}`);
+    assert.equal(d.installing.retry, false, "까는 중에 [다시 시도] 가 보인다");
+    assert.equal(d.installing.skip, true, "까는 동안 기다리지 않고 로그인으로 갈 길이 없다");
     assert.ok(parseFloat(d.installed.inst.w) > parseFloat(d.installing.inst.w), `막대가 차지 않는다: ${d.installing.inst.w} → ${d.installed.inst.w}`);
     assert.deepEqual(d.after.starts, ["claude"]);
     assert.equal(d.after.inst, null, "서버 로그인으로 넘어갔는데 설치 막대가 남았다");
@@ -806,6 +826,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.cancelled.note, "취소했어요.");
     assert.equal(d.cancelled.fail, null, "취소를 오류로 보인다");
     assert.equal(d.cancelled.skip, true, "[설치 없이 로그인] 이 없다(막다른 칸)");
+    assert.equal(d.cancelled.retry, true, "끝났는데 [다시 시도] 가 없다");
     assert.equal(d.cancelled.toast, "", "취소에 알림(토스트)을 띄웠다");
     assert.deepEqual(d.retried.toolCalls, [CT, CT], `[다시 시도] 가 도구를 다시 청하지 않는다: ${JSON.stringify(d.retried.toolCalls)}`);
     assert.deepEqual(d.retried.starts, []);
@@ -815,6 +836,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.deepEqual(d.failed.starts, []);
     assert.ok(d.failed.fail && /Claude Code를 설치했지만 찾지 못했습니다/.test(d.failed.fail.text), `사유가 안 보인다: ${JSON.stringify(d.failed.fail)}`);
     assert.equal(d.failed.skip, true);
+    assert.equal(d.failed.retry, true, "실패했는데 [다시 시도] 가 없다");
     assert.deepEqual(d.skipped.starts, ["claude"], `[설치 없이 로그인] 이 서버 로그인으로 안 간다: ${JSON.stringify(d.skipped.starts)}`);
     assert.equal(d.skipped.fail, null, "서버 로그인으로 넘어갔는데 앞 사유가 남았다");
     assert.deepEqual(d.again.toolCalls, [CT], `설치 없이 로그인을 고른 뒤에도 도구를 또 청한다: ${JSON.stringify(d.again.toolCalls)}`);
@@ -832,6 +854,15 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.notEqual(d.late.note, "취소했어요.", "밀린 앞 답의 «취소» 를 지금 칸에 적었다");
     assert.deepEqual(d.late.steps, ["이 컴퓨터에 설치"], "지금 칸이 아직 도구를 기다리는데 다른 화면으로 바뀌었다");
     assert.deepEqual(d.after.starts, ["claude"]);
+  });
+  await t("CL10 까는 중에 [설치 없이 로그인] → 곧바로 서버 로그인 1번 · 늦게 온 설치의 «준비됨» 이 서버 로그인을 다시 시작하지 않는다", () => {
+    const d = ok("w10");
+    assert.equal(d.before.skip, false);
+    assert.equal(d.installing.skip, true, "까는 중에 [설치 없이 로그인] 이 없다");
+    assert.deepEqual(d.skipped.starts, ["claude"], JSON.stringify(d.skipped.starts));
+    assert.equal(d.skipped.paste, true);
+    assert.deepEqual(d.late.starts, ["claude"], `늦게 온 설치의 답이 서버 로그인을 다시 시작했다: ${JSON.stringify(d.late.starts)}`);
+    assert.equal(d.late.paste, true, "늦게 온 답이 서버 로그인 칸을 걷었다");
   });
   await t("CL6 브라우저(다리 없음) · Claude — 종전 길(서버 로그인 곧바로)", () => {
     const d = ok("w6");

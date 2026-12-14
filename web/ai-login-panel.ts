@@ -552,17 +552,20 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const sInst = el('li', { class: 'ob-gs', 'data-step': '1', 'data-state': 'on' },
       el('span', { class: 'ob-gs-n', 'aria-hidden': 'true', text: '1' }),
       el('div', { class: 'ob-gs-b' }, el('span', { class: 'ob-gs-t', text: APP_GUIDE.install }), prep, bar.node));
+    //  [설치 없이 로그인] — 까는 중(몇 분일 수 있다)에는 기다리지 않고 로그인으로 갈 길, 끝난 뒤(취소 · 실패)에는 막다른 칸을 막는 길.
+    //   설치는 앱이 뒤에서 마저 한다(멈추지 않는다). 도구가 있는지 아직 모를 때(준비하는 중)는 보이지 않는다 — 있으면 곧바로 로그인이다.
     const skip = el('button', { type: 'button', class: 'ob-linkbtn aiacct-tool-skip', text: '설치 없이 로그인', hidden: true }) as HTMLButtonElement;
+    //  [다시 시도] 는 이 걸음이 끝난 뒤(취소 · 실패)에만 — 까는 중에 누르면 앱이 «작업 중» 으로 거절하고, 도는 설치의 답은 밀려 버려진다(격리 리뷰 2026-12-14).
+    const retry = el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', hidden: true }) as HTMLButtonElement;
     noteEl = el('span', { class: 'aiacct-note' });
     let off: (() => void) | undefined;
     const stop = (): void => { ended = true; bar.stop(); try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
     /** 서버 로그인으로 — 앱 길에서 붙인 번호 안내 모양을 걷고(처음 설정이면 종전 안내가 다시 붙인다) 종전 칸을 그린다. */
     const toServer = (): void => { stop(); phase('code'); appSeq++; panel.classList.toggle('ob-guide', !!opts.guide); note(''); startServer(restart); };
     skip.onclick = () => { toolSkipped = true; toServer(); };
+    retry.onclick = () => { stop(); run(true); };
     panel.replaceChildren(el('ol', { class: 'ob-guide-steps' }, sInst), failEl,
-      el('div', { class: 'aiacct-foot' },
-        el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { stop(); run(true); } }),
-        noteEl, skip));
+      el('div', { class: 'aiacct-foot' }, retry, noteEl, skip));
     phase('prep');
     try {
       off = tool.onProgress?.((raw) => {
@@ -570,7 +573,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         const p = readAppLoginProgress(raw);
         //  설치 걸음만 막대로 — 글줄(log) · 알림(notice) · 오류 · 로그인 걸음은 비추지 않는다(runApp 과 같다).
         if (!p || p.step === 'error' || p.step === 'log' || p.step === 'notice' || p.step === APP_LOGIN_STEP) return;
-        prep.hidden = true; bar.step(p.step, p.text);
+        prep.hidden = true; skip.hidden = false; bar.step(p.step, p.text);
       });
     } catch (_) { off = undefined; }
     void runAppTool({ key: a.key, bridge: tool, alive: live }).then((out) => {
@@ -578,7 +581,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       if (!mine) { if (seq === appSeq) stop(); return; }
       if (out.state === 'ready') { toServer(); return; }
       stop();
-      bar.node.hidden = true; prep.hidden = true; skip.hidden = false;
+      bar.node.hidden = true; prep.hidden = true; skip.hidden = false; retry.hidden = false;
       phase(out.state === 'failed' ? 'failed' : 'cancelled');
       //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
       if (out.state === 'failed') { failEl.textContent = out.error; failEl.hidden = false; note(''); }
