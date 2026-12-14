@@ -35,6 +35,13 @@
 //  상세
 //   D1   ★ 연결된 칸 → 한 페이지 상세 · 주소 #/connect/<앱> · 목록은 숨음 · [← 가져오기] → 주소 #/connect · 맡기기 0 · 연결된 AI 칸 → AI 계정 페이지
 //   D2   주소 #/connect/_git → 오른쪽 칸
+//  차례가 끝나면 도우미를 닫는다(#5999 · 2026-12-14 상민 «연결 완료되면 바로 닫으면 안 됨?») — 서버 판정은 connect-helper-close.test · connect-run.test X
+//   H1   ★ 차례가 다 끝나고 조용하면 닫기 문을 한 번 부른다(이번 차례의 세션 id 로) · 닫힌 뒤엔 다시 부르지 않는다 · 그 세션의 대화 · 브라우저를 걷는다 · 끝 칸은 그대로
+//   H2   ★ 부르지 않는 때 — 남은 앱이 있다 · 도우미가 일하는 중(세션 목록) · 로그인 넘김 · 물음이 걸려 있다 · 대화를 펴 두었다 / 풀리면 그때 한 번 부른다
+//   H3   서버가 «아직 일하는 중»(retry)이면 잠깐 뒤 다시 부르고, 닫히면 멈춘다 · 닫히기 전엔 대화 · 브라우저를 걷지 않는다
+//   H4   서버가 거절(403) · 다시 불러도 같다(retry:false) → 한 번으로 끝 / 서버 고장(500)은 다시 부른다 · 횟수 상한에서 멈춘다
+//   H5   ★ 닫은 뒤 새 차례 — 닫은 세션 id 를 그대로 주고, 서버가 새 세션을 주면 그 세션으로 대화 · 브라우저가 다시 선다 · 그 차례가 끝나면 새 세션을 닫는다
+//   H6   ★ 알리미(도우미의 말) — 닫힌 뒤(대화 기록을 못 읽어도) 마지막 말이 그대로 보인다(빈 칸 · 오류 아님) · 화면이 닫은 뒤엔 말 읽기를 멈추고 쥐고 있던 말을 지우지 않는다
 //  ChatGPT 길(#5999 · 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도 · 내가 그걸로 연결하게 하라»)
 //   G1   ★ 구글 상세(이미 Claude 로 이어진 앱) ▸ «내 ChatGPT 계정에 연결하기» ▸ [ChatGPT 로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» 가 간다
 //        · 상세가 닫히고 창이 선다 · 차례 칸으로 올리지 않는다(이미 이어진 앱이라 올리면 곧바로 끝난 칸이 된다)
@@ -66,7 +73,7 @@ if (!existsSync(path.join(ROOT, "web/v2/connect-hub.ts"))) { console.log("FAIL U
 //  없는 이름(고치기 전 코드의 resetHubRun 등)은 undefined 로 둔다 — 묶기에서 죽지 않고 행마다 빨갛게 떨어지게.
 const bundle = buildSync({
   //  hub-upload.ts 는 2026-12-10 에 생겼다 — 고치기 전 나무(SRC_ROOT)에 없으면 빈 것으로 묶는다(묶기에서 죽지 않고 행마다 빨갛게 떨어지게).
-  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, HELPER_CLOSE_RETRY_MS = H.HELPER_CLOSE_RETRY_MS, HELPER_CLOSE_TRIES = H.HELPER_CLOSE_TRIES, NOTE_POLL_MS = H.NOTE_POLL_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -141,6 +148,14 @@ async function PAGE_MAIN() {
       const body = from !== null ? all.slice(Number(from)) : all;
       return new Response(body, { status: 200, headers: { "content-type": "application/x-ndjson", "X-Log-To": String(all.length), "X-Log-Bytes": String(all.length), "X-Session-Uuid": "conv-1" } });
     }
+    //  (#5999) 도우미 닫기 문 — srv.closeAns(몇 번째 부름) 가 답을 정한다(없으면 «닫았다»). { status } 면 그 상태로 거절한다.
+    if (post && p === "/api/ui/me/connect/close") {
+      const body = (() => { try { return JSON.parse(String((init && init.body) || "{}")); } catch (_) { return null; } })();
+      (srv.closeCalls = srv.closeCalls || []).push(body);
+      const a = typeof srv.closeAns === "function" ? srv.closeAns(srv.closeCalls.length) : srv.closeAns;
+      if (a && a.status) return J({ error: a.error || "거절" }, a.status);
+      return J(a || { closed: true, session_id: body && body.session_id });
+    }
     //  연결 세션이 건 물음(session_ask_choice) — 가져오는 중 창이 브라우저 아래에 그린다.
     if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
@@ -167,6 +182,8 @@ async function PAGE_MAIN() {
       session: (h, sid) => { D.session.push(sid); if (D.mode === "nosession") throw new Error("세션 화면 고장"); const n = document.createElement("div"); n.className = "stub-term"; n.dataset.sid = sid; h.replaceChildren(n); return { destroy() { D.sDestroy++; } }; },
       browser: (h, sid, handoff, nav) => { D.browser.push(sid); const n = document.createElement("div"); n.className = "stub-web"; h.replaceChildren(n); D.handoff = handoff; D.nav = nav; return { destroy() { D.bDestroy++; } }; },
       exists: () => D.exists,
+      //  (#5999) 세션 목록이 말하는 «일하는 중» — undefined 면 모름(화면이 서버에 묻는다).
+      busy: () => (D.busy === undefined ? null : D.busy),
     };
     return D;
   };
@@ -388,6 +405,123 @@ async function PAGE_MAIN() {
       input: !!q(".cnh-note input, .cnh-note textarea, .cnh-note form"), trouble: vis(".cnh-trouble"), sheetText: q(".cnh-sheet").innerText };
     await press(q(".cnh-mini"), 100); const qbar = q(".cnh-qbar")?.textContent ?? null;
     srv = base(); return { shown, qbar };
+  });
+  //  (#5999 · 2026-12-14 상민 «연결 완료되면 바로 닫으면 안 됨? 리소스 아깝게») — 차례가 다 끝나면 화면이 도우미를 닫아 달라고 부른다.
+  const closes = () => (srv.closeCalls || []).slice();
+  const pickGo = async (keys) => { for (const k of keys) await press(tile("app:" + k)); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260); };
+  const linked = (app) => { srv.apps = srv.apps.map((a) => a.app === app ? { ...a, routes: [{ kind: "app", state: "collecting" }] } : a); };
+  const look = async () => { window.dispatchEvent(new Event("focus")); await sleep(500); };
+  const RETRY = HUB.HELPER_CLOSE_RETRY_MS || 20000;
+  await step("h1", async () => {
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await pickGo(["slack"]);
+    const before = { calls: closes().length, term: !!q(".stub-term") };
+    linked("slack"); await look();
+    const first = closes();
+    const after = { s: D.sDestroy, b: D.bDestroy, term: !!q(".stub-term"), end: vis(".cnh-plan-end") ? q(".cnh-plan-end-t").textContent : null, sheet: vis(".cnh-sheet"), toast: toasts() };
+    //  화면을 통째로 다시 그려도(주소가 바뀌었다) 닫은 세션의 대화 · 브라우저를 다시 세우지 않는다.
+    cur.select(null); await sleep(100);
+    await sleep(RETRY * 3 + 1000); await look(); await look();
+    const later = { calls: closes().length, sheet: vis(".cnh-sheet"), end: vis(".cnh-plan-end"), session: D.session.length, browser: D.browser.length, term: !!q(".stub-term") };
+    srv = base(); return { before, first, after, later };
+  });
+  await step("h2", async () => {
+    //  남은 앱이 있다 — 부르지 않는다. 나머지까지 끝나면 그때 한 번.
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await pickGo(["slack", "notion"]); linked("slack"); await look();
+    const left = { calls: closes().length, name: q(".cnh-sh-name").textContent };
+    await sleep(RETRY + 1000); left.later = closes().length;
+    linked("notion"); await look(); left.done = closes().length;
+    //  도우미가 일하는 중(세션 목록이 그렇게 말한다) — 부르지 않고, 쉬면 부른다.
+    const D2 = mkDrive(); D2.busy = true; srv = base(); await mount("normal", { drive: D2 });
+    await pickGo(["slack"]); linked("slack"); await look();
+    const busy = { calls: closes().length, end: vis(".cnh-plan-end") };
+    await sleep(RETRY * 2 + 1000); busy.later = closes().length;
+    D2.busy = false; await sleep(RETRY + 1000); busy.idle = closes().length;
+    //  로그인 넘김이 걸려 있다 — 부르지 않고, 돌려받으면 부른다.
+    const D3 = mkDrive(); srv = base(); await mount("normal", { drive: D3 });
+    await pickGo(["slack"]); D3.handoff(true); await sleep(40); linked("slack"); await look();
+    const hand = { calls: closes().length, end: vis(".cnh-plan-end") };
+    await sleep(RETRY + 1000); hand.later = closes().length;
+    D3.handoff(false); await sleep(300); hand.back = closes().length;
+    //  물음이 걸려 있다(session_ask_choice) — 부르지 않고, 답이 나면 부른다.
+    const D4 = mkDrive(); srv = base();
+    srv.asks = [{ id: "a9", kind: "choice", kind_label: "고르기", title: "어느 채널?", session_id: "box-1", status: "open", created_at: "2026-12-14T00:00:00Z", resolved_at: null, result: null,
+      payload: { question: "어느 채널을 가져올까요?", options: [{ id: "all", label: "전부" }], allow_other: false } }];
+    await mount("normal", { drive: D4 });
+    await pickGo(["slack"]); await sleep(300); const dock = vis(".cnh-ask"); linked("slack"); await look();
+    const ask = { dock, calls: closes().length };
+    await sleep(RETRY + 1000); ask.later = closes().length;
+    srv.asks = []; await sleep(16000); await look(); ask.answered = closes().length;
+    //  사람이 도우미와의 대화를 펴 두었다 — 부르지 않고, 대화를 닫으면 부른다.
+    const D5 = mkDrive(); srv = base(); await mount("normal", { drive: D5 });
+    await pickGo(["slack"]); await press(q(".cnh-trouble"), 80); linked("slack"); await look();
+    const talk = { open: vis(".cnh-talk-h"), calls: closes().length };
+    await sleep(RETRY + 1000); talk.later = closes().length;
+    await press(q(".cnh-talk-x"), 200); talk.shut = closes().length;
+    srv = base(); return { left, busy, hand, ask, talk };
+  });
+  await step("h3", async () => {
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    srv.closeAns = (n) => (n < 3 ? { closed: false, session_id: "box-1", why: "working", retry: true } : { closed: true, session_id: "box-1" });
+    await pickGo(["slack"]); linked("slack"); await look();
+    const a = { calls: closes().length, s: D.sDestroy, term: !!q(".stub-term") };
+    await sleep(RETRY + 500); const b = { calls: closes().length, s: D.sDestroy };
+    await sleep(RETRY + 500); const c = { calls: closes().length, s: D.sDestroy, term: !!q(".stub-term") };
+    await sleep(RETRY * 3); await look(); const d = { calls: closes().length, toast: toasts() };
+    srv = base(); return { a, b, c, d };
+  });
+  await step("h4", async () => {
+    const run = async (ans, waits) => {
+      const D = mkDrive(); srv = base(); srv.closeAns = ans; await mount("normal", { drive: D });
+      await pickGo(["slack"]); linked("slack"); await look();
+      const first = closes().length;
+      await sleep(RETRY * waits + 1000); await look();
+      return { first, later: closes().length, s: D.sDestroy, end: vis(".cnh-plan-end"), toast: toasts() };
+    };
+    const denied = await run({ status: 403, error: "연결 도우미 세션이 아닙니다" }, 3);
+    const same = await run({ closed: false, session_id: null, why: "none", retry: false }, 3);
+    const broken = await run({ status: 500, error: "서버 고장" }, 2);
+    const cap = await run({ closed: false, session_id: "box-1", why: "working", retry: true }, (HUB.HELPER_CLOSE_TRIES || 15) + 5);
+    srv = base(); return { denied, same, broken, cap, tries: HUB.HELPER_CLOSE_TRIES };
+  });
+  await step("h5", async () => {
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await pickGo(["slack"]); linked("slack"); await look();
+    const closed = { calls: closes(), term: !!q(".stub-term") };
+    //  끝 칸을 닫고 새 차례 — 서버는 «닫힌 box-1 대신 새로 열었다» 고 답한다.
+    await press(q(".cnh-plan-fin"), 150);
+    D.sid = "box-2";
+    await pickGo(["notion"]);
+    const next = { sids: D.sids.slice(), term: q(".stub-term")?.dataset.sid ?? null, browser: D.browser[D.browser.length - 1], sheet: vis(".cnh-sheet"), name: q(".cnh-sh-name")?.textContent ?? null, calls: closes().length };
+    linked("notion"); await look();
+    const done = { calls: closes(), term: !!q(".stub-term") };
+    srv = base(); return { closed, next, done };
+  });
+  await step("h6", async () => {
+    const say = (text) => { const now = new Date().toISOString(); return [
+      { type: "assistant", timestamp: now, message: { role: "assistant", content: [{ type: "text", text }] } },
+      { type: "system", subtype: "turn_duration", timestamp: now },
+    ].map((x) => JSON.stringify(x)).join("\n"); };
+    const POLL = HUB.NOTE_POLL_MS || 6000;
+    //  가져오는 중에 서버 정비가 도우미를 닫았다 — 대화 기록을 더는 못 읽는다(404). 마지막 말은 그대로 남는다.
+    const D = mkDrive(); srv = base(); srv.transcript = say("노션 워크스페이스에 로그인해 주세요.");
+    await mount("normal", { drive: D });
+    await pickGo(["slack", "notion"]); await sleep(400);
+    const shown = { note: vis(".cnh-note"), text: q(".cnh-note-t")?.textContent ?? null };
+    srv.transcript = null; const r0 = srv.trReads || 0;
+    await sleep(POLL * 3 + 500);
+    const gone = { note: vis(".cnh-note"), text: q(".cnh-note-t")?.textContent ?? null, reads: (srv.trReads || 0) - r0, toast: toasts(), sheet: vis(".cnh-sheet") };
+    //  화면이 닫았다(차례가 끝났다) — 말 읽기를 멈추고, 쥐고 있던 말을 지우지 않는다.
+    const D2 = mkDrive(); srv = base(); srv.transcript = say("슬랙 연결을 마쳤어요.");
+    await mount("normal", { drive: D2 });
+    await pickGo(["slack"]); await sleep(400);
+    const before = q(".cnh-note-t")?.textContent ?? null;
+    linked("slack"); await look();
+    const r1 = srv.trReads || 0;
+    await sleep(POLL * 3 + 500);
+    const closed = { calls: closes().length, before, text: q(".cnh-note-t")?.textContent ?? null, reads: (srv.trReads || 0) - r1, end: vis(".cnh-plan-end"), toast: toasts() };
+    srv = base(); return { shown, gone, closed };
   });
   //  (#6173 윈도우 피드백 «슬랙 누르면 창 뜨는 게 너무 오래 걸려 · 무조건 먼저 띄우고 로딩») — 세션을 세우는 동안(서버 1.2초) 창은 이미 서 있다.
   await step("s31", async () => {
@@ -821,7 +955,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <style>html,body{margin:0}</style><div id="toasts"></div><pre id="out" style="position:fixed;left:-9999px">PENDING</pre><div id="root"></div>
 <script type="text/plain" id="src">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
-const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "connect-hub-", virtualTimeBudget: 150000, timeoutMs: 240000, args: ["--window-size=1280,900"], copy: CSS });
+const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "connect-hub-", virtualTimeBudget: 1300000, timeoutMs: 240000, args: ["--window-size=1280,900"], copy: CSS });
 const res = readOut(dom);
 assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
 const R = JSON.parse(res.text);
@@ -1218,6 +1352,58 @@ t("U1 ★ 올린 파일 창 — 서버의 uploads/ · 폴더는 들어가 보고
   assert.deepEqual(r.ask.lines, ["폴더는 안에 든 파일까지 함께 지워져요.", "자료로 만든 파일은 휴지통에서 되살릴 수 있어요. 영상 · 압축처럼 자료가 아닌 파일은 되살릴 수 없어요."]);
   assert.deepEqual(r.b.del, ["uploads/사진", "uploads/b.xlsx"]); assert.deepEqual(r.b.rows, ["a.pdf"]);
   assert.equal(r.b.uploaded, 13, "17개에서 지운 4개(폴더 안 3 + 1)를 뺀다"); assert.equal(r.b.closed, true);
+});
+//  (#5999 · 2026-12-14 상민 «연결 완료되면 바로 닫으면 안 됨? 리소스 아깝게») — 차례가 끝나면 화면이 도우미를 닫는다.
+t("H1 ★ 차례가 다 끝나고 조용하면 닫기 문을 한 번 부른다 · 닫힌 뒤엔 다시 부르지 않는다 · 그 세션의 대화 · 브라우저를 걷는다", () => {
+  const r = got("h1");
+  assert.deepEqual(r.before, { calls: 0, term: true }, "차례가 도는 중인데 닫기를 불렀다");
+  assert.deepEqual(r.first, [{ session_id: "box-1" }], "★ 차례가 끝났는데 닫기 문을 부르지 않았다(또는 이번 차례의 세션 id 가 아니다)");
+  assert.deepEqual(r.after, { s: 1, b: 1, term: false, end: "다 가져왔어요", sheet: true, toast: "슬랙 연결됨" }, "닫힌 뒤 그 세션의 대화 · 브라우저를 걷지 않았거나, 끝 칸이 바뀌었다");
+  assert.equal(r.later.calls, 1, "★ 닫힌 세션에 닫기를 두 번 불렀다");
+  assert.deepEqual([r.later.sheet, r.later.end, r.later.session, r.later.browser, r.later.term], [true, true, 1, 1, false], "★ 닫은 세션의 대화 · 브라우저를 다시 세웠다");
+});
+t("H2 ★ 부르지 않는 때 — 남은 앱 · 도우미가 일하는 중 · 로그인 넘김 · 물음 · 대화를 펴 둠 / 풀리면 그때 한 번", () => {
+  const r = got("h2");
+  assert.deepEqual(r.left, { calls: 0, name: "노션", later: 0, done: 1 }, "★ 차례에 남은 앱이 있는데 도우미를 닫으려 했다");
+  assert.deepEqual(r.busy, { calls: 0, end: true, later: 0, idle: 1 }, "★ 도우미가 일하는 중인데 닫기를 불렀다(또는 쉰 뒤에도 안 불렀다)");
+  assert.deepEqual(r.hand, { calls: 0, end: true, later: 0, back: 1 }, "★ 로그인 넘김을 기다리는 중인데 닫기를 불렀다(또는 돌려받은 뒤에도 안 불렀다)");
+  assert.deepEqual(r.ask, { dock: true, calls: 0, later: 0, answered: 1 }, "★ 물음이 걸려 있는데 닫기를 불렀다(또는 답이 난 뒤에도 안 불렀다)");
+  assert.deepEqual(r.talk, { open: true, calls: 0, later: 0, shut: 1 }, "사람이 도우미와 대화 중인데 닫기를 불렀다(또는 대화를 닫은 뒤에도 안 불렀다)");
+});
+t("H3 서버가 «아직 일하는 중» 이면 잠깐 뒤 다시 부르고, 닫히면 멈춘다 · 닫히기 전엔 대화 · 브라우저를 걷지 않는다", () => {
+  const r = got("h3");
+  assert.deepEqual(r.a, { calls: 1, s: 0, term: true }, "안 닫혔는데 화면을 걷었다");
+  assert.deepEqual(r.b, { calls: 2, s: 0 });
+  assert.deepEqual(r.c, { calls: 3, s: 1, term: false }, "닫혔는데 화면을 안 걷었다");
+  assert.deepEqual(r.d, { calls: 3, toast: "" }, "닫힌 뒤에도 다시 불렀다(또는 오류 알림이 떴다)");
+});
+t("H4 서버가 거절 · 다시 불러도 같다 → 한 번으로 끝 / 서버 고장은 다시 부른다 · 횟수 상한에서 멈춘다", () => {
+  const r = got("h4");
+  assert.deepEqual([r.denied.first, r.denied.later, r.denied.s], [1, 1, 0], "거절당한 닫기를 되풀이한다");
+  assert.deepEqual([r.same.first, r.same.later], [1, 1], "다시 불러도 같은 답인데 되풀이한다");
+  assert.ok(r.broken.later >= 2, `서버 고장인데 다시 부르지 않았다(${r.broken.later})`);
+  assert.equal(r.tries, 15);
+  assert.equal(r.cap.later, r.tries, "★ 횟수 상한을 넘겨 불렀다(또는 못 채웠다)");
+  //  닫기가 안 돼도 사람 화면은 그대로다 — 끝 칸은 서 있고, 오류 알림은 없다(연결됨 알림은 그새 사라졌다)
+  for (const x of [r.denied, r.same, r.broken, r.cap]) assert.deepEqual([x.end, x.toast, x.s], [true, "", 0]);
+});
+t("H5 ★ 닫은 뒤 새 차례 — 닫은 세션 id 를 그대로 주고, 서버가 준 새 세션으로 다시 선다 · 그 차례가 끝나면 새 세션을 닫는다", () => {
+  const r = got("h5");
+  assert.deepEqual(r.closed, { calls: [{ session_id: "box-1" }], term: false });
+  assert.deepEqual(r.next.sids, [null, "box-1"], "새 차례가 닫은 세션 id 를 주지 않았다(서버가 갈음을 알릴 수 없다)");
+  assert.deepEqual({ term: r.next.term, browser: r.next.browser, sheet: r.next.sheet, name: r.next.name, calls: r.next.calls }, { term: "box-2", browser: "box-2", sheet: true, name: "노션", calls: 1 }, "★ 새 세션의 대화 · 브라우저가 서지 않았다(닫은 세션 표시에 갇혔다)");
+  assert.deepEqual(r.done, { calls: [{ session_id: "box-1" }, { session_id: "box-2" }], term: false }, "새 차례가 끝났는데 새 세션을 닫지 않았다");
+});
+t("H6 ★ 알리미 — 닫힌 뒤 대화 기록을 못 읽어도 마지막 말이 그대로다(빈 칸 · 오류 아님) · 화면이 닫은 뒤엔 말 읽기를 멈추고 쥐던 말을 지우지 않는다", () => {
+  const r = got("h6");
+  assert.deepEqual(r.shown, { note: true, text: "노션 워크스페이스에 로그인해 주세요." });
+  assert.ok(r.gone.reads >= 2, `닫힌 뒤 다시 읽어 보지 않았다(${r.gone.reads}) — 이 행이 «못 읽는 판» 을 재지 못한다`);
+  assert.deepEqual({ note: r.gone.note, text: r.gone.text, toast: r.gone.toast, sheet: r.gone.sheet }, { note: true, text: "노션 워크스페이스에 로그인해 주세요.", toast: "", sheet: true }, "★ 대화 기록을 못 읽자 알리미가 비거나 오류로 바뀌었다");
+  assert.equal(r.closed.calls, 1);
+  assert.equal(r.closed.before, "슬랙 연결을 마쳤어요.");
+  assert.equal(r.closed.text, "슬랙 연결을 마쳤어요.", "★ 화면이 도우미를 닫으면서 쥐고 있던 마지막 말을 지웠다");
+  assert.equal(r.closed.reads, 0, "닫은 세션의 대화 기록을 계속 읽는다");
+  assert.deepEqual([r.closed.end, r.closed.toast], [true, ""], "끝 칸이 사라졌거나 오류 알림이 떴다");
 });
 //  #6065 시안 — 웹의 파일 칸은 앱과 같다(폴더째 올리기는 된다). 자동으로 가져올 폴더 안내 줄은 두지 않는다 — 위의 파란 안내 띠가 앱으로 보낸다.
 t("A2 웹 — 폴더째 올리기는 되고, 자동으로 가져올 폴더 줄은 없다", () => assert.deepEqual(got("a2"), { hint: false, dir: true, sync: false }));

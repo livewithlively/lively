@@ -5,6 +5,7 @@ import { browserRelay, relayKey, NO_HOST_MESSAGE, type BrowserCmd } from "../bro
 import { HttpError } from "./rest-util.js";
 import type { LivelyUser } from "../context.js";
 import type { Capability } from "./types.js";
+import { handoffWaiting, resetHandoffWait } from "../sessions/handoff-wait.js";
 
 // ── 브라우저 툴 (#4993) — 사양·엣지 표 C 행 ───────────────────────────────────
 //  싱글턴 중계(browserRelay)에 가짜 화면을 붙여, 툴이 무엇을 밀었는지(op·session·args)와 어떤 오류를 냈는지만 본다.
@@ -145,6 +146,44 @@ test("C7b ★ 넘기기는 어느 하네스든 50초씩 나눠 기다린다 — 
     await cap("browser_handoff").handler({ message: "로그인해 주세요", wait_seconds: 51 }, alice, { ...S, agent: "claude-code" });
     assert.deepEqual([h.got[5].args.wait_seconds, h.got[5].args.keep], [50, true], "51초인데 나누지 않았다");
   } finally { h.detach(); }
+});
+
+test("C7c ★ 넘김 대기 표시(#5999) — waiting 으로 돌아온 그 세션에만 서고 · done · declined 면 지워진다 · 세션 밖 · 실패한 호출은 안 적는다 · 응답은 화면의 답 그대로", async () => {
+  //  AI 가 «아직 하는 중» 을 받고 다시 부르지 않은 채 턴을 끝내도 단추는 남는다 — 그 세션을 «조용하다» 고 닫는 판정(connect-helper-close)이
+  //   읽을 수 있게 서버가 적어 둔다(sessions/handoff-wait.ts). 넘김 능력의 응답 · 화면에 싣는 명령은 종전과 같다.
+  resetHandoffWait();
+  let answer: { ok: boolean; result?: unknown; error?: string } = { ok: true, result: { tab: 1, url: "http://x.test/login", done: false, waiting: true, note: "사람이 아직 하는 중입니다" } };
+  const h = host("host-cap-c7c", () => answer);
+  try {
+    const SID = "box-s-12345678", S = { session: SID };
+    const out = await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, S);
+    assert.deepEqual(out, answer.result, "★ 넘김 능력의 응답이 화면의 답과 다르다(종전과 달라졌다)");
+    assert.deepEqual([h.got[0].op, h.got[0].session, h.got[0].args.wait_seconds, h.got[0].args.keep], ["handoff", SID, 50, true], "화면에 싣는 명령이 달라졌다");
+    assert.equal(handoffWaiting("", SID), true, "★ waiting 으로 돌아왔는데 그 세션에 넘김 대기 표시가 없다");
+    assert.equal(handoffWaiting("", "box-other-12345678"), false, "★ 다른 세션에 표시가 섰다");
+    //  사람이 [완료] 를 눌렀다 — 표시가 지워진다(주소가 http 라 암호 저장 안내는 붙지 않는다)
+    answer = { ok: true, result: { tab: 1, url: "http://x.test/home", done: true } };
+    assert.deepEqual(await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, S), answer.result);
+    assert.equal(handoffWaiting("", SID), false, "★ done 으로 끝났는데 표시가 남았다");
+    //  다시 기다리다 사람이 거절했다
+    answer = { ok: true, result: { tab: 1, url: "http://x.test/login", done: false, waiting: true } };
+    await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, S);
+    assert.equal(handoffWaiting("", SID), true);
+    answer = { ok: true, result: { tab: 1, url: "http://x.test/login", done: false, declined: true } };
+    await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, S);
+    assert.equal(handoffWaiting("", SID), false, "★ 거절로 끝났는데 표시가 남았다");
+    //  세션 밖 호출 — 400 이고 아무 표시도 안 선다 · 화면에도 안 밀린다
+    const n = h.got.length;
+    await assert.rejects(cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, {}), (e: unknown) => status(e) === 400);
+    assert.equal(h.got.length, n);
+    assert.equal(handoffWaiting("", ""), false);
+    //  실패한 호출(화면이 오류로 답함)은 앞서 선 표시를 건드리지 않는다 — 모른다
+    answer = { ok: true, result: { tab: 1, url: "http://x.test/login", done: false, waiting: true } };
+    await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, S);
+    answer = { ok: false, error: "탭이 닫혔습니다" };
+    await assert.rejects(cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, S), (e: unknown) => status(e) === 502);
+    assert.equal(handoffWaiting("", SID), true, "실패한 호출이 대기 표시를 지웠다");
+  } finally { h.detach(); resetHandoffWait(); }
 });
 
 test("C8 화면의 실패 답은 툴 오류(502)로 그 문구 그대로", async () => {

@@ -199,6 +199,8 @@ export const APP_CONTEXT_UNSAFE_TOOLS: ReadonlyMap<string, string> = new Map([
   ["broker_run", NEW_TOKEN_OR_RUN_WHY],
   //  (#5999) 가져오기에 일 맡기기 — 구성원 이름으로 AI 세션을 열거나 그 세션에 말을 넣는다(리브 문 me_liv_ 묶음과 같은 까닭).
   ["me_connect_open", NEW_TOKEN_OR_RUN_WHY],
+  //  (#5999) 연결 도우미 닫기 — 구성원의 AI 세션을 끈다(같은 묶음 · 앱이 부를 까닭이 없다).
+  ["me_connect_close", NEW_TOKEN_OR_RUN_WHY],
 ]);
 //  묶음은 이름 꼴로 막는다 — 이름을 하나씩 적으면 새 형제가 생길 때마다 열린다(재재검토에서 둘이, 재재재검토 뒤에 셋이 그렇게 빠졌다).
 //   꼴로 막으면 같은 묶음의 새 도구도 기본이 닫힘이다.

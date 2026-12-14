@@ -1433,6 +1433,13 @@ function hubDrive(): HubDrive | null {
     },
     //  목록을 한 번이라도 다 읽었을 때만 답한다(못 읽었으면 모름 — 연결 화면이 차례를 걷지 않는다).
     exists: (sid) => (data.loadedAt ? !!findSess(sid) : null),
+    //  (#5999) 그 세션의 AI 가 일하는 중인가 — 세션 목록의 행 그대로(턴 · 질문 · 띄운 작업). 목록을 못 읽었거나 행이 없으면 모름.
+    busy: (sid) => {
+      const s = data.loadedAt ? findSess(sid) : undefined;
+      if (!s || !s.live || !s.alive) return null;
+      const r = (s.raw || {}) as { working?: unknown; harnessWorking?: unknown; awaiting?: unknown; background?: unknown };
+      return !!(r.working || r.harnessWorking || r.awaiting || r.background);
+    },
     //  (#5999) «바로 연결» 의 허용 화면 — 세션 없이 탭 하나(열쇠 = key). 열 때마다 새 탭으로 세운다(앞 앱의 화면이 남지 않게).
     //   사람이 로그인하는 탭이다: 열쇠가 세션 id 가 아니라 AI 의 browser_* 툴은 이 탭을 찾지 못한다(로그인 저장 공간은 다른 탭과 같다).
     page: (host, key, url, nav) => {

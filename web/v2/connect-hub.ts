@@ -63,6 +63,8 @@ export interface HubDrive {
   browser(host: HTMLElement, sessionId: string, handoff: (on: boolean) => void, nav?: (url: string) => void): { destroy(): void } | null;
   /** 그 세션이 아직 있나 — 모르면 null. 화면을 새로 세울 때 사라진 세션의 차례를 걷는 데 쓴다. */
   exists?(sessionId: string): boolean | null;
+  /** (#5999) 그 세션의 AI 가 지금 일하는 중인가(턴이 돈다 · 질문을 띄웠다 · 띄운 작업이 남았다) — 모르면 null. 차례가 끝난 뒤 도우미를 닫을지에 쓴다. */
+  busy?(sessionId: string): boolean | null;
   /**
    * (#5999) 세션 없이 주소 하나를 브라우저 칸에 연다 — «바로 연결» 칸의 허용 화면. key 는 그 탭의 열쇠(세션 id 가 아니라 AI 의 브라우저 도구가
    *  닿지 않는다 — 사람이 로그인하는 탭이다). nav — 탭의 주소가 바뀌었다. 치우면 그 탭도 없앤다.
@@ -95,8 +97,9 @@ const PAGE_AI = '_ai_accounts';
 /** (#5999) «바로 연결» 칸이 지금 연 허용 화면 — key 칸 · url 주소 · back 허용을 마치고 돌아왔다(확인 중) · err 못 열었거나 허용이 실패했다. */
 /** at — 주소를 받은 때(돌아왔을 때 오래된 주소를 다시 쓰지 않는 근거 — connect-hub-view directStale). */
 interface DirectNow { key: string; url: string; back: boolean; err: string; backAt: number; at: number }
-const RUN: { sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string; turned: Set<string>; halfAt: Map<string, number>; direct: DirectNow | null } =
-  { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set(), halfAt: new Map(), direct: null };
+/** closed — (#5999) 차례가 끝나 닫은 도우미 세션(그 세션의 대화 · 브라우저 · 말 읽기를 다시 세우지 않는다 — 다음 차례는 서버가 새 세션을 연다). */
+const RUN: { sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string; turned: Set<string>; halfAt: Map<string, number>; direct: DirectNow | null; closed: string | null } =
+  { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set(), halfAt: new Map(), direct: null, closed: null };
 const resetPlan = (): void => { RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); RUN.halfAt.clear(); RUN.direct = null; };
 /** «바로 연결» 칸의 브라우저 탭 열쇠 — 세션 id 꼴이 아니다(AI 의 브라우저 도구가 이 탭을 찾지 못한다). */
 export const DIRECT_TAB = 'connect-direct';
@@ -105,13 +108,19 @@ const NOW_LONG_MS = 60_000;
 const NOW_TICK_MS = 15_000;
 const onWindows = (): boolean => { try { return /Windows/i.test(navigator.userAgent); } catch (_) { return false; } };
 /** 차례를 비운다(시험 · 로그아웃 · 처음 설정을 끝냄). */
-export function resetHubRun(): void { RUN.sessionId = null; resetPlan(); }
+export function resetHubRun(): void { RUN.sessionId = null; RUN.closed = null; resetPlan(); }
 const planOver = (): boolean => RUN.plan.length > 0 && RUN.plan.every((i) => RUN.done.has(i.key) || RUN.skipped.has(i.key));
 const planLive = (): boolean => RUN.plan.length > 0 && !planOver();
 /** 가져오는 동안 칸 상태를 다시 읽는 간격. */
 export const HUB_POLL_MS = 8000;
 /** (#5999) 가져오기 창이 떠 있는 동안 도우미의 말을 읽는 간격. */
 export const NOTE_POLL_MS = 6000;
+/**
+ * (#5999 · 2026-12-14 상민 «연결 완료되면 바로 닫으면 안 됨?») 차례가 다 끝난 뒤 도우미를 닫아 달라고 다시 부르는 간격 · 횟수.
+ *  도우미가 마무리하는 중이면 서버가 물러난다(closed:false · retry) — 그동안만 다시 부른다. 횟수를 다 쓰면 서버 정비(조용한 지 10분)가 맡는다.
+ */
+export const HELPER_CLOSE_RETRY_MS = 20_000;
+export const HELPER_CLOSE_TRIES = 15;
 export interface Hub {
   /** 다른 것을 연다(주소가 바뀌었다) — 화면을 새로 짜지 않는다. null 이면 상세를 닫는다. */
   select(pane: string | null): void;
@@ -1193,9 +1202,49 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     } catch (_) { /* 비치명 — 다음 판에 다시 읽는다 */ }
     finally { noteReading = false; }
   };
+  /* ── (#5999) 차례가 끝나면 도우미를 닫는다 ── */
+  let closeBusy = false; let closeTimer = 0; let closeTries = 0; let closeFor = '';
+  /**
+   * 지금 도우미를 닫아 달라고 부를 때인가 — 차례가 다 끝났고(건너뜀 포함) · 말을 맡기는 중이 아니고 · 로그인 넘김 · 물음이 걸려 있지 않고 ·
+   *  사람이 도우미와의 대화를 펴 두지 않았다. 도우미가 아직 일하는 중인지는 부르기 직전에 세션 목록으로 보고(syncClose), 서버가 한 번 더 본다
+   *  (일하는 중 · 물음 · 방금 맡김이면 닫지 않고 다시 부르라고 답한다 — 서버 판정이 정본이다).
+   */
+  const closeReady = (): boolean => !gone && !!drive && planOver() && !!RUN.sessionId && RUN.closed !== RUN.sessionId
+    && !sending && !booting && !handoff && asks.length === 0 && !help;
+  async function syncClose(): Promise<void> {
+    if (closeBusy || closeTimer || !closeReady()) return;
+    const sid = RUN.sessionId as string;
+    if (closeFor !== sid) { closeFor = sid; closeTries = 0; }
+    if (closeTries >= HELPER_CLOSE_TRIES) return;
+    const later = (): void => { closeTimer = window.setTimeout(() => { closeTimer = 0; void syncClose(); }, HELPER_CLOSE_RETRY_MS); };
+    //  도우미가 아직 일하는 중이면(세션 목록이 그렇게 말하면) 서버를 부르지 않고 잠깐 뒤 다시 본다. 모르면 서버에 묻는다(서버가 다시 가른다).
+    let busyNow: boolean | null = null;
+    try { busyNow = drive!.busy ? drive!.busy(sid) : null; } catch (_) { busyNow = null; }
+    if (busyNow === true) { later(); return; }
+    closeTries++; closeBusy = true;
+    let again = false;
+    try {
+      const r: any = await api('/api/ui/me/connect/close', { method: 'POST', body: JSON.stringify({ session_id: sid }) });
+      if (r && r.closed === true) {
+        //  닫혔다 — 그 세션의 대화 · 브라우저 · 물음 · 말 읽기를 걷는다. 마지막으로 읽은 도우미의 말은 그대로 둔다(빈 칸 · 오류로 바꾸지 않는다).
+        if (RUN.sessionId === sid) { RUN.closed = sid; const kept = note; dropRun(); note = kept; }
+      } else again = !!(r && r.retry);
+    } catch (e: any) {
+      //  서버가 거절했으면(내 도우미가 아니다 · 이 문이 없는 옛 서버) 다시 부르지 않는다. 그 밖(연결 끊김 · 서버 고장)은 잠깐 뒤 다시.
+      const st = Number(e && e.status) || 0;
+      again = !(st >= 400 && st < 500);
+    } finally { closeBusy = false; }
+    if (gone) return;
+    if (RUN.closed === sid) { paintSheet(); paintQbar(); return; }
+    //  다시 불러도 같은 답이면 이 세션은 여기서 그만 부른다(화면을 그릴 때마다 다시 부르지 않게) — 서버 정비가 맡는다.
+    if (!again) { closeTries = HELPER_CLOSE_TRIES; return; }
+    if (closeTries < HELPER_CLOSE_TRIES) later();
+  }
   const ensureRun = (): void => {
     const sid = RUN.sessionId;
     if (!sid || !drive) return;
+    //  (#5999) 닫은 도우미는 다시 세우지 않는다 — 다음 차례가 새 세션을 받으면 그때 세운다.
+    if (RUN.closed === sid) return;
     if (stood && stood.sid === sid) return;
     dropRun();
     let term: { destroy(): void } | null = null; let web: { destroy(): void } | null = null;
@@ -1210,7 +1259,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     try {
       web = drive.browser(webHost, sid,
-        (on) => { if (gone || handoff === !!on) return; handoff = !!on; paintTiles(); paintSheet(); paintQbar(); },
+        (on) => { if (gone || handoff === !!on) return; handoff = !!on; paintTiles(); paintSheet(); paintQbar(); void syncClose(); },
         (url) => { if (gone || webUrl === url) return; webUrl = url; paintCover(); });
     } catch (e) { console.warn('[connect-hub] 브라우저를 세우지 못했다', e); }
     webHost.hidden = !web;
@@ -1220,6 +1269,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       asks = rows.filter((a) => a.status === 'open');
       syncAskCards(askList, asks, { refresh: () => refreshAsks(sid) });
       paintSheet(); paintQbar();
+      void syncClose();
     });
     stood = { sid, term, web, offAsk };
     //  (#5999) 도우미의 말 — 창이 떠 있는 동안 몇 초마다 읽는다.
@@ -1240,7 +1290,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   sheetScrim.onclick = () => miniBtn.click();
   troubleBtn.onclick = () => { help = true; paintSheet(); };
-  talkX.onclick = () => { help = false; paintSheet(); };
+  talkX.onclick = () => { help = false; paintSheet(); void syncClose(); };
   const STEP_WORD: Record<StepState, string> = { done: '완료', skip: '건너뜀', doing: 'AI가 하는 중', turn: '내 차례', wait: '대기' };
   /** 창 머리의 단계 — 앱: 열기 · 로그인 · 범위 정하기 · 첫 수집 / 자료 정리 승인: 로그인 · 확인. 사람 몫은 로그인뿐이다.
    *  어디까지 왔나는 브라우저가 사람에게 넘어왔나로 가늠한다 — 넘어온 동안 로그인, 넘어왔다 돌아갔으면 그다음(AI 가 범위를 정한다). */
@@ -1417,6 +1467,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const want = !gone && !!drive && planLive();
     if (want && !poll) poll = window.setInterval(() => { void reloadTiles(); }, HUB_POLL_MS);
     else if (!want && poll) { window.clearInterval(poll); poll = 0; }
+    //  (#5999) 차례가 방금 끝났으면 도우미를 닫아 달라고 부른다(조건은 closeReady).
+    void syncClose();
   }
 
   function paint(): void {
@@ -1868,6 +1920,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       offUpload(); offFiles(); offFolders?.(); window.removeEventListener('resize', placeCoach); unspotLogin();
       if (poll) { window.clearInterval(poll); poll = 0; }
       if (nowTick) { window.clearInterval(nowTick); nowTick = undefined; }
+      if (closeTimer) { window.clearTimeout(closeTimer); closeTimer = 0; }
       dropRun();
       //  (#5999) 허용 화면 탭도 닫는다 — 남기면 주소(일회용 state 포함)가 탭 기억에 남는다. 돌아오면 새 화면이 같은 주소로 다시 세운다.
       dropPage();
