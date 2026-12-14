@@ -43,8 +43,10 @@ export const IMPORT_PATH = "/api/ui/me/ai-login/import";
 
 const TOKEN_LIKE = /\b(?:sk|rt|lv[a-z]?)[-_][A-Za-z0-9_-]{12,}/g;
 const LONG_SECRET = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43,}(?![A-Za-z0-9_-])/g;
-/** 화면으로 가는 글에서 토큰 꼴을 가린다 — computer-bridge 의 규칙에 OpenAI 꼴(sk- · rt_)을 더한 것. */
-export const maskLoginText = (s) => String(s || "").replace(TOKEN_LIKE, "(가림)").replace(LONG_SECRET, "(가림)");
+//  (#6237 격리 리뷰) 이메일 — claude 는 확인 명령에서 계정 이메일을 낸다. 실패 줄에 섞여도 화면으로 가지 않게 같이 가린다.
+const EMAIL_LIKE = /[^\s@<>()"'`]+@[^\s@<>()"'`]+\.[^\s@<>()"'`]+/g;
+/** 화면으로 가는 글에서 토큰 꼴 · 이메일을 가린다 — computer-bridge 의 규칙에 OpenAI 꼴(sk- · rt_)과 이메일을 더한 것. */
+export const maskLoginText = (s) => String(s || "").replace(TOKEN_LIKE, "(가림)").replace(LONG_SECRET, "(가림)").replace(EMAIL_LIKE, "(가림)");
 
 /**
  * 다리의 입력 — `{ harness, purpose }` 두 칸만 읽는다. 다른 칸이 섞여 와도 결과에 싣지 않는다.
@@ -525,7 +527,7 @@ export async function runPcAiLogin(o) {
 
 /**
  * 이 PC 의 로그인 한 판의 순서 — 도구 확인(없으면 묻고 깐다) → 이미 로그인됐나 → 브라우저 로그인 → 다시 확인 → 노드에 알림.
- *  걸음마다 취소를 본다. 이미 로그인돼 있으면 브라우저를 열지 않는다(already). 확인이 «모름» 이면 로그인을 띄운다(모르는 것을 «됐다» 로 접지 않는다).
+ *  걸음마다 취소를 본다. 이미 로그인돼 있으면 브라우저를 열지 않는다(already — 노드에는 알린다). 확인이 «모름» 이면 로그인을 띄운다(모르는 것을 «됐다» 로 접지 않는다).
  *  로그인을 마쳤는데 확인이 «로그인 전» 이면 실패다. «모름» 이면 CLI 의 종료 0 을 믿는다(확인 명령이 없는 옛 판).
  * @param {object} d  ensureAiTool 의 d 와 같은 칸 + status(bin) · progress() · login(bin) · poke()
  * @returns {Promise<{ok:true, already:boolean} | {ok:false, reason:string, error:string, cancelled?:true}>}
@@ -538,7 +540,8 @@ export async function aiPcLoginFlow(d) {
   const before = await d.status(tool.bin).catch(() => null);
   if (gone()) return cancelledReply();
   const tell = () => { try { d.poke(); } catch { /* 노드는 다음 판에 다시 잰다 */ } };
-  if (before === true) { if (tool.installed) tell(); return { ok: true, already: true }; }
+  //  이미 로그인돼 있어도 노드에 알린다 — 앱 밖(터미널)에서 로그인한 뒤 [연결] 을 눌렀으면 노드는 다음 판(최대 1분)까지 모른다(#6237 격리 리뷰).
+  if (before === true) { tell(); return { ok: true, already: true }; }
   d.progress();
   const got = await d.login(tool.bin);
   if (!got || got.ok !== true) {
