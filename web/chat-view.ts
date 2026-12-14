@@ -352,7 +352,8 @@ function tuiTable(head: string[], rows: string[][], align: TuiAlign[], cols: num
   const out: HTMLElement[] = [rule('┌', '┬', '┐'), ...band(head, true), rule('├', '┼', '┤')];
   rows.forEach((r, k) => { out.push(...band(head.map((_, c) => r[c] ?? ''), false)); if (k < rows.length - 1) out.push(rule('├', '┼', '┤')); });
   out.push(rule('└', '┴', '┘'));
-  return out;
+  //  #6240 — 상자 표는 한 덩이(.tui-tbl)로 담는다. 칸보다 넓으면 이 덩이만 가로로 굴린다(줄마다 따로 굴지 않게 · 글은 화면 폭에서 꺾인다).
+  return [el('div', { class: 'tui-tbl' }, ...out)];
 }
 
 /** AI 가 한 말 한 덩이 — 마크다운(textContent 기반, XSS 없음). 코드 블록엔 복사 버튼을 단다. render — tui 는 줄 단위 렌더러(tuiMarkdown). */
