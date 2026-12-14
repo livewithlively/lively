@@ -71,6 +71,12 @@ export function filesPart(ctx: FilesCtx): Part {
   //  찾기용 **평평한 전체 목록**(매니페스트) — 폴더를 열어 보지 않고도 이름으로 닿을 수 있어야 찾기다.
   //  ⚠ 목록 화면의 정본은 items 다. 이건 찾는 중에만 쓴다(전체를 늘 그리면 폴더 구조가 뜻을 잃는다).
   let allFiles: FileItem[] = [];
+  let allFlight: Promise<void> | null = null;
+  let allError = false;
+  let searchTruncated = false;
+  let dirError = false;
+  let loadSeq = 0;
+  let shownDir: string | null = null;
   let allAt = 0;                                //  매니페스트를 받은 시각 — 찾는 중이 아니면 틱마다 부르지 않는다(아래 load)
   //  화면에 실제로 그려진 순서. ⇧클릭 범위·⌘A 는 **눈에 보이는 순서**를 따라야 하므로 items 가 아니라 이걸 본다.
   //  ⚠ 정렬은 render 가 한다(load 가 아니라) — load 에서만 정렬하면 정렬을 바꿔도 다음 폴링(8초)까지 그대로다(실측).
@@ -110,7 +116,7 @@ export function filesPart(ctx: FilesCtx): Part {
   let composing = false;
   const onFind = (): void => {
     query = findIn.value;
-    if (query.trim() && Date.now() - allAt > 8000) void loadAll().then(() => { if (!ctx.dead() && query.trim()) render(); });
+    if (query.trim() && (allFlight || Date.now() - allAt > 8000)) void loadAll();
     render();
   };
   findIn.addEventListener('compositionstart', () => { composing = true; });
@@ -175,7 +181,8 @@ export function filesPart(ctx: FilesCtx): Part {
   const appDoor = hasPane(ctx) ? el('button', { class: 'pn-fapp', type: 'button', title: '자료 앱에서 열기 — 올린 자료 · 수집한 자료 · 라이블리에서 만든 자료를 한 화면에서 봅니다',
     'aria-label': '자료 앱에서 열기', onclick: () => requestOpenRoute('#/sources') }, pnIcon('expand', 'pn-i sm')) : null;
   const head = el('div', { class: 'pn-fhead' }, el('div', { class: 'pn-frow1' }, crumbs, count, appDoor), tools);
-  root.append(upIn, upDirIn, noteEl, head, body);
+  const searchNote = el('p', { class: 'pn-fine', role: 'status', hidden: true, text: '자료가 많아 일부만 검색했어요. 검색 결과에 없는 자료는 폴더를 열어 확인해 주세요.' });
+  root.append(upIn, upDirIn, noteEl, head, searchNote, body);
 
   // ── 메뉴 단추 — 다시 누르면 닫힌다(열린 메뉴는 밖을 누르는 순간 닫히므로, 방금 이 단추로 닫힌 것이면 다시 열지 않는다) ──
   let menuBy: HTMLElement | null = null, menuClosedAt = 0;
@@ -537,7 +544,7 @@ export function filesPart(ctx: FilesCtx): Part {
     const at = (name: string): string => (dir ? dir + '/' + name : name);
     const d: any = await api(pUrl('/files?path=' + encodeURIComponent(dir))).catch(() => null);
     if (dir !== cwd) return null;
-    if (!d || !Array.isArray(d.items)) return loadedOnce || items.length ? null : [];   // 보관본을 그려 둔 채 못 받았으면 그대로 둔다
+    if (!d || !Array.isArray(d.items)) return null;   // 보관본을 그려 둔 채 못 받았으면 그대로 둔다
     const raw: any[] = d.items;
     return raw
       .filter((it) => {
@@ -560,19 +567,39 @@ export function filesPart(ctx: FilesCtx): Part {
     });
   }
   /** 찾기용 전체 목록 — 매니페스트 한 번(평평하고, 화면과 같은 규칙으로 잡동사니를 뺀다). */
-  async function loadAll(): Promise<void> {
-    allAt = Date.now();
-    const m: any = await api(pUrl('/shared/manifest')).catch(() => null);
-    if (ctx.dead() || !m) { allAt = 0; return; }
-    allFiles = (((m.files || []) as any[]))
-      .map((f) => ({ name: String(f.path).split('/').pop() || String(f.path), path: String(f.path), type: 'file' as const, size: Number(f.size || 0), mtime: Number(f.mtime || 0) }))
-      .filter((f) => !f.path.startsWith(TRASH_DIR + '/') && !NOISE_RE.test('/' + f.path) && !MACHINE_FILES.has(f.name));
+  function loadAll(): Promise<void> {
+    if (allFlight) return allFlight;
+    allError = false;
+    allFlight = (async () => {
+      const m: any = await api(pUrl('/shared/manifest?directories=1')).catch(() => null);
+      if (ctx.dead()) return;
+      if (!m || !Array.isArray(m.files)) { allAt = 0; allError = true; return; }
+      const found = new Map<string, FileItem>();
+      const addDir = (path: string): void => { if (path) found.set(path, { path, name: baseOf(path), type: 'dir', size: 0, mtime: 0 }); };
+      for (const f of m.files) {
+        const path = String(f.path);
+        found.set(path, { path, name: baseOf(path), type: 'file', size: Number(f.size || 0), mtime: Number(f.mtime || 0) });
+        // 새 화면이 옛 서버와 잠깐 겹쳐도 파일이 든 폴더는 찾을 수 있다.
+        for (let dir = dirOf(path); dir; dir = dirOf(dir)) addDir(dir);
+      }
+      for (const dir of Array.isArray(m.directories) ? m.directories : []) addDir(String(dir));
+      allFiles = [...found.values()].filter((f) => f.path !== TRASH_DIR && !f.path.startsWith(TRASH_DIR + '/') && !NOISE_RE.test('/' + f.path) && !MACHINE_FILES.has(f.name));
+      searchTruncated = m.truncated === true;
+      allAt = Date.now();
+    })().finally(() => {
+      allFlight = null;
+      // 초점을 넣을 때 미리 받기 시작했어도, 그 사이 입력한 검색 결과를 바로 갱신한다.
+      if (!ctx.dead() && query.trim()) render();
+    });
+    return allFlight;
   }
 
   let loadedOnce = false, lastDir = '';
   const cacheKey = (): string => ctx.id + '|' + cwd;
   /** 받은 목록을 화면에 앉힌다 — 서버 답이든 페이지 보관본이든 같은 길. */
   function take(got: FileItem[], fromServer: boolean): void {
+    shownDir = cwd;
+    dirError = false;
     const s2 = cwd + '|' + got.map((f) => f.path + f.mtime + f.size).join('|');
     const changed = fromServer && loadedOnce && lastDir === cwd && s2 !== sig;   // 같은 폴더의 목록이 달라졌다 — 폴더를 옮긴 것은 변화가 아니다
     if (fromServer) { loadedOnce = true; lastDir = cwd; LIST_CACHE.set(cacheKey(), got); }
@@ -588,16 +615,21 @@ export function filesPart(ctx: FilesCtx): Part {
     if (!(ctx.id > 0)) { body.replaceChildren(el('p', { class: 'pn-fine', style: 'padding:18px', text: '이 화면은 프로젝트 폴더가 없어 자료를 둘 수 없어요.' })); return; }
     //  찾기 재료(매니페스트)는 **찾는 중일 때만** 틱마다 새로 받는다 — 종전엔 8초마다 늘 받았고, 그 요청은 서버에서
     //   AGENTS.md 를 다시 쓰느라 한 번에 1.2초가 들었다(2026-09-30 매니지드 실측). 찾기칸에 들어가는 순간 받는다(위 findIn).
-    if (query.trim()) void loadAll().then(() => { if (!ctx.dead() && query.trim()) render(); });
+    if (query.trim()) void loadAll();
     if (!loadedOnce || lastDir !== cwd) { const cached = LIST_CACHE.get(cacheKey()); if (cached && !sig) take(cached, false); }
+    const request = ++loadSeq;
     const got = await fetchDir();
-    if (ctx.dead() || !root.isConnected || !got) return;
+    if (ctx.dead() || !root.isConnected || request !== loadSeq) return;
+    if (!got) { dirError = true; render(); return; }
     take(got, true);
   }
   function goto(dir: string, how: 'push' | 'none' = 'push', pick: string | null = null): void {
     if (how === 'push' && dir !== cwd) { backStack.push(cwd); if (backStack.length > 60) backStack.shift(); fwdStack.length = 0; }
+    query = ''; findIn.value = '';
     cwd = dir; sel.clear(); anchorPath = null; leadPath = null; renameAt = null; sig = ''; body.scrollTop = 0;
     selectAfter = pick ? [pick] : null;
+    items = []; shownDir = null; dirError = false;
+    render();
     void load();
   }
   //  뒤로 — 돌아간 폴더가 방금 폴더의 부모면 방금 폴더를 골라 둔다(위 폴더로 갈 때와 같다).
@@ -747,7 +779,7 @@ export function filesPart(ctx: FilesCtx): Part {
   root.addEventListener('keydown', (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
     //  칸 자체(격자)에 포커스가 있을 때만 — 찾기칸·이름칸에서 치는 글자와 도구 단추 위의 Enter·Space 는 그 자리의 것이다.
-    if (t !== root && !(t && body.contains(t) && !/^(input|textarea|select)$/i.test(t.tagName))) return;
+    if (t !== root && !(t && body.contains(t) && !t.closest('input, textarea, select, button, a, [contenteditable=true]'))) return;
     cancelSlowRename();
     //  타이핑으로 고르기 — 인쇄되는 글자(수식키 없이). Space 는 이어 치는 중(1초 안)일 때만 이름의 일부고, 아니면 빠른 보기다.
     const now = performance.now();
@@ -1075,10 +1107,23 @@ export function filesPart(ctx: FilesCtx): Part {
   function renderNow(): void {
     crumbBar();
     const q = query.trim();
+    searchNote.hidden = !q || !searchTruncated;
+    const waiting = q ? !!allFlight && !allAt : shownDir !== cwd && !dirError;
+    const failed = q ? allError : dirError && shownDir !== cwd;
+    if (waiting || failed) {
+      ordered = []; cards.clear(); grid = null;
+      body.replaceChildren(marquee, el('div', { class: 'pn-empty', role: 'status' },
+        pnIcon(failed ? 'undo' : 'search', 'pn-i big'),
+        el('b', { text: failed ? (q ? '자료를 검색하지 못했어요.' : '자료를 불러오지 못했어요.') : '자료를 불러오는 중…' }),
+        failed ? el('button', { class: 'btn-text', type: 'button', text: '다시 시도', onclick: () => {
+          if (query.trim()) { void loadAll(); render(); } else { dirError = false; render(); void load(); }
+        } }) : null));
+      paintSel(); return;
+    }
     if (q) {
-      //  찾을 땐 이 프로젝트 자료 **전체**에서(폴더는 뺀다 — 찾는 것은 파일이다). 매니페스트가 이미 평평한 목록이다.
+      // 찾을 땐 프로젝트 전체의 파일과 폴더를 함께 본다. 폴더를 열면 검색을 비우고 그 폴더로 간다.
       const m = findMatcher(q);
-      ordered = sortItems(allFiles.filter((f) => f.type !== 'dir' && m(f.name, f.path)));
+      ordered = sortItems(allFiles.filter((f) => m(f.name, f.path)));
     } else ordered = sortItems(items);
     //  새로 만든 것·방금 나온 폴더를 고른다 — 목록에 실제로 선 것만(아직 안 왔으면 다음 그리기까지 기다린다).
     if (selectAfter) {
@@ -1124,6 +1169,7 @@ export function filesPart(ctx: FilesCtx): Part {
     const pending = filesPending.get(pr);
     if (pending !== undefined) { filesPending.delete(pr); cwd = pending.replace(/^\/+|\/+$/g, ''); }
   }
+  if (ctx.id > 0) render();
   void load();
   return {
     root,

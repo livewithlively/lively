@@ -265,6 +265,12 @@ export function consolePart(ctx: PartCtx): Part {
         class: 'pn-con-chip' + (kind === k ? ' on' : ''), type: 'button', text: (k === 'all' ? '전체' : KIND_LABEL[k]) + (counts[k] ? ' ' + counts[k] : ''),
         onclick: () => { kind = k; paint(); },
       })));
+    chips.addEventListener('wheel', (e: WheelEvent) => {
+      if (e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || chips.scrollWidth <= chips.clientWidth + 1) return;
+      const before = chips.scrollLeft;
+      chips.scrollLeft += e.deltaY;
+      if (chips.scrollLeft !== before) e.preventDefault();
+    }, { passive: false });
     const find = el('input', { class: 'pn-con-find', type: 'search', placeholder: '이 세션에서 찾기', value: query, 'aria-label': '이 세션에서 찾기' }) as HTMLInputElement;
     let composing = false;
     find.addEventListener('compositionstart', () => { composing = true; });
