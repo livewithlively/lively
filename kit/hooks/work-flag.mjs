@@ -22,7 +22,7 @@
 // 페일오픈: 어떤 실패든 무출력 exit 0. 비활성화(incognito): LIVELY_OFF=1 (구 LIVELY_HOOKS_OFF — alias)
 // ⚠ argv 는 안 본다 — session-preload 가 자체설치 MCP 커버용 엔트리를 `work-flag.mjs --ext-pull` 로 배선하는데(#959),
 //  그 sentinel 인자는 settings 엔트리를 회수-교체하기 위한 **정체성 discriminator**일 뿐 이 스크립트는 무시한다(판정 동일).
-import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, unlinkSync, openSync, readSync, closeSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, unlinkSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 // 툴 이름은 하네스마다 다르다(대소문자·MCP 접두어 형태까지) — 문자열을 여기 박으면 그 하네스에서 판정이
@@ -150,6 +150,53 @@ function reportedPhase(input, event) {
   if (/permission/i.test(msg)) return "waiting";              // "Claude needs your permission to use Bash"
   if (/waiting for your input/i.test(msg)) return "idle";      // "Claude is waiting for your input"
   return null;
+}
+
+// ── 코덱스의 승인 요청은 «사람에게 묻는다» 가 아닐 수 있다 (#6014) ─────────────────────────────
+//  codex 는 PermissionRequest 훅을 **먼저** 부르고, 그 다음에 답할 쪽을 고른다(0.172.0 core/src/tools/approvals.rs). 자동 검토
+//  (approvals_reviewer=auto_review)면 검토 에이전트가 답하고 사람 화면엔 아무것도 안 뜬다. 라이블리가 코덱스에 심는 기본이 그것이다(#5321).
+//  실측 2026-12-14: 7분 턴 하나에서 승인 요청 22번, 끝난 검토 21번이 전부 allow(2~5초). 그때마다 «waiting» 을 보내
+//  «확인을 기다려요» 알림이 일하는 중에 1분에 한 번꼴로 왔다.
+//  판정 재료는 **이 턴의 설정** — 대화 기록의 마지막 turn_context. config.toml 은 세션마다 덮일 수 있어 안 본다.
+//  못 읽으면 종전대로 «waiting»(알림이 한 번 더 가는 쪽이 진짜 물음을 놓치는 쪽보다 낫다).
+//  ⚠ 자동 검토도 드물게 사람에게 넘긴다(검토 입력이 너무 큼 · 관리자 강제 확인). 그때는 busy 보고가 만료(10분)된 뒤 화면 판정이 잡는다.
+const ROLLOUT_CHUNK = 256 * 1024;
+const ROLLOUT_MAX = 64 * 1024 * 1024;   // 긴 턴은 turn_context 가 수 MB 뒤에 있다
+
+/** 대화 기록을 끝에서부터 읽어 마지막 turn_context 의 payload(없거나 못 읽으면 null). */
+function lastTurnContext(path) {
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    let end = fstatSync(fd).size;
+    const floor = Math.max(0, end - ROLLOUT_MAX);
+    let carry = Buffer.alloc(0);   // 뒤 조각의 첫 줄(앞이 잘린 것) — 앞 조각 뒤에 붙여 한 줄로 만든다
+    while (end > floor) {
+      const start = Math.max(floor, end - ROLLOUT_CHUNK);
+      const buf = Buffer.alloc(end - start);
+      readSync(fd, buf, 0, buf.length, start);
+      const data = Buffer.concat([buf, carry]);
+      end = start;
+      const cut = start > 0 ? data.indexOf(10) + 1 : 0;
+      if (start > 0 && cut === 0) { carry = data; continue; }   // 이 조각 전체가 한 줄의 가운데다
+      carry = data.subarray(0, cut);
+      const lines = data.subarray(cut).toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].includes('"turn_context"')) continue;
+        try { const o = JSON.parse(lines[i]); if (o?.type === "turn_context") return o.payload ?? null; } catch { /* 쓰는 중인 반쪽 줄 */ }
+      }
+    }
+  } catch { /* 못 읽음 — 모른다 */ } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* 무시 */ } }
+  return null;
+}
+
+/** 이 턴의 승인 요청이 사람이 아니라 코덱스 검토 에이전트에게 가나 — codex 의 라우팅 조건 그대로(on-request·granular + auto_review). */
+function codexAutoReviews(transcriptPath) {
+  const c = typeof transcriptPath === "string" && transcriptPath ? lastTurnContext(transcriptPath) : null;
+  if (!c) return false;
+  const { approvals_reviewer: reviewer, approval_policy: policy } = c;
+  return (reviewer === "auto_review" || reviewer === "guardian_subagent")   // 뒤는 옛 이름(codex 의 serde alias)
+    && (policy === "on-request" || !!policy?.granular);
 }
 
 function readStdin(ms = 2000) {
@@ -346,7 +393,9 @@ try {
     //  전이(busy→idle 등)는 **항상** 보낸다 — 그게 정보의 전부다. 같은 상태의 반복은 60초 스로틀(신선도만 유지하면
     //  되고, 툴마다 실행되는 핫패스에 왕복을 얹지 않는다). 종전 `.active` 플래그를 `.state`(내용=마지막 보고 상태)로
     //  대체 — 전이 판정에 '지난번에 뭐라고 했나'가 필요하기 때문.
-    const phase = reportedPhase(input, event);
+    let phase = reportedPhase(input, event);
+    //  #6014 — 코덱스 자동 검토 턴의 승인 요청은 일하는 중이다(위 머리말). 다른 하네스의 PermissionRequest(opencode)는 진짜 물음이다.
+    if (phase === "waiting" && event === "PermissionRequest" && HARNESS === "codex" && codexAutoReviews(input?.transcript_path)) phase = "busy";
     const jobs = [];
     if (token && phase) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난

@@ -77,7 +77,7 @@ The **phase itself** is now sent over the same path (`POST …/active`) that #10
 | `Notification` (`idle_prompt`) | `idle` | |
 | `Stop` | `idle` | Turn end |
 | `StopFailure` | `idle` | End of a turn that an API error (usage limit, missing model …) ended — Claude Code fires only this instead of Stop. Without it only the turn-start `busy` remains (#4821) |
-| `PermissionRequest` | `waiting` | **Codex parity** — codex has no Notification |
+| `PermissionRequest` | `waiting` (`busy` on a Codex auto-review turn) | **Codex parity** — codex has no Notification. Codex runs this hook **before** it picks who answers: if the last `turn_context` in the rollout has `approvals_reviewer=auto_review` with `on-request`/`granular`, a reviewer agent answers, so no human is called (#6014 — before this, every approval request raised a "waiting for you" alert). Unreadable → `waiting`. If the reviewer rarely hands off to the user, screen detection picks it up once the busy report expires (10 min) |
 | `SessionStart`·other notifications (`auth_success`, etc.) | Not reported | A session starting is not work (inflating the activity time breaks both reclaim and the 'work done' judgment) |
 
 - **Transitions are always sent. Only repeats of the same state are throttled to 60 s** — flag `<boxId>.state` (contents = last reported state). If a transition
