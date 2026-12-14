@@ -21,6 +21,8 @@
 //   S5 이미 연결된 컴퓨터면 연결하지 않고 다른 것만 올린다
 //   S6 하나를 못 올려도 나머지는 올리고, 못 올린 수와 첫 까닭을 돌려준다
 //   S7 받아 둔 목록(given)이 있으면 처음엔 다시 받지 않는다 · 앱 목록을 못 읽으면 아무것도 안 한다
+//   T1 ★ 토큰으로만 로그인한 앱이 받는 서버 거절 두 문구(사람 문 · 새 컴퓨터 등록)는 «할 일» 로 바꾼다 · 다른 문구는 그대로
+//   T2 ★ 암호 관리 화면 — 그 경우 누르면 실패할 [이 컴퓨터 연결하기] 대신 할 일을 보인다 · 연결과 목록 받기의 거절도 같은 말로
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -79,6 +81,17 @@ if (typeof P.toUpload === "function") {
   eq(P.sameMeta(meta("vi_x"), undefined), false, "V1 서버에 없으면 다르다");
 }
 
+if (typeof P.friendlyVaultError === "function") {
+  const serverGate = read("src/vault/gate.ts");
+  const human = /export const HUMAN_ONLY =\s*"([^"]+)"/.exec(serverGate)?.[1] ?? "";
+  const reg = /export const REGISTER_NEEDS_SESSION =\s*"([^"]+)"/.exec(serverGate)?.[1] ?? "";
+  ok(!!human && !!reg, "T1 전제 — 서버 문구 둘을 서버 소스에서 읽었다", { human, reg });
+  eq(P.friendlyVaultError(human), P.TOKEN_LOGIN_HELP, "T1 ★ 사람 문 거절(HUMAN_ONLY) → 할 일");
+  eq(P.friendlyVaultError(reg), P.TOKEN_LOGIN_HELP, "T1 ★ 새 컴퓨터 등록 거절(REGISTER_NEEDS_SESSION) → 할 일");
+  eq(P.friendlyVaultError("기기는 10대까지입니다 — 안 쓰는 기기를 먼저 끊으세요"), "기기는 10대까지입니다 — 안 쓰는 기기를 먼저 끊으세요", "T1 다른 문구는 그대로");
+  ok(/\[앱에서 열기\]/.test(P.TOKEN_LOGIN_HELP) && /로그인/.test(P.TOKEN_LOGIN_HELP), "T1 할 일에는 무엇을 누르는지가 있다");
+}
+
 //  ── 배선(소스 단언 — DOM 이 있어야 도는 자리라 실제 앱 화면에서 끝단을 본다) ──
 const host = code(read("web/v2/browser-host.ts"));
 ok(/'\/api\/ui\/browser\/host\/stream' \+ q\)/.test(host) && /\+ computerQuery\(computer\);/.test(host), "W1 ★ 스트림 주소에 컴퓨터 표시를 싣는다");
@@ -93,6 +106,10 @@ ok(/toast\(`이 컴퓨터에 저장한 로그인이 \[암호 관리\] 목록에 
 const pw = code(read("web/v2/passwords.ts"));
 const syncFn = /async function syncLocal\([\s\S]*?\n\}/.exec(pw)?.[0] ?? "";
 ok(!/if \(!v\?\.local \|\| !st\.this_device\) return;/.test(syncFn) && /if \(!st\.this_device\) \{\s*const r = await syncThisComputer\(st\.me, st\)/.test(syncFn), "W3 ★ 연결 전 컴퓨터에서도 이 컴퓨터의 로그인을 맞춘다");
+const pwRender = /export async function renderPasswords\([\s\S]*?\n\}/.exec(pw)?.[0] ?? "";
+ok(/const said = friendlyVaultError\(errMsg\(e\)\);/.test(pwRender) && /vaultBridge\(\) && !tokenOnly \? registerButton\(/.test(pwRender), "T2 ★ 토큰 로그인 앱에는 실패할 연결 단추 대신 할 일을 보인다");
+const vsync = code(read("web/v2/vault-sync.ts"));
+ok(/catch \(e\) \{ throw new Error\(friendlyVaultError\(/.test(vsync) && /state: \(\) => vapi\('\/api\/ui\/vault\/state'\)\.catch\(\(e: unknown\) => \{ throw new Error\(friendlyVaultError\(/.test(vsync), "T2 ★ 연결 · 목록 받기의 거절도 같은 말로 바꾼다");
 const save = /async function opSaveLogin\([\s\S]*?\n\}/.exec(host)?.[0] ?? "";
 const atSave = save.indexOf("await v.save(");
 const atConnect = save.indexOf("await connectThisComputer(");

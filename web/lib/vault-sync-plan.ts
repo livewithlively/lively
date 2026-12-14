@@ -80,3 +80,19 @@ export async function syncWith<T extends { meta: MetaLike; sig: string }>(
   }
   return out;
 }
+
+/**
+ * (#6211) 토큰으로만 로그인한 데스크톱 앱 — 서버는 그 앱의 [암호 관리] 요청을 사람의 것으로 받지 않는다(src/vault/gate.ts HUMAN_ONLY ·
+ *  REGISTER_NEEDS_SESSION). 새 컴퓨터 연결은 사람이 웹에 로그인한 화면(쿠키 세션)에서만 되고, 토큰 이름표는 사람의 증거가 아니기 때문이다
+ *  (AI 가 제 토큰으로 기기 로그인 토큰을 만들 수 있다 — 격리 리뷰 2026-12-05). 맥미니 앱이 바로 이 경우였다(2026-12-14 실측 — 앱 창의
+ *  기본 세션에 lively_sess 쿠키가 없고 ~/.lively/token 으로 들어와 있었다). 서버 문구는 AI 를 막는 말이라 사람에게는 할 일을 말한다.
+ */
+export const TOKEN_LOGIN_HELP =
+  '이 데스크톱 앱은 이 컴퓨터의 연결 토큰으로만 로그인돼 있어서, 라이블리가 이 컴퓨터를 [암호 관리]에 연결하지 못합니다(새 컴퓨터 연결은 사람이 로그인한 화면에서만 받습니다). ' +
+  '이 컴퓨터의 웹 브라우저에서 라이블리에 로그인한 뒤 [앱에서 열기]로 앱을 열면, 앱이 그 로그인을 넘겨받아 연결할 수 있습니다';
+const TOKEN_LOGIN_RE = /사람만 열고 고칠 수 있습니다|새 컴퓨터 등록은 웹에 로그인한 화면에서만/;
+
+/** 서버의 [암호 관리] 거절 문구 → 사람에게 보일 말. 토큰 로그인 앱이 받는 두 문구는 할 일로 바꾸고, 나머지는 그대로. */
+export function friendlyVaultError(msg: string): string {
+  return TOKEN_LOGIN_RE.test(String(msg || '')) ? TOKEN_LOGIN_HELP : String(msg || '');
+}
