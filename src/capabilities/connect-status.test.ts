@@ -11,7 +11,8 @@ delete process.env.ITEMS_DATABASE_URL;
 delete process.env.LIVELY_TENANT_HEADER_SECRET;
 const { decideConnectNext } = await import("../org/connect-next.js");
 const { registry } = await import("./index.js");
-const { CONNECT_APPS, routeFactsOf, githubViaOf, githubSlotKindOf, claudeLoginOf, aiStatusByName, stalledOf, markStalled } = await import("./connect-status.js");
+const { CONNECT_APPS, routeFactsOf, githubViaOf, githubSlotKindOf, claudeLoginOf, chatgptStatusOf, aiStatusByName, stalledOf, markStalled } = await import("./connect-status.js");
+const { CHATGPT_WORK_APPS, chatgptLoginOf, chatgptWorkAppOfKey } = await import("../org/collect/chatgpt-apps.js");
 const { tokenMeta } = await import("../org/credentials/oauth-broker.js");
 const { decideRoutes, appRouteState } = await import("../org/connect-routes.js");
 const { APP_REGISTRATIONS, registrationView, registrationMarkdown } = await import("../org/connect-registration.js");
@@ -301,6 +302,98 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.deepEqual(synthetic.map((r) => r.stalled ?? null), [null, true, null], "F2 Claude 길·모으지 않는 길엔 표시하지 않고 개인 토큰 길엔 표시");
   assert.equal(markStalled(routes, []), routes, "F3 멈춤이 없으면 길을 건드리지 않는다");
   ok("F2·F3 길 표시 — 모으는 app·token 길만 stalled · 상태·순서 그대로 · 멈춤 없으면 그대로");
+}
+
+// ── (#5999) ChatGPT 길 — 출시 스위치가 켜진 워크스페이스의, 길을 여는 앱(구글)에만 ──
+// 엣지 표(스위치 × 앱 × 내 chatgpt 기록 → 길):
+//  H1 스위치 꺼짐(ctx.chatgpt 없음 · null)            → 어느 앱에도 ChatGPT 길이 없다 · 구글의 길이 종전과 글자까지 같다(대조 행)
+//  H2 켜짐 · 기록 없음                                → 구글에만 맨 뒤 ai/chatgpt «connect» + 화면 주소(업무 앱 표의 실측 값)
+//  H3 켜짐 · 로그인 없음(마지막 확인)                 → needs chatgpt_login
+//  H4 켜짐 · 기록 «Gmail» connected / needs-auth      → connected / reconnect · 다른 앱(Google Drive)의 기록은 지메일로 치지 않는다
+//  H5 켜져도 다른 앱(슬랙 · 노션 …)의 길은 그대로 · 구글의 앞 길과 권하는 길도 그대로
+//  H6 마지막 ChatGPT 확인 → 로그인 판정 표(chatgptLoginOf)
+//  H7 길을 여는 앱 표 = 구글 하나 · 그 앱 키는 업무 앱 표에 있고 화면 주소는 chatgpt.com/apps 의 https 주소다
+{
+  const p = { app_ready: false, me_connected: false, collecting: false };
+  const base = { heldBy: "lively" as const, canRegister: false, canCollect: true, aiPolicy: "allowed" as const, aiMine: aiStatusByName([{ app: "Gmail", status: "connected" as const }]), aiLogin: true };
+  const gg = CONNECT_APPS.find((a) => a.app === "google")!;
+  type Row = { app: string; status: "connected" | "needs-auth" | "failed" | "pending" | "unknown" | "removed" };
+  const on = (rows: Row[] | null, login: boolean | null = null) => ({ mine: rows ? aiStatusByName(rows) : null, login });
+  const routesOf = (a: (typeof CONNECT_APPS)[number], chatgpt?: ReturnType<typeof on> | null) => decideRoutes(routeFactsOf(a, p, { ...base, ...(chatgpt === undefined ? {} : { chatgpt }) }));
+  const gptOf = (chatgpt: ReturnType<typeof on>) => routesOf(gg, chatgpt).routes.find((r) => r.provider === "chatgpt");
+
+  // H1
+  const off = routesOf(gg);
+  assert.deepEqual(off.routes, [{ kind: "app", state: "preparing" }, { kind: "ai", state: "connected", ai_app: "gmail" }], "H1 구글의 길(스위치 꺼짐)");
+  assert.equal(JSON.stringify(routesOf(gg, null)), JSON.stringify(off), "H1 ctx.chatgpt 가 null 이어도 같다");
+  for (const a of CONNECT_APPS) {
+    assert.equal(routeFactsOf(a, p, base).chatgpt, undefined, `H1 ${a.app}: 스위치가 꺼졌는데 ChatGPT 사실이 실린다`);
+    assert.equal(JSON.stringify(routesOf(a)).includes("chatgpt"), false, `H1 ${a.app}`);
+  }
+
+  // H2
+  const fresh = routesOf(gg, on([]));
+  const url = chatgptWorkAppOfKey("gmail")!.installUrl!;
+  assert.deepEqual(fresh.routes[2], { kind: "ai", provider: "chatgpt", state: "connect", ai_app: "gmail", ai_connect_url: url }, "★ H2 구글에 ChatGPT 길 «connect»");
+  assert.deepEqual(gptOf(on(null)), fresh.routes[2], "H2 기록을 못 읽어도 «연결» 로 권한다");
+
+  // H3
+  assert.equal(gptOf(on([], false))!.needs, "chatgpt_login", "★ H3 로그인 없음이 길까지 이어진다(배선)");
+  assert.equal(gptOf(on([], true))!.needs, undefined);
+
+  // H4
+  assert.equal(gptOf(on([{ app: "Gmail", status: "connected" }]))!.state, "connected", "★ H4 chatgpt 기록 «Gmail» connected → 연결됨");
+  assert.equal(gptOf(on([{ app: "gmail", status: "connected" }]))!.state, "connected", "이름의 대소문자는 접는다");
+  assert.equal(gptOf(on([{ app: "Gmail", status: "needs-auth" }]))!.state, "reconnect");
+  assert.equal(gptOf(on([{ app: "Gmail", status: "unknown" }]))!.state, "connect", "ChatGPT 에 있지만 쓸 수 없는 앱(unknown)은 연결 전이다");
+  assert.equal(gptOf(on([{ app: "Google Drive", status: "connected" }]))!.state, "connect", "드라이브 앱은 이 길(지메일)이 아니다");
+  assert.equal(chatgptStatusOf(aiStatusByName([{ app: "Gmail", status: "connected" }]), "no-such-app"), null, "업무 앱 표에 없는 앱 키");
+  assert.equal(chatgptStatusOf(null, "gmail"), null);
+  //  ★ 두 제공자의 기록은 따로다 — Claude 기록의 Gmail 이 connected 여도 chatgpt 기록이 비면 ChatGPT 길은 연결 전이다.
+  assert.equal(gptOf(on([]))!.state, "connect", "Claude 기록을 ChatGPT 길의 상태로 읽었다");
+  assert.equal(decideRoutes(routeFactsOf(gg, p, { ...base, aiMine: aiStatusByName([]), chatgpt: on([{ app: "Gmail", status: "connected" }]) })).routes[1]!.state, "connect", "chatgpt 기록을 Claude 길의 상태로 읽었다");
+
+  // H5
+  for (const a of CONNECT_APPS.filter((x) => x.app !== "google")) {
+    assert.equal(JSON.stringify(routesOf(a, on([{ app: "Gmail", status: "connected" }, { app: "Slack", status: "connected" }, { app: "Notion", status: "connected" }]))), JSON.stringify(routesOf(a)),
+      `★ H5 ${a.app}: 스위치가 켜지자 길이 달라졌다`);
+  }
+  const lit = routesOf(gg, on([{ app: "Gmail", status: "connected" }]));
+  assert.deepEqual(lit.routes.slice(0, 2), off.routes, "H5 구글의 앞 길(라이블리 앱 · Claude)은 그대로");
+  assert.equal(lit.recommended, off.recommended, "H5 권하는 길은 그대로");
+  assert.deepEqual(lit.blocked_before, off.blocked_before);
+  //  ★ Claude 는 연결 전이고 ChatGPT 에만 연결된 사람 — 권하는 길은 여전히 Claude 길이다(«ChatGPT 에 연결됨» 이 이어진 길로 읽히면 안 된다).
+  const claudeNot = { ...base, aiMine: aiStatusByName([]) };
+  const onlyGpt = decideRoutes(routeFactsOf(gg, p, { ...claudeNot, chatgpt: on([{ app: "Gmail", status: "connected" }]) }));
+  const noGpt = decideRoutes(routeFactsOf(gg, p, claudeNot));
+  assert.deepEqual(onlyGpt.routes.map((r) => `${r.provider ?? r.kind}:${r.state}`), ["app:preparing", "ai:connect", "chatgpt:connected"]);
+  assert.equal(onlyGpt.recommended, noGpt.recommended, "★ H5 ChatGPT 에만 연결되자 권하는 길이 바뀌었다");
+  assert.equal(onlyGpt.routes[onlyGpt.recommended]!.provider, undefined, "H5 권하는 길이 ChatGPT 길이다");
+  //  정책은 Claude 길과 한 칸이다 — 관리자가 끄면 두 길이 함께 꺼진다.
+  const blocked = decideRoutes(routeFactsOf(gg, p, { ...base, aiPolicy: "blocked", chatgpt: on([{ app: "Gmail", status: "connected" }]) })).routes;
+  assert.deepEqual(blocked.map((r) => r.state), ["preparing", "off", "off"]);
+  assert.equal(blocked[2]!.off_reason, "blocked");
+
+  // H6
+  assert.equal(chatgptLoginOf(null), null, "H6 확인한 적 없음 = 모른다");
+  assert.equal(chatgptLoginOf(undefined), null);
+  assert.equal(chatgptLoginOf({ ok: true, error: null }), true);
+  for (const e of ["not-logged-in", "not-chatgpt-login", "api-key-login", "login-expired"]) assert.equal(chatgptLoginOf({ ok: false, error: e }), false, `H6 ${e} = ChatGPT 로그인이 필요하다`);
+  for (const e of ["timeout", "external-policy", "probe-output", "no-cli", "unconfirmed-empty", null]) assert.equal(chatgptLoginOf({ ok: false, error: e }), null, `H6 ${e} 는 로그인 탓이 아니다`);
+
+  // H7
+  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.chatgptApp).map((a) => `${a.app}:${a.routes.chatgptApp}`), ["google:gmail"], "H7 ChatGPT 길을 여는 앱은 구글(지메일) 하나");
+  for (const a of CONNECT_APPS.filter((x) => x.routes.chatgptApp)) {
+    const w = chatgptWorkAppOfKey(a.routes.chatgptApp!);
+    assert.ok(w, `H7 ${a.app}: 길을 여는 앱 키가 업무 앱 표에 없다 — 기록의 이름을 못 찾는다`);
+    assert.match(w!.installUrl ?? "", /^https:\/\/chatgpt\.com\/apps\/[a-z0-9-]+\/[A-Za-z0-9_]+$/, `H7 ${a.app}: 화면 주소가 실측 꼴이 아니다`);
+  }
+  //  화면 주소의 끝은 그 앱의 id 다(실측 꼴) — 다른 앱의 주소를 잘못 붙여 넣지 않았다.
+  for (const [id, w] of Object.entries(CHATGPT_WORK_APPS)) if (w.installUrl) assert.ok(w.installUrl.endsWith("/" + id), `H7 ${w.name} 의 주소가 제 id 로 끝나지 않는다`);
+  assert.equal(chatgptWorkAppOfKey("GMAIL")!.name, "Gmail");
+  assert.equal(chatgptWorkAppOfKey(""), null);
+  assert.equal(chatgptWorkAppOfKey("constructor"), null, "표의 키가 아닌 글자");
+  ok("H1~H7 ChatGPT 길 — 꺼지면 종전과 같다 · 켜지면 구글에만 맨 뒤 · 기록 → 상태 · 로그인 → 먼저 할 일 · 다른 앱과 권하는 길은 그대로");
 }
 
 console.log(`\n${pass} passed`);

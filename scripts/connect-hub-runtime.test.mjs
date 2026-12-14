@@ -33,6 +33,13 @@
 //  상세
 //   D1   ★ 연결된 칸 → 한 페이지 상세 · 주소 #/connect/<앱> · 목록은 숨음 · [← 가져오기] → 주소 #/connect · 맡기기 0 · 연결된 AI 칸 → AI 계정 페이지
 //   D2   주소 #/connect/_git → 오른쪽 칸
+//  ChatGPT 길(#5999 · 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도 · 내가 그걸로 연결하게 하라»)
+//   G1   ★ 구글 상세(이미 Claude 로 이어진 앱) ▸ «내 ChatGPT 계정에 연결하기» ▸ [ChatGPT 로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» 가 간다
+//        · 상세가 닫히고 창이 선다 · 차례 칸으로 올리지 않는다(이미 이어진 앱이라 올리면 곧바로 끝난 칸이 된다)
+//   G2   ★ 대조 — 연결 전 앱(클릭업 · AI 가 맡는 토큰 길) 상세의 [연결] 이 넘기는 말은 종전 그대로(ChatGPT 가 없다)
+//   G3   ★ ChatGPT 에만 연결된 구글 — 가져오기 칸이 «연결됨» 이 아니다(그 길은 아직 모으지 못한다) · 상세에 «모으기는 준비 중» 한 줄
+//   G4   웹(맡길 세션 없음) — [ChatGPT 로 연결] 대신 서버가 준 주소의 [ChatGPT 에서 연결 ↗] · 맡기기 0
+//   G5   ChatGPT 길이 없는 응답(스위치 꺼짐) — 상세에 ChatGPT 칸이 없다
 //  자동으로 가져올 폴더
 //   A1   ★ 데스크톱 — 정해 둔 폴더 줄 · [폴더 고르기] → 고르기 창 → 묻는 창(자동이 기본) → [가져오기] → 훑고 읽고 올린다(경로 = 폴더 이름/…) · [그만 가져오기] → 뺀다
 //   A2   웹 — 앱에서 정할 수 있다는 한 줄
@@ -661,6 +668,66 @@ async function PAGE_MAIN() {
   });
   await step("d2", async () => { await mount("normal", { drive: mkDrive(), pane: "_git" }); return snap(); });
 
+  /* ── ChatGPT 길(#5999) — 상세의 [ChatGPT 로 연결] 이 연결 도우미에게 넘어간다 ── */
+  {
+    const GPT = (state, o) => Object.assign({ kind: "ai", provider: "chatgpt", state, ai_app: "gmail", ai_connect_url: "https://chatgpt.com/apps/gmail/connector_x" }, o || {});
+    const google = (claude, gpt) => ({ app: "google", label: "구글", app_ready: false, recommended: 1, blocked_before: [0],
+      routes: [{ kind: "app", state: "preparing" }, { kind: "ai", state: claude, ai_app: "gmail" }].concat(gpt ? [gpt] : []) });
+    const withGoogle = (g) => { srv = base(); srv.apps = srv.apps.map((a) => (a.app === "google" ? g : a)); };
+    const part = () => q("#cn-chatgpt");
+    const btnOf = (host, text) => Array.from((host || document.createElement("div")).querySelectorAll("button, a")).find((b) => b.textContent === text) || null;
+    //  장면마다 다른 사람으로 연다 — 가져오기는 지난번에 읽은 칸을 먼저 그리는데(같은 사람일 때만), 그 칸으로 상세의 길이 정해지면
+    //   이 장면이 바꿔 둔 앱 상태가 아니라 앞 장면의 것을 보게 된다.
+    const openMore = async () => { for (let i = 0; i < 40 && !q("#cn-who"); i++) await sleep(25); const m = q("#cn-who"); if (m) m.open = true; await sleep(60); };
+    await step("g1", async () => {
+      const D = mkDrive(); withGoogle(google("connected", GPT("connect")));
+      await mount("normal", { drive: D, pane: "google", userId: "u-g1" }); await openMore();
+      const seen = { head: part()?.querySelector(".cn-more-h")?.textContent ?? null, name: part()?.querySelector(".cn-rt-hd b")?.textContent ?? null,
+        soon: part()?.querySelector(".cn-rt-soon")?.textContent ?? null, btns: Array.from(part()?.querySelectorAll(".cn-rt-acts button, .cn-rt-acts a") || []).map((b) => b.textContent),
+        claudeHead: Array.from(document.querySelectorAll(".cn-more-h")).map((h) => h.textContent) };
+      await press(btnOf(part(), "ChatGPT 로 연결"), 400);
+      const r = { seen, start: D.start.map((x) => x.text), drawer: vis(".cnh-page"), sheet: vis(".cnh-sheet"), hash: location.hash, steps: qa(".cnh-step").length };
+      srv = base(); return r;
+    });
+    await step("g2", async () => {
+      //  AI 가 맡는 앱으로 본다(토큰 길) — 슬랙 · 노션 같은 로그인형 앱은 «바로 연결» 이라 도우미에게 말이 가지 않는다.
+      const D = mkDrive(); srv = base(); srv.apps = srv.apps.map((a) => (a.app === "clickup" ? { ...a, routes: [{ kind: "token", state: "connect" }] } : a));
+      await mount("normal", { drive: D, pane: "clickup", userId: "u-g2" }); await sleep(300);
+      const b = btnOf(q("#cn-routes"), "연결");
+      const gptPart = !!part();
+      await press(b, 400);
+      const r = { had: !!b, start: D.start.map((x) => x.text), gptPart };
+      srv = base(); return r;
+    });
+    await step("g3", async () => {
+      const D = mkDrive(); withGoogle(google("connect", GPT("connected")));
+      await mount("normal", { drive: D, userId: "u-g3" });
+      const tileState = snap().tiles["app:google"] ?? null;
+      //  대조 — 같은 꼴의 Claude 길이 연결됨이면 칸은 연결됨이다(이 장면의 칸 판정이 길을 실제로 읽는다는 증거).
+      withGoogle(google("connected", GPT("connect")));
+      await mount("normal", { drive: D, userId: "u-g3b" });
+      const tileClaude = snap().tiles["app:google"] ?? null;
+      withGoogle(google("connect", GPT("connected")));
+      await mount("normal", { drive: D, pane: "google", userId: "u-g3c" }); await openMore();
+      const r = { tileState, tileClaude, soon: part()?.querySelector(".cn-rt-soon")?.textContent ?? null, st: part()?.querySelector(".cn-rt-st")?.textContent ?? null,
+        btns: Array.from(part()?.querySelectorAll(".cn-rt-acts button, .cn-rt-acts a") || []).map((b) => b.textContent) };
+      srv = base(); return r;
+    });
+    await step("g4", async () => {
+      withGoogle(google("connected", GPT("connect")));
+      await mount("normal", { pane: "google", userId: "u-g4" }); await openMore();
+      const link = btnOf(part(), "ChatGPT 에서 연결 ↗");
+      const r = { btns: Array.from(part()?.querySelectorAll(".cn-rt-acts button, .cn-rt-acts a") || []).map((b) => b.textContent), href: link ? link.getAttribute("href") : null };
+      srv = base(); return r;
+    });
+    await step("g5", async () => {
+      const D = mkDrive(); withGoogle(google("connected", null));
+      await mount("normal", { drive: D, pane: "google", userId: "u-g5" }); await openMore();
+      const r = { more: !!q("#cn-who"), gptPart: !!part(), heads: Array.from(document.querySelectorAll(".cn-more-h")).map((h) => h.textContent) };
+      srv = base(); return r;
+    });
+  }
+
   /* ── 자동으로 가져올 폴더(데스크톱 앱) ── */
   await step("a1", async () => {
     const F = { list: [{ path: "/Users/me/문서/회사", name: "회사" }], calls: [] };
@@ -1044,6 +1111,43 @@ t("D1 ★ 상세는 한 페이지 — 목록 자리를 쓰고 [← 가져오기]
   assert.deepEqual({ drawer: r.b.drawer, hash: r.b.hash, start: r.start }, { drawer: false, hash: "#/connect", start: 0 });
 });
 t("D2 주소 #/connect/_git → 상세 페이지", () => assert.equal(got("d2").drawer, true));
+const GOOGLE_VIA = "라이블리 liv-connect 스킬로 구글을 ChatGPT 로 연결해 줘." + HOW;
+t("G1 ★ 구글 상세의 [ChatGPT 로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» · 상세가 닫히고 창이 선다 · 차례 칸은 없다", () => {
+  const r = got("g1");
+  assert.equal(r.seen.head, "내 ChatGPT 계정에 연결하기", "상세의 «더 보기» 에 ChatGPT 칸이 없다");
+  assert.equal(r.seen.name, "ChatGPT 앱");
+  assert.deepEqual(r.seen.btns, ["ChatGPT 로 연결", "ChatGPT 에서 직접 열기 ↗", "다시 확인"]);
+  assert.equal(r.seen.soon, "ChatGPT 로 모으기는 준비 중이에요 — 연결은 지금 해 둘 수 있어요.", "★ 연결해도 수집이 시작되지 않는다는 한 줄이 없다");
+  assert.ok(r.seen.claudeHead.includes("내 Claude 계정으로 모으기"), "Claude 칸이 사라졌다");
+  assert.deepEqual(r.start, [GOOGLE_VIA], "★ 도우미에게 간 말에 ChatGPT 가 없다 — 도우미는 권하는 길(Claude)을 고른다");
+  assert.deepEqual({ drawer: r.drawer, sheet: r.sheet, hash: r.hash, steps: r.steps }, { drawer: false, sheet: true, hash: "#/connect", steps: 0 }, "상세가 닫히고 창이 서야 한다 · 차례 칸으로 올리지 않는다");
+});
+t("G2 ★ 대조 — 연결 전 앱 상세의 [연결] 이 넘기는 말은 종전 그대로다(ChatGPT 가 섞이지 않는다)", () => {
+  const r = got("g2");
+  assert.equal(r.had, true, "클릭업 상세에 [연결] 이 없다(시험 전제)");
+  assert.deepEqual(r.start, ["라이블리 liv-connect 스킬로 클릭업 연결해 줘." + HOW]);
+  assert.equal(r.gptPart, false, "ChatGPT 길이 없는 앱에 ChatGPT 칸이 섰다");
+});
+t("G3 ★ ChatGPT 에만 연결된 구글 — 가져오기 칸은 «연결됨» 이 아니고, 상세는 «모으기는 준비 중 · 수집은 아직 시작되지 않아요» 를 말한다", () => {
+  const r = got("g3");
+  assert.ok(r.tileState && !r.tileState.startsWith("ok:"), `★ 모이는 것이 없는데 칸이 연결됨이다 — ${r.tileState}`);
+  assert.ok(String(r.tileClaude).startsWith("ok:"), `대조가 무너졌다 — Claude 길이 연결됨인 구글 칸은 연결됨이어야 한다: ${r.tileClaude}`);
+  assert.equal(r.st, "ChatGPT 에 Gmail 앱이 연결돼 있어요.");
+  assert.equal(r.soon, "ChatGPT 로 모으기는 준비 중이에요 — 연결은 돼 있고, 수집은 아직 시작되지 않아요.");
+  assert.deepEqual(r.btns, ["다시 확인"]);
+});
+t("G4 웹(맡길 세션 없음) — 서버가 준 주소의 [ChatGPT 에서 연결 ↗] 이 선다", () => {
+  const r = got("g4");
+  assert.deepEqual(r.btns, ["ChatGPT 에서 연결 ↗", "다시 확인"]);
+  assert.equal(r.href, "https://chatgpt.com/apps/gmail/connector_x");
+});
+t("G5 ChatGPT 길이 없는 응답(스위치 꺼진 워크스페이스) — 상세에 ChatGPT 칸이 없다 · Claude 칸은 그대로", () => {
+  const r = got("g5");
+  assert.equal(r.more, true, "상세의 «더 보기» 가 없다(시험 전제)");
+  assert.equal(r.gptPart, false);
+  assert.ok(r.heads.includes("내 Claude 계정으로 모으기"));
+  assert.ok(!r.heads.some((h) => /ChatGPT/.test(h)));
+});
 const q0 = (x) => String(x ?? "");
 //  원준 2026-12-11 — [폴더 고르기] 는 «파일이냐 폴더냐» 로 읽힌다. 한 번 올리기는 [폴더째 올리기], 계속 가져오기는 따로 선 «자동으로 가져올 폴더» 줄의 [폴더 경로 정하기].
 //  줄이 이미 무엇을 하는지 말했으니 고른 뒤 다시 묻지 않는다.

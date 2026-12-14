@@ -378,6 +378,45 @@ t("LK2 ★ 끝이 아니다 — 연결 전 · 다시 로그인 · 준비 중 · 
     assert.equal(f(a), false, JSON.stringify(a.routes));
   }
 });
+//  (#5999 · 2026-12-14) ChatGPT 길 — 연결까지만 되는 길이다(모으는 실행이 아직 없다).
+//   LK7 ★ ChatGPT 에만 연결됨 → 그 앱은 «연결을 마친 것» 이 아니다(칸이 «연결됨» 이 되면 모이는 것이 없는데 끝났다고 말한다)
+//   LK8 대조 — 같은 꼴의 Claude 길(provider 칸 없음)은 종전대로 끝 · ChatGPT 길이 함께 있어도 다른 길의 판정은 그대로
+t("LK7 ★ ChatGPT 길만 연결됨 — 연결을 마친 것으로 치지 않는다(그 길은 아직 모으지 못한다)", () => {
+  const f = need().appLinked;
+  const G = (state) => ({ kind: "ai", provider: "chatgpt", state, ai_app: "gmail" });
+  assert.equal(f(LKA([R("app", "preparing"), R("ai", "connect"), G("connected")])), false, "ChatGPT 에 지메일을 붙여 둔 것만으로 구글 칸이 «연결됨» 이 된다");
+  assert.equal(f(LKA([G("connected")])), false);
+  assert.equal(f(LKA([R("app", "connect"), G("reconnect")])), false);
+});
+t("LK8 대조 — Claude 길 연결됨은 종전대로 끝이다 · ChatGPT 길이 함께 있어도 다른 길의 판정은 그대로", () => {
+  const f = need().appLinked;
+  const G = (state) => ({ kind: "ai", provider: "chatgpt", state, ai_app: "gmail" });
+  assert.equal(f(LKA([R("app", "preparing"), { kind: "ai", state: "connected", ai_app: "gmail" }])), true);
+  assert.equal(f(LKA([R("app", "preparing"), { kind: "ai", state: "connected", ai_app: "gmail" }, G("connect")])), true);
+  assert.equal(f(LKA([R("app", "collecting"), G("connected")])), true);
+  assert.equal(f(LKA([R("app", "preparing"), R("ai", "connect"), G("connect")])), false);
+});
+//  YV 상세의 [ChatGPT 로 연결] 이 연결 도우미에게 넣는 말 — 앱 이름과 «ChatGPT 로» 를 함께 싣는다(앱 스킬의 «길 고르기» 가 그 말로 길을 고른다).
+//   YV1 ★ 앱 이름 + ChatGPT + 종전의 «브라우저를 직접 조작» 꼬리 · 받침에 맞는 조사(구글을 · 지라를)
+//   YV2 ★ 대조 — 종전 말(connectSay · planSay)은 한 글자도 바뀌지 않고 ChatGPT 가 들어가지 않는다
+//   YV3 경계 — 빈 이름이면 앱을 정하지 않은 말
+t("YV1 ★ [ChatGPT 로 연결] 의 말 — 앱 이름 · «ChatGPT 로» · 브라우저 꼬리", () => {
+  const HOW = "옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
+  assert.equal(need().connectSayVia("구글", "chatgpt"), "라이블리 liv-connect 스킬로 구글을 ChatGPT 로 연결해 줘. " + HOW);
+  assert.equal(need().connectSayVia("  지라 ", "chatgpt"), "라이블리 liv-connect 스킬로 지라를 ChatGPT 로 연결해 줘. " + HOW);
+  assert.match(need().connectSayVia("Gmail", "chatgpt"), /^라이블리 liv-connect 스킬로 Gmail를 ChatGPT 로 연결해 줘\. /);
+  assert.doesNotMatch(need().connectSayVia("구글", "chatgpt"), /Codex|codex|Claude/, "실행 프로그램 이름 · 다른 AI 이름을 말에 싣지 않는다");
+});
+t("YV2 ★ 대조 — 종전의 연결 말에는 ChatGPT 가 들어가지 않는다(Claude 길 · 권하는 길로 맡기는 말 그대로)", () => {
+  const HOW = "옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
+  assert.equal(need().connectSay("구글"), "라이블리 liv-connect 스킬로 구글 연결해 줘. " + HOW);
+  assert.equal(need().planSay({ kind: "app", label: "구글" }), "라이블리 liv-connect 스킬로 구글 연결해 줘. " + HOW);
+  assert.doesNotMatch(need().connectSay("구글"), /ChatGPT/);
+  assert.notEqual(need().connectSayVia("구글", "chatgpt"), need().connectSay("구글"));
+});
+t("YV3 경계 — 이름이 비면 앱을 정하지 않은 말(그래도 ChatGPT 를 싣는다)", () => {
+  for (const none of ["", "   ", null, undefined]) assert.match(need().connectSayVia(none, "chatgpt"), /^라이블리 liv-connect 스킬로 ChatGPT 에 앱을 연결하는 걸 도와줘\. /, JSON.stringify(none));
+});
 t("LK3 ★ 못 읽음 — 오류 · 길 없음(null) · 빈 값은 끝이 아니다(던지지 않는다)", () => {
   const f = need().appLinked;
   assert.equal(f({ routes: [R("app", "collecting")], error: "x" }), false);

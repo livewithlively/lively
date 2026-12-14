@@ -453,6 +453,82 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok(`S8 모을 범위는 AI 가 고르고 알린다 — 묻는 경우 셋 · 앱 스킬 ${apps}개 본문에 붙음`);
 }
 
+// ── S13 (#5999 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도») ChatGPT 길의 스킬 — 연결까지만 ──
+//  S13a 목록 — liv-connect-chatgpt 가 잠긴 스킬 목록 · 생성물에 있고 앱 스킬이 아니다(상태 도구의 앱 목록과 짝이 없다)
+//  S13b ★ «수집이 아직 시작되지 않는다» 를 말한다 — 끝 절의 문장 · 원칙 · 수집 도구를 부르는 모양이 제 본문에 없다
+//  S13c ★ 주소는 서버가 준 것만 — 그 길의 ai_connect_url 을 연다 · 본문에 chatgpt.com 의 속 주소가 박혀 있지 않다 · 없을 때의 길
+//  S13d 확인 — refresh {provider:"chatgpt"} · 건너뜀 둘 · 사유 일곱을 사람 말로
+//  S13e 붙이기 — 단추는 읽어서 찾는다 · 구글 계정은 라이블리 계정 이메일 · 창이 닫히는 것은 실패가 아니다 · 읽기 밖 권한은 사람에게
+//  S13f ★ 구글 스킬이 넘긴다 · 입구 스킬이 provider chatgpt 를 안다 · Claude 스킬 원본은 이 길을 모른 채 그대로다
+//  S13g 0절 — provider 가 chatgpt 인 ai 길만 이 스킬의 것 · 길이 없으면 돌아간다 · needs chatgpt_login
+{
+  const spec = CONNECT_SKILL_SPECS.find((s) => s.id === "liv-connect-chatgpt");
+  assert.ok(spec, "★ S13a 잠긴 스킬 목록에 liv-connect-chatgpt 가 없다");
+  assert.equal(spec!.source, "chatgpt-connector");
+  assert.ok(isLockedSkill("liv-connect-chatgpt") && lockedSkillIds().includes("liv-connect-chatgpt"), "S13a 잠긴 id 가 아니다");
+  assert.ok(CONNECT_NON_APP_SKILLS.has("liv-connect-chatgpt"), "S13a 앱 스킬로 세어진다 — 상태 도구의 앱 목록과 어긋난다");
+  assert.ok(typeof CONNECT_SKILL_SOURCES["chatgpt-connector"] === "string" && CONNECT_SKILL_SOURCES["chatgpt-connector"]!.length > 500, "★ S13a 생성물에 원본이 없다(sync 를 빠뜨렸다)");
+  assert.match(spec!.description, /연결까지만[^.]*수집은 아직 시작되지 않는다/, "S13a 설명이 «모은다» 로 읽힌다");
+  const c = fs.readFileSync(path.join(SRC_DIR, "chatgpt-connector.md"), "utf8");
+  const sec = (from: string, to: string | null): string => { const i = c.indexOf(from); assert.ok(i >= 0, `절 «${from}» 이 없다`); return c.slice(i, to ? c.indexOf(to, i + from.length) : undefined); };
+
+  // S13b
+  const end = sec("## 3. 끝", null);
+  assert.match(end, /\*\*«ChatGPT 에 지메일을 연결했어요\. ChatGPT 로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않아요\.»\*\*/, "★ S13b 끝에 «수집이 시작되지 않는다» 는 말이 없다");
+  assert.match(end, /`connected` 로 확인됐을 때만 연결됐다고 말한다/, "S13b 확인 없이 연결됐다고 말할 수 있다");
+  assert.match(end, /«모으고 있어요» · «곧 들어와요» 라고 말하지 않는다/);
+  const rule = sec("## 원칙", "## 1. ");
+  assert.match(rule, /\*\*연결까지만 한다 — 수집 도구를 부르지 않는다\.\*\*[^\n]*`collect_claude_run` 은[^\n]*ChatGPT 판을 띄우지 못한다/, "★ S13b 원칙에 수집 도구를 부르지 않는다는 말이 없다");
+  assert.doesNotMatch(c, /`collect_[a-z_]+ \{/, "★ S13b 제 본문이 수집 도구를 부르라고 한다(부르는 모양)");
+  assert.match(c, /\*\*이 길은 지금 «연결까지»다\.\*\*/, "S13b 머리에 «연결까지» 가 없다");
+
+  // S13c
+  assert.match(rule, /\*\*주소는 서버가 준 것만 연다\.\*\*[^\n]*`ai_connect_url`[^\n]*지어내거나 기억으로 만들지 않는다/, "★ S13c 원칙에 «주소는 서버가 준 것만» 이 없다");
+  const attach = sec("## 2. ChatGPT 웹에서 앱 붙이기", "## 3. ");
+  assert.match(attach, /1\. `browser_navigate` 로 0의 그 길에 실린 `ai_connect_url` 을 연다/, "★ S13c 붙이기의 첫 걸음이 서버가 준 주소를 열지 않는다");
+  assert.doesNotMatch(c, /https:\/\/chatgpt\.com\/[A-Za-z0-9#?]/, "★ S13c 본문에 chatgpt.com 의 속 주소가 박혀 있다 — 잰 적 없는 주소를 스킬이 연다");
+  assert.match(attach, /\*\*주소가 없을 때\*\*[^\n]*주소를 만들지 않는다[^\n]*`browser_navigate \{ url:"https:\/\/chatgpt\.com" \}`[^\n]*`browser_read` 로 찾아/, "S13c 주소 칸이 없을 때의 길이 없다");
+
+  // S13d
+  const check = sec("## 1. ChatGPT 에 연결된 앱을 확인한다", "## 2. ");
+  assert.match(check, /`member_ai_connectors_refresh \{ provider:"chatgpt" \}`/, "★ S13d 확인 도구에 provider 가 없다 — Claude 를 잰다");
+  for (const w of ['`skipped:"switch-off"`', '`skipped:"shared-home"`', "`not-logged-in`", "`not-chatgpt-login`", "`api-key-login`", "`login-expired`", "`external-policy`", "`timeout`", "`probe-output`"]) {
+    assert.ok(check.includes(w), `S13d ${w} 를 사람 말로 옮기는 줄이 없다`);
+  }
+  assert.match(check, /`not-logged-in` · `not-chatgpt-login` · `api-key-login` = [^\n]*«라이블리 \[가져오기\]의 AI 계정에서 ChatGPT 로그인을 해 주세요\.»/, "S13d 로그인 사유의 할 일이 없다");
+  assert.match(check, /`external-policy` = 그 ChatGPT 워크스페이스가 앱 사용을 막아 두었다/);
+
+  // S13e
+  assert.match(rule, /이름을 외워 누르지 말고 `browser_read \{ query:"…" \}` 로 찾아 누른다/, "★ S13e 단추 이름을 외워 누른다(화면을 잰 적이 없다)");
+  assert.match(attach, /브라우저가 있으면 \*\*당신이 한다\*\*/);
+  assert.match(attach, /구글 계정 고르기가 나오면 \*\*라이블리 계정 이메일\*\*\(`whoami` 의 `email`\)을 고른다/, "S13e 구글 계정을 고르는 기준이 없다");
+  assert.match(attach, /창이 스스로 닫혀 탭이 비거나[^\n]*실패가 아니라 연결 창이 닫힌 것이다[^\n]*`browser_navigate \{ url:"about:blank" \}`[^\n]*1\(«ChatGPT 에 연결된 앱을 확인한다»\)을 다시/, "S13e 창이 닫히는 것을 실패로 읽는다 · 다시 확인하지 않는다");
+  assert.match(attach, /\*\*읽기 밖의 권한\*\*\(메일 보내기 · 지우기 · 설정 바꾸기\)이 목록에 있으면 누르지 않고 `browser_handoff` 로 넘긴다/, "★ S13e 보내기 · 지우기 권한까지 AI 가 허용한다");
+  assert.match(attach, /ChatGPT 로그인 화면이면 «라이블리에 로그인해 둔 그 ChatGPT 계정으로 로그인해 주세요» 한 줄로 `browser_handoff`/);
+  assert.match(attach, /브라우저가 없으면 한 걸음씩 안내한다/);
+
+  // S13f
+  const g = fs.readFileSync(path.join(SRC_DIR, "google.md"), "utf8");
+  const pick = g.slice(g.indexOf("## 길 고르기"), g.indexOf("## 라이블리 앱"));
+  assert.match(pick, /`provider:"chatgpt"` 면[^\n]*요청에 «ChatGPT 로 연결» 이 있거나[^\n]*`liv-connect-chatgpt` 스킬로 넘긴다/, "★ S13f 구글 스킬의 «길 고르기» 가 ChatGPT 길로 넘기지 않는다");
+  assert.match(pick, /연결까지만 된다 — ChatGPT 로 모으기는 준비 중/, "S13f 구글 스킬이 그 길이 모은다고 읽힌다");
+  assert.match(pick, /`ai` → `liv-connect-claude` 스킬로 넘긴다/, "S13f 대조 — Claude 길 줄이 사라졌다");
+  const router = fs.readFileSync(path.join(SRC_DIR, "_router.md"), "utf8");
+  assert.match(router, /`ai` 길에 `provider:"chatgpt"` 가 있으면[^\n]*`recommended` 가 가리키지 않는다[^\n]*`liv-connect-chatgpt`/, "S13f 입구 스킬이 provider chatgpt 를 모른다");
+  const claude = fs.readFileSync(path.join(SRC_DIR, "claude-connector.md"), "utf8");
+  assert.doesNotMatch(claude, /chatgpt|ChatGPT/, "S13f Claude 커넥터 스킬 원본이 바뀌었다(이 길은 그 스킬을 건드리지 않는다)");
+
+  // S13g
+  const zero = sec("## 0. 길 상태", "## 원칙");
+  assert.match(zero, /`kind:"ai"` 이고 `provider:"chatgpt"` 인 길을 찾는다/, "S13g 0절이 ChatGPT 길을 찾지 않는다");
+  assert.match(zero, /`provider` 가 없는 `ai` 길은 Claude 커넥터 길이라 이 스킬의 것이 아니다/, "★ S13g Claude 길의 상태를 ChatGPT 길로 읽을 수 있다");
+  assert.match(zero, /- 그런 길이 없다 → [^\n]*앱 스킬의 다른 길로 돌아간다/, "S13g 길이 없는 워크스페이스에서 멈출 곳이 없다");
+  assert.match(zero, /`needs:"chatgpt_login"` 이 있으면 먼저 ChatGPT 로그인이다/);
+  const body = assembleConnectBody(spec!);
+  assert.match(body, /^# liv-connect-chatgpt — /, "S13 제목");
+  ok("S13 ChatGPT 길의 스킬 — 연결까지만(수집은 시작되지 않는다고 말한다) · 주소는 서버가 준 것만 · 화면은 읽어서 · 구글 스킬이 넘긴다");
+}
+
 // ── E19 (#4970 길) 앱 스킬은 길 상태로 고른다 — «길 고르기» · recommended · 옛 next= 갈림 없음 ──
 {
   for (const spec of CONNECT_SKILL_SPECS) {
