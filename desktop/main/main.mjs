@@ -41,7 +41,7 @@ import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLo
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
-  computerStateOf, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
+  computerStateOf, harnessWiredFrom, aiToolWireConfirmSpec, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, repairSetupKit, doctorReport, kitUpdateReport, updateCheckStatus,
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
@@ -242,7 +242,8 @@ async function refreshNodeStatus(cli) {
   //  같은 답에 AI 도구마다의 연결 여부(harness.<id>.wired)와 CLI 가 로그인한 사람도 있다 — «이 컴퓨터 설정» 이 그대로 보여 준다(추측하지 않는다).
   if (r.ok && r.result) {
     const acc = r.result.account && r.result.account.authenticated ? String(r.result.account.name || r.result.account.id || "") : "";
-    patchState({ cliCaps: Array.isArray(r.result.caps) ? r.result.caps.map(String) : [], harnessWired: harnessWiredFrom(r.result), cliAccount: acc || null });
+    //  harnessKnown(#6250) — 이 답에 AI 도구 축(harness)이 있었나. 없으면(구 CLI) harnessWired 의 false 는 «모름» 이다.
+    patchState({ cliCaps: Array.isArray(r.result.caps) ? r.result.caps.map(String) : [], harnessWired: harnessWiredFrom(r.result), harnessKnown: !!(r.result.harness && typeof r.result.harness === "object"), cliAccount: acc || null });
   }
   const n = r.result?.node;
   if (!r.ok || !n) { publishState(); return; }   // 못 읽었으면 **건드리지 않는다**(옛 값이 추측보다 낫다)
@@ -2653,22 +2654,40 @@ function aiLoginTargetNow() {
  */
 function aiToolSteps({ harness, target, service, tool, use = false }) {
   let tools = [], rows = [];   // 깔 것 — 확인 창에 적은 그 목록을 그대로 깐다
-  return {
-    confirmInstall: () => {
-      tools = toolsWith(HARNESS_ORDER, state.harnessWired, harness, detectNow());   // 깔린 것만 «이미 연결» (#6173 — 라이블리가 써 둔 훅만 있는 Claude 를 함께 깔던 것)
-      const firstRun = !state.cliFound;
-      rows = setupRows({
-        tools, detected: detectNow(), cliUsable: !!(state.cliFound && !state.cliOutdated && !state.cliBroken),
-        workRoot: tildePath(WORK_ROOT), node: firstRun, toolsOnly: !firstRun,
-      });
-      return confirmOnApp(aiToolInstallConfirmSpec({ rows, target: hostOf(target.gateway), service, tool, use }));
-    },
-    install: async () => {
-      const done = await applySetup({ tools, target, rows });
-      await refreshState({ deep: true });   // 방금 깐 것을 실측으로 되읽는다 — 설정 칸에도 간다
-      return done;
-    },
+  const plan = () => {
+    tools = toolsWith(HARNESS_ORDER, state.harnessWired, harness, detectNow());   // 깔린 것만 «이미 연결» (#6173 — 라이블리가 써 둔 훅만 있는 Claude 를 함께 깔던 것)
+    const firstRun = !state.cliFound;
+    rows = setupRows({
+      tools, detected: detectNow(), cliUsable: !!(state.cliFound && !state.cliOutdated && !state.cliBroken),
+      workRoot: tildePath(WORK_ROOT), node: firstRun, toolsOnly: !firstRun,
+    });
   };
+  const apply = async () => {
+    const done = await applySetup({ tools, target, rows });
+    await refreshState({ deep: true });   // 방금 깐 것을 실측으로 되읽는다 — 설정 칸에도 간다
+    return done;
+  };
+  return {
+    confirmInstall: () => { plan(); return confirmOnApp(aiToolInstallConfirmSpec({ rows, target: hostOf(target.gateway), service, tool, use })); },
+    install: apply,
+    //  (#6250) 있는 도구가 라이블리와 이어졌나 — **지금** 다시 잰다(오래된 값으로 «이어졌다» 하지 않게). ensureAiTool 이 false 일 때만 묻고 잇는다.
+    //   명령어가 없으면 이어질 수 없다(false — 이을 때 명령어부터 깐다: 처음 설정 줄). 이 PC 의 명령어가 도구 축을 모르면(구 CLI) null.
+    wired: async () => {
+      if (!state.cliFound) return false;
+      patchState({ harnessKnown: false });   // 이번에 못 읽으면 «모름» 으로 남는다(옛 판의 답을 쓰지 않는다)
+      await refreshState({ deep: true });
+      if (!state.cliFound) return false;
+      return state.harnessKnown ? state.harnessWired?.[harness] === true : null;
+    },
+    confirmWire: () => { plan(); return confirmOnApp(aiToolWireConfirmSpec({ rows, target: hostOf(target.gateway), service, tool })); },
+    wire: apply,
+    unwiredText: `${tool}를 라이블리와 연결하지 못했습니다. 앱을 다시 연 뒤 시도하세요.`,
+  };
+}
+/** (#6250) 지금 아는 값으로 본 «그 도구가 라이블리와 이어졌나» — 다시 재지 않는다. false = 이어지지 않았다고 안다 · null = 모른다. */
+function wiredHint(harness) {
+  if (!state.cliFound) return false;
+  return state.harnessKnown ? state.harnessWired?.[harness] === true : null;
 }
 
 /**
@@ -2684,7 +2703,8 @@ async function computerAiTool(arg) {
   const v = parseAiToolArg(arg);
   if (!v.ok) return fail("input", v.error);
   const findBin = () => findHarnessBin({ id: v.harness, exists: existsSync, env: process.env, home: homedir() });
-  if (findBin()) return { ok: true, installed: false };
+  //  있고 이어졌으면(또는 모르면) 곧바로 답한다 — 다른 작업이 돌고 있어도(읽기만 한다). 이어지지 않았다고 알면(#6250) 아래에서 묻고 잇는다.
+  if (findBin() && wiredHint(v.harness) !== false) return { ok: true, installed: false };
   await autoTool.wait();   // 앱이 권한 도구 설치가 도는 중이면(묻는 중 포함) 거절하지 않고 끝나길 기다린다 — 처음 온 사람이 곧바로 [연결] 을 누른다
   if (running || computerBusy || signingIn || aiLoginSlot.current()) return fail("busy", COMPUTER_BUSY);
   if (!appWinVisible() || appWin.isMinimized()) return fail("busy", "라이블리 창을 연 뒤 다시 시도하세요.");
@@ -2699,8 +2719,8 @@ async function computerAiTool(arg) {
       ...aiToolSteps({ harness: v.harness, target, service: spec.label, tool: spec.tool, use: true }),
       missingText: `${spec.tool}를 설치했지만 찾지 못했습니다. 앱을 다시 연 뒤 시도하세요.`,
     });
-    if (r.ok && r.installed === true) pokeNodeAi();   // (#6237) 노드가 새 AI 를 곧바로 알게(15초 판을 기다리지 않는다)
-    return r.ok ? { ok: true, installed: r.installed === true } : r;
+    if (r.ok && (r.installed === true || r.wired === true)) pokeNodeAi();   // (#6237) 노드가 새 AI 를 곧바로 알게(15초 판을 기다리지 않는다)
+    return r.ok ? { ok: true, installed: r.installed === true, ...(r.wired === true ? { wired: true } : {}) } : r;
   } catch (e) {
     return fail("failed", progressOfError(e)?.text || `${spec.tool}를 설치하지 못했습니다.`);
   } finally { computerBusy = null; pushComputerChange(); }

@@ -319,11 +319,28 @@ export function sameLoginTarget(a, b) {
  * @param {() => Promise<boolean>} d.confirmInstall  무엇을 까는지 적어 묻는다(네이티브)
  * @param {() => Promise<{ok:boolean, error?:string}>} d.install  확인 창에 적은 그것만 깐다
  * @param {string} d.missingText  깔았는데도 못 찾았을 때의 글
- * @returns {Promise<{ok:true, bin:string, installed:boolean} | {ok:false, reason:string, error:string, cancelled?:true}>}
+ * @param {() => Promise<boolean|null>} [d.wired]  (#6250) 그 도구가 라이블리와 이어졌나 — true · false(이어지지 않았다고 **분명히** 안다) · null(모른다)
+ * @param {() => Promise<boolean>} [d.confirmWire]  무엇을 잇는지 적어 묻는다(네이티브) — 설치는 하지 않는다
+ * @param {() => Promise<{ok:boolean, error?:string}>} [d.wire]  확인 창에 적은 그것만 잇는다
+ * @param {string} [d.unwiredText]  잇고도 이어지지 않았을 때의 글
+ * @returns {Promise<{ok:true, bin:string, installed:boolean, wired?:true} | {ok:false, reason:string, error:string, cancelled?:true}>}
+ *
+ *  (#6250, 상민 2026-12-15 «라이블리 연결 안 된 경우 그냥 넘어가면 안 되지 연결되게 해야지») — 도구가 **있어도** 라이블리와 이어지지
+ *   않았으면(라이블리를 깐 뒤 따로 깔았다 · 연결이 지워졌다) 묻고 잇는다. «모른다»(null — 못 쟀다 · 구 CLI)면 종전대로 넘어간다:
+ *   모르는 것을 «안 이어졌다» 로 읽으면 이을 때마다 묻고, 이은 뒤에도 같은 답이라 매번 실패한다.
  */
 export async function ensureAiTool(d) {
   const found = d.findBin();
-  if (found) return { ok: true, bin: found, installed: false };
+  if (found) {
+    if (typeof d.wired !== "function" || (await d.wired()) !== false) return { ok: true, bin: found, installed: false };
+    if (!(await d.confirmWire())) return cancelledReply();
+    const r = await d.wire();
+    if (d.signal?.aborted === true) return cancelledReply();
+    if ((await d.wired()) === false) {
+      return { ok: false, reason: "not-wired", error: (r && r.ok === false && typeof r.error === "string" && r.error) || d.unwiredText || "라이블리와 연결하지 못했습니다." };
+    }
+    return { ok: true, bin: found, installed: false, wired: true };
+  }
   if (!(await d.confirmInstall())) return cancelledReply();
   const r = await d.install();
   if (d.signal?.aborted === true) return cancelledReply();

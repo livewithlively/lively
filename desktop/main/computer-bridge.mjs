@@ -235,6 +235,15 @@ export function aiToolInstallConfirmSpec({ rows, target, service, tool, use = fa
   return confirmSpec("설치", `${tool}를 설치할까요?`,
     `${why}\n\n${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
 }
+/**
+ * (#6250) 이 PC 에 **있는데 라이블리와 이어지지 않은** AI 도구를 잇기 전에 띄우는 확인 창 — 설치는 하지 않는다(줄 목록에 «설치» 가 없다).
+ *  라이블리를 깐 뒤에 도구를 따로 깔았거나 연결이 지워진 PC 다(라이블리를 깔 때 이미 있던 도구는 설치가 잇는다).
+ */
+export function aiToolWireConfirmSpec({ rows, target, service, tool }) {
+  const lines = (rows || []).map((r) => `· ${r.label}`);
+  return confirmSpec("연결", `${tool}를 라이블리와 연결할까요?`,
+    `이 컴퓨터의 ${tool}가 아직 라이블리와 연결되어 있지 않습니다. ${service}를 라이블리에서 쓰려면 연결해야 합니다.\n\n${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
+}
 /** kitUpdate 전에 띄우는 확인 창. */
 export function kitUpdateConfirmSpec({ kitVersion }) {
   return confirmSpec("업데이트", "라이블리 키트를 업데이트할까요?",
