@@ -333,6 +333,22 @@ function firstRunOf(onb: boolean): boolean {
   return !!me && me.welcome_pending === true;
 }
 
+/**
+ * 처음 설정을 «마쳤다» 로 남긴다 — 띠의 [나중에 할게요] · [홈으로] 와 홈 카드의 [닫기] 가 같이 쓴다(#6207).
+ *  저장에 실패하면 던진다(부른 쪽이 화면을 그대로 둔다). 화면 이동은 부른 쪽이 정한다.
+ */
+export async function markSetupDone(): Promise<void> {
+  const w: any = await api('/api/ui/me/welcome').catch(() => null);
+  const up = laterUpload(hubUploadNow(), readGateUpload(readPrior(w?.progress)?.state));
+  await api('/api/ui/me/welcome', { method: 'POST', body: JSON.stringify(hubFinishBody(up)) });
+  try { localStorage.setItem(OB_DONE_KEY, '1'); } catch (_) { /* 사파리 프라이빗 */ }
+  try { if (state.me) { (state.me as { welcome_pending?: boolean }).welcome_pending = false; (state.me as { first_run?: boolean }).first_run = false; (state.me as { welcome_done?: boolean }).welcome_done = true; } } catch (_) { /* 비치명 */ }
+  if (up.uploaded) startSetupWatch();
+  skipShareGuideAuto();
+  //  옛 안내 카드와 자동 영상이 다음 접속에 뜨지 않게 두 표식을 함께 남긴다.
+  await api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ share_guide_seen: true, welcome_film_seen: true }) }).catch(() => null);
+}
+
 export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const onb = opts.mode === 'onboarding';
   const drive = opts.drive || null;
@@ -1781,18 +1797,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!later) { await celebrate(); if (gone) return; }
     busy = true; wBtn.disabled = true; wBtn.textContent = HUB_COPY.starting;
     try {
-      const w: any = await api('/api/ui/me/welcome').catch(() => null);
-      const up = laterUpload(hubUploadNow(), readGateUpload(readPrior(w?.progress)?.state));
-      await api('/api/ui/me/welcome', { method: 'POST', body: JSON.stringify(hubFinishBody(up)) });
-      try { localStorage.setItem(OB_DONE_KEY, '1'); } catch (_) { /* 사파리 프라이빗 */ }
-      try { if (state.me) { (state.me as { welcome_pending?: boolean }).welcome_pending = false; (state.me as { first_run?: boolean }).first_run = false; (state.me as { welcome_done?: boolean }).welcome_done = true; } } catch (_) { /* 비치명 */ }
-      if (up.uploaded) startSetupWatch();
+      await markSetupDone();
       firstRun = false;
       opts.onFirstRun?.();
       //  가져오는 중인 차례는 그대로 둔다 — 처음 설정이 끝나도 가져오기는 이어진다(맨 위 한 줄이 남는다).
-      skipShareGuideAuto();
-      //  옛 안내 카드와 자동 영상이 다음 접속에 뜨지 않게 두 표식을 함께 남긴다.
-      await api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ share_guide_seen: true, welcome_film_seen: true }) }).catch(() => null);
       opts.onDone?.();
       location.hash = '#/';
     } catch (e: any) {
