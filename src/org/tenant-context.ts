@@ -55,6 +55,29 @@ export function withTenant<T>(t: TenantContext, fn: () => T): T {
   return store.run(t, fn);
 }
 
+// ── 본 테넌트(slug → id) ─────────────────────────────────────────────────────
+//  매니지드의 테넌트 id 는 관리 평면(CP)이 요청 머리로 준다 — 게이트웨이는 slug 만으로는 id 를 모른다.
+//  인증된 요청(공유 비밀을 통과한 머리)에서 본 짝을 기억해, 다른 워크스페이스의 요청 중에 정해진 워크스페이스의 문맥을 열어야 할 때 쓴다
+//  (자동 소환 v2 «우리 키» — v6/recall-v2-platform-key). 판정에는 쓰지 않는다 — 요청의 테넌트는 언제나 그 요청의 머리가 정한다.
+const seenTenants = new Map<string, string>();
+const SEEN_TENANTS_MAX = 20_000;
+
+/** 인증된 요청의 테넌트를 기억한다. 던지지 않는다. */
+export function noteSeenTenant(t: TenantContext | null | undefined): void {
+  if (!t?.id || !t.slug || seenTenants.get(t.slug) === t.id) return;
+  if (seenTenants.size >= SEEN_TENANTS_MAX) seenTenants.clear();   // 넘치면 비우고 다시 익힌다(요청마다 다시 채워진다)
+  seenTenants.set(t.slug, t.id);
+}
+
+/** 그 slug 로 본 적 있는 테넌트 — 없으면 null. */
+export function seenTenantBySlug(slug: string): TenantContext | null {
+  const id = seenTenants.get(slug);
+  return id ? { id, slug } : null;
+}
+
+/** 시험용 — 기억을 비운다. */
+export function resetSeenTenants(): void { seenTenants.clear(); }
+
 // ── 샤드 소속 ───────────────────────────────────────────────────────────────
 //
 // ★ 왜 지금 넣나: 게이트웨이를 하나로 합치면 "모두가 운명을 공유한다"가 된다. 그걸 줄이는 방법은

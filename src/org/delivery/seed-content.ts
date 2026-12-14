@@ -122,6 +122,10 @@ export async function seedDefaultContent(): Promise<SeedResult> {
       logger.warn({ err, id: h.id }, "디폴트 훅 시딩 실패(건너뜀) — 나머지는 계속");
     }
   }
+  // 자동 소환 v2 의 나중 전달 훅 둘(#6183, 2026-12-14) — 매니지드는 v2 가 기본으로 켜져 있어(결정모델) 이 훅도 켠다. 손 안 댄 행만 ·
+  //  v2 가 실제로 on 일 때만 · 셀프호스트는 그대로(꺼짐). 위 시드 행을 만든 뒤라야 켤 행이 있다. 규칙은 recall-v2-config promoteDeliverHooks.
+  try { res.hooks += await (await import("../../v6/recall-v2-config.js")).promoteDeliverHooks(); }
+  catch (err) { logger.warn({ err }, "자동 소환 나중 전달 훅 켜기 실패(건너뜀)"); }
 
   // ── 하네스 자산/스킬(org_harness_asset) — 신규 삽입 + **손 안 댄 시드는 갱신**(지식과 대칭, #878) ──
   //  종전엔 "없을 때만 삽입(존재가드)"이라, 릴리스로 스킬 본문(절차)을 고쳐도 **이미 뜬 고객 박스는 영원히

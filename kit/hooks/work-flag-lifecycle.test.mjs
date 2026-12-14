@@ -549,6 +549,52 @@ if (process.platform !== "win32") {
     ? ok("E24 대조 — 부모가 본 Codex TUI(하위 명령 없음)면 같은 첫 훅에 세 보고가 나간다") : bad("E24 대조", JSON.stringify(got));
 }
 
+// ── E25(#6014): 코덱스 승인 요청 — 검토 에이전트가 답하는 턴이면 «일하는 중», 사람에게 가는 턴이면 «확인 필요» ──
+//  codex 는 PermissionRequest 훅을 먼저 부르고 그 다음에 답할 쪽을 고른다. 판정 재료는 대화 기록의 마지막 turn_context 다.
+//  관측: 스텁 게이트웨이가 받은 /active 본문의 state. 행마다 박스 id 를 따로 준다(같은 상태 60초 스로틀에 안 걸리게).
+{
+  const turn = (approval_policy, approvals_reviewer) =>
+    JSON.stringify({ timestamp: "2026-12-14T08:00:00.000Z", ordinal: 1, type: "turn_context", payload: { turn_id: "t1", approval_policy, approvals_reviewer } }) + "\n";
+  const say = (text) => JSON.stringify({ type: "response_item", payload: { type: "message", content: [{ type: "output_text", text }] } }) + "\n";
+  const granular = { granular: { sandbox_approval: true, rules: true } };
+  let row = 0;
+  const sent = async (body, { harness = "codex", event = "PermissionRequest", path } = {}) => {
+    const file = join(SANDBOX, `rollout-e25-${++row}.jsonl`);
+    if (body !== null) writeFileSync(file, body);
+    const r = await runHook({ session_id: `ap${++n}`, hook_event_name: event, tool_name: "Bash", transcript_path: path === undefined ? file : path },
+      { LIVELY_HARNESS: harness, LIVELY_SESSION_ID: `box-e25-${row}` });
+    const posts = r.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/box-e25-${row}/active`);
+    let state = null; try { state = JSON.parse(posts[0]?.body || "null")?.state ?? null; } catch { /* */ }
+    return posts.length === 1 ? state : `posts=${posts.length}`;
+  };
+  const want = async (name, expected, body, opts) => {
+    const got = await sent(body, opts);
+    got === expected ? ok(`E25 ${name} → ${expected}`) : bad(`E25 ${name}`, `예상 ${expected}, 실제 ${got}`);
+  };
+
+  await want("A1 on-request + auto_review", "busy", turn("on-request", "auto_review"));
+  await want("A2 옛 이름 guardian_subagent", "busy", turn("on-request", "guardian_subagent"));
+  await want("A3 granular + auto_review", "busy", turn(granular, "auto_review"));
+  await want("U1 사람이 검토(user)", "waiting", turn("on-request", "user"));
+  await want("U2 untrusted 는 검토기로 안 간다", "waiting", turn("untrusted", "auto_review"));
+  await want("U3 마지막 턴이 user 로 바뀜", "waiting", turn("on-request", "auto_review") + say("...") + turn("on-request", "user"));
+  await want("U4 마지막 턴이 auto_review 로 바뀜", "busy", turn("on-request", "user") + say("...") + turn("on-request", "auto_review"));
+  await want("F1 대화 기록 경로 없음(null)", "waiting", null, { path: null });
+  await want("F2 대화 기록 파일 없음", "waiting", null);
+  await want("F3 turn_context 없이 말 속에 그 글자만", "waiting", say('"type":"turn_context","approvals_reviewer":"auto_review"'));
+  //  B — 긴 턴: turn_context 가 읽기 조각(256KB)보다 한참 앞에 있다.
+  const filler = (bytes) => say("가".repeat(1000)).repeat(Math.ceil(bytes / 3100));
+  await want("B1 turn_context 가 1MB 앞", "busy", turn("on-request", "auto_review") + filler(1024 * 1024));
+  //  B2 — turn_context 줄 자체가 조각 경계를 가로지른다: 줄 뒤에 꼭 (256KB - 40)바이트를 둔다.
+  const line = turn("on-request", "auto_review"), tail = 256 * 1024 - 40;
+  const pad = (bytes) => say("x".repeat(bytes - Buffer.byteLength(say(""))));
+  await want("B2 turn_context 줄이 조각 경계에 걸침", "busy", filler(8192) + line + pad(tail));
+  await want("B2' 한 줄이 조각보다 긺", "busy", line + say("y".repeat(700 * 1024)));
+  await want("B3 마지막 줄이 쓰는 중(반쪽)", "busy", line + '{"type":"turn_context","payload":{"approval_pol');
+  await want("H1 opencode 의 승인 요청은 진짜 물음", "waiting", line, { harness: "opencode" });
+  await want("E1 턴 끝은 종전대로", "idle", line, { event: "Stop" });
+}
+
 server.close();
 rmSync(SANDBOX, { recursive: true, force: true });
 console.log(`work-flag-lifecycle tests: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
