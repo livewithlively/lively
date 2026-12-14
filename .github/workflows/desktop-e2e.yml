@@ -1,53 +1,52 @@
 name: desktop-e2e
-# 데스크톱 앱 e2e — 깨끗한 맥 · 윈도우 러너에서 **이 커밋의 앱을 진짜로 띄우고** 화면이 스스로 누른다 (scripts/desktop-e2e/run.ci.mjs).
+# 데스크톱 앱 e2e — 깨끗한 맥 · 윈도우 러너에서 **main 의 앱을 진짜로 띄우고** 화면이 스스로 누른다 (scripts/desktop-e2e/run.ci.mjs).
 #
 # 왜 있나 (상민 2026-12-15 «애초에 이런 건 자동 테스트화 못 함? 언제까지 일일이 사람이나 AI 가 확인하냐»)
-#  가져오기의 Claude [연결] → 앱의 설치 확인 창 → 라이블리 명령어 · Claude Code 진짜 설치 → 서버 로그인 걸음까지가 한 줄로
+#  가져오기의 [연결] → 앱의 확인 창 → 라이블리 명령어 · AI 도구 진짜 설치(또는 연결) → 이 PC 로그인 걸음까지가 한 줄로
 #  이어지는지는 단위 시험이 못 본다(조각마다 가짜 이웃과 시험된다). 사람이 깨끗한 PC 를 구해 눌러 보던 일을 여기서 한다.
 #  서버만 시험용이다(fixture-gateway.mjs) — 앱 · preload · 화면 · CLI · 공급사 설치기는 진짜다.
 #
-# ⚠ 러너의 홈에 라이블리 명령어 · Node · Claude Code 를 진짜로 깔고 노드도 켠다 — 버려지는 러너라서 한다
+# 언제 도나 (#6250, 상민 2026-12-15 «PR 로 트리거하지 말고 하루 한 번씩»)
+#  · 하루 한 번(새벽 3시 KST) main — 실패하면 이슈 «데스크톱 앱 e2e 실패» 를 열거나 댓글을 단다. 다시 통과하면 닫는다.
+#  · 수동 실행 — 앱을 고친 브랜치를 머지 전에 볼 때: `gh workflow run desktop-e2e.yml -R livewithlively/lively -f ref=<브랜치>`
+#  PR 마다 돌지 않는 이유: 비용은 아니다(공개 레포라 기본 러너가 무료다). 맥(arm64) 러너가 붐비면 작업이 기계를 못 받고
+#  취소되는데, 그때 상관없는 PR 에 빨간 표시가 붙는다.
+#
+# ⚠ 러너의 홈에 라이블리 명령어 · Node · AI 도구를 진짜로 깔고 노드도 켜려 한다 — 버려지는 러너라서 한다
 #  (스크립트도 GitHub 제공 러너 · GITHUB_ACTIONS=true · LIVELY_HOST_EFFECTS=allow 가 아니면 exit 2 로 거부한다).
 on:
-  pull_request:
-    # 이 시험이 실제로 싣는 것 전부 — 앱 · preload · 화면 묶음(가져오기 화면이 끌어오는 web 전체) · 스타일 · 부트스트랩을 굽는 서버 코드 ·
-    #  CLI · 키트 조립 · 시험 장치. 한 번에 맥 · 윈도우 각 1분 반 안팎이다.
-    paths:
-      - desktop/main/**
-      - desktop/preload/**
-      - desktop/package.json
-      - desktop/package-lock.json
-      - web/**
-      - public/styles/**
-      - src/web.ts
-      - src/bootstrap-asset.ts
-      - kit/cli/**
-      - kit/hooks/**
-      - kit/generator/**
-      - kit/testlib/**
-      - package-lock.json
-      - scripts/desktop-e2e/**
-      - .github/workflows/desktop-e2e.yml
+  schedule:
+    - cron: "0 18 * * *"   # 03:00 KST
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "시험할 브랜치 · 태그 · 커밋 (기본 main)"
+        type: string
+        default: main
 
 concurrency:
-  group: desktop-e2e-${{ github.ref }}
+  group: desktop-e2e-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  claude-connect:
-    name: Claude 연결 → 설치 (${{ matrix.os }})
+  e2e:
+    name: ${{ matrix.scenario }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        # claude — 새 PC 에서 Claude [연결] → 설치 → 이 PC 로그인 · 다시 누르면 묻지 않음
+        # codex-wire — ChatGPT [연결] → Codex 설치(처음 설정) → 로그인 · 라이블리 밖에서 깐 Claude Code → [연결] 이 라이블리와 잇는다
+        scenario: [claude, codex-wire]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -57,17 +56,43 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           (cd desktop && npm ci --no-audit --no-fund)
-      - name: 앱 e2e — Claude [연결] → 설치 확인 → 진짜 설치 → 로그인 걸음
+      - name: 앱 e2e — ${{ matrix.scenario }}
         shell: bash
         env:
           LIVELY_HOST_EFFECTS: allow
           LIVELY_E2E_OUT: ${{ runner.temp }}/desktop-e2e
-        run: node scripts/desktop-e2e/run.ci.mjs
+        run: node scripts/desktop-e2e/run.ci.mjs --scenario=${{ matrix.scenario }}
       - name: 기록 올리기
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: desktop-e2e-${{ matrix.os }}
+          name: desktop-e2e-${{ matrix.scenario }}-${{ matrix.os }}
           path: ${{ runner.temp }}/desktop-e2e
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
+
+  # 하루 한 번 돈 결과를 사람이 보는 자리(이슈)에 남긴다 — 실패면 열거나 댓글, 통과면 열린 것을 닫는다.
+  #  기계를 못 받아 취소된 판(cancelled — 맥 러너가 붐빌 때)은 알리지 않는다(시험이 아니라 러너 사정이다).
+  report:
+    needs: e2e
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: 이슈로 알리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.e2e.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TITLE="데스크톱 앱 e2e 실패 (하루 한 번 실행)"
+          OPEN=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title --jq ".[] | select(.title == \"$TITLE\") | .number" | head -1)
+          if [ "$RESULT" = "failure" ]; then
+            BODY="하루 한 번 도는 데스크톱 앱 e2e 가 실패했습니다: $RUN_URL
+          작업별 기록(앱 출력 · 확인 창 · 다리 · 요청)은 그 실행의 산출물에 있습니다. 시험 장치 설명은 scripts/desktop-e2e/run.ci.mjs 머리말."
+            if [ -n "$OPEN" ]; then gh issue comment "$OPEN" --body "$BODY"; else gh issue create --title "$TITLE" --body "$BODY"; fi
+          elif [ "$RESULT" = "success" ] && [ -n "$OPEN" ]; then
+            gh issue comment "$OPEN" --body "다시 통과했습니다: $RUN_URL" && gh issue close "$OPEN"
+          fi

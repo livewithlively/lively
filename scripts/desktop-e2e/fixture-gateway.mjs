@@ -45,7 +45,7 @@ async function kitBundle(root, box) {
 
 /**
  * @param {{ root:string, box:string, token:string, page:{ html:string, css:string[] } }} o
- * @returns {Promise<{ url:string, cloudUrl:string, close:()=>Promise<void>, requests:object[], reports:object[], starts:object[] }>}
+ * @returns {Promise<{ url:string, cloudUrl:string, close:()=>Promise<void>, openGate:(name:string)=>void, requests:object[], reports:object[], starts:object[] }>}
  */
 export async function startFixtureGateway({ root, box, token, page }) {
   const bundle = await kitBundle(root, box);
@@ -53,6 +53,7 @@ export async function startFixtureGateway({ root, box, token, page }) {
   const kitCli = join(root, "kit", "cli");
   const css = new Map(page.css.map((f) => [basename(f), f]));
   const requests = [], reports = [], starts = [];
+  const gates = new Set();
   let localMode = null;
   let url = "";
 
@@ -81,6 +82,8 @@ export async function startFixtureGateway({ root, box, token, page }) {
     if (p === "/cli/lively.mjs") return send(200, () => text(res, 200, readFileSync(join(kitCli, "lively.mjs"), "utf8")));
     if (p === "/ui" || p === "/ui/") return send(200, () => text(res, 200, page.html, "text/html; charset=utf-8"));
     if (p.startsWith("/ui/") && css.has(basename(p))) return send(200, () => text(res, 200, readFileSync(css.get(basename(p)), "utf8"), "text/css; charset=utf-8"));
+    //  (#6250) 문 — 화면이 걸음 앞에서 기다린다. 시험이 PC 를 바꾼 뒤 openGate(이름)로 연다.
+    if (p === "/e2e/gate") return send(200, () => json(res, 200, { open: gates.has(String(u.searchParams.get("name") || "")) }));
     if (p === "/e2e/report" && req.method === "POST") {
       const body = await readBody(req);
       reports.push({ t: Date.now(), ...body });
@@ -140,6 +143,7 @@ export async function startFixtureGateway({ root, box, token, page }) {
   const close1 = (s) => new Promise((r) => { s.closeAllConnections?.(); s.close(() => r()); });
   return {
     url, cloudUrl: `http://localhost:${cloud.address().port}`, requests, reports, starts,
+    openGate: (name) => { gates.add(String(name)); },
     close: async () => { await close1(server); await close1(cloud); },
   };
 }
