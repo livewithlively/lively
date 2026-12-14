@@ -1072,17 +1072,27 @@ test("W4 ★ 연결 확인에서 [취소] — cancelled, 잇지 않는다", asyn
   assert.deepEqual(await f.run(), { ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." });
   assert.deepEqual(f.log, ["findBin", "wired", "confirmWire"]);
 });
-test("W5 잇고도 안 이어졌다 — not-wired(잇기가 준 사유 · 없으면 unwiredText · 그것도 없으면 기본 글)", async () => {
+test("W5 잇기가 실패했고 다시 재도 안 이어졌다 — not-wired(잇기가 준 사유 · 없으면 unwiredText · 그것도 없으면 기본 글)", async () => {
   const a = wtool({ wired: [false], wire: async () => ({ ok: false, error: "잇기 실패 글" }) });
   assert.deepEqual(await a.run(), { ok: false, reason: "not-wired", error: "잇기 실패 글" });
-  const b = wtool({ wired: [false] });
-  assert.deepEqual(await b.run(), { ok: false, reason: "not-wired", error: "UNWIRED" }, "잇기가 성공이라 말해도 다시 재서 안 이어졌으면 실패다");
-  for (const odd of [undefined, null, "x", { ok: false }, { ok: false, error: 3 }]) {
+  //  잇기의 답이 «됐다» 가 아니면(이상한 모양 포함) 실패로 접는다.
+  for (const odd of [undefined, null, "x", { ok: false }, { ok: false, error: 3 }, { ok: "yes" }]) {
     const c = wtool({ wired: [false], wire: async () => odd });
     assert.deepEqual(await c.run(), { ok: false, reason: "not-wired", error: "UNWIRED" }, JSON.stringify(odd));
   }
-  const d = wtool({ wired: [false], unwiredText: undefined });
+  const d = wtool({ wired: [false], wire: async () => ({ ok: false }), unwiredText: undefined });
   assert.deepEqual(await d.run(), { ok: false, reason: "not-wired", error: "라이블리와 연결하지 못했습니다." });
+});
+test("W5b 경계 — 잇기는 됐다는데 다시 재도 «안 이어짐»(이음을 알아보는 자리가 어긋난 PC) → 로그인을 막지 않고 넘어간다 · 메인에 한 번 알린다", async () => {
+  let told = 0;
+  const f = wtool({ wired: [false], onWireMismatch: () => { told++; } });
+  assert.deepEqual(await f.run(), { ok: true, bin: BIN, installed: false, wired: false });
+  assert.equal(told, 1, "메인에 알리지 않았다(다음 [연결] 에서 또 묻는다)");
+  //  알림이 던져도 흐름은 막히지 않는다 · 알림 배선이 없는 호출자도 같은 답.
+  const g = wtool({ wired: [false], onWireMismatch: () => { throw new Error("x"); } });
+  assert.deepEqual(await g.run(), { ok: true, bin: BIN, installed: false, wired: false });
+  const h = wtool({ wired: [false] });
+  assert.deepEqual(await h.run(), { ok: true, bin: BIN, installed: false, wired: false });
 });
 test("W6 잇는 중 취소 신호 — 잇기가 끝나도 cancelled(«안 이어졌다» 로 말하지 않는다)", async () => {
   const f = wtool({ wired: [false], wire: async () => { f.log.push("wire"); f.ctl.abort(); return { ok: true }; } });
@@ -1119,14 +1129,17 @@ test("W10 메인 배선 — 공용 걸음이 잇기 세 칸을 준다 · 지금 
   const main = read("./main.mjs");
   const at = main.indexOf("function aiToolSteps({");
   const steps = main.slice(at, main.indexOf("\n}\n", at));
-  assert.match(steps, /wired: async \(\) => \{\s*if \(!state\.cliFound\) return false;\s*patchState\(\{ harnessKnown: false \}\);[^\n]*\n\s*await refreshState\(\{ deep: true \}\);\s*if \(!state\.cliFound\) return false;\s*return state\.harnessKnown \? state\.harnessWired\?\.\[harness\] === true : null;\s*\},/, "이어졌는지를 지금 재지 않거나 · 모름을 «안 이어짐» 으로 읽는다");
+  //  다시 재기 — 어긋났던 도구는 묻지 않음(null) · 2분 안의 «이어짐» 만 그대로 · 아니면 «모름» 으로 돌려 두고 다시 잰 **뒤에** 명령어를 본다.
+  assert.match(steps, /wired: async \(\) => \{\s*if \(wireMismatch\.has\(harness\)\) return null;\s*if \(state\.harnessKnown && state\.harnessWired\?\.\[harness\] === true && Date\.now\(\) - \(state\.harnessReadAt \|\| 0\) < 120_000\) return true;\s*patchState\(\{ harnessKnown: false \}\);[^\n]*\n\s*await refreshState\(\{ deep: true \}\);\s*if \(!state\.cliFound\) return false;\s*return state\.harnessKnown \? state\.harnessWired\?\.\[harness\] === true : null;\s*\},/, "이어졌는지를 지금 재지 않거나 · 모름을 «안 이어짐» 으로 읽거나 · 다시 재기 전에 명령어를 본다");
+  assert.match(steps, /onWireMismatch: \(\) => \{ wireMismatch\.add\(harness\);/, "어긋난 도구를 기억하지 않는다([연결] 마다 다시 묻는다)");
+  assert.match(main, /harnessReadAt: Date\.now\(\)/, "언제 읽었는지 적지 않는다(«2분 안» 을 잴 수 없다)");
   assert.match(steps, /confirmWire: \(\) => \{ plan\(\); return confirmOnApp\(aiToolWireConfirmSpec\(\{ rows, target: hostOf\(target\.gateway\), service, tool \}\)\); \},/, "잇기 전에 네이티브로 묻지 않는다");
   assert.match(steps, /wire: apply,/, "확인 창에 적은 줄 그대로 잇지 않는다");
   //  상태 축 — 이 답에 도구 축이 있었을 때만 «안다».
   assert.match(main, /harnessKnown: !!\(r\.result\.harness && typeof r\.result\.harness === "object"\)/, "구 CLI 의 빈 답을 «안 이어짐» 으로 읽는다");
   //  곧바로 답(작업 중이어도 «있음») — 안 이어졌다고 알면 아래(확인 → 잇기)로 간다.
   const hint = main.slice(main.indexOf("function wiredHint(harness) {"), main.indexOf("\n}\n", main.indexOf("function wiredHint(harness) {")));
-  assert.match(hint, /if \(!state\.cliFound\) return false;\s*return state\.harnessKnown \? state\.harnessWired\?\.\[harness\] === true : null;/);
+  assert.match(hint, /if \(wireMismatch\.has\(harness\)\) return null;\s*if \(!state\.cliFound\) return false;\s*return state\.harnessKnown \? state\.harnessWired\?\.\[harness\] === true : null;/);
 });
 
 // ── P. 이 PC 에 남기는 로그인 (#6237, 상민 2026-12-14 «당연히 앱에서 AI 로그인하면 그 PC 에도 반영돼야지 · AI 로그인은 PC 에 한 번») ──

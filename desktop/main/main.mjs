@@ -243,7 +243,7 @@ async function refreshNodeStatus(cli) {
   if (r.ok && r.result) {
     const acc = r.result.account && r.result.account.authenticated ? String(r.result.account.name || r.result.account.id || "") : "";
     //  harnessKnown(#6250) — 이 답에 AI 도구 축(harness)이 있었나. 없으면(구 CLI) harnessWired 의 false 는 «모름» 이다.
-    patchState({ cliCaps: Array.isArray(r.result.caps) ? r.result.caps.map(String) : [], harnessWired: harnessWiredFrom(r.result), harnessKnown: !!(r.result.harness && typeof r.result.harness === "object"), cliAccount: acc || null });
+    patchState({ cliCaps: Array.isArray(r.result.caps) ? r.result.caps.map(String) : [], harnessWired: harnessWiredFrom(r.result), harnessKnown: !!(r.result.harness && typeof r.result.harness === "object"), harnessReadAt: Date.now(), cliAccount: acc || null });
   }
   const n = r.result?.node;
   if (!r.ok || !n) { publishState(); return; }   // 못 읽었으면 **건드리지 않는다**(옛 값이 추측보다 낫다)
@@ -2670,10 +2670,14 @@ function aiToolSteps({ harness, target, service, tool, use = false }) {
   return {
     confirmInstall: () => { plan(); return confirmOnApp(aiToolInstallConfirmSpec({ rows, target: hostOf(target.gateway), service, tool, use })); },
     install: apply,
-    //  (#6250) 있는 도구가 라이블리와 이어졌나 — **지금** 다시 잰다(오래된 값으로 «이어졌다» 하지 않게). ensureAiTool 이 false 일 때만 묻고 잇는다.
-    //   명령어가 없으면 이어질 수 없다(false — 이을 때 명령어부터 깐다: 처음 설정 줄). 이 PC 의 명령어가 도구 축을 모르면(구 CLI) null.
+    //  (#6250) 있는 도구가 라이블리와 이어졌나 — ensureAiTool 이 false 일 때만 묻고 잇는다.
+    //   · 2분 안에 읽은 «이어짐» 은 그대로 쓴다 — 다시 재기(lively status --json)는 MCP 점검까지 해서 [연결] 마다 몇 초씩 걸릴 수 있다.
+    //     «안 이어짐» 은 늘 다시 잰다(묻기 전에 지금 상태를 본다).
+    //   · 명령어가 없으면 이어질 수 없다(false — 이을 때 명령어부터 깐다: 처음 설정 줄). 다시 잰 **뒤에** 본다(그 사이 깔렸을 수 있다).
+    //   · 이 PC 의 명령어가 도구 축을 모르면(구 CLI) · 못 읽었으면 null. 이었는데도 «안 이어짐» 이던 도구는 이 실행 동안 null(묻지 않는다).
     wired: async () => {
-      if (!state.cliFound) return false;
+      if (wireMismatch.has(harness)) return null;
+      if (state.harnessKnown && state.harnessWired?.[harness] === true && Date.now() - (state.harnessReadAt || 0) < 120_000) return true;
       patchState({ harnessKnown: false });   // 이번에 못 읽으면 «모름» 으로 남는다(옛 판의 답을 쓰지 않는다)
       await refreshState({ deep: true });
       if (!state.cliFound) return false;
@@ -2681,11 +2685,15 @@ function aiToolSteps({ harness, target, service, tool, use = false }) {
     },
     confirmWire: () => { plan(); return confirmOnApp(aiToolWireConfirmSpec({ rows, target: hostOf(target.gateway), service, tool })); },
     wire: apply,
+    onWireMismatch: () => { wireMismatch.add(harness); logLine({ stream: "stderr", line: `${tool}를 라이블리와 이었지만 상태가 여전히 «연결 안 됨» 입니다 — 이번 실행 동안은 다시 묻지 않습니다.` }); },
     unwiredText: `${tool}를 라이블리와 연결하지 못했습니다. 앱을 다시 연 뒤 시도하세요.`,
   };
 }
+//  (#6250) 이었는데도 상태가 «안 이어짐» 이던 도구 — 이 실행 동안은 묻지 않는다(이음을 알아보는 자리가 어긋난 PC 에서 [연결] 마다 묻지 않게).
+const wireMismatch = new Set();
 /** (#6250) 지금 아는 값으로 본 «그 도구가 라이블리와 이어졌나» — 다시 재지 않는다. false = 이어지지 않았다고 안다 · null = 모른다. */
 function wiredHint(harness) {
+  if (wireMismatch.has(harness)) return null;
   if (!state.cliFound) return false;
   return state.harnessKnown ? state.harnessWired?.[harness] === true : null;
 }

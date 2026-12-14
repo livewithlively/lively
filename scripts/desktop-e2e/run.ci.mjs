@@ -154,6 +154,7 @@ const cliStatus = () => new Promise((resolve) => {
   const cli = join(LV, "lib", "lively.mjs");
   if (!existsSync(cli)) { resolve({ error: "명령어가 없다" }); return; }
   const ch = spawn(process.execPath, [cli, "status", "--json"], { env: { ...inherited, ...(SAFE ? baseEnv : {}) }, stdio: ["ignore", "pipe", "pipe"] });
+  ch.on("error", (e) => resolve({ error: `띄우지 못했다: ${e.message}` }));   // 없으면 시험 전체가 잡히지 않은 오류로 죽는다
   let out = "", err = "";
   const timer = setTimeout(() => { try { ch.kill(); } catch { /* */ } }, 90_000);
   ch.stdout.on("data", (d) => { out += d; }); ch.stderr.on("data", (d) => { err += d; });
@@ -169,6 +170,7 @@ const installOutside = (id) => new Promise((resolve) => {
   if (!p || !p.cmd) { resolve({ ok: false, error: "설치 명령이 없다" }); return; }
   const [cmd, args] = p.shell === "powershell" ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", p.cmd]] : ["/bin/sh", ["-c", p.cmd]];
   const ch = spawn(cmd, args, { env: inherited, stdio: ["ignore", "pipe", "pipe"] });
+  ch.on("error", (e) => resolve({ ok: false, error: `띄우지 못했다: ${e.message}`, cmd: p.cmd }));
   const log = join(OUT, `outside-install-${id}.log`);
   const timer = setTimeout(() => { try { ch.kill(); } catch { /* */ } }, 10 * 60_000);
   for (const s of [ch.stdout, ch.stderr]) s.on("data", (d) => { try { appendFileSync(log, d); } catch { /* */ } });
@@ -215,16 +217,23 @@ try {
   };
   //  (#6250) codex-wire 의 걸음 사이 — ChatGPT 걸음이 끝나고 앱이 받은 일이 다 끝나면: 처음 설정 결과를 읽고 → Claude Code 를 라이블리 밖에서
   //   깔고 → 다시 읽은 뒤 문을 연다. 비동기로 돈다(게이트웨이 · 화면의 요청을 막지 않는다).
+  //  무엇이 던져져도 문은 연다 — 안 열면 화면이 문 앞에서 15분을 기다린 뒤에야 끝난다. 실패는 C4 · C5 가 사유와 함께 말한다.
   const runBetween = async () => {
     between.started = true;
-    console.log("  [시험] ChatGPT 걸음 끝 — 처음 설정 결과를 읽는다");
-    between.mid = await cliStatus();
-    console.log(`  [시험] Claude Code 를 라이블리 밖에서 깐다(공급사 설치기): ${(installPlanFor("claude", { platform: process.platform }) || {}).cmd}`);
-    between.outside = await installOutside("claude");
-    between.after = await cliStatus();
-    between.done = true;
-    console.log(`  [시험] 밖에서 깐 결과 ${j({ ok: between.outside.ok, code: between.outside.code })} — 문을 연다`);
-    gw.openGate(OUTSIDE_GATE);
+    try {
+      console.log("  [시험] ChatGPT 걸음 끝 — 처음 설정 결과를 읽는다");
+      between.mid = await cliStatus();
+      console.log(`  [시험] Claude Code 를 라이블리 밖에서 깐다(공급사 설치기): ${(installPlanFor("claude", { platform: process.platform }) || {}).cmd}`);
+      between.outside = await installOutside("claude");
+      between.after = await cliStatus();
+      console.log(`  [시험] 밖에서 깐 결과 ${j({ ok: between.outside.ok, code: between.outside.code, error: between.outside.error })} — 문을 연다`);
+    } catch (e) {
+      between.error = String((e && e.message) || e);
+      console.log(`  [시험] 걸음 사이 일이 실패했다: ${between.error} — 문을 연다`);
+    } finally {
+      between.done = true;
+      gw.openGate(OUTSIDE_GATE);
+    }
   };
   while (Date.now() < deadline) {
     printNew();
@@ -355,7 +364,7 @@ if (SAFE) {
   const outside = findHarnessBin({ id: "claude", exists: existsSync, env: process.env, home: HOME });
   check("C5", "전제 — Claude Code 를 라이블리 밖에서(공급사 설치기) 깔았고, 명령어가 «안 이어짐» 으로 본다",
     !!(between.outside && between.outside.ok) && !!outside && harnessOf(between.after, "claude").wired === false,
-    j({ outside: between.outside, bin: outside, claude: harnessOf(between.after, "claude"), error: between.after && between.after.error }));
+    j({ outside: between.outside, bin: outside, claude: harnessOf(between.after, "claude"), error: between.error || (between.after && between.after.error) }));
   check("C6", `★ Claude [연결] — 설치가 아니라 «${WIRE_TITLE}» 한 번 · 이유 · [연결]/[취소] → 이은 뒤 이 PC 로그인 단계`,
     wireAsks.length === 1 && wireAsks[0].detail.includes(WIRE_WHY) && !wireAsks[0].detail.includes("Claude Code 설치") && j(wireAsks[0].buttons) === j(["연결", "취소"])
       && !installAsks.length && sWire && sWire.outcome === "login" && argsOf(p2) === j([{ harness: "claude" }]),
