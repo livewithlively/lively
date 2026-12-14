@@ -307,9 +307,9 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
     const fromSession = c.surface !== "web";
     if (fromSession) {
       const adminSession = c.surface === "mcp" && !!c.admin && !c.agent && !steered;
-      if (!adminSession) fail("human_only", "바로 확정은 사람이 화면에서만 한다. 세션에서는 변경안까지만 내고, 확정은 판정함에서 누른다");
+      if (!adminSession) fail("human_only", "바로 확정은 화면이나 관리자의 대화 세션에서 된다 — 이 세션은 해당하지 않는다. apply 없이 내면 변경안으로 남는다");
       if (!(await recordSessionApplyEnabled())) {
-        fail("human_only", "바로 확정은 사람이 화면에서만 한다 — 관리자의 세션에서도 바로 확정하려면 관리자가 「에이전트 ▸ 판정함」 위의 «관리자 세션의 바로 확정» 을 켠다. 지금은 변경안까지만 내고, 확정은 판정함에서 누른다");
+        fail("human_only", "이 워크스페이스는 조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 바로 확정하지 못한다 — 관리자가 「에이전트 ▸ 판정함」 위에서 켤 수 있다. apply 없이 내면 변경안으로 남는다");
       }
     }
     if (c.admin || c.member === judge) {
