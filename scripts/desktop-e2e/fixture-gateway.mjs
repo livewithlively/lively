@@ -1,7 +1,7 @@
 // 데스크톱 앱 e2e 의 시험용 게이트웨이 — 앱 · 라이블리 CLI · 화면이 이 PC 에서 실제로 부르는 만큼만 답한다.
 //
 //  무엇을 진짜로 주나
-//   · /cli · /cli.ps1 · /cli/lively.mjs — **이 커밋의** 부트스트랩과 CLI(src/web.ts 의 같은 라우트 · src/bootstrap-asset.ts 의 굽기 그대로).
+//   · /cli · /cli.ps1 · /cli/lively.mjs — **이 커밋의** 부트스트랩과 CLI(src/web.ts 의 같은 라우트 · 굽기는 src/bootstrap-asset.ts 의 그 함수를 묶어 쓴다).
 //     앱의 «명령어 설치»(desktop/main/bootstrap.mjs runBootstrap)가 진짜로 받아 진짜로 돈다.
 //   · /install — 키트 번들(kit/generator/build-context.mjs buildKitBundle). kit/cli/lively.test.mjs 의 픽스처와 같은 조립이다.
 //   · /ui/ — 가져오기 화면(web/v2/connect-hub.ts)을 띄우고 스스로 누르는 시험 페이지(page.mjs). 앱이 이 출처를 워크스페이스로 본다.
@@ -14,13 +14,16 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { buildSync } from "esbuild";
 import { WIN, writeTgz } from "../../kit/testlib/os-sandbox.mjs";
 
 export const KIT_VERSION = "e2e-1";
 
-/** src/bootstrap-asset.ts bootstrapBody 와 같은 변환 — 앞 BOM 을 떼고 주소 · 모드 자리를 굽는다. */
-export function bootstrapBody(src, gatewayUrl) {
-  return String(src).replace(/^﻿/, "").replaceAll("__LIVELY_GATEWAY__", gatewayUrl).replaceAll("__LIVELY_MODE__", "gateway");
+/** 게이트웨이가 부트스트랩을 굽는 **그 함수**(src/bootstrap-asset.ts bootstrapBody)를 이 커밋 소스에서 그대로 꺼낸다 — 베껴 두면 굽는 규칙이 바뀌어도 시험은 옛 규칙으로 통과한다. */
+async function realBootstrapBody(root, box) {
+  const out = join(box, "bootstrap-asset.mjs");
+  buildSync({ entryPoints: [join(root, "src", "bootstrap-asset.ts")], bundle: true, format: "esm", platform: "node", outfile: out, logLevel: "silent" });
+  return (await import(pathToFileURL(out).href)).bootstrapBody;
 }
 
 async function kitBundle(root, box) {
@@ -42,10 +45,11 @@ async function kitBundle(root, box) {
 
 /**
  * @param {{ root:string, box:string, token:string, page:{ html:string, css:string[] } }} o
- * @returns {Promise<{ url:string, close:()=>Promise<void>, requests:object[], reports:object[], starts:object[] }>}
+ * @returns {Promise<{ url:string, cloudUrl:string, close:()=>Promise<void>, requests:object[], reports:object[], starts:object[] }>}
  */
 export async function startFixtureGateway({ root, box, token, page }) {
   const bundle = await kitBundle(root, box);
+  const bootstrapBody = await realBootstrapBody(root, box);
   const kitCli = join(root, "kit", "cli");
   const css = new Map(page.css.map((f) => [basename(f), f]));
   const requests = [], reports = [], starts = [];
@@ -119,7 +123,7 @@ export async function startFixtureGateway({ root, box, token, page }) {
 
     //  그 밖 — 화면이 묻는 것은 «됐다» 로 답하고(가짜 응답과 같은 기본값), 앱 메인 · CLI 가 묻는 것은 404(없는 기능으로 다루게).
     //  어느 쪽이든 requests 에 남는다 — 시험이 실패하면 무엇을 물었는지부터 본다.
-    if (fromPage) return send(200, () => json(res, 200, { ok: true }));
+    if (fromPage) { rec.fallback = true; return send(200, () => json(res, 200, { ok: true })); }
     return send(404, () => res.writeHead(404).end());
   });
 

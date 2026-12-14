@@ -8,9 +8,13 @@
 //
 // 두 가지로 돈다
 //  · 기본(CI) — 진짜로 깐다: 라이블리 명령어 · Node · Claude Code(공급사 설치기) · 작업 폴더 · 노드. **이 러너의 홈에 쓴다.**
-//    GITHUB_ACTIONS=true · LIVELY_HOST_EFFECTS=allow 일 때만 돈다(scripts/windows-uninstall-logout.ci.mjs 와 같은 조건).
-//  · --safe(개발자 PC) — 설치 확인 창에 [취소] 로 답한다. 아무것도 깔지 않는다. 홈 · 앱 데이터 · tmux 모두 시험 폴더다.
-//    다리 · 확인 창 문구 · 취소 처리 · 화면까지만 본다.
+//    GitHub 이 준 러너(RUNNER_ENVIRONMENT=github-hosted) · GITHUB_ACTIONS=true · LIVELY_HOST_EFFECTS=allow 일 때만 돈다.
+//  · --safe(개발자 PC) — 설치 확인 창에 [취소] 로 답한다. 아무것도 깔지 않는다. 홈 · 앱 데이터 · PATH · tmux 모두 시험 폴더다.
+//    다리 · 확인 창 문구 · 취소 처리 · 화면까지만 본다. ⚠ 이 PC 에 Claude Code 가 이미 있으면 앱이 로그인 셸 PATH 로 찾아
+//    묻지 않는다 — 그때는 판정하지 않고 그 사실을 말한 뒤 3 으로 끝난다(설치 길을 볼 수 없다).
+//
+// 이 시험이 보지 않는 것 — 화면은 진짜 가져오기 화면이지만 웹 앱 껍데기(라우팅 · 로그인 화면)는 아니다. 서버 로그인은
+//  «붙여넣기 걸음에 닿았다» 까지만 본다(진짜 로그인 없음). 키트 번들의 훅 · MCP 는 비어 있다. 흉내 없이 답한 화면 요청은 보고에 따로 적는다.
 //
 // 사용: (cd desktop && npm ci) 뒤  node scripts/desktop-e2e/run.ci.mjs [--safe] [--keep]
 //  기록(앱 출력 · 확인 창 · 다리 · 요청 · 화면 보고)은 LIVELY_E2E_OUT(없으면 임시 폴더)에 남는다 — CI 는 산출물로 올린다.
@@ -30,9 +34,9 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const argv = new Set(process.argv.slice(2));
 const SAFE = argv.has("--safe");
 const KEEP = argv.has("--keep");
-const CI_OK = process.env.GITHUB_ACTIONS === "true" && process.env.LIVELY_HOST_EFFECTS === "allow";
+const CI_OK = process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted" && process.env.LIVELY_HOST_EFFECTS === "allow";
 if (!SAFE && !CI_OK) {
-  console.error("이 시험은 이 PC 에 라이블리 명령어 · Node · Claude Code 를 진짜로 깝니다 — LIVELY_HOST_EFFECTS=allow 인 GitHub 러너에서만 돕니다.\n"
+  console.error("이 시험은 이 PC 에 라이블리 명령어 · Node · Claude Code 를 진짜로 깝니다 — LIVELY_HOST_EFFECTS=allow 인 GitHub 제공 러너에서만 돕니다.\n"
     + "개발자 PC 에서는 아무것도 깔지 않는 --safe 로 돌리세요.");
   process.exit(2);
 }
@@ -42,6 +46,7 @@ const INSTALL_WHY = "Claude를 이 컴퓨터에서 쓰려면 Claude Code가 필�
 const TOOL_CH = "lively-web:computer:ai-tool";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
+const j = (v) => JSON.stringify(v);
 
 // ── 자리 ──────────────────────────────────────────────────────────────────────
 const BOX = mkdtempSync(join(tmpdir(), "lively-desktop-e2e-"));
@@ -53,22 +58,28 @@ const HOME = SAFE ? join(BOX, "home") : homedir();
 const LV = join(HOME, ".lively");
 const TOKEN = `lvk_e2e_${randomBytes(12).toString("hex")}`;
 
-// 앱에 물려줄 env — 이 셸의 라이블리 · Claude · tmux 신원은 하나도 넘기지 않는다(라이블리 세션 안에서 돌려도 진짜 게이트웨이 · 홈을 못 보게).
-//  LIVELY_HOME 이 넘어가면 앱이 진짜 ~/.lively 를 연다(main.mjs LIVELY_DIR) — 가장 먼저 막아야 할 탈출이다.
-const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LIVELY_|CLAUDE_|TMUX|NODE_OPTIONS$)/.test(k)));
-const baseEnv = SAFE
-  ? {
-    ...inherited, ...sandboxEnv({ home: HOME, tmp: join(BOX, "tmp") }),
-    // 이 PC 의 진짜 claude 를 PATH 로 찾지 않게 — 시스템 자리만 남긴다(앱은 시작할 때 로그인 셸의 PATH 를 다시 합친다: login-path.mjs).
-    PATH: WIN ? [join(process.env.SystemRoot || "C:\\Windows", "System32"), process.env.SystemRoot || "C:\\Windows"].join(delimiter) : "/usr/bin:/bin:/usr/sbin:/sbin",
-    TMUX_TMPDIR: join(BOX, "tmux"),
-  }
-  : inherited;   // CI: 러너 그대로(진짜 사용자처럼). LIVELY_HOST_EFFECTS 는 빠져 실제 동작(native)이 된다.
-if (SAFE) for (const d of [HOME, join(BOX, "tmp"), join(BOX, "tmux")]) mkdirSync(d, { recursive: true });
+// 앱에 물려줄 env — 이 셸의 신원 · 설정 자리는 넘기지 않는다(라이블리 세션 안에서 돌려도 진짜 게이트웨이 · 홈을 못 보게).
+//  · LIVELY_HOME 이 넘어가면 앱이 진짜 ~/.lively 를 연다(main.mjs LIVELY_DIR) — 가장 먼저 막아야 할 탈출이다.
+//  · ELECTRON_RUN_AS_NODE 가 넘어가면 일렉트론이 앱이 아니라 node 로 돈다. ZDOTDIR 이 넘어가면 앱이 띄우는 로그인 셸이 진짜 설정을 읽는다.
+const DROP = /^(LIVELY_|CLAUDE_|ANTHROPIC_|OPENAI_|CODEX_|TMUX|XDG_|npm_config_|ELECTRON_RUN_AS_NODE$|NODE_OPTIONS$|ZDOTDIR$)/i;
+const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !DROP.test(k)));
+/** env 에 값을 세운다 — 윈도우는 이름의 대소문자를 가리지 않아 `Path` 와 `PATH` 가 함께 있으면 어느 쪽이 먹을지 모른다. */
+const put = (env, key, value) => { for (const k of Object.keys(env)) if (k.toLowerCase() === key.toLowerCase()) delete env[k]; env[key] = value; };
+const baseEnv = { ...inherited };
+if (SAFE) {
+  for (const [k, v] of Object.entries(sandboxEnv({ home: HOME, tmp: join(BOX, "tmp") }))) put(baseEnv, k, v);
+  // 이 PC 의 진짜 claude 를 PATH 로 찾지 않게 — 시스템 자리만 남긴다(앱은 시작할 때 로그인 셸의 PATH 를 다시 합친다: login-path.mjs).
+  put(baseEnv, "PATH", WIN ? [join(process.env.SystemRoot || "C:\\Windows", "System32"), process.env.SystemRoot || "C:\\Windows"].join(delimiter) : "/usr/bin:/bin:/usr/sbin:/sbin");
+  put(baseEnv, "TMUX_TMPDIR", join(BOX, "tmux"));
+  //  윈도우의 앱 데이터 자리도 시험 폴더로 — 도구를 찾는 자리(harness-detect extraBinDirs)가 APPDATA · LOCALAPPDATA 아래를 본다.
+  if (WIN) { put(baseEnv, "APPDATA", join(HOME, "AppData", "Roaming")); put(baseEnv, "LOCALAPPDATA", join(HOME, "AppData", "Local")); }
+  for (const d of [HOME, join(BOX, "tmp"), join(BOX, "tmux"), ...(WIN ? [join(HOME, "AppData", "Roaming"), join(HOME, "AppData", "Local")] : [])]) mkdirSync(d, { recursive: true });
+}
+// CI: 러너 그대로(진짜 사용자처럼). LIVELY_HOST_EFFECTS 는 위에서 빠져 실제 동작(native)이 된다.
 
 // ── 시작 전 — 깨끗한가 ────────────────────────────────────────────────────────
 const before = findHarnessBin({ id: "claude", exists: existsSync, env: baseEnv, home: HOME });
-if (before) { console.error(`이 PC 에 이미 Claude Code 가 있습니다(${before}) — 설치 길을 볼 수 없습니다.`); process.exit(1); }
+if (before) { console.error(`이 PC 에 이미 Claude Code 가 있습니다(${before}) — 설치 길을 볼 수 없습니다.`); process.exit(SAFE ? 3 : 1); }
 if (!SAFE && existsSync(LV)) { console.error(`이 PC 에 이미 라이블리 홈이 있습니다(${LV}) — 깨끗한 러너에서만 돕니다.`); process.exit(1); }
 let electronBin;
 try { electronBin = createRequire(join(ROOT, "desktop", "package.json"))("electron"); }
@@ -97,60 +108,61 @@ const appEnv = {
   ...(SAFE ? {} : { LIVELY_E2E_ACCEPT: `^${INSTALL_TITLE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$` }),
   ELECTRON_ENABLE_LOGGING: "1",
 };
-const t0 = Date.now();
-//  `-r` — 개발용 일렉트론이 앱보다 먼저 시험 장치를 싣는다(main-stub.cjs 머리말). 앱이 띄우는 CLI 자식에는 물려 가지 않는다.
-const app = spawn(electronBin, ["-r", stub, join(ROOT, "desktop")], { cwd: ROOT, env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
-let exited = null;
-app.on("exit", (code, signal) => { exited = { code, signal, at: Date.now() }; });
-for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { try { appendFileSync(APP_LOG, d); } catch { /* */ } });
-
-// ── 지켜보기 — 화면 보고와 앱 기록을 들어오는 대로 찍는다(CI 로그가 곧 진행 상황이다) ──
 const readEvents = () => {
   if (!existsSync(EVENTS)) return [];
   return readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return { kind: "bad-line", line: l }; } });
 };
-let seenReports = 0, seenEvents = 0;
-const printNew = () => {
-  for (const r of gw.reports.slice(seenReports)) {
-    const at = secs(r.t - t0);
-    if (r.kind === "snap") {
-      const v = r.view || {};
-      console.log(`  [화면 ${at}] ${r.id} · 걸음 ${JSON.stringify(v.steps)} ${JSON.stringify(v.states)}${v.inst ? ` · 막대 «${v.inst.t}» ${v.inst.p}` : ""}${v.fail ? ` · 실패 «${v.fail}»` : ""}${v.note ? ` · 알림 «${v.note}»` : ""}${v.paste ? " · 붙여넣기 칸" : ""}${v.retry ? " · [다시 시도]" : ""}${v.skip ? " · [설치 없이 로그인]" : ""}`);
-    } else console.log(`  [화면 ${at}] ${r.kind} ${JSON.stringify({ ...r, t: undefined, kind: undefined })}`);
+const t0 = Date.now();
+let exited = null, timedOut = false;
+//  `-r` — 개발용 일렉트론이 앱보다 먼저 시험 장치를 싣는다(main-stub.cjs 머리말). 앱이 띄우는 CLI 자식에는 물려 가지 않는다.
+const app = spawn(electronBin, ["-r", stub, join(ROOT, "desktop")], { cwd: ROOT, env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
+app.on("exit", (code, signal) => { exited = { code, signal, at: Date.now() }; });
+for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { try { appendFileSync(APP_LOG, d); } catch { /* */ } });
+try {
+  // ── 지켜보기 — 화면 보고와 앱 기록을 들어오는 대로 찍는다(CI 로그가 곧 진행 상황이다) ──
+  let seenReports = 0, seenEvents = 0;
+  const printNew = () => {
+    for (const r of gw.reports.slice(seenReports)) {
+      const at = secs(r.t - t0);
+      if (r.kind === "snap") {
+        const v = r.view || {};
+        console.log(`  [화면 ${at}] ${r.id} · 걸음 ${j(v.steps)} ${j(v.states)}${v.inst ? ` · 막대 «${v.inst.t}» ${v.inst.p}` : ""}${v.fail ? ` · 실패 «${v.fail}»` : ""}${v.note ? ` · 알림 «${v.note}»` : ""}${v.paste ? " · 붙여넣기 칸" : ""}${v.retry ? " · [다시 시도]" : ""}${v.skip ? " · [설치 없이 로그인]" : ""}`);
+      } else console.log(`  [화면 ${at}] ${r.kind} ${j({ ...r, t: undefined, kind: undefined })}`);
+    }
+    seenReports = gw.reports.length;
+    const ev = readEvents();
+    for (const e of ev.slice(seenEvents)) {
+      const at = secs(e.t - t0);
+      if (e.kind === "dialog") console.log(`  [앱 ${at}] 확인 창 «${e.message}» → ${e.buttons[e.response] ?? e.response}`);
+      else if (e.kind === "ipc" && e.result !== undefined) console.log(`  [앱 ${at}] 다리 ${e.channel.replace("lively-web:computer:", "")} ${j(e.args)} → ${j(e.result)} (${secs(e.ms)})`);
+      else if (e.kind === "ipc" && e.error) console.log(`  [앱 ${at}] 다리 ${e.channel} 오류 ${e.error}`);
+      else if (e.kind !== "ipc" && e.kind !== "ipc-start") console.log(`  [앱 ${at}] ${e.kind} ${j({ ...e, t: undefined, kind: undefined })}`);
+    }
+    seenEvents = ev.length;
+  };
+  const deadline = t0 + (SAFE ? 4 : 25) * 60_000;
+  while (Date.now() < deadline) {
+    printNew();
+    if (gw.reports.some((r) => r.kind === "done" || r.kind === "fatal")) break;
+    if (exited) { console.log(`앱이 먼저 끝났다: ${j(exited)}`); break; }
+    await sleep(1000);
   }
-  seenReports = gw.reports.length;
-  const ev = readEvents();
-  for (const e of ev.slice(seenEvents)) {
-    const at = secs(e.t - t0);
-    if (e.kind === "dialog") console.log(`  [앱 ${at}] 확인 창 «${e.message}» → ${e.buttons[e.response] ?? e.response}`);
-    else if (e.kind === "ipc" && e.result !== undefined) console.log(`  [앱 ${at}] 다리 ${e.channel.replace("lively-web:computer:", "")} ${JSON.stringify(e.args)} → ${JSON.stringify(e.result)} (${secs(e.ms)})`);
-    else if (e.kind === "ipc" && e.error) console.log(`  [앱 ${at}] 다리 ${e.channel} 오류 ${e.error}`);
-    else if (e.kind !== "ipc" && e.kind !== "ipc-start") console.log(`  [앱 ${at}] ${e.kind} ${JSON.stringify({ ...e, t: undefined, kind: undefined })}`);
-  }
-  seenEvents = ev.length;
-};
-const deadline = t0 + (SAFE ? 4 : 25) * 60_000;
-while (Date.now() < deadline) {
+  //  화면이 먼저 끝나도 앱이 받은 설치 요청이 아직 돌고 있으면 끝날 때까지 기다린다 — 설치 도중에 끄면 «안 깔렸다» 가 엉뚱한 이유로 나온다.
+  const pendingTools = () => {
+    const ev = readEvents();
+    return ev.filter((e) => e.kind === "ipc-start" && e.channel === TOOL_CH).length - ev.filter((e) => e.kind === "ipc" && e.channel === TOOL_CH).length;
+  };
+  while (!exited && Date.now() < deadline && pendingTools() > 0) { printNew(); await sleep(1000); }
   printNew();
-  if (gw.reports.some((r) => r.kind === "done" || r.kind === "fatal")) break;
-  if (exited) { console.log(`앱이 먼저 끝났다: ${JSON.stringify(exited)}`); break; }
-  await sleep(1000);
-}
-//  화면이 먼저 끝나도 앱이 받은 설치 요청이 아직 돌고 있으면 끝날 때까지 기다린다 — 설치 도중에 끄면 «안 깔렸다» 가 엉뚱한 이유로 나온다.
-const pendingTools = () => {
-  const ev = readEvents();
-  return ev.filter((e) => e.kind === "ipc-start" && e.channel === TOOL_CH).length - ev.filter((e) => e.kind === "ipc" && e.channel === TOOL_CH).length;
-};
-while (!exited && Date.now() < deadline && pendingTools() > 0) { printNew(); await sleep(1000); }
-printNew();
-const timedOut = Date.now() >= deadline;
-
-// ── 앱 끝내기 — 이 시험이 띄운 그 프로세스(와 그 자식)만 ────────────────────────
-if (!exited) {
-  if (WIN) spawnSync("taskkill", ["/pid", String(app.pid), "/T", "/F"], { stdio: "ignore" });
-  else app.kill("SIGTERM");
-  for (let i = 0; i < 20 && !exited; i++) await sleep(500);
-  if (!exited && !WIN) app.kill("SIGKILL");
+  timedOut = Date.now() >= deadline;
+} finally {
+  // ── 앱 끝내기 — 이 시험이 띄운 그 프로세스(와 그 자식)만. 위에서 무엇이 던져져도 앱을 남기지 않는다 ──
+  if (!exited) {
+    if (WIN) spawnSync("taskkill", ["/pid", String(app.pid), "/T", "/F"], { stdio: "ignore" });
+    else app.kill("SIGTERM");
+    for (let i = 0; i < 20 && !exited; i++) await sleep(500);
+    if (!exited && !WIN) app.kill("SIGKILL");
+  }
 }
 
 // ── 판정 ──────────────────────────────────────────────────────────────────────
@@ -164,10 +176,17 @@ const done = gw.reports.find((r) => r.kind === "done");
 const fatal = gw.reports.find((r) => r.kind === "fatal");
 const claudeStarts = gw.starts.filter((s) => s.harness === "claude");
 
+//  --safe 인데 앱이 이 PC 의 Claude Code 를 찾았다(묻지 않고 «이미 있음») — 설치 길을 못 봤으니 판정하지 않는다.
+if (SAFE && !installAsks.length && toolCalls[0] && toolCalls[0].result && toolCalls[0].result.ok === true && toolCalls[0].result.installed === false) {
+  console.log("\n이 PC 에 이미 Claude Code 가 있어 앱이 묻지 않고 넘어갔습니다(앱은 로그인 셸의 PATH 로 찾습니다).\n"
+    + "설치 길은 Claude Code 가 없는 PC 나 CI(desktop-e2e 워크플로)에서 보세요.");
+  await gw.close();
+  process.exit(3);
+}
+
 let failed = 0;
 const rows = [];
 const check = (id, label, ok, detail = "") => { rows.push({ id, label, ok: !!ok, detail }); if (!ok) failed++; };
-const j = (v) => JSON.stringify(v);
 
 check("R0", "앱 메인에 시험 장치(main-stub)가 실렸다", events.some((e) => e.kind === "stub-loaded"), `기록 ${events.length}줄`);
 check("R1", "앱 창이 시험 페이지를 워크스페이스로 싣고 토큰 · 도구 다리를 받았다",
@@ -175,8 +194,9 @@ check("R1", "앱 창이 시험 페이지를 워크스페이스로 싣고 토큰 
 check("R2", `설치 확인 창이 한 번 떴다 — «${INSTALL_TITLE}» · 이유 «${INSTALL_WHY}» · [설치]/[취소]`,
   installAsks.length === 1 && installAsks[0].detail.includes(INSTALL_WHY) && j(installAsks[0].buttons) === j(["설치", "취소"]),
   j(dialogs.map((d) => ({ message: d.message, buttons: d.buttons, response: d.response }))));
-check("R3", "시험이 고르지 않은 확인 창은 하나도 승인하지 않았다", dialogs.every((d) => d.response !== 0 || d.message === INSTALL_TITLE),
-  j(dialogs.filter((d) => d.response === 0).map((d) => d.message)));
+//  시험이 고른 창 밖에서는 늘 그 창의 [취소](단추 하나짜리 알림은 그 단추)로 답했다 — main-stub 이 적은 cancel 과 견준다.
+check("R3", "시험이 고르지 않은 확인 창은 하나도 승인하지 않았다", dialogs.every((d) => d.message === INSTALL_TITLE || d.response === d.cancel),
+  j(dialogs.filter((d) => d.message !== INSTALL_TITLE && d.response !== d.cancel).map((d) => ({ message: d.message, buttons: d.buttons, response: d.response, cancel: d.cancel }))));
 
 if (SAFE) {
   const s = stepOf("cancel");
@@ -189,9 +209,12 @@ if (SAFE) {
   const c1 = toolCalls[0], c2 = toolCalls[1];
   check("I1", "처음 [연결] — 다리가 {ok:true, installed:true} 로 답했다(확인 → 설치 → 실행 파일 확인)",
     c1 && c1.result && c1.result.ok === true && c1.result.installed === true, j(c1 && { result: c1.result, ms: c1.ms }));
-  // 앱이 찾은 것과 따로 — 공급사 설치기의 자리에서 찾고 진짜로 실행해 본다.
+  // 앱이 찾은 것과 따로 — 공급사 설치기의 자리에서 찾고 진짜로 실행해 본다. 윈도우의 .cmd 는 셸 없이 못 띄운다(Node 가 거부한다).
   const bin = findHarnessBin({ id: "claude", exists: existsSync, env: process.env, home: HOME });
-  const ver = bin ? spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 120_000, env: { ...inherited, CLAUDE_CONFIG_DIR: join(HOME, ".claude") } }) : null;
+  const verEnv = { ...inherited, CLAUDE_CONFIG_DIR: join(HOME, ".claude") };
+  const ver = !bin ? null
+    : WIN && /\.(cmd|bat)$/i.test(bin) ? spawnSync(`"${bin}" --version`, { shell: true, encoding: "utf8", timeout: 120_000, env: verEnv })
+      : spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 120_000, env: verEnv });
   check("I2", "Claude Code 가 이 PC 에 실제로 깔렸고 실행된다(claude --version)", !!bin && ver && ver.status === 0 && /\d+\.\d+/.test(ver.stdout || ""),
     j({ bin, status: ver && ver.status, out: ver && String(ver.stdout || ver.stderr || "").trim().slice(0, 120) }));
   check("I3", "설치가 끝난 **뒤에** Claude 서버 로그인을 시작했고 화면이 붙여넣기 걸음에 닿았다",
@@ -207,7 +230,9 @@ check("R9", "화면 오류 없음 · 제한 시간 안에 끝났다", !fatal && 
 writeFileSync(join(OUT, "requests.json"), JSON.stringify(gw.requests, null, 1));
 writeFileSync(join(OUT, "reports.json"), JSON.stringify(gw.reports, null, 1));
 writeFileSync(join(OUT, "starts.json"), JSON.stringify(gw.starts, null, 1));
-const notFound = [...new Set(gw.requests.filter((r) => r.status === 404 || r.status === 401).map((r) => `${r.from} ${r.method} ${r.path} → ${r.status}`))];
+const uniq = (rs) => [...new Set(rs.map((r) => `${r.from} ${r.method} ${r.path} → ${r.status}`))];
+const unanswered = uniq(gw.requests.filter((r) => r.status === 404 || r.status === 401));
+const faked = uniq(gw.requests.filter((r) => r.fallback));
 if (!SAFE && existsSync(LV)) {
   const listing = [];
   const walk = (d, depth) => { for (const n of readdirSync(d)) { const p = join(d, n); let st; try { st = statSync(p); } catch { continue; } listing.push(`${p.slice(LV.length)}${st.isDirectory() ? "/" : ` ${st.size}B`}`); if (st.isDirectory() && depth < 2) walk(p, depth + 1); } };
@@ -216,12 +241,14 @@ if (!SAFE && existsSync(LV)) {
 }
 const table = rows.map((r) => `[${r.ok ? "PASS" : "FAIL"}] ${r.id} ${r.label}${r.ok ? "" : `\n        ${r.detail}`}`).join("\n");
 const summary = `데스크톱 e2e (${SAFE ? "safe — 설치 취소" : "CI — 진짜 설치"}) · ${process.platform} · ${secs(Date.now() - t0)}\n${table}\n`
-  + (notFound.length ? `\n답하지 않은 요청(참고):\n  ${notFound.join("\n  ")}\n` : "")
+  + (unanswered.length ? `\n답하지 않은 요청(참고):\n  ${unanswered.join("\n  ")}\n` : "")
+  + (faked.length ? `\n흉내 없이 «됐다» 로 답한 화면 요청(참고 — 화면이 새로 묻는 것이면 fixture-gateway.mjs 에 답을 더한다):\n  ${faked.join("\n  ")}\n` : "")
   + `\n기록: ${OUT}\n`;
 writeFileSync(join(OUT, "summary.txt"), summary);
 console.log("\n" + summary);
 if (failed && existsSync(APP_LOG)) console.log("── 앱 출력(끝 60줄) ──\n" + readFileSync(APP_LOG, "utf8").split("\n").slice(-60).join("\n"));
 
 await gw.close();
-if (SAFE && !KEEP && !process.env.LIVELY_E2E_OUT) { try { rmSync(BOX, { recursive: true, force: true }); } catch { /* */ } }
+//  --safe 의 시험 폴더는 통과했을 때만 지운다 — 실패하면 기록(app-events.jsonl 등)을 남긴다.
+if (SAFE && !KEEP && !failed && !process.env.LIVELY_E2E_OUT) { try { rmSync(BOX, { recursive: true, force: true }); } catch { /* */ } }
 process.exit(failed ? 1 : 0);

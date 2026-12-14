@@ -7,19 +7,25 @@ name: desktop-e2e
 #  서버만 시험용이다(fixture-gateway.mjs) — 앱 · preload · 화면 · CLI · 공급사 설치기는 진짜다.
 #
 # ⚠ 러너의 홈에 라이블리 명령어 · Node · Claude Code 를 진짜로 깔고 노드도 켠다 — 버려지는 러너라서 한다
-#  (스크립트도 GITHUB_ACTIONS=true · LIVELY_HOST_EFFECTS=allow 가 아니면 exit 2 로 거부한다).
+#  (스크립트도 GitHub 제공 러너 · GITHUB_ACTIONS=true · LIVELY_HOST_EFFECTS=allow 가 아니면 exit 2 로 거부한다).
 on:
   pull_request:
+    # 이 시험이 실제로 싣는 것 전부 — 앱 · preload · 화면 묶음(가져오기 화면이 끌어오는 web 전체) · 스타일 · 부트스트랩을 굽는 서버 코드 ·
+    #  CLI · 키트 조립 · 시험 장치. 한 번에 맥 · 윈도우 각 1분 반 안팎이다.
     paths:
       - desktop/main/**
       - desktop/preload/**
       - desktop/package.json
-      - web/ai-login-panel.ts
-      - web/lib/app-ai-login.ts
-      - web/lib/computer-rules.ts
-      - web/v2/connect-hub.ts
+      - desktop/package-lock.json
+      - web/**
+      - public/styles/**
+      - src/web.ts
+      - src/bootstrap-asset.ts
       - kit/cli/**
-      - kit/hooks/harness-registry.mjs
+      - kit/hooks/**
+      - kit/generator/**
+      - kit/testlib/**
+      - package-lock.json
       - scripts/desktop-e2e/**
       - .github/workflows/desktop-e2e.yml
   workflow_dispatch:
@@ -39,7 +45,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
