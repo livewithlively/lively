@@ -366,4 +366,59 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   ok(n === 24, `M10 서버가 낼 수 있는 «내가 끈» 길 ${n}가지`);
 }
 
+// ── (#5999 · 2026-12-14 윤상민 «권고대로») 내가 꺼 둔 길이 있는 앱의 목록 줄 — 가져오기 칸의 말이 여기서 온다 ──
+//   N1 ★ 권하는 길이 «준비 중» 인데 내가 꺼 둔 길이 있다 → 줄은 «내가 꺼 둔 길» + [다시 켜기](종전: «라이블리가 준비하고 있어요» 로 돌아갔다)
+//   N2 ★ 권하는 길로 이어져 있거나 지금 연결할 수 있으면 종전 그대로(그 길이 먼저다) — 모으는 중 · 연결됨 · 범위만 · 수집은 관리자가 · 연결 전 · 앱 등록 · 다시 로그인
+//   N3 권하는 길이 없거나 · 관리자가 앱을 먼저 등록해야 하거나 · 다른 길이 관리자 설정으로 꺼졌어도 → «내가 꺼 둔 길»
+//   N4 관리자가 끈 길 · 못 읽은 길만 있으면 종전 그대로(내가 끈 것이 아니다) · 못 읽은 앱은 «못 읽음»
+//   N5 앞의 막힌 길 줄 — «내가 꺼 두었어요» 를 두 번 말하지 않는다 · 다른 막힌 길의 말은 남는다
+//   N6 묶음 — 내가 꺼 둔 앱은 «연결됨» 도 «바로 연결» 도 아니다(soon)
+//   N7 ★ 서버(AI_ROUTE_COLLECTS)와 화면(routeCollects)의 «모으는 길» 잣대가 같다
+{
+  const AI = (state, o = {}) => ({ kind: "ai", state, ai_app: "gmail", ...o });
+  const GPT = (state, o = {}) => ({ kind: "ai", provider: "chatgpt", state, ai_app: "gmail", ...o });
+  const MINE = AI("off", { off_reason: "member" });
+  const OFF = ["내가 꺼 둔 길이에요 — 다시 켜면 이어서 모아요", "다시 켜기", "soon"];
+  const row = (o) => V.rowView(app({ app: "google", label: "구글", ...o }));
+  const face = (o) => { const v = row(o); return [v.word, v.button, v.bucket]; };
+  // N1
+  eq(face({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, MINE, GPT("connect")], recommended: 0 }), OFF, "★ N1 구글 — 앱 길은 준비 중 · Claude 길은 내가 끔");
+  eq(face({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, MINE], recommended: 0 }), OFF, "★ N1 ChatGPT 길이 없는 워크스페이스");
+  eq(face({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, AI("connect"), GPT("off", { off_reason: "member" })], recommended: 1 })[2], "off", "N1 대조 — ChatGPT 길만 끄고 Claude 길은 연결할 수 있으면 종전 그대로");
+  // N2
+  for (const [first, word] of [
+    [{ kind: "app", state: "collecting" }, "라이블리 앱으로 모으는 중"],
+    [{ kind: "app", state: "set_scope" }, "연결됨 — 무엇을 모을지만 정하면 돼요"],
+    [{ kind: "app", state: "connect" }, "아직 연결 전 — 계정으로 한 번 허용하면 돼요"],
+    [{ kind: "app", state: "register" }, "라이블리 앱 등록부터 해요"],
+    [{ kind: "app", state: "reconnect" }, "라이블리 앱 — 다시 로그인이 필요해요"],
+    [{ kind: "app", state: "ask_admin" }, "연결됨 — 수집은 관리자가 켜요"],
+    [{ kind: "token", state: "ask_admin" }, "연결됨 — 수집은 관리자가 켜요"],
+    [{ kind: "token", state: "connect" }, "아직 연결 전 — 개인 토큰으로 연결해요"],
+  ]) eq(row({ app_ready: true, routes: [first, MINE], recommended: 0 }).word, word, `★ N2 권하는 길이 먼저다 — ${first.kind}/${first.state}`);
+  eq(row({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, AI("connected"), GPT("off", { off_reason: "member" })], recommended: 1 }).word, "Claude 커넥터로 연결됨", "N2 Claude 로 이어져 있으면 ChatGPT 길을 꺼도 «연결됨»");
+  // N3
+  eq(face({ app_ready: false, routes: [MINE], recommended: null }), OFF, "N3 권하는 길이 없다(종전: «연결할 길이 없어요»)");
+  eq(face({ app_ready: false, routes: [{ kind: "app", state: "ask_admin" }, MINE], recommended: 0 }), OFF, "N3 관리자가 앱을 먼저 등록해야 한다(이어진 것이 아니다)");
+  eq(face({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, AI("off", { off_reason: "blocked" }), GPT("off", { off_reason: "member" })], recommended: 0 }), ["내가 꺼 둔 길이에요", "다시 켜기", "soon"],
+    "★ N3 Claude 길은 관리자가 · ChatGPT 길은 내가 끔 — 아직 모으지 못하는 길만 껐으면 «이어서 모아요» 라고 말하지 않는다");
+  eq(face({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, MINE, GPT("off", { off_reason: "member" })], recommended: 0 }), OFF, "N3 둘 다 껐으면 모으는 길(Claude)의 말");
+  // N4
+  eq(row({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, AI("off", { off_reason: "blocked" })], recommended: 0 }).word, "라이블리가 준비하고 있어요", "★ N4 관리자가 끈 길만 있으면 종전 그대로");
+  eq(row({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, AI("off", { off_reason: "unknown" })], recommended: 0 }).word, "라이블리가 준비하고 있어요", "N4 못 읽은 길만 있으면 종전 그대로");
+  eq(row({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, AI("off")], recommended: 0 }).button, null, "N4 까닭 없는 꺼짐 — 다시 켜기를 내밀지 않는다");
+  eq(row({ error: "x", routes: [{ kind: "app", state: "preparing" }, MINE], recommended: 0 }).bucket, "err", "N4 못 읽은 앱");
+  eq(row({ routes: null, recommended: 0 }).bucket, "err", "N4 길이 없는 응답");
+  // N5
+  eq(row({ app_ready: false, routes: [MINE, { kind: "app", state: "preparing" }], recommended: 1, blocked_before: [0] }).blockedNote, null, "★ N5 «내가 꺼 두었어요» 를 두 번 말하지 않는다");
+  eq(row({ app_ready: false, routes: [{ kind: "app", state: "preparing" }, MINE, AI("off", { off_reason: "blocked" })], recommended: 2, blocked_before: [0, 1] }).blockedNote, "라이블리 앱은 라이블리가 준비하고 있어요", "N5 다른 막힌 길의 말은 남는다");
+  // N7 ★ 서버와 화면의 «모으는 길» 잣대가 같다 — 어긋나면 서버의 경고(다시 켠 호출)와 화면의 말이 갈린다
+  {
+    const off = await import(join(root, "dist/org/connect-ai-off.js"));
+    eq([off.AI_ROUTE_COLLECTS.claude, off.AI_ROUTE_COLLECTS.chatgpt], [V.routeCollects({ kind: "ai" }), V.routeCollects({ kind: "ai", provider: "chatgpt" })], "★ N7 AI_ROUTE_COLLECTS(서버) = routeCollects(화면)");
+  }
+  // N6
+  eq(V.rowSummary([app({ app: "google", app_ready: false, routes: [{ kind: "app", state: "preparing" }, MINE], recommended: 0 })]).soon, 1, "N6 묶음은 soon");
+}
+
 console.log(`connect-routes-view.test: ${pass} ok`);

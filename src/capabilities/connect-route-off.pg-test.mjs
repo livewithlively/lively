@@ -21,6 +21,7 @@
 //   R12 «내 계정으로 직접 사용»(tools_off)과 한 줄에 함께 산다 — 서로 덮지 않는다
 //   R13 ChatGPT 길 — 스위치가 켜진 곳에서 따로 끈다(Claude 길은 그대로) · 꺼진 곳에서는 그 길이 없다(404)
 //   R14 문 — 모르는 앱 · ai 길이 없는 앱 404
+//   R15 ★ 다시 켠 호출만 경고(warning)를 받는다 — 끄는 호출 · 이미 켜져 있던 길을 켜는 호출에는 없다
 for (const k of ["LIVELY_TENANT_HEADER_SECRET", "GOOGLE_OAUTH_RELAY_URL", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "SLACK_OAUTH_RELAY_URL", "NOTION_OAUTH_RELAY_URL"]) delete process.env[k];
 
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
@@ -247,6 +248,23 @@ try {
   chk("R13 둘 다 끄면 칸에 둘 다", JSON.stringify([...((await prefRow(A, "google"))?.ai_off ?? [])].sort()) === '["chatgpt","claude"]', JSON.stringify(await prefRow(A, "google")));
   await setRoute(A, { app: "google", provider: "chatgpt", enabled: true });
   chk("R13 한쪽만 다시 켜면 다른 쪽은 꺼진 채다", JSON.stringify((await prefRow(A, "google"))?.ai_off) === '["claude"]' && (await read(A)).ai("google")?.off_reason === "member");
+  await setSwitch(null);
+
+  // ── R15 다시 켠 호출만 경고를 받는다(#5999 · 윤상민 «AI 도 켤 수 있게. 단 AI 에게 경고 응답을 줘서 …») ──
+  await setRoute(A, { app: "google", enabled: true });   // 깨끗한 바탕(켜짐)
+  const offNow = await setRoute(A, { app: "google", enabled: false });
+  const onAgain = await setRoute(A, { app: "google", enabled: true });
+  const onTwice = await setRoute(A, { app: "google", enabled: true });
+  chk("R15 끄는 호출에는 경고가 없다", offNow.changed === true && !("warning" in offNow), JSON.stringify(offNow));
+  chk("R15 ★ 꺼 둔 길을 다시 켠 호출은 경고를 받는다 — 사람이 직접 껐던 길임 · 알리라는 지시",
+    onAgain.changed === true && /직접 꺼 두었던 길/.test(onAgain.warning ?? "") && /반드시 알려라/.test(onAgain.warning ?? "") && /구글\(Gmail\)의 Claude 계정 연결을 다시 켰어요/.test(onAgain.warning ?? ""), JSON.stringify(onAgain));
+  chk("R15 이미 켜져 있던 길을 켜는 호출에는 경고가 없다(바뀐 것이 없다)", onTwice.changed === false && !("warning" in onTwice), JSON.stringify(onTwice));
+  chk("R15 켠 뒤 그 길은 다시 «연결됨» 이다", (await read(A)).ai("google")?.state === "connected");
+  //  ChatGPT 길 — 아직 모으지 못하는 길이라 경고가 «수집이 시작되지 않는다» 고 말한다(«다시 모은다» 는 거짓이다).
+  await setSwitch(true);
+  await setRoute(A, { app: "google", provider: "chatgpt", enabled: false });
+  const gptOn = await setRoute(A, { app: "google", provider: "chatgpt", enabled: true });
+  chk("R15 ★ ChatGPT 길을 다시 켠 경고는 «수집이 시작되지 않는다» 고 말한다", gptOn.changed === true && /지금은 수집이 시작되지 않아요/.test(gptOn.warning ?? "") && !/다시 모(은다|아요)/.test(gptOn.warning ?? ""), JSON.stringify(gptOn));
   await setSwitch(null);
 
   // ── R14 문 ──

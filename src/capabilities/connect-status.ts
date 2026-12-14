@@ -27,7 +27,7 @@ import { z } from "zod";
 import { decideRoutes, isMemberTokenRoute, type AppRouteFacts, type ConnectRoute, type MemberOff, type MemberTokenRoute } from "../org/connect-routes.js";
 import { connectRoutePrefs, setConnectRoutePref } from "../org/store/connect-route-pref.js";
 import { TOGGLE_APPS, memberAiOffByApp, memberToolsOffApps, setMemberAiRoute, setMemberTools } from "../org/store/connect-pref.js";
-import { AI_ROUTE_APPS, aiRouteAppOf } from "../org/connect-ai-off.js";
+import { AI_ROUTE_APPS, AI_ROUTE_COLLECTS, aiRouteAppOf } from "../org/connect-ai-off.js";
 import { registrationView, type RegistrationView } from "../org/connect-registration.js";
 import { registrationEditable } from "../org/connect-unregister.js";
 import { chatgptCollectEnabled, memberAiConnectorsPolicy, listMemberAiConnectors, type AiConnectorStatus } from "../org/store/member-ai-connectors.js";
@@ -368,7 +368,7 @@ const orgConnectStatus: Capability = {
     "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 오고, 늘 맨 뒤이며 권하는 길이 되지 않는다. " +
     "이 길은 연결까지만 된다(ChatGPT 로 모으기는 준비 중 — collecting 이 되지 않는다) · needs=chatgpt_login 이면 ChatGPT 로그인부터 · ai_connect_url = ChatGPT 웹에서 그 앱을 붙이는 화면 주소(있을 때만) / " +
     "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다)·" +
-    "member(이 사람이 가져오기에서 이 길을 꺼 두었다 — 그 사람의 AI 계정으로 이 앱을 모으지 않는다. 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 me_connect_route_set) / " +
+    "member(이 사람이 가져오기에서 이 길을 꺼 두었다 — 그 사람의 AI 계정으로 이 앱을 모으지 않는다. 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 me_connect_route_set — 켜면 응답의 warning 대로 다시 켰다고 알린다) / " +
     "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다)) · " +
     "stalled_collectors[]{id·label·note}(멈춘 수집기와 그 이유 — 원인을 고친 뒤 org_collector_upsert {id, enabled:true} 로 다시 켠다) · " +
     "recommended(권하는 길의 자리) · blocked_before(그 앞의 막힌 길) · registration(앱 등록 안내 — 라이블리 앱 길이 register·ask_admin 일 때만) · " +
@@ -519,6 +519,28 @@ const meRouteSetInput = {
 };
 type MeRouteSetInput = z.infer<z.ZodObject<typeof meRouteSetInput>>;
 
+/**
+ * (순수) 사람이 꺼 둔 `ai` 길을 다시 켰을 때 도구가 돌려주는 경고 — AI 가 읽고 사람에게 알리게 하는 글이다.
+ *  싣는 것: 사람이 직접 껐던 길임 · 무엇이 바뀌었나 · 사람에게 할 말 · 되돌리는 길(가져오기에서 다시 끈다).
+ *  ⚠ 사실만 말한다(격리 리뷰 2026-12-15) — AI 는 이 글을 사람에게 그대로 전한다.
+ *   · 모으는 것의 이름: 구글의 `ai` 길은 지메일만 모은다 → «구글(Gmail)». 앱과 모으는 것이 같으면 앱 이름만.
+ *   · 모으는 길(AI_ROUTE_COLLECTS)이어도 «다시 모은다» 고 단정하지 않는다 — 켠 뒤의 길은 연결 전 · 다시 로그인일 수도 있다.
+ *   · 아직 모으지 못하는 길(ChatGPT)은 «수집이 시작되지 않는다» 고 말한다(화면 · chatgpt 스킬의 말과 같다).
+ * @param connector 그 길이 모으는 것의 이름(커넥터 이름 표) — 앱 이름과 같은 것이면 null.
+ */
+export function memberRouteReenabledWarning(label: string, provider: "claude" | "chatgpt", connector: string | null = null): string {
+  const ai = provider === "chatgpt" ? "ChatGPT" : "Claude";
+  const what = connector ? `${label}(${connector})` : label;
+  const head = `이 길은 이 사람이 가져오기에서 직접 꺼 두었던 길이다. 방금 다시 켜졌다`;
+  const tell = `이 사실을 사람에게 반드시 알려라(알리지 않고 다음 일로 넘어가지 않는다)`;
+  const undo = `원하지 않으시면 가져오기에서 다시 끌 수 있어요.`;
+  return AI_ROUTE_COLLECTS[provider]
+    ? `${head} — 이 사람의 ${ai} 계정에 ${what} 연결이 살아 있으면 그 계정으로 다시 모은다(연결 전 · 다시 로그인이 필요한 상태면 그것부터다 — org_connect_status 로 본다). ` +
+      `${tell}: «꺼 두셨던 ${what}의 ${ai} 계정 연결을 다시 켰어요. ${ai} 에 연결돼 있으면 그 계정으로 다시 모아요. ${undo}»`
+    : `${head} — 다만 ${ai} 계정으로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않는다(연결만 해 둘 수 있다). ` +
+      `${tell}: «꺼 두셨던 ${what}의 ${ai} 계정 연결을 다시 켰어요. ${ai} 로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않아요. ${undo}»`;
+}
+
 const meConnectRouteSet: Capability = {
   name: "me_connect_route_set", title: "이 앱을 내 AI 계정으로 모을지(나)",
   description:
@@ -528,7 +550,8 @@ const meConnectRouteSet: Capability = {
     "AI 계정 안의 연결 자체(Claude 의 커넥터 · ChatGPT 의 앱)는 끊지 않는다 — 그것은 그 AI 의 설정에서 한다. " +
     "다른 구성원 · 워크스페이스 설정은 그대로다(워크스페이스 전체를 끄는 것은 관리자의 member_ai_connectors_policy_set). " +
     "지금 값은 org_connect_status 의 그 ai 길 — 꺼 두었으면 state=off · off_reason=member. 그 앱에 그 AI 계정의 길이 없으면 404. " +
-    "★ 사람이 꺼 둔 길을 AI 가 스스로 켜지 않는다 — 사람이 켜 달라고 했을 때만 enabled:true 로 부른다. " +
+    "★ 사람이 꺼 둔 길을 다시 켜면(enabled:true 인데 changed:true) 응답에 warning 이 실려 온다 — AI 가 불렀으면 그 말대로 사람에게 «꺼 두셨던 길을 다시 켰다» 고 **반드시** 알린다(알리지 않고 넘어가지 않는다). " +
+    "AI 도 켤 수 있다 — 사람이 켜 달라고 했을 때 켠다(스스로 켜지 않는다). " +
     "REST 등가: POST /api/ui/me/connect/route {app, provider?, enabled}.",
   scope: null, input: meRouteSetInput, mutates: true,
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/me/connect/route"], parse: (req) => req.body ?? {} }] },
@@ -545,7 +568,12 @@ const meConnectRouteSet: Capability = {
     //  ChatGPT 길은 출시 스위치가 켜진 워크스페이스에만 있다 — 꺼진 곳에서는 그 길이 «없는 것» 이다(org_connect_status 와 같은 답).
     if (provider === "chatgpt" && !(await chatgptCollectEnabled())) throw new HttpError(404, `이 워크스페이스에는 ${spec.label}을(를) ChatGPT 계정으로 잇는 길이 없습니다`);
     const changed = await setMemberAiRoute(user.userId, app, provider, input.enabled);
-    return { ok: true, app, provider, enabled: input.enabled, changed };
+    //  (#5999 · 2026-12-14 윤상민 «AI 도 켤 수 있게. 단 AI 에게 경고 응답을 줘서 유저에게 해당 사실을 알리게 유도해»)
+    //   꺼 둔 길을 다시 켠 호출에는 경고를 싣는다. 부른 쪽이 사람 화면인지 AI 인지 가르지 않는다 — 화면은 이 칸을 읽지 않고(제 말로 알린다),
+    //   AI 는 어느 문(MCP · REST)으로 부르든 받는다. 이미 켜져 있던 길(changed:false)과 끄는 호출에는 싣지 않는다.
+    const unitApp = aiRouteAppOf(app, provider) ?? app;
+    const warning = input.enabled && changed ? memberRouteReenabledWarning(spec.label, provider, unitApp === app ? null : connectorOfApp(unitApp)) : null;
+    return { ok: true, app, provider, enabled: input.enabled, changed, ...(warning ? { warning } : {}) };
   },
 };
 
