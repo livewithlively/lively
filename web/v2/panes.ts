@@ -1894,7 +1894,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   }
 
   function addBtn(zone: Zone): HTMLElement {
-    const b = el('button', { class: 'pn-tab-add', type: 'button', title: '곁칸에 앱을 더합니다', 'aria-label': '앱 추가' }, pnIcon('plus', 'pn-i sm')) as HTMLElement;
+    const b = el('button', { class: 'pn-tab-add', type: 'button', title: '사이드바에 앱을 더합니다', 'aria-label': '앱 추가' }, pnIcon('plus', 'pn-i sm')) as HTMLElement;
     b.onclick = () => openPicker(b, zone);
     return b;
   }
