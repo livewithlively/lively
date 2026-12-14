@@ -4,6 +4,7 @@
 //  클래식 모듈을 **복제하지 않는다** — 대화·세션 목록·프로젝트 상세는 이미 있는 것을 가져다 붙인다.
 import { el, personName, spin12, state, sv, toast } from '../core.js';
 import { composerAttach } from './compose-attach.js';
+import { welcomeResumeRow } from './welcome-card.js';
 import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다(앱 웹뷰가 키보드를 올려 머리줄을 가린다)
 import { projMatches } from '../lib/proj-match.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
@@ -111,27 +112,6 @@ export function sessDisplayName(s: Sess, projectName: string): string {
 //     설계가 그만큼 무력해졌다.
 //  · Enter → 세션 생성 → 세션 대화 화면. 리브 대화는 홈에 두지 않는다(#/liv 가 그 자리).
 //  · '지금 도는 세션'은 **답 기다리는 것 먼저**, 세션 이름과 프로젝트가 같으면 한 번만 쓴다(같은 말 두 줄 금지).
-
-/**
- * 홈의 «처음 설정 이어서 하기» 한 줄(#2171).
- *
- * 왜 홈에 있나: 자동 진입을 «평생 한 번»으로 줄이면(first-run.ts) 중간에 나간 사람은 두 번 다시 그 화면을
- *  못 만난다 — 그러면 안 끌려가는 대신 **길을 잃는다**. 그래서 자동으로 끌고 가는 것과 스스로 찾아가는
- *  길을 분리한다: 끌고 가는 건 한 번, 길은 끝낼 때까지 여기 남는다.
- *
- * `?resume=1` 을 붙이는 이유는 main.ts 부팅부에 있다 — 주소에 남은 `#/welcome` 은 딥링크로 인정하지
- *  않는데(자기가 자기를 되살리는 고리였다), **사람이 스스로 누른 것**은 그 차단을 통과해야 한다.
- */
-function welcomeResumeRow(): HTMLElement | null {
-  if (!state.me || (state.me as { welcome_pending?: boolean }).welcome_pending !== true) return null;
-  return el('a', { class: 'v2-home-resume', href: '#/welcome?resume=1' },
-    el('span', { class: 'v2-home-resume-l', text: 'L' }),
-    el('span', { class: 'v2-home-resume-t' },
-      el('b', { text: '처음 설정을 이어서 하시겠어요?' }),
-      //  (#4970) 처음 설정은 인사 → 이름 → AI 연결 → «외부 앱을 연결하시겠어요?» 넷이다 — 리브가 자료를 읽는 단계는 없어졌다.
-      el('span', { text: '이름을 정하고, 쓰실 AI를 연결하고, 외부 앱 연결 여부를 고르면 끝나요.' })),
-    el('span', { class: 'v2-home-resume-go', text: '이어서 하기' }));
-}
 
 /**
  * 홈(=[새 작업]) 화면.

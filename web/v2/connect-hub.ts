@@ -34,7 +34,7 @@ import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from
 import { desktopDownloader, openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';
 import { mountAiList, visibleAiRows, type AiAccountRow } from './onboarding-ai.js';
 import { AI_LOGIN_PHASE, type AiLoginPhaseDetail } from '../ai-login-panel.js';
-import { clearWelcomeDeferred, markWelcomeSeen, OB_COPY, OB_DONE_KEY, onboardingDone } from './onboarding.js';
+import { clearWelcomeDeferred, markWelcomeSeen, OB_DONE_KEY, onboardingDone } from './welcome-state.js';
 import { startSetupWatch } from './setup-watch.js';
 import { hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange } from './hub-upload.js';
 import { upDirSupported, upDropZone, upFromInput, type UpItem } from '../projects/files-upload.js';
@@ -247,6 +247,7 @@ export const HUB_COPY = {
   qbar: '가져오는 중', qNext: '다음',
   needAi: 'AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 합니다.',
   openFail: '가져오기를 시작하지 못했어요',
+  aiNone: '이 서버에는 아직 연결할 수 있는 AI가 없어요. 컴퓨터에 설치해 쓰시는 AI 프로그램(Cursor·Claude Code 등)으로 하시면 됩니다.',
   //  처음 설정 띠
   wNew: '처음 오셨군요', wNewS: '위에서부터 차례로 하면 됩니다. 나중에 다시 와도 이 화면 그대로예요.',
   wBusy: '처음 오셨군요', wBusyS: '설치 · 올리기 · 고르기를 한꺼번에 해 두세요. 전부 뒤에서 이어집니다.',
@@ -321,6 +322,16 @@ async function loadAll(): Promise<Loaded> {
       repos, dbs, canDb: hasScope('admin'),
     }),
   };
+}
+
+/** 홈의 «이어서 하기» 카드가 보이는 세 걸음 — 처음 설정 띠와 같은 셈(welcomeFace). 못 읽었으면 null. */
+export async function welcomeSteps(): Promise<Array<'done' | 'cur' | ''> | null> {
+  try {
+    const [l, w] = await Promise.all([loadAll(), api('/api/ui/me/welcome') as Promise<{ progress?: unknown } | null>]);
+    const n = hubCounts(l.groups);
+    const files = Math.max(readGateUpload(readPrior(w?.progress)?.state).uploaded, hubUploadNow().uploaded);
+    return welcomeFace({ ai: n.ai, files, apps: n.apps + n.data, team: false }).checks;
+  } catch (_) { return null; }
 }
 
 /** 처음 설정을 아직 안 끝낸 사람인가 — 처음 설정 주소로 왔거나, 서버가 «처음 설정이 남았다» 고 하고 이 기기에서 끝낸 적이 없다. */
@@ -805,7 +816,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const ensureAi = (): void => {
     if (aiList || gone) return;
     aiList = mountAiList(aiHost, {
-      esc, noneText: OB_COPY.aiNone,
+      esc, noneText: HUB_COPY.aiNone,
       alive: () => !gone && aiHost.isConnected,
       onRows: () => { decorateAi(); void reloadTiles(); },
       onEmpty: () => { /* 줄이 없다는 말은 목록이 스스로 한다 */ },
@@ -1813,7 +1824,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const up = laterUpload(hubUploadNow(), readGateUpload(readPrior(w?.progress)?.state));
       await api('/api/ui/me/welcome', { method: 'POST', body: JSON.stringify(hubFinishBody(up)) });
       try { localStorage.setItem(OB_DONE_KEY, '1'); } catch (_) { /* 사파리 프라이빗 */ }
-      try { if (state.me) { (state.me as { welcome_pending?: boolean }).welcome_pending = false; (state.me as { first_run?: boolean }).first_run = false; } } catch (_) { /* 비치명 */ }
+      try { if (state.me) { (state.me as { welcome_pending?: boolean }).welcome_pending = false; (state.me as { first_run?: boolean }).first_run = false; (state.me as { welcome_done?: boolean }).welcome_done = true; } } catch (_) { /* 비치명 */ }
       if (up.uploaded) startSetupWatch();
       firstRun = false;
       opts.onFirstRun?.();

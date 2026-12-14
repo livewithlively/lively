@@ -465,17 +465,32 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
     #1883 부터 그랬고, 카드와 사이드바 테두리 사이에 흰 세로 띠로 보였다(#3778). 계약 테스트 ⑥이 그 재발을 막는다. */
 .v2-app-list:hover { scrollbar-color: var(--muted-3-line) transparent; }
 /*  홈 — 시키는 칸 아래 최근에 연 앱 한 줄(#1954). 전체는 [모든 앱]이 런치패드로 연다. */
-/* 처음 설정 이어서 하기(#2171) — 시키는 칸 바로 아래 한 줄. 배너가 아니라 «있는지 없는지» 정도의 존재감:
-   홈의 첫 문장은 «무엇을 할까요?» 이고, 이 줄은 그 다음이어야 한다(끌고 가지 않기로 한 것의 짝). */
-.v2-home-resume { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 11px 13px; border: 1px solid var(--line);
-  border-radius: 12px; background: var(--bg-tint); text-decoration: none; color: inherit; }
-.v2-home-resume:hover { border-color: var(--blue); }
-.v2-home-resume-l { flex: 0 0 22px; width: 22px; height: 22px; border-radius: 7px; background: var(--blue); color: #fff;
-  display: grid; place-items: center; font-size: 11px; font-weight: 700; }
-.v2-home-resume-t { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.v2-home-resume-t b { font-size: 13px; font-weight: 650; }
-.v2-home-resume-t span { font-size: 12px; color: var(--muted); }
-.v2-home-resume-go { margin-left: auto; flex: 0 0 auto; font-size: 12.5px; font-weight: 650; color: var(--blue); }
+/* 처음 설정 이어서 하기(#2171·#6207) — 시키는 칸 아래 카드 하나. 홈의 첫 문장은 «무엇을 할까요?» 이므로 면은 조용하게 두고,
+   남은 일은 [가져오기] 처음 설정 띠와 같은 세 걸음으로 보인다. 표는 라이블리 점(앱 아이콘과 같은 형태). */
+.v2-home-resume { display: flex; align-items: center; gap: 14px; margin-top: 14px; padding: 14px 14px 14px 18px; border: 1px solid var(--line);
+  border-radius: 16px; background: var(--surface); text-decoration: none; color: inherit; text-align: left; }
+.v2-home-resume:hover { border-color: var(--muted-3-line); }
+.v2-home-resume:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.v2-resume-mark { flex: none; width: 10px; height: 10px; margin: 0 4px; border-radius: 50%; background: var(--mint);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--mint) 26%, transparent), 0 0 0 8px color-mix(in srgb, var(--mint) 10%, transparent); }
+.v2-resume-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.v2-resume-t { font-size: 14px; font-weight: 700; color: var(--ink); word-break: keep-all; }
+.v2-resume-steps { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.v2-resume-step { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.v2-resume-step i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--bg-tint);
+  font-style: normal; font-size: 11px; font-weight: 700; }
+.v2-resume-step svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.v2-resume-step em { font-style: normal; font-size: 11.5px; color: var(--muted-2); }
+.v2-resume-step[data-state="cur"] { color: var(--ink); font-weight: 600; }
+.v2-resume-step[data-state="cur"] i { background: var(--blue-fill); color: #fff; }
+.v2-resume-step[data-state="done"] i { background: var(--mint-fill); color: #fff; }
+.v2-resume-go { flex: none; padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: 12.5px; font-weight: 650; color: var(--ink); }
+.v2-home-resume:hover .v2-resume-go { background: var(--bg-tint); }
+@media (max-width: 560px) {
+  .v2-home-resume { flex-wrap: wrap; row-gap: 12px; }
+  .v2-resume-body { flex-basis: calc(100% - 44px); }
+  .v2-resume-go { flex: 1 1 100%; text-align: center; padding: 10px 12px; }
+}
 
 .v2-home-apps { margin-top: 26px; }
 .v2-home-apps-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }

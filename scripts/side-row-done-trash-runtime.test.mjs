@@ -180,7 +180,7 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
     { const e = rowEl('sess:box-pin'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); const s = getComputedStyle(x); return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), d: s.display, v: s.visibility }; };
       const idle = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), project: g('.v2-app-inst-pj') };
       e.classList.add('h'); const hover = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), more: g('.v2-app-inst-more'), title: g('.v2-app-inst-title'), project: g('.v2-app-inst-pj') }; e.classList.remove('h');
-      R.geo.pinned = { idle, hover, actions: Array.from(e.querySelectorAll('.v2-app-inst-menu button')).map((b) => b.textContent) }; }
+      R.geo.pinned = { icons: Array.from(e.querySelectorAll('.v2-app-inst-menu button')).map((b) => b.querySelectorAll('svg').length), idle, hover, actions: Array.from(e.querySelectorAll('.v2-app-inst-menu button')).map((b) => b.textContent) }; }
     { const e = rowEl('sess:box-pin-locked'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), v: getComputedStyle(x).visibility }; };
       const idle = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st') };
       e.classList.add('h'); const hover = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st') }; e.classList.remove('h');
@@ -296,12 +296,12 @@ check(R.c1.trashIdle === "none" && R.c1.doneIdle === "none" && R.c1.trashOn === 
   const on = R.geoOn;
   check(!!on && on.idle.done.d !== "none" && on.idle.trash.d === "none" && on.idle.done.l === on.hover.done.l && on.idle.title.r <= on.idle.done.l,
     "C6 ✓ 는 손을 얹든 말든 같은 자리 · 켜진 줄의 제목이 ✓ 밑으로 안 들어간다", j(on));
-  check(pn.idle.pin.l === pn.hover.pin.l && pn.idle.pin.r === pn.hover.pin.r
+  check(pn.idle.pin.l === pn.hover.more.l && pn.idle.pin.r === pn.hover.more.r && pn.hover.pin.l === pn.idle.dot.l - 8
     && pn.idle.dot.v === 'visible' && pn.hover.dot.v === 'hidden' && pn.hover.more.d !== 'none'
     && pn.hover.title.r <= pn.hover.pin.l && pn.hover.project.r <= pn.hover.pin.l
     && pn.hover.pin.r <= pn.hover.more.l && pn.idle.project.d !== 'none'
-    && j(pn.actions) === j(['완료', '휴지통으로']),
-    "C4 고정 줄 — 프로젝트명 유지 · 핀 고정 · 점 자리에 더보기 · 완료/휴지통 메뉴", j(pn));
+    && j(pn.actions) === j(['완료', '휴지통으로']) && pn.icons.every((n) => n === 1),
+    "C4 고정 줄 — 프로젝트명 유지 · 평소 도트·핀 · 호버 시 핀·더보기 · 완료/휴지통 아이콘", j(pn));
   const noAction = R.geo.pinnedNoAction;
   check(noAction.idle.pin.l === pn.idle.pin.l && noAction.idle.dot.l === pn.idle.dot.l
     && noAction.hover.pin.l === noAction.idle.pin.l && noAction.hover.dot.v === 'visible' && noAction.menu === 0,

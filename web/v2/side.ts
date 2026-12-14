@@ -660,10 +660,12 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
       } },
       el('summary', { 'aria-label': `「${inst.title}」 더 보기`, title: '더 보기', text: '⋯' }),
       el('div', { class: 'v2-app-inst-menu' },
-        acts ? el('button', { type: 'button', text: '완료',
-          onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); doDone(acts); } }) : null,
-        acts ? el('button', { class: 'danger', type: 'button', text: '휴지통으로',
-          onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); void doTrash(acts); } })
+        acts ? el('button', { type: 'button',
+          onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); doDone(acts); } },
+          sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.check })), el('span', { text: '완료' })) : null,
+        acts ? el('button', { class: 'danger', type: 'button',
+          onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); void doTrash(acts); } },
+          sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.trash })), el('span', { text: '휴지통으로' }))
           : el('button', { class: act?.kind === 'trash' ? 'danger' : '', type: 'button',
               text: act ? act.label : '목록에서 치우기',
               onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); if (act) act.run(); else hooks.onCloseInstance?.(inst.id); } }))) : null,

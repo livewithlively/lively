@@ -6515,7 +6515,7 @@
   "rest": [
    "POST /api/ui/browser/tabs"
   ],
-  "input_hash": "700bf471b73c3eca"
+  "input_hash": "116bb3d8cf795ea3"
  },
  {
   "name": "browser_navigate",
@@ -6525,7 +6525,7 @@
   "rest": [
    "POST /api/ui/browser/navigate"
   ],
-  "input_hash": "a2420e2a002207c4"
+  "input_hash": "9654a6c6ac29ade6"
  },
  {
   "name": "browser_screenshot",
@@ -6535,7 +6535,7 @@
   "rest": [
    "POST /api/ui/browser/screenshot"
   ],
-  "input_hash": "622d849060a3a5e9"
+  "input_hash": "db3ef36f8334369d"
  },
  {
   "name": "browser_act",
@@ -6545,7 +6545,7 @@
   "rest": [
    "POST /api/ui/browser/act"
   ],
-  "input_hash": "14b476513ae9b356"
+  "input_hash": "cc4ade8bb609d92d"
  },
  {
   "name": "browser_read",
@@ -6555,7 +6555,7 @@
   "rest": [
    "POST /api/ui/browser/read"
   ],
-  "input_hash": "15f847d84f75c57b"
+  "input_hash": "e4992a139731b55a"
  },
  {
   "name": "browser_fill",
@@ -6565,7 +6565,7 @@
   "rest": [
    "POST /api/ui/browser/fill"
   ],
-  "input_hash": "1b7b746fdb2faf82"
+  "input_hash": "24c48f212d4b681c"
  },
  {
   "name": "browser_upload",
@@ -6575,7 +6575,7 @@
   "rest": [
    "POST /api/ui/browser/upload"
   ],
-  "input_hash": "00770c18219417bc"
+  "input_hash": "7ef9da0111c2946c"
  },
  {
   "name": "browser_text",
@@ -6585,7 +6585,7 @@
   "rest": [
    "POST /api/ui/browser/text"
   ],
-  "input_hash": "02b80680d9c5a09c"
+  "input_hash": "6b89ba56d72e9f45"
  },
  {
   "name": "browser_eval",
@@ -6595,7 +6595,7 @@
   "rest": [
    "POST /api/ui/browser/eval"
   ],
-  "input_hash": "15e7be99c573e73b"
+  "input_hash": "5a98d355ee2a2a1b"
  },
  {
   "name": "browser_console",
@@ -6605,7 +6605,7 @@
   "rest": [
    "POST /api/ui/browser/console"
   ],
-  "input_hash": "4d0e5231742bb31e"
+  "input_hash": "be2ca8de0dc832a9"
  },
  {
   "name": "browser_dialog",
@@ -6615,7 +6615,7 @@
   "rest": [
    "POST /api/ui/browser/dialog"
   ],
-  "input_hash": "94da0d3a9a304598"
+  "input_hash": "fb50f2f3be2738eb"
  },
  {
   "name": "browser_handoff",
@@ -6625,7 +6625,7 @@
   "rest": [
    "POST /api/ui/browser/handoff"
   ],
-  "input_hash": "9eb9ca6bc939c6d4"
+  "input_hash": "befece8c99a0c634"
  },
  {
   "name": "browser_capture_secret",
@@ -6665,7 +6665,7 @@
   "rest": [
    "POST /api/ui/browser/fill_secret"
   ],
-  "input_hash": "c3bf4c43fc59f534"
+  "input_hash": "4cf425b169a731d9"
  },
  {
   "name": "vault_save_ask",
@@ -6675,7 +6675,7 @@
   "rest": [
    "POST /api/ui/vault-ai/save-ask"
   ],
-  "input_hash": "c46bec9118f192c1"
+  "input_hash": "b28e0afa64838735"
  },
  {
   "name": "org_vault_set",

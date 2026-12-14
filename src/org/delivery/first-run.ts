@@ -1,6 +1,6 @@
 // 처음 설정(#/welcome) 을 이 사람에게 보여줄까 — **서버 판정**(#2039 · #2067 · #2171).
 //
-//  왜 서버가 정하나. 종전엔 **화면이 localStorage 하나로** 정했다(web/v2/onboarding.ts 의 `lively_ob_done`,
+//  왜 서버가 정하나. 종전엔 **화면이 localStorage 하나로** 정했다(web/v2/welcome-state.ts 의 `lively_ob_done`,
 //   main.ts 부팅부 `if (!boot && !onboardingDone()) boot='#/welcome'`). 그 열쇠는 브라우저마다 따로 살아서
 //   **몇 달째 쓰던 사람도 새 브라우저·다른 기기·시크릿창·저장소 청소 뒤엔 홈 대신 처음 설정이 떴다**
 //   (원준님 신고 2026-08-26, dev.lvly.io:8080 로그인 직후). 기대한 화면이 아닌 게 뜨는 것은 그 자체로
@@ -31,6 +31,9 @@
 //   단 **사람이 스스로 [나중에 할게요] 를 눌러 미룬 경우**(liv_profile.welcome_deferred_at)는 끌고 가지 않는다 —
 //   그때는 홈 + «이어서 하기» 줄. 미룬 뒤 다시 이어서 답을 하나라도 더 하면(진행 저장) 미룸은 풀린다.
 //
+//  ★ #6207 (원준 2026-12-14) — «진행 중이면 자동으로 연다»에 **하루** 상한을 둔다. 설정을 덮어 두고 라이블리를 잘 쓰는 사람에게
+//   켤 때마다 처음 설정이 뜨던 자리다. 마지막 저장(welcome_progress.at)에서 하루가 지나면 홈 + «이어서 하기» 줄.
+//
 //  ⚠ **모르면 홈이다.** 조회가 실패하면 '흔적 있음'으로 접는다 — 여기서 fail-open 하면 장애 때 전원이
 //   처음 설정으로 튄다(고장을 고장으로 덮는 것). 처음 설정은 못 봐도 되지만 홈은 늘 홈이어야 한다.
 import { itemsPool } from "../../db/client.js";
@@ -44,28 +47,35 @@ export interface FirstRunFacts {
   shownAt: string | null;
   /** 처음 설정을 **하다 만 자리**가 서버에 남아 있나(#2207 — liv_profile.welcome_progress). */
   welcomeInProgress: boolean;
+  /** 하다 만 자리를 마지막으로 저장한 시각(liv_profile.welcome_progress.at). 하루(ONBOARDING_LOCK_MS)가 지났으면 자동으로 열지 않는다(#6207). */
+  progressAt?: string | null;
   /** 사람이 스스로 [나중에 할게요] 로 **미룬** 시각(#2232 — liv_profile.welcome_deferred_at). 있으면 끌고 가지 않는다. */
   deferredAt?: string | null;
   /** 이 신원으로 MCP 툴이 성공 호출된 적 있나. */
   everCalledMcp: boolean;
   /** 이 사람 소유의 터미널 세션이 하나라도 있었나. */
   everHadSession: boolean;
-  /** 지금 시각(ms) — 주면 «방금 보낸» 처음 설정(ONBOARDING_LOCK_MS 안)은 다시 연다(#5058). 안 주면 종전대로 한 번만. */
+  /** 지금 시각(ms) — 하루(ONBOARDING_LOCK_MS) 안에 저장한 자리(#6207) · «방금 보낸» 처음 설정(#5058)만 다시 연다. 안 주면 다시 열지 않는다. */
   now?: number;
+}
+
+/** 그 시각이 지금부터 ONBOARDING_LOCK_MS 안인가. 시각이나 지금을 모르면 아니다. */
+function withinLock(iso: string | null | undefined, now: number | undefined): boolean {
+  const at = Date.parse(String(iso ?? ""));
+  return now !== undefined && Number.isFinite(at) && now - at <= ONBOARDING_LOCK_MS;
 }
 
 /** 사실 → **자동 진입** 판정. **순수 함수**(DB·시각 무접촉). */
 export function isFirstRun(f: FirstRunFacts): boolean {
   if (f.onboardedAt) return false;                          // 끝냈다
   if (f.deferredAt) return false;                           // 사람이 스스로 미뤘다 — 끌고 가지 않는다(#2232)
-  if (f.welcomeInProgress) return true;                     // ★ 하다 만 자리가 있다 = 그 장면부터 다시 연다(#2207·#2232)
+  //  ★ 하다 만 자리가 있으면 다시 연다(#2207·#2232) — 단 **하루 안에** 손댄 것만(#6207 원준 2026-12-14). 오래 두고 그냥 쓰는 사람에게는
+  //   켤 때마다 띄우지 않고 홈의 «이어서 하기» 한 줄만 남긴다(isWelcomePending 은 그대로 참). 저장 시각을 모르면 오래된 것으로 친다.
+  if (f.welcomeInProgress) return withinLock(f.progressAt, f.now);
   //  답 없이 보기만 했으면 두 번은 끌고 가지 않는다(#2171) — 단 **방금** 보냈으면(새로고침 · 창을 강제로 닫음 · 앱을 껐다 켬) 그 화면으로
   //   돌아간다(#5058 원준님 2026-10-27). 처음 설정 동안 셸은 잠겨 있어 나가는 문은 [나중에 할게요](deferredAt) 뿐이고, 그건 위에서 걸렀다.
   //   상한을 두는 이유: 잠금 전(#2232 이전)에 사이드바로 빠져나간 사람을 다음 접속마다 끌고 오지 않게.
-  if (f.shownAt) {
-    const at = Date.parse(f.shownAt);
-    return f.now !== undefined && Number.isFinite(at) && f.now - at <= ONBOARDING_LOCK_MS;
-  }
+  if (f.shownAt) return withinLock(f.shownAt, f.now);
   return !f.everCalledMcp && !f.everHadSession;
 }
 
@@ -131,14 +141,16 @@ async function used(sql: string, params: unknown[]): Promise<boolean> {
 export async function memberWelcomeState(memberId: string): Promise<{ firstRun: boolean; pending: boolean; lockSession: string | null; onboarded: boolean }> {
   if (!memberId) return { firstRun: false, pending: false, lockSession: null, onboarded: false };
   const [profile, everCalledMcp, everHadSession] = await Promise.all([
-    getLivProfile(memberId).catch(() => ({} as { onboarded_at?: string | null; welcome_shown_at?: string | null; welcome_deferred_at?: string | null; welcome_progress?: unknown })),
+    getLivProfile(memberId).catch(() => ({} as { onboarded_at?: string | null; welcome?: { done_at?: string | null } | null; welcome_shown_at?: string | null; welcome_deferred_at?: string | null; welcome_progress?: { at?: string | null } | null })),
     used("SELECT 1 FROM mcp_call_log WHERE actor=$1 AND ok LIMIT 1", [memberId]),
     used("SELECT 1 FROM session WHERE owner=$1 LIMIT 1", [memberId]),
   ]);
   const facts: FirstRunFacts = {
-    onboardedAt: profile?.onboarded_at ?? null,
+    //  끝냈다는 표식은 둘 중 어느 것이든(welcomeSnapshot 의 done 과 같은 규칙).
+    onboardedAt: profile?.onboarded_at ?? profile?.welcome?.done_at ?? null,
     shownAt: profile?.welcome_shown_at ?? null,
     welcomeInProgress: !!profile?.welcome_progress,
+    progressAt: profile?.welcome_progress?.at ?? null,
     deferredAt: profile?.welcome_deferred_at ?? null,
     everCalledMcp, everHadSession,
     now: Date.now(),

@@ -8,7 +8,7 @@ import { GROUP_PRINCIPLES, GROUP_SETS, PRINCIPLE_TIE_BREAK, groupKeyForPrinciple
 
 const SETS = Object.entries(GROUP_SETS);
 
-//  처음 설정 2단이 실제로 보내는 값 — 화면 라벨 그대로다(web/v2/onboarding.ts 의 STAGES.opts).
+//  처음 설정 2단이 실제로 보내는 값 — 화면 라벨 그대로다(옛 처음 설정 화면의 STAGES.opts — #6207 에서 걷음).
 //   하나라도 빠지면 그 사람만 조용히 기본 묶음으로 떨어진다(빈손이 아니라서 «묶음이 나왔다» 로는 안 잡힌다).
 const ONBOARDING_LABELS: Array<[string, string]> = [
   ["company", "제품·기획"], ["company", "마케팅·브랜드"], ["company", "영업·고객"], ["company", "개발·데이터"],
