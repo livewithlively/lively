@@ -319,11 +319,32 @@ export function sameLoginTarget(a, b) {
  * @param {() => Promise<boolean>} d.confirmInstall  무엇을 까는지 적어 묻는다(네이티브)
  * @param {() => Promise<{ok:boolean, error?:string}>} d.install  확인 창에 적은 그것만 깐다
  * @param {string} d.missingText  깔았는데도 못 찾았을 때의 글
- * @returns {Promise<{ok:true, bin:string, installed:boolean} | {ok:false, reason:string, error:string, cancelled?:true}>}
+ * @param {() => Promise<boolean|null>} [d.wired]  (#6250) 그 도구가 라이블리와 이어졌나 — true · false(이어지지 않았다고 **분명히** 안다) · null(모른다)
+ * @param {() => Promise<boolean>} [d.confirmWire]  무엇을 잇는지 적어 묻는다(네이티브) — 설치는 하지 않는다
+ * @param {() => Promise<{ok:boolean, error?:string}>} [d.wire]  확인 창에 적은 그것만 잇는다
+ * @param {string} [d.unwiredText]  잇고도 이어지지 않았을 때의 글
+ * @param {() => void} [d.onWireMismatch]  잇기는 됐다는데 다시 재도 «안 이어짐» 일 때 — 메인이 이 실행 동안 다시 묻지 않게 기억한다
+ * @returns {Promise<{ok:true, bin:string, installed:boolean, wired?:boolean} | {ok:false, reason:string, error:string, cancelled?:true}>}
+ *
+ *  (#6250, 상민 2026-12-15 «라이블리 연결 안 된 경우 그냥 넘어가면 안 되지 연결되게 해야지») — 도구가 **있어도** 라이블리와 이어지지
+ *   않았으면(라이블리를 깐 뒤 따로 깔았다 · 연결이 지워졌다) 묻고 잇는다. «모른다»(null — 못 쟀다 · 구 CLI)면 종전대로 넘어간다:
+ *   모르는 것을 «안 이어졌다» 로 읽으면 이을 때마다 묻고, 이은 뒤에도 같은 답이라 매번 실패한다.
  */
 export async function ensureAiTool(d) {
   const found = d.findBin();
-  if (found) return { ok: true, bin: found, installed: false };
+  if (found) {
+    if (typeof d.wired !== "function" || (await d.wired()) !== false) return { ok: true, bin: found, installed: false };
+    if (!(await d.confirmWire())) return cancelledReply();
+    const r = await d.wire();
+    if (d.signal?.aborted === true) return cancelledReply();
+    if ((await d.wired()) === false) {
+      //  잇기는 됐다고 답했는데 다시 재니 «안 이어짐» — 이음을 알아보는 자리가 어긋난 PC 다(예: 훅을 다른 길로 단 PC). 로그인을 막지 않고
+      //   넘어가되(종전 동작) 메인이 이 실행 동안 다시 묻지 않게 알린다(onWireMismatch). 잇기 자체가 실패했으면 그대로 말한다.
+      if (r && r.ok === true) { try { d.onWireMismatch?.(); } catch { /* 알림 실패는 흐름을 막지 않는다 */ } return { ok: true, bin: found, installed: false, wired: false }; }
+      return { ok: false, reason: "not-wired", error: (r && r.ok === false && typeof r.error === "string" && r.error) || d.unwiredText || "라이블리와 연결하지 못했습니다." };
+    }
+    return { ok: true, bin: found, installed: false, wired: true };
+  }
   if (!(await d.confirmInstall())) return cancelledReply();
   const r = await d.install();
   if (d.signal?.aborted === true) return cancelledReply();

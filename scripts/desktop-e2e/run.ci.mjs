@@ -20,7 +20,14 @@
 // 이 시험이 보지 않는 것 — 화면은 진짜 가져오기 화면이지만 웹 앱 껍데기(라우팅 · 로그인 화면)는 아니다. 서버 로그인은
 //  «붙여넣기 걸음에 닿았다» 까지만 본다(진짜 로그인 없음). 키트 번들의 훅 · MCP 는 비어 있다. 흉내 없이 답한 화면 요청은 보고에 따로 적는다.
 //
-// 사용: (cd desktop && npm ci) 뒤  node scripts/desktop-e2e/run.ci.mjs [--safe] [--keep]
+// 시나리오(#6250, 상민 2026-12-15 «시험에 시나리오 더해 · 라이블리 연결 안 된 경우 그냥 넘어가면 안 되지 연결되게 해야지»)
+//  · claude(기본) — 새 PC 에서 Claude [연결] → «Claude Code를 설치할까요?» → 진짜 설치(처음 설정 줄 포함) → 이 PC 로그인 · 다시 누르면 묻지 않음.
+//  · codex-wire — ChatGPT [연결] → «Codex를 설치할까요?» → 진짜 설치(처음 설정) → 이 PC 로그인. 그다음 시험이 Claude Code 를
+//    **라이블리 밖에서**(공급사 설치기 그대로) 깔고 → Claude [연결] → «Claude Code를 라이블리와 연결할까요?» → 연결 → 로그인 · 다시 누르면 묻지 않음.
+//    라이블리를 깐 뒤에 따로 깐 도구 — 설치가 잇지 못한 예외 경우다(라이블리를 깔 때 이미 있던 도구는 설치가 잇는다).
+//  처음 설정의 결과는 이 PC 의 명령어로 잰다(`lively status --json` — 명령어가 돈다 · 그 AI 가 라이블리와 이어졌다).
+//
+// 사용: (cd desktop && npm ci) 뒤  node scripts/desktop-e2e/run.ci.mjs [--scenario=claude|codex-wire] [--safe] [--keep]
 //  기록(앱 출력 · 확인 창 · 다리 · 요청 · 화면 보고)은 LIVELY_E2E_OUT(없으면 임시 폴더)에 남는다 — CI 는 산출물로 올린다.
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, appendFileSync } from "node:fs";
@@ -29,7 +36,8 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
-import { findHarnessBin } from "../../desktop/main/ai-login-local.mjs";
+import { findHarnessBin, AI_LOGIN_PC } from "../../desktop/main/ai-login-local.mjs";
+import { installPlanFor } from "../../kit/hooks/harness-registry.mjs";
 import { sandboxEnv, WIN } from "../../kit/testlib/os-sandbox.mjs";
 import { startFixtureGateway } from "./fixture-gateway.mjs";
 import { buildPage } from "./page.mjs";
@@ -39,6 +47,13 @@ const argv = new Set(process.argv.slice(2));
 const SAFE = argv.has("--safe");
 const KEEP = argv.has("--keep");
 const CI_OK = process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted" && process.env.LIVELY_HOST_EFFECTS === "allow";
+const SCENARIOS = ["claude", "codex-wire"];
+const scenArg = process.argv.slice(2).find((a) => a.startsWith("--scenario="));
+const SCENARIO = scenArg ? scenArg.slice("--scenario=".length) : "claude";
+if (!SCENARIOS.includes(SCENARIO) || (SAFE && SCENARIO !== "claude")) {
+  console.error(`시나리오는 ${SCENARIOS.join(" · ")} 중 하나입니다(--safe 는 claude 만): ${SCENARIO}`);
+  process.exit(2);
+}
 if (!SAFE && !CI_OK) {
   console.error("이 시험은 이 PC 에 라이블리 명령어 · Node · Claude Code 를 진짜로 깝니다 — LIVELY_HOST_EFFECTS=allow 인 GitHub 제공 러너에서만 돕니다.\n"
     + "개발자 PC 에서는 아무것도 깔지 않는 --safe 로 돌리세요.");
@@ -47,9 +62,17 @@ if (!SAFE && !CI_OK) {
 
 const INSTALL_TITLE = "Claude Code를 설치할까요?";
 const INSTALL_WHY = "Claude 로그인에 Claude Code가 필요합니다.";   // (#6237) 이 PC 로그인 길의 확인 창(computer-bridge aiToolInstallConfirmSpec)
+const CODEX_TITLE = "Codex를 설치할까요?";
+const CODEX_WHY = "ChatGPT 로그인에 Codex가 필요합니다.";
+const WIRE_TITLE = "Claude Code를 라이블리와 연결할까요?";   // (#6250) computer-bridge aiToolWireConfirmSpec
+const WIRE_WHY = "이 컴퓨터의 Claude Code가 아직 라이블리와 연결되어 있지 않습니다.";
+//  시험이 [설치]/[연결] 로 답할 창 — 시나리오가 고른 것만. 나머지는 모두 그 창의 [취소](main-stub.cjs).
+const ACCEPT = { claude: [INSTALL_TITLE], "codex-wire": [CODEX_TITLE, WIRE_TITLE] }[SCENARIO];
+const OUTSIDE_GATE = "claude-outside";   // codex-wire: 시험이 Claude Code 를 라이블리 밖에서 깐 뒤 여는 문
 const TOOL_CH = "lively-web:computer:ai-tool";
 const PC_CH = "lively-web:computer:ai-pc-login";   // (#6237) [연결] 이 부르는 다리 — 설치도 이 안에서 한다
-const CLAUDE_ORIGIN = "https://claude.ai";
+const CLAUDE_ORIGIN = AI_LOGIN_PC.claude.origin;
+const CODEX_ORIGIN = AI_LOGIN_PC.codex.origin;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
 const j = (v) => JSON.stringify(v);
@@ -86,6 +109,8 @@ if (SAFE) {
 // ── 시작 전 — 깨끗한가 ────────────────────────────────────────────────────────
 const before = findHarnessBin({ id: "claude", exists: existsSync, env: baseEnv, home: HOME });
 if (before) { console.error(`이 PC 에 이미 Claude Code 가 있습니다(${before}) — 설치 길을 볼 수 없습니다.`); process.exit(SAFE ? 3 : 1); }
+const codexBefore = SCENARIO === "codex-wire" ? findHarnessBin({ id: "codex", exists: existsSync, env: baseEnv, home: HOME }) : null;
+if (codexBefore) { console.error(`이 PC 에 이미 Codex 가 있습니다(${codexBefore}) — 설치 길을 볼 수 없습니다.`); process.exit(1); }
 if (!SAFE && existsSync(LV)) { console.error(`이 PC 에 이미 라이블리 홈이 있습니다(${LV}) — 깨끗한 러너에서만 돕니다.`); process.exit(1); }
 let electronBin;
 try { electronBin = createRequire(join(ROOT, "desktop", "package.json"))("electron"); }
@@ -94,7 +119,13 @@ catch { console.error("일렉트론이 없습니다 — 먼저 (cd desktop && np
 // ── 시험용 게이트웨이 · 화면 ──────────────────────────────────────────────────
 const plan = SAFE
   ? { steps: [{ id: "cancel", expect: "cancelled", timeoutMs: 90_000 }] }
-  : { steps: [{ id: "first", expect: "login", timeoutMs: 15 * 60_000 }, { id: "again", expect: "login", timeoutMs: 3 * 60_000 }] };
+  : SCENARIO === "claude"
+    ? { steps: [{ id: "first", expect: "login", timeoutMs: 15 * 60_000 }, { id: "again", expect: "login", timeoutMs: 3 * 60_000 }] }
+    : { steps: [
+      { id: "codex", target: "codex", expect: "login", timeoutMs: 15 * 60_000 },
+      { id: "wire", target: "claude", gate: OUTSIDE_GATE, expect: "login", timeoutMs: 10 * 60_000 },
+      { id: "again", target: "claude", expect: "login", timeoutMs: 3 * 60_000 },
+    ] };
 const gw = await startFixtureGateway({ root: ROOT, box: BOX, token: TOKEN, page: buildPage({ root: ROOT, plan }) });
 console.log(`게이트웨이 ${gw.url} · 계정 서버 자리 ${gw.cloudUrl} · 홈 ${HOME} · 기록 ${OUT}`);
 
@@ -111,13 +142,42 @@ const appEnv = {
   LIVELY_CLOUD_URL: gw.cloudUrl,
   LIVELY_E2E_LOG: EVENTS,
   LIVELY_E2E_USER_DATA: join(BOX, "user-data"),
-  ...(SAFE ? {} : { LIVELY_E2E_ACCEPT: `^${INSTALL_TITLE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$` }),
+  ...(SAFE ? {} : { LIVELY_E2E_ACCEPT: `^(${ACCEPT.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$` }),
   ELECTRON_ENABLE_LOGGING: "1",
 };
 const readEvents = () => {
   if (!existsSync(EVENTS)) return [];
   return readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return { kind: "bad-line", line: l }; } });
 };
+/** 이 PC 의 라이블리 명령어로 상태를 읽는다(`lively status --json`) — 처음 설정의 결과를 앱이 아니라 명령어에게 묻는다. 못 읽으면 { error }. */
+const cliStatus = () => new Promise((resolve) => {
+  const cli = join(LV, "lib", "lively.mjs");
+  if (!existsSync(cli)) { resolve({ error: "명령어가 없다" }); return; }
+  const ch = spawn(process.execPath, [cli, "status", "--json"], { env: { ...inherited, ...(SAFE ? baseEnv : {}) }, stdio: ["ignore", "pipe", "pipe"] });
+  ch.on("error", (e) => resolve({ error: `띄우지 못했다: ${e.message}` }));   // 없으면 시험 전체가 잡히지 않은 오류로 죽는다
+  let out = "", err = "";
+  const timer = setTimeout(() => { try { ch.kill(); } catch { /* */ } }, 90_000);
+  ch.stdout.on("data", (d) => { out += d; }); ch.stderr.on("data", (d) => { err += d; });
+  ch.on("close", (code) => {
+    clearTimeout(timer);
+    const a = out.indexOf("{"), b = out.lastIndexOf("}");
+    try { resolve({ code, json: JSON.parse(out.slice(a, b + 1)) }); } catch { resolve({ code, error: `JSON 이 아니다: ${(out || err).slice(0, 300)}` }); }
+  });
+});
+/** 라이블리 밖에서 그 AI 도구를 깐다 — 라이블리 CLI 가 쓰는 **그** 공급사 명령(harness-registry installPlanFor)을 그대로. */
+const installOutside = (id) => new Promise((resolve) => {
+  const p = installPlanFor(id, { platform: process.platform, homeDir: HOME, env: process.env });
+  if (!p || !p.cmd) { resolve({ ok: false, error: "설치 명령이 없다" }); return; }
+  const [cmd, args] = p.shell === "powershell" ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", p.cmd]] : ["/bin/sh", ["-c", p.cmd]];
+  const ch = spawn(cmd, args, { env: inherited, stdio: ["ignore", "pipe", "pipe"] });
+  ch.on("error", (e) => resolve({ ok: false, error: `띄우지 못했다: ${e.message}`, cmd: p.cmd }));
+  const log = join(OUT, `outside-install-${id}.log`);
+  const timer = setTimeout(() => { try { ch.kill(); } catch { /* */ } }, 10 * 60_000);
+  for (const s of [ch.stdout, ch.stderr]) s.on("data", (d) => { try { appendFileSync(log, d); } catch { /* */ } });
+  ch.on("close", (code) => { clearTimeout(timer); resolve({ ok: code === 0, code, cmd: p.cmd }); });
+});
+const between = { started: false, done: false, mid: null, outside: null, after: null };
+
 const t0 = Date.now();
 let exited = null, timedOut = false;
 //  `-r` — 개발용 일렉트론이 앱보다 먼저 시험 장치를 싣는다(main-stub.cjs 머리말). 앱이 띄우는 CLI 자식에는 물려 가지 않는다.
@@ -148,19 +208,41 @@ try {
     }
     seenEvents = ev.length;
   };
-  const deadline = t0 + (SAFE ? 4 : 25) * 60_000;
-  while (Date.now() < deadline) {
-    printNew();
-    if (gw.reports.some((r) => r.kind === "done" || r.kind === "fatal")) break;
-    if (exited) { console.log(`앱이 먼저 끝났다: ${j(exited)}`); break; }
-    await sleep(1000);
-  }
+  const deadline = t0 + (SAFE ? 4 : 35) * 60_000;
   //  화면이 먼저 끝나도 앱이 받은 설치 요청이 아직 돌고 있으면 끝날 때까지 기다린다 — 설치 도중에 끄면 «안 깔렸다» 가 엉뚱한 이유로 나온다.
   const pendingTools = () => {
     const ev = readEvents();
     const mine = (e) => e.channel === TOOL_CH || e.channel === PC_CH;
     return ev.filter((e) => e.kind === "ipc-start" && mine(e)).length - ev.filter((e) => e.kind === "ipc" && mine(e)).length;
   };
+  //  (#6250) codex-wire 의 걸음 사이 — ChatGPT 걸음이 끝나고 앱이 받은 일이 다 끝나면: 처음 설정 결과를 읽고 → Claude Code 를 라이블리 밖에서
+  //   깔고 → 다시 읽은 뒤 문을 연다. 비동기로 돈다(게이트웨이 · 화면의 요청을 막지 않는다).
+  //  무엇이 던져져도 문은 연다 — 안 열면 화면이 문 앞에서 15분을 기다린 뒤에야 끝난다. 실패는 C4 · C5 가 사유와 함께 말한다.
+  const runBetween = async () => {
+    between.started = true;
+    try {
+      console.log("  [시험] ChatGPT 걸음 끝 — 처음 설정 결과를 읽는다");
+      between.mid = await cliStatus();
+      console.log(`  [시험] Claude Code 를 라이블리 밖에서 깐다(공급사 설치기): ${(installPlanFor("claude", { platform: process.platform }) || {}).cmd}`);
+      between.outside = await installOutside("claude");
+      between.after = await cliStatus();
+      console.log(`  [시험] 밖에서 깐 결과 ${j({ ok: between.outside.ok, code: between.outside.code, error: between.outside.error })} — 문을 연다`);
+    } catch (e) {
+      between.error = String((e && e.message) || e);
+      console.log(`  [시험] 걸음 사이 일이 실패했다: ${between.error} — 문을 연다`);
+    } finally {
+      between.done = true;
+      gw.openGate(OUTSIDE_GATE);
+    }
+  };
+  while (Date.now() < deadline) {
+    printNew();
+    if (gw.reports.some((r) => r.kind === "done" || r.kind === "fatal")) break;
+    if (exited) { console.log(`앱이 먼저 끝났다: ${j(exited)}`); break; }
+    const cx = gw.reports.find((r) => r.kind === "step" && r.id === "codex");
+    if (SCENARIO === "codex-wire" && !between.started && cx && cx.outcome === "login" && pendingTools() === 0) void runBetween();
+    await sleep(1000);
+  }
   while (!exited && Date.now() < deadline && pendingTools() > 0) { printNew(); await sleep(1000); }
   printNew();
   timedOut = Date.now() >= deadline;
@@ -175,6 +257,18 @@ try {
 }
 
 // ── 판정 ──────────────────────────────────────────────────────────────────────
+//  처음 설정의 결과 — 앱을 끈 뒤 이 PC 의 명령어로 잰다(앱의 말이 아니라 명령어의 말).
+const finalStatus = SAFE ? null : await cliStatus();
+const harnessOf = (st, id) => (st && st.json && st.json.harness && st.json.harness[id]) || {};
+/** 그 AI 도구를 앱과 따로 찾고 진짜로 실행한다(--version). 윈도우의 .cmd 는 셸 없이 못 띄운다(Node 가 거부한다). */
+const runsOk = (id) => {
+  const bin = findHarnessBin({ id, exists: existsSync, env: process.env, home: HOME });
+  const env = { ...inherited, CLAUDE_CONFIG_DIR: join(HOME, ".claude") };
+  const ver = !bin ? null
+    : WIN && /\.(cmd|bat)$/i.test(bin) ? spawnSync(`"${bin}" --version`, { shell: true, encoding: "utf8", timeout: 120_000, env })
+      : spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 120_000, env });
+  return { ok: !!bin && !!ver && ver.status === 0 && /\d+\.\d+/.test(ver.stdout || ""), bin, status: ver && ver.status, out: ver && String(ver.stdout || ver.stderr || "").trim().slice(0, 120) };
+};
 const events = readEvents();
 const dialogs = events.filter((e) => e.kind === "dialog");
 const installAsks = dialogs.filter((e) => e.message === INSTALL_TITLE);
@@ -209,12 +303,13 @@ const check = (id, label, ok, detail = "") => { rows.push({ id, label, ok: !!ok,
 check("R0", "앱 메인에 시험 장치(main-stub)가 실렸다", events.some((e) => e.kind === "stub-loaded"), `기록 ${events.length}줄`);
 check("R1", "앱 창이 시험 페이지를 워크스페이스로 싣고 토큰 · 이 PC 로그인 다리(aiPcLogin)를 받았다",
   boot && boot.token === true && boot.bridge && boot.bridge.aiPcLogin === "function", j(boot && { token: boot.token, bridge: boot.bridge, origin: boot.origin }));
-check("R2", `설치 확인 창이 한 번 떴다 — «${INSTALL_TITLE}» · 이유 «${INSTALL_WHY}» · [설치]/[취소]`,
+if (SCENARIO === "claude") check("R2", `설치 확인 창이 한 번 떴다 — «${INSTALL_TITLE}» · 이유 «${INSTALL_WHY}» · [설치]/[취소]`,
   installAsks.length === 1 && installAsks[0].detail.includes(INSTALL_WHY) && j(installAsks[0].buttons) === j(["설치", "취소"]),
   j(dialogs.map((d) => ({ message: d.message, buttons: d.buttons, response: d.response }))));
 //  시험이 고른 창 밖에서는 늘 그 창의 [취소](단추 하나짜리 알림은 그 단추)로 답했다 — main-stub 이 적은 cancel 과 견준다.
-check("R3", "시험이 고르지 않은 확인 창은 하나도 승인하지 않았다", dialogs.every((d) => d.message === INSTALL_TITLE || d.response === d.cancel),
-  j(dialogs.filter((d) => d.message !== INSTALL_TITLE && d.response !== d.cancel).map((d) => ({ message: d.message, buttons: d.buttons, response: d.response, cancel: d.cancel }))));
+const accepted = SAFE ? [] : ACCEPT;
+check("R3", "시험이 고르지 않은 확인 창은 하나도 승인하지 않았다", dialogs.every((d) => accepted.includes(d.message) || d.response === d.cancel),
+  j(dialogs.filter((d) => !accepted.includes(d.message) && d.response !== d.cancel).map((d) => ({ message: d.message, buttons: d.buttons, response: d.response, cancel: d.cancel }))));
 
 if (SAFE) {
   const s = stepOf("cancel");
@@ -222,7 +317,7 @@ if (SAFE) {
   check("S2", "서버 로그인을 시작하지 않았다 · 화면이 취소했다는 말과 [다시 시도] 를 보였다", claudeStarts.length === 0 && s && s.outcome === "cancelled", j({ starts: claudeStarts.length, step: s && { outcome: s.outcome, view: s.view } }));
   check("S3", "이 PC 에 아무것도 깔지 않았다(명령어 · Claude Code)", !existsSync(join(LV, "lib", "lively.mjs")) && !findHarnessBin({ id: "claude", exists: existsSync, env: baseEnv, home: HOME }),
     j(existsSync(LV) ? readdirSync(LV) : []));
-} else {
+} else if (SCENARIO === "claude") {
   const first = stepOf("first"), again = stepOf("again");
   const c1 = pcCalls[0], c2 = pcCalls[1];
   const s1 = cancelSent("first"), s2 = cancelSent("again");
@@ -244,6 +339,42 @@ if (SAFE) {
     again && again.outcome === "login" && c2 && c2.result && c2.result.cancelled === true && installAsks.length === 1 && s2 && s2.reopen && s2.reopen.ok === true,
     j({ outcome: again && again.outcome, phases: again && again.view && again.view.phases, result: c2 && c2.result, asks: installAsks.length, reopen: s2 && s2.reopen }));
   check("I5", "★ 서버(중앙 컴퓨터) 로그인은 한 번도 시작하지 않았다 — [연결] 은 이 PC 에 로그인한다", claudeStarts.length === 0, j({ starts: claudeStarts.length }));
+  check("I6", "처음 설정 결과(이 PC 의 명령어로 잼) — 명령어가 돌고 Claude Code 가 라이블리와 이어졌다",
+    !!finalStatus.json && harnessOf(finalStatus, "claude").wired === true, j({ error: finalStatus.error, cli: finalStatus.json && finalStatus.json.cli, claude: harnessOf(finalStatus, "claude") }));
+} else {
+  //  (#6250) codex-wire — ChatGPT 로 처음 설정 → 라이블리 밖에서 깐 Claude Code → [연결] 이 잇는다.
+  const sCodex = stepOf("codex"), sWire = stepOf("wire"), sAgain = stepOf("again");
+  const codexAsks = dialogs.filter((d) => d.message === CODEX_TITLE);
+  const wireAsks = dialogs.filter((d) => d.message === WIRE_TITLE);
+  const [p1, p2, p3] = pcCalls;   // 부른 차례 — ChatGPT · Claude(잇기) · Claude(다시)
+  const argsOf = (c) => c && j(c.args);
+  const firstRows = ["라이블리 명령어 설치 · 로그인 저장", "Codex 설치", "AI 도구 연결 · Codex", "작업 폴더 등록", "웹에서 이 컴퓨터 쓰기 켜기"];
+  check("C1", `ChatGPT [연결] — «${CODEX_TITLE}» 한 번 · 이유 · 처음 설정 줄(명령어 · Codex 설치 · 연결 · 작업 폴더 · 웹에서 이 컴퓨터 쓰기) · [설치]/[취소]`,
+    codexAsks.length === 1 && codexAsks[0].detail.includes(CODEX_WHY) && firstRows.every((x) => codexAsks[0].detail.includes(x)) && j(codexAsks[0].buttons) === j(["설치", "취소"]),
+    j(codexAsks.map((d) => ({ detail: d.detail, buttons: d.buttons }))));
+  const cx = runsOk("codex");
+  check("C2", "Codex 가 이 PC 에 실제로 깔렸고 실행된다(codex --version)", cx.ok, j(cx));
+  const sc = cancelSent("codex");
+  check("C3", `ChatGPT 의 이 PC 로그인 단계 — 앱이 ${CODEX_ORIGIN} 주소를 받았고 멈추라 하니 «취소»`,
+    sCodex && sCodex.outcome === "login" && argsOf(p1) === j([{ harness: "codex" }]) && sc && sc.reopen && sc.reopen.ok === true && opened.includes(CODEX_ORIGIN) && p1.result && p1.result.cancelled === true,
+    j({ outcome: sCodex && sCodex.outcome, args: p1 && p1.args, reopen: sc && sc.reopen, opened, result: p1 && p1.result }));
+  const mid = between.mid || {};
+  check("C4", "처음 설정 결과(이 PC 의 명령어로 잼) — 명령어가 돌고 Codex 가 라이블리와 이어졌다",
+    !!mid.json && harnessOf(mid, "codex").wired === true, j({ error: mid.error, cli: mid.json && mid.json.cli, codex: harnessOf(mid, "codex") }));
+  const outside = findHarnessBin({ id: "claude", exists: existsSync, env: process.env, home: HOME });
+  check("C5", "전제 — Claude Code 를 라이블리 밖에서(공급사 설치기) 깔았고, 명령어가 «안 이어짐» 으로 본다",
+    !!(between.outside && between.outside.ok) && !!outside && harnessOf(between.after, "claude").wired === false,
+    j({ outside: between.outside, bin: outside, claude: harnessOf(between.after, "claude"), error: between.error || (between.after && between.after.error) }));
+  check("C6", `★ Claude [연결] — 설치가 아니라 «${WIRE_TITLE}» 한 번 · 이유 · [연결]/[취소] → 이은 뒤 이 PC 로그인 단계`,
+    wireAsks.length === 1 && wireAsks[0].detail.includes(WIRE_WHY) && !wireAsks[0].detail.includes("Claude Code 설치") && j(wireAsks[0].buttons) === j(["연결", "취소"])
+      && !installAsks.length && sWire && sWire.outcome === "login" && argsOf(p2) === j([{ harness: "claude" }]),
+    j({ asks: dialogs.map((d) => ({ message: d.message, response: d.response })), wire: wireAsks.map((d) => d.detail), outcome: sWire && sWire.outcome, args: p2 && p2.args, result: p2 && p2.result }));
+  check("C7", "★ 이은 결과(이 PC 의 명령어로 잼) — Claude Code 가 라이블리와 이어졌다",
+    !!finalStatus.json && harnessOf(finalStatus, "claude").wired === true, j({ error: finalStatus.error, claude: harnessOf(finalStatus, "claude") }));
+  check("C8", "다시 Claude [연결] — 묻지 않고 곧바로 로그인 단계(연결 확인은 처음 한 번뿐)",
+    sAgain && sAgain.outcome === "login" && wireAsks.length === 1 && codexAsks.length === 1 && argsOf(p3) === j([{ harness: "claude" }]),
+    j({ outcome: sAgain && sAgain.outcome, wireAsks: wireAsks.length, codexAsks: codexAsks.length, args: p3 && p3.args }));
+  check("C9", "서버(중앙 컴퓨터) 로그인은 한 번도 시작하지 않았다", gw.starts.length === 0, j(gw.starts));
 }
 check("R9", "화면 오류 없음 · 제한 시간 안에 끝났다", !fatal && done && done.errors.length === 0 && !timedOut, j({ fatal: fatal && fatal.message, errors: done && done.errors, timedOut }));
 
@@ -261,7 +392,7 @@ if (!SAFE && existsSync(LV)) {
   writeFileSync(join(OUT, "lively-home.txt"), listing.join("\n") + "\n");
 }
 const table = rows.map((r) => `[${r.ok ? "PASS" : "FAIL"}] ${r.id} ${r.label}${r.ok ? "" : `\n        ${r.detail}`}`).join("\n");
-const summary = `데스크톱 e2e (${SAFE ? "safe — 설치 취소" : "CI — 진짜 설치"}) · ${process.platform} · ${secs(Date.now() - t0)}\n${table}\n`
+const summary = `데스크톱 e2e (${SAFE ? "safe — 설치 취소" : `CI — 진짜 설치 · ${SCENARIO}`}) · ${process.platform} · ${secs(Date.now() - t0)}\n${table}\n`
   + (unanswered.length ? `\n답하지 않은 요청(참고):\n  ${unanswered.join("\n  ")}\n` : "")
   + (faked.length ? `\n흉내 없이 «됐다» 로 답한 화면 요청(참고 — 화면이 새로 묻는 것이면 fixture-gateway.mjs 에 답을 더한다):\n  ${faked.join("\n  ")}\n` : "")
   + `\n기록: ${OUT}\n`;

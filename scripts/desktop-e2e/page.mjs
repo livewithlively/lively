@@ -14,7 +14,8 @@ const CSS_FILES = ["01-base.css", "03-components.css", "06-learn.css", "41-onboa
 
 /**
  * 페이지 안에서 도는 몰이꾼 — 문자열로 실린다(바깥 변수를 쓰지 않는다).
- *  plan.steps 마다: 화면을 새로 띄우고 → Claude [연결] → 끝이나 제한 시간까지 지켜본다.
+ *  plan.steps 마다: (gate 가 있으면 시험이 문을 열 때까지 기다렸다가) 화면을 새로 띄우고 → 그 AI 의 [연결] → 끝이나 제한 시간까지 지켜본다.
+ *   target = "claude"(기본) · "codex"(ChatGPT 칸). gate(#6250) = 시험이 걸음 사이에 PC 를 바꾼다(예: Claude Code 를 라이블리 밖에서 깐다).
  *  결과(outcome): login(이 PC 의 브라우저 로그인 단계에 닿음 — 그 뒤 멈춘다) · paste(서버 로그인 걸음에 닿음 — 종전 길) ·
  *   done · cancelled · failed · code(중앙 로그인으로 밀려남) · timeout · no-claude-item. phases = 칸이 지나간 단계(차례대로).
  */
@@ -50,7 +51,8 @@ async function PAGE_MAIN(plan) {
   };
   const shown = (n) => !!n && !n.hidden && n.getClientRects().length > 0;
   const item = (re) => Array.from(host.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => re.test(x.querySelector(".ob-oc-t") ? x.querySelector(".ob-oc-t").textContent : ""));
-  const claude = () => item(/Claude/);
+  //  (#6250) 걸음마다 누를 AI 칸 — Claude 칸 · ChatGPT 칸(Codex).
+  const pickOf = (target) => () => item(target === "codex" ? /ChatGPT|Codex/ : /Claude/);
   const view = (it) => {
     const g = it && it.querySelector(".aiacct-login");
     const retryBtn = g && Array.from(g.querySelectorAll(".aiacct-foot .ob-linkbtn")).find((b) => /다시 시도/.test(b.textContent));
@@ -73,11 +75,23 @@ async function PAGE_MAIN(plan) {
   };
 
   for (const s of plan.steps) {
+    //  (#6250) 문 — 시험이 이 걸음 앞에서 PC 를 바꾸는 동안 기다린다(시험용 게이트웨이의 /e2e/gate). 안 열리면 이 걸음은 하지 않는다.
+    if (s.gate) {
+      const g0 = Date.now();
+      let open = false;
+      while (!open && Date.now() - g0 < (s.gateTimeoutMs || 15 * 60_000)) {
+        try { open = (await (await fetch("/e2e/gate?name=" + encodeURIComponent(s.gate))).json()).open === true; } catch (_) { open = false; }
+        if (!open) await sleep(1000);
+      }
+      await report({ kind: open ? "gate-open" : "gate-timeout", id: s.id, gate: s.gate, ms: Date.now() - g0 });
+      if (!open) { await report({ kind: "step", id: s.id, outcome: "gate-timeout", ms: 0, view: null }); break; }
+    }
+    const claude = pickOf(s.target);
     await mount();
     phases = [];
     const first = claude();
     const go = first && first.querySelector(".ob-ai-go");
-    if (!go) { await report({ kind: "step", id: s.id, outcome: "no-claude-item", ms: 0, view: first ? view(first) : null }); break; }
+    if (!go) { await report({ kind: "step", id: s.id, outcome: "no-item", ms: 0, view: first ? view(first) : null }); break; }
     go.click();
     const t0 = Date.now();
     let last = "", outcome = "timeout", v = null, stopAt = 0, stopped = null;

@@ -865,8 +865,11 @@ test("L14 배선 — 메인: 입력 · 자리 · 창을 본 뒤 순서 함수에
   //  까는 일은 네이티브 확인이 적은 그 목록으로, 도구만 — 두 걸음은 aiToolSteps 한 곳이다(#6220 연결할 때 도구만 까는 길과 같이 쓴다).
   assert.match(fn, /\.\.\.aiToolSteps\(\{ harness: v\.harness, target, service: spec\.label, tool: spec\.tool \}\),/, "로그인의 도구 설치가 공용 걸음(aiToolSteps)을 쓰지 않는다");
   const steps = main.slice(main.indexOf("function aiToolSteps("), main.indexOf("\n}\n", main.indexOf("function aiToolSteps(")));
-  assert.match(steps, /confirmInstall: \(\) => \{[\s\S]*?const firstRun = !state\.cliFound;[\s\S]*?node: firstRun, toolsOnly: !firstRun,[\s\S]*?return confirmOnApp\(aiToolInstallConfirmSpec\(\{ rows, target: hostOf\(target\.gateway\), service, tool, use \}\)\);\s*\},/, "(#6004 N3·N4 — 처음 설정이면 작업 폴더 · 웹에서 이 PC 쓰기까지) 확인 창이 다르거나 도구만 까는 판이 아니다");
-  assert.match(steps, /install: async \(\) => \{\s*const done = await applySetup\(\{ tools, target, rows \}\);/, "확인 창에 적은 것과 다른 것을 깐다");
+  //  (#6250) 줄 목록은 plan() 한 곳이 짓는다 — 설치 확인과 연결 확인이 같은 목록을 쓴다(창에 적은 그대로 깐다 · 잇는다).
+  assert.match(steps, /const plan = \(\) => \{[\s\S]*?const firstRun = !state\.cliFound;[\s\S]*?node: firstRun, toolsOnly: !firstRun,[\s\S]*?\n  \};/, "(#6004 N3·N4 — 처음 설정이면 작업 폴더 · 웹에서 이 PC 쓰기까지) 도구만 까는 판이 아니다");
+  assert.match(steps, /confirmInstall: \(\) => \{ plan\(\); return confirmOnApp\(aiToolInstallConfirmSpec\(\{ rows, target: hostOf\(target\.gateway\), service, tool, use \}\)\); \},/, "설치 확인 창이 다르거나 줄 목록을 짓지 않고 묻는다");
+  assert.match(steps, /const apply = async \(\) => \{\s*const done = await applySetup\(\{ tools, target, rows \}\);/, "확인 창에 적은 것과 다른 것을 깐다");
+  assert.match(steps, /install: apply,/, "설치가 확인 창에 적은 목록(apply)으로 깔지 않는다");
   //  올리는 곳 · 토큰은 workspaceLogin(target) 이 준 것, 대상 재확인은 처음 대상과 지금 대상을 견준다.
   assert.match(fn, /sameTarget: \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\),/);
   assert.match(fn, /workspaceLogin: \(\) => workspaceLogin\(target\),/);
@@ -1011,20 +1014,133 @@ test("T8 배선 — 채널 · preload 한 칸 · 메인: 입력 → (있으면 �
   assert.ok(at > 0, "computerAiTool 이 없다");
   const fn = main.slice(at, main.indexOf("\n}\n", at));
   const order = (a, b, why) => { const i = fn.indexOf(a), j = fn.indexOf(b); assert.ok(i >= 0 && j >= 0 && i < j, why); };
-  order("const v = parseAiToolArg(arg);", "if (findBin()) return { ok: true, installed: false };", "입력을 거르기 전에 무언가를 한다");
-  order("if (findBin()) return { ok: true, installed: false };", "await autoTool.wait();", "이미 있는데도 다른 작업을 기다린다");
+  //  (#6250) 곧바로 답하는 것은 «있고 · 라이블리와 이어지지 않았다고 알지 않을 때» 뿐이다 — 안 이어졌으면 아래에서 묻고 잇는다.
+  order("const v = parseAiToolArg(arg);", "if (findBin() && wiredHint(v.harness) !== false) return { ok: true, installed: false };", "입력을 거르기 전에 무언가를 한다");
+  order("if (findBin() && wiredHint(v.harness) !== false) return { ok: true, installed: false };", "await autoTool.wait();", "이미 있는데도 다른 작업을 기다린다");
   order("await autoTool.wait();", 'if (running || computerBusy || signingIn || aiLoginSlot.current()) return fail("busy", COMPUTER_BUSY);', "앱이 권한 설치를 기다리지 않고 «작업 중» 으로 거절한다");
   order('return fail("busy", COMPUTER_BUSY);', "if (!appWinVisible() || appWin.isMinimized()) return fail(", "작업 중인데 확인 창을 띄울 수 있다");
   order("if (!appWinVisible() || appWin.isMinimized()) return fail(", "const r = await ensureAiTool({", "안 보이는 창에 확인을 띄운다");
   order('if (target.error) return fail("target", target.error);', "const r = await ensureAiTool({", "걸 곳을 정하기 전에 시작한다");
   assert.match(fn, /\.\.\.aiToolSteps\(\{ harness: v\.harness, target, service: spec\.label, tool: spec\.tool, use: true \}\),/, "확인 · 설치가 공용 걸음이 아니거나 «쓰려면» 글이 아니다");
-  assert.match(fn, /return r\.ok \? \{ ok: true, installed: r\.installed === true \} : r;/, "답에 실행 파일 경로가 실린다(화면으로 가면 안 된다)");
+  assert.match(fn, /return r\.ok \? \{ ok: true, installed: r\.installed === true, \.\.\.\(r\.wired === true \? \{ wired: true \} : \{\}\) \} : r;/, "답에 실행 파일 경로가 실린다(화면으로 가면 안 된다)");
   assert.match(fn, /finally \{ computerBusy = null; pushComputerChange\(\); \}/, "끝나도 «작업 중» 을 내리지 않는다");
   assert.ok(!/applySetup\(/.test(fn), "확인 없이 까는 자리가 있다(설치는 aiToolSteps 의 confirm 뒤에만)");
   //  공용 걸음 — 로그인의 도구 설치와 같은 함수다(확인 → 그 목록 그대로 설치).
   assert.equal(main.split("...aiToolSteps(").length - 1, 3, "공용 걸음을 쓰는 자리가 셋(ChatGPT 로그인 · Claude 연결 · #6237 이 PC 로그인)이 아니다");
 });
 
+
+// ── W · #6250 있는데 라이블리와 이어지지 않은 도구 — [연결] 이 묻고 잇는다 ───────────────────────────────────
+//  상민 2026-12-15 «라이블리 연결 안 된 경우 그냥 넘어가면 안 되지 연결되게 해야지 · 예외 케이스를 고려하자».
+//  라이블리를 깔 때 이미 있던 도구는 설치가 잇는다(kit/cli syncKit 이 찾은 도구를 모두 잇는다). 빠지는 건 라이블리를 깐 뒤 따로 깐
+//   도구 · 연결이 지워진 PC 다. 엣지 표: 이어짐 → 묻지 않음 · 모름(구 CLI · 못 잼) → 묻지 않음 · 안 이어짐 → 확인 → 잇기 → 다시 재기 ·
+//   [취소] · 잇고도 안 이어짐 · 잇는 중 취소 · 잇고 나서 못 잼(모름) → 됨 · 없는 도구 → 설치 길(잇기를 묻지 않는다) · 확인 창 글 · 메인 배선.
+const { aiToolWireConfirmSpec } = await import("./computer-bridge.mjs");
+/** 잇기 배선까지 있는 가짜 — wired = 차례로 돌려줄 답(마지막 값을 되풀이). */
+function wtool({ wired = [false, true], ...over } = {}) {
+  const f = tool({
+    wired: async () => { f.log.push("wired"); return answers.length > 1 ? answers.shift() : answers[0]; },
+    confirmWire: async () => { f.log.push("confirmWire"); return true; },
+    wire: async () => { f.log.push("wire"); return { ok: true }; },
+    unwiredText: "UNWIRED",
+    ...over,
+  });
+  const answers = [...wired];
+  return f;
+}
+
+test("W1 ★ 있고 이어졌다 — 묻지도 잇지도 않는다(installed:false · wired 칸 없음)", async () => {
+  const f = wtool({ wired: [true] });
+  assert.deepEqual(await f.run(), { ok: true, bin: BIN, installed: false });
+  assert.deepEqual(f.log, ["findBin", "wired"]);
+});
+test("W2 ★ 이어졌는지 모른다(구 CLI · 못 쟀다) — 종전대로 넘어간다(모르는 것을 «안 이어짐» 으로 읽으면 매번 묻고 매번 실패한다)", async () => {
+  for (const unknown of [null, undefined]) {
+    const f = wtool({ wired: [unknown] });
+    assert.deepEqual(await f.run(), { ok: true, bin: BIN, installed: false }, String(unknown));
+    assert.deepEqual(f.log, ["findBin", "wired"]);
+  }
+});
+test("W3 ★ 있는데 안 이어졌다 — 묻고(연결 확인) → 잇고 → 다시 잰다 · 설치는 하지 않는다 · 답에 wired:true", async () => {
+  const f = wtool();
+  assert.deepEqual(await f.run(), { ok: true, bin: BIN, installed: false, wired: true });
+  assert.deepEqual(f.log, ["findBin", "wired", "confirmWire", "wire", "wired"]);
+  assert.ok(!f.log.includes("confirm") && !f.log.includes("install"), "있는 도구를 다시 깔려고 했다");
+});
+test("W4 ★ 연결 확인에서 [취소] — cancelled, 잇지 않는다", async () => {
+  const f = wtool({ confirmWire: async () => { f.log.push("confirmWire"); return false; } });
+  assert.deepEqual(await f.run(), { ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." });
+  assert.deepEqual(f.log, ["findBin", "wired", "confirmWire"]);
+});
+test("W5 잇기가 실패했고 다시 재도 안 이어졌다 — not-wired(잇기가 준 사유 · 없으면 unwiredText · 그것도 없으면 기본 글)", async () => {
+  const a = wtool({ wired: [false], wire: async () => ({ ok: false, error: "잇기 실패 글" }) });
+  assert.deepEqual(await a.run(), { ok: false, reason: "not-wired", error: "잇기 실패 글" });
+  //  잇기의 답이 «됐다» 가 아니면(이상한 모양 포함) 실패로 접는다.
+  for (const odd of [undefined, null, "x", { ok: false }, { ok: false, error: 3 }, { ok: "yes" }]) {
+    const c = wtool({ wired: [false], wire: async () => odd });
+    assert.deepEqual(await c.run(), { ok: false, reason: "not-wired", error: "UNWIRED" }, JSON.stringify(odd));
+  }
+  const d = wtool({ wired: [false], wire: async () => ({ ok: false }), unwiredText: undefined });
+  assert.deepEqual(await d.run(), { ok: false, reason: "not-wired", error: "라이블리와 연결하지 못했습니다." });
+});
+test("W5b 경계 — 잇기는 됐다는데 다시 재도 «안 이어짐»(이음을 알아보는 자리가 어긋난 PC) → 로그인을 막지 않고 넘어간다 · 메인에 한 번 알린다", async () => {
+  let told = 0;
+  const f = wtool({ wired: [false], onWireMismatch: () => { told++; } });
+  assert.deepEqual(await f.run(), { ok: true, bin: BIN, installed: false, wired: false });
+  assert.equal(told, 1, "메인에 알리지 않았다(다음 [연결] 에서 또 묻는다)");
+  //  알림이 던져도 흐름은 막히지 않는다 · 알림 배선이 없는 호출자도 같은 답.
+  const g = wtool({ wired: [false], onWireMismatch: () => { throw new Error("x"); } });
+  assert.deepEqual(await g.run(), { ok: true, bin: BIN, installed: false, wired: false });
+  const h = wtool({ wired: [false] });
+  assert.deepEqual(await h.run(), { ok: true, bin: BIN, installed: false, wired: false });
+});
+test("W6 잇는 중 취소 신호 — 잇기가 끝나도 cancelled(«안 이어졌다» 로 말하지 않는다)", async () => {
+  const f = wtool({ wired: [false], wire: async () => { f.log.push("wire"); f.ctl.abort(); return { ok: true }; } });
+  assert.deepEqual(await f.run(), { ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." });
+  assert.deepEqual(f.log, ["findBin", "wired", "confirmWire", "wire"], "취소된 뒤에 다시 쟀다");
+});
+test("W7 경계 — 잇고 나서 다시 재지 못했다(모름) → 이은 것으로 본다(분명히 «안 이어짐» 일 때만 실패)", async () => {
+  const f = wtool({ wired: [false, null] });
+  assert.deepEqual(await f.run(), { ok: true, bin: BIN, installed: false, wired: true });
+});
+test("W8 없는 도구 — 설치 길 그대로(잇기를 따로 묻지 않는다 · 이어졌는지 재지도 않는다)", async () => {
+  const f = wtool({ bins: [null, BIN] });
+  assert.deepEqual(await f.run(), { ok: true, bin: BIN, installed: true });
+  assert.deepEqual(f.log, ["findBin", "confirm", "install", "findBin"]);
+});
+test("W9 연결 확인 창 — «Claude Code를 라이블리와 연결할까요?» · 안 이어졌다는 이유 · 줄을 전부 적되 설치 줄은 없다 · [연결]/[취소] 기본은 [취소]", () => {
+  //  명령어가 있는 PC — 도구만 잇는다(작업 폴더 · 노드 줄 없음).
+  const rows = setupRows({ tools: ["claude"], detected: ["claude"], cliUsable: true, workRoot: "~/workspace", node: false, toolsOnly: true });
+  const s = aiToolWireConfirmSpec({ rows, target: "ws.example.com", service: "Claude", tool: "Claude Code" });
+  assert.equal(s.message, "Claude Code를 라이블리와 연결할까요?");
+  assert.match(s.detail, /^이 컴퓨터의 Claude Code가 아직 라이블리와 연결되어 있지 않습니다\. Claude를 라이블리에서 쓰려면 연결해야 합니다\./);
+  assert.match(s.detail, /연결할 워크스페이스: ws\.example\.com/);
+  for (const r of rows) assert.ok(s.detail.includes(`· ${r.label}`), `확인 창에 없는 걸음: ${r.label}`);
+  assert.ok(!/Claude Code 설치/.test(s.detail), "있는 도구인데 설치한다고 적었다");
+  assert.deepEqual(s.buttons, ["연결", "취소"]); assert.equal(s.defaultId, 1); assert.equal(s.cancelId, 1);
+  //  명령어가 없는 PC — 잇기 전에 명령어 · 작업 폴더 · 웹에서 이 컴퓨터 쓰기까지(처음 설정 줄). 그래도 설치 줄은 없다.
+  const first = setupRows({ tools: ["claude"], detected: ["claude"], cliUsable: false, workRoot: "~/workspace", node: true, toolsOnly: false });
+  const t = aiToolWireConfirmSpec({ rows: first, target: "", service: "ChatGPT", tool: "Codex" });
+  assert.equal(t.message, "Codex를 라이블리와 연결할까요?");
+  for (const want of ["라이블리 명령어 설치 · 로그인 저장", "AI 도구 연결 · Claude Code", "작업 폴더 등록 · ~/workspace", "웹에서 이 컴퓨터 쓰기 켜기"]) assert.ok(t.detail.includes(want), want);
+  assert.ok(!/연결할 워크스페이스/.test(t.detail), "대상을 모르는데 빈 줄을 적었다");
+});
+test("W10 메인 배선 — 공용 걸음이 잇기 세 칸을 준다 · 지금 다시 잰다(구 CLI 는 모름) · 명령어가 없으면 «안 이어짐» · 곧바로 답은 «안 이어짐» 이 아닐 때만", () => {
+  const main = read("./main.mjs");
+  const at = main.indexOf("function aiToolSteps({");
+  const steps = main.slice(at, main.indexOf("\n}\n", at));
+  //  다시 재기 — 어긋났던 도구는 묻지 않음(null) · 2분 안의 «이어짐» 만 그대로 · 아니면 «모름» 으로 돌려 두고 다시 잰 **뒤에** 명령어를 본다.
+  assert.match(steps, /wired: async \(\) => \{\s*if \(wireMismatch\.has\(harness\)\) return null;\s*if \(state\.harnessKnown && state\.harnessWired\?\.\[harness\] === true && Date\.now\(\) - \(state\.harnessReadAt \|\| 0\) < 120_000\) return true;\s*patchState\(\{ harnessKnown: false \}\);[^\n]*\n\s*await refreshState\(\{ deep: true \}\);\s*if \(!state\.cliFound\) return false;\s*return state\.harnessKnown \? state\.harnessWired\?\.\[harness\] === true : null;\s*\},/, "이어졌는지를 지금 재지 않거나 · 모름을 «안 이어짐» 으로 읽거나 · 다시 재기 전에 명령어를 본다");
+  assert.match(steps, /onWireMismatch: \(\) => \{ wireMismatch\.add\(harness\);/, "어긋난 도구를 기억하지 않는다([연결] 마다 다시 묻는다)");
+  assert.match(main, /harnessReadAt: Date\.now\(\)/, "언제 읽었는지 적지 않는다(«2분 안» 을 잴 수 없다)");
+  assert.match(steps, /confirmWire: \(\) => \{ plan\(\); return confirmOnApp\(aiToolWireConfirmSpec\(\{ rows, target: hostOf\(target\.gateway\), service, tool \}\)\); \},/, "잇기 전에 네이티브로 묻지 않는다");
+  assert.match(steps, /wire: apply,/, "확인 창에 적은 줄 그대로 잇지 않는다");
+  //  상태 축 — 이 답에 도구 축이 있었을 때만 «안다».
+  assert.match(main, /harnessKnown: !!\(r\.result\.harness && typeof r\.result\.harness === "object"\)/, "구 CLI 의 빈 답을 «안 이어짐» 으로 읽는다");
+  //  곧바로 답(작업 중이어도 «있음») — 안 이어졌다고 알면 아래(확인 → 잇기)로 간다.
+  const hint = main.slice(main.indexOf("function wiredHint(harness) {"), main.indexOf("\n}\n", main.indexOf("function wiredHint(harness) {")));
+  assert.match(hint, /if \(wireMismatch\.has\(harness\)\) return null;\s*if \(!state\.cliFound\) return false;\s*return state\.harnessKnown \? state\.harnessWired\?\.\[harness\] === true : null;/);
+});
 
 // ── P. 이 PC 에 남기는 로그인 (#6237, 상민 2026-12-14 «당연히 앱에서 AI 로그인하면 그 PC 에도 반영돼야지 · AI 로그인은 PC 에 한 번») ──
 //  [연결] 이 이 PC 의 평소 자리에 로그인한다 — 따로 된 홈 · 파일 읽기 · 올리기가 없다(같은 로그인을 서버와 나눠 쓰면 한쪽이 끊긴다).
@@ -1218,7 +1334,7 @@ test("P11 배선 — 메인: 입력 · 자리 · 창 · 대상을 본 뒤 순서
   assert.match(main, /writeFileSync\(join\(LIVELY_DIR, PC_LOGIN_POKE\), /, "알림 파일을 라이블리 폴더 아래에 쓰지 않는다");
   //  도구만 깐 길(#6220)도 새 AI 를 노드에 알린다.
   const tool = main.slice(main.indexOf("async function computerAiTool(arg) {"), main.indexOf("\n}\n", main.indexOf("async function computerAiTool(arg) {")));
-  assert.match(tool, /if \(r\.ok && r\.installed === true\) pokeNodeAi\(\);/);
+  assert.match(tool, /if \(r\.ok && \(r\.installed === true \|\| r\.wired === true\)\) pokeNodeAi\(\);/);   // (#6250) 이었을 때도 노드에 알린다
   //  preload — AI id 한 칸만.
   const pre = readFileSync(fileURLToPath(new URL("../preload/web.cjs", import.meta.url)), "utf8");
   assert.match(pre, /aiPcLogin: \(opts\) => ipcRenderer\.invoke\("lively-web:computer:ai-pc-login", \{\s*harness: opts && typeof opts\.harness === "string" \? opts\.harness\.slice\(0, 64\) : null,\s*\}\),/);
