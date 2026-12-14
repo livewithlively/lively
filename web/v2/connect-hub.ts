@@ -41,7 +41,6 @@ import { upDirSupported, upDropZone, upFromInput, type UpItem } from '../project
 import { autoFolders, type AutoFolder } from './auto-folders.js';
 import { openUploadFiles } from './upload-files.js';
 import { myAiAccountsGrid } from '../me-ai.js';   // AI 계정 페이지 — 내 설정 [AI 계정 연결] 표 그대로(두 로그인)
-import { WELCOME_FILM, openWelcomeFilm } from './welcome-film.js';
 import { skipShareGuideAuto } from './share-guide.js';
 import { bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState } from './bg-upload.js';
 import { setRailImportBadge } from './rail.js';
@@ -153,6 +152,8 @@ export const HUB_COPY = {
   //  처음 설정 따라하기(#6065) — 위 띠의 1 · 2 · 3 을 차례로 밝힌다
   tourFiles: '내 파일을 올려 두세요', tourApps: '쓰던 앱을 골라 두세요', tourAppsS: '여러 개 골라 한 번에 가져와요', tourSkip: '건너뛰기',
   tourFolder: '아래에서 폴더 동기화도 설정할 수 있어요', tourBg: ' 연결은 뒤에서 계속돼요',
+  //  파일 걸음 — 올려도 저절로 넘어가지 않는다(원준 2026-12-14 «원하는 만큼 올리고 [다음]»).
+  tourFilesMore: '더 올리거나 다음을 누르세요', tourNext: '다음',
   //  파일 칸
   sFiles: '파일', filesPd: '내 컴퓨터의 파일과 폴더를 AI가 읽게 합니다.',
   filesDrop: '파일을 여기로 끌어다 놓으세요', filesDropS: '문서 · 시트 · PDF · 슬라이드. 폴더째 올리면 안의 파일까지 다 가져와요.',
@@ -216,7 +217,7 @@ export const HUB_COPY = {
   coverBoot: 'AI가 준비하고 있어요', coverWait: '잠시만 기다려 주세요',
   //  다 끝났을 때 — 한 번만 말한다(머리 · 지금 할 일 · 끝 칸에 같은 말이 세 번 있었다 · 원준 2026-12-11).
   finT: '다 가져왔어요', finTPart: '가져오기를 마쳤어요', finS: '가져온 자료는 AI가 정리해 둘게요.', finHead: '가져오기 완료',
-  //  처음 설정의 끝 — 축하 창 → [닫기] → 홈 + 소개 영상(원준 2026-12-11).
+  //  처음 설정의 끝 — 축하 창 → [닫기] → 홈(영상은 처음 설정 중 설치를 기다리며 본다 · 원준 2026-12-14).
   celebT: '환영해요! 준비를 모두 마쳤어요', celebS: '수고하셨어요. 가져온 자료는 AI가 정리하고 있어요.', celebS2: '이제 홈에서 AI에게 일을 시켜 보세요.', celebGo: '닫기',
   trouble: 'AI에게 물어보기', showPlan: '차례 보기', mini: '작게 보기', open: '열기', close: '닫기', skip: '건너뛰기',
   nowK: '내 차례', nowKAi: 'AI가 하는 중', helpCap: '막혔거나 이상해 보이면', helpCapAi: '이 창은 닫아도 계속됩니다', talkHead: '문제 해결 · AI와 대화',
@@ -250,7 +251,6 @@ export const HUB_COPY = {
   //  [나중에 할게요] 확인 — 아직 다 안 끝났고, 끝내면 이 안내로 돌아올 수 없다(원준 2026-12-11). 가져오기 자체는 언제든 된다.
   laterT: '처음 설정을 여기서 끝낼까요?', laterL1: '아직 다 끝나지 않았어요. 지금 끝내면 이 안내 화면으로 다시 돌아올 수 없어요.',
   laterL2: '가져오기는 나중에도 왼쪽 가져오기에서 할 수 있어요.', laterGo: '끝내기', laterBack: '계속하기',
-  guideTitle: '라이블리 화면은 이렇게 생겼어요', guideNote: '1분 40초 · 소리 없음 · 닫아도 [사용 가이드]에서 다시 볼 수 있어요',
   noAiTitle: 'AI 계정 없이 시작할까요?',
   noAiLines: ['AI 계정을 연결하지 않으면 올린 파일 정리와 자료 수집 뒤의 정리가 시작되지 않습니다.', '나중에 왼쪽 가져오기에서 언제든 연결할 수 있어요.'],
 } as const;
@@ -452,6 +452,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     upMoreN) as HTMLElement;
   upDropZone(upMore, upMore, (items) => takeFiles(items));
   upMore.hidden = true;
+  //  처음 설정의 파일 걸음을 마치는 단추 — 파일을 올렸거나 폴더를 정한 뒤에만 선다(그 전에는 말풍선의 [건너뛰기]).
+  const filesNext = el('button', { class: 'btn btn-primary cnh-next-go', type: 'button', 'data-up': 'next' },
+    el('span', { text: HUB_COPY.tourNext }), el('span', { 'aria-hidden': 'true', text: '→' })) as HTMLButtonElement;
+  const filesNextRow = el('div', { class: 'cnh-next' }, filesNext) as HTMLElement;
+  filesNextRow.hidden = true;
   const filesR = el('span', { class: 'cnh-ph-r', text: HUB_COPY.wOpt }) as HTMLElement;
   //  자동으로 가져올 폴더 — 앱에서만(이 컴퓨터의 폴더를 앱이 지켜본다). 한 번 올리기와 모양부터 다르게: 아이콘 · 설명 · [폴더 정하기].
   const syncGo = el('button', { class: 'btn btn-sm cnh-sync-go', type: 'button', 'data-up': 'auto', text: HUB_COPY.syncGo, onclick: () => { void pickAuto(); } }) as HTMLButtonElement;
@@ -464,7 +469,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  한 번 올리기(왼쪽)와 자동으로 가져올 폴더(오른쪽 · 앱에서만)를 한 칸 안에 나란히 둔다 — 같은 «파일» 이지만 하는 일이 달라 자리부터 나눈다(원준 2026-12-11).
     el('div', { class: 'cnh-fcols' },
       el('div', { class: 'cnh-fcol' }, upDrop, fileList, upMore, upStat),
-      syncRow ? el('div', { class: 'cnh-fcol cnh-fcol-sync' }, syncRow, autoList) : null)) as HTMLElement;
+      syncRow ? el('div', { class: 'cnh-fcol cnh-fcol-sync' }, syncRow, autoList) : null),
+    filesNextRow) as HTMLElement;
 
   //  쓰던 앱 · 코드 저장소 · 데이터베이스 — 같은 칸 모양. 머리에 거르기(전체 · 협업 · 문서 · 코드 · 데이터베이스)와 앱 찾기.
   type Filter = 'all' | 'work' | 'code' | 'db';
@@ -669,7 +675,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  · AI 는 연결될 때까지 머문다(#6173 윈도우 피드백 2026-12-13 «지피티 누르면 바로 파일 올리기로 넘어간다 · 다운받아지는 거 보고 넘기자»).
    *    [연결] 을 누르면 말풍선이 그 AI 의 진행(설치 몇 % · 브라우저에서 로그인 n/2)을 말하고, 연결되면 저절로 파일로 넘어간다.
    *    기다리기 싫으면 말풍선의 [다음으로] — 설치 · 로그인은 뒤에서 계속된다(종전 #6065 는 설치가 시작되면 곧바로 넘겼다).
-   *  · 파일은 하나라도 올리거나 폴더를 정하면, 쓰던 앱은 [가져오기] 를 누르면 다음으로. [나중에] · [건너뛰기] 는 그 걸음만 넘긴다. */
+   *  · 파일은 저절로 넘어가지 않는다(원준 2026-12-14) — 올리거나 폴더를 정하면 [다음] 이 서고, 누를 때 넘어간다.
+   *    지난번에 올린 것이 있어도 이 걸음은 보인다(더 올릴 수 있게). 쓰던 앱은 [가져오기] 를 누르면 다음으로.
+   *    [나중에] · [건너뛰기] 는 그 걸음만 넘긴다. */
   type Tour = 'ai' | 'files' | 'apps';
   const TOUR: Tour[] = ['ai', 'files', 'apps'];
   const tourHost: Record<Tour, HTMLElement> = { ai: secAi, files: secFiles, apps: secApps };
@@ -679,9 +687,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let aiRun: AiLoginPhaseDetail | null = null;
   let aiRunLoginIdx: number | undefined;   // 밝힘을 걷은 뒤 새 로그인 차례(1/2 → 2/2)가 오면 다시 밝힐 수 있게
   const aiBusy = (): AiLoginPhaseDetail | null => (aiRun && (aiRun.phase === 'prep' || aiRun.phase === 'install' || aiRun.phase === 'login' || aiRun.phase === 'failed') ? aiRun : null);
-  let filesTimer: ReturnType<typeof setTimeout> | undefined;
   const filesDone = (): boolean => counts().files > 0 || bgUploadFiles().length > 0 || auto.length > 0;
-  const tourOver = (t: Tour): boolean => t === 'ai' ? counts().ai > 0 : t === 'files' ? filesDone() : counts().apps + counts().data > 0;
+  const tourOver = (t: Tour): boolean => t === 'ai' ? counts().ai > 0 : t === 'files' ? false : counts().apps + counts().data > 0;
   function tourNext(): void {
     if (!tour) return;
     const at = TOUR.indexOf(tour);
@@ -701,8 +708,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   function paintSpot(): void {
     if (tour === undefined && groups && onb && firstRun) tour = TOUR.find((t) => !tourOver(t)) ?? null;
     if (tour === 'ai' && counts().ai > 0) { tourNext(); return; }
-    if (tour === 'files' && filesDone() && !filesTimer) filesTimer = setTimeout(() => { filesTimer = undefined; if (!gone && tour === 'files') tourNext(); }, 1200);
     const on = !!tour && !!groups && onb && firstRun;
+    const more = on && tour === 'files' && filesDone();
+    const appeared = more && filesNextRow.hidden;
+    filesNextRow.hidden = !more;
+    spotLater.hidden = more;
+    //  파일 줄이 늘어 단추가 화면 밖일 수 있다 — 처음 설 때 한 번만 데려온다.
+    if (appeared) requestAnimationFrame(() => { try { filesNext.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) { /* 비치명 */ } });
     root.classList.toggle('cnh-spot', on);
     coach.hidden = !on;
     for (const n of [head, lede, attn, qbar, webNote]) n?.toggleAttribute('inert', on);
@@ -711,7 +723,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const n = TOUR.indexOf(tour!) + 1;
     coachN.textContent = String(n);
     const run = tour === 'ai' ? aiBusy() : null;
-    coachT.textContent = tour === 'ai' ? (run && run.phase !== 'failed' ? HUB_COPY.spotBusy(run.brand) : HUB_COPY.spotT) : tour === 'files' ? HUB_COPY.tourFiles : HUB_COPY.tourApps;
+    coachT.textContent = tour === 'ai' ? (run && run.phase !== 'failed' ? HUB_COPY.spotBusy(run.brand) : HUB_COPY.spotT) : tour === 'files' ? (more ? HUB_COPY.tourFilesMore : HUB_COPY.tourFiles) : HUB_COPY.tourApps;
     const sub = tour === 'files' ? [aiBg ? aiBg + HUB_COPY.tourBg : '', folders ? HUB_COPY.tourFolder : ''].filter(Boolean).join(' · ')
       : tour === 'apps' ? [aiBg && counts().ai === 0 ? aiBg + HUB_COPY.tourBg : '', HUB_COPY.tourAppsS].filter(Boolean).join(' · ')
         : run ? (run.phase === 'install' ? HUB_COPY.spotInst(run.pct) : run.phase === 'login' ? HUB_COPY.spotLogin(run.index, run.total) : run.phase === 'failed' ? HUB_COPY.spotFail : HUB_COPY.spotPrep) : '';
@@ -722,6 +734,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   //  [나중에] · [다음으로] — 그 걸음만 넘긴다. AI 가 설치 · 로그인 중이면 그 일은 뒤에서 이어진다(다음 말풍선이 그렇게 말한다).
   spotLater.onclick = () => { const run = tour === 'ai' ? aiBusy() : null; if (run && run.phase !== 'failed') aiBg = run.brand; tourNext(); };
+  filesNext.onclick = () => { if (tour === 'files') tourNext(); };
   //  (#6173) AI 로그인 칸의 단계 — 처음 설정 말풍선이 진행을 말하고, 사람 차례(login)가 끝나면 밝힌 로그인 칸을 걷는다.
   //   종전(#6065)엔 [연결]을 누르고 설치 막대가 보이면 곧바로 파일로 넘겼다 — 이제 연결될 때까지 머문다(연결되면 paintSpot 이 넘긴다).
   aiHost.addEventListener(AI_LOGIN_PHASE, (e) => {
@@ -1736,7 +1749,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const onFocus = (): void => { void reloadTiles(); if (!lspotDismissed) spotLogin(); };
   window.addEventListener('focus', onFocus);
 
-  /* ── 처음 설정 끝내기 — [나중에 할게요] · [홈으로] 둘 다 홈으로 가서 온보딩 영상(기초)을 띄운다 ── */
+  /* ── 처음 설정 끝내기 — [나중에 할게요] · [홈으로] 둘 다 곧바로 홈으로 간다(영상은 띄우지 않는다 · 원준 2026-12-14) ── */
   let finishing = false;
   async function finish(later: boolean): Promise<void> {
     if (finishing) return;
@@ -1767,11 +1780,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       opts.onFirstRun?.();
       //  가져오는 중인 차례는 그대로 둔다 — 처음 설정이 끝나도 가져오기는 이어진다(맨 위 한 줄이 남는다).
       skipShareGuideAuto();
-      //  이 경로는 새 영상으로 안내를 마친다. 옛 안내와 자동 영상이 다음 접속에 다시 뜨지 않게 두 표식을 함께 남긴다.
+      //  옛 안내 카드와 자동 영상이 다음 접속에 뜨지 않게 두 표식을 함께 남긴다.
       await api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ share_guide_seen: true, welcome_film_seen: true }) }).catch(() => null);
       opts.onDone?.();
       location.hash = '#/';
-      openWelcomeFilm(WELCOME_FILM, { title: HUB_COPY.guideTitle, note: HUB_COPY.guideNote });
     } catch (e: any) {
       toast(`마무리하다 막혔어요. ${(e && e.message) || '알 수 없는 오류'} — 잠시 뒤 다시 눌러 주세요.`, true);
     } finally {
@@ -1829,7 +1841,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     destroy(): void {
       if (gone) return; gone = true;
       window.removeEventListener('focus', onFocus);
-      offUpload(); offFiles(); offFolders?.(); window.removeEventListener('resize', placeCoach); clearTimeout(filesTimer); unspotLogin();
+      offUpload(); offFiles(); offFolders?.(); window.removeEventListener('resize', placeCoach); unspotLogin();
       if (poll) { window.clearInterval(poll); poll = 0; }
       if (nowTick) { window.clearInterval(nowTick); nowTick = undefined; }
       dropRun();
