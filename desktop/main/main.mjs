@@ -2410,7 +2410,7 @@ const autoTool = createAutoTool({
   visible: () => appWinVisible() && !appWin.isMinimized(),
   hold: () => { computerBusy = "tool-install"; pushComputerChange(); },
   //  네이티브 확인 — 워크스페이스 창에 붙여 띄우고, 사람이 누른 단추 번호를 그대로 돌려준다(창을 못 띄웠으면 null — «묻지 못했다»).
-  //  사람이 이 앱에서 로그인을 시작했으면 묻지 않고 곧바로 준비한다 — 그동안 화면은 소개 카드와 그 아래 진행 줄을 보인다(#6066).
+  //  사람이 이 앱에서 로그인을 시작했으면 묻지 않고 곧바로 준비한다 — 그동안 화면은 온보딩 영상과 그 아래 진행 줄을 보인다(#6066).
   //   링크로 들어온 판(누가 시작했는지 모른다)만 [설정하기] · [취소] 로 묻는다.
   askless: (target) => asklessFor({ accountByApp, appLoginGateway, target }),
   confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec({ canCancel: true })).then((r) => r.response, () => null),

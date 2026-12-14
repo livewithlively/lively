@@ -29,41 +29,6 @@
 //       맥의 말(.dmg · Applications)이 없다 · 주 단추 없음
 //   M5l 그 밖(리눅스) — 받는 곳 페이지를 열었을 뿐이라 다 받은 표시도 그림도 없다
 //
-//  N. 받는 동안의 소개 카드(#6066 · 2026-12-12 원준 «다운 받는 도중에 우리 그 모달 보여주려 했었는데» — 12-07 흐름 «다운로드 중 라이블리 소개 → 이어서 하기»)
-//   N1 ★ (맥 · 중계) [앱 받기] → 받는 화면에 들어서면 아직 안 본 사람에게 카드를 한 번 띄운다 · 마지막 단추는 «이어서 하기» · 카드 아래 줄은 «앱 설치 … 퍼센트»(걸음 번호 없음 · #6173)
-//   N2 ★ 카드가 떠 있는 동안 이 화면은 초점 · Tab 을 가져가지 않는다. 다 받으면 줄이 «다 받았어요» 로 바뀌고, 카드를 표식 없이 걷고(close 1 · onDone 0)
-//       설치 안내(그림)가 서며 초점이 제목으로 온다 — 카드 밑에서 넘어가면 그림이 가려진다(2026-12-12 원준 «다 받았으면 그 그림이 뜨게»)
-//   N3 [다시 받기] 로 받는 화면에 다시 와도 카드는 또 뜨지 않는다(묻지도 않는다)
-//   Nw ★ 윈도우(도우미 — 누르자마자 받아진다) — 카드를 띄우지 않는다(띄웠다 곧 걷으면 깜빡일 뿐) · 곧 설치 안내
-//   N4 이미 본 사람(due=false) · 프로필을 못 읽음(due 가 실패) — 띄우지 않고 받는 화면이 그대로 초점을 잡는다
-//   N5 설치 안내에서 이어 연 판(받기가 없다) — 묻지 않는다(카드는 앱이 띄운다)
-//   N6 맥 · 중계 없음(끝을 모른다) — 줄은 표시 없는 안내(info) · 걷히면 설치 안내로
-//   N7 아직 받는 중에 걷혔다 — 받는 화면에 남아 초점을 잡고, 다 받으면 저절로 설치 안내로
-//   N8 ★ 카드를 보는 중에 앱이 열렸다(#6152) — 카드를 표식 없이 걷고(close 1회 · onDone 은 부르지 않는다) «앱에서 열렸어요» 가 선다
-//       ★ 한 겹: 줄마다 테두리 · 그림자 · 바탕이 없다(모달 안의 모달)
-//   M5o 옛 계정 서버(바로 여는 주소 없음) — 종전 «앱에서 열기» 화면으로 보낸다
-//   M5n 여는 주소가 하나도 없다 — 단추가 꺼져 있고 눌러도 보내지 않는다
-//   M6  앱에서 이어 하기 — [다시 열기] 는 한 번 더 보낸다 · [설치 방법 다시 보기] 는 설치 안내로 되돌아간다
-//   M7  받는 중에 나갔다가 다른 탭에서 이어 열었다(이 탭이 시작한 받기가 없다) — 설치 안내부터 선다
-//   M8  ★ 앱으로 들어온 것을 보면 «앱에서 열렸어요» 로 바뀐다 — 스스로 풀리지 않는다(앱에서 쓰게 한다). [브라우저에서 계속 쓰기] 를 눌러야 풀린다
-//       아직 대기면 그대로 · 열린 얼굴에는 [탭 닫기] 와 [브라우저에서 계속 사용] 둘
-//   M8c ★ 열린 뒤 아무것도 안 누르면 정한 시간 뒤 이 탭을 닫는다(window.close 1회) — 브라우저가 막아 남아 있으면 [탭 닫기] 가 꺼진다
-//   M8u ★ 올리는 중에 열렸다 — 세지 않고 닫지 않는다([탭 닫기] 꺼짐) · 다 올라가면 그때부터 세서 닫는다
-//   M9  초대할 수 없는 사람 — 걸음 점 3개(초대 없음)
-//   M11 ★ 앱 받기 얼굴의 [브라우저에서 사용] — 모달이 사라지고 잠금이 풀린다 · 풀림 콜백 1회(까닭 web) · 이 탭에 표식 · 받기 0회 · 진행 저장 0회 · 어디로도 보내지 않는다
-//   M11b 표식을 남길 수 없는 창(저장소가 던진다) — 그래도 풀린다(던지지 않는다)
-//   M12 ★ 앱 받기 얼굴의 [앱 열기](이미 설치) — 받기 0회 · 자리 handoff 저장 · 바로 여는 주소로 1회 · 잠금은 그대로
-//   M12n 여는 주소가 하나도 없다 — [앱 열기] 링크가 없다(브라우저 링크는 있다)
-//   M13 ★ 표식이 있는 탭의 부팅 판정 — 없음 · 진행(welcome)을 묻지 않는다 / 표식을 지우면 다시 잠근다
-//   M14 앱 여는 중 얼굴의 [브라우저에서 사용] — M11 과 같다
-//   M15 ★ 모든 얼굴(초대 · 받기 · 받는 중 맥/윈도우 · 설치 맥/윈도우 · 여는 중 · 열림)의 글과 읽어 주는 이름에 겹화살괄호가 없다
-//   M10 처음 설정을 더 나아간 사람의 자리 위에 얹는다(덮어쓰지 않는다)
-//   P1  계정 체계가 없는 워크스페이스 — 문 상태를 묻지 않는다 → 없음
-//   P2  브라우저 · 대기 · 관리자 → 잠금 · 초대
-//   P3  문 상태 조회 실패 → 없음(잠그지 않는다)
-//   P4  ★ 앱 — 처음 오는 사람이어도 모달이 없다 · 진행을 더 묻지 않는다
-//   P5  앱 · 처음 아님 → 없음
-//   P6  읽어 둔 문 상태 — 읽힌 답은 다시 묻지 않고 쓴다(중계 주소 포함) / «대상 아님» 으로 읽힌 답은 붙들지 않고 다시 묻는다
 //  C. 부팅 덮개(#6173 «동료 초대 뜨기 바로 전에 잠깐 워크스페이스 반짝»)
 //   C1 ★ 문이 설 수 있는 부팅이면 동기로 덮는다 — 불투명 · 화면 전체 · 모달과 같은 바탕 · 두 번 불러도 한 겹
 //   C2 ★ 대기 — 판정 뒤에도 덮개는 모달이 설 때까지 남고, 모달이 서면 걷힌다(한 겹만 남는다)
@@ -364,92 +329,7 @@ async function PAGE_MAIN() {
     await sleep(450); R.m4k.mac.after = step(); }
   srv.dl = null; sessionStorage.clear();
 
-  // N — 받는 동안의 소개 카드. 셸이 주는 intro 를 가짜로 — 카드 대신 단추 하나를 몸에 붙이고 그 단추가 초점을 잡는다.
-  const introStub = (dueAns) => {
-    const L = { asked: 0, opens: [], lines: [], node: null, x: null, closed: 0, done: 0 };
-    L.opts = { intro: {
-      due: () => { L.asked++; return dueAns === "fail" ? Promise.reject(new Error("x")) : Promise.resolve(dueAns); },
-      open: (x) => {
-        L.opens.push(x.finishLabel); L.x = x;
-        const d = document.createElement("div"); d.className = "it-stub"; const b = document.createElement("button"); b.textContent = "카드"; d.appendChild(b);
-        document.body.appendChild(d); b.focus(); L.node = d;
-        x.line.subscribe(() => L.lines.push(x.line.now()));
-        return true;
-      },
-      close: () => { L.closed++; if (L.node) L.node.remove(); L.node = null; },
-    } };
-    L.finish = () => { if (L.node) L.node.remove(); L.node = null; L.done++; L.x.onDone(); };
-    L.inStub = () => !!document.activeElement && !!document.activeElement.closest(".it-stub");
-    L.inGate = () => !!document.activeElement && !!document.activeElement.closest(".apg-back");
-    return L;
-  };
-  const tab = () => { const ev = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(ev); return ev.defaultPrevented; };
-  // N1 · N2 · N3 — 맥 · 중계(받은 양을 안다)
-  OS = MAC; sessionStorage.clear(); srv.dl = { ok: true, state: "sending", sent: 30, total: 100 };
-  let IN = introStub(true);
-  log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
-  act("get").click(); await sleep(200);
-  R.n1 = { step: step(), asked: IN.asked, opens: IN.opens.slice(), line: IN.x ? IN.x.line.now() : null, inStub: IN.inStub() };
-  R.n2 = { tabPrevented: tab(), inStubAfterTab: IN.inStub() };
-  srv.dl = { ok: true, state: "done", sent: 100, total: 100 }; await sleep(120);
-  R.n2.mid = { step: step(), stub: !!IN.node, inStub: IN.inStub(), line: IN.x.line.now() };
-  await sleep(450);   // 100% 를 보이는 시간(300ms) → 카드를 걷고 설치 안내로
-  R.n2.after = { step: step(), closed: IN.closed, done: IN.done, stub: !!IN.node, focusTitle: !!document.activeElement && document.activeElement.id === "apg-title", kinds: IN.lines.map((l) => l.kind), texts: IN.lines.map((l) => l.text) };
-  srv.dl = { ok: true, state: "sending", sent: 1, total: 100 };
-  act("again").click(); await sleep(150);
-  R.n3 = { againStep: step(), asked: IN.asked, opens: IN.opens.length, inGate: IN.inGate() };
-  // Nw — 윈도우: 카드를 띄우지 않는다
-  OS = WIN; sessionStorage.clear();
-  IN = introStub(true);
-  log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
-  act("get").click(); await sleep(120);
-  R.nw = { step: step(), asked: IN.asked, opens: IN.opens.length, inGate: IN.inGate(), stub: !!document.querySelector(".it-stub") };
-  await sleep(800);
-  R.nw.after = step();
-  OS = MAC;
-  // N4 — 이미 본 사람 · 프로필 실패
-  R.n4 = {};
-  for (const ans of [false, "fail"]) {
-    sessionStorage.clear();
-    IN = introStub(ans);
-    log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
-    act("get").click(); await sleep(120);
-    R.n4[String(ans)] = { step: step(), asked: IN.asked, opens: IN.opens.length, inGate: IN.inGate() };
-  }
-  // N5 — 설치 안내에서 이어 연 판
-  sessionStorage.clear();
-  IN = introStub(true);
-  log = start({ mode: "web-lock", step: "install" }, { opts: IN.opts }); await sleep(150);
-  R.n5 = { step: step(), asked: IN.asked, opens: IN.opens.length };
-  // N7 — 아직 받는 중에 걷혔다(맥 · 중계)
-  sessionStorage.clear(); srv.dl = { ok: true, state: "sending", sent: 10, total: 100 };
-  IN = introStub(true);
-  log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
-  act("get").click(); await sleep(150);
-  if (IN.x) IN.finish(); await sleep(60);
-  R.n7 = { step: step(), inGate: IN.inGate() };
-  srv.dl = { ok: true, state: "done", sent: 100, total: 100 };
-  await sleep(600);
-  R.n7.after = step(); R.n7.closed = IN.closed;
-  // N6 — 맥 · 중계 없음(끝을 모른다)
-  OS = MAC; sessionStorage.clear(); srv.dl = null;
-  IN = introStub(true);
-  log = start({ mode: "web-lock", step: "get" }, { gate: { download: null }, opts: IN.opts }); await sleep(30);
-  act("get").click(); await sleep(200);
-  R.n6 = { step: step(), opens: IN.opens.length, line: IN.x ? IN.x.line.now() : null };
-  if (IN.x) IN.finish(); await sleep(30);
-  R.n6.after = step();
-  // N8 — 카드를 보는 중에 앱이 열렸다(맥 · 아직 받는 중)
-  sessionStorage.clear(); srv.dl = { ok: true, state: "sending", sent: 10, total: 100 };
-  IN = introStub(true);
-  log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
-  act("get").click(); await sleep(150);
-  R.n8 = { open0: !!IN.node };
-  srv.gate = gate({ state: "done" });
-  await sleep(8600);   // 문 상태는 8초마다 묻는다
-  R.n8.after = { closed: IN.closed, done: IN.done, stub: !!IN.node, step: step(), modal: !!back() };
   if (cur) { cur.destroy(); cur = null; }
-  srv.gate = gate(); sessionStorage.clear(); srv.dl = null;
 
   // M5 — 설치 안내 → [라이블리 앱 열기]
   log = start({ mode: "web-lock", step: "install" }); await sleep(30);
@@ -898,55 +778,6 @@ t("M4k 새로고침 — 이 탭이 누른 받기가 남아 있으면 받는 화�
   //  맥 — 같은 번호로 다시 묻는다(새로 받지 않는다) · 다 받았으면 설치 안내로
   assert.equal(R.m4k.mac.step0, "recv"); assert.equal(R.m4k.mac.relay, 0, "이어 열었을 뿐인데 또 받았다");
   assert.ok(R.m4k.mac.pids >= 1, "이어 연 받기의 양을 묻지 않는다"); assert.equal(R.m4k.mac.after, "install");
-});
-t("N1 ★ 받는 동안 소개 카드 — 아직 안 본 사람에게 한 번 · 마지막 단추는 이어서 하기 · 줄은 앱 설치 · 퍼센트(번호 없음)", () => {
-  assert.equal(R.n1.step, "recv"); assert.equal(R.n1.asked, 1, "봤는지 묻지 않았다"); assert.deepEqual(R.n1.opens, ["이어서 하기"], "★ 받는 동안 소개 카드가 뜨지 않는다");
-  assert.equal(R.n1.line && R.n1.line.kind, "run"); assert.match(R.n1.line.text, /^앱 설치 · .*30%$/, `줄: ${JSON.stringify(R.n1.line)}`);
-  assert.equal(R.n1.inStub, true, "카드가 잡은 초점을 받는 화면이 빼앗았다");
-});
-t("N2 ★ 다 받으면 카드를 표식 없이 걷고 설치 안내(그림)가 선다 — 카드 밑에서 넘어가 그림이 가려지지 않는다", () => {
-  assert.equal(R.n2.tabPrevented, false, "★ 카드 위의 Tab 을 받는 화면이 가로챘다"); assert.equal(R.n2.inStubAfterTab, true);
-  //  100% 를 보이는 동안은 카드가 그대로 · 줄은 다 받았다고 말한다
-  assert.equal(R.n2.mid.step, "recv"); assert.equal(R.n2.mid.stub, true); assert.equal(R.n2.mid.inStub, true, "100% 를 보이는 동안 초점을 빼앗았다");
-  assert.equal(R.n2.mid.line.kind, "info"); assert.match(R.n2.mid.line.text, /다 받았어요/);
-  assert.equal(R.n2.after.step, "install", "다 받았는데 설치 안내로 넘어가지 않았다");
-  assert.equal(R.n2.after.closed, 1, "★ 다 받았는데 카드가 설치 안내 그림을 가린 채다");
-  assert.equal(R.n2.after.done, 0, "걷으며 다 본 것으로 처리했다 — 앱이 이어 보일 장을 잃는다");
-  assert.equal(R.n2.after.stub, false); assert.equal(R.n2.after.focusTitle, true, "카드를 걷은 뒤 초점이 설치 안내로 오지 않았다");
-  assert.ok(R.n2.after.kinds.includes("run") && R.n2.after.kinds.includes("info"), `줄이 받는 중 → 다 받음으로 바뀌지 않았다: ${R.n2.after.texts}`);
-});
-t("N3 다시 받으러 와도 카드는 또 뜨지 않는다(묻지도 않는다)", () => {
-  assert.equal(R.n3.againStep, "recv"); assert.equal(R.n3.asked, 1, "다시 왔는데 또 물었다"); assert.equal(R.n3.opens, 1, "★ 카드가 또 떴다");
-  assert.equal(R.n3.inGate, true);
-});
-t("Nw ★ 윈도우(도우미 — 누르자마자 받아진다) — 카드를 띄우지 않고 곧장 설치 안내(다운로드 완료 그림)가 맨 앞에 선다", () => {
-  assert.equal(R.nw.step, "install", "★ 다운로드 완료 그림이 곧장 서지 않는다"); assert.equal(R.nw.asked, 0, "윈도우에서 카드를 띄우려 물었다"); assert.equal(R.nw.opens, 0);
-  assert.equal(R.nw.stub, false, "★ 다운로드 완료 그림 위에 소개 카드가 떠 있다");
-  assert.equal(R.nw.inGate, true); assert.equal(R.nw.after, "install");
-});
-t("N4 이미 본 사람 · 프로필을 못 읽음 — 띄우지 않고 받는 화면이 그대로 초점을 잡는다", () => {
-  for (const k of ["false", "fail"]) {
-    const r = R.n4[k];
-    assert.equal(r.step, "recv", k); assert.equal(r.asked, 1, k); assert.equal(r.opens, 0, `${k}: 카드가 떴다`); assert.equal(r.inGate, true, `${k}: 초점이 화면에 없다`);
-  }
-});
-t("N5 설치 안내에서 이어 연 판 — 묻지 않는다(카드는 앱이 띄운다)", () => {
-  assert.equal(R.n5.step, "install"); assert.equal(R.n5.asked, 0); assert.equal(R.n5.opens, 0);
-});
-t("N6 맥 · 중계 없음(끝을 모른다) — 줄은 표시 없는 안내(info, 돌지 않는다) · 걷히면 설치 안내로", () => {
-  assert.equal(R.n6.step, "recv"); assert.equal(R.n6.opens, 1);
-  assert.equal(R.n6.line && R.n6.line.kind, "info", `줄: ${JSON.stringify(R.n6.line)}`); assert.match(R.n6.line.text, /^앱 설치 · .*열어 설치/);
-  assert.equal(R.n6.after, "install", "끝을 모르는 받기 — 카드를 다 본 뒤에도 받는 화면에 붙들었다");
-});
-t("N7 아직 받는 중에 걷혔다 — 받는 화면에 남아 초점을 잡고, 다 받으면 저절로 설치 안내로", () => {
-  assert.equal(R.n7.step, "recv"); assert.equal(R.n7.inGate, true, "걷힌 뒤 초점이 화면으로 돌아오지 않았다"); assert.equal(R.n7.after, "install");
-  assert.equal(R.n7.closed, 0, "이미 걷힌 카드를 또 걷었다");
-});
-t("N8 ★ 카드를 보는 중에 앱이 열렸다 — 표식 없이 걷고(onDone 없음) 앱에서 열렸어요 가 선다(#6152)", () => {
-  assert.equal(R.n8.open0, true, "카드가 뜨지 않았다(전제)");
-  assert.equal(R.n8.after.closed, 1, "★ 앱이 열렸는데 웹의 카드를 걷지 않았다 — 두 곳에서 같은 카드를 본다");
-  assert.equal(R.n8.after.done, 0, "걷으며 다 본 것으로 처리했다");
-  assert.equal(R.n8.after.stub, false); assert.equal(R.n8.after.step, "opened"); assert.equal(R.n8.after.modal, true);
 });
 t("M5c ★ 설치 창 그림의 앱 아이콘은 실제 라이블리 아이콘이다 — 초록 바탕에 흰 고리. 파란 바탕의 글자 «L» 이 아니다", () => {
   const i = R.m5.before.icon;
