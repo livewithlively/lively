@@ -11,8 +11,12 @@ export function defaultThresholdsBytes(totalBytes: number | null | undefined): {
   return { pressureFreeBytes: Math.min(20 * GB, t * 0.10), targetFreeBytes: Math.min(40 * GB, t * 0.20) };
 }
 
-/** (순수) 화면용 — GB 소수 한 자리. */
-export function defaultThresholdsGb(totalBytes: number | null | undefined): { pressure_free_gb: number; target_free_gb: number; idle_days: number } {
+/**
+ * (순수) 화면용 — GB 소수 한 자리. 쉬는 기간은 정해 두지 않으면 남은 공간으로 정한다(kit idleDaysFor — #6183):
+ *  시작 기준 아래 1일 · 그 절반(critical_free_gb) 아래 6시간. 그래서 기본값 idle_days 는 null 이다(고정 «3일» 이 아니다).
+ */
+export function defaultThresholdsGb(totalBytes: number | null | undefined): { pressure_free_gb: number; target_free_gb: number; idle_days: null; critical_free_gb: number } {
   const d = defaultThresholdsBytes(totalBytes);
-  return { pressure_free_gb: Math.round(d.pressureFreeBytes / GB * 10) / 10, target_free_gb: Math.round(d.targetFreeBytes / GB * 10) / 10, idle_days: 3 };
+  return { pressure_free_gb: Math.round(d.pressureFreeBytes / GB * 10) / 10, target_free_gb: Math.round(d.targetFreeBytes / GB * 10) / 10, idle_days: null,
+    critical_free_gb: Math.round(d.pressureFreeBytes / 2 / GB * 10) / 10 };
 }
