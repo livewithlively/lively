@@ -18,6 +18,7 @@
 //  D11 매니지드(LIVELY_LOGIN_REDIRECT_URL) → GET · POST · 교환 모두 404 · 코드 · 세션 안 만듦
 //  D12 교환 — 맞으면 200 {ok, session, expires_at, expires_in} · mintSession(사람) / 틀리면 400 bad_code · 세션 안 만듦
 //  D13 [계속] POST 의 출처 판정 표
+//  D14 ★ AI 웹 칸(x-lively-surface)에서는 [계속] 화면 · POST 모두 403 · 코드 안 만듦
 //  S1  issueDesktopCode — 평문이 아닌 sha256 저장 · challenge · 5분 · 43자 코드
 //  S2  exchangeDesktopCode — 꼴이 틀리면 DB 를 안 친다 · sha256(code) 와 S256(verifier) 로 소비 · 비활성/사람 아님 → null
 //  P1  parseDesktopLogin 경계 · P2 쿠키 왕복 · P3 S256 은 RFC 7636 부록 B 값
@@ -229,6 +230,18 @@ test("D12 교환 — 맞으면 사람 세션, 틀리면 400 이고 세션을 만
     const bad = await fetch(r.url + "/api/ui/desktop-login/exchange", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: CODE, code_verifier: "w".repeat(43) }) });
     assert.equal(bad.status, 400);
     assert.deepEqual(r.minted, ["alice"], "틀린 verifier 로 세션이 생겼다");
+  } finally { await r.close(); }
+});
+
+test("D14 ★ AI 웹 칸(x-lively-surface)에서는 [계속] 화면도 [계속] POST 도 받지 않는다 — 그 칸은 AI 가 누를 수 있다", async () => {
+  const r = await rig();
+  try {
+    const page = await go(r.url + "/api/ui/desktop-login" + Q, { ...nav, "sec-fetch-site": "none", "x-lively-surface": "browser" });
+    assert.equal(page.status, 403);
+    assert.doesNotMatch(await page.text(), /<form/, "AI 웹 칸에 [계속] 단추를 그렸다");
+    const post = await postConfirm(r.url, { origin: ORIGIN, "sec-fetch-site": "same-origin", "x-lively-surface": "browser" });
+    assert.equal(post.status, 403);
+    assert.deepEqual(r.issued, [], "AI 웹 칸에서 코드를 만들었다");
   } finally { await r.close(); }
 });
 
