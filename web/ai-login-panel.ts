@@ -190,8 +190,10 @@ export const AI_LOGIN_PHASE = 'ai-login-phase';
  *   ⚠ 카드를 **지우는 경로를 두지 않는다.** 실측(2026-08-31): 조회가 30초 끊기자 탈출로가 카드를 덮어
  *    받은 주소와 사람이 치던 코드까지 지웠다. 여기서는 채우기만 하고, 실패·정체는 잔글씨로만 말한다.
  *  opts.guide(#5965 처음 설정) — 주소 · 코드 카드를 **번호 붙은 안내** 로 그린다(주고받는 것 · 탈출로는 같다). [나] 창은 종전 카드 그대로.
+ *  opts.central(#6237) — **중앙 컴퓨터(서버의 내 홈)** 에 로그인한다. 이 PC 에 AI 도구를 까는 걸음(#6220 runTool)을 건너뛴다 —
+ *   중앙 로그인에는 이 PC 의 도구가 필요 없다. ChatGPT 의 앱 로그인(runApp)은 결과를 서버로 올리는 중앙 로그인이라 그대로 쓴다.
  */
-export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<void>, opts: { guide?: boolean; headless?: boolean } = {}): AiLoginPanel {
+export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<void>, opts: { guide?: boolean; headless?: boolean; central?: boolean } = {}): AiLoginPanel {
   const panel = el('div', { class: 'aiacct-login' + (opts.guide ? ' ob-guide' : ''), hidden: true });
   let handle: InlineLoginHandle | null = null;
   //  (#6015) 앱 로그인 — 사람이 [코드로 로그인] 을 골랐거나 이 서버가 넘겨받지 않으면 종전 길로 옮기고 돌아오지 않는다.
@@ -594,7 +596,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const bridge = appBridge();
     if (bridge && appLoginRoute({ appLogin: a.appLogin, bridge, forced: viaCode }) === 'app') { handle?.stop(); handle = null; runApp(bridge); return; }
     //  (#6220) 앱 안의 Claude — 이 PC 에 Claude Code 가 있게 한 뒤 종전 로그인으로 잇는다(runTool 머리말). 구 앱 · 브라우저는 곧바로 종전 로그인.
-    const tool = appToolBridge();
+    const tool = opts.central ? null : appToolBridge();
     if (tool && appToolRoute({ key: a.key, bridge: tool, skipped: toolSkipped }) === 'ensure') { handle?.stop(); handle = null; runTool(tool, restart); return; }
     startServer(restart);
   };

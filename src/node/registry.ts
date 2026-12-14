@@ -10,7 +10,7 @@ import { logger } from "../log.js";
 import { servedAgentVersion } from "./agent-bundle.js";   // #1713 — 노드에게 알려줄 서빙 번들 지문(단일 출처)
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
 import {
-  NODE_WS_PATH, PROTO_VER, CLOSE_SELF_NODE, decodeChanFrame, parseMsg, nodeSessionVisible, projectNodeSession, nodeCaps, nodeHarnesses, harnessesFromUpdate, NODE_BASELINE_OPS, NODE_BASELINE_HARNESSES,
+  NODE_WS_PATH, PROTO_VER, CLOSE_SELF_NODE, decodeChanFrame, parseMsg, nodeSessionVisible, projectNodeSession, nodeCaps, nodeHarnesses, harnessesFromUpdate, nodeLogins, NODE_BASELINE_OPS, NODE_BASELINE_HARNESSES,
   type NodeToGwMsg, type GwToNodeMsg, type NodeOp, type NodeResources, type TaskDoneMsg,
 } from "./protocol.js";
 import { authNodeTokenDetailed, getNode, touchNode, appendNodeLinkEvent, type OrgNode } from "./store.js";
@@ -56,6 +56,9 @@ interface NodeConn {
   harnesses: string[];   // #1713 — 이 노드가 실제로 띄울 수 있는 하네스(hello 보고 · 미보고면 기준선)
   //  #5962 — 이 노드의 AI 가 실제로 고를 수 있는 모델(hello · models 보고). null = 모른다(구 번들 · 못 읽음) → 화면·검사는 카탈로그.
   models: ModelMenus | null;
+  //  #6237 — 이 PC 의 AI 가 로그인돼 있나(hello · logins 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null = 구 번들(모름).
+  //   연결 수명만 든다(DB 에 적지 않는다) — 꺼진 PC 의 로그인은 쓸 데가 없고, 다시 붙으면 hello 가 새로 싣는다.
+  logins: Record<string, boolean> | null;
   // 이 연결이 속한 테넌트(공유 게이트웨이). 업그레이드 헤더에서 한 번 정하고 연결 수명 내내 고정한다 —
   //  WS 이벤트 핸들러는 Express 를 안 타므로 요청 컨텍스트가 없다(아래 inTenant 가 이 값으로 다시 연다).
   //  단일 테넌트 배포에서는 null(종전 그대로 컨텍스트 없이 돈다).
@@ -123,7 +126,7 @@ export async function hydrateNodeStates(): Promise<number> {
 }
 let heartbeat: NodeJS.Timeout | null = null;
 
-export interface NodePublic { id: string; name: string; kind: string; owner: string; online: boolean; lastStateTs: number | null; sessions: number; connectedAt: number | null; models?: ModelMenus | null }
+export interface NodePublic { id: string; name: string; kind: string; owner: string; online: boolean; lastStateTs: number | null; sessions: number; connectedAt: number | null; models?: ModelMenus | null; logins?: Record<string, boolean> | null }
 
 // 관리/생성폼용 노드 현황(연결 관점) — DB 목록과 조인은 라우트가(여긴 라이브 연결만 안다).
 export function liveNodes(): NodePublic[] {
@@ -131,7 +134,7 @@ export function liveNodes(): NodePublic[] {
   const seen = new Set<string>();
   for (const [id, c] of inScope(conns)) {
     const st = states.get(keyOf(id));
-    out.push({ id, name: c.node.name, kind: c.node.kind, owner: c.node.owner_member, online: true, lastStateTs: st?.ts ?? null, sessions: st?.sessions.length ?? 0, connectedAt: c.connectedAt, models: c.models });
+    out.push({ id, name: c.node.name, kind: c.node.kind, owner: c.node.owner_member, online: true, lastStateTs: st?.ts ?? null, sessions: st?.sessions.length ?? 0, connectedAt: c.connectedAt, models: c.models, logins: c.logins });
     seen.add(id);
   }
   for (const [id, st] of inScope(states)) {
@@ -1034,6 +1037,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     //  세션 폼이 이 값으로 선택지를 거른다 — 없는 하네스를 고르고 [생성하기] 뒤에 502 를 보던 것을 사전에 막는다.
     c.harnesses = nodeHarnesses(m.harnesses);
     c.models = cleanModelMenus(m.models);   // #5962 — 미보고(구 번들)면 null
+    c.logins = m.logins === undefined ? null : nodeLogins(m.logins);   // #6237 — 미보고(구 번들) · 꼴이 틀림이면 null(모름)
     // #1849 — 잠자기 억제 결과도 함께 기록한다(미보고면 COALESCE 가 기존 값을 지키고, 그건 '모름'으로 남는다).
     void touchNode(c.node.id, {
       platform: m.platform, agentVer: m.agentVer, host: m.host, caps: [...c.caps], harnesses: [...c.harnesses],
@@ -1077,6 +1081,15 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     c.harnesses = next;
     void touchNode(c.node.id, { harnesses: [...c.harnesses] }).catch(() => { /* 비치명 — 다음 hello 가 다시 싣는다 */ });
     logger.info({ node: c.node.id, harnesses: c.harnesses }, "노드가 띄울 수 있는 AI 가 바뀌었다(연결 중 알림)");
+    return;
+  }
+  //  #6237 — hello 뒤 이 PC 의 AI 로그인이 바뀌었다(로그인 · 로그아웃 · 새로 깔린 AI 를 처음 쟀다). 연결에만 든다(DB 미러 없음 —
+  //   새 세션 칸 · 연결 도우미 · AI 계정 목록이 liveNodes 로 읽는다). 꼴이 틀린 알림은 아무것도 바꾸지 않는다.
+  if (m.t === "logins") {
+    const next = nodeLogins(m.logins);
+    if (!next) return;
+    c.logins = next;
+    logger.info({ node: c.node.id, logins: c.logins }, "이 PC 의 AI 로그인이 바뀌었다(연결 중 알림)");
     return;
   }
   if (m.t === "workerState") {
@@ -1191,7 +1204,7 @@ export function setupNodeUpgrade(server: Server): void {
         //  hello 를 받으면 그 노드가 선언한 실제 목록으로 교체된다.
         const c: NodeConn = {
           node, ws: ws as LiveWS, nextReq: 1, pending: new Map(), nextChan: 1, chans: new Map(),
-          lastTouch: Date.now(), connectedAt: Date.now(), hasDocker: false, caps: new Set(NODE_BASELINE_OPS), harnesses: [...NODE_BASELINE_HARNESSES], models: null,
+          lastTouch: Date.now(), connectedAt: Date.now(), hasDocker: false, caps: new Set(NODE_BASELINE_OPS), harnesses: [...NODE_BASELINE_HARNESSES], models: null, logins: null,
           tenant,
         };
         conns.set(k, c);

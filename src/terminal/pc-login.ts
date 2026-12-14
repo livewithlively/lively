@@ -1,0 +1,36 @@
+// 내 컴퓨터의 AI 로그인 (#6237) — AI 계정 목록(GET /api/ui/me/ai-accounts)의 줄마다 «켜 둔 내 컴퓨터에서 로그인돼 있나» 를 싣는다. 순수.
+//
+//  목록의 loggedIn 은 **중앙 컴퓨터(서버의 내 홈)** 의 로그인이다 — 그 뜻은 그대로 둔다(중앙 세션 · 자료 정리 · AI 계정 커넥터가 그 칸을 본다).
+//  내 컴퓨터에서 여는 세션은 그 PC 의 평소 로그인으로 돈다(node-access nodeHostProfile #1541). 노드가 그 로그인을 재서 알리고(harness-login.ts),
+//  여기서 줄마다 한 칸(pc)으로 접는다. 가져오기의 «연결됨» · 새 세션의 AI 기본값이 중앙 또는 내 컴퓨터를 함께 본다.
+//  공유 컴퓨터는 보지 않는다 — 거기 로그인은 그 PC 주인의 것이다(내 세션엔 그 로그인이 쓰이지 않는다).
+
+export interface PcNode {
+  name: string;
+  /** 내 소유인가 */
+  mine: boolean;
+  online: boolean;
+  /** 그 컴퓨터가 띄울 수 있는 하네스(노드 보고 · 미보고면 기준선) */
+  harnesses: readonly string[];
+  /** 그 컴퓨터의 AI 로그인 표(노드 보고) — null = 구 번들(모름) */
+  logins: Readonly<Record<string, boolean>> | null;
+}
+
+/** 줄의 pc 칸 — loggedIn: 참(어느 내 컴퓨터에서든 로그인됨) · 거짓(켜 둔 내 컴퓨터 모두 로그인 전) · null(모름). node: 그 컴퓨터 이름. */
+export interface PcLogin { loggedIn: boolean | null; node: string }
+
+/**
+ * 켜 둔 내 컴퓨터 가운데 그 AI 를 띄울 수 있는 것들로 판정한다. 그런 컴퓨터가 없으면 null(칸을 싣지 않는다).
+ *  · 하나라도 로그인돼 있으면 참(그 컴퓨터 이름).
+ *  · 모르는 컴퓨터(구 번들 · 그 AI 를 잴 줄 모름)가 하나라도 있으면 null — 그 컴퓨터는 로그인돼 있을 수 있다(«로그인 전» 으로 단정하지 않는다).
+ *  · 모두 로그인 전이라고 알렸으면 거짓.
+ */
+export function pcLoginOf(key: string, nodes: readonly PcNode[]): PcLogin | null {
+  const mine = nodes.filter((n) => n.mine && n.online && n.harnesses.includes(key));
+  if (!mine.length) return null;
+  const yes = mine.find((n) => n.logins?.[key] === true);
+  if (yes) return { loggedIn: true, node: yes.name };
+  const unknown = mine.find((n) => !n.logins || typeof n.logins[key] !== "boolean");
+  if (unknown) return { loggedIn: null, node: unknown.name };
+  return { loggedIn: false, node: mine[0]!.name };
+}

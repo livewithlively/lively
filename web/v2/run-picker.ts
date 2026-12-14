@@ -29,13 +29,15 @@
 //  홈 입력창(v2/views.ts) · 프로젝트 새 세션 자리(v2/panes-parts.ts) · 프로젝트 '클로드로 실행' 기본값(projects/selection.ts) ·
 //  세션 대화창(session-chat.ts — 헬퍼만).
 import { api, el, toast } from '../core.js';
-import { isAiHarness, nodeOptions, nodeWhere, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode } from './run-prefs.js';
+import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeOptions, nodeWhere, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode, type RunWant } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
 import { refitAfterFonts, type FontSetLike } from '../lib/font-refit.js';   // #5616 글꼴 뒤 다시 재기 — 마이크로태스크로 돌지 않게
 import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록
 import { defaultRunAi, rememberedAi } from '../lib/run-default-ai.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
-import { connectedAi, connectedAiNow } from './ai-connected.js';
+import { centralLoginsNow, connectedAi, connectedAiNow } from './ai-connected.js';
+import { askCentralLogin, openCentralLogin } from './central-login.js';   // #6237 — 중앙에 그 AI 로그인이 없을 때의 창과 가져오기로 보내기
+import { AI_BRAND } from '../lib/ai-logos.js';
 // 잎 모듈로 옮긴 것들의 재수출 — 종전 import 경로(run-picker)를 그대로 쓰는 소비자를 깨지 않는다.
 export { defaultNodeId, nodeCanRunAi, runPrefs, saveRunPrefs, type RunNode, type RunPrefs } from './run-prefs.js';
 
@@ -169,8 +171,10 @@ export interface RunPicker {
    * [시키기] 직전의 값(#3833) — **노드 축을 다시 읽고** 정한다. value() 와 달리 비동기인 이유는 그것이 이 축의
    *  성질이기 때문이다: 어느 컴퓨터가 켜져 있나는 «지금» 을 물어야 하고, 그 답이 틀리면 세션이 딴 데서 열린다.
    *  고른 컴퓨터가 아닌 데로 가게 되면 그 사실을 한 줄로 말한다(조용히 바꾸지 않는다).
+   *  null(#6237) — 보내지 않는다. 중앙 컴퓨터에서 열리는데 중앙에 그 AI 로그인이 없어 창을 띄웠고, 사람이 로그인하러 갔거나 취소했다.
+   *   부르는 쪽은 쓰던 글을 그대로 두고 입력을 다시 연다.
    */
-  resolve(): Promise<RunPick>;
+  resolve(): Promise<RunPick | null>;
   /** 입력 잠금(보내는 중). */
   disable(on: boolean): void;
 }
@@ -198,6 +202,13 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   /** 카탈로그(어떤 AI 가 있나)를 받았나 — 받기 전에는 AI 칸을 그리지 않는다. */
   let loaded = false;
   let harnessKey = defaultRunAi({ remembered: chosen, candidates: [], connected: linked });
+  //  (#6237) 중앙 컴퓨터(서버의 내 홈)의 AI 로그인 — 연결한 AI 와 같은 답에서 온다(ai-connected.ts). 모르면 null.
+  //   실행 컴퓨터 칸이 «그 AI 가 로그인된 곳» 을 먼저 고르고(run-prefs defaultNodeId), 로그인 전인 자리에 «(로그인 필요)» 를 붙인다.
+  let central: Record<string, boolean | null> | null = centralLoginsNow();
+  const aiLabel = (k: string): string => AI_BRAND[k] || findHarness(harnesses, k)?.label || k;
+  const wantFor = (ai: string): RunWant => ({ ai, label: aiLabel(ai), central: central && Object.hasOwn(central, ai) ? central[ai] : null });
+  /** 자리를 고를 때 볼 AI — 사람이 고른 것 · 연결한 첫 AI · 지금 칸의 AI 순(컴퓨터를 바꿔도 흔들리지 않는 것이 먼저). */
+  const want = (): RunWant => wantFor(chosen || (linked && linked[0]) || harnessKey);
 
   const sel = (cls: string, title: string): HTMLSelectElement =>
     el('select', { class: 'v2-run-sel ' + cls, title, 'aria-label': title }) as HTMLSelectElement;
@@ -235,8 +246,8 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     const h = findHarness(harnesses, harnessKey);
     return h ? withModelMenu(h, menuAt(nodes, centralMenus(), nodeKey(), h.key)) : null;
   };
-  /** 실행 노드 — 규칙(#2172)이거나 사람이 칸에서 고른 것. 꺼졌으면 규칙으로. */
-  const nodeKey = (): string => resolveNodeDefault(nodes, nodePref());
+  /** 실행 노드 — 규칙(#2172 · #6237 로그인된 곳 먼저)이거나 사람이 칸에서 고른 것. 꺼졌으면 규칙으로. */
+  const nodeKey = (): string => resolveNodeDefault(nodes, nodePref(), want());
   // 이 노드가 띄울 수 있는 하네스 키 집합(없거나 미보고면 null = 제한 없음 — 클래식 폼과 같은 규칙).
   const nodeAllow = (): Set<string> | null => {
     const id = nodeKey();
@@ -287,7 +298,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   function paintNode(): void {
     nodeSel.hidden = !nodes.length;
     if (!nodes.length) return;
-    const choices = nodeOptions(nodes);
+    const choices = nodeOptions(nodes, want());
     const pref = nodePref();
     nodeSel.replaceChildren(...choices.map((o) => {
       const op = el('option', { value: o.v }, o.t) as HTMLOptionElement;
@@ -297,7 +308,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       return op;
     }));
     nodeSel.value = choices.some((o) => o.v === pref) ? pref : '';
-    nodeSel.title = '어느 컴퓨터에서 열까요 — 「자동」은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 열어요.\n지금 이 설정이면: ' + nodeWhere(nodes, pref);
+    nodeSel.title = '어느 컴퓨터에서 열까요 — 「자동」은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 열어요.\n지금 이 설정이면: ' + nodeWhere(nodes, pref, want());
   }
   function paint(): void {
     paintGear();
@@ -397,21 +408,55 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   const takeLinked = (v: string[] | null, now = false): void => {
     const before = harnessKey;
     linked = v; settled = true;
+    central = centralLoginsNow();   // (#6237) 같은 답에서 온 중앙 로그인
     //  카탈로그가 아직 안 왔다 — 값만 정해 두고(그 사이 누른 [시키기] 가 쓴다) 그리기는 카탈로그가 왔을 때 한다.
     if (!loaded) { harnessKey = defaultRunAi({ remembered: chosen, candidates: [], connected: linked }); return; }
     if (!now && document.activeElement === provSel) { provSel.addEventListener('blur', () => paint(), { once: true }); return; }
     paint();
     if (harnessKey !== before) { modelSel.value = ''; effortSel.value = ''; paint(); }   // AI 가 바뀌었으면 모델 · 추론은 그 AI 의 기억값으로
   };
-  const resolve = async (): Promise<RunPick> => {
+  /** (#6237) 그 AI 가 로그인됐다고 알린 켜진 내 컴퓨터(세션이 많은 쪽) — 중앙 로그인 창의 [그 컴퓨터에서 열기]. */
+  const loggedPc = (ai: string): RunNode | null => nodes
+    .filter((n) => n.online && (typeof n.mine === 'boolean' ? n.mine : !n.shared) && nodeHasAi(n, ai) && nodeAiLogin(n, ai) === true)
+    .sort((a, b) => (b.sessions || 0) - (a.sessions || 0))[0] || null;
+  const resolve = async (): Promise<RunPick | null> => {
     //  고른 적 없는 사람 — 연결한 AI 를 알고 나서 정한다(방금 읽었으면 기다리지 않는다 · 상한 4초). 칸이 «불러오는 중» 일 때 누른 [시키기] 도 여기서 기다린다.
     if (!chosen) takeLinked(await connectedAi(), true);
     nodes = await refreshNodes(3000);
     paintNode(); fit();   // 칸이 말하는 곳을 방금 읽은 사실로 맞춘다
-    const ch = resolveNodeChoice(nodes, nodePref());
+    let ch = resolveNodeChoice(nodes, nodePref(), want());
+    //  (#6237) 중앙에서 열린다 — 그때만 중앙 로그인을 기다린다(내 PC 로 가는 [시키기] 는 그 답을 기다리지 않는다 · 격리 리뷰).
+    //   고른 적 있는 사람은 칸이 설 때 읽어 둔 답이 아직 없으면 여기서 읽는다(방금 읽었으면 기다리지 않는다 · 상한 4초).
+    if (!ch.id && chosen && central === null) {
+      await connectedAi();
+      central = centralLoginsNow();
+      ch = resolveNodeChoice(nodes, nodePref(), want());
+      paintNode(); fit();
+    }
+    //  중앙에서 열리는데 중앙에 그 AI 로그인이 없다 — 묻기 전에 지금 다시 읽는다(다른 탭에서 막 로그인하고 왔을 수 있다 · 30초 묵은 답으로 묻지 않는다).
+    if (!ch.id && needsLoginAt(nodes, '', wantFor(harnessKey))) {
+      await connectedAi({ fresh: true });
+      central = centralLoginsNow();
+      ch = resolveNodeChoice(nodes, nodePref(), want());
+      paintNode(); fit();
+    }
     if (ch.fellBack) {
       const to = ch.id ? (nodes.find((n) => n.id === ch.id)?.name || ch.id) : '중앙 컴퓨터';
       toast(`«${ch.fellBack.name}»${FELL_BACK[ch.fellBack.why]} «${to}» 에서 엽니다.`);
+    }
+    const ai = harnessKey;
+    if (!ch.id && needsLoginAt(nodes, '', wantFor(ai))) {
+      //  창 — [중앙 컴퓨터에 로그인] 은 가져오기를 **새 탭**으로 연다(이 탭의 쓰던 글 · 고른 칸은 그대로). 돌아올 주소로 지금 탭을 싣는다.
+      const alt = loggedPc(ai);
+      const choice = await askCentralLogin({ label: aiLabel(ai), alt: alt ? (alt.name || alt.id) : null });
+      if (choice === 'alt' && alt) return { ...pick(), node: alt.id };
+      if (choice === 'login') openCentralLogin(ai, location.hash || '#/');
+      return null;
+    }
+    //  내 컴퓨터에서 여는데 그 컴퓨터의 그 AI 가 로그인 전이다 — 막지 않는다(세션 안에서 로그인할 수 있다). 무엇이 일어날지만 말한다.
+    if (ch.id && needsLoginAt(nodes, ch.id, wantFor(ai))) {
+      const n = nodes.find((x) => x.id === ch.id);
+      toast(`🖥 ${(n && n.name) || ch.id} 의 ${aiLabel(ai)}는 아직 로그인 전이에요. 세션이 열리면 먼저 로그인을 물어요.`);
     }
     return { ...pick(), node: ch.id };
   };
@@ -422,6 +467,8 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     //   처음 설정(AI 연결)을 지나 홈으로 온 사람의 칸이 그 전에 받은 «AI를 못 찾음» 과 «자동 · 중앙 컴퓨터» 로 남았다 — 그 PC 가 방금 AI 를 알렸어도.
     freshenNodes();
   });
+  //  (#6237) 고른 적 있는 사람도 중앙 로그인을 읽어 둔다 — 실행 컴퓨터 칸의 «(로그인 필요)» 와 «자동» 의 자리가 그 답을 쓴다.
+  if (chosen) void connectedAi().then(() => { central = centralLoginsNow(); if (loaded && document.activeElement !== nodeSel) paint(); });
   if (!chosen) {
     void connectedAi().then((v) => takeLinked(v));
     //  줄에 손이 닿을 때 다시 읽는다(방금 읽었으면 요청 없음) — 다른 자리에서 연결을 바꾸고 돌아온 사람의 칸이 옛 값으로 남지 않게.

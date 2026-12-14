@@ -325,6 +325,50 @@ await t("P12~P15 노드 하네스 — 로그인 순서 · 로그인 없으면 �
   assert.equal(nodeHarnessFor(N("m", { harnesses: ["shell", "claude"] }), ["shell", "claude"]), "claude", "P15 셸을 AI 로 골랐다");
 });
 
+// ── (#6237) 내 컴퓨터의 AI 로그인 — 노드가 알린 표(logins). 내 PC 세션은 그 PC 의 평소 로그인으로 돈다(#1541) ──
+//  상민 2026-12-14 «AI 로그인은 PC 에 한 번 · 이미 로그인된 노드면 로그인 과정 없이». 그 PC 에 로그인된 AI 가 먼저이고,
+//  깔린 AI 가 모두 로그인 전이면 중앙(서버 로그인이 있을 때 — 바로 된다)으로 돌린다. 공유 컴퓨터는 그 표를 보지 않는다(그 PC 주인의 로그인).
+await t("P16~P20 노드 하네스 × 로그인 — PC 에 로그인된 AI 먼저 · 모두 로그인 전이면 중앙(서버 로그인 있을 때) · 모름은 종전 · 공유는 종전", () => {
+  assert.equal(nodeHarnessFor(N("m", { harnesses: ["claude", "codex"], logins: { claude: false, codex: true } }), ["claude", "codex"]), "codex",
+    "P16 ★ 서버 로그인 순서(claude)보다 그 PC 에 로그인된 codex 가 먼저 — claude 로 열면 로그인 화면에서 멈춘다");
+  assert.equal(nodeHarnessFor(N("m", { harnesses: ["claude", "codex"], logins: { claude: false, codex: false } }), ["claude"]), null,
+    "P17 ★ 그 PC 의 AI 가 모두 로그인 전 · 서버엔 claude 로그인 → null(중앙에서 연다)");
+  assert.equal(nodeHarnessFor(N("m", { harnesses: ["claude", "codex"], logins: { claude: false, codex: false } }), []), "claude",
+    "P18 어디에도 로그인이 없다 → 그 PC 의 첫 AI(세션 안에서 로그인을 묻는다 · 종전과 같다)");
+  assert.equal(nodeHarnessFor(N("m", { harnesses: ["claude", "codex"], logins: null }), ["codex", "claude"]), "codex",
+    "P19 로그인 표가 없는 노드(구 번들)는 종전 규칙 그대로");
+  assert.equal(nodeHarnessFor(N("m", { harnesses: ["claude", "codex"], logins: { claude: false } }), ["claude"]), "codex",
+    "P19b 잴 줄 모르는(표에 없는) AI 는 «모름» — 로그인 전으로 단정하지 않는다");
+  assert.equal(nodeHarnessFor(N("s", { mine: false, harnesses: ["claude"], logins: { claude: true } }), []), null,
+    "P20 공유 컴퓨터는 그 PC 의 로그인 표를 보지 않는다(내 자격이 없다 — 종전 null)");
+  assert.equal(nodeHarnessFor(N("s", { mine: false, harnesses: ["claude"], logins: { claude: false } }), ["claude"]), "claude",
+    "P20b 공유 컴퓨터 — 종전 그대로(서버 로그인 ∩ 그 노드)");
+});
+
+await t("P21~P22 자리 × 로그인 — 로그인된 내 PC 가 세션 많은 PC 보다 앞선다 · 모두 로그인 전인 내 PC 가 공유 컴퓨터로 새지 않는다", () => {
+  const busy = N("busy", { sessions: 10, logins: { claude: false, codex: false } });
+  const idle = N("idle", { sessions: 0, logins: { claude: true } });
+  assert.equal(chooseConnectPlace([busy, idle], "").nodeId, "idle", "P21 ★ 로그인된 내 PC 를 고른다(세션 많은 쪽은 도우미가 로그인 화면에서 멈춘다)");
+  assert.equal(chooseConnectPlace([busy, N("shared", { mine: false })], "").nodeId, "busy",
+    "P22 로그인된 내 PC 가 없으면 종전 규칙(내 것 먼저) — 그다음 nodeHarnessFor 가 중앙으로 돌릴지 정한다");
+  assert.equal(chooseConnectPlace([N("old", { logins: null }), N("new", { sessions: 5, logins: { claude: true } })], "").nodeId, "new",
+    "P21b 표가 없는 PC(모름)도 후보 — 둘 다 후보면 종전 동률 깨기(세션 많은 쪽)");
+});
+
+await t("C22 ★ 내 PC 의 AI 가 모두 로그인 전 · 서버엔 로그인 → 도우미는 중앙에서 연다(로그인 화면에서 멈추는 PC 대신)", async () => {
+  const { deps, log } = fake({ usable: ["claude"], nodes: [N("pc", { harnesses: ["codex", "shell"], logins: { codex: false } })] });
+  const r = await openConnectRun(user, { text: "노션 연결해 줘" }, deps);
+  assert.ok(r.ai && r.created);
+  assert.deepEqual(log.open.map((x) => [x.nodeId, x.harness]), [["", "claude"]], "로그인 전인 PC 의 codex 로 열었다");
+});
+
+await t("C23 내 PC 에 로그인된 AI 가 있으면 서버 로그인 없이도 그 PC 에서 그 AI 로 연다", async () => {
+  const { deps, log } = fake({ usable: [], nodes: [N("pc", { harnesses: ["claude", "codex", "shell"], logins: { claude: false, codex: true } })] });
+  const r = await openConnectRun(user, { text: "노션 연결해 줘" }, deps);
+  assert.ok(r.ai && r.created);
+  assert.deepEqual(log.open.map((x) => [x.nodeId, x.harness]), [["pc", "codex"]]);
+});
+
 await t("C18 ★ 내 컴퓨터가 켜져 있으면 새 가져오기 세션을 그 컴퓨터에서 연다 — 결과에 그 컴퓨터", async () => {
   const { deps, log } = fake({ nodes: [N("laibeulliui-macmini")] });
   const r = await openConnectRun(user, { text: "리니어 연결해 줘" }, deps);

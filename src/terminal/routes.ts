@@ -334,6 +334,7 @@ export function registerTerminal(app: express.Express, server: Server, verifier:
 async function runNodesFor(me: string): Promise<Array<{
   id: string; name: string; kind: string; shared: boolean; mine: boolean;
   online: boolean; connectedAt: number | null; sessions: number; harnesses: string[]; models: ModelMenus | null;
+  logins: Record<string, boolean> | null;
 }>> {
   const live = new Map(liveNodes().map((n) => [n.id, n]));
   return (await listNodes().catch(() => []))
@@ -345,6 +346,8 @@ async function runNodesFor(me: string): Promise<Array<{
       harnesses: nodeHarnesses(n.agent_harnesses),
       //  #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(hello 보고). null 이면 화면은 카탈로그(구 번들 · 꺼진 노드).
       models: live.get(n.id)?.models ?? null,
+      //  #6237 — 그 PC 의 AI 가 로그인돼 있나(노드 보고 · 연결 중에만). null = 모름(꺼짐 · 구 번들). 화면이 «(로그인 필요)» 와 «자동» 의 자리를 정한다.
+      logins: live.get(n.id)?.logins ?? null,
     }));
 }
 
@@ -455,7 +458,14 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const { IMPORT_HARNESSES, aiLoginImportUsable } = await import("./ai-login-import.js");
     const appLogin = new Set<string>();
     for (const h of IMPORT_HARNESSES) if (accounts.some((a) => a.key === h) && await aiLoginImportUsable(h)) appLogin.add(h);
-    res.json({ accounts: accounts.map((a, i) => ({ ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}) })) });
+    //  (#6237) pc — 켜 둔 내 컴퓨터에서 그 AI 가 로그인돼 있나(pc-login.ts). loggedIn 은 그대로 **중앙 컴퓨터**의 로그인이다.
+    //   켜 둔 내 컴퓨터에 그 AI 가 없으면 싣지 않는다. 목록을 못 읽으면 칸 없이 종전 답이다.
+    const { pcLoginOf } = await import("./pc-login.js");
+    const pcNodes = await runNodesFor(idOf(userOf(req))).catch(() => []);
+    res.json({ accounts: accounts.map((a, i) => {
+      const pc = pcLoginOf(a.key, pcNodes);
+      return { ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}), ...(pc ? { pc } : {}) };
+    }) });
   }));
   // ── AI 로그인을 **터미널 없이** (#2055 후속, 2026-08-28) ─────────────────────────────────
   //  종전엔 «로그인 전용 세션 + 그 터미널을 새 탭»(웹) / **새 창**(데스크톱 앱)이었다. 사람이 실제로 할 일은

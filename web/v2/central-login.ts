@@ -1,0 +1,92 @@
+// v2/central-login.ts — «중앙 컴퓨터에 로그인이 필요해요» 창과, 가져오기의 그 로그인 자리로 보내기 (#6237).
+//
+//  상민 2026-12-14: «AI 로그인은 PC 에 한 번 … 중앙컴퓨터로 세션 만들려 하면, 세션 만들 때 중앙컴퓨터 고르면 안내 보이고 서버에 AI 로그인하는
+//   가져오기 화면으로 이동시키는 게 맞지 않음?» · «로그인 화면 보낼 때 UX 신경 써줘».
+//  그래서:
+//   ① 새 세션이 중앙 컴퓨터에서 열리려는데 중앙 컴퓨터에 그 AI 로그인이 없다 → 보내기 직전에 이 창을 띄운다
+//      (실행 컴퓨터 칸은 미리 «중앙 컴퓨터 (로그인 필요)» 로 말해 둔다 — 누르고 나서야 알게 하지 않는다).
+//   ② 창은 왜 필요한지 · 내 컴퓨터 로그인은 그대로라는 것 · 쓰던 글은 남는다는 것을 말한다. 고를 것은 셋이다 —
+//      [중앙 컴퓨터에 로그인](주) · [🖥 그 AI 가 로그인된 내 컴퓨터에서 열기](있을 때만) · [취소].
+//   ③ 로그인은 **새 탭**의 가져오기에서 한다(#/connect/_ai?login=<AI>&back=<지금 주소>) — 지금 탭(쓰던 글 · 고른 칸)은 그대로 둔다.
+//      그 자리는 까닭을 말하는 띠를 세우고 그 AI 의 중앙 로그인을 곧바로 펼친다. 끝나면 [하던 화면으로] 가 이 탭으로 데려온다(connect-hub.ts).
+import { closeOverlay, el, openOverlay } from '../core.js';
+import { requestOpenRoute } from './ctx-registry.js';
+import { josa } from '../lib/studio-flow.js';
+
+/** 로그인 자리가 서는 가져오기 칸(주소의 둘째 마디) — AI 칸. */
+export const CENTRAL_LOGIN_PANE = '_ai';
+const AI_KEY_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+/** 돌아갈 주소로 받는 꼴 — 셸 주소(#/…)이고 가져오기 자신이 아닐 때만(돌아간 곳이 또 이 자리면 맴돈다). */
+const backOk = (b: string): boolean => b.startsWith('#/') && !/^#\/connect(?:[/?]|$)/.test(b) && b.length <= 512;
+
+/** (순수) 가져오기의 중앙 로그인 자리 주소. back 이 받을 꼴이 아니면 싣지 않는다. */
+export function centralLoginHref(ai: string, back?: string | null): string {
+  const q = new URLSearchParams({ login: ai });
+  if (back && backOk(back)) q.set('back', back);
+  return '#/connect/' + CENTRAL_LOGIN_PANE + '?' + q.toString();
+}
+/** (순수) 주소의 login · back 을 읽는다 — login 이 하네스 키 꼴이 아니면 null. */
+export function readCentralLogin(params: URLSearchParams): { ai: string; back: string | null } | null {
+  const ai = String(params.get('login') || '');
+  if (!AI_KEY_RE.test(ai)) return null;
+  const b = String(params.get('back') || '');
+  return { ai, back: backOk(b) ? b : null };
+}
+/** 가져오기의 중앙 로그인 자리를 새 탭으로 연다(같은 주소의 탭이 이미 있으면 그 탭으로). 지금 탭은 그대로다. */
+export function openCentralLogin(ai: string, back?: string | null): void {
+  requestOpenRoute(centralLoginHref(ai, back), true);
+}
+
+/**
+ * AI 이름 + 목적격 조사(을/를). 공용 josa 는 영문 끝 글자를 낱자 소리로 어림한다 — AI 이름은 낱말로 읽으므로 둘이 틀린다
+ *  (Grok = 그록 → 을 · 공용은 «케이» 로 읽어 를 / Cursor = 커서 → 를 · 공용은 «알» 로 읽어 을). 아는 이름은 읽는 소리로 적어 두고, 모르는 이름만 공용 규칙.
+ */
+const AI_OBJ: Readonly<Record<string, string>> = { Claude: '를', ChatGPT: '를', Gemini: '를', Cursor: '를', Grok: '을', Codex: '를', 'Claude Code': '를' };
+export function aiObj(label: string): string { return Object.hasOwn(AI_OBJ, label) ? label + AI_OBJ[label] : josa(label, '을'); }
+
+export type CentralChoice = 'login' | 'alt' | null;
+/** (순수) 창의 글 — 시험이 문구를 이 함수로 본다. */
+export function centralLoginCopy(label: string, alt: string | null): { title: string; msg: string; line: string; login: string; alt: string | null } {
+  return {
+    title: `중앙 컴퓨터에 ${label} 로그인이 필요해요`,
+    msg: `이 세션은 중앙 컴퓨터에서 열려요. 중앙 컴퓨터에서 ${aiObj(label)} 쓰려면 ${label} 계정을 한 번 연결해야 해요.`,
+    line: '내 컴퓨터의 로그인은 그대로예요. 쓰던 글도 이 자리에 남겨 둘게요.',
+    login: '중앙 컴퓨터에 로그인',
+    alt: alt ? `🖥 ${alt} 에서 열기` : null,
+  };
+}
+
+/**
+ * 창 — label: 사람 말 AI 이름(Claude · ChatGPT). alt: 그 AI 가 로그인된 내 컴퓨터 이름(있을 때만 버튼).
+ *  답: 'login' 로그인하러 간다 · 'alt' 내 컴퓨터에서 연다 · null 취소(Esc · 바깥 누름 포함). 창을 닫는 그 순간 답한다.
+ */
+export function askCentralLogin(o: { label: string; alt?: string | null }): Promise<CentralChoice> {
+  const c = centralLoginCopy(o.label, o.alt || null);
+  return new Promise((resolve) => {
+    let done = false;
+    const opener = document.activeElement as HTMLElement | null;
+    const finish = (v: CentralChoice): void => {
+      if (done) return; done = true;
+      closeOverlay(back); document.removeEventListener('keydown', onKey);
+      //  취소면 부른 자리(입력 칸)로 초점을 돌려준다 — 바로 다른 컴퓨터를 고르거나 고쳐 쓸 수 있게.
+      if (v === null && opener && document.contains(opener)) opener.focus();
+      resolve(v);
+    };
+    const cancel = el('button', { class: 'btn btn-ghost', type: 'button', text: '취소', onclick: () => finish(null) }) as HTMLButtonElement;
+    const alt = c.alt ? el('button', { class: 'btn', type: 'button', 'data-act': 'alt', text: c.alt, onclick: () => finish('alt') }) as HTMLButtonElement : null;
+    const go = el('button', { class: 'btn btn-primary', type: 'button', 'data-act': 'login', text: c.login, onclick: () => finish('login') }) as HTMLButtonElement;
+    const box = el('div', { class: 'ov-box ov-confirm cl-box', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'clTitle' },
+      el('div', { class: 'ov-head' }, el('h3', { id: 'clTitle', text: c.title })),
+      el('div', { class: 'ov-confirm-body' },
+        el('p', { class: 'ov-confirm-msg', text: c.msg }),
+        el('p', { class: 'ov-confirm-line', text: c.line })),
+      el('div', { class: 'ov-confirm-acts' }, cancel, alt, go)) as HTMLElement;
+    const back = el('div', { class: 'ov-back ov-confirm-back' }, box) as HTMLElement;
+    back.addEventListener('click', (e) => { if (e.target === back) finish(null); });
+    const onKey = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') finish(null); };
+    document.addEventListener('keydown', onKey);
+    openOverlay(back);
+    document.body.append(back);
+    go.focus();
+  });
+}

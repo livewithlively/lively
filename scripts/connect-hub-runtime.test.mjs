@@ -124,7 +124,9 @@ async function PAGE_MAIN() {
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
     //  (#5999) 로그아웃할 수 있나(canLogout)는 서버가 준다 — 로그인된 내 계정일 때만 참(srv.canLogout 을 켠 장면에서만 싣는다).
     if (p === "/api/ui/me/ai-accounts") return J({ accounts: srv.noAi ? [] : [
-      { key: "claude", label: "Claude Code", installed: true, loggedIn: srv.claude, ...(srv.canLogout ? { canLogout: srv.claude === true, scope: "isolated", where: "내 홈" } : {}) },
+      { key: "claude", label: "Claude Code", installed: true, loggedIn: srv.claude, ...(srv.canLogout ? { canLogout: srv.claude === true, scope: "isolated", where: "내 홈" } : {}),
+        //  (#6237) 켜 둔 내 컴퓨터의 Claude 로그인 — 장면이 srv.claudePc 를 줄 때만 싣는다.
+        ...(srv.claudePc !== undefined ? { pc: { loggedIn: srv.claudePc, node: "mac" } } : {}) },
       { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex, ...(srv.canLogout ? { canLogout: srv.codex === true, scope: "isolated", where: "내 홈" } : {}) },
     ] });
     if (post && p === "/api/ui/me/ai-accounts/logout") {
@@ -232,7 +234,7 @@ async function PAGE_MAIN() {
     me(!!o.admin); HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
-    cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, onDone: () => { log.done++; } });
+    cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, central: o.central || null, onDone: () => { log.done++; } });
     for (let i = 0; i < 50; i++) { const l = host.querySelector(".cnh-loading"); if (l && l.hidden) break; await sleep(20); }
     await sleep(140);
     return log;
@@ -1069,6 +1071,60 @@ async function PAGE_MAIN() {
   });
   await step("a2", async () => { await mount("normal", {}); return { hint: vis(".cnh-auto-web"), dir: !!q('[data-up="dir"]'), sync: !!q(".cnh-sync") }; });
 
+  //  ── (#6237) 내 컴퓨터의 AI 로그인 · 중앙 컴퓨터 로그인 자리 ──
+  const routes = [];
+  window.addEventListener("message", (e) => { if (e.data && e.data.type === "lively:open-route") routes.push(String(e.data.href)); });
+  const aiCard = (k) => { const w = qa(".ob-ai-item").find((x) => x.dataset.key === k || (x.querySelector(".ob-oc-t") || {}).textContent === k); return w || null; };
+  const cardOf = (name) => { const w = aiCard(name); return w ? { on: w.querySelector(".ob-ai-card").classList.contains("ob-on"), ok: (w.querySelector(".ob-ai-ok") || {}).textContent || "",
+    sub: ((w.querySelector(".ob-oc-d") || {}).textContent || "").trim(), more: !!w.querySelector(".ob-ai-central"), go: !!w.querySelector(".ob-ai-go:not([hidden])"), panel: !!w.querySelector(".aiacct-login:not([hidden])") } : null; };
+  const startCalls = () => posts("/api/ui/me/ai-login/start").map((b) => b.harness);
+  const banner = () => { const b = q(".cnh-central"); return b && !b.hidden ? { state: b.dataset.state, head: (b.querySelector("b") || {}).textContent || "", back: !!b.querySelector('[data-act="back"]'),
+    backPrimary: !!b.querySelector('[data-act="back"].btn-primary') } : null; };
+  //  PC1 — Claude 는 내 컴퓨터에만 로그인(중앙엔 없음) · ChatGPT 는 둘 다 없음 → Claude 줄 «연결됨 · 내 컴퓨터» + [중앙 컴퓨터에도 연결] · AI 칸은 «다 됨».
+  await step("pc1", async () => {
+    srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
+    await mount("normal", {});
+    return { claude: cardOf("Claude"), codex: cardOf("ChatGPT"), head: (q('[data-sec="ai"] .cnh-ph-r') || {}).textContent || "", starts: startCalls() };
+  });
+  //  PC2 — 중앙 로그인 자리(새 세션이 중앙에서 열리려다 넘어왔다): 띠가 까닭 · [하던 화면으로] 를 말하고 Claude 의 중앙 로그인을 곧바로 편다.
+  //   중앙 로그인을 마치고(서버가 연결됨으로) 창으로 돌아오면 띠가 «마쳤어요» · [하던 화면으로] 가 앞에 선다 → 누르면 그 탭(#/p/7)으로.
+  await step("pc2", async () => {
+    srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
+    const n0 = startCalls().length;
+    await mount("normal", { pane: "_ai", central: { ai: "claude", back: "#/p/7" } });
+    await sleep(300);
+    const wait = { banner: banner(), card: cardOf("Claude"), starts: startCalls().slice(n0) };
+    srv.claude = true;
+    window.dispatchEvent(new Event("focus")); await sleep(500);
+    const done = { banner: banner(), card: cardOf("Claude") };
+    routes.length = 0;
+    await press(q('.cnh-central [data-act="back"]'), 120);
+    return { wait, done, routes: routes.slice() };
+  });
+  //  PC3 — 이미 중앙에 로그인돼 있으면 칸을 펴지 않고 띠가 곧바로 «마쳤어요».
+  await step("pc3", async () => {
+    srv = base(); srv.claude = true; srv.codex = false; srv.claudePc = false;
+    const n0 = startCalls().length;
+    await mount("normal", { pane: "_ai", central: { ai: "claude", back: "#/" } });
+    await sleep(300);
+    return { banner: banner(), starts: startCalls().slice(n0), card: cardOf("Claude") };
+  });
+  //  PC4 — 이 서버에 없는 AI 로 왔다(목록에 그 줄이 없다) → 띠가 그 사실과 할 일을 말한다(칸을 펴지 않는다).
+  await step("pc4", async () => {
+    srv = base(); srv.claude = false;
+    await mount("normal", { pane: "_ai", central: { ai: "grok", back: "#/" } });
+    await sleep(300);
+    return { banner: banner(), text: (q(".cnh-central") || {}).textContent || "" };
+  });
+  //  PC5 — 내 컴퓨터만 연결된 줄의 [중앙 컴퓨터에도 연결] → 그 줄 아래 중앙 로그인 칸이 펴진다(원할 때 · 상민 «원하면»).
+  await step("pc5", async () => {
+    srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
+    const n0 = startCalls().length;
+    await mount("normal", {});
+    await press(aiCard("Claude").querySelector(".ob-ai-central"), 300);
+    return { card: cardOf("Claude"), starts: startCalls().slice(n0) };
+  });
+
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
@@ -1594,6 +1650,43 @@ t("H6 ★ 알리미 — 닫힌 뒤 대화 기록을 못 읽어도 마지막 말�
 });
 //  #6065 시안 — 웹의 파일 칸은 앱과 같다(폴더째 올리기는 된다). 자동으로 가져올 폴더 안내 줄은 두지 않는다 — 위의 파란 안내 띠가 앱으로 보낸다.
 t("A2 웹 — 폴더째 올리기는 되고, 자동으로 가져올 폴더 줄은 없다", () => assert.deepEqual(got("a2"), { hint: false, dir: true, sync: false }));
+
+//  ── (#6237) 상민 2026-12-14 «AI 로그인은 PC 에 한 번 · 이미 로그인된 노드면 로그인 과정 없이 · 중앙을 고르면 안내 후 가져오기의 서버 로그인으로» ──
+t("PC1 ★ 내 컴퓨터에만 로그인한 AI 도 «연결됨» — 줄 아래 «내 컴퓨터» · [중앙 컴퓨터에도 연결] · AI 칸은 다 됨(로그인을 시작하지 않는다)", () => {
+  const r = got("pc1");
+  assert.ok(r.claude && r.claude.on && r.claude.ok === "연결됨" && !r.claude.go, `Claude 줄: ${JSON.stringify(r.claude)}`);
+  assert.match(r.claude.sub, /^Claude Code · 내 컴퓨터/, "줄 아래에 연결된 자리(내 컴퓨터)가 없다");
+  assert.equal(r.claude.more, true, "내 컴퓨터만 연결된 줄에 [중앙 컴퓨터에도 연결] 이 없다");
+  assert.ok(r.codex && !r.codex.on && r.codex.go && !r.codex.more, `ChatGPT 줄(둘 다 없음)은 종전 그대로 [연결]: ${JSON.stringify(r.codex)}`);
+  assert.equal(r.head, "라이블리가 이 AI로 일합니다", "AI 칸이 «하나만 있으면 됩니다» 로 남았다(내 컴퓨터 로그인을 세지 않았다)");
+  assert.deepEqual(r.starts, [], "아무것도 누르지 않았는데 로그인을 시작했다");
+});
+t("PC2 ★ 중앙 로그인 자리 — 띠(까닭 · [하던 화면으로]) · Claude 중앙 로그인이 곧바로 펴짐 → 마치면 «마쳤어요» · [하던 화면으로] → 그 탭", () => {
+  const r = got("pc2");
+  assert.deepEqual(r.wait.banner, { state: "wait", head: "중앙 컴퓨터에서 Claude를 쓰려고 로그인해요", back: true, backPrimary: false }, "띠");
+  assert.ok(r.wait.card && r.wait.card.panel, `Claude 의 중앙 로그인 칸이 펴지지 않았다: ${JSON.stringify(r.wait.card)}`);
+  assert.deepEqual(r.wait.starts, ["claude"], "중앙 로그인을 한 번 시작해야 한다");
+  assert.ok(r.wait.card.on, "기다리는 동안에도 줄은 «연결됨»(내 컴퓨터) 그대로");
+  assert.deepEqual(r.done.banner, { state: "done", head: "✓ 중앙 컴퓨터에 Claude 연결을 마쳤어요", back: true, backPrimary: true }, "★ 마친 뒤 띠");
+  assert.ok(r.done.card && !r.done.card.panel && !r.done.card.more, `마친 뒤 로그인 칸 · [중앙 컴퓨터에도 연결] 은 걷힌다: ${JSON.stringify(r.done.card)}`);
+  assert.match(r.done.card.sub, /내 컴퓨터 · 중앙 컴퓨터/, "두 자리 모두 연결됨을 말한다");
+  assert.deepEqual(r.routes, ["#/p/7"], "★ [하던 화면으로] 가 하던 탭(#/p/7)으로 데려가지 않는다");
+});
+t("PC3 이미 중앙에 로그인 → 칸을 펴지 않고 곧바로 «마쳤어요»", () => {
+  const r = got("pc3");
+  assert.deepEqual(r.banner, { state: "done", head: "✓ 중앙 컴퓨터에 Claude 연결을 마쳤어요", back: true, backPrimary: true });
+  assert.deepEqual(r.starts, [], "이미 된 로그인을 또 시작했다");
+});
+t("PC4 이 서버에 없는 AI 로 왔다 → 띠가 그 사실과 할 일을 말한다", () => {
+  const r = got("pc4");
+  assert.ok(r.banner && r.banner.state === "wait" && r.banner.head === "이 서버에서는 Grok을 쓸 수 없어요", JSON.stringify(r.banner));
+  assert.match(r.text, /내 컴퓨터를 고르거나 다른 AI를 골라/);
+});
+t("PC5 [중앙 컴퓨터에도 연결] → 그 줄 아래 중앙 로그인 칸 · 단추는 걷힌다", () => {
+  const r = got("pc5");
+  assert.ok(r.card && r.card.panel && !r.card.more, JSON.stringify(r.card));
+  assert.deepEqual(r.starts, ["claude"]);
+});
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -28,6 +28,7 @@ import type { NodeResources } from "./protocol.js";
 import { deriveWriteCap } from "../terminal/terminal-sessions.js";
 import { muxGenerationsActive, muxTmux } from "../terminal/mux-generations.js";   // #4931 — 노드 tmux 세대
 import { tmuxCliEnv } from "../terminal/tmux-exec.js";   // #6218 — tmux CLI env 한 벌(노드가 PATH 를 다시 만들면 거기에 넣는다)
+import { LOGIN_PROBES } from "./harness-login.js";   // #6237 — 이 PC 의 AI 로그인을 재는 명령과 출력 읽기
 import { memAvailableMb } from "../ops/host-mem.js"; // #1059 공용 메모리 지표(백필 게이트와 단일 소스)
 import { tryRunMetrics, type RunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록(토큰 · 비용 · 왕복 · 도구 호출)
 
@@ -86,6 +87,30 @@ export async function detectHarnesses(only?: readonly string[]): Promise<string[
     } catch { /* 없거나 못 뜬다 → 이 노드에선 못 연다. 목록에서 빠지는 것이 곧 사실이다(추측해서 넣지 않는다) */ }
   }
   return out;
+}
+
+// 이 PC 의 AI 가 로그인돼 있나(#6237 — 표와 출력 읽기는 harness-login.ts). keys 는 깔린 AI 가운데 잴 것. 답 = 키 → 참 · 거짓 · 모름(null).
+//  잴 줄 모르는 AI 는 답에 없다. 명령은 detectHarnesses 와 같이 **지금 이 프로세스의 env** 로 띄운다 — 내 PC 세션이 쓰는 그 평소 로그인이다(#1541).
+//  ⚠ 원문(stdout · stderr)은 판정에만 쓰고 어디에도 남기지 않는다 — claude 의 답에는 이메일 · 조직이 있다.
+//  slow — 시간 초과로 끊긴 AI(답은 «모름»). 부르는 쪽이 그 AI 는 오래 쉬었다 다시 잰다(harness-login nextLoginCheckIn).
+export async function detectLogins(keys: readonly string[]): Promise<{ logins: Record<string, boolean | null>; slow: string[] }> {
+  const logins: Record<string, boolean | null> = {};
+  const slow: string[] = [];
+  for (const k of keys) {
+    const probe = Object.hasOwn(LOGIN_PROBES, k) ? LOGIN_PROBES[k] : undefined;
+    const bin = HARNESSES.find((h) => h.key === k)?.bin;
+    if (!probe || !bin) continue;
+    try {
+      const { stdout, stderr } = await execFileAsync(bin, [...probe.args], { timeout: 5000, shell: process.platform === "win32", windowsHide: true });
+      logins[k] = probe.read({ code: 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+    } catch (e) {
+      //  0 이 아닌 끝도 여기로 온다(로그인 전 = 1). 못 띄웠거나 시간이 지났으면 code 가 숫자가 아니다 → 표가 «모름» 으로 읽는다.
+      const err = e as { code?: unknown; stdout?: unknown; stderr?: unknown; killed?: unknown };
+      if (err.killed === true) slow.push(k);
+      logins[k] = probe.read({ code: typeof err.code === "number" ? err.code : null, stdout: String(err.stdout ?? ""), stderr: String(err.stderr ?? "") });
+    }
+  }
+  return { logins, slow };
 }
 
 // ── 태스크 스폰 ──

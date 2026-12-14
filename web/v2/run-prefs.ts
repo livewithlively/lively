@@ -26,6 +26,8 @@ export interface RunNode {
   sessions?: number;
   // #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(하네스 키 → 목록 · 강도). 없으면 카탈로그(lib/model-menu).
   models?: Record<string, { models: string[]; efforts: Record<string, string[]> }> | null;
+  // #6237 — 그 PC 의 AI 가 로그인돼 있나(노드 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null · 생략 = 모름(꺼짐 · 구 번들).
+  logins?: Record<string, boolean> | null;
 }
 
 /** 내 소유인가 — 구 게이트웨이(mine 미보고)면 '공유가 아니면 내 것'으로 본다(서버가 내 소유 ∪ 공유만 주므로 정확한 폴백). */
@@ -55,15 +57,39 @@ export const nodeCanRunAi = (n: RunNode): boolean =>
  *  connectedAt 은 마지막 동률 깨기로 남는다(둘 다 세션 0인 경우).
  *  ⚠ 세션 수 축은 **내 컴퓨터끼리만** 쓴다 — 공유 컴퓨터는 남의 세션도 세므로 그 수가 «내가 쓰는 곳» 을 뜻하지 않는다.
  */
-export function defaultNodeId(nodes: RunNode[]): string {
+export function defaultNodeId(nodes: RunNode[], want?: RunWant | null): string {
   const live = nodes.filter((n) => n.online && nodeCanRunAi(n));
   if (!live.length) return '';
   const rank = (n: RunNode): number => (nodeIsMine(n) ? 1 : 0);
-  const best = live.slice().sort((a, b) =>
+  const best = (pool: RunNode[]): string => pool.slice().sort((a, b) =>
     rank(b) - rank(a)
     || (rank(a) === 1 ? (b.sessions || 0) - (a.sessions || 0) : 0)
-    || (b.connectedAt || 0) - (a.connectedAt || 0))[0];
-  return best ? best.id : '';
+    || (b.connectedAt || 0) - (a.connectedAt || 0))[0]?.id || '';
+  if (!want || !want.ai) return best(live);
+  //  (#6237) 쓸 AI 를 알면 — 그 AI 가 로그인된(또는 모르는) 내 컴퓨터가 먼저다. 내 컴퓨터 세션은 그 PC 의 평소 로그인으로 돈다(#1541).
+  //   그런 내 컴퓨터가 없고 중앙에 그 AI 로그인이 있으면 중앙 — 로그인 전인 PC 에서 열면 세션이 로그인 화면에서 멈춘다.
+  //   둘 다 아니면 종전 규칙(내 컴퓨터가 먼저 — 그 PC 의 세션 안에서 로그인을 묻는다).
+  const ready = live.filter((n) => nodeIsMine(n) && nodeHasAi(n, want.ai) && nodeAiLogin(n, want.ai) !== false);
+  if (ready.length) return best(ready);
+  if (want.central === true) return '';
+  return best(live);
+}
+
+/**
+ * (#6237) 새 세션이 쓸 AI 와 그 AI 의 중앙 컴퓨터 로그인 — 자리를 고를 때 «그 AI 가 로그인된 곳» 을 먼저 본다.
+ *  ai: 하네스 키 · label: 사람 말(문구용, 없으면 키) · central: 중앙 컴퓨터(서버의 내 홈)에 그 AI 로그인이 있나(모르면 null).
+ */
+export interface RunWant { ai: string; label?: string; central: boolean | null }
+/** (#6237) 그 노드가 이 AI 를 띄울 수 있나 — 보고가 없으면(구 번들) 제한 없음(nodeCanRunAi 와 같은 규칙). */
+export const nodeHasAi = (n: RunNode, ai: string): boolean => !Array.isArray(n.harnesses) || !n.harnesses.length || n.harnesses.includes(ai);
+/**
+ * (#6237) 그 노드에서 이 AI 가 로그인돼 있나 — 노드가 알린 표. 표가 없거나(구 번들 · 꺼짐) 그 AI 를 잴 줄 모르면 null(모름).
+ *  ⚠ 공유 컴퓨터는 늘 모름이다 — 그 표는 그 PC 주인의 로그인이고, 내 세션은 그 로그인으로 돌지 않는다.
+ */
+export function nodeAiLogin(n: RunNode, ai: string): boolean | null {
+  if (!nodeIsMine(n)) return null;
+  const v = n.logins && typeof n.logins === 'object' ? (n.logins as Record<string, unknown>)[ai] : undefined;
+  return typeof v === 'boolean' ? v : null;
 }
 
 /** «실행 컴퓨터» 설정값(nodeDefault) — '' = 자동(규칙) · 'central' = 항상 중앙 · 그 밖 = 노드 id. */
@@ -76,19 +102,19 @@ export interface NodeChoice { id: string; fellBack: NodeFallback | null }
  *  폴백은 **조용히 하지 않는다**: 사람이 «이 컴퓨터에서» 라고 골라 둔 것을 화면이 말없이 바꾸면, 딴 PC 에서 열린
  *  세션을 보고서야 알게 된다(윤상민 2026-09-09 — 그마저도 «왜?» 가 화면 어디에도 없었다).
  */
-export function resolveNodeChoice(nodes: RunNode[], pref: string): NodeChoice {
+export function resolveNodeChoice(nodes: RunNode[], pref: string, want?: RunWant | null): NodeChoice {
   if (pref === NODE_CENTRAL) return { id: '', fellBack: null };
   if (pref) {
     const n = nodes.find((x) => x.id === pref);
     if (n && n.online && nodeCanRunAi(n)) return { id: n.id, fellBack: null };
     const why: NodeFallback['why'] = !n ? 'gone' : !n.online ? 'offline' : 'no-ai';
-    return { id: defaultNodeId(nodes), fellBack: { id: pref, name: (n && n.name) || pref, why } };
+    return { id: defaultNodeId(nodes, want), fellBack: { id: pref, name: (n && n.name) || pref, why } };
   }
-  return { id: defaultNodeId(nodes), fellBack: null };
+  return { id: defaultNodeId(nodes, want), fellBack: null };
 }
 /** 위의 id 만 — 사유가 필요 없는 자리(칸 그리기·하네스 거르기)가 쓴다. */
-export function resolveNodeDefault(nodes: RunNode[], pref: string): string {
-  return resolveNodeChoice(nodes, pref).id;
+export function resolveNodeDefault(nodes: RunNode[], pref: string, want?: RunWant | null): string {
+  return resolveNodeChoice(nodes, pref, want).id;
 }
 
 /** 이 노드로 지금 열 수 있나 — 켜져 있고 AI 를 띄울 수 있다. 칸의 선택지가 잠기는 기준(resolveNodeChoice 와 같은 조건). */
@@ -102,30 +128,49 @@ const nodeName = (nodes: RunNode[], id: string): string => '🖥 ' + ((nodes.fin
  *  ⚠ «AI 를 못 찾음» 은 단정이 아니다(#2172 — PATH 를 못 물려받은 노드 에이전트는 깔린 AI 도 못 찾는다).
  */
 export interface NodeOpt { v: string; t: string; off: boolean }
-export function nodeOptions(nodes: RunNode[]): NodeOpt[] {
-  const auto = defaultNodeId(nodes);
+/** (#6237) 그 자리에서 쓸 AI 가 로그인 전인가 — 노드는 그 PC 가 «로그인 전» 이라고 알렸을 때만, 중앙은 중앙 로그인이 «없다» 고 확인됐을 때만. */
+export function needsLoginAt(nodes: RunNode[], id: string, want?: RunWant | null): boolean {
+  if (!want || !want.ai) return false;
+  if (!id) return want.central === false;
+  const n = nodes.find((x) => x.id === id);
+  return !!n && nodeHasAi(n, want.ai) && nodeAiLogin(n, want.ai) === false;
+}
+const NEED_LOGIN = ' (로그인 필요)';
+export function nodeOptions(nodes: RunNode[], want?: RunWant | null): NodeOpt[] {
+  const auto = defaultNodeId(nodes, want);
   return [
     { v: '', t: '자동 · ' + (auto ? nodeName(nodes, auto) : '중앙 컴퓨터'), off: false },
-    { v: NODE_CENTRAL, t: '중앙 컴퓨터', off: false },
+    //  (#6237) 로그인 전인 자리는 잠그지 않는다 — 고를 수 있고, [시키기] 때 무엇을 해야 하는지 말한다(중앙: 로그인하러 가기 · 내 PC: 세션 안에서 로그인).
+    { v: NODE_CENTRAL, t: '중앙 컴퓨터' + (needsLoginAt(nodes, '', want) ? NEED_LOGIN : ''), off: false },
     ...nodes.map((n) => ({
       v: n.id,
-      t: nodeName(nodes, n.id) + (n.shared ? ' (공유)' : '') + (!n.online ? ' (지금 꺼짐)' : !nodeCanRunAi(n) ? ' (AI를 못 찾음)' : ''),   // «—» 대신 괄호(점검 7-1)
+      t: nodeName(nodes, n.id) + (n.shared ? ' (공유)' : '') + (!n.online ? ' (지금 꺼짐)' : !nodeCanRunAi(n) ? ' (AI를 못 찾음)' : needsLoginAt(nodes, n.id, want) ? NEED_LOGIN : ''),   // «—» 대신 괄호(점검 7-1)
       off: !nodeUsable(n),
     })),
   ];
 }
 /** 지금 이 설정이면 어디서 열리나 — 한 문장. 칸의 title 이 이걸 싣는다(종전 [⚙] 창의 «지금 이 설정이면» 줄). */
-export function nodeWhere(nodes: RunNode[], pref: string): string {
-  const ch = resolveNodeChoice(nodes, pref);
+export function nodeWhere(nodes: RunNode[], pref: string, want?: RunWant | null): string {
+  const ch = resolveNodeChoice(nodes, pref, want);
   const at = ch.id ? nodeName(nodes, ch.id) + ' 에서' : '중앙 컴퓨터에서';
+  //  (#6237) 그 자리에서 쓸 AI 가 로그인 전이면 무엇이 일어나는지 덧붙인다.
+  const ai = (want && (want.label || want.ai)) || 'AI';
+  const login = !needsLoginAt(nodes, ch.id, want) ? ''
+    : ch.id ? ` 이 컴퓨터의 ${ai}는 로그인 전이라 세션이 열리면 먼저 로그인을 물어요.`
+    : ` 중앙 컴퓨터에 ${ai} 로그인이 필요해요. 보낼 때 안내할게요.`;
   if (ch.fellBack) {
     const why = ch.fellBack.why === 'offline' ? '지금 꺼져 있어' : ch.fellBack.why === 'gone' ? '지금 목록에 없어' : '띄울 수 있는 AI 를 못 찾아';
-    return `🖥 ${ch.fellBack.name} 이(가) ${why} 자동으로 ${at} 열려요.`;
+    return `🖥 ${ch.fellBack.name} 이(가) ${why} 자동으로 ${at} 열려요.` + login;
   }
-  if (pref) return `${at} 열려요.`;
-  if (!ch.id) return `${at} 열려요(켜져 있는 내 컴퓨터가 없어요).`;
+  if (pref) return `${at} 열려요.` + login;
+  if (!ch.id) {
+    //  (#6237) 내 컴퓨터가 켜져 있는데 중앙으로 풀렸다 — 그 컴퓨터의 그 AI 가 로그인 전이라서다. 그 사실을 말한다.
+    const mineOn = want && want.ai ? nodes.find((n) => n.online && nodeIsMine(n) && nodeHasAi(n, want.ai) && nodeAiLogin(n, want.ai) === false) : undefined;
+    if (mineOn) return `${at} 열려요(🖥 ${mineOn.name || mineOn.id} 의 ${ai}는 로그인 전이에요).` + login;
+    return `${at} 열려요(켜져 있는 내 컴퓨터가 없어요).` + login;
+  }
   const n = nodes.find((x) => x.id === ch.id);
-  return `${at} 열려요(켜져 있는 ${n && nodeIsMine(n) ? '내' : '공유'} 컴퓨터).`;
+  return `${at} 열려요(켜져 있는 ${n && nodeIsMine(n) ? '내' : '공유'} 컴퓨터).` + login;
 }
 
 const PREFS_KEY = 'lively_term_create_prefs';

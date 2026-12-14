@@ -218,6 +218,9 @@
 .ov-confirm-extra .btn-text { color: var(--blue); text-decoration: none; }
 .ov-confirm-extra .btn-text:hover { text-decoration: underline; }
 .ov-confirm-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+/* (#6237) 중앙 컴퓨터 로그인 창 — 단추가 셋([취소] · [그 PC 에서 열기] · [중앙 컴퓨터에 로그인])이라 넓히고, 컴퓨터 이름이 길면 줄을 바꾼다. */
+.ov-box.ov-confirm.cl-box { max-width: 540px; }
+.cl-box .ov-confirm-acts { flex-wrap: wrap; }
 /* 세션 대화록(.sess-*)의 모양은 53-session-history.css 로 옮겼다(#4553 — 세션 이력 앱과 한 벌). */
 .admin-preview { background: var(--code-surface); color: var(--code-ink); border-radius: 11px; padding: 16px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 56vh; overflow: auto; margin: 6px 0 12px; }
 .admin-warn { font-size: 12.5px; font-weight: 600; color: var(--coral-text); background: var(--danger-bg-2); border: 1px solid var(--danger-line); border-radius: 9px; padding: 9px 12px; margin: 4px 0 10px; line-height: 1.5; }

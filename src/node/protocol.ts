@@ -78,11 +78,17 @@ export interface NodeResources {
 //  models = **이 PC 의 AI 가 실제로 고를 수 있는 모델**(#5962) — 하네스 키 → { models, efforts }. codex 가 서버에서 받아 둔
 //            models_cache.json 에서 읽는다(harness-models.ts). 새 모델은 CLI 를 올리지 않아도 생겨 손으로 적는 카탈로그가 뒤처졌다.
 //            구 번들은 안 보낸다 → 게이트웨이·화면은 카탈로그(무회귀). 바뀌면 ModelsMsg 로 다시 온다.
+//  logins = **이 PC 의 AI 가 로그인돼 있나**(#6237) — 하네스 키 → 참 · 거짓. 잴 줄 아는 AI(harness-login.ts LOGIN_PROBES)만 싣고,
+//            없는 키는 «모름» 이다. 내 PC 세션은 그 PC 의 평소 로그인으로 도므로(#1541) «깔려 있다» 만으로는 세션이 로그인 화면에서 멈출 수 있다.
+//            구 번들은 안 보낸다 → 모름(종전처럼 깔려 있으면 쓸 수 있다고 본다). 바뀌면 LoginsMsg 로 다시 온다.
+//            ⚠ 지금 번들은 hello 에 싣지 않고 hello **뒤 곧바로** LoginsMsg 로 보낸다 — 재는 동안 hello 를 붙잡지 않으려고(느리게 뜨는 AI).
+//            게이트웨이는 둘 다 받는다(hello 에 실려 와도 같은 규칙).
 export interface HelloMsg {
   t: "hello"; ver: number; node: string; platform: string;
   agentVer?: string; caps?: string[]; harnesses?: string[]; host?: string; hasDocker?: boolean;
   keepAwake?: KeepAwakeStatus;
   models?: Record<string, { models: string[]; efforts: Record<string, string[]> }>;
+  logins?: Record<string, boolean>;
 }
 /** #5962 모델 목록이 바뀌었다(codex 가 새 목록을 받았다) — hello.models 와 같은 꼴. 빈 객체 = 이제 못 읽는다(카탈로그로). */
 export interface ModelsMsg { t: "models"; models: Record<string, { models: string[]; efforts: Record<string, string[]> }> }
@@ -111,6 +117,9 @@ export interface CapsUpdateMsg { t: "capsUpdate"; caps: string[] }
 //  앱의 처음 설정은 노드를 먼저 켜고 AI 를 나중에 깐다 — 이 알림이 없으면 노드는 다시 붙을 때까지 «셸만» 으로 남아 홈이 «AI를 못 찾음» 으로
 //  잠근다. 옛 게이트웨이는 모르는 t 를 무시한다(그때는 종전처럼 다음 hello 가 싣는다).
 export interface HarnessesMsg { t: "harnesses"; harnesses: string[] }
+// logins(#6237) — hello 뒤에 이 PC 의 AI 로그인이 바뀌었다(로그인 · 로그아웃 · 새로 깔린 AI 를 처음 쟀다). hello.logins 와 같은 꼴 —
+//  그 노드가 지금 아는 **전체** 표. 옛 게이트웨이는 모르는 t 를 무시한다(그때는 다음 hello 가 싣는다).
+export interface LoginsMsg { t: "logins"; logins: Record<string, boolean> }
 export interface TaskDoneMsg { t: "taskdone"; taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; metrics?: unknown; sessionId?: string }
 export interface WorkerStateMsg { t: "workerState"; snapshot: WorkerRunSnapshot }
 /**
@@ -233,6 +242,28 @@ export function harnessesFromUpdate(reported: unknown): string[] | null {
   return list.length ? nodeHarnesses(list) : null;
 }
 
+/** 로그인 표의 키 꼴 — 하네스 키(카탈로그의 key)와 같은 모양만. */
+const LOGIN_KEY_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+/** 로그인 표에 받는 키 수 상한 — 하네스는 열 개도 안 된다. 노드가 보낸 큰 객체를 그대로 들고 있지 않는다. */
+const LOGINS_MAX = 16;
+/**
+ * (순수, #6237) 노드가 알린 로그인 표(hello.logins · LoginsMsg.logins) — 꼴이 아니면 null(= 아무것도 바꾸지 않는다).
+ *  평범한 객체만 받는다. 키는 하네스 키 꼴, 값은 불(boolean)인 칸만 남긴다 — 나머지 칸은 «모름» 이다(지어내지 않는다).
+ *  빈 객체는 꼴이 맞다(«아는 것이 없다»).
+ */
+export function nodeLogins(reported: unknown): Record<string, boolean> | null {
+  if (!reported || typeof reported !== "object" || Array.isArray(reported)) return null;
+  const out: Record<string, boolean> = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(reported as Record<string, unknown>)) {
+    if (n >= LOGINS_MAX) break;
+    if (!LOGIN_KEY_RE.test(k) || typeof v !== "boolean") continue;
+    out[k] = v;
+    n++;
+  }
+  return out;
+}
+
 // 이 노드가 최신 번들을 도는가 — **3상**이다(#905 C4). 순수 함수로 둬 라우트 없이 검증한다.
 //  · true  = 서빙본과 같은 바이트
 //  · false = 다른 바이트(업데이트 필요)
@@ -268,7 +299,7 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
   return code === "EACCES" || code === "EPERM" || code === "EROFS";
 }
 
-export type NodeToGwMsg = HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg | HarnessesMsg;
+export type NodeToGwMsg = HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg | HarnessesMsg | LoginsMsg;
 
 // ── 노드 작업 능력(#6097) — caps 의 `action:<key>@<계약버전>`. 게이트웨이가 아는 버전과 교집합이 있고 runAction 을 선언했을 때만 보낸다.
 //  계약 버전이 다르면 보내지 않는다 — 새 안전 인자가 옛 러너에서 조용히 무시되지 않게.

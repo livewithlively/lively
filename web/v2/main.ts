@@ -16,6 +16,7 @@ import { unlockDest } from '../lib/app-gate-rules.js';
 import { coverAppGate, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
 import { maybeOpenSetupFilm } from './setup-film.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
+import { readCentralLogin } from './central-login.js';   // #6237 — 가져오기의 중앙 컴퓨터 로그인 자리(?login=&back=)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
 import { destroyTab, ensureTab, getTab, onTabEvent } from './browser-tabs.js';
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
@@ -2103,11 +2104,14 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         if (tabsApi?.current() === tab && location.hash !== to) { suppressHash++; location.replace(location.pathname + location.search + to); }
         tabsApi?.routed(tab);
       }
+      //  #6237 — 중앙 컴퓨터 로그인 자리(#/connect/_ai?login=<AI>&back=<주소>, central-login.ts). 주소에 남겨 둔다 — 새로 고쳐도 같은 자리가 서고,
+      //   같은 주소로 다시 오면 그 탭으로 간다(탭이 늘지 않는다). 이미 로그인했으면 띠가 «마쳤어요» 로 선다.
+      const central = readCentralLogin(params);
       const hub = (tab as any).hub as Hub | null | undefined;
-      if (hub && hub.alive() && !take) hub.select(seg1 || null);
+      if (hub && hub.alive() && !take) { hub.select(seg1 || null); if (central) hub.centralLogin(central.ai, central.back); }
       else {
         hub?.destroy();
-        (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive(), take: take ? take.split(',') : null, onDone: () => { void loadData().then(() => drawSide()); },
+        (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive(), take: take ? take.split(',') : null, central, onDone: () => { void loadData().then(() => drawSide()); },
           onFirstRun: () => { if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); } } });
       }
     } else if (page === 'liv') {

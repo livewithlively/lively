@@ -49,5 +49,16 @@ check(F.connectedOf({ accounts: [] }), [], "C5 빈 답 → 연결한 것이 없�
 check(F.connectedOf({ accounts: [null, "codex", { key: 7, loggedIn: true }, { loggedIn: true }, row("codex", true)] }), ["codex"], "C6 줄이 객체가 아님 · key 가 글자가 아님 → 제외");
 check(F.connectedOf({ accounts: [row("codex", true), row("codex", true)] }), ["codex"], "C7 같은 AI 두 번 → 한 번");
 
+// (#6237) 내 컴퓨터 로그인(pc 칸) — 상민 2026-12-14 «AI 로그인은 PC 에 한 번». 중앙(loggedIn)이 아니어도 내 컴퓨터에 로그인돼 있으면 연결한 AI 다.
+check(F.connectedOf({ accounts: [row("claude", false, { pc: { loggedIn: true, node: "mac" } }), row("codex", true)] }), ["claude", "codex"], "C8 ★ 내 컴퓨터에만 로그인한 AI 도 연결한 AI");
+check(F.connectedOf({ accounts: [row("claude", false, { pc: { loggedIn: null } }), row("codex", false, { pc: { loggedIn: false } })] }), [], "C9 내 컴퓨터 모름 · 로그인 전은 넣지 않는다");
+check(F.connectedOf({ accounts: [row("grok", false, { installed: false, pc: { loggedIn: true } })] }), ["grok"], "C10 중앙에 안 깔린 AI 라도 내 컴퓨터에 로그인돼 있으면 연결");
+check([F.pcLoginOf(row("c", null, { pc: { loggedIn: true } })), F.pcLoginOf(row("c", null, { pc: { loggedIn: false } })), F.pcLoginOf(row("c", null)), F.pcLoginOf(row("c", null, { pc: { loggedIn: "true" } })), F.pcLoginOf(null)],
+  [true, false, null, null, null], "C11 줄의 내 컴퓨터 로그인 — 불이 아니거나 칸이 없으면 모름");
+check(F.centralLoginsOf({ accounts: [row("claude", true), row("codex", false), row("antigravity", null), row("grok", true, { installed: false })] }),
+  { claude: true, codex: false, antigravity: null, grok: null }, "C12 중앙 로그인 표 — 확인된 것만 참 · 거짓, 모름 그대로 · 중앙에 안 깔린 AI 는 모름(로그인하라고 말하지 않는다)");
+check([F.centralLoginsOf(null), F.centralLoginsOf({}), F.centralLoginsOf({ accounts: "x" })], [null, null, null], "C13 중앙 로그인 표 — 답을 못 읽음 → null");
+check(F.centralLoginsOf({ accounts: [row("claude", true), row("claude", false)] }), { claude: true }, "C14 같은 AI 두 번 → 앞의 것");
+
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\nrun-default-ai: ${pass}건 통과`);
 process.exit(fail ? 1 : 0);

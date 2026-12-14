@@ -347,9 +347,12 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
     //  때문이다 — 초안이 남아 있으면 라우터가 '쓰던 홈'으로 보고 세션을 새 탭에 연다(main.ts onHash).
     draft?.onChange('');
     const d = dest(); const pre = destPre.get();
+    // resolve() — value() 가 아니다(#3833): 어느 컴퓨터가 켜져 있나는 «지금» 을 물어야 한다.
+    //  null(#6237) — 보내지 않는다(중앙 컴퓨터 로그인 창에서 로그인하러 갔거나 취소했다). 쓰던 글을 되돌려 두고 입력을 다시 연다.
+    const run = await runPicker.resolve();
+    if (!run) { draft?.onChange(ta.value); sending(false); return; }
     const ok = await openQuickSession(text + mention.tail() + att.tail(), {
-      // resolve() — value() 가 아니다(#3833): 어느 컴퓨터가 켜져 있나는 «지금» 을 물어야 한다.
-      run: await runPicker.resolve(),
+      run,
       projectId: d.kind === 'proj' ? d.id : null,
       projectName: d.kind === 'new' ? d.name : '',
       invites: mention.invites(),

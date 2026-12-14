@@ -41,7 +41,7 @@ async function PAGE_MAIN() {
   const flags = (m) => [{ name: "--model", label: "모델", type: "select", choices: ["", m], default: m }];
   const CLAUDE = { key: "claude", label: "Claude Code", bin: "claude", provider: { id: "anthropic", label: "Anthropic" }, flags: flags("claude-x") };
   const CODEX = { key: "codex", label: "Codex", bin: "codex", provider: { id: "openai", label: "OpenAI" }, flags: flags("gpt-x") };
-  const pc = (id, harnesses) => ({ id, name: id, online: true, mine: true, harnesses, connectedAt: 1, sessions: 0 });
+  const pc = (id, harnesses, logins) => ({ id, name: id, online: true, mine: true, harnesses, connectedAt: 1, sessions: 0, ...(logins ? { logins } : {}) });
 
   //  서버 — 장면마다 갈아 끼운다. acct.linked = 연결한 AI · mode: ok | 500 | never · delay = 답이 늦는 시간.
   let nodes = [];
@@ -80,6 +80,27 @@ async function PAGE_MAIN() {
     return "";
   };
   const fresh = () => (new Function(SRC + "\n;return RP;"))();   // 모듈 상태(카탈로그 · 연결 상태 기억)를 새로
+  //  (#6237) 중앙 로그인 창 — 가져오기로 보내는 알림(lively:open-route)을 받아 적는다.
+  const opened = [];
+  window.addEventListener("message", (e) => { if (e.data && e.data.type === "lively:open-route") opened.push(String(e.data.href)); });
+  /** [시키기] — 중앙 로그인 창이 뜨면 choice(cancel · login · alt)를 누른다. 창이 안 뜨면 그대로 답을 기다린다. */
+  const send = async (m, choice) => {
+    opened.length = 0;
+    let done = false; let out;
+    const pr = m.p.resolve().then((x) => { done = true; out = x; });
+    let box = null;
+    for (let i = 0; i < 300 && !done && !(box = document.querySelector(".cl-box")); i++) await sleep(20);
+    const btns = box ? [...box.querySelectorAll(".ov-confirm-acts button")] : [];
+    const dialog = box ? { title: (box.querySelector("h3") || {}).textContent || "", buttons: btns.map((b) => b.textContent) } : null;
+    if (box) {
+      const b = choice === "cancel" ? btns.find((x) => x.textContent === "취소") : box.querySelector('[data-act="' + choice + '"]');
+      if (b) b.click();
+    }
+    await pr;
+    await sleep(40);   // 열기 알림(postMessage)이 오는 틈
+    return { out: out === undefined ? "UNSET" : out, dialog, opened: [...opened], left: !!document.querySelector(".cl-box") };
+  };
+  const toastText = () => (document.getElementById("toasts") || {}).textContent || "";
   const mount = (RP, o) => {
     document.getElementById("host")?.remove();
     const host = document.createElement("div"); host.id = "host"; document.body.append(host);
@@ -96,14 +117,51 @@ async function PAGE_MAIN() {
     reset(); nodes = []; acct = { mode: "ok", linked: ["codex"] };
     let m = mount(fresh());
     R.P1 = { shown: (await m.settle()).v, sent: (await m.p.resolve()).harness, hits };
-    // P2
+    // P2 — (#6237) 연결한 AI 가 없고 켜 둔 PC 도 없다 → 중앙에서 Claude 로 열리려 하는데 중앙에 Claude 로그인이 없다 → 창(취소하면 보내지 않는다).
     reset(); acct = { mode: "ok", linked: [] };
     m = mount(fresh());
-    R.P2 = { shown: (await m.settle()).v, sent: (await m.p.resolve()).harness, hits };
+    { const shown = (await m.settle()).v; const r = await send(m, "cancel"); R.P2 = { shown, out: r.out, dialog: r.dialog, opened: r.opened, left: r.left, hits }; }
     // P3
     reset({ harness: "claude" }); acct = { mode: "ok", linked: ["codex"] };
     m = mount(fresh());
-    R.P3 = { shown: (await m.settle()).v, sent: (await m.p.resolve()).harness, hits };
+    { const shown = (await m.settle()).v; const r = await send(m, "cancel"); R.P3 = { shown, out: r.out, dialog: r.dialog, hits }; }
+    //  ── C. 중앙 컴퓨터 로그인(#6237) ──
+    //  C1 창에서 [중앙 컴퓨터에 로그인] → 보내지 않고, 가져오기의 그 자리(새 탭)로 보내는 알림 하나 — 돌아올 주소(지금 주소)를 싣는다.
+    reset(); acct = { mode: "ok", linked: [] }; nodes = [];
+    location.hash = "#/p/7";
+    m = mount(fresh());
+    { await m.settle(); const r = await send(m, "login"); R.C1 = { out: r.out, opened: r.opened, left: r.left }; }
+    location.hash = "";
+    //  C2 내 PC 에 Claude 가 로그인돼 있는데 사람이 «중앙 컴퓨터» 를 골랐다(중앙엔 로그인 없음) → 칸이 «(로그인 필요)» · 창에 [그 PC 에서 열기] → 누르면 그 PC 로.
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: [] }; nodes = [pc("mac", ["claude", "codex"], { claude: true, codex: false })];
+    m = mount(fresh());
+    { await m.settle(); await sleep(60); await m.choose(".v2-run-node", "central");
+      const centralOpt = [...m.p.el.querySelectorAll(".v2-run-node option")].find((o) => o.value === "central");
+      const r = await send(m, "alt");
+      R.C2 = { label: centralOpt ? centralOpt.textContent : "", out: r.out, dialog: r.dialog }; }
+    //  C3 «자동» — 내 PC 의 Claude 는 로그인 전 · 중앙엔 Claude 로그인 → 중앙으로 풀린다(창 없음). 칸은 그 PC 에 «(로그인 필요)».
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: ["claude"] }; nodes = [pc("mac", ["claude"], { claude: false })];
+    m = mount(fresh());
+    { await m.settle(); await sleep(60);
+      const macOpt = [...m.p.el.querySelectorAll(".v2-run-node option")].find((o) => o.value === "mac");
+      const autoOpt = [...m.p.el.querySelectorAll(".v2-run-node option")].find((o) => o.value === "");
+      const r = await send(m, "cancel");
+      R.C3 = { mac: macOpt ? macOpt.textContent : "", auto: autoOpt ? autoOpt.textContent : "", out: r.out, dialog: r.dialog }; }
+    //  C4 «자동» — 내 PC 의 Claude 가 로그인돼 있다 → 그 PC(중앙 로그인과 무관 · 창 없음).
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: [] }; nodes = [pc("mac", ["claude"], { claude: true })];
+    m = mount(fresh());
+    { await m.settle(); await sleep(60); const r = await send(m, "cancel"); R.C4 = { out: r.out, dialog: r.dialog }; }
+    //  C5 칸이 들고 있던 답은 «중앙 로그인 없음» 인데 그사이 다른 탭에서 로그인했다 → 묻기 전에 다시 읽어 창 없이 중앙으로.
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: [] }; nodes = [];
+    m = mount(fresh());
+    { await m.settle(); await sleep(60); acct = { mode: "ok", linked: ["claude"] };
+      const r = await send(m, "cancel"); R.C5 = { out: r.out, dialog: r.dialog }; }
+    //  C6 사람이 고른 내 PC 의 Claude 가 로그인 전 → 막지 않고 그 PC 로 · 세션 안에서 로그인을 묻는다고 알린다.
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: ["claude"] }; nodes = [pc("mac", ["claude"], { claude: false })];
+    m = mount(fresh());
+    { await m.settle(); await sleep(60); await m.choose(".v2-run-node", "mac");
+      const r = await send(m, "cancel"); R.C6 = { out: r.out, dialog: r.dialog, toast: toastText() }; }
+    nodes = [];
     // P4
     reset(); acct = { mode: "500" };
     m = mount(fresh());
@@ -201,8 +259,25 @@ for (const k of ["err", "fatal"]) if (R[k]) { fail++; console.error(`FAIL  장�
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const BOTH = ["claude", "codex"];
 check(!!R.P1 && R.P1.shown === "codex" && R.P1.sent === "codex" && R.P1.hits >= 1, "P1 고른 적 없음 · ChatGPT 만 연결 → AI 칸 codex · [시키기] 값 codex(서버에 물었다)", R.P1);
-check(!!R.P2 && R.P2.shown === "claude" && R.P2.sent === "claude" && R.P2.hits >= 1, "P2 고른 적 없음 · 연결 없음 → claude", R.P2);
-check(!!R.P3 && R.P3.shown === "claude" && R.P3.sent === "claude" && R.P3.hits === 0, "P3 Claude 를 골라 둠 → claude · 연결 상태 요청 0건", R.P3);
+//  (#6237) P2 · P3 — 중앙에서 Claude 로 열리려는데 중앙에 Claude 로그인이 없다: 보내기 전에 창을 띄운다(종전엔 그대로 열어 세션 안에서 로그인을 물었다).
+check(!!R.P2 && R.P2.shown === "claude" && R.P2.out === null && !!R.P2.dialog && R.P2.dialog.title === "중앙 컴퓨터에 Claude 로그인이 필요해요"
+  && eq(R.P2.dialog.buttons, ["취소", "중앙 컴퓨터에 로그인"]) && R.P2.opened.length === 0 && R.P2.left === false && R.P2.hits >= 1,
+  "P2 고른 적 없음 · 연결 없음 → AI 칸 claude · [시키기] 는 중앙 로그인 창 · [취소] 면 보내지 않고 창이 닫힌다", R.P2);
+check(!!R.P3 && R.P3.shown === "claude" && R.P3.out === null && !!R.P3.dialog && R.P3.hits >= 1,
+  "P3 Claude 를 골라 둠 · 중앙엔 ChatGPT 만 → claude · 중앙에 Claude 로그인이 없어 창(요청은 중앙 로그인을 알려고 한다)", R.P3);
+check(!!R.C1 && R.C1.out === null && R.C1.left === false && R.C1.opened.length === 1
+  && R.C1.opened[0] === "#/connect/_ai?login=claude&back=%23%2Fp%2F7",
+  "C1 [중앙 컴퓨터에 로그인] → 보내지 않고 가져오기의 Claude 중앙 로그인 자리를 새 탭으로(돌아올 주소 = 지금 주소)", R.C1);
+check(!!R.C2 && R.C2.label === "중앙 컴퓨터 (로그인 필요)" && !!R.C2.dialog && eq(R.C2.dialog.buttons, ["취소", "🖥 mac 에서 열기", "중앙 컴퓨터에 로그인"])
+  && !!R.C2.out && R.C2.out.node === "mac" && R.C2.out.harness === "claude",
+  "C2 중앙을 골랐는데 중앙엔 로그인 없음 · 내 PC 엔 있음 → 칸 «(로그인 필요)» · 창의 [mac 에서 열기] → 그 PC 로", R.C2);
+check(!!R.C3 && /\(로그인 필요\)$/.test(R.C3.mac) && R.C3.auto === "자동 · 중앙 컴퓨터" && R.C3.dialog === null && !!R.C3.out && R.C3.out.node === "",
+  "C3 «자동» · 내 PC 의 Claude 는 로그인 전 · 중앙엔 로그인 → 중앙(창 없음) · 그 PC 줄에 «(로그인 필요)»", R.C3);
+check(!!R.C4 && R.C4.dialog === null && !!R.C4.out && R.C4.out.node === "mac", "C4 «자동» · 내 PC 의 Claude 로그인 → 그 PC(창 없음)", R.C4);
+check(!!R.C5 && R.C5.dialog === null && !!R.C5.out && R.C5.out.node === "" && R.C5.out.harness === "claude",
+  "C5 들고 있던 «중앙 로그인 없음» 은 묻기 전에 다시 읽는다 — 그사이 로그인했으면 창 없이 중앙", R.C5);
+check(!!R.C6 && R.C6.dialog === null && !!R.C6.out && R.C6.out.node === "mac" && /로그인 전/.test(R.C6.toast),
+  "C6 고른 내 PC 의 Claude 가 로그인 전 → 막지 않고 그 PC · 세션 안에서 로그인을 묻는다고 알린다", R.C6);
 check(!!R.P4 && R.P4.shown === "claude" && R.P4.locked === false && R.P4.sent === "claude" && R.P4.hits >= 1, "P4 연결 상태 요청이 500 → claude · 칸이 열려 있다", R.P4);
 check(!!R.P5 && R.P5.before.locked === true && R.P5.before.v === "" && R.P5.midDone === false && R.P5.sent === "codex" && R.P5.after === "codex",
   "P5 답이 늦음 → 답 전에는 값이 서지 않고 잠김 · 그때 누른 [시키기] 는 답을 기다려 codex", R.P5);

@@ -17,8 +17,10 @@ export function rememberedAi(p: unknown): string {
 }
 
 /**
- * 연결한 AI — /api/ui/me/ai-accounts 의 답에서 «연결됨» 이라고 **확인된** 것만(loggedIn === true).
- *  모름(null — 파일로 안 남는 AI)과 이 서버에 안 깔린 것(installed === false)은 넣지 않는다 — 연결하지 않은 AI 로 여는 것이 고치려는 그 일이다.
+ * 연결한 AI — /api/ui/me/ai-accounts 의 답에서 «연결됨» 이라고 **확인된** 것만.
+ *  (#6237) 연결은 두 자리다 — 중앙 컴퓨터(loggedIn === true, 이 서버에 깔린 것) 또는 켜 둔 내 컴퓨터(pc.loggedIn === true).
+ *   상민 2026-12-14 «AI 로그인은 PC 에 한 번» — 내 컴퓨터에만 로그인한 AI 도 연결한 AI 다.
+ *  모름(null — 파일로 안 남는 AI)은 넣지 않는다 — 연결하지 않은 AI 로 여는 것이 고치려는 그 일이다.
  *  답을 못 읽었으면(accounts 가 없다) null — «연결한 것이 없다»(빈 목록)와 다르다.
  */
 export function connectedOf(raw: unknown): string[] | null {
@@ -27,9 +29,36 @@ export function connectedOf(raw: unknown): string[] | null {
   const out: string[] = [];
   for (const a of as) {
     if (!a || typeof a !== 'object') continue;
-    const r = a as { key?: unknown; loggedIn?: unknown; installed?: unknown };
-    if (typeof r.key !== 'string' || !r.key || r.loggedIn !== true || r.installed === false) continue;
+    const r = a as { key?: unknown; loggedIn?: unknown; installed?: unknown; pc?: unknown };
+    if (typeof r.key !== 'string' || !r.key) continue;
+    const central = r.loggedIn === true && r.installed !== false;
+    if (!central && pcLoginOf(r) !== true) continue;
     if (!out.includes(r.key)) out.push(r.key);
+  }
+  return out;
+}
+
+/** (#6237) 그 줄의 내 컴퓨터 로그인 — 참 · 거짓 · 모름(null · 칸 없음). */
+export function pcLoginOf(row: unknown): boolean | null {
+  const pc = row && typeof row === 'object' ? (row as { pc?: unknown }).pc : null;
+  const v = pc && typeof pc === 'object' ? (pc as { loggedIn?: unknown }).loggedIn : undefined;
+  return typeof v === 'boolean' ? v : null;
+}
+
+/**
+ * (#6237) 중앙 컴퓨터(서버의 내 홈)에 AI 마다 로그인돼 있나 — 키 → 참 · 거짓 · 모름(null). 답을 못 읽었으면 null.
+ *  새 세션이 중앙에서 열릴 때 «중앙 컴퓨터에 로그인이 필요하다» 를 미리 말하는 데 쓴다. 이 서버에 안 깔린 AI(installed === false)는 모름이다 —
+ *  로그인해도 중앙에서 못 띄우므로 «로그인하라» 고 말하지 않는다.
+ */
+export function centralLoginsOf(raw: unknown): Record<string, boolean | null> | null {
+  const as = raw && typeof raw === 'object' ? (raw as { accounts?: unknown }).accounts : null;
+  if (!Array.isArray(as)) return null;
+  const out: Record<string, boolean | null> = {};
+  for (const a of as) {
+    if (!a || typeof a !== 'object') continue;
+    const r = a as { key?: unknown; loggedIn?: unknown; installed?: unknown };
+    if (typeof r.key !== 'string' || !r.key || Object.hasOwn(out, r.key)) continue;
+    out[r.key] = r.installed === false ? null : typeof r.loggedIn === 'boolean' ? r.loggedIn : null;
   }
   return out;
 }

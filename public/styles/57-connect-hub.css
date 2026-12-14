@@ -54,6 +54,14 @@
 .cnh-note b { color: inherit; font-weight: 800; }
 .cnh-note-txt { min-width: 0; flex: 1 1 auto; }
 .cnh-note-go { flex: none; }
+/* (#6237) 중앙 컴퓨터 로그인 자리의 띠 — 왜 여기 왔나 · 무엇을 하나 · [하던 화면으로]. 마치면 초록 테두리로 바뀐다. */
+.cnh-central { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--line-note); border-radius: 14px; background: var(--bg-note); color: var(--ink-note); font-size: 13px; }
+.cnh-central[hidden] { display: none; }
+.cnh-central-m { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; word-break: keep-all; }
+.cnh-central-m b { color: inherit; font-weight: 800; }
+.cnh-central-m span { color: var(--ink-sub); line-height: 1.5; }
+.cnh-central[data-state="done"] { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink); }
+.cnh-central .btn { flex: none; }
 /* 가져오는 중을 접었을 때의 한 줄 */
 .cnh-qbar { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 14px; padding: 9px 12px; border: 1px solid var(--line-note); border-radius: 12px; background: var(--surface); box-shadow: 0 4px 14px color-mix(in srgb, var(--blue) 8%, transparent); color: var(--ink); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
 .cnh-qbar[data-who="me"] { border-color: var(--turn); background: color-mix(in srgb, var(--turn) 9%, var(--surface)); }
@@ -467,6 +475,9 @@
 .cnh-ai .ob-oc-d { display: block; max-width: 100%; font-size: 12px; line-height: 1.4; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cnh-ai .ob-ai-act { flex: none; display: flex; align-items: center; justify-content: center; min-height: 28px; margin: 2px 0 0; }
 .cnh-ai .ob-ai-ok { font-size: 11.5px; font-weight: 700; color: var(--ok); }
+/* (#6237) 내 컴퓨터에만 연결된 줄 — «연결됨» 아래에 [중앙 컴퓨터에도 연결](줄 아래 작은 줄은 한 줄 말줄임이라 거기 두면 잘린다). */
+.cnh-ai .ob-ai-act.ob-ai-act-2 { flex-direction: column; gap: 3px; }
+.cnh-ai .ob-ai-act .ob-ai-central { align-self: center; font-size: 11.5px; font-weight: 600; }
 .cnh-ai .ob-ai-act .ob-ai-go { width: auto; height: 28px; margin: 0; padding: 0 10px; border: 1px solid var(--line-net-2); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 700; }
 .cnh-ai .ob-ai-act .ob-ai-go:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); background: var(--surface); }
 .cnh-ai .ob-ai-act .ob-ai-go:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }

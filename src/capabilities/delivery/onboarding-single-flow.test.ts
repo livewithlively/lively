@@ -104,13 +104,16 @@ await t("F4 [다음]은 로그인한 AI 가 하나라도 있을 때 켜진다 �
   assert.match(OAI, /hooks\.onRows\(ready\(\)\)/, "줄을 그린 뒤 판정을 안 다시 잰다");
   const m = OAI_RAW.match(/export function aiStepReady\([^)]*\): boolean \{([\s\S]*?)\n\}/);
   assert.ok(m, "aiStepReady 를 못 찾았다 — 검사가 헛돈다");
-  type Row = { key: string; loggedIn: boolean | null };
+  type Row = { key: string; loggedIn: boolean | null; pc?: { loggedIn: boolean | null } | null };
   const ready = new Function("rows", m![1]!) as (rows: Row[]) => boolean;
   assert.equal(ready([{ key: "claude", loggedIn: false }]), false, "R1");
   assert.equal(ready([{ key: "claude", loggedIn: true }]), true, "★ R2 로그인했는데 승인을 기다린다");
   assert.equal(ready([{ key: "antigravity", loggedIn: true }]), true, "R3");
   assert.equal(ready([{ key: "claude", loggedIn: null }]), false, "R4 모름을 로그인으로 접는다");
   assert.equal(ready([{ key: "claude", loggedIn: false }, { key: "codex", loggedIn: true }]), true, "R5");
+  //  (#6237) 내 컴퓨터에만 로그인한 AI 도 연결이다 — 중앙 로그인이 없어도 다음 단계로 간다. 내 컴퓨터 «모름» 은 로그인으로 접지 않는다.
+  assert.equal(ready([{ key: "claude", loggedIn: false, pc: { loggedIn: true } }]), true, "R6 내 컴퓨터만 로그인");
+  assert.equal(ready([{ key: "claude", loggedIn: false, pc: { loggedIn: null } }]), false, "R7 내 컴퓨터 모름");
   assert.doesNotMatch(OAI, /headlessParts|api\('\/api\/ui\/me\/headless'\)|HEADLESS_INLINE/, "★ 처음 설정 AI 목록이 아직 자동 정리 승인을 묻거나 그린다");
 });
 
