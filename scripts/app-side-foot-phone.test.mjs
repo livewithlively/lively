@@ -197,14 +197,20 @@ async function PAGE_PHONE(inner) {
     R.p6close = t.st();
     t.f.remove();
   }
-  // P9 — #5820 폰(390) 홈: ☰ 가 서고 누르면 홈의 사이드바(세션 목록) 서랍이 열린다 · 아래 탭 칸은 없다 · 넓은 폭엔 「바로가기」 가 없다
+  // P9 — 폰 홈에는 독이 있고, 서랍과 터미널에서는 숨는다.
   {
     const t = await make(390);
-    t.side(true); if (t.mc.setHome) t.mc.setHome(true); await sleep(30);
-    const a = t.st(); await t.click(); const b = t.st();
     const D = t.f.contentDocument;
-    R.p9 = { home: a, afterClick: b, tabBtns: D.querySelectorAll(".v2-mtab").length, tabsH: Math.round(t.mc.tabs.getBoundingClientRect().height) };
+    const dock = D.querySelector(".v2-phone-dock");
+    const dockShown = () => !!dock?.getClientRects().length;
+    t.side(true); t.mc.setRoute?.("#/"); await sleep(30);
+    const a = t.st(); const homeDock = dockShown(); await t.click(); const b = t.st();
+    R.p9 = { home: a, afterClick: b, tabBtns: dock?.querySelectorAll("button").length, homeDock, drawerDock: dockShown(), tabsH: Math.round(t.mc.tabs.getBoundingClientRect().height) };
     await t.click();
+    t.mc.setRoute?.("#/s/example"); R.p9SessionDock = dockShown();
+    t.mc.setRoute?.("#/inbox"); R.p9Inbox = dock?.querySelector("[aria-current=page]")?.getAttribute("data-page");
+    dock?.querySelector('[data-page="apps"]')?.click(); await sleep(30);
+    R.p9DockApps = !!D.querySelector(".v2-pad"); D.querySelector(".v2-pad-cancel")?.click(); await sleep(30);
     t.mc.appsBtn && t.mc.appsBtn.click(); await sleep(30);
     R.p9hub = [...D.querySelectorAll(".v2-pad-item--hub")].map((n) => n.getAttribute("data-hub"));
     D.querySelector(".v2-pad-cancel")?.click(); await sleep(30);
@@ -261,9 +267,9 @@ same([P.p4n && P.p4n.menu, P.p4w && P.p4w.menu], [false, true], "P4 문턱을 �
 same(P.p5, no, "P5 ☰ 로 연 서랍이 열린 채 사이드바 없는 앱으로 — 서랍을 닫고 ☰ 를 걷는다");
 same(P.p6, { tab: true, open: { menu: false, drawer: true, sheet: "wiki" } }, "P6 폰(390) · 사이드바 없는 앱에서 탭 「위키」 — 사람이 고른 구역의 목록이 서고 ☰ 는 여전히 없다");
 same(P.p8, { menu: false, drawer: true, sheet: "wiki" }, "P8 탭 바로 연 목록이 열린 채 다시 «사이드바 없음» — 사람이 고른 목록은 그대로");
-same(P.p9 && { home: P.p9.home, afterClick: P.p9.afterClick, tabBtns: P.p9.tabBtns, tabsH: P.p9.tabsH },
-  { home: { menu: true, drawer: false, sheet: null }, afterClick: { menu: true, drawer: true, sheet: null }, tabBtns: 0, tabsH: 0 },
-  "P9 #5820 폰 홈 — ☰ 가 서고 누르면 홈 사이드바(세션 목록) 서랍 · 아래 탭 칸 없음 · 받침 높이 0");
+same(P.p9, { home: { menu: true, drawer: false, sheet: null }, afterClick: { menu: true, drawer: true, sheet: null }, tabBtns: 5, homeDock: true, drawerDock: false, tabsH: 0 },
+  "P9 폰 홈 — 독에 메뉴 다섯 개가 보이고 ☰ 로 서랍을 열면 독이 숨는다");
+same([P.p9SessionDock, P.p9Inbox, P.p9DockApps], [false, "inbox", true], "P9 터미널에서 독 숨김 · 알림 선택 표시 · 앱 찾기 열기");
 same((P.p9hub || []).slice(-1)[0] === "me" && (P.p9hub || []).includes("sec:home") && (P.p9hub || []).includes("sec:wiki"), true, "P9 #5820 폰 [모든 앱] 맨 위 「바로가기」 — 홈 · … · 위키 · 나");
 same(P.p9wide, 0, "P9 #5820 넓은 폭 앱 찾기엔 「바로가기」 가 없다(경계)");
 same(P.p6close, no, "P6 [모든 앱] 을 누르면 그 목록 서랍이 닫힌다(#5820 — 종전: 같은 탭을 다시 누르면 닫힌다)");

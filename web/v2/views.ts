@@ -19,6 +19,7 @@ import { askNotificationPermission, loadNotifications, markNotificationsRead, no
 import { notifyBell } from './notify-bell.js';   // #4180 — 「확인할 것」의 입구는 홈 머리줄의 종
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 import { findSessIn } from '../lib/sess-find.js';   // #6123 — 세션 찾기 규칙의 한 자리(아래에서 다시 내보낸다)
+import { whenLabel } from '../lib/omni-order.js';
 
 export interface Proj {
   id: number; name: string; status?: string | null; status_category?: string | null; description?: string | null; list_id?: number | null; updated_at?: string | null;
@@ -126,6 +127,50 @@ export function sessDisplayName(s: Sess, projectName: string): string {
  *   TDZ 로 화면을 통째로 죽인 전례가 있다([[mount-time-tdz-panes-declaration-order-762]]). 그래서 **넘겨받는다**. */
 export interface HomeDest { proj: Proj; done: boolean }
 
+function homePhoneRecents(data: V2Data, busy: number, waiting: number, now: number): HTMLElement | null {
+  const projects = new Map(data.projects.map((project) => [project.id, project]));
+  const recents = data.sessions
+    .filter((s) => isMineSess(s) && !s.task && !isTrashedSess(s) && !isTrashedProj(projects.get(s.projectId ?? 0)))
+    .sort((a, b) => b.lastSeen - a.lastSeen).slice(0, 3);
+  if (!recents.length && !busy && !waiting) return null;
+  const stat = (label: string, count: number, key: string): HTMLElement | null =>
+    count ? el('span', { class: 'v2-phone-home-status' }, dot(key), el('span', { text: label + ' ' }, el('b', { text: String(count) }))) : null;
+  return el('section', { class: 'v2-phone-home-recents', 'aria-label': '최근 세션' },
+    el('div', { class: 'v2-phone-home-section-head' },
+      el('h2', {}, el('a', { href: '#/app/terminal', 'aria-label': '최근 세션 전체 보기', text: '최근 세션' })),
+      el('div', { class: 'v2-phone-home-statuses' }, stat('작업 중', busy, 'busy'), stat('답 기다림', waiting, 'waiting'))),
+    el('div', { class: 'v2-phone-home-session-list' }, ...recents.map((session) => {
+      const project = projects.get(session.projectId ?? 0);
+      return el('a', { class: 'v2-phone-home-session', href: '#/s/' + encodeURIComponent(session.id) },
+        dot(session.stateKey), el('span', { class: 'v2-phone-home-session-title', text: sessDisplayName(session, project?.name || '') }),
+        el('time', { text: whenLabel(session.lastSeen || undefined, now) }));
+    })));
+}
+
+function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolean): void } {
+  const caption = el('span', { text: '실행 설정' });
+  const button = el('button', { class: 'v2-phone-home-run-toggle', type: 'button', 'aria-expanded': 'false', 'aria-label': '실행 설정' },
+    caption, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'm6 9 6 6 6-6' }))) as HTMLButtonElement;
+  const wrap = el('div', { class: 'v2-launch-ctl' }, button, run);
+  const update = (): void => {
+    const node = run.querySelector<HTMLSelectElement>('.v2-run-node')?.selectedOptions[0];
+    const ai = run.querySelector<HTMLSelectElement>('.v2-run-prov')?.selectedOptions[0];
+    const provider = ai?.value ? ai.text.split(' · ').at(-1) : '';
+    caption.textContent = [node?.value ? node.text.trim() : '자동', provider].filter(Boolean).join(' · ');
+  };
+  const expand = (on: boolean): void => { button.setAttribute('aria-expanded', String(on)); };
+  button.addEventListener('click', () => expand(button.getAttribute('aria-expanded') !== 'true'));
+  wrap.addEventListener('focusout', (e) => { if (!wrap.contains((e as FocusEvent).relatedTarget as Node | null)) expand(false); });
+  wrap.addEventListener('keydown', (e) => {
+    if ((e as KeyboardEvent).key !== 'Escape' || button.getAttribute('aria-expanded') !== 'true') return;
+    expand(false); button.focus(); e.stopPropagation();
+  });
+  run.addEventListener('change', update);
+  new MutationObserver(update).observe(run, { childList: true, subtree: true });
+  update();
+  return { el: wrap, disable(on) { button.disabled = on; if (on) expand(false); } };
+}
+
 export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: string; onChange(v: string): void }, dests?: HomeDest[]): void {
   const me = state.me || {};
   const name = personName(me);   // 이름 판정은 한 곳(#1813)
@@ -139,7 +184,8 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
 
   // ⚠ 종전 placeholder 는 «프로젝트 없이 열리고, 소속은 나중에 세션에서 정해요» 였는데 **사실과 반대**였다
   //  (8/25 이후 서버가 늘 프로젝트를 만든다). 이제 어디에 열리는지는 **위 칸이 말하므로** 여기선 말하지 않는다.
-  const ta = el('textarea', { class: 'v2-launch-in', rows: '2', placeholder: '무엇이든 시키세요\n@이름 을 적으면 그 사람을 이 세션에 초대해요', 'aria-label': '무엇이든 시키기' }) as HTMLTextAreaElement;
+  const phone = matchMedia('(max-width: 640px)').matches;
+  const ta = el('textarea', { class: 'v2-launch-in', rows: '2', placeholder: phone ? '무엇을 할까요?' : '무엇이든 시키세요\n@이름 을 적으면 그 사람을 이 세션에 초대해요', 'aria-label': '할 일' }) as HTMLTextAreaElement;
   ta.value = draft?.text || '';   // 쓰다 만 지시를 되받는다(#2037)
 
   // ── 여는 곳(#3778) — 질문 창 **위** 두 칸: 왼쪽 「프로젝트」, 오른쪽 「선행」 ───────────────
@@ -245,17 +291,22 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
       },
     };
   }
-  const destPre = destBox({ label: '선행', placeholder: '참고할 선행 프로젝트가 있다면 고르세요', allowNew: false });
-  const destMain = destBox({ label: '프로젝트', placeholder: '프로젝트를 고르거나 새 프로젝트 이름을 적으세요', allowNew: true,
+  const destPre = destBox({ label: '선행', placeholder: phone ? '선행 프로젝트' : '참고할 선행 프로젝트가 있다면 고르세요', allowNew: false });
+  const destMain = destBox({ label: '프로젝트', placeholder: phone ? '프로젝트' : '프로젝트를 고르거나 새 프로젝트 이름을 적으세요', allowNew: true,
     onPick: () => destPre.lock(destMain.get().kind === 'proj' ? '프로젝트 상세에서 바꿔요' : null) });
   const destWrap = el('div', { class: 'v2-dest-grid' }, destMain.wrap, destPre.wrap);
   const dest = (): Dest => destMain.get();
   //  버튼은 글자와 스피너를 처음부터 함께 갖는다(Emil 안 13) — 보내는 동안 글자를 갈아 끼우면 폭이 바뀌어 옆 단추가 밀린다.
-  const send = el('button', { class: 'btn btn-primary v2-launch-send', type: 'button', title: 'Enter 로도 보낼 수 있어요' },
-    el('span', { class: 'v2-send-t', text: '시키기' }), spin12()) as HTMLButtonElement;
+  const send = el('button', { class: 'btn btn-primary v2-launch-send', type: 'button', title: 'Enter 로도 보낼 수 있어요', 'aria-label': '보내기' },
+    el('span', { class: 'v2-send-t', text: '시키기' }),
+    sv('svg', { class: 'v2-phone-home-pulse', viewBox: '17.2 17.2 65.6 65.6', 'aria-hidden': 'true' },
+      sv('circle', { class: 'outer', cx: 50, cy: 50, r: 32.8 }),
+      sv('circle', { class: 'inner', cx: 50, cy: 50, r: 25.07 }),
+      sv('circle', { cx: 50, cy: 50, r: 13.5 })), spin12()) as HTMLButtonElement;
   // [시키기] 왼쪽 네 칸 — 실행 컴퓨터·제공자(어느 회사 모델)·모델·추론강도(#1758·#3778). 기본은 내가 지난번에 고른 값이고,
   //  여기서 바꾸면 그게 다음 기본이 된다(v2/run-picker.ts — '새 AI 세션' 폼과 같은 기억을 쓴다).
   const runPicker = createRunPicker();
+  const runControl = homeRunControl(runPicker.el);
   // 첨부(#1870) — 프로젝트 칸의 새 세션 자리와 **같은 모듈**(v2/compose-attach.ts). 홈은 프로젝트가 없으므로
   //  내 개인 폴더 uploads/ 로 올라가고, 절대경로가 첫 지시 꼬리에 실린다. 홈 화면은 20초 틱에 다시 그리지
   //  않으므로(main.ts — inbox 만 덧칠) 칩·입력 글자와 같은 수명으로 산다.
@@ -270,7 +321,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   //  한 덩어리로 묶는다.
   const card = el('div', { class: 'v2-launch' }, ta, att.chips, mention.chips, mention.menu,
     el('div', { class: 'v2-launch-row' },
-      el('div', { class: 'v2-launch-ctl' }, runPicker.el),
+      runControl.el,
       el('div', { class: 'v2-launch-act' }, runPicker.gear, att.btn, send)), att.fileIn);
   att.wirePaste(ta);
   mention.wire(ta);
@@ -280,11 +331,11 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   /** 보내는 중 켜고 끄기(Emil 안 13). viaKey — Enter 로 보냈나. 그때는 버튼 상태를 전환 없이 바꾼다(.kbd). */
   const sending = (on: boolean, viaKey = false): void => {
     card.classList.toggle('sending', on); card.classList.toggle('kbd', on && viaKey);
-    send.disabled = on; runPicker.disable(on);
+    send.disabled = on; runPicker.disable(on); runControl.disable(on);
     //  ⚠ 글 칸은 disabled 가 아니라 readOnly — 꺼진 칸은 opacity .55(40-v2.css .v2-launch-in:disabled)라 방금 쓴 글이 흐려진다.
     ta.readOnly = on;
     if (on) { send.setAttribute('aria-busy', 'true'); send.setAttribute('aria-label', '세션을 여는 중'); }
-    else { send.removeAttribute('aria-busy'); send.removeAttribute('aria-label'); }
+    else { send.removeAttribute('aria-busy'); send.setAttribute('aria-label', '보내기'); }
   };
   const submit = async (viaKey = false): Promise<void> => {
     const text = ta.value.trim();
@@ -332,6 +383,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
       //  ★ 자동 진입을 평생 한 번으로 줄인 것의 짝이다. 끌고 가지 않는 대신 버리지도 않는다 —
       //   길은 여기 남겨 두고, 갈지 말지는 사람이 정한다. 끝내면(onboarded_at) 이 줄은 사라진다.
       welcomeResumeRow(),
+      homePhoneRecents(data, busy, waiting, d.getTime()),
       // 시키는 칸 아래 한 줄 = **최근에 연 앱**(#1954). 전부 깔지 않는다 — 다 깔면 고르는 화면이 되어
       //  '무엇이든 시키세요'라는 이 화면의 첫 문장과 다툰다. 전체는 [모든 앱]이 런치패드로 연다.
       el('div', { class: 'v2-home-apps' },
@@ -344,13 +396,9 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
           ...recentApps(6).map((a) => el('a', { class: 'v2-home-app', role: 'listitem', href: appHref(a), title: a.desc, 'data-ctx': 'app', 'data-app': a.key },
             el('span', { class: 'v2-home-app-ico' }, appGlassIcon(a.icon)),
             el('span', { class: 'v2-home-app-t', text: a.title })))))));
-  // ★ 홈에서 세션 목록을 걷었다(원준 2026-08-20 "이 부분 내용 빼고, 텍스트 치는 칸을 자연스러운 위치로").
-  //  왜: 같은 목록이 **사이드바(프로젝트 폴더 안 세션)**·**[확인할 것]**·**AI 세션 앱** 셋에 이미 있고,
-  //  홈은 '무엇이든 시키는 자리' 하나로 충분하다. 게다가 그 목록에는 자동 이름짓기 프롬프트처럼 사람이 시킨 적
-  //  없는 기록까지 이름으로 올라와(실측) 첫 화면이 잡동사니로 읽혔다. 시키는 칸은 화면 가운데로 올린다.
   window.setTimeout(() => {
     grow();
-    if (!touchOnly()) ta.focus();   // 손가락 기기 — 키보드가 저절로 올라와 머리줄을 가리지 않게(사람이 칸을 누르면 그때 간다)
+    if (!touchOnly()) ta.focus();
     // 쓰다 만 글을 되받았으면 커서는 그 끝에 — 이어서 치면 된다.
     if (ta.value) { try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) { /* noop */ } }
   }, 30);
