@@ -28,7 +28,7 @@
 // ── 왜 소스 구조 단언인가 ───────────────────────────────────────────────────
 //  web/ 는 dist 로 가지 않는다(web/tsconfig rootDir=web · 러너는 dist/**/*.test.js 만 수집). 그래서
 //  화면 규칙은 **소스를 읽어** 잠근다 — 레포 선례: session-workspace-isolation.test.ts E7(terminal/routes.ts),
-//  terminal/ai-login.test.ts(web/v2/onboarding.ts). E1~E6 은 술어 한 벌(isMineSess)에 모아 두고 그 술어의
+//  terminal/ai-login.test.ts(옛 web/v2/onboarding.ts). E1~E6 은 술어 한 벌(isMineSess)에 모아 두고 그 술어의
 //  본문을 여기서 직접 평가해 엣지를 전수로 판정한다(문자열 매칭이 아니라 **행위**로).
 import { strict as assert } from "node:assert";
 import test from "node:test";
