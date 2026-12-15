@@ -144,7 +144,8 @@ export interface OrgHookInput {
   sort?: number;
 }
 
-export async function upsertOrgHook(h: OrgHookInput, ctx: WriteCtx = {}): Promise<OrgHook> {
+// 시드 갱신은 조직 설정과 마지막 설정 변경자를 DB에서 보존한다. 배포 기록은 별도로 감사에 남긴다.
+export async function upsertOrgHook(h: OrgHookInput, ctx: WriteCtx = {}, { preserveOrgSettings = false } = {}): Promise<OrgHook> {
   const before = await getOrgHook(h.id);
   const harness = h.harness ?? before?.harness ?? "all";
   const event = h.event ?? before?.event;
@@ -162,16 +163,20 @@ export async function upsertOrgHook(h: OrgHookInput, ctx: WriteCtx = {}): Promis
      ON CONFLICT (tenant_id, id) DO UPDATE SET
        label=EXCLUDED.label, harness=EXCLUDED.harness, event=EXCLUDED.event, matcher=EXCLUDED.matcher,
        source_code=EXCLUDED.source_code, timeout_sec=EXCLUDED.timeout_sec, note=EXCLUDED.note, summary=EXCLUDED.summary,
-       target_members=EXCLUDED.target_members, enabled=EXCLUDED.enabled, sort=EXCLUDED.sort, content_hash=EXCLUDED.content_hash,
+       target_members=CASE WHEN $16 THEN org_hook.target_members ELSE EXCLUDED.target_members END,
+       enabled=CASE WHEN $16 THEN org_hook.enabled ELSE EXCLUDED.enabled END,
+       sort=CASE WHEN $16 THEN org_hook.sort ELSE EXCLUDED.sort END,
+       content_hash=EXCLUDED.content_hash,
        -- 본문이 바뀌면 건강 기록을 비운다(#892): 옛 본문의 실패는 새 본문과 무관한데, 안 지우면 고친 뒤에도
        -- '⚠ 실패' 배지가 영영 남아 지표를 못 믿게 된다(경보 피로). 본문이 그대로면(토글·라벨만 수정) 유지.
        health=CASE WHEN org_hook.content_hash IS DISTINCT FROM EXCLUDED.content_hash THEN '{}'::jsonb ELSE org_hook.health END,
-       version=org_hook.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by`,
+       version=org_hook.version+1, updated_at=now(),
+       updated_by=CASE WHEN $16 THEN org_hook.updated_by ELSE EXCLUDED.updated_by END`,
     [h.id, h.label ?? before?.label ?? null, harness, event, matcher,
      sourceCode, h.timeout_sec ?? before?.timeout_sec ?? 10, h.note ?? before?.note ?? null,
      h.enabled ?? before?.enabled ?? true, h.sort ?? before?.sort ?? 0, contentHash,
      before?.created_by ?? ctx.actor ?? null, ctx.actor ?? null,
-     targetMembers === null ? null : JSON.stringify(targetMembers), summary],
+     targetMembers === null ? null : JSON.stringify(targetMembers), summary, preserveOrgSettings],
   );
   const after = await getOrgHook(h.id);
   await audit("org_hook", h.id, before ? "update" : "insert", before, after, ctx.actor, ctx.source, ctx);

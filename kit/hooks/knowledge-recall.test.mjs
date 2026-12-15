@@ -519,14 +519,16 @@ await check("#30 러너 — 같은 묶음의 긴 프로젝트 규칙보다 소�
 const pendingOf = (sid, tmpDir = tmp) => path.join(tmpDir, "lively-hooks", `${sid}.recall-pending`);
 const tool = (sid, opts) => hook({ session_id: sid, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "ls" } }, opts);
 const CLAUDE = { env: { LIVELY_HARNESS: "" } };   // 러너가 하네스를 안 실으면 claude 다
+const CODEX = { env: { LIVELY_HARNESS: "codex" } };
 
-await check("#50 v2 — claude 는 나중 전달을 청한다(defer) · 코덱스 · 대화 열쇠 없음은 안 청한다", async () => {
+await check("#50 v2 — Claude Code와 코덱스는 나중 전달을 청하고, 그 밖의 하네스와 대화 열쇠가 없는 경우는 청하지 않는다", async () => {
   scene();
   await ask(newSid(), undefined, CLAUDE);
-  await ask(newSid(), undefined, { env: { LIVELY_HARNESS: "codex" } });
+  await ask(newSid(), undefined, CODEX);
+  await ask(newSid(), undefined, { env: { LIVELY_HARNESS: "cursor" } });
   await ask(undefined, undefined, CLAUDE);
-  assert.deepEqual(hits.map((h) => h.defer === true), [true, false, false]);
-  assert.ok(!("ctx" in hits[1]) && !("ctx" in hits[2]), "나중 전달을 안 청하면 대화 끝부분도 안 보낸다");
+  assert.deepEqual(hits.map((h) => h.defer === true), [true, true, false, false]);
+  assert.ok(hits.every((h) => !("ctx" in h)), "앞선 대화의 v2 표시가 없으면 대화 끝부분을 보내지 않는다");
 });
 
 await check("#51 v2 — pending 답(즉시 넣을 것 없음) → 지식 없이 «고르는 중» 안내만 · id 를 나만 읽는 파일에 적는다", async () => {
@@ -757,6 +759,63 @@ await check("#66 러너 — 턴 끝 시드 훅(knowledge-recall-stop)의 막기�
     const j = JSON.parse(out);
     assert.equal(j.decision, "block");
     assert.deepEqual(injected(j.reason, ["d"]), ["d"]);
+  } finally { hooksFor = keep; }
+});
+
+await check("#67 코덱스 v2 — 앞선 사용자·AI 발화만 끝 2,000자까지 보낸다", async () => {
+  scene();
+  const sid = newSid();
+  const tr = path.join(root, `${sid}.jsonl`);
+  const prompt = "지금 묻는 배포 절차를 정리해 줘";
+  const msg = (role, text, kinds) => ({ type: "response_item", payload: {
+    type: "message", role, content: [{ type: role === "assistant" ? "output_text" : "input_text", text }],
+    ...(kinds ? { internal_chat_message_metadata_passthrough: { content_item_kinds: kinds } } : {}),
+  } });
+  const write = (...rows) => fs.writeFileSync(tr, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  const askCodex = () => hook({ session_id: sid, hook_event_name: "UserPromptSubmit", prompt, transcript_path: tr }, CODEX);
+  write(msg("user", "앞에서 물은 배포 절차", ["user.text"]), msg("assistant", "앞선 답변"),
+    msg("developer", "개발 지침"), msg("user", "주입된 프로젝트 지침", ["agents_md.instructions"]),
+    msg("user", "<system-reminder>훅 출력</system-reminder>"), msg("user", "<agent-message from='other'>알림</agent-message>"),
+    { type: "response_item", payload: { type: "custom_tool_call_output", output: "도구 출력" } }, msg("user", prompt));
+  await askCodex();
+  assert.equal(hits[0].ctx, undefined);
+  reply = { status: 200, names: [], v2: "on" };
+  await askCodex();
+  await askCodex();
+  assert.equal(hits[2].ctx, "[사용자] 앞에서 물은 배포 절차\n[AI] 앞선 답변");
+  write(msg("user", "가".repeat(1500)), msg("assistant", "🌿".repeat(1500)), msg("user", prompt));
+  await askCodex();
+  assert.equal(Array.from(hits[3].ctx).length, 2000);
+  assert.ok(hits[3].ctx.endsWith("[AI] " + "🌿".repeat(750)), "잘린 문자의 끝에 후속 요청이 섞이지 않는다");
+});
+
+await check("#68 코덱스 v2 러너 — 결정모델 결과는 바로, 늦은 결과는 도구 호출 뒤나 턴 끝에 한 번만 넣는다", async () => {
+  const keep = hooksFor;
+  const byEvent = { UserPromptSubmit: "knowledge-recall", PostToolUse: "knowledge-recall-deliver", Stop: "knowledge-recall-stop" };
+  hooksFor = (event) => byEvent[event] ? [seedRow(byEvent[event], event)] : [];
+  const runCodex = (event, sid, extra = {}) => runner(event, { session_id: sid, hook_event_name: event, ...extra }, ["--harness", "codex"]);
+  const submit = (sid) => runCodex("UserPromptSubmit", sid, { prompt: "이번 주 배포 절차를 정리해 줘" });
+  try {
+    scene();
+    reply = { status: 200, names: ["c"], v2: "on" };
+    const sid = newSid();
+    assert.deepEqual(injected(JSON.parse(await submit(sid)).hookSpecificOutput.additionalContext), ["c"]);
+    assert.equal(hits[0].defer, true);
+    assert.equal(await runCodex("Stop", sid), "");
+    assert.equal(results.length, 0);
+
+    for (const [event, via] of [["PostToolUse", "tool"], ["Stop", "stop"]]) {
+      scene();
+      reply = { status: 200, names: [], pending: 97, immediate: ["a"] };
+      result = { http: 200, status: "done", names: ["a", "d"] };
+      const late = newSid();
+      assert.deepEqual(injected(JSON.parse(await submit(late)).hookSpecificOutput.additionalContext), ["a"]);
+      const output = JSON.parse(await runCodex(event, late));
+      const context = event === "Stop" ? output.reason : output.hookSpecificOutput.additionalContext;
+      assert.deepEqual(injected(context), ["d"]);
+      assert.equal(await runCodex("Stop", late, { stop_hook_active: true }), "");
+      assert.deepEqual(results.map((r) => [r.id, r.via]), [[97, via]]);
+    }
   } finally { hooksFor = keep; }
 });
 
