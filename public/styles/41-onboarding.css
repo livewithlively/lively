@@ -13,7 +13,7 @@
   --ob-mint-ring:#CDEFE3; --ob-mint-ic:var(--ink); --ob-amber:#A9750F; --ob-amber-soft:#FFF4D6;
   --ob-amber-ink:#8F6309;    /* 흰 카드 위 «글로 읽는» 앰버(5.31) — --ob-amber(4.01)는 앰버판 위 배지용이라 카드 위 본문엔 모자란다 */
   /* 파일 종류 색 — 흰 글자를 얹는 **채움**이라 두 테마에서 대체로 같다. 다크에서 점으로 보기 어두운 둘만 아래에서 밝힌다. */
-  --ob-f-doc:#2f6bff; --ob-f-sheet:#1a9c5b; --ob-f-slide:#e0741a; --ob-f-img:#8b5cf6;
+  --ob-f-doc:var(--phone-mint-ink, #2f6bff); --ob-f-sheet:#1a9c5b; --ob-f-slide:#e0741a; --ob-f-img:#8b5cf6;
   --ob-f-code:#0f766e; --ob-f-zip:#a16207; --ob-f-etc:#6b7280;
   --shadow:0 1px 2px rgba(21,35,59,.05), 0 4px 14px rgba(21,35,59,.07);
   display:flex; flex-direction:column; flex:1; min-height:0; height:100%; background:var(--bg); color:var(--ink); font-size:14px; line-height:1.5; position:relative }

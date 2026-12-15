@@ -267,7 +267,7 @@
 .pax-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
 .pax-opt { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
 .pax-opt:hover { border-color: var(--line-net); }
-.pax-opt.on { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(45,107,240,.10); cursor: default; }
+.pax-opt.on { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 10%, transparent); cursor: default; }
 .pax-radio { flex: none; width: 14px; height: 14px; margin-top: 2px; border: 1.5px solid var(--muted-2); border-radius: 50%; box-sizing: border-box; }
 .pax-opt.on .pax-radio { border: 4.5px solid var(--blue); }
 .pax-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

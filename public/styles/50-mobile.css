@@ -46,7 +46,7 @@
   .wk-board { overflow-x: auto; }   /* 프로젝트 보드의 가로 스크롤 상자(.pjv-board-scroll)는 원래부터 auto 다 */
 }
 
-/* 밝은 하늘색 UI 바탕의 휴대폰 팔레트. 포털과 독립 화면도 쓸 수 있도록 루트에 둔다. */
+/* 휴대폰 팔레트 — 포털과 독립 화면도 상속한다. 채움에는 민트, 작은 글자와 아이콘에는 대비를 높인 민트 잉크를 쓴다. */
 @media (max-width: 640px), (max-width: 900px) and (max-height: 500px) {
   html:root[data-theme],
   html:root:not([data-theme]) {
@@ -55,12 +55,45 @@
     --phone-mint-selection: color-mix(in srgb, var(--mint) 13%, var(--bg));
     --phone-mint-cover: color-mix(in srgb, var(--brand-mint) 18%, white);
     --phone-mint-pigment: var(--mint);
+    --phone-mint-ink: color-mix(in srgb, var(--brand-mint) 44%, var(--on-mint-fill));
+    --phone-mint-ink-alt: color-mix(in srgb, var(--phone-mint-ink) 65%, var(--ink));
+    --phone-mint-soft: color-mix(in srgb, var(--mint) 52%, var(--bg));
+    --phone-mint-bright: color-mix(in srgb, var(--brand-mint) 58%, white);
+    --phone-mint-panel: color-mix(in srgb, var(--brand-mint) 21%, var(--on-mint-fill));
+    --phone-mint-press: #13B68C;
+    --phone-mint-on-fill: var(--on-mint-fill);
+    --blue: var(--phone-mint-ink);
+    --blue-deep: var(--phone-mint-ink);
+    --blue-fill: var(--phone-mint-pigment);
+    --blue-fill-deep: var(--phone-mint-press);
+    --on-blue-fill: var(--phone-mint-on-fill);
+    --accent: var(--phone-mint-ink);
+    --ink-note: var(--phone-mint-ink);
+    --node-blue-soft: var(--phone-mint-soft);
+    --gi-c-chat: var(--phone-mint-ink);
+    --gi-c-web: var(--phone-mint-ink);
+    --gi-c-ctx: var(--phone-mint-ink);
+    --gi-c-agent: var(--phone-mint-ink);
+    --gi-c-link: var(--phone-mint-ink);
+    --gi-c-lock: var(--phone-mint-ink);
+    accent-color: var(--phone-mint-ink);
     --bg-punch: var(--phone-mint-tint);
     --bg-note: var(--phone-mint-wash);
     --bg-sel: var(--phone-mint-selection);
     --line-note: color-mix(in srgb, var(--mint) 22%, var(--line));
   }
-  html :is(.ds3, .h3-page) {
+  html:root[data-theme="dark"] { --phone-mint-ink: #6BE3C2; }
+  @media (prefers-color-scheme: dark) {
+    html:root:not([data-theme]) { --phone-mint-ink: #6BE3C2; }
+  }
+  /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
+  :where(button.btn, a[href]:not([class])),
+  .v2-srl-more .btn { color: var(--phone-mint-ink); }
+  .pava-mint-on-phone { color: var(--phone-mint-on-fill); }
+  :root[data-theme] :is(.ds3, .h3-page, body:has(main > .h3-page)),
+  :root:not([data-theme]) :is(.ds3, .h3-page, body:has(main > .h3-page)) {
+    --d3-blue: var(--phone-mint-ink);
+    --d3-blue-ink: var(--phone-mint-ink);
     --d3-blue-tint: var(--d3-mint-tint);
     --d3-aura-b: color-mix(in srgb, var(--d3-mint) 10%, transparent);
     --bg-sel: color-mix(in srgb, var(--d3-mint) 13%, var(--bg));
@@ -75,10 +108,6 @@
     --phone-accent-text: var(--ink);
     --phone-dock-shine: rgb(255 255 255 / .7);
     --teal: var(--phone-accent);
-    --accent: var(--phone-accent);
-    --blue-fill: var(--phone-accent);
-    --blue-fill-deep: #13B68C;
-    --on-blue-fill: var(--on-mint-fill);
     --bg-sel: var(--phone-mint-selection);
     --bg-punch: var(--phone-mint-tint);
     --bg-note: var(--phone-mint-wash);

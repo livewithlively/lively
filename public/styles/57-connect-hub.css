@@ -15,20 +15,20 @@
 .cnh [hidden] { display: none !important; }
 
 /* 처음 설정 띠 — 짙은 남색 띠 · 단계 셋은 알약(시안 «처음 오셨군요») */
-.cnh-welcome { display: flex; align-items: center; gap: 22px; margin: 0 0 22px; padding: 16px 20px; border-radius: 16px; background: linear-gradient(90deg, #1d2440, #2c3a78); color: #fff; }
+.cnh-welcome { display: flex; align-items: center; gap: 22px; margin: 0 0 22px; padding: 16px 20px; border-radius: 16px; background: linear-gradient(90deg, #1d2440, var(--phone-mint-panel, #2c3a78)); color: #fff; }
 .cnh-w-txt { min-width: 0; flex: 1 1 auto; }
 .cnh-w-t { font-size: 16px; font-weight: 800; letter-spacing: -.01em; color: #fff; }
-.cnh-w-s { margin-top: 2px; font-size: 13px; line-height: 1.5; color: #c8cff0; word-break: keep-all; }
+.cnh-w-s { margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--phone-mint-bright, #c8cff0); word-break: keep-all; }
 .cnh-w-checks { display: flex; gap: 6px; flex: none; }
-.cnh-ck { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 6px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 999px; background: rgba(255, 255, 255, .08); font-size: 12.5px; font-weight: 700; color: #dfe4ff; white-space: nowrap; }
+.cnh-ck { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 6px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 999px; background: rgba(255, 255, 255, .08); font-size: 12.5px; font-weight: 700; color: var(--phone-mint-bright, #dfe4ff); white-space: nowrap; }
 .cnh-ck i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-style: normal; font-size: 11px; background: rgba(255, 255, 255, .13); color: inherit; }
 .cnh-ck i svg { width: 11px; height: 11px; }
 .cnh-ck[data-state="done"] { background: rgba(255, 255, 255, .15); }
 .cnh-ck[data-state="done"] i { background: #34d399; color: #0b3b2a; }
 .cnh-ck[data-state="cur"] { border-color: #fff; background: #fff; color: #1d2440; }
-.cnh-ck[data-state="cur"] i { background: #3d5afe; color: #fff; }
+.cnh-ck[data-state="cur"] i { background: var(--phone-mint-pigment, #3d5afe); color: var(--phone-mint-on-fill, #fff); }
 .cnh-ck-opt { margin-left: 2px; font-weight: 500; opacity: .6; }
-.cnh-ck[data-tour="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, #7c9bff 70%, transparent); }
+.cnh-ck[data-tour="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-bright, #7c9bff) 70%, transparent); }
 .cnh-welcome .cnh-w-btn { flex: none; border-color: rgba(255, 255, 255, .25); background: transparent; color: #fff; }
 .cnh-welcome .cnh-w-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .1); color: #fff; }
 .cnh-welcome .cnh-w-btn.btn-primary { border-color: #fff; background: #fff; color: #1d2440; }
@@ -271,7 +271,7 @@
 .cnh-sel-txt { min-width: 0; flex: 1 1 auto; }
 .cnh-sel-n { display: block; font-size: 13.5px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cnh-sel-s { font-size: 12.5px; color: #aab3c5; }
-.cnh-sel-s .cnh-link { color: #9db4ff; }
+.cnh-sel-s .cnh-link { color: var(--phone-mint-bright, #9db4ff); }
 .cnh-selbar .cnh-sel-off { flex: none; border-color: transparent; background: transparent; color: #aab3c5; }
 .cnh-selbar .cnh-sel-off:hover { background: rgba(255, 255, 255, .08); color: #fff; }
 .cnh-selbar .cnh-sel-manual { flex: none; border-color: rgba(255, 255, 255, .18); background: transparent; color: #dfe5f1; }
@@ -556,7 +556,7 @@
 /* 처음 설정을 마친 축하 창(원준 2026-12-11) — [닫기] 를 누르면 홈 + 소개 영상. */
 .cnh-celeb { position: fixed; inset: 0; z-index: 1300; display: grid; place-items: center; padding: 24px; background: rgba(18, 24, 38, .45); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 .cnh-celeb-card { position: relative; width: min(440px, 100%); padding: 40px 32px 28px; border-radius: 24px; background: var(--surface); box-shadow: 0 40px 90px -30px rgba(18, 24, 38, .55); text-align: center; overflow: hidden; }
-.cnh-celeb-ic { position: relative; display: grid; place-items: center; width: 68px; height: 68px; margin: 0 auto 18px; border-radius: 50%; background: linear-gradient(135deg, #2D6BF0, #16C79A); color: var(--on-fill); box-shadow: 0 14px 30px -10px rgba(45, 107, 240, .6); }
+.cnh-celeb-ic { position: relative; display: grid; place-items: center; width: 68px; height: 68px; margin: 0 auto 18px; border-radius: 50%; background: linear-gradient(135deg, var(--phone-mint-pigment, #2D6BF0), #16C79A); color: var(--on-fill); box-shadow: 0 14px 30px -10px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 60%, transparent); }
 .cnh-celeb-ic svg { width: 34px; height: 34px; stroke-width: 2.4; }
 .cnh-celeb-t { position: relative; margin: 0 0 10px; font-size: 22px; font-weight: 800; letter-spacing: -.03em; color: var(--ink); word-break: keep-all; }
 .cnh-celeb-s { position: relative; margin: 0; font-size: 14px; line-height: 1.6; color: var(--ink-sub); word-break: keep-all; }

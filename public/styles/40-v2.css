@@ -273,7 +273,7 @@ body.v2-splitting-x iframe, body.v2-splitting-y iframe { pointer-events: none; }
    '지금 이 목록에 하나 생긴다'가 눈으로 읽힌다(팝오버를 걷은 이유가 이것이다, 원준 2026-08-21). */
 .v2-npj { padding: 2px 10px 2px var(--side-x, 8px); }
 .v2-npj-l { display: flex; align-items: center; gap: 4px; padding: 6px 9px 6px 7px; min-height: var(--row-h, 34px);
-  border: 1px solid var(--blue); border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 3px rgba(45,107,240,.10); }
+  border: 1px solid var(--blue); border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 10%, transparent); }
 .v2-npj-l .v2-pj-ic { stroke: var(--blue); }
 .v2-npj-l.sending { opacity: .6; }
 .v2-npj-in { flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 700; line-height: 1.4; color: var(--ink); }
@@ -860,7 +860,7 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-home-sub { margin: 2px 0 0; font-size: 29px; font-weight: 750; letter-spacing: -.7px; line-height: 1.28; color: var(--muted-2); }
 .v2-launch { position: relative; margin-top: 26px; border: 1px solid var(--line-net); border-radius: 18px; background: var(--bg);
   box-shadow: 0 1px 2px rgba(var(--shadow-ink), .04), 0 14px 40px -24px rgba(var(--shadow-ink), .16); padding: 16px 16px 12px; }
-.v2-launch:focus-within { border-color: color-mix(in srgb, var(--blue) 55%, var(--line-net)); box-shadow: 0 1px 2px rgba(var(--shadow-ink), .04), 0 14px 40px -22px rgba(45, 107, 240, .22); }
+.v2-launch:focus-within { border-color: color-mix(in srgb, var(--blue) 55%, var(--line-net)); box-shadow: 0 1px 2px rgba(var(--shadow-ink), .04), 0 14px 40px -22px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 22%, transparent); }
 .v2-launch-in { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15.5px; line-height: 1.65; min-height: 56px; }
 .v2-launch-in::placeholder { color: var(--muted-2); }
 .v2-launch-in:disabled { opacity: .55; }
@@ -2716,7 +2716,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   background: var(--bg); box-shadow: inset 0 2px 0 var(--blue), 0 6px 16px rgba(16, 24, 40, .16); }
 .v2-tab-in { width: 150px; max-width: 46vw; min-width: 90px; height: 20px; border: 1px solid var(--blue); border-radius: 5px;
   padding: 0 5px; font: inherit; font-size: 12.5px; background: var(--bg); color: var(--ink); }
-.v2-tab-in:focus { outline: none; box-shadow: 0 0 0 3px rgba(45, 107, 240, .12); }
+.v2-tab-in:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 12%, transparent); }
 
 /* [모든 탭] — 줄 오른쪽 끝에 붙어 있는 목록 단추(줄이 굴러가도 늘 보이게 sticky). */
 .v2-tab-menu { display: inline-flex; align-items: center; gap: 3px; height: 36px; padding: 0 9px; border: 0; border-left: 1px solid var(--line); background: var(--gray-bg-2); font: inherit; font-size: 11.5px; color: var(--muted-head); cursor: pointer; flex: none; }
@@ -2728,7 +2728,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   box-shadow: 0 12px 32px rgba(16, 32, 64, .16), 0 2px 6px rgba(16, 32, 64, .08); }
 .v2-tabpop-h { margin: 2px 4px 6px; font-size: 11.5px; color: var(--muted); }
 .v2-tabpop-find { width: 100%; height: 28px; margin-bottom: 6px; padding: 0 9px; border: 1px solid var(--line-net); border-radius: 8px; font: inherit; font-size: 12.5px; background: var(--bg); color: var(--ink); }
-.v2-tabpop-find:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(45,107,240,.10); }
+.v2-tabpop-find:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 10%, transparent); }
 .v2-tabpop-list { max-height: 52vh; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
 .v2-tabpop-row { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
 .v2-tabpop-row:hover { background: var(--bg-tint); }
@@ -3657,7 +3657,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 /* ③ 막대 — 지금 보는 꼴 · 앱 전체 코멘트 칸(원준 2026-10-16 «위젯 창인지 앱 전체 창인지 · 막대에서 바로 앱 전체 코멘트») */
 .v2-review-mode { flex: none; font-size: 11.5px; font-weight: 800; line-height: 20px; padding: 0 8px; border-radius: 10px; white-space: nowrap; }
 .v2-review-mode.app { color: var(--ink); background: color-mix(in srgb, var(--mint) 12%, transparent); }
-.v2-review-mode.widget { color: #1F4FC4; background: color-mix(in srgb, var(--phone-mint-pigment, rgb(34, 99, 239)) 10%, transparent); }
+.v2-review-mode.widget { color: var(--phone-mint-ink, #1F4FC4); background: color-mix(in srgb, var(--phone-mint-pigment, rgb(34, 99, 239)) 10%, transparent); }
 .v2-review-gen { flex: 1 1 220px; min-width: 160px; max-width: 360px; min-height: 30px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; line-height: 18px; background: var(--bg); color: var(--ink); }
 .v2-review-gen:focus { outline: none; border-color: var(--purple, #7B61E0); box-shadow: 0 0 0 3px rgba(123, 97, 224, .14); }
 .v2-review-gen:disabled { opacity: .5; }

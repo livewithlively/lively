@@ -795,7 +795,7 @@ button.wk-crumb { border: none; background: none; cursor: pointer; padding: 0; }
 .wk-stat-li { display: inline-flex; align-items: center; gap: 6px; }
 .wk-stat-dot { width: 8px; height: 8px; border-radius: 2px; }
 .wk-stat-human { color: var(--mint-deep); }
-[data-ty="decision"] { background: #4a6fa6; } [data-ty="reference"] { background: #6a7280; }
+[data-ty="decision"] { background: var(--phone-mint-ink, #4a6fa6); } [data-ty="reference"] { background: #6a7280; }
 [data-ty="how-to"] { background: #2f9a84; } [data-ty="research"] { background: #7b6bb2; }
 [data-ty="concept"] { background: #b0863c; } [data-ty="entity"] { background: #a85d6b; } [data-ty="기타"] { background: var(--gray-muted); }
 

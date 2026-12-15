@@ -112,7 +112,7 @@ a.ob-banner .ob-banner-go { flex: none; color: var(--blue); font-weight: 700; fo
 /* 미완 = 할 일 풀카드 — 파란 좌측 바 + 옅은 파란 틴트. 필수(.req)는 두껍고 진하게. */
 .ob-step { padding: 16px 18px; border: 1px solid var(--line-note); border-left: 3px solid var(--blue);
   background: color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 4%, transparent); }
-.ob-step.req { border-left-width: 4px; background: color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 7%, transparent); box-shadow: 0 0 0 1px rgba(45,107,240,.08); }
+.ob-step.req { border-left-width: 4px; background: color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 7%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 8%, transparent); }
 .ob-step-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .ob-step-head { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 /* 미완 점 = 속 빈 파란 링. 필수는 채운 파란 원 + 흰 중심('지금 여기'). */
