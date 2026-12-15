@@ -621,8 +621,8 @@ body[data-route="context"] main:has(> * > .ctx-board-wrap[data-stage="home"]), b
       화면을 옮기지 않고 이 패널이 그 기계로 걸러진다(원준: "밑에가 sorting 되거나 펼쳐지거나 … 예쁘고 유려한 느낌").
       계열색 둘은 dataviz 검증 팔레트(1·2번 칸 — 파랑·주황, 색각 이상 ΔE 24.7 통과)를 쓰고, 실패는 상태색 + ✕ 모양으로 가른다. ── */
 /*  말풍선(.cxr-tip)은 body 에 붙어 패널 밖이다 — 계열색 토큰을 함께 준다(안 주면 말풍선의 색 줄이 빈칸). */
-.cxr-tip { --run-c: var(--phone-mint-ink, #2a78d6); --run-d: #eb6834; }
-.cxr { --run-c: var(--phone-mint-ink, #2a78d6); --run-d: #eb6834; --run-x: #d03b3b; --run-z: #cfd6e1;
+.cxr-tip { --run-c: var(--phone-mint-pigment, #2a78d6); --run-d: #eb6834; }
+.cxr { --run-c: var(--phone-mint-pigment, #2a78d6); --run-d: #eb6834; --run-x: #d03b3b; --run-z: #cfd6e1;
   margin-top: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .cxr > .cxr-head { display: flex; align-items: center; gap: 18px; padding: 13px 18px; border-bottom: 1px solid var(--line-row); flex-wrap: wrap; }
 .cxr-sub { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
@@ -782,7 +782,7 @@ a.cxr-row .cxr-chev { transition: transform .25s cubic-bezier(.2,.8,.2,1); }
 .cxr-tile.is-sm { width: 24px; height: 24px; border-radius: 7px; }
 .cxr-tile.is-sm svg { width: 13px; height: 13px; }
 /* 팝오버(모달 아님) — 달력 · 고르개. body 에 붙는다. */
-.cxr-pop { --run-c: var(--phone-mint-ink, #2a78d6); --run-d: #eb6834; --run-x: #d03b3b;
+.cxr-pop { --run-c: var(--phone-mint-pigment, #2a78d6); --run-d: #eb6834; --run-x: #d03b3b;
   position: fixed; z-index: 95; min-width: 240px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
   box-shadow: 0 12px 32px rgba(var(--shadow-ink), .18); opacity: 0; transform: translateY(-4px); transition: opacity .15s, transform .15s; }
 .cxr-pop.is-show { opacity: 1; transform: none; }
@@ -810,7 +810,7 @@ a.cxr-row .cxr-chev { transition: transform .25s cubic-bezier(.2,.8,.2,1); }
 .cxr-cal-f .r { color: var(--muted-3); white-space: nowrap; }
 
 /* ── 자동 실행 기록 페이지(#/context/runs) — 빵부스러기 + 도구줄 · 날짜 무리 · 오른쪽 사이드 피크(목록을 덮지 않고 좁힌다) ── */
-.cxrp { --run-c: var(--phone-mint-ink, #2a78d6); --run-d: #eb6834; --run-x: #d03b3b; --run-z: #cfd6e1;
+.cxrp { --run-c: var(--phone-mint-pigment, #2a78d6); --run-d: #eb6834; --run-x: #d03b3b; --run-z: #cfd6e1;
   position: relative; min-height: 560px; overflow-x: clip; }
 .cxrp-in { transition: margin-right .32s cubic-bezier(.2,.8,.2,1); }
 .cxrp.has-peek .cxrp-in { margin-right: 560px; }

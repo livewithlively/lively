@@ -55,7 +55,9 @@
     --phone-mint-selection: color-mix(in srgb, var(--mint) 13%, var(--bg));
     --phone-mint-cover: color-mix(in srgb, var(--brand-mint) 18%, white);
     --phone-mint-pigment: var(--mint);
-    --phone-mint-light-ink: color-mix(in srgb, var(--brand-mint) 44%, var(--on-mint-fill));
+    --phone-mint-light-ink: #087B65;
+    --phone-mint-stroke: #0C9477;
+    --phone-mint-badge: color-mix(in srgb, var(--mint) 38%, var(--bg));
     --phone-mint-dark-ink: #6BE3C2;
     --phone-mint-ink: var(--phone-mint-light-ink);
     --phone-mint-ink-alt: color-mix(in srgb, var(--phone-mint-ink) 65%, var(--ink));
@@ -84,13 +86,28 @@
     --bg-sel: var(--phone-mint-selection);
     --line-note: color-mix(in srgb, var(--mint) 22%, var(--line));
   }
-  html:root[data-theme="dark"] { --phone-mint-ink: var(--phone-mint-dark-ink); }
+  html:root[data-theme="dark"] {
+    --phone-mint-ink: var(--phone-mint-dark-ink);
+    --phone-mint-stroke: var(--mint);
+  }
   @media (prefers-color-scheme: dark) {
-    html:root:not([data-theme]) { --phone-mint-ink: var(--phone-mint-dark-ink); }
+    html:root:not([data-theme]) {
+      --phone-mint-ink: var(--phone-mint-dark-ink);
+      --phone-mint-stroke: var(--mint);
+    }
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
-  :where(button.btn, a[href]:not([class])),
-  .v2-srl-more .btn { color: var(--phone-mint-ink); }
+  :where(button.btn, a[href]:not([class])) { color: var(--phone-mint-ink); }
+  .shx-tab.on .shx-ic,
+  .v2-srl-src.ai .v2-srl-sic { color: var(--phone-mint-pigment); }
+  .v2-srl-row.sel::before { background: var(--phone-mint-stroke); }
+  .v2-sa-gh.rel-invited .pill,
+  .v2-srl-ext.img,
+  .v2-srl-more .btn {
+    background: var(--phone-mint-badge);
+    color: var(--ink);
+  }
+  .v2-srl-more .btn:hover { background: var(--phone-mint-soft); }
   .pava-mint-on-phone { color: var(--phone-mint-on-fill); }
   .livc-tui { --phone-chat-ink: var(--phone-mint-light-ink); }
   .livc-tui[data-tui-scheme="dark"] { --phone-chat-ink: var(--phone-mint-dark-ink); }
@@ -211,7 +228,7 @@
     background: transparent; color: var(--ink); font: inherit; font-size: 10.5px; font-weight: 650; line-height: 1.12; white-space: nowrap;
     cursor: pointer; -webkit-tap-highlight-color: transparent;
   }
-  .v2-phone-dock-track > .v2-phone-dock-tab:focus-visible { outline: 2px solid var(--phone-accent); outline-offset: -2px; z-index: 2; }
+  .v2-phone-dock-track > .v2-phone-dock-tab:focus-visible { outline: 2px solid var(--phone-mint-stroke); outline-offset: -2px; z-index: 2; }
   .v2-phone-dock-glyph { position: relative; display: inline-flex; }
   .v2-phone-dock-icon { width: 29px; height: 29px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .v2-phone-dock-icon.filled { fill: currentColor; stroke: none; }
