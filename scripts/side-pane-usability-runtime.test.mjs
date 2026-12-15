@@ -70,11 +70,26 @@ async function main() {
  const chips=con.root.querySelector('.pn-con-chips');
  if(chips){const wheel=new WheelEvent('wheel',{deltaY:80,bubbles:true,cancelable:true});chips.dispatchEvent(wheel);R.consoleWheel=chips.scrollWidth>chips.clientWidth && chips.scrollLeft>0 && wheel.defaultPrevented;chips.scrollLeft=chips.scrollWidth;const end=new WheelEvent('wheel',{deltaY:80,bubbles:true,cancelable:true});chips.dispatchEvent(end);R.consoleEnd=!end.defaultPrevented;const horizontal=new WheelEvent('wheel',{deltaX:80,deltaY:1,bubbles:true,cancelable:true});chips.dispatchEvent(horizontal);R.consoleHorizontal=!horizontal.defaultPrevented;chips.scrollLeft=0;const pinch=new WheelEvent('wheel',{deltaY:80,ctrlKey:true,bubbles:true,cancelable:true});chips.dispatchEvent(pinch);R.consoleZoom=!pinch.defaultPrevented && chips.scrollLeft===0;}
  con.destroy?.();con.root.remove();
+ // #6308: 이어짐 표시가 없는 일반 세션에서도 앞이 잘렸으면 확인된 첫 지시만 표시한다.
+ const current = { id: 'test-session', logTitle: '새 대화의 제목' };
+ const cutConsole = (headTitle) => P.consolePart({
+   id: 1, dead: () => false, detail: () => ({project: {id: 1}}),
+   data: () => ({sessions: [current]}), onSession: () => () => {}, curSession: () => current.id,
+   trailItems: () => [{kind: 'say', label: '새 대화의 질문'}, {kind: 'reply', label: '답'}],
+   trailHeadCut: () => true, trailHeadTitle: () => headTitle,
+ });
+ const exact = cutConsole('보존된 첫 지시');
+ const missing = cutConsole(null);
+ document.body.append(exact.root, missing.root);
+ await settle();
+ R.consoleOriginalPrompt = exact.root.querySelector('.pn-con-sum .ell3')?.textContent === '보존된 첫 지시';
+ R.consoleUnknownPrompt = !Array.from(missing.root.querySelectorAll('.pn-con-sum b')).some(el => el.textContent === '처음 시킨 것');
+ for (const p of [exact, missing]) { p.destroy?.(); p.root.remove(); }
  R.errors=errors;document.getElementById('out').textContent=JSON.stringify(R)+'ENDRESULT';
 }
 const html=`<!doctype html><meta charset="utf-8"><style>${css}</style><pre id="out">PENDING</pre><script>${bundle}</script><script>(${main.toString()})().catch(e=>document.getElementById('out').textContent=JSON.stringify({fatal:String(e)})+'ENDRESULT')</script>`;
 const dom=await dumpDom(chrome,{html,virtualTimeBudget:12000,prefix:'side-usability-'});
 const parsed=readOut(dom); assert.notEqual(parsed.text, null, `Browser did not finish: ${parsed.out}`); const r=JSON.parse(parsed.text);let failed=0;
-for(const name of ['prefetch','emptyFolderSearch','openFolderClearsSearch','noMatches','searchFailure','searchRetry','dirFailure','retryKeyboard','dirRetry','empty','folderPending','knInitial','knName','knZero','knEscape','knComposing','knComposed','drawerFocus','drawerMissing','drawerEscape','consoleWheel','consoleEnd','consoleHorizontal','consoleZoom']){const ok=r[name]===true;console.log(`${ok?'PASS':'FAIL'} ${name}`);if(!ok)failed++;}
+for(const name of ['prefetch','emptyFolderSearch','openFolderClearsSearch','noMatches','searchFailure','searchRetry','dirFailure','retryKeyboard','dirRetry','empty','folderPending','knInitial','knName','knZero','knEscape','knComposing','knComposed','drawerFocus','drawerMissing','drawerEscape','consoleWheel','consoleEnd','consoleHorizontal','consoleZoom','consoleOriginalPrompt','consoleUnknownPrompt']){const ok=r[name]===true;console.log(`${ok?'PASS':'FAIL'} ${name}`);if(!ok)failed++;}
 try{assert.deepEqual(r.errors,[]);}catch{failed++;console.log('FAIL errors',r);}
 console.log(JSON.stringify(r));process.exitCode=failed?1:0;
