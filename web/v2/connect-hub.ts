@@ -797,7 +797,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (gone || curItem() !== it || RUN.sessionId !== sid || handoff || asks.length || busyOf(sid) === true) return;
       const units: UnitIn[] = Array.isArray(result?.units) ? result.units : [];
       if (!units.some((u) => u?.app === route.app && u.state === 'active' && u.route === 'member_ai'
-        && u.assignee?.kind === 'member' && (u.assignee.provider ?? 'claude') === 'claude' && typeof u.read_at === 'string' && !!u.read_at)) return;
+        && u.assignee?.kind === 'member' && (u.assignee.provider ?? 'claude') === 'claude'
+        && !!u.read_by && u.read_by === u.assignee.member_id && typeof u.read_at === 'string' && !!u.read_at)) return;
       RUN.done.add(it.key);
       toast(it.label + HUB_COPY.connected);
       void advance();

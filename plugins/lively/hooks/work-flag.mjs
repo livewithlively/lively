@@ -32,7 +32,7 @@ import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isF
 import { hostEffects } from "./host-effects-port.mjs";
 import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext, recordModeHint, pendingRecordForkCount } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
-import { inScopeNow, sessionModeNow } from "./record-scope.mjs";
+import { allowSessionBackfill, inScopeNow, revokeSessionBackfill, sessionModeNow } from "./record-scope.mjs";
 import { nestedRun, claudeContinuationOf } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다 · #6254 백그라운드로 옮겨 이어 간 대화는 본 AI 다
 import { reportCodexUsage } from "./usage-report.mjs";   // #6302 — 코덱스 구독 사용량(5시간·7일)을 턴 끝에 Claude 상태줄과 같은 통로로
 
@@ -243,15 +243,23 @@ function readStdin(ms = 2000) {
 }
 
 try {
-  if (process.env.LIVELY_OFF === "1" || process.env.LIVELY_HOOKS_OFF === "1") process.exit(0);
-  if (hookDisabled("work_flag")) process.exit(0); // 어드민이 이 훅 비활성화
+  const off = process.env.LIVELY_OFF === "1" || process.env.LIVELY_HOOKS_OFF === "1";
+  const disabled = hookDisabled("work_flag");
+  if ((off || disabled) && HARNESS !== "codex") process.exit(0);
   const raw = await readStdin();
   let input;
   try { input = JSON.parse(raw); } catch { process.exit(0); }
-  // 기록 범위(#5016) — 작업 폴더 밖이면 인코그니토와 같다(기록 표식·넛지·세션 보고 전부 없음). 판정은 record-scope.mjs 하나.
-  if (!inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively: join(homedir(), ".lively") }).inScope) process.exit(0);
   const sid = String(input?.session_id ?? "");
   const event = String(input?.hook_event_name ?? "");
+  const lively = join(homedir(), ".lively");
+  const inScope = inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively }).inScope;
+  if (HARNESS === "codex" && event === "SessionStart" && !input.agent_id) {
+    // 단발성 shell env는 나중에 백필할 때 사라진다. 비공개 모드로 이어 연 세션도 역사적 전송 허용을 회수한다.
+    if (off || disabled || !inScope || sessionModeNow({ input, lively }).mode !== "normal") revokeSessionBackfill(sid, lively);
+    else if (input.source === "startup") allowSessionBackfill(sid, lively);
+  }
+  // 기록 범위(#5016) — 작업 폴더 밖이면 인코그니토와 같다(기록 표식·넛지·세션 보고 전부 없음). 판정은 record-scope.mjs 하나.
+  if (off || disabled || !inScope) process.exit(0);
 
   // #1059 — SessionEnd(정상 종료) → 이 box 세션을 '사용자 종료'로 게이트웨이에 표시(복원목록 '종료됨' 구분). reason 이
   //  사용자 종료(prompt_input_exit=/exit·Ctrl-D, logout)일 때만 — clear·compact·resume 등은 세션이 이어지므로 제외.
@@ -290,6 +298,15 @@ try {
 
   // 이하 flag 기록 + claude UUID 매핑(SessionStart·PostToolUse) — 여기서부터는 sid 를 쓰므로 형식 검증 후 진행.
   if (!SID_RE.test(sid)) process.exit(0);
+  const parentTurnFile = join(FLAG_DIR, `${sid}.codex-parent-turn`);
+  const parentTurn = () => { try { return readFileSync(parentTurnFile, "utf8"); } catch { return ""; } };
+  if (HARNESS === "codex" && !input.agent_id && ["UserPromptSubmit", "Stop", "StopFailure"].includes(event)) {
+    try {
+      mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
+      // Stop runs before task_complete is appended. The child can finish during that interval.
+      writeFileSync(parentTurnFile, event === "UserPromptSubmit" ? "open" : `idle:${process.pid}:${Date.now()}`);
+    } catch { /* The transcript remains available as a fallback. */ }
+  }
   const tool = String(input?.tool_name ?? "");
   // #6302 — codex 의 자체설치 MCP 인입 엔트리(`--ext-pull`)는 matcher 가 «라이블리 것 아닌 MCP 전부»로 고정이다(codex 는 훅 신뢰가
   //  matcher 해시라 claude 처럼 pull_tools 따라 matcher 를 매 세션 바꿀 수 없다 — user-install codexManagedBlock 끝). 그래서 이 갈래는
@@ -469,7 +486,9 @@ try {
     //   부모의 다음 턴이나 busy 만료(10분)까지 화면이 «작업 중»에 남았다. 자식이 끝났고(SubagentStop — transcript_path 는 부모 대화다)
     //   부모의 마지막 턴이 닫혀 있으면 «쉬는 중»으로 되돌린다. 열려 있거나 모르면 아무것도 안 보낸다(부모의 Stop 이 낸다).
     //   claude 는 fork 가 끝나면 메인이 알림으로 깨어나 턴 끝(Stop)을 스스로 낸다 — 이 갈래가 필요 없다.
-    if (!phase && event === "SubagentStop" && HARNESS === "codex" && codexTurnClosed(input?.transcript_path) === true) phase = "idle";
+    const observedTurn = HARNESS === "codex" ? parentTurn() : "";
+    if (!phase && event === "SubagentStop" && HARNESS === "codex"
+        && (observedTurn.startsWith("idle:") || (!observedTurn && codexTurnClosed(input?.transcript_path) === true))) phase = "idle";
     const jobs = [];
     if (token && phase) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난
@@ -504,7 +523,18 @@ try {
       if (last !== key || continued || !cooling(stateFile, 60_000)) {
         mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
         writeFileSync(stateFile, key);
-        jobs.push(post("/active", report));
+        jobs.push((async () => {
+          await post("/active", report);
+          if (phase !== "idle" || HARNESS !== "codex" || !bg) return;
+          // A later completion report may have arrived first. Confirm the count again after this report reaches the server.
+          // Only a decrease for the same parent turn belongs to this report.
+          for (let count = bg; parentTurn() === observedTurn;) {
+            const remaining = pendingRecordForkCount(FLAG_DIR, sid);
+            if (remaining >= count) break;
+            if (!await post("/active", remaining ? { state: phase, harness: HARNESS, bg: remaining } : { state: phase, harness: HARNESS })) break;
+            count = remaining;
+          }
+        })());
       }
     }
     // #2197 — 사람이 **방금 친 말**을 그 순간 보고한다(사이드바 세션 행 둘째 줄의 정본 — 종전엔 화면이 대화 꼬리를 뒤졌고,

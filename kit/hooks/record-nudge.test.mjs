@@ -205,6 +205,15 @@ const cdx = (cli, model = "gpt-6.1-sol", extra = {}) => ({ turn_id: "t1", model,
   writeFileSync(config, "[features.multi_agent_v2]\nenabled = true\n");
   const seeded = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0", "gpt-uncached"), extra: { CODEX_HOME: installed } });
   check("E32 0.172 설치 기본값에 v2가 있으면 목록이 없어도 fork 안내", nudged(seeded), "v2 기본값 무시");
+  const project = join(SANDBOX, "codex-project");
+  mkdirSync(join(project, ".codex"), { recursive: true });
+  writeFileSync(join(project, ".codex", "config.toml"), "[features.multi_agent_v2]\npreserve_fork_prefix = false\n");
+  const projectDisabled = write(newSid(), 1500, {
+    harness: "codex", payload: cdx("0.177.4", "gpt-6.1-sol", {
+      cwd: join(project, "nested"), transcript_path: rollout("codex-tui", "cli", "0.177.4", "v2"),
+    }),
+  });
+  check("E33 프로젝트가 부모 이력 보존을 끄면 실행판이 v2여도 메인이 기록", !nudged(projectDisabled), contextOf(projectDisabled));
 }
 // ③ 기록 방식 알림(SessionStart) — Codex 대화형에만 한 줄.
 const start = (payload, { harness = "codex", extra = {} } = {}) => run({ session_id: newSid(), hook_event_name: "SessionStart", source: "startup", ...payload }, { harness, extra });

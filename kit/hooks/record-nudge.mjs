@@ -24,7 +24,7 @@
 //   <sid>.compact-once.<pre|resume>.<n>  n 번째 압축의 넛지를 냈음 — 내용은 낸 시각(ms). 두 벌 배선의 중복 출력 방지(claimCompactOnce).
 // 페일오픈: 어떤 실패든 null(무출력). 판단은 전부 결정적이다(LLM 호출 0).
 import { readdirSync, readFileSync, writeFileSync, unlinkSync, statSync, openSync, readSync, closeSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { canRecordFork, isHeadlessRun, forkCarriesContext, recordPendingPrefix, RECORD_PENDING_TTL_MS, RECORD_FORK_TASK_PREFIX } from "./harness-registry.mjs";
 
@@ -74,7 +74,17 @@ export function readHead(path, bytes = 4096) {
 }
 
 // forkCarriesContext 에 넘길 fs·홈(런타임 의존 0 규율 — 표는 fs 를 직접 부르지 않는다).
-const FORK_IO = { readHead, readText: (p) => readFileSync(p, "utf8"), home: homedir() };
+const FORK_IO = {
+  readHead, readText: (p) => readFileSync(p, "utf8"), home: homedir(),
+  *projectConfigs(cwd) {
+    // Trusted Codex projects can override the home config. A possible explicit project opt-out takes precedence for recording.
+    if (typeof cwd !== "string" || !isAbsolute(cwd)) return;
+    for (let dir = cwd;; dir = dirname(dir)) {
+      yield join(dir, ".codex", "config.toml");
+      if (dirname(dir) === dir) return;
+    }
+  },
+};
 
 // 이 세션에서 기록 fork 를 권해도 되나 — fork 가 툴 결과까지 물려받는 하네스·판 · 사람이 대화하는 실행 · 라이블리 기계 세션 아님.
 export function forkAdvisable(harnessId, payload, env) {
