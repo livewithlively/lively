@@ -16,7 +16,7 @@
 //  D5 그 하네스에 없는 축이면 ''
 //  C1 실제 카탈로그: claude·codex·antigravity 의 모델·추론강도에 기본값이 선언돼 있고, 전부 자기 choices 안에 있다
 //  C2 화면에 「AI 기본값」 이라는 말이 남아 있지 않다 — 그 말이 이 신고의 대상이었다
-//  C3 화면이 flagDefault 를 실제로 골라 둔다(want 계산에 들어간다)
+//  C3 현재 선택·실제 사용 기억이 없을 때 flagDefault 를 유효 폴백으로 쓴다
 //  C4 그 값을 **기억에 저장하지는 않는다** — 카탈로그가 기본을 올리면 손대지 않은 사람은 따라와야 한다
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -81,7 +81,7 @@ test("C2 화면에 「AI 기본값」 이라는 말이 남아 있지 않다", ()
   assert.doesNotMatch(code(readWeb("v2/run-picker.ts")), /AI 기본값/);
 });
 test("C3 화면이 그 기본값을 골라 둔다", () => {
-  assert.match(code(readWeb("v2/run-picker.ts")), /const want = box\.value \|\| String\(savedFlags\[name\] \|\| ''\) \|\| flagDefault\(cur\(\), name\)/);
+  assert.match(code(readWeb("v2/run-picker.ts")), /modelDefault\(choices, flagDefault\(cur\(\), name\), name, currentFlags\(\), cached\?\.lastUsedModels\[harnessKey\]\)/);
 });
 test("C4 고른 적 없는 기본값을 기억에 저장하지 않는다 — 카탈로그가 바뀌면 따라와야 한다", () => {
   const c = code(readWeb("v2/run-picker.ts"));

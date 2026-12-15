@@ -1,3 +1,4 @@
+import { rememberUsedModel } from "./last-used-model.js";
 // 세션 생성의 **단일 관문**(#3626 후속, 2026-09-08) — 홈(POST /api/ui/terminal/sessions)과 프로젝트
 //  (POST /api/ui/{v6/,}projects/:id/sessions)가 여기 한 곳을 지난다.
 //
@@ -364,6 +365,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
       }).catch((e) => logger.warn({ id: session.id, err: (e as Error)?.message }, "노드 첫 지시 전송 실패 — 세션은 살아 있습니다"));
     }
     //  ★ 이 갈래는 **노드에 만든 세션**이다 — 그 기계에 산다(onNode=true).
+    await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });
     return { ...withChatFields(session, true), node: { id: nodeId, online: true } };
   }
   const session = await createSession(user, input);
@@ -372,5 +374,6 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
   if (input.projectId && input.projectSrc !== "org") await attachLaunchTask(session, me, input);
   await recordSessionTenant(session.id, () => killSession(user, session.id, {}));
   await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
+  await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });
   return withChatFields(session);
 }
