@@ -245,11 +245,11 @@
 .aj-page .aj-review{display:flex;flex-direction:column;gap:2px}
 .aj-page .aj-rv{display:grid;grid-template-columns:26px minmax(0,1fr) auto;align-items:start;border-radius:var(--r1);cursor:pointer}
 .aj-page .aj-rv.aj-l1{margin-left:26px}
-.aj-page .aj-rv:hover{background:var(--hover)}
+.aj-page .aj-rv:hover,.aj-page .aj-rv:focus-within{background:var(--hover)}
 .aj-page .aj-rv-t{padding:5px 8px 5px 4px;font-size:var(--fs-in);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;word-break:keep-all;min-height:34px}
 .aj-page .aj-rv.aj-done .aj-rv-t{color:var(--sub)}
 .aj-page .aj-rv-t{cursor:text}
-.aj-page .aj-rv .aj-rv-ed{display:block;width:100%;box-sizing:border-box;margin:0;padding:5px 8px 5px 4px;border:0;border-radius:6px;background:var(--card);box-shadow:inset 0 0 0 1.5px var(--mint);font:inherit;font-size:var(--fs-in);line-height:1.6;color:var(--ink,inherit);resize:none;overflow:hidden;outline:0}
+.aj-page .aj-rv .aj-rv-ed{display:block;width:100%;box-sizing:border-box;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;font:inherit;letter-spacing:inherit;color:inherit;resize:none;overflow:hidden;outline:0;caret-color:var(--mint);field-sizing:content;appearance:none}
 .aj-page .aj-rv .aj-mini{align-self:center}
 .aj-page .aj-mini{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--muted);font-size:12.5px;font-weight:700;border-radius:6px;padding:3px 8px;cursor:pointer;white-space:nowrap;min-height:28px}
 .aj-page .aj-mini:hover{background:var(--mint-bg);color:var(--mint2)}
@@ -547,6 +547,7 @@
 .aj-page .aj-c-grid .aj-xtra .aj-sub-l{margin-top:12px}
 .aj-page .aj-c-foot{display:flex;align-items:flex-start;gap:10px 28px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line2)}
 .aj-page .aj-c-foot .aj-keys{margin-top:0}
+.aj-page .aj-scrum-compose .aj-copy-foot{display:none}
 .aj-page .aj-pv{flex:1 1 380px;min-width:0}
 .aj-page .aj-pv summary{font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer;width:max-content;border-radius:5px}
 .aj-page .aj-pv summary:hover{color:var(--ink2)}
@@ -564,6 +565,10 @@
   .aj-page .aj-wd-n{margin-left:0;font-size:12px}
   .aj-page .aj-c-acts{margin-left:0;width:100%}
   .aj-page .aj-c-acts .aj-chip{flex:1;justify-content:center}
+  .aj-page .aj-scrum-compose .aj-copy-head,.aj-page .aj-scrum-compose .aj-copy-only{display:none}
+  .aj-page .aj-scrum-compose .aj-c-foot{flex-direction:column;align-items:stretch}
+  .aj-page .aj-scrum-compose .aj-copy-foot{display:inline-flex;justify-content:center}
+  .aj-page .aj-scrum-compose .aj-pv{flex:auto}
   .aj-page .aj-sec-d{margin-left:0}
   .aj-page .aj-cy{padding:1px 9px 1px 8px}
   .aj-page #aj-scrumWrite .aj-side{grid-template-columns:minmax(0,1fr)}

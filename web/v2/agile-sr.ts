@@ -566,16 +566,6 @@ function ListEditor(o?: any) {
   return api;
 }
 
-// 메모 칸(한 덩이 글)
-function NoteBox(o?: any) {
-  var ta = h('textarea', { class: 'note-ta', rows: '2', spellcheck: 'false', placeholder: o.placeholder || '', 'aria-label': o.label || '' });
-  ta.value = o.value || '';
-  ta.addEventListener('input', function () { autosize(ta); o.onChange(ta.value); });
-  ta.addEventListener('keydown', function (e) { if (e.key === 'Escape') ta.blur(); });
-  setTimeout(function () { autosize(ta); }, 0);
-  return { root: ta, get: function () { return ta.value; }, set: function (v) { if (ta.value !== v) { ta.value = v; autosize(ta); } }, focused: function () { return doc.activeElement === ta; } };
-}
-
 // ───────── 메뉴(우클릭 · 길게 누르기 · ⋯ · Shift+F10)
 var Menu = (function () {
   var el: any = null, back: any = null, host: any = null, btns: any = [], restoreTo: any = null, openedAt: any = 0, sheet = false;
@@ -735,7 +725,7 @@ function ownToggle(m: string, day: string): ((n: number) => void) | null {
 }
 function removeScrumItem(m?: any, day?: any, sec?: any, n?: any) {
   if (!isMe(m)) return;
-  var ed = sec === 'plan' ? linkedPlanEditor(day) : (compose && sec === 'extra' ? (compose.pd === day ? compose.extra : compose.day === day ? compose.todayExtra : null) : null);
+  var ed = sec === 'plan' ? linkedPlanEditor(day) : (compose && sec === 'extra' && compose.pd === day ? compose.extra : null);
   if (ed) { ed.removeNth(n); toast('줄을 지웠습니다.', '되돌리기', ed.undo); return; }
   var r = scrumOf(m, day), arr = parseItems(r && r[sec]), gone = arr[n]; if (!gone) return;
   var before = (r && r[sec]) || '[]';
@@ -805,19 +795,22 @@ function reviewMenu(n?: any) {
 // ───────── 스크럼 쓰기 칸
 var compose: any = null;
 function buildCompose(day?: any) {
-  var me = S.me.id, pd = prevBiz(day), ctx: any = { key: me + '|' + day, day: day, pd: pd, folds: [] };
+  var me = S.me.id, pd = prevBiz(day), ctx: any = { key: me + '|' + day, day: day, pd: pd };
   var r = scrumOf(me, day), pr = scrumOf(me, pd), t = todayKey(), cur = day === planDay(), isToday = day === t;
   var dname = DOW[dow(day)] + '요일';
   ctx.cur = cur;
   ctx.word = isToday ? '오늘' : cur ? dname : '이 날';
-  ctx.el = h('section', { class: 'card compose', 'aria-label': '스크럼 쓰기' });
+  function copyButton(position: string) {
+    return h('button', { type: 'button', class: 'chip primary copy ' + position, title: '슬랙에 그대로 붙여 넣을 수 있는 꼴로 복사합니다.', onclick: function () { copyText(scrumText(me, day), scrumHtml(me, day)); } }, h('span', { html: ICON.copy }), '슬랙 형식으로 복사');
+  }
+  ctx.el = h('section', { class: 'card compose scrum-compose', 'aria-label': '스크럼 쓰기' });
   ctx.el.appendChild(h('div', { class: 'c-head' },
     h('div', { class: 'c-tt' },
       h('span', { class: 'c-title' }, isToday ? '오늘 스크럼' : cur ? dname + ' 스크럼' : mdw(day) + ' 스크럼'),
       h('span', { class: 'c-date' }, isToday ? mdLong(day) : cur ? mdLong(day) + ' · 주말이라 다음 영업일 것을 미리 씁니다.' : '지난 날을 고치고 있습니다.')),
-    h('div', { class: 'c-acts' },
+    h('div', { class: 'c-acts' + (cur ? ' copy-only' : '') },
       cur ? null : h('button', { type: 'button', class: 'chip', onclick: function () { editDay(null); } }, dow(t) < 5 ? '오늘로 돌아가기' : '다음 영업일로'),
-      h('button', { type: 'button', class: 'chip primary copy', title: '슬랙에 그대로 붙여 넣을 수 있는 꼴로 복사합니다.', onclick: function () { copyText(scrumText(me, day), scrumHtml(me, day)); } }, h('span', { html: ICON.copy }), '슬랙 형식으로 복사'))));
+      copyButton('copy-head'))));
   // 내 한 주 — 날을 누르면 그날 것을 고친다
   ctx.weekEl = h('div', { class: 'wds', role: 'group', 'aria-label': '내 한 주 — 날을 누르면 그날 스크럼을 고칩니다' });
   ctx.el.appendChild(ctx.weekEl);
@@ -827,11 +820,10 @@ function buildCompose(day?: any) {
   ctx.carryAll = h('button', { type: 'button', class: 'chip carry-all', hidden: true });
   ctx.review = h('div', { class: 'review', role: 'list', 'aria-label': '직전 영업일에 하기로 한 일' });
   ctx.extra = ListEditor({
-    items: parseItems(pr && pr.extra), levels: 2, label: '계획에 없이 한 일', placeholder: '계획에 없이 한 일을 적어 주세요.', rowHint: '적고 Enter',
+    items: parseItems(pr && pr.extra), levels: 2, label: '직전 영업일에 한 일 추가', placeholder: '한 일을 더 적고 Enter를 누르세요.', rowHint: '적고 Enter',
     onChange: function (ed) { saveScrum(pd, { extra: ed.dump() }); renderSoon(); renderPreview(ctx); },
     onRoute: function (lines) { return route(ctx, lines); }
   });
-  var xf = foldBox(ctx, '계획에 없이 한 일', '계획에 없이 한 일', ctx.extra.root, function () { return !ctx.extra.get().length; }, function () { ctx.extra.focusEnd(); });
 
   // ② 오늘 할 일
   var planName = ctx.planName = ctx.word + ' 할 일';
@@ -842,52 +834,29 @@ function buildCompose(day?: any) {
     extraMenu: planItemMenu,
     link: function (it) { var y = prevOpenMatch(me, pd, it.t); return y ? (y.c || pd) : null; }
   });
-  ctx.todayExtra = ListEditor({
-    items: parseItems(r && r.extra), levels: 2, label: ctx.word + ' 계획에 없이 한 일',
-    placeholder: isToday ? '하다가 생긴 일을 그때그때 적어 두면 내일 스크럼에 저절로 들어갑니다.' : '이 날 계획에 없이 한 일을 적어 주세요.', rowHint: '적고 Enter',
-    onChange: function (ed) { saveScrum(day, { extra: ed.dump() }); renderSoon(); }
-  });
-  var tf = foldBox(ctx, '계획에 없이 한 일', ctx.word + ' 계획에 없이 한 일', ctx.todayExtra.root, function () { return !ctx.todayExtra.get().length; }, function () { ctx.todayExtra.focusEnd(); });
-  ctx.note = NoteBox({ value: (r && r.note) || '', label: '메모', placeholder: '막힌 것이나 같이 볼 것을 적어 주세요.', onChange: function (v) { saveScrum(day, { note: v }); renderSoon(); renderPreview(ctx); } });
-  var nf = foldBox(ctx, '메모', '메모', ctx.note.root, function () { return !ctx.note.get().trim(); }, function () { ctx.note.root.focus(); });
-  ctx.memoBtn = nf.btn; nf.btn.classList.add('aj-memo-add'); nf.wrap.classList.add('aj-memo');
-
   var left = h('div', { class: 'sec yday' },
     h('div', { class: 'sec-h' }, h('span', { class: 'step', 'aria-hidden': 'true' }, '1'), h('span', { class: 'sec-t' }, '직전 영업일 한 일'), h('span', { class: 'sec-s' }, mdw(pd)), ctx.carryAll),
-    ctx.revProg, ctx.review,
-    h('div', { class: 'c-adds' }, xf.btn), xf.wrap);
+    ctx.revProg, ctx.review, ctx.extra.root);
   var right = h('div', { class: 'sec today' },
     h('span', { class: 'c-flow', 'aria-hidden': 'true', html: ICON.arrow }),
     h('div', { class: 'sec-h' }, h('span', { class: 'step', 'aria-hidden': 'true' }, '2'), h('span', { class: 'sec-t' }, planName), ctx.planSub = h('span', { class: 'sec-s' })),
-    ctx.plan.root,
-    h('div', { class: 'c-adds' }, tf.btn, nf.btn), tf.wrap, nf.wrap);
+    ctx.plan.root);
   ctx.el.appendChild(h('div', { class: 'c-grid' }, left, right));
 
   ctx.pv = h('div', { class: 'pv-t pv-r' });
   ctx.pvd = h('details', { class: 'pv' }, h('summary', null, '슬랙에 올릴 글 미리 보기'), ctx.pv);
   ctx.pvd.addEventListener('toggle', function () { renderPreview(ctx); });
-  ctx.el.appendChild(h('div', { class: 'c-foot' }, ctx.pvd, h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
+  ctx.el.appendChild(h('div', { class: 'c-foot' }, copyButton('copy-foot'), ctx.pvd, h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
     h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, '⇧Enter'), ' 줄 안에서 줄바꿈 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Enter'), ' 끝냄 표시 · ', h('kbd', null, KM + 'Z'), ' 되돌리기 · ', h('kbd', null, KA + '⇧↑↓'), ' 줄 옮기기. 글머리를 우클릭하면 메뉴가 열립니다. 슬랙 스크럼을 통째로 붙여 넣으면 칸에 나눠 담습니다.'))));
   renderReview(ctx);
-  ctx.folds.forEach(function (f) { f(); });
   return ctx;
-}
-// 비어 있으면 «+ 이름» 단추 하나로 접어 두는 칸(계획에 없이 한 일 · 메모)
-function foldBox(ctx?: any, btnLabel?: any, label?: any, body?: any, isEmpty?: any, focusFn?: any) {
-  var open = false;
-  var wrap = h('div', { class: 'xtra' }, h('div', { class: 'sub-l' }, label), body);
-  var btn = h('button', { type: 'button', class: 'mini add', onclick: function () { open = true; sync(); focusFn(); } }, h('span', { html: ICON.plus }), btnLabel);
-  function sync() { var has = open || !isEmpty() || body.contains(doc.activeElement); wrap.hidden = !has; btn.hidden = has; }
-  body.addEventListener('focusout', function () { setTimeout(function () { if (!body.contains(doc.activeElement)) { open = false; sync(); } }, 0); });
-  ctx.folds.push(sync);
-  return { wrap: wrap, btn: btn, sync: sync };
 }
 // 슬랙에서 통째로 붙여 넣으면 «직전 영업일 한 일 / 오늘 할 일» 을 알아서 나눈다
 function route(ctx?: any, lines?: any) {
-  var cur: any = null, done: any = [], plan: any = [], note: any = [], linked: any = 0;
+  var cur: any = null, done: any = [], plan: any = [], linked: any = 0;
   lines.forEach(function (x) {
     if (x.head) { cur = x.head; return; }
-    if (cur === 'done') done.push(x); else if (cur === 'note') note.push(x.t); else plan.push(x);
+    if (cur === 'done') done.push(x); else if (cur !== 'note') plan.push(x);
   });
   if (!cur) return false;
   if (done.length) {
@@ -902,7 +871,6 @@ function route(ctx?: any, lines?: any) {
     if (rest.length) ctx.extra.append(rest.map(function (x) { return { t: x.t, l: x.l }; }));
   }
   if (plan.length) ctx.plan.append(plan.map(function (x) { return { t: x.t, l: x.l, d: x.d }; }));
-  if (note.length) { var v = (ctx.note.get() ? ctx.note.get() + '\n' : '') + note.join('\n'); ctx.note.set(v); saveScrum(ctx.day, { note: v }); }
   renderReview(ctx); renderSoon();
   toast('붙여 넣은 스크럼을 칸에 나눠 담았습니다.' + (linked ? ' 한 일 ' + linked + '개는 ' + md(ctx.pd) + ' 계획에 끝냄으로 이었습니다.' : ''));
   return true;
@@ -1021,11 +989,6 @@ function syncCompose(ctx?: any) {
   if (!ctx.extra.focused() && !hasPending('scrums', { member: me, day: ctx.pd })) {
     var w2 = (pr && pr.extra) || '[]'; if (cdump(parseItems(w2)) !== cdump(ctx.extra.get())) ctx.extra.set(parseItems(w2));
   }
-  if (!ctx.todayExtra.focused() && !hasPending('scrums', { member: me, day: ctx.day })) {
-    var w3 = (r && r.extra) || '[]'; if (cdump(parseItems(w3)) !== cdump(ctx.todayExtra.get())) ctx.todayExtra.set(parseItems(w3));
-  }
-  if (!ctx.note.focused() && !hasPending('scrums', { member: me, day: ctx.day })) ctx.note.set((r && r.note) || '');
-  ctx.folds.forEach(function (f) { f(); });
   renderReview(ctx);
 }
 function editDay(day?: any) {
