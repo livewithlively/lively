@@ -83,6 +83,22 @@ export function onAskEvent(fn: (ev: LiveAskEvent) => void): () => void {
   return () => { askListeners.delete(fn); };
 }
 
+/** 곁칸 상태 사건(#6256, src/v6/notify-bus.ts NotifyPaneEvent) — 이 사람의 곁칸 상태가 어느 창에서 저장됐다. 내용은 없다(«다시 읽어라»).
+ *  origin = 저장한 창의 표식(web/v2/pane-sync.ts — 그 창은 제 사건을 건너뛴다). */
+export interface LivePaneEvent {
+  type: 'pane';
+  origin: string;
+  rev?: number;
+  key?: string;
+  ts?: number;
+}
+const paneListeners = new Set<(ev: LivePaneEvent) => void>();
+/** 곁칸 상태 사건을 받는다(web/v2/pane-sync.ts). 돌려주는 함수를 부르면 끊는다. 스트림이 없으면 아무것도 안 온다 — 받는 쪽이 창이 다시 보일 때 한 번 더 묻는다. */
+export function onPaneEvent(fn: (ev: LivePaneEvent) => void): () => void {
+  paneListeners.add(fn);
+  return () => { paneListeners.delete(fn); };
+}
+
 const browserRevealHub = new BrowserRevealHub();
 /** 다른 창의 브라우저 호스트가 요청한 웹 칸 표시를 받는다. 마운트 직전 사건은 짧게 재생한다. */
 export function onBrowserEvent(fn: (ev: BrowserRevealEvent) => void): () => void {
@@ -171,6 +187,9 @@ async function connect(onChange: () => void): Promise<void> {
         } else if (ev && ev.type === 'presence') {
           const p = ev as unknown as { session?: string; viewers?: Viewer[] };
           if (p.session) setViewers(p.session, p.viewers);
+        } else if (ev && (ev as { type?: string }).type === 'pane') {
+          //  #6256 곁칸 상태가 다른 창에서 저장됐다 — 곁칸 동기(pane-sync)가 다시 읽는다. 사이드바 목록을 다시 읽을 일은 아니다.
+          for (const fn of [...paneListeners]) { try { fn(ev as unknown as LivePaneEvent); } catch { /* 한 칸의 오류가 다른 칸을 막지 않는다 */ } }
         } else if (ev && (ev as { type?: string }).type === 'people') {
           //  #5918 누군가의 얼굴(이름 · 사진 · 글자 · 색)이 바뀌었다 — 명부를 다시 읽어 떠 있는 얼굴과 앱 화면(lively.people)에 넘긴다.
           //   사이드바 목록을 다시 읽을 일은 아니다(얼굴은 명부에서 다시 칠한다).
