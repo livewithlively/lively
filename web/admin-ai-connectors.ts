@@ -46,7 +46,7 @@ export async function memberAiConnectorsPanel(host: HTMLElement, data: any): Pro
     el('p', { class: 'admin-hint' }, ...uiText(
       '켜 두면(기본) 같은 서비스가 라이블리에도 연결돼 있을 때는 라이블리 연결을 먼저 쓰고, 라이블리에 없는 서비스는 그 구성원의 Claude 커넥터를 씁니다.')),
     el('p', { class: 'admin-hint' }, ...uiText(
-      '끄면 라이블리가 여는 AI 세션에 Claude 커넥터가 실리지 않고, 구성원 Claude 계정으로 하는 자료 수집도 돌지 않습니다. 구성원이 자기 컴퓨터에서 직접 연 Claude 에는 «쓰지 말라» 는 안내만 전해집니다.')),
+      '끄면 라이블리가 여는 AI 세션에 Claude 커넥터가 실리지 않고(Codex 세션에는 ChatGPT 에 연결한 앱이 실리지 않습니다), 구성원 Claude 계정으로 하는 자료 수집도 돌지 않습니다. 구성원이 자기 컴퓨터에서 직접 연 Claude 에는 «쓰지 말라» 는 안내만 전해집니다.')),
     el('p', { class: 'admin-hint' }, ...uiText('바꾼 값은 새로 여는 AI 세션부터 적용됩니다.')),
     state === 'unknown' ? el('p', { class: 'admin-hint', text: '지금 정책을 읽지 못했습니다. 그동안 새 AI 세션에는 Claude 커넥터가 실리지 않습니다. 잠시 뒤 다시 열어 주세요.' }) : null,
     canEdit ? null : el('p', { class: 'admin-hint', text: '이 설정은 관리자만 바꿀 수 있습니다.' }));

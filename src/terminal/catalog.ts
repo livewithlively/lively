@@ -7,7 +7,7 @@ import type { SessionEndForRow } from "../sessions/session-end.js";   // #4783 �
 import type { ReportedState } from "./phase.js";
 import path from "node:path";
 import os from "node:os";
-import { CLAUDE_AI_CONNECTORS_OFF_ENV } from "./claude-ai-connectors-off.js";   // #4427 — import 0 인 잎(대화 런타임과 한 벌)
+import { CLAUDE_AI_CONNECTORS_OFF_ENV, CODEX_APPS_OFF_ARGV } from "./claude-ai-connectors-off.js";   // #4427 · #6302 — import 0 인 잎(대화 런타임과 한 벌)
 
 // 게이트웨이가 launchd/nohup 로 떠 PATH 에 brew 가 없을 수 있어 절대경로 우선(env 오버라이드 가능).
 export const TMUX_BIN = process.env.TMUX_BIN || "/opt/homebrew/bin/tmux";
@@ -1325,12 +1325,19 @@ function managedStatusLineSpec(): { type: string; command: string } {
 }
 
 /**
- * claude 스폰 argv 에 얹을 `--settings` 인자 — theme·statusLine·(막을 때) env 를 **한 객체로 합쳐 한 번만** 준다.
- *  같은 `--settings` 플래그를 두 번 줬을 때 머지되는지 뒤가 이기는지가 미검증이라 합쳐서 준다(안전).
- *  claude 외 하네스는 statusLine 주입 경로가 없어 종전 테마 argv 그대로(무회귀). claude.ai 커넥터도 claude 만의 것이다.
+ * 하네스 스폰 argv 에 얹을 설정 인자.
+ *  · claude — `--settings` 하나에 theme·statusLine·(막을 때) env 를 **한 객체로 합쳐 한 번만** 준다.
+ *    같은 `--settings` 플래그를 두 번 줬을 때 머지되는지 뒤가 이기는지가 미검증이라 합쳐서 준다(안전).
+ *  · codex — 테마 argv 뒤에 (막을 때) ChatGPT 앱 끄기 `-c features.apps=false`(#6302 — claude-ai-connectors-off.ts 머리말).
+ *  · 그 밖 — statusLine 주입 경로도 끌 커넥터 값도 없어 종전 테마 argv 그대로(무회귀).
+ *  blockMemberAiConnectors — 구성원 AI 계정 커넥터를 막은 워크스페이스인가(판정: claude-ai-connectors-policy.memberAiConnectorsBlocked).
  */
-export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockClaudeAiConnectors?: boolean }): string[] {
-  if (String(harnessKey || "") !== "claude") return harnessThemeArgv(harnessKey, opts.theme);
+export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean }): string[] {
+  const key = String(harnessKey || "");
+  if (key !== "claude") {
+    const theme = harnessThemeArgv(key, opts.theme);
+    return key === "codex" && opts.blockMemberAiConnectors ? [...theme, ...CODEX_APPS_OFF_ARGV] : theme;
+  }
   const s: Record<string, unknown> = {};
   const t = normalizeTheme(opts.theme);
   if (t) s.theme = t;
@@ -1338,7 +1345,7 @@ export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown;
   // psmux 직접 실행 경계가 보존하므로 Windows에서도 안전하다(#3982).
   if (opts.managed && opts.platform !== "win32") s.statusLine = managedStatusLineSpec();
   //  #4427 — 구성원 AI 계정 커넥터를 막은 워크스페이스: claude.ai 커넥터를 싣지 않는다(claude-ai-connectors-off.ts 머리말 — 실측·경계).
-  if (opts.blockClaudeAiConnectors) s.env = { ...CLAUDE_AI_CONNECTORS_OFF_ENV };
+  if (opts.blockMemberAiConnectors) s.env = { ...CLAUDE_AI_CONNECTORS_OFF_ENV };
   return Object.keys(s).length ? ["--settings", JSON.stringify(s)] : [];
 }
 
