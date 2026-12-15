@@ -18,6 +18,7 @@ const WIN = process.platform === "win32";
 const SESSION_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const CODEX_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const CODEX_ROLLOUT = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/;
+const MAX_DELTA = 8 * 1024 * 1024;
 const codexHome = () => process.env.CODEX_HOME?.trim() || join(HOME, ".codex");
 
 function readDir(dir) {
@@ -185,20 +186,21 @@ async function cmdResume(args) {
   if (total <= 0) { say(red(`세션 ${sid} 의 중앙 기록이 없습니다(캡처 꺼짐/미수집?) — 이어받을 내용이 없습니다.`)); process.exit(1); }
 
   // 2) 트랜스크립트 원문(x-ndjson) 회수.
-  let body;
+  let body, reportedHarness;
   try {
     const r = await fetch(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log?${q}`, { headers: H });
     if (!r.ok) { say(red(`트랜스크립트 회수 실패 ${r.status}.`)); process.exit(1); }
+    reportedHarness = r.headers.get("x-harness");
     body = Buffer.from(await r.arrayBuffer());
   } catch (e) { say(red(`트랜스크립트 회수 실패: ${e.message}`)); process.exit(1); }
   if (!body.length) { say(red("회수된 트랜스크립트가 비었습니다.")); process.exit(1); }
 
   const meta = codexSessionMeta(body);
-  const harness = meta ? "codex" : "claude";
-  const resumeArgs = [meta ? "resume" : "--resume", sid];
+  const harness = reportedHarness === "codex" || meta ? "codex" : "claude";
+  const resumeArgs = [harness === "codex" ? "resume" : "--resume", sid];
   let file;
   try {
-    if (meta) {
+    if (harness === "codex") {
       if (!codexCwd(meta, sid)) throw new Error("코덱스 기록의 세션 정보가 요청한 대화와 일치하지 않습니다.");
       file = saveCodexRollout(body, sid, meta);
     } else {
@@ -233,6 +235,31 @@ function projectIdForCwd(cwd) {
   return null;
 }
 
+async function appendDeltas(url, headers, query, full, from) {
+  let pushed = 0;
+  let corrections = 0;
+  while (from < full.length) {
+    const end = Math.min(full.length, from + MAX_DELTA);
+    try {
+      const r = await fetch(`${url}?${new URLSearchParams({ ...query, at: String(from) })}`, {
+        method: "POST", headers: { ...headers, "content-type": "application/octet-stream" },
+        body: full.subarray(from, end),
+      });
+      if (!r.ok) break;
+      const { ok, bytes, verdict } = await r.json();
+      const next = Number(bytes);
+      if (!Number.isSafeInteger(next) || next < 0 || next === from) break;
+      if (ok) {
+        if (next < end) break;
+        if (verdict === "append") pushed += end - from;
+      } else if (!["gap", "overlap"].includes(verdict) || ++corrections > 3) break;
+      // 다른 캡처가 붙었거나 이어 올릴 위치가 바뀌면 서버가 확인한 위치에서 다시 보낸다.
+      from = next;
+    } catch { break; }
+  }
+  return { complete: from >= full.length, pushed };
+}
+
 async function cmdBackfill(args) {
   const dry = args.includes("--dry-run") || args.includes("--print");
   const index = args.indexOf("--harness");
@@ -254,7 +281,6 @@ async function cmdBackfill(args) {
   if (!files.length) { say("올릴 트랜스크립트가 없습니다."); return; }
   say(`발견: ${files.length}개 세션 트랜스크립트${dry ? dim("  (dry-run — 전송 안 함)") : ""}`);
   const H = sessionHeaders(tok);
-  const MAXD = 8 * 1024 * 1024;
   let sent = 0, already = 0, skipped = 0, failed = 0, bytesUp = 0, mapped = 0;
   for (const { sid, path: fp } of files) {
     if (!SESSION_ID.test(sid)) { skipped++; continue; }
@@ -280,30 +306,17 @@ async function cmdBackfill(args) {
       // 내용은 이미 다 올라감 — 프로젝트 매핑만 갱신(0바이트 append + 마커 project). projectId 없으면 그냥 스킵.
       if (projectId && !dry) {
         try {
-          await fetch(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log?${new URLSearchParams({ at: String(from), node: "", harness, ...projQ })}`,
+          const r = await fetch(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log?${new URLSearchParams({ at: String(from), node: "", harness, ...projQ })}`,
             { method: "POST", headers: { ...H, "content-type": "application/octet-stream" }, body: Buffer.alloc(0) });
-          mapped++;
+          if (r.ok && (await r.json())?.ok) mapped++;
         } catch { /* 비치명 */ }
       }
       already++; continue;
     }
     if (dry) { say(dim(`  [dry] ${sid}  ${from}→${full.length} (+${full.length - from}B)${projectId ? ` · project ${projectId}` : ""}`)); sent++; continue; }
-    // 델타를 MAXD 청크로 순차 POST(offset-CAS 가 이어붙임). 응답 bytes 로 다음 오프셋 정정.
-    let ok = true;
-    while (from < full.length) {
-      const end = Math.min(full.length, from + MAXD);
-      const buf = full.subarray(from, end);
-      try {
-        const r = await fetch(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log?${new URLSearchParams({ at: String(from), node: "", harness, ...projQ })}`, {
-          method: "POST", headers: { ...H, "content-type": "application/octet-stream" }, body: buf });
-        if (!r.ok) { ok = false; break; }
-        const j = await r.json();
-        const nb = Number(j.bytes);
-        bytesUp += buf.length;
-        from = Number.isFinite(nb) && nb > from ? nb : end;   // 서버 진실로 전진(중복/gap 정정)
-      } catch { ok = false; break; }
-    }
-    if (ok) sent++; else failed++;
+    const { complete, pushed } = await appendDeltas(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log`, H, { node: "", harness, ...projQ }, full, from);
+    bytesUp += pushed;
+    if (complete) sent++; else failed++;
   }
   say(`완료 — 전송 ${sent} · 이미있음 ${already} · 프로젝트매핑 ${mapped} · 건너뜀 ${skipped} · 실패 ${failed}${bytesUp ? ` · ${Math.round(bytesUp / 1024)}KB` : ""}`);
 }
@@ -365,15 +378,10 @@ async function cmdShare(args) {
       } else if (!captureOn) say(yellow("⚠ 세션 공유가 꺼져 있어 최신 내용을 못 올렸습니다 — 관리 ▸ 세션 공유를 확인하세요."));
       projectId = projectIdForCwd(cwd);
       if (captureOn && full.length > serverBytes) {
-        const MAXD = 8 * 1024 * 1024; let from = serverBytes;
-        while (from < full.length) {
-          const end = Math.min(full.length, from + MAXD);
-          try {
-            const r = await fetch(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log?${new URLSearchParams({ at: String(from), node: o.node, harness, ...(projectId ? { project: String(projectId) } : {}) })}`, { method: "POST", headers: { ...H, "content-type": "application/octet-stream" }, body: full.subarray(from, end) });
-            if (!r.ok) break;
-            const j = await r.json(); const nb = Number(j.bytes); pushed += (end - from); from = Number.isFinite(nb) && nb > from ? nb : end;
-          } catch { break; }
-        }
+        const result = await appendDeltas(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log`, H,
+          { node: o.node, harness, ...(projectId ? { project: String(projectId) } : {}) }, full, serverBytes);
+        pushed = result.pushed;
+        if (!result.complete) say(yellow("세션 기록의 최신 부분을 올리지 못했습니다. 잠시 뒤 다시 시도하세요."));
       }
     }
   }

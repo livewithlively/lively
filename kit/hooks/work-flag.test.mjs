@@ -28,11 +28,11 @@ const bad = (name, why) => { fail++; console.error(`FAIL ${name} — ${why}`); }
 const cfg = (o) => writeFileSync(join(HOME, ".lively", "hooks-config.json"), JSON.stringify(o));
 let sid = 0;
 // 훅을 실제 프로세스로 실행하고 그 세션이 남긴 플래그 집합을 돌려준다.
-function flagsFor(tool) {
+function flagsFor(tool, payload = {}, env = {}) {
   const id = `s${++sid}`;
   execFileSync(process.execPath, [HOOK], {
-    input: JSON.stringify({ session_id: id, tool_name: tool }),
-    env: { ...process.env, ...sandboxEnv({ home: HOME, tmp: TMP }), LIVELY_OFF: "", LIVELY_HOOKS_OFF: "" },
+    input: JSON.stringify({ session_id: id, tool_name: tool, ...payload }),
+    env: { ...process.env, ...sandboxEnv({ home: HOME, tmp: TMP }), LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", ...env },
   });
   return ["worked", "writeback", "lively"].filter((f) => existsSync(join(TMP, "lively-hooks", `${id}.${f}`)));
 }
@@ -65,6 +65,12 @@ cfg({ pull_tools: ["mcp__lively__ext__"] });
 {
   const f = flagsFor("mcp__lively__source_save");
   eq(f, ["writeback", "lively"]) ? ok("③ source_save → writeback 인정") : bad("③ source_save 인정", `flags=${f}`);
+}
+{
+  const f = flagsFor("mcp__lively__knowledge_save", {
+    agent_id: "recording-child", tool_response: { isError: true, content: [{ type: "text", text: "저장 실패" }] },
+  }, { LIVELY_HARNESS: "codex" });
+  eq(f, ["lively"]) ? ok("코덱스 기록 fork의 MCP 오류는 기록으로 세지 않는다") : bad("코덱스 기록 오류", `flags=${f}`);
 }
 // ④ 판정 자체는 서버 라벨 무관 — 자체설치 MCP prefix 를 넣으면 그대로 잡힌다. lively 플래그는 안 선다.
 //   ⚠ 현재 settings matcher 가 mcp__lively__.* 라 **프로덕션에선 이 호출이 훅에 안 온다**. 이 테스트는 훅 쪽 준비가

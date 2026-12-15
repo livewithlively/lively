@@ -23,6 +23,7 @@ let pass = 0; const ok = (n) => { pass++; console.error(`ok  ${n}`); };
 // ── 가짜 게이트웨이 — 세션별 소유/바이트/트랜스크립트. ──
 const TRANSCRIPT = '{"type":"user","message":{"content":"안녕"}}\n{"type":"assistant","message":{"content":"네"}}\n';
 const CODEX_SID = "00000000-0000-0000-0000-000000000601";
+const DAMAGED_CODEX_SID = "00000000-0000-0000-0000-000000000609";
 const STAMP = "2026-12-15T04:10:20.100Z";
 const CODEX_TRANSCRIPT = JSON.stringify({
   type: "session_meta", timestamp: STAMP,
@@ -33,7 +34,7 @@ const server = http.createServer((req, res) => {
   const m = u.pathname.match(/^\/api\/ui\/v6\/sessions\/([^/]+)\/log(\/watermark)?$/);
   if (!m) { res.writeHead(404); return res.end(); }
   const sid = decodeURIComponent(m[1]);
-  const body = sid === CODEX_SID ? CODEX_TRANSCRIPT : TRANSCRIPT;
+  const body = sid === CODEX_SID ? CODEX_TRANSCRIPT : sid === DAMAGED_CODEX_SID ? "damaged\n" : TRANSCRIPT;
   // 소유권 모사: 'notmine' 은 워터마크 403(비소유자), 'empty' 는 bytes 0, 그 외는 소유자+내용 있음.
   if (m[2] === "/watermark") {
     if (sid === "notmine") { res.writeHead(403, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "이 세션 로그의 소유자가 아닙니다" })); }
@@ -41,7 +42,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ bytes, capture: { enabled: true } }));
   }
   // 로그 원문(x-ndjson).
-  res.writeHead(200, { "content-type": "application/x-ndjson" }); res.end(body);
+  res.writeHead(200, { "content-type": "application/x-ndjson", ...(sid === DAMAGED_CODEX_SID ? { "x-harness": "codex" } : {}) }); res.end(body);
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
@@ -123,6 +124,14 @@ try {
     assert.equal((await runResume(CODEX_SID, home)).status, 1);
     assert.equal(fs.readFileSync(rollout, "utf8"), other, "서로 다른 기록을 덮어쓰지 않는다");
     ok("코덱스 복원은 CODEX_HOME과 날짜 경로를 쓰고 기존 기록을 보존");
+  }
+  {
+    const home = fs.mkdtempSync(path.join(root, "home-"));
+    const r = await runResume(DAMAGED_CODEX_SID, home);
+    assert.equal(r.status, 1);
+    assert.match(r.out, /코덱스 기록의 세션 정보/);
+    assert.deepEqual(fs.readdirSync(home), []);
+    ok("코덱스 중앙 기록이 손상되면 다른 하네스 경로에 쓰지 않는다");
   }
 
   // ── 잘못된 세션 id → 사용법(2) ──
