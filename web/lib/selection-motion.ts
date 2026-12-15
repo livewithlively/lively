@@ -1,5 +1,5 @@
 // Shared moving selection for phone segments, including controls rebuilt on change.
-const GROUPS = '.v2-seg,.shx-tabs,.v2-omni-tabs,.aj-tabs,.aj-seg,.cxr-seg,.ag-seg,.cn-seg,.seg-tabs,.v2-bld-seg,.v2-trash-seg';
+const GROUPS = '.v2-seg,.v2me-nav,.shx-tabs,.v2-omni-tabs,.aj-tabs,.aj-seg,.cxr-seg,.ag-seg,.cn-seg,.seg-tabs,.v2-bld-seg,.v2-trash-seg';
 const installed = new WeakSet<Document>();
 type Rect = { x: number; y: number; width: number; height: number; selection: number };
 
