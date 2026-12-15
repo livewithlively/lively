@@ -80,6 +80,9 @@ export function withComputer(d: Delivery, key: string): unknown {
   };
 }
 
+/** 사람이 만진 시각(ms) → ISO 글. 0 이하는 «모른다» — null(1970년으로 내지 않는다). */
+const isoOrNull = (ms: number): string | null => (ms > 0 ? new Date(ms).toISOString() : null);
+
 /** undefined 를 뺀 인자 — 화면에 넘길 때 «안 준 값»과 «빈 값»을 가른다. */
 function args(input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -143,7 +146,7 @@ const browserStatus: Capability = {
     "인터넷 작업(검색·문서 읽기·사이트 로그인·양식 작성·외부 앱 연결/OAuth 동의·관리 콘솔 설정)을 시작하기 전에 먼저 부른다. " +
     "connected=false 면 사람에게 데스크톱 앱을 켜 달라고 요청한다. " +
     "데스크톱 앱이 여러 컴퓨터에 켜져 있으면 computers 에 컴퓨터마다 이름 · 이 세션의 탭 · AI 가 지금 쓰는 컴퓨터(ai_uses) · 사람이 최근에 만진 컴퓨터(human_recent)가 온다 — " +
-    "로그인해 둔 페이지가 있는 컴퓨터를 골라 다음 browser_* 에 computer 로 준다." + RULES,
+    "새 세션의 첫 명령은 사람이 가장 최근에 만진 컴퓨터로 간다. 필요한 로그인이 다른 컴퓨터에만 있으면 그 컴퓨터를 골라 다음 browser_* 에 computer 로 준다." + RULES,
   scope: "memory",
   mutates: false,
   input: {},
@@ -169,22 +172,32 @@ const browserStatus: Capability = {
       return {
         connected: true,
         computer: c.name,
-        hosts: hosts.map((h) => ({ focused: h.focused, active_at: new Date(h.active_at).toISOString(), app: h.app, platform: h.platform, ...(h.silent ? { responding: false } : {}) })),
+        //  active_at = 사람이 그 화면을 실제로 만진 시각 — 붙은 뒤로 만졌다는 보고가 없으면 null(모름).
+        hosts: hosts.map((h) => ({ focused: h.focused, active_at: isoOrNull(h.active_at), app: h.app, platform: h.platform, ...(h.silent ? { responding: false } : {}) })),
         //  이 세션이 쓰던 컴퓨터가 지금 없다 — 다음 명령은 남은 이 컴퓨터로 간다(그 컴퓨터가 방금 끊겼으면 몇 초 기다렸다가).
         ...(pinned && pinned.id !== c.computer ? { note: `이 세션이 쓰던 «${pinned.name}» 의 데스크톱 앱이 지금 연결돼 있지 않습니다 — 다음 명령은 «${c.name}» 로 갑니다(그 브라우저엔 로그인이 없을 수 있습니다).` } : {}),
         ...tabsPart(tabsOf[0]),
       };
     }
-    //  사람이 가장 최근에 만진 컴퓨터 하나 — 같은 시각이면 창이 앞에 있는 쪽, 그것도 같으면 앞의 것. 둘이 같이 «최근» 이면 AI 가 고를 수 없다.
-    const recentId = computers.reduce((best, c) =>
-      (c.active_at > best.active_at || (c.active_at === best.active_at && c.focused && !best.focused) ? c : best), computers[0]).computer;
+    //  사람이 가장 최근에 **실제로 만진** 컴퓨터 하나 — 새 세션의 첫 명령을 고르는 값과 같은 값이다(relay rank 의 humanAt · 2026-12-15).
+    //   컴퓨터에 창이 여럿이면 그 가운데 가장 최근 값. 같은 시각이면 창이 앞에 있는 쪽, 그것도 같으면 앞의 것 — 둘이 같이 «최근» 이면 AI 가
+    //   고를 수 없다. 어느 컴퓨터도 만진 시각을 모르면 아무 줄에도 표시하지 않는다(모르는데 «여기 사람이 있다» 고 하지 않는다).
+    const humanAt = new Map<string, number>();
+    const front = new Set<string>();
+    for (const h of hosts) {
+      humanAt.set(h.computer, Math.max(humanAt.get(h.computer) ?? 0, h.active_at));
+      if (h.focused) front.add(h.computer);
+    }
+    const at = (c: HostSummary): number => humanAt.get(c.computer) ?? 0;
+    const best = computers.reduce((b, c) => (at(c) > at(b) || (at(c) === at(b) && front.has(c.computer) && !front.has(b.computer)) ? c : b), computers[0]);
+    const recentId = at(best) > 0 ? best.computer : null;
     const rows = computers.map((c, i) => {
       const t = tabsPart(tabsOf[i]);
       return {
         computer: c.name,
         ai_uses: !!target && target.computer === c.computer,
         human_recent: c.computer === recentId,
-        human_active_at: new Date(c.active_at).toISOString(),
+        human_active_at: isoOrNull(at(c)),
         ...(c.node ? { node: c.node } : {}),
         app: c.app, platform: c.platform,
         ...(c.silent ? { responding: false } : {}),
@@ -193,7 +206,7 @@ const browserStatus: Capability = {
     });
     const cur = rows.find((r) => r.ai_uses);
     const where = target
-      ? `지금 이 세션의 명령은 «${target.name}» 로 갑니다${pinned ? "(이 세션이 쓰는 컴퓨터)" : "(아직 안 고름 — 첫 명령이 간 컴퓨터를 이 세션이 계속 씁니다)"}.`
+      ? `지금 이 세션의 명령은 «${target.name}» 로 갑니다${pinned ? "(이 세션이 쓰는 컴퓨터)" : "(아직 안 고름 — 사람이 가장 최근에 만진 컴퓨터부터 고르고, 첫 명령이 간 컴퓨터를 이 세션이 계속 씁니다)"}.`
       : pinned ? `이 세션이 쓰던 «${pinned.name}» 의 데스크톱 앱이 지금 연결돼 있지 않습니다.` : "";
     return {
       connected: true,
@@ -204,7 +217,7 @@ const browserStatus: Capability = {
       session_visible: cur && "session_visible" in cur ? cur.session_visible : false,
       note: `라이블리 데스크톱 앱이 ${rows.length}대 컴퓨터에 연결돼 있습니다 — 컴퓨터마다 브라우저와 사이트 로그인이 따로입니다. ${where} ` +
         "다른 컴퓨터를 쓰려면 browser_* 에 computer: \"<이름>\" 을 주세요(그 뒤 이 세션은 그 컴퓨터를 씁니다). " +
-        "사람이 최근에 만진 컴퓨터는 human_recent 입니다 — browser_handoff 의 부탁은 AI 가 쓰는 컴퓨터 화면에 뜨니, 사람이 다른 컴퓨터에 있으면 어느 컴퓨터에서 해 달라는지 말하세요.",
+        "사람이 최근에 만진 컴퓨터는 human_recent 입니다(만진 시각을 어느 컴퓨터도 모르면 표시가 없습니다) — browser_handoff 의 부탁은 AI 가 쓰는 컴퓨터 화면에 뜨니, 사람이 다른 컴퓨터에 있으면 어느 컴퓨터에서 해 달라는지 말하세요.",
     };
   },
 };

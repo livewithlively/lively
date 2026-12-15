@@ -82,6 +82,45 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
 }
 
 
+// ── HT. 사람이 이 컴퓨터를 만진 시각(#5999 · 상민 2026-12-15 «사람이 마지막으로 쓴 컴퓨터에 띄워줘야») ──────────────
+//  게이트웨이는 새 세션의 브라우저를 사람이 가장 최근에 실제로 만진 컴퓨터로 보낸다(src/browser/relay.test.ts 머리 표). 그 시각을 재는 쪽의 표:
+//  HT1 ★ 처음엔 모른다(0) — 서버에 붙음 · 탭 바뀜 · 초점 잃음 · 보이게 됨 같은 사건은 시각을 만들지도 올리지도 않는다
+//  HT2 ★ 사람의 입력(input) · 창에 초점이 옴(focus) → 지금
+//  HT3 ★ AI 가 웹 칸을 누른 직후의 창 초점은 사람이 준 것이 아니다 — 경계: 누른 바로 그때 · 한도 1ms 전은 그대로, 정확히 한도면 친다 · 그 틈에도 입력은 친다
+//  HT4   시각은 뒤로 가지 않는다 · 지금이 못 쓰는 값이면 그대로 · AI 가 누른 적 없거나(0) 누른 시각이 지금보다 뒤면 초점을 친다 · 앞 값이 못 쓰는 값이면 모름으로 본다
+//  HT5 ★ 상태 보고 칸 — 만진 적이 없으면(0 · 음수 · 수가 아님) active_at 을 싣지 않고, 있으면 그 값
+//  HT6 ★ 배선 — 페이지가 실린 시각으로 시작하지 않는다 · 붙음/보임/초점 잃음은 상태만 보고 · 초점과 입력만 만짐으로 · 보고는 HT5 의 칸으로 · 누르기가 AI 시각을 적는다
+{
+  const { humanTouchAt, activeAtField, AI_FOCUS_ECHO_MS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+  const T = 1_790_000_000_000;
+  for (const ev of ["attach", "tabs", "blur", "visible", "hidden", "computer", "", "FOCUS", "Input"]) {
+    eq(humanTouchAt(0, ev, T, 0), 0, `HT1 ★ «${ev}» 는 만진 것이 아니다(모름 그대로)`);
+    eq(humanTouchAt(T - 5_000, ev, T, 0), T - 5_000, `HT1 ★ «${ev}» 는 만진 시각을 올리지 않는다`);
+  }
+  eq([humanTouchAt(0, "input", T, 0), humanTouchAt(0, "focus", T, 0), humanTouchAt(T - 9, "input", T, 0), humanTouchAt(T - 9, "focus", T, 0)], [T, T, T, T], "HT2 ★ 입력 · 창 초점은 지금으로");
+  eq([humanTouchAt(T - 60_000, "focus", T, T), humanTouchAt(T - 60_000, "focus", T, T - 1), humanTouchAt(T - 60_000, "focus", T, T - (AI_FOCUS_ECHO_MS - 1))], [T - 60_000, T - 60_000, T - 60_000], "HT3 ★ AI 가 누른 직후의 창 초점은 만진 것이 아니다");
+  eq(humanTouchAt(0, "focus", T, T - 100), 0, "HT3 ★ 만진 적 없는 화면이 AI 의 누르기로 «만짐» 이 되지 않는다");
+  eq(humanTouchAt(T - 60_000, "focus", T, T - AI_FOCUS_ECHO_MS), T, "HT3 ★ 정확히 한도가 지나면 창 초점을 친다");
+  eq(humanTouchAt(T - 60_000, "input", T, T - 1), T, "HT3 ★ AI 가 누른 직후라도 사람의 입력은 친다");
+  ok(AI_FOCUS_ECHO_MS >= 1_000 && AI_FOCUS_ECHO_MS <= 10_000, "HT3 한도는 무거운 페이지의 늦은 초점(0.3초 꼬리 너머)을 덮고, 사람의 초점을 오래 가리지 않는다");
+  eq([humanTouchAt(T, "input", T - 500, 0), humanTouchAt(T, "focus", T - 500, 0)], [T, T], "HT4 시각은 뒤로 가지 않는다");
+  eq([humanTouchAt(T, "input", NaN, 0), humanTouchAt(T, "input", 0, 0), humanTouchAt(0, "focus", -1, 0), humanTouchAt(0, "input", Infinity, 0)], [T, T, 0, 0], "HT4 지금이 못 쓰는 값이면 그대로");
+  eq([humanTouchAt(0, "focus", T, 0), humanTouchAt(0, "focus", T, T + 5_000)], [T, T], "HT4 AI 가 누른 적 없거나 누른 시각이 지금보다 뒤면 초점을 친다");
+  eq([humanTouchAt(NaN, "blur", T, 0), humanTouchAt(-3, "blur", T, 0), humanTouchAt(undefined, "tabs", T, 0), humanTouchAt(NaN, "input", T, 0)], [0, 0, 0, T], "HT4 앞 값이 못 쓰는 값이면 모름으로 본다");
+  eq([activeAtField(0), activeAtField(-1), activeAtField(NaN), activeAtField(undefined), activeAtField(Infinity)], [{}, {}, {}, {}, {}], "HT5 ★ 만진 적이 없으면 active_at 을 싣지 않는다");
+  eq([activeAtField(T), activeAtField(1)], [{ active_at: T }, { active_at: 1 }], "HT5 ★ 만졌으면 그 시각을 싣는다");
+  //  배선 — 주석을 걷어 낸 코드에서 본다(주석의 옛 글에 걸리지 않게).
+  const code = ts.transpileModule(readFileSync(join(root, "web/v2/browser-host.ts"), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, removeComments: true } }).outputText;
+  ok(/let lastActive = 0;/.test(code) && !/lastActive = Date\.now\(\)/.test(code), "HT6 ★ 만진 시각은 «모름»(0)으로 시작한다 — 페이지가 실린 시각 · 아무 사건의 지금으로 정하지 않는다");
+  ok(!/scheduleState\([^)\s]/.test(code), "HT6 ★ 상태 보고는 «만짐» 을 겸하지 않는다(scheduleState 에 인자 없음 — 붙음 · 보임이 만진 것으로 세어지지 않는다)");
+  ok(/lastActive = humanTouchAt\(lastActive, ev, Date\.now\(\), aiPressAt\);/.test(code), "HT6 ★ 만진 시각은 판정 함수(humanTouchAt)로만 고친다");
+  ok(/addEventListener\('focus', \(\) => touched\('focus'\)\)/.test(code), "HT6 ★ 창 초점은 만짐으로 이어진다");
+  ok(/touched\('input'\)/.test(code) && (code.match(/touched\('(?:focus|input)'\)/g) || []).length === 2, "HT6 ★ 만짐은 창 초점 하나 · 사람 입력 하나뿐이다");
+  ok(/addEventListener\('blur', \(\) => scheduleState\(\)\)/.test(code) && /addEventListener\('visibilitychange', \(\) => scheduleState\(\)\)/.test(code), "HT6 ★ 초점 잃음 · 보이게 됨은 상태 보고만 한다");
+  ok(/\.\.\.activeAtField\(lastActive\)/.test(code) && !/active_at: lastActive/.test(code), "HT6 ★ 상태 보고는 만진 적이 있을 때만 active_at 을 싣는다");
+  ok(/aiPressAt = Date\.now\(\);[\s\S]{0,200}?await fn\(\);[\s\S]{0,200}?aiPressAt = Date\.now\(\);/.test(code), "HT6 ★ AI 의 누르기가 앞뒤로 시각을 적는다");
+}
+
 // ── ⓗ 사람에게 넘기기의 답(#5999 · 2026-12-12 리니어 실측) ───────────────────────────────
 //  넘기기 기다림을 모든 하네스에서 50초씩 나눈다 · 나눠 기다리던 틈에 온 답은 같은 부탁을 다시 부른 AI 에게 준다 ·
 //  아무 AI 도 안 가져가면 세션에 말을 넣어 깨운다(AI 가 기다리다 떠난 뒤 [완료]를 눌러도 멈추지 않게).

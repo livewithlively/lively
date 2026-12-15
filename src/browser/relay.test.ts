@@ -9,6 +9,32 @@ import { browserMcpContent } from "../capabilities/browser.js";
 import type { LivelyUser } from "../context.js";
 import { subscribeNotify, type NotifyEvent } from "../v6/notify-bus.js";
 
+// ── 새 세션의 브라우저는 «사람이 가장 최근에 실제로 만진 컴퓨터» 로 (#5999 · 2026-12-15) ─────────────────────────────
+//  상민 2026-12-15: «아니 ai가 마지막으로 쓴 컴퓨터라는 기준이 맞아애초에? 사람이 마지막으로 쓴 컴퓨터에 띄워줘야하는거아니냐고 상식적으로».
+//  사양(행위): 아직 컴퓨터가 정해지지 않은 세션의 명령은 ① AI 가 computer 로 준 컴퓨터 ② 그 세션이 쓰던 컴퓨터 ③ 그 세션의 탭을 쥔 화면
+//   ④ 사람이 가장 최근에 실제로 만진 컴퓨터 ⑤ 만진 시각을 어느 쪽도 모르거나 같을 때만 AI 가 마지막으로 쓴 컴퓨터 ≫ 창이 앞에 있는 화면 ≫
+//   최근에 붙음 — 순서로 간다. «만졌다» = 사람의 입력 · 창에 초점을 준 것(화면이 active_at 으로 알린다). 화면이 붙은 것 · 상태 보고가 온 것 ·
+//   «창이 앞에 있다»(focused) 는 보고는 만진 것이 아니다.
+//  엣지 표 — 행마다 시험 하나(★ = 고치기 전 코드에서 빨간불이어야 하는 행). 시험은 이 파일 끝의 H 묶음 · 괄호 안 글자는 맡긴 사양의 행 이름이다.
+//   H1  ★ (a) 맥미니는 라이블리 창이 앞에 떠 있을 뿐 아무도 안 만짐 + 사람이 맥북을 방금 만짐            → 맥북
+//   H2  ★ (b) AI 가 마지막으로 쓴 컴퓨터가 맥미니 + 사람이 맥북을 만짐                                    → 맥북(2026-12-14 의 P7 과 반대)
+//   H3  ★ (c) 서버가 다시 떠 두 화면이 새로 붙음(붙은 순서가 사람과 반대)                                  → 사람이 만진 쪽
+//   H4  ★ (d) AI 가 맥미니 탭을 움직여 맥미니가 상태를 보고함(focused:true · 만진 시각은 옛 값 그대로)   → 사람이 만진 맥북 그대로
+//   H5    (e) 만진 시각을 둘 다 모름                                                                      → AI 가 마지막으로 쓴 컴퓨터(없으면 앞 창)
+//   H6    (f) 만진 시각이 같음                                                                            → 같은 순서(AI 가 마지막으로 쓴 ≫ 앞 창 ≫ 최근에 붙음)
+//   H7    (g) 한 번 정해진 세션은 사람이 다른 컴퓨터를 만져도 그대로                                      → 그 컴퓨터(= P1 · 종전 시험 그대로)
+//   H8    (h) computer 로 고르면 — 사람이 다른 컴퓨터를 방금 만졌어도                                     → 고른 컴퓨터(다음 명령도)
+//   H9a ★ (i) 옛 판 앱: focused 만 오고 active_at 없음                                                    → 만진 시각은 «모름» 그대로(사람이 만진 쪽을 못 앞지른다)
+//   H9b   (i) 옛 판 앱: active_at 이 미래 시각                                                            → 지금으로 잘라 받는다(오류 없음 · 지금을 넘지 않음)
+//   H9c ★ (i) 옛 판 앱: active_at 이 수가 아님(글 · NaN · 무한) · 0 · 음수                                → 버린다(«모름» 그대로 · 오류 없음)
+//   H10 ★ 화면이 다시 붙은 것(재접속)은 만진 것이 아니다 — 아무도 없는 컴퓨터가 방금 다시 붙음            → 사람이 만진 쪽
+//   H11 ★ (새 값이 빔) 만진 시각을 한쪽만 안다 — 모르는 쪽이 AI 가 마지막으로 쓴 컴퓨터이고 창도 앞       → 아는 쪽
+//   H12 ★ (경계) 만진 시각이 1ms 라도 늦은 쪽 — 다른 쪽이 AI 가 마지막으로 쓴 컴퓨터이고 창도 앞          → 1ms 늦게 만진 쪽
+//   H13   만진 시각은 뒤로 가지 않는다 — 더 옛 시각을 다시 보고해도                                       → 그대로
+//   H14   말이 없는 화면은 사람이 방금 만졌어도 뒤로                                                      → 다른 화면(= DR1 · silentRig 가 «만진 화면» 을 침묵시킨다)
+//   H15   그 세션의 탭을 쥔 화면은 사람이 만진 컴퓨터보다 먼저 · 세션 밖 명령 · 컴퓨터 표시 없는 옛 화면도 같은 순서 → (= E8)
+//  browser_status 의 human_recent 가 같은 값을 보는지는 src/capabilities/browser.test.ts 의 CM6 · CM7.
+//
 // ── 브라우저 중계 (#4993) — 사양·엣지 표(E·R·M 행)는 scratch spec 과 같은 번호다 ─────────────
 //  단언은 문구가 아니라 부작용으로 한다: 화면에 밀린 프레임 · 기다리는 명령 수 · 붙은 화면 수 · end 호출 · taken.
 //  (예외: E1 의 안내 문구는 그 자체가 사양이다 — AI 의 다음 행동이 그 문구다. 상수와 같은지만 본다.)
@@ -118,7 +144,10 @@ test("E7 화면이 끊기면 기다리던 명령을 곧바로 깨운다", async 
   assert.equal(relay.pendingCount(), 0);
 });
 
-test("E8·E8b 고르기 — 세션 탭 > 앞에 있는 창 > 최근에 만짐 > 최근에 붙음 · 세션 없는 명령엔 세션 가점 없음", async () => {
+//  (#5999 · 2026-12-15) 뜻이 바뀐 시험 — 종전 이름은 «세션 탭 > 앞에 있는 창 > 최근에 만짐 > 최근에 붙음» 이었고, 앞 창(b)을 정한 뒤
+//   다른 화면(a)을 더 최근에 만져도 앞 창이 이긴다고 단언했다. 이제는 사람이 실제로 만진 화면이 앞 창을 이긴다(«창이 앞에 있다» 는
+//   아무도 없는 컴퓨터도 보고한다). 앞 창은 만진 시각을 아무도 모를 때만 가른다. 세션 탭 · 최근에 붙음 · 세션 없는 명령의 단언은 그대로다.
+test("E8·E8b 고르기 — 세션 탭 > 사람이 최근에 만짐 > 앞에 있는 창 > 최근에 붙음 · 세션 없는 명령엔 세션 가점 없음", async () => {
   let now = 1_000_000;
   const relay = new BrowserRelay({ now: () => now });
   const a = fakeHost(relay, "host-aaaa1", K);
@@ -129,17 +158,21 @@ test("E8·E8b 고르기 — 세션 탭 > 앞에 있는 창 > 최근에 만짐 > 
   // 아무 보고도 없으면 최근에 붙은 화면
   assert.equal(relay.pick(K, null)?.id, "host-cccc3", "최근에 붙은 화면이 아니다");
   now += 100;
-  relay.setState(K, "host-aaaa1", { active_at: now });
-  assert.equal(relay.pick(K, null)?.id, "host-aaaa1", "최근에 만진 화면이 아니다");
+  // 만진 시각을 아무도 모르면 앞에 있는 창
   relay.setState(K, "host-bbbb2", { focused: true });
-  // 앞에 있는 창을 고른 뒤 다른 화면을 더 최근에 만져도 — 앞 창이 이긴다(만진 시각만으로는 a 가 이길 상황을 만든다)
+  assert.equal(relay.pick(K, null)?.id, "host-bbbb2", "앞에 있는 창이 아니다(만진 시각을 아무도 모를 때)");
+  // 사람이 다른 화면을 만지면 — 앞 창이 아니라 만진 화면이 이긴다
   now += 50;
   relay.setState(K, "host-aaaa1", { active_at: now });
-  assert.equal(relay.pick(K, null)?.id, "host-bbbb2", "앞에 있는 창이 아니다");
+  assert.equal(relay.pick(K, null)?.id, "host-aaaa1", "사람이 만진 화면이 앞에 있는 창을 이기지 못했다");
+  // 앞 창이 상태를 다시 보고해도(여전히 앞) 그대로
+  now += 50;
+  relay.setState(K, "host-bbbb2", { focused: true });
+  assert.equal(relay.pick(K, null)?.id, "host-aaaa1", "«창이 앞에 있다» 는 보고가 사람이 만진 화면을 앞질렀다");
   relay.setState(K, "host-cccc3", { sessions: ["box-s-12345678"] });
   assert.equal(relay.pick(K, "box-s-12345678")?.id, "host-cccc3", "세션 탭을 쥔 화면으로 가지 않았다");
-  assert.equal(relay.pick(K, null)?.id, "host-bbbb2", "세션 없는 명령에 세션 가점이 붙었다");
-  assert.equal(relay.pick(K, "box-other-87654321")?.id, "host-bbbb2");
+  assert.equal(relay.pick(K, null)?.id, "host-aaaa1", "세션 없는 명령에 세션 가점이 붙었다");
+  assert.equal(relay.pick(K, "box-other-87654321")?.id, "host-aaaa1");
   // 실제 call 도 같은 판정으로 간다
   const p = relay.call(K, { op: "read", session: "box-s-12345678" }, 5_000);
   await tick();
@@ -480,8 +513,11 @@ async function silentRig() {
   const a = fakeHost(relay, "host-aaaa1", K);
   now += 10;
   const b = fakeHost(relay, "host-bbbb2", K);
-  relay.setState(K, "host-aaaa1", { focused: true });          // a 가 앞 창 — 보통이면 a 가 1순위
-  relay.setState(K, "host-bbbb2", { active_at: now });
+  //  (#5999 · 2026-12-15) 전제를 고쳤다 — 종전엔 «a 는 앞 창 · b 는 방금 만짐» 이었고 앞 창이 이겨 a 가 1순위였다. 이제는 사람이 만진
+  //   화면이 앞 창을 이기므로, a 를 «사람이 방금 만진 화면(창도 앞)» 으로, b 를 조금 먼저 만진 화면으로 둔다. DR 행들이 보는 것(말이 없는
+  //   화면은 뒤로)은 그대로고, 덤으로 «사람이 방금 만진 화면이라도 말이 없으면 뒤로»(H14)를 본다.
+  relay.setState(K, "host-aaaa1", { focused: true, active_at: now });   // a 를 사람이 방금 만졌다(창도 앞) — 보통이면 a 가 1순위
+  relay.setState(K, "host-bbbb2", { active_at: now - 5 });
   await assert.rejects(relay.call(K, { op: "tabs", session: null }, 1_000), isCode("timeout"));   // a 는 답하지 않는다
   return { relay, a, b, bump: (ms: number) => { now += ms; } };
 }
@@ -561,7 +597,8 @@ test("DR7·DR8 한도 안에 답하면 침묵 아님 · 다른 열쇠의 화면�
 //   P4 부분 일치는 하나로만 걸릴 때 받는다(둘 이상이면 no_computer)
 //   P5 ★ 고른 컴퓨터의 화면이 방금 끊겼다가 같은 컴퓨터로 다시 붙으면 그리로 간다(다른 컴퓨터로 새지 않는다)
 //   P6 ★ 고른 컴퓨터가 끊긴 지 오래면 — 다른 컴퓨터가 둘 이상이면 computer_gone(이름을 준다) · 하나뿐이면 그리로 옮기고 moved_from 을 싣는다
-//   P7 ★ 새 세션의 첫 명령은 AI 가 마지막으로 일한 컴퓨터로 — 사람이 다른 컴퓨터 창을 앞에 둬도
+//   P7 새 세션의 첫 명령은 사람이 만진 컴퓨터로 — AI 가 마지막으로 일한 컴퓨터가 따로 있어도(#5999 · 2026-12-15 에 뒤집힘 — 종전: AI 가 마지막으로 일한 컴퓨터로)
+//   P7b 사람이 만진 시각을 모르면 — 다른 컴퓨터 창이 앞에 있어도 AI 가 마지막으로 일한 컴퓨터로(종전 P7 에서 남는 부분)
 //   P8 그 세션 탭(페이지)이 있는 컴퓨터가 «AI 가 마지막으로 일한 컴퓨터» 보다 먼저다
 //   P9 엿보기(host — browser_status 가 컴퓨터마다 묻는 것)는 그 세션이 쓰는 컴퓨터도 마지막 컴퓨터도 바꾸지 않는다
 //   P10 세션 밖 명령은 컴퓨터를 묶지 않는다
@@ -694,7 +731,11 @@ test("P6 ★ 고른 컴퓨터가 끊긴 지 오래 — 다른 컴퓨터가 둘�
   assert.equal(relay.pinnedComputer(K, S1)?.id, BOOK.id, "옮긴 뒤 그 세션의 컴퓨터가 바뀌지 않았다");
 });
 
-test("P7 ★ 새 세션의 첫 명령은 AI 가 마지막으로 일한 컴퓨터로 — 사람이 다른 컴퓨터 창을 앞에 둬도", async () => {
+//  (#5999 · 2026-12-15) 뜻이 바뀐 시험 — 종전 P7 은 «사람이 맥북 창을 앞에 두고 만져도(focused:true · active_at) 새 세션은 AI 가 마지막으로
+//   일한 맥미니로» 를 단언했다. 결정이 그 순서를 뒤집었다: 사람이 만진 컴퓨터가 먼저다. P7 은 뒤집힌 기대로 고치고(= 머리 표의 H2 와 같은
+//   상황을 #6211 묶음 자리에서 한 번 더 본다), 종전 뜻 가운데 남는 부분 — 사람이 만진 시각을 모를 때는 «창이 앞에 있다» 만으로 AI 가
+//   마지막으로 일한 컴퓨터를 못 이긴다 — 은 P7b 로 남긴다.
+test("P7 새 세션의 첫 명령은 사람이 만진 컴퓨터로 — AI 가 마지막으로 일한 컴퓨터가 따로 있어도(2026-12-15 에 뒤집힘)", async () => {
   let now = 2_000_000;
   const relay = new BrowserRelay({ now: () => now });
   const mini = compHost(relay, "host-mini-1", MINI);
@@ -702,7 +743,19 @@ test("P7 ★ 새 세션의 첫 명령은 AI 가 마지막으로 일한 컴퓨터
   await sendAnswered(relay, { op: "read", session: S1, computer: MINI.name }, [mini, book]);
   now += 1_000;
   relay.setState(K, book.id, { focused: true, active_at: now });
-  assert.equal(relay.pick(K, S2)?.computer, MINI.id, "★ 새 세션이 사람이 앞에 둔 컴퓨터로 간다 — 그동안 일하던(로그인해 둔) 컴퓨터를 두고");
+  assert.equal(relay.pick(K, S2)?.computer, BOOK.id, "새 세션이 사람이 만진 컴퓨터를 두고 AI 가 마지막으로 일한 컴퓨터로 간다");
+  assert.equal((await sendAnswered(relay, { op: "read", session: S2 }, [mini, book])).to, book.id);
+});
+
+test("P7b 사람이 만진 시각을 모르면 — 다른 컴퓨터 창이 앞에 있어도 새 세션은 AI 가 마지막으로 일한 컴퓨터로", async () => {
+  let now = 2_000_000;
+  const relay = new BrowserRelay({ now: () => now });
+  const mini = compHost(relay, "host-mini-1", MINI);
+  const book = compHost(relay, "host-book-1", BOOK);
+  await sendAnswered(relay, { op: "read", session: S1, computer: MINI.name }, [mini, book]);
+  now += 1_000;
+  relay.setState(K, book.id, { focused: true });   // 창이 앞에 있다는 보고뿐 — 사람이 만졌다는 보고는 없다
+  assert.equal(relay.pick(K, S2)?.computer, MINI.id, "«창이 앞에 있다» 만으로 AI 가 그동안 일하던(로그인해 둔) 컴퓨터를 앞질렀다");
   assert.equal((await sendAnswered(relay, { op: "read", session: S2 }, [mini, book])).to, mini.id);
 });
 
@@ -836,4 +889,191 @@ test("P18 한 사람의 세션이 아무리 많아도 남의 세션이 쓰는 �
   assert.equal(relay.pinnedComputer(OTHER, "box-bob-11111111")?.id, "c-bob-000000000001", "한 사람의 세션이 남의 기억을 밀어냈다");
   assert.equal(relay.pinnedComputer(K, "box-many-00000000"), null, "그 사람 안에서는 가장 오래된 것부터 잊어야 한다");
   assert.equal(relay.pinnedComputer(K, `box-many-${String(MAX_PINS_PER_KEY + 4).padStart(8, "0")}`)?.id, MINI.id);
+});
+
+
+// ── H. 새 세션의 브라우저는 사람이 가장 최근에 실제로 만진 컴퓨터로(#5999 · 2026-12-15) — 엣지 표는 이 파일 머리 ─────────────────
+//  단언은 부작용으로: 어느 화면에 명령이 밀렸나 · 그 세션이 어느 컴퓨터에 묶였나 · 요약의 만진 시각.
+const S3 = "box-s-33333333";
+/** 시계를 쥔 중계 + 맥북 · 맥미니(맥미니가 나중에 붙는다 — 종전 규칙의 «최근에 붙음» 은 맥미니 편이다).
+ *  시계는 실제 같은 값에서 시작한다 — «몇 시간 전에 만짐» 을 빼도 0 아래로 내려가지 않게(0 이하는 «모름» 이다). */
+function humanRig(start = 1_790_000_000_000) {
+  const clock = { now: start };
+  const relay = new BrowserRelay({ now: () => clock.now });
+  const book = compHost(relay, "host-book-1", BOOK);
+  clock.now += 10;
+  const mini = compHost(relay, "host-mini-1", MINI);
+  clock.now += 60_000;
+  return { relay, clock, book, mini };
+}
+
+test("H1 ★ (a) 맥미니는 창이 앞에 떠 있을 뿐 아무도 안 만짐 + 사람이 맥북을 방금 만짐 → 새 세션은 맥북", async () => {
+  const { relay, clock, book, mini } = humanRig();
+  //  사람이 맥북의 라이블리를 만지고 다른 앱으로 갔다(창은 뒤로)
+  relay.setState(K, book.id, { focused: false, active_at: clock.now - 5_000 });
+  //  맥미니: 아무도 없지만 라이블리 창이 맨 앞 — 상태를 보고할 때마다 focused:true 다(만졌다는 보고는 없다)
+  for (let i = 0; i < 3; i++) { clock.now += 1_000; relay.setState(K, mini.id, { focused: true }); }
+  assert.equal(relay.pick(K, S1)?.computer, BOOK.id, "★ 창이 앞에 떠 있을 뿐인 빈 컴퓨터가 사람이 만진 컴퓨터를 이겼다");
+  assert.equal((await sendAnswered(relay, { op: "navigate", session: S1, args: { url: "https://example.com" } }, [mini, book])).to, book.id, "★ 명령이 맥북으로 가지 않았다");
+  assert.deepEqual([mini.pushed.length, book.pushed.length], [0, 1], "맥미니에도 명령이 밀렸다");
+  assert.equal(relay.pinnedComputer(K, S1)?.id, BOOK.id, "그 세션이 맥북에 묶이지 않았다");
+});
+
+test("H2 ★ (b) AI 가 마지막으로 쓴 컴퓨터가 맥미니 + 사람이 맥북을 만짐 → 새 세션은 맥북 · 이미 정해진 세션은 그대로", async () => {
+  const { relay, clock, book, mini } = humanRig();
+  //  AI 가 다른 세션(S1)으로 맥미니에서 일해 왔다
+  assert.equal((await sendAnswered(relay, { op: "read", session: S1, computer: MINI.name }, [mini, book])).to, mini.id, "전제: S1 은 맥미니");
+  clock.now += 1_000;
+  relay.setState(K, book.id, { focused: true, active_at: clock.now });
+  assert.equal((await sendAnswered(relay, { op: "read", session: S2 }, [mini, book])).to, book.id, "★ 새 세션이 사람이 만진 맥북이 아니라 AI 가 마지막으로 쓴 맥미니로 갔다");
+  assert.equal(relay.pinnedComputer(K, S2)?.id, BOOK.id);
+  assert.equal((await sendAnswered(relay, { op: "read", session: S1 }, [mini, book])).to, mini.id, "이미 맥미니로 정해진 세션이 사람을 따라 옮겨 갔다");
+});
+
+test("H3 ★ (c) 서버가 다시 떠 두 화면이 새로 붙음 — 붙은 순서가 사람과 반대여도 사람이 만진 쪽", async () => {
+  //  새 중계(= 다시 뜬 서버). 사람이 쓰던 맥북이 먼저 붙고, 아무도 없는 맥미니가 나중에 붙는다 — 붙은 순서만 보면 맥미니다.
+  const one = humanRig();
+  const touched = one.clock.now - 3_600_000;   // 사람이 맥북을 만진 것은 서버가 다시 뜨기 한 시간 전이다
+  one.relay.setState(K, one.book.id, { focused: false, active_at: touched });
+  one.relay.setState(K, one.mini.id, { focused: true });   // 맥미니는 만진 적이 없어 만진 시각을 보내지 않는다
+  assert.equal((await sendAnswered(one.relay, { op: "read", session: S1 }, [one.mini, one.book])).to, one.book.id, "★ 나중에 붙은(창이 앞인) 빈 컴퓨터가 사람이 만진 컴퓨터를 이겼다");
+  assert.equal(one.relay.hostsFor(K).find((h) => h.computer === BOOK.id)?.active_at, touched, "다시 붙은 화면의 만진 시각이 붙은 시각으로 바뀌었다");
+  //  둘 다 만진 적이 있다 — 맥미니를 만진 것이 더 오래전이다. 붙은 순서(맥미니가 나중)가 아니라 만진 순서를 따른다.
+  const two = humanRig();
+  two.relay.setState(K, two.book.id, { active_at: two.clock.now - 3_600_000 });
+  two.relay.setState(K, two.mini.id, { focused: true, active_at: two.clock.now - 7_200_000 });
+  assert.equal((await sendAnswered(two.relay, { op: "read", session: S1 }, [two.mini, two.book])).to, two.book.id, "★ 만진 순서가 아니라 붙은 순서를 따랐다");
+});
+
+test("H4 ★ (d) AI 가 맥미니 탭을 움직여 맥미니가 상태를 보고해도(focused:true) 사람이 만진 맥북 그대로", async () => {
+  const { relay, clock, book, mini } = humanRig();
+  const miniTouched = clock.now - 7_200_000;    // 맥미니를 사람이 만진 것은 두 시간 전
+  relay.setState(K, mini.id, { focused: true, active_at: miniTouched });
+  relay.setState(K, book.id, { focused: false, active_at: clock.now - 60_000 });   // 맥북은 1분 전
+  //  AI 가 S1 으로 맥미니에서 일한다 — 탭이 바뀔 때마다 맥미니가 상태를 보고한다(창은 앞 · 만진 시각은 옛 값 그대로 · 쥔 세션이 바뀜)
+  await sendAnswered(relay, { op: "navigate", session: S1, computer: MINI.name }, [mini, book]);
+  for (let i = 0; i < 5; i++) { clock.now += 2_000; relay.setState(K, mini.id, { focused: true, active_at: miniTouched, sessions: [S1] }); }
+  assert.equal(relay.hostsFor(K).find((h) => h.computer === MINI.id)?.active_at, miniTouched, "★ 상태 보고가 왔다는 것만으로 맥미니의 만진 시각이 올랐다");
+  assert.equal(relay.pick(K, S2)?.computer, BOOK.id, "★ AI 가 탭을 움직여 난 보고가 맥미니를 «사람이 만진 컴퓨터» 로 만들었다");
+  assert.equal((await sendAnswered(relay, { op: "read", session: S2 }, [mini, book])).to, book.id);
+});
+
+test("H5 (e) 만진 시각을 둘 다 모름 → AI 가 마지막으로 쓴 컴퓨터 · 그것도 없으면 창이 앞에 있는 화면", async () => {
+  const { relay, book, mini } = humanRig();
+  //  AI 가 쓴 적도 없다 — 창이 앞에 있는 화면
+  relay.setState(K, book.id, { focused: true });
+  assert.equal(relay.pick(K, S1)?.computer, BOOK.id, "만진 시각도 AI 가 쓴 곳도 모르는데 앞 창으로 가지 않았다");
+  //  AI 가 맥미니를 썼다 — 맥북 창이 앞에 있어도 맥미니
+  await sendAnswered(relay, { op: "read", session: S1, computer: MINI.name }, [mini, book]);
+  assert.deepEqual(relay.hostsFor(K).map((h) => h.active_at), [0, 0], "전제: 만진 시각은 둘 다 모른다(0)");
+  assert.equal((await sendAnswered(relay, { op: "read", session: S2 }, [mini, book])).to, mini.id, "만진 시각을 모를 때 AI 가 마지막으로 쓴 컴퓨터로 가지 않았다");
+});
+
+test("H6 (f) 만진 시각이 같음 → 같은 순서(AI 가 마지막으로 쓴 ≫ 앞 창 ≫ 최근에 붙음)", async () => {
+  const { relay, clock, book, mini } = humanRig();
+  const same = clock.now - 1_000;
+  relay.setState(K, book.id, { active_at: same });
+  relay.setState(K, mini.id, { active_at: same });
+  assert.equal(relay.pick(K, S1)?.computer, MINI.id, "같은 시각 · 다른 것도 같으면 최근에 붙은 쪽(맥미니)이어야 한다");
+  relay.setState(K, book.id, { focused: true });
+  assert.equal(relay.pick(K, S1)?.computer, BOOK.id, "같은 시각이면 창이 앞에 있는 쪽이어야 한다");
+  await sendAnswered(relay, { op: "read", session: S1, computer: MINI.name }, [mini, book]);
+  assert.equal((await sendAnswered(relay, { op: "read", session: S2 }, [mini, book])).to, mini.id, "같은 시각이면 AI 가 마지막으로 쓴 컴퓨터가 앞 창보다 먼저여야 한다");
+});
+
+//  H7 (g) 한 번 정해진 세션은 사람이 다른 컴퓨터를 만져도 그대로 — 위의 P1(종전 시험 그대로)이 이 행이다.
+
+test("H8 (h) computer 로 고르면 — 사람이 다른 컴퓨터를 방금 만졌어도 고른 컴퓨터로 · 다음 명령도", async () => {
+  const { relay, clock, book, mini } = humanRig();
+  relay.setState(K, book.id, { focused: true, active_at: clock.now });
+  assert.equal((await sendAnswered(relay, { op: "navigate", session: S1, computer: MINI.name }, [mini, book])).to, mini.id, "고른 컴퓨터로 가지 않았다");
+  clock.now += 1_000;
+  relay.setState(K, book.id, { focused: true, active_at: clock.now });
+  assert.equal((await sendAnswered(relay, { op: "read", session: S1 }, [mini, book])).to, mini.id, "고른 뒤의 명령이 사람이 만진 컴퓨터로 옮겨 갔다");
+});
+
+test("H9a ★ (i) 옛 판 앱 — focused 만 오고 active_at 이 없으면 만진 시각은 «모름» 그대로(사람이 만진 쪽을 못 앞지른다)", () => {
+  const { relay, clock, book, mini } = humanRig();
+  relay.setState(K, book.id, { focused: false, active_at: clock.now - 600_000 });
+  clock.now += 5_000;
+  assert.equal(relay.setState(K, mini.id, { focused: true }), true, "보고를 받지 않았다");
+  const m = relay.hostsFor(K).find((h) => h.computer === MINI.id);
+  assert.equal(m?.focused, true, "창이 앞에 있다는 보고가 반영되지 않았다");
+  assert.equal(m?.active_at, 0, "★ focused:true 보고만으로 만진 시각이 생겼다");
+  assert.equal(relay.pick(K, S1)?.computer, BOOK.id, "★ focused 만 보고한 화면이 사람이 만진 화면을 앞질렀다");
+});
+
+test("H9b (i) 옛 판 앱 — active_at 이 미래 시각이면 지금으로 잘라 받는다(오류 없음)", () => {
+  const { relay, clock, book, mini } = humanRig();
+  relay.setState(K, book.id, { active_at: clock.now - 1_000 });
+  assert.equal(relay.setState(K, mini.id, { active_at: clock.now + 10 ** 9 }), true);
+  assert.equal(relay.hostsFor(K).find((h) => h.computer === MINI.id)?.active_at, clock.now, "미래 시각이 지금을 넘었다(또는 버려졌다)");
+  assert.equal(relay.pick(K, S1)?.computer, MINI.id, "지금으로 자른 시각이 그보다 먼저 만진 화면을 못 이겼다");
+});
+
+test("H9c ★ (i) 옛 판 앱 — active_at 이 수가 아니거나 0 · 음수면 버린다(«모름» 그대로 · 오류 없음)", () => {
+  const { relay, clock, book, mini } = humanRig();
+  relay.setState(K, book.id, { active_at: clock.now - 600_000 });
+  for (const bad of ["1790000000000", NaN, Infinity, -Infinity, 0, -5, null, {}]) {
+    assert.equal(relay.setState(K, mini.id, { focused: true, active_at: bad as unknown as number }), true, `보고를 받지 않았다(${String(bad)})`);
+    assert.equal(relay.hostsFor(K).find((h) => h.computer === MINI.id)?.active_at, 0, `★ 못 쓰는 값(${String(bad)})이 만진 시각이 됐다`);
+  }
+  assert.equal(relay.pick(K, S1)?.computer, BOOK.id, "★ 못 쓰는 값을 보낸 화면이 사람이 만진 화면을 앞질렀다");
+  //  제대로 된 값은 그 뒤에도 받는다
+  relay.setState(K, mini.id, { active_at: clock.now });
+  assert.equal(relay.pick(K, S1)?.computer, MINI.id, "못 쓰는 값을 받은 뒤 제대로 된 값을 못 받는다");
+});
+
+test("H10 ★ 화면이 다시 붙은 것은 만진 것이 아니다 — 아무도 없는 컴퓨터가 방금 다시 붙어도 사람이 만진 쪽", async () => {
+  const { relay, clock, book, mini } = humanRig();
+  relay.setState(K, book.id, { focused: false, active_at: clock.now - 1_800_000 });   // 사람이 맥북을 만진 것은 30분 전
+  //  맥미니의 화면이 다시 실린다(새 화면 id · 같은 컴퓨터) — 그 뒤 같은 화면 id 로 줄만 다시 붙기도 한다
+  mini.detach();
+  clock.now += 5_000;
+  const again = compHost(relay, "host-mini-2", MINI);
+  relay.setState(K, again.id, { focused: true });
+  assert.equal(relay.pick(K, S1)?.computer, BOOK.id, "★ 방금 다시 붙은 빈 컴퓨터가 사람이 만진 컴퓨터를 이겼다");
+  clock.now += 5_000;
+  const third = compHost(relay, "host-mini-2", MINI);   // 같은 화면 id 로 재접속
+  relay.setState(K, third.id, { focused: true });
+  assert.equal((await sendAnswered(relay, { op: "read", session: S1 }, [third, book])).to, book.id, "★ 재접속한 빈 컴퓨터로 명령이 갔다");
+  assert.equal(relay.hostsFor(K).find((h) => h.computer === MINI.id)?.active_at, 0, "붙은 시각이 만진 시각으로 적혔다");
+});
+
+test("H11 ★ 만진 시각을 한쪽만 안다 — 모르는 쪽이 AI 가 마지막으로 쓴 컴퓨터이고 창도 앞이어도 아는 쪽", async () => {
+  const { relay, clock, book, mini } = humanRig();
+  await sendAnswered(relay, { op: "read", session: S1, computer: MINI.name }, [mini, book]);   // AI 가 마지막으로 쓴 컴퓨터 = 맥미니
+  relay.setState(K, mini.id, { focused: true });                                                  // 창도 앞 — 만진 시각은 모른다
+  relay.setState(K, book.id, { focused: false, active_at: clock.now - 3_600_000 });               // 맥북만 안다
+  assert.equal((await sendAnswered(relay, { op: "read", session: S2 }, [mini, book])).to, book.id, "★ 만진 시각을 아는 쪽을 두고 모르는 쪽으로 갔다");
+  //  거꾸로 — 맥미니만 알면 맥미니(맥북은 새로 붙어 아직 모른다)
+  const r = humanRig();
+  r.relay.setState(K, r.mini.id, { active_at: r.clock.now - 3_600_000 });
+  r.relay.setState(K, r.book.id, { focused: true });
+  assert.equal(r.relay.pick(K, S3)?.computer, MINI.id, "★ 아는 쪽(맥미니)을 두고 앞 창(맥북)으로 갔다");
+});
+
+test("H12 ★ (경계) 만진 시각이 1ms 라도 늦은 쪽 — 다른 쪽이 AI 가 마지막으로 쓴 컴퓨터이고 창도 앞이어도", async () => {
+  const { relay, clock, book, mini } = humanRig();
+  await sendAnswered(relay, { op: "read", session: S1, computer: MINI.name }, [mini, book]);
+  const t = clock.now - 10_000;
+  relay.setState(K, mini.id, { focused: true, active_at: t });
+  relay.setState(K, book.id, { focused: false, active_at: t + 1 });
+  assert.equal(relay.pick(K, S2)?.computer, BOOK.id, "★ 1ms 늦게 만진 쪽이 이기지 못했다");
+  //  1ms 앞서면 진다
+  const r = humanRig();
+  const u = r.clock.now - 10_000;
+  r.relay.setState(K, r.mini.id, { active_at: u });
+  r.relay.setState(K, r.book.id, { focused: true, active_at: u - 1 });
+  assert.equal(r.relay.pick(K, S2)?.computer, MINI.id, "★ 1ms 먼저 만진 쪽이 (창이 앞이라고) 이겼다");
+});
+
+test("H13 만진 시각은 뒤로 가지 않는다 — 더 옛 시각을 다시 보고해도 그대로", () => {
+  const { relay, clock, book, mini } = humanRig();
+  const t = clock.now - 1_000;
+  relay.setState(K, book.id, { active_at: t });
+  relay.setState(K, mini.id, { active_at: t - 500 });
+  relay.setState(K, book.id, { active_at: t - 900 });   // 옛 값이 늦게 닿았다
+  assert.equal(relay.hostsFor(K).find((h) => h.computer === BOOK.id)?.active_at, t, "만진 시각이 뒤로 갔다");
+  assert.equal(relay.pick(K, S1)?.computer, BOOK.id);
 });
