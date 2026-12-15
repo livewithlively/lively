@@ -514,8 +514,8 @@ export async function dueAssignments(now = Date.now(), provider: CollectProvider
 export interface ClaudeCollectDependence {
   assigned: boolean;
   stopped: boolean;
-  /** 로그인 실패가 시작된 시각. 같은 실패를 다시 시도해도 건강 장부가 유지하는 값이다. */
-  stoppedSince?: number;
+  /** 수집 단위별 로그인 중단 시작 시각. 재시도는 같은 시각을 유지한다. */
+  stoppedUnits?: Record<string, number>;
 }
 
 /** 중앙 Claude 로그인이 필요한 사람. 멈춘 단위는 다른 담당이 없고 첫 Claude 로그인 실패 후보가 다시 이을 수 있을 때만 센다. */
@@ -532,7 +532,7 @@ export async function claudeCollectMembers(now: number): Promise<Map<string, Cla
     members.set(id, dependence);
     return dependence;
   };
-  for (const { assignee, reason, skipped } of plans.values()) {
+  for (const { unit_id, assignee, reason, skipped } of plans.values()) {
     if (assignee?.kind === "member" && assigneeProvider(assignee) === "claude") of(assignee.member_id).assigned = true;
     if (reason !== "all_unhealthy") continue;
     const first = skipped.find((s) => assigneeProvider(s) === "claude" && s.state === "login_broken");
@@ -540,7 +540,7 @@ export async function claudeCollectMembers(now: number): Promise<Map<string, Cla
     const dependence = of(first.member_id);
     dependence.stopped = true;
     const since = healthRowOf(idx, first.member_id, "claude", first.connector)?.since;
-    if (since) dependence.stoppedSince = Math.min(dependence.stoppedSince ?? since, since);
+    if (since) (dependence.stoppedUnits ??= {})[unit_id] = since;
   }
   return members;
 }
