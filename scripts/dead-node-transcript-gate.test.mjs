@@ -21,6 +21,9 @@ function gate({ live = null, attach = false, allowed = true, stored = { node_id:
 test('stopped PC session keeps its stored PC coordinate for transcript reads', async () => {
   assert.equal(await gate()('box-stopped', {}, true), 'pc');
 });
+test('stored owner access is not mistaken for a live local session', async () => {
+  assert.equal(await gate({ attach: true })('box-stopped', {}, true), 'pc');
+});
 test('gone snapshot falls back to the authorized stored session', async () => {
   assert.equal(await gate({ live: 'pc' })('box-stopped', {}, true), 'pc');
 });

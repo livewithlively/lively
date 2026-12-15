@@ -86,12 +86,14 @@ async function gateRead(id: string, req: express.Request, allowRemoteNode = fals
     // 종료 확답은 기록 삭제가 아니다. 읽기만 저장된 세션의 권한으로 다시 판정한다.
     if (!allowRemoteNode || v.code !== 4410) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
   }
-  if (await canAttach(id, uid)) return null;
   const st = await getSessionState(id);
-  if (st && await deadSessionReadable(st, uid)) {
-    if (allowRemoteNode && st.node_id && !isSelfNode(st.node_id) && !isSessionHostNode(st.node_id)) return st.node_id;
-    return null;
+  // canAttach는 저장된 소유권으로도 true다. 그것을 로컬 실행의 증거로 쓰지 않는다.
+  if (allowRemoteNode && st?.node_id && !isSelfNode(st.node_id) && !isSessionHostNode(st.node_id)) {
+    if (await deadSessionReadable(st, uid)) return st.node_id;
+    throw new HttpError(403, "세션에 접근할 수 없습니다");
   }
+  if (await canAttach(id, uid)) return null;
+  if (st && await deadSessionReadable(st, uid)) return null;
   throw new HttpError(403, "세션에 접근할 수 없습니다");
 }
 
