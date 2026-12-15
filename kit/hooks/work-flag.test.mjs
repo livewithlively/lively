@@ -117,8 +117,10 @@ function flagsForInput(tool, toolInput, extraEnv = {}) {
   eq(b, []) ? ok("⑧b codex Bash 일반 명령(apply_patch 가 인자에만) → 없음") : bad("⑧b 오탐 방지", `flags=${b}`);
   const c = flagsForInput("Bash", { command: patch }, { LIVELY_HARNESS: "claude" });
   eq(c, []) ? ok("⑧c claude Bash 에 같은 문자열 → 없음(표에 editShellRe 없음)") : bad("⑧c 하네스별 판정", `flags=${c}`);
+  //  0.172.0 코드 모드(#6302 실측 — 모델이 `exec` 안에서 `tools.apply_patch(…)` 를 불러도 훅에는 tool_name "apply_patch" ·
+  //   tool_input.command = 패치 본문으로 온다). #4219 가 0.154 에서 본 «코드 모드 편집이 .worked 를 안 세운다»는 codex 쪽에서 풀렸다.
   const d = flagsForInput("apply_patch", { command: "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch\n" }, { LIVELY_HARNESS: "codex" });
-  eq(d, ["worked"]) ? ok("⑧d codex apply_patch 툴(gpt-5.4 계열) → worked(edit 축)") : bad("⑧d 툴 편집", `flags=${d}`);
+  eq(d, ["worked"]) ? ok("⑧d codex apply_patch 툴(gpt-5.4 계열 · 0.172 코드 모드) → worked(edit 축)") : bad("⑧d 툴 편집", `flags=${d}`);
 }
 
 rmSync(SANDBOX, { recursive: true, force: true });

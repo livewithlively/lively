@@ -163,13 +163,25 @@ let toml = install();
     event: /^\[\[hooks\.([A-Za-z]+)\]\]/.exec(g)[1],
     matcher: (/\nmatcher = ("(?:[^"\\]|\\.)*")/.exec(g) || [])[1] ? JSON.parse(/\nmatcher = ("(?:[^"\\]|\\.)*")/.exec(g)[1]) : null,
     wf: /work-flag\.mjs/.test(g),
+    raw: g,
   }));
-  const tail = groups.slice(-3).map((g) => `${g.event}:${g.matcher ?? "-"}:${g.wf ? "wf" : "x"}`);
-  const want = ["PostToolUse:spawn_agent|collaborationspawn_agent:wf", "SubagentStop:-:wf", "SessionStart:compact:wf"];
+  const sig = (g) => `${g.event}:${g.matcher ?? "-"}:${g.wf ? "wf" : g.kind}`;
+  for (const g of groups) g.kind = /session-preload\.mjs/.test(g.raw) ? "preload" : /sync-harness-assets\.mjs/.test(g.raw) ? "sync" : /run-custom|lively-runner|runner/.test(g.raw) ? "runner" : "x";
+  //  #4217·#4219 의 세 엔트리 → 그 뒤에 #6302 의 SessionStart fork 네 엔트리(매번 끝에만 붙인다 — 앞 엔트리의 순번은 그대로).
+  const tail = groups.slice(-7).map(sig);
+  const want = ["PostToolUse:spawn_agent|collaborationspawn_agent:wf", "SubagentStop:-:wf", "SessionStart:compact:wf",
+    "SessionStart:fork:preload", "SessionStart:fork:sync", "SessionStart:fork:wf", "SessionStart:fork:runner"];
   const compactOnce = groups.filter((g) => g.event === "SessionStart" && g.matcher === "compact").length === 1;
   JSON.stringify(tail) === JSON.stringify(want) && compactOnce
-    ? ok("⑰ #4217·#4219 엔트리가 관리블록 맨 끝(기존 엔트리 신뢰 순번 유지) · SessionStart compact 1개")
-    : bad("⑰ 새 엔트리 위치", `끝 3개=${JSON.stringify(tail)} compactOnce=${compactOnce}`);
+    ? ok("⑰ #4217·#4219·#6302 엔트리가 관리블록 맨 끝(기존 엔트리 신뢰 순번 유지) · SessionStart compact 1개")
+    : bad("⑰ 새 엔트리 위치", `끝 7개=${JSON.stringify(tail)} compactOnce=${compactOnce}`);
+  //  #6302 — `codex fork` 로 연 세션(source=fork)에도 claude 복제(source=resume)와 같은 시작 훅 넷이 붙는가. 앞쪽 엔트리 matcher 는
+  //   그대로(startup|resume|clear) — 바꾸면 그 엔트리의 신뢰 해시가 바뀌어 멤버가 신뢰해 둔 훅이 조용히 멈춘다.
+  const startGroups = groups.filter((g) => g.event === "SessionStart" && g.matcher === "startup|resume|clear").map((g) => g.wf ? "wf" : g.kind).sort();
+  const forkGroups = groups.filter((g) => g.event === "SessionStart" && g.matcher === "fork").map((g) => g.wf ? "wf" : g.kind).sort();
+  JSON.stringify(startGroups) === JSON.stringify(forkGroups) && forkGroups.length === 4
+    ? ok("⑰c codex 복제 세션(SessionStart source=fork)에 시작 훅 넷(맥락·자산·work-flag·러너)이 시작·재개와 같은 짝으로 붙는다(#6302)")
+    : bad("⑰c fork 시작 훅", `start=${JSON.stringify(startGroups)} fork=${JSON.stringify(forkGroups)}`);
 }
 
 // ── ⑨ codex 가 모르는 이벤트는 배선하지 않는다 ──────────────────────────────

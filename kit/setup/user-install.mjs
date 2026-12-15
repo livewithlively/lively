@@ -836,6 +836,16 @@ function codexManagedBlock(mcpUrl) {
     //  queue_pending_session_start_source → hook_runtime run_pending_session_start_hooks). 같은 이유로 **맨 끝**에 붙인다.
     //  교정 넛지는 새 엔트리가 없다 — 위 `mcp__lively__.*` 엔트리의 work-flag 가 낸다(이미 신뢰된 훅 그대로).
     ...cdxHook("SessionStart", wf, 5, "compact"),
+    // #6302 codex 판 «기존 대화 복제» — `codex fork <id>`(라이블리 세션 복제 · catalog codex fork 명령)로 연 세션의 SessionStart 는
+    //  source 가 **fork** 다(0.172.0 — core/src/session/session.rs `InitialHistory::Forked if forked_from_id` → SessionStartSource::Fork,
+    //  훅 입력 스키마의 source enum = startup·resume·clear·compact·fork). 위 엔트리들의 matcher(startup|resume|clear)엔 안 걸려, 복제한
+    //  세션엔 조직 맥락·자산·대화 id 매핑·조직 SessionStart 훅이 통째로 빠졌다(claude 복제는 `--resume --fork-session` 이라 resume 으로 온다).
+    //  spawn_agent 자식(기록 fork 등)은 SessionStart 가 아니라 SubagentStart 만 낸다(0.172.0 실측) — 자식에 맥락이 겹쳐 실리지 않는다.
+    //  같은 이유(신뢰 순번)로 **맨 끝**에 붙인다. 러너 timeout 은 CODEX_RUNNER_EVENTS 의 SessionStart 와 같은 값이다.
+    ...cdxHook("SessionStart", codexHookCmd("session-preload.mjs"), 10, "fork"),
+    ...cdxHook("SessionStart", codexHookCmd("sync-harness-assets.mjs"), 10, "fork"),
+    ...cdxHook("SessionStart", wf, 5, "fork"),
+    ...cdxHook("SessionStart", codexRunnerCmd("SessionStart"), CODEX_RUNNER_EVENTS.find(([e]) => e === "SessionStart")[2], "fork"),
     CDX_END,
   ].join("\n");
 }

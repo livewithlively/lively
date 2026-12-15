@@ -197,6 +197,9 @@ export const HARNESS = {
     },
     // SubagentStop 페이로드의 자식 id(실측: agent_id — 위 agentId 와 같은 값).
     subagentId: (payload) => String(payload?.agent_id ?? ""),
+    // fork 가 부모 대화를 툴 결과까지 통째로 물려받나(#6302) — `fork` 타입 정의 원문 «inherits your full conversation context»,
+    //  #4201 §2-1 실측(fork 가 부모만 본 툴 결과로 기록). 헤드리스·기계 세션 여부는 별도 축(headless)이 가른다.
+    forkCarriesContext: () => true,
     // 사람이 대화하지 않는 실행인가(#4219) — 여기엔 fork 타입이 없어(`Agent type 'fork' not found`, #4201 §11-2) 기록 fork 를
     //  권하면 안 된다. 훅이 물려받는 env 로 가른다(2.1.285 실측): 대화형 = ENTRYPOINT `cli` · SESSION_ATTENDED `1`,
     //  `claude -p` = `sdk-cli` · `0`. sdk-ts·sdk-py·github-action·mcp 는 바이너리의 entrypoint 분류표에서 같은 SDK·비대화 칸이다.
@@ -241,27 +244,64 @@ export const HARNESS = {
       shell: ["Bash"],
       read: [],                            // 전용 툴 없음(셸로 한다)
       skill: [],                           // Skill 툴 없음 — 스킬은 프롬프트 인라인(#1475 §3 의 tracker 갭 원인)
-      // 서브에이전트 띄우기(#4217) — v1(multi_agent, 기본 켜짐)은 `spawn_agent` 로 정규화되고, v2(multi_agent_v2, 기본 꺼짐)는
-      //  namespace 를 구분자 없이 이어 `collaborationspawn_agent` 가 된다(codex-rs core/src/tools/mod.rs flat_tool_name ·
-      //  registry.rs:799-805 @rust-v0.154.0 — v2 이름은 코드 근거뿐, 실측 아님).
+      // 서브에이전트 띄우기(#4217) — v1 은 `spawn_agent` 로 정규화되고, v2 는 namespace 를 구분자 없이 이어
+      //  `collaborationspawn_agent` 가 된다(codex-rs core/src/tools/mod.rs flat_tool_name). 어느 쪽인지는 기능 플래그가 아니라
+      //  **모델**이 정한다(models_cache.json 의 multi_agent_version — 0.172.0 에선 gpt-6.x·gpt-5.6-sol/terra 가 v2, gpt-5.6-luna 가 v1).
+      //  v2 이름은 0.172.0 훅 페이로드 실측(#6302 — tool_name "collaborationspawn_agent", 기다리기는 "collaborationwait_agent").
       fork: ["spawn_agent", "collaborationspawn_agent"],
       mcp: (server, tool = "") => `mcp__${server}__${tool}`,
       mcpMatcher: (server) => `mcp__${server}__.*`,
     },
     // 서브에이전트 띄우기 툴콜 → {label, agentId, async} (#4217, codex-rs @rust-v0.154.0 코드 근거):
     //  · spawn 은 자식에 입력만 넣고 곧바로 돌아온다(core/src/agent/control/spawn.rs:772-806) → 항상 async.
-    //  · 이름표 자리 = `message`(v1·v2 공통 평문 과제) — `기록:` 머리를 여기 붙인다. v2 의 task_name 은 [a-z0-9_] 만 받아 못 쓴다.
-    //  · tool_response 는 객체가 아니라 **JSON 문자열**이다 — v1 `{"agent_id","nickname"}` · v2 `{"task_name",…}`(agent_id 없음).
-    //   v2 는 SubagentStop 의 agent_id(스레드 id)와 이을 값이 없어 표시가 TTL 로만 걷힌다(기본 꺼짐이라 감수).
+    //  · 이름표 자리 — v1 은 `message`(평문 과제)에 `기록:` 머리를 붙인다. ⚠ v2(`collaborationspawn_agent` — gpt-6.x·5.6 sol/terra
+    //   등 지금 대부분의 모델, models_cache.json 의 multi_agent_version)는 `message` 가 **훅에도 암호문**(`gAAAAAB…`)으로 온다
+    //   (0.172.0 실측 #6302 — 롤아웃만이 아니다). 평문은 `task_name`([a-z0-9_]) 뿐이라 그 머리 `record_` 로 알아본다
+    //   (isRecordForkTaskName — 세션 주입 가이드의 codex 고정 호출이 이 이름을 쓴다).
+    //  · tool_response 는 객체가 아니라 **JSON 문자열**이다 — v1 `{"agent_id","nickname"}` · v2 `{"task_name":"/root/<이름>"}`(agent_id 없음).
     forkLaunch: (input, response) => {
       let r = response;
       if (typeof r === "string") { try { r = JSON.parse(r); } catch { r = {}; } }
       r = r && typeof r === "object" ? r : {};
-      return { label: String(input?.message ?? ""), agentId: String(r.agent_id ?? r.task_name ?? ""), async: true };
+      const msg = String(input?.message ?? "");
+      const task = String(input?.task_name ?? "");
+      const label = !isRecordForkLabel(msg) && isRecordForkTaskName(task) ? `${RECORD_FORK_PREFIX} ${task}` : msg;
+      return { label, agentId: String(r.agent_id ?? r.task_name ?? ""), async: true };
     },
     // SubagentStart/Stop 의 agent_id = 자식 스레드 id(hooks/src/schema.rs:606-622). 자식 턴이 정상 종료될 때 오고,
     //  중단(abort)엔 안 온다(core/src/session/turn.rs:615-617) — 그 경우 표시는 게이트의 TTL 이 걷는다.
-    subagentId: (payload) => String(payload?.agent_id ?? ""),
+    //  v2 는 띄울 때의 응답이 스레드 id 가 아니라 경로(`/root/<task_name>`)라, 자식 대화 파일(agent_transcript_path) 첫 줄
+    //  session_meta 의 `agent_path` 를 같이 돌려준다(0.172.0 실측 — 첫 줄 앞 1KB 안). 둘 중 하나로 표시가 이어진다.
+    subagentId: (payload, readHead = () => "") => {
+      const ids = [String(payload?.agent_id ?? "")];
+      const t = typeof payload?.agent_transcript_path === "string" ? payload.agent_transcript_path : "";
+      if (t) {
+        try { const m = /"agent_path"\s*:\s*"([^"]+)"/.exec(String(readHead(t) || "")); if (m) ids.push(m[1]); } catch { /* 못 읽으면 TTL 이 걷는다 */ }
+      }
+      return ids.filter(Boolean);
+    },
+    // fork 가 부모의 툴 결과까지 물려받나(#6302). multi_agent **v2 의 full fork**(`fork_turns:"all"`)는 부모가 모델에 보인 이력을
+    //  통째로(툴 호출·결과·추론 포함) 물려주고 부모의 프롬프트 접두를 그대로 써서 캐시를 탄다 — `[multi_agent_v2] preserve_fork_prefix`
+    //  (기본 true, **rust-v0.163.0 부터** — core/src/agent/history.rs prepare_forked_history · features/src/feature_configs.rs).
+    //  0.172.0·gpt-6.1-sol 실측: 부모의 `cat` 결과에만 있던 값을 자식이 그대로 썼다 · 자식 첫 호출 캐시 적중 97.2%.
+    //  그 전(0.154 실측 #4201 §13-2)과 v1(`fork_context`)은 사용자 말·최종 답만 물려줘 툴 결과가 없다(캐시 23.6%).
+    //  판정: 대화 파일 첫 줄 session_meta 의 cli_version ≥ 0.163.0 **그리고** 지금 모델(payload.model)이 codex 모델 목록
+    //  ($CODEX_HOME/models_cache.json)에서 multi_agent_version "v2". 하나라도 모르면 거짓 — 툴 결과 없는 fork 에 기록을 맡기면
+    //  틀리거나 빠진 기록이 조용히 남는다(인라인으로 쓰는 쪽이 느릴 뿐 안전하다).
+    forkCarriesContext: (payload, env, io = {}) => {
+      const t = typeof payload?.transcript_path === "string" ? payload.transcript_path : "";
+      let head = "";
+      try { head = t && io.readHead ? String(io.readHead(t) || "") : ""; } catch { head = ""; }
+      const m = /"cli_version"\s*:\s*"(\d+)\.(\d+)\.(\d+)/.exec(head);
+      if (!m || !versionAtLeast([+m[1], +m[2], +m[3]], CODEX_FULL_FORK_MIN)) return false;
+      const model = String(payload?.model ?? "").trim();
+      const home = String(env?.CODEX_HOME ?? "").trim() || (io.home ? j(io.home, ".codex") : "");
+      if (!model || !home || !io.readText) return false;
+      let cache = null;
+      try { cache = JSON.parse(String(io.readText(j(home, "models_cache.json")) || "")); } catch { return false; }
+      const entry = (Array.isArray(cache?.models) ? cache.models : []).find((x) => x && x.slug === model);
+      return entry?.multi_agent_version === "v2";
+    },
     // 사람이 대화하지 않는 실행인가(#4219) — `codex exec` 는 부모 턴이 끝나면 곧바로 내려가 늦게 끝나는 fork 가 끊긴다(#4201 §11-4).
     //  훅 env 는 세션 스냅샷이라 표지가 없고, 대화 파일(transcript_path) 첫 줄 session_meta 가 말해 준다(0.154.0 실측):
     //  TUI = originator `codex-tui`·source `cli`, exec = `codex_exec`·`exec`. 첫 줄은 약 18KB 지만 두 키는 앞 400바이트 안에 있다.
@@ -280,7 +320,12 @@ export const HARNESS = {
     contextEnvelope: "json",               // SessionStart 는 JSON 봉투 필수(raw 는 무시된다)
     // 러너 상한 — user-install CODEX_RUNNER_EVENTS 의 timeout 과 같은 값이다(그쪽을 바꾸면 여기도, #5034).
     runnerCapMs: { UserPromptSubmit: 15000, SessionStart: 10000 },
-    reloadAssets: false,                   // 재시작해야 반영
+    // 우리가 같은 세션에 «다시 읽어라» 신호를 주지 않는다는 뜻이다. ⚠ 0.172 codex 는 스스로 스킬 폴더를 감시해 재시작 없이 반영한다
+    //  (app-server SkillsWatcher — 10초 스로틀 뒤 캐시 비우고 다음 턴에 스킬 목록을 다시 싣는다. TUI·exec 도 같은 in-process app-server, #6302
+    //  소스 확인). 그래서 «재시작해야 반영»은 0.172 기준으로 틀린 말이다. 그래도 false 로 둔다 — true 면 session-preload·sync 가
+    //  `reloadSkills:true` 를 SessionStart 출력에 싣는데, codex 의 SessionStart hookSpecificOutput 스키마는 additionalProperties:false
+    //  (hookEventName·additionalContext 만)라 출력이 통째로 거부될 수 있다. 서브에이전트(agents/*.toml)의 세션 중 반영은 미확인.
+    reloadAssets: false,
     // #1884 실측(0.149.1 스텁모델 E2E): 편집이 모델 계열에 따라 두 얼굴이다 — gpt-5.4 는 apply_patch **툴**로,
     //  gpt-5.6(현 기본)·미상 모델은 셸 명령 `apply_patch <<'EOF' …` 로 온다(tool_name=Bash). 툴명 목록(edit)만 보면
     //  5.6 세션의 편집이 전부 '셸'로 분류돼 기록 인정·편집 게이트가 조용히 빠진다 → 셸 명령 형태를 이 축이 답한다.
@@ -700,6 +745,22 @@ export const RECORD_FORK_PREFIX = "기록:";
 export function isRecordForkLabel(label) {
   return /^\s*기록\s*[:：]/.test(String(label ?? ""));
 }
+// codex v2 의 이름표(#6302) — v2 spawn_agent 는 과제(message)가 훅에도 암호문으로 와서(0.172.0 실측) 평문 이름은 task_name
+//  ([a-z0-9_] 만 받는다)뿐이다. 세션 주입 가이드의 codex 고정 호출이 `record_<n>` 을 쓴다.
+export const RECORD_FORK_TASK_PREFIX = "record_";
+export function isRecordForkTaskName(name) {
+  return /^record(?:_|$)/i.test(String(name ?? "").trim());
+}
+// codex 가 v2 full fork 로 부모의 툴 결과까지 물려주기 시작한 판(rust-v0.163.0 — preserve_fork_prefix 기본 true). 표의 codex
+//  forkCarriesContext 주석 참조.
+export const CODEX_FULL_FORK_MIN = [0, 163, 0];
+export function versionAtLeast(v, min) {
+  for (let i = 0; i < min.length; i++) {
+    const a = Number(v?.[i] ?? 0), b = Number(min[i] ?? 0);
+    if (a !== b) return a > b;
+  }
+  return true;
+}
 
 // 이 툴콜이 «기록 fork 를 백그라운드로 띄웠다»인가 — 맞으면 {agentId}(모르면 빈 문자열), 아니면 null.
 //  동기 실행(끝난 뒤에야 PostToolUse)·이름 없는 fork·fork 축이 빈 하네스는 전부 null 이다.
@@ -711,10 +772,27 @@ export function recordForkLaunch(id, toolName, toolInput, toolResponse) {
   return { agentId: f.agentId || "" };
 }
 
-// SubagentStop 페이로드에서 끝난 자식의 id — 하네스가 모르면 빈 문자열.
-export function subagentIdOf(id, payload) {
+// SubagentStop 페이로드에서 끝난 자식의 id 들 — 표시 파일 이름으로 쓴 값 어느 것이든 하나면 이어진다(codex v2 는 스레드 id 와
+//  agent_path 둘). 하네스가 모르면 빈 배열. readHead(path) → 파일 앞부분 문자열(fs 는 호출부가 넘긴다 — 런타임 의존 0 규율).
+export function subagentIdsOf(id, payload, readHead = () => "") {
   const h = harness(id);
-  return typeof h.subagentId === "function" ? h.subagentId(payload || {}) : "";
+  if (typeof h.subagentId !== "function") return [];
+  let v;
+  try { v = h.subagentId(payload || {}, readHead); } catch { return []; }
+  return (Array.isArray(v) ? v : [v]).map((x) => String(x ?? "")).filter(Boolean);
+}
+// 옛 이름(첫 id 하나) — 호환용.
+export function subagentIdOf(id, payload) {
+  return subagentIdsOf(id, payload)[0] || "";
+}
+
+// 이 하네스의 기록 fork 가 부모의 툴 결과까지 물려받나(#6302) — 표의 forkCarriesContext 축. 모르면(축 없음·예외) 거짓.
+//  io = { readHead(path), readText(path), home } — fs·홈은 호출부가 넘긴다(런타임 의존 0 규율).
+export function forkCarriesContext(id, payload, env = {}, io = {}) {
+  if (!isKnownHarness(id)) return false;
+  const h = HARNESS[id];
+  if (typeof h.forkCarriesContext !== "function") return false;
+  try { return !!h.forkCarriesContext(payload || {}, env || {}, io || {}); } catch { return false; }
 }
 
 // 이 하네스에서 기록 fork 를 띄울 수 있나(#4219) — fork 축이 빈 하네스(opencode·agy·grok)는 자식이 부모 대화를 못 받는다.

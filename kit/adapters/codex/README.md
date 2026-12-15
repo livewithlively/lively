@@ -48,7 +48,7 @@ LIVELY_HARNESS = "codex"
 | SessionStart | session-preload · sync-harness-assets · work-flag · runner (+ matcher `compact` work-flag — #4219 record reminder right after compaction) |
 | UserPromptSubmit | work-flag · runner |
 | PreToolUse | runner (**organization governance deny gate**) |
-| PostToolUse | work-flag ×3 (lively MCP · edit tools + shell · subagent launch `spawn_agent`) · runner — the #4219 inline-record correction nudge is Claude-only; codex writes records inline (#4220) |
+| PostToolUse | work-flag ×3 (lively MCP · edit tools + shell · subagent launch `spawn_agent`/`collaborationspawn_agent`) · runner — the #4219 inline-record correction nudge fires for codex sessions whose fork inherits tool results (codex 0.163+ with a multi_agent v2 model), same as Claude (#6302). Other codex sessions write records inline, and work-flag on SessionStart says so in one line |
 | PermissionRequest | work-flag (where claude's Notification = "needs confirmation" sits; on auto-review turns (`approvals_reviewer=auto_review`) no human is asked, so it reports "busy") |
 | Stop | stop-writeback-gate · work-flag · runner |
 | SessionEnd | work-flag · runner (fires on codex 0.149.1+) |

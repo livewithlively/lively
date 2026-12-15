@@ -27,9 +27,9 @@ import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 // 툴 이름은 하네스마다 다르다(대소문자·MCP 접두어 형태까지) — 문자열을 여기 박으면 그 하네스에서 판정이
 //  **항상 false** 가 되어 세션 상태·기록 인정이 통째로 무음이 된다. 반드시 표에서 파생한다(#1519 §4).
-import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isForeignCursorInvocation, isShellEdit, recordForkLaunch, subagentIdOf, recordPendingFileName, sessionTokenFromFile } from "./harness-registry.mjs";
+import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isForeignCursorInvocation, isShellEdit, recordForkLaunch, subagentIdsOf, recordPendingFileName, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
-import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext } from "./record-nudge.mjs";
+import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext, recordModeHint } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
 import { inScopeNow, sessionModeNow } from "./record-scope.mjs";
 import { nestedRun, claudeContinuationOf } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다 · #6254 백그라운드로 옮겨 이어 간 대화는 본 AI 다
@@ -303,8 +303,11 @@ try {
       const id = fork.agentId || String(input?.tool_use_id ?? "");
       writeFileSync(join(FLAG_DIR, recordPendingFileName(sid, id)), "");   // 매번 쓴다 — mtime 이 TTL 의 기준이다
     } else if (event === "SubagentStop") {
-      const id = subagentIdOf(HARNESS, input);
-      if (id) { try { unlinkSync(join(FLAG_DIR, recordPendingFileName(sid, id))); } catch { /* 기록 fork 가 아니었다 */ } }
+      // 자식 id 가 여럿일 수 있다(codex v2 = 스레드 id + agent_path — 띄울 때 표시에 쓴 건 경로다, #6302). 어느 이름이든 지운다.
+      const readHead = (p) => { const fd = openSync(p, "r"); try { const b = Buffer.alloc(4096); return b.toString("utf8", 0, readSync(fd, b, 0, 4096, 0)); } finally { closeSync(fd); } };
+      for (const id of subagentIdsOf(HARNESS, input, readHead)) {
+        try { unlinkSync(join(FLAG_DIR, recordPendingFileName(sid, id))); } catch { /* 기록 fork 가 아니었다 */ }
+      }
     }
   } catch { /* fail-open — 표시를 못 남기면 게이트가 종전대로 동작할 뿐 */ }
 
@@ -323,7 +326,7 @@ try {
       const text = preCompactInstructions(ctx);
       if (text) process.stdout.write(text + "\n");
     } else if (event === "SessionStart") {
-      const text = compactResumeContext(ctx);
+      const text = compactResumeContext(ctx) || recordModeHint(ctx);   // 압축 직후 알림 · codex 기록 방식 알림(#6302 — 시작·재개·clear)
       if (text) say("SessionStart", text);
     }
   } catch { /* fail-open — 넛지를 못 내도 툴 흐름·플래그는 그대로 */ }

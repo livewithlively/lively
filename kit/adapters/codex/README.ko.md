@@ -48,7 +48,7 @@ LIVELY_HARNESS = "codex"
 | SessionStart | session-preload · sync-harness-assets · work-flag · 러너 (+ matcher `compact` work-flag — #4219 압축 직후 기록 알림) |
 | UserPromptSubmit | work-flag · 러너 |
 | PreToolUse | 러너 (**조직 거버넌스 deny 게이트**) |
-| PostToolUse | work-flag ×3(lively MCP · 편집툴+셸 · 서브에이전트 띄우기 `spawn_agent`) · 러너 — #4219 교정 넛지는 claude 전용, codex 는 기록을 메인이 바로 쓴다(#4220) |
+| PostToolUse | work-flag ×3(lively MCP · 편집툴+셸 · 서브에이전트 띄우기 `spawn_agent`·`collaborationspawn_agent`) · 러너 — #4219 교정 넛지는 fork 가 툴 결과까지 물려받는 codex 세션(0.163+ · multi_agent v2 모델)에서 claude 와 같이 낸다(#6302). 그 밖의 codex 세션은 기록을 메인이 바로 쓰고, SessionStart 의 work-flag 가 그 사실을 한 줄로 알린다 |
 | PermissionRequest | work-flag (claude 의 Notification = '확인 필요' 자리. 자동 검토(`approvals_reviewer=auto_review`) 턴은 사람에게 안 가므로 '일하는 중' 으로 보고) |
 | Stop | stop-writeback-gate · work-flag · 러너 |
 | SessionEnd | work-flag · 러너 (codex 0.149.1+ 에서 발화) |
