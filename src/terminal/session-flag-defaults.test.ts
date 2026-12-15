@@ -3,7 +3,7 @@
 //  실행: npm run build && node dist/terminal/session-flag-defaults.test.js
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { HARNESSES, livDistillRaise, livSessionFlags, sessionFlagDefaults, type Harness } from "./catalog.js";
+import { AUTOMATION_DEFAULTS, HARNESSES, livDistillCommands, livDistillRaise, livSessionFlags, sessionFlagDefaults, type Harness } from "./catalog.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
@@ -82,8 +82,8 @@ t("E2 ★claude 증류 등급 = 새 세션 화면 기본 opus · high", () => {
   assert.deepEqual(livSessionFlags("claude", "distill"), sessionFlagDefaults("claude"));
   assert.deepEqual(livSessionFlags("claude", "distill"), { "--model": "opus", "--effort": "high" });
 });
-t("E3 나누지 않은 하네스는 두 등급이 같다 — 떠 있는 채로 못 올리는 codex 의 2턴이 낮은 등급으로 돌지 않게", () => {
-  for (const k of ["codex", "antigravity", "grok", "opencode", "cursor", "shell", "nope"]) {
+t("E3 나누지 않은 하네스는 두 등급이 같다 — 떠 있는 채로 못 올리는 하네스의 2턴이 낮은 등급으로 돌지 않게", () => {
+  for (const k of ["antigravity", "grok", "opencode", "cursor", "shell", "nope"]) {
     assert.deepEqual(livSessionFlags(k, "chat"), livSessionFlags(k, "distill"), k);
   }
 });
@@ -120,7 +120,36 @@ t("E9 강도만 낮으면 강도만 올린다 · 순서는 모델 → 강도", (
 t("E10 떠 있는 채로 못 바꾸는 하네스(runtimeCmd 없음 — antigravity · opencode)는 올리지 않는다", () => {
   assert.deepEqual(livDistillRaise("antigravity", {}), []);
   assert.deepEqual(livDistillRaise("opencode", {}), []);
-  //  codex 는 명령이 있지만 판에 따라 다시 열어야 해서(#5332) 스윕이 건너뛴다(second-turn-sweep raiseLivForDistill — liv-session.test 가 잰다).
+  //  codex 는 명령이 있다 — 다만 판이 그 명령을 알 때만(≥0.166.0) 스윕이 친다(second-turn-sweep raiseLivForDistill — liv-session.test 가 잰다).
+});
+// ── E12~ codex 도 두 등급(#6302) — codex 는 0.166 부터 떠 있는 채로 `/model <모델> --reasoning=<강도>` 한 줄로 바뀐다(catalog runtimeCmd ·
+//  판 문은 codex-runtime-switch). 대화 등급은 claude 와 같은 자리 — «무인 자동화 수준»(AUTOMATION_DEFAULTS)이다.
+t("E12 ★codex 대화 등급 = 무인 자동화 수준(gpt-5.6-sol · medium) · 증류 등급 = 새 세션 화면 기본(gpt-6-sol · medium)", () => {
+  assert.deepEqual(livSessionFlags("codex", "chat"), { "--model": "gpt-5.6-sol", "--effort": "medium" });
+  assert.deepEqual(livSessionFlags("codex", "chat"), { "--model": AUTOMATION_DEFAULTS.codex!.model, "--effort": AUTOMATION_DEFAULTS.codex!.effort },
+    "대화 등급이 무인 자동화 기본과 갈렸다 — 한쪽만 바꿨다");
+  assert.deepEqual(livSessionFlags("codex", "distill"), sessionFlagDefaults("codex"));
+  assert.notDeepEqual(livSessionFlags("codex", "chat"), livSessionFlags("codex", "distill"), "나누지 않으면 올릴 것도 없다");
+});
+t("E13 codex 대화 등급 세션 → 2턴 직전 모델 축만 다르다(강도는 이미 medium)", () => {
+  assert.deepEqual(livDistillRaise("codex", { "--model": "gpt-5.6-sol", "--effort": "medium", "@auto_mode": "1" }), [{ axis: "model", value: "gpt-6-sol" }]);
+});
+t("E14 ★codex 는 모델을 올릴 때 강도를 함께 적은 한 줄만 친다 — `/model <모델>` 만 치면 강도가 그 모델 기본으로 되돌아간다(실측 0.166.0)", () => {
+  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-5.6-sol", "--effort": "medium", "@auto_mode": "1" }),
+    { cmds: ["/model gpt-6-sol --reasoning=medium"], set: { "--model": "gpt-6-sol", "--effort": "medium" } });
+  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-luna", "--effort": "low" }),
+    { cmds: ["/model gpt-6-sol --reasoning=medium"], set: { "--model": "gpt-6-sol", "--effort": "medium" } });
+});
+t("E15 codex 강도만 낮으면 강도만 바꾸는 한 줄(모델은 그대로) · 이미 증류 등급이거나 장부가 없으면 아무것도 안 친다", () => {
+  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-sol", "--effort": "low" }), { cmds: ["/model --reasoning=medium"], set: { "--effort": "medium" } });
+  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-sol", "--effort": "medium" }), { cmds: [], set: {} });
+  assert.deepEqual(livDistillCommands("codex", null), { cmds: [], set: {} });
+});
+t("E16 claude 는 종전 그대로 축마다 한 줄(두 축을 한 줄로 바꾸는 명령이 없다)", () => {
+  assert.deepEqual(livDistillCommands("claude", { "--model": "sonnet", "--effort": "high" }), { cmds: ["/model opus"], set: { "--model": "opus" } });
+  assert.deepEqual(livDistillCommands("claude", { "--model": "haiku", "--effort": "low" }),
+    { cmds: ["/model opus", "/effort high"], set: { "--model": "opus", "--effort": "high" } });
+  assert.deepEqual(livDistillCommands("antigravity", {}), { cmds: [], set: {} });
 });
 t("E11 실제 카탈로그 전부 — 대화 등급 값도 세션 생성 검증(choices · 모델별 강도)을 통과한다", () => {
   for (const h of HARNESSES) {
