@@ -141,5 +141,34 @@ const TP = logP().title;
   const s = out[0];
   ok(out.length === 1 && s.logTitle === TP && s.createdAt === ms(8, 9, 47), "D16 꺼진 옛 박스와 합쳐져도 → 제목 = P 의 것 · 만든 때 = P 의 시작", { n: out.length, logTitle: s && s.logTitle, createdAt: s && s.createdAt }); }
 
+// ── «이어 온 대화» 표식(Sess.continuedFrom) — 콘솔의 «처음 시킨 것» 이 발자취의 첫 말 대신 옛 대화의 제목을 쓰게 하는 값 ──
+//  실측(2026-12-15 매니지드 4a7f151e): 박스 줄 제목은 P 의 것이 됐지만 콘솔은 «안녕». 발자취가 X(18MB) 하나뿐이고 잘리지 않아(from=0)
+//  콘솔이 제목을 안 봤다 — P(77.7MB)는 사슬 이어 붙이기에서 통째로 빠졌다.
+//   E1 박스(X) + P(→X) + X → P   · E2 이어짐 없음 → 없음   · E3 기록만 → P   · E4 꺼진 B0(P) + B(X) → P
+//   E5 같은 대화를 두 박스가 쥠(#762) → 없음   · E6 P 의 제목이 비었다 → 없음(제목도 X 의 것 그대로)
+//   E7 (경계) P 의 시작 시각을 모른다 → 없음   · E8 사슬 P→X→Y · 행 순서 두 가지 → P(가장 오래된)
+{ const s = mergeSessions([liveBox()], [logX(), logP()])[0];
+  ok(s.continuedFrom === P && s.logTitle === TP, "E1 ★박스(X) + 옛 기록 P(→X) → 줄의 «이어 온 대화» = P", { continuedFrom: s.continuedFrom, logTitle: s.logTitle }); }
+{ const s = mergeSessions([liveBox()], [logX()])[0];
+  ok(s.continuedFrom === undefined && s.logTitle === "안녕", "E2 이어짐 없음 → «이어 온 대화» 없음(제목은 지금 대화의 것)", { continuedFrom: s.continuedFrom, logTitle: s.logTitle }); }
+{ const s = mergeSessions([], [logX(), logP()])[0];
+  ok(s.id === X && s.continuedFrom === P, "E3 기록만 남은 줄 P(→X) + X → «이어 온 대화» = P", { id: s.id, continuedFrom: s.continuedFrom }); }
+{ const out = mergeSessions([deadBox(), liveBox()], [logX(), logP()]);
+  const s = out[0];
+  ok(out.length === 1 && s.continuedFrom === P, "E4 꺼진 B0(P) + 살아 있는 B(X) 가 한 줄로 → «이어 온 대화» = P", { n: out.length, continuedFrom: s && s.continuedFrom }); }
+{ const b0 = deadBox(), b = liveBox({ claudeSessionId: P });
+  const out = mergeSessions([b0, b], [logP({ continued_in: null })]), out2 = mergeSessions([b, b0], [logP({ continued_in: null })]);
+  ok(out.length === 1 && out2.length === 1 && out[0].continuedFrom === undefined && out2[0].continuedFrom === undefined,
+    "E5 같은 대화 P 를 두 박스가 쥠(#762 · 이어짐 없음) → «이어 온 대화» 없음", { a: out.map((s) => s.continuedFrom), b: out2.map((s) => s.continuedFrom) }); }
+{ const s = mergeSessions([liveBox()], [logX(), logP({ title: "" })])[0];
+  ok(s.continuedFrom === undefined && s.logTitle === "안녕", "E6 옛 대화 P 의 제목이 비었다 → «이어 온 대화» 없음 · 제목은 X 의 것 그대로", { continuedFrom: s.continuedFrom, logTitle: s.logTitle }); }
+{ const s = mergeSessions([liveBox()], [logX(), logP({ first_seen: null })])[0];
+  ok(s.continuedFrom === undefined, "E7 (경계) P 의 시작 시각을 모른다 → «이어 온 대화» 없음", { continuedFrom: s.continuedFrom, logTitle: s.logTitle }); }
+{ const logY = logX({ session_id: Y, name: "옮긴 뒤", title: "옮긴 뒤", first_seen: iso(15, 3, 0), last_seen: iso(15, 4, 0) });
+  const rows = [logY, logX({ continued_in: Y }), logP()];
+  const a = mergeSessions([liveBox({ claudeSessionId: Y })], rows)[0], b = mergeSessions([liveBox({ claudeSessionId: Y })], [...rows].reverse())[0];
+  ok(a.continuedFrom === P && b.continuedFrom === P && a.logTitle === TP && b.logTitle === TP,
+    "E8 사슬 P→X→Y · 박스(Y) · 행 순서 무관 → «이어 온 대화» = P(가장 오래된) · 제목 = P 의 것", { a: [a.continuedFrom, a.logTitle], b: [b.continuedFrom, b.logTitle] }); }
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -400,6 +400,7 @@ function rekeyedInTab(tab: ShellTab, oldId: string, sid: string, row: unknown): 
   const next: Sess | null = made
     ? { ...made, owned: made.owned || !!old?.owned, projectId: made.projectId ?? old?.projectId ?? null,
         logId: made.logId ?? old?.logId ?? null, logNode: made.logNode ?? old?.logNode ?? null, logTitle: made.logTitle ?? old?.logTitle,
+        continuedFrom: made.continuedFrom ?? old?.continuedFrom,   // #6254 — 제목이 옛 대화의 것이라는 표식도 제목과 함께 넘긴다(콘솔 «처음 시킨 것»)
         createdAt: old?.createdAt || made.createdAt, altIds: alts }
     : old ? { ...old, id: sid, alive: true, raw: { ...(old.raw || {}), id: sid, restorable: false, endNote: null }, altIds: alts } : null;
   const before = data.sessions;
