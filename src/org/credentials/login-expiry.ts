@@ -12,12 +12,8 @@ const READ_CONCURRENCY = 4;
 const NOTICE_KEY_PREFIX = "ai-login-ends:claude:";
 export type ExpiryStage = 1 | 2 | 3;
 
-interface StopEpisode {
-  units: Record<string, number>;
-  /** 발송한 종료 알림에 아직 기한을 연결하지 않았다. */
-  pendingDate: boolean;
-}
-const RECOVERED: StopEpisode = { units: {}, pendingDate: false };
+type StopEpisode = Record<string, number>;
+const RECOVERED: StopEpisode = {};
 
 export function stageOf(login: ClaudeLoginExpiry | null, work: ClaudeCollectDependence, now: number): ExpiryStage | null {
   if (!login) return null;
@@ -72,20 +68,13 @@ const liveDeps: LoginExpiryDeps = {
   send: async (notice, commit) => (await import("../../apps/notify.js")).notifyMember(notice, commit),
 };
 
-/** 홈을 보기 전에 작업 중단의 변화를 남긴다. 홈 조회가 실패해도 옛 알림을 새 기한에 연결하면 안 된다. */
-async function claimLook(memberId: string, at: Date, stoppedUnits: Record<string, number> = {}): Promise<boolean> {
+/** 여러 게이트웨이가 돌더라도 한 쪽만 홈을 본다. 읽다가 멈춘 판은 다음 정비에서 잇는다. */
+async function claimLook(memberId: string, at: Date): Promise<boolean> {
   const r = await itemsPool.query(
     `INSERT INTO member_ai_login_notice AS n (member_id, provider, looked_at) VALUES($1, 'claude', $2)
-     ON CONFLICT (tenant_id, member_id, provider) DO UPDATE SET
-       looked_at = EXCLUDED.looked_at,
-       stop_episode = CASE
-         WHEN n.stop_episode->>'pendingDate' = 'true' AND EXISTS (
-           SELECT 1 FROM jsonb_each($4::jsonb) AS observed(unit_id, since)
-             WHERE n.stop_episode->'units'->observed.unit_id IS DISTINCT FROM observed.since
-         ) THEN jsonb_set(n.stop_episode, '{pendingDate}', 'false'::jsonb)
-         ELSE n.stop_episode END
+     ON CONFLICT (tenant_id, member_id, provider) DO UPDATE SET looked_at = EXCLUDED.looked_at
        WHERE n.looked_at <= $3
-     RETURNING 1`, [memberId, at, new Date(at.getTime() - LOOK_AGAIN_MS), stoppedUnits]);
+     RETURNING 1`, [memberId, at, new Date(at.getTime() - LOOK_AGAIN_MS)]);
   return r.rowCount === 1;
 }
 
@@ -103,22 +92,14 @@ async function recordStage(db: Db, memberId: string, at: Date, notice: {
   const history = row.sent_stages;
   const { stage, expiryKey } = notice;
   const advance = expiryKey !== null && (history[expiryKey] ?? 0) < stage;
-  let alreadySent = expiryKey !== null && !advance;
-  let episode: StopEpisode | null = null;
-  if (stage === 3) {
-    const units = notice.stoppedUnits ?? {};
-    const prior = row.stop_episode;
-    const continuing = prior !== null && Object.entries(units).some(([id, since]) => prior.units[id] === since);
-    const pendingDate = continuing && prior.pendingDate;
-    if (expiryKey === null) {
-      alreadySent = continuing;
-      episode = { units, pendingDate: !alreadySent || pendingDate };
-    } else {
-      // 같은 사건의 날짜 없는 발송만 이 기한에 연결한다. 이미 아는 두 기한은 독립이다.
-      alreadySent ||= pendingDate;
-      episode = { units, pendingDate: false };
-    }
-  }
+  const observed = stage === 3 ? Object.entries(notice.stoppedUnits ?? {}) : null;
+  const prior = row.stop_episode;
+  const continuing = observed?.filter(([id, since]) => prior?.[id] === since) ?? [];
+  // 기한 없는 이전 로그인과 날짜가 확인된 로그인이 같은 것인지 알 수 없다. 확인한 날짜는 그 날짜의 발송 기록으로만 판단한다.
+  const alreadySent = expiryKey !== null ? !advance : continuing.length > 0;
+  // 알림을 보내는 경우에만 새 중단을 기록한다. 중복 조회는 이미 알렸고 계속 멈춘 단위만 남긴다.
+  const episode = observed && !alreadySent ? Object.fromEntries(observed)
+    : continuing.length ? Object.fromEntries(continuing) : null;
   if (advance) history[expiryKey] = stage;
   if (advance || episode) {
     await db.query(
@@ -144,7 +125,7 @@ export async function sweepLoginExpiry(inject: Partial<LoginExpiryDeps> = {}) {
       const member = await getMember(id);
       if (member?.state !== "active" || member.kind !== "human") return;
       const at = new Date(d.now());
-      if (!(await claimLook(id, at, work.stoppedUnits))) return;
+      if (!(await claimLook(id, at))) return;
       out.looked++;
       const login = await d.read(id);
       const now = d.now();
