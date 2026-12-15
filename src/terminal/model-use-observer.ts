@@ -111,8 +111,11 @@ export async function sendWithModelMemory<T extends { failed: string | null }>(
           const actualModel = observed.model || known.model;
           // 모델을 요청한 경우는 검증된 요청 별칭, 강도만 요청한 경우는 실제 관측한 모델을 보존한다.
           const model = wanted.model || (session.harness === "claude" ? /^(?:claude-)?(opus|sonnet|haiku|fable)(?:[- .]|$)/i.exec(actualModel || "")?.[1]?.toLowerCase() : actualModel) || flags["--model"] || "";
+          // Claude의 모델 전환은 기존 강도를 유지한다. Codex는 모델이 바뀌며 강도가 초기화될 수 있어
+          // 그 경우에는 새 적용 이벤트의 강도 또는 호출자가 모델 지원 여부를 검사한 flags만 쓴다.
+          const effort = observed.effort ?? (session.harness === "claude" ? known.effort : undefined) ?? flags["--effort"] ?? "";
           if (watching.get(session.id) !== token) return;
-          await d.save(actor, { ...session, usedAt: observed.at, flags: { ...flags, "--model": model, ...(observed.effort ? { "--effort": observed.effort } : {}) } });
+          await d.save(actor, { ...session, usedAt: observed.at, flags: { ...flags, "--model": model, "--effort": effort } });
           return;
         }
         await d.pause(Math.min(1000 + i * 500, 10_000));

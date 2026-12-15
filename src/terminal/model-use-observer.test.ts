@@ -87,3 +87,14 @@ test("옛 관측이 read를 기다리는 사이 새 요청이 성공하면 옛 �
   await Promise.all(jobs);
   assert.deepEqual(saved, ['gpt-6.2-sol']);
 });
+test("Claude 모델만 바꿀 때도 baseline에서 관측한 실제 강도를 유지한다", async () => {
+  const stdout = (content: string) => JSON.stringify({ type: 'user', timestamp: new Date(now).toISOString(), message: { content: '<local-command-stdout>' + content + '</local-command-stdout>' } });
+  const jobs: Promise<void>[] = [], saved: unknown[] = [];
+  let reads = 0;
+  await sendWithModelMemory('alice', { ...st, harness: 'claude', flags: { '--model': 'opus', '--effort': 'high' } }, '', { model: 'sonnet' }, { '--model': 'sonnet', '--effort': 'high' }, async () => ({ failed: null }), {
+    now: () => now, polls: 2, read: async () => ({ cursor: { key: 'c', offset: ++reads }, lines: reads === 1 ? stdout('Set model to Opus 5.5') + '\n' + stdout('Set effort level to low') : stdout('Set model to Sonnet 5.5') }),
+    save: async (_a, s) => { saved.push(s.flags); }, pause: async () => {}, defer: (p) => jobs.push(p),
+  });
+  await Promise.all(jobs);
+  assert.deepEqual(saved, [{ '--model': 'sonnet', '--effort': 'low' }]);
+});
