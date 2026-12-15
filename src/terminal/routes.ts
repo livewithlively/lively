@@ -233,7 +233,8 @@ async function settleInterruptedRestore(oldId: string, st: SessionState, newId: 
 
 /**
  * #5713 — 새 id 로 복원이 확정됐다: 옛 세션에서 AI 가 걸어 둔 **열린 요청**(값 입력 · 고르기 …)을 새 id 로 넘긴다. 안 넘기면 되살린 세션의
- *  사이드바 «요청» 탭에서 그 요청이 사라진다(요청은 세션 id 로 고른다 — 주소 #/ask/<id> 로는 여전히 열린다). 이정표(markSessionSuperseded)를
+ *  사이드바 «요청» 탭에서 그 요청이 사라진다(요청은 세션 id 로 고른다 — 주소 #/ask/<id> 로는 여전히 열린다). 붙인 에이전트(#5827) · 곁칸 기억(#6256)도
+ *  여기서 함께 넘긴다. 이정표(markSessionSuperseded)를
  *  적는 세 자리에서 같이 부른다. 비치명.
  *  ⚠ 세션 상태 모듈(sessions/session-state.ts)에서 부르지 않는다 — 그 모듈은 노드 에이전트 번들에 실리고, 노드엔 DB 가 없다(번들 경계 가드).
  */
@@ -244,6 +245,16 @@ async function carryAsksToRestored(oldId: string, newId: string): Promise<void> 
   //   안 넘기면 «X 로 일한다» 를 든 대화를 잇는데 기록 · 지식은 사람으로 적힌다(격리 리뷰 4단계 R2 N2). 비치명.
   await import("../v6/record/session-agent.js").then((m) => m.carrySessionAgents(oldId, newId))
     .catch((e) => logger.warn({ err: e, id: oldId, newId }, "restore: 붙인 에이전트 승계 실패(비치명 — 그 세션은 사람으로 적힌다)"));
+  //  #6256 후속(상민님 2026-12-15) — 곁칸 기억(웹 주소 · 뷰어 파일 · 열어 둔 뷰어 탭 · 켜 둔 탭)도 새 id 로 옮기고, 옮긴 사람들의 열린 화면에
+  //   «바뀌었다» 를 민다(pane-state-store carryPaneStateToSession). 응답 **전에** 해서 화면이 이어진 세션을 열 때쯤 이미 받아 두게 한다 —
+  //   안 하면 탭 목록(프로젝트마다)은 남고 주소(세션마다)는 옛 id 에 묶여, 이어진 세션의 웹 탭이 빈 페이지로 선다. 비치명.
+  await import("../v6/pane-state-store.js").then(async (m) => {
+    const out = await m.carryPaneStateToSession(oldId, newId);
+    if (!out.copied) return;
+    const rev = Date.now();
+    for (const member of out.members) publishNotify({ ws: hereSlug(), member }, { type: "pane", origin: "restore", rev, key: `pn:restore:${newId}:${rev}:${member}`, ts: rev });
+    logger.info({ id: oldId, newId, copied: out.copied, members: out.members.length }, "restore: 곁칸 기억을 새 id 로(#6256)");
+  }).catch((e) => logger.warn({ err: e, id: oldId, newId }, "restore: 곁칸 기억 승계 실패(비치명 — 이어진 세션의 웹 탭이 빈 페이지로 선다)"));
 }
 
 // (#3626) themeOf · prepareRemoteAppSession · relayNodeOp 는 세션 생성 관문(session-launch.ts)으로 옮겼다 —

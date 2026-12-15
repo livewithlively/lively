@@ -19,6 +19,8 @@
 //   S6 ★받은 것을 되받아 보내지 않는다 — S3 · S4 · S5 동안(사람 조작은 누르기 한 번) 서버로 간 저장이 없다
 //   S7 제 사건(같은 창 표식)은 다시 묻지 않는다
 //   S8 ★같은 브라우저의 다른 창이 고쳐 보낸 값(storage 사건)은 이 창의 기준판도 그 값 — 뒤에 다른 기기가 더 새 값을 보내면 받고, 옛 값을 다시 올리지 않는다
+//   S9 ★보고 있던 세션이 새 id 가 되면(rekeySession) 웹 주소도 새 id 로 곧바로 — 켜 둔 웹 탭이 그 주소 그대로(#6256 후속)
+//   S10 ★적힌 적 없는 세션의 빈 뷰어 목록은 적지 않는다 — 새 id 로 이어질 때 서버가 복사해 둔 목록을 받기 전에 덮지 않게
 //   E1 페이지 오류 없음
 //  fail-first(2026-12-15, 제품 코드 돌연변이 다섯 — 전부 빨강 확인 후 되돌림):
 //   셸이 받은 배치를 안 읽음(adoptSynced 의 `lay = next` 제거) → S1 · S3 · S4 / 내용을 늘 바로 얹음(announce 에 늘 true) → S3
@@ -35,7 +37,7 @@ const CSS = ["01-base.css", "03-components.css", "40-v2.css", "42-v2-dock.css", 
   .map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 const bundle = buildSync({
   stdin: {
-    contents: "export { mountPanes } from './web/v2/panes.ts'; export { startPaneSync } from './web/v2/pane-sync.ts'; export { startLiveSync } from './web/v2/live-sync.ts';",
+    contents: "export { mountPanes } from './web/v2/panes.ts'; export { startPaneSync } from './web/v2/pane-sync.ts'; export { startLiveSync } from './web/v2/live-sync.ts'; export { noteViewerTabs } from './web/v2/panes-kit.ts';",
     resolveDir: ROOT, loader: "ts",
   },
   bundle: true, format: "iife", globalName: "PN", write: false, platform: "browser", target: "es2020", logLevel: "silent",
@@ -173,6 +175,38 @@ async function PAGE_MAIN() {
     pushSse({ type: "pane", origin: "other-device", rev: 3, key: "pn:3", ts: Date.now() });
     await sleep(1500);
     R.s8 = { stored: JSON.parse(localStorage.getItem("pn_web_url") || "{}")[key5] || null, server: SERVER.web[key5], postsAfter: posts.length - p8, extra: clone(posts.slice(p8)) };
+
+    // S9 — 보고 있던 세션이 같은 화면에서 새 id 가 됐다(되살리기가 새 박스를 만들었다 — #6165 rekeySession). 웹 주소도 새 id 로 곧바로.
+    const NEWID = "box-new-9";
+    //  앞 장면에 기대지 않는다 — 이 세션의 두 웹 탭 주소를 이 기기 · 서버 둘 다 A1 · B2 로 깔고 시작한다.
+    const w0 = JSON.parse(localStorage.getItem("pn_web_url") || "{}");
+    R.s9pre = { sid: w0[SID] ?? null, sid2: w0[SID + "#2"] ?? null };
+    const KEEP = "https://keep.example/", OTHER = "https://other.example/", COLL = "https://collide.example/";
+    localStorage.setItem("pn_web_url", JSON.stringify({ ...w0, [SID]: A1, [SID + "#2"]: B2, [SID + "#3"]: OTHER, [NEWID + "#3"]: KEEP, [SID + "x"]: COLL }));
+    Object.assign(SERVER.web, { [SID]: A1, [SID + "#2"]: B2, [SID + "#3"]: OTHER, [NEWID + "#3"]: KEEP, [SID + "x"]: COLL });
+    await sleep(4600);                                   // 훑기(4초)가 깐 값을 기준판까지 맞춘다
+    const p9 = posts.length;
+    const rk = handle.rekeySession(SID, NEWID);
+    await sleep(1500);
+    const w9 = JSON.parse(localStorage.getItem("pn_web_url") || "{}");
+    const on9 = onTab();
+    R.s9 = { rk, w: w9[NEWID] || null, w2: w9[NEWID + "#2"] || null, old: w9[SID] || null, src: shownSrc(), on: on9, kept: w9[NEWID + "#3"] || null, coll: w9[NEWID + "x"] ?? null,
+      want: on9 === "web#2" ? B2 : on9 === "web" ? A1 : null,
+      pushed: posts.slice(p9).some((b) => b.set && b.set.web && b.set.web[NEWID] === A1 && b.set.web[NEWID + "#2"] === B2) };
+
+    // S10 — 적힌 적 없는 세션(막 새 id 로 이어진 세션)의 빈 뷰어 목록은 적지 않는다 — 서버가 복사해 둔 목록을 받기 전에 덮지 않게
+    const tabs10 = () => JSON.parse(localStorage.getItem("pn_ed_tabs") || "{}");
+    const paths10 = JSON.parse(localStorage.getItem("pn_ed_path") || "{}");
+    localStorage.setItem("pn_ed_path", JSON.stringify({ ...paths10, "s-legacy#2": "docs/old.md" }));
+    PN.noteViewerTabs("s-fresh", []);
+    const a10 = "s-fresh" in tabs10();
+    PN.noteViewerTabs("s-legacy", []);
+    const b10 = JSON.stringify(tabs10()["s-legacy"] ?? null);
+    PN.noteViewerTabs("s-fresh", ["editor#2"]);
+    const c10 = JSON.stringify(tabs10()["s-fresh"] ?? null);
+    PN.noteViewerTabs("s-fresh", []);
+    const d10 = JSON.stringify(tabs10()["s-fresh"] ?? null);
+    R.s10 = { freshEmpty: a10, legacy: b10, fresh: c10, freshCleared: d10 };
   } catch (e) { R.err = String(e && e.stack || e); }
   try { handle.destroy(); } catch (_) { /* noop */ }
   R.pageErrors = pageErrors;
@@ -226,6 +260,12 @@ check(s7.hadOrigin && s7.g1 === s7.g0, "S7 제 사건(같은 창 표식)은 다�
 const s8 = R.s8 || {};
 check(s8.stored === "https://x.example/2" && s8.server === "https://x.example/2" && s8.postsAfter === 0,
   "★S8 같은 브라우저의 다른 창이 보낸 값은 이 창이 «못 보낸 고침» 으로 착각하지 않는다 — 다른 기기의 더 새 값(X2)을 받고, 옛 값(X1)을 다시 올려 덮지 않는다", s8);
+const s9 = R.s9 || {};
+check(s9.rk === true && s9.w === A1 && s9.w2 === B2 && s9.old === A1 && !!s9.want && s9.src === s9.want && s9.pushed === true && s9.kept === "https://keep.example/" && s9.coll === null,
+  "★S9 보고 있던 세션이 새 id 가 되면 웹 주소도 새 id 로 곧바로 — 켜 둔 웹 탭이 그 주소를 그대로 보여 준다 · 옛 항목은 남는다 · 서버에도 올린다 · 새 id 에 이미 있는 주소는 덮지 않고 이름 앞만 같은 다른 세션은 안 옮긴다", { ...s9, pre: R.s9pre });
+const s10 = R.s10 || {};
+check(s10.freshEmpty === false && s10.legacy === "[]" && s10.fresh === JSON.stringify(["editor#2"]) && s10.freshCleared === "[]",
+  "★S10 적힌 적 없는 세션의 빈 뷰어 목록은 적지 않는다(서버 복사본을 덮지 않게) — 기억한 파일이 있는 세션 · 한 번 적힌 세션은 빈 목록도 적는다", s10);
 check(Array.isArray(R.pageErrors) && R.pageErrors.length === 0, "E1 페이지 오류 없음", R.pageErrors);
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\n${pass}건 통과`);

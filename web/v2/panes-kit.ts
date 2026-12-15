@@ -277,11 +277,20 @@ export function viewerTabsOf(mem: string): TabKey[] | null {
   if (EMBEDDED) return viewerListOf(embeddedViewerLists, mem);
   try { return viewerListOf(JSON.parse(localStorage.getItem(ED_TABS_KEY) || 'null'), mem); } catch (_) { return null; }
 }
+/** 이 세션이 펴 둔 뷰어 파일이 하나라도 적혀 있나(열쇠 `<세션>` · `<세션>#n` — slotStoreKey). */
+function hasViewerPaths(mem: string): boolean {
+  try { const m = JSON.parse(localStorage.getItem(ED_PATH_KEY) || '{}') || {}; return Object.keys(m).some((k) => (k === mem || k.startsWith(mem + '#')) && !!m[k]); }
+  catch (_) { return false; }
+}
 export function noteViewerTabs(mem: string, keys: readonly TabKey[]): void {
   if (EMBEDDED) { embeddedViewerLists = noteViewerList(embeddedViewerLists, mem, keys); return; }
   try {
     let st: any = null;
     try { st = JSON.parse(localStorage.getItem(ED_TABS_KEY) || 'null'); } catch (_) { st = null; }   // 망가진 값은 새로 시작한다
+    //  #6256 후속 — 적힌 목록도, 이 세션이 기억한 뷰어 파일도 없는 세션(막 새 id 로 이어진 세션 · 막 만든 세션)의 «빈 목록» 은 적지 않는다.
+    //   새 id 로 이어질 때 서버가 옛 id 의 목록을 복사해 두는데(pane-state-store carryPaneStateToSession), 받기 전에 빈 목록을 올리면 그
+    //   복사본을 덮는다(이 창이 고친 값이 이긴다 — pane-sync 맞추기). 기억한 파일이 있는 세션은 종전대로 빈 목록도 적는다(닫은 뷰어가 되살아나지 않게).
+    if (!keys.length && viewerListOf(st, mem) === null && !hasViewerPaths(mem)) return;
     const next = JSON.stringify(noteViewerList(st, mem, keys));
     //  같은 목록을 다시 적는 일이 잦다(saveLayout 마다) — 글자가 같으면 쓰지도 알리지도 않는다.
     if (next !== localStorage.getItem(ED_TABS_KEY)) { localStorage.setItem(ED_TABS_KEY, next); paneSyncTouch(); }

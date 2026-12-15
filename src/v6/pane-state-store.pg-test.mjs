@@ -16,6 +16,9 @@
 //   E8 조회 순서 — 저장소 안에서 오래 안 쓴 것부터(화면의 상한이 앞부터 접는다)
 //   E9 읽을 때도 거른다 — 손으로 넣은 규격 밖 행은 조회에 안 실린다
 //   E10 아무것도 안 바뀐 저장은 set·deleted 가 0 이다(capability 가 «바뀌었다» 를 밀지 않는 근거)
+//   ★E11 새 id 로 이어진 세션 — 옛 id 의 웹 주소 · 뷰어 파일 · 뷰어 탭 목록이 새 id 로(꼬리 #n 그대로) · 옛 항목은 남는다
+//   ★E12 이름 앞이 같은 다른 세션은 안 옮긴다 · 세션 밖 저장소(지식 문서 · 배치)는 그대로   E13 새 id 에 이미 적힌 항목은 덮지 않는다
+//   ★E14 그 세션을 본 모든 사람의 것 — 사람마다 제 값   E15 같은 id · 규격 밖 id · 빈 id · 옮길 것 없음 → 아무것도 안 쓴다
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const store = await import(`${DIST}/v6/pane-state-store.js`);
@@ -121,6 +124,44 @@ try {
   {
     const r = await store.patchPaneState(A, { set: { web: { bad: "data:text/html,x" } }, del: { web: ["never-was"] } });
     chk("E10 아무것도 안 바뀐 저장 — set 0 · deleted 0(«바뀌었다» 를 밀지 않는다)", r.set === 0 && r.deleted === 0, JSON.stringify(r));
+  }
+
+  //  ── 새 id 로 이어진 세션(#6256 후속, 상민님 2026-12-15 «회수된 세션이 새 id로 이어질 때 곁칸 기억(웹 주소 등)을 함께 옮기는 수정도 해») ──
+  {
+    await cleanup();
+    const OLD = "box-x-1", NEW = "box-x-9";
+    await store.patchPaneState(A, { set: {
+      web: { [OLD]: "https://a.example/", [`${OLD}#2`]: "https://b.example/", "box-x-12": "https://not-mine.example/", "box-x-1x": "https://nope.example/" },
+      viewer: { [`${OLD}#3`]: "docs/a.md" }, viewers: { [OLD]: ["editor#3"] }, act: { [OLD]: { side: "web#2" } },
+      kdoc: { "7:kdoc#2": { n: "some-doc" } }, layout: { "p:7": LAY },
+    } });
+    await store.patchPaneState(B, { set: { web: { [OLD]: "https://b-own.example/" } } });
+    await store.patchPaneState(A, { set: { act: { [NEW]: { side: "console" } } } });   // 이어진 세션에서 이미 고친 것
+    await itemsPool.query(`INSERT INTO member_pane_state(member_id, store, k, v) VALUES ($1, 'layout', $2, '{}'::jsonb)`, [A, OLD]);   // 세션 밖 저장소에 손으로 넣은 세션 열쇠
+    const r = await store.carryPaneStateToSession(OLD, NEW);
+    const ga = (await store.getPaneState(A)).entries, gb = (await store.getPaneState(B)).entries;
+    chk("★E11 옛 id 의 웹 주소 · 뷰어 파일 · 뷰어 탭 목록이 새 id 로(열쇠 꼬리 #n 그대로) · 옛 항목은 남는다",
+      ga.web[NEW] === "https://a.example/" && ga.web[`${NEW}#2`] === "https://b.example/" && ga.viewer[`${NEW}#3`] === "docs/a.md"
+        && same(ga.viewers[NEW], ["editor#3"]) && ga.web[OLD] === "https://a.example/" && same(ga.viewers[OLD], ["editor#3"]),
+      JSON.stringify(ga));
+    chk("★E12 이름이 앞이 같은 다른 세션(box-x-12 · box-x-1x)은 안 옮긴다 · 세션 밖 저장소(지식 문서 · 배치)도 그대로",
+      !("box-x-92" in ga.web) && !("box-x-9x" in ga.web) && same(Object.keys(ga.kdoc), ["7:kdoc#2"]) && same(Object.keys(ga.layout), ["p:7"])
+        && (await itemsPool.query(`SELECT 1 FROM member_pane_state WHERE member_id = $1 AND store = 'layout' AND k = $2`, [A, NEW])).rowCount === 0,
+      JSON.stringify({ web: Object.keys(ga.web), kdoc: ga.kdoc, layout: Object.keys(ga.layout) }));
+    chk("E13 새 id 에 이미 적힌 항목은 덮지 않는다(이어진 세션에서 고친 켜 둔 탭)", same(ga.act[NEW], { side: "console" }), JSON.stringify(ga.act));
+    chk("★E14 그 세션을 본 모든 사람의 것 — 사람마다 제 값으로 · 옮긴 사람 둘 · 줄 수",
+      gb.web[NEW] === "https://b-own.example/" && same([...r.members].sort(), [A, B].sort()) && r.copied === 5,
+      JSON.stringify({ r, gb }));
+  }
+
+  {
+    const before = (await rows(A)).length;
+    const r1 = await store.carryPaneStateToSession("box-x-1", "box-x-1");
+    const r2 = await store.carryPaneStateToSession("box-x-1", "bad id<");
+    const r3 = await store.carryPaneStateToSession("", "box-x-7");
+    const r4 = await store.carryPaneStateToSession("box-none", "box-x-8");
+    chk("E15 같은 id · 규격 밖 id · 빈 id · 옮길 것 없음 → 아무것도 안 쓴다", r1.copied === 0 && r2.copied === 0 && r3.copied === 0 && r4.copied === 0 && r4.members.length === 0
+      && (await rows(A)).length === before, JSON.stringify({ r1, r2, r3, r4 }));
   }
 } catch (e) {
   bad("예외", e && e.stack || String(e));
