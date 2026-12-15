@@ -271,6 +271,9 @@ t("U0 사용량 — 플랜 칸: 없거나 모양이 아니면 null, 예고 중�
   assert.equal(MY.planOver(null), false);
   assert.equal(MY.kstHourText(p.resetsAt), "12월 21일(월) 0시");
   assert.equal(MY.kstHourText("x"), "");
+  //  #6267 — 요금 화면 주소는 https 만 받는다.
+  assert.equal(MY.readUsage(UBASE({ plans_url: "https://lvly.io/plans?ws=a" })).plansUrl, "https://lvly.io/plans?ws=a");
+  for (const bad of [undefined, null, "javascript:x", "/plans", 1]) assert.equal(MY.readUsage(UBASE({ plans_url: bad })).plansUrl, null);
 });
 t("U1 ★ 사용량 읽기 — available 아님 · 모양 아님 → null(탭이 «한도 없음» 을 말한다)", () => {
   for (const bad of [null, {}, { available: false }, { available: true, rows: "x" }]) assert.equal(MY.readUsage(bad), null, JSON.stringify(bad));

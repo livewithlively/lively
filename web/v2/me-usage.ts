@@ -51,6 +51,12 @@ function planMeter(m: PlanMeterView, key: string, label: string, unit: string, s
     el('div', { class: 'v2mu-s', text: sub }));
 }
 
+/** 요금 화면으로 가는 단추 — 계정 화면(lvly.io)에서 고르고 결제한다. 주소를 모르면(옛 계정 서버 · 셀프호스트) 그리지 않는다. */
+function plansLink(u: UsageView): HTMLElement | null {
+  if (!u.plansUrl) return null;
+  return el('p', { class: 'v2mu-act' }, el('a', { class: 'btn btn-primary btn-sm', href: u.plansUrl, target: '_blank', rel: 'noopener', text: u.plan && u.plan.paidUntil ? '플랜 연장 · 바꾸기' : '플랜 올리기' }));
+}
+
 /** 플랜이 있는 워크스페이스 — 계정 합계 대신 이 워크스페이스의 크레딧과 저장 공간을 그린다(#6266). */
 function renderPlan(u: UsageView, p: PlanView): HTMLElement[] {
   const embed = u.rows.find((r) => r.key === 'embed_daily_chunks');
@@ -65,9 +71,9 @@ function renderPlan(u: UsageView, p: PlanView): HTMLElement[] {
     ...(note ? [note] : []),
     ...(acct ? [el('div', { class: 'v2mu-note v2mu-note-' + acct.tone, role: 'status' }, el('b', { text: acct.title }), ' ', acct.body)] : []),
     el('section', { class: 'v2me-sec' },
-      el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: `${p.label} 플랜` }), el('span', { text: '워크스페이스 사람들이 함께 씁니다' })),
+      el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: `${p.label} 플랜` }), el('span', { text: p.paidUntil ? `${kstHourText(p.paidUntil)}까지` : '워크스페이스 사람들이 함께 씁니다' })),
       planMeter(p.compute, 'compute', '이번 주 컴퓨팅 크레딧', '', reset ? `${reset}에 다시 찹니다` : ''),
-      planMeter(p.storage, 'storage', '저장 공간', 'GB', '파일과 폴더의 합입니다')),
+      planMeter(p.storage, 'storage', '저장 공간', 'GB', '파일과 폴더의 합입니다'), plansLink(u)),
     el('section', { class: 'v2me-sec' },
       el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: '오늘 임베딩' }), el('span', { text: '오늘 0시부터' })),
       meter(embed, '임베딩')),
@@ -94,6 +100,7 @@ function render(u: UsageView): HTMLElement[] {
     : [];
   return [
     ...(note ? [el('div', { class: 'v2mu-note v2mu-note-' + note.tone, role: 'status' }, el('b', { text: note.title }), ' ', note.body)] : []),
+    ...[plansLink(u)].filter((x): x is HTMLElement => !!x),
     el('section', { class: 'v2me-sec' },
       el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: '저장 공간' }), el('span', { text: '매일 잽니다' })),
       meter(row('folder_gb'), '폴더 용량'), ...wsList, meter(row('db_gb'), 'DB 용량')),
