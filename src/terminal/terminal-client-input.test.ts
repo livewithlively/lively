@@ -318,6 +318,55 @@ t("B1b Windows 앱 드래그 관측 후 Ctrl+C → Cmd+C와 같은 안전 복사
   assert.equal(h.term._keyHandler(h.kev({ key: "c", ctrlKey: true })), false);
   assert.equal(cnt03(h), 1);
 });
+
+function codexCopy(h: Harness, copySelectionKey?: string): void {
+  h.mod.__injectRefsForTest({ termMeta: { termUi: { copyBridge: false, copySelectionKey } } });
+  h.mod.setupClipboard();
+}
+
+t("코덱스 터미널에서 선택하고 Cmd+C를 연타해도 복사 키만 한 번 보낸다", async () => {
+  const h = await makeCtx({ mac: true });
+  codexCopy(h, "ctrl-insert");
+  h.term.modes.mouseTrackingMode = "any";
+  drag(h);
+  const sentBeforeCopy = h.inputs().length;
+  const copy = h.kev({ key: "c", metaKey: true });
+  assert.equal(h.term._keyHandler(copy), false);
+  assert.equal(h.term._keyHandler(copy), false);
+  assert.deepEqual(h.inputs().slice(sentBeforeCopy), ["\x1b[2;5~"]);
+});
+
+t("윈도우 코덱스 터미널에서 선택에만 Ctrl+C를 복사로 쓴다", async () => {
+  const h = await makeCtx();
+  codexCopy(h, "ctrl-insert");
+  h.term.modes.mouseTrackingMode = "any";
+  const copy = h.kev({ key: "c", ctrlKey: true });
+  assert.equal(h.term._keyHandler(copy), true);
+  assert.deepEqual(h.inputs(), []);
+  drag(h);
+  const sentBeforeCopy = h.inputs().length;
+  assert.equal(h.term._keyHandler(copy), false);
+  assert.deepEqual(h.inputs().slice(sentBeforeCopy), ["\x1b[2;5~"]);
+});
+
+t("코덱스 인라인 터미널에서는 브라우저의 선택을 복사한다", async () => {
+  const h = await makeCtx({ mac: true });
+  codexCopy(h, "ctrl-insert");
+  h.term._sel = "선택한 터미널 내용";
+  assert.equal(h.term._keyHandler(h.kev({ key: "c", metaKey: true })), false);
+  assert.deepEqual(h.execData, ["선택한 터미널 내용"]);
+  assert.deepEqual(h.inputs(), []);
+});
+
+t("복사 키를 알려 주지 않은 구 코덱스 세션에는 중단 키를 보내지 않는다", async () => {
+  const h = await makeCtx({ mac: true });
+  codexCopy(h);
+  h.term.modes.mouseTrackingMode = "any";
+  drag(h);
+  const sentBeforeCopy = h.inputs().length;
+  assert.equal(h.term._keyHandler(h.kev({ key: "c", metaKey: true })), false);
+  assert.deepEqual(h.inputs().slice(sentBeforeCopy), []);
+});
 t("B2 관측 없음 + Cmd+C → ^C 0건(앱 종료 사고 차단)", async () => {
   const h = await makeCtx();
   h.mod.setupClipboard(); h.term.modes.mouseTrackingMode = "any";

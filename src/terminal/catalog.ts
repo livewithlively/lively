@@ -343,11 +343,9 @@ export const HARNESSES: Harness[] = [
       effort: (v) => `/model --reasoning=${v}`,
       both: (m, e) => `/model ${m} --reasoning=${e}`,
     },
-    // #5332 — codex 0.16x 는 기본이 **전체화면(alt 화면) + 마우스 보고(1003+SGR)** 다(실측 0.166.0: alternate_on=1 mouse_any_flag=1).
-    //  그러면 웹 터미널의 끌기가 앱으로 가 브라우저 선택이 안 되고, 앱이 고른 글은 Ctrl+C 로만 복사되는데 그 복사는 **세션이 도는 기계의
-    //  클립보드**로 간다(실측: pbpaste 에 들어감 — 사람 브라우저엔 안 온다). 웹이 codex 에 맞춰 둔 것(#1155 입력줄 선택·⌘C·휠)은
-    //  전부 0.153~0.157 의 인라인 화면(alt 0 · 마우스 0) 위에서 실측됐다 → 그 모양으로 띄운다. `--no-alt-screen` 이면 alt 0 · 마우스 0.
-    tuiArgv: ["--no-alt-screen"],
+    // 코덱스의 전체 화면 터미널에서 도구 호출을 접는다(#6276). --no-alt-screen 이 있으면 접기 설정이 무시된다.
+    // 끌기만으로 클립보드를 바꾸지 않는다. 복사를 누르면 코덱스 복사 키와 기존 OSC 52 경로를 쓴다.
+    tuiArgv: ["-c", "tui.collapse_turn_details=true", "-c", "tui.copy_on_select=never"],
     // #5332 — **공유 백그라운드 서버(daemon)를 쓰지 않는다.** 0.156 부터 TUI 는 시작할 때 CODEX_HOME 마다 하나인 app-server
     //  daemon 에 붙고(없으면 띄운다), 그 daemon 은 **스스로 최신판으로 올라간다**(daemon-updater — 실측 2026-11-06 매니지드:
     //  이미지 핀은 0.157.1 인데 daemon 이 0.167.0 으로 올라감). 그러면 0.157.1 TUI 가 기능 설정이 다르다며 시작 창을 띄운다:

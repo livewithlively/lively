@@ -36,10 +36,9 @@ test("#5332 Codex 는 떠 있는 세션에서 /model 한 줄로 바꾼다 — �
   assert.equal(c.runtimeDraftStash, undefined);
 });
 
-test("#5332 Codex TUI 는 alt 화면 없이 뜬다 — 이어 열기 한 줄에도 붙는다", () => {
+test("#6276 Codex 터미널은 도구 내역을 접어서 연다 — 새 세션과 이어 열기에 적용한다", () => {
   const c = HARNESSES.find((h) => h.key === "codex")!;
-  assert.deepEqual(c.tuiArgv, ["--no-alt-screen"]);
-  assert.equal(harnessResumeCommand("codex", "abc-123"), "codex resume abc-123 --no-alt-screen");
+  assert.deepEqual(c.tuiArgv, ["-c", "tui.collapse_turn_details=true", "-c", "tui.copy_on_select=never"]);
   assert.equal(HARNESSES.find((h) => h.key === "claude")!.tuiArgv, undefined);
 });
 
@@ -416,7 +415,8 @@ test("[#2439] 대화 런타임 세션의 pane 은 셸이고, 안내가 하네스
 // ── #4135 셸에서 대화를 이어 여는 한 줄 — 대화를 터미널로 넘길 때 그 pane(셸)에 우리가 친다 ──
 //  종전엔 화면이 «codex resume 01a0cf18… 으로 이어가세요» 라고 **잘린 id** 를 토스트로 말해, 사람이 칠 수가 없었다.
 test("harnessResumeCommand — 표(resumeArgv)가 명령 모양을 소유한다", () => {
-  assert.equal(harnessResumeCommand("codex", "01a0cf18-7254-7cc1-b897-288b4c4cc9ac"), "codex resume 01a0cf18-7254-7cc1-b897-288b4c4cc9ac --no-alt-screen");
+  assert.equal(harnessResumeCommand("codex", "01a0cf18-7254-7cc1-b897-288b4c4cc9ac"),
+    "codex resume 01a0cf18-7254-7cc1-b897-288b4c4cc9ac -c tui.collapse_turn_details=true -c tui.copy_on_select=never");
   assert.equal(harnessResumeCommand("claude", "0199f0e1-1111-4222-8333-444455556666"), "claude --resume 0199f0e1-1111-4222-8333-444455556666");
 });
 

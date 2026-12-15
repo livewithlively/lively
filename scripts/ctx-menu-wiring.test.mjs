@@ -92,14 +92,15 @@ const M = src["web/v2/ctx-menu.ts"];
 ok(/export function tidyRows/.test(M) && /while \(out\.length && out\[out\.length - 1\]\.sep\) out\.pop\(\);/.test(M), "E9 tidyRows 구분선 정리");
 ok(/case 'ArrowDown'/.test(M) && /case 'ArrowRight'/.test(M) && /case 'Escape'|e\.key === 'Escape'/.test(M), "E9 키보드(↑↓ → Esc)");
 
-// E10. 터미널(별 문서) — 셸 배선이 못 오는 iframe 안에 같은 문법의 메뉴. 복사는 Cmd+C 와 같은 길(선택→copyText / 앱 드래그 선택→^C 브리지 1회).
+// E10. 터미널(별 문서) — 메뉴와 Cmd+C가 브라우저 선택 또는 앱의 복사 키를 사용한다.
 const T = read("web/standalone/terminal.ts");
 ok(/wireTermCtxMenu\(host\);/.test(T) && /function wireTermCtxMenu\(host: HTMLElement\)/.test(T), "E10a 터미널 우클릭 배선");
 ok(/if \(e\.shiftKey \|\| IS_MOBILE\) return;/.test(T), "E10b ⇧우클릭·모바일은 브라우저 메뉴");
-ok(/if \(plan\.copy === 'sel'\) copyText\(sel, false, true\);\s*else if \(plan\.copy === 'app'\) \{ clearAppSelect\(\); armClipboardPromise\(\); sendInput\('\\x03'\); armBridgeMissHint\(\); \}/.test(T) && /const plan = ctxCopyPlan\(sel, appSel, link\);/.test(T), "E10c 복사 = Cmd+C 와 같은 길(앱 선택 없으면 ^C 안 보냄) — 판정은 메뉴를 띄운 순간의 것(#4083 커서 밑 링크는 ctxCopyPlan)");
+ok(/if \(plan\.copy === 'sel'\) copyText\(sel, false, true\);\s*else if \(plan\.copy === 'app' && copySequence\) copyAppSelection\(copySequence\);/.test(T) && /const plan = ctxCopyPlan\(sel, appSel, link\);/.test(T), "E10c 브라우저 선택은 직접 복사하고 앱 선택에는 그 앱의 복사 키를 보낸다");
 // 우클릭의 누름·뗌을 xterm 에 안 넘긴다 — 넘기면 앱 선택(appDragSelect)이 «제자리 클릭» 으로 풀리고 셸 화면은 rightClickSelectsWord 로 선택이 갈린다(원준님 실측).
 ok(/const eat = \(e: MouseEvent\): void => \{ if \(e\.button === 2 && !e\.shiftKey && !IS_MOBILE\) \{ e\.stopPropagation\(\); e\.preventDefault\(\); \} \};\s*host\.addEventListener\('mousedown', eat, true\);\s*host\.addEventListener\('mouseup', eat, true\);/.test(T), "E10f 우클릭 누름·뗌은 capture 에서 삼킨다(xterm·앱에 안 간다)");
-ok(/const appSelSeen = mouseOn && appDragSelect && TERM_UI\.copyBridge;/.test(T) && !/if \(appDragSelect\) \{ clearAppSelect\(\); armClipboardPromise\(\); sendInput\('\\x03'\); armBridgeMissHint\(\); \}\s*\} \},/.test(T), "E10g [복사] 는 띄운 순간의 appSel 을 쓴다(누를 때 다시 읽지 않는다) · #5332 ^C 가 복사가 아닌 앱(codex)엔 다리를 안 놓는다");
+const menuCopyRow = T.slice(T.indexOf("{ label: '복사', hint: plan.copy"), T.indexOf("{ label: '링크 복사', hint: shortLink"));
+ok(/const copySequence = appCopySequence\(appMouseTracking\(\)\);/.test(T) && /const appSelSeen = !!copySequence && appDragSelect;/.test(T) && menuCopyRow.includes("copyAppSelection(copySequence)") && !menuCopyRow.includes("appDragSelect"), "E10g 복사 메뉴는 열릴 때 관측한 앱 선택과 그 앱의 복사 키를 사용한다");
 // 여러 줄 드래그 뒤 단어 위에서 우클릭 → [복사 3자](원준님 실측, #3778): xterm 이 element 의 contextmenu 에서 rightClickSelectsWord 로
 //  커서 밑 단어를 선택했고, 우리 bubble 리스너는 그 뒤에 돌아 그 단어를 읽었다. 옵션을 끄고, contextmenu 를 capture 에서 받고,
 //  웹 선택·앱 선택이 둘 다 있으면 더 최근 것을 고른다.

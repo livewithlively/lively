@@ -139,7 +139,7 @@ t("[5b] startDialogRe 는 자기 하네스의 실측 대화상자를 전부 잡�
 t("[5c] 화면 사실 표 — claude 와 codex 의 실측값", () => {
   const claude = harnessIo("claude")!.term, codex = harnessIo("codex")!.term;
   assert.equal(claude.appMouse, true);           // alt 화면 + 마우스 리포트 — ⌘C 다리의 전제(#972)
-  assert.equal(codex.appMouse, false);           // 실측 2026-09-24: alternate_on=0, mouse_any_flag=0
+  assert.equal(codex.appMouse, false);           // 코덱스에는 클로드 전용 입력 편집을 붙이지 않는다
   assert.equal(claude.choiceNeedsEnter, false);  // 숫자만으로 골라진다(#4160 폰 키 줄이 Enter 를 안 붙이는 근거)
   assert.equal(codex.choiceNeedsEnter, true);    // 실측: '1' 만 보내면 커서도 안 움직인다
   assert.equal(claude.pastePlaceholder, true);   // «[Pasted text +N lines]»
@@ -147,6 +147,7 @@ t("[5c] 화면 사실 표 — claude 와 codex 의 실측값", () => {
   //  #5332 — ⌘C 다리 · 맨 글 붙여넣기 뭉치 · 권한 모드 단추.
   assert.equal(claude.copyBridge, true);         // 앱이 제 선택을 ^C 로 복사한다(#972)
   assert.equal(codex.copyBridge, false);         // codex 의 ^C 는 입력칸 지우기·종료다
+  assert.equal(codex.copySelectionKey, "ctrl-insert");
   assert.equal(claude.pasteBurst, false);
   assert.equal(codex.pasteBurst, true);          // 글+CR 한 읽힘 → 줄바꿈(제출 아님)
   assert.equal(claude.permModes, true);
@@ -165,8 +166,8 @@ t("[5d] #5332 미실측 하네스는 ^C 를 복사로 보내지 않고, 셸은 �
   assert.equal(sh.pasteBurst, false);
   //  배선 — 화면으로 가는 모양에 새 사실이 실린다(빠지면 화면은 종전(클로드) 동작으로 간다).
   assert.deepEqual(
-    (({ copyBridge, pasteBurst, permModes }) => ({ copyBridge, pasteBurst, permModes }))(termUiWire(harnessIo("codex")!.term)),
-    { copyBridge: false, pasteBurst: true, permModes: false });
+    (({ copyBridge, copySelectionKey, pasteBurst, permModes }) => ({ copyBridge, copySelectionKey, pasteBurst, permModes }))(termUiWire(harnessIo("codex")!.term)),
+    { copyBridge: false, copySelectionKey: "ctrl-insert", pasteBurst: true, permModes: false });
 });
 
 // [표 6] pathFor 인젝션 방어 — convId 가 경로 조각이 될 수 있으면 만들지 않는다.
