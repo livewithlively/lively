@@ -2724,7 +2724,7 @@ t("PC1 ★ 중앙 카드는 합쳐진 PC 로그인 상태를 상속하지 않는
   assert.equal(r.claude.sub, "Claude Code"); // Central does not inherit aggregate PC login.
   assert.equal(r.claude.more, false, "내 컴퓨터만 연결된 줄에 [중앙 컴퓨터에도 연결] 이 없다");
   assert.ok(r.codex && !r.codex.on && r.codex.go && !r.codex.more, `ChatGPT 줄(둘 다 없음)은 종전 그대로 [연결]: ${JSON.stringify(r.codex)}`);
-  assert.equal(r.head, "하나만 있으면 됩니다", "AI 칸이 «하나만 있으면 됩니다» 로 남았다(내 컴퓨터 로그인을 세지 않았다)");
+  assert.equal(r.head, "", "AI 상태는 카드에 표시하고 머리글에는 반복하지 않는다");
   assert.deepEqual(r.starts, [], "아무것도 누르지 않았는데 로그인을 시작했다");
 });
 t("PC2 ★ 중앙 로그인 자리 — 로그인 창(까닭 · Claude 로그인 칸)이 곧바로 → 마치면 «다 됐어요» · [하던 화면으로] → 그 탭", () => {
