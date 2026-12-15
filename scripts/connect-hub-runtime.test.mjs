@@ -1253,7 +1253,7 @@ async function PAGE_MAIN() {
     routes.length = 0; await press(q('.cnh-central [data-act="back"]'), 120);
     const r = { wait, done, routes: routes.slice() }; srv = base(); return r;
   });
-  //  PC5 — 내 컴퓨터만 연결된 줄의 [중앙 컴퓨터에도 연결] → 그 줄 아래 중앙 로그인 칸이 펴진다(원할 때 · 상민 «원하면»).
+  // 중앙 기기의 [연결]은 같은 중앙 로그인 창을 연다.
   await step("pc5", async () => {
     srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
     const n0 = startCalls().length;
@@ -1426,10 +1426,14 @@ async function PAGE_MAIN() {
       end: vis(".cnh-plan-end") ? [q(".cnh-plan-end-t").textContent, ...qa(".cnh-plan-end button").map((b) => b.textContent)] : null });
     await step("fl1", async () => {
       const D = mkDrive(); set({ claude: false, hl: HL({ needed: true }) }); const h0 = hstarts().length;
-      await flow(D, "u-fl1", {}); const a = fl();
-      srv.claude = true; await focus(900); const b = { ...fl(), asked: hstarts().slice(h0) };
+      await flow(D, "u-fl1", {}); const a = { ...fl(), starts: texts(D) };
+      srv.claude = true; await focus(900); await focus(400);
+      const b = { ...fl(), asked: hstarts().slice(h0), starts: texts(D), browser: vis(".cnh-web-frame") };
+      D.handoff?.(true); await sleep(50);
+      const turn = q(".cnh-sheet").dataset.who;
+      D.handoff?.(false); await sleep(50);
       srv.hl = HL({ connected: true, needed: false }); await focus(900); const c = fl();
-      const r = { a, b, c, starts: D.start.length }; srv = base(); return r;
+      const r = { a, b, c, turn, closed: srv.closeCalls || [] }; srv = base(); return r;
     });
     await step("fl2", async () => {
       const D = mkDrive(); set({ claude: false, hl: HL({ needed: true }) }); const h0 = hstarts().length;
@@ -1440,7 +1444,17 @@ async function PAGE_MAIN() {
     await step("fl3", async () => {
       const D = mkDrive(); set({ claude: true, hl: HL({ needed: true }) }); const m = marks(); const h0 = hstarts().length;
       await flow(D, "u-fl3", { why: "distill" });
-      const r = { a: fl(), login: since(m).starts.length, asked: hstarts().length - h0 }; srv = base(); return r;
+      const r = { a: fl(), login: since(m).starts.length, asked: hstarts().length - h0, starts: texts(D) }; srv = base(); return r;
+    });
+    await step("fl18", async () => {
+      const results = [];
+      for (const failure of ["throw", "noai"]) {
+        const D = mkDrive(failure); set({ claude: true, hl: HL({ needed: true }) }); const h0 = hstarts().length;
+        await flow(D, "u-fl18-" + failure, { why: "distill" });
+        await focus(400);
+        results.push({ starts: texts(D), seat: fl().seat, asked: hstarts().slice(h0), browser: vis(".cnh-web-frame") });
+      }
+      srv = base(); return results;
     });
     await step("fl4", async () => {
       const D = mkDrive(); set({ claude: true, hl: HL({ connected: true, needed: false }) }); const m = marks();
@@ -1478,7 +1492,8 @@ async function PAGE_MAIN() {
       //  도중에 닫는다 — 접힌 띠로 남고, 같은 주소로 다시 오면 창이 다시 선다.
       await press(q(".cnh-mini"), 100); const mini = vis(".cnh-qbar"); const m = marks();
       cur.centralLogin({ ai: "claude", back: null }); await sleep(500); const back = { ...fl(), login: since(m).starts.length };
-      srv.claude = true; await flow(D, "u-fl9", {}); const fresh = fl();   // 새로 고침 — 기억은 없고 로그인은 돼 있다
+      srv.claude = true; await flow(D, "u-fl9", {});
+      const fresh = { ...fl(), starts: texts(D) };   // 새로 고침 — 로그인은 돼 있어 승인부터 이어 간다
       srv = base(); return { mini, back, fresh };
     });
     await step("fl10", async () => { const D = mkDrive(); set({ claude: false }); srv.hlFail = true; const h0 = hstarts().length; await flow(D, "u-fl10", {}); srv.claude = true; await focus(900); const r = { ...fl(), asked: hstarts().length - h0 }; srv = base(); return r; });
@@ -1504,8 +1519,8 @@ async function PAGE_MAIN() {
       srv = base(); return { web, desk, relogin, seat };
     });
     await step("fl14", async () => {
-      const D = mkDrive(); set({ claude: true, hl: HL({ needed: true }) }); await flow(D, "u-fl14", { ai: "auto", why: "distill" }); const a = fl();
-      set({ claude: false, codex: true, hl: HL({ needed: true }, { needed: true }) }); await flow(D, "u-fl14b", { ai: "auto", why: "distill" }); const b = fl();
+      const D = mkDrive(); set({ claude: true, hl: HL({ needed: true }) }); await flow(D, "u-fl14", { ai: "auto", why: "distill" }); const a = { ...fl(), start: texts(D).at(-1) };
+      set({ claude: false, codex: true, hl: HL({ needed: true }, { needed: true }) }); await flow(D, "u-fl14b", { ai: "auto", why: "distill" }); const b = { ...fl(), start: texts(D).at(-1) };
       srv = base(); return { a, b };
     });
     await step("fl15", async () => {
@@ -1919,6 +1934,8 @@ const R = JSON.parse(res.text);
 assert.ok(!R.fatal, R.fatal);
 const got = (k) => { const v = R[k]; assert.ok(v, `${k} — 그 장면까지 못 갔다`); assert.ok(!v.threw, `${k} — 화면이 그 모양이 아니다: ${v.threw}`); return v; };
 const HOW = " 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
+const APPROVE_CLAUDE = "라이블리 liv-connect 스킬로 Claude 자료 정리 승인을 해 줘." + HOW;
+const APPROVE_CODEX = "라이블리 liv-connect 스킬로 ChatGPT 자료 정리 승인을 해 줘." + HOW;
 const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, NOTION = "라이블리 liv-connect 스킬로 노션 연결해 줘." + HOW;
 
 t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) · 띠 없음 · 겹화살괄호 · 옛 이름 없음", () => {
@@ -1954,12 +1971,11 @@ t("F1 ★ [나중에 할게요] → 가운데 확인 창([계속하기]면 그�
 t("F2 자료 정리 승인이 남았으면 [홈으로] 앞에 승인 창 — 끝내기 요청 0", () => {
   assert.deepEqual(got("f2"), { kind: "home", modal: "자료 정리 승인이 남았어요", posts: 0 });
 });
-//  (#5999 · 2026-12-15) 승인은 이제 도우미가 아니라 이 창의 승인 칸이 받는다 — 로그인과 한 흐름이고, 도우미가 없는 웹에서도 된다.
-t("F2b ★ 승인 창의 [시작하기] — 승인 칸이 차례에 오르고 이 창에서 승인을 받는다(빈 차례가 아니다 · 도우미에게 맡기지 않는다)", () => {
+t("F2b ★ 처음 설정의 [시작하기]가 연결 도우미에 자료 정리 승인을 맡긴다", () => {
   const r = got("f2b");
   assert.equal(r.title, "자료 정리 승인이 남았어요");
-  assert.deepEqual(r.plan, ["seat:claude:turn"], "★ 승인 창에서 [시작하기] 를 눌렀는데 승인 칸이 차례에 없다(아무것도 시작하지 않고 승인 요구만 사라진다)");
-  assert.deepEqual([r.start, r.seat, r.asked], [[], true, [{ harness: "claude", restart: true }]], "★ 승인 칸이 서지 않았거나 도우미에게 맡겼다");
+  assert.deepEqual(r.plan, ["seat:claude:doing"], "승인 칸이 차례에 올라온다");
+  assert.deepEqual([r.start, r.seat], [[APPROVE_CLAUDE], false]);
   assert.equal(r.sheet, true);
 });
 t("F3 ★ AI 연결 후 [홈으로] → 축하 창 → [닫기] → 구 안내도 영상도 없이 곧바로 홈", () => {
@@ -2738,8 +2754,8 @@ t("LG11 ★ 자료 정리 승인과 함께면 로그인이 먼저", () => {
   const r = got("lg11");
   //  승인이 필요한지는 로그인한 뒤에야 안다(로그인 하나로 도는 워크스페이스가 있다) — 그래서 처음엔 로그인만 보이고, 필요하면 바로 다음 걸음으로 선다.
   assert.deepEqual([r.a, r.n0], [["login:claude:turn", "app:google:wait"], 0]);
-  assert.deepEqual(r.b, { plan: ["login:claude:done", "seat:claude:turn", "app:google:wait"], seat: true, starts: [] }, "★ 로그인 뒤에 승인이 서지 않았거나 구글이 먼저 갔다");
-  assert.deepEqual(r.c, { plan: ["login:claude:done", "seat:claude:done", "app:google:doing"], starts: [GOOGLE] }, "승인이 끝났는데 구글로 넘어가지 않는다");
+  assert.deepEqual(r.b, { plan: ["login:claude:done", "seat:claude:doing", "app:google:wait"], seat: false, starts: [APPROVE_CLAUDE] }, "로그인 뒤에 승인을 먼저 맡긴다");
+  assert.deepEqual(r.c, { plan: ["login:claude:done", "seat:claude:done", "app:google:doing"], starts: [APPROVE_CLAUDE, GOOGLE] }, "승인 확인 뒤 구글로 넘어간다");
 });
 t("LG12 ★ 상세의 «로그인부터» 카드 — 다른 창 없이 로그인 차례 → 그 연결로 이어진다(서버가 needs 를 안 줘도) · 로그인돼 있으면 종전 [ChatGPT 로 연결]", () => {
   const r = got("lg12");
@@ -2760,12 +2776,15 @@ t("LG13 ★ 처음 설정 — AI 가 없으면 종전대로 예약 · AI 칸이 
 });
 const FLOW = (o) => ({ sheet: true, name: "Claude 로그인", login: false, seat: false, t: null, s: null, steps: [], end: null, ...o });
 const LOGIN_T = "Claude에 로그인해 주세요", SEAT_T = "Claude 자료 정리를 허용해 주세요", SEAT_S = "모은 자료를 Claude가 정리할 수 있게 한 번만 더 허용해 주세요.", PLAIN_S = "라이블리에서 Claude를 쓰려면 한 번 로그인해 주세요.";
-t("FL1 ★ 두 걸음 다 필요 — 로그인 → 자료 정리 승인이 저절로 → «다 됐어요»(한 창 · 걸음 표시 둘 · 도우미에게 맡기지 않는다)", () => {
+const HELPER_SEAT_T = "Claude 자료 정리 승인 준비 중";
+t("FL1 ★ 로그인 뒤 도우미가 같은 창에서 승인 화면을 열고, 저장을 확인하면 닫힌다", () => {
   const r = got("fl1");
-  assert.deepEqual(r.a, FLOW({ login: true, t: LOGIN_T, s: PLAIN_S }));
-  assert.deepEqual(r.b, { ...FLOW({ seat: true, t: SEAT_T, s: SEAT_S, steps: ["로그인:done", "자료 정리:me"] }), asked: [{ harness: "claude", restart: true }] }, "★ 로그인 뒤에 승인 걸음이 저절로 서지 않는다");
+  assert.deepEqual(r.a, { ...FLOW({ login: true, t: LOGIN_T, s: PLAIN_S }), starts: [] });
+  assert.deepEqual([r.b.sheet, r.b.login, r.b.seat, r.b.t, r.b.asked, r.b.starts, r.b.browser],
+    [true, false, false, HELPER_SEAT_T, [], [APPROVE_CLAUDE], true]);
+  assert.equal(r.turn, "me");
   assert.deepEqual(r.c, FLOW({ end: ["다 됐어요", "닫기"] }), "★ 둘 다 끝났는데 «다 됐어요» 가 없다");
-  assert.equal(r.starts, 0);
+  assert.deepEqual(r.closed, [{ session_id: "box-1" }]);
 });
 t("FL2 ★ 로그인만 필요 — 로그인 뒤 서버가 필요 없다고 하면 승인 걸음은 보이지도 않는다", () => {
   const r = got("fl2");
@@ -2774,7 +2793,11 @@ t("FL2 ★ 로그인만 필요 — 로그인 뒤 서버가 필요 없다고 하�
 });
 t("FL3 승인만 필요 — 로그인을 건너뛰고 곧바로 승인", () => {
   const r = got("fl3");
-  assert.deepEqual([r.a, r.login, r.asked], [FLOW({ seat: true, t: SEAT_T, s: SEAT_S }), 0, 1]);
+  assert.deepEqual([r.a.login, r.a.seat, r.a.t, r.login, r.asked, r.starts], [false, false, HELPER_SEAT_T, 0, 0, [APPROVE_CLAUDE]]);
+});
+t("FL18 도우미를 열 수 없으면 같은 단계에서 직접 승인한다", () => {
+  const expected = { starts: [APPROVE_CLAUDE], seat: true, asked: [{ harness: "claude", restart: false }], browser: false };
+  assert.deepEqual(got("fl18"), [expected, expected]);
 });
 t("FL4 ★ 둘 다 돼 있는 사람 — «다 됐어요» 와 [닫기] · 닫으면 주소도 걷힌다", () => assert.deepEqual(got("fl4"), { a: FLOW({ end: ["다 됐어요", "닫기"] }), login: 0, shut: false, hash: "#/connect" }));
 t("FL5 ★ 곧 끝남 — 로그인돼 있어도 다시 로그인하게 하고, 새로 로그인한 때에만 끝난다(서버의 «로그인됨» · 실패한 로그인으로는 끝나지 않는다) · 같은 알림은 또 시키지 않는다", () => {
@@ -2799,7 +2822,7 @@ t("FL8 ★ 이어서 할 앱 — 그 앱의 차례로 / 모르는 앱은 «다 �
 t("FL9 ★ 도중에 닫아도 막다르지 않다 — 접힌 띠 · 같은 주소로 다시 오면 그 창(로그인을 새로 띄우지 않는다) · 새로 고치면 남은 걸음부터", () => {
   const r = got("fl9");
   assert.deepEqual([r.mini, r.back.login, r.back.t], [true, 0, LOGIN_T], JSON.stringify(r.back));
-  assert.deepEqual(r.fresh, FLOW({ seat: true, t: SEAT_T, s: SEAT_S }), "★ 로그인까지 한 사람에게 처음부터 다시 시킨다");
+  assert.deepEqual([r.fresh.login, r.fresh.seat, r.fresh.t, r.fresh.starts], [false, false, HELPER_SEAT_T, [APPROVE_CLAUDE]]);
 });
 t("FL10 ★ 자료 정리 현황을 모르면 승인을 묻지 않는다", () => { const r = got("fl10"); assert.deepEqual([r.end, r.asked], [["다 됐어요", "닫기"], 0]); });
 t("FL11 ★ 웹에서도 같은 흐름 — 두 걸음 → 그 앱의 상세 · 상세의 [Claude 로그인하기] 도 이 창", () => {
@@ -2807,16 +2830,17 @@ t("FL11 ★ 웹에서도 같은 흐름 — 두 걸음 → 그 앱의 상세 · �
   assert.deepEqual([r.a.login, r.b.seat, r.c], [true, true, { sheet: false, page: true, hash: "#/connect/google" }]);
   assert.deepEqual([r.d.sheet, r.d.login], [true, true], "★ 웹의 상세가 다른 창을 연다");
 });
-t("FL12 ★ 들어오는 자리 — 웹의 [연결] · AI 계정 표의 [다시 로그인] · 수집·증류 [연결] → 이 창 / 앱 안의 [연결] 은 종전(이 컴퓨터)", () => {
+t("FL12 ★ 중앙 기기의 [연결], AI 계정의 [다시 로그인]과 자료 정리 [연결]은 공통 창을 쓴다", () => {
   const r = got("fl12");
   assert.deepEqual([r.web.sheet, r.web.login], [true, true]);
-  assert.deepEqual([r.desk.sheet, r.desk.card.panel], [false, true], "앱 안의 [연결] 까지 가로챘다");
+  assert.deepEqual([r.desk.sheet, r.desk.login], [true, true]);
   assert.deepEqual([r.relogin.login, r.relogin.page, r.relogin.s], [true, false, "Claude에 새로 로그인해 주세요. 지금 로그인을 새 로그인으로 바꿔요."]);
-  assert.deepEqual([r.seat.seat, r.seat.page, r.seat.t], [true, false, SEAT_T]);
+  assert.deepEqual([r.seat.seat, r.seat.page, r.seat.t], [false, false, HELPER_SEAT_T]);
 });
 t("FL14 ★ 어느 AI 인지 모르는 알림 — 승인이 필요한 AI 로 간다", () => {
   const r = got("fl14");
-  assert.deepEqual([r.a.seat, r.a.name, r.b.seat, r.b.name], [true, "Claude 로그인", true, "ChatGPT 로그인"]);
+  assert.deepEqual([r.a.seat, r.a.name, r.a.start, r.b.seat, r.b.name, r.b.start],
+    [false, "Claude 로그인", APPROVE_CLAUDE, false, "ChatGPT 로그인", APPROVE_CODEX]);
 });
 t("FL15 ★ 주소만으로 연결이 시작되지 않는다 — 사람이 한 걸음이 없으면 그 앱의 상세로 · 한 걸음이라도 마쳤거나 단추로 왔으면 저절로", () => {
   const r = got("fl15");
@@ -2826,7 +2850,7 @@ t("FL15 ★ 주소만으로 연결이 시작되지 않는다 — 사람이 한 �
   assert.deepEqual(r.token, DETAIL("clickup"));
   assert.deepEqual(r.skip, { before: ["login:claude:turn", "app:clickup:wait"], page: true, sheet: false, starts: [] }, "★ 로그인을 건너뛰었는데 연결을 시작했다");
   assert.deepEqual([r.skipAi.page, r.skipAi.sheet, r.skipAi.starts], [true, false, []]);
-  assert.deepEqual(r.seated, { n0: 0, starts: [GOOGLE] }, "사람이 승인을 마쳤는데 이어 가지 않는다");
+  assert.deepEqual(r.seated, { n0: 1, starts: [APPROVE_CLAUDE, GOOGLE] }, "사람이 승인을 마쳤는데 이어 가지 않는다");
   assert.deepEqual([r.pressed.starts, r.pressed.sheet], [[GOOGLE], true], "★ 화면의 단추로 왔는데 이어 가지 않는다");
   assert.deepEqual(r.once.starts, [], "한 번 누른 표시가 다음 주소에도 쓰였다");
 });
