@@ -887,8 +887,8 @@ let lastOsc52At = 0;       // 앱 복사 신호(OSC52)를 마지막으로 받은
 // 서버가 `tmux -CC` 로 붙으면 스트림은 화면 그림이 아니라 텍스트 프로토콜이다:
 //  `\x1bP1000p` 도입자 → CRLF 줄 단위로 %output / %begin..%end / 각종 %알림.
 //  %output %<pane> <value> : value 는 비출력문자·백슬래시를 8진(\ooo)으로 이스케이프 → 바이트 복원해 xterm 에 write.
-//  %begin <t> <num> <flags> … %end/%error(같은 num) = 명령 응답 블록. 내용 있는 블록은 둘: ① capture-pane 백필,
-//   ② pane 실상태(STATE_MARKER 로 시작, 아래 참조 — 화면에 안 쓰고 상태 동기화로 라우팅). send-keys/refresh-client 는 빈 응답.
+//  %begin <t> <num> <flags> … %end/%error(같은 num) = 명령 응답 블록. 성공한 블록은 capture-pane 백필이나
+//   pane 실상태(STATE_MARKER 로 시작)를 담고, send-keys/refresh-client 의 성공 응답은 비어 있다.
 // 옛 방식(plain attach)도 같은 코드로 받게: 도입자가 없으면 raw 모드로 자동 폴백(그대로 term.write).
 const DCS_BYTES = [0x1b, 0x50, 0x31, 0x30, 0x30, 0x30, 0x70]; // 도입자 \x1bP1000p (바이트)
 const BACKFILL_LINES = 600; // 첫 연결 시 capture-pane 로 회수할 히스토리 줄 수(현재 화면+모듈러 스크롤백 복원)
@@ -952,8 +952,12 @@ export function makeControl(opts) {
     }
     if (inBlock) {
       const head = ascii(pending, s, Math.min(e, s + 8));
-      if ((head.startsWith('%end ') || head.startsWith('%error ')) && ascii(pending, s, e).split(' ')[2] === blockNum) {
+      const failed = head.startsWith('%error ');
+      if ((failed || head.startsWith('%end ')) && ascii(pending, s, e).split(' ')[2] === blockNum) {
         inBlock = false; blockAt = 0;
+        // psmux 3.4.0은 키를 전달하고도 시간 초과를 돌려준다(psmux/psmux#799).
+        // 실패 응답을 백필로 넘기면 백필 처리부가 기존 화면과 스크롤백을 지운다.
+        if (failed) { blockParts = []; return; }
         // 블록(capture 백필) 내용 = 실제 ESC + 리터럴 멀티바이트(줄 안에선 안 쪼개짐). 줄 사이 구분자는
         //  `\e[0m\r\n`(SGR 리셋 + CRLF) — capture-pane -N 으로 보존한 줄 끝 배경색이 '다음 줄'로 새지 않게 한다.
         const SEP = [0x1b, 0x5b, 0x30, 0x6d, 0x0d, 0x0a]; // \e[0m\r\n
