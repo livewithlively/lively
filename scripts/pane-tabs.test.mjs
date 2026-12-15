@@ -407,10 +407,12 @@ check(/\n  reselect\?: \(\) => void;\n\}/.test(PARTS), "X9 부품 약속(Part)�
     "PW6 ★ 새 번호 = 배치 · 그 세션의 탭 대장 · 저장된 주소 어디에도 없는 번호 — 쓰던 탭(사람·AI)의 주소를 덮지 않는다");
   check(/ensureTab\(slotStoreKey\(mem, slot\), ev\.url\);/.test(op), "PW7 그 칸의 저장 열쇠(slotStoreKey)로 탭을 세우고 곧바로 싣는다 — 웹 칸이 그 탭을 그대로 붙인다");
   check(/const opener = ev\.exact && lay\.side\.includes\(from\) \? from : null;/.test(op)
-    && /const plan = placeNewWebTab\(lay\.side, slot, \{ from: opener, siblings: opener \? openedFrom\.get\(opener\) \|\| \[\] : \[\], background: ev\.background, quiet: !ev\.exact, pinned: pinSet\(\), sideShown: lay\.sideOn && !narrow\(\) \}\);/.test(op)
-    && /if \(opener\) openedFrom\.set\(opener, \[\.\.\.\(openedFrom\.get\(opener\) \|\| \[\]\)\.filter\(\(k\) => lay\.side\.includes\(k\)\), slot\]\);/.test(op)
+    && /const kids = openerTab \? \(openedFrom\.get\(openerTab\) \|\| \[\]\)\.filter\(\(t\) => getTab\(t\.key\) === t\) : \[\];/.test(op)
+    && /const plan = placeNewWebTab\(lay\.side, slot, \{ from: opener, siblings: kids\.map\(\(t\) => slotOfKey\(t\.key\) as TabKey\), background: ev\.background, quiet: !ev\.exact, pinned: pinSet\(\), sideShown: lay\.sideOn && !narrow\(\) \}\);/.test(op)
+    && /if \(openerTab\) openedFrom\.set\(openerTab, \[\.\.\.kids, created\]\);/.test(op)
+    && /const openedFrom = new WeakMap<BTab, BTab\[\]>\(\);/.test(PANES)
     && /lay\.side = plan\.side;/.test(op) && /if \(plan\.activate\) \{ addTab\('side', slot\); return; \}/.test(op) && /saveLayout\(\); paintAll\(\);/.test(op),
-    "PW8 ★ 자리·켜기는 placeNewWebTab 표대로(둘째 판은 quiet · 같은 탭에서 연 형제를 기억) — 켜면 addTab(곁칸을 펴고 저장) · 안 켜면 저장만");
+    "PW8 ★ 자리·켜기는 placeNewWebTab 표대로(둘째 판은 quiet · 같은 탭에서 연 형제는 탭 자체로 기억 — 번호가 다시 쓰여도 남의 탭을 형제로 안 친다) — 켜면 addTab · 안 켜면 저장만");
   check(/\n      offOpen\?\.\(\);   \/\/ #6305/.test(PANES), "PW9 칸이 내려갈 때 듣개를 뗀다(죽은 칸이 새 탭을 받지 않게)");
   const BT = readFileSync(process.env.BROWSER_TABS_SRC || path.join(root, "web/v2/browser-tabs.ts"), "utf8");
   check(/listenDialogs\(\);\n  listenNewTabs\(\);\n  return layer;/.test(BT), "PW10 층을 세울 때 새 탭 다리를 구독한다(대화상자와 같은 자리)");

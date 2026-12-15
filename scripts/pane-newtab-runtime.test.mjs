@@ -17,9 +17,11 @@
 //  S5 이 화면에 그 세션의 칸이 없다(다른 세션의 탭) → 곁칸은 그대로 · 종전대로 시스템 브라우저(window.open 한 번)
 //  S6 셸을 내린 뒤 → 듣개가 떨어져 받지 않는다 → 시스템 브라우저
 //  S7 화면 — 새 탭이 곁칸 탭 줄에 그 자리 · 켜짐 그대로 선다
+//  S8 ★ 닫은 형제의 번호를 다른 탭이 다시 쓰면 그 탭은 형제가 아니다 — 같은 탭에서 다음에 연 탭은 진짜 형제 뒤에 선다(남의 탭 뒤가 아니다)
 //
 // fail-first(2026-12-15): 변경 전 panes.ts(PANES_SRC — git show HEAD)로 돌리면 S1~S4 · S7 이 빨갛다(듣개가 없어 시스템 브라우저로 간다).
 //  quiet 를 빼면 S3, 형제 순서를 빼면 S2, 저장 주소 건너뛰기를 빼면 S4 가 빨갛다(PANES_SRC · PANE_TABS_SRC 로 변형본을 물려 확인).
+//  형제를 칸 번호로 기억하던 판(de4eee2a8)은 S8 이 빨갛다 — 다시 쓰인 번호의 남의 탭 뒤(곁칸 끝)에 섰다.
 // 크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -132,6 +134,19 @@ async function PAGE_MAIN() {
     await sleep(150);
     R.s4 = { side: side(), act: act(), six: BT.getTab(MEM + "#6")?.url || null, seven: BT.getTab(MEM + "#7")?.url || null, stored6: BT.storedUrls()[MEM + "#6"] || null, opened: take() };
 
+    // S8 닫은 형제(web#3)의 번호를 다른 탭이 다시 쓴다
+    document.querySelector('#app .pn-pane[data-zone="side"] .pn-tabwrap[data-tab="web#3"] .pn-tab-x').click();
+    await sleep(100);
+    BT.destroyTab(MEM + "#3", true);                 // 시간이 지나 탭이 내려가고 주소도 잊혔다 — 번호 3 이 빈다
+    window.__cb({ guest: 78, url: "https://a.example/reuse" });   // 숨은 탭(web#2)이 연 것 — quiet · 번호 3 을 다시 쓴다
+    await sleep(150);
+    R.s8a = { side: side(), act: act(), url: BT.getTab(MEM + "#3")?.url };
+    document.querySelector('#app .pn-pane[data-zone="side"] .pn-tabwrap[data-tab="web"] .pn-tab').click();
+    await waitFor(() => BT.getTab(MEM).mode === "docked" && act() === "web", 3000);
+    window.__cb({ guest: 77, url: "https://a.example/after-reuse" });
+    await sleep(150);
+    R.s8 = { side: side(), act: act(), url: BT.getTab(MEM + "#8")?.url, opened: take() };
+
     // S5 다른 세션의 탭이 연 것 — 이 화면에 그 칸이 없다
     const before5 = JSON.stringify(side());
     const tx = BT.ensureTab("box-other-0001", "about:blank");
@@ -188,6 +203,12 @@ check(R.s3 && J(R.s3.side) === J(e3) && R.s3.act === "web" && R.s3.url === "http
   "S3 ★ 안 보이는 탭이 연 것 — 켜지 않고 곁칸 끝에(보던 페이지를 뺏지 않는다) · 크롬 0", { got: R.s3, want: e3 });
 check(R.s4 && R.s4.six === null && R.s4.stored6 === "https://seeded.example/" && R.s4.seven === "https://a.example/skip" && J(R.s4.side) === J(e4) && R.s4.act === "web#7" && R.s4.opened.length === 0,
   "S4 ★ 저장된 주소가 있는 번호(6)는 건너뛰고 7 로 · 6 의 주소는 그대로 · 같은 탭에서 연 탭들 뒤에", { got: R.s4, want: e4 });
+const e8a = [...e4.filter((k) => k !== "web#3"), "web#3"];
+const e8 = ins(e8a, "web#7", "web#8");
+check(R.s8a && J(R.s8a.side) === J(e8a) && R.s8a.act === "web#7" && R.s8a.url === "https://a.example/reuse",
+  "S8 (전제) 닫은 web#3 의 번호를 숨은 탭이 연 새 탭이 다시 썼다(끝에 · 안 켬)", { got: R.s8a, want: e8a });
+check(R.s8 && J(R.s8.side) === J(e8) && R.s8.act === "web#8" && R.s8.url === "https://a.example/after-reuse" && R.s8.opened.length === 0,
+  "S8 ★ 다시 쓰인 번호의 남의 탭은 형제가 아니다 — 같은 탭에서 다음에 연 탭은 진짜 형제(web#7) 뒤에 선다", { got: R.s8, want: e8 });
 check(R.s5 && R.s5.same && J(R.s5.opened) === J(OUT("https://a.example/out")),
   "S5 이 화면에 그 세션의 칸이 없다 → 곁칸 그대로 · 종전대로 시스템 브라우저 한 번", R.s5);
 check(R.s6 && J(R.s6.opened) === J(OUT("https://a.example/after")), "S6 셸을 내린 뒤에는 받지 않는다 → 시스템 브라우저", R.s6);
