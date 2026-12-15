@@ -606,9 +606,12 @@ await t("R4 ★ 정비 — 뜨기 전에 움직인 조용한 도우미는 남긴
   assert.deepEqual([(await sweepConnectHelperIdle(n.deps)).closed, n.log.node.length], [[], 0]);
 });
 await t("R5 배선 — 실제 의존의 «뜬 때» 가 판정에 닿는다(이 시험 프로세스가 뜨기 전에 움직인 도우미는 정비가 남긴다)", async () => {
-  //  bootAt 을 주지 않는다 → 모듈의 실제 값(이 프로세스가 뜬 때). 실제 시계로, 11분 전에 움직인 도우미.
+  //  bootAt 을 주지 않는다 → 모듈의 실제 값(이 프로세스가 뜬 때). 실제 시계로, **이 프로세스가 뜨기 11분 전**에 움직인 도우미 —
+  //   «지금부터 11분 전» 으로 잡으면 이 시험 프로세스가 11분 넘게 돌았을 때(묶어 돌리기 · 느린 러너) 뜬 뒤가 되어 거짓 빨강이 난다(격리 리뷰).
   const realNow = Date.now();
-  const r = row("box-h", "u1", 0, { lastActive: Math.floor(realNow / 1000) - (QUIET + 60), created: Math.floor(realNow / 1000) - 7200, lastReport: { phase: "idle", at: Math.floor(realNow / 1000) - (QUIET + 60), bg: 0, wake: 0, cron: 0 } } as never);
+  const ago = Math.ceil(process.uptime()) + QUIET + 60;   // 뜨기 11분 전 — 조용한 지 N분은 넘고 60분에는 못 미친다(가동 48분까지)
+  assert.ok(ago < HOUR, "시험 전제 — 이 프로세스가 너무 오래 돌았다(뜨기 전 11분이 60분을 넘는다)");
+  const r = row("box-h", "u1", 0, { lastActive: Math.floor(realNow / 1000) - ago, created: Math.floor(realNow / 1000) - 7200, lastReport: { phase: "idle", at: Math.floor(realNow / 1000) - ago, bg: 0, wake: 0, cron: 0 } } as never);
   const f = fake({ live: [central(r)], helpers: { u1: ["box-h"] }, now: realNow });
   const deps = { ...f.deps } as Partial<HelperCloseDeps>;
   delete deps.bootAt;
