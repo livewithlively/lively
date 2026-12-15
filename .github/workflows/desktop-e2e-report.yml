@@ -1,0 +1,45 @@
+name: desktop-e2e-report
+# 하루 한 번 도는 데스크톱 앱 e2e(desktop-e2e.yml)의 결과를 사람에게 알린다 (#6252, 상민 2026-12-15 «매일 도는 시험 실패하면 어떻게 알 수 있음»).
+#  · 실패 → 이슈 «데스크톱 앱 e2e 실패 (하루 한 번 실행)» 를 ASSIGNEE 에게 배정해 연다(이미 열려 있으면 댓글 · 다시 배정).
+#    깃허브가 배정된 사람에게 메일 · 깃허브 앱으로 알린다.
+#  · 기계를 못 받아 취소 → 세 번째 시도까지 취소된 잡만 다시 돌린다. 그래도 못 돌면 «끝까지 돌지 못했다» 로 알린다.
+#  · 통과 → 열린 이슈에 «다시 통과» 를 달고 닫는다.
+#  판정 · 문구는 scripts/desktop-e2e/report.mjs(시험: report.test.mjs).
+#
+#  왜 e2e 실행 안의 잡이 아니라 따로인가: 같은 실행 안의 잡은 자기 실행을 다시 돌리지 못한다(실행이 끝나야 다시 돌릴 수 있다).
+#   workflow_run 은 그 실행이 끝난 뒤 뜬다. ⚠ 아래 workflows 의 이름은 desktop-e2e.yml 의 name 과 같아야 한다 —
+#   다르면 이 워크플로가 영영 뜨지 않고 알림이 조용히 끊긴다(report.test.mjs 가 둘을 맞춰 본다).
+on:
+  workflow_run:
+    workflows: [desktop-e2e]
+    types: [completed]
+
+permissions:
+  actions: write    # 취소된 잡 다시 돌리기
+  issues: write     # 실패 이슈 열기 · 댓글 · 배정 · 닫기
+  contents: read    # 판정 스크립트 받기
+
+concurrency:
+  group: desktop-e2e-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    # 하루 한 번 돈 판 — 또는 알림 길을 시험한 수동 실행(desktop-e2e.yml 의 alert_test → 실행 이름 «[알림 시험] …»)
+    if: github.event.workflow_run.event == 'schedule' || startsWith(github.event.workflow_run.display_title, '[알림 시험]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/desktop-e2e
+      - name: 알리기 · 다시 돌리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          DISPLAY_TITLE: ${{ github.event.workflow_run.display_title }}
+          ASSIGNEE: yoon5n3n   # 윤상민의 깃허브 계정 — 받는 사람을 바꾸려면 여기
+        run: node scripts/desktop-e2e/report.mjs
