@@ -230,7 +230,7 @@ const folder = (p, make, privateDir) => {
   if (make) try { fs.mkdirSync(p, { mode: 0o700 }); } catch (e) { if (e.code !== "EEXIST") throw e; }
   const s = stat(p);
   if (s && (!s.isDirectory() || s.uid !== process.getuid() || (privateDir && (s.mode & 0o077)))) throw new Error();
-  return !!s;
+  return s;
 };
 const writeNew = (p, data) => fs.writeFileSync(p, data, { flag: "wx", mode: 0o600 });
 const commit = (dir, name, obj) => {
@@ -278,6 +278,43 @@ const pidStamp = (pid) => {
   if (!boot) throw new Error();
   return boot + ":" + fields[19];
 };
+const ownsMeta = (meta, digest) => typeof meta?.nonce === "string" && /^[0-9a-f]{64}$/.test(meta.nonce)
+  && meta.nonce.startsWith(digest.slice(13, 45)) && Number.isFinite(meta.created)
+  && (meta.harness === "claude" || meta.harness === "codex");
+const unchanged = (p, initial) => {
+  const current = stat(p);
+  return current?.dev === initial.dev && current.ino === initial.ino
+    && current.mtimeMs === initial.mtimeMs && current.ctimeMs === initial.ctimeMs;
+};
+
+function beforeMeta(dir, slot, i) {
+  const now = Date.now();
+  if (now - slot.mtimeMs < ${STAGING_MS}) return { state: "unknown" };
+  const names = fs.readdirSync(dir);
+  let draft = null;
+  if (names.length) {
+    // commit이 남긴 메타 사본 하나만 허용한다. 입력·자격·워커 등 다른 흔적이 있으면 건드리지 않는다.
+    const match = names.length === 1 && /^meta\.json\.([1-9]\d{0,9})$/.exec(names[0]);
+    if (!match) return { state: "unknown" };
+    const pid = Number(match[1]);
+    const draftPath = file(dir, names[0]);
+    const s = stat(draftPath);
+    if (pid > 2147483647 || !s?.isFile() || s.uid !== process.getuid() || s.nlink !== 1 || (s.mode & 0o177)) {
+      return { state: "unknown" };
+    }
+    const stagedMeta = readJson(dir, names[0]);
+    if (!ownsMeta(stagedMeta, i.digest) || now - stagedMeta.created < ${STAGING_MS} || pidStamp(pid) !== null || !unchanged(draftPath, s)) {
+      return { state: "unknown" };
+    }
+    draft = draftPath;
+  }
+  if (!unchanged(dir, slot)) return { state: "unknown" };
+  if (i.op !== "reap") return { state: "lost" };
+  if (draft) fs.unlinkSync(draft);
+  fs.rmdirSync(dir);   // 새 파일이 생겼으면 지우지 않는다.
+  return { state: "missing" };
+}
+
 function supervise(dir, nonce, runtimeSec) {
   const cwd = file(dir, "work");
   const credentials = file(dir, "credentials");
@@ -336,18 +373,21 @@ function supervise(dir, nonce, runtimeSec) {
 async function command(i) {
   const home = i.home;
   if (process.env.HOME !== home || fs.realpathSync(home) !== home || !folder(home, false, false)) throw new Error();
+  if (i.op === "check-home") return { available: true };
   if (!/^[0-9a-f]{64}$/.test(i.digest)) throw new Error();
   const make = i.op === "start";
   const lively = file(home, ".lively"), root = file(lively, "direct-collect"), dir = file(root, i.digest);
   if (!folder(lively, make, false) || !folder(root, make, true)) return { state: "missing" };
   let created = false;
+  const createdAt = Date.now();
   if (make) {
     try { fs.mkdirSync(dir, { mode: 0o700 }); created = true; } catch (e) { if (e.code !== "EEXIST") throw e; }
   }
   if (created) {
     try {
       // mkdir를 한 프로세스만 입력과 nonce를 쓴다. 다른 시작 요청은 아래에서 기존 실행을 본다.
-      commit(dir, "meta.json", { nonce: i.nonce, harness: i.harness, created: Date.now() });
+      // 메타 쓰기 전에 멈췄던 프로세스가 늦게 살아나도 원래 준비 시각을 기준으로 감독기가 시작을 차단한다.
+      commit(dir, "meta.json", { nonce: i.nonce, harness: i.harness, created: createdAt });
       const credentials = file(dir, "credentials");
       fs.mkdirSync(credentials, { mode: 0o700 });
       fs.mkdirSync(file(dir, "work"), { mode: 0o700 });
@@ -367,15 +407,11 @@ async function command(i) {
       throw new Error();
     }
   }
-  if (!folder(dir, false, true)) return { state: "missing" };
+  const slot = folder(dir, false, true);
+  if (!slot) return { state: "missing" };
   const meta = readJson(dir, "meta.json");
-  if (!meta && i.op === "reap" && Date.now() - stat(dir)?.mtimeMs >= ${STAGING_MS} && fs.readdirSync(dir).length === 0) {
-    // 시작 프로세스가 디렉터리만 만들고 꺼진 경우다. 자격을 쓰기 전에 meta를 먼저 확정한다.
-    fs.rmdirSync(dir);
-    return { state: "missing" };
-  }
-  if (!meta || !/^[0-9a-f]{64}$/.test(meta.nonce) || !meta.nonce.startsWith(i.digest.slice(13, 45))
-      || !Number.isFinite(meta.created) || (meta.harness !== "claude" && meta.harness !== "codex")) return { state: "unknown" };
+  if (!meta) return beforeMeta(dir, slot, i);
+  if (!ownsMeta(meta, i.digest)) return { state: "unknown" };
   let end = readJson(dir, "exit.json");
   let live = false, starting = false;
   if (!end) {
@@ -427,7 +463,7 @@ if (process.argv.length > 4) {
 type LocalResult = { state: "missing" | "unknown" | "starting" | "running" | "done" | "lost" | "error"; harness?: Harness;
   stream?: string; clipped?: boolean; exit?: unknown; result?: unknown };
 
-export function makeDirectCollectSeat(d: SeatDeps = defaults) {
+export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStart = false } = {}) {
   const starting = new Map<string, Promise<void>>();
   function location(user: LivelyUser, runId: string) {
     const mode = d.mode();
@@ -518,6 +554,8 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults) {
     async start(user: LivelyUser, runId: string, job: DirectJob): Promise<void> {
       const at = location(user, runId);
       if (!at) throw new HttpError(503, "직접 수집을 실행할 중앙 자리를 확인하지 못했습니다");
+      // 자리 조회와 같은 좌표로 가른다. 관리형 시작은 가짜 실행기 시험에서만 연다.
+      if (at.mode !== "local" && !allowManagedStart) throw new HttpError(403, "직접 수집에 사용할 수 있는 로컬 실행 자리가 필요합니다");
       const pending = starting.get(at.digest);
       if (pending) return pending;
       const p = start(user, at, job).catch((error: unknown) => {
@@ -576,7 +614,19 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults) {
 const seat = makeDirectCollectSeat();
 /** 제공사 구독 인증을 쓰는 새 수집은 로컬에서만 연다. 호스팅 서비스에는 별도의 공식 인증이 필요하다. */
 export const localDirectCollectionAvailable = (): boolean => defaults.mode() === "local";
-export const localDirectCollectOwnerAvailable = async (user: LivelyUser): Promise<boolean> => !!await defaults.ownerHome(user);
+export async function localDirectCollectOwnerAvailable(
+  user: LivelyUser, d: Pick<SeatDeps, "mode" | "ownerHome" | "member"> = defaults,
+): Promise<boolean> {
+  try {
+    if (!user.userId || d.mode() !== "local") return false;
+    const owner = await d.ownerHome(user);
+    if (!owner) return false;
+    const check = await d.member<{ available?: boolean }>(
+      owner.osUser, LOCAL_JS, { op: "check-home", home: owner.home }, { timeoutMs: 5000 },
+    );
+    return check?.available === true;
+  } catch { return false; }
+}
 export const directCollectSeatTimeout = (sec: number): number => jobTimeout(defaults.mode(), sec);
 export const startDirectCollectSeat = seat.start;
 export const readDirectCollectSeat = seat.read;

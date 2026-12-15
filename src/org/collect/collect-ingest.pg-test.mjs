@@ -18,6 +18,7 @@ const { planCollectUnits } = await import(`${DIST}/terminal/collect-run.js`);
 const log = await import(`${DIST}/org/collect/run-log.js`);
 const { collectRunCapabilities } = await import(`${DIST}/capabilities/collect-run.js`);
 const { invalidateSourceVisRules } = await import(`${DIST}/v6/source-vis-policy.js`);
+const { setMemberAiRoute } = await import(`${DIST}/org/store/connect-pref.js`);
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -191,6 +192,18 @@ try {
         && after.cursor?.ts === SINCE && after.cursor?.span === 43_200
         && after.read_at?.getTime() === before.read_at?.getTime() && after.last_item_at?.getTime() === before.last_item_at?.getTime(),
       JSON.stringify({ unit, cursor: after.cursor, readAt: after.read_at }));
+  }
+  {
+    const before = await unitBy(CH2);
+    const u = planned(u2);
+    const result = await ingestRun({ member: A, plan: { ...plan, units: [u] }, direct: true, now: NOW + 2_000, files: [
+      file("Slack", "slack_read_channel", { unknown: "깨진 결과" }, { channel_id: CH2, oldest: u.since, latest: u.until }),
+    ] });
+    const after = await unitBy(CH2);
+    chk("I2eb 형식을 모르는 주 응답은 직접 수집 성공이나 읽은 시각으로 기록되지 않는다",
+      result.state === "failed" && result.stored === 0 && result.per_unit?.[0]?.complete === false
+        && after.read_at?.getTime() === before.read_at?.getTime() && after.last_item_at?.getTime() === before.last_item_at?.getTime(),
+      JSON.stringify({ result, readAt: after.read_at }));
   }
   {
     //  저장이 하나라도 실패한 판 · 원문이 잘린 판은 위치·구간·«마지막 글 시각» 을 아예 건드리지 않는다(수집기에서 넘어온 단위는 마지막 글
@@ -620,6 +633,19 @@ try {
         r.state === "done" && p?.complete === true && p?.inserted === 2 && p?.cursor_moved === true && after.cursor?.after === Number(UNTIL_G) && p?.next != null && after.next_at != null && r.partial === false
           && (await all(X2))[0]?.parent_external_id === X1, JSON.stringify({ p, cursor: after.cursor, next: after.next_at }));
       chk("CG2b 같은 원문을 Claude 판이라고 넘기면 하나도 풀지 않는다(제공자가 섞이지 않는다)", asClaude.state === "failed" && asClaude.captures === 0, JSON.stringify({ ...asClaude, per_unit: undefined }));
+      const disabledMail = "18c1a9000000c003";
+      await setMemberAiRoute(A, "google", "chatgpt", false);
+      try {
+        const pending = [boxFile(BOX_A), gpt("search_emails", { emails: [{ id: disabledMail }] }, { query: QUERY }), mail(disabledMail, "해제 전에 받은 시험 원문")];
+        const skipped = await ingestRun({ member: A, plan: plan2, direct: true, files: pending, now: NOW + 1_000 });
+        const atWrite = await store.storeUnitItems(g.id, [{ provenance: { system: "gmail", external_id: disabledMail },
+          title: "시험 메일", body: "실제 저장 경계 시험" }], { member: A, directProvider: "chatgpt" });
+        chk("CG2c 가져오기에서 챗지피티 수집을 끈 뒤에는 대기 결과와 늦은 저장 모두 자료를 만들지 않는다",
+          skipped.state === "failed" && skipped.captures === 0 && atWrite.refused === 1 && (await all(disabledMail)).length === 0,
+          JSON.stringify({ skipped, atWrite }));
+      } finally {
+        await setMemberAiRoute(A, "google", "chatgpt", true);
+      }
       //  같은 메일이 Claude 길로 들어온다 — 같은 좌표 · 같은 본문이라 새 행도, «내용이 바뀐 시각» 도 없다.
       const before = (await all(X1))[0];
       const c = await ingestRun({ member: A, plan: { mode: "collect", units: [gu], planned_at: PLANNED }, now: NOW + 1000, files: [

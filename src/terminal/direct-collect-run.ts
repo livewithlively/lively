@@ -7,11 +7,12 @@ import { directJob, jobApps, type DirectOutput } from "../org/collect/direct/job
 import { ingestRun, toIngestPlan } from "../org/collect/run-ingest.js";
 import * as log from "../org/collect/run-log.js";
 import { gatewayExit } from "../org/collect/run-outcome.js";
-import { planProviderOf } from "../org/collect/run-provider.js";
+import { planProviderOf, type CollectProvider } from "../org/collect/run-provider.js";
 import { leaseUnits, LEASE_MARGIN_MS, releaseRunLeases } from "../org/collect/unit-schedule.js";
 import { recordCollectOutcome } from "../org/collect/unit-store.js";
 import { chatgptCollectEnabled, memberAiConnectorsPolicy } from "../org/store/member-ai-connectors.js";
 import { getMember } from "../org/store/members.js";
+import { aiCollectionAllowed } from "../org/store/connect-pref.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { axisOn } from "../v6/visibility-axes.js";
 import {
@@ -38,10 +39,14 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
   if (plan.provider === "chatgpt" && !await permitsChatgptMail().catch(() => false)) throw new HttpError(409, "지메일 수집에는 자료 공개범위가 필요합니다");
   const recorded: log.DirectRunPlan = { ...plan, execution: "direct" };
   const job = directJob({ plan: recorded, mailbox: member.email, timeoutSec });
+  const provider = planProviderOf(recorded)!;
+  const plannedApps = jobApps(job.plan);
+  const allowed = () => aiCollectionAllowed(member.id, provider, plannedApps).catch(() => false);
+  if (!await allowed()) throw new HttpError(403, "켜 둔 수집 연결을 확인하지 못했습니다");
   job.timeoutSec = directCollectSeatTimeout(job.timeoutSec);
   const started = new Date();
   const deadline = new Date(started.getTime() + job.timeoutSec * 1000 + GRACE_MS);
-  const apps = jobApps(job.plan).map((app) => COLLECT_APPS[planProviderOf(recorded)!][app]);
+  const apps = plannedApps.map((app) => COLLECT_APPS[provider][app]);
   const reservation = { runId, member: member.id, mode: plan.mode, plan: recorded, apps, model: "direct", started, deadline };
   if (!await log.reserveCollectRun(reservation)) {
     throw new HttpError(409, "이미 도는 수집 실행이 있습니다. 끝난 뒤 다시 시작해 주세요");
@@ -49,7 +54,10 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
   const leased = unitsToLease(plan);
   try {
     if (leased.length) await leaseUnits(leased, runId, deadline.getTime() + LEASE_MARGIN_MS);
+    if (!await allowed()) throw new HttpError(403, "수집을 시작하기 전에 연결 설정이 바뀌었습니다");
     await startDirectCollectSeat(user, runId, job);
+    // 시작 응답을 기다리는 사이 해제됐으면 실행을 다시 찾지 않아도 즉시 중단한다.
+    if (!await allowed()) await reap(user, member.id, runId, true);
   } catch (error) {
     if (error instanceof DirectCollectStartUnconfirmedError) {
       logger.warn({ runId }, "[collect-run] 시작 응답을 확인하지 못했다. 실행 기록으로 결과를 확인한다");
@@ -130,6 +138,12 @@ export async function readDirectRun(user: LivelyUser, runId: string, known?: log
   return read;
 }
 
+export async function stopDirectRunsForRoute(user: LivelyUser, provider: CollectProvider, app: string): Promise<void> {
+  const connector = COLLECT_APPS[provider][app];
+  if (!user.userId || !connector || !localDirectCollectionAvailable()) return;
+  for (const runId of await log.activeDirectRunsOfRoute(user.userId, provider, connector)) await readDirectRun(user, runId);
+}
+
 async function finishDirectRun(user: LivelyUser, runId: string, member: string, r: log.DirectRunRow): Promise<CollectRunView> {
   const savedExit = r.ended_at ? { endedAt: new Date(r.ended_at).toISOString(), error: r.error, code: r.outcome === "ok" ? 0 : null } : null;
   if (r.ingest?.state === "done" || r.ingest?.state === "failed") {
@@ -142,9 +156,13 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
   }
   const policy = await memberAiConnectorsPolicy();
   if (policy === "unknown") return view(runId, r, "running", savedExit);
-  const permits = planProviderOf(r.plan) === "chatgpt" && policy === "allowed" ? await permitsChatgptMail().catch(() => null) : true;
+  const plannedProvider = planProviderOf(r.plan);
+  const permits = plannedProvider === "chatgpt" && policy === "allowed" ? await permitsChatgptMail().catch(() => null) : true;
   if (permits === null) return view(runId, r, "running", savedExit);
-  const blocked = policy === "blocked" || !permits || !localDirectCollectionAvailable();
+  const routes = plannedProvider && policy === "allowed" && permits
+    ? await aiCollectionAllowed(member, plannedProvider, jobApps(r.plan)).catch(() => null) : false;
+  if (routes === null) return view(runId, r, "running", savedExit);
+  const blocked = !routes || !localDirectCollectionAvailable();
   const seat = blocked ? null : await readDirectCollectSeat(user, runId);
   if (seat && waitForDirectSeat(seat.state, new Date(r.deadline_at).getTime(), Date.now())) return view(runId, r, "running", savedExit);
   const plan = toIngestPlan(r.plan.mode, r.plan);
@@ -162,7 +180,7 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
   }
 
   let ingest: Record<string, unknown> = { state: "failed", mode: claim.mode,
-    error: blocked ? "워크스페이스의 수집 설정이 바뀌어 실행을 중단했습니다" : "직접 수집 결과를 확인하지 못했습니다" };
+    error: blocked ? "수집 연결 설정이 바뀌어 실행을 중단했습니다" : "직접 수집 결과를 확인하지 못했습니다" };
   const ownPlan = toIngestPlan(claim.mode, claim.plan);
   const provider = planProviderOf(ownPlan);
   const current = result?.captures.summary ? await memberAiConnectorsPolicy() : "blocked";
@@ -172,7 +190,7 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
     if (ownPlan && result?.captures.summary && provider
       && (await getMember(member))?.state === "active"
       && current === "allowed" && stillPermits) {
-      ingest = { ...await ingestRun({ member, plan: ownPlan, files: result.captures.files, truncated: result.captures.truncated, runId }),
+      ingest = { ...await ingestRun({ member, plan: ownPlan, files: result.captures.files, truncated: result.captures.truncated, runId, direct: true }),
         ...(result.captures.summary.code === "output-limit" ? { partial: true } : {}) };
       if (result.health) await recordCollectOutcome({
         member, runId, exit: { error: typeof exit.error === "string" ? exit.error : null, code: typeof exit.code === "number" ? exit.code : null },

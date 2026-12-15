@@ -12,10 +12,10 @@
 //   못 읽으면 **모으지 않는 쪽**이다. 그래서 아래 읽기 함수들은 실패를 삼키지 않고 던진다 — 접는 방향은 부르는 쪽이 정한다
 //   (담당 판정 = 그 판정에서 구성원 계정을 모두 건너뜀 · 수집 실행 = 띄우지 않음 · 길 상태 = off/unknown).
 //   순수부(앱 키 대응 · 색인 · SQL 조각)는 org/connect-ai-off.ts.
-import { itemsPool } from "../../db/client.js";
+import { itemsPool, withTx } from "../../db/client.js";
 import { tenantSlug } from "../../terminal/catalog.js";
 import { isCollectProvider, type CollectProvider } from "../collect/run-provider.js";
-import { aiRouteAppOf, type AiOffRow } from "../connect-ai-off.js";
+import { aiOffPairs, aiRouteAppOf, type AiOffRow } from "../connect-ai-off.js";
 
 /**
  * 도구 이름 · 대리 MCP 서버 이름 → 앱 키. http_proxy 프리셋은 `<앱>_` 로, 대리 MCP 도구는 `ext__<서버>__` 로 짓는다
@@ -115,6 +115,21 @@ export async function memberAiOffByApp(memberId: string, q: Q = itemsPool): Prom
   return out;
 }
 
+/** 앱 목록은 수집 단위의 키를 쓴다. 읽지 못한 설정은 부르는 곳에서 닫힌 상태로 처리한다. */
+export async function aiCollectionAllowed(memberId: string, provider: CollectProvider, apps: readonly string[], q: Q = itemsPool): Promise<boolean> {
+  const off = aiOffPairs(await loadAiOffRows(q, [memberId]));
+  return !off.some((entry) => entry.provider === provider && apps.includes(entry.unit_app));
+}
+
+const lockAiRoutes = (q: Q, memberId: string) =>
+  q.query(`SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, [`ai-collection-route:${keyOf(memberId)}`]);
+
+/** 실제 쓰기 트랜잭션 안에서 해제와 직렬화한다. 설정 행이 아직 없는 경우에도 같은 잠금을 잡는다. */
+export async function lockAiCollectionAllowed(q: Q, memberId: string, provider: CollectProvider, app: string): Promise<boolean> {
+  await lockAiRoutes(q, memberId);
+  return aiCollectionAllowed(memberId, provider, [app], q);
+}
+
 /**
  * 이 앱을 이 제공자의 내 계정으로 모을지 켜고 끈다. 바뀌었으면 true. 본인 것만(부르는 쪽이 본인 id 를 넘긴다).
  *  그 (앱, 제공자)에 `ai` 길이 없으면 던진다. 켜기는 줄을 만들지 않는다(줄이 없으면 이미 켬이다).
@@ -122,19 +137,17 @@ export async function memberAiOffByApp(memberId: string, q: Q = itemsPool): Prom
 export async function setMemberAiRoute(memberId: string, app: string, provider: CollectProvider, on: boolean): Promise<boolean> {
   const a = String(app).trim().toLowerCase();
   if (!isCollectProvider(provider) || !aiRouteAppOf(a, provider)) throw new Error(`이 앱에는 그 AI 계정으로 모으는 길이 없습니다: ${a}`);
-  if (on) {
-    const r = await itemsPool.query(
-      `UPDATE member_connect_pref SET ai_off = array_remove(ai_off, $3::text), updated_at = now()
-        WHERE member_id=$1 AND app=$2 AND ai_off @> ARRAY[$3::text] RETURNING app`, [memberId, a, provider]);
+  return withTx(async (client) => {
+    await lockAiRoutes(client, memberId);
+    const r = await client.query(on
+      ? `UPDATE member_connect_pref SET ai_off = array_remove(ai_off, $3::text), updated_at = now()
+          WHERE member_id=$1 AND app=$2 AND ai_off @> ARRAY[$3::text] RETURNING app`
+      : `INSERT INTO member_connect_pref(member_id, app, ai_off, updated_at) VALUES($1,$2,ARRAY[$3::text],now())
+         ON CONFLICT (tenant_id, member_id, app) DO UPDATE SET ai_off = array_append(member_connect_pref.ai_off, $3::text), updated_at = now()
+           WHERE NOT member_connect_pref.ai_off @> ARRAY[$3::text]
+         RETURNING app`, [memberId, a, provider]);
     return (r.rowCount ?? 0) > 0;
-  }
-  //  ON CONFLICT 타깃에 tenant_id — 테넌시 층이 PK 를 (tenant_id, …) 로 다시 쓴다(setMemberTools 와 같은 규약).
-  const r = await itemsPool.query(
-    `INSERT INTO member_connect_pref(member_id, app, ai_off, updated_at) VALUES($1,$2,ARRAY[$3::text],now())
-     ON CONFLICT (tenant_id, member_id, app) DO UPDATE SET ai_off = array_append(member_connect_pref.ai_off, $3::text), updated_at = now()
-       WHERE NOT member_connect_pref.ai_off @> ARRAY[$3::text]
-     RETURNING app`, [memberId, a, provider]);
-  return (r.rowCount ?? 0) > 0;
+  });
 }
 
 /** (시험용) 캐시를 비운다. */

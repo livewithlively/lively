@@ -13,7 +13,11 @@ import { callTaskOp } from "../node/sandbox-task.js";
 import { localTaskFs } from "../node/tasks.js";
 import { captureLine, directJob, summaryLine } from "../org/collect/direct/job.js";
 import type { CollectProvider } from "../org/collect/run-provider.js";
-import { DIRECT_COLLECT_MANAGED_MAX_JOB_SEC, DirectCollectStartUnconfirmedError, makeDirectCollectSeat } from "./direct-collect-seat.js";
+import { installTenantSlugResolver, tenantSlug } from "./catalog.js";
+import {
+  DIRECT_COLLECT_MANAGED_MAX_JOB_SEC, DirectCollectStartUnconfirmedError, localDirectCollectOwnerAvailable,
+  makeDirectCollectSeat, startDirectCollectSeat,
+} from "./direct-collect-seat.js";
 
 const alice: LivelyUser = { userId: "alice", email: "", scopes: [], projects: [] };
 const bob: LivelyUser = { ...alice, userId: "bob" };
@@ -80,7 +84,7 @@ class FakeOp {
     return { ok: true, unit, removed_dir: true };
   };
 
-  seat(over: Partial<NonNullable<Parameters<typeof makeDirectCollectSeat>[0]>> = {}) {
+  seat(over: Partial<NonNullable<Parameters<typeof makeDirectCollectSeat>[0]>> = {}, allowManagedStart = true) {
     return makeDirectCollectSeat({
       mode: () => "managed", workspace: () => ({ slug: "example-tenant", id: "fixture-tenant" }),
       root: () => this.root, sandboxAvailable: () => true, now: () => this.now,
@@ -89,7 +93,7 @@ class FakeOp {
       ownerHome: async () => ({ osUser: "box_alice", home: "/synthetic/box_alice" }),
       member: async () => { assert.fail("관리형 실행이 셀프호스트로 내려갔습니다"); },
       ...over,
-    });
+    }, { allowManagedStart });
   }
 
   get only() {
@@ -109,6 +113,30 @@ const writeStream = (dir: string, text: string) => fs.writeFile(path.join(dir, "
 const count = (op: FakeOp, name: string) => op.calls.filter((x) => x.op === name).length;
 const plain503 = (err: unknown): boolean => !(err instanceof DirectCollectStartUnconfirmedError)
   && (err as { status?: number }).status === 503 && !String(err).includes(raw);
+
+test("제품 시작은 최종 좌표가 관리형이면 실행기 호출 전에 거절한다", (t) =>
+  inScratch("direct-seat-product-", async (root) => {
+    const names = ["LIVELY_CODE_ROOT", "LIVELY_TASK_DATA_ROOT", "LIVELY_NODE_TOKEN"] as const;
+    const original = names.map((key) => process.env[key]);
+    const slug = tenantSlug();
+    let calls = 0;
+    t.mock.method(net, "createConnection", () => { calls++; throw new Error("가짜 관리형 실행기"); });
+    process.env.LIVELY_CODE_ROOT = root;
+    process.env.LIVELY_TASK_DATA_ROOT = root;
+    delete process.env.LIVELY_NODE_TOKEN;
+    installTenantSlugResolver(() => "fixture-product");
+    try {
+      await assert.rejects(startDirectCollectSeat(alice, runId, job()), { status: 403 });
+      assert.equal(calls, 0);
+    } finally {
+      installTenantSlugResolver(() => slug);
+      names.forEach((key, i) => {
+        const value = original[i];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      });
+    }
+  }));
 
 test("관리형 소켓 계약, 시작 응답 유실, 재시작 뒤 결과 조회와 회수", (t) => withOp(async (op) => {
   let sawProtocol = false;
@@ -190,7 +218,7 @@ test("재시작 뒤 테넌트·구성원과 프로필을 가르고 자기 실행
   const [unit, record] = op.only;
   const otherDir = record.dir.replace(/-c1$/, "-a1");
   await fs.mkdir(otherDir);
-  const restarted = op.seat();
+  const restarted = op.seat({}, false);
   const otherTenant = op.seat({ workspace: () => ({ slug: "example-tenant", id: "another-tenant" }) });
   assert.equal((await restarted.read(bob, runId)).state, "missing");
   assert.equal((await otherTenant.read(alice, runId)).state, "missing");
@@ -348,6 +376,77 @@ function localMember(home: string) {
     });
   };
 }
+
+test("예약 전 같은 구성원 실행 경계에서 계정의 실제 홈을 확인한다", () =>
+  inScratch("direct-seat-owner-", async (root) => {
+    const home = path.join(root, "box_alice");
+    const check = {
+      mode: () => "local" as const,
+      ownerHome: async () => ({ osUser: "box_alice", home }),
+      member: localMember(home),
+    };
+    assert.equal(await localDirectCollectOwnerAvailable(alice, check), false);
+    await fs.mkdir(home, { mode: 0o700 });
+    assert.equal(await localDirectCollectOwnerAvailable(alice, check), true);
+    assert.deepEqual(await fs.readdir(home), []);
+    assert.equal(await localDirectCollectOwnerAvailable(alice, { ...check, member: localMember(root) }), false);
+    assert.equal(await localDirectCollectOwnerAvailable(alice, { ...check, mode: () => "managed" }), false);
+  }));
+
+function localStage(root: string, id = runId) {
+  const home = path.join(root, "box_alice");
+  const workspace = { slug: "example-tenant", id: "fixture-tenant" };
+  const digest = createHash("sha256").update(JSON.stringify([workspace.id, workspace.slug, alice.userId, id])).digest("hex");
+  const dir = path.join(home, ".lively", "direct-collect", digest);
+  const seat = new FakeOp(root).seat({
+    mode: () => "local", workspace: () => workspace,
+    ownerHome: async () => ({ osUser: "box_alice", home }), member: localMember(home),
+  });
+  return { dir, digest, seat };
+}
+const ageStage = (dir: string) => fs.utimes(dir, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+
+test("메타 없이 비어 있는 준비 자리는 유예를 지나 유실과 안전 회수로 이행한다", () =>
+  inScratch("direct-seat-empty-stage-", async (root) => {
+    const { dir, seat } = localStage(root);
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    assert.equal((await seat.read(alice, runId)).state, "unknown");
+    assert.equal(await seat.reap(alice, runId, true), false);
+    await ageStage(dir);
+    const result = await seat.read(alice, runId);
+    assert.ok(result.state === "done" && result.exit === null && result.output.files.length === 0 && result.output.truncated);
+    assert.equal(await seat.reap(alice, runId), true);
+    assert.equal((await seat.read(alice, runId)).state, "missing");
+  }));
+
+test("소유가 확인된 미완성 메타는 회수하고 실행 흔적이나 살아 있는 작성자가 있으면 보존한다", () =>
+  inScratch("direct-seat-meta-stage-", async (root) => {
+    const { dir, digest, seat } = localStage(root);
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    const nonce = digest.slice(13, 45) + "a".repeat(32);
+    const draft = JSON.stringify({ nonce, harness: "claude", created: Date.now() - 120_000 });
+    const active = path.join(dir, `meta.json.${process.pid}`);
+    await fs.writeFile(active, draft, { mode: 0o600 });
+    await ageStage(dir);
+    assert.equal((await seat.read(alice, runId)).state, "unknown");
+    assert.equal(await seat.reap(alice, runId, true), false);
+    // 신호를 보내지 않고 부재를 확인할 수 있는 PID로 중단된 준비를 흉내 낸다.
+    const orphan = path.join(dir, "meta.json.2147483647");
+    await fs.rename(active, orphan);
+    const runner = path.join(dir, "run.mjs");
+    await fs.writeFile(runner, "// 가짜 실행 흔적", { mode: 0o600 });
+    await ageStage(dir);
+    assert.equal((await seat.read(alice, runId)).state, "unknown");
+    assert.equal(await seat.reap(alice, runId, true), false);
+    assert.ok((await fs.stat(runner)).isFile());
+    assert.ok((await fs.stat(orphan)).isFile());
+    await fs.unlink(runner);
+    await ageStage(dir);
+    const result = await seat.read(alice, runId);
+    assert.ok(result.state === "done" && result.exit === null && result.output.truncated);
+    assert.equal(await seat.reap(alice, runId), true);
+    assert.equal((await seat.read(alice, runId)).state, "missing");
+  }));
 
 test("셀프호스트에서 손상된 상태와 읽을 수 없는 완료 출력을 유실로 확정하지 않는다", () =>
   inScratch("direct-seat-local-state-", async (root) => {

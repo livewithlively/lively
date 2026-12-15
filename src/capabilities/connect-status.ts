@@ -13,6 +13,7 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { canManageWorkspace, isAdmin } from "./principal.js";
 import { gatewayUrl } from "../gateway-url.js";
+import { logger } from "../log.js";
 import { connectVariant } from "../org/delivery/connect-skills.js";
 import { decideConnectNext, type ConnectNext } from "../org/connect-next.js";
 import { slackCollectState } from "./slack-connect.js";
@@ -585,6 +586,10 @@ const meConnectRouteSet: Capability = {
     //   꺼 둔 길을 다시 켠 호출에는 경고를 싣는다. 부른 쪽이 사람 화면인지 AI 인지 가르지 않는다 — 화면은 이 칸을 읽지 않고(제 말로 알린다),
     //   AI 는 어느 문(MCP · REST)으로 부르든 받는다. 이미 켜져 있던 길(changed:false)과 끄는 호출에는 싣지 않는다.
     const unitApp = aiRouteAppOf(app, provider) ?? app;
+    if (!input.enabled && changed) {
+      void import("../terminal/direct-collect-run.js").then((m) => m.stopDirectRunsForRoute(user, provider, unitApp))
+        .catch(() => logger.warn({ app, provider }, "[connect] 꺼 둔 앱의 실행은 다음 상태 확인에서 중단합니다"));
+    }
     const warn = input.enabled && changed;
     const canCollect = provider === "claude" || (warn && await memberAiConnectorsPolicy() === "allowed"
       && await import("../terminal/direct-collect-seat.js").then((m) => m.localDirectCollectionAvailable())

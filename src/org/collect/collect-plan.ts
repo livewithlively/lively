@@ -499,6 +499,8 @@ export interface UnitHarvest {
   items: RawItem[];
   /** 이 단위의 결과(도구 호출) 수 — 0 이면 이 판은 이 단위를 안 읽었다(위치·읽은 시각을 옮기지 않는다). */
   reads: number;
+  /** 채널·메일 검색·페이지 본문 중 계획과 일치하는 제 모양의 응답이 있었나. */
+  primaryRead: boolean;
   /** 계획한 구간을 끝까지 읽었다는 증거가 다 있나(머리말 ①~③). */
   complete: boolean;
   /** 끝까지가 아니면 첫 이유(기록·지표용). */
@@ -529,6 +531,8 @@ export interface UnitHarvest {
 }
 
 export interface HarvestOpts {
+  /** 직접 실행은 검증된 주 읽기 응답이 있어야 완료다. */
+  requirePrimary?: boolean;
   /** 계획 시각(epoch 초) — 구간 끝이 «지금» 인 판의 위치 · 마지막 글 시각의 상한. 없으면 그런 판의 위치는 안 옮긴다. */
   plannedAt?: number | null;
   /** #4744 이 판에 실은 링크 — 그 대상을 읽은 결과는 «링크 읽기» 로 받는다. */
@@ -647,7 +651,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
   const seen = new Map<number, Map<string, { it: RawItem; rank: number }>>();
   for (const u of units) {
     byUnit.set(u.id, {
-      items: [], reads: 0, complete: false, why: null, nextCursor: null, advanced: false, lastItemAt: null, unparsed: 0, stuck: false, sample: null,
+      items: [], reads: 0, primaryRead: false, complete: false, why: null, nextCursor: null, advanced: false, lastItemAt: null, unparsed: 0, stuck: false, sample: null,
       oldThreads: { found: 0, read: 0 }, gone: 0,
     });
     seen.set(u.id, new Map());
@@ -713,10 +717,12 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       h.reads++;
       if (!r.wellFormed) { bad(u, c); continue; }
       good(u, c);
+      const inWindow = sameNum(c.input.oldest, u.since) && sameNum(c.input.latest, u.until ?? null);
+      h.primaryRead ||= inWindow && r.channel?.id === u.ref;
       for (const m of r.messages) put(u, slackItem(m, { instance: u.instance, channel: u.ref, channelName: r.channel?.name }), 1);
       push(chanPages, u.id, {
         inCursor: str(c.input.cursor), outCursor: r.cursor, end: r.end, msgs: r.messages,
-        inWindow: sameNum(c.input.oldest, u.since) && sameNum(c.input.latest, u.until ?? null),
+        inWindow,
       });
     } else if (c.tool === "slack_read_thread") {
       const r = parseSlackThread(c);
@@ -774,9 +780,11 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       if (c.tool === "search_threads") {
         if (!isGmailSearch(c)) { bad(u, c); continue; }
         good(u, c);
+        const inPlan = sameText(c.input.query, gmailQuery(u));
+        h.primaryRead ||= inPlan;
         const { threads, next } = gmailSearchPage(c);
         //  검색 결과의 메시지는 한 줄 요약이라 자료로 넣지 않는다(본문 전체가 있던 자료를 요약으로 덮지 않게) — 펼친 스레드에서만 넣는다.
-        push(searchPages, u.id, { inCursor: str(c.input.pageToken), outCursor: next, end: !next, inPlan: sameText(c.input.query, gmailQuery(u)), threads });
+        push(searchPages, u.id, { inCursor: str(c.input.pageToken), outCursor: next, end: !next, inPlan, threads });
       } else {
         if (!isGmailFetch(c)) { bad(u, c); continue; }
         good(u, c);
@@ -795,6 +803,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       h.reads++;
       if (!p) { bad(u, c); continue; }
       good(u, c);
+      h.primaryRead ||= p.id === u.ref;
       put(u, notionItem(p, { instance: u.instance }), 1);
       notionOk.add(u.id);
     }
@@ -854,6 +863,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       h.why = "모르는 앱";
     }
     if (outputLimit) h.why = "응답이 출력 상한을 넘었습니다";
+    if (opts.requirePrimary && !h.primaryRead) h.why ??= "주 읽기의 응답을 확인하지 못했습니다";
     h.complete = h.why == null;
     h.sample = harvestSample(u, h, plannedAt);
 

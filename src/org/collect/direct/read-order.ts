@@ -5,7 +5,7 @@
 //  하네스를 모른다 — ReadIo.call 만 쓴다. 다음 쪽 · 펼칠 스레드 · 링크는 저장 단계와 **같은 해석기**로 얻는다(새 풀이를 만들지 않는다).
 //  한 호출이 실패하면 그 단위만 덜 읽은 것으로 끝난다(멈춤의 판정은 access.ts — 여기로는 던져져 온다).
 import {
-  PAGES_PER_UNIT, SLACK_LIST_TYPES, SLACK_SEARCH_LIMIT, SLACK_SEARCH_TOOL, THREADS_PER_UNIT, gmailQuery, harvestUnits, sameRunLinkUnit, slackSearchArgs,
+  PAGES_PER_UNIT, SLACK_LIST_TYPES, SLACK_SEARCH_LIMIT, SLACK_SEARCH_TOOL, THREADS_PER_UNIT, gmailQuery, harvestListing, harvestUnits, sameRunLinkUnit, slackSearchArgs,
   type CollectPlan, type PlannedUnit,
 } from "../collect-plan.js";
 import {
@@ -144,26 +144,33 @@ async function chatgptGmailUnit(io: ReadIo, u: PlannedUnit, noteRead: NotePrimar
 
 // ── 목록 실행 ────────────────────────────────────────────────────────────────
 
+/** ingestListing과 같은 원문 판정으로 목록 실행의 성패를 가린다. */
+function requireParsedListing(app: string, caps: readonly Capture[], failure: FailCode | null): void {
+  const listing = harvestListing(caps, app);
+  if (!listing.calls) throw new AppStop(failure ?? "other");
+  if (!listing.units.length && listing.unparsed > 0) throw new AppStop("other");
+}
+
 export async function readListing(io: ReadIo, provider: CollectProvider, app: string, mailbox: string | null): Promise<void> {
   if (app === "slack") {
     const result = await pages(io, "slack", "slack_list_user_channels", { types: SLACK_LIST_TYPES.join(","), limit: 200, exclude_archived: true }, {
       cursor: "cursor", max: SLACK_LIST_PAGES, next: (c) => parseSlackChannelList(c).cursor,
     });
-    if (!result.caps.length) throw new AppStop(result.failure ?? "other");
+    requireParsedListing(app, result.caps, result.failure);
   } else if (app === "notion") {
     const list = (tool: string, args: Record<string, unknown>) => pages(io, "notion", tool, { ...args, limit: 200 }, {
       cursor: "cursor", max: NOTION_LIST_PAGES, next: (c) => parseNotionList(c).cursor,
     });
     //  새 도구가 없는(옛) 커넥터면 옛 이름 셋으로 — 지시의 4번과 같다.
     const now = io.has("notion", "notion-list-pages");
-    let anyRead = false;
+    const caps: Capture[] = [];
     let firstFailure: FailCode | null = null;
     for (const source of ["shared", "private", "recent"]) {
       const result = await (now ? list("notion-list-pages", { source }) : list(`notion-list-${source}-pages`, {}));
-      anyRead ||= result.caps.length > 0;
+      caps.push(...result.caps);
       firstFailure ??= result.failure;
     }
-    if (!anyRead) throw new AppStop(firstFailure ?? "other");
+    requireParsedListing(app, caps, firstFailure);
   } else if (provider === "chatgpt") {
     await chatgptBox(io, mailbox);
   } else {

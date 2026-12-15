@@ -92,6 +92,14 @@ export async function getDirectRun(runId: string, member: string): Promise<Direc
   return (r.rows[0] as DirectRunRow | undefined) ?? null;
 }
 
+export async function activeDirectRunsOfRoute(member: string, provider: CollectProvider, connector: string): Promise<string[]> {
+  const r = await itemsPool.query<{ run_id: string }>(
+    `SELECT run_id FROM collect_run WHERE member_id=$1 AND plan->>'execution'='direct'
+      AND COALESCE(plan->>'provider', 'claude')=$2 AND $3::text = ANY(apps)
+      AND deadline_at > now() AND (ended_at IS NULL OR ingest IS NULL)`, [member, provider, connector]);
+  return r.rows.map((x) => x.run_id);
+}
+
 /** 저장 결과가 확정되고 실행 파일을 회수한 뒤 붙인다. 게이트웨이가 재시작해도 회수만 이어 할 수 있다. */
 export async function markDirectRunReaped(runId: string, member: string): Promise<void> {
   await itemsPool.query(

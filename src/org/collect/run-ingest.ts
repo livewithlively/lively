@@ -25,6 +25,8 @@ import {
 import { noteUnitRead, type UnitReadBy } from "./unit-schedule.js";
 import type { ReadNote } from "./schedule-plan.js";
 import { collectProviderOf, planProviderOf, type CollectProvider } from "./run-provider.js";
+import { aiCollectionAllowed } from "../store/connect-pref.js";
+import { jobApps } from "./direct/job.js";
 
 /** #4744 단위 하나의 다음 확인을 적고 실행 기록에 남길 모양으로 — 지금 담당의 판만 쓴다 · 못 적었으면 null(던지지 않는다). */
 async function scheduleNote(unitId: number, note: ReadNote, now: number, by: UnitReadBy): Promise<IngestUnitResult["next"]> {
@@ -145,7 +147,7 @@ const capturesOf = (files: readonly CaptureFile[], provider: CollectProvider): {
 };
 
 /** 목록 실행 → recordUnitListing(verified:true). */
-async function ingestListing(member: string, app: string, caps: Capture[], truncated: boolean, provider: CollectProvider): Promise<Omit<IngestResult, "captures" | "truncated">> {
+async function ingestListing(member: string, app: string, caps: Capture[], truncated: boolean, provider: CollectProvider, direct: boolean): Promise<Omit<IngestResult, "captures" | "truncated">> {
   const connector = COLLECT_APPS[provider][app];
   if (!connector) return { state: "failed", mode: "listing", error: `목록을 모르는 앱: ${app}` };
   const h = harvestListing(caps, app);
@@ -162,15 +164,15 @@ async function ingestListing(member: string, app: string, caps: Capture[], trunc
   const items = normalizeListing(h.units).map((it) => ({ ...it, ref: canonicalCoord(app, coordInst, it.ref).ref }));
   const held = await unitGuards(member, app, coordInst, items.map((i) => i.ref));
   if (!held.size) {
-    const r = await recordUnitListing({ member, app, connector, instance, items: h.units, complete, verified: true, provider }, ctx);
+    const r = await recordUnitListing({ member, app, connector, instance, items: h.units, complete, verified: true, provider, direct }, ctx);
     await dropStaleProofs(member).catch(() => 0);
     return { state: "done", mode: "listing", listed: h.units.length, created: r.created, refused: r.refused.length, complete: complete && !r.complete_ignored, instance, proof_pending: 0 };
   }
   //  열린 단위만 확인으로 올리고(새 단위는 여기서 종류별 기본 공개범위로 선다), 전체를 확인 표시 없이 한 번 더 — «전부» 정리는 이 한 번으로만
   //   (상한·빈 목록 판정이 원래 목록 길이로 되게 원래 목록을 넘긴다).
   const open = items.filter((i) => !held.has(i.ref));
-  const r1 = open.length ? await recordUnitListing({ member, app, connector, instance, items: open, complete: false, verified: true, provider }, ctx) : null;
-  const r2 = await recordUnitListing({ member, app, connector, instance, items: h.units, complete, verified: false, provider }, ctx);
+  const r1 = open.length ? await recordUnitListing({ member, app, connector, instance, items: open, complete: false, verified: true, provider, direct }, ctx) : null;
+  const r2 = await recordUnitListing({ member, app, connector, instance, items: h.units, complete, verified: false, provider, direct }, ctx);
   await requestProof(member, [...held.values()]);
   await dropStaleProofs(member).catch(() => 0);
   const refused = new Set([...(r1?.refused ?? []), ...r2.refused]);
@@ -188,21 +190,24 @@ const PROOF_REASON: Record<ProofResult, string> = {
 
 /** 수집 실행 → 단위마다 storeUnitItems · advanceUnitCursor. */
 async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], now: number, truncated: boolean, runId: string | null,
-  failedCaps: readonly Capture[], provider: CollectProvider): Promise<Omit<IngestResult, "captures" | "truncated">> {
+  failedCaps: readonly Capture[], provider: CollectProvider, direct: boolean): Promise<Omit<IngestResult, "captures" | "truncated">> {
   //  (#5999) 담당은 (구성원, 제공자) 쌍이다 — 이 판의 제공자를 함께 넘겨야 위치 · 다음 확인 시각이 «지금 담당의 판» 으로 받아들여진다.
   const by: UnitReadBy = { member, runId, provider };
   const units = plan.units ?? [];
   if (!units.length) return { state: "failed", mode: "collect", error: "계획에 단위가 없다" };
-  const { byUnit, stray, linked, linkStray } = harvestUnits(caps, units, { plannedAt: plan.planned_at ?? null, links: plan.links ?? [], failed: failedCaps });
+  const { byUnit, stray, linked, linkStray } = harvestUnits(caps, units, {
+    plannedAt: plan.planned_at ?? null, links: plan.links ?? [], failed: failedCaps, requirePrimary: direct,
+  });
   const per: IngestUnitResult[] = [];
   let stored = 0, inserted = 0, unparsed = 0, failed = 0, incomplete = 0, unread = 0, stuck = 0, proofPassed = 0, proofFailed = 0, proofHeld = 0, unsearched = 0;
   //  이 사람 기준 보호 단위 — 확인되지 않은 사람의 판은 저장된 글과 맞춰 봐야 넣을 수 있다(가짜 글을 남의 비공개 대화에 끼워 넣지 못하게).
   const guard = await guardsByUnitId(member, units.map((u) => u.id));
   for (const u of units) {
     const h = byUnit.get(u.id)!;
+    const markRead = direct ? h.primaryRead : h.reads > 0;
     const row: IngestUnitResult = {
       id: u.id, app: u.app, ref: u.ref, reads: h.reads, items: h.items.length,
-      stored: 0, inserted: 0, conflicts: 0, failed: 0, unparsed: h.unparsed, complete: h.complete, cursor_moved: false, window_shrunk: false, stuck: false,
+      stored: 0, inserted: 0, conflicts: 0, failed: 0, unparsed: h.unparsed, complete: h.complete && markRead, cursor_moved: false, window_shrunk: false, stuck: false,
       ...(u.search ? { old_threads: h.oldThreads } : {}), ...(h.gone ? { gone_threads: h.gone } : {}),
     };
     unparsed += h.unparsed;
@@ -254,24 +259,27 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
       row.next = await scheduleNote(u.id, { outcome: "blocked" }, now, by);
       continue;
     }
-    if (!h.complete) { incomplete++; row.reason = h.why ?? undefined; }
+    if (!row.complete) { incomplete++; row.reason = h.why ?? undefined; }
     else if (h.oldThreads.unsearched) row.reason = "검색을 못 써 옛 스레드를 못 찾음(이 판은 검색 없이 판정)";
     try {
-      if (h.items.length) {
-        const r = await storeUnitItems(u.id, h.items, { member });
+      let refused = 0;
+      if (markRead && h.items.length) {
+        const r = await storeUnitItems(u.id, h.items, { member, directProvider: direct ? provider : undefined });
+        refused = direct ? r.refused : 0;
         row.stored = r.stored; row.inserted = r.inserted; row.conflicts = r.conflicts; row.failed = r.failed;
         stored += r.stored; inserted += r.inserted; failed += r.failed;
       }
       //  원문이 잘렸거나(뒤쪽 결과를 못 봤다) 저장이 하나라도 실패했으면 위치도 구간도 그대로 둔다 — 다음 판이 같은 자리부터 다시 읽는다.
       //   «마지막 글 시각» 도 그대로 둔다 — 수집기에서 넘어온 단위(위치 칸이 빔)는 그 시각이 곧 다음 시작점이다.
-      const blocked = truncated ? "원문이 잘림" : row.failed ? `저장 실패 ${row.failed}건` : null;
+      const blocked = truncated ? "원문이 잘림" : row.failed ? `저장 실패 ${row.failed}건` : refused ? "자료 저장 권한이 바뀌었습니다" : null;
+      if (refused && row.complete) { row.complete = false; incomplete++; }
       const a = await advanceUnitCursor(u.id, { member, provider }, {
-        cursor: blocked ? null : h.nextCursor, readAt: new Date(now), lastItemAt: blocked ? null : h.lastItemAt,
-        markRead: h.reads > 0,
+        cursor: blocked ? null : h.nextCursor,
+        readAt: new Date(now), lastItemAt: blocked || !markRead ? null : h.lastItemAt, markRead: markRead && !refused,
       });
       if (!a.ok) row.reason = a.reason;
       else if (blocked) row.reason = blocked;
-      row.cursor_moved = a.ok && !blocked && h.advanced;
+      row.cursor_moved = a.ok && !blocked && markRead && h.advanced;
       row.window_shrunk = a.ok && !blocked && !h.complete && h.nextCursor != null;
       row.stuck = row.window_shrunk && h.stuck;
       if (row.stuck) stuck++;
@@ -288,7 +296,7 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
   }
   //  #4744 링크 따라 읽기 — ① 링크로 읽은 문서를 그 문서의 단위에 넣고 ② 이 판에 넣은 글에서 링크를 찾아 적는다(① 에서 읽은 대상은 바로 «읽음»).
   //   링크가 있던 단위의 자료에는 넣지 않는다(공개 채널이 비공개 페이지를 링크해도 채널을 보는 사람에게 그 페이지가 열리지 않게).
-  const ls = await storeLinkedReads(member, linked, provider);
+  const ls = await storeLinkedReads(member, linked, provider, direct);
   let recorded = 0;
   for (const u of units) {
     const row = per.find((p) => p.id === u.id);
@@ -299,7 +307,7 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
     recorded += (await recordLinks(member, u, uniq, { readTargets: ls.readTargets, tried: ls.tried, provider })).recorded;
   }
   const { readTargets: _rt, tried: _tr, ...linkedRes } = ls;
-  const anyRead = per.some((p) => p.reads > 0);
+  const anyRead = per.some((p) => direct ? byUnit.get(p.id)?.primaryRead : p.reads > 0);
   return {
     links: { recorded, linked: linkedRes, stray: linkStray },
     state: anyRead ? "done" : "failed", mode: "collect", units: units.length, stored, inserted, stray, unparsed, failed, incomplete, unread, stuck,
@@ -313,7 +321,7 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
 
 /** 끝난 실행 하나의 저장 단계. 던지지 않는다. */
 export async function ingestRun(input: {
-  member: string; plan: IngestPlan; files: readonly CaptureFile[]; truncated?: boolean; now?: number;
+  member: string; plan: IngestPlan; files: readonly CaptureFile[]; truncated?: boolean; now?: number; direct?: boolean;
   /** #4744 그 실행의 id — 이 판이 건 단위 임대를 알아본다(담당이 바뀐 뒤 늦게 끝난 판이 임대만 푼다). */
   runId?: string | null;
 }): Promise<IngestResult> {
@@ -324,12 +332,16 @@ export async function ingestRun(input: {
   if (!provider || !planAppsOk(provider, input.plan)) {
     return { captures: 0, truncated: input.truncated === true, state: "failed", mode: input.plan.mode, error: INGEST_PROVIDER_UNSUPPORTED };
   }
+  const direct = input.direct === true;
+  if (direct && !await aiCollectionAllowed(input.member, provider, jobApps(input.plan)).catch(() => false)) {
+    return { captures: 0, truncated: input.truncated === true, state: "failed", mode: input.plan.mode, error: "켜 둔 수집 연결을 확인하지 못했습니다" };
+  }
   const { caps, failed } = capturesOf(input.files, provider);
   const truncated = input.truncated === true;
   const base = { captures: caps.length, truncated };
   try {
-    if (input.plan.mode === "listing") return { ...base, ...(await ingestListing(input.member, String(input.plan.app ?? ""), caps, truncated, provider)) };
-    return { ...base, ...(await ingestCollect(input.member, input.plan, caps, input.now ?? Date.now(), truncated, input.runId ?? null, failed, provider)) };
+    if (input.plan.mode === "listing") return { ...base, ...(await ingestListing(input.member, String(input.plan.app ?? ""), caps, truncated, provider, direct)) };
+    return { ...base, ...(await ingestCollect(input.member, input.plan, caps, input.now ?? Date.now(), truncated, input.runId ?? null, failed, provider, direct)) };
   } catch (e) {
     const error = String((e as Error)?.message ?? e).slice(0, 300);
     logger.warn({ member: input.member, mode: input.plan.mode, err: error }, "[collect-ingest] 저장 단계 실패");

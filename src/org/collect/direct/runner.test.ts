@@ -11,13 +11,14 @@
 //   M10 출력 상한 → 완전한 앞 원문과 미완료 요약만 · 개행을 포함한 바이트 경계      M11 필수 목록을 한 번도 못 읽음 → 실패 요약
 //   M13 단독 상한 초과 → 앞 원문과 실패한 도구·구간만 · 확인 대기 응답도 검사      M14 주 읽기 0건 → 실패 · 검증된 빈 검색 → 성공      M15 다음 단위 계속
 //   M16 첫 주 읽기 성공 뒤 다음 쪽이나 보조 검색이 막힘 → 성공한 주 읽기를 센다
+//   M17–M21 목록 — 잘못된 단독 응답은 실패 · 검증된 빈 목록은 성공 · 정상과 오류가 섞이면 저장 단계의 구조·쪽 연결 판정을 따른다
 //   (판의 시간 상한은 read-order.test E7 · E8 이 가짜 시계로 본다)
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gmailQuery, harvestUnits, type CollectPlan, type PlannedUnit } from "../collect-plan.js";
+import { gmailQuery, harvestListing, harvestUnits, type CollectPlan, type PlannedUnit } from "../collect-plan.js";
 import { readChatgptCaptures } from "../chatgpt-parse.js";
 import { readCapture } from "../connector-parse.js";
 import { bins, DECOY, goneSoon, readLog, tmp, type Kind } from "./__fixtures__/fake-harness.js";
@@ -324,6 +325,51 @@ await t("M16 다음 쪽이나 보조 검색에서 앱이 멈춰도 확인한 첫
         tools: { slack_read_channel: read, slack_search_public: denied } } });
     assert.deepEqual(r.calls.map((c) => c.call), ["mcp__claude_ai_Slack__slack_read_channel", "mcp__claude_ai_Slack__" + second]);
     assert.deepEqual(short(r.read.summary), ["claude", true, "app-auth", 2, 2]);
+  }
+});
+
+async function runListingBundle(app: "slack" | "notion", response: unknown) {
+  const [name, tool] = app === "slack" ? ["Slack", "slack_list_user_channels"] : ["Notion", "notion-list-pages"];
+  const r = await runBundle({ kind: "claude", job: directJob({ plan: { mode: "listing", app } }), login: CLAUDE_LOGIN,
+    fake: { status: [[["claude.ai " + name, "connected", [tool]]]], tools: { [tool]: response } } });
+  const caps = r.read.files.map((f) => readCapture(f)!).filter((c) => c.error == null);
+  return { ...r, listing: harvestListing(caps, app) };
+}
+const slackListRow = "### #general\n- **ID:** " + CH + "\n- **Type:** Public Channel\n";
+await t("M17 슬랙 목록 응답에 읽을 수 있는 채널 행이 없으면 실패 요약을 낸다", async () => {
+  const r = await runListingBundle("slack", { result: "### #general\n- **Type:** Public Channel\n" });
+  assert.deepEqual([r.listing.calls, r.listing.unparsed, r.listing.units.length], [1, 1, 0]);
+  assert.deepEqual([r.code, ...short(r.read.summary), r.read.truncated], [0, "claude", false, "other", 1, 1, false]);
+});
+await t("M18 노션 목록의 결과 배열을 한 갈래도 읽지 못하면 실패 요약을 낸다", async () => {
+  const r = await runListingBundle("notion", { pages: [] });
+  assert.deepEqual([r.listing.calls, r.listing.unparsed, r.listing.units.length], [3, 3, 0]);
+  assert.deepEqual([r.code, ...short(r.read.summary), r.read.truncated], [0, "claude", false, "other", 3, 3, false]);
+});
+await t("M19 저장 파서가 검증한 빈 목록은 성공 요약을 낸다", async () => {
+  const slack = await runListingBundle("slack", { result: slackListRow + "- **Archived:** Yes\n" });
+  const notion = await runListingBundle("notion", { results: [] });
+  for (const r of [slack, notion]) {
+    assert.deepEqual([r.listing.unparsed, r.listing.units.length, r.read.summary?.done, r.read.summary?.code], [0, 0, true, null]);
+  }
+});
+await t("M20 슬랙의 다음 쪽이 잘못됐거나 호출에 실패하면 첫 쪽은 남고 목록 전체는 미완료다", async () => {
+  const first = { result: slackListRow + 'Pagination: More results available. Use cursor: "next"' };
+  for (const [second, unparsed] of [[{ result: "채널 행 없는 응답" }, 1], [{ fail: "Unknown tool" }, 0]] as const) {
+    const r = await runListingBundle("slack", [first, second]);
+    assert.deepEqual(r.calls.map((c) => c.args.cursor), [undefined, "next"]);
+    assert.deepEqual([r.listing.units.map((u) => u.ref), r.listing.complete, r.listing.unparsed], [[CH], false, unparsed]);
+    assert.deepEqual([r.code, ...short(r.read.summary)], [0, "claude", true, null, 2, 2]);
+  }
+});
+await t("M21 노션은 정상 행이 있으면 사용하고, 빈 배열과 잘못된 응답만 섞인 경우 실패한다", async () => {
+  const bad = { results: null };
+  const id = "abcdef01-2345-6789-abcd-ef0123456789";
+  for (const [results, refs, done] of [[[], [], false], [[{ id, type: "page" }], [id], true]] as const) {
+    const r = await runListingBundle("notion", [bad, { results }, bad]);
+    assert.deepEqual(r.calls.map((c) => c.args.source), ["shared", "private", "recent"]);
+    assert.deepEqual([r.listing.units.map((u) => u.ref), r.listing.complete, r.listing.unparsed], [refs, false, 2]);
+    assert.deepEqual([r.code, ...short(r.read.summary)], [0, "claude", done, done ? null : "other", 3, 3]);
   }
 });
 console.log(`\ncollect-runner: ${pass} passed`);
