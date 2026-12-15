@@ -24,8 +24,6 @@ import type { RateWindow } from "./app-chat-send.js";
 
 export const PROJECT_FILES_LIST_MAX = 500;
 export const PROJECT_FILES_LIST_DEFAULT = 200;
-/** 내용 읽기 상한 — 저장소의 작은 문서 상한(project-storage TEXT_MAX)과 같다. 넘으면 413. */
-export const PROJECT_FILE_READ_MAX = 8 * 1024 * 1024;
 export const PROJECT_FILES_PER_MINUTE = 120;
 
 export interface ProjectRef { id: number; folder: string }
@@ -46,8 +44,8 @@ export interface ProjectFilesDeps {
   canSeeProject: (projectId: number, memberId: string) => Promise<boolean>;
   /** 프로젝트 공유 폴더의 재귀 목록(파일만 · 숨김 제외). */
   manifest: (project: ProjectRef, memberId: string) => Promise<{ files: ProjectFileEntry[]; truncated: boolean }>;
-  /** 한 파일의 글 내용. 없으면 null, 상한을 넘으면 { tooBig: 크기 }. 경로는 이미 다듬은 상대경로. */
-  readText: (project: ProjectRef, memberId: string, relPath: string) => Promise<{ content: string; size: number; mtime: number } | { tooBig: number } | null>;
+  /** 한 파일의 글 내용. 없으면 null. 경로는 이미 다듬은 상대경로. */
+  readText: (project: ProjectRef, memberId: string, relPath: string) => Promise<{ content: string; size: number; mtime: number } | null>;
   /** (전체 자료) 그 사람에게 보이는 프로젝트 자료 파일의 색인 — 그 확장자만, 최신순, limit+1 까지(넘침 판정용). q 는 이름 · 경로에서 찾는 말. */
   workspaceIndex?: (memberId: string, exts: string[], opts: { q: string; limit: number }) => Promise<WorkspaceFileEntry[]>;
   /** 그 프로젝트의 파일 가운데 **그 세션이 만든 것**의 경로(자료 색인의 entry_session). 없으면 표시 없이 간다. */
@@ -200,7 +198,7 @@ async function listWorkspaceFiles(q: ListInput, deps: ProjectFilesDeps, rate: Ra
 export interface ReadInput extends ProjectFilesGateInput { path: unknown; projectId?: unknown }
 export interface ReadResult { path: string; content: string; size: number; mtime: string }
 
-/** 내용 — 선언한 확장자의 파일만(403), 8MB 까지(413). 없으면 404. */
+/** 내용 — 선언한 확장자의 파일만(403). 없으면 404. */
 export async function readProjectFile(q: ReadInput, deps: ProjectFilesDeps, rate: RateWindow): Promise<ReadResult> {
   const rel = normalizeRelPath(q.path);
   //  project_id 를 주면 전체 자료의 그 프로젝트에서 읽는다(#4629) — 붙은 세션의 프로젝트와 같은 id 여도 전체 자료의 선언 · 동의로 본다
@@ -221,6 +219,5 @@ export async function readProjectFile(q: ReadInput, deps: ProjectFilesDeps, rate
   if (!project) throw new HttpError(404, "파일을 찾을 수 없습니다");
   const r = await deps.readText(project, q.member, rel);
   if (!r) throw new HttpError(404, "파일을 찾을 수 없습니다");
-  if ("tooBig" in r) throw new HttpError(413, `파일이 너무 큽니다(${Math.round(r.tooBig / 1024 / 1024)}MB > ${PROJECT_FILE_READ_MAX / 1024 / 1024}MB)`);
   return { path: rel, content: r.content, size: r.size, mtime: new Date(r.mtime).toISOString() };
 }
