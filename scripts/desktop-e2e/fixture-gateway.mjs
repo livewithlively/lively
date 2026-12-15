@@ -8,13 +8,20 @@
 //  무엇을 흉내 내나
 //   · 화면이 묻는 /api/ui/* (AI 계정 · 서버 로그인 준비 · 시작 · 상태 …) — scripts/app-ai-login.test.mjs 의 가짜 응답과 같은 꼴.
 //     Claude 서버 로그인은 «코드 붙여넣기» 걸음까지 간다(진짜 로그인은 하지 않는다).
-//  기록 — 받은 요청 전부(requests) · 화면이 보낸 보고(reports) · 서버 로그인 시작(starts). 시험이 이걸로 단언한다.
+//  노드(#6252) — 처음 설정의 «웹에서 이 컴퓨터 쓰기 켜기» 가 진짜로 끝나게 게이트웨이의 노드 길을 받는다:
+//   · POST /api/ui/nodes(등록 → 노드 토큰) · …/rotate · GET /api/ui/nodes(목록)
+//   · GET /api/ui/node-agent — **진짜 에이전트**: 이 커밋 소스(src/node/agent.ts)를 scripts/build-node-agent.mjs 와 같은 설정으로 묶은
+//     agent.mjs + node_modules/node-pty(src/node/routes.ts 의 묶음과 같은 꼴). 데몬이 그것을 띄운다.
+//   · /node/ws — 그 노드 토큰으로 붙는 에이전트를 받아 hello 를 적고 10초마다 ping(게이트웨이처럼 — 45초 조용하면 에이전트가 끊는다).
+//  기록 — 받은 요청 전부(requests) · 화면이 보낸 보고(reports) · 서버 로그인 시작(starts) · 노드 일(nodeEvents). 시험이 이걸로 단언한다.
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildSync } from "esbuild";
+import { WebSocketServer } from "ws";
 import { WIN, writeTgz } from "../../kit/testlib/os-sandbox.mjs";
 
 export const KIT_VERSION = "e2e-1";
@@ -43,12 +50,32 @@ async function kitBundle(root, box) {
   return readFileSync(tgz);
 }
 
+//  scripts/build-node-agent.mjs 의 banner 와 같은 글 — ESM 묶음 안의 CJS 의존(pg 등)이 require · __dirname 을 쓴다.
+const AGENT_BANNER = "import{createRequire as __cr}from'node:module';import{fileURLToPath as __f}from'node:url';import{dirname as __d}from'node:path';const require=__cr(import.meta.url);const __filename=__f(import.meta.url);const __dirname=__d(__filename);";
+/** (#6252) 노드 에이전트 묶음 — 게이트웨이 /api/ui/node-agent 와 같은 꼴(agent.mjs + node_modules/node-pty). dist 빌드(tsc) 없이 소스에서 바로 묶는다. */
+function nodeAgentBundle(root, box) {
+  const stage = mkdtempSync(join(box, "agent-"));
+  buildSync({
+    entryPoints: [join(root, "src", "node", "agent.ts")], bundle: true, platform: "node", format: "esm", target: "node20",
+    outfile: join(stage, "agent.mjs"), external: ["node-pty"], banner: { js: AGENT_BANNER }, logLevel: "silent",
+  });
+  cpSync(join(root, "node_modules", "node-pty"), join(stage, "node_modules", "node-pty"), { recursive: true });
+  const tgz = join(box, "node-agent.tgz");
+  if (WIN) writeTgz(stage, tgz);
+  else execFileSync("tar", ["-czf", tgz, "-C", stage, "."], { stdio: "ignore" });
+  return readFileSync(tgz);
+}
+
 /**
- * @param {{ root:string, box:string, token:string, page:{ html:string, css:string[] } }} o
- * @returns {Promise<{ url:string, cloudUrl:string, close:()=>Promise<void>, openGate:(name:string)=>void, requests:object[], reports:object[], starts:object[] }>}
+ * @param {{ root:string, box:string, token:string, page:{ html:string, css:string[] }, nodeAgent?:boolean }} o
+ * @returns {Promise<{ url:string, cloudUrl:string, close:()=>Promise<void>, openGate:(name:string)=>void, requests:object[], reports:object[], starts:object[], nodeEvents:object[] }>}
  */
-export async function startFixtureGateway({ root, box, token, page }) {
+export async function startFixtureGateway({ root, box, token, page, nodeAgent = false }) {
   const bundle = await kitBundle(root, box);
+  const agentTgz = nodeAgent ? nodeAgentBundle(root, box) : null;
+  const nodes = new Map();          // 노드 id → 노드 토큰(등록 · 회전이 준 것)
+  const nodeEvents = [];            // register · rotate · bundle · ws-open · hello · ws-close · ws-denied
+  const nodeToken = () => `lvk_node_e2e_${randomBytes(16).toString("hex")}`;
   const bootstrapBody = await realBootstrapBody(root, box);
   const kitCli = join(root, "kit", "cli");
   const css = new Map(page.css.map((f) => [basename(f), f]));
@@ -102,6 +129,34 @@ export async function startFixtureGateway({ root, box, token, page }) {
       return send(200, () => json(res, 200, { preference: localMode }));
     }
 
+    // ── 노드(#6252) — 등록 · 회전 · 목록 · 에이전트 묶음(src/node/routes.ts 와 같은 꼴) ──
+    if (p === "/api/ui/nodes" && req.method === "POST") {
+      const b = await readBody(req);
+      const id = String(b.id || "");
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(id)) return send(400, () => json(res, 400, { error: "노드 id 가 올바르지 않습니다" }));
+      if (nodes.has(id)) return send(409, () => json(res, 409, { error: "이미 있는 노드입니다" }));
+      const tok = nodeToken();
+      nodes.set(id, tok);
+      nodeEvents.push({ t: Date.now(), kind: "register", id, name: String(b.name || "") });
+      return send(200, () => json(res, 200, { id, token: tok }));
+    }
+    const rot = /^\/api\/ui\/nodes\/([^/]+)\/rotate$/.exec(p);
+    if (rot && req.method === "POST") {
+      const id = decodeURIComponent(rot[1]);
+      if (!nodes.has(id)) return send(404, () => json(res, 404, { error: "없는 노드입니다" }));
+      const tok = nodeToken();
+      nodes.set(id, tok);
+      nodeEvents.push({ t: Date.now(), kind: "rotate", id });
+      return send(200, () => json(res, 200, { id, token: tok }));
+    }
+    if (p === "/api/ui/nodes" && req.method === "GET") {
+      return send(200, () => json(res, 200, { nodes: [...nodes.keys()].map((id) => ({ id, owner: "e2e", connected: connected.has(id) })) }));
+    }
+    if (p === "/api/ui/node-agent" && agentTgz) {
+      nodeEvents.push({ t: Date.now(), kind: "bundle", bytes: agentTgz.length });
+      return send(200, () => res.writeHead(200, { "content-type": "application/gzip", "content-disposition": 'attachment; filename="node-agent.tgz"' }).end(agentTgz));
+    }
+
     // ── 화면 — 가져오기의 AI 칸(scripts/app-ai-login.test.mjs 의 가짜 응답과 같은 꼴) ──
     if (p === "/api/ui/me/ai-accounts") return send(200, () => json(res, 200, { accounts: [
       { key: "claude", label: "Claude Code", scope: "member", installed: true, loggedIn: false, how: "file" },
@@ -137,13 +192,40 @@ export async function startFixtureGateway({ root, box, token, page }) {
     res.writeHead(404).end();
   });
 
+  //  (#6252) /node/ws — 등록이 준 노드 토큰으로 붙는 에이전트만 받는다(게이트웨이 registry 의 authNodeToken 과 같은 문).
+  const connected = new Set();
+  const wss = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (req, socket, head) => {
+    const pathOnly = new URL(req.url || "/", "http://x").pathname;
+    const auth = String(req.headers.authorization || "");
+    const tok = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    const id = [...nodes].find(([, t]) => t === tok)?.[0] || null;
+    requests.push({ t: Date.now(), method: "UPGRADE", path: pathOnly, from: "node-agent", status: id && pathOnly === "/node/ws" ? 101 : 401 });
+    if (pathOnly !== "/node/ws" || !id) { nodeEvents.push({ t: Date.now(), kind: "ws-denied", path: pathOnly }); socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      connected.add(id);
+      nodeEvents.push({ t: Date.now(), kind: "ws-open", id });
+      const ping = setInterval(() => { try { ws.ping(); } catch { /* 닫혔다 */ } }, 10_000);
+      ws.on("message", (raw) => {
+        let m = null;
+        try { m = JSON.parse(String(raw)); } catch { return; }
+        if (m && m.t === "hello") {
+          nodeEvents.push({ t: Date.now(), kind: "hello", id, node: m.node, platform: m.platform, ver: m.ver,
+            caps: Array.isArray(m.caps) ? m.caps.length : 0, harnesses: Array.isArray(m.harnesses) ? m.harnesses : null });
+        }
+      });
+      ws.on("close", () => { clearInterval(ping); connected.delete(id); nodeEvents.push({ t: Date.now(), kind: "ws-close", id }); });
+      ws.on("error", () => { /* close 가 뒤따른다 */ });
+    });
+  });
+
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   await new Promise((r) => cloud.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${server.address().port}`;
   const close1 = (s) => new Promise((r) => { s.closeAllConnections?.(); s.close(() => r()); });
   return {
-    url, cloudUrl: `http://localhost:${cloud.address().port}`, requests, reports, starts,
+    url, cloudUrl: `http://localhost:${cloud.address().port}`, requests, reports, starts, nodeEvents,
     openGate: (name) => { gates.add(String(name)); },
-    close: async () => { await close1(server); await close1(cloud); },
+    close: async () => { for (const c of wss.clients) { try { c.terminate(); } catch { /* */ } } wss.close(); await close1(server); await close1(cloud); },
   };
 }

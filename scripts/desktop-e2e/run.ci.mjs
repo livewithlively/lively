@@ -26,6 +26,8 @@
 //    **라이블리 밖에서**(공급사 설치기 그대로) 깔고 → Claude [연결] → «Claude Code를 라이블리와 연결할까요?» → 연결 → 로그인 · 다시 누르면 묻지 않음.
 //    라이블리를 깐 뒤에 따로 깐 도구 — 설치가 잇지 못한 예외 경우다(라이블리를 깔 때 이미 있던 도구는 설치가 잇는다).
 //  처음 설정의 결과는 이 PC 의 명령어로 잰다(`lively status --json` — 명령어가 돈다 · 그 AI 가 라이블리와 이어졌다).
+//  노드(#6252) — 두 시나리오 모두 처음 설정에 «웹에서 이 컴퓨터 쓰기 켜기» 가 있다. 시험용 게이트웨이가 노드 등록 · 진짜 에이전트 묶음 ·
+//   /node/ws 를 받으므로, 데몬이 띄운 에이전트가 그 노드 토큰으로 붙어 hello 를 보내는지까지 본다(N1~N3).
 //
 // 사용: (cd desktop && npm ci) 뒤  node scripts/desktop-e2e/run.ci.mjs [--scenario=claude|codex-wire] [--safe] [--keep]
 //  기록(앱 출력 · 확인 창 · 다리 · 요청 · 화면 보고)은 LIVELY_E2E_OUT(없으면 임시 폴더)에 남는다 — CI 는 산출물로 올린다.
@@ -126,7 +128,7 @@ const plan = SAFE
       { id: "wire", target: "claude", gate: OUTSIDE_GATE, expect: "login", timeoutMs: 10 * 60_000 },
       { id: "again", target: "claude", expect: "login", timeoutMs: 3 * 60_000 },
     ] };
-const gw = await startFixtureGateway({ root: ROOT, box: BOX, token: TOKEN, page: buildPage({ root: ROOT, plan }) });
+const gw = await startFixtureGateway({ root: ROOT, box: BOX, token: TOKEN, page: buildPage({ root: ROOT, plan }), nodeAgent: !SAFE });
 console.log(`게이트웨이 ${gw.url} · 계정 서버 자리 ${gw.cloudUrl} · 홈 ${HOME} · 기록 ${OUT}`);
 
 // 이 PC 가 그 워크스페이스에 로그인돼 있는 상태 — 회사 서버에 직접 로그인한 판(토큰). 앱은 이 두 파일로 로그인을 판정한다(main.mjs refreshState).
@@ -186,7 +188,7 @@ app.on("exit", (code, signal) => { exited = { code, signal, at: Date.now() }; })
 for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { try { appendFileSync(APP_LOG, d); } catch { /* */ } });
 try {
   // ── 지켜보기 — 화면 보고와 앱 기록을 들어오는 대로 찍는다(CI 로그가 곧 진행 상황이다) ──
-  let seenReports = 0, seenEvents = 0;
+  let seenReports = 0, seenEvents = 0, seenNode = 0;
   const printNew = () => {
     for (const r of gw.reports.slice(seenReports)) {
       const at = secs(r.t - t0);
@@ -207,6 +209,8 @@ try {
       else if (e.kind !== "ipc" && e.kind !== "ipc-start") console.log(`  [앱 ${at}] ${e.kind} ${j({ ...e, t: undefined, kind: undefined })}`);
     }
     seenEvents = ev.length;
+    for (const e of gw.nodeEvents.slice(seenNode)) console.log(`  [노드 ${secs(e.t - t0)}] ${e.kind} ${j({ ...e, t: undefined, kind: undefined })}`);
+    seenNode = gw.nodeEvents.length;
   };
   const deadline = t0 + (SAFE ? 4 : 35) * 60_000;
   //  화면이 먼저 끝나도 앱이 받은 설치 요청이 아직 돌고 있으면 끝날 때까지 기다린다 — 설치 도중에 끄면 «안 깔렸다» 가 엉뚱한 이유로 나온다.
@@ -244,6 +248,11 @@ try {
     await sleep(1000);
   }
   while (!exited && Date.now() < deadline && pendingTools() > 0) { printNew(); await sleep(1000); }
+  //  (#6252) 노드를 등록했으면 데몬이 띄운 에이전트의 hello 를 기다린다(늦을 수 있다 — 90초까지). 앱과 따로 도는 프로세스다.
+  if (!SAFE && gw.nodeEvents.some((e) => e.kind === "register" || e.kind === "rotate")) {
+    const until = Math.min(deadline, Date.now() + 90_000);
+    while (Date.now() < until && !gw.nodeEvents.some((e) => e.kind === "hello")) { printNew(); await sleep(1000); }
+  }
   printNew();
   timedOut = Date.now() >= deadline;
 } finally {
@@ -376,12 +385,27 @@ if (SAFE) {
     j({ outcome: sAgain && sAgain.outcome, wireAsks: wireAsks.length, codexAsks: codexAsks.length, args: p3 && p3.args }));
   check("C9", "서버(중앙 컴퓨터) 로그인은 한 번도 시작하지 않았다", gw.starts.length === 0, j(gw.starts));
 }
+if (!SAFE) {
+  //  (#6252) 노드 — 처음 설정의 «웹에서 이 컴퓨터 쓰기 켜기». 등록 → 묶음 → 데몬 → 에이전트가 그 노드 토큰으로 붙어 hello.
+  const reg = gw.nodeEvents.find((e) => e.kind === "register" || e.kind === "rotate");
+  const gotBundle = gw.nodeEvents.some((e) => e.kind === "bundle");
+  const hello = gw.nodeEvents.find((e) => e.kind === "hello");
+  const nodeSt = finalStatus && finalStatus.json && finalStatus.json.node;
+  check("N1", "처음 설정의 «웹에서 이 컴퓨터 쓰기» — 노드를 등록하고(노드 토큰) 에이전트 묶음을 받았다",
+    !!reg && gotBundle, j({ reg: reg && { kind: reg.kind, id: reg.id }, bundle: gotBundle, events: gw.nodeEvents.map((e) => e.kind) }));
+  check("N2", "★ 진짜 에이전트가 데몬으로 떠서 그 노드 토큰으로 붙고 hello 를 보냈다(노드 id · 이 OS)",
+    !!hello && !!reg && hello.id === reg.id && hello.node === reg.id && hello.platform === process.platform,
+    j({ hello: hello && { id: hello.id, node: hello.node, platform: hello.platform, caps: hello.caps }, reg: reg && reg.id, denied: gw.nodeEvents.filter((e) => e.kind === "ws-denied").length }));
+  check("N3", "명령어 상태 — 노드가 등록됐고 데몬이 돈다(lively status --json 의 node)",
+    !!nodeSt && nodeSt.registered === true && nodeSt.running === true && !!reg && nodeSt.id === reg.id, j({ node: nodeSt, error: finalStatus && finalStatus.error }));
+}
 check("R9", "화면 오류 없음 · 제한 시간 안에 끝났다", !fatal && done && done.errors.length === 0 && !timedOut, j({ fatal: fatal && fatal.message, errors: done && done.errors, timedOut }));
 
 // ── 보고 · 기록 ────────────────────────────────────────────────────────────────
 writeFileSync(join(OUT, "requests.json"), JSON.stringify(gw.requests, null, 1));
 writeFileSync(join(OUT, "reports.json"), JSON.stringify(gw.reports, null, 1));
 writeFileSync(join(OUT, "starts.json"), JSON.stringify(gw.starts, null, 1));
+writeFileSync(join(OUT, "node-events.json"), JSON.stringify(gw.nodeEvents, null, 1));
 const uniq = (rs) => [...new Set(rs.map((r) => `${r.from} ${r.method} ${r.path} → ${r.status}`))];
 const unanswered = uniq(gw.requests.filter((r) => r.status === 404 || r.status === 401));
 const faked = uniq(gw.requests.filter((r) => r.fallback));
