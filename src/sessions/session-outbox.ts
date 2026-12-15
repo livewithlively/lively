@@ -631,7 +631,11 @@ export async function sendReadyRow(
   opts.typing?.();   // 이제 친다 — 이 뒤의 취소는 «글이 입력칸에 닿았을 수 있다»(cancelOutbox typed)
   //  붙여넣는 것은 **사람이 보낸 말**뿐이다. 설정 명령(control)은 앞에 «치던 글 치워 두기» 키(Ctrl+S)가 붙어 있어 키로 쳐야 한다
   //   (send-keys LEADING_KEY 머리말) — #4772 가 실측으로 맞춘 그대로 둔다. 짧아서(64자 미만) 한 덩어리로 읽혀도 Enter 가 키로 남는다.
-  const typed = await exec.type(row.text, pastesFor(harness) && row.kind === "prompt" ? { paste: true } : undefined);
+  //  #6346 매니지드 이미지(Codex 0.172.0 · tmux 3.3a)에서 키로 넣은 ASCII 물음표가 입력칸에서 빠졌다.
+  //  물음표가 든 코덱스의 일반 지시는 붙여넣고, /·! 입력의 명령 처리는 키 입력에 맡긴다.
+  const codexQuestion = harness === "codex" && oneLine.includes("?") && !oneLine.startsWith("!") && !looksLikeSlashCommand(oneLine);
+  const paste = row.kind === "prompt" && (pastesFor(harness) || codexQuestion);
+  const typed = await exec.type(row.text, paste ? { paste: true } : undefined);
   if (typed.next === "stall") return { kind: "stall", verdict: typed.verdict };
   if (typed.next === "fail") return { kind: "mark", status: "failed", error: typed.error };
   if (typed.next === "echo-only") {
