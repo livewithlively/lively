@@ -207,7 +207,7 @@ export const HUB_COPY = {
   webOpen: 'Lively 앱 열기',
   //  AI 칸
   sAi: 'AI', aiFirst: '먼저', aiNeedR: '하나만 있으면 됩니다', aiOkR: '라이블리가 이 AI로 일합니다',
-  aiPd: '기기마다 쓰는 AI로 자료를 가져오고 정리합니다.',
+  aiPd: '기기를 고르면 그 기기의 AI 연결 상태를 볼 수 있어요.',
   //  처음 설정 — AI 칸만 밝히는 안내(2026-12-11 원준 «첫 온보딩 때는 AI 부분에만 스포트라이트 · 튜토리얼처럼 · AI 먼저 연결»)
   spotT: 'AI 계정부터 연결하세요', spotLater: '나중에',
   //  (#6173 윈도우 피드백) [연결]을 누른 뒤에도 AI 걸음에 머물며 설치 · 로그인을 보인다(종전엔 설치가 시작되면 곧바로 파일로 넘어갔다).
@@ -1031,10 +1031,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (!on) tick?.remove();
       const ok = w.querySelector<HTMLElement>('.ob-ai-ok');
       if (ok && ok.textContent !== HUB_COPY.dOk) ok.textContent = HUB_COPY.dOk;
-      const txt = w.querySelector('.ob-ai-txt');
-      if (!txt) continue;
-      txt.querySelector('.cnh-ai-chips')?.remove();
-      if (t && t.tone === 'on' && hl?.have.includes(t.icon)) txt.append(el('span', { class: 'cnh-ai-chips' }, el('span', { class: 'cnh-ai-chip', text: HUB_COPY.seatChip })));
     }
   };
   const ensureAi = (): void => {
