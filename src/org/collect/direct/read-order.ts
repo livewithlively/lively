@@ -91,13 +91,10 @@ const checkBox = (box: string | null, want: string | null): void => {
 
 /**
  * Claude 지메일 — 메일함 주소는 검색 결과의 메일마다 온다(gmailMailbox). 검색의 원문을 **붙들고**(hold) 주소부터 본다. 돌려주는 것:
- *  ok = 그 사람의 메일함이다 · empty = 메일이 0통이라 주소가 없다 · oversize = 상한에 걸렸다는 고정 표식이다.
+ *  ok = 그 사람의 메일함이다 · empty = 메일이 0통이라 주소가 없다.
  */
-function claudeBox(cap: Capture, want: string | null): "ok" | "empty" | "oversize" {
-  if (!isGmailSearch(cap)) {
-    if (cap.text === OVERSIZE_RESULT) return "oversize";
-    throw new AppStop("mailbox-unknown");
-  }
+function claudeBox(cap: Capture, want: string | null): "ok" | "empty" {
+  if (!isGmailSearch(cap)) throw new AppStop("mailbox-unknown");
   if (!gmailSearchPage(cap).threads.length) return "empty";
   checkBox(gmailMailbox(parseGmailMessages(cap)), want);
   return "ok";
@@ -107,6 +104,9 @@ async function claudeGmailUnit(io: ReadIo, u: PlannedUnit, mailbox: string | nul
   const args = { query: gmailQuery(u), pageSize: 50 };
   const first = await io.call("gmail", "search_threads", args, { hold: true });
   if (!first.capture) { noteRead(first.code ?? "other"); return; }
+  if (first.capture.text === OVERSIZE_RESULT) {
+    io.stopAtOutputLimit({ tool_name: first.file.tool_name, tool_input: { query: args.query } });
+  }
   const box = claudeBox(first.capture, mailbox);
   if (box === "empty") {
     //  조용한 구간은 주소를 안 준다. 한 통짜리 검색에서 주소를 확인한 뒤에만 빈 구간을 기록한다.
@@ -114,8 +114,7 @@ async function claudeGmailUnit(io: ReadIo, u: PlannedUnit, mailbox: string | nul
     if (!one.capture || claudeBox(one.capture, mailbox) !== "ok") throw new AppStop("mailbox-unknown");
   }
   io.keep(first);
-  noteRead(box === "oversize" ? "other" : null);
-  if (box === "oversize") return;
+  noteRead(null);
   const found = await pages(io, "gmail", "search_threads", args, { cursor: "pageToken", max: PAGES_PER_UNIT, first, next: (c) => gmailSearchPage(c).next });
   for (const id of new Set(found.caps.flatMap((c) => gmailSearchPage(c).threads.map((t) => t.id)))) {
     await io.call("gmail", "get_thread", { threadId: id, messageFormat: "PLAIN_TEXT" });

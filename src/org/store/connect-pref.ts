@@ -125,9 +125,9 @@ const lockAiRoutes = (q: Q, memberId: string) =>
   q.query(`SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, [`ai-collection-route:${keyOf(memberId)}`]);
 
 /** 실제 쓰기 트랜잭션 안에서 해제와 직렬화한다. 설정 행이 아직 없는 경우에도 같은 잠금을 잡는다. */
-export async function lockAiCollectionAllowed(q: Q, memberId: string, provider: CollectProvider, app: string): Promise<boolean> {
+export async function lockAiCollectionAllowed(q: Q, memberId: string, provider: CollectProvider, apps: readonly string[]): Promise<boolean> {
   await lockAiRoutes(q, memberId);
-  return aiCollectionAllowed(memberId, provider, [app], q);
+  return aiCollectionAllowed(memberId, provider, apps, q);
 }
 
 /**

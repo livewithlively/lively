@@ -38,9 +38,10 @@ export class ClaudeChannel implements HarnessChannel {
 
   /** 여는 단계의 답 — 성공이 아니면 던진다. */
   private async must(request: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const r = await this.ask(request, openWait(this.o, this.o.openMs ?? 60_000));
+    const wait = openWait(this.o, this.o.openMs ?? 60_000);
+    const r = await this.ask(request, wait.ms);
     if (r.kind === "gone") throw new ChannelError(classifyError(this.proc.stderrTail) === "login" ? "login" : "harness-gone");
-    if (r.kind === "timeout") { openWait(this.o, 1); throw new ChannelError("timeout", String(request.subtype)); }
+    if (r.kind === "timeout") throw new ChannelError(wait.timeout, String(request.subtype));
     const res = r.msg.response as Record<string, unknown>;
     if (res.subtype !== "success") throw new ChannelError(classifyError(String(res.error ?? "")) === "login" ? "login" : "channel-changed", String(request.subtype));
     return isRec(res.response) ? res.response : {};
@@ -52,7 +53,7 @@ export class ClaudeChannel implements HarnessChannel {
   }
 
   async apps(want: readonly string[]): Promise<Map<string, ChannelApp>> {
-    const until = Date.now() + openWait(this.o, this.o.appsWaitMs ?? 30_000);
+    const until = Date.now() + openWait(this.o, this.o.appsWaitMs ?? 30_000).ms;
     const serverOf = (app: string): string => `claude.ai ${COLLECT_APPS.claude[app]}`;
     let list: Record<string, unknown>[] = [];
     let calm = 0;

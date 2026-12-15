@@ -73,10 +73,10 @@ export interface ChannelOpts {
 }
 
 /** 여는 단계의 기다림 하나 — 정한 상한과 판의 남은 시간 가운데 짧은 쪽. 남은 시간이 없으면 던진다. */
-export function openWait(o: Pick<ChannelOpts, "deadline">, ms: number): number {
+export function openWait(o: Pick<ChannelOpts, "deadline">, ms: number): { ms: number; timeout: "deadline" | "timeout" } {
   const left = o.deadline - Date.now();
   if (left <= 0) throw new ChannelError("deadline");
-  return Math.min(ms, left);
+  return { ms: Math.min(left, ms), timeout: left <= ms ? "deadline" : "timeout" };
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);

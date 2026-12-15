@@ -31,7 +31,7 @@ export type StopCode = FailCode
   | "canceled"
   /** 일감 · 로그인 파일을 못 읽었다. */
   | "bad-job" | "bad-login"
-  /** 완전한 원문 줄과 종료 요약을 출력 상한 안에 함께 담을 수 없다. */
+  /** 커넥터나 실행 자리의 출력 상한에 닿았다. */
   | "output-limit";
 
 export class RunStop extends Error { constructor(readonly code: StopCode) { super(code); } }
@@ -44,6 +44,8 @@ export interface ReadIo {
   /** 부르고 원문을 낸다. hold 면 내지 않고 돌려준다(메일함을 확인하기 전 — 확인되면 keep). 판 · 앱을 멈출 사유면 던진다. */
   call(app: string, tool: string, args: Record<string, unknown>, o?: { hold?: boolean }): Promise<ReadResult>;
   keep(r: ReadResult): void;
+  /** 실패한 호출의 좌표만 남기고 판을 멈춘다. */
+  stopAtOutputLimit(file: Pick<CaptureFile, "tool_name" | "tool_input" | "failed">): never;
   has(app: string, tool: string): boolean;
 }
 
@@ -60,6 +62,8 @@ function captureError(tool: string, failure: Extract<CallResult, { ok: false }>)
 export function makeGate(o: {
   provider: CollectProvider; channel: Pick<HarnessChannel, "call">; apps: ReadonlyMap<string, ChannelApp>;
   emit: (file: CaptureFile) => void;
+  /** 상한으로 멈춘 호출의 실패 표식을 예약 공간에 낸다. */
+  emitOutputLimit?: (file: CaptureFile) => void;
   /** 확인을 기다리는 원문도 단독 출력 상한을 먼저 확인한다. */
   checkHeld?: (file: CaptureFile) => void;
   /** 앞서 낸 원문이 다 나갔나 — 받는 쪽이 밀리면 다음 호출을 미룬다(원문을 메모리에 쌓지 않는다). */
@@ -104,6 +108,14 @@ export function makeGate(o: {
   return {
     stats, has,
     keep: (r) => o.emit(r.file),
+    stopAtOutputLimit: ({ tool_name, tool_input, failed }) => {
+      if (failed !== true) {
+        stats.failed++;
+        stats.failures["output-limit"] = (stats.failures["output-limit"] ?? 0) + 1;
+      }
+      (o.emitOutputLimit ?? o.emit)({ tool_name, tool_input, failed: true, error: "output-limit" });
+      throw new RunStop("output-limit");
+    },
     async call(app, tool, args, opt = {}) {
       const r = await invoke(app, tool, args);
       const base = { tool_name: captureToolName(o.provider, app, tool), tool_input: args };

@@ -39,6 +39,7 @@ export class DirectCollectStartUnconfirmedError extends HttpError {
 
 type Harness = "claude" | "codex";
 type Mode = "managed" | "local" | "unavailable";
+type LaunchGuard = <T>(launch: () => Promise<T>) => Promise<T>;
 const jobTimeout = (mode: Mode, sec: number): number => mode === "managed" ? Math.min(sec, DIRECT_COLLECT_MANAGED_MAX_JOB_SEC) : sec;
 interface Workspace { slug: string | null; id: string | null }
 interface Coordinates { slug: string; taskId: number; unit: string; dir: string; digest: string }
@@ -58,13 +59,15 @@ interface SeatDeps {
   now(): number;
 }
 
+function configuredMode(checkOpSocket: boolean): Mode {
+  const t = execTopology();
+  if (t.sessionHost === "node") return "unavailable";
+  if (t.hooks.sessionEnsure || process.env.LIVELY_CODE_ROOT || (checkOpSocket && existsSync(sandboxOpSock()))) return "managed";
+  return t.storage === "colocated" && t.sessionHost === "local" ? "local" : "unavailable";
+}
+
 const defaults: SeatDeps = {
-  mode() {
-    const t = execTopology();
-    if (t.sessionHost === "node") return "unavailable";
-    if (t.hooks.sessionEnsure || process.env.LIVELY_CODE_ROOT || existsSync(sandboxOpSock())) return "managed";
-    return t.storage === "colocated" && t.sessionHost === "local" ? "local" : "unavailable";
-  },
+  mode: () => configuredMode(true),
   workspace: () => ({ slug: tenantSlug(), id: currentTenant()?.id ?? null }),
   root: sandboxDataRoot,
   sandboxAvailable,
@@ -299,13 +302,20 @@ function beforeMeta(dir, slot, i) {
     const pid = Number(match[1]);
     const draftPath = file(dir, names[0]);
     const s = stat(draftPath);
-    if (pid > 2147483647 || !s?.isFile() || s.uid !== process.getuid() || s.nlink !== 1 || (s.mode & 0o177)) {
+    if (pid > 2147483647 || !s?.isFile() || s.uid !== process.getuid() || s.nlink !== 1
+        || (s.mode & 0o177) || s.size > ${META_MAX} || now - s.mtimeMs < ${STAGING_MS} || pidStamp(pid) !== null) {
       return { state: "unknown" };
     }
-    const stagedMeta = readJson(dir, names[0]);
-    if (!ownsMeta(stagedMeta, i.digest) || now - stagedMeta.created < ${STAGING_MS} || pidStamp(pid) !== null || !unchanged(draftPath, s)) {
+    const contents = bounded(dir, names[0], ${META_MAX});
+    if (!contents || contents.clipped) return { state: "unknown" };
+    // 쓰기를 끝낸 사본은 실행 식별자도 대조한다. 중간에 끊긴 사본은 위의 파일·작성자 검사로 확인한다.
+    let stagedMeta;
+    try { stagedMeta = JSON.parse(contents.data.toString("utf8")); }
+    catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+    if (stagedMeta !== undefined && (!ownsMeta(stagedMeta, i.digest) || now - stagedMeta.created < ${STAGING_MS})) {
       return { state: "unknown" };
     }
+    if (!unchanged(draftPath, s)) return { state: "unknown" };
     draft = draftPath;
   }
   if (!unchanged(dir, slot)) return { state: "unknown" };
@@ -463,17 +473,27 @@ if (process.argv.length > 4) {
 type LocalResult = { state: "missing" | "unknown" | "starting" | "running" | "done" | "lost" | "error"; harness?: Harness;
   stream?: string; clipped?: boolean; exit?: unknown; result?: unknown };
 
+class LaunchGuardError extends Error {
+  constructor(cause: unknown) { super("직접 수집 시작 잠금 실패", { cause }); }
+}
+
 export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStart = false } = {}) {
   const starting = new Map<string, Promise<void>>();
-  function location(user: LivelyUser, runId: string) {
-    const mode = d.mode();
+  function location(user: LivelyUser, runId: string, mode: Mode) {
     const { slug, id } = d.workspace();
     if (mode === "unavailable" || (mode === "managed" && !slug) || !user.userId || !runId.trim()) return null;
     const digest = createHash("sha256").update(JSON.stringify([id, slug, user.userId, runId])).digest("hex");
     return { digest, mode, managed: mode === "managed" ? managedCoords(slug!, digest, d.root()) : null };
   }
+  function recoveryLocation(user: LivelyUser, runId: string) {
+    if (allowManagedStart) return location(user, runId, d.mode());
+    // 제품은 로컬에서만 실행한다. 나중에 생긴 op 소켓이 기존 실행의 좌표를 바꾸지 않는다.
+    return configuredMode(false) === "local" ? location(user, runId, "local") : null;
+  }
 
-  async function start(user: LivelyUser, at: NonNullable<ReturnType<typeof location>>, input: DirectJob): Promise<void> {
+  async function start(
+    user: LivelyUser, at: NonNullable<ReturnType<typeof location>>, input: DirectJob, guardLaunch?: LaunchGuard,
+  ): Promise<void> {
     let job: DirectJob;
     try { job = readDirectJob(JSON.stringify(input)); } catch { throw new HttpError(400, "직접 수집 일감의 형식을 확인하지 못했습니다"); }
     const provider = planProviderOf(job.plan)!;
@@ -534,15 +554,27 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
         }
         throw new HttpError(503, "중앙 실행기가 직접 수집 실행을 시작하지 못했습니다");
       }
-      const r = await d.member<LocalResult>(owner.osUser, LOCAL_JS, {
-        op: "start", home: owner.home, digest: at.digest, nonce, harness, runtimeSec,
+      const { osUser, home } = owner;
+      const request = {
+        op: "start", home, digest: at.digest, nonce, harness, runtimeSec,
         runner: runner.toString("base64"), job: config.toString("utf8"), login: login.toString("utf8"), script: LOCAL_JS,
-      }, { timeoutMs: 10_000 }).catch((error: unknown) => {
-        if (launchUndelivered((error as NodeJS.ErrnoException | null)?.code)) {
-          throw new HttpError(503, "구성원 실행 홈에 직접 수집 시작 요청을 보내지 못했습니다");
+      };
+      const launch = async () => {
+        try { return await d.member<LocalResult>(osUser, LOCAL_JS, request, { timeoutMs: 10_000 }); }
+        catch (error) {
+          if (launchUndelivered((error as NodeJS.ErrnoException | null)?.code)) {
+            throw new HttpError(503, "구성원 실행 홈에 직접 수집 시작 요청을 보내지 못했습니다");
+          }
+          return null;
         }
-        return null;
-      });
+      };
+      let r: LocalResult | null;
+      if (guardLaunch) {
+        try { r = await guardLaunch(launch); }
+        catch (error) { throw new LaunchGuardError(error); }
+      } else {
+        r = await launch();
+      }
       if (knownLocalStart(r)) return;
       if (r?.state === "error") throw new HttpError(503, "구성원 실행 홈에서 직접 수집을 시작하지 못했습니다");
       if (knownLocalStart(await localCheck().catch(() => null))) return;
@@ -551,14 +583,15 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
   }
 
   return {
-    async start(user: LivelyUser, runId: string, job: DirectJob): Promise<void> {
-      const at = location(user, runId);
+    async start(user: LivelyUser, runId: string, job: DirectJob, guardLaunch?: LaunchGuard): Promise<void> {
+      const at = location(user, runId, d.mode());
       if (!at) throw new HttpError(503, "직접 수집을 실행할 중앙 자리를 확인하지 못했습니다");
-      // 자리 조회와 같은 좌표로 가른다. 관리형 시작은 가짜 실행기 시험에서만 연다.
+      // 관리형 실행은 가짜 실행기 시험에서만 연다.
       if (at.mode !== "local" && !allowManagedStart) throw new HttpError(403, "직접 수집에 사용할 수 있는 로컬 실행 자리가 필요합니다");
       const pending = starting.get(at.digest);
       if (pending) return pending;
-      const p = start(user, at, job).catch((error: unknown) => {
+      const p = start(user, at, job, guardLaunch).catch((error: unknown) => {
+        if (error instanceof LaunchGuardError) throw error.cause;
         if (error instanceof HttpError) throw error;
         throw new HttpError(503, "직접 수집 실행 자리를 준비하지 못했습니다");
       }).finally(() => starting.delete(at.digest));
@@ -567,7 +600,7 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
     },
     async read(user: LivelyUser, runId: string): Promise<DirectCollectSeatState> {
       try {
-        const at = location(user, runId);
+        const at = recoveryLocation(user, runId);
         if (!at || starting.has(at.digest)) return { state: "unknown" };
         if (at.managed) return await readManaged(at.managed, d);
         const owner = await d.ownerHome(user);
@@ -582,9 +615,9 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
       } catch { return { state: "unknown" }; }
     },
     async reap(user: LivelyUser, runId: string, stop = false): Promise<boolean> {
-      const at = location(user, runId);
-      if (!at || starting.has(at.digest)) return false;
       try {
+        const at = recoveryLocation(user, runId);
+        if (!at || starting.has(at.digest)) return false;
         const c = at.managed;
         if (c) {
           const st = await managedObserve(c, d);

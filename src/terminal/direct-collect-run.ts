@@ -1,5 +1,6 @@
 // 직접 읽기 실행의 시작 기록과 저장·회수. 작업 폴더는 만료되거나 수집 결과가 저장된 뒤에만 지운다.
 import type { LivelyUser } from "../context.js";
+import { withTx } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { COLLECT_APPS, unitsToLease, type CollectPlan } from "../org/collect/collect-plan.js";
@@ -12,7 +13,7 @@ import { leaseUnits, LEASE_MARGIN_MS, releaseRunLeases } from "../org/collect/un
 import { recordCollectOutcome } from "../org/collect/unit-store.js";
 import { chatgptCollectEnabled, memberAiConnectorsPolicy } from "../org/store/member-ai-connectors.js";
 import { getMember } from "../org/store/members.js";
-import { aiCollectionAllowed } from "../org/store/connect-pref.js";
+import { aiCollectionAllowed, lockAiCollectionAllowed } from "../org/store/connect-pref.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { axisOn } from "../v6/visibility-axes.js";
 import {
@@ -34,7 +35,7 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
   if (!localDirectCollectionAvailable()) throw new HttpError(403, "직접 수집에 사용할 수 있는 로컬 실행 자리가 필요합니다");
   const member = user.userId ? await getMember(user.userId) : null;
   if (member?.kind !== "human" || member.state !== "active") throw new HttpError(403, "활성 구성원의 중앙 계정으로만 수집할 수 있습니다");
-  if (!await localDirectCollectOwnerAvailable(user)) throw new HttpError(409, "수집에 사용할 구성원 전용 실행 계정이 없습니다");
+  if (!await localDirectCollectOwnerAvailable(user)) throw new HttpError(503, "수집에 사용할 구성원 전용 실행 홈이 없습니다");
   if (hasGmail(plan) && !member.email) throw new HttpError(409, "라이블리 계정의 메일함 주소를 확인하지 못했습니다");
   if (plan.provider === "chatgpt" && !await permitsChatgptMail().catch(() => false)) throw new HttpError(409, "지메일 수집에는 자료 공개범위가 필요합니다");
   const recorded: log.DirectRunPlan = { ...plan, execution: "direct" };
@@ -55,9 +56,23 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
   try {
     if (leased.length) await leaseUnits(leased, runId, deadline.getTime() + LEASE_MARGIN_MS);
     if (!await allowed()) throw new HttpError(403, "수집을 시작하기 전에 연결 설정이 바뀌었습니다");
-    await startDirectCollectSeat(user, runId, job);
-    // 시작 응답을 기다리는 사이 해제됐으면 실행을 다시 찾지 않아도 즉시 중단한다.
-    if (!await allowed()) await reap(user, member.id, runId, true);
+    await startDirectCollectSeat(user, runId, job, async (launch) => {
+      let dispatched = false;
+      try {
+        return await withTx(async (client) => {
+          if (!await lockAiCollectionAllowed(client, member.id, provider, plannedApps)) {
+            throw new HttpError(403, "수집을 시작하기 전에 연결 설정이 바뀌었습니다");
+          }
+          const result = await launch();
+          dispatched = true;
+          return result;
+        });
+      } catch (error) {
+        if (dispatched) throw new DirectCollectStartUnconfirmedError();
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(503, "직접 수집을 시작하기 전에 연결 설정을 확인하지 못했습니다");
+      }
+    });
   } catch (error) {
     if (error instanceof DirectCollectStartUnconfirmedError) {
       logger.warn({ runId }, "[collect-run] 시작 응답을 확인하지 못했다. 실행 기록으로 결과를 확인한다");
@@ -69,6 +84,8 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
     }
     throw error;
   }
+  // 해제와 겹친 실행은 먼저 종료와 저장 결과를 확정하고 그 다음 회수한다.
+  if (!await allowed()) await readDirectRun(user, runId).catch(() => undefined);
   return job.timeoutSec;
 }
 

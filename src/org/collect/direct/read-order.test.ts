@@ -20,7 +20,7 @@
 //   L3 앞 단위의 몫을 넘긴 링크를 뒤 단위가 대신 열지 않는다
 //   ── M 메일함 ──
 //   M1 다른 메일함 → 원문 0건 · 스레드 호출 0건      M2 조용한 구간 — 한 통짜리로 확인 · 주소가 다르거나 두 검색이 다 비면 원문 0건      M3 주소 없는 메일 → 모름
-//   M4 단위의 주소가 기대와 다름 → 호출 0건 · 다른 앱은 계속      M5 모르는 결과는 내지 않음 · 크기 상한 안내는 고정 문구만
+//   M4 단위의 주소가 기대와 다름 → 호출 0건 · 다른 앱은 계속      M5 모르는 결과는 내지 않음 · 첫 검색의 크기 상한은 실패한 구간만 남긴다
 //   M6 목록 실행도 같다      M7 ChatGPT — 주소 도구가 첫 호출 · 다르거나 없으면 검색 0건
 //   ── C ChatGPT 지메일 ──
 //   C1 주소 → 검색 쪽 → 메일마다 → 다 읽음 · 위치 · 본문      C2 쪽 정확히 10 · 11      C3 빈 검색 → 다 읽음      C4 메일 하나 실패 → 못 다 읽음      C5 목록
@@ -29,7 +29,7 @@
 //   S4 표에 쓰기 낱말이 없다(종전 관문의 낱말 판정)      S5 읽는 순서가 부른 것은 전부 표 안
 import assert from "node:assert/strict";
 import {
-  PAGES_PER_UNIT, THREADS_PER_UNIT, harvestListing, harvestUnits, listingPrompt, unitInstruction, type CollectPlan, type PlannedLink, type PlannedUnit,
+  PAGES_PER_UNIT, THREADS_PER_UNIT, gmailQuery, harvestListing, harvestUnits, listingPrompt, unitInstruction, type CollectPlan, type PlannedLink, type PlannedUnit,
 } from "../collect-plan.js";
 import { readChatgptCaptures } from "../chatgpt-parse.js";
 import { readCapture, type Capture, type CaptureFile } from "../connector-parse.js";
@@ -359,6 +359,7 @@ await t("L3 앞 단위가 몫(3)을 넘겨 안 연 링크를 뒤 단위가 대�
 
 // ═══ M ═══
 const other = (id: string) => gm(id, { viewUrl: "https://mail.google.com/mail/?authuser=other%40example.com#all/x" });
+const oversizeNotice = "Error: result (90,000 characters) exceeds maximum allowed tokens. Output has been saved to /fixture/hidden.txt.";
 await t("M1 다른 사람의 메일함 — 첫 검색 하나로 멈추고 원문을 하나도 내지 않는다", async () => {
   const r = await play("claude", { search_threads: () => ({ threads: [{ id: mid(1), messages: [other(mid(1))] }] }) }, { plan: collect([GMAIL]), mailbox: BOX });
   assert.deepEqual([r.tools, r.files, r.appCodes, r.stop], [["search_threads"], [], { gmail: "mailbox" }, null]);
@@ -377,6 +378,9 @@ await t("M2 조용한 구간 — 한 통짜리 검색에서 본인 주소를 확
       [[50, 1], { gmail: "mailbox-unknown" }, 0, 0, false, false]);
   }
   for (const bad of [{ __err: "boom" }, "Error: x"]) assert.deepEqual((await run(bad)).appCodes, { gmail: "mailbox-unknown" });
+  const oversizedProbe = await run(oversizeNotice);
+  assert.deepEqual([oversizedProbe.calls.length, oversizedProbe.files, oversizedProbe.stop, oversizedProbe.appCodes],
+    [2, [], null, { gmail: "mailbox-unknown" }]);
 });
 await t("M3 메일은 왔는데 주소가 없다 — 모르는 메일함이라 내지 않는다", async () => {
   const r = await play("claude", { search_threads: () => ({ threads: [{ id: mid(1), messages: [gm(mid(1), { viewUrl: null })] }] }) }, { plan: collect([GMAIL]), mailbox: BOX });
@@ -388,18 +392,22 @@ await t("M4 단위의 주소가 그 사람 것이 아니거나 기대 주소가 
     assert.deepEqual([r.tools, r.appCodes], [["notion-fetch"], { gmail: "mailbox" }]);
   }
 });
-await t("M5 모르는 검색 결과는 내지 않는다 · 크기 상한은 고정 표시로 남겨 다음 판이 구간을 줄인다", async () => {
+await t("M5 첫 검색의 크기 상한은 실패한 구간만 남겨 다음 판이 구간을 줄인다", async () => {
   const run = (a: Answer) => play("claude", { search_threads: () => a }, { plan: collect([GMAIL]), mailbox: BOX });
   for (const bad of [{ items: [{ body: "남의 메일" }] }, "짧은 미확인 본문", "남의 메일 본문 ".repeat(400)]) {
     const r = await run(bad);
     assert.deepEqual([r.files, r.appCodes], [[], { gmail: "mailbox-unknown" }]);
   }
-  const note = await run("Error: result (90,000 characters) exceeds maximum allowed tokens. Output has been saved to /x/y.txt.");
-  assert.deepEqual([note.files.length, note.calls.length, note.unit(2).unparsed, note.unit(2).nextCursor], [1, 1, 1, { after: 1790900000, span: 43200 }]);
-  assert.ok(!JSON.stringify(note.files).includes("/x/y.txt"), "커넥터 오류의 파일 경로는 출력하지 않는다");
+  const note = await run(oversizeNotice);
+  const h = note.unit(2);
+  assert.deepEqual([note.stop, note.calls, h.reads, h.primaryRead, h.unparsed, h.nextCursor],
+    ["output-limit", [["search_threads", { query: gmailQuery(GMAIL), pageSize: 50 }]], 0, false, 0, { after: 1790900000, span: 43200 }]);
+  assert.deepEqual(note.files, [{ tool_name: "mcp__claude_ai_Gmail__search_threads",
+    tool_input: { query: gmailQuery(GMAIL) }, failed: true, error: "output-limit" }]);
 });
 await t("M6 목록 실행도 메일함을 확인했을 때만 원문을 낸다", async () => {
-  for (const [answer, code] of [[{ threads: [{ id: mid(1), messages: [other(mid(1))] }] }, "mailbox"], [{ threads: [] }, "mailbox-unknown"]] as const) {
+  for (const [answer, code] of [[{ threads: [{ id: mid(1), messages: [other(mid(1))] }] }, "mailbox"], [{ threads: [] }, "mailbox-unknown"],
+    [oversizeNotice, "mailbox-unknown"]] as const) {
     const r = await play("claude", { search_threads: () => answer }, { plan: { mode: "listing", app: "gmail" }, mailbox: BOX });
     assert.deepEqual([r.tools, r.files, r.appCodes], [["search_threads"], [], { gmail: code }]);
   }

@@ -779,7 +779,7 @@ export async function storeUnitItems(
       };
       await client.query("BEGIN");
       try {
-        if (member && by.directProvider && !await lockAiCollectionAllowed(client, member, by.directProvider, u.app)) {
+        if (member && by.directProvider && !await lockAiCollectionAllowed(client, member, by.directProvider, [u.app])) {
           await client.query("ROLLBACK");
           res.refused++;
           continue;
@@ -923,7 +923,7 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
     const touched = new Set<number>();
     try {
       await client.query("BEGIN");
-      if (input.direct && !await lockAiCollectionAllowed(client, member, provider, app)) {
+      if (input.direct && !await lockAiCollectionAllowed(client, member, provider, [app])) {
         throw new UnitError(403, "꺼 둔 연결로 수집 목록을 저장할 수 없습니다");
       }
       for (const it of allowed) {
