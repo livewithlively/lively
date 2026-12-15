@@ -40,6 +40,7 @@ try {
   const { DEFAULT_HOOKS } = await import(`${DIST}/org/delivery/default-content.js`);
   const { hooksCapabilities } = await import(`${DIST}/capabilities/delivery/hooks.js`);
   const { runtimeConfigCapabilities } = await import(`${DIST}/capabilities/delivery/runtime-config.js`);
+  const { promoteDeliverHooks } = await import(`${DIST}/v6/recall-v2-config.js`);
   const { updateRuntimeConfig } = await import(`${DIST}/org/store/runtime-config.js`);
   const { upsertOrgHook } = await import(`${DIST}/org/store/hooks.js`);
 
@@ -119,6 +120,28 @@ try {
     catch (e) { rejected = e?.status === 400; }
     const still = await cap.handler({ event: "UserPromptSubmit" }, { userId: null });
     chk("M5d 모르는 runtime 값은 거부되고 설정은 그대로", rejected && still?.runtime === "process", JSON.stringify({ rejected, runtime: still?.runtime }));
+  }
+  {
+    const ids = ["knowledge-recall-deliver", "knowledge-recall-stop"];
+    await itemsPool.query(`UPDATE org_hook SET harness='claude', source_code='// previous source'
+      WHERE id = ANY($1)`, [ids]);
+    await itemsPool.query(`UPDATE org_hook SET enabled=false, updated_by='alice', target_members='["alice"]', sort=91
+      WHERE id=$1`, [ids[0]]);
+    await itemsPool.query(`UPDATE org_hook SET enabled=true WHERE id=$1`, [ids[1]]);
+
+    await seedDefaultContent();
+    await promoteDeliverHooks({ LIVELY_TENANT_HEADER_SECRET: "pg-test" });
+    const rows = (await itemsPool.query(`SELECT id, harness, enabled, updated_by, target_members, sort
+      FROM org_hook WHERE id = ANY($1)`, [ids])).rows;
+    const [tool, stop] = ids.map((id) => rows.find((row) => row.id === id));
+    chk("M6a 기존 소환 훅은 코덱스로 확장하고 운영자가 끈 상태와 대상·실행 순서를 보존한다",
+      tool?.harness === "all" && tool.enabled === false && tool.updated_by === "alice" && tool.sort === 91 &&
+      JSON.stringify(tool.target_members) === '["alice"]' && stop?.harness === "all" && stop.enabled === true, JSON.stringify(rows));
+    const cap = hooksCapabilities.find((c) => c.name === "org_runner_hooks");
+    const enabled = await cap.handler({ harness: "codex", event: "Stop" }, { userId: "alice" });
+    const disabled = await cap.handler({ harness: "codex", event: "PostToolUse" }, { userId: "alice" });
+    chk("M6b 코덱스 러너는 켜진 소환 훅을 받고 운영자가 끈 소환 훅은 받지 않는다",
+      enabled.hooks.some((h) => h.id === ids[1]) && disabled.hooks.every((h) => h.id !== ids[0]));
   }
 } catch (e) {
   bad("예외", e?.stack || String(e));

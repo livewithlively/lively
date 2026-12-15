@@ -342,9 +342,11 @@ process.stdin.on("end", () => {
   const hookOn = async (id = HOOK) => (await q(`SELECT enabled FROM org_hook WHERE id=$1`, [id]))[0]?.enabled ?? null;
   await q(`DELETE FROM org_hook WHERE id = ANY($1::text[])`, [[HOOK, "knowledge-recall-stop"]]);
   const h1 = await set({ mode: "on" });
-  const row16 = (await q(`SELECT event, harness, length(source_code) > 0 AS has_src FROM org_hook WHERE id=$1`, [HOOK]))[0];
-  chk("V16 on — 턴 끝 훅도 함께 켠다(Stop · claude)", (await hookOn("knowledge-recall-stop")) === true);
-  chk("V16 on — 시드 전이면 시드 정의로 만들고 켠다", h1.deliver_hook === "on" && (await hookOn()) === true && row16?.event === "PostToolUse" && row16?.harness === "claude" && row16?.has_src, JSON.stringify([h1, row16]));
+  const rows16 = await q(`SELECT event, harness, enabled, length(source_code) > 0 AS has_src
+    FROM org_hook WHERE id = ANY($1::text[]) ORDER BY event`, [[HOOK, "knowledge-recall-stop"]]);
+  chk("V16 on — 시드 전이면 도구 호출과 턴 끝 훅을 코덱스도 받을 수 있게 만들고 켠다",
+    h1.deliver_hook === "on" && rows16.map((row) => row.event).join(",") === "PostToolUse,Stop" &&
+    rows16.every((row) => row.enabled && row.harness === "all" && row.has_src), JSON.stringify([h1, rows16]));
   chk("V16 상태가 말한다", (await cap("org_recall_v2").handler({}, admin, { source: "web" })).deliver_hook === true);
   const h2 = await set({ mode: "shadow" });
   chk("V16 on 에서 벗어나면 끈다(둘 다)", h2.deliver_hook === "off" && (await hookOn()) === false && (await hookOn("knowledge-recall-stop")) === false, JSON.stringify(h2));

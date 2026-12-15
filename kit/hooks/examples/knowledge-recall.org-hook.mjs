@@ -13,7 +13,7 @@
 //   (읽는 모델이 훅 시간 4초 안에 못 끝난다). 그때 응답은 {pending, recall_id} 이고, 이 훅은 그 id 를 이 대화의 기록 폴더에 적어 두었다가
 //   첫 도구 호출 때(시드 훅 knowledge-recall-deliver — 같은 소스 · PostToolUse) 결과를 받아 넣는다. 적어 둔 것이 없으면 그 판은 파일 하나만
 //   보고 끝난다(망에 안 나간다). 읽는 모델이 보는 «직전 대화의 끝부분» 은 대화 기록 파일(transcript_path)에서 이 훅이 만들어 보낸다 — 기록에 남지 않는다.
-//   나중 전달은 PostToolUse 주입이 되는 claude 에서만 청한다(defer) — 그 밖의 하네스는 지금 소환 그대로다.
+//   Claude Code와 Codex가 나중 전달을 청한다(defer). 결정모델이 제때 고른 지식은 요청 시점에 바로 들어간다.
 //   두 단계(2026-12-14): on 은 요청 즉시 첫 단계 상위 2건과 «더 고르는 중» 안내를 넣고, 고른 나머지는 첫 도구 결과 뒤(knowledge-recall-deliver)나
 //   턴 끝(knowledge-recall-stop — 막기로 이유에 실어 한 번 더 보게 한다)에 넣는다. 도구 없이 끝나는 턴(실측 17%)도 턴 끝에서 받는다.
 // ───────────────────────────────────────────────────────────────────────────
@@ -32,6 +32,8 @@ const SCOPE_HDRS = {
 
 const MIN_PROMPT_CHARS = 12;  // 너무 짧은 프롬프트(ok/네/yes 등)는 스킵(노이즈·낭비 방지)
 const FETCH_MS = 4000;
+const HARNESS = (process.env.LIVELY_HARNESS || "claude").toLowerCase();
+const CAN_DEFER = HARNESS === "claude" || HARNESS === "codex";
 // 사람이 쓰지 않은 입력 — 작업 완료 알림·서브에이전트 보고·세션 간 메시지(#5197). 주입 턴의 86%가 여기 붙었고 같은 턴 열람률은
 //  0.1~0.2%였다(사람 프롬프트 6.4%). 러너가 lively_prompt_injected 를 싣지 않는 경로(표시 이전 키트 등)의 폴백으로 글머리로 가른다. 앞 세 꼴이 stdin 에 그대로 온다(Claude Code 2.1.314 실측).
 //  «Another Claude session…» 은 대화 기록(jsonl)에 저장될 때 붙는 머리말이다 — stdin 에 와도 걸리게 함께 둔다.
@@ -159,6 +161,32 @@ const renderLines = (jsonl) => {
   }
   return out;
 };
+
+// 코덱스 rollout의 사용자·AI 발화만 읽는다. 사용자 역할로 기록된 지침·훅 주입도 제외한다.
+const renderCodexLines = (jsonl) => {
+  const out = [];
+  for (const line of jsonl.split("\n")) {
+    if (!line.includes('"response_item"')) continue;
+    let row; try { row = JSON.parse(line); } catch { continue; }
+    const p = row?.payload;
+    if (row?.type !== "response_item" || p?.type !== "message" || !Array.isArray(p.content)) continue;
+    if (p.role !== "user" && p.role !== "assistant") continue;
+    const human = p.role === "user";
+    const kinds = p.internal_chat_message_metadata_passthrough?.content_item_kinds;
+    if (human && Array.isArray(kinds) && !kinds.includes("user.text")) continue;
+    const textType = human ? "input_text" : "output_text";
+    const text = p.content.filter((c) => c?.type === textType && typeof c.text === "string").map((c) => c.text).join("\n").trim();
+    if (!text) continue;
+    if (human) {
+      if (/^(?:#\s*AGENTS\.md instructions\b|<[a-z][a-z0-9_-]*(?:\s|>)|\[관련 팀 지식)/i.test(text) || NOT_HUMAN_HEAD.some((h) => text.startsWith(h))) continue;
+      out.push({ human: text });
+    } else {
+      out.push("[AI] " + head(text, 1500));
+    }
+  }
+  return out;
+};
+
 const tailChars = (s, n) => { const a = Array.from(s); return a.length <= n ? s : a.slice(a.length - n).join(""); };
 const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
   if (!transcriptPath || typeof transcriptPath !== "string") return "";
@@ -171,7 +199,7 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
       fs.readSync(fd, buf, 0, len, size - len);
       let text = buf.toString("utf8");
       if (len < size) text = text.slice(text.indexOf("\n") + 1);   // 잘린 첫 줄은 버린다
-      const items = renderLines(text);
+      const items = HARNESS === "codex" ? renderCodexLines(text) : renderLines(text);
       //  지금 요청이 이미 기록에 들어가 있으면 뺀다 — 읽는 모델은 요청을 따로 받는다.
       const last = items[items.length - 1];
       if (last && typeof last === "object" && String(last.human).trim() === String(prompt).trim()) items.pop();
@@ -245,6 +273,7 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
 
   // #6183 v2 — 첫 도구 호출: 게이트웨이가 뒤에서 고른 소환을 받아 넣는다. 적어 둔 것이 없으면 파일 하나만 보고 끝난다(망에 안 나간다).
   if (input.hook_event_name === "PostToolUse") {
+    if (!CAN_DEFER) return;
     const pf = pendingFileOf(seenFile);
     if (!pf) return;
     let pend;
@@ -269,6 +298,7 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
   //  넣을 것이 있으면 «막기»(decision:block)로 이유에 실어 모델이 한 번 더 보게 한다 — 러너가 그것만 하네스에 넘긴다.
   //  이미 한 번 이어 가게 한 턴(stop_hook_active)이면 묻지도 않는다. 받든 못 받든 이 요청의 기다림은 여기서 끝낸다.
   if (input.hook_event_name === "Stop") {
+    if (!CAN_DEFER) return;
     if (input.stop_hook_active === true || input.stopHookActive === true) return;
     const pf = pendingFileOf(seenFile);
     if (!pf) return;
@@ -315,8 +345,8 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
 
   const g = gateway();
   if (!g) return;
-  //  나중 전달(#6183) — 기록 폴더가 내 것이고 PostToolUse 주입이 되는 하네스(claude)일 때만 청한다. 직전 대화의 끝부분은 그때만 만든다.
-  const defer = !!pf && (process.env.LIVELY_HARNESS || "claude").toLowerCase() === "claude";
+  //  나중 전달(#6183) — 기록 폴더가 내 것이고 나중 전달을 받을 수 있을 때만 청한다.
+  const defer = !!pf && CAN_DEFER;
   const modeFile = mine ? modeFileOf(seenFile) : null;
   const lastMode = modeFile ? readMode(modeFile) : "";
   const ctx = defer && (lastMode === "on" || lastMode === "shadow") ? conversationTail(input.transcript_path, prompt) : "";

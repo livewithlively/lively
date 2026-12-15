@@ -186,6 +186,7 @@ const INJECTIONS = new Set(["always", "recalled"]);
     const h = DEFAULT_HOOKS.find((x) => x.id === id);
     assert.ok(h, `시드 훅 '${id}' 이 없음`);
     assert.equal(h!.enabled, false, `'${id}' 의 시드 정의는 꺼짐이어야 한다(셀프호스트 기본) — 매니지드는 시딩이 켠다`);
+    assert.equal(h!.harness, "all", `'${id}' 을 코덱스에서도 받을 수 있어야 한다`);
   }
   const seedSrc = fs.readFileSync(path.join(REPO_ROOT, "src", "org", "delivery", "seed-content.ts"), "utf8");
   const loopEnd = seedSrc.indexOf("디폴트 훅 시딩 실패(건너뜀)");
