@@ -73,13 +73,20 @@ const liveDeps: LoginExpiryDeps = {
   send: async (notice, commit) => (await import("../../apps/notify.js")).notifyMember(notice, commit),
 };
 
-/** 여러 게이트웨이가 돌더라도 한 쪽만 홈을 본다. 읽다가 멈춘 판은 다음 정비에서 잇는다. */
-async function claimLook(memberId: string, at: Date): Promise<boolean> {
+/** 홈을 보기 전에 작업 중단의 변화를 남긴다. 홈 조회가 실패해도 옛 알림을 새 기한에 연결하면 안 된다. */
+async function claimLook(memberId: string, at: Date, stoppedUnits: Record<string, number> = {}): Promise<boolean> {
   const r = await itemsPool.query(
     `INSERT INTO member_ai_login_notice AS n (member_id, provider, looked_at) VALUES($1, 'claude', $2)
-     ON CONFLICT (tenant_id, member_id, provider) DO UPDATE SET looked_at = EXCLUDED.looked_at
+     ON CONFLICT (tenant_id, member_id, provider) DO UPDATE SET
+       looked_at = EXCLUDED.looked_at,
+       stop_episode = CASE
+         WHEN n.stop_episode->>'pendingDate' = 'true' AND EXISTS (
+           SELECT 1 FROM jsonb_each($4::jsonb) AS observed(unit_id, since)
+             WHERE n.stop_episode->'units'->observed.unit_id IS DISTINCT FROM observed.since
+         ) THEN jsonb_set(n.stop_episode, '{pendingDate}', 'false'::jsonb)
+         ELSE n.stop_episode END
        WHERE n.looked_at <= $3
-     RETURNING 1`, [memberId, at, new Date(at.getTime() - LOOK_AGAIN_MS)]);
+     RETURNING 1`, [memberId, at, new Date(at.getTime() - LOOK_AGAIN_MS), stoppedUnits]);
   return r.rowCount === 1;
 }
 
@@ -121,8 +128,7 @@ async function recordStage(db: Db, memberId: string, appId: string, at: Date, no
     const legacyKeys = prior === null
       ? [...new Set(Object.values(units).map((since) => `stopped:${since}`).filter((key) => history[key] === 3))]
       : [];
-    // 새로 멈춘 단위가 있으면 같은 로그인이라고 볼 수 없다. 다음 점검으로 넘어가도 날짜를 연결할 근거는 복원하지 않는다.
-    let pendingDate = continuing && prior.pendingDate && stops.every(([id, since]) => prior.units[id] === since);
+    let pendingDate = continuing && prior.pendingDate;
     if (stops.length === 1 && legacyKeys.length && !Object.entries(history).some(([key, value]) => value === 3 && !key.startsWith("stopped:"))) {
       // 옛 중단 키로는 단위 하나의 실패만 가리킬 수 있다. 날짜 없는 실제 발송도 확인한다.
       const sent = await db.query(
@@ -165,7 +171,7 @@ export async function sweepLoginExpiry(inject: Partial<LoginExpiryDeps> = {}) {
       const member = await getMember(id);
       if (member?.state !== "active" || member.kind !== "human") return;
       const at = new Date(d.now());
-      if (!(await claimLook(id, at))) return;
+      if (!(await claimLook(id, at, work.stoppedUnits))) return;
       out.looked++;
       const login = await d.read(id);
       const now = d.now();

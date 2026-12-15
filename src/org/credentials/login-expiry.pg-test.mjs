@@ -258,6 +258,19 @@ try {
     assert.deepEqual(await stages(other), [3, 3]);
   }));
 
+  await t("RR2 자격을 읽지 못한 점검에서도 관측한 새 중단을 옛 로그인과 섞지 않음", () => withTwoUnits(async (_first, run) => {
+    await health(other, "login_broken", "slack", NOW - HOUR);
+    assert.equal((await run(NOW, { ...activeLogin(null), timeLimit: true })).sent, 1);
+    const endB = NOW + DAY;
+    await health(other, "login_broken", "notion", endB);
+    assert.equal((await run(endB, null)).sent, 0, "자격을 읽지 못하면 보내지 않음");
+    await q("DELETE FROM collect_assignee_state WHERE member_id=$1 AND connector='notion'", [other]);
+    const expiredB = { ...activeLogin(endB), timeLimit: true };
+    assert.equal((await run(endB + 6 * HOUR, expiredB)).sent, 1, "새 중단이 빠져도 이미 본 변경은 남아 있음");
+    assert.equal((await run(endB + 12 * HOUR, expiredB)).sent, 0);
+    assert.deepEqual(await stages(other), [3, 3]);
+  }));
+
   await t("RR2 유효한 로그인을 관측한 뒤 기한 없는 옛 종료를 새 날짜에 연결하지 않음", async () => {
     await reset();
     const targets = new Map([[a, { assigned: true, stopped: true, stoppedUnits: { 1: NOW - HOUR } }]]);
