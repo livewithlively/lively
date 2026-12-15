@@ -313,8 +313,10 @@ try {
     const calls = join(SB, "e7-hook-calls");
     const marker = "[관련 팀 지식] PROBE_CTX_E7";
     const source = 'import { appendFileSync } from "node:fs";\n'
-      + `appendFileSync(${JSON.stringify(calls)}, "called\\n");\n`
-      + `process.stdout.write(${JSON.stringify(marker)} + "\\n" + "한글".repeat(40_000));\n`;
+      + "const id = String(process.pid);\n"
+      + `appendFileSync(${JSON.stringify(calls)}, id + "\\n");\n`
+      + `const marker = ${JSON.stringify(marker)};\n`
+      + 'process.stdout.write(marker + "-begin-" + id + "\\n" + "한글".repeat(40_000) + "\\n" + marker + "-end-" + id);\n';
     writeFileSync(join(HOME, ".lively", "custom-hooks-UserPromptSubmit.json"), JSON.stringify({
       at: Date.now(),
       hooks: [{
@@ -326,10 +328,11 @@ try {
       hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `node "${runner}" UserPromptSubmit` }] }] },
     }));
     const r = runCodex("say done after the prompt hooks");
-    const callCount = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").length : 0;
-    eq("E7a 정본과 예전 UserPromptSubmit 배선이 모두 실제로 실행된다", callCount, 2);
+    const callIds = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [];
+    eq("E7a 정본과 예전 UserPromptSubmit 배선이 모두 실제로 실행된다", new Set(callIds).size, 2);
     const failedHook = /hook: UserPromptSubmit Failed|invalid user prompt submit JSON output/i.test(r.stderr + r.stdout);
-    const submitted = reqBodies().some((body) => body.includes(marker));
+    const submitted = callIds.length === 2 && reqBodies().some((body) => callIds.every((id) =>
+      body.includes(`${marker}-begin-${id}`) && body.includes(`${marker}-end-${id}`)));
     r.status === 0 && r.stdout.includes("STUB_DONE") && !failedHook && submitted
       ? ok("E7b 긴 맥락을 내는 두 프롬프트 훅이 정상 응답한다")
       : bad("E7b 프롬프트 훅 정상 응답", `exit=${r.status} failedHook=${failedHook} contextDelivered=${submitted}`);
