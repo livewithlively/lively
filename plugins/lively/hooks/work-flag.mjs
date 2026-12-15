@@ -310,7 +310,9 @@ try {
     //  잠재 버그였고, #906 이 matcher 를 mcp__.* 로 넓히며 실재화됐다.
     //  정확일치 + `__` 경계 suffix 둘 다 본다: 전자는 우리 v6 툴(knowledge_save), 후자는 ext 프록시
     //  (ext__slack__send_message)를 덮는다 — 종전 `tool.endsWith("__"+w)` 와 같은 결과다.
-    if (effectiveWriteTools().some((w) => bare === w || bare.endsWith(`__${w}`))) flags.add("writeback");
+    // 코덱스 PostToolUse는 MCP 오류도 CallToolResult.isError와 함께 전달한다. 실패한 저장은 기록으로 세지 않는다.
+    if (input?.tool_response?.isError !== true
+        && effectiveWriteTools().some((w) => bare === w || bare.endsWith(`__${w}`))) flags.add("writeback");
   } else if (EDIT_TOOLS.has(tool) || isShellEdit(HARNESS, tool, input?.tool_input)) {
     // 두 번째 갈래(#1884): codex 0.149.1+gpt-5.6 은 편집을 `apply_patch` **툴이 아니라 셸 명령**으로 낸다(tool_name=Bash).
     //  툴명만 보면 그 세션의 편집이 전부 셸로 분류돼 .worked 가 안 서고 종료 게이트를 조용히 통과한다. 표의 editShellRe 가 판정.

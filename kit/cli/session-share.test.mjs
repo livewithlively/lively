@@ -35,7 +35,7 @@ const server = http.createServer((req, res) => {
     if (m[2] === "/watermark" && req.method === "GET") {
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify(CAPTURE.enabled
-        ? { bytes: s.bytes, capture: { enabled: true, harnesses: ["claude", "codex"] } }
+        ? { bytes: s.watermark ?? s.bytes, capture: { enabled: true, harnesses: ["claude", "codex"] } }
         : { bytes: s.bytes, capture: { enabled: false } }));
     }
     if (req.method === "POST") {
@@ -172,6 +172,19 @@ try {
     assert.equal(appends.length, 0, "🔴 꺼져 있으면 델타 안 올린다");
     assert.match(r.stderr, /세션 공유가 꺼|꺼져 있어/, "경고 안내");
     ok("🔴 세션 공유 꺼짐 → 델타 없이 경고 + 링크");
+  }
+  {
+    reset();
+    const sid = "stale-watermark";
+    const body = '{"type":"user","message":{"content":"q"}}\n';
+    const { home, cwd } = mkFixture({ sid, body });
+    SERVER[sid] = { bytes: 0, watermark: 5 };
+    const r = await runShare(home, cwd, ["--json"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(appends.map((a) => a.at), [5, 0]);
+    assert.equal(SERVER[sid].bytes, Buffer.byteLength(body));
+    assert.equal(JSON.parse(r.stdout).pushed_bytes, Buffer.byteLength(body), "거부된 전송은 집계하지 않는다");
+    ok("워터마크가 틀리면 서버가 알려 준 위치부터 다시 보내고 실제 전송량만 표시");
   }
 
   console.log(`\n${pass} passed`);
