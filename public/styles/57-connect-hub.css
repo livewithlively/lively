@@ -604,6 +604,8 @@
 .cnh-device-selector { position: relative; display: flex; align-items: center; gap: 10px; height: 68px; min-width: 0; flex: none; margin-bottom: 15px; container-type: inline-size; }
 .cnh-device-tabs { position: relative; isolation: isolate; display: flex; flex: 1; min-width: 0; height: 68px; gap: 3px; padding: 5px; overflow-x: auto; scrollbar-width: none; border: 1px solid var(--line-net); border-radius: 14px; background: var(--bg-tint-2); box-shadow: inset 0 1px 2px rgba(var(--shadow-ink), .08); }
 .cnh-device-tabs::-webkit-scrollbar { display: none; }
+:root[data-theme="dark"] .cnh-device-tabs { background: var(--bg); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cnh-device-tabs { background: var(--bg); } }
 .cnh-device-plate { position: absolute; z-index: -1; top: 5px; bottom: 5px; border: 1px solid var(--surface); border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px rgba(var(--shadow-ink), .075), 0 2px 4px rgba(var(--shadow-ink), .11), 0 6px 10px -7px rgba(var(--shadow-ink), .35); transform-origin: left center; pointer-events: none; }
 .cnh-device { display: flex; align-items: center; gap: 7px; flex: 1 0 auto; min-width: max-content; padding: 0 11px; border: 0; border-radius: 10px; background: transparent; color: var(--ink-sub); text-align: left; cursor: pointer; }
 .cnh-device:focus-visible, .cnh-device-more:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
