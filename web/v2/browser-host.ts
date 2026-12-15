@@ -103,6 +103,9 @@ export function startBrowserHost(): void {
   });
   //  (#5999 · 2026-12-15) «사람이 만졌다» 는 창에 초점을 준 것 · 사람의 입력뿐이다(humanTouchAt). 초점을 잃은 것 · 창이 보이게 된 것은
   //   상태만 다시 보고한다 — 종전엔 창이 보이게 될 때도 «만짐» 으로 쳤다(화면이 깨어나기만 해도 올랐다).
+  //  ⚠ 남는 한계(격리 리뷰 2026-12-15): 사람이 웹 칸(다른 문서) 안에서만 누르고 치는 동안에는 이 문서에 입력 사건이 오지 않아 만진 시각이
+  //   오르지 않는다(종전부터). 새 세션은 보통 이 문서의 입력칸 · 단추로 시작하니 그때 잡힌다. AI 의 누르기 뒤 초점 오감은 누르기(pressing)에만
+  //   표시한다 — AI 의 다른 입력(치기 · 굴리기)이 창 초점 사건을 내는지는 재지 못했다.
   window.addEventListener('focus', () => touched('focus'));
   window.addEventListener('blur', () => scheduleState());
   document.addEventListener('visibilitychange', () => scheduleState());
