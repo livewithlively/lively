@@ -49,7 +49,7 @@ export function mayForgetOldState(mapped: string | null | undefined, carriedInRo
 /**
  * 훅의 매핑 보고(POST …/claude-uuid)에 **어떤 HTTP 상태로 답할 것인가**(#2151).
  *
- * 왜 규칙이어야 하나: 훅은 응답 **본문을 읽지 않는다** — HTTP 상태(`r.ok`)만 보고 (box, uuid) 조합당
+ * 왜 규칙이어야 하나: 구 훅은 응답 **본문을 읽지 않는다** — HTTP 상태(`r.ok`)만 보고 (box, uuid) 조합당
  * 1회성 dedup 플래그(`<box>.<uuid>.mapped`)를 쓴다. 그래서 '어디에도 못 적었다'를 `200 {ok:false}` 로
  * 답하면 훅은 그걸 **성공으로 기록**하고 그 조합을 영영 다시 보고하지 않는다 = 그 세션은 영구 무매핑,
  * 복원은 영원히 후보 picker (2026-08-27 실측: 한 계정의 복원 가능 claude 세션 124개 중 51개가 이 상태).

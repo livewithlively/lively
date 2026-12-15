@@ -408,15 +408,10 @@ try {
     }
   } catch { /* fail-open — 넛지를 못 내도 툴 흐름·플래그는 그대로 */ }
 
-  // #1059 정밀 복원 — 이 box 세션이 지금 도는 **claude 자신의 세션 UUID(sid)**를 게이트웨이에 보고한다. box-id(LIVELY_SESSION_ID)
-  //  ≠ claude UUID 라, 복원(restore)이 정확히 이어받으려면(--resume <uuid>) 이 매핑이 필요하다(box-id 를 주면 "검색 결과 없음").
-  //  **(box, UUID) 조합당 1회** 보고(dedup `<boxId>.<sid>.mapped`) — 첫 툴사용/세션시작 때만 fetch, 이후엔 stat 만(핫패스 부담 최소).
-  //  ⚠ dedup 키에 box-id 가 **반드시** 들어가야 한다. UUID 만으로 키를 잡았을 때의 실측 증상(2026-07-28, 상민님 신고):
-  //   복원(restore)은 **같은 대화(UUID)를 새 box-id 로** 이어받는데, claude 가 그 UUID 를 유지하므로 `<uuid>.mapped` 가 이미
-  //   있어 보고가 스킵됐다 → 새 세션에 매핑이 안 붙어 **그 세션을 다시 복원하면 정밀 복원이 안 되고 후보 picker 로 떨어졌다**
-  //   (정밀 복원이 딱 한 번만 되는 악순환). box 가 다르면 다시 보고해야 한다.
-  //  branch·/clear 로 UUID 가 바뀌면 새 sid → 새 보고(게이트웨이가 last-write-wins 로 최신 유지). fail-open·시도 1회(게이트웨이 다운 시 매 툴 스톨 방지).
-  //  ⚠ 토큰은 env/파일에서만 읽고 argv·로그에 절대 안 싣는다. 셸·코덱스 box 는 restore 가 claude 하네스에서만 --resume 하므로 무해.
+  // #1059 정밀 복원 — 실행 세션이 돌리는 대화 ID를 게이트웨이에 알려 사이드바와 복원이 같은 대화를 찾게 한다.
+  //  (박스, 대화 ID, 하네스)마다 저장 확인 1회. 다른 박스에서 대화를 복원하거나 다른 대화로 옮기면 다시 보고한다.
+  //  #6349 — 코덱스 이벤트에 복사된 클로드 훅이 먼저 돌면 같은 대화 ID를 보고한다. 시도와 완료 표식을 하네스별로 둬야
+  //  코덱스 훅이 바로 보고할 수 있다. 이전 공용 표식은 미적용 응답에도 기록됐으므로 새 훅은 그 표식을 읽지 않는다.
   //  #6123 — 사람 세션 안에서 띄운 **안쪽 실행**(AI 가 셸로 돌린 `claude -p` · `codex exec`)은 박스의 env 를 물려받았을 뿐 박스의 본 AI 가 아니다.
   //   그 실행이 아래 세 보고(대화 id · 단계 · 마지막 말)를 박스 이름으로 보내면 박스의 정본을 덮는다(실측 2026-12-12: Codex 의 대화 id 가
   //   박스 매핑을 덮어 사이드바에 같은 세션이 두 줄). 게이트웨이도 «박스 하네스와 다른 하네스» 를 거르지만, 같은 하네스의 중첩은 여기서만 가려진다.
@@ -428,7 +423,7 @@ try {
   } catch { nested = false; }
   if (!nested) try {
     const boxId = (process.env.LIVELY_SESSION_ID || "").trim();
-    const mappedFlag = join(FLAG_DIR, `${boxId}.${sid}.mapped`);
+    const mappedFlag = join(FLAG_DIR, `${boxId}.${sid}.${encodeURIComponent(HARNESS)}.mapped`);
     const isBox = boxId && /^box-/.test(boxId);
     const readCfg = (rel) => { try { return readFileSync(join(homedir(), ".lively", rel), "utf8").trim(); } catch { return ""; } };
     // 자격·주소는 **env 가 이긴다** — 보고는 box pane(라이블리가 띄운 세션)에서만 나가고, 거기 env 는 그 세션 주인 몫이다
@@ -446,7 +441,8 @@ try {
           headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...SCOPE_HDRS },
           body: JSON.stringify(body),
         });
-        return !!r?.ok;
+        // 대화 연결은 서버가 저장을 확인할 때만 완료된다. 다른 하네스의 보고는 HTTP 200으로 미적용을 알린다.
+        return !!r?.ok && (path !== "/claude-uuid" || (await r.json())?.ok === true);
       } catch { return false; }          // fail-open — 게이트웨이 다운이 툴 사용을 막지 않는다
       finally { clearTimeout(to); }
     };
