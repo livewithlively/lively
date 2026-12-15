@@ -156,6 +156,10 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
       if (!had || winsOver(s, had)) boxByEnd.set(end, s);
     }
   }
+  //  #6254 — 그 줄의 대화 제목(logTitle)을 준 대화의 시작 시각. 사슬에서 더 오래된 대화가 접혀 오면 그 대화의 제목으로 바꾼다(아래).
+  //   줄의 «만든 때»(createdAt)와 따로 둔다 — 박스는 첫 대화보다 먼저 생기므로 그 값으로 견주면 옛 대화가 «더 오래됐다» 고 못 읽는다.
+  const titleAt = new Map<Sess, number>();
+  const firstMsOf = (r: any): number => { const t = r && r.first_seen ? new Date(r.first_seen).getTime() : 0; return Number.isFinite(t) ? t : 0; };
   /** 기록만 남은 대화의 줄(박스 줄에 접히지 않은 기록). */
   const logOnlyRow = (r: any, id: string): Sess => ({
     id, label: String(r.name || r.title || id), logTitle: r.title ? String(r.title) : undefined,
@@ -182,7 +186,7 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
       //   기록의 last_seen 은 대화 기록이 말하는 마지막 활동 시각이다(session-log-store #2050).
       const lastMs = r.last_seen ? new Date(r.last_seen).getTime() : 0;
       if (Number.isFinite(lastMs) && lastMs > owner.lastSeen) owner.lastSeen = lastMs;
-      if (r.title) owner.logTitle = String(r.title);   // 이름 자리의 폴백(위 logTitle 주석)
+      if (r.title) { owner.logTitle = String(r.title); titleAt.set(owner, firstMsOf(r)); }   // 이름 자리의 폴백(위 logTitle 주석)
       if (!owner.projectId && r.project_id != null) owner.projectId = Number(r.project_id);
       if (!owner.trashedAt && r.trashed_at) { owner.trashedAt = String(r.trashed_at); owner.trashedWith = r.trashed_with != null ? Number(r.trashed_with) : null; }   // 두 이름 중 한쪽에만 표식이 있어도 그 세션은 휴지통
       continue;
@@ -201,7 +205,9 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     //   (실측 2026-08-27: 「업데이트 준비가 완료되었습니다. 새 버전 0.1.358 …」). 제목은 logTitle 로 그대로 남는다.
     //  기록만 남은 대화가 두 벌이면 가장 최근까지 움직인 벌로 한 줄을 세운다(#6165 — 위 freshest). 그 줄의 node 가 읽을 벌의 좌표다.
     if (freshest.get(id) !== r) continue;
-    out.set(id, logOnlyRow(r, id));
+    const row = logOnlyRow(r, id);
+    titleAt.set(row, firstMsOf(r));
+    out.set(id, row);
   }
   //  #6254 — 옮겨 이어진 옛 기록을 이어 간 대화의 줄에 접는다(위 nextOf 머리말). 좌표(logId · logNode) · 제목 · 휴지통 표식은 그 줄이
   //   지금 대화의 것으로 갖고 있으니 건드리지 않는다 — 옛 기록은 «언제 시작했나»(이른 쪽) · 시간 자리(늦은 쪽) · 이름(altIds)만 보탠다.
@@ -220,6 +226,16 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     const lastMs = r.last_seen ? new Date(r.last_seen).getTime() : 0;
     if (Number.isFinite(lastMs) && lastMs > target.lastSeen) target.lastSeen = lastMs;
     if (!target.projectId && r.project_id != null) target.projectId = Number(r.project_id);
+    //  #6254 — 사슬의 **가장 오래된 대화**가 이 세션의 «처음» 이다. 옮겨 간 새 대화의 제목은 옮기기 직전 대화의 꼬리에서 나온다
+    //   (실측: 새 대화 4f2fcdfc 의 제목이 «안녕» — 압축 뒤 옮겨 담긴 꼬리의 첫 말). 이름 자리의 폴백과 콘솔의 «처음 시킨 것»
+    //   (앞이 잘린 큰 세션은 이 제목을 읽는다 — lib/console-phase firstAskText)이 그 값을 읽으니, 더 오래된 대화의 제목으로 바꾼다.
+    //   기록만 남은 줄이면 이름도 그 대화의 것으로(박스 줄의 이름은 박스가 정한다).
+    const startMs = firstMsOf(r);
+    if (r.title && startMs && startMs < (titleAt.get(target) ?? Infinity)) {
+      target.logTitle = String(r.title);
+      titleAt.set(target, startMs);
+      if (!target.live && (r.name || r.title)) target.label = String(r.name || r.title);
+    }
   }
   // ★ 같은 대화를 **두 박스가** 갖고 있으면 한 줄로 접는다 (#762, 원준 2026-09-04 신고).
   //  되살리기는 **새 박스 id** 를 만들고 옛 박스는 offline 으로 남는다. 둘 다 세우면 목록에 «같은 이름 두 줄»이
@@ -241,6 +257,10 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     if (!win.projectId && lose.projectId) win.projectId = lose.projectId;
     if (lose.lastSeen > win.lastSeen) win.lastSeen = lose.lastSeen;   // #5577 같은 대화다 — 마지막으로 일한 때는 둘 중 늦은 쪽(대화 기록은 먼저 선 박스에 접힌다)
     if (!win.trashedAt && lose.trashedAt) { win.trashedAt = lose.trashedAt; win.trashedWith = lose.trashedWith ?? null; }
+    //  #6254 — 옛 대화를 쥔 박스가 지면 그 대화가 이 세션의 «처음» 이다 — 시작 시각(이른 쪽)과 대화 제목(더 오래된 대화의 것)을 넘긴다.
+    if (lose.createdAt && (!win.createdAt || lose.createdAt < win.createdAt)) win.createdAt = lose.createdAt;
+    const loseAt = titleAt.get(lose) ?? Infinity;
+    if (lose.logTitle && loseAt < (titleAt.get(win) ?? Infinity)) { win.logTitle = lose.logTitle; titleAt.set(win, loseAt); }
     out.delete(lose.id);
     byConv.set(conv, win);
   }

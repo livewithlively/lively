@@ -124,5 +124,22 @@ const ids = (out) => out.map((s) => s.id).sort();
 { const out = mergeSessions([liveBox()], [logX(), logP({ trashed_at: "2026-12-10T00:00:00.000Z", trashed_with: 5999 })]);
   ok(out.length === 1 && !out[0].trashedAt, "D12 옛 기록에만 휴지통 표식 → 지금 대화의 줄은 휴지통이 아니다", { n: out.length, trashedAt: out[0] && out[0].trashedAt }); }
 
+//  ── D 보탬 — 접힌 줄의 «처음»(끝단 확인에서 잡은 회귀: 콘솔 «처음 시킨 것» 이 «안녕») ──
+//   D13 박스 B(X) + P(→X) + X → B.logTitle = P 의 제목(사슬의 가장 오래된 대화) · 행 순서가 바뀌어도
+//   D14 기록만 P(→X) + X → 줄 X 의 이름 · 제목 = P 의 것
+//   D15 (경계) 박스가 첫 대화보다 먼저 생겼다(새로 띄운 박스) → 그래도 P 의 제목(박스 생성 시각으로 견주지 않는다)
+//   D16 꺼진 B0(P) + 살아 있는 B(X) → 남는 줄 B 의 제목 = P 의 것 · 만든 때 = P 의 시작
+const TP = logP().title;
+{ const a = mergeSessions([liveBox()], [logX(), logP()])[0], b = mergeSessions([liveBox()], [logP(), logX()])[0];
+  ok(a.logTitle === TP && b.logTitle === TP, "D13 박스 줄의 대화 제목 = 사슬의 가장 오래된 대화(P) · 행 순서 무관", { a: a.logTitle, b: b.logTitle }); }
+{ const s = mergeSessions([], [logX(), logP()])[0];
+  ok(s.label === logP().name && s.logTitle === TP, "D14 기록만 남은 줄 — 이름 · 제목 = P 의 것", { label: s.label, logTitle: s.logTitle }); }
+{ const early = liveBox({ created: Math.floor(ms(8, 9, 40) / 1000) });   // 박스 9:40 · P 첫 기록 9:47
+  const s = mergeSessions([early], [logX(), logP()])[0];
+  ok(s.logTitle === TP, "D15 (경계) 박스가 첫 대화보다 먼저 생겨도 → P 의 제목", { logTitle: s.logTitle, createdAt: s.createdAt }); }
+{ const out = mergeSessions([deadBox(), liveBox()], [logX(), logP()]);
+  const s = out[0];
+  ok(out.length === 1 && s.logTitle === TP && s.createdAt === ms(8, 9, 47), "D16 꺼진 옛 박스와 합쳐져도 → 제목 = P 의 것 · 만든 때 = P 의 시작", { n: out.length, logTitle: s && s.logTitle, createdAt: s && s.createdAt }); }
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
