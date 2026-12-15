@@ -18,10 +18,70 @@ const key = ed25519FromSeed(crypto.createHash("sha256").update("guard-test").dig
 const other = ed25519FromSeed(crypto.createHash("sha256").update("other").digest());
 const KEYS = new Map([["k1", key.publicKey]]);
 
-const freePort = (): Promise<number> => new Promise((r) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => r(p)); }); });
+//  ⚠ 포트를 «골라 두고 나중에 열지» 않는다(#6301). 예전 freePort() 는 listen(0) 으로 번호를 받아 곧바로 닫고 돌려줬다. 리눅스는 닫은 번호를
+//   다음 listen(0) 에 다시 내주므로, 병렬로 도는 다른 시험이 그 번호를 먼저 받으면 이 시험의 서버가 자리를 못 잡고 요청이 남의 서버로 간다.
+//   실측(2026-12-15 머지 큐 run 49492632577 unit 3): 문이 자리를 못 잡았는데(EADDRINUSE 는 문의 uncaughtException 이 삼켜 살아만 있다)
+//   «접속되나» 만 보던 준비 확인이 로그인 판 시험의 가짜 게이트웨이에 접속돼 통과했다 → D10 의 부르기가 그 게이트웨이로 가 앱은 아무것도 못 받았고
+//   (variant undefined), 그쪽 K23 은 낯선 요청(`api`)을 받아 함께 빨개졌다. 그래서 우리가 여는 서버는 listen(0) 으로 열어 받은 번호를 쓰고,
+//   문은 아래 LISTEN_REPORT 로 port 0 에서 열게 해 받은 번호를 듣는다. 아무도 안 듣는 자리는 1번(deadPort)이다.
+const listenLocal = (srv: net.Server, port = 0): Promise<number> => new Promise((resolve, reject) => {
+  srv.once("error", reject);
+  srv.listen(port, "127.0.0.1", () => resolve((srv.address() as net.AddressInfo).port));
+});
+//  시험에서만 문(GUARD_JS) 앞에 붙이는 글 — http 서버의 listen 을 port 0 으로 바꾸고, 받은 번호(또는 못 연 까닭)를 fd 3 에 한 줄로 적는다.
+//   제품 글은 그대로 돈다(자리 번호만 시험이 미리 정하지 않는다).
+const LISTEN_REPORT = `"use strict";{const fs=require("node:fs"),http=require("node:http"),listen=http.Server.prototype.listen;` +
+  `http.Server.prototype.listen=function(_port,...rest){const say=(o)=>{try{fs.writeSync(3,JSON.stringify(o)+"\\n")}catch{}};` +
+  `this.once("listening",()=>say({port:this.address().port}));this.once("error",(e)=>say({error:String(e&&e.code||e)}));return listen.call(this,0,...rest)}}\n`;
+/** 문이 fd 3 에 알린 번호 — 못 열었거나 · 끝났거나 · 10초 안에 알림이 없으면 문을 거두고 던진다(남의 서버에 요청을 보내지 않는다). */
+function guardPort(proc: ChildProcess): Promise<number> {
+  return new Promise((resolve, reject) => {
+    let buf = "", settled = false;
+    const done = (port: number | null, why = ""): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(to);
+      if (port) { resolve(port); return; }
+      try { proc.kill("SIGKILL"); } catch { /* 이미 끝났다 */ }
+      reject(new Error(`문이 자리를 잡지 못했다 — ${why}`));
+    };
+    const to = setTimeout(() => done(null, "10초 안에 알림이 없다"), 10_000);
+    const pipe = proc.stdio[3] as import("node:stream").Readable;
+    pipe.setEncoding("utf8");
+    pipe.on("data", (d: string) => {
+      buf += d;
+      const i = buf.indexOf("\n");
+      if (i < 0) return;
+      const m = JSON.parse(buf.slice(0, i)) as { port?: number; error?: string };
+      done(m.port ?? null, m.error ?? "알림에 번호가 없다");
+    });
+    proc.once("exit", (c, s) => done(null, `문이 끝났다(${c ?? s})`));
+  });
+}
+/** 아무도 안 듣는 자리 — 1번(listen(0) 은 이 번호를 내주지 않는다 · guard-jobs K6 과 같은 자리). 누가 듣고 있으면 이 시험의 전제가 깨진 것이다. */
+async function deadPort(): Promise<number> {
+  const refused = await new Promise<boolean>((r) => {
+    const s = net.connect(1, "127.0.0.1");
+    s.setTimeout(2000, () => { s.destroy(); r(false); });   // 거부도 연결도 없이 매달리면 그것도 전제가 깨진 것이다
+    s.once("connect", () => { s.destroy(); r(false); });
+    s.once("error", () => r(true));
+  });
+  assert.ok(refused, "127.0.0.1:1 에 누가 듣고 있다 — 이 시험의 전제(아무도 안 듣는 자리)가 이 기계에서 깨졌다");
+  return 1;
+}
+//  A13 몫 — 닫힌 채로 두었다가 나중에 열 자리. listen(0) 이 내주는 범위(리눅스 32768–60999 · 맥 · 윈도우 49152–65535) 밖인 20000–29999 에서
+//   빈 번호를 고른다. 병렬로 도는 다른 시험의 listen(0) 은 이 번호를 받지 않는다(범위를 넓혀 둔 기계에선 종전 freePort 와 같은 위험이 남는다).
+async function quietPort(): Promise<number> {
+  for (let i = 0; i < 50; i++) {
+    const p = 20000 + Math.floor(Math.random() * 10000);
+    const free = await new Promise<boolean>((r) => { const s = net.createServer(); s.once("error", () => r(false)); s.listen(p, "127.0.0.1", () => s.close(() => r(true))); });
+    if (free) return p;
+  }
+  throw new Error("20000–29999 에서 빈 번호를 못 찾았다");
+}
 
 interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; body: string }
-async function startApp(port: number): Promise<{ seen: Seen[]; close: () => Promise<void> }> {
+async function startApp(port = 0): Promise<{ port: number; seen: Seen[]; close: () => Promise<void> }> {
   const seen: Seen[] = [];
   const srv = http.createServer((req, res) => {
     let body = "";
@@ -40,21 +100,17 @@ async function startApp(port: number): Promise<{ seen: Seen[]; close: () => Prom
       res.end(JSON.stringify({ ok: true }));
     });
   });
-  await new Promise<void>((r) => srv.listen(port, "127.0.0.1", () => r()));
-  return { seen, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); }) };
+  const bound = await listenLocal(srv, port);
+  return { port: bound, seen, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); }) };
 }
 
 async function startGuard(appPort: number, env: Record<string, string | undefined> = {}): Promise<{ port: number; proc: ChildProcess; stop: () => void }> {
-  const port = await freePort();
-  const base: Record<string, string> = { PATH: process.env.PATH ?? "", PORT: String(appPort), LIVELY_GUARD_PORT: String(port), LIVELY_TENANT_ID: WS, LIVELY_APP_ID: APP,
+  //  LIVELY_GUARD_PORT 는 주지 않는다 — 자리는 문이 port 0 으로 받아 알린다(LISTEN_REPORT · guardPort).
+  const base: Record<string, string> = { PATH: process.env.PATH ?? "", PORT: String(appPort), LIVELY_TENANT_ID: WS, LIVELY_APP_ID: APP,
     LIVELY_APP_IDENTITY_PUBKEYS: JSON.stringify({ k1: key.publicKeyB64 }) };
   for (const [k, v] of Object.entries(env)) { if (v === undefined) delete base[k]; else base[k] = v; }
-  const proc = spawn(process.execPath, ["-e", GUARD_JS], { stdio: ["ignore", "ignore", "ignore"], env: base });
-  for (let i = 0; i < 200; i++) {
-    const ok = await new Promise<boolean>((r) => { const s = net.connect(port, "127.0.0.1"); s.once("connect", () => { s.destroy(); r(true); }); s.once("error", () => r(false)); });
-    if (ok) break;
-    await new Promise((r) => setTimeout(r, 25));
-  }
+  const proc = spawn(process.execPath, ["-e", LISTEN_REPORT + GUARD_JS], { stdio: ["ignore", "ignore", "ignore", "pipe"], env: base });
+  const port = await guardPort(proc);
   return { port, proc, stop: () => { try { proc.kill("SIGKILL"); } catch { /* 이미 끝났다 */ } } };
 }
 
@@ -85,8 +141,8 @@ const rawJson = (payload: unknown, priv = key.privateKey, kid = "k1"): string =>
 const rawTok = (claims: Record<string, unknown>, priv = key.privateKey, kid = "k1"): string => rawJson(claims, priv, kid);
 
 test("A1~A9 ★ 판정 = 게이트웨이 검증(verifyAppIdentity) — 같은 토큰 표 · 경계 포함 · 거부한 요청은 앱에 닿지 않는다", async () => {
-  const appPort = await freePort();
-  const app = await startApp(appPort);
+  const app = await startApp();
+  const appPort = app.port;
   const g = await startGuard(appPort);
   try {
     const valid = tok();
@@ -167,8 +223,8 @@ test("A1~A9 ★ 판정 = 게이트웨이 검증(verifyAppIdentity) — 같은 �
 });
 
 test("A10 · A11 ★ 새로 도입한 env 가 없으면 — 공개 키 없음 · 깨진 JSON · 워크스페이스 · 앱 id 없음 → 모든 요청 거부(앱 0)", async () => {
-  const appPort = await freePort();
-  const app = await startApp(appPort);
+  const app = await startApp();
+  const appPort = app.port;
   try {
     for (const env of [
       { LIVELY_APP_IDENTITY_PUBKEYS: undefined }, { LIVELY_APP_IDENTITY_PUBKEYS: "" }, { LIVELY_APP_IDENTITY_PUBKEYS: "{not json" },
@@ -186,8 +242,8 @@ test("A10 · A11 ★ 새로 도입한 env 가 없으면 — 공개 키 없음 ·
 });
 
 test("A12 · A16 앱이 받는 것 — 검사한 구성원 · 이름 · 판으로 다시 쓴다 · 그 밖 x-lively-* 없음 · 신원 원문 · 메서드 · 쿼리 · 본문 · 쿠키 · 상태 · 쿠키 여러 줄 그대로", async () => {
-  const appPort = await freePort();
-  const app = await startApp(appPort);
+  const app = await startApp();
+  const appPort = app.port;
   const g = await startGuard(appPort);
   try {
     const t = tok({ var: "draft" });
@@ -214,8 +270,8 @@ test("A12 · A16 앱이 받는 것 — 검사한 구성원 · 이름 · 판으�
 });
 
 test("A17 · A18 ★ ASCII 밖 구성원 id · 이름(한글 · 이모지 · 짝 없는 대리 문자) — 매달리지 않고 앱에 닿는다 · 머리글은 퍼센트 인코딩(풀면 그 값)", async () => {
-  const appPort = await freePort();
-  const app = await startApp(appPort);
+  const app = await startApp();
+  const appPort = app.port;
   const g = await startGuard(appPort);
   try {
     const n = now();
@@ -263,7 +319,6 @@ test("A19 ★ 검사 층 안의 예기치 못한 오류(앱으로 갈 요청을 
 });
 
 test("A21 ★ 앱이 잘못된 응답을 낸다(상태 099 · 상태 문구에 제어문자 · 101 전환) — 매달리지 않고 502 JSON(app-bad-response) · 다음 요청도 받는다", async () => {
-  const appPort = await freePort();
   let mode = "099";
   //  날것 TCP 가짜 앱 — http 서버로는 이런 답을 만들 수 없다.
   const raw = net.createServer((sock) => {
@@ -274,7 +329,7 @@ test("A21 ★ 앱이 잘못된 응답을 낸다(상태 099 · 상태 문구에 �
       else sock.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: x\r\nconnection: upgrade\r\n\r\n");
     });
   });
-  await new Promise<void>((r) => raw.listen(appPort, "127.0.0.1", () => r()));
+  const appPort = await listenLocal(raw);
   const g = await startGuard(appPort);
   try {
     for (const m of ["099", "ctl", "101", "099"]) {
@@ -294,7 +349,7 @@ test("A21 ★ 앱이 잘못된 응답을 낸다(상태 099 · 상태 문구에 �
 });
 
 test("A13 준비 판정 — 앱 포트 닫힘 503 · 열림 200 · 신원 없이 · 그 경로는 앱에 안 간다", async () => {
-  const appPort = await freePort();
+  const appPort = await quietPort();
   const g = await startGuard(appPort);
   try {
     const before = await req(g.port, GUARD_READY_PATH);
@@ -312,8 +367,8 @@ test("A13 준비 판정 — 앱 포트 닫힘 503 · 열림 200 · 신원 없이
 });
 
 test("A14 흘려 보내기 — 앱이 조각으로 보내면 받는 쪽도 조각으로(모았다 보내지 않는다)", async () => {
-  const appPort = await freePort();
-  const app = await startApp(appPort);
+  const app = await startApp();
+  const appPort = app.port;
   const g = await startGuard(appPort);
   try {
     const r = await req(g.port, "/stream", { "x-lively-identity": tok() });
@@ -327,8 +382,7 @@ test("A14 흘려 보내기 — 앱이 조각으로 보내면 받는 쪽도 조�
 });
 
 test("A15 앱에 못 닿음 — 502 app-unreachable", async () => {
-  const appPort = await freePort();
-  const g = await startGuard(appPort);
+  const g = await startGuard(await deadPort());
   try {
     const r = await req(g.port, "/", { "x-lively-identity": tok() });
     assert.equal(r.status, 502);
@@ -385,27 +439,26 @@ const canConnect = (host: string, port: number): Promise<boolean> => new Promise
 
 test("4487-K1 문이 받을 자리 — LIVELY_GUARD_HOST 가 없으면 127.0.0.1 만(Lambda 그대로) · 있으면 그 자리(컨테이너는 0.0.0.0)", async (t) => {
   const v6 = await new Promise<boolean>((r) => { const s = net.createServer(); s.once("error", () => r(false)); s.listen(0, "::1", () => s.close(() => r(true))); });
-  const appPort = await freePort();
-  const app = await startApp(appPort);
+  const app = await startApp();
+  const appPort = app.port;
   const a = await startGuard(appPort);
   let b: ChildProcess | null = null;
   try {
     assert.equal((await req(a.port, GUARD_READY_PATH)).status, 200);
     if (!v6) { t.diagnostic("이 기계에 ::1 이 없어 «다른 자리» 쪽은 건너뛴다"); return; }
     assert.equal(await canConnect("::1", a.port), false, "기본인데 127.0.0.1 밖에서 받는다");
-    const port = await freePort();
-    b = spawn(process.execPath, ["-e", GUARD_JS], { stdio: ["ignore", "ignore", "ignore"], env: {
-      PATH: process.env.PATH ?? "", PORT: String(appPort), LIVELY_GUARD_PORT: String(port), LIVELY_GUARD_HOST: "::1", LIVELY_TENANT_ID: WS, LIVELY_APP_ID: APP,
+    b = spawn(process.execPath, ["-e", LISTEN_REPORT + GUARD_JS], { stdio: ["ignore", "ignore", "ignore", "pipe"], env: {
+      PATH: process.env.PATH ?? "", PORT: String(appPort), LIVELY_GUARD_HOST: "::1", LIVELY_TENANT_ID: WS, LIVELY_APP_ID: APP,
       LIVELY_APP_IDENTITY_PUBKEYS: JSON.stringify({ k1: key.publicKeyB64 }) } });
-    for (let i = 0; i < 200 && !(await canConnect("::1", port)); i++) await new Promise((r) => setTimeout(r, 25));
+    const port = await guardPort(b);
     assert.equal(await canConnect("::1", port), true, "LIVELY_GUARD_HOST 자리에서 받지 않는다");
     assert.equal(await canConnect("127.0.0.1", port), false, "LIVELY_GUARD_HOST 를 주었는데 127.0.0.1 에서도 받는다");
   } finally { a.stop(); b?.kill("SIGKILL"); await app.close(); }
 });
 
 test("4487-K2 열쇠 — LIVELY_GUARD_KEY 가 있으면 앱에 x-lively-guard-key(밖에서 온 같은 머리글은 지우고 제 값) · 없으면 싣지 않는다", async () => {
-  const appPort = await freePort();
-  const app = await startApp(appPort);
+  const app = await startApp();
+  const appPort = app.port;
   const keyed = await startGuard(appPort, { LIVELY_GUARD_KEY: "k-123" });
   const plain = await startGuard(appPort);
   try {
