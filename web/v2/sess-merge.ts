@@ -18,6 +18,11 @@ export interface Sess {
   // 접힌 기록의 **대화 제목**(= 그 세션에 처음 시킨 말). 멈춘 세션은 pane 제목(raw.title)이 비어 있어 이름 자리가
   //  프로젝트명 되풀이로 떨어지는데(dev 실측: 한 프로젝트의 지난 세션 7건 중 5건이 같은 이름), 이 값이 그 자리를 받는다.
   logTitle?: string | null;
+  /** #6254 — 위 logTitle 이 **옮겨 이어 온 더 오래된 대화**(continued_in 사슬)의 제목이면 그 대화 id. 이 줄의 발자취(얇은 판)는 지금 대화의
+   *  기록이라 그 옛 대화의 앞까지 닿는다고 믿을 수 없다 — 옛 대화가 크면 앞이 잘리고, 다른 박스도 가진 대화면 통째로 빠진다
+   *  (실측 2026-12-15: 77.7MB 옛 대화가 빠지고 «처음 시킨 것» 이 옮긴 뒤 첫 말 «안녕»). 콘솔은 이 값이 있으면 제목을 «처음» 으로 쓴다
+   *  (lib/console-phase firstAskText 의 chained). */
+  continuedFrom?: string;
   /** 이 줄로 접힌 **옛 박스 id** 들 (#762) — 되살리기가 새 박스를 만들면 그 대화의 옛 주소·핀이 여기 남는다.
    *  찾기(findSess·renderSession)가 이 값도 받아, 옛 주소를 든 탭이 죽은 자리로 떨어지지 않는다. */
   altIds?: string[];
@@ -234,6 +239,7 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     if (r.title && startMs && startMs < (titleAt.get(target) ?? Infinity)) {
       target.logTitle = String(r.title);
       titleAt.set(target, startMs);
+      target.continuedFrom = id;   // 이 제목은 옛 대화의 것이다 — 콘솔은 발자취의 첫 말 대신 이 제목을 «처음» 으로 쓴다(Sess.continuedFrom)
       if (!target.live && (r.name || r.title)) target.label = String(r.name || r.title);
     }
   }
@@ -260,7 +266,14 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     //  #6254 — 옛 대화를 쥔 박스가 지면 그 대화가 이 세션의 «처음» 이다 — 시작 시각(이른 쪽)과 대화 제목(더 오래된 대화의 것)을 넘긴다.
     if (lose.createdAt && (!win.createdAt || lose.createdAt < win.createdAt)) win.createdAt = lose.createdAt;
     const loseAt = titleAt.get(lose) ?? Infinity;
-    if (lose.logTitle && loseAt < (titleAt.get(win) ?? Infinity)) { win.logTitle = lose.logTitle; titleAt.set(win, loseAt); }
+    if (lose.logTitle && loseAt < (titleAt.get(win) ?? Infinity)) {
+      win.logTitle = lose.logTitle; titleAt.set(win, loseAt);
+      //  진 쪽이 **다른 대화**(사슬의 앞)를 쥐었으면 이 제목은 옛 대화의 것이다. 같은 대화를 두 박스가 쥔 경우(#762)는 아니다.
+      const loseOwn = String((lose.raw && lose.raw.claudeSessionId) || lose.logId || '');
+      const winOwn = String((win.raw && win.raw.claudeSessionId) || win.logId || '');
+      if (lose.continuedFrom) win.continuedFrom = lose.continuedFrom;
+      else if (loseOwn && loseOwn !== winOwn) win.continuedFrom = loseOwn;
+    }
     out.delete(lose.id);
     byConv.set(conv, win);
   }

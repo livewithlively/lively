@@ -138,6 +138,14 @@ eq(L.firstAskText([{ text: "옛 대화의 첫 말" }], { headCut: false, logTitl
 eq(L.firstAskText(asks, { headCut: true, logTitle: "" }), null, "FT3 잘렸는데 제목이 없으면 보이지 않는다(틀린 «처음» 금지)");
 eq(L.firstAskText([], { headCut: false, logTitle: "모든 태스크 진행하자" }), "모든 태스크 진행하자", "FT4 말이 없으면 제목");
 eq(L.firstAskText([], { headCut: true, logTitle: null }), null, "FT5 둘 다 없음 → null");
+// ── #6254 옮겨 이어 온 세션(chained = 줄의 제목이 옛 대화의 것 — sess-merge Sess.continuedFrom) ──
+//  실측(2026-12-15): 발자취는 옮긴 뒤 대화 하나뿐이고 잘리지 않아(from=0) «처음 시킨 것» 이 옮긴 뒤 첫 말 «안녕» 이었다.
+//  E9 이어 온 세션 + 제목 → 제목(발자취가 안 잘렸어도) · E10 제목이 없으면 발자취의 첫 말(종전) · E11 이어 온 세션이 아니면 종전
+const moved = [{ text: "안녕" }, { text: "계속해" }];
+eq(L.firstAskText(moved, { headCut: false, logTitle: "이거 진행하자 일단은 지금 매니지드기능 연결가능한 외부앱과 연결 모드 현황 정리해줘", chained: true }),
+  "이거 진행하자 일단은 지금 매니지드기능 연결가능한 외부앱과 연결 모드 현황 정리해줘", "E9 ★옮겨 이어 온 세션 → 옛 대화의 제목(발자취의 첫 말 «안녕» 이 아니다)");
+eq(L.firstAskText(moved, { headCut: false, logTitle: "", chained: true }), "안녕", "E10 이어 온 세션인데 제목이 없다 → 발자취의 첫 말(종전)");
+eq(L.firstAskText(moved, { headCut: false, logTitle: "지금 대화의 첫 지시", chained: false }), "안녕", "E11 이어 온 세션이 아니면 종전(발자취의 첫 말)");
 //  배선 — 콘솔은 세션을 그 세션의 어느 이름으로든 찾고(«이름 없는 세션» 의 뿌리) · 발자취가 앞이 잘렸는지를 셸에서 받는다
 const con6123 = read("web/v2/panes-console.ts");
 check(/const row = \(\): any => \(sid \? findSessIn\(/.test(con6123), "W10 콘솔 세션 찾기 = findSessIn(대화 uuid · 옛 박스 id 로 열린 창)");
@@ -146,6 +154,9 @@ const panes6123 = read("web/v2/panes.ts");
 check(/trailCut = !!\(r\.ok && r\.from > 0\)/.test(panes6123) && /trailHeadCut: \(\) => !!trailW && trailCut/.test(panes6123), "W12 셸이 발자취 앞 잘림을 콘솔에 넘긴다");
 check(/loadThinTrail\(w, \{ id: \(row && row\.id\) \|\| sid,/.test(panes6123) && /const row = findSessIn\(opts\.data\(\)\.sessions, sid\) as any;/.test(panes6123), "W13 발자취는 세션의 정본 id 로 묻는다(대화 uuid 주소여도)");
 check(/mountProjectShell\(tab, s \? \(s\.projectId \? Number\(s\.projectId\) : 0\) : sessFallback\(id\)\.projectId, s \? s\.id : id, seq\)/.test(read("web/v2/main.ts")), "W14 곁칸에는 세션의 정본 id 를 넘긴다");
+//  E12 배선(#6254) — 콘솔이 줄의 «이어 온 대화» 를 firstAskText 에 넘기고 · 되살려 새 박스로 바뀔 때(rekey)도 제목과 함께 그 표식을 넘긴다
+check(/firstAskText\(asks, \{ headCut: !!ctx\.trailHeadCut\?\.\(\), logTitle: s\?\.logTitle \?\? null, chained: !!s\?\.continuedFrom \}\)/.test(con6123), "E12 콘솔 «처음 시킨 것» 에 줄의 «이어 온 대화» 를 넘긴다");
+check(/logTitle: made\.logTitle \?\? old\?\.logTitle,\s*continuedFrom: made\.continuedFrom \?\? old\?\.continuedFrom/.test(read("web/v2/main.ts")), "E12 새 박스로 바뀔 때(rekey) 제목과 «이어 온 대화» 를 함께 넘긴다");
 
 console.log(`\n${fail ? "✗" : "✓"} console-phase: ${pass} 통과 · ${fail} 실패`);
 process.exit(fail ? 1 : 0);
