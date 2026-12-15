@@ -30,7 +30,7 @@ import { join } from "node:path";
 //  **항상 false** 가 되어 세션 상태·기록 인정이 통째로 무음이 된다. 반드시 표에서 파생한다(#1519 §4).
 import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isForeignCursorInvocation, isShellEdit, recordForkLaunch, subagentIdsOf, recordPendingFileName, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
-import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext, recordModeHint } from "./record-nudge.mjs";
+import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext, recordModeHint, pendingRecordForkCount } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
 import { inScopeNow, sessionModeNow } from "./record-scope.mjs";
 import { nestedRun, claudeContinuationOf } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다 · #6254 백그라운드로 옮겨 이어 간 대화는 본 AI 다
@@ -188,6 +188,36 @@ function lastTurnContext(path) {
       }
     }
   } catch { /* 못 읽음 — 모른다 */ } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* 무시 */ } }
+  return null;
+}
+
+/** 코덱스 대화 기록의 마지막 턴이 닫혀 있나 — 끝에서부터 읽어 마지막 턴 표지(task_started · task_complete · turn_aborted)를 본다.
+ *  닫힘(task_complete·turn_aborted)이면 true, 열림이면 false, 못 읽거나 표지가 없으면 null(모른다). #6302 의 SubagentStop 갈래가 쓴다. */
+function codexTurnClosed(path) {
+  if (typeof path !== "string" || !path) return null;
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    let end = fstatSync(fd).size;
+    const floor = Math.max(0, end - ROLLOUT_MAX);
+    let carry = Buffer.alloc(0);
+    while (end > floor) {
+      const start = Math.max(floor, end - ROLLOUT_CHUNK);
+      const buf = Buffer.alloc(end - start);
+      readSync(fd, buf, 0, buf.length, start);
+      const data = Buffer.concat([buf, carry]);
+      end = start;
+      const cut = start > 0 ? data.indexOf(10) + 1 : 0;
+      if (start > 0 && cut === 0) { carry = data; continue; }
+      carry = data.subarray(0, cut);
+      const lines = data.subarray(cut).toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const m = /"type"\s*:\s*"(task_started|task_complete|turn_aborted)"/.exec(lines[i]);
+        if (!m || !lines[i].includes('"event_msg"')) continue;
+        return m[1] !== "task_started";
+      }
+    }
+  } catch { /* 못 읽음 */ } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* 무시 */ } }
   return null;
 }
 
@@ -410,6 +440,12 @@ try {
     let phase = reportedPhase(input, event);
     //  #6014 — 코덱스 자동 검토 턴의 승인 요청은 일하는 중이다(위 머리말). 다른 하네스의 PermissionRequest(opencode)는 진짜 물음이다.
     if (phase === "waiting" && event === "PermissionRequest" && HARNESS === "codex" && codexAutoReviews(input?.transcript_path)) phase = "busy";
+    //  #6302 — codex 기록 fork: 자식이 끝나도 쉬고 있는 부모는 깨어나지 않는다(0.172.0 core/src/agent/control/completion.rs — 자식 결과를
+    //   trigger_turn:false 로 부모 큐에만 넣는다). 그 사이 자식의 툴콜(PostToolUse — 부모 session_id 로 온다)이 박스를 «작업 중»으로 올려 둬,
+    //   부모의 다음 턴이나 busy 만료(10분)까지 화면이 «작업 중»에 남았다. 자식이 끝났고(SubagentStop — transcript_path 는 부모 대화다)
+    //   부모의 마지막 턴이 닫혀 있으면 «쉬는 중»으로 되돌린다. 열려 있거나 모르면 아무것도 안 보낸다(부모의 Stop 이 낸다).
+    //   claude 는 fork 가 끝나면 메인이 알림으로 깨어나 턴 끝(Stop)을 스스로 낸다 — 이 갈래가 필요 없다.
+    if (!phase && event === "SubagentStop" && HARNESS === "codex" && codexTurnClosed(input?.transcript_path) === true) phase = "idle";
     const jobs = [];
     if (token && phase) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난
@@ -422,7 +458,12 @@ try {
       //   싣지 않은 보고는 서버가 «예약 모름» 으로 읽어 그 세션을 끄지 않는다(옛 훅·못 셈 — 안전한 쪽).
       const work = phase === "idle" && HARNESS === "claude" && typeof input?.transcript_path === "string"
         ? openWork(input.transcript_path, join(FLAG_DIR, `${sid}.bg-jobs.json`)) : null;
-      const bg = work ? work.bg : null;
+      let bg = work ? work.bg : null;
+      //  #6302 — codex 는 대화 기록으로 백그라운드 작업을 셀 수 없다(위 — claude 문구 전용). 다만 이 훅이 직접 세운 «기록 fork 진행 중»
+      //   표시(TTL 안)는 확실히 «아직 안 끝난 백그라운드 작업»이다 — 메인 턴이 끝난 뒤 fork 가 기록을 쓰는 중이다. 그 수가 0 보다 크면
+      //   싣는다(서버가 그 세션을 «완료»로 보고 끄지 않게 — session-stop-rule «background»). 0 이면 종전대로 싣지 않는다(다른 작업은 모른다).
+      //   그 자식이 끝나면 위 SubagentStop 갈래가 bg 없는 idle 을 다시 보내 이 값을 걷는다.
+      if (bg === null && phase === "idle" && HARNESS === "codex") { const n = pendingRecordForkCount(FLAG_DIR, sid); if (n > 0) bg = n; }
       const sched = work && work.sched ? { wake: work.wakeMs && work.wakeMs > Date.now() ? Math.floor(work.wakeMs / 1000) : 0, cron: work.cron } : null;
       //  #6123 — harness: 박스 안에서 띄운 다른 하네스의 턴 시작·끝은 박스의 단계가 아니다 — 게이트웨이가 박스 하네스와 대 보고 거른다.
       const report = { state: phase, harness: HARNESS, ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}) };

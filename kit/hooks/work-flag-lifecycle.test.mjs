@@ -8,7 +8,7 @@
 //  실행: node kit/hooks/work-flag-lifecycle.test.mjs  (npm test 체인에 포함)
 //  오프라인: 게이트웨이는 127.0.0.1 인프로세스 스텁. 실제 ~/.lively·/tmp 무접촉(샌드박스 HOME/TMPDIR).
 //  ⚠ 인프로세스 스텁이 응답하려면 이벤트루프가 돌아야 하므로 훅은 **비동기 spawn**으로 띄운다(execFileSync 는 루프를 막아 못 받음).
-import { mkdtempSync, rmSync, mkdirSync, existsSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, existsSync, writeFileSync, appendFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -643,6 +643,77 @@ if (process.platform !== "win32") {
     ...await runHook({ session_id: SUB, hook_event_name: "UserPromptSubmit", prompt: "echo hi", transcript_path: join(proj, `${SUB}.jsonl`) }, bg),
   ];
   boxPosts(r3).length === 0 ? ok("E26 B3 셸이 띄운 하위 실행(subprocess · attended 0) → 박스 보고 0건(종전)") : bad("E26 B3 하위 실행이 박스로 보고", JSON.stringify(boxPosts(r3)));
+}
+
+// ── E27(#6302): codex 기록 fork 와 단계 보고 ─────────────────────────────────────────────────────
+//  codex 는 자식(fork)이 끝나도 쉬고 있는 부모를 깨우지 않는다(0.172.0 completion.rs — 결과를 trigger_turn:false 로 큐에만). 그래서
+//  ① 부모 턴 끝(Stop)에 «기록 fork 진행 중» 표시가 있으면 bg 로 싣고(서버가 «완료»로 끄지 않게) ② 자식이 끝났고(SubagentStop) 부모의
+//  마지막 턴이 닫혀 있으면 idle 을 다시 보낸다(자식의 툴콜이 올려 둔 «작업 중»을 내린다). 페이로드 모양은 0.172.0 실측 그대로다.
+{
+  const bodies = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/active`)
+    .map((x) => { try { return JSON.parse(x.body); } catch { return null; } });
+  const cdx = { LIVELY_HARNESS: "codex" };
+  const flagDir = join(TMP, "lively-hooks");
+  //  부모 대화 파일 — 첫 줄 session_meta(대화형 TUI) + 턴 표지. closed=true 면 마지막이 task_complete.
+  const parentRollout = (closed) => {
+    const p = join(SANDBOX, `parent-${++n}.jsonl`);
+    const L = (o) => JSON.stringify(o) + "\n";
+    writeFileSync(p, L({ type: "session_meta", payload: { id: "p", originator: "codex-tui", cli_version: "0.172.0", source: "cli" } })
+      + L({ type: "event_msg", payload: { type: "task_started", turn_id: "t1" } })
+      + (closed ? L({ type: "event_msg", payload: { type: "task_complete", turn_id: "t1" } }) : ""));
+    return p;
+  };
+  {
+    fresh();
+    const sid = `cx${++n}`;
+    mkdirSync(flagDir, { recursive: true });
+    writeFileSync(join(flagDir, `${sid}.writeback-pending.%2froot%2frecord_1`), "");
+    const r = await runHook({ session_id: sid, hook_event_name: "Stop", stop_hook_active: false, transcript_path: parentRollout(true) }, cdx);
+    const b = bodies(r);
+    b.length === 1 && b[0].state === "idle" && b[0].bg === 1
+      ? ok("E27a codex 턴 끝(Stop) · 기록 fork 진행 중 표시 1개 → {state:idle, bg:1}(#6302)") : bad("E27a codex bg", `실제=${JSON.stringify(b)}`);
+    fresh();
+    const r2 = await runHook({ session_id: `cx${++n}`, hook_event_name: "Stop", stop_hook_active: false, transcript_path: parentRollout(true) }, cdx);
+    const b2 = bodies(r2);
+    b2.length === 1 && b2[0].state === "idle" && !("bg" in b2[0])
+      ? ok("E27b codex 턴 끝 · 표시 없음 → bg 를 싣지 않는다(종전 — 다른 작업은 모른다)") : bad("E27b codex no bg", `실제=${JSON.stringify(b2)}`);
+  }
+  {
+    fresh();
+    const sid = `cx${++n}`;
+    const child = join(SANDBOX, `child-${n}.jsonl`);
+    writeFileSync(child, JSON.stringify({ type: "session_meta", payload: { id: "c", agent_path: "/root/record_1", source: { subagent: { thread_spawn: { agent_path: "/root/record_1" } } } } }) + "\n");
+    mkdirSync(flagDir, { recursive: true });
+    writeFileSync(join(flagDir, `${sid}.writeback-pending.%2froot%2frecord_1`), "");
+    //  자식의 툴콜이 박스를 «작업 중»으로 올린 뒤(부모 턴은 이미 닫혔다) 자식이 끝난다.
+    const busy = await runHook({ session_id: sid, agent_id: "019c-child", agent_type: "default", hook_event_name: "PostToolUse", tool_name: "mcp__lively__activity_log", tool_input: {}, transcript_path: child }, cdx);
+    const r = await runHook({ session_id: sid, hook_event_name: "SubagentStop", agent_id: "019c-child", agent_type: "default", stop_hook_active: false,
+      transcript_path: parentRollout(true), agent_transcript_path: child, last_assistant_message: "activity 1" }, cdx);
+    const b = bodies(r);
+    bodies(busy).some((x) => x?.state === "busy") && b.length === 1 && b[0].state === "idle" && !("bg" in b[0])
+      && !readdirSync(flagDir).some((f) => f.startsWith(`${sid}.writeback-pending.`))
+      ? ok("E27c codex 자식 종료(SubagentStop) · 부모 턴 닫힘 → 표시를 걷고 idle(bg 없음)을 다시 보낸다(«작업 중» 고착 방지)") : bad("E27c codex SubagentStop idle", `busy=${JSON.stringify(bodies(busy))} 실제=${JSON.stringify(b)}`);
+  }
+  {
+    fresh();
+    const sid = `cx${++n}`;
+    const open = await runHook({ session_id: sid, hook_event_name: "SubagentStop", agent_id: "019c-child", stop_hook_active: false, transcript_path: parentRollout(false) }, cdx);
+    const unk = await runHook({ session_id: `cx${++n}`, hook_event_name: "SubagentStop", agent_id: "019c-child", stop_hook_active: false, transcript_path: join(SANDBOX, "none.jsonl") }, cdx);
+    const cl = await runHook({ session_id: `cx${++n}`, hook_event_name: "SubagentStop", agent_id: "a1", agent_type: "fork", stop_hook_active: false, transcript_path: parentRollout(true) });
+    bodies(open).length === 0 && bodies(unk).length === 0 && bodies(cl).length === 0
+      ? ok("E27d 부모 턴이 열려 있거나(부모 Stop 이 낸다)·모르거나·claude(메인이 알림으로 깨어난다) → SubagentStop 은 보고하지 않는다")
+      : bad("E27d SubagentStop 무보고", `open=${JSON.stringify(bodies(open))} unknown=${JSON.stringify(bodies(unk))} claude=${JSON.stringify(bodies(cl))}`);
+  }
+  {
+    fresh();
+    const sid = `cx${++n}`;
+    mkdirSync(flagDir, { recursive: true });
+    writeFileSync(join(flagDir, `${sid}.writeback-pending.%2froot%2frecord_2`), "");   // 아직 도는 다른 기록 fork
+    const r = await runHook({ session_id: sid, hook_event_name: "SubagentStop", agent_id: "019c-x", stop_hook_active: false, transcript_path: parentRollout(true) }, cdx);
+    const b = bodies(r);
+    b.length === 1 && b[0].state === "idle" && b[0].bg === 1
+      ? ok("E27e 다른 기록 fork 가 아직 돌면 idle 에 그 수(bg:1)를 싣는다") : bad("E27e 남은 fork", `실제=${JSON.stringify(b)}`);
+  }
 }
 
 server.close();

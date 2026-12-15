@@ -142,6 +142,18 @@ export function recordModeHint({ harnessId, payload, env }) {
     "부모의 툴 결과를 물려받지 못합니다(codex 0.163 이상 + multi_agent v2 모델에서만 물려받습니다).";
 }
 
+// 지금 «기록 fork 진행 중» 표시의 수 — TTL 안의 `<sid>.writeback-pending.*`(work-flag 가 띄울 때 세우고 SubagentStop 이 걷는다).
+//  기록 넛지·압축 넛지는 «하나라도 있나»로, work-flag 의 codex 턴 끝 보고는 «백그라운드 작업 수»로 쓴다(#6302).
+export function pendingRecordForkCount(flagDir, sid) {
+  try {
+    const prefix = recordPendingPrefix(sid);
+    return readdirSync(flagDir).filter((f) => {
+      if (!f.startsWith(prefix)) return false;
+      try { return Date.now() - statSync(join(flagDir, f)).mtimeMs <= RECORD_PENDING_TTL_MS; } catch { return false; }   // 방금 걷혔으면 없다
+    }).length;
+  } catch { return 0; }   // 디렉터리 없음
+}
+
 // 마지막 라이블리 기록 뒤에 한 작업이 있나 — .worked(파일 작업·외부 인입)가 .writeback(기록)보다 나중이면 참.
 //  이 세션이 라이블리를 쓰는 세션일 때만(.lively — 종료 게이트의 자가 게이팅 신호와 같다). 기록 fork 가 도는 중이면 거짓
 //  (그 fork 가 곧 기록한다 — 여기서 또 권하면 중복 기록이 된다).
@@ -152,14 +164,7 @@ export function hasUnrecordedWork(flagDir, sid) {
   if (worked === null) return false;
   const wb = mtime("writeback");
   if (wb !== null && wb >= worked) return false;
-  try {
-    const prefix = recordPendingPrefix(sid);
-    const inFlight = readdirSync(flagDir).some((f) => {
-      if (!f.startsWith(prefix)) return false;
-      try { return Date.now() - statSync(join(flagDir, f)).mtimeMs <= RECORD_PENDING_TTL_MS; } catch { return false; }
-    });
-    if (inFlight) return false;
-  } catch { /* 디렉터리 없음 */ }
+  if (pendingRecordForkCount(flagDir, sid) > 0) return false;
   return true;
 }
 
