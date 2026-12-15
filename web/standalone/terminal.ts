@@ -494,7 +494,7 @@ const nodeQ = (joiner) => (NODE_ID ? joiner + 'node=' + encodeURIComponent(NODE_
 interface TermUiProfile {
   label: string; appMouse: boolean; choiceNeedsEnter: boolean; pastePlaceholder: boolean; startDialog: RegExp;
   //  #5332 — 뜻은 src/terminal/harness-io/term-ui.ts 머리말. 구 서버가 안 주면 종전 동작(아래 기본값)이다.
-  copyBridge: boolean; pasteBurst: boolean; permModes: boolean;
+  copyBridge: boolean; copySelectionKey?: 'ctrl-insert'; pasteBurst: boolean; permModes: boolean;
 }
 const TERM_UI_FALLBACK: TermUiProfile = {
   //  ⚠ 이름표의 기본값은 **'AI'** 다 — 서버가 이름을 안 주면(구서버·셸 세션) «클로드» 라고 단언하지 않는다.
@@ -516,6 +516,7 @@ function applyTermUi(meta) {
         appMouse: !!t.appMouse, choiceNeedsEnter: !!t.choiceNeedsEnter, pastePlaceholder: !!t.pastePlaceholder,
         //  필드가 없으면(구 서버) 종전 동작 — 다리·모드 단추는 있던 대로, 맨 글 붙여넣기도 그대로.
         copyBridge: t.copyBridge === undefined ? true : !!t.copyBridge,
+        copySelectionKey: t.copySelectionKey === 'ctrl-insert' ? t.copySelectionKey : undefined,
         pasteBurst: !!t.pasteBurst,
         permModes: t.permModes === undefined ? true : !!t.permModes,
         //  정규식은 source 만 온다(플래그는 여기서 'i' 로 고정) — 서버가 만든 글자를 그대로 컴파일한다.
@@ -830,6 +831,7 @@ export function __injectRefsForTest(refs: Record<string, any>): void {
   if ('mdockEl' in refs) mdockEl = refs.mdockEl;   // #5820 입력칸 접기 시험 — 글 상자가 켜진 폰 화면으로 둔다
   if ('echoWaitMs' in refs) ECHO_WAIT_MS = refs.echoWaitMs;
   if ('uploadDoneMs' in refs) UPLOAD_DONE_MS = refs.uploadDoneMs;
+  if ('termMeta' in refs) applyTermUi(refs.termMeta);
 }
 let curDir = '';
 let sessionProjectId = 0; // 프로젝트 세션이면 그 id(loadSessionMeta 가 채움) — 업로드 위치를 뭐라 부를지 가른다(#1235)
@@ -2646,7 +2648,7 @@ export function wireInputLineMouse(host: HTMLElement): void {
 function cellFix(p: Pos, dir: -1 | 1): Pos { const c = cellAt(p.y, p.x); return c && c.w === 0 ? { x: p.x + dir, y: p.y } : p; }
 /** xterm 선택이 입력칸 글자 안에만 걸쳐 있으면 그 범위(읽는 순서). 아니면 null. */
 function xtermSelInInput(): { s: Pos; e: Pos } | null {
-  if (TERM_UI.appMouse) return null;
+  if (TERM_UI.appMouse || appMouseTracking()) return null;
   try {
     if (!term.hasSelection()) return null;
     const p = term.getSelectionPosition();
@@ -3171,6 +3173,24 @@ function handleLineEditKey(e: any): boolean {
   return false;
 }
 
+function appMouseTracking(): boolean {
+  const mode = term?.modes?.mouseTrackingMode;
+  return !!mode && mode !== 'none';
+}
+
+function appCopySequence(mouseOn: boolean): string | null {
+  if (!mouseOn) return null;
+  if (TERM_UI.copySelectionKey === 'ctrl-insert') return '\x1b[2;5~';
+  return TERM_UI.copyBridge ? '\x03' : null;
+}
+
+function copyAppSelection(sequence: string): void {
+  clearAppSelect();
+  armClipboardPromise();
+  sendInput(sequence);
+  armBridgeMissHint();
+}
+
 export function setupClipboard() {
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
@@ -3251,8 +3271,7 @@ export function setupClipboard() {
     if (!mod || e.altKey) return true;
     const k = (e.key || '').toLowerCase();
     if (k === 'c') {
-      let mouseOn = false;
-      try { mouseOn = !!(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none'); } catch (_) { /* noop */ }
+      const mouseOn = appMouseTracking();
       // 웹(xterm) 선택이 있으면 그걸 복사 — 제스처 안이므로 동기 경로(사파리 포함 전 브라우저 동작, #1117 버그C).
       if (term.hasSelection()) { copyText(term.getSelection(), false, true); return false; }
       // [#972] Cmd+C 를 마우스모드 앱(Claude Code) 화면에선 Ctrl+C(\x03)로 브리지한다.
@@ -3268,9 +3287,8 @@ export function setupClipboard() {
       // Windows의 Ctrl+C는 선택이 없으면 본래의 중단 키다. 단, 앱이 관리하는 마우스 선택을 방금 관측했을
       // 때만 macOS의 Cmd+C와 같은 복사 브리지로 소비한다. 이 조건이 없으면 Ctrl+C를 복사로 오인해 앱을
       // 취소·종료시키거나, 반대로 선택 없는 중단을 막게 된다.
-      //  #5332 — 다리는 «그 앱의 ^C 가 복사다» 라고 하네스가 답했을 때만(TERM_UI.copyBridge). codex 의 ^C 는 입력칸을 지우거나
-      //   (비었으면) codex 를 끈다 — 마우스 보고가 켜진 codex 화면(전체화면으로 뜬 옛 세션)에서도 ⌘C 가 \x03 이 되면 안 된다.
-      const bridge = mouseOn && TERM_UI.copyBridge;
+      // 코덱스가 알려 준 전용 복사 키를 사용한다. 선택 없는 Ctrl+C 는 원래의 중단 키로 둔다.
+      const bridge = appCopySequence(mouseOn);
       const windowsObservedCopy = !IS_MAC && e.ctrlKey && !e.metaKey && bridge && appDragSelect;
       if (macCopy && mouseOn && !bridge) { dlog('cmdc-skip', 'no-bridge'); copyHintToast(); return false; }
       if (macCopy || windowsObservedCopy) {
@@ -3278,7 +3296,7 @@ export function setupClipboard() {
           // ⚠ 관측은 '1회용'이다(#1117 후속, 사파리 실기기 사고): 앱(CC)은 복사 후·출력 후 선택을 스스로 잃는데
           //  우리는 그걸 볼 수 없다. 관측을 소비하지 않으면 Cmd+C 연타의 2번째부터가 선택 없는 ^C(= 취소,
           //  두 번이면 CC 종료)로 들어간다. 그래서 브리지 1회마다 소비하고, 다시 복사하려면 다시 드래그해야 한다.
-          if (appDragSelect) { clearAppSelect(); armClipboardPromise(); sendInput('\x03'); armBridgeMissHint(); dlog('cmdc-bridge', 'consume'); }
+          if (appDragSelect) { copyAppSelection(bridge); dlog('cmdc-bridge', 'consume'); }
           else { dlog('cmdc-skip', 'no-app-selection'); copyHintToast(); }
           return false;
         }
@@ -5589,8 +5607,8 @@ export function shortLink(url: string): string {
 }
 
 // ── 우클릭 메뉴(#3784) — 셸(web/v2/ctx-*)의 메뉴가 iframe 안까지는 못 오므로 이 문서에서 같은 문법으로 세운다 ──
-//  복사는 Cmd+C 와 **같은 길**을 탄다(xterm 선택 → copyText / 마우스모드 앱(Claude) 드래그 선택 → ^C 브리지 1회 —
-//  #972·#1117 의 규칙 그대로. 선택이 관측 안 됐으면 ^C 를 보내지 않는다(취소·종료 사고)). ⇧우클릭은 브라우저 메뉴.
+//  복사는 Cmd+C 와 같은 길을 탄다. 브라우저 선택은 직접 복사하고, 앱이 관리하는 선택에는 그 앱의 복사 키를 한 번 보낸다.
+//  ⇧우클릭은 브라우저 메뉴.
 function wireTermCtxMenu(host: HTMLElement): void {
   // ★ 우클릭의 누름·뗌을 xterm(→앱)에 넘기지 않는다(원준님 실측 2026-09-09 «복사 눌러도 안 된다»).
   //  넘기면 둘 다 선택을 잃는다: ① 마우스모드 앱(Claude) 화면 — xterm 이 오른쪽 단추도 SGR 로 보고하고, trackAppMouse 는
@@ -5607,13 +5625,12 @@ function wireTermCtxMenu(host: HTMLElement): void {
   //  먼저 돌아 sel 이 그 단어로 갈려 있었다. 옵션(rightClickSelectsWord=false)과 capture 둘 다로 막는다.
   host.addEventListener('contextmenu', (e: MouseEvent) => {
     if (e.shiftKey || IS_MOBILE) return;
-    let mouseOn = false;
-    try { mouseOn = !!(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none'); } catch (_) { /* noop */ }
+    const copySequence = appCopySequence(appMouseTracking());
     const xsel = term.hasSelection() ? String(term.getSelection() || '') : '';
     // 메뉴를 띄우는 **이 순간**의 판정을 붙잡아 둔다 — [복사]를 누르는 시점에 다시 읽으면 그 사이 무엇이 풀렸을 수 있다.
     //  웹(xterm) 선택과 앱(Claude) 드래그 선택이 둘 다 있으면 **더 최근 것**이 사용자의 뜻이다 — 마우스모드 앱 화면에서
     //  방금 드래그했는데 옛 웹 선택이 남아 있으면 그 옛것이 복사되던 것.
-    const appSelSeen = mouseOn && appDragSelect && TERM_UI.copyBridge;   // #5332 — ^C 가 복사가 아닌 앱(codex)엔 다리를 안 놓는다
+    const appSelSeen = !!copySequence && appDragSelect;
     const appSel = appSelSeen && (!xsel || appSelectAt >= xtermSelAt);
     const sel = appSel ? '' : xsel;
     // 커서 밑 링크도 잡는다(#4083 — 드래그 안 한 링크 위 우클릭). 무엇을 복사할지는 ctxCopyPlan 한 곳이 정한다.
@@ -5646,7 +5663,7 @@ function wireTermCtxMenu(host: HTMLElement): void {
     liteMenu(e.clientX, e.clientY, [
       { label: '복사', hint: plan.copy === 'sel' ? String(sel.length) + '자' : plan.copy === 'app' ? TERM_UI.label + ' 선택' : plan.copy === 'link' ? shortLink(link) : '선택한 글이 없어요', off: !canCopy, run: () => {
         if (plan.copy === 'sel') copyText(sel, false, true);
-        else if (plan.copy === 'app') { clearAppSelect(); armClipboardPromise(); sendInput('\x03'); armBridgeMissHint(); }
+        else if (plan.copy === 'app' && copySequence) copyAppSelection(copySequence);
         else if (plan.copy === 'link') copyText(link, false, true);
       } },
       ...(plan.linkRow ? [{ label: '링크 복사', hint: shortLink(link), run: () => copyText(link, false, true) }] : []),

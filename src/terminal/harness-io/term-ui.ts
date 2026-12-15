@@ -25,6 +25,7 @@
  *                    대화상자가 먹고 첫 지시가 사라진다. null = 미실측(화면이 보수적으로 기다린다).
  * · copyBridge       ⌘C→^C 다리(#972)를 놓아도 되나 = 그 TUI 는 **제 마우스 선택을 ^C 로 복사**한다. 거짓이면 ^C 는 그 앱에서
  *                    중단·종료다(#5332 codex: 빈 입력칸의 Ctrl+C 는 codex 를 끈다) — 웹은 ⌘C·우클릭 [복사]로 \x03 을 보내지 않는다.
+ * · copySelectionKey Ctrl+C 와 별개인 앱의 선택 복사 키. 이 값이 있으면 브라우저는 복사할 때 그 키를 보낸다.
  * · pasteBurst       괄호 표지 없이 **한 번에 읽힌 글**을 붙여넣기로 치나. 참이면 그 안의 CR 은 제출이 아니라 줄바꿈이 되고
  *                    (#5332 codex 실측: 글+CR 한 덩어리 → 줄바꿈), 긴 글은 읽힘 단위(1024B)로 쪼개져 접힌다 — 그래서 웹은
  *                    한 줄짜리 붙여넣기·폰 보내기도 괄호 표지(\e[200~…\e[201~)로 감싼다(감싼 글 + CR 은 곧바로 제출된다).
@@ -39,6 +40,7 @@ export interface TermUi {
   pastePlaceholder: boolean;
   startDialogRe: RegExp | null;
   copyBridge: boolean;
+  copySelectionKey?: "ctrl-insert";
   pasteBurst: boolean;
   permModes: boolean;
 }
@@ -61,6 +63,7 @@ export interface TermUiWire {
   startDialog: string | null;
   //  #5332 — 구 화면(이 필드를 모르는 번들)은 그냥 무시한다. 새 화면은 필드가 없으면(구 서버) 종전 동작으로 간다.
   copyBridge: boolean;
+  copySelectionKey?: TermUi["copySelectionKey"];
   pasteBurst: boolean;
   permModes: boolean;
 }
@@ -72,6 +75,7 @@ export function termUiWire(t: TermUi): TermUiWire {
     pastePlaceholder: t.pastePlaceholder,
     startDialog: t.startDialogRe ? t.startDialogRe.source : null,
     copyBridge: t.copyBridge,
+    copySelectionKey: t.copySelectionKey,
     pasteBurst: t.pasteBurst,
     permModes: t.permModes,
   };

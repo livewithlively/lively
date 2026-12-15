@@ -227,18 +227,15 @@ export const codexIo: HarnessSessionAdapter = {
   //   대화상자는 먼저 걸러진다(phase.readScreen). 백그라운드 표시는 미실측.
   run: (tail) => (tail.slice(-RUN_FROM_SCREEN_LINES).some((l) => CODEX_WORKING.test(l)) ? "turn" : null),
   //  #4135 — 웹 터미널이 쓰는 화면 사실. **claude 와 셋 다 다르다**(실측 2026-09-24):
-  //   · appMouse=false — codex TUI 는 alt 화면도 마우스 리포트도 안 쓴다(tmux `alternate_on=0 mouse_any_flag=0`).
-  //     그래서 드래그·휠·복사가 **브라우저 기본으로 그냥 된다** — ⌘C 다리(#972)도, ⌥드래그 안내도 이 세션엔 필요 없다.
-  //     ⚠ #5332: 0.16x 는 기본이 alt 화면 + 마우스 보고(1003+SGR)로 바뀌었다 — 이 값이 참이려면 `--no-alt-screen` 으로 띄워야 하고,
-  //      그래서 catalog codex `tuiArgv` 가 늘 붙인다. 그 플래그 전에 뜬 세션은 다시 열 때까지 전체화면이다(끌기가 앱으로 간다 —
-  //      앱의 Ctrl+C 복사는 세션이 도는 기계의 클립보드로 가고, 빈 입력칸의 Ctrl+C 는 codex 를 끈다. ⌘C→^C 다리를 붙이지 않는 이유).
+  //   · appMouse=false — 인라인에서도 쓸 수 있는 코덱스에 클로드 전용 입력 편집을 적용하지 않는다.
+  //     전체 화면에서 켜지는 마우스 보고는 브라우저가 세션 화면을 보고 판단한다(#6276).
   //   · choiceNeedsEnter=true — 선택지 위에서 '1' 만 보내면 커서조차 안 움직인다. Enter 까지 가야 골라진다
   //     (claude 와 반대다 — 폰 키 줄이 이 값을 보고 Enter 를 붙인다).
   //   · pastePlaceholder=true — #5332 실측(0.157.1·0.166.0): 1000자 넘는 붙여넣기는 «[Pasted Content N chars]» 로 접힌다
   //     (종전 false 는 짧은 여러 줄만 본 값이었다 — 긴 첫 지시를 자동 전송하면 «안 들어갔다» 로 보고 다시 붙였다).
   //     짧은 붙여넣기는 그대로 펼쳐진다 — 화면은 본문 대조와 표식을 둘 다 본다.
-  //   · copyBridge=false — codex 의 Ctrl+C 는 복사가 아니다: 입력칸이 차 있으면 지우고, 비었으면 **codex 를 끈다**.
-  //     appMouse=false 라 다리가 설 일이 없어야 하지만, 전체화면으로 뜬 옛 세션 등 마우스 보고가 켜진 화면에서도 ^C 를 안 보낸다.
+  //   · copySelectionKey=ctrl-insert — 코덱스 0.172 는 선택한 글을 복사하고 tmux 를 통해 OSC 52 를 보낸다.
+  //     구 브라우저의 Ctrl+C 변환은 끈다. 코덱스에서 선택 없이 Ctrl+C 를 누르면 입력이나 세션을 중단한다.
   //   · pasteBurst=true — #5332 실측(0.157.1·0.166.0, tmux 한 묶음으로 두 번 쓰기): 글 뒤에 CR 이 같은 읽힘에 붙으면 제출이
   //     아니라 **줄바꿈**이 된다(붙여넣기 뭉치 판정). 1500자 맨 글은 0.157.1 에서 1024자 «[Pasted Content 1024 chars]» 로
   //     잘려 접혔다. 괄호 표지로 감싼 글은 한 줄이든 여러 줄이든 그대로 들어가고 뒤따르는 CR 은 곧바로 제출됐다.
@@ -247,7 +244,7 @@ export const codexIo: HarnessSessionAdapter = {
   //     꼬리를 달고 번호 메뉴('› 1. …')를 쓴다. 이 위에서 Enter 를 치면 그 Enter 를 대화상자가 먹는다.
   term: {
     appMouse: false, choiceNeedsEnter: true, pastePlaceholder: true,
-    copyBridge: false, pasteBurst: true, permModes: false,
+    copyBridge: false, copySelectionKey: "ctrl-insert", pasteBurst: true, permModes: false,
     //  판마다 문구가 바뀌므로(0.153.4 → 0.157.0 에서 신뢰 창이 통째로 다시 쓰였다) **번호 메뉴**를 첫 줄에 둔다.
     startDialogRe: /›\s*\d+[.)]\s|Do you trust the contents|Trust this folder|Folder access|Hooks need review|Update available|Press enter to (continue|confirm)|enter continue/i,
   },
