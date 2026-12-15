@@ -286,6 +286,22 @@ t("R2 바로잡기가 거절됐다(사람이 그새 다시 보내기·지우기)
   const got = await reconcileLateEchoes("box-c3d", [row()], f.deps);
   assert.deepEqual([[...got], f.settled.length], [[], 1]);
 });
+t("코덱스에서 다른 입력의 물음표 없는 발화로 미확인 지시를 전달됨 처리하지 않는다", async () => {
+  resetLateEchoMemoForTest();
+  const queued = row({ text: "보고서를 제출해?" });
+  const f = fake({ rows: [queued] });
+  const record = Buffer.from(L({
+    type: "response_item", timestamp: after,
+    payload: { type: "message", role: "user", content: [{ type: "input_text", text: "보고서를 제출해" }] },
+  }));
+  const parse = harnessIo("codex")!.parse!;
+  const source = alignedSource("rollout.jsonl", record.length,
+    async (fn) => fn({ read: async (start, end) => record.subarray(start, end) }),
+    (text) => parse(text, {}).lines);
+  f.deps.source = async () => source;
+  assert.deepEqual(await listOutboxReconciled("box-codex", f.deps), [queued]);
+  assert.deepEqual(f.settled, []);
+});
 t("R3 기록을 못 찾는다 → 안 바꾼다 · 30초 안엔 다시 안 연다 · 30초 뒤 다시", async () => {
   resetLateEchoMemoForTest();
   const f = fake({ text: null });
