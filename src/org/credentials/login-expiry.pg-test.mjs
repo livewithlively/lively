@@ -183,12 +183,13 @@ try {
     assert.equal((await run(NOW, stopped)).sent, 0, "기한과 중단을 구분할 근거가 둘 다 없으면 건너뜀");
     assert.equal((await run(NOW + 6 * HOUR, work)).sent, 1);
     assert.equal((await run(NOW + 12 * HOUR, work)).sent, 0);
-    assert.equal((await run(NOW + 18 * HOUR, work, known)).sent, 0, "같은 중단 중 뒤늦게 날짜가 생김");
-    assert.deepEqual(await stages(a), [3]);
+    assert.equal((await run(NOW + 18 * HOUR, work, known)).sent, 1, "확인한 기한의 종료 단계는 따로 기록");
+    assert.equal((await run(NOW + 24 * HOUR, work, known)).sent, 0);
+    assert.deepEqual(await stages(a), [3, 3]);
     assert.equal((await notices(a))[0].href, "#/connect/_ai?login=claude&why=ended");
     const next = { ...stopped, stoppedUnits: { 1: NOW + DAY } };
     assert.equal((await run(NOW + 30 * HOUR, next)).sent, 1, "다른 중단은 한 번 더 알림");
-    assert.deepEqual(await stages(a), [3, 3]);
+    assert.deepEqual(await stages(a), [3, 3, 3]);
   });
 
   await t("R1 날짜를 먼저 본 종료도 같은 중단 중 날짜가 없어지면 알리지 않는다", async () => {
@@ -268,6 +269,18 @@ try {
     const expiredB = { ...activeLogin(endB), timeLimit: true };
     assert.equal((await run(endB + 6 * HOUR, expiredB)).sent, 1, "새 중단이 빠져도 이미 본 변경은 남아 있음");
     assert.equal((await run(endB + 12 * HOUR, expiredB)).sent, 0);
+    assert.deepEqual(await stages(other), [3, 3]);
+  }));
+
+  await t("RR2 종료 기한을 읽은 판은 점검 경합에서 보지 못한 로그인과도 구분한다", () => withTwoUnits(async (_first, run) => {
+    await health(other, "login_broken", "slack", NOW - HOUR);
+    assert.equal((await run(NOW, { ...activeLogin(null), timeLimit: true })).sent, 1);
+    const endB = NOW + DAY;
+    assert.equal((await run(endB, null)).looked, 1);
+    await health(other, "login_broken", "notion", endB);
+    assert.equal((await run(endB + 1_000, null)).looked, 0, "다른 점검이 이미 홈을 본다");
+    await q("DELETE FROM collect_assignee_state WHERE member_id=$1 AND connector='notion'", [other]);
+    assert.equal((await run(endB + 6 * HOUR, { ...activeLogin(endB), timeLimit: true })).sent, 1);
     assert.deepEqual(await stages(other), [3, 3]);
   }));
 
