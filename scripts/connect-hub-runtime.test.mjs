@@ -98,6 +98,8 @@
 //   RC8  ★ 차례 있는 연결 — 차례 도중 도우미가 멈추면 쉬는 중(차례 목록은 그대로 · 접힌 띠도 그렇게 말한다) · [이어서 하기] → 말 = 지금 칸의 말 + 한 줄 · 새 세션으로 선다
 //   RC9  새로 들인 값이 비었을 때 — 기억한 말이 없다(이 화면이 맡긴 적 없는 도우미) → 이어 하기의 말 = 앱을 정하지 않은 말 + 한 줄 /
 //        다리에 새 함수가 없다(옛 셸 · alive · helper · unheard 없음) → 화면이 닫은 뒤의 쉬는 중 · 이어 하기는 그대로 된다(사라진 세션은 종전대로 걷는다 — G6)
+//   RC10 ★ 세션 행이 목록에서 사라졌다(그 컴퓨터가 끊겼다) — 잠깐이면 그대로 · 1분 이어지면 쉬는 중(브라우저 그대로) / 그사이 돌아오면 처음부터 다시 센다
+//   RC11 ★ 이어 하기의 말에 앞 도우미의 마지막 말이 실린다(말로 묻고 닫힌 도우미의 물음이 사라지지 않는다) / 차례 없는 연결의 머리말은 «멈춤» 이 아니다 · 차례 있는 연결은 «잠시 멈춤»
 //   빨강 증명(2026-12-15): 고치기 전 소스(SRC_ROOT=<origin/main 을 푼 폴더>)로 RA1~RB4 · RC1~RC9 17행이 빨강(RB5 는 종전 동작을 지키는 행이라 앞뒤 모두 초록).
 //    가드마다 한 줄씩 깬 변이(복사한 나무에서)로 행을 짚었다 — 닫은 세션 · 처음 설정 · 열린 창 · 쉬는 중/모름 가드 → RA3 / 사람이 닫은 창 · 새로 세움 예외 → RA4 /
 //    «잠깐» 25초 · 40초 → RB1 / 모르면 쉬는 것으로 · 넘김 · 물음 중에도 센다 → RB2 / 창 닫기의 일하는 중 · 방금 [완료] · 넘김 가드 → RB4 / 이어받은 도우미도 닫는다 → RB5 /
@@ -1421,6 +1423,24 @@ async function PAGE_MAIN() {
       const late = { ...rs(), b: D2.bDestroy };
       srv = base(); return { early, stopped, late };
     });
+    await step("rc10", async () => {
+      const D = mkDriveX(); D.busy = true; srv = base(); await talkGo(D, "u-rc10");
+      D.exists = true; D.aliveBy["box-1"] = true; await sleep(LOOK + 500);
+      const miss = () => { delete D.aliveBy["box-1"]; D.exists = false; };
+      miss(); await sleep(50000); const brief = rs();
+      D.exists = true; D.aliveBy["box-1"] = true; await sleep(LOOK + 500);   // 돌아왔다
+      miss(); await sleep(50000); const again = rs();                        // 새로 센 50초 — 합치면 100초지만 이어진 것이 아니다
+      await sleep(15000 + LOOK);
+      const r = { brief, again, gone: rs(), b: D.bDestroy, calls: closes().length, toast: toasts() };
+      srv = base(); return r;
+    });
+    await step("rc11", async () => {
+      const D = mkDriveX(); await restGo(D, "u-rc11", "어느 메일함을 붙일까요?");
+      const head = q(".cnh-now-h")?.textContent ?? null;
+      D.sid = "box-2"; q(".cnh-rest-go").click(); await sleep(500);
+      const r = { head, starts: D.start.map((x) => x.text) };
+      srv = base(); return r;
+    });
     await step("rc3", async () => {
       const D = mkDriveX(); await restGo(D, "u-rc3");
       const before = { ...rs(), starts: D.start.length };
@@ -2157,6 +2177,17 @@ t("RC2 ★ 서버가 닫은 뒤(세션 목록이 «멈춤») — 쉬는 중 · �
   assert.deepEqual(pick(r.stopped), RESTING, "★ 서버가 닫은 도우미인데 창이 쉬는 중으로 바뀌지 않는다(끊긴 대화가 남는다)");
   assert.deepEqual([r.stopped.s, r.stopped.b, r.stopped.calls, r.stopped.toast], [1, 0, 0, ""], "★ 사람이 로그인하던 브라우저를 치웠다(또는 닫기를 불렀다 · 오류 알림)");
   assert.deepEqual([pick(r.late), r.late.b], [RESTING, 0], "맡긴 지 한참인데도 «멈춤» 을 믿지 않는다");
+});
+t("RC10 ★ 세션 행이 목록에서 사라졌다 — 잠깐이면 그대로 · 1분 이어지면 쉬는 중 · 브라우저 그대로 / 그사이 돌아오면 다시 센다", () => {
+  const r = got("rc10");
+  assert.deepEqual([pick(r.brief), pick(r.again)], [STOOD("box-1"), STOOD("box-1")], "★ 목록이 잠깐 비었을 뿐인데 창을 쉬는 중으로 바꿨다(또는 돌아온 뒤에도 이어서 셌다)");
+  assert.deepEqual([pick(r.gone), r.b, r.calls, r.toast], [RESTING, 0, 0, ""], "★ 행이 사라진 지 1분이 넘었는데 끊긴 대화가 선 채 누를 것이 없다");
+});
+t("RC11 ★ 이어 하기의 말에 앞 도우미의 마지막 말이 실린다 · 차례 없는 연결의 머리말은 «멈춤» 이 아니다", () => {
+  const r = got("rc11");
+  assert.equal(r.starts.length, 2, "시험 전제 — 한 번 이어 가야 한다");
+  assert.ok(r.starts[1].startsWith(JIRA + RESUME) && r.starts[1].endsWith("«어느 메일함을 붙일까요?»"), `★ 앞 도우미가 묻고 닫혔는데 새 도우미가 그 물음을 모른다: ${r.starts[1]}`);
+  assert.equal(r.head, "여기까지 했어요", "다 하고 쉬는 것일 수도 있는데 멈췄다고 말한다");
 });
 t("RC3 ★ [이어서 하기] → 맡기기 한 번 · 말 = 처음 맡긴 말 + 이어 하기 한 줄 · 세션 id = 닫힌 세션 · 새 세션으로 다시 선다 · 겹쳐 눌러도 한 번", () => {
   const r = got("rc3");

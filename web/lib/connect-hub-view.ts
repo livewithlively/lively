@@ -281,13 +281,18 @@ export function connectSayVia(label: string, provider: 'chatgpt'): string {
  *  «처음부터 다시» 가 아니라 «하던 것을 이어서» 라는 것과, 사람이 그사이 로그인을 마쳤을 수 있다는 것을 알려 준다(연결 스킬은 상태를 먼저 읽고 이어 간다).
  */
 export const SAY_RESUME = '앞서 하던 연결을 이어서 하는 거야. 내가 하던 로그인은 이미 마쳤을 수 있으니, 지금 연결 상태부터 확인하고 남은 것만 진행해 줘.';
+/** (#5999) 이어 하기 말에 앞 도우미의 마지막 말을 옮길 때의 머리. */
+export const SAY_LAST = '앞서 돕던 도우미가 마지막으로 한 말은 이거야(참고만 하고, 다르면 지금 상태를 믿어 줘): ';
 /**
  * (#5999) 이어서 하기로 다시 맡기는 말 — 처음 맡긴 말(base) 뒤에 이어 하기 한 줄을 붙인다. base 가 없으면(이 화면이 맡긴 적 없는 도우미 · 앱을 정하지 않은 일감)
  *  앱을 정하지 않은 연결 말에 붙인다. base 는 늘 **처음 맡긴 말**을 준다 — 이어 하기를 거듭해도 한 줄만 붙는다.
  */
-export function connectSayResume(base: string | null | undefined): string {
+export function connectSayResume(base: string | null | undefined, said?: string | null): string {
   const b = String(base ?? '').trim();
-  return `${b || connectSay('')} ${SAY_RESUME}`;
+  //  앞 도우미가 마지막으로 한 말 — 새 도우미는 앞 대화를 모른다. 말로 묻고 턴을 끝낸 도우미가 닫혔으면 이 한 줄이 없을 때 물음부터 사라진다.
+  //   옮긴 말이지 지시가 아니다(웹에서 읽은 글이 섞였을 수 있다) — «참고만» 이라 적고, 줄바꿈 · 겹화살괄호를 걷어 인용이 한 줄 안에서 끝나게 한다.
+  const last = String(said ?? '').replace(/[«»]/g, '').replace(/\s+/g, ' ').trim().slice(0, HELPER_NOTE_MAX);
+  return `${b || connectSay('')} ${SAY_RESUME}${last ? ` ${SAY_LAST}«${last}»` : ''}`;
 }
 /**
  * 데이터베이스 · 코드 저장소 줄을 맡기는 말(#5999) — 스킬 이름과 그 줄의 이름(Supabase · 다른 Git 서버 …)을 그대로 싣는다.

@@ -266,7 +266,8 @@ export const HUB_COPY = {
   nowLong: '처음 연결은 몇 분 걸려요. 조금만 기다려 주세요. 이 창을 닫아도 계속돼요.',
   nowHelp: 'AI와 대화', nowHelpS: '막힌 곳을 말해 주세요. AI가 이어서 합니다.',
   //  (#5999 · 2026-12-15 상민 «이도저도 못하는 상황 만들지 말고») 연결이 끝나지 않았는데 도우미가 닫혔다 — 오류 · 빈 화면 대신 쉬고 있다는 말과 [이어서 하기].
-  restK: '잠시 멈춤', restT: '도우미가 쉬고 있어요',
+  //  차례 없는 연결은 다 하고 쉬는 것일 수도 있다(화면은 끝을 모른다) — «멈췄다» 고 하지 않는다.
+  restK: '잠시 멈춤', restKTalk: '여기까지 했어요', restT: '도우미가 쉬고 있어요',
   restWhat: (w: string): string => `하던 일 · ${w}`,
   restSPlan: (l: string): string => `${l} 연결이 아직 끝나지 않았어요. 이어서 하기를 누르면 하던 곳부터 다시 해요.`,
   restSTalk: '더 할 일이 남았으면 이어서 하기를 눌러 주세요. 다 됐으면 닫아도 돼요.',
@@ -1595,7 +1596,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const go = el('button', { class: 'btn btn-primary cnh-rest-go', type: 'button', text: resuming ? HUB_COPY.restGoing : HUB_COPY.restGo, onclick: () => { void resume(); } }) as HTMLButtonElement;
       go.disabled = resuming;
       nowHost.dataset.who = 'rest';
-      nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, HUB_COPY.restK),
+      nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, cur ? HUB_COPY.restK : HUB_COPY.restKTalk),
         el('b', { class: 'cnh-now-t', text: HUB_COPY.restT }),
         !cur && RUN.what ? el('p', { class: 'cnh-rest-what', text: HUB_COPY.restWhat(RUN.what) }) : el('span'),
         el('p', { class: 'cnh-now-s', text: cur ? HUB_COPY.restSPlan(cur.label) : HUB_COPY.restSTalk }),
@@ -2026,7 +2027,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (gone || !drive || resuming || sending || !restNow()) return;
     const old = RUN.sessionId as string;
     const cur = planLive() ? RUN.plan.find((i) => !RUN.done.has(i.key) && !RUN.skipped.has(i.key)) ?? null : null;
-    const text = connectSayResume(cur ? planSay(cur) : RUN.say);
+    const text = connectSayResume(cur ? planSay(cur) : RUN.say, (RUN.said ?? note)?.text);
     resuming = true; restErr = '';
     paintSheet(); paintQbar();
     try {
@@ -2064,14 +2065,26 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     return true;
   };
   /** 맡겨 둔 도우미가 멈췄나 본다(서버 정비가 닫았다 · 게이트웨이가 다시 떴다) — 끝나지 않은 연결이면 창이 쉬는 중으로 바뀐다. */
+  let missAt = 0; let missFor = '';
   function lookStopped(): void {
     const sid = RUN.sessionId;
     if (gone || !sid || !drive || !drive.alive || RUN.closed === sid || sending || booting || resuming) return;
     if (!talkRun() && !planLive()) return;
     let a: boolean | null = null;
     try { a = drive.alive(sid); } catch (_) { a = null; }
-    if (a === true) { RUN.seen = sid; return; }
-    if (a !== false) return;
+    if (a === true) { RUN.seen = sid; missAt = 0; return; }
+    if (a !== false) {
+      //  행이 아예 사라졌다(그 컴퓨터가 끊겼다 · 세션이 지워졌다) — 목록이 잠깐 빈 것과 가르려고 한참 이어질 때만 쉬는 중으로 본다.
+      //   그냥 두면 끊긴 대화가 선 채 누를 것이 없다. 그 도우미가 실은 떠 있었다면 [이어서 하기] 의 말이 그 세션에 들어간다.
+      let missing = false;
+      try { missing = !!drive.exists && drive.exists(sid) === false; } catch (_) { missing = false; }
+      if (!missing) { missAt = 0; return; }
+      if (!missAt || missFor !== sid) { missAt = Date.now(); missFor = sid; return; }
+      if (Date.now() - missAt < REST_GRACE_MS) return;
+      enterRest(sid);
+      return;
+    }
+    missAt = 0;
     //  방금 맡긴 세션은 아직 «떠 있다» 로 안 보일 수 있다 — 떠 있는 것을 본 적이 있거나 맡긴 지 한참일 때만 믿는다.
     if (RUN.seen !== sid && Date.now() - RUN.sentAt < REST_GRACE_MS) return;
     enterRest(sid);
