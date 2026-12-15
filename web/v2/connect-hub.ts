@@ -35,6 +35,7 @@ import { desktopDownloader, openConnectSession, ownAiStepsHtml, wireOwnAiSteps }
 import { aiRowOn, visibleAiRows, type AiAccountRow, type AiList } from './onboarding-ai.js';
 import { mountDeviceAiList } from './import-device-ai.js';
 import { openMeModal } from './me-modal.js';
+import { icon } from './icons.js';
 import { requestOpenRoute } from './ctx-registry.js';   // #6237 — 중앙 로그인을 마치고 하던 화면(탭)으로 돌아간다
 import { aiObj, LOGIN_AUTO, takeLoginPress, type CentralLogin } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
 import { AI_LOGIN_PHASE, type AiLoginPhaseDetail } from '../ai-login-panel.js';
@@ -206,7 +207,7 @@ export const HUB_COPY = {
   advanced: '수집 · 지식 설정',
   webOpen: 'Lively 앱 열기',
   //  AI 칸
-  sAi: 'AI', aiFirst: '먼저', aiNeedR: '하나만 있으면 됩니다', aiOkR: '라이블리가 이 AI로 일합니다',
+  sAi: 'AI',
   aiPd: '기기를 고르면 그 기기의 AI 연결 상태를 볼 수 있어요.',
   //  처음 설정 — AI 칸만 밝히는 안내(2026-12-11 원준 «첫 온보딩 때는 AI 부분에만 스포트라이트 · 튜토리얼처럼 · AI 먼저 연결»)
   spotT: 'AI 계정부터 연결하세요', spotLater: '나중에',
@@ -558,16 +559,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     el('button', { class: 'btn btn-primary btn-sm cnh-note-go', type: 'button', text: HUB_COPY.webOpen, onclick: () => openInApp([], webNoteSub) })) as HTMLElement : null;
 
   //  AI 칸
-  const aiChip = el('span', { class: 'cnh-chip-need', text: HUB_COPY.aiFirst }) as HTMLElement;
-  const aiR = el('span', { class: 'cnh-ph-r' }) as HTMLElement;
   const aiHost = el('div', { class: 'ob-opt-cards ob-ai', id: 'cnhAiList' }, el('p', { class: 'ob-q-help', text: '이 서버에서 쓸 수 있는 AI를 보고 있어요.' })) as HTMLElement;
   //  웹의 AI [연결] 은 그대로 둔다 — 서버의 AI 를 코드로 로그인하는 길이라 앱 없이도 된다(앱으로 넘기는 것은 쓰던 앱 가져오기뿐).
   //  (#6237) 중앙 컴퓨터 로그인 자리의 띠 — 왜 여기 왔나 · 무엇을 하나 · 어디로 돌아가나(paintCentral).
   const aiCentral = el('div', { class: 'cnh-central', role: 'status', 'aria-live': 'polite', hidden: true }) as HTMLElement;
   const deviceSelector = el('div', { class: 'cnh-device-selector' }) as HTMLElement;
-  const deviceManage = el('button', { type: 'button', class: 'cnh-device-manage', text: '기기 관리', onclick: () => openMeModal({ tab: 'computer' }) });
+  const deviceManage = el('button', { type: 'button', class: 'cnh-device-manage', onclick: () => openMeModal({ tab: 'computer' }) }, icon('gear', 'cnh-device-manage-ic'), '기기 관리');
   const secAi = el('section', { class: 'cnh-panel', 'data-sec': 'ai' },
-    ph(HUB_COPY.sAi, deviceManage, aiR), el('p', { class: 'cnh-pd', text: HUB_COPY.aiPd }),
+    ph(HUB_COPY.sAi, null, deviceManage), el('p', { class: 'cnh-pd', text: HUB_COPY.aiPd }),
     aiCentral,
     deviceSelector, el('div', { class: 'ob-root cnh-ai' }, aiHost)) as HTMLElement;
 
@@ -621,7 +620,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const syncGo = el('button', { class: 'btn btn-sm cnh-sync-go', type: 'button', 'data-up': 'auto', text: HUB_COPY.syncGo, onclick: () => { if (!folders) { openInApp([], webNoteSub); } else if (auto.length) { showFolders(); } else { void pickAuto(); } } }) as HTMLButtonElement;
   const syncRow = el('div', { class: 'cnh-sync' },
     svgNode('cnh-sync-ic', M_ICON.sync),
-    el('div', { class: 'cnh-sync-m' }, el('b', { text: '폴더 동기화' }), el('span', { text: folders ? '이 컴퓨터의 폴더를 계속 가져와요' : 'Lively 앱에서 폴더를 정할 수 있어요' })),
+    el('div', { class: 'cnh-sync-m' }, el('b', { text: '폴더 동기화' }), el('span', { text: HUB_COPY.syncD })),
     syncGo) as HTMLElement;
   const secFiles = el('section', { class: 'cnh-panel', 'data-sec': 'files' },
     ph(HUB_COPY.sFiles, null, filesR), el('p', { class: 'cnh-pd', text: HUB_COPY.filesPd }),
@@ -915,9 +914,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /* ── AI 칸 ── */
   function paintAiHead(): void {
     const any = !!groups && hubCounts(groups).ai > 0;
-    aiChip.hidden = any;
     secAi.classList.toggle('cnh-need', !any);
-    aiR.textContent = aiHost.dataset.deviceStatus || (any ? HUB_COPY.aiOkR : HUB_COPY.aiNeedR);
     paintSpot();
   }
   /* ── 처음 설정 따라하기(#6065) — 위 띠의 1 AI · 2 파일 · 3 쓰던 앱을 차례로 밝힌다. 밝힌 칸 말고는 흐리고 inert(눌리지 않는다 · Tab 도 안 간다).
@@ -1023,14 +1020,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const name = w.querySelector('.ob-oc-t')?.textContent?.trim() || '';
       const t = groups.ai.find((x) => x.label === name);
       if (t) w.dataset.key = t.key;
-      //  연결된 칸 — 오른쪽 위 체크와 «연결됨»(시안의 AI 칸). 웹은 [연결] 대신 [앱에서 열기](누르면 앱으로 넘어간다 — 위 가로채기).
-      const card = w.querySelector<HTMLElement>('.ob-ai-card');
-      const on = !!card?.classList.contains('ob-on');
-      let tick = card?.querySelector<HTMLElement>('.cnh-ai-tick') || null;
-      if (card && on && !tick) { tick = svgNode('cnh-ai-tick', CHECK_SVG); card.append(tick); }
-      if (!on) tick?.remove();
       const ok = w.querySelector<HTMLElement>('.ob-ai-ok');
-      if (ok && ok.textContent !== HUB_COPY.dOk) ok.textContent = HUB_COPY.dOk;
+      if (ok && !ok.querySelector('.cnh-ai-tick')) ok.replaceChildren(svgNode('cnh-ai-tick', CHECK_SVG), HUB_COPY.dOk);
     }
   };
   const ensureAi = (): void => {
@@ -1232,7 +1223,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     syncGo.textContent = auto.length ? '관리' : folders ? HUB_COPY.syncGo : '앱에서 정하기';
     syncRow.dataset.enabled = String(auto.length > 0);
     syncRow.querySelector('b')!.textContent = auto.length ? '폴더 동기화 · 켜짐' : '폴더 동기화';
-    syncRow.querySelector('.cnh-sync-m span')!.textContent = auto.length ? `${auto[0]!.name}${auto.length > 1 ? ` 외 ${auto.length - 1}개` : ''} 폴더를 계속 가져와요` : folders ? '이 컴퓨터의 폴더를 계속 가져와요' : 'Lively 앱에서 폴더를 정할 수 있어요';
+    syncRow.querySelector('.cnh-sync-m span')!.textContent = auto.length ? `${auto[0]!.name}${auto.length > 1 ? ` 외 ${auto.length - 1}개` : ''} 폴더를 계속 가져와요` : HUB_COPY.syncD;
     syncGo.classList.toggle('btn-primary', !auto.length);
     if (tour === 'files') paintSpot();
   }

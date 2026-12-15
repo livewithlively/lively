@@ -161,10 +161,6 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     const menuVersion = JSON.stringify(hidden.map(d => [d.id, d.name, d.online, d.harnesses, d.logins]));
     if (menuDevices !== null && menuDevices !== menuVersion) closeMenu(menu?.contains(document.activeElement));
     const chosen = current(selected);
-    const connected = chosen ? rowsFor(chosen).filter((a) => a.loggedIn === true).map((a) => AI_BRAND[a.key] || a.label) : [];
-    host.dataset.deviceStatus = chosen ? !chosen.online ? `${chosen.name}이 꺼져 있어요` : connected.length ? `${chosen.local ? '이 컴퓨터' : chosen.name} · ${connected.join(' · ')}` : '하나만 있으면 됩니다' : '';
-    const head = host.closest('[data-sec="ai"]')?.querySelector('.cnh-ph-r');
-    if (head) head.textContent = host.dataset.deviceStatus || '';
     const buttons = visible.map(d => {
       const fresh = deviceButton(d);
       const prior = row.querySelector<HTMLButtonElement>(`[data-device-id="${CSS.escape(d.id)}"]`);

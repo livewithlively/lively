@@ -54,6 +54,8 @@
 .cnh-note b { color: inherit; font-weight: 800; }
 .cnh-note-txt { min-width: 0; flex: 1 1 auto; }
 .cnh-note-go { flex: none; }
+.cnh-note-go.btn-primary, .cnh-sync-go.btn-primary { background: var(--brand-mint); color: var(--on-mint-fill); }
+.cnh-note-go.btn-primary:hover, .cnh-sync-go.btn-primary:hover { background: var(--mint-bright); }
 /* (#6237) 중앙 컴퓨터 로그인 자리의 띠 — 왜 여기 왔나 · 무엇을 하나 · [하던 화면으로]. 마치면 초록 테두리로 바뀐다. */
 .cnh-central { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--line-note); border-radius: 14px; background: var(--bg-note); color: var(--ink-note); font-size: 13px; }
 .cnh-central[hidden] { display: none; }
@@ -121,7 +123,7 @@
 .cnh-pd { margin: 0 0 14px; font-size: 13px; line-height: 1.5; color: var(--ink-sub); word-break: keep-all; }
 .cnh-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 150px; padding: 16px; border: 2px dashed var(--line-net-2); border-radius: 14px; background: var(--bg-tint); text-align: center; }
 .cnh-drop.drop-active, .cnh-more.drop-active { border-color: var(--blue); background: var(--bg-punch); }
-.cnh-drop-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--bg-punch); color: var(--blue); }
+.cnh-drop-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: color-mix(in srgb, var(--mint) 24%, var(--surface)); color: var(--ok-ink); }
 .cnh-drop-ic svg { width: 22px; height: 22px; }
 .cnh-drop b { font-size: 14px; }
 .cnh-drop-s { font-size: 12px; line-height: 1.5; color: var(--muted); word-break: keep-all; }
@@ -184,7 +186,7 @@
 /* 자동으로 가져올 폴더 정하기 — 한 번 올리기(점선 자리)와 다른 모양: 파란 바탕 · 도는 폴더 아이콘 · 설명 · 단추 */
 .cnh-fcol-sync { padding: 14px; border: 1px solid var(--line-note); border-radius: 14px; background: var(--bg-note); }
 .cnh-sync { display: flex; align-items: center; gap: 12px; }
-.cnh-sync-ic { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; background: var(--surface); color: var(--blue); }
+.cnh-sync-ic { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; background: color-mix(in srgb, var(--mint) 24%, var(--surface)); color: var(--ok-ink); }
 .cnh-sync-ic svg { width: 21px; height: 21px; }
 .cnh-sync-m { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; font-size: 12.5px; line-height: 1.45; color: var(--ink-sub); word-break: keep-all; }
 .cnh-sync-m b { font-size: 13.5px; color: var(--ink); }
@@ -211,7 +213,7 @@
 .cnh-fchips { display: flex; gap: 6px; margin-left: 12px; }
 .cnh-fchip { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid var(--line-net); border-radius: 999px; background: var(--surface); color: var(--ink-sub); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
 .cnh-fchip:hover { border-color: var(--line-net-2); color: var(--ink); }
-.cnh-fchip[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--bg); }
+.cnh-fchip[aria-pressed="true"] { border-color: var(--ok-line-2); background: var(--ok-bg); color: var(--ok-ink); }
 .cnh-find { display: flex; align-items: center; gap: 7px; width: 230px; height: 32px; margin-left: auto; padding: 0 10px; border: 1px solid var(--line-net); border-radius: 9px; background: var(--surface); color: var(--muted); }
 .cnh-find:focus-within { border-color: var(--blue); }
 .cnh-find-ic { display: grid; place-items: center; flex: none; }
@@ -251,7 +253,7 @@
 .cnh-tile[data-state="off"] .svc-tile { opacity: .55; }
 .cnh-tile[aria-current="true"] { box-shadow: 0 0 0 2px var(--blue); }
 .cnh-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 800; white-space: nowrap; }
-.cnh-pill-ok { background: var(--ok-bg); color: var(--ok); }
+.cnh-pill-ok { background: color-mix(in srgb, var(--mint) 19%, var(--surface)); color: var(--ok-ink); }
 .cnh-pill-team { background: color-mix(in srgb, #7c5cff 12%, var(--surface)); color: #5b46a8; }
 /* 손볼 칸의 오른쪽 위 — 단추 모양(칸 전체가 단추라 진짜 단추는 겹치지 않는다) */
 .cnh-pill-fix { padding: 5px 10px; border: 1px solid var(--line-net-2); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 700; }
@@ -473,19 +475,19 @@
 .cnh-ai .ob-ai-card:hover { box-shadow: none; }
 .cnh-ai .ob-oc-ic { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 0; background: none; color: var(--ink); }
 .cnh-ai .ob-oc-ic svg { width: 34px; height: 34px; }
-.cnh-ai .ob-ai-txt { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; min-width: 0; max-width: 100%; min-height: 38px; flex: none; }  /* 도구 이름 줄이 없는 칸(Gemini)도 로고 · 단추가 옆 칸과 같은 높이에 선다 */
+.cnh-ai .ob-ai-txt { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; min-width: 0; max-width: 100%; min-height: 30px; flex: none; }  /* 도구 이름 줄이 없는 칸(Gemini)도 로고 · 단추가 옆 칸과 같은 높이에 선다 */
 .cnh-ai .ob-oc-t { font-size: 14px; line-height: 1.4; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .cnh-ai .ob-oc-d { display: block; max-width: 100%; font-size: 12px; line-height: 1.4; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cnh-ai .ob-ai-act { flex: none; display: flex; align-items: center; justify-content: center; min-height: 28px; margin: 2px 0 0; }
-.cnh-ai .ob-ai-ok { font-size: 11.5px; font-weight: 700; color: var(--ok); }
+.cnh-ai .ob-ai-ok { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 700; color: var(--ok-ink); }
 /* (#6237) 내 컴퓨터에만 연결된 줄 — «연결됨» 아래에 [중앙 컴퓨터에도 연결](줄 아래 작은 줄은 한 줄 말줄임이라 거기 두면 잘린다). */
 .cnh-ai .ob-ai-act.ob-ai-act-2 { flex-direction: column; gap: 3px; }
 .cnh-ai .ob-ai-act .ob-ai-central { align-self: center; font-size: 11.5px; font-weight: 600; }
 .cnh-ai .ob-ai-act .ob-ai-go { width: auto; height: 28px; margin: 0; padding: 0 10px; border: 1px solid var(--line-net-2); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 700; }
 .cnh-ai .ob-ai-act .ob-ai-go:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); background: var(--surface); }
 .cnh-ai .ob-ai-act .ob-ai-go:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.cnh-ai-tick { position: absolute; top: 12px; left: calc(50% + 7px); display: grid; place-items: center; width: 18px; height: 18px; box-shadow: 0 0 0 2px var(--surface); border-radius: 50%; background: var(--ok); color: var(--on-fill); }
-.cnh-ai-tick svg { width: 11px; height: 11px; }
+.cnh-ai-tick { display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--brand-mint); color: var(--on-mint-fill); }
+.cnh-ai-tick svg { width: 10px; height: 10px; }
 /* 로그인 안내 — 칸들 아래 한 줄 전체에 펼친다(한 번에 하나만 연다 — 원준 2026-12-11). 어느 AI 의 안내인지는 그 칸의 파란 테두리로 보인다. */
 .cnh-ai .ob-ai .ob-ai-item > .aiacct-login, .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .aiacct-login { grid-column: 1 / -1; order: 2; align-self: start; margin: 2px 0 0; border: 1px solid var(--line-note); border-radius: 14px; background: var(--bg-tint); overflow: hidden; }
 .cnh-ai .ob-ai-note { grid-column: 1 / -1; order: 3; }
@@ -600,7 +602,8 @@
 .cnh-rest-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 
 /* Device-first Import (#6291). Login is an anchored overlay within the AI column. */
-.cnh-device-manage { margin-left: auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; }
+.cnh-device-manage { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; border: 0; background: transparent; color: var(--ink-sub); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; }
+.cnh-device-manage-ic, .cnh-device-manage-ic svg { width: 14px; height: 14px; }
 .cnh-device-selector { position: relative; display: flex; align-items: center; gap: 10px; min-height: 68px; flex: none; margin-bottom: 12px; container-type: inline-size; }
 .cnh-device-tabs { position: relative; isolation: isolate; display: flex; flex: 1 1 auto; min-width: 0; height: 68px; gap: 3px; padding: 5px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-tint); box-shadow: inset 0 1px 2px rgba(var(--shadow-ink), .08); overflow: hidden; }
 .cnh-device-plate { position: absolute; z-index: -1; inset-block: 5px; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 2px 4px rgba(var(--shadow-ink), .11), 0 6px 10px -7px rgba(var(--shadow-ink), .32); transform-origin: left center; pointer-events: none; }
@@ -635,21 +638,22 @@
 .cnh-device-cards[data-offline="true"] .ob-ai-card { opacity: .35; pointer-events: none; }
 .cnh-device-cards[data-offline="true"]::before { content: '이 컴퓨터가 꺼져 있어요. 켜면 AI를 보고 연결할 수 있어요.'; position: absolute; z-index: 2; left: 8px; right: 8px; top: 50%; padding: 10px; transform: translateY(-50%); border-radius: 8px; background: var(--surface); font-size: 12px; text-align: center; }
 .cnh-ai .ob-ai-unavailable { font-size: 11px; color: var(--muted); }
-.cnh-ai .ob-ai-preparing { cursor: default; }
-.cnh-ai .ob-ai-preparing .ob-oc-ic { opacity: .5; }
+.cnh-ai .ob-ai-preparing { background: var(--bg-tint); cursor: default; }
+.cnh-ai .ob-ai-preparing .ob-oc-ic { filter: grayscale(1); opacity: .55; }
+.cnh-ai .ob-ai-preparing .ob-ai-unavailable { word-break: keep-all; }
 .cnh-ai .ob-ai-note { position: absolute; top: 100%; z-index: 22; background: var(--surface); }
 .cnh-duo > [data-sec="ai"] { z-index: 3; }
 .cnh-duo > [data-sec="files"] > .cnh-fcols { flex: none; grid-template-rows: 166px 52px; }
 .cnh-fcol { height: 150px; overflow: hidden; }
 .cnh-fcol > .cnh-files:not(:empty) { min-height: 0; overflow-y: auto; }
 .cnh-fcol > .cnh-drop { min-height: 150px; height: 150px; padding: 10px; gap: 5px; }
-.cnh-drop-ic { width: 28px; height: 28px; }
+.cnh-drop-ic { width: 34px; height: 34px; border-radius: 10px; }
 .cnh-drop-s { white-space: nowrap; font-size: 11px; }
 .cnh-more { flex: none; font-size: 11px; padding: 5px; gap: 4px; margin-top: 4px; }
 .cnh-more-ic { display: none; }
 .cnh-more .cnh-link { font-size: 11px; }
 .cnh-more .cnh-more-n { padding-inline: 4px; font-size: 11px; }
-.cnh-sync { height: 52px; box-sizing: border-box; padding: 6px 10px; gap: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-tint); }
+.cnh-sync { height: 52px; box-sizing: border-box; padding: 6px 10px; gap: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--ok-bg); }
 .cnh-sync[data-enabled="true"] { border-color: var(--ok-line); background: var(--ok-bg); }
 .cnh-sync-ic { width: 30px; height: 30px; }
 .cnh-sync-m span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 11px; }
