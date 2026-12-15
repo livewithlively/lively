@@ -18,7 +18,7 @@ import { maybeOpenSetupFilm } from './setup-film.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { readCentralLogin } from './central-login.js';   // #6237 — 가져오기의 중앙 컴퓨터 로그인 자리(?login=&back=)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
-import { destroyTab, ensureTab, getTab, onTabEvent } from './browser-tabs.js';
+import { destroyTab, ensureTab, getTab, onTabEvent, tabsOfSession } from './browser-tabs.js';
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
 import { startAutoFolders } from './auto-folders.js';
@@ -115,7 +115,7 @@ import { startPaneSync } from './pane-sync.js';   // #6256 — 곁칸 상태(열
 import { startBrowserHost } from './browser-host.js';
 import { startVaultAutosave } from './vault-autosave.js';   // #5918 사람이 웹 칸에서 직접 로그인하면 앱이 «저장할까요?»   // #4993 AI 와 사람이 같이 쓰는 브라우저 — 게이트웨이 명령을 받는 자리
 import { NO_PROJECT_NAME, isSpentLoginSess, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
-import { setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
+import { onUnheardHandoff, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, placeLivWork, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 
@@ -1444,6 +1444,25 @@ function hubDrive(): HubDrive | null {
       const r = (s.raw || {}) as { working?: unknown; harnessWorking?: unknown; awaiting?: unknown; background?: unknown };
       return !!(r.working || r.harnessWorking || r.awaiting || r.background);
     },
+    //  (#5999 · 2026-12-15) 그 세션이 지금 떠 있나 — 목록의 행이 «멈췄다» 고 할 때만 false. 목록을 못 읽었거나 행이 아직 없으면(방금 열었다) 모름.
+    alive: (sid) => {
+      const s = data.loadedAt ? findSess(sid) : undefined;
+      return s ? !!(s.live && s.alive) : null;
+    },
+    //  (#5999 · 2026-12-15) 살아 있는 내 연결 도우미 — 숨은 목록(data.hidden)의 떠 있는 행. 서버가 «도우미» 표시를 그 사람의 기록으로 달아 내 것만 온다.
+    //   둘 이상이면 사람이 눌러야 할 것(넘김)이 있는 것 → 일하는 것 → 맨 앞 순으로 하나. 넘김은 그 세션의 어느 탭이든 본다.
+    helper: () => {
+      if (!data.loadedAt) return null;
+      const rows = (data.hidden ?? []).filter((s) => s.live && s.alive).map((s) => {
+        const r = (s.raw || {}) as { working?: unknown; harnessWorking?: unknown; awaiting?: unknown; background?: unknown };
+        return { sessionId: s.id, busy: !!(r.working || r.harnessWorking || r.awaiting || r.background), handoff: tabsOfSession(s.id).some((t) => !!t.handoff) };
+      });
+      return rows.find((x) => x.handoff) ?? rows.find((x) => x.busy) ?? rows[0] ?? null;
+    },
+    //  넘김이 뜨거나 걷혔다 · 탭이 생기거나 사라졌다 — 가져오기 화면이 곧 다시 본다.
+    watch: (fn) => onTabEvent((ev) => { if (ev.type === 'handoff' || ev.type === 'tabs') fn(); }),
+    //  사람이 넘김에 답했는데 그 세션에 전하지 못했다(browser-host opHandoff) — 가져오기 화면이 받아 이어 간다.
+    unheard: (take) => onUnheardHandoff(take),
     //  (#5999) «바로 연결» 의 허용 화면 — 세션 없이 탭 하나(열쇠 = key). 열 때마다 새 탭으로 세운다(앞 앱의 화면이 남지 않게).
     //   사람이 로그인하는 탭이다: 열쇠가 세션 id 가 아니라 AI 의 browser_* 툴은 이 탭을 찾지 못한다(로그인 저장 공간은 다른 탭과 같다).
     page: (host, key, url, nav) => {
