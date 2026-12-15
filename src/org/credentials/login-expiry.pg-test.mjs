@@ -1,5 +1,6 @@
 // D1~D4·P1~P4: CI와 같은, 스키마 초기화를 마친 일회용 PostgreSQL에서 실행한다.
 // 홈의 로그인 상태와 시계만 대역이다. 대상 판정·실제 알림 관문·저장·트랜잭션을 함께 본다.
+import "../../../scripts/test-apps-root.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -46,17 +47,18 @@ const sweep = ({ at = NOW, targets = new Map([[a, declared]]), read = async () =
 const unit = async (ref, members, { app = "slack", state = "active", route = "member_ai", provider = "claude" } = {}) => {
   const r = await q(
     `INSERT INTO collect_unit(app, instance, ref, kind, route, state, connector, visibility)
-     VALUES($1,$2,$3,'public_channel',$4,$5,'Slack','all') RETURNING id`, [app, tag, ref, route, state]);
+     VALUES($1,$2,$3,$4,$5,$6,$7,'all') RETURNING id`,
+    [app, tag, ref, app === "notion" ? "page" : "public_channel", route, state, app === "notion" ? "Notion" : "Slack"]);
   for (const [rank, id] of members.entries()) {
     await q(`INSERT INTO collect_unit_member(unit_id, member_id, priority, verified_at, seen_via)
              VALUES($1,$2,$3,now(),ARRAY[$4])`, [r.rows[0].id, id, rank, provider]);
   }
   return r.rows[0].id;
 };
-const health = (id, state, connector = "*") => q(
+const health = (id, state, connector = "*", since = NOW - HOUR) => q(
   `INSERT INTO collect_assignee_state(member_id, connector, state, retry_at, since) VALUES($1,$2,$3,$4,$5)
    ON CONFLICT (tenant_id, member_id, connector) DO UPDATE SET state=EXCLUDED.state, retry_at=EXCLUDED.retry_at`,
-  [id, connector, state, new Date(END + DAY), new Date(NOW - HOUR)]);
+  [id, connector, state, new Date(END + DAY), new Date(since)]);
 const clearHealth = () => q("DELETE FROM collect_assignee_state WHERE member_id=ANY($1)", [ids]);
 const cfg = { schedule: process.env.LIVELY_COLLECT_SCHEDULE };
 delete process.env.LIVELY_COLLECT_SCHEDULE;
@@ -74,8 +76,9 @@ try {
       [id, `${id}@example.test`, id === off ? "inactive" : "active", id === bot ? "agent" : "human"]);
   }
 
+  let mainUnit;
   await t("D1 지원하는 활성 단위의 Claude 현재 담당만", async () => {
-    await unit("C5999001", [a, b]);
+    mainUnit = await unit("C5999001", [a, b]);
     await unit("C5999002", [other], { state: "candidate" });
     await unit("C5999003", [other], { app: "linear" });
     await unit("C5999004", [other], { provider: "chatgpt" });
@@ -96,7 +99,7 @@ try {
     await health(a, "login_broken");
     assert.deepEqual(await fixtureTargets(), new Map([[b, declared]]));
     await health(b, "login_broken");
-    const blocked = new Map([[a, { ...stopped, stoppedSince: NOW - HOUR }]]);
+    const blocked = new Map([[a, { ...stopped, stoppedUnits: { [mainUnit]: NOW - HOUR } }]]);
     assert.deepEqual(await fixtureTargets(), blocked);
     // 같은 장애를 재시도해도 실패 시작 시각은 유지된다.
     await q("UPDATE collect_assignee_state SET updated_at=$2 WHERE member_id=$1", [a, new Date(NOW)]);
@@ -173,7 +176,7 @@ try {
 
   await t("R1 날짜 없는 명시 종료는 같은 수집 중단에서 한 번만 알림", async () => {
     await reset();
-    const work = { ...stopped, stoppedSince: NOW - HOUR };
+    const work = { ...stopped, stoppedUnits: { 1: NOW - HOUR } };
     const unknown = async () => ({ ...activeLogin(null), accessUntil: END, timeLimit: true });
     const known = async () => ({ ...activeLogin(), accessUntil: END, timeLimit: true });
     const run = (at, state, read = unknown) => sweep({ at, targets: new Map([[a, state]]), read });
@@ -183,17 +186,96 @@ try {
     assert.equal((await run(NOW + 18 * HOUR, work, known)).sent, 0, "같은 중단 중 뒤늦게 날짜가 생김");
     assert.deepEqual(await stages(a), [3]);
     assert.equal((await notices(a))[0].href, "#/connect/_ai?login=claude&why=ended");
-    const next = { ...stopped, stoppedSince: NOW + DAY };
+    const next = { ...stopped, stoppedUnits: { 1: NOW + DAY } };
     assert.equal((await run(NOW + 30 * HOUR, next)).sent, 1, "다른 중단은 한 번 더 알림");
     assert.deepEqual(await stages(a), [3, 3]);
   });
 
   await t("R1 날짜를 먼저 본 종료도 같은 중단 중 날짜가 없어지면 알리지 않는다", async () => {
     await reset();
-    const targets = new Map([[a, { ...stopped, stoppedSince: NOW - HOUR }]]);
+    const targets = new Map([[a, { ...stopped, stoppedUnits: { 1: NOW - HOUR } }]]);
     const expired = (endsAt) => ({ ...activeLogin(endsAt), accessUntil: END, timeLimit: true });
     assert.equal((await sweep({ targets, read: async () => expired(END) })).sent, 1);
     assert.equal((await sweep({ at: NOW + 6 * HOUR, targets, read: async () => expired(null) })).sent, 0);
+    assert.deepEqual(await stages(a), [3]);
+  });
+
+  // 단위별 중단 시각을 실제 수집 계획에서 읽는다. 홈의 로그인 관측만 대역이다.
+  const withTwoUnits = async (test) => {
+    await reset();
+    const first = await unit("C5999010", [other]);
+    const second = await unit("a5999000-0000-0000-0000-000000000002", [other], { app: "notion" });
+    const run = async (at, login) => {
+      const work = (await fixtureTargets(at)).get(other);
+      assert.ok(work?.stopped, "실제로 대체자가 없는 로그인 중단 단위가 남아 있어야 한다");
+      return sweep({ at, targets: new Map([[other, work]]), read: async () => login });
+    };
+    try { await test(first, run); }
+    finally {
+      await q("DELETE FROM collect_unit WHERE id=ANY($1)", [[first, second]]);
+      await q("DELETE FROM collect_assignee_state WHERE member_id=$1", [other]);
+    }
+  };
+
+  await t("RR1 처음 멈춘 단위가 빠져도 계속 멈춘 단위가 남으면 같은 명시 종료", () => withTwoUnits(async (first, run) => {
+    await health(other, "login_broken", "slack", NOW - 2 * HOUR);
+    await health(other, "login_broken", "notion", NOW - HOUR);
+    const expired = { ...activeLogin(null), timeLimit: true };
+    assert.equal((await run(NOW, expired)).sent, 1);
+    await q("UPDATE collect_unit SET state='excluded' WHERE id=$1", [first]);
+    assert.equal((await run(NOW + 6 * HOUR, expired)).sent, 0);
+    assert.deepEqual(await stages(other), [3]);
+    await q("DELETE FROM collect_assignee_state WHERE member_id=$1 AND connector='notion'", [other]);
+    await health(other, "login_broken", "notion", NOW + 8 * HOUR);
+    assert.equal((await run(NOW + 12 * HOUR, expired)).sent, 1, "같은 단위라도 복구 뒤 새로 멈췄으면 새 사건");
+    assert.deepEqual(await stages(other), [3, 3]);
+  }));
+
+  await t("RR2 기한 A의 중단 단위가 남아 있어도 새 로그인 B의 종료를 한 번 알림", () => withTwoUnits(async (_first, run) => {
+    await health(other, "login_broken", "slack", NOW - HOUR);
+    const endB = NOW + 2 * DAY;
+    assert.equal((await run(NOW, { ...activeLogin(NOW), timeLimit: true })).sent, 1);
+    assert.equal((await run(NOW + 6 * HOUR, { ...activeLogin(null), timeLimit: true })).sent, 0);
+    assert.equal((await run(NOW + 12 * HOUR, activeLogin(endB))).sent, 1, "나머지 단위는 새 로그인 B로 모으는 중");
+    await health(other, "login_broken", "notion", endB);
+    const expiredB = { ...activeLogin(endB), timeLimit: true };
+    assert.equal((await run(endB, expiredB)).sent, 1);
+    assert.equal((await run(endB + 6 * HOUR, expiredB)).sent, 0);
+    const ended = (await notices(other)).filter((n) => n.dedupe_key.endsWith(":3"));
+    assert.deepEqual(ended.map((n) => n.dedupe_key), [NOW, endB].map((at) =>
+      `ai-login-ends:claude:${new Date(at).toISOString()}:3`));
+  }));
+
+  await t("RR2 유효한 로그인을 관측한 뒤 기한 없는 옛 종료를 새 날짜에 연결하지 않음", async () => {
+    await reset();
+    const targets = new Map([[a, { assigned: true, stopped: true, stoppedUnits: { 1: NOW - HOUR } }]]);
+    const endB = NOW + 20 * DAY;
+    const expired = (endsAt) => ({ ...activeLogin(endsAt), timeLimit: true });
+    assert.equal((await sweep({ targets, read: async () => expired(null) })).sent, 1);
+    assert.equal((await sweep({ at: NOW + 6 * HOUR, targets, read: async () => activeLogin(endB) })).sent, 0);
+    assert.equal((await sweep({ at: endB, targets, read: async () => expired(endB) })).sent, 1);
+    assert.deepEqual(await stages(a), [3, 3]);
+  });
+
+  await t("RR2 옛 장부의 중단 키는 날짜 없는 실제 발송을 확인한 경우에만 새 기한과 연결", async () => {
+    const since = NOW - HOUR;
+    const targets = new Map([[a, { ...stopped, stoppedUnits: { 1: since } }]]);
+    const stopKey = `stopped:${since}`;
+    const seed = (history) => q(
+      `INSERT INTO member_ai_login_notice(member_id, provider, looked_at, sent_stages)
+       VALUES($1,'claude',$2,$3)`, [a, new Date(NOW - 6 * HOUR), history]);
+    const ended = (endsAt) => ({ ...activeLogin(endsAt), timeLimit: true });
+    await reset();
+    await seed({ [stopKey]: 3, [new Date(NOW).toISOString()]: 3 });
+    assert.equal((await sweep({ targets, read: async () => ended(null) })).sent, 0);
+    assert.equal((await sweep({ at: NOW + 6 * HOUR, targets, read: async () => ended(END) })).sent, 1);
+    assert.deepEqual(await stages(a), [3]);
+
+    await reset();
+    await seed({ [stopKey]: 3 });
+    const old = await notifyMember({ appId: "ai-session", memberId: a, title: "시험 알림", dedupe_key: `ai-login-ends:claude:${stopKey}:3` });
+    assert.ok(old.ok && "notification" in old);
+    assert.equal((await sweep({ targets, read: async () => ended(END) })).sent, 0);
     assert.deepEqual(await stages(a), [3]);
   });
 
@@ -263,8 +345,8 @@ process.stdout.write(owner === ${JSON.stringify(`box_${b}`)} ? ${JSON.stringify(
     assert.equal((await at(END - DAY, END)).sent, 1);
     assert.equal((await at(END - DAY + 6 * HOUR, endB)).sent, 1);
     assert.equal((await at(END - DAY + 12 * HOUR, END)).sent, 0);
-    const stopA = { ...stopped, stoppedSince: END };
-    const stopB = { ...stopped, stoppedSince: END + 6 * HOUR };
+    const stopA = { ...stopped, stoppedUnits: { 1: END } };
+    const stopB = { ...stopped, stoppedUnits: { 1: END + 6 * HOUR } };
     assert.equal((await at(END, END, stopA)).sent, 1);
     assert.equal((await at(END + 6 * HOUR, endB, stopB)).sent, 1);
     assert.equal((await at(END + 12 * HOUR, END, stopA)).sent, 0);
@@ -340,6 +422,14 @@ process.stdout.write(owner === ${JSON.stringify(`box_${b}`)} ? ${JSON.stringify(
     assert.equal((await sweep({ at: END - DAY + 12 * HOUR })).sent, 1);
     assert.equal((await sweep({ at: END - DAY + 18 * HOUR })).sent, 0);
     assert.deepEqual(await stages(a), [1, 2]);
+
+    await reset();
+    const targets = new Map([[a, { ...stopped, stoppedUnits: { 1: NOW - HOUR } }]]);
+    const read = async () => ({ ...activeLogin(null), timeLimit: true });
+    assert.equal((await sweep({ targets, read, send: failAfterInsert })).failed, 1);
+    assert.equal(inserted, 2, "날짜 없는 종료도 실제 삽입 뒤 롤백했다");
+    assert.deepEqual(await stages(a), []);
+    assert.equal((await sweep({ at: NOW + 6 * HOUR, targets, read })).sent, 1, "롤백한 종료 사건은 다시 발송한다");
   });
 
   await t("P3 커밋 직후 응답을 잃어도 다음 점검에서 중복 저장하지 않음", async () => {

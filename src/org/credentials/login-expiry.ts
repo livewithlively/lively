@@ -13,10 +13,17 @@ const NOTICE_KEY_PREFIX = "ai-login-ends:claude:";
 const DATED_STAGE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z):([123])$/;
 export type ExpiryStage = 1 | 2 | 3;
 
+interface StopEpisode {
+  units: Record<string, number>;
+  /** 발송한 종료 알림에 아직 기한을 연결하지 않았다. */
+  pendingDate: boolean;
+}
+const RECOVERED: StopEpisode = { units: {}, pendingDate: false };
+
 export function stageOf(login: ClaudeLoginExpiry | null, work: ClaudeCollectDependence, now: number): ExpiryStage | null {
   if (!login) return null;
   if (login.timeLimit) {
-    return work.stopped && (login.endsAt !== null || work.stoppedSince !== undefined) ? 3 : null;
+    return work.stopped && (login.endsAt !== null || Object.keys(work.stoppedUnits ?? {}).length > 0) ? 3 : null;
   }
   if (login.endsAt === null) return null;
   const left = login.endsAt - now;
@@ -77,9 +84,13 @@ async function claimLook(memberId: string, at: Date): Promise<boolean> {
 }
 
 /** 새 단계는 알림 삽입과 같은 트랜잭션에서 기록한다. 새 조회가 시작됐으면 이전 결과는 버린다. */
-async function recordStage(db: Db, memberId: string, appId: string, at: Date, keys: string[], stage: ExpiryStage): Promise<boolean> {
-  const { rows: [row] } = await db.query<{ ends_at: Date | null; stage: number; sent_stages: Record<string, number> }>(
-    `SELECT ends_at, stage, sent_stages FROM member_ai_login_notice
+async function recordStage(db: Db, memberId: string, appId: string, at: Date, notice: {
+  stage: ExpiryStage; expiryKey: string | null; stoppedUnits?: Record<string, number>;
+}): Promise<boolean> {
+  const { rows: [row] } = await db.query<{
+    ends_at: Date | null; stage: number; sent_stages: Record<string, number>; stop_episode: StopEpisode | null;
+  }>(
+    `SELECT ends_at, stage, sent_stages, stop_episode FROM member_ai_login_notice
       WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND member_id=$1 AND provider='claude' AND looked_at=$2
       FOR UPDATE`, [memberId, at]);
   if (!row) return false;
@@ -98,16 +109,44 @@ async function recordStage(db: Db, memberId: string, appId: string, at: Date, ke
     const legacyKey = row.ends_at.toISOString();
     history[legacyKey] = Math.max(history[legacyKey] ?? 0, row.stage);
   }
-  const previous = Math.max(0, ...keys.map((key) => history[key] ?? 0));
-  const highest = Math.max(stage, previous);
-  if (migrate || keys.some((key) => history[key] !== highest)) {
-    // 종료 기한을 나중에 읽을 수 있게 돼도 같은 중단이면 두 키에 같은 단계를 남긴다.
-    for (const key of keys) history[key] = highest;
-    await db.query(
-      `UPDATE member_ai_login_notice SET sent_stages=$2
-        WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND member_id=$1 AND provider='claude'`, [memberId, history]);
+  const { stage, expiryKey } = notice;
+  const advance = expiryKey !== null && (history[expiryKey] ?? 0) < stage;
+  let alreadySent = expiryKey !== null && !advance;
+  let episode: StopEpisode | null = null;
+  if (stage === 3) {
+    const units = notice.stoppedUnits ?? {};
+    const prior = row.stop_episode;
+    const continuing = prior !== null && Object.entries(units).some(([id, since]) => prior.units[id] === since);
+    const legacyKeys = prior === null
+      ? [...new Set(Object.values(units).map((since) => `stopped:${since}`).filter((key) => history[key] === 3))]
+      : [];
+    let pendingDate = continuing && prior.pendingDate;
+    if (legacyKeys.length && !Object.entries(history).some(([key, value]) => value === 3 && !key.startsWith("stopped:"))) {
+      // 옛 중단 키는 날짜가 있는 알림에도 붙었다. 날짜 없는 실제 발송만 복원할 수 있다.
+      const sent = await db.query(
+        `SELECT 1 FROM org_app_notification WHERE tenant_id=${TENANT_DEFAULT_EXPR}
+          AND member_id=$1 AND app_id=$2 AND dedupe_key=ANY($3::text[]) LIMIT 1`,
+        [memberId, appId, legacyKeys.map((key) => `${NOTICE_KEY_PREFIX}${key}:3`)]);
+      pendingDate = sent.rowCount === 1;
+    }
+    if (expiryKey === null) {
+      alreadySent = continuing || legacyKeys.length > 0;
+      episode = { units, pendingDate: !alreadySent || pendingDate };
+    } else {
+      // 같은 사건의 날짜 없는 발송만 이 기한에 연결한다. 이미 아는 두 기한은 독립이다.
+      alreadySent ||= pendingDate;
+      episode = { units, pendingDate: false };
+    }
   }
-  return previous < stage;
+  if (advance) history[expiryKey] = stage;
+  if (migrate || advance || episode) {
+    await db.query(
+      `UPDATE member_ai_login_notice SET sent_stages=$2, stop_episode=COALESCE($3::jsonb, stop_episode)
+        WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND member_id=$1 AND provider='claude'
+          AND (sent_stages IS DISTINCT FROM $2 OR stop_episode IS DISTINCT FROM COALESCE($3::jsonb, stop_episode))`,
+      [memberId, history, episode]);
+  }
+  return !alreadySent;
 }
 
 export async function sweepLoginExpiry(inject: Partial<LoginExpiryDeps> = {}) {
@@ -128,15 +167,21 @@ export async function sweepLoginExpiry(inject: Partial<LoginExpiryDeps> = {}) {
       out.looked++;
       const login = await d.read(id);
       const now = d.now();
+      if (login && !login.timeLimit && login.renewable && login.endsAt !== null && login.endsAt > now) {
+        // 새로 유효한 로그인을 관측하면 옛 중단과 이후 중단을 이어 붙이지 않는다.
+        await itemsPool.query(
+          `UPDATE member_ai_login_notice SET stop_episode=$3
+            WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND member_id=$1 AND provider='claude' AND looked_at=$2
+              AND stop_episode IS DISTINCT FROM $3`, [id, at, RECOVERED]);
+      }
       const stage = stageOf(login, work, now);
       if (!login || !stage) return;
       const expiryKey = login.endsAt === null ? null : new Date(login.endsAt).toISOString();
-      const stopKey = stage === 3 && work.stoppedSince !== undefined ? `stopped:${work.stoppedSince}` : null;
-      const keys = [expiryKey, stopKey].filter((key) => key !== null);
       const notice = loginExpiryNotice(stage, login, now, tz);
-      const dedupe_key = `${NOTICE_KEY_PREFIX}${keys[0]}:${stage}`;
+      const dedupe_key = `${NOTICE_KEY_PREFIX}${expiryKey ?? `episode:${at.getTime()}`}:${stage}`;
       const r = await d.send({ appId: HEADLESS_NOTICE_APP, memberId: id, ...notice, dedupe_key }, (insert) => withTx(async (client) =>
-        (await recordStage(client, id, HEADLESS_NOTICE_APP, at, keys, stage)) ? insert(client) : null));
+        (await recordStage(client, id, HEADLESS_NOTICE_APP, at, { stage, expiryKey, stoppedUnits: work.stoppedUnits }))
+          ? insert(client) : null));
       if (!r.ok) out.failed++;
       else if ("notification" in r) out.sent++;
     } catch {
