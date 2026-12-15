@@ -22,6 +22,8 @@ import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
 
 /** /api/ui/me/ai-accounts 의 한 줄 — 이 장면이 읽는 칸만. */
 export interface AiAccountRow extends AiLoginAccount {
+  disabled?: boolean;
+  statusText?: string;
   loggedIn: boolean | null;
   /** 무엇으로 쟀나 — probe 면 목록이 로그인을 재지 않았다(모름으로 온다). */
   how?: string;
@@ -50,6 +52,12 @@ export function aiRowWhere(a: { loggedIn: boolean | null; pc?: { loggedIn: boole
 }
 
 export interface AiListHooks {
+  /** Device-scoped lists supply their own rows and login panel. */
+  loadRows?(): Promise<AiAccountRow[]>;
+  createPanel?(a: AiAccountRow, reload: () => Promise<void>): AiLoginPanel;
+  onPanel?(key: string): void;
+  fixedCards?: boolean;
+  probe?: boolean;
   /** 목록을 (다시) 그렸다 — 다 된(로그인한) AI 가 하나라도 있나(aiStepReady). */
   onRows(ready: boolean): void;
   /** 이 서버에서 띄울 AI 가 하나도 없다. */
@@ -90,6 +98,7 @@ export function visibleAiRows(accounts: readonly AiAccountRow[]): AiAccountRow[]
 }
 
 export interface AiList {
+  close?(): void;
   reload(): Promise<void>;
   /** (#6237) 그 AI 의 **중앙 컴퓨터** 로그인 칸을 편다(내 컴퓨터가 이미 연결돼 있어도). 펴지 못했으면(없는 AI · 이미 중앙 로그인) 거짓. */
   openCentral(key: string): boolean;
@@ -112,7 +121,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
 
   const actHtml = (a: AiAccountRow): string => aiRowOn(a)
     ? '<span class="ob-ai-ok">✓ 연결됨</span>'
-    : '<button type="button" class="ob-btn ob-btn-pri ob-btn-inline ob-ai-go">연결</button>';
+    : a.disabled ? '<span class="ob-ai-unavailable">연결할 수 없어요</span>' : '<button type="button" class="ob-btn ob-btn-pri ob-btn-inline ob-ai-go">연결</button>';
   /** (#6237) 내 컴퓨터에만 연결된 줄인가(중앙 로그인 칸이 펼쳐져 있지 않을 때) — «연결됨» 아래에 [중앙 컴퓨터에도 연결](원할 때 · 상민 «원하면»). */
   const wantsCentral = (it: Item): boolean => it.a.pc?.loggedIn === true && it.a.loggedIn !== true && !it.panel;
   const paintCentralLink = (it: Item): void => {
@@ -151,13 +160,14 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
       if (it.panel && !on) { if (!busy) { busy = document.createElement('span'); busy.className = 'ob-ai-busy'; busy.textContent = BUSY; it.act.append(busy); } }
       else busy?.remove();
     }
+    hooks.onPanel?.(key);
   };
   const wireCard = (it: Item): void => {
     //  칸 어디를 눌러도 반응한다(원준 2026-12-11 «AI 는 눌러도 아무 일도 없음»):
     //   안내가 있으면 그 안내로(탭) · 아직 연결 전이면 [연결] 과 같다 · 연결됐으면 그 AI 의 계정 화면(onOpen).
     it.card.addEventListener('click', (e) => {
       if ((e.target as HTMLElement | null)?.closest?.('button, a')) return;
-      if (it.panel) { if (shown !== it.a.key) showPanel(it.a.key); return; }
+      if (it.panel) { showPanel(it.a.key); return; }
       if (aiRowOn(it.a)) { hooks.onOpen?.(it.a.key); return; }
       it.act.querySelector<HTMLButtonElement>('.ob-ai-go:not(:disabled)')?.click();
     });
@@ -166,11 +176,12 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   /** 그 줄의 로그인 칸을 연다. */
   const openLogin = (it: Item): void => {
     const go = it.act.querySelector<HTMLButtonElement>('.ob-ai-go');
-    if (it.panel || !go) return;
+    if (it.panel || !go || it.a.disabled) return;
     if (!confirmSharedLogin(it.a)) return;
     asked.add(it.a.key);
     //  headless(#6015) — 앱의 브라우저 로그인으로 갈 때는 자료 정리용도 이 자리에서 이어 받는다(다음 단계의 AI 세션은 그 승인을 기기 코드로만 받을 수 있다).
-    it.panel = aiLoginPanel(it.a, () => { asked.add(it.a.key); return reload(); }, { guide: true, headless: true });
+    const refresh = (): Promise<void> => { asked.add(it.a.key); return reload(); };
+    it.panel = hooks.createPanel ? hooks.createPanel(it.a, refresh) : aiLoginPanel(it.a, refresh, { guide: true, headless: true });
     it.wrap.append(it.panel.panel);   // 칸은 이 줄에 한 번 붙이고 다시 옮기지 않는다(액자가 새로 뜨지 않게)
     go.hidden = true;
     it.panel.run(true);
@@ -225,6 +236,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   //  아래 작은 줄 — 실제로 깔리는 도구(Claude → Claude Code · ChatGPT → Codex. 이름과 같으면 두 번 쓰지 않는다 — Gemini 밑에 Gemini) ·
   //   공용 계정 · (#6237) 연결된 자리(내 컴퓨터 · 중앙 컴퓨터). 줄을 고칠 때마다 다시 쓴다(update).
   const subOf = (a: AiAccountRow): string => {
+    if (a.statusText) return a.statusText;
     const brand = AI_BRAND[a.key] || a.label;
     return [a.label !== brand ? a.label : '', a.scope === 'shared' ? '이 서버 공용 계정' : '', aiRowWhere(a)].filter(Boolean).join(' · ');
   };
@@ -281,7 +293,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
       //  보던 안내가 끝났으면 아직 도는 다른 AI 의 안내를 편다.
       if (shown === it.a.key) { const next = [...items.values()].find((x) => x.panel); showPanel(next ? next.a.key : ''); }
     }
-    if (on !== was || !it.act.firstElementChild) { it.act.innerHTML = actHtml(a); wireGo(it); }
+    if (on !== was || !it.act.firstElementChild || !!it.act.querySelector('.ob-ai-unavailable') !== !!a.disabled) { it.act.innerHTML = actHtml(a); wireGo(it); }
     paintSub(it);
     if (on && !was) connected(it);
   };
@@ -294,7 +306,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
    */
   const openCentral = (key: string): boolean => {
     const it = items.get(key);
-    if (!it || it.a.loggedIn === true) return false;
+    if (!it || it.a.disabled || it.a.loggedIn === true) return false;
     if (it.panel) { showPanel(key); return true; }
     if (it.a.pending) { seatThenOpen(key, true); return true; }
     if (!confirmSharedLogin(it.a)) return false;
@@ -342,7 +354,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   let again = false;
   const once = async (): Promise<void> => {
     let acc: AiAccountRow[];
-    try { acc = (((await api('/api/ui/me/ai-accounts')) as { accounts?: AiAccountRow[] } | null)?.accounts) || []; }
+    try { acc = hooks.loadRows ? await hooks.loadRows() : (((await api('/api/ui/me/ai-accounts')) as { accounts?: AiAccountRow[] } | null)?.accounts) || []; }
     catch (e) {
       if (!hooks.alive()) return;
       const why = esc((e as Error)?.message || '');
@@ -361,10 +373,10 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     }
     if (!hooks.alive()) return;
     note.hidden = true;
-    const rows = visibleAiRows(acc).map((a) => (a.loggedIn === null && probed.has(a.key) ? { ...a, loggedIn: probed.get(a.key)! } : a));
+    const rows = (hooks.fixedCards ? acc : visibleAiRows(acc)).map((a) => (a.loggedIn === null && probed.has(a.key) ? { ...a, loggedIn: probed.get(a.key)! } : a));
     paint(rows);   // 먼저 그린다 — 프로브(수 초)를 기다리느라 다른 줄의 «연결됨» 이 늦지 않게
     for (const a of rows) {
-      if (a.how !== 'probe' || !asked.has(a.key) || a.loggedIn === true) continue;
+      if ((hooks.loadRows && !hooks.probe) || a.how !== 'probe' || !asked.has(a.key) || a.loggedIn === true) continue;
       try {
         const r = await api('/api/ui/me/ai-accounts/check', { method: 'POST', body: JSON.stringify({ harness: a.key }) }) as { loggedIn?: unknown } | null;
         if (r && typeof r.loggedIn === 'boolean') probed.set(a.key, r.loggedIn);
@@ -414,6 +426,6 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     }
     void reload();
   };
-  void prepare();
-  return { reload, openCentral, row: (key: string) => items.get(key)?.a ?? null };
+  if (hooks.loadRows) void reload(); else void prepare();
+  return { reload, openCentral, close: () => showPanel(''), row: (key: string) => items.get(key)?.a ?? null };
 }
