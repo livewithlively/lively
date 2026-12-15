@@ -46,7 +46,7 @@ import {
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
 import { asklessFor, createAutoTool, firstRunRows } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
-import { AI_SURFACE_HEADER, surfaceMarkTarget, learnedHostOf, BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
+import { AI_SURFACE_HEADER, surfaceMarkTarget, learnedHostOf, BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfaceTabRequest, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
 import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elementCheckSource, keychainSwitchFor } from "./vault-device.mjs";   // #5918 암호 관리 — 이 컴퓨터의 열쇠
@@ -1705,6 +1705,29 @@ const dialogBroker = createDialogBroker({
   },
 });
 
+// 웹 칸 새 탭(#6305 · browser-surface surfaceWindowOpenTarget "tab") — 게스트가 새 탭으로 여는 링크를 그 게스트를 품은 웹 UI 화면으로
+//  넘긴다. 화면이 «받는다» 고 알린 적이 없으면(구 웹 UI · 아직 안 뜬 화면) 종전대로 시스템 브라우저다. 화면이 다시 실리면(새로고침 ·
+//  새 판) 그 화면이 다시 알릴 때까지 받지 않은 것으로 친다(대화상자와 같은 규칙). 팝업 창(getType "window")은 품은 화면이 없어 종전대로 밖으로.
+const tabHosts = new WeakSet();
+const tabHostsWatched = new WeakSet();
+function surfaceTabHost(wc) {
+  let host = null;
+  try { host = wc.getType() === "webview" ? wc.hostWebContents : null; } catch { host = null; }
+  return host && !host.isDestroyed() && tabHosts.has(host) ? host : null;
+}
+/** 새 탭 요청을 화면에 보낸다 — 보냈으면 true(화면이 그 사이 닫혔으면 false: 부르는 쪽이 종전대로 밖으로 연다). */
+function sendSurfaceTab(host, payload) {
+  if (!host || host.isDestroyed()) return false;
+  try { host.send(IPC_WEB.BROWSER_NEW_TAB, payload); return true; } catch { return false; }
+}
+/** 우클릭 메뉴의 링크 열기 항목(#6305) — 웹 칸(게스트 · 그 팝업 창)의 http(s) 링크만. 새 탭은 받는 화면이 있는 게스트만. 아니면 null. */
+function surfaceLinkOpen(wc, params) {
+  let surface = false;
+  try { surface = isSurfaceContents(wc); } catch { surface = false; }
+  if (!surface || surfaceNavTarget(params?.linkURL) !== "allow") return null;
+  return { tab: !!surfaceTabHost(wc), external: true };
+}
+
 // 웹이 새 창을 열려 할 때(`window.open`·`target=_blank`)와 최상위 이동 — **두 규칙이 산다**:
 //  · 웹 UI(우리 페이지·자식 창): web-shell.openTargetFor — 같은 출처는 앱 안의 새 창으로(토큰이 같은 localStorage 라
 //    그대로 로그인 상태), 바깥은 시스템 브라우저로, 그 외(javascript: 등)는 열지 않는다. 자식 창에도 같은 preload·격리를 준다.
@@ -1714,11 +1737,18 @@ app.on("web-contents-created", (_e, wc) => {
   // ── 우클릭 메뉴(#1870) — 모든 webContents 공통(웹 UI·자식 창·서피스 게스트). 앱은 브라우저와 달리
   //  기본 우클릭 메뉴가 없어 링크 주소를 복사할 길이 없었다. 항목 판정은 context-menu.mjs(순수 모델)가 한다.
   wc.on("context-menu", (_ev, params) => {
-    const model = contextMenuModel(params);
+    //  웹 칸(남의 사이트)의 링크만 «새 탭에서 열기» · «기본 브라우저에서 열기»(#6305) — 우리 화면 · 자식 창은 종전대로 주소 복사만.
+    const linkOpen = surfaceLinkOpen(wc, params);
+    const model = contextMenuModel(params, linkOpen);
     if (!model.length) return;
+    const open = linkOpen ? {
+      //  메뉴를 그린 뒤 누르기 전에 화면이 다시 실렸으면(받는 화면 없음) 아무 일도 없이 끝나지 않게 — 종전대로 시스템 브라우저로.
+      tab: (url) => { if (surfaceNavTarget(url) === "allow" && !sendSurfaceTab(surfaceTabHost(wc), surfaceTabRequest({ guest: wc.id, url, disposition: "foreground-tab" }))) shell.openExternal(url); },
+      external: (url) => { if (surfaceNavTarget(url) === "allow") shell.openExternal(url); },
+    } : undefined;
     Menu.buildFromTemplate(model.map((m) => (m.type === "separator"
       ? { type: "separator" }
-      : { label: m.label, click: () => runContextMenuAction(m.id, params, wc, clipboard) }))).popup();
+      : { label: m.label, click: () => runContextMenuAction(m.id, params, wc, clipboard, open) }))).popup();
   });
 
   // ── 브라우저 서피스 안(=`<webview>` 게스트와 그 팝업 창)은 규칙이 정반대다 ───────────────────────────
@@ -1741,8 +1771,11 @@ app.on("web-contents-created", (_e, wc) => {
     }
     wc.setWindowOpenHandler(({ url, disposition, features }) => {
       // 스크립트가 창 기능을 주고 연 팝업은 앱 안의 작은 창으로 — opener 가 살아 팝업 로그인(구글·애플·MS)이 결과를 돌려받는다.
-      //  그 밖(target=_blank 링크 · Shift+클릭 · 기능 없는 window.open)은 시스템 브라우저로. 판정 표는 surfaceWindowOpenTarget.
-      const t = surfaceWindowOpenTarget({ url, disposition, features, openPopups: surfacePopups.size });
+      //  탭 성격(target=_blank 링크 · 기능 없는 window.open · ⌘/Shift/가운데 클릭)은 그 세션 곁칸의 새 웹 탭으로(#6305) —
+      //  같은 저장소라 웹 칸에서 시작한 로그인이 이어진다. 화면이 새 탭을 받는다고 안 알렸으면(구 웹 UI · 팝업 창) 종전대로
+      //  시스템 브라우저로. 판정 표는 surfaceWindowOpenTarget.
+      const tabHost = surfaceTabHost(wc);
+      const t = surfaceWindowOpenTarget({ url, disposition, features, openPopups: surfacePopups.size, tabs: !!tabHost });
       if (t === "deny") return { action: "deny" };
       // 크롬의 팝업 차단기 대신 — 사람이 그 앱 창을 쓰고 있을 때만, 그 탭 가족에서 10초에 3번·1분에 12번까지(surfaceOpenGate).
       if (!surfaceLedger.check(wc, { hostFocused: surfaceHostFocused(wc), now: Date.now() })) return { action: "deny" };
@@ -1754,6 +1787,8 @@ app.on("web-contents-created", (_e, wc) => {
           createWindow: (options) => createSurfacePopup(wc, url, options),
         };
       }
+      //  새 웹 탭은 화면이 세운다 — 여기선 어느 탭에서 왔는지(게스트 id)와 주소만 건넨다. 보내지 못하면(그 사이 화면이 닫혔다) 종전대로 밖으로.
+      if (t === "tab" && sendSurfaceTab(tabHost, surfaceTabRequest({ guest: wc.id, url, disposition }))) return { action: "deny" };
       shell.openExternal(url);
       return { action: "deny" };
     });
@@ -3596,6 +3631,17 @@ ipcMain.handle(IPC_WEB.BROWSER_DIALOG_READY, (e) => {
 ipcMain.handle(IPC_WEB.BROWSER_DIALOG_ANSWER, (e, arg) => {
   if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
   return dialogBroker.answer(e.sender, arg);
+});
+// 웹 칸 새 탭(#6305) — 게이트웨이 화면만 «받는다» 를 알린다. 다시 실린 화면은 다시 알릴 때까지 받지 않는다(대화상자 READY 와 같은 규칙).
+ipcMain.handle(IPC_WEB.BROWSER_TABS_READY, (e) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  const host = e.sender;
+  tabHosts.add(host);
+  if (!tabHostsWatched.has(host)) {
+    tabHostsWatched.add(host);
+    host.on("did-navigate", () => { tabHosts.delete(host); });
+  }
+  return { ok: true };
 });
 // #6238 [계정으로 로그인] — 토큰으로 열린 창을 사람 로그인으로(upgradeLogin). 페이지가 주는 값은 없다 — 어디서 받을지는 메인이 정한다.
 ipcMain.handle(IPC_WEB.LOGIN_STATE, (e) => (fromGateway(e) ? loginModeView() : { mode: "none", upgrade: null }));

@@ -19,6 +19,20 @@ export interface PcNode {
 /** 줄의 pc 칸 — loggedIn: 참(어느 내 컴퓨터에서든 로그인됨) · 거짓(켜 둔 내 컴퓨터 모두 로그인 전) · null(모름). node: 그 컴퓨터 이름. */
 export interface PcLogin { loggedIn: boolean | null; node: string }
 
+/** Import exposes only this member's computers and measured facts, never node credentials. */
+export function pcDevicesOf(member: string,
+  nodes: readonly { id: string; name: string; owner_member: string; enabled: boolean; agent_harnesses: string[] | null }[],
+  live: readonly { id: string; online: boolean; logins?: Record<string, boolean> | null }[],
+): Array<{ id: string; name: string; online: boolean; harnesses: string[] | null; logins: Record<string, boolean> | null }> {
+  if (!member) return [];
+  const byId = new Map(live.map((n) => [n.id, n]));
+  return nodes.filter((n) => n.owner_member === member).map((n) => {
+    const online = n.enabled && byId.get(n.id)?.online === true;
+    return { id: n.id, name: n.name, online, harnesses: n.agent_harnesses,
+      logins: online ? byId.get(n.id)?.logins ?? null : null };
+  });
+}
+
 /**
  * 켜 둔 내 컴퓨터 가운데 그 AI 를 띄울 수 있는 것들로 판정한다. 그런 컴퓨터가 없으면 null(칸을 싣지 않는다).
  *  · 하나라도 로그인돼 있으면 참(그 컴퓨터 이름).

@@ -86,6 +86,12 @@ export const IPC_WEB = {
   BROWSER_DIALOG_READY: "lively-web:browser-dialog-ready",
   BROWSER_DIALOG: "lively-web:browser-dialog",
   BROWSER_DIALOG_ANSWER: "lively-web:browser-dialog-answer",
+  // 웹 칸 새 탭(#6305) — 웹 칸 페이지가 새 탭으로 여는 링크(target=_blank · 기능 없는 window.open · ⌘/Shift/가운데 클릭)를 시스템 브라우저 대신
+  //  그 세션 곁칸의 새 웹 탭으로(browser-surface surfaceWindowOpenTarget "tab"). 주소는 http(s)만 오고, 어느 탭에서 왔는지는 메인이 정한다.
+  //   BROWSER_TABS_READY  웹 UI 가 «이 화면이 새 탭을 받는다» 고 알린다(인자 없음). 안 알린 화면의 게스트는 종전대로 시스템 브라우저.
+  //   BROWSER_NEW_TAB     메인 → 웹 — { guest, url, background } (guest = 연 탭의 webContents id · background = ⌘/가운데 클릭)
+  BROWSER_TABS_READY: "lively-web:browser-tabs-ready",
+  BROWSER_NEW_TAB: "lively-web:browser-new-tab",
   // 암호 관리(#5918) — 이 컴퓨터의 열쇠(desktop/main/vault-device.mjs). 게이트웨이 화면만 부른다.
   //   VAULT_IDENTITY  { key_id, enc_pub, sign_pub, label } — 공개 열쇠만(등록할 때 화면이 서버에 올린다)
   //   VAULT_SIGN      { kind: "request", method, path, ts, body_sha } | { kind: "register", member, ts } → { sig } — 정해진 두 꼴에만 서명한다

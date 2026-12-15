@@ -492,14 +492,14 @@ const nodeQ = (joiner) => (NODE_ID ? joiner + 'node=' + encodeURIComponent(NODE_
 //  ⚠ 기본값은 **종전 동작(클로드 기준)** 이다: 메타가 아직 안 왔거나 서버가 모르는 하네스면 지금까지 하던 대로 움직인다(무회귀).
 //  ⚠ 기본값에 기대 **키를 먼저 보내지 않는다** — 하네스에 따라 답이 반대인 자리(선택지 Enter)는 whenTermUi 로 기다린다.
 interface TermUiProfile {
-  label: string; appMouse: boolean; choiceNeedsEnter: boolean; pastePlaceholder: boolean; startDialog: RegExp;
+  harness: string; label: string; appMouse: boolean; choiceNeedsEnter: boolean; pastePlaceholder: boolean; startDialog: RegExp;
   //  #5332 — 뜻은 src/terminal/harness-io/term-ui.ts 머리말. 구 서버가 안 주면 종전 동작(아래 기본값)이다.
   copyBridge: boolean; copySelectionKey?: 'ctrl-insert'; pasteBurst: boolean; permModes: boolean;
 }
 const TERM_UI_FALLBACK: TermUiProfile = {
   //  ⚠ 이름표의 기본값은 **'AI'** 다 — 서버가 이름을 안 주면(구서버·셸 세션) «클로드» 라고 단언하지 않는다.
   //   나머지 기본값은 종전 동작(클로드 화면)이다(무회귀).
-  label: 'AI', appMouse: true, choiceNeedsEnter: false, pastePlaceholder: true,
+  harness: '', label: 'AI', appMouse: true, choiceNeedsEnter: false, pastePlaceholder: true,
   startDialog: /trust (this|the) folder|Do you trust|Enter to confirm|❯\s*1\.\s|\bNo, exit\b|Bypass Permissions mode|accept the risk/i,
   copyBridge: true, pasteBurst: false, permModes: true,
 };
@@ -512,6 +512,7 @@ function applyTermUi(meta) {
     const t = meta && meta.termUi;
     if (t) {
       TERM_UI = {
+        harness: String(meta.harness || ''),
         label: String(meta.harnessLabel || TERM_UI_FALLBACK.label),
         appMouse: !!t.appMouse, choiceNeedsEnter: !!t.choiceNeedsEnter, pastePlaceholder: !!t.pastePlaceholder,
         //  필드가 없으면(구 서버) 종전 동작 — 다리·모드 단추는 있던 대로, 맨 글 붙여넣기도 그대로.
@@ -3465,9 +3466,36 @@ export function wheelStep(e: { deltaY: number; deltaMode: number; timeStamp?: nu
 //  스크롤됐다 — 그래서 마우스 기준으로 맞춘 값(3)이 트랙패드에선 과속했다. 같은 값이 두 단위를 뜻한 셈.
 //  · 마우스 휠 = 종전 공식 그대로(회귀 방지): 픽셀 근사 × scrollSpeed.
 //  · 트랙패드 = 손가락 이동 픽셀을 실측 셀높이로 나눠 줄로 환산하고 소수 잔차는 다음 이벤트로 이월 × padGain(1이면 1:1).
-//  분기는 종전과 같다: normal buffer=로컬 스크롤백 / alt+앱 마우스모드=SGR 휠 전달 / alt 만=xterm 기본.
+//  normal buffer=로컬 스크롤백 / alt+마우스 추적=SGR / 추적이 꺼진 코덱스=페이지 이동 / 그 밖의 alt=xterm 기본.
 //  줄·틱 셈은 위 wheelStep 한 자리다(대화창이 같은 셈을 옮겨 적는다).
-function setupWheel() {
+function codexWheelInput(): 'mouse' | 'page' | null {
+  const st = lastKnownState;
+  if (!st?.alt) return null;
+  // 같은 세션에서 셸이나 페이저를 열 수 있으므로 pane의 포그라운드 명령으로 확인한다.
+  // 중앙 tmux는 코덱스에 붙었을 때도 멤버 실행기 이름(box-spawn)을 보고한다.
+  const codexPane = /(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd)
+    || (st.mux === 'tmux' && st.cmd === 'box-spawn' && TERM_UI.harness === 'codex');
+  if (codexPane) return paneMouseKnown(st) && !st.mouseOn ? 'page' : 'mouse';
+  // psmux는 코덱스 시작 중 하위 프로세스인 git을 보고할 수 있다.
+  // 이때도 코덱스 세션의 전체 화면이 마우스를 추적 중이면 휠을 보낸다.
+  if (st.mux === 'psmux' && st.mouseOn && TERM_UI.harness === 'codex'
+    && /(?:^|[\\/])git(?:-remote-https?)?(?:\.exe)?$/i.test(st.cmd)) return 'mouse';
+  return null;
+}
+
+let lastCodexPageScroll = { at: -Infinity, direction: 0 };
+function sendCodexPageScroll(lines: number) {
+  if (!lines) return;
+  const direction = Math.sign(lines);
+  const now = performance.now();
+  // 시작할 때 마우스 추적을 끈 코덱스는 SGR 보고를 무시할 수 있다.
+  // 기본 페이지 이동 키를 쓰되 휠·스와이프 한 번에 여러 페이지를 건너뛰지 않게 한다.
+  if (direction === lastCodexPageScroll.direction && now - lastCodexPageScroll.at < 150) return;
+  lastCodexPageScroll = { at: now, direction };
+  sendInput(direction < 0 ? '\x1b[5~' : '\x1b[6~');
+}
+
+export function setupWheel() {
   if (!term.attachCustomWheelEventHandler) return; // 구버전 xterm — 네이티브 휠(스크롤백 미사용 시 무동작)
   const NOTCH_MIN_PX = 100; // wheelDeltaY 를 안 주는 브라우저용 폴백 임계 — 이보다 큰 픽셀 점프는 노치로 본다
   const cellFromEvent = (e) => {
@@ -3500,14 +3528,19 @@ function setupWheel() {
     if (alt && mouseOn && notch && scrollSpeed <= 1) return true; // 1칸=1줄이면 xterm 의 검증된 전달 그대로(회귀 없음)
     // 이 이벤트가 몇 줄인지 산출 — 마우스는 종전 공식, 트랙패드는 실측 셀높이로 픽셀→줄 환산(wheelStep).
     const { lines: n, reps } = wheelStep(e, notch, scrollSpeed, padGain, cellHeightPx(), term.rows, acc);
-    if (alt && mouseOn) {
+    const codexInput = alt ? codexWheelInput() : null;
+    if (alt && (mouseOn || codexInput === 'mouse')) {
       // 앱(Claude Code 등)에 SGR 휠을 직접 보낸다(틱 수는 wheelStep 머리말).
-      if (!reps) return false;                       // 아직 한 줄이 안 찼다(미세 스와이프) — 잔차만 쌓고 대기
+      if (!n || !reps) return false;                 // 세로 이동이 없거나 한 줄이 채 안 찼다
       const c = cellFromEvent(e);
       const btn = n < 0 ? 64 : 65;                   // 64=휠↑ 65=휠↓ (SGR 1006)
       let seq = '';
       for (let i = 0; i < reps; i++) seq += '\x1b[<' + btn + ';' + c.col + ';' + c.row + 'M';
       sendInput(seq);
+      return false;
+    }
+    if (codexInput === 'page') {
+      sendCodexPageScroll(n);
       return false;
     }
     if (alt) return true;                            // 마우스모드 아닌 alt 앱(옛 pager 등) → xterm 기본
@@ -3519,10 +3552,11 @@ function setupWheel() {
 // 터치 스크롤(모바일, #585) — xterm.js 는 터치 스와이프를 자체 처리하지 않아 모바일에서 스크롤 무동작.
 //  스와이프 이동량을 줄 수로 환산해 휠 핸들러(setupWheel)와 같은 분기를 태운다:
 //   - normal buffer(셸 등): 로컬 스크롤백 직접 스크롤(term.scrollLines).
-//   - alt-screen + 앱 마우스모드(Claude Code 등): SGR 휠 시퀀스로 앱에 전달(앱이 자기 스크롤백 스크롤).
-//   - alt-screen + 마우스모드 아님(옛 pager 등): 방향키로 전달(xterm 의 alt 휠 기본과 동일한 관례).
+//   - alt-screen + 마우스 추적: SGR 휠 시퀀스로 앱에 전달.
+//   - alt-screen + 추적이 꺼진 코덱스: 페이지 이동 키를 전달.
+//   - 그 밖의 alt-screen(옛 pager 등): 방향키로 전달(xterm 의 alt 휠 기본과 동일한 관례).
 //  손을 놓으면 속도에 따라 관성(플링) 스크롤을 이어간다. 멀티터치(핀치)는 건드리지 않는다.
-function setupTouch() {
+export function setupTouch() {
   const hostEl = term.element;
   if (!hostEl) return;
   const cellFromXY = (x, y) => {
@@ -3543,12 +3577,15 @@ function setupTouch() {
     try { alt = term.buffer.active.type === 'alternate'; } catch (_) { /* noop */ }
     try { mouseOn = !!(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none'); } catch (_) { /* noop */ }
     const reps = Math.min(Math.abs(n), 8);
-    if (alt && mouseOn) {
+    const codexInput = alt ? codexWheelInput() : null;
+    if (alt && (mouseOn || codexInput === 'mouse')) {
       const c = cellFromXY(x, y);
       const btn = n < 0 ? 64 : 65; // 64=휠↑ 65=휠↓ (SGR 1006)
       let seq = '';
       for (let i = 0; i < reps; i++) seq += '\x1b[<' + btn + ';' + c.col + ';' + c.row + 'M';
       sendInput(seq);
+    } else if (codexInput === 'page') {
+      sendCodexPageScroll(n);
     } else if (alt) {
       let seq = '';
       for (let i = 0; i < reps; i++) seq += n < 0 ? '\x1b[A' : '\x1b[B';
@@ -5127,7 +5164,7 @@ export async function boot() {
       try { alt = !!(term.buffer && term.buffer.active && term.buffer.active.type === 'alternate'); } catch (_) { /* noop */ }
       if (wheelResyncAction({ alt, mouseMode, sinceProbe: Date.now() - lastWheelProbeAt }) !== 'probe') return;
       lastWheelProbeAt = Date.now();
-      dlog('mouse', '휠이 화살표로 폴백 중(alt + 트래킹 off) → 상태 재질의');
+      dlog('mouse', '전체 화면에서 휠 입력(마우스 트래킹 꺼짐) → 상태 재질의');
       try { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'st' })); } catch (_) { /* noop */ }
     }, { passive: true, capture: true });
   } catch (_) { /* noop */ }
