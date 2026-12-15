@@ -20,19 +20,21 @@
 // 플래그 디렉토리: os.tmpdir()/lively-hooks (전 플랫폼 동일) — macOS 의 TMPDIR 는 유저별 0700 디렉토리라
 // 공유 /tmp 의 심링크 사전심기/스푸핑 표면이 없다. 재부팅 시 자동 소멸, GC 불요.
 // 페일오픈: 어떤 실패든 무출력 exit 0. 비활성화(incognito): LIVELY_OFF=1 (구 LIVELY_HOOKS_OFF — alias)
-// ⚠ argv 는 안 본다 — session-preload 가 자체설치 MCP 커버용 엔트리를 `work-flag.mjs --ext-pull` 로 배선하는데(#959),
-//  그 sentinel 인자는 settings 엔트리를 회수-교체하기 위한 **정체성 discriminator**일 뿐 이 스크립트는 무시한다(판정 동일).
+// ⚠ argv 는 거의 안 본다 — session-preload 가 자체설치 MCP 커버용 엔트리를 `work-flag.mjs --ext-pull` 로 배선하는데(#959),
+//  그 sentinel 인자는 settings 엔트리를 회수-교체하기 위한 **정체성 discriminator**다. 예외 하나(#6302): `--ext-pull` 로 불렸는데
+//  인입 도구(pull_tools)가 아니면 곧바로 나간다 — codex 엔트리는 matcher 를 넓게 고정할 수밖에 없어서다(아래 해당 줄 주석).
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, unlinkSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 // 툴 이름은 하네스마다 다르다(대소문자·MCP 접두어 형태까지) — 문자열을 여기 박으면 그 하네스에서 판정이
 //  **항상 false** 가 되어 세션 상태·기록 인정이 통째로 무음이 된다. 반드시 표에서 파생한다(#1519 §4).
-import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isForeignCursorInvocation, isShellEdit, recordForkLaunch, subagentIdOf, recordPendingFileName, sessionTokenFromFile } from "./harness-registry.mjs";
+import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isForeignCursorInvocation, isShellEdit, isRecordForkTaskName, recordForkLaunch, subagentIdsOf, recordPendingFileName, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
-import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext } from "./record-nudge.mjs";
+import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext, recordModeHint, pendingRecordForkCount } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
-import { inScopeNow, sessionModeNow } from "./record-scope.mjs";
+import { allowSessionBackfill, inScopeNow, revokeSessionBackfill, sessionModeNow } from "./record-scope.mjs";
 import { nestedRun, claudeContinuationOf } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다 · #6254 백그라운드로 옮겨 이어 간 대화는 본 AI 다
+import { reportCodexUsage } from "./usage-report.mjs";   // #6302 — 코덱스 구독 사용량(5시간·7일)을 턴 끝에 Claude 상태줄과 같은 통로로
 
 const fetch = (...args) => hostEffects.fetch(...args);
 
@@ -190,6 +192,36 @@ function lastTurnContext(path) {
   return null;
 }
 
+/** 코덱스 대화 기록의 마지막 턴이 닫혀 있나 — 끝에서부터 읽어 마지막 턴 표지(task_started · task_complete · turn_aborted)를 본다.
+ *  닫힘(task_complete·turn_aborted)이면 true, 열림이면 false, 못 읽거나 표지가 없으면 null(모른다). #6302 의 SubagentStop 갈래가 쓴다. */
+function codexTurnClosed(path) {
+  if (typeof path !== "string" || !path) return null;
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    let end = fstatSync(fd).size;
+    const floor = Math.max(0, end - ROLLOUT_MAX);
+    let carry = Buffer.alloc(0);
+    while (end > floor) {
+      const start = Math.max(floor, end - ROLLOUT_CHUNK);
+      const buf = Buffer.alloc(end - start);
+      readSync(fd, buf, 0, buf.length, start);
+      const data = Buffer.concat([buf, carry]);
+      end = start;
+      const cut = start > 0 ? data.indexOf(10) + 1 : 0;
+      if (start > 0 && cut === 0) { carry = data; continue; }
+      carry = data.subarray(0, cut);
+      const lines = data.subarray(cut).toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const m = /"type"\s*:\s*"(task_started|task_complete|turn_aborted)"/.exec(lines[i]);
+        if (!m || !lines[i].includes('"event_msg"')) continue;
+        return m[1] !== "task_started";
+      }
+    }
+  } catch { /* 못 읽음 */ } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* 무시 */ } }
+  return null;
+}
+
 /** 이 턴의 승인 요청이 사람이 아니라 코덱스 검토 에이전트에게 가나 — codex 의 라우팅 조건 그대로(on-request·granular + auto_review). */
 function codexAutoReviews(transcriptPath) {
   const c = typeof transcriptPath === "string" && transcriptPath ? lastTurnContext(transcriptPath) : null;
@@ -211,15 +243,23 @@ function readStdin(ms = 2000) {
 }
 
 try {
-  if (process.env.LIVELY_OFF === "1" || process.env.LIVELY_HOOKS_OFF === "1") process.exit(0);
-  if (hookDisabled("work_flag")) process.exit(0); // 어드민이 이 훅 비활성화
+  const off = process.env.LIVELY_OFF === "1" || process.env.LIVELY_HOOKS_OFF === "1";
+  const disabled = hookDisabled("work_flag");
+  if ((off || disabled) && HARNESS !== "codex") process.exit(0);
   const raw = await readStdin();
   let input;
   try { input = JSON.parse(raw); } catch { process.exit(0); }
-  // 기록 범위(#5016) — 작업 폴더 밖이면 인코그니토와 같다(기록 표식·넛지·세션 보고 전부 없음). 판정은 record-scope.mjs 하나.
-  if (!inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively: join(homedir(), ".lively") }).inScope) process.exit(0);
   const sid = String(input?.session_id ?? "");
   const event = String(input?.hook_event_name ?? "");
+  const lively = join(homedir(), ".lively");
+  const inScope = inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively }).inScope;
+  if (HARNESS === "codex" && event === "SessionStart" && !input.agent_id) {
+    // 단발성 shell env는 나중에 백필할 때 사라진다. 비공개 모드로 이어 연 세션도 역사적 전송 허용을 회수한다.
+    if (off || disabled || !inScope || sessionModeNow({ input, lively }).mode !== "normal") revokeSessionBackfill(sid, lively);
+    else if (input.source === "startup") allowSessionBackfill(sid, lively);
+  }
+  // 기록 범위(#5016) — 작업 폴더 밖이면 인코그니토와 같다(기록 표식·넛지·세션 보고 전부 없음). 판정은 record-scope.mjs 하나.
+  if (off || disabled || !inScope) process.exit(0);
 
   // #1059 — SessionEnd(정상 종료) → 이 box 세션을 '사용자 종료'로 게이트웨이에 표시(복원목록 '종료됨' 구분). reason 이
   //  사용자 종료(prompt_input_exit=/exit·Ctrl-D, logout)일 때만 — clear·compact·resume 등은 세션이 이어지므로 제외.
@@ -258,7 +298,21 @@ try {
 
   // 이하 flag 기록 + claude UUID 매핑(SessionStart·PostToolUse) — 여기서부터는 sid 를 쓰므로 형식 검증 후 진행.
   if (!SID_RE.test(sid)) process.exit(0);
+  const parentTurnFile = join(FLAG_DIR, `${sid}.codex-parent-turn`);
+  const parentTurn = () => { try { return readFileSync(parentTurnFile, "utf8"); } catch { return ""; } };
+  if (HARNESS === "codex" && !input.agent_id && ["UserPromptSubmit", "Stop", "StopFailure"].includes(event)) {
+    try {
+      mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
+      // Stop runs before task_complete is appended. The child can finish during that interval.
+      writeFileSync(parentTurnFile, event === "UserPromptSubmit" ? "open" : `idle:${process.pid}:${Date.now()}`);
+    } catch { /* The transcript remains available as a fallback. */ }
+  }
   const tool = String(input?.tool_name ?? "");
+  // #6302 — codex 의 자체설치 MCP 인입 엔트리(`--ext-pull`)는 matcher 가 «라이블리 것 아닌 MCP 전부»로 고정이다(codex 는 훅 신뢰가
+  //  matcher 해시라 claude 처럼 pull_tools 따라 matcher 를 매 세션 바꿀 수 없다 — user-install codexManagedBlock 끝). 그래서 이 갈래는
+  //  **인입 도구가 아니면 아무것도 하지 않고 곧바로 나간다**(플래그·단계 보고·넛지 전부 없음). claude 의 같은 엔트리는 matcher 가 이미
+  //  pull_tools 라 이 줄에 걸리지 않는다(종전 동작 그대로).
+  if (process.argv.includes("--ext-pull") && !effectivePullTools().some((p) => tool.startsWith(p))) process.exit(0);
 
   // 한 PostToolUse 가 여러 플래그를 만들 수 있다(예: lively 쓰기 툴 → .lively + .writeback).
   const flags = new Set();
@@ -273,7 +327,9 @@ try {
     //  잠재 버그였고, #906 이 matcher 를 mcp__.* 로 넓히며 실재화됐다.
     //  정확일치 + `__` 경계 suffix 둘 다 본다: 전자는 우리 v6 툴(knowledge_save), 후자는 ext 프록시
     //  (ext__slack__send_message)를 덮는다 — 종전 `tool.endsWith("__"+w)` 와 같은 결과다.
-    if (effectiveWriteTools().some((w) => bare === w || bare.endsWith(`__${w}`))) flags.add("writeback");
+    // 코덱스 PostToolUse는 MCP 오류도 CallToolResult.isError와 함께 전달한다. 실패한 저장은 기록으로 세지 않는다.
+    if (input?.tool_response?.isError !== true
+        && effectiveWriteTools().some((w) => bare === w || bare.endsWith(`__${w}`))) flags.add("writeback");
   } else if (EDIT_TOOLS.has(tool) || isShellEdit(HARNESS, tool, input?.tool_input)) {
     // 두 번째 갈래(#1884): codex 0.149.1+gpt-5.6 은 편집을 `apply_patch` **툴이 아니라 셸 명령**으로 낸다(tool_name=Bash).
     //  툴명만 보면 그 세션의 편집이 전부 셸로 분류돼 .worked 가 안 서고 종료 게이트를 조용히 통과한다. 표의 editShellRe 가 판정.
@@ -298,13 +354,37 @@ try {
   //  자식마다 파일인 이유는 recordPendingFileName 주석(병렬로 띄운 두 fork 의 등록이 서로를 덮지 않게).
   try {
     const fork = recordForkLaunch(HARNESS, tool, input?.tool_input, input?.tool_response);
+    const codexRecordPath = (id) => HARNESS === "codex" && id.startsWith("/") && isRecordForkTaskName(id.split("/").at(-1));
+    // 진행 중 파일과 다른 접두를 써 Stop의 진행 중 개수에 들어가지 않게 한다.
+    const finishedFile = (id) => join(FLAG_DIR, ".finished-" + recordPendingFileName(sid, id));
     if (fork) {
       mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
       const id = fork.agentId || String(input?.tool_use_id ?? "");
-      writeFileSync(join(FLAG_DIR, recordPendingFileName(sid, id)), "");   // 매번 쓴다 — mtime 이 TTL 의 기준이다
+      const pending = join(FLAG_DIR, recordPendingFileName(sid, id));
+      writeFileSync(pending, "");
+      // 코덱스 자식이 PostToolUse 보다 먼저 종료될 수 있다. 그 완료 표시를 소비해 이미 끝난 일의 표식을 다시 세우지 않는다.
+      if (codexRecordPath(id)) {
+        const done = finishedFile(id);
+        try {
+          const age = Date.now() - statSync(done).mtimeMs;
+          unlinkSync(done);
+          if (age < 60_000) unlinkSync(pending);
+        } catch { /* 아직 끝나지 않았거나 종료 훅이 이미 걷었다 */ }
+      }
     } else if (event === "SubagentStop") {
-      const id = subagentIdOf(HARNESS, input);
-      if (id) { try { unlinkSync(join(FLAG_DIR, recordPendingFileName(sid, id))); } catch { /* 기록 fork 가 아니었다 */ } }
+      // 자식 id 가 여럿일 수 있다(codex v2 = 스레드 id + agent_path — 띄울 때 표시에 쓴 건 경로다, #6302). 어느 이름이든 지운다.
+      const readHead = (p) => { const fd = openSync(p, "r"); try { const b = Buffer.alloc(4096); return b.toString("utf8", 0, readSync(fd, b, 0, 4096, 0)); } finally { closeSync(fd); } };
+      for (const id of subagentIdsOf(HARNESS, input, readHead)) {
+        const pending = join(FLAG_DIR, recordPendingFileName(sid, id));
+        if (codexRecordPath(id)) {
+          mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
+          const done = finishedFile(id);
+          writeFileSync(done, "");
+          try { unlinkSync(pending); unlinkSync(done); } catch { /* 부모의 PostToolUse를 기다린다. */ }
+        } else {
+          try { unlinkSync(pending); } catch { /* 기록 fork 가 아니었다 */ }
+        }
+      }
     }
   } catch { /* fail-open — 표시를 못 남기면 게이트가 종전대로 동작할 뿐 */ }
 
@@ -323,7 +403,7 @@ try {
       const text = preCompactInstructions(ctx);
       if (text) process.stdout.write(text + "\n");
     } else if (event === "SessionStart") {
-      const text = compactResumeContext(ctx);
+      const text = compactResumeContext(ctx) || recordModeHint(ctx);   // 압축 직후 알림 · codex 기록 방식 알림(#6302 — 시작·재개·clear)
       if (text) say("SessionStart", text);
     }
   } catch { /* fail-open — 넛지를 못 내도 툴 흐름·플래그는 그대로 */ }
@@ -401,6 +481,14 @@ try {
     let phase = reportedPhase(input, event);
     //  #6014 — 코덱스 자동 검토 턴의 승인 요청은 일하는 중이다(위 머리말). 다른 하네스의 PermissionRequest(opencode)는 진짜 물음이다.
     if (phase === "waiting" && event === "PermissionRequest" && HARNESS === "codex" && codexAutoReviews(input?.transcript_path)) phase = "busy";
+    //  #6302 — codex 기록 fork: 자식이 끝나도 쉬고 있는 부모는 깨어나지 않는다(0.172.0 core/src/agent/control/completion.rs — 자식 결과를
+    //   trigger_turn:false 로 부모 큐에만 넣는다). 그 사이 자식의 툴콜(PostToolUse — 부모 session_id 로 온다)이 박스를 «작업 중»으로 올려 둬,
+    //   부모의 다음 턴이나 busy 만료(10분)까지 화면이 «작업 중»에 남았다. 자식이 끝났고(SubagentStop — transcript_path 는 부모 대화다)
+    //   부모의 마지막 턴이 닫혀 있으면 «쉬는 중»으로 되돌린다. 열려 있거나 모르면 아무것도 안 보낸다(부모의 Stop 이 낸다).
+    //   claude 는 fork 가 끝나면 메인이 알림으로 깨어나 턴 끝(Stop)을 스스로 낸다 — 이 갈래가 필요 없다.
+    const observedTurn = HARNESS === "codex" ? parentTurn() : "";
+    if (!phase && event === "SubagentStop" && HARNESS === "codex"
+        && (observedTurn.startsWith("idle:") || (!observedTurn && codexTurnClosed(input?.transcript_path) === true))) phase = "idle";
     const jobs = [];
     if (token && phase) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난
@@ -413,7 +501,12 @@ try {
       //   싣지 않은 보고는 서버가 «예약 모름» 으로 읽어 그 세션을 끄지 않는다(옛 훅·못 셈 — 안전한 쪽).
       const work = phase === "idle" && HARNESS === "claude" && typeof input?.transcript_path === "string"
         ? openWork(input.transcript_path, join(FLAG_DIR, `${sid}.bg-jobs.json`)) : null;
-      const bg = work ? work.bg : null;
+      let bg = work ? work.bg : null;
+      //  #6302 — codex 는 대화 기록으로 백그라운드 작업을 셀 수 없다(위 — claude 문구 전용). 다만 이 훅이 직접 세운 «기록 fork 진행 중»
+      //   표시(TTL 안)는 확실히 «아직 안 끝난 백그라운드 작업»이다 — 메인 턴이 끝난 뒤 fork 가 기록을 쓰는 중이다. 그 수가 0 보다 크면
+      //   싣는다(서버가 그 세션을 «완료»로 보고 끄지 않게 — session-stop-rule «background»). 0 이면 종전대로 싣지 않는다(다른 작업은 모른다).
+      //   그 자식이 끝나면 위 SubagentStop 갈래가 bg 없는 idle 을 다시 보내 이 값을 걷는다.
+      if (bg === null && phase === "idle" && HARNESS === "codex") { const n = pendingRecordForkCount(FLAG_DIR, sid); if (n > 0) bg = n; }
       const sched = work && work.sched ? { wake: work.wakeMs && work.wakeMs > Date.now() ? Math.floor(work.wakeMs / 1000) : 0, cron: work.cron } : null;
       //  #6123 — harness: 박스 안에서 띄운 다른 하네스의 턴 시작·끝은 박스의 단계가 아니다 — 게이트웨이가 박스 하네스와 대 보고 거른다.
       const report = { state: phase, harness: HARNESS, ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}) };
@@ -430,7 +523,18 @@ try {
       if (last !== key || continued || !cooling(stateFile, 60_000)) {
         mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
         writeFileSync(stateFile, key);
-        jobs.push(post("/active", report));
+        jobs.push((async () => {
+          await post("/active", report);
+          if (phase !== "idle" || HARNESS !== "codex" || !bg) return;
+          // A later completion report may have arrived first. Confirm the count again after this report reaches the server.
+          // Only a decrease for the same parent turn belongs to this report.
+          for (let count = bg; parentTurn() === observedTurn;) {
+            const remaining = pendingRecordForkCount(FLAG_DIR, sid);
+            if (remaining >= count) break;
+            if (!await post("/active", remaining ? { state: phase, harness: HARNESS, bg: remaining } : { state: phase, harness: HARNESS })) break;
+            count = remaining;
+          }
+        })());
       }
     }
     // #2197 — 사람이 **방금 친 말**을 그 순간 보고한다(사이드바 세션 행 둘째 줄의 정본 — 종전엔 화면이 대화 꼬리를 뒤졌고,
@@ -445,6 +549,10 @@ try {
       const p = String(input?.prompt ?? input?.prompt_text ?? "").replace(/\s+/g, " ").trim();
       if (p) jobs.push(post("/last-prompt", { prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다
     }
+    //  #6302 — 코덱스 구독 사용량(5시간·7일). 코덱스엔 Claude 의 상태줄 같은 통로가 없어 턴 끝 대화 기록의 rate_limits 를 읽는다
+    //   (usage-report.mjs «코덱스» 머리말). 자격·스로틀·본문은 그 파일이 정한다 — 위 박스 보고들과 갈래가 다르다(계정 사용량이라 box 가 아니어도 간다).
+    //   안쪽 실행(위 nested)은 여기 오지 않는다 — 사람 세션 안의 `codex exec` 가 박스 이름으로 사용량을 보내지 않는다.
+    if (event === "Stop" && HARNESS === "codex") jobs.push(reportCodexUsage({ payload: input }).catch(() => {}));
     await Promise.all(jobs);
   } catch { /* fail-open */ }
 } catch { /* fail-open */ }

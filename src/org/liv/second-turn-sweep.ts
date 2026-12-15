@@ -239,15 +239,20 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
 
 /**
  * (#6080) 떠 있는 리브 세션을 2턴 직전에 **증류 등급**으로 올린다 — 사람이 대화창 드롭다운으로 바꾸는 것과 같은 통로
- *  (runtime-switch-send.ts). 무엇을 올릴지는 catalog.livDistillRaise(지금 세션 플래그와 다른 축만 · 떠 있는 채로 바꿀 수 있는 하네스만).
+ *  (runtime-switch-send.ts). 무엇을 칠지는 catalog.livDistillCommands(지금 세션 플래그와 다른 축만 · 떠 있는 채로 바꿀 수 있는 하네스만 —
+ *  codex 는 모델을 올릴 때 강도까지 한 줄로).
  *  · 장부에 플래그가 없으면(옛 세션) 올리지 않는다 — #6080 이전 리브 세션은 이미 증류 등급으로 떴다.
- *  · codex 는 판에 따라 다시 열어야 해서(#5332) 여기서 다루지 않는다 — 대화 등급을 나누지 않았으니 올릴 것도 없다.
+ *  · codex(#6302) — **그 세션의 판**이 입력칸 한 줄로 바꾸는 명령을 알 때만(≥ CODEX_INLINE_SWITCH_MIN — 0.166.0) 친다. 옛 판(0.157.1)은
+ *    그 줄을 명령이 아니라 **AI 에게 하는 말**로 보낸다(실측 — codex-runtime-switch.ts 머리말). 판을 모르거나 낮으면 종전대로 올리지
+ *    않는다 — 화면의 다른 길(보관 → 같은 대화를 새 플래그로 복원)은 판을 끊는 일이라 서버가 사람 몰래 하지 않는다.
+ *    노드 세션은 그 컴퓨터의 입력칸이 비었다고 확인될 때만 친다(라우트 #5332 와 같은 판정 — 치던 글이 있으면 한 메시지로 나간다).
+ *    이 박스의 세션은 아웃박스가 같은 판정을 한다(session-outbox — codex 설정 명령은 빈 입력칸에만).
  *  · 노드 세션은 명령 직후 곧바로 친 줄이 사라지는 창이 있어(#1758 «연속 주입은 증발한다») 2턴을 넣기 전에 한 템포 쉰다.
  *  돌려주는 값은 로그용 — 실패는 던진다(부르는 쪽이 경고만 남기고 2턴을 그대로 넣는다).
  */
 export async function raiseLivForDistill(sid: string, owner: string): Promise<string[]> {
   const { getSessionState } = await import("../../sessions/session-state.js");
-  const { HARNESSES, livDistillRaise } = await import("../../terminal/catalog.js");
+  const { HARNESSES, livDistillCommands } = await import("../../terminal/catalog.js");
   const { sessionHarnessKey } = await import("../../terminal/deliver-prompt.js");
   const { remoteNodeOfSession, nodeSessionHarness } = await import("../../node/registry.js");
   const { sessionGone } = await import("../../terminal/tmux-exec.js");
@@ -255,12 +260,27 @@ export async function raiseLivForDistill(sid: string, owner: string): Promise<st
   const nodeId = (await remoteNodeOfSession(sid, sessionGone)) ?? "";
   const key = (nodeId ? nodeSessionHarness(nodeId, sid) : "") || st?.harness || await sessionHarnessKey(sid);
   const h = HARNESSES.find((x) => x.key === key);
-  if (!h || h.key === "codex") return [];
-  const raise = livDistillRaise(h.key, st?.flags ?? null);
-  if (!raise.length) return [];
-  const cmds = raise.map((r) => h.runtimeCmd![r.axis]!(r.value));
-  const { sendRuntimeCommands } = await import("../../terminal/runtime-switch-send.js");
-  const sent = await sendRuntimeCommands(sid, { harness: h, cmds, owner, nodeId, waitMs: 15_000 });
+  if (!h) return [];
+  const { cmds, set } = livDistillCommands(h.key, st?.flags ?? null);
+  if (!cmds.length) return [];
+  if (h.key === "codex") {
+    const { codexSessionCliVersion, codexSwitchPlan } = await import("../../terminal/codex-runtime-switch.js");
+    const ver = await codexSessionCliVersion(sid, nodeId);
+    if (codexSwitchPlan(ver) !== "inline") {
+      logger.info({ session: sid, node: nodeId || null, codexVersion: ver }, "리브 2턴 — 이 codex 판은 떠 있는 채로 못 올린다(종전대로 대화 등급에 2턴을 넣는다)");
+      return [];
+    }
+  }
+  const { sendRuntimeCommands, nodeSwitchExec } = await import("../../terminal/runtime-switch-send.js");
+  const sent = await sendRuntimeCommands(sid, {
+    harness: h, cmds, owner, nodeId, waitMs: 15_000,
+    beforeNodeInject: h.key === "codex" ? async () => {
+      const { codexComposerState, CODEX_DRAFT_REFUSAL, CODEX_NOT_READY_REFUSAL } = await import("../../terminal/harness-io/codex.js");
+      const seen = await (await nodeSwitchExec(nodeId, sid)).peek();
+      const comp = seen.ok ? codexComposerState(String(seen.pane ?? "")) : "empty";
+      if (comp !== "empty") throw new Error(comp === "draft" ? CODEX_DRAFT_REFUSAL : CODEX_NOT_READY_REFUSAL);
+    } : undefined,
+  });
   if (sent.failed) throw new Error(`올리기 명령이 들어가지 않았다 — ${sent.failed}`);
   if (sent.via === "node") await new Promise((r) => setTimeout(r, 3_000));
   //  들어갔으면 장부에도 적는다 — 이 세션이 복원되면 바꾼 값으로 다시 뜬다(라우트 #5332 와 같은 까닭). 아웃박스가 아직 들고 있으면
@@ -268,7 +288,7 @@ export async function raiseLivForDistill(sid: string, owner: string): Promise<st
   if (sent.settled) {
     const { updateSessionStateMeta } = await import("../../sessions/session-state.js");
     const flags: Record<string, string> = { ...(st?.flags ?? {}) };
-    for (const r of raise) flags[r.axis === "model" ? "--model" : "--effort"] = r.value;
+    for (const [flag, v] of Object.entries(set)) flags[flag] = v;
     await updateSessionStateMeta(sid, { flags }).catch(() => undefined);
   }
   logger.info({ session: sid, harness: h.key, via: sent.via, settled: sent.settled, cmds }, "리브 2턴 — 증류 등급으로 올림");

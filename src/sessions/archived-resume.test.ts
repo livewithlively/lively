@@ -205,10 +205,15 @@ test("배선 — /resume 은 판정을 거치고, 대화 없는 새 세션은 ne
 });
 
 // ── #6101 — Codex · Cursor (사양 spec.md 엣지 표 F: G1~G13 · W2) ──────────────────────────────────
-test("G1 · G2 — 중앙에서 잇는 길은 Claude 대화 전용 · 옛 기록(하네스 빈 값)은 Claude 로 본다", () => {
-  const g1 = start({ harness: "codex" });
-  assert.equal(g1.kind, "refuse", "G1 Codex 대화를 Claude 자리에 되살리지 않는다");
-  if (g1.kind === "refuse") { assert.match(g1.message, /Codex/); assert.equal(g1.canNewSession, true); }
+test("G1 · G2 — 중앙에서 잇는 길은 Claude · Codex 대화(#6302) · 옛 기록(하네스 빈 값)은 Claude 로 본다", () => {
+  //  #6302 — Codex 도 중앙에서 잇는다. 대화 파일은 Claude 자리가 아니라 그 사람의 codex 자리에 되살린다(라우트 — 배선 W4).
+  assert.deepEqual(start({ harness: "codex" }), { kind: "central" }, "G1 Codex");
+  //  그 밖의 하네스는 종전대로 막는다 — 중앙 자리에 되살리는 규약이 없다.
+  for (const h of ["cursor", "antigravity", "opencode", "grok"]) {
+    const g = start({ harness: h });
+    assert.equal(g.kind, "refuse", `G1' ${h}`);
+    if (g.kind === "refuse") { assert.match(g.message, /아직 이어 열지 못해요/); assert.equal(g.canNewSession, true); }
+  }
   assert.deepEqual(start({ harness: "" }), { kind: "central" }, "G2 옛 기록");
   assert.deepEqual(start({ harness: null }), { kind: "central" }, "G2' 하네스를 모름");
   assert.deepEqual(start({ harness: "claude" }), { kind: "central" });

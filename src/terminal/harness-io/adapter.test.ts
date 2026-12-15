@@ -30,7 +30,20 @@ t("[A3] 모든 어댑터가 모든 축을 답한다(null 도 답이다 — undef
     for (const f of ["appMouse", "choiceNeedsEnter", "pastePlaceholder", "copyBridge", "pasteBurst", "permModes"] as const) assert.equal(typeof a.term[f], "boolean", `${a.key}.term.${f}`);
     assert.ok(a.term.startDialogRe === null || a.term.startDialogRe instanceof RegExp, `${a.key}.term.startDialogRe`);
     assert.ok(Array.isArray(a.roots(["/home/x"], "yoon")), `${a.key}.roots 는 배열`);
+    //  #6302 — 대화 폴더의 형제 축. 빠뜨리면 사슬이 그 하네스의 폴더를 어떻게 읽을지 모른다(종전엔 claude 규칙을 모두에게 댔다).
+    assert.ok("siblings" in a && (a.siblings === null || (typeof a.siblings.idOf === "function" && typeof a.siblings.perCwd === "boolean")), `${a.key}.siblings`);
   }
+});
+
+t("[A3b] #6302 대화 폴더의 형제 — 작업 폴더의 칸인 claude 만 형제를 이 세션의 것으로 본다 · codex 는 날짜 칸이라 이름만 읽는다", () => {
+  const id = "01a2752c-fc1f-7cf1-8e91-3c4afcf1f1e0";
+  assert.equal(harnessIo("claude")!.siblings?.perCwd, true);
+  assert.equal(harnessIo("claude")!.siblings?.idOf(`${id}.jsonl`), id);
+  assert.equal(harnessIo("codex")!.siblings?.perCwd, false, "codex 날짜 칸엔 그날 그 홈의 모든 대화가 있다");
+  assert.equal(harnessIo("codex")!.siblings?.idOf(`rollout-2026-12-15T00-30-12-${id}.jsonl`), id, "실측 이름 꼴");
+  assert.equal(harnessIo("codex")!.siblings?.idOf(`${id}.jsonl`), null, "rollout 이름이 아니면 모른다");
+  assert.equal(harnessIo("codex")!.siblings?.idOf(`rollout-2026-12-15-${id}.jsonl`), null, "시각 칸이 없으면 모른다");
+  for (const k of ["grok", "antigravity", "cursor", "opencode", "shell"]) assert.equal(harnessIo(k)!.siblings, null, `${k} — 대화마다 폴더가 따로거나 미실측`);
 });
 //  cursor(#4927) 는 실파일이 아니라 번들 작성기 코드로 형식을 확인한 파서다(harness-io/cursor.ts 머리말) — 승인 UI 는 없다.
 t("[A4] 파서 — claude·antigravity·codex·grok·cursor 는 읽고, opencode·shell 은 아직 못 읽는다(있는 척 안 한다)", () => {

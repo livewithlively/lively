@@ -532,7 +532,8 @@ export function connectCommandFiles({ format, shim = join(LIVELY, "bin", WIN ? "
   //  자리표시 `$ARGUMENTS` 는 본문에 한 번만 쓴다 — 치환하는 하네스(클로드·코덱스 프롬프트)에서 두 번 쓰면 스스로 모순이 된다.
   //  치환 안 하는 하네스를 위해 «달러로 시작하는 글자 그대로면 없는 것» 을 말로 덧붙인다(스킬 꼴은 자리표시를 아예 뺀다).
   //  스위치의 기본은 «이 세션만» 이다(상민님 2026-11-18 — kit/cli/lively.mjs cmdOff·cmdOn). 기억시키기(이후 세션까지 · 그 폴더와 그 아래 전부)는
-  //   사람이 따로 골랐을 때만 한다. 세션은 시작 알림이 AI 에게 준 명령(`… off --session <id>`)에 실려 있다 — 코덱스의 셸은 세션 id 를 모른다.
+  //   사람이 따로 골랐을 때만 한다. 세션은 시작 알림이 AI 에게 준 명령(`… off --session <id>`)에 실려 있고, 없으면 CLI 가 하네스가 셸에
+  //   싣는 세션 id 로 안다(클로드 CLAUDE_CODE_SESSION_ID · 코덱스 CODEX_SESSION_ID — kit/cli/lively.mjs shellSession).
   const cmds = [
     { id: "lively-connect", description: "라이블리를 켭니다 — 꺼 둔 세션이면 이 세션을 다시 켜고, 꺼진 폴더면 이 폴더를 켭니다",
       body: [
@@ -644,6 +645,8 @@ const cdxHook = (event, command, timeout, matcher) => [
 //  실측 장치: kit/setup/codex-e2e.test.mjs(실 codex 바이너리 + 로컬 스텁 모델 — 계정 불요).
 // ⚠ SessionStart·UserPromptSubmit 의 timeout 은 harness-registry codex.runnerCapMs 와 같아야 한다 — 러너의 맥락 이벤트 예산이
 //  그 값보다 앞서 끝내도록 잡히기 때문이다(#5034). 바꾸면 함께 바꾼다.
+// #6302 — codex 자체설치 MCP 인입 엔트리의 고정 matcher: `mcp__` 로 시작하되 `mcp__lively__` 로 시작하지 않는 이름(아래 codexManagedBlock 끝 주석).
+export const CODEX_EXT_PULL_MATCHER = "^mcp__(?:[^l]|l[^i]|li[^v]|liv[^e]|live[^l]|livel[^y]|lively[^_]|lively_[^_])";
 const CODEX_RUNNER_EVENTS = [
   ["SessionStart", "startup|resume|clear", 10],
   ["SessionEnd", null, 3],
@@ -794,11 +797,22 @@ function codexLocalServerLines() {
   ];
 }
 
-function codexManagedBlock(mcpUrl) {
+// 0.172 및 0.177은 모델 목록과 실제 스레드의 협업 도구 판이 다를 수 있다.
+// 확인한 판부터 라이블리 기본값을 둔다. 사용자 설정에 관련 항목이 있거나
+// features가 인라인 테이블이면 그대로 둔다. 하위 테이블은 [features]와 공존한다.
+export function codexRecordForkDefaults(userConfig, versionOutput) {
+  const m = /\bcodex-cli\s+(\d+)\.(\d+)\.(\d+)(?![\d-])/.exec(versionOutput);
+  if (!m || (+m[1] === 0 && +m[2] < 172)) return [];
+  if (/\b(?:multi_agent(?:_v2)?|agents)\b|["']?features["']?\s*=|\\[uU][\da-fA-F]/.test(userConfig)) return [];
+  return ["[features.multi_agent_v2]", "enabled = true", ""];
+}
+
+function codexManagedBlock(mcpUrl, forkDefaults) {
   const wf = codexHookCmd("work-flag.mjs");
   const localServer = codexLocalServerLines();
   return [
     CDX_BEGIN, "",
+    ...forkDefaults,
     ...codexLivelyServerLines(mcpUrl),
     ...localServer,
     ...codexAutoApproveLines(localServer.length > 0), // 두 Lively 서버의 툴별 approval_mode="approve"
@@ -836,6 +850,24 @@ function codexManagedBlock(mcpUrl) {
     //  queue_pending_session_start_source → hook_runtime run_pending_session_start_hooks). 같은 이유로 **맨 끝**에 붙인다.
     //  교정 넛지는 새 엔트리가 없다 — 위 `mcp__lively__.*` 엔트리의 work-flag 가 낸다(이미 신뢰된 훅 그대로).
     ...cdxHook("SessionStart", wf, 5, "compact"),
+    // #6302 codex 판 «기존 대화 복제» — `codex fork <id>`(라이블리 세션 복제 · catalog codex fork 명령)로 연 세션의 SessionStart 는
+    //  source 가 **fork** 다(0.172.0 — core/src/session/session.rs `InitialHistory::Forked if forked_from_id` → SessionStartSource::Fork,
+    //  훅 입력 스키마의 source enum = startup·resume·clear·compact·fork). 위 엔트리들의 matcher(startup|resume|clear)엔 안 걸려, 복제한
+    //  세션엔 조직 맥락·자산·대화 id 매핑·조직 SessionStart 훅이 통째로 빠졌다(claude 복제는 `--resume --fork-session` 이라 resume 으로 온다).
+    //  spawn_agent 자식(기록 fork 등)은 SessionStart 가 아니라 SubagentStart 만 낸다(0.172.0 실측) — 자식에 맥락이 겹쳐 실리지 않는다.
+    //  같은 이유(신뢰 순번)로 **맨 끝**에 붙인다. 러너 timeout 은 CODEX_RUNNER_EVENTS 의 SessionStart 와 같은 값이다.
+    ...cdxHook("SessionStart", codexHookCmd("session-preload.mjs"), 10, "fork"),
+    ...cdxHook("SessionStart", codexHookCmd("sync-harness-assets.mjs"), 10, "fork"),
+    ...cdxHook("SessionStart", wf, 5, "fork"),
+    ...cdxHook("SessionStart", codexRunnerCmd("SessionStart"), CODEX_RUNNER_EVENTS.find(([e]) => e === "SessionStart")[2], "fork"),
+    // #6302 자체설치 MCP 로 끌어온 외부 맥락 감지(#906·#959) — claude 는 session-preload 가 pull_tools 따라 matcher 를 매 세션 다시
+    //  배선한다(applyExtPullWiring). codex 는 훅 신뢰가 (이벤트·matcher·명령·순번) 해시라 matcher 를 바꾸면 그 훅이 조용히 미신뢰가 된다 —
+    //  그래서 **고정** matcher 로 «라이블리 서버 것이 아닌 MCP 전부»를 받고, work-flag 가 `--ext-pull` 일 때 pull_tools 가 아니면 곧바로
+    //  나간다. ⚠ codex matcher 는 regex::is_match(부분 일치)라 `^` 로 못박는다 · 뒤돌아보기가 없는 regex 크레이트라 `mcp__lively__` 만
+    //  빼는 부정을 글자 단위로 쓴다(`mcp__lively__*` 는 위 메인 엔트리가 이미 받는다 — 두 번 돌지 않게). 같은 이유로 맨 끝.
+    ...cdxHook("PostToolUse", `${wf} --ext-pull`, 5, CODEX_EXT_PULL_MATCHER),
+    // Codex가 사용자에게 승인을 요청할 때 실행되는 조직 Notification 훅.
+    ...cdxHook("PermissionRequest", codexRunnerCmd("Notification"), 5),
     CDX_END,
   ].join("\n");
 }
@@ -1020,6 +1052,12 @@ function migrateLegacyCodexHooksJson() {
 
 function installCodex(ctx, mcpUrl) {
   mkdirSync(CODEX, { recursive: true });
+  // 사용자 설정 파일을 읽기 전에 끝낸다. 실행 파일 조회가 느려도 그동안 저장한 사용자 설정을 덮어쓰지 않는다.
+  let version = "";
+  try {
+    const probe = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], shell: WIN, windowsHide: true });
+    if (probe.status === 0) version = probe.stdout || "";
+  } catch { /* 실행 파일이 없거나 격리 설치이면 기존 기본값을 유지한다 */ }
   // (c) AGENTS.md — org-context 시드(설치-시 라이브 fetch 결과). 센티넬 블록으로 **비파괴 머지**(기존 지침 보존 + 백업).
   //  ctx 비면(오프라인 설치) 시드 생략 — 대화형 codex 는 세션 훅이 라이브 주입, headless 는 update 로 채움(폴백 없음).
   if (ctx) {
@@ -1063,7 +1101,8 @@ function installCodex(ctx, mcpUrl) {
     return;
   }
   const ut = user.replace(/\s+$/, "");
-  writeFileSync(cfgPath, (ut ? ut + "\n\n" : "") + codexManagedBlock(mcpUrl) + "\n");
+  const forkDefaults = codexRecordForkDefaults(user, version);
+  writeFileSync(cfgPath, (ut ? ut + "\n\n" : "") + codexManagedBlock(mcpUrl, forkDefaults) + "\n");
   chmodSync(cfgPath, 0o600);
   console.log(`  ✓ ~/.codex/config.toml (lively-managed 블록 ${had ? "교체" : "추가"} · 사용자 키 보존 · 토큰 리터럴 없음)`);
   migrateLegacyCodexHooksJson();

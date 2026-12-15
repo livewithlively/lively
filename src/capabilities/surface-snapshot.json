@@ -1775,7 +1775,7 @@
   "rest": [
    "POST /api/ui/org/hook"
   ],
-  "input_hash": "fcffc49540074a7b"
+  "input_hash": "1cb50dbc16cdbc65"
  },
  {
   "name": "org_hook_remove",

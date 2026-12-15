@@ -15,6 +15,8 @@
 //      response_item/message{role:"assistant", content:[{type:"output_text",text}]} → assistant text
 //      response_item/custom_tool_call{call_id,name,input}    → assistant tool_use
 //      response_item/custom_tool_call_output{call_id,output:[{text}]} → user tool_result
+//      response_item/function_call{call_id,name,namespace,arguments(JSON 문자열)} → assistant tool_use (#6302 — 아래 codexFunctionCall)
+//      response_item/function_call_output{call_id,output(문자열|블록 배열)} → user tool_result
 //      event_msg/task_started · task_complete                → 턴 경계 — system turn_duration(시각차). 시작은 state 에만.
 //  · 버리는 것: response_item/message role=developer(주입) · event_msg/agent_message(assistant 와 중복 채널) ·
 //    reasoning(encrypted_content 뿐 — 생각 원문이 없다) · session_meta · token_count · turn_context · world_state 등.
@@ -82,6 +84,91 @@ export function codexComposerState(pane: string): ComposerState {
 /** 아웃박스가 명령을 넣지 않고 마감할 때 사람에게 보일 문장(#5332) — 라우트가 409 로 그대로 싣는다. */
 export const CODEX_DRAFT_REFUSAL = "입력칸에 치던 글이 있어요 — Codex 는 치던 글을 잠깐 치워 둘 수 없어서, 그 글을 보내거나 지운 뒤 다시 골라 주세요";
 export const CODEX_NOT_READY_REFUSAL = "Codex 입력칸이 보이지 않아요(목록·대화상자가 떠 있거나 아직 뜨는 중) — 닫은 뒤 다시 골라 주세요";
+
+// ── #6302 function_call — 보조 에이전트(multi-agent) · 사람에게 묻기 · 기다리기 ────────────────────────────────
+//  실측(2026-12-15, 이 맥 ~/.codex/sessions 10~12월 · 0.172.0): 코드 실행(exec)은 custom_tool_call 이지만, 나머지 도구는
+//   response_item/function_call 로 온다 — name 과 namespace 가 따로다(collaboration::spawn_agent 10 · wait_agent 8 · send_message 19 ·
+//   followup_task 5 · request_user_input_async 18 · 실행 칸 wait 932 · clock::sleep 361). 훅이 보는 `collaborationspawn_agent` 는 둘을
+//   이은 이름이다(kit harness-registry fork). arguments 는 JSON **문자열**, 결과(function_call_output.output)는 문자열 또는 블록 배열이다.
+//  종전 파서는 이 줄들을 통째로 버렸다 — 보조 에이전트를 띄우고 기다린 일 · 사람에게 물은 일 · 오래 돈 명령의 마지막 출력(wait)이
+//   대화창에 안 보였다. claude 대화창은 같은 일을 Agent · AskUserQuestion 도구 호출로 그린다 — 화면(web chat-tui · session-tool-labels)이
+//   그 모양을 이미 아니, 뜻이 같은 둘은 **그 모양으로 올린다**. 나머지는 이름 그대로 싣는다.
+//  ⚠ multi_agent_v2 의 과제·메시지 본문(spawn_agent · send_message · followup_task 의 message)은 **암호문**(Fernet `gAAAAA…`)이다.
+//   화면에 절대 싣지 않는다 — 통째로 암호문인 칸은 빼고, 글 속에 섞인 암호문은 가린다(결과 글도 같다).
+const CIPHER_RE = /gAAAAA[A-Za-z0-9_-]{20,}={0,2}/g;
+const CIPHER_ONLY_RE = /^\s*gAAAAA[A-Za-z0-9_-]{20,}={0,2}\s*$/;
+const CIPHER_MASK = "(암호화된 내용)";
+const maskCipher = (s: string): string => s.replace(CIPHER_RE, CIPHER_MASK);
+/** 값 속 암호문을 걷는다 — 통째로 암호문인 칸은 빼고(undefined), 글 속에 섞인 것은 가린다. */
+function scrubCipher(v: unknown): unknown {
+  if (typeof v === "string") return CIPHER_ONLY_RE.test(v) ? undefined : maskCipher(v);
+  if (Array.isArray(v)) return v.map(scrubCipher).filter((x) => x !== undefined);
+  const o = asObj(v);
+  if (!o) return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(o)) { const y = scrubCipher(x); if (y !== undefined) out[k] = y; }
+  return out;
+}
+const strOf = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+/** 여러 줄 과제의 첫 줄 — claude Agent 의 description(짧은 제목) 자리. */
+const headLine = (s: string): string => { const l = s.split("\n").map((x) => x.trim()).find(Boolean) ?? ""; return l.length > 80 ? l.slice(0, 79) + "…" : l; };
+
+/** function_call 한 건 → 화면이 그릴 도구 호출(이름 · 입력). 입력엔 암호문이 없다. */
+export function codexFunctionCall(name: string, rawArgs: unknown): { name: string; input: unknown } {
+  let parsed: unknown = rawArgs;
+  if (typeof rawArgs === "string") { try { parsed = JSON.parse(rawArgs); } catch { parsed = rawArgs; } }
+  const a = scrubCipher(parsed) ?? "";
+  const o = asObj(a);
+  if (!o) return { name, input: a };                                  // JSON 이 아닌 인자 — 원문(암호문만 가린) 그대로(custom_tool_call 처럼)
+  if (name === "spawn_agent") {
+    //  v2: task_name([a-z0-9_]) · agent_type · fork_turns(부모 대화를 몇 턴 물려주나) · message(암호문 — 위에서 이미 빠졌다)
+    //  v1: message(평문 과제) · agent_type — 평문이면 claude Agent 의 prompt 자리에 싣는다.
+    const prompt = strOf(o.message);
+    return {
+      name: "Agent",
+      input: {
+        description: strOf(o.task_name) || headLine(prompt),
+        ...(strOf(o.agent_type) ? { subagent_type: strOf(o.agent_type) } : {}),
+        ...(o.fork_turns !== undefined ? { fork_turns: o.fork_turns } : {}),
+        ...(strOf(o.model) ? { model: strOf(o.model) } : {}),
+        ...(prompt ? { prompt } : {}),
+      },
+    };
+  }
+  if (name === "request_user_input" || name === "request_user_input_async") {
+    //  실측 0.172.0 async: questions[{title, options: string[]}] · 대화형: questions[{id, header, question, options[{label, description}]}]
+    const qs = Array.isArray(o.questions) ? o.questions : [];
+    return {
+      name: "AskUserQuestion",
+      input: {
+        questions: qs.map((q) => {
+          const qo = asObj(q) ?? {};
+          const options = (Array.isArray(qo.options) ? qo.options : []).map((op) => {
+            if (typeof op === "string") return { label: op };
+            const oo = asObj(op) ?? {};
+            return { label: strOf(oo.label), ...(strOf(oo.description) ? { description: strOf(oo.description) } : {}) };
+          });
+          return { question: strOf(qo.question) || strOf(qo.title), ...(strOf(qo.header) ? { header: strOf(qo.header) } : {}), options };
+        }),
+      },
+    };
+  }
+  return { name, input: o };
+}
+
+/** function_call_output.output → 결과 글. 문자열이거나 블록 배열(실행 칸 wait — input_text/output_text)이다. 암호문은 가린다. */
+function functionOutputText(out: unknown): { text: string; isError: boolean } {
+  if (typeof out === "string") return { text: maskCipher(out), isError: false };
+  if (Array.isArray(out)) {
+    const parts: string[] = [];
+    for (const c of out) { const co = asObj(c); if (co && typeof co.text === "string") parts.push(co.text); }
+    return { text: maskCipher(parts.join("")), isError: false };
+  }
+  //  옛 꼴(FunctionCallOutputPayload{content, success}) — 실측 파일엔 없지만 실패 표시는 살린다.
+  const o = asObj(out);
+  if (o) return { text: maskCipher(typeof o.content === "string" ? o.content : JSON.stringify(o)), isError: o.success === false };
+  return { text: "", isError: false };
+}
 
 export function parseCodex(text: string, state: ParseState): { lines: ChatLine[]; state: ParseState } {
   const st: ParseState = { ...state };
@@ -152,6 +239,15 @@ export function parseCodex(text: string, state: ParseState): { lines: ChatLine[]
           const co = asObj(c); if (co && typeof co.text === "string") parts.push(co.text);
         }
         lines.push({ type: "user", timestamp: ts, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: parts.join("") }] } });
+      } else if (k === "function_call") {
+        //  #6302 — 보조 에이전트 · 묻기 · 기다리기(위 codexFunctionCall 머리말). 짝(call_id)이 없으면 결과와 이을 수 없어 버린다.
+        const id = String(p.call_id || p.id || ""); if (!id) continue;
+        const call = codexFunctionCall(String(p.name || "tool"), p.arguments);
+        lines.push({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "tool_use", id, name: call.name, input: call.input }], model: st.model as string | undefined }, ...(st.effort ? { effort: String(st.effort) } : {}) });
+      } else if (k === "function_call_output") {
+        const id = String(p.call_id || ""); if (!id) continue;
+        const { text: body, isError } = functionOutputText(p.output);
+        lines.push({ type: "user", timestamp: ts, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: body, ...(isError ? { is_error: true } : {}) }] } });
       }
       // reasoning(암호화) 등 → 버린다
     }
@@ -166,6 +262,19 @@ export function parseCodex(text: string, state: ParseState): { lines: ChatLine[]
     // session_meta · world_state 등 → 버린다
   }
   return { lines, state: st };
+}
+
+/**
+ * #6302 — codex 대화 파일 이름 `rollout-<YYYY-MM-DDTHH-MM-SS>-<대화 id>.jsonl` → 대화 id(아니면 null).
+ *  실측(2026-12-15, 이 맥 ~/.codex/sessions 253벌 · codex 0.137.0 ~ 0.172.0): 이름의 대화 id = 첫 줄 session_meta.payload.id 253/253
+ *  (훅이 보고하는 그 값 — /claude-uuid 가 `transcript_path.includes(uuid)` 로 짝을 본다). 이름의 시각 = payload.timestamp 의
+ *  **그 컴퓨터 현지 시각** 253/253(UTC 로는 0/253) · 날짜 칸 = 이름의 날짜 253/253.
+ *  대화 id 칸은 **통째로** 읽는다 — 꼬리만 견주면 짧은 id 가 긴 id 의 끝과 맞는다(conv-probe findCodexRollout 와 같은 이유).
+ */
+const ROLLOUT_NAME_RE = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([A-Za-z0-9][A-Za-z0-9._-]*)\.jsonl$/;
+export function codexRolloutConvId(name: string): string | null {
+  const m = ROLLOUT_NAME_RE.exec(String(name || ""));
+  return m ? m[1] : null;
 }
 
 /** 꼬리에서 **맨 아래** 커서 줄(`›`·`❯`·`>` 로 시작)이 번호 메뉴 줄인가(#5332 — screen 머리말). */
@@ -248,4 +357,9 @@ export const codexIo: HarnessSessionAdapter = {
     //  판마다 문구가 바뀌므로(0.153.4 → 0.157.0 에서 신뢰 창이 통째로 다시 쓰였다) **번호 메뉴**를 첫 줄에 둔다.
     startDialogRe: /›\s*\d+[.)]\s|Do you trust the contents|Trust this folder|Folder access|Hooks need review|Update available|Press enter to (continue|confirm)|enter continue/i,
   },
+  //  #6302 — 대화 파일 폴더는 작업 폴더가 아니라 **날짜 칸**(`sessions/Y/M/D`)이다. 실측(2026-12-15 이 맥 — 그날 칸 44벌):
+  //   다른 프로젝트 세션 · 승인 검토(source.subagent=guardian) · 보조 에이전트(forked_from_id — 부모 대화를 통째로 복사해 시작한다) ·
+  //   codex exec 작업이 함께 있다. 비격리 박스는 CODEX_HOME 을 주지 않아(profiles.ts) **구성원 모두가 같은 칸**을 쓴다.
+  //   그래서 이름으로 대화 id 는 읽되, 형제를 «이 세션의 것» 으로 보지 않는다(perCwd=false) — 사슬은 기록된 대화만 잇는다.
+  siblings: { idOf: codexRolloutConvId, perCwd: false },
 };

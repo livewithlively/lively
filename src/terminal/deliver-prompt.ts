@@ -361,7 +361,10 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
     try {
       const dir = await sessionDir(sessionId);
       const osUser = await sessionOsUser(sessionId);
-      const r = await sendCodexChat({ sessionId, text, cwd: dir, osUser, threadId: localState?.claude_session_id || null });
+      const r = await sendCodexChat({
+        sessionId, text, cwd: dir, osUser, threadId: localState?.claude_session_id || null,
+        readOnly: localState?.read_only, incognito: localState?.incognito,
+      });
       // 스레드 id **와 대화 파일 경로**를 세션 상태에 남긴다 — 게이트웨이가 재시작해도 같은 대화로 이어 붙고,
       //  화면이 대화를 읽는 유일한 단서가 남는다(app-server 턴에서는 세션 안 훅이 돌지 않는다, 실측 2026-08-26).
       await rememberCodexThread({

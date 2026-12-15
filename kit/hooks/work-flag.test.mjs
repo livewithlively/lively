@@ -28,11 +28,11 @@ const bad = (name, why) => { fail++; console.error(`FAIL ${name} — ${why}`); }
 const cfg = (o) => writeFileSync(join(HOME, ".lively", "hooks-config.json"), JSON.stringify(o));
 let sid = 0;
 // 훅을 실제 프로세스로 실행하고 그 세션이 남긴 플래그 집합을 돌려준다.
-function flagsFor(tool) {
+function flagsFor(tool, payload = {}, env = {}) {
   const id = `s${++sid}`;
   execFileSync(process.execPath, [HOOK], {
-    input: JSON.stringify({ session_id: id, tool_name: tool }),
-    env: { ...process.env, ...sandboxEnv({ home: HOME, tmp: TMP }), LIVELY_OFF: "", LIVELY_HOOKS_OFF: "" },
+    input: JSON.stringify({ session_id: id, tool_name: tool, ...payload }),
+    env: { ...process.env, ...sandboxEnv({ home: HOME, tmp: TMP }), LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", ...env },
   });
   return ["worked", "writeback", "lively"].filter((f) => existsSync(join(TMP, "lively-hooks", `${id}.${f}`)));
 }
@@ -65,6 +65,12 @@ cfg({ pull_tools: ["mcp__lively__ext__"] });
 {
   const f = flagsFor("mcp__lively__source_save");
   eq(f, ["writeback", "lively"]) ? ok("③ source_save → writeback 인정") : bad("③ source_save 인정", `flags=${f}`);
+}
+{
+  const f = flagsFor("mcp__lively__knowledge_save", {
+    agent_id: "recording-child", tool_response: { isError: true, content: [{ type: "text", text: "저장 실패" }] },
+  }, { LIVELY_HARNESS: "codex" });
+  eq(f, ["lively"]) ? ok("코덱스 기록 fork의 MCP 오류는 기록으로 세지 않는다") : bad("코덱스 기록 오류", `flags=${f}`);
 }
 // ④ 판정 자체는 서버 라벨 무관 — 자체설치 MCP prefix 를 넣으면 그대로 잡힌다. lively 플래그는 안 선다.
 //   ⚠ 현재 settings matcher 가 mcp__lively__.* 라 **프로덕션에선 이 호출이 훅에 안 온다**. 이 테스트는 훅 쪽 준비가
@@ -117,8 +123,30 @@ function flagsForInput(tool, toolInput, extraEnv = {}) {
   eq(b, []) ? ok("⑧b codex Bash 일반 명령(apply_patch 가 인자에만) → 없음") : bad("⑧b 오탐 방지", `flags=${b}`);
   const c = flagsForInput("Bash", { command: patch }, { LIVELY_HARNESS: "claude" });
   eq(c, []) ? ok("⑧c claude Bash 에 같은 문자열 → 없음(표에 editShellRe 없음)") : bad("⑧c 하네스별 판정", `flags=${c}`);
+  //  0.172.0 코드 모드(#6302 실측 — 모델이 `exec` 안에서 `tools.apply_patch(…)` 를 불러도 훅에는 tool_name "apply_patch" ·
+  //   tool_input.command = 패치 본문으로 온다). #4219 가 0.154 에서 본 «코드 모드 편집이 .worked 를 안 세운다»는 codex 쪽에서 풀렸다.
   const d = flagsForInput("apply_patch", { command: "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch\n" }, { LIVELY_HARNESS: "codex" });
-  eq(d, ["worked"]) ? ok("⑧d codex apply_patch 툴(gpt-5.4 계열) → worked(edit 축)") : bad("⑧d 툴 편집", `flags=${d}`);
+  eq(d, ["worked"]) ? ok("⑧d codex apply_patch 툴(gpt-5.4 계열 · 0.172 코드 모드) → worked(edit 축)") : bad("⑧d 툴 편집", `flags=${d}`);
+}
+
+// ⑨ #6302 — codex 자체설치 MCP 인입 엔트리(`--ext-pull`, matcher 고정 «라이블리 것 아닌 MCP 전부»): 인입 도구가 아니면 아무것도 안 하고
+//  나간다(플래그·보고 없음), 인입 도구면 종전처럼 .worked. argv 없는 종전 호출(메인 엔트리)은 그대로다.
+function flagsWithArgs(tool, args, extraEnv = {}) {
+  const id = `s${++sid}`;
+  execFileSync(process.execPath, [HOOK, ...args], {
+    input: JSON.stringify({ session_id: id, hook_event_name: "PostToolUse", tool_name: tool, tool_input: {} }),
+    env: { ...process.env, ...sandboxEnv({ home: HOME, tmp: TMP }), LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", LIVELY_RUN: "1", ...extraEnv },
+  });
+  return ["worked", "writeback", "lively"].filter((f) => existsSync(join(TMP, "lively-hooks", `${id}.${f}`)));
+}
+{
+  cfg({ pull_tools: ["mcp__lively__ext__", "mcp__notion__"] });
+  const pullHit = flagsWithArgs("mcp__notion__search", ["--ext-pull"], { LIVELY_HARNESS: "codex" });
+  const other = flagsWithArgs("mcp__figma__get_file", ["--ext-pull"], { LIVELY_HARNESS: "codex" });
+  const main = flagsWithArgs("mcp__notion__search", [], { LIVELY_HARNESS: "codex" });
+  eq(pullHit, ["worked"]) && eq(other, []) && eq(main, ["worked"])
+    ? ok("⑨ --ext-pull: 인입 도구(mcp__notion__)는 worked · 아닌 MCP(mcp__figma__)는 아무것도 안 남김 · argv 없는 호출은 종전 그대로(#6302)")
+    : bad("⑨ ext-pull 조기 종료", `pull=${pullHit} other=${other} main=${main}`);
 }
 
 rmSync(SANDBOX, { recursive: true, force: true });

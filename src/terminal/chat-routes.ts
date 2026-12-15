@@ -52,7 +52,8 @@ import { harnessIo, isChatAction, type ChatAction } from "./harness-io/adapter.j
 import { readAlignedWindow, type AlignedWindow } from "./harness-io/window.js";
 import { parseWindow } from "./harness-io/parse-cache.js";
 import { toNdjson, THIN_MAX_BYTES, THIN_CHAIN_MAX_BYTES } from "./harness-io/chat-line.js";
-import { resolveConvChain, readThinChain, convUuidsInDir, headTitleHeader, type ConvChainReport } from "./harness-io/conv-chain.js";
+import { resolveConvChain, readThinChain, convUuidsInDir, knownConvFiles, headTitleHeader, type ConvChainReport } from "./harness-io/conv-chain.js";
+import { ownerHomes } from "./harness-io/locate.js";   // #6302 — 기록된 대화 경로는 그 주인의 뿌리 안일 때만 믿는다
 import { ownedSessionTitle, ownedSessionHasLog } from "../v6/session-log-store.js";   // #6308 — 앞이 잘린 얇은 판의 «처음» 제목
 import { harnessOf, resolveTranscript } from "./transcript-locate.js";   // #3699 — «어느 파일인가» 는 한 벌
 import { readNodeTranscript } from "./node-chat-transcript.js";
@@ -188,7 +189,7 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     if (!t.ok && t.why === "no-uuid") throw new HttpError(404, "이 세션의 대화 id 를 아직 모릅니다(첫 대화가 오가면 생깁니다).");
     if (!t.ok && t.why === "unreadable") throw new HttpError(409, `${t.label} 의 대화는 아직 여기서 읽을 수 없습니다 — 터미널로 보세요.`);
     if (!t.ok) throw new HttpError(404, "대화 기록 파일을 찾지 못했습니다(아직 한 줄도 안 쌓였거나 이 박스가 읽을 수 없는 곳에 있습니다).");
-    const { uuid, io, cwd, tfs, found } = t;
+    const { uuid, io, cwd, owner = "", tfs, found } = t;
     const q = req.query as Record<string, unknown>;
     // fmt=thin(#1819) — 타임라인은 창이 아니라 **세션 전체**를 본다. 덩치를 버린 같은 모양이라 20MB 가 455KB 가 된다.
     const thin = String(q.fmt ?? "") === "thin";
@@ -197,15 +198,21 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     //  얇은 판은 **이 박스가 돌린 대화 전부**를 오래된 순으로 이어 붙여 낸다(무엇을 합칠지는 conv-chain.ts 가 가른다).
     //  창(비-thin)은 손대지 않는다 — 그건 대화창이 지금 대화를 이어 읽는 통로다.
     if (thin) {
-      const known = (await sessionConvsFor(id).catch(() => [])).map((c) => c.conv_uuid);
-      const exclusive = !!cwd && !(await dirSharedWithOtherSession(id, cwd));
+      const convs = await sessionConvsFor(id).catch(() => []);
+      const known = convs.map((c) => c.conv_uuid);
+      //  #6302 — 지금 폴더 밖(codex 는 대화가 날마다 다른 칸에 쌓인다)의 지난 대화는 **기록된 경로**로 찾는다. 그 주인의 뿌리 안 ·
+      //   그 대화의 이름일 때만 믿는다(knownConvFiles — 훅 보고 경로에 거는 검사와 같은 자).
+      const knownFiles = knownConvFiles(io, convs, io.roots(ownerHomes(owner), owner));
+      //  #6302 — «이 작업 폴더를 이 박스만 쓴다» 가 «대화 폴더의 형제가 다 이 박스의 것» 이 되는 건 **대화 폴더가 작업 폴더의 칸일 때뿐**이다
+      //   (siblings.perCwd). codex 의 날짜 칸엔 그날 그 홈의 모든 codex 대화가 있다 — 종전엔 그걸 다 이 세션 타임라인에 이었다.
+      const exclusive = !!io.siblings?.perCwd && !!cwd && !(await dirSharedWithOtherSession(id, cwd));
       const requester = idOf(userOf(req));
       const report: ConvChainReport = { dropped: 0 };
       // 폴더에서 찾은 후보와 기록된 대화를 함께 확인한다. 파일이 옮겨진 기록도 다른 박스에 속할 수 있다.
       const candidates = exclusive ? [...new Set([...known, ...await convUuidsInDir(io, tfs, found.file)])] : known;
       const taken = await convsTakenByOtherSession(id, candidates);
       const chain = await resolveConvChain(io, tfs, {
-        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, taken,
+        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, knownFiles, taken,
         budget: THIN_CHAIN_MAX_BYTES,
         hasArchivedLog: (conv) => ownedSessionHasLog(conv, requester),
         report,

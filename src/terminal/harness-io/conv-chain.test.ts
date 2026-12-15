@@ -8,8 +8,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { claudeIo } from "./claude.js";
+import { codexIo } from "./codex.js";
+import { antigravityIo } from "./antigravity.js";
 import { localTranscriptFs, type TranscriptFs } from "./transcript-fs.js";
-import { resolveConvChain, readThinChain, convUuidsInDir, trailHeadCut, headTitleHeader } from "./conv-chain.js";
+import { resolveConvChain, readThinChain, convUuidsInDir, knownConvFiles, trailHeadCut, headTitleHeader } from "./conv-chain.js";
 
 let pass = 0;
 const t = async (name: string, fn: () => Promise<void> | void): Promise<void> => { await fn(); pass++; console.log(`ok  ${name}`); };
@@ -151,6 +153,87 @@ await t("[17] 끝난 대화는 두 번 읽어도 같은 답(캐시가 답을 바
   const a = await readThinChain(claudeIo, localTranscriptFs, chain, 8 * MB, "t17");
   const b = await readThinChain(claudeIo, localTranscriptFs, chain, 8 * MB, "t17");
   assert.deepEqual(saysOf(b.ndjson), saysOf(a.ndjson));
+});
+
+// ── #6302 Codex — 대화 파일은 **날짜 칸**(`sessions/Y/M/D/rollout-<시각>-<대화 id>.jsonl`)에 쌓인다 ─────────────
+//  그 칸은 작업 폴더가 아니라 **그날 그 홈의 모든 codex 대화**다(실측 2026-12-15 이 맥: 하루 칸 44벌 — 다른 프로젝트 세션 ·
+//  승인 검토(guardian) · 보조 에이전트(forked_from_id) · codex exec 작업이 섞여 있다. 비격리 홈은 구성원 모두가 같은 칸을 쓴다).
+//  종전 사슬은 파일 이름(`rollout-…-<id>`)을 그대로 대화 id 로 읽었다 — 그래서 기록된 지난 대화를 못 찾았고([C1]),
+//  단독 작업 폴더면 그 칸의 **남의 대화를 전부** 이 세션 타임라인에 이어 붙였다([C2] — 배제 목록도 이름 꼴이 달라 못 걸렀다).
+const home = path.join(tmp, "home");
+const cxRoots = codexIo.roots([home], "yoon");
+const cxDay = (d: string): string => path.join(cxRoots[0], "2026", "12", d);
+const cx = (n: number): string => `01a2780${n}-0000-7000-8000-00000000000${n}`;
+/** codex rollout 한 벌(0.172 실측 꼴 — session_meta 머리 + 사람 말은 response_item role=user). */
+function rollout(dir: string, id: string, says: string[], opts: { mtime: number; at: string }): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const lines = [JSON.stringify({ timestamp: "2026-12-15T01:00:00.000Z", type: "session_meta", payload: { id, cwd: "/w/p", originator: "codex-tui", cli_version: "0.172.0", source: "cli" } })];
+  says.forEach((s, i) => {
+    lines.push(JSON.stringify({ timestamp: `2026-12-15T01:0${i}:00.000Z`, type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: s }] } }));
+    lines.push(JSON.stringify({ timestamp: `2026-12-15T01:0${i}:01.000Z`, type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "네" }] } }));
+  });
+  const file = path.join(dir, `rollout-2026-12-${path.basename(dir)}T${opts.at}-${id}.jsonl`);
+  fs.writeFileSync(file, lines.join("\n") + "\n");
+  fs.utimesSync(file, opts.mtime, opts.mtime);
+  return file;
+}
+const cxOld = rollout(cxDay("14"), cx(5), ["어제 질문"], { mtime: 500, at: "23-50-00" });           // 이 박스의 지난 대화 — **다른 날 칸**
+const cxMine = rollout(cxDay("15"), cx(1), ["내 지난 질문"], { mtime: 1000, at: "09-00-00" });     // 이 박스의 지난 대화 — 같은 칸
+rollout(cxDay("15"), cx(2), ["다른 박스의 질문"], { mtime: 2000, at: "09-10-00" });                // 다른 박스가 기록한 대화
+rollout(cxDay("15"), cx(3), ["기록 없는 남의 질문"], { mtime: 3000, at: "09-20-00" });              // 어느 박스에도 기록 안 된 대화(승인 검토 · 남의 터미널)
+const cxCur = rollout(cxDay("15"), cx(4), ["지금 질문"], { mtime: 4000, at: "09-30-00" });
+const cxBase = { curFile: cxCur, curUuid: cx(4), curSize: sizeOf(cxCur), budget: 8 * MB };
+const cxIds = async (o: Partial<Parameters<typeof resolveConvChain>[2]> & { exclusive: boolean }): Promise<string[]> =>
+  (await resolveConvChain(codexIo, localTranscriptFs, { ...cxBase, ...o })).map((c) => c.uuid);
+
+await t("[C1] codex — 기록된 지난 대화가 같은 날 칸에 있으면 이어 붙는다(종전: 이름 꼴이 달라 빠졌다)", async () => {
+  assert.deepEqual(await cxIds({ exclusive: false, known: [cx(1)] }), [cx(1), cx(4)]);
+});
+
+await t("[C2] codex — 작업 폴더를 이 박스만 써도 날짜 칸의 **남의 대화는 안 섞인다**(종전: 칸의 rollout 전부가 섞였다)", async () => {
+  //  라우트는 단독 폴더면 배제 목록을 폴더 이름들로 묻는다 — 종전엔 그 이름이 대화 id 꼴이 아니라 배제가 빈손이었다. 빈 배제를 그대로 준다.
+  assert.deepEqual(await cxIds({ exclusive: true, known: [cx(1)], taken: new Set() }), [cx(1), cx(4)]);
+  assert.deepEqual(await cxIds({ exclusive: true }), [cx(4)], "기록이 없으면 지금 대화뿐 — 칸의 형제를 이 박스의 것으로 추측하지 않는다");
+});
+
+await t("[C3] codex — 다른 날 칸의 지난 대화는 **기록된 경로**로 찾는다(오래된 → 최신)", async () => {
+  const knownFiles = knownConvFiles(codexIo, [{ conv_uuid: cx(5), transcript_path: cxOld }, { conv_uuid: cx(1), transcript_path: cxMine }], cxRoots);
+  assert.deepEqual(await cxIds({ exclusive: false, known: [cx(5), cx(1)], knownFiles }), [cx(5), cx(1), cx(4)]);
+  assert.deepEqual(await cxIds({ exclusive: false, known: [cx(5), cx(1)], knownFiles, taken: new Set([cx(5)]) }), [cx(1), cx(4)], "남이 가진 대화는 경로가 있어도 뺀다");
+});
+
+await t("[C4] 기록된 경로는 믿을 것만 — 그 주인의 뿌리 밖 · 다른 대화의 이름 · 규약 밖 이름은 버린다", () => {
+  const outside = path.join(tmp, "elsewhere", path.basename(cxOld));
+  const files = knownConvFiles(codexIo, [
+    { conv_uuid: cx(5), transcript_path: cxOld },                                   // 믿는다
+    { conv_uuid: cx(6), transcript_path: outside.replace(cx(5), cx(6)) },           // 뿌리 밖
+    { conv_uuid: cx(7), transcript_path: cxMine },                                  // 이름은 cx(1) 의 것 — 짝이 안 맞는다
+    { conv_uuid: cx(8), transcript_path: path.join(cxDay("15"), `${cx(8)}.jsonl`) }, // codex 대화 파일 이름이 아니다
+    { conv_uuid: cx(9), transcript_path: null },
+    { conv_uuid: cx(1), transcript_path: `${cxDay("15")}/../15/${path.basename(cxMine)}` }, // 정규화 안 된 경로
+  ], cxRoots);
+  assert.deepEqual([...files.entries()], [[cx(5), cxOld]]);
+});
+
+await t("[C5] codex — 폴더의 대화 id 는 rollout 이름의 대화 id 칸이다(배제 목록을 묻는 열쇠)", async () => {
+  assert.deepEqual((await convUuidsInDir(codexIo, localTranscriptFs, cxCur)).slice().sort(), [cx(1), cx(2), cx(3), cx(4)]);
+});
+
+await t("[C6] codex — 사슬을 읽으면 이 박스의 질문만, 오래된 순으로", async () => {
+  const knownFiles = knownConvFiles(codexIo, [{ conv_uuid: cx(5), transcript_path: cxOld }], cxRoots);
+  const chain = await resolveConvChain(codexIo, localTranscriptFs, { ...cxBase, exclusive: true, known: [cx(5), cx(1)], knownFiles, taken: new Set() });
+  const { ndjson } = await readThinChain(codexIo, localTranscriptFs, chain, 8 * MB, "c6");
+  assert.deepEqual(saysOf(ndjson), ["어제 질문", "내 지난 질문", "지금 질문"]);
+});
+
+await t("[C7] 대화마다 폴더가 따로인 하네스(antigravity)는 폴더 형제를 사슬로 안 쓴다 — 같은 대화의 두 파일이 겹쳐 읽히지 않는다", async () => {
+  //  antigravity 는 한 대화 폴더에 transcript.jsonl · transcript_full.jsonl 둘을 둘 수 있다(같은 대화의 두 판). 종전 사슬은 단독 폴더면
+  //   둘 다 «이 박스의 대화» 로 이어 붙였다.
+  const d = path.join(tmp, "agy", "conv-1", ".system_generated", "logs"); fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, "transcript.jsonl"), "{}\n"); fs.utimesSync(path.join(d, "transcript.jsonl"), 1000, 1000);
+  const cur = path.join(d, "transcript_full.jsonl"); fs.writeFileSync(cur, "{}\n");
+  const chain = await resolveConvChain(antigravityIo, localTranscriptFs, { curFile: cur, curUuid: "conv-1", curSize: sizeOf(cur), budget: 8 * MB, exclusive: true });
+  assert.deepEqual(chain.map((c) => c.file), [cur]);
 });
 
 // ── #6308 «앞이 잘렸나»(trailHeadCut) — 스크래치 사양 F 표. 판정은 «이 박스가 기록한 가장 오래된 대화를 앞까지 담았나» 다 ──

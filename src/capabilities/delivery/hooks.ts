@@ -16,9 +16,15 @@ import { HOOK_HARNESSES, HOOK_HARNESSES_MSG, parseTargetMembers, restRead, restR
 
 // 커스텀 훅(org_hook)이 붙을 수 있는 이벤트 — DB 제약(org_hook_event_chk)·run-custom 배선(runnerHooksBlock)과 일치 유지.
 //  Claude 31개 이벤트 중 저빈도·유용한 라이프사이클만 노출(MessageDisplay 등 상시발화는 perf 위해 제외).
-//  Codex(0.142.0 실측)는 이 중 **SessionEnd·Notification 을 뺀 8개**를 지원하고 러너도 그 8개에 배선된다
-//  (kit/setup/user-install.mjs CODEX_RUNNER_EVENTS). 반대로 Codex 고유 이벤트 PermissionRequest·SubagentStart 는
-//  아직 이 목록에 없어 조직 훅으로 등록할 수 없다 — 필요해지면 여기와 DB 제약(org_hook_event_chk)을 함께 넓힌다.
+//  Codex 는 이 중 **Notification 을 뺀 9개**를 그대로 발화하고 러너도 그 9개에 배선된다(kit/setup/user-install.mjs
+//  CODEX_RUNNER_EVENTS). SessionEnd 는 0.149.1 부터 발화한다(#1884 실측 — 종전 이 줄의 «8개» 는 0.142 실측이었다).
+//  Notification 은 codex 에 없다(0.172.0 훅 스키마의 이벤트 11개에 없음) — 사람의 승인을 기다리는 자리는 PermissionRequest 다.
+//   러너는 codex 의 PermissionRequest 로 `Notification` 으로 불리면 그 요청을 Claude 의 Notification(permission_prompt) 모양으로 바꿔
+//   이 목록의 Notification 훅을 돌린다(자동 검토가 답하는 요청은 사람에게 안 뜨므로 건너뛴다 — run-custom.mjs codexPermissionNotice, #6302).
+//   그 엔트리(`[[hooks.PermissionRequest]]` → `run-custom.mjs Notification`)가 codex 관리 블록에 걸려야 실제로 돈다 — codex 훅 믿음 키가
+//   이벤트별 순번이라 관리 블록 **맨 끝**에 붙인다(user-install codexManagedBlock 머리말).
+//  Codex 고유 이벤트 PermissionRequest·SubagentStart 자체는 아직 이 목록에 없어 조직 훅으로 등록할 수 없다 — 필요해지면 여기와
+//  DB 제약(org_hook_event_chk)을 함께 넓힌다.
 const HOOK_EVENTS = new Set(["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "Notification", "PreCompact", "PostCompact"]);
 
 // 커스텀 훅 source_code 해소 — target_members 와 같은 '미지정=보존' 규약(#970).
@@ -105,7 +111,7 @@ export const hooksCapabilities: Capability[] = [
       id: z.string().describe("훅 id(슬러그) — 있으면 수정, 없으면 생성"),
       event: z.enum(["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "Notification", "PreCompact", "PostCompact"])
         .optional()
-        .describe("발화 라이프사이클 이벤트. Codex 는 SessionEnd·Notification 을 제외한 8개 지원(0.142 실측). 미전송=기존 유지(#970, 신규 훅은 필수)"),
+        .describe("발화 라이프사이클 이벤트. Codex 는 Notification 을 뺀 9개를 발화한다(SessionEnd 는 0.149.1 부터) — Codex 에는 Notification 이 없고 승인 대기는 PermissionRequest 다. 미전송=기존 유지(#970, 신규 훅은 필수)"),
       source_code: z.string().optional().describe("훅 본문(멤버 디스크에 굳히지 않고 런너가 매 세션 fetch). 평문 시크릿은 hard-block. 미전송=기존 유지, 빈 문자열=지움(#970)"),
       harness: z.enum(["claude", "codex", "openclaw", "opencode", "antigravity", "grok", "cursor", "all"]).optional().describe("대상 하네스(기본 all). 미전송=기존 유지(#970)"),
       matcher: z.string().nullable().optional().describe("PreToolUse/PostToolUse 등에서 대상 툴 매칭 패턴. null/빈값=전체매칭, 미전송=기존 유지(#970)"),

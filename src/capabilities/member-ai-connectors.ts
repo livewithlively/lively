@@ -4,7 +4,8 @@
 //    앱 × 구성원으로 읽는다. 담는 것은 앱 이름 · 상태 · 시각뿐이다(주소·계정 이메일은 재는 자리에서 버린다).
 //  · 새로 확인은 **본인 것만**(memory — 같은 자리를 띄우는 collect_claude_run 과 같은 권한)이다 — 그 사람 홈에서 그 사람 Claude CLI 를 돌린다. 남의 것을 재는 길은 열지 않는다
 //    (그 사람 계정을 들여다보는 일이라, 그 사람의 수집 실행(T11)이 자기 시작 때 재는 것으로 충분하다).
-//  · 정책은 관리자 — 끄면 세션 안내문·claude 세션의 claude.ai 커넥터·구성원 AI 계정 수집이 함께 막힌다(org/store/member-ai-connectors.ts).
+//  · 정책은 관리자 — 끄면 세션 안내문·claude 세션의 claude.ai 커넥터·codex 세션의 ChatGPT 앱(#6302)·구성원 AI 계정 수집이 함께 막힌다
+//    (org/store/member-ai-connectors.ts · 판정 terminal/claude-ai-connectors-policy.ts).
 //  · 제공자(#5999) — 보기 · 새로 확인은 provider 를 받는다. 생략하면 claude 이고 그 응답은 이 인자가 생기기 전과 같다(잠긴 연결 스킬
 //    liv-connect-claude 와 화면이 인자 없이 부른다). chatgpt 는 출시 스위치가 켜진 워크스페이스에서만 답한다 — 꺼져 있으면 재지도
 //    보여 주지도 않는다(skipped:'switch-off').
@@ -133,7 +134,7 @@ const memberAiConnectorsPolicySet: Capability = {
   description:
     "이 워크스페이스가 구성원 Claude 커넥터(구성원이 자기 Claude 계정에 연결한 앱)를 쓰나. " +
     "allowed:true(기본) — 세션 안내문이 «같은 서비스면 조직 연결(ext__) 먼저, 라이블리에 없으면 본인 Claude 커넥터 1순위» 다. " +
-    "allowed:false — 안내문이 «ext__ 만» 으로 바뀌고, 라이블리가 띄우는 claude 세션에 claude.ai 커넥터를 싣지 않으며, 구성원 AI 계정 수집이 돌지 않는다" +
+    "allowed:false — 안내문이 «ext__ 만» 으로 바뀌고, 라이블리가 띄우는 claude 세션에 claude.ai 커넥터를 · codex 세션에 ChatGPT 에 연결한 앱(codex_apps)을 싣지 않으며, 구성원 AI 계정 수집이 돌지 않는다" +
     "(구성원 자기 PC 의 CLI 에는 안내문만 닿는다). 바꾼 값은 **새 세션부터** 적용된다. 관리자. " +
     "REST 등가: POST /api/ui/member-ai-connectors/policy {allowed}.",
   scope: "admin",

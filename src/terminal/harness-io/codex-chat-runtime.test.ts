@@ -9,6 +9,7 @@ import {
   sessionEnv,
 } from "./codex-chat-runtime.js";
 import type { AppServerTransport } from "./codex-app-server.js";
+import { registerGatewayCapabilities } from "../../sessions/gateway-capabilities.js";
 
 let pass = 0;
 const t = async (name: string, fn: () => Promise<void> | void): Promise<void> => {
@@ -21,6 +22,7 @@ const t = async (name: string, fn: () => Promise<void> | void): Promise<void> =>
 function fakeServer(o: { failOn?: string; failMessage?: string; closeOnSend?: boolean; noTurnNotify?: boolean } = {}) {
   const argvSeen: string[][] = [];
   const sentMethods: string[] = [];
+  const threadConfigs: unknown[] = [];
   let closed = 0;
   const factory = (argv: string[]): AppServerTransport => {
     argvSeen.push(argv);
@@ -31,6 +33,7 @@ function fakeServer(o: { failOn?: string; failMessage?: string; closeOnSend?: bo
         const m = JSON.parse(line);
         if (!m.method) return;
         sentMethods.push(m.method);
+        if (m.method === "thread/start" || m.method === "thread/resume") threadConfigs.push(m.params.config);
         if (m.id === undefined) return;                       // 알림엔 답이 없다
         if (o.failOn && m.method === o.failOn) {
           setImmediate(() => onLine?.(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32600, message: o.failMessage ?? `${m.method} 거부` } })));
@@ -51,7 +54,7 @@ function fakeServer(o: { failOn?: string; failMessage?: string; closeOnSend?: bo
       close: () => { closed++; onClose?.("closed"); },
     };
   };
-  return { factory, argvSeen, sentMethods, closedCount: () => closed };
+  return { factory, argvSeen, sentMethods, threadConfigs, closedCount: () => closed };
 }
 
 const base = (extra: Record<string, unknown> = {}) => ({ sessionId: "s1", cwd: "/work", osUser: null, ...extra }) as any;
@@ -95,6 +98,18 @@ await t("N2 threadId 를 주면 resume 으로 이어 연다", async () => {
   assert.ok(f.sentMethods.includes("thread/resume"));
   assert.ok(!f.sentMethods.includes("thread/start"));
   assert.equal(r.threadId, "T-old");
+});
+
+await t("조직에서 개인 AI 커넥터를 막으면 app-server의 새 대화와 복원에 적용", async () => {
+  registerGatewayCapabilities({ memberAiConnectorsPolicy: async () => "blocked" });
+  try {
+    const f = fakeServer();
+    await ensureCodexChat(base({ transportFactory: f.factory }));
+    await ensureCodexChat(base({ sessionId: "s-restored", threadId: "T-old", transportFactory: f.factory }));
+    assert.deepEqual(f.threadConfigs, [{ "features.apps": false }, { "features.apps": false }]);
+  } finally {
+    registerGatewayCapabilities({ memberAiConnectorsPolicy: undefined });
+  }
 });
 
 await t("★ N3 resume 이 거부되면(=TUI 가 쥐고 있다) 새 스레드로 덮지 않고 실패시킨다", async () => {

@@ -48,8 +48,9 @@
 // ── 쓰는 곳 ──
 //  work-flag(대화 id · 단계 · 마지막 말 보고) · run-custom(조직 훅 env · «이어 간다» 알림) · stop-writeback-gate(«이어 간다» 알림) ·
 //   stop-hold(그 알림 자체가 한 번 더 거른다) · MCP 프록시(x-lively-nested).
-//  usage-report 는 쓰지 않는다 — 상시 세션의 대화형 Claude 상태줄(statusLine)에만 배선되고(catalog managedStatusLineSpec) 비대화 실행엔
-//   상태줄이 없다. 사용량도 세션이 아니라 토큰의 계정으로 묶인다.
+//  usage-report 의 Claude 입구(상태줄)는 쓰지 않는다 — 상시 세션의 대화형 Claude 상태줄(statusLine)에만 배선되고(catalog managedStatusLineSpec)
+//   비대화 실행엔 상태줄이 없다. 사용량도 세션이 아니라 토큰의 계정으로 묶인다. 코덱스 입구(#6302 — 턴 끝 대화 기록의 한도)는 work-flag 가
+//   이 판정 **뒤에서만** 부른다 — 사람 세션 안의 `codex exec` 는 사용량을 보내지 않는다.
 import { readFileSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { spawnSync as nodeSpawnSync } from "node:child_process";
 

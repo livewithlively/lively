@@ -3083,7 +3083,7 @@ async function cmdRun(rest0) {
 
 // `lively mode [normal|readonly|incognito]` — 디폴트 실행 모드 조회/설정(~/.lively/mode). lively run 이 --mode 없을 때 이걸 읽는다.
 async function cmdMode(rest0) {
-  //  `--session <id>` — 이 세션의 상태를 볼 때만 쓴다(코덱스의 셸에는 세션 id 가 없다). 기본 모드를 바꾸는 인자가 아니다.
+  //  `--session <id>` — 이 세션의 상태를 볼 때만 쓴다(없으면 하네스가 셸에 싣는 세션 id — shellSession). 기본 모드를 바꾸는 인자가 아니다.
   const si = rest0.indexOf("--session");
   const sessArg = si > -1 ? String(rest0[si + 1] || "") : "";
   const rest = si > -1 ? rest0.filter((_, i) => i !== si && i !== si + 1) : rest0;
@@ -3091,7 +3091,7 @@ async function cmdMode(rest0) {
   if (!m) {
     const cur = defaultMode();
     //  AI 세션 안에서 부르면(/lively-mode 가 인자 없이 부른다) 이 세션의 지금 상태를 먼저 말한다 — on · readonly · off.
-    const sidNow = sessArg || String(process.env.CLAUDE_CODE_SESSION_ID || "").trim();
+    const sidNow = sessArg || shellSessionId();
     if (sidNow) {
       try {
         const rs = await loadRecordScope();
@@ -3099,7 +3099,7 @@ async function cmdMode(rest0) {
           const st = rs.sessionModeNow({ env: process.env, sid: sidNow, lively: LIVELY });
           const label = st.mode === "incognito" ? "off(꺼짐)" : st.mode === "readonly" ? "readonly(읽기전용)" : "on(켜짐)";
           say(`이 세션: ${bold(label)}${st.from === "env" ? dim(" — 열 때 정한 모드") : st.from === "mark" ? dim(" — 이 세션 안에서 바꿈") : ""}`);
-          say(dim("  바꾸기: lively on | off | readonly  (AI 세션 안에서는 /lively-mode on | off | readonly)"));
+          say(dim(`  바꾸기: lively on | off | readonly  (AI 세션 안에서는 ${modeHere()} on | off | readonly)`));
         }
       } catch { /* 세션 상태는 덤이다 — 못 읽어도 기본 모드는 보인다 */ }
     }
@@ -3161,6 +3161,13 @@ async function recordScopeState() {
 const scopeSummary = (sc, onOff) => `${SCOPE_LABEL[sc.scope]} · ${sc.scope === "anywhere" ? "제외 폴더" : "작업 폴더"} ${sc.roots}개 · 지금 폴더 ${onOff(sc.inScope)}`;
 // 등록·삭제 결과를 서버에 올렸는지 한 줄로 — 못 올렸으면 언제 다시 하는지까지 말한다.
 const syncNote = (synced) => synced ? "" : dim("\n  지금은 서버에 못 닿아 이 컴퓨터에만 저장했습니다 — 다음 세션 시작 때 서버(웹 설정)에도 올립니다.");
+//  켠 뒤 «지금 열려 있는 세션» 에 무엇이 붙나 — 클로드는 도구까지 다음 메시지부터다(MCP 프록시가 tools/list_changed 로 목록을 다시 받게 한다).
+//   코덱스는 세션 중 도구 목록 갱신을 아직 지원하지 않아(mcp_tool_list_changed — codex-rs features/src/lib.rs @rust-v0.172.0 · @rust-v0.177.4
+//   모두 UnderDevelopment · 기본 꺼짐) 맥락·기록만 다음 메시지부터고 도구는 새 세션부터다(hooks/record-scope.mjs outsideNotice 와 같은 말).
+//   세션을 열 때 이미 받은 도구는 프록시가 호출마다 범위를 보므로 그대로 다시 쓴다. 이 CLI 를 부른 세션이 코덱스일 때만 바꾼다(shellSession).
+const joinedNote = () => inCodexSession()
+  ? "  이 폴더와 그 아래에서 연 AI 는 라이블리에 연결됩니다. 지금 이 코덱스 세션은 맥락·기록이 다음 메시지부터 붙고, 라이블리 도구는 새 세션부터 보입니다(코덱스가 세션 중 도구 목록 갱신을 아직 지원하지 않습니다 — 세션을 열 때 이미 보이던 도구는 그대로 씁니다)."
+  : "  이 폴더와 그 아래에서 연 AI 는 라이블리에 연결됩니다. 지금 열려 있는 세션은 다음 메시지부터 연결됩니다.";
 const unsyncedNote = (s) => s ? "" : dim(" (서버에서 아직 받아 오지 않았습니다 — 지금은 종전처럼 어디서나 켜집니다)");
 
 // `lively scope` — 이 컴퓨터의 기록 범위 조회. 방식은 조직이 정한다 — 인자를 주면 어디서 바꾸는지 알려 주고 끝낸다.
@@ -3269,7 +3276,7 @@ async function cmdWorkRoot(rawRest) {
     const offOrg = (s?.off_roots || []).find((x) => key(x) === key(target));   // 이 컴퓨터에서 끈 조직 줄이면 그 줄을 다시 켠다
     const r = await change({ add: [offOrg || target] });
     say(green(offOrg ? `✓ 조직 작업 폴더를 이 컴퓨터에서 다시 켰습니다: ${bold(offOrg)}` : `✓ 작업 폴더로 등록했습니다: ${bold(target)}`));
-    say(dim("  이 폴더와 그 아래에서 연 AI 는 라이블리에 연결됩니다. 지금 열려 있는 세션은 다음 메시지부터 연결됩니다.") + syncNote(r.synced));
+    say(dim(joinedNote()) + syncNote(r.synced));
     report(offOrg ? "reenabled" : "added", r.synced);
     return;
   }
@@ -3307,7 +3314,7 @@ async function workRootAnywhere({ rs, s, sub, target, key, whole, change, orgLin
       const isOrg = !!orgLine(s?.org?.exclude_roots);
       const r = await change({ exclude_remove: [inEx] });
       say(green(isOrg ? `✓ 조직 제외 폴더를 이 컴퓨터에서 껐습니다(이제 켜집니다): ${bold(inEx)}` : `✓ 제외 목록에서 뺐습니다: ${bold(inEx)}`));
-      say(dim("  이 폴더와 그 아래에서 연 AI 는 라이블리에 연결됩니다. 지금 열려 있는 세션은 다음 메시지부터 연결됩니다.") + syncNote(r.synced));
+      say(dim(joinedNote()) + syncNote(r.synced));
       report("unexcluded", r.synced);
       return;
     }
@@ -3337,8 +3344,36 @@ async function workRootAnywhere({ rs, s, sub, target, key, whole, change, orgLin
 // ── 스위치 — `lively off` · `lively on` (상민님 2026-11-18) ───────────────────────
 //  /lively-mode on|off(코덱스 $lively-mode · 별칭 /lively-connect·/lively-disconnect)가 부르는 것. 기본은 **이 세션만**이다 — 스위치를 누른
 //  그 대화만 끄고 켠다. 이후 세션까지 기억시키려면 `--remember`(= work-root remove|add — 그 폴더와 그 아래 전부, 이 컴퓨터에 남는다).
-//  세션은 `--session <id>`(시작 알림이 AI 에게 준 명령에 실려 온다) 또는 클로드가 셸에 싣는 CLAUDE_CODE_SESSION_ID 로 안다.
+//  세션은 `--session <id>`(시작 알림이 AI 에게 준 명령에 실려 온다) 또는 하네스가 셸에 싣는 세션 id(shellSession)로 안다.
 //  표식·판정은 hooks/record-scope.mjs «이 세션만 끄기» — 훅은 그 세션에서 멈추고, 라이블리 도구 호출은 러너가 막는다.
+
+/**
+ * 셸에서 «이 세션» — 하네스가 셸 명령에 싣는 세션 id. 표식(~/.lively/session-off/<id>)은 훅이 **훅 입력의 session_id** 로 읽으므로
+ *  그것과 같은 값이어야 한다.
+ *   · 클로드: CLAUDE_CODE_SESSION_ID(= 훅 입력 session_id — 종전 그대로).
+ *   · 코덱스: 셸 명령마다 CODEX_SESSION_ID(뿌리 세션 id — 서브에이전트 스레드도 뿌리 것을 같이 쓴다)와 CODEX_THREAD_ID(그 스레드)를 싣는다
+ *     (codex-rs core/src/exec_env.rs inject_session_env · unified_exec/process_manager.rs @rust-v0.172.0 — 0.177.4 도 같다). 훅 입력의
+ *     session_id 는 뿌리 세션 id 다(core/src/hook_runtime.rs sess.session_id() — «session_id is equal to the root thread's ID»,
+ *     session/session.rs). 그래서 CODEX_SESSION_ID 가 먼저다 — 서브에이전트 셸에서 CODEX_THREAD_ID 를 쓰면 훅이 모르는 id 에 표식을 세운다.
+ *     CODEX_THREAD_ID 는 CODEX_SESSION_ID 가 없던 판(0.150 전 — 그땐 뿌리 스레드 셸만 있다)의 폴백이다.
+ *   · 둘 다 있으면(한쪽 하네스 셸에서 다른 쪽을 띄워 env 를 상속) 띄운 하네스(LIVELY_HARNESS stamp, 없으면 claude) 것부터 —
+ *     repo-worktree-core.mjs sessionKey 와 같은 순서. 실측 근거는 그 머리말(코덱스 셸이 띄운 claude 는 부모의 CODEX_* 를 상속한다).
+ *  @returns {{ harness: "claude"|"codex", sid: string } | null} sid 꼴 검사(isSessionId)는 부르는 쪽이 한다(종전과 같다).
+ */
+export function shellSession(env = process.env) {
+  const claude = String(env.CLAUDE_CODE_SESSION_ID || "").trim();
+  const codex = String(env.CODEX_SESSION_ID || env.CODEX_THREAD_ID || "").trim();
+  const order = String(env.LIVELY_HARNESS || "").trim().toLowerCase() === "codex"
+    ? [["codex", codex], ["claude", claude]]
+    : [["claude", claude], ["codex", codex]];
+  const hit = order.find(([, sid]) => sid);
+  return hit ? { harness: hit[0], sid: hit[1] } : null;
+}
+const shellSessionId = () => shellSession()?.sid || "";
+//  이 CLI 를 부른 AI 세션이 코덱스인가 — 사람에게 돌려줄 문구(손잡이 이름 · 도구가 언제 붙나)를 하네스에 맞출 때만 쓴다.
+const inCodexSession = () => shellSession()?.harness === "codex";
+//  사람에게 가리키는 스위치 이름 — 클로드는 슬래시 커맨드, 코덱스는 스킬(`$lively-mode` — hooks/record-scope.mjs modeHint 와 같은 값).
+const modeHere = () => (inCodexSession() ? "$lively-mode" : "/lively-mode");
 function switchArgs(rest) {
   const o = { remember: false, yes: false, session: "", path: "" };
   for (let i = 0; i < rest.length; i++) {
@@ -3352,7 +3387,7 @@ function switchArgs(rest) {
   }
   return o;
 }
-const switchSession = (rs, o) => { const sid = o.session || String(process.env.CLAUDE_CODE_SESSION_ID || "").trim(); return rs.isSessionId(sid) ? sid : ""; };
+const switchSession = (rs, o) => { const sid = o.session || shellSessionId(); return rs.isSessionId(sid) ? sid : ""; };
 
 async function cmdOff(rest) {
   const rs = await loadRecordScope();
@@ -3375,11 +3410,11 @@ async function cmdOff(rest) {
   say(green("✓ 이 세션에서 라이블리를 껐습니다.") + dim(` (세션 ${sid})`)
     + dim("\n  지금부터 기록·대화 업로드가 멈추고 라이블리 도구 호출이 막힙니다. 이미 올라간 앞부분 대화는 그대로 남습니다."
       + "\n  이 세션에만 적용됩니다 — 새 세션은 다시 켜진 채로 시작합니다."));
-  say(`  다시 켜기: /lively-mode on ${dim(`(lively on --session ${sid})`)} · 읽기만: /lively-mode readonly`);
+  say(`  다시 켜기: ${modeHere()} on ${dim(`(lively on --session ${sid})`)} · 읽기만: ${modeHere()} readonly`);
   //  기억시키는 법 — 원하는 사람만. 폴더로는 못 끄는 자리(프로젝트 폴더)는 그렇다고 말한다.
   if (d.reason === "project") say(dim(`  (이 폴더는 라이블리 프로젝트 폴더(${d.root})라 폴더 단위로는 끌 수 없습니다 — 세션마다 끄거나 lively run --incognito 로 엽니다.)`));
   else if (d.reason === "work_root" && key2(rs, d.root) !== key2(rs, here)) say(`  이후 세션에서도 끄려면: 작업 폴더 ${bold(d.root)} 를 목록에서 뺍니다 — lively off --remember "${d.root}" ${dim("(그 폴더와 그 아래 모든 폴더에 적용됩니다)")}`);
-  else say(`  이후 세션에서도 이 폴더를 끄려면: /lively-mode off 기억 ${dim("(lively off --remember)")} — ${bold(here)} 와 그 아래 모든 폴더에 적용됩니다.`);
+  else say(`  이후 세션에서도 이 폴더를 끄려면: ${modeHere()} off 기억 ${dim("(lively off --remember)")} — ${bold(here)} 와 그 아래 모든 폴더에 적용됩니다.`);
 }
 const key2 = (rs, p) => rs.rootKey(p, HOME);
 
@@ -3438,7 +3473,7 @@ async function cmdReadonly(rest) {
   say(green("✓ 이 세션을 읽기전용으로 바꿨습니다.") + dim(` (세션 ${sid})`)
     + dim("\n  지금부터 기록·대화 업로드가 멈추고, 라이블리에 쓰는 도구 호출이 막힙니다. 회사 맥락과 읽는 도구는 그대로입니다."
       + "\n  이미 올라간 앞부분 대화는 그대로 남습니다. 이 세션에만 적용됩니다 — 새 세션은 다시 켜진 채로 시작합니다."));
-  say(`  다시 켜기: /lively-mode on ${dim(`(lively on --session ${sid})`)} · 끄기: /lively-mode off`);
+  say(`  다시 켜기: ${modeHere()} on ${dim(`(lively on --session ${sid})`)} · 끄기: ${modeHere()} off`);
 }
 
 // `lively mcp-local` — 로컬 조작 stdio MCP 서버를 이 프로세스에서 실행(하네스가 매 세션 spawn, 사람이 직접 칠 일 없음).
@@ -4059,7 +4094,7 @@ ${bold("작업")}
   workspace              지금 매여 있는 워크스페이스 + 이 PC 노드가 같은 곳을 보고 있는지
       switch             다른 워크스페이스로 옮기기 ${dim("(다시 로그인 — 노드·MCP 도 함께 따라갑니다)")}
   resume <세션id>         다른 환경/멤버에서 만든 내 세션을 이 PC 로 이어받기 ${dim("--node <id>  --print(내려받기만)")}
-  backfill                이 PC 의 기존 claude 대화 기록을 중앙에 소급 업로드(웹뷰에 과거 세션도) ${dim("--dry-run")}
+  backfill                이 PC 의 기존 대화 기록을 중앙에 소급 업로드 ${dim("--harness claude|codex (기본 claude)  --dry-run")}
   share [<세션id>]         이 세션(진행 중 포함)을 팀원과 공유 — 최신 내용 올리고 열람 링크 출력 ${dim("--node <id>  --json")}
   delegate "<작업>"       무거운 작업을 워커/중앙에 위탁 — 진행을 미러하며 결과 출력 후 종료 ${dim('예: lively delegate "테스트 실행" --ram 2048')}
       --repo <이름> [--ref main]  대상 레포 자동 준비(공유 base→worktree, cwd 로)  ${dim("--ram/--cpu/--disk N  --docker  --node <id>  --timeout <초>")}
@@ -4203,7 +4238,7 @@ async function cmdBackfill(args) {
 }
 async function cmdShare(args) {
   const { sessionCommands } = await import(new URL("./cmd-session.mjs", import.meta.url));
-  return sessionCommands(cliCtx()).cmdShare(args);
+  return sessionCommands({ ...cliCtx(), shellSession }).cmdShare(args);
 }
 
 // lively file address <경로> · file path <주소> · file url <주소> [--put] [--ttl 초] [--json] — 파일 주소(#4673).
@@ -4376,9 +4411,9 @@ async function dispatch(cmd, o, argv) {
     // reclaim — 이 PC 의 프로젝트 폴더에서 파생물 회수(#2621). 서버 workspace_reclaim 과 **같은 코어**.
     case "reclaim": return cmdReclaim(argv.slice(argv.indexOf("reclaim") + 1));
     case "node-action": return cmdNodeAction(argv.slice(argv.indexOf("node-action") + 1));
-    // resume — 다른 환경에서 내 세션 이어받기(#905 C1). 중앙 트랜스크립트를 이 PC 로 내려 claude --resume.
+    // resume — 다른 환경에서 내 세션 이어받기(#905 C1). 중앙 기록을 받은 하네스로 대화를 연다.
     case "resume": return cmdResume(argv.slice(argv.indexOf("resume") + 1));
-    // backfill — 이 머신의 기존 claude 트랜스크립트를 중앙에 소급 업로드(#905 C1). 웹뷰에 과거 세션도 보이게.
+    // backfill — 이 머신의 하네스 기록을 중앙에 소급 업로드(#905 C1).
     case "backfill": return cmdBackfill(argv.slice(argv.indexOf("backfill") + 1));
     case "share": return cmdShare(argv.slice(argv.indexOf("share") + 1));
     // file — 파일 주소(#4673): 세션 안 경로 ↔ 주소 · 서명 주소. 나머지 인자 원형 보존(빈칸 든 경로).

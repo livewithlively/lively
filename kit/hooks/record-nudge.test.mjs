@@ -22,7 +22,7 @@ import { execFileSync, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { sandboxEnv } from "../testlib/os-sandbox.mjs";   // HOME/TMPDIR 만으론 윈도우 격리가 안 된다(#1510)
-import { RECORD_FORK_PROMPT, COMPACT_ONCE_MS } from "./record-nudge.mjs";   // 고정 지시문 — 넛지가 가리키는 호출의 계약 · 압축 1회 창
+import { RECORD_FORK_PROMPT, RECORD_FORK_CALL, RECORD_FORK_CALL_CODEX, COMPACT_ONCE_MS } from "./record-nudge.mjs";   // 고정 지시문·호출 — 넛지가 가리키는 호출의 계약 · 압축 1회 창
 
 const HERE = join(fileURLToPath(import.meta.url), "..");
 const HOOKS = process.env.RN_HOOKS_DIR || HERE;
@@ -134,17 +134,106 @@ for (const tool of ["project_update_v6", "task_update_v6", "task_comment_v6", "a
   const c = write(newSid(), 1500, { extra: { CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" } });
   check("E11 claude 헤드리스(-p: sdk-cli·ATTENDED 0)는 무발화, 대화형(cli·1)은 발화", !nudged(a) && !nudged(b) && nudged(c), `sdk=${nudged(a)} att0=${nudged(b)} cli=${nudged(c)}`);
 }
-// codex 대화 파일 첫 줄(session_meta) — 0.154.0 실측 모양(첫 줄이 18KB 안팎이라 뒤를 길게 채운다).
-const rollout = (originator, source) => {
+// codex 대화 파일 첫 줄(session_meta) — 0.154.0 실측 모양(첫 줄이 18KB 안팎이라 뒤를 길게 채운다). 0.172.0 도 같은 키(앞 1KB 안 — #6302 실측).
+const rollout = (originator, source, cli = "0.154.0", version) => {
   const p = join(SANDBOX, `rollout-${originator}-${++n}.jsonl`);
-  writeFileSync(p, JSON.stringify({ timestamp: "2026-09-30T00:00:00Z", ordinal: 0, type: "session_meta", payload: { session_id: "x", originator, cli_version: "0.154.0", source, base_instructions: { text: "…".repeat(6000) } } }) + "\n");
+  writeFileSync(p, JSON.stringify({ timestamp: "2026-09-30T00:00:00Z", ordinal: 0, type: "session_meta", payload: { session_id: "x", originator, cli_version: cli, source, base_instructions: { text: "…".repeat(6000) }, multi_agent_version: version } }) + "\n");
   return p;
 };
+// codex 모델 목록(<CODEX_HOME>/models_cache.json) — 0.172.0 실측 모양의 축약. 모델마다 multi_agent_version 이 v1/v2 를 정한다.
+const writeModels = (dir, models) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "models_cache.json"), JSON.stringify({ fetched_at: "2026-12-15T00:00:00Z", client_version: "0.172.0", models }));
+};
+writeModels(join(HOME, ".codex"), [
+  { slug: "gpt-6.1-sol", multi_agent_version: "v2", visibility: "list" },
+  { slug: "gpt-5.6-luna", multi_agent_version: "v1", visibility: "list" },
+]);
+// 0.172 v2 세션의 PostToolUse 모양 — payload.model 이 실린다(실측 #6302).
+const cdx = (cli, model = "gpt-6.1-sol", extra = {}) => ({ turn_id: "t1", model, transcript_path: rollout("codex-tui", "cli", cli), ...extra });
 {
   const out = write(newSid(), 1500, { harness: "codex", payload: { turn_id: "t1", transcript_path: rollout("codex-tui", "cli") } });
-  check("E12 codex TUI 메인은 1,500자여도 무발화 — codex fork 는 툴 결과를 못 물려받아 규칙이 «메인이 바로 쓴다»다", envelope(out) === null, contextOf(out).slice(0, 200));
+  check("E12 codex 0.154 TUI 메인은 1,500자여도 무발화 — 0.163 전 fork 는 툴 결과를 못 물려받아 규칙이 «메인이 바로 쓴다»다", envelope(out) === null, contextOf(out).slice(0, 200));
   const cl = write(newSid(), 1500);
   check("E12b claude 넛지는 fork 호출 모양(subagent_type fork · 이름 머리 기록:)을 그대로 담는다", nudged(cl) && contextOf(cl).includes('subagent_type:"fork"') && contextOf(cl).includes('description:"기록:'), contextOf(cl).slice(0, 160));
+}
+// codex v2 full fork(#6302) — 0.163+ · v2 모델이면 fork 가 툴 결과까지 물려받는다 → claude 와 같은 교정 넛지, 호출은 codex 판.
+{
+  const out = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0") });
+  const c = contextOf(out);
+  check("E25 codex 0.172 TUI · v2 모델 1,500자 → 넛지(codex 고정 호출: spawn_agent · fork_turns all · task_name record_<n>)",
+    nudged(out) && c.includes(RECORD_FORK_CALL_CODEX) && c.includes('fork_turns:"all"') && c.includes('task_name:"record_') && !c.includes('subagent_type:"fork"') && c.includes("wait_agent"),
+    c.slice(0, 240));
+}
+{
+  const a = write(newSid(), 1500, { harness: "codex", payload: cdx("0.163.0") });
+  const b = write(newSid(), 1500, { harness: "codex", payload: cdx("0.162.1") });
+  check("E26 경계 — 0.163.0 은 넛지, 0.162.1 은 무발화(preserve_fork_prefix 가 생긴 판)", nudged(a) && !nudged(b), `163=${nudged(a)} 162=${nudged(b)}`);
+}
+{
+  const v1 = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0", "gpt-5.6-luna") });
+  const unk = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0", "gpt-unknown-9") });
+  const nom = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0", "") });
+  check("E27 v1 모델(gpt-5.6-luna)·목록에 없는 모델·모델 없음 → 무발화(모르면 fork 를 권하지 않는다)", !nudged(v1) && !nudged(unk) && !nudged(nom), `v1=${nudged(v1)} unk=${nudged(unk)} none=${nudged(nom)}`);
+}
+{
+  const alt = join(SANDBOX, "alt-codex-home");
+  writeModels(alt, [{ slug: "gpt-x-alt", multi_agent_version: "v2" }]);
+  const a = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0", "gpt-x-alt"), extra: { CODEX_HOME: alt } });
+  const b = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0", "gpt-x-alt") });
+  check("E28 CODEX_HOME 이 있으면 그 자리의 모델 목록을 본다", nudged(a) && !nudged(b), `alt=${nudged(a)} default=${nudged(b)}`);
+}
+{
+  const ex = write(newSid(), 1500, { harness: "codex", payload: { ...cdx("0.172.0"), transcript_path: rollout("codex_exec", "exec", "0.172.0") } });
+  const ch = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0", "gpt-6.1-sol", { agent_id: "019b-child", agent_type: "default" }) });
+  const mc = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0"), extra: { LIVELY_SESSION_KIND: "delegate" } });
+  check("E29 codex 0.172 v2 라도 exec(헤드리스)·자식(agent_id)·기계 세션은 무발화", !nudged(ex) && !nudged(ch) && !nudged(mc), `exec=${nudged(ex)} child=${nudged(ch)} machine=${nudged(mc)}`);
+}
+// 0.177.4 실측에서 같은 모델의 캐시는 v2였지만 실제 스레드는 v1이었다.
+{
+  const out = (version, model, extra = {}) => write(newSid(), 1500, {
+    harness: "codex", payload: cdx("0.177.4", model, { transcript_path: rollout("codex-tui", "cli", "0.177.4", version) }), extra,
+  });
+  const installed = join(SANDBOX, "v2-config");
+  mkdirSync(installed);
+  const config = join(installed, "config.toml");
+  writeFileSync(config, "[features.multi_agent_v2]\npreserve_fork_prefix = false\n");
+  check("E30 0.177.4는 모델 캐시보다 스레드 실측 버전이 우선", !nudged(out("v1", "gpt-6.1-sol"))
+    && nudged(out("v2", "gpt-uncached")) && nudged(out("v3", "gpt-uncached")), "캐시와 스레드 판정 불일치");
+  check("E31 상속을 명시적으로 끈 설정은 기록 fork를 안내하지 않음",
+    !nudged(out("v2", "gpt-6.1-sol", { CODEX_HOME: installed })), "상속을 끈 세션에 fork 권유");
+  writeFileSync(config, "[features.multi_agent_v2]\nenabled = true\n");
+  const seeded = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0", "gpt-uncached"), extra: { CODEX_HOME: installed } });
+  check("E32 0.172 설치 기본값에 v2가 있으면 목록이 없어도 fork 안내", nudged(seeded), "v2 기본값 무시");
+  const project = join(SANDBOX, "codex-project");
+  mkdirSync(join(project, ".codex"), { recursive: true });
+  writeFileSync(join(project, ".codex", "config.toml"), "[features.multi_agent_v2]\npreserve_fork_prefix = false\n");
+  const projectDisabled = write(newSid(), 1500, {
+    harness: "codex", payload: cdx("0.177.4", "gpt-6.1-sol", {
+      cwd: join(project, "nested"), transcript_path: rollout("codex-tui", "cli", "0.177.4", "v2"),
+    }),
+  });
+  check("E33 프로젝트가 부모 이력 보존을 끄면 실행판이 v2여도 메인이 기록", !nudged(projectDisabled), contextOf(projectDisabled));
+}
+// ③ 기록 방식 알림(SessionStart) — Codex 대화형에만 한 줄.
+const start = (payload, { harness = "codex", extra = {} } = {}) => run({ session_id: newSid(), hook_event_name: "SessionStart", source: "startup", ...payload }, { harness, extra });
+const hinted = (out) => envelope(out)?.hookEventName === "SessionStart" && contextOf(out).includes("[라이블리 기록 방식]");
+{
+  const old = start(cdx("0.160.0"));
+  const v1 = start(cdx("0.172.0", "gpt-5.6-luna"));
+  const res = start({ ...cdx("0.154.0"), source: "resume" });
+  const clr = start({ ...cdx("0.154.0"), source: "clear" });
+  const frk = start({ ...cdx("0.160.0"), source: "fork" });
+  check("S1 codex 대화형인데 fork 가 툴 결과를 못 받는 세션(0.163 미만·v1 모델) → 시작·재개·clear·복제(fork)에 «fork 없이 메인이 바로» 한 줄",
+    hinted(old) && hinted(v1) && hinted(res) && hinted(clr) && hinted(frk) && contextOf(old).includes("직접 기록"), `old=${hinted(old)} v1=${hinted(v1)} resume=${hinted(res)} clear=${hinted(clr)} fork=${hinted(frk)}`);
+}
+{
+  const ok172 = start(cdx("0.172.0"));
+  const exec = start({ ...cdx("0.154.0"), transcript_path: rollout("codex_exec", "exec", "0.154.0") });
+  const claude = start({ transcript_path: null }, { harness: "claude", extra: { CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" } });
+  const machine = start(cdx("0.154.0"), { extra: { LIVELY_SESSION_KIND: "distill" } });
+  check("S2 지원 Codex 대화형에만 시작 안내(고정 호출), exec·claude·기계 세션은 무발화",
+    hinted(ok172) && contextOf(ok172).includes(RECORD_FORK_CALL_CODEX) && !hinted(exec) && !hinted(claude) && !hinted(machine), `172=${hinted(ok172)} exec=${hinted(exec)} claude=${hinted(claude)} machine=${hinted(machine)}`);
 }
 {
   const out = write(newSid(), 1500, { harness: "codex", payload: { turn_id: "t1", transcript_path: rollout("codex_exec", "exec") } });
@@ -325,9 +414,12 @@ const plainText = (out) => out.trim().length > 0 && envelope(out) === null && !o
 {
   const tui = compactStart(session(), { harness: "codex", payload: { transcript_path: rollout("codex-tui", "cli") } });
   const exec = compactStart(session(), { harness: "codex", payload: { transcript_path: rollout("codex_exec", "exec") } });
-  check("C7 codex 압축 직후 — TUI·exec 둘 다 안내는 하되 fork 없이 바로 쓰라고 한다",
-    envelope(tui)?.hookEventName === "SessionStart" && contextOf(tui).includes("fork 없이") && !contextOf(tui).includes(RECORD_FORK_PROMPT) && contextOf(exec).includes("fork 없이"),
+  check("C7 codex 0.154 압축 직후 — TUI·exec 둘 다 안내는 하되 fork 없이 바로 쓰라고 한다(시작 알림과 겹쳐 두 번 내지 않는다)",
+    envelope(tui)?.hookEventName === "SessionStart" && contextOf(tui).includes("fork 없이") && !contextOf(tui).includes(RECORD_FORK_PROMPT) && contextOf(exec).includes("fork 없이")
+      && !contextOf(tui).includes("[라이블리 기록 방식]") && tui.trim().split("\n").length === 1,
     `tui=${contextOf(tui).slice(0, 80)} exec=${contextOf(exec).slice(0, 80)}`);
+  const v2 = compactStart(session(), { harness: "codex", payload: { transcript_path: rollout("codex-tui", "cli", "0.172.0"), model: "gpt-6.1-sol" } });
+  check("C7b codex 0.172 v2 압축 직후 — codex 고정 fork 호출을 가리킨다", contextOf(v2).includes(RECORD_FORK_CALL_CODEX), contextOf(v2).slice(0, 200));
 }
 
 // ── G. 세션 주입 가이드 ↔ 넛지 — 같은 고정 지시문 (#4220) ─────────────────────────────
@@ -337,6 +429,10 @@ const plainText = (out) => out.trim().length > 0 && envelope(out) === null && !o
   check("G1 세션 주입 가이드에 넛지와 같은 고정 fork 지시문이 글자 그대로 있다", guide.includes(RECORD_FORK_PROMPT), "가이드와 RECORD_FORK_PROMPT 가 어긋남");
   check("G2 옛 «생기면 즉시 knowledge_save» 규칙이 가이드에서 빠졌다", !guide.includes("생기면 즉시 `knowledge_save`") && !guide.includes("그 자리에서(in-flow)"), "옛 문장이 남아 있음");
   check("G3 고정 지시문은 짧다(메인 멈춤 몇 초 — 200자 이하)", RECORD_FORK_PROMPT.length <= 200, `길이 ${RECORD_FORK_PROMPT.length}`);
+  // TS 문자열 안의 \" 를 풀어 호출 모양 그대로 대조한다(가이드가 가리키는 호출 = 넛지가 가리키는 호출).
+  const plain = guide.replace(/\\"/g, '"');
+  check("G4 가이드에 claude·codex 고정 호출이 넛지와 글자 그대로 있다(#6302)", plain.includes(RECORD_FORK_CALL) && plain.includes(RECORD_FORK_CALL_CODEX),
+    `claude=${plain.includes(RECORD_FORK_CALL)} codex=${plain.includes(RECORD_FORK_CALL_CODEX)}`);
 }
 
 // ── W. 배선 — 이 훅이 실제로 그 이벤트에 불리는가(user-install 의 claude user-level 블록) ──────────────

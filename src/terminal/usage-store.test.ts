@@ -89,3 +89,45 @@ test("getUsage: TTL 이내면 값 반환(t=0 기록, t=14분 조회)", () => {
   assert.notEqual(got, null);
   assert.equal(got!.five_hour!.used_percentage, 50);
 });
+
+// ── #6302 하네스별 키잉 — Claude 한도와 Codex 한도는 이름만 같은 다른 quota 다 ─────────────────────
+//  같은 계정의 Claude 상태줄 보고와 Codex 턴 끝 보고가 계정 하나에 last-write-wins 로 섞이면 코덱스 상시세션 배지에
+//  Claude 값이 뜬다(그 반대도). 하네스를 안 밝힌 보고(Claude 상태줄 · 그 전 훅)는 claude 다.
+
+test("S1 같은 계정의 claude 기록과 codex 기록은 서로를 덮지 않는다", () => {
+  const acc = "harness-split";
+  recordUsage(acc, { five_hour: { used_percentage: 23, resets_at: 1000 } }, 0, "claude");
+  recordUsage(acc, { five_hour: { used_percentage: 77, resets_at: 2000 } }, 10, "codex");
+  assert.equal(getUsage(acc, 10, "claude")!.five_hour!.used_percentage, 23);
+  assert.equal(getUsage(acc, 10, "codex")!.five_hour!.used_percentage, 77);
+});
+
+test("S2 하네스를 안 밝힌 기록·조회는 claude 다(종전 보고·종전 조회)", () => {
+  const acc = "harness-default";
+  recordUsage(acc, { seven_day: { used_percentage: 41, resets_at: 2000 } }, 0);
+  assert.equal(getUsage(acc, 0, "claude")!.seven_day!.used_percentage, 41);
+  recordUsage(acc, { seven_day: { used_percentage: 55, resets_at: 3000 } }, 0, "claude");
+  assert.equal(getUsage(acc, 0)!.seven_day!.used_percentage, 55);
+});
+
+test("S3 보고 통로가 없는 하네스·이상한 값은 무기록(false) — 키가 끝없이 늘지 않는다", () => {
+  const acc = "harness-unknown";
+  const rl = { five_hour: { used_percentage: 10, resets_at: 1000 } };
+  assert.equal(recordUsage(acc, rl, 0, "opencode"), false);
+  assert.equal(recordUsage(acc, rl, 0, "x".repeat(64)), false);
+  assert.equal(recordUsage(acc, rl, 0, { evil: true }), false);
+  assert.equal(getUsage(acc, 0, "opencode"), null);
+  assert.equal(getUsage(acc, 0), null);
+});
+
+test("S4 codex 기록이 없으면 codex 조회는 null — 같은 계정에 claude 값이 있어도", () => {
+  const acc = "harness-no-codex";
+  recordUsage(acc, { five_hour: { used_percentage: 23, resets_at: 1000 } }, 0);
+  assert.equal(getUsage(acc, 0, "codex"), null);
+});
+
+test("S5 하네스 값의 대소문자·공백은 접는다(' Codex ' = codex)", () => {
+  const acc = "harness-norm";
+  assert.equal(recordUsage(acc, { five_hour: { used_percentage: 9, resets_at: 1000 } }, 0, " Codex "), true);
+  assert.equal(getUsage(acc, 0, "codex")!.five_hour!.used_percentage, 9);
+});

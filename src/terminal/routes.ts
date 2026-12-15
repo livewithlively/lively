@@ -40,7 +40,7 @@ import { roots, HARNESSES, listSessions, listRestorableSessions, createSession, 
 import { SESSION_STARTING_GRACE_MS } from "./sessions.js";   // #4065 — 갓 만든 세션을 «중단됨» 으로 내지 않는 창(배럴 비노출 — 모듈에서 직접)
 import { locateTranscript } from "./harness-io/locate.js";              // #1437 ② — 복원 정밀재개의 대화 존재 확인을 소유자 실행환경(중계)에서
 import { sessionPromptsFromTranscript } from "./session-prompts.js";   // #4135 — 💬 질문 목록의 비-claude 갈래
-import { transcriptFsFor } from "./harness-io/transcript-fs.js";        //  하기 위한 파사드(chat-routes 대화창과 같은 관문)
+import { transcriptFsFor, type TranscriptFs } from "./harness-io/transcript-fs.js";   //  하기 위한 파사드(chat-routes 대화창과 같은 관문)
 import { resolveSessionDir } from "../sessions/session-desired.js";
 import { getSessionState, deleteSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
 import { harnessEndVerdict } from "../sessions/session-end.js";   // #4783 — 하네스가 스스로 끝났다는 런처 보고의 판정(순수)
@@ -114,7 +114,8 @@ import { memberExecConfigured } from "./terminal-isolation.js";   // #5925 — �
 import { ownerHomes } from "./harness-io/locate.js";   // #5925 — 남의 세션 복제본은 기록을 내 자리로 복사해 내 이름으로
 import { nodeTranscriptSize, readNodeTranscriptRange } from "./node-chat-transcript.js";   // #5925 — 주인 PC 세션의 기록 받기
 import { inheritSessionTask, sessionTaskOf, sessionTaskIdsFor } from "../v6/session-task.js";   // #4135 — 복제본이 물려받을 태스크
-import { resumePlan, resumedKind, freshInsteadOfPicker, type ResumeCheck } from "./resume-plan.js";   // #3870 — 이어받기 인자 결정(순수·엣지 표 시험)
+import { resumePlan, resumedKind, freshInsteadOfPicker, type ResumeCheck } from "./resume-plan.js";
+import { checkResumeTranscript, type ResumeCheckDeps } from "./resume-check.js";   // #6302 — 이어받을 대화가 그 기계에 있나(세 값 판정의 몸통)   // #3870 — 이어받기 인자 결정(순수·엣지 표 시험)
 import { codexStampForRestorable } from "./codex-chat-mode.js";   // #5332 — 판이 없는 codex 행은 되살릴 때의 모드로 읽는다
 import { claudeProjectsDirExact } from "./terminal-transcript.js";   // #3870 — 규약으로 폴더를 정확히 짚을 수 있나
 
@@ -126,16 +127,13 @@ import { sessionHarnessKey } from "./deliver-prompt.js";   // #1683 후속2 — 
 //  복원이 늘 picker 로 떨어졌다(상민님 실측 2026-08-26: 복원했더니 claude 세션 선택창). 대화창(chat-routes)이 이미
 //  같은 문제를 transcriptFsFor+locateTranscript 로 풀었으므로 **같은 관문**을 쓴다: 소유자 osUser 로 멤버 중계 stat,
 //  단일호스트·격리 박스는 로컬 fs(종전과 동일 — seam 교리). 0바이트 파일은 없는 것으로 본다(claude 가 못 읽는다).
-async function transcriptResumable(id: string, st: { harness?: string | null; dir?: string | null; owner?: string | null; transcript_path?: string | null }, uuid: string): Promise<boolean> {
-  const io = harnessIo(st.harness || "claude");
-  if (!io) return false;
-  const tfs = transcriptFsFor(await sessionOsUser(id).catch(() => null));
-  const found = await locateTranscript(
-    io,
-    { cwd: st.dir || "", convId: uuid, owner: st.owner || "", reportedPath: st.transcript_path || null },
-    tfs.stat,
-  );
-  return !!found && found.size > 0;
+//  #6302 — 판정 몸통은 resume-check.ts(시험 가능하게 떼어 냈다). 여기는 그 세션 소유자의 파일 관문(stat)과 노드 종류만 잇는다.
+function resumeCheckDeps(id: string): ResumeCheckDeps {
+  let tfs: Promise<TranscriptFs> | null = null;
+  return {
+    stat: async (file) => (await (tfs ??= sessionOsUser(id).catch(() => null).then((u) => transcriptFsFor(u)))).stat(file),
+    nodeKind: (nodeId) => getNode(nodeId).then((n) => n?.kind ?? null),
+  };
 }
 
 /**
@@ -159,7 +157,7 @@ async function transcriptResumable(id: string, st: { harness?: string | null; di
  *   그 전제가 깨졌다 — 지금 Claude Code 는 **죽지 않고 피커를 연다**. 시끄럽게 실패하던 자리가 조용한 함정이 됐다.
  *   그래서 판정을 호출부로 올린다: **확인해서 없으면 새 대화로 연다**(피커를 열지 않는다).
  *
- *  ⚠ `unknown` 의 세 출처 — ① claude 가 아닌 하네스(대화 파일 규약 미실측 · 종전 주석 그대로) ② **사람 PC 노드**
+ *  ⚠ `unknown` 의 세 출처 — ① 잴 근거가 없는 하네스(대화 파일 규약 미실측 · codex 는 #6302 부터 훅이 보고한 경로로 잰다 — resume-check.ts) ② **사람 PC 노드**
  *   ③ 중계·조회 실패. ②가 핵심이다: 그 파일은 그 PC 에 있고 우리 stat 은 이 테넌트의 실행환경(세션호스트·박스)만
  *   본다 — 거기서 빈손인 것은 «없다» 가 아니라 «여기선 못 본다» 다. 그걸 «없다» 로 읽으면 맥북 세션을 복원할
  *   때마다 멀쩡한 대화를 버리고 새 대화를 연다(함정보다 나쁜 실패다).
@@ -175,15 +173,7 @@ async function resumeTranscriptCheck(
   uuid: string,
   nodeId: string | null,
 ): Promise<ResumeCheck> {
-  if ((st.harness || "claude") !== "claude") return "unknown";       // 규약 미실측 — 종전대로 검사 없이 시도한다
-  //  작업 폴더를 모르거나 규약이 그 폴더를 정확히 못 짚으면(200자 초과) «없다» 를 말할 자격이 없다 — 빈손은 «못 봤다» 다.
-  if (!st.dir || !claudeProjectsDirExact(st.dir)) return "unknown";
-  if (nodeId) {
-    const kind = await getNode(nodeId).then((n) => n?.kind ?? null).catch(() => null);
-    if (kind !== "worker") return "unknown";                         // 사람 PC·모르는 노드 — 그 파일은 여기서 안 보인다
-  }
-  try { return (await transcriptResumable(id, st, uuid)) ? "present" : "absent"; }
-  catch { return "unknown"; }                                        // 중계 실패 = «못 봤다»(#2257 과 같은 규율)
+  return checkResumeTranscript(st, uuid, nodeId, resumeCheckDeps(id));
 }
 
 // ── #2122 복원이 대화 매핑을 **잃지 않게** 하는 두 장치 ───────────────────────────────────────────────
@@ -2258,10 +2248,10 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //   antigravity·codex·opencode 세션은 '이어서 열기'를 해도 늘 새 대화로 열렸다(상민님 신고). 매핑 컬럼
     //   claude_session_id 는 이름만 claude 일 뿐 값은 **그 하네스의 대화 id** 다 — work-flag 훅이 하네스와 무관하게
     //   보고하고(어댑터가 conversationId·sessionID 를 session_id 로 넘긴다), 이어받기 argv 는 카탈로그가 만든다.
-    //  ⚠ 대화 존재 확인(transcriptResumable)은 claude 의 `~/.claude/projects` 규약 전용이라 claude 에서만 한다.
+    //  ⚠ 대화 존재 확인(resumeTranscriptCheck)은 claude 의 `~/.claude/projects` 규약과 codex 의 훅 보고 경로(#6302)로만 한다.
     //   다른 하네스는 저장 위치 규약을 실측하기 전까지 검사 없이 시도한다 — 없는 id 로 시작해도 #1516 런처가
     //   세션을 살려 두고 하네스의 원문 에러를 화면에 남기므로, 종전의 '복원 루프'(즉사→재복원)는 구조적으로 끊겨 있다.
-    //  ⚠ #1437 ② — 그 확인은 **소유자 실행환경**에서 한다(transcriptResumable). 종전 transcriptExists 는 게이트웨이
+    //  ⚠ #1437 ② — 그 확인은 **소유자 실행환경**에서 한다(resumeCheckDeps). 종전 transcriptExists 는 게이트웨이
     //   로컬 fs 만 봐서, 중계 배포(대화 파일이 노드 멤버 홈)에선 항상 false → **늘 picker**였다(정밀 복원이 죽어 있었다).
     //  ⚠ #2122 — DB 매핑이 **비어 있어도** 저장된 대화 파일 경로가 남아 있으면 거기서 대화 id 를 재독한다(추측 아님 —
     //   훅 보고 때 경로·id 일치를 강제했고, 여기선 그 하네스의 id 규약으로 한 번 더 거른다). 종전엔 컬럼이 한 번
@@ -2551,11 +2541,14 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   //  rate limit 은 계정(로그인) 단위 quota 라 세션(:id) 이 아니라 **토큰의 계정**으로 키잉한다 — 같은 계정 아무 세션이나
   //  보고하면 그 계정의 소진율이 갱신된다. owner-gating 불필요(자기 계정 quota 를 자기 토큰으로 보고 = 스푸핑 불가).
   //  /active 와 달리 org_session_state 행에 의존하지 않는다(상시세션은 그 미러에서 제외 — sessions-infra.ts). fail-soft.
+  //  #6302 — Codex 도 같은 자리로 온다: work-flag 의 코덱스 Stop 이 대화 기록의 rate_limits 를 같은 꼴로 바꿔 `harness:"codex"` 를 붙여 보낸다
+  //   (usage-report.mjs reportCodexUsage). 스토어는 (계정, 하네스)로 따로 적는다 — 같은 계정의 Claude·Codex 한도가 서로를 덮지 않게.
+  //   하네스를 안 밝힌 보고(Claude 상태줄 · 그 전 훅)는 claude, 받는 하네스가 아니면 무기록(usage-store usageHarness).
   app.post("/api/ui/terminal/usage", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const account = idOf(userOf(req));
-    const rl = ((req.body ?? {}) as Record<string, unknown>).rate_limits;
-    recordUsage(account, rl);   // 유효 창이 없으면 조용히 무기록(rate_limits 는 구독자·첫 API 응답 후에만 존재)
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    recordUsage(account, body.rate_limits, Date.now(), body.harness);   // 유효 창이 없으면 조용히 무기록(rate_limits 는 구독자·첫 API 응답 후에만 존재)
     res.json({ ok: true });
   }));
 

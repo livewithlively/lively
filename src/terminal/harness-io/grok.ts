@@ -111,4 +111,5 @@ export const grokIo: HarnessSessionAdapter = {
   //  #4502 — 화면의 busy 가 곧 «턴이 돈다» 다(Responding… · Esc:cancel) — 맨 아래 몇 줄만(screen-run.ts). 백그라운드 표시는 미실측.
   run: (tail) => turnFromScreen(grokIo.screen, tail),
   term: TERM_UI_UNKNOWN,   // 화면 사실 미실측(#4135) — 부팅 대화상자·선택지 키를 아직 눈으로 안 봤다
+  siblings: null,          // #6302 — 대화마다 폴더가 따로다(`<cwd>/<대화 id>/updates.jsonl`) — 형제가 없다
 };

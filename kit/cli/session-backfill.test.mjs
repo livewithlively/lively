@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import * as zlib from "node:zlib";
 import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
 import { pathWith, writeNoopBin } from "../testlib/os-sandbox.mjs";   // 스텁은 윈도우에서도 실행 가능해야 한다(#1510)
 
@@ -32,7 +33,11 @@ const server = http.createServer((req, res) => {
     const s = SERVER[sid] || (SERVER[sid] = { bytes: 0 });
     if (m[2] === "/watermark" && req.method === "GET") {
       if (!CAPTURE.enabled) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ bytes: s.bytes, capture: { enabled: false } })); }
-      res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ bytes: s.bytes, capture: { enabled: true, harnesses: ["claude"] } }));
+      res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ bytes: s.bytes, capture: { enabled: true, harnesses: CAPTURE.harnesses ?? ["claude"] } }));
+    }
+    if (req.method === "GET" && s.raw !== undefined) {
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      return res.end(s.raw);
     }
     if (req.method === "POST") {
       const at = Number(u.searchParams.get("at")); const body = Buffer.concat(chunks);
@@ -66,7 +71,8 @@ function mkHome(files) {
 function runBackfill(home, extra = []) {
   return new Promise((resolve) => {
     const c = spawn(process.execPath, [CLI, "backfill", ...extra], {
-      cwd: root, env: { ...process.env, ...offlineLivelyEnv(), PATH: pathWith(STUB_BIN), LIVELY_HOME: home, LIVELY_GATEWAY_URL: BASE, LIVELY_TOKEN: "t" },
+      cwd: root, env: { ...process.env, ...offlineLivelyEnv(), PATH: pathWith(STUB_BIN), LIVELY_HOME: home, LIVELY_GATEWAY_URL: BASE,
+        LIVELY_TOKEN: "t", CODEX_HOME: path.join(home, ".codex"), LIVELY_MODE: "" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = ""; c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
@@ -153,6 +159,45 @@ try {
     const a = appends.find((x) => x.sid === "sess-n");
     assert.equal(a.project, null, "마커 없으면 project 미전송");
     ok("마커 없음 → project 미전송(귀속 없음)");
+  }
+
+  {
+    reset();
+    CAPTURE.harnesses = ["claude", "codex"];
+    const home = mkHome([{ dir: "-proj", sid: "original-default", body: "line\n" }]);
+    const dir = path.join(home, ".codex", "archived_sessions");
+    fs.mkdirSync(dir, { recursive: true });
+    const sid = "00000000-0000-0000-0000-000000000603";
+    const child = "00000000-0000-0000-0000-000000000604";
+    const unknown = "00000000-0000-0000-0000-000000000606";
+    const allowed = path.join(home, ".lively", "session-backfill");
+    fs.mkdirSync(allowed, { recursive: true });
+    for (const id of [sid, child]) fs.writeFileSync(path.join(allowed, id), "");
+    let expected;
+    for (const [id, thread_source] of [[sid, "user"], [child, "subagent"], [unknown, "user"]]) {
+      const body = JSON.stringify({ type: "session_meta", payload: { id, cwd: root, thread_source, forked_from_id: "parent" } }) + "\n";
+      fs.writeFileSync(path.join(dir, `rollout-2026-12-15T04-10-20-${id}.jsonl`), body);
+      if (id === sid) expected = body;
+    }
+    if (typeof zlib.zstdCompressSync === "function") {
+      const rollId = "00000000-0000-0000-0000-000000000607";
+      expected += '{"type":"event_msg","payload":{"type":"task_complete"}}\n';
+      fs.writeFileSync(path.join(dir, `rollout-2026-12-15T09-01-00-${sid}_${rollId}.jsonl.zst`), zlib.zstdCompressSync(Buffer.from(expected)));
+    }
+    assert.equal((await runBackfill(home)).status, 0);
+    assert.deepEqual(appends.map((a) => [a.sid, a.harness]), [["original-default", "claude"]]);
+    appends = [];
+    const r = await runBackfill(home, ["--harness", "codex"]);
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(appends.map((a) => [a.sid, a.harness, a.len]), [[sid, "codex", Buffer.byteLength(expected)]]);
+    if (typeof zlib.zstdCompressSync === "function") {
+      appends = [];
+      SERVER[sid] = { bytes: 8, raw: "otherlog" };
+      const mismatch = await runBackfill(home, ["--harness", "codex"]);
+      assert.match(mismatch.out, /실패 1/);
+      assert.equal(appends.length, 0, "되돌린 코덱스 기록을 중앙의 다른 이력에 이어 붙이지 않는다");
+    }
+    ok("코덱스 백필은 실행 모드를 확인한 사용자 대화의 최신 기록을 보낸다");
   }
 
   console.log(`\n${pass} passed`);

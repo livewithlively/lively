@@ -95,14 +95,15 @@ export class CodexAppServer {
 
   async startThread(params: {
     cwd: string; model?: string; approvalPolicy?: string; sandbox?: string; ephemeral?: boolean;
+    config?: Record<string, unknown>;
   }): Promise<{ threadId: string; raw: Record<string, unknown> }> {
     const r = await this.request("thread/start", params) as Record<string, any>;
     return { threadId: String(r?.thread?.id ?? ""), raw: r };
   }
 
   /** 이어 열기. 그 스레드를 **다른 프로세스가 쥐고 있으면 여기서 거부**된다(active writer) — 호출자가 그 뜻으로 다뤄야 한다. */
-  async resumeThread(threadId: string): Promise<{ threadId: string; raw: Record<string, unknown> }> {
-    const r = await this.request("thread/resume", { threadId }) as Record<string, any>;
+  async resumeThread(threadId: string, config?: Record<string, unknown>): Promise<{ threadId: string; raw: Record<string, unknown> }> {
+    const r = await this.request("thread/resume", { threadId, config }) as Record<string, any>;
     return { threadId: String(r?.thread?.id ?? threadId), raw: r };
   }
 
