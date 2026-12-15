@@ -19,7 +19,7 @@ import {
 import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageFocus, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
 import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
-  dialogAnswer, dialogHeadText, dialogOpenedNote, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
+  activeAtField, dialogAnswer, dialogHeadText, dialogOpenedNote, humanTouchAt, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
 import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
 import { localVault, registerLocalMeta, vaultBridge } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
 import { connectThisComputer } from './vault-sync.js';   // #6211 — 사람이 저장 창에서 [저장]한 뒤 이 컴퓨터를 [연결된 컴퓨터]에
@@ -101,11 +101,16 @@ export function startBrowserHost(): void {
     if (ev.type === 'tabs') scheduleState();
     else if (ev.type === 'dialog') noticeDialog(ev.key);
   });
-  window.addEventListener('focus', () => scheduleState(true));
+  //  (#5999 · 2026-12-15) «사람이 만졌다» 는 창에 초점을 준 것 · 사람의 입력뿐이다(humanTouchAt). 초점을 잃은 것 · 창이 보이게 된 것은
+  //   상태만 다시 보고한다 — 종전엔 창이 보이게 될 때도 «만짐» 으로 쳤다(화면이 깨어나기만 해도 올랐다).
+  //  ⚠ 남는 한계(격리 리뷰 2026-12-15): 사람이 웹 칸(다른 문서) 안에서만 누르고 치는 동안에는 이 문서에 입력 사건이 오지 않아 만진 시각이
+  //   오르지 않는다(종전부터). 새 세션은 보통 이 문서의 입력칸 · 단추로 시작하니 그때 잡힌다. AI 의 누르기 뒤 초점 오감은 누르기(pressing)에만
+  //   표시한다 — AI 의 다른 입력(치기 · 굴리기)이 창 초점 사건을 내는지는 재지 못했다.
+  window.addEventListener('focus', () => touched('focus'));
   window.addEventListener('blur', () => scheduleState());
-  document.addEventListener('visibilitychange', () => scheduleState(document.visibilityState === 'visible'));
+  document.addEventListener('visibilitychange', () => scheduleState());
   let lastPoke = 0;
-  const poke = (): void => { const n = Date.now(); if (n - lastPoke > 15_000) { lastPoke = n; scheduleState(true); } };
+  const poke = (): void => { const n = Date.now(); if (n - lastPoke > 15_000) { lastPoke = n; touched('input'); } };
   document.addEventListener('pointerdown', poke, true);
   document.addEventListener('keydown', poke, true);
   focusGuard.install();
@@ -158,7 +163,8 @@ async function connect(): Promise<void> {
     if (res.status === 401) { if (bearer) dead = true; return; }
     if (!res.ok || !res.body) return;                   // 구 게이트웨이(404) · 재시작 중 — 백오프로 다시 두드린다
     openedAt = Date.now();
-    scheduleState(true);
+    //  서버에 붙은 것은 사람이 만진 것이 아니다 — 상태만 보고한다(종전엔 붙을 때마다 «방금 만짐» 으로 올렸다 · #5999 2026-12-15).
+    scheduleState();
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
@@ -189,9 +195,16 @@ function scheduleRetry(): void {
 }
 
 let stateTimer = 0;
-let lastActive = Date.now();
-function scheduleState(active = false): void {
-  if (active) lastActive = Date.now();
+/** 사람이 이 화면을 마지막으로 실제로 만진 시각(ms) — 0 = 아직 모른다(페이지가 실린 것은 만진 것이 아니다 · browser-host-kit humanTouchAt). */
+let lastActive = 0;
+/** AI 가 이 화면의 웹 칸을 마지막으로 누른 시각(ms) — 그 직후의 창 초점은 사람이 준 것으로 치지 않는다(AI_FOCUS_ECHO_MS). */
+let aiPressAt = 0;
+/** 사람이 만졌을 수 있는 사건 — 만진 시각을 고치고 상태를 보고한다. */
+function touched(ev: 'focus' | 'input'): void {
+  lastActive = humanTouchAt(lastActive, ev, Date.now(), aiPressAt);
+  scheduleState();
+}
+function scheduleState(): void {
   if (stateTimer) return;
   stateTimer = window.setTimeout(() => {
     stateTimer = 0;
@@ -199,7 +212,7 @@ function scheduleState(active = false): void {
     //  (#6211) 페이지가 열린 탭의 세션만 «그 세션 탭을 쥔 화면» 으로 알린다 — 칸을 열기만 해서 생긴 빈 탭이 있다고
     //   그 컴퓨터로 첫 명령을 끌어오면, 사람이 로그인해 둔 다른 컴퓨터를 두고 빈 브라우저에서 시작한다.
     const sessions = [...new Set(allTabs().filter((t) => t.url && !isBlankUrl(t.url)).map((t) => sessionOfKey(t.key)))];
-    void hostPost('/api/ui/browser/host/state', { host: hostId, focused: document.hasFocus() && document.visibilityState === 'visible', active_at: lastActive, sessions, computer: computerReport(computer) }).catch(() => { /* 다음 보고에서 맞는다 */ });
+    void hostPost('/api/ui/browser/host/state', { host: hostId, focused: document.hasFocus() && document.visibilityState === 'visible', ...activeAtField(lastActive), sessions, computer: computerReport(computer) }).catch(() => { /* 다음 보고에서 맞는다 */ });
   }, 400);
 }
 
@@ -741,7 +754,9 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
      *  초점을 사람 자리로 돌려준다(#5577 browser-focus-guard). 사람이 막 치는 중이면 잠깐 쉴 때까지 미룬다(결과에 typing_wait_ms).
      */
     const pressing = async (fn: () => Promise<void>): Promise<void> => {
-      const r = await focusGuard.press(v as HTMLElement, fn, (ms) => nap(t, ms));
+      //  누르기 앞뒤로 시각을 적는다 — 이 누르기가 일으킨 창 초점을 «사람이 만짐» 으로 세지 않게(#5999 · AI_FOCUS_ECHO_MS).
+      const marked = async (): Promise<void> => { aiPressAt = Date.now(); try { await fn(); } finally { aiPressAt = Date.now(); } };
+      const r = await focusGuard.press(v as HTMLElement, marked, (ms) => nap(t, ms));
       if (r.waitedMs >= 50) out.typing_wait_ms = Math.round(Number(out.typing_wait_ms || 0) + r.waitedMs);
     };
     const click = async (p: { x: number; y: number }, button: 'left' | 'right', count: number): Promise<void> => {

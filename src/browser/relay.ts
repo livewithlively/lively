@@ -27,7 +27,8 @@
 //  브라우저에서 일을 이어 하거나, 탭이 «없습니다» 가 됐다(상민 2026-12-14 «가장 마지막 세션 붙은 노드로 라우팅되는 문제»).
 //  이제는: ① 화면이 컴퓨터 표시(고정 id · 이름 · 노드)를 알린다 ② 세션마다 «쓰는 컴퓨터» 를 기억한다 — 첫 명령이 간 컴퓨터, 또는 AI 가
 //  computer 로 고른 컴퓨터 ③ 그 뒤 명령은 사람이 어느 창을 앞에 두든 그 컴퓨터로만 간다(끊겼으면 잠깐 기다리고, 그래도 없으면 알린다)
-//  ④ 처음 고르기는 «그 세션 탭이 있는 컴퓨터 › AI 가 마지막으로 일한 컴퓨터 › 앞에 있는 창» 이다. AI 는 browser_status 로 컴퓨터마다
+//  ④ 처음 고르기는 «그 세션 탭이 있는 컴퓨터 › 사람이 가장 최근에 만진 컴퓨터 › AI 가 마지막으로 일한 컴퓨터 › 앞에 있는 창» 이다
+//  (2026-12-15 에 «사람이 만진 컴퓨터» 가 «AI 가 마지막으로 일한 컴퓨터» 앞으로 왔다 — rank 머리말). AI 는 browser_status 로 컴퓨터마다
 //  탭을 한 번에 보고 고른다.
 //
 // ⚠ 이 모듈은 **명령의 뜻을 모른다.** op·args 는 그대로 나르고, 판정(무엇을 할 수 있나)은 화면이 한다.
@@ -85,9 +86,14 @@ export function cleanComputer(c: ComputerReport | null | undefined): Computer | 
 }
 
 export interface HostState {
-  /** 사람이 마지막으로 이 화면을 만진(보거나 누른) 시각(ms). 여러 화면 중 하나를 고를 때 쓴다. */
+  /**
+   * 사람이 마지막으로 이 화면을 **실제로 만진** 시각(ms · 그 컴퓨터의 시계) — 사람의 입력(누르기 · 키) · 창에 초점을 준 것.
+   *  새 세션의 첫 명령이 갈 컴퓨터를 고를 때 쓴다(rank). 아직 만진 적이 없으면 화면은 이 칸을 보내지 않는다.
+   *  ⚠ 옛 판 화면(2026-12-15 전에 실린 페이지)은 페이지가 실린 시각 · 서버에 붙은 시각을 여기 실어 보낸다 — 그 화면은 사람이
+   *   실제로 만질 때까지 잠깐 «최근에 만진» 것으로 보인다. 가를 방법이 없어 받아들인다(화면을 새로 고치면 사라진다).
+   */
   active_at?: number;
-  /** 지금 창이 앞에 있나 — 고를 때 1순위. */
+  /** 지금 창이 앞에 있나(그 앱이 본 document.hasFocus() && visible) — 아무도 없는 컴퓨터도 라이블리 창이 맨 앞이면 true 다. 그래서 «사람이 만졌다» 의 근거로 쓰지 않는다. */
   focused?: boolean;
   /** 이 화면이 탭을 쥐고 있는 세션들 — 같은 세션의 명령은 그 탭이 있는 화면으로 간다. */
   sessions?: string[];
@@ -98,6 +104,7 @@ export interface HostState {
 export interface HostSummary {
   id: string;
   connected_at: number;
+  /** 사람이 이 화면을 실제로 만진 시각(ms) — **0 이면 모른다**(붙은 뒤로 만졌다는 보고가 없다). */
   active_at: number;
   focused: boolean;
   sessions: string[];
@@ -147,7 +154,11 @@ interface Host {
   push: (event: string, data: unknown) => boolean;
   end: () => void;
   connectedAt: number;
-  activeAt: number;
+  /**
+   * 사람이 이 화면을 마지막으로 **실제로 만진** 시각(ms) — 0 = 모른다. 화면이 보고한 active_at 으로만 오른다(setState).
+   *  화면이 붙은 것 · 상태 보고가 온 것 · «창이 앞에 있다» 는 보고는 이 값을 바꾸지 않는다(2026-12-15 — rank 머리말).
+   */
+  humanAt: number;
   focused: boolean;
   sessions: Set<string>;
   info: HostInfo;
@@ -225,7 +236,7 @@ export class BrowserRelay {
    *  사람 열쇠 → (세션 → 컴퓨터 id). Map 삽입 순서 = 최근에 쓴 순서(쓸 때마다 지웠다 다시 넣는다) — 상한을 넘으면 앞에서부터 잊는다.
    */
   private pins = new Map<string, Map<string, string>>();
-  /** 사람 열쇠 → AI 가 마지막으로 쓴 컴퓨터 id — 새 세션의 첫 명령이 «그동안 AI 가 일하던 컴퓨터» 로 가게(#6211). */
+  /** 사람 열쇠 → AI 가 마지막으로 쓴 컴퓨터 id(#6211) — 사람이 만진 시각을 어느 컴퓨터도 모르거나 같을 때, 새 세션의 첫 명령이 «그동안 AI 가 일하던 컴퓨터» 로 가게(rank). */
   private lastUsed = new Map<string, string>();
   /** (사람 열쇠 + 컴퓨터 id) → 마지막으로 안 이름 — 그 컴퓨터가 끊긴 뒤에도 안내 문구에 이름을 쓴다. 사람마다 따로다(남의 화면이 같은 id 를 대도 섞이지 않게). */
   private known = new Map<string, string>();
@@ -261,7 +272,7 @@ export class BrowserRelay {
     const { computer: report, ...info } = h.info ?? {};
     const host: Host = {
       id: h.id, key: h.key, push: h.push, end: h.end,
-      connectedAt: at, activeAt: at, focused: false, sessions: new Set(), info, silentSince: 0, silentCount: 0,
+      connectedAt: at, humanAt: 0, focused: false, sessions: new Set(), info, silentSince: 0, silentCount: 0,
       computer: cleanComputer(report),
     };
     this.hosts.set(h.id, host);
@@ -291,13 +302,16 @@ export class BrowserRelay {
     }
   }
 
-  /** 화면이 보낸 상태(사람이 만진 시각 · 창이 앞에 있나 · 쥔 세션 · 컴퓨터). 내 열쇠의 화면이 아니면 false. */
+  /** 화면이 보낸 상태(사람이 실제로 만진 시각 · 창이 앞에 있나 · 쥔 세션 · 컴퓨터). 내 열쇠의 화면이 아니면 false. */
   setState(key: string, id: string, st: HostState): boolean {
     const h = this.hosts.get(id);
     if (!h || h.key !== key) return false;
     h.silentSince = 0; h.silentCount = 0;   // 말을 했다 — 살아 있다
-    if (typeof st.active_at === "number" && Number.isFinite(st.active_at)) h.activeAt = Math.min(this.now(), Math.max(h.activeAt, st.active_at));
-    if (typeof st.focused === "boolean") { h.focused = st.focused; if (st.focused) h.activeAt = this.now(); }
+    //  사람이 만진 시각은 화면이 알린 값으로만 오른다(뒤로 가지 않는다 · 지금을 넘지 않는다 — 그 컴퓨터의 시계가 앞서 있어도).
+    //   수가 아니거나 0 이하면 «모른다» 로 두고 버린다. «창이 앞에 있다» 는 보고로는 올리지 않는다 — 아무도 없는 컴퓨터도 라이블리 창이
+    //   맨 앞이면 상태를 보고할 때마다(AI 가 탭을 움직여도) focused:true 를 보낸다. 종전엔 그때마다 «방금 만짐» 이 됐다.
+    if (typeof st.active_at === "number" && Number.isFinite(st.active_at) && st.active_at > 0) h.humanAt = Math.min(this.now(), Math.max(h.humanAt, st.active_at));
+    if (typeof st.focused === "boolean") h.focused = st.focused;
     if (Array.isArray(st.sessions)) h.sessions = new Set(st.sessions.filter((s) => typeof s === "string" && s.length <= 128).slice(0, 200));
     if (st.computer !== undefined) {
       //  컴퓨터 id 는 처음 안 값을 지킨다 — 한 화면이 도중에 다른 컴퓨터라고 말을 바꿔 남의 세션이 고른 컴퓨터로 끼어들지 못하게.
@@ -314,7 +328,7 @@ export class BrowserRelay {
 
   /** 이 사람의 화면들 — 진단·browser_status 용(고르기 순서 — 세션 없는 명령 기준). */
   hostsFor(key: string): HostSummary[] {
-    const hs = this.keyHosts(key).sort((a, b) => this.rank(b, null, key) - this.rank(a, null, key));
+    const hs = this.ranked(this.keyHosts(key), null, key);
     return hs.map((h) => this.summary(h, hs));
   }
 
@@ -456,7 +470,7 @@ export class BrowserRelay {
    *  ② computer — AI 가 고른 컴퓨터의 화면만. 이름을 못 찾으면 no_computer(연결된 컴퓨터 이름을 함께 준다).
    *  ③ 이 세션이 고른 컴퓨터가 있으면 그 컴퓨터의 화면만 — 사람이 다른 컴퓨터 창을 앞에 둬도 따라가지 않는다.
    *     그 컴퓨터가 지금 연결돼 있지 않으면 computer_gone — 다른 컴퓨터로 몰래 넘어가지 않는다(넘어가면 로그인이 다른 브라우저에서 이어 하게 된다).
-   *  ④ 아직 안 골랐으면 고르기 순서(rank) — 처음 간 컴퓨터가 그 세션의 컴퓨터가 된다.
+   *  ④ 아직 안 골랐으면 고르기 순서(rank — 그 세션 탭이 있는 화면 › 사람이 가장 최근에 만진 컴퓨터 › …) — 처음 간 컴퓨터가 그 세션의 컴퓨터가 된다.
    *  세션 밖 명령(session=null)은 ③을 두지 않는다(묶을 세션이 없다 — 종전 고르기 그대로).
    */
   private route(key: string, session: string | null, want: { computer?: string | null; host?: string | null; noWait?: boolean }): Route {
@@ -467,7 +481,7 @@ export class BrowserRelay {
       if (!h || h.key !== key) return { ok: false, error: new BrowserRelayError("disconnected", "그 화면은 이미 끊겼습니다 — browser_status 로 다시 보세요.") };
       return { ok: true, order: [h], peek: true };
     }
-    const ranked = hs.sort((a, b) => this.rank(b, session, key) - this.rank(a, session, key));
+    const ranked = this.ranked(hs, session, key);
     if (want.computer) {
       const id = this.resolveComputer(ranked, want.computer);
       if (!id) {
@@ -555,27 +569,47 @@ export class BrowserRelay {
   private summary(h: Host, all: Host[]): HostSummary {
     const named = namedComputers(all.length ? all : [h]).find((c) => c.id === computerOf(h));
     return {
-      id: h.id, connected_at: h.connectedAt, active_at: h.activeAt, focused: h.focused,
+      id: h.id, connected_at: h.connectedAt, active_at: h.humanAt, focused: h.focused,
       sessions: Array.from(h.sessions), app: h.info.app ?? null, platform: h.info.platform ?? null, silent: h.silentSince > 0,
       computer: computerOf(h), name: named?.name ?? displayName(h), node: h.computer?.node ?? null, vault_key: h.computer?.vault_key ?? null,
     };
   }
 
   /**
-   * 고르기 점수 — 큰 쪽이 이긴다. 말이 없는 화면(답 없이 한도를 넘김) ≪ 나머지 전부, 그 안에서
-   *  세션 적중 ≫ AI 가 마지막으로 쓴 컴퓨터(#6211) ≫ 앞에 있는 창 ≫ 최근에 만짐 ≫ 최근에 붙음.
+   * 고르기 순서의 열쇠 — 앞 칸부터 견줘 큰 쪽이 이긴다(ranked). 말이 없는 화면(답 없이 한도를 넘김) ≪ 나머지 전부, 그 안에서
+   *  세션 적중 ≫ 사람이 가장 최근에 실제로 만짐 ≫ AI 가 마지막으로 쓴 컴퓨터(#6211) ≫ 앞에 있는 창 ≫ 최근에 붙음.
+   *
+   *  ── 2026-12-14(#6211) 의 순서와 근거 — 세션 적중 ≫ AI 가 마지막으로 쓴 컴퓨터 ≫ 앞에 있는 창 ≫ 최근에 만짐 ≫ 최근에 붙음 ──
    *  «AI 가 마지막으로 쓴 컴퓨터» 가 «앞에 있는 창» 보다 앞이다 — 사람이 다른 컴퓨터 창을 앞에 뒀다고 새 세션의 브라우저 일이
    *   그리로 가면, 로그인해 둔 컴퓨터를 두고 로그인이 없는 브라우저에서 시작한다(상민 2026-12-14 «이전 pc에 로그인돼있거나 하는건 거기서»).
+   *
+   *  ── 2026-12-15 결정으로 바뀐 것(#5999) ──
+   *  상민 2026-12-15: «아니 ai가 마지막으로 쓴 컴퓨터라는 기준이 맞아애초에? 사람이 마지막으로 쓴 컴퓨터에 띄워줘야하는거아니냐고 상식적으로».
+   *  새 세션의 브라우저는 **사람이 가장 최근에 실제로 만진 컴퓨터**에 뜬다 — «AI 가 마지막으로 쓴 컴퓨터» · «앞에 있는 창» 은 만진 시각을
+   *   어느 쪽도 모르거나 같을 때만 가른다. «만졌다» 는 사람의 입력 · 창에 초점을 준 것뿐이다(Host.humanAt — 화면이 붙은 것 · 페이지가
+   *   실린 것 · AI 가 탭을 움직여 난 상태 보고 · 아무도 없는 컴퓨터의 «창이 앞에 있다» 는 보고는 아니다). 종전엔 «최근에 만짐» 이 맨 아래였고
+   *   그 값도 «창이 앞에 있다» 는 보고마다 지금으로 올라, 아무도 없는 컴퓨터(맥미니)가 사람이 앉은 컴퓨터(맥북)를 이겼다.
+   *  12-14 의 걱정(로그인이 다른 컴퓨터에만 있다)에 남는 길: AI 가 computer 로 그 컴퓨터를 고른다 — browser_status 가 컴퓨터마다 이름과
+   *   열린 탭을 알려 준다. 그리고 한 번 정해진 세션은 종전대로 사람이 다른 컴퓨터를 만져도 옮기지 않는다(route ③).
+   *  ⚠ 만진 시각은 컴퓨터마다 제 시계로 잰 값이다(지금을 넘는 값만 서버가 자른다) — 두 컴퓨터의 시계가 어긋난 만큼은 순서가 틀릴 수 있다.
+   *
    *  말이 없어도 하나뿐이면 그 화면이 받는다(고를 것이 없다 — 다시 말하면 표시가 풀린다).
    *  ⚠ 그 세션의 탭을 쥔 화면은 **두 번 연달아** 말이 없어야 뒤로 보낸다 — 살아 있는 화면도 답이 한도를 아슬하게 넘기면(느린 줄 · 답 POST 가
    *   늦음) 한 번은 걸린다. 그때 다음 명령(이동 등)이 다른 컴퓨터로 가면 사람이 보던 탭과 갈라진 탭이 생긴다(격리 리뷰). 세션 없는 명령은 한 번에 뒤로.
    */
-  private rank(h: Host, session: string | null, key?: string): number {
-    const hit = session && h.sessions.has(session) ? 4e15 : 0;
-    const quiet = h.silentSince && (!hit || h.silentCount >= 2) ? -8e15 : 0;
-    const used = key && this.lastUsed.get(key) === computerOf(h) ? 2e15 : 0;
-    const front = h.focused ? 1e15 : 0;
-    return quiet + hit + used + front + h.activeAt + h.connectedAt / 1e6;
+  private rank(h: Host, session: string | null, key: string): number[] {
+    const hit = !!session && h.sessions.has(session);
+    const quiet = !!h.silentSince && (!hit || h.silentCount >= 2);
+    const used = this.lastUsed.get(key) === computerOf(h);
+    return [quiet ? 0 : 1, hit ? 1 : 0, h.humanAt, used ? 1 : 0, h.focused ? 1 : 0, h.connectedAt];
+  }
+
+  /** 고르기 순서대로 세운다(rank) — 전부 같으면 붙어 있던 순서 그대로(안정 정렬). */
+  private ranked(hs: Host[], session: string | null, key: string): Host[] {
+    return hs
+      .map((h) => ({ h, r: this.rank(h, session, key) }))
+      .sort((a, b) => { for (let i = 0; i < a.r.length; i++) if (a.r[i] !== b.r[i]) return b.r[i] - a.r[i]; return 0; })
+      .map((x) => x.h);
   }
 }
 
