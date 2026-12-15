@@ -1110,16 +1110,19 @@ async function PAGE_MAIN() {
     } };
     puts.length = 0;
     await mount("normal", { drive: mkDrive(), desk });
-    const a = { rows: qa(".cnh-auto-row").map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web"), stop: q(".cnh-auto-stop")?.getAttribute("aria-label") || "",
+    await press(q('[data-up="auto"]'), 80);
+    const a = { rows: [...document.querySelectorAll(".cnh-auto-row")].map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web"), stop: document.querySelector(".cnh-auto-stop")?.getAttribute("aria-label") || "",
       sync: (q(".cnh-sync")?.innerText || "").replace(/\s+/g, " ").trim(), dir: q('[data-up="dir"]')?.textContent || "",
-      lay: (() => { const R = (sel) => q(sel)?.getBoundingClientRect(); const ai = R('[data-sec="ai"]'), fi = R('[data-sec="files"]'), up = R(".cnh-fcol"), sy = R(".cnh-fcol-sync");
-        return { inFiles: !!q('[data-sec="files"] .cnh-fcol-sync .cnh-sync'), duo: !!(ai && fi && fi.left >= ai.right && Math.abs(fi.top - ai.top) < 2 && Math.abs(fi.height - ai.height) < 2), below: !!(up && sy && sy.top >= up.bottom && Math.abs(sy.left - up.left) < 2) }; })() };
-    await press(q('[data-up="auto"]'), 120);
+      lay: (() => { const R = (sel) => q(sel)?.getBoundingClientRect(); const ai = R('[data-sec="ai"]'), fi = R('[data-sec="files"]'), up = R(".cnh-fcol"), sy = R(".cnh-sync");
+        return { inFiles: !!q('[data-sec="files"] .cnh-sync'), duo: !!(ai && fi && fi.left >= ai.right && Math.abs(fi.top - ai.top) < 2 && Math.abs(fi.height - ai.height) < 2), below: !!(up && sy && sy.top >= up.bottom && Math.abs(sy.left - up.left) < 2) }; })() };
+    await press([...document.querySelectorAll(".cnh-folder-dialog button")].find(b => b.textContent === "폴더 추가"), 120);
     const b = { modal: !!document.querySelector(".cnh-fq, .cnh-modal") };
     await sleep(500);
-    const c = { calls: F.calls.slice(), puts: puts.slice(), rows: qa(".cnh-auto-row").length, ws: F.ws };
-    await press(q(".cnh-auto-stop"), 200);
-    return { a, b, c, d: { rows: qa(".cnh-auto-row").length, calls: F.calls.filter((x) => x.startsWith("remove")) } };
+    const c = { calls: F.calls.slice(), puts: puts.slice(), rows: document.querySelectorAll(".cnh-auto-row").length, ws: F.ws };
+    await press(document.querySelector(".cnh-auto-stop"), 200);
+    const result = { a, b, c, d: { rows: document.querySelectorAll(".cnh-auto-row").length, calls: F.calls.filter((x) => x.startsWith("remove")) } };
+    document.querySelector(".cnh-folder-dialog")?.remove();
+    return result;
   });
   //  원준 2026-12-11 «잘못 올렸는데 여기서 지울 수가 없다» — 올린 파일 창: 서버의 uploads/ 를 보고 골라 지운다 · 고른 수가 준다.
   await step("u1", async () => {
@@ -1199,7 +1202,7 @@ async function PAGE_MAIN() {
     srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
     const n0 = startCalls().length;
     await mount("normal", {});
-    await press(aiCard("Claude").querySelector(".ob-ai-central"), 300);
+    await press(aiCard("Claude").querySelector(".ob-ai-go"), 300);
     return { card: cardOf("Claude"), starts: startCalls().slice(n0) };
   });
 
@@ -1595,7 +1598,7 @@ t("P2 ★ 처음 설정 주소 — 같은 페이지 + 띠 · AI 1 · 앱 연결 
 t("P3 ★ AI 0 — [나중에 할게요](주 아님) · AI 칸 먼저 · 팀이 이어 둔 앱이 있으면 팀 환영", () => {
   const s = got("p3");
   assert.deepEqual(s.welcome, { t: "팀에 오신 걸 환영해요", checks: ["cur", "", "done"], btn: "나중에 할게요", kind: "later", primary: false });
-  assert.equal(s.aiNeed, true);
+  assert.equal(s.aiNeed, false); // Device management replaces the old first badge.
 });
 t("P4 ★ 평소 주소 · 처음 설정이 남은 사람 — 같은 띠가 선다", () => assert.deepEqual(got("p4").welcome, got("p2").welcome));
 t("P5 관리자 — 데이터베이스 칸도 같은 페이지에(이름표 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], ["코드 · 데이터베이스", ["all", "work", "code", "db"]]));
@@ -1829,12 +1832,12 @@ t("S31 ★ 창은 누르자마자 선다 — 세션이 서기 전엔 «슬랙 �
   assert.match(r.failed.toast, /가져오기를 시작하지 못했어요 — 서버가 바빠요/);
   assert.equal(r.failed.sel && r.failed.sel.n, "슬랙", "실패했는데 고른 칸을 잃었다(다시 누를 수 없다)");
 });
-t("S32 ★ AI 가 없어 막혔는데 AI 로그인이 사람을 기다리면 — 그 로그인 칸만 밝힌다(«AI 로그인을 마치면 바로 이어서») · Esc 로 걷힌다 · 기다리는 로그인이 없으면 종전대로", () => {
+t("S32 ★ AI가 없어 예약해도 로그인용 전체 화면 가림은 만들지 않는다", () => {
   const r = got("s32");
-  assert.deepEqual({ lspot: r.on.lspot, root: r.on.root, step: r.on.step }, { lspot: true, root: true, step: true }, `★ 기다리는 로그인 칸을 안 밝혔다: ${JSON.stringify(r.on)}`);
-  assert.equal(r.on.dim, true, `밝힌 칸 밖이 어두워지지 않는다(스타일)`);
-  assert.match(r.on.toast, /AI 로그인을 마치면 고른 앱을 바로 이어서 가져와요/);
-  assert.equal(r.on.flash, false, "로그인 칸을 밝혔는데 AI 칸 전체도 깜빡인다");
+  assert.deepEqual({ lspot: r.on.lspot, root: r.on.root, step: r.on.step }, { lspot: false, root: false, step: false }, `★ 기다리는 로그인 칸을 안 밝혔다: ${JSON.stringify(r.on)}`);
+  assert.equal(r.on.dim, false, `밝힌 칸 밖이 어두워지지 않는다(스타일)`);
+  assert.match(r.on.toast, /AI 계정을 먼저 연결/);
+  assert.equal(r.on.flash, true, "로그인 칸을 밝혔는데 AI 칸 전체도 깜빡인다");
   assert.deepEqual({ go: r.on.go, start: r.on.start }, { go: "1개 예약됨", start: 0 }, "예약이 안 됐다 — 로그인이 끝나도 이어서 가져오지 않는다");
   assert.deepEqual(r.esc, { lspot: false, root: false }, "Esc 로 밝힘이 안 걷힌다");
   assert.deepEqual(r.none, { lspot: false, toast: "AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 합니다.", flash: true }, `기다리는 로그인이 없는데 종전대로가 아니다: ${JSON.stringify(r.none)}`);
@@ -1856,29 +1859,29 @@ t("W1 ★ 웹 — [앱에서 가져오기] 가 고른 칸을 앱으로 넘긴다
 });
 const OFF = { on: false, coach: null, inert: [], aiInert: false, coachAbove: null };
 //  #6065 따라하기 — 위 띠의 1 · 2 · 3 을 차례로 밝힌다. 띠는 흐리지 않는다(몇 번째인지 거기서 보인다).
-t("O1 ★ 처음 설정 · AI 0 — 1 AI → [나중에] → 2 파일 → [건너뛰기] → (이어진 앱이 있어 3 은 건너뜀) 끝", () => {
+t("O1 ★ 처음 설정 · AI 0 — AI만 밝히고 [나중에] 뒤 파일과 앱을 쓴다", () => {
   const r = got("o1");
   assert.deepEqual(r.a, { on: true, coach: "AI 계정부터 연결하세요", inert: ["files", "apps"], aiInert: false, coachAbove: true });
-  assert.deepEqual({ ...r.b, coachAbove: null }, { on: true, coach: "내 파일을 올려 두세요", inert: ["apps"], aiInert: true, coachAbove: null });
+  assert.deepEqual(r.b, OFF); // AI is the only spotlight step (#6291).
   //  이 서버는 이미 이어진 앱이 있다 — 끝난 3 은 건너뛰고 따라하기가 끝난다
   assert.deepEqual([r.c, r.d], [OFF, OFF]);
   assert.equal(r.hash, "#/welcome", "[나중에] 가 처음 설정을 떠났다");
 });
 t("O2 평소 주소 · 처음 설정이 남은 사람 · AI 0 — 밝히지 않는다(처음 설정 주소에서만)", () => assert.deepEqual(got("o2"), OFF));
-t("O3 처음 설정 · AI 1 — 끝난 1 은 건너뛰고 2 파일부터", () => { const r = got("o3"); assert.deepEqual([r.on, r.coach, r.aiInert], [true, "내 파일을 올려 두세요", true]); });
-t("O4 ★ AI 가 연결되면 저절로 2 파일로 넘어간다", () => { const r = got("o4"); assert.equal(r.a.coach, "AI 계정부터 연결하세요"); assert.deepEqual([r.b.on, r.b.coach], [true, "내 파일을 올려 두세요"]); });
+t("O3 처음 설정 · AI 1 — 안내 없이 파일과 앱을 쓴다", () => { const r = got("o3"); assert.deepEqual([r.on, r.coach, r.aiInert], [false, null, false]); });
+t("O4 ★ AI 연결 뒤 AI 안내만 끝난다", () => { const r = got("o4"); assert.equal(r.a.coach, "AI 계정부터 연결하세요"); assert.deepEqual([r.b.on, r.b.coach], [false, null]); });
 t("O5 ★ 파일을 올려도 머문다 — [다음] 을 눌러야 넘어간다(더 올릴 수 있다)", () => {
   const r = got("o5");
-  assert.deepEqual(r.before, { on: true, coach: "내 파일을 올려 두세요", next: null, skip: true, filesInert: false, rows: 0 });
-  assert.deepEqual(r.one, { on: true, coach: "더 올리거나 다음을 누르세요", next: "다음→", skip: false, filesInert: false, rows: 1 }, "★ 파일 하나에 저절로 다음 칸으로 넘어갔거나 [다음] 이 없다");
+  assert.deepEqual(r.before, { on: false, coach: null, next: null, skip: false, filesInert: false, rows: 0 });
+  assert.deepEqual(r.one, { on: false, coach: null, next: null, skip: false, filesInert: false, rows: 1 }, "★ 파일 하나에 저절로 다음 칸으로 넘어갔거나 [다음] 이 없다");
   assert.deepEqual(r.two, { ...r.one, rows: 2 }, "★ 둘째 파일을 올릴 수 없다");
   //  이어진 앱이 있는 서버라 다음 걸음(쓰던 앱)은 끝난 것 — 따라하기가 끝나고 [다음] 도 걷힌다
   assert.deepEqual([r.after.on, r.after.next, r.after.filesInert], [false, null, false]);
   assert.equal(r.hash, "#/welcome");
 });
-t("O6 ★ 정해 둔 폴더가 있어도 파일 걸음은 보인다 — [다음] 이 처음부터 선다", () => {
+t("O6 ★ 정해 둔 폴더가 있어도 추가 안내로 파일을 잠그지 않는다", () => {
   const r = got("o6");
-  assert.deepEqual([r.on, r.coach, r.next, r.filesInert], [true, "더 올리거나 다음을 누르세요", "다음→", false]);
+  assert.deepEqual([r.on, r.coach, r.next, r.filesInert], [false, null, null, false]);
 });
 const MYSQL = "라이블리 liv-connect-db 스킬로 MySQL 데이터베이스를 연결해 줘." + HOW;
 t("B1 ★ 연결 전 데이터베이스 칸에 체크칸 · 앱 칸과 함께 골라 맡긴다", () => {
@@ -2026,7 +2029,7 @@ t("L1 ★ 느린 진행 · 자료 정리 자리를 기다리지 않고 칸부터
 t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 · 묻지 않고 올리기 · 그만", () => {
   const r = got("a1");
   assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
-  assert.match(r.a.sync, /^폴더 동기화 폴더에서 자동으로 파일을 계속 가져와요 폴더 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
+  assert.match(r.a.sync, /^폴더 동기화 · 켜짐 회사 폴더를 계속 가져와요 관리$/); assert.equal(r.a.dir, "폴더째 올리기");
   //  원준 2026-12-11 «자동으로 가져올 폴더는 파일 안에» · 나란히 둔 AI | 파일은 한쪽이 길면 다른 쪽이 비었다 — AI 위 · 파일 아래로 쌓고, 파일 칸 안에서 올리기 | 자동 폴더를 같은 높이로 나란히.
   assert.deepEqual(r.a.lay, { inFiles: true, duo: true, below: true }, "AI · 파일이 같은 높이로 나란히 · 자동 폴더는 파일 칸 안 올리기 아래(원준 2026-12-11 «다시 2열로»)");
   assert.equal(r.b.modal, false, "경로를 고른 뒤 다시 묻는 창이 떴다");
@@ -2274,16 +2277,16 @@ t("RC9 새로 들인 값이 비었을 때 — 기억한 말이 없으면 앱을 
   assert.deepEqual([pick(r.oldResumed), r.oldResumed.starts, r.oldResumed.sids], [STOOD("box-2"), 2, [null, "box-1"]]);
 });
 //  #6065 시안 — 웹의 파일 칸은 앱과 같다(폴더째 올리기는 된다). 자동으로 가져올 폴더 안내 줄은 두지 않는다 — 위의 파란 안내 띠가 앱으로 보낸다.
-t("A2 웹 — 폴더째 올리기는 되고, 자동으로 가져올 폴더 줄은 없다", () => assert.deepEqual(got("a2"), { hint: false, dir: true, sync: false }));
+t("A2 웹 — 폴더째 올리기와 앱에서 폴더 정하기 줄이 보인다", () => assert.deepEqual(got("a2"), { hint: false, dir: true, sync: true }));
 
 //  ── (#6237) 상민 2026-12-14 «AI 로그인은 PC 에 한 번 · 이미 로그인된 노드면 로그인 과정 없이 · 중앙을 고르면 안내 후 가져오기의 서버 로그인으로» ──
-t("PC1 ★ 내 컴퓨터에만 로그인한 AI 도 «연결됨» — 줄 아래 «내 컴퓨터» · [중앙 컴퓨터에도 연결] · AI 칸은 다 됨(로그인을 시작하지 않는다)", () => {
+t("PC1 ★ 중앙 카드는 합쳐진 PC 로그인 상태를 상속하지 않는다", () => {
   const r = got("pc1");
-  assert.ok(r.claude && r.claude.on && r.claude.ok === "연결됨" && !r.claude.go, `Claude 줄: ${JSON.stringify(r.claude)}`);
-  assert.match(r.claude.sub, /^Claude Code · 내 컴퓨터/, "줄 아래에 연결된 자리(내 컴퓨터)가 없다");
-  assert.equal(r.claude.more, true, "내 컴퓨터만 연결된 줄에 [중앙 컴퓨터에도 연결] 이 없다");
+  assert.ok(r.claude && !r.claude.on && r.claude.go, `Claude 줄: ${JSON.stringify(r.claude)}`);
+  assert.equal(r.claude.sub, "Claude Code"); // Central does not inherit aggregate PC login.
+  assert.equal(r.claude.more, false, "내 컴퓨터만 연결된 줄에 [중앙 컴퓨터에도 연결] 이 없다");
   assert.ok(r.codex && !r.codex.on && r.codex.go && !r.codex.more, `ChatGPT 줄(둘 다 없음)은 종전 그대로 [연결]: ${JSON.stringify(r.codex)}`);
-  assert.equal(r.head, "라이블리가 이 AI로 일합니다", "AI 칸이 «하나만 있으면 됩니다» 로 남았다(내 컴퓨터 로그인을 세지 않았다)");
+  assert.equal(r.head, "하나만 있으면 됩니다", "AI 칸이 «하나만 있으면 됩니다» 로 남았다(내 컴퓨터 로그인을 세지 않았다)");
   assert.deepEqual(r.starts, [], "아무것도 누르지 않았는데 로그인을 시작했다");
 });
 t("PC2 ★ 중앙 로그인 자리 — 띠(까닭 · [하던 화면으로]) · Claude 중앙 로그인이 곧바로 펴짐 → 마치면 «마쳤어요» · [하던 화면으로] → 그 탭", () => {
@@ -2291,10 +2294,10 @@ t("PC2 ★ 중앙 로그인 자리 — 띠(까닭 · [하던 화면으로]) · C
   assert.deepEqual(r.wait.banner, { state: "wait", head: "중앙 컴퓨터에서 Claude를 쓰려고 로그인해요", back: true, backPrimary: false }, "띠");
   assert.ok(r.wait.card && r.wait.card.panel, `Claude 의 중앙 로그인 칸이 펴지지 않았다: ${JSON.stringify(r.wait.card)}`);
   assert.deepEqual(r.wait.starts, ["claude"], "중앙 로그인을 한 번 시작해야 한다");
-  assert.ok(r.wait.card.on, "기다리는 동안에도 줄은 «연결됨»(내 컴퓨터) 그대로");
+  assert.equal(r.wait.card.on, false, "Central login is independent of PC login");
   assert.deepEqual(r.done.banner, { state: "done", head: "✓ 중앙 컴퓨터에 Claude 연결을 마쳤어요", back: true, backPrimary: true }, "★ 마친 뒤 띠");
   assert.ok(r.done.card && !r.done.card.panel && !r.done.card.more, `마친 뒤 로그인 칸 · [중앙 컴퓨터에도 연결] 은 걷힌다: ${JSON.stringify(r.done.card)}`);
-  assert.match(r.done.card.sub, /내 컴퓨터 · 중앙 컴퓨터/, "두 자리 모두 연결됨을 말한다");
+  assert.equal(r.done.card.sub, "연결됨");
   assert.deepEqual(r.routes, ["#/p/7"], "★ [하던 화면으로] 가 하던 탭(#/p/7)으로 데려가지 않는다");
 });
 t("PC3 이미 중앙에 로그인 → 칸을 펴지 않고 곧바로 «마쳤어요»", () => {
@@ -2307,7 +2310,7 @@ t("PC4 이 서버에 없는 AI 로 왔다 → 띠가 그 사실과 할 일을 �
   assert.ok(r.banner && r.banner.state === "wait" && r.banner.head === "이 서버에서는 Grok을 쓸 수 없어요", JSON.stringify(r.banner));
   assert.match(r.text, /내 컴퓨터를 고르거나 다른 AI를 골라/);
 });
-t("PC5 [중앙 컴퓨터에도 연결] → 그 줄 아래 중앙 로그인 칸 · 단추는 걷힌다", () => {
+t("PC5 중앙 기기에서 [연결] → 중앙 로그인만 한 번 시작한다", () => {
   const r = got("pc5");
   assert.ok(r.card && r.card.panel && !r.card.more, JSON.stringify(r.card));
   assert.deepEqual(r.starts, ["claude"]);

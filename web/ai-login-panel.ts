@@ -197,9 +197,9 @@ export const AI_LOGIN_PHASE = 'ai-login-phase';
  *    받은 주소와 사람이 치던 코드까지 지웠다. 여기서는 채우기만 하고, 실패·정체는 잔글씨로만 말한다.
  *  opts.guide(#5965 처음 설정) — 주소 · 코드 카드를 **번호 붙은 안내** 로 그린다(주고받는 것 · 탈출로는 같다). [나] 창은 종전 카드 그대로.
  *  opts.central(#6237) — **중앙 컴퓨터(서버의 내 홈)** 에 로그인한다. 이 PC 에 AI 도구를 까는 걸음(#6220 runTool)을 건너뛴다 —
- *   중앙 로그인에는 이 PC 의 도구가 필요 없다. ChatGPT 의 앱 로그인(runApp)은 결과를 서버로 올리는 중앙 로그인이라 그대로 쓴다.
+ *   중앙 로그인에는 이 PC 의 도구가 필요 없다. 중앙에서는 앱 로그인을 건너뛰고 제공자의 코드 로그인 경로를 쓴다.
  */
-export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<void>, opts: { guide?: boolean; headless?: boolean; central?: boolean } = {}): AiLoginPanel {
+export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<void>, opts: { guide?: boolean; headless?: boolean; central?: boolean; onCentral?: () => void } = {}): AiLoginPanel {
   const panel = el('div', { class: 'aiacct-login' + (opts.guide ? ' ob-guide' : ''), hidden: true });
   let handle: InlineLoginHandle | null = null;
   //  (#6015) 앱 로그인 — 사람이 [코드로 로그인] 을 골랐거나 이 서버가 넘겨받지 않으면 종전 길로 옮기고 돌아오지 않는다.
@@ -439,7 +439,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     let ended = false;
     let off: (() => void) | undefined;
     const stop = () => { ended = true; creepStop(); try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
-    const toCode = () => { phase('code'); stop(); viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
+    const toCode = () => { phase('code'); stop(); if (pc && opts.onCentral) { phase('cancelled'); appSeq++; void bridge.aiLoginCancel?.().catch(() => {}); panel.replaceChildren(el('p', { text: '중앙 컴퓨터 로그인으로 이동했어요.' }), el('button', { type: 'button', class: 'ob-linkbtn', text: '이 컴퓨터에 다시 연결', onclick: () => run(true) })); opts.onCentral(); return; } viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
     phase('prep');
     panel.replaceChildren(list, failEl,
       el('div', { class: 'aiacct-foot' },
@@ -617,7 +617,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const pcb = appPcBridge();
     if (pcb && appPcRoute({ key: a.key, bridge: pcb, central: opts.central, forced: viaCode }) === 'pc') { handle?.stop(); handle = null; runApp(pcb, true); return; }
     const bridge = appBridge();
-    if (bridge && appLoginRoute({ appLogin: a.appLogin, bridge, forced: viaCode }) === 'app') { handle?.stop(); handle = null; runApp(bridge); return; }
+    if (!opts.central && bridge && appLoginRoute({ appLogin: a.appLogin, bridge, forced: viaCode }) === 'app') { handle?.stop(); handle = null; runApp(bridge); return; }
     //  (#6220) 앱 안의 Claude — 이 PC 에 Claude Code 가 있게 한 뒤 종전 로그인으로 잇는다(runTool 머리말). 구 앱 · 브라우저는 곧바로 종전 로그인.
     const tool = opts.central ? null : appToolBridge();
     if (tool && appToolRoute({ key: a.key, bridge: tool, skipped: toolSkipped }) === 'ensure') { handle?.stop(); handle = null; runTool(tool, restart); return; }

@@ -474,9 +474,12 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     for (const h of IMPORT_HARNESSES) if (accounts.some((a) => a.key === h) && await aiLoginImportUsable(h)) appLogin.add(h);
     //  (#6237) pc — 켜 둔 내 컴퓨터에서 그 AI 가 로그인돼 있나(pc-login.ts). loggedIn 은 그대로 **중앙 컴퓨터**의 로그인이다.
     //   켜 둔 내 컴퓨터에 그 AI 가 없으면 싣지 않는다. 목록을 못 읽으면 칸 없이 종전 답이다.
-    const { pcLoginOf } = await import("./pc-login.js");
+    const { pcLoginOf, pcDevicesOf } = await import("./pc-login.js");
     const pcNodes = await runNodesFor(idOf(userOf(req))).catch(() => []);
-    res.json({ accounts: accounts.map((a, i) => {
+    // Import needs the individual owned computers, including disconnected ones.
+    // Never infer installation from the legacy nodeHarnesses fallback.
+    const devices = pcDevicesOf(idOf(userOf(req)), (await listNodes()).filter((n) => !isSelfNode(n.id)), liveNodes());
+    res.json({ devices, accounts: accounts.map((a, i) => {
       const pc = pcLoginOf(a.key, pcNodes);
       return { ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}), ...(pc ? { pc } : {}) };
     }) });
