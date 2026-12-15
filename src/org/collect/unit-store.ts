@@ -27,7 +27,7 @@ import { failReason } from "../store/run-fail-reason.js";
 import { dueSinceMs, effectiveIntervalSec, isUnitDue, isUnitSoon } from "./schedule-plan.js";
 import { currentTenant } from "../tenant-context.js";
 import { HEADLESS_NOTICE_APP, HEADLESS_NOTICE_HREF } from "../credentials/headless-connect.js";
-import { firstReadDaysOf } from "./collect-plan.js";   // T13 — 단위 meta.first_days(처음 기간)를 읽는 한 벌(collect-plan 은 이 파일을 import 하지 않는다)
+import { CLAUDE_COLLECT_APPS, firstReadDaysOf, validUnitRef } from "./collect-plan.js";
 import {
   ANY_CONNECTOR, COLLECT_ROUTES, MAIL_APPS, UNIT_STATES, UNIT_VISIBILITIES,
   assigneeProvider, canAdvanceCursor, canEditUnit, canonicalCoord, classifyCollectRun, collectorAuthFailed, computeAudience, connectorKey,
@@ -509,6 +509,31 @@ export async function dueAssignments(now = Date.now(), provider: CollectProvider
     out.push({ member: a.member_id, unit_id: u.id, app: u.app, ref: u.ref, due_since_ms: dueSinceMs(u) });
   }
   return out;
+}
+
+export interface ClaudeCollectDependence { assigned: boolean; stopped: boolean }
+
+/** 중앙 Claude 로그인이 필요한 사람. 멈춘 단위는 다른 담당이 없고 첫 Claude 로그인 실패 후보가 다시 이을 수 있을 때만 센다. */
+export async function claudeCollectMembers(now: number): Promise<Map<string, ClaudeCollectDependence>> {
+  const units = (await loadUnits(itemsPool,
+    `u.state = 'active' AND u.app = ANY($1::text[]) AND EXISTS (
+       SELECT 1 FROM collect_unit_member x WHERE x.unit_id = u.id AND x.ai AND x.seen_via @> ARRAY['claude'])`,
+    [Object.keys(CLAUDE_COLLECT_APPS)])).filter((u) => validUnitRef(u.app, u.ref));
+  const members = new Map<string, ClaudeCollectDependence>();
+  if (!units.length) return members;
+  const { plans } = await planUnits(units, itemsPool, now);
+  const of = (id: string): ClaudeCollectDependence => {
+    const dependence = members.get(id) ?? { assigned: false, stopped: false };
+    members.set(id, dependence);
+    return dependence;
+  };
+  for (const { assignee, reason, skipped } of plans.values()) {
+    if (assignee?.kind === "member" && assigneeProvider(assignee) === "claude") of(assignee.member_id).assigned = true;
+    if (reason !== "all_unhealthy") continue;
+    const first = skipped.find((s) => assigneeProvider(s) === "claude" && s.state === "login_broken");
+    if (first) of(first.member_id).stopped = true;
+  }
+  return members;
 }
 
 /**

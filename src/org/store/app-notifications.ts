@@ -3,7 +3,7 @@
 //
 // 판정·정규화는 src/apps/notify-policy.ts(순수)가 하고, 여기는 저장·조회만 한다.
 import crypto from "node:crypto";
-import { itemsPool } from "../../db/client.js";
+import { itemsPool, type Db } from "../../db/client.js";
 import { INBOX_HIDDEN_KINDS, type NotifyScope } from "../../apps/notify-policy.js";
 
 export interface AppNotificationRow {
@@ -66,9 +66,9 @@ export async function lastSentAtMs(appId: string, memberId: string, dedupeKey: s
 export async function insertNotification(input: {
   appId: string; memberId: string; title: string; body: string | null; href: string | null; dedupeKey: string | null;
   kind?: string; actor?: string | null;
-}): Promise<AppNotificationRow> {
+}, db: Db = itemsPool): Promise<AppNotificationRow> {
   const id = crypto.randomUUID();
-  const r = await itemsPool.query(
+  const r = await db.query(
     `INSERT INTO org_app_notification(id, app_id, member_id, title, body, href, dedupe_key, kind, actor)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
     [id, input.appId, input.memberId, input.title, input.body, input.href, input.dedupeKey, input.kind || "app", input.actor ?? null],

@@ -36,6 +36,7 @@ import { initAppCredential } from "./schema/app-credential.js";
 import { initVault } from "./schema/vault.js";
 import { initSessionAsk } from "./schema/session-ask.js";
 import { initDistillTrial } from "./schema/distill-trial.js";
+import { initAiLoginNotice } from "./schema/ai-login-notice.js";
 
 export async function initOrgSchema(): Promise<void> {
   await initOrgCore(itemsPool);                    // org_profile·org_member·org_content_audit·mcp_call_log·auth_token
@@ -77,5 +78,6 @@ export async function initOrgSchema(): Promise<void> {
   await initAppCredential(itemsPool);              // 앱 자격: org_app_credential(+call) — 관리자가 금고 칸을 한 앱의 서버에 빌려준다(정한 호스트로만) · 호출 기록 — 맨 끝(신규 조각 규약)
   await initVault(itemsPool);                      // #5918 암호 관리: vault_item · vault_device · vault_use — 사이트 로그인 칸 · 값을 받을 기기 · 쓴 기록 — 맨 끝(신규 조각 규약)
   await initDistillTrial(itemsPool);               // #6126: org_distill_trial(가벼운 증류 시험 실행의 기록 — 저장 없는 시험의 결과가 남는 자리) — 맨 끝(신규 조각 규약)
+  await initAiLoginNotice(itemsPool);              // #5999: 중앙 Claude 로그인 만료 알림의 발송 기록
   // (org_memory/org_content → knowledge_unit 1회복사 폐기 2026-06-24 — 원본 DROP, 복사 완료·v6 컷오버.)
 }
