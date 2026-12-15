@@ -408,13 +408,13 @@ async function loadAll(): Promise<Loaded> {
         central: a.loggedIn, pc: a.pc?.loggedIn === true })) : null,
       apps: hubApps(status ? status.apps.map((a) => {
         const v = rowView(a);
-        const aiStates: HubTile['aiStates'] = {};
+        const aiRoutes: HubTile['aiRoutes'] = {};
         for (const r of a.routes ?? []) {
           if (a.error || !r || r.kind !== 'ai') continue;
-          if (r.provider === 'chatgpt') aiStates.chatgpt = r.state;
-          else if (!r.provider || r.provider === 'claude') aiStates.claude = r.state;
+          if (r.provider === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app };
+          else if (!r.provider || r.provider === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app };
         }
-        return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), direct: directConnect(a), ai: aiRouteHarness(a), aiStates };
+        return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), direct: directConnect(a), ai: aiRouteHarness(a), aiRoutes };
       }) : null, mine),
       repos, dbs, canDb: hasScope('admin'),
     }),
@@ -768,7 +768,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (RUN.done.has(it.key) || RUN.skipped.has(it.key) || (it.kind === 'login' && it !== curItem())) continue;
       //  (#5999) 연결됐지만 «반쯤 됨»(범위 정하기 등) — 처음 본 때를 적고, AI 가 범위를 정할 시간(HALF_GRACE_MS)을 준다.
       const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
-      const half = it.via ? t?.aiStates?.[it.via.provider] === 'set_scope' : t?.linked && t.tone === 'half';
+      const half = !it.via && t?.linked && t.tone === 'half';
       if (half) { if (!RUN.halfAt.has(it.key)) RUN.halfAt.set(it.key, Date.now()); }
       else RUN.halfAt.delete(it.key);
       //  «바로 연결» 칸은 연결만 되면 끝이다 — 범위를 정해 줄 AI 가 없다(수집은 서버가 켜고, 안 켜졌으면 줄에 «범위 정하기» 가 남는다).
@@ -783,6 +783,27 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const d = RUN.direct;
     if (d && d.back && !d.err && directBackLate(d.backAt, Date.now())) { d.back = false; d.err = HUB_COPY.directLate; }
   };
+  let checkingCollection: PlanItem | null = null;
+  async function checkClaudeCollection(): Promise<void> {
+    const it = curItem(), sid = RUN.sessionId;
+    const via = it?.via;
+    if (!it || via?.provider !== 'claude' || !sid || RUN.sent !== it.key || sending || handoff || asks.length || checkingCollection === it) return;
+    const route = allTiles().find((t) => t.key === via.tileKey)?.aiRoutes?.claude;
+    if (route?.state !== 'connected' || !route.app) return;
+    // Claude의 연결 상태는 커넥터 확인 결과다. 같은 앱에서 내 Claude가 맡아 읽은 활성 단위까지 확인한다.
+    checkingCollection = it;
+    try {
+      const result = await api('/api/ui/collect/units?state=active&mine=1&app=' + encodeURIComponent(route.app));
+      if (gone || curItem() !== it || RUN.sessionId !== sid || handoff || asks.length || busyOf(sid) === true) return;
+      const units: UnitIn[] = Array.isArray(result?.units) ? result.units : [];
+      if (!units.some((u) => u?.app === route.app && u.state === 'active' && u.route === 'member_ai'
+        && u.assignee?.kind === 'member' && (u.assignee.provider ?? 'claude') === 'claude' && typeof u.read_at === 'string' && !!u.read_at)) return;
+      RUN.done.add(it.key);
+      toast(it.label + HUB_COPY.connected);
+      void advance();
+    } catch { /* 다음 상태 확인에서 다시 읽는다. */ }
+    finally { if (checkingCollection === it) checkingCollection = null; }
+  }
   /**
    * (#5999) 로그인 차례가 끝났다 — 그 로그인으로 AI 계정에 연결된 앱을 다시 확인하게 한다(기다리지 않는다). 확인하지 않으면 서버의 «로그인부터» 는
    *  지난 확인의 사유로 남아, 상세의 카드가 방금 한 로그인을 또 청한다.
@@ -1141,7 +1162,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const next = RUN.loginQueue[0];
     if (!next) return;
     openingNextLogin = true;
-    void openFlow(next, next).finally(() => { openingNextLogin = false; });
+    void openFlow(next, next).finally(() => {
+      openingNextLogin = false;
+      if (RUN.loginQueue[0] !== next) openNextLogin();
+    });
   }
   const flowApp = (o: CentralLogin): HubTile | null => (o.app ? allTiles().find((x) => x.kind === 'app' && x.pane === o.app) ?? null : null);
   /** 로그인 흐름이 끝났다 — 온 앱이 있으면 그 앱의 상세로(여기서 이어서 맡길 수 없는 앱 · 웹), 아니면 «다 됐어요». */
@@ -2608,6 +2632,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //  예약해 둔 칸 — AI 가 막 연결됐으면 이어서 시작한다.
       if (reserved && hadAi < 1 && hubCounts(groups).ai >= 1 && picked.size) void selGoNow({ ask: false });
       if (planLive()) void advance();
+      void checkClaudeCollection();
       //  (#5999) 주소로 온 로그인 — 방금 새로 읽은 상태로 연다.
       for (const f of flowPending.splice(0)) void openFlow(f);
       openNextLogin();

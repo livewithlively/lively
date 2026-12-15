@@ -531,18 +531,19 @@ t("K6 고른 데이터베이스 줄은 차례의 데이터베이스 칸이 된�
 const AIT = (icon, label, tone) => ({ key: "ai:" + icon, kind: "ai", icon, label, word: "", tone, pane: "_ai" });
 const INL = { claude: true, codex: true };
 t("ST1 자료 정리 승인 — 서버가 요구하고 · 클로드가 로그인돼 있고 · 승인이 없으면 맨 앞에 Claude", () => {
-  assert.deepEqual(need().seatFor([AIT("claude", "Claude", "on"), AIT("codex", "ChatGPT", "off")], { needed: true, ok: [] }, INL), { harness: "claude", label: "Claude" });
-  assert.deepEqual(need().seatFor([AIT("antigravity", "Gemini", "on"), AIT("codex", "ChatGPT", "on")], { needed: true, ok: [] }, INL), { harness: "codex", label: "ChatGPT" });
+  assert.deepEqual(need().seatFor([AIT("claude", "Claude", "on"), AIT("codex", "ChatGPT", "off")], { needed: true, ok: [], have: [] }, INL), { harness: "claude", label: "Claude" });
+  assert.deepEqual(need().seatFor([AIT("antigravity", "Gemini", "on"), AIT("codex", "ChatGPT", "on")], { needed: true, ok: [], have: [] }, INL), { harness: "codex", label: "ChatGPT" });
 });
 t("ST2 ★ 두지 않는다 — 승인이 이미 있다(어느 AI 든) · 서버가 요구하지 않는다 · 현황을 모른다", () => {
   const ai = [AIT("claude", "Claude", "on"), AIT("codex", "ChatGPT", "on")];
-  assert.equal(need().seatFor(ai, { needed: true, ok: ["codex"] }, INL), null);
-  assert.equal(need().seatFor(ai, { needed: false, ok: [] }, INL), null);
+  assert.equal(need().seatFor(ai, { needed: true, ok: ["codex"], have: ["codex"] }, INL), null);
+  assert.deepEqual(need().seatFor(ai, { needed: true, ok: ["codex"], have: [] }, INL), { harness: "claude", label: "Claude" });
+  assert.equal(need().seatFor(ai, { needed: false, ok: [], have: [] }, INL), null);
   assert.equal(need().seatFor(ai, null, INL), null);
 });
 t("ST3 ★ 로그인한 AI 가 화면에서 승인할 수 없는 것(제미나이 등)뿐이거나 로그인 안 됨이면 두지 않는다", () => {
-  assert.equal(need().seatFor([AIT("antigravity", "Gemini", "on"), AIT("claude", "Claude", "off")], { needed: true, ok: [] }, INL), null);
-  assert.equal(need().seatFor([], { needed: true, ok: [] }, INL), null);
+  assert.equal(need().seatFor([AIT("antigravity", "Gemini", "on"), AIT("claude", "Claude", "off")], { needed: true, ok: [], have: [] }, INL), null);
+  assert.equal(need().seatFor([], { needed: true, ok: [], have: [] }, INL), null);
 });
 const SEATC = { harness: "codex", label: "ChatGPT" };
 const SFO = (o) => ({ plan: [], canDrive: true, tried: false, ...(o || {}) });
@@ -966,10 +967,11 @@ t("LN3 · LN4 로그인 칸의 끝은 라이블리의 로그인 · 건너뛰면 
     ["Claude 로그인 끝 · 다음은 구글", "Claude 로그인 건너뜀", "Claude 로그인 끝 · 다음은 Claude 자료 정리"]);
 });
 t("LN5 ★ 자료 정리 승인 걸음 — 서버가 필요하다고 할 때만", () => {
-  const C = { ai: "claude", label: "Claude" }, IN = { claude: true, codex: true }; const S = (hl, ex, ai) => { const x = need().loginSeat(ai || C, hl, IN, ex); return x && x.key; };
-  assert.deepEqual(need().loginSeat(C, { needed: true, ok: [] }, IN, true), { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" });
+  const C = { ai: "claude", label: "Claude" }, IN = { claude: true, codex: true }; const S = (hl, ex, ai) => { const x = need().loginSeat(ai || C, hl && { have: [], ...hl }, IN, ex); return x && x.key; };
+  assert.deepEqual(need().loginSeat(C, { needed: true, ok: [], have: [] }, IN, true), { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" });
   assert.deepEqual([S(null, true), S({ needed: false, ok: [] }, true), S({ needed: true, ok: ["claude"] }, true), S({ needed: true, ok: [] }, true, { ai: "grok", label: "Grok" })], [null, null, null, null]);
-  assert.deepEqual([S({ needed: true, ok: ["codex"] }, true), S({ needed: true, ok: ["codex"] }, false)], ["seat:claude", null], "짚어 온 AI 는 그 AI 만 본다 · 아니면 하나면 된다");
+  assert.deepEqual([S({ needed: true, ok: ["codex"] }, false), S({ needed: true, ok: ["codex"], have: ["codex"] }, true), S({ needed: true, ok: ["codex"], have: ["codex"] }, false)],
+    ["seat:claude", "seat:claude", null]);
 });
 t("LN7 상세의 경로는 그 제공자가 연결됐을 때 끝난다", () => {
   const view = need();
@@ -979,10 +981,10 @@ t("LN7 상세의 경로는 그 제공자가 연결됐을 때 끝난다", () => {
   assert.notEqual(claude.key, codex.key);
   assert.match(view.planSay(claude), /liv-connect-claude.*구글.*Claude/);
   assert.match(view.planSay(codex), /구글.*ChatGPT/);
-  const state = { ...tile, linked: true, aiStates: { claude: "connected", chatgpt: "connect" } };
-  assert.equal(view.planItemDone(claude, [state], null), true);
+  const state = { ...tile, linked: true, aiRoutes: { claude: { state: "connected" }, chatgpt: { state: "connect" } } };
+  assert.equal(view.planItemDone(claude, [state], null), false);
   assert.equal(view.planItemDone(codex, [state], null), false);
-  assert.equal(view.planItemDone(codex, [{ ...state, aiStates: { chatgpt: "connected" } }], null), true);
+  assert.equal(view.planItemDone(codex, [{ ...state, aiRoutes: { chatgpt: { state: "connected" } } }], null), true);
 });
 t("LN6 까닭 한 줄 — 까닭마다 다르고, 어려운 말이 없다", () => {
   const R = (o) => need().loginReason("Claude", o);

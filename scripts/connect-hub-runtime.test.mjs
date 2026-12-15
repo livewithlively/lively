@@ -289,6 +289,13 @@ async function PAGE_MAIN() {
     //  느린 서버 — 처음 설정 진행 · 자료 정리 자리가 오래 걸린다(실측 3초 · 1초). 풀어 줄 때까지 답하지 않는다.
     if (srv.hang && (p === "/api/ui/me/headless" || (p === W && !post))) await srv.hang;
     if (p === "/api/ui/me/headless") return srv.hlFail ? J({ error: "x" }, 500) : J(srv.hl);
+    if (p === "/api/ui/collect/units") {
+      if (u.searchParams.get("mine") === "1") {
+        (srv.unitReads = srv.unitReads || []).push({ app: u.searchParams.get("app"), state: u.searchParams.get("state") });
+        return J({ units: srv.myUnits || [] });
+      }
+      return J({ units: [] });
+    }
     if (p === W && !post) return srv.welcomeGetFail ? J({ error: "x" }, 500) : J({ done: false, progress: srv.progress });
     if (p === W && post) return srv.finishFail ? J({ error: "서버가 바빠요" }, 500) : J({ ok: true });
     return J({ ok: true });
@@ -1375,7 +1382,7 @@ async function PAGE_MAIN() {
       const r = { plan: plan(), starts: texts(D), login: since(m).starts.length }; srv = base(); return r;
     });
     await step("lg11", async () => {
-      const D = mkDrive(); set({ claude: false, pc: true, hl: { needed: true, harnesses: [] } });
+      const D = mkDrive(); set({ claude: false, pc: true, codex: true, hl: { needed: true, harnesses: [{ key: "codex", needed: false }] } });
       await mount("normal", { drive: D, userId: "u-lg11" }); await go(["app:google"]);
       const a = plan(); const n0 = D.start.length; srv.claude = true; await focus(900);
       const b = { plan: plan(), seat: vis(".cnh-seat .aiacct-login"), starts: texts(D) };
@@ -1404,6 +1411,21 @@ async function PAGE_MAIN() {
       await press(q(".cnh-plan-skip"), 400);
       srv.claude = true; await focus(900);
       const r = { plan: plan(), starts: texts(D) }; srv = base(); return r;
+    });
+    await step("lg17", async () => {
+      const D = mkDrive(); set({ claude: false, google: AIR("google", "구글", { needs: "claude_login" }) });
+      await mount("normal", { drive: D, pane: "google", userId: "u-lg17" }); await openMore2();
+      await press(cardBtns(CL).find((b) => b.textContent === "Claude 로그인하기"), 350);
+      srv.apps = srv.apps.map((a) => a.app === "google" ? AIR(a.app, a.label, { state: "connected" }) : a);
+      srv.claude = true; await focus(900);
+      const linked = { starts: texts(D), plan: plan() };
+      const unit = { app: "gmail", state: "active", route: "member_ai", assignee: { kind: "member" } };
+      srv.myUnits = [{ ...unit, read_at: null }]; await focus(700);
+      const unread = plan();
+      srv.myUnits = [{ ...unit, read_at: "2026-12-15T09:30:00Z", assignee: { kind: "member", provider: "chatgpt" } }]; await focus(700);
+      const otherProvider = plan();
+      srv.myUnits = [{ ...unit, read_at: "2026-12-15T09:30:00Z" }]; await focus(700);
+      const r = { linked, unread, otherProvider, collected: plan(), reads: srv.unitReads || [] }; srv = base(); return r;
     });
     await step("lg12", async () => {
       const one = async (head, text, o, uid) => {
@@ -1543,6 +1565,7 @@ async function PAGE_MAIN() {
     });
     await step("fl20", async () => {
       const D = mkDrive(); set({ claude: true }); await mount("normal", { drive: D, userId: "u-fl20" }); await go(["app:google"]);
+      cur.centralLogin({ ai: "claude", app: "google", back: null }); await sleep(400);
       cur.centralLogin({ ai: "claude", back: "#/p/7" }); await sleep(400);
       const during = { plan: plan(), starts: texts(D) };
       srv.apps = srv.apps.map((a) => a.app === "google" ? AIR(a.app, a.label, { state: "collecting" }) : a);
@@ -2787,6 +2810,14 @@ t("LG15 같은 AI에 두 앱을 골라도 로그인 한 번 뒤 두 연결을 �
 });
 t("LG16 늦게 끝난 로그인은 건너뛴 앱에 승인 단계를 넣지 않는다", () => {
   assert.deepEqual(got("lg16"), { plan: ["login:claude:skip", "app:google:skip", "app:clickup:doing"], starts: [CLICKUP] });
+});
+t("LG17 Claude 연결 뒤 그 경로에서 자료를 읽어야 연결 차례가 끝난다", () => {
+  const r = got("lg17");
+  const doing = ["login:claude:done", "app:google:claude:doing"];
+  assert.deepEqual(r.linked, { starts: [GOOGLE_CLAUDE], plan: doing });
+  assert.deepEqual([r.unread, r.otherProvider], [doing, doing]);
+  assert.deepEqual(r.collected, ["login:claude:done", "app:google:claude:done"]);
+  assert.ok(r.reads.some((x) => x.app === "gmail" && x.state === "active"));
 });
 t("LG7 ★ 로그인을 건너뛰면 그 AI 의 앱만 «로그인하면 이어서 할 수 있어요» 로 남고 나머지는 간다 · 다시 고르면 로그인 차례가 다시 선다", () => {
   const r = got("lg7");

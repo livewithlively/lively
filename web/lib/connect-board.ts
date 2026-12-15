@@ -26,7 +26,7 @@ export interface UnitIn {
   owner_member?: string | null; connector?: string | null; read_at?: string | null; last_item_at?: string | null;
   description?: string | null; meta?: Record<string, unknown> | null;
   candidates?: Array<{ member_id: string; verified: boolean; active?: boolean; health?: string }>;
-  assignee?: { kind: 'collector' | 'member'; member_id?: string } | null;
+  assignee?: { kind: 'collector' | 'member'; member_id?: string; provider?: 'claude' | 'chatgpt' } | null;
   assignee_kind?: 'collector' | 'member' | null;
   candidate_count?: number;
 }
