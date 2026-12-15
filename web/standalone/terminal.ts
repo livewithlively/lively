@@ -3466,18 +3466,33 @@ export function wheelStep(e: { deltaY: number; deltaMode: number; timeStamp?: nu
 //  스크롤됐다 — 그래서 마우스 기준으로 맞춘 값(3)이 트랙패드에선 과속했다. 같은 값이 두 단위를 뜻한 셈.
 //  · 마우스 휠 = 종전 공식 그대로(회귀 방지): 픽셀 근사 × scrollSpeed.
 //  · 트랙패드 = 손가락 이동 픽셀을 실측 셀높이로 나눠 줄로 환산하고 소수 잔차는 다음 이벤트로 이월 × padGain(1이면 1:1).
-//  normal buffer=로컬 스크롤백 / alt+SGR 휠을 받는 앱=SGR 휠 전달 / 그 밖의 alt=xterm 기본.
+//  normal buffer=로컬 스크롤백 / alt+마우스 추적=SGR / 추적이 꺼진 코덱스=페이지 이동 / 그 밖의 alt=xterm 기본.
 //  줄·틱 셈은 위 wheelStep 한 자리다(대화창이 같은 셈을 옮겨 적는다).
-// 코덱스 0.172.0은 tmux mouse가 꺼진 채 시작했어도 SGR 휠을 받는다.
-// 같은 세션에서 셸이나 페이저를 열 수 있으므로 pane의 포그라운드 명령으로 확인한다.
-function codexAcceptsWheelReports(): boolean {
+function codexWheelInput(): 'mouse' | 'page' | null {
   const st = lastKnownState;
-  if (!st?.alt) return false;
-  if (/(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd)) return true;
+  if (!st?.alt) return null;
+  // 같은 세션에서 셸이나 페이저를 열 수 있으므로 pane의 포그라운드 명령으로 확인한다.
+  // 중앙 tmux는 코덱스에 붙었을 때도 멤버 실행기 이름(box-spawn)을 보고한다.
+  const codexPane = /(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd)
+    || (st.mux === 'tmux' && st.cmd === 'box-spawn' && TERM_UI.harness === 'codex');
+  if (codexPane) return paneMouseKnown(st) && !st.mouseOn ? 'page' : 'mouse';
   // psmux는 코덱스 시작 중 하위 프로세스인 git을 보고할 수 있다.
   // 이때도 코덱스 세션의 전체 화면이 마우스를 추적 중이면 휠을 보낸다.
-  return st.mux === 'psmux' && st.mouseOn && TERM_UI.harness === 'codex'
-    && /(?:^|[\\/])git(?:-remote-https?)?(?:\.exe)?$/i.test(st.cmd);
+  if (st.mux === 'psmux' && st.mouseOn && TERM_UI.harness === 'codex'
+    && /(?:^|[\\/])git(?:-remote-https?)?(?:\.exe)?$/i.test(st.cmd)) return 'mouse';
+  return null;
+}
+
+let lastCodexPageScroll = { at: -Infinity, direction: 0 };
+function sendCodexPageScroll(lines: number) {
+  if (!lines) return;
+  const direction = Math.sign(lines);
+  const now = performance.now();
+  // 시작할 때 마우스 추적을 끈 코덱스는 SGR 보고를 무시할 수 있다.
+  // 기본 페이지 이동 키를 쓰되 휠·스와이프 한 번에 여러 페이지를 건너뛰지 않게 한다.
+  if (direction === lastCodexPageScroll.direction && now - lastCodexPageScroll.at < 150) return;
+  lastCodexPageScroll = { at: now, direction };
+  sendInput(direction < 0 ? '\x1b[5~' : '\x1b[6~');
 }
 
 export function setupWheel() {
@@ -3513,7 +3528,8 @@ export function setupWheel() {
     if (alt && mouseOn && notch && scrollSpeed <= 1) return true; // 1칸=1줄이면 xterm 의 검증된 전달 그대로(회귀 없음)
     // 이 이벤트가 몇 줄인지 산출 — 마우스는 종전 공식, 트랙패드는 실측 셀높이로 픽셀→줄 환산(wheelStep).
     const { lines: n, reps } = wheelStep(e, notch, scrollSpeed, padGain, cellHeightPx(), term.rows, acc);
-    if (alt && (mouseOn || codexAcceptsWheelReports())) {
+    const codexInput = alt ? codexWheelInput() : null;
+    if (alt && (mouseOn || codexInput === 'mouse')) {
       // 앱(Claude Code 등)에 SGR 휠을 직접 보낸다(틱 수는 wheelStep 머리말).
       if (!n || !reps) return false;                 // 세로 이동이 없거나 한 줄이 채 안 찼다
       const c = cellFromEvent(e);
@@ -3521,6 +3537,10 @@ export function setupWheel() {
       let seq = '';
       for (let i = 0; i < reps; i++) seq += '\x1b[<' + btn + ';' + c.col + ';' + c.row + 'M';
       sendInput(seq);
+      return false;
+    }
+    if (codexInput === 'page') {
+      sendCodexPageScroll(n);
       return false;
     }
     if (alt) return true;                            // 마우스모드 아닌 alt 앱(옛 pager 등) → xterm 기본
@@ -3532,7 +3552,8 @@ export function setupWheel() {
 // 터치 스크롤(모바일, #585) — xterm.js 는 터치 스와이프를 자체 처리하지 않아 모바일에서 스크롤 무동작.
 //  스와이프 이동량을 줄 수로 환산해 휠 핸들러(setupWheel)와 같은 분기를 태운다:
 //   - normal buffer(셸 등): 로컬 스크롤백 직접 스크롤(term.scrollLines).
-//   - alt-screen + SGR 휠을 받는 앱(Claude Code, Codex): SGR 휠 시퀀스로 앱에 전달.
+//   - alt-screen + 마우스 추적: SGR 휠 시퀀스로 앱에 전달.
+//   - alt-screen + 추적이 꺼진 코덱스: 페이지 이동 키를 전달.
 //   - 그 밖의 alt-screen(옛 pager 등): 방향키로 전달(xterm 의 alt 휠 기본과 동일한 관례).
 //  손을 놓으면 속도에 따라 관성(플링) 스크롤을 이어간다. 멀티터치(핀치)는 건드리지 않는다.
 export function setupTouch() {
@@ -3556,12 +3577,15 @@ export function setupTouch() {
     try { alt = term.buffer.active.type === 'alternate'; } catch (_) { /* noop */ }
     try { mouseOn = !!(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none'); } catch (_) { /* noop */ }
     const reps = Math.min(Math.abs(n), 8);
-    if (alt && (mouseOn || codexAcceptsWheelReports())) {
+    const codexInput = alt ? codexWheelInput() : null;
+    if (alt && (mouseOn || codexInput === 'mouse')) {
       const c = cellFromXY(x, y);
       const btn = n < 0 ? 64 : 65; // 64=휠↑ 65=휠↓ (SGR 1006)
       let seq = '';
       for (let i = 0; i < reps; i++) seq += '\x1b[<' + btn + ';' + c.col + ';' + c.row + 'M';
       sendInput(seq);
+    } else if (codexInput === 'page') {
+      sendCodexPageScroll(n);
     } else if (alt) {
       let seq = '';
       for (let i = 0; i < reps; i++) seq += n < 0 ? '\x1b[A' : '\x1b[B';
