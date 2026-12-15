@@ -101,9 +101,12 @@ const PAGE_AI = '_ai_accounts';
 /** (#5999) «바로 연결» 칸이 지금 연 허용 화면 — key 칸 · url 주소 · back 허용을 마치고 돌아왔다(확인 중) · err 못 열었거나 허용이 실패했다. */
 /** at — 주소를 받은 때(돌아왔을 때 오래된 주소를 다시 쓰지 않는 근거 — connect-hub-view directStale). */
 interface DirectNow { key: string; url: string; back: boolean; err: string; backAt: number; at: number }
+/** talk — (#5999 · 2026-12-15) 차례 칸 없이 도우미에게 말만 맡긴 창이 열려 있다([AI에게 부탁하기] · 상세의 [ChatGPT 로 연결]). 차례(plan)가 없어
+ *   «가져오는 중이던 차례가 남았나» 로는 잡히지 않는다 — 이 표시가 없으면 화면을 새로 세울 때(다른 화면에 갔다 옴 · 화면이 덮였다 돌아옴) 그 창과
+ *   AI 브라우저가 사라지고, 사람은 로그인 넘김의 [완료] 를 누를 자리를 잃는다(윤상민 2026-12-15 «연결 화면 + 브라우저는 사라져 있음»). 사람이 창을 닫으면 내린다. */
 /** closed — (#5999) 차례가 끝나 닫은 도우미 세션(그 세션의 대화 · 브라우저 · 말 읽기를 다시 세우지 않는다 — 다음 차례는 서버가 새 세션을 연다). */
-const RUN: { sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string; turned: Set<string>; halfAt: Map<string, number>; direct: DirectNow | null; closed: string | null } =
-  { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set(), halfAt: new Map(), direct: null, closed: null };
+const RUN: { sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string; turned: Set<string>; halfAt: Map<string, number>; direct: DirectNow | null; closed: string | null; talk: boolean } =
+  { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set(), halfAt: new Map(), direct: null, closed: null, talk: false };
 const resetPlan = (): void => { RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); RUN.halfAt.clear(); RUN.direct = null; };
 /** «바로 연결» 칸의 브라우저 탭 열쇠 — 세션 id 꼴이 아니다(AI 의 브라우저 도구가 이 탭을 찾지 못한다). */
 export const DIRECT_TAB = 'connect-direct';
@@ -112,7 +115,7 @@ const NOW_LONG_MS = 60_000;
 const NOW_TICK_MS = 15_000;
 const onWindows = (): boolean => { try { return /Windows/i.test(navigator.userAgent); } catch (_) { return false; } };
 /** 차례를 비운다(시험 · 로그아웃 · 처음 설정을 끝냄). */
-export function resetHubRun(): void { RUN.sessionId = null; RUN.closed = null; resetPlan(); }
+export function resetHubRun(): void { RUN.sessionId = null; RUN.closed = null; RUN.talk = false; resetPlan(); }
 const planOver = (): boolean => RUN.plan.length > 0 && RUN.plan.every((i) => RUN.done.has(i.key) || RUN.skipped.has(i.key));
 const planLive = (): boolean => RUN.plan.length > 0 && !planOver();
 /** 가져오는 동안 칸 상태를 다시 읽는 간격. */
@@ -418,6 +421,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   if (planLive() && directStale(RUN.direct, Date.now())) { RUN.direct = null; RUN.sent = null; }
   //  (#5999) «바로 연결» 만 도는 차례는 세션이 없다 — 그 차례도 접힌 띠로 선다(안 그러면 돌아왔을 때 창도 띠도 없다).
   if (planLive() && (RUN.sessionId || RUN.plan.some((i) => i.way === 'direct'))) sheet = 'mini';
+  //  (#5999 · 2026-12-15) 차례 칸 없이 말만 맡긴 창(RUN.talk)은 접힌 띠가 없다(띠는 차례의 진행을 보이는 자리다) — 그래서 크게 다시 세운다.
+  //   그 창에는 로그인 넘김의 [완료] 가 있을 수 있다: 다시 세우지 않으면 사람이 누를 자리가 없고 도우미는 기다리다 멈춘다.
+  //   닫은 세션(RUN.closed) · 사라진 세션(위에서 걷었다)은 다시 세우지 않는다. 차례가 살아 있으면 띠가 먼저다(위).
+  else if (RUN.talk && RUN.sessionId && RUN.closed !== RUN.sessionId) { sheet = 'open'; help = true; }
+  else RUN.talk = false;
 
   /* ── 뼈대 ── */
   const ph = (title: string, chip: HTMLElement | null, right: HTMLElement | null): HTMLElement =>
@@ -1326,10 +1334,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     sheet = 'open';
     paint();
   }
-  miniBtn.onclick = () => { if (planOver()) { closeFinished(); return; } sheet = planLive() ? 'mini' : null; help = false; paint(); };
+  miniBtn.onclick = () => { if (planOver()) { closeFinished(); return; } sheet = planLive() ? 'mini' : null; help = false; RUN.talk = false; paint(); };
   /** 다 끝난 창을 닫는다 — 처음 설정 중이면 축하 창 → 처음 설정을 끝내고 홈 + 소개 영상(원준 2026-12-11 «가져오기로 돌려보내지 말고 홈으로»). */
   function closeFinished(): void {
-    sheet = null; help = false; paint();
+    sheet = null; help = false; RUN.talk = false; paint();
     if (firstRun && !busy) void finish(false);
   }
   sheetScrim.onclick = () => miniBtn.click();
@@ -1792,6 +1800,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (!r.ai) { needAi(); return; }
       RUN.sessionId = r.sessionId;
       help = true;
+      RUN.talk = true;   // 화면을 새로 세워도 이 창이 다시 선다(RUN.talk 머리말)
       openSheet();
     } catch (e: any) {
       if (!gone) toast(`${HUB_COPY.openFail} — ${(e && e.message) || '알 수 없는 오류'}`, true);
