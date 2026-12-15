@@ -21,6 +21,7 @@ function raw(o: { balance?: number | null; limit?: number | null; rem?: number |
     } : null,
     key_error: keyOk ? null : o.keyError!, key_status: keyOk ? null : (o.keyStatus ?? null),
     balance: o.balance === undefined ? 10 : o.balance, balance_error: o.balance === null ? (o.balanceError ?? "HTTP 403") : null,
+    balance_source: "key",
   };
 }
 const whats = (b: ReturnType<typeof judgeDecisionBudget>) => b.reasons.map((r) => `${r.what}:${r.level}`).sort();
@@ -111,11 +112,18 @@ test("G13 리셋 없는 한도 — 7일 안이면 low", () => {
   assert.equal(b.level, "low");
 });
 
-test("G14 잔액을 못 읽으면(403) 잔액은 빠지고 note 가 남는다", () => {
+test("G14 잔액을 못 읽으면(403) 잔액은 빠지고 blind 에 balance 가 실린다 — ok 가 «못 봤다» 를 숨기지 않는다", () => {
   const b = judgeDecisionBudget(raw({ balance: null, balanceError: "HTTP 403" }), MID);
   assert.equal(b.level, "ok");
   assert.equal(b.balance, null);
-  assert.ok(b.notes.some((n) => n.includes("잔액") && n.includes("HTTP 403")), JSON.stringify(b.notes));
+  assert.deepEqual(b.blind, ["balance"]);
+  assert.ok(b.notes.some((n) => n.includes("잔액") && n.includes("HTTP 403") && n.includes("관리 키")), JSON.stringify(b.notes));
+});
+
+test("다 읽었으면 blind 는 비어 있다 · 키 401 은 blind 가 아니라 «거절»", () => {
+  assert.deepEqual(judgeDecisionBudget(raw(), MID).blind, []);
+  assert.deepEqual(judgeDecisionBudget(raw({ keyError: "HTTP 401", keyStatus: 401, balance: 5 }), MID).blind, []);
+  assert.deepEqual(judgeDecisionBudget(raw({ keyError: "시간 초과", keyStatus: null, balance: null }), MID).blind, ["balance", "key"]);
 });
 
 test("G15 키 상태 401 → empty(키 거절)", () => {
@@ -178,13 +186,14 @@ test("리셋까지 남은 날 — daily · weekly(월요일) · monthly · 없�
 
 // ── OpenRouter 읽기(가짜 fetch — 어디를 어떤 키로 불렀나) ─────────────────────────
 type Call = { url: string; auth: string | null };
-function fakeFetch(routes: Record<string, { status?: number; body?: unknown; throwName?: string }>) {
+function fakeFetch(routes: Record<string, { status?: number; body?: unknown; throwName?: string; delayMs?: number }>) {
   const calls: Call[] = [];
   const f = (async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
     calls.push({ url: u, auth: new Headers(init?.headers).get("authorization") });
     const hit = Object.entries(routes).find(([k]) => u.endsWith(k))?.[1];
     if (!hit) return new Response("no", { status: 404 });
+    if (hit.delayMs) await new Promise((r) => setTimeout(r, hit.delayMs));
     if (hit.throwName) { const e = new Error("boom secret-should-not-leak"); e.name = hit.throwName; throw e; }
     return new Response(JSON.stringify(hit.body ?? {}), { status: hit.status ?? 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
@@ -192,7 +201,8 @@ function fakeFetch(routes: Record<string, { status?: number; body?: unknown; thr
 }
 const KEY_BODY = { data: { label: "prod", usage: 2.5, usage_daily: 0.4, usage_monthly: 1.5, limit: 20, limit_remaining: 18.5, limit_reset: "monthly" } };
 const CREDITS_BODY = { data: { total_credits: 115, total_usage: 104.78 } };
-const SECRET = "sk-or-v1-TESTSECRET-0123456789";
+//  가짜 키 — 조각으로 이어 만든다(키 모양 리터럴을 남기면 시크릿 스캔이 잡는다).
+const SECRET = ["or", "test", "decision", "key", "TESTSECRET", "0123"].join("-");
 
 test("G21 키 상태와 잔액을 결정모델 키로 함께 읽는다(배선) · 잔액 = 산 것 − 쓴 것", async () => {
   const { f, calls } = fakeFetch({ "/v1/key": { body: KEY_BODY }, "/v1/credits": { body: CREDITS_BODY } });
@@ -203,6 +213,25 @@ test("G21 키 상태와 잔액을 결정모델 키로 함께 읽는다(배선) �
   assert.equal(r.key?.limit_remaining, 18.5);
   assert.equal(Math.round(r.balance! * 100) / 100, 10.22);
   assert.equal(r.key_error, null);
+});
+
+test("관리 키가 있으면 잔액만 그 키로 · 키 상태는 결정모델 키로 읽는다(배선)", async () => {
+  const MGMT = "or-test-mgmt-key-SECRET-9876";
+  const { f, calls } = fakeFetch({ "/v1/key": { body: KEY_BODY }, "/v1/credits": { body: CREDITS_BODY } });
+  const r = await fetchDecisionBudget(SECRET, { mgmtKey: MGMT, fetchImpl: f, env: {} as NodeJS.ProcessEnv, nowMs: MID });
+  const by = Object.fromEntries(calls.map((c) => [c.url.replace(/^.*\/v1\//, ""), c.auth]));
+  assert.deepEqual(by, { key: `Bearer ${SECRET}`, credits: `Bearer ${MGMT}` });
+  assert.equal(r.balance_source, "management");
+  const out = JSON.stringify({ r, j: judgeDecisionBudget(r, MID) });
+  assert.ok(!out.includes(MGMT) && !out.includes(SECRET), out);
+});
+
+test("관리 키가 빈 값이면 없는 것과 같다 — 결정모델 키로 잔액을 시도한다", async () => {
+  const { f, calls } = fakeFetch({ "/v1/key": { body: KEY_BODY }, "/v1/credits": { status: 403 } });
+  const r = await fetchDecisionBudget(SECRET, { mgmtKey: "  ", fetchImpl: f, env: {} as NodeJS.ProcessEnv });
+  assert.ok(calls.every((c) => c.auth === `Bearer ${SECRET}`));
+  assert.equal(r.balance_source, "key");
+  assert.equal(r.balance_error, "HTTP 403");
 });
 
 test("LIVELY_OPENROUTER_BASE_URL 이 있으면 그 아래로 부른다", async () => {
@@ -236,18 +265,68 @@ test("G24 어떤 결과에도 키 값이 실리지 않는다", async () => {
   }
 });
 
-test("G22 결정모델 키가 없으면 none · OpenRouter 를 부르지 않는다", async () => {
+test("G22 결정모델 키가 없으면 none · OpenRouter 를 부르지 않는다 · blind 는 비어 있다(볼 것이 없다)", async () => {
   resetDecisionBudgetCache();
   const { f, calls } = fakeFetch({});
-  const b = await liveDecisionBudget({ resolveKey: async () => null, fetchImpl: f, nowMs: MID });
+  const b = await liveDecisionBudget({ resolveKey: async () => null, resolveMgmtKey: async () => null, fetchImpl: f, nowMs: MID });
   assert.equal(b.level, "none");
+  assert.deepEqual(b.blind, []);
   assert.equal(calls.length, 0);
+});
+
+test("살아 있는 읽기 — 관리 키를 찾아 잔액에 쓴다(배선)", async () => {
+  resetDecisionBudgetCache();
+  const { f, calls } = fakeFetch({ "/v1/key": { body: KEY_BODY }, "/v1/credits": { body: CREDITS_BODY } });
+  let mgmtReads = 0;
+  const b = await liveDecisionBudget({
+    resolveKey: async () => ({ key: SECRET, source: "workspace" }), resolveMgmtKey: async () => { mgmtReads++; return "or-test-mgmt-key"; }, fetchImpl: f, nowMs: MID,
+  });
+  assert.equal(mgmtReads, 1);
+  assert.equal(b.balance_source, "management");
+  assert.ok(calls.some((c) => c.url.endsWith("/v1/credits") && c.auth === "Bearer or-test-mgmt-key"));
+  assert.deepEqual(b.blind, []);
+});
+
+test("동시에 온 읽기는 OpenRouter 를 한 번만 부른다", async () => {
+  resetDecisionBudgetCache();
+  const { f, calls } = fakeFetch({ "/v1/key": { body: KEY_BODY, delayMs: 30 }, "/v1/credits": { body: CREDITS_BODY, delayMs: 30 } });
+  const d = { resolveKey: async () => ({ key: SECRET, source: "workspace" as const }), resolveMgmtKey: async () => null, fetchImpl: f, nowMs: MID };
+  const [a, b2, c] = await Promise.all([liveDecisionBudget(d), liveDecisionBudget(d), liveDecisionBudget({ ...d, fresh: true })]);
+  assert.equal(calls.length, 2, JSON.stringify(calls));
+  assert.equal(a.level, "ok");
+  assert.equal(b2, a);
+  assert.equal(c, a);
+});
+
+test("maxWaitMs — 늦으면 기다리지 않고 «확인 중»(unknown)을 주고, 읽기는 뒤에서 마저 해 다음 호출이 받는다", async () => {
+  resetDecisionBudgetCache();
+  const { f, calls } = fakeFetch({ "/v1/key": { body: KEY_BODY, delayMs: 120 }, "/v1/credits": { body: CREDITS_BODY, delayMs: 120 } });
+  const d = { resolveKey: async () => ({ key: SECRET, source: "workspace" as const }), resolveMgmtKey: async () => null, fetchImpl: f, nowMs: MID };
+  const t0 = Date.now();
+  const quick = await liveDecisionBudget({ ...d, maxWaitMs: 20 });
+  assert.ok(Date.now() - t0 < 100, "기다리지 않았다");
+  assert.equal(quick.level, "unknown");
+  assert.ok(quick.notes.some((n) => n.includes("확인 중")), JSON.stringify(quick.notes));
+  await new Promise((r) => setTimeout(r, 200));
+  const later = await liveDecisionBudget({ ...d, maxWaitMs: 20 });
+  assert.equal(later.level, "ok", "뒤에서 마친 읽기를 받는다");
+  assert.equal(calls.length, 2, "다시 부르지 않았다");
+});
+
+test("maxWaitMs — 기억이 낡았으면 새로 읽는 동안 낡은 판정을 준다", async () => {
+  resetDecisionBudgetCache();
+  const slow = fakeFetch({ "/v1/key": { body: KEY_BODY, delayMs: 120 }, "/v1/credits": { body: CREDITS_BODY, delayMs: 120 } });
+  const d = { resolveKey: async () => ({ key: SECRET, source: "workspace" as const }), resolveMgmtKey: async () => null };
+  const first = await liveDecisionBudget({ ...d, fetchImpl: fakeFetch({ "/v1/key": { body: KEY_BODY }, "/v1/credits": { body: { data: { total_credits: 10, total_usage: 6 } } } }).f, nowMs: MID });
+  assert.equal(first.balance, 4);
+  const stale = await liveDecisionBudget({ ...d, fetchImpl: slow.f, nowMs: MID + BUDGET_CACHE_MS + 1, maxWaitMs: 20 });
+  assert.equal(stale, first, "낡은 판정을 준다");
 });
 
 test("«우리 키» 를 빌려 쓰는 곳은 none · 숫자를 보이지 않고 OpenRouter 를 부르지 않는다", async () => {
   resetDecisionBudgetCache();
   const { f, calls } = fakeFetch({ "/v1/key": { body: KEY_BODY }, "/v1/credits": { body: CREDITS_BODY } });
-  const b = await liveDecisionBudget({ resolveKey: async () => ({ key: SECRET, source: "platform" }), fetchImpl: f, nowMs: MID });
+  const b = await liveDecisionBudget({ resolveKey: async () => ({ key: SECRET, source: "platform" }), resolveMgmtKey: async () => "or-test-mgmt-key", fetchImpl: f, nowMs: MID });
   assert.equal(b.level, "none");
   assert.equal(b.key_source, "platform");
   assert.equal(b.balance, null);
@@ -258,14 +337,15 @@ test("G25 10분 안에 다시 부르면 기억한 것을 주고 · fresh 면 다
   resetDecisionBudgetCache();
   const { f, calls } = fakeFetch({ "/v1/key": { body: KEY_BODY }, "/v1/credits": { body: CREDITS_BODY } });
   const resolveKey = async () => ({ key: SECRET, source: "workspace" as const });
-  const a = await liveDecisionBudget({ resolveKey, fetchImpl: f, nowMs: MID });
+  const resolveMgmtKey = async () => null;
+  const a = await liveDecisionBudget({ resolveKey, resolveMgmtKey, fetchImpl: f, nowMs: MID });
   assert.equal(a.level, "ok");
   assert.equal(a.key_source, "workspace");
   assert.equal(calls.length, 2);
-  await liveDecisionBudget({ resolveKey, fetchImpl: f, nowMs: MID + BUDGET_CACHE_MS - 1 });
+  await liveDecisionBudget({ resolveKey, resolveMgmtKey, fetchImpl: f, nowMs: MID + BUDGET_CACHE_MS - 1 });
   assert.equal(calls.length, 2, "10분 안 — 다시 안 부른다");
-  await liveDecisionBudget({ resolveKey, fetchImpl: f, nowMs: MID + 1000, fresh: true });
+  await liveDecisionBudget({ resolveKey, resolveMgmtKey, fetchImpl: f, nowMs: MID + 1000, fresh: true });
   assert.equal(calls.length, 4, "fresh — 다시 부른다");
-  await liveDecisionBudget({ resolveKey, fetchImpl: f, nowMs: MID + 1000 + BUDGET_CACHE_MS });
+  await liveDecisionBudget({ resolveKey, resolveMgmtKey, fetchImpl: f, nowMs: MID + 1000 + BUDGET_CACHE_MS });
   assert.equal(calls.length, 6, "10분 지나면 다시 부른다");
 });

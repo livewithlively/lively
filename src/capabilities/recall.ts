@@ -213,7 +213,8 @@ const orgRecallV2: Capability = {
   handler: async (input) => {
     const days = Number((input as { days?: number }).days ?? 7);
     const [config, stats, gate, quality, deps, budget] = await Promise.all([
-      recallV2Config(), recallV2Stats(days), recallV2GateStats(days), recallV2QualityStats(days), liveReaderDeps(), liveDecisionBudget().catch(() => null),
+      //  예산은 1초만 기다린다 — 못 읽으면 직전 판정(없으면 «확인 중»)을 싣고 읽기는 뒤에서 마저 한다(상태 화면이 OpenRouter 를 기다리지 않게).
+      recallV2Config(), recallV2Stats(days), recallV2GateStats(days), recallV2QualityStats(days), liveReaderDeps(), liveDecisionBudget({ maxWaitMs: 1000 }).catch(() => null),
     ]);
     //  peek — 상태 화면은 «우리 키» 하루 상한을 세지 않는다. 어디 것인지(workspace · platform «우리 키»)를 함께 보인다.
     const srcOf = (v: unknown): "workspace" | "platform" | null =>

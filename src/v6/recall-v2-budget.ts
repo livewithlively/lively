@@ -5,7 +5,9 @@
 //  관리 평면(CP)은 운영 워크스페이스의 이 판정을 읽어 모니터링 채널에 알린다(lvly-cloud control/src/recallbudget.ts) — 문장만 만든다.
 //
 //  · 키 상태 GET /api/v1/key — 일반 키로 읽힌다: 이달 사용(usage_monthly) · 키 한도(limit) · 남은 한도(limit_remaining) · 리셋 주기(limit_reset).
-//  · 잔액 GET /api/v1/credits — 문서상 관리 키(또는 계정 소유자 키)가 있어야 한다(일반 키는 403). 못 읽으면 잔액은 판정에서 빠지고 note 로 남는다.
+//  · 잔액 GET /api/v1/credits — 문서상 관리 키(또는 계정 소유자 키)가 있어야 한다(일반 키는 403). 그래서 자격 «OpenRouter 관리 키»
+//    (openrouter_management_key, owner=gateway)가 있으면 잔액만 그 키로 읽는다. 못 읽으면 잔액은 판정에서 빠지고 blind 에 «balance» 가 실린다
+//    — «ok» 가 «잔액은 못 봤다» 를 숨기지 않게(CP 가 blind 를 따로 알린다).
 //  · «우리 키»(매니지드 운영 워크스페이스의 키)를 빌려 쓰는 워크스페이스에는 숫자를 보이지 않는다 — 그 키의 예산은 운영자가 본다(none).
 //  · 키 값은 어떤 출력 · 오류에도 싣지 않는다(오류는 HTTP 상태 · «시간 초과» · «연결 실패» 만).
 import { currentTenant } from "../org/tenant-context.js";
@@ -27,7 +29,11 @@ export interface DecisionBudgetRaw {
   checked_at: string;
   key: OpenRouterKeyState | null; key_error: string | null; key_status: number | null;
   balance: number | null; balance_error: string | null;
+  /** 잔액을 어느 키로 읽었나(읽었든 못 읽었든) — management = 관리 키 · key = 결정모델 키. */
+  balance_source: "management" | "key";
 }
+/** 보지 못한 것 — balance = 잔액을 못 읽었다 · key = 키 상태를 못 읽었다(401 은 «거절» 이라 여기 아니다). */
+export type BudgetBlind = "balance" | "key";
 export type BudgetLevel = "ok" | "low" | "empty" | "unknown" | "none";
 export interface BudgetReason { what: "balance" | "limit" | "key"; level: "low" | "empty"; usd: number | null; days: number | null }
 export interface DecisionBudget {
@@ -43,6 +49,9 @@ export interface DecisionBudget {
   /** 키 한도가 다시 차기까지 남은 날 — 리셋이 없으면 null. */
   days_to_reset: number | null;
   reasons: BudgetReason[];
+  /** 보지 못한 것 — 비어 있어야 level 이 온전한 판정이다. */
+  blind: BudgetBlind[];
+  balance_source: "management" | "key" | null;
   notes: string[];
   key_source?: "workspace" | "platform" | null;
 }
@@ -71,12 +80,13 @@ async function getData(url: string, key: string, f: typeof fetch, timeoutMs: num
   }
 }
 
-/** OpenRouter 에서 키 상태와 잔액을 읽는다(둘을 함께). 던지지 않는다. */
+/** OpenRouter 에서 키 상태와 잔액을 읽는다(둘을 함께). 잔액은 관리 키가 있으면 그 키로. 던지지 않는다. */
 export async function fetchDecisionBudget(
-  key: string, o: { fetchImpl?: typeof fetch; timeoutMs?: number; nowMs?: number; env?: NodeJS.ProcessEnv } = {},
+  key: string, o: { mgmtKey?: string | null; fetchImpl?: typeof fetch; timeoutMs?: number; nowMs?: number; env?: NodeJS.ProcessEnv } = {},
 ): Promise<DecisionBudgetRaw> {
   const f = o.fetchImpl ?? fetch, t = o.timeoutMs ?? FETCH_MS, base = openRouterBase(o.env);
-  const [k, c] = await Promise.all([getData(`${base}/v1/key`, key, f, t), getData(`${base}/v1/credits`, key, f, t)]);
+  const mgmt = String(o.mgmtKey ?? "").trim();
+  const [k, c] = await Promise.all([getData(`${base}/v1/key`, key, f, t), getData(`${base}/v1/credits`, mgmt || key, f, t)]);
   const keyState: OpenRouterKeyState | null = k.ok ? {
     label: strOr(k.data.label), usage: numOr(k.data.usage), usage_daily: numOr(k.data.usage_daily), usage_monthly: numOr(k.data.usage_monthly),
     limit: numOr(k.data.limit), limit_remaining: numOr(k.data.limit_remaining), limit_reset: strOr(k.data.limit_reset),
@@ -89,7 +99,7 @@ export async function fetchDecisionBudget(
   return {
     checked_at: new Date(o.nowMs ?? Date.now()).toISOString(),
     key: keyState, key_error: k.ok ? null : k.error, key_status: k.ok ? null : k.status,
-    balance, balance_error: balanceError,
+    balance, balance_error: balanceError, balance_source: mgmt ? "management" : "key",
   };
 }
 
@@ -108,7 +118,8 @@ export function daysToReset(reset: string | null, nowMs: number): number | null 
 export function judgeDecisionBudget(raw: DecisionBudgetRaw | null, nowMs: number, th: BudgetThresholds = BUDGET_TH): DecisionBudget {
   const base: DecisionBudget = {
     level: "unknown", checked_at: raw?.checked_at ?? null, balance: null, limit: null, limit_remaining: null, limit_reset: null, label: null,
-    usage_monthly: null, usage_daily: null, burn_per_day: null, days_left_balance: null, days_left_limit: null, days_to_reset: null, reasons: [], notes: [],
+    usage_monthly: null, usage_daily: null, burn_per_day: null, days_left_balance: null, days_left_limit: null, days_to_reset: null, reasons: [],
+    blind: ["balance", "key"], balance_source: raw?.balance_source ?? null, notes: [],
   };
   if (!raw) return { ...base, notes: ["예산을 읽지 못했다"] };
   const key = raw.key;
@@ -128,7 +139,8 @@ export function judgeDecisionBudget(raw: DecisionBudgetRaw | null, nowMs: number
   if (balance != null) {
     if (balance <= th.emptyUsd) reasons.push({ what: "balance", level: "empty", usd: balance, days: dBal });
     else if (balance < th.lowUsd || (dBal != null && dBal < th.lowDays)) reasons.push({ what: "balance", level: "low", usd: balance, days: dBal });
-  } else notes.push(`잔액을 못 읽었다(${raw.balance_error ?? "모름"}) — OpenRouter 잔액은 관리 키가 있어야 읽힌다`);
+  } else notes.push(`잔액을 못 읽었다(${raw.balance_error ?? "모름"})`
+    + (raw.balance_source === "key" ? " — OpenRouter 잔액은 관리 키가 있어야 읽힌다(자격 «OpenRouter 관리 키» · openrouter_management_key)" : ""));
 
   const toReset = daysToReset(key?.limit_reset ?? null, nowMs);
   const rem = key?.limit != null ? key.limit_remaining : null;
@@ -143,41 +155,76 @@ export function judgeDecisionBudget(raw: DecisionBudgetRaw | null, nowMs: number
   const level: BudgetLevel = reasons.some((x) => x.level === "empty") ? "empty"
     : reasons.some((x) => x.level === "low") ? "low"
     : !key ? "unknown" : "ok";
+  const blind: BudgetBlind[] = [];
+  if (balance == null) blind.push("balance");
+  if (!key && raw.key_status !== 401) blind.push("key");
   return {
-    ...base, level, balance: r4(balance), limit: r4(key?.limit ?? null), limit_remaining: r4(key?.limit_remaining ?? null),
+    ...base, level, blind, balance: r4(balance), limit: r4(key?.limit ?? null), limit_remaining: r4(key?.limit_remaining ?? null),
     limit_reset: key?.limit_reset ?? null, label: key?.label ?? null, usage_monthly: r4(usageMonthly), usage_daily: r4(key?.usage_daily ?? null),
     burn_per_day: r4(burn), days_left_balance: r1(dBal), days_left_limit: r1(dLim), days_to_reset: r1(toReset),
     reasons: reasons.map((x) => ({ ...x, usd: r4(x.usd), days: r1(x.days) })), notes,
   };
 }
 
-/** 결정모델 키가 없거나 «우리 키» 를 빌려 쓰는 곳 — 볼 예산이 없다. */
+/** 결정모델 키가 없거나 «우리 키» 를 빌려 쓰는 곳 — 볼 예산이 없다(blind 도 비운다 — 볼 것이 없는 것이지 못 본 것이 아니다). */
 function noneBudget(source: "workspace" | "platform" | null, note: string): DecisionBudget {
-  return { ...judgeDecisionBudget(null, Date.now()), level: "none", notes: [note], key_source: source };
+  return { ...judgeDecisionBudget(null, Date.now()), level: "none", blind: [], balance_source: null, notes: [note], key_source: source };
 }
+
+/** 잔액만 읽는 관리 키의 자격 종류(owner=gateway · 관리탭 ▸ 자격 «OpenRouter 관리 키»). */
+export const MANAGEMENT_KEY_KIND = "openrouter_management_key";
 
 // ── 살아 있는 의존 ──────────────────────────────────────────────────────────
 interface LiveKey { key: string; source: "workspace" | "platform" }
 export interface BudgetDeps {
   /** 지금 워크스페이스의 결정모델 키(peek — «우리 키» 하루 상한을 세지 않는다). */
   resolveKey?: () => Promise<LiveKey | null>;
+  /** 지금 워크스페이스의 관리 키(잔액 전용) — 없으면 null. */
+  resolveMgmtKey?: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
   nowMs?: number;
 }
 const cache = new Map<string, { at: number; v: DecisionBudget }>();
+/** 같은 워크스페이스로 동시에 온 읽기는 OpenRouter 를 한 번만 부른다. */
+const inflight = new Map<string, Promise<DecisionBudget>>();
 
 /** 시험 — 기억을 비운다. */
-export function resetDecisionBudgetCache(): void { cache.clear(); }
+export function resetDecisionBudgetCache(): void { cache.clear(); inflight.clear(); }
+
+async function liveMgmtKey(): Promise<string | null> {
+  const { getMemberSecret, GATEWAY_OWNER } = await import("../org/credentials/member-secret-store.js");
+  const s = await getMemberSecret(GATEWAY_OWNER, MANAGEMENT_KEY_KIND, "").catch(() => null);
+  const v = String(s?.secret ?? "").trim();
+  return v || null;
+}
 
 /**
  * 지금 워크스페이스의 결정모델 예산 — 10분 기억한다(fresh 면 다시 읽는다). 키가 없거나 «우리 키» 면 OpenRouter 를 부르지 않고 none.
+ *  maxWaitMs — 그 안에 못 읽으면 읽기는 뒤에서 마저 하고(다음 호출이 받는다) 직전 판정을, 없으면 unknown(«확인 중»)을 준다.
+ *   상태 화면(org_recall_v2)이 OpenRouter 를 기다리지 않게 한다. CP 가 부르는 REST 는 기다린다.
  */
-export async function liveDecisionBudget(o: { fresh?: boolean } & BudgetDeps = {}): Promise<DecisionBudget> {
+export async function liveDecisionBudget(o: { fresh?: boolean; maxWaitMs?: number } & BudgetDeps = {}): Promise<DecisionBudget> {
   const now = o.nowMs ?? Date.now();
   const t = currentTenant();
   const ck = t?.id ?? t?.slug ?? "primary";
   const hit = cache.get(ck);
   if (!o.fresh && hit && now - hit.at < BUDGET_CACHE_MS) return hit.v;
+  let p = inflight.get(ck);
+  if (!p) {
+    p = readBudget(o, now).then((v) => { if (v.level !== "none") cache.set(ck, { at: now, v }); return v; })
+      .finally(() => inflight.delete(ck));
+    inflight.set(ck, p);
+  }
+  if (o.maxWaitMs == null) return p;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((r) => { timer = setTimeout(() => r("late"), o.maxWaitMs); });
+  const r = await Promise.race([p, late]);
+  if (timer) clearTimeout(timer);
+  if (r !== "late") return r;
+  return hit?.v ?? { ...judgeDecisionBudget(null, now), notes: ["확인 중 — 잠시 뒤 다시 보면 나온다"] };
+}
+
+async function readBudget(o: BudgetDeps, now: number): Promise<DecisionBudget> {
   const resolve = o.resolveKey ?? (async () => {
     const [{ livePlatformKey }, { DECISION_KEY_KIND }] = await Promise.all([import("./recall-v2-platform-key.js"), import("./recall-v2-reader.js")]);
     const k = await livePlatformKey(DECISION_KEY_KIND, { peek: true });
@@ -186,8 +233,7 @@ export async function liveDecisionBudget(o: { fresh?: boolean } & BudgetDeps = {
   const k = await resolve().catch(() => null);
   if (!k) return noneBudget(null, "결정모델 키(openrouter_api_key)가 없다");
   if (k.source === "platform") return noneBudget("platform", "매니지드 «우리 키» 로 낸다 — 그 키의 예산은 운영자가 본다");
-  const raw = await fetchDecisionBudget(k.key, { fetchImpl: o.fetchImpl, nowMs: now });
-  const v: DecisionBudget = { ...judgeDecisionBudget(raw, now), key_source: k.source };
-  cache.set(ck, { at: now, v });
-  return v;
+  const mgmtKey = await (o.resolveMgmtKey ?? liveMgmtKey)().catch(() => null);
+  const raw = await fetchDecisionBudget(k.key, { mgmtKey, fetchImpl: o.fetchImpl, nowMs: now });
+  return { ...judgeDecisionBudget(raw, now), key_source: k.source };
 }

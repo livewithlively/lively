@@ -174,6 +174,14 @@ const CRED_KINDS: Array<{ kind: string; label: string; secretLabel: string; secr
       '**Keys ▸ [New key]** — 이름은 «lively 자동 소환» 정도, 월 한도(Credit limit)를 걸어 둡니다',
       '만들어진 `sk-or-v1-…` 는 그 화면에서 한 번만 보입니다 — 바로 아래 칸에 붙여넣고 [저장]',
     ] },
+  // #6183 결정모델 예산 — OpenRouter 잔액(GET /v1/credits)은 일반 키로는 안 읽힌다(403). 이 키는 잔액을 읽는 데만 쓴다(v6/recall-v2-budget.ts).
+  { kind: 'openrouter_management_key', label: 'OpenRouter 관리 키(결정모델 잔액 보기)', secretLabel: '관리 키', secretPh: 'sk-or-v1-…',
+    docUrl: 'https://openrouter.ai/settings/management-keys',
+    help: '자동 소환 결정모델의 OpenRouter 잔액을 읽는 데만 씁니다 — 잔액이 바닥나기 전에 알리려면 필요합니다(없으면 키의 월 한도만 봅니다). 관리 키는 키를 만들고 지울 수 있는 계정 권한이라, 다른 곳에 쓰지 않습니다.',
+    steps: [
+      'openrouter.ai 에 로그인 ▸ **Settings ▸ Management keys ▸ [Create]** — 이름은 «lively 잔액 보기» 정도',
+      '만들어진 `sk-or-v1-…` 는 그 화면에서 한 번만 보입니다 — 바로 아래 칸에 붙여넣고 [저장]',
+    ] },
   // #1101(b)/#1299 — 헤드리스 claude -p(위탁) 실행 인증. task-scheduler 가 requester 의 member_secret(kind=claude_setup_token)을 CLAUDE_CODE_OAUTH_TOKEN 으로 리스한다. member 전용(격리 박스엔 공유 폴백 없음 — #1014) → 조직 자격 폼에선 숨긴다(memberOnly).
   //  ⚠ kind 는 member-secret-store 의 KIND_RE(소문자·숫자·_)를 지켜야 한다 — 하이픈이면 저장 단계에서 거부된다(#1299 초판 결함).
   { kind: 'claude_setup_token', label: 'Claude 헤드리스 토큰(setup-token)', secretLabel: 'setup-token', help: '터미널에서 `claude setup-token` 을 실행해 나온 토큰을 붙여넣으세요(클로드에 로그인된 상태에서 발급). 헤드리스 분류·에이전트 크론(claude -p)이 이 토큰으로 내 Claude 계정으로 인증·실행됩니다(구독 크레딧 과금). 내 세션·에이전트 실행에만 쓰이고 타 구성원에게 노출되지 않습니다.', memberOnly: true },

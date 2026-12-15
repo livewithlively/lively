@@ -22,6 +22,7 @@ const KNOWN_KINDS = [
   "notion_token", "aws_role_arn", "prometheus_bearer", "figma_token", "zotero_token", "claude_setup_token", CODEX_AUTH_KIND,
   "anthropic_api_key",   // #4488 워크스페이스 LLM 키(owner=gateway · org_credential_set) — 앱 AI 실행의 기본 실행 계정 · LLM 프록시
   "openrouter_api_key",  // #6183 자동 소환 v2 결정모델(reader=decision)의 워크스페이스 키(owner=gateway)
+  "openrouter_management_key", // #6183 결정모델 예산 — OpenRouter 잔액(GET /v1/credits)만 읽는 관리 키(owner=gateway · v6/recall-v2-budget.ts)
 ];
 const KIND_DESC = `자격 종류(예: ${KNOWN_KINDS.join(", ")} — 신규 커넥터가 확장 가능)`;
 
