@@ -11,7 +11,8 @@ import { getApp, getActiveGrant } from "../org/store/apps.js";
 import { viewAppFor } from "../apps/app-view.js";
 import { listAttachedApps, sessionCanEnter, sessionOwnerOf } from "../apps/session-apps.js";
 import { RateWindow } from "../apps/app-chat-send.js";
-import { PROJECT_FILES_PER_MINUTE, PROJECT_FILE_READ_MAX, listProjectFiles, readProjectFile, type ProjectFilesDeps, type ProjectRef } from "../apps/app-project-files.js";
+import { PROJECT_FILES_PER_MINUTE, listProjectFiles, readProjectFile, type ProjectFilesDeps, type ProjectRef } from "../apps/app-project-files.js";
+import { readAppFileContent } from "../apps/app-project-file-content.js";
 import { appSqlTenantId } from "../apps/app-sql-exec.js";
 import { outsideReadScope } from "../v6/read-scope.js";   // #5100 — 파일 권한은 맥락 범위 1판 밖
 
@@ -47,9 +48,7 @@ const liveDeps: ProjectFilesDeps = {
     if (!(await store.confined(abs))) throw new HttpError(400, "허용 경로를 벗어났습니다");   // 심링크로 폴더 밖을 가리키면 거부(프로젝트 라우트와 같은 관문)
     const st = await store.stat(abs);
     if (!st || !st.file) return null;
-    if (st.size > PROJECT_FILE_READ_MAX) return { tooBig: st.size };
-    const content = await store.readText(abs);
-    if (content == null) return null;
+    const content = await readAppFileContent(store, abs);
     return { content, size: st.size, mtime: st.mtime };
   },
   //  전체 자료(#4629) — 목록은 자료 색인에서(자료 공개범위는 그 조회가 건다), 프로젝트는 id 로 다시 찾는다(지워진 것은 없다).
@@ -115,7 +114,7 @@ const appProjectFiles: Capability = {
 const appProjectFile: Capability = {
   name: "org_app_project_file",
   title: "앱 화면이 붙은 세션의 프로젝트 자료 한 파일 읽기",
-  description: "세션에 붙은 앱 화면이 그 세션 프로젝트의 공유 폴더(자료)에서 한 파일의 글 내용을 읽는다(SDK lively.files.read). 선언한 확장자의 파일만 · 8MB 까지. "
+  description: "세션에 붙은 앱 화면이 그 세션 프로젝트의 공유 폴더(자료)에서 한 파일의 글 내용을 읽는다(SDK lively.files.read). 선언한 확장자의 파일만. "
     + "판정은 목록과 같다. 반환 { path, content, size, mtime }. 읽기뿐. REST 전용.",
   scope: null,
   input: { app_id: z.string(), session_id: z.string(), path: z.string(),
