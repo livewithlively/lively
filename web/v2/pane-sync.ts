@@ -270,6 +270,12 @@ function onStorage(e: StorageEvent): void {
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if ((k in before ? canon(before[k]) : undefined) !== (k in after ? canon(after[k]) : undefined)) ks.add(k);
   }
+  //  ★ 그 항목은 고친 창이 서버로 보낸다 — 이 창의 기준판도 그 값으로 맞춘다. 안 맞추면 이 창은 그 값을 «내가 고쳤는데 아직 못 보낸 것» 으로
+  //   읽어, 다른 기기에서 더 새 값이 왔을 때 받지 않고 옛 값을 다시 올려 덮는다(같은 브라우저 창 둘 + 다른 기기 하나의 경합).
+  if (bases && ks.size) {
+    const b = (bases[st.name] ??= {});
+    for (const k of ks) { if (k in after) b[k] = canon(after[k]); else delete b[k]; }
+  }
   if (ks.size) announce({ [st.name]: ks }, false);
 }
 

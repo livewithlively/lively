@@ -18,6 +18,7 @@
 //   S5 ★서버에서 온 javascript: 주소는 이 기기 저장소에도 웹 칸에도 안 실린다
 //   S6 ★받은 것을 되받아 보내지 않는다 — S3 · S4 · S5 동안(사람 조작은 누르기 한 번) 서버로 간 저장이 없다
 //   S7 제 사건(같은 창 표식)은 다시 묻지 않는다
+//   S8 ★같은 브라우저의 다른 창이 고쳐 보낸 값(storage 사건)은 이 창의 기준판도 그 값 — 뒤에 다른 기기가 더 새 값을 보내면 받고, 옛 값을 다시 올리지 않는다
 //   E1 페이지 오류 없음
 //  fail-first(2026-12-15, 제품 코드 돌연변이 다섯 — 전부 빨강 확인 후 되돌림):
 //   셸이 받은 배치를 안 읽음(adoptSynced 의 `lay = next` 제거) → S1 · S3 · S4 / 내용을 늘 바로 얹음(announce 에 늘 true) → S3
@@ -157,6 +158,21 @@ async function PAGE_MAIN() {
     pushSse({ type: "pane", origin: posts.length ? posts[posts.length - 1].origin : "?", rev: 2, key: "pn:2", ts: Date.now() });
     await sleep(800);
     R.s7 = { g0, g1: gets, hadOrigin: posts.length > 0 };
+
+    // S8 — 같은 브라우저의 다른 창이 web#5 를 X1 으로 고쳐 서버에 보냈다(storage 사건) → 그 뒤 다른 기기가 X2 로 고쳤다(스트림 사건)
+    const X1 = "https://x.example/1", X2 = "https://x.example/2";
+    const key5 = SID + "#5";
+    const oldRaw = localStorage.getItem("pn_web_url");
+    const nextRaw = JSON.stringify({ ...JSON.parse(oldRaw || "{}"), [key5]: X1 });
+    localStorage.setItem("pn_web_url", nextRaw);
+    SERVER.web[key5] = X1;
+    window.dispatchEvent(new StorageEvent("storage", { key: "pn_web_url", oldValue: oldRaw, newValue: nextRaw, storageArea: localStorage }));
+    await sleep(300);
+    const p8 = posts.length;
+    SERVER.web[key5] = X2;
+    pushSse({ type: "pane", origin: "other-device", rev: 3, key: "pn:3", ts: Date.now() });
+    await sleep(1500);
+    R.s8 = { stored: JSON.parse(localStorage.getItem("pn_web_url") || "{}")[key5] || null, server: SERVER.web[key5], postsAfter: posts.length - p8, extra: clone(posts.slice(p8)) };
   } catch (e) { R.err = String(e && e.stack || e); }
   try { handle.destroy(); } catch (_) { /* noop */ }
   R.pageErrors = pageErrors;
@@ -207,6 +223,9 @@ const s6 = R.s6 || {};
 check(s6.postsAfter === s6.postsBefore, "★S6 받은 것을 되받아 보내지 않는다(S3~S5 동안 서버로 간 저장 0)", s6);
 const s7 = R.s7 || {};
 check(s7.hadOrigin && s7.g1 === s7.g0, "S7 제 사건(같은 창 표식)은 다시 묻지 않는다", s7);
+const s8 = R.s8 || {};
+check(s8.stored === "https://x.example/2" && s8.server === "https://x.example/2" && s8.postsAfter === 0,
+  "★S8 같은 브라우저의 다른 창이 보낸 값은 이 창이 «못 보낸 고침» 으로 착각하지 않는다 — 다른 기기의 더 새 값(X2)을 받고, 옛 값(X1)을 다시 올려 덮지 않는다", s8);
 check(Array.isArray(R.pageErrors) && R.pageErrors.length === 0, "E1 페이지 오류 없음", R.pageErrors);
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\n${pass}건 통과`);
