@@ -116,17 +116,22 @@ export function placeKey(list: readonly Key[], key: Key, at: number, pinned: Rea
 
 /**
  * 웹 칸 페이지가 새 탭으로 연 링크(#6305)의 새 웹 탭 — 곁칸 어디에 세우고 켤지.
- *  · 자리: 연 탭이 곁칸에 있으면 **그 바로 뒤**(브라우저 관례), 아니면 곁칸 끝. 고정 탭 묶음 안으로는 안 들어간다(placeKey).
- *  · 켜기: 늘 켠다 — 단 ⌘/가운데 클릭(background)이고 연 탭이 펼친 곁칸에 있을 때만 켜지 않고 둔다(브라우저 관례 — 보던 페이지에 머문다).
- *    연 탭이 곁칸 밖(아래 칸 · 가운데)이거나 곁칸이 접혀 있으면 켠다 — 안 켜면 새 탭이 생긴 걸 사람이 못 본다.
+ *  · 자리: 연 탭이 곁칸에 있으면 **그 바로 뒤** — 같은 탭에서 앞서 연 탭(siblings)이 곁칸에 있으면 그중 가장 뒤의 다음(크롬 — ⌘+클릭으로
+ *    여럿 열면 연 순서대로 줄 선다). 연 탭이 곁칸에 없으면 곁칸 끝. 고정 탭 묶음 안으로는 안 들어간다(placeKey).
+ *  · 켜기: 늘 켠다 — 단 둘은 켜지 않고 둔다.
+ *    ① ⌘/가운데 클릭(background)이고 연 탭이 펼친 곁칸에 있을 때(브라우저 관례 — 보던 페이지에 머문다). 연 탭이 곁칸 밖(아래 칸 · 가운데)
+ *       이거나 곁칸이 접혀 있으면 켠다 — 안 켜면 새 탭이 생긴 걸 사람이 못 본다.
+ *    ② quiet — 사람이 보던 탭이 연 것이 아니다(안 보이는 탭의 스크립트 · 타이머). 보던 페이지를 뺏지 않는다.
  * @param side 지금 곁칸의 탭 열쇠
- * @param from 연 탭의 곁칸 열쇠(곁칸에 없으면 null)
- * @param sideShown 곁칸이 펼쳐져 보이나(좁은 폭의 서랍은 false 로 — 켜야 보인다)
+ * @param o.from 연 탭의 곁칸 열쇠(곁칸에 없으면 null)
+ * @param o.siblings 같은 탭에서 앞서 연 새 탭들(곁칸에 없는 것은 무시)
+ * @param o.sideShown 곁칸이 펼쳐져 보이나(좁은 폭의 서랍은 false 로 — 켜야 보인다)
  */
-export function placeNewWebTab(side: readonly Key[], slot: Key, o: { from: Key | null; background: boolean; pinned: ReadonlySet<Key>; sideShown: boolean }): { side: Key[]; activate: boolean } {
-  const i = o.from ? side.indexOf(o.from) : -1;
-  const next = placeKey(side, slot, i >= 0 ? i + 1 : side.length, o.pinned);
-  return { side: next, activate: !(o.background && i >= 0 && o.sideShown) };
+export function placeNewWebTab(side: readonly Key[], slot: Key, o: { from: Key | null; siblings?: readonly Key[]; background: boolean; quiet?: boolean; pinned: ReadonlySet<Key>; sideShown: boolean }): { side: Key[]; activate: boolean } {
+  const hasFrom = !!o.from && side.includes(o.from);
+  const at = hasFrom ? Math.max(...[o.from as Key, ...(o.siblings || [])].map((k) => side.indexOf(k))) + 1 : side.length;
+  const next = placeKey(side, slot, at, o.pinned);
+  return { side: next, activate: !(o.quiet === true || (o.background && hasFrom && o.sideShown)) };
 }
 
 export interface Span { left: number; width: number }

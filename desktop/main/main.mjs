@@ -1742,7 +1742,8 @@ app.on("web-contents-created", (_e, wc) => {
     const model = contextMenuModel(params, linkOpen);
     if (!model.length) return;
     const open = linkOpen ? {
-      tab: (url) => { if (surfaceNavTarget(url) === "allow") sendSurfaceTab(surfaceTabHost(wc), surfaceTabRequest({ guest: wc.id, url, disposition: "foreground-tab" })); },
+      //  메뉴를 그린 뒤 누르기 전에 화면이 다시 실렸으면(받는 화면 없음) 아무 일도 없이 끝나지 않게 — 종전대로 시스템 브라우저로.
+      tab: (url) => { if (surfaceNavTarget(url) === "allow" && !sendSurfaceTab(surfaceTabHost(wc), surfaceTabRequest({ guest: wc.id, url, disposition: "foreground-tab" }))) shell.openExternal(url); },
       external: (url) => { if (surfaceNavTarget(url) === "allow") shell.openExternal(url); },
     } : undefined;
     Menu.buildFromTemplate(model.map((m) => (m.type === "separator"

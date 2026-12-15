@@ -273,6 +273,13 @@ eq([big.length, big[0][0].key, big[19][0].key], [20, "k1", "k20"], "U5 20 묶음
   eq(P(["files", "web"], "web#2", { from: "web" }).side, ["files", "web", "web#2"], "LT6a 경계: 연 탭이 맨 끝 → 맨 끝에");
   eq(P([], "web", { from: null }), { side: ["web"], activate: true }, "LT6b 경계: 빈 곁칸 → 그 탭 하나");
   eq(P(["web", "web#2"], "web#2", { from: "web" }).side, ["web", "web#2"], "LT6c 이미 있는 열쇠는 겹쳐 세우지 않는다(placeKey — 하나만)");
+  eq(P(["web", "web#2", "kn"], "web#3", { from: "web", siblings: ["web#2"] }).side, ["web", "web#2", "web#3", "kn"],
+    "LT7 ★ 같은 탭에서 앞서 연 탭 뒤에 — ⌘+클릭으로 여럿 열면 연 순서대로 줄 선다(거꾸로 서지 않는다)");
+  eq(P(["web", "kn"], "web#3", { from: "web", siblings: ["web#2", "gone"] }).side, ["web", "web#3", "kn"], "LT7b 곁칸에 없는(닫은) 형제는 무시 — 연 탭 바로 뒤");
+  eq(P(["files", "web#2", "web"], "web#3", { from: "web", siblings: ["web#2"] }).side, ["files", "web#2", "web", "web#3"], "LT7c 형제가 연 탭보다 앞에 있으면(끌어 옮겼다) 연 탭 바로 뒤");
+  eq(P(["files", "kn"], "web#2", { from: null, siblings: ["files"] }).side, ["files", "kn", "web#2"], "LT7d 연 탭이 곁칸에 없으면 형제가 있어도 끝");
+  eq(P(["web"], "web#2", { from: null, quiet: true }), { side: ["web", "web#2"], activate: false }, "LT8 ★ quiet(사람이 보던 탭이 연 것이 아니다) — 켜지 않는다");
+  eq(P(["web"], "web#2", { from: null, quiet: "yes" }).activate, true, "LT8b quiet 는 엄격히 true 일 때만");
 }
 
 // ── 2부: 셸 배선(web/v2/panes.ts) ──────────────────────────────────────────────
@@ -388,9 +395,9 @@ check(/\n  reselect\?: \(\) => void;\n\}/.test(PARTS), "X9 부품 약속(Part)�
   check(lis.length > 0, "PW0 (배선) 새 탭 링크 듣개를 찾았다 — 아래 단언이 무언가를 보고 있다");
   check(/if \(ev\.type !== 'open' \|\| ev\.claimed \|\| dead\) return;/.test(lis), "PW1 open 사건만 · 이미 받은 것 · 죽은 칸은 건너뛴다");
   check(/if \(ctx\.memKey\(\) !== ev\.session\) return;/.test(lis), "PW2 ★ 이 칸이 보는 세션(세션 없는 프로젝트 칸이면 p<id>)의 탭만 — 다른 세션 칸에 새 탭이 서지 않는다");
-  check(/const here = !!opener && !!opener\.anchor && wrap\.contains\(opener\.anchor\);/.test(lis)
+  check(/const here = !!opener && opener\.mode === 'docked' && !!opener\.anchor && wrap\.contains\(opener\.anchor\);/.test(lis)
     && /if \(ev\.exact \? !here : !\(wrap\.isConnected && wrap\.getClientRects\(\)\.length > 0\)\) return;/.test(lis),
-    "PW3 ★ 첫 판은 연 탭을 품은 칸만(사람이 누른 그 자리) · 둘째 판은 보이는 칸만 — 숨은 화면에 탭을 세워 «안 열렸다» 가 되지 않게");
+    "PW3 ★ 첫 판은 연 탭이 지금 겹쳐 보이는 칸만(docked — 사람이 누른 그 자리) · 둘째 판은 보이는 칸만 — 숨은 화면에 탭을 세워 «안 열렸다» 가 되지 않게");
   check(/openWebTabFrom\(ev\);\n\s*ev\.claimed = true;/.test(lis), "PW4 세운 뒤 받았다고 적는다(안 적으면 시스템 브라우저도 열린다)");
   const op = fn("  function openWebTabFrom(ev: TabOpenRequest): void {");
   check(op.length > 0, "PW5 (배선) openWebTabFrom 을 찾았다");
@@ -399,9 +406,11 @@ check(/\n  reselect\?: \(\) => void;\n\}/.test(PARTS), "X9 부품 약속(Part)�
     && /const slot = nextTabKey\('web', taken\);/.test(op),
     "PW6 ★ 새 번호 = 배치 · 그 세션의 탭 대장 · 저장된 주소 어디에도 없는 번호 — 쓰던 탭(사람·AI)의 주소를 덮지 않는다");
   check(/ensureTab\(slotStoreKey\(mem, slot\), ev\.url\);/.test(op), "PW7 그 칸의 저장 열쇠(slotStoreKey)로 탭을 세우고 곧바로 싣는다 — 웹 칸이 그 탭을 그대로 붙인다");
-  check(/const plan = placeNewWebTab\(lay\.side, slot, \{ from: ev\.exact && lay\.side\.includes\(from\) \? from : null, background: ev\.background, pinned: pinSet\(\), sideShown: lay\.sideOn && !narrow\(\) \}\);/.test(op)
+  check(/const opener = ev\.exact && lay\.side\.includes\(from\) \? from : null;/.test(op)
+    && /const plan = placeNewWebTab\(lay\.side, slot, \{ from: opener, siblings: opener \? openedFrom\.get\(opener\) \|\| \[\] : \[\], background: ev\.background, quiet: !ev\.exact, pinned: pinSet\(\), sideShown: lay\.sideOn && !narrow\(\) \}\);/.test(op)
+    && /if \(opener\) openedFrom\.set\(opener, \[\.\.\.\(openedFrom\.get\(opener\) \|\| \[\]\)\.filter\(\(k\) => lay\.side\.includes\(k\)\), slot\]\);/.test(op)
     && /lay\.side = plan\.side;/.test(op) && /if \(plan\.activate\) \{ addTab\('side', slot\); return; \}/.test(op) && /saveLayout\(\); paintAll\(\);/.test(op),
-    "PW8 ★ 자리·켜기는 placeNewWebTab 표대로 — 켜면 addTab(곁칸을 펴고 저장) · 안 켜면 저장만");
+    "PW8 ★ 자리·켜기는 placeNewWebTab 표대로(둘째 판은 quiet · 같은 탭에서 연 형제를 기억) — 켜면 addTab(곁칸을 펴고 저장) · 안 켜면 저장만");
   check(/\n      offOpen\?\.\(\);   \/\/ #6305/.test(PANES), "PW9 칸이 내려갈 때 듣개를 뗀다(죽은 칸이 새 탭을 받지 않게)");
   const BT = readFileSync(process.env.BROWSER_TABS_SRC || path.join(root, "web/v2/browser-tabs.ts"), "utf8");
   check(/listenDialogs\(\);\n  listenNewTabs\(\);\n  return layer;/.test(BT), "PW10 층을 세울 때 새 탭 다리를 구독한다(대화상자와 같은 자리)");

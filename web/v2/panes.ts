@@ -1212,11 +1212,14 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //  같은 저장소라 웹 칸에서 시작한 로그인(이메일 인증 링크 등)이 이어진다. browser-tabs 가 두 번 묻는다 — 먼저(exact) 연 탭이 바로 이 칸에
   //  붙어 있을 때만(사람이 누른 그 자리), 아무도 안 받으면 같은 세션(memKey — 세션 없는 프로젝트 칸이면 p<id>)을 보는 **보이는** 칸이.
   //  둘 다 아니면 받지 않는다 — browser-tabs 가 종전대로 시스템 브라우저로 연다.
+  /** #6305 같은 탭에서 연 새 탭들(곁칸 열쇠) — ⌘+클릭으로 여럿 열면 연 순서대로 그 뒤에 줄 세운다(placeNewWebTab siblings). */
+  const openedFrom = new Map<TabKey, TabKey[]>();
   const offOpen = liveBrowser ? onTabEvent((ev) => {
     if (ev.type !== 'open' || ev.claimed || dead) return;
     if (ctx.memKey() !== ev.session) return;
     const opener = getTab(ev.from);
-    const here = !!opener && !!opener.anchor && wrap.contains(opener.anchor);
+    //  «사람이 누른 그 자리» = 연 탭이 지금 이 칸에 겹쳐 보이는 중(docked). 칸에 붙어만 있고 안 켜진 탭(숨은 탭의 스크립트 · 타이머)은 아니다.
+    const here = !!opener && opener.mode === 'docked' && !!opener.anchor && wrap.contains(opener.anchor);
     if (ev.exact ? !here : !(wrap.isConnected && wrap.getClientRects().length > 0)) return;
     openWebTabFrom(ev);
     ev.claimed = true;
@@ -1230,8 +1233,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const slot = nextTabKey('web', taken);
     ensureTab(slotStoreKey(mem, slot), ev.url);
     const from = slotOfKey(ev.from) as TabKey;
+    const opener = ev.exact && lay.side.includes(from) ? from : null;
     thawAll();   // 탭이 늘면 얼려 둔 폭은 뜻이 없다(addTab 과 같다)
-    const plan = placeNewWebTab(lay.side, slot, { from: ev.exact && lay.side.includes(from) ? from : null, background: ev.background, pinned: pinSet(), sideShown: lay.sideOn && !narrow() });
+    //  둘째 판(exact 아님 — 사람이 보던 탭이 연 것이 아니다)은 켜지 않고 끝에 둔다(quiet): 안 보이는 탭의 스크립트가 보던 페이지를 뺏지 못하게.
+    const plan = placeNewWebTab(lay.side, slot, { from: opener, siblings: opener ? openedFrom.get(opener) || [] : [], background: ev.background, quiet: !ev.exact, pinned: pinSet(), sideShown: lay.sideOn && !narrow() });
+    if (opener) openedFrom.set(opener, [...(openedFrom.get(opener) || []).filter((k) => lay.side.includes(k)), slot]);
     lay.side = plan.side;
     if (plan.activate) { addTab('side', slot); return; }   // 자리는 위에서 잡았다 — addTab 은 켜고 · 곁칸을 펴고 · 저장한다
     saveLayout(); paintAll();

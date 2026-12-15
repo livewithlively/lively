@@ -1056,7 +1056,8 @@ t("W5·W6 ★ 우클릭 — 웹 칸 링크만 «새 탭 · 기본 브라우저»
   assert.match(body, /return \{ tab: !!surfaceTabHost\(wc\), external: true \};/, "새 탭은 받는 화면이 있을 때만");
   const menu = MAIN.slice(MAIN.indexOf('wc.on("context-menu"'), MAIN.indexOf("if (isSurfaceContents(wc)) {"));
   assert.match(menu, /const linkOpen = surfaceLinkOpen\(wc, params\);\n\s*const model = contextMenuModel\(params, linkOpen\);/);
-  assert.match(menu, /tab: \(url\) => \{ if \(surfaceNavTarget\(url\) === "allow"\) sendSurfaceTab\(surfaceTabHost\(wc\), surfaceTabRequest\(\{ guest: wc\.id, url, disposition: "foreground-tab" \}\)\); \}/);
+  assert.match(menu, /tab: \(url\) => \{ if \(surfaceNavTarget\(url\) === "allow" && !sendSurfaceTab\(surfaceTabHost\(wc\), surfaceTabRequest\(\{ guest: wc\.id, url, disposition: "foreground-tab" \}\)\)\) shell\.openExternal\(url\); \}/,
+    "★ «새 탭에서 열기» 를 못 보내면(메뉴를 그린 뒤 화면이 다시 실렸다) 아무 일도 없이 끝난다 — 시스템 브라우저로 물러나야 한다");
   assert.match(menu, /external: \(url\) => \{ if \(surfaceNavTarget\(url\) === "allow"\) shell\.openExternal\(url\); \}/);
   assert.match(menu, /runContextMenuAction\(m\.id, params, wc, clipboard, open\)/);
 });
