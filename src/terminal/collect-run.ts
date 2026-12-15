@@ -289,9 +289,9 @@ export async function planCollectUnits(member: string, opts: {
   const guard = await guardsByUnitId(member, assigned.map((u) => u.id));
   const held = assigned.filter((u) => guard.get(u.id) === true).map((u) => u.id);
   if (held.length) await requestProof(member, held);
-  const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), { now, app });
+  const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), { now, app, provider });
   const slots = planned.length ? PROOF_PER_RUN : PROOF_ONLY_PER_RUN;
-  const proofs = planProofUnits(await pendingProofs(member, slots + planned.length, { app, provider, now }), planned, { app, max: slots });
+  const proofs = planProofUnits(await pendingProofs(member, slots + planned.length, { app, provider, now }), planned, { app, max: slots, provider });
   //  #4744 링크 따라 읽기 — 지난 판들이 적어 둔 이 사람의 «다른 앱 링크» 가운데 이 판에 모을(확인 읽기 아닌) 앱의 것(상한은 collectPrompt 가 자른다).
   const { pendingLinksFor } = await import("../org/collect/link-store.js");
   const pending = await pendingLinksFor(member, [...new Set(planned.map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);

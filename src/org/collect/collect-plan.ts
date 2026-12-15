@@ -26,7 +26,7 @@ import {
   type AppLink, type LinkLike, type LinkedTarget,
 } from "./link-plan.js";
 import {
-  type Capture, type ListedUnit, type SlackMsg, gmailItem, gmailMailbox, isGmailFetch, isGmailSearch, notionId, notionItem,
+  type Capture, type ListedUnit, type SlackMsg, gmailItem, gmailMailbox, gmailSearchPage, isGmailFetch, isGmailSearch, notionId, notionItem,
   parseGmailMessages, parseNotionFetch, parseNotionList, parseSlackChannelList, parseSlackChannelMessages, parseSlackSearch, parseSlackThread, slackItem,
   type NotionPage,
 } from "./connector-parse.js";
@@ -35,6 +35,23 @@ export type CollectMode = "probe" | "listing" | "collect";
 
 /** 목록·수집을 아는 앱 — 앱 키(source.external_system) → claude.ai 커넥터 이름. */
 export const CLAUDE_COLLECT_APPS: Readonly<Record<string, string>> = { slack: "Slack", gmail: "Gmail", notion: "Notion" };
+
+/**
+ * (#5999) 제공자마다 모을 줄 아는 앱 — 앱 키 → 그 제공자에서의 앱 이름(커넥터 기록 · 단위의 connector 칸과 같은 글자). ChatGPT 는 지메일만이다
+ *  (결과 모양을 잰 앱만 — chatgpt-parse). 앱을 더하려면 여기 한 줄과 그 앱의 풀이 · 읽는 순서(direct/read-order)가 함께 있어야 한다.
+ */
+export const COLLECT_APPS: Readonly<Record<CollectProvider, Readonly<Record<string, string>>>> = {
+  claude: CLAUDE_COLLECT_APPS,
+  chatgpt: { gmail: "Gmail" },
+};
+
+/** 그 제공자가 모을 줄 아는 앱인가(앱 키는 바깥 값일 수 있다 — «constructor» 같은 글자를 표의 것으로 읽지 않는다). */
+export const collectsApp = (provider: CollectProvider, app: string): boolean => Object.hasOwn(COLLECT_APPS[provider], app);
+
+/** (#5999) 계획이 그 제공자의 앱만 담았나 — 목록이면 그 앱 · 수집이면 단위 전부. 저장 단계와 직접 읽는 러너의 일감이 같은 문을 쓴다. */
+export function planAppsOk(provider: CollectProvider, plan: Pick<CollectPlan, "mode" | "app" | "units">): boolean {
+  return plan.mode === "listing" ? collectsApp(provider, String(plan.app ?? "")) : (plan.units ?? []).every((u) => collectsApp(provider, u.app));
+}
 
 /** 처음 읽는 단위(읽은 위치 없음)는 최근 이만큼만 — 단위의 `meta.first_days` 가 있으면 그 값(리브가 대화로 정한다, 확정판 §5 · T13). */
 export const FIRST_READ_DAYS = 14;
@@ -271,13 +288,13 @@ export function proofUnit(u: { id: number; app: string; instance: string; ref: s
 /** (순수) 이 판에 실을 확인 읽기 — 이미 맡은 단위로 실린 것은 빼고 · 앱을 정했으면 그 앱만 · max 개(기본 PROOF_PER_RUN). */
 export function planProofUnits(
   pending: ReadonlyArray<{ unit_id: number; app: string; instance: string; ref: string; kind: string; newest_ts: readonly string[] }>,
-  planned: readonly PlannedUnit[], opts: { app?: string | null; max?: number } = {},
+  planned: readonly PlannedUnit[], opts: { app?: string | null; max?: number; provider?: CollectProvider } = {},
 ): PlannedUnit[] {
   const out: PlannedUnit[] = [];
   const max = opts.max ?? PROOF_PER_RUN;
   for (const p of pending) {
     if (out.length >= max) break;
-    if (planned.some((u) => u.id === p.unit_id) || (opts.app && p.app !== opts.app)) continue;
+    if (planned.some((u) => u.id === p.unit_id) || (opts.app && p.app !== opts.app) || !collectsApp(opts.provider ?? "claude", p.app)) continue;
     const u = proofUnit({ id: p.unit_id, app: p.app, instance: p.instance, ref: p.ref, kind: p.kind }, p.newest_ts);
     if (u) out.push(u);
   }
@@ -342,15 +359,16 @@ export interface AssignedLike {
  *  맡은 단위가 한 판보다 많아도 돌아가며 다 읽힌다) · UNITS_PER_RUN 개.
  *  커넥터 이름은 앱 키에서 고정한다(저장된 칸을 믿지 않는다 — 비면 러너가 «연결된 것 전부» 를 허락한다).
  */
-export function pickUnitsForRun(assigned: readonly AssignedLike[], opts: { now: number; app?: string | null }): PlannedUnit[] {
+export function pickUnitsForRun(assigned: readonly AssignedLike[], opts: { now: number; app?: string | null; provider?: CollectProvider }): PlannedUnit[] {
+  const provider = opts.provider ?? "claude";
   return assigned
-    .filter((u) => !!CLAUDE_COLLECT_APPS[u.app] && (!opts.app || u.app === opts.app) && validUnitRef(u.app, u.ref))
+    .filter((u) => collectsApp(provider, u.app) && (!opts.app || u.app === opts.app) && validUnitRef(u.app, u.ref))
     .slice()
     .sort((a, b) => Number(a.due === false) - Number(b.due === false)
       || (a.read_at ? Date.parse(a.read_at) : 0) - (b.read_at ? Date.parse(b.read_at) : 0) || a.id - b.id)
     .slice(0, UNITS_PER_RUN)
     .map((u) => ({
-      id: u.id, app: u.app, instance: u.instance, ref: u.ref, kind: u.kind, connector: CLAUDE_COLLECT_APPS[u.app], ...unitWindow(u, opts.now),
+      id: u.id, app: u.app, instance: u.instance, ref: u.ref, kind: u.kind, connector: COLLECT_APPS[provider][u.app], ...unitWindow(u, opts.now),
       read_at: u.read_at ?? null,
       ...(u.app === "notion" ? { edited_at: typeof u.cursor?.edited_at === "string" ? u.cursor.edited_at : null } : {}),
       ...(u.app === "slack" ? { search: slackSearchScope(u.kind) } : {}),
@@ -747,13 +765,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       if (c.tool === "search_threads") {
         if (!isGmailSearch(c)) { bad(u, c); continue; }
         good(u, c);
-        const j = c.json as Record<string, unknown>;
-        const threads = (Array.isArray(j.threads) ? j.threads : []).map((t) => {
-          if (!isRec(t) || !str(t.id)) return null;
-          const msgs = Array.isArray(t.messages) ? t.messages.map((m) => (isRec(m) ? str(m.id) : null)).filter((x): x is string => !!x) : [];
-          return { id: String(t.id), msgs };
-        }).filter((t): t is { id: string; msgs: string[] } => !!t);
-        const next = str(j.nextPageToken);
+        const { threads, next } = gmailSearchPage(c);
         //  검색 결과의 메시지는 한 줄 요약이라 자료로 넣지 않는다(본문 전체가 있던 자료를 요약으로 덮지 않게) — 펼친 스레드에서만 넣는다.
         push(searchPages, u.id, { inCursor: str(c.input.pageToken), outCursor: next, end: !next, inPlan: sameText(c.input.query, gmailQuery(u)), threads });
       } else {
@@ -762,7 +774,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
         if (!fetchedMsgs.has(u.id)) fetchedMsgs.set(u.id, new Set());
         for (const m of msgs) {
           fetchedMsgs.get(u.id)!.add(m.id);
-          put(u, gmailItem(m, { instance: u.instance || "default", mailbox: u.ref }), m.full ? 2 : 1);
+          put(u, gmailItem(m, { instance: u.instance || "default", mailbox: u.ref, ...(c.provider ? { via: `${c.provider}_connector` } : {}) }), m.full ? 2 : 1);
         }
       }
     } else if (c.tool === "notion-fetch") {
@@ -1030,6 +1042,12 @@ export function harvestListing(caps: readonly Capture[], app: string): { units: 
       calls++;
       const box = gmailMailbox(parseGmailMessages(c));
       if (box && !units.has(box)) units.set(box, { ref: box, name: box, kind: "mailbox" });
+    } else if (app === "gmail" && c.provider === "chatgpt" && c.tool === "get_profile") {
+      //  (#5999) ChatGPT 의 지메일은 메일함 주소를 주는 도구가 따로 있다 — 목록 실행이 그것 하나만 부른다(chatgpt-parse 가 주소를 고른다).
+      calls++;
+      const box = isRec(c.json) ? str(c.json.email) : null;
+      if (!box) unparsed++;
+      else units.set(box, { ref: box, name: box, kind: "mailbox" });
     }
   }
   //  «전부» 는 슬랙만 — 모든 종류(공개·비공개·그룹 DM·DM)를 청한 쪽들이 첫 쪽부터 «더 없음» 까지 이어지고 못 푼 쪽이 없을 때.
