@@ -3,30 +3,30 @@
    제품 토큰(--surface · --ink · --ink-sub · --muted · --line · --accent)을 그대로 쓰고, 이 카드에만 있는 색만 .sg-root 에 둔다. */
 .sg-root {
   --surface-2: var(--bg-tint, #F6F8FD);
-  --mine: var(--accent, #4558FF); --mine-ink: #3343E0; --mine-soft: #ECEFFF; --mine-glow: rgba(69, 88, 255, .22);
+  --mine: var(--accent, #4558FF); --mine-ink: var(--phone-mint-ink, #3343E0); --mine-soft: var(--phone-mint-tint, #ECEFFF); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(69, 88, 255)) 22%, transparent);
   --team: #16C79A; --team-ink: var(--ink); --team-soft: #E4F7F1;
   --off: #A3ADC0; --off-soft: #EFF2F7; --hl: #C9F2E3; --bad: #E0517A;
   --sg-shadow: 0 40px 80px -30px rgba(20, 33, 58, .45), 0 2px 10px rgba(20, 33, 58, .08);
   --win-shadow: 0 18px 40px -18px rgba(20, 33, 58, .35), 0 1px 3px rgba(20, 33, 58, .08);
-  --sky-a: #F3F5FF; --sky-b: #EAF6F2;
-  --term-bg: #0F1524; --term-ink: #D8DFEE; --term-dim: #7F8BA6; --term-on: #A9B6FF; --term-ok: #63D7B2;
-  --p-min: #E0517A; --p-jun: #1E8FD0; --p-so: #8656E6; --p-ha: #E39B2D;
+  --sky-a: var(--phone-mint-tint, #F3F5FF); --sky-b: #EAF6F2;
+  --term-bg: #0F1524; --term-ink: #D8DFEE; --term-dim: #7F8BA6; --term-on: var(--phone-mint-bright, #A9B6FF); --term-ok: #63D7B2;
+  --p-min: #E0517A; --p-jun: var(--phone-mint-pigment, #1E8FD0); --p-so: #8656E6; --p-ha: #E39B2D;
   --sg-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sg-font: "Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif;
   color: var(--ink); line-height: 1.6; font-size: 15px;
 }
 :root[data-theme="dark"] .sg-root {
-  --mine: #8394FF; --mine-ink: #AEB9FF; --mine-soft: #1D2650; --mine-glow: rgba(131, 148, 255, .28);
+  --mine: var(--phone-mint-bright, #8394FF); --mine-ink: var(--phone-mint-bright, #AEB9FF); --mine-soft: var(--phone-mint-panel, #1D2650); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(131, 148, 255)) 28%, transparent);
   --team: #39C79F; --team-ink: #6FDDBC; --team-soft: #10372E; --off: #5B6780; --off-soft: #1A2236; --hl: #154A3C;
   --sg-shadow: 0 40px 80px -30px rgba(0, 0, 0, .8); --win-shadow: 0 18px 40px -18px rgba(0, 0, 0, .7);
-  --sky-a: #161F3A; --sky-b: #11282A; --term-bg: #070B14;
+  --sky-a: var(--phone-mint-panel, #161F3A); --sky-b: #11282A; --term-bg: #070B14;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .sg-root {
-    --mine: #8394FF; --mine-ink: #AEB9FF; --mine-soft: #1D2650; --mine-glow: rgba(131, 148, 255, .28);
+    --mine: var(--phone-mint-bright, #8394FF); --mine-ink: var(--phone-mint-bright, #AEB9FF); --mine-soft: var(--phone-mint-panel, #1D2650); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(131, 148, 255)) 28%, transparent);
     --team: #39C79F; --team-ink: #6FDDBC; --team-soft: #10372E; --off: #5B6780; --off-soft: #1A2236; --hl: #154A3C;
     --sg-shadow: 0 40px 80px -30px rgba(0, 0, 0, .8); --win-shadow: 0 18px 40px -18px rgba(0, 0, 0, .7);
-    --sky-a: #161F3A; --sky-b: #11282A; --term-bg: #070B14;
+    --sky-a: var(--phone-mint-panel, #161F3A); --sky-b: #11282A; --term-bg: #070B14;
   }
 }
 .sg-root *, .sg-root *::before, .sg-root *::after { box-sizing: border-box; }

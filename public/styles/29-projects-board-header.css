@@ -43,7 +43,7 @@
 /* 아이콘 전용 버튼(정사각) — 라벨 없이 아이콘만. 켜지면 파랑. */
 .pjv-tb-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; width: 30px; height: 30px; box-sizing: border-box; padding: 0; border: none; background: none; border-radius: 8px; cursor: pointer; color: var(--ink-sub); }
 .pjv-tb-btn:hover { background: var(--bg-tint-2); color: var(--ink); }
-.pjv-tb-btn.active { color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+.pjv-tb-btn.active { color: var(--blue); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 10%, transparent); }
 .pjv-tb-btn[aria-disabled="true"], .pjv-tb-btn.is-off { opacity: .45; }
 .pjv-tb-btn.is-off:hover { background: none; color: var(--ink-sub); }
 .pjv-tb-ic { flex: none; width: 18px; height: 18px; }
@@ -57,7 +57,7 @@
 .pjv-mine-btn { gap: 6px; }
 .pjv-mine-btn .pjv-ava { width: 22px; height: 22px; font-size: 10px; flex: none; }
 .pjv-mine-btn-label { display: none; font-size: 12.5px; font-weight: 700; letter-spacing: -.1px; white-space: nowrap; }
-.pjv-mine-btn.active { width: auto; padding: 0 11px 0 4px; border-radius: 999px; background: color-mix(in srgb, var(--blue) 10%, transparent); color: var(--blue); }
+.pjv-mine-btn.active { width: auto; padding: 0 11px 0 4px; border-radius: 999px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 10%, transparent); color: var(--blue); }
 .pjv-mine-btn.active .pjv-mine-btn-label { display: inline; }
 /* 구분선 + 톱니·＋프로젝트 */
 .pjv-tb-sep { width: 1px; height: 20px; background: var(--line); margin: 0 6px; flex: none; }

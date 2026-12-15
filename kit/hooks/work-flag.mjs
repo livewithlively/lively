@@ -32,7 +32,7 @@ import { hostEffects } from "./host-effects-port.mjs";
 import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
 import { inScopeNow, sessionModeNow } from "./record-scope.mjs";
-import { nestedRun } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다
+import { nestedRun, claudeContinuationOf } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다 · #6254 백그라운드로 옮겨 이어 간 대화는 본 AI 다
 
 const fetch = (...args) => hostEffects.fetch(...args);
 
@@ -384,7 +384,12 @@ try {
         const tpath = typeof input?.transcript_path === "string" && input.transcript_path.trim() ? input.transcript_path.trim() : "";
         //  #6123 — 자기 하네스를 밝힌다. 박스 안에서 띄운 **다른 하네스**(Claude 박스 안의 `codex exec`)도 박스의 env 를 물려받아
         //   이 보고를 보내는데, 게이트웨이는 박스 하네스와 다르면 박스의 대화로 받지 않는다(src/sessions/nested-harness.ts).
-        if (await post("/claude-uuid", tpath ? { uuid: sid, transcript_path: tpath, harness: HARNESS } : { uuid: sid, harness: HARNESS })) writeFileSync(mappedFlag, "");
+        //  #6254 — 이 대화가 박스의 옛 대화를 백그라운드로 옮겨 이어 간 것이면 그 옛 대화 id 를 함께 싣는다(nested-run.mjs 머리말 «예외»).
+        //   게이트웨이가 «같은 대화가 새 id 로 이어졌다» 를 적어 두고, 사이드바가 두 기록을 한 줄로 접는다(옛 기록 줄이 따로 서지 않게).
+        let continues = null;
+        if (HARNESS === "claude") { try { continues = claudeContinuationOf(input); } catch { continues = null; } }
+        const body = { uuid: sid, ...(tpath ? { transcript_path: tpath } : {}), harness: HARNESS, ...(continues ? { continues } : {}) };
+        if (await post("/claude-uuid", body)) writeFileSync(mappedFlag, "");
       }
     }
     // #1059/#1221 — **상태 보고**: 이 세션이 지금 어느 단계인지(busy·waiting·idle)와 활동 시각을 알린다.

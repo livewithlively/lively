@@ -95,7 +95,7 @@ body.pjv-col-resizing { cursor: col-resize; user-select: none; -webkit-user-sele
 .pjv-row-grip:active { cursor: grabbing; }
 .pjv-reorder-src { opacity: .4; }
 /* 놓일 자리 가로 삽입선 + 커서 따라다니는 고스트('N개 태스크'). */
-.pjv-reorder-marker { height: 2px; margin: -1px 0; background: var(--blue-fill); border-radius: 2px; box-shadow: 0 0 0 1px rgba(45,107,240,.25); pointer-events: none; }
+.pjv-reorder-marker { height: 2px; margin: -1px 0; background: var(--blue-fill); border-radius: 2px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 25%, transparent); pointer-events: none; }
 .pjv-reorder-ghost { position: fixed; z-index: 10000; pointer-events: none; background: var(--blue-fill); color: var(--on-blue-fill);
   padding: 3px 11px; border-radius: 7px; font-size: 12.5px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.28);
   white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
@@ -155,12 +155,12 @@ body.pjv-col-resizing { cursor: col-resize; user-select: none; -webkit-user-sele
 .pjv-bulk-btn svg { width: 19px; height: 19px; flex: none; color: currentColor; }
 .pjv-bulkbar .pjv-cell-ico { color: currentColor; }
 /* 메인 액션 — 선택 태스크를 클로드로 실행. 어두운 바 위에서 확 튀게: 밝은 그라데이션 + 글로우 + 은은한 펄스. 보조 버튼들과 간격으로 분리. */
-.pjv-bulk-run { display: inline-flex; align-items: center; gap: 9px; height: 40px; margin-left: 14px; padding: 0 18px; border: none; border-radius: 11px; cursor: pointer; font-size: 14.5px; font-weight: 700; letter-spacing: -.1px; white-space: nowrap; color: var(--on-fill); background: linear-gradient(135deg, #4F8CFF 0%, #8A5CFF 100%); box-shadow: 0 4px 18px rgba(110,99,255,.5); animation: pjvBulkRunPulse 2.4s ease-in-out infinite; transition: transform .12s ease, box-shadow .12s ease, filter .12s ease; }
-.pjv-bulk-run:hover { animation: none; transform: translateY(-1px); box-shadow: 0 9px 28px rgba(110,99,255,.72); filter: brightness(1.07); }
-.pjv-bulk-run:active { transform: translateY(0); box-shadow: 0 4px 14px rgba(110,99,255,.5); }
+.pjv-bulk-run { display: inline-flex; align-items: center; gap: 9px; height: 40px; margin-left: 14px; padding: 0 18px; border: none; border-radius: 11px; cursor: pointer; font-size: 14.5px; font-weight: 700; letter-spacing: -.1px; white-space: nowrap; color: var(--phone-mint-on-fill, var(--on-fill)); background: linear-gradient(135deg, var(--phone-mint-pigment, #4F8CFF) 0%, var(--phone-mint-press, #8A5CFF) 100%); box-shadow: 0 4px 18px color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 99, 255)) 50%, transparent); animation: pjvBulkRunPulse 2.4s ease-in-out infinite; transition: transform .12s ease, box-shadow .12s ease, filter .12s ease; }
+.pjv-bulk-run:hover { animation: none; transform: translateY(-1px); box-shadow: 0 9px 28px color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 99, 255)) 72%, transparent); filter: brightness(1.07); }
+.pjv-bulk-run:active { transform: translateY(0); box-shadow: 0 4px 14px color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 99, 255)) 50%, transparent); }
 .pjv-bulk-run:disabled { opacity: .6; cursor: default; animation: none; transform: none; }
 .pjv-bulk-run svg { width: 18px; height: 18px; flex: none; }
-@keyframes pjvBulkRunPulse { 0%, 100% { box-shadow: 0 4px 18px rgba(110,99,255,.45); } 50% { box-shadow: 0 6px 26px rgba(110,99,255,.85); } }
+@keyframes pjvBulkRunPulse { 0%, 100% { box-shadow: 0 4px 18px color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 99, 255)) 45%, transparent); } 50% { box-shadow: 0 6px 26px color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 99, 255)) 85%, transparent); } }
 /* 보조 액션 — '클로드로 실행' 기본값 설정. 실행 버튼보다 덜 강조(펄스·그라데이션 없음, 은은한 고스트로 살짝 빠지게). */
 .pjv-bulk-cfg { display: inline-flex; align-items: center; gap: 7px; height: 40px; margin-left: 8px; padding: 0 13px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.05); color: var(--dark-sub); border-radius: 11px; cursor: pointer; font-size: 13.5px; font-weight: 600; white-space: nowrap; transition: background .12s ease, color .12s ease, border-color .12s ease; }
 .pjv-bulk-cfg:hover { background: rgba(255,255,255,.12); color: var(--on-fill); border-color: rgba(255,255,255,.3); }
@@ -265,10 +265,10 @@ body.pjv-col-resizing { cursor: col-resize; user-select: none; -webkit-user-sele
 .pjv-side-toggle { padding: 5px 8px; }
 
 /* 스코프 칩(#662) — 사이드바를 닫고 고른 리스트/폴더만 보는 중임을 표시. × 로 전체 보기 복귀. */
-.pjv-scope-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; box-sizing: border-box; padding: 0 4px 0 9px; border: 1px solid var(--blue); border-radius: 999px; background: color-mix(in srgb, var(--blue) 9%, var(--bg)); font-size: 12px; font-weight: 600; color: var(--blue); max-width: 220px; }
+.pjv-scope-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; box-sizing: border-box; padding: 0 4px 0 9px; border: 1px solid var(--blue); border-radius: 999px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 9%, var(--bg)); font-size: 12px; font-weight: 600; color: var(--blue); max-width: 220px; }
 .pjv-scope-chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.1px; }
 .pjv-scope-chip-x { flex: none; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; border-radius: 50%; cursor: pointer; font-size: 14px; line-height: 1; color: var(--blue); padding: 0; }
-.pjv-scope-chip-x:hover { background: color-mix(in srgb, var(--blue) 18%, transparent); }
+.pjv-scope-chip-x:hover { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 18%, transparent); }
 
 /* '보기' 팝오버 — 스위치 행 2개(영역으로 / 상태로). */
 .pjv-view-pop { min-width: 272px; padding: 5px; }

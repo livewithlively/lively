@@ -595,6 +595,56 @@ if (process.platform !== "win32") {
   await want("E1 턴 끝은 종전대로", "idle", line, { event: "Stop" });
 }
 
+// ── E26(#6254): 사람이 보던 대화를 **백그라운드로 옮겨 이어 간** Claude 작업은 박스의 본 AI 다 — 새 대화 id 를 박스로 보고하고 옛 대화를 밝힌다 ──
+//  신고(상민님 2026-12-15): 작업의 훅이 «사람이 안 보는 실행» 표식(attended 0)을 달고 돌아 #6123 판정이 보고를 전부 막았다 → 박스가 옛 대화 id 에
+//   묶이고 새 대화가 사이드바에 한 줄 더 섰다. 증거 둘(새 파일 derived-from → 옛 · 옛 파일 끝 continued-in → 새)이 맞물리면 보고가 나간다.
+//  관측: 스텁이 받은 박스 경로 POST 와 /claude-uuid 본문 · 플래그 파일.
+//   B1 옮겨 이어 간 작업 → /claude-uuid 1회 {uuid: 새, transcript_path, harness: claude, continues: 옛} · 단계 · 마지막 말도 박스로 · .mapped 생김
+//   B2 대화형 본 AI(옮김 없음) → /claude-uuid 본문에 continues 가 없다(종전 모양)
+//   B3 셸이 띄운 하위 실행(derived-from subprocess · attended 0) → 박스 보고 0건(종전)
+{
+  const boxPosts = (r) => r.filter((x) => x.method === "POST" && x.path.startsWith(`/api/ui/terminal/sessions/${BOX}/`)).map((x) => x.path.slice(`/api/ui/terminal/sessions/${BOX}`.length));
+  const uuidBody = (r) => { const u = r.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/claude-uuid`); try { return u.length === 1 ? JSON.parse(u[0].body) : { count: u.length }; } catch { return { bad: u[0].body }; } };
+  const OLD = "145b8751-3d97-4d48-bc5f-bab1842bf895", NEW = "4f2fcdfc-8800-4b2b-a7f9-5756ecdf4978", MAIN = "7aa741cc-6f88-468d-bb14-04a17918c2a4";
+  const proj = join(SANDBOX, "home", ".claude", "projects", "-Users-lively-workspace-project-5999");
+  mkdirSync(proj, { recursive: true });
+  const jl = (o) => JSON.stringify(o) + "\n";
+  writeFileSync(join(proj, `${OLD}.jsonl`), jl({ type: "user", message: { role: "user", content: "현황 정리해줘" } })
+    + jl({ type: "cost-state" }) + jl({ type: "continued-in", timestamp: "2026-12-15T01:25:01.205Z", sessionId: OLD, continuedInSessionId: NEW }));
+  writeFileSync(join(proj, `${NEW}.jsonl`), jl({ type: "ai-title", aiTitle: "외부앱 연결 현황", sessionId: NEW })
+    + jl({ type: "derived-from", v: 1, sessionId: NEW, sessions: [{ type: "claude_code_session", id: OLD, via: "compact" }, { type: "claude_code_session", id: OLD, via: "fork" }] })
+    + jl({ type: "system", subtype: "compact_boundary", content: "Conversation compacted" }));
+  writeFileSync(join(proj, `${MAIN}.jsonl`), jl({ type: "user", message: { role: "user", content: "평소 대화" } }));
+  const bg = { LIVELY_SESSION_KIND: "human", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "0" };
+
+  fresh();
+  const tp = join(proj, `${NEW}.jsonl`);
+  const r1 = [
+    ...await runHook({ session_id: NEW, hook_event_name: "SessionStart", source: "startup", transcript_path: tp }, bg),
+    ...await runHook({ session_id: NEW, hook_event_name: "UserPromptSubmit", prompt: "챗지피티 로그인했어", transcript_path: tp }, bg),
+  ];
+  const b1 = uuidBody(r1), got = boxPosts(r1);
+  const mapped = existsSync(join(TMP, "lively-hooks", `${BOX}.${NEW}.mapped`));
+  (b1.uuid === NEW && b1.continues === OLD && b1.harness === "claude" && b1.transcript_path === tp && mapped && ["/active", "/last-prompt"].every((p) => got.includes(p)))
+    ? ok("E26 B1 ★옮겨 이어 간 작업 → /claude-uuid {uuid: 새, continues: 옛} · 단계 · 마지막 말도 박스로 · .mapped")
+    : bad("E26 B1 옮겨 이어 간 작업의 보고", JSON.stringify({ b1, got, mapped }));
+
+  fresh();
+  const r2 = await runHook({ session_id: MAIN, hook_event_name: "SessionStart", source: "startup", transcript_path: join(proj, `${MAIN}.jsonl`) },
+    { LIVELY_SESSION_KIND: "human", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" });
+  const b2 = uuidBody(r2);
+  (b2.uuid === MAIN && !("continues" in b2)) ? ok("E26 B2 대화형 본 AI → continues 없이 종전 모양") : bad("E26 B2 종전 모양", JSON.stringify(b2));
+
+  fresh();
+  const SUB = "0338859a-1111-4222-8333-444455556666";
+  writeFileSync(join(proj, `${SUB}.jsonl`), jl({ type: "derived-from", v: 1, sessionId: SUB, sessions: [{ type: "claude_code_session", id: OLD, via: "subprocess" }] }));
+  const r3 = [
+    ...await runHook({ session_id: SUB, hook_event_name: "SessionStart", source: "startup", transcript_path: join(proj, `${SUB}.jsonl`) }, bg),
+    ...await runHook({ session_id: SUB, hook_event_name: "UserPromptSubmit", prompt: "echo hi", transcript_path: join(proj, `${SUB}.jsonl`) }, bg),
+  ];
+  boxPosts(r3).length === 0 ? ok("E26 B3 셸이 띄운 하위 실행(subprocess · attended 0) → 박스 보고 0건(종전)") : bad("E26 B3 하위 실행이 박스로 보고", JSON.stringify(boxPosts(r3)));
+}
+
 server.close();
 rmSync(SANDBOX, { recursive: true, force: true });
 console.log(`work-flag-lifecycle tests: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);

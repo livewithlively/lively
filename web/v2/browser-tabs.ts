@@ -36,8 +36,13 @@ export const AI_WARM_MS = 3 * 60_000;
 export const DESTROY_AFTER_MS = 10 * 60_000;
 /** AI 가 쓴 탭은 이만큼 더 산다 — AI 가 작업 도중 잠깐 다른 일을 해도 페이지 상태(로그인 단계·입력)가 남게. */
 export const AI_KEEP_MS = 30 * 60_000;
-/** 웹 칸이 주소를 기억하는 열쇠(panes-parts WEB_URL_KEY 와 같은 값) — 아직 안 연 탭(dormant)의 주소를 여기서 읽는다. */
-export const WEB_URL_KEY = 'pn_web_url';
+/** 웹 칸이 주소를 기억하는 열쇠(panes-parts WEB_URL_KEY 와 같은 값) — 아직 안 연 탭(dormant)의 주소를 여기서 읽는다.
+ *  #6256 곁칸 동기(pane-sync)가 서버와 맞추는 열쇠(워크스페이스별)와 «고쳤다» 알림을 꽂는다(bindUrlStore) — 이 모듈은 화면 모듈을 직접 들이지
+ *  않는다(노드 시험 browser-host-pure 가 이 모듈을 그대로 읽는다). 꽂기 전(이 모듈만 싣는 시험)은 primary 워크스페이스의 옛 열쇠를 쓴다. */
+export let WEB_URL_KEY = 'pn_web_url';
+let urlTouched: () => void = () => {};
+/** 곁칸 동기가 부팅 때 한 번 — 웹 칸 주소의 저장 열쇠와 고친 뒤 부를 알림을 꽂는다. */
+export function bindUrlStore(key: string, touched: () => void): void { WEB_URL_KEY = key; urlTouched = touched; }
 /** 사람의 칸에 붙은 탭이 이만큼 안 보이면 재운다(about:blank — 다시 보이면 그 주소로). 옛 웹 칸의 규칙 그대로(#1819 — 띄워 둔 페이지가
  *  안 보이는 동안에도 타이머·폴링·영상이 돌아 화면 전체가 느려졌다). AI 가 AI_KEEP_MS 안에 쓴 탭은 재우지 않는다(이어 쓴다). */
 export const SLEEP_AFTER_MS = 30_000;
@@ -178,6 +183,7 @@ export function rememberUrl(key: string, url: string): void {
     if (m[key] === url) return;
     m[key] = url;
     localStorage.setItem(WEB_URL_KEY, JSON.stringify(m));
+    urlTouched();
   } catch { /* 저장소가 막혀도 탭은 산다 */ }
 }
 
@@ -313,7 +319,7 @@ function mountView(t: BTab, start: string, note = ''): void {
 function reviveTab(t: BTab, why: string): void {
   if (tabs.get(t.key) !== t) return;
   const old = t.view;
-  try { const m = storedUrls(); if (m[t.key]) { delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); } } catch { /* noop */ }
+  try { const m = storedUrls(); if (m[t.key]) { delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); urlTouched(); } } catch { /* noop */ }
   t.url = '';
   t.title = '';
   t.loading = false;
@@ -341,7 +347,7 @@ export function destroyTab(key: string, forget = false): void {
   t.dialogs.length = 0;   // webview 를 내리면 게스트가 닫히고 데스크톱이 그 대화상자를 거둔다(콜백 없이) — 여기선 목록만 비운다
   try { t.view.remove(); } catch { /* noop */ }
   try { t.overlay.remove(); } catch { /* noop */ }
-  if (forget) { try { const m = storedUrls(); delete m[key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); } catch { /* noop */ } }
+  if (forget) { try { const m = storedUrls(); delete m[key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); urlTouched(); } catch { /* noop */ } }
   emit({ type: 'tabs' });
 }
 
@@ -351,7 +357,7 @@ export function destroyTab(key: string, forget = false): void {
  */
 export function blankTab(t: BTab): void {
   if (t.handoff) { const h = t.handoff; t.handoff = null; h.resolve({ done: false, declined: true }); }
-  try { const m = storedUrls(); delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); } catch { /* noop */ }
+  try { const m = storedUrls(); delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); urlTouched(); } catch { /* noop */ }
   t.url = '';
   t.title = '';
   t.asleep = '';

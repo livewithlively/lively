@@ -15,6 +15,42 @@ export function isBlankUrl(v: unknown): boolean {
   return /^about:blank$/i.test(String(v ?? '').trim());
 }
 
+// ── 사람이 이 컴퓨터를 만진 시각(#5999 · 상민 2026-12-15 «사람이 마지막으로 쓴 컴퓨터에 띄워줘야») ──────────────
+//  게이트웨이는 새 세션의 브라우저를 «사람이 가장 최근에 실제로 만진 컴퓨터» 로 보낸다(src/browser/relay.ts rank). 그 시각을 재는 곳이 여기다.
+//  «만졌다» 는 둘뿐이다 — 사람의 입력(셸 문서의 누르기 · 키) · 창에 초점을 준 것. 페이지가 실린 것 · 서버에 붙은 것 · 탭이 바뀐 것 ·
+//  창이 보이게 된 것 · 초점을 잃은 것은 아니다(종전엔 페이지가 실린 시각으로 시작했고 서버에 붙을 때마다 지금으로 올렸다 —
+//  아무도 없는 컴퓨터가 서버가 다시 뜰 때마다 «방금 만짐» 이 됐다).
+
+/**
+ * AI 가 웹 칸을 누른 뒤 이만큼 안에 온 창 초점은 사람이 준 것으로 치지 않는다.
+ *  AI 의 누르기를 받은 웹 칸은 앱 창의 키보드 초점을 가져가고, 초점 지킴이가 사람 자리로 돌려준다(browser-focus-guard 머리말). 그 오감이
+ *  셸 창의 focus 사건으로 보이면, 아무도 없는 컴퓨터에서 AI 가 누를 때마다 «사람이 만짐» 이 된다. ⚠ 그 사건이 실제로 나는지는 재지 못했다
+ *  (데스크톱 앱 실측 없음) — 방어로 둔다. 무거운 페이지는 누르기를 늦게 처리하므로(#6106 — 지킴 꼬리 0.3초를 넘겼다) 넉넉히 잡는다.
+ *  이 틈에 사람이 정말 창에 초점을 줬다면 그 초점은 놓치지만, 뒤이은 누르기 · 키가 곧바로 «만짐» 으로 잡힌다.
+ */
+export const AI_FOCUS_ECHO_MS = 3_000;
+
+/**
+ * (순수) 사건 하나를 본 뒤의 «사람이 만진 시각»(ms) — 0 = 아직 모른다.
+ *  'input' 사람의 누르기 · 키 → 지금. 'focus' 창에 초점이 옴 → 지금(단, AI 가 막 누른 뒤 AI_FOCUS_ECHO_MS 안이면 그대로).
+ *  그 밖의 사건(붙음 · 탭 바뀜 · 보임 · blur 등)은 그대로 — 시각은 뒤로 가지 않는다.
+ */
+export function humanTouchAt(prev: number, ev: string, now: number, aiPressAt: number): number {
+  const keep = Number.isFinite(prev) && prev > 0 ? prev : 0;
+  if (!Number.isFinite(now) || now <= 0) return keep;
+  if (ev === 'input') return Math.max(keep, now);
+  if (ev === 'focus') {
+    const echo = aiPressAt > 0 && now >= aiPressAt && now - aiPressAt < AI_FOCUS_ECHO_MS;
+    return echo ? keep : Math.max(keep, now);
+  }
+  return keep;
+}
+
+/** (순수) 상태 보고에 실을 칸 — 만진 적이 없으면 active_at 을 싣지 않는다(0 이나 페이지가 실린 시각을 «만진 시각» 으로 보내지 않는다). */
+export function activeAtField(humanAt: number): { active_at?: number } {
+  return Number.isFinite(humanAt) && humanAt > 0 ? { active_at: humanAt } : {};
+}
+
 /** 받은 답을 다시 줄 수 있는 시간 — 나눠 기다리는 AI 가 다음 호출을 하는 데 걸리는 틈보다 넉넉히. */
 export const HANDOFF_REPLAY_MS = 120_000;
 /** 답이 왔는데 기다리는 AI 가 없을 때 이만큼 기다렸다가(곧 다시 부를 수 있다) 아직 아무도 안 가져갔으면 깨운다. */

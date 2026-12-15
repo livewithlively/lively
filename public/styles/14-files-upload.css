@@ -5,14 +5,14 @@
 .ft-band { fill: var(--muted); }
 .ft-label { fill: var(--on-fill); font-size: 8.5px; font-weight: 800; letter-spacing: .2px; font-family: ui-sans-serif, system-ui, sans-serif; }
 .ft-pdf .ft-band { fill: var(--danger); }
-.ft-word .ft-band { fill: #2B6CB0; }
+.ft-word .ft-band { fill: var(--phone-mint-pigment, #2B6CB0); }
 .ft-ppt .ft-band { fill: #E2683C; }
 .ft-xls .ft-band { fill: #1F9D63; }
 .ft-zip .ft-band { fill: #8A6BB0; }
 .ft-av .ft-band { fill: var(--ink-sub); }
 .ft-txt .ft-band { fill: var(--muted-head); }
-.ft-folder-tab { fill: #7FA8E8; }
-.ft-folder-body { fill: #A9C6F2; }
+.ft-folder-tab { fill: var(--phone-mint-pigment, #7FA8E8); }
+.ft-folder-body { fill: var(--phone-mint-soft, #A9C6F2); }
 .ft-img { overflow: hidden; border-radius: 7px; background: var(--bg-tint); border: 1px solid var(--line); box-sizing: border-box; }
 .ft-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ft-img:not(.loaded) img { opacity: 0; }

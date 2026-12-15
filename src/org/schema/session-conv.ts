@@ -30,4 +30,10 @@ export async function initSessionConvLog(pool: Pool): Promise<void> {
   // 거꾸로도 묻는다(#4553) — «이 대화를 돌린 박스». 기록 목록 · 대화 검색 · 작업 일지가 대화마다 이 길로 박스의 프로젝트를 읽는다
   //  (v6/session-log-store.ts convProjectIdSql). 인덱스가 없으면 대화 하나에 이 표를 통째로 훑는다.
   await pool.query(`CREATE INDEX IF NOT EXISTS org_session_conv_conv_idx ON org_session_conv(conv_uuid);`);
+  // #6254 — 이 대화가 **옮겨 이어 간** 옛 대화(같은 박스). Claude Code 는 사람이 보던 대화를 백그라운드 작업으로 옮길 때 새 대화 id 를
+  //  연다 — 두 기록은 한 대화다. 훅이 두 파일의 증거(derived-from · continued-in)가 맞물릴 때만 보고하고(kit/hooks/nested-run.mjs),
+  //  기록 목록이 이 값으로 옛 대화에 «어디로 이어졌나»(continued_in)를 실어 사이드바가 한 줄로 접는다. /clear · 포크는 적히지 않는다.
+  await pool.query(`ALTER TABLE org_session_conv ADD COLUMN IF NOT EXISTS continues TEXT;`);
+  //  기록 목록이 옛 대화마다 «나를 이어 간 대화» 를 묻는다 — 거의 다 비어 있으니 적힌 행만 색인한다.
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_session_conv_continues_idx ON org_session_conv(continues) WHERE continues IS NOT NULL;`);
 }

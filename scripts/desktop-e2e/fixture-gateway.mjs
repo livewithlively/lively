@@ -13,11 +13,14 @@
 //   · GET /api/ui/node-agent — **진짜 에이전트**: 이 커밋 소스(src/node/agent.ts)를 scripts/build-node-agent.mjs 와 같은 설정으로 묶은
 //     agent.mjs + node_modules/node-pty(src/node/routes.ts 의 묶음과 같은 꼴). 데몬이 그것을 띄운다.
 //   · /node/ws — 그 노드 토큰으로 붙는 에이전트를 받아 hello 를 적고 10초마다 ping(게이트웨이처럼 — 45초 조용하면 에이전트가 끊는다).
+//   · (#6261) 웹에서 이 컴퓨터로 터미널 — nodeTerminal() 이 게이트웨이처럼 그 노드에 셸 세션을 만들고(req create) · 붙어서(open)
+//     · 명령을 치고(ctl {t:"i"}) · 바이너리 채널 프레임으로 온 출력(tmux -CC 의 %output)에서 표지를 찾는다 → 닫고(close) 지운다(req kill).
 //  기록 — 받은 요청 전부(requests) · 화면이 보낸 보고(reports) · 서버 로그인 시작(starts) · 노드 일(nodeEvents). 시험이 이걸로 단언한다.
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildSync } from "esbuild";
@@ -72,8 +75,27 @@ function nodeAgentBundle(root, box) {
 }
 
 /**
+ * (#6261, 순수) tmux 제어 모드(-CC) 출력 → 판이 낸 바이트. `%output %<판> <글>` 의 글만 모아 8진 탈출(\ooo)을 푼다.
+ *  판의 출력은 알림 경계에서 쪼개질 수 있어(src/terminal/terminal-pty.ts 머리말) 줄마다 풀어 이어 붙인 뒤 찾는다.
+ *  psmux(윈도우)도 같은 제어 모드 꼴로 낸다. 줄 끝이 아직 안 온 꼬리는 다음 조각과 이어서 읽도록 rest 로 돌려준다.
+ */
+export function controlModeOutput(text) {
+  const lines = String(text).split("\n");
+  const rest = lines.pop() ?? "";
+  const chunks = [];
+  for (const raw of lines) {
+    const line = raw.replace(/\r$/, "");
+    const m = /^%(?:extended-)?output %\d+ (?:\d+ : )?(.*)$/.exec(line.replace(/^\x1bP1000p/, ""));
+    if (!m) continue;
+    //  tmux 는 32 미만 글자와 백슬래시를 8진(\ooo · 백슬래시는 \134)으로만 탈출시킨다 — 한 번에 푼다(두 번 풀면 «\\» 가 하나로 준다).
+    chunks.push(m[1].replace(/\\([0-7]{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8))));
+  }
+  return { out: chunks.join(""), rest };
+}
+
+/**
  * @param {{ root:string, box:string, token:string, page:{ html:string, css:string[] }, nodeAgent?:boolean }} o
- * @returns {Promise<{ url:string, cloudUrl:string, close:()=>Promise<void>, openGate:(name:string)=>void, requests:object[], reports:object[], starts:object[], nodeEvents:object[] }>}
+ * @returns {Promise<{ url:string, cloudUrl:string, close:()=>Promise<void>, openGate:(name:string)=>void, requests:object[], reports:object[], starts:object[], nodeEvents:object[], nodeTerminal:(o:{lines:string[],expect:string,timeoutMs?:number})=>Promise<object> }>}
  */
 export async function startFixtureGateway({ root, box, token, page, nodeAgent = false }) {
   const bundle = await kitBundle(root, box);
@@ -199,6 +221,7 @@ export async function startFixtureGateway({ root, box, token, page, nodeAgent = 
 
   //  (#6252) /node/ws — 등록이 준 노드 토큰으로 붙는 에이전트만 받는다(게이트웨이 registry 의 authNodeToken 과 같은 문).
   const connected = new Set();
+  const agents = new Map();   // (#6261) 노드 id → { ws, pending: 요청 id → 답 받는 손, chans: 채널 번호 → { data, opened, failed } }
   const wss = new WebSocketServer({ noServer: true });
   server.on("upgrade", (req, socket, head) => {
     const pathOnly = new URL(req.url || "/", "http://x").pathname;
@@ -209,27 +232,128 @@ export async function startFixtureGateway({ root, box, token, page, nodeAgent = 
     if (pathOnly !== "/node/ws" || !id) { nodeEvents.push({ t: Date.now(), kind: "ws-denied", path: pathOnly }); socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, (ws) => {
       connected.add(id);
+      const agent = { ws, pending: new Map(), chans: new Map() };
+      agents.set(id, agent);
       nodeEvents.push({ t: Date.now(), kind: "ws-open", id });
       const ping = setInterval(() => { try { ws.ping(); } catch { /* 닫혔다 */ } }, 10_000);
-      ws.on("message", (raw) => {
+      ws.on("message", (raw, isBinary) => {
+        if (isBinary) {   // 채널 프레임 [1B kind=0x01][4B BE chan][payload] — src/node/protocol.ts decodeChanFrame
+          const b = Buffer.from(raw);
+          if (b.length >= 5 && b[0] === 0x01) agent.chans.get(b.readUInt32BE(1))?.data(b.subarray(5));
+          return;
+        }
         let m = null;
         try { m = JSON.parse(String(raw)); } catch { return; }
         if (m && m.t === "hello") {
           nodeEvents.push({ t: Date.now(), kind: "hello", id, node: m.node, platform: m.platform, ver: m.ver,
             caps: Array.isArray(m.caps) ? m.caps.length : 0, harnesses: Array.isArray(m.harnesses) ? m.harnesses : null });
+        } else if (m && m.t === "res") {
+          const answer = agent.pending.get(m.id);
+          if (answer) { agent.pending.delete(m.id); answer(m); }
+        } else if (m && (m.t === "opened" || m.t === "openfail")) {
+          const c = agent.chans.get(m.chan);
+          if (c) (m.t === "opened" ? c.opened : c.failed)(m);
         }
       });
-      ws.on("close", () => { clearInterval(ping); connected.delete(id); nodeEvents.push({ t: Date.now(), kind: "ws-close", id }); });
+      ws.on("close", () => {
+        clearInterval(ping); connected.delete(id); if (agents.get(id) === agent) agents.delete(id);
+        for (const answer of agent.pending.values()) answer({ ok: false, error: "노드 연결이 끊겼다" });
+        agent.pending.clear();
+        //  (#6261) 열린 채널도 곧바로 끝낸다 — 안 그러면 터미널 왕복이 제한 시간을 다 기다린다(fixture-terminal.test.mjs T3).
+        for (const c of agent.chans.values()) c.failed({ code: "ws-closed", reason: "노드 연결이 끊겼다" });
+        agent.chans.clear();
+        nodeEvents.push({ t: Date.now(), kind: "ws-close", id });
+      });
       ws.on("error", () => { /* close 가 뒤따른다 */ });
     });
   });
+
+  /**
+   * (#6261) 웹에서 이 컴퓨터로 터미널 — 게이트웨이(src/terminal/routes.ts 의 노드 세션 만들기 · 붙기)처럼:
+   *  ① req create(셸 · 공유 작업 폴더) ② open(채널) ③ ctl {t:"r"} 크기 · {t:"i"} 명령 한 줄씩 ④ 출력에서 expect 를 찾는다
+   *  ⑤ 못 찾으면 화면을 떠서(ctl {t:"cap"}) 꼬리를 남긴다 ⑥ close · req kill.
+   *  expect 는 셸이 계산해야 나오는 글이어야 한다 — 친 명령이 그대로 메아리친 것과 가르려고.
+   * @returns {Promise<{ ok:boolean, step:string, session?:string, ms:Record<string,number>, killed?:boolean, bytes:number, tail:string, error?:string }>}
+   */
+  async function nodeTerminal({ lines, expect, timeoutMs = 60_000 }) {
+    const t0 = Date.now(), ms = {};
+    const mark = (k) => { ms[k] = Date.now() - t0; nodeEvents.push({ t: Date.now(), kind: `term-${k}`, ms: ms[k] }); };
+    const entry = [...agents.entries()][0];
+    if (!entry) return { ok: false, step: "no-agent", ms, bytes: 0, tail: "" };
+    const [, a] = entry;
+    let rid = 1000;
+    const request = (op, args, waitMs = 30_000) => new Promise((resolve) => {
+      //  닫힌 연결로 보내면 ws 는 던지지 않고 조용히 버린다 — 그러면 답을 waitMs 내내 기다린다. 먼저 본다.
+      if (a.ws.readyState !== a.ws.OPEN) { resolve({ ok: false, error: "노드 연결이 끊겼다" }); return; }
+      const id = ++rid;
+      const timer = setTimeout(() => { if (a.pending.delete(id)) resolve({ ok: false, error: `${op} 답 없음(${waitMs}ms)` }); }, waitMs);
+      a.pending.set(id, (m) => { clearTimeout(timer); resolve(m); });
+      try { a.ws.send(JSON.stringify({ t: "req", id, op, args })); } catch (e) { a.pending.delete(id); clearTimeout(timer); resolve({ ok: false, error: String(e?.message || e) }); }
+    });
+    //  게이트웨이는 세션 id · 훅 · MCP 토큰을 먼저 구워 실어 보낸다(routes.ts withPreissuedIdentity) — 셸 판엔 쓰이지 않아 여기선 뺀다.
+    //   그러니 이 왕복은 «노드가 셸 판을 띄워 붙이고 입출력을 나른다» 를 본다(훅 · MCP 배선은 보지 않는다).
+    const user = { userId: "e2e" };
+    const made = await request("create", { user, input: { kind: "human", label: "e2e-terminal", rootKey: "shared", subpath: "", harness: "shell",
+      flags: {}, autoApprove: false, invites: [], hostProfile: false } });
+    if (!made.ok || !made.data?.id) return { ok: false, step: "create", ms, bytes: 0, tail: "", error: made.error || JSON.stringify(made.data).slice(0, 300) };
+    const session = String(made.data.id);
+    mark("created");
+    const CHAN = 1;
+    //  프레임마다 따로 글로 바꾸면 프레임 경계에서 쪼개진 여러 바이트 글자(한글 등)가 깨진다 — 바이트를 이어 받는 풀개를 쓴다.
+    const utf8 = new StringDecoder("utf8");
+    //  판정은 풀어 낸 출력(out)으로만 한다 — 날 바이트(%begin…%end 응답 등)는 사람이 보는 화면이 아니다. 날 바이트는 수 · 진단 꼬리용.
+    //  settled — 판정이 난 뒤(찾음 · 시간 초과 · 열기 실패 · 끊김)엔 더 찾지 않는다. 시간 초과 뒤 진단으로 뜬 화면(cap)에 표지가 보여도
+    //   통과로 뒤집히면, 출력 중계가 고장 나도 화면 뜨기만 되면 초록이 된다(격리 리뷰 지적 · fixture-terminal.test.mjs T2).
+    const RAW_KEEP = 64 * 1024;
+    let raw = Buffer.alloc(0), bytes = 0, carry = "", out = "", found = false, firstOut = false, settled = false;
+    const inputTimers = [];
+    const done = new Promise((resolve) => {
+      const timer = setTimeout(() => resolve("timeout"), timeoutMs);
+      a.chans.set(CHAN, {
+        data: (buf) => {
+          bytes += buf.length;
+          raw = Buffer.concat([raw, buf]);
+          if (raw.length > RAW_KEEP) raw = raw.subarray(raw.length - RAW_KEEP);
+          if (!firstOut) { firstOut = true; mark("first-output"); }
+          const r = controlModeOutput(carry + utf8.write(buf));
+          carry = r.rest; out += r.out;
+          if (out.length > RAW_KEEP) out = out.slice(-RAW_KEEP);
+          //  새로 붙은 꼬리만 본다(쪼개져 온 표지를 잇느라 표지 길이만큼 앞을 겹친다).
+          if (!settled && out.slice(-(r.out.length + expect.length)).includes(expect)) { found = true; settled = true; clearTimeout(timer); mark("found"); resolve("found"); }
+        },
+        opened: () => {
+          mark("opened");
+          const ctl = (m) => a.ws.send(JSON.stringify({ t: "ctl", chan: CHAN, m }));
+          ctl({ t: "r", c: 120, r: 32 });
+          lines.forEach((line, i) => inputTimers.push(setTimeout(() => { try { ctl({ t: "i", d: `${line}\r` }); } catch { /* 닫혔다 */ } }, 800 + i * 700)));
+        },
+        failed: (m) => { clearTimeout(timer); resolve(m.code === "ws-closed" ? "ws-closed" : `openfail:${m.code}:${m.reason}`); },
+      });
+      try { a.ws.send(JSON.stringify({ t: "open", chan: CHAN, session })); }
+      catch (e) { clearTimeout(timer); resolve(`send-failed:${e?.message || e}`); }
+    });
+    const how = await done;
+    settled = true;
+    for (const t of inputTimers) clearTimeout(t);
+    if (!found && how === "timeout" && a.ws.readyState === a.ws.OPEN) {   // 화면을 떠서 무엇이 떠 있었는지 남긴다(판정이 아니라 진단 — settled 뒤라 표지를 찾지 않는다)
+      try { a.ws.send(JSON.stringify({ t: "ctl", chan: CHAN, m: { t: "cap", n: 30 } })); } catch { /* 닫혔다 */ }
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+    try { a.ws.send(JSON.stringify({ t: "close", chan: CHAN })); } catch { /* 닫혔다 */ }
+    a.chans.delete(CHAN);
+    const killed = await request("kill", { user, id: session }, 20_000);
+    mark("killed");
+    const tailOf = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "·").slice(-700);
+    return { ok: found, step: found ? "found" : how, session, ms, killed: killed.ok === true, bytes,
+      tail: tailOf(out || raw.toString("utf8")), error: killed.ok ? undefined : killed.error };
+  }
 
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   await new Promise((r) => cloud.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${server.address().port}`;
   const close1 = (s) => new Promise((r) => { s.closeAllConnections?.(); s.close(() => r()); });
   return {
-    url, cloudUrl: `http://localhost:${cloud.address().port}`, requests, reports, starts, nodeEvents,
+    url, cloudUrl: `http://localhost:${cloud.address().port}`, requests, reports, starts, nodeEvents, nodeTerminal,
     openGate: (name) => { gates.add(String(name)); },
     close: async () => { for (const c of wss.clients) { try { c.terminate(); } catch { /* */ } } wss.close(); await close1(server); await close1(cloud); },
   };

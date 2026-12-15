@@ -109,6 +109,63 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     const had = freshest.get(id);
     if (!had || fresherLog(r, had)) freshest.set(id, r);
   }
+  //  ★ #6254 — 같은 대화가 **새 id 로 옮겨 이어진** 기록(continued_in — 서버가 org_session_conv.continues 로 싣는다)은 한 대화다.
+  //   Claude Code 는 사람이 보던 대화를 백그라운드 작업으로 옮길 때 새 대화 id 를 연다. 박스는 (훅이 보고하면) 새 id 를 돌리고, 옛 id 의
+  //   기록은 그대로 남는다 — 따로 세우면 같은 세션이 두 줄이다(상민님 2026-12-15 신고 — 박스 줄 + «기록만 남은 세션» 줄).
+  //   그래서 한 사슬(옛 대화 → 이어 간 대화 → …)은 **사슬의 끝**을 열쇠로 한 줄에 모은다: 그 사슬의 대화를 돌리는 박스 줄이 있으면 그 줄
+  //   (박스가 옛 id 에 묶여 있어도 — 훅이 아직 새 id 를 못 알린 컴퓨터), 없으면 목록에 줄이 있는 가장 최근 대화의 기록 줄.
+  //   접힌 대화 id 는 altIds 로 남겨 옛 주소·링크(#/s/<대화 id>)가 그 줄로 열리게 한다. 이어 간 대화가 목록에 없으면(목록 깊이 밖 ·
+  //   아직 안 올라옴) 종전대로 따로 세운다 — 숨기지 않는다. /clear · 포크는 사슬이 아니다(서버가 적지 않는다).
+  const nextOf = new Map<string, string>();
+  for (const r of logRows || []) {
+    const id = String(r.session_id), nx = r.continued_in ? String(r.continued_in) : '';
+    if (nx && nx !== id && !nextOf.has(id)) nextOf.set(id, nx);
+  }
+  /** 사슬의 끝(이어 간 대화가 없으면 자기 자신). 고리 · 지나친 길이를 막는다. */
+  const chainEnd = (id: string): string => {
+    let cur = id;
+    const seen = new Set<string>([cur]);
+    for (let hop = 0; hop < 32; hop++) {
+      const nx = nextOf.get(cur);
+      if (!nx || seen.has(nx)) break;
+      seen.add(nx); cur = nx;
+    }
+    return cur;
+  };
+  /** 사슬을 따라가며 만나는 대화 중 **기록 줄이 있는** 가장 최근 것(없으면 null). */
+  const landingOf = (id: string): string | null => {
+    let cur = id, land: string | null = null;
+    const seen = new Set<string>([cur]);
+    for (let hop = 0; hop < 32; hop++) {
+      const nx = nextOf.get(cur);
+      if (!nx || seen.has(nx)) break;
+      seen.add(nx); cur = nx;
+      if (freshest.has(nx)) land = nx;
+    }
+    return land;
+  };
+  //  같은 사슬을 도는 박스가 여럿이면 아래 «두 박스 접기» 가 이길 쪽(살아 있는 것 · 그다음 최근)을 미리 고른다 — 기록은 남을 줄에 접힌다.
+  const winsOver = (a: Sess, b: Sess): boolean => (a.alive !== b.alive) ? a.alive : a.lastSeen >= b.lastSeen;
+  const boxByEnd = new Map<string, Sess>();
+  if (nextOf.size) {
+    for (const s of out.values()) {
+      const own = String((s.raw && s.raw.claudeSessionId) || '');
+      if (!own) continue;
+      const end = chainEnd(own);
+      const had = boxByEnd.get(end);
+      if (!had || winsOver(s, had)) boxByEnd.set(end, s);
+    }
+  }
+  /** 기록만 남은 대화의 줄(박스 줄에 접히지 않은 기록). */
+  const logOnlyRow = (r: any, id: string): Sess => ({
+    id, label: String(r.name || r.title || id), logTitle: r.title ? String(r.title) : undefined,
+    projectId: r.project_id != null ? Number(r.project_id) : null, node: r.node_id || null,
+    live: false, alive: false, owned: true, stateKey: 'log', stateLabel: '기록', lastSeen: r.last_seen ? new Date(r.last_seen).getTime() : 0, raw: r,
+    createdAt: r.first_seen ? new Date(r.first_seen).getTime() : 0,
+    trashedAt: r.trashed_at ? String(r.trashed_at) : null,
+    trashedWith: r.trashed_with != null ? Number(r.trashed_with) : null,
+  });
+  const continued: Array<{ r: any; target?: Sess; land?: string }> = [];
   for (const r of logRows || []) {
     const id = String(r.session_id);
     if (out.has(id)) continue;
@@ -130,30 +187,51 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
       if (!owner.trashedAt && r.trashed_at) { owner.trashedAt = String(r.trashed_at); owner.trashedWith = r.trashed_with != null ? Number(r.trashed_with) : null; }   // 두 이름 중 한쪽에만 표식이 있어도 그 세션은 휴지통
       continue;
     }
+    //  #6254 — 같은 사슬의 대화를 도는 박스가 있으면 그 줄에, 사슬이 다른 기록 줄로 이어지면 그 줄이 다 선 뒤에(아래) 접는다.
+    //   박스가 지금 돌리는 대화는 위에서 이미 접혔다(좌표 · 제목은 그 대화의 것이다).
+    if (nextOf.size) {
+      const box = boxByEnd.get(chainEnd(id));
+      if (box) { continued.push({ r, target: box }); continue; }
+      const land = landingOf(id);
+      if (land) { continued.push({ r, land }); continue; }
+    }
     //  ★ 이름은 `name`(서버가 이름 규칙을 태운 값) — `title`(대화 제목, 첫 지시 120자)이 아니다(#2234).
     //   종전엔 title 을 그대로 label 로 썼다. 그래서 박스가 사라져 기록만 남는 순간 같은 세션의 이름이
     //   짧은 이름에서 **첫 지시 원문 121자**로 늘어났고, 그게 좌측 목록의 이름 자리에 그대로 걸렸다
     //   (실측 2026-08-27: 「업데이트 준비가 완료되었습니다. 새 버전 0.1.358 …」). 제목은 logTitle 로 그대로 남는다.
     //  기록만 남은 대화가 두 벌이면 가장 최근까지 움직인 벌로 한 줄을 세운다(#6165 — 위 freshest). 그 줄의 node 가 읽을 벌의 좌표다.
     if (freshest.get(id) !== r) continue;
-    out.set(id, {
-      id, label: String(r.name || r.title || id), logTitle: r.title ? String(r.title) : undefined,
-      projectId: r.project_id != null ? Number(r.project_id) : null, node: r.node_id || null,
-      live: false, alive: false, owned: true, stateKey: 'log', stateLabel: '기록', lastSeen: r.last_seen ? new Date(r.last_seen).getTime() : 0, raw: r,
-      createdAt: r.first_seen ? new Date(r.first_seen).getTime() : 0,
-      trashedAt: r.trashed_at ? String(r.trashed_at) : null,
-      trashedWith: r.trashed_with != null ? Number(r.trashed_with) : null,
-    });
+    out.set(id, logOnlyRow(r, id));
+  }
+  //  #6254 — 옮겨 이어진 옛 기록을 이어 간 대화의 줄에 접는다(위 nextOf 머리말). 좌표(logId · logNode) · 제목 · 휴지통 표식은 그 줄이
+  //   지금 대화의 것으로 갖고 있으니 건드리지 않는다 — 옛 기록은 «언제 시작했나»(이른 쪽) · 시간 자리(늦은 쪽) · 이름(altIds)만 보탠다.
+  for (const c of continued) {
+    const r = c.r;
+    const id = String(r.session_id);
+    const target = c.target || (c.land ? out.get(c.land) : undefined);
+    if (!target) {                                 // 줄이 없다(그럴 일은 없지만) — 종전대로 따로 세운다
+      if (freshest.get(id) !== r || out.has(id)) continue;
+      out.set(id, logOnlyRow(r, id));
+      continue;
+    }
+    if (target.id !== id && !(target.altIds || []).includes(id)) target.altIds = [...(target.altIds || []), id];
+    const firstMs = r.first_seen ? new Date(r.first_seen).getTime() : 0;
+    if (firstMs && (!target.createdAt || firstMs < target.createdAt)) target.createdAt = firstMs;
+    const lastMs = r.last_seen ? new Date(r.last_seen).getTime() : 0;
+    if (Number.isFinite(lastMs) && lastMs > target.lastSeen) target.lastSeen = lastMs;
+    if (!target.projectId && r.project_id != null) target.projectId = Number(r.project_id);
   }
   // ★ 같은 대화를 **두 박스가** 갖고 있으면 한 줄로 접는다 (#762, 원준 2026-09-04 신고).
   //  되살리기는 **새 박스 id** 를 만들고 옛 박스는 offline 으로 남는다. 둘 다 세우면 목록에 «같은 이름 두 줄»이
   //  서고, 죽은 쪽을 누르면 세션 칸이 그 세션을 못 찾아 **다른 세션으로 조용히 갈아탄다** — 사람 눈엔
   //  "안 누른 동명의 다른 세션이 열린다"(dev 실측: 두 줄 모두 box-yoon-459c2898 로 착지했다).
   //  살아 있는 쪽(같으면 최근 쪽)만 남기고, 접힌 id 는 altIds 로 남겨 옛 주소·핀이 그 줄을 계속 가리키게 한다.
+  //  #6254 — 열쇠는 그 대화가 **옮겨 이어진 사슬의 끝**이다. 옛 대화를 쥔 박스와 이어 간 대화를 쥔 박스도 같은 대화다(위 nextOf).
   const byConv = new Map<string, Sess>();
   for (const s of [...out.values()]) {
-    const conv = String((s.raw && s.raw.claudeSessionId) || '');
-    if (!conv) continue;
+    const own = String((s.raw && s.raw.claudeSessionId) || '');
+    if (!own) continue;
+    const conv = chainEnd(own);
     const prev = byConv.get(conv);
     if (!prev) { byConv.set(conv, s); continue; }
     //  이긴 쪽 = 살아 있는 것 우선, 그다음 최근에 쓴 것. 진 쪽은 목록에서 빠지고 id 만 이긴 줄에 남는다.

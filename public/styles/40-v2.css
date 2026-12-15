@@ -273,7 +273,7 @@ body.v2-splitting-x iframe, body.v2-splitting-y iframe { pointer-events: none; }
    '지금 이 목록에 하나 생긴다'가 눈으로 읽힌다(팝오버를 걷은 이유가 이것이다, 원준 2026-08-21). */
 .v2-npj { padding: 2px 10px 2px var(--side-x, 8px); }
 .v2-npj-l { display: flex; align-items: center; gap: 4px; padding: 6px 9px 6px 7px; min-height: var(--row-h, 34px);
-  border: 1px solid var(--blue); border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 3px rgba(45,107,240,.10); }
+  border: 1px solid var(--blue); border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 10%, transparent); }
 .v2-npj-l .v2-pj-ic { stroke: var(--blue); }
 .v2-npj-l.sending { opacity: .6; }
 .v2-npj-in { flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 700; line-height: 1.4; color: var(--ink); }
@@ -860,7 +860,7 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-home-sub { margin: 2px 0 0; font-size: 29px; font-weight: 750; letter-spacing: -.7px; line-height: 1.28; color: var(--muted-2); }
 .v2-launch { position: relative; margin-top: 26px; border: 1px solid var(--line-net); border-radius: 18px; background: var(--bg);
   box-shadow: 0 1px 2px rgba(var(--shadow-ink), .04), 0 14px 40px -24px rgba(var(--shadow-ink), .16); padding: 16px 16px 12px; }
-.v2-launch:focus-within { border-color: color-mix(in srgb, var(--blue) 55%, var(--line-net)); box-shadow: 0 1px 2px rgba(var(--shadow-ink), .04), 0 14px 40px -22px rgba(45, 107, 240, .22); }
+.v2-launch:focus-within { border-color: color-mix(in srgb, var(--blue) 55%, var(--line-net)); box-shadow: 0 1px 2px rgba(var(--shadow-ink), .04), 0 14px 40px -22px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 22%, transparent); }
 .v2-launch-in { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15.5px; line-height: 1.65; min-height: 56px; }
 .v2-launch-in::placeholder { color: var(--muted-2); }
 .v2-launch-in:disabled { opacity: .55; }
@@ -1426,7 +1426,7 @@ body[data-ui="v2"][data-route="liv"] { overflow: hidden; }
 .v2-files { display: flex; flex-direction: column; flex: 1; min-height: 0; position: relative; }
 .v2-files.fx-drag::after { content: '여기에 놓으면 이 폴더로 올라갑니다'; position: absolute; inset: 0; z-index: 2; pointer-events: none;
   display: grid; place-items: center; text-align: center; padding: 0 18px; font-size: 12.5px; font-weight: 600; color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 8%, var(--bg)); border: 2px dashed var(--blue); border-radius: 10px; }
+  background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 8%, var(--bg)); border: 2px dashed var(--blue); border-radius: 10px; }
 .fx-head .fx-scope { font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fx-hacts { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .fx-hbtn { border: 0; background: none; font: inherit; font-size: 12px; color: var(--ink-sub); padding: 3px 7px; border-radius: 6px; cursor: pointer; text-decoration: none; white-space: nowrap; }
@@ -1782,7 +1782,7 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 .v2-consent-chip.none { color: var(--muted); background: transparent; border-color: var(--line); font-family: inherit; }
 /* 도구 칩의 쉬운 설명(#4632 · v2/app-session.ts · lib/tool-explain) — 올려 두거나 · 초점 · 누르면 창 위에 뜬다. 이름은 그대로 두고 설명이 있다는 표시만 점선으로. */
 .v2-consent-chip.has-tip { cursor: help; text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, var(--blue) 45%, transparent); text-underline-offset: 3px; }
-.v2-consent-chip.has-tip:hover, .v2-consent-chip.has-tip[aria-describedby] { background: color-mix(in srgb, var(--blue) 10%, var(--bg-tint)); }
+.v2-consent-chip.has-tip:hover, .v2-consent-chip.has-tip[aria-describedby] { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 10%, var(--bg-tint)); }
 .v2-consent-chip.has-tip:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .v2-consent-tip { position: fixed; z-index: 2; max-width: min(300px, calc(100vw - 24px)); padding: 9px 12px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 500; line-height: 1.55; box-shadow: 0 10px 28px rgba(var(--shadow-ink), .22); pointer-events: none; word-break: keep-all; }
 .v2-consent-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
@@ -1852,7 +1852,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-pk .rail { flex: none; width: 9px; border-radius: 4px; background: rgba(var(--tint-ink), .16); }
 .v2-studio-pk .ses { flex: 1; min-width: 0; border-radius: 5px; background: var(--bg); padding: 5px; display: grid; gap: 4px; align-content: start; }
 .v2-studio-pk .ses i { display: block; height: 7px; border-radius: 4px; background: rgba(var(--tint-ink), .14); }
-.v2-studio-pk .ses i.u { width: 55%; justify-self: end; background: rgba(34, 99, 239, .22); }
+.v2-studio-pk .ses i.u { width: 55%; justify-self: end; background: color-mix(in srgb, var(--phone-mint-pigment, rgb(34, 99, 239)) 22%, transparent); }
 .v2-studio-pk .ses i.a { width: 75%; }
 .v2-studio-pk .ses i.a2 { width: 45%; }
 .v2-studio-pk .ap { border-radius: 5px; background: var(--purple, #7B61E0); padding: 5px; display: grid; gap: 4px; align-content: start; }
@@ -2015,12 +2015,12 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-ico-ghost.row { height: 10px; width: 70%; margin-left: 8px; }
 .v2-studio-ico-side, .v2-studio-ico-tab { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); }
 .v2-studio-ico-side span, .v2-studio-ico-tab span, .v2-studio-ico-pad span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.v2-studio-ico-side { height: 30px; padding: 0 10px 0 8px; border-radius: 7px; font-size: 13.5px; font-weight: 700; background: color-mix(in srgb, var(--blue) 10%, var(--bg)); }
+.v2-studio-ico-side { height: 30px; padding: 0 10px 0 8px; border-radius: 7px; font-size: 13.5px; font-weight: 700; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 10%, var(--bg)); }
 /* 세션 위젯 — 탭 줄 속 한 탭 */
 .v2-studio-ico-mtab { display: flex; align-items: center; gap: 4px; width: 100%; max-width: 190px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .v2-studio-ico-ghost.tab { flex: 1 1 0; min-width: 14px; height: 10px; }
 .v2-studio-ico-tab { flex: 0 1 auto; height: 26px; padding: 0 8px 0 6px; gap: 5px; border-radius: 8px; font-size: 12.5px; font-weight: 700;
-  background: color-mix(in srgb, var(--blue) 12%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 26%, transparent); }
+  background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 12%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 26%, transparent); }
 /* 앱 찾기 — 타일 사이 한 칸 */
 .v2-studio-ico-mpad { display: flex; align-items: flex-start; justify-content: center; gap: 10px; }
 .v2-studio-ico-ghost.tile { width: 34px; height: 34px; border-radius: 9px; margin-top: 3px; }
@@ -2716,7 +2716,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   background: var(--bg); box-shadow: inset 0 2px 0 var(--blue), 0 6px 16px rgba(16, 24, 40, .16); }
 .v2-tab-in { width: 150px; max-width: 46vw; min-width: 90px; height: 20px; border: 1px solid var(--blue); border-radius: 5px;
   padding: 0 5px; font: inherit; font-size: 12.5px; background: var(--bg); color: var(--ink); }
-.v2-tab-in:focus { outline: none; box-shadow: 0 0 0 3px rgba(45, 107, 240, .12); }
+.v2-tab-in:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 12%, transparent); }
 
 /* [모든 탭] — 줄 오른쪽 끝에 붙어 있는 목록 단추(줄이 굴러가도 늘 보이게 sticky). */
 .v2-tab-menu { display: inline-flex; align-items: center; gap: 3px; height: 36px; padding: 0 9px; border: 0; border-left: 1px solid var(--line); background: var(--gray-bg-2); font: inherit; font-size: 11.5px; color: var(--muted-head); cursor: pointer; flex: none; }
@@ -2728,7 +2728,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   box-shadow: 0 12px 32px rgba(16, 32, 64, .16), 0 2px 6px rgba(16, 32, 64, .08); }
 .v2-tabpop-h { margin: 2px 4px 6px; font-size: 11.5px; color: var(--muted); }
 .v2-tabpop-find { width: 100%; height: 28px; margin-bottom: 6px; padding: 0 9px; border: 1px solid var(--line-net); border-radius: 8px; font: inherit; font-size: 12.5px; background: var(--bg); color: var(--ink); }
-.v2-tabpop-find:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(45,107,240,.10); }
+.v2-tabpop-find:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 10%, transparent); }
 .v2-tabpop-list { max-height: 52vh; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
 .v2-tabpop-row { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
 .v2-tabpop-row:hover { background: var(--bg-tint); }
@@ -3657,7 +3657,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 /* ③ 막대 — 지금 보는 꼴 · 앱 전체 코멘트 칸(원준 2026-10-16 «위젯 창인지 앱 전체 창인지 · 막대에서 바로 앱 전체 코멘트») */
 .v2-review-mode { flex: none; font-size: 11.5px; font-weight: 800; line-height: 20px; padding: 0 8px; border-radius: 10px; white-space: nowrap; }
 .v2-review-mode.app { color: var(--ink); background: color-mix(in srgb, var(--mint) 12%, transparent); }
-.v2-review-mode.widget { color: #1F4FC4; background: rgba(34, 99, 239, .1); }
+.v2-review-mode.widget { color: var(--phone-mint-ink, #1F4FC4); background: color-mix(in srgb, var(--phone-mint-pigment, rgb(34, 99, 239)) 10%, transparent); }
 .v2-review-gen { flex: 1 1 220px; min-width: 160px; max-width: 360px; min-height: 30px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; line-height: 18px; background: var(--bg); color: var(--ink); }
 .v2-review-gen:focus { outline: none; border-color: var(--purple, #7B61E0); box-shadow: 0 0 0 3px rgba(123, 97, 224, .14); }
 .v2-review-gen:disabled { opacity: .5; }

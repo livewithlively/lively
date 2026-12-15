@@ -282,6 +282,27 @@ export async function recordSessionConv(
 }
 
 /**
+ * #6254 — 같은 대화가 **새 id 로 옮겨 이어졌다**(org_session_conv.continues — 스키마 org/schema/session-conv.ts).
+ *  Claude Code 는 사람이 보던 대화를 백그라운드 작업으로 옮길 때 새 대화 id 를 연다. 박스는 새 id 로 갈아타고(last-write-wins) 옛 id 의
+ *  기록은 그대로 남는데, 두 기록은 **한 대화**다 — 사이드바가 따로 세우면 같은 세션이 두 줄이다(상민님 2026-12-15 신고).
+ *  그래서 (박스, 새 대화) 행에 «무엇을 이어 갔나» 를 적는다. 훅이 두 파일의 증거가 맞물릴 때만 싣는다(kit/hooks/nested-run.mjs).
+ *  ⚠ 그 옛 대화가 **같은 주인의 대화**일 때만 적는다 — 이 주인이 돌린 박스의 대화(org_session_conv)이거나 이 주인의 대화 기록(session).
+ *   훅의 말만 믿고 남의 대화를 잇지 않는다. (박스, 새 대화) 행은 이 보고가 방금 쌓았다(setClaudeSessionId · setNodeSessionMap).
+ *  반환 true = 적었다(이미 같은 값이면 false — 할 일이 없었다).
+ */
+export async function recordConvContinuation(boxId: string, convUuid: string, prevUuid: string, owner: string): Promise<boolean> {
+  if (!boxId || !convUuid || !prevUuid || !owner || convUuid === prevUuid) return false;
+  const r = await itemsPool.query(
+    `UPDATE org_session_conv c SET continues = $3
+      WHERE c.box_id = $1 AND c.conv_uuid = $2 AND c.owner = $4 AND c.continues IS DISTINCT FROM $3
+        AND (EXISTS (SELECT 1 FROM org_session_conv p WHERE p.conv_uuid = $3 AND p.owner = $4)
+             OR EXISTS (SELECT 1 FROM session s WHERE s.session_id = $3 AND s.owner = $4))`,
+    [boxId, convUuid, prevUuid, owner],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+/**
  * (#5999) 여러 박스가 돌린 대화 uuid 전부(org_session_conv — 중앙 · 노드 모두 보고 때 쌓인다). 연결 도우미의 기록 줄을 알아보는 데 쓴다 —
  *  박스가 정리돼도 대화 기록은 남아 사이드바에 «기록» 줄로 선다(session-log-routes 의 /api/ui/v6/sessions).
  */

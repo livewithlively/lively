@@ -273,6 +273,10 @@ test("DC2b browser_dialog REST — MCP 와 같은 검사: action 필수 · 글 �
 //   CM3 ★ 컴퓨터가 둘 이상이면 결과에 어느 컴퓨터에서 했는지(computer)가 실린다 · 하나뿐이면 결과는 종전 그대로
 //   CM4 모르는 컴퓨터 이름은 404 · 고른 컴퓨터가 끊겼고 다른 컴퓨터가 여럿이면 409 — 문구는 중계 그대로
 //   CM5 browser_status 의 엿보기는 이 세션이 쓰는 컴퓨터를 바꾸지 않는다
+//  (#5999 · 2026-12-15) human_recent 는 새 세션의 첫 명령을 고르는 값과 같은 «사람이 실제로 만진» 값을 본다(src/browser/relay.test.ts 머리 표)
+//   CM6 ★ 맥미니는 창이 앞에 떠 있을 뿐 아무도 안 만짐(focused:true 보고만) + 사람이 맥북을 만짐 → human_recent 는 맥북 · 맥미니의 human_active_at 은 null · 새 세션이 갈 곳과 같다
+//   CM7 ★ 만진 시각을 어느 컴퓨터도 모름 → human_recent 표시가 아무 줄에도 없다 · human_active_at 은 전부 null(1970년으로 내지 않는다)
+//   CM8 ★ 컴퓨터가 하나뿐일 때 — 만진 적이 없으면 hosts[].active_at 은 null · 만졌으면 그 시각
 function compHostCap(id: string, computer: { id: string; name: string }, answer: (c: BrowserCmd) => unknown) {
   const key = relayKey(null, "alice");
   const got: BrowserCmd[] = [];
@@ -340,4 +344,57 @@ test("CM4 모르는 컴퓨터는 404 · 고른 컴퓨터가 끊겼고 다른 컴
   try {
     await assert.rejects(cap("browser_read").handler({ computer: "없는 컴퓨터" }, alice, { session: S }), (e: unknown) => status(e) === 404 && /laibeulliui-Macmini/.test((e as Error).message));
   } finally { mini.detach(); book.detach(); }
+});
+
+test("CM6 ★ human_recent 는 사람이 실제로 만진 컴퓨터 — 창이 앞에 떠 있을 뿐인 컴퓨터가 아니다 · 새 세션이 갈 곳과 같다", async () => {
+  const S = "box-cm-66666666";
+  const key = relayKey(null, "alice");
+  const mini = compHostCap("host-cm6-mini", CM_MINI, (c) => (c.op === "tabs" ? { tabs: [], session_visible: false } : { ok: 1 }));
+  const book = compHostCap("host-cm6-book", CM_BOOK, (c) => (c.op === "tabs" ? { tabs: [], session_visible: false } : { ok: 1 }));
+  try {
+    const touched = Date.now() - 60_000;
+    browserRelay.setState(key, "host-cm6-book", { focused: false, active_at: touched });   // 사람이 맥북을 1분 전에 만지고 다른 앱으로 갔다
+    for (let i = 0; i < 3; i++) browserRelay.setState(key, "host-cm6-mini", { focused: true });   // 맥미니: 아무도 없지만 창이 맨 앞
+    const st = await cap("browser_status").handler({}, alice, { session: S }) as Record<string, any>;
+    const row = (n: string) => st.computers.find((r: { computer: string }) => r.computer === n);
+    assert.equal(row(CM_BOOK.name)?.human_recent, true, "★ 사람이 만진 컴퓨터에 표시가 없다");
+    assert.equal(row(CM_MINI.name)?.human_recent, false, "★ 창이 앞에 떠 있을 뿐인 컴퓨터가 «사람이 최근에 만진 컴퓨터» 가 됐다");
+    assert.equal(row(CM_BOOK.name)?.human_active_at, new Date(touched).toISOString());
+    assert.equal(row(CM_MINI.name)?.human_active_at, null, "★ 만진 적 없는 컴퓨터에 만진 시각이 실렸다");
+    //  표시와 고르기가 같은 값을 본다 — 아직 컴퓨터가 정해지지 않은 이 세션의 명령이 갈 곳이 human_recent 인 컴퓨터다
+    assert.equal(st.computer, CM_BOOK.name, "★ 새 세션이 갈 곳(computer)이 human_recent 와 다르다");
+    assert.equal(row(CM_BOOK.name)?.ai_uses, true);
+    await cap("browser_read").handler({}, alice, { session: S });
+    assert.deepEqual([mini.got.filter((c) => c.op === "read").length, book.got.filter((c) => c.op === "read").length], [0, 1], "★ 첫 명령이 사람이 만진 컴퓨터로 가지 않았다");
+  } finally { mini.detach(); book.detach(); }
+});
+
+test("CM7 ★ 만진 시각을 어느 컴퓨터도 모르면 human_recent 표시가 없다 · human_active_at 은 null", async () => {
+  const S = "box-cm-77777777";
+  const key = relayKey(null, "alice");
+  const mini = compHostCap("host-cm7-mini", CM_MINI, (c) => (c.op === "tabs" ? { tabs: [], session_visible: false } : { ok: 1 }));
+  const book = compHostCap("host-cm7-book", CM_BOOK, (c) => (c.op === "tabs" ? { tabs: [], session_visible: false } : { ok: 1 }));
+  try {
+    browserRelay.setState(key, "host-cm7-mini", { focused: true });
+    const st = await cap("browser_status").handler({}, alice, { session: S }) as Record<string, any>;
+    assert.equal(st.computers.length, 2);
+    assert.deepEqual(st.computers.map((r: { human_recent: boolean }) => r.human_recent), [false, false], "★ 아무도 만진 적이 없는데 «사람이 최근에 만진 컴퓨터» 가 있다");
+    assert.deepEqual(st.computers.map((r: { human_active_at: string | null }) => r.human_active_at), [null, null], "★ 모르는 시각을 시각으로 냈다");
+  } finally { mini.detach(); book.detach(); }
+});
+
+test("CM8 ★ 컴퓨터가 하나뿐일 때 — 만진 적이 없으면 hosts[].active_at 은 null · 만졌으면 그 시각", async () => {
+  const key = relayKey(null, "alice");
+  const mini = compHostCap("host-cm8-mini", CM_MINI, (c) => (c.op === "tabs" ? { tabs: [], session_visible: false } : { ok: 1 }));
+  try {
+    browserRelay.setState(key, "host-cm8-mini", { focused: true });
+    const before = await cap("browser_status").handler({}, alice, { session: "box-cm-88888888" }) as Record<string, any>;
+    assert.equal(before.hosts.length, 1);
+    assert.equal(before.hosts[0].active_at, null, "★ 만진 적 없는 화면에 만진 시각이 실렸다");
+    assert.equal(before.hosts[0].focused, true);
+    const touched = Date.now() - 5_000;
+    browserRelay.setState(key, "host-cm8-mini", { active_at: touched });
+    const after = await cap("browser_status").handler({}, alice, { session: "box-cm-88888888" }) as Record<string, any>;
+    assert.equal(after.hosts[0].active_at, new Date(touched).toISOString());
+  } finally { mini.detach(); }
 });

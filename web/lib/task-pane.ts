@@ -137,7 +137,7 @@ export function sessionNumbers(sessions: Array<{ id: string; createdAt?: number;
 }
 
 /** 세션 번호 → 배지 색. 같은 세션은 어느 줄에서나 같은 색이다. */
-export const SESSION_COLORS = ['#2263EF', '#0FA37E', '#7C5CE0', '#C77D14', '#D1476B', '#1B8FB5', '#6B7F1E', '#A0522D'];
+export const SESSION_COLORS = ['var(--phone-mint-ink, #2263EF)', '#0FA37E', '#7C5CE0', '#C77D14', '#D1476B', 'var(--phone-mint-ink-alt, #1B8FB5)', '#6B7F1E', '#A0522D'];
 export const sessionColor = (n: number): string => SESSION_COLORS[((Math.max(1, n) - 1) % SESSION_COLORS.length)];
 
 /** «외부 태스크»(이 세션에 없는 것)의 줄 순서 — 돌고 있는 세션이 맡은 것 → 진행 중 → 할 일, 완료는 따로(접는다).

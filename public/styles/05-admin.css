@@ -95,7 +95,7 @@
 .admin-member-search { width: 100%; box-sizing: border-box; padding-left: 34px; font-weight: 500;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A6B2C8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20.5 20.5l-4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: 11px 50%; }
-.admin-member-search:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(45,107,240,.12); }
+.admin-member-search:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 12%, transparent); }
 .admin-member-empty { padding: 20px 6px; color: var(--ink-sub); font-size: 13px; font-weight: 600; }
 /* 아바타가 붙는 구성원 행/카드 — 아바타 왼쪽, 이름·메타 오른쪽(길면 말줄임) */
 .member-row { display: flex; align-items: center; gap: 10px; }

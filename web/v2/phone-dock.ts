@@ -1,23 +1,21 @@
 import { el, sv } from '../core.js';
 import { icon } from './icons.js';
+import { MOBILE_HOME_PATH } from '../lib/icon-paths.js';
 
-export type DockPage = 'home' | 'apps' | 'projects' | 'inbox' | 'search';
+export type DockPage = 'home' | 'sessions' | 'projects' | 'sources' | 'wiki';
 
 const pages: ReadonlyArray<{ key: DockPage; label: string }> = [
-  { key: 'home', label: '홈' }, { key: 'apps', label: '앱' }, { key: 'projects', label: '프로젝트' },
-  { key: 'inbox', label: '알림' }, { key: 'search', label: '검색' },
+  { key: 'home', label: '홈' }, { key: 'sessions', label: '세션' }, { key: 'projects', label: '프로젝트' },
+  { key: 'sources', label: '자료' }, { key: 'wiki', label: '위키' },
 ];
 
 function glyph(page: DockPage): SVGElement {
-  if (page === 'projects' || page === 'search') return icon(page === 'projects' ? 'proj' : 'search', 'v2-phone-dock-icon');
-  const attrs = { class: 'v2-phone-dock-icon filled', viewBox: '0 0 24 24', 'aria-hidden': 'true' };
-  if (page === 'apps') {
-    return sv('svg', attrs, ...[3.4, 13].flatMap((x) => [3.4, 13].map((y) => sv('rect', { x, y, width: 7.6, height: 7.6, rx: 1.85 }))));
-  }
-  const shape = page === 'home'
-    ? 'M11.06 3.55a1.5 1.5 0 0 1 1.88 0l7.34 5.9a1 1 0 0 1-.63 1.78h-1.03v7.17c0 .88-.72 1.6-1.6 1.6h-3.17v-4.11a1.85 1.85 0 1 0-3.7 0V20H6.98a1.6 1.6 0 0 1-1.6-1.6v-7.17H4.35a1 1 0 0 1-.63-1.78z'
-    : 'M12 3.1a5.81 5.81 0 0 0-5.81 5.81v2.8c0 1.2-.42 2.35-1.18 3.27l-.79.95a.95.95 0 0 0 .73 1.56h14.1a.95.95 0 0 0 .73-1.56l-.79-.95a5.08 5.08 0 0 1-1.18-3.27v-2.8A5.81 5.81 0 0 0 12 3.1Zm-2.38 16.1a2.45 2.45 0 0 0 4.76 0z';
-  return sv('svg', attrs, sv('path', { d: shape }));
+  if (page === 'sessions') return icon('sess', 'v2-phone-dock-icon');
+  if (page === 'projects') return icon('proj', 'v2-phone-dock-icon');
+  if (page === 'sources') return icon('src', 'v2-phone-dock-icon');
+  if (page === 'wiki') return icon('wiki', 'v2-phone-dock-icon');
+  return sv('svg', { class: 'v2-phone-dock-icon filled', viewBox: '0 0 24 24', 'aria-hidden': 'true' },
+    sv('path', { d: MOBILE_HOME_PATH }));
 }
 
 /** Encode the capsule's inward magnification and steep rim in red and green. */
@@ -67,18 +65,16 @@ function opticsDefs(): SVGElement {
  * run SVG filters as backdrop-filter, but it can filter ordinary HTML content.
  */
 export function phoneDock(run: (page: DockPage) => void): {
-  el: HTMLElement; sync(page: DockPage | null, unread: number): void;
+  el: HTMLElement; sync(page: DockPage | null): void;
 } {
   const buttons = pages.map(({ key, label }) => el('button', { type: 'button', class: 'v2-phone-dock-tab', 'data-page': key },
-    el('span', { class: 'v2-phone-dock-glyph' }, glyph(key),
-      key === 'inbox' ? el('i', { class: 'v2-phone-dock-count', 'aria-hidden': 'true', hidden: true }) : null),
+    el('span', { class: 'v2-phone-dock-glyph' }, glyph(key)),
     el('span', { text: label })) as HTMLButtonElement);
   const track = el('div', { class: 'v2-phone-dock-track' }, ...buttons);
   const optics = el('div', { class: 'v2-phone-dock-optics', 'aria-hidden': 'true', inert: true });
   const lens = el('div', { class: 'v2-phone-dock-lens', 'aria-hidden': 'true' }, optics);
   const dock = el('nav', { class: 'v2-phone-dock', 'aria-label': '주 메뉴' }, track, lens);
   const reduced = matchMedia('(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce)');
-  const sound = buttons[3].querySelector<HTMLElement>('i')!;
   let selected: DockPage = 'home', rendered = false;
   let position = 0, frame = 0, suppressClick = false, copy: HTMLElement | null = null;
   let pointer: { id: number; x: number; y: number; drag: boolean } | null = null;
@@ -122,10 +118,6 @@ export function phoneDock(run: (page: DockPage) => void): {
   const activate = (page: DockPage): void => {
     move(page, true);
     run(page);
-    // Search and the app picker are overlays; closing either returns to the current page.
-    if (page === 'apps' || page === 'search') setTimeout(() => {
-      if (!pointer && !dock.hidden) move(selected, false);
-    }, 420);
   };
   buttons.forEach((b, i) => b.addEventListener('click', (e) => {
     if (suppressClick && e.detail) return;
@@ -170,17 +162,17 @@ export function phoneDock(run: (page: DockPage) => void): {
   track.addEventListener('pointerup', (e) => release(e, false));
   track.addEventListener('pointercancel', (e) => release(e, true));
   new ResizeObserver(() => { if (width() && !pointer) { cancelAnimationFrame(frame); place(offset(index(selected)), 0); } }).observe(track);
-  sound.hidden = true;
   return {
     el: dock,
-    sync(page, unread) {
-      const count = unread > 99 ? '99+' : String(unread);
-      sound.hidden = !unread; sound.textContent = count;
-      buttons[3].setAttribute('aria-label', unread ? `알림, 안 읽은 항목 ${count}개` : '알림');
+    sync(page) {
+      buttons.forEach((button, i) => {
+        if (pages[i].key === page) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      });
+      lens.classList.toggle('is-idle', page === null);
       if (!page) return;
       const changed = selected !== page;
       selected = page;
-      buttons.forEach((b, i) => { if (pages[i].key === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
       if (changed || !lens.style.width) move(page, changed);
     },
   };

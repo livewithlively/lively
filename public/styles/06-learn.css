@@ -57,7 +57,7 @@
 
 /* '딱 한 줄' 강조 */
 .guide-remember { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding: 13px 16px;
-  background: rgba(45,107,240,.06); border: 1px solid var(--line-note); border-radius: 12px; }
+  background: color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 6%, transparent); border: 1px solid var(--line-note); border-radius: 12px; }
 .guide-remember-key { flex: none; font-size: 11.5px; font-weight: 800; letter-spacing: .5px; color: var(--on-blue-fill);
   background: var(--blue-fill); border-radius: 999px; padding: 4px 11px; }
 .guide-remember p { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.55; color: var(--ink); }
@@ -157,7 +157,7 @@ a.tabguide-card:hover .tabguide-go-arrow { transform: translateX(3px); }
   display: flex; flex-direction: column; justify-content: center; gap: 11px; min-height: 98px;
   background: var(--bg); transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease; }
 .mode-card:hover { border-color: var(--line-net-2); background: var(--bg-tint); }
-.mode-card.active { border-color: var(--blue); background: var(--bg-tint); box-shadow: 0 0 0 3px rgba(45,107,240,.10); }
+.mode-card.active { border-color: var(--blue); background: var(--bg-tint); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 10%, transparent); }
 .mode-card-radio { position: absolute; top: 15px; right: 15px; flex: none; width: 17px; height: 17px; border-radius: 999px; border: 2px solid var(--line-net-2); background: var(--bg); }
 .mode-card.active .mode-card-radio { border-color: var(--blue); box-shadow: inset 0 0 0 3px var(--bg), inset 0 0 0 9px var(--blue); }
 /* 제목 + 부제(회색) 한 묶음 — 타이트하게. 제목은 우측 라디오와 안 겹치게 여백. */

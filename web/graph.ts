@@ -53,8 +53,8 @@ const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi :
 //   배치·범례 순서는 **크기(노드 수) 순**이다 — 큰 영역이 먼저 자리를 잡는 게 지도로도 읽기 쉽다.
 const CAT_COLOR: any = {
   'canonical-context-store': '#16C79A',   // 컨텍스트 저장소 — 브랜드 에메랄드(이 제품의 본거지)
-  'workflow-standardization': '#3B82F6',  // AI 워크플로우 표준화 — 블루
-  'domain-cartography': '#22D3EE',        // 도메인 맵 — 시안
+  'workflow-standardization': 'var(--graph-workflow-color, #3B82F6)',  // AI 워크플로우 표준화 — 블루
+  'domain-cartography': 'var(--graph-cartography-color, #22D3EE)',        // 도메인 맵 — 시안
   'market-competition': '#F59E0B',        // 시장·경쟁 — 앰버
   'gtm': '#FB7185',                       // GTM — 로즈코랄
   'brand': '#E879F9',                     // 브랜드 — 푸시아
@@ -62,7 +62,9 @@ const CAT_COLOR: any = {
 };
 function hashColor(s: string): string { // 미래 신규 카테고리용 결정적 색
   let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return `hsl(${h % 360} 62% 60%)`;
+  const hue = h % 360;
+  const color = `hsl(${hue} 62% 60%)`;
+  return hue >= 183 && hue <= 251 ? `var(--graph-workflow-color, ${color})` : color;
 }
 const catColor = (key: string) => key && CAT_COLOR[key] || (key ? hashColor(key) : '#94A3B8');
 const NO_CAT = '__none__';

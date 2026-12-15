@@ -147,6 +147,20 @@ export async function initV6UiVis(pool: Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
 
+  // ── 곁칸 상태(#6256) — 곁칸에 무엇을 열어 두었나(배치 · 켜 둔 탭 · 웹 탭 주소 · 뷰어 파일 · 지식 문서 탭 · 기본 앱)를 멤버별 서버 저장.
+  //  기존엔 localStorage(기기별)라 맥미니에서 연 곁칸 앱 · 탭이 맥북 · 데스크톱 앱에 안 보였다(상민님 2026-12-15).
+  //  두 기기가 서로 다른 항목을 동시에 고치므로 한 덩어리가 아니라 **항목 한 행**이다(저장소 × 키) — v6/pane-state-store.ts.
+  //  개인 UI 상태(감사 대상 아님). tenant_id 와 복합 PK 는 ensureTenantColumn 이 붙인다(boot/schemas.ts).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS member_pane_state(
+      member_id TEXT NOT NULL,
+      store TEXT NOT NULL,
+      k TEXT NOT NULL,
+      v JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (member_id, store, k));
+  `);
+
   // ── 알림 설정(#1842) — 어떤 순간에 OS 배너를 받을지. **사람 단위**(기기 단위가 아니다).
   //  기기별로 두면 사무실 맥에서 끈 것이 노트북에선 그대로 떠 "껐는데 뜬다"가 된다. 끄고 켜는 자리도
   //  [내 정보 ▸ 알림] 한 곳이라, 데스크톱 앱은 이 값을 읽기만 한다(자기 파일에 따로 두지 않는다).
