@@ -18,12 +18,51 @@ const key = ed25519FromSeed(crypto.createHash("sha256").update("guard-jobs-test"
 const CALL_PART = "S".repeat(43);
 const RUN = jobCredential("run", 7, "R".repeat(43));
 
-const freePort = (): Promise<number> => new Promise((r) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => r(p)); }); });
+//  ⚠ 포트를 «골라 두고 나중에 열지» 않는다(#6301). 예전 freePort() 는 listen(0) 으로 번호를 받아 곧바로 닫고 돌려줬다. 리눅스는 닫은 번호를
+//   다음 listen(0) 에 다시 내주므로, 병렬로 도는 다른 시험이 그 번호를 먼저 받으면 이 시험의 서버가 자리를 못 잡고 요청이 남의 서버로 간다.
+//   실측(2026-12-15 머지 큐 run 49492632577 unit 3): 문이 자리를 못 잡았는데(EADDRINUSE 는 문의 uncaughtException 이 삼켜 살아만 있다)
+//   «접속되나» 만 보던 준비 확인이 로그인 판 시험의 가짜 게이트웨이에 접속돼 통과했다 → D10 의 부르기가 그 게이트웨이로 가 앱은 아무것도 못 받았고
+//   (variant undefined), 그쪽 K23 은 낯선 요청(`api`)을 받아 함께 빨개졌다. 그래서 우리가 여는 서버는 listen(0) 으로 열어 받은 번호를 쓰고,
+//   문은 아래 LISTEN_REPORT 로 port 0 에서 열게 해 받은 번호를 듣는다. 아무도 안 듣는 자리는 1번이다(K6).
+const listenLocal = (srv: net.Server, port = 0): Promise<number> => new Promise((resolve, reject) => {
+  srv.once("error", reject);
+  srv.listen(port, "127.0.0.1", () => resolve((srv.address() as net.AddressInfo).port));
+});
+//  시험에서만 문(GUARD_JS) 앞에 붙이는 글 — http 서버의 listen 을 port 0 으로 바꾸고, 받은 번호(또는 못 연 까닭)를 fd 3 에 한 줄로 적는다.
+//   제품 글은 그대로 돈다(자리 번호만 시험이 미리 정하지 않는다).
+const LISTEN_REPORT = `"use strict";{const fs=require("node:fs"),http=require("node:http"),listen=http.Server.prototype.listen;` +
+  `http.Server.prototype.listen=function(_port,...rest){const say=(o)=>{try{fs.writeSync(3,JSON.stringify(o)+"\\n")}catch{}};` +
+  `this.once("listening",()=>say({port:this.address().port}));this.once("error",(e)=>say({error:String(e&&e.code||e)}));return listen.call(this,0,...rest)}}\n`;
+/** 문이 fd 3 에 알린 번호 — 못 열었거나 · 끝났거나 · 10초 안에 알림이 없으면 문을 거두고 던진다(남의 서버에 요청을 보내지 않는다). */
+function guardPort(proc: ChildProcess): Promise<number> {
+  return new Promise((resolve, reject) => {
+    let buf = "", settled = false;
+    const done = (port: number | null, why = ""): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(to);
+      if (port) { resolve(port); return; }
+      try { proc.kill("SIGKILL"); } catch { /* 이미 끝났다 */ }
+      reject(new Error(`문이 자리를 잡지 못했다 — ${why}`));
+    };
+    const to = setTimeout(() => done(null, "10초 안에 알림이 없다"), 10_000);
+    const pipe = proc.stdio[3] as import("node:stream").Readable;
+    pipe.setEncoding("utf8");
+    pipe.on("data", (d: string) => {
+      buf += d;
+      const i = buf.indexOf("\n");
+      if (i < 0) return;
+      const m = JSON.parse(buf.slice(0, i)) as { port?: number; error?: string };
+      done(m.port ?? null, m.error ?? "알림에 번호가 없다");
+    });
+    proc.once("exit", (c, s) => done(null, `문이 끝났다(${c ?? s})`));
+  });
+}
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; body: string; at: number; closedEarly?: boolean }
 /** 가짜 앱 — ?ms= 동안 일하고 ?status= 로 답한다 · ?bytes= 면 그만큼의 글 · /stream 은 0.3초마다 조각 열 개. */
-async function startApp(port: number): Promise<{ seen: Seen[]; close: () => Promise<void> }> {
+async function startApp(port = 0): Promise<{ port: number; seen: Seen[]; close: () => Promise<void> }> {
   const seen: Seen[] = [];
   const srv = http.createServer((req, res) => {
     let body = "";
@@ -48,8 +87,8 @@ async function startApp(port: number): Promise<{ seen: Seen[]; close: () => Prom
       res.end(JSON.stringify({ ok: true, got: body ? JSON.parse(body) : null }));
     });
   });
-  await new Promise<void>((r) => srv.listen(port, "127.0.0.1", () => r()));
-  return { seen, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); }) };
+  const bound = await listenLocal(srv, port);
+  return { port: bound, seen, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); }) };
 }
 
 interface ApiCall { path: string; headers: http.IncomingHttpHeaders; body: unknown; at: number }
@@ -57,7 +96,6 @@ type Reply = { status: number; body: unknown };
 /** 가짜 게이트웨이 — 길마다 답을 정해 두고(배열이면 차례로 · 마지막 것을 되풀이 · 없으면 기본) 부른 것을 적는다. 상태 0 이면 답하지 않는다(매달림). */
 async function startApi(replies: Partial<Record<"claim" | "tick" | "result", Reply | Reply[]>> = {}): Promise<{ url: string; calls: ApiCall[]; close: () => Promise<void> }> {
   const calls: ApiCall[] = [];
-  const port = await freePort();
   const next = (k: "claim" | "tick" | "result"): Reply | undefined => {
     const r = replies[k];
     if (Array.isArray(r)) return r.length > 1 ? r.shift() : r[0];
@@ -83,21 +121,17 @@ async function startApi(replies: Partial<Record<"claim" | "tick" | "result", Rep
       res.end(JSON.stringify(r.body));
     });
   });
-  await new Promise<void>((r) => srv.listen(port, "127.0.0.1", () => r()));
+  const port = await listenLocal(srv);
   return { url: `http://127.0.0.1:${port}`, calls, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); }) };
 }
 
 async function startGuard(appPort: number, env: Record<string, string | undefined> = {}): Promise<{ port: number; proc: ChildProcess; stop: () => void }> {
-  const port = await freePort();
-  const base: Record<string, string> = { PATH: process.env.PATH ?? "", PORT: String(appPort), LIVELY_GUARD_PORT: String(port), LIVELY_TENANT_ID: WS, LIVELY_APP_ID: APP,
+  //  LIVELY_GUARD_PORT 는 주지 않는다 — 자리는 문이 port 0 으로 받아 알린다(LISTEN_REPORT · guardPort).
+  const base: Record<string, string> = { PATH: process.env.PATH ?? "", PORT: String(appPort), LIVELY_TENANT_ID: WS, LIVELY_APP_ID: APP,
     LIVELY_APP_IDENTITY_PUBKEYS: JSON.stringify({ k1: key.publicKeyB64 }), LIVELY_APP_TOKEN: "app-token-1" };
   for (const [k, v] of Object.entries(env)) { if (v === undefined) delete base[k]; else base[k] = v; }
-  const proc = spawn(process.execPath, ["-e", GUARD_JS], { stdio: ["ignore", "ignore", "ignore"], env: base });
-  for (let i = 0; i < 200; i++) {
-    const ok = await new Promise<boolean>((r) => { const s = net.connect(port, "127.0.0.1"); s.once("connect", () => { s.destroy(); r(true); }); s.once("error", () => r(false)); });
-    if (ok) break;
-    await sleep(25);
-  }
+  const proc = spawn(process.execPath, ["-e", LISTEN_REPORT + GUARD_JS], { stdio: ["ignore", "ignore", "ignore", "pipe"], env: base });
+  const port = await guardPort(proc);
   return { port, proc, stop: () => { try { proc.kill("SIGKILL"); } catch { /* 이미 끝났다 */ } } };
 }
 
@@ -128,8 +162,8 @@ const now = (): number => Math.floor(Date.now() / 1000);
 const personTok = (): string => signAppIdentity({ ws: WS, app: APP, var: "pub", sub: "sangmin-yoon", name: "윤상민", iat: now() - 5, exp: now() + 595 }, key.privateKey, "k1");
 
 async function rig(replies: Parameters<typeof startApi>[0] = {}, env: Record<string, string | undefined> = {}) {
-  const appPort = await freePort();
-  const app = await startApp(appPort);
+  const app = await startApp();
+  const appPort = app.port;
   const api = await startApi(replies);
   const g = await startGuard(appPort, { LIVELY_API_URL: api.url + "/", ...env });
   return { app, api, g, done: async () => { g.stop(); await app.close(); await api.close(); } };
@@ -318,8 +352,8 @@ test("K11 · K12 돌기 신원 · 모양이 틀린 부르기 신원 — 작업 �
 
 test("K13 새로 도입한 env 부재 — 라이블리 주소 · 앱 서버 토큰이 없으면 작업을 안 받는다(401 job_unconfigured · 앱 0)", async () => {
   for (const env of [{ LIVELY_API_URL: undefined }, { LIVELY_APP_TOKEN: undefined }, { LIVELY_API_URL: "" }]) {
-    const appPort = await freePort();
-    const app = await startApp(appPort);
+    const app = await startApp();
+    const appPort = app.port;
     const g = await startGuard(appPort, env);
     try {
       const out = await jobReq(g.port, "/api/jobs/x", {});

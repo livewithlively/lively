@@ -37,7 +37,6 @@ const IMAGE = "node:22-bookworm-slim", NET = "lvly-apps";
 const key = ed25519FromSeed(crypto.createHash("sha256").update("app-server-local-test").digest());
 const SDK_URL = new URL("../../public/sdk/lively-db.mjs", import.meta.url).href;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-const freePort = (): Promise<number> => new Promise((r) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => r(p)); }); });
 /** 서로 다른 빈 포트 둘 — 둘을 쥔 채 고른다. 하나씩 고르면 앞 포트를 놓은 뒤라 같은 번호가 다시 나올 수 있다 — 그러면 검사 층이 제 포트를 앱 포트로 보고
  *  곧바로 «준비됨» 이라 하고 앱은 EADDRINUSE 로 끝난다(CI 실측 run 41134673159 — 띄우기 116ms 뒤 exit 1). */
 const freePortPair = (): Promise<[number, number]> => new Promise((r) => {
@@ -166,8 +165,8 @@ async function startApi(): Promise<{ url: string; calls: ApiCall[]; close: () =>
       res.end(JSON.stringify(reply));
     });
   });
-  const port = await freePort();
-  await new Promise<void>((r) => srv.listen(port, "127.0.0.1", () => r()));
+  //  번호를 골라 두고 나중에 열지 않는다 — 닫은 번호는 다음 listen(0) 에 다시 나가 병렬로 도는 다른 시험이 먼저 받을 수 있다(#6301).
+  const port = await new Promise<number>((resolve, reject) => { srv.once("error", reject); srv.listen(0, "127.0.0.1", () => resolve((srv.address() as net.AddressInfo).port)); });
   return { url: `http://127.0.0.1:${port}`, calls, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); }) };
 }
 

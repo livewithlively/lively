@@ -95,7 +95,10 @@ const hang = () => setInterval(() => {}, 1000);
 interface Req { kind: string; auth: string; body: Record<string, unknown> }
 interface Gw {
   url: string;
+  /** 판이 보낸 요청 — 판은 `/api/login-jobs/<작업>/<tick|result|end>` 만 부른다. */
   reqs: Req[];
+  /** 그 밖의 요청 — 판이 보낸 것이 아니다(병렬로 도는 다른 시험이 닫힌 번호를 다시 받은 이 게이트웨이에 보낸 것). 판의 요청으로 세지 않는다. */
+  strays: Array<{ method: string; url: string }>;
   /** 박동 응답을 정한다(요청 → 응답). */
   onTick: (r: Req, n: number) => { status: number; body: Record<string, unknown> };
   onResult: (r: Req) => { status: number; body: Record<string, unknown> };
@@ -103,9 +106,11 @@ interface Gw {
 }
 async function gateway(): Promise<Gw> {
   const reqs: Req[] = [];
+  const strays: Gw["strays"] = [];
   let ticks = 0;
   const g: Partial<Gw> = {
     reqs,
+    strays,
     onTick: () => ({ status: 200, body: { ok: true } }),
     onResult: () => ({ status: 200, body: { ok: true } }),
   };
@@ -114,12 +119,21 @@ async function gateway(): Promise<Gw> {
     req.on("data", (d) => { s += d; });
     req.on("end", () => {
       const m = /^\/api\/login-jobs\/(\d+)\/(tick|result|end)$/.exec(req.url ?? "");
-      const r: Req = { kind: m ? `${m[1]}/${m[2]}` : `?${req.url}`, auth: String(req.headers.authorization ?? ""), body: s ? JSON.parse(s) : {} };
+      //  ⚠ 판이 부르지 않는 주소는 남의 요청이다(#6301). 이 게이트웨이는 listen(0) 으로 번호를 받는데, 리눅스는 다른 시험이 «받고 곧바로 닫은»
+      //   번호를 다음 listen(0) 에 다시 내준다. 그 시험이 그 번호로 보낸 요청이 여기 닿아 «판이 결과·끝 알림을 보냈다» 로 읽혔다
+      //   (2026-12-15 머지 큐 run 49492632577 — K23 거절 «401: api,tick,tick», 같은 때 app-server-guard-calls D10 의 부르기가 이리 왔다).
+      if (!m) {
+        strays.push({ method: req.method ?? "", url: req.url ?? "" });
+        console.log(`# 판이 보내지 않은 요청을 받았다(세지 않는다): ${req.method} ${String(req.url).slice(0, 80)}`);
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      const r: Req = { kind: `${m[1]}/${m[2]}`, auth: String(req.headers.authorization ?? ""), body: s ? JSON.parse(s) : {} };
       reqs.push(r);
-      const out = !m ? { status: 404, body: {} }
-        : m[2] === "tick" ? g.onTick!(r, ++ticks)
-          : m[2] === "result" ? g.onResult!(r)
-            : { status: 200, body: { ok: true } };
+      const out = m[2] === "tick" ? g.onTick!(r, ++ticks)
+        : m[2] === "result" ? g.onResult!(r)
+          : { status: 200, body: { ok: true } };
       res.writeHead(out.status, { "content-type": "application/json" });
       res.end(JSON.stringify(out.body));
     });
@@ -397,6 +411,21 @@ await t("★ K23 거절(401·404·410) — 곧바로 끝낸다 · 결과·끝 �
       assert.ok(await gone(r.fakeLog[0]!.pid), String(status));
     } finally { await g.close(); }
   }
+});
+
+await t("★ K23 남의 요청 — 판이 보내지 않은 요청(다른 시험의 포트 겹침)은 판의 요청으로 세지 않는다", async () => {
+  //  그날의 모양 그대로 — 판의 첫 박동보다 먼저 남의 부르기(`POST /api/tools/ask`)가 이 게이트웨이에 닿는다. 그 뒤 판은 401 을 받고 곧바로 끝난다.
+  const g = await gateway();
+  g.onTick = (q) => (String(q.body.screen).includes("WXYZ") ? { status: 401, body: { message: "x" } } : { status: 200, body: { ok: true } });
+  try {
+    const stray = await fetch(`${g.url}/api/tools/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    assert.equal(stray.status, 404, "남의 요청엔 404");
+    const r = await runJob({ purpose: "login", harness: "codex", mode: "hang", gw: g.url, timing: { softMaxMs: 60_000 } });
+    assert.equal(r.code, 0);
+    assert.deepEqual(g.strays, [{ method: "POST", url: "/api/tools/ask" }], "남의 요청은 따로 적는다");
+    assert.ok(g.reqs.length >= 1 && kinds(g).every((k) => k === "tick"), `판의 요청만 센다: ${kinds(g).join(",")}`);
+    assert.ok(r.fakeLog[0]?.pid, "배선 — CLI 가 떴다");
+  } finally { await g.close(); }
 });
 
 await t("K23 일시 오류(500) 는 끝내지 않는다 — 다음 박동을 이어 간다", async () => {
