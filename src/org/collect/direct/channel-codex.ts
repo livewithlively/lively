@@ -33,9 +33,10 @@ export class CodexChannel implements HarnessChannel {
   }
 
   private async must(method: string, params: unknown): Promise<Record<string, unknown>> {
-    const r = await this.ask(method, params, openWait(this.o, this.o.openMs ?? 60_000));
+    const wait = openWait(this.o, this.o.openMs ?? 60_000);
+    const r = await this.ask(method, params, wait.ms);
     if (r.kind === "gone") throw new ChannelError(classifyError(this.proc.stderrTail) === "login" ? "login" : "harness-gone");
-    if (r.kind === "timeout") { openWait(this.o, 1); throw new ChannelError("timeout", method); }
+    if (r.kind === "timeout") throw new ChannelError(wait.timeout, method);
     if (r.msg.error != null || !isRec(r.msg.result)) {
       const e = isRec(r.msg.error) ? String(r.msg.error.message ?? "") : "";
       throw new ChannelError(classifyError(e) === "login" ? "login" : "channel-changed", method);
@@ -48,7 +49,9 @@ export class CodexChannel implements HarnessChannel {
     await this.must("initialize", { clientInfo: { name: "lively", title: "Lively", version: "1" }, capabilities: { experimentalApi: true } });
     this.proc.send({ jsonrpc: "2.0", method: "initialized", params: {} });
     //  로그인이 없으면 app/installed 가 오류가 아니라 **빈 목록**을 준다(실측) — 로그인을 먼저 본다. 못 물어본 것은 끊김으로 적지 않는다.
-    const acc = await this.ask("account/read", { refreshToken: false }, openWait(this.o, this.o.openMs ?? 60_000));
+    const wait = openWait(this.o, this.o.openMs ?? 60_000);
+    const acc = await this.ask("account/read", { refreshToken: false }, wait.ms);
+    if (acc.kind === "timeout" && wait.timeout === "deadline") throw new ChannelError("deadline", "account/read");
     const result = acc.kind === "reply" && isRec(acc.msg.result) ? acc.msg.result : null;
     if (result && (result.account === null || (isRec(result.account) && typeof result.account.type === "string" && result.account.type !== "chatgpt"))) {
       throw new ChannelError("login");

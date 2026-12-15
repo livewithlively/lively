@@ -234,17 +234,21 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
       }).sort((a, b) => a.oldestDueMs - b.oldestDueMs);
       if (available.length) ready.set(member, available);
     }
+    let slots = (opts.maxConcurrent ?? maxConcurrent()) - running.size;
+    if (slots <= 0) return res;
     const picks = pickMembers([...ready.values()].map(([first]) => first), {
-      running, backoffUntilMs: budgetUntil, nowMs: now, slots: (opts.maxConcurrent ?? maxConcurrent()) - running.size,
+      running, backoffUntilMs: budgetUntil, nowMs: now, slots: ready.size,
     });
     const start = opts.start ?? defaultStart;
     launch: for (const { member } of picks) {
+      if (slots <= 0) break;
       for (const { provider } of ready.get(member) ?? []) {
         const route = providerKey(member, provider);
         try {
           const r = await withDeadline(start(member, provider), deadlineMs, "수집 실행 띄우기");
           startFails.delete(route);
           res.started.push({ member, run_id: r.runId });
+          slots--;
           break;
         } catch (e) {
           const status = Number((e as { status?: unknown })?.status);
@@ -258,7 +262,7 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
           startFails.set(route, { k, until: now + retryDelaySec(k) * 1000 });
           logger.warn({ member, provider, status: st, err: error }, "[collect-schedule] 수집 실행을 못 띄웠다 — 이 경로만 물러선다");
           // 호출 마감 뒤에도 시작이 진행될 수 있다. 다음 틱에서 실행 기록과 현재 실행을 확인한다.
-          if (e instanceof CallDeadlineError) break;
+          if (e instanceof CallDeadlineError) { slots--; break; }
         }
       }
     }

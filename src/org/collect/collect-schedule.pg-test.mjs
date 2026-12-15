@@ -297,6 +297,14 @@ try {
     //  띄우기 실패 — 409(그새 다른 판)는 실패가 아니다 · 503(세션 컨테이너 부족 — 정책은 허용)은 그 사람만 물러서고 뒤 사람은 띄운다.
     await itemsPool.query(`DELETE FROM collect_run WHERE member_id = ANY($1::text[])`, [MEMBERS]);
     sched._resetCollectScheduleForTest();
+    t = deps({ max: 1, startErr: { [B]: httpErr(503, "구성원 전용 실행 홈이 없습니다") } });
+    r = await sched.collectScheduleTick(t.d);
+    chk("R9f' 자리가 하나일 때 전용 홈이 없는 사람 다음 후보가 같은 틱에 바로 실행한다",
+      JSON.stringify(t.started) === JSON.stringify([C]) && r.failed[0]?.member === B, JSON.stringify({ attempted: t.attempts, r }));
+    t = deps({ max: 1 });
+    await sched.collectScheduleTick(t.d);
+    chk("R9f'' 전용 홈이 없는 경로는 다음 틱에서 물러선다", JSON.stringify(t.started) === JSON.stringify([C]), JSON.stringify(t.attempts));
+    sched._resetCollectScheduleForTest();
     t = deps({ max: 5, startErr: { [B]: httpErr(409, "이미 도는"), [C]: httpErr(503, "세션 컨테이너를 확보하지 못해") } });
     r = await sched.collectScheduleTick(t.d);
     chk("R9f 409 는 실패로 안 센다 · 503(정책 허용)은 그 사람만 실패로 적고 뒤 사람(A)은 띄운다(한 사람이 줄을 막지 않는다)",

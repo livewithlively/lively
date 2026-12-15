@@ -10,6 +10,7 @@
 //   M8 받는 쪽이 안 읽음 → 다음 호출을 미루고, 신호 뒤 스스로 끝남      M9 줄이 안 나가도 마감 뒤에는 끝남
 //   M10 출력 상한 → 완전한 앞 원문과 미완료 요약만 · 개행을 포함한 바이트 경계      M11 필수 목록을 한 번도 못 읽음 → 실패 요약
 //   M13 단독 상한 초과 → 앞 원문과 실패한 도구·구간만 · 확인 대기 응답도 검사      M14 주 읽기 0건 → 실패 · 검증된 빈 검색 → 성공      M15 다음 단위 계속
+//   M13c 지메일 첫 검색의 커넥터 상한 → 예약 공간에 실패한 계획 구간과 종료 요약
 //   M16 첫 주 읽기 성공 뒤 다음 쪽이나 보조 검색이 막힘 → 성공한 주 읽기를 센다
 //   M17–M21 목록 — 잘못된 단독 응답은 실패 · 검증된 빈 목록은 성공 · 정상과 오류가 섞이면 저장 단계의 구조·쪽 연결 판정을 따른다
 //   (판의 시간 상한은 read-order.test E7 · E8 이 가짜 시계로 본다)
@@ -289,6 +290,36 @@ await t("M13b 주소 확인 전의 지메일 응답이 단독 상한을 넘으�
   assert.deepEqual([...short(read.summary), read.truncated], ["claude", false, "output-limit", 1, 1, false]);
   assert.deepEqual(read.files, [{ tool_name: "mcp__claude_ai_Gmail__search_threads",
     tool_input: { query: gmailQuery(GMAIL) }, failed: true, error: "output-limit" }]);
+});
+await t("M13c 지메일 첫 검색이 커넥터 상한을 넘으면 앞 원문과 실패한 구간만 남기고 종료한다", async () => {
+  const cwd = fs.mkdtempSync(path.join(tmp, "connector-budget-"));
+  const log = path.join(cwd, "..", "connector-budget-log");
+  const query = gmailQuery(GMAIL);
+  const units = [SLACK, GMAIL, { ...SLACK, id: 3, ref: "C0BBBBBBB2" }];
+  const notice = "Error: result (90,000 characters) exceeds maximum allowed tokens. Output has been saved to /fixture/hidden.txt.";
+  const prefix = captureLine({ tool_name: "mcp__claude_ai_Slack__slack_read_channel",
+    tool_input: { channel_id: CH, oldest: SLACK.since, latest: SLACK.until, limit: 100 },
+    tool_response: [{ type: "text", text: JSON.stringify(slackPage) }] });
+  const limit = OUTPUT_RESERVE_BYTES + Buffer.byteLength(prefix + "\n", "utf8");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE = JSON.stringify({
+    status: [[["claude.ai Slack", "connected", ["slack_read_channel"]], ["claude.ai Gmail", "connected", ["search_threads"]]]],
+    tools: { slack_read_channel: slackPage, search_threads: { raw: { content: [{ type: "text", text: notice }] } } },
+  });
+  const lines: string[] = [];
+  await runDirect({ job: JSON.stringify(directJob({ plan: planOf(units), mailbox: BOX })), login: JSON.stringify(CLAUDE_LOGIN),
+    cwd, bin: path.join(bins, "claude"), tune: { outputMaxBytes: limit }, write: async (line) => { lines.push(line); } });
+  const stdout = lines.join("\n") + "\n";
+  const read = readDirectOutput(stdout);
+  assert.deepEqual(readLog(log).filter((l) => l.call).map((l) => l.call),
+    ["mcp__claude_ai_Slack__slack_read_channel", "mcp__claude_ai_Gmail__search_threads"]);
+  assert.equal(lines[0], prefix);
+  assert.ok(Buffer.byteLength(stdout, "utf8") <= limit);
+  assert.deepEqual([...short(read.summary), read.summary?.failures, read.truncated],
+    ["claude", false, "output-limit", 2, 2, { "output-limit": 1 }, false]);
+  assert.deepEqual(read.files[1], { tool_name: "mcp__claude_ai_Gmail__search_threads",
+    tool_input: { query }, failed: true, error: "output-limit" });
+  assert.equal(lines.length, 3);
 });
 await t("M14 메일함 주소만 읽은 수집은 실패하고 검증된 빈 검색은 성공한다", async () => {
   const job = directJob({ plan: planOf([GMAIL], "chatgpt"), mailbox: BOX });

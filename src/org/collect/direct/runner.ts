@@ -133,15 +133,9 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
       let line = captureLine(file);
       for (const v of secrets) line = line.split(v).join("<token>");
       const bytes = lineBytes(line);
-      if (bytes <= captureMaxBytes) return { line, bytes };
       //  빈 출력에서도 담지 못할 한 건은 예약한 자리로 실패 좌표를 보낸다.
-      captures++;
-      write(outputLimitLine(file, secrets));
-      if (file.failed !== true) {
-        gate!.stats.failed++;
-        gate!.stats.failures["output-limit"] = 1;
-      }
-      throw new RunStop("output-limit");
+      if (bytes > captureMaxBytes) gate!.stopAtOutputLimit(file);
+      return { line, bytes };
     };
     gate = makeGate({
       provider, channel, apps: found, deadline, signal: input.signal, quotaWaitsMs: input.tune?.quotaWaitsMs, callTimeoutMs: input.tune?.callTimeoutMs,
@@ -152,6 +146,7 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
         captures++;
         write(line);
       },
+      emitOutputLimit: (f) => { captures++; write(outputLimitLine(f, secrets)); },
       checkHeld: prepareCapture,
       ready: () => flushed(deadline),
     });
