@@ -9,8 +9,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-// process.cwd() 사용이 정당한 곳만: 런타임 루트 정의(state-dir) + 자식 spawn 의 cwd 전달(run-tracker, 쓰기경로 아님).
-const CWD_ALLOW = new Set(["src/ops/state-dir.ts", "src/connectors/run-tracker.ts"]);
+// process.cwd() 사용이 정당한 곳만: 런타임 루트 정의(state-dir) + 자식 spawn 의 cwd 전달(run-tracker, 쓰기경로 아님) +
+//  수집 러너의 입구(#5999 — 게이트웨이가 아니라 한 파일로 묶여 일회용 자리에서 도는 프로그램. 작업 폴더 = 지금 폴더가 그 자리와의 약속이다).
+const CWD_ALLOW = new Set(["src/ops/state-dir.ts", "src/connectors/run-tracker.ts", "src/org/collect/direct/main.ts"]);
 // 경로-리터럴 fs 쓰기가 정당한 곳(현재 없음 — 새로 생기면 리뷰 후 여기 추가).
 const LITERAL_ALLOW = new Set<string>([]);
 // 스캔 제외 — 게이트웨이 런타임 코드가 아닌 '생성된 데이터' 파일. default-content.ts 는 캡처된 멤버측 훅·스킬
