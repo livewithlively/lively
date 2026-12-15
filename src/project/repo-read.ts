@@ -35,7 +35,7 @@ import { getRepo } from "../domainmap/core/repos.js";
 import { HttpError } from "../http-error.js";
 
 export const REPO_READ_LIMITS = Object.freeze({
-  /** 한 파일 상한(바이트) — 넘으면 413. app_project_files 의 읽기 상한과 같다. */
+  /** 코드 조회의 한 파일 상한(바이트) — 넘으면 413. */
   fileBytes: 8 * 1024 * 1024,
   /** repo_file 한 번에 주는 줄 — 기본 · 최대. */
   linesDefault: 400,
