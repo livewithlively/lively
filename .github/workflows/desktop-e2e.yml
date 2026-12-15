@@ -49,6 +49,7 @@ jobs:
         # claude — 새 PC 에서 Claude [연결] → 설치 → 이 PC 로그인 · 다시 누르면 묻지 않음
         # codex-wire — ChatGPT [연결] → Codex 설치(처음 설정) → 로그인 · 라이블리 밖에서 깐 Claude Code → [연결] 이 라이블리와 잇는다
         # 둘 다 처음 설정의 «웹에서 이 컴퓨터 쓰기» 까지 본다(#6252) — 노드 등록 → 진짜 에이전트 묶음 → 데몬 → 에이전트가 붙어 hello
+        #  그리고 웹이 하듯 그 컴퓨터에 셸 세션을 열어 명령을 치면 그 셸이 계산한 결과가 돌아오는지(#6261 — N4 · N5)
         scenario: [claude, codex-wire]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
