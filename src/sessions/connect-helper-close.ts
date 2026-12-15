@@ -36,7 +36,7 @@ import { createKeyedSerializer } from "../terminal/restore-adopt.js";
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
 import type { ViewState } from "../terminal/session-presence.js";
 import { helperIdsOf } from "./connect-helper.js";
-import { handoffWaiting } from "./handoff-wait.js";
+import { HANDOFF_WAIT_MAX_MS, handoffWaiting } from "./handoff-wait.js";
 import { normalizeSessionKind, type SessionKind } from "./session-kind.js";
 
 /**
@@ -127,7 +127,7 @@ export type HelperVerdict =
  */
 export function helperCloseVerdict(
   f: HelperFacts, view: Pick<ViewState, "viewing" | "unknown" | "endedAtMs">, mode: "done" | "idle", nowMs: number,
-  quietMin: number = HELPER_QUIET_MIN,
+  quietMin: number = HELPER_QUIET_MIN, bootMs: number = 0,
 ): HelperVerdict {
   if (!f.observed) return { act: "keep", why: "unobserved" };
   if (f.working) return { act: "keep", why: "working" };
@@ -148,9 +148,29 @@ export function helperCloseVerdict(
   const since = Math.max(base, viewEnd, Math.floor(f.sentAtMs / 1000));
   if (mode === "done") return { act: "close", quietSec: since > 0 ? Math.max(0, nowSec - since) : 0 };
   if (!(since > 0)) return { act: "keep", why: "no-clock" };
-  const dueAtSec = since + quietMin * 60;
+  const dueAtSec = since + quietMinFor(since, quietMin, bootMs) * 60;
   if (nowSec < dueAtSec) return { act: "keep", why: "quiet-clock", dueAtSec };
   return { act: "close", quietSec: nowSec - since };
+}
+
+/**
+ * (순수) 이 도우미에 적용할 «조용한 지 N분».
+ *
+ *  ★ 왜(운영 실측 2026-12-15 01:29Z · lively-46e3): 사람이 연결 도우미의 로그인 넘김을 하는 중에 매니지드 롤로 게이트웨이가 다시 떴다. «넘김 대기 중» 표시
+ *   (handoff-wait.ts)는 프로세스 메모리라 그때 사라졌고, 새 프로세스의 정비는 그 도우미를 «표시 없음 · 조용한 지 10분» 으로 보고 닫았다 — 사람은 아직
+ *   로그인하는 중이었다. 다시 뜬 프로세스는 **자기가 뜨기 전에 마지막으로 움직인 도우미**가 넘김 대기였는지 알 길이 없다.
+ *  그래서 마지막 움직임이 이 프로세스가 뜨기 **전**인 도우미는 넘김 표시의 상한(HANDOFF_WAIT_MAX_MS)만큼 기다린다 — 표시가 살아 있었다면 받았을 대접과 같다.
+ *   뜬 뒤에 움직인 도우미는 표시가 정확하니 종전 그대로(quietMin)다. 롤이 잦아도 손해는 «그 도우미가 최대 그만큼 늦게 닫힌다» 뿐이다(닫지 않는 쪽으로 틀린다).
+ *  bootMs 가 0 이하이면(모름) 종전 그대로다. 화면이 끝을 알린 닫기(mode done)는 시계를 보지 않으니 영향이 없다.
+ *  ⚠ 남는 틈(격리 리뷰 2026-12-15 — 근본은 표시를 프로세스 밖에 두는 것이다):
+ *   · 교대(blue-green) 중 옛 프로세스가 판정할 때 — 정비는 요청을 받은 프로세스마다 돈다. 새 프로세스가 쥔 표시를 옛 프로세스는 못 보고, 옛 프로세스에게
+ *     그 도우미는 «뜬 뒤에 움직인» 도우미라 10분이다. 옛 프로세스가 요청을 받는 교대 구간에만 열린다.
+ *   · 넘김 호출이 종료 신호로 끊긴 뒤 AI 가 새 프로세스에서 다시 넘기지 않고 다른 일을 하다 턴을 끝낸 때 — 마지막 움직임이 뜬 뒤라 10분이다.
+ *   · 구성원 컴퓨터의 시계가 게이트웨이보다 앞서 있으면 뜨기 직전의 움직임이 «뜬 뒤» 로 보인다(그때는 종전과 같다 — 더 나빠지지는 않는다).
+ */
+export function quietMinFor(sinceSec: number, quietMin: number, bootMs: number): number {
+  if (!(bootMs > 0) || !(sinceSec > 0)) return quietMin;
+  return sinceSec * 1000 < bootMs ? Math.max(quietMin, Math.ceil(HANDOFF_WAIT_MAX_MS / 60_000)) : quietMin;
 }
 
 /** 목록 행 → 판정 재료(열린 물음 · 대기 줄 · 맡긴 때는 부르는 쪽이 채운다). */
@@ -227,7 +247,12 @@ export interface HelperCloseDeps {
   /** 처음 설정의 정리 지시(2턴)가 이 세션으로 올 참인가 — 그 세션이 2턴 대상으로 묶였고 아직 안 나갔다(포기도 아니다). */
   secondTurnDue: (member: string, sessionId: string, nowMs: number) => Promise<boolean>;
   now: () => number;
+  /** 이 프로세스가 뜬 때(ms) — 그 전에 마지막으로 움직인 도우미는 넘김 대기였는지 모른다(quietMinFor). 0 이면 모름(종전 시계). */
+  bootAt: () => number;
 }
+
+/** 이 프로세스가 뜬 때 — 모듈을 늦게 불러와도 같은 값이 나오게 가동 시간에서 거꾸로 센다. */
+const BOOT_MS = Date.now() - Math.round(process.uptime() * 1000);
 
 function defaultDeps(): HelperCloseDeps {
   return {
@@ -257,6 +282,7 @@ function defaultDeps(): HelperCloseDeps {
       return secondTurnBound((await getLivProfile(member))?.welcome, sid, nowMs, SECOND_TURN_STALE_MS);
     },
     now: () => Date.now(),
+    bootAt: () => BOOT_MS,
   };
 }
 
@@ -338,7 +364,7 @@ async function judgeAndClose(
     ({ id, closed: false, why: v.why, ...(v.dueAtSec ? { dueAtSec: v.dueAtSec } : {}), ...(node ? { node } : {}) });
   //  값싼 판정 먼저 — 일하는 중 · 시계가 가는 중이면 DB 도 컨테이너도 묻지 않는다(정비는 분마다 돈다).
   //   백그라운드 표시는 여기서 빼고 본다: 그 밖의 조건이 다 찼을 때만 아래에서 실제 작업을 묻는다.
-  const cheap = helperCloseVerdict({ ...facts, background: false }, d.view(id), mode, nowMs, opts.quietMin);
+  const cheap = helperCloseVerdict({ ...facts, background: false }, d.view(id), mode, nowMs, opts.quietMin, d.bootAt());
   if (cheap.act === "keep") return keep(cheap);
   const st = await d.state(id);
   if (!st) return { id, closed: false, why: "no-state" };          // 장부에 없는 세션 — 누구 것인지 모른다
@@ -361,7 +387,7 @@ async function judgeAndClose(
   if (await d.secondTurnDue(member, id, nowMs).catch(() => true)) return { id, closed: false, why: "second-turn", ...(node ? { node } : {}) };
   const [openAsks, queued] = await Promise.all([d.openAsks(member, id), node ? Promise.resolve(0) : d.queued(id)]);
   //  물음 · 대기 줄을 읽은 뒤 한 번 더 판정한다(그새 지난 시간도 함께 — 시계는 d.now() 로 다시 잰다).
-  const v = helperCloseVerdict({ ...facts, background: false, openAsks, queued }, d.view(id), mode, d.now(), opts.quietMin);
+  const v = helperCloseVerdict({ ...facts, background: false, openAsks, queued }, d.view(id), mode, d.now(), opts.quietMin, d.bootAt());
   if (v.act === "keep") return keep(v, node);
   try {
     if (node) await d.reapNode(node, id, member);
@@ -422,7 +448,7 @@ export async function sweepConnectHelperIdle(over: Partial<HelperCloseDeps> = {}
   const quiet = live.filter(({ row: s }) => {
     if (!s.owner || s.managed) return false;
     const f = helperFactsOf(s, { openAsks: 0, queued: 0, sentAtMs: d.sentAt(helperKey(s.owner, tenant), s.id), handoffWait: d.handoffWaiting(s.id, nowMs) }, nowSec);
-    return helperCloseVerdict({ ...f, background: false }, d.view(s.id), "idle", nowMs).act === "close";
+    return helperCloseVerdict({ ...f, background: false }, d.view(s.id), "idle", nowMs, undefined, d.bootAt()).act === "close";
   });
   if (!quiet.length) return { scanned: live.length, quiet: 0, closed: [], kept };
   for (const [k, m] of idsMemo) if (nowMs - m.at > HELPER_IDS_MEMO_MS) idsMemo.delete(k);

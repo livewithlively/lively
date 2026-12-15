@@ -49,6 +49,8 @@
 //   G3   ★ ChatGPT 에만 연결된 구글 — 가져오기 칸이 «연결됨» 이 아니다(그 길은 아직 모으지 못한다) · 상세에 «모으기는 준비 중» 한 줄
 //   G4   웹(맡길 세션 없음) — [ChatGPT 로 연결] 대신 서버가 준 주소의 [ChatGPT 에서 연결 ↗] · 맡기기 0
 //   G5   ChatGPT 길이 없는 응답(스위치 꺼짐) — 상세에 ChatGPT 칸이 없다
+//   G6   ★ 차례 칸 없이 맡긴 창([ChatGPT 로 연결] · [AI에게 부탁하기])은 화면을 새로 세워도 다시 선다(같은 세션 · 말을 다시 보내지 않는다)
+//        · 사람이 닫았으면 서지 않는다 · 세션이 사라졌으면 서지 않는다 · (대조) 연 적이 없으면 서지 않는다
 //  내가 끄는 AI 계정 길 · AI 계정 로그아웃(#5999 · 2026-12-14 상민 «이미 가져오기에선 클로드로 연결돼 있고 이거 해제 왜 못하냐 · 다시 로그인 눌러도 해제는 안 되네»)
 //   K1   ★ Claude 로만 이어진 구글의 서랍에 [연결 끊기] 가 선다(종전엔 숨어 있었다) · 누르면 확인 창이 잃는 것(앞으로 모으지 않는다)과 남는 것(모은 자료 · Claude 안의 연결)을 말한다
 //        · [취소] → 보내지 않는다 · 서랍 그대로
@@ -891,6 +893,35 @@ async function PAGE_MAIN() {
       const r = { seen, start: D.start.map((x) => x.text), drawer: vis(".cnh-page"), sheet: vis(".cnh-sheet"), hash: location.hash, steps: qa(".cnh-step").length };
       srv = base(); return r;
     });
+    await step("g6", async () => {
+      //  (#5999 · 2026-12-15) 차례 칸 없이 맡긴 창 — 화면을 새로 세워도(다른 화면에 갔다 옴 · 화면이 덮였다 돌아옴) 다시 선다.
+      const D = mkDrive(); withGoogle(google("connected", GPT("connect")));
+      await mount("normal", { drive: D, pane: "google", userId: "u-g6" }); await openMore();
+      await press(btnOf(part(), "ChatGPT 로 연결"), 400);
+      const stood = () => ({ sheet: vis(".cnh-sheet"), term: q(".cnh-term .stub-term") ? q(".cnh-term .stub-term").dataset.sid : null, web: !!q(".cnh-web .stub-web") });
+      const first = { ...stood(), starts: D.start.length };
+      D.exists = true;   // 세션 목록에 그 세션이 있다
+      await mount("normal", { drive: D, keepRun: true, userId: "u-g6" }); await sleep(300);
+      const back = { ...stood(), starts: D.start.length, steps: qa(".cnh-step").length, mini: vis(".cnh-qbar") };
+      //  사람이 창을 닫았다 → 다시 세워도 서지 않는다.
+      await press(q(".cnh-mini"), 200);
+      const closedNow = vis(".cnh-sheet");
+      await mount("normal", { drive: D, keepRun: true, userId: "u-g6" }); await sleep(300);
+      const afterClose = { ...stood(), starts: D.start.length };
+      //  세션이 사라졌다(목록에 없다) → 서지 않는다.
+      withGoogle(google("connected", GPT("connect")));
+      await mount("normal", { drive: D, pane: "google", userId: "u-g6b" }); await openMore();
+      await press(btnOf(part(), "ChatGPT 로 연결"), 400);
+      const again = stood();
+      D.exists = false;
+      await mount("normal", { drive: D, keepRun: true, userId: "u-g6b" }); await sleep(300);
+      const gone = stood();
+      //  (대조) 창을 연 적이 없는 평소 화면은 새로 세워도 창이 없다.
+      const D2 = mkDrive(); D2.exists = true;
+      await mount("normal", { drive: D2, userId: "u-g6c" }); await mount("normal", { drive: D2, keepRun: true, userId: "u-g6c" }); await sleep(200);
+      const plain = { ...stood(), sess: D2.session.length };
+      srv = base(); return { first, back, closedNow, afterClose, again, gone, plain };
+    });
     await step("g2", async () => {
       //  AI 가 맡는 앱으로 본다(토큰 길) — 슬랙 · 노션 같은 로그인형 앱은 «바로 연결» 이라 도우미에게 말이 가지 않는다.
       const D = mkDrive(); srv = base(); srv.apps = srv.apps.map((a) => (a.app === "clickup" ? { ...a, routes: [{ kind: "token", state: "connect" }] } : a));
@@ -1478,6 +1509,19 @@ t("G1 ★ 구글 상세의 [ChatGPT 로 연결] → 연결 도우미에게 «구
   assert.ok(r.seen.claudeHead.includes("내 Claude 계정으로 모으기"), "Claude 칸이 사라졌다");
   assert.deepEqual(r.start, [GOOGLE_VIA], "★ 도우미에게 간 말에 ChatGPT 가 없다 — 도우미는 권하는 길(Claude)을 고른다");
   assert.deepEqual({ drawer: r.drawer, sheet: r.sheet, hash: r.hash, steps: r.steps }, { drawer: false, sheet: true, hash: "#/connect", steps: 0 }, "상세가 닫히고 창이 서야 한다 · 차례 칸으로 올리지 않는다");
+});
+t("G6 ★ 차례 칸 없이 맡긴 창([ChatGPT 로 연결])은 화면을 새로 세워도 다시 선다 — 같은 세션의 대화 · 브라우저 · 말을 다시 보내지 않는다 / 닫았거나 세션이 사라졌으면 서지 않는다", () => {
+  const r = got("g6");
+  assert.deepEqual(r.first, { sheet: true, term: "box-1", web: true, starts: 1 }, "시험 전제 — 처음에 창 · 대화 · 브라우저가 서야 한다");
+  assert.deepEqual({ sheet: r.back.sheet, term: r.back.term, web: r.back.web }, { sheet: true, term: "box-1", web: true },
+    "★ 화면을 새로 세우니 연결 창 · AI 브라우저가 사라졌다 — 로그인 넘김의 [완료] 를 누를 자리가 없다(윤상민 2026-12-15)");
+  assert.equal(r.back.starts, 1, "★ 돌아왔을 때 도우미에게 말을 다시 보냈다(같은 일을 두 번 시킨다)");
+  assert.equal(r.back.steps, 0, "차례 칸이 생겼다 — 이 창은 차례가 없는 창이다");
+  assert.equal(r.closedNow, false, "시험 전제 — 닫기 단추가 창을 닫아야 한다");
+  assert.deepEqual({ sheet: r.afterClose.sheet, term: r.afterClose.term, starts: r.afterClose.starts }, { sheet: false, term: null, starts: 1 }, "★ 사람이 닫은 창이 다시 섰다");
+  assert.equal(r.again.sheet, true, "시험 전제 — 둘째 판의 창이 서야 한다");
+  assert.deepEqual({ sheet: r.gone.sheet, term: r.gone.term }, { sheet: false, term: null }, "★ 사라진 세션의 창을 다시 세웠다");
+  assert.deepEqual(r.plain, { sheet: false, term: null, web: false, sess: 0 }, "(대조) 창을 연 적이 없는데 창이 섰다");
 });
 t("G2 ★ 대조 — 연결 전 앱 상세의 [연결] 이 넘기는 말은 종전 그대로다(ChatGPT 가 섞이지 않는다)", () => {
   const r = got("g2");
