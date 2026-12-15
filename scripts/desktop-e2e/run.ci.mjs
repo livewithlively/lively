@@ -179,6 +179,26 @@ const installOutside = (id) => new Promise((resolve) => {
   ch.on("close", (code) => { clearTimeout(timer); resolve({ ok: code === 0, code, cmd: p.cmd }); });
 });
 const between = { started: false, done: false, mid: null, outside: null, after: null };
+/** (#6252) 노드 진단 — 명령어의 «도는가» 판정(nodeProcProbe)과 같은 명령 · 데몬 자리를 그대로 찍는다(판정이 «모름» 일 때 원인을 본다). */
+const nodeDiag = () => {
+  const lines = [];
+  const run = (cmd, args, keep = (l) => true) => {
+    const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 20_000 });
+    const out = String(r.stdout || "").split(/\r?\n/).filter((l) => l.trim() && keep(l)).slice(0, 40).join("\n    ");
+    lines.push(`$ ${cmd} ${args.join(" ")}  → exit ${r.status}${r.error ? ` · ${r.error.message}` : ""}\n    ${out}${r.stderr ? `\n    [stderr] ${String(r.stderr).trim().slice(0, 300)}` : ""}`);
+  };
+  if (WIN) {
+    run("powershell", ["-NoProfile", "-Command", "@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*node-agent*agent.mjs*' }).Count"]);
+    run("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"]);
+    run("schtasks", ["/Query", "/TN", "Lively Node Agent"]);
+  } else {
+    run("pgrep", ["-f", "node-agent/agent.mjs"]);
+    run("ps", ["-axo", "pid,ppid,command"], (l) => /agent\.mjs|node-agent/.test(l));
+    run("launchctl", ["print", `gui/${process.getuid()}/io.lvly.node-agent`], (l) => /state|pid|last exit|program/i.test(l));
+  }
+  return lines.join("\n");
+};
+let liveStatus = null, diagLive = "", diagAfter = "";
 
 const t0 = Date.now();
 let exited = null, timedOut = false;
@@ -252,6 +272,9 @@ try {
   if (!SAFE && gw.nodeEvents.some((e) => e.kind === "register" || e.kind === "rotate")) {
     const until = Math.min(deadline, Date.now() + 90_000);
     while (Date.now() < until && !gw.nodeEvents.some((e) => e.kind === "hello")) { printNew(); await sleep(1000); }
+    //  앱을 끄기 **전에** 명령어로 노드 상태를 읽는다 — 앱을 끄는 손(윈도우 taskkill /T)이 앱이 띄운 것까지 거둘 수 있다.
+    liveStatus = await cliStatus();
+    diagLive = nodeDiag();
   }
   printNew();
   timedOut = Date.now() >= deadline;
@@ -268,6 +291,7 @@ try {
 // ── 판정 ──────────────────────────────────────────────────────────────────────
 //  처음 설정의 결과 — 앱을 끈 뒤 이 PC 의 명령어로 잰다(앱의 말이 아니라 명령어의 말).
 const finalStatus = SAFE ? null : await cliStatus();
+if (!SAFE && liveStatus) diagAfter = nodeDiag();
 const harnessOf = (st, id) => (st && st.json && st.json.harness && st.json.harness[id]) || {};
 /** 그 AI 도구를 앱과 따로 찾고 진짜로 실행한다(--version). 윈도우의 .cmd 는 셸 없이 못 띄운다(Node 가 거부한다). */
 const runsOk = (id) => {
@@ -390,14 +414,17 @@ if (!SAFE) {
   const reg = gw.nodeEvents.find((e) => e.kind === "register" || e.kind === "rotate");
   const gotBundle = gw.nodeEvents.some((e) => e.kind === "bundle");
   const hello = gw.nodeEvents.find((e) => e.kind === "hello");
-  const nodeSt = finalStatus && finalStatus.json && finalStatus.json.node;
+  const nodeSt = liveStatus && liveStatus.json && liveStatus.json.node;   // 앱을 끄기 전에 읽은 것
+  const nodeAfter = finalStatus && finalStatus.json && finalStatus.json.node;
   check("N1", "처음 설정의 «웹에서 이 컴퓨터 쓰기» — 노드를 등록하고(노드 토큰) 에이전트 묶음을 받았다",
     !!reg && gotBundle, j({ reg: reg && { kind: reg.kind, id: reg.id }, bundle: gotBundle, events: gw.nodeEvents.map((e) => e.kind) }));
   check("N2", "★ 진짜 에이전트가 데몬으로 떠서 그 노드 토큰으로 붙고 hello 를 보냈다(노드 id · 이 OS)",
     !!hello && !!reg && hello.id === reg.id && hello.node === reg.id && hello.platform === process.platform,
     j({ hello: hello && { id: hello.id, node: hello.node, platform: hello.platform, caps: hello.caps }, reg: reg && reg.id, denied: gw.nodeEvents.filter((e) => e.kind === "ws-denied").length }));
-  check("N3", "명령어 상태 — 노드가 등록됐고 데몬이 돈다(lively status --json 의 node)",
-    !!nodeSt && nodeSt.registered === true && nodeSt.running === true && !!reg && nodeSt.id === reg.id, j({ node: nodeSt, error: finalStatus && finalStatus.error }));
+  check("N3", "명령어 상태 — 노드가 등록됐고 데몬이 돈다(lively status --json 의 node · 앱을 끄기 전)",
+    !!nodeSt && nodeSt.registered === true && nodeSt.daemon === true && nodeSt.running === true && !!reg && nodeSt.id === reg.id,
+    j({ live: nodeSt, after: nodeAfter, error: liveStatus && liveStatus.error }));
+  writeFileSync(join(OUT, "node-diag.txt"), `── 앱을 끄기 전 ──\n${diagLive}\n\n── 앱을 끈 뒤 ──\n${diagAfter}\n`);
 }
 check("R9", "화면 오류 없음 · 제한 시간 안에 끝났다", !fatal && done && done.errors.length === 0 && !timedOut, j({ fatal: fatal && fatal.message, errors: done && done.errors, timedOut }));
 
@@ -423,6 +450,7 @@ const summary = `데스크톱 e2e (${SAFE ? "safe — 설치 취소" : `CI — �
 writeFileSync(join(OUT, "summary.txt"), summary);
 console.log("\n" + summary);
 if (failed && existsSync(APP_LOG)) console.log("── 앱 출력(끝 60줄) ──\n" + readFileSync(APP_LOG, "utf8").split("\n").slice(-60).join("\n"));
+if (failed && (diagLive || diagAfter)) console.log(`── 노드 진단 ──\n[앱을 끄기 전]\n${diagLive}\n[앱을 끈 뒤]\n${diagAfter}`);
 
 await gw.close();
 //  --safe 의 시험 폴더는 통과했을 때만 지운다 — 실패하면 기록(app-events.jsonl 등)을 남긴다.
