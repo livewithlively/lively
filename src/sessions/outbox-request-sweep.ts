@@ -258,6 +258,9 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //  ⚠ 테넌트 스코프 — 세션 목록 · 도우미 기록 · 장부 · 물음 전부 그 워크스페이스 것이다.
   { key: "connect-helper-close", intervalMs: CONNECT_HELPER_CLOSE_SWEEP_MS, housekeeping: true,
     run: () => import("./connect-helper-close.js").then((m) => m.sweepConnectHelperIdle()) },
+  // #5999 중앙 Claude 로그인이 필요한 수집 사용자에게 개인 만료 알림을 보낸다.
+  { key: "login-expiry", intervalMs: SIX_HOURS_MS, housekeeping: true,
+    run: () => import("../org/credentials/login-expiry.js").then((m) => m.sweepLoginExpiry()) },
   // 앱 폴더 주기 재조정(#4786) — 사건(붙이기 · 떼기 · 앱 끄기 · 동의 회수 …)으로 맞추다 실패한 세션(브로커 무응답 · 시간초과 · 노드 재기동)을
   //  다시 맞춘다. 대상 고르기 · 동시 수 · 고친 횟수는 apps/session-app-folders.ts 의 «주기 재조정» 절. 요약(대상 · 고침 · 실패 …)이 이 로그에 찍힌다.
   //  ⚠ 테넌트 스코프 — 세션 · 붙은 앱 · 맞춘 기록 전부 그 워크스페이스 것이고(RLS), 브로커 중계도 tenantSlug() 로 그 워크스페이스에 간다.

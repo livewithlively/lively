@@ -3,6 +3,7 @@
 // 여기가 유일한 발송 관문이다. 앱이 직접 스토어를 부르지 않고 이 함수를 지나야 권한·정규화·중복 억제가 걸린다.
 import { getActiveGrant, getApp } from "../org/store/apps.js";
 import * as store from "../org/store/app-notifications.js";
+import type { Db } from "../db/client.js";
 import { parseAppManifest } from "./manifest.js";
 import { getNotifyPrefs } from "../v6/notify-pref-store.js";   // #4769 사람이 앱마다 끈 알림
 import { kickPersonPush } from "../push/dispatch.js";   // #6197 휴대폰 푸시 — 저장 직후 한 판
@@ -15,6 +16,9 @@ export type NotifyResult =
   | { ok: true; suppressed: true }                 // 중복 억제 — 실패가 아니다
   | { ok: true; muted: true }                      // #4769 받는 사람이 [나 ▸ 알림] 에서 이 앱을 껐다 — 실패가 아니다(앱이 다시 보낼 일도 아니다)
   | { ok: false; denial: NotifyDenial | "notify-app-inactive" };
+
+/** 서버 정비는 이력과 발송 장부를 한 트랜잭션에 쓴다. 중복 판정도 그 안에서 하며 이미 보낸 건이면 null. */
+export type NotificationCommit = (insert: (db: Db) => Promise<store.AppNotificationRow>) => Promise<store.AppNotificationRow | null>;
 
 /**
  * 제품 자신이 보내는 알림의 app_id(#4180) — 댓글·언급·리브의 답은 어느 앱의 일도 아니다.
@@ -47,7 +51,7 @@ export async function notifyMember(input: {
   kind?: NotifyKind;
   /** 이 알림을 만든 사람(구성원 id) — 사람이 한 일(댓글·언급)에만. */
   actor?: string | null;
-}): Promise<NotifyResult> {
+}, commit?: NotificationCommit): Promise<NotifyResult> {
   if (!input.appId) return { ok: false, denial: "notify-app-required" };
 
   const app = await getApp(input.appId);
@@ -79,7 +83,7 @@ export async function notifyMember(input: {
 
   return sendNormalized(input.appId, input.memberId, norm.value, {
     kind: normalizeKind(input.kind), actor: normalizeActor(input.actor), now: input.now, cooldownMs: input.cooldownMs,
-  });
+  }, commit);
 }
 
 /**
@@ -124,15 +128,18 @@ async function sendNormalized(
   appId: string, memberId: string,
   v: { title: string; body: string | null; href: string | null; dedupeKey: string | null },
   o: { kind: NotifyKind; actor: string | null; now?: number; cooldownMs?: number },
+  commit?: NotificationCommit,
 ): Promise<NotifyResult> {
   const now = o.now ?? Date.now();
-  if (v.dedupeKey) {
+  if (v.dedupeKey && !commit) {
     const last = await store.lastSentAtMs(appId, memberId, v.dedupeKey);
     if (shouldSuppressDuplicate(v.dedupeKey, last, now, o.cooldownMs)) return { ok: true, suppressed: true };
   }
-  const notification = await store.insertNotification({
+  const record = {
     appId, memberId, title: v.title, body: v.body, href: v.href, dedupeKey: v.dedupeKey, kind: o.kind, actor: o.actor,
-  });
+  };
+  const notification = commit ? await commit((db) => store.insertNotification(record, db)) : await store.insertNotification(record);
+  if (!notification) return { ok: true, suppressed: true };
   //  #6197 — 휴대폰 푸시를 곧바로 한 판 돈다(30초 정비를 기다리지 않게). 무엇을 보낼지는 데스크톱 피드와 같은 판정이 정한다 —
   //   여기서는 «새 알림이 생겼다» 만 알린다(이 행이 데스크톱 배너 대상이 아니면 그 판에서 아무것도 안 나간다).
   kickPersonPush();
