@@ -133,6 +133,9 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
   const { ensureSessionContainerViaRelay, sessionEnsureArgv, tmuxInSessionContainer } = await import("../terminal/session-tmux.js");
   const slug = tenantSlug();
   if (!tmuxInSessionContainer(slug) || !slug) throw new JobLaunchError("이 배포에서는 작업 컨테이너를 띄울 수 없습니다(매니지드 전용)");
+  //  #6266 — 이번 주 컴퓨팅 크레딧을 다 썼으면 띄우지 않는다. 다시 해도 안 될 것이라 일시 실패가 아니다 — 까닭을 작업에 남기고 끝낸다.
+  const { assertCloudCompute } = await import("../capabilities/delivery/plan-gate.js");
+  try { await assertCloudCompute(); } catch (e) { throw new JobLaunchError((e as Error).message); }
   const user = homeless ? null : await accountUser(seat);
   let osUser: string = HOMELESS_OS_USER;
   if (user) {

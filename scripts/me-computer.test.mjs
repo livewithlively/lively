@@ -259,6 +259,19 @@ t("L4 지난 시각 — 경계", () => {
 });
 const UROW = (o) => ({ key: "folder_gb", label: "폴더 용량", used: 1, limit: 2, text: "", ratio: 0.5, over: false, warn: false, enforced: true, ...o });
 const UBASE = (o) => ({ available: true, status: "ok", restricted: false, grace_remaining_ms: null, week_start: "2026-12-07", rows: [UROW()], human_hours: 1, embed_month_chunks: 2, workspaces: [], ...o });
+t("U0 사용량 — 플랜 칸: 없거나 모양이 아니면 null, 예고 중에는 넘어도 빨간 점이 없다 (#6266)", () => {
+  const m = (o = {}) => ({ used: 21, limit: 20, over: true, warn: false, ...o });
+  const plan = (o = {}) => ({ label: "무료", enforced: true, starts_at: null, resets_at: "2026-12-20T15:00:00.000Z", compute: m(), storage: m({ used: 1, limit: null, over: false }), block_compute: true, block_message: "다 썼습니다", ...o });
+  for (const bad of [undefined, null, "x", {}, plan({ compute: null }), plan({ label: "" })]) assert.equal(MY.readUsage(UBASE({ plan: bad })).plan, null);
+  const p = MY.readUsage(UBASE({ plan: plan() })).plan;
+  assert.equal(p.blockMessage, "다 썼습니다");
+  assert.equal(p.storage.limit, null, "한도 없음을 0 으로 읽으면 잠긴 것으로 보인다");
+  assert.equal(MY.planOver(p), true);
+  assert.equal(MY.planOver(MY.readPlan(plan({ enforced: false, block_compute: false }))), false);
+  assert.equal(MY.planOver(null), false);
+  assert.equal(MY.kstHourText(p.resetsAt), "12월 21일(월) 0시");
+  assert.equal(MY.kstHourText("x"), "");
+});
 t("U1 ★ 사용량 읽기 — available 아님 · 모양 아님 → null(탭이 «한도 없음» 을 말한다)", () => {
   for (const bad of [null, {}, { available: false }, { available: true, rows: "x" }]) assert.equal(MY.readUsage(bad), null, JSON.stringify(bad));
   const u = MY.readUsage(UBASE({ workspaces: [{ name: "A", folder_bytes: 5 }, { folder_bytes: 1 }] }));
