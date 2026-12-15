@@ -16,7 +16,7 @@ import {
   DRM_HANDOFF_HOSTS, hostMatches, surfaceNavTarget, webviewAttachDecision,
   SURFACE_ALLOWED_PERMISSIONS, surfacePermissionAllowed,
   SURFACE_POPUP_LIMIT, SURFACE_POPUP_MIN_SIZE, SURFACE_OPEN_BURST, SURFACE_OPEN_BURST_MS, SURFACE_OPEN_PER_MINUTE,
-  surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, surfaceOpenGate, createOpenLedger, surfacePopupTitle,
+  surfaceWindowOpenTarget, surfaceTabDisposition, surfaceTabRequest, surfacePopupWindowSpec, surfacePopupWebPreferences, surfaceOpenGate, createOpenLedger, surfacePopupTitle,
   focusKeepTargetOk, focusKeepRequest, createFocusKeeper, FOCUS_EMULATION_COMMAND,
   SURFACE_DIALOG_EVENT, SURFACE_DIALOG_CANCEL_EVENT, SURFACE_DIALOG_KINDS, SURFACE_DIALOG_MESSAGE_MAX, SURFACE_DIALOG_ANSWER_MAX,
   surfaceDialogInfo, surfaceDialogCallbackArgs, installDialogInterceptor, createDialogBroker,
@@ -219,8 +219,8 @@ t("F9 ★ 서피스의 새 창 처리기 — 판정 표 → 팝업 차단 대신
   const branch = seg.slice(at, seg.indexOf("\n  }\n", at) + 5);   // 분기 블록만(F2 와 같은 자르기)
   assert.match(branch, /setWindowOpenHandler\(\(\{ url, disposition, features \}\) =>/,
     "★ disposition·features 를 안 받는다 — 스크립트 팝업과 Shift+클릭·탭을 못 가른다");
-  assert.match(branch, /surfaceWindowOpenTarget\(\{ url, disposition, features, openPopups: surfacePopups\.size \}\)/,
-    "★ 판정 표를 안 쓰거나 **우리가 지은** 팝업 수를 안 넘긴다(상한 무력)");
+  assert.match(branch, /surfaceWindowOpenTarget\(\{ url, disposition, features, openPopups: surfacePopups\.size, tabs: !!tabHost \}\)/,
+    "★ 판정 표를 안 쓰거나 **우리가 지은** 팝업 수 · 새 탭을 받는 화면(#6305)을 안 넘긴다");
   const deny = branch.indexOf('if (t === "deny") return { action: "deny" };');
   const gate = branch.indexOf('if (!surfaceLedger.check(wc, { hostFocused: surfaceHostFocused(wc), now: Date.now() })) return { action: "deny" };');
   const popup = branch.indexOf('if (t === "popup")');
@@ -941,6 +941,133 @@ t("DW5 ★ preload — 서피스 능력이 있을 때만 · 구독이 곧 받는
   const ans = seg.slice(seg.indexOf("answer:"));
   assert.match(ans, /id: String\(\(arg && arg\.id\) \|\| ""\),\s*\n\s*accept: !!\(arg && arg\.accept\),/);
   assert.match(ans, /text: arg\.text\.slice\(0, 20000\)/);
+  assert.doesNotMatch(seg, /ipcRenderer[,)]|ipcRenderer\s*\}/, "ipcRenderer 자체를 페이지에 넘긴다");
+});
+
+// ── T. 새 탭으로 여는 링크 → 웹 칸의 새 탭 (#6305) ─────────────────────────────────────────────
+//  신고(상민 2026-12-15): 웹 칸에서 Claude 로그인을 시작하고, 같은 웹 칸의 프로톤 메일에서 «로그인» 버튼(target=_blank)을 누르니 크롬이 열려
+//   로그인 상태가 갈라졌다. 화면이 «새 탭을 받는다» 고 알렸으면 탭 성격은 웹 칸의 새 탭으로 — 사양 표는 스크래치패드 spec.md(T·D·R·W·C 행).
+const PAGE = "https://claude.ai/magic-link#abc";
+const tabOpen = (o) => surfaceWindowOpenTarget({ url: PAGE, tabs: true, ...o });
+
+t("T1·T2 ★ target=_blank 링크(foreground-tab) · ⌘/가운데 클릭(background-tab) → 새 탭(화면이 받을 때)", () => {
+  assert.equal(tabOpen({ disposition: "foreground-tab", features: "" }), "tab");   // T1
+  assert.equal(tabOpen({ disposition: "background-tab", features: "" }), "tab");   // T2
+  assert.equal(tabOpen({ disposition: "foreground-tab" }), "tab", "기능 문자열이 아예 없어도");
+});
+t("T3 ★ Shift+클릭(new-window 인데 기능 없음) → 새 탭 — 앱 안 팝업 창(주소줄 없음)도 시스템 브라우저도 아니다", () => {
+  for (const features of ["", "  ", null, undefined]) assert.equal(tabOpen({ disposition: "new-window", features }), "tab", String(features));
+});
+t("T4 ★ 기능 문자열이 noopener·noreferrer 뿐인 window.open(크로미움 = foreground-tab) → 새 탭 — 프로톤 메일 «링크 열기» 의 모양", () => {
+  assert.equal(tabOpen({ disposition: "foreground-tab", features: "noopener,noreferrer" }), "tab");
+  assert.equal(tabOpen({ disposition: "background-tab", features: "noopener" }), "tab");
+});
+t("T5 ★ 화면이 안 받으면(tabs 없음 · false · true 가 아닌 값) 종전대로 시스템 브라우저 — 구 웹 UI · 팝업 창", () => {
+  for (const tabs of [undefined, false, "yes", 1, "true", {}]) {
+    for (const d of ["foreground-tab", "background-tab", "new-window"])
+      assert.equal(surfaceWindowOpenTarget({ url: PAGE, disposition: d, features: "", tabs }), "external", `${d} · tabs=${JSON.stringify(tabs)}`);
+  }
+});
+t("T6·T7 새 탭이어도 DRM 은 밖으로 · mailto/tel 은 OS 로 — 앱 안에서 못 하는 것은 종전대로", () => {
+  for (const d of ["foreground-tab", "background-tab", "new-window"]) {
+    assert.equal(tabOpen({ url: "https://www.netflix.com/title/1", disposition: d }), "external", d);   // T6
+    assert.equal(tabOpen({ url: "mailto:a@b.c", disposition: d }), "external", d);                      // T7
+    assert.equal(tabOpen({ url: "tel:+8210", disposition: d }), "external", d);
+  }
+});
+t("T8 ★ 새 탭이어도 열 수 없는 것 · 빈 창은 거부(탭으로 빈 창을 세우지 않는다)", () => {
+  for (const url of ["", "  ", null, undefined, "about:blank", "javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "chrome://settings"])
+    assert.equal(tabOpen({ url, disposition: "foreground-tab" }), "deny", String(url));
+});
+t("T9 스크립트 팝업(new-window + 기능)은 새 탭 능력과 무관하게 앱 안 팝업 창 — 상한도 그대로", () => {
+  assert.equal(tabOpen({ url: GSI, disposition: POP, features: FEAT }), "popup");
+  assert.equal(tabOpen({ url: "about:blank", disposition: POP, features: FEAT }), "popup");
+  assert.equal(tabOpen({ url: GSI, disposition: POP, features: FEAT, openPopups: SURFACE_POPUP_LIMIT }), "deny");
+});
+t("T10 탭 성격이 아닌 disposition(other · default · 낯선 값 · 부재)은 새 탭이 아니다 — 종전대로 밖으로", () => {
+  for (const d of [undefined, null, "", "other", "default", "save-to-disk", "NEW-WINDOW", "foreground_tab", "Foreground-Tab"])
+    assert.equal(tabOpen({ disposition: d, features: "" }), "external", String(d));
+});
+t("T11 경계: 열린 팝업 수는 새 탭과 무관 — 상한 이상이어도 새 탭은 연다", () => {
+  for (const openPopups of [SURFACE_POPUP_LIMIT - 1, SURFACE_POPUP_LIMIT, SURFACE_POPUP_LIMIT + 9])
+    assert.equal(tabOpen({ disposition: "foreground-tab", openPopups }), "tab", String(openPopups));
+});
+t("D1 탭 성격 표 — foreground-tab · background-tab · 기능 없는 new-window 만", () => {
+  assert.equal(surfaceTabDisposition("foreground-tab", ""), true);
+  assert.equal(surfaceTabDisposition("background-tab", "x=1"), true);
+  for (const f of ["", "   ", null, undefined]) assert.equal(surfaceTabDisposition("new-window", f), true, String(f));
+  assert.equal(surfaceTabDisposition("new-window", "width=500"), false, "스크립트 팝업은 탭이 아니다");
+  for (const d of ["other", "default", undefined, null, "", "NEW-WINDOW", "foreground_tab", "new-tab"])
+    assert.equal(surfaceTabDisposition(d, ""), false, String(d));
+});
+t("R1 새 탭 요청의 꼴 — background 는 ⌘/가운데 클릭(background-tab)만 · guest 는 숫자(아니면 0) · 주소는 글자", () => {
+  assert.deepEqual(surfaceTabRequest({ guest: 12, url: PAGE, disposition: "background-tab" }), { guest: 12, url: PAGE, background: true });
+  for (const d of ["foreground-tab", "new-window", undefined, "other"])
+    assert.equal(surfaceTabRequest({ guest: 12, url: PAGE, disposition: d }).background, false, String(d));
+  assert.equal(surfaceTabRequest({ guest: "34", url: PAGE }).guest, 34);
+  for (const g of [undefined, null, "x", NaN]) assert.equal(surfaceTabRequest({ guest: g, url: PAGE }).guest, 0, String(g));
+  assert.deepEqual(surfaceTabRequest(), { guest: 0, url: "", background: false }, "인자 부재에도 죽지 않는다");
+  assert.deepEqual(Object.keys(surfaceTabRequest({ guest: 1, url: PAGE, disposition: "foreground-tab", features: "x", extra: 1 })).sort(), ["background", "guest", "url"],
+    "페이지가 정한 다른 값(기능 문자열 등)을 화면에 넘긴다");
+});
+
+const surfaceBranch = () => {
+  const seg = MAIN.slice(MAIN.indexOf('app.on("web-contents-created"'));
+  const at = seg.indexOf("if (isSurfaceContents(wc))");
+  return seg.slice(at, seg.indexOf("\n  }\n", at) + 5);
+};
+t("W1 ★ 처리기 배선 — 받는 화면을 찾아 판정에 넘기고 · 문을 지난 뒤 · 새 탭은 화면으로 보내고 deny · 못 보내면 밖으로", () => {
+  const branch = surfaceBranch();
+  const host = branch.indexOf("const tabHost = surfaceTabHost(wc);");
+  const judge = branch.indexOf("surfaceWindowOpenTarget({ url, disposition, features, openPopups: surfacePopups.size, tabs: !!tabHost })");
+  const gate = branch.indexOf('if (!surfaceLedger.check(wc, { hostFocused: surfaceHostFocused(wc), now: Date.now() })) return { action: "deny" };');
+  const tab = branch.indexOf('if (t === "tab" && sendSurfaceTab(tabHost, surfaceTabRequest({ guest: wc.id, url, disposition }))) return { action: "deny" };');
+  const ext = branch.indexOf("shell.openExternal(url);\n      return");
+  assert.ok(host >= 0 && judge > host, "★ 받는 화면을 판정 전에 찾지 않는다 — 판정이 새 탭을 모른다");
+  assert.ok(tab > gate, "★ 새 탭이 문(포커스 · 빈도)보다 먼저다 — 페이지가 탭을 쏟는다");
+  assert.ok(ext > tab, "★ 새 탭을 보내기 전에 시스템 브라우저로 연다 — 크롬이 그대로 열린다");
+  assert.ok(tab >= 0, "★ 새 탭을 화면으로 안 보낸다 — 게스트 id 로 연 탭을 찾을 수 없다");
+});
+t("W2 ★ 받는 화면 찾기 — webview 게스트만 · «받는다» 고 알린 · 살아 있는 화면만", () => {
+  const body = fnBody("surfaceTabHost");
+  assert.match(body, /host = wc\.getType\(\) === "webview" \? wc\.hostWebContents : null;/, "★ 팝업 창(품은 화면 없음)까지 화면으로 보낸다");
+  assert.match(body, /return host && !host\.isDestroyed\(\) && tabHosts\.has\(host\) \? host : null;/, "★ 안 알린 화면(구 웹 UI)에도 보낸다 — 링크가 아무 데도 안 열린다");
+  assert.match(MAIN, /\nconst tabHosts = new WeakSet\(\);\n/);
+});
+t("W3 ★ READY — 출처 먼저 · 등록 · 다시 실리면 지운다", () => {
+  assert.equal(IPC_WEB.BROWSER_TABS_READY, "lively-web:browser-tabs-ready");
+  assert.equal(IPC_WEB.BROWSER_NEW_TAB, "lively-web:browser-new-tab");
+  const h = MAIN.slice(MAIN.indexOf("ipcMain.handle(IPC_WEB.BROWSER_TABS_READY"));
+  const ready = h.slice(0, h.indexOf("\n});"));
+  assert.ok(ready.length > 0, "READY 핸들러가 없다");
+  const g = ready.indexOf("if (!fromGateway(e)) return");
+  assert.ok(g > 0 && ready.indexOf("tabHosts.add(host)") > g, "★ 출처를 보기 전에 등록한다 — 남의 화면이 새 탭을 받는다고 할 수 있다");
+  assert.match(ready, /host\.on\("did-navigate", \(\) => \{ tabHosts\.delete\(host\); \}\);/, "다시 실린 화면(구 웹 UI 일 수 있다)의 등록을 안 지운다");
+});
+t("W4 보내기 — BROWSER_NEW_TAB 으로 · 닫힌 화면 · 던짐이면 false(부른 쪽이 밖으로)", () => {
+  const body = fnBody("sendSurfaceTab");
+  assert.match(body, /if \(!host \|\| host\.isDestroyed\(\)\) return false;/);
+  assert.match(body, /try \{ host\.send\(IPC_WEB\.BROWSER_NEW_TAB, payload\); return true; \} catch \{ return false; \}/);
+});
+t("W5·W6 ★ 우클릭 — 웹 칸 링크만 «새 탭 · 기본 브라우저» · 여는 함수가 다시 allow 를 본다", () => {
+  const body = fnBody("surfaceLinkOpen");
+  assert.match(body, /surface = isSurfaceContents\(wc\);/, "★ 우리 화면의 링크에도 «기본 브라우저» 를 그린다");
+  assert.match(body, /if \(!surface \|\| surfaceNavTarget\(params\?\.linkURL\) !== "allow"\) return null;/, "★ http(s) 아닌 · DRM 링크에도 그린다");
+  assert.match(body, /return \{ tab: !!surfaceTabHost\(wc\), external: true \};/, "새 탭은 받는 화면이 있을 때만");
+  const menu = MAIN.slice(MAIN.indexOf('wc.on("context-menu"'), MAIN.indexOf("if (isSurfaceContents(wc)) {"));
+  assert.match(menu, /const linkOpen = surfaceLinkOpen\(wc, params\);\n\s*const model = contextMenuModel\(params, linkOpen\);/);
+  assert.match(menu, /tab: \(url\) => \{ if \(surfaceNavTarget\(url\) === "allow" && !sendSurfaceTab\(surfaceTabHost\(wc\), surfaceTabRequest\(\{ guest: wc\.id, url, disposition: "foreground-tab" \}\)\)\) shell\.openExternal\(url\); \}/,
+    "★ «새 탭에서 열기» 를 못 보내면(메뉴를 그린 뒤 화면이 다시 실렸다) 아무 일도 없이 끝난다 — 시스템 브라우저로 물러나야 한다");
+  assert.match(menu, /external: \(url\) => \{ if \(surfaceNavTarget\(url\) === "allow"\) shell\.openExternal\(url\); \}/);
+  assert.match(menu, /runContextMenuAction\(m\.id, params, wc, clipboard, open\)/);
+});
+t("C1 ★ preload — 서피스 능력이 있을 때만 · 구독이 곧 READY · 해제 함수 · 페이지가 메인에 주는 값 없음", () => {
+  const seg = PRELOAD.slice(PRELOAD.indexOf("browserNewTabs:"), PRELOAD.indexOf("} : null,", PRELOAD.indexOf("browserNewTabs:")) + 9);
+  assert.match(seg, /^browserNewTabs: boot\.browserSurface \? \{/, "서피스 능력 없이도 다리를 준다");
+  assert.match(seg, /ipcRenderer\.on\("lively-web:browser-new-tab", h\);/);
+  assert.match(seg, /ipcRenderer\.invoke\("lively-web:browser-tabs-ready"\)\.catch/, "★ 구독해도 메인에 «받는다» 를 안 알린다 — 계속 크롬으로 열린다");
+  assert.match(seg, /return \(\) => ipcRenderer\.removeListener\("lively-web:browser-new-tab", h\);/, "구독 해제를 안 준다 — 듣개가 쌓인다");
+  assert.equal((seg.match(/ipcRenderer\.(invoke|send|sendSync)\(/g) || []).length, 1, "READY 말고 페이지가 메인에 보내는 길이 생겼다");
   assert.doesNotMatch(seg, /ipcRenderer[,)]|ipcRenderer\s*\}/, "ipcRenderer 자체를 페이지에 넘긴다");
 });
 

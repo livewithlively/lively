@@ -8,16 +8,24 @@
 //
 // 항목은 브라우저 관례의 최소 집합만: 링크(주소 복사) · 선택(복사) · 이미지(복사·주소 복사) · 편집칸(잘라내기·붙여넣기).
 //  '검사' 같은 개발 항목은 넣지 않는다 — 이 메뉴는 개발 도구가 아니라 복사 수단이다.
+//  웹 칸(남의 사이트)의 링크만 둘을 더한다(#6305) — «새 탭에서 열기» · «기본 브라우저에서 열기». 웹 칸의 새 탭 링크가 시스템 브라우저 대신
+//  곁칸의 새 웹 탭으로 열리게 되면서, 사람이 그 링크를 크롬 같은 기본 브라우저로 보내는 길이 «주소 복사 → 붙여넣기» 하나만 남았기 때문이다.
+//  열 수 있는지(http(s) · 새 탭을 받는 화면)는 메인이 정해 linkOpen 으로 준다 — 이 모듈은 그 값대로 그리기만 한다.
 
 /**
  * Electron `context-menu` 이벤트의 params → 항목 모델 `[{id, label} | {type:'separator'}]`.
  * 보일 것이 없으면 [] — 빈 메뉴를 띄우지 않는다(아무 데나 우클릭했을 때 조용한 것이 브라우저 관례다).
+ * @param {object} p Electron 의 params
+ * @param {{ tab?: boolean, external?: boolean }} [linkOpen] 웹 칸의 링크일 때만 메인이 준다(#6305) — 그 링크를 새 웹 탭 · 기본 브라우저로 열 수 있나.
+ *   엄격히 true 일 때만 그린다(우리 화면 · 자식 창은 주지 않는다 — 거기 링크는 종전대로 주소 복사만).
  */
-export function contextMenuModel(p) {
+export function contextMenuModel(p, linkOpen) {
   const link = String(p?.linkURL || "");
   const sel = String(p?.selectionText || "").trim();
   const img = p?.mediaType === "image" && !!p?.srcURL;
   const items = [];
+  if (link && linkOpen?.tab === true) items.push({ id: "open-link-tab", label: "새 탭에서 열기" });
+  if (link && linkOpen?.external === true) items.push({ id: "open-link-external", label: "기본 브라우저에서 열기" });
   if (link) items.push({ id: "copy-link", label: "링크 주소 복사" });
   if (sel) items.push({ id: "copy", label: "복사" });
   if (img) {
@@ -36,9 +44,17 @@ export function contextMenuModel(p) {
 /**
  * 항목 실행. wc(webContents)·clipboard 는 호출부가 준다 — 이 모듈은 Electron 을 import 하지 않아
  *  테스트가 스텁으로 전 항목을 돌릴 수 있다. 모르는 id 는 false(모델과 실행이 어긋난 것 — 테스트가 잡는다).
+ * @param {{ tab?: (url: string) => void, external?: (url: string) => void }} [open] 웹 칸 링크 열기(#6305) — 메인이 준다.
+ *   없으면 그 항목은 아무것도 안 하고 false.
  */
-export function runContextMenuAction(id, p, wc, clipboard) {
+export function runContextMenuAction(id, p, wc, clipboard, open) {
   switch (id) {
+    case "open-link-tab":
+      if (typeof open?.tab !== "function") return false;
+      open.tab(String(p?.linkURL || "")); return true;
+    case "open-link-external":
+      if (typeof open?.external !== "function") return false;
+      open.external(String(p?.linkURL || "")); return true;
     case "copy-link": clipboard.writeText(String(p?.linkURL || "")); return true;
     case "copy": wc.copy(); return true;
     case "copy-image": wc.copyImageAt(p?.x ?? 0, p?.y ?? 0); return true;

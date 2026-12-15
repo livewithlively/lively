@@ -110,13 +110,32 @@ export interface BTab {
   dialogs: TabDialog[];
 }
 
+/**
+ * 웹 칸 페이지가 새 탭으로 연 링크(#6305) — 셸의 곁칸(panes)이 받아 그 탭 옆에 새 웹 탭을 세운다. 받은 칸이 claimed 를 true 로 바꾼다.
+ *  두 번 묻는다: exact(연 탭이 바로 그 칸에 붙어 있다 — 사람이 누른 그 자리)로 먼저, 아무도 안 받으면 같은 세션(memKey)을 보는 보이는 칸으로.
+ *  그래도 아무도 안 받으면(세션 칸 밖의 탭 — 연결 도우미 · 'mcp') 종전대로 시스템 브라우저로 연다(openNewTabRequest).
+ */
+export interface TabOpenRequest {
+  type: 'open';
+  /** 연 탭의 열쇠(`<세션>` · `<세션>#N` · 세션 없는 프로젝트 칸이면 `p<id>` …) */
+  from: string;
+  /** 그 열쇠의 세션 부분(sessionOfKey) — 칸의 memKey 와 견준다 */
+  session: string;
+  url: string;
+  /** ⌘/가운데 클릭 — 켜지 않고 둔다(연 탭과 같은 칸일 때만 뜻이 있다) */
+  background: boolean;
+  exact: boolean;
+  claimed: boolean;
+}
+
 export type TabEvent =
   | { type: 'tabs' }
   | { type: 'nav'; key: string }
   | { type: 'ai'; key: string }
   | { type: 'handoff'; key: string }
   | { type: 'dialog'; key: string }
-  | { type: 'reveal'; key: string; session: string; slot: string };
+  | { type: 'reveal'; key: string; session: string; slot: string }
+  | TabOpenRequest;
 
 const tabs = new Map<string, BTab>();
 const listeners = new Set<(ev: TabEvent) => void>();
@@ -170,6 +189,7 @@ function ensureLayer(): HTMLElement {
   window.addEventListener('blur', off);
   if (!sweeper) sweeper = window.setInterval(sweep, 5_000);
   listenDialogs();
+  listenNewTabs();
   return layer;
 }
 
@@ -563,6 +583,69 @@ export function dialogOpened(t: BTab): { promise: Promise<TabDialog>; off: () =>
     });
   });
   return { promise, off: () => off() };
+}
+
+// ── 새 탭으로 여는 링크(#6305) ──────────────────────────────────────────────
+//  데스크톱 앱이 게스트의 새 탭 요청(target=_blank 링크 · 기능 없는 window.open · ⌘/Shift/가운데 클릭)을 시스템 브라우저 대신 이 화면으로
+//  넘긴다(desktop/main browser-surface surfaceWindowOpenTarget "tab" · preload browserNewTabs). 이 화면은 연 탭을 찾아 셸의 곁칸에게
+//  새 웹 탭을 세우라고 묻고(TabOpenRequest), 아무도 안 받으면 종전대로 시스템 브라우저로 연다.
+//  왜: 종전엔 늘 시스템 브라우저였다 — 웹 칸에서 시작한 로그인의 이메일 인증 링크(프로톤 메일의 Claude 로그인 버튼)가 크롬에서 열려
+//   로그인 상태가 갈라졌다(상민 2026-12-15). 새 웹 탭은 웹 칸과 같은 저장소라 그 로그인이 이어진다.
+//  ⚠ 구독이 곧 «이 화면이 받는다» 선언이다 — 층을 처음 세울 때 한다(대화상자와 같다). 구 앱이면 다리가 없어 종전대로 시스템 브라우저다.
+
+/** 데스크톱이 주는 새 탭 다리(preload web.cjs browserNewTabs). */
+export interface NewTabBridge {
+  subscribe(cb: (ev: unknown) => void): () => void;
+}
+let newTabSub: (() => void) | null = null;
+
+/** 이 앱이 새 탭 요청을 넘겨주나 — 없으면 null(구 앱: 새 탭 링크는 시스템 브라우저로 가고 이 화면은 모른다). */
+export function newTabBridge(): NewTabBridge | null {
+  const b = (globalThis as { livelyDesktop?: { browserNewTabs?: NewTabBridge | null } }).livelyDesktop?.browserNewTabs;
+  return b && typeof b.subscribe === 'function' ? b : null;
+}
+
+function listenNewTabs(): void {
+  if (newTabSub) return;
+  const b = newTabBridge();
+  if (!b) return;
+  newTabSub = b.subscribe((ev) => { openNewTabRequest(ev); });
+}
+
+/** 새 탭으로 열 주소 — http(s) 만(데스크톱이 이미 거른다 · 여기서도 못 박는다 — file: · javascript: 를 싣지 않게). 아니면 ''. */
+export function newTabUrl(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || s.length > 8_192) return '';
+  try {
+    const u = new URL(s);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : '';
+  } catch { return ''; }
+}
+
+/**
+ * 데스크톱이 넘긴 새 탭 요청 하나 — 연 탭을 찾아 셸의 곁칸에게 새 웹 탭을 세우게 한다(TabOpenRequest 를 두 번 — exact 먼저).
+ * @returns 'tab' 곁칸이 받았다 · 'outside' 아무도 안 받아 시스템 브라우저로 넘겼다(연 탭을 못 찾은 것 포함) · '' 열 수 없는 주소라 버렸다
+ */
+export function openNewTabRequest(raw: unknown): 'tab' | 'outside' | '' {
+  const ev = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const url = newTabUrl(ev.url);
+  if (!url) return '';
+  const from = tabOfGuest(Number(ev.guest) || 0);
+  if (from) {
+    const req: TabOpenRequest = {
+      type: 'open', from: from.key, session: sessionOfKey(from.key), url, background: ev.background === true, exact: true, claimed: false,
+    };
+    emit(req);
+    if (!req.claimed) { req.exact = false; emit(req); }
+    if (req.claimed) return 'tab';
+  }
+  openOutside(url);
+  return 'outside';
+}
+
+/** 시스템 브라우저로(종전 동작) — 우리 화면의 window.open 은 데스크톱이 게이트웨이 밖 주소를 시스템 브라우저로 보낸다(web-shell openTargetFor). */
+function openOutside(url: string): void {
+  try { window.open(url, '_blank', 'noopener'); } catch { /* 막혔다 — 더 할 수 있는 게 없다 */ }
 }
 
 /** 스크린샷이 되는 상태로 — 차가운 대기면 따뜻하게 세우고 한 박자 기다린다(합성기가 그 webview 를 다시 그리게). */
