@@ -100,7 +100,7 @@ function render(u: UsageView): HTMLElement[] {
     : [];
   return [
     ...(note ? [el('div', { class: 'v2mu-note v2mu-note-' + note.tone, role: 'status' }, el('b', { text: note.title }), ' ', note.body)] : []),
-    plansLink(u),
+    ...[plansLink(u)].filter((x): x is HTMLElement => !!x),
     el('section', { class: 'v2me-sec' },
       el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: '저장 공간' }), el('span', { text: '매일 잽니다' })),
       meter(row('folder_gb'), '폴더 용량'), ...wsList, meter(row('db_gb'), 'DB 용량')),
