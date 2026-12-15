@@ -21,7 +21,8 @@ export function mountDeviceSlider(track: HTMLElement): { place(pointer?: boolean
     const left = target.left - bounds.left + track.scrollLeft - track.clientLeft, width = target.width;
     const next = `${left}:${width}`;
     const easing = getComputedStyle(track).getPropertyValue('--ease-in-out').trim();
-    let scroll = track.scrollLeft;
+    const previousScroll = track.scrollLeft;
+    let scroll = previousScroll;
     if (target.left < bounds.left + 6) scroll -= bounds.left + 6 - target.left;
     else if (target.right > bounds.right - 6) scroll += target.right - bounds.right + 6;
     track.scrollLeft = scroll;
@@ -33,7 +34,7 @@ export function mountDeviceSlider(track: HTMLElement): { place(pointer?: boolean
     plate.style.width = `${width}px`;
     if (pointer && before?.width && width && !motion.matches && typeof plate.animate === 'function') {
       animation = plate.animate([
-        { transform: `translateX(${before.left - target.left}px) scaleX(${before.width / target.width})` },
+        { transform: `translateX(${before.left - target.left + track.scrollLeft - previousScroll}px) scaleX(${before.width / target.width})` },
         { transform: 'none' },
       ], { duration: 200, easing: easing || 'cubic-bezier(.77, 0, .175, 1)' });
     }

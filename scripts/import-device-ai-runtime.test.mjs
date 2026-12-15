@@ -50,7 +50,8 @@ async function run() {
   selectedTab().focus();
   selectedTab().dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));
   r.keyboard={focus:document.activeElement===selectedTab(),stops:[...track.querySelectorAll('button')].filter(b=>b.tabIndex===0).length,aligned:aligned(),animations:plate.getAnimations().length};
-  const focused=selectedTab();await list.reload();await sleep(20);
+  pointer('Office');selectedTab().focus();
+  const focused=selectedTab();const refreshing=list.reload();r.refreshImmediate=plate.getAnimations().length===0;await refreshing;await sleep(20);
   r.refresh={same:focused===selectedTab(),focus:document.activeElement===focused,animations:plate.getAnimations().length};
   selectedTab().dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));
   const before=rect(document.getElementById('panel'));
@@ -70,6 +71,10 @@ async function run() {
   document.getElementById('panel').style.width='300px';await sleep(30);r.narrow=selector.scrollWidth<=selector.clientWidth+1;
   pointer('중앙 컴퓨터');await sleep(30);
   r.overflow={inside:selector.scrollWidth<=selector.clientWidth+1,scrolls:track.scrollWidth>track.clientWidth,visible:rect(selectedTab()).x>=rect(track).x&&rect(selectedTab()).r<=rect(track).r+1};
+  const overflowAnimation=plate.getAnimations()[0];overflowAnimation?.pause();if(overflowAnimation)overflowAnimation.currentTime=80;
+  const overflowBefore=rect(plate);pointer('이 컴퓨터');
+  const overflowNext=plate.getAnimations()[0];overflowNext?.pause();if(overflowNext)overflowNext.currentTime=0;
+  r.overflowInterrupt={x:Math.abs(rect(plate).x-overflowBefore.x),width:Math.abs(rect(plate).w-overflowBefore.w)};
   document.getElementById('panel').style.width='301px';window.dispatchEvent(new Event('resize'));await sleep(30);r.resize={aligned:aligned(),animations:plate.getAnimations().length};
   pick('중앙 컴퓨터');await sleep(30);r.central={on:active().querySelectorAll('.ob-ai-ok').length,cards:active().querySelectorAll('.ob-ai-card').length};item('codex').querySelector('.ob-ai-go').click();await sleep(100);r.centralRoute={starts,importCalls,localCalls};
   pointer('Office');list.destroy();r.destroyed=plate.getAnimations().length===0;document.getElementById('out').textContent=JSON.stringify(r)+'ENDRESULT';
@@ -81,9 +86,10 @@ assert.deepEqual(r.errors,[]);
 assert.deepEqual(r.sliderInitial,{height:68,aligned:true,animations:0,name:'15px',state:'12px'});
 assert.ok(r.pointer.same);if (r.reduced) assert.equal(r.pointer.duration,undefined);
 else { assert.equal(r.pointer.duration,200);assert.deepEqual(r.pointer.properties.filter(p=>!['offset','easing','composite','computedOffset'].includes(p)),['transform']);
-assert.ok(r.interrupt.x<1&&r.interrupt.width<1,JSON.stringify(r.interrupt)); }
+assert.ok(r.interrupt.x<1&&r.interrupt.width<1,JSON.stringify(r.interrupt));
+assert.ok(r.overflowInterrupt.x<1&&r.overflowInterrupt.width<1,JSON.stringify(r.overflowInterrupt)); }
 assert.deepEqual(r.keyboard,{focus:true,stops:1,aligned:true,animations:0});
-assert.deepEqual(r.refresh,{same:true,focus:true,animations:0});
+assert.ok(r.refreshImmediate);assert.deepEqual(r.refresh,{same:true,focus:true,animations:0});
 assert.deepEqual(r.overflow,{inside:true,scrolls:true,visible:true});assert.deepEqual(r.resize,{aligned:true,animations:0});assert.ok(r.destroyed);
 assert.equal(r.initial.tabs,4);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
 assert.ok(r.cards.every(c=>c.h===150&&c.y===r.cards[0].y));

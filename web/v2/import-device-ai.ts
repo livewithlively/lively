@@ -192,6 +192,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     return facts;
   };
   const reload = (): Promise<void> => {
+    slider.place(false, true);
     if (inflight) return inflight;
     inflight = (async () => {
       await loadFacts();
