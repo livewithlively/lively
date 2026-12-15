@@ -1,0 +1,586 @@
+import UIKit
+import WebKit
+import ImageIO
+
+@available(iOS 26.0, *)
+final class LivelyPhoneNavigationController: UINavigationController {
+    override var childForStatusBarStyle: UIViewController? { topViewController }
+    override var childForStatusBarHidden: UIViewController? { topViewController }
+}
+
+/// A single bridge view, constrained below system chrome except in a full-height terminal.
+@available(iOS 26.0, *)
+final class LivelyPhoneContentController: UIViewController {
+    let bridge: LivelyBridgeViewController
+    private var protectedTop: NSLayoutConstraint!
+    private var terminalTop: NSLayoutConstraint!
+    private var fullBleed = false
+    var statusStyle: UIStatusBarStyle = .default {
+        didSet { setNeedsStatusBarAppearanceUpdate() }
+    }
+
+    init(bridge: LivelyBridgeViewController) {
+        self.bridge = bridge
+        super.init(nibName: nil, bundle: nil)
+        definesPresentationContext = true
+        extendedLayoutIncludesOpaqueBars = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override var preferredStatusBarStyle: UIStatusBarStyle { statusStyle }
+    override var childForStatusBarHidden: UIViewController? { bridge }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        addChild(bridge)
+        bridge.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bridge.view)
+        protectedTop = bridge.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
+        terminalTop = bridge.view.topAnchor.constraint(equalTo: view.topAnchor)
+        NSLayoutConstraint.activate([
+            protectedTop,
+            bridge.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bridge.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bridge.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        bridge.didMove(toParent: self)
+    }
+
+    func setTerminal(_ terminal: Bool, headerVisible: Bool) {
+        loadViewIfNeeded()
+        if fullBleed != terminal {
+            protectedTop.isActive = false
+            terminalTop.isActive = false
+            (terminal ? terminalTop : protectedTop).isActive = true
+            fullBleed = terminal
+        }
+        // A little breathing room below the system bar also continues the web's mint tone.
+        let extra: CGFloat = headerVisible && !terminal ? 8 : 0
+        if additionalSafeAreaInsets.top != extra { additionalSafeAreaInsets.top = extra }
+    }
+}
+
+/// Versioned phone chrome. No credentials, native result store, or extra web views.
+@available(iOS 26.0, *)
+final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISearchResultsUpdating, UISearchBarDelegate, UISearchControllerDelegate {
+    private static let channel = "livelyPhoneChrome"
+    private weak var webView: WKWebView?
+    private weak var navigation: UINavigationController?
+    private weak var content: LivelyPhoneContentController?
+    private weak var dock: LivelyDockController?
+    private let acceptsURL: (URL) -> Bool
+    private var observations: [NSKeyValueObservation] = []
+    private var keyboardObservers: [NSObjectProtocol] = []
+    private var documentId: String?
+    private var lastSeq = -1
+    private var generation = 0
+    private var headerWanted = false
+    private var terminal = false
+    private var applyingState = false
+    private var applyingSearch = false
+    private var searchOpen = false
+    private var closingSearch = false
+    private var lastFocusSeq = -1
+    private var lastNativeEditSeq = 0
+    private var keyboardFrame: CGRect = .null
+    private var readySignature = ""
+    private var lastHeader: Header?
+    private let faceImages = NSCache<NSString, UIImage>()
+    private let workspaceFace = UIButton(configuration: .glass())
+    private let workspaceName = UIButton(type: .system)
+    private let profile = UIButton(type: .system)
+    private let workspaceGroup = UIStackView()
+    private var workspaceWidth: NSLayoutConstraint?
+    private var menuItem: UIBarButtonItem?
+
+    private lazy var search: LivelyPhoneSearchController = {
+        let controller = LivelyPhoneSearchController(searchResultsController: nil)
+        controller.obscuresBackgroundDuringPresentation = false
+        controller.hidesNavigationBarDuringPresentation = true
+        controller.searchResultsUpdater = self
+        controller.searchBar.delegate = self
+        controller.delegate = self
+        controller.searchBar.placeholder = "검색"
+        controller.searchBar.searchTextField.returnKeyType = .search
+        controller.searchBar.searchTextField.autocapitalizationType = .none
+        controller.searchBar.searchTextField.autocorrectionType = .no
+        controller.onHardwareKey = { [weak self] key, modifiers in self?.hardwareKey(key, modifiers: modifiers) }
+        return controller
+    }()
+
+    init(webView: WKWebView, navigation: UINavigationController, content: LivelyPhoneContentController,
+         dock: LivelyDockController, acceptsURL: @escaping (URL) -> Bool) {
+        self.webView = webView
+        self.navigation = navigation
+        self.content = content
+        self.dock = dock
+        self.acceptsURL = acceptsURL
+        super.init()
+        faceImages.countLimit = 8
+        configureHeader()
+        dock.onSelect = { [weak self] page in self?.emit("lively:native-dock-select", detail: ["page": page]) }
+        // Deliberately no livelyPhoneDock: old web builds keep their compatible web dock.
+        webView.configuration.userContentController.add(LivelyWeakChromeHandler(self), name: Self.channel)
+        observations.append(webView.observe(\.url, options: [.old, .new]) { [weak self] _, change in
+            guard Self.documentURL(change.oldValue ?? nil) == Self.documentURL(change.newValue ?? nil) else {
+                self?.resetDocument(); return
+            }
+        })
+        observations.append(webView.observe(\.isLoading, options: [.new]) { [weak self] _, change in
+            if change.newValue == true { self?.resetDocument() }
+        })
+        for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+            keyboardObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let self else { return }
+                self.keyboardFrame = name == UIResponder.keyboardWillHideNotification ? .null :
+                    (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .null
+                self.reportReady()
+            })
+        }
+    }
+
+    deinit {
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: Self.channel)
+        keyboardObservers.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == Self.channel, message.frameInfo.isMainFrame,
+              let sourceURL = message.frameInfo.request.url, acceptsURL(sourceURL),
+              let webView, let currentURL = webView.url, acceptsURL(currentURL),
+              Self.documentURL(sourceURL) == Self.documentURL(currentURL),
+              let raw = message.body as? [String: Any], let state = State(raw),
+              documentId != state.documentId || state.seq > lastSeq else { return }
+        let receivedGeneration = generation
+        // Comparing in the current JS world also rejects late messages from a same-URL reload.
+        webView.callAsyncJavaScript("return window.__livelyPhoneDocumentId === documentId", arguments: ["documentId": state.documentId], in: nil, in: .page) { [weak self] result in
+            guard let self, self.generation == receivedGeneration,
+                  case .success(let value) = result, value as? Bool == true,
+                  Self.documentURL(self.webView?.url) == Self.documentURL(currentURL),
+                  self.documentId != state.documentId || state.seq > self.lastSeq else { return }
+            if self.documentId != state.documentId {
+                self.resetDocument()
+                self.documentId = state.documentId
+            }
+            self.apply(state)
+        }
+    }
+
+    private func apply(_ state: State) {
+        guard let navigation, let content, let dock else { return }
+        applyingState = true
+        lastSeq = state.seq
+        terminal = state.terminal
+        headerWanted = state.headerVisible && !terminal
+        let style: UIUserInterfaceStyle = state.theme == "dark" ? .dark : .light
+        navigation.overrideUserInterfaceStyle = style
+        content.statusStyle = terminal || style == .dark ? .lightContent : .darkContent
+        if lastHeader != state.header {
+            updateHeader(state.header)
+            lastHeader = state.header
+        }
+        content.setTerminal(terminal, headerVisible: headerWanted)
+        navigation.setNavigationBarHidden(!headerWanted, animated: false)
+        dock.update(visible: state.dockVisible, page: state.page, style: style)
+        applySearch(state.search)
+        navigation.view.layoutIfNeeded()
+        applyingState = false
+        reportReady()
+    }
+
+    private func resetDocument() {
+        generation += 1
+        documentId = nil
+        lastSeq = -1
+        lastFocusSeq = -1
+        lastNativeEditSeq = 0
+        readySignature = ""
+        headerWanted = false
+        terminal = false
+        closingSearch = false
+        searchOpen = false
+        applyingSearch = true
+        search.isActive = false
+        content?.navigationItem.searchController = nil
+        applyingSearch = false
+        dock?.view.isHidden = true
+        navigation?.setNavigationBarHidden(true, animated: false)
+        content?.setTerminal(false, headerVisible: false)
+        content?.view.backgroundColor = .systemBackground
+        navigation?.view.backgroundColor = .systemBackground
+        navigation?.parent?.view.backgroundColor = .systemBackground
+        lastHeader = nil
+    }
+
+    private func configureHeader() {
+        guard let item = content?.navigationItem else { return }
+        workspaceGroup.axis = .horizontal
+        workspaceGroup.alignment = .center
+        workspaceGroup.spacing = 8
+        workspaceGroup.addArrangedSubview(workspaceFace)
+        workspaceGroup.addArrangedSubview(workspaceName)
+        workspaceFace.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        workspaceFace.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        workspaceFace.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+        workspaceFace.addTarget(self, action: #selector(openWorkspace), for: .touchUpInside)
+        var nameConfiguration = UIButton.Configuration.plain()
+        nameConfiguration.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        nameConfiguration.imagePlacement = .trailing
+        nameConfiguration.imagePadding = 6
+        nameConfiguration.contentInsets = .zero
+        workspaceName.configuration = nameConfiguration
+        workspaceName.titleLabel?.lineBreakMode = .byTruncatingTail
+        workspaceName.titleLabel?.adjustsFontForContentSizeCategory = true
+        workspaceName.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        workspaceName.addTarget(self, action: #selector(openWorkspace), for: .touchUpInside)
+        workspaceWidth = workspaceGroup.widthAnchor.constraint(lessThanOrEqualToConstant: 220)
+        workspaceWidth?.isActive = true
+        let workspaceItem = UIBarButtonItem(customView: workspaceGroup)
+        workspaceItem.hidesSharedBackground = true
+        item.leftBarButtonItem = workspaceItem
+
+        profile.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+        profile.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        profile.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        profile.addTarget(self, action: #selector(openProfile), for: .touchUpInside)
+        let profileItem = UIBarButtonItem(customView: profile)
+        profileItem.sharesBackground = true
+        let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu())
+        menu.accessibilityLabel = "탐색과 앱 메뉴"
+        menu.sharesBackground = true
+        menuItem = menu
+        item.rightBarButtonItems = [profileItem, menu]
+        item.largeTitleDisplayMode = .never
+        item.hidesSearchBarWhenScrolling = false
+        item.preferredSearchBarPlacement = .stacked
+    }
+
+    private func updateHeader(_ header: Header) {
+        guard let navigation, let content else { return }
+        workspaceFace.configuration?.image = image(for: header.workspace.face, circular: false)
+        workspaceFace.accessibilityLabel = "\(header.workspace.name) 워크스페이스 전환"
+        var title = AttributedString(header.workspace.name)
+        title.font = UIFont.preferredFont(forTextStyle: .headline)
+        workspaceName.configuration?.attributedTitle = title
+        workspaceName.accessibilityLabel = "\(header.workspace.name) 워크스페이스 전환"
+        profile.setImage(image(for: header.profile.face, circular: true), for: .normal)
+        profile.accessibilityLabel = header.profile.name
+        let tint = navigation.overrideUserInterfaceStyle == .dark ? UIColor.white : UIColor(red: 0.06, green: 0.19, blue: 0.15, alpha: 1)
+        workspaceName.tintColor = tint
+        navigation.navigationBar.tintColor = tint
+        var actions: [UIMenuElement] = []
+        if header.canSide { actions.append(menuAction("탐색 열기", symbol: "line.3.horizontal", action: "menu")) }
+        actions.append(menuAction("모든 앱 찾기", symbol: "square.grid.2x2", action: "apps"))
+        if header.canAside { actions.append(menuAction("곁칸 열기", symbol: "sidebar.right", action: "aside")) }
+        menuItem?.menu = UIMenu(children: actions)
+        let color = Self.color(header.background) ?? .systemBackground
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = color
+        appearance.shadowColor = .clear
+        navigation.navigationBar.standardAppearance = appearance
+        navigation.navigationBar.scrollEdgeAppearance = appearance
+        navigation.navigationBar.compactAppearance = appearance
+        navigation.navigationBar.compactScrollEdgeAppearance = appearance
+        content.view.backgroundColor = color
+        navigation.view.backgroundColor = color
+        navigation.parent?.view.backgroundColor = color
+    }
+
+    private func menuAction(_ title: String, symbol: String, action: String) -> UIAction {
+        UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in self?.emitAction(action) }
+    }
+    @objc private func openWorkspace() { emitAction("workspace") }
+    @objc private func openProfile() { emitAction("profile") }
+    private func emitAction(_ action: String) {
+        guard actualHeaderVisible else { return }
+        emit("lively:native-phone-action", detail: ["action": action])
+    }
+
+    private func applySearch(_ state: SearchState) {
+        let shouldOpen = state.open && headerWanted && !terminal
+        if !shouldOpen {
+            searchOpen = false
+            closingSearch = false
+            applyingSearch = true
+            search.isActive = false
+            content?.navigationItem.searchController = nil
+            applyingSearch = false
+            lastFocusSeq = max(lastFocusSeq, state.focusSeq)
+            return
+        }
+        guard !closingSearch else { return }
+        let firstOpen = !searchOpen
+        searchOpen = true
+        applyingSearch = true
+        let field = search.searchBar.searchTextField
+        // A causal edit ACK prevents an older web echo from deleting newer native text.
+        if state.editSeq >= lastNativeEditSeq, field.markedTextRange == nil, field.text != state.query {
+            field.text = state.query
+        }
+        if search.searchBar.placeholder != state.placeholder { search.searchBar.placeholder = state.placeholder }
+        if content?.navigationItem.searchController !== search { content?.navigationItem.searchController = search }
+        if !search.isActive { search.isActive = true }
+        applyingSearch = false
+        if firstOpen || state.focusSeq > lastFocusSeq {
+            let id = documentId
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.documentId == id, self.searchOpen, self.headerWanted, !self.closingSearch else { return }
+                self.search.searchBar.searchTextField.becomeFirstResponder()
+            }
+        }
+        lastFocusSeq = max(lastFocusSeq, state.focusSeq)
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        guard !applyingSearch, searchOpen, !closingSearch else { return }
+        sendQuery(action: "query")
+    }
+
+    private func sendQuery(action: String) {
+        let field = search.searchBar.searchTextField
+        let query = field.text ?? ""
+        guard query.utf16.count <= 4096 else { return }
+        lastNativeEditSeq += 1
+        emit("lively:native-phone-search", detail: [
+            "action": action, "query": query, "composing": field.markedTextRange != nil, "editSeq": lastNativeEditSeq,
+        ])
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        guard searchOpen, searchBar.searchTextField.markedTextRange == nil else { return }
+        sendQuery(action: "submit")
+        searchBar.searchTextField.resignFirstResponder()
+    }
+
+    func searchBarCancelButtonClicked(_ searchBar: UISearchBar) { closeFromNative() }
+    func didDismissSearchController(_ searchController: UISearchController) {
+        if searchOpen && !applyingSearch && !closingSearch { closeFromNative() }
+        if !searchOpen || closingSearch { content?.navigationItem.searchController = nil }
+        reportReady()
+    }
+
+    private func closeFromNative() {
+        guard searchOpen, !closingSearch else { return }
+        closingSearch = true
+        emit("lively:native-phone-search", detail: ["action": "close"])
+    }
+
+    private func hardwareKey(_ key: String, modifiers: UIKeyModifierFlags) {
+        guard searchOpen, search.searchBar.searchTextField.markedTextRange == nil else { return }
+        // Return from a hardware keyboard follows desktop selection/open semantics.
+        emit("lively:native-phone-search", detail: [
+            "action": "key", "key": key, "composing": false, "editSeq": lastNativeEditSeq,
+            "shiftKey": modifiers.contains(.shift), "altKey": modifiers.contains(.alternate),
+            "ctrlKey": modifiers.contains(.control), "metaKey": modifiers.contains(.command),
+        ])
+    }
+
+    func geometryDidChange() {
+        if let width = navigation?.view.bounds.width {
+            workspaceWidth?.constant = max(100, min(260, width - 164))
+        }
+        reportReady()
+    }
+
+    private var actualHeaderVisible: Bool {
+        headerWanted && !terminal && navigation?.view.window != nil &&
+            (navigation?.isNavigationBarHidden == false || search.isActive)
+    }
+
+    private func reportReady() {
+        guard !applyingState, documentId != nil, let webView else { return }
+        let safeTop = webView.window?.safeAreaInsets.top ?? 0
+        let intersection = keyboardFrame.isNull ? CGRect.null : webView.bounds.intersection(webView.convert(keyboardFrame, from: nil))
+        let inset = intersection.isNull ? 0 : max(0, intersection.height)
+        let signature = "\(documentId ?? "")|\(actualHeaderVisible)|\(terminal)|\(safeTop)|\(inset)"
+        guard signature != readySignature else { return }
+        readySignature = signature
+        emit("lively:native-phone-ready", detail: [
+            "version": 1, "headerVisible": actualHeaderVisible, "terminal": terminal,
+            "safeAreaTop": safeTop, "keyboardInset": inset,
+        ])
+    }
+
+    private func emit(_ event: String, detail: [String: Any]) {
+        guard let documentId, let webView, let url = webView.url, acceptsURL(url) else { return }
+        var scoped = detail
+        scoped["documentId"] = documentId
+        webView.callAsyncJavaScript("if (window.__livelyPhoneDocumentId === documentId) window.dispatchEvent(new CustomEvent(event, {detail}))",
+                                   arguments: ["documentId": documentId, "event": event, "detail": scoped], in: nil, in: .page, completionHandler: nil)
+    }
+
+    private static func documentURL(_ url: URL?) -> URLComponents? {
+        guard let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.fragment = nil
+        return parts
+    }
+
+    private func image(for face: Face, circular: Bool) -> UIImage {
+        let key = "\(circular)|\(face.text)|\(face.background)|\(face.foreground)|\(face.image ?? "")" as NSString
+        if let cached = faceImages.object(forKey: key) { return cached }
+        var photo: UIImage?
+        if let source = face.image, let comma = source.firstIndex(of: ","),
+           let data = Data(base64Encoded: String(source[source.index(after: comma)...])), data.count <= 196608,
+           let imageSource = CGImageSourceCreateWithData(data as CFData, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int,
+           width > 0, height > 0, width <= 4096, height <= 4096, width * height <= 16777216,
+           let thumbnail = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 96,
+           ] as CFDictionary) { photo = UIImage(cgImage: thumbnail) }
+        let size = CGSize(width: 32, height: 32)
+        let result = UIGraphicsImageRenderer(size: size).image { _ in
+            let bounds = CGRect(origin: .zero, size: size)
+            UIBezierPath(roundedRect: bounds, cornerRadius: circular ? 16 : 9).addClip()
+            (Self.color(face.background) ?? .darkGray).setFill()
+            UIRectFill(bounds)
+            if let photo {
+                let scale = max(size.width / photo.size.width, size.height / photo.size.height)
+                let imageSize = CGSize(width: photo.size.width * scale, height: photo.size.height * scale)
+                photo.draw(in: CGRect(x: (32 - imageSize.width) / 2, y: (32 - imageSize.height) / 2, width: imageSize.width, height: imageSize.height))
+            } else {
+                let text = face.text as NSString
+                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: face.text.count > 1 ? 13 : 18, weight: .semibold), .foregroundColor: Self.color(face.foreground) ?? UIColor.white]
+                let measured = text.size(withAttributes: attrs)
+                text.draw(at: CGPoint(x: (32 - measured.width) / 2, y: (32 - measured.height) / 2), withAttributes: attrs)
+            }
+        }.withRenderingMode(.alwaysOriginal)
+        faceImages.setObject(result, forKey: key)
+        return result
+    }
+
+    private static func color(_ value: String) -> UIColor? {
+        guard value.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil,
+              let n = UInt32(value.dropFirst(), radix: 16) else { return nil }
+        return UIColor(red: CGFloat((n >> 16) & 255) / 255, green: CGFloat((n >> 8) & 255) / 255, blue: CGFloat(n & 255) / 255, alpha: 1)
+    }
+
+    private struct Face: Equatable {
+        let image: String?
+        let text: String
+        let background: String
+        let foreground: String
+        init?(_ raw: Any?) {
+            guard let d = raw as? [String: Any], let text = d["text"] as? String, text.count <= 3,
+                  let background = d["background"] as? String, color(background) != nil,
+                  let foreground = d["foreground"] as? String, color(foreground) != nil else { return nil }
+            if let image = d["image"] as? String, image.count <= 262144,
+               image.range(of: "^data:image/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$", options: .regularExpression) != nil {
+                self.image = image
+            } else { self.image = nil }
+            self.text = text; self.background = background; self.foreground = foreground
+        }
+    }
+    private struct Identity: Equatable {
+        let name: String
+        let face: Face
+        init?(_ raw: Any?) {
+            guard let d = raw as? [String: Any], let name = d["name"] as? String, !name.isEmpty, name.count <= 256,
+                  let face = Face(d["face"]) else { return nil }
+            self.name = name; self.face = face
+        }
+    }
+    private struct Header: Equatable {
+        let background: String
+        let workspace: Identity
+        let profile: Identity
+        let canSide: Bool
+        let canAside: Bool
+        init?(_ raw: Any?) {
+            guard let d = raw as? [String: Any], let background = d["background"] as? String, color(background) != nil,
+                  let workspace = Identity(d["workspace"]), let profile = Identity(d["profile"]),
+                  let canSide = d["canSide"] as? Bool, let canAside = d["canAside"] as? Bool else { return nil }
+            self.background = background; self.workspace = workspace; self.profile = profile
+            self.canSide = canSide; self.canAside = canAside
+        }
+    }
+    private struct SearchState {
+        let open: Bool
+        let query: String
+        let placeholder: String
+        let focusSeq: Int
+        let editSeq: Int
+        init?(_ raw: Any?) {
+            guard let d = raw as? [String: Any], let open = d["open"] as? Bool,
+                  let query = d["query"] as? String, query.utf16.count <= 4096,
+                  let placeholder = d["placeholder"] as? String, placeholder.count <= 160,
+                  let focusSeq = d["focusSeq"] as? Int, focusSeq >= 0,
+                  let editSeq = d["editSeq"] as? Int, editSeq >= 0 else { return nil }
+            self.open = open; self.query = query; self.placeholder = placeholder
+            self.focusSeq = focusSeq; self.editSeq = editSeq
+        }
+    }
+    private struct State {
+        let documentId: String
+        let seq: Int
+        let theme: String
+        let headerVisible: Bool
+        let dockVisible: Bool
+        let terminal: Bool
+        let page: String?
+        let header: Header
+        let search: SearchState
+        init?(_ d: [String: Any]) {
+            guard d["version"] as? Int == 1, d["type"] as? String == "state",
+                  let documentId = d["documentId"] as? String, !documentId.isEmpty, documentId.count <= 128,
+                  let seq = d["seq"] as? Int, seq >= 0,
+                  let theme = d["theme"] as? String, ["dark", "light"].contains(theme),
+                  let headerVisible = d["headerVisible"] as? Bool, let dockVisible = d["dockVisible"] as? Bool,
+                  let terminal = d["terminal"] as? Bool, let header = Header(d["header"]), let search = SearchState(d["search"]) else { return nil }
+            self.documentId = documentId; self.seq = seq; self.theme = theme
+            self.headerVisible = headerVisible; self.dockVisible = dockVisible; self.terminal = terminal
+            self.header = header; self.search = search
+            self.page = (d["page"] as? String).flatMap { p in LivelyDockController.pages.contains(where: { $0.0 == p }) ? p : nil }
+        }
+    }
+}
+
+@available(iOS 26.0, *)
+private final class LivelyWeakChromeHandler: NSObject, WKScriptMessageHandler {
+    weak var owner: LivelyPhoneChromeController?
+    init(_ owner: LivelyPhoneChromeController) { self.owner = owner }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        owner?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+/// Key commands apply only to physical keyboards. The onscreen Search key keeps its delegate action.
+@available(iOS 26.0, *)
+private final class LivelyPhoneSearchController: UISearchController {
+    var onHardwareKey: ((String, UIKeyModifierFlags) -> Void)?
+    override var keyCommands: [UIKeyCommand]? {
+        let field = searchBar.searchTextField
+        guard isActive, field.markedTextRange == nil else { return [] }
+        var result: [UIKeyCommand] = []
+        let bits: [UIKeyModifierFlags] = [.shift, .alternate, .control, .command]
+        let combinations = (0..<16).map { mask in bits.enumerated().reduce(UIKeyModifierFlags()) { value, part in mask & (1 << part.offset) == 0 ? value : value.union(part.element) } }
+        for input in [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputEscape, "\r"] {
+            for modifiers in combinations { result.append(command(input, modifiers: modifiers)) }
+        }
+        result.append(command("\t", modifiers: []))
+        result.append(command("\t", modifiers: .shift))
+        result.append(command("n", modifiers: .control))
+        result.append(command("p", modifiers: .control))
+        if (field.text ?? "").isEmpty {
+            result.append(command(UIKeyCommand.inputLeftArrow, modifiers: []))
+            result.append(command(UIKeyCommand.inputRightArrow, modifiers: []))
+        }
+        return result
+    }
+    private func command(_ input: String, modifiers: UIKeyModifierFlags) -> UIKeyCommand {
+        let command = UIKeyCommand(input: input, modifierFlags: modifiers, action: #selector(handleKey(_:)))
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+    }
+    @objc private func handleKey(_ command: UIKeyCommand) {
+        guard searchBar.searchTextField.markedTextRange == nil, let input = command.input else { return }
+        let key = [UIKeyCommand.inputUpArrow: "ArrowUp", UIKeyCommand.inputDownArrow: "ArrowDown",
+                   UIKeyCommand.inputLeftArrow: "ArrowLeft", UIKeyCommand.inputRightArrow: "ArrowRight",
+                   UIKeyCommand.inputEscape: "Escape", "\t": "Tab", "\r": "Enter"][input] ?? input
+        onHardwareKey?(key, command.modifierFlags)
+    }
+}

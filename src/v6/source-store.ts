@@ -109,6 +109,7 @@ export interface SourceFilter {
   fold?: boolean;       // 답글 접기(#2423 v3.1) — 부모가 수집돼 있는 답글을 목록에서 뺀다(자료의 단위 = 대화)
   /** 들어온 길(#4233): 올린 자료 · 수집한 자료 · AI가 만든 파일 · 직접 적은 글, 'made' = 뒤의 둘. 판정은 source-group.ts. */
   group?: SourceGroupFilter;
+  sort?: 'newest' | 'oldest' | 'title';
 }
 
 // ── 자료의 단위(#2423 v3.1) — 대화 출처는 낱메시지가 아니라 **대화**가 한 건이다 ──
@@ -203,10 +204,13 @@ export async function listSources(f: SourceFilter = {}, viewer?: Viewer): Promis
   //  검색어가 있으면 **제목에 모든 낱말이 든 것 먼저**(#4530) — 종전엔 시각 순뿐이라 본문에 낱말이 스친 최근 로그 파일
   //   (t25.log · t24.log …)이 «회의» 같은 질의의 맨 위를 채웠다. 그 안은 종전 시각 순.
   //  ⚠ 제목이 NULL 인 자료는 술어가 NULL 이 된다 — DESC 정렬에서 NULL 이 맨 앞으로 오므로 COALESCE 로 거짓으로 본다.
-  const titleHead = f.q ? `COALESCE((${sourceQueryWhere(f.q, params, "s", ["title"])}), false) DESC, ` : "";
+  const titleHead = f.q && !f.sort ? `COALESCE((${sourceQueryWhere(f.q, params, "s", ["title"])}), false) DESC, ` : "";
+  const order = f.sort === 'title' ? `s.title ASC NULLS LAST, s.id ASC`
+    : f.sort === 'oldest' ? `COALESCE(s.occurred_at, s.updated_at) ASC NULLS LAST, s.id ASC`
+    : `COALESCE(s.occurred_at, s.updated_at) DESC NULLS LAST, s.id DESC`;
   return q(itemsPool,
     `SELECT ${sel} FROM source s WHERE ${where} AND ${vis}
-     ORDER BY ${titleHead}COALESCE(s.occurred_at, s.updated_at) DESC LIMIT ${limP} OFFSET ${offP}`, params);
+     ORDER BY ${titleHead}${order} LIMIT ${limP} OFFSET ${offP}`, params);
 }
 
 // ── 프로젝트 자료 파일의 색인(#4629) — 앱 화면의 «전체 자료» 목록(apps/app-project-files.ts scope 'all')이 읽는다. ──

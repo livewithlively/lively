@@ -464,6 +464,19 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
     body.append(el('div', { class: 'md-rendered wk-doc-md' }, renderMarkdown(k.body_md || '', { wikiLinks })));
   }
 
+  // Existing documents may repeat the document title as their first H1.
+  // Keep that source block intact for editing/export, and show its title once.
+  const markRepeatedTitle = (): void => {
+    const first = body.querySelector('.be > .be-block:first-child, .md-rendered > :first-child') as HTMLElement | null;
+    if (!first) return;
+    const heading = first.matches('h1') || (first.dataset.type === 'h' && first.dataset.level === '1');
+    const text = first.querySelector('.be-text')?.textContent || first.textContent;
+    first.classList.toggle('wk-repeat-title', !!heading && text?.trim() === String(k.title || k.name).trim());
+  };
+  markRepeatedTitle();
+  const titleObserver = new MutationObserver(() => { if (!body.isConnected) { titleObserver.disconnect(); return; } markRepeatedTitle(); });
+  titleObserver.observe(body, { childList: true, characterData: true, subtree: true });
+
   // MD 원문 토글(⋯ 메뉴) — 편집 가능하면 textarea(완료 시 에디터에 반영), 아니면 읽기 pre.
   //  ⚠ textarea 값은 el() attr(setAttribute)로는 안 들어간다 — 반드시 .value 프로퍼티 대입.
   let rawBox: any = null;

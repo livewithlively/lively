@@ -24,18 +24,21 @@
 //     ☰ 는 그 화면(앱)에 제 사이드바가 있을 때만. 홈에서도 선다(#5820 — 탭 바를 걷었으니 홈의 세션 목록 사이드바로 가는 문이 ☰ 하나다). 뒤로·앞으로는 브라우저 몫.
 //   · 맨 윗줄 오른쪽에 [모든 앱](⊞, #5820) — 어느 화면에서든 앱 찾기를 연다. 탭 바가 하던 «다른 데로 가는 길» 이 이 단추다.
 //   JS 짝은 이 파일, CSS 짝은 public/styles/50-mobile.css(≤640 블록). 문턱은 PHONE_MQ 하나다.
+import { onPeopleChanged } from '../lib/avatar.js';
+import { installSelectionMotion } from '../lib/selection-motion.js';
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
 import { el, personName, profileAvatar, state, sv } from '../core.js';
 import { ICONS, icon } from './icons.js';
-import { appGlassIcon } from './glass-icon.js';
-import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub, type HubTile } from './apps.js';
+import { appByKey, appHref, openLaunchpad, setLaunchpadHub } from './apps.js';
 import { openMeModal } from './me-modal.js';
 import { notifyBell } from './notify-bell.js';
 import { unreadCount } from './notifications.js';
+import { omniOpen } from './omni.js';
+import { mountPhoneChrome } from './phone-chrome.js';
 import { phoneDock, type DockPage } from './phone-dock.js';
 import { routeKey } from './tabs.js';
 import { openWorkspaceMenu, workspaceFace, workspaceInfo } from './switcher.js';
-import { openWorkspaceSettingsNow, railLitSection, railSections, setRailSection, type RailSection } from './rail.js';
+import { openWorkspaceSettingsNow, setRailSection, type RailSection } from './rail.js';
 
 export const MOBILE_MQ = '(max-width: 900px)';   // = 40-v2.css 모바일 블록의 문턱(종전 우패널 숨김 문턱과 같다 — 태블릿 세로 포함)
 export const PHONE_MQ = '(max-width: 640px)';    // = 50-mobile.css 폰 블록의 문턱 — 아래 탭 바가 서는 폭
@@ -68,6 +71,7 @@ export interface MobileChrome {
   wsBtn: HTMLElement;
   /** 폰 맨 윗줄 오른쪽의 종(#5615) — 「확인할 것」. 폰 밖에선 CSS 가 숨긴다(넓은 폭은 홈 머리줄의 종이 맡는다). */
   bellBtn: HTMLElement;
+  profileBtn: HTMLElement;
   /** 폰 맨 윗줄의 [모든 앱](#5820) — 앱 찾기를 연다. 그 맨 위 「바로가기」 줄이 옛 아래 탭 바(홈 · 세션 목록 · 프로젝트 · 위키 · 나)다. 폰 밖에선 CSS 가 숨긴다. */
   appsBtn: HTMLElement;
   /** 활성 탭의 주소에 따라 워크스페이스 타일과 폰 독을 맞춘다. */
@@ -91,6 +95,7 @@ export interface MobileChrome {
 
 /** #v2-root 에 모바일 크롬을 단다. bar 는 root 맨 앞, scrim·tabs 는 맨 뒤에 호출자가 끼운다(그리드 열 순서를 안 건드리게). */
 export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: HTMLElement): MobileChrome {
+  installSelectionMotion(document);
   const mq = window.matchMedia(MOBILE_MQ);
   const pmq = window.matchMedia(PHONE_MQ);
   const isMobile = (): boolean => mq.matches;
@@ -117,7 +122,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const wsBtn = el('button', { class: 'v2-mbar-btn v2-mws', type: 'button', 'aria-haspopup': 'menu' }) as HTMLButtonElement;
   const paintWs = (): void => {
     const w = workspaceInfo();
-    wsBtn.replaceChildren(workspaceFace(w as never, 'v2-mws-face'));
+    wsBtn.replaceChildren(workspaceFace(w as never, 'v2-mws-face'), el('span', { class: 'v2-mws-name', text: w.name }), mkIcon(['M8 10l4 4 4-4']));
     const label = `${w.name} 워크스페이스: 바꾸기 · 설정`;
     wsBtn.setAttribute('aria-label', label); wsBtn.title = label;
   };
@@ -130,6 +135,15 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const appsBtn = el('button', { class: 'v2-mbar-btn v2-mbar-apps', type: 'button', 'aria-label': '모든 앱', title: '모든 앱 · 홈 · 세션 목록 · 프로젝트 · 위키 · 나', 'aria-haspopup': 'dialog' },
     icon('apps', 'v2-mbar-ic')) as HTMLButtonElement;
   appsBtn.addEventListener('click', (e: Event) => { e.stopPropagation(); closeAll(); openLaunchpad(); });
+  const profileBtn = el('button', { class: 'v2-mbar-btn v2-mbar-profile', type: 'button', 'aria-label': '내 프로필과 설정', 'aria-haspopup': 'dialog' }) as HTMLButtonElement;
+  const paintProfile = (): void => {
+    const me: any = state.me || {};
+    profileBtn.replaceChildren(profileAvatar(me.avatar, personName(me) || '나', me.userId, 'v2-mbar-avatar', { char: me.avatar_char, color: me.avatar_color }));
+  };
+  paintProfile();
+  onPeopleChanged(() => { paintProfile(); paintWs(); });
+  profileBtn.addEventListener('click', (e: Event) => { e.stopPropagation(); toggleSheet(); });
+
   let asideTarget: HTMLElement | null = null;
   const bar = el('div', { class: 'v2-mbar' }, menuBtn, slot, asideBtn) as HTMLElement;
   const scrim = el('div', { class: 'v2-scrim', hidden: true, 'aria-hidden': 'true' }) as HTMLElement;
@@ -261,16 +275,18 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const sheet = el('div', { class: 'v2-msheet', hidden: true, role: 'dialog', 'aria-label': '나' }) as HTMLElement;
   let dockPage: DockPage | null = null;
   let dockReady = false;
-  const dock = phoneDock((page) => {
+  const selectDock = (page: DockPage): void => {
     closeAll();
     switch (page) {
       case 'home': onSectionTap('home'); break;
       case 'sessions': location.hash = '#/app/sessions'; break;
       case 'projects': setRailSection('proj', { navigate: true }); break;
       case 'sources': location.hash = '#/sources'; break;
-      case 'wiki': location.hash = '#/app/knowledge'; break;
+      case 'search': omniOpen(); break;
     }
-  });
+  };
+  const dock = phoneDock(selectDock);
+  mountPhoneChrome(root, dock.el, { workspace: wsBtn, profile: profileBtn, menu: menuBtn, apps: appsBtn, aside: asideBtn }, selectDock);
   bindDrag(sheet, 'y', 1, () => sheet.querySelector('.v2-msheet-list'), () => sheetOpen);
   tabs.append(dock.el, sheet);
   function onSectionTap(sec: RailSection): void {
@@ -320,6 +336,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
         group('워크스페이스', wsRow,
           row(icon('gear', 'v2-mtab-ic'), '워크스페이스 설정', { onclick: () => { closeAll(); openWorkspaceSettingsNow(); } }, 'button', '이름 · 구성원 · 기능')),
         group(null,
+          row(icon('apps', 'v2-mtab-ic'), '모든 앱', { onclick: () => { closeAll(); openLaunchpad(); } }),
           row(icon('bell', 'v2-mtab-ic'), '확인할 것', { href: '#/inbox' }, 'a', undefined,
             n > 0 ? el('span', { class: 'v2-msheet-bd', text: n > 99 ? '99+' : String(n) }) : null),
           LIV_ENTRY_VISIBLE ? row(icon('liv', 'v2-mtab-ic'), '리브', { href: '#/liv' }, 'a') : null,   // #4970 — 리브 진입점 숨김(lib/liv-entry.ts)
@@ -342,22 +359,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     if (on) dock.sync(dockPage);
   }
   //  앱 찾기 「바로가기」 줄(#5820) — 폰에서만 선다. 칸을 누르면 앱 찾기를 닫고 종전 탭과 같은 일을 한다.
-  setLaunchpadHub((): HubTile[] | null => {
-    if (!isPhone()) return null;
-    const me: any = state.me || {};
-    const n = unreadCount();
-    const secs: HubTile[] = railSections().map((s) => ({
-      key: 'sec:' + s.key, title: s.label, icon: appGlassIcon(s.icon),   // 앱 칸과 같은 타일 그림 — 같은 격자에 서니 같은 붓이다
-      on: (open === 'side' && sheetSec === s.key) || (!open && railLitSection() === s.key),
-      run: () => { closeLaunchpad(); onSectionTap(s.key); },
-    }));
-    return [...secs, {
-      key: 'me', title: '나', on: sheetOpen,
-      icon: el('span', { class: 'v2-pad-hub-me' + (n > 0 ? ' has-dot' : '') },
-        profileAvatar(me.avatar, personName(me) || '나', me.userId, 'v2-pad-hub-ava', { char: me.avatar_char, color: me.avatar_color })),
-      run: () => { closeLaunchpad(); toggleSheet(); },
-    }];
-  });
+  // Main destinations live in the dock; profile lives in the header.
+  setLaunchpadHub(() => null);
 
   // 탭 줄 입양 — 모바일이면 바 가운데, 아니면 제자리. 회전·리사이즈로 문턱을 넘나들 때마다 옮긴다(DOM 이동이라 탭 상태는 그대로).
   let strip: { el: HTMLElement; restore: () => void } | null = null;
@@ -402,7 +405,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     setAsideTarget(target: HTMLElement | null): void { asideTarget = target; if (target) bindDrag(target, 'x', 1, () => null, () => open === 'aside' && asideTarget === target); },
     onChange(fn: () => void): () => void { changeFns.add(fn); return () => { changeFns.delete(fn); }; },
     syncTabs(): void { paintTabs(); },
-    menuBtn, asideBtn, wsBtn, bellBtn, appsBtn,
+    menuBtn, asideBtn, wsBtn, bellBtn, appsBtn, profileBtn,
     setRoute(route: string): void {
       const key = routeKey(route);
       dockReady = true;
@@ -410,9 +413,10 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       else if (key === 'app:sessions' || key === 'raw:sessions') dockPage = 'sessions';
       else if (key === 'app:projects2' || key.startsWith('raw:projects2') || key.startsWith('p:')) dockPage = 'projects';
       else if (key === 'sources' || key === 'app:sources') dockPage = 'sources';
-      else if (key === 'app:knowledge' || key.startsWith('raw:knowledge')) dockPage = 'wiki';
+      else if (key === 'app:knowledge' || key.startsWith('raw:knowledge')) dockPage = null;
       else dockPage = null;
       paintTabs();
+      paintProfile();
       paintWs();   // 워크스페이스 이름 · 얼굴은 설정 모달에서 바뀔 수 있다 — 화면을 옮길 때마다 다시 칠한다(싸다)
     },
   };

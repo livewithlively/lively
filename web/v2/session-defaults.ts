@@ -114,7 +114,7 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
       //  고른 칸을 지금 AI 가 argv 로 말하지 못하면 사실대로 적는다(칸은 잠그지 않는다 — 기본값은 AI 를 바꿔도 남는 설정이다).
       const unsupported = approve === 'bypass' ? !a.hasAutoApprove : approve === 'auto' ? !a.hasAutoMode : !a.hasAskMode;
       okHint.textContent = unsupported
-        ? '지금 고른 AI 는 이 방식을 지원하지 않아, 그 AI 의 기본 설정으로 열려요.'
+        ? '선택한 AI에서는 이 승인 방식을 쓸 수 없어요. 새 세션에는 해당 AI의 기본 승인 방식을 적용해요.'
         : approve === 'bypass' ? '자동 승인은 빠르지만 실수도 그대로 실행돼요. 보통은 「오토모드」를 권해요.'
           : approve === 'auto' ? '나에게 묻지 않고 진행해요. 위험해 보이는 명령은 AI 가 스스로 막아요.'
             : '명령마다 허락을 구해요. 오래 걸리는 일에는 자리를 지켜야 해요.';
