@@ -1,6 +1,6 @@
 // 구성원 AI 계정 커넥터 끄기 (#4213 T6 #4427 · codex #6302) — 구성원 AI 계정 커넥터를 막은 워크스페이스에서 하네스에 실을 값 한 벌.
 //  claude 는 env(claude.ai 커넥터), codex 는 argv(ChatGPT 앱)다. 두 자리가 같은 값을 쓴다: 판(pane)의 하네스(catalog.harnessSettingsArgv) ·
-//  대화 런타임의 claude(harness-io/claude-chat-runtime).
+//  Claude와 Codex의 대화 런타임.
 //  import 가 0 인 잎이다 — 대화 런타임이 이 값 하나 때문에 catalog 전체를 끌어오지 않게.
 //
 //  실측(2026-10-16 매니지드 lively-46e3, Claude Code 2.1.301): `--settings '{"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"}}'` 로 띄우면
@@ -19,4 +19,5 @@ export const CLAUDE_AI_CONNECTORS_OFF_ENV: Readonly<Record<string, string>> = Ob
 //   넣고 걷을 시점이 없다(설계 chatgpt-apps-codex-design-4930 §4).
 //  ⚠ 최선 노력이다(claude 의 env 와 같다): 셸이 열린 판에서 `codex -c features.apps=true` 로 다시 띄우면 켜진다. 그 ChatGPT 워크스페이스가
 //   관리 설정으로 앱을 켜도록 고정하면 `-c` 가 질 수 있다(같은 설계 §4 «-c 가 지는 경우»).
-export const CODEX_APPS_OFF_ARGV: readonly string[] = Object.freeze(["-c", "features.apps=false"]);
+export const CODEX_APPS_FEATURE = "features.apps";
+export const CODEX_APPS_OFF_ARGV: readonly string[] = Object.freeze(["-c", `${CODEX_APPS_FEATURE}=false`]);

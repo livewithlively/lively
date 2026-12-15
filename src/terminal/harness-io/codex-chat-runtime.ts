@@ -25,6 +25,8 @@ import { MEMBER_HOME_BASE } from "../terminal-transcript.js";
 import { SUPERVISOR_JS, sessionSockName, supervisorStartSh } from "./codex-as-supervisor.js";
 import { sessionExecConfigured, sessionSpawnArgv } from "../session-exec.js";   // 프로세스는 세션 경계
 import { harnessStateEnv } from "../catalog.js";   // #5648 — 컨테이너 안 SQLite 자리(단일 출처)
+import { CODEX_APPS_FEATURE } from "../claude-ai-connectors-off.js";
+import { memberAiConnectorsBlocked } from "../claude-ai-connectors-policy.js";
 import type { ChatLine } from "./chat-line.js";
 import { logger } from "../../log.js";
 import { codexAppServerEvent } from "./codex-stream.js";              // #2439 — 하네스 무관 어휘로도 흘린다
@@ -450,6 +452,8 @@ async function start(o: CodexChatOpts): Promise<Entry> {
 
   let threadId = "";
   try {
+    // app-server는 세션의 TUI 실행 인자를 거치지 않는다. 새 대화와 복원 모두에 같은 조직 정책을 싣는다.
+    const config = await memberAiConnectorsBlocked("codex") ? { [CODEX_APPS_FEATURE]: false } : undefined;
     // 이어 열기를 먼저 시도한다. 실패해도 **함부로 새 스레드로 덮지 않는다** — 그 실패의 대부분은
     //  'TUI 가 그 스레드를 쥐고 있다'이고, 그때 새 스레드를 파면 사람이 보던 대화와 다른 대화가 열린다.
     //  ★ 단, **읽을 대화가 아예 없는** 실패는 다르다(아래 isGoneThread) — 지킬 것이 없는데도 막으면
@@ -457,12 +461,12 @@ async function start(o: CodexChatOpts): Promise<Entry> {
     //     `rollout at …/rollout-….jsonl is empty` → 대화가 영영 안 열림.
     //   프로덕션에도 같은 길이 있다: 대화 파일이 지워지거나 잘리면 그 세션이 그대로 막힌다.
     const startNew = (): Promise<{ threadId: string }> =>
-      server.startThread({ cwd: o.cwd, approvalPolicy: o.approvalPolicy, sandbox: o.sandbox });
+      server.startThread({ cwd: o.cwd, approvalPolicy: o.approvalPolicy, sandbox: o.sandbox, config });
     if (!o.threadId) {
       threadId = (await startNew()).threadId;
     } else {
       try {
-        threadId = (await server.resumeThread(o.threadId)).threadId;
+        threadId = (await server.resumeThread(o.threadId, config)).threadId;
       } catch (e) {
         if (!isGoneThread(e)) throw e;                // 남이 쥔 대화 — 덮지 않는다(그쪽이 정본이다)
         console.warn(`[codex-chat] 이어 열 대화가 비었거나 없다(${o.threadId}) — 새 대화로 시작한다: ${msg(e)}`);
