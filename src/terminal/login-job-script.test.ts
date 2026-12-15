@@ -122,18 +122,20 @@ async function gateway(): Promise<Gw> {
       //  ⚠ 판이 부르지 않는 주소는 남의 요청이다(#6301). 이 게이트웨이는 listen(0) 으로 번호를 받는데, 리눅스는 다른 시험이 «받고 곧바로 닫은»
       //   번호를 다음 listen(0) 에 다시 내준다. 그 시험이 그 번호로 보낸 요청이 여기 닿아 «판이 결과·끝 알림을 보냈다» 로 읽혔다
       //   (2026-12-15 머지 큐 run 49492632577 — K23 거절 «401: api,tick,tick», 같은 때 app-server-guard-calls D10 의 부르기가 이리 왔다).
-      if (!m) {
+      //   단 판 주소 갈래(/api/login-jobs/…)로 온 틀린 요청은 판의 회귀일 수 있으니 판의 요청으로 남긴다(kind `?<주소>` — 시험이 잡는다).
+      if (!m && !String(req.url ?? "").startsWith("/api/login-jobs/")) {
         strays.push({ method: req.method ?? "", url: req.url ?? "" });
         console.log(`# 판이 보내지 않은 요청을 받았다(세지 않는다): ${req.method} ${String(req.url).slice(0, 80)}`);
         res.writeHead(404, { "content-type": "application/json" });
         res.end("{}");
         return;
       }
-      const r: Req = { kind: `${m[1]}/${m[2]}`, auth: String(req.headers.authorization ?? ""), body: s ? JSON.parse(s) : {} };
+      const r: Req = { kind: m ? `${m[1]}/${m[2]}` : `?${req.url}`, auth: String(req.headers.authorization ?? ""), body: s ? JSON.parse(s) : {} };
       reqs.push(r);
-      const out = m[2] === "tick" ? g.onTick!(r, ++ticks)
-        : m[2] === "result" ? g.onResult!(r)
-          : { status: 200, body: { ok: true } };
+      const out = !m ? { status: 404, body: {} }
+        : m[2] === "tick" ? g.onTick!(r, ++ticks)
+          : m[2] === "result" ? g.onResult!(r)
+            : { status: 200, body: { ok: true } };
       res.writeHead(out.status, { "content-type": "application/json" });
       res.end(JSON.stringify(out.body));
     });
@@ -425,6 +427,17 @@ await t("★ K23 남의 요청 — 판이 보내지 않은 요청(다른 시험�
     assert.deepEqual(g.strays, [{ method: "POST", url: "/api/tools/ask" }], "남의 요청은 따로 적는다");
     assert.ok(g.reqs.length >= 1 && kinds(g).every((k) => k === "tick"), `판의 요청만 센다: ${kinds(g).join(",")}`);
     assert.ok(r.fakeLog[0]?.pid, "배선 — CLI 가 떴다");
+  } finally { await g.close(); }
+});
+
+await t("K23 남의 요청 경계 — 판 주소 갈래(/api/login-jobs/…)로 온 틀린 요청은 판의 것으로 센다(판의 회귀를 가리지 않는다)", async () => {
+  const g = await gateway();
+  try {
+    for (const u of ["/api/login-jobs/7/typo", "/api/login-jobs//tick", "/api/tools/ask"]) {
+      assert.equal((await fetch(`${g.url}${u}`, { method: "POST", body: "{}" })).status, 404, u);
+    }
+    assert.deepEqual(g.reqs.map((q) => q.kind), ["?/api/login-jobs/7/typo", "?/api/login-jobs//tick"], "판 주소 갈래는 판의 요청으로 남는다");
+    assert.deepEqual(g.strays.map((q) => q.url), ["/api/tools/ask"], "그 밖만 남의 요청");
   } finally { await g.close(); }
 });
 
