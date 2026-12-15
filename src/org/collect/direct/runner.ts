@@ -1,0 +1,118 @@
+// 한 판을 처음부터 끝까지(#5999) — 로그인 파일을 임시 홈에 쓰고 · 통로를 열고 · 읽는 순서를 돌리고 · 닫고 · 요약을 낸다. 던지지 않는다.
+//  어디서 띄우나(샌드박스 · 구성원 자리)는 모른다. 원문은 나오는 대로 낸다(끝에 몰아 내지 않는다 — 도중에 죽어도 거기까지는 남는다).
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { readChatgptCaptures } from "../chatgpt-parse.js";
+import { readCapture, type Capture, type CaptureFile } from "../connector-parse.js";
+import { planProviderOf, type CollectProvider } from "../run-provider.js";
+import { AppStop, makeGate, RunStop, type StopCode } from "./access.js";
+import { ClaudeChannel } from "./channel-claude.js";
+import { CodexChannel } from "./channel-codex.js";
+import { ChannelError, type ChannelApp, type ChannelOpts, type HarnessChannel } from "./channel.js";
+import { captureLine, jobApps, readDirectJob, summaryLine, type SummaryLine } from "./job.js";
+import { loginFileOf } from "./login.js";
+import { readListing, readUnits } from "./read-order.js";
+
+/** 하네스마다 — 실행 파일의 이름과 통로. 새 하네스는 여기 한 줄을 더한다. */
+const HARNESS: Readonly<Record<CollectProvider, { bin: string; open: (o: ChannelOpts) => HarnessChannel }>> = {
+  claude: { bin: "claude", open: (o) => new ClaudeChannel(o) },
+  chatgpt: { bin: "codex", open: (o) => new CodexChannel(o) },
+};
+
+const APP_CODE: Readonly<Record<ChannelApp["status"], StopCode | null>> = {
+  connected: null, "needs-auth": "app-auth", pending: "timeout", failed: "other", missing: "app-missing",
+};
+
+export interface RunnerInput {
+  /** job.json 의 글 · 로그인 파일의 글(못 읽었으면 null). */
+  job: string | null; login: string | null;
+  /** 작업 폴더 — 임시 홈을 이 안에 만들고 끝나면 지운다. */
+  cwd: string;
+  /** 하네스 실행 파일(없으면 이름으로 찾는다). */
+  bin?: string | null;
+  /** 한 줄을 낸다 — 다 나갈 때까지 기다린다. */
+  write: (line: string) => Promise<void>;
+  signal?: AbortSignal;
+  /** 시험이 줄여 쓰는 값. */
+  tune?: { quotaWaitsMs?: readonly number[]; callTimeoutMs?: number; appsWaitMs?: number; openMs?: number };
+}
+
+export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
+  const t0 = Date.now();
+  let provider: CollectProvider | null = null;
+  let channel: HarnessChannel | null = null;
+  let home = "";
+  let gate: ReturnType<typeof makeGate> | null = null;
+  let secrets: string[] = [];
+  const apps = new Map<string, { app: string; status: string; code: StopCode | null }>();
+  const files: CaptureFile[] = [];
+  let out: Promise<void> = Promise.resolve();
+  //  빌린 토큰은 어떤 줄에도 없어야 한다 — 하네스가 오류 글에 되비춰도(오류 글은 이미 가렸다 · 여기는 결과까지 보는 마지막 겹).
+  const write = (line: string): void => {
+    let s = line;
+    for (const v of secrets) s = s.split(v).join("<token>");
+    //  받는 쪽이 끊겼으면 더 읽을 까닭이 없다 — 하네스를 닫아 판을 끝낸다.
+    out = out.then(() => input.write(s)).catch(() => { void channel?.close(); });
+  };
+  const onAbort = (): void => { void channel?.close(); };
+  input.signal?.addEventListener("abort", onAbort);
+
+  let stop: StopCode | null = null;
+  try {
+    let job: ReturnType<typeof readDirectJob>;
+    try { job = readDirectJob(input.job ?? ""); } catch { throw new RunStop("bad-job"); }
+    const { plan, mailbox } = job;
+    provider = planProviderOf(plan)!;
+    for (const app of jobApps(plan)) apps.set(app, { app, status: "unknown", code: null });
+    let raw: unknown = null;
+    try { raw = JSON.parse(input.login ?? ""); } catch { /* 아래에서 멈춘다 */ }
+    const login = loginFileOf(provider, raw, t0);
+    if (!login) throw new RunStop("bad-login");
+    secrets = login.secrets;
+    if (login.expired) throw new RunStop("login");
+
+    home = await fs.mkdtemp(path.join(input.cwd, "home-"));
+    const file = path.join(home, login.path);
+    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await fs.writeFile(file, login.text, { mode: 0o600 });
+    const cwd = path.join(home, "work");
+    await fs.mkdir(cwd);
+
+    if (input.signal?.aborted) throw new RunStop("canceled");
+    const deadline = t0 + job.timeoutSec * 1000;
+    const h = HARNESS[provider];
+    channel = h.open({ bin: input.bin || h.bin, home, cwd, secrets, appsWaitMs: input.tune?.appsWaitMs, openMs: input.tune?.openMs });
+    await channel.open();
+    const found = await channel.apps([...apps.keys()]);
+    for (const a of apps.values()) {
+      a.status = found.get(a.app)?.status ?? "missing";
+      a.code = APP_CODE[a.status as ChannelApp["status"]];
+    }
+    gate = makeGate({
+      provider, channel, apps: found, deadline, signal: input.signal, quotaWaitsMs: input.tune?.quotaWaitsMs, callTimeoutMs: input.tune?.callTimeoutMs,
+      emit: (f) => { files.push(f); write(captureLine(f)); },
+    });
+    const onAppStop = (app: string, e: AppStop): void => { apps.get(app)!.code = e.code; };
+    const kept = (): Capture[] => (provider === "chatgpt" ? readChatgptCaptures(files) : files.map(readCapture).filter((c): c is Capture => !!c)).filter((c) => c.error == null);
+    if (plan.mode === "listing") {
+      const app = String(plan.app);
+      if (!apps.get(app)!.code) try { await readListing(gate, provider, app, mailbox); } catch (e) { if (e instanceof AppStop) onAppStop(app, e); else throw e; }
+    } else {
+      await readUnits(gate, provider, plan, { mailbox, kept, skip: (app) => !!apps.get(app)?.code, onAppStop });
+    }
+  } catch (e) {
+    stop = input.signal?.aborted ? "canceled" : e instanceof RunStop || e instanceof ChannelError ? e.code : "other";
+  }
+  input.signal?.removeEventListener("abort", onAbort);
+  await channel?.close().catch(() => undefined);
+  if (home) await fs.rm(home, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+
+  const s = gate?.stats;
+  const line = summaryLine({
+    provider, done: stop == null, code: stop ?? [...apps.values()].find((a) => a.code)?.code ?? null, apps: [...apps.values()],
+    calls: s?.calls ?? 0, retried: s?.retried ?? 0, failed: s?.failed ?? 0, failures: s?.failures ?? {}, captures: files.length, ms: Date.now() - t0,
+  });
+  write(line);
+  await out;
+  return JSON.parse(line) as SummaryLine;
+}
