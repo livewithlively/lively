@@ -284,6 +284,18 @@ try {
     assert.deepEqual(await stages(other), [3, 3]);
   }));
 
+  await t("RR2 같은 만료 안내를 건너뛸 때 알리지 않은 새 중단을 장부에 올리지 않음", () => withTwoUnits(async (first, run) => {
+    await health(other, "login_broken", "slack", NOW - HOUR);
+    const ended = (endsAt) => ({ ...activeLogin(endsAt), timeLimit: true });
+    assert.equal((await run(NOW, ended(NOW))).sent, 1);
+    await q("UPDATE collect_unit SET state='excluded' WHERE id=$1", [first]);
+    await health(other, "login_broken", "notion", NOW + HOUR);
+    assert.equal((await run(NOW + 6 * HOUR, ended(NOW))).sent, 0);
+    assert.equal((await run(NOW + 12 * HOUR, ended(null))).sent, 1);
+    assert.equal((await run(NOW + 18 * HOUR, ended(null))).sent, 0);
+    assert.deepEqual(await stages(other), [3, 3]);
+  }));
+
   await t("RR2 유효한 로그인을 관측한 뒤 기한 없는 옛 종료를 새 날짜에 연결하지 않음", async () => {
     await reset();
     const targets = new Map([[a, { assigned: true, stopped: true, stoppedUnits: { 1: NOW - HOUR } }]]);

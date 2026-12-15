@@ -92,11 +92,14 @@ async function recordStage(db: Db, memberId: string, at: Date, notice: {
   const history = row.sent_stages;
   const { stage, expiryKey } = notice;
   const advance = expiryKey !== null && (history[expiryKey] ?? 0) < stage;
-  const episode = stage === 3 ? notice.stoppedUnits ?? {} : null;
+  const observed = stage === 3 ? Object.entries(notice.stoppedUnits ?? {}) : null;
   const prior = row.stop_episode;
+  const continuing = observed?.filter(([id, since]) => prior?.[id] === since) ?? [];
   // 기한 없는 이전 로그인과 날짜가 확인된 로그인이 같은 것인지 알 수 없다. 확인한 날짜는 그 날짜의 발송 기록으로만 판단한다.
-  const alreadySent = expiryKey !== null ? !advance
-    : prior !== null && episode !== null && Object.entries(episode).some(([id, since]) => prior[id] === since);
+  const alreadySent = expiryKey !== null ? !advance : continuing.length > 0;
+  // 알림을 보내는 경우에만 새 중단을 기록한다. 중복 조회는 이미 알렸고 계속 멈춘 단위만 남긴다.
+  const episode = observed && !alreadySent ? Object.fromEntries(observed)
+    : continuing.length ? Object.fromEntries(continuing) : null;
   if (advance) history[expiryKey] = stage;
   if (advance || episode) {
     await db.query(
