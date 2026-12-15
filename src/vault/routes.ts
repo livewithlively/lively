@@ -16,7 +16,7 @@
 //
 // 왜 capability 가 아니라 라우트인가: 이 길들은 AI 표면에 두면 안 된다(사람만). MCP 에 없고, REST 어댑터의 공통 문(토큰이면 통과)을 타지 않는다.
 //  AI 가 쓰는 것은 capabilities/vault.ts 의 vault_list · browser_fill_secret 둘뿐이다(값을 보지 않는다).
-// 모든 길은 암호 관리가 켜진 워크스페이스에서만 열린다(vault/enabled.ts · 기본 꺼짐) — 꺼진 곳에서는 404 { code: not_enabled }.
+// 모든 길은 암호 관리가 켜진 워크스페이스에서만 열린다(vault/enabled.ts) — 꺼진 곳에서는 404 { code: not_enabled }.
 import type express from "express";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../capabilities/rest-util.js";

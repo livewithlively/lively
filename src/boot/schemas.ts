@@ -9,10 +9,12 @@
 //  (구 activity_ku_ref/activity_task→knowledge_unit FK 는 2026-06-24 v6 드랍됨.)
 import { initItemSchema } from "../items/store.js";
 import { initOrgSchema } from "../org/schema.js";
+import { migrateVaultDefault } from "../org/schema/runtime-config.js";
 import { init as initDomainmapSchema } from "../domainmap/core/schema.js";
 import { initActivitySchema } from "../activity/schema.js";
 import { initV6Schema } from "../v6/schema.js";
 import { initConnectorRunSchema } from "../connectors/run-schema.js";
+import { itemsPool } from "../db/client.js";
 import { ensureTenantColumn, pinIdentityGlobalTenant, refreshTenantDefault } from "../db/tenant-column.js";
 import { reconcilePersonalUploadVisibilitySafe } from "../v6/vis-personal-unlock.js"; // #4007 — 개인 업로드 자동 잠금 소급 해제(멱등)
 import { migrateDistillerPresetTextSafe } from "../org/distill/preset-text-migrate.js"; // #4824 — 프리셋 레인의 저장된 문구 이관(멱등)
@@ -57,6 +59,7 @@ export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> 
   //  단일 테넌트에서는 값이 상수라 동작이 달라지지 않는다 — SQL 방언을 하나로 유지하기 위한 것이다.
   const tc = await ensureTenantColumn();
   if (tc.ddl) note(`tenant column ready (테이블 ${tc.tables} · DDL ${tc.ddl})`);
+  await migrateVaultDefault(itemsPool);
   //  ensureTenantColumn 은 컬럼이 **없는** 표에만 손대므로, 기본값 식을 고쳐도 이미 컬럼이 붙은 표는
   //  옛 식을 그대로 물고 있다. 여기서 따라잡는다(멱등 — 이미 맞는 표는 건드리지 않는다).
   //  pin 과의 순서는 무관하다 — 신원 전역 표는 상수 기본값이라 이 조회(current_setting 기반만)에 안 잡힌다.

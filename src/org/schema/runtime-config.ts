@@ -173,9 +173,9 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     -- #6107 관리자 세션의 바로 확정 스위치. 기본 꺼짐 — 켜면 관리자의 대화 세션에서 «바로 확정»(apply)으로 낸 변경안이 판정함을 거치지 않고 반영된다.
     --  에이전트의 실행 · 에이전트로 일하는 세션은 이 스위치와 상관없이 판정을 받는다. 사람이 화면에서만 켠다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS record_session_apply BOOLEAN NOT NULL DEFAULT false;
-    -- #5918 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
+    -- #6283 암호 관리는 기본으로 켜진다. 기존 기본값은 테넌트 컬럼이 준비된 뒤 migrateVaultDefault 에서 바꾼다.
     --  꺼진 워크스페이스에는 주소 · 도구 · 앱이 없다(저장한 칸은 남는다). 읽기 · 쓰기는 vault/enabled.ts 가 따로 한다.
-    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT true;
     -- #1291 맥락 유형별 공개범위 켜기/끄기. 키가 없으면 '켜짐'(현행 동작) — 새 축이 추가돼도 자동으로 켜진 채 시작한다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS visibility_axes JSONB NOT NULL DEFAULT '{}'::jsonb;
     -- #5598 새 프로젝트 공개 방식 — 'invite'(초대제: 만든 사람과 초대한 사람만) | 'open'(전체 공개: 초안만 닫혔다가 풀리면 전원).
@@ -314,5 +314,27 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   //  세터는 아직 없다(코드 기본값을 올리는 판에서 연다 — 먼저 열면 관리자가 미리 켠다). 읽기는 chatgptCollectEnabled 가 이 칸만.
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_chatgpt_enabled BOOLEAN;
+  `);
+}
+
+/** 이전 기본값으로 꺼진 암호 관리를 켜고, 같은 워크스페이스의 감사 이력에 남은 명시적 끄기는 보존한다(#6283). */
+export async function migrateVaultDefault(pool: Pool): Promise<void> {
+  await pool.query(`
+    DO $$ BEGIN
+      -- 스키마 초기화가 겹쳐도 기본값 판정과 이전이 한 번에 끝나야 한다.
+      LOCK TABLE org_runtime_config IN ACCESS EXCLUSIVE MODE;
+      IF EXISTS (SELECT 1 FROM pg_attribute a
+                   JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                  WHERE a.attrelid = 'org_runtime_config'::regclass AND a.attname = 'vault'
+                    AND pg_get_expr(d.adbin, d.adrelid) = 'false') THEN
+        UPDATE org_runtime_config AS config SET vault = true
+         WHERE config.vault = false
+           AND NOT EXISTS (SELECT 1 FROM org_content_audit AS audit
+                            WHERE audit.tenant_id = config.tenant_id
+                              AND audit.entity = 'org_runtime_config' AND audit.entity_key = '1' AND audit.op = 'update'
+                              AND audit.after->'vault' = 'false'::jsonb);
+        ALTER TABLE org_runtime_config ALTER COLUMN vault SET DEFAULT true;
+      END IF;
+    END $$;
   `);
 }

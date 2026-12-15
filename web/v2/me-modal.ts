@@ -507,7 +507,7 @@ function accountPane(data: any, logins: any, close: () => void): HTMLElement {
   }
   if (logins && logins.oidcAvailable) kids.push(field('회사 계정 로그인', companyLoginRow(logins)));
   //  사이트 로그인(#5918) — 값과 설정은 [암호 관리] 앱 한 곳에 있다. 이 창은 그리로 잇기만 한다(사본을 두지 않는다).
-  //   암호 관리가 켜진 워크스페이스에서만 선다(featureOn('vault') — 기본 꺼짐).
+  //   암호 관리가 켜진 워크스페이스에서만 선다(featureOn('vault') — 기본 켜짐).
   if (featureOn('vault')) kids.push(el('div', { class: 'v2me-more-k', text: '사이트 로그인' }),
     moreLink('#/passwords', '암호 관리', 'AI 가 값을 보지 않고 넣는 사이트 로그인(아이디 · 비밀번호 · 2단계 인증) · 이 컴퓨터 연결', close));
   kids.push(selfUpdateField());

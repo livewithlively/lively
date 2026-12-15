@@ -1,9 +1,7 @@
-// 암호 관리의 워크스페이스 스위치(#5918) — 기본 꺼짐. 화면 · DB 없이 잰다(scripts/agents-app.test.mjs 의 A 절과 같은 방식).
-//  왜: 원준 2026-12-06 «위험하니까 거기까지 닫진 않았으면» — main 에 들어간 암호 관리가 구축형(어니스트 · 고위드)의 다음 배포에 딸려 가도
-//   켜지 않은 워크스페이스에서는 앱 · 주소 · AI 도구가 하나도 서지 않아야 한다. 한 군데라도 스위치를 안 보면 그 길로 새어 나간다.
+// 암호 관리의 워크스페이스 스위치(#5918, #6283). 기본은 켜짐이고, 관리자가 끄면 앱 · 주소 · AI 도구가 모두 닫힌다.
 //
 //  사양 엣지 표 — 행마다 시험이 있다
-//   S1  새 워크스페이스(값을 정한 적 없음) → 꺼짐 · S2a 저장 값이 정확히 true → 켜짐 · S2b 칸/표가 없는 옛 DB(새로 들인 칸의 부재) → 꺼짐(오류 아님)
+//   S1  새 워크스페이스(값을 정한 적 없음) → 켜짐 · S2a 저장 값이 있으면 그 값을 사용 · S2b 칸/표가 없는 옛 DB → 꺼짐(오류 아님)
 //   S2c 그 밖의 읽기 실패 → 주소 · 도구는 실패로 답하고, 보여 주기만 하는 자리는 꺼짐으로 접는다
 //   S3  꺼진 채 사람 주소(/api/ui/vault/* 전부) → 사람 확인보다 먼저 404 not_enabled
 //   S4  꺼진 채 AI 도구 셋(vault_list · browser_fill_secret · vault_save_ask) → 첫 줄에서 404 · 세션의 도구 목록에서도 빠짐 · 묶음의 이름 = 실제 MCP 도구 이름
@@ -42,11 +40,11 @@ const PKG = (() => { try { return JSON.parse(read("apps/builtin/passwords/lively
 
 // ── 서버 ─────────────────────────────────────────────────────────────────
 // S1
-ok(/ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT false;/.test(SCHEMA), "S1 새 워크스페이스는 꺼짐이다(org_runtime_config.vault 기본 false)");
+ok(/ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT true;/.test(SCHEMA), "S1 새 워크스페이스는 켜짐이다(org_runtime_config.vault 기본 true)");
 
 // S2
 const enabledFn = (EN.match(/export async function vaultEnabled\(\)[\s\S]*?\n\}/) || [""])[0];
-ok(/SELECT vault FROM org_runtime_config WHERE id = 1/.test(enabledFn) && /\?\.vault === true;/.test(enabledFn), "S2a 저장 값이 정확히 true 일 때만 켜짐이다", enabledFn.slice(0, 200));
+ok(/SELECT vault FROM org_runtime_config WHERE id = 1/.test(enabledFn) && /r\.rows\.length === 0 \|\| r\.rows\[0\]\.vault === true;/.test(enabledFn), "S2a 설정 행이 없으면 켜짐이고, 행이 있으면 저장 값을 쓴다", enabledFn.slice(0, 200));
 ok(/new Set\(\["42703", "42P01"\]\)/.test(EN) && /if \(NOT_INSTALLED\.has\([^\n]*\)\) return false;\s*throw e;/.test(enabledFn), "S2b 칸 · 표가 없는 옛 DB 는 꺼짐 · S2c 그 밖의 읽기 실패는 던진다", enabledFn.slice(-160));
 ok(/export const vaultEnabledSafe = \(\): Promise<boolean> => vaultEnabled\(\)\.catch\(\(\) => false\);/.test(EN), "S2c 보여 주기만 하는 자리의 읽기는 실패를 꺼짐으로 접는다");
 
