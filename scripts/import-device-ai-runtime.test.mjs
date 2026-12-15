@@ -11,7 +11,7 @@ const bundle = buildSync({stdin:{contents:"export {mountDeviceAiList} from './we
 async function run() {
   const r={errors:[]}; window.addEventListener('error',e=>r.errors.push(e.message)); window.addEventListener('unhandledrejection',e=>r.errors.push(String(e.reason)));
   const sleep=ms=>new Promise(z=>setTimeout(z,ms));
-  let localCalls=0,starts=0,importCalls=0,currentId='this';
+  let localCalls=0,starts=0,importCalls=0,currentId='this',holdFacts=null;
   const keys=['claude','codex','antigravity','cursor','grok'];
   const devices=[{id:'this',name:'My laptop',online:true,harnesses:['claude','codex'],logins:{claude:false,codex:false}},
     {id:'other',name:'Office',online:true,harnesses:['claude','codex','grok'],logins:{claude:true,codex:false}},
@@ -19,6 +19,7 @@ async function run() {
     {id:'offline',name:'Sleeping',online:false,harnesses:['claude'],logins:{claude:true}},
     {id:'fourth',name:'Fourth',online:true,harnesses:['codex'],logins:{codex:true}}];
   window.fetch=async (url,init)=>{const p=new URL(String(url),location.href).pathname; if(p.endsWith('/ai-login/start'))starts++;
+    if(p.endsWith('/ai-accounts')&&holdFacts)await holdFacts;
     return new Response(JSON.stringify(p.endsWith('/ai-accounts')?{accounts:keys.map(key=>({key,label:key,installed:true,loggedIn:false,scope:'member',appLogin:key==='codex'})),devices}:p.endsWith('/headless')?{needed:false}:p.endsWith('/ai-login/state')?{loggedIn:false,url:'https://auth.openai.com/codex/device',code:'TEST-ONLY',step:'open-url'}:{ok:true,state:'none'}),{headers:{'content-type':'application/json'}});};
   window.confirm=()=>true;
   window.livelyDesktop={computer:{state:async()=>({tools:[{id:'claude',installed:true}],node:{id:currentId,connected:true},gatewayUrl:location.origin}),onChange:()=>()=>{},aiLogin:()=>{importCalls++;return new Promise(()=>{});},aiPcLogin:()=>{localCalls++;return new Promise(()=>{});}}};
@@ -38,6 +39,8 @@ async function run() {
   const plate=track.querySelector('.cnh-device-plate');
   const tab=id=>track.querySelector(`[data-device-id="${id}"]`);
   const tap=id=>tab(id).dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+  let releaseFacts;
+  holdFacts=new Promise(resolve=>{releaseFacts=resolve;});
   const from=plate.getBoundingClientRect().left;
   tap('other');
   const first=plate.getAnimations()[0];
@@ -48,6 +51,9 @@ async function run() {
   second.pause(); second.currentTime=0;
   r.slider={moved:mid>from,retargeted:Math.abs(plate.getBoundingClientRect().left-mid)<1,
     canceled:first.playState==='idle',selected:active().dataset.device};
+  await sleep(0);
+  r.firstSwitchCards=active().querySelectorAll('.ob-ai-card').length;
+  holdFacts=null; releaseFacts();
   tab('third').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Home'}));
   r.slider.keyboard={selected:active().dataset.device,focussed:document.activeElement===tab('@this'),
     aligned:Math.abs(plate.getBoundingClientRect().left-tab('@this').getBoundingClientRect().left)<1,
@@ -102,7 +108,7 @@ async function run() {
 const page=`<!doctype html><html data-theme="light"><meta charset="utf-8">${css.map(f=>`<link rel="stylesheet" href="${path.basename(f)}">`).join('')}<style>body{margin:0}</style><div class="cnh"><div class="cnh-scroll"><div class="cnh-wrap"><div class="cnh-duo"><section id="panel" data-sec="ai" class="cnh-panel"><div class="cnh-ph"><h2>AI</h2></div><p class="cnh-pd">기기마다 쓰는 AI로 로그인합니다.</p><div id="devices" class="cnh-device-selector"></div><div class="ob-root cnh-ai"><div id="cnhAiList"></div></div></section><section id="files" data-sec="files" class="cnh-panel"><div class="cnh-ph"><h2>파일</h2></div><p class="cnh-pd">파일과 폴더를 가져옵니다.</p><div class="cnh-fcols"><div class="cnh-fcol"><div class="cnh-drop">Files</div></div><div class="cnh-sync">폴더 동기화</div></div></section></div><section class="cnh-gal">Apps</section></div></div></div><pre id="out"></pre><script type="text/plain" id="src">${bundle.replace(/<\/script/gi,'<\\/script')}</script><script>(${run.toString()})().catch(e=>document.getElementById('out').textContent=JSON.stringify({fatal:String(e.stack)})+'ENDRESULT');</script>`;
 const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:10000,timeoutMs:30000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
 const r=JSON.parse(result.text); console.log(JSON.stringify(r));
-assert.deepEqual(r.errors,[]);assert.deepEqual(r.slider,{moved:true,retargeted:true,canceled:true,selected:'third',keyboard:{selected:'@this',focussed:true,aligned:true,animations:0},keptFocus:true});assert.equal(r.initial.tabs,3);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
+assert.deepEqual(r.errors,[]);assert.equal(r.firstSwitchCards,5);assert.deepEqual(r.slider,{moved:true,retargeted:true,canceled:true,selected:'third',keyboard:{selected:'@this',focussed:true,aligned:true,animations:0},keptFocus:true});assert.equal(r.initial.tabs,3);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
 assert.ok(r.cards.every(c=>c.h===150&&c.y===r.cards[0].y));
 assert.equal(r.localCalls,1);assert.ok(r.closed&&r.same&&r.closeRestored);assert.equal(r.reopenCalls,1);assert.ok(r.registrationPreserved);
 assert.equal(r.overlay.before.h,r.overlay.after.h);assert.ok(r.overlay.panel.y>=r.overlay.card.b);assert.ok(r.overlay.panel.r<=r.overlay.files.x||r.overlay.panel.y>=r.overlay.files.b);

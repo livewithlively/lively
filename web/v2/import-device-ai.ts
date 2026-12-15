@@ -83,9 +83,15 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     if (!entry) {
       const listHost = el('div', { class: 'ob-opt-cards ob-ai cnh-device-cards', id: tabId(id) + '-cards', role: d.central ? null : 'tabpanel', 'aria-labelledby': d.central ? null : tabId(id), 'data-device': id }) as HTMLElement;
       host.append(listHost);
+      let firstPaint = true;
       const list = mountAiList(listHost, { ...hooks, fixedCards: true, probe: d.central, alive,
         onLogin: (key) => hooks.onLogin?.(key, d.central) ?? false,
-        loadRows: async () => { await loadFacts(); return rowsFor(current(id) || { ...d, online: false }); },
+        loadRows: async () => {
+          // The selector already has device facts when a tab first opens.
+          if (firstPaint) firstPaint = false;
+          else await loadFacts();
+          return rowsFor(current(id) || { ...d, online: false });
+        },
         createPanel: (a, reload) => {
           const target = current(id);
           if (!target?.online || a.disabled) return guidance(target || { ...d, online: false }, a);
@@ -116,10 +122,11 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       });
       observer.observe(listHost, { childList: true, subtree: true });
       entry = { host: listHost, list, observer }; lists.set(id, entry);
+    } else {
+      void entry.list.reload();
     }
     entry.host.hidden = false;
     entry.host.dataset.offline = String(!d.online);
-    void entry.list.reload();
     paintSelector(previous);
   };
   const deviceButton = (d: ImportDevice, inMenu = false): HTMLButtonElement => {
