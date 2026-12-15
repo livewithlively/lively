@@ -649,7 +649,7 @@ export async function bootV2(): Promise<void> {
   announceDeskTitlebar();
   // 모바일 크롬(#1777) — 바는 그리드 맨 앞, 배경막은 맨 뒤. 데스크톱에선 둘 다 display:none 이라 그리드 열 순서에 안 낀다.
   if (!SOLO) {
-    mobile = mountMobileChrome(root, sideEl!, asideEl!, () => omniOpen());
+    mobile = mountMobileChrome(root, sideEl!, asideEl!);
     //  문턱(≤900)을 넘나들면 활성 탭의 서랍 단추를 다시 맞춘다 — 종전엔 활성화·마운트 때만 계산돼 창을 줄이면 단추가 없었다.
     mobile.onChange(() => { const t = tabsApi?.current(); if (t) applyTabChrome(t); });
     mobile.onSheetClosed(() => drawSide());   // #4632 탭 바로 연 구역 목록을 닫으면 사이드바를 지금 화면(앱)의 것으로 되돌린다

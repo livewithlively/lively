@@ -109,7 +109,7 @@
 /* (#6205 원준 2026-12-14 «여백 · 카드 디자인이 다 엉망») 테두리를 겹치지 않는다 — 밝힌 칸은 흰 바탕 + 그림자로 떠오르고(파란 고리 없음),
    지금 할 걸음은 옅은 파란 바탕만(안쪽 테두리 없음) · 칸 가장자리와 같은 안쪽 여백을 둔다. */
 .cnh .ob-ai .ob-ai-item.cnh-lspot > .aiacct-login { position: relative; z-index: 6; border-color: transparent; background: var(--card); box-shadow: 0 24px 60px -20px rgba(18, 24, 38, .45), 0 0 0 100vmax rgba(18, 24, 38, .5); }   /* 줄은 display: contents(아래 .cnh-ai) — 그림자는 안내 칸이 진다 */
-.cnh .ob-ai .ob-ai-item.cnh-lspot .ob-gs.cnh-lspot-step { margin: -12px -12px; padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--blue) 7%, var(--card)); }
+.cnh .ob-ai .ob-ai-item.cnh-lspot .ob-gs.cnh-lspot-step { margin: -12px -12px; padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 7%, var(--card)); }
 /* 처음 설정 말풍선 — AI 가 연결되는 중이면 진행 한 줄(설치 몇 % · 브라우저에서 로그인)이 조금 더 또렷하다 */
 .cnh-coach[data-phase="install"] .cnh-coach-s, .cnh-coach[data-phase="login"] .cnh-coach-s { opacity: .9; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) {
@@ -159,7 +159,7 @@
 .upf-all { display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 12.5px; color: var(--ink-sub); cursor: pointer; }
 .upf-list { display: flex; flex-direction: column; gap: 6px; max-height: min(52vh, 440px); overflow: auto; padding: 2px; }
 .upf-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 13px; cursor: pointer; }
-.upf-row:has(.upf-ck:checked) { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 5%, var(--surface)); }
+.upf-row:has(.upf-ck:checked) { border-color: var(--blue); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 5%, var(--surface)); }
 .upf-ck { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--blue); cursor: pointer; }
 .upf-ic { display: grid; place-items: center; width: 28px; height: 28px; flex: none; color: var(--muted); }
 .upf-ic svg { width: 22px; height: 22px; }
@@ -236,9 +236,9 @@
 .cnh-tile > .cnh-cbx, .cnh-tile > .cnh-pill { position: absolute; top: 12px; right: 12px; }
 .cnh-cbx { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid var(--line-net-2); background: var(--surface); color: var(--on-fill); }
 .cnh-cbx svg { width: 13px; height: 13px; }
-.cnh-tile[data-state="sel"] { border: 2px solid var(--blue); padding: 13px; background: color-mix(in srgb, var(--blue) 4%, var(--surface)); }
+.cnh-tile[data-state="sel"] { border: 2px solid var(--blue); padding: 13px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 4%, var(--surface)); }
 .cnh-tile[data-state="sel"] > .cnh-cbx { top: 11px; right: 11px; border-color: var(--blue-fill); background: var(--blue-fill); }
-.cnh-tile[data-state="doing"], .cnh-tile[data-state="next"] { border-color: var(--line-note); background: color-mix(in srgb, var(--blue) 3%, var(--surface)); }
+.cnh-tile[data-state="doing"], .cnh-tile[data-state="next"] { border-color: var(--line-note); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 3%, var(--surface)); }
 .cnh-tile[data-state="doing"] .cnh-tile-s, .cnh-tile[data-state="next"] .cnh-tile-s { color: var(--blue); font-weight: 700; }
 .cnh-tile[data-state="turn"] { border: 2px solid var(--warn); padding: 13px; background: var(--warn-bg); }
 .cnh-tile[data-state="turn"] .cnh-tile-s { color: var(--warn-text); font-weight: 800; }
@@ -351,7 +351,7 @@
 .cnh-sh-b:has(> .cnh-web-frame > .cnh-web[hidden]) > .cnh-web-frame { display: none; }
 .cnh-sh-left { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; padding: 22px; border-right: 1px solid var(--line); background: var(--surface); }
 .cnh-sheet[data-talk="true"] .cnh-sh-left { gap: 0; padding: 0; overflow: hidden; }
-.cnh-now { padding: 16px; border: 1.5px solid var(--line-note); border-radius: 16px; background: color-mix(in srgb, var(--blue) 5%, var(--surface)); }
+.cnh-now { padding: 16px; border: 1.5px solid var(--line-note); border-radius: 16px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 5%, var(--surface)); }
 /* 내 차례 — 주황 테두리 대신 채운 빨강(원준 2026-12-11 «주황 테두리 구림 · 확 눈에 띄게» → 2026-12-12 파랑 말고 빨강). 브라우저 틀도 같은 빨강으로 숨 쉰다. */
 .cnh-now[data-who="me"] { border-color: var(--turn); background: var(--turn); color: var(--on-fill); box-shadow: 0 12px 28px -12px rgba(var(--turn-rgb), .7); }
 .cnh-now[data-who="me"] .cnh-now-t { color: var(--on-fill); }
@@ -418,7 +418,7 @@
 .cnh-plan-st { margin-left: auto; font-size: 11.5px; font-weight: 800; color: var(--muted); white-space: nowrap; }
 .cnh-plan-i[data-state="turn"] { border-color: var(--turn); background: color-mix(in srgb, var(--turn) 8%, var(--surface)); }
 .cnh-plan-i[data-state="turn"] .cnh-plan-st { color: var(--turn-ink); }
-.cnh-plan-i[data-state="doing"] { border-color: var(--line-note); background: color-mix(in srgb, var(--blue) 4%, var(--surface)); }
+.cnh-plan-i[data-state="doing"] { border-color: var(--line-note); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 4%, var(--surface)); }
 .cnh-plan-i[data-state="doing"] .cnh-plan-st { color: var(--blue); }
 .cnh-plan-i[data-state="done"] .cnh-plan-st { color: var(--ok); }
 .cnh-plan-i[data-state="wait"] .cnh-plan-nm, .cnh-plan-i[data-state="skip"] .cnh-plan-nm { color: var(--ink-sub); font-weight: 600; }
@@ -533,7 +533,7 @@
 /* ── AI 가 하는 동안의 움직임(#6065 원준 2026-12-11) — 멈춘 건지 하는 중인지 보이게 ──
    · 흐르는 막대: 지금 할 일 칸 · 가져오는 중인 칸의 아래 가장자리 · 접은 한 줄
    · 숨 쉬는 점: «AI가 하는 중» 머리 · 차례 목록의 지금 줄 · 단계 표시의 지금 단계 */
-.cnh-flow { position: relative; height: 4px; margin-top: 12px; border-radius: 2px; background: color-mix(in srgb, var(--blue) 14%, transparent); overflow: hidden; }
+.cnh-flow { position: relative; height: 4px; margin-top: 12px; border-radius: 2px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 14%, transparent); overflow: hidden; }
 .cnh-flow::before { content: ''; position: absolute; top: 0; bottom: 0; left: -40%; width: 40%; border-radius: 2px; background: var(--blue); animation: cnh-flow 1.4s ease-in-out infinite; }
 @keyframes cnh-flow { 0% { left: -40%; } 100% { left: 100%; } }
 .cnh-live { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--blue); vertical-align: 1px; animation: cnh-live 1.2s ease-in-out infinite; }

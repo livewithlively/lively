@@ -369,14 +369,14 @@ a.shx-chip:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 4
 .shx-rail-r.done .shx-ic { color: var(--mint-deep); }
 .shx-rail-r.proj { min-height: 36px; padding-bottom: 4px; }
 .shx-rail-bar { position: absolute; left: 8px; right: 8px; bottom: 3px; height: 2px; border-radius: 2px; background: var(--line-row); overflow: hidden; }
-.shx-rail-bar::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--v, 0%); border-radius: 2px; background: color-mix(in srgb, var(--blue) 45%, var(--bg)); }
+.shx-rail-bar::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--v, 0%); border-radius: 2px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 45%, var(--bg)); }
 .shx-rail-more { align-self: flex-start; height: 28px; padding: 0; border: 0; background: none; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--muted-2); cursor: pointer; }
 .shx-rail-more:hover { color: var(--blue); }
 .shx-days { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; height: 108px; }
 .shx-day { display: grid; grid-template-rows: 14px minmax(0, 1fr) 16px; gap: 3px; justify-items: center; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 6px; background: none; font: inherit; color: var(--muted-2); cursor: pointer; }
 .shx-day:disabled { cursor: default; }
 .shx-day-n { font-size: 11px; font-weight: 700; line-height: 14px; color: var(--ink-sub); font-variant-numeric: tabular-nums; }
-.shx-day-bar { align-self: end; width: 100%; max-width: 28px; height: var(--v, 0%); min-height: 3px; border-radius: 5px 5px 2px 2px; background: color-mix(in srgb, var(--blue) 30%, var(--bg)); }
+.shx-day-bar { align-self: end; width: 100%; max-width: 28px; height: var(--v, 0%); min-height: 3px; border-radius: 5px 5px 2px 2px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg)); }
 .shx-day:hover:not(:disabled) .shx-day-bar, .shx-day.today .shx-day-bar { background: var(--blue); }
 .shx-day.zero .shx-day-bar { background: var(--line-row); }
 .shx-day-l { font-size: 11px; font-weight: 600; line-height: 16px; }
@@ -436,7 +436,7 @@ a.shx-chip:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 4
 
 @keyframes shx-busy { 50% { opacity: .35; } }
 @keyframes shx-spin { to { transform: rotate(360deg); } }
-@keyframes shx-flash { 0% { background: color-mix(in srgb, var(--blue) 22%, transparent); } 100% { background: transparent; } }
+@keyframes shx-flash { 0% { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 22%, transparent); } 100% { background: transparent; } }
 @keyframes shx-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 @media (prefers-reduced-motion: reduce) {
   .shx-dot.busy, .shx-skel-r i, .shx-ibtn.spin .shx-ic { animation: none; }

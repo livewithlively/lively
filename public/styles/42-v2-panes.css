@@ -295,7 +295,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .nkp-opts { display: flex; flex-direction: column; gap: 6px; }
 .nkp-opt { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); font-size: 13px; color: var(--ink); cursor: pointer; min-width: 0; }
 .nkp-opt:hover { border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); }
-.nkp-opt.on { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+.nkp-opt.on { border-color: var(--blue); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 10%, transparent); }
 .nkp-opt.off { opacity: .45; cursor: default; }
 .nkp-opt.off:hover { border-color: var(--line); }
 .nkp-radio { margin: 0; flex: none; accent-color: var(--blue); }
@@ -563,7 +563,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 @container (max-width: 300px) { .pn-fcol.k { display: none; } }
 
 /* 끌어 만든 사각형 — 파인더의 선택 상자. */
-.pn-fmarq { position: absolute; z-index: 3; border: 1px solid var(--blue); background: rgba(45,107,240,.12); border-radius: 2px; pointer-events: none; }
+.pn-fmarq { position: absolute; z-index: 3; border: 1px solid var(--blue); background: color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 12%, transparent); border-radius: 2px; pointer-events: none; }
 .pn-fmarq[hidden] { display: none; }
 
 /* 우클릭 메뉴 — 화면 어디서든 그 자리에. */

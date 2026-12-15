@@ -195,8 +195,8 @@
   .cm-grip-se { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
   .cm-grip-ne { top: 0; right: 0; width: 14px; height: 14px; cursor: nesw-resize; }
   .cm-grip-sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: nesw-resize; }
-  .cm-grip:hover { background: color-mix(in srgb, var(--blue) 22%, transparent); }
-  .cm-grip:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 14px 0 0 0; background: color-mix(in srgb, var(--blue) 22%, transparent); }
+  .cm-grip:hover { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 22%, transparent); }
+  .cm-grip:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 14px 0 0 0; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 22%, transparent); }
 
   /* 카드가 뷰어 아래 모서리의 배율 단추를 가린다(2026-09-27 실측). 배율 단추는 카드 **반대쪽** 아래에 둔다 —
      카드가 오른쪽에 있으면 왼쪽, 왼쪽에 있으면(세션 쪽 기본 자리, 2026-10-09) 제자리(오른쪽). side-card.ts 가 cm-card-left 를 건다. */

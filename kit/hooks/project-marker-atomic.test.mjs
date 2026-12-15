@@ -27,6 +27,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = process.env.MARKER_HOOK_DIR || path.join(HERE, "examples");
 const HOOKS = ["project-pull", "project-pull-turn", "project-push"];
 const RUN_MS = 600;
+const DEADLINE_MS = 12_000;
+const MIN_READS = 1000;
+const MIN_WRITES = 100;
 
 let pass = 0, fail = 0;
 const check = (n, cond, why = "") => { if (cond) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n}${why ? " — " + why : ""}`); } };
@@ -41,14 +44,18 @@ function markerFns(file) {
   return new Function("fs", "path", `${src.slice(a, b + 2)}\nreturn { readMarker, writeMarker };`)(fs, path);
 }
 
-//  읽는 쪽 — 정해진 시간 동안 쉬지 않고 읽어 «JSON 으로 안 읽히거나 project_id 가 없는» 판을 센다.
+//  읽는 쪽 — 쓰기가 끝날 때까지 쉬지 않고 읽어 «JSON 으로 안 읽히거나 project_id 가 없는» 판을 센다.
 const READER = `
 const fs = require("node:fs");
-const f = process.argv[1], until = Date.now() + Number(process.argv[2]);
+const [f, ready, observed, done, timeout, minReads] = process.argv.slice(1);
+const until = Date.now() + Number(timeout);
 let reads = 0, torn = 0, missing = 0;
+fs.writeFileSync(ready, "");
 while (Date.now() < until) {
+  if (reads % 64 === 0 && fs.existsSync(done)) break;
   let s; try { s = fs.readFileSync(f, "utf8"); } catch { missing++; continue; }
   reads++;
+  if (reads === Number(minReads)) fs.writeFileSync(observed, "");
   try { const j = JSON.parse(s); if (!j || j.project_id !== 7) torn++; } catch { torn++; }
 }
 process.stdout.write(JSON.stringify({ reads, torn, missing }));
@@ -64,15 +71,30 @@ for (const id of HOOKS) {
     fs.mkdirSync(live);
     const file = path.join(live, "project.json");
     fs.writeFileSync(file, JSON.stringify({ project_id: 7, sync: "both", last_pull: 0 }) + "\n");
-    const child = spawn(process.execPath, ["-e", READER, file, String(RUN_MS)], { env: { ...process.env, ...offlineLivelyEnv() }, stdio: ["ignore", "pipe", "inherit"] });
+    const ready = path.join(root, "reader-ready");
+    const observed = path.join(root, "reader-observed");
+    const done = path.join(root, "writer-done");
+    const child = spawn(process.execPath, ["-e", READER, file, ready, observed, done, String(DEADLINE_MS * 2), String(MIN_READS)], { env: { ...process.env, ...offlineLivelyEnv() }, stdio: ["ignore", "pipe", "inherit"] });
     let out = ""; child.stdout.setEncoding("utf8"); child.stdout.on("data", (c) => { out += c; });
     const closed = new Promise((r) => child.on("close", r));
     let writes = 0;
-    const until = Date.now() + RUN_MS + 200;   // 읽는 쪽이 뜨는 동안에도 쓴다 — 읽는 내내 쓰기가 겹치게
-    while (Date.now() < until) fns.writeMarker(root, { last_pull: ++writes });
-    await closed;
+    try {
+      const readyBy = Date.now() + DEADLINE_MS;
+      while (!fs.existsSync(ready) && Date.now() < readyBy) await new Promise((r) => setTimeout(r, 10));
+      if (fs.existsSync(ready)) {
+        const start = Date.now();
+        // 읽기가 시작된 뒤부터 센다. 파일시스템이 느려도 두 쪽이 최소 횟수만큼 겹친다.
+        while (Date.now() < readyBy &&
+               (Date.now() - start < RUN_MS || writes < MIN_WRITES || !fs.existsSync(observed))) {
+          fns.writeMarker(root, { last_pull: ++writes });
+        }
+      }
+    } finally {
+      fs.writeFileSync(done, "");
+      await closed;
+    }
     let r = null; try { r = JSON.parse(out); } catch { r = null; }
-    check(`${id} 배선 — 쓰는 동안 읽는 쪽이 충분히 읽었다(읽기 1천 번 이상 · 쓰기 1백 번 이상)`, !!r && r.reads >= 1000 && writes >= 100, JSON.stringify({ r, writes }));
+    check(`${id} 배선 — 쓰는 동안 읽는 쪽이 충분히 읽었다(읽기 1천 번 이상 · 쓰기 1백 번 이상)`, !!r && r.reads >= MIN_READS && writes >= MIN_WRITES, JSON.stringify({ r, writes }));
     check(`${id} 표식을 고쳐 쓰는 동안 읽는 쪽은 빈 파일 · 반쪽 JSON · project_id 없는 판을 한 번도 안 본다`, !!r && r.torn === 0 && r.missing === 0, JSON.stringify({ r, writes }));
     const final = fns.readMarker(root);
     check(`${id} 고쳐 쓴 값이 남는다(마지막 last_pull · 앞의 칸 보존)`, final?.last_pull === writes && final?.project_id === 7 && final?.sync === "both", JSON.stringify(final));

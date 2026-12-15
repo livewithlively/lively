@@ -46,6 +46,27 @@
   .wk-board { overflow-x: auto; }   /* 프로젝트 보드의 가로 스크롤 상자(.pjv-board-scroll)는 원래부터 auto 다 */
 }
 
+/* 밝은 하늘색 UI 바탕의 휴대폰 팔레트. 포털과 독립 화면도 쓸 수 있도록 루트에 둔다. */
+@media (max-width: 640px), (max-width: 900px) and (max-height: 500px) {
+  html:root[data-theme],
+  html:root:not([data-theme]) {
+    --phone-mint-wash: color-mix(in srgb, var(--mint) 5%, var(--bg));
+    --phone-mint-tint: color-mix(in srgb, var(--mint) 9%, var(--bg));
+    --phone-mint-selection: color-mix(in srgb, var(--mint) 13%, var(--bg));
+    --phone-mint-cover: color-mix(in srgb, var(--brand-mint) 18%, white);
+    --phone-mint-pigment: var(--mint);
+    --bg-punch: var(--phone-mint-tint);
+    --bg-note: var(--phone-mint-wash);
+    --bg-sel: var(--phone-mint-selection);
+    --line-note: color-mix(in srgb, var(--mint) 22%, var(--line));
+  }
+  html :is(.ds3, .h3-page) {
+    --d3-blue-tint: var(--d3-mint-tint);
+    --d3-aura-b: color-mix(in srgb, var(--d3-mint) 10%, transparent);
+    --bg-sel: color-mix(in srgb, var(--d3-mint) 13%, var(--bg));
+  }
+}
+
 @media (max-width: 640px) {
   /* ── 0. 뿌리 ─────────────────────────────────────────────────────────────── */
   #v2-root { --v2-mtabs-h: 0px; }
@@ -58,9 +79,9 @@
     --blue-fill: var(--phone-accent);
     --blue-fill-deep: #13B68C;
     --on-blue-fill: var(--on-mint-fill);
-    --bg-sel: color-mix(in srgb, var(--phone-accent) 11%, var(--bg));
-    --bg-punch: color-mix(in srgb, var(--phone-accent) 8%, var(--bg));
-    --bg-note: color-mix(in srgb, var(--phone-accent) 7%, var(--bg));
+    --bg-sel: var(--phone-mint-selection);
+    --bg-punch: var(--phone-mint-tint);
+    --bg-note: var(--phone-mint-wash);
     --gi-c-chat: var(--phone-accent-text);
     --gi-c-proj: var(--phone-accent-text);
     --gi-c-wiki: var(--phone-accent-text);
@@ -113,8 +134,8 @@
   /* 서랍 안 목록 줄 — 손가락 크기(44px) 그대로, 글자 15px. */
   .v2-side-sec { padding: 14px 16px 6px 18px; }
 
-  /* 독과 [나] 판은 화면 아래 같은 받침을 쓴다. */
-  .v2-mtabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 43; display: block; height: 0; }
+  /* 독은 본문 위에 뜬다. [나] 판과 공유하는 위치 기준에는 높이와 배경을 주지 않는다. */
+  .v2-mtabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 43; display: block; height: 0; background: transparent; }
   #v2-root.phone-has-dock {
     --phone-dock-height: 62px;
     --phone-dock-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
@@ -124,20 +145,29 @@
     /* 아이폰에서는 홈 표시줄 위에 앱 탐색 막대를 낮게 띄운다. */
     #v2-root.phone-has-dock { --phone-dock-bottom: max(10px, calc(env(safe-area-inset-bottom, 0px) - 12px)); }
   }
-  #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]) { padding-bottom: var(--phone-dock-space); }
-  #v2-root:is(.ob-ghost,.ob-import) .v2-phone-dock { display: none; }
+  #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden])::after {
+    content: ''; flex: 0 0 var(--phone-dock-space); pointer-events: none;
+  }
+  #v2-root.phone-has-dock.m-side .v2-side { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--phone-dock-space)); }
+  #v2-root.phone-has-dock:is(.ob-ghost,.ob-import,:has(.v2-main > .v2-tabpane:not([hidden]) .sc-mode-term:not(.v2-try *))) {
+    --phone-dock-space: 0px;
+    & .v2-phone-dock { display: none; }
+  }
   @media (hover: none) {
-    #v2-root:has(.v2-home-launch :is(textarea,input:not([type=file]):not([readonly])):focus) .v2-phone-dock { display: none; }
-    #v2-root.phone-has-dock:has(.v2-home-launch :is(textarea,input:not([type=file]):not([readonly])):focus) { --phone-dock-space: 0px; }
+    #v2-root.phone-has-dock:has(.v2-main > .v2-tabpane:not([hidden]) :is(textarea:not([readonly]),input:is(:not([type]),[type=text],[type=search],[type=email],[type=tel],[type=url],[type=number],[type=password]):not([readonly]),[contenteditable]:not([contenteditable=false])):focus) {
+      --phone-dock-space: 0px;
+      & .v2-phone-dock { display: none; }
+      & .v2-home-launch { justify-content: flex-start; }
+    }
   }
   .v2-phone-dock:not([hidden]) {
     position: absolute; inset: auto max(20px,env(safe-area-inset-right,0px)) var(--phone-dock-bottom) max(20px,env(safe-area-inset-left,0px));
     display: block; padding: 4px; border: 1px solid color-mix(in srgb,var(--line-net) 54%,transparent); border-radius: 999px;
-    background: linear-gradient(180deg,color-mix(in srgb,var(--surface) 42%,transparent),transparent 68%),
-      color-mix(in srgb,var(--surface) 24%,transparent);
+    background: linear-gradient(180deg,color-mix(in srgb,var(--surface) 30%,transparent),transparent 60%),
+      color-mix(in srgb,var(--surface) 13%,transparent);
     box-shadow: inset 0 1px 1px var(--phone-dock-shine), inset 0 -1px 1px color-mix(in srgb,var(--surface) 45%,transparent),
-      0 3px 10px rgba(var(--shadow-ink),.10);
-    -webkit-backdrop-filter: blur(12px) saturate(165%); backdrop-filter: blur(12px) saturate(165%);
+      0 2px 7px rgba(var(--shadow-ink),.09);
+    -webkit-backdrop-filter: blur(7px) saturate(165%); backdrop-filter: blur(7px) saturate(165%);
     -webkit-user-select: none; user-select: none;
   }
   .v2-phone-dock-track { position: relative; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); touch-action: pan-y; }
@@ -153,14 +183,13 @@
   .v2-phone-dock-icon.filled { fill: currentColor; stroke: none; }
   .v2-phone-dock-tab:is([aria-current="page"],[data-dock-tint]) .v2-phone-dock-icon { color: var(--phone-accent); }
   .v2-phone-dock-tab:is([aria-current="page"],[data-dock-tint]) > span:last-child { color: var(--phone-accent-text); }
-  .v2-phone-dock-count { position: absolute; top: -3px; right: -6px; min-width: 12px; padding: 0 2px; border-radius: 999px;
-    background: var(--danger); color: white; font-size: 9px; font-style: normal; text-align: center; }
   .v2-phone-dock-lens {
     position: absolute; inset: 4px auto 4px 4px; overflow: hidden; pointer-events: none; border-radius: 999px;
     box-shadow: inset 0 1px 1px var(--phone-dock-shine);
     background: color-mix(in srgb,var(--ink) 9%,transparent); contain: paint;
   }
   .v2-phone-dock-lens:not(.dragging) { transition: scale .2s ease; }
+  .v2-phone-dock-lens.is-idle:not(.dragging) { visibility: hidden; }
   .v2-phone-dock-lens.dragging { scale: 1.09 1.07; }
   .v2-phone-dock-optics { position: absolute; inset: 0; opacity: 0; background: color-mix(in srgb,var(--surface) 28%,transparent); }
   .v2-phone-dock-optics .v2-phone-dock-track { position: absolute; inset: 0 auto auto 0; }
@@ -242,11 +271,9 @@
   .v2-title { font-size: 20px; }
   /* 한글 keep-all 은 폰 폭에선 한 어절이 줄을 통째로 밀어낸다 — 어절 안에서도 꺾이게. */
   .v2-desc, .v2-h1, .v2-title, .v2-frame-h .t { word-break: normal; overflow-wrap: anywhere; }
-  /* 홈 — 가운데 정렬은 폰에서 위험하다: 내용이 화면보다 길면 flex 가운데 정렬은 위·아래로 똑같이 넘쳐 **위쪽은 스크롤로도 못 닿는다**
-     (390×664 실측: 날짜 줄이 y=-12, 인사말이 검색 줄 밑 — 원준 2026-09-20 "위에 검색 바 때문에 잘려 보여"). 데스크톱의
-     아래 여백 clamp(40px,14vh,130px) 도 폰에선 93px 을 그냥 먹었다. 위에서부터 쌓고, 넘치면 판(.v2-tabpane)이 굴린다. */
+  /* 공간이 남는 홈은 맨 윗줄과 독 사이에 안쪽 여백을 나눈다. 긴 내용은 위에서부터 스크롤한다. */
   .v2-home { flex: 1 0 auto; padding: 12px 16px 16px; }
-  .v2-home-launch { justify-content: flex-start; padding: clamp(14px, 2.5dvh, 22px) 20px 18px; }
+  .v2-home-launch { justify-content: safe center; padding: 14px 20px 8px; }
   .v2-home-launch .v2-home-eyebrow { line-height: 20px; }
   .v2-home-launch .v2-h1 { margin-top: 5px; font-size: clamp(21px, 6.6vw, 28px); line-height: 1.16; letter-spacing: -.052em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .v2-home-launch .v2-home-sub, .v2-home-eyebrow > :is(.st, .sep) { display: none; }
@@ -309,7 +336,6 @@
   .v2-home-app { min-width: 0; padding: 4px 0; }
   .v2-home-app:nth-child(n+5) { display: none; }
   @media (max-height: 680px) {
-    .v2-home-launch { padding-top: 14px; }
     .v2-home-launch .v2-dest-grid { margin-top: 12px; }
     .v2-phone-home-recents { margin-top: 8px; }
     .v2-phone-home-session:nth-of-type(n+3) { display: none; }
@@ -663,6 +689,7 @@
   .sc-wrap .sc-head .sc-pair { display: none; }
   .sc-wrap .sc-head:is([data-term="wait"], [data-term="err"], [data-term="end"]) .sc-pair:not([hidden]) { display: inline-flex; }
   .sc-side, .sc-phone-home { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex: none; border: 0; background: none; color: var(--ink); border-radius: 999px; }
+  .sc-phone-home-ic { width: 22px; height: 22px; fill: currentColor; }
   .sc-side-ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
   .sc-wrap .sc-head-r .sc-act { height: 36px; min-width: 40px; padding: 0 10px; font-size: 14.5px; }
   /* #4443 [붙은 앱] 이름은 5글자 남짓에서 자른다. 연결 상태와 [화면 복구]가 함께 뜰 때는 단추를 걷는다: 그때 오른쪽 단추가 300px 를 넘어

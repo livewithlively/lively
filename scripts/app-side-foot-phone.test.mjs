@@ -197,7 +197,7 @@ async function PAGE_PHONE(inner) {
     R.p6close = t.st();
     t.f.remove();
   }
-  // P9 — 폰 홈에는 독이 있고, 서랍과 터미널에서는 숨는다.
+  // P9 — 폰 홈·앱·서랍·대화에는 독이 있고, 활성 터미널에서만 가린다.
   {
     const t = await make(390);
     const D = t.f.contentDocument;
@@ -207,10 +207,27 @@ async function PAGE_PHONE(inner) {
     const a = t.st(); const homeDock = dockShown(); await t.click(); const b = t.st();
     R.p9 = { home: a, afterClick: b, tabBtns: dock?.querySelectorAll("button").length, homeDock, drawerDock: dockShown(), tabsH: Math.round(t.mc.tabs.getBoundingClientRect().height) };
     await t.click();
-    t.mc.setRoute?.("#/s/example"); R.p9SessionDock = dockShown();
-    t.mc.setRoute?.("#/inbox"); R.p9Inbox = dock?.querySelector("[aria-current=page]")?.getAttribute("data-page");
-    dock?.querySelector('[data-page="apps"]')?.click(); await sleep(30);
-    R.p9DockApps = !!D.querySelector(".v2-pad"); D.querySelector(".v2-pad-cancel")?.click(); await sleep(30);
+    dock?.querySelector('[data-page="sessions"]')?.click();
+    R.p9SessionLink = t.f.contentWindow.location.hash;
+    t.mc.setRoute?.("#/app/sessions");
+    R.p9ListDock = dockShown() && dock?.querySelector("[aria-current=page]")?.getAttribute("data-page");
+    const main = D.querySelector(".v2-main");
+    const pane = D.createElement("div");
+    pane.className = "v2-tabpane";
+    pane.innerHTML = '<div class="sc-wrap"></div>';
+    main.append(pane);
+    const session = pane.firstElementChild;
+    t.mc.setRoute?.("#/s/example");
+    R.p9ChatDock = dockShown();
+    session.classList.add("sc-mode-term");
+    R.p9TermDock = dockShown();
+    pane.hidden = true;
+    t.mc.setRoute?.("#/sources");
+    R.p9SourceDock = dockShown() && dock?.querySelector("[aria-current=page]")?.getAttribute("data-page");
+    pane.hidden = false;
+    session.classList.remove("sc-mode-term");
+    t.mc.setRoute?.("#/s/example");
+    R.p9BackToChatDock = dockShown();
     t.mc.appsBtn && t.mc.appsBtn.click(); await sleep(30);
     R.p9hub = [...D.querySelectorAll(".v2-pad-item--hub")].map((n) => n.getAttribute("data-hub"));
     D.querySelector(".v2-pad-cancel")?.click(); await sleep(30);
@@ -308,9 +325,10 @@ same([P.p4n && P.p4n.menu, P.p4w && P.p4w.menu], [false, true], "P4 문턱을 �
 same(P.p5, no, "P5 ☰ 로 연 서랍이 열린 채 사이드바 없는 앱으로 — 서랍을 닫고 ☰ 를 걷는다");
 same(P.p6, { tab: true, open: { menu: false, drawer: true, sheet: "wiki" } }, "P6 폰(390) · 사이드바 없는 앱에서 탭 「위키」 — 사람이 고른 구역의 목록이 서고 ☰ 는 여전히 없다");
 same(P.p8, { menu: false, drawer: true, sheet: "wiki" }, "P8 탭 바로 연 목록이 열린 채 다시 «사이드바 없음» — 사람이 고른 목록은 그대로");
-same(P.p9, { home: { menu: true, drawer: false, sheet: null }, afterClick: { menu: true, drawer: true, sheet: null }, tabBtns: 5, homeDock: true, drawerDock: false, tabsH: 0 },
-  "P9 폰 홈 — 독에 메뉴 다섯 개가 보이고 ☰ 로 서랍을 열면 독이 숨는다");
-same([P.p9SessionDock, P.p9Inbox, P.p9DockApps], [false, "inbox", true], "P9 터미널에서 독 숨김 · 알림 선택 표시 · 앱 찾기 열기");
+same(P.p9, { home: { menu: true, drawer: false, sheet: null }, afterClick: { menu: true, drawer: true, sheet: null }, tabBtns: 5, homeDock: true, drawerDock: true, tabsH: 0 },
+  "P9 폰 홈과 왼쪽 목록에 같은 독이 뜨고 별도 받침의 높이는 0");
+same([P.p9SessionLink, P.p9ListDock], ["#/app/sessions", "sessions"], "P9 세션 버튼을 누르면 목록으로 가고 독에 세션이 선택된다");
+same([P.p9ChatDock, P.p9TermDock, P.p9SourceDock, P.p9BackToChatDock], [true, false, "sources", true], "P9 대화와 자료엔 독을 표시하고 활성 터미널에서만 숨긴다");
 same((P.p9hub || []).slice(-1)[0] === "me" && (P.p9hub || []).includes("sec:home") && (P.p9hub || []).includes("sec:wiki"), true, "P9 #5820 폰 [모든 앱] 맨 위 「바로가기」 — 홈 · … · 위키 · 나");
 same(P.p9wide, 0, "P9 #5820 넓은 폭 앱 찾기엔 「바로가기」 가 없다(경계)");
 same(P.p9wideMenu, { rightMenu: ["목록에서 빼기"], buttonMenu: ["목록에서 빼기"] }, "P9 데스크톱 앱 타일의 우클릭과 단추는 같은 메뉴를 연다");
