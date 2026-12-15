@@ -10,6 +10,8 @@
 //          M5 이 창에서 새로 생긴 항목은 보낸다 · M6 이 창 값 = 서버 값이면 보낼 것 없음 · M7~M8 server: 서버가 이긴다(이 기기에만 있는 것은 지운다)
 //          M9~M11 first: 합친다(둘 다 → 서버 · 이 기기에만 → 올림 · 서버에만 → 받음) · M12 first + 서버 빈 판 → 전부 올림
 //          M13 객체 키 순서는 같은 값 · 배열 순서는 다른 값 · M14 새 기준판은 서버 값만
+//          ★M15 first + 합칠 줄 아는 저장소(배치)에서 양쪽이 다르면 합친다 — 서버 순서 + 이 기기에만 있는 탭 뒤에 · 고정은 선 탭만 · 올리고 받는다
+//          M16 first + 양쪽이 같으면 아무 일 없음 · M17 normal 에선 합치지 않는다(이 창이 안 고쳤으면 서버 값) · A2 기본 앱은 두 기기 것을 다 남긴다
 //   보내기  P1 같으면 안 보냄 · P2 바뀜/새 것 set · P3 기준판에만 del · P4 기준판 비면 전부 set
 //   배치    L1 flat 은 p:<숫자> · 넷(main side bottom pin) · 뷰어 탭 빼고 · L2 숫자 아닌 키 · 객체 아닌 배치는 안 실림
 //          L3 build 는 이 기기의 act · 접힘 · last · seeded · 뷰어 탭(칸 끝 · 고정)을 지킨다 · L4 처음 받는 프로젝트는 기본(펴짐 · 아래 칸 닫힘)
@@ -110,6 +112,23 @@ const baseOf = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, L
 {
   const m = L.mergeEntries({ mine: 1, both: 2 }, { both: 3, theirs: 4 }, { both: L.canon(9) }, "normal");
   eq(m.base, { both: L.canon(3), theirs: L.canon(4) }, "M14 새 기준판은 서버에 있는 항목만, 서버 값으로");
+}
+
+{
+  const U = L.PANE_ADAPTERS.layout.unite;
+  const srv = { main: ["sessions"], side: ["console", "files", "web", "web#2"], bottom: [], pin: ["web#2"] };
+  const mine = { main: ["sessions"], side: ["console", "files", "timeline", "web"], bottom: ["notes"], pin: ["timeline", "web#9"] };
+  const m = L.mergeEntries({ "p:7": mine }, { "p:7": srv }, {}, "first", U);
+  eq(m.entries["p:7"], { main: ["sessions"], side: ["console", "files", "web", "web#2", "timeline"], bottom: ["notes"], pin: ["web#2", "timeline"] },
+    "★M15 first 에서 배치가 다르면 합친다 — 서버 순서 + 이 기기에만 있는 탭(timeline · notes)을 뒤에 · 고정은 선 탭만(web#9 는 없는 탭)");
+  check(m.pending && m.changed.includes("p:7"), "★M15 합친 값은 서버와 달라 올리고, 이 기기와 달라 받은 것으로 알린다");
+  const same = L.mergeEntries({ "p:7": srv }, { "p:7": srv }, {}, "first", U);
+  check(!same.pending && !same.changed.length && J(same.entries) === J({ "p:7": srv }), "M16 first 에서 양쪽이 같으면 아무 일 없다");
+  const norm = L.mergeEntries({ "p:7": mine }, { "p:7": srv }, baseOf({ "p:7": mine }), "normal", U);
+  eq(norm.entries["p:7"], srv, "M17 normal 에선 합치지 않는다 — 이 창이 안 고친 항목은 서버 값(닫은 탭이 되살아나지 않게)");
+  const AP = L.PANE_ADAPTERS.apps;
+  const a = L.mergeEntries(AP.flat(["web", "timeline"]), AP.flat(["files", "web"]), {}, "first", AP.unite);
+  eq(AP.build(a.entries, null), ["files", "web", "timeline"], "A2 기본 앱 — 처음 맞출 때 두 기기에서 더한 것을 다 남긴다(서버 것 먼저)");
 }
 
 // ── 보내기 ────────────────────────────────────────────────────────────────────

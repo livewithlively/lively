@@ -28,6 +28,9 @@ export interface PaneAdapter {
   flat(local: unknown): Flat;
   /** 맞춘 항목들 + 이 기기 저장값(이 기기에만 남는 부분) → 새 저장값. */
   build(entries: Flat, prev: unknown): unknown;
+  /** 기기가 **처음** 맞출 때 같은 항목이 양쪽에 다르게 있으면 — 있으면 둘을 합친 값을, 없으면 서버 값을 쓴다(mergeEntries 'first').
+   *  탭 목록처럼 «둘 다 열어 둔 것» 이 뜻인 저장소만 갖는다 — 맥북에만 열어 둔 탭이 첫 맞춤에서 사라지지 않게. */
+  unite?: (local: unknown, server: unknown) => unknown;
 }
 
 export const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -102,8 +105,19 @@ export function withDeviceLayout(shared: unknown, prev: unknown): Record<string,
   return out;
 }
 /** 배치 저장값 { last, p: { [프로젝트 id]: Layout }, seeded } ↔ 항목 `p:<프로젝트 id>`. last · seeded 는 이 기기 것이다. */
+/** 두 배치의 탭 목록을 합친다 — 서버 순서를 그대로 두고, 이 기기에만 있는 탭을 그 칸 뒤에 붙인다(다른 칸에 이미 있는 탭은 다시 넣지 않는다). */
+export function uniteLayouts(local: unknown, server: unknown): SharedLayout {
+  const s = sharedLayout(server) || { main: [], side: [], bottom: [], pin: [] };
+  const l = sharedLayout(local) || { main: [], side: [], bottom: [], pin: [] };
+  const all = new Set<string>([...s.main, ...s.side, ...s.bottom]);
+  const out: SharedLayout = { main: [...s.main], side: [...s.side], bottom: [...s.bottom], pin: [...s.pin] };
+  for (const z of ZONES) for (const k of l[z]) if (!all.has(k)) { out[z].push(k); all.add(k); }
+  for (const k of l.pin) if (!out.pin.includes(k) && all.has(k)) out.pin.push(k);
+  return out;
+}
 export const layoutAdapter: PaneAdapter = {
   name: 'layout',
+  unite: uniteLayouts,
   flat(local) {
     const out: Flat = {};
     if (!isObj(local) || !isObj(local.p)) return out;
@@ -146,6 +160,11 @@ export const PANE_ADAPTERS: Readonly<Record<PaneStoreName, PaneAdapter>> = {
     name: 'apps',
     flat: (local) => { const l = tabList(local, 40); return l && l.length ? { list: l } : {}; },
     build: (entries) => tabList(entries.list, 40) || [],
+    //  사람이 더한 기본 앱 — 두 기기에서 각각 더한 것을 다 남긴다(항목 값은 { list } 꼴이 아니라 목록 그 자체로 온다 — flat 의 값).
+    unite: (local, server) => {
+      const pick = (v: unknown): string[] => (isObj(v) ? tabList(v.list, 40) : tabList(v, 40)) || [];
+      return tabList([...pick(server), ...pick(local)], 40) || [];
+    },
   },
 };
 
@@ -175,9 +194,10 @@ export interface MergeOut {
  *   · 'normal' — 기준판이 있다(이 창이 서버와 맞춘 뒤).
  *   · 'server' — 이 기기가 전에 맞춘 적이 있는데 이 창은 처음이다: **서버가 이긴다**(지금 값을 기준판으로 본다). 창을 닫기 전에
  *                못 보낸 고침은 잃는다 — 대신 다른 기기에서 닫은 탭 · 지운 주소가 이 기기의 옛 사본에서 되살아나 다시 올라가지 않는다.
- *   · 'first'  — 이 기기가 처음 맞춘다: **합친다** — 둘 다 있는 항목은 서버가 이기고, 이 기기에만 있는 항목은 올린다(옛 기억을 잃지 않는다).
+ *   · 'first'  — 이 기기가 처음 맞춘다: **합친다** — 이 기기에만 있는 항목은 올리고, 둘 다 있는 항목은 합칠 줄 알면(unite — 배치 · 기본 앱)
+ *                합치고 아니면 서버가 이긴다(옛 기억을 잃지 않는다 — 맥북에만 열어 둔 탭이 첫 맞춤에서 사라지지 않는다).
  */
-export function mergeEntries(local: Flat, server: Flat, base: Readonly<Record<string, string>>, mode: MergeMode): MergeOut {
+export function mergeEntries(local: Flat, server: Flat, base: Readonly<Record<string, string>>, mode: MergeMode, unite?: (local: unknown, server: unknown) => unknown): MergeOut {
   const entries: Flat = {};
   const nextBase: Record<string, string> = {};
   const changed: string[] = [];
@@ -188,6 +208,15 @@ export function mergeEntries(local: Flat, server: Flat, base: Readonly<Record<st
     const s = k in server ? canon(server[k]) : undefined;
     const b = mode === 'normal' ? base[k] : mode === 'server' ? l : (s !== undefined ? l : undefined);
     if (s !== undefined) nextBase[k] = s;
+    //  처음 맞추는데 양쪽에 다르게 있고 합칠 줄 아는 저장소면 — 합친 값(서버와 다르면 올리고, 이 기기와 다르면 받은 것으로 알린다).
+    if (mode === 'first' && unite && l !== undefined && s !== undefined && l !== s) {
+      const u = unite(local[k], server[k]);
+      const cu = canon(u);
+      entries[k] = u;
+      if (cu !== l) changed.push(k);
+      if (cu !== s) pending = true;
+      continue;
+    }
     if (l === b) {
       if (s !== undefined) entries[k] = server[k];
       if (s !== l) changed.push(k);

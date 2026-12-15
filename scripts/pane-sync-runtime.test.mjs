@@ -9,6 +9,7 @@
 //
 //  엣지 표(행마다 단언 하나 이상):
 //   S1 ★처음 맞추는 기기가 다른 기기의 판을 받는다 — 서버에만 있는 웹 탭(web#2)이 곁칸에 서고, 같은 세션에서 켜 둔 탭(web#2)이 켜지고, 그 주소가 실린다
+//   S1c ★처음 맞출 땐 합친다 — 이 기기에만 열어 둔 탭(타임라인)도 남고, 합친 배치가 서버로 간다(다른 기기에도 선다)
 //   S1b 서버로 가는 배치에는 탭 목록(main · side · bottom · pin)만 실린다 — 켜진 탭 · 접힘은 안 실린다
 //   S2 이 창에서 탭을 고르면 서버로 간다(켜 둔 탭 · 같은 창의 표식)
 //   S3 ★다른 창이 저장했다는 사건(스트림 «pane»)이 오면 새 탭(web#3)이 바로 선다 — 떠 있는 웹 칸의 주소는 그대로(사람이 안 보는 창의 페이지를 옮기지 않는다)
@@ -88,8 +89,8 @@ async function PAGE_MAIN() {
   window.ResizeObserver = class { constructor(cb) { this.cb = cb; } observe() {} unobserve() {} disconnect() {} };
   window.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(e) { setTimeout(() => this.cb([{ target: e, isIntersecting: true }]), 0); } unobserve() {} disconnect() {} };
 
-  // ── 이 기기(맥북)의 옛 사본 — 같은 프로젝트 · 같은 세션인데 웹 탭이 하나뿐이고 그 탭을 켜 두었다 ──
-  localStorage.setItem("lively_panes_layout_v2", JSON.stringify({ p: { 7: { ...LAY(["console", "tasks", "files", "knowledge", "web"]), act: { main: "sessions", side: "web", bottom: null }, sideOn: true, bottomOn: false } } }));
+  // ── 이 기기(맥북)의 옛 사본 — 같은 프로젝트 · 같은 세션인데 웹 탭이 하나뿐이고 그 탭을 켜 두었다 · 이 기기에만 타임라인을 열어 두었다 ──
+  localStorage.setItem("lively_panes_layout_v2", JSON.stringify({ p: { 7: { ...LAY(["console", "tasks", "files", "knowledge", "web", "timeline"]), act: { main: "sessions", side: "web", bottom: null }, sideOn: true, bottomOn: false } } }));
   localStorage.setItem("pn_web_url", JSON.stringify({ [SID]: A1 }));
   localStorage.setItem("pn_act_by_sess", JSON.stringify({ [SID]: { side: "web" } }));
 
@@ -179,12 +180,14 @@ const check = (cond, n, got) => { if (cond) { pass++; console.log(`ok  ${n}`); }
 const A1 = "https://a.example/1", A2 = "https://a.example/2", B2 = "https://b.example/2";
 
 check(!R.fatal && !R.err, "장면이 던지지 않았다", R.fatal || R.err);
-check(Js(R.before?.tabs) === Js(["console", "tasks", "files", "knowledge", "web"]) && R.before?.on === "web" && R.before?.src === A1,
+check(Js(R.before?.tabs) === Js(["console", "tasks", "files", "knowledge", "web", "timeline"]) && R.before?.on === "web" && R.before?.src === A1,
   "S0 (배선) 맞추기 전 — 이 기기의 옛 사본(웹 탭 하나 · 켜짐 · 주소 A1)으로 먼저 그린다", R.before);
 const s1 = R.s1 || {};
 check(s1.tabs?.includes("web#2") && s1.on === "web#2" && s1.src === B2 && s1.gets >= 1,
   "★S1 처음 맞추는 기기가 다른 기기의 판을 받는다 — web#2 가 서고 켜지고 그 주소(B2)가 실린다", s1);
 const layPosted = (s1.posts || []).flatMap((p) => Object.values((p.set || {}).layout || {}));
+check(s1.tabs?.includes("timeline") && s1.tabs?.includes("web#2") && layPosted.some((v) => (v.side || []).includes("timeline") && (v.side || []).includes("web#2")),
+  "★S1c 처음 맞출 땐 합친다 — 이 기기에만 연 타임라인도 남고, 합친 배치(web#2 + 타임라인)가 서버로 간다", { tabs: s1.tabs, layPosted });
 check(layPosted.every((v) => Object.keys(v).every((k) => ["main", "side", "bottom", "pin"].includes(k))),
   "S1b 서버로 가는 배치에는 탭 목록만(켜진 탭 · 접힘 없음)", layPosted);
 const s2 = R.s2 || {};

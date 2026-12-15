@@ -172,7 +172,7 @@ async function doPull(reason: Reason): Promise<void> {
     const raw = readRaw(st.key);
     const prev = parse(raw);
     const server = isObj(res.entries[st.name]) ? res.entries[st.name] : {};
-    const m = mergeEntries(st.flat(prev), st.flat(st.build(server, null)), bases?.[st.name] ?? {}, mode);
+    const m = mergeEntries(st.flat(prev), st.flat(st.build(server, null)), bases?.[st.name] ?? {}, mode, st.unite);
     next[st.name] = m.base;
     if (m.pending) pending = true;
     if (m.changed.length) {
