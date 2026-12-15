@@ -141,7 +141,7 @@ export interface OutboxExec {
   peek(lines?: number): Promise<PaneSeen>;
   /** `acceptTrustDialog` 에 줄 키 — 부를 때마다 새로 받는다 */
   trustKeys(): TrustKeys;
-  /** 친다 — `opts.paste` 는 붙여넣기로 싣는다(#4818 · send-keys 규약 ⑤ — Claude Code 세션만) */
+  /** 친다 — `opts.paste` 는 붙여넣기로 싣는다(Claude Code 및 물음표가 들어간 코덱스 일반 지시). */
   type(text: string, opts?: SendKeysOpts): Promise<TypeResult>;
   /** 미제출 방어 Enter — 실패는 삼킨다(다음 에코 창이 판정한다) */
   enter(): Promise<void>;

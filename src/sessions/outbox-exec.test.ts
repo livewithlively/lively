@@ -514,6 +514,30 @@ test("E13 control 행(설정 명령) + full — sent/control-no-echo · 에코�
   assert.equal(r.sentTo("keys").length, 0);
 });
 
+test("코덱스의 일반 질문은 호스트에 키 입력 대신 붙여넣어 물음표가 본문으로 들어간다", async () => {
+  const question = "제출 양식도 필요해? 본문만 내면 되지?";
+  const cases: Array<[string, string, "prompt" | "control", boolean]> = [
+    [question, "codex", "prompt", true],
+    ["?", "codex", "prompt", true],
+    ["본문을 제출해", "codex", "prompt", false],
+    ["주소 ?page=2를 열어", "codex", "prompt", true],
+    ["/review 빠진 게 있어?", "codex", "prompt", false],
+    ["!ls 보고서?", "codex", "prompt", false],
+    ["/model 이름?", "codex", "control", false],
+    [question, "grok", "prompt", false],
+    [question, "claude", "prompt", true],
+  ];
+  for (const [text, harness, kind, paste] of cases) {
+    const r = rig();
+    const outcome = await sendReadyRow({ text, kind }, harness, await outboxExecFor(ID, r.deps), echoes(["confirmed"]).echo);
+    assert.deepEqual(r.sentTo("type"), [{ step: "type", id: ID, text, ...(paste ? { paste } : {}) }], text);
+    assert.deepEqual(outcome, kind === "control"
+      ? { kind: "mark", status: "sent", error: "control-no-echo" }
+      : { kind: "mark", status: "delivered" });
+    assert.equal(r.sentTo("keys").length, 0);
+  }
+});
+
 // ── #4818 제출 지킴이 — 에코를 기다리는 동안 입력칸을 보고, 우리 글이 남아 있을 때만 Enter ───────────────────────────
 //  실측(2.1.301): 글과 Enter 가 한 덩어리로 읽히면 첫 Enter 는 글자 CR, 둘째는 «Removed 1 invisible character · review and press
 //   Enter to send» 로 멈추고 셋째에 제출된다. 종전 배달자는 Enter 를 두 번만 눌러 «글 + 빈 줄, 미제출» 로 멈췄다.

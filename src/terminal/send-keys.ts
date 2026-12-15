@@ -234,7 +234,7 @@ function leadKeysArgv(id: string, lead: string): string[][] {
 }
 
 export interface SendKeysOpts {
-  /** 글을 붙여넣기 조각으로 싣는다(규약 ⑤ — Claude Code 세션만 참). psmux 는 무시한다(입력 표면이 다르다 — 규약 ③).
+  /** 지원이 확인된 입력창에서 글을 붙여넣기 조각으로 싣는다. psmux 는 무시한다(입력 표면이 다르다 — 규약 ③).
    *  글이 키(제어 글자)로 **시작하면** 무시한다(LEADING_KEY 머리말). */
   paste?: boolean;
 }
