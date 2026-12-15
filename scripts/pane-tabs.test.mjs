@@ -257,6 +257,24 @@ let big = [];
 for (let i = 0; i < 21; i++) big = L.pushClosed(big, [{ key: "k" + i, zone: "side", at: 0 }]);
 eq([big.length, big[0][0].key, big[19][0].key], [20, "k1", "k20"], "U5 20 묶음까지만 — 21번째가 오면 가장 오래된 것(k0)을 버린다");
 
+// #6305 웹 칸 페이지가 새 탭으로 연 링크 → 곁칸의 새 웹 탭 — 자리와 켜기(사양 P 행)
+{
+  const pin0 = new Set();
+  const P = (side, slot, o) => L.placeNewWebTab(side, slot, { from: null, background: false, pinned: pin0, sideShown: true, ...o });
+  eq(P(["files", "web", "kn"], "web#2", { from: "web" }), { side: ["files", "web", "web#2", "kn"], activate: true }, "LT1 연 탭 바로 뒤에 서고 켠다(브라우저 관례)");
+  eq(P(["files", "web"], "web#2", { from: null }), { side: ["files", "web", "web#2"], activate: true }, "LT2 연 탭이 곁칸에 없으면(null) 곁칸 끝");
+  eq(P(["files", "web"], "web#3", { from: "web#9" }), { side: ["files", "web", "web#3"], activate: true }, "LT3 연 탭 열쇠가 곁칸에 없으면 끝");
+  eq(L.placeNewWebTab(["web", "files", "kn"], "web#2", { from: "web", background: false, pinned: new Set(["web", "files"]), sideShown: true }).side,
+    ["web", "files", "web#2", "kn"], "LT4 ★ 고정 탭 묶음 안의 연 탭 — 새 탭은 고정 묶음 뒤 첫 자리(묶음 안으로 안 들어간다)");
+  eq(P(["web"], "web#2", { from: "web", background: true }).activate, false, "LT5a ★ ⌘/가운데 클릭 + 연 탭이 펼친 곁칸에 있음 → 켜지 않고 둔다");
+  eq(P(["web"], "web#2", { from: null, background: true }).activate, true, "LT5b 연 탭이 곁칸 밖(아래 칸 · 가운데)이면 background 여도 켠다 — 안 켜면 못 본다");
+  eq(P(["web"], "web#2", { from: "web", background: true, sideShown: false }).activate, true, "LT5c 곁칸이 접혔거나 좁은 폭(서랍)이면 켠다");
+  eq(P(["web"], "web#2", { from: "web", background: false, sideShown: false }).activate, true, "LT5d 보통 클릭은 늘 켠다");
+  eq(P(["files", "web"], "web#2", { from: "web" }).side, ["files", "web", "web#2"], "LT6a 경계: 연 탭이 맨 끝 → 맨 끝에");
+  eq(P([], "web", { from: null }), { side: ["web"], activate: true }, "LT6b 경계: 빈 곁칸 → 그 탭 하나");
+  eq(P(["web", "web#2"], "web#2", { from: "web" }).side, ["web", "web#2"], "LT6c 이미 있는 열쇠는 겹쳐 세우지 않는다(placeKey — 하나만)");
+}
+
 // ── 2부: 셸 배선(web/v2/panes.ts) ──────────────────────────────────────────────
 const PANES = readFileSync(process.env.PANES_SRC || path.join(root, "web/v2/panes.ts"), "utf8");
 const fn = (head) => { const i = PANES.indexOf(head); if (i < 0) return ""; const j = PANES.indexOf("\n  }\n", i); return PANES.slice(i, j + 4); };
@@ -362,6 +380,32 @@ const FILES = readFileSync(process.env.PANES_FILES_SRC || path.join(root, "web/v
 check(/reselect: \(\) => \{ if \(cwd\) goto\(''\); else body\.scrollTop = 0; \},/.test(FILES), "X8 자료의 «처음으로» = 맨 위 폴더(뒤로 가능한 goto) · 이미 맨 위면 목록 맨 위");
 const PARTS = readFileSync(process.env.PANES_PARTS_SRC || path.join(root, "web/v2/panes-parts.ts"), "utf8");
 check(/\n  reselect\?: \(\) => void;\n\}/.test(PARTS), "X9 부품 약속(Part)에 reselect");
+
+// #6305 새 탭 링크 → 곁칸의 새 웹 탭(셸 배선, 사양 PW 행)
+{
+  const at = PANES.indexOf("  const offOpen = liveBrowser ? onTabEvent((ev) => {");
+  const lis = at >= 0 ? PANES.slice(at, PANES.indexOf("  }) : null;", at)) : "";
+  check(lis.length > 0, "PW0 (배선) 새 탭 링크 듣개를 찾았다 — 아래 단언이 무언가를 보고 있다");
+  check(/if \(ev\.type !== 'open' \|\| ev\.claimed \|\| dead\) return;/.test(lis), "PW1 open 사건만 · 이미 받은 것 · 죽은 칸은 건너뛴다");
+  check(/if \(ctx\.memKey\(\) !== ev\.session\) return;/.test(lis), "PW2 ★ 이 칸이 보는 세션(세션 없는 프로젝트 칸이면 p<id>)의 탭만 — 다른 세션 칸에 새 탭이 서지 않는다");
+  check(/const here = !!opener && !!opener\.anchor && wrap\.contains\(opener\.anchor\);/.test(lis)
+    && /if \(ev\.exact \? !here : !\(wrap\.isConnected && wrap\.getClientRects\(\)\.length > 0\)\) return;/.test(lis),
+    "PW3 ★ 첫 판은 연 탭을 품은 칸만(사람이 누른 그 자리) · 둘째 판은 보이는 칸만 — 숨은 화면에 탭을 세워 «안 열렸다» 가 되지 않게");
+  check(/openWebTabFrom\(ev\);\n\s*ev\.claimed = true;/.test(lis), "PW4 세운 뒤 받았다고 적는다(안 적으면 시스템 브라우저도 열린다)");
+  const op = fn("  function openWebTabFrom(ev: TabOpenRequest): void {");
+  check(op.length > 0, "PW5 (배선) openWebTabFrom 을 찾았다");
+  check(/const taken: TabKey\[\] = \[\.\.\.allKeys\(\)\];/.test(op) && /for \(const t of tabsOfSession\(mem\)\) taken\.push\(slotOfKey\(t\.key\) as TabKey\);/.test(op)
+    && /for \(const k of Object\.keys\(storedUrls\(\)\)\) if \(sessionOfKey\(k\) === mem\) taken\.push\(slotOfKey\(k\) as TabKey\);/.test(op)
+    && /const slot = nextTabKey\('web', taken\);/.test(op),
+    "PW6 ★ 새 번호 = 배치 · 그 세션의 탭 대장 · 저장된 주소 어디에도 없는 번호 — 쓰던 탭(사람·AI)의 주소를 덮지 않는다");
+  check(/ensureTab\(slotStoreKey\(mem, slot\), ev\.url\);/.test(op), "PW7 그 칸의 저장 열쇠(slotStoreKey)로 탭을 세우고 곧바로 싣는다 — 웹 칸이 그 탭을 그대로 붙인다");
+  check(/const plan = placeNewWebTab\(lay\.side, slot, \{ from: ev\.exact && lay\.side\.includes\(from\) \? from : null, background: ev\.background, pinned: pinSet\(\), sideShown: lay\.sideOn && !narrow\(\) \}\);/.test(op)
+    && /lay\.side = plan\.side;/.test(op) && /if \(plan\.activate\) \{ addTab\('side', slot\); return; \}/.test(op) && /saveLayout\(\); paintAll\(\);/.test(op),
+    "PW8 ★ 자리·켜기는 placeNewWebTab 표대로 — 켜면 addTab(곁칸을 펴고 저장) · 안 켜면 저장만");
+  check(/\n      offOpen\?\.\(\);   \/\/ #6305/.test(PANES), "PW9 칸이 내려갈 때 듣개를 뗀다(죽은 칸이 새 탭을 받지 않게)");
+  const BT = readFileSync(process.env.BROWSER_TABS_SRC || path.join(root, "web/v2/browser-tabs.ts"), "utf8");
+  check(/listenDialogs\(\);\n  listenNewTabs\(\);\n  return layer;/.test(BT), "PW10 층을 세울 때 새 탭 다리를 구독한다(대화상자와 같은 자리)");
+}
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\n${pass}건 통과`);
 process.exit(fail ? 1 : 0);

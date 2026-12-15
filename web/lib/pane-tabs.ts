@@ -114,6 +114,21 @@ export function placeKey(list: readonly Key[], key: Key, at: number, pinned: Rea
   return [...rest.slice(0, i), key, ...rest.slice(i)];
 }
 
+/**
+ * 웹 칸 페이지가 새 탭으로 연 링크(#6305)의 새 웹 탭 — 곁칸 어디에 세우고 켤지.
+ *  · 자리: 연 탭이 곁칸에 있으면 **그 바로 뒤**(브라우저 관례), 아니면 곁칸 끝. 고정 탭 묶음 안으로는 안 들어간다(placeKey).
+ *  · 켜기: 늘 켠다 — 단 ⌘/가운데 클릭(background)이고 연 탭이 펼친 곁칸에 있을 때만 켜지 않고 둔다(브라우저 관례 — 보던 페이지에 머문다).
+ *    연 탭이 곁칸 밖(아래 칸 · 가운데)이거나 곁칸이 접혀 있으면 켠다 — 안 켜면 새 탭이 생긴 걸 사람이 못 본다.
+ * @param side 지금 곁칸의 탭 열쇠
+ * @param from 연 탭의 곁칸 열쇠(곁칸에 없으면 null)
+ * @param sideShown 곁칸이 펼쳐져 보이나(좁은 폭의 서랍은 false 로 — 켜야 보인다)
+ */
+export function placeNewWebTab(side: readonly Key[], slot: Key, o: { from: Key | null; background: boolean; pinned: ReadonlySet<Key>; sideShown: boolean }): { side: Key[]; activate: boolean } {
+  const i = o.from ? side.indexOf(o.from) : -1;
+  const next = placeKey(side, slot, i >= 0 ? i + 1 : side.length, o.pinned);
+  return { side: next, activate: !(o.background && i >= 0 && o.sideShown) };
+}
+
 export interface Span { left: number; width: number }
 /**
  * 같은 줄 안에서 끄는 중 — 잡은 탭의 **움직이는 쪽 끝**이 어느 이웃의 가운데를 넘었나로 새 자리(이웃이 비켜 준다).

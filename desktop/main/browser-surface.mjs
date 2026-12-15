@@ -155,20 +155,37 @@ export function surfaceNavTarget(url) {
 export const SURFACE_POPUP_LIMIT = 4;
 
 /**
- * 웹 칸 안에서 **새 창**(window.open · target=_blank)을 어디서 열지 (#5025).
+ * 새 창 요청이 **탭 성격**인가 — 브라우저라면 새 탭으로 여는 것들 (#6305).
+ *  · "foreground-tab"  target=_blank 링크 · 기능 문자열 없는 window.open(noopener·noreferrer 만 있어도 이쪽이다 — 크로미움은
+ *                      그 둘을 «창 모양» 으로 치지 않는다)
+ *  · "background-tab"  ⌘/Ctrl+클릭 · 가운데 클릭
+ *  · "new-window" 인데 기능 문자열이 없다 — Shift+클릭(OpenURLFromTab). 크롬은 새 창이지만 웹 칸엔 창이 없다(주소줄 없는 창만 남는다) → 탭.
+ *  disposition 문자열은 Electron 이 준다(v43.3.0 electron_api_web_contents.cc). 그 밖(default · other · 낯선 값)은 탭이 아니다.
+ */
+export function surfaceTabDisposition(disposition, features) {
+  if (disposition === "foreground-tab" || disposition === "background-tab") return true;
+  return disposition === "new-window" && !String(features || "").trim();
+}
+
+/**
+ * 웹 칸 안에서 **새 창**(window.open · target=_blank)을 어디서 열지 (#5025 · #6305).
  *   - "popup"    앱 안의 작은 창으로 연다 — **opener 관계가 산다**. 구글·애플·마이크로소프트의 «팝업 로그인» 은 그 창이
  *                로그인 결과를 opener 로 돌려준다(postMessage). 시스템 브라우저로 넘기면 결과가 돌아올 길이 없다.
+ *   - "tab"      그 웹 칸 탭의 세션 곁칸에 **새 웹 탭**으로 연다(#6305) — 같은 저장소(파티션)라 로그인 상태가 이어진다.
  *   - "external" 시스템 브라우저로 넘긴다
  *   - "deny"     열지 않는다
  *
- * 앱 안으로 들이는 건 **스크립트가 창 기능을 주고 연 팝업**뿐이다 — disposition "new-window" 에 기능 문자열이 있을 때.
- *  Shift+클릭도 "new-window" 지만 기능이 비어 있고 opener 도 없어서(OpenURLFromTab) 앱 안에 열면 주소줄 없는 창만 남는다.
- *  탭 성격(target=_blank 링크 · 기능 없는 window.open = "foreground-tab"/"background-tab")과 함께 시스템 브라우저로 보낸다
- *  (웹 칸엔 탭 줄이 없다 — 웹 칸의 새 탭으로 받는 건 별건, #4993). 열지 말지의 빈도·포커스 판정은 surfaceOpenGate.
- *  disposition 문자열은 Electron 이 준다(v43.3.0 electron_api_web_contents.cc — NEW_POPUP·NEW_WINDOW → "new-window").
- *  빈 주소(about:blank)는 «창을 먼저 열고 주소는 나중에 넣는» 흔한 모양이라 팝업으로는 받고, 시스템 브라우저로는 안 보낸다.
+ * 앱 안 창(popup)은 **스크립트가 창 기능을 주고 연 팝업**뿐이다 — disposition "new-window" 에 기능 문자열이 있을 때.
+ *  탭 성격(surfaceTabDisposition)은 화면이 새 탭을 받는다고 알렸으면(tabs) 웹 칸의 새 탭으로, 아니면(구 웹 UI · 팝업 창 안)
+ *  종전대로 시스템 브라우저로 보낸다. 종전엔 늘 시스템 브라우저였다 — 웹 칸에서 시작한 로그인(이메일 인증 링크 등)이 다른
+ *  브라우저에서 열려 로그인 상태가 갈라졌다(상민 2026-12-15: 프로톤 메일의 Claude 로그인 버튼이 크롬으로 열렸다).
+ *  탭으로 여는 건 http(s)뿐 — DRM 서비스 · mailto · tel 은 종전대로 밖으로, 빈 창 · 열 수 없는 스킴은 거부.
+ *  열지 말지의 빈도·포커스 판정은 surfaceOpenGate.
+ *  빈 주소(about:blank)는 «창을 먼저 열고 주소는 나중에 넣는» 흔한 모양이라 팝업으로는 받고, 탭·시스템 브라우저로는 안 보낸다.
+ * @param {{ url?: string, disposition?: string, features?: string, openPopups?: number, tabs?: boolean }} [o]
+ *   tabs — 그 웹 칸을 품은 화면이 새 탭을 받는다고 알렸나(메인이 정한다 · 엄격히 true 일 때만)
  */
-export function surfaceWindowOpenTarget({ url, disposition, features, openPopups = 0 } = {}) {
+export function surfaceWindowOpenTarget({ url, disposition, features, openPopups = 0, tabs = false } = {}) {
   const raw = String(url || "").trim();
   const blank = !raw || /^about:blank(?:[?#]|$)/i.test(raw);
   if (disposition === "new-window" && String(features || "").trim()) {
@@ -176,7 +193,18 @@ export function surfaceWindowOpenTarget({ url, disposition, features, openPopups
     if (t !== "allow") return t;
     return openPopups >= SURFACE_POPUP_LIMIT ? "deny" : "popup";
   }
-  return surfaceNavTarget(raw) === "deny" ? "deny" : "external";
+  const nav = surfaceNavTarget(raw);
+  if (nav === "deny") return "deny";
+  if (nav === "allow" && tabs === true && surfaceTabDisposition(disposition, features)) return "tab";
+  return "external";
+}
+
+/**
+ * 웹 칸 새 탭 요청(#6305) — 메인이 그 게스트를 품은 화면에 보내는 꼴. 화면은 guest(그 탭의 webContents id)로 어느 세션의
+ *  어느 탭에서 왔는지 찾고, 그 옆에 새 웹 탭을 세운다. ⌘/가운데 클릭(background-tab)만 켜지 않고 둔다(브라우저 관례).
+ */
+export function surfaceTabRequest({ guest, url, disposition } = {}) {
+  return { guest: Number(guest) || 0, url: String(url || ""), background: disposition === "background-tab" };
 }
 
 /** 팝업 창의 최소 크기 — 이보다 작으면 사람이 못 보고 못 닫는다(1×1 창 같은 속임수). */

@@ -49,11 +49,11 @@ import { type CtxRow } from './ctx-menu.js';
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
 import { MUST_APPS, addedAppsFromLast } from '../lib/default-apps.js';   // #6256 후속 — 물려받기 없앰 · 더해 둔 앱은 기본 앱으로
 //  #3870 «곁칸 탭 관리» — 닫은 뒤 갈 곳 · 한꺼번에 닫기 · 끌어 옮길 자리 · 폭 · 닫은 탭 다시 열기(규칙은 lib, 끌기 손은 v2/pane-tabdrag).
-import { bottomShown, bulkTargets, dropAppsTab, fitName, landZone, landingAfterClose, landingInApp, normalizePins, newTabPart, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
+import { bottomShown, bulkTargets, dropAppsTab, fitName, landZone, landingAfterClose, landingInApp, normalizePins, newTabPart, placeKey, placeNewWebTab, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
 import { beginTabDrag, cancelTabDrag, consumeDragClick, type DragBar, type TabDragHost } from './pane-tabdrag.js';
 import { seedTasksTab } from '../lib/task-pane.js';   // #4084 — 저장된 배치에 «태스크» 탭을 한 번만 들인다
 import { hasBrowserSurface } from './browser-surface.js';
-import { onTabEvent, slotOfKey, tabsOfSession } from './browser-tabs.js';   // #4993 AI 가 쓰는 탭 → 그 세션의 웹 칸
+import { ensureTab, getTab, onTabEvent, sessionOfKey, slotOfKey, storedUrls, tabsOfSession, type TabOpenRequest } from './browser-tabs.js';   // #4993 AI 가 쓰는 탭 → 그 세션의 웹 칸 · #6305 새 탭 링크
 import { onBrowserEvent } from './live-sync.js';
 import { ASK_FOCUS_EVT, SESSASK_TAB, pendingAskFocus, sessAskTabTitle } from './session-ask-pane.js';   // #5713 요청 = 곁칸의 파생 탭
 import { watchAsks } from '../asks/api.js';
@@ -1208,6 +1208,34 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (!z) { addTab('side', slot); return; }
     bringUp(z, slot);
   }) : null;
+  // #6305 웹 칸 페이지가 새 탭으로 연 링크(target=_blank · ⌘/Shift/가운데 클릭) — 시스템 브라우저 대신 이 세션 곁칸의 새 웹 탭으로.
+  //  같은 저장소라 웹 칸에서 시작한 로그인(이메일 인증 링크 등)이 이어진다. browser-tabs 가 두 번 묻는다 — 먼저(exact) 연 탭이 바로 이 칸에
+  //  붙어 있을 때만(사람이 누른 그 자리), 아무도 안 받으면 같은 세션(memKey — 세션 없는 프로젝트 칸이면 p<id>)을 보는 **보이는** 칸이.
+  //  둘 다 아니면 받지 않는다 — browser-tabs 가 종전대로 시스템 브라우저로 연다.
+  const offOpen = liveBrowser ? onTabEvent((ev) => {
+    if (ev.type !== 'open' || ev.claimed || dead) return;
+    if (ctx.memKey() !== ev.session) return;
+    const opener = getTab(ev.from);
+    const here = !!opener && !!opener.anchor && wrap.contains(opener.anchor);
+    if (ev.exact ? !here : !(wrap.isConnected && wrap.getClientRects().length > 0)) return;
+    openWebTabFrom(ev);
+    ev.claimed = true;
+  }) : null;
+  /** #6305 — 새 웹 탭 하나: 이 배치에도 그 세션의 탭 대장 · 저장된 주소에도 없는 번호로 열쇠를 짓고, 페이지를 바로 싣고, 곁칸에 세운다. */
+  function openWebTabFrom(ev: TabOpenRequest): void {
+    const mem = ev.session;
+    const taken: TabKey[] = [...allKeys()];
+    for (const t of tabsOfSession(mem)) taken.push(slotOfKey(t.key) as TabKey);
+    for (const k of Object.keys(storedUrls())) if (sessionOfKey(k) === mem) taken.push(slotOfKey(k) as TabKey);
+    const slot = nextTabKey('web', taken);
+    ensureTab(slotStoreKey(mem, slot), ev.url);
+    const from = slotOfKey(ev.from) as TabKey;
+    thawAll();   // 탭이 늘면 얼려 둔 폭은 뜻이 없다(addTab 과 같다)
+    const plan = placeNewWebTab(lay.side, slot, { from: ev.exact && lay.side.includes(from) ? from : null, background: ev.background, pinned: pinSet(), sideShown: lay.sideOn && !narrow() });
+    lay.side = plan.side;
+    if (plan.activate) { addTab('side', slot); return; }   // 자리는 위에서 잡았다 — addTab 은 켜고 · 곁칸을 펴고 · 저장한다
+    saveLayout(); paintAll();
+  }
   // 브라우저 호스트와 이 셸이 다른 데스크톱 창이면 로컬 탭 사건이 건너오지 않는다.
   // 같은 사람의 서버 사건을 받아 정확한 세션·탭 칸을 연다. live-sync 가 마운트 직전 사건도 짧게 재생한다.
   const offRemoteReveal = liveBrowser ? onBrowserEvent((ev) => {
@@ -2681,6 +2709,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (typeof narrowMq.removeEventListener === 'function') narrowMq.removeEventListener('change', onNarrow); else (narrowMq as any).removeListener(onNarrow);
       wrap.removeEventListener('pn:open-web', onOpenWeb);
       offReveal?.();   // #4993
+      offOpen?.();   // #6305
       offRemoteReveal?.();   // #5317 — 다른 창의 브라우저 호스트 표시 사건
       wrap.removeEventListener(SHOW_SESSAPP_EVT, onShowSessApp);
       wrap.removeEventListener(VIEWER_EVT, onOpenViewer);
