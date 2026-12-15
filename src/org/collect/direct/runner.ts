@@ -2,6 +2,7 @@
 //  어디서 띄우나(샌드박스 · 구성원 자리)는 모른다. 원문은 나오는 대로 낸다(끝에 몰아 내지 않는다 — 도중에 죽어도 거기까지는 남는다).
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { notionId, type CaptureFile } from "../connector-parse.js";
 import { planProviderOf, type CollectProvider } from "../run-provider.js";
 import { AppStop, makeGate, RunStop, type StopCode } from "./access.js";
 import { ClaudeChannel } from "./channel-claude.js";
@@ -25,7 +26,35 @@ const APP_CODE: Readonly<Record<ChannelApp["status"], StopCode | null>> = {
 export const FLUSH_MIN_MS = 5_000;
 //  실행 자리가 읽는 앞 24 MiB 안에 러너 요약과 실행 자리의 종료 줄까지 들어가야 한다(direct-collect-seat.ts).
 const OUTPUT_MAX_BYTES = 24 * 1024 * 1024;
+const OUTPUT_FAILURE_MAX_BYTES = 768;
 export const OUTPUT_RESERVE_BYTES = 2 * 1024;
+
+const SECONDS = /^\d{1,11}(?:\.\d{1,6})?$/;
+const GMAIL_ID = /^[0-9a-f]{10,24}$/i;
+const OUTPUT_SCOPE = {
+  channel_id: /^[CDG][A-Z0-9]{6,63}$/,
+  oldest: SECONDS, latest: SECONDS, message_ts: SECONDS, after: SECONDS, before: SECONDS,
+  filters: /^in:<#[CDG][A-Z0-9]{6,63}> is:thread$/,
+  query: /^after:(?:\d{1,11}|null)(?: before:\d{1,11})?$/,
+  threadId: GMAIL_ID, message_id: GMAIL_ID,
+  source: /^(?:shared|private|recent)$/,
+};
+const lineBytes = (line: string): number => Buffer.byteLength(line, "utf8") + 1;
+
+/** 저장 단계가 실패한 읽기를 식별하는 데 필요한 좌표만 담는다. */
+function outputLimitLine(file: CaptureFile, secrets: readonly string[]): string {
+  const args = file.tool_input as Record<string, unknown>; // 관문에서 만든 호출 입력
+  const scope: Record<string, string> = {};
+  for (const [key, pattern] of Object.entries(OUTPUT_SCOPE)) {
+    const value = args[key];
+    if (typeof value === "string" && value.length <= 96 && pattern.test(value) && !secrets.some((secret) => value.includes(secret))) scope[key] = value;
+  }
+  const id = typeof args.id === "string" && args.id.length <= 96 ? notionId(args.id) : null;
+  if (id && !secrets.some((secret) => id.includes(secret))) scope.id = id;
+  const failure: CaptureFile = { tool_name: file.tool_name, tool_input: scope, failed: true, error: "output-limit" };
+  const line = captureLine(failure);
+  return lineBytes(line) <= OUTPUT_FAILURE_MAX_BYTES ? line : captureLine({ ...failure, tool_input: {} });
+}
 
 export interface RunnerInput {
   /** job.json 의 글 · 로그인 파일의 글(못 읽었으면 null). */
@@ -51,7 +80,7 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
   const apps = new Map<string, { app: string; status: string; code: StopCode | null }>();
   let captures = 0;
   let captureBytes = 0;
-  const captureMaxBytes = (input.tune?.outputMaxBytes ?? OUTPUT_MAX_BYTES) - OUTPUT_RESERVE_BYTES;
+  const captureMaxBytes = Math.min(input.tune?.outputMaxBytes ?? OUTPUT_MAX_BYTES, OUTPUT_MAX_BYTES) - OUTPUT_RESERVE_BYTES;
   let out: Promise<void> = Promise.resolve();
   const flushMin = input.tune?.flushMinMs ?? FLUSH_MIN_MS;
   let deadline = t0 + flushMin;
@@ -100,17 +129,30 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
       a.status = found.get(a.app)?.status ?? "missing";
       a.code = APP_CODE[a.status as ChannelApp["status"]];
     }
+    const prepareCapture = (file: CaptureFile): { line: string; bytes: number } => {
+      let line = captureLine(file);
+      for (const v of secrets) line = line.split(v).join("<token>");
+      const bytes = lineBytes(line);
+      if (bytes <= captureMaxBytes) return { line, bytes };
+      //  빈 출력에서도 담지 못할 한 건은 예약한 자리로 실패 좌표를 보낸다.
+      captures++;
+      write(outputLimitLine(file, secrets));
+      if (file.failed !== true) {
+        gate!.stats.failed++;
+        gate!.stats.failures["output-limit"] = 1;
+      }
+      throw new RunStop("output-limit");
+    };
     gate = makeGate({
       provider, channel, apps: found, deadline, signal: input.signal, quotaWaitsMs: input.tune?.quotaWaitsMs, callTimeoutMs: input.tune?.callTimeoutMs,
       emit: (f) => {
-        let line = captureLine(f);
-        for (const v of secrets) line = line.split(v).join("<token>");
-        const bytes = Buffer.byteLength(line, "utf8") + 1; // 표준출력의 개행
+        const { line, bytes } = prepareCapture(f);
         if (captureBytes + bytes > captureMaxBytes) throw new RunStop("output-limit");
         captureBytes += bytes;
         captures++;
         write(line);
       },
+      checkHeld: prepareCapture,
       ready: () => flushed(deadline),
     });
     const onAppStop = (app: string, e: AppStop): void => { apps.get(app)!.code = e.code; };
@@ -127,7 +169,8 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
       }
       stop = listing.code;
     } else {
-      await readUnits(gate, provider, plan, { mailbox, skip: (app) => !!apps.get(app)?.code, onAppStop });
+      const failure = await readUnits(gate, provider, plan, { mailbox, skip: (app) => !!apps.get(app)?.code, onAppStop });
+      if (failure) stop = [...apps.values()].find((a) => a.code)?.code ?? failure;
     }
   } catch (e) {
     stop = input.signal?.aborted ? "canceled" : e instanceof RunStop || e instanceof ChannelError ? e.code : "other";

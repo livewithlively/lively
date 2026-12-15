@@ -350,6 +350,14 @@ await t("P7 수집 실행은 출시 스위치와 지원하는 종류·앱을 자
   try {
     await assert.rejects(startCollectRun(user, { mode: "probe", provider: "chatgpt" }), (e: { status?: number; message?: string }) => e.status === 400 && /목록이나 수집/.test(String(e.message)));
     await assert.rejects(startCollectRun(user, { mode: "listing", app: "slack", provider: "chatgpt" }), (e: { status?: number }) => e.status === 400);
+    const prior = process.env.LIVELY_SESSION_ENSURE;
+    process.env.LIVELY_SESSION_ENSURE = "qa-hosted-fixture";
+    try {
+      await assert.rejects(startCollectRun(user, { mode: "listing", app: "gmail", provider: "chatgpt" }), (e: { status?: number; message?: string }) => e.status === 403 && /매니지드/.test(String(e.message)));
+    } finally {
+      if (prior === undefined) delete process.env.LIVELY_SESSION_ENSURE;
+      else process.env.LIVELY_SESSION_ENSURE = prior;
+    }
   } finally { chatgptEnabled = false; }
   await assert.rejects(startCollectRun(user, { mode: "probe", provider: "gemini" as never }), (e: { status?: number; message?: string }) => e.status === 400 && /claude · chatgpt/.test(String(e.message)));
 });

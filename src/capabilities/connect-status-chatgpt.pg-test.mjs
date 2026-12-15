@@ -109,6 +109,16 @@ try {
   const active = await read(GPT_ONLY);
   chk("P9 ChatGPT 계정이 맡은 지메일은 수집 중으로 권한다", active.gpt?.state === "collecting" && active.google.routes[active.google.recommended] === active.gpt,
     JSON.stringify(active.google.routes));
+  const priorEnsure = process.env.LIVELY_SESSION_ENSURE;
+  process.env.LIVELY_SESSION_ENSURE = "qa-hosted-fixture";
+  try {
+    const hosted = await read(GPT_ONLY);
+    chk("P10 매니지드에서는 ChatGPT 지메일 연결 상태를 표시하고 신규 수집은 열지 않는다",
+      hosted.gpt?.state === "connected" && hosted.gpt.ai_collect === undefined, JSON.stringify(hosted.gpt));
+  } finally {
+    if (priorEnsure === undefined) delete process.env.LIVELY_SESSION_ENSURE;
+    else process.env.LIVELY_SESSION_ENSURE = priorEnsure;
+  }
   await setVisAxes({ source: false });
   const unprotected = await read(GPT_ONLY);
   chk("P9 자료 공개범위를 사용할 수 없으면 연결 상태까지만 보인다", unprotected.gpt?.state === "connected" && unprotected.gpt.ai_collect === undefined,

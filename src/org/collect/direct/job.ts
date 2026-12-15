@@ -52,7 +52,7 @@ export interface CaptureLine { type: typeof TYPE; v: 1; kind: "capture"; file: C
 export interface SummaryLine {
   type: typeof TYPE; v: 1; kind: "summary";
   provider: CollectProvider | null;
-  /** 계획을 끝까지 훑었나(도중에 멈추지 않았나). 단위마다 «다 읽었나» 는 저장 단계가 원문으로 판정한다. */
+  /** 수집 계획을 끝까지 훑고 주 읽기를 한 번 이상 성공했나. 목록은 필수 목록을 한 번 이상 읽어야 한다. */
   done: boolean;
   /** 멈춘 사유 · 끝까지 갔어도 못 읽은 앱이 있으면 그 첫 사유 · 없으면 null. */
   code: StopCode | null;

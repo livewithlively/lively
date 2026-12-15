@@ -12,6 +12,7 @@
 //   H7 메일함 고르기   H8 노션 — 제 모양만 · 오류 모양은 페이지가 아니다   H9 다 읽으면 구간 두 배(최대면 칸을 지운다) · H10 줄이기 바닥 1시간
 //   H11 첫 쪽 없는 사슬 · 둘째 쪽의 답글 부모   H12 같은 인자로 다시 불러 제 모양이면 앞 실패는 안 센다   H13 가짜 답글(부모보다 앞 · 계획 시각 뒤)
 //   H14 지메일 펼침은 메시지 단위 · 빈 검색 {} 는 제 모양   H15 부모는 결과가 먼저   H16 바닥 구간에서 못 다 읽으면 «멈춤»
+//   H16b 첫 응답이 상한을 넘으면 원문 없이 그 단위의 구간만 줄인다. 다른 단위와 다른 구간은 손대지 않는다.
 //   K1 한 판에 실을 단위 — 아는 앱·모양 맞는 ref·정한 앱만 · 오래 안 읽은 것부터(같으면 id) · 상한 · 커넥터 이름 고정
 //   K3 (#5999) 제공자마다 실을 수 있는 앱 — ChatGPT 판은 지메일만(슬랙 · 노션 단위 · 확인 읽기는 안 실린다) · 생략하면 종전(Claude)
 //   Q1 확인 창(G13) — 가장 새 글 5개를 덮는 구간 · 저장된 ts 없음·모르는 앱·모양 밖 ref 는 없음   Q2 확인 지시는 한 번만 작게(쪽·스레드 없음)
@@ -30,7 +31,7 @@ import assert from "node:assert/strict";
 import {
   CLAUDE_COLLECT_APPS, FIRST_READ_DAYS, FIRST_READ_DAYS_MAX, GMAIL_WINDOW_SEC, MIN_WINDOW_SEC, NOW_MARGIN_SEC, SLACK_LIST_TYPES, SLACK_WINDOW_SEC,
   PROOF_NOTION_MIN_LINES, PROOF_ONLY_PER_RUN, PROOF_PER_RUN, PROOF_RECENT, UNITS_PER_RUN, collectMaxTurns, collectPrompt, firstDaysError, firstReadDaysOf,
-  gmailQuery, harvestListing, harvestUnits, judgeProof, listingPrompt, notionProofLines, pickUnitsForRun, planAppsOk, planProofUnits, proofUnit, storedSpan,
+  gmailQuery, harvestListing, harvestUnits, judgeProof, listingPrompt, notionProofLines, pickUnitsForRun, planAppsOk, planProofUnits, proofUnit, readNoteOf, storedSpan,
   unitInstruction, unitSince, unitWindow, unitsToLease, type AssignedLike, type PlannedUnit,
   SLACK_SEARCH_LIMIT, searchChannelOf, searchInPlan, slackSearchArgs, slackSearchScope,
 } from "./collect-plan.js";
@@ -345,6 +346,26 @@ t("H16 바닥(1시간) 구간에서도 못 다 읽으면 «멈춤» — 위치·
   const h = one([CH([[P1, "글"]], { unit: small, pag: MORE("c1"), input: { channel_id: "C0AAAAAAA1", oldest: SINCE, latest: small.until } })], small);
   assert.deepEqual([h.complete, h.stuck, h.nextCursor], [false, true, { ts: SINCE, span: MIN_WINDOW_SEC }]);
   assert.equal(one([CH([[P1, "글"]], { pag: MORE("c1") })]).stuck, false, "아직 줄일 수 있으면 멈춤이 아니다");
+});
+t("H16b 첫 응답이 출력 상한을 넘으면 읽은 위치는 유지하고 맞는 구간만 줄인다", () => {
+  const failed = (tool: string, input: Capture["input"]): Capture => ({
+    connector: null, tool, input, json: null, text: "", error: "output-limit",
+  });
+  const slackInput = { channel_id: SLACK.ref, oldest: SLACK.since, latest: SLACK.until };
+  const units = [SLACK, GMAIL, NOTION];
+  const got = harvestUnits([], units, { failed: [failed("slack_read_channel", slackInput), failed("search_threads", { query: gmailQuery(GMAIL) })] });
+  const slack = got.byUnit.get(SLACK.id)!;
+  const gmail = got.byUnit.get(GMAIL.id)!;
+  assert.deepEqual([slack.reads, slack.complete, slack.advanced, slack.nextCursor], [0, false, false, { ts: SINCE, span: 302_400 }]);
+  assert.deepEqual([gmail.reads, gmail.complete, gmail.advanced, gmail.nextCursor], [0, false, false, { after: 1_790_900_000, span: 43_200 }]);
+  assert.deepEqual(readNoteOf(GMAIL, gmail, { blocked: false, nowMs: NOW }), { outcome: "incomplete", shrunk: true, stuck: false });
+  assert.equal(got.byUnit.get(NOTION.id)!.nextCursor, null);
+
+  const unrelated = harvestUnits([], units, { failed: [failed("slack_read_channel", { ...slackInput, latest: String(Number(UNTIL) - 1) }), failed("get_profile", {})] });
+  assert.ok([...unrelated.byUnit.values()].every((h) => h.nextCursor == null));
+  const small = { ...SLACK, until: String(Number(SINCE) + MIN_WINDOW_SEC) };
+  const stuck = harvestUnits([], [small], { failed: [failed("slack_read_channel", { ...slackInput, latest: small.until })] }).byUnit.get(small.id)!;
+  assert.deepEqual([stuck.advanced, stuck.stuck, stuck.nextCursor], [false, true, { ts: SINCE, span: MIN_WINDOW_SEC }]);
 });
 t("K1 한 판에 실을 단위 — 아는 앱·모양 맞는 ref·정한 앱만 · 오래 안 읽은 것부터(처음 읽는 단위가 맨 앞, 같으면 id) · 상한 · 커넥터 이름은 앱 키에서", () => {
   const A = (id: number, o: Partial<AssignedLike> = {}): AssignedLike => ({ id, app: "slack", instance: "T0", ref: `C0AAAAAA${String(id).padStart(2, "0")}`, kind: "channel",

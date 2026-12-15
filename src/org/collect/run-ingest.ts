@@ -138,7 +138,7 @@ export async function resolveInstance(app: string, refs: readonly string[]): Pro
   return { instance: "", via: "none" };
 }
 
-/** 원문 파일 → 결과 캡처 · 실패한 호출 캡처(#4744 — «없는 스레드» 판정에만 쓴다. 결과와 섞으면 실패가 «못 푼 결과» 로 세진다). */
+/** 원문 파일 → 읽은 결과와 실패한 호출. 실패 표식은 본문으로 저장하지 않는다. */
 const capturesOf = (files: readonly CaptureFile[], provider: CollectProvider): { caps: Capture[]; failed: Capture[] } => {
   const all = provider === "chatgpt" ? readChatgptCaptures(files) : files.map((f) => readCapture(f)).filter((c): c is Capture => !!c);
   return { caps: all.filter((c) => c.error == null), failed: all.filter((c) => c.error != null) };
@@ -207,7 +207,7 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
     };
     unparsed += h.unparsed;
     if (h.oldThreads.unsearched) unsearched++;
-    if (!h.reads) {
+    if (!h.reads && !h.nextCursor) {
       row.reason = "이 판이 읽지 않음"; per.push(row);
       //  확인 읽기 단위는 주기 단위가 아니다 — 다음 확인 시각·임대를 건드리지 않는다(안 읽었으면 다음 판이 다시 싣는다).
       if (u.proof) continue;
@@ -265,7 +265,10 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
       //  원문이 잘렸거나(뒤쪽 결과를 못 봤다) 저장이 하나라도 실패했으면 위치도 구간도 그대로 둔다 — 다음 판이 같은 자리부터 다시 읽는다.
       //   «마지막 글 시각» 도 그대로 둔다 — 수집기에서 넘어온 단위(위치 칸이 빔)는 그 시각이 곧 다음 시작점이다.
       const blocked = truncated ? "원문이 잘림" : row.failed ? `저장 실패 ${row.failed}건` : null;
-      const a = await advanceUnitCursor(u.id, { member, provider }, { cursor: blocked ? null : h.nextCursor, readAt: new Date(now), lastItemAt: blocked ? null : h.lastItemAt });
+      const a = await advanceUnitCursor(u.id, { member, provider }, {
+        cursor: blocked ? null : h.nextCursor, readAt: new Date(now), lastItemAt: blocked ? null : h.lastItemAt,
+        markRead: h.reads > 0,
+      });
       if (!a.ok) row.reason = a.reason;
       else if (blocked) row.reason = blocked;
       row.cursor_moved = a.ok && !blocked && h.advanced;

@@ -15,8 +15,8 @@ import { getMember } from "../org/store/members.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { axisOn } from "../v6/visibility-axes.js";
 import {
-  directCollectSeatTimeout, DirectCollectStartUnconfirmedError, reapDirectCollectSeat, readDirectCollectSeat, startDirectCollectSeat,
-  type DirectCollectSeatState,
+  directCollectSeatTimeout, DirectCollectStartUnconfirmedError, localDirectCollectionAvailable, localDirectCollectOwnerAvailable,
+  reapDirectCollectSeat, readDirectCollectSeat, startDirectCollectSeat, type DirectCollectSeatState,
 } from "./direct-collect-seat.js";
 import type { CollectRunView } from "./collect-run.js";
 
@@ -30,8 +30,10 @@ const permitsChatgptMail = async (): Promise<boolean> => await chatgptCollectEna
 
 /** 자격이나 원문을 건드리기 전에 실행의 주인·계획을 기록한다. */
 export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null): Promise<number> {
+  if (!localDirectCollectionAvailable()) throw new HttpError(403, "직접 수집에 사용할 수 있는 로컬 실행 자리가 필요합니다");
   const member = user.userId ? await getMember(user.userId) : null;
   if (member?.kind !== "human" || member.state !== "active") throw new HttpError(403, "활성 구성원의 중앙 계정으로만 수집할 수 있습니다");
+  if (!await localDirectCollectOwnerAvailable(user)) throw new HttpError(409, "수집에 사용할 구성원 전용 실행 계정이 없습니다");
   if (hasGmail(plan) && !member.email) throw new HttpError(409, "라이블리 계정의 메일함 주소를 확인하지 못했습니다");
   if (plan.provider === "chatgpt" && !await permitsChatgptMail().catch(() => false)) throw new HttpError(409, "지메일 수집에는 자료 공개범위가 필요합니다");
   const recorded: log.DirectRunPlan = { ...plan, execution: "direct" };
@@ -45,8 +47,8 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
     throw new HttpError(409, "이미 도는 수집 실행이 있습니다. 끝난 뒤 다시 시작해 주세요");
   }
   const leased = unitsToLease(plan);
-  if (leased.length) await leaseUnits(leased, runId, deadline.getTime() + LEASE_MARGIN_MS);
   try {
+    if (leased.length) await leaseUnits(leased, runId, deadline.getTime() + LEASE_MARGIN_MS);
     await startDirectCollectSeat(user, runId, job);
   } catch (error) {
     if (error instanceof DirectCollectStartUnconfirmedError) {
@@ -142,7 +144,7 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
   if (policy === "unknown") return view(runId, r, "running", savedExit);
   const permits = planProviderOf(r.plan) === "chatgpt" && policy === "allowed" ? await permitsChatgptMail().catch(() => null) : true;
   if (permits === null) return view(runId, r, "running", savedExit);
-  const blocked = policy === "blocked" || !permits;
+  const blocked = policy === "blocked" || !permits || !localDirectCollectionAvailable();
   const seat = blocked ? null : await readDirectCollectSeat(user, runId);
   if (seat && waitForDirectSeat(seat.state, new Date(r.deadline_at).getTime(), Date.now())) return view(runId, r, "running", savedExit);
   const plan = toIngestPlan(r.plan.mode, r.plan);

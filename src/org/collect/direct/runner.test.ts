@@ -9,6 +9,8 @@
 //   M4 일감 · 로그인 없음 → 하네스를 띄우지 않는다      M5 SIGTERM → canceled 요약 · 남는 것 없음      M6 하네스가 토큰을 되비춰도 출력에 없다      M7 연결 안 된 앱 → 호출 0건 · 사유
 //   M8 받는 쪽이 안 읽음 → 다음 호출을 미루고, 신호 뒤 스스로 끝남      M9 줄이 안 나가도 마감 뒤에는 끝남
 //   M10 출력 상한 → 완전한 앞 원문과 미완료 요약만 · 개행을 포함한 바이트 경계      M11 필수 목록을 한 번도 못 읽음 → 실패 요약
+//   M13 단독 상한 초과 → 앞 원문과 실패한 도구·구간만 · 확인 대기 응답도 검사      M14 주 읽기 0건 → 실패 · 검증된 빈 검색 → 성공      M15 다음 단위 계속
+//   M16 첫 주 읽기 성공 뒤 다음 쪽이나 보조 검색이 막힘 → 성공한 주 읽기를 센다
 //   (판의 시간 상한은 read-order.test E7 · E8 이 가짜 시계로 본다)
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -148,7 +150,7 @@ await t("M6 하네스의 토큰과 오류 원문을 내지 않는다", async () 
 });
 await t("M7 수집 계획에서 연결이 끊긴 앱은 도구를 부르지 않고 그 앱의 사유를 남긴다", async () => {
   const r = await runBundle({ kind: "claude", job: directJob({ plan: planOf([SLACK]) }), login: CLAUDE_LOGIN, fake: { ...CLAUDE_FAKE, status: [[["claude.ai Slack", "needs-auth"]]] } });
-  assert.deepEqual([...short(r.read.summary), r.read.summary?.apps, r.calls.length], ["claude", true, "app-auth", 0, 0, [{ app: "slack", status: "needs-auth", code: "app-auth" }], 0]);
+  assert.deepEqual([...short(r.read.summary), r.read.summary?.apps, r.calls.length], ["claude", false, "app-auth", 0, 0, [{ app: "slack", status: "needs-auth", code: "app-auth" }], 0]);
 });
 await t("M8 받는 쪽이 출력을 안 읽어도 스스로 끝난다 — 멈추라는 신호 뒤 정한 시간 안에 · 하네스도 임시 홈도 안 남는다", async () => {
   const dir = path.join(tmp, "stuck"), log = path.join(dir, "log");
@@ -185,7 +187,7 @@ await t("M10 작은 출력 상한에서도 앞 원문과 마지막 미완료 요
   const units = [SLACK, { ...SLACK, id: 2, ref: "C0BBBBBBB2" }, { ...SLACK, id: 3, ref: "C0CCCCCCC3" }, { ...SLACK, id: 4, ref: "C0DDDDDDD4" }];
   process.env.FAKE_LOG = log;
   process.env.FAKE = JSON.stringify({ ...CLAUDE_FAKE, tools: { slack_read_channel: [
-    slackPage, { ...slackPage, messages: "둘째 본문 📬" }, { ...slackPage, messages: "한".repeat(1600) }, slackPage,
+    slackPage, { ...slackPage, messages: "둘째 본문 📬" }, { ...slackPage, messages: "한".repeat(480) }, slackPage,
   ] } });
   const limit = 4096;
   const tune = { outputMaxBytes: limit, runMs: 10_000 };
@@ -216,7 +218,7 @@ await t("M10b 원문 한 줄은 UTF-8 개행까지 정확히 들어갈 때만 �
     tool_response: [{ type: "text", text: JSON.stringify(slackPage) }],
   });
   const fit = OUTPUT_RESERVE_BYTES + Buffer.byteLength(line + "\n", "utf8");
-  for (const [limit, captures] of [[fit, 1], [fit - 1, 0]]) {
+  for (const [limit, fits] of [[fit, true], [fit - 1, false]] as const) {
     const tune = { outputMaxBytes: limit, runMs: 10_000 };
     const stdout: string[] = [];
     await runDirect({
@@ -224,9 +226,10 @@ await t("M10b 원문 한 줄은 UTF-8 개행까지 정확히 들어갈 때만 �
       write: async (s) => { stdout.push(s); },
     });
     const read = readDirectOutput(stdout.join("\n") + "\n");
-    assert.deepEqual([read.files.length, read.summary?.captures, read.summary?.done, read.truncated], [captures, captures, captures === 1, false], String(limit));
+    assert.deepEqual([read.files.length, read.summary?.captures, read.summary?.done, read.truncated], [1, 1, fits, false], String(limit));
     assert.equal(read.summary?.calls, 1);
-    if (captures) assert.equal(stdout[0], line);
+    if (fits) assert.equal(stdout[0], line);
+    else assert.deepEqual([read.files[0].error, read.files[0].tool_response], ["output-limit", undefined]);
   }
 });
 await t("M11 필수 목록 도구가 막히거나 없어서 한 번도 못 읽으면 실패 요약을 낸다", async () => {
@@ -251,5 +254,76 @@ await t("M12 노션 목록의 일부 갈래를 읽으면 읽은 갈래의 원문
     fake: { status: [[["claude.ai Notion", "connected", [tool]]]], tools: { [tool]: { results: [] } } } });
   assert.deepEqual([r.code, ...short(r.read.summary)], [0, "claude", true, null, 1, 3]);
   assert.deepEqual(r.read.files.filter((f) => !f.failed).map((f) => f.tool_name), ["mcp__claude_ai_Notion__" + tool]);
+});
+await t("M13 24 MiB를 넘는 응답은 앞 원문과 기존 파서가 읽을 작은 실패 표식을 남긴다", async () => {
+  const limit = 24 * 1024 * 1024;
+  const cursor = "긴-페이지-값".repeat(700);
+  const first = { ...slackPage, pagination_info: 'There are more messages available. To view the next page, use cursor: `' + cursor + '`' };
+  const r = await runBundle({ kind: "claude", job: directJob({ plan: planOf([SLACK]) }), login: CLAUDE_LOGIN,
+    fake: { ...CLAUDE_FAKE, big: Math.floor(limit / 3) + 1, bigAt: 2, tools: { slack_read_channel: first } } });
+  assert.equal(r.calls[1]?.args.cursor, cursor, "배선 — 두 번째 호출에 긴 페이지 값이 들어갔다");
+  const end = '{"type":"lvly_task_end","exit_status":"0","result":"success"}\n';
+  assert.ok(Buffer.byteLength(r.out + end, "utf8") <= limit);
+  assert.deepEqual([r.code, r.err, ...short(r.read.summary), r.read.truncated], [0, "", "claude", false, "output-limit", 2, 2, false]);
+  assert.deepEqual([r.read.summary?.failed, r.read.summary?.failures], [1, { "output-limit": 1 }]);
+  assert.equal(r.read.files[0].failed, undefined);
+  const failure = r.read.files[1];
+  assert.deepEqual(failure, { tool_name: "mcp__claude_ai_Slack__slack_read_channel",
+    tool_input: { channel_id: CH, oldest: SLACK.since, latest: SLACK.until }, failed: true, error: "output-limit" });
+  assert.deepEqual(readCapture(failure), { connector: "Slack", tool: "slack_read_channel", input: failure.tool_input, text: "", json: null, error: "output-limit" });
+});
+await t("M13b 주소 확인 전의 지메일 응답이 단독 상한을 넘으면 조회 구간만 남긴다", async () => {
+  const cwd = fs.mkdtempSync(path.join(tmp, "held-budget-"));
+  const log = path.join(cwd, "..", "held-budget-log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE = JSON.stringify({ status: [[["claude.ai Gmail", "connected", ["search_threads"]]]], big: 2000 });
+  const limit = 4096;
+  let out = "";
+  await runDirect({ job: JSON.stringify(directJob({ plan: planOf([GMAIL]), mailbox: BOX })), login: JSON.stringify(CLAUDE_LOGIN),
+    cwd, bin: path.join(bins, "claude"), tune: { outputMaxBytes: limit },
+    write: async (line) => { out += line + "\n"; } });
+  assert.deepEqual(readLog(log).filter((l) => l.call).map((l) => l.args), [{ query: gmailQuery(GMAIL), pageSize: 50 }]);
+  assert.ok(Buffer.byteLength(out, "utf8") <= limit);
+  const read = readDirectOutput(out);
+  assert.deepEqual([...short(read.summary), read.truncated], ["claude", false, "output-limit", 1, 1, false]);
+  assert.deepEqual(read.files, [{ tool_name: "mcp__claude_ai_Gmail__search_threads",
+    tool_input: { query: gmailQuery(GMAIL) }, failed: true, error: "output-limit" }]);
+});
+await t("M14 메일함 주소만 읽은 수집은 실패하고 검증된 빈 검색은 성공한다", async () => {
+  const job = directJob({ plan: planOf([GMAIL], "chatgpt"), mailbox: BOX });
+  const run = (listed: string[], search: unknown) => runBundle({ kind: "codex", job, login: GPT_LOGIN,
+    fake: { listed, tools: { get_profile: { email: BOX }, search_emails: search } } });
+  const missing = await run(["get_profile"], undefined);
+  assert.deepEqual([missing.calls.map((c) => c.call), ...short(missing.read.summary)],
+    [["gmail.get_profile"], "chatgpt", false, "tool-missing", 1, 2]);
+  const malformed = await run(["get_profile", "search_emails"], { unexpected: [] });
+  assert.deepEqual([malformed.calls.length, ...short(malformed.read.summary)], [2, "chatgpt", false, "other", 2, 2]);
+  const empty = await run(["get_profile", "search_emails"], { emails: [], next_page_token: null });
+  assert.deepEqual([empty.calls.length, ...short(empty.read.summary)], [2, "chatgpt", true, null, 2, 2]);
+  const h = harvestUnits(readChatgptCaptures(empty.read.files), [GMAIL], { plannedAt: 1792144800 }).byUnit.get(2)!;
+  assert.deepEqual([h.items.length, h.complete, h.nextCursor], [0, true, { after: 1790986400 }]);
+});
+await t("M15 앞 채널의 주 읽기가 실패해도 다음 채널의 검증된 빈 구간을 읽는다", async () => {
+  const other = { ...SLACK, id: 3, ref: "C0BBBBBBB2" };
+  const empty = { ...slackPage, messages: "Channel: #quiet (" + other.ref + ")\n" };
+  const r = await runBundle({ kind: "claude", job: directJob({ plan: planOf([SLACK, other]) }), login: CLAUDE_LOGIN,
+    fake: { ...CLAUDE_FAKE, tools: { slack_read_channel: [{ fail: "Unknown tool" }, empty] } } });
+  assert.deepEqual([r.calls.map((c) => c.args.channel_id), ...short(r.read.summary)], [[CH, other.ref], "claude", true, null, 2, 2]);
+  const h = harvestUnits([readCapture(r.read.files[1])!], [other], { plannedAt: 1792144800 }).byUnit.get(3)!;
+  assert.deepEqual([h.items.length, h.complete, h.nextCursor], [0, true, { ts: other.until }]);
+});
+await t("M16 다음 쪽이나 보조 검색에서 앱이 멈춰도 확인한 첫 주 읽기를 센다", async () => {
+  const next = { ...slackPage, pagination_info: 'There are more messages available. To view the next page, use cursor: `p2`' };
+  const denied = { fail: "Unauthorized" };
+  for (const [unit, read, second] of [
+    [SLACK, [next, denied], "slack_read_channel"],
+    [{ ...SLACK, search: "public" }, slackPage, "slack_search_public"],
+  ] as const) {
+    const r = await runBundle({ kind: "claude", job: directJob({ plan: planOf([unit]) }), login: CLAUDE_LOGIN,
+      fake: { status: [[["claude.ai Slack", "connected", ["slack_read_channel", "slack_search_public"]]]],
+        tools: { slack_read_channel: read, slack_search_public: denied } } });
+    assert.deepEqual(r.calls.map((c) => c.call), ["mcp__claude_ai_Slack__slack_read_channel", "mcp__claude_ai_Slack__" + second]);
+    assert.deepEqual(short(r.read.summary), ["claude", true, "app-auth", 2, 2]);
+  }
 });
 console.log(`\ncollect-runner: ${pass} passed`);

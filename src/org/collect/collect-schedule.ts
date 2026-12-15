@@ -197,7 +197,7 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
     const proofs = await proofDueMembers().catch(() => []);
     for (const p of proofs) addDue(p.member, "claude", p.units, p.oldest_ms);
     res.proof_members = proofs.length;
-    if (await chatgptCollectEnabled()) {
+    if (await chatgptCollectEnabled() && await import("../../terminal/direct-collect-seat.js").then((m) => m.localDirectCollectionAvailable())) {
       const directDue = await dueAssignments(now, "chatgpt").catch((e) => {
         logger.warn({ err: (e as Error)?.message }, "[collect-schedule] ChatGPT 수집 단위를 읽지 못했다 — 다음 틱에 다시 본다");
         return [];

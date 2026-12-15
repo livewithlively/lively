@@ -60,6 +60,8 @@ function captureError(tool: string, failure: Extract<CallResult, { ok: false }>)
 export function makeGate(o: {
   provider: CollectProvider; channel: Pick<HarnessChannel, "call">; apps: ReadonlyMap<string, ChannelApp>;
   emit: (file: CaptureFile) => void;
+  /** 확인을 기다리는 원문도 단독 출력 상한을 먼저 확인한다. */
+  checkHeld?: (file: CaptureFile) => void;
   /** 앞서 낸 원문이 다 나갔나 — 받는 쪽이 밀리면 다음 호출을 미룬다(원문을 메모리에 쌓지 않는다). */
   ready?: () => Promise<void>;
   /** 판의 마감(ms, epoch). */
@@ -112,6 +114,7 @@ export function makeGate(o: {
       }
       //  실패한 호출의 표식도 낸다 — 저장 단계가 «없는 스레드» · «검색을 못 씀» 을 가린다(collect-plan HarvestOpts.failed).
       if (!opt.hold || !r.ok) o.emit(file);
+      else o.checkHeld?.(file);
       if (!r.ok && STOPS_RUN.has(r.code)) throw new RunStop(r.code);
       if (!r.ok && STOPS_APP.has(r.code)) throw new AppStop(r.code);
       return { ok: r.ok, code: r.ok ? null : r.code, file, capture: r.ok ? (o.provider === "chatgpt" ? readChatgptCapture(file) : readCapture(file)) : null };

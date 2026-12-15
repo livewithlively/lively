@@ -48,7 +48,7 @@ function call(id, tool, args) {
     if (codex) { say({ jsonrpc: "2.0", id: q, method: asked === 1 ? "mcpServer/elicitation/request" : "item/commandExecution/requestApproval", params: {} }); }
     else say({ type: "control_request", request_id: q, request: { subtype: asked === 1 ? "elicitation" : "can_use_tool" } });
     return; }
-  if (F.big) { const b = Buffer.from(JSON.stringify(answer(id, { text: "한".repeat(F.big) })) + "\n"); let i = 0; const next = () => { if (i >= b.length) return; process.stdout.write(b.subarray(i, i += 65521), next); }; next(); return; }
+  if (F.big && (F.bigAt == null || F.bigAt === n)) { const b = Buffer.from(JSON.stringify(answer(id, { text: "한".repeat(F.big) })) + "\n"); let i = 0; const next = () => { if (i >= b.length) return; process.stdout.write(b.subarray(i, i += 65521), next); }; next(); return; }
   say(answer(id, r === undefined ? { ok: 1 } : r));
 }
 let buf = "";

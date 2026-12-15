@@ -534,8 +534,7 @@ export interface HarvestOpts {
   /** #4744 이 판에 실은 링크 — 그 대상을 읽은 결과는 «링크 읽기» 로 받는다. */
   links?: readonly PlannedLink[];
   /**
-   * #4744 실패한 호출(PostToolUseFailure 캡처 — error 가 있는 Capture). «없는 스레드»(slack_read_thread 의 thread_not_found) 판정에만 쓴다 —
-   *  그 밖의 실패는 지금처럼 «받은 결과 없음» 이다(못 읽은 스레드로 남아 다 읽음을 막는다).
+   * 실패한 호출. 없는 슬랙 스레드와 검색 오류를 판정하고, 직접 수집이 출력 상한을 넘긴 구간은 같은 위치에서 다시 나눈다.
    */
   failed?: readonly Capture[];
 }
@@ -658,14 +657,26 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
   const gone = new Set<string>();
   const searchBad = new Map<number, number>();
   const searchFlaky = new Set<number>();
+  const slackUnit = (ch: string | null) => (ch ? units.find((u) => u.app === "slack" && u.ref === ch) ?? null : null);
+  const gmailUnits = units.filter((u) => u.app === "gmail");
+  const capped = new Set<number>();
   for (const f of opts.failed ?? []) {
     const ch = str(f.input.channel_id), ts = str(f.input.message_ts);
+    const outputLimit = f.error === "output-limit";
+    if (outputLimit && f.tool === "slack_read_channel") {
+      const u = slackUnit(ch);
+      if (u && !u.proof && sameNum(f.input.oldest, u.since) && sameNum(f.input.latest, u.until)) capped.add(u.id);
+    }
+    if (outputLimit && f.tool === "search_threads" && gmailUnits.length === 1) {
+      const [u] = gmailUnits;
+      if (!u.proof && sameText(f.input.query, gmailQuery(u))) capped.add(u.id);
+    }
     if (f.tool === "slack_read_thread" && THREAD_GONE.test(String(f.error ?? "")) && ch && ts && SLACK_TS.test(ts)) gone.add(`${ch}:${ts}`);
     if (f.tool === SLACK_SEARCH_TOOL.public || f.tool === SLACK_SEARCH_TOOL.private) {
       const ch2 = searchChannelOf(f.input.filters);
       const u = ch2 ? units.find((x) => x.app === "slack" && x.ref === ch2 && x.search) : undefined;
       if (u) searchBad.set(u.id, (searchBad.get(u.id) ?? 0) + 1);
-      if (u && SEARCH_TRANSIENT.test(String(f.error ?? ""))) searchFlaky.add(u.id);
+      if (u && (outputLimit || SEARCH_TRANSIENT.test(String(f.error ?? "")))) searchFlaky.add(u.id);
     }
   }
   let stray = 0;
@@ -677,8 +688,6 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
     const prev = m.get(k);
     if (!prev || rank > prev.rank) m.set(k, { it, rank });
   };
-  const slackUnit = (ch: string | null) => (ch ? units.find((u) => u.app === "slack" && u.ref === ch) ?? null : null);
-  const gmailUnits = units.filter((u) => u.app === "gmail");
   const chanPages = new Map<number, Array<Page & { inWindow: boolean; msgs: SlackMsg[] }>>();
   const threadPages = new Map<number, Array<Page & { ts: string }>>();
   const searchPages = new Map<number, Array<Page & { inPlan: boolean; threads: Array<{ id: string; msgs: string[] }> }>>();
@@ -801,7 +810,8 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
     h.lastItemAt = newest && capIso && newest > capIso ? capIso : newest;
     const okSet = okKeys.get(u.id) ?? new Set<string>();
     h.unparsed = [...(badKeys.get(u.id) ?? [])].filter((k) => !okSet.has(k)).length;
-    if (!h.reads) continue;
+    const outputLimit = capped.has(u.id);
+    if (!h.reads && !outputLimit) continue;
 
     //  ① ~ ③ — 앱마다 «다 읽었다» 의 증거를 모은다.
     if (u.app === "slack") {
@@ -843,6 +853,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
     } else {
       h.why = "모르는 앱";
     }
+    if (outputLimit) h.why = "응답이 출력 상한을 넘었습니다";
     h.complete = h.why == null;
     h.sample = harvestSample(u, h, plannedAt);
 
@@ -1006,7 +1017,7 @@ export function behindAfter(app: string, nextCursor: Record<string, unknown> | n
  */
 export function readNoteOf(u: Pick<PlannedUnit, "app">, h: Pick<UnitHarvest, "reads" | "complete" | "nextCursor" | "stuck" | "sample">,
   opts: { blocked: boolean; nowMs: number }): ReadNote {
-  if (!h.reads) return { outcome: "unread" };
+  if (!h.reads && !h.nextCursor) return { outcome: "unread" };
   if (opts.blocked) return { outcome: "blocked" };
   if (h.complete) return { outcome: "complete", behind: behindAfter(u.app, h.nextCursor, opts.nowMs), sample: h.sample };
   return { outcome: "incomplete", shrunk: h.nextCursor != null, stuck: h.stuck };

@@ -177,6 +177,22 @@ try {
       JSON.stringify({ p, cursor: a2.cursor, partial: res.partial }));
   }
   {
+    const before = await unitBy(CH2);
+    const base = planned(u2);
+    const narrowed = { ...base, until: String(Number(SINCE) + 86_400) };
+    const result = await ingestRun({ member: A, plan: { ...plan, units: [narrowed] }, now: NOW + 1_000, files: [{
+      tool_name: "mcp__claude_ai_Slack__slack_read_channel",
+      tool_input: { channel_id: CH2, oldest: SINCE, latest: narrowed.until }, failed: true, error: "output-limit",
+    }] });
+    const after = await unitBy(CH2), unit = result.per_unit?.[0];
+    chk("I2ea 첫 원문이 너무 크면 실패로 남겨 위치·마지막 읽기는 유지하고 구간을 반으로 줄인다",
+      result.state === "failed" && result.partial === true && result.incomplete === 1 && result.stored === 0
+        && unit?.reads === 0 && unit?.window_shrunk === true && unit?.cursor_moved === false
+        && after.cursor?.ts === SINCE && after.cursor?.span === 43_200
+        && after.read_at?.getTime() === before.read_at?.getTime() && after.last_item_at?.getTime() === before.last_item_at?.getTime(),
+      JSON.stringify({ unit, cursor: after.cursor, readAt: after.read_at }));
+  }
+  {
     //  저장이 하나라도 실패한 판 · 원문이 잘린 판은 위치·구간·«마지막 글 시각» 을 아예 건드리지 않는다(수집기에서 넘어온 단위는 마지막 글
     //   시각이 곧 다음 시작점이다). 실패는 시험용 트리거로 낸다(NUL 은 이제 걷어 내므로 실패가 아니다).
     await itemsPool.query(`CREATE OR REPLACE FUNCTION pgtest_ci_fail() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'pgtest-ci forced failure'; END $$ LANGUAGE plpgsql`);

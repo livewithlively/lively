@@ -10,6 +10,7 @@ import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http/rest-util.js";
 import { readCollectRun, startCollectRun } from "../terminal/collect-run.js";
+import { localDirectCollectionAvailable } from "../terminal/direct-collect-seat.js";
 import { collectRunStats } from "../org/collect/run-log.js";
 import { waitForCollectRun } from "../org/collect/run-wait.js";
 import { getClaudeCollectRunner, getCollectSessionPolicyView, setClaudeCollectRunner, setCollectSessionPolicy } from "../org/store/runtime-config.js";
@@ -48,7 +49,7 @@ const collectRunStart: Capability = {
   title: "수집 실행 띄우기(내 AI 계정)",
   description:
     "내 중앙 AI 계정에 연결한 앱을 읽는 수집 실행을 한 판 띄운다. provider를 생략하면 Claude(Slack·Notion·Gmail), chatgpt면 Gmail이다. " +
-    "ChatGPT와 워크스페이스에서 직접 읽기를 고른 Claude는 모델 호출 없이 허용된 읽기 도구를 부른다. Claude의 기존 실행도 읽기만 허용한다. " +
+    "로컬 직접 수집은 ChatGPT 지메일과 워크스페이스에서 직접 읽기를 고른 Claude에서 허용된 읽기 도구를 부른다. Claude의 기존 실행도 읽기만 허용한다. " +
     "바로 run_id 를 돌려준다 — 상태는 collect_claude_run_get. 한 사람에 한 번에 하나. " +
     "mode listing(app 필수)은 볼 수 있는 대화·페이지·메일함 목록을 수집 단위 표에 올리고, mode collect 는 지금 담당인 단위를 읽어 자료로 넣는다. " +
     "이미 자료가 모인 비공개 단위(공개범위가 «모두» 가 아닌 단위 · 메일함 제외)는 목록만으로 열리지 않고 «확인 대기» 로 남는다 — 다음 mode collect " +
@@ -212,7 +213,7 @@ const collectSessionPolicySet: Capability = {
     "Claude 커넥터 수집 실행(collect_claude_run)이 띄우는 작은 세션의 상한·예약(MB)을 저장한다(#4213 T11). 다음 수집 실행부터 쓴다. " +
     "범위: 상한 256~8192 · 예약 128~8192 · 예약 ≤ 상한(어기면 400). 한 칸만 주면 다른 칸은 지금 값을 둔다. reset:true 는 저장값을 비워 기본값(1024/640, " +
     ".env 시드가 있으면 그 값)으로 되돌린다. 일반 세션 메모리 정책과 따로다. 판단 근거는 collect_claude_run_stats(실패율·최고 메모리·추천). 관리자만. " +
-    "runner를 주면 Claude 수집 방식을 저장한다(model 또는 direct). 크기 설정은 별도로 바꾼다. " +
+    "runner를 주면 Claude 수집 방식을 저장한다(model 또는 로컬에서만 지원하는 direct). 크기 설정은 별도로 바꾼다. " +
     "REST 등가: POST /api/ui/collect/session-policy {runner?, max_mb?, request_mb?, reset?}.",
   scope: "admin",
   input: policyInput,
@@ -231,6 +232,7 @@ const collectSessionPolicySet: Capability = {
     const actor = String(user.userId || user.email || "") || undefined;
     if (input.runner) {
       if (input.max_mb != null || input.request_mb != null || input.reset) throw new HttpError(400, "수집 방식과 세션 크기는 따로 설정해 주세요");
+      if (input.runner === "direct" && !localDirectCollectionAvailable()) throw new HttpError(403, "매니지드 직접 수집에는 제공사가 지원하는 별도 연결이 필요합니다");
       await setClaudeCollectRunner(input.runner, { actor, source: ctx?.source ?? "web" });
       return { ok: true, runner: await getClaudeCollectRunner(), policy: await getCollectSessionPolicyView() };
     }

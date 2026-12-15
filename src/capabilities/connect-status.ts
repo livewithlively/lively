@@ -408,8 +408,9 @@ const orgConnectStatus: Capability = {
         .then((me) => ({ mine: aiStatusByName(me?.connectors ?? []), login: chatgptLoginOf(me?.scan) }))
         .catch(() => ({ mine: null, login: null }))
       : null;
-    const canReadChatgpt = chatgptAccount && aiPolicy === "allowed" && await import("../v6/visibility-axes.js")
-      .then((m) => m.axisOn("source", { fresh: true })).catch(() => false);
+    const canReadChatgpt = chatgptAccount && aiPolicy === "allowed"
+      && await import("../terminal/direct-collect-seat.js").then((m) => m.localDirectCollectionAvailable())
+      && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source", { fresh: true })).catch(() => false);
     const assignedChatgpt = canReadChatgpt && user.userId
       ? await import("../org/collect/unit-store.js").then((m) => m.listAssignedUnits(user.userId!, { provider: "chatgpt" })).catch(() => [])
       : [];
@@ -586,6 +587,7 @@ const meConnectRouteSet: Capability = {
     const unitApp = aiRouteAppOf(app, provider) ?? app;
     const warn = input.enabled && changed;
     const canCollect = provider === "claude" || (warn && await memberAiConnectorsPolicy() === "allowed"
+      && await import("../terminal/direct-collect-seat.js").then((m) => m.localDirectCollectionAvailable())
       && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source", { fresh: true })).catch(() => false));
     const warning = warn ? memberRouteReenabledWarning(spec.label, provider, unitApp === app ? null : connectorOfApp(unitApp), canCollect) : null;
     return { ok: true, app, provider, enabled: input.enabled, changed, ...(warning ? { warning } : {}) };

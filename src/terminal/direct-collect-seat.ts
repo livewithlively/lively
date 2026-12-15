@@ -574,6 +574,9 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults) {
 }
 
 const seat = makeDirectCollectSeat();
+/** 제공사 구독 인증을 쓰는 새 수집은 로컬에서만 연다. 호스팅 서비스에는 별도의 공식 인증이 필요하다. */
+export const localDirectCollectionAvailable = (): boolean => defaults.mode() === "local";
+export const localDirectCollectOwnerAvailable = async (user: LivelyUser): Promise<boolean> => !!await defaults.ownerHome(user);
 export const directCollectSeatTimeout = (sec: number): number => jobTimeout(defaults.mode(), sec);
 export const startDirectCollectSeat = seat.start;
 export const readDirectCollectSeat = seat.read;

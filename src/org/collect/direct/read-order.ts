@@ -9,7 +9,7 @@ import {
   type CollectPlan, type PlannedUnit,
 } from "../collect-plan.js";
 import {
-  gmailMailbox, gmailSearchPage, isGmailSearch, parseGmailMessages, parseNotionList, parseSlackChannelList, parseSlackChannelMessages, parseSlackSearch,
+  gmailMailbox, gmailSearchPage, isGmailSearch, parseGmailMessages, parseNotionFetch, parseNotionList, parseSlackChannelList, parseSlackChannelMessages, parseSlackSearch,
   parseSlackThread, type Capture,
 } from "../connector-parse.js";
 import { PLANNED_LINKS_PER_RUN, SAME_APP_LINKS_PER_UNIT, extractAppLinks, plannedLinkInstruction, type AppLink } from "../link-plan.js";
@@ -37,19 +37,33 @@ async function pages(io: ReadIo, app: string, tool: string, args: Record<string,
   }
 }
 
+type NotePrimaryRead = (failure: FailCode | null) => void;
+
 // ── 슬랙 ─────────────────────────────────────────────────────────────────────
 
 const threadKey = (channel: string, ts: string): string => `slack\u0001${channel}:${ts}`;
 
-async function slackUnit(io: ReadIo, u: PlannedUnit, opened: Set<string>): Promise<void> {
+async function slackUnit(io: ReadIo, u: PlannedUnit, opened: Set<string>, noteRead: NotePrimaryRead): Promise<void> {
   const window = { channel_id: u.ref, ...(u.since != null ? { oldest: u.since } : {}), ...(u.until ? { latest: u.until } : {}) };
-  if (u.proof) { await io.call("slack", "slack_read_channel", { ...window, limit: 20 }); return; }
+  const channelPages: Array<ReturnType<typeof parseSlackChannelMessages>> = [];
+  const readPage = (c: Capture): string | null => {
+    const page = parseSlackChannelMessages(c);
+    noteRead(page.wellFormed && page.channel?.id === u.ref ? null : "other");
+    channelPages.push(page);
+    return page.cursor;
+  };
+  if (u.proof) {
+    const r = await io.call("slack", "slack_read_channel", { ...window, limit: 20 });
+    if (r.capture) readPage(r.capture);
+    else noteRead(r.code ?? "other");
+    return;
+  }
   const ch = await pages(io, "slack", "slack_read_channel", { ...window, limit: 100 }, {
-    cursor: "cursor", max: PAGES_PER_UNIT, next: (c) => parseSlackChannelMessages(c).cursor,
+    cursor: "cursor", max: PAGES_PER_UNIT, next: readPage,
   });
   //  채널을 못 읽었으면 이 구간은 어차피 다음 판이 다시 읽는다 — 검색 · 스레드에 호출을 더 쓰지 않는다.
-  if (ch.failure) return;
-  const threads = new Set(ch.caps.flatMap((c) => parseSlackChannelMessages(c).messages.filter((m) => (m.reply_count ?? 0) > 0).map((m) => m.ts)));
+  if (ch.failure) { noteRead(ch.failure); return; }
+  const threads = new Set(channelPages.flatMap((p) => p.messages.filter((m) => (m.reply_count ?? 0) > 0).map((m) => m.ts)));
   if (u.search) {
     const s = slackSearchArgs(u);
     //  검색이 실패해도 채널의 스레드는 읽는다(저장 단계가 «검색을 못 씀» 을 따로 판정한다).
@@ -89,10 +103,10 @@ function claudeBox(cap: Capture, want: string | null): "ok" | "empty" | "oversiz
   return "ok";
 }
 
-async function claudeGmailUnit(io: ReadIo, u: PlannedUnit, mailbox: string | null): Promise<void> {
+async function claudeGmailUnit(io: ReadIo, u: PlannedUnit, mailbox: string | null, noteRead: NotePrimaryRead): Promise<void> {
   const args = { query: gmailQuery(u), pageSize: 50 };
   const first = await io.call("gmail", "search_threads", args, { hold: true });
-  if (!first.capture) return;
+  if (!first.capture) { noteRead(first.code ?? "other"); return; }
   const box = claudeBox(first.capture, mailbox);
   if (box === "empty") {
     //  조용한 구간은 주소를 안 준다. 한 통짜리 검색에서 주소를 확인한 뒤에만 빈 구간을 기록한다.
@@ -100,6 +114,7 @@ async function claudeGmailUnit(io: ReadIo, u: PlannedUnit, mailbox: string | nul
     if (!one.capture || claudeBox(one.capture, mailbox) !== "ok") throw new AppStop("mailbox-unknown");
   }
   io.keep(first);
+  noteRead(box === "oversize" ? "other" : null);
   if (box === "oversize") return;
   const found = await pages(io, "gmail", "search_threads", args, { cursor: "pageToken", max: PAGES_PER_UNIT, first, next: (c) => gmailSearchPage(c).next });
   for (const id of new Set(found.caps.flatMap((c) => gmailSearchPage(c).threads.map((t) => t.id)))) {
@@ -115,11 +130,15 @@ async function chatgptBox(io: ReadIo, mailbox: string | null): Promise<void> {
   io.keep(r);
 }
 
-async function chatgptGmailUnit(io: ReadIo, u: PlannedUnit): Promise<void> {
+async function chatgptGmailUnit(io: ReadIo, u: PlannedUnit, noteRead: NotePrimaryRead): Promise<void> {
   //  구간 · 쪽 크기 · 상한은 Claude 쪽과 같다. 본문은 메일마다 read_email 로 — 결과 모양을 잰 도구가 이것이다(스레드 · 묶음 읽기는 재지 않았다).
   const found = await pages(io, "gmail", "search_emails", { query: gmailQuery(u), max_results: 50 }, {
-    cursor: "next_page_token", max: PAGES_PER_UNIT, next: (c) => gmailSearchPage(c).next,
+    cursor: "next_page_token", max: PAGES_PER_UNIT, next: (c) => {
+      noteRead(isGmailSearch(c) ? null : "other");
+      return gmailSearchPage(c).next;
+    },
   });
+  if (found.failure) noteRead(found.failure);
   for (const id of new Set(found.caps.flatMap((c) => gmailSearchPage(c).threads.flatMap((t) => t.msgs)))) await io.call("gmail", "read_email", { message_id: id });
 }
 
@@ -170,15 +189,22 @@ type OnAppStop = (app: string, e: AppStop) => void;
 /**
  * 수집 실행 — 단위를 차례로 → 계획에 실은 링크 → 이번 판 글 속 같은 앱 링크(모든 단위를 다 읽은 뒤 — 시간이 모자라면 링크가 먼저 빠진다).
  *  skip = 이 앱은 처음부터 못 읽는다(연결 없음 등).
+ *  주 읽기를 성공한 단위가 하나라도 있으면 null, 전부 실패하면 첫 주 읽기 실패 사유를 돌려준다.
  */
 export async function readUnits(io: ReadIo, provider: CollectProvider, plan: CollectPlan, o: {
   mailbox: string | null; skip: (app: string) => boolean; onAppStop: OnAppStop;
-}): Promise<void> {
+}): Promise<FailCode | null> {
   const units = plan.units ?? [];
   const opened = new Set<string>();
   const guarded = async (app: string, fn: () => Promise<unknown>): Promise<void> => {
     if (o.skip(app)) return;
     try { await fn(); } catch (e) { if (e instanceof AppStop) o.onAppStop(app, e); else throw e; }
+  };
+  let anyRead = false;
+  let firstFailure: FailCode | null = null;
+  const noteRead: NotePrimaryRead = (failure) => {
+    anyRead ||= failure === null;
+    firstFailure ??= failure;
   };
   //  같은 앱 링크는 단위를 읽자마자 글에서 뽑아 두고 그 단위의 원문은 놓는다 — 판 전체의 원문을 쥐고 있지 않는다(자리의 메모리가 작다).
   const found = new Map<number, AppLink[]>();
@@ -187,13 +213,17 @@ export async function readUnits(io: ReadIo, provider: CollectProvider, plan: Col
     const follow = sameRunLinkUnit(u);
     const own: ReadIo = !follow ? io : { ...io, call: async (...a) => { const r = await io.call(...a); if (r.capture) caps.push(r.capture); return r; } };
     await guarded(u.app, async () => {
-      if (u.app === "slack") return slackUnit(own, u, opened);
-      if (u.app === "notion") return own.call("notion", "notion-fetch", { id: u.ref });
+      if (u.app === "slack") return slackUnit(own, u, opened, noteRead);
+      if (u.app === "notion") {
+        const r = await own.call("notion", "notion-fetch", { id: u.ref });
+        noteRead(r.capture && parseNotionFetch(r.capture)?.id === u.ref ? null : r.code ?? "other");
+        return;
+      }
       //  메일함 단위의 ref 는 메일함 주소다 — 그 사람의 것이 아니면 부르지도 않는다.
       if (u.ref.toLowerCase() !== o.mailbox) throw new AppStop("mailbox");
-      if (provider === "claude") return claudeGmailUnit(io, u, o.mailbox);
+      if (provider === "claude") return claudeGmailUnit(io, u, o.mailbox, noteRead);
       await chatgptBox(io, o.mailbox);
-      return chatgptGmailUnit(io, u);
+      return chatgptGmailUnit(io, u, noteRead);
     });
     if (follow) found.set(u.id, unitLinks(u, caps, plan.planned_at ?? null));
   }
@@ -202,7 +232,7 @@ export async function readUnits(io: ReadIo, provider: CollectProvider, plan: Col
   //  «위 목록에 이미 있는 페이지는 열지 않는다» — 단위로 실린 페이지 · 이미 펼친 스레드는 링크로 다시 열지 않는다.
   for (const u of units) if (u.app === "notion") opened.add(`notion\u0001${u.ref}`);
   const targetKey = (l: Pick<AppLink, "app" | "ref" | "channel" | "thread">): string => (l.app === "slack" ? threadKey(l.channel ?? "", l.thread ?? "") : `${l.app}\u0001${l.ref}`);
-  const open = (l: Pick<AppLink, "app" | "channel" | "thread">, id: string): Promise<void> => guarded(l.app, () => (l.app === "notion"
+  const open = (l: Pick<AppLink, "app" | "channel" | "thread">, id: string) => guarded(l.app, () => (l.app === "notion"
     ? io.call("notion", "notion-fetch", { id }) : io.call("slack", "slack_read_thread", { channel_id: l.channel, message_ts: l.thread, limit: 200 })));
   const planned = (plan.links ?? []).filter((l) => collecting.some((u) => u.app === l.app) && plannedLinkInstruction(l)).slice(0, PLANNED_LINKS_PER_RUN);
   for (const l of planned) {
@@ -219,4 +249,5 @@ export async function readUnits(io: ReadIo, provider: CollectProvider, plan: Col
       if (n++ < SAME_APP_LINKS_PER_UNIT) await open(l, l.url);
     }
   }
+  return anyRead ? null : firstFailure ?? "other";
 }

@@ -15,7 +15,7 @@ const jwt = (exp: number) => `fake.${Buffer.from(JSON.stringify({ exp })).toStri
 
 async function setup(id: string, fn: (seat: {
   home: string; osUser: string; managed: boolean;
-}, deps: DirectCollectLoginDeps) => Promise<void>): Promise<void> {
+}, deps: DirectCollectLoginDeps) => Promise<void>, rpcTimeoutMs?: number): Promise<void> {
   const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "direct-login-test-"));
   const home = path.join(root, `box_${id}`);
   await fs.mkdir(home, { mode: 0o700 });
@@ -26,7 +26,11 @@ async function setup(id: string, fn: (seat: {
     read: async <T>(osUser: string, source: string, input: unknown) => {
       assert.equal(osUser, `box_${id}`);
       return new Promise<T>((resolve, reject) => {
-        const child = spawn(process.execPath, ["-e", source], { env: { HOME: home }, stdio: ["pipe", "pipe", "ignore"] });
+        const child = spawn(process.execPath, ["-e", source], {
+          env: { HOME: home, PATH: path.join(home, "fixture-bin"),
+            CODEX_HOME: "/synthetic-wrong-home", OPENAI_API_KEY: privateField, CODEX_ACCESS_TOKEN: privateField },
+          stdio: ["pipe", "pipe", "ignore"],
+        });
         const chunks: Buffer[] = [];
         child.stdout.on("data", (c: Buffer) => chunks.push(c));
         child.stdin.on("error", () => reject(new Error("가짜 읽기 입력 실패")));
@@ -40,7 +44,8 @@ async function setup(id: string, fn: (seat: {
             resolve(JSON.parse(wire) as T);
           } catch { reject(new Error("가짜 읽기 응답 형식 오류")); }
         });
-        child.stdin.end(JSON.stringify(input));
+        const request = input as { rpcTimeoutMs?: number };
+        child.stdin.end(JSON.stringify(rpcTimeoutMs && request.rpcTimeoutMs ? { ...request, rpcTimeoutMs } : input));
       });
     },
   };
@@ -62,6 +67,75 @@ async function codexFile(home: string, expiresAt: number, authMode = "chatgpt"):
     auth_mode: authMode, OPENAI_API_KEY: privateField,
     tokens: { id_token: "synthetic-id", access_token: jwt(expiresAt / 1000), account_id: "fixture-account", refresh_token: privateField },
   }), { mode: 0o600 });
+}
+
+const codexTrace = (home: string) => path.join(home, "codex-calls");
+const codexMode = (home: string) => path.join(home, "codex-case");
+async function fakeCodex(home: string, mode: "ok" | "error" | "timeout" | "stale" | "changed" = "ok"): Promise<void> {
+  const bin = path.join(home, "fixture-bin");
+  await fs.mkdir(bin, { recursive: true });
+  if (process.platform === "darwin") {
+    // 테스트 맥에서도 실제 커널 잠금을 건다. 부모와 공유한 파일 디스크립터에만 잠금을 건다.
+    await fs.writeFile(path.join(bin, "flock"), `#!/usr/bin/perl
+use Fcntl qw(LOCK_EX LOCK_NB);
+use Time::HiRes qw(time usleep);
+my ($exclusive, $wait, $seconds, $fd) = @ARGV;
+open(my $lock, "+<&=$fd") or exit 2;
+my $deadline = time() + $seconds;
+until (flock($lock, LOCK_EX | LOCK_NB)) {
+  exit 1 if time() >= $deadline;
+  usleep(10000);
+}
+`, { mode: 0o700 });
+  } else {
+    await fs.symlink("/usr/bin/flock", path.join(bin, "flock")).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
+  await fs.writeFile(codexMode(home), mode);
+  await fs.writeFile(path.join(bin, "codex"), `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const { createInterface } = require("node:readline");
+const home = process.env.HOME;
+const auth = path.join(home, ".codex", "auth.json");
+if (home !== ${JSON.stringify(home)} || process.cwd() !== home || process.env.CODEX_HOME !== path.dirname(auth)
+    || process.env.OPENAI_API_KEY || process.env.CODEX_ACCESS_TOKEN || !process.argv.includes("app-server")) process.exit(2);
+const lines = createInterface({ input: process.stdin });
+const reply = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+let initialized = false;
+lines.on("line", (text) => {
+  const m = JSON.parse(text);
+  fs.appendFileSync(${JSON.stringify(codexTrace(home))}, m.method + "\\n");
+  if (m.method === "initialize") { reply({ id: m.id, result: { name: "fixture" } }); return; }
+  if (m.method === "initialized") { initialized = true; return; }
+  if (!initialized || m.method !== "account/read" || m.params.refreshToken !== true) process.exit(3);
+  const mode = fs.readFileSync(${JSON.stringify(codexMode(home))}, "utf8");
+  if (mode === "timeout") return;
+  if (mode === "error") {
+    process.stderr.write(${JSON.stringify(privateField)});
+    reply({ id: m.id, error: { message: ${JSON.stringify(privateField)} } });
+    return;
+  }
+  setTimeout(() => {
+    if (mode === "ok" || mode === "changed") {
+      const raw = JSON.parse(fs.readFileSync(auth, "utf8"));
+      raw.tokens.access_token = ${JSON.stringify(jwt((now + 3 * required) / 1000))};
+      if (mode === "changed") raw.tokens.account_id = "another-fixture-account";
+      fs.writeFileSync(auth, JSON.stringify(raw), { mode: 0o600 });
+    }
+    reply({ id: m.id, result: { account: { type: "chatgpt", email: ${JSON.stringify(privateField)} } } });
+  }, 100);
+});
+`, { mode: 0o700 });
+}
+
+async function relogin(p: Promise<Buffer>): Promise<void> {
+  try { (await p).fill(0); } catch (error) {
+    assert.ok((error as { status?: unknown }).status === 409 && String(error).includes("다시 로그인") && !String(error).includes(privateField));
+    return;
+  }
+  assert.fail("다시 로그인하라는 안내가 필요합니다");
 }
 
 async function rejected(p: Promise<Buffer>, status: number): Promise<void> {
@@ -148,5 +222,65 @@ test("전용 홈의 소유권·자격 파일 경계를 확인하고 링크와 �
     await fs.unlink(auth);
     await fs.writeFile(auth, Buffer.alloc(64 * 1024 + 1, 32));
     await rejected(borrowDirectCollectLogin(userOf(id), seat, "chatgpt", required, d), 409);
+  });
+});
+
+test("로컬 원본 홈에서만 코덱스 공식 요청으로 갱신하고 겹친 요청은 한 번만 갱신한다", async () => {
+  const id = "seat-codex-local";
+  await setup(id, async (seat, d) => {
+    await codexFile(seat.home, now + required / 2);
+    await fakeCodex(seat.home);
+    const local = { ...seat, managed: false };
+    const borrowed = await Promise.all([1, 2].map(() => borrowDirectCollectLogin(userOf(id), local, "chatgpt", required, d)));
+    try {
+      for (const b of borrowed) {
+        const auth = JSON.parse(b.toString("utf8"));
+        assert.ok(auth.tokens.access_token === jwt((now + 3 * required) / 1000) && auth.tokens.refresh_token === "" && !b.includes(privateField));
+      }
+      assert.equal(await fs.readFile(codexTrace(seat.home), "utf8"), "initialize\ninitialized\naccount/read\n");
+    } finally { borrowed.forEach((b) => b.fill(0)); }
+  });
+});
+
+test("관리형·이미 수집 가능한 자격·외부 관리 토큰에서는 코덱스 갱신을 시작하지 않는다", async () => {
+  const id = "seat-codex-no-rpc";
+  await setup(id, async (seat, d) => {
+    await fakeCodex(seat.home);
+    await codexFile(seat.home, now - required);
+    await rejected(borrowDirectCollectLogin(userOf(id), seat, "chatgpt", required, d), 409);
+    const local = { ...seat, managed: false };
+    await codexFile(seat.home, now + 2 * required);
+    (await borrowDirectCollectLogin(userOf(id), local, "chatgpt", required, d)).fill(0);
+    await codexFile(seat.home, now - required, "chatgptAuthTokens");
+    await relogin(borrowDirectCollectLogin(userOf(id), local, "chatgpt", required, d));
+    await assert.rejects(fs.stat(codexTrace(seat.home)), { code: "ENOENT" });
+  });
+});
+
+test("실패·만료 불변·계정 변경·시간 초과 뒤에는 다시 로그인을 안내한다", async () => {
+  const id = "seat-codex-retry";
+  await setup(id, async (seat, d) => {
+    await codexFile(seat.home, now - required);
+    const local = { ...seat, managed: false };
+    for (const mode of ["error", "stale", "changed", "timeout"] as const) {
+      await codexFile(seat.home, now - required);
+      await fakeCodex(seat.home, mode);
+      await relogin(borrowDirectCollectLogin(userOf(id), local, "chatgpt", required, d));
+    }
+    await fakeCodex(seat.home);
+    (await borrowDirectCollectLogin(userOf(id), local, "chatgpt", required, d)).fill(0);
+    assert.equal((await fs.readFile(codexTrace(seat.home), "utf8")).split("\n").filter((s) => s === "account/read").length, 5);
+  }, 1000);
+});
+
+test("멤버 실행이 다른 홈으로 연결되면 자격 갱신을 시작하지 않는다", async () => {
+  const id = "seat-codex-home";
+  await setup(id, async (seat, d) => {
+    await codexFile(seat.home, now - required);
+    await fakeCodex(seat.home);
+    const read = d.read;
+    d.read = (osUser, source, input, opts) => read(osUser, 'process.env.HOME = "/synthetic-other-home";\n' + source, input, opts);
+    await relogin(borrowDirectCollectLogin(userOf(id), { ...seat, managed: false }, "chatgpt", required, d));
+    await assert.rejects(fs.stat(codexTrace(seat.home)), { code: "ENOENT" });
   });
 });

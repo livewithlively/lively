@@ -378,7 +378,9 @@ export interface PlannedUnits { units: UnitRow[]; plans: Map<number, UnitPlan>; 
  */
 async function openProviders(units: readonly UnitRow[], q: Q): Promise<CollectProvider[]> {
   const seen = units.some((u) => u.members.some((m) => m.ai && m.seen_via.includes("chatgpt")));
-  return seen && (await chatgptCollectEnabled({ q })) ? ["chatgpt"] : [];
+  const enabled = seen && await chatgptCollectEnabled({ q })
+    && await import("../../terminal/direct-collect-seat.js").then((m) => m.localDirectCollectionAvailable());
+  return enabled ? ["chatgpt"] : [];
 }
 
 /**
@@ -517,7 +519,7 @@ export async function dueAssignments(now = Date.now(), provider: CollectProvider
  */
 export async function advanceUnitCursor(
   unitId: number, by: { member?: string | null; collector_id?: number | null; provider?: CollectProvider | null },
-  next: { cursor?: Record<string, unknown> | null; readAt?: string | Date | null; lastItemAt?: string | Date | null },
+  next: { cursor?: Record<string, unknown> | null; readAt?: string | Date | null; lastItemAt?: string | Date | null; markRead?: boolean },
 ): Promise<{ ok: boolean; reason?: string }> {
   const u = await getUnit(unitId);
   if (!u) return { ok: false, reason: "no_unit" };
@@ -528,13 +530,14 @@ export async function advanceUnitCursor(
   await itemsPool.query(
     `UPDATE collect_unit SET
         cursor = COALESCE($2::jsonb, cursor),
-        read_at = COALESCE($3::timestamptz, now()), read_by = $4,
+        read_at = CASE WHEN $6::boolean THEN COALESCE($3::timestamptz, now()) ELSE read_at END,
+        read_by = CASE WHEN $6::boolean THEN $4 ELSE read_by END,
         last_item_at = CASE WHEN $5::timestamptz IS NULL THEN last_item_at
                             WHEN last_item_at IS NULL OR $5::timestamptz > last_item_at THEN $5::timestamptz
                             ELSE last_item_at END,
         updated_at = now()
       WHERE id = $1`,
-    [unitId, next.cursor == null ? null : JSON.stringify(next.cursor), next.readAt ?? null, readBy, next.lastItemAt ?? null]);
+    [unitId, next.cursor == null ? null : JSON.stringify(next.cursor), next.readAt ?? null, readBy, next.lastItemAt ?? null, next.markRead !== false]);
   return { ok: true };
 }
 
