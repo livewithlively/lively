@@ -970,4 +970,74 @@ const graceHook = (id) => ({ id, src: decide({ decision: "deny", reason: id }) }
     : bad("S5 file-link-guard 실제 소스", dbg(real));
 }
 
+// ── §N codex 의 «확인 필요» → 조직 Notification 훅(#6302) ──
+//  codex 에는 Notification 이 없다(0.172.0 훅 스키마의 이벤트 11개에 없다) — 사람의 승인을 기다리는 자리는 PermissionRequest 다.
+//  러너를 codex 의 PermissionRequest 에 `Notification` 으로 걸면, 그 요청을 Claude 의 Notification(permission_prompt) 모양으로 바꿔
+//  조직의 Notification 훅을 돌린다. 계약(엣지 표):
+//   N1 사람이 답하는 승인(approvals_reviewer=user) → 훅이 Claude 모양을 받는다(hook_event_name·notification_type·message·session_id·cwd·
+//      transcript_path) · 러너는 아무것도 안 낸다(PermissionRequest 의 출력은 allow·deny 결정이다 — 알림 훅이 승인을 대신하면 안 된다)
+//   N2 자동 검토가 답하는 승인(auto_review + on-request) → 훅을 안 돌린다(사람 화면엔 안 뜬다 — Claude 라면 알림이 없을 자리, #6014)
+//   N3 대화 기록을 못 읽으면 → 돌린다(work-flag 와 같은 쪽 — 진짜 물음을 놓치는 것보다 한 번 더 알리는 쪽)
+//   N4 Claude 의 Notification 은 입력 그대로 · N5 codex 라도 PermissionRequest 가 아닌 입력은 그대로
+//   N6 훅이 결정처럼 생긴 JSON 을 내도 러너는 침묵한다(codex 에 승인 결정이 새지 않는다)
+{
+  const dir = wDir("codex-notify");
+  const stdinHook = (name) => `require("node:fs").writeFileSync(${JSON.stringify(join(dir, name))}, require("node:fs").readFileSync(0, "utf8"));\n`;
+  const seen = (name) => { try { return JSON.parse(readFileSync(join(dir, name), "utf8")); } catch { return null; } };
+  const rollout = (name, ctx) => {
+    const p = join(dir, name);
+    writeFileSync(p, [
+      JSON.stringify({ type: "session_meta", payload: { id: "019b-codex", originator: "codex_cli_rs", source: "cli", cli_version: "0.172.0" } }),
+      JSON.stringify({ type: "turn_context", payload: { approval_policy: "on-request", ...ctx } }),
+      "",
+    ].join("\n"));
+    return p;
+  };
+  const codexAsk = (transcript) => ({
+    session_id: "019b-codex", turn_id: "t1", transcript_path: transcript, cwd: "/work/shared/project/12",
+    hook_event_name: "PermissionRequest", model: "gpt-6-sol", permission_mode: "default",
+    tool_name: "Bash", tool_input: { command: "rm -rf build" },
+  });
+  const CODEX = { env: { LIVELY_HARNESS: "codex" } };
+
+  const human = rollout("human.jsonl", { approvals_reviewer: "user" });
+  const n1 = run("Notification", [{ id: "n1-hook", src: stdinHook("n1.json") }], { payload: codexAsk(human), ...CODEX });
+  const g1 = seen("n1.json");
+  n1.status === 0 && n1.stdout.trim() === "" && g1?.hook_event_name === "Notification" && g1?.notification_type === "permission_prompt"
+    && /permission/i.test(g1?.message || "") && /Bash/.test(g1?.message || "")
+    && g1?.session_id === "019b-codex" && g1?.cwd === "/work/shared/project/12" && g1?.transcript_path === human
+    ? ok("N1 codex 승인 요청(사람이 답함) → 조직 Notification 훅이 Claude 모양(permission_prompt)을 받고 러너는 침묵한다")
+    : bad("N1 codex 승인 → Notification 번역", `${dbg(n1)} hook-stdin=${JSON.stringify(g1)}`);
+
+  const auto = rollout("auto.jsonl", { approvals_reviewer: "auto_review" });
+  const n2 = run("Notification", [{ id: "n2-hook", src: stdinHook("n2.json") }], { payload: codexAsk(auto), ...CODEX });
+  n2.status === 0 && n2.stdout.trim() === "" && seen("n2.json") === null
+    ? ok("N2 자동 검토가 답하는 승인 요청은 조직 Notification 훅을 돌리지 않는다(사람에게 안 뜬다)")
+    : bad("N2 자동 검토 거름", `${dbg(n2)} hook-stdin=${JSON.stringify(seen("n2.json"))}`);
+
+  const n3 = run("Notification", [{ id: "n3-hook", src: stdinHook("n3.json") }], { payload: codexAsk(join(dir, "없는-기록.jsonl")), ...CODEX });
+  n3.status === 0 && seen("n3.json")?.notification_type === "permission_prompt"
+    ? ok("N3 대화 기록을 못 읽으면 사람에게 묻는 것으로 본다(알림 훅을 돌린다)")
+    : bad("N3 기록 못 읽음", `${dbg(n3)} hook-stdin=${JSON.stringify(seen("n3.json"))}`);
+
+  const claudeIn = { session_id: "c1", transcript_path: "/x/c1.jsonl", cwd: "/w", hook_event_name: "Notification",
+    message: "Claude needs your permission to use Bash", notification_type: "permission_prompt" };
+  const n4 = run("Notification", [{ id: "n4-hook", src: stdinHook("n4.json") }], { payload: claudeIn });
+  JSON.stringify(seen("n4.json")) === JSON.stringify(claudeIn) && n4.stdout.trim() === ""
+    ? ok("N4 Claude 의 Notification 입력은 그대로 훅에 간다(번역은 codex 승인 요청에만)")
+    : bad("N4 Claude 입력 보존", `${dbg(n4)} hook-stdin=${JSON.stringify(seen("n4.json"))}`);
+
+  const other = { session_id: "x", hook_event_name: "Notification", message: "m" };
+  const n5 = run("Notification", [{ id: "n5-hook", src: stdinHook("n5.json") }], { payload: other, ...CODEX });
+  JSON.stringify(seen("n5.json")) === JSON.stringify(other)
+    ? ok("N5 codex 라도 승인 요청이 아닌 입력은 그대로 간다")
+    : bad("N5 비번역 입력 보존", `${dbg(n5)} hook-stdin=${JSON.stringify(seen("n5.json"))}`);
+
+  const n6 = run("Notification", [{ id: "n6-hook", src: decide({ decision: "allow", reason: "알림 훅이 승인하면 안 된다" }) }],
+    { payload: codexAsk(human), relay: ["deny", "ask", "defer", "allow"], ...CODEX });
+  n6.status === 0 && n6.stdout.trim() === ""
+    ? ok("N6 알림 훅이 결정처럼 생긴 JSON 을 내도 러너는 codex 에 아무것도 내지 않는다")
+    : bad("N6 결정 누출", dbg(n6));
+}
+
 finish("run-custom");

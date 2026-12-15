@@ -268,13 +268,18 @@ async function cronDelete(id, reload, autoSys?) {
 
 // ── 상시 세션(에이전트) — 항상 떠있는 에이전트 세션 CRUD + 격리 워크스페이스 + keep-alive. 크론(map_unmapped 등)이 타깃. ──
 //  '에이전트를 위한 프로젝트' — createSession + 공유폴더(managed/<id>) 재사용. account=라이블리 계정/프로필(클로드 로그인, 멀티프로필 대비).
-// 상시세션 계정의 rate-limit 소진율(5시간·7일) 배지. 값은 statusLine 훅이 계정 단위로 보고(usage-store).
+// 상시세션 계정의 rate-limit 소진율(5시간·7일) 배지. 값은 훅이 (계정, 하네스) 단위로 보고(usage-store).
 //  rate_limits 는 구독 계정·첫 API 응답 후에만 존재하고 각 창이 독립적으로 부재할 수 있다 → 없으면 '미보고'로 그린다
 //  (0% 과 구분: 0% 은 "안 썼다", 미보고는 "모른다"). 어느 창이든 80%↑ 면 경고색. 리셋 시각은 툴팁(KST).
-function usagePill(u) {
+//  #6302 — 값은 그 세션의 하네스 한도다(서버가 하네스로 골라 준다). 채워지는 때가 하네스마다 달라 미보고 설명도 갈린다.
+const USAGE_PENDING_TIP = {
+  claude: '이 계정에서 Claude rate-limit 소진율 보고가 아직 없습니다 — 세션이 떠서 statusLine 이 렌더될 때 채워집니다(구독 계정·첫 응답 이후에만 존재).',
+  codex: '이 계정에서 Codex rate-limit 소진율 보고가 아직 없습니다 — 코덱스 턴이 끝날 때 대화 기록의 한도 값으로 채워집니다(ChatGPT 구독 로그인만 — API 키 로그인은 값이 없습니다).',
+};
+function usagePill(u, harness) {
   if (!u || (!u.five_hour && !u.seven_day)) {
     return withTip(el('span', { class: 'pill', text: '사용량 미보고' }),
-      '이 계정에서 rate-limit 소진율 보고가 아직 없습니다 — 세션이 떠서 statusLine 이 렌더될 때 채워집니다(구독 계정·첫 응답 이후에만 존재).');
+      USAGE_PENDING_TIP[harness] || '이 하네스는 rate-limit 소진율을 보고하지 않습니다 — Claude Code · Codex 상시 에이전트만 채워집니다.');
   }
   const fmtReset = (r) => (typeof r === 'number' && r > 0)
     ? new Date(r * 1000).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -330,8 +335,8 @@ async function managedSessionsPanel(detail, data) {
           + '사람이 연 세션이거나 이 표식이 생기기 전에 만들어진 세션입니다 — 자동으로 정리하지 않습니다. '
           + '정리하려면 터미널에서 직접 확인하고 종료하세요.')
         : null),
-      // 계정 rate-limit 소진율(5시간·7일) — statusLine 훅이 계정 단위로 보고(usage-store). 미보고면 '모름'으로 구분.
-      usagePill(m.usage));
+      // 계정 rate-limit 소진율(5시간·7일) — 훅이 (계정, 하네스) 단위로 보고(usage-store). 미보고면 '모름'으로 구분.
+      usagePill(m.usage, m.harness || 'claude'));
     const acts = el('div', { class: 'wikicat-row-acts' },
       el('button', { class: 'btn btn-ghost btn-sm', text: '시작/재생성', onclick: () => managedEnsure(m.id, reload) }),
       el('button', { class: 'btn btn-ghost btn-sm', text: m.enabled ? '끄기' : '켜기', onclick: () => managedToggle(m, reload) }),

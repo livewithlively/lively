@@ -53,6 +53,8 @@ export function sessionLogProjectClaim(
 }
 import { renderTranscript, firstTranscriptCwd, transcriptHarnessHint, materializeTranscriptIfMissing, deleteTranscriptFiles } from "../terminal/terminal-transcript.js";
 import { createSession, editSession, sharedRoot } from "../terminal/terminal-sessions.js";
+import { ensureMemberOsUser } from "../terminal/profiles.js";   // #6302 — 중앙 codex 대화를 그 사람 자리에서 잇는다
+import { ensureCodexRollout, forkHomes } from "../terminal/session-fork-copy.js";
 import { autoNameUnnamedSession } from "./session-autoname.js";
 import { nodeRpc, nodeOnline, nodeSupports, isSelfNode, liveNodes, nodeSessionGone } from "../node/registry.js";
 import { getNode } from "../node/store.js";
@@ -780,7 +782,21 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
 
     // 원본이 이 박스이고 cwd 가 공유 루트 아래 → 원본 경로에서 이어받기(로컬 없으면 중앙본 물질화).
     if (start.kind === "central" && cwd) {
-      await materializeTranscriptIfMissing(cwd, sessionId, log.data);
+      if (harness === "codex") {
+        //  #6302 — Codex 대화는 Claude 자리가 아니라 **그 사람의 codex 자리**(<홈>/.codex/sessions/Y/M/D/rollout-…-<id>.jsonl)에서 잇는다.
+        //   그 id 의 rollout 이 이미 있으면 안 건드리고(지금 쓰는 파일일 수 있다), 없으면 중앙본을 codex 가 찾는 이름으로 둔다.
+        //   자리는 createSession 이 그 사람 세션을 띄우는 셈과 같다(forkHomes — 격리면 그 계정 홈 · 아니면 이 호스트 홈, CODEX_HOME 미주입).
+        //   못 재면(권한 · 중계 실패) 사본을 만들지 않고 멈춘다 — 못 보는 자리에 한 벌 더 두면 같은 id 의 rollout 이 둘이 된다.
+        const osUser = await ensureMemberOsUser(user);
+        const nl = logText.indexOf("\n");
+        const placed = await ensureCodexRollout(
+          { size: log.data.length, read: async (a, z) => log.data.subarray(a, z) },
+          { osUser, codexHome: forkHomes(user, osUser).codexHome }, sessionId, nl >= 0 ? logText.slice(0, nl) : logText,
+        ).catch((e) => { throw new HttpError(503, "이 Codex 대화를 이어 열 자리에 되살리지 못했어요 — 잠시 뒤 다시 눌러 주세요.", { cause: e }); });
+        logger.info({ sessionId, found: placed.found, created: placed.created }, "기록 이어 열기: codex 대화를 그 사람 자리에서 잇는다(#6302)");
+      } else {
+        await materializeTranscriptIfMissing(cwd, sessionId, log.data);
+      }
       // 원본 세션의 모드·기록범위를 승계한다(#1291 v2) — 안 넘기면 읽기전용으로 만든 세션이 일반 모드로 환생하고,
       //  좁혀둔 기록 범위도 풀린다. '이어보기'는 그 세션을 잇는 것이지 새로 여는 게 아니다.
       const prev = await getSessionState(sessionId).catch(() => undefined);
@@ -789,7 +805,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         label: `이어보기 · ${sessionId.slice(0, 8)}`, rootKey: "shared", subpath: path.relative(sharedBase, cwd),
         // #1711 — 원본 세션의 하네스로 연다. 종전엔 "claude" 고정이라, codex 로 만든 세션의 기록을 이어보면
         //  **다른 하네스로** 열리면서 resume id 도 그 하네스에서 무의미해졌다(모드·기록범위는 이미 승계 중이었다).
-        harness: prev?.harness || "claude", flags: {}, autoApprove: false, resume: sessionId, projectId: proj?.id, projectSrc: "v6",
+        //  #6302 — 기록 내용이 Codex 면 Codex 로 연다(위에서 그 자리에 대화를 두었다). sessionId 는 대화 id 라 prev(세션 행)는 대개 없다.
+        harness: harness === "codex" ? "codex" : (prev?.harness || "claude"), flags: {}, autoApprove: false, resume: sessionId, projectId: proj?.id, projectSrc: "v6",
         readOnly: !!prev?.read_only, incognito: !!prev?.incognito,
         writeVis: prev?.write_vis ?? undefined, restrictRead: !!prev?.restrict_read,
       });

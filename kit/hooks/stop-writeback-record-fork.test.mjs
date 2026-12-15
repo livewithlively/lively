@@ -15,8 +15,9 @@
 //   PostToolUse(Agent) tool_response = {isAsync:true, status:"async_launched", agentId, description, …}
 //   Stop.background_tasks = [{id, type:"subagent", status:"running", description, agent_type}]
 //   SubagentStop = {session_id(부모), agent_id, agent_type, agent_transcript_path, …}
-//  codex 형태는 codex-rs @rust-v0.154.0 코드 근거다(C 행). 실측은 못 했다 — codex 는 config.toml 훅을 사용자가 신뢰해야
-//   (hooks.state."<키>".trusted_hash) 돌리고, exec 에서 신뢰를 건너뛰는 플래그는 자동 모드 분류기가 막았다.
+//  codex 형태는 codex-rs @rust-v0.154.0 코드 근거였고(C1~C6), C7~C10 은 **0.172.0 실측**이다(#6302 — `codex exec` + 페이로드 기록 훅,
+//   gpt-6.1-sol): v2 PostToolUse tool_name "collaborationspawn_agent" · tool_input {fork_turns, task_name, message=**암호문**} ·
+//   tool_response "{\"task_name\":\"/root/<이름>\"}" · SubagentStop {agent_id=자식 스레드 id, agent_transcript_path(첫 줄 session_meta 에 agent_path)}.
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -277,6 +278,41 @@ try {
     const sid = session();
     workFlag({ session_id: sid, agent_id: "019a-t9", agent_type: "default", hook_event_name: "PostToolUse", tool_name: "mcp__lively__knowledge_save", tool_input: { name: "x" } }, "codex");
     check("C6 codex 자식의 knowledge_save(루트 session_id) → 부모 .writeback", has(sid, "writeback"), "부모에 writeback 안 섬");
+  }
+  // ── codex v2 실측 모양(#6302, 0.172.0) — message 는 훅에도 암호문이라 이름표는 task_name 의 머리 record_ 다 ──
+  const CIPHER = "gAAAAABrIPr-YxO-fN7cy-WRm3nxQl-vv4u0kWpa3WleuqSZRl3Eg9FpX1t5GAm_AU4dOzeyq_VCOH7wuEq3ScT4R3sU9b6EPPRMRnzx4SX0Ij0yKkXn15cNV46tSjdGnu==";
+  const v2Launch = (sid, task) => workFlag({
+    session_id: sid, hook_event_name: "PostToolUse", tool_name: "collaborationspawn_agent", tool_use_id: "call_v2",
+    tool_input: { fork_turns: "all", task_name: task, message: CIPHER }, tool_response: JSON.stringify({ task_name: `/root/${task}` }),
+  }, "codex");
+  // 자식 대화 파일 첫 줄(session_meta) — 0.172.0 실측 모양의 축약(agent_path 가 첫 줄 앞 1KB 안에 있다).
+  const childRollout = (agentPath) => {
+    const p = join(SANDBOX, `child-${agentPath.replace(/\W/g, "_")}-${++n}.jsonl`);
+    writeFileSync(p, JSON.stringify({ timestamp: "2026-12-15T08:31:58Z", type: "session_meta", payload: { id: "019c-thread", forked_from_id: "019c-parent", cli_version: "0.172.0",
+      source: { subagent: { thread_spawn: { parent_thread_id: "019c-parent", depth: 1, agent_path: agentPath } } }, agent_path: agentPath, base_instructions: { text: "…".repeat(6000) } } }) + "\n");
+    return p;
+  };
+  {
+    const sid = session();
+    v2Launch(sid, "record_1");
+    check("C7 codex v2 기록 fork(message 암호문 · task_name record_1) → 표시(/root/record_1, `/` 인코딩)", pendingIds(sid).join() === "%2froot%2frecord_1", `ids=${pendingIds(sid)}`);
+    check("C7b 그때 Stop → 통과(fork 가 곧 기록한다)", !gate(sid), "막았다");
+    workFlag({ session_id: sid, hook_event_name: "SubagentStop", agent_id: "019c-thread", agent_type: "default", stop_hook_active: false,
+      agent_transcript_path: childRollout("/root/record_1"), last_assistant_message: "knowledge x" }, "codex");
+    check("C8 그 자식의 SubagentStop(스레드 id + 자식 대화 파일의 agent_path) → 표시 제거", !hasPending(sid), `ids=${pendingIds(sid)}`);
+    check("C8b 기록 없이 끝난 뒤 Stop → 1회 넛지", gate(sid), "안 막음");
+  }
+  {
+    const sid = session();
+    v2Launch(sid, "explore_router");
+    check("C9 codex v2 코딩용 fork(task_name 이 record_ 아님) → 표시 없음", !hasPending(sid), `ids=${pendingIds(sid)}`);
+  }
+  {
+    const sid = session();
+    v2Launch(sid, "record_2");
+    workFlag({ session_id: sid, hook_event_name: "SubagentStop", agent_id: "019c-thread", agent_type: "default", stop_hook_active: false,
+      agent_transcript_path: join(SANDBOX, "no-such-child.jsonl") }, "codex");
+    check("C10 자식 대화 파일을 못 읽으면 표시는 남는다(TTL 이 걷는다 — 게이트는 그동안 통과)", pendingIds(sid).join() === "%2froot%2frecord_2" && !gate(sid), `ids=${pendingIds(sid)}`);
   }
 
   // ── ⑤ 인정 목록 보강 ─────────────────────────────────────────────────

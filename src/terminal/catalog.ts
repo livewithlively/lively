@@ -7,7 +7,7 @@ import type { SessionEndForRow } from "../sessions/session-end.js";   // #4783 �
 import type { ReportedState } from "./phase.js";
 import path from "node:path";
 import os from "node:os";
-import { CLAUDE_AI_CONNECTORS_OFF_ENV } from "./claude-ai-connectors-off.js";   // #4427 — import 0 인 잎(대화 런타임과 한 벌)
+import { CLAUDE_AI_CONNECTORS_OFF_ENV, CODEX_APPS_OFF_ARGV } from "./claude-ai-connectors-off.js";   // #4427 · #6302 — import 0 인 잎(대화 런타임과 한 벌)
 
 // 게이트웨이가 launchd/nohup 로 떠 PATH 에 brew 가 없을 수 있어 절대경로 우선(env 오버라이드 가능).
 export const TMUX_BIN = process.env.TMUX_BIN || "/opt/homebrew/bin/tmux";
@@ -468,11 +468,19 @@ export function sessionFlagDefaults(harnessKey: string, list: readonly Harness[]
 //  그래서 리브는 **대화 등급(chat)** 으로 뜨고, 2턴 지시를 넣을 때만 **증류 등급(distill = 새 세션 화면 기본)** 으로 올린다.
 //
 //  · 대화 등급은 하네스마다 «새 세션 기본 위에 덮을 값» 만 적는다. 없으면 두 등급이 같다(올릴 것도 없다).
-//  · 지금은 claude 만 나눈다 — 떠 있는 세션에서 모델·강도를 슬래시로 바꿀 수 있고(runtimeCmd), 모델 값이 하나뿐인 grok 은
-//    나눌 이유가 없다. codex 는 판에 따라 바꾸려면 세션을 다시 열어야 해서(#5332) 2턴 직전에 올릴 수 없다 — 나누면
-//    떠 있던 세션의 2턴이 낮은 등급으로 돈다.
+//  · claude 와 codex 를 나눈다 — 둘 다 떠 있는 세션에서 모델·강도를 입력칸 한 줄로 바꿀 수 있다(runtimeCmd). 모델 값이 하나뿐인 grok 은
+//    나눌 이유가 없고, antigravity·opencode 는 떠 있는 채로 바꾸는 명령이 없다.
+//  · codex(#6302) — 대화 등급은 claude 와 같은 자리다: claude 의 sonnet/high 가 무인 자동화 기본(AUTOMATION_DEFAULTS.claude)과 같은 값이듯
+//    codex 도 AUTOMATION_DEFAULTS.codex(gpt-5.6-sol · medium — 증류·분류 잡이 도는 수준, #4008)다. 증류 등급은 새 세션 화면 기본
+//    (gpt-6-sol · medium)이라 2턴 직전에 모델 한 축이 오른다. 두 값이 갈리지 않게 시험(session-flag-defaults E12)이 대화 등급 =
+//    AUTOMATION_DEFAULTS.codex 를 강제한다.
+//    종전엔 «codex 는 판에 따라 다시 열어야 바뀐다(#5332)» 고 나누지 않았다 — 그건 0.157.1 의 사정이다. 0.166.0 부터 `/model <모델>
+//    --reasoning=<강도>` 가 그 자리에서 바뀌고(실측 · runtimeCmd 머리말) 중앙 세션 이미지는 0.172.0 이다. 그래서 스윕(second-turn-sweep)은
+//    **그 세션의 판**을 보고(codex-runtime-switch.codexSwitchPlan) 그 명령을 아는 판에서만 올린다 — 모르는 판·옛 판은 종전대로 올리지
+//    않고 2턴을 넣는다(그때 2턴은 대화 등급으로 돈다 — 자동 증류와 같은 수준이다).
 export const LIV_CHAT_OVERRIDES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   claude: { "--model": "sonnet", "--effort": "high" },
+  codex: { "--model": "gpt-5.6-sol", "--effort": "medium" },
 };
 export type LivTier = "chat" | "distill";
 
@@ -512,6 +520,30 @@ export function livDistillRaise(harnessKey: string, current: Readonly<Record<str
     out.push({ axis, value: v });
   }
   return out;
+}
+
+/**
+ * 2턴 직전에 칠 명령 줄과 장부에 적을 값(set) — livDistillRaise 의 축을 그 하네스의 runtimeCmd 로 옮긴다.
+ *  · 두 축을 한 줄로 바꾸는 명령(runtimeCmd.both — codex)이 있고 **모델을 올리면 그 한 줄**만 친다. codex 는 `/model <모델>` 만 치면
+ *    강도가 그 모델의 기본으로 되돌아가서(실측 0.166.0 — codex runtimeCmd 머리말) 강도가 같아 보여도 함께 적어야 한다(#6302).
+ *  · 그 밖은 축마다 한 줄(claude `/model` · `/effort` — 종전 그대로).
+ *  set 은 명령이 실제로 바꾸는 축 전부다(부르는 쪽이 넣은 뒤 장부에 적는다 — 복원이 바꾼 값으로 다시 뜨게).
+ */
+export function livDistillCommands(harnessKey: string, current: Readonly<Record<string, string>> | null | undefined,
+  list: readonly Harness[] = HARNESSES): { cmds: string[]; set: Record<string, string> } {
+  const raise = livDistillRaise(harnessKey, current, list);
+  const h = list.find((x) => x.key === harnessKey);
+  if (!raise.length || !h?.runtimeCmd) return { cmds: [], set: {} };
+  const model = raise.find((r) => r.axis === "model")?.value;
+  const effort = raise.find((r) => r.axis === "effort")?.value ?? (model ? livSessionFlags(harnessKey, "distill", list)["--effort"] : undefined);
+  if (h.runtimeCmd.both && model && effort) return { cmds: [h.runtimeCmd.both(model, effort)], set: { "--model": model, "--effort": effort } };
+  const cmds: string[] = [];
+  const set: Record<string, string> = {};
+  for (const r of raise) {
+    cmds.push(h.runtimeCmd[r.axis]!(r.value));
+    set[r.axis === "model" ? "--model" : "--effort"] = r.value;
+  }
+  return { cmds, set };
 }
 
 // ── 무인 자동화의 모델·추론강도 기본값(#4008) ─────────────────────────────────────────────
@@ -1325,12 +1357,19 @@ function managedStatusLineSpec(): { type: string; command: string } {
 }
 
 /**
- * claude 스폰 argv 에 얹을 `--settings` 인자 — theme·statusLine·(막을 때) env 를 **한 객체로 합쳐 한 번만** 준다.
- *  같은 `--settings` 플래그를 두 번 줬을 때 머지되는지 뒤가 이기는지가 미검증이라 합쳐서 준다(안전).
- *  claude 외 하네스는 statusLine 주입 경로가 없어 종전 테마 argv 그대로(무회귀). claude.ai 커넥터도 claude 만의 것이다.
+ * 하네스 스폰 argv 에 얹을 설정 인자.
+ *  · claude — `--settings` 하나에 theme·statusLine·(막을 때) env 를 **한 객체로 합쳐 한 번만** 준다.
+ *    같은 `--settings` 플래그를 두 번 줬을 때 머지되는지 뒤가 이기는지가 미검증이라 합쳐서 준다(안전).
+ *  · codex — 테마 argv 뒤에 (막을 때) ChatGPT 앱 끄기 `-c features.apps=false`(#6302 — claude-ai-connectors-off.ts 머리말).
+ *  · 그 밖 — statusLine 주입 경로도 끌 커넥터 값도 없어 종전 테마 argv 그대로(무회귀).
+ *  blockMemberAiConnectors — 구성원 AI 계정 커넥터를 막은 워크스페이스인가(판정: claude-ai-connectors-policy.memberAiConnectorsBlocked).
  */
-export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockClaudeAiConnectors?: boolean }): string[] {
-  if (String(harnessKey || "") !== "claude") return harnessThemeArgv(harnessKey, opts.theme);
+export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean }): string[] {
+  const key = String(harnessKey || "");
+  if (key !== "claude") {
+    const theme = harnessThemeArgv(key, opts.theme);
+    return key === "codex" && opts.blockMemberAiConnectors ? [...theme, ...CODEX_APPS_OFF_ARGV] : theme;
+  }
   const s: Record<string, unknown> = {};
   const t = normalizeTheme(opts.theme);
   if (t) s.theme = t;
@@ -1338,7 +1377,7 @@ export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown;
   // psmux 직접 실행 경계가 보존하므로 Windows에서도 안전하다(#3982).
   if (opts.managed && opts.platform !== "win32") s.statusLine = managedStatusLineSpec();
   //  #4427 — 구성원 AI 계정 커넥터를 막은 워크스페이스: claude.ai 커넥터를 싣지 않는다(claude-ai-connectors-off.ts 머리말 — 실측·경계).
-  if (opts.blockClaudeAiConnectors) s.env = { ...CLAUDE_AI_CONNECTORS_OFF_ENV };
+  if (opts.blockMemberAiConnectors) s.env = { ...CLAUDE_AI_CONNECTORS_OFF_ENV };
   return Object.keys(s).length ? ["--settings", JSON.stringify(s)] : [];
 }
 

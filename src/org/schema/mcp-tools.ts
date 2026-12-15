@@ -140,7 +140,9 @@ export async function initToolAndAssetRegistry(pool: Pool): Promise<void> {
   // 가 매 세션 게이트웨이서 받아 비파괴 reconcile(회수=다음 세션 제거, 단 capability 라 fail-OPEN=last-known-good —
   // 위험 enforcement 는 paired_hook 이 fail-CLOSED 런너로 담당). content_hash=sha256(정규화 소스)는 클라 변경감지(재작성 skip)용.
   //  kind: skill|subagent|command. harness: 대상(claude|codex|openclaw|all). skill 은 Agent Skills 오픈표준이라 Claude·Codex
-  //  동일 SKILL.md(파일 1개로 양 하네스). subagent 는 Claude .md=여기, Codex .toml 은 후속. command 는 Claude=여기, Codex=스킬로 통합.
+  //  동일 SKILL.md(파일 1개로 양 하네스). subagent 는 Claude agents/<id>.md · Codex agents/<id>.toml(변환). command 는 Claude
+  //  commands/<id>.md · Codex 는 스킬 꼴 skills/<id>/SKILL.md(`$<id>` — 0.170 에서 커스텀 프롬프트가 빠졌다). 배치 정본은
+  //  kit/hooks/harness-registry.mjs 의 assets 표 — id 가 종류를 가로질러 하나(PRIMARY KEY)라 Codex 에서 스킬·커맨드가 같은 자리여도 안 겹친다.
   //  target_members: NULL/빈=전원, 배열=그 멤버만(per-member 타깃팅). paired_hook_id: 짝훅(org_hook.id, 약결합 — 자산 없이도 훅 독립).
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_harness_asset(

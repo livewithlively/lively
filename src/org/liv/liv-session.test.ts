@@ -256,7 +256,16 @@ test("★★ 리브 세션 하네스 배선 — openLivSession 이 claude 기본
   assert.match(sweep, /remembered: c\.welcome\.harnesses \?\? null, tier: "distill"/, "★ 2턴으로 새로 여는 리브가 대화 등급으로 뜬다");
   const raiseAt = sweep.indexOf("raiseLivForDistill(sid, c.id)"), deliverAt = sweep.indexOf("deliverPrompt(sid, prompt, { owner: c.id })");
   assert.ok(raiseAt > 0 && deliverAt > raiseAt, "★ 떠 있는 리브 세션을 올리지 않고(또는 넣은 뒤에) 2턴을 넣는다");
-  assert.match(sweep, /if \(!h \|\| h\.key === "codex"\) return \[\];/, "codex 리브 세션을 떠 있는 채로 올리려 한다(#5332 — 판에 따라 다시 열어야 한다)");
+  //  #6302 — codex 도 올린다(0.166 부터 떠 있는 채로 바뀐다). 다만 **판 문**을 지난 뒤에만 친다 — 옛 판(0.157.1)은 그 줄을 AI 에게
+  //   말로 보낸다(#5332). 판을 모르거나 낮으면 종전대로 올리지 않고 2턴을 넣는다. 노드 세션은 입력칸이 빈 것을 확인하고 친다.
+  assert.doesNotMatch(sweep, /h\.key === "codex"\) return \[\];/, "★ codex 리브 세션을 판과 무관하게 건너뛴다");
+  const raiseFn = sweep.slice(sweep.indexOf("export async function raiseLivForDistill("));
+  assert.match(raiseFn, /const \{ cmds, set \} = livDistillCommands\(h\.key, st\?\.flags \?\? null\);/, "올릴 명령을 카탈로그 한 곳(livDistillCommands)에서 받지 않는다");
+  const gateAt = raiseFn.search(/const ver = await codexSessionCliVersion\(sid, nodeId\);\s*if \(codexSwitchPlan\(ver\) !== "inline"\) \{[\s\S]{0,400}?return \[\];/);
+  const sendAt = raiseFn.indexOf("sendRuntimeCommands(sid,");
+  assert.ok(gateAt > 0 && sendAt > gateAt, "★ codex 판 문(codexSwitchPlan)을 명령을 치기 전에 보지 않는다");
+  assert.match(raiseFn, /beforeNodeInject: h\.key === "codex" \? async \(\) => \{/, "codex 노드 세션에 입력칸 확인 없이 친다");
+  assert.match(raiseFn, /for \(const \[flag, v\] of Object\.entries\(set\)\) flags\[flag\] = v;/, "장부에 실제로 바꾼 축(set)을 적지 않는다");
   const kick = code(readFileSync("src/org/liv/kickoff.ts", "utf8"));
   assert.match(kick, /tier: o\.tier \?\? "chat"/, "킥오프가 등급을 안 넘긴다");
   const welcome = code(readFileSync("src/capabilities/delivery/welcome.ts", "utf8"));

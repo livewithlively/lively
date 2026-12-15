@@ -462,6 +462,13 @@ export function outsideNotice({ dir = "", reason = "outside", root = "", harness
   const user = plugin ? `[라이블리] ${why} · 여기서 쓰려면 ${hint}하세요` : `[라이블리] ${why} · 여기서 쓰려면 ${hint}`;
   const where = safeDir(dir) ? `이 세션을 연 폴더(\`${dir}\`)는` : "이 세션을 연 폴더는";
   const shellNote = isDirect(add()) ? `(${PS_NOTE} 실행한다. 배치 실행이 막힌 PC 에서도 되도록 \`lively\` 대신 node 로 바로 부르는 꼴이다)` : "";
+  //  켠 뒤 이 세션에 무엇이 붙나 — 맥락·기록은 훅이 다음 메시지부터 붙인다(늦은 맥락 주입 — 아래 «세션 중간 연결»). 라이블리 도구는
+  //   MCP 프록시가 목록을 다시 받으라고 알려(tools/list_changed) 붙는데, 코덱스는 세션 중 도구 목록 갱신을 아직 지원하지 않는다
+  //   (mcp_tool_list_changed — codex-rs features/src/lib.rs @rust-v0.172.0 · @rust-v0.177.4 모두 UnderDevelopment · 기본 꺼짐).
+  //   범위 밖으로 시작한 세션은 도구 목록이 비어 있으니(프록시가 0개로 세웠다) 코덱스에선 도구가 새 세션부터다. 클로드 문구는 그대로다.
+  const joinsNow = String(harness || "claude").toLowerCase() === "codex"
+    ? "이 세션은 맥락·기록이 다음 메시지부터 붙지만 라이블리 도구는 새 세션부터 보인다(코덱스가 세션 중 도구 목록 갱신을 아직 지원하지 않는다 — 도구가 필요하면 사람에게 새 세션을 열라고 안내하라)"
+    : "이 세션도 다음 메시지부터 연결된다";
   if (excluded) {
     //  켜려면 품은 제외 폴더(root)를 목록에서 빼야 한다 — 그 아래 전부가 켜지므로 사람이 그걸 알고 고르게 한다.
     const exDir = safeDir(root) ? root : "";
@@ -469,7 +476,7 @@ export function outsideNotice({ dir = "", reason = "outside", root = "", harness
     const whereEx = exDir ? `이 컴퓨터의 라이블리 제외 폴더(\`${exDir}\`) 안이라` : "이 컴퓨터의 라이블리 제외 폴더 안이라";
     const how = plugin
       ? `사람이 이 폴더에서 라이블리를 쓰고 싶다고 하면 웹 «내 스킬·훅 ▸ 내 컴퓨터별 연결»에서 그 제외 폴더를 이 컴퓨터에서 끄라고 안내하라 — 다음 세션부터 연결된다.`
-      : `사람이 이 폴더에서 라이블리를 쓰고 싶다고 하면 ${hint} 를 안내하거나, 사람의 요청에 따라 셸에서 ${run} 를 실행하라${shellNote} — 그 제외 폴더가 이 컴퓨터의 제외 목록에서 빠져 그 아래 전부가 연결되고, 이 세션도 다음 메시지부터 연결된다. 그 아래 전부가 켜진다는 것을 사람에게 먼저 말하라.`;
+      : `사람이 이 폴더에서 라이블리를 쓰고 싶다고 하면 ${hint} 를 안내하거나, 사람의 요청에 따라 셸에서 ${run} 를 실행하라${shellNote} — 그 제외 폴더가 이 컴퓨터의 제외 목록에서 빠져 그 아래 전부가 연결되고, ${joinsNow}. 그 아래 전부가 켜진다는 것을 사람에게 먼저 말하라.`;
     const ai = [
       "## 라이블리 꺼짐 — 제외 폴더 (#5016)",
       `${where} ${whereEx} 라이블리가 꺼져 있다 — 회사 맥락 주입·기록·대화 업로드·라이블리 도구가 이 세션엔 없다.`,
@@ -482,7 +489,7 @@ export function outsideNotice({ dir = "", reason = "outside", root = "", harness
   const run = safeDir(dir) ? `\`${add(dir)}\`` : `이 폴더에서 \`${add()}\``;
   const how = plugin
     ? `사람이 이 폴더에서 라이블리를 쓰고 싶다고 하면 웹 «내 스킬·훅 ▸ 내 컴퓨터별 연결»에서 이 컴퓨터의 작업 폴더에 등록하라고 안내하라 — 다음 세션부터 연결된다.`
-    : `사람이 이 폴더에서 라이블리를 쓰고 싶다고 하면 ${hint} 를 안내하거나, 사람의 요청에 따라 셸에서 ${run} 를 실행하라${shellNote} — 이 폴더가 작업 폴더로 등록되고 이 세션도 다음 메시지부터 연결된다.`;
+    : `사람이 이 폴더에서 라이블리를 쓰고 싶다고 하면 ${hint} 를 안내하거나, 사람의 요청에 따라 셸에서 ${run} 를 실행하라${shellNote} — 이 폴더가 작업 폴더로 등록되고 ${joinsNow}.`;
   const ai = [
     "## 라이블리 꺼짐 — 작업 폴더 밖 (#5016)",
     `${where} 이 컴퓨터의 라이블리 작업 폴더가 아니어서 라이블리가 꺼져 있다 — 회사 맥락 주입·기록·대화 업로드·라이블리 도구가 이 세션엔 없다.`,
@@ -535,7 +542,9 @@ export function insideNotice({ dir = "", reason = "", root = "", sid = "", mode 
     say: `이 화면은 켜짐 알림을 사람에게 따로 보여 주지 않는다. 사람에게 처음 답할 때 답 맨 끝에 한 줄로 «${user}» 를 덧붙여라 — 이 대화에서 한 번만.` });
   const sameDir = (a, b) => normPath(a) === normPath(b) || (!!real(a) && !!real(b) && normPath(real(a)) === normPath(real(b)));
   //  이 세션만 끄기(기본 스위치) — 세션 id 를 아는 하네스(클로드·코덱스 키트 설치)는 어느 자리에서든 듣는다(프로젝트 폴더 · 홈 · 설정 미수신 포함).
-  //   끄는 명령은 세션 id 를 실어 그대로 준다 — 코덱스의 셸에는 세션 id 가 없다(클로드는 env CLAUDE_CODE_SESSION_ID 로도 안다).
+  //   끄는 명령은 세션 id 를 실어 그대로 준다. 셸도 이 세션을 안다(클로드 CLAUDE_CODE_SESSION_ID · 코덱스 CODEX_SESSION_ID — 코덱스는
+  //   셸 명령마다 싣는다, kit/cli/lively.mjs shellSession) — 그래도 id 를 실어 주는 것은 한쪽 하네스 셸에서 다른 쪽을 띄워 env 가
+  //   둘 다 있는 자리에서도 이 세션을 틀림없이 가리키기 위해서다.
   if (!plugin && (h === "claude" || h === "codex") && SID_RE.test(String(sid || ""))) {
     const hint = disconnectHint(h);
     const off = cliLine(`off --session ${sid}`, cli);

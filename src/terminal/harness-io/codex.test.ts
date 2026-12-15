@@ -206,4 +206,85 @@ t("C6 발치가 빈 줄 없이 바로 붙어도 그걸 이어지는 줄로 읽�
   assert.equal(codexComposerState(["› Ask Codex to do anything", "  GPT-6-Luna low · /tmp", "  ? for shortcuts"].join("\n")), "empty");
 });
 
+// ── #6302 function_call — 보조 에이전트(multi-agent) · 사람에게 묻기 · 기다리기 ────────────────────────────────
+//  실측(2026-12-15, 이 맥 ~/.codex/sessions 10~12월 · 0.172.0): response_item/function_call 은 name 과 namespace 를 따로 싣는다
+//   (collaboration::spawn_agent 10 · wait_agent 8 · send_message 19 · followup_task 5 · request_user_input_async 18 · wait 932 · clock::sleep 361).
+//   훅이 보는 `collaborationspawn_agent` 는 그 둘을 이은 이름이다(harness-registry fork). arguments 는 **JSON 문자열**이고,
+//   multi_agent_v2 의 과제·메시지 본문(message)은 암호문(Fernet `gAAAAA…`)이다 — 그건 화면에 절대 싣지 않는다.
+//  종전 파서는 function_call 을 통째로 버려, 보조 에이전트를 띄우고 기다린 일과 사람에게 물은 일이 대화창에서 안 보였다.
+const CIPHER = "gAAAAABrIPr-YxO-fN7cy-WRm3nxQl-vv4u0kWpa3WleuqSZRl3Eg9FpX1t5GAm_AU4dOzeyq_VCOH7wuEq3ScT4R3sU9b6EPPRMRnzx4SX0Ij0yKkXn15cNV46tSjdGnu_8KY6vtKzdnNUTb4c2JRHD_vHJ";
+const FC = (name: string, args: unknown, extra: Record<string, unknown> = {}): string => L({ timestamp: "2026-12-15T08:32:10.000Z", type: "response_item",
+  payload: { type: "function_call", status: "completed", id: "fc_0ae8", name, arguments: typeof args === "string" ? args : JSON.stringify(args), call_id: "call_03ee", internal_chat_message_metadata_passthrough: { turn_id: "01a278d4" }, ...extra } });
+const FCO = (output: unknown): string => L({ timestamp: "2026-12-15T08:32:11.000Z", type: "response_item", payload: { type: "function_call_output", id: "fco_1", call_id: "call_03ee", output } });
+const toolUse = (lines: ReturnType<typeof parseCodex>["lines"]): { id: string; name: string; input: Record<string, unknown> } => {
+  const a = lines.find((l) => l.type === "assistant") as ChatAssistantLine | undefined;
+  assert.ok(a, `assistant 줄이 없다: ${L(lines)}`);
+  const b = a!.message.content[0] as { type: string; id: string; name: string; input: Record<string, unknown> };
+  assert.equal(b.type, "tool_use");
+  return b;
+};
+
+t("[F1] spawn_agent(v2 · collaboration) → claude 의 보조 에이전트(Agent) 모양 — 과제 이름 · 종류 · fork_turns, 암호문은 안 싣는다", () => {
+  const { lines } = parseCodex(FC("spawn_agent", { task_name: "review", agent_type: "diff-reviewer", fork_turns: "none", message: CIPHER }, { namespace: "collaboration" }), {});
+  assert.equal(lines.length, 1);
+  const b = toolUse(lines);
+  assert.equal(b.id, "call_03ee");
+  assert.equal(b.name, "Agent", "화면이 claude 의 Agent 처럼 «종류(과제)» 로 그린다(web chat-tui tuiToolHead)");
+  assert.deepEqual(b.input, { description: "review", subagent_type: "diff-reviewer", fork_turns: "none" });
+  assert.doesNotMatch(L(lines), /gAAAAA/, "암호문이 새어 나왔다");
+});
+
+t("[F2] spawn_agent(v1 — 과제가 평문) → description 은 첫 줄, prompt 는 원문(claude Agent 의 prompt 자리)", () => {
+  const { lines } = parseCodex(FC("spawn_agent", { message: "기록: 이번 턴 정리\n자세한 지시…", agent_type: "worker" }), {});
+  assert.deepEqual(toolUse(lines).input, { description: "기록: 이번 턴 정리", subagent_type: "worker", prompt: "기록: 이번 턴 정리\n자세한 지시…" });
+});
+
+t("[F3] function_call_output(JSON 문자열) → user tool_result(call_id 로 짝)", () => {
+  const { lines } = parseCodex(FCO("{\"task_name\":\"/root/review\"}"), {});
+  const u = lines[0] as ChatUserLine;
+  assert.equal(u.type, "user");
+  assert.deepEqual(u.message.content, [{ type: "tool_result", tool_use_id: "call_03ee", content: "{\"task_name\":\"/root/review\"}" }]);
+});
+
+t("[F4] wait_agent · send_message · followup_task — 이름 그대로, 암호문 칸(message)만 빼고 싣는다", () => {
+  assert.deepEqual(toolUse(parseCodex(FC("wait_agent", { timeout_ms: 60000 }, { namespace: "collaboration" }), {}).lines), { type: "tool_use", id: "call_03ee", name: "wait_agent", input: { timeout_ms: 60000 } });
+  for (const name of ["send_message", "followup_task"]) {
+    const { lines } = parseCodex(FC(name, { target: "review", message: CIPHER }, { namespace: "collaboration" }), {});
+    assert.deepEqual(toolUse(lines).input, { target: "review" }, name);
+    assert.doesNotMatch(L(lines), /gAAAAA/, `${name} 암호문`);
+  }
+});
+
+t("[F5] request_user_input(_async) → claude 의 물어보기(AskUserQuestion) 모양 — 질문 · 선택지", () => {
+  //  실측 0.172.0 async: questions[{title, options: string[]}] · 대화형(request_user_input): questions[{id, header, question, options[{label, description}]}]
+  const asyncQ = toolUse(parseCodex(FC("request_user_input_async", { questions: [{ title: "읽기전용을 풀까요?", options: ["일반 모드로 전환", "그대로"] }] }), {}).lines);
+  assert.equal(asyncQ.name, "AskUserQuestion");
+  assert.deepEqual(asyncQ.input, { questions: [{ question: "읽기전용을 풀까요?", options: [{ label: "일반 모드로 전환" }, { label: "그대로" }] }] });
+  const syncQ = toolUse(parseCodex(FC("request_user_input", { questions: [{ id: "q1", header: "배포", question: "지금 배포할까요?", options: [{ label: "예", description: "바로" }, { label: "아니오" }] }] }), {}).lines);
+  assert.equal(syncQ.name, "AskUserQuestion");
+  assert.deepEqual(syncQ.input, { questions: [{ question: "지금 배포할까요?", header: "배포", options: [{ label: "예", description: "바로" }, { label: "아니오" }] }] });
+});
+
+t("[F6] 실행 칸 기다리기(wait) — 출력이 블록 배열이어도 글을 잇는다(긴 명령의 마지막 출력이 여기 있다)", () => {
+  const text = [FC("wait", { cell_id: "300", yield_time_ms: 1000 }),
+    FCO([{ type: "input_text", text: "Script completed\nWall time 0.0 seconds\nOutput:\n" }, { type: "input_text", text: "group 0\n" }])].join("\n");
+  const { lines } = parseCodex(text, {});
+  assert.equal(lines.length, 2);
+  assert.deepEqual(toolUse(lines).input, { cell_id: "300", yield_time_ms: 1000 });
+  assert.deepEqual((lines[1] as ChatUserLine).message.content, [{ type: "tool_result", tool_use_id: "call_03ee", content: "Script completed\nWall time 0.0 seconds\nOutput:\ngroup 0\n" }]);
+});
+
+t("[F7] 깨진 arguments(모델이 지어낸 JSON 아닌 글)도 버리지 않는다 — 원문 그대로 · 결과 글 속 암호문은 가린다", () => {
+  const raw = "{\" retrospectCal ExceptRC";
+  assert.equal(toolUse(parseCodex(FC("wait", raw), {}).lines).input as unknown, raw);
+  const { lines } = parseCodex(FCO(`{"message":"${CIPHER}","timed_out":false}`), {});
+  assert.doesNotMatch(L(lines), /gAAAAA/, "결과 속 암호문");
+  assert.match(String(((lines[0] as ChatUserLine).message.content as Array<{ content: string }>)[0].content), /"timed_out":false/);
+});
+
+t("[F8] call_id 가 없으면 짝을 지을 수 없다 — 버린다(custom_tool_call 과 같은 규칙)", () => {
+  const noId = L({ timestamp: "t", type: "response_item", payload: { type: "function_call", name: "wait_agent", arguments: "{}" } });
+  assert.equal(parseCodex(noId, {}).lines.length, 0);
+});
+
 console.log(`harness-io/codex: ${pass} passed`);

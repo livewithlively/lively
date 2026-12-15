@@ -333,8 +333,16 @@ function assetForm(root, a, data, detail, isNew) {
   const tm = targetMembersField('harness_asset', a, isNew);
   const pairedIn = el('input', { type: 'text', value: a.paired_hook_id || '', placeholder: '연결 훅 id(선택) — 위험 통제용 커스텀 훅' });
   const codexNote = el('p', { class: 'admin-hint' });
-  const syncNote = () => { codexNote.textContent = (kindSel.value !== 'skill' && (harnessSel.value === 'codex' || harnessSel.value === 'all'))
-    ? '※ 서브에이전트·슬래시커맨드는 Codex 네이티브 미지원 — Codex 세션엔 배포되지 않습니다(스킬만 양 하네스). Claude 에만 적용됩니다.' : ''; };
+  //  Codex 엔 형식을 바꿔 깐다(kit/hooks/harness-registry.mjs codex assets) — 서브에이전트는 agents/<id>.toml(이름·설명·본문만 옮긴다),
+  //  슬래시커맨드는 스킬(skills/<id>/SKILL.md · `$<id>` — Codex 0.170 에서 커스텀 프롬프트가 빠졌다). 종전 문구(«Codex 엔 배포되지 않는다»)는 틀렸다.
+  const syncNote = () => {
+    const k = kindSel.value;
+    codexNote.textContent = (k !== 'skill' && (harnessSel.value === 'codex' || harnessSel.value === 'all'))
+      ? (k === 'subagent'
+        ? '※ Codex 엔 서브에이전트를 agents/<id>.toml 로 바꿔 배포합니다 — 이름·설명·본문만 옮기고 model·tools 같은 Claude 전용 설정은 빠집니다.'
+        : '※ Codex 엔 슬래시커맨드를 스킬(skills/<id>/SKILL.md)로 바꿔 배포합니다 — Codex 에서는 $<id> 로 부릅니다. argument-hint·allowed-tools 같은 Claude 전용 설정은 빠집니다.')
+      : '';
+  };
   kindSel.addEventListener('change', syncNote); harnessSel.addEventListener('change', syncNote); syncNote();
   const saveBtn = el('button', { class: 'btn btn-primary', text: isNew ? '추가' : '저장' });
   const status = el('span', { class: 'admin-status' });

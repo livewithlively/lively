@@ -48,10 +48,12 @@ export function claudeRun(tail: string[]): ScreenRun | null {
   return null;
 }
 
+const CONV_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl$/;
+
 export const claudeIo: HarnessSessionAdapter = {
   key: "claude", label: "Claude Code",
   roots: (homes, owner) => claudeTranscriptRoots(homes, owner),
-  filePattern: /^[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl$/,
+  filePattern: CONV_FILE_RE,
   //  #3870 — 규약으로 정확히 못 짚는 폴더(200자 초과 · Claude Code 가 해시 꼬리를 붙인다)엔 **틀린 경로 대신 null**.
   //   틀린 경로를 내면 stat 이 빈손이라 «대화가 없다» 로 읽히고, 복원이 멀쩡한 대화를 버린다.
   pathFor: (root, { cwd, convId }) => (cwd && claudeProjectsDirExact(cwd) && CONV_ID_RE.test(convId) ? path.join(root, claudeProjectsDirName(cwd), `${convId}.jsonl`) : null),
@@ -83,4 +85,6 @@ export const claudeIo: HarnessSessionAdapter = {
     copyBridge: true, pasteBurst: false, permModes: true,
     startDialogRe: /trust (this|the) (folder|files)|Do you trust|Enter to confirm|❯\s*1\.\s|\bNo, exit\b|Bypass Permissions mode|accept the risk/i,
   },
+  //  #6302 — 대화 파일 폴더 = 작업 폴더의 칸(`<cwd 인코딩>/`)이고 파일 이름이 곧 대화 id 다(종전 사슬이 이름에서 확장자를 떼던 그 규칙).
+  siblings: { idOf: (name) => (CONV_FILE_RE.test(name) ? name.slice(0, -".jsonl".length) : null), perCwd: true },
 };

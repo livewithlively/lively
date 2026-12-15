@@ -118,8 +118,8 @@ const eqPath = (n, got, want) => eq(n, slash(got), want);
     { file: "/h/.claude/commands/c1.md", root: "/h/.claude/commands" });
   eqPath("C4[E8] codex subagent 는 .toml", placementFor("codex", "subagent", "a1", H, env),
     { file: "/h/.codex/agents/a1.toml", root: "/h/.codex/agents" });
-  eqPath("C5[E9] codex command 는 prompts/", placementFor("codex", "command", "c1", H, env),
-    { file: "/h/.codex/prompts/c1.md", root: "/h/.codex/prompts" });
+  eqPath("C5[E9] codex command 는 skills/", placementFor("codex", "command", "c1", H, env),
+    { file: "/h/.codex/skills/c1/SKILL.md", skillDir: "/h/.codex/skills/c1", root: "/h/.codex/skills" });
   eqPath("C6[E10] claude 는 CLAUDE_CONFIG_DIR 를 존중", placementFor("claude", "skill", "s1", H, { CLAUDE_CONFIG_DIR: "/p" }),
     { file: "/p/skills/s1/SKILL.md", skillDir: "/p/skills/s1", root: "/p/skills" });
   // ★ 2026-08-19 실측 — LIVELY_HOME(샌드박스) 밖의 CLAUDE_CONFIG_DIR 는 **상속된 실 프로필**이다. 존중하면 실 프로필
@@ -148,7 +148,7 @@ const eqPath = (n, got, want) => eq(n, slash(got), want);
   //  이 케이스가 보려는 것도 구분자가 아니라 '두 함수가 같은 값을 낸다'이다.
   eq("C8[E12] assetDirs 의 root 가 placement 와 일치", dirs.map((d) => d[1]),
     ["skill", "subagent", "command"].map((k) => placementFor("codex", k, "x", H, env).root));
-  eq("C9[E8·E9] codex assetDirs 확장자", dirs.map((d) => d[3]), ["", ".toml", ".md"]);
+  eq("C9[E8·E9] codex assetDirs 확장자", dirs.map((d) => d[3]), ["", ".toml", ""]);
   // E28/E29 — opencode 는 XDG 규약이고 **플랫폼 무관**이다(번들 소스 실측: XDG_CONFIG_HOME || homedir()/.config).
   //  XDG_CONFIG_HOME 을 무시하면 우리는 ~/.config 에 쓰고 opencode 는 다른 곳을 봐서 **어댑터가 조용히 안 돈다**.
   eqPath("C10[E28] opencode 기본 경로는 ~/.config/opencode", placementFor("opencode", "skill", "s1", H, env),

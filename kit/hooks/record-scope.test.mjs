@@ -38,6 +38,9 @@ const decide = (sb, dir, env = {}) => rs.decideRecordScope({ env, dir, lively: s
 //   통과한다(첫 실행에서 대조군 H8 이 잡았다). sandbox 모드는 루프백 스텁만 허용한다(다른 훅 테스트와 같은 규약).
 const childEnv = (sb, dir, extra = {}) => ({ ...process.env, ...sandboxEnv({ home: sb.home, tmp: sb.tmp }), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox",
   LIVELY_HOME: sb.home, CLAUDE_PROJECT_DIR: dir, LIVELY_SESSION_DIR: "", LIVELY_HARNESS: "", LIVELY_WORK_ROOTS: "", ...extra });
+//  셸이 싣는 세션 id(kit/cli/lively.mjs shellSession) — CLI 를 띄우는 시험은 이 칸들을 비운다. 코덱스·클로드 안에서 시험을 돌리면
+//   그 세션의 값이 상속돼 «세션을 모르면 …» 행이 그 자리에서만 다른 갈래를 탄다(CLAUDE_CODE_SESSION_ID 는 행마다 비워 왔다).
+const NO_SHELL_SESSION = { CODEX_SESSION_ID: "", CODEX_THREAD_ID: "" };
 
 // ══ 판정 표 ═════════════════════════════════════════════════════════════════
 {
@@ -328,6 +331,22 @@ function fakeServer(state) {
     n.ai.includes("`lively work-root add '/h/personal'`") && n.ai.includes("그 아래 전부") && n.ai.includes("제외 목록을 바꾸지 마라"), n.ai);
   const o = rs.outsideNotice({ dir: "/h/x", harness: "claude", win: false, nodeExe: "/usr/bin/node", lively: "/h/.lively" });
   check("N11 작업 폴더 밖 알림은 종전 그대로(이유를 안 주면 outside)", o.user.includes("작업 폴더가 아니라") && o.ai.includes("`lively work-root add '/h/x'`"), o.ai);
+}
+{
+  //  켠 뒤 «이 세션» 에 무엇이 붙나 — 하네스 × 이유 표. 클로드는 MCP 프록시의 tools/list_changed 로 도구까지 다음 메시지부터다.
+  //   코덱스는 세션 중 도구 목록 갱신을 아직 지원하지 않는다(mcp_tool_list_changed — codex-rs @rust-v0.172.0·0.177.4 UnderDevelopment · 기본 꺼짐) —
+  //   범위 밖으로 시작한 코덱스 세션은 도구 목록이 비어 있으니 «이 세션도 다음 메시지부터 연결» 은 거짓 약속이다. 클로드 문구는 글자 그대로다.
+  const base = { win: false, nodeExe: "/usr/bin/node", lively: "/h/.lively" };
+  const OLD = "이 세션도 다음 메시지부터 연결된다";
+  const cases = [["outside", { dir: "/h/x" }], ["excluded", { dir: "/h/p/d", reason: "excluded", root: "/h/p" }]];
+  for (const [name, o] of cases) {
+    const cx = rs.outsideNotice({ ...base, ...o, harness: "codex" });
+    check(`N13 코덱스 범위 밖 알림(${name}) — 맥락·기록은 다음 메시지부터, 라이블리 도구는 새 세션부터라고 말한다`,
+      cx.ai.includes("맥락·기록이 다음 메시지부터") && cx.ai.includes("라이블리 도구는 새 세션부터") && cx.ai.includes("도구 목록 갱신을 아직 지원하지 않는다") && !cx.ai.includes(OLD), cx.ai);
+    const cl = rs.outsideNotice({ ...base, ...o, harness: "claude" });
+    check(`N13b 클로드 범위 밖 알림(${name})은 종전 약속 그대로(도구까지 다음 메시지부터)`, cl.ai.includes(OLD) && !cl.ai.includes("새 세션부터"), cl.ai);
+  }
+  check("N13c 사람 한 줄은 하네스 손잡이만 바뀐다(약속 문구 없음)", rs.outsideNotice({ ...base, dir: "/h/x", harness: "codex" }).user === "[라이블리] 작업 폴더가 아니라 꺼져 있습니다 · 여기서 쓰려면 $lively-mode on");
 }
 
 // ══ 알림 · 늦은 주입 표식 ════════════════════════════════════════════════════
@@ -660,6 +679,27 @@ await withGateway(async (gw, hits) => {
   const e2 = cli("work-root", "remove", dir);
   check("C2 lively work-root remove 뒤엔 그 폴더가 꺼진다", !e2 && !decide(sb, dir).inScope, e2);
 }
+{
+  //  켠 뒤 «지금 열려 있는 세션» 문구 — 부른 세션이 코덱스면 도구는 새 세션부터라고 말한다(N13 과 같은 사양 · 두 방식 모두).
+  const OLD = "지금 열려 있는 세션은 다음 메시지부터 연결됩니다.";
+  const addOut = (scope, extra) => {
+    const sb = sandbox(); const dir = sb.mk("company", "repo2");
+    if (scope === "anywhere") setScope(sb.lively, "anywhere", [], null, { exclude_roots: [dir], org: { work_roots: [], exclude_roots: [] } });
+    else setScope(sb.lively, "work_folders", []);
+    const r = spawnSync(process.execPath, [join(CLI, "lively.mjs"), "work-root", "add", dir],
+      { env: childEnv(sb, dir, { LIVELY_TOKEN: "", LIVELY_GATEWAY_URL: "", CLAUDE_CODE_SESSION_ID: "", ...NO_SHELL_SESSION, ...extra }), encoding: "utf8", timeout: 20000 });
+    return { code: r.status ?? -1, out: String(r.stdout || "") + String(r.stderr || ""), on: decide(sb, dir).inScope };
+  };
+  for (const scope of ["work_folders", "anywhere"]) {
+    const cx = addOut(scope, { CODEX_SESSION_ID: "cx-add", CODEX_THREAD_ID: "cx-add" });
+    check(`CW1 코덱스 세션에서 켜면(${scope}) — 맥락·기록은 다음 메시지부터, 라이블리 도구는 새 세션부터라고 말한다`,
+      cx.code === 0 && cx.on && cx.out.includes("맥락·기록이 다음 메시지부터") && cx.out.includes("라이블리 도구는 새 세션부터") && cx.out.includes("도구 목록 갱신을 아직 지원하지 않습니다") && !cx.out.includes(OLD), cx.out);
+    const cl = addOut(scope, { CLAUDE_CODE_SESSION_ID: "cl-add" });
+    check(`CW1b 클로드 세션(${scope})은 종전 문구 그대로`, cl.code === 0 && cl.on && cl.out.includes(OLD) && !cl.out.includes("새 세션부터"), cl.out);
+    const none = addOut(scope, {});
+    check(`CW1c AI 세션 밖(사람 셸 · ${scope})도 종전 문구 그대로`, none.code === 0 && none.out.includes(OLD), none.out);
+  }
+}
 
 // ══ 훅 실측 2 — 범위 밖 시작 훅의 서버 접촉 · 나머지 훅의 게이트(밖 0 / 안 대조군) ══════════
 await withGateway(async (gw, hits, reqs) => {
@@ -717,6 +757,21 @@ await withGateway(async (gw, hits) => {
   check("H16 범위 밖 스킬 동기화는 서버에 안 묻는다", outHits === 0, JSON.stringify(hits));
   check("H17 범위 안 스킬 동기화는 묻는다(대조군)", inHits >= 1, JSON.stringify(hits));
   check("H18 설치기의 미리 받기(--preload)는 작업 폴더 밖에서 깔아도 받는다", preloadHits >= 1, JSON.stringify(hits));
+});
+//  꺼 둔 **코덱스** 세션의 스킬 동기화 — 코덱스는 훅에 세션 id env 를 싣지 않으니 훅 입력의 session_id 로 본다(종전엔 폴더 판정만 했다).
+await withGateway(async (gw, hits) => {
+  const sb = sandbox(); const work = sb.mk("work");
+  setScope(sb.lively, "work_folders", [work]);
+  rs.markSessionOff("cx-sync", sb.lively);
+  const assetHits = () => hits.filter((u) => u.startsWith("/api/ui/org/runner/assets")).length;
+  //  세션 폴더는 env(LIVELY_SESSION_DIR)로 못박는다 — 폴더 판정이 이 행의 관심이 아니다(어느 판이든 «범위 안» 이어야 세션 판정만 보인다).
+  const syncCx = (sid) => runHook("sync-harness-assets.mjs", ["--harness", "codex"], childEnv(sb, work, { LIVELY_TOKEN: "tk", LIVELY_GATEWAY_URL: gw, LIVELY_SESSION_DIR: work }),
+    { session_id: sid, cwd: work, hook_event_name: "SessionStart", source: "resume" });
+  await syncCx("cx-sync");
+  const offHits = assetHits();
+  await syncCx("cx-other");
+  check("H19 꺼 둔 코덱스 세션의 스킬 동기화는 서버에 안 묻는다(훅 입력 session_id)", offHits === 0, JSON.stringify(hits));
+  check("H19b 대조군 — 같은 폴더의 다른 코덱스 세션은 묻는다", assetHits() - offHits >= 1, JSON.stringify(hits));
 });
 
 // ══ 훅 실측 3 — 켜짐 알림(토큰 있는 범위 안 세션) ══════════════════════════════════
@@ -817,6 +872,26 @@ await withGateway(async (gw) => {
     check("K5c 꺼 둔 세션의 시작 훅은 게이트웨이를 한 번도 안 부른다", hits.length === 0, JSON.stringify(hits));
   }
   {
+    //  라이블리가 띄운 **코덱스** 세션 — 코덱스는 훅에 세션 id env 를 싣지 않는다. 훅 입력의 session_id(= 셸의 CODEX_SESSION_ID 가 세운
+    //   표식과 같은 값)로 본다. 종전엔 이 자리가 env 만 봐서 sid 가 늘 비었고, 꺼 둔 코덱스 세션을 이어 열면 회사 맥락이 다시 들어갔다.
+    const CX = { args: ["--harness", "codex"], env: { LIVELY_SESSION_ID: "box-cx" } };
+    const { sb, work } = mkOff("s-on");
+    const out = await withGateway(async (gw) => startIn(sb, work, gw, { ...CX, source: "resume" })); const j = jsonOf(out);
+    check("K5d 라이블리가 띄운 코덱스 세션도 꺼 두었으면(훅 입력 session_id) 회사 맥락을 넣지 않는다 — 꺼짐 알림 · $lively-mode",
+      !out.includes("LATE-CTX") && String(j?.systemMessage || "").includes("꺼 두었습니다") && String(j?.systemMessage || "").includes("$lively-mode") && ctxOf(j).includes("on --session s-on"), out.slice(0, 300));
+    const { sb: sb2, work: w2 } = mkOff("s-on");
+    const j2 = jsonOf(await withGateway(async (gw) => startIn(sb2, w2, gw, { ...CX, source: "compact" })));
+    check("K5e 압축 뒤 다시 도는 시작 훅은 사람 한 줄을 되풀이하지 않는다(AI 안내는 싣는다)", !!j2 && !("systemMessage" in j2) && ctxOf(j2).includes("꺼짐"), JSON.stringify(j2).slice(0, 300));
+    const { sb: sb3, work: w3 } = mkOff("");
+    rs.markSessionReadonly("s-on", sb3.lively);
+    const c3 = ctxOf(jsonOf(await withGateway(async (gw) => startIn(sb3, w3, gw, CX))));
+    check("K5f 라이블리가 띄운 코덱스 세션을 읽기전용으로 바꿔 두었으면 읽기전용 배너가 맨 앞이다($lively-mode on 으로 되돌린다)",
+      c3.startsWith("## ⚠ 읽기전용 세션") && c3.includes("$lively-mode on") && c3.includes("LATE-CTX"), c3.slice(0, 300));
+    const { sb: sb4, work: w4 } = mkOff("other-session");
+    const c4 = ctxOf(jsonOf(await withGateway(async (gw) => startIn(sb4, w4, gw, CX))));
+    check("K5g 대조군 — 다른 세션을 꺼 둔 것은 이 코덱스 세션에 닿지 않는다(맥락 주입 · 배너 없음)", c4.includes("LATE-CTX") && !c4.includes("읽기전용 세션"), c4.slice(0, 200));
+  }
+  {
     const { sb, work } = mkOff("wf-soff");
     check("K6 꺼 둔 세션의 work-flag 는 작업 표식을 안 남긴다", !runWorkFlag(sb, work, "wf-soff") && runWorkFlag(sb, work, "wf-son"));
   }
@@ -826,7 +901,7 @@ await withGateway(async (gw) => {
 {
   const sb = sandbox(); const dir = sb.mk("anywhere-sw"); const fd = sb.lively;
   setScope(sb.lively, "anywhere", [], null, { exclude_roots: [], org: { work_roots: [], exclude_roots: [] } });
-  const run = (extra, ...a) => { const r = spawnSync(process.execPath, [join(CLI, "lively.mjs"), ...a], { env: childEnv(sb, dir, { LIVELY_TOKEN: "", LIVELY_GATEWAY_URL: "", CLAUDE_CODE_SESSION_ID: "", ...extra }), encoding: "utf8", timeout: 20000 }); return { code: r.status ?? -1, out: String(r.stdout || "") + String(r.stderr || "") }; };
+  const run = (extra, ...a) => { const r = spawnSync(process.execPath, [join(CLI, "lively.mjs"), ...a], { env: childEnv(sb, dir, { LIVELY_TOKEN: "", LIVELY_GATEWAY_URL: "", CLAUDE_CODE_SESSION_ID: "", ...NO_SHELL_SESSION, ...extra }), encoding: "utf8", timeout: 20000 }); return { code: r.status ?? -1, out: String(r.stdout || "") + String(r.stderr || "") }; };
   const r0 = run({}, "off");
   check("L1 세션을 모르면 끄지 않고 길을 알려 준다(종료 2)", r0.code === 2 && r0.out.includes("--remember") && !rs.readScopeFile(sb.lively)?.pending, r0.out);
   const r1 = run({ CLAUDE_CODE_SESSION_ID: "sw-1" }, "off");
@@ -847,6 +922,33 @@ await withGateway(async (gw) => {
   check("L5 --remember 는 폴더를 끈다(제외 목록 · 세션 표식 아님)", r5.code === 0 && (p5.exclude_add || []).includes(dir) && !rs.sessionOff("sw-1", fd) && !decide(sb, dir).inScope, JSON.stringify({ p5, out: r5.out }));
   const r6 = run({}, "off", "--remember", sb.home);
   check("L6 기억시킬 때는 홈도 받는다 — 거의 모든 폴더가 꺼진다는 것을 알린다", r6.code === 0 && ((rs.readScopeFile(sb.lively)?.pending || {}).exclude_add || []).includes(sb.home) && r6.out.includes("거의 모든 폴더"), r6.out);
+}
+// ══ CLI 5b — 코덱스 셸의 «이 세션» (kit/cli/lively.mjs shellSession) ═════════════════════════════════════════
+//  사양: 코덱스는 셸 명령마다 CODEX_SESSION_ID(뿌리 세션 id)·CODEX_THREAD_ID(그 스레드)를 싣는다(codex-rs core/src/exec_env.rs @rust-v0.172.0).
+//   훅은 훅 입력의 session_id(= 뿌리 세션 id)로 세션을 가르므로 CLI 도 그 값으로 표식을 세워야 같은 세션이 꺼진다.
+//   표: ① 뿌리 스레드 셸(둘이 같음) → 그 id ② 서브에이전트 셸(둘이 다름) → CODEX_SESSION_ID ③ CODEX_SESSION_ID 없는 옛 판 → CODEX_THREAD_ID
+//   ④ 클로드·코덱스 env 가 둘 다(상속) → stamp(LIVELY_HARNESS) 없으면 클로드 · codex 면 코덱스(repo-worktree-core sessionKey 와 같은 순서)
+//   ⑤ 결과 문구의 손잡이는 그 하네스 것($lively-mode) ⑥ 켜기(on)도 같은 세션 — 꺼 둔 동안 확인 · --yes
+{
+  const sb = sandbox(); const dir = sb.mk("anywhere-cx"); const fd = sb.lively;
+  setScope(sb.lively, "anywhere", [], null, { exclude_roots: [], org: { work_roots: [], exclude_roots: [] } });
+  const run = (extra, ...a) => { const r = spawnSync(process.execPath, [join(CLI, "lively.mjs"), ...a], { env: childEnv(sb, dir, { LIVELY_TOKEN: "", LIVELY_GATEWAY_URL: "", CLAUDE_CODE_SESSION_ID: "", ...NO_SHELL_SESSION, ...extra }), encoding: "utf8", timeout: 20000 }); return { code: r.status ?? -1, out: String(r.stdout || "") + String(r.stderr || "") }; };
+  const x1 = run({ CODEX_SESSION_ID: "cx-root", CODEX_THREAD_ID: "cx-root" }, "off");
+  check("CX1 코덱스 셸 — --session 없이 이 세션을 끈다(셸의 CODEX_SESSION_ID = 훅 입력 session_id)", x1.code === 0 && rs.sessionOff("cx-root", fd) && !rs.readScopeFile(sb.lively)?.pending, x1.out);
+  check("CX1b 결과 문구는 코덱스 손잡이($lively-mode)를 가리킨다", x1.out.includes("$lively-mode on") && !x1.out.includes("/lively-mode") && x1.out.includes("on --session cx-root"), x1.out);
+  const x2 = run({ CODEX_SESSION_ID: "cx-root2", CODEX_THREAD_ID: "cx-child2" }, "off");
+  check("CX2 서브에이전트 셸 — 스레드 id 가 아니라 뿌리 세션 id(훅이 보는 값)에 표식을 세운다", x2.code === 0 && rs.sessionOff("cx-root2", fd) && !rs.sessionOff("cx-child2", fd), x2.out);
+  const x3 = run({ CODEX_THREAD_ID: "cx-old" }, "off");
+  check("CX3 CODEX_SESSION_ID 가 없는 옛 코덱스 — CODEX_THREAD_ID 로 끈다", x3.code === 0 && rs.sessionOff("cx-old", fd), x3.out);
+  const x4 = run({ CLAUDE_CODE_SESSION_ID: "cl-mix", CODEX_SESSION_ID: "cx-mix" }, "off");
+  check("CX4 클로드·코덱스 env 가 둘 다면(상속) stamp 없을 때 클로드 것 — 종전 그대로", x4.code === 0 && rs.sessionOff("cl-mix", fd) && !rs.sessionOff("cx-mix", fd), x4.out);
+  const x5 = run({ CLAUDE_CODE_SESSION_ID: "cl-mix2", CODEX_SESSION_ID: "cx-mix2", LIVELY_HARNESS: "codex" }, "off");
+  check("CX5 띄운 하네스가 코덱스(LIVELY_HARNESS=codex)면 코덱스 것 — 상속된 클로드 id 를 끄지 않는다", x5.code === 0 && rs.sessionOff("cx-mix2", fd) && !rs.sessionOff("cl-mix2", fd), x5.out);
+  const x6 = run({ CODEX_SESSION_ID: "cx-root" }, "on");
+  check("CX6 코덱스 세션 다시 켜기 — 꺼 둔 동안의 대화도 올라간다고 먼저 멈춘다(종료 3 · 표식 그대로)", x6.code === 3 && x6.out.includes("꺼 둔 동안의 대화도") && rs.sessionOff("cx-root", fd), x6.out);
+  const x7 = run({ CODEX_SESSION_ID: "cx-root" }, "on", "--yes");
+  check("CX6b --yes 로 다시 켠다(표식 걷힘 · 폴더 목록 그대로)", x7.code === 0 && !rs.sessionOff("cx-root", fd) && !rs.readScopeFile(sb.lively)?.pending, x7.out);
+  check("CX7 세션 id 꼴이 아닌 env 는 받지 않는다(종료 2 · 표식 없음)", run({ CODEX_SESSION_ID: "../x" }, "off").code === 2 && !existsSync(join(fd, "session-off", "..", "x")));
 }
 
 await withGateway(async (gw) => {
@@ -1136,7 +1238,7 @@ if (!WIN) {
 {
   const sb = sandbox(); const dir = sb.mk("work-ro"); const fd = sb.lively;
   setScope(sb.lively, "work_folders", [dir]);
-  const run = (extra, ...a) => { const r = spawnSync(process.execPath, [join(CLI, "lively.mjs"), ...a], { env: childEnv(sb, dir, { LIVELY_TOKEN: "", LIVELY_GATEWAY_URL: "", CLAUDE_CODE_SESSION_ID: "", ...extra }), encoding: "utf8", timeout: 20000 }); return { code: r.status ?? -1, out: String(r.stdout || "") + String(r.stderr || "") }; };
+  const run = (extra, ...a) => { const r = spawnSync(process.execPath, [join(CLI, "lively.mjs"), ...a], { env: childEnv(sb, dir, { LIVELY_TOKEN: "", LIVELY_GATEWAY_URL: "", CLAUDE_CODE_SESSION_ID: "", ...NO_SHELL_SESSION, ...extra }), encoding: "utf8", timeout: 20000 }); return { code: r.status ?? -1, out: String(r.stdout || "") + String(r.stderr || "") }; };
   const S = { CLAUDE_CODE_SESSION_ID: "ro-1" };
   check("P1 세션을 모르면 바꾸지 않는다(종료 2)", run({}, "readonly").code === 2 && !rs.sessionReadonly("ro-1", fd));
   const p2 = run(S, "readonly");
@@ -1164,6 +1266,14 @@ if (!WIN) {
   const out = sb.mk("personal-ro");
   const p10 = spawnSync(process.execPath, [join(CLI, "lively.mjs"), "readonly"], { env: childEnv(sb, out, { LIVELY_TOKEN: "", LIVELY_GATEWAY_URL: "", CLAUDE_CODE_SESSION_ID: "ro-out" }), encoding: "utf8", timeout: 20000 });
   check("P8 꺼져 있는 폴더(작업 폴더 밖)에서는 읽기전용으로 못 바꾼다 — 먼저 폴더를 켜야 한다", p10.status === 2 && !rs.sessionReadonly("ro-out", fd), String(p10.stdout) + String(p10.stderr));
+  //  코덱스 셸 — 같은 레일을 CODEX_SESSION_ID 로(CLI 5b 머리말).
+  const CX = { CODEX_SESSION_ID: "cx-ro", CODEX_THREAD_ID: "cx-ro-thread" };
+  const p11 = run(CX, "readonly");
+  check("P9 코덱스 셸 — --session 없이 이 세션을 읽기전용으로(뿌리 세션 id 에 표식) · 손잡이는 $lively-mode",
+    p11.code === 0 && rs.sessionReadonly("cx-ro", fd) && !rs.sessionReadonly("cx-ro-thread", fd) && p11.out.includes("$lively-mode on") && !p11.out.includes("/lively-mode"), p11.out);
+  const p12 = run(CX, "mode");
+  check("P9b lively mode(인자 없음)가 코덱스 세션의 지금 상태를 말한다", p12.code === 0 && p12.out.includes("이 세션") && p12.out.includes("readonly") && p12.out.includes("$lively-mode on | off | readonly"), p12.out);
+  check("P9c 클로드 세션의 상태 문구는 종전 그대로(/lively-mode)", run(S, "mode").out.includes("(AI 세션 안에서는 /lively-mode on | off | readonly)"));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

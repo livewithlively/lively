@@ -6,7 +6,8 @@
 //   Claude:  skill→ ~/.claude/skills/<id>/SKILL.md · subagent→ ~/.claude/agents/<id>.md · command→ ~/.claude/commands/<id>.md
 //   Codex:   skill→ ~/.codex/skills/<id>/SKILL.md (Agent Skills 오픈표준 = Claude 와 **같은 파일**)
 //            subagent→ ~/.codex/agents/<id>.toml (포맷이 다르다 — composeCodexSubagent 가 변환)
-//            command→ ~/.codex/prompts/<id>.md  (커스텀 프롬프트 `/prompts:<id>` — 최상위 .md 만 스캔됨)
+//            command→ ~/.codex/skills/<id>/SKILL.md (스킬 꼴 `$<id>` — 커스텀 프롬프트 `/prompts:<id>` 는 0.170 에서 빠졌다.
+//                     composeCodexCommandSkill 이 변환 · 종전 자리 prompts/<id>.md 의 사본은 옮기며 거둔다 — harness-registry legacy)
 //
 // 동기화 모델(session-preload 의 auto-approve reconcile 와 동형): ~/.lively/managed-harness-assets.json 매니페스트로
 //  'lively 가 심은 것'만 추적 → 멤버 본인 스킬은 절대 안 건드리고, lively 가 더는 원치 않는 것만 회수한다.
@@ -30,7 +31,7 @@
 import { readFileSync, writeFileSync, mkdirSync, rmSync, rmdirSync, existsSync, lstatSync, readdirSync, renameSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { randomUUID } from "node:crypto";
-import { join, dirname, relative, isAbsolute } from "node:path";
+import { join, dirname, basename, relative, isAbsolute } from "node:path";
 // 하네스별 규약(경로·확장자·본문형식·재로드)은 **표 한 벌**에서 온다 — 종전엔 placement()·assetDirs() 두 곳이
 //  따로 하드코딩돼 어긋날 수 있었다(어긋나면 관측·로컬토글에서 그 종류가 통째로 안 보인다).
 //  ⚠ 이 import 가 성립하려면 harness-registry.mjs 가 이 파일과 **같은 디렉터리**로 설치돼야 한다
@@ -139,17 +140,31 @@ function composeCodexSubagent(asset) {
   ].join("\n");
 }
 
-// codex 커스텀 프롬프트(`/prompts:<name>`) = **본문 그대로의 markdown**. claude command 의 frontmatter
-//  (description·argument-hint 등)는 codex 가 해석하지 않아 그대로 프롬프트 텍스트로 새어 들어가므로 싣지 않는다.
-function composeCodexPrompt(asset) {
-  return `<!-- ${PROVENANCE} -->\n\n${asset.body || ""}\n`;
+// codex 커맨드 = **스킬 폴더**(skills/<id>/SKILL.md — `$<id>` 로 부른다 · harness-registry codex assets.command 머리말).
+//  종전엔 커스텀 프롬프트(prompts/<id>.md)로 깔았는데 0.170 에서 그 기능이 빠져 조직 커맨드가 코덱스에선 조용히 죽어 있었다.
+//  frontmatter 는 코덱스 스킬이 읽는 name·description 만 싣는다(codex-rs skills/src/parser.rs @rust-v0.172.0 — 그 밖의 키는 안 읽는다).
+//   name 은 id 다(클로드에서 `/<id>` 로 부르던 이름 그대로 `$<id>`). description 이 비면 코덱스가 그 스킬을 통째로 버린다
+//   (MissingField("description")) — 비었으면 id 로 한 줄을 만든다(코덱스 자체의 커맨드→스킬 이전도 같은 폴백을 쓴다).
+//  claude 커맨드의 argument-hint·allowed-tools·model 은 옮기지 않는다 — 다른 codex 변환기와 같은 판단(이식 가능한 최소셋).
+//  본문 앞 한 단락: 커맨드였다는 것과 자리표시의 뜻. 스킬은 `$ARGUMENTS`·`$1` 을 치환하지 않는다 — 키트의 «여기 연결» 스킬은 그 문장을
+//   지워서 맞추지만(user-install connectCommandFiles) 조직 본문은 고쳐 쓸 수 없어 뜻만 알린다(자리표시가 있을 때만).
+function composeCodexCommandSkill(asset) {
+  const fm = (asset.frontmatter && typeof asset.frontmatter === "object" && !Array.isArray(asset.frontmatter)) ? asset.frontmatter : {};
+  const id = String(asset.id || "");
+  const desc0 = asset.description != null ? String(asset.description) : String(fm.description ?? "");
+  const desc = desc0.trim() ? desc0 : `조직 커맨드 ${id}`;
+  const body = String(asset.body || "");
+  const call = "`$" + id + "`";
+  const lead = `조직 슬래시 커맨드 «${id}» 를 코덱스 스킬로 옮긴 것이다 — 사람이 ${call} 로 부르거나 이 커맨드를 해 달라고 하면 아래 본문을 그 지시로 따른다.`
+    + (/\$ARGUMENTS|\$\d/.test(body) ? " 본문의 `$ARGUMENTS`(또는 `$1`·`$2` …)는 사람이 함께 적은 말이다 — 적은 말이 없으면 빈 것으로 본다." : "");
+  return `---\nname: ${yamlValue(id)}\ndescription: ${yamlValue(desc)}\n---\n\n<!-- ${PROVENANCE} -->\n\n> ${lead}\n\n${body}\n`;
 }
 
 // 본문 변환기 — 어느 형식으로 쓸지는 표의 assets[kind].compose 가 정한다(하네스 이름으로 분기하지 않는다).
 //  "markdown" = frontmatter + 본문(claude 계열 공통, 스킬은 오픈표준이라 어느 하네스든 여기로 온다).
 const COMPOSERS = {
   "codex-toml": composeCodexSubagent,
-  "codex-prompt": composeCodexPrompt,
+  "codex-command-skill": composeCodexCommandSkill,
   "opencode-agent": composeOpencodeAgent,
   "opencode-command": composeOpencodeCommand,
   "antigravity-agent": composeAntigravityAgent,
@@ -416,7 +431,7 @@ function writeAsset(asset, prevEntry) {
   } catch { return { ok: false }; }
 }
 
-// 회수 허용 경로 — 전 하네스의 자산 디렉터리명 합집합(skills·agents·commands·prompts·skill·agent·command …).
+// 새 위치와 이전 위치를 모두 레지스트리에서 가져온다.
 const ASSET_DIR_RE = new RegExp(`[/\\\\](${[...assetDirNames()].join("|")})[/\\\\]`);
 
 // 자산 제거(매니페스트에 있으나 desired 에 없음) — 그 파일만 삭제, 빈 스킬 디렉터리 정리.
@@ -428,8 +443,9 @@ function removeAsset(entry) {
     //   조용히 안 돌아 '중앙에서 지운 자산이 멤버 디스크에 영원히 남는' 결함이 된다.
     if (!f || !ASSET_DIR_RE.test(f)) return;
     if (!lstatSyncIsSymlink(f)) { try { rmSync(f, { force: true }); } catch { /* */ } }
-    // 스킬은 <root>/<id>/SKILL.md 구조 → 부모 디렉터리가 비면 제거(rmdirSync=빈 디렉터리 전용, 비었을 때만 성공)
-    if (entry.kind === "skill") {
+    // 스킬은 <root>/<id>/SKILL.md 구조 → 부모 디렉터리가 비면 제거(rmdirSync=빈 디렉터리 전용, 비었을 때만 성공).
+    //  스킬 꼴로 까는 다른 종류(코덱스 커맨드)도 같다 — 빈 폴더가 남으면 다음 관측이 그것을 «내 스킬» 로 보고한다.
+    if (entry.kind === "skill" || basename(f) === "SKILL.md") {
       const d = dirname(f);
       try { if (existsSync(d) && !lstatSync(d).isSymbolicLink() && readdirSync(d).length === 0) rmdirSync(d); } catch { /* 비-빈/경합 시 보존 */ }
     }
@@ -523,12 +539,21 @@ function scanLocalHooks() {
 function assetDirs() {
   return assetDirsFor(HARNESS, HOME);
 }
+// 한 자리를 두 종류가 같이 쓰는 하네스가 있다(코덱스 — 커맨드도 skills/ 다, harness-registry codex assets.command).
+//  자리마다 한 번만 훑어야 한다: 두 번 훑으면 관측은 같은 폴더를 skill·command 두 줄로 보고하고, 로컬 끄기(.disabled)는
+//  첫 바퀴가 끈 것을 둘째 바퀴가 «끌 대상 아님» 으로 보고 도로 켠다. kinds = 그 자리를 쓰는 종류들(표의 순서 — 먼저 나온 것이 본래 종류).
+function assetDirsOnce() {
+  const all = assetDirs();
+  const seen = new Set();
+  return all.filter(([, root]) => !seen.has(root) && seen.add(root))
+    .map(([kind, root, isDir, ext]) => ({ kind, root, isDir, ext, kinds: all.filter(([, r]) => r === root).map(([k]) => k) }));
+}
 
 //  managed = 이번 받기가 확정한 매니페스트 맵(id → { kind, hash, file }). 라이블리가 심은 파일이면 받은 판(hash)도 싣는다 —
 //   관리자가 «누구 컴퓨터에 어느 판이 깔렸나» 를 볼 수 있게(서버가 hash 를 판 번호로 푼다).
 function scanLocalAssets(managed) {
   const out = [];
-  for (const [kind, root, isDir, ext] of assetDirs()) {
+  for (const { kind: kind0, root, isDir, ext, kinds } of assetDirsOnce()) {
     let entries;
     try { entries = readdirSync(root, { withFileTypes: true }); } catch { continue; } // 디렉터리 없음 = 자산 0
     for (const e of entries) {
@@ -538,6 +563,8 @@ function scanLocalAssets(managed) {
       else if ((e.isFile() || e.isSymbolicLink()) && e.name.endsWith(ext)) id = e.name.slice(0, -ext.length);
       if (!id || !SLUG.test(id)) continue;
       const mine = Object.prototype.hasOwnProperty.call(managed, id) ? managed[id] : null;
+      //  같이 쓰는 자리면 종류는 받은 목록이 정한다(라이블리가 심은 것) — 목록에 없으면 그 자리의 본래 종류다.
+      const kind = mine && kinds.includes(mine.kind) ? mine.kind : kind0;
       out.push(mine && mine.kind === kind && typeof mine.hash === "string" && mine.hash ? { id, kind, managed: true, hash: mine.hash } : { id, kind, managed: !!mine });
     }
   }
@@ -577,20 +604,37 @@ async function applyLocalPref() {
     if (!plan || !Array.isArray(plan.disabled)) return;
     const wantDisabled = new Set(plan.disabled.map((x) => `${x.kind}:${x.id}`)); // 꺼야 할 것
     // 현재 로컬을 훑어 지시대로 맞춘다 — 켜진 파일 중 꺼야 할 건 .disabled 로, 꺼진 것 중 켜야 할 건 복원.
-    for (const [kind, root, isDir, ext] of assetDirs()) {
+    //  자리마다 한 번(assetDirsOnce) — 같이 쓰는 자리는 그 자리 종류 중 하나라도 끄라고 했으면 끈다.
+    for (const { root, isDir, ext, kinds } of assetDirsOnce()) {
       let entries; try { entries = readdirSync(root, { withFileTypes: true }); } catch { continue; }
       for (const e of entries) {
         const base = e.name.endsWith(".disabled") ? e.name.slice(0, -".disabled".length) : e.name;
         const id = isDir ? base : (base.endsWith(ext) ? base.slice(0, -ext.length) : null);
         if (!id || !SLUG.test(id)) continue;
-        const key = `${kind}:${id}`;
         const isOff = e.name.endsWith(".disabled");
-        const shouldOff = wantDisabled.has(key);
+        const shouldOff = kinds.some((k) => wantDisabled.has(`${k}:${id}`));
         if (shouldOff && !isOff) { try { renameSync(join(root, e.name), join(root, e.name + ".disabled")); } catch { /* skip */ } }
         else if (!shouldOff && isOff) { try { renameSync(join(root, e.name), join(root, base)); } catch { /* skip */ } }
       }
     }
   } catch { /* 비치명 */ }
+}
+
+// 훅 입력(JSON)을 짧게 읽는다 — 코덱스의 «이 세션만 끔» 판정에 세션 id 가 필요하다(session-preload readHookInput 과 같은 꼴·같은 상한).
+//  하네스는 입력을 쓰고 곧 닫으므로 보통 바로 끝난다. 못 읽으면 빈 입력이다(폴더 판정만 — 종전 동작).
+function readHookInput(ms = 300) {
+  return new Promise((resolveIn) => {
+    let buf = "", done = false;
+    const fin = () => { if (done) return; done = true; try { resolveIn(JSON.parse(buf || "{}") || {}); } catch { resolveIn({}); } };
+    try {
+      process.stdin.setEncoding("utf8");
+      process.stdin.on("data", (c) => { buf += c; if (buf.length > 262144) fin(); });
+      process.stdin.on("end", fin);
+      process.stdin.on("error", fin);
+      const t = setTimeout(fin, ms);
+      if (typeof t.unref === "function") t.unref();
+    } catch { fin(); }
+  });
 }
 
 async function main() {
@@ -600,9 +644,15 @@ async function main() {
   //  하네스가 시작할 때 사용자 폴더에서 읽는 것이라 훅으로는 숨길 수 없다. 판정은 record-scope.mjs 하나.
   //  ⚠ 설치·업데이트가 «다음 세션 몫» 을 미리 받으려고 부를 때(--preload, lively.mjs preloadHarnessAssets)는 세션이 아니다 — 판정하지
   //   않는다. 그 cwd 는 설치 명령을 친 자리일 뿐이라, 판정하면 작업 폴더 밖에서 설치한 컴퓨터는 미리 받기가 조용히 0이 된다.
-  //  «이 세션만 끔» 도 여기서 듣는다 — 이 훅은 입력을 읽지 않으므로 클로드가 훅에 싣는 지금 세션 id(env)로 본다(그 밖의 하네스는 폴더 판정만).
-  const sidEnv = HARNESS === "claude" || !HARNESS ? String(process.env.CLAUDE_CODE_SESSION_ID || "").trim() : "";
-  if (!process.argv.includes("--preload") && !inScopeNow({ env: process.env, input: sidEnv ? { session_id: sidEnv } : null, cwd: process.cwd(), harness: HARNESS, lively: LIVELY }).inScope) return;
+  //  «이 세션만 끔» 도 여기서 듣는다. 클로드는 훅에 싣는 지금 세션 id(env)로 본다 — 입력을 안 읽는다(종전 그대로).
+  //   코덱스는 그 env 가 없어(훅 프로세스엔 CODEX_THREAD_ID 가 보장되지 않는다) 훅 입력을 읽는다 — session_id 는 셸의 `lively off`
+  //   (CODEX_SESSION_ID — 뿌리 세션 id)가 세운 표식과 같은 값이고, cwd 까지 넘겨 다른 코덱스 훅(run-custom·work-flag)과 같은 재료로 판정한다.
+  //   그 밖의 하네스는 폴더 판정만(세션 id 로 끄는 하네스는 클로드·코덱스다 — record-scope.mjs «이 세션만 끄기»).
+  if (!process.argv.includes("--preload")) {
+    const sidEnv = HARNESS === "claude" || !HARNESS ? String(process.env.CLAUDE_CODE_SESSION_ID || "").trim() : "";
+    const input = HARNESS === "codex" ? await readHookInput() : (sidEnv ? { session_id: sidEnv } : null);
+    if (!inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively: LIVELY }).inScope) return;
+  }
   const deadline = Date.now() + HARD_MS;
   const left = () => Math.min(FETCH_MS, deadline - Date.now() - 100);
   const [sessionAssets, mine] = await Promise.all([fetchAssets(SCOPE_HDRS, left()), fetchMemberWorkspaces(left())]);
@@ -654,6 +704,14 @@ async function main() {
   //  여러 Claude 프로필(CLAUDE_CONFIG_DIR)이 같이 쓰면 — 비격리 중앙 박스의 구성원별 프로필(#346)이 기본값이다 — 항목이 다른
   //  프로필의 자리를 가리킬 수 있다. 그 파일은 그 프로필의 사본이다(지우면 그 구성원 세션의 스킬이 사라진다).
   const placedHere = (e, id) => { const p = e?.kind ? placement(e.kind, id) : null; return !!p && sameFile(p.file, e.file); };
+  // 받은 목록 항목이 표가 옮기기 전의 자리(legacy — 코덱스 커맨드 prompts/<id>.md)인가. 그 자리도 이 하네스 홈의 것이라
+  //  새 자리에 쓴 뒤 거둔다 — 안 거두면 회수할 길이 없는 사본이 남는다(받은 목록은 새 자리만 적는다).
+  const legacyHere = (e, id) => {
+    const spec = e?.kind ? harness(HARNESS).assets[e.kind] : null;
+    if (!spec?.legacy?.length) return false;
+    const home = harness(HARNESS).home(HOME);
+    return spec.legacy.some((l) => sameFile(join(l.root(home), `${id}${l.ext || ""}`), e.file));
+  };
 
   for (const { ws: planWs, assets } of plans) {
     if (assets === null) continue;
@@ -672,8 +730,9 @@ async function main() {
       if (res.ok) {
         next[id] = { ...res.entry, ws, ...(a.paired_hook_id ? { paired: true } : {}) }; if (res.changed) changed = true;
         // 같은 id 라도 워크스페이스마다 종류가 다를 수 있다(skill ↔ command) — 자리가 바뀌면 옛 자리의 사본을 거둔다.
-        //  단 옛 자리가 이 하네스 홈의 것일 때만이다(placedHere) — 다른 프로필의 사본은 종류 전환이 아니다.
-        if (prev[id]?.file && !sameFile(prev[id].file, res.entry.file) && placedHere(prev[id], id)) { removeAsset(prev[id]); changed = true; }
+        //  단 옛 자리가 이 하네스 홈의 것일 때만이다(placedHere · legacyHere) — 다른 프로필의 사본은 종류 전환이 아니다.
+        //  (코덱스는 스킬·커맨드가 같은 자리라 종류가 바뀌어도 같은 파일이다 — sameFile 이 걸러 방금 쓴 파일을 지우지 않는다.)
+        if (prev[id]?.file && !sameFile(prev[id].file, res.entry.file) && (placedHere(prev[id], id) || legacyHere(prev[id], id))) { removeAsset(prev[id]); changed = true; }
       }
       else if (res.collision) process.stderr.write(`[lively] 자산 '${id}' — 동명의 로컬 파일이 이미 있어 배포 생략(멤버 자산 보존)\n`);
       // res.ok=false(미지원 codex·심링크·충돌·일시 write 실패): next 에 안 넣지만 desiredBy 에 있어 prune 안 됨(멤버 파일 보존·다음 세션 재시도).
