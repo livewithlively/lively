@@ -11,6 +11,7 @@ export async function initAiLoginNotice(pool: Pool): Promise<void> {
       ends_at TIMESTAMPTZ,
       stage SMALLINT NOT NULL DEFAULT 0,
       PRIMARY KEY (member_id, provider));
+    ALTER TABLE member_ai_login_notice ADD COLUMN IF NOT EXISTS sent_stages JSONB NOT NULL DEFAULT '{}'::jsonb;
     ${ensureCheck("member_ai_login_notice", { member_ai_login_notice_stage_chk: "stage BETWEEN 0 AND 3" })}
   `);
 }

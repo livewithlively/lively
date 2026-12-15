@@ -1,7 +1,8 @@
 // C1~C5: 파일·멤버 중계·개인 프로필 모두 임시 폴더에만 둔다.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -44,6 +45,12 @@ const fixture = (extra: Record<string, unknown> = {}): string => JSON.stringify(
 });
 const fingerprint = (p: string): string => createHash("sha256").update(readFileSync(p)).digest("hex");
 const read = () => readMemberClaudeLoginExpiry(person);
+const regression = async (name: string, check: () => Promise<void>): Promise<void> => {
+  try { await check(); console.log(`ok ${name}`); }
+  catch (err) { process.exitCode = 1; console.error(`실패 ${name}`, err); }
+};
+const safeRelayError = (err: unknown): boolean => err instanceof Error
+  && !err.message.includes("FIXTURE_VALUE") && !err.message.includes(root);
 
 try {
   writeFileSync(file, fixture());
@@ -80,10 +87,29 @@ try {
   assert.ok(readFileSync(calls, "utf8").trim().split("\n").every((line) => line === "clean"), "중계 출력에 자격이 있습니다");
   console.log("ok C4·C5 접근 상태와 공급자의 시간 제한 표식만 전달");
 
-  process.env.LIVELY_MEMBER_EXEC = path.join(root, "unavailable");
-  unfreezeExecTopology();
-  assert.equal(await read(), null);
-  console.log("ok C2 중계 실패");
+  await regression("R1 기한이 없어도 공급자의 종료 표시를 돌려준다", async () => {
+    writeFileSync(file, fixture({ refreshTokenExpiresAt: undefined, loginEnded: "time_limit" }));
+    const ended = await read();
+    assert.equal(ended?.timeLimit, true);
+    assert.equal(ended?.endsAt, null);
+    assert.equal(ended?.accessUntil, accessUntil);
+  });
+  await regression("R2 중계 실행 실패는 자격 없음 대신 오류로 전달한다", async () => {
+    process.env.LIVELY_MEMBER_EXEC = path.join(root, "unavailable");
+    unfreezeExecTopology();
+    await assert.rejects(read, safeRelayError);
+  });
+  await regression("R2 실제 중계 시간 초과에서 오류 원문을 버린다", async () => {
+    const hung = path.join(root, "hung.cjs");
+    writeFileSync(hung, `#!${process.execPath}
+require("fs").readFileSync(0);
+process.stderr.write("RELAY_FIXTURE_VALUE");
+setInterval(() => {}, 60_000);
+`, { mode: 0o700 });
+    process.env.LIVELY_MEMBER_EXEC = hung;
+    unfreezeExecTopology();
+    await assert.rejects(read, safeRelayError);
+  });
 
   delete process.env.LIVELY_MEMBER_EXEC;
   process.env.LIVELY_MEMBER_ISOLATION = "off"; // 테스트 컴퓨터의 격리 계정을 조회하지 않는다.
@@ -93,8 +119,70 @@ try {
   try {
     const dir = path.join(process.env.LIVELY_PROFILES_ROOT, person, "claude");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, ".credentials.json"), fixture());
+    const local = path.join(dir, ".credentials.json");
+    writeFileSync(local, fixture());
     assert.equal((await read())?.endsAt, ends);
+    const limit = 64 * 1024;
+    const text = fixture({ label: "시험용" });
+    const padTo = (size: number): string => text + " ".repeat(size - Buffer.byteLength(text));
+    await regression("R4 지역 자격은 정확히 바이트 상한까지 읽는다", async () => {
+      for (const size of [limit - 1, limit]) {
+        writeFileSync(local, padTo(size));
+        assert.equal((await read())?.endsAt, ends);
+      }
+      writeFileSync(local, padTo(limit + 1));
+      assert.equal(await read(), null, "상한을 1바이트 넘은 정상 JSON도 읽지 않는다");
+    });
+
+    const afterFstat = async (change: () => void, check: () => Promise<void>) => {
+      const original = fs.fstatSync;
+      let changed = false;
+      fs.fstatSync = ((fd: number) => {
+        const stat = original(fd);
+        if (!changed) { changed = true; change(); }
+        return stat;
+      }) as typeof fs.fstatSync;
+      syncBuiltinESMExports();
+      try {
+        await check();
+        assert.equal(changed, true, "열린 파일의 검사 시점에 시험 동작이 실행돼야 한다");
+      } finally {
+        fs.fstatSync = original;
+        syncBuiltinESMExports();
+      }
+    };
+    await regression("R4 검사 뒤 파일이 커져도 바이트 상한을 넘겨 읽지 않는다", async () => {
+      writeFileSync(local, text);
+      const original = fs.readSync;
+      let bytesRead = 0;
+      fs.readSync = ((fd: number, buffer: Buffer, offset: number, length: number, position: number | null) => {
+        const count = original(fd, buffer, offset, length, position);
+        bytesRead += count;
+        return count;
+      }) as typeof fs.readSync;
+      syncBuiltinESMExports();
+      try {
+        await afterFstat(() => appendFileSync(local, " ".repeat(limit * 2)), async () => {
+          assert.equal(await read(), null);
+        });
+        assert.equal(bytesRead, limit + 1, "상한을 넘는지 확인하는 한 바이트까지만 읽는다");
+      } finally {
+        fs.readSync = original;
+        syncBuiltinESMExports();
+      }
+    });
+    await regression("R4 열린 파일은 교체와 무관하며 다음 조회도 심링크를 따르지 않는다", async () => {
+      writeFileSync(local, text);
+      const oldPath = path.join(dir, "old.json");
+      const replacement = path.join(dir, "replacement.json");
+      writeFileSync(replacement, fixture({ refreshTokenExpiresAt: ends + 1_000 }));
+      await afterFstat(() => {
+        renameSync(local, oldPath);
+        symlinkSync(replacement, local);
+      }, async () => assert.equal((await read())?.endsAt, ends));
+      assert.equal(await read(), null);
+      rmSync(local);
+    });
     const shared = path.join(process.env.HOME, ".claude");
     mkdirSync(shared, { recursive: true });
     writeFileSync(path.join(shared, ".credentials.json"), fixture());

@@ -28,6 +28,8 @@ assert.equal(stageOf(login(day), stopped, now), null);
 assert.equal(stageOf({ ...login(0), accessUntil: now + 1 }, stopped, now), null);
 assert.equal(stageOf(login(0), assigned, now), null);
 assert.equal(stageOf({ ...login(2 * day), timeLimit: true, accessUntil: 0 }, stopped, now), 3);
+assert.equal(stageOf({ ...login(2 * day), timeLimit: true, accessUntil: now + 1 }, stopped, now), 3,
+  "R1 공급자가 종료를 표시하고 수집이 멈췄으면 남아 있는 접근 기한과 무관하다");
 assert.equal(stageOf({ ...login(2 * day), timeLimit: true }, assigned, now), null);
 console.log("ok C3~C5·N3 단기 토큰·날짜 없음·조기 종료·수집 중단 구별");
 
