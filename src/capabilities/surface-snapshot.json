@@ -4696,6 +4696,16 @@
   "input_hash": "de825c55b76864a3"
  },
  {
+  "name": "org_recall_v2_budget",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/recall-v2/budget"
+  ],
+  "input_hash": "088b1f65a91c254b"
+ },
+ {
   "name": "org_recall_v2_set",
   "scope": "admin",
   "mcp": true,
@@ -4733,7 +4743,7 @@
   "rest": [
    "POST /api/ui/me/credential"
   ],
-  "input_hash": "9c3a9833eed13fa9"
+  "input_hash": "7badd1d4f2834586"
  },
  {
   "name": "me_credential_verify",
@@ -4743,7 +4753,7 @@
   "rest": [
    "POST /api/ui/me/credential/verify"
   ],
-  "input_hash": "5709375ecf13c81f"
+  "input_hash": "312c8400c8d3cb46"
  },
  {
   "name": "me_credential_delete",
@@ -4753,7 +4763,7 @@
   "rest": [
    "POST /api/ui/me/credential/delete"
   ],
-  "input_hash": "07d4b9b6868ce694"
+  "input_hash": "f41b892fd2f32143"
  },
  {
   "name": "org_credentials",
@@ -4773,7 +4783,7 @@
   "rest": [
    "POST /api/ui/org/credential"
   ],
-  "input_hash": "a9006b54cc90f9c7"
+  "input_hash": "e467e2a840ecc9b9"
  },
  {
   "name": "org_credential_delete",
@@ -4783,7 +4793,7 @@
   "rest": [
    "POST /api/ui/org/credential/delete"
   ],
-  "input_hash": "136dfccaaed0eb6a"
+  "input_hash": "77e2cf6c24741d75"
  },
  {
   "name": "me_aws_credentials",
