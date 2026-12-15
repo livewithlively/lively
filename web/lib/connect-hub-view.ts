@@ -12,6 +12,7 @@ import { AI_BRAND } from './ai-logos.js';
 /** 칸의 빛깔 — 연결됨 · 하나만 더 · 연결 전 · 먼저 준비 필요 · 못 읽음 · 모름(재 보지 않았다). */
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
 export type HubKind = 'ai' | 'app' | 'data';
+export type AppAiProvider = 'claude' | 'chatgpt';
 export interface HubTile {
   /** 칸마다 하나 — `ai:claude` · `app:slack` · `code:github` · `db:postgres`. */
   key: string;
@@ -30,6 +31,8 @@ export interface HubTile {
   act?: string;
   /** (앱 줄만 · #5999) AI 없이 허용 화면을 바로 열 수 있다(connect-routes-view directConnect) — 차례에서 «바로 연결» 칸이 된다. */
   direct?: boolean;
+  /** 추천 경로와 별개로 상세에서 선택한 AI 연결의 상태. */
+  aiStates?: Partial<Record<AppAiProvider, string>>;
   /** (앱 줄만 · #5999) AI 계정 길로 잇게 될 앱인데 그 AI 의 로그인이 라이블리(중앙)에 없다 — 차례에서 이 앱 앞에 로그인 칸이 선다. */
   login?: LoginNeed;
   /** (AI 줄만 · #5999) 라이블리(중앙)의 로그인 — 줄의 «연결됨»(tone)은 내 컴퓨터의 로그인도 세므로 따로 든다. null · 없음 = 모른다. */
@@ -52,7 +55,7 @@ export function loginNeed(ai: string | null | undefined, aiTiles: ReadonlyArray<
 /** loggedIn — 중앙 또는 내 컴퓨터 가운데 하나라도. central — 라이블리(중앙)만 · pc — 내 컴퓨터(#5999 — 없으면 모른다). */
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null; central?: boolean | null; pc?: boolean }
 /** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. ai — AI 계정 길로 잇게 될 앱이면 그 AI(connect-routes-view aiRouteHarness). */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; direct?: boolean; ai?: string | null }
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; direct?: boolean; ai?: string | null; aiStates?: HubTile['aiStates'] }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -191,7 +194,7 @@ export function hubTiles(i: HubIn): HubGroups {
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.direct ? { direct: true } : {}), ...loginOf(a) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiStates ? { aiStates: a.aiStates } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
@@ -291,10 +294,11 @@ function objJ(w: string): string {
  *  입구 스킬(liv-connect)이 앱 스킬로 넘기고, 앱 스킬의 «길 고르기» 가 말에 든 «ChatGPT 로» 를 보고 그 길의 스킬(liv-connect-chatgpt)로 간다.
  *  이름을 싣지 않으면 도우미는 권하는 길(Claude 커넥터 · 라이블리 앱)을 고른다 — 사람이 누른 길이 아니다.
  */
-export function connectSayVia(label: string, provider: 'chatgpt'): string {
+export function connectSayVia(label: string, provider: AppAiProvider): string {
   const name = String(label ?? '').trim();
-  const ai = provider === 'chatgpt' ? AI_BRAND.codex! : String(provider);
-  return name ? `라이블리 liv-connect 스킬로 ${name}${objJ(name)} ${ai} 로 연결해 줘. ${SAY_HOW}` : `라이블리 liv-connect 스킬로 ${ai} 에 앱을 연결하는 걸 도와줘. ${SAY_HOW}`;
+  const ai = provider === 'chatgpt' ? AI_BRAND.codex! : provider === 'claude' ? AI_BRAND.claude! : String(provider);
+  const skill = provider === 'claude' ? 'liv-connect-claude' : 'liv-connect';
+  return name ? `라이블리 ${skill} 스킬로 ${name}${objJ(name)} ${ai} 로 연결해 줘. ${SAY_HOW}` : `라이블리 ${skill} 스킬로 ${ai} 에 앱을 연결하는 걸 도와줘. ${SAY_HOW}`;
 }
 /**
  * (#5999 · 2026-12-15) 쉬던 도우미를 다시 불러 **같은 연결을 이어 갈 때** 덧붙이는 한 줄. 다시 부른 도우미는 새 대화라 앞에서 한 일을 모른다 —
@@ -307,7 +311,7 @@ export const SAY_RESUME = '앞서 하던 연결을 이어서 하는 거야. 내�
  */
 export function connectSayFrom(prompt: string | null | undefined): string | null {
   const p = String(prompt ?? '').trim();
-  if (!p.startsWith('라이블리 liv-connect 스킬로 ')) return null;
+  if (!/^라이블리 liv-connect(?:-claude)? 스킬로 /.test(p)) return null;
   const at = p.indexOf(SAY_RESUME);
   return (at < 0 ? p : p.slice(0, at)).trim() || null;
 }
@@ -386,10 +390,10 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  */
 /** way 'direct' — (#5999) AI 없이 가져오기 창이 허용 화면을 바로 여는 앱 칸. 없으면 연결 AI 가 맡는다.
  *  (#5999 · 2026-12-15) ai — (앱 칸) 이 앱을 이으려면 먼저 로그인해야 하는 AI. 그 로그인 칸을 건너뛰면 이 칸도 같이 건너뛴다(loginSkips).
- *  asked — (앱 칸) 주소가 이어서 연결해 달라고 한 앱이다: 이 흐름에서 사람이 한 걸음이 없으면 시작하지 않고 그 앱의 상세로 보낸다(addrAppReady).
- *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인). then — (로그인 칸) 로그인이 끝나면 도우미에게 맡길 말(상세의 [ChatGPT 로 연결] — 그 연결은 차례 칸이 없다).
+ *  via — (앱 칸) 상세에서 고른 AI 경로와 앱 줄. 한 앱의 두 경로를 별개의 작업으로 진행한다.
+ *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; then?: { say: string; what: string }; again?: boolean; asked?: boolean }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; via?: { provider: AppAiProvider; tileKey: string } }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -397,8 +401,12 @@ export const SEAT_SUB = '자료 정리 승인';
 /** (#5999) AI 로그인 칸의 아랫줄. */
 export const LOGIN_SUB = '로그인';
 /** (#5999) AI 로그인 칸 하나 — 브라우저나 도우미가 아니라 이 화면의 로그인 칸(AI 줄 아래의 것)이 맡는다. */
-export function loginItem(n: LoginNeed, then?: { say: string; what: string }): PlanItem {
-  return { key: 'login:' + n.ai, kind: 'login', label: n.label, icon: n.ai, ...(n.pc ? { pc: true } : {}), ...(then ? { then } : {}) };
+export function loginItem(n: LoginNeed): PlanItem {
+  return { key: 'login:' + n.ai, kind: 'login', label: n.label, icon: n.ai, ...(n.pc ? { pc: true } : {}) };
+}
+export function appViaItem(t: Pick<HubTile, 'key' | 'icon' | 'label'>, provider: AppAiProvider): PlanItem {
+  return { key: `${t.key}:${provider}`, kind: 'app', label: t.label, icon: t.icon,
+    ai: provider === 'chatgpt' ? 'codex' : 'claude', via: { provider, tileKey: t.key } };
 }
 /** (#5999) 로그인 칸을 건너뛸 때 함께 건너뛸 칸 — 그 AI 로 이어야 하는 앱들(로그인 없이는 이을 수 없다). 다른 앱은 그대로 간다. */
 export function loginSkips(plan: ReadonlyArray<PlanItem>, login: Pick<PlanItem, 'icon'>): string[] {
@@ -413,13 +421,6 @@ export function loginSeat(ai: { ai: string; label: string }, hl: { needed: boole
   if (!hl || hl.needed !== true || inline[ai.ai] !== true || hl.ok.includes(ai.ai)) return null;
   if (!explicit && hl.ok.some((k) => inline[k] === true)) return null;
   return { key: 'seat:' + ai.ai, kind: 'seat', label: ai.label, icon: ai.ai };
-}
-/**
- * (#5999) 주소가 청한 앱(asked)을 저절로 이어도 되나 — 그 AI 의 로그인 · 승인 가운데 **사람이 이번에 마친 걸음**이 있을 때만. 링크 하나로 연결이 시작되면 안 된다:
- *  이미 로그인된 사람 · 로그인을 건너뛴 사람은 아무것도 누르지 않았다.
- */
-export function addrAppReady(plan: ReadonlyArray<PlanItem>, ai: string, done: (key: string) => boolean): boolean {
-  return plan.some((x) => (x.kind === 'login' || x.kind === 'seat') && x.icon === ai && done(x.key));
 }
 /**
  * (#5999) 그 AI 계정에 연결해 둔 앱으로 **지금 자료를 모으나** — 사람에게 «모으기» 를 말해도 되나. 잣대는 길 하나(routeCollects)다: ChatGPT 로 모으기가 켜지는 판에서
@@ -608,8 +609,9 @@ export function directReturned(url: string, relay: (search: string) => { ok: boo
 }
 
 /** 차례 칸에 넣을 말. */
-export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
+export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'>): string {
   if (it.kind === 'seat') return connectSaySeat(it.label);
+  if (it.via) return connectSayVia(it.label, it.via.provider);
   return it.kind === 'db' || it.kind === 'git' ? connectSayData(it.kind, it.label) : connectSay(it.label);
 }
 
@@ -622,10 +624,14 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
  *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
  *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiStates'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   if (it.kind === 'login') return tiles.find((x) => x.key === 'ai:' + it.icon)?.central === true;
-  const t = tiles.find((x) => x.key === it.key);
+  const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
+  if (it.via) {
+    const state = t?.aiStates?.[it.via.provider];
+    return state === 'connected' || state === 'collecting' || (halfOk && state === 'set_scope');
+  }
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
   if (!t) return false;
   //  «반쯤 됨»(범위 정하기 · 다시 로그인 · 멈춘 수집 — connect-routes-view)은 곧바로 끝이 아니다 — AI 가 범위를 정하고 첫 수집을 켤 때까지

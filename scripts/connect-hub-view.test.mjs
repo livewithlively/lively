@@ -971,10 +971,18 @@ t("LN5 ★ 자료 정리 승인 걸음 — 서버가 필요하다고 할 때만"
   assert.deepEqual([S(null, true), S({ needed: false, ok: [] }, true), S({ needed: true, ok: ["claude"] }, true), S({ needed: true, ok: [] }, true, { ai: "grok", label: "Grok" })], [null, null, null, null]);
   assert.deepEqual([S({ needed: true, ok: ["codex"] }, true), S({ needed: true, ok: ["codex"] }, false)], ["seat:claude", null], "짚어 온 AI 는 그 AI 만 본다 · 아니면 하나면 된다");
 });
-t("LN7 ★ 주소가 청한 앱을 저절로 이어도 되나 — 그 AI 의 걸음을 이번에 마쳤을 때만", () => {
-  const plan = [{ key: "login:codex", kind: "login", icon: "codex" }, { key: "login:claude", kind: "login", icon: "claude" }, { key: "seat:claude", kind: "seat", icon: "claude" }, { key: "app:google", kind: "app", icon: "google" }];
-  const ok = (...d) => need().addrAppReady(plan, "claude", (k) => d.includes(k));
-  assert.deepEqual([ok(), ok("login:codex"), ok("app:google"), ok("login:claude"), ok("seat:claude"), need().addrAppReady([], "claude", () => true)], [false, false, false, true, true, false]);
+t("LN7 상세의 경로는 그 제공자가 연결됐을 때 끝난다", () => {
+  const view = need();
+  const tile = LNT(LNG({ central: true }), "google")[0];
+  const claude = view.appViaItem(tile, "claude");
+  const codex = view.appViaItem(tile, "chatgpt");
+  assert.notEqual(claude.key, codex.key);
+  assert.match(view.planSay(claude), /liv-connect-claude.*구글.*Claude/);
+  assert.match(view.planSay(codex), /구글.*ChatGPT/);
+  const state = { ...tile, linked: true, aiStates: { claude: "connected", chatgpt: "connect" } };
+  assert.equal(view.planItemDone(claude, [state], null), true);
+  assert.equal(view.planItemDone(codex, [state], null), false);
+  assert.equal(view.planItemDone(codex, [{ ...state, aiStates: { chatgpt: "connected" } }], null), true);
 });
 t("LN6 까닭 한 줄 — 까닭마다 다르고, 어려운 말이 없다", () => {
   const R = (o) => need().loginReason("Claude", o);
