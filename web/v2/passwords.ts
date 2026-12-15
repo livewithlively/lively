@@ -172,7 +172,8 @@ function pairPanel(st: VState): HTMLElement | null {
     canPair() ? el('div', { class: 'pw-pair-btns' }, yes, no) : updateAction(false));
 }
 //  다른 곳(앱의 주기 동기화 — vault-autosave.ts)에서 새 승인 요청 · 받은 바뀜을 알리면 화면을 새로 그린다(진행 중이 아닐 때만).
-window.addEventListener('lively:vault-changed', () => { if (ctx && !pairRun && document.contains(ctx.host)) reload(); });
+//  ⚠ «자리가 문서에 있나» 로 가르지 않는다 — 그 자리는 탭의 가운데 칸이라 다른 화면이 서 있어도 문서에 있다(oursNow 머리말).
+window.addEventListener('lively:vault-changed', () => { if (ctx && !pairRun && ctx.host.isConnected && oursNow(ctx.host)) reload(); });
 
 // ── 이 컴퓨터에 두는 개인 로그인 ────────────────────────────────────────────────────
 //  값은 데스크톱 앱의 창에서만 넣고 본다. 이 화면이 하는 일: 앱에 창을 열어 달라고 하고, 앱이 서명한 메타를 서버에 올린다.
@@ -296,10 +297,12 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
       el('a', { class: 'btn btn-primary btn-sm', href: '#/' }, '홈으로'))));
     return;
   }
-  if (!ctx || ctx.host !== host) host.replaceChildren(el('div', { class: 'pw-app pw-app-msg' }, el('p', { class: 'pw-muted', text: '불러오는 중…' })));
+  //  남의 화면이 서 있는 자리면(다른 화면에서 막 넘어왔다) 먼저 우리 자리로 만든다 — 아래 «읽는 사이 떠났나» 판정의 기준이다.
+  if (!ctx || ctx.host !== host || !oursNow(host)) host.replaceChildren(el('div', { class: 'pw-app pw-app-msg' }, el('p', { class: 'pw-muted', text: '불러오는 중…' })));
   let st: VState;
   try { st = await vapi('/api/ui/vault/state'); }
   catch (e) {
+    if (!oursNow(host)) return;   // 읽는 사이 다른 화면이 이 자리에 섰다 — 오류 화면으로 덮지 않는다
     ctx = null;
     //  (#6211) 토큰으로만 로그인한 데스크톱 앱 — [이 컴퓨터 연결하기]도 같은 문에서 거절된다. 누르면 실패할 단추 대신 할 일을 말한다.
     //  (#6238) 새 앱이면 그 할 일이 [계정으로 로그인] 단추다 — 앱이 브라우저 로그인을 넘겨받아 창을 사람 로그인으로 다시 싣는다.
@@ -315,6 +318,7 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
       vaultBridge() && !tokenOnly ? registerButton(null, () => void renderPasswords(host), '이 컴퓨터 연결하기') : null)));
     return;
   }
+  if (!oursNow(host)) return;   // 읽는 사이 다른 화면이 이 자리에 섰다 — 그 화면을 덮지 않는다(아래 머리말)
   void loadPeopleAvatars();
   //  #/passwords?item=<id> — AI 가 저장한 뒤 준 주소 · 알림의 [보기]. 한 번만 따른다.
   const want = new URLSearchParams(location.hash.split('?')[1] || '').get('item');
@@ -326,11 +330,28 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
 }
 let lastWanted: string | null = null;
 
-const reload = (): void => { if (ctx) void renderPasswords(ctx.host); };
+/**
+ * 그 자리(host)에 지금 서 있는 것이 **이 화면**인가 — 맨 위 요소가 이 화면의 뿌리(`.pw-app` — 불러오는 중 · 잠김 · 본 화면 모두 그 클래스다).
+ *  빈 자리는 우리 것이 아니다: 셸이 다른 화면을 그리려고 막 비운 자리일 수 있다(그 화면이 늦게 서는 사이에 우리가 먼저 그리면 같은 사고다).
+ *  이 화면은 한 번 그린 뒤 자리를 비워 두는 일이 없다 — 스스로 다시 그릴 때는 늘 뿌리가 서 있다.
+ *
+ *  ★ 왜 필요한가(운영 실측 · 윤상민 2026-12-15 «전체 화면이 암호 관리로 바뀌었고 … 연결 화면 + 브라우저는 사라져 있음 · 버그 너무 심각»):
+ *   셸은 탭마다 가운데 자리(tab.center) **하나**에 화면을 갈아 그린다. 이 모듈은 마지막으로 그린 자리(ctx.host)를 쥐고 있어서, 사람이 그 탭에서
+ *   다른 화면(가져오기)으로 간 뒤에도 그 자리는 문서에 그대로 있다. 그 상태에서 «목록이 바뀌었다»(lively:vault-changed — 웹 칸에서 로그인하고
+ *   [저장]을 누르면 온다)가 오면 종전 판정(`document.contains(ctx.host)`)이 참이라 **지금 보고 있는 화면 자리에 암호 관리를 덮어 그렸다.**
+ *   가져오기의 연결 창 · AI 브라우저가 통째로 사라졌고 주소는 #/connect 그대로였다. 암호 관리가 스스로 다시 그리는 길(이 신호 · 저장 뒤 ·
+ *   승인 뒤의 paint)은 모두 이 판정을 지난다. 셸이 주소로 불러 그리는 길(renderPasswords 를 main.ts 가 부를 때)은 먼저 자리를 우리 것으로 만든다.
+ */
+function oursNow(host: HTMLElement): boolean {
+  const top = host.firstElementChild;
+  return !!top && top.classList.contains('pw-app');
+}
+const reload = (): void => { if (ctx && oursNow(ctx.host)) void renderPasswords(ctx.host); };
 const go = (patch: Partial<typeof ui>): void => { Object.assign(ui, patch); paint(); };
 
 function paint(): void {
   if (!ctx) return;
+  if (!oursNow(ctx.host)) return;   // 이 자리에 다른 화면이 섰다 — 덮지 않는다(oursNow 머리말)
   const { host, st } = ctx;
   const app = el('div', { class: 'pw-app' + (ui.view === 'items' && (ui.sel || ui.mode === 'new') ? ' has-sel' : '') });
   ctx.app = app; ctx.detail = null; ctx.list = null;
