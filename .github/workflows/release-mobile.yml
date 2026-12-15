@@ -34,7 +34,7 @@ on:
         type: boolean
         default: false
       testflight_104:
-        description: '검증된 아이폰 빌드 2.0.0 (104)만 테스트플라이트에 올린다'
+        description: '업로드된 아이폰 빌드 2.0.0 (104)의 애플 처리 상태를 조회한다'
         type: boolean
         default: false
 
@@ -48,37 +48,67 @@ concurrency:
 jobs:
   testflight-104:
     if: inputs.testflight_104 == true
-    runs-on: macos-latest
-    permissions:
-      actions: read
-      contents: read
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 49456933277
-          name: lively-mobile-ios-2.0.0-104
-          path: ${{ runner.temp }}/lively-104
-      - name: 검증한 서명 빌드 업로드와 애플 처리 확인
+          node-version: '24'
+      - name: 애플에 등록된 빌드와 내부 테스트 상태 읽기
         shell: bash
         env:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
-          set -euo pipefail
-          ipa="$RUNNER_TEMP/lively-104/ios-export/App.ipa"
-          echo "608494fbf85aeb90b73ee5dace4b312662c2826ded382044c48ee6767c887032  $ipa" | shasum -a 256 -c -
-          auth_dir="$(mktemp -d "$RUNNER_TEMP/lively-apple.XXXXXXXX")"
-          key="$auth_dir/AuthKey_$APPLE_API_KEY_ID.p8"
-          trap 'rm -f "$key"; rmdir "$auth_dir"' EXIT
-          umask 077
-          printf '%s\n' "$APPLE_API_KEY" > "$key"
-          xcrun altool --upload-package "$ipa" --platform ios \
-            --apple-id 6757179315 --bundle-id io.lvly.app \
-            --bundle-short-version-string 2.0.0 --bundle-version 104 \
-            --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER" --p8-file-path "$key" \
-            --wait --output-format json
+          node --input-type=module <<'JS'
+          import { sign } from 'node:crypto';
+          import { setTimeout as delay } from 'node:timers/promises';
+
+          const encoded = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+          const header = encoded({ alg: 'ES256', kid: process.env.APPLE_API_KEY_ID, typ: 'JWT' });
+          const now = Math.floor(Date.now() / 1000);
+          const payload = encoded({ iss: process.env.APPLE_API_ISSUER, iat: now, exp: now + 720, aud: 'appstoreconnect-v1' });
+          const unsigned = [header, payload].join('.');
+          const signature = sign('sha256', Buffer.from(unsigned), {
+            key: process.env.APPLE_API_KEY, dsaEncoding: 'ieee-p1363',
+          }).toString('base64url');
+          const url = new URL('https://api.appstoreconnect.apple.com/v1/builds');
+          url.search = new URLSearchParams({
+            'filter[app]': '6757179315',
+            'filter[version]': '104',
+            include: 'buildBetaDetail,betaGroups,preReleaseVersion',
+            'fields[builds]': 'version,processingState,expired,buildBetaDetail,betaGroups,preReleaseVersion',
+            'fields[buildBetaDetails]': 'internalBuildState,externalBuildState',
+            'fields[betaGroups]': 'isInternalGroup,hasAccessToAllBuilds',
+            'fields[preReleaseVersions]': 'version,platform',
+          });
+          for (let check = 0; check < 16; check++) {
+            const reply = await fetch(url, {
+              headers: { Authorization: 'Bearer ' + unsigned + '.' + signature },
+              signal: AbortSignal.timeout(15000),
+            });
+            if (!reply.ok) {
+              const failure = await reply.json().catch(() => ({}));
+              throw new Error('Apple API HTTP ' + reply.status + ' ' + (failure.errors?.[0]?.title || ''));
+            }
+            const { data, included = [] } = await reply.json();
+            const record = (ref) => included.find((item) => item.type === ref?.type && item.id === ref?.id);
+            const build = data.find((item) => {
+              const version = record(item.relationships?.preReleaseVersion?.data)?.attributes;
+              return version?.version === '2.0.0' && version.platform === 'IOS';
+            });
+            const state = build?.attributes.processingState || 'NOT_LISTED';
+            const detail = record(build?.relationships?.buildBetaDetail?.data)?.attributes;
+            const groups = (build?.relationships?.betaGroups?.data || []).map(record).filter(Boolean);
+            console.log(JSON.stringify({ version: '2.0.0', build: '104', state,
+              internalState: detail?.internalBuildState,
+              internalGroups: groups.filter((item) => item.attributes.isInternalGroup).length }));
+            if (state === 'VALID' && detail?.internalBuildState) process.exit(0);
+            if (state === 'FAILED' || state === 'INVALID') process.exit(1);
+            await delay(15000);
+          }
+          process.exit(2);
+          JS
 
   prepare:
     if: inputs.testflight_104 != true
