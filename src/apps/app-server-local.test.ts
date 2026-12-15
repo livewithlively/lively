@@ -11,7 +11,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   LOCAL_BUCKET, LOCAL_BUILD_ZIP_MAX_BYTES, containerNameOf, localBuildRunner, localContainersOf, localHousekeeping, localLambdaApi, localLiveForTest, requestOfEvent,
@@ -20,6 +20,7 @@ import {
 import { DockerError, appRunArgs, type AppRunSpec, type BuildRunSpec, type ContainerDriver, type ContainerState, type ListedContainer } from "./app-server-docker.js";
 import { assertSafeDockerRun, type DockerRunPolicy } from "../ops/docker-run-guard.js";
 import { guardLayerZip, storeZip } from "./app-server-guard.js";
+import { startLocalAppTestProcess, type LocalAppTestProcess } from "./app-server-test-process.js";
 import { ed25519FromSeed, signAppIdentity } from "./app-identity.js";
 import { jobCredential, jobInvokeEvent } from "./app-jobs-plan.js";
 import { ZIP_MISSING_RE } from "./app-server-deploy.js";
@@ -37,15 +38,6 @@ const IMAGE = "node:22-bookworm-slim", NET = "lvly-apps";
 const key = ed25519FromSeed(crypto.createHash("sha256").update("app-server-local-test").digest());
 const SDK_URL = new URL("../../public/sdk/lively-db.mjs", import.meta.url).href;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-/** 서로 다른 빈 포트 둘 — 둘을 쥔 채 고른다. 하나씩 고르면 앞 포트를 놓은 뒤라 같은 번호가 다시 나올 수 있다 — 그러면 검사 층이 제 포트를 앱 포트로 보고
- *  곧바로 «준비됨» 이라 하고 앱은 EADDRINUSE 로 끝난다(CI 실측 run 41134673159 — 띄우기 116ms 뒤 exit 1). */
-const freePortPair = (): Promise<[number, number]> => new Promise((r) => {
-  const a = net.createServer(), b = net.createServer();
-  a.listen(0, "127.0.0.1", () => b.listen(0, "127.0.0.1", () => {
-    const pair: [number, number] = [(a.address() as net.AddressInfo).port, (b.address() as net.AddressInfo).port];
-    a.close(() => b.close(() => r(pair)));
-  }));
-});
 const exited = (p: ChildProcess): boolean => p.exitCode !== null || p.signalCode !== null;
 const waitExit = (p: ChildProcess): Promise<void> => exited(p) ? Promise.resolve() : new Promise((r) => p.once("exit", () => r()));
 async function until(what: string, ok: () => boolean | Promise<boolean>, ms = 10_000): Promise<void> {
@@ -55,7 +47,7 @@ async function until(what: string, ok: () => boolean | Promise<boolean>, ms = 10
 
 // ── 가짜 컨테이너 겉면 ──────────────────────────────────────────────────────────────────
 
-interface FakeC { spec: AppRunSpec; guard: ChildProcess; app: ChildProcess; port: number; appPort: number; running: boolean; exitCode: number | null; log: string; startedAt: string; env: Record<string, string> }
+interface FakeC extends LocalAppTestProcess { spec: AppRunSpec; running: boolean; exitCode: number | null; startedAt: string; env: Record<string, string> }
 const parseEnv = (text: string): Record<string, string> => Object.fromEntries(text.split("\n").filter(Boolean).map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1)]; }));
 
 /** 컨테이너 대신 프로세스 — 인자는 운영과 같은 검사기를 지나야 띄운다. 검사 층은 판의 /opt/lively 원본에서 · 앱은 판 코드(/var/task 원본)의 시작 스크립트로. */
@@ -78,18 +70,17 @@ class ProcDriver implements ContainerDriver {
     const env = parseEnv(fs.readFileSync(spec.envFile, "utf8"));
     const code = spec.ro.find((m) => m.target === "/var/task")!.host;
     const opt = spec.ro.find((m) => m.target === "/opt/lively")!.host;
-    const [port, appPort] = await freePortPair();
-    const penv = { PATH: process.env.PATH ?? "", ...env, LIVELY_GUARD_HOST: "127.0.0.1", LIVELY_GUARD_PORT: String(port), PORT: String(appPort), LAMBDA_TASK_ROOT: code };
-    const guard = spawn(process.execPath, [path.join(opt, "guard.cjs")], { env: penv, stdio: ["ignore", "pipe", "pipe"] });
-    const app = spawn("/bin/sh", [path.join(code, env._HANDLER ?? "lively-run.sh")], { cwd: code, env: penv, stdio: ["ignore", "pipe", "pipe"] });
-    const fc: FakeC = { spec, guard, app, port, appPort, running: true, exitCode: null, log: "", startedAt: new Date().toISOString(), env: penv };
-    const cap = (d: Buffer): void => { fc.log = (fc.log + d.toString("utf8")).slice(-20_000); };
-    for (const p of [guard, app]) { p.stdout!.on("data", cap); p.stderr!.on("data", cap); }
-    app.on("exit", (c) => {
+    const penv = { PATH: process.env.PATH ?? "", ...env, LAMBDA_TASK_ROOT: code };
+    const fixture = await startLocalAppTestProcess(code, path.join(opt, "guard.cjs"), penv);
+    const { app, guard, port } = fixture;
+    const fc: FakeC = Object.assign(fixture, { spec, running: true, exitCode: null, startedAt: new Date().toISOString(), env: penv });
+    const appExit = (c: number | null): void => {
       const stop = (): void => { fc.running = false; fc.exitCode = c ?? 137; if (!exited(guard)) guard.kill("SIGKILL"); };
       if (this.stopGapMs > 0) setTimeout(stop, this.stopGapMs); else stop();
-    });
+    };
+    app.once("exit", appExit);
     guard.on("exit", () => { if (fc.running) { fc.running = false; fc.exitCode = 1; if (!exited(app)) app.kill("SIGKILL"); } });
+    if (exited(app)) appExit(app.exitCode);
     this.c.set(spec.name, fc);
     return { port };
   }
@@ -120,10 +111,12 @@ class ProcDriver implements ContainerDriver {
 
 /** 시험 앱 — APP_MODE(exit · noport)로 시작을 망가뜨린다. 요청마다 받은 것을 그대로 돌려준다(SDK livelyMember · 열쇠가 맞는지 포함). */
 const SERVER_MJS = `import http from "node:http";
+import { writeSync } from "node:fs";
 import { livelyMember } from ${JSON.stringify(SDK_URL)};
+const reportPort = (port) => writeSync(3, String(port) + "\\n");
 const mode = process.env.APP_MODE || "";
-if (mode === "exit") { console.error("boom: app failed to start"); process.exit(3); }
-if (mode === "noport") { setInterval(() => {}, 1 << 30); }
+if (mode === "exit") { console.error("boom: app failed to start"); reportPort(0); process.exit(3); }
+if (mode === "noport") { reportPort(0); setInterval(() => {}, 1 << 30); }
 else {
   http.createServer((req, res) => {
     const parts = [];
@@ -139,7 +132,7 @@ else {
       res.end(JSON.stringify({ method: req.method, url: req.url, headers: req.headers, body_b64: Buffer.concat(parts).toString("base64"),
         member: livelyMember(req), keyOk: !!process.env.LIVELY_GUARD_KEY && req.headers["x-lively-guard-key"] === process.env.LIVELY_GUARD_KEY, pid: process.pid }));
     });
-  }).listen(Number(process.env.PORT || 8080), "127.0.0.1");
+  }).listen(Number(process.env.PORT), "127.0.0.1", function () { reportPort(this.address().port); });
 }
 `;
 const APP_ZIP = storeZip([

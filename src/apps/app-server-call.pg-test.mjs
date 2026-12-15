@@ -14,8 +14,8 @@ import "../../scripts/test-apps-root.mjs";   // #4778 앱 폴더 자리를 임�
 import pg from "pg";
 import crypto from "node:crypto";
 import http from "node:http";
-import net from "node:net";
 import { execFileSync, spawn } from "node:child_process";
+import { childListenPort, GUARD_LISTEN_REPORT } from "../../dist/apps/app-server-test-process.js";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
@@ -35,7 +35,6 @@ const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } el
 const J = (x) => JSON.stringify(x);
 const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 //  A = 기본 워크스페이스(신원 전역 표가 사는 자리 — #5050 pg 시험 머리말).
 const TA = "00000000-0000-0000-0000-000000000000";
 let CUR = TA;
@@ -205,7 +204,6 @@ try {
   // ── 가짜 앱 — 받은 것을 적고, 받은 돌기 신원으로 앱 서버 문을 다시 부른다 ──
   const appSeen = [];
   const late = [];
-  const appPort = await freePort();
   const callBack = async (identity) => {
     const r = await fetch(`${GW}/api/test/whoami`, { headers: { authorization: `Bearer ${fn.token}`, "x-lively-identity": identity } });
     return { status: r.status, body: await r.json().catch(() => null) };
@@ -262,20 +260,19 @@ try {
       res.writeHead(404).end();
     });
   });
-  await new Promise((r) => appServer.listen(appPort, "127.0.0.1", r));
+  await new Promise((resolve, reject) => {
+    appServer.once("error", reject);
+    appServer.listen(0, "127.0.0.1", resolve);
+  });
+  const { port: appPort } = appServer.address();
 
   // ── 진짜 검사 층 — 공개 키 없이(claim 길은 키를 쓰지 않는다 · #5052 ① (나)) ──
-  const guardPort = await freePort();
-  guard = spawn(process.execPath, ["-e", GUARD_JS], {
-    stdio: ["ignore", "ignore", "ignore"],
-    env: { PATH: process.env.PATH ?? "", PORT: String(appPort), LIVELY_GUARD_PORT: String(guardPort), LIVELY_TENANT_ID: TA, LIVELY_APP_ID: "wiki",
+  guard = spawn(process.execPath, ["-e", GUARD_LISTEN_REPORT + GUARD_JS], {
+    stdio: ["ignore", "ignore", "ignore", "pipe"],
+    env: { PATH: process.env.PATH ?? "", PORT: String(appPort), LIVELY_TENANT_ID: TA, LIVELY_APP_ID: "wiki",
       LIVELY_API_URL: GW, LIVELY_APP_TOKEN: fn.token, LIVELY_REQUEST_TIMEOUT_S: "30", LIVELY_APP_IDENTITY_PUBKEYS: "" },
   });
-  for (let i = 0; i < 200; i++) {
-    const ok = await new Promise((r) => { const s = net.connect(guardPort, "127.0.0.1"); s.once("connect", () => { s.destroy(); r(true); }); s.once("error", () => r(false)); });
-    if (ok) break;
-    await sleep(25);
-  }
+  const guardPort = await childListenPort(guard, "시험 검사 층", 10_000);
 
   // ── 가짜 Lambda — 웹 어댑터 몫(이벤트 → 검사 층으로 HTTP · 답 → HTTP 통합 흐름)만 ──
   const invokes = [];
