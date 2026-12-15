@@ -420,6 +420,23 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 
 
 
+// ── S14 (#5999 2026-12-15 상민 «유저한테 도우미세션은 없는거임 ; 가져오기화면에서 보여야지») 어디를 보라고 할 때는 «가져오기» ──
+//  운영 실측(같은 날): 로그인을 넘긴 도우미가 «데스크톱 앱에서 이 세션을 열고 오른쪽 사이드바 [웹]을 봐 주세요» 라고 했다 — 사람에게 없는 화면이다.
+//   넘기기 도구의 설명이 «그 세션 화면» 이라 적고 있어서, 스킬이 다르게 말하지 않으면 그 말이 그대로 나간다.
+{
+  const common = fs.readFileSync(path.join(SRC_DIR, "_common.md"), "utf8");
+  const sect = common.slice(common.indexOf("### 브라우저로 대신 한다"), common.indexOf("### 지키는 것"));
+  const rule = sect.split("\n").find((l) => /어디를 보라고 할 때는 «가져오기» 라고 한다/.test(l)) ?? "";
+  assert.ok(rule, "★ S14 어디를 보라고 할지 규칙이 없다 — 도구 설명의 «세션 화면 · [웹]» 이 그대로 나간다");
+  assert.match(rule, /«라이블리 liv-connect 스킬로 …» 로 시작했으면 가져오기 화면이 맡긴 연결/, "★ S14 일반 세션(사이드바 [웹]이 맞다)과 가르는 조건이 없다");
+  assert.match(rule, /`visible_to_human: false`/, "S14 사람이 아직 안 볼 때의 말이 없다");
+  //  화면이 실제로 그 말로 시작하나 — 맡기는 말이 바뀌면 위 조건이 조용히 죽는다.
+  const view = fs.readFileSync(path.join(SRC_DIR, "../../../../web/lib/connect-hub-view.ts"), "utf8");
+  assert.match(view, /라이블리 liv-connect 스킬로/, "★ S14 가져오기가 맡기는 말이 «라이블리 liv-connect 스킬로» 로 시작하지 않는다");
+  assert.match(common.slice(common.indexOf("### 하지 말 것")), /«이 세션을 열고» · «오른쪽 사이드바의 \[웹\]을» 이라고 안내하는 것/, "★ S14 «하지 말 것» 에 없다");
+  ok("S14 가져오기가 맡긴 연결은 «가져오기를 열면» 이라고 안내한다(세션 · 사이드바를 말하지 않는다)");
+}
+
 // ── S9 (#5999 2026-12-12 상민 «영어 쓰지 말라») 사람에게 보이는 글은 진행 메모까지 한국어 ──
 //  가져오기 창이 AI 의 글을 사람에게 보여 준다 — «State: connect. Start.» 같은 영어 메모가 그대로 나갔다(리니어 실측).
 {

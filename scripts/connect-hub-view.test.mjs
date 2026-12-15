@@ -436,6 +436,11 @@ t("YR1 ★ 이어서 하기의 말 — 처음 맡긴 말 + 이어 하기 한 줄
 t("YR2 경계 — 처음 말이 없으면 앱을 정하지 않은 연결 말 + 한 줄", () => {
   const want = need().connectSay("") + " " + need().SAY_RESUME;
   for (const none of [null, undefined, "", "   "]) assert.equal(need().connectSayResume(none), want, JSON.stringify(none));
+  //  이 화면이 맡기지 않은 도우미의 맡긴 말 되찾기 — 가져오기가 맡기는 꼴만 · 이어 하기 뒷말은 뗀다 · 빈 값/다른 꼴은 null
+  const say = need().connectSayVia("구글", "ChatGPT");
+  assert.equal(need().connectSayFrom(say), say, "★ 맡긴 말을 되찾지 못한다");
+  assert.equal(need().connectSayFrom(need().connectSayResume(say, "로그인해 주세요")), say, "★ 이어 하기 뒷말이 거듭 붙는다");
+  for (const no of [null, undefined, "", "[완료]를 눌렀어요 — 이어서 해 주세요", "구글 연결해 줘"]) assert.equal(need().connectSayFrom(no), null, "맡긴 꼴이 아닌 말을 다시 맡긴다 " + JSON.stringify(no));
   //  앞 도우미의 마지막 말 — 없으면(빈 값) 종전 그대로, 있으면 한 줄 인용으로 뒤에. 인용이 밖으로 새지 않는다(줄바꿈 · 겹화살괄호) · 길이 상한.
   for (const none of [null, undefined, "", " \n "]) assert.equal(need().connectSayResume("ㄱ", none), "ㄱ " + need().SAY_RESUME, "마지막 말이 없는데 덧붙었다 " + JSON.stringify(none));
   const tail = (said) => need().connectSayResume("ㄱ", said).slice(("ㄱ " + need().SAY_RESUME + " " + need().SAY_LAST).length);

@@ -43,3 +43,23 @@ export function takeUnheardHandoff(sessionId: string, r: { done: boolean }): boo
   for (const take of [...takers]) { try { if (take(sessionId, r) === true) taken = true; } catch { /* 받을 곳의 오류 — 종전 알림으로 간다 */ } }
   return taken;
 }
+
+/** (#5999) 연결 도우미 한 줄 — 셸이 세션 목록과 탭에서 모아 준다. up = 떠 있나 · down = 서버가 닫혔다고 한다(둘 다 거짓 = 모른다 — 그 컴퓨터가 잠깐 끊겼다) · handoff = 이 컴퓨터의 그 세션 탭이 사람에게 넘어와 있나. */
+export interface HelperRow { id: string; up: boolean; down: boolean; busy: boolean; handoff: boolean; createdAt: number; prompt: string }
+export interface HelperPick { sessionId: string; busy: boolean; handoff: boolean; closed: boolean; prompt: string }
+/**
+ * (#5999 · 2026-12-15) 가져오기 화면이 보여 줄 연결 도우미 하나.
+ *  ① 떠 있는 것이 먼저다 — 넘김이 있는 것 → 일하는 것 → 맨 앞.
+ *  ② 떠 있는 것이 없으면 **가장 최근에 만든** 도우미가 넘김을 남긴 채 닫혔을 때만 그것(closed). 운영 실측: 사람이 가져오기를 열기 전에 도우미가
+ *   먼저 닫히면 로그인 화면은 남아 있는데 창도 [이어서 하기] 도 없었다. 더 옛 도우미가 남긴 넘김은 보지 않는다 — 그 뒤의 도우미가 끝낸 연결이
+ *   «쉬고 있어요» 로 되살아난다. 닫혔는지 모르는 도우미도 보지 않는다 — 살아 있는 연결에 도우미를 하나 더 띄우게 된다(격리 리뷰). 만든 때를 모르는
+ *   행(0)은 «가장 최근» 을 가를 수 없어 뺀다.
+ */
+export function pickHelper(rows: HelperRow[]): HelperPick | null {
+  const out = (r: HelperRow): HelperPick => ({ sessionId: r.id, busy: r.up && r.busy, handoff: r.handoff, closed: !r.up, prompt: r.prompt });
+  const up = rows.filter((r) => r.up);
+  const live = up.find((r) => r.handoff) ?? up.find((r) => r.busy) ?? up[0];
+  if (live) return out(live);
+  const last = rows.filter((r) => r.createdAt > 0).reduce<HelperRow | null>((a, r) => (!a || r.createdAt > a.createdAt ? r : a), null);
+  return last && last.down && last.handoff ? out(last) : null;
+}
