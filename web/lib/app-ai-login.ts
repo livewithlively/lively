@@ -83,7 +83,7 @@ export function headlessWanted(raw: unknown, key: string): boolean {
   const r = raw as Record<string, unknown>;
   if (r.needed !== true || !Array.isArray(r.harnesses)) return false;
   const row = (r.harnesses as unknown[]).find((h) => !!h && typeof h === 'object' && (h as Record<string, unknown>).key === key) as Record<string, unknown> | undefined;
-  if (!row) return false;
+  if (!row || row.needed === false) return false;   // (#5999) 그 사람에게 필요 없다고 서버가 말했다(실행 계정이 따로 있다 · 로그인 하나로 돈다)
   return !(row.connected === true && !row.failure);
 }
 

@@ -349,6 +349,15 @@
 .cnh-sheet[data-talk="true"] .cnh-sh-b { grid-template-columns: 420px minmax(0, 1fr); }
 .cnh-sh-b:has(> .cnh-web-frame > .cnh-web[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .cnh-sh-b:has(> .cnh-web-frame > .cnh-web[hidden]) > .cnh-web-frame { display: none; }
+/* (#5999) AI 로그인 차례 — 브라우저 대신 그 AI 의 로그인 안내만 선다(페이지의 AI 목록을 잠시 옮겨 온 것이라 고른 AI 의 안내 말고는 감춘다). */
+.cnh .cnh-sheet[data-login="true"] > .cnh-sh-b:has(> .cnh-login:not([hidden])) { grid-template-columns: 340px minmax(0, 1fr); }
+.cnh .cnh-sheet[data-login="true"] > .cnh-sh-b:has(> .cnh-login[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.cnh .cnh-sheet[data-login="true"] > .cnh-sh-b > .cnh-web-frame { display: none; }
+.cnh-login { padding: 26px 28px; overflow-y: auto; }
+.cnh-login[hidden] { display: none; }
+.cnh-login .ob-opt-cards, .cnh-seat { width: 100%; max-width: 620px; margin: 0 auto; }
+.cnh-seat > .aiacct-login { border: 1px solid var(--line-note); border-radius: 14px; background: var(--bg-tint); overflow: hidden; }
+.cnh .cnh-login .ob-ai-item .ob-ai-card, .cnh-login .ob-ai .ob-ai-item:not(.cnh-login-on) > .aiacct-login { display: none; }
 .cnh-sh-left { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; padding: 22px; border-right: 1px solid var(--line); background: var(--surface); }
 .cnh-sheet[data-talk="true"] .cnh-sh-left { gap: 0; padding: 0; overflow: hidden; }
 .cnh-now { padding: 16px; border: 1.5px solid var(--line-note); border-radius: 16px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 5%, var(--surface)); }
@@ -520,6 +529,7 @@
   .cnh-gh { flex-wrap: wrap; }
   .cnh-find { width: 100%; margin-left: 0; }
   .cnh-sh-b, .cnh-sheet[data-talk="true"] .cnh-sh-b { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .cnh .cnh-sheet[data-login="true"] > .cnh-sh-b:has(> .cnh-login:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
   .cnh-sh-left { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
   .cnh-sheet { inset: 0; border-radius: 0; }
 }

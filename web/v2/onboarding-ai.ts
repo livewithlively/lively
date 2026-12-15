@@ -71,12 +71,19 @@ export interface AiListHooks {
   onConnected?(key: string): void;
   /** 연결된 AI 칸을 눌렀다(단추 밖) — 그 AI 의 계정 화면을 여는 자리. 없으면 아무것도 안 한다. */
   onOpen?(key: string): void;
+  /**
+   * (#5999) 사람이 그 AI 의 로그인 단추를 눌렀다([연결] · [중앙 컴퓨터에도 연결] — central). true 를 돌려주면 이 목록은 칸을 펴지 않는다 —
+   *  화면이 제 로그인 창으로 받는다(가져오기 — connect-hub openFlow).
+   */
+  onLogin?(key: string, central: boolean): boolean;
   esc(s: unknown): string;
   noneText: string;
 }
 
 /** central(#6237) — 지금 펼친 로그인 칸이 «중앙 컴퓨터에 로그인» 인가(내 컴퓨터가 이미 연결됐어도 중앙 로그인이 끝나야 칸을 걷는다). */
-interface Item { a: AiAccountRow; wrap: HTMLElement; card: HTMLElement; act: HTMLElement; panel: AiLoginPanel | null; central?: boolean }
+interface Item { a: AiAccountRow; wrap: HTMLElement; card: HTMLElement; act: HTMLElement; panel: AiLoginPanel | null; central?: boolean;
+  /** (#5999) 이미 로그인돼 있는데 다시 로그인하는 칸 — «로그인됨» 이 와도 걷지 않는다(새로 된 때에만 · onDone). */
+  again?: boolean; onDone?: (() => void) | null }
 
 /** (#5965) 막 연결한 줄의 «연결됨» 을 보이는 시간 — 그다음 다음 단계로 넘긴다. */
 export const AI_ADVANCE_MS = 1000;
@@ -100,8 +107,10 @@ export function visibleAiRows(accounts: readonly AiAccountRow[]): AiAccountRow[]
 export interface AiList {
   close?(): void;
   reload(): Promise<void>;
-  /** (#6237) 그 AI 의 **중앙 컴퓨터** 로그인 칸을 편다(내 컴퓨터가 이미 연결돼 있어도). 펴지 못했으면(없는 AI · 이미 중앙 로그인) 거짓. */
-  openCentral(key: string): boolean;
+  /** (#6237) 그 AI 의 **중앙 컴퓨터** 로그인 칸을 편다(내 컴퓨터가 이미 연결돼 있어도). 펴지 못했으면(없는 AI · 이미 중앙 로그인) 거짓.
+   *  resume(#5999) — 하던 로그인을 잇는다(화면을 새로 세웠다): 도는 로그인을 새로 띄우지 않아, 사람이 이미 연 주소 · 받은 코드가 그대로 산다.
+   *  again — 이미 로그인돼 있어도 편다(곧 끝남 · 다시 로그인). onDone — 이 칸에서 로그인이 새로 됐다. */
+  openCentral(key: string, o?: { resume?: boolean; again?: boolean; onDone?: () => void }): boolean;
   /** 지금 그린 그 AI 의 줄 — 없으면 null. */
   row(key: string): AiAccountRow | null;
 }
@@ -132,7 +141,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     if (!b) {
       b = document.createElement('button');
       b.type = 'button'; b.className = 'ob-linkbtn ob-ai-central'; b.textContent = '중앙 컴퓨터에도 연결';
-      b.onclick = () => { openCentral(it.a.key); };
+      b.onclick = () => { if (!hooks.onLogin?.(it.a.key, true)) openCentral(it.a.key); };
       it.act.append(b);
     }
   };
@@ -142,7 +151,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     if (!go) return;
     if (it.panel) { go.hidden = true; return; }   // 로그인 중 — 다시 시도는 칸 안의 [다시 시도]가 한다
     go.disabled = !!seating;
-    go.onclick = () => { if (it.a.pending) seatThenOpen(it.a.key); else openLogin(it); };
+    go.onclick = () => { if (hooks.onLogin?.(it.a.key, false)) return; if (it.a.pending) seatThenOpen(it.a.key); else openLogin(it); };
   };
   /** (#6065) 안내는 한 번에 하나만 보인다 — 로고 칸이 가로 탭처럼 고른 AI 의 안내만 편다(원준 2026-12-11 «지피티 위에 클로드가 또 열린다»).
    *  다른 AI 의 로그인은 걷지 않고 숨긴다 — 설치 · 로그인은 뒤에서 이어지고, 그 칸을 누르면 그 안내가 다시 보인다. */
@@ -288,8 +297,8 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     const on = aiRowOn(a);
     it.card.classList.toggle('ob-on', on);
     //  칸을 걷는 때 — 중앙 로그인 칸은 중앙 로그인이 끝났을 때(내 컴퓨터는 이미 연결돼 있을 수 있다), 그 밖의 칸은 이 AI 가 연결됐을 때.
-    if (it.panel && (it.central ? a.loggedIn === true : on)) {
-      it.panel.panel.remove(); it.panel = null; it.central = false; it.wrap.classList.remove('ob-ai-open', 'ob-ai-has');
+    if (it.panel && (it.central ? a.loggedIn === true && !it.again : on)) {
+      it.panel.panel.remove(); it.panel = null; it.central = false; it.onDone = null; it.wrap.classList.remove('ob-ai-open', 'ob-ai-has');
       //  보던 안내가 끝났으면 아직 도는 다른 AI 의 안내를 편다.
       if (shown === it.a.key) { const next = [...items.values()].find((x) => x.panel); showPanel(next ? next.a.key : ''); }
     }
@@ -304,19 +313,20 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
    * (#6237) 그 AI 의 중앙 컴퓨터 로그인 칸을 편다 — 새 세션이 중앙에서 열리려다 로그인이 없어 넘어온 사람(가져오기 ?login=) ·
    *  줄의 [중앙 컴퓨터에도 연결]. 내 컴퓨터가 이미 연결된 줄이라 [연결] 단추가 없어도 편다. 서버 개인 계정이 아직 없으면 그것부터 만든다.
    */
-  const openCentral = (key: string): boolean => {
+  const openCentral = (key: string, o: { resume?: boolean; again?: boolean; onDone?: () => void } = {}): boolean => {
     const it = items.get(key);
-    if (!it || it.a.disabled || it.a.loggedIn === true) return false;
+    if (!it || it.a.disabled || (it.a.loggedIn === true && !o.again)) return false;
+    it.onDone = o.onDone ?? null;
     if (it.panel) { showPanel(key); return true; }
     if (it.a.pending) { seatThenOpen(key, true); return true; }
     if (!confirmSharedLogin(it.a)) return false;
     asked.add(key);
-    it.central = true;
-    it.panel = aiLoginPanel(it.a, () => { asked.add(key); return reload(); }, { guide: true, central: true });
+    it.central = true; it.again = o.again === true;
+    it.panel = aiLoginPanel(it.a, () => { asked.add(key); return reload(); }, { guide: true, central: true, onDone: () => { it.again = false; it.onDone?.(); } });
     it.wrap.append(it.panel.panel);
     const go = it.act.querySelector<HTMLButtonElement>('.ob-ai-go');
     if (go) go.hidden = true;
-    it.panel.run(true);
+    it.panel.run(!o.resume);
     showPanel(key);
     paintSub(it);   // [중앙 컴퓨터에도 연결] 을 걷는다(칸이 이미 펼쳐졌다)
     return true;

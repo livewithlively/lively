@@ -120,6 +120,8 @@ await t("H1 자료 정리용을 받나 — 필요하고 아직 없거나 깨졌�
   assert.equal(headlessWanted(st(false, { connected: false }), "codex"), false, "필요 없는 서버에서 받는다");
   assert.equal(headlessWanted(st("true", { connected: false }), "codex"), false);
   assert.equal(headlessWanted(st(true, null), "codex"), false, "그 AI 줄이 없는데 받는다");
+  assert.equal(headlessWanted(st(true, { connected: false, needed: false }), "codex"), false, "★ (#5999) 서버가 이 사람에게 필요 없다고 했는데 한 번 더 로그인시킨다");
+  assert.equal(headlessWanted(st(true, { connected: false, needed: true }), "codex"), true);
   for (const raw of [null, undefined, "x", [], {}, { needed: true }, { needed: true, harnesses: "codex" }, { needed: true, harnesses: [null, "codex", 3] }]) assert.equal(headlessWanted(raw, "codex"), false, JSON.stringify(raw));
 });
 

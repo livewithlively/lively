@@ -11,7 +11,8 @@ import { mountAiList, type AiAccountRow, type AiList, type AiListHooks } from '.
 export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hooks: AiListHooks): AiList & { destroy(): void } {
   const central: ImportDevice = { id: CENTRAL_DEVICE, name: '중앙 컴퓨터', online: true, local: false, central: true, harnesses: null, logins: null };
   let devices: ImportDevice[] = [central], selected = '', accounts: AiAccountRow[] = [], stopped = false;
-  let requestedCentral: string | null = null;
+  type CentralOpts = Parameters<AiList['openCentral']>[1];
+  let requestedCentral: { key: string; options: CentralOpts } | null = null;
   let inflight: Promise<void> | null = null;
   let facts: Promise<void> | null = null;
   const lists = new Map<string, { host: HTMLElement; list: AiList; observer: MutationObserver }>();
@@ -57,13 +58,16 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       const listHost = el('div', { class: 'ob-opt-cards ob-ai cnh-device-cards', 'data-device': id }) as HTMLElement;
       host.append(listHost);
       const list = mountAiList(listHost, { ...hooks, fixedCards: true, probe: d.central, alive,
+        onLogin: (key) => hooks.onLogin?.(key, d.central) ?? false,
         loadRows: async () => { await loadFacts(); return rowsFor(current(id) || { ...d, online: false }); },
         createPanel: (a, reload) => {
           const target = current(id);
           if (!target?.online || a.disabled) return guidance(target || { ...d, online: false }, a);
           if (target.central) return aiLoginPanel(a, reload, { guide: true, central: true });
           const bridge = (window as unknown as { livelyDesktop?: { computer?: { aiPcLogin?: unknown } } }).livelyDesktop?.computer;
-          if (target.local && ['claude', 'codex'].includes(a.key) && typeof bridge?.aiPcLogin === 'function') return aiLoginPanel(a, reload, { guide: true, headless: true, onCentral: () => { openCentral(a.key); } });
+          if (target.local && ['claude', 'codex'].includes(a.key) && typeof bridge?.aiPcLogin === 'function') return aiLoginPanel(a, reload, {
+            guide: true, headless: true, onCentral: () => { if (!hooks.onLogin?.(a.key, true)) openCentral(a.key); },
+          });
           return guidance(target, a);
         },
         onPanel: (key) => {
@@ -72,7 +76,13 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
           const panel = listHost.querySelector<HTMLElement>('.ob-ai-open > .aiacct-login');
           if (panel && !panel.querySelector('.cnh-ai-close')) panel.prepend(el('button', { type: 'button', class: 'cnh-ai-close', 'aria-label': '연결 창 닫기', text: '✕', onclick: () => list.close?.() }));
         },
-        onRows: (ready) => { paintSelector(); hooks.onRows(ready); if (requestedCentral && id === CENTRAL_DEVICE) { const key = requestedCentral; requestedCentral = null; list.openCentral(key); } },
+        onRows: (ready) => {
+          paintSelector(); hooks.onRows(ready);
+          if (!requestedCentral || id !== CENTRAL_DEVICE) return;
+          const { key, options } = requestedCentral;
+          requestedCentral = null;
+          list.openCentral(key, options);
+        },
       });
       const observer = new MutationObserver(() => {
         const panel = listHost.querySelector<HTMLElement>('.ob-ai-open > .aiacct-login');
@@ -150,12 +160,12 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     return inflight;
   };
   host.replaceChildren();
-  const openCentral = (key: string): boolean => {
-    requestedCentral = key;
+  const openCentral = (key: string, options?: CentralOpts): boolean => {
+    requestedCentral = { key, options };
     if (accounts.length) {
       show(CENTRAL_DEVICE);
       const list = lists.get(CENTRAL_DEVICE)?.list;
-      if (list?.row(key)) { requestedCentral = null; return list.openCentral(key); }
+      if (list?.row(key)) { requestedCentral = null; return list.openCentral(key, options); }
     }
     return true;
   };

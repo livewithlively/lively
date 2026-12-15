@@ -37,7 +37,8 @@ import {
 } from '../me-profile.js';
 import { THEME_ORDER, applyToOpenTabs, harnessThemeSync, pushThemeToOpenTabs, setApplyToOpenTabs, setHarnessThemeSync, setThemePref, themePref, type ThemePref } from '../theme.js';
 //  #1898 — 관리탭 화면의 본체를 그대로 부른다(소유는 그쪽 — 여기서 다시 만들지 않는다).
-import { myAiAccountsGrid } from '../me-ai.js';
+import { myAiAccountsGrid, type AiFlowHook } from '../me-ai.js';
+import { openCentralLogin } from './central-login.js';   // #5999 — 로그인 · 자료 정리 승인은 가져오기의 로그인 흐름으로
 import { autoPane } from './me-auto.js';   // #1898 [자동으로 하는 일] — 세션 주입 화면과 같은 행을 본다(사본 없음)
 //  #2199 — [고급 설정]은 설정 화면의 정보구조(그룹 · 섹션 · 권한 숨김)를 **그쪽 표 그대로** 읽는다(사본 없음).
 import { adminDirectory, type AdminDirGroup } from '../admin-shell.js';
@@ -208,7 +209,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     panes.set('account', accountPane(data, logins, close));
     panes.set('look', lookPane(close));
     panes.set('notify', notifyPane());
-    const acct = aiAccountPane();  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
+    const acct = aiAccountPane(close);  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
     panes.set('ai', aiPane(data, liv));
     const auto = autoPane({ close, pane });  panes.set('auto', auto.node); lazy.set('auto', auto.init);
     { const pc = computerPane(pane); panes.set('computer', pc.node); lazy.set('computer', pc.init); }   // #5965 — 목록 · 앱 상태를 묻는 일은 처음 펼 때
@@ -406,13 +407,15 @@ function aiPane(data: any, liv: any): HTMLElement {
 // ── ③ AI 계정 연결 — 내 세션이 **무엇으로, 누구 계정으로** 도나(#1085 카드 그대로). ──
 //  카드 본체는 me-ai.ts 소유다 — 로그인 세션을 여는 법(claude 는 그 하네스로, codex 는 셸 + device-auth)이
 //  거기 적혀 있고, 그 규칙이 두 벌이 되면 한쪽이 낡는다. 여기선 자리와 문구만 준다.
-function aiAccountPane(): { node: HTMLElement; init: () => void } {
+function aiAccountPane(close: () => void): { node: HTMLElement; init: () => void } {
   const host = el('div');
   const node = pane('AI 계정 연결',
     'AI 세션과 수집·증류에 사용할 AI 계정을 연결합니다. AI 세션에서 로그인 오류가 나면 여기서 다시 로그인하세요.',
     host);
   node.classList.add('v2me-pane-wide');   // 계정 행은 [이름 · 배지 · 버튼] 한 줄이라 520px 에선 버튼이 접힌다
-  return { node, init: () => host.replaceChildren(myAiAccountsGrid()) };
+  //  (#5999) Claude · ChatGPT 의 로그인과 자료 정리 승인은 가져오기의 로그인 흐름 하나로 보낸다 — 창을 닫고 그 자리를 새 탭으로 연다(하던 화면은 그대로 남는다).
+  const onFlow: AiFlowHook = ({ ai, why }) => { const back = location.hash || '#/'; close(); openCentralLogin(ai, back, { why }); };
+  return { node, init: () => host.replaceChildren(myAiAccountsGrid({ onFlow })) };
 }
 
 // ── 외부 서비스 — 이 창에서 **뺐다**(2026-09-03, 원준). ──────────────────────────────
