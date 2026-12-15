@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import net from "node:net";
+import { setTimeout as wait } from "node:timers/promises";
 
 const SOCKDIR = fs.mkdtempSync(path.join(os.tmpdir(), "mux-real-"));
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "mux-real-home-"));
@@ -25,7 +26,7 @@ process.env.TMUX_TMPDIR = SOCKDIR;
 process.env.HOME = HOME;
 process.env.LIVELY_NODE_TOKEN = "test-node-token";
 if (TMUX) process.env.TMUX_BIN = TMUX;
-const { tmux, sessionGoneOnNode } = await import("./tmux-exec.js");
+const { codexPaneScrollbackOption, tmux, sessionGoneOnNode } = await import("./tmux-exec.js");
 const { configureMuxGenerations, resetMuxGenerationsForTest, muxAttachPrefix } = await import("./mux-generations.js");
 const { killEmptyTmuxServer } = await import("./sessions.js");
 const { muxSocketDir, binVersion } = await import("../node/mux-install.js");
@@ -41,12 +42,13 @@ const NEW_ID = "box-node-0000bbbb";
 const PERSONAL = `sm-mux-test-${process.pid}`;   // 사람의 개인 세션 자리 — 시험 전용 이름(사람의 실제 세션 이름과 겹치지 않게)
 let isolated = false;                              // 아래 역검증을 통과했을 때만 참 — 정리는 그때만 tmux 에 말한다
 const SPLIT_ID = "box-node-0000cccc";             // J — 거부 중에 세우려던 세션
+const CODEX_ID = "box-node-0000dddd";
 const testServerPids = new Set<number>();         // J 가 멈춰 본 시험 서버(소켓이 시험 폴더 안임을 확인한 것만) — 정리 때 끝낸다
 
 after(() => {
   //  ⚠ 격리를 확인하지 못했으면 tmux 에 아무것도 보내지 않는다 — 격리가 깨진 날 정리가 사람의 서버에 대고 돌면 안 된다(리뷰 지적).
   //  지울 세션만 **정확한 이름**(`=이름`)으로(kill-server 금지 · 앞부분 일치로 남의 세션을 잡지 않게). 서버는 세션이 0 이 되면 스스로 끝난다.
-  if (isolated) for (const [flags, id] of [[[], LEGACY_ID], [[], PERSONAL], [["-L", SOCK], NEW_ID], [["-L", SOCK], SPLIT_ID]] as const) raw(...flags, "kill-session", "-t", `=${id}`);
+  if (isolated) for (const [flags, id] of [[[], LEGACY_ID], [[], PERSONAL], [["-L", SOCK], NEW_ID], [["-L", SOCK], SPLIT_ID], [["-L", SOCK], CODEX_ID]] as const) raw(...flags, "kill-session", "-t", `=${id}`);
   //  J 의 시험 서버 — 갈림이 재현된 판(종전 코드로 돌린 fail-first)이면 고아가 되어 이름으로 못 지운다. 멈춰 있을 수도 있으니 깨워서 끝낸다.
   for (const pid of testServerPids) { try { process.kill(pid, "SIGCONT"); process.kill(pid, "SIGTERM"); } catch { /* 이미 끝났다 */ } }
   resetMuxGenerationsForTest();
@@ -138,4 +140,22 @@ test("J ★살아 있는 서버가 연결을 거부하는 순간 새 세션을 �
   await tmux(["new-session", "-d", "-s", SPLIT_ID, "sleep 600"]);
   assert.equal(raw("-L", SOCK, "has-session", "-t", SPLIT_ID).status, 0, "풀린 뒤엔 같은 서버에 선다");
   assert.equal(Number(raw("-L", SOCK, "display-message", "-p", "#{pid}").stdout.trim()), pid);
+});
+
+test("코덱스의 화면 지우기는 이전 화면을 pane 스크롤백에 넣지 않는다", { skip }, async (t) => {
+  assert.ok(isolated, "시험 소켓을 확인한 후에만 실행한다");
+  const opt = raw("-L", SOCK, "show-options", "-Apv", "-t", NEW_ID, "scroll-on-clear");
+  if (opt.status !== 0) { t.skip("이 tmux 버전은 scroll-on-clear를 지원하지 않는다"); return; }
+  assert.equal(opt.stdout.trim(), "on", "다른 pane은 기본 스크롤 설정을 쓴다");
+
+  const render = "printf 'session banner\\033[H\\033[Jsession banner\\r\\nrender complete'; sleep 600";
+  await tmux(["new-session", "-d", "-s", CODEX_ID, render, ";", ...codexPaneScrollbackOption(CODEX_ID)]);
+  let screen = "";
+  for (let i = 0; i < 40; i++) {
+    screen = await tmux(["capture-pane", "-p", "-t", CODEX_ID, "-S", "-100"]);
+    if (screen.includes("render complete")) break;
+    await wait(25);
+  }
+  assert.match(screen, /render complete/);
+  assert.equal(screen.match(/session banner/g)?.length, 1);
 });
