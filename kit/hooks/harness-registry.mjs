@@ -311,7 +311,13 @@ export const HARNESS = {
       if (!home || !io.readText) return false;
       let config = "";
       try { config = io.readText(j(home, "config.toml")); } catch { /* 설정이 없는 홈도 기본값은 같다 */ }
-      if (/\b(?:preserve_fork_prefix["']?\s*=\s*false|disable_native_tools["']?\s*=\s*true)\b/.test(config)) return false;
+      const disablesFork = (text) => /\b(?:preserve_fork_prefix["']?\s*=\s*false|disable_native_tools["']?\s*=\s*true)\b/
+        .test(String(text).replace(/^[ \t]*#.*$/gm, ""));
+      if (disablesFork(config)) return false;
+      for (const file of io.projectConfigs?.(payload?.cwd) ?? []) {
+        try { if (disablesFork(io.readText(file))) return false; }
+        catch (err) { if (err.code !== "ENOENT" && err.code !== "ENOTDIR") return false; }
+      }
       if (meta.multi_agent_version != null) return meta.multi_agent_version === "v2" || meta.multi_agent_version === "v3";
       if (/^\[features\.multi_agent_v2\][ \t]*\r?\n[ \t]*enabled[ \t]*=[ \t]*true\b/m.test(config)) return true;
       const model = String(payload?.model ?? "").trim();

@@ -619,6 +619,27 @@ const offMarker = (sid, lively) => join(lively, OFF_DIR, String(sid));
 /** 훅 입력의 세션 id(클로드·코덱스 session_id · 어댑터 sessionId). 없으면 빈 문자열. */
 export const hookSessionId = (input) => (input && typeof input === "object" ? String(input.session_id || input.sessionId || "") : "");
 export const isSessionId = (sid) => SID_RE.test(String(sid || ""));
+const backfillMarker = (sid, lively) => join(lively, "session-backfill", sid);
+
+// A historic Codex rollout has no Lively launch mode. Only a new, normal session can opt its history in.
+export function allowSessionBackfill(sid, lively = livelyDirOf()) {
+  if (!isSessionId(sid)) return;
+  const file = backfillMarker(sid, lively);
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, "", { flag: "wx", mode: 0o600 });
+  } catch { /* Missing confirmation keeps historical uploads off. */ }
+}
+
+export function sessionBackfillAllowed(sid, lively = livelyDirOf()) {
+  return isSessionId(sid) && existsSync(backfillMarker(sid, lively));
+}
+
+export function revokeSessionBackfill(sid, lively = livelyDirOf()) {
+  if (!isSessionId(sid)) return;
+  try { unlinkSync(backfillMarker(sid, lively)); } catch { /* No confirmation to revoke. */ }
+}
+
 export function markSessionOff(sid, lively = livelyDirOf()) {
   if (!isSessionId(sid)) return false;
   try {
@@ -626,6 +647,7 @@ export function markSessionOff(sid, lively = livelyDirOf()) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     for (const f of readdirSync(dir)) { try { if (Date.now() - statSync(join(dir, f)).mtimeMs > OFF_KEEP_MS) unlinkSync(join(dir, f)); } catch { /* 경합 */ } }
     writeFileSync(offMarker(sid, lively), new Date().toISOString() + "\n");
+    revokeSessionBackfill(sid, lively);
     return true;
   } catch { return false; }
 }
@@ -694,6 +716,7 @@ export function markSessionReadonly(sid, lively = livelyDirOf()) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     for (const f of readdirSync(dir)) { try { if (Date.now() - statSync(join(dir, f)).mtimeMs > OFF_KEEP_MS) unlinkSync(join(dir, f)); } catch { /* 경합 */ } }
     writeFileSync(modeMarker(sid, lively), "readonly\n");
+    revokeSessionBackfill(sid, lively);
     return true;
   } catch { return false; }
 }

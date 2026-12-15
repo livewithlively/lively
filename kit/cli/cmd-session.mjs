@@ -9,15 +9,16 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSy
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, dirname } from "node:path";
+import * as zlib from "node:zlib";
 import { createHostEffects, entrypointHostEffects } from "./host-effects.mjs";
-import { envMode, inScopeNow, sessionModeNow } from "../hooks/record-scope.mjs";
+import { envMode, inScopeNow, sessionBackfillAllowed, sessionModeNow } from "../hooks/record-scope.mjs";
 
 // lively.mjs 와 같은 계약(LIVELY_HOME 은 HOME 리다이렉트 — 샌드박스/테스트).
 const HOME = process.env.LIVELY_HOME || homedir();
 const WIN = process.platform === "win32";
 const SESSION_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const CODEX_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const CODEX_ROLLOUT = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/;
+const CODEX_ROLLOUT = /^rollout-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})-([^_.]+)(?:_([^_.]+))?\.jsonl(\.zst)?$/;
 const MAX_DELTA = 8 * 1024 * 1024;
 const codexHome = () => process.env.CODEX_HOME?.trim() || join(HOME, ".codex");
 
@@ -25,21 +26,43 @@ function readDir(dir) {
   try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; }
 }
 
-function* codexRollouts(id) {
+function codexRollouts(id) {
   const home = codexHome();
-  function* walk(dir, levels) {
+  const newest = new Map();
+  function walk(dir, levels) {
     for (const entry of readDir(dir)) {
       const path = join(dir, entry.name);
       if (levels && entry.isDirectory() && /^\d+$/.test(entry.name)) {
-        yield* walk(path, levels - 1);
+        walk(path, levels - 1);
       } else if (!levels && entry.isFile()) {
-        const sid = CODEX_ROLLOUT.exec(entry.name)?.[1];
-        if (CODEX_ID.test(sid ?? "") && (!id || id === sid)) yield { sid, path };
+        const match = CODEX_ROLLOUT.exec(entry.name);
+        if (!match) continue;
+        const [, time, sid, rolloutId = sid, compressed] = match;
+        if (!CODEX_ID.test(sid) || !CODEX_ID.test(rolloutId) || (id && sid !== id)) continue;
+        // Codex chooses the newest timestamp and rollout id when a thread was rolled back. Prefer an active plain copy on ties.
+        const order = `${time}-${rolloutId}-${compressed ? 0 : 1}`;
+        if (!newest.has(sid) || newest.get(sid).order < order) newest.set(sid, { sid, path, order, rewritten: rolloutId !== sid });
       }
     }
   }
-  yield* walk(join(home, "sessions"), 3);
-  yield* walk(join(home, "archived_sessions"), 0);
+  walk(join(home, "sessions"), 3);
+  walk(join(home, "archived_sessions"), 0);
+  return [...newest.values()];
+}
+
+function readCodexRollout(file) {
+  let bytes;
+  try {
+    bytes = readFileSync(file);
+  } catch (err) {
+    // Codex may replace the plain file with its compressed representation during a scan.
+    if (err.code !== "ENOENT") throw err;
+    file = file.endsWith(".zst") ? file.slice(0, -4) : file + ".zst";
+    bytes = readFileSync(file);
+  }
+  if (!file.endsWith(".zst")) return bytes;
+  if (typeof zlib.zstdDecompressSync !== "function") throw new Error("압축된 코덱스 기록을 읽으려면 Node.js 22.15 이상이 필요합니다.");
+  return zlib.zstdDecompressSync(bytes);
 }
 
 function codexSessionMeta(buf) {
@@ -62,13 +85,13 @@ function mayUploadCodex(sid, cwd, current = false) {
   const env = current ? process.env : { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "", LIVELY_SESSION_DIR: "" };
   const input = { session_id: sid, cwd };
   const lively = join(HOME, ".lively");
-  return cwd && inScopeNow({ env, input, harness: "codex", lively }).inScope
+  return cwd && sessionBackfillAllowed(sid, lively) && inScopeNow({ env, input, harness: "codex", lively }).inScope
     && sessionModeNow({ input, lively }).mode === "normal";
 }
 
 function saveCodexRollout(body, sid, row) {
-  const existing = codexRollouts(sid).next().value?.path;
-  const sameOrLonger = (file) => readFileSync(file).subarray(0, body.length).equals(body);
+  const existing = codexRollouts(sid)[0]?.path;
+  const sameOrLonger = (file) => readCodexRollout(file).subarray(0, body.length).equals(body);
   if (existing) {
     if (sameOrLonger(existing)) return existing;
     throw new Error("이 컴퓨터의 코덱스 기록이 중앙 기록과 다릅니다. 기록을 보존했습니다.");
@@ -215,8 +238,9 @@ async function cmdResume(args) {
   const command = [harness, ...resumeArgs].join(" ");
   if (o.print) { say(command); return; }
   if (!has(harness)) { say(red(`${harness} 실행파일을 못 찾았습니다. 기록을 내려받았습니다. \`${command}\`로 이어 열 수 있습니다.`)); process.exit(1); }
-  const st = spawnSync(harness, resumeArgs, { stdio: "inherit", cwd: process.cwd() }).status;
-  process.exit(st ?? 0);
+  const result = spawnSync(harness, resumeArgs, { stdio: "inherit", cwd: process.cwd(), shell: WIN, windowsHide: true });
+  if (result.error) say(red(`${harness} 실행에 실패했습니다. ${result.error.message}`));
+  process.exit(result.status ?? 1);
 }
 
 // lively backfill [--harness claude|codex] [--dry-run] — 이 머신의 트랜스크립트를 중앙에 소급 업로드(#905 C1).
@@ -235,10 +259,32 @@ function projectIdForCwd(cwd) {
   return null;
 }
 
-async function appendDeltas(url, headers, query, full, from) {
+async function confirmPrefix(url, headers, node, full, bytes) {
+  try {
+    const r = await fetch(`${url}?${new URLSearchParams({ node })}`, { headers });
+    if (!r.ok || !r.body) return false;
+    const reader = r.body.getReader();
+    try {
+      let from = 0;
+      while (from < bytes) {
+        const { done, value } = await reader.read();
+        if (done) return false;
+        const chunk = Buffer.from(value.subarray(0, bytes - from));
+        if (!chunk.equals(full.subarray(from, from + chunk.length))) return false;
+        from += chunk.length;
+      }
+      return true;
+    } finally { await reader.cancel().catch(() => {}); }
+  } catch { return false; }
+}
+
+async function appendDeltas(url, headers, query, full, from, rewritten) {
   let pushed = 0;
   let corrections = 0;
+  let confirmed = 0;
   while (from < full.length) {
+    // A Codex rollback can start a new rollout under the same thread id. Offsets alone cannot prove the content matches.
+    if (rewritten && from > confirmed && !await confirmPrefix(url, headers, query.node, full, from)) break;
     const end = Math.min(full.length, from + MAX_DELTA);
     try {
       const r = await fetch(`${url}?${new URLSearchParams({ ...query, at: String(from) })}`, {
@@ -251,7 +297,7 @@ async function appendDeltas(url, headers, query, full, from) {
       if (!Number.isSafeInteger(next) || next < 0 || next === from) break;
       if (ok) {
         if (next < end) break;
-        if (verdict === "append") pushed += end - from;
+        if (verdict === "append") { pushed += end - from; confirmed = end; }
       } else if (!["gap", "overlap"].includes(verdict) || ++corrections > 3) break;
       // 다른 캡처가 붙었거나 이어 올릴 위치가 바뀌면 서버가 확인한 위치에서 다시 보낸다.
       from = next;
@@ -268,7 +314,7 @@ async function cmdBackfill(args) {
   const gw = gateway(), tok = token();
   if (!gw) { say(red("게이트웨이 주소를 모릅니다 — `lively login --gateway <url>`.")); process.exit(1); }
   if (!tok) { say(red("로그인이 필요합니다 — `lively login`.")); process.exit(1); }
-  const files = harness === "codex" ? [...codexRollouts()] : [];
+  const files = harness === "codex" ? codexRollouts() : [];
   if (harness === "claude") {
     const base = join(HOME, ".claude", "projects");
     let dirs;
@@ -282,9 +328,12 @@ async function cmdBackfill(args) {
   say(`발견: ${files.length}개 세션 트랜스크립트${dry ? dim("  (dry-run — 전송 안 함)") : ""}`);
   const H = sessionHeaders(tok);
   let sent = 0, already = 0, skipped = 0, failed = 0, bytesUp = 0, mapped = 0;
-  for (const { sid, path: fp } of files) {
+  for (const { sid, path: fp, rewritten } of files) {
     if (!SESSION_ID.test(sid)) { skipped++; continue; }
-    let full; try { full = readFileSync(fp); } catch { skipped++; continue; }
+    if (harness === "codex" && !sessionBackfillAllowed(sid, join(HOME, ".lively"))) { skipped++; continue; }
+    let full;
+    try { full = harness === "codex" ? readCodexRollout(fp) : readFileSync(fp); }
+    catch (err) { say(yellow(`세션 ${sid} 기록 읽기 실패: ${err.message}`)); failed++; continue; }
     if (!full.length) { skipped++; continue; }
     const cwd = harness === "codex" ? codexCwd(codexSessionMeta(full), sid) : cwdOfTranscript(full);
     if (harness === "codex" && !mayUploadCodex(sid, cwd)) { skipped++; continue; }
@@ -314,11 +363,12 @@ async function cmdBackfill(args) {
       already++; continue;
     }
     if (dry) { say(dim(`  [dry] ${sid}  ${from}→${full.length} (+${full.length - from}B)${projectId ? ` · project ${projectId}` : ""}`)); sent++; continue; }
-    const { complete, pushed } = await appendDeltas(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log`, H, { node: "", harness, ...projQ }, full, from);
+    const { complete, pushed } = await appendDeltas(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log`, H, { node: "", harness, ...projQ }, full, from, rewritten);
     bytesUp += pushed;
     if (complete) sent++; else failed++;
   }
   say(`완료 — 전송 ${sent} · 이미있음 ${already} · 프로젝트매핑 ${mapped} · 건너뜀 ${skipped} · 실패 ${failed}${bytesUp ? ` · ${Math.round(bytesUp / 1024)}KB` : ""}`);
+  if (harness === "codex" && skipped) say(dim("일반 모드로 시작한 것을 확인했고 현재 기록 범위에 있는 코덱스 대화만 전송합니다."));
 }
 
 // lively share [<세션id>] [--node <id>] [--json] — 이 세션(진행 중 포함)을 팀원과 공유(#905 C1 · #911 요구3).
@@ -335,14 +385,16 @@ async function cmdShare(args) {
 
   // 1) 대상 세션 — 인자 or 이 cwd 의 가장 최근 트랜스크립트(현재 세션). 로컬 파일이 있으면 델타도 올린다.
   const current = shellSession?.();
-  let sid = o._[0] || (current?.harness === "codex" ? current.sid : ""), fp = null;
+  let sid = o._[0] || (current?.harness === "codex" ? current.sid : ""), fp = null, rewritten = false;
   let harness = current?.harness === "codex" && sid === current.sid ? "codex" : "claude";
   if (sid) {
     if (!SESSION_ID.test(sid)) { say(red("세션 id 형식 오류.")); process.exit(2); }
     const p = join(encDir, `${sid}.jsonl`);
     if (harness === "claude" && existsSync(p)) fp = p;
     else if (CODEX_ID.test(sid)) {
-      fp = codexRollouts(sid).next().value?.path;
+      const rollout = codexRollouts(sid)[0];
+      fp = rollout?.path;
+      rewritten = !!rollout?.rewritten;
       if (fp) harness = "codex";
     }
   } else {
@@ -369,17 +421,19 @@ async function cmdShare(args) {
 
   let pushed = 0, projectId = null;
   if (fp) {
-    let full = null; try { full = readFileSync(fp); } catch { /* */ }
+    let full = null;
+    try { full = harness === "codex" ? readCodexRollout(fp) : readFileSync(fp); }
+    catch (err) { say(yellow(`세션 기록 읽기 실패: ${err.message}`)); }
     if (full && full.length) {
       const cwd = harness === "codex" ? codexCwd(codexSessionMeta(full), sid) : cwdOfTranscript(full);
       if (harness === "codex" && !mayUploadCodex(sid, cwd, current?.harness === "codex" && sid === current.sid)) {
-        say(yellow("이 코덱스 세션은 현재 기록 범위 밖에 있거나 기록이 꺼져 있습니다."));
+        say(yellow("이 코덱스 세션의 공유 가능한 로컬 기록을 확인하지 못했습니다. 이미 중앙에 있는 기록의 링크를 표시합니다."));
         captureOn = false;
       } else if (!captureOn) say(yellow("⚠ 세션 공유가 꺼져 있어 최신 내용을 못 올렸습니다 — 관리 ▸ 세션 공유를 확인하세요."));
       projectId = projectIdForCwd(cwd);
       if (captureOn && full.length > serverBytes) {
         const result = await appendDeltas(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log`, H,
-          { node: o.node, harness, ...(projectId ? { project: String(projectId) } : {}) }, full, serverBytes);
+          { node: o.node, harness, ...(projectId ? { project: String(projectId) } : {}) }, full, serverBytes, rewritten);
         pushed = result.pushed;
         if (!result.complete) say(yellow("세션 기록의 최신 부분을 올리지 못했습니다. 잠시 뒤 다시 시도하세요."));
       }

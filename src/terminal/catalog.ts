@@ -1267,9 +1267,13 @@ export function chatRuntimePaneArgv(o: { label: string; bin: string; mode?: stri
 //  ⚠ **전이기 dual-env**: 새 LIVELY_MODE(주 신호) + 구 LIVELY_READONLY/LIVELY_INCOGNITO 를 함께 실어, x-lively-mode 헤더가 아직
 //   전파 안 된 설치(구 boolean 헤더만, self-update 1세션 지연)에서도 격리가 fail-open 되지 않게. 전파 완료 후 #1021 에서 구 env 제거.
 export function modeEnvArgs(input: { readOnly?: boolean; incognito?: boolean }): string[] {
-  if (input.incognito) return ["-e", "LIVELY_MODE=incognito", "-e", "LIVELY_INCOGNITO=1", "-e", "LIVELY_OFF=1"];
-  if (input.readOnly) return ["-e", "LIVELY_MODE=readonly", "-e", "LIVELY_READONLY=1"];
-  return [];
+  return Object.entries(sessionPrivacyEnv(input)).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
+}
+
+export function sessionPrivacyEnv(input: { readOnly?: boolean; incognito?: boolean }): Record<string, string> {
+  if (input.incognito) return { LIVELY_MODE: "incognito", LIVELY_INCOGNITO: "1", LIVELY_OFF: "1" };
+  if (input.readOnly) return { LIVELY_MODE: "readonly", LIVELY_READONLY: "1" };
+  return {};
 }
 
 // 화면 테마(#1683) — 값 정규화와 `-e` env 조립. modeEnvArgs 와 같은 자리·같은 모양(순수 함수 → 계약을 테스트로 못박는다).

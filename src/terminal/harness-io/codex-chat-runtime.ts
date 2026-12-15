@@ -24,7 +24,7 @@ import { memberShOut, memberSpawnArgv, memberWriteFile } from "../terminal-membe
 import { MEMBER_HOME_BASE } from "../terminal-transcript.js";
 import { SUPERVISOR_JS, sessionSockName, supervisorStartSh } from "./codex-as-supervisor.js";
 import { sessionExecConfigured, sessionSpawnArgv } from "../session-exec.js";   // 프로세스는 세션 경계
-import { harnessStateEnv } from "../catalog.js";   // #5648 — 컨테이너 안 SQLite 자리(단일 출처)
+import { harnessStateEnv, sessionPrivacyEnv } from "../catalog.js";   // #5648 — 컨테이너 안 SQLite 자리(단일 출처)
 import { CODEX_APPS_FEATURE } from "../claude-ai-connectors-off.js";
 import { memberAiConnectorsBlocked } from "../claude-ai-connectors-policy.js";
 import type { ChatLine } from "./chat-line.js";
@@ -58,6 +58,8 @@ export interface CodexChatOpts {
   threadId?: string | null;
   approvalPolicy?: string;
   sandbox?: string;
+  readOnly?: boolean;
+  incognito?: boolean;
   onLine?: (line: ChatLine) => void;
   onDelta?: (delta: string) => void;
   /** 승인 정책 — 주지 않으면 클라이언트 기본값(전부 decline)이 적용된다. */
@@ -281,6 +283,7 @@ export async function ensureCodexChat(o: CodexChatOpts): Promise<{ threadId: str
  */
 async function connect(o: CodexChatOpts): Promise<AppServerTransport> {
   const port = sessionPort(o.sessionId);
+  const privacyEnv = sessionPrivacyEnv(o);
   // ── 매니지드: 서버는 **그 세션의 컨테이너** 안에서 detached 로 돈다(#2055 P3). ──
   //  ★ 멤버 경계(memberSpawnArgv)가 아니라 **세션 경계**다. 전자는 tmux 컨테이너로 들어가는데
   //   거기는 테넌트의 모든 멤버가 공유하고 `HOME=/` 이라 codex 가 자격을 못 찾는다(실측, session-exec.ts 머리말).
@@ -288,7 +291,7 @@ async function connect(o: CodexChatOpts): Promise<AppServerTransport> {
   //  다리는 게이트웨이가 죽으면 같이 죽지만 **서버는 남는다** — 그게 이 구조의 요점이다.
   if (sessionExecConfigured()) {
     const log = `$HOME/.codex/lively-app-server-${o.sessionId}.log`;
-    const out = await sessionSh(o.sessionId, detachedStartSh(port, log, managedAppServerEnv(o.sessionId))).catch((e: unknown) => {
+    const out = await sessionSh(o.sessionId, detachedStartSh(port, log, { ...managedAppServerEnv(o.sessionId), ...privacyEnv })).catch((e: unknown) => {
       throw new CodexChatUnavailable(`세션 컨테이너에서 codex app-server 를 띄우지 못했습니다 — ${msg(e)}`, e);
     });
     if (!/started|already/.test(String(out ?? ""))) throw new CodexChatUnavailable(`codex app-server 기동 신호가 없습니다 — ${String(out ?? "").slice(0, 120)}`);
@@ -309,7 +312,7 @@ async function connect(o: CodexChatOpts): Promise<AppServerTransport> {
     await memberWriteFile(o.osUser, script, SUPERVISOR_JS, 0o700).catch((e: unknown) => {
       throw new CodexChatUnavailable(`멤버 자리(${o.osUser})에 app-server 감독자를 심지 못했습니다 — ${msg(e)}`, e);
     });
-    const out = await memberShOut(o.osUser, supervisorStartSh({ script, sock, log, env: sessionEnv(o.sessionId) }))
+    const out = await memberShOut(o.osUser, supervisorStartSh({ script, sock, log, env: { ...sessionEnv(o.sessionId), ...privacyEnv } }))
       .catch((e: unknown) => {
         throw new CodexChatUnavailable(`멤버 자리(${o.osUser})에서 codex app-server 를 띄우지 못했습니다 — ${msg(e)}`, e);
       });
@@ -324,7 +327,7 @@ async function connect(o: CodexChatOpts): Promise<AppServerTransport> {
     let fd: number | undefined;
     try {
       fd = fs.openSync(logPath, "a");
-      await spawnDetachedLocal({ port, cwd: o.cwd, logFd: fd, env: { ...process.env, ...sessionEnv(o.sessionId) } });
+      await spawnDetachedLocal({ port, cwd: o.cwd, logFd: fd, env: { ...process.env, ...sessionEnv(o.sessionId), ...privacyEnv } });
     } catch (e) {
       throw new CodexChatUnavailable(`codex app-server 를 띄우지 못했습니다 — ${msg(e)}`, e);
     } finally {

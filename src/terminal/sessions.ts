@@ -1313,7 +1313,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       void (async () => {
         const { sendCodexChat } = await import("./harness-io/codex-chat-runtime.js");
         try {
-          const r = await sendCodexChat({ sessionId: id, text: prompt, cwd: target, osUser });
+          const r = await sendCodexChat({ sessionId: id, text: prompt, cwd: target, osUser, readOnly: input.readOnly, incognito: input.incognito });
           // ★ 스레드 좌표를 남긴다 — 안 남기면 답은 파일에 멀쩡히 있는데 **화면이 그 파일을 못 찾는다**
           //  (프롬프트 경로에서 이미 한 번 밟은 함정이라 한 함수로 묶어 둘 다 부른다).
           await rememberCodexThread({ sessionId: id, threadId: r.threadId, owner: ownerId(user), osUser });

@@ -1052,6 +1052,12 @@ function migrateLegacyCodexHooksJson() {
 
 function installCodex(ctx, mcpUrl) {
   mkdirSync(CODEX, { recursive: true });
+  // 사용자 설정 파일을 읽기 전에 끝낸다. 실행 파일 조회가 느려도 그동안 저장한 사용자 설정을 덮어쓰지 않는다.
+  let version = "";
+  try {
+    const probe = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], shell: WIN, windowsHide: true });
+    if (probe.status === 0) version = probe.stdout || "";
+  } catch { /* 실행 파일이 없거나 격리 설치이면 기존 기본값을 유지한다 */ }
   // (c) AGENTS.md — org-context 시드(설치-시 라이브 fetch 결과). 센티넬 블록으로 **비파괴 머지**(기존 지침 보존 + 백업).
   //  ctx 비면(오프라인 설치) 시드 생략 — 대화형 codex 는 세션 훅이 라이브 주입, headless 는 update 로 채움(폴백 없음).
   if (ctx) {
@@ -1095,11 +1101,6 @@ function installCodex(ctx, mcpUrl) {
     return;
   }
   const ut = user.replace(/\s+$/, "");
-  let version = "";
-  try {
-    const probe = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] });
-    if (probe.status === 0) version = probe.stdout || "";
-  } catch { /* 실행 파일이 없거나 격리 설치이면 기존 기본값을 유지한다 */ }
   const forkDefaults = codexRecordForkDefaults(user, version);
   writeFileSync(cfgPath, (ut ? ut + "\n\n" : "") + codexManagedBlock(mcpUrl, forkDefaults) + "\n");
   chmodSync(cfgPath, 0o600);

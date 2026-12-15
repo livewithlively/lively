@@ -30,6 +30,7 @@ const bad = (name, why) => { fail++; console.error(`FAIL ${name} — ${why}`); }
 // 스텁 게이트웨이 — 받은 POST 를 기록. 각 요청의 (method, path, body) 를 남긴다.
 let reqs = [];
 let nextStatus = 200;   // 다음 응답 상태코드(실패 재시도 검증용 — 1회 쓰고 200 으로 복귀)
+let holdBackgroundReport;
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => { body += c; });
@@ -37,7 +38,11 @@ const server = http.createServer((req, res) => {
     reqs.push({ method: req.method, path: req.url, body });
     res.writeHead(nextStatus, { "content-type": "application/json" });
     nextStatus = 200;                       // 1회성 — 다음 요청은 정상
-    res.end("{}");
+    if (holdBackgroundReport && req.url.endsWith("/active") && JSON.parse(body).bg === 1) {
+      const hold = holdBackgroundReport;
+      holdBackgroundReport = null;
+      hold(() => res.end("{}"));
+    } else res.end("{}");
   });
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -47,8 +52,8 @@ const GW = `http://127.0.0.1:${PORT}`;
 const BOX = "box-test-abcd1234";
 let n = 0;
 // 훅을 실제 프로세스로 실행하고(비동기), 스텁이 받은 요청 배열을 돌려준다.
-function runHook(input, env = {}) {
-  reqs = [];
+function runHook(input, env = {}, resetRequests = true) {
+  if (resetRequests) reqs = [];
   return new Promise((resolve) => {
     const cp = spawn(process.execPath, [HOOK], {
       env: {
@@ -664,6 +669,21 @@ if (process.platform !== "win32") {
     return p;
   };
   {
+    const sid = `cx${++n}`;
+    const marker = join(HOME, ".lively", "session-backfill", sid);
+    const start = { session_id: sid, hook_event_name: "SessionStart" };
+    await runHook({ ...start, source: "startup" }, { ...cdx, LIVELY_MODE: "readonly" });
+    const privateStart = existsSync(marker);
+    await runHook({ ...start, source: "resume" }, cdx);
+    const privateResume = existsSync(marker);
+    await runHook({ ...start, source: "startup" }, cdx);
+    const normal = existsSync(marker);
+    await runHook({ ...start, source: "resume" }, { ...cdx, LIVELY_MODE: "incognito", LIVELY_OFF: "1" });
+    !privateStart && !privateResume && normal && !existsSync(marker)
+      ? ok("E27 기록 공개 모드가 확인된 새 코덱스 대화만 백필할 수 있다")
+      : bad("E27 기록 모드", `privateStart=${privateStart} privateResume=${privateResume} normal=${normal}`);
+  }
+  {
     fresh();
     const sid = `cx${++n}`;
     mkdirSync(flagDir, { recursive: true });
@@ -726,6 +746,27 @@ if (process.platform !== "win32") {
       tool_input: { task_name: "record_1", fork_turns: "all" }, tool_response: '{"task_name":"/root/record_1"}', transcript_path: parent }, cdx);
     !readdirSync(flagDir).some((f) => f.includes(`${sid}.writeback-`))
       ? ok("E27f 코덱스 자식이 띄우기 훅보다 먼저 끝나도 진행 중 표시가 남지 않는다") : bad("E27f 완료 후 표시", "완료하거나 진행 중인 자식 표시가 남음");
+  }
+  {
+    fresh();
+    const sid = `cx${++n}`;
+    const parent = parentRollout(false); // Stop was dispatched, but Codex has yet to append task_complete.
+    const child = join(SANDBOX, `child-${n}.jsonl`);
+    writeFileSync(child, JSON.stringify({ type: "session_meta", payload: { agent_path: "/root/record_1" } }) + "\n");
+    mkdirSync(flagDir, { recursive: true });
+    writeFileSync(join(flagDir, `${sid}.writeback-pending.%2froot%2frecord_1`), "");
+    const held = new Promise((resolve) => { holdBackgroundReport = resolve; });
+    const stopping = runHook({ session_id: sid, hook_event_name: "Stop", transcript_path: parent }, cdx);
+    const release = await Promise.race([held, stopping.then(() => null)]);
+    if (release) {
+      await runHook({ session_id: sid, hook_event_name: "SubagentStop", agent_id: "019c-child",
+        transcript_path: parent, agent_transcript_path: child }, cdx, false);
+      release();
+      const phases = bodies(await stopping);
+      phases.length >= 2 && phases[0].bg === 1 && phases.at(-1).state === "idle" && !("bg" in phases.at(-1))
+        ? ok("E27g 부모 Stop 보고와 자식 종료가 겹쳐도 마지막 보고에 진행 표시가 없다") : bad("E27g 경합 보고", JSON.stringify(phases));
+    } else bad("E27g 경합 보고", "부모의 진행 보고가 도착하지 않음");
+    holdBackgroundReport = null;
   }
 }
 

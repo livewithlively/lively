@@ -604,15 +604,15 @@ async function applyLocalPref() {
     if (!plan || !Array.isArray(plan.disabled)) return;
     const wantDisabled = new Set(plan.disabled.map((x) => `${x.kind}:${x.id}`)); // 꺼야 할 것
     // 현재 로컬을 훑어 지시대로 맞춘다 — 켜진 파일 중 꺼야 할 건 .disabled 로, 꺼진 것 중 켜야 할 건 복원.
-    //  자리마다 한 번(assetDirsOnce) — 같이 쓰는 자리는 그 자리 종류 중 하나라도 끄라고 했으면 끈다.
-    for (const { root, isDir, ext, kinds } of assetDirsOnce()) {
+    // 로컬 파일은 보고할 때의 종류로 찾는다. 코덱스 skills/의 개인 스킬에 옛 command 설정을 적용하지 않는다.
+    for (const { kind, root, isDir, ext } of assetDirsOnce()) {
       let entries; try { entries = readdirSync(root, { withFileTypes: true }); } catch { continue; }
       for (const e of entries) {
         const base = e.name.endsWith(".disabled") ? e.name.slice(0, -".disabled".length) : e.name;
         const id = isDir ? base : (base.endsWith(ext) ? base.slice(0, -ext.length) : null);
         if (!id || !SLUG.test(id)) continue;
         const isOff = e.name.endsWith(".disabled");
-        const shouldOff = kinds.some((k) => wantDisabled.has(`${k}:${id}`));
+        const shouldOff = wantDisabled.has(`${kind}:${id}`);
         if (shouldOff && !isOff) { try { renameSync(join(root, e.name), join(root, e.name + ".disabled")); } catch { /* skip */ } }
         else if (!shouldOff && isOff) { try { renameSync(join(root, e.name), join(root, base)); } catch { /* skip */ } }
       }

@@ -128,6 +128,9 @@ try {
     const dir = path.join(home, ".codex", "sessions", "2026", "12", "15");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `rollout-2026-12-15T04-10-20-${sid}.jsonl`), transcript);
+    const allowed = path.join(home, ".lively", "session-backfill");
+    fs.mkdirSync(allowed, { recursive: true });
+    fs.writeFileSync(path.join(allowed, sid), "");
     const r = await runShare(home, cwd, ["--json"], {
       LIVELY_HARNESS: "codex", CODEX_SESSION_ID: sid,
       CODEX_THREAD_ID: "00000000-0000-0000-0000-000000000605", CLAUDE_CODE_SESSION_ID: "stale-claude",
@@ -142,7 +145,7 @@ try {
     fs.writeFileSync(path.join(off, sid), "");
     const blocked = await runShare(home, cwd, [sid]);
     assert.equal(blocked.status, 0);
-    assert.match(blocked.stderr, /기록이 꺼져/);
+    assert.match(blocked.stderr, /공유 가능한 로컬 기록을 확인하지 못했습니다/);
     assert.equal(appends.length, 0);
     ok("코덱스 현재 세션을 최상위 id로 공유하고 끈 세션의 기록은 보호");
   }
