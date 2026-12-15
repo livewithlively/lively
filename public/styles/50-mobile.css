@@ -55,7 +55,9 @@
     --phone-mint-selection: color-mix(in srgb, var(--mint) 13%, var(--bg));
     --phone-mint-cover: color-mix(in srgb, var(--brand-mint) 18%, white);
     --phone-mint-pigment: var(--mint);
-    --phone-mint-ink: color-mix(in srgb, var(--brand-mint) 44%, var(--on-mint-fill));
+    --phone-mint-light-ink: color-mix(in srgb, var(--brand-mint) 44%, var(--on-mint-fill));
+    --phone-mint-dark-ink: #6BE3C2;
+    --phone-mint-ink: var(--phone-mint-light-ink);
     --phone-mint-ink-alt: color-mix(in srgb, var(--phone-mint-ink) 65%, var(--ink));
     --phone-mint-soft: color-mix(in srgb, var(--mint) 52%, var(--bg));
     --phone-mint-bright: color-mix(in srgb, var(--brand-mint) 58%, white);
@@ -82,14 +84,17 @@
     --bg-sel: var(--phone-mint-selection);
     --line-note: color-mix(in srgb, var(--mint) 22%, var(--line));
   }
-  html:root[data-theme="dark"] { --phone-mint-ink: #6BE3C2; }
+  html:root[data-theme="dark"] { --phone-mint-ink: var(--phone-mint-dark-ink); }
   @media (prefers-color-scheme: dark) {
-    html:root:not([data-theme]) { --phone-mint-ink: #6BE3C2; }
+    html:root:not([data-theme]) { --phone-mint-ink: var(--phone-mint-dark-ink); }
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
   :where(button.btn, a[href]:not([class])),
   .v2-srl-more .btn { color: var(--phone-mint-ink); }
   .pava-mint-on-phone { color: var(--phone-mint-on-fill); }
+  .livc-tui { --phone-chat-ink: var(--phone-mint-light-ink); }
+  .livc-tui[data-tui-scheme="dark"] { --phone-chat-ink: var(--phone-mint-dark-ink); }
+  .livc-tui .livc-said .md :is(a, a code) { color: var(--phone-chat-ink); }
   :root[data-theme] :is(.ds3, .h3-page, body:has(main > .h3-page)),
   :root:not([data-theme]) :is(.ds3, .h3-page, body:has(main > .h3-page)) {
     --d3-blue: var(--phone-mint-ink);

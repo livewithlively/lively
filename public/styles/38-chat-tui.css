@@ -126,7 +126,7 @@
 .livc-tui .dt-qstate { font: inherit; text-align: left; margin: 0; color: var(--tui-dim); }
 .livc-tui .dt-qstate::before { content: '⎿  '; }
 .livc-tui .dt-qfail { color: var(--tui-err); }
-.livc-tui .dt-qact { font: inherit; padding: 0 var(--tui-cw); margin: 0; color: var(--phone-mint-ink, var(--tui-perm)); background: none; border: 0; text-decoration: underline; }
+.livc-tui .dt-qact { font: inherit; padding: 0 var(--tui-cw); margin: 0; color: var(--phone-chat-ink, var(--tui-perm)); background: none; border: 0; text-decoration: underline; }
 
 /* ── AI 의 글 — `⏺ …` ── */
 .livc-tui .livc-work > .livc-said { position: relative; padding-left: calc(var(--tui-cw) * 2); font: inherit; color: var(--tui-fg); margin-bottom: 0; word-break: keep-all; overflow-wrap: anywhere; }
@@ -172,7 +172,7 @@
 .livc-tui .livc-said .md th { font-weight: 700; }
 .livc-tui .livc-said .md hr { border: 0; border-top: 1px solid var(--tui-rule); margin: calc(var(--tui-lh) / 2) 0; height: 0; }
 /* #5650 링크 = 파랑 + 늘 밑줄(터미널과 같다). 코드 속 링크(`경로`)도 링크 색 — 코드 색이 이기면 «눌리는데 안 파람» 이 된다. */
-.livc-tui .livc-said .md a, .livc-tui .livc-said .md a code { color: var(--phone-mint-ink, var(--tui-link)); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.livc-tui .livc-said .md a, .livc-tui .livc-said .md a code { color: var(--tui-link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .livc-tui .livc-said .md a:hover { text-decoration-thickness: 2px; }
 .livc-tui .livc-said .md img { max-width: 100%; }
 .livc-tui .livc-said-live { white-space: pre-wrap; }
@@ -246,7 +246,7 @@
 .livc-tui .tui-d { color: var(--tui-dim); }
 .livc-tui .tui-add { color: var(--tui-add-word); }
 .livc-tui .tui-del { color: var(--tui-del-word); }
-.livc-tui .tui-sug { color: var(--phone-mint-ink, var(--tui-perm)); }   /* 제안 색(suggestion) — Claude Code 테마에서 권한 색과 같은 값(256색 105 · 다크 153) */
+.livc-tui .tui-sug { color: var(--phone-chat-ink, var(--tui-perm)); }   /* 제안 색(suggestion) — Claude Code 테마에서 권한 색과 같은 값(256색 105 · 다크 153) */
 .livc-tui .tui-res.tui-subtle, .livc-tui .tui-res.tui-subtle .tui-rl { color: var(--tui-subtle); }
 
 /* ── 도구 묶음 — `  Ran 2 shell commands`(끝나면 2칸 들여쓴 흐린 줄) · 도는 동안 `⏺ Running 1 shell command…` + `⎿  $ 명령` ── */
@@ -362,13 +362,13 @@
 /* ── 입력칸 위 칸(승인·질문·작업·로그인) — Claude Code 의 권한 상자 문법 ── */
 .livc-tui .cxl-dock { padding: 0 16px 0 4px; }
 .livc-tui .cxl-asks { margin: 0 0 calc(var(--tui-lh) / 2); gap: calc(var(--tui-lh) / 2); max-height: 50vh; }
-.livc-tui .cxl-ask, .livc-tui .sc-wait { font: inherit; letter-spacing: inherit; display: block; border: 1px solid var(--phone-mint-ink, var(--tui-perm)); border-radius: 6px; box-shadow: none;
+.livc-tui .cxl-ask, .livc-tui .sc-wait { font: inherit; letter-spacing: inherit; display: block; border: 1px solid var(--phone-chat-ink, var(--tui-perm)); border-radius: 6px; box-shadow: none;
   background: var(--tui-bg); padding: calc(var(--tui-lh) / 2) var(--tui-cw); margin: 0 0 calc(var(--tui-lh) / 2); color: var(--tui-fg); }
 .livc-tui .cxl-ask.is-risky { border-color: var(--tui-err); }
 .livc-tui .cxl-ask-head { display: block; }
-.livc-tui .cxl-ask-kind { font: inherit; letter-spacing: inherit; color: var(--phone-mint-ink, var(--tui-perm)); font-weight: 700; }
+.livc-tui .cxl-ask-kind { font: inherit; letter-spacing: inherit; color: var(--phone-chat-ink, var(--tui-perm)); font-weight: 700; }
 .livc-tui .cxl-ask-kind::after { content: ' · '; font-weight: 400; color: var(--tui-dim); }
-.livc-tui .cxl-ask-title { font: inherit; font-weight: 700; color: var(--phone-mint-ink, var(--tui-perm)); }
+.livc-tui .cxl-ask-title { font: inherit; font-weight: 700; color: var(--phone-chat-ink, var(--tui-perm)); }
 .livc-tui .cxl-ask-body { font: inherit; letter-spacing: inherit; border: 0; border-radius: 0; background: none; margin: calc(var(--tui-lh) / 2) 0 0; padding: 0 0 0 calc(var(--tui-cw) * 2);
   max-height: 12em; color: var(--tui-fg); }
 .livc-tui .stk-warn { font: inherit; border: 0; background: none; padding: 0; color: var(--tui-err); margin-top: calc(var(--tui-lh) / 2); }
@@ -378,11 +378,11 @@
 .livc-tui .cxl-ask-btn, .livc-tui .sc-wait-acts .btn { counter-increment: tui-opt; font: inherit; letter-spacing: inherit; text-align: left; border: 0; border-radius: 0; background: none;
   color: var(--tui-fg); padding: 0; margin: 0; min-height: var(--tui-lh); height: auto; cursor: pointer; box-shadow: none; font-weight: 400; justify-content: flex-start; }
 .livc-tui .cxl-ask-btn::before, .livc-tui .sc-wait-acts .btn::before { content: '  ' counter(tui-opt) '. '; white-space: pre; }
-.livc-tui .cxl-ask-btn:hover, .livc-tui .cxl-ask-btn:focus-visible, .livc-tui .sc-wait-acts .btn:hover, .livc-tui .sc-wait-acts .btn:focus-visible { color: var(--phone-mint-ink, var(--tui-perm)); outline: none; background: none; }
+.livc-tui .cxl-ask-btn:hover, .livc-tui .cxl-ask-btn:focus-visible, .livc-tui .sc-wait-acts .btn:hover, .livc-tui .sc-wait-acts .btn:focus-visible { color: var(--phone-chat-ink, var(--tui-perm)); outline: none; background: none; }
 .livc-tui .cxl-ask-btn:hover::before, .livc-tui .cxl-ask-btn:focus-visible::before,
 .livc-tui .sc-wait-acts .btn:hover::before, .livc-tui .sc-wait-acts .btn:focus-visible::before { content: '\276F ' counter(tui-opt) '. '; }
 .livc-tui .cxl-ask-acts:not(:hover):not(:focus-within) .cxl-ask-btn.is-go,
-.livc-tui .sc-wait-acts:not(:hover):not(:focus-within) .btn-primary { color: var(--phone-mint-ink, var(--tui-perm)); background: none; border: 0; }
+.livc-tui .sc-wait-acts:not(:hover):not(:focus-within) .btn-primary { color: var(--phone-chat-ink, var(--tui-perm)); background: none; border: 0; }
 .livc-tui .cxl-ask-acts:not(:hover):not(:focus-within) .cxl-ask-btn.is-go::before,
 .livc-tui .sc-wait-acts:not(:hover):not(:focus-within) .btn-primary::before { content: '\276F ' counter(tui-opt) '. '; }
 .livc-tui .cxl-ask-btn.is-go { background: none; border: 0; color: var(--tui-fg); font-weight: 400; }
@@ -390,17 +390,17 @@
 .livc-tui .cxl-ask-said { font: inherit; color: var(--tui-dim); }
 .livc-tui .sc-wait .v2-dot { display: none; }
 .livc-tui .sc-wait-t { font: inherit; color: var(--tui-fg); }
-.livc-tui .sc-wait-t b { color: var(--phone-mint-ink, var(--tui-perm)); }
+.livc-tui .sc-wait-t b { color: var(--phone-chat-ink, var(--tui-perm)); }
 /* #4695 T5 — 끄기 전에 남긴 «답을 기다리던 질문» 카드도 Claude Code 질문 창 문법으로 — 선택지는 번호 붙은 세로 목록, 고른 것엔 ❯ */
 .livc-tui .sc-stopq-opts { display: flex; flex-direction: column; align-items: stretch; gap: 0; margin-top: calc(var(--tui-lh) / 2); counter-reset: tui-opt; }
 .livc-tui .sc-stopq-opts .btn { counter-increment: tui-opt; font: inherit; letter-spacing: inherit; text-align: left; border: 0; border-radius: 0; background: none;
   color: var(--tui-fg); padding: 0; margin: 0; min-height: var(--tui-lh); height: auto; cursor: pointer; box-shadow: none; font-weight: 400; justify-content: flex-start; }
 .livc-tui .sc-stopq-opts .btn::before { content: '  ' counter(tui-opt) '. '; white-space: pre; }
-.livc-tui .sc-stopq-opts .btn:hover, .livc-tui .sc-stopq-opts .btn:focus-visible, .livc-tui .sc-stopq-opts .btn.btn-primary { color: var(--phone-mint-ink, var(--tui-perm)); outline: none; background: none; }
+.livc-tui .sc-stopq-opts .btn:hover, .livc-tui .sc-stopq-opts .btn:focus-visible, .livc-tui .sc-stopq-opts .btn.btn-primary { color: var(--phone-chat-ink, var(--tui-perm)); outline: none; background: none; }
 .livc-tui .sc-stopq-opts .btn:hover::before, .livc-tui .sc-stopq-opts .btn:focus-visible::before, .livc-tui .sc-stopq-opts .btn.btn-primary::before { content: '\276F ' counter(tui-opt) '. '; }
 .livc-tui .sc-stopq-h, .livc-tui .sc-stopq-hint, .livc-tui .sc-stopq-target { font: inherit; color: var(--tui-dim); }
 /* 질문(AskUserQuestion) — 번호 붙은 고르기 줄 + 아래 설명 */
-.livc-tui .stk-q .cxl-ask-kind { color: var(--phone-mint-ink, var(--tui-perm)); }
+.livc-tui .stk-q .cxl-ask-kind { color: var(--phone-chat-ink, var(--tui-perm)); }
 .livc-tui .stk-q-item + .stk-q-item { border-top: 0; padding-top: 0; margin-top: calc(var(--tui-lh) / 2); }
 .livc-tui .stk-q-text { font: inherit; font-weight: 700; color: var(--tui-fg); }
 .livc-tui .stk-q-hint { font: inherit; color: var(--tui-dim); }
@@ -409,7 +409,7 @@
   background: none; color: var(--tui-fg); padding: 0 0 0 calc(var(--tui-cw) * 5); margin: 0; cursor: pointer; }
 .livc-tui .stk-q-opt::before { content: counter(tui-q) '.'; position: absolute; left: calc(var(--tui-cw) * 2); top: 0; }
 .livc-tui .stk-q-opt:hover::before, .livc-tui .stk-q-opt:focus-visible::before { content: '\276F ' counter(tui-q) '.'; left: 0; }
-.livc-tui .stk-q-opt:hover, .livc-tui .stk-q-opt:focus-visible, .livc-tui .stk-q-opt.is-on { color: var(--phone-mint-ink, var(--tui-perm)); background: none; outline: none; }
+.livc-tui .stk-q-opt:hover, .livc-tui .stk-q-opt:focus-visible, .livc-tui .stk-q-opt.is-on { color: var(--phone-chat-ink, var(--tui-perm)); background: none; outline: none; }
 .livc-tui .stk-q-label { font: inherit; font-weight: 400; }
 .livc-tui .stk-q-desc { display: block; font: inherit; color: var(--tui-dim); }
 .livc-tui .stk-q-opt.is-on .stk-q-desc { color: var(--tui-dim); opacity: 1; }
@@ -426,10 +426,10 @@
 .livc-tui .stk-slash { font: inherit; letter-spacing: inherit; border: 0; border-radius: 0; box-shadow: none; background: var(--tui-bg); margin: 0; padding: 2px 0; }
 .livc-tui .stk-slash-row { font: inherit; padding: 0 0 0 calc(var(--tui-cw) * 2); gap: calc(var(--tui-cw) * 2); }
 .livc-tui .stk-slash-row + .stk-slash-row { border-top: 0; }
-.livc-tui .stk-slash-row.is-sel { background: none; color: var(--phone-mint-ink, var(--tui-perm)); }
+.livc-tui .stk-slash-row.is-sel { background: none; color: var(--phone-chat-ink, var(--tui-perm)); }
 .livc-tui .stk-slash-name { font: inherit; font-weight: 400; min-width: calc(var(--tui-cw) * 18); }
 .livc-tui .stk-slash-desc { font: inherit; color: var(--tui-dim); }
-.livc-tui .stk-slash-row.is-sel .stk-slash-desc { color: var(--phone-mint-ink, var(--tui-perm)); opacity: 1; }
+.livc-tui .stk-slash-row.is-sel .stk-slash-desc { color: var(--phone-chat-ink, var(--tui-perm)); opacity: 1; }
 /* 로그인 관문(codex) — 주의색 테두리 상자 */
 .livc-tui .cxl-gate { font: inherit; letter-spacing: inherit; border: 1px solid var(--tui-warn); border-radius: 6px; box-shadow: none; background: var(--tui-bg); margin: 0 0 calc(var(--tui-lh) / 2); }
 .livc-tui .cxl-gate-t { color: var(--tui-warn); font-weight: 700; }
