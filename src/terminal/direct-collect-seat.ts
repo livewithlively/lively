@@ -488,7 +488,7 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
   function recoveryLocation(user: LivelyUser, runId: string) {
     if (allowManagedStart) return location(user, runId, d.mode());
     // 제품은 로컬에서만 실행한다. 나중에 생긴 op 소켓이 기존 실행의 좌표를 바꾸지 않는다.
-    return configuredMode(false) === "local" ? location(user, runId, "local") : null;
+    return localDirectCollectionRecoveryAvailable() ? location(user, runId, "local") : null;
   }
 
   async function start(
@@ -647,6 +647,7 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
 const seat = makeDirectCollectSeat();
 /** 제공사 구독 인증을 쓰는 새 수집은 로컬에서만 연다. 호스팅 서비스에는 별도의 공식 인증이 필요하다. */
 export const localDirectCollectionAvailable = (): boolean => defaults.mode() === "local";
+export const localDirectCollectionRecoveryAvailable = (): boolean => configuredMode(false) === "local";
 export async function localDirectCollectOwnerAvailable(
   user: LivelyUser, d: Pick<SeatDeps, "mode" | "ownerHome" | "member"> = defaults,
 ): Promise<boolean> {
