@@ -91,6 +91,8 @@ export interface UsageView {
   embedMonth: number;
   workspaces: Array<{ name: string; folderBytes: number }>;
   plan: PlanView | null;
+  /** 요금 화면 주소(#6267 — 계정 서버가 준다). https 가 아니면 null */
+  plansUrl: string | null;
 }
 /** 지금 이 워크스페이스의 플랜(#6266). 한도를 걸지도 예고하지도 않은 워크스페이스면 null — 화면은 종전대로 그린다. */
 export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean }
@@ -99,6 +101,8 @@ export interface PlanView {
   /** 한도를 거는 중인가. false 면 startsAt 부터 건다 */
   enforced: boolean;
   startsAt: string | null;
+  /** 결제로 산 기간의 끝(ISO). 없으면 null */
+  paidUntil: string | null;
   resetsAt: string | null;
   compute: PlanMeterView;
   storage: PlanMeterView;
@@ -118,7 +122,7 @@ export function readPlan(raw: unknown): PlanView | null {
   const compute = readMeter(p.compute), storage = readMeter(p.storage), label = str(p.label);
   if (!compute || !storage || !label) return null;
   return {
-    label, enforced: p.enforced === true, startsAt: str(p.starts_at) ?? null, resetsAt: str(p.resets_at) ?? null,
+    label, enforced: p.enforced === true, startsAt: str(p.starts_at) ?? null, paidUntil: str(p.paid_until) ?? null, resetsAt: str(p.resets_at) ?? null,
     compute, storage, blockMessage: p.block_compute === true ? (str(p.block_message) ?? null) : null,
   };
 }
@@ -160,6 +164,7 @@ export function readUsage(raw: unknown): UsageView | null {
       return r && str(r.name) ? [{ name: String(r.name), folderBytes: num(r.folder_bytes) }] : [];
     }),
     plan: readPlan(o.plan),
+    plansUrl: /^https:\/\//.test(str(o.plans_url) ?? '') ? String(o.plans_url) : null,
   };
 }
 
