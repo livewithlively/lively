@@ -225,8 +225,8 @@ ok(/req\.query\.only/.test(ROUTES) && /runNodesFor/.test(ROUTES), "F6 서버에 
 //  실제로 그렇게 굳어서 «켜져 있는 맥북이 홈에서 계속 꺼짐으로 보이고 [시키기]가 딴 PC 로 갔다».
 ok(/export async function refreshNodes/.test(codeOnly), "N1 노드 축만 다시 읽는 문이 있다");
 ok(/config\?only=nodes/.test(codeOnly), "N2 그 문은 전체 config 가 아니라 노드 축만 부른다");
-ok(/const freshenNodes = \(\): void => \{\s*void refreshNodes\(/.test(codeOnly)
-  && /nodeSel\.addEventListener\('pointerenter', freshenNodes\)/.test(codeOnly) && /nodeSel\.addEventListener\('focus', freshenNodes\)/.test(codeOnly),
+ok(/const freshenNodes = \(maxAgeMs = 5000\): void => \{\s*void refreshNodes\(/.test(codeOnly)
+  && /nodeSel\.addEventListener\('pointerenter', \(\) => freshenNodes\(\)\)/.test(codeOnly) && /nodeSel\.addEventListener\('focus', \(\) => freshenNodes\(\)\)/.test(codeOnly),
   "N3 줄의 실행 컴퓨터 칸은 손이 닿는 순간 노드 축을 다시 읽는다 — «지금 꺼짐» 은 지금 사실이어야 한다");
 //  (#6237) 답이 «보내지 않는다(null)» 일 수 있고, 다시 읽기 전에 중앙 로그인 답도 읽는다 — 다시 읽는다는 사실은 그대로다.
 ok(/const resolve = async \(\): Promise<RunPick(?: \| null)?> => \{[\s\S]{0,320}await refreshNodes\(/.test(codeOnly),
