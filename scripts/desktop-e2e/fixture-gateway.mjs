@@ -54,6 +54,11 @@ async function kitBundle(root, box) {
 const AGENT_BANNER = "import{createRequire as __cr}from'node:module';import{fileURLToPath as __f}from'node:url';import{dirname as __d}from'node:path';const require=__cr(import.meta.url);const __filename=__f(import.meta.url);const __dirname=__d(__filename);";
 /** (#6252) 노드 에이전트 묶음 — 게이트웨이 /api/ui/node-agent 와 같은 꼴(agent.mjs + node_modules/node-pty). dist 빌드(tsc) 없이 소스에서 바로 묶는다. */
 function nodeAgentBundle(root, box) {
+  //  실제 빌드(scripts/build-node-agent.mjs)와 묶는 법이 갈리면 시험은 나가는 것과 다른 것을 묶고도 초록이다 — 갈렸으면 여기서 멈춘다.
+  const real = readFileSync(join(root, "scripts", "build-node-agent.mjs"), "utf8");
+  if (!real.includes(AGENT_BANNER) || !/external:\s*\["node-pty"\]/.test(real)) {
+    throw new Error("scripts/build-node-agent.mjs 의 banner · external 이 시험용 묶음(fixture-gateway.mjs nodeAgentBundle)과 다르다 — 둘을 맞춰라");
+  }
   const stage = mkdtempSync(join(box, "agent-"));
   buildSync({
     entryPoints: [join(root, "src", "node", "agent.ts")], bundle: true, platform: "node", format: "esm", target: "node20",
