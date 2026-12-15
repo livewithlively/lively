@@ -2585,7 +2585,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     if (!uuid || uuid.length > 128 || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(uuid)) throw new HttpError(400, "uuid 형식 오류");
     const tp = typeof body.transcript_path === "string" ? body.transcript_path.trim() : "";
     const transcriptPath = tp && tp.length <= 1024 && !tp.includes("\0") && (tp.startsWith("/") || /^[A-Za-z]:[\\/]/.test(tp)) ? tp : null;
-    // ⚠ 소유자 불일치를 **200 으로 답하지 않는다**(2026-08-18 실측) — 훅은 응답 본문이 아니라 HTTP 상태(`r.ok`)로
+    // ⚠ 소유자 불일치를 **200 으로 답하지 않는다**(2026-08-18 실측) — 구 훅은 응답 본문이 아니라 HTTP 상태(`r.ok`)로
     //  성공을 판정해 dedup 플래그(`<box>.<uuid>.mapped`)를 쓴다. 그래서 종전의 `200 {ok:false}` 는 **거부를 성공으로
     //  기록**해 그 세션을 영구 무매핑으로 굳혔다(재시도 없음 → 대화창이 영영 "기록 없음"). /active 와 동형으로 403.
     //  레코드 없음은 여기서 안 막는다 — 그건 거부가 아니라 '박스 행이 없다'이고, 바로 아래 노드 경로가 받는다.
@@ -2608,8 +2608,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //   진짜 하네스는 (박스, 대화)당 한 번만 보고하므로 다시 덮지 않는다(실측 2026-12-12: 같은 세션이 사이드바에 두 줄 · 기록 줄의
     //   이어받기가 «이 대화는 지금 열려 있어요» 로 막힘). 위의 «id·경로 짝» 검사는 이걸 못 막는다 — Codex 경로엔 Codex id 가 들어 있다.
     //   보고한 하네스 = 훅이 밝힌 값(#6123 이후 훅) · 없으면 대화 파일 경로의 꼴(그 전 훅 — 노드의 훅이 갈리기 전에도 막는다).
-    //  ⚠ 200 으로 답한다. #2151 의 «못 적었으면 200 금지» 는 **다시 보내면 적힐 수 있는** 실패 얘기다. 이건 영영 적지 않을 보고라
-    //   훅이 그 (박스, 그 대화) 짝을 «보고 끝» 으로 적고 그만 보내는 게 맞다 — 박스 하네스의 대화(다른 짝)는 영향이 없다.
+    //  200과 ok:false로 미적용을 알린다. 같은 코덱스 이벤트에 복사된 훅과 코덱스 훅이 함께 돌 수 있어,
+    //  훅은 ok:true일 때만 자기 하네스의 보고를 완료 처리한다(#6349).
     const foreign0 = foreignReportReply(st0, body.harness, transcriptPath);
     if (foreign0) { res.json(foreign0); return; }
     const rowOk = await setClaudeSessionId(req.params.id, uuid, idOf(userOf(req)), transcriptPath);
@@ -2622,7 +2622,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const nodeId = nodeOfSession(req.params.id);
       if (nodeId) mapOk = await setNodeSessionMap(req.params.id, nodeId, uuid, idOf(userOf(req)), transcriptPath).catch(() => false);
     }
-    // ⚠ #2151 — 못 적었으면 **200 으로 답하지 않는다.** 훅은 응답 본문이 아니라 HTTP 상태(`r.ok`)만 보고
+    // ⚠ #2151 — 못 적었으면 **200 으로 답하지 않는다.** 구 훅은 응답 본문이 아니라 HTTP 상태(`r.ok`)만 보고
     //  1회성 dedup 플래그(`<box>.<uuid>.mapped`)를 쓴다. 종전의 `200 {ok:false}` 는 그래서 **실패를 성공으로
     //  기록**해, 그 (box, uuid) 조합을 영원히 다시 보고하지 않게 만들었다 = 그 세션은 영구 무매핑 →
     //  복원이 늘 후보 picker(2026-08-27 실측: 이 계정의 복원 가능 claude 세션 124개 중 51개가 이 상태였다).
