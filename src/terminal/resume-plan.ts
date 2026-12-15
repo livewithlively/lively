@@ -30,7 +30,7 @@ export interface ResumePlan { resume?: string; resumePick?: true }
 export interface ResumePlanInput {
   /** 훅 보고·내구 맵·저장 경로에서 얻은 대화 id. 없으면 이어받을 좌표 자체가 없다. */
   mappedId: string | null;
-  /** 그 세션의 하네스 — 대화 파일 규약이 실측된 것은 claude 뿐이다(존재 확인도 claude 에서만 뜻이 있다). */
+  /** 그 세션의 하네스 — 존재를 잴 수 있는 것은 claude(규약 경로)와 codex(훅 보고 경로, #6302 resume-check.ts)뿐이다. */
   harness: string;
   check: ResumeCheck;
   branch: ResumeBranch;
@@ -43,7 +43,7 @@ export interface ResumePlanInput {
  *  ② «있다» 확답 → 그 id 로 정밀 복원(종전과 같다).
  *  ③ «없다» 확답 → **새 대화.** 그 대화가 이 기계에 없으면 피커에 걸릴 것도 없다(위 머리말).
  *  ④ «모른다» → 종전 동작 그대로.
- *     · claude 가 아닌 하네스: 저장 규약이 미실측이라 검사 자체를 안 한다 → 종전대로 그 id 로 시도한다.
+ *     · claude 가 아닌 하네스: 잴 근거가 없으면(규약 미실측 · codex 는 보고 경로가 없거나 못 믿을 때) → 종전대로 그 id 로 시도한다.
  *     · claude + 노드 갈래: 종전에도 확인 없이 그 id 로 시도했다(그 파일이 노드에 있어 못 물었다) → 그대로.
  *     · claude + 박스 갈래: 종전에 확인 실패를 «없다» 로 접어 피커로 갔다 → 그대로 피커.
  */
