@@ -30,6 +30,7 @@ const bad = (name, why) => { fail++; console.error(`FAIL ${name} — ${why}`); }
 // 스텁 게이트웨이 — 받은 POST 를 기록. 각 요청의 (method, path, body) 를 남긴다.
 let reqs = [];
 let nextStatus = 200;   // 다음 응답 상태코드(실패 재시도 검증용 — 1회 쓰고 200 으로 복귀)
+let nextMappingReply;
 let holdBackgroundReport;
 const server = http.createServer((req, res) => {
   let body = "";
@@ -42,6 +43,9 @@ const server = http.createServer((req, res) => {
       const hold = holdBackgroundReport;
       holdBackgroundReport = null;
       hold(() => res.end("{}"));
+    } else if (req.url.endsWith("/claude-uuid")) {
+      res.end(JSON.stringify(nextMappingReply ?? { ok: true }));
+      nextMappingReply = undefined;
     } else res.end("{}");
   });
 });
@@ -63,7 +67,7 @@ function runHook(input, env = {}, resetRequests = true) {
         LIVELY_SESSION_ID: BOX,
         //  #6123 — 시험을 띄운 자리의 신호를 물려받지 않는다: 사람 세션(kind=human) 안의 `claude -p` 에서 이 시험을 돌리면 훅이
         //   «안쪽 실행» 으로 보고 보고를 끊어 시험 전부가 빨개진다(nested-run.mjs). 그 판정은 E23 이 env 를 직접 줘서 잰다.
-        LIVELY_SESSION_KIND: "", CLAUDE_CODE_ENTRYPOINT: "", CLAUDE_CODE_SESSION_ATTENDED: "",
+        LIVELY_SESSION_KIND: "", LIVELY_HARNESS: "claude", CLAUDE_CODE_ENTRYPOINT: "", CLAUDE_CODE_SESSION_ATTENDED: "",
         ...env,
       },
       stdio: ["pipe", "ignore", "ignore"],
@@ -207,7 +211,7 @@ function runHook(input, env = {}, resetRequests = true) {
   nextStatus = 503;                                   // 1차 보고는 실패
   const r1 = await runHook({ session_id: sid, hook_event_name: "SessionStart", source: "startup" });
   const flagDir = join(TMP, "lively-hooks");
-  const mapped = `${BOX}.${sid}.mapped`;
+  const mapped = `${BOX}.${sid}.claude.mapped`;
   const doneAfterFail = existsSync(join(flagDir, mapped));
   // 쿨다운(60초)만 남아야 한다 — 완료 플래그가 있으면 영구 포기다.
   rmSync(join(flagDir, `${mapped}.try`), { force: true });   // 쿨다운 지난 상황을 흉내
@@ -222,6 +226,38 @@ function runHook(input, env = {}, resetRequests = true) {
 const fresh = () => rmSync(join(TMP, "lively-hooks"), { recursive: true, force: true });   // 상태·스로틀 플래그 초기화
 const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/active`)
   .map((x) => { try { return JSON.parse(x.body).state; } catch { return null; } });
+
+// A copied Claude hook can run first on the same Codex event. Its rejection must leave the native hook free to report.
+{
+  fresh();
+  const sid = `codex-mapping${++n}`;
+  const flagDir = join(TMP, "lively-hooks");
+  const codexFlag = join(flagDir, `${BOX}.${sid}.codex.mapped`);
+  const start = { session_id: sid, hook_event_name: "SessionStart", source: "startup", transcript_path: `/tmp/.codex/sessions/rollout-${sid}.jsonl` };
+  const codex = { LIVELY_HARNESS: "codex" };
+  const reports = (requests) => requests.filter((x) => x.path.endsWith("/claude-uuid")).map((x) => JSON.parse(x.body).harness);
+
+  nextMappingReply = { ok: false, ignored: "foreign-harness" };
+  const ignored = reports(await runHook(start, { LIVELY_HARNESS: "claude" }));
+  const confirmedForeign = readdirSync(flagDir).some((name) => name.endsWith(".mapped"));
+  const cooling = reports(await runHook(start, { LIVELY_HARNESS: "claude" }));
+  const native = reports(await runHook(start, codex));
+  const confirmedNative = existsSync(codexFlag);
+  const done = reports(await runHook(start, codex));
+  if (ignored.join() === "claude" && !confirmedForeign && cooling.length === 0 && native.join() === "codex" && confirmedNative && done.length === 0) {
+    ok("E12b 다른 하네스의 미적용 응답은 완료가 아니며 본 코덱스는 즉시 보고한다");
+  } else bad("E12b 복사된 훅과 본 훅", JSON.stringify({ ignored, confirmedForeign, cooling, native, confirmedNative, done }));
+
+  fresh();
+  mkdirSync(flagDir, { recursive: true });
+  writeFileSync(join(flagDir, `${BOX}.${sid}.mapped`), "");
+  writeFileSync(join(flagDir, `${BOX}.${sid}.mapped.try`), "");
+  const repair = reports(await runHook(start, codex));
+  const repaired = reports(await runHook(start, codex));
+  repair.join() === "codex" && existsSync(codexFlag) && repaired.length === 0
+    ? ok("E12c 예전 완료 표식이 있는 세션도 수정 후 한 번 다시 보고한다")
+    : bad("E12c 예전 표식 복구", JSON.stringify({ repair, repaired }));
+}
 
 // ── E13: 턴 시작(UserPromptSubmit) → busy ──────────────────────────────────────────
 // 종전엔 '지금 작업 중'을 게이트웨이가 pane 제목의 브라유 스피너 글리프로 추측했다(UI 가 바뀌면 조용히 깨지고,
@@ -629,7 +665,7 @@ if (process.platform !== "win32") {
     ...await runHook({ session_id: NEW, hook_event_name: "UserPromptSubmit", prompt: "챗지피티 로그인했어", transcript_path: tp }, bg),
   ];
   const b1 = uuidBody(r1), got = boxPosts(r1);
-  const mapped = existsSync(join(TMP, "lively-hooks", `${BOX}.${NEW}.mapped`));
+  const mapped = existsSync(join(TMP, "lively-hooks", `${BOX}.${NEW}.claude.mapped`));
   (b1.uuid === NEW && b1.continues === OLD && b1.harness === "claude" && b1.transcript_path === tp && mapped && ["/active", "/last-prompt"].every((p) => got.includes(p)))
     ? ok("E26 B1 ★옮겨 이어 간 작업 → /claude-uuid {uuid: 새, continues: 옛} · 단계 · 마지막 말도 박스로 · .mapped")
     : bad("E26 B1 옮겨 이어 간 작업의 보고", JSON.stringify({ b1, got, mapped }));
