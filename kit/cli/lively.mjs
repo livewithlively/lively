@@ -4094,7 +4094,7 @@ ${bold("작업")}
   workspace              지금 매여 있는 워크스페이스 + 이 PC 노드가 같은 곳을 보고 있는지
       switch             다른 워크스페이스로 옮기기 ${dim("(다시 로그인 — 노드·MCP 도 함께 따라갑니다)")}
   resume <세션id>         다른 환경/멤버에서 만든 내 세션을 이 PC 로 이어받기 ${dim("--node <id>  --print(내려받기만)")}
-  backfill                이 PC 의 기존 claude 대화 기록을 중앙에 소급 업로드(웹뷰에 과거 세션도) ${dim("--dry-run")}
+  backfill                이 PC 의 기존 대화 기록을 중앙에 소급 업로드 ${dim("--harness claude|codex (기본 claude)  --dry-run")}
   share [<세션id>]         이 세션(진행 중 포함)을 팀원과 공유 — 최신 내용 올리고 열람 링크 출력 ${dim("--node <id>  --json")}
   delegate "<작업>"       무거운 작업을 워커/중앙에 위탁 — 진행을 미러하며 결과 출력 후 종료 ${dim('예: lively delegate "테스트 실행" --ram 2048')}
       --repo <이름> [--ref main]  대상 레포 자동 준비(공유 base→worktree, cwd 로)  ${dim("--ram/--cpu/--disk N  --docker  --node <id>  --timeout <초>")}
@@ -4238,7 +4238,7 @@ async function cmdBackfill(args) {
 }
 async function cmdShare(args) {
   const { sessionCommands } = await import(new URL("./cmd-session.mjs", import.meta.url));
-  return sessionCommands(cliCtx()).cmdShare(args);
+  return sessionCommands({ ...cliCtx(), shellSession }).cmdShare(args);
 }
 
 // lively file address <경로> · file path <주소> · file url <주소> [--put] [--ttl 초] [--json] — 파일 주소(#4673).
@@ -4411,9 +4411,9 @@ async function dispatch(cmd, o, argv) {
     // reclaim — 이 PC 의 프로젝트 폴더에서 파생물 회수(#2621). 서버 workspace_reclaim 과 **같은 코어**.
     case "reclaim": return cmdReclaim(argv.slice(argv.indexOf("reclaim") + 1));
     case "node-action": return cmdNodeAction(argv.slice(argv.indexOf("node-action") + 1));
-    // resume — 다른 환경에서 내 세션 이어받기(#905 C1). 중앙 트랜스크립트를 이 PC 로 내려 claude --resume.
+    // resume — 다른 환경에서 내 세션 이어받기(#905 C1). 중앙 기록을 받은 하네스로 대화를 연다.
     case "resume": return cmdResume(argv.slice(argv.indexOf("resume") + 1));
-    // backfill — 이 머신의 기존 claude 트랜스크립트를 중앙에 소급 업로드(#905 C1). 웹뷰에 과거 세션도 보이게.
+    // backfill — 이 머신의 하네스 기록을 중앙에 소급 업로드(#905 C1).
     case "backfill": return cmdBackfill(argv.slice(argv.indexOf("backfill") + 1));
     case "share": return cmdShare(argv.slice(argv.indexOf("share") + 1));
     // file — 파일 주소(#4673): 세션 안 경로 ↔ 주소 · 서명 주소. 나머지 인자 원형 보존(빈칸 든 경로).

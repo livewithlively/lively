@@ -28,7 +28,7 @@ import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 // 툴 이름은 하네스마다 다르다(대소문자·MCP 접두어 형태까지) — 문자열을 여기 박으면 그 하네스에서 판정이
 //  **항상 false** 가 되어 세션 상태·기록 인정이 통째로 무음이 된다. 반드시 표에서 파생한다(#1519 §4).
-import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isForeignCursorInvocation, isShellEdit, recordForkLaunch, subagentIdsOf, recordPendingFileName, sessionTokenFromFile } from "./harness-registry.mjs";
+import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isForeignCursorInvocation, isShellEdit, isRecordForkTaskName, recordForkLaunch, subagentIdsOf, recordPendingFileName, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
 import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext, recordModeHint, pendingRecordForkCount } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
@@ -335,15 +335,36 @@ try {
   //  자식마다 파일인 이유는 recordPendingFileName 주석(병렬로 띄운 두 fork 의 등록이 서로를 덮지 않게).
   try {
     const fork = recordForkLaunch(HARNESS, tool, input?.tool_input, input?.tool_response);
+    const codexRecordPath = (id) => HARNESS === "codex" && id.startsWith("/") && isRecordForkTaskName(id.split("/").at(-1));
+    // 진행 중 파일과 다른 접두를 써 Stop의 진행 중 개수에 들어가지 않게 한다.
+    const finishedFile = (id) => join(FLAG_DIR, ".finished-" + recordPendingFileName(sid, id));
     if (fork) {
       mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
       const id = fork.agentId || String(input?.tool_use_id ?? "");
-      writeFileSync(join(FLAG_DIR, recordPendingFileName(sid, id)), "");   // 매번 쓴다 — mtime 이 TTL 의 기준이다
+      const pending = join(FLAG_DIR, recordPendingFileName(sid, id));
+      writeFileSync(pending, "");
+      // 코덱스 자식이 PostToolUse 보다 먼저 종료될 수 있다. 그 완료 표시를 소비해 이미 끝난 일의 표식을 다시 세우지 않는다.
+      if (codexRecordPath(id)) {
+        const done = finishedFile(id);
+        try {
+          const age = Date.now() - statSync(done).mtimeMs;
+          unlinkSync(done);
+          if (age < 60_000) unlinkSync(pending);
+        } catch { /* 아직 끝나지 않았거나 종료 훅이 이미 걷었다 */ }
+      }
     } else if (event === "SubagentStop") {
       // 자식 id 가 여럿일 수 있다(codex v2 = 스레드 id + agent_path — 띄울 때 표시에 쓴 건 경로다, #6302). 어느 이름이든 지운다.
       const readHead = (p) => { const fd = openSync(p, "r"); try { const b = Buffer.alloc(4096); return b.toString("utf8", 0, readSync(fd, b, 0, 4096, 0)); } finally { closeSync(fd); } };
       for (const id of subagentIdsOf(HARNESS, input, readHead)) {
-        try { unlinkSync(join(FLAG_DIR, recordPendingFileName(sid, id))); } catch { /* 기록 fork 가 아니었다 */ }
+        const pending = join(FLAG_DIR, recordPendingFileName(sid, id));
+        if (codexRecordPath(id)) {
+          mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
+          const done = finishedFile(id);
+          writeFileSync(done, "");
+          try { unlinkSync(pending); unlinkSync(done); } catch { /* 부모의 PostToolUse를 기다린다. */ }
+        } else {
+          try { unlinkSync(pending); } catch { /* 기록 fork 가 아니었다 */ }
+        }
       }
     }
   } catch { /* fail-open — 표시를 못 남기면 게이트가 종전대로 동작할 뿐 */ }

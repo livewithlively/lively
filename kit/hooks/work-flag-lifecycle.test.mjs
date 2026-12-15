@@ -714,6 +714,19 @@ if (process.platform !== "win32") {
     b.length === 1 && b[0].state === "idle" && b[0].bg === 1
       ? ok("E27e 다른 기록 fork 가 아직 돌면 idle 에 그 수(bg:1)를 싣는다") : bad("E27e 남은 fork", `실제=${JSON.stringify(b)}`);
   }
+  {
+    fresh();
+    const sid = `cx${++n}`;
+    const child = join(SANDBOX, `child-${n}.jsonl`);
+    const parent = parentRollout(false);
+    writeFileSync(child, JSON.stringify({ type: "session_meta", payload: { agent_path: "/root/record_1" } }) + "\n");
+    await runHook({ session_id: sid, hook_event_name: "SubagentStop", agent_id: "019c-child",
+      transcript_path: parent, agent_transcript_path: child }, cdx);
+    await runHook({ session_id: sid, hook_event_name: "PostToolUse", tool_name: "collaborationspawn_agent",
+      tool_input: { task_name: "record_1", fork_turns: "all" }, tool_response: '{"task_name":"/root/record_1"}', transcript_path: parent }, cdx);
+    !readdirSync(flagDir).some((f) => f.includes(`${sid}.writeback-`))
+      ? ok("E27f 코덱스 자식이 띄우기 훅보다 먼저 끝나도 진행 중 표시가 남지 않는다") : bad("E27f 완료 후 표시", "완료하거나 진행 중인 자식 표시가 남음");
+  }
 }
 
 server.close();

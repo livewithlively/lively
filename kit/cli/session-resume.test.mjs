@@ -22,19 +22,26 @@ let pass = 0; const ok = (n) => { pass++; console.error(`ok  ${n}`); };
 
 // ── 가짜 게이트웨이 — 세션별 소유/바이트/트랜스크립트. ──
 const TRANSCRIPT = '{"type":"user","message":{"content":"안녕"}}\n{"type":"assistant","message":{"content":"네"}}\n';
+const CODEX_SID = "00000000-0000-0000-0000-000000000601";
+const STAMP = "2026-12-15T04:10:20.100Z";
+const CODEX_TRANSCRIPT = JSON.stringify({
+  type: "session_meta", timestamp: STAMP,
+  payload: { id: CODEX_SID, timestamp: STAMP, cwd: os.tmpdir(), source: "cli", thread_source: "user" },
+}) + "\n";
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, "http://x");
   const m = u.pathname.match(/^\/api\/ui\/v6\/sessions\/([^/]+)\/log(\/watermark)?$/);
   if (!m) { res.writeHead(404); return res.end(); }
   const sid = decodeURIComponent(m[1]);
+  const body = sid === CODEX_SID ? CODEX_TRANSCRIPT : TRANSCRIPT;
   // 소유권 모사: 'notmine' 은 워터마크 403(비소유자), 'empty' 는 bytes 0, 그 외는 소유자+내용 있음.
   if (m[2] === "/watermark") {
     if (sid === "notmine") { res.writeHead(403, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "이 세션 로그의 소유자가 아닙니다" })); }
-    const bytes = sid === "empty" ? 0 : Buffer.byteLength(TRANSCRIPT);
+    const bytes = sid === "empty" ? 0 : Buffer.byteLength(body);
     res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ bytes, capture: { enabled: true } }));
   }
   // 로그 원문(x-ndjson).
-  res.writeHead(200, { "content-type": "application/x-ndjson" }); res.end(TRANSCRIPT);
+  res.writeHead(200, { "content-type": "application/x-ndjson" }); res.end(body);
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
@@ -50,12 +57,12 @@ for (const b of ["claude", "codex"]) writeNoopBin(STUB_BIN, b);
 // CLI 를 격리 HOME + 격리 cwd 로 실행. --print 라 claude 는 안 뜬다.
 //  ⚠ **async spawn 필수** — 가짜 게이트웨이가 이 프로세스에 있어, spawnSync 로 블로킹하면 이벤트루프가 멈춰
 //    자식의 요청을 서버가 못 받아 교착한다(child↔server 상호대기).
-function runResume(sid, extra = []) {
-  const home = fs.mkdtempSync(path.join(root, "home-"));
+function runResume(sid, home = fs.mkdtempSync(path.join(root, "home-"))) {
   const cwd = fs.mkdtempSync(path.join(root, "work-"));
   return new Promise((resolve) => {
-    const c = spawn(process.execPath, [CLI, "resume", sid, "--print", "--node", "", ...extra], {
-      cwd, env: { ...process.env, ...offlineLivelyEnv(), PATH: pathWith(STUB_BIN), LIVELY_HOME: home, LIVELY_GATEWAY_URL: BASE, LIVELY_TOKEN: "t" },
+    const c = spawn(process.execPath, [CLI, "resume", sid, "--print", "--node", ""], {
+      cwd, env: { ...process.env, ...offlineLivelyEnv(), PATH: pathWith(STUB_BIN), LIVELY_HOME: home,
+        CODEX_HOME: path.join(home, "codex-private"), LIVELY_GATEWAY_URL: BASE, LIVELY_TOKEN: "t" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
@@ -96,6 +103,26 @@ try {
     assert.match(file.replace(/\\/g, "/"), /\.claude\/projects\//, "claude 프로젝트 경로로 물질화");   // 구분자 무관(#1510)
     assert.equal(fs.readFileSync(file, "utf8"), TRANSCRIPT, "✅ 중앙 트랜스크립트를 그대로 로컬에 물질화");
     ok("✅ 소유자 → 트랜스크립트 물질화 + claude --resume 준비");
+  }
+
+  {
+    const home = fs.mkdtempSync(path.join(root, "home-"));
+    const r = await runResume(CODEX_SID, home);
+    assert.equal(r.status, 0, r.out);
+    assert.ok(r.out.includes(`codex resume ${CODEX_SID}`), r.out);
+    const rollout = path.join(home, "codex-private", "sessions", "2026", "12", "15", `rollout-2026-12-15T04-10-20-${CODEX_SID}.jsonl`);
+    assert.equal(fs.readFileSync(rollout, "utf8"), CODEX_TRANSCRIPT);
+
+    fs.appendFileSync(rollout, '{"type":"event_msg","payload":{"type":"task_complete"}}\n');
+    const longer = fs.readFileSync(rollout, "utf8");
+    assert.equal((await runResume(CODEX_SID, home)).status, 0);
+    assert.equal(fs.readFileSync(rollout, "utf8"), longer, "진행 중 로컬 기록 보존");
+
+    const other = CODEX_TRANSCRIPT.replace(STAMP, "2026-12-14T04:10:20.100Z");
+    fs.writeFileSync(rollout, other);
+    assert.equal((await runResume(CODEX_SID, home)).status, 1);
+    assert.equal(fs.readFileSync(rollout, "utf8"), other, "서로 다른 기록을 덮어쓰지 않는다");
+    ok("코덱스 복원은 CODEX_HOME과 날짜 경로를 쓰고 기존 기록을 보존");
   }
 
   // ── 잘못된 세션 id → 사용법(2) ──
