@@ -13,10 +13,11 @@ function hex(value: string, fallback: string): string {
 function face(node: HTMLElement | null): { image?: string; text: string; background: string; foreground: string } {
   const style = node ? getComputedStyle(node) : null;
   const image = node?.querySelector('img')?.getAttribute('src') || '';
+  const background = hex(style?.backgroundColor || '', '');
   return {
     ...(/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(image) && image.length <= 262144 ? { image } : {}),
     text: [...(node?.textContent?.trim() || '?')].slice(0, 3).join(''),
-    background: hex(style?.backgroundColor || '', '#153D33'), foreground: hex(style?.color || '', '#ffffff'),
+    background: background || '#153D33', foreground: background ? hex(style?.color || '', '#ffffff') : '#ffffff',
   };
 }
 export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls: Controls, select: (page: DockPage) => void): void {
