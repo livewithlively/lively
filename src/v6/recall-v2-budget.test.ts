@@ -3,19 +3,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  BUDGET_CACHE_MS, type DecisionBudgetRaw, daysToReset, fetchDecisionBudget, judgeDecisionBudget, liveDecisionBudget, resetDecisionBudgetCache,
+  BUDGET_CACHE_MS, type DecisionBudgetRaw, burnPerDay, daysToReset, fetchDecisionBudget, judgeDecisionBudget, keyLabel, liveDecisionBudget, resetDecisionBudgetCache,
 } from "./recall-v2-budget.js";
 
 const DEC = (day: number, hour = 0) => Date.UTC(2026, 11, day, hour);   // 2026년 12월(31일) — 1일 0시 = 지난 날 0
 const MID = DEC(16);                                                   // 15일 지남
 
 /** 키 상태 + 잔액 — 빠진 칸은 기본값(넉넉함). */
-function raw(o: { balance?: number | null; limit?: number | null; rem?: number | null; reset?: string | null; monthly?: number | null; keyError?: string; keyStatus?: number | null; balanceError?: string } = {}): DecisionBudgetRaw {
+function raw(o: { balance?: number | null; limit?: number | null; rem?: number | null; reset?: string | null; monthly?: number | null; weekly?: number | null; daily?: number | null; keyError?: string; keyStatus?: number | null; balanceError?: string } = {}): DecisionBudgetRaw {
   const keyOk = o.keyError === undefined;
   return {
     checked_at: new Date(MID).toISOString(),
     key: keyOk ? {
-      label: "lively-recall-decision (prod)", usage: 1, usage_daily: 0.1,
+      label: "lively-recall-decision (prod)", usage: 1, usage_daily: o.daily ?? null, usage_weekly: o.weekly ?? null,
       usage_monthly: o.monthly === undefined ? 0.5 : o.monthly,
       limit: o.limit === undefined ? 20 : o.limit, limit_remaining: o.rem === undefined ? 19.5 : o.rem, limit_reset: o.reset === undefined ? "monthly" : o.reset,
     } : null,
@@ -171,6 +171,33 @@ test("G23 키 상태에 칸이 빠져도 죽지 않는다 — 하루 양은 null
   assert.equal(b.level, "ok");
 });
 
+test("하루 양 — 달 중간에 만든 키는 이번 주 평균이 정한다(2026-12-15 실측 재현: 이달 평균 $0.047 · 실제 약 $0.5)", () => {
+  const now = Date.UTC(2026, 11, 15, 8, 25);   // 화요일 — 이번 주 1.35일 · 이달 14.35일
+  const b = judgeDecisionBudget(raw({ monthly: 0.6785, weekly: 0.6785, daily: 0.2693, balance: 10.029 }), now);
+  assert.equal(b.burn_per_day, Math.round((0.6785 / ((now - Date.UTC(2026, 11, 14)) / 86_400_000)) * 1e4) / 1e4);
+  assert.ok(b.burn_per_day! > 0.45 && b.burn_per_day! < 0.55, String(b.burn_per_day));
+  assert.ok(b.days_left_balance! > 19 && b.days_left_balance! < 21, String(b.days_left_balance));
+});
+
+test("하루 양 — 오늘 쓴 양이 가장 크면 그것(늘려 잡지 않는다)", () => {
+  assert.equal(burnPerDay({ usage_monthly: 3, usage_weekly: null, usage_daily: 0.9 }, MID), 0.9);   // 이달 평균 0.2
+});
+
+test("하루 양 — 주 첫날 이른 시각이면 나누는 날수는 최소 1일", () => {
+  const mon6 = Date.UTC(2026, 11, 21, 6);   // 월요일 6시 — 이번 주 0.25일
+  assert.equal(burnPerDay({ usage_monthly: 2, usage_weekly: 0.3, usage_daily: 0.3 }, mon6), 0.3);
+  assert.equal(burnPerDay({ usage_monthly: null, usage_weekly: null, usage_daily: null }, mon6), null);
+  assert.equal(burnPerDay(null, mon6), null);
+});
+
+test("키 이름 — 가린 키는 끝자리만(«…b3e») · 사람이 붙인 이름은 그대로 · 끝자리가 없는 키 모양은 버린다", () => {
+  assert.equal(keyLabel("sk-or-v1-f47...b3e"), "…b3e");
+  assert.equal(keyLabel("lively-recall-decision (prod)"), "lively-recall-decision (prod)");
+  assert.equal(keyLabel("sk-or-v1-abcdef0123"), null);
+  assert.equal(keyLabel(""), null);
+  assert.equal(keyLabel(null), null);
+});
+
 test("판정 입력이 없으면 unknown", () => {
   assert.equal(judgeDecisionBudget(null, MID).level, "unknown");
 });
@@ -199,7 +226,8 @@ function fakeFetch(routes: Record<string, { status?: number; body?: unknown; thr
   }) as typeof fetch;
   return { f, calls };
 }
-const KEY_BODY = { data: { label: "prod", usage: 2.5, usage_daily: 0.4, usage_monthly: 1.5, limit: 20, limit_remaining: 18.5, limit_reset: "monthly" } };
+//  label 은 실측(2026-12-15)대로 이름이 아니라 가린 키다.
+const KEY_BODY = { data: { label: "sk-or-v1-f47...b3e", usage: 2.5, usage_daily: 0.4, usage_weekly: 0.9, usage_monthly: 1.5, limit: 20, limit_remaining: 18.5, limit_reset: "monthly" } };
 const CREDITS_BODY = { data: { total_credits: 115, total_usage: 104.78 } };
 //  가짜 키 — 조각으로 이어 만든다(키 모양 리터럴을 남기면 시크릿 스캔이 잡는다).
 const SECRET = ["or", "test", "decision", "key", "TESTSECRET", "0123"].join("-");
@@ -210,7 +238,9 @@ test("G21 키 상태와 잔액을 결정모델 키로 함께 읽는다(배선) �
   assert.deepEqual(calls.map((c) => c.url).sort(), ["https://openrouter.ai/api/v1/credits", "https://openrouter.ai/api/v1/key"]);
   assert.ok(calls.every((c) => c.auth === `Bearer ${SECRET}`));
   assert.equal(r.key?.usage_monthly, 1.5);
+  assert.equal(r.key?.usage_weekly, 0.9);
   assert.equal(r.key?.limit_remaining, 18.5);
+  assert.equal(r.key?.label, "…b3e", "가린 키는 끝자리만");
   assert.equal(Math.round(r.balance! * 100) / 100, 10.22);
   assert.equal(r.key_error, null);
 });
@@ -261,7 +291,7 @@ test("G24 어떤 결과에도 키 값이 실리지 않는다", async () => {
   ]) {
     const r = await fetchDecisionBudget(SECRET, { fetchImpl: fakeFetch(routes).f, env: {} as NodeJS.ProcessEnv, nowMs: MID });
     const out = JSON.stringify({ r, j: judgeDecisionBudget(r, MID) });
-    assert.ok(!out.includes(SECRET) && !out.includes("TESTSECRET") && !out.includes("should-not-leak"), out);
+    assert.ok(!out.includes(SECRET) && !out.includes("TESTSECRET") && !out.includes("should-not-leak") && !out.includes("sk-or"), out);
   }
 });
 

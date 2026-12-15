@@ -494,7 +494,7 @@ test("F7c 치기 full — 오늘 경로: 에코 미확인(claude)이면 호스�
   assert.deepEqual(r.sentTo("keys"), [{ step: "keys", id: ID, down: 0, enter: true }]);
   assert.equal(e.seen.length, 2);
   assert.deepEqual(r.onGateway(), []);
-  //  claude 외 하네스는 입력칸 문법을 모르므로 Enter 를 더 누르지 않는다(종전과 같다) · 붙여넣기도 안 한다 · 화면도 안 본다(#4818 W2·W8).
+  //  코덱스의 일반 문자 입력은 Enter를 더 누르거나 입력창을 다시 보지 않는다(#4818 W2·W8).
   const other = rig();
   const oexec = await outboxExecFor(ID, other.deps);
   assert.deepEqual(await sendReadyRow({ text: "안녕", kind: "prompt" }, "codex", oexec, echoes(["timeout"]).echo),
@@ -512,6 +512,31 @@ test("E13 control 행(설정 명령) + full — sent/control-no-echo · 에코�
     { kind: "mark", status: "sent", error: "control-no-echo" });
   assert.equal(e.seen.length, 0);
   assert.equal(r.sentTo("keys").length, 0);
+});
+
+test("코덱스의 일반 질문은 호스트에 키 입력 대신 붙여넣어 물음표가 본문으로 들어간다", async () => {
+  const question = "제출 양식도 필요해? 본문만 내면 되지?";
+  const cases: Array<[string, string, "prompt" | "control", boolean]> = [
+    [question, "codex", "prompt", true],
+    ["?", "codex", "prompt", true],
+    ["본문을 제출해", "codex", "prompt", false],
+    ["주소 ?page=2를 열어", "codex", "prompt", true],
+    ["/tmp/report.md도 제출해야 해?", "codex", "prompt", true],
+    ["/review 빠진 게 있어?", "codex", "prompt", false],
+    ["!ls 보고서?", "codex", "prompt", false],
+    ["/model 이름?", "codex", "control", false],
+    [question, "grok", "prompt", false],
+    [question, "claude", "prompt", true],
+  ];
+  for (const [text, harness, kind, paste] of cases) {
+    const r = rig();
+    const outcome = await sendReadyRow({ text, kind }, harness, await outboxExecFor(ID, r.deps), echoes(["confirmed"]).echo);
+    assert.deepEqual(r.sentTo("type"), [{ step: "type", id: ID, text, ...(paste ? { paste } : {}) }], text);
+    assert.deepEqual(outcome, kind === "control"
+      ? { kind: "mark", status: "sent", error: "control-no-echo" }
+      : { kind: "mark", status: "delivered" });
+    assert.equal(r.sentTo("keys").length, 0);
+  }
 });
 
 // ── #4818 제출 지킴이 — 에코를 기다리는 동안 입력칸을 보고, 우리 글이 남아 있을 때만 Enter ───────────────────────────
