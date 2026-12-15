@@ -267,11 +267,20 @@ export function knDocPart(ctx: PartCtx): Part {
   root.addEventListener('mouseup', (e: MouseEvent) => { if (e.button === 3 && trail.length > 1) { e.preventDefault(); back(); } });
 
   void show();
+  //  #6256 다른 기기에서 이 탭에 다른 문서를 폈다(사람이 이 창에 돌아왔다) — 그 문서로 처음부터. 같은 문서면 그대로(읽던 자리 · 따라간 길).
+  const offContent = ctx.onContent?.(() => {
+    const m = kdocOf(ctx.id, ctx.slot);
+    const cur = trail[trail.length - 1];
+    if (!m || (cur && cur.row.name === m.n)) return;
+    trail.length = 0;
+    trail.push({ row: { name: m.n, title: m.t || '', rel: relOf(m.n) }, top: 0 });
+    void show({ keepFocus: true });
+  }) ?? null;
   return {
     root,
     tick: () => { void recheck(); },
     //  켜진 탭을 또 눌렀다 — 맨 위로(문서 처음부터).
     reselect: () => { if (curScroll) curScroll.scrollTop = 0; },
-    destroy: () => { seq++; },
+    destroy: () => { seq++; offContent?.(); },
   };
 }
