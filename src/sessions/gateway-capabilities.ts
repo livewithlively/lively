@@ -96,10 +96,15 @@ export interface GatewayCapabilities {
    *  undefined 이고 그 판정은 «막지 않음» 이다 — 노드 세션은 그 사람 컴퓨터의 Claude 라 이 정책은 안내문으로만 닿는다.
    */
   memberAiConnectorsPolicy?: () => Promise<"allowed" | "blocked" | "unknown">;
+  /**
+   * 새 클라우드 컨테이너를 띄워도 되나(#6266 — 플랜의 주간 컴퓨팅 크레딧). 안 되면 402 를 던진다. 계정 서버에 묻는다 → 게이트웨이 전용.
+   *  노드 에이전트에는 등록이 없어 undefined 다 — 사람 컴퓨터의 세션은 크레딧을 쓰지 않는다.
+   */
+  assertCloudCompute?: () => Promise<void>;
 }
 
 /** 선언된 능력 이름 — 배선 가드가 이 목록으로 index.ts 를 검사한다(추가하면 가드가 자동으로 요구한다). */
-export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "memberAiConnectorsPolicy"] as const;
+export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "memberAiConnectorsPolicy", "assertCloudCompute"] as const;
 
 const caps: GatewayCapabilities = {};
 

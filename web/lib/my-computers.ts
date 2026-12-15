@@ -90,8 +90,47 @@ export interface UsageView {
   humanHours: number;
   embedMonth: number;
   workspaces: Array<{ name: string; folderBytes: number }>;
+  plan: PlanView | null;
+}
+/** 지금 이 워크스페이스의 플랜(#6266). 한도를 걸지도 예고하지도 않은 워크스페이스면 null — 화면은 종전대로 그린다. */
+export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean }
+export interface PlanView {
+  label: string;
+  /** 한도를 거는 중인가. false 면 startsAt 부터 건다 */
+  enforced: boolean;
+  startsAt: string | null;
+  resetsAt: string | null;
+  compute: PlanMeterView;
+  storage: PlanMeterView;
+  blockMessage: string | null;
 }
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+function readMeter(raw: unknown): PlanMeterView | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  return { used: num(m.used), limit: typeof m.limit === 'number' && Number.isFinite(m.limit) ? m.limit : null, over: m.over === true, warn: m.warn === true };
+}
+/** 계정 서버의 plan 칸 → 화면 모양. 모양이 아니면 null. */
+export function readPlan(raw: unknown): PlanView | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Record<string, unknown>;
+  const compute = readMeter(p.compute), storage = readMeter(p.storage), label = str(p.label);
+  if (!compute || !storage || !label) return null;
+  return {
+    label, enforced: p.enforced === true, startsAt: str(p.starts_at) ?? null, resetsAt: str(p.resets_at) ?? null,
+    compute, storage, blockMessage: p.block_compute === true ? (str(p.block_message) ?? null) : null,
+  };
+}
+/** 플랜의 한도를 넘었나 — 사이드바의 빨간 점. 예고만 한 동안은 아니다. */
+export function planOver(p: PlanView | null): boolean { return !!p && p.enforced && (p.compute.over || p.storage.over); }
+/** «12월 21일(월) 0시» — 크레딧은 한국 시각으로 찬다. 보는 사람의 시간대로 바꾸지 않는다. */
+export function kstHourText(iso: string | null): string {
+  const ms = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms + 9 * 3600000);
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일(${'일월화수목금토'[d.getUTCDay()]}) ${d.getUTCHours()}시`;
+}
 
 /** GET /api/ui/me/usage 의 답 → 화면이 쓸 모양. available:false(셀프호스트)나 모양이 아니면 null. */
 export function readUsage(raw: unknown): UsageView | null {
@@ -120,6 +159,7 @@ export function readUsage(raw: unknown): UsageView | null {
       const r = w && typeof w === 'object' ? (w as Record<string, unknown>) : null;
       return r && str(r.name) ? [{ name: String(r.name), folderBytes: num(r.folder_bytes) }] : [];
     }),
+    plan: readPlan(o.plan),
   };
 }
 

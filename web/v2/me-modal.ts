@@ -43,6 +43,7 @@ import { autoPane } from './me-auto.js';   // #1898 [자동으로 하는 일] �
 import { adminDirectory, type AdminDirGroup } from '../admin-shell.js';
 import { loadAdmin } from '../admin-rerender.js';
 import { computerPane } from './me-computer.js';   // #5965 «내 컴퓨터» — 내 컴퓨터 목록(웹 · 앱) + 이 PC 설정(앱)
+import { planOver } from '../lib/my-computers.js';
 import { fetchUsage, usagePane } from './me-usage.js';   // #5965 «사용량» — app.lvly.io/usage 를 설정 창으로
 
 export interface MeModalOpts {
@@ -181,7 +182,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
       el('span', { text: '로그아웃' })));
 
   //  #5965 — 사용량이 한도를 넘었으면 사이드바의 «사용량» 옆에 빨간 점. 앱이 곧장 워크스페이스로 들어가 계정 홈의 경고를 못 보는 자리를 메운다.
-  if (navBtns.has('usage')) void fetchUsage().then((u) => { if (u && u.status === 'over') navBtns.get('usage')?.append(el('span', { class: 'v2me-nav-dot', 'aria-label': '한도 넘음' })); }).catch(() => { /* 칸이 말한다 */ });
+  if (navBtns.has('usage')) void fetchUsage().then((u) => { if (u && (u.status === 'over' || planOver(u.plan))) navBtns.get('usage')?.append(el('span', { class: 'v2me-nav-dot', 'aria-label': '한도 넘음' })); }).catch(() => { /* 칸이 말한다 */ });
   panel.append(head, el('div', { class: 'v2me-body' }, navEl, contEl));
   back.append(panel);
   openOverlay(back);
