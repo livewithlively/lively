@@ -115,14 +115,16 @@ async function recordStage(db: Db, memberId: string, appId: string, at: Date, no
   let episode: StopEpisode | null = null;
   if (stage === 3) {
     const units = notice.stoppedUnits ?? {};
+    const stops = Object.entries(units);
     const prior = row.stop_episode;
-    const continuing = prior !== null && Object.entries(units).some(([id, since]) => prior.units[id] === since);
+    const continuing = prior !== null && stops.some(([id, since]) => prior.units[id] === since);
     const legacyKeys = prior === null
       ? [...new Set(Object.values(units).map((since) => `stopped:${since}`).filter((key) => history[key] === 3))]
       : [];
-    let pendingDate = continuing && prior.pendingDate;
-    if (legacyKeys.length && !Object.entries(history).some(([key, value]) => value === 3 && !key.startsWith("stopped:"))) {
-      // 옛 중단 키는 날짜가 있는 알림에도 붙었다. 날짜 없는 실제 발송만 복원할 수 있다.
+    // 새로 멈춘 단위가 있으면 같은 로그인이라고 볼 수 없다. 다음 점검으로 넘어가도 날짜를 연결할 근거는 복원하지 않는다.
+    let pendingDate = continuing && prior.pendingDate && stops.every(([id, since]) => prior.units[id] === since);
+    if (stops.length === 1 && legacyKeys.length && !Object.entries(history).some(([key, value]) => value === 3 && !key.startsWith("stopped:"))) {
+      // 옛 중단 키로는 단위 하나의 실패만 가리킬 수 있다. 날짜 없는 실제 발송도 확인한다.
       const sent = await db.query(
         `SELECT 1 FROM org_app_notification WHERE tenant_id=${TENANT_DEFAULT_EXPR}
           AND member_id=$1 AND app_id=$2 AND dedupe_key=ANY($3::text[]) LIMIT 1`,

@@ -246,6 +246,18 @@ try {
       `ai-login-ends:claude:${new Date(at).toISOString()}:3`));
   }));
 
+  await t("RR2 기한 모르는 A의 단위가 남아 있어도 이미 끝난 새 로그인 B를 알림", () => withTwoUnits(async (_first, run) => {
+    await health(other, "login_broken", "slack", NOW - HOUR);
+    const expired = (endsAt) => ({ ...activeLogin(endsAt), timeLimit: true });
+    assert.equal((await run(NOW, expired(null))).sent, 1);
+    const endB = NOW + DAY;
+    await health(other, "login_broken", "notion", endB);
+    assert.equal((await run(endB, expired(null))).sent, 0, "기한 없는 관측으로는 이어지는 중단을 반복해서 알리지 않음");
+    assert.equal((await run(endB + 6 * HOUR, expired(endB))).sent, 1, "새 중단이 있으면 옛 날짜 없는 알림을 새 기한에 연결하지 않음");
+    assert.equal((await run(endB + 12 * HOUR, expired(endB))).sent, 0);
+    assert.deepEqual(await stages(other), [3, 3]);
+  }));
+
   await t("RR2 유효한 로그인을 관측한 뒤 기한 없는 옛 종료를 새 날짜에 연결하지 않음", async () => {
     await reset();
     const targets = new Map([[a, { assigned: true, stopped: true, stoppedUnits: { 1: NOW - HOUR } }]]);
