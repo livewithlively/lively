@@ -131,13 +131,14 @@ async function PAGE_PHONE(inner) {
   const R = {}; const errors = [];
   window.addEventListener("error", (e) => errors.push(String(e.message || e)));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const make = async (w) => {
+  const make = async (w, native) => {
     const f = document.createElement("iframe");
     f.style.cssText = `width:${w}px;height:700px;border:0;display:block`;
     f.srcdoc = inner;
     document.body.append(f);
     await new Promise((r) => f.addEventListener("load", r, { once: true }));
     const W = f.contentWindow, D = f.contentDocument;
+    if (native) W.webkit = { messageHandlers: { livelyPhoneDock: { postMessage: native } } };
     W.addEventListener("error", (e) => errors.push("in: " + String(e.message || e)));
     const root = D.getElementById("v2-root");
     const mc = W.Mob.mountMobileChrome(root, D.getElementById("v2-side"), D.getElementById("v2-aside"));
@@ -278,6 +279,33 @@ async function PAGE_PHONE(inner) {
     R.p10.reopens = !pad.isConnected && D.querySelectorAll(".v2-pad").length === 1;
     t.f.remove();
   }
+  // P11 — 실제 플랫폼 메시지를 흉내 내고 웹 독과 시스템 독을 함께 표시하지 않는지 확인한다.
+  {
+    const messages = [];
+    const t = await make(640, (state) => messages.push(state));
+    const W = t.f.contentWindow, D = t.f.contentDocument;
+    const dock = D.querySelector(".v2-phone-dock");
+    const dockState = () => [messages.at(-1)?.visible, messages.at(-1)?.page, W.getComputedStyle(dock).opacity];
+    const tapNative = (detail) => W.dispatchEvent(new W.CustomEvent("lively:native-dock-select", { detail }));
+    t.mc.setRoute("#/"); await sleep(100);
+    const home = dockState();
+    tapNative("sources");
+    const sourceNavigation = W.location.hash;
+    t.mc.setRoute("#/sources"); await sleep(100);
+    const sources = dockState();
+    const cover = D.createElement("div");
+    cover.style.cssText = "position:fixed;inset:0;z-index:9999";
+    D.body.append(cover); await sleep(100);
+    const covered = dockState();
+    tapNative("sessions");
+    const blockedNavigation = W.location.hash;
+    cover.remove(); await sleep(100);
+    const restored = dockState();
+    await t.resize(641);
+    W.dispatchEvent(new W.Event("resize")); await sleep(100);
+    R.p11 = { home, sourceNavigation, sources, covered, blockedNavigation, restored, wide: dockState()[0] };
+    t.f.remove();
+  }
   // P7 — setSide 를 부르지 않은 셸(종전 임베더)
   {
     const t = await make(800);
@@ -334,6 +362,9 @@ same(P.p9wide, 0, "P9 #5820 넓은 폭 앱 찾기엔 「바로가기」 가 없�
 same(P.p9wideMenu, { rightMenu: ["목록에서 빼기"], buttonMenu: ["목록에서 빼기"] }, "P9 데스크톱 앱 타일의 우클릭과 단추는 같은 메뉴를 연다");
 same(P.p10, { clean: true, opens: true, scrollKeepsMenuClosed: true, holdOpensMenu: true, holdDoesNotLaunch: true, dismissStarts: true, reopens: true },
   "P10 모바일 앱 찾기 — 메뉴 표시 억제, 터치 전환, 스크롤과 길게 누르기 구분, 닫는 도중 다시 열기");
+same(P.p11, { home: [true, "home", "0"], sourceNavigation: "#/sources", sources: [true, "sources", "0"],
+  covered: [false, "sources", "1"], blockedNavigation: "#/sources", restored: [true, "sources", "0"], wide: false },
+  "P11 시스템 독 소비자가 있으면 웹 독을 가리고, 팝업 뒤로 물러나며, 넓은 폭에서 꺼진다");
 same(P.p6close, no, "P6 [모든 앱] 을 누르면 그 목록 서랍이 닫힌다(#5820 — 종전: 같은 탭을 다시 누르면 닫힌다)");
 same(P.p7, { before: { menu: true, drawer: false, sheet: null }, after: { menu: true, drawer: true, sheet: null } }, "P7 setSide 를 부르지 않은 셸 — 종전 그대로(☰ 가 서고 서랍이 열린다)");
 same(P.errors, [], "P  페이지 예외 없음");

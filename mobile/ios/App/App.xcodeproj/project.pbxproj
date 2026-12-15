@@ -18,6 +18,7 @@
 		9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* CapacitorView.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
 		9DDEB9F403BF5984DA6BEE9C /* LivelyBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96CFA3655904F312CD966E09 /* LivelyBridgeViewController.swift */; };
+		C6213D0C0000000000000001 /* LivelyDockController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6213D0C0000000000000002 /* LivelyDockController.swift */; };
 		F4B509F06D4FFFBFBEF9B57A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 181F44B05AA862E9AD5C0F87 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
@@ -35,6 +36,7 @@
 		9575E846302683BC004C1ED7 /* CapacitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorView.swift; sourceTree = "<group>"; };
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		96CFA3655904F312CD966E09 /* LivelyBridgeViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LivelyBridgeViewController.swift; sourceTree = "<group>"; };
+		C6213D0C0000000000000002 /* LivelyDockController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivelyDockController.swift; sourceTree = "<group>"; };
 		F3FB04AEDEEB8E9F2818EF5E /* App.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -80,6 +82,7 @@
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
 				96CFA3655904F312CD966E09 /* LivelyBridgeViewController.swift */,
+				C6213D0C0000000000000002 /* LivelyDockController.swift */,
 				181F44B05AA862E9AD5C0F87 /* PrivacyInfo.xcprivacy */,
 				F3FB04AEDEEB8E9F2818EF5E /* App.entitlements */,
 			);
@@ -172,6 +175,7 @@
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 				9DDEB9F403BF5984DA6BEE9C /* LivelyBridgeViewController.swift in Sources */,
+				C6213D0C0000000000000001 /* LivelyDockController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
