@@ -14,7 +14,7 @@ async function run() {
   let localCalls=0,starts=0,importCalls=0,currentId='this';
   const keys=['claude','codex','antigravity','cursor','grok'];
   const devices=[{id:'this',name:'My laptop',online:true,harnesses:['claude','codex'],logins:{claude:false,codex:false}},
-    {id:'other',name:'Office',online:true,harnesses:['claude','grok'],logins:{claude:true}},
+    {id:'other',name:'Office',online:true,harnesses:['claude','grok'],logins:{claude:false}},
     {id:'third',name:'Third',online:true,harnesses:[],logins:{}},
     {id:'offline',name:'Sleeping',online:false,harnesses:['claude'],logins:{claude:true}},
     {id:'fourth',name:'Fourth',online:true,harnesses:['codex'],logins:{codex:true}}];
@@ -33,6 +33,8 @@ async function run() {
   const rect=n=>{const b=n.getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height,b:b.bottom,r:b.right};};
   r.cards=[...active().querySelectorAll('.ob-ai-card')].map(rect);
   const before=rect(document.getElementById('panel'));
+  await list.focusPcLogin('this','codex');
+  r.pcAction={selected:active().dataset.device, focus:document.activeElement.textContent, missing:item('grok').querySelector('.ob-ai-go').textContent, localCalls};
   item('codex').querySelector('button').click();await sleep(50);
   const panel=active().querySelector('.aiacct-login'); r.localCalls=localCalls;
   r.overlay={before,after:rect(document.getElementById('panel')),panel:rect(panel),files:rect(document.getElementById('files')),card:rect(item('codex').querySelector('.ob-ai-card'))};
@@ -41,8 +43,10 @@ async function run() {
   panel.querySelector('.cnh-ai-close').click();r.closed=panel.hidden;
   item('codex').querySelector('.ob-ai-card').click();r.same=panel===active().querySelector('.aiacct-login')&&!panel.hidden;r.reopenCalls=localCalls;
   devices[0].id='registered';currentId='registered';await list.reload();await sleep(30);r.registrationPreserved=panel===active().querySelector('.aiacct-login')&&!panel.hidden;
-  pick('Office');await sleep(30);r.hiddenDisplays=[...host.querySelectorAll('.cnh-device-cards[hidden]')].map(n=>getComputedStyle(n).display);r.office={on:!!item('claude').querySelector('.ob-ai-ok'),grok:item('grok').textContent};
-  item('grok').querySelector('button').click();await sleep(20);r.remote={guide:!!active().querySelector('.cnh-device-guide'),starts,localCalls};
+  await list.focusPcLogin('other','claude');
+  r.hiddenDisplays=[...host.querySelectorAll('.cnh-device-cards[hidden]')].map(n=>getComputedStyle(n).display);
+  r.office={id:active().dataset.device, focus:document.activeElement.textContent, grok:item('grok').textContent, signedIn:list.pcStatus('other','claude').loggedIn};
+  item('claude').querySelector('button').click();await sleep(20);r.remote={guide:active().querySelector('.cnh-device-guide')?.textContent,starts,localCalls};
   selector.querySelector('.cnh-device-more').click();pick('Sleeping');await sleep(30);
   r.offline={id:active().dataset.device,disabled:active().querySelectorAll('.ob-ai-unavailable').length,buttons:active().querySelectorAll('.ob-ai-go').length,visible:[...selector.querySelectorAll('.cnh-device-tabs .cnh-device')].map(n=>n.textContent)};
   pick('이 컴퓨터');await sleep(20);item('codex').querySelector('.ob-ai-card').click();r.returnSame=panel===active().querySelector('.aiacct-login')&&!panel.hidden;r.returnCalls=localCalls;
@@ -57,7 +61,9 @@ assert.deepEqual(r.errors,[]);assert.equal(r.initial.tabs,4);assert.equal(r.init
 assert.ok(r.cards.every(c=>c.h===150&&c.y===r.cards[0].y));
 assert.equal(r.localCalls,1);assert.ok(r.closed&&r.same&&r.closeRestored);assert.equal(r.reopenCalls,1);assert.ok(r.registrationPreserved);
 assert.equal(r.overlay.before.h,r.overlay.after.h);assert.ok(r.overlay.panel.y>=r.overlay.card.b);assert.ok(r.overlay.panel.r<=r.overlay.files.x||r.overlay.panel.y>=r.overlay.files.b);
-assert.ok(r.hiddenDisplays.every(s=>s==='none'));assert.ok(r.office.on);assert.match(r.office.grok,/확인 안 됨/);assert.deepEqual(r.remote,{guide:true,starts:0,localCalls:1});
+assert.deepEqual(r.pcAction,{selected:'@this',focus:'로그인',missing:'연결',localCalls:0});
+assert.ok(r.hiddenDisplays.every(s=>s==='none'));assert.equal(r.office.id,'other');assert.equal(r.office.focus,'로그인');assert.equal(r.office.signedIn,false);assert.match(r.office.grok,/확인 안 됨/);
+assert.match(r.remote.guide,/Office에서 Lively 앱을 열고.*\[로그인\]/);assert.equal(r.remote.starts,0);assert.equal(r.remote.localCalls,1);
 assert.equal(r.offline.disabled,5);assert.equal(r.offline.buttons,0);assert.ok(r.offline.visible.some(t=>t.includes('Sleeping')));
 assert.ok(r.returnSame);assert.equal(r.returnCalls,1);assert.ok(r.narrow);assert.deepEqual(r.central,{on:0,cards:5});assert.deepEqual(r.centralRoute,{starts:1,importCalls:0,localCalls:1});
 console.log('import-device-ai-runtime: device selection, isolation, progress preservation and overlay geometry passed');

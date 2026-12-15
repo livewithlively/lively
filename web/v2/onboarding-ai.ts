@@ -24,6 +24,7 @@ import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
 export interface AiAccountRow extends AiLoginAccount {
   disabled?: boolean;
   statusText?: string;
+  loginRequired?: boolean;
   loggedIn: boolean | null;
   /** 무엇으로 쟀나 — probe 면 목록이 로그인을 재지 않았다(모름으로 온다). */
   how?: string;
@@ -102,6 +103,7 @@ export interface AiList {
   reload(): Promise<void>;
   /** (#6237) 그 AI 의 **중앙 컴퓨터** 로그인 칸을 편다(내 컴퓨터가 이미 연결돼 있어도). 펴지 못했으면(없는 AI · 이미 중앙 로그인) 거짓. */
   openCentral(key: string): boolean;
+  focusAction?(key: string): void;
   /** 지금 그린 그 AI 의 줄 — 없으면 null. */
   row(key: string): AiAccountRow | null;
 }
@@ -294,6 +296,9 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
       if (shown === it.a.key) { const next = [...items.values()].find((x) => x.panel); showPanel(next ? next.a.key : ''); }
     }
     if (on !== was || !it.act.firstElementChild || !!it.act.querySelector('.ob-ai-unavailable') !== !!a.disabled) { it.act.innerHTML = actHtml(a); wireGo(it); }
+    const action = it.act.querySelector<HTMLButtonElement>('.ob-ai-go');
+    const text = a.loginRequired ? '로그인' : '연결';
+    if (action && action.textContent !== text) action.textContent = text;
     paintSub(it);
     if (on && !was) connected(it);
   };
@@ -427,5 +432,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     void reload();
   };
   if (hooks.loadRows) void reload(); else void prepare();
-  return { reload, openCentral, close: () => showPanel(''), row: (key: string) => items.get(key)?.a ?? null };
+  return { reload, openCentral, close: () => showPanel(''), row: (key: string) => items.get(key)?.a ?? null,
+    focusAction: (key) => items.get(key)?.act.querySelector<HTMLButtonElement>('.ob-ai-go:not([hidden]):not(:disabled)')?.focus(),
+  };
 }

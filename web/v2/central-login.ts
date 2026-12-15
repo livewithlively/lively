@@ -16,25 +16,30 @@ import { josa } from '../lib/studio-flow.js';
 /** 로그인 자리가 서는 가져오기 칸(주소의 둘째 마디) — AI 칸. */
 export const CENTRAL_LOGIN_PANE = '_ai';
 const AI_KEY_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const PC_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
+export type ImportLoginTarget = { ai: string; back: string | null; pc?: string };
 /** 돌아갈 주소로 받는 꼴 — 셸 주소(#/…)이고 가져오기 자신이 아닐 때만(돌아간 곳이 또 이 자리면 맴돈다). */
 const backOk = (b: string): boolean => b.startsWith('#/') && !/^#\/connect(?:[/?]|$)/.test(b) && b.length <= 512;
 
-/** (순수) 가져오기의 중앙 로그인 자리 주소. back 이 받을 꼴이 아니면 싣지 않는다. */
-export function centralLoginHref(ai: string, back?: string | null): string {
+/** 가져오기의 AI 로그인 주소. PC가 있으면 해당 PC의 카드를 가리킨다. */
+export function centralLoginHref(ai: string, back?: string | null, pc?: string): string {
   const q = new URLSearchParams({ login: ai });
+  if (pc !== undefined) q.set('pc', pc);
   if (back && backOk(back)) q.set('back', back);
   return '#/connect/' + CENTRAL_LOGIN_PANE + '?' + q.toString();
 }
 /** (순수) 주소의 login · back 을 읽는다 — login 이 하네스 키 꼴이 아니면 null. */
-export function readCentralLogin(params: URLSearchParams): { ai: string; back: string | null } | null {
+export function readCentralLogin(params: URLSearchParams): ImportLoginTarget | null {
   const ai = String(params.get('login') || '');
-  if (!AI_KEY_RE.test(ai)) return null;
+  const pc = params.get('pc');
+  if (!AI_KEY_RE.test(ai) || (pc !== null && !PC_ID_RE.test(pc))) return null;
   const b = String(params.get('back') || '');
-  return { ai, back: backOk(b) ? b : null };
+  const back = backOk(b) ? b : null;
+  return pc === null ? { ai, back } : { ai, back, pc };
 }
-/** 가져오기의 중앙 로그인 자리를 새 탭으로 연다(같은 주소의 탭이 이미 있으면 그 탭으로). 지금 탭은 그대로다. */
-export function openCentralLogin(ai: string, back?: string | null): void {
-  requestOpenRoute(centralLoginHref(ai, back), true);
+/** 가져오기 탭을 열고 사용자가 쓰던 화면을 보존한다. */
+export function openImportLogin(ai: string, back?: string | null, pc?: string): void {
+  requestOpenRoute(centralLoginHref(ai, back, pc), true, true);
 }
 
 /**
@@ -46,7 +51,14 @@ export function aiObj(label: string): string { return Object.hasOwn(AI_OBJ, labe
 
 export type CentralChoice = 'login' | 'alt' | null;
 /** (순수) 창의 글 — 시험이 문구를 이 함수로 본다. */
-export function centralLoginCopy(label: string, alt: string | null): { title: string; msg: string; line: string; login: string; alt: string | null } {
+export function centralLoginCopy(label: string, alt: string | null, pc?: string): { title: string; msg: string; line: string; login: string; alt: string | null } {
+  if (pc) return {
+    title: `${pc}에서 ${label} 로그인이 필요해요`,
+    msg: `가져오기에서 ${pc}의 ${label} 카드로 이동해요. 로그인은 ${pc}의 Lively 앱에서 진행해 주세요.`,
+    line: '하던 화면에 쓰던 글을 남겨 둘게요.',
+    login: '가져오기에서 로그인',
+    alt: null,
+  };
   return {
     title: `중앙 컴퓨터에 ${label} 로그인이 필요해요`,
     msg: `이 세션은 중앙 컴퓨터에서 열려요. 중앙 컴퓨터에서 ${aiObj(label)} 쓰려면 ${label} 계정을 한 번 연결해야 해요.`,
@@ -60,8 +72,8 @@ export function centralLoginCopy(label: string, alt: string | null): { title: st
  * 창 — label: 사람 말 AI 이름(Claude · ChatGPT). alt: 그 AI 가 로그인된 내 컴퓨터 이름(있을 때만 버튼).
  *  답: 'login' 로그인하러 간다 · 'alt' 내 컴퓨터에서 연다 · null 취소(Esc · 바깥 누름 포함). 창을 닫는 그 순간 답한다.
  */
-export function askCentralLogin(o: { label: string; alt?: string | null }): Promise<CentralChoice> {
-  const c = centralLoginCopy(o.label, o.alt || null);
+export function askImportLogin(o: { label: string; alt?: string | null; pc?: string }): Promise<CentralChoice> {
+  const c = centralLoginCopy(o.label, o.alt || null, o.pc);
   return new Promise((resolve) => {
     let done = false;
     const opener = document.activeElement as HTMLElement | null;

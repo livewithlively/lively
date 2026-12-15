@@ -140,7 +140,7 @@ export function nodeOptions(nodes: RunNode[], want?: RunWant | null): NodeOpt[] 
   const auto = defaultNodeId(nodes, want);
   return [
     { v: '', t: '자동 · ' + (auto ? nodeName(nodes, auto) : '중앙 컴퓨터'), off: false },
-    //  (#6237) 로그인 전인 자리는 잠그지 않는다 — 고를 수 있고, [시키기] 때 무엇을 해야 하는지 말한다(중앙: 로그인하러 가기 · 내 PC: 세션 안에서 로그인).
+    //  (#6237) 로그인 전인 자리는 잠그지 않는다 — 고를 수 있고, [시키기] 때 무엇을 해야 하는지 말한다(가져오기에서 로그인).
     { v: NODE_CENTRAL, t: '중앙 컴퓨터' + (needsLoginAt(nodes, '', want) ? NEED_LOGIN : ''), off: false },
     ...nodes.map((n) => ({
       v: n.id,
@@ -156,7 +156,7 @@ export function nodeWhere(nodes: RunNode[], pref: string, want?: RunWant | null)
   //  (#6237) 그 자리에서 쓸 AI 가 로그인 전이면 무엇이 일어나는지 덧붙인다.
   const ai = (want && (want.label || want.ai)) || 'AI';
   const login = !needsLoginAt(nodes, ch.id, want) ? ''
-    : ch.id ? ` 이 컴퓨터의 ${ai}는 로그인 전이라 세션이 열리면 먼저 로그인을 물어요.`
+    : ch.id ? ` 이 컴퓨터의 ${ai} 로그인은 가져오기에서 할 수 있어요.`
     : ` 중앙 컴퓨터에 ${ai} 로그인이 필요해요. 보낼 때 안내할게요.`;
   if (ch.fellBack) {
     const why = ch.fellBack.why === 'offline' ? '지금 꺼져 있어' : ch.fellBack.why === 'gone' ? '지금 목록에 없어' : '띄울 수 있는 AI 를 못 찾아';

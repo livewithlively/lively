@@ -138,6 +138,7 @@ const bundle = buildSync({
 
 async function PAGE_MAIN() {
   const R = {};
+  Object.defineProperty(Navigator.prototype, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (X11; Linux x86_64) Lively" });
   //  브라우저 기본 확인 창은 화면을 멈춘다(헤드리스에서는 시험이 통째로 서 버린다) — 가로채 몇 번 불렸나만 센다. 화면은 제 확인 창(confirmDialog)을 쓴다.
   let nativeConfirms = 0; window.confirm = () => { nativeConfirms++; return true; };
   const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
@@ -172,12 +173,13 @@ async function PAGE_MAIN() {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
     //  (#5999) 로그아웃할 수 있나(canLogout)는 서버가 준다 — 로그인된 내 계정일 때만 참(srv.canLogout 을 켠 장면에서만 싣는다).
+    if (p === "/api/ui/me/ai-accounts" && srv.deviceReadFails) return J({}, 503);
     if (p === "/api/ui/me/ai-accounts") return J({ accounts: srv.noAi ? [] : [
       { key: "claude", label: "Claude Code", installed: true, loggedIn: srv.claude, ...(srv.canLogout ? { canLogout: srv.claude === true, scope: "isolated", where: "내 홈" } : {}),
         //  (#6237) 켜 둔 내 컴퓨터의 Claude 로그인 — 장면이 srv.claudePc 를 줄 때만 싣는다.
         ...(srv.claudePc !== undefined ? { pc: { loggedIn: srv.claudePc, node: "mac" } } : {}) },
       { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex, ...(srv.canLogout ? { canLogout: srv.codex === true, scope: "isolated", where: "내 홈" } : {}) },
-    ] });
+    ], devices: srv.devices });
     if (post && p === "/api/ui/me/ai-accounts/logout") {
       const b = JSON.parse(String(init.body || "{}")); (srv.logouts = srv.logouts || []).push(b);
       if (b.harness === "claude") srv.claude = false; if (b.harness === "codex") srv.codex = false;
@@ -283,7 +285,7 @@ async function PAGE_MAIN() {
     me(!!o.admin); HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
-    cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, central: o.central || null, onDone: () => { log.done++; } });
+    cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login || null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
     for (let i = 0; i < 50; i++) { const l = host.querySelector(".cnh-loading"); if (l && l.hidden) break; await sleep(20); }
     await sleep(140);
     return log;
@@ -1172,7 +1174,7 @@ async function PAGE_MAIN() {
   await step("pc2", async () => {
     srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
     const n0 = startCalls().length;
-    await mount("normal", { pane: "_ai", central: { ai: "claude", back: "#/p/7" } });
+    await mount("normal", { pane: "_ai", login: { ai: "claude", back: "#/p/7" } });
     await sleep(300);
     const wait = { banner: banner(), card: cardOf("Claude"), starts: startCalls().slice(n0) };
     srv.claude = true;
@@ -1186,18 +1188,41 @@ async function PAGE_MAIN() {
   await step("pc3", async () => {
     srv = base(); srv.claude = true; srv.codex = false; srv.claudePc = false;
     const n0 = startCalls().length;
-    await mount("normal", { pane: "_ai", central: { ai: "claude", back: "#/" } });
+    await mount("normal", { pane: "_ai", login: { ai: "claude", back: "#/" } });
     await sleep(300);
     return { banner: banner(), starts: startCalls().slice(n0), card: cardOf("Claude") };
   });
   //  PC4 — 이 서버에 없는 AI 로 왔다(목록에 그 줄이 없다) → 띠가 그 사실과 할 일을 말한다(칸을 펴지 않는다).
   await step("pc4", async () => {
     srv = base(); srv.claude = false;
-    await mount("normal", { pane: "_ai", central: { ai: "grok", back: "#/" } });
+    await mount("normal", { pane: "_ai", login: { ai: "grok", back: "#/" } });
     await sleep(300);
     return { banner: banner(), text: (q(".cnh-central") || {}).textContent || "" };
   });
   //  PC5 — 내 컴퓨터만 연결된 줄의 [중앙 컴퓨터에도 연결] → 그 줄 아래 중앙 로그인 칸이 펴진다(원할 때 · 상민 «원하면»).
+  await step("pc6", async () => {
+    srv = base(); srv.claude = true;
+    srv.devices = [{ id: "mac", name: "Office", online: true, harnesses: ["claude"], logins: { claude: false } }];
+    let returns = 0;
+    await mount("normal", { pane: "_ai", login: { ai: "claude", pc: "mac", back: "#/" }, returnToSource: () => { returns++; return true; } });
+    const active = () => q('.cnh-device-cards:not([hidden])')?.dataset.device;
+    const wait = { banner: banner(), device: active(), focus: document.activeElement.textContent };
+    const pickCentral = () => press(qa('.cnh-device').find((b) => b.textContent.includes('중앙 컴퓨터')));
+    await pickCentral();
+    await press(q('.cnh-central [data-act="pc"]'));
+    srv.deviceReadFails = true;
+    await pickCentral();
+    const switched = { device: active(), action: q('.cnh-central [data-act="pc"]')?.textContent };
+    srv.deviceReadFails = false;
+    await press(q('.cnh-central [data-act="pc"]'));
+    const restored = active();
+    srv.devices[0].logins.claude = true;
+    window.dispatchEvent(new Event("focus")); await sleep(300);
+    const done = banner();
+    routes.length = 0;
+    await press(q('.cnh-central [data-act="back"]'));
+    return { wait, switched, restored, done, returns, routes: routes.slice() };
+  });
   await step("pc5", async () => {
     srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
     const n0 = startCalls().length;
@@ -2309,6 +2334,17 @@ t("PC4 이 서버에 없는 AI 로 왔다 → 띠가 그 사실과 할 일을 �
   const r = got("pc4");
   assert.ok(r.banner && r.banner.state === "wait" && r.banner.head === "이 서버에서는 Grok을 쓸 수 없어요", JSON.stringify(r.banner));
   assert.match(r.text, /내 컴퓨터를 고르거나 다른 AI를 골라/);
+});
+t("PC6 기기 로그인 안내는 현재 카드의 기기를 확인하고 원래 초안으로 복귀한다", () => {
+  const r = got("pc6");
+  assert.equal(r.wait.banner.state, "wait");
+  assert.equal(r.wait.device, "mac");
+  assert.equal(r.wait.focus, "로그인");
+  assert.deepEqual(r.switched, { device: "@central", action: "해당 컴퓨터 보기" });
+  assert.equal(r.restored, "mac");
+  assert.equal(r.done.state, "done");
+  assert.equal(r.returns, 1);
+  assert.deepEqual(r.routes, []);
 });
 t("PC5 중앙 기기에서 [연결] → 중앙 로그인만 한 번 시작한다", () => {
   const r = got("pc5");

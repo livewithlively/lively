@@ -128,6 +128,8 @@ export interface TabsApi {
   current(): ShellTab | null;
   add(route: string, opts?: { activate?: boolean; title?: string }): ShellTab;
   activate(tab: ShellTab): void;
+  openFromCurrent(route: string): void;
+  returnToSource(tab: ShellTab): boolean;
   /** 화면 표현이 상단 탭이든 좌측 앱 목록이든 같은 닫기 의미를 쓴다. */
   close(tab: ShellTab): void;
   /** 활성 탭의 라우트가 (hashchange 로) 바뀌었다 — 제목 다시 계산·저장. */
@@ -141,6 +143,7 @@ export interface TabsApi {
 
 export function createTabs(centerHost: HTMLElement, asideHost: HTMLElement, hooks: TabsHooks): TabsApi {
   const tabs: ShellTab[] = [];
+  const sourceTabs = new WeakMap<ShellTab, ShellTab>();
   let activeTab: ShellTab | null = null;
   let seq = 0;
   let stamp = 0;   // 마지막으로 찍은 «본 시각» — 다음 도장은 늘 이보다 크다(lib/tab-landing nextStamp)
@@ -514,6 +517,19 @@ export function createTabs(centerHost: HTMLElement, asideHost: HTMLElement, hook
     active: () => { if (!activeTab) activate(tabs[restoredActive] || mkTab('#/')); return activeTab!; },
     current: () => activeTab,
     add, activate, close,
+    openFromCurrent(route) {
+      const source = activeTab;
+      const existing = tabs.find((t) => sourceTabs.get(t) === source && t.route === route);
+      const tab = existing || add(route, { activate: false });
+      if (source) sourceTabs.set(tab, source);
+      activate(tab);
+    },
+    returnToSource(tab) {
+      const source = sourceTabs.get(tab);
+      if (!source || !tabs.includes(source)) return false;
+      activate(source);
+      return true;
+    },
     routed: (tab) => { const info = hooks.titleFor(tab.route); if (!info.provisional || !tab.title) tab.title = info.title; tab.noAside = info.noAside; paint(); save(); },
     find: (route) => tabs.find((t) => routeKey(t.route) === routeKey(route)),
     initial: () => tabs[restoredActive] || null,

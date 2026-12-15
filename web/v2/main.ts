@@ -835,6 +835,7 @@ export async function bootV2(): Promise<void> {
       //  세션은 홈에서 연다 — 세션 목록의 [세션 열기](paintSessAll onOpen)와 같이 구역을 홈으로 옮긴다.
       //   안 옮기면 프로젝트 탭(구역 «프로젝트»)에서 연 세션 옆에 프로젝트 사이드바가 남는다(#3870).
       if (routeKey(m.href).startsWith('s:')) setRailSection('home', { navigate: false });
+      if (m.rememberSource === true && ev.source === window) { tabsApi.openFromCurrent(m.href); return; }
       const hit = tabsApi.find(m.href);
       if (hit) tabsApi.activate(hit); else tabsApi.add(m.href);
       return;
@@ -2130,12 +2131,12 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       }
       //  #6237 — 중앙 컴퓨터 로그인 자리(#/connect/_ai?login=<AI>&back=<주소>, central-login.ts). 주소에 남겨 둔다 — 새로 고쳐도 같은 자리가 서고,
       //   같은 주소로 다시 오면 그 탭으로 간다(탭이 늘지 않는다). 이미 로그인했으면 띠가 «마쳤어요» 로 선다.
-      const central = readCentralLogin(params);
+      const login = readCentralLogin(params);
       const hub = (tab as any).hub as Hub | null | undefined;
-      if (hub && hub.alive() && !take) { hub.select(seg1 || null); if (central) hub.centralLogin(central.ai, central.back); }
+      if (hub && hub.alive() && !take) { hub.select(seg1 || null); hub.showLogin(login); }
       else {
         hub?.destroy();
-        (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive(), take: take ? take.split(',') : null, central, onDone: () => { void loadData().then(() => drawSide()); },
+        (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive(), take: take ? take.split(',') : null, login, returnToSource: () => tabsApi?.returnToSource(tab) ?? false, onDone: () => { void loadData().then(() => drawSide()); },
           onFirstRun: () => { if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); } } });
       }
     } else if (page === 'liv') {

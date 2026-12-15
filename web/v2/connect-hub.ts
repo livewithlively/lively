@@ -32,11 +32,11 @@ import {
 import { loadConnectStatus } from './connect-routes.js';
 import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from './connect.js';
 import { desktopDownloader, openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';
-import { aiRowOn, visibleAiRows, type AiAccountRow, type AiList } from './onboarding-ai.js';
-import { mountDeviceAiList } from './import-device-ai.js';
+import { aiRowOn, visibleAiRows, type AiAccountRow } from './onboarding-ai.js';
+import { mountDeviceAiList, type DeviceAiList } from './import-device-ai.js';
 import { openMeModal } from './me-modal.js';
 import { requestOpenRoute } from './ctx-registry.js';   // #6237 — 중앙 로그인을 마치고 하던 화면(탭)으로 돌아간다
-import { aiObj } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
+import { aiObj, type ImportLoginTarget } from './central-login.js';
 import { AI_LOGIN_PHASE, type AiLoginPhaseDetail } from '../ai-login-panel.js';
 import { clearWelcomeDeferred, markWelcomeSeen, OB_DONE_KEY, onboardingDone } from './welcome-state.js';
 import { startSetupWatch } from './setup-watch.js';
@@ -106,8 +106,9 @@ export interface HubOpts {
   drive?: HubDrive | null;
   /** 처음 설정 띠가 서거나 걷혔다 — 셸이 잠금을 다시 정한다(Hub.firstRun). */
   onFirstRun?: () => void;
-  /** (#6237) 중앙 컴퓨터 로그인 자리로 왔다(#/connect/_ai?login=<AI>&back=<주소> — central-login.ts). 처음 그릴 때 그 AI 의 중앙 로그인을 편다. */
-  central?: { ai: string; back: string | null } | null;
+  /** AI 세션을 보내기 전에 가져오기로 안내한 로그인 대상. */
+  login?: ImportLoginTarget | null;
+  returnToSource?: () => boolean;
 }
 
 /**
@@ -174,8 +175,7 @@ export interface Hub {
   alive(): boolean;
   /** 처음 설정 띠가 서 있나 — 서 있는 동안 셸은 다른 곳으로 못 가게 잠근다([나중에 할게요] · [홈으로]가 유일한 나가는 문 · 원준 2026-12-11). */
   firstRun(): boolean;
-  /** (#6237) 중앙 컴퓨터 로그인 자리를 세운다 — 그 AI 의 중앙 로그인 칸을 펴고 까닭 · 돌아갈 길을 띠로 말한다(central-login.ts). */
-  centralLogin(ai: string, back: string | null): void;
+  showLogin(target: ImportLoginTarget | null): void;
   destroy(): void;
 }
 
@@ -441,7 +441,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let help = false;
   /** (#6173) 첫 말을 맡기는 중 — 세션이 아직 없어도 창은 먼저 선다(윈도우 피드백 «창 뜨는 게 너무 오래 걸려 · 무조건 먼저 띄우고 로딩»). */
   let booting = false;
-  let aiList: (AiList & { destroy(): void }) | null = null;
+  let aiList: DeviceAiList | null = null;
   let busy = false;
   const starting = new Set<string>();
   let handoff = false;
@@ -934,40 +934,54 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       alive: () => !gone && aiHost.isConnected,
       onRows: () => { decorateAi(); paintCentral(); void reloadTiles(); },
       onEmpty: () => { paintCentral(); },
+      onDeviceChange: paintCentral,
       onOpen: () => openAiPage(),
     });
   };
 
-  /* ── (#6237) 중앙 컴퓨터 로그인 자리 ──
-   *  새 세션이 중앙에서 열리려는데 중앙 컴퓨터에 그 AI 로그인이 없어 넘어온 사람(central-login.ts). 띠가 까닭과 돌아갈 길을 말하고,
-   *  그 AI 의 중앙 로그인 칸을 곧바로 편다(목록이 그 줄을 그린 뒤 한 번). 로그인이 끝나면 띠가 «연결했어요» 와 [하던 화면으로] 를 앞세운다.
-   *  돌아가기는 늘 있다(탈출로는 상시) — 로그인 중에도 하던 화면을 먼저 볼 수 있다. 하던 화면은 그 탭 그대로 남아 있다(쓰던 글 포함). */
-  let central: { ai: string; back: string | null; opened: boolean } | null = opts.central ? { ai: opts.central.ai, back: opts.central.back, opened: false } : null;
-  const goBack = (): void => { if (central?.back) requestOpenRoute(central.back, true); };
+  // 새 세션을 열기 전에 넘어온 사람에게 로그인할 AI와 컴퓨터, 하던 화면으로 돌아가는 길을 보여 준다.
+  let login: (ImportLoginTarget & { opened: boolean }) | null = opts.login ? { ...opts.login, opened: false } : null;
+  const goBack = (): void => { if (login?.back && !opts.returnToSource?.()) requestOpenRoute(login.back, true); };
   function paintCentral(): void {
     if (gone) return;
-    if (!central) { aiCentral.hidden = true; aiCentral.replaceChildren(); return; }
-    const label = AI_BRAND[central.ai] || central.ai;
-    const row = aiList ? aiList.row(central.ai) : null;
-    const done = !!row && row.loggedIn === true;
-    //  목록이 그 줄을 그렸고 아직 중앙 로그인 전이면 한 번만 칸을 편다(열어 둔 칸을 사람이 닫았으면 다시 펴지 않는다).
-    if (row && !done && !central.opened && aiList) central.opened = aiList.openCentral(central.ai);
+    if (!login) { aiCentral.hidden = true; aiCentral.replaceChildren(); return; }
+    const { ai: key, pc } = login;
+    const label = AI_BRAND[key] || key;
+    const row = pc ? null : aiList?.row(key);
+    if (!login.opened && aiList) {
+      if (pc && aiList.pcStatus(pc, key)) { login.opened = true; void aiList.focusPcLogin(pc, key); }
+      else if (!pc && row && row.loggedIn !== true) login.opened = aiList.openCentral(key);
+    }
+    const device = pc ? aiList?.pcStatus(pc, key) : null;
+    const done = (pc ? device?.loggedIn : row?.loggedIn) === true;
     const ai = aiObj(label);
-    const head = done ? `중앙 컴퓨터에 ${label} 연결을 마쳤어요` : !row && aiList ? `이 서버에서는 ${ai} 쓸 수 없어요` : `중앙 컴퓨터에서 ${ai} 쓰려고 로그인해요`;
-    const sub = done ? '이제 중앙 컴퓨터에서도 이 AI로 세션을 열 수 있어요. 하던 화면에서 다시 보내 주세요.'
-      : !row && aiList ? '중앙 컴퓨터에 이 AI가 없어요. 하던 화면에서 내 컴퓨터를 고르거나 다른 AI를 골라 주세요.'
-      : '내 컴퓨터의 로그인은 그대로 두고, 중앙 컴퓨터에만 한 번 연결해요. 아래 안내를 따라 주세요.';
+    let head: string, sub: string;
+    if (!pc) {
+      head = done ? `중앙 컴퓨터에 ${label} 연결을 마쳤어요` : !row && aiList ? `이 서버에서는 ${ai} 쓸 수 없어요` : `중앙 컴퓨터에서 ${ai} 쓰려고 로그인해요`;
+      sub = done ? '이제 중앙 컴퓨터에서도 이 AI로 세션을 열 수 있어요. 하던 화면에서 다시 보내 주세요.'
+        : !row && aiList ? '중앙 컴퓨터에 이 AI가 없어요. 하던 화면에서 내 컴퓨터를 고르거나 다른 AI를 골라 주세요.'
+        : '내 컴퓨터의 로그인은 그대로 두고, 중앙 컴퓨터에만 한 번 연결해요. 아래 안내를 따라 주세요.';
+    } else if (device) {
+      head = `${device.name}에서 ${label} ${done ? '로그인을 마쳤어요' : '로그인이 필요해요'}`;
+      sub = done ? '하던 화면에서 다시 보내 주세요.' : !device.online ? '이 컴퓨터를 켜고 다시 확인해 주세요.'
+        : device.selected ? `${label} 카드의 버튼을 눌러 주세요.` : `${device.name}의 ${label} 카드를 열어 주세요.`;
+    } else {
+      head = device === undefined ? '선택한 컴퓨터를 확인하고 있어요' : '선택한 컴퓨터를 찾을 수 없어요';
+      sub = device === null ? '기기 관리에서 컴퓨터가 연결되어 있는지 확인해 주세요.' : '';
+    }
     aiCentral.hidden = false;
     aiCentral.dataset.state = done ? 'done' : 'wait';
     aiCentral.replaceChildren(
       el('div', { class: 'cnh-central-m' }, el('b', { text: (done ? '✓ ' : '') + head }), el('span', { text: sub })),
-      central.back ? el('button', { class: 'btn btn-sm ' + (done ? 'btn-primary' : 'btn-ghost'), type: 'button', 'data-act': 'back', text: '하던 화면으로', onclick: goBack }) : null);
+      pc && device?.online && !device.selected && !done ? el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'pc', text: '해당 컴퓨터 보기', onclick: () => { void aiList?.focusPcLogin(pc, key); } }) : null,
+      login.back ? el('button', { class: 'btn btn-sm ' + (done ? 'btn-primary' : 'btn-ghost'), type: 'button', 'data-act': 'back', text: '하던 화면으로', onclick: goBack }) : null);
   }
-  /** 중앙 로그인 자리를 세운다 — AI 칸으로 데려가 띠를 그리고, 목록이 있으면 곧바로 그 AI 의 중앙 로그인을 편다. */
-  function centralLogin(ai: string, back: string | null): void {
+  function showLogin(target: ImportLoginTarget | null): void {
     if (gone) return;
-    central = { ai, back, opened: false };
-    if (groups) { select(PANE_AI); ensureAi(); }
+    if (!target || login?.ai !== target.ai || login.pc !== target.pc || login.back !== target.back) {
+      login = target ? { ...target, opened: false } : null;
+    }
+    if (target && groups) { select(PANE_AI); ensureAi(); }
     paintCentral();
   }
 
@@ -2219,7 +2233,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   //  (#6173) 브라우저에서 로그인하다 앱으로 돌아오면 — 로그인 칸이 아직 사람을 기다리면(대개 둘째 로그인) 그 칸을 밝힌다.
   //  (#6237) 중앙 로그인 자리면 AI 줄도 다시 읽는다 — 브라우저에서 로그인을 마치고 돌아온 사람의 띠가 곧바로 «마쳤어요» 로 바뀌게.
-  const onFocus = (): void => { void reloadTiles(); if (central && aiList) void aiList.reload(); if (!lspotDismissed) spotLogin(); };
+  const onFocus = (): void => { void reloadTiles(); if (login && aiList) void aiList.reload(); if (!lspotDismissed) spotLogin(); };
   window.addEventListener('focus', onFocus);
 
   /* ── 처음 설정 끝내기 — [나중에 할게요] · [홈으로] 둘 다 곧바로 홈으로 간다(영상은 띄우지 않는다 · 원준 2026-12-14) ── */
@@ -2301,7 +2315,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   void reloadTiles();
   return {
     select,
-    centralLogin,
+    showLogin,
     alive: () => !gone && root.isConnected,
     firstRun: () => !gone && firstRun && !!groups,
     destroy(): void {
