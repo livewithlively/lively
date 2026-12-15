@@ -134,7 +134,8 @@ test("★ E7 스코프 대상 키를 두 파일이 각자 적지 않는다(한�
   const FILES = ["web/v2/tabs.ts", "web/v2/side.ts", "web/v2/main.ts", "web/v2/apps.ts", "web/v2/rail.ts",
     "web/v2/last-ask.ts", "web/v2/notifications.ts", "web/v2/panes.ts", "web/dash/prefs.ts",
     //  #6256 곁칸 상태 열쇠를 읽고 쓰는 곳 — 열쇠는 pane-sync.ts 에서 가져다 쓴다(제 문자열을 다시 적으면 그쪽만 워크스페이스를 안 가른다).
-    "web/v2/pane-sync.ts", "web/v2/panes-kit.ts", "web/v2/panes-parts.ts", "web/v2/browser-tabs.ts", "web/v2/session-app-pane.ts"];
+    //  (browser-tabs.ts 는 노드 시험이 읽는 모듈이라 꽂기 전 기본값으로 옛 열쇠를 들고 있다 — 곁칸 동기가 부팅 때 워크스페이스별 열쇠로 꽂는다.)
+    "web/v2/pane-sync.ts", "web/v2/panes-kit.ts", "web/v2/panes-parts.ts", "web/v2/session-app-pane.ts"];
   const dup: string[] = [];
   for (const [, key] of SCOPED) {
     const owners = FILES.filter((f) => readSrc(f).includes(`'${key}'`));

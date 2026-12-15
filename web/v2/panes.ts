@@ -224,7 +224,8 @@ function seedLayoutStore(): void {
     const u = unparkBottom(r.store);             // #4443 — 닫힌 아래 칸에 숨겨 둔 옛 기본 타임라인을 한 번만 걷는다
     const a = dropAppsTab(u.store);              // #4443 — «앱» 탭(옛 기본에서 물려받은 것)을 한 번만 걷는다
     const c = seedConsoleTab(a.store);           // #4876 — «콘솔» 탭을 곁칸 맨 앞에 한 번만 세운다(자료는 둘째로)
-    if (r.changed || u.changed || a.changed || c.changed) { localStorage.setItem(LAYOUT_KEY, JSON.stringify(c.store)); paneSyncTouch(); }
+    //  #6256 한 번만 하는 이관이라 서버로는 pane-sync 의 훑기(몇 초)가 보낸다 — 여기서 따로 알리지 않는다.
+    if (r.changed || u.changed || a.changed || c.changed) localStorage.setItem(LAYOUT_KEY, JSON.stringify(c.store));
   } catch (_) { /* 저장소를 못 쓰는 문맥 — 기억만 못 할 뿐 */ }
 }
 /** 이 프로젝트의 배치 — 없으면 마지막으로 쓰던 것, 그것도 없으면 옛 전역 한 벌, 끝으로 기본.

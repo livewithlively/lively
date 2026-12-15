@@ -37,6 +37,7 @@
 import { api, wsKey } from '../core.js';
 import { EMBEDDED } from './embed.js';
 import { onPaneEvent } from './live-sync.js';
+import { bindUrlStore } from './browser-tabs.js';
 import { CONTENT_STORES, PANE_ADAPTERS, PANE_SYNC_STORES, canon, isObj, mergeEntries, planPush, pushStorm, type Flat, type MergeMode, type PaneAdapter, type PaneStoreName } from '../lib/pane-sync-merge.js';
 export { safeWebUrl, type PaneStoreName } from '../lib/pane-sync-merge.js';
 
@@ -63,6 +64,8 @@ const KEY_OF: Readonly<Record<PaneStoreName, string>> = {
   layout: PANE_LAYOUT_KEY, act: PANE_ACT_KEY, web: PANE_WEB_URL_KEY, viewer: PANE_ED_PATH_KEY,
   viewers: PANE_ED_TABS_KEY, kdoc: PANE_KDOC_KEY, apps: PANE_DEFAULT_APPS_KEY,
 };
+//  데스크톱 앱 탭 대장(browser-tabs)은 화면 모듈을 들이지 않으므로 웹 칸 주소 열쇠와 «고쳤다» 알림을 여기서 꽂는다(그 모듈 머리말).
+bindUrlStore(PANE_WEB_URL_KEY, () => paneSyncTouch());
 interface SyncStore extends PaneAdapter { key: string }
 const STORES: readonly SyncStore[] = PANE_SYNC_STORES.map((name) => ({ ...PANE_ADAPTERS[name], key: KEY_OF[name] }));
 
@@ -192,7 +195,7 @@ async function doFlush(): Promise<void> {
   while (pushTimes.length && now - pushTimes[0] > 60_000) pushTimes.shift();
   if (pushStorm(pushTimes, now, lastInput)) {
     //  사람 손 없이 보내기가 몰렸다 — 받은 것을 고쳐 적고 다시 보내는 고리일 수 있다. 사람이 이 창을 만질 때까지 쥔다(이 기기 사본엔 남아 있다).
-    if (!stormHeld) console.warn('[pane-sync] 사람 손 없이 곁칸 상태 저장이 몰려 잠시 멈춥니다 — 이 창을 누르면 이어서 보냅니다.');
+    if (!stormHeld) console.warn('[pane-sync] 사람 손 없이 저장이 몰려 잠시 멈춥니다 — 이 창을 누르면 이어서 보냅니다.');
     stormHeld = true;
     return;
   }
