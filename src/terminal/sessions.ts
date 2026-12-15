@@ -654,6 +654,9 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  건너뛴다 — 노드 세션의 subpath 는 그 컴퓨터의 경로라 서버의 공유 폴더와 뜻이 다르다.
   const assertCwdVisible = gatewayCapability("assertSessionCwdVisible");
   if (assertCwdVisible) await assertCwdVisible(user, rootKeyUsed, subpathUsed);
+  //  #6266 — 이번 주 컴퓨팅 크레딧을 다 쓴 워크스페이스면 여기서 멈춘다(402). 되살리기도 컨테이너를 새로 띄우므로 같은 문이다.
+  //   작업 폴더 만들기 · 앱 토큰 발급 · desired 행보다 **앞**이다 — 막힌 시도를 거듭해도 폴더와 토큰이 쌓이지 않게.
+  if (osUser && tmuxInSessionContainer(tenantSlug())) await gatewayCapability("assertCloudCompute")?.();
   // 작업 디렉터리 확보. 격리면 멤버 uid 로 만든다 — 게이트웨이(비-멤버)는 멤버 700 홈 안에 mkdir 못 함(개인 폴더 세션 버그).
   if (osUser) await memberMkdir(osUser, target);
   else await fsp.mkdir(target, { recursive: true, mode: 0o700 });
@@ -905,9 +908,6 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  #2545 (3단계) — 이 세션이 **자기 세션 컨테이너 안 tmux** 로 뜨나. 격리(osUser)이고, ensure 훅과 슬러그 목록이 이 테넌트를
   //   가리킬 때만이다. 기존 세션은 안 바뀐다(태어날 때 정해진다) — 옛 경로는 아래 else(wrapAsMember) 그대로다.
   const inside = !!osUser && tmuxInSessionContainer(slug);
-  //  #6266 — 이번 주 컴퓨팅 크레딧을 다 쓴 워크스페이스면 여기서 멈춘다(402). 되살리기도 컨테이너를 새로 띄우므로 같은 문이다.
-  //   앱 승계 · desired 행보다 **앞**이다 — 막힌 시도가 흔적을 남기지 않게.
-  if (inside) await gatewayCapability("assertCloudCompute")?.();
   //  #5648 — 세션 컨테이너 안 codex 는 SQLite 를 공유 홈이 아닌 컨테이너 안에 둔다(공유 9p 위 WAL 손상 → 이어 열기 실패). 근거는 catalog.ts.
   args.push(...harnessStateEnvArgs(harness.key, { inSessionContainer: inside }));
   //  #4684 — 붙은 앱 폴더 능력(게이트웨이 전용 — 노드에는 없어 아무것도 안 한다). 새 id 복원이면 옛 세션의 붙은 앱을 이 id 로 넘긴다

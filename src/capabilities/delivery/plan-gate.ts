@@ -13,8 +13,10 @@ import { pushRelayTarget, type PushRelayTarget } from "../../push/relay.js";   /
 export const PLAN_PATH = "/api/tenant/plan";
 /** 열린 답을 기억하는 시간 — 자동화가 작업을 잇달아 띄울 때 계정 서버를 매번 부르지 않게. */
 export const PLAN_OPEN_TTL_MS = 15_000;
+/** 한도를 걸지 않는 워크스페이스(plan 이 null)는 더 오래 — 집행을 켜기 전에는 세션 시작이 이 물음을 거의 기다리지 않는다. */
+export const PLAN_NONE_TTL_MS = 60_000;
 /** 세션 시작이 이 물음을 기다리는 상한. */
-export const PLAN_TIMEOUT_MS = 3_000;
+export const PLAN_TIMEOUT_MS = 1_500;
 const CACHE_MAX = 2_000;
 
 /** 계정 서버의 답 → 막을 문장. 막지 않으면 null. 모양을 모르면 막지 않는다(순수). */
@@ -50,15 +52,18 @@ export function createPlanGate(d: PlanGateDeps): () => Promise<void> {
     if (!t) return;
     if (d.now() < (openUntil.get(t.slug) ?? 0)) return;
     let msg: string | null = null;
+    let ttl = PLAN_OPEN_TTL_MS;
     try {
-      msg = blockMessageOf(await d.ask(t));
+      const answer = await d.ask(t);
+      msg = blockMessageOf(answer);
+      if (answer && typeof answer === "object" && (answer as { plan?: unknown }).plan === null) ttl = PLAN_NONE_TTL_MS;
     } catch (err) {
       //  404 = 이 창구를 모르는 옛 계정 서버 — 경고 없이 연다.
       if ((err as { status?: number }).status !== 404) logger.warn({ err, slug: t.slug }, "플랜: 계정 서버에 못 물었다 — 막지 않고 연다");
     }
     if (msg !== null) throw new HttpError(402, msg, { body: { reason: "compute_credit" } });
     if (openUntil.size >= CACHE_MAX) openUntil.clear();
-    openUntil.set(t.slug, d.now() + PLAN_OPEN_TTL_MS);
+    openUntil.set(t.slug, d.now() + ttl);
   };
 }
 
