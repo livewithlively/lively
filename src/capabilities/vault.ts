@@ -307,7 +307,7 @@ const actorOf = (u: LivelyUser): string => u?.userId || u?.email || "unknown";
 const vaultSet: Capability = {
   name: "org_vault_set",
   title: "암호 관리 켜기/끄기",
-  description: "이 워크스페이스에서 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret)를 켜거나 끈다. 기본은 꺼짐. "
+  description: "이 워크스페이스에서 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret · vault_save_ask)를 켜거나 끈다. 기본은 켜짐. "
     + "켜면 /api/ui/vault/* 가 열리고 앱 찾기 · [나] 창에 「암호 관리」 가 서고(화면을 새로 고친 뒤) 세션의 도구 목록에 두 도구가 실린다(새로 붙는 세션부터). "
     + "끄면 저장한 칸 · 기기 · 기록은 그대로 남고 길만 닫힌다. 관리자만 · 앱의 자격으로는 못 바꾼다. 지금 값은 GET /api/ui/me 의 vault.",
   scope: "admin",

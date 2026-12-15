@@ -287,13 +287,13 @@ const ui = { view: 'items' as View, scope: 'all', q: '', sel: null as string | n
 let ctx: { host: HTMLElement; st: VState; app: HTMLElement; detail: HTMLElement | null; list: HTMLElement | null } | null = null;
 
 export async function renderPasswords(host: HTMLElement): Promise<void> {
-  //  암호 관리가 꺼진 워크스페이스(기본 · 서버 vault/enabled.ts) — 칸을 부르지 않는다(주소가 없다 · 404). 주소로 들어온 사람에게 왜 비어 있는지만 말한다.
+  //  암호 관리가 꺼진 워크스페이스(서버 vault/enabled.ts)는 주소로 들어온 사람에게 안내를 보여 준다.
   if (!featureOn('vault')) {
     ctx = null;
     replaceKids(host, el('div', { class: 'pw-app pw-app-msg' }, el('div', { class: 'pw-locked' },
       el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),
       el('h2', { text: '이 워크스페이스에는 암호 관리가 켜져 있지 않아요' }),
-      el('p', { text: '암호 관리는 워크스페이스마다 관리자가 켜야 쓸 수 있어요.' }),
+      el('p', { text: '암호 관리가 필요하면 워크스페이스 관리자에게 문의하세요.' }),
       el('a', { class: 'btn btn-primary btn-sm', href: '#/' }, '홈으로'))));
     return;
   }
