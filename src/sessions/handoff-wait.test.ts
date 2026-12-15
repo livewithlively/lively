@@ -7,7 +7,8 @@
 //   L1 호출이 도는 동안은 대기 중 · 끝나면(done) 아니다
 //   L2 ★ «아직 하는 중»(waiting:true)으로 돌아오면 그 세션은 대기 중으로 남는다 — AI 가 다시 부르지 않아도
 //   L3 ★ done · declined · 시간 초과(단추를 거둠)로 끝나면 표시가 지워진다 · 다시 waiting 이면 다시 선다
-//   L4 ★ 상한 — 마지막 «아직 하는 중» 에서 상한 1ms 전까지 대기 · 상한이면 아니다 · 다시 waiting 이면 시각이 새로 선다
+//   L4 ★ 상한(10분 — 2026-12-15 윤상민 «3번은 10분으로» · 종전 60분) — 마지막 «아직 하는 중» 에서 상한 1ms 전까지 대기 · 상한이면 아니다 ·
+//        다시 waiting 이면 시각이 새로 선다
 //   L5 다른 세션 · 다른 워크스페이스에는 서지 않는다 · 세션 밖 호출(빈 세션)은 아무것도 안 적는다
 //   L6 호출이 실패하면(끝 함수를 결과 없이 부름) 앞서 선 표시는 그대로다 · 끝 함수를 두 번 불러도 한 번만 센다
 //   L7 탭이 둘 — 하나가 끝나도 다른 탭이 기다리면 대기 중 · 답에 탭이 없으면 AI 가 준 탭으로 적는다
@@ -34,7 +35,7 @@ t("L1 호출이 도는 동안은 대기 중 · 끝나면(done) 아니다", () =>
 t("L2 ★ «아직 하는 중» 으로 돌아오면 그 세션은 대기 중으로 남는다", () => {
   beginHandoffCall("ws", "box-a", "", T)(WAIT, T + 50_000);
   assert.equal(handoffWaiting("ws", "box-a", T + 50_000), true, "★ 단추가 떠 있는데 대기 중이 아니다");
-  assert.equal(handoffWaiting("ws", "box-a", T + 30 * 60_000), true, "AI 가 다시 부르지 않은 채 30분 — 사람은 아직 로그인 중일 수 있다");
+  assert.equal(handoffWaiting("ws", "box-a", T + 50_000 + 9 * 60_000), true, "AI 가 다시 부르지 않은 채 9분 — 사람은 아직 로그인 중일 수 있다");
   assert.deepEqual([handoffStillWaiting(WAIT), handoffStillWaiting({ done: true }), handoffStillWaiting({ waiting: "true" }), handoffStillWaiting(null)], [true, false, false, false]);
 });
 
@@ -50,12 +51,15 @@ t("L3 ★ done · declined · 시간 초과로 끝나면 표시가 지워진다 
 });
 
 t("L4 ★ 상한 — 1ms 전까지 대기 · 상한이면 아니다 · 다시 waiting 이면 시각이 새로 선다", () => {
-  assert.equal(HANDOFF_WAIT_MAX_MS, 60 * 60_000);
+  //  상한은 10분이다(2026-12-15 결정 — 종전 60분). 사람을 기다리다 떠난 도우미를 한 시간 붙잡지 않는다.
+  assert.equal(HANDOFF_WAIT_MAX_MS, 10 * 60_000);
   beginHandoffCall("ws", "box-a", "", T)(WAIT, T + 50_000);
   assert.equal(handoffWaiting("ws", "box-a", T + 50_000 + HANDOFF_WAIT_MAX_MS - 1), true);
   assert.equal(handoffWaiting("ws", "box-a", T + 50_000 + HANDOFF_WAIT_MAX_MS), false, "★ 상한이 지났는데 표시가 세션을 붙든다");
-  beginHandoffCall("ws", "box-a", "", T + 3_000_000)(WAIT, T + 3_050_000);
+  //  상한 안에(8분쯤) 다시 «아직 하는 중» 을 봤다 — 처음 표시의 상한 시각에도 아직 대기 중이다(시각이 새로 섰다).
+  beginHandoffCall("ws", "box-a", "", T + 450_000)(WAIT, T + 500_000);
   assert.equal(handoffWaiting("ws", "box-a", T + 50_000 + HANDOFF_WAIT_MAX_MS), true, "다시 «아직 하는 중» 을 봤는데 시각이 안 새로 섰다");
+  assert.equal(handoffWaiting("ws", "box-a", T + 500_000 + HANDOFF_WAIT_MAX_MS), false, "새로 선 시각에서도 상한이 지나면 힘을 잃는다");
   //  호출 중 표시도 같은 상한을 넘기면 힘을 잃는다(끝 함수가 영영 안 불린 호출)
   resetHandoffWait();
   beginHandoffCall("ws", "box-b", "", T);

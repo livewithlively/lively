@@ -353,6 +353,7 @@ const CLOSE_RETRY_WHYS: ReadonlySet<string> = new Set([
 
 /**
  * (#5999 · 2026-12-14 상민 «연결 완료되면 바로 닫으면 안 됨?») 내 연결 도우미를 닫는다 — 가져오기 창이 차례가 다 끝났을 때 부른다.
+ *  (2026-12-15) 차례 없는 연결이 조용해졌을 때(30초) · 사람이 그 창을 닫았을 때도 부른다(web/v2/connect-hub.ts trackQuiet · shutTalk) — 판정은 같다.
  *  **이 사람의 도우미 기록에 든 세션만** 닫는다: session_id 를 줘도 기록에 없으면 403(남의 세션 · 일반 세션을 이 문으로 닫을 수 없다).
  *  일하는 중 · 로그인 넘김 대기 · 물음이 걸림 · 방금 말을 맡김이면 닫지 않고 까닭을 돌려준다(retry). 이미 멈춘 세션은 오류 없이 끝난다(already) —
  *  «없다» 는 확답을 받았을 때만이다(목록에 안 보일 뿐이면 unseen · 다시 부르기).
@@ -459,7 +460,7 @@ export const connectRunCapabilities: Capability[] = [
       from: z.enum(["welcome"]).optional().describe("처음 설정에서 부를 때 — 이 세션이 연결을 마친 뒤 정리 지시(2턴)를 받는다"),
     }),
   restRead("me_connect_close", "연결 도우미 닫기",
-    "가져오기 화면이 차례를 다 끝낸 뒤 내 연결 도우미 세션을 닫는다(보관 — 대화 기록과 «도우미» 표시는 남는다). " +
+    "가져오기 화면이 연결을 끝냈을 때(차례가 다 끝났다 · 차례 없는 연결이 조용해졌다 · 사람이 그 창을 닫았다) 내 연결 도우미 세션을 닫는다(보관 — 대화 기록과 «도우미» 표시는 남는다). " +
     "내 도우미 기록에 든 세션만 닫는다 — session_id 를 줘도 기록에 없으면 403. 일하는 중 · 물음이 걸려 있음 · 방금 말을 맡김이면 닫지 않고 " +
     "closed:false 와 까닭(why) · 다시 불러 볼 만한지(retry)를 준다. 이미 멈춘 세션은 closed:true · already. 다음 맡기기(me_connect_open)는 새 세션을 연다.",
     [{ method: "POST", paths: ["/api/ui/me/connect/close"], parse: (req) => req.body ?? {} }],
