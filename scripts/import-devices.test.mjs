@@ -11,6 +11,8 @@ const ds = [pc('this',{local:true}), pc('a'),pc('b'),pc('off',{online:false}),pc
 assert.deepEqual(visibleImportDevices(ds, 'this').map(d=>d.id), ['this','a','b','@central']);
 assert.deepEqual(visibleImportDevices(ds, 'off').map(d=>d.id), ['this','a','off','@central']);
 assert.equal(visibleImportDevices(ds.slice(0,3), 'b').length, 3);
+const four = [ds[0], ds[1], ds[3], ds[5]];
+assert.deepEqual(visibleImportDevices(four, 'this').map(d=>d.id), ['this','a','off','@central']);
 assert.equal(deviceLogin(pc('a',{logins:{claude:true}}),'claude'), true);
 assert.equal(deviceLogin(pc('b'),'claude'), false);
 assert.equal(deviceLogin(pc('off',{online:false,logins:{claude:true}}),'claude'), null);

@@ -17,6 +17,7 @@ export function readImportDevices(raw: unknown): ImportDevice[] {
 }
 /** Current computer, at most two online others, central. A hidden selection replaces an other. */
 export function visibleImportDevices(devices: readonly ImportDevice[], selected: string): ImportDevice[] {
+  if (devices.length <= 4) return [...devices];
   const local = devices.find((d) => d.local), central = devices.find((d) => d.central);
   const others = devices.filter((d) => !d.local && !d.central && d.online).slice(0, 2);
   const picked = devices.find((d) => d.id === selected && !d.local && !d.central);
