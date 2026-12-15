@@ -21,7 +21,7 @@ const FETCH_MS = 5_000;
 const DAY_MS = 86_400_000;
 
 export interface OpenRouterKeyState {
-  label: string | null; usage: number | null; usage_daily: number | null; usage_monthly: number | null;
+  label: string | null; usage: number | null; usage_daily: number | null; usage_weekly: number | null; usage_monthly: number | null;
   limit: number | null; limit_remaining: number | null; limit_reset: string | null;
 }
 /** OpenRouter 에서 읽은 그대로(판정 전). key_status = 키 상태를 못 읽었을 때의 HTTP 상태(연결 실패 · 시간 초과면 null). */
@@ -61,6 +61,18 @@ const strOr = (v: unknown): string | null => (typeof v === "string" && v.trim() 
 const r4 = (v: number | null) => (v == null ? null : Math.round(v * 1e4) / 1e4);
 const r1 = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
 
+/**
+ * 키 이름 — OpenRouter 는 label 칸에 이름 대신 가린 키(«sk-or-v1-f47...b3e»)를 준다(2026-12-15 실측). 키 조각이 어디에도 실리지 않게
+ *  끝자리만 남긴다(«…b3e» — OpenRouter 키 목록이 이름 옆에 보이는 그 끝자리). 사람이 붙인 이름이면 그대로.
+ */
+export function keyLabel(v: unknown): string | null {
+  const s = strOr(v);
+  if (!s) return null;
+  if (!/^sk-/i.test(s)) return s;
+  const tail = /\.{2,}([A-Za-z0-9]{2,8})$/.exec(s)?.[1];
+  return tail ? `…${tail}` : null;
+}
+
 /** 요청 주소의 바탕 — LIVELY_OPENROUTER_BASE_URL(시험 · 사설 중계)이 있으면 그것(결정모델 호출과 같은 규칙). */
 function openRouterBase(env: NodeJS.ProcessEnv = process.env): string {
   return String(env.LIVELY_OPENROUTER_BASE_URL ?? "").trim().replace(/\/+$/, "") || "https://openrouter.ai/api";
@@ -88,7 +100,8 @@ export async function fetchDecisionBudget(
   const mgmt = String(o.mgmtKey ?? "").trim();
   const [k, c] = await Promise.all([getData(`${base}/v1/key`, key, f, t), getData(`${base}/v1/credits`, mgmt || key, f, t)]);
   const keyState: OpenRouterKeyState | null = k.ok ? {
-    label: strOr(k.data.label), usage: numOr(k.data.usage), usage_daily: numOr(k.data.usage_daily), usage_monthly: numOr(k.data.usage_monthly),
+    label: keyLabel(k.data.label), usage: numOr(k.data.usage), usage_daily: numOr(k.data.usage_daily), usage_weekly: numOr(k.data.usage_weekly),
+    usage_monthly: numOr(k.data.usage_monthly),
     limit: numOr(k.data.limit), limit_remaining: numOr(k.data.limit_remaining), limit_reset: strOr(k.data.limit_reset),
   } : null;
   let balance: number | null = null, balanceError: string | null = null;
@@ -114,6 +127,22 @@ export function daysToReset(reset: string | null, nowMs: number): number | null 
   return (next - nowMs) / DAY_MS;
 }
 
+/**
+ * 하루 쓰는 양(순수) — 이달 평균 · 이번 주(월요일 시작, UTC) 평균 · 오늘 쓴 양 가운데 큰 것. 이달 평균만 쓰면 달 중간에 만든 키나
+ *  달 초에 크게 낮게 잡힌다(2026-12-15 실측: 어제 만든 키가 이달 평균 하루 $0.047 · 실제 약 $0.5 — «212일 남음»). 경고는 일찍 오는 쪽이 낫다.
+ *  나누는 날수는 각 창에서 최소 1일이고, 오늘 쓴 양은 늘려 잡지 않는다(이른 시각의 부풀림을 막는다). 다 없으면 null.
+ */
+export function burnPerDay(key: Pick<OpenRouterKeyState, "usage_daily" | "usage_weekly" | "usage_monthly"> | null, nowMs: number): number | null {
+  if (!key) return null;
+  const d = new Date(nowMs);
+  const monthStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  const weekStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  const avg = (usd: number | null, since: number) => (usd == null ? null : Math.max(0, usd) / Math.max(1, (nowMs - since) / DAY_MS));
+  const xs = [avg(key.usage_monthly, monthStart), avg(key.usage_weekly, weekStart), key.usage_daily == null ? null : Math.max(0, key.usage_daily)]
+    .filter((x): x is number => x != null);
+  return xs.length ? Math.max(...xs) : null;
+}
+
 /** 판정(순수) — 무엇이 얼마 남았나 · 지금 속도로 며칠인가 · 알릴 만한가. raw 가 없으면 unknown. */
 export function judgeDecisionBudget(raw: DecisionBudgetRaw | null, nowMs: number, th: BudgetThresholds = BUDGET_TH): DecisionBudget {
   const base: DecisionBudget = {
@@ -123,10 +152,8 @@ export function judgeDecisionBudget(raw: DecisionBudgetRaw | null, nowMs: number
   };
   if (!raw) return { ...base, notes: ["예산을 읽지 못했다"] };
   const key = raw.key;
-  const d = new Date(nowMs);
-  const elapsedDays = (nowMs - Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)) / DAY_MS;
   const usageMonthly = key?.usage_monthly ?? null;
-  const burn = usageMonthly != null ? Math.max(0, usageMonthly) / Math.max(1, elapsedDays) : null;
+  const burn = burnPerDay(key, nowMs);
   const daysLeft = (usd: number | null) => (usd != null && burn != null && burn > 0 ? Math.max(0, usd) / burn : null);
   const reasons: BudgetReason[] = [], notes: string[] = [];
 
