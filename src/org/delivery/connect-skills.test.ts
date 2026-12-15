@@ -199,13 +199,14 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   const seatAt = router.indexOf("## 자료 정리 승인");
   assert.ok(seatAt >= 0, "★ S1 입구 스킬에 «자료 정리 승인» 절이 없다");
   const seat = router.slice(seatAt, router.indexOf("\n## ", seatAt + 5));
-  const order = ['me_headless_login { action:"state"', "browser_status", 'me_headless_login { action:"start"', "browser_navigate", "browser_handoff", "browser_act", 'me_headless_login { action:"paste"', "about:blank"];
+  const order = ['me_headless_login { action:"state"', "browser_status", 'me_headless_login { action:"start"', "browser_navigate", "browser_handoff", 'me_headless_login { action:"paste"', "about:blank"];
   let last = -1;
   for (const step of order) {
     const i = seat.indexOf(step, last + 1);
     assert.ok(i > last, `★ S1 자료 정리 승인 절차 순서가 어긋났다 — ${step}`);
     last = i;
   }
+  assert.match(seat, /승인 화면이 나오면 다시 넘겨 «\[허용\]을 누른 뒤 가져오기에서 \[완료\]/);
   assert.ok(registry.get("me_headless_login")?.expose.mcp, "S1 me_headless_login 이 MCP 로 등록돼 있다");
   assert.match(seat, /인증 코드 · 다음 내용을 Claude Code 앱에 붙여넣으세요/, "S1 결과 화면을 알아볼 글");
   assert.match(seat, /코드를 대화에 쓰지 않는다/, "S1 코드는 대화에 쓰지 않는다");

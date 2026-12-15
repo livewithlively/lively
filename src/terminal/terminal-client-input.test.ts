@@ -86,18 +86,19 @@ async function makeCtx(opts: { safari?: boolean; execOk?: boolean; writeTextOk?:
   const elL: Listeners = new Map();
   const term: any = {
     _keyHandler: null as Function | null,
+    _wheelHandler: null as Function | null,
     _onData: null as Function | null,
     _osc: {} as Record<number, Function>,
     _sel: null as string | null,
     attachCustomKeyEventHandler(f: Function) { term._keyHandler = f; },
     onData(f: Function) { term._onData = f; },
-    attachCustomWheelEventHandler() { /* noop */ },
+    attachCustomWheelEventHandler(f: Function) { term._wheelHandler = f; },
     hasSelection: () => term._sel != null,
     getSelection: () => term._sel || "",
     modes: { mouseTrackingMode: "none" },
     buffer: { active: { type: "normal", length: 0, baseY: 0, getLine: () => null } },
     textarea: { value: "", addEventListener: (t: string, f: Function) => on(taL, t, f), _fire: (t: string, ev?: unknown) => fire(taL, t, ev), focus() { /* noop */ }, blur() { /* noop */ } },
-    element: { addEventListener: (t: string, f: Function) => on(elL, t, f), _fire: (t: string) => fire(elL, t), querySelector: () => null },
+    element: { addEventListener: (t: string, f: Function) => on(elL, t, f), _fire: (t: string, ev?: unknown) => fire(elL, t, ev), querySelector: () => null },
     parser: { registerOscHandler: (n: number, f: Function) => { term._osc[n] = f; } },
     focus() { /* noop */ }, write() { /* noop */ }, refresh() { /* noop */ }, scrollLines() { /* noop */ },
     clearSelection() { /* noop */ }, select() { /* noop */ },
@@ -1218,6 +1219,94 @@ t("M12 한 줄 입력의 ⌘A 는 종전 그대로(Home → End) — 걷지 않�
   await settle(() => app.text === "");
   assert.equal(app.text, "");
   assert.equal(h.execData.pop(), "hello world");
+});
+
+function wheelPane(h: Harness, cmd: string, opts: { alt?: boolean; mouseOn?: boolean; mux?: string; browserTracking?: boolean } = {}): void {
+  const { alt = true, mouseOn = false, mux = "tmux", browserTracking = mouseOn } = opts;
+  h.term.buffer.active.type = alt ? "alternate" : "normal";
+  h.term.modes.mouseTrackingMode = browserTracking ? "any" : "none";
+  const flag = mouseOn ? 1 : 0;
+  h.mod.applyPaneState(h.mod.parsePaneState(`__LTSTATE__ mux=${mux} alt=${Number(alt)} any=${flag} btn=0 std=0 sgr=${flag} cx=0 cy=0 cmd=${cmd}`));
+}
+
+t("코덱스 전체 화면에서 추적이 꺼진 경우 휠로 대화 페이지를 넘긴다", async () => {
+  const h = await makeCtx();
+  wheelPane(h, "codex");
+  h.mod.setupWheel();
+  // false이면 xterm이 휠을 방향키로 바꾸기 전에 소비한다.
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false);
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false);
+  assert.equal(h.term._wheelHandler({ deltaY: 1, deltaMode: 1 }), false);
+  assert.equal(h.term._wheelHandler({ deltaY: 0, deltaMode: 1 }), false);
+  assert.deepEqual(h.inputs(), ["\x1b[5~", "\x1b[6~"]);
+});
+
+t("코덱스 전체 화면에서 추적이 꺼진 경우 스와이프로 대화 페이지를 넘긴다", async () => {
+  const h = await makeCtx();
+  wheelPane(h, "codex");
+  h.mod.setupTouch();
+  h.term.element._fire("touchstart", { touches: [{ clientX: 10, clientY: 60 }], timeStamp: 0 });
+  h.term.element._fire("touchmove", { touches: [{ clientX: 10, clientY: 90 }], timeStamp: 30, preventDefault() {} });
+  h.term.element._fire("touchcancel");
+  assert.deepEqual(h.inputs(), ["\x1b[5~"]);
+});
+
+t("중앙 코덱스가 box-spawn으로 보고돼도 기존 전체 화면에서 대화 페이지를 넘긴다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  const event = { deltaY: -1, deltaMode: 1 };
+  wheelPane(h, "box-spawn");
+  assert.equal(h.term._wheelHandler(event), true, "하네스가 확인되지 않은 창");
+  h.mod.__injectRefsForTest({ termMeta: { harness: "claude", termUi: {} } });
+  assert.equal(h.term._wheelHandler(event), true, "같은 실행기로 뜬 다른 하네스");
+  h.mod.__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
+  assert.equal(h.term._wheelHandler(event), false);
+  assert.deepEqual(h.inputs(), ["\x1b[5~"]);
+});
+
+t("마우스를 추적하는 코덱스는 브라우저가 동기화되기 전에도 마우스 보고를 받는다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  wheelPane(h, "codex", { mouseOn: true, browserTracking: false });
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false);
+  assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M"]);
+});
+
+t("윈도우 코덱스의 하위 Git 프로세스가 보고돼도 휠은 코덱스 기록으로 보낸다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  const event = { deltaY: -1, deltaMode: 1 };
+  const psmux = { mux: "psmux", mouseOn: true, browserTracking: false };
+  wheelPane(h, "git", psmux);
+  assert.equal(h.term._wheelHandler(event), true, "코덱스 세션인지 확인하기 전");
+  h.mod.__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
+  wheelPane(h, "git", { ...psmux, mouseOn: false });
+  assert.equal(h.term._wheelHandler(event), true, "전체 화면의 마우스 추적이 꺼진 다른 프로그램");
+  wheelPane(h, "less", psmux);
+  assert.equal(h.term._wheelHandler(event), true, "코덱스에서 띄운 다른 전체 화면 앱");
+  for (const cmd of ["git", "git-remote-https"]) {
+    wheelPane(h, cmd, psmux);
+    assert.equal(h.term._wheelHandler(event), false);
+  }
+  assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M", "\x1b[<64;1;1M"]);
+});
+
+t("화면 상태가 없을 때와 일반 화면, 다른 전체 화면 앱은 기존 휠 경로를 쓴다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  const event = { deltaY: -1, deltaMode: 1 };
+  const lines: number[] = [];
+  h.term.scrollLines = (n: number) => lines.push(n);
+  h.term.buffer.active.type = "alternate";
+  assert.equal(h.term._wheelHandler(event), true, "아직 포그라운드 명령을 받지 못함");
+  wheelPane(h, "less");
+  assert.equal(h.term._wheelHandler(event), true);
+  wheelPane(h, "codex", { mouseOn: true });
+  assert.equal(h.term._wheelHandler(event), true, "추적이 켜진 코덱스에서 한 칸 휠은 xterm이 전달한다");
+  wheelPane(h, "codex", { alt: false });
+  assert.equal(h.term._wheelHandler(event), false);
+  assert.deepEqual(lines, [-1]);
+  assert.deepEqual(h.inputs(), [], "로컬 스크롤백을 내릴 때 입력을 보내지 않는다");
 });
 
 async function main(): Promise<void> {

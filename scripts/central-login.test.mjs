@@ -43,4 +43,21 @@ eq(C.centralLoginCopy("Claude", null), {
 eq(C.centralLoginCopy("ChatGPT", "mac").alt, "🖥 mac 에서 열기", "X5b 그 AI 가 로그인된 내 컴퓨터가 있으면 그 단추");
 eq(["Claude", "ChatGPT", "Gemini", "Cursor", "Grok"].map(C.aiObj), ["Claude를", "ChatGPT를", "Gemini를", "Cursor를", "Grok을"], "X6 AI 이름 + 을/를 — 이름을 낱말로 읽는다(그록 → 을)");
 
+//  ── (#5999 · 2026-12-15) 필요할 때마다 같은 로그인 흐름 — 까닭 · 끝나는 날 · 이어서 연결할 앱 ──
+eq(C.centralLoginHref("claude", null, { why: "soon", ends: "2026-12-20" }), "#/connect/_ai?login=claude&why=soon&ends=2026-12-20", "Y1 곧 끝남");
+eq(C.centralLoginHref("codex", "#/p/7", { why: "app", app: "google" }), "#/connect/_ai?login=codex&why=app&app=google&back=%23%2Fp%2F7", "Y1b 앱 · 돌아올 화면");
+eq(C.centralLoginHref("claude", null, { why: "zzz", ends: "내일", app: "../x" }), "#/connect/_ai?login=claude", "Y2 ★ 모르는 값은 싣지 않는다");
+const full = C.centralLoginHref("claude", "#/p/7", { why: "ended", ends: "2026-12-12", app: "google" });
+eq(read(full.split("?").slice(1).join("?")), { ai: "claude", back: "#/p/7", why: "ended", ends: "2026-12-12", app: "google" }, "Y3 ★ 만든 주소를 그대로 읽으면 같은 값");
+eq(read("login=claude&why=hack&ends=2026-13-40&app=..%2Fx"), { ai: "claude", back: null }, "Y4 ★ 모르는 까닭 · 날짜 · 앱은 버리고 같은 흐름(까닭 없이)");
+for (const w of ["app", "soon", "ended", "distill", "pc", "again"]) eq(read("login=codex&why=" + w).why, w, `Y5 까닭 ${w}`);
+eq(read("login=claude&why=soon&ends=2026-12-20T03:00:00.000Z").ends.slice(0, 8), "2026-12-", "Y6 시각으로 와도 날짜로 읽는다");
+eq([read("login=claude&ends=2026-02-30").ends, read("login=claude&ends=").ends], [undefined, undefined], "Y6b 없는 날짜 · 빈 값");
+{
+  const { readFileSync } = await import("node:fs");
+  const MM = readFileSync(join(root, "web/v2/me-modal.ts"), "utf8");
+  assert.match(MM, /openCentralLogin\(ai, back, \{ why \}\)/); assert.match(MM, /myAiAccountsGrid\(\{ onFlow \}\)/);
+  pass++; console.log("ok  Y7 배선 — 내 프로필 창의 로그인 · 수집·증류 연결은 이 주소로 보낸다");
+}
+
 console.log(`\ncentral-login: ${pass}건 통과`);

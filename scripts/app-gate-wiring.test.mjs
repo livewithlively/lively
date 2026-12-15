@@ -160,7 +160,7 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
     "W8b ★ 처음 설정 주소도 같은 가져오기 화면을 부른다");
   const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
   //  (#6237) 칸만 바꾸는 이동은 그대로 select — 중앙 로그인 자리(?login=)로 왔으면 같은 화면에서 그 자리를 세운다(centralLogin).
-  ok(/if \(hub && hub\.alive\(\) && !take\) (?:hub\.select\(seg1 \|\| null\);|\{ hub\.select\(seg1 \|\| null\); if \(central\) hub\.centralLogin\(central\.ai, central\.back\); \})\s*\n\s*else \{\s*\n\s*hub\?\.destroy\(\);\s*\n\s*\(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\), take: take \? take\.split\(','\) : null,/.test(con)
+  ok(/if \(hub && hub\.alive\(\) && !take\) (?:hub\.select\(seg1 \|\| null\);|\{ hub\.select\(seg1 \|\| null\); if \(central\) hub\.centralLogin\(central\); \})\s*\n\s*else \{\s*\n\s*hub\?\.destroy\(\);\s*\n\s*\(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\), take: take \? take\.split\(','\) : null,/.test(con)
     && /onFirstRun: \(\) => \{ if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \} \}/.test(con)
     && /const take = params\.get\('take'\);/.test(con) && /location\.replace\(location\.pathname \+ location\.search \+ to\)/.test(con),
     "W9 ★ [연결] 은 연결 화면(평상시 모드)이 그린다 — 칸만 바꾸는 이동은 화면을 새로 짜지 않는다");

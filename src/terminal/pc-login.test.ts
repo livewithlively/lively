@@ -2,10 +2,22 @@
 // 실행: npm run build && node dist/terminal/pc-login.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pcLoginOf, type PcNode } from "./pc-login.js";
+import { pcLoginOf, pcDevicesOf, type PcNode } from "./pc-login.js";
 
 const N = (name: string, o: Partial<PcNode> = {}): PcNode =>
   ({ name, mine: true, online: true, harnesses: ["claude", "codex", "shell"], logins: { claude: true, codex: false }, ...o });
+
+test("D1 Import only exposes owned computers and measured installation, including offline and unknown", () => {
+  const own = { id: "a", name: "A", owner_member: "me", enabled: true, agent_harnesses: null };
+  const nodes = [own, { ...own, id: "other", owner_member: "someone" }, { ...own, id: "cut", enabled: false }];
+  const live = [{ id: "a", online: true, logins: { claude: true } }, { id: "cut", online: true, logins: { claude: true } }];
+  assert.deepEqual(pcDevicesOf("me", nodes, live), [
+    { id: "a", name: "A", online: true, harnesses: null, logins: { claude: true } },
+    { id: "cut", name: "A", online: false, harnesses: null, logins: null },
+  ]);
+  assert.deepEqual(pcDevicesOf("", nodes, live), []);
+  assert.deepEqual(pcDevicesOf("me", [own], []), [{ id: "a", name: "A", online: false, harnesses: null, logins: null }]);
+});
 
 test("C1 켜 둔 내 컴퓨터에 그 AI 가 없으면 칸을 싣지 않는다(null) — 컴퓨터가 없음 · 꺼짐 · 그 AI 가 안 깔림", () => {
   assert.equal(pcLoginOf("claude", []), null);

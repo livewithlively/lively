@@ -65,8 +65,8 @@ ok(/method: 'POST', body: JSON\.stringify\(\{ harness: a\.key \}\)/.test(fn), "L
 ok(/void reload\(\);/.test(fn), "★ L5 끝나면 칸을 다시 그린다");
 ok(fn.indexOf("ev.currentTarget") < fn.indexOf("confirmDialog"), "L5 단추는 확인 창을 기다리기 전에 잡아 둔다(기다린 뒤에는 비어 있다)");
 const hc = code(HUB);
-ok(/myAiAccountsGrid\(\{ onLogout: \(\) => \{ if \(aiList\) void aiList\.reload\(\); else void reloadTiles\(\); \} \}\)/.test(hc), "★ L6 가져오기의 AI 계정 화면이 그 칸 부품을 쓰고, 로그아웃 뒤 제 AI 줄을 다시 읽는다");
-ok(/opts\.onLogout\?\.\(\)/.test(pc) && /aiAccountParts\(a, mine, load, \{ grid: true, onLogout: gridOpts\.onLogout \}\)/.test(code(ME)), "L6 표가 그 알림을 칸 부품에 넘긴다");
+ok(/myAiAccountsGrid\(\{ onLogout: \(\) => \{ if \(aiList\) void aiList\.reload\(\); else void reloadTiles\(\); \},/.test(hc), "★ L6 가져오기의 AI 계정 화면이 그 칸 부품을 쓰고, 로그아웃 뒤 제 AI 줄을 다시 읽는다");
+ok(/opts\.onLogout\?\.\(\)/.test(pc) && /aiAccountParts\(a, mine, load, \{ grid: true, onLogout: gridOpts\.onLogout, onFlow: gridOpts\.onFlow \}\)/.test(code(ME)), "L6 표가 그 알림을 칸 부품에 넘긴다");
 ok(/app\.post\("\/api\/ui\/me\/ai-accounts\/logout"/.test(ROUTES), "L7 서버 문이 있다");
 
 console.log(`ai-account-view.test: ${pass} ok`);

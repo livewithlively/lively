@@ -32,7 +32,7 @@ import { myServiceSeatNotice } from './lib/ai-service-seat.js';
 //  ⚠ codex 는 하네스 세션을 열어선 안 된다(#1516) — 그 사연과 «터미널에서 직접 로그인» 의 규칙은 ai-login-panel.ts 머리말에 있다.
 //   device-auth 인 이유: 웹터미널은 원격이라 기본 플로우의 `http://localhost:1455`(서버의 localhost)에
 //   사용자 브라우저가 닿지 못한다. device-auth 는 주소+일회용 코드라 어느 브라우저에서든 된다(실측).
-function aiAccountParts(a, mySessions, reload, opts: { grid?: boolean; onLogout?: () => void } = {}) {
+function aiAccountParts(a, mySessions, reload, opts: { grid?: boolean; onLogout?: () => void; onFlow?: AiFlowHook | null } = {}) {
   const mine = (mySessions || []).filter((s) => s.harness === a.key);
   const live = mine.filter((s) => s.agentState && s.agentState !== 'exited' && s.agentState !== 'offline');
   // 공유 계정 = 이 서버의 호스트 홈 자격을 전 구성원이 함께 쓰는 상태. 로그아웃하면 남의 세션까지 끊기므로 잠근다.
@@ -58,6 +58,8 @@ function aiAccountParts(a, mySessions, reload, opts: { grid?: boolean; onLogout?
   const run = (restart?: boolean) => login.run(restart);
 
   const openLogin = async (ev) => {
+    //  (#5999) 가져오기의 로그인 흐름으로 보낸다 — 로그인과 (필요하면) 자료 정리 승인을 한 자리에서 이어 받는다.
+    if (opts.onFlow && isLoginFlowAi(a.key)) { opts.onFlow({ ai: a.key, ...(a.loggedIn === true ? { why: 'again' as const } : {}) }); return; }
     // 공용 계정에서의 로그인은 **남의 것까지 바꾼다** — 먼저 묻는다(물음은 ai-login-panel 한 벌).
     if (!confirmSharedLogin(a)) return;
     const btn = ev.currentTarget; btn.disabled = true;
@@ -161,39 +163,18 @@ export function headlessDisconnectPrompt(name: string, ctx: HeadlessCtx): string
   return head;
 }
 
-function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIsMe: false, others: [] }) {
+/**
+ * 자료 정리 승인(사람 없이 도는 작업의 자격)을 받는 칸 하나 — [AI 계정 연결] 표의 «수집·증류» 와 가져오기의 로그인 흐름이 같은 것을 쓴다(#5999).
+ *  칸은 부른 쪽이 화면에 붙인다. plain — 처음 보는 사람의 화면: [토큰을 직접 넣기] 를 세우지 않는다(그 길은 [AI 계정 연결] 에 있다).
+ */
+export function headlessLoginPanel(h: { key: string; label: string; kind?: string }, reload: () => void, o: { plain?: boolean } = {}): { panel: HTMLElement; run(restart?: boolean): void; stop(): void; pasteToken(): void } {
   const panel = el('div', { class: 'aiacct-login', hidden: true });
   let handle: InlineLoginHandle | null = null;
-  const fail = h.failure;
-  const st = fail
-    ? { text: '멈춤', cls: 'pill pill-warn', tip: String(fail.message || '') + (fail.reason === 'auth_failure'
-      //  #1675 의 안내를 잇는다 — 내 PC(노드)의 로그인으로 돈 작업이었다면 여기서 다시 연결해도 그 PC 는 그대로다.
-      ? ' 내 PC(노드)에서 돈 작업이었다면 그 PC 에서 Claude 로그인을 다시 하셔야 합니다(이 표시는 30일 뒤 사라집니다). 멈춘 예약 작업은 관리 ▸ 자동화에서 다시 켜세요.'
-      : '') }
-    : h.connected
-      ? { text: '연결됨', cls: 'pill pill-ok', tip: '수집·증류가 이 계정으로 실행됩니다. 로그인 정보가 저장되어 있다는 뜻이며, 인증에 실패하면 이 자리에 «멈춤»이 표시됩니다.' }
-      //  (#5999) 이 사람의 승인이 쓰이지 않으면 «연결 안 됨» 으로 다그치지 않는다 — 자료 정리는 워크스페이스 실행 계정으로 돈다.
-      : h.needed === false
-        ? { text: '필요 없음', cls: 'pill', tip: h.need_reason === 'session_login'
-          ? '수집·증류는 위의 Claude 로그인으로 실행됩니다. 따로 연결하지 않아도 됩니다.'
-          : h.need_reason === 'runner_not_ready'
-          ? '수집·증류는 워크스페이스 실행 계정으로 도는데, 그 계정의 연결이 아직 없습니다. 그 계정의 주인이나 관리자가 연결하면 됩니다.'
-          : '수집·증류는 워크스페이스 실행 계정으로 실행됩니다. 내 계정을 따로 연결하지 않아도 됩니다.' }
-        : { text: '연결 안 됨', cls: 'pill', tip: '연결하지 않았습니다. [연결]을 누르면 이 자리에서 연결할 수 있습니다.' };
-  const sub = fail
-    ? `${fail.message} · ${relTime(fail.at)}`
-    : h.connected
-      ? `${h.via === 'screen' ? '화면에서 연결함' : '토큰으로 연결함'}${h.connected_at ? ' · ' + relTime(h.connected_at) : ''}`
-      : h.needed === false
-        ? (h.need_reason === 'session_login' ? 'Claude 로그인으로 실행됩니다 — 따로 연결하지 않아도 됩니다.'
-          : h.need_reason === 'runner_not_ready' ? '워크스페이스 실행 계정의 연결이 필요합니다(내 연결은 쓰이지 않습니다).' : '워크스페이스 실행 계정으로 실행됩니다 — 따로 연결하지 않아도 됩니다.')
-        : '연결하지 않았습니다.';
-
   /** 토큰을 이미 갖고 있는 사람의 탈출로 — 종전 붙여넣기 폼을 그대로 연다(폼은 자격 금고 소유). */
   const pasteToken = () => {
     const host = el('div', { class: 'svc-form-host', style: 'min-width:min(460px, 78vw)' });
     const back = overlay(`${h.label} 자격 직접 넣기`, host);
-    host.append(svcTokenForm(h.kind, () => { back.remove(); reload(); }));
+    host.append(svcTokenForm(h.kind ?? '', () => { back.remove(); reload(); }));
   };
 
   const paint = () => {
@@ -220,7 +201,7 @@ function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIs
       hint, code.row, pasteRow,
       el('div', { class: 'aiacct-foot' },
         el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { handle?.stop(); run(true); } }),
-        el('button', { type: 'button', class: 'ob-linkbtn', text: '토큰을 직접 넣기', onclick: () => pasteToken() }),
+        o.plain ? null : el('button', { type: 'button', class: 'ob-linkbtn', text: '토큰을 직접 넣기', onclick: () => pasteToken() }),
         noteEl));
     return {
       url: (u: string) => { addr.textContent = u.replace(/^https?:\/\//, ''); open.setAttribute('href', u); open.hidden = false; },
@@ -230,7 +211,7 @@ function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIs
         panel.replaceChildren(el('div', { class: 'aiacct-ok', text: '✓ 연결했어요. 이제 사람 없이 도는 작업이 이 계정으로 실행됩니다.' }));
         setTimeout(() => reload(), 1200);
       },
-      failed: (m: string) => note(m + ' — [다시 시도] 를 누르거나, 토큰이 있으면 직접 넣으셔도 됩니다.'),
+      failed: (m: string) => note(m + (o.plain ? ' — [다시 시도] 를 눌러 보세요.' : ' — [다시 시도] 를 누르거나, 토큰이 있으면 직접 넣으셔도 됩니다.')),
       stalled: () => note('주소가 늦네요 — 조금 더 기다려 주세요.'),
     };
   };
@@ -244,6 +225,42 @@ function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIs
     handle?.stop();   // 앞 시도의 폴링을 멈춘다 — panel 이 같은 노드라 alive() 로는 안 멈춘다
     handle = startInlineAiLogin(h.key, paint(), { restart, purpose: 'headless', alive: () => document.body.contains(panel) });
   };
+  return { panel, run, stop: () => { handle?.stop(); }, pasteToken };
+}
+
+/** (#5999) 이 표의 로그인 · 연결을 가져오기의 «AI 로그인» 흐름으로 보내는 길 — 준 화면에서만(클래식 [내 AI 계정] 은 이 자리에서 펼친다). */
+export type AiFlowHook = (o: { ai: string; why?: 'again' | 'distill' }) => void;
+/** 그 흐름이 맡는 AI — 로그인과 자료 정리 승인을 이 자리에서 끝낼 수 있는 것(주소 · 코드). 그 밖의 AI 는 종전 칸이다. */
+export const isLoginFlowAi = (key: string): boolean => HEADLESS_INLINE[key] === true;
+
+function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIsMe: false, others: [] }, onFlow: AiFlowHook | null = null) {
+  const login = headlessLoginPanel(h, reload);
+  const { panel, pasteToken, run } = login;
+  const fail = h.failure;
+  const st = fail
+    ? { text: '멈춤', cls: 'pill pill-warn', tip: String(fail.message || '') + (fail.reason === 'auth_failure'
+      //  #1675 의 안내를 잇는다 — 내 PC(노드)의 로그인으로 돈 작업이었다면 여기서 다시 연결해도 그 PC 는 그대로다.
+      ? ' 내 PC(노드)에서 돈 작업이었다면 그 PC 에서 Claude 로그인을 다시 하셔야 합니다(이 표시는 30일 뒤 사라집니다). 멈춘 예약 작업은 관리 ▸ 자동화에서 다시 켜세요.'
+      : '') }
+    : h.connected
+      ? { text: '연결됨', cls: 'pill pill-ok', tip: '수집·증류가 이 계정으로 실행됩니다. 로그인 정보가 저장되어 있다는 뜻이며, 인증에 실패하면 이 자리에 «멈춤»이 표시됩니다.' }
+      //  (#5999) 이 사람의 승인이 쓰이지 않으면 «연결 안 됨» 으로 다그치지 않는다 — 자료 정리는 워크스페이스 실행 계정으로 돈다.
+      : h.needed === false
+        ? { text: '필요 없음', cls: 'pill', tip: h.need_reason === 'session_login'
+          ? '수집·증류는 위의 Claude 로그인으로 실행됩니다. 따로 연결하지 않아도 됩니다.'
+          : h.need_reason === 'runner_not_ready'
+          ? '수집·증류는 워크스페이스 실행 계정으로 도는데, 그 계정의 연결이 아직 없습니다. 그 계정의 주인이나 관리자가 연결하면 됩니다.'
+          : '수집·증류는 워크스페이스 실행 계정으로 실행됩니다. 내 계정을 따로 연결하지 않아도 됩니다.' }
+        : { text: '연결 안 됨', cls: 'pill', tip: '연결하지 않았습니다. [연결]을 누르면 이 자리에서 연결할 수 있습니다.' };
+  const sub = fail
+    ? `${fail.message} · ${relTime(fail.at)}`
+    : h.connected
+      ? `${h.via === 'screen' ? '화면에서 연결함' : '토큰으로 연결함'}${h.connected_at ? ' · ' + relTime(h.connected_at) : ''}`
+      : h.needed === false
+        ? (h.need_reason === 'session_login' ? 'Claude 로그인으로 실행됩니다 — 따로 연결하지 않아도 됩니다.'
+          : h.need_reason === 'runner_not_ready' ? '워크스페이스 실행 계정의 연결이 필요합니다(내 연결은 쓰이지 않습니다).' : '워크스페이스 실행 계정으로 실행됩니다 — 따로 연결하지 않아도 됩니다.')
+        : '연결하지 않았습니다.';
+
   const canInline = HEADLESS_INLINE[h.key] === true;
   const badge = withTip(el('span', { class: st.cls, text: st.text }), st.tip);
   //  표(새 창)에 쓰는 짧은 꼬리말 — 언제 연결했는지(날짜). 멈췄으면 사유는 배지 툴팁에 있다.
@@ -254,7 +271,8 @@ function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIs
       type: 'button', class: h.connected && !fail ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm',
       text: h.connected ? '다시 연결' : '연결',
       //  ⚠ 누르면 **새로** 띄운다(restart) — 지난 시도의 주소·코드는 이미 죽었다(대화형 로그인과 같은 이유, #2232).
-      onclick: () => run(true),
+      //  (#5999) 가져오기의 로그인 흐름이 맡을 수 있으면 그리로 — 아직 없거나 멈춘 승인만(이미 된 것을 다시 받는 일은 이 자리에서 한다).
+      onclick: () => { if (onFlow && h.needed !== false && (!h.connected || fail)) onFlow({ ai: h.key, why: 'distill' }); else run(true); },
     })
     : el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '토큰 넣기', onclick: () => pasteToken() });
   //  (#5147) 연결을 거두는 길 — 종전엔 이 칸에 넣는 버튼만 있고 빼는 버튼이 없었다(AI 세션 칸엔 [로그아웃]이 있다).
@@ -264,7 +282,7 @@ function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIs
     const name = AI_BRAND[h.key] || h.label;
     if (!confirm(headlessDisconnectPrompt(name, ctx))) return;
     const btn = ev.currentTarget as HTMLButtonElement; btn.disabled = true;
-    handle?.stop();
+    login.stop();
     try {
       const r: any = await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: h.kind, scope_key: '' }) });
       toast(r && r.deleted === false ? `${name} 수집·증류 연결이 이미 없습니다.` : `${name} 수집·증류 연결을 끊었습니다.`);
@@ -426,7 +444,7 @@ function pcCell(a: any, cell: (badge: HTMLElement | null, meta: string, extra: H
   if (pc.loggedIn === false) return cell(el('span', { class: 'pill pill-warn', text: '로그인 전' }), [at, '그 컴퓨터에서 세션을 열면 먼저 로그인을 물어요'].filter(Boolean).join(' · '), null, null);
   return cell(el('span', { class: 'pill', text: '확인 중' }), at, null, null);
 }
-function myAiAccountsGrid(gridOpts: { onLogout?: () => void } = {}) {
+function myAiAccountsGrid(gridOpts: { onLogout?: () => void; onFlow?: AiFlowHook | null } = {}) {
   const body = el('div', { class: 'v2me-pgrid' });
   const load = async () => {
     busy(body, el('p', { class: 'admin-hint' }, ...uiText('불러오는 중…')));
@@ -454,8 +472,8 @@ function myAiAccountsGrid(gridOpts: { onLogout?: () => void } = {}) {
       for (const k of keys) {
         const a = accounts.find((x) => x.key === k);
         const h = hl.find((x) => x.key === k);
-        const ap = a ? aiAccountParts(a, mine, load, { grid: true, onLogout: gridOpts.onLogout }) : null;
-        const hp = h ? headlessParts(h, load, headlessCtxOf(headless, h)) : null;
+        const ap = a ? aiAccountParts(a, mine, load, { grid: true, onLogout: gridOpts.onLogout, onFlow: gridOpts.onFlow }) : null;
+        const hp = h ? headlessParts(h, load, headlessCtxOf(headless, h), headless?.needed === true ? gridOpts.onFlow ?? null : null) : null;
         const cell = (badge: HTMLElement | null, meta: string, extra: HTMLElement | null, acts: HTMLElement | null) =>
           el('div', { class: 'v2me-pcell' },
             el('div', { class: 'v2me-pst' }, badge, extra, meta ? el('span', { class: 'v2me-pm', text: meta }) : null),

@@ -76,9 +76,12 @@ await t("E18 리브 진입점 세 자리가 한 스위치를 본다 — 켜짐 �
 const OAI_RAW = readFileSync(new URL("../../../web/v2/onboarding-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
 const OAI = code(OAI_RAW);
 
-await t("F3 이 서버에서 띄울 수 있는(설치된) AI 만 줄로 — installed 가 false 면 안 보인다 · 모름은 보인다 · 순서는 [AI 계정 연결]과 같다", () => {
+await t("F3 계정 목록은 설치 여부로 거르고, 가져오기는 기기별 부품 안에서 다섯 카드를 유지한다", () => {
   assert.ok(OAI.length > 2000, "mountAiList 를 못 찾았다 — 검사가 헛돈다");
-  assert.match(HUB, /mountAiList\(/, "화면이 목록 부품을 안 붙인다");
+  const deviceAi = code(readFileSync(new URL("../../../web/v2/import-device-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
+  assert.match(HUB, /mountDeviceAiList\(/, "가져오기가 기기별 AI 부품을 안 붙인다");
+  assert.match(deviceAi, /mountAiList\(/, "기기별 부품이 기존 로그인 목록을 재사용하지 않는다");
+  assert.match(deviceAi, /fixedCards: true/, "기기별 화면은 다섯 카드 자리를 유지한다");
   assert.match(OAI, /api\('\/api\/ui\/me\/ai-accounts'\)/, "목록을 서버에 안 묻는다");
   //  고르는 규칙 그 자체를 돌린다 — 타입만 걷어 화면이 쓰는 그 글자를 실행한다.
   const m = OAI_RAW.match(/export function visibleAiRows\(accounts: readonly AiAccountRow\[\]\): AiAccountRow\[\] \{([\s\S]*?)\n\}/);
@@ -213,13 +216,13 @@ const setupLine = new Function("s", "uploadingHere",
   (s: { phase: string; session_id: string | null; backlog: number | null; note: string | null } | null, here: boolean) => Line;
 const S = (phase: string, backlog: number | null = null) => ({ phase, session_id: "box-x-1", backlog, note: null });
 
-await t("P1 단계마다 둘째 줄 — 진행 중이면 띠를 안 걷는다 · 자격이 막히면 [내 AI 계정]으로", () => {
+await t("P1 단계마다 둘째 줄 — 진행 중이면 띠를 안 걷는다 · 자격이 막히면 가져오기의 로그인 흐름으로(#5999)", () => {
   for (const ph of ["waiting", "connecting", "working", "organizing", "needs-ai"]) {
     const l = setupLine(S(ph, 3), false);
     assert.ok(l && l.text.length > 10, `${ph} 에 할 말이 없다`);
     assert.equal(l!.keep, true, `★ ${ph} 인데 띠가 저절로 걷힌다 — 사람이 또 기다리는 이유를 모른다`);
   }
-  assert.equal(setupLine(S("needs-ai"), false)?.href, "#/me/ai", "★ 멈췄는데 승인할 곳으로 안 데려간다");
+  assert.equal(setupLine(S("needs-ai"), false)?.href, "#/connect/_ai?login=auto&why=distill", "★ 멈췄는데 승인할 곳으로 안 데려간다");
   //  (#6173 윈도우 피드백) 정리 중 · 끝 띠의 단추는 [리브 대화 보기] 가 아니라 [지식화 설정](수집·증류 ▸ 증류기). 리브와 말해야 하는 단계만 리브로.
   for (const ph of ["working", "organizing", "done"]) {
     const l = setupLine(S(ph, 956), false);

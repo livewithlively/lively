@@ -2128,11 +2128,11 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         if (tabsApi?.current() === tab && location.hash !== to) { suppressHash++; location.replace(location.pathname + location.search + to); }
         tabsApi?.routed(tab);
       }
-      //  #6237 — 중앙 컴퓨터 로그인 자리(#/connect/_ai?login=<AI>&back=<주소>, central-login.ts). 주소에 남겨 둔다 — 새로 고쳐도 같은 자리가 서고,
+      //  #6237 — 중앙 컴퓨터 로그인 자리(#/connect/_ai?login=<AI>&why=<까닭>&app=<앱>&back=<주소>, central-login.ts). 주소에 남겨 둔다 — 새로 고쳐도 같은 자리가 서고,
       //   같은 주소로 다시 오면 그 탭으로 간다(탭이 늘지 않는다). 이미 로그인했으면 띠가 «마쳤어요» 로 선다.
       const central = readCentralLogin(params);
       const hub = (tab as any).hub as Hub | null | undefined;
-      if (hub && hub.alive() && !take) { hub.select(seg1 || null); if (central) hub.centralLogin(central.ai, central.back); }
+      if (hub && hub.alive() && !take) { hub.select(seg1 || null); if (central) hub.centralLogin(central); }
       else {
         hub?.destroy();
         (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive(), take: take ? take.split(',') : null, central, onDone: () => { void loadData().then(() => drawSide()); },

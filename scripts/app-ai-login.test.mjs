@@ -120,6 +120,8 @@ await t("H1 자료 정리용을 받나 — 필요하고 아직 없거나 깨졌�
   assert.equal(headlessWanted(st(false, { connected: false }), "codex"), false, "필요 없는 서버에서 받는다");
   assert.equal(headlessWanted(st("true", { connected: false }), "codex"), false);
   assert.equal(headlessWanted(st(true, null), "codex"), false, "그 AI 줄이 없는데 받는다");
+  assert.equal(headlessWanted(st(true, { connected: false, needed: false }), "codex"), false, "★ (#5999) 서버가 이 사람에게 필요 없다고 했는데 한 번 더 로그인시킨다");
+  assert.equal(headlessWanted(st(true, { connected: false, needed: true }), "codex"), true);
   for (const raw of [null, undefined, "x", [], {}, { needed: true }, { needed: true, harnesses: "codex" }, { needed: true, harnesses: [null, "codex", 3] }]) assert.equal(headlessWanted(raw, "codex"), false, JSON.stringify(raw));
 });
 
@@ -326,7 +328,7 @@ if (!chrome) {
 } else {
   const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", "57-connect-hub.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
   const bundle = buildSync({
-    stdin: { contents: "import * as H from './web/v2/connect-hub.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+    stdin: { contents: "import * as H from './web/v2/connect-hub.ts'; export { mountAiList } from './web/v2/onboarding-ai.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
     bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
   }).outputFiles[0].text;
 
@@ -343,7 +345,7 @@ if (!chrome) {
       if (p === "/api/ui/me/ai-accounts") return J({ accounts: [
         { key: "claude", label: "Claude Code", scope: "member", installed: true, loggedIn: false, how: "file", ...(srv.claudePc ? { pc: { loggedIn: true, node: "MacBook-Pro" } } : {}) },
         { key: "codex", label: "Codex", scope: "member", installed: true, loggedIn: srv.codex, how: "file", ...(srv.appLogin ? { appLogin: true } : {}) },
-      ] });
+      ], devices: [{ id: "testpc", name: "MacBook-Pro", online: true, harnesses: ["claude", "codex"], logins: { claude: !!srv.claudePc, codex: !!srv.codexPc } }] });
       if (p === "/api/ui/me/ai-login/prepare") return J({ ok: true, state: "none" });
       if (p === "/api/ui/me/ai-login/start") { srv.starts.push(String(body.harness || "")); return J({ ok: true }); }
       if (p === "/api/ui/me/ai-login/state") {
@@ -365,7 +367,7 @@ if (!chrome) {
     const bridge = ({ withAiLogin = true, withAiTool = false, withPc = false } = {}) => {
       br = { calls: [], pending: [], cancels: 0, reopens: 0, progress: null, events: [], toolCalls: [], toolPending: [], pcCalls: [], pcPending: [] };
       const computer = {
-        state: async () => ({ tools: [] }),
+        state: async () => ({ tools: [], node: {id:"testpc", connected:true}, gatewayUrl: location.origin }),
         onChange: () => () => {},
         onProgress: (cb) => { br.progress = cb; return () => { br.progress = null; }; },
         aiLoginCancel: async () => { br.cancels++; br.events.push("cancel"); return { ok: true }; },
@@ -384,22 +386,30 @@ if (!chrome) {
 
     const HUB = (new Function(document.getElementById("src").textContent + "\n;return HUB;"))();
     HUB.state.me = { email: "me@example.test", display_name: "김하나", first_run: true, welcome_pending: true, scopes: ["read", "write"], workspace: { kind: "team", hub_url: "https://app.example.test" } };
-    let cur = null; let host = null;
+    let cur = null; let host = null; let deviceHub = false;
     const mount = async () => {
       if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } } if (host) host.remove();
       if (HUB.resetHubRun) HUB.resetHubRun();
       document.getElementById("toasts").replaceChildren();
-      srv.codex = false; srv.starts = []; srv.claudePc = false;
+      srv.codex = false; srv.starts = []; srv.claudePc = false; srv.codexPc = false;
       location.hash = "#/welcome"; await sleep(10);
       host = document.createElement("div"); document.getElementById("root").append(host);
-      cur = HUB.renderConnectHub(host, { mode: "onboarding", pane: null, drive: null, onDone: () => {} });
+      if (deviceHub) cur = HUB.renderConnectHub(host, { mode: "onboarding", pane: null, drive: null, onDone: () => {} });
+      else {
+        // Legacy installer/auth primitives remain exercised independently of device routing.
+        // Device routing, online/ownership and placement are covered by import-device-ai-runtime.
+        host.innerHTML = '<div class="cnh"><section class="cnh-panel" data-sec="ai"><span class="cnh-chip-need">먼저</span><div class="ob-root cnh-ai"><div class="ob-opt-cards ob-ai" id="cnhAiList"></div></div></section></div>';
+        HUB.mountAiList(host.querySelector('#cnhAiList'), { esc: s=>String(s), noneText: '', alive:()=>host.isConnected,
+          onRows: ready=>{ host.querySelector('.cnh-chip-need').hidden=ready; },onEmpty(){} });
+        cur = { destroy(){} };
+      }
       for (let i = 0; i < 80; i++) { if (host.querySelector("#cnhAiList .ob-ai-go, #cnhAiList .ob-ai-ok")) break; await sleep(25); }
       await sleep(100);
     };
     const q = (s) => host.querySelector(s);
     //  (#6065) 가져오기는 한 페이지다 — 단계 대신 «AI 칸이 보이나 · 먼저 표시가 있나» 를 본다. 연결해도 화면이 다른 곳으로 넘어가지 않는다.
     const stage = () => { const p = q('.cnh-panel[data-sec="ai"]'); return p && p.getClientRects().length ? (p.querySelector(".cnh-chip-need") && !p.querySelector(".cnh-chip-need").hidden ? "ai" : "ai-ok") : null; };
-    const item = (re) => Array.from(host.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => re.test(x.querySelector(".ob-oc-t") ? x.querySelector(".ob-oc-t").textContent : ""));
+    const item = (re) => Array.from(host.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => !x.closest("[hidden]") && re.test(x.querySelector(".ob-oc-t") ? x.querySelector(".ob-oc-t").textContent : ""));
     const shown = (n) => !!n && !n.hidden && n.getClientRects().length > 0;
     const view = (it) => {
       const g = it && it.querySelector(".aiacct-login");
@@ -659,6 +669,7 @@ if (!chrome) {
       return { second, late: view(gpt()) };
     });
 
+    deviceHub = true;
     /* O5~O8 (#6173) — 처음 설정 말풍선 · 로그인 칸 밝히기 · 둘째 로그인의 한 줄 */
     const coach = () => {
       const c = document.querySelector(".cnh-coach");
@@ -667,7 +678,7 @@ if (!chrome) {
       return { t: c.querySelector(".cnh-coach-t").textContent, s: sub.hidden ? "" : sub.textContent, btn: c.querySelector(".cnh-coach-later").textContent, lit: (document.querySelector(".cnh-lit") || {}).dataset?.sec ?? null };
     };
     const lspot = () => ({ on: gpt().classList.contains("cnh-lspot"), root: !!document.querySelector(".cnh.cnh-lspotting"), step: (gpt().querySelector(".cnh-lspot-step .ob-gs-t") || {}).textContent ?? null, others: document.querySelectorAll(".cnh-lspot").length });
-    bridge(); srv.hlNeeded = true; await mount();
+    bridge({withPc:true}); srv.hlNeeded = true; await mount();
     await step("o5", async () => {
       const a = coach();
       await press(gpt(), ".ob-ai-go"); await sleep(600);   // 종전에는 여기서(설치 막대를 보면) 곧바로 2 파일로 넘어갔다
@@ -690,13 +701,13 @@ if (!chrome) {
       const back = lspot();
       document.querySelector(".cnh-hd").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(60);
       const out = lspot();
-      srv.codex = true; answer({ ok: true });
+      srv.codex = true; srv.codexPc = true; pcAnswer({ ok: true });
       for (let i = 0; i < 200; i++) { if (gpt() && gpt().querySelector(".ob-ai-ok")) break; await sleep(25); }
       await sleep(1600);
       const done = coach();
       return { a, b, c, d, before, focused, second, waitingAt, back, out, done };
     });
-    bridge(); srv.hlNeeded = true; await mount();
+    bridge({withPc:true}); srv.hlNeeded = true; await mount();
     await step("o8", async () => {
       await press(gpt(), ".ob-ai-go"); await sleep(150);
       br.progress({ step: "install:codex", text: "Codex 설치 — 진행 중" }); await sleep(80);
@@ -1014,12 +1025,12 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.deepEqual(d.d, { t: "ChatGPT 연결하는 중이에요", s: "열린 브라우저에서 로그인해 주세요 (1/2)", btn: "다음으로", lit: "ai" });
     assert.equal(d.second.coach.lit, "ai", "첫 로그인을 마쳤는데 AI 걸음을 떠났다");
   });
-  await t("O6 ★ 로그인이 사람을 기다리는데 앱으로 돌아오면 그 줄만 밝힌다 · 로그인 걸음에 고리 · 다음 로그인 준비 · 줄 밖 누름이면 걷힌다", () => {
+  await t("O6 ★ 앱으로 돌아와도 로그인 창이 전체 화면을 가리지 않는다", () => {
     const d = ok("o5");
     assert.deepEqual(d.before, { on: false, root: false, step: null, others: 0 }, "돌아오기 전에 이미 밝혔다");
-    assert.deepEqual(d.focused, { on: true, root: true, step: "브라우저에서 ChatGPT 로그인 (1/2)", others: 1 }, `★ 앱으로 돌아왔는데 로그인 칸을 안 밝혔다: ${JSON.stringify(d.focused)}`);
+    assert.deepEqual(d.focused, { on: false, root: false, step: null, others: 0 }, `★ 앱으로 돌아왔는데 로그인 칸을 안 밝혔다: ${JSON.stringify(d.focused)}`);
     assert.deepEqual(d.second.lspot, { on: false, root: false, step: null, others: 0 }, "사람 차례가 끝났는데(둘째 준비) 밝힘이 남았다");
-    assert.deepEqual(d.back, { on: true, root: true, step: "브라우저에서 ChatGPT 로그인 (2/2)", others: 1 }, `★ 둘째 로그인을 기다리는데 돌아와도 안 밝힌다: ${JSON.stringify(d.back)}`);
+    assert.deepEqual(d.back, { on: false, root: false, step: null, others: 0 }, `★ 둘째 로그인을 기다리는데 돌아와도 안 밝힌다: ${JSON.stringify(d.back)}`);
     assert.equal(d.out.on, false, "줄 밖을 눌러도 밝힘이 안 걷힌다");
     assert.equal(d.out.root, false);
   });
@@ -1034,13 +1045,13 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.view.reopen, true, "둘째 로그인에 [브라우저 다시 열기] 가 없다");
     assert.equal(d.coach.s, "브라우저로 돌아가 한 번 더 로그인해 주세요 (2/2)");
   });
-  await t("O8 ★ 연결이 끝나면 저절로 2 파일로 · [다음으로] 는 «연결은 뒤에서 계속돼요» 를 말하며 넘기고 로그인은 그대로", () => {
+  await t("O8 ★ 연결 뒤에는 AI 안내만 끝나고 [다음으로]를 눌러도 로그인은 계속된다", () => {
     const d = ok("o5");
-    assert.equal(d.done && d.done.lit, "files", `연결이 끝났는데 2 파일로 안 넘어갔다: ${JSON.stringify(d.done)}`);
-    assert.doesNotMatch(d.done.s, /계속돼요/, "기다려 연결을 마쳤는데 «뒤에서 계속» 을 말한다");
+    assert.equal(d.done, null, `연결이 끝났는데 2 파일로 안 넘어갔다: ${JSON.stringify(d.done)}`);
+
     const e = ok("o8");
-    assert.equal(e.coach && e.coach.lit, "files", JSON.stringify(e.coach));
-    assert.match(e.coach.s, /^ChatGPT 연결은 뒤에서 계속돼요/, e.coach.s);
+    assert.equal(e.coach, null);
+
     assert.equal(e.panel, true, "넘어가면서 로그인 칸을 걷었다"); assert.equal(e.calls, 1);
   });
   //  ── #6237 이 PC 에 로그인하는 다리(aiPcLogin)가 있는 앱의 [연결] ──
@@ -1068,10 +1079,10 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
     assert.deepEqual(d.done.starts, [], "중앙 로그인으로 밀려났다");
   });
-  await t("PC4 [중앙 컴퓨터에 로그인] — 도는 이 PC 로그인을 멈추고(취소 1번) 종전 길: 도구 확인 → 서버 로그인 · 이 PC 로그인은 다시 부르지 않는다", () => {
+  await t("PC4 [중앙 컴퓨터에 로그인] — PC 로그인을 멈추고 기기를 중앙으로 바꿔 서버 로그인만 시작한다", () => {
     const d = ok("pc4");
     assert.equal(d.moved.cancels, 1, "도는 이 PC 로그인을 멈추지 않았다");
-    assert.deepEqual(d.moved.toolCalls, [{ harness: "claude" }]);
+    assert.deepEqual(d.moved.toolCalls, []); // Central selection never installs on this PC.
     assert.deepEqual(d.after.starts, ["claude"], "서버 로그인을 시작하지 않았다");
     assert.deepEqual(d.after.pcCalls, [PCC], "이 PC 로그인을 또 불렀다");
   });

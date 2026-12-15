@@ -48,6 +48,10 @@
 //  AO  (#6074) 웹에서 앱을 여는 주소 — AO1 스킴 없음 = 종전 lively:// 그대로  AO2 ★ 계정 서버가 준 lively-qa 면 그 스킴  AO3 ★ 앱 스킴 꼴이 아니면 lively
 //      AO4 워크스페이스 · 열쇠가 없으면 질의 없이  AO5 열쇠는 takeKeys 를 지난 것만(꼴 · 겹침 · 12개)
 //      AO6 ★ 배선 — 화면(web/v2/connect-hub.ts)은 계정 서버가 준 스킴(app-gate 의 scheme)으로 이 함수를 부르고, lively:// 를 손으로 짓지 않는다
+//  LN  (#5999 · 2026-12-15 상민) AI 로그인 차례 — LN1 ★ 로그인이 먼저인가: 중앙 없음(내 컴퓨터 있음 · 없음) · 중앙 있음 · 모름 · AI 를 못 읽음 · 새 칸이 없음(옛 값)
+//      LN2 ★ 차례 — 같은 AI 둘 → 하나 · AI 가 섞이면 하나씩 · 바로 연결 → 로그인 → 승인 → 앱 · AI 길이 아닌 앱만 → 없음  LN3 끝 — 중앙 로그인으로만  LN4 건너뛰기는 그 AI 의 앱만
+//      LN5 ★ 승인 걸음(loginSeat) — 필요 · 필요 없음 · 이미 있음 · 모름 · 화면에서 못 하는 AI · 다른 AI 가 승인돼 있음(짚어 왔나에 따라)  LN6 까닭 한 줄 — 까닭마다 · 날짜 있음/없음 · 모르는 까닭 · 어려운 말 0 · ★ ChatGPT 는 «모은다» 고 하지 않는다
+//      LN7 ★ 주소가 청한 앱 — 걸음 없음 · 남의 AI 의 걸음 · 로그인 · 승인
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -679,6 +683,7 @@ t("DR1 ★ 바로 연결 칸이 차례 맨 앞 — 고른 순서는 묶음 안�
   const pg = g.db.find((x) => x.key === "db:postgres");
   assert.equal(need().runPlan(null, [{ ...pg, direct: true }])[0].way, undefined, "데이터 칸을 바로 연결로 올렸다");
   assert.deepEqual([need().planNeedsAi(plan), need().planNeedsAi([{ way: "direct" }]), need().planNeedsAi([])], [true, false, false]);
+  assert.equal(need().planNeedsAi([{ way: "direct" }, { kind: "login" }, { kind: "seat" }]), false, "(#5999) 로그인 · 승인은 사람이 하는 칸이다");
 });
 t("DR2 ★ 타일 — 앱 줄에만 «바로 연결» 표시가 실린다(없으면 칸이 없다)", () => {
   const g = need().hubTiles(IN({ apps: [{ app: "slack", label: "Slack", bucket: "off", word: "x", direct: true }, { app: "figma", label: "Figma", bucket: "off", word: "x", direct: false }, { app: "notion", label: "Notion", bucket: "off", word: "x" }] }));
@@ -926,6 +931,64 @@ t("AO6 ★ 배선 — 화면은 계정 서버의 스킴으로 appOpenUrl 을 부
   const src = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
   assert.match(src, /appOpenUrl\(g\?\.scheme, ws, keys\)/, "앱을 여는 자리가 계정 서버의 스킴을 넘기지 않는다");
   assert.doesNotMatch(src, /['"`]lively:\/\//, "화면이 lively:// 를 손으로 짓는다 — QA 서버에서 운영 앱이 열린다");
+});
+
+const LNG = (claude, o) => need().hubTiles({ ai: [{ key: "claude", label: "Claude", loggedIn: true, ...claude }, { key: "codex", label: "ChatGPT", loggedIn: false, central: false, pc: false }],
+  apps: [{ app: "google", label: "구글", bucket: "off", word: "", ai: "claude" }, { app: "notion", label: "노션", bucket: "off", word: "", ai: "claude" }, { app: "figma", label: "피그마", bucket: "off", word: "", ai: null },
+    { app: "outlook", label: "아웃룩", bucket: "off", word: "", ai: "codex" }, { app: "slack", label: "슬랙", bucket: "off", word: "", direct: true }], repos: [], dbs: [], canDb: false, ...o });
+const LNT = (g, ...k) => k.map((x) => g.apps.find((t) => t.pane === x));
+t("LN1 ★ AI 로그인이 먼저인가 — 라이블리(중앙)에 없다고 확인됐을 때만", () => {
+  const login = (g) => LNT(g, "google")[0].login;
+  assert.deepEqual(login(LNG({ central: false, pc: true })), { ai: "claude", label: "Claude", pc: true }, "★ 내 컴퓨터에만 로그인한 사람을 로그인된 것으로 쳤다");
+  assert.deepEqual(login(LNG({ loggedIn: false, central: false })), { ai: "claude", label: "Claude", pc: false });
+  assert.equal(login(LNG({ central: true, pc: true })), undefined);
+  assert.equal(login(LNG({ central: null })), undefined, "★ 모르는데 강요했다");
+  assert.equal(login(LNG({})), undefined, "★ 새 칸이 없는 값 — 종전대로");
+  assert.equal(login(LNG({}, { ai: null })), undefined, "AI 를 못 읽었다");
+  assert.equal(LNT(LNG({ central: false }), "figma")[0].login, undefined, "AI 길이 아닌 앱");
+  assert.deepEqual([need().loginNeed(null, []), need().loginNeed("grok", LNG({ central: false }).ai)], [null, null]);
+});
+t("LN2 ★ 차례 — 바로 연결 → 로그인(AI 마다 하나) → 승인 → 앱", () => {
+  const g = LNG({ central: false, pc: true }); const P = (seat, ...k) => need().runPlan(seat, LNT(g, ...k)).map((x) => x.key);
+  assert.deepEqual(P(null, "google", "notion"), ["login:claude", "app:google", "app:notion"]);
+  assert.deepEqual(P({ harness: "claude", label: "Claude" }, "figma", "google", "outlook", "slack"), ["app:slack", "login:claude", "login:codex", "seat:claude", "app:figma", "app:google", "app:outlook"]);
+  assert.deepEqual(P(null, "figma", "slack"), ["app:slack", "app:figma"], "★ AI 길이 아닌 앱만 골랐는데 로그인을 세웠다");
+  const item = need().runPlan(null, LNT(g, "google"));
+  assert.deepEqual(item, [{ key: "login:claude", kind: "login", label: "Claude", icon: "claude", pc: true }, { key: "app:google", kind: "app", label: "구글", icon: "google", ai: "claude" }]);
+  assert.deepEqual(need().runPlan(null, LNT(LNG({ central: true }), "google")), [{ key: "app:google", kind: "app", label: "구글", icon: "google" }], "이미 로그인된 사람의 차례가 달라졌다");
+});
+t("LN3 · LN4 로그인 칸의 끝은 라이블리의 로그인 · 건너뛰면 그 AI 의 앱만 함께", () => {
+  const plan = need().runPlan(null, LNT(LNG({ central: false, pc: true }), "google", "figma", "outlook"));
+  const done = (g) => need().planItemDone(plan[0], g.ai, null);
+  assert.deepEqual([done(LNG({ central: false, pc: true })), done(LNG({ central: null })), done(LNG({})), done(LNG({ central: true }))], [false, false, false, true], "★ 내 컴퓨터의 로그인을 끝으로 쳤다");
+  assert.deepEqual(need().loginSkips(plan, plan[0]), ["app:google"]);
+  assert.deepEqual([need().runNotice(plan[0], false, { label: "구글" }), need().runNotice(plan[0], true, null), need().runNotice(plan[0], false, { kind: "seat", label: "Claude" })],
+    ["Claude 로그인 끝 · 다음은 구글", "Claude 로그인 건너뜀", "Claude 로그인 끝 · 다음은 Claude 자료 정리"]);
+});
+t("LN5 ★ 자료 정리 승인 걸음 — 서버가 필요하다고 할 때만", () => {
+  const C = { ai: "claude", label: "Claude" }, IN = { claude: true, codex: true }; const S = (hl, ex, ai) => { const x = need().loginSeat(ai || C, hl, IN, ex); return x && x.key; };
+  assert.deepEqual(need().loginSeat(C, { needed: true, ok: [] }, IN, true), { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" });
+  assert.deepEqual([S(null, true), S({ needed: false, ok: [] }, true), S({ needed: true, ok: ["claude"] }, true), S({ needed: true, ok: [] }, true, { ai: "grok", label: "Grok" })], [null, null, null, null]);
+  assert.deepEqual([S({ needed: true, ok: ["codex"] }, true), S({ needed: true, ok: ["codex"] }, false)], ["seat:claude", null], "짚어 온 AI 는 그 AI 만 본다 · 아니면 하나면 된다");
+});
+t("LN7 ★ 주소가 청한 앱을 저절로 이어도 되나 — 그 AI 의 걸음을 이번에 마쳤을 때만", () => {
+  const plan = [{ key: "login:codex", kind: "login", icon: "codex" }, { key: "login:claude", kind: "login", icon: "claude" }, { key: "seat:claude", kind: "seat", icon: "claude" }, { key: "app:google", kind: "app", icon: "google" }];
+  const ok = (...d) => need().addrAppReady(plan, "claude", (k) => d.includes(k));
+  assert.deepEqual([ok(), ok("login:codex"), ok("app:google"), ok("login:claude"), ok("seat:claude"), need().addrAppReady([], "claude", () => true)], [false, false, false, true, true, false]);
+});
+t("LN6 까닭 한 줄 — 까닭마다 다르고, 어려운 말이 없다", () => {
+  const R = (o) => need().loginReason("Claude", o);
+  const all = [R({ why: "app" }), R({ why: "app", pc: true }), R({ why: "soon", ends: "2026-12-20" }), R({ why: "soon" }), R({ why: "ended", ends: "2026-12-12" }), R({ why: "ended" }), R({ why: "distill" }), R({ why: "pc" }), R({ why: "again" }), R({}), need().seatReason("Claude")];
+  assert.equal(new Set(all).size, all.length, "같은 말이 있다");
+  for (const s of all) assert.doesNotMatch(s, /서버|중앙|세션|토큰|undefined|NaN/, s);
+  assert.match(all[2], /12월 20일에 끝나요/); assert.match(all[3], /곧 끝나요/); assert.match(all[4], /12월 12일에 끝나서 .*멈췄어요/); assert.doesNotMatch(all[5], /월/);
+  //  ChatGPT 로는 아직 모으지 않는다(routeCollects) — «모은다» 고 말하지 않는다. 켜지면 그 함수 하나로 Claude 와 같은 말이 된다.
+  const G = (o) => need().loginReason("ChatGPT", { ai: "codex", ...o });
+  const gpt = [G({ why: "app" }), G({ why: "app", pc: true }), G({ why: "soon", ends: "2026-12-20" }), G({ why: "ended" }), G({ why: "pc" }), G({})];
+  assert.equal(new Set(gpt).size, gpt.length);
+  for (const s of gpt) { assert.doesNotMatch(s, /모으|모아|서버|중앙|세션|토큰|undefined/, "★ " + s); assert.match(s, /로그인/); }
+  assert.deepEqual([need().aiCollects("claude"), need().aiCollects("codex"), need().aiCollects(null)], [true, false, true]);
+  assert.deepEqual([R({ why: "zzz" }), R({ why: "zzz", pc: true }), R({ why: "soon", ends: "x" })], [R({}), R({ why: "pc" }), R({ why: "soon" })], "모르는 값에 깨진다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

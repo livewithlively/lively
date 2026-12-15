@@ -8,10 +8,13 @@
 //   ② 창은 왜 필요한지 · 내 컴퓨터 로그인은 그대로라는 것 · 쓰던 글은 남는다는 것을 말한다. 고를 것은 셋이다 —
 //      [중앙 컴퓨터에 로그인](주) · [🖥 그 AI 가 로그인된 내 컴퓨터에서 열기](있을 때만) · [취소].
 //   ③ 로그인은 **새 탭**의 가져오기에서 한다(#/connect/_ai?login=<AI>&back=<지금 주소>) — 지금 탭(쓰던 글 · 고른 칸)은 그대로 둔다.
-//      그 자리는 까닭을 말하는 띠를 세우고 그 AI 의 중앙 로그인을 곧바로 펼친다. 끝나면 [하던 화면으로] 가 이 탭으로 데려온다(connect-hub.ts).
+//      그 자리는 까닭을 말하고 그 AI 의 로그인을 곧바로 펼친다. 끝나면 [하던 화면으로] 가 이 탭으로 데려온다(connect-hub.ts).
+//  (#5999 · 2026-12-15) Claude · ChatGPT 는 가져오기의 «AI 로그인» 창 하나로 선다 — 로그인 → (서버가 필요하다고 할 때만) 자료 정리 승인. 알림 ·
+//   앱 연결 · 다른 화면의 [다시 로그인] 이 모두 이 주소로 온다(까닭 why · 끝나는 날 ends · 이어서 연결할 앱 app). 그 밖의 AI 는 종전 띠다.
 import { closeOverlay, el, openOverlay } from '../core.js';
 import { requestOpenRoute } from './ctx-registry.js';
 import { josa } from '../lib/studio-flow.js';
+import { TAKE_KEY } from '../lib/connect-hub-view.js';
 
 /** 로그인 자리가 서는 가져오기 칸(주소의 둘째 마디) — AI 칸. */
 export const CENTRAL_LOGIN_PANE = '_ai';
@@ -19,22 +22,68 @@ const AI_KEY_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 /** 돌아갈 주소로 받는 꼴 — 셸 주소(#/…)이고 가져오기 자신이 아닐 때만(돌아간 곳이 또 이 자리면 맴돈다). */
 const backOk = (b: string): boolean => b.startsWith('#/') && !/^#\/connect(?:[/?]|$)/.test(b) && b.length <= 512;
 
-/** (순수) 가져오기의 중앙 로그인 자리 주소. back 이 받을 꼴이 아니면 싣지 않는다. */
-export function centralLoginHref(ai: string, back?: string | null): string {
+/**
+ * (#5999 · 2026-12-15 윤상민 «로그인 플로우를 가져오기 앱 내에 구현해놓고 필요할때마다 그 플로우를 유저가 타게») 왜 로그인하러 왔나 — 첫 줄의 말이 다르다.
+ *  app 앱을 연결하려고 · soon 로그인이 곧 끝나서 · ended 이미 끝나서 모으기가 멈춰서 · distill 자료 정리를 하려고 ·
+ *  pc 컴퓨터에는 로그인돼 있는데 여기서는 아니라서 · again 사람이 [다시 로그인] 을 눌러서.
+ */
+export type LoginWhy = 'app' | 'soon' | 'ended' | 'distill' | 'pc' | 'again';
+const LOGIN_WHYS: ReadonlySet<string> = new Set<LoginWhy>(['app', 'soon', 'ended', 'distill', 'pc', 'again']);
+/** 어느 AI 인지 모르는 쪽이 보내는 값(정리가 멈췄다는 알림 등) — 가져오기가 고른다: 승인이 필요한 AI → 쓰고 있는 AI → Claude. */
+export const LOGIN_AUTO = 'auto';
+/** 주소로 들어온 로그인 — ai 어느 AI(claude · codex · LOGIN_AUTO) · back 끝난 뒤 돌아갈 화면 · why 까닭 · ends 로그인이 끝나는(끝난) 날 YYYY-MM-DD · app 끝난 뒤 이어서 연결할 앱. 모르는 값은 싣지 않는다. */
+export interface CentralLogin { ai: string; back: string | null; why?: LoginWhy; ends?: string; app?: string }
+/** 끝나는 날 — YYYY-MM-DD 또는 그것으로 시작하는 시각(ISO). 시각이면 이 기기의 날짜로 읽는다. 날짜가 아니면 null. */
+function endsDay(raw: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(T.*)?$/.exec(raw.trim());
+  if (!m) return null;
+  const d = m[4] ? new Date(raw.trim()) : new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (isNaN(d.getTime()) || (!m[4] && (d.getMonth() + 1 !== Number(m[2]) || d.getDate() !== Number(m[3])))) return null;
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/**
+ * (순수) 가져오기의 로그인 자리 주소 — `#/connect/_ai?login=<AI>[&why=<까닭>][&ends=<날짜>][&app=<앱>][&back=<돌아갈 주소>]`. 알림 · 다른 화면이 이 주소로 보낸다.
+ *  받을 꼴이 아닌 값은 싣지 않는다.
+ */
+export function centralLoginHref(ai: string, back?: string | null, o: { why?: string | null; ends?: string | null; app?: string | null } = {}): string {
   const q = new URLSearchParams({ login: ai });
+  if (o.why && LOGIN_WHYS.has(o.why)) q.set('why', o.why);
+  const ends = o.ends ? endsDay(o.ends) : null;
+  if (ends) q.set('ends', ends);
+  if (o.app && TAKE_KEY.test(o.app)) q.set('app', o.app);
   if (back && backOk(back)) q.set('back', back);
   return '#/connect/' + CENTRAL_LOGIN_PANE + '?' + q.toString();
 }
-/** (순수) 주소의 login · back 을 읽는다 — login 이 하네스 키 꼴이 아니면 null. */
-export function readCentralLogin(params: URLSearchParams): { ai: string; back: string | null } | null {
+/** (순수) 주소를 읽는다 — login 이 하네스 키 꼴이 아니면 null. 나머지는 모르는 값이면 버린다(까닭 없이 같은 흐름이 선다). */
+export function readCentralLogin(params: URLSearchParams): CentralLogin | null {
   const ai = String(params.get('login') || '');
   if (!AI_KEY_RE.test(ai)) return null;
   const b = String(params.get('back') || '');
-  return { ai, back: backOk(b) ? b : null };
+  const why = String(params.get('why') || ''), app = String(params.get('app') || ''), ends = endsDay(String(params.get('ends') || ''));
+  return { ai, back: backOk(b) ? b : null, ...(LOGIN_WHYS.has(why) ? { why: why as LoginWhy } : {}), ...(ends ? { ends } : {}), ...(TAKE_KEY.test(app) ? { app } : {}) };
+}
+/**
+ * (#5999) **사람이 방금 이 화면에서 누른** 이동의 표시 — 주소만 보고는 단추로 온 것과 링크 · 알림 · 뒤로 가기로 온 것을 가를 수 없다.
+ *  openCentralLogin(단추)만 남기고, 가져오기가 한 번 꺼내 쓴다(takeLoginPress). 이 페이지의 메모리에만 있어 바깥에서 온 주소에는 절대 없다.
+ *  표시가 없으면: 이미 로그인된 사람의 연결을 저절로 시작하지 않고, 방금 마친 다시 로그인을 또 시키지 않는다(connect-hub openFlow).
+ */
+let pressed: { key: string; at: number } | null = null;
+const PRESS_MS = 30_000;
+const pressKey = (o: CentralLogin): string => [o.ai, o.why ?? '', o.app ?? '', o.back ?? ''].join('|');
+export function takeLoginPress(o: CentralLogin): boolean {
+  const p = pressed;
+  if (!p || p.key !== pressKey(o)) return false;
+  pressed = null;
+  return Date.now() - p.at < PRESS_MS;
 }
 /** 가져오기의 중앙 로그인 자리를 새 탭으로 연다(같은 주소의 탭이 이미 있으면 그 탭으로). 지금 탭은 그대로다. */
-export function openCentralLogin(ai: string, back?: string | null): void {
-  requestOpenRoute(centralLoginHref(ai, back), true);
+export function openCentralLogin(ai: string, back?: string | null, o: { why?: string | null; ends?: string | null; app?: string | null } = {}): void {
+  const href = centralLoginHref(ai, back, o);
+  const to = readCentralLogin(new URLSearchParams(href.slice(href.indexOf('?') + 1)));
+  pressed = to ? { key: pressKey(to), at: Date.now() } : null;
+  requestOpenRoute(href, true);
 }
 
 /**

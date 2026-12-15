@@ -23,10 +23,11 @@ test("★ [내 AI 계정] — 상태를 서버 한 곳에서 읽고, [연결]은
   const c = code(MEAI);
   assert.match(c, /api\('\/api\/ui\/me\/headless'\)/, "행 상태의 출처는 /api/ui/me/headless 하나다");
   assert.match(c, /startInlineAiLogin\(h\.key, paint\(\), \{ restart, purpose: 'headless'/, "공용 프로토콜 · 헤드리스 용도");
-  assert.match(c, /onclick: \(\) => run\(true\)/, "사람이 누른 연결은 새로 띄운다(지난 시도의 코드는 죽었다)");
+  assert.match(c, /onclick: \(\) => \{ if \(onFlow && h\.needed !== false && \(!h\.connected \|\| fail\)\) onFlow\(\{ ai: h\.key, why: 'distill' \}\); else run\(true\); \}/,
+    "사람이 누른 연결은 새로 띄운다(지난 시도의 코드는 죽었다) · (#5999) 흐름을 준 화면에서는 가져오기의 로그인 흐름으로 보낸다");
   //  리뷰(#4051) — 다시 누르면 앞 시도의 폴링을 멈춘다(panel 이 같은 노드라 alive() 로는 안 멈춘다) · 연타는 흘린다.
-  //  2026-09-28 — 행을 부품(headlessParts)으로 나눴다. 클래식 행과 새 창의 표가 같은 부품을 쓴다.
-  const run = c.slice(c.indexOf("const run = (restart?: boolean) => {", c.indexOf("function headlessParts")));
+  //  2026-09-28 — 행을 부품(headlessParts)으로 나눴다. 클래식 행과 새 창의 표가 같은 부품을 쓴다. (#5999) 칸 자체는 headlessLoginPanel — 가져오기의 흐름도 같은 것을 쓴다.
+  const run = c.slice(c.indexOf("const run = (restart?: boolean) => {", c.indexOf("function headlessLoginPanel")));
   assert.match(run.slice(0, 400), /handle\?\.stop\(\);[^]*handle = startInlineAiLogin\(/, "새로 띄우기 전에 앞 폴링을 멈춘다");
   assert.match(run.slice(0, 400), /if \(Date\.now\(\) - startedAt < 2500\) return;/, "연타를 흘린다");
   assert.match(c, /\.\.\.headlessSection\(headless, load\)/, "칸을 카드에 실제로 붙인다(안 붙이면 눌러도 아무 일이 없다)");
