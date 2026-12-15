@@ -9,7 +9,8 @@ export const DEFAULT_WRITEBACK_NOTICE =
   "이 세션에서 파일 작업을 했거나 외부 툴에서 맥락을 끌어왔는데 컨텍스트 스토어 기록이 없습니다. " +
   // #4220 — Claude Code 대화형은 가이드의 «기록» 절대로 고정 한 줄 fork 에 넘긴다(메인이 아래를 직접 쓰면 본문 생성 동안 멈춘다).
   //  fork 가 뜨면 게이트는 그 fork 가 도는 동안 막지 않는다(#4217). 고정 호출 문장은 가이드 한 곳에만 둔다(세 벌이 되면 어긋난다).
-  "Claude Code 대화형 세션이면 아래를 메인이 직접 쓰지 말고 세션 주입 «기록» 절의 기록 전용 fork 호출 한 줄로 넘긴 뒤 끝내도 된다 — 무엇을 쓸지는 fork 가 이 목록을 보고 정한다. " +
+  //  #6302 — codex 대화형도 같다(0.163+ multi_agent v2 의 full fork 가 툴 결과까지 물려받는다 — 가이드 «기록» 절의 codex 호출).
+  "Claude Code·Codex 대화형 세션이면 아래를 메인이 직접 쓰지 말고 세션 주입 «기록» 절의 기록 전용 fork 호출 한 줄로 넘긴 뒤 끝내도 된다(Codex 는 그 절의 조건을 따른다) — 무엇을 쓸지는 fork 가 이 목록을 보고 정한다. " +
   "마무리 전에 확인: " +
   "① 한 일을 작업(activity)으로 기록 — type 은 그 작업의 성격(feature·fix·decision·docs·research·review·chore·other). " +
   "이번 세션에 커밋했으면 그 일의 성격을 type 으로 두고(예 type='feature'|'fix') commit_sha·repo·touches(건드린 code_unit/data_entity)를 함께 넘긴다 " +
