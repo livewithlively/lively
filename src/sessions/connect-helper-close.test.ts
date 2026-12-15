@@ -63,7 +63,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   HELPER_IDS_MEMO_MS, HELPER_QUIET_MIN, HELPER_SENT_GRACE_MS, HELPER_SESSION_KINDS, JOB_HOLD_MS, MAX_HELPER_CLOSES_PER_SWEEP,
-  closeHelperSession, closeMyHelper, helperCloseVerdict, helperFactsOf, helperGate, helperKey, noteHelperSent, resetHelperClose, secondTurnBound, sweepConnectHelperIdle,
+  closeHelperSession, closeMyHelper, helperCloseVerdict, helperFactsOf, helperGate, helperKey, noteHelperSent, quietMinFor, resetHelperClose, secondTurnBound, sweepConnectHelperIdle,
   type HelperCloseDeps, type HelperFacts, type HelperLive,
 } from "./connect-helper-close.js";
 import { CONNECT_HELPER_CLOSE_SWEEP_MS, SWEEP_JOBS } from "./outbox-request-sweep.js";
@@ -101,7 +101,7 @@ function fake(o: {
   view?: Record<string, { viewing: boolean; unknown: boolean; endedAtMs: number }>;
   jobs?: { jobs?: string[]; unknown?: string[]; throws?: boolean }; reapThrows?: boolean; now?: number; sent?: Record<string, number>;
   secondTurn?: string[]; secondTurnThrows?: boolean; handoff?: string[]; gone?: Record<string, boolean | null>; goneThrows?: boolean;
-  stateThrows?: string[]; asksThrows?: boolean; queuedThrows?: boolean; listThrows?: boolean;
+  stateThrows?: string[]; asksThrows?: boolean; queuedThrows?: boolean; listThrows?: boolean; boot?: number;
 } = {}) {
   const log = { list: 0, state: [] as string[], asks: [] as string[], queued: [] as string[], jobs: [] as string[], helperIds: [] as string[],
     central: [] as string[], node: [] as Array<{ node: string; id: string; owner: string }> };
@@ -124,6 +124,7 @@ function fake(o: {
     helperIds: async (m) => { log.helperIds.push(m); if (o.helperThrows?.includes(m)) throw new Error("기록 DB 오류"); return o.helpers?.[m] ?? []; },
     secondTurnDue: async (_m, id) => { if (o.secondTurnThrows) throw new Error("기록 DB 오류"); return !!o.secondTurn?.includes(id); },
     now: () => o.now ?? NOW,
+    bootAt: () => o.boot ?? 0,   // 0 = 모름(종전 시계) — 다시 뜬 프로세스의 장면은 boot 를 준다(R1~R4)
   };
   return { deps, log };
 }
@@ -533,6 +534,87 @@ await t("W2 실제 닫기 = 보관(reclaim · 안 본 결과 없음) · W3 목�
   assert.match(src, /reg\.nodeRpc<boolean>\(pc, "gone", \{ id \}\)/);
   const browser = readFileSync(new URL("../../src/capabilities/browser.ts", import.meta.url), "utf8");
   assert.match(browser, /beginHandoffCall\(String\(currentTenant\(\)\?\.id \?\? ""\), ctx\.session,/, "browser_handoff 가 넘김 대기를 같은 열쇠로 적지 않는다");
+});
+
+// ── 게이트웨이가 다시 뜬 뒤(#5999 · 운영 실측 2026-12-15 01:29Z) ─────────────────────────────────────────────
+//  사람이 로그인 넘김을 하는 중에 매니지드 롤로 게이트웨이가 다시 떴다. «넘김 대기 중» 표시는 프로세스 메모리라 사라졌고, 새 프로세스의 정비가
+//  10분 뒤 그 도우미를 닫았다. 다시 뜬 프로세스는 자기가 뜨기 전에 마지막으로 움직인 도우미가 넘김 대기였는지 모른다.
+//
+//  엣지 표(마지막 움직임 × 뜬 때 × 길):
+//   | 마지막 움직임        | 조용한 지        | 길   | 기대                                         | 행 |
+//   | 뜨기 전              | N분 지남(60분 전) | 정비 | 안 닫는다 — 마감 = 마지막 움직임 + 60분       | R1 |
+//   | 뜨기 전              | 60분 − 1초        | 정비 | 안 닫는다(경계)                               | R1 |
+//   | 뜨기 전              | 정확히 60분       | 정비 | 닫는다(경계)                                  | R1 |
+//   | 뜬 뒤                | N분               | 정비 | 닫는다(종전 — 표시가 정확하다)                | R2 |
+//   | 정확히 뜬 때         | N분               | 정비 | 닫는다(경계 — «전» 이 아니다)                 | R2 |
+//   | 뜨기 전 · 그 뒤 맡김 | 맡긴 뒤 N분       | 정비 | 닫는다(뜬 뒤에 말을 맡겼다 = 뜬 뒤의 움직임)  | R2 |
+//   | 뜨기 전              | 5초               | 문   | 닫는다(화면이 끝을 안다 — 시계를 안 본다)     | R3 |
+//   | 뜬 때를 모름(0 · 음수)| N분              | 정비 | 닫는다(종전 그대로)                           | R3 |
+//   | 뜨기 전 · quietMin 을 60분보다 길게 줌 | 그 값 | 정비 | 긴 쪽을 따른다                     | R3 |
+//   | (정비 · 문 전체)     |                   |      | 뜨기 전 도우미는 정비가 남기고, 60분 뒤 닫는다 · 문은 닫는다 | R4 |
+//   | (배선)               |                   |      | 실제 의존의 «뜬 때» 가 판정에 닿는다          | R5 |
+const HOUR = HANDOFF_WAIT_MAX_MS / 1000;   // 넘김 표시의 상한(초) — 다시 뜬 뒤 모르는 도우미가 기다리는 시간과 같다
+await t("R1 ★ 뜨기 전에 마지막으로 움직인 도우미 — N분이 지나도 안 닫는다 · 마감은 마지막 움직임 + 60분(1초 전 keep · 정각 close)", () => {
+  assert.equal(HOUR, 3600, "넘김 표시의 상한이 바뀌었다 — 이 표의 60분도 함께 본다");
+  const BOOT = NOW - 60_000;   // 1분 전에 떴다
+  const v = helperCloseVerdict(facts(QUIET + 300), NOT_VIEWED, "idle", NOW, undefined, BOOT);   // 15분 전에 마지막으로 움직였다(뜨기 전)
+  assert.deepEqual(v, { act: "keep", why: "quiet-clock", dueAtSec: NOW_SEC - (QUIET + 300) + HOUR }, "★ 다시 뜬 게이트웨이가 넘김 대기였을지 모르는 도우미를 10분 규칙으로 닫는다");
+  const B2 = NOW - 1000;       // 방금 떴다 — 59분 59초 · 60분 전에 움직인 도우미
+  assert.equal(helperCloseVerdict(facts(HOUR - 1), NOT_VIEWED, "idle", NOW, undefined, B2).act, "keep", "경계 — 60분 1초 전");
+  assert.deepEqual(helperCloseVerdict(facts(HOUR), NOT_VIEWED, "idle", NOW, undefined, B2), { act: "close", quietSec: HOUR }, "경계 — 정확히 60분이면 닫는다(영영 남기지 않는다)");
+});
+await t("R2 뜬 뒤에 움직인 도우미는 종전 그대로 N분 — 정확히 뜬 때 · 뜬 뒤에 말을 맡긴 것도 «뜬 뒤»", () => {
+  const BOOT = NOW - 3 * 3600_000;   // 3시간 전에 떴다
+  assert.deepEqual(helperCloseVerdict(facts(QUIET), NOT_VIEWED, "idle", NOW, undefined, BOOT), { act: "close", quietSec: QUIET }, "★ 뜬 뒤에 움직인 도우미까지 60분을 기다린다(늘 늦게 닫힌다)");
+  assert.equal(helperCloseVerdict(facts(QUIET - 1), NOT_VIEWED, "idle", NOW, undefined, BOOT).act, "keep");
+  const AT = NOW - QUIET * 1000;     // 마지막 움직임과 같은 순간에 떴다
+  assert.equal(helperCloseVerdict(facts(QUIET), NOT_VIEWED, "idle", NOW, undefined, AT).act, "close", "경계 — 정확히 뜬 때의 움직임은 «전» 이 아니다");
+  assert.equal(helperCloseVerdict(facts(QUIET), NOT_VIEWED, "idle", NOW, undefined, AT + 1).act, "keep", "경계 — 1ms 라도 먼저 움직였으면 «전» 이다");
+  //  마지막 작업은 뜨기 전이지만, 뜬 뒤에 말을 맡겼다(sentAtMs) — 그 맡김이 마지막 움직임이다.
+  const B3 = NOW - 20 * 60_000;
+  const sent = NOW - QUIET * 1000;
+  assert.deepEqual(helperCloseVerdict(facts(3 * QUIET, { sentAtMs: sent }), NOT_VIEWED, "idle", NOW, undefined, B3), { act: "close", quietSec: QUIET });
+});
+await t("R3 화면이 알린 끝은 뜬 때를 보지 않는다 · 뜬 때를 모르면 종전 그대로 · 더 긴 quietMin 은 그대로 따른다", () => {
+  const BOOT = NOW - 60_000;
+  assert.deepEqual(helperCloseVerdict(facts(5), NOT_VIEWED, "done", NOW, undefined, BOOT), { act: "close", quietSec: 5 }, "★ 차례가 끝났다고 화면이 알렸는데 60분을 기다린다");
+  for (const boot of [0, -1, Number.NaN]) assert.equal(helperCloseVerdict(facts(QUIET), NOT_VIEWED, "idle", NOW, undefined, boot).act, "close", `뜬 때를 모르는데(${boot}) 종전과 다르다`);
+  assert.equal(helperCloseVerdict(facts(HOUR + 60), NOT_VIEWED, "idle", NOW, 90, BOOT).act, "keep", "quietMin 90분을 줬는데 60분에 닫는다");
+  assert.equal(helperCloseVerdict(facts(90 * 60), NOT_VIEWED, "idle", NOW, 90, BOOT).act, "close");
+  assert.deepEqual([quietMinFor(NOW_SEC - 900, 10, NOW), quietMinFor(NOW_SEC - 900, 10, NOW - 3600_000), quietMinFor(0, 10, NOW), quietMinFor(NOW_SEC - 900, 10, 0)], [60, 10, 10, 10]);
+});
+await t("R4 ★ 정비 — 뜨기 전에 움직인 조용한 도우미는 남긴다(11분) · 60분이 지나면 닫는다 · 문은 바로 닫는다 · (대조) 뜬 때를 모르면 11분에 닫는다", async () => {
+  const live = [central(row("box-h", "u1", QUIET + 60))];   // 11분 전에 마지막으로 움직였다
+  const BOOT = NOW - 30_000;                                 // 30초 전에 떴다(그 뒤로 움직임이 없다)
+  const a = fake({ live, helpers: { u1: ["box-h"] }, boot: BOOT });
+  const r1 = await sweepConnectHelperIdle(a.deps);
+  assert.deepEqual([r1.closed, a.log.central.length, a.log.node.length], [[], 0, 0], "★ 다시 뜬 게이트웨이의 정비가 넘김 대기였을지 모르는 도우미를 닫았다(운영 2026-12-15 01:39Z)");
+  //  값싼 거르기에서 이미 빠진다 — 분마다 도는 정비가 그 도우미 때문에 도우미 기록 · 장부를 읽지 않는다(로그의 quiet 도 0).
+  assert.deepEqual([r1.quiet, a.log.helperIds.length, a.log.state.length], [0, 0, 0], "뜨기 전 도우미가 값싼 거르기를 지나 매분 DB 를 읽게 한다");
+  //  한 세션 닫기(정비가 넘긴 후보)도 장부를 읽기 전에 시계에서 멈춘다.
+  const one = fake({ live, helpers: { u1: ["box-h"] }, boot: BOOT });
+  const o1 = await closeHelperSession("u1", "box-h", "idle", one.deps, { key: "t1|u1" });
+  assert.deepEqual([o1.closed, o1.why, one.log.state.length], [false, "quiet-clock", 0]);
+  const b = fake({ live, helpers: { u1: ["box-h"] }, boot: BOOT, now: NOW + (HOUR - QUIET - 60) * 1000 });   // 마지막 움직임에서 정확히 60분
+  assert.deepEqual((await sweepConnectHelperIdle(b.deps)).closed, ["box-h"], "★ 60분이 지났는데도 안 닫는다(영영 남는다)");
+  const door = fake({ live, helpers: { u1: ["box-h"] }, boot: BOOT });
+  assert.equal((await closeMyHelper("u1", "box-h", door.deps, "t1|u1")).closed, true, "화면이 차례 끝을 알렸는데 닫지 않는다");
+  const c = fake({ live, helpers: { u1: ["box-h"] } });
+  assert.deepEqual((await sweepConnectHelperIdle(c.deps)).closed, ["box-h"], "(대조) 뜬 때를 모르는 장면은 종전대로 닫혀야 한다");
+  //  구성원 컴퓨터의 도우미도 같다(운영에서 닫힌 세션이 이 자리였다).
+  const n = fake({ live: [{ row: row("box-n", "u1", QUIET + 60), node: "pc1" }], helpers: { u1: ["box-n"] }, boot: BOOT });
+  assert.deepEqual([(await sweepConnectHelperIdle(n.deps)).closed, n.log.node.length], [[], 0]);
+});
+await t("R5 배선 — 실제 의존의 «뜬 때» 가 판정에 닿는다(이 시험 프로세스가 뜨기 전에 움직인 도우미는 정비가 남긴다)", async () => {
+  //  bootAt 을 주지 않는다 → 모듈의 실제 값(이 프로세스가 뜬 때). 실제 시계로, 11분 전에 움직인 도우미.
+  const realNow = Date.now();
+  const r = row("box-h", "u1", 0, { lastActive: Math.floor(realNow / 1000) - (QUIET + 60), created: Math.floor(realNow / 1000) - 7200, lastReport: { phase: "idle", at: Math.floor(realNow / 1000) - (QUIET + 60), bg: 0, wake: 0, cron: 0 } } as never);
+  const f = fake({ live: [central(r)], helpers: { u1: ["box-h"] }, now: realNow });
+  const deps = { ...f.deps } as Partial<HelperCloseDeps>;
+  delete deps.bootAt;
+  assert.deepEqual((await sweepConnectHelperIdle(deps)).closed, [], "★ 실제 «뜬 때» 가 판정에 닿지 않는다 — 운영에서는 종전대로 10분에 닫힌다");
+  const src = readFileSync(new URL("../../src/sessions/connect-helper-close.ts", import.meta.url), "utf8");
+  assert.equal((src.match(/d\.bootAt\(\)/g) || []).length, 3, "판정을 부르는 세 자리(값싼 판정 · 다시 판정 · 정비의 거르기) 모두에 뜬 때를 넘긴다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
