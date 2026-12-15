@@ -394,6 +394,25 @@ export function routeOrder(a: Pick<ConnectAppIn, 'routes' | 'recommended'>): { f
 export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'outlook']);
 
 /**
+ * (#5999 · 2026-12-15 상민 «AI 커넥터로 연결하는 앱은 그 AI 로그인이 안 돼 있으면 로그인부터») 이 앱이 **AI 계정 길로 잇게 될 앱**이면 그 길이 쓰는 AI 의
+ *  하네스 키(Claude 길 claude · ChatGPT 길 codex), 아니면 null. 권하는 길만 본다 — 도우미가 그 길로 잇는다. 꺼진 길(off)은 잇지 않으니 아니다.
+ *  connected 도 센다: 지난 확인의 기록이라, 그 뒤 로그아웃했으면 다시 로그인이 먼저다(로그인이 실제로 빠졌나는 loginNeed 가 AI 줄로 본다).
+ */
+export function aiRouteHarness(a: (Pick<ConnectAppIn, 'routes' | 'recommended'> & Partial<Pick<ConnectAppIn, 'error'>>) | null | undefined): 'claude' | 'codex' | null {
+  if (!a || a.error) return null;
+  const { first } = routeOrder(a);
+  if (!first || first.kind !== 'ai' || !(first.state === 'connect' || first.state === 'reconnect' || first.state === 'connected')) return null;
+  return isChatgptRoute(first) ? 'codex' : 'claude';
+}
+/**
+ * (#5999) 화면이 로그인이 빠졌다는 것을 알 때 그 길에 «로그인부터» 를 싣는다 — 서버의 needs 는 **마지막 커넥터 확인**의 사유라, 확인한 적이 없으면 오지 않는다.
+ *  연결할 것이 있는 상태(연결 전 · 다시 로그인)에만. 그래야 상세의 카드가 한 가지 말 · 한 가지 단추로 선다.
+ */
+export function withLoginFirst(r: RouteIn): RouteIn {
+  return r.kind === 'ai' && (r.state === 'connect' || r.state === 'reconnect') ? { ...r, needs: isChatgptRoute(r) ? 'chatgpt_login' : 'claude_login' } : r;
+}
+
+/**
  * 이 앱을 **지금** AI 없이 바로 연결할 수 있나 — 권하는 길이 라이블리 앱 길이고 그 길이 지금 시작할 수 있을 때(연결 전 · 다시 로그인).
  *  앱 등록이 먼저거나(register) · 준비 중이거나(preparing) · 관리자 몫이거나(ask_admin) · 권하는 길이 토큰 · Claude 커넥터면 아니다 —
  *  그때는 종전처럼 연결 AI 가 맡는다(막힌 까닭을 읽고 다른 길을 찾는 일이 있다).

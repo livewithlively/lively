@@ -14,7 +14,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { CLAUDE_CONNECTORS_URL, scanErrorText } from '../lib/claude-connectors.js';
 import {
-  aiBrand, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView,
+  aiBrand, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView, withLoginFirst,
   type ConnectAppIn, type RegistrationIn, type RouteIn, type RowBucket,
 } from '../lib/connect-routes-view.js';
 import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
@@ -152,6 +152,11 @@ export interface RoutesCtx {
    *  이미 다른 길로 이어진 앱의 상세에도 온다(그 앱의 [연결] 은 맡길 것이 없어도 ChatGPT 길은 따로 이을 수 있다). 없으면 직접 여는 링크만 남는다.
    */
   aiVia?: ((provider: 'chatgpt') => void) | null;
+  /**
+   * (#5999 · 2026-12-15) 그 AI 의 로그인이 라이블리에 없는 것이 확인됐으면 «로그인하고 이어서 연결» 을 시작하는 일, 아니면(있다 · 모른다) null.
+   *  가져오기 화면이 건넨다 — 카드의 [로그인하기] 가 다른 창을 여는 대신 가져오기의 로그인 차례로 가고, 끝나면 그 연결로 이어진다.
+   */
+  loginFirst?: ((provider: 'claude' | 'chatgpt') => (() => void) | null) | null;
   /** 라이블리 앱으로 그 자리에서 계정 연결을 시작한다(슬랙·깃허브처럼 한 번에 되는 앱). 없으면 아래 «자료 가져오기» 칸으로 보낸다. */
   startAppConnect: (() => void) | null;
   /** 아래 «자료 가져오기» 칸으로 — 범위 정하기 · 켜기 · 그 앱만의 연결 단추가 거기 있다. */
@@ -249,8 +254,10 @@ export function routeParts(a: ConnectAppStatus, ctx: RoutesCtx): {
   }
   const mine = a.routes.find((r) => r.kind !== 'ai') ?? null;
   //  ai 길은 제공자로 가른다 — 첫 ai 길을 Claude 칸에 그리면, Claude 길이 없는 앱에서 ChatGPT 길이 «내 Claude 계정으로 모으기» 아래에 선다.
-  const ai = a.routes.find((r) => r.kind === 'ai' && !isChatgptRoute(r)) ?? null;
-  const gpt = a.routes.find((r) => isChatgptRoute(r)) ?? null;
+  //  (#5999) 로그인이 빠진 것을 화면이 알면 «로그인부터» 를 싣는다 — 서버가 확인한 적이 없어도(needs 없음) 카드의 말과 단추가 하나다.
+  const first = (r: RouteIn | null): RouteIn | null => (r && ctx.loginFirst?.(aiRouteProvider(r)) ? withLoginFirst(r) : r);
+  const ai = first(a.routes.find((r) => r.kind === 'ai' && !isChatgptRoute(r)) ?? null);
+  const gpt = first(a.routes.find((r) => isChatgptRoute(r)) ?? null);
   const c = mine ? routeCard(mine, a, ctx, true, true) : null;
   c?.load?.();
   return {
@@ -369,7 +376,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     if (r.state === 'off') return null;
     const ai = aiBrand(r);
     if (r.needs === 'chatgpt_login') {
-      acts.appendChild(btn(`${ai} 로그인하기`, () => openMeModal({ tab: 'aiacct' }), true));
+      acts.appendChild(btn(`${ai} 로그인하기`, ctx.loginFirst?.('chatgpt') ?? (() => openMeModal({ tab: 'aiacct' })), true));
       //  «로그인부터» 는 마지막 확인 기록의 사유다 — 로그인을 마친 뒤 다시 재야 풀린다. 이 단추가 없으면 카드가 «로그인부터» 에 머문다(격리 리뷰).
       acts.appendChild(refreshBtn(ctx.reload, 'chatgpt'));
     } else {
@@ -392,12 +399,13 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     //  (#5999) 내가 꺼 둔 길 — [다시 켜기] 하나. 관리자가 끈 길 · 못 읽은 길은 종전대로 단추가 없다(내가 켤 수 없다).
     if (memberOffRoute(r)) { body.append(el('div', { class: 'cn-rt-acts' }, turnOnBtn(a, r, ctx.reload))); return null; }
     if (r.state === 'off') return null;
-    if (r.needs === 'claude_login') acts.appendChild(btn('Claude 로그인하기', () => openMeModal({ tab: 'aiacct' }), true));
+    if (r.needs === 'claude_login') acts.appendChild(btn('Claude 로그인하기', ctx.loginFirst?.('claude') ?? (() => openMeModal({ tab: 'aiacct' })), true));
     else if (r.state === 'connect' || r.state === 'reconnect') {
       acts.appendChild(el('a', { class: 'btn btn-sm btn-primary', href: CLAUDE_CONNECTORS_URL, target: '_blank', rel: 'noopener', text: r.state === 'reconnect' ? 'Claude 에서 다시 연결 ↗' : 'Claude 에서 연결 ↗',
         title: 'Claude 웹의 커넥터 설정을 엽니다. 라이블리에 로그인해 둔 그 Claude 계정이어야 해요.' }));
     }
-    if (r.needs !== 'claude_login') acts.appendChild(refreshBtn(ctx.reload));
+    //  «로그인부터» 에도 [다시 확인] 을 둔다(ChatGPT 칸과 같은 까닭) — 이 말은 마지막 확인의 사유라, 로그인한 뒤 다시 재지 않으면 카드가 또 로그인을 청한다.
+    acts.appendChild(refreshBtn(ctx.reload));
     const who = el('div', { class: 'cn-rt-who' });
     body.append(acts, who);
     //  공개범위·모을지를 바꿔도 길 상태는 그대로라 화면 전체를 다시 그리지 않는다(그 칸만 다시 그린다 — renderAppClaude 안의 repaint).

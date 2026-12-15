@@ -30,11 +30,29 @@ export interface HubTile {
   act?: string;
   /** (앱 줄만 · #5999) AI 없이 허용 화면을 바로 열 수 있다(connect-routes-view directConnect) — 차례에서 «바로 연결» 칸이 된다. */
   direct?: boolean;
+  /** (앱 줄만 · #5999) AI 계정 길로 잇게 될 앱인데 그 AI 의 로그인이 라이블리(중앙)에 없다 — 차례에서 이 앱 앞에 로그인 칸이 선다. */
+  login?: LoginNeed;
+  /** (AI 줄만 · #5999) 라이블리(중앙)의 로그인 — 줄의 «연결됨»(tone)은 내 컴퓨터의 로그인도 세므로 따로 든다. null · 없음 = 모른다. */
+  central?: boolean | null;
+  /** (AI 줄만) 켜 둔 내 컴퓨터에는 로그인돼 있다. */
+  pc?: boolean;
 }
 
-export interface HubAiIn { key: string; label: string; loggedIn: boolean | null }
-/** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; direct?: boolean }
+/** (#5999) 먼저 해야 할 AI 로그인 — ai: 하네스 키 · label: 사람이 아는 이름 · pc: 내 컴퓨터에는 이미 로그인돼 있다(까닭을 다르게 말한다). */
+export interface LoginNeed { ai: string; label: string; pc: boolean }
+/**
+ * 그 AI 로 잇기 전에 로그인이 먼저인가 — **라이블리(중앙)의 로그인이 없다고 확인됐을 때만**(central === false). AI 계정 길의 확인 · 수집은 그 로그인으로
+ *  돈다: 내 컴퓨터의 로그인은 쓰이지 않는다. 모르면(못 읽음 · 그 AI 줄이 없음) null — 강요하지 않고 종전대로 간다.
+ */
+export function loginNeed(ai: string | null | undefined, aiTiles: ReadonlyArray<Pick<HubTile, 'icon' | 'label' | 'central' | 'pc'>>): LoginNeed | null {
+  const t = ai ? aiTiles.find((x) => x.icon === ai) : undefined;
+  return t && t.central === false ? { ai: t.icon, label: t.label, pc: t.pc === true } : null;
+}
+
+/** loggedIn — 중앙 또는 내 컴퓨터 가운데 하나라도. central — 라이블리(중앙)만 · pc — 내 컴퓨터(#5999 — 없으면 모른다). */
+export interface HubAiIn { key: string; label: string; loggedIn: boolean | null; central?: boolean | null; pc?: boolean }
+/** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. ai — AI 계정 길로 잇게 될 앱이면 그 AI(connect-routes-view aiRouteHarness). */
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; direct?: boolean; ai?: string | null }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -164,14 +182,16 @@ export function hubTiles(i: HubIn): HubGroups {
       key: 'ai:' + a.key, kind: 'ai' as const, icon: a.key, label: a.label, pane: PANE_AI,
       word: a.loggedIn === true ? '연결됨' : a.loggedIn === false ? '연결 전' : '눌러서 확인',
       tone: (a.loggedIn === true ? 'on' : a.loggedIn === false ? 'off' : 'unknown') as HubTone,
+      ...(a.central !== undefined ? { central: a.central } : {}), ...(a.pc ? { pc: true } : {}),
     }));
+  const loginOf = (a: HubAppIn): { login?: LoginNeed } => { const n = loginNeed(a.ai, ai); return n ? { login: n } : {}; };
   const linkedOf = (a: HubAppIn): boolean => (typeof a.linked === 'boolean' ? a.linked : a.bucket === 'on');
   //  깃허브 · 깃랩은 코드 저장소 묶음에만 선다(CODE_APPS) — 외부 앱 묶음에서는 뺀다.
   const codeApp = new Map((i.apps ?? []).filter((a) => CODE_APPS.has(a.app)).map((a) => [a.app, a] as const));
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.direct ? { direct: true } : {}) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.direct ? { direct: true } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
@@ -361,15 +381,65 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
 }
 
 /**
- * 차례 한 칸 — 자료 정리 승인(seat) · 연결할 앱 줄(app) · 데이터베이스 줄(db) · 코드 저장소 줄(git). 열쇠는 그 줄의 열쇠.
+ * 차례 한 칸 — AI 로그인(login) · 자료 정리 승인(seat) · 연결할 앱 줄(app) · 데이터베이스 줄(db) · 코드 저장소 줄(git). 열쇠는 그 줄의 열쇠.
  *  from — 데이터 줄을 맡길 때의 그 줄 글(«연결 전» · «2곳 연결됨»). 그 줄은 여러 곳을 셀 수 있어 «연결됨» 만으로는 끝을 알 수 없다 — 글이 바뀌어야 끝이다.
  */
-/** way 'direct' — (#5999) AI 없이 가져오기 창이 허용 화면을 바로 여는 앱 칸. 없으면 연결 AI 가 맡는다. */
-export interface PlanItem { key: string; kind: 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct' }
+/** way 'direct' — (#5999) AI 없이 가져오기 창이 허용 화면을 바로 여는 앱 칸. 없으면 연결 AI 가 맡는다.
+ *  (#5999 · 2026-12-15) ai — (앱 칸) 이 앱을 이으려면 먼저 로그인해야 하는 AI. 그 로그인 칸을 건너뛰면 이 칸도 같이 건너뛴다(loginSkips).
+ *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인). then — (로그인 칸) 로그인이 끝나면 도우미에게 맡길 말(상세의 [ChatGPT 로 연결] — 그 연결은 차례 칸이 없다).
+ */
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; then?: { say: string; what: string }; again?: boolean }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
 export const SEAT_SUB = '자료 정리 승인';
+/** (#5999) AI 로그인 칸의 아랫줄. */
+export const LOGIN_SUB = '로그인';
+/** (#5999) AI 로그인 칸 하나 — 브라우저나 도우미가 아니라 이 화면의 로그인 칸(AI 줄 아래의 것)이 맡는다. */
+export function loginItem(n: LoginNeed, then?: { say: string; what: string }): PlanItem {
+  return { key: 'login:' + n.ai, kind: 'login', label: n.label, icon: n.ai, ...(n.pc ? { pc: true } : {}), ...(then ? { then } : {}) };
+}
+/** (#5999) 로그인 칸을 건너뛸 때 함께 건너뛸 칸 — 그 AI 로 이어야 하는 앱들(로그인 없이는 이을 수 없다). 다른 앱은 그대로 간다. */
+export function loginSkips(plan: ReadonlyArray<PlanItem>, login: Pick<PlanItem, 'icon'>): string[] {
+  return plan.filter((x) => x.kind === 'app' && x.ai === login.icon).map((x) => x.key);
+}
+/**
+ * (#5999 · 2026-12-15 윤상민 «중앙(증류)로그인 플로우를 가져오기 앱 내에 구현») 그 AI 의 로그인 흐름에 **자료 정리 승인** 걸음이 있나.
+ *  서버의 판정만 따른다(화면이 까닭을 다시 따지지 않는다): 필요하다고 했고(needed) · 그 AI 가 화면에서 승인할 수 있고(inline) · 아직 받을 것이 남았을 때만(ok 에 없음).
+ *  모르면(hl null) 두지 않는다. explicit — 사람이 그 AI 를 짚어 왔다(주소 · 다시 로그인): 그 AI 만 본다. 아니면 다른 AI 의 승인이 이미 있으면 묻지 않는다(seatFor 와 같다).
+ */
+export function loginSeat(ai: { ai: string; label: string }, hl: { needed: boolean; ok: readonly string[] } | null, inline: Readonly<Record<string, boolean | undefined>>, explicit: boolean): PlanItem | null {
+  if (!hl || hl.needed !== true || inline[ai.ai] !== true || hl.ok.includes(ai.ai)) return null;
+  if (!explicit && hl.ok.some((k) => inline[k] === true)) return null;
+  return { key: 'seat:' + ai.ai, kind: 'seat', label: ai.label, icon: ai.ai };
+}
+/** (#5999) 로그인 흐름으로 온 까닭(주소의 why) 가운데 «이미 로그인돼 있어도 다시» 인 것 — 건너뛰면 온 까닭이 풀리지 않는다. */
+export const RELOGIN_WHY: ReadonlySet<string> = new Set(['soon', 'ended', 'again']);
+/** 'YYYY-MM-DD' → «12월 20일». 꼴이 아니면 빈 글. */
+export function dayWord(ends: string | null | undefined): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(ends ?? ''));
+  return m ? `${Number(m[1])}월 ${Number(m[2])}일` : '';
+}
+/**
+ * (#5999) 로그인 칸의 까닭 한 줄 — 비개발자의 말로. 까닭을 모르면(없음 · 모르는 값) 컴퓨터에 로그인돼 있는 사람에게는 «왜 또» 를, 아니면 무엇에 쓰는지만 말한다.
+ *  label 은 Claude · ChatGPT — 둘 다 받침 없이 읽는다(가 · 를).
+ */
+export function loginReason(label: string, o: { why?: string | null; ends?: string | null; pc?: boolean } = {}): string {
+  const day = dayWord(o.ends);
+  switch (o.why) {
+    case 'soon': return `${label} 로그인이 ${day ? day + '에' : '곧'} 끝나요. 지금 다시 로그인해 두면 자료 모으기가 끊기지 않아요.`;
+    case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}끝나서 자료 모으기가 멈췄어요. 다시 로그인하면 이어서 모아요.`;
+    case 'distill': return `모은 자료를 ${label}가 정리하려면 로그인이 필요해요.`;
+    case 'again': return `${label}에 새로 로그인해 주세요. 지금 로그인을 새 로그인으로 바꿔요.`;
+    case 'pc': return `내 컴퓨터에는 이미 로그인돼 있지만, 라이블리에는 아직이에요. 여기서도 한 번 로그인해 주세요.`;
+    case 'app': return o.pc
+      ? `내 컴퓨터에는 이미 로그인돼 있지만, ${label}에 연결해 둔 앱의 자료를 라이블리가 읽으려면 여기서도 한 번 로그인해야 해요.`
+      : `${label}에 연결해 둔 앱의 자료를 라이블리가 읽으려면 한 번 로그인해야 해요.`;
+    default: return o.pc ? loginReason(label, { why: 'pc' }) : `라이블리에서 ${label}를 쓰려면 한 번 로그인해 주세요.`;
+  }
+}
+/** (#5999) 자료 정리 승인 칸의 한 줄. */
+export function seatReason(label: string): string { return `모은 자료를 ${label}가 정리할 수 있게 한 번만 더 허용해 주세요.`; }
 
 /**
  * 차례 맨 앞에 자료 정리 승인을 둘까 — 둔다면 어느 AI 인가.
@@ -400,13 +470,14 @@ export function seatAtFinish<T extends { harness: string; label: string }>(seat:
   return o.plan.some((x) => x.kind === 'seat') ? null : seat;
 }
 
-/** 차례를 짠다 — 자료 정리 승인(있으면) → 고른 줄(고른 차례 · 겹치면 한 번). */
+/** 차례를 짠다 — 바로 연결 → AI 로그인(필요한 것만 · AI 마다 하나) → 자료 정리 승인(있으면) → 고른 줄(고른 차례 · 겹치면 한 번). */
 export function runPlan(seat: { harness: string; label: string } | null,
-  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word' | 'direct'>>>): PlanItem[] {
+  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word' | 'direct' | 'login'>>>): PlanItem[] {
   //  (#5999) «바로 연결» 칸이 맨 앞이다 — AI 를 기다리지 않고 사람이 로그인 · 허용만 하면 끝나는 칸부터. 그 뒤에 승인 칸 · AI 가 맡는 칸.
   //   고른 순서는 묶음 안에서 지킨다.
   const direct: PlanItem[] = [];
   const rest: PlanItem[] = [];
+  const logins: PlanItem[] = [];   // (#5999) 그 앱 앞에 설 AI 로그인 — 같은 AI 를 쓰는 앱이 여럿이어도 하나
   const seen = new Set<string>();
   for (const t of picked) {
     if (seen.has(t.key)) continue;
@@ -414,16 +485,20 @@ export function runPlan(seat: { harness: string; label: string } | null,
     const dk = t.kind ? dataKindOf({ kind: t.kind, pane: t.pane ?? '' }) : null;
     if (dk) rest.push({ key: t.key, kind: dk, label: t.label, icon: t.icon, from: t.word ?? '' });
     else if (t.direct) direct.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, way: 'direct' });
-    else rest.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon });
+    else {
+      const n = t.login;
+      if (n && !logins.some((x) => x.icon === n.ai)) logins.push(loginItem(n));
+      rest.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, ...(n ? { ai: n.ai } : {}) });
+    }
   }
   //  ⚠ 승인 칸은 받은 대로 싣는다 — «바로 연결만 골랐으면 승인을 얹지 않는다» 는 부르는 쪽(가져오기 시작)이 정한다(planNeedsAi).
   //   여기서 빼면 끝내기 전의 «승인만» 차례(runPlan(seat, []))가 빈 차례가 된다(격리 리뷰 2026-12-12 — 승인 창이 아무것도 시작하지 못했다).
-  return [...direct, ...(seat ? [{ key: 'seat:' + seat.harness, kind: 'seat' as const, label: seat.label, icon: seat.harness }] : []), ...rest];
+  return [...direct, ...logins, ...(seat ? [{ key: 'seat:' + seat.harness, kind: 'seat' as const, label: seat.label, icon: seat.harness }] : []), ...rest];
 }
 
-/** (#5999) 이 차례에 AI 가 맡을 칸이 있나 — 없으면(전부 «바로 연결») AI 로그인도 자료 정리 승인도 얹지 않는다. */
-export function planNeedsAi(plan: ReadonlyArray<Pick<PlanItem, 'way'>>): boolean {
-  return plan.some((it) => it.way !== 'direct');
+/** (#5999) 이 차례에 AI 가 맡을 칸이 있나 — 없으면(전부 «바로 연결») 자료 정리 승인을 얹지 않는다. 로그인 · 승인 칸은 사람이 하는 칸이라 세지 않는다. */
+export function planNeedsAi(plan: ReadonlyArray<Pick<PlanItem, 'way'> & Partial<Pick<PlanItem, 'kind'>>>): boolean {
+  return plan.some((it) => it.way !== 'direct' && it.kind !== 'login' && it.kind !== 'seat');
 }
 
 /** 받아 둔 허용 화면 주소를 다시 써도 되는 시간 — 주소에 든 서명 state 가 10분 뒤 죽는다(서버 oauth-broker signState). 여유를 두고 8분. */
@@ -515,14 +590,16 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
 
 /**
  * 차례가 끝났나 — 칸 하나를 «끝» 으로 치는 잣대.
+ *  · 로그인 칸(#5999): 그 AI 의 **라이블리(중앙)** 로그인이 확인됐다(AI 줄의 central). 내 컴퓨터의 로그인으로는 끝나지 않는다.
  *  · 승인 칸: 그 AI 의 승인이 저장됐다(ok) · 또는 서버가 더는 요구하지 않는다(needed 거짓).
  *  · 앱 칸: 그 줄이 연결됐다(linked 또는 on). 줄이 목록에서 사라졌으면 끝이 아니다(사람이 건너뛸 수 있다).
  *  · 데이터 칸(db · git): 그 줄이 연결됨이고 **맡길 때보다 수가 늘었다**(«연결 전» → «1곳 연결됨» · «1곳» → «2곳»). 이미 한 곳이 연결된 줄에
  *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
  *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
+  if (it.kind === 'login') return tiles.find((x) => x.key === 'ai:' + it.icon)?.central === true;
   const t = tiles.find((x) => x.key === it.key);
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
   if (!t) return false;
@@ -666,9 +743,10 @@ export function runBoard(plan: readonly PlanItem[], o: { done: (key: string) => 
 /** 차례 머리 한 줄. */
 export function runHead(doneN: number, total: number): string { return `${total}개 중 ${doneN}개 완료`; }
 /** 한 칸이 끝나고 다음 칸으로 넘어갈 때 보일 한 줄 — «Claude 승인 끝 · 다음은 슬랙». 다음이 없으면 앞 말만. */
-export function runNotice(prev: Pick<PlanItem, 'kind' | 'label'>, skipped: boolean, next: Pick<PlanItem, 'label'> | null): string {
-  const a = skipped ? `${prev.label} 건너뜀` : prev.kind === 'seat' ? `${prev.label} 승인 끝` : `${prev.label} 연결 끝`;
-  return next ? `${a} · 다음은 ${next.label}` : a;
+export function runNotice(prev: Pick<PlanItem, 'kind' | 'label'>, skipped: boolean, next: (Pick<PlanItem, 'label'> & Partial<Pick<PlanItem, 'kind'>>) | null): string {
+  const a = prev.kind === 'login' ? `${prev.label} 로그인 ${skipped ? '건너뜀' : '끝'}` : skipped ? `${prev.label} 건너뜀` : prev.kind === 'seat' ? `${prev.label} 승인 끝` : `${prev.label} 연결 끝`;
+  //  같은 AI 의 다음 걸음이면 이름만으로는 같은 말이 된다(«Claude 로그인 끝 · 다음은 Claude») — 무엇인지까지 적는다.
+  return next ? `${a} · 다음은 ${next.label}${next.kind === 'login' ? ' 로그인' : next.kind === 'seat' && prev.kind === 'login' ? ' 자료 정리' : ''}` : a;
 }
 
 /**
@@ -680,7 +758,7 @@ export function planFaces(steps: ReadonlyArray<{ item: PlanItem; state: StepStat
   const linked = new Set(tiles.filter((t) => t.linked === true || t.tone === 'on').map((t) => t.key));
   const faces: Record<string, RunFace> = {};
   for (const s of steps) {
-    if (s.item.kind === 'seat' || linked.has(s.item.key)) continue;
+    if (s.item.kind === 'seat' || s.item.kind === 'login' || linked.has(s.item.key)) continue;
     if (s.state === 'doing' || s.state === 'turn') faces[s.item.key] = s.state;
     else if (s.state === 'wait') faces[s.item.key] = 'next';
   }

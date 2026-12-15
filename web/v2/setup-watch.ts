@@ -42,7 +42,7 @@ export function setupLine(s: SetupStatus | null, uploadingHere: boolean): BgSetu
     case 'organizing':
       return { text: `올린 파일을 지식으로 정리하는 중 · 남은 자료 ${(s.backlog ?? 0).toLocaleString('ko-KR')}개 (10분마다 조금씩 정리돼요)`, keep: true, ...rules };
     case 'needs-ai':
-      return { text: '정리가 멈췄어요 — 자리에 없을 때도 정리하려면 AI 승인이 한 번 더 필요해요.', keep: true, href: '#/me/ai', label: '승인하기' };
+      return { text: '정리가 멈췄어요 — 자리에 없을 때도 정리하려면 AI 승인이 한 번 더 필요해요.', keep: true, href: '#/connect/_ai?login=auto&why=distill', label: '승인하기' };   // #5999 — 가져오기의 로그인 흐름(어느 AI 인지는 그 화면이 고른다 · central-login.ts)
     case 'done': return { text: '올린 파일을 지식으로 정리했어요.', keep: false, ...rules };
     case 'stopped':
       return { text: '리브가 정리를 시작하지 못했어요. 리브에게 «올린 파일 정리해 줘» 라고 말해 주세요.', keep: false, ...liv };

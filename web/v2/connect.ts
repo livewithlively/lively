@@ -22,7 +22,7 @@ import { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from 
 //  #3778 — 상세 «연결 두 가지» 의 잣대(순수). 화면은 그리기만 하고 판정은 저기서 한다(그래서 시험된다).
 import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';   // #1968 — 노션 고르기 안내·모은 페이지 수(처음 설정과 한 벌)
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
-import { loadConnectStatus, routesAppFor, routeParts, setAiRoutes } from './connect-routes.js';
+import { loadConnectStatus, routesAppFor, routeParts, setAiRoutes, type RoutesCtx } from './connect-routes.js';
 import { aiOffConfirm, disconnectPlan, memberOffRoute, routeLinked } from '../lib/connect-routes-view.js';   // (#5999) «이미 이어졌나» 의 잣대 — 길 칸과 한 벌   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
 import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
@@ -419,7 +419,7 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
 }
 
 //  이 앱에 대한 모든 것이 여기 있다 — 두 얼굴의 상태 · 범위 · 방식 · 해제.
-export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null; aiVia?: ((provider: 'chatgpt') => void) | null } = {}): Promise<void> {
+export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null; aiVia?: ((provider: 'chatgpt') => void) | null; loginFirst?: RoutesCtx['loginFirst'] } = {}): Promise<void> {
   //  먼저 읽고 나서 앱을 찾는다 — 이 키가 표에 없는 커넥터일 수 있고, 그건 서버 응답에만 있다.
   host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), skeleton('연결 상태를 불러오는 중')));
   let v: SvcView;
@@ -692,6 +692,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     startAppConnect, toCollect, openToken: svc.token ? () => openToken(svc, reload) : null, reload, canManage: isAdmin,
     aiConnect: opts.ai ? () => opts.ai!.connect() : null,
     aiVia: opts.aiVia ?? null,   // (#5999) ChatGPT 길의 [ChatGPT 로 연결] — 이미 이어진 앱의 상세에도 온다(opts.ai 와 따로)
+    loginFirst: opts.loginFirst ?? null,
   }) : null;
   //  «지식으로 정리» — 이 앱의 정리 규칙(증류기)이 있을 때만 줄이 선다. 워크스페이스 설정이라 관리 권한이 있는 사람만 켜고 끈다.
   const distillHost = el('div');

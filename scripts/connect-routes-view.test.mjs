@@ -282,6 +282,19 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
 //   M8 관리자가 끈 길 · 못 읽은 길의 말은 종전 그대로다(다시 켜기를 내밀지 않는다)
 //   M9 잣대 — 내가 꺼 둔 길인가(off + member 만) · 제공자 · 끈 뒤 알림 말
 //   M10 서버가 낼 수 있는 «내가 끈» 길 전부에 말이 있다(계약 — decideRoutes 가 낸 길로)
+//  N. (#5999 · 2026-12-15) AI 계정 길로 잇게 될 앱인가 · 로그인이 빠졌다고 싣기
+{
+  const AI = (state, o = {}) => ({ kind: "ai", state, ai_app: "gmail", ...o });
+  const H = (routes, recommended, o = {}) => V.aiRouteHarness({ routes, recommended, ...o });
+  const PREP = { kind: "app", state: "preparing" };
+  eq(["connect", "reconnect", "connected", "off"].map((s) => H([PREP, AI(s)], 1)), ["claude", "claude", "claude", null], "★ N1 권하는 길이 Claude 길이면 그 AI · 꺼진 길은 아니다");
+  eq(H([PREP, AI("connect", { provider: "chatgpt" })], 1), "codex", "N1 ChatGPT 길");
+  eq(H([{ kind: "app", state: "connect" }, AI("connect")], 0), null, "★ N2 권하는 길이 라이블리 앱이면 로그인을 묻지 않는다");
+  eq([H([{ kind: "token", state: "connect" }], 0), H([], -1), H(null, null), H([AI("connect")], 0, { error: "x" }), V.aiRouteHarness(null)], [null, null, null, null, null], "N3 토큰 길 · 길 없음 · 못 읽음");
+  eq([V.withLoginFirst(AI("connect")).needs, V.withLoginFirst(AI("reconnect", { provider: "chatgpt" })).needs], ["claude_login", "chatgpt_login"], "N4 로그인부터");
+  for (const r of [AI("connected"), AI("off"), PREP]) eq(V.withLoginFirst(r), r, "N4 연결할 것이 없는 길은 그대로");
+}
+
 {
   const AI = (state, o = {}) => ({ kind: "ai", state, ai_app: "gmail", ...o });
   const GPT = (state, o = {}) => ({ kind: "ai", provider: "chatgpt", state, ai_app: "gmail", ...o });

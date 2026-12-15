@@ -216,13 +216,13 @@ const setupLine = new Function("s", "uploadingHere",
   (s: { phase: string; session_id: string | null; backlog: number | null; note: string | null } | null, here: boolean) => Line;
 const S = (phase: string, backlog: number | null = null) => ({ phase, session_id: "box-x-1", backlog, note: null });
 
-await t("P1 단계마다 둘째 줄 — 진행 중이면 띠를 안 걷는다 · 자격이 막히면 [내 AI 계정]으로", () => {
+await t("P1 단계마다 둘째 줄 — 진행 중이면 띠를 안 걷는다 · 자격이 막히면 가져오기의 로그인 흐름으로(#5999)", () => {
   for (const ph of ["waiting", "connecting", "working", "organizing", "needs-ai"]) {
     const l = setupLine(S(ph, 3), false);
     assert.ok(l && l.text.length > 10, `${ph} 에 할 말이 없다`);
     assert.equal(l!.keep, true, `★ ${ph} 인데 띠가 저절로 걷힌다 — 사람이 또 기다리는 이유를 모른다`);
   }
-  assert.equal(setupLine(S("needs-ai"), false)?.href, "#/me/ai", "★ 멈췄는데 승인할 곳으로 안 데려간다");
+  assert.equal(setupLine(S("needs-ai"), false)?.href, "#/connect/_ai?login=auto&why=distill", "★ 멈췄는데 승인할 곳으로 안 데려간다");
   //  (#6173 윈도우 피드백) 정리 중 · 끝 띠의 단추는 [리브 대화 보기] 가 아니라 [지식화 설정](수집·증류 ▸ 증류기). 리브와 말해야 하는 단계만 리브로.
   for (const ph of ["working", "organizing", "done"]) {
     const l = setupLine(S(ph, 956), false);
