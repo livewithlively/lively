@@ -156,6 +156,12 @@ export async function tmux(args: string[]): Promise<string> {
 }
 export async function tmuxQuiet(args: string[]): Promise<void> { try { await tmux(args); } catch { /* 비치명 */ } }
 
+// Codex 인라인 화면은 시작할 때 첫 칸으로 이동해 지우고 다시 그린다. tmux 의 기본값은 그 직전 화면을
+// 통째로 스크롤백에 넣는다. 해당 pane 에서만 이 동작을 끈다. -q 는 옵션이 없는 구 tmux 에서도 세션을 열게 한다.
+export function codexPaneScrollbackOption(target?: string): string[] {
+  return ["set-option", "-pq", ...(target ? ["-t", target] : []), "scroll-on-clear", "off"];
+}
+
 // ── 명령 묶어 보내기 (#3537) ────────────────────────────────────────────────
 //  **왜 필요한가** — 매니지드에서 tmux 호출 하나는 로컬 execFile 이 아니다:
 //    `node tmux-relay.cjs <slug>` (새 Node 프로세스) → 허브 → 브로커 → `docker exec … tmux …`

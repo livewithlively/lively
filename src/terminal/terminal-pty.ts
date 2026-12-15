@@ -17,9 +17,9 @@ import path from "node:path";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { TMUX_BIN } from "./terminal-sessions.js";
 import { isPsmuxBin } from "./catalog.js";   // #1791 — 정의가 catalog(leaf)로 내려갔다(위 재수출과 짝)
-import { tmuxExecArgv } from "./tmux-exec.js";
+import { codexPaneScrollbackOption, tmuxExecArgv } from "./tmux-exec.js";
 import { muxAttachPrefix } from "./mux-generations.js";   // #4931 — 노드 tmux 세대(그 세션이 사는 서버로 붙는다)
-import { tmuxArgvFor } from "../exec-topology.js";   // #3545 — 소유 프로세스가 죽은 뒤엔 argv 를 슬러그로 **다시** 지어야 한다(렉시컬 캡처가 같이 사라졌다)
+import { onNode, tmuxArgvFor } from "../exec-topology.js";   // #3545 — 소유 프로세스가 죽은 뒤엔 argv 를 슬러그로 **다시** 지어야 한다(렉시컬 캡처가 같이 사라졌다)
 import { noticeUnusable } from "./window-heal.js";
 
 // attach 가 실제로 쓰는 소켓 표면 — 게이트웨이 로컬은 실 WebSocket, 노드 에이전트(#869)는 게이트웨이행
@@ -647,6 +647,12 @@ export function attachSession(ws: AttachSocket, id: string, opts: AttachSessionO
       const env = (nodeMux?.env as Record<string, string> | undefined) ?? attachEnv();
       // control mode: `-CC`(echo off) + `-u`(UTF-8). 폴백: plain attach.
       const args = CONTROL_MODE ? ["-u", "-CC", "attach", "-t", id] : ["-u", "attach", "-t", id];
+      // 이미 떠 있는 맥 노드 세션도 다음 웹 연결부터 적용한다. tmux 가 현재 선택된 pane 을 직접 판정한다.
+      if (onNode() && process.platform === "darwin") {
+        args.push(";", "if-shell", "-F", "-t", id,
+          "#{&&:#{==:#{@box_harness},codex},#{==:#{pane_current_command},codex}}",
+          codexPaneScrollbackOption().join(" "));
+      }
       // ⚠ 백엔드는 멀티플렉서가 고른다(#1541) — tmux=node-pty(tty 필수) · psmux=파이프(PTY 에선 -CC 가 침묵).
       // encoding:null → onData 가 Buffer(raw 바이트). 바이너리 프레임으로 그대로 relay하고 서버는 UTF-8 디코드를
       //  하지 않는다 — tmux 는 멀티바이트 UTF-8 문자를 %output 알림 경계에서 쪼갤 수 있어, 서버가 문자열로 디코드하면
