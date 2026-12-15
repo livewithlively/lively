@@ -28,6 +28,8 @@
 //  처음 설정의 결과는 이 PC 의 명령어로 잰다(`lively status --json` — 명령어가 돈다 · 그 AI 가 라이블리와 이어졌다).
 //  노드(#6252) — 두 시나리오 모두 처음 설정에 «웹에서 이 컴퓨터 쓰기 켜기» 가 있다. 시험용 게이트웨이가 노드 등록 · 진짜 에이전트 묶음 ·
 //   /node/ws 를 받으므로, 데몬이 띄운 에이전트가 그 노드 토큰으로 붙어 hello 를 보내는지까지 본다(N1~N3).
+//  터미널(#6261) — 붙은 뒤 웹이 하듯 그 컴퓨터에 셸 세션을 열어 명령을 치고, 그 셸이 계산한 결과가 돌아오는지 본다(N4 · N5).
+//   표지는 셸이 계산해야 나온다(맥 $((6*7)) · 윈도우 cmd set /a) — 친 명령이 메아리친 것으로는 통과하지 못한다.
 //
 // 사용: (cd desktop && npm ci) 뒤  node scripts/desktop-e2e/run.ci.mjs [--scenario=claude|codex-wire] [--safe] [--keep]
 //  기록(앱 출력 · 확인 창 · 다리 · 요청 · 화면 보고)은 LIVELY_E2E_OUT(없으면 임시 폴더)에 남는다 — CI 는 산출물로 올린다.
@@ -199,6 +201,10 @@ const nodeDiag = () => {
   return lines.join("\n");
 };
 let liveStatus = null, diagLive = "", diagAfter = "";
+//  (#6261) 터미널 왕복 — 윈도우의 빈 셸 판은 cmd.exe /K(src/terminal/catalog.ts harnessLaunchArgv), 맥은 tmux 의 기본 셸.
+const TERM_EXPECT = "LIVELY_E2E_42_OK";
+const TERM_LINES = WIN ? ["set /a X=6*7 >nul", "echo LIVELY_E2E_%X%_OK"] : ["echo LIVELY_E2E_$((6*7))_OK"];
+let term = null;
 
 const t0 = Date.now();
 let exited = null, timedOut = false;
@@ -272,6 +278,13 @@ try {
   if (!SAFE && gw.nodeEvents.some((e) => e.kind === "register" || e.kind === "rotate")) {
     const until = Math.min(deadline, Date.now() + 90_000);
     while (Date.now() < until && !gw.nodeEvents.some((e) => e.kind === "hello")) { printNew(); await sleep(1000); }
+    //  (#6261) 붙었으면 웹이 하듯 터미널을 열어 본다 — 셸 세션 만들기 → 붙기 → 명령 → 그 셸이 계산한 결과.
+    if (gw.nodeEvents.some((e) => e.kind === "hello")) {
+      try { term = await gw.nodeTerminal({ lines: TERM_LINES, expect: TERM_EXPECT, timeoutMs: 60_000 }); }
+      catch (e) { term = { ok: false, step: "throw", error: String(e?.message || e), ms: {}, bytes: 0, tail: "" }; }
+      printNew();
+      console.log(`  [터미널] ${j({ ok: term.ok, step: term.step, ms: term.ms, killed: term.killed, bytes: term.bytes, error: term.error })}`);
+    }
     //  앱을 끄기 **전에** 명령어로 노드 상태를 읽는다 — 앱을 끄는 손(윈도우 taskkill /T)이 앱이 띄운 것까지 거둘 수 있다.
     liveStatus = await cliStatus();
     diagLive = nodeDiag();
@@ -425,6 +438,12 @@ if (!SAFE) {
     !!nodeSt && nodeSt.registered === true && nodeSt.daemon === true && nodeSt.running === true && !!reg && nodeSt.id === reg.id,
     j({ live: nodeSt, after: nodeAfter, error: liveStatus && liveStatus.error }));
   writeFileSync(join(OUT, "node-diag.txt"), `── 앱을 끄기 전 ──\n${diagLive}\n\n── 앱을 끈 뒤 ──\n${diagAfter}\n`);
+  //  (#6261) 웹에서 이 컴퓨터로 터미널.
+  check("N4", "★ 웹에서 이 컴퓨터로 터미널 — 셸 세션을 열어 명령을 치면 그 컴퓨터의 셸이 계산한 결과(LIVELY_E2E_42_OK)가 돌아온다",
+    !!term && term.ok === true && term.step === "found",
+    j({ step: term && term.step, ms: term && term.ms, bytes: term && term.bytes, error: term && term.error, lines: TERM_LINES, tail: term && term.tail }));
+  check("N5", "터미널 세션을 닫고 그 컴퓨터에서 지웠다(kill)", !!term && term.killed === true, j({ killed: term && term.killed, error: term && term.error }));
+  if (term) writeFileSync(join(OUT, "node-terminal.json"), JSON.stringify(term, null, 1));
 }
 check("R9", "화면 오류 없음 · 제한 시간 안에 끝났다", !fatal && done && done.errors.length === 0 && !timedOut, j({ fatal: fatal && fatal.message, errors: done && done.errors, timedOut }));
 
