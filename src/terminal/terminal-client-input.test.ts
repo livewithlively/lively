@@ -1250,6 +1250,19 @@ t("코덱스 전체 화면에서 모바일 스와이프도 마우스 보고로 �
   assert.match(h.inputs().join(""), /^(?:\x1b\[<64;1;1M)+$/);
 });
 
+t("중앙 코덱스가 box-spawn으로 보고돼도 기존 전체 화면에 휠을 전달한다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  const event = { deltaY: -1, deltaMode: 1 };
+  wheelPane(h, "box-spawn");
+  assert.equal(h.term._wheelHandler(event), true, "하네스가 확인되지 않은 창");
+  h.mod.__injectRefsForTest({ termMeta: { harness: "claude", termUi: {} } });
+  assert.equal(h.term._wheelHandler(event), true, "같은 실행기로 뜬 다른 하네스");
+  h.mod.__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
+  assert.equal(h.term._wheelHandler(event), false);
+  assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M"]);
+});
+
 t("윈도우 코덱스의 하위 Git 프로세스가 보고돼도 휠은 코덱스 기록으로 보낸다", async () => {
   const h = await makeCtx();
   h.mod.setupWheel();

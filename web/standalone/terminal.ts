@@ -3474,9 +3474,12 @@ function codexAcceptsWheelReports(): boolean {
   const st = lastKnownState;
   if (!st?.alt) return false;
   if (/(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd)) return true;
+  if (TERM_UI.harness !== 'codex') return false;
+  // 중앙 tmux는 코덱스에 붙었을 때도 멤버 실행기 이름(box-spawn)을 보고한다.
+  if (st.mux === 'tmux' && st.cmd === 'box-spawn') return true;
   // psmux는 코덱스 시작 중 하위 프로세스인 git을 보고할 수 있다.
   // 이때도 코덱스 세션의 전체 화면이 마우스를 추적 중이면 휠을 보낸다.
-  return st.mux === 'psmux' && st.mouseOn && TERM_UI.harness === 'codex'
+  return st.mux === 'psmux' && st.mouseOn
     && /(?:^|[\\/])git(?:-remote-https?)?(?:\.exe)?$/i.test(st.cmd);
 }
 
