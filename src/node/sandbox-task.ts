@@ -20,7 +20,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import {
-  HEADLESS, SUMMARY_CAP, extractResult, harnessFlagArgs, localTaskFs,
+  HEADLESS, SUMMARY_CAP, codexDeveloperInstructions, extractResult, harnessFlagArgs, localTaskFs,
   type RunTaskInput, type RunTaskResult, type TaskOutcome,
 } from "./tasks.js";
 import { sessionPrefix } from "../terminal/terminal-sessions.js";
@@ -154,11 +154,17 @@ const SAFE_GW = /^https?:\/\/[A-Za-z0-9._-]+(:\d{1,5})?$/;
 /** 게이트웨이가 MCP 호출을 누가 했는지 가르는 헤더 값(kit 프록시와 같은 어휘). */
 const HARNESS_STAMP: Readonly<Record<string, string>> = Object.freeze({ claude: "claude-code", codex: "codex" });
 
+/** POSIX 홑따옴표 — 그 안은 셸이 아무것도 해석하지 않는다(값 속 `'` 만 `'\''` 로). */
+const shq = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
+
 export interface SandboxScriptInput {
   harness: string;
   /** harnessFlagArgs 를 통과한 인자(화이트리스트) — 여기서 다시 거르지 않는다. */
   flags: string[];
-  systemPrompt: boolean;
+  /** 시스템 프롬프트. claude 는 있나만 본다 — 참이면 /task/in/system.md(본문은 spawnSandboxTask 가 파일로 보낸다)를 가리킨다.
+   *  codex 는 **본문(문자열)** 이 있어야 한다(#6302) — 파일 키가 없어 run.sh 안 `-c developer_instructions=…` 한 인자로 싣는다.
+   *  codex 에 본문 없이 true 만 오면 던진다(조용히 버리지 않는다). */
+  systemPrompt: boolean | string;
   bypassPermissions: boolean;
   gatewayUrl: string;
 }
@@ -205,6 +211,7 @@ export function sandboxRunScript(i: SandboxScriptInput): string {
       "exit $?",
     );
   } else {
+    if (i.systemPrompt === true) throw new Error("codex 판의 시스템 프롬프트는 본문(문자열)이 있어야 한다 — run.sh 에 -c developer_instructions 로 싣는다");
     //  codex 는 MCP 를 명령줄 설정(-c)으로 받는다 — url·bearer env·세션 헤더(env 에서)·하네스 헤더(정적). 실측 0.154.0 해석 확인.
     const f = [
       ...i.flags,
@@ -214,6 +221,10 @@ export function sandboxRunScript(i: SandboxScriptInput): string {
       //  x-lively-task(#6114) — 게이트웨이가 «증류 판이면 증류 도구만» 을 가르는 머리글(claude 쪽 mcp.json 과 같다). 실측 0.172.0 해석 확인.
       `-c 'mcp_servers.lively.env_http_headers={"x-lively-session"="LIVELY_SESSION_ID","x-lively-task"="LIVELY_TASK_ID"}'`,
       `-c 'mcp_servers.lively.http_headers={"x-lively-harness"="${HARNESS_STAMP.codex}"}'`,
+      //  #6302 시스템 프롬프트(덧붙이기) — claude 의 --append-system-prompt-file 자리(tasks.ts codexDeveloperInstructions 머리말).
+      //   판 파일은 op 의 이름 허용목록(prompt.txt · system.md · run.sh · mcp.json …)을 지나야 해서 새 이름을 들이지 않고 run.sh 에 직접 싣는다.
+      //   tmux 판과 달리 명령줄 16KB 벽이 없다(run.sh 는 파일) — 남는 벽은 codex 인자 하나의 상한뿐이고 그건 codexDeveloperInstructions 가 잰다.
+      ...(i.systemPrompt ? [`-c ${shq(codexDeveloperInstructions(i.systemPrompt))}`] : []),
     ].join(" ");
     lines.push(
       'export CODEX_HOME="$HOME/.codex"',
@@ -385,6 +396,16 @@ export async function spawnSandboxTask(
     creds.push({ name: "codex-auth", data: Buffer.from(auth, "utf8") });
   }
 
+  //  시스템 프롬프트(#6302) — claude 는 system.md 파일로, codex 는 run.sh 안 `-c developer_instructions=…` 로(sandboxRunScript).
+  //   종전엔 `harness === "claude" &&` 로 codex 의 것을 **아무 말 없이** 버렸다(tmux 판은 경고라도 남겼다).
+  const systemPrompt = input.systemPrompt ? String(input.systemPrompt) : "";
+  //  run.sh 는 토큰을 발급하기 **전에** 만든다 — codex 시스템 프롬프트 상한(codexDeveloperInstructions) 같은 형식 거절이 발급·회수 없이 끝나게.
+  const runSh = sandboxRunScript({
+    //  extraFlags(#6114) — 코드가 만든 인자만(증류 판의 기본 도구 좁히기). tmux 판(spawnTaskSession)과 같은 자리 · 같은 값이다.
+    harness, flags: [...harnessFlagArgs(harness, input.flags), ...(input.extraFlags ?? [])], systemPrompt,
+    bypassPermissions: input.bypassPermissions !== false, gatewayUrl: gw,
+  });
+
   //  기본 의존성은 **빠진 것이 있을 때만** 불러온다 — 시험이 전부 주입하면 DB 모듈을 끌어오지 않는다.
   const complete = inject.mint && inject.revoke && inject.bind && inject.call;
   const d = { ...(complete ? {} : await defaultSpawnDeps()), ...inject } as SandboxSpawnDeps;
@@ -395,17 +416,12 @@ export async function spawnSandboxTask(
 
   try {
     await d.bind(sessionId);
-    const systemPrompt = harness === "claude" && !!input.systemPrompt;
     const files: TaskOpPart[] = [
       { name: "prompt.txt", data: Buffer.from(input.prompt ?? "", "utf8") },
-      { name: "run.sh", data: Buffer.from(sandboxRunScript({
-        //  extraFlags(#6114) — 코드가 만든 인자만(증류 판의 기본 도구 좁히기). tmux 판(spawnTaskSession)과 같은 자리 · 같은 값이다.
-        harness, flags: [...harnessFlagArgs(harness, input.flags), ...(input.extraFlags ?? [])], systemPrompt,
-        bypassPermissions: input.bypassPermissions !== false, gatewayUrl: gw,
-      }), "utf8") },
+      { name: "run.sh", data: Buffer.from(runSh, "utf8") },
     ];
     if (harness === "claude") files.push({ name: "mcp.json", data: Buffer.from(sandboxMcpConfig(gw, harness), "utf8") });
-    if (systemPrompt) files.push({ name: "system.md", data: Buffer.from(String(input.systemPrompt), "utf8") });
+    if (harness === "claude" && systemPrompt) files.push({ name: "system.md", data: Buffer.from(systemPrompt, "utf8") });
 
     const header = {
       op: "launch", slug, task_id: taskId, attempt: input.attempt, profile: SANDBOX_PROFILE, harness,

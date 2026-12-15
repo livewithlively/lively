@@ -137,8 +137,9 @@ export interface RunTaskInput {
   //  사이드바에 그 프로젝트의 세션으로 잠깐 보이므로 사람 말로 이름을 준다("리브 · 프로젝트 대화").
   label?: string;
   // 시스템 프롬프트에 **덧붙일** 지문(#1757 프로젝트 도우미 역할). 코드가 만든 텍스트만 — 사람 텍스트 금지(프롬프트 파일로).
-  //  구현: 턴 폴더에 system.md 로 쓰고 `--append-system-prompt-file <path>` 로 싣는다(셸 인용 없음 — 경로만 인자에 간다).
-  //  claude 만 안다(다른 하네스는 무시 — 실측하지 않은 플래그를 추측해 넣지 않는다).
+  //  claude — 턴 폴더에 system.md 로 쓰고 `--append-system-prompt-file <path>` 로 싣는다(셸 인용 없음 — 경로만 인자에 간다).
+  //  codex — `-c developer_instructions=<TOML 문자열>`(#6302 · 같은 «덧붙이기» 뜻 — codexDeveloperInstructions 머리말). 상한을 넘으면 던진다.
+  //  그 밖의 하네스는 무시하고 경고만 남긴다(실측하지 않은 플래그를 추측해 넣지 않는다).
   systemPrompt?: string;
   env?: Record<string, string>;    // 자격 리스(CLAUDE_CODE_OAUTH_TOKEN 등) — 값은 명령줄이 아니라 0600 자격 파일로 가고, 워커 셸이 읽어 하네스 env 로만 올린다(#4422)
   // 레포 provision 주입(#905 C4) — **노드엔 DB 가 없다**. 게이트웨이가 레지스트리 git_url + (의뢰자 본인) git 자격을
@@ -306,6 +307,59 @@ export const HEADLESS: Record<string, HeadlessSpec> = {
 };
 // argv 로 프롬프트를 넘기는 하네스의 상한 — 실측 상한(131,072B)에서 인자·환경 몫을 빼고 여유를 둔다.
 export const ARGV_PROMPT_MAX = 100_000;
+
+// ── codex 의 시스템 프롬프트 = `-c developer_instructions=<TOML 문자열>` (#6302) ──────────────────────────────
+//  claude 는 `--append-system-prompt-file <파일>` 로 기본 시스템 프롬프트 **뒤에 덧붙인다**. codex 에서 같은 뜻의 자리는 설정 키
+//   `developer_instructions` 다 — 그 판에 developer 메시지 하나를 더하고 codex 자신의 기본 지시(도구·샌드박스 안내)는 그대로 둔다
+//   (codex-rs rust-v0.172.0 config_toml.rs · core config/mod.rs 원문 — 0.177.4 까지 같다. 실측 0.172.0: `-c developer_instructions=[1,2]`
+//   → «invalid type: sequence, expected a string in `developer_instructions`» — 최상위 문자열 키로 읽힌다). 종전엔 이 자리가 없어,
+//   claude 가 아닌 위탁의 systemPrompt 는 tmux 판에선 경고 한 줄과 함께, 샌드박스 판에선 아무 말 없이 버려졌다.
+//  ⓘ claude 와 다른 한 가지: `-c` 는 같은 키를 **대체**한다(«~/.codex/config.toml 에서 읽었을 값을 덮는다» — codex exec --help). 멤버 PC 의
+//   ~/.codex/config.toml 에 자기 developer_instructions 를 둔 사람이면 이 판에선 그 값 대신 이 값이 실린다(병합 없음). 샌드박스 판은 빈
+//   CODEX_HOME 이라 해당 없다. 그 파일을 읽어 합치지 않는다 — 노드가 멤버의 하네스 설정을 열어 볼 일이 아니다.
+//  ⚠ 이웃 키를 쓰지 마라: `instructions` · `model_instructions_file` 은 기본 지시를 **갈아 끼운다**(우선순위 base_instructions > file >
+//   instructions). claude `--system-prompt`(교체)에 가까워 보이지만 codex 의 도구·샌드박스 안내가 통째로 빠져 판이 망가진다 — 교체를 원하는
+//   호출자가 생겨도 codex 엔 안전한 짝이 없으니 덧붙이기로 싣는다.
+//  ⚠ 파일로 받는 키가 없다(`developer_instructions_file` 없음 · `experimental_instructions_file` 은 0.172 에 없다) → 본문이 codex 의 **실행
+//   인자 하나**가 된다 → 인자 하나의 벽(리눅스 MAX_ARG_STRLEN 131,072B — argv 프롬프트와 같은 벽)에 걸린다. 그래서 ARGV_PROMPT_MAX 를 넘으면
+//   **자르지 않고 접수에서 던진다**(잘린 지시는 무증상으로 다른 판을 만든다 · 넘긴 채 띄우면 exec 이 E2BIG — #1289 의 «실행조차 안 됨»).
+//   실측 크기: 지금 유일한 생산자(프로젝트 대화 리브 지문 — projectChatPersona)는 ≈2.4KB, 가장 큰 지시 축(에이전트 실행 지시
+//   RUN_INSTRUCTIONS_MAX 20,000자)도 한글 전부여도 ≈60KB 라 상한 안이다. macOS 는 인자 하나의 상한이 없다(ARG_MAX 1MB 가 전부).
+//   윈도우 노드는 명령줄 전체가 32,767자라 그보다 먼저 막힐 수 있다(미실측) — 그때는 exec 이 실패해 exit≠0 과 stderr.log 로 남는다(조용하지 않다).
+//  ⚠ `-c key=value` 의 value 는 TOML 로 읽고 **못 읽으면 날 문자열을 그대로** 쓴다(codex exec --help) — 이스케이프가 틀리면 실패가 아니라
+//   «\n 이 글자로 박힌» 지시가 조용히 들어간다. 그래서 JSON.stringify 를 빌리지 않는다: JSON 은 U+007F 를 날로 두고(TOML 은 금지)
+//   외톨이 서로게이트를 `\ud800` 으로 낸다(TOML 의 \u 는 스칼라 값만). 실측(codex-cli 0.172.0 의 `-c` 파서): 둘 다 TOML 로 못 읽혀 날 문자열로
+//   떨어지고, 아래 tomlBasicString 의 `\u007F` 는 읽힌다.
+
+/** (순수) TOML 1.0 basic string — `"` 로 감싸고 `"` · `\` · 제어문자(U+0000–U+001F · U+007F)를 이스케이프한다. 그 밖(한글·이모지·U+2028)은 그대로.
+ *  외톨이 서로게이트는 TOML 이 나타낼 수 없어(UTF-8 로도 \u 로도) U+FFFD 로 바꾼다 — claude 의 system.md 를 utf8 로 쓸 때 Node 가 하는 것과 같다. */
+export function tomlBasicString(s: string): string {
+  let out = '"';
+  for (const ch of s) {   // 코드 포인트 단위 — 짝 맞은 서로게이트(이모지)는 한 덩이로 온다
+    const cp = ch.codePointAt(0) as number;
+    if (ch === '"') out += '\\"';
+    else if (ch === "\\") out += "\\\\";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
+    else if (cp < 0x20 || cp === 0x7f) out += `\\u${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+    else if (cp >= 0xd800 && cp <= 0xdfff) out += "\uFFFD";
+    else out += ch;
+  }
+  return out + '"';
+}
+
+/** codex 의 `-c` 값 한 덩이 — `developer_instructions=<TOML basic string>`. 상한(ARGV_PROMPT_MAX, UTF-8 바이트)을 넘으면 던진다(자르지도 버리지도 않는다). */
+export function codexDeveloperInstructions(systemPrompt: string): string {
+  const kv = `developer_instructions=${tomlBasicString(systemPrompt)}`;
+  const bytes = Buffer.byteLength(kv, "utf8");
+  if (bytes > ARGV_PROMPT_MAX) {
+    throw new Error(`시스템 프롬프트가 codex 위탁 상한을 넘습니다(${bytes.toLocaleString()}B > ${ARGV_PROMPT_MAX.toLocaleString()}B) — codex 는 시스템 프롬프트를 실행 인자 하나(-c developer_instructions=…)로만 받습니다(파일로 받는 키가 없음). 시스템 프롬프트를 줄이거나 claude 로 위탁하세요.`);
+  }
+  return kv;
+}
 
 export interface TaskScriptOpts {
   /** 승인을 우회할까. **기본 true = 종전 위탁 동작**(사람이 안 보는 배치라 우회가 맞다).
@@ -579,6 +633,8 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
       throw new Error(`프롬프트가 ${harness.label} 위탁 상한을 넘습니다(${bytes.toLocaleString()}B > ${ARGV_PROMPT_MAX.toLocaleString()}B) — 이 하네스는 프롬프트를 실행 인자로만 받습니다(stdin 미지원). 프롬프트를 줄이거나 claude·codex 로 위탁하세요.`);
     }
   }
+  //  #6302 — codex 의 시스템 프롬프트도 실행 인자 하나로 간다(codexDeveloperInstructions). 같은 규율로 판·폴더를 만들기 **전에** 재서 던진다.
+  const codexSystem = harness.key === "codex" && input.systemPrompt ? codexDeveloperInstructions(input.systemPrompt) : null;
   const user = input.user;
   const id = `${sessionPrefix(user)}${crypto.randomBytes(4).toString("hex")}`; // box-<slug>-hex — 세션 목록/가시성 규칙에 그대로 편입
   // 격리 게이트 — createSession 과 동일 seam(#524): Linux+인프라면 box_ 유저로 drop, 아니면 null(비격리 폴백).
@@ -621,10 +677,20 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
       const sp = path.join(taskDir, "system.md");
       await taskFsFor(osUser).writeFile(sp, input.systemPrompt);
       flags.push("--append-system-prompt-file", `"${sp}"`);
+    } else if (codexSystem) {
+      // #6302 codex — `-c developer_instructions=<TOML>`(claude 의 덧붙이기와 같은 뜻 — codexDeveloperInstructions 머리말).
+      //  본문은 tmux 명령줄에 싣지 않는다: tmux 는 명령 전체가 16KB(MAX_IMSGSIZE) 남짓을 넘으면 «command too long» 으로 판을 못 띄운다
+      //  (실측 tmux 3.6a: 15,000B 성공 · 17,000B 거절). claude 처럼 작업 폴더의 파일로 두고, 판 안 셸이 읽어 인자 하나로 넘긴다
+      //  (큰따옴표 안 명령치환 — 단어분할·글롭·$·` 재해석 없음. 자격 리스의 `$(cat …)` 와 같은 자리).
+      //  ★ 파일엔 `developer_instructions=…` **한 덩이 통째**를 둔다. 못 읽으면 `-c ""` 가 되고 codex 는 «Invalid override (missing '=')»
+      //   로 **뜨지 않는다**(exit 1). 값만 두면 `-c developer_instructions=` 가 되어 빈 지시로 **조용히 돈다**(둘 다 실측 0.172.0).
+      const sp = path.join(taskDir, "system.toml");
+      await taskFsFor(osUser).writeFile(sp, codexSystem);
+      flags.push("-c", `"$(cat "${sp}")"`);
     } else {
       // 다른 하네스의 대응 플래그는 실측하지 않았다 — 추측해 넣지 않되 **조용히 버리지도 않는다**(#1884). 이 파일엔
       //  logger 가 없다(노드 번들 공용) — console 로 남겨 stderr 에서 보이게 한다.
-      console.warn(`[tasks] systemPrompt 은 claude 만 지원 — ${harness.key} 에선 무시됨(task ${input.taskId})`);
+      console.warn(`[tasks] systemPrompt 은 claude·codex 만 지원 — ${harness.key} 에선 무시됨(task ${input.taskId})`);
     }
   }
 
