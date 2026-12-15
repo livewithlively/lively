@@ -36,6 +36,14 @@ import { toThinNdjson } from "./chat-line.js";
 
 export interface ConvFile { uuid: string; file: string; size: number; mtimeMs: number }
 
+export interface ConvChainReport {
+  dropped: number;
+  /** 예산·개수 상한을 적용하기 전, 파일에서 읽을 수 있었던 첫 대화. */
+  oldest?: string;
+  /** 기록이 있지만 본문에 담을 수 없었던 첫 대화. 중간에 빠진 대화는 여기에 들지 않는다. */
+  omittedHead?: string;
+}
+
 export interface ConvChainOpts {
   /** 지금 붙어 있는 대화 파일(늘 사슬의 마지막). */
   curFile: string;
@@ -56,9 +64,35 @@ export interface ConvChainOpts {
   budget: number;
   /** 사슬에 담을 파일 수 상한(폭주 방지). */
   maxFiles?: number;
+  /** #6308 — 기록에 등장하지만 로컬 파일이 없는 대화에 내용이 있었는지 확인한다. */
+  hasArchivedLog?: (uuid: string) => Promise<boolean>;
+  report?: ConvChainReport;
 }
 
 const MAX_FILES = 12;
+
+/**
+ * #6308 — 얇은 판(사슬)의 **앞이 잘렸나**. 콘솔의 «처음 시킨 것» 이 발자취의 첫 말을 믿어도 되는지가 여기에 달렸다.
+ *  종전엔 응답의 from(=지금 대화 창의 시작)만 보았다. 그런데 사슬은 옛 대화를 **통째로 빼기도** 하고(다른 박스도 가진 대화 ·
+ *  열람 게이트 · 예산), 옛 대화를 **앞을 잘라** 담기도 한다(대화마다 상한) — 그래도 from 은 0 이라 화면이 «처음부터 다 있다» 고 믿었다
+ *  (실측 2026-12-15 #6254: 77.7MB 옛 대화가 빠지고 «처음 시킨 것» 이 옮긴 뒤 첫 말 «안녕»).
+ *  판정: 예산·개수 상한으로 더 오래된 대화를 버렸으면 잘렸다. 이 박스가 기록한 가장 오래된 대화(oldest)가 있으면
+ *   **그 대화를 앞까지 담았나**(whole)로 정한다 — 가운데 대화가 빠지거나 지금 대화의 창이 잘린 것은 «처음» 과 무관하다.
+ *   기록한 옛 대화가 없으면 종전대로 지금 대화의 창이 잘렸나(curFrom>0)로 정한다.
+ */
+export function trailHeadCut(o: { oldest: string | null | undefined; whole: ReadonlySet<string>; curFrom: number; dropped?: number }): boolean {
+  if ((o.dropped ?? 0) > 0) return true;
+  if (o.oldest) return !o.whole.has(o.oldest);
+  return o.curFrom > 0;
+}
+
+/** #6308 — «처음» 제목을 응답 헤더(X-Log-Head-Title)에 싣는 꼴: 200 **글자**(코드 포인트 — 서로게이트 쌍을 가르면 encodeURIComponent 가
+ *  던져 200 이 500 이 된다 · 격리 리뷰) · URI 인코딩(헤더는 ASCII). 빈 제목·인코딩 실패는 null(싣지 않는다). */
+export function headTitleHeader(title: string | null | undefined): string | null {
+  const t = Array.from(String(title ?? "").trim()).slice(0, 200).join("");
+  if (!t) return null;
+  try { return encodeURIComponent(t); } catch { return null; }
+}
 const COMPACT_HOPS = 8;
 
 /**
@@ -167,6 +201,23 @@ export async function resolveConvChain(
     spent += f.size;
     picked.push(f);
   }
+  if (opts.report) {   // #6308 — 못 담은 것은 늘 앞쪽(위 규율)이다
+    opts.report.dropped = olders.length - picked.length;
+    opts.report.oldest = olders.length ? olders[0].uuid : opts.curUuid;
+    opts.report.omittedHead = undefined;
+    const readable = new Set(olders.map((f) => f.uuid));
+    // known 은 오래된 순이다. 읽을 수 있는 첫 기록을 찾으면 이후 누락은 앞부분에 영향을 주지 않는다.
+    for (const uuid of opts.known ?? []) {
+      if (!uuid || uuid === opts.curUuid) continue;
+      if (readable.has(uuid)) break;
+      const name = nameOfUuid.get(uuid);
+      const takenOnDisk = !!name && taken.has(uuid) && !!(await tfs.stat(path.join(dir, name)).catch(() => null));
+      if (takenOnDisk || await opts.hasArchivedLog?.(uuid).catch(() => false)) {
+        opts.report.omittedHead = uuid;
+        break;
+      }
+    }
+  }
   picked.sort((a, b) => a.mtimeMs - b.mtimeMs);
   return [...picked, cur];
 }
@@ -206,9 +257,10 @@ function thinRemember(key: string, part: ThinPart): void {
  */
 export async function readThinChain(
   io: HarnessSessionAdapter, tfs: TranscriptFs, chain: ConvFile[], perFileCap: number, source: string,
-): Promise<{ ndjson: string; from: number }> {
+): Promise<{ ndjson: string; from: number; headReadFailed: boolean }> {
   const parts: string[] = [];
   let from = 0;
+  let headReadFailed = false;
   for (let i = 0; i < chain.length; i++) {
     const f = chain[i];
     const key = `${f.file}|${f.size}|${perFileCap}`;
@@ -217,18 +269,22 @@ export async function readThinChain(
     if (!part) {
       const start = Math.max(0, f.size - perFileCap);
       let text = "";
+      let readFailed = false;
       if (f.size > start) {
         const win = await tfs.read(f.file, f.size, (r) => readAlignedWindow(r, f.size, start, f.size, false)).catch(() => null);
         if (win && win.data.length) {
           const lines = parseWindow(io.parse!, `${source}|${f.file}`, win.from, win.to, win.data.toString("utf8"));
           text = toThinNdjson(lines);
+        } else {
+          readFailed = !win || start === 0;
         }
       }
       part = { text, from: start };
-      if (done) thinRemember(key, part);
+      if (i === 0) headReadFailed = readFailed;
+      if (done && !readFailed) thinRemember(key, part);
     }
     if (i === 0) from = part.from;
     if (part.text) parts.push(part.text);
   }
-  return { ndjson: parts.join(""), from };
+  return { ndjson: parts.join(""), from, headReadFailed };
 }

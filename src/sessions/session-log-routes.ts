@@ -18,10 +18,12 @@ import { auditOrgContent } from "../v6/content-audit.js";
 import { sessionFootprint, purgeFootprint, type PurgeSelection } from "../v6/session-footprint-store.js";
 import { projectDirOnThisHost } from "../terminal/session-project.js";   // #1850 — 완전 삭제한 프로젝트의 폴더(첨부·자료 파일)
 import { rm as fsRm } from "node:fs/promises";   // #1850 P2 — 이 세션이 남긴 것   // #1850 — 삭제 '사실'만 남긴다(내용 없이)
-import { appendOrAdoptSessionLog, adoptVerifiedTo, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
+import { appendOrAdoptSessionLog, adoptVerifiedTo, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, sessionTitle, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
 import { helperIdsOf, helperLogKeys, markHelperRows } from "./connect-helper.js";   // #5999 — 연결 도우미의 기록 줄도 숨긴다
 import { trashMapFor } from "./session-trash.js";   // #1851 — 내 세션 목록에 휴지통 표식
-import { sessionConvsFor, convsTakenByOtherSession, convUuidsForBoxes } from "./session-state.js";   // #2233 — 한 박스가 갈아탄 대화 사슬
+import { sessionConvsFor, convsTakenByOtherSession, convUuidsForBoxes, nodeSessionMapFor } from "./session-state.js";   // #2233 — 한 박스가 갈아탄 대화 사슬
+import { stitchBoxChain } from "./box-chain-stitch.js";   // #6308 — 옛 대화 이어 붙이기 + «앞이 잘렸나»
+import { headTitleHeader } from "../terminal/harness-io/conv-chain.js";   // #6308 — «처음» 제목 헤더 꼴
 import { currentTenant } from "../org/tenant-context.js";   // #1875 — 세션 목록 워크스페이스 격리
 import { PRIMARY_TENANT_ID } from "../org/tenancy/registry.js";
 import { harnessIo } from "../terminal/harness-io/adapter.js";        // #1746 — 하네스별 파서로 공통 ChatLine
@@ -630,43 +632,61 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     let log: { from: number; bytes: number; data: Buffer };
     let winEnd: number | undefined;
     let ndjson: string | undefined;            // 어댑터를 거친 공통 ChatLine 본문(있으면 이걸 낸다)
+    let headCut = false;                       // #6308 — 얇은 판의 앞이 잘렸나(X-Log-Head-Cut)
+    let headTitleConv: string | null = null;   // 그때 «처음» 의 제목을 찾을 대화
+    let headTitle: string | null = null;       // 그 제목(X-Log-Head-Title)
     if (chatFmt) {
       const total = await sessionLogWatermark(nodeId, sessionId);
       const rng = thin
         ? { start: Math.max(0, total - THIN_MAX_BYTES), end: total }
         : transcriptRange(total, { from: req.query.from, to: req.query.to, tail: req.query.tail });
       if (io?.parse) {
-        const readThin = async (conv: string): Promise<string> => {
+        const readThin = async (conv: string): Promise<{ text: string; from: number }> => {
           const t = await sessionLogWatermark(nodeId, conv);
-          if (!t) return "";
+          if (!t) return { text: "", from: 0 };
           const rd = { read: (s: number, e: number) => readSessionLog(nodeId, conv, s, e).then((r) => r.data) };
           const s0 = Math.max(0, t - THIN_MAX_BYTES);
           const w = await readAlignedWindow(rd, t, s0, t, false);
-          return w.data.length ? toThinNdjson(parseWindow(io.parse!, `log|${nodeId}|${conv}`, w.from, w.to, w.data.toString("utf8"))) : "";
+          return { text: w.data.length ? toThinNdjson(parseWindow(io.parse!, `log|${nodeId}|${conv}`, w.from, w.to, w.data.toString("utf8"))) : "", from: w.from };
         };
         const reader = { read: (s: number, e: number) => readSessionLog(nodeId, sessionId, s, e).then((r) => r.data) };
         const win = rng.end > rng.start ? await readAlignedWindow(reader, total, rng.start, rng.end, !thin && req.query.to !== undefined) : { from: rng.start, to: rng.start, data: Buffer.alloc(0) };
         const lines = win.data.length ? parseWindow(io.parse, `log|${nodeId}|${sessionId}`, win.from, win.to, win.data.toString("utf8")) : [];
         ndjson = thin ? toThinNdjson(lines) : toNdjson(lines);
+        headCut = win.from > 0;   // 옛 대화를 안 붙이면 종전 판정 그대로 — 지금 대화의 창이 잘렸나
         // ★ #2233 — 얇은 판은 **이 박스가 돌린 대화 전부**다. 박스가 /clear·resume·포크로 대화를 갈아타면 그 전 질문이
         //  통째로 안 보였다(박스 세션과 같은 결함, 같은 처방). box= 는 화면이 알려 주는 이 세션의 박스 id 이고,
         //  사슬은 기록(org_session_conv)에서만 온다 — 노드에는 폴더가 없으니 추측할 여지 자체가 없다.
         //  열람 게이트는 대화마다 다시 건다(같은 소유자·같은 정책일 때만 붙인다).
+        //  #6308 — 붙이면서 «앞이 잘렸나» 와 그때 «처음» 의 제목을 찾을 대화를 함께 정한다(box-chain-stitch).
         if (thin && boxId) {
-          const known = (await sessionConvsFor(boxId).catch(() => [])).filter((c) => c.conv_uuid && c.conv_uuid !== sessionId);
-          const taken = await convsTakenByOtherSession(boxId, known.map((c) => c.conv_uuid));
-          const heads: string[] = [];
-          for (const c of known.slice(-11)) {
-            if (taken.has(c.conv_uuid)) continue;
-            const o = await sessionOwner(nodeId, c.conv_uuid);
-            if (!o) continue;
+          const history = await sessionConvsFor(boxId).catch(() => []);
+          // box= 는 요청에서 오므로 현재 대화와의 연결을 확인한 뒤에만 이력과 잘림 정보를 사용한다.
+          // 이력 조회 상한에 지금 대화가 빠진 경우에는 현재 노드 매핑으로 확인한다.
+          const linked = history.some((c) => c.conv_uuid === sessionId) ||
+            (history.length > 0 && await nodeSessionMapFor([boxId]).then((maps) => {
+              const mapped = maps.get(boxId);
+              return mapped?.node_id === nodeId && mapped?.conv_uuid === sessionId;
+            }).catch(() => false));
+          const known = linked ? history.map((c) => c.conv_uuid).filter((u) => !!u && u !== sessionId) : [];
+          const taken = await convsTakenByOtherSession(boxId, known);
+          const viewable = async (conv: string): Promise<boolean> => {
+            const o = await sessionOwner(nodeId, conv);
+            if (!o) return false;
             const mine = o === requester;
-            const inv = !mine && cfg.view_policy === "attach" ? await sessionInvitesMember(c.conv_uuid, requester) : false;
-            if (checkViewGate({ requester, owner: o, viewPolicy: cfg.view_policy, invited: inv })) continue;
-            heads.push(await readThin(c.conv_uuid).catch(() => ""));
-          }
-          ndjson = heads.filter(Boolean).join("") + (ndjson ?? "");
-        }
+            const inv = !mine && cfg.view_policy === "attach" ? await sessionInvitesMember(conv, requester) : false;
+            return !checkViewGate({ requester, owner: o, viewPolicy: cfg.view_policy, invited: inv });
+          };
+          const hasLog = async (conv: string): Promise<boolean> => (await sessionLogWatermark(nodeId, conv)) > 0;
+          const st = await stitchBoxChain(known, win.from, { taken, viewable, readThin, hasLog });
+          ndjson = st.heads + (ndjson ?? "");
+          headCut = st.headCut;
+          //  앞이 잘렸으면 «처음 시킨 것» 은 가장 오래된 옛 대화의 제목이다 — 그 대화를 이 사람이 볼 수 있을 때만 준다.
+          //   (볼 수 없으면 제목을 주지 않는다 — 지금 대화의 제목으로 갈음하면 틀린 «처음» 이 된다.)
+          if (headCut && st.headConv) headTitleConv = await viewable(st.headConv).catch(() => false) ? st.headConv : null;
+          else if (headCut) headTitleConv = sessionId;
+        } else if (thin && headCut) headTitleConv = sessionId;   // 옛 대화를 안 붙였다 — 앞이 잘린 대화는 지금 대화다(이미 열람 게이트를 넘었다)
+        if (headTitleConv) headTitle = await sessionTitle(nodeId, headTitleConv).catch(() => null);
         log = { from: win.from, bytes: total, data: win.data }; winEnd = win.to;
       } else {
         log = await readSessionLog(nodeId, sessionId, rng.start, rng.end);
@@ -692,6 +712,13 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     res.setHeader("X-Log-From", String(log.from));
     if (winEnd !== undefined) res.setHeader("X-Log-To", String(winEnd));
     if (io) res.setHeader("X-Harness", io.key);
+    //  #6308 — 얇은 판의 앞이 잘렸나는 from 과 따로 준다(옛 대화를 빼거나 앞을 잘라 붙여도 from 은 지금 대화 창의 시작이다).
+    //   파서가 있어 얇은 판을 만든 경우에만 판정이 있다 — 없으면 헤더를 싣지 않고 화면은 종전대로 from 을 본다.
+    if (thin && ndjson !== undefined) {
+      res.setHeader("X-Log-Head-Cut", headCut ? "1" : "0");
+      const enc = headCut && headTitle ? headTitleHeader(headTitle) : null;
+      if (enc) res.setHeader("X-Log-Head-Title", enc);
+    }
     if (ndjson !== undefined) { res.end(ndjson); return; }
     res.end(log.data);
   }));
