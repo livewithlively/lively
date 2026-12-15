@@ -19,6 +19,7 @@ import { DELIVER_WAIT_MAX_MS, recallV2Deliver, startRecallV2, startRecallV2On } 
 import { markDelivered, recallV2GateStats, recallV2QualityStats, recallV2Stats, saveArm, saveV1Names } from "../v6/recall-v2-store.js";
 import { IMMEDIATE_GAP_MAX } from "../v6/recall-v2-logic.js";
 import { liveReaderDeps } from "../v6/recall-v2-reader.js";
+import { liveDecisionBudget } from "../v6/recall-v2-budget.js";
 
 const asStrArr = (v: unknown, cap: number): string[] | undefined =>
   Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, cap) as string[] : undefined;
@@ -201,7 +202,8 @@ const orgRecallV2: Capability = {
     + "읽는 모델을 지금 부를 수 있는지(API 키 · 게이트웨이의 claude 실행 파일 · 결정모델 OpenRouter 키 — *_source: workspace 는 이 워크스페이스가 등록, platform 은 매니지드 «우리 키»), "
     + "최근 며칠(days, 기본 7)의 회수 기록 요약(요청 수 · 읽는 모델 실패 · 지연 · 고른 수 · 지금 소환과 겹친 수), "
     + "gate — 요청 즉시 넣기의 통과율 · 줄당 건수 · 읽는 모델 동의율(즉시 넣은 것 중 읽는 모델도 65 이상 준 몫)과 "
-    + "문턱(immediate_gap)별 곡선(줄당 즉시 건수 · 동의율 = 정밀도 대용 · 재현율 = 앞 2건 중 읽는 모델이 고른 것을 즉시 넣는 몫).",
+    + "문턱(immediate_gap)별 곡선(줄당 즉시 건수 · 동의율 = 정밀도 대용 · 재현율 = 앞 2건 중 읽는 모델이 고른 것을 즉시 넣는 몫), "
+    + "budget — 결정모델 OpenRouter 예산(잔액 · 키 월 한도 · 하루 쓰는 양 · 며칠 남았나 · level: ok · low · empty · unknown · none — 10분 기억).",
   scope: "admin",
   input: { days: z.number().int().min(1).max(90).optional() },
   expose: {
@@ -210,7 +212,9 @@ const orgRecallV2: Capability = {
   },
   handler: async (input) => {
     const days = Number((input as { days?: number }).days ?? 7);
-    const [config, stats, gate, quality, deps] = await Promise.all([recallV2Config(), recallV2Stats(days), recallV2GateStats(days), recallV2QualityStats(days), liveReaderDeps()]);
+    const [config, stats, gate, quality, deps, budget] = await Promise.all([
+      recallV2Config(), recallV2Stats(days), recallV2GateStats(days), recallV2QualityStats(days), liveReaderDeps(), liveDecisionBudget().catch(() => null),
+    ]);
     //  peek — 상태 화면은 «우리 키» 하루 상한을 세지 않는다. 어디 것인지(workspace · platform «우리 키»)를 함께 보인다.
     const srcOf = (v: unknown): "workspace" | "platform" | null =>
       !v ? null : typeof v === "string" ? "workspace" : (v as { source?: string }).source === "platform" ? "platform" : "workspace";
@@ -232,9 +236,26 @@ const orgRecallV2: Capability = {
     return {
       config,
       reader: { api_key: apiKey, api_key_source: apiKeySource, claude_bin: deps.claudeBin() ? true : false, decision: decisionKey, decision_key_source: decisionKeySource },
-      deliver_hook: deliverHook, stop_hook: stopHook?.enabled === true, ...(warning ? { warning } : {}), stats, gate, quality,
+      deliver_hook: deliverHook, stop_hook: stopHook?.enabled === true, ...(warning ? { warning } : {}), stats, gate, quality, budget,
     };
   },
+};
+
+// 결정모델 예산(#6183, 2026-12-15) — 관리 평면(CP)이 15분마다 운영 워크스페이스의 이것을 읽어 모니터링 채널에 알린다(lvly-cloud recallbudget.ts).
+//  판정 · 문턱은 v6/recall-v2-budget.ts 한 곳. MCP 에는 싣지 않는다(사람은 org_recall_v2 의 budget 으로 본다).
+const orgRecallV2Budget: Capability = {
+  name: "org_recall_v2_budget",
+  mutates: false,
+  title: "자동 소환 v2 — 결정모델 예산",
+  description: "결정모델 OpenRouter 예산 — 계정 잔액 · 키 월 한도와 남은 한도 · 하루 쓰는 양 · 며칠 남았나 · 판정(level: ok · low · empty · unknown · none · reasons). "
+    + "10분 기억한다(fresh 면 다시 읽는다). «우리 키» 를 빌려 쓰는 워크스페이스는 none. 관리자만.",
+  scope: "admin",
+  input: { fresh: z.boolean().optional() },
+  expose: {
+    mcp: false,
+    rest: [{ method: "GET", paths: ["/api/ui/org/recall-v2/budget"], parse: (req) => ({ fresh: req.query?.fresh === "1" || req.query?.fresh === "true" }) }],
+  },
+  handler: async (input) => liveDecisionBudget({ fresh: (input as { fresh?: boolean })?.fresh === true }),
 };
 
 const orgRecallV2Set: Capability = {
@@ -289,4 +310,4 @@ const recallQuality: Capability = {
   },
 };
 
-export const recallCapabilities: Capability[] = [recallRoute, knowledgeRecall, knowledgeRecallResult, orgRecallV2, orgRecallV2Set, recallQuality];
+export const recallCapabilities: Capability[] = [recallRoute, knowledgeRecall, knowledgeRecallResult, orgRecallV2, orgRecallV2Budget, orgRecallV2Set, recallQuality];

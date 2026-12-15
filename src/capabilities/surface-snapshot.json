@@ -4696,6 +4696,16 @@
   "input_hash": "de825c55b76864a3"
  },
  {
+  "name": "org_recall_v2_budget",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/recall-v2/budget"
+  ],
+  "input_hash": "088b1f65a91c254b"
+ },
+ {
   "name": "org_recall_v2_set",
   "scope": "admin",
   "mcp": true,
