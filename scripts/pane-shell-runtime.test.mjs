@@ -24,7 +24,10 @@
 //  B4 아래 칸에서 닫은 탭을 «닫은 탭 다시 열기» 하면 곁칸 맨 끝으로 돌아온다 · B4b 마지막 탭(경계)이면 아래 칸은 다시 서지 않는다
 //  B3c 닫힌 아래 칸에 그 파일의 뷰어가 있으면 펼치지 않고 곁칸으로 데려와 켠다
 //  B5 다시 열 탭과 같은 파일의 뷰어가 닫힌 아래 칸에 있으면 — 아래 칸을 펼치지 않고 그 뷰어를 곁칸으로 데려와 켠다(격리 리뷰)
-//  B6 배치를 저장한 적 없는 프로젝트가 옛 아래 칸이 있는 배치를 물려받으면 — 아래 칸은 서지 않고 그 탭은 곁칸 뒤에 선다(격리 리뷰)
+//  B6 배치를 저장한 적 없는 프로젝트는 물려받지 않는다(#6256 후속) — 마지막 배치에 옛 아래 칸 · 웹이 있어도 기본 배치로 선다 · 원래 프로젝트는 그대로
+//  Z1 ★실측(#6252 → #6256) — 마지막 배치에 다른 세션의 웹 탭 셋이 있어도 새 프로젝트엔 웹 탭이 없다 · 옮길 앱이 없으면 기본 앱을 쓰지 않는다 · 표식
+//  Z2 곁칸에 더해 둔 앱(타임라인 · 지난 세션)은 한 번 기본 앱으로 — 새 프로젝트에 늘 열려 있고 × 가 없다 · 아래 칸 · 웹은 안 옮긴다
+//  Z3 이관은 기기마다 한 번 — 그 뒤 마지막 배치가 바뀌어도(옛 판이 적은 값) 다시 옮기지 않는다
 //  N1 좁은 폭(서랍) — 아래 칸에 뷰어만 있을 때 다른 파일을 열어도 저장된 아래 칸은 그대로, 새 뷰어는 곁칸 배치에 적힌다
 //  M1 옛 기본(닫힌 아래 칸에 타임라인 하나)을 걷는다 — 열린 프로젝트(p8)는 그대로 · «앱» 탭도 한 번 걷는다(원준 10-05 «기본배치 아니게»)
 //  M2 이 세션이 «열림» 을 기억해도 걷은 뒤엔 아무것도 안 올라온다
@@ -205,7 +208,7 @@ async function PAGE_MAIN() {
   try {
     fresh(); await mount();
     const a = {}; R.a = a;
-    const s0 = store(); a.store0 = { bottom: s0?.last?.bottom ?? null, act: s0?.last?.act?.bottom ?? null, seeded: s0?.seeded || null };
+    const s0 = store(); a.store0 = { bottom: s0?.p?.[7]?.bottom ?? null, act: s0?.p?.[7]?.act?.bottom ?? null, seeded: s0?.seeded || null, last: s0?.last ?? null };   // #6256 후속 — last 는 더 적지 않는다
     a.b0 = bottomUp(); a.side0 = tabNames("side");
     await openAdd(); a.foot0 = popFoot(); popClose();
     const menuOf = async (z, nm) => { tabBtn(z, nm).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 })); await sleep(80); return $$(".pn-ctx .pn-ctx-i, .pn-ctx button").filter((b) => b.textContent.trim()); };
@@ -223,7 +226,7 @@ async function PAGE_MAIN() {
     tabBtn("bottom", "타임라인").parentElement.querySelector(".pn-tab-x").click(); await sleep(120);
     a.lastClosed = bottomUp();
     await openAdd(); await clickFoot("기본 배치로"); await sleep(150);
-    const sr = store(); a.reset = { b: bottomUp(), bottom: sr.last.bottom, side: tabNames("side") };
+    const sr = store(); a.reset = { b: bottomUp(), bottom: sr.p[7].bottom, side: tabNames("side") };
     localStorage.setItem(VIEW, JSON.stringify({ p7: { bottomOn: true } }));          // 다른 세션의 «열림» 기억 + 빈 내용
     await mount(); a.remembered = bottomUp();
   } catch (e) { R.errA = String(e && e.stack || e); }
@@ -282,11 +285,11 @@ async function PAGE_MAIN() {
     b.B50 = snap();
     wrapOf("side", "editor#2").querySelector(".pn-tab-x").click(); await sleep(150);
     b.reopen5 = await pick("side", "files", /^닫은 탭 다시 열기/); b.B5 = snap();
-    //  B6 새 프로젝트(9) — last 에 옛 아래 칸이 있다
+    //  B6 새 프로젝트(9) — last 에 옛 아래 칸 · 웹이 있다. 물려받지 않는다(#6256 후속)
     fresh();
     const old7 = { main: ["sessions"], side: ["files", "knowledge"], bottom: ["timeline", "web"], act: { main: "sessions", side: "files", bottom: "web" }, sideOn: true, bottomOn: true, pin: [] };
     localStorage.setItem(LAYOUT, JSON.stringify({ last: old7, p: { 7: old7 }, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1 } }));
-    await mount(9); b.B6 = snap(); await clk(tabBtn("side", "지식")); const s6 = store(); b.B6store = { p9: s6.p && s6.p[9] ? s6.p[9].bottom : null, p7: s6.p[7].bottom };
+    await mount(9); b.B6 = snap(); await clk(tabBtn("side", "지식")); const s6 = store(); b.B6store = { p9: s6.p && s6.p[9] ? { side: s6.p[9].side, bottom: s6.p[9].bottom } : null, p7: s6.p[7].bottom };
     //  N1 좁은 폭 — 모바일 질의만 맞다고 답한다(셸은 matchMedia(MOBILE_MQ) 로 좁은 폭을 안다)
     const realMM = window.matchMedia.bind(window);
     window.matchMedia = (q) => (/max-width/.test(q) ? { matches: true, media: q, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent() { return false; } } : realMM(q));
@@ -296,6 +299,32 @@ async function PAGE_MAIN() {
       await viewer("notes.txt"); const sn = store(); b.N1 = { bottom: sn.p[7].bottom, side: sn.p[7].side };
     } finally { window.matchMedia = realMM; }
   } catch (e) { R.errB = String(e && e.stack || e); }
+
+  // ── Z — 물려받기 없앰 · 더해 둔 앱은 한 번 기본 앱으로(#6256 후속, 상민님 2026-12-15) ──
+  try {
+    const d = {}; R.z = d;
+    const keysOf = (z) => $$(`#app .pn-pane[data-zone="${z}"] .pn-tabwrap`).map((w) => w.dataset.tab);
+    const xOf = (k) => !!$(`#app .pn-pane[data-zone="side"] .pn-tabwrap[data-tab="${k}"] .pn-tab-x`);
+    const apps = () => localStorage.getItem("v2.side.defaultApps");
+    //  D1 ★실측 — 직전 프로젝트(#6252)의 배치: 늘 있는 넷 + 다른 세션의 웹 탭 셋(주소는 그 세션 것), 켜 둔 탭은 셋째 웹
+    fresh();
+    const l6252 = { main: ["sessions"], side: ["console", "tasks", "knowledge", "files", "web", "web#2", "web#3"], bottom: [], act: { main: "sessions", side: "web#3", bottom: null }, sideOn: true, bottomOn: false, pin: [] };
+    localStorage.setItem(LAYOUT, JSON.stringify({ last: l6252, p: { 6252: l6252 }, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1 } }));
+    localStorage.setItem("pn_web_url", JSON.stringify({ "s-old": "https://a.example/", "s-old#2": "https://b.example/", "s-old#3": "https://c.example/" }));
+    await mount(6256, "s-new");
+    const s1 = store();
+    d.D1 = { side: keysOf("side"), p: s1.p?.[6256]?.side ?? null, act: s1.p?.[6256]?.act?.side ?? null, apps: apps(), mark: s1.seeded?.addedApps ?? null };
+    //  D2 곁칸에 더해 둔 앱 — 타임라인 · 지난 세션(곁칸) · 미리보기(아래 칸) · 웹
+    fresh();
+    const lAdd = { main: ["sessions"], side: ["console", "files", "timeline", "tasks", "knowledge", "archive", "web"], bottom: ["preview"], act: { main: "sessions", side: "timeline", bottom: "preview" }, sideOn: true, bottomOn: true, pin: [] };
+    localStorage.setItem(LAYOUT, JSON.stringify({ last: lAdd, p: { 5: lAdd }, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1 } }));
+    await mount(12);
+    d.D2 = { side: keysOf("side"), apps: JSON.parse(apps() || "null"), x: { timeline: xOf("timeline"), archive: xOf("archive") } };
+    //  D3 표식이 선 뒤 마지막 배치가 바뀌었다(옛 판 창이 적었다) — 다시 옮기지 않는다
+    const s3 = store(); s3.last = { ...lAdd, side: [...lAdd.side, "liv"] }; localStorage.setItem(LAYOUT, JSON.stringify(s3));
+    await mount(13);
+    d.D3 = { side: keysOf("side"), apps: JSON.parse(apps() || "null") };
+  } catch (e) { R.errZ = String(e && e.stack || e); }
 
   // ── M — 옛 기본값이 저장된 브라우저(한 번 걷기) ──
   try {
@@ -799,11 +828,11 @@ const J = (v) => JSON.stringify(v);
 const check = (cond, n, got) => { if (cond) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL  ${n} — 실제 ${J(got)}`); } };
 const down = (b) => !!b && !b.pane && b.split === false && !b.col;       // 칸 · 경계선 · 가운데 열 모두 «없음»
 const up = (b) => !!b && b.pane && b.split === true && b.col;
-for (const k of ["errA", "errB", "errM", "errR", "errH", "errI", "errD", "errT", "errK", "errW", "errTW", "fatal"]) if (R[k]) { fail++; console.error(`FAIL  장면이 던졌다(${k}) — ${R[k].split("\n")[0]}`); }
+for (const k of ["errA", "errB", "errZ", "errM", "errR", "errH", "errI", "errD", "errT", "errK", "errW", "errTW", "fatal"]) if (R[k]) { fail++; console.error(`FAIL  장면이 던졌다(${k}) — ${R[k].split("\n")[0]}`); }
 const kn = R.k || {};
 const a = R.a || {}, b = R.b || {}, m = R.m || {}, r = R.r || {}, h = R.h || {}, i = R.i || {}, d = R.d || {}, t = R.t || {};
 
-check(J(a.store0) === J({ bottom: [], act: null, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1 } }) && down(a.b0) && J(a.side0) === J(["콘솔", "자료", "프로젝트", "지식"]), "A1 처음 쓰는 브라우저: 아래 칸은 비고 숨었다 · 기본 곁칸은 콘솔이 앞 · «앱» 이 없다 · 한 번 걷기 표식", { store: a.store0, b: a.b0, side: a.side0 });
+check(J(a.store0) === J({ bottom: [], act: null, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1, addedApps: 1 }, last: null }) && down(a.b0) && J(a.side0) === J(["콘솔", "자료", "프로젝트", "지식"]), "A1 처음 쓰는 브라우저: 아래 칸은 비고 숨었다 · 기본 곁칸은 콘솔이 앞 · «앱» 이 없다 · 한 번 걷기 표식(더해 둔 앱 이관 포함) · 마지막 배치(last)는 적지 않는다", { store: a.store0, b: a.b0, side: a.side0 });
 check(J(a.foot0) === J(["기본 배치로"]), "A2 [＋] 발치엔 «기본 배치로» 만 — «아래 칸 열기» 가 없다", a.foot0);
 check(Array.isArray(a.menu) && a.menu.some((x) => /닫기/.test(x)) && !a.menu.some((x) => /아래 칸으로/.test(x)), "A3 탭 우클릭에 «아래 칸으로 보내기» 가 없다", a.menu);
 check(!!a.legacy && up(a.legacy.b) && a.legacy.add === false && J(a.legacy.tabs) === J(["타임라인", "웹"]), "A4 옛 배치의 아래 칸 탭은 그대로 보이되 그 탭 줄엔 [＋] 가 없다", a.legacy);
@@ -826,8 +855,15 @@ check(!!b.B3c0 && J(b.B3c0.side) === J(["console", "tasks", "knowledge", "files"
   "B3c 닫힌 아래 칸에 그 파일의 뷰어가 있으면 펼치지 않고 그 뷰어만 곁칸으로 데려와 켠다(남은 타임라인은 닫힌 칸에 그대로)", { before: b.B3c0, after: b.B3c });
 check(!!b.B50 && J(b.B50.side) === J(["console", "tasks", "knowledge", "files", "editor#2"]) && b.reopen5 === true && !!b.B5 && down(b.B5.up) && J(b.B5.bottom) === J(["timeline"]) && b.B5.side.includes("editor") && b.B5.actSide === "editor" && !b.B5.side.includes("editor#2"),
   "B5 다시 열 탭과 같은 파일의 뷰어가 닫힌 아래 칸에 있으면 — 펼치지 않고 그 뷰어를 곁칸으로 데려와 켠다", { before: b.B50, after: b.B5 });
-check(!!b.B6 && down(b.B6.up) && J(b.B6.bottom) === "[]" && J(b.B6.side) === J(["console", "tasks", "files", "knowledge", "timeline", "web"]) && !!b.B6store && J(b.B6store.p9) === "[]" && J(b.B6store.p7) === J(["timeline", "web"]),
-  "B6 저장한 적 없는 프로젝트가 옛 아래 칸을 물려받으면 — 아래 칸은 서지 않고 그 탭은 곁칸 뒤에 · 원래 프로젝트(p7)는 그대로", { ui: b.B6, store: b.B6store });
+check(!!b.B6 && down(b.B6.up) && J(b.B6.bottom) === "[]" && J(b.B6.side) === J(["console", "files", "tasks", "knowledge"]) && !!b.B6store && J(b.B6store.p9) === J({ side: ["console", "files", "tasks", "knowledge"], bottom: [] }) && J(b.B6store.p7) === J(["timeline", "web"]),
+  "B6 저장한 적 없는 프로젝트는 물려받지 않는다(#6256 후속) — 마지막 배치의 옛 아래 칸 · 웹 없이 기본 배치(콘솔 · 자료 · 프로젝트 · 지식) · 원래 프로젝트(p7)는 그대로", { ui: b.B6, store: b.B6store });
+const zz = R.z || {};
+check(!!zz.D1 && J(zz.D1.side) === J(["console", "files", "tasks", "knowledge"]) && J(zz.D1.p) === J(["console", "files", "tasks", "knowledge"]) && zz.D1.act === "console" && zz.D1.apps === null && zz.D1.mark === 1,
+  "★Z1 실측(#6252 → #6256) — 마지막 배치에 다른 세션의 웹 탭 셋이 있어도 새 프로젝트엔 웹 탭이 없다(켜진 탭은 콘솔) · 옮길 앱이 없으면 기본 앱을 쓰지 않는다 · 표식", zz.D1);
+check(!!zz.D2 && J(zz.D2.side) === J(["console", "timeline", "archive", "files", "tasks", "knowledge"]) && J(zz.D2.apps) === J(["timeline", "archive"]) && zz.D2.x.timeline === false && zz.D2.x.archive === false,
+  "Z2 곁칸에 더해 둔 앱(타임라인 · 지난 세션)은 기본 앱으로 — 새 프로젝트에 늘 열려 있고 × 가 없다 · 아래 칸(미리보기) · 웹은 안 옮긴다", zz.D2);
+check(!!zz.D3 && J(zz.D3.apps) === J(["timeline", "archive"]) && J(zz.D3.side) === J(["console", "timeline", "archive", "files", "tasks", "knowledge"]),
+  "Z3 이관은 기기마다 한 번 — 표식 뒤 마지막 배치가 바뀌어도 다시 옮기지 않는다", zz.D3);
 check(b.N1narrow === true && !!b.N1 && J(b.N1.bottom) === J(["timeline", "editor"]) && b.N1.side.length === 5 && /^editor#\d+$/.test(b.N1.side[4]),
   "N1 좁은 폭 — 저장된 아래 칸은 그대로, 새 뷰어는 곁칸 배치에 적힌다", { narrow: b.N1narrow, N1: b.N1 });
 check(!!m.store && J(m.store.last) === "[]" && J(m.store.p7) === "[]" && J(m.store.p8) === J(["timeline"]) && m.store.seeded?.bottom === 1 && J(m.store.side) === J(["console", "tasks", "files", "knowledge"]) && m.store.seeded?.apps === 1 && m.store.seeded?.console === 1, "M1 옛 기본을 걷는다 — 열린 프로젝트(p8)는 그대로 · «앱» 탭도 한 번 걷는다 · 콘솔은 한 번 앞에 선다(#4876) · 빠진 기본 탭(프로젝트)은 콘솔 뒤에(#5577)", m.store);
