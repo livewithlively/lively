@@ -30,12 +30,27 @@
 //   sessionbroker buildRunArgs · session-exec-relay 실측) — 그래서 «박스 밖» 으로 판정하지 않는다.
 //  ⚠ Claude 는 계보를 보지 않는다 — 프로세스 이름이 버전 번호(2.1.345)라 이름으로 못 가리고, env 신호로 충분하다.
 //
+// ── 예외: 사람이 보던 대화를 **백그라운드로 옮겨 이어 간** Claude (#6254) ──
+//  Claude Code(2.1.347 실측)는 사람이 보던 대화를 백그라운드 작업으로 옮겨 이어 간다. 화면(박스의 TUI)은 그 작업을 비추고,
+//   사람은 그 화면에서 계속 말을 건다 — 그 작업이 곧 박스의 본 AI 다. 옮길 때 **새 대화 id** 가 생긴다:
+//   · 새 대화 파일 머리: `{"type":"derived-from","sessions":[{"id":<옛 id>,"via":"compact"},{"id":<옛 id>,"via":"fork"}]}`
+//   · 옛 대화 파일 끝:   `{"type":"continued-in","continuedInSessionId":<새 id>}`
+//   그 작업의 훅은 «사람이 보지 않는 실행» 표식(위 긍정 신호)을 달고 돌아서, 이 판정이 그 작업을 안쪽 실행으로 보고 박스 보고
+//   (대화 id · 단계 · 마지막 말)를 전부 막았다 → 박스는 옛 대화 id 에 묶이고, 새 대화가 사이드바에 «기록만 남은 세션» 으로
+//   따로 섰다(상민님 2026-12-15 신고 · box-sangmin-yoon-4a21fc7a 의 145b8751 → 4f2fcdfc · 맥미니 실측: 작업의 훅이 돌았는데
+//   대화 id 보고 시도 표식(.mapped.try)이 한 번도 안 생겼고 단계 보고가 옮긴 순간부터 멈췄다).
+//  ⇒ **두 파일의 증거가 맞물릴 때만** 본 AI 로 본다(claudeContinuationOf): 새 파일이 옛 대화에서 나왔다고 말하고(derived-from,
+//   subprocess 아님) 옛 파일이 바로 이 대화로 이어졌다고 말한다(continued-in). 맥미니에 남은 derived-from 50건 실측 —
+//   압축(자기 자신) · resume(자기 자신) · subprocess(셸이 띄운 `claude -p` — 부모 대화를 가리킨다) · 이번 옮김(compact+fork) 넷이었고,
+//   옛 파일에 continued-in 이 있는 것은 옮김 하나뿐이었다. 그래서 셸이 띄운 `claude -p`(subprocess) · `--fork-session` 갈래(옛 대화가
+//   계속 살아 continued-in 을 적지 않는다) · 대화 없이 대기 중인 예비 작업(파일이 없다)은 종전대로 안쪽 실행이다.
+//
 // ── 쓰는 곳 ──
 //  work-flag(대화 id · 단계 · 마지막 말 보고) · run-custom(조직 훅 env · «이어 간다» 알림) · stop-writeback-gate(«이어 간다» 알림) ·
 //   stop-hold(그 알림 자체가 한 번 더 거른다) · MCP 프록시(x-lively-nested).
 //  usage-report 는 쓰지 않는다 — 상시 세션의 대화형 Claude 상태줄(statusLine)에만 배선되고(catalog managedStatusLineSpec) 비대화 실행엔
 //   상태줄이 없다. 사용량도 세션이 아니라 토큰의 계정으로 묶인다.
-import { readFileSync, openSync, readSync, closeSync } from "node:fs";
+import { readFileSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { spawnSync as nodeSpawnSync } from "node:child_process";
 
 export const HEADLESS_CLAUDE_ENTRYPOINTS = new Set(["sdk-cli", "sdk-ts", "sdk-py", "claude-code-github-action", "mcp"]);
@@ -161,10 +176,107 @@ export function positivelyHeadless(harnessId, payload, env, readHead = readTrans
   return false;
 }
 
+// ── 백그라운드로 옮겨 이어 간 Claude 대화(머리말 «예외», #6254) ──
+
+const CONV_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+//  derived-from 은 대화 파일 머리 열 줄 안에 있다(2.1.347 실측: 8번째 줄). 그 앞에 도구 목록 줄(tools-used)이 와서 4KB 를 넘길 수 있다.
+const CONT_HEAD_BYTES = 64 * 1024;
+//  continued-in 은 옛 대화 파일 끝에 붙는다(실측: 마지막 줄 · 그 앞은 비용 기록 몇 줄).
+const CONT_TAIL_BYTES = 64 * 1024;
+
+/** 파일 앞 n 바이트(못 읽으면 던진다). */
+export function readFileHead(p, n = CONT_HEAD_BYTES) {
+  const fd = openSync(p, "r");
+  try {
+    const b = Buffer.alloc(n);
+    return b.toString("utf8", 0, readSync(fd, b, 0, n, 0));
+  } finally { closeSync(fd); }
+}
+
+/** 파일 끝 n 바이트(못 읽으면 던진다). 큰 대화 파일(수십 MB)도 끝만 읽는다. */
+export function readFileTail(p, n = CONT_TAIL_BYTES) {
+  const fd = openSync(p, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - n);
+    const b = Buffer.alloc(size - start);
+    return b.toString("utf8", 0, readSync(fd, b, 0, b.length, start));
+  } finally { closeSync(fd); }
+}
+
+/**
+ * 대화 파일 머리의 derived-from 이 가리키는 **다른** 대화 id 들(나온 순서대로 · 중복 없이).
+ *  자기 자신(압축 · resume)과 subprocess(셸이 띄운 하위 실행 — 부모 대화를 가리킬 뿐 이어 간 것이 아니다)는 뺀다.
+ *  잘린 줄 · 모양이 다른 줄은 건너뛴다(모르는 것을 증거로 쓰지 않는다).
+ */
+export function derivedParents(head, selfId) {
+  const out = [];
+  for (const line of String(head || "").split("\n")) {
+    if (!line.includes('"derived-from"')) continue;
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (!o || o.type !== "derived-from" || !Array.isArray(o.sessions)) continue;
+    const viaSub = new Set(o.sessions.filter((s) => s && s.via === "subprocess").map((s) => String(s.id ?? "")));
+    for (const s of o.sessions) {
+      const id = String(s?.id ?? "");
+      if (!s || s.type !== "claude_code_session" || !CONV_UUID_RE.test(id) || id === selfId || viaSub.has(id)) continue;
+      if (!out.includes(id)) out.push(id);
+    }
+  }
+  return out;
+}
+
+/** 옛 대화 파일 끝이 «바로 이 대화로 이어졌다» 고 말하나(continued-in → selfId). */
+export function saysContinuedIn(tail, selfId) {
+  if (!selfId) return false;
+  for (const line of String(tail || "").split("\n")) {
+    if (!line.includes('"continued-in"') || !line.includes(selfId)) continue;
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (o && o.type === "continued-in" && o.continuedInSessionId === selfId) return true;
+  }
+  return false;
+}
+
+/**
+ * 이 Claude 대화가 다른 대화를 **옮겨 이어 간 것**이면 그 옛 대화 id, 아니면 null(머리말 «예외»).
+ *  증거 둘이 다 있어야 한다 — 이 대화 파일의 derived-from 이 옛 대화를 가리키고, 같은 폴더의 옛 대화 파일 끝이 이 대화로 이어졌다고 말한다.
+ *  대화 파일 이름과 payload 의 session_id 가 다르면(엉뚱한 파일) 판단하지 않는다. 못 읽으면 null(종전 판정 그대로).
+ */
+export function claudeContinuationOf(payload, { readHead = readFileHead, readTail = readFileTail } = {}) {
+  const t = typeof payload?.transcript_path === "string" ? payload.transcript_path.trim() : "";
+  if (!t) return null;
+  const norm = t.replace(/\\/g, "/");
+  const base = norm.slice(norm.lastIndexOf("/") + 1);
+  const self = base.endsWith(".jsonl") ? base.slice(0, -".jsonl".length) : "";
+  if (!CONV_UUID_RE.test(self)) return null;
+  const sid = String(payload?.session_id ?? "").trim();
+  if (sid && sid !== self) return null;
+  let head = "";
+  try { head = String(readHead(t) || ""); } catch { return null; }
+  const parents = derivedParents(head, self);
+  if (!parents.length) return null;
+  const dir = t.slice(0, t.length - base.length);   // 같은 폴더 — 옮긴 작업은 같은 대화 자리에 새 파일을 연다(실측)
+  for (const p of parents) {
+    let tail = "";
+    try { tail = String(readTail(`${dir}${p}.jsonl`) || ""); } catch { continue; }
+    if (saysContinuedIn(tail, self)) return p;
+  }
+  return null;
+}
+
 /** 사람 세션 안에서 띄운 안쪽 실행인가 — 그러면 박스 이름으로 보고·이름 짓기·태스크 처리를 하지 않는다(머리말). */
-export function nestedRun({ harnessId, payload = null, env = process.env, readHead = readTranscriptHead, codexAncestor = defaultCodexAncestor } = {}) {
+export function nestedRun({ harnessId, payload = null, env = process.env, readHead = readTranscriptHead, codexAncestor = defaultCodexAncestor, continuationOf = claudeContinuationOf } = {}) {
   if (!isBox(env) || !humanSession(env)) return false;
-  return positivelyHeadless(harnessId, payload, env, readHead, codexAncestor);
+  if (!positivelyHeadless(harnessId, payload, env, readHead, codexAncestor)) return false;
+  //  #6254 — 사람이 보던 대화를 백그라운드로 옮겨 이어 간 Claude 는 박스의 본 AI 다(머리말 «예외»). 긍정 신호가 선 뒤에만 본다 —
+  //   대화형 본 AI 의 훅마다 파일을 읽지 않게.
+  if (String(harnessId || "").trim().toLowerCase() === "claude") {
+    let prev = null;
+    try { prev = typeof continuationOf === "function" ? continuationOf(payload) : null; } catch { prev = null; }
+    if (prev) return false;
+  }
+  return true;
 }
 
 /** 조직 훅에 넘길 env — 안쪽 실행이면 세션 종류를 `nested` 로 바꿔 «사람의 작업 세션» 판정(isWorkSessionEnv)이 비켜서게 한다. */
