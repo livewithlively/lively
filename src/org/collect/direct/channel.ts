@@ -66,8 +66,17 @@ export interface ChannelOpts {
   bin: string; home: string; cwd: string;
   /** 오류 글에서 지울 값(빌린 토큰). */
   secrets: readonly string[];
+  /** 판의 마감(ms, epoch) — 여는 단계의 기다림도 이 안에서만 한다. */
+  deadline: number;
   /** 앱이 붙기를 기다리는 상한(ms) · 여는 단계의 요청 하나의 상한(ms). 시험이 줄여 쓴다. */
   appsWaitMs?: number; openMs?: number;
+}
+
+/** 여는 단계의 기다림 하나 — 정한 상한과 판의 남은 시간 가운데 짧은 쪽. 남은 시간이 없으면 던진다. */
+export function openWait(o: Pick<ChannelOpts, "deadline">, ms: number): number {
+  const left = o.deadline - Date.now();
+  if (left <= 0) throw new ChannelError("deadline");
+  return Math.min(ms, left);
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -89,6 +98,8 @@ export function maskError(text: unknown, secrets: readonly string[] = []): strin
     .replace(/\b(?:sk-|eyJ|xox[a-z]-|ya29\.|gh[a-z]_)[\w.-]{6,}/g, "<token>").replace(/[A-Za-z0-9_-]{40,}/g, "<token>").slice(0, 500);
 }
 
+/** 글의 첫머리가 오류 문구의 꼴인가 — 결과로 온 글(메일 · 대화에 남이 쓴 «429»)을 오류로 읽지 않게, 첫머리만 본다. */
+const ERROR_HEAD = /^\s*(?:error\b|execution_failed\b|(?:mcp|api|http|tool)\b.{0,20}\berror\b|http status\b|\w{0,20}error:)/i;
 /** 짧은 글이 한도에 걸렸다는 말인가. */
 export const saysQuota = (s: string): boolean => /rate.?limit|too many requests|\b429\b|quota.{0,20}exceeded|usage limit|resource_exhausted/i.test(s);
 
@@ -129,7 +140,7 @@ export function callResultOf(r: unknown, secrets: readonly string[]): CallResult
   const text = textOf(r.content);
   if (r.isError === true) return failed(text || JSON.stringify(r.structuredContent ?? ""), secrets);
   //  오류 표시 없이 짧은 한도 문구만 오는 앱이 있다 — 결과로 두면 물러섰다 다시 하지 못한다.
-  if (text.length <= 300 && !/^\s*[{[]/.test(text) && !isRec(r.structuredContent) && saysQuota(text)) return failed(text, secrets);
+  if (text.length <= 300 && !/^\s*[{[]/.test(text) && !isRec(r.structuredContent) && ERROR_HEAD.test(text) && saysQuota(text)) return failed(text, secrets);
   return { ok: true, response: hookResponse(r) };
 }
 

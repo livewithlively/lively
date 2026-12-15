@@ -50,6 +50,8 @@ export interface GateStats { calls: number; retried: number; failed: number; fai
 export function makeGate(o: {
   provider: CollectProvider; channel: Pick<HarnessChannel, "call">; apps: ReadonlyMap<string, ChannelApp>;
   emit: (file: CaptureFile) => void;
+  /** 앞서 낸 원문이 다 나갔나 — 받는 쪽이 밀리면 다음 호출을 미룬다(원문을 메모리에 쌓지 않는다). */
+  ready?: () => Promise<void>;
   /** 판의 마감(ms, epoch). */
   deadline: number; signal?: AbortSignal;
   now?: () => number; sleep?: (ms: number) => Promise<void>; quotaWaitsMs?: readonly number[]; callTimeoutMs?: number;
@@ -75,6 +77,7 @@ export function makeGate(o: {
     if (!has(app, tool)) return o.apps.get(app)?.tools.has(tool) ? { ok: false, code: "blocked", error: "blocked: 읽기 표시가 없는 도구" } : { ok: false, code: "tool-missing", error: "tool-missing: 통로에 없는 도구" };
     for (let i = 0; ; i++) {
       checkTime();
+      if (o.ready) { await o.ready(); checkTime(); }
       stats.calls++;
       const r = await o.channel.call(app, tool, args, Math.min(o.callTimeoutMs ?? CALL_TIMEOUT_MS, Math.max(1, o.deadline - now())));
       checkTimeAfter(r.ok);

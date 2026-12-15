@@ -12,6 +12,8 @@
 //   ── E 실패 ──
 //   E1 채널 읽기 실패 → 그 단위만 · 다음 단위는 계속      E2 없는 스레드 → 다 읽음(gone)      E3 검색 실패 → 스레드는 읽고 «검색을 못 씀»
 //   E4 한도 → 정해진 수만 다시 → 풀리면 결과 하나만 · 안 풀리면 멈춤      E5 로그인 · 통로 바뀜 · 하네스 죽음 → 멈춤      E6 앱 로그인 → 그 앱만
+//   E4b 남이 쓴 글 속 «429» · «rate limit» 은 한도가 아니다(표는 runner.test R2)
+//   E9 낸 원문이 밀리면 다음 호출을 미룬다
 //   E7 마감 지남 · 멈춤 신호 → 더 부르지 않는다      E8 호출의 시간은 남은 시간을 넘지 않는다 · 마감 때문에 끊긴 호출은 그 앱의 실패로 적지 않는다
 //   ── L 링크 ──
 //   L1 실은 링크 5개까지 · 단위 다음에      L2 같은 앱 링크는 단위마다 3개까지(정확히 3 · 4) · 이미 연 것은 안 연다 · 다시 읽는 노션은 안 따라간다
@@ -76,8 +78,7 @@ async function play(provider: CollectProvider, script: Script, body: { plan: Col
   let stop: string | null = null;
   try {
     if (body.plan.mode === "listing") await readListing(gate, provider, body.plan.app!, body.mailbox ?? null);
-    else await readUnits(gate, provider, body.plan, { mailbox: body.mailbox ?? null, kept: () => read().filter((c) => c.error == null),
-      skip: (a) => !!appCodes[a], onAppStop: (a, e) => { appCodes[a] = e.code; } });
+    else await readUnits(gate, provider, body.plan, { mailbox: body.mailbox ?? null, skip: (a) => !!appCodes[a], onAppStop: (a, e) => { appCodes[a] = e.code; } });
   } catch (e) {
     if (e instanceof AppStop) appCodes[String(body.plan.app)] = e.code;
     else if (e instanceof RunStop) stop = e.code;
@@ -269,6 +270,8 @@ await t("E4 한도 — 쉬었다 다시 · 풀리면 원문은 결과 하나뿐 
   }
   const late = await play("claude", { slack_read_channel: () => ({ __err: "429" }) }, { plan: two }, { quotaWaitsMs: [5000], deadline: Date.now() + 2000 });
   assert.deepEqual([late.stop, late.slept, late.calls.length], ["quota", [], 1], "마감을 넘길 쉬기는 하지 않는다");
+  const talk = await play("claude", { slack_read_channel: () => "Channel: #ops — 어제 429 Too Many Requests 가 났다" }, { plan: two });
+  assert.deepEqual([talk.stop, talk.calls.length, talk.stats.retried], [null, 2, 0], "E4b 글 속의 429 로 판이 멈추지 않는다");
 });
 await t("E5 판 전체가 안 되는 사유면 다음 단위를 부르지 않는다 · 실패도 원문으로 남는다", async () => {
   const two = collect([PLAIN, { ...PLAIN, id: 4, ref: "C0BBBBBBB2" }]);
@@ -301,6 +304,23 @@ await t("E8 호출 하나의 시간은 판의 남은 시간을 넘지 않는다 
   assert.deepEqual(await run({ deadline: 5000, after: 1000 }), [1000, "timeout", 1]);
   assert.deepEqual(await run({ deadline: 400, after: 400 }), [400, "deadline", 0]);
   assert.deepEqual(await run({ deadline: 400, after: 400, ok: true }), [400, "ok", 1], "마감에 걸쳐 온 결과는 버리지 않는다");
+});
+
+await t("E9 낸 원문이 밀리면 다음 호출을 미룬다 — 밀린 채 마감이 지나면 더 부르지 않는다", async () => {
+  let clock = 0, open = (): void => undefined;
+  const hit: string[] = [];
+  const gate = makeGate({ provider: "claude", apps: ALL("claude"), emit: () => undefined, deadline: 100, now: () => clock, ready: () => new Promise((ok) => { open = ok; }),
+    channel: { call: async (_a, x) => { hit.push(x); return { ok: true, response: "{}" }; } } });
+  const a = gate.call("slack", "slack_read_channel", {});
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.deepEqual(hit, [], "앞 줄이 나가기 전에는 안 부른다");
+  open();
+  assert.equal((await a).ok, true);
+  const b = gate.call("slack", "slack_read_channel", {}).catch((e) => (e as RunStop).code);
+  clock = 100;
+  await new Promise((ok) => setTimeout(ok, 5));
+  open();
+  assert.deepEqual([await b, hit.length], ["deadline", 1]);
 });
 
 // ═══ L ═══

@@ -147,15 +147,22 @@ export async function readListing(io: ReadIo, provider: CollectProvider, app: st
 
 // ── 수집 실행 ────────────────────────────────────────────────────────────────
 
+/** 한 단위의 글 속 같은 앱 링크(나온 차례대로) — 글은 저장 단계와 같은 풀이로 얻는다. */
+function unitLinks(u: PlannedUnit, caps: readonly Capture[], plannedAt: number | null): AppLink[] {
+  //  슬랙 글의 제목은 본문 첫 줄을 80자에서 자른 것이라(firstLineTitle) 그 안의 주소도 잘려 있을 수 있다 — 본문만 본다.
+  const items = harvestUnits(caps, [u], { plannedAt }).byUnit.get(u.id)!.items;
+  return items.flatMap((it) => extractAppLinks(u.app === "slack" ? it.body : `${it.title ?? ""}\n${it.body ?? ""}`)).filter((l) => l.app === u.app);
+}
+
 /** 앱 하나가 멈췄을 때 부르는 쪽에 알린다 — 그 앱의 남은 단위 · 링크는 건너뛰고 다른 앱은 계속한다. */
 type OnAppStop = (app: string, e: AppStop) => void;
 
 /**
  * 수집 실행 — 단위를 차례로 → 계획에 실은 링크 → 이번 판 글 속 같은 앱 링크(모든 단위를 다 읽은 뒤 — 시간이 모자라면 링크가 먼저 빠진다).
- *  kept = 지금까지 낸 원문의 풀이(링크를 찾을 글). skip = 이 앱은 처음부터 못 읽는다(연결 없음 등).
+ *  skip = 이 앱은 처음부터 못 읽는다(연결 없음 등).
  */
 export async function readUnits(io: ReadIo, provider: CollectProvider, plan: CollectPlan, o: {
-  mailbox: string | null; kept: () => readonly Capture[]; skip: (app: string) => boolean; onAppStop: OnAppStop;
+  mailbox: string | null; skip: (app: string) => boolean; onAppStop: OnAppStop;
 }): Promise<void> {
   const units = plan.units ?? [];
   const opened = new Set<string>();
@@ -163,16 +170,22 @@ export async function readUnits(io: ReadIo, provider: CollectProvider, plan: Col
     if (o.skip(app)) return;
     try { await fn(); } catch (e) { if (e instanceof AppStop) o.onAppStop(app, e); else throw e; }
   };
+  //  같은 앱 링크는 단위를 읽자마자 글에서 뽑아 두고 그 단위의 원문은 놓는다 — 판 전체의 원문을 쥐고 있지 않는다(자리의 메모리가 작다).
+  const found = new Map<number, AppLink[]>();
   for (const u of units) {
+    const caps: Capture[] = [];
+    const follow = sameRunLinkUnit(u);
+    const own: ReadIo = !follow ? io : { ...io, call: async (...a) => { const r = await io.call(...a); if (r.capture) caps.push(r.capture); return r; } };
     await guarded(u.app, async () => {
-      if (u.app === "slack") return slackUnit(io, u, opened);
-      if (u.app === "notion") return io.call("notion", "notion-fetch", { id: u.ref });
+      if (u.app === "slack") return slackUnit(own, u, opened);
+      if (u.app === "notion") return own.call("notion", "notion-fetch", { id: u.ref });
       //  메일함 단위의 ref 는 메일함 주소다 — 그 사람의 것이 아니면 부르지도 않는다.
       if (u.ref.toLowerCase() !== o.mailbox) throw new AppStop("mailbox");
       if (provider === "claude") return claudeGmailUnit(io, u, o.mailbox);
       await chatgptBox(io, o.mailbox);
       return chatgptGmailUnit(io, u);
     });
+    if (follow) found.set(u.id, unitLinks(u, caps, plan.planned_at ?? null));
   }
 
   const collecting = units.filter((u) => !u.proof);
@@ -186,17 +199,12 @@ export async function readUnits(io: ReadIo, provider: CollectProvider, plan: Col
     opened.add(targetKey(l));
     await open(l, l.ref);
   }
-  const follow = collecting.filter(sameRunLinkUnit);
-  if (!follow.length) return;
-  //  이번 판 글은 저장 단계와 같은 풀이로 얻는다 — 저장 단계가 링크 읽기를 «처음 그 링크가 나온 단위» 의 몫으로 세므로, 몫을 넘겨 안 연 링크도
-  //   «본 것» 으로 적어 다음 단위가 그 몫을 다시 쓰지 않게 한다.
-  const { byUnit } = harvestUnits(o.kept(), units, { plannedAt: plan.planned_at ?? null });
-  for (const u of follow) {
+  //  저장 단계가 링크 읽기를 «처음 그 링크가 나온 단위» 의 몫으로 세므로, 몫을 넘겨 안 연 링크도 «본 것» 으로 적어 다음 단위가 그 몫을 다시
+  //   쓰지 않게 한다.
+  for (const links of found.values()) {
     let n = 0;
-    //  슬랙 글의 제목은 본문 첫 줄을 80자에서 자른 것이라(firstLineTitle) 그 안의 주소도 잘려 있을 수 있다 — 본문만 본다.
-    const texts = byUnit.get(u.id)!.items.map((it) => (u.app === "slack" ? it.body ?? "" : `${it.title ?? ""}\n${it.body ?? ""}`));
-    for (const l of texts.flatMap((x) => extractAppLinks(x))) {
-      if (l.app !== u.app || opened.has(targetKey(l))) continue;
+    for (const l of links) {
+      if (opened.has(targetKey(l))) continue;
       opened.add(targetKey(l));
       if (n++ < SAME_APP_LINKS_PER_UNIT) await open(l, l.url);
     }

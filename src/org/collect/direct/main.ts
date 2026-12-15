@@ -13,10 +13,13 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) process.once(sig, () => stop.a
 //  받는 쪽이 먼저 끊긴 것(EPIPE)은 write 의 오류로도 온다 — 사건으로 한 번 더 와서 정리 없이 죽지 않게.
 process.stdout.on("error", () => undefined);
 
+let sent = 0;
 const creds = process.env.CREDENTIALS_DIRECTORY;
-await runDirect({
+const summary = await runDirect({
   job: await read(path.join(path.dirname(fileURLToPath(import.meta.url)), "job.json")),
   login: creds ? await read(path.join(creds, "login")) : null,
   cwd: process.cwd(), bin: process.env.LVLY_HARNESS_BIN, signal: stop.signal,
-  write: (line) => new Promise((ok, no) => process.stdout.write(`${line}\n`, (e) => (e ? no(e) : ok()))),
+  write: (line) => new Promise((ok, no) => process.stdout.write(`${line}\n`, (e) => { if (e) return no(e); sent++; ok(); })),
 });
+//  받는 쪽이 안 읽어 못 나간 줄이 남았으면 그 줄이 프로세스를 붙잡는다 — 요약을 못 낸 채로라도 끝낸다(받는 쪽은 «요약 없음» 으로 안다).
+if (sent < summary.captures + 1) process.exit(1);

@@ -5,11 +5,13 @@
 //  · result_not_for_model — 결과를 모델에게 주는 꼴로 줄이지 말라는 표시다. 없으면 큰 결과가 «파일에 저장했다» 는 안내문으로 바뀐다(실행
 //    파일의 설명문 · 2.1.341 에서도 있다). 모르는 옛 판은 이 칸을 무시한다 — 그때 큰 결과는 «풀지 못한 결과» 가 되어 다음 판이 구간을 줄인다.
 import { COLLECT_APPS } from "../collect-plan.js";
-import { callResultOf, captureToolName, ChannelError, classifyError, failed, markedReadOnly, type CallResult, type ChannelApp, type ChannelOpts, type HarnessChannel } from "./channel.js";
+import { callResultOf, captureToolName, ChannelError, classifyError, failed, markedReadOnly, openWait, type CallResult, type ChannelApp, type ChannelOpts, type HarnessChannel } from "./channel.js";
 import { harnessEnv, JsonLineProc, type Reply } from "./channel-proc.js";
 
 const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
+/** 도구 이름에 쓰이는 서버 이름 — Claude Code 가 줄이는 꼴(실측: «claude.ai Google Drive» → claude_ai_Google_Drive). */
+const callName = (server: unknown): string => String(server).replace(/[^A-Za-z0-9_-]/g, "_");
 
 export class ClaudeChannel implements HarnessChannel {
   private n = 0;
@@ -36,9 +38,9 @@ export class ClaudeChannel implements HarnessChannel {
 
   /** 여는 단계의 답 — 성공이 아니면 던진다. */
   private async must(request: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const r = await this.ask(request, this.o.openMs ?? 60_000);
+    const r = await this.ask(request, openWait(this.o, this.o.openMs ?? 60_000));
     if (r.kind === "gone") throw new ChannelError(classifyError(this.proc.stderrTail) === "login" ? "login" : "harness-gone");
-    if (r.kind === "timeout") throw new ChannelError("timeout", String(request.subtype));
+    if (r.kind === "timeout") { openWait(this.o, 1); throw new ChannelError("timeout", String(request.subtype)); }
     const res = r.msg.response as Record<string, unknown>;
     if (res.subtype !== "success") throw new ChannelError(classifyError(String(res.error ?? "")) === "login" ? "login" : "channel-changed", String(request.subtype));
     return isRec(res.response) ? res.response : {};
@@ -50,7 +52,7 @@ export class ClaudeChannel implements HarnessChannel {
   }
 
   async apps(want: readonly string[]): Promise<Map<string, ChannelApp>> {
-    const until = Date.now() + (this.o.appsWaitMs ?? 30_000);
+    const until = Date.now() + openWait(this.o, this.o.appsWaitMs ?? 30_000);
     const serverOf = (app: string): string => `claude.ai ${COLLECT_APPS.claude[app]}`;
     let list: Record<string, unknown>[] = [];
     let calm = 0;
@@ -66,9 +68,12 @@ export class ClaudeChannel implements HarnessChannel {
       await new Promise((ok) => setTimeout(ok, 500));
     }
     return new Map(want.map((app): [string, ChannelApp] => {
+      //  부르는 이름(mcp__<서버>__<도구>)은 서버 이름을 줄여 만든다 — 다른 서버(구성원이 손으로 붙인 «claude_ai_Slack» 등)가 같은 이름으로
+      //   줄면 어느 쪽에 닿는지 모른다. 둘 이상이면 그 앱은 닫는다.
       const s = list.find((x) => x.name === serverOf(app));
-      const st = String(s?.status ?? "");
-      const tools = (Array.isArray(s?.tools) ? s.tools : []).filter(isRec);
+      const clash = list.filter((x) => callName(x.name) === callName(serverOf(app))).length > 1;
+      const st = clash ? "" : String(s?.status ?? "");
+      const tools = (!clash && Array.isArray(s?.tools) ? s.tools : []).filter(isRec);
       return [app, {
         status: !s ? "missing" : st === "connected" || st === "needs-auth" || st === "pending" ? st : "failed",
         tools: new Set(tools.map((t) => String(t.name))),

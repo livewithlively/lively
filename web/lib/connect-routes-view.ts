@@ -21,7 +21,7 @@ export type RouteState =
  * off_reason — 꺼진 길의 까닭. blocked = 관리자가 끔 · unknown = 설정을 못 읽음 · member = (#5999 · 2026-12-14) **내가** 꺼 둠(다시 켤 수 있다).
  */
 export interface RouteIn {
-  kind: RouteKind; state: RouteState; ai_app?: string; provider?: 'chatgpt'; needs?: 'claude_login' | 'chatgpt_login';
+  kind: RouteKind; state: RouteState; ai_app?: string; provider?: 'chatgpt'; ai_collect?: true; needs?: 'claude_login' | 'chatgpt_login';
   off_reason?: 'blocked' | 'unknown' | 'member'; stalled?: true; ai_connect_url?: string;
 }
 
@@ -76,12 +76,10 @@ export function routeName(r: Pick<RouteIn, 'kind' | 'provider'>): string {
   return isChatgptRoute(r) ? `${aiBrand(r)} 앱` : ROUTE_NAME[r.kind];
 }
 /**
- * (#5999) 이 길로 **지금 자료를 모을 수 있나.** ChatGPT 길은 아직 아니다 — ChatGPT 에 연결해 둔 앱을 읽어 오는 실행이 없다(연결까지만).
- *  화면이 «연결됨» 을 «모으는 중» 처럼 말하지 않게 하는 잣대 하나다: 칸의 «준비 중» 한 줄(routeSoonNote) · 가져오기 칸의 «연결을 마쳤나»
- *  (connect-hub-view appLinked)가 같은 값을 본다. 모으는 실행이 놓이는 판에서 이 함수 하나를 고친다.
+ * 서버가 ChatGPT 앱의 자료를 읽고 저장할 수 있다고 확인했는가.
  */
-export function routeCollects(r: { kind: string; provider?: string | null }): boolean {
-  return !isChatgptRoute(r);
+export function routeCollects(r: { kind: string; provider?: string | null; ai_collect?: boolean }): boolean {
+  return !isChatgptRoute(r) || r.ai_collect === true;
 }
 /** (#5999) 아직 모으지 못하는 길의 한 줄 — 연결은 지금 해 둘 수 있다는 것과, 해 두어도 수집이 시작되지 않는다는 것. 모을 수 있는 길 · 꺼진 길은 null. */
 export function routeSoonNote(r: RouteIn): string | null {

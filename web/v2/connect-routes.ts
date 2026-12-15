@@ -14,7 +14,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { CLAUDE_CONNECTORS_URL, scanErrorText } from '../lib/claude-connectors.js';
 import {
-  aiBrand, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView, withLoginFirst,
+  aiBrand, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeCollects, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView, withLoginFirst,
   type ConnectAppIn, type RegistrationIn, type RouteIn, type RowBucket,
 } from '../lib/connect-routes-view.js';
 import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
@@ -371,7 +371,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
       return null;
     }
   } else if (isChatgptRoute(r)) {
-    //  (#5999) ChatGPT 길 — 연결까지만. 모으는 곳 · 구성원 표(renderAppClaude)는 Claude 수집의 것이라 여기 세우지 않는다.
+    // ChatGPT에 연결해 둔 지메일은 [모으기 시작]을 눌러 도우미가 범위와 첫 수집을 확인한다.
     if (memberOffRoute(r)) { body.append(el('div', { class: 'cn-rt-acts' }, turnOnBtn(a, r, ctx.reload))); return null; }
     if (r.state === 'off') return null;
     const ai = aiBrand(r);
@@ -382,7 +382,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     } else {
       if (r.state === 'connect' || r.state === 'reconnect') {
         const again = r.state === 'reconnect';
-        //  맡길 길이 있으면(데스크톱 앱) 도우미가 ChatGPT 웹에서 붙인다 — 사람 몫은 로그인뿐. 직접 여는 링크는 서버가 준 주소가 있을 때만(https 만).
+        //  데스크톱 도우미는 ChatGPT 웹에서 연결하고 로그인과 권한 동의를 넘긴다. 직접 여는 링크는 서버가 준 https 주소만 쓴다.
         if (ctx.aiVia) acts.appendChild(btn(again ? `${ai} 로 다시 연결` : `${ai} 로 연결`, () => ctx.aiVia!('chatgpt'), true));
         const url = httpsUrl(r.ai_connect_url);
         if (url) {
@@ -391,6 +391,10 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
             title: `${ai} 웹의 앱 화면을 엽니다. 라이블리에 로그인해 둔 그 ${ai} 계정이어야 해요.` }));
         }
       }
+      if (r.state === 'connected' && routeCollects(r) && ctx.aiVia) {
+        acts.appendChild(btn('지메일 모으기 시작', () => ctx.aiVia!('chatgpt'), true));
+      }
+      if (r.state === 'collecting' && !plain) acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));
       acts.appendChild(refreshBtn(ctx.reload, 'chatgpt'));
     }
     body.append(acts);
