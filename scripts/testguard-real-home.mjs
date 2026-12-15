@@ -113,12 +113,15 @@ const canonical = (v) => Array.isArray(v) ? v.map(canonical)
 
 // 표식 블록 — `>>> lively-managed` 가 든 줄부터 다음 `<<< lively-managed` 가 든 줄까지(두 줄 포함). 설치기 · 제거기가 쓰는 표식이다
 //  (kit/setup/user-install.mjs CDX_BEGIN · AG_BEGIN, kit/adapters/grok/uninstall.mjs GRK_BEGIN — 옛 이름 변형도 이 두 낱말을 품는다).
-const BLOCK_BEGIN = />>> lively-managed/;
-const BLOCK_END = /<<< lively-managed/;
+//  줄 첫머리의 `#`(TOML) · `<!--`(마크다운) 바로 뒤에 오는 모양만 표식이다 — 설명글 속 낱말이 블록을 열면 닫히지 않은 블록으로
+//  읽혀 전체 비교로 폴백하고, 그날의 사고(다른 세션의 신뢰 항목 삭제)가 그대로 난다(격리 리뷰 실측).
+const BLOCK_BEGIN = /^[ \t]*(?:#|<!--)[ \t]*>>> lively-managed\b/;
+const BLOCK_END = /^[ \t]*(?:#|<!--)[ \t]*<<< lively-managed\b/;
 
 // 글을 바깥 글 조각과 블록 조각으로 나눈다. 블록은 끝 줄의 줄바꿈을 뗀 본문(block)과 그 줄바꿈(eol)으로 든다 —
 //  끝 줄바꿈 유무는 블록 내용이 아니다(파일 끝의 블록 뒤에 다른 세션이 한 줄을 붙이면 END 줄에 줄바꿈이 생긴다).
 //  닫히지 않은 블록이 있으면 null — 형태가 깨졌으니 부르는 쪽이 전체 비교로 폴백한다(JSON 파싱 실패와 같은 규칙).
+//  ⚠ 그 폴백은 종전 동작이다 — 스냅샷 때부터 깨져 있거나 시험이 깨뜨리면 그 파일은 통째로 비교 · 원복되어 그 사이 다른 세션이 적은 것도 되돌아간다.
 function splitManagedBlocks(text) {
   const segs = [];
   let open = null;
@@ -152,13 +155,30 @@ function withManagedBlocks(text, want) {
     let i = 0;
     return segs.map((s) => (s.block === undefined ? s.text : want[i++] + s.eol)).join("");
   }
+  const nl = text.includes("\r\n") ? "\r\n" : "\n";        // 그 파일의 줄바꿈으로 잇는다(섞지 않는다)
   let out = "", placed = false;
   for (const s of segs) {
     if (s.block === undefined) { out += s.text; continue; }
-    if (!placed) { out += want.map((b) => b + "\n").join(""); placed = true; }
+    if (!placed) { out += want.map((b) => b + nl).join(""); placed = true; }
   }
-  if (!placed && want.length) out += (out && !out.endsWith("\n") ? "\n" : "") + want.map((b) => b + "\n").join("");
+  if (!placed && want.length) out += (out && !out.endsWith("\n") ? nl : "") + want.map((b) => b + nl).join("");
   return out;
+}
+
+// 스냅샷의 블록 바깥 줄(빈 줄 · 줄 끝 공백 무시)이 지금 바깥에 다 남아 있지 않으면 참. 바깥이 늘기만 했으면(세션이 적은 신뢰 항목 ·
+//  업데이트 검사 줄) 거짓이다. 설치기는 바깥을 안 건드리므로, 블록이 바뀐 판에 바깥 줄까지 사라졌으면 시험이 파일을 통째로
+//  덮어썼을 수 있다 — 누가 지웠는지 가드는 모른다. 그때는 블록만 되돌리고 «원복함» 이라 하지 않는다(격리 리뷰).
+function outsideShrank(beforeText, nowText) {
+  const lines = (t) => (splitManagedBlocks(t) ?? []).filter((s) => s.text !== undefined)
+    .flatMap((s) => s.text.split(/\r?\n/)).map((l) => l.trimEnd()).filter(Boolean);
+  const left = new Map();
+  for (const l of lines(nowText)) left.set(l, (left.get(l) || 0) + 1);
+  for (const l of lines(beforeText)) {
+    const n = left.get(l) || 0;
+    if (!n) return true;
+    left.set(l, n - 1);
+  }
+  return false;
 }
 
 // 감시 대상의 상태. keys 가 있으면 그 키들만 뽑아 정규화한 문자열로 본다. blocks 면 표식 블록 본문 목록으로 본다(원복용 바이트도 든다).
@@ -255,8 +275,10 @@ export function verifyRealHome(snap, { restore = true } = {}) {
         writeFileSync(p, JSON.stringify(cur, null, 2) + "\n");
       } else if (before.blocks && after.blocks) {
         // 블록 부분 원복 — 지금 파일의 블록만 스냅샷 블록으로 바꾼다. 바깥(그 사이 세션이 적은 신뢰 항목 등)은 그대로.
-        //  읽은 뒤 누가 블록을 깨뜨렸으면(null) 스냅샷 바이트로 폴백한다.
-        const next = withManagedBlocks(readFileSync(p, "utf8"), before.blocks);
+        //  바깥 줄까지 사라졌거나(통째로 덮어씀 — outsideShrank) 읽은 뒤 누가 블록을 깨뜨렸으면(null) 스냅샷 바이트 전체로 되돌리고 알린다.
+        const now = readFileSync(p, "utf8");
+        const next = outsideShrank(before.data.toString("utf8"), now) ? null : withManagedBlocks(now, before.blocks);
+        if (next === null) rec.why = "블록 바깥 줄이 사라졌거나 블록이 깨져 파일 전체를 스냅샷으로 되돌렸다 — 그 사이 다른 세션이 적은 것도 함께 되돌아갔을 수 있다";
         writeFileSync(p, next ?? before.data);
       } else if (before.data) {
         writeFileSync(p, before.data);

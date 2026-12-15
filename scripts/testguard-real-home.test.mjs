@@ -302,6 +302,20 @@ const read = (p) => readFileSync(p, "utf8");
   rmSync(home, { recursive: true, force: true });
 }
 
+// ── ⑳-b(B18) 없던 파일이 반쯤 쓴 블록(BEGIN 만)과 함께 생기면 → «생성됨» 으로 알리고 건드리지 않는다 ──
+{
+  const home = box(), p = codexToml(home);
+  mkdirSync(home, { recursive: true });
+  const snap = snapshotRealHome(ENV, home);
+  const made = `${CDX_BEGIN}\n[mcp_servers.lively]\n`;
+  put(p, made);
+  const hit = verifyRealHome(snap).find((c) => c.path === p);
+  hit && hit.change === "생성됨" && !hit.restored && read(p) === made
+    ? ok("⑳-b 반쯤 쓴 블록 든 새 파일 — 알리고 건드리지 않는다")
+    : bad("⑳-b", `hit=${JSON.stringify(hit)}`);
+  rmSync(home, { recursive: true, force: true });
+}
+
 // ── ㉑(B8) 블록이 닫히지 않게 깨지면 → 전체 비교로 폴백해 잡고 원래 바이트로 원복 ──
 {
   const home = box(), p = codexToml(home);
@@ -338,9 +352,10 @@ const read = (p) => readFileSync(p, "utf8");
   put(p, ag("조직 맥락 REAL").replace("항상 한국어로.", "항상 한국어로. 짧게."));       // 사람이 그 사이 고침
   eq("㉓ 사람 지침 편집 — 보고하지 않는다", verifyRealHome(snap).filter((c) => c.path === p).length, 0);
   snap = snapshotRealHome(ENV, home);
-  put(p, ag("POISON").replace("항상 한국어로.", "항상 한국어로. 짧게. 표 금지."));     // 블록 오염 + 사람 편집 동시
+  const more = (s) => s.replace("항상 한국어로. 짧게.", "항상 한국어로. 짧게.\n표는 쓰지 않는다.");
+  put(p, more(ag("POISON").replace("항상 한국어로.", "항상 한국어로. 짧게.")));      // 블록 오염 + 사람이 지침 한 줄 더함(동시)
   verifyRealHome(snap);
-  eq("㉓-b 블록만 원복하고 사람 편집은 보존한다", read(p), ag("조직 맥락 REAL").replace("항상 한국어로.", "항상 한국어로. 짧게. 표 금지."));
+  eq("㉓-b 블록만 원복하고 사람이 더한 줄은 보존한다", read(p), more(ag("조직 맥락 REAL").replace("항상 한국어로.", "항상 한국어로. 짧게.")));
   rmSync(home, { recursive: true, force: true });
 }
 
@@ -377,9 +392,57 @@ const read = (p) => readFileSync(p, "utf8");
   const B = (tag, v) => `# >>> lively-managed (${tag}) >>>\nv = "${v}"\n# <<< lively-managed <<<`;
   put(p, `${B("a", "A")}\n[mid]\nx = 1\n${B("b", "B")}\n`);
   const snap = snapshotRealHome(ENV, home);
-  put(p, `${B("a", "A")}\n[mid]\nx = 2\n${B("b", "POISON")}\n`);   // 둘째 블록 오염 + 사이 내용 동시 변경
+  put(p, `${B("a", "A")}\n[mid]\nx = 1\ny = 2\n${B("b", "POISON")}\n`);   // 둘째 블록 오염 + 사이에 한 줄 더함(동시)
   verifyRealHome(snap);
-  eq("㉖ 둘째 블록만 원복 — 사이 내용 · 순서 보존", read(p), `${B("a", "A")}\n[mid]\nx = 2\n${B("b", "B")}\n`);
+  eq("㉖ 둘째 블록만 원복 — 사이 내용 · 순서 보존", read(p), `${B("a", "A")}\n[mid]\nx = 1\ny = 2\n${B("b", "B")}\n`);
+  rmSync(home, { recursive: true, force: true });
+}
+
+// ── ㉘(B16) 시험이 파일을 통째로 덮어쓰면(블록 밖 줄까지 사라짐) → 원래 바이트 전체로 원복하고 그렇게 했다고 알린다 ──
+//  설치기는 바깥을 안 건드린다 — 바깥 줄이 사라졌으면 누가 지웠는지 가드는 모른다. 블록만 되돌리고 «원복함» 이라 하면 사람 설정이 조용히 사라진다.
+{
+  const home = box(), p = codexToml(home);
+  const orig = `${USER}\n${cdxBlock("https://real.example/mcp")}\n`;
+  put(p, orig);
+  let snap = snapshotRealHome(ENV, home);
+  put(p, `${cdxBlock("http://127.0.0.1:9/mcp")}\n`);                     // 픽스처로 덮어씀
+  let hit = verifyRealHome(snap).find((c) => c.path === p);
+  hit && hit.restored && read(p) === orig && /전체/.test(hit.why || "")
+    ? ok("㉘ 통째로 덮어씀 — 파일 전체를 원복하고 그렇게 했다고 알린다")
+    : bad("㉘", `hit=${JSON.stringify(hit)} now=${JSON.stringify(read(p))}`);
+  // ㉘-b 블록 오염과 바깥 한 줄 수정이 겹치면 — 누가 고쳤는지 모르니 같은 규칙(전체 원복 + 알림). 더한 줄만 있으면 ⑮ 처럼 블록만.
+  snap = snapshotRealHome(ENV, home);
+  put(p, orig.replace('model = "gpt-5"', 'model = "o3"').replace("https://real.example/mcp", "http://127.0.0.1:9/mcp"));
+  hit = verifyRealHome(snap).find((c) => c.path === p);
+  hit && hit.restored && read(p) === orig && /전체/.test(hit.why || "")
+    ? ok("㉘-b 블록 오염 + 바깥 줄 수정 — 전체 원복하고 알린다")
+    : bad("㉘-b", `hit=${JSON.stringify(hit)} now=${JSON.stringify(read(p))}`);
+  rmSync(home, { recursive: true, force: true });
+}
+
+// ── ㉙(B15) 표식 낱말이 설명글 속에 있어도 블록으로 읽지 않는다 → 다른 세션의 신뢰 항목을 지우지 않는다 ──
+//  표식 줄은 설치기가 쓰는 모양(줄 첫머리 `#` · `<!--` 뒤 `>>> lively-managed`)만이다. 글 가운데 낱말이 닫히지 않은 블록으로 읽히면
+//  전체 비교로 폴백해 그날의 사고가 그대로 난다.
+{
+  const home = box(), p = codexToml(home);
+  const orig = `${USER}\n${cdxBlock("https://real.example/mcp")}\n# 메모: 위 >>> lively-managed 블록은 설치기 것\n`;
+  put(p, orig);
+  const snap = snapshotRealHome(ENV, home);
+  put(p, orig + TRUST);
+  eq("㉙ 설명글 속 표식 낱말 — 보고하지 않는다", verifyRealHome(snap).filter((c) => c.path === p).length, 0);
+  read(p) === orig + TRUST ? ok("㉙-b 신뢰 항목을 지우지 않는다") : bad("㉙-b", JSON.stringify(read(p)));
+  rmSync(home, { recursive: true, force: true });
+}
+
+// ── ㉚(B17) CRLF 파일에서 블록이 사라지면 → 되살린 블록도 CRLF 로 잇는다(줄바꿈이 섞이지 않는다) ──
+{
+  const home = box(), p = codexToml(home);
+  const crlf = (s) => s.replace(/\r?\n/g, "\r\n");
+  put(p, crlf(`${USER}\n${cdxBlock("https://real.example/mcp")}\n`));
+  const snap = snapshotRealHome(ENV, home);
+  put(p, crlf(`${USER}${TRUST}`));
+  verifyRealHome(snap);
+  eq("㉚ CRLF — 블록이 CRLF 로 돌아오고 신뢰 항목은 남는다", read(p), crlf(`${USER}${TRUST}${cdxBlock("https://real.example/mcp")}\n`));
   rmSync(home, { recursive: true, force: true });
 }
 
