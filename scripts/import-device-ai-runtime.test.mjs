@@ -11,7 +11,7 @@ const bundle = buildSync({stdin:{contents:"export {mountDeviceAiList} from './we
 async function run() {
   const r={errors:[]}; window.addEventListener('error',e=>r.errors.push(e.message)); window.addEventListener('unhandledrejection',e=>r.errors.push(String(e.reason)));
   const sleep=ms=>new Promise(z=>setTimeout(z,ms));
-  let localCalls=0,starts=0,importCalls=0;
+  let localCalls=0,starts=0,importCalls=0,currentId='this';
   const keys=['claude','codex','antigravity','cursor','grok'];
   const devices=[{id:'this',name:'My laptop',online:true,harnesses:['claude','codex'],logins:{claude:false,codex:false}},
     {id:'other',name:'Office',online:true,harnesses:['claude','grok'],logins:{claude:true}},
@@ -21,7 +21,7 @@ async function run() {
   window.fetch=async (url,init)=>{const p=new URL(String(url),location.href).pathname; if(p.endsWith('/ai-login/start'))starts++;
     return new Response(JSON.stringify(p.endsWith('/ai-accounts')?{accounts:keys.map(key=>({key,label:key,installed:true,loggedIn:false,scope:'member',appLogin:key==='codex'})),devices}:p.endsWith('/headless')?{needed:false}:p.endsWith('/ai-login/state')?{loggedIn:false,url:'https://auth.openai.com/codex/device',code:'TEST-ONLY',step:'open-url'}:{ok:true,state:'none'}),{headers:{'content-type':'application/json'}});};
   window.confirm=()=>true;
-  window.livelyDesktop={computer:{state:async()=>({tools:[{id:'claude',installed:true}],node:{id:'this',connected:true},gatewayUrl:location.origin}),onChange:()=>()=>{},aiLogin:()=>{importCalls++;return new Promise(()=>{});},aiPcLogin:()=>{localCalls++;return new Promise(()=>{});}}};
+  window.livelyDesktop={computer:{state:async()=>({tools:[{id:'claude',installed:true}],node:{id:currentId,connected:true},gatewayUrl:location.origin}),onChange:()=>()=>{},aiLogin:()=>{importCalls++;return new Promise(()=>{});},aiPcLogin:()=>{localCalls++;return new Promise(()=>{});}}};
   const IMP=(new Function(document.getElementById('src').textContent+';return IMP;'))();
   const host=document.getElementById('cnhAiList'),selector=document.getElementById('devices');
   const list=IMP.mountDeviceAiList(host,selector,{esc:s=>String(s),noneText:'none',alive:()=>true,onRows(){},onEmpty(){}});
@@ -40,6 +40,7 @@ async function run() {
   const button=panel.querySelector('.cnh-ai-close');button.remove();await sleep(20);r.closeRestored=!!panel.querySelector('.cnh-ai-close');
   panel.querySelector('.cnh-ai-close').click();r.closed=panel.hidden;
   item('codex').querySelector('.ob-ai-card').click();r.same=panel===active().querySelector('.aiacct-login')&&!panel.hidden;r.reopenCalls=localCalls;
+  devices[0].id='registered';currentId='registered';await list.reload();await sleep(30);r.registrationPreserved=panel===active().querySelector('.aiacct-login')&&!panel.hidden;
   pick('Office');await sleep(30);r.hiddenDisplays=[...host.querySelectorAll('.cnh-device-cards[hidden]')].map(n=>getComputedStyle(n).display);r.office={on:!!item('claude').querySelector('.ob-ai-ok'),grok:item('grok').textContent};
   item('grok').querySelector('button').click();await sleep(20);r.remote={guide:!!active().querySelector('.cnh-device-guide'),starts,localCalls};
   selector.querySelector('.cnh-device-more').click();pick('Sleeping');await sleep(30);
@@ -52,9 +53,9 @@ async function run() {
 const page=`<!doctype html><html data-theme="light"><meta charset="utf-8">${css.map(f=>`<link rel="stylesheet" href="${path.basename(f)}">`).join('')}<style>body{margin:0}.cnh-device-menu{min-width:250px}</style><div class="cnh"><div class="cnh-scroll"><div class="cnh-wrap"><div class="cnh-duo"><section id="panel" data-sec="ai" class="cnh-panel"><div class="cnh-ph"><h2>AI</h2></div><p class="cnh-pd">기기마다 쓰는 AI로 로그인합니다.</p><div id="devices" class="cnh-device-selector"></div><div class="ob-root cnh-ai"><div id="cnhAiList"></div></div></section><section id="files" data-sec="files" class="cnh-panel"><div class="cnh-ph"><h2>파일</h2></div><p class="cnh-pd">파일과 폴더를 가져옵니다.</p><div class="cnh-fcols"><div class="cnh-fcol"><div class="cnh-drop">Files</div></div><div class="cnh-sync">폴더 동기화</div></div></section></div><section class="cnh-gal">Apps</section></div></div></div><pre id="out"></pre><script type="text/plain" id="src">${bundle.replace(/<\/script/gi,'<\\/script')}</script><script>(${run.toString()})().catch(e=>document.getElementById('out').textContent=JSON.stringify({fatal:String(e.stack)})+'ENDRESULT');</script>`;
 const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:10000,timeoutMs:30000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
 const r=JSON.parse(result.text); console.log(JSON.stringify(r));
-assert.deepEqual(r.errors,[]);assert.equal(r.initial.tabs,4);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'this');
+assert.deepEqual(r.errors,[]);assert.equal(r.initial.tabs,4);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
 assert.ok(r.cards.every(c=>c.h===150&&c.y===r.cards[0].y));
-assert.equal(r.localCalls,1);assert.ok(r.closed&&r.same&&r.closeRestored);assert.equal(r.reopenCalls,1);
+assert.equal(r.localCalls,1);assert.ok(r.closed&&r.same&&r.closeRestored);assert.equal(r.reopenCalls,1);assert.ok(r.registrationPreserved);
 assert.equal(r.overlay.before.h,r.overlay.after.h);assert.ok(r.overlay.panel.y>=r.overlay.card.b);assert.ok(r.overlay.panel.r<=r.overlay.files.x||r.overlay.panel.y>=r.overlay.files.b);
 assert.ok(r.hiddenDisplays.every(s=>s==='none'));assert.ok(r.office.on);assert.match(r.office.grok,/확인 안 됨/);assert.deepEqual(r.remote,{guide:true,starts:0,localCalls:1});
 assert.equal(r.offline.disabled,5);assert.equal(r.offline.buttons,0);assert.ok(r.offline.visible.some(t=>t.includes('Sleeping')));

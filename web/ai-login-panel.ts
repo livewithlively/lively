@@ -439,7 +439,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     let ended = false;
     let off: (() => void) | undefined;
     const stop = () => { ended = true; creepStop(); try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
-    const toCode = () => { phase('code'); stop(); if (pc && opts.onCentral) { appSeq++; void bridge.aiLoginCancel?.().catch(() => {}); opts.onCentral(); return; } viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
+    const toCode = () => { phase('code'); stop(); if (pc && opts.onCentral) { phase('cancelled'); appSeq++; void bridge.aiLoginCancel?.().catch(() => {}); panel.replaceChildren(el('p', { text: '중앙 컴퓨터 로그인으로 이동했어요.' }), el('button', { type: 'button', class: 'ob-linkbtn', text: '이 컴퓨터에 다시 연결', onclick: () => run(true) })); opts.onCentral(); return; } viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
     phase('prep');
     panel.replaceChildren(list, failEl,
       el('div', { class: 'aiacct-foot' },

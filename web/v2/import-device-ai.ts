@@ -127,7 +127,9 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       if (pc && !boundElsewhere(pc.gatewayUrl, location.origin)) {
         let local = devices.find((d) => d.id === pc!.node.id);
         if (!local) { local = { id: pc.node.id || '@this', name: '이 컴퓨터', online: true, local: true, central: false, harnesses: pc.tools.filter((t) => t.detected).map((t) => t.id), logins: null }; devices.unshift(local); }
-        local.local = true;
+        // Registration may assign a node id while installation/login is running.
+        // Keep the current computer's UI identity stable; facts still come from its detected node.
+        local.id = '@this'; local.local = true;
       }
       devices.push(central);
       if (!current(selected)) selected = devices.find((d) => d.local)?.id || CENTRAL_DEVICE;

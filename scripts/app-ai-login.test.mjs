@@ -1023,7 +1023,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.deepEqual(d.d, { t: "ChatGPT 연결하는 중이에요", s: "열린 브라우저에서 로그인해 주세요 (1/2)", btn: "다음으로", lit: "ai" });
     assert.equal(d.second.coach.lit, "ai", "첫 로그인을 마쳤는데 AI 걸음을 떠났다");
   });
-  await t("O6 ★ 로그인이 사람을 기다리는데 앱으로 돌아오면 그 줄만 밝힌다 · 로그인 걸음에 고리 · 다음 로그인 준비 · 줄 밖 누름이면 걷힌다", () => {
+  await t("O6 ★ 앱으로 돌아와도 로그인 창이 전체 화면을 가리지 않는다", () => {
     const d = ok("o5");
     assert.deepEqual(d.before, { on: false, root: false, step: null, others: 0 }, "돌아오기 전에 이미 밝혔다");
     assert.deepEqual(d.focused, { on: false, root: false, step: null, others: 0 }, `★ 앱으로 돌아왔는데 로그인 칸을 안 밝혔다: ${JSON.stringify(d.focused)}`);
@@ -1043,7 +1043,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.view.reopen, true, "둘째 로그인에 [브라우저 다시 열기] 가 없다");
     assert.equal(d.coach.s, "브라우저로 돌아가 한 번 더 로그인해 주세요 (2/2)");
   });
-  await t("O8 ★ 연결이 끝나면 저절로 2 파일로 · [다음으로] 는 «연결은 뒤에서 계속돼요» 를 말하며 넘기고 로그인은 그대로", () => {
+  await t("O8 ★ 연결 뒤에는 AI 안내만 끝나고 [다음으로]를 눌러도 로그인은 계속된다", () => {
     const d = ok("o5");
     assert.equal(d.done, null, `연결이 끝났는데 2 파일로 안 넘어갔다: ${JSON.stringify(d.done)}`);
 
