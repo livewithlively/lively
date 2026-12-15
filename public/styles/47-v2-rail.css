@@ -95,7 +95,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2mem-invite { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 14px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
 .v2mem-label { font-size: 13px; font-weight: 700; color: var(--ink); }
 .v2mem-chips { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 6px; min-height: 72px; padding: 8px 10px; border: 1px solid var(--line-net-2); border-radius: 10px; background: var(--bg); cursor: text; }
-.v2mem-chips:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(45,107,240,.14); }
+.v2mem-chips:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 14%, transparent); }
 .v2mem-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 4px 3px 9px; border-radius: 999px; background: var(--bg-tint); border: 1px solid var(--line); font-size: 12.5px; font-weight: 600; color: var(--ink); }
 .v2mem-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v2mem-chip.bad { border-color: var(--coral); color: var(--coral-text); background: var(--danger-bg); }
@@ -165,7 +165,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-wspop-sub { padding: 10px 6px 4px; font-size: 11px; font-weight: 700; color: var(--muted); }
 .v2-wspop-form { display: flex; flex-direction: column; gap: 6px; padding: 2px 4px 6px; }
 .v2-wspop-in { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; font: inherit; font-size: 13px; background: var(--bg); color: var(--ink); }
-.v2-wspop-in:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(45,107,240,.14); }
+.v2-wspop-in:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 14%, transparent); }
 .v2-wspop-actions { display: flex; align-items: center; gap: 8px; }
 .v2-wspop-note { flex: 1; min-width: 0; font-size: 11.5px; color: var(--coral-text); line-height: 1.4; }
 .v2-wspop-hint { margin: 2px 0 0; padding: 0 2px; font-size: 11.5px; line-height: 1.55; color: var(--muted); }

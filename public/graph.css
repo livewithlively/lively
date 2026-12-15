@@ -227,3 +227,10 @@ body {
   .atlas-legend { max-width: 60vw; bottom: 14px; left: 14px; }
   .atlas-search input { width: 150px; }
 }
+
+@media (max-width: 640px), (max-width: 900px) and (max-height: 500px) {
+  :root {
+    --graph-workflow-color: #54DEBA;
+    --graph-cartography-color: #A1ECD7;
+  }
+}

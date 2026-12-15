@@ -194,7 +194,7 @@
 .pjv-side-navitem.pjv-side-drop-before, .pjv-side-navitem.pjv-side-drop-after { position: relative; }
 .pjv-side-navitem.pjv-side-drop-before::before, .pjv-side-navitem.pjv-side-drop-after::after {
   content: ""; position: absolute; left: 6px; right: 6px; height: 2px; background: var(--blue-fill); border-radius: 2px;
-  box-shadow: 0 0 0 1px rgba(45,107,240,.25); pointer-events: none; z-index: 3; }
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 25%, transparent); pointer-events: none; z-index: 3; }
 .pjv-side-navitem.pjv-side-drop-before::before { top: -1px; }
 .pjv-side-navitem.pjv-side-drop-after::after { bottom: -1px; }
 /* 인라인 레벨(#670, VS Code식) — 삽입선의 왼쪽 들여쓰기가 '어느 레벨에 들어가는지'를 보여준다.
@@ -343,7 +343,7 @@ body.pjv-side-dragging, body.pjv-side-dragging .pjv-side-navitem { cursor: grabb
 .tour-root { position: fixed; inset: 0; z-index: 2100; pointer-events: none; }
 .tour-dim { position: fixed; background: rgba(var(--shadow-ink), .60); pointer-events: auto; }
 .tour-ring { position: fixed; border-radius: 12px; pointer-events: none;
-  box-shadow: 0 0 0 2px var(--blue), 0 0 0 6px rgba(45, 107, 240, .30), 0 8px 30px rgba(var(--shadow-ink), .30); }
+  box-shadow: 0 0 0 2px var(--blue), 0 0 0 6px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 30%, transparent), 0 8px 30px rgba(var(--shadow-ink), .30); }
 .tour-pop { position: fixed; width: min(340px, calc(100vw - 28px)); background: var(--bg);
   border: 1px solid var(--line-net); border-radius: 14px; box-shadow: 0 18px 48px rgba(var(--shadow-ink), .28);
   padding: 15px 16px 14px; pointer-events: auto; }
@@ -454,7 +454,7 @@ body[data-route="domainmap"] .app-foot { display: none; }   /* 캔버스가 하�
 .dmx-panel-close:hover{color:var(--ink);border-color:var(--line-net);}
 @media (prefers-reduced-motion:reduce){.dmx-panel{transition:none;}}
 /* 위치 저장 버튼 · 도메인 관리 링크 */
-.dmx-save-btn{appearance:none;border:1px solid var(--blue);background:var(--blue-fill);color:var(--on-blue-fill);font:inherit;font-size:12.5px;font-weight:700;padding:6px 12px;border-radius:8px;cursor:pointer;box-shadow:0 1px 3px rgba(45,107,240,.25);}
+.dmx-save-btn{appearance:none;border:1px solid var(--blue);background:var(--blue-fill);color:var(--on-blue-fill);font:inherit;font-size:12.5px;font-weight:700;padding:6px 12px;border-radius:8px;cursor:pointer;box-shadow:0 1px 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 25%, transparent);}
 .dmx-save-btn:hover{filter:brightness(1.06);}
 .dmx-mng-btn{font-size:12.5px;font-weight:600;color:var(--ink-sub);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 11px;background:var(--bg);}
 .dmx-mng-btn:hover{border-color:var(--blue);color:var(--blue);}

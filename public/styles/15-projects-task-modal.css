@@ -88,7 +88,7 @@
 .pjv-col-drag-src { opacity: .45; }
 .pjv-col-drop-before::after, .pjv-col-drop-after::after {
   content: ''; position: absolute; top: 2px; bottom: 2px; width: 2px; background: var(--blue-fill);
-  border-radius: 2px; box-shadow: 0 0 0 1px rgba(45,107,240,.25); pointer-events: none; z-index: 2; }
+  border-radius: 2px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 25%, transparent); pointer-events: none; z-index: 2; }
 .pjv-col-drop-before::after { left: -1px; }
 .pjv-col-drop-after::after { right: -1px; }
 .pjv-thcol-menu:hover { color: var(--ink); background: var(--bg-tint-2); }
@@ -393,7 +393,7 @@ body.pjv-tm-resizing { cursor: col-resize; user-select: none; -webkit-user-selec
 .pjv-tm-paste-label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 700; color: var(--muted-head); }
 .pjv-tm-paste-name { padding: 9px 11px; border: 1px solid var(--line-net); border-radius: 9px; font: inherit; font-size: 14px;
   color: var(--ink); background: var(--bg); box-sizing: border-box; width: 100%; }
-.pjv-tm-paste-name:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(45,107,240,.12); }
+.pjv-tm-paste-name:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 12%, transparent); }
 .pjv-tm-paste-err { font-size: 13px; font-weight: 600; color: var(--coral-text); }
 .pjv-tm-paste-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 
