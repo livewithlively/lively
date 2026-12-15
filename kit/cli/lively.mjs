@@ -2087,7 +2087,8 @@ async function cmdWorkspace(rest) {
   say(`  워크스페이스  ${bold(orgName || "(이름을 못 읽음)")}  ${dim(normGw(gw))}`);
 
   // 노드·MCP 가 **같은 곳을 보고 있나** — 이 명령의 존재 이유.
-  const { nodeStatus } = await import(new URL("./cmd-node.mjs", import.meta.url));
+  const { nodeCommands, nodeStatus } = await import(new URL("./cmd-node.mjs", import.meta.url));
+  nodeCommands(cliCtx());   // (#6252) 노드 모듈에 이 CLI 의 호스트 효과를 넘긴다 — 안 넘기면 «도는가» 를 못 잰다(gatherStatus 주석)
   const st = nodeStatus();
   const nodeGw = st.registered ? normGw(st.gateway || "") : null;
   const nodeState = !st.registered ? dim("등록 없음")
@@ -2200,7 +2201,11 @@ async function gatherStatus() {
     node: null,
   };
   try {
-    const { nodeCommands: _n, nodeStatus, nodeConnectedFrom, nodeSleepInfoFrom, nodeSelfFrom } = await import(new URL("./cmd-node.mjs", import.meta.url));
+    const { nodeCommands, nodeStatus, nodeConnectedFrom, nodeSleepInfoFrom, nodeSelfFrom } = await import(new URL("./cmd-node.mjs", import.meta.url));
+    //  (#6252) 노드 모듈의 호스트 효과는 기본이 «막힘»이다(cmd-node.mjs createHostEffects() — 제품 진입점이 넘겨야 열린다).
+    //   `lively node` 처럼 이 CLI 의 것을 넘겨야 프로세스(pgrep · PowerShell) · 작업 스케줄러를 잰다. 안 넘기면 잴 때마다 막혀
+    //   «도는가» 가 늘 모름(null), 윈도우 «상시화» 가 늘 거짓(false)이었다 — 2026-08-24 #320 부터. 데스크톱 e2e N3 가 찾았다.
+    if (typeof nodeCommands === "function") nodeCommands(cliCtx());
     if (typeof nodeStatus === "function") st.node = nodeStatus();
     // '붙어 있는가' 축(#1541) — 프로세스가 돌아도 게이트웨이엔 오프라인일 수 있다(절전 뒤 좀비, 실측 3시간·나흘).
     //  게이트웨이에 못 물으면 null(모름) — false 로 눕히면 정상 노드를 '끊김' 이라 거짓말한다.

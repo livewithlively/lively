@@ -858,6 +858,47 @@ try {
       serving.welcome = null;
     }
   }
+
+  // ㉓ #6252 — `lively status --json` · `lively workspace` 가 노드가 **도는지** 잰다. 노드 모듈(cmd-node.mjs)의 호스트 효과는 기본이
+  //   «막힘» 이라 이 CLI 의 것을 넘겨야 프로세스를 잰다 — 종전(2026-08-24 #320 부터)엔 넘기지 않아 잴 때마다 막혀 «도는가» 가 늘
+  //   모름(null), 윈도우 «상시화» 가 늘 거짓이었다(데스크톱 e2e N3 가 찾았다). 데스크톱 앱이 이 값을 폴링해 노드 상태를 그린다.
+  //   단언은 부작용으로 — 스텁 pgrep 이 **불렸나**(argv 로그) · 그 답이 status 에 실렸나. 시험 모드(HostEffects sandbox)는 임시 폴더 안의
+  //   실행 파일만 띄우게 하므로 스텁은 그대로 돈다. ⚠ POSIX 전용(윈도우의 잼은 PowerShell · 작업 스케줄러 — 데스크톱 e2e N3 가 본다).
+  if (process.platform !== "win32") {
+    const mkNode = (name, running) => {
+      const home = join(BOX, name), bin = join(home, "stub-bin"), log = join(home, "pgrep-argv.log");
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      mkdirSync(join(home, ".lively"), { recursive: true });
+      writeFileSync(join(home, ".lively", "node-agent.env"), `LIVELY_GATEWAY_URL=${GW}\nLIVELY_NODE_ID=e2e-node\n`);
+      writeStubBin(bin, "pgrep", [
+        'import { appendFileSync } from "node:fs";',
+        `appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + "\\n");`,
+        running ? 'console.log("4242"); process.exit(0);' : "process.exit(1);",
+      ].join("\n"));
+      return { home, bin, probed: () => (existsSync(log) ? readFileSync(log, "utf8").trim() : "") };
+    };
+    const nodeOf = (out) => { try { return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)).node || null; } catch { return null; } };
+    const up = mkNode("h-6252-up", true), down = mkNode("h-6252-down", false);
+    for (const h of [up, down]) await lively(h, ["login", "--gateway", GW, "--token", TOKEN]);
+    //  로그인도 노드를 옮기며 같은 잼을 부른다(nodeRebindForGateway — 호스트 효과를 받는 길) — status 가 **스스로** 잰 것만 세려고 앞 줄 수를 적어 둔다.
+    const lines = (h) => h.probed().split("\n").filter(Boolean);
+    const before = lines(up).length;
+    const su = await lively(up, ["status", "--json"]);
+    const nu = nodeOf(su.out);
+    check("㉓ #6252 — status --json: 노드 에이전트가 돌면 running:true(이 CLI 의 호스트 효과로 프로세스를 잰다)",
+      nu && nu.registered === true && nu.id === "e2e-node" && nu.running === true, `node=${JSON.stringify(nu)} err=${su.err.slice(-300)}`);
+    const mine = lines(up).slice(before);
+    check("㉓ #6252 — status 가 스스로 잼을 돌렸다(스텁 pgrep 이 status 동안 그 인자로 불렸다)",
+      mine.length >= 1 && mine.every((l) => /^-f node-agent\/agent\.mjs$/.test(l)), `status 동안 pgrep argv=${JSON.stringify(mine)} (로그인 때 ${before}번)`);
+    const sd = await lively(down, ["status", "--json"]);
+    const nd = nodeOf(sd.out);
+    check("㉓ #6252 — status --json: 노드 에이전트가 없으면 running:false(«모름» 이 아니다 — 잰 결과다)",
+      nd && nd.registered === true && nd.running === false, `node=${JSON.stringify(nd)} err=${sd.err.slice(-300)}`);
+    const wu = await lively(up, ["workspace"]);
+    check("㉓ #6252 — lively workspace: 이 PC 노드가 «실행 중»(종전 «상태 모름»)", wu.code === 0 && /실행 중/.test(wu.out + wu.err) && !/상태 모름/.test(wu.out + wu.err), `code=${wu.code} ${(wu.out + wu.err).slice(-400)}`);
+  } else {
+    console.log("skip  ㉓ #6252 — 윈도우의 노드 잼(PowerShell · 작업 스케줄러)은 데스크톱 e2e N3 가 본다");
+  }
 } finally {
   server.close();
   cleanup();
