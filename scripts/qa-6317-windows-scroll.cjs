@@ -47,20 +47,24 @@ try {
   const modes=()=>execPs('display-message','-p','-t',id,'alt=#{alternate_on} cmd=#{pane_current_command} mouse=#{mouse} any=#{mouse_any_flag} sgr=#{mouse_sgr_flag}').text;
   const capture=()=>execPs('capture-pane','-p','-t',id);
   const observe=()=>{
-    const r=capture(), marks=[...new Set(r.text.match(/scroll-test-\d\d-\d\d/g)||[])].sort();
-    return {first:marks[0],last:marks.at(-1),prompt:r.text.split('\n').findLast(x=>x.trim().startsWith('›'))?.trim(),capture:r.code};
+    const r=capture(), rows=r.text.split('\n');
+    const composer=rows.findLastIndex(x=>x.trim().startsWith('\u203a'));
+    const marks=[...new Set(rows.slice(0,composer).join('\n').match(/probe-prompt-\d+/g)||[])].map(x=>Number(x.split('-').at(-1))).sort((a,b)=>a-b);
+    return {first:marks[0],last:marks.at(-1),prompt:rows[composer]?.trim(),capture:r.code};
   };
   let before;
-  for(let k=0;k<12;k++){sleep(500);before=observe();if(before.first)break;}
-  if(!before.first){out({modes:modes(),before,error:capture().text.slice(-340)});}
+  const states=new Set();
+  for(let k=0;k<12;k++){sleep(500);before=observe();states.add(modes());}
+  if(!before.first){out({states:[...states],before,error:capture().text.slice(-340)}); process.exitCode=2;}
   else{
     const feed=(s)=>{const keys=[...Buffer.from(s)].map(b=>'0x'+b.toString(16).padStart(2,'0'));const r=execPs('send-keys','-t',id,...keys);sleep(450);return r.code;};
     const up=feed('\x1b[<64;20;5M'.repeat(6)), above=observe();
     const down=feed('\x1b[<65;20;5M'.repeat(6)), below=observe();
     const arrow=execPs('send-keys','-t',id,'Up');sleep(450);const keyed=observe();
-    out({modes:modes(),before,above,below,keyed,up,down,arrow:arrow.code});
+    out({states:[...states],final:modes(),before,above,below,keyed,up,down,arrow:arrow.code});
+    if(!(above.first<before.first&&below.first===before.first&&above.prompt===before.prompt&&below.prompt===before.prompt&&keyed.prompt!==before.prompt))process.exitCode=2;
   }
-}catch(e){out({error:String(e.message)});}
+}catch(e){out({error:String(e.message)});process.exitCode=2;}
 finally{
   if(ps)execPs('kill-session','-t',id);
   try{fs.rmSync(d,{recursive:true,force:true,maxRetries:2});}catch{}
