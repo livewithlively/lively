@@ -76,9 +76,12 @@ await t("E18 리브 진입점 세 자리가 한 스위치를 본다 — 켜짐 �
 const OAI_RAW = readFileSync(new URL("../../../web/v2/onboarding-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
 const OAI = code(OAI_RAW);
 
-await t("F3 이 서버에서 띄울 수 있는(설치된) AI 만 줄로 — installed 가 false 면 안 보인다 · 모름은 보인다 · 순서는 [AI 계정 연결]과 같다", () => {
+await t("F3 계정 목록은 설치 여부로 거르고, 가져오기는 기기별 부품 안에서 다섯 카드를 유지한다", () => {
   assert.ok(OAI.length > 2000, "mountAiList 를 못 찾았다 — 검사가 헛돈다");
-  assert.match(HUB, /mountAiList\(/, "화면이 목록 부품을 안 붙인다");
+  const deviceAi = code(readFileSync(new URL("../../../web/v2/import-device-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
+  assert.match(HUB, /mountDeviceAiList\(/, "가져오기가 기기별 AI 부품을 안 붙인다");
+  assert.match(deviceAi, /mountAiList\(/, "기기별 부품이 기존 로그인 목록을 재사용하지 않는다");
+  assert.match(deviceAi, /fixedCards: true/, "기기별 화면은 다섯 카드 자리를 유지한다");
   assert.match(OAI, /api\('\/api\/ui\/me\/ai-accounts'\)/, "목록을 서버에 안 묻는다");
   //  고르는 규칙 그 자체를 돌린다 — 타입만 걷어 화면이 쓰는 그 글자를 실행한다.
   const m = OAI_RAW.match(/export function visibleAiRows\(accounts: readonly AiAccountRow\[\]\): AiAccountRow\[\] \{([\s\S]*?)\n\}/);
