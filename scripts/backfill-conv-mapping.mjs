@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 대화 매핑 백필(#2151) — 매핑을 잃어 **복원이 늘 후보 picker 로 떨어지는** 세션을 되살린다.
 //
-// 왜 필요한가: 훅(work-flag)은 (박스, 대화)당 **1회성** 완료 표식(`<box>.<uuid>.mapped`)을 쓰고, 그 판정을
+// 왜 필요한가: 구 훅(work-flag)은 (박스, 대화)당 **1회성** 완료 표식(`<box>.<uuid>.mapped`)을 쓰고, 그 판정을
 //  응답 **본문이 아니라 HTTP 상태**로 한다. 종전 게이트웨이는 '어디에도 못 적었다'를 `200 {ok:false}` 로
 //  답했으므로(#2151 로 404 로 고침), 그 한 번의 실패가 **영구 포기**로 굳었다 — 그 세션은 매핑 없이 남고
 //  복원이 `--resume`(인자 없음) = 후보 picker 가 된다. 2026-08-27 실측: 한 계정의 복원 가능 claude 세션
@@ -32,7 +32,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 if (!TOKEN) { console.error("LIVELY_TOKEN 이 없습니다(또는 ~/.lively/token)."); process.exit(2); }
 
-// ── ① 훅이 남긴 (박스, 대화) 쌍 — `<box-id>.<uuid>.mapped` 파일명이 곧 사실이다. ──
+// ── ① 훅 표식에서 (박스, 대화) 쌍을 읽는다. #6349 이후 클로드 표식의 끝은 `.claude.mapped`다. ──
 //  같은 박스에 여러 대화가 잡히면(/clear·branch 로 uuid 가 바뀐 경우) **가장 최근 표식**이 그 박스의 현재 대화다.
 function pairsFromFlags() {
   const byBox = new Map();
@@ -40,7 +40,8 @@ function pairsFromFlags() {
   try { files = readdirSync(FLAG_DIR); } catch { return byBox; }
   for (const f of files) {
     if (!f.endsWith(".mapped")) continue;               // `.mapped.try`(쿨다운)는 성공 표식이 아니다
-    const stem = f.slice(0, -".mapped".length);
+    const suffix = f.endsWith(".claude.mapped") ? ".claude.mapped" : ".mapped";
+    const stem = f.slice(0, -suffix.length);
     const dot = stem.lastIndexOf(".");
     if (dot <= 0) continue;
     const boxId = stem.slice(0, dot);
@@ -98,7 +99,9 @@ for (const t of targets) {
   if (!APPLY) { console.log(`  · ${t.id}  ←  ${t.uuid}   ${t.label}`); continue; }
   const r = await api(`/api/ui/terminal/sessions/${encodeURIComponent(t.id)}/claude-uuid`,
     { method: "POST", body: JSON.stringify({ uuid: t.uuid, transcript_path: t.tpath }) });
-  if (r.ok) { done++; console.log(`  ✓ ${t.id}  ←  ${t.uuid}   ${t.label}`); }
+  let confirmed = false;
+  try { confirmed = r.ok && JSON.parse(r.body)?.ok === true; } catch { /* JSON 확인이 없으면 실패로 집계한다. */ }
+  if (confirmed) { done++; console.log(`  ✓ ${t.id}  ←  ${t.uuid}   ${t.label}`); }
   else { failed.push({ id: t.id, status: r.status, body: r.body.slice(0, 160) }); console.log(`  ✗ ${t.id}  HTTP ${r.status}  ${r.body.slice(0, 120)}`); }
 }
 

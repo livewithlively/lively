@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync, mkdirSync, cpSync, readFileSync, writeFileSync, ex
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
 
@@ -302,6 +303,39 @@ try {
     const bodies = reqBodies();
     bodies.some((b) => b.includes("PROBE_CTX_E5")) ? ok("E5b SessionStart additionalContext 가 모델 요청에 실림") : bad("E5b SessionStart 주입", `요청 ${bodies.length}건에 PROBE_CTX_E5 없음`);
     bodies.some((b) => b.includes("PROBE_CTX_E5U")) ? ok("E5c UserPromptSubmit additionalContext 가 모델 요청에 실림") : bad("E5c UserPromptSubmit 주입", `요청 ${bodies.length}건에 PROBE_CTX_E5U 없음`);
+  }
+
+  // [E7] #6337 — 기존 세션이 붙잡고 있을 수 있는 클로드용 배선을 코덱스 정본 배선과 함께 실제 러너로 실행한다.
+  {
+    resetReqlog(); setScenario("text");
+    const runner = join(HOME, ".lively", "hooks", "run-custom.mjs");
+    cpSync(join(KIT, "hooks", "run-custom.mjs"), runner);
+    const calls = join(SB, "e7-hook-calls");
+    const marker = "[관련 팀 지식] PROBE_CTX_E7";
+    const source = 'import { appendFileSync } from "node:fs";\n'
+      + "const id = String(process.pid);\n"
+      + `appendFileSync(${JSON.stringify(calls)}, id + "\\n");\n`
+      + `const marker = ${JSON.stringify(marker)};\n`
+      + 'process.stdout.write(marker + "-begin-" + id + "\\n" + "한글".repeat(40_000) + "\\n" + marker + "-end-" + id);\n';
+    writeFileSync(join(HOME, ".lively", "custom-hooks-UserPromptSubmit.json"), JSON.stringify({
+      at: Date.now(),
+      hooks: [{
+        id: "e7-context", event: "UserPromptSubmit", source_code: source,
+        content_hash: createHash("sha256").update(source).digest("hex"), timeout_sec: 5,
+      }],
+    }));
+    writeFileSync(join(CODEXHOME, "hooks.json"), JSON.stringify({
+      hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `node "${runner}" UserPromptSubmit` }] }] },
+    }));
+    const r = runCodex("say done after the prompt hooks");
+    const callIds = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [];
+    eq("E7a 정본과 예전 UserPromptSubmit 배선이 모두 실제로 실행된다", new Set(callIds).size, 2);
+    const failedHook = /hook: UserPromptSubmit Failed|invalid user prompt submit JSON output/i.test(r.stderr + r.stdout);
+    const submitted = callIds.length === 2 && reqBodies().some((body) => callIds.every((id) =>
+      body.includes(`${marker}-begin-${id}`) && body.includes(`${marker}-end-${id}`)));
+    r.status === 0 && r.stdout.includes("STUB_DONE") && !failedHook && submitted
+      ? ok("E7b 긴 맥락을 내는 두 프롬프트 훅이 정상 응답한다")
+      : bad("E7b 프롬프트 훅 정상 응답", `exit=${r.status} failedHook=${failedHook} contextDelivered=${submitted}`);
   }
 } catch (e) {
   bad("E2E 수행", e?.stack || e?.message || String(e));
