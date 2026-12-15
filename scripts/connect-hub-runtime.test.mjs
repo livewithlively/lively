@@ -136,12 +136,11 @@
 //   FL7  ★ 까닭 없음 → 같은 흐름이 말만 다르게 선다(모르는 까닭은 주소를 읽을 때 버린다 — central-login.test) · 모르는 AI 는 PC4
 //   FL8  ★ 이어서 할 앱 — 있으면 그 앱의 차례로(맡기기 1 · 주소 걷힘) / 모르는 앱 → «다 됐어요» / 이미 이어진 앱 → 그 앱의 상세
 //   FL9  ★ 도중에 닫고(새로 고침) 같은 주소로 → 남은 걸음부터(로그인은 했으니 승인)
-//   FL10 ★ 자료 정리 현황을 못 읽음 → ②를 묻지 않는다
+//   FL10 ★ 자료 정리 현황을 못 읽음 → 같은 창에서 다시 확인할 수 있다
 //   FL11 ★ 웹(도우미 없음) — 같은 흐름이 된다 · 앱이 있으면 그 앱의 상세로 · 상세의 [Claude 로그인하기] 도 이 흐름
 //   FL12 ★ 들어오는 자리 — AI 줄의 [중앙 컴퓨터에도 연결] · 웹의 [연결] · AI 계정 표의 [다시 로그인] · [연결](수집·증류) → 모두 이 창 / 앱 안의 [연결] 은 종전(이 컴퓨터에 로그인)
 //   FL14 ★ 어느 AI 인지 모르는 알림(login=auto) → 승인이 필요한 AI 로 · 쓰는 AI 가 ChatGPT 뿐이면 ChatGPT 로
-//   FL15 ★ 주소만으로 연결이 시작되지 않는다 — 이미 로그인됨 + app(AI 길 · 바로 연결 · 토큰) → 그 앱의 상세 · 맡기기 0 · 허용 화면 0 / 로그인을 건너뜀 → 상세 · 0 /
-//        승인을 마치면(사람이 한 걸음) 이어 간다 / 화면의 단추로 온 것은 종전대로 저절로 이어 간다(로그인을 마친 경우는 FL8)
+//   FL15 ★ 주소에서 지정된 앱은 상세로 안내한다. 화면에서 누른 연결만 차례로 시작한다.
 //   FL16 ★ 뒤로 가기 — 끝낸 뒤 주소는 바꿔치기다(기록이 늘지 않는다) · 같은 주소가 다시 들어와도 방금 마친 로그인을 또 시키지 않는다(ends 없음) · 사람이 [다시 로그인] 을 누르면 시킨다
 //   FL17 ★ ChatGPT 는 아직 모으지 않는다 — 까닭에 «모으기» 를 말하지 않는다
 //   PC6  Claude · ChatGPT 가 아닌 AI(이 서버에 있다) → 종전 띠 — 까닭 · 그 줄 아래 로그인 칸 · 마치면 «마쳤어요»(로그인 창은 서지 않는다)
@@ -1383,6 +1382,29 @@ async function PAGE_MAIN() {
       srv.hl = { needed: true, harnesses: [{ key: "claude", connected: true }] }; await focus(900);
       const r = { a, n0, b, c: { plan: plan(), starts: texts(D) } }; srv = base(); return r;
     });
+    await step("lg15", async () => {
+      const D = mkDrive(); set({ claude: true });
+      srv.apps = srv.apps.map((a) => a.app === "google" || a.app === "notion"
+        ? AIR(a.app, a.label, GPTR({ needs: "chatgpt_login" })) : a);
+      const m = marks();
+      await mount("normal", { drive: D, pane: "google", userId: "u-lg15" }); await openMore2();
+      await press(cardBtns(GP).find((b) => b.textContent === "ChatGPT 로그인하기"), 350);
+      await press(q(".cnh-mini"), 100); cur.select("notion"); await openMore2();
+      await press(cardBtns(GP).find((b) => b.textContent === "ChatGPT 로그인하기"), 350);
+      const waiting = { plan: plan(), logins: since(m).starts.length, starts: texts(D) };
+      srv.codex = true; await focus(1000);
+      const first = texts(D);
+      srv.apps = srv.apps.map((a) => a.app === "google" ? AIR(a.app, a.label, GPTR({ state: "connected" })) : a);
+      await focus(900);
+      const r = { waiting, first, second: texts(D) }; srv = base(); return r;
+    });
+    await step("lg16", async () => {
+      const D = mkDrive(); set({ claude: false, pc: true, hl: { needed: true, harnesses: [] } });
+      await mount("normal", { drive: D, userId: "u-lg16" }); await go(["app:google", "app:clickup"]);
+      await press(q(".cnh-plan-skip"), 400);
+      srv.claude = true; await focus(900);
+      const r = { plan: plan(), starts: texts(D) }; srv = base(); return r;
+    });
     await step("lg12", async () => {
       const one = async (head, text, o, uid) => {
         const D = mkDrive(); set(Object.assign({ claude: false, pc: true }, o)); await mount("normal", { drive: D, pane: "google", userId: uid }); await openMore2();
@@ -1397,6 +1419,8 @@ async function PAGE_MAIN() {
       return {
         claude: await one(CL, "Claude 로그인하기", { google: AIR("google", "구글", { needs: "claude_login" }) }, "u-lg12a"),
         claudeBlind: await one(CL, "Claude 로그인하기", {}, "u-lg12b"),                        // needs 없음 — 확인한 적 없음 · 옛 서버
+        claudeAlt: await one(CL, "Claude 로그인하기", { google: { ...AIR("google", "구글", { needs: "claude_login" }),
+          app_ready: true, recommended: 0, blocked_before: [], routes: [{ kind: "app", state: "connect" }, { kind: "ai", state: "connect", ai_app: "gmail", needs: "claude_login" }] } }, "u-lg12e"),
         gpt: await one(GP, "ChatGPT 로그인하기", { claude: true, google: withGpt() }, "u-lg12c"),
         gptOn: await one(GP, "ChatGPT 로 연결", { claude: true, codex: true, google: withGpt() }, "u-lg12d"),
       };
@@ -1481,7 +1505,7 @@ async function PAGE_MAIN() {
     await step("fl8", async () => {
       const D = mkDrive(); set({ claude: false }); await flow(D, "u-fl8", { why: "app", app: "google" }); location.hash = "#/connect/_ai?login=claude&app=google"; await sleep(20);
       const a = { ...fl(), plan: plan() }; srv.claude = true; await focus(900);
-      const b = { plan: plan(), starts: texts(D), hash: location.hash };
+      const b = { sheet: vis(".cnh-sheet"), page: vis(".cnh-page"), starts: texts(D), hash: location.hash };
       const D2 = mkDrive(); set({ claude: false }); await flow(D2, "u-fl8b", { app: "zzz" }); srv.claude = true; await focus(900); const unknown = { ...fl(), starts: D2.start.length };
       const D3 = mkDrive(); set({ claude: false }); srv.apps = srv.apps.map((x) => (x.app === "google" ? { ...x, routes: x.routes.map((r) => (r.kind === "ai" ? { ...r, state: "connected" } : r)) } : x));
       await flow(D3, "u-fl8c", { app: "google" }); srv.claude = true; await focus(1200); const linked = { sheet: vis(".cnh-sheet"), page: vis(".cnh-page"), hash: location.hash, starts: D3.start.length };
@@ -1496,7 +1520,36 @@ async function PAGE_MAIN() {
       const fresh = { ...fl(), starts: texts(D) };   // 새로 고침 — 로그인은 돼 있어 승인부터 이어 간다
       srv = base(); return { mini, back, fresh };
     });
-    await step("fl10", async () => { const D = mkDrive(); set({ claude: false }); srv.hlFail = true; const h0 = hstarts().length; await flow(D, "u-fl10", {}); srv.claude = true; await focus(900); const r = { ...fl(), asked: hstarts().length - h0 }; srv = base(); return r; });
+    await step("fl10", async () => {
+      const D = mkDrive(); set({ claude: false }); srv.hlFail = true; const h0 = hstarts().length;
+      await flow(D, "u-fl10", {}); srv.claude = true; await focus(900);
+      const failed = { ...fl(), retry: vis(".cnh-check-retry") };
+      srv.hlFail = false; await press(q(".cnh-check-retry"), 350);
+      const retried = fl();
+      set({ claude: true }); srv.hl = {}; const m = marks();
+      await flow(D, "u-fl10b", { why: "distill" });
+      const already = { ...fl(), starts: since(m).starts.length, retry: vis(".cnh-check-retry") };
+      const r = { failed, retried, already, asked: hstarts().length - h0 }; srv = base(); return r;
+    });
+    await step("fl19", async () => {
+      const D = mkDrive(); set({ claude: false, hl: HL({ needed: true }) }); await flow(D, "u-fl19", {});
+      let release;
+      srv.hang = new Promise((resolve) => { release = resolve; });
+      srv.claude = true; await focus(500);
+      const at = fl();
+      await mount("normal", { drive: D, keepRun: true, userId: "u-fl19" }); await press(q(".cnh-qbar"), 100);
+      srv.hang = null; release(); await focus(900);
+      const r = { at, after: fl(), starts: texts(D) }; srv = base(); return r;
+    });
+    await step("fl20", async () => {
+      const D = mkDrive(); set({ claude: true }); await mount("normal", { drive: D, userId: "u-fl20" }); await go(["app:google"]);
+      cur.centralLogin({ ai: "claude", back: "#/p/7" }); await sleep(400);
+      const during = { plan: plan(), starts: texts(D) };
+      srv.apps = srv.apps.map((a) => a.app === "google" ? AIR(a.app, a.label, { state: "collecting" }) : a);
+      await focus(900);
+      await press(q(".cnh-plan-fin"), 500);
+      const r = { during, after: fl(), starts: texts(D) }; srv = base(); return r;
+    });
     await step("fl11", async () => {
       set({ claude: false, hl: HL({ needed: true }) }); await flow(null, "u-fl11", { app: "google", why: "app" }); const a = fl();
       srv.claude = true; await focus(900); const b = fl(); srv.hl = HL({ connected: true }); await focus(1200);
@@ -1936,6 +1989,8 @@ const got = (k) => { const v = R[k]; assert.ok(v, `${k} — 그 장면까지 못
 const HOW = " 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
 const APPROVE_CLAUDE = "라이블리 liv-connect 스킬로 Claude 자료 정리 승인을 해 줘." + HOW;
 const APPROVE_CODEX = "라이블리 liv-connect 스킬로 ChatGPT 자료 정리 승인을 해 줘." + HOW;
+const GOOGLE_CLAUDE = "라이블리 liv-connect-claude 스킬로 구글을 Claude 로 연결해 줘." + HOW;
+const NOTION_VIA = "라이블리 liv-connect 스킬로 노션을 ChatGPT 로 연결해 줘." + HOW;
 const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, NOTION = "라이블리 liv-connect 스킬로 노션 연결해 줘." + HOW;
 
 t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) · 띠 없음 · 겹화살괄호 · 옛 이름 없음", () => {
@@ -2719,10 +2774,19 @@ t("LG5 ★ 같은 AI 를 쓰는 앱 둘 → 로그인 차례는 하나", () => {
 });
 t("LG6 ★ Claude 길과 ChatGPT 길이 섞임 — 로그인은 AI 마다 하나 · 각 로그인 뒤에 제 일만 맡긴다", () => {
   const r = got("lg6");
-  assert.deepEqual(r.a, { plan: ["login:claude:turn", "app:google:wait", "login:codex:wait"], starts: [] });
-  assert.deepEqual([r.b.plan, r.b.starts], [["login:claude:done", "app:google:doing", "login:codex:wait"], [GOOGLE]], "Claude 로그인 뒤");
+  assert.deepEqual(r.a, { plan: ["login:claude:turn", "app:google:wait", "login:codex:wait", "app:google:chatgpt:wait"], starts: [] });
+  assert.deepEqual([r.b.plan, r.b.starts], [["login:claude:done", "app:google:doing", "login:codex:wait", "app:google:chatgpt:wait"], [GOOGLE]], "Claude 로그인 뒤");
   assert.deepEqual([r.c.plan[2], r.c.panels, r.c.starts], ["login:codex:turn", ["ai:codex"], [GOOGLE]], "★ ChatGPT 로그인 차례에 ChatGPT 의 로그인 칸이 서지 않는다");
-  assert.deepEqual(r.d, { starts: [GOOGLE, GOOGLE_VIA], sheet: true, term: true, plan: false }, "★ ChatGPT 로그인 뒤에 ChatGPT 로 연결하는 말이 (한 번) 가지 않는다");
+  assert.deepEqual(r.d, { starts: [GOOGLE, GOOGLE_VIA], sheet: true, term: true, plan: true }, "ChatGPT 로그인 뒤 고른 연결을 한 번 맡긴다");
+});
+t("LG15 같은 AI에 두 앱을 골라도 로그인 한 번 뒤 두 연결을 차례로 실행한다", () => {
+  const r = got("lg15");
+  assert.deepEqual(r.waiting, { plan: ["login:codex:turn", "app:google:chatgpt:wait", "app:notion:chatgpt:wait"], logins: 1, starts: [] });
+  assert.deepEqual(r.first, [GOOGLE_VIA]);
+  assert.deepEqual(r.second, [GOOGLE_VIA, NOTION_VIA]);
+});
+t("LG16 늦게 끝난 로그인은 건너뛴 앱에 승인 단계를 넣지 않는다", () => {
+  assert.deepEqual(got("lg16"), { plan: ["login:claude:skip", "app:google:skip", "app:clickup:doing"], starts: [CLICKUP] });
 });
 t("LG7 ★ 로그인을 건너뛰면 그 AI 의 앱만 «로그인하면 이어서 할 수 있어요» 로 남고 나머지는 간다 · 다시 고르면 로그인 차례가 다시 선다", () => {
   const r = got("lg7");
@@ -2759,12 +2823,12 @@ t("LG11 ★ 자료 정리 승인과 함께면 로그인이 먼저", () => {
 });
 t("LG12 ★ 상세의 «로그인부터» 카드 — 다른 창 없이 로그인 차례 → 그 연결로 이어진다(서버가 needs 를 안 줘도) · 로그인돼 있으면 종전 [ChatGPT 로 연결]", () => {
   const r = got("lg12");
-  for (const k of ["claude", "claudeBlind"]) {
+  for (const k of ["claude", "claudeBlind", "claudeAlt"]) {
     assert.deepEqual(r[k].btns, ["Claude 로그인하기", "다시 확인"], k + " — 로그인이 없는데 «Claude 에서 연결» 로 보낸다(또는 로그인 뒤 다시 확인할 길이 없다)");
-    assert.deepEqual([r[k].at.plan, r[k].at.starts, lpick(r[k].at), r[k].at.page, r[k].at.meModal], [["login:claude:turn", "app:google:wait"], [], LOGIN_PANE, false, false], k);
-    assert.deepEqual(r[k].after, [GOOGLE], k + " ★ 로그인 뒤 그 연결로 이어지지 않는다");
+    assert.deepEqual([r[k].at.plan, r[k].at.starts, lpick(r[k].at), r[k].at.page, r[k].at.meModal], [["login:claude:turn", "app:google:claude:wait"], [], LOGIN_PANE, false, false], k);
+    assert.deepEqual(r[k].after, [GOOGLE_CLAUDE], k + " 로그인 뒤 선택한 연결로 이어진다");
   }
-  assert.deepEqual([r.gpt.btns[0], r.gpt.at.plan, r.gpt.at.panels, r.gpt.at.starts], ["ChatGPT 로그인하기", ["login:codex:turn"], ["ai:codex"], []], "ChatGPT");
+  assert.deepEqual([r.gpt.btns[0], r.gpt.at.plan, r.gpt.at.panels, r.gpt.at.starts], ["ChatGPT 로그인하기", ["login:codex:turn", "app:google:chatgpt:wait"], ["ai:codex"], []], "ChatGPT");
   assert.deepEqual([r.gpt.after, r.gpt.sheet, r.gpt.term], [[GOOGLE_VIA], true, true], "★ ChatGPT 로그인 뒤 그 연결의 창이 서지 않는다");
   assert.deepEqual([r.gptOn.at.box, r.gptOn.at.starts, r.gptOn.after], [false, [GOOGLE_VIA], [GOOGLE_VIA]], "로그인돼 있는 사람의 [ChatGPT 로 연결] 이 바뀌었다");
 });
@@ -2812,10 +2876,10 @@ t("FL5 ★ 곧 끝남 — 로그인돼 있어도 다시 로그인하게 하고, 
 });
 t("FL6 이미 끝나서 — 날짜와 «모으기가 멈췄어요»", () => assert.deepEqual(got("fl6"), FLOW({ login: true, t: LOGIN_T, s: "Claude 로그인이 12월 12일에 끝나서 자료 모으기가 멈췄어요. 다시 로그인하면 이어서 모아요." })));
 t("FL7 ★ 까닭 없이 ChatGPT 로 — 같은 흐름", () => assert.deepEqual(got("fl7"), FLOW({ name: "ChatGPT 로그인", login: true, t: "ChatGPT에 로그인해 주세요", s: "라이블리에서 ChatGPT를 쓰려면 한 번 로그인해 주세요." })));
-t("FL8 ★ 이어서 할 앱 — 그 앱의 차례로 / 모르는 앱은 «다 됐어요» / 이미 이어진 앱은 그 상세로", () => {
+t("FL8 ★ 주소에 지정한 앱은 로그인 뒤 상세를 연다", () => {
   const r = got("fl8");
-  assert.deepEqual(r.a.plan, ["login:claude:turn", "app:google:wait"]);
-  assert.deepEqual(r.b, { plan: ["login:claude:done", "app:google:doing"], starts: [GOOGLE], hash: "#/connect" }, "★ 로그인 뒤 그 앱으로 이어지지 않는다(또는 주소가 남아 새로 고칠 때 또 맡긴다)");
+  assert.deepEqual(r.a.plan, ["login:claude:turn"]);
+  assert.deepEqual(r.b, { sheet: false, page: true, starts: [], hash: "#/connect/google" }, JSON.stringify(r.b));
   assert.deepEqual([r.unknown.end, r.unknown.starts], [["다 됐어요", "닫기"], 0]);
   assert.deepEqual(r.linked, { sheet: false, page: true, hash: "#/connect/google", starts: 0 });
 });
@@ -2824,7 +2888,20 @@ t("FL9 ★ 도중에 닫아도 막다르지 않다 — 접힌 띠 · 같은 주�
   assert.deepEqual([r.mini, r.back.login, r.back.t], [true, 0, LOGIN_T], JSON.stringify(r.back));
   assert.deepEqual([r.fresh.login, r.fresh.seat, r.fresh.t, r.fresh.starts], [false, false, HELPER_SEAT_T, [APPROVE_CLAUDE]]);
 });
-t("FL10 ★ 자료 정리 현황을 모르면 승인을 묻지 않는다", () => { const r = got("fl10"); assert.deepEqual([r.end, r.asked], [["다 됐어요", "닫기"], 0]); });
+t("FL10 ★ 자료 정리 확인이 실패하면 같은 창에서 다시 확인한다", () => {
+  const r = got("fl10");
+  assert.deepEqual([r.failed.end, r.failed.retry, r.already.end, r.already.starts, r.already.retry, r.asked], [null, true, null, 0, true, 0], JSON.stringify(r));
+  assert.deepEqual(r.retried.end, ["다 됐어요", "닫기"], JSON.stringify(r.retried));
+});
+t("FL19 로그인 뒤 확인 중에 화면을 나갔다 와도 승인을 이어 간다", () => {
+  const r = got("fl19");
+  assert.deepEqual([r.at.t, r.at.end, r.after.t, r.starts], ["자료 정리 승인 상태 확인 중", null, HELPER_SEAT_T, [APPROVE_CLAUDE]]);
+});
+t("FL20 다른 로그인 요청은 진행 중인 앱을 보존하고 닫은 뒤 열린다", () => {
+  const r = got("fl20");
+  assert.deepEqual(r.during, { plan: ["app:google:doing"], starts: [GOOGLE] });
+  assert.deepEqual([r.after.end, r.starts], [["다 됐어요", "하던 화면으로", "닫기"], [GOOGLE]]);
+});
 t("FL11 ★ 웹에서도 같은 흐름 — 두 걸음 → 그 앱의 상세 · 상세의 [Claude 로그인하기] 도 이 창", () => {
   const r = got("fl11");
   assert.deepEqual([r.a.login, r.b.seat, r.c], [true, true, { sheet: false, page: true, hash: "#/connect/google" }]);
@@ -2842,15 +2919,15 @@ t("FL14 ★ 어느 AI 인지 모르는 알림 — 승인이 필요한 AI 로 간
   assert.deepEqual([r.a.seat, r.a.name, r.a.start, r.b.seat, r.b.name, r.b.start],
     [false, "Claude 로그인", APPROVE_CLAUDE, false, "ChatGPT 로그인", APPROVE_CODEX]);
 });
-t("FL15 ★ 주소만으로 연결이 시작되지 않는다 — 사람이 한 걸음이 없으면 그 앱의 상세로 · 한 걸음이라도 마쳤거나 단추로 왔으면 저절로", () => {
+t("FL15 ★ 주소로 앱 상세까지 도착하고 사람이 고른 앱 연결만 시작한다", () => {
   const r = got("fl15");
   const DETAIL = (app) => ({ sheet: false, qbar: false, page: true, hash: "#/connect/" + app, starts: [], authz: 0, pages: 0 });
   assert.deepEqual(r.viaAi, DETAIL("google"), "★ 이미 로그인된 사람이 링크를 열었을 뿐인데 도우미를 띄웠다");
   assert.deepEqual(r.direct, DETAIL("slack"), "★ 링크를 열었을 뿐인데 허용 화면을 열었다");
   assert.deepEqual(r.token, DETAIL("clickup"));
-  assert.deepEqual(r.skip, { before: ["login:claude:turn", "app:clickup:wait"], page: true, sheet: false, starts: [] }, "★ 로그인을 건너뛰었는데 연결을 시작했다");
+  assert.deepEqual(r.skip, { before: ["login:claude:turn"], page: true, sheet: false, starts: [] }, "★ 로그인을 건너뛰었는데 연결을 시작했다");
   assert.deepEqual([r.skipAi.page, r.skipAi.sheet, r.skipAi.starts], [true, false, []]);
-  assert.deepEqual(r.seated, { n0: 1, starts: [APPROVE_CLAUDE, GOOGLE] }, "사람이 승인을 마쳤는데 이어 가지 않는다");
+  assert.deepEqual(r.seated, { n0: 1, starts: [APPROVE_CLAUDE] }, "승인 상태가 바뀌었을 뿐인데 연결을 시작했다");
   assert.deepEqual([r.pressed.starts, r.pressed.sheet], [[GOOGLE], true], "★ 화면의 단추로 왔는데 이어 가지 않는다");
   assert.deepEqual(r.once.starts, [], "한 번 누른 표시가 다음 주소에도 쓰였다");
 });

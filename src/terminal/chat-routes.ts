@@ -52,7 +52,8 @@ import { harnessIo, isChatAction, type ChatAction } from "./harness-io/adapter.j
 import { readAlignedWindow, type AlignedWindow } from "./harness-io/window.js";
 import { parseWindow } from "./harness-io/parse-cache.js";
 import { toNdjson, THIN_MAX_BYTES, THIN_CHAIN_MAX_BYTES } from "./harness-io/chat-line.js";
-import { resolveConvChain, readThinChain, convUuidsInDir } from "./harness-io/conv-chain.js";
+import { resolveConvChain, readThinChain, convUuidsInDir, headTitleHeader, type ConvChainReport } from "./harness-io/conv-chain.js";
+import { ownedSessionTitle, ownedSessionHasLog } from "../v6/session-log-store.js";   // #6308 — 앞이 잘린 얇은 판의 «처음» 제목
 import { harnessOf, resolveTranscript } from "./transcript-locate.js";   // #3699 — «어느 파일인가» 는 한 벌
 import { readNodeTranscript } from "./node-chat-transcript.js";
 
@@ -198,17 +199,31 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     if (thin) {
       const known = (await sessionConvsFor(id).catch(() => [])).map((c) => c.conv_uuid);
       const exclusive = !!cwd && !(await dirSharedWithOtherSession(id, cwd));
+      const requester = idOf(userOf(req));
+      const report: ConvChainReport = { dropped: 0 };
+      // 폴더에서 찾은 후보와 기록된 대화를 함께 확인한다. 파일이 옮겨진 기록도 다른 박스에 속할 수 있다.
+      const candidates = exclusive ? [...new Set([...known, ...await convUuidsInDir(io, tfs, found.file)])] : known;
+      const taken = await convsTakenByOtherSession(id, candidates);
       const chain = await resolveConvChain(io, tfs, {
-        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known,
-        //  단독 폴더면 폴더의 모든 대화가 후보라, 배제 목록도 폴더 전체를 놓고 물어야 뜻이 있다.
-        taken: await convsTakenByOtherSession(id, exclusive ? await convUuidsInDir(io, tfs, found.file) : known),
+        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, taken,
         budget: THIN_CHAIN_MAX_BYTES,
+        hasArchivedLog: (conv) => ownedSessionHasLog(conv, requester),
+        report,
       });
-      const { ndjson, from } = await readThinChain(io, tfs, chain, THIN_MAX_BYTES, id);
+      const { ndjson, from, headReadFailed } = await readThinChain(io, tfs, chain, THIN_MAX_BYTES, id);
+      // 첫 대화가 빠지거나, 읽을 수 없거나, 상한에서 잘리면 후속 대화의 첫 말을 세션의 첫 지시로 표시하지 않는다.
+      const headCut = !!report.omittedHead || report.dropped > 0 || from > 0 || headReadFailed;
+      const headConv = report.omittedHead ?? report.oldest ?? uuid;
+      const headTitle = headCut && !taken.has(headConv)
+        ? await ownedSessionTitle(headConv, requester).catch(() => null)
+        : null;
+      const headTitleEnc = headCut ? headTitleHeader(headTitle) : null;
       res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
       res.setHeader("X-Log-Bytes", String(found.size));
       res.setHeader("X-Log-From", String(from));
       res.setHeader("X-Log-To", String(found.size));
+      res.setHeader("X-Log-Head-Cut", headCut ? "1" : "0");
+      if (headTitleEnc) res.setHeader("X-Log-Head-Title", headTitleEnc);
       res.setHeader("X-Session-Uuid", uuid);
       res.setHeader("X-Session-Convs", String(chain.length));   // 몇 개의 대화를 이어 붙였나(진단용)
       res.setHeader("X-Harness", io.key);

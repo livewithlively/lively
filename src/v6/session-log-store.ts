@@ -78,6 +78,34 @@ export async function sessionHarness(nodeId: string, sessionId: string): Promise
   return (r.rows[0]?.harness as string | null) ?? null;
 }
 
+// #6308 — 대화 제목(첫 사람 발화 120자 · firstUserPromptTitle). 얇은 판이 앞을 다 담지 못했을 때 «처음 시킨 것» 으로 화면에 준다.
+//  열람 판정은 부르는 쪽이 한다(노드 얇은 판은 그 대화의 열람 게이트를 통과했을 때만 부른다).
+export async function sessionTitle(nodeId: string, sessionId: string): Promise<string | null> {
+  const r = await itemsPool.query(`SELECT title FROM session WHERE node_id=$1 AND session_id=$2`, [nodeId, sessionId]);
+  const t = String(r.rows[0]?.title ?? "").trim();
+  return t || null;
+}
+// #6308 — 노드를 모르는 자리(중앙 박스의 얇은 판)에서 쓰는 판: **이 주인의 기록**에서만 찾는다 — 남의 대화 제목은 주지 않는다.
+export async function ownedSessionTitle(sessionId: string, owner: string): Promise<string | null> {
+  if (!sessionId || !owner) return null;
+  const r = await itemsPool.query(
+    `SELECT title FROM session WHERE session_id=$1 AND owner=$2 AND title IS NOT NULL ORDER BY last_seen DESC NULLS LAST LIMIT 1`,
+    [sessionId, owner]);
+  const t = String(r.rows[0]?.title ?? "").trim();
+  return t || null;
+}
+
+/** 같은 주인의 캡처 기록에 내용이 있는가. 파일 없는 빈 대화와 누락된 기록을 구분한다(#6308). */
+export async function ownedSessionHasLog(sessionId: string, owner: string): Promise<boolean> {
+  if (!sessionId || !owner) return false;
+  const r = await itemsPool.query(
+    `SELECT 1 FROM session s
+       JOIN session_log l ON l.tenant_id=s.tenant_id AND l.node_id=s.node_id AND l.session_id=s.session_id
+       WHERE s.session_id=$1 AND s.owner=$2 AND l.bytes>0 LIMIT 1`,
+    [sessionId, owner]);
+  return (r.rowCount ?? 0) > 0;
+}
+
 // 부모 세션 id — 서브에이전트면 부모(주) 세션 id, 최상위면 null(#905 C1 슬⑥). 렌더 시 sidechain 포함 여부 판정에 쓴다.
 export async function sessionParent(nodeId: string, sessionId: string): Promise<string | null> {
   const r = await itemsPool.query(`SELECT parent_session_id FROM session WHERE node_id=$1 AND session_id=$2`, [nodeId, sessionId]);

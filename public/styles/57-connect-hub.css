@@ -350,7 +350,8 @@
 .cnh-sh-b:has(> .cnh-web-frame > .cnh-web[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .cnh-sh-b:has(> .cnh-web-frame > .cnh-web[hidden]) > .cnh-web-frame { display: none; }
 /* (#5999) AI 로그인 차례 — 브라우저 대신 그 AI 의 로그인 안내만 선다(페이지의 AI 목록을 잠시 옮겨 온 것이라 고른 AI 의 안내 말고는 감춘다). */
-.cnh .cnh-sheet[data-login="true"] > .cnh-sh-b:has(> .cnh-login) { grid-template-columns: 340px minmax(0, 1fr); }
+.cnh .cnh-sheet[data-login="true"] > .cnh-sh-b:has(> .cnh-login:not([hidden])) { grid-template-columns: 340px minmax(0, 1fr); }
+.cnh .cnh-sheet[data-login="true"] > .cnh-sh-b:has(> .cnh-login[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .cnh .cnh-sheet[data-login="true"] > .cnh-sh-b > .cnh-web-frame { display: none; }
 .cnh-login { padding: 26px 28px; overflow-y: auto; }
 .cnh-login[hidden] { display: none; }
@@ -528,7 +529,7 @@
   .cnh-gh { flex-wrap: wrap; }
   .cnh-find { width: 100%; margin-left: 0; }
   .cnh-sh-b, .cnh-sheet[data-talk="true"] .cnh-sh-b { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .cnh .cnh-sheet[data-login="true"] > .cnh-sh-b:has(> .cnh-login) { grid-template-columns: minmax(0, 1fr); }
+  .cnh .cnh-sheet[data-login="true"] > .cnh-sh-b:has(> .cnh-login:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
   .cnh-sh-left { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
   .cnh-sheet { inset: 0; border-radius: 0; }
 }

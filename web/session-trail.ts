@@ -15,6 +15,7 @@ import { apiUrl, TOKEN_KEY } from './core.js';
 import { humanTitle, type TimelineHandle, type TlKind, type TlOut, type TlTier } from './timeline.js';
 import { isTrySessionTitle } from './lib/builder-flow.js';
 import { queuedSay, sayOrderTs } from './lib/queued-say.js';
+import { trailHeadOf } from './lib/trail-head.js';   // #6308 — 얇은 판의 «앞이 잘렸나» · 그때의 «처음» 제목
 
 /** session-chat.ts 가 받는 싱크 타입(이름 유지 — 호출부 무변경). */
 export type TrailWidget = TimelineHandle;
@@ -300,9 +301,11 @@ export function replayTrail(w: TimelineHandle, ndjson: string): void {
   }
 }
 
-/** 서버의 얇은 판을 받아 타임라인에 통째로 붓는다. 돌려주는 값으로 '앞이 잘렸나'를 안다. */
+/** 서버의 얇은 판을 받아 타임라인에 통째로 붓는다. 돌려주는 값으로 '앞이 잘렸나'를 안다.
+ *  #6308 — headCut 은 from 과 다르다: 서버가 옛 대화를 빼거나 앞을 잘라 이어 붙이면 from 이 0 이어도 앞이 잘린 것이다(lib/trail-head).
+ *   headTitle = 그때 «처음» 으로 쓸 제목(서버가 준 경우만). */
 export async function loadThinTrail(w: TimelineHandle, s: { id: string; node?: string | null; logId?: string | null; logNode?: string | null }):
-  Promise<{ ok: boolean; from: number; bytes: number }> {
+  Promise<{ ok: boolean; from: number; bytes: number; headCut: boolean; headTitle?: string | null }> {
   const node = String(s.node || s.logNode || '');
   const sid = node ? String(s.logId || s.id) : s.id;
   //  ⭐ #2233 — 노드 세션은 주소가 **대화 id** 라, 그것만으로는 이 박스가 갈아탄 옛 대화를 서버가 찾을 수 없다.
@@ -314,11 +317,11 @@ export async function loadThinTrail(w: TimelineHandle, s: { id: string; node?: s
   const tok = localStorage.getItem(TOKEN_KEY); if (tok) headers.Authorization = 'Bearer ' + tok;
   try {
     const res = await fetch(apiUrl(path), { headers, credentials: 'same-origin' });
-    if (!res.ok) return { ok: false, from: 0, bytes: 0 };
+    if (!res.ok) return { ok: false, from: 0, bytes: 0, headCut: false, headTitle: null };
     const text = await res.text();
     const n = (h: string): number => { const v = Number(res.headers.get(h)); return Number.isFinite(v) ? v : 0; };
     replayTrail(w, text);
     w.sortByTime();                              // 라이브가 먼저 들어와 있어도 시간순으로 다시 세운다
-    return { ok: true, from: n('X-Log-From'), bytes: n('X-Log-Bytes') };
-  } catch (_) { return { ok: false, from: 0, bytes: 0 }; }
+    return { ok: true, from: n('X-Log-From'), bytes: n('X-Log-Bytes'), ...trailHeadOf((h) => res.headers.get(h)) };
+  } catch (_) { return { ok: false, from: 0, bytes: 0, headCut: false, headTitle: null }; }
 }
