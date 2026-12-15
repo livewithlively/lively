@@ -74,8 +74,8 @@ export function oneLineOf(text: string): string {
 //   조각으로 나눠 붙인다: 1,121자를 넷으로 붙이면 입력칸에 펼쳐진 그대로·기록도 평문 그대로였다(친 글과 같다).
 //  ⚠ 표지는 **앱이 붙여넣기 모드를 켰을 때만** 뜻이 있다(안 켠 앱엔 «[200~» 가 글자로 찍힌다). tmux 엔 그 모드를 묻는 형식
 //   변수가 없고, 모드를 보고 표지를 붙여 주는 `paste-buffer -p` 는 세션 지목 없는 `set-buffer` 가 앞서야 해서 매니지드의 tmux
-//   해석기(tmux-route — `-t` 로 세션 컨테이너를 고른다)를 못 지난다. 그래서 **Claude Code 세션만**(입력칸이 살아 있는 동안 늘
-//   켠다 — 2.1.301 번들 handleSetRawMode) 부른 쪽이 `paste` 로 고른다. 다른 하네스·셸은 종전 그대로 친다.
+//   해석기(tmux-route — `-t` 로 세션 컨테이너를 고른다)를 못 지난다. Claude Code 입력창은 붙여넣기 모드를 켜므로 기본으로
+//   `paste` 를 고른다. 코덱스의 일반 질문은 입력창 준비를 확인한 아웃박스에서도 붙여넣는다(#6346).
 export const PASTE_OPEN = "\x1b[200~";
 export const PASTE_CLOSE = "\x1b[201~";
 /** 붙여넣기 한 번에 싣는 상한(UTF-16 단위 — Claude Code 가 재는 단위) — 접힘 문턱(800)보다 넉넉히 아래. */
