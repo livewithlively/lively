@@ -93,7 +93,7 @@ import { launchReply, launchSession, sessionInputFromBody, relayNodeOp, requireC
 import { registerNodeRoutes } from "../node/routes.js";
 import { registerSessionChatRoutes } from "./chat-routes.js";   // #1719 — 세션 대화창(트랜스크립트 창 읽기·Enter/Esc)
 import { mirrorNodeSession, decorateNodeRows } from "./node-session-state.js";   // #1791 — 노드 세션 desired-state(정본 = DB, 게이트웨이가 쓴다)
-import { claudeSessionIdsFor, setNodeSessionMap, nodeSessionMapFor, setLastPrompt, lastPromptsFor, labelSourcesFor, claimSessionLabel, updateSessionStateMeta, getSessionStates } from "../sessions/session-state.js";   // #1719 라이브 행에 대화 uuid · #1752 노드 세션 매핑 · #2197 마지막 말
+import { claudeSessionIdsFor, setNodeSessionMap, nodeSessionMapFor, setLastPrompt, lastPromptsFor, labelSourcesFor, claimSessionLabel, updateSessionStateMeta, getSessionStates, recordConvContinuation } from "../sessions/session-state.js";   // #1719 라이브 행에 대화 uuid · #1752 노드 세션 매핑 · #2197 마지막 말 · #6254 옮겨 이어 간 대화
 import { applyTaskMarks, missingOrigins, taskOriginsForRows, visibleOriginStates, type OriginRowLike } from "../node/task-origin.js";   // #4551 — 위탁 워커에 «누가 시켰나» 표식
 import { projectIdForSessionCoord } from "../project/folder-bind.js";   // #4551 — 프로젝트 폴더에서 여는 세션은 그 프로젝트의 세션이다
 import { isWorkSession } from "../sessions/session-kind.js";
@@ -2617,6 +2617,14 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  훅이 60초 쿨다운 뒤 다음 툴 사용에 다시 보고하고, 그때는 행이 있다(/active 와 같은 규약).
     //  판정 규칙은 sessions/conv-mapping.ts 가 쥔다(#2122 의 매핑 유실 규칙과 같은 자리 — 표로 못박혀 있다).
     if (mappingReportStatus(rowOk, mapOk) !== 200) throw new HttpError(404, "이 세션의 상태 기록이 아직 없습니다 — 잠시 뒤 다시 보고하세요");
+    //  #6254 — 이 대화가 박스의 옛 대화를 **백그라운드로 옮겨 이어 간 것**이라고 훅이 밝혔으면(kit/hooks/nested-run.mjs claudeContinuationOf —
+    //   새 대화 파일의 derived-from 과 옛 대화 파일의 continued-in 이 맞물릴 때만 싣는다) 그 이어짐을 적는다. 기록 목록이 옛 대화에
+    //   «어디로 이어졌나» 를 실어 사이드바가 두 기록을 한 줄로 접는다. 형식만 여기서 거르고, 옛 대화가 같은 주인의 것인지는 적는 쪽이 본다.
+    //   best-effort — 못 적으면 옛 기록이 한 줄 더 설 뿐이다(대화 id 매핑은 위에서 이미 적혔다). 다시 보내도 같은 값이라 무해하다.
+    const prevRaw = typeof body.continues === "string" ? body.continues.trim() : "";
+    if (prevRaw && prevRaw !== uuid && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(prevRaw)) {
+      await recordConvContinuation(req.params.id, uuid, prevRaw, idOf(userOf(req))).catch(() => false);
+    }
     res.json({ ok: true });
   }));
 

@@ -409,6 +409,10 @@ export interface SessionListRow {
   name: string | null;
   owner: string | null; owner_name: string | null; first_seen: string; last_seen: string; bytes: number;
   project_id?: number | null; project_name?: string | null;   // 최근 바인딩 프로젝트(내 세션 목록에서만 채움, #905 C1)
+  /** #6254 — 이 대화를 **옮겨 이어 간** 새 대화 id(같은 주인 · org_session_conv.continues). 없으면 null.
+   *  Claude Code 가 사람이 보던 대화를 백그라운드 작업으로 옮기면 새 대화 id 가 생긴다 — 두 기록은 한 대화라 화면이 한 줄로 접는다
+   *  (web/v2/sess-merge.ts). 내 세션 목록에서만 채운다. */
+  continued_in?: string | null;
 }
 const SESSION_LIST_COLS = `s.node_id, s.session_id, s.harness, s.title, s.owner, m.display_name AS owner_name,
   s.first_seen, s.last_seen, COALESCE(l.bytes, 0)::bigint AS bytes`;
@@ -421,6 +425,7 @@ const mapSessionRow = (x: Record<string, unknown>): SessionListRow => ({
   owner: (x.owner as string) ?? null, owner_name: (x.owner_name as string) ?? null,
   first_seen: x.first_seen as string, last_seen: x.last_seen as string, bytes: Number(x.bytes),
   project_id: x.project_id != null ? Number(x.project_id) : null, project_name: (x.project_name as string) ?? null,
+  continued_in: (x.continued_in as string) ?? null,
 });
 
 // 내 세션 목록(웹뷰) — 소유자=요청자. 제목·소유자표시명·생성·마지막활동·크기 포함.
@@ -570,7 +575,11 @@ export async function listSessionsForOwner(owner: string, limit = 200, workspace
   const params: unknown[] = [owner, clampSessionListLimit(limit)];
   const wsClause = workspaceId ? "AND " + sessionWorkspaceWhere(params, workspaceId) : "";
   const r = await itemsPool.query(
-    `SELECT ${SESSION_LIST_COLS}, proj.project_id, proj.project_name
+    `SELECT ${SESSION_LIST_COLS}, proj.project_id, proj.project_name,
+            -- #6254 이 대화를 옮겨 이어 간 새 대화(같은 주인). 여럿이면 가장 늦게 생긴 것 — 화면이 그 줄로 이 기록을 접는다.
+            (SELECT c.conv_uuid FROM org_session_conv c
+              WHERE c.continues = s.session_id AND c.owner = s.owner AND c.conv_uuid <> s.session_id
+              ORDER BY c.first_seen DESC LIMIT 1) AS continued_in
        FROM session s
        JOIN session_log l ON l.node_id = s.node_id AND l.session_id = s.session_id
        LEFT JOIN org_member m ON m.id = s.owner
