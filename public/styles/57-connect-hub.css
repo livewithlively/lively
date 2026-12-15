@@ -588,3 +588,9 @@
 
 /* (#5999) 바로 연결 — 허용 화면을 못 열었을 때의 [다시 열기] */
 .cnh-now-retry { margin-top: 10px; align-self: flex-start; }
+/* (#5999 · 2026-12-15) 도우미가 쉬고 있어요 — 연결이 끝나지 않았는데 도우미가 닫혔을 때. 오류 빛깔이 아니다(고장이 아니라 쉼). */
+.cnh-now[data-who="rest"] { border-color: var(--line); background: var(--surface); }
+.cnh-now[data-who="rest"] .cnh-now-h { color: var(--ink-sub); }
+.cnh-rest-what { margin: 0 0 6px; font-size: 13px; font-weight: 700; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.cnh-rest-err { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--danger); word-break: keep-all; overflow-wrap: anywhere; }
+.cnh-rest-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }

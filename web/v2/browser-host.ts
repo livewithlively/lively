@@ -25,7 +25,7 @@ import { localVault, registerLocalMeta, vaultBridge } from './vault-api.js';   /
 import { connectThisComputer } from './vault-sync.js';   // #6211 — 사람이 저장 창에서 [저장]한 뒤 이 컴퓨터를 [연결된 컴퓨터]에
 import { type ComputerMark, COMPUTER_STORE_KEY, computerIdFrom, computerQuery, computerReport, mergeComputer, newComputerId } from './browser-computer.js';   // #6211
 import { featureOn } from '../lib/state.js';
-import { sessionRoute } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
+import { sessionRoute, takeUnheardHandoff } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
 const PROTOCOL = 1;
@@ -1169,8 +1169,11 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
         if (!handoffShouldWake({ stillMine, newRequestUp: !!t.handoff, waiters: handoffWaiters.get(t.key) ?? 0 })) return;
         void hostPost('/api/ui/terminal/sessions/' + encodeURIComponent(S) + '/prompt', { text: handoffWakeText(ans.r) })
           .catch((e) => {
-            //  세션이 멈췄거나 그 컴퓨터가 답하지 않는다 — 조용히 버리지 않고 사람에게 알린다(눌렀는데 아무 일도 없는 화면을 막는다).
+            //  세션이 멈췄거나 그 컴퓨터가 답하지 않는다 — 조용히 버리지 않는다(눌렀는데 아무 일도 없는 화면을 막는다).
             console.warn('[browser] 넘기기 답을 세션에 넣지 못했습니다:', (e as Error)?.message);
+            //  (#5999 · 2026-12-15) 가져오기 화면이 그 연결을 기억하면 화면이 받아 도우미를 다시 부른다(사람이 단추를 한 번 더 누르지 않게).
+            //   받을 곳이 없으면(가져오기 밖의 일반 세션 화면 · 사람이 그만둔 연결) 종전대로 알린다.
+            if (takeUnheardHandoff(S, { done: ans.r.done })) return;
             toast(HANDOFF_WAKE_FAIL);
           });
       }, HANDOFF_WAKE_MS);

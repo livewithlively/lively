@@ -277,6 +277,19 @@ export function connectSayVia(label: string, provider: 'chatgpt'): string {
   return name ? `라이블리 liv-connect 스킬로 ${name}${objJ(name)} ${ai} 로 연결해 줘. ${SAY_HOW}` : `라이블리 liv-connect 스킬로 ${ai} 에 앱을 연결하는 걸 도와줘. ${SAY_HOW}`;
 }
 /**
+ * (#5999 · 2026-12-15) 쉬던 도우미를 다시 불러 **같은 연결을 이어 갈 때** 덧붙이는 한 줄. 다시 부른 도우미는 새 대화라 앞에서 한 일을 모른다 —
+ *  «처음부터 다시» 가 아니라 «하던 것을 이어서» 라는 것과, 사람이 그사이 로그인을 마쳤을 수 있다는 것을 알려 준다(연결 스킬은 상태를 먼저 읽고 이어 간다).
+ */
+export const SAY_RESUME = '앞서 하던 연결을 이어서 하는 거야. 내가 하던 로그인은 이미 마쳤을 수 있으니, 지금 연결 상태부터 확인하고 남은 것만 진행해 줘.';
+/**
+ * (#5999) 이어서 하기로 다시 맡기는 말 — 처음 맡긴 말(base) 뒤에 이어 하기 한 줄을 붙인다. base 가 없으면(이 화면이 맡긴 적 없는 도우미 · 앱을 정하지 않은 일감)
+ *  앱을 정하지 않은 연결 말에 붙인다. base 는 늘 **처음 맡긴 말**을 준다 — 이어 하기를 거듭해도 한 줄만 붙는다.
+ */
+export function connectSayResume(base: string | null | undefined): string {
+  const b = String(base ?? '').trim();
+  return `${b || connectSay('')} ${SAY_RESUME}`;
+}
+/**
  * 데이터베이스 · 코드 저장소 줄을 맡기는 말(#5999) — 스킬 이름과 그 줄의 이름(Supabase · 다른 Git 서버 …)을 그대로 싣는다.
  *  줄을 정하지 않았으면(상세 머리의 단추) 이름 없이 맡긴다 — 스킬이 어느 곳인지부터 잰다.
  */

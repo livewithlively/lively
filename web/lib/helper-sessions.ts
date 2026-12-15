@@ -20,3 +20,26 @@ export function isHelperSession(id: string | null | undefined): boolean {
 export function sessionRoute(id: string): string {
   return isHelperSession(id) ? '#/connect' : '#/s/' + encodeURIComponent(id);
 }
+
+// ── 전하지 못한 넘김의 답(#5999 · 2026-12-15) ──────────────────────────────────────────────
+//  사람이 로그인 넘김의 [완료] · [못 해요] 를 눌렀는데 그 세션의 AI 에게 말을 넣지 못할 때가 있다 — 도우미가 그새 닫혔다(서버 정비 · 게이트웨이가
+//  다시 떴다). 종전엔 «누르신 것을 AI에게 전하지 못했어요. 가져오기를 다시 시작해 주세요» 알림만 뜨고 멈췄다(운영 2026-12-15).
+//  가져오기 화면이 열려 있고 그 연결을 기억하면 화면이 받아서 도우미를 다시 부른다 — 여기는 그 «받을 곳» 을 거는 자리다
+//  (브라우저 호스트가 묻고, 가져오기 화면이 셸의 다리(hubDrive.unheard)로 건다). 받을 곳이 없거나 받지 않으면 종전 알림이 뜬다.
+
+/** 받을 곳 — 받았으면(이어 간다) true. */
+export type UnheardTaker = (sessionId: string, r: { done: boolean }) => boolean;
+const takers = new Set<UnheardTaker>();
+
+/** 전하지 못한 답을 받을 곳을 건다. 돌려준 함수로 끊는다. */
+export function onUnheardHandoff(take: UnheardTaker): () => void {
+  takers.add(take);
+  return () => { takers.delete(take); };
+}
+
+/** 전하지 못한 답을 받을 곳에 넘긴다 — 누가 받았으면 true(알림을 띄우지 않는다). 받을 곳의 오류는 «안 받았다» 로 친다. */
+export function takeUnheardHandoff(sessionId: string, r: { done: boolean }): boolean {
+  let taken = false;
+  for (const take of [...takers]) { try { if (take(sessionId, r) === true) taken = true; } catch { /* 받을 곳의 오류 — 종전 알림으로 간다 */ } }
+  return taken;
+}

@@ -420,6 +420,23 @@ t("YV2 ★ 대조 — 종전의 연결 말에는 ChatGPT 가 들어가지 않는
 t("YV3 경계 — 이름이 비면 앱을 정하지 않은 말(그래도 ChatGPT 를 싣는다)", () => {
   for (const none of ["", "   ", null, undefined]) assert.match(need().connectSayVia(none, "chatgpt"), /^라이블리 liv-connect 스킬로 ChatGPT 에 앱을 연결하는 걸 도와줘\. /, JSON.stringify(none));
 });
+//  YR 이어서 하기의 말(#5999 · 2026-12-15) — 쉬던 도우미를 다시 불러 같은 연결을 이어 갈 때. 다시 부른 도우미는 앞 대화를 모른다.
+//   YR1 ★ 처음 맡긴 말 뒤에 이어 하기 한 줄(이어서 한다 · 로그인은 마쳤을 수 있다 · 상태부터 확인)이 붙는다 — 처음 말은 한 글자도 바뀌지 않는다
+//   YR2 경계 — 처음 말이 없으면(null · undefined · 빈 값 · 공백) 앱을 정하지 않은 연결 말 뒤에 붙는다(빈 말 · "null" 을 맡기지 않는다)
+t("YR1 ★ 이어서 하기의 말 — 처음 맡긴 말 + 이어 하기 한 줄", () => {
+  const base = need().connectSayVia("구글", "chatgpt");
+  const out = need().connectSayResume(base);
+  assert.equal(out, base + " " + need().SAY_RESUME, "처음 말 뒤에 한 줄만 붙어야 한다");
+  assert.ok(out.startsWith(base), "처음 맡긴 말이 바뀌었다 — 연결 스킬이 앱과 길을 못 고른다");
+  assert.match(need().SAY_RESUME, /이어서/, "이어서 한다는 뜻이 없다");
+  assert.match(need().SAY_RESUME, /로그인/, "사람이 하던 로그인은 마쳤을 수 있다는 뜻이 없다");
+  assert.match(need().SAY_RESUME, /상태/, "지금 상태부터 확인하라는 뜻이 없다");
+  assert.ok(!/[A-Za-z]{3,}/.test(need().SAY_RESUME), "이어 하기 한 줄에 영어가 섞였다");
+});
+t("YR2 경계 — 처음 말이 없으면 앱을 정하지 않은 연결 말 + 한 줄", () => {
+  const want = need().connectSay("") + " " + need().SAY_RESUME;
+  for (const none of [null, undefined, "", "   "]) assert.equal(need().connectSayResume(none), want, JSON.stringify(none));
+});
 t("LK3 ★ 못 읽음 — 오류 · 길 없음(null) · 빈 값은 끝이 아니다(던지지 않는다)", () => {
   const f = need().appLinked;
   assert.equal(f({ routes: [R("app", "collecting")], error: "x" }), false);

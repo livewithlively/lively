@@ -116,6 +116,47 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
   ok(/\{ done: true, byHuman: true \}/.test(ans) && /\{ done: false, declined: true, byHuman: true \}/.test(ans), "H18 ★ 사람이 누른 답에만 byHuman 이 붙는다(answerHandoff)");
   ok((tabsSrc.match(/byHuman: true/g) || []).length === 2, "H18 탭 닫힘 · 비움 경로는 byHuman 을 붙이지 않는다");
   ok(/if \(\(handoffWaiters\.get\(t\.key\) \?\? 0\) > 0\) return;/.test(op) && /handoffWaiters\.set\(t\.key, \(handoffWaiters\.get\(t\.key\) \?\? 0\) \+ 1\);/.test(op), "H12 기다리는 AI 가 있으면 깨우지 않는다(호출 수를 센다)");
+  // ── UH. 전하지 못한 넘김의 답을 가져오기 화면이 받는다(#5999 · 운영 2026-12-15 — 도우미가 닫힌 뒤 누른 [완료] 가 알림만 띄우고 멈췄다) ──
+  //  사양: 사람이 누른 답을 그 세션에 넣지 못하면, 받을 곳(가져오기 화면)이 «받았다» 고 할 때는 알리지 않고 그 화면이 이어 간다.
+  //   받을 곳이 없거나 · 받지 않거나 · 받다가 오류가 나면 종전대로 알린다(가져오기 밖의 일반 세션 화면은 그대로다).
+  //  엣지 표:
+  //   UH1 받을 곳이 없다 → 안 받음(종전 알림)             UH2 ★ 받을 곳이 받았다 → 받음 · 세션 id 와 답(done)이 그대로 간다
+  //   UH3 받을 곳이 안 받았다(false · 참 아닌 값) → 안 받음   UH4 받을 곳이 던졌다 → 안 받음 · 나머지 받을 곳은 그대로 묻는다
+  //   UH5 여럿 — 하나라도 받으면 받음 · 모두에게 묻는다        UH6 끊은 받을 곳은 묻지 않는다(다시 끊어도 탈 없음)
+  //   UH7 ★ 배선(호스트) — 못 넣었을 때 받을 곳에 먼저 묻고(세션 id · done), 받았으면 알림을 띄우지 않는다
+  //   UH8 ★ 배선(셸) — 가져오기 화면의 다리가 이 받을 곳 · 탭 사건 · 살아 있는 도우미 · 떠 있나를 준다
+  {
+    const { onUnheardHandoff, takeUnheardHandoff } = await import(join(root, "public/app/lib/helper-sessions.js"));
+    eq(takeUnheardHandoff("box-1", { done: true }), false, "UH1 받을 곳이 없으면 안 받는다(종전 알림)");
+    const seen = [];
+    const offA = onUnheardHandoff((sid, r) => { seen.push(["a", sid, r.done]); return sid === "box-1"; });
+    eq([takeUnheardHandoff("box-1", { done: true }), seen], [true, [["a", "box-1", true]]], "UH2 ★ 받을 곳이 받으면 받음 — 세션 id 와 답이 그대로 간다");
+    eq(takeUnheardHandoff("box-2", { done: false }), false, "UH3 받을 곳이 안 받으면 안 받는다");
+    const offT = onUnheardHandoff(() => "yes");
+    eq(takeUnheardHandoff("box-2", { done: true }), false, "UH3 참 아닌 값(문자열)은 받은 것이 아니다");
+    offT();
+    const offB = onUnheardHandoff(() => { throw new Error("받다가 고장"); });
+    seen.length = 0;
+    eq([takeUnheardHandoff("box-2", { done: true }), seen.length], [false, 1], "UH4 받을 곳이 던지면 안 받음 — 앞의 받을 곳은 그대로 물었다");
+    const offC = onUnheardHandoff((sid) => { seen.push(["c", sid]); return true; });
+    seen.length = 0;
+    eq([takeUnheardHandoff("box-9", { done: true }), seen.map((x) => x[0])], [true, ["a", "c"]], "UH5 하나라도 받으면 받음 · 모두에게 묻는다(던진 곳이 뒤를 막지 않는다)");
+    offA(); offB(); offC(); offC();
+    seen.length = 0;
+    eq([takeUnheardHandoff("box-1", { done: true }), seen.length], [false, 0], "UH6 끊은 받을 곳은 묻지 않는다");
+    const fail = op.slice(op.indexOf(".catch((e) => {"), op.indexOf("}, HANDOFF_WAKE_MS);"));
+    ok(/if \(takeUnheardHandoff\(S, \{ done: ans\.r\.done \}\)\) return;/.test(fail) && fail.indexOf("takeUnheardHandoff(") < fail.indexOf("toast(HANDOFF_WAKE_FAIL)"),
+      "UH7 ★ 못 넣었으면 받을 곳에 먼저 묻고, 받았으면 알림을 띄우지 않는다");
+    ok((op.match(/toast\(HANDOFF_WAKE_FAIL\)/g) || []).length === 1, "UH7 받지 않았을 때의 알림은 그대로 한 자리다");
+    const main = readFileSync(join(root, "web/v2/main.ts"), "utf8");
+    const drive = main.slice(main.indexOf("function hubDrive(): HubDrive | null {"), main.indexOf("/** 목록에 세우는 세션인가"));
+    ok(/unheard: \(take\) => onUnheardHandoff\(take\),/.test(drive), "UH8 ★ 가져오기 화면의 다리가 받을 곳을 건다");
+    ok(/watch: \(fn\) => onTabEvent\(\(ev\) => \{ if \(ev\.type === 'handoff' \|\| ev\.type === 'tabs'\) fn\(\); \}\),/.test(drive), "UH8 넘김이 뜨거나 걷히면 가져오기 화면에 알린다");
+    ok(/helper: \(\) => \{\s*\n\s*if \(!data\.loadedAt\) return null;/.test(drive) && /\(data\.hidden \?\? \[\]\)\.filter\(\(s\) => s\.live && s\.alive\)/.test(drive) && /tabsOfSession\(s\.id\)\.some\(\(t\) => !!t\.handoff\)/.test(drive),
+      "UH8 ★ 살아 있는 도우미는 숨은 목록의 떠 있는 행 · 넘김은 그 세션의 어느 탭이든 본다 · 목록을 못 읽었으면 모름");
+    ok(/alive: \(sid\) => \{\s*\n\s*const s = data\.loadedAt \? findSess\(sid\) : undefined;\s*\n\s*return s \? !!\(s\.live && s\.alive\) : null;/.test(drive),
+      "UH8 ★ 떠 있나 — 행이 멈췄다고 할 때만 거짓 · 목록을 못 읽었거나 행이 없으면 모름(방금 연 세션을 멈춘 것으로 보지 않는다)");
+  }
   //  모든 하네스에서 나눈다 — 하네스 이름으로 가르지 않는다.
   const cap = readFileSync(join(root, "src/capabilities/browser.ts"), "utf8");
   ok(/const w = asked > SHORT_WAIT_S \? SHORT_WAIT_S : asked;/.test(cap) && !/SHORT_TOOL_AGENTS/.test(cap), "H13 ★ 넘기기 기다림을 모든 하네스에서 50초씩 나눈다(Codex 만이 아니다)");
