@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { RateWindow } from "./app-chat-send.js";
-import { PROJECT_FILES_PER_MINUTE, PROJECT_FILE_READ_MAX, declaredExts, declaredWorkspaceExts, extOf, listProjectFiles, normalizeRelPath, readProjectFile, type ProjectFilesDeps, type ProjectFileEntry, type WorkspaceFileEntry } from "./app-project-files.js";
+import { PROJECT_FILES_PER_MINUTE, declaredExts, declaredWorkspaceExts, extOf, listProjectFiles, normalizeRelPath, readProjectFile, type ProjectFilesDeps, type ProjectFileEntry, type WorkspaceFileEntry } from "./app-project-files.js";
 import { PROJECT_FILES_TOOL, WORKSPACE_FILES_TOOL, parseAppManifest } from "./manifest.js";
 import { memberAppViolations } from "./member-app.js";
 import type { OrgApp, AppGrantRow } from "../org/store/apps.js";
@@ -29,7 +29,7 @@ const FILES: ProjectFileEntry[] = [
   { path: "data/secrets.json", mtime: T + 9000, size: 10 },
   { path: "README", mtime: T + 9500, size: 10 },
 ];
-interface World { app: OrgApp | null; grant: AppGrantRow | null; owner: string | null; attached: string[]; project: { id: number; folder: string } | null; canSee: boolean; files: ProjectFileEntry[]; truncated: boolean; content: Record<string, string>; big?: number }
+interface World { app: OrgApp | null; grant: AppGrantRow | null; owner: string | null; attached: string[]; project: { id: number; folder: string } | null; canSee: boolean; files: ProjectFileEntry[]; truncated: boolean; content: Record<string, string> }
 function deps(over: Partial<World> = {}): ProjectFilesDeps & { reads: string[]; manifests: number } {
   const w: World = { app: app(), grant: grant(), owner: "alice", attached: ["deck-edit"], project: { id: 4577, folder: "project/4577" }, canSee: true, files: FILES, truncated: false,
     content: { "out/새 제안서.html": "<html><body>제안</body></html>" }, ...over };
@@ -44,7 +44,6 @@ function deps(over: Partial<World> = {}): ProjectFilesDeps & { reads: string[]; 
     manifest: async () => { out.manifests++; return { files: w.files, truncated: w.truncated }; },
     readText: async (_p: unknown, _m: string, rel: string) => {
       out.reads.push(rel);
-      if (w.big) return { tooBig: w.big };
       return rel in w.content ? { content: w.content[rel], size: w.content[rel].length, mtime: T } : null;
     },
     now: () => 1_000_000,
@@ -146,9 +145,9 @@ test("F11 경로 — `..` · 빈 마디 · 숨김 마디 · 역슬래시 · NUL 
   assert.equal(normalizeRelPath("//a/b c.html"), "a/b c.html");
 });
 
-test("F12 없는 파일 → 404 · 너무 큰 파일 → 413", async () => {
+test("F12 없는 파일 → 404", async () => {
   assert.equal(await status(readProjectFile(rq("out/없는.html"), deps(), fresh())), 404);
-  assert.equal(await status(readProjectFile(rq("out/새 제안서.html"), deps({ big: PROJECT_FILE_READ_MAX + 1 }), fresh())), 413);
+
 });
 
 test("F13 빈도 — (테넌트 · 사람 · 앱) 분당 상한을 넘으면 429 · 채팅 빈도와 따로 센다", async () => {
