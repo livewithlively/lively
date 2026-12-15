@@ -514,7 +514,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const trailHost = el('div', { class: 'pn-tlhost' });
   let trailSid: string | null = null;
   let trailW: TimelineHandle | null = null;
-  let trailCut = false;   // #6123 — 지금 발자취가 뒤쪽만 담았나(얇은 판 상한)
+  let trailCut = false;   // #6123 — 지금 발자취가 뒤쪽만 담았나(얇은 판 상한) · #6308 서버 판정(옛 대화가 빠지거나 앞이 잘려도)
+  let trailHeadTitle: string | null | undefined;   // #6308 — 구 서버는 undefined, 첫 지시를 모르면 null
 
   // ── 산출물 열기(#1819 안 A) ─────────────────────────────────────────────────
   //  타임라인은 '무엇이 나왔나'만 안다. **어디로 여는지는 여기가 안다** — 세션 폴더·프로젝트 자료·곁칸을 아는 건 셸이다.
@@ -621,10 +622,13 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //   승인» · 상민님 2026-12-12 신고). 세션의 어느 이름으로든 찾고, 주소는 그 세션의 정본 id 로 묻는다.
     const row = findSessIn(opts.data().sessions, sid) as any;
     trailCut = false;
+    trailHeadTitle = undefined;
     void loadThinTrail(w, { id: (row && row.id) || sid, node: (row && row.node) || null, logId: (row && row.raw && row.raw.claudeSessionId) || null })
       .then((r) => {
         if (dead || trailW !== w) return;
-        trailCut = !!(r.ok && r.from > 0);
+        //  #6308 — 앞이 잘렸나는 서버의 판정(headCut)을 믿는다 — 옛 대화를 빼거나 앞을 잘라 이어 붙이면 from 이 0 이어도 잘린 것이다.
+        trailCut = !!(r.ok && r.headCut);
+        trailHeadTitle = r.ok && r.headCut ? r.headTitle : undefined;
         // 얇은 판마저 상한을 넘긴 초대형 세션 — 앞이 잘렸다는 사실만 조용히 밝힌다.
         if (r.ok && r.from > 0) w.setNote('이 세션이 아주 커서 뒤쪽만 불러왔어요. 앞부분은 가운데 대화에서 보실 수 있습니다.');
       });
@@ -680,6 +684,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     trailHost: () => trailHost,
     trailItems: () => (trailW ? trailW.items() : []),   // #4876 콘솔 — 발자취 재료를 읽기만(그릇은 타임라인 칸의 것)
     trailHeadCut: () => !!trailW && trailCut,            // #6123 — 콘솔의 «처음 시킨 것» 이 뒤쪽만 담은 발자취를 믿지 않게
+    trailHeadTitle: () => (trailW && trailCut ? trailHeadTitle : undefined),   // #6308 — 그때의 «처음» 제목(서버가 준 것)
     // 세션에 딸린 값(웹 주소·편집 중인 파일)의 저장 열쇠. 세션이 없을 때만 프로젝트로 떨어진다(새 세션 자리).
     memKey: () => curSession() || 'p' + id,
     onContent: (fn) => { contentSubs.add(fn); return () => { contentSubs.delete(fn); }; },

@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { claudeIo } from "./claude.js";
 import { localTranscriptFs, type TranscriptFs } from "./transcript-fs.js";
-import { resolveConvChain, readThinChain, convUuidsInDir } from "./conv-chain.js";
+import { resolveConvChain, readThinChain, convUuidsInDir, trailHeadCut, headTitleHeader } from "./conv-chain.js";
 
 let pass = 0;
 const t = async (name: string, fn: () => Promise<void> | void): Promise<void> => { await fn(); pass++; console.log(`ok  ${name}`); };
@@ -151,6 +151,109 @@ await t("[17] 끝난 대화는 두 번 읽어도 같은 답(캐시가 답을 바
   const a = await readThinChain(claudeIo, localTranscriptFs, chain, 8 * MB, "t17");
   const b = await readThinChain(claudeIo, localTranscriptFs, chain, 8 * MB, "t17");
   assert.deepEqual(saysOf(b.ndjson), saysOf(a.ndjson));
+});
+
+// ── #6308 «앞이 잘렸나»(trailHeadCut) — 스크래치 사양 F 표. 판정은 «이 박스가 기록한 가장 오래된 대화를 앞까지 담았나» 다 ──
+//  실측(2026-12-15 #6254): 77.7MB 옛 대화가 사슬에서 빠졌는데 from 은 0 이라 화면이 «처음부터 다 있다» 고 믿고 «처음 시킨 것» 에 «안녕» 을 보였다.
+const W = (...xs: string[]): Set<string> => new Set(xs);
+await t("[F1] 옛 대화 기록 없음 · 지금 대화 안 잘림 → 안 잘림(종전)", () => {
+  assert.equal(trailHeadCut({ oldest: null, whole: W(), curFrom: 0 }), false);
+});
+await t("[F2] 옛 대화 기록 없음 · 지금 대화 앞 잘림 → 잘림(종전)", () => {
+  assert.equal(trailHeadCut({ oldest: null, whole: W(), curFrom: 4096 }), true);
+});
+await t("[F3] ★가장 오래된 기록 대화가 빠졌다(다른 박스도 가진 대화) — from 이 0 이어도 잘림", () => {
+  assert.equal(trailHeadCut({ oldest: u(1), whole: W(u(2)), curFrom: 0 }), true);
+});
+await t("[F4] 가장 오래된 대화를 앞까지 담았다 · 지금 대화 창은 잘렸다(가운데) → 안 잘림", () => {
+  assert.equal(trailHeadCut({ oldest: u(1), whole: W(u(1)), curFrom: 4096 }), false);
+});
+await t("[F5] 가장 오래된 대화를 담았지만 그 앞이 잘렸다(whole 에 없다) → 잘림", () => {
+  assert.equal(trailHeadCut({ oldest: u(1), whole: W(u(2), u(3)), curFrom: 0 }), true);
+});
+await t("[F7] 예산 · 개수 상한으로 더 오래된 대화를 버렸다 → 잘림(가장 오래된 것을 담았다고 해도)", () => {
+  assert.equal(trailHeadCut({ oldest: u(1), whole: W(u(1)), curFrom: 0, dropped: 1 }), true);
+  assert.equal(trailHeadCut({ oldest: null, whole: W(), curFrom: 0, dropped: 2 }), true);
+  assert.equal(trailHeadCut({ oldest: null, whole: W(), curFrom: 0, dropped: 0 }), false);
+});
+await t("[F9] (빈 값) 가장 오래된 대화 id 가 '' · undefined → 종전 판정(curFrom>0)", () => {
+  assert.equal(trailHeadCut({ oldest: "", whole: W(), curFrom: 0 }), false);
+  assert.equal(trailHeadCut({ oldest: undefined, whole: W(), curFrom: 1 }), true);
+});
+
+await t("[F11] 중앙 사슬 — 예산에 걸려 버린 옛 대화 수(dropped)와 보여 줄 수 있었던 가장 오래된 대화(oldest)", async () => {
+  const none: { dropped: number; oldest?: string } = { dropped: -1 };
+  await resolveConvChain(claudeIo, localTranscriptFs, { ...base, exclusive: true, report: none });
+  assert.deepEqual([none.dropped, none.oldest], [0, u(1)], "다 담으면 0 · 가장 오래된 것은 u1");
+  //  예산 = 지금 대화 + 가장 최근 옛 대화(u3) 하나 → u1 · u2 를 버린다
+  const tight: { dropped: number; oldest?: string } = { dropped: -1 };
+  const chain = await resolveConvChain(claudeIo, localTranscriptFs, { ...base, exclusive: true, budget: base.curSize + sizeOf(fC), report: tight });
+  assert.deepEqual(chain.map((c) => c.uuid), [u(3), u(4)]);
+  assert.deepEqual([tight.dropped, tight.oldest], [2, u(1)], "u1 · u2 를 버렸다 · «처음» 은 버린 u1");
+  assert.equal(trailHeadCut({ oldest: null, whole: new Set(), curFrom: 0, dropped: tight.dropped }), true, "그 판은 앞이 잘린 것이다(from 은 0)");
+});
+
+await t("[F11b] 중앙 사슬 — 남의 것 · 폴더에 없는 대화는 «보여 줄 수 있었던 대화» 가 아니다(빈 기록으로 늘 잘리지 않게)", async () => {
+  //  u1 은 다른 박스 것 · 기록엔 폴더에 없는 대화(u9)도 있다 → 후보는 u2 · u3 · 지금 대화 — 다 담기면 안 잘림 · oldest = u2
+  const r: { dropped: number; oldest?: string } = { dropped: -1 };
+  const chain = await resolveConvChain(claudeIo, localTranscriptFs, { ...base, exclusive: true, known: [u(9)], taken: new Set([u(1)]), report: r });
+  assert.deepEqual(chain.map((c) => c.uuid), [u(2), u(3), u(4)]);
+  assert.deepEqual([r.dropped, r.oldest], [0, u(2)]);
+  //  옛 대화 후보가 하나도 없다(공유 폴더 · 증거 없음) → oldest 는 지금 대화
+  const solo: { dropped: number; oldest?: string } = { dropped: -1 };
+  await resolveConvChain(claudeIo, localTranscriptFs, { ...base, exclusive: false, report: solo });
+  assert.deepEqual([solo.dropped, solo.oldest], [0, u(4)]);
+});
+
+
+await t("[F19a] 가장 오래된 기록이 다른 박스에도 있어 본문에서 빠지면 앞이 잘렸다", async () => {
+  const report: { dropped: number; omittedHead?: string } = { dropped: 0 };
+  const chain = await resolveConvChain(claudeIo, localTranscriptFs, {
+    ...base, exclusive: false, known: [u(1), u(2), u(4)], taken: new Set([u(1)]), report,
+  });
+  assert.deepEqual(chain.map((c) => c.uuid), [u(2), u(4)]);
+  assert.equal(report.omittedHead, u(1));
+});
+
+await t("[F19b] 파일은 없지만 저장소에 내용이 있는 옛 대화는 빠진 앞부분이다", async () => {
+  const report: { dropped: number; omittedHead?: string } = { dropped: 0 };
+  const opts = {
+    ...base, exclusive: false, known: [u(8), u(9), u(2), u(4)], report,
+    hasArchivedLog: async (uuid: string) => uuid === u(9),
+  };
+  await resolveConvChain(claudeIo, localTranscriptFs, opts);
+  assert.equal(report.omittedHead, u(9), "기록도 없는 u8은 건너뛴다");
+  await resolveConvChain(claudeIo, localTranscriptFs, { ...opts, known: [u(2), u(9), u(4)] });
+  assert.equal(report.omittedHead, undefined, "가운데 대화만 빠졌으면 앞 기록은 온전하다");
+});
+
+await t("[F19c] 첫 파일 읽기에 실패하면 빠진 앞부분으로 알리고 다음에 재시도한다", async () => {
+  const chain = await resolveConvChain(claudeIo, localTranscriptFs, { ...base, exclusive: true });
+  const broken: TranscriptFs = {
+    ...localTranscriptFs,
+    async read(file, total, fn) {
+      if (file === chain[0].file) throw new Error("fixture: file disappeared");
+      return localTranscriptFs.read(file, total, fn);
+    },
+  };
+  const cap = 8 * MB + 17;
+  const first = await readThinChain(claudeIo, broken, chain, cap, "f19c");
+  assert.equal(first.headReadFailed, true);
+  assert.ok(saysOf(first.ndjson).includes("지금 질문"));
+  const retry = await readThinChain(claudeIo, localTranscriptFs, chain, cap, "f19c");
+  assert.equal(retry.headReadFailed, false);
+  assert.equal(saysOf(retry.ndjson)[0], "첫 질문");
+});
+
+await t("[F13s] «처음» 제목 헤더 꼴 — 200 글자 · 서로게이트 쌍을 가르지 않는다 · 빈 제목은 싣지 않는다", () => {
+  const emoji = "😀";   // 서로게이트 쌍 하나(UTF-16 두 칸)
+  const long = "가".repeat(199) + emoji + "끝";
+  const enc = headTitleHeader(long);
+  assert.ok(enc !== null, "던지지 않고 실린다");
+  assert.equal(decodeURIComponent(enc!), "가".repeat(199) + emoji, "200 글자에서 자르되 쌍을 가르지 않는다");
+  assert.equal(headTitleHeader("  "), null);
+  assert.equal(headTitleHeader(null), null);
+  assert.equal(decodeURIComponent(headTitleHeader("처음 지시")!), "처음 지시");
 });
 
 fs.rmSync(tmp, { recursive: true, force: true });

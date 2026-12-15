@@ -323,7 +323,9 @@ export function consolePart(ctx: PartCtx): Part {
           else { const ck = consoleKind(it); if (ck) { const r = itemRow(Object.assign({}, it, { ck })); r.classList.add('new'); kids.push(r); } }
         }
       }
-      const firstText = firstAskText(asks, { headCut: !!ctx.trailHeadCut?.(), logTitle: s?.logTitle ?? null, chained: !!s?.continuedFrom });   // #6123 — 뒤쪽만 불러온 발자취의 첫 말은 «처음» 이 아니다 · #6254 옮겨 이어 온 세션은 옛 대화의 제목
+      //  #6123 — 뒤쪽만 불러온 발자취의 첫 말은 «처음» 이 아니다 · #6254 옮겨 이어 온 세션은 옛 대화의 제목
+      // #6308 — 응답이 첫 지시를 확인할 수 없다고 알려 오면 이 항목을 숨긴다.
+      const firstText = firstAskText(asks, { headCut: !!ctx.trailHeadCut?.(), headTitle: ctx.trailHeadTitle?.(), logTitle: s?.logTitle, chained: !!s?.continuedFrom });
       if (firstText) kids.push(el('div', { class: 'pn-con-sum' }, el('b', { text: '처음 시킨 것' }), el('div', { class: 'ell3', text: firstText })));
       if (!s?.alive) {
         const last = items.filter((it) => consoleKind(it) && it.kind !== 'say').slice(-3).map((it) => it.label);

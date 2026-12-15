@@ -25,9 +25,11 @@ export function consolePhase(i: { sid: string | null | undefined; prompts: numbe
  *   기록이라 옛 대화의 첫 말까지 닿는다고 믿을 수 없다(옛 대화가 크면 앞이 잘리고, 다른 박스도 가진 대화면 통째로 빠지는데 from 은 0 이다 —
  *   실측: 77.7MB 옛 대화가 빠져 «처음» 이 옮긴 뒤 첫 말 «안녕» 이었다). 그래서 제목이 있으면 제목을 쓴다. 제목이 없으면 종전대로.
  */
-export function firstAskText(asks: ReadonlyArray<{ text: string }>, o: { headCut: boolean; logTitle?: string | null; chained?: boolean }): string | null {
+export function firstAskText(asks: ReadonlyArray<{ text: string }>, o: { headCut: boolean; headTitle?: string | null; logTitle?: string | null; chained?: boolean }): string | null {
   const title = String(o.logTitle || '').trim();
-  if (o.headCut) return title || null;   // 앞이 잘렸는데 제목도 없으면 «처음» 을 모른다 — 틀린 첫 말을 보이지 않는다(격리 리뷰)
+  // 새 서버가 준 첫 지시를 쓴다. null이면 확인할 수 없다는 응답이라 현재 대화 제목도 쓰지 않는다.
+  // 헤더가 없던 서버에는 종전 기록 제목을 쓴다.
+  if (o.headCut) return (o.headTitle === undefined ? title : o.headTitle?.trim()) || null;
   if (o.chained && title) return title;
   const first = asks.length ? String(asks[0].text || '').trim() : '';
   return first || title || null;
