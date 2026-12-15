@@ -1163,4 +1163,5 @@
   .pn-ctx-i .pn-ctx-hint { grid-column: 2 / -1; margin-left: 0; font-size: 13px; line-height: 18px; white-space: normal; }
   .pn-ctx-i .pn-ctx-chev { grid-column: 3; grid-row: 1; }
   .v2-inbox .v2-now-h > .v2-k { font-family: inherit; font-size: 15px; line-height: 21px; letter-spacing: 0; text-transform: none; }
+  .hlayer-head > .hint-i { width: 44px; height: 44px; }
 }
