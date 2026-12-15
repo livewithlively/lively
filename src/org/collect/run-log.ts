@@ -9,8 +9,8 @@
 import { itemsPool, withTx } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
-import type { CollectPlan } from "./collect-plan.js";
-import { classifyRunOutcome, runMetricsOf, summarizeRuns, type RunOutcome, type RunStatRow, type RunStats } from "./run-outcome.js";
+import type { CollectMode, CollectPlan } from "./collect-plan.js";
+import { classifyRunOutcome, gatewayExit, runMetricsOf, summarizeRuns, type RunOutcome, type RunStatRow, type RunStats } from "./run-outcome.js";
 import { collectProviderOf, type CollectProvider } from "./run-provider.js";
 
 /** 보관 — 90일 지난 실행은 지운다(지표 화면은 30일까지 본다). */
@@ -24,7 +24,8 @@ async function purgeOld(now: number): Promise<void> {
   const k = currentTenant()?.id ?? " solo";
   if (now - (purgedAt.get(k) ?? 0) < 3600_000) return;
   purgedAt.set(k, now);
-  await itemsPool.query(`DELETE FROM collect_run WHERE started_at < $1`, [new Date(now - COLLECT_RUN_KEEP_DAYS * 86400_000)]);
+  await itemsPool.query(`DELETE FROM collect_run WHERE started_at < $1
+    AND (plan->>'execution' IS DISTINCT FROM 'direct' OR plan->>'reaped' = 'true')`, [new Date(now - COLLECT_RUN_KEEP_DAYS * 86400_000)]);
 }
 
 /** 앱 이름 목록 — 12개 · 64자까지(표면 입력과 같은 상한). 끝 기록의 앱은 그 사람 홈의 요약에서 온다. */
@@ -44,25 +45,44 @@ export interface DirectRunRow {
   ingest: Record<string, unknown> | null;
 }
 
-/** 직접 실행은 DB 행이 있어야 출력의 주인과 계획을 복구할 수 있다. 설치 전에 기록하고, 다른 게이트웨이의 시작과도 직렬화한다. */
-export async function reserveDirectRun(o: {
-  runId: string; member: string; plan: DirectRunPlan; apps: string[]; started: Date; deadline: Date;
-}): Promise<boolean> {
-  const lock = JSON.stringify(["collect-direct", currentTenant()?.id ?? null, o.member]);
-  return withTx(async (q) => {
+interface CollectRunReservation {
+  runId: string; member: string; mode: CollectMode; plan: DirectRunPlan | CollectPlan | null;
+  apps: readonly string[]; model: string; started: Date; deadline: Date;
+}
+
+/** 모델 실행과 직접 실행 모두 같은 구성원 예약을 쓴다. 시작하기 전부터 저장 차례가 끝날 때까지 다른 게이트웨이의 시작도 기다린다. */
+export async function reserveCollectRun(o: CollectRunReservation): Promise<boolean> {
+  const lock = JSON.stringify(["collect-run", currentTenant()?.id ?? null, o.member]);
+  const reserved = await withTx(async (q) => {
     await q.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lock]);
     const running = await q.query(
       `SELECT 1 FROM collect_run WHERE member_id = $1 AND (
          (outcome IS NULL AND COALESCE(deadline_at, started_at + interval '63 minutes') > now())
-         OR (ingest->>'state' = 'running' AND (ingest->>'at')::timestamptz > now() - interval '15 minutes')
-       ) LIMIT 1`, [o.member]);
+         OR (mode IN ('listing','collect') AND ingest IS NULL AND ended_at >= now() - make_interval(mins => $2::int))
+         OR (ingest->>'state' = 'running' AND (ingest->>'at')::timestamptz >= now() - make_interval(mins => $2::int))
+       ) LIMIT 1`, [o.member, INGEST_STALE_MIN]);
     if (running.rows.length) return false;
     await q.query(
-      `INSERT INTO collect_run(run_id, member_id, started_at, apps, mode, plan, deadline_at)
-       VALUES($1,$2,$3,$4::text[],$5,$6::jsonb,$7)`,
-      [o.runId, o.member, o.started, appsOf(o.apps), o.plan.mode, JSON.stringify(o.plan), o.deadline]);
+      `INSERT INTO collect_run(run_id, member_id, started_at, apps, mode, plan, deadline_at, model)
+       VALUES($1,$2,$3,$4::text[],$5,$6::jsonb,$7,$8)`,
+      [o.runId, o.member, o.started, appsOf(o.apps), o.mode, o.plan == null ? null : JSON.stringify(o.plan), o.deadline, o.model]);
     return true;
   });
+  if (reserved) void purgeOld(o.started.getTime()).catch(() => logger.warn({ runId: o.runId }, "[collect-run] 이전 기록 정리 실패"));
+  return reserved;
+}
+
+/** 시작이 실패로 확정된 예약을 닫는다. 결과 작성에 실패했으면 마감 뒤 상태 확인이 이어받는다. */
+export async function failReservedCollectStart(o: { runId: string; member: string; mode: CollectMode; started: Date }): Promise<boolean> {
+  try {
+    const ended = await recordRunEnd({ runId: o.runId, member: o.member, exit: gatewayExit("runner-gone"), summary: null, by: "gateway", startedAt: o.started });
+    if (ended === "error") return false;
+    if (o.mode !== "probe") await finishIngest(o.runId, { state: "failed", mode: o.mode, error: "수집 실행을 시작하지 못했습니다" });
+    return true;
+  } catch {
+    logger.warn({ runId: o.runId }, "[collect-run] 시작 실패 기록을 남기지 못했다. 다음 상태 확인에서 다시 처리한다");
+    return false;
+  }
 }
 
 export async function getDirectRun(runId: string, member: string): Promise<DirectRunRow | null> {

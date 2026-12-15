@@ -65,12 +65,14 @@ await t("H3 도중에 죽으면 기다리던 호출도 그 뒤 호출도 곧바�
   });
 });
 await t("H4 응답이 없으면 그 호출만 timeout · 늦게 온 답이 다음 호출의 답이 되지 않는다", async () => {
-  for (const k of KINDS) await withChannel(k, { silentAt: 1, lateMs: 150 }, async (ch) => {
+  const second = { message: "두 번째 응답" };
+  for (const k of KINDS) await withChannel(k, { silentAt: 1, lateOnNext: true, tools: { read_email: second } }, async (ch) => {
     await ready(ch);
     const a = await call(ch, {}, 60);
-    await new Promise((ok) => setTimeout(ok, 250));
     const b = await call(ch);
-    assert.deepEqual([a.ok ? "ok" : a.code, b.ok && JSON.stringify(b.response).includes("late")], ["timeout", false], k);
+    assert.equal(a.ok ? "ok" : a.code, "timeout", k);
+    const text = JSON.stringify(second);
+    assert.deepEqual(b, { ok: true, response: k === "codex" ? text : [{ type: "text", text }] }, k);
   });
 });
 await t("H5 큰 답(한글 70만 자 · 2MB)이 글자 가운데서 잘린 조각으로 와도 그대로다", async () => {

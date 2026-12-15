@@ -30,7 +30,7 @@ if (F.stderr) process.stderr.write(F.stderr);
 if (F.mute) process.stdin.resume();
 if (F.exitNow) process.exitCode = 1, process.stdin.destroy();
 const say = (o) => process.stdout.write(JSON.stringify(o) + "\n");
-let n = 0, status = 0, asked = 0;
+let n = 0, status = 0, asked = 0, lateId = null;
 const held = [], waiting = new Map();
 const result = (r) => (r && r.raw !== undefined ? r.raw : r && r.err ? { content: [{ type: "text", text: r.err }], isError: true } : codex ? { content: [{ type: "text", text: "Action completed." }], structuredContent: r, isError: false } : { content: [{ type: "text", text: JSON.stringify(r) }] });
 const answer = (id, r) => { const o = r && r.fail ? (codex ? { jsonrpc: "2.0", id, error: { code: r.code || -32000, message: r.fail } } : { type: "control_response", response: { subtype: "error", request_id: id, error: r.fail } })
@@ -41,7 +41,8 @@ function call(id, tool, args) {
   const r = Array.isArray(list) ? list[Math.min(list.length, (waiting.get(tool) || 0) + 1) - 1] : list;
   waiting.set(tool, (waiting.get(tool) || 0) + 1);
   if (F.dieAt === n) process.exit(3);
-  if (F.silentAt === n) { if (F.lateMs) setTimeout(() => say(answer(id, { late: true })), F.lateMs); return; }
+  if (F.silentAt === n) { if (F.lateOnNext) lateId = id; return; }
+  if (lateId !== null) { say(answer(lateId, { late: true })); lateId = null; }
   if (F.reverse) { held.push([id, args]); if (held.length === F.reverse) for (const [i, a] of held.reverse()) say(answer(i, { echo: a.q })); return; }
   if (F.ask) { const q = "q" + (++asked); waiting.set(q, () => say(answer(id, { ok: 1 })));
     if (codex) { say({ jsonrpc: "2.0", id: q, method: asked === 1 ? "mcpServer/elicitation/request" : "item/commandExecution/requestApproval", params: {} }); }

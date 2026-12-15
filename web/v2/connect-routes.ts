@@ -19,7 +19,7 @@ import {
 } from '../lib/connect-routes-view.js';
 import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
 import { openMeModal } from './me-modal.js';
-import { renderAppClaude } from './connect-board.js';
+import { renderAppClaude, renderChatgptMailUnits } from './connect-board.js';
 
 export interface ConnectAppStatus extends ConnectAppIn {
   can_register: boolean;
@@ -298,7 +298,7 @@ function aiConnectBlurb(label: string, state: string): string {
 /** (#5999) ChatGPT 길을 맡길 때의 한 줄 — 누가 무엇을 하고 사람 몫이 무엇인지. */
 function aiViaBlurb(r: RouteIn): string {
   const ai = aiBrand(r);
-  return `[${ai} 로 ${r.state === 'reconnect' ? '다시 ' : ''}연결]을 누르면 AI가 옆 브라우저에서 ${ai} 에 대신 연결해요. 로그인만 해 주시면 돼요.`;
+  return `[${ai} 로 ${r.state === 'reconnect' ? '다시 ' : ''}연결]을 누르면 AI가 옆 브라우저에서 ${ai} 에 대신 연결해요. 로그인이나 권한 확인이 필요할 때 알려 드려요.`;
 }
 
 /** (#5999) 내가 꺼 둔 길의 한 줄 — 다시 켜면 무엇이 일어나고 무엇이 그대로인지. */
@@ -391,13 +391,18 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
             title: `${ai} 웹의 앱 화면을 엽니다. 라이블리에 로그인해 둔 그 ${ai} 계정이어야 해요.` }));
         }
       }
-      if (r.state === 'connected' && routeCollects(r) && ctx.aiVia) {
-        acts.appendChild(btn('지메일 모으기 시작', () => ctx.aiVia!('chatgpt'), true));
+      if (r.state === 'connected' && routeCollects(r)) {
+        if (ctx.aiVia) acts.appendChild(btn('지메일 모으기 시작', () => ctx.aiVia!('chatgpt'), true));
+        else body.append(el('p', { class: 'cn-rt-bl', text: '데스크톱 앱의 가져오기에서 지메일 수집을 켤 수 있어요.' }));
       }
-      if (r.state === 'collecting' && !plain) acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));
       acts.appendChild(refreshBtn(ctx.reload, 'chatgpt'));
     }
     body.append(acts);
+    if (r.state === 'collecting') {
+      const units = el('div');
+      body.append(units);
+      return () => { void renderChatgptMailUnits(units, ctx.reload); };
+    }
     return null;
   } else if (r.kind === 'ai') {
     //  (#5999) 내가 꺼 둔 길 — [다시 켜기] 하나. 관리자가 끈 길 · 못 읽은 길은 종전대로 단추가 없다(내가 켤 수 없다).

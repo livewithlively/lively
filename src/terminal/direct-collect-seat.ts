@@ -1,13 +1,13 @@
 // 직접 수집의 실행과 회수. 호출자는 DB 실행 행에서 워크스페이스·구성원 소유권을 확인하고 결과를 저장한 뒤 회수한다.
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { LivelyUser } from "../context.js";
 import { execTopology } from "../exec-topology.js";
 import { HttpError } from "../http-error.js";
 import { callTaskOp, lastEndLine, sandboxAvailable, sandboxDataRoot, sandboxOpSock } from "../node/sandbox-task.js";
-import { localTaskFs, type TaskRead } from "../node/tasks.js";
+import { localTaskFs, type TaskRead, type TaskReadReq } from "../node/tasks.js";
 import { readDirectJob, readDirectOutput, type DirectJob, type DirectOutput } from "../org/collect/direct/job.js";
 import { planProviderOf } from "../org/collect/run-provider.js";
 import { currentTenant } from "../org/tenant-context.js";
@@ -29,7 +29,7 @@ const MAX_JOB_BYTES = 4 * 1024 * 1024; // lvly-cloud collect 프로필의 입력
 export const DIRECT_COLLECT_MANAGED_MAX_JOB_SEC = 1800 - EXIT_GRACE_SEC;
 
 export type DirectCollectSeatState =
-  | { state: "missing" | "running" }
+  | { state: "missing" | "running" | "unknown" }
   | { state: "done"; output: DirectOutput; exit: number | null; reason?: string };
 
 /** op 응답이 유실됐고 실행 성립 여부도 아직 확인되지 않았다. 호출자가 DB 행을 유지하면 조회로 이어받을 수 있다. */
@@ -95,20 +95,45 @@ function managedCoords(slug: string, digest: string, root: string): Coordinates 
 }
 const noncePrefix = (digest: string): string => digest.slice(13, 45);
 const freshNonce = (digest: string): string => noncePrefix(digest) + randomBytes(16).toString("hex");
-const ownNonce = (digest: string, nonce: unknown): nonce is string =>
-  typeof nonce === "string" && /^[0-9a-f]{64}$/.test(nonce) && nonce.startsWith(noncePrefix(digest));
 const outFile = (c: Coordinates, name: string): string => path.join(c.dir, "out", name);
 const metaRead = (c: Coordinates) => ({ key: "meta", path: outFile(c, "meta.json"), max: META_MAX });
 const readExitCode = (value: unknown): number | null =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 255 ? value : null;
+// 연결 또는 실행기 기동 자체가 거절된 오류는 요청 본문이 전달되기 전에 난다.
+const launchUndelivered = (code: unknown): boolean =>
+  code === "ENOENT" || code === "ECONNREFUSED" || code === "EACCES" || code === "EPERM" || code === "ENOTSOCK";
 
-function readManagedMeta(c: Coordinates, read: TaskRead | null | undefined): Meta | null {
-  const m = parseMeta(read);
+async function pathAbsent(file: string): Promise<boolean> {
+  try { await lstat(file); return false; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+}
+
+/** 공용 task_fs의 null은 부재와 실패를 함께 뜻한다. 부재를 확인하지 못하면 종결에 쓰지 않는다. */
+async function managedFiles(d: SeatDeps, requests: TaskReadReq[]): Promise<Record<string, TaskRead | null>> {
+  const files = await d.readMany(requests);
+  for (const r of requests) {
+    const file = files[r.key];
+    if (file === null && await pathAbsent(r.path)) continue;
+    if (!file || file.buf.length !== Math.min(file.size, r.max)) throw new Error("직접 수집 실행 파일 읽기 실패");
+  }
+  return files;
+}
+
+type ManagedMeta = { state: "empty" | "unknown" | "foreign" } | { state: "owned"; meta: Meta };
+async function readManagedMeta(c: Coordinates, d: SeatDeps): Promise<ManagedMeta> {
+  const { meta: file } = await managedFiles(d, [metaRead(c)]);
+  if (file === null) return { state: "empty" };
+  const m = parseMeta(file);
   if (m?.v !== 1 || m.unit !== c.unit || m.slug !== c.slug || m.task_id !== c.taskId || m.attempt !== ATTEMPT
       || m.profile !== PROFILE || m.mark !== MARK || (m.harness !== "claude" && m.harness !== "codex")
-      || !ownNonce(c.digest, m.nonce) || typeof m.created_at !== "string") return null;
+      || typeof m.nonce !== "string" || !/^[0-9a-f]{64}$/.test(m.nonce) || typeof m.created_at !== "string") return { state: "unknown" };
   const created = Date.parse(m.created_at);
-  return Number.isFinite(created) ? { nonce: m.nonce, harness: m.harness, created } : null;
+  if (!Number.isFinite(created)) return { state: "unknown" };
+  if (!m.nonce.startsWith(noncePrefix(c.digest))) return { state: "foreign" };
+  return { state: "owned", meta: { nonce: m.nonce, harness: m.harness, created } };
 }
 
 type End = NonNullable<ReturnType<typeof lastEndLine>>;
@@ -117,8 +142,7 @@ type Observation =
   | { state: "staging" | "live"; meta: Meta }
   | { state: "ended"; meta: Meta; end: End | null };
 
-function endOf(tail: TaskRead | null | undefined, meta: Meta): End | null {
-  if (!tail) return null;
+function endOf(tail: TaskRead, meta: Meta): End | null {
   // 꼬리의 첫 줄은 중간부터 읽었을 수 있고, 마지막 개행 전까지만 완성된 줄이다.
   let b = tail.buf;
   if (tail.size > b.length) b = b.subarray(b.indexOf(10) + 1);
@@ -126,27 +150,35 @@ function endOf(tail: TaskRead | null | undefined, meta: Meta): End | null {
 }
 
 async function managedObserve(c: Coordinates, d: SeatDeps): Promise<Observation> {
-  const readMeta = () => d.readMany([metaRead(c)]);
-  const readEnd = async (meta: Meta) => endOf((await d.readMany([
-    { key: "tail", path: outFile(c, "stream.jsonl"), max: 8192, tail: true },
-  ])).tail, meta);
-  const first = await readMeta();
-  const m = readManagedMeta(c, first.meta);
-  if (first.meta && !m) return { state: "foreign" };
+  const readEnd = async (meta: Meta) => {
+    const { tail } = await managedFiles(d, [{ key: "tail", path: outFile(c, "stream.jsonl"), max: 8192, tail: true }]);
+    // op는 스트림을 메타보다 먼저 만든다. 둘의 관측이 어긋나면 다시 읽어야 한다.
+    if (!tail) throw new Error("직접 수집 종료 스트림을 확인하지 못했습니다");
+    return endOf(tail, meta);
+  };
+  const first = await readManagedMeta(c, d);
+  if (first.state === "foreign" || first.state === "unknown") return { state: first.state };
+  const m = first.state === "owned" ? first.meta : null;
   const end = m && await readEnd(m);
   if (end) return { state: "ended", meta: m, end };
   const st = await d.op({ op: "status", unit: c.unit }, {}, { timeoutMs: 5000 });
-  if (!st.ok || st.unit !== c.unit) return m ? { state: "staging", meta: m } : { state: "unknown" };
-  // status가 끝을 봤다면 종료 줄을 다시 읽는다. 앞의 파일 조회와 상태 조회 사이에 붙었을 수 있다.
-  const live = st.load === "loaded" && ["active", "activating", "deactivating", "reloading"].includes(String(st.active));
+  if (!st.ok || st.unit !== c.unit) return { state: "unknown" };
+  const live = st.load === "loaded" && typeof st.active === "string" && ["active", "activating", "deactivating", "reloading"].includes(st.active);
+  const gone = st.load === "not-found" && st.active === "inactive";
+  const failed = st.load === "loaded" && st.active === "failed";
+  const inactive = st.load === "loaded" && st.active === "inactive";
+  if (!live && !gone && !failed && !inactive) return { state: "unknown" };
   if (live && m) return { state: "live", meta: m };
-  const last = await readMeta();
-  const meta = readManagedMeta(c, last.meta);
-  if (last.meta && (!meta || (m && m.nonce !== meta.nonce))) return { state: "foreign" };
-  if (!meta) return st.load === "not-found" && !m ? { state: "empty" } : { state: "unknown" };
+  // status가 끝을 봤다면 종료 줄을 다시 읽는다. 앞의 파일 조회와 상태 조회 사이에 붙었을 수 있다.
+  const last = await readManagedMeta(c, d);
+  if (last.state !== "owned") {
+    if (!m && gone && last.state === "empty" && await pathAbsent(c.dir)) return { state: "empty" };
+    return { state: "unknown" };
+  }
+  const meta = last.meta;
+  if (m && m.nonce !== meta.nonce) return { state: "unknown" };
   const lastEnd = await readEnd(meta);
-  if (lastEnd || st.active === "failed"
-      || ((st.load === "not-found" || st.active === "inactive") && d.now() - meta.created >= STAGING_MS)) {
+  if (lastEnd || failed || ((gone || inactive) && d.now() - meta.created >= STAGING_MS)) {
     return { state: "ended", meta, end: lastEnd };
   }
   return { state: live ? "live" : "staging", meta };
@@ -171,16 +203,17 @@ function completed(stream: Buffer, clipped: boolean, exit: number | null, result
 
 async function readManaged(c: Coordinates, d: SeatDeps): Promise<DirectCollectSeatState> {
   const st = await managedObserve(c, d);
-  if (st.state !== "ended") return { state: st.state === "empty" || st.state === "foreign" ? "missing" : "running" };
+  if (st.state === "empty" || st.state === "foreign") return { state: "missing" };
+  if (st.state === "live") return { state: "running" };
+  if (st.state !== "ended") return { state: "unknown" };
   if (!st.end) return lost();
-  const got = await d.readMany([
+  const { stream } = await managedFiles(d, [
     { key: "stream", path: outFile(c, "stream.jsonl"), max: OUTPUT_MAX },
-    metaRead(c),
   ]);
-  if (readManagedMeta(c, got.meta)?.nonce !== st.meta.nonce) return { state: "missing" };
+  const checked = await readManagedMeta(c, d);
+  if (!stream || checked.state !== "owned" || checked.meta.nonce !== st.meta.nonce) return { state: "unknown" };
   const exit = st.end.exit_code === "exited" && /^(0|[1-9]\d{0,2})$/.test(st.end.exit_status) ? readExitCode(Number(st.end.exit_status)) : null;
-  const stream = got.stream;
-  return completed(stream?.buf ?? Buffer.alloc(0), !stream || stream.size !== stream.buf.length, exit, st.end.result);
+  return completed(stream.buf, stream.size > stream.buf.length, exit, st.end.result);
 }
 
 // 셀프호스트의 파일 작업과 실행 감독은 모두 box-spawn으로 내려간 구성원 UID에서 한다.
@@ -219,35 +252,54 @@ const bounded = (dir, name, cap) => {
       if (!n) break;
       offset += n;
     }
-    return { data: data.subarray(0, offset), clipped: offset !== s.size };
+    if (offset !== data.length) throw new Error();
+    return { data, clipped: data.length < s.size };
   } finally { fs.closeSync(fd); }
 };
 const readJson = (dir, name) => {
   const got = bounded(dir, name, ${META_MAX});
-  if (!got || got.clipped) return null;
-  try { return JSON.parse(got.data.toString("utf8")); } catch { return null; }
+  if (!got) return null;
+  if (got.clipped) throw new Error();
+  const value = JSON.parse(got.data.toString("utf8"));
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+  return value;
 };
 const pidStamp = (pid) => {
-  try {
-    process.kill(pid, 0);   // 살아 있는지만 확인한다. 이 pid에 종료 신호를 보내지 않는다.
-    if (process.platform !== "linux") return "alive";
-    const raw = fs.readFileSync("/proc/" + pid + "/stat", "utf8");
-    const fields = raw.slice(raw.lastIndexOf(")") + 2).split(" ");
-    return fields[0] === "Z" ? null : fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() + ":" + fields[19];
-  } catch { return null; }
+  try { process.kill(pid, 0); } catch (e) {
+    if (e.code === "ESRCH") return null;
+    throw e;
+  }
+  if (process.platform !== "linux") return "alive";
+  const raw = fs.readFileSync("/proc/" + pid + "/stat", "utf8");
+  const fields = raw.slice(raw.lastIndexOf(")") + 2).split(" ");
+  if (!/^\d+$/.test(fields[19] ?? "")) throw new Error();
+  if (fields[0] === "Z" || fields[0] === "X") return null;
+  const boot = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  if (!boot) throw new Error();
+  return boot + ":" + fields[19];
 };
 function supervise(dir, nonce, runtimeSec) {
   const cwd = file(dir, "work");
   const credentials = file(dir, "credentials");
-  if (readJson(dir, "meta.json")?.nonce !== nonce) return;
+  const meta = readJson(dir, "meta.json");
+  if (meta?.nonce !== nonce) return;
   const finish = (code, result, clipped) => {
     fs.rmSync(credentials, { recursive: true, force: true });
     fs.rmSync(cwd, { recursive: true, force: true });
     commit(dir, "exit.json", { nonce, code, clipped, result });
   };
-  if (readJson(dir, "stop.json")?.nonce === nonce) return finish(null, "canceled", true);
+  const stopRequested = () => {
+    try { return readJson(dir, "stop.json")?.nonce === nonce; }
+    catch { return false; } // 같은 시각에 취소 파일을 쓰고 있으면 다음 조회에서 다시 본다.
+  };
   commit(dir, "worker.json", { nonce, pid: process.pid, stamp: pidStamp(process.pid) });
   const fd = fs.openSync(file(dir, "stream.jsonl"), "wx", 0o600);
+  const canceled = stopRequested();
+  // worker가 없는 채 준비 유예를 넘긴 일감은 조회 쪽에서 유실로 확정할 수 있다.
+  if (canceled || Date.now() - meta.created >= ${STAGING_MS}) {
+    fs.closeSync(fd);
+    return finish(null, canceled ? "canceled" : "timeout", true);
+  }
   const child = spawn(process.execPath, [file(dir, "run.mjs")], {
     cwd, env: { ...process.env, HOME: cwd, TMPDIR: cwd, CREDENTIALS_DIRECTORY: credentials },
     stdio: ["ignore", "pipe", "ignore"],
@@ -271,7 +323,7 @@ function supervise(dir, nonce, runtimeSec) {
   child.on("error", () => {});
   const timeout = setTimeout(() => interrupt("timeout"), runtimeSec * 1000);
   const poll = setInterval(() => {
-    try { if (readJson(dir, "stop.json")?.nonce === nonce) interrupt("canceled"); } catch {}
+    if (stopRequested()) interrupt("canceled");
   }, 250);
   child.on("close", (code) => {
     clearInterval(poll);
@@ -322,16 +374,25 @@ async function command(i) {
     fs.rmdirSync(dir);
     return { state: "missing" };
   }
-  if (!meta || !/^[0-9a-f]{64}$/.test(meta.nonce) || !meta.nonce.startsWith(i.digest.slice(13, 45))) return { state: "unknown" };
-  const end = readJson(dir, "exit.json");
-  const worker = readJson(dir, "worker.json");
-  if (worker && worker.nonce !== meta.nonce) return { state: "unknown" };
-  const live = worker?.nonce === meta.nonce && Number.isSafeInteger(worker.pid) && worker.pid > 1
-    && typeof worker.stamp === "string" && pidStamp(worker.pid) === worker.stamp;
-  const done = end?.nonce === meta.nonce;
-  const starting = !worker && Date.now() - meta.created < ${STAGING_MS};
+  if (!meta || !/^[0-9a-f]{64}$/.test(meta.nonce) || !meta.nonce.startsWith(i.digest.slice(13, 45))
+      || !Number.isFinite(meta.created) || (meta.harness !== "claude" && meta.harness !== "codex")) return { state: "unknown" };
+  let end = readJson(dir, "exit.json");
+  let live = false, starting = false;
+  if (!end) {
+    const expired = Date.now() - meta.created >= ${STAGING_MS};
+    const worker = readJson(dir, "worker.json");
+    if (worker && (worker.nonce !== meta.nonce || !Number.isSafeInteger(worker.pid) || worker.pid <= 1
+      || typeof worker.stamp !== "string" || !worker.stamp)) return { state: "unknown" };
+    live = !!worker && pidStamp(worker.pid) === worker.stamp;
+    starting = !worker && !expired;
+    // 감독 프로세스가 조회 중에 끝났다면 먼저 못 본 종료 파일이 지금은 있을 수 있다.
+    if (!live && !starting) end = readJson(dir, "exit.json");
+  }
+  if (end && (end.nonce !== meta.nonce || typeof end.clipped !== "boolean"
+      || (end.code !== null && (!Number.isInteger(end.code) || end.code < 0 || end.code > 255))
+      || !["success", "failure", "canceled", "timeout"].includes(end.result))) return { state: "unknown" };
   if (i.op === "reap") {
-    if (!done && (live || starting)) {
+    if (!end && (live || starting)) {
       if (i.stop) {
         try { writeNew(file(dir, "stop.json"), JSON.stringify({ nonce: meta.nonce })); }
         catch (e) { if (e.code !== "EEXIST") throw e; }
@@ -341,10 +402,15 @@ async function command(i) {
     fs.rmSync(dir, { recursive: true, force: true });
     return { state: "missing" };
   }
-  if (done) {
-    const out = i.op === "read" ? bounded(dir, "stream.jsonl", ${OUTPUT_MAX}) : null;
+  if (end) {
+    if (i.op !== "read") return { state: "done", harness: meta.harness };
+    const out = bounded(dir, "stream.jsonl", ${OUTPUT_MAX});
+    // 종전 감독기는 러너를 열기 전에 취소되면 worker와 stream 없이 종료 파일만 남겼다.
+    if (!out && !(end.result === "canceled" && end.code === null && end.clipped && !stat(file(dir, "worker.json")))) {
+      return { state: "unknown" };
+    }
     return { state: "done", harness: meta.harness, exit: end.code, result: end.result,
-      stream: out?.data.toString("base64"), clipped: end.clipped || !out || out.clipped };
+      stream: out?.data.toString("base64") ?? "", clipped: end.clipped || out?.clipped === true };
   }
   return { state: live ? "running" : starting ? "starting" : "lost", harness: meta.harness };
 }
@@ -379,11 +445,13 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults) {
     const c = at.managed;
     const nonce = freshNonce(at.digest);
     let owner: Awaited<ReturnType<SeatDeps["ownerHome"]>> = null;
-    const localCheck = (op: string) => d.member<LocalResult>(owner!.osUser, LOCAL_JS, { op, home: owner!.home, digest: at.digest }, { timeoutMs: 10_000 });
+    const localCheck = () => d.member<LocalResult>(owner!.osUser, LOCAL_JS, { op: "status", home: owner!.home, digest: at.digest }, { timeoutMs: 10_000 });
+    const knownLocalStart = (r: LocalResult | null): boolean =>
+      r?.harness === harness && ["running", "done", "lost"].includes(r.state);
     if (c) {
       const same = await managedObserve(c, d);
       if ((same.state === "live" || same.state === "ended") && same.meta.harness === harness) return;
-      if (same.state === "staging" || same.state === "unknown") throw new DirectCollectStartUnconfirmedError();
+      if (same.state === "staging" || same.state === "unknown") throw new HttpError(503, "직접 수집 실행 자리의 기존 상태를 확인하지 못했습니다");
       if (same.state !== "empty") throw new HttpError(409, "직접 수집 실행 자리가 다른 실행에 쓰이고 있습니다");
       if (!d.sandboxAvailable()) throw new HttpError(503, "관리형 직접 수집 실행 자리를 사용할 수 없습니다");
       const hello = await d.op({ op: "hello" }, {}, { timeoutMs: 5000 });
@@ -394,10 +462,10 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults) {
     } else {
       owner = await d.ownerHome(user);
       if (!owner) throw new HttpError(409, "중앙 호스트에 구성원 전용 실행 홈이 없습니다");
-      const prior = await localCheck("status");
+      const prior = await localCheck();
       if (prior.state !== "missing") {
-        if (["running", "done", "lost"].includes(prior.state) && prior.harness === harness) return;
-        throw new DirectCollectStartUnconfirmedError();
+        if (knownLocalStart(prior)) return;
+        throw new HttpError(503, "구성원 실행 홈의 기존 상태를 확인하지 못했습니다");
       }
     }
     const runtimeSec = job.timeoutSec + EXIT_GRACE_SEC;
@@ -414,11 +482,16 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults) {
           env: { LIVELY_HARNESS: harness, LVLY_TENANT_SLUG: c.slug }, limits: { runtime_sec: runtimeSec },
         }, { files: [{ name: "run.mjs", data: runner }, { name: "job.json", data: config }],
           creds: [{ name: "login", data: login }] }, { timeoutMs: LAUNCH_WAIT_MS })
-          .catch(() => ({ ok: false, code: "op_unreachable", unit: undefined, task_dir: undefined }));
+          .catch((error: unknown) => ({
+            ok: false, code: "op_unreachable", unit: undefined, task_dir: undefined, error: (error as NodeJS.ErrnoException | null)?.code,
+          }));
         if (r.ok && r.unit === c.unit && r.task_dir === c.dir) return;
         if (r.code === "busy") throw new HttpError(429, "중앙 직접 수집 실행 자리가 가득 찼습니다");
+        if (r.code === "op_unreachable" && launchUndelivered(r.error)) {
+          throw new HttpError(503, "중앙 실행기에 직접 수집 시작 요청을 보내지 못했습니다");
+        }
         if (r.ok || r.code === "exists" || r.code === "internal" || (typeof r.code === "string" && r.code.startsWith("op_"))) {
-          const same = await managedObserve(c, d);
+          const same = await managedObserve(c, d).catch(() => ({ state: "unknown" } as const));
           if ((same.state === "live" || same.state === "ended") && same.meta.harness === harness
               && (r.code === "exists" || same.meta.nonce === nonce)) return;
           throw new DirectCollectStartUnconfirmedError();
@@ -428,9 +501,15 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults) {
       const r = await d.member<LocalResult>(owner.osUser, LOCAL_JS, {
         op: "start", home: owner.home, digest: at.digest, nonce, harness, runtimeSec,
         runner: runner.toString("base64"), job: config.toString("utf8"), login: login.toString("utf8"), script: LOCAL_JS,
-      }, { timeoutMs: 10_000 }).catch(() => localCheck("status").catch(() => null));
-      if (r && ["running", "done", "lost"].includes(r.state) && r.harness === harness) return;
+      }, { timeoutMs: 10_000 }).catch((error: unknown) => {
+        if (launchUndelivered((error as NodeJS.ErrnoException | null)?.code)) {
+          throw new HttpError(503, "구성원 실행 홈에 직접 수집 시작 요청을 보내지 못했습니다");
+        }
+        return null;
+      });
+      if (knownLocalStart(r)) return;
       if (r?.state === "error") throw new HttpError(503, "구성원 실행 홈에서 직접 수집을 시작하지 못했습니다");
+      if (knownLocalStart(await localCheck().catch(() => null))) return;
       throw new DirectCollectStartUnconfirmedError();
     } finally { login.fill(0); }
   }
@@ -449,20 +528,20 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults) {
       return p;
     },
     async read(user: LivelyUser, runId: string): Promise<DirectCollectSeatState> {
-      const at = location(user, runId);
-      if (!at) return { state: "missing" };
-      if (starting.has(at.digest)) return { state: "running" };
-      if (at.managed) return readManaged(at.managed, d).catch(() => ({ state: "running" }));
       try {
+        const at = location(user, runId);
+        if (!at || starting.has(at.digest)) return { state: "unknown" };
+        if (at.managed) return await readManaged(at.managed, d);
         const owner = await d.ownerHome(user);
-        if (!owner) return { state: "missing" };
+        if (!owner) return { state: "unknown" };
         const r = await d.member<LocalResult>(owner.osUser, LOCAL_JS, { op: "read", home: owner.home, digest: at.digest }, { timeoutMs: 10_000 });
         if (r.state === "missing") return { state: "missing" };
+        if (r.state === "running") return { state: "running" };
         if (r.state === "lost") return lost();
-        if (r.state !== "done") return { state: "running" };
+        if (r.state !== "done" || typeof r.stream !== "string" || typeof r.clipped !== "boolean") return { state: "unknown" };
         const exit = readExitCode(r.exit);
-        return completed(Buffer.from(r.stream ?? "", "base64"), r.clipped !== false, exit, r.result);
-      } catch { return { state: "running" }; }
+        return completed(Buffer.from(r.stream, "base64"), r.clipped, exit, r.result);
+      } catch { return { state: "unknown" }; }
     },
     async reap(user: LivelyUser, runId: string, stop = false): Promise<boolean> {
       const at = location(user, runId);
@@ -473,7 +552,10 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults) {
           const st = await managedObserve(c, d);
           if (st.state === "empty") return true;
           if (st.state !== "ended" && !(stop && st.state === "live")) return false;
-          const same = async () => readManagedMeta(c, (await d.readMany([metaRead(c)])).meta)?.nonce === st.meta.nonce;
+          const same = async () => {
+            const m = await readManagedMeta(c, d);
+            return m.state === "owned" && m.meta.nonce === st.meta.nonce;
+          };
           if (!await same()) return false;
           if (st.state === "live") {
             const stopped = await d.op({ op: "stop", unit: c.unit });

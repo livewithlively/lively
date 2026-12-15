@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import net from "node:net";
@@ -106,6 +107,8 @@ const end = (nonce: string, result = "success", exit_status = "0") =>
   JSON.stringify({ type: "lvly_task_end", nonce, exit_code: "exited", exit_status, result }) + "\n";
 const writeStream = (dir: string, text: string) => fs.writeFile(path.join(dir, "out", "stream.jsonl"), text);
 const count = (op: FakeOp, name: string) => op.calls.filter((x) => x.op === name).length;
+const plain503 = (err: unknown): boolean => !(err instanceof DirectCollectStartUnconfirmedError)
+  && (err as { status?: number }).status === 503 && !String(err).includes(raw);
 
 test("관리형 소켓 계약, 시작 응답 유실, 재시작 뒤 결과 조회와 회수", (t) => withOp(async (op) => {
   let sawProtocol = false;
@@ -177,7 +180,7 @@ test("다른 nonce의 종료 줄과 다른 프로필의 메타·출력을 신뢰
   const metaPath = path.join(record.dir, "out", "meta.json");
   const meta = JSON.parse(await fs.readFile(metaPath, "utf8"));
   await fs.writeFile(metaPath, JSON.stringify({ ...meta, profile: "context" }));
-  assert.equal((await restarted.read(alice, runId)).state, "missing");
+  assert.equal((await restarted.read(alice, runId)).state, "unknown");
   assert.equal(await restarted.reap(alice, runId, true), false);
   assert.ok(!op.calls.some((v) => (v.op === "reap" || v.op === "stop") && v.unit === unit));
 }));
@@ -229,6 +232,156 @@ test("프로필이 없거나 실행 수가 찼을 때 원문 없이 실패하고
   assert.equal(count(op, "launch"), 2);
 }));
 
+test("관리형 상태 호출이 끊겨도 원문을 회수하지 않고, 종료를 확인한 뒤 읽는다", () => withOp(async (op) => {
+  await op.seat().start(alice, runId, job());
+  const seat = op.seat({ op: async (h, parts, opts) => h.op === "status"
+    ? { ok: false, code: "op_timeout", error: raw } : op.call(h, parts, opts) });
+  assert.equal((await seat.read(alice, runId)).state, "unknown");
+  assert.equal(await seat.reap(alice, runId, true), false);
+  assert.equal(count(op, "stop"), 0);
+  const [, record] = op.only;
+  await writeStream(record.dir, capture + "\n" + summary() + "\n" + end(record.nonce));
+  const recovered = await seat.read(alice, runId);
+  assert.ok(recovered.state === "done" && !recovered.output.truncated && recovered.output.files.length === 1);
+}));
+
+test("관리형 파일 읽기 실패와 출력 상한보다 짧은 읽기를 완료나 유실로 확정하지 않는다", () => withOp(async (op) => {
+  const normal = op.seat();
+  await normal.start(alice, runId, job());
+  const [, record] = op.only;
+  record.active = "failed";
+  await writeStream(record.dir, capture + "\n" + summary() + "\n" + end(record.nonce));
+  for (const key of ["meta", "tail", "stream"]) {
+    const seat = op.seat({ readMany: async (requests) => {
+      const files = await localTaskFs.readMany(requests);
+      // 공용 task_fs는 파일이 있어도 읽기에 실패하면 null을 돌려준다.
+      if (requests.some((r) => r.key === key)) files[key] = null;
+      return files;
+    } });
+    assert.equal((await seat.read(alice, runId)).state, "unknown", key);
+    if (key !== "stream") assert.equal(await seat.reap(alice, runId, true), false);
+  }
+  const short = op.seat({ readMany: async (requests) => {
+    const files = await localTaskFs.readMany(requests);
+    if (files.stream) files.stream.buf = files.stream.buf.subarray(0, 1);
+    return files;
+  } });
+  assert.equal((await short.read(alice, runId)).state, "unknown");
+  const recovered = await normal.read(alice, runId);
+  assert.ok(recovered.state === "done" && !recovered.output.truncated && recovered.output.files.length === 1);
+}));
+
+test("관리형은 첫 상태 조회 실패나 소유 미확인에서 시작을 보내지 않고 일반 503을 낸다", () => withOp(async (op) => {
+  const replies = [
+    { ok: false, code: "op_unreachable", error: raw },
+    { ok: true, unit: "lvly-task-example-tenant-1-a1", load: "not-found", active: "inactive" },
+    { ok: true, load: "loaded", active: "active" },
+  ];
+  for (const r of replies) {
+    const seat = op.seat({ op: async (h, parts, opts) => h.op === "status"
+      ? { unit: h.unit, ...r } : op.call(h, parts, opts) });
+    await assert.rejects(seat.start(alice, runId, job()), plain503);
+  }
+  assert.equal(count(op, "launch"), 0);
+}));
+
+test("관리형 시작 응답 유실 뒤 조회도 실패했으면 시작 미확인으로 남긴다", () => withOp(async (op) => {
+  op.launch = "unknown";
+  const seat = op.seat({ readMany: async (requests) => {
+    if (count(op, "launch")) throw new Error(raw);
+    return localTaskFs.readMany(requests);
+  } });
+  await assert.rejects(seat.start(alice, runId, job()), DirectCollectStartUnconfirmedError);
+  assert.equal(count(op, "launch"), 1);
+}));
+
+test("셀프호스트 중계 불능과 응답 오류는 읽기 미확인 및 시작 전 일반 503으로 반환한다", () => withOp(async (op) => {
+  let errorReply = false;
+  const seat = op.seat({ mode: () => "local", member: async <T>(_os: string, _js: string, data: unknown) => {
+    assert.ok((data as { op: string }).op !== "start");
+    if (!errorReply) throw new Error(raw);
+    return { state: "error" } as T;
+  } });
+  assert.equal((await seat.read(alice, runId)).state, "unknown");
+  errorReply = true;
+  assert.equal((await seat.read(alice, runId)).state, "unknown");
+  await assert.rejects(seat.start(alice, runId, job()), plain503);
+}));
+
+test("셀프호스트에서 시작 요청을 보낸 뒤 중계가 끊기면 시작 미확인으로 남긴다", () => withOp(async (op) => {
+  let sent = false;
+  const seat = op.seat({ mode: () => "local", member: async <T>(_os: string, _js: string, data: unknown) => {
+    if ((data as { op: string }).op === "start") {
+      sent = true;
+      throw new Error(raw);
+    }
+    return { state: sent ? "error" : "missing" } as T;
+  } });
+  await assert.rejects(seat.start(alice, runId, job()), DirectCollectStartUnconfirmedError);
+}));
+
+test("시작 요청을 보내기 전에 소켓 연결이나 멤버 실행기가 실패하면 일반 503을 낸다", () => withOp(async (op) => {
+  const managed = op.seat({ op: async (h, parts, opts) => h.op === "launch"
+    ? { ok: false, code: "op_unreachable", error: "ECONNREFUSED" } : op.call(h, parts, opts) });
+  const local = op.seat({ mode: () => "local", member: async <T>(_os: string, _js: string, data: unknown) => {
+    if ((data as { op: string }).op === "start") throw Object.assign(new Error(raw), { code: "ENOENT" });
+    return { state: "missing" } as T;
+  } });
+  await Promise.all([managed, local].map((seat) => assert.rejects(seat.start(alice, runId, job()), plain503)));
+}));
+
+function localMember(home: string) {
+  return async <T>(osUser: string, source: string, input: unknown): Promise<T> => {
+    assert.equal(osUser, "box_alice");
+    return new Promise<T>((resolve, reject) => {
+      const c = spawn(process.execPath, ["-e", source], { env: { HOME: home }, stdio: ["pipe", "pipe", "ignore"] });
+      const chunks: Buffer[] = [];
+      c.stdout.on("data", (b: Buffer) => chunks.push(b));
+      c.stdin.on("error", () => reject(new Error("가짜 멤버 입력 실패")));
+      c.on("error", () => reject(new Error("가짜 멤버 실행 실패")));
+      c.on("close", (code) => {
+        if (code !== 0) return reject(new Error("가짜 멤버 실행 실패"));
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as T); }
+        catch { reject(new Error("가짜 멤버 응답 형식 오류")); }
+      });
+      c.stdin.end(JSON.stringify(input));
+    });
+  };
+}
+
+test("셀프호스트에서 손상된 상태와 읽을 수 없는 완료 출력을 유실로 확정하지 않는다", () =>
+  inScratch("direct-seat-local-state-", async (root) => {
+    const home = path.join(root, "box_alice");
+    await fs.mkdir(home, { mode: 0o700 });
+    const workspace = { slug: "example-tenant", id: "fixture-tenant" };
+    const seat = new FakeOp(root).seat({
+      mode: () => "local", workspace: () => workspace,
+      ownerHome: async () => ({ osUser: "box_alice", home }), member: localMember(home),
+    });
+    assert.equal((await seat.read(alice, runId)).state, "missing");
+    const digest = createHash("sha256").update(JSON.stringify([workspace.id, workspace.slug, alice.userId, runId])).digest("hex");
+    const nonce = digest.slice(13, 45) + "a".repeat(32);
+    const dir = path.join(home, ".lively", "direct-collect", digest);
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    await fs.writeFile(path.join(dir, "meta.json"), JSON.stringify({ nonce, harness: "claude", created: Date.now() - 120_000 }));
+    const worker = path.join(dir, "worker.json");
+    await fs.writeFile(worker, JSON.stringify({ nonce, pid: -1, stamp: "fixture" }));
+    assert.equal((await seat.read(alice, runId)).state, "unknown");
+    assert.equal(await seat.reap(alice, runId, true), false);
+    await fs.unlink(worker);
+    const lost = await seat.read(alice, runId);
+    assert.ok(lost.state === "done" && lost.exit === null && lost.output.truncated);
+    const exit = path.join(dir, "exit.json");
+    await fs.writeFile(exit, JSON.stringify({ nonce, code: null, clipped: true, result: "canceled" }));
+    const canceled = await seat.read(alice, runId);
+    assert.ok(canceled.state === "done" && canceled.reason?.includes("중단"));
+    await fs.writeFile(exit, JSON.stringify({ nonce, code: 0, clipped: false, result: "success" }));
+    assert.equal((await seat.read(alice, runId)).state, "unknown");
+    await fs.writeFile(path.join(dir, "stream.jsonl"), capture + "\n" + summary() + "\n");
+    const done = await seat.read(alice, runId);
+    assert.ok(done.state === "done" && done.exit === 0 && !done.output.truncated && done.output.files.length === 1);
+  }));
+
 async function until<T>(read: () => Promise<T>, ready: (r: T) => boolean): Promise<T> {
   for (let i = 0; i < 80; i++) {
     const r = await read();
@@ -258,22 +411,7 @@ test("셀프호스트는 전용 홈에서 돌아가고 재시작과 개별 중�
       op: async () => { assert.fail("셀프호스트가 중앙 op를 호출했습니다"); },
       ownerHome: async (user) => user.userId === alice.userId ? { osUser: "box_alice", home } : null,
       runner: async () => fakeRunner,
-      member: async <T>(osUser: string, source: string, input: unknown): Promise<T> => {
-        assert.equal(osUser, "box_alice");
-        return new Promise<T>((resolve, reject) => {
-          const c = spawn(process.execPath, ["-e", source], { env: { HOME: home }, stdio: ["pipe", "pipe", "ignore"] });
-          const chunks: Buffer[] = [];
-          c.stdout.on("data", (b: Buffer) => chunks.push(b));
-          c.stdin.on("error", () => reject(new Error("가짜 멤버 입력 실패")));
-          c.on("error", () => reject(new Error("가짜 멤버 실행 실패")));
-          c.on("close", (code) => {
-            if (code !== 0) return reject(new Error("가짜 멤버 실행 실패"));
-            try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as T); }
-            catch { reject(new Error("가짜 멤버 응답 형식 오류")); }
-          });
-          c.stdin.end(JSON.stringify(input));
-        });
-      },
+      member: localMember(home),
     });
     const other = "cr-20261216000001-aaaaaa";
     const first = make();

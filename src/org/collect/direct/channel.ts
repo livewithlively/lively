@@ -100,6 +100,8 @@ export function maskError(text: unknown, secrets: readonly string[] = []): strin
 
 /** 글의 첫머리가 오류 문구의 꼴인가 — 결과로 온 글(메일 · 대화에 남이 쓴 «429»)을 오류로 읽지 않게, 첫머리만 본다. */
 const ERROR_HEAD = /^\s*(?:error\b|execution_failed\b|(?:mcp|api|http|tool)\b.{0,20}\berror\b|http status\b|\w{0,20}error:)/i;
+const OVERSIZE_NOTICE = /^\s*Error: result\s+\([^)]+\)\s+exceeds maximum allowed tokens\b/i;
+export const OVERSIZE_RESULT = "result-too-large";
 /** 짧은 글이 한도에 걸렸다는 말인가. */
 export const saysQuota = (s: string): boolean => /rate.?limit|too many requests|\b429\b|quota.{0,20}exceeded|usage limit|resource_exhausted/i.test(s);
 
@@ -123,14 +125,16 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 /**
  * MCP 결과({content, structuredContent}) → 종전 훅이 받던 tool_response 의 꼴. 저장 단계(connector-parse)는 «글 하나 = JSON» 을 읽는다.
  *  · content 의 글이 JSON 객체면 그대로(슬랙 · 노션 · Claude 지메일) · 아니고 structuredContent 가 있으면 그 JSON 글(ChatGPT — content 에는
- *    짧은 안내 한 줄뿐이다) · 둘 다 아니면 글 그대로(오류 문구 — 저장 단계가 «풀지 못함» 으로 센다).
+ *    짧은 안내 한 줄뿐이다) · 둘 다 아니면 글 그대로.
  */
-export function hookResponse(r: { content?: unknown; structuredContent?: unknown }): unknown {
-  const text = textOf(r.content);
+function decodeContent(r: { structuredContent?: unknown }, text: string): { json: Record<string, unknown> | null; response: unknown } {
   let json: unknown = null;
   try { json = JSON.parse(text); } catch { /* 글이다 */ }
-  return !isRec(json) && isRec(r.structuredContent) ? JSON.stringify(r.structuredContent) : [{ type: "text", text }];
+  if (!isRec(json) && isRec(r.structuredContent)) return { json: r.structuredContent, response: JSON.stringify(r.structuredContent) };
+  return { json: isRec(json) ? json : null, response: [{ type: "text", text }] };
 }
+
+export const hookResponse = (r: { content?: unknown; structuredContent?: unknown }): unknown => decodeContent(r, textOf(r.content)).response;
 
 /** MCP 결과 하나 → CallResult. 두 통로가 같은 꼴을 준다. 글도 구조도 없으면 우리가 아는 모양이 아니다. */
 export function callResultOf(r: unknown, secrets: readonly string[]): CallResult {
@@ -139,9 +143,14 @@ export function callResultOf(r: unknown, secrets: readonly string[]): CallResult
   }
   const text = textOf(r.content);
   if (r.isError === true) return failed(text || JSON.stringify(r.structuredContent ?? ""), secrets);
-  //  오류 표시 없이 짧은 한도 문구만 오는 앱이 있다 — 결과로 두면 물러섰다 다시 하지 못한다.
-  if (text.length <= 300 && !/^\s*[{[]/.test(text) && !isRec(r.structuredContent) && ERROR_HEAD.test(text) && saysQuota(text)) return failed(text, secrets);
-  return { ok: true, response: hookResponse(r) };
+  const { json, response } = decodeContent(r, text);
+  if (json?.error) return failed(typeof json.error === "string" ? json.error : JSON.stringify(json.error), secrets);
+  if (!json && ERROR_HEAD.test(text)) {
+    //  저장 단계가 구간을 줄일 수 있도록 형식 오류 표식만 보낸다. 안내에 딸린 경로와 글은 통로에 둔다.
+    if (OVERSIZE_NOTICE.test(text)) return { ok: true, response: OVERSIZE_RESULT };
+    return failed(text, secrets);
+  }
+  return { ok: true, response };
 }
 
 export function failed(text: string, secrets: readonly string[]): CallResult {

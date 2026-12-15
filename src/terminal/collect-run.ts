@@ -34,7 +34,7 @@ import {
 } from "../org/collect/collect-plan.js";
 import { PLANNED_LINKS_PER_RUN, SAME_APP_LINKS_PER_UNIT } from "../org/collect/link-plan.js";   // #4744 링크 따라 읽기(순수 상수)
 import { collectProviderOf, planWithProvider, type CollectProvider } from "../org/collect/run-provider.js";   // #5999 이 판의 제공자(순수)
-import { getDirectRun } from "../org/collect/run-log.js";
+import { failReservedCollectStart, getDirectRun, INGEST_STALE_MIN, reserveCollectRun } from "../org/collect/run-log.js";
 import { aiOffHas, aiOffIndex, aiOffPairs, aiOffRunMessage } from "../org/connect-ai-off.js";   // #5999 본인이 끈 «AI 계정으로 모으기»(순수)
 import { loadAiOffRows } from "../org/store/connect-pref.js";
 import { itemsPool } from "../db/client.js";
@@ -196,16 +196,20 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
     runId, home, prompt,
     model: input.model, maxTurns: input.maxTurns ?? maxTurns, timeoutSec: input.timeoutSec, apps,
   });
-  const wrote = await runAtLoginSeatSh(osUser, collectWriteSh(dir, {
-    "job.json": JSON.stringify(job), "run.cjs": COLLECT_RUNNER_JS, "gate.cjs": COLLECT_GATE_JS, "cap.cjs": COLLECT_CAPTURE_JS,
-  }));
-  if (!/written/.test(wrote)) throw new HttpError(500, `수집 실행 파일을 쓰지 못했습니다 — ${wrote.slice(0, 160)}`);
+  const started = new Date();
+  const deadline = started.getTime() + job.timeoutSec * 1000 + GRACE_MS;
+  const reservation = { runId, member: memberOf(user), apps: job.apps, model: job.model, started, deadline: new Date(deadline), mode, plan };
+  if (!await reserveCollectRun(reservation)) throw new HttpError(409, "이미 도는 수집 실행이 있습니다. 끝난 뒤 다시 시작해 주세요");
   const rec: RunRec = {
-    runId, owner, user, osUser, dir, deadline: Date.now() + job.timeoutSec * 1000 + GRACE_MS,
+    runId, owner, user, osUser, dir, deadline,
     sessionId: null, done: false, tenant: currentTenant(), goneStrikes: 0, mode, plan, provider,
   };
   runs.set(runId, rec);
   try {
+    const wrote = await runAtLoginSeatSh(osUser, collectWriteSh(dir, {
+      "job.json": JSON.stringify(job), "run.cjs": COLLECT_RUNNER_JS, "gate.cjs": COLLECT_GATE_JS, "cap.cjs": COLLECT_CAPTURE_JS,
+    }));
+    if (!/written/.test(wrote)) throw new HttpError(500, "수집 실행 파일을 쓰지 못했습니다");
     const { createSession } = await import("./sessions.js");
     const s = await createSession(user, {
       kind: "collect", label: COLLECT_SESSION_LABEL, rootKey: "personal", subpath: "",
@@ -214,6 +218,7 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
     rec.sessionId = s.id;
   } catch (e) {
     runs.delete(runId);
+    await failReservedCollectStart(reservation);
     throw e;
   }
   //  #4744 이 판에 실은 단위를 붙잡는다 — 저장 단계가 다음 확인 시각을 적을 때까지 기본 주기 틱이 같은 단위로 판을 또 띄우지 않게.
@@ -347,6 +352,8 @@ async function pollOnce(rec: RunRec): Promise<void> {
     } finally {
       rec.polling = false;
     }
+    // DB 기록과 정비는 계속 유효하다. 장시간 조회 불명인 판 때문에 이 프로세스의 수집 자리를 계속 붙잡지 않는다.
+    if (Date.now() >= rec.deadline + INGEST_STALE_MIN * 60_000) await finalize(rec, null);
     return;
   }
   try {

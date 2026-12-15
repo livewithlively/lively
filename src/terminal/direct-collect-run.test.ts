@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { CollectPlan } from "../org/collect/collect-plan.js";
 import type { CaptureFile } from "../org/collect/connector-parse.js";
 import { captureLine, readDirectOutput, summaryLine } from "../org/collect/direct/job.js";
-import { directResult } from "./direct-collect-run.js";
+import { directResult, waitForDirectSeat } from "./direct-collect-run.js";
 
 const plan: CollectPlan = { mode: "listing", app: "gmail", provider: "chatgpt" };
 const file: CaptureFile = { tool_name: "fixture", tool_response: "sample-private-body" };
@@ -37,4 +37,22 @@ test("원문 수가 모자라거나 비정상 종료하면 저장 단계가 커�
     assert.equal(result.captures.truncated, true);
     assert.notEqual(result.exit.error, null);
   }
+});
+
+test("출력 상한을 기록한 온전한 요약은 남은 단위의 구간 조정에 사용할 수 있다", () => {
+  const out = output("chatgpt");
+  const atLimit = { ...out, summary: { ...out.summary!, done: false, code: "output-limit" as const } };
+  const partial = directResult(plan, atLimit, 0, at);
+  assert.deepEqual(partial.captures.files, [file]);
+  assert.equal(partial.captures.truncated, false);
+  assert.match(String(partial.exit.error), /출력 상한/);
+  assert.equal(directResult(plan, { ...atLimit, truncated: true }, 0, at).captures.truncated, true);
+});
+
+test("마감 뒤에도 조회 불명은 재시도하고, 실행 상태를 확인했을 때만 마감을 적용한다", () => {
+  assert.equal(waitForDirectSeat("unknown", 100, 200), true);
+  assert.equal(waitForDirectSeat("missing", 100, 99), true);
+  assert.equal(waitForDirectSeat("missing", 100, 100), false);
+  assert.equal(waitForDirectSeat("running", 100, 200), false);
+  assert.equal(waitForDirectSeat("done", 100, 200), false);
 });

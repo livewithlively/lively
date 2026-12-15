@@ -366,7 +366,7 @@ const orgConnectStatus: Capability = {
     "routes[](연결할 수 있는 길, 우선순위 순: kind app=라이블리 앱 · ai=구성원 Claude 커넥터(ai_app) · token=개인 토큰 — " +
     "구성원 토큰 길(app·token)은 둘 다 되는 앱이어도 이 사람이 쓸 길 하나만 온다 / " +
     "state collecting·set_scope·connected·connect·register·reconnect·ask_admin·preparing·off / needs=claude_login 이면 Claude 로그인부터 / " +
-    "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 오고, 늘 맨 뒤이며 권하는 길이 되지 않는다. " +
+    "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 맨 뒤에 싣고, 수집을 맡고 있을 때만 권하는 길 계산에 넣는다. " +
     "ai_collect=true 면 이 계정에 연결한 앱으로 수집 가능하고, collecting 이면 지금 그 계정이 담당한다 · needs=chatgpt_login 이면 ChatGPT 로그인부터 · ai_connect_url = ChatGPT 웹에서 그 앱을 붙이는 화면 주소(있을 때만) / " +
     "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다)·" +
     "member(이 사람이 가져오기에서 이 길을 꺼 두었다 — 그 사람의 AI 계정으로 이 앱을 모으지 않는다. 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 me_connect_route_set — 켜면 응답의 warning 대로 다시 켰다고 알린다) / " +
@@ -409,7 +409,7 @@ const orgConnectStatus: Capability = {
         .catch(() => ({ mine: null, login: null }))
       : null;
     const canReadChatgpt = chatgptAccount && aiPolicy === "allowed" && await import("../v6/visibility-axes.js")
-      .then((m) => m.axisOn("source")).catch(() => false);
+      .then((m) => m.axisOn("source", { fresh: true })).catch(() => false);
     const assignedChatgpt = canReadChatgpt && user.userId
       ? await import("../org/collect/unit-store.js").then((m) => m.listAssignedUnits(user.userId!, { provider: "chatgpt" })).catch(() => [])
       : [];
@@ -586,7 +586,7 @@ const meConnectRouteSet: Capability = {
     const unitApp = aiRouteAppOf(app, provider) ?? app;
     const warn = input.enabled && changed;
     const canCollect = provider === "claude" || (warn && await memberAiConnectorsPolicy() === "allowed"
-      && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source")).catch(() => false));
+      && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source", { fresh: true })).catch(() => false));
     const warning = warn ? memberRouteReenabledWarning(spec.label, provider, unitApp === app ? null : connectorOfApp(unitApp), canCollect) : null;
     return { ok: true, app, provider, enabled: input.enabled, changed, ...(warning ? { warning } : {}) };
   },

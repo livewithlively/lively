@@ -16,6 +16,7 @@ import { currentTenant } from "../org/tenant-context.js";
 import { axisOn } from "../v6/visibility-axes.js";
 import {
   directCollectSeatTimeout, DirectCollectStartUnconfirmedError, reapDirectCollectSeat, readDirectCollectSeat, startDirectCollectSeat,
+  type DirectCollectSeatState,
 } from "./direct-collect-seat.js";
 import type { CollectRunView } from "./collect-run.js";
 
@@ -25,21 +26,22 @@ const reading = new Map<string, Promise<CollectRunView>>();
 const hasGmail = (plan: CollectPlan): boolean => jobApps(plan).includes("gmail");
 
 /** 개인 메일 자료에 «나만» 범위를 적용할 수 있어야 읽는다. */
-const permitsChatgptMail = async (): Promise<boolean> => await chatgptCollectEnabled() && await axisOn("source", { fresh: true }).catch(() => false);
+const permitsChatgptMail = async (): Promise<boolean> => await chatgptCollectEnabled({ requireKnown: true }) && await axisOn("source", { fresh: true });
 
 /** 자격이나 원문을 건드리기 전에 실행의 주인·계획을 기록한다. */
 export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null): Promise<number> {
   const member = user.userId ? await getMember(user.userId) : null;
   if (member?.kind !== "human" || member.state !== "active") throw new HttpError(403, "활성 구성원의 중앙 계정으로만 수집할 수 있습니다");
   if (hasGmail(plan) && !member.email) throw new HttpError(409, "라이블리 계정의 메일함 주소를 확인하지 못했습니다");
-  if (plan.provider === "chatgpt" && !await permitsChatgptMail()) throw new HttpError(409, "지메일 수집에는 자료 공개범위가 필요합니다");
+  if (plan.provider === "chatgpt" && !await permitsChatgptMail().catch(() => false)) throw new HttpError(409, "지메일 수집에는 자료 공개범위가 필요합니다");
   const recorded: log.DirectRunPlan = { ...plan, execution: "direct" };
   const job = directJob({ plan: recorded, mailbox: member.email, timeoutSec });
   job.timeoutSec = directCollectSeatTimeout(job.timeoutSec);
   const started = new Date();
   const deadline = new Date(started.getTime() + job.timeoutSec * 1000 + GRACE_MS);
-  const apps = jobApps(job.plan);
-  if (!await log.reserveDirectRun({ runId, member: member.id, plan: recorded, apps, started, deadline })) {
+  const apps = jobApps(job.plan).map((app) => COLLECT_APPS[planProviderOf(recorded)!][app]);
+  const reservation = { runId, member: member.id, mode: plan.mode, plan: recorded, apps, model: "direct", started, deadline };
+  if (!await log.reserveCollectRun(reservation)) {
     throw new HttpError(409, "이미 도는 수집 실행이 있습니다. 끝난 뒤 다시 시작해 주세요");
   }
   const leased = unitsToLease(plan);
@@ -51,16 +53,9 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
       logger.warn({ runId }, "[collect-run] 시작 응답을 확인하지 못했다. 실행 기록으로 결과를 확인한다");
       return job.timeoutSec;
     }
-    const exit = gatewayExit("runner-gone");
-    try {
-      const ended = await log.recordRunEnd({ runId, member: member.id, exit, summary: null, by: "gateway", startedAt: started });
-      if (ended !== "error") {
-        if (leased.length) await releaseRunLeases(runId);
-        await log.finishIngest(runId, { state: "failed", mode: plan.mode, error: "직접 수집을 시작하지 못했습니다" });
-        await reap(user, member.id, runId, true);
-      }
-    } catch {
-      logger.warn({ runId }, "[collect-run] 시작 실패 기록을 남기지 못했다. 다음 상태 확인에서 다시 처리한다");
+    if (await log.failReservedCollectStart(reservation)) {
+      if (leased.length) await releaseRunLeases(runId);
+      await reap(user, member.id, runId, true);
     }
     throw error;
   }
@@ -77,6 +72,8 @@ export function directResult(plan: CollectPlan, output: DirectOutput, code: numb
   const provider = planProviderOf(plan);
   const raw = provider && output.summary?.provider === provider ? output.summary : null;
   const complete = raw?.done === true && !output.truncated && code === 0;
+  // 러너가 상한 전에 완전한 줄과 종료 요약을 보냈다면, 저장 단계가 단위마다 완료 또는 구간 축소를 판정할 수 있다.
+  const bounded = raw?.code === "output-limit" && !output.truncated && code === 0;
   const wanted = jobApps(plan);
   const apps = provider ? wanted.map((app) => COLLECT_APPS[provider][app]).filter(Boolean) : [];
   const observed = raw && provider && Array.isArray(raw.apps) ? raw.apps.filter((a) => wanted.includes(a?.app)) : [];
@@ -86,6 +83,7 @@ export function directResult(plan: CollectPlan, output: DirectOutput, code: numb
   const allMissing = apps.length > 0 && apps.every((app) => missing.includes(app));
   const error = raw?.code === "deadline" ? "timeout" : raw?.code === "canceled" ? "canceled"
     : allMissing ? "no-connector"
+    : bounded ? "수집 출력 상한에 도달했습니다"
     : raw?.code || !complete ? "직접 수집을 완료하지 못했습니다" : null;
   const endedAt = time.toISOString();
   const exit = { code, endedAt, error, durationMs: raw?.ms };
@@ -93,7 +91,7 @@ export function directResult(plan: CollectPlan, output: DirectOutput, code: numb
   return {
     exit, health,
     summary: health ? { ...health, captures: raw?.captures, direct: true } : null,
-    captures: { files: raw ? output.files : [], summary: raw, truncated: !complete },
+    captures: { files: raw ? output.files : [], summary: raw, truncated: !complete && !bounded },
   };
 }
 
@@ -109,6 +107,11 @@ async function reap(user: LivelyUser, member: string, runId: string, stop: boole
 function view(runId: string, r: log.DirectRunRow, state: CollectRunView["state"], exit: CollectRunView["exit"] = null,
   summary: CollectRunView["summary"] = null, ingest = r.ingest): CollectRunView {
   return { runId, state, sessionId: null, startedAt: new Date(r.started_at).toISOString(), exit, summary, captures: [], ingest };
+}
+
+/** 조회 실패는 마감이 지나도 실행의 유실로 처리하지 않는다. */
+export function waitForDirectSeat(state: DirectCollectSeatState["state"], deadline: number, now: number): boolean {
+  return state === "unknown" || (state !== "done" && now < deadline);
 }
 
 /** 호출자가 소유한 행인지 먼저 확인하고 출력에 접근한다. 끝을 본 프로세스가 사라져도 이 입구에서 저장을 이어 받는다. */
@@ -135,11 +138,17 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
     && Date.parse(r.ingest.at) + log.INGEST_STALE_MIN * 60_000 > Date.now()) {
     return view(runId, r, "running", savedExit);
   }
-  const seat = await readDirectCollectSeat(user, runId);
-  if (seat.state !== "done" && Date.now() < new Date(r.deadline_at).getTime()) return view(runId, r, "running");
+  const policy = await memberAiConnectorsPolicy();
+  if (policy === "unknown") return view(runId, r, "running", savedExit);
+  const permits = planProviderOf(r.plan) === "chatgpt" && policy === "allowed" ? await permitsChatgptMail().catch(() => null) : true;
+  if (permits === null) return view(runId, r, "running", savedExit);
+  const blocked = policy === "blocked" || !permits;
+  const seat = blocked ? null : await readDirectCollectSeat(user, runId);
+  if (seat && waitForDirectSeat(seat.state, new Date(r.deadline_at).getTime(), Date.now())) return view(runId, r, "running", savedExit);
   const plan = toIngestPlan(r.plan.mode, r.plan);
-  const result = seat.state === "done" && plan ? directResult(plan, seat.output, seat.exit) : null;
-  const exit = result?.exit ?? gatewayExit(seat.state === "missing" ? "runner-gone" : "lost");
+  const result = seat?.state === "done" && plan ? directResult(plan, seat.output, seat.exit) : null;
+  const exit = result?.exit ?? (blocked ? { code: null, error: "canceled", endedAt: new Date().toISOString() }
+    : gatewayExit(seat?.state === "missing" ? "runner-gone" : "lost"));
   const by = result ? "runner" : "gateway";
   if (await log.recordRunEnd({ runId, member, exit, summary: result?.summary ?? null, by, startedAt: new Date(r.started_at) }) === "error") {
     return view(runId, r, "running");
@@ -150,20 +159,24 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
     return view(runId, r, ingest?.state === "done" || ingest?.state === "failed" ? "done" : "running", exit, result?.summary, ingest);
   }
 
-  let ingest: Record<string, unknown> = { state: "failed", mode: claim.mode, error: "직접 수집 결과를 확인하지 못했습니다" };
+  let ingest: Record<string, unknown> = { state: "failed", mode: claim.mode,
+    error: blocked ? "워크스페이스의 수집 설정이 바뀌어 실행을 중단했습니다" : "직접 수집 결과를 확인하지 못했습니다" };
+  const ownPlan = toIngestPlan(claim.mode, claim.plan);
+  const provider = planProviderOf(ownPlan);
+  const current = result?.captures.summary ? await memberAiConnectorsPolicy() : "blocked";
+  const stillPermits = provider === "chatgpt" && current === "allowed" ? await permitsChatgptMail().catch(() => null) : true;
+  if (current === "unknown" || stillPermits === null) return view(runId, r, "running", exit, result?.summary, { state: "running" });
   try {
-    const ownPlan = toIngestPlan(claim.mode, claim.plan);
-    const provider = planProviderOf(ownPlan);
     if (ownPlan && result?.captures.summary && provider
       && (await getMember(member))?.state === "active"
-      && await memberAiConnectorsPolicy() === "allowed"
-      && (provider !== "chatgpt" || await permitsChatgptMail())) {
-      ingest = { ...await ingestRun({ member, plan: ownPlan, files: result.captures.files, truncated: result.captures.truncated, runId }) };
+      && current === "allowed" && stillPermits) {
+      ingest = { ...await ingestRun({ member, plan: ownPlan, files: result.captures.files, truncated: result.captures.truncated, runId }),
+        ...(result.captures.summary.code === "output-limit" ? { partial: true } : {}) };
+      if (result.health) await recordCollectOutcome({
+        member, runId, exit: { error: typeof exit.error === "string" ? exit.error : null, code: typeof exit.code === "number" ? exit.code : null },
+        summary: result.health, provider, at: new Date(r.started_at).toISOString(),
+      });
     }
-    if (provider && result?.health) await recordCollectOutcome({
-      member, runId, exit: { error: typeof exit.error === "string" ? exit.error : null, code: typeof exit.code === "number" ? exit.code : null },
-      summary: result.health, provider, at: String(exit.endedAt),
-    });
   } catch {
     logger.warn({ runId }, "[collect-run] 직접 수집 결과 저장 실패");
   }

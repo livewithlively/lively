@@ -259,6 +259,7 @@ function chatgptRowView(r: RouteIn): Omit<RowView, 'blockedNote'> {
   const ai = aiBrand(r);
   const soon = routeCollects(r) ? '' : ' — 모으기는 준비 중이에요';
   switch (r.state) {
+    case 'collecting': return { word: `${ai} 로 지메일 모으는 중`, button: null, bucket: 'on' };
     case 'connected': return { word: `${ai} 로 연결됨${soon}`, button: null, bucket: 'on' };
     case 'reconnect': return { word: `${ai} — 다시 로그인이 필요해요`, button: '다시 연결', bucket: 'half' };
     case 'off': return r.off_reason === 'member' ? { word: '내가 꺼 둔 길이에요', button: '다시 켜기', bucket: 'soon' } : offRow(r);
@@ -282,7 +283,9 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
       ? `${label}의 공식 연결이에요. 한 사람이 연결하면 워크스페이스가 함께 모아요.`
       : `${label}의 공식 연결이에요. 내 계정으로 한 번 허용하면 내가 볼 수 있는 것을 모아요. 다른 구성원도 각자 연결하면 그 사람이 보는 것까지 모여요.`;
   }
-  if (isChatgptRoute(r)) return `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.`;
+  if (isChatgptRoute(r)) return routeCollects(r)
+    ? `내 ${aiBrand(r)} 계정에 연결한 지메일에서 내 메일함을 모아요.`
+    : `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.`;
   if (r.kind === 'ai') return `내가 Claude 에 연결해 둔 ${aiName(r, label)} 커넥터로 모아요. 내가 볼 수 있는 것만 모아요.`;
   return `${label}에서 만든 토큰으로 연결해요. 그 토큰이 볼 수 있는 것을 모아요.`;
 }
@@ -333,10 +336,11 @@ export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_
   }
 }
 
-/** (#5999) ChatGPT 길 칸의 상태 한 마디 — 연결 사실만 말한다(«모으기는 준비 중» 은 routeSoonNote 가 따로 한 줄). */
+/** (#5999) ChatGPT 길 칸의 연결과 수집 상태. */
 function chatgptStateText(r: RouteIn, label: string): string {
   const ai = aiBrand(r), app = aiName(r, label);
   switch (r.state) {
+    case 'collecting': return `${ai} 계정으로 지메일 수집을 켰어요.`;
     case 'connected': return `${ai} 에 ${app} 앱이 연결돼 있어요.`;
     case 'reconnect': return `${ai} 에서 ${app} 앱에 다시 로그인해야 해요.`;
     case 'off': return offStateText(r, label);

@@ -7,7 +7,7 @@ import type { Capture, CaptureFile } from "../connector-parse.js";
 import { readCapture } from "../connector-parse.js";
 import { readChatgptCapture } from "../chatgpt-parse.js";
 import type { CollectProvider } from "../run-provider.js";
-import { captureToolName, STOPS_APP, STOPS_RUN, type ChannelApp, type FailCode, type HarnessChannel } from "./channel.js";
+import { captureToolName, STOPS_APP, STOPS_RUN, type CallResult, type ChannelApp, type FailCode, type HarnessChannel } from "./channel.js";
 
 /** 부를 수 있는 도구 — 앱을 더할 때 읽기 도구만 적는다. 이름은 정확히 같아야 한다. */
 export const DIRECT_TOOLS: Readonly<Record<CollectProvider, Readonly<Record<string, readonly string[]>>>> = {
@@ -30,7 +30,9 @@ export type StopCode = FailCode
   /** 밖에서 멈췄다(SIGTERM). */
   | "canceled"
   /** 일감 · 로그인 파일을 못 읽었다. */
-  | "bad-job" | "bad-login";
+  | "bad-job" | "bad-login"
+  /** 완전한 원문 줄과 종료 요약을 출력 상한 안에 함께 담을 수 없다. */
+  | "output-limit";
 
 export class RunStop extends Error { constructor(readonly code: StopCode) { super(code); } }
 export class AppStop extends Error { constructor(readonly code: StopCode) { super(code); } }
@@ -46,6 +48,14 @@ export interface ReadIo {
 }
 
 export interface GateStats { calls: number; retried: number; failed: number; failures: Record<string, number> }
+
+/** harvestUnits가 판정에 쓰는 고정 낱말과 실패 코드만 원문 파일에 넣는다. */
+function captureError(tool: string, failure: Extract<CallResult, { ok: false }>): string {
+  if (tool === "slack_read_thread" && /\bthread_not_found\b/.test(failure.error)) return "thread_not_found";
+  if ((tool === "slack_search_public" || tool === "slack_search_public_and_private")
+    && /rate.?limit|time[ds]?.?out|internal_error|fatal_error|unavailable|temporar|\b5\d\d\b/i.test(failure.error)) return "unavailable";
+  return failure.code;
+}
 
 export function makeGate(o: {
   provider: CollectProvider; channel: Pick<HarnessChannel, "call">; apps: ReadonlyMap<string, ChannelApp>;
@@ -95,12 +105,12 @@ export function makeGate(o: {
     async call(app, tool, args, opt = {}) {
       const r = await invoke(app, tool, args);
       const base = { tool_name: captureToolName(o.provider, app, tool), tool_input: args };
-      const file: CaptureFile = r.ok ? { ...base, tool_response: r.response } : { ...base, failed: true, error: r.error };
+      const file: CaptureFile = r.ok ? { ...base, tool_response: r.response } : { ...base, failed: true, error: captureError(tool, r) };
       if (!r.ok) {
         stats.failed++;
         stats.failures[r.code] = (stats.failures[r.code] ?? 0) + 1;
       }
-      //  실패한 호출도 낸다 — 저장 단계가 «없는 스레드» · «검색을 못 씀» 을 가린다(collect-plan HarvestOpts.failed). 오류 글뿐이라 붙들지 않는다.
+      //  실패한 호출의 표식도 낸다 — 저장 단계가 «없는 스레드» · «검색을 못 씀» 을 가린다(collect-plan HarvestOpts.failed).
       if (!opt.hold || !r.ok) o.emit(file);
       if (!r.ok && STOPS_RUN.has(r.code)) throw new RunStop(r.code);
       if (!r.ok && STOPS_APP.has(r.code)) throw new AppStop(r.code);

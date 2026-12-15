@@ -16,7 +16,7 @@ const sched = await import(`${DIST}/org/collect/collect-schedule.js`);
 const { noteUnitRead, leaseUnits, releaseRunLeases } = await import(`${DIST}/org/collect/unit-schedule.js`);
 const { collectRunCapabilities } = await import(`${DIST}/capabilities/collect-run.js`);
 const { ingestRun } = await import(`${DIST}/org/collect/run-ingest.js`);
-const { claimIngest, finishIngest, getDirectRun, markDirectRunReaped, reserveDirectRun } = await import(`${DIST}/org/collect/run-log.js`);
+const { claimIngest, finishIngest, getDirectRun, markDirectRunReaped, recordRunEnd, reserveCollectRun } = await import(`${DIST}/org/collect/run-log.js`);
 const { NOW_MARGIN_SEC } = await import(`${DIST}/org/collect/collect-plan.js`);
 const { setMemberAiRoute } = await import(`${DIST}/org/store/connect-pref.js`);
 const { withTenant } = await import(`${DIST}/org/tenant-context.js`);
@@ -324,7 +324,8 @@ try {
     sched._resetCollectScheduleForTest();
     t = deps({ policy: "blocked" });
     r = await sched.collectScheduleTick(t.d);
-    chk("R9i 구성원 Claude 커넥터를 막은 워크스페이스는 아무것도 안 한다", r.skipped === "policy" && t.started.length === 0 && t.read.length === 0, JSON.stringify(r));
+    chk("R9i 구성원 AI 커넥터를 막은 워크스페이스는 새 실행을 띄우거나 모델 실행을 읽지 않는다",
+      r.skipped === "policy" && t.started.length === 0 && t.read.length === 0, JSON.stringify(r));
     t = deps({ policy: "unknown" });
     chk("R9i' 정책을 못 읽으면 막음", (await sched.collectScheduleTick(t.d)).skipped === "policy");
     process.env.LIVELY_COLLECT_SCHEDULE = "off";
@@ -663,17 +664,71 @@ try {
   {
     await cleanup(); await addMembers();
     const started = new Date(), deadline = new Date(Date.now() + 60_000);
-    const claim = (runId, provider) => reserveDirectRun({ runId, member: A, apps: ["Gmail"], started, deadline,
-      plan: { mode: "listing", app: "gmail", provider, execution: "direct" } });
-    const ids = ["cr-direct-race-a", "cr-direct-race-b"];
-    const won = await Promise.all([claim(ids[0], "claude"), claim(ids[1], "chatgpt")]);
-    chk("R16a 구성원 한 명의 두 직접 실행 중 하나만 예약한다", won.filter(Boolean).length === 1, JSON.stringify(won));
-    const id = ids[won[0] ? 0 : 1];
-    const foreign = await getDirectRun(id, B);
-    await markDirectRunReaped(id, B);
-    chk("R16b 다른 구성원은 행을 읽거나 회수 표식을 붙이지 못한다", foreign === null && !(await getDirectRun(id, A))?.plan.reaped);
-    const saved = await Promise.all([claimIngest(id, A), claimIngest(id, A), claimIngest(id, B)]);
-    chk("R16c 저장 차례도 소유 구성원의 한 호출만 잡을 수 있다", saved.filter(Boolean).length === 1 && saved[2] === null);
+    const mode = "listing";
+    const modelPlan = { mode, app: "gmail" };
+    const directPlan = { ...modelPlan, provider: "chatgpt", execution: "direct" };
+    const reserve = (runId, member, model, plan) =>
+      reserveCollectRun({ runId, member, mode, plan, apps: ["Gmail"], model, started, deadline });
+    const directRace = "cr-race-direct", modelRace = "cr-race-model";
+    const won = await Promise.all([reserve(directRace, A, "direct", directPlan), reserve(modelRace, A, "haiku", modelPlan)]);
+    const { rows } = await itemsPool.query(`SELECT run_id, model, plan->>'execution' AS execution FROM collect_run WHERE member_id=$1`, [A]);
+    chk("R16a 같은 구성원의 직접 실행과 모델 실행을 동시에 요청하면 한쪽만 예약한다",
+      won.filter(Boolean).length === 1 && rows.length === 1
+        && rows[0].run_id === (won[0] ? directRace : modelRace) && rows[0].model === (won[0] ? "direct" : "haiku")
+        && rows[0].execution === (won[0] ? "direct" : null), JSON.stringify({ won, rows }));
+
+    const id = "cr-direct-owned";
+    const reserved = await reserve(id, B, "direct", directPlan);
+    const foreign = await getDirectRun(id, A);
+    await markDirectRunReaped(id, A);
+    const owned = await getDirectRun(id, B);
+    chk("R16b 직접 실행은 소유 구성원이 조회하고 다른 구성원은 회수 표식을 붙일 수 없다",
+      reserved && foreign === null && owned?.plan.execution === "direct" && !owned.plan.reaped);
+
+    await recordRunEnd({ runId: id, member: B, startedAt: started, by: "runner", exit: { code: 0 }, summary: { result: { error: false } } });
+    const ended = await getDirectRun(id, B);
+    const retry = "cr-model-after-direct";
+    const blocked = await reserve(retry, B, "haiku", modelPlan);
+    chk("R16c 실행 종료가 기록돼도 저장 전이면 같은 구성원의 새 예약을 거절한다",
+      ended?.outcome === "ok" && ended.ended_at != null && ended.ingest === null && blocked === false,
+      JSON.stringify({ outcome: ended?.outcome, ingest: ended?.ingest, blocked }));
+
+    const claims = await Promise.all([claimIngest(id, B), claimIngest(id, B), claimIngest(id, A)]);
+    chk("R16d 저장 차례는 소유 구성원의 한 호출만 잡을 수 있다", claims.filter(Boolean).length === 1 && claims[2] === null);
+    await finishIngest(id, { state: "done" });
+    const next = await reserve(retry, B, "haiku", modelPlan);
+    chk("R16e 저장 종료가 기록되면 같은 구성원의 새 예약을 허용한다", next === true);
+  }
+
+  // ── R17 차단된 워크스페이스의 기존 직접 실행 회수 ──
+  {
+    await cleanup(); await addMembers();
+    await makeUnit(CH(63), C);
+    for (let i = 0; i < sched.SWEEP_PER_TICK; i++) {
+      await runRow(`cr-policy-model-${i}`, A, { outcome: "ok", started: new Date(NOW - H * 1000 + i) });
+    }
+    for (const policy of ["blocked", "unknown", "lookup-error"]) {
+      sched._resetCollectScheduleForTest();
+      const direct = `cr-policy-direct-${policy}`;
+      await runRow(direct, B, { plan: { mode: "collect", provider: "chatgpt", execution: "direct" }, deadline: new Date(Date.now() + H * 1000) });
+      const t = deps({ policy });
+      const read = async (member, id) => {
+        t.read.push(`${member}:${id}`);
+        if (id !== direct) return null;
+        // 상태 읽기는 정책이 막은 실행의 원문을 저장하지 않고 실행 파일의 회수만 완료한다.
+        const ingest = { state: "failed" };
+        await finishIngest(id, ingest);
+        await markDirectRunReaped(id, member);
+        return { state: "done", ingest };
+      };
+      const readPolicy = policy === "lookup-error" ? async () => { throw new Error("정책 조회 실패"); } : t.d.policy;
+      const result = await sched.collectScheduleTick({ ...t.d, policy: readPolicy, read });
+      const row = await getDirectRun(direct, B);
+      chk(`R17 ${policy} 정책에서는 미회수 직접 실행만 확인하고 새 수집을 띄우지 않는다`,
+        result.skipped === "policy" && result.swept === 1 && result.due_units === 0 && t.attempts.length === 0
+          && t.read.join() === `${B}:${direct}` && row?.ingest?.state === "failed" && row?.plan.reaped === true,
+        JSON.stringify({ result, attempted: t.attempts, read: t.read, ingest: row?.ingest, reaped: row?.plan.reaped }));
+    }
   }
 
   // ── S1 칸을 처음 만들 때 — 이미 주기가 적힌 단위는 고정으로 남는다 ──

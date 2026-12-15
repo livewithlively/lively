@@ -23,6 +23,9 @@ const APP_CODE: Readonly<Record<ChannelApp["status"], StopCode | null>> = {
 
 /** 요약까지 내는 데 적어도 주는 시간 — 마감에 멈춘 판도 요약은 낸다. 이 안에 안 나가면 요약 없이 끝난다. */
 export const FLUSH_MIN_MS = 5_000;
+//  실행 자리가 읽는 앞 24 MiB 안에 러너 요약과 실행 자리의 종료 줄까지 들어가야 한다(direct-collect-seat.ts).
+const OUTPUT_MAX_BYTES = 24 * 1024 * 1024;
+export const OUTPUT_RESERVE_BYTES = 2 * 1024;
 
 export interface RunnerInput {
   /** job.json 의 글 · 로그인 파일의 글(못 읽었으면 null). */
@@ -35,7 +38,7 @@ export interface RunnerInput {
   write: (line: string) => Promise<void>;
   signal?: AbortSignal;
   /** 시험이 줄여 쓰는 값. */
-  tune?: { quotaWaitsMs?: readonly number[]; callTimeoutMs?: number; appsWaitMs?: number; openMs?: number; runMs?: number; flushMinMs?: number };
+  tune?: { quotaWaitsMs?: readonly number[]; callTimeoutMs?: number; appsWaitMs?: number; openMs?: number; runMs?: number; flushMinMs?: number; outputMaxBytes?: number };
 }
 
 export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
@@ -47,6 +50,8 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
   let secrets: string[] = [];
   const apps = new Map<string, { app: string; status: string; code: StopCode | null }>();
   let captures = 0;
+  let captureBytes = 0;
+  const captureMaxBytes = (input.tune?.outputMaxBytes ?? OUTPUT_MAX_BYTES) - OUTPUT_RESERVE_BYTES;
   let out: Promise<void> = Promise.resolve();
   const flushMin = input.tune?.flushMinMs ?? FLUSH_MIN_MS;
   let deadline = t0 + flushMin;
@@ -57,12 +62,9 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
     if (!input.signal?.aborted) input.signal?.addEventListener("abort", done);
     void out.then(done);
   });
-  //  빌린 토큰은 어떤 줄에도 없어야 한다 — 하네스가 오류 글에 되비춰도(오류 글은 이미 가렸다 · 여기는 결과까지 보는 마지막 겹).
   const write = (line: string): void => {
-    let s = line;
-    for (const v of secrets) s = s.split(v).join("<token>");
     //  받는 쪽이 끊겼으면 더 읽을 까닭이 없다 — 하네스를 닫아 판을 끝낸다.
-    out = out.then(() => input.write(s)).catch(() => { void channel?.close(); });
+    out = out.then(() => input.write(line)).catch(() => { void channel?.close(); });
   };
   const onAbort = (): void => { void channel?.close(); };
   input.signal?.addEventListener("abort", onAbort);
@@ -100,12 +102,30 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
     }
     gate = makeGate({
       provider, channel, apps: found, deadline, signal: input.signal, quotaWaitsMs: input.tune?.quotaWaitsMs, callTimeoutMs: input.tune?.callTimeoutMs,
-      emit: (f) => { captures++; write(captureLine(f)); }, ready: () => flushed(deadline),
+      emit: (f) => {
+        let line = captureLine(f);
+        for (const v of secrets) line = line.split(v).join("<token>");
+        const bytes = Buffer.byteLength(line, "utf8") + 1; // 표준출력의 개행
+        if (captureBytes + bytes > captureMaxBytes) throw new RunStop("output-limit");
+        captureBytes += bytes;
+        captures++;
+        write(line);
+      },
+      ready: () => flushed(deadline),
     });
     const onAppStop = (app: string, e: AppStop): void => { apps.get(app)!.code = e.code; };
     if (plan.mode === "listing") {
       const app = String(plan.app);
-      if (!apps.get(app)!.code) try { await readListing(gate, provider, app, mailbox); } catch (e) { if (e instanceof AppStop) onAppStop(app, e); else throw e; }
+      const listing = apps.get(app)!;
+      if (!listing.code) {
+        try {
+          await readListing(gate, provider, app, mailbox);
+        } catch (e) {
+          if (!(e instanceof AppStop)) throw e;
+          onAppStop(app, e);
+        }
+      }
+      stop = listing.code;
     } else {
       await readUnits(gate, provider, plan, { mailbox, skip: (app) => !!apps.get(app)?.code, onAppStop });
     }
@@ -123,6 +143,6 @@ export async function runDirect(input: RunnerInput): Promise<SummaryLine> {
   });
   write(line);
   //  밖에서 멈춘 판은 마감까지 기다리지 않는다 — 요약을 낼 만큼만.
-  await flushed(Math.max(input.signal?.aborted ? 0 : deadline, Date.now() + flushMin));
+  await flushed(Math.max(input.signal?.aborted || stop === "output-limit" ? 0 : deadline, Date.now() + flushMin));
   return JSON.parse(line) as SummaryLine;
 }

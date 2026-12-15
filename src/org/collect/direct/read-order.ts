@@ -15,6 +15,7 @@ import {
 import { PLANNED_LINKS_PER_RUN, SAME_APP_LINKS_PER_UNIT, extractAppLinks, plannedLinkInstruction, type AppLink } from "../link-plan.js";
 import type { CollectProvider } from "../run-provider.js";
 import { AppStop, type ReadIo, type ReadResult } from "./access.js";
+import { OVERSIZE_RESULT, type FailCode } from "./channel.js";
 
 /** 목록 실행이 넘기는 쪽 상한 — listingPrompt 의 «최대 20번»(슬랙) · «최대 10번»(노션, 갈래마다). */
 const SLACK_LIST_PAGES = 20, NOTION_LIST_PAGES = 10;
@@ -22,15 +23,15 @@ const SLACK_LIST_PAGES = 20, NOTION_LIST_PAGES = 10;
 /** 쪽을 끝까지(상한까지) 넘긴다 — first 는 이미 부른 첫 쪽. next 가 다음 쪽 값을 주지 않거나 같은 값이 되풀이되면 멈춘다. */
 async function pages(io: ReadIo, app: string, tool: string, args: Record<string, unknown>, o: {
   cursor: string; max: number; first?: ReadResult; next: (cap: Capture) => string | null | undefined;
-}): Promise<{ caps: Capture[]; failed: boolean }> {
+}): Promise<{ caps: Capture[]; failure: FailCode | null }> {
   const caps: Capture[] = [];
   const seen = new Set<string>();
   let r = o.first ?? await io.call(app, tool, args);
   for (let n = 1; ; n++) {
-    if (!r.capture) return { caps, failed: true };
+    if (!r.capture) return { caps, failure: r.code ?? "other" };
     caps.push(r.capture);
     const cur = o.next(r.capture);
-    if (!cur || seen.has(cur) || n >= o.max) return { caps, failed: false };
+    if (!cur || seen.has(cur) || n >= o.max) return { caps, failure: null };
     seen.add(cur);
     r = await io.call(app, tool, { ...args, [o.cursor]: cur });
   }
@@ -47,7 +48,7 @@ async function slackUnit(io: ReadIo, u: PlannedUnit, opened: Set<string>): Promi
     cursor: "cursor", max: PAGES_PER_UNIT, next: (c) => parseSlackChannelMessages(c).cursor,
   });
   //  채널을 못 읽었으면 이 구간은 어차피 다음 판이 다시 읽는다 — 검색 · 스레드에 호출을 더 쓰지 않는다.
-  if (ch.failed) return;
+  if (ch.failure) return;
   const threads = new Set(ch.caps.flatMap((c) => parseSlackChannelMessages(c).messages.filter((m) => (m.reply_count ?? 0) > 0).map((m) => m.ts)));
   if (u.search) {
     const s = slackSearchArgs(u);
@@ -76,12 +77,11 @@ const checkBox = (box: string | null, want: string | null): void => {
 
 /**
  * Claude 지메일 — 메일함 주소는 검색 결과의 메일마다 온다(gmailMailbox). 검색의 원문을 **붙들고**(hold) 주소부터 본다. 돌려주는 것:
- *  ok = 그 사람의 메일함이다 · empty = 메일이 0통이라 주소가 없다 · text = 메일이 아닌 짧은 글(오류 문구 · «파일에 저장했다» 안내).
- *  모양이 바뀐 큰 결과는 누구의 메일인지 모르므로 내지 않고 멈춘다.
+ *  ok = 그 사람의 메일함이다 · empty = 메일이 0통이라 주소가 없다 · oversize = 상한에 걸렸다는 고정 표식이다.
  */
-function claudeBox(cap: Capture, want: string | null): "ok" | "empty" | "text" {
+function claudeBox(cap: Capture, want: string | null): "ok" | "empty" | "oversize" {
   if (!isGmailSearch(cap)) {
-    if (cap.json == null && cap.text.length <= 2000) return "text";
+    if (cap.text === OVERSIZE_RESULT) return "oversize";
     throw new AppStop("mailbox-unknown");
   }
   if (!gmailSearchPage(cap).threads.length) return "empty";
@@ -93,13 +93,14 @@ async function claudeGmailUnit(io: ReadIo, u: PlannedUnit, mailbox: string | nul
   const args = { query: gmailQuery(u), pageSize: 50 };
   const first = await io.call("gmail", "search_threads", args, { hold: true });
   if (!first.capture) return;
-  if (claudeBox(first.capture, mailbox) === "empty") {
-    //  조용한 구간은 주소를 안 준다 — 남의 메일함의 조용한 구간을 «다 읽었다» 로 넘기지 않게 한 통짜리 검색으로 한 번 더 본다(원문은 내지
-    //   않는다). 그것도 0통이면 메일함이 통째로 빈 것이라 읽을 것도 없다.
+  const box = claudeBox(first.capture, mailbox);
+  if (box === "empty") {
+    //  조용한 구간은 주소를 안 준다. 한 통짜리 검색에서 주소를 확인한 뒤에만 빈 구간을 기록한다.
     const one = await io.call("gmail", "search_threads", { pageSize: 1 }, { hold: true });
-    if (!one.capture || claudeBox(one.capture, mailbox) === "text") throw new AppStop("mailbox-unknown");
+    if (!one.capture || claudeBox(one.capture, mailbox) !== "ok") throw new AppStop("mailbox-unknown");
   }
   io.keep(first);
+  if (box === "oversize") return;
   const found = await pages(io, "gmail", "search_threads", args, { cursor: "pageToken", max: PAGES_PER_UNIT, first, next: (c) => gmailSearchPage(c).next });
   for (const id of new Set(found.caps.flatMap((c) => gmailSearchPage(c).threads.map((t) => t.id)))) {
     await io.call("gmail", "get_thread", { threadId: id, messageFormat: "PLAIN_TEXT" });
@@ -109,6 +110,7 @@ async function claudeGmailUnit(io: ReadIo, u: PlannedUnit, mailbox: string | nul
 /** ChatGPT 지메일 — 주소를 주는 도구가 따로 있다. 저장 단계도 이 원문으로 메일함을 다시 본다(chatgpt-parse). */
 async function chatgptBox(io: ReadIo, mailbox: string | null): Promise<void> {
   const r = await io.call("gmail", "get_profile", {}, { hold: true });
+  if (r.code === "blocked" || r.code === "tool-missing") throw new AppStop(r.code);
   checkBox((r.capture?.json as { email?: string } | null)?.email ?? null, mailbox);
   io.keep(r);
 }
@@ -125,22 +127,30 @@ async function chatgptGmailUnit(io: ReadIo, u: PlannedUnit): Promise<void> {
 
 export async function readListing(io: ReadIo, provider: CollectProvider, app: string, mailbox: string | null): Promise<void> {
   if (app === "slack") {
-    await pages(io, "slack", "slack_list_user_channels", { types: SLACK_LIST_TYPES.join(","), limit: 200, exclude_archived: true }, {
+    const result = await pages(io, "slack", "slack_list_user_channels", { types: SLACK_LIST_TYPES.join(","), limit: 200, exclude_archived: true }, {
       cursor: "cursor", max: SLACK_LIST_PAGES, next: (c) => parseSlackChannelList(c).cursor,
     });
+    if (!result.caps.length) throw new AppStop(result.failure ?? "other");
   } else if (app === "notion") {
     const list = (tool: string, args: Record<string, unknown>) => pages(io, "notion", tool, { ...args, limit: 200 }, {
       cursor: "cursor", max: NOTION_LIST_PAGES, next: (c) => parseNotionList(c).cursor,
     });
     //  새 도구가 없는(옛) 커넥터면 옛 이름 셋으로 — 지시의 4번과 같다.
     const now = io.has("notion", "notion-list-pages");
-    for (const source of ["shared", "private", "recent"]) await (now ? list("notion-list-pages", { source }) : list(`notion-list-${source}-pages`, {}));
+    let anyRead = false;
+    let firstFailure: FailCode | null = null;
+    for (const source of ["shared", "private", "recent"]) {
+      const result = await (now ? list("notion-list-pages", { source }) : list(`notion-list-${source}-pages`, {}));
+      anyRead ||= result.caps.length > 0;
+      firstFailure ??= result.failure;
+    }
+    if (!anyRead) throw new AppStop(firstFailure ?? "other");
   } else if (provider === "chatgpt") {
     await chatgptBox(io, mailbox);
   } else {
     const r = await io.call("gmail", "search_threads", { pageSize: 1 }, { hold: true });
-    if (!r.capture) return;
-    claudeBox(r.capture, mailbox);
+    if (!r.capture) throw new AppStop(r.code ?? "other");
+    if (claudeBox(r.capture, mailbox) !== "ok") throw new AppStop("mailbox-unknown");
     io.keep(r);
   }
 }

@@ -12,7 +12,7 @@
 //   ② 스케줄러 틱(scheduler/engine.ts — 워크스페이스 컨텍스트 안. 셀프호스트 30초 · 매니지드 CP 하우스키핑 5분)이 collectScheduleTick 을
 //      기다리지 않고 부른다. 안에서 워크스페이스마다 1분에 한 번만 돈다:
 //      a. 끄개 — env LIVELY_COLLECT_SCHEDULE=off 면 아무것도 안 한다. 구성원 AI 커넥터 정책을 따른다(#4427 — 못 읽으면 막음).
-//      b. 훑기 — 저장 단계를 못 탄 실행과 회수되지 않은 직접 실행을 상태 읽기로 이어서 처리한다.
+//      b. 훑기 — 저장 단계를 못 탄 실행과 회수되지 않은 직접 실행을 상태 읽기로 이어서 처리한다. 정책이 막히면 직접 실행의 회수만 확인한다.
 //      c. 띄우기 — 때가 된 단위의 담당자와 제공자별로 고른다. 도는 사람(실행 중 · 저장 단계 중)과 하루 상한에 닿은 사람을 빼고,
 //         실패한 경로만 물러선다. 동시 실행 상한 안에서 가장 오래 기다린 경로부터, 한 구성원에게 한 판을 띄운다.
 //   ③ 실행이 끝나면 T11 의 지켜보기가 저장 단계를 돌리고(①), 담당 건강을 바꾼다(T10 — 끊긴 사람은 다음 후보가 이어받는다).
@@ -142,6 +142,10 @@ async function defaultRead(member: string, runId: string): Promise<CollectRunVie
   const { readCollectRun } = await import("../../terminal/collect-run.js");
   return readCollectRun(memberUser(member), runId);
 }
+async function defaultReadDirect(member: string, runId: string): Promise<CollectRunView | null> {
+  const { readDirectRun } = await import("../../terminal/direct-collect-run.js");
+  return readDirectRun(memberUser(member), runId);
+}
 async function defaultRunning(): Promise<ReadonlySet<string>> {
   const { runningCollectOwners } = await import("../../terminal/collect-run.js");
   return runningCollectOwners();
@@ -163,9 +167,11 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
   const deadlineMs = opts.callDeadlineMs ?? CALL_DEADLINE_MS;
   try {
     const readPolicy = opts.policy ?? memberAiConnectorsPolicy;
-    if ((await readPolicy()) !== "allowed") return { ...res, skipped: "policy" };
-    const read = opts.read ?? defaultRead;
-    res.swept = await sweepUningested((m, id) => withDeadline(read(m, id), deadlineMs, "끝난 실행 상태 읽기"), now);
+    const allowed = (await readPolicy().catch(() => "unknown")) === "allowed";
+    // 직접 실행 전용 조회가 현재 정책에 따라 이미 뜬 실행의 중단과 회수를 처리한다.
+    const read = opts.read ?? (allowed ? defaultRead : defaultReadDirect);
+    res.swept = await sweepUningested((m, id) => withDeadline(read(m, id), deadlineMs, "수집 실행 상태 읽기"), now, allowed);
+    if (!allowed) return { ...res, skipped: "policy" };
     const { dueAssignments } = await import("./unit-store.js");
     const groups = new Map<string, Map<CollectProvider, ProviderDueGroup>>();
     const addDue = (member: string, provider: CollectProvider, units: number, oldestDueMs: number): void => {
@@ -338,7 +344,7 @@ const directSweepAfter = new Map<string, { startedAt: Date; runId: string }>();
  *  닫는다 — 중계가 잠깐 끊긴 것으로 이미 비용을 낸 원문을 버리지 않게(리뷰 2026-10-17). 닫을 때 그 판이 건 단위 임대도 푼다.
  *  직접 실행은 마감 전에도 확인하고, 저장이 끝났어도 회수 표식이 붙을 때까지 다시 본다. 마감·저장·회수는 상태 읽기가 처리한다.
  */
-async function sweepUningested(read: ReadRun, now: number): Promise<number> {
+async function sweepUningested(read: ReadRun, now: number, includeModelRuns: boolean): Promise<number> {
   const tenant = tkey();
   const after = directSweepAfter.get(tenant);
   const r = await itemsPool.query(
@@ -347,13 +353,13 @@ async function sweepUningested(read: ReadRun, now: number): Promise<number> {
         AND (
           (plan->>'execution' = 'direct' AND plan->>'reaped' IS DISTINCT FROM 'true'
             AND (ingest->>'state' IS DISTINCT FROM 'running' OR (ingest->>'at')::timestamptz < now() - make_interval(mins => $3::int)))
-          OR (plan->>'execution' IS DISTINCT FROM 'direct' AND started_at > now() - interval '2 days'
+          OR ($6::boolean AND plan->>'execution' IS DISTINCT FROM 'direct' AND started_at > now() - interval '2 days'
             AND (ingest IS NULL OR (ingest->>'state' = 'running' AND (ingest->>'at')::timestamptz < now() - make_interval(mins => $3::int)))
             AND (outcome IS NOT NULL OR COALESCE(deadline_at, started_at + make_interval(secs => $1::int)) < now()))
         )
        ORDER BY CASE WHEN plan->>'execution' = 'direct' AND (started_at, run_id) <= ($4::timestamptz, $5::text) THEN 1 ELSE 0 END,
                 started_at, run_id LIMIT $2`,
-    [RUN_ALIVE_SEC, SWEEP_PER_TICK, INGEST_STALE_MIN, after?.startedAt ?? null, after?.runId ?? null]);
+    [RUN_ALIVE_SEC, SWEEP_PER_TICK, INGEST_STALE_MIN, after?.startedAt ?? null, after?.runId ?? null, includeModelRuns]);
   let n = 0;
   for (const x of r.rows as Array<{ run_id: string; member_id: string; started_at: Date; direct: boolean | null }>) {
     const runId = String(x.run_id);

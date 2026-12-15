@@ -567,8 +567,9 @@ export type ClaudeCollectRunner = "model" | "direct";
 
 /** 워크스페이스 설정을 읽어 기존 실행과 직접 읽기 중 하나를 고른다. 읽기 실패를 기본값으로 접지 않는다. */
 export async function getClaudeCollectRunner(): Promise<ClaudeCollectRunner> {
-  const r = await itemsPool.query("SELECT collect_claude_direct FROM org_runtime_config WHERE id=1");
-  return r.rows[0]?.collect_claude_direct === true ? "direct" : "model";
+  // 새 칸을 만들기 전인 배포 창에도 기존 모델 수집은 계속 돈다. DB 오류는 호출자에게 보낸다.
+  const r = await itemsPool.query("SELECT to_jsonb(c)->>'collect_claude_direct' AS collect_claude_direct FROM org_runtime_config c WHERE id=1");
+  return r.rows[0]?.collect_claude_direct === "true" ? "direct" : "model";
 }
 
 export async function setClaudeCollectRunner(runner: ClaudeCollectRunner, ctx: { actor?: string; source?: string } = {}): Promise<void> {

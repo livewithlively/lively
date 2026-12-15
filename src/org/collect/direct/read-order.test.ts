@@ -19,8 +19,8 @@
 //   L1 실은 링크 5개까지 · 단위 다음에      L2 같은 앱 링크는 단위마다 3개까지(정확히 3 · 4) · 이미 연 것은 안 연다 · 다시 읽는 노션은 안 따라간다
 //   L3 앞 단위의 몫을 넘긴 링크를 뒤 단위가 대신 열지 않는다
 //   ── M 메일함 ──
-//   M1 다른 메일함 → 원문 0건 · 스레드 호출 0건      M2 조용한 구간 — 한 통짜리로 확인 · 남이면 0건 · 통째로 비면 통과      M3 주소 없는 메일 → 모름
-//   M4 단위의 주소가 기대와 다름 → 호출 0건 · 다른 앱은 계속      M5 모양이 바뀐 큰 결과 → 내지 않음 · 짧은 오류 글은 낸다
+//   M1 다른 메일함 → 원문 0건 · 스레드 호출 0건      M2 조용한 구간 — 한 통짜리로 확인 · 주소가 다르거나 두 검색이 다 비면 원문 0건      M3 주소 없는 메일 → 모름
+//   M4 단위의 주소가 기대와 다름 → 호출 0건 · 다른 앱은 계속      M5 모르는 결과는 내지 않음 · 크기 상한 안내는 고정 문구만
 //   M6 목록 실행도 같다      M7 ChatGPT — 주소 도구가 첫 호출 · 다르거나 없으면 검색 0건
 //   ── C ChatGPT 지메일 ──
 //   C1 주소 → 검색 쪽 → 메일마다 → 다 읽음 · 위치 · 본문      C2 쪽 정확히 10 · 11      C3 빈 검색 → 다 읽음      C4 메일 하나 실패 → 못 다 읽음      C5 목록
@@ -259,6 +259,8 @@ await t("E3 검색이 안 되는 계정 — 채널의 스레드는 읽고 «검�
   apps.set("slack", { ...apps.get("slack")!, readTools: new Set(["slack_read_channel", "slack_read_thread"]) });
   const b = await play("claude", script, { plan: collect([SLACK]) }, { apps });
   assert.deepEqual([b.tools, b.unit(1).complete, b.unit(1).oldThreads.unsearched], [["slack_read_channel", "slack_read_thread"], true, true]);
+  const c = await play("claude", { ...script, slack_search_public: () => ({ __err: "HTTP status: 503 detail-for-test" }) }, { plan: collect([SLACK]) });
+  assert.deepEqual([c.unit(1).complete, c.unit(1).why, c.files.find((f) => f.failed)?.error], [false, "답글 검색 일시 오류", "unavailable"]);
 });
 await t("E4 한도 — 쉬었다 다시 · 풀리면 원문은 결과 하나뿐 · 정해진 수(2번)까지 안 풀리면 그 사유로 멈춘다", async () => {
   const two = collect([PLAIN, { ...PLAIN, id: 4, ref: "C0BBBBBBB2" }]);
@@ -361,14 +363,19 @@ await t("M1 다른 사람의 메일함 — 첫 검색 하나로 멈추고 원문
   const r = await play("claude", { search_threads: () => ({ threads: [{ id: mid(1), messages: [other(mid(1))] }] }) }, { plan: collect([GMAIL]), mailbox: BOX });
   assert.deepEqual([r.tools, r.files, r.appCodes, r.stop], [["search_threads"], [], { gmail: "mailbox" }, null]);
 });
-await t("M2 조용한 구간 — 한 통짜리 검색으로 주소를 본다(그 원문은 안 낸다) · 남이면 0건 · 메일함이 통째로 비었으면 통과", async () => {
+await t("M2 조용한 구간 — 한 통짜리 검색에서 본인 주소를 확인한 경우에만 빈 구간을 완료", async () => {
   const run = (probe: Answer) => play("claude", { search_threads: (a) => (a.query ? {} : probe) }, { plan: collect([GMAIL]), mailbox: BOX });
   const ok = await run({ threads: [{ id: mid(1), messages: [gm(mid(1))] }] });
   assert.deepEqual([ok.calls.map((c) => c[1].pageSize), ok.files.length, ok.unit(2).complete, ok.unit(2).nextCursor], [[50, 1], 1, true, { after: 1790986400 }]);
+  assert.deepEqual(ok.files[0].tool_input, ok.calls[0][1], "한 통 확인의 원문은 보관하지 않는다");
   const no = await run({ threads: [{ id: mid(1), messages: [other(mid(1))] }] });
   assert.deepEqual([no.files, no.appCodes], [[], { gmail: "mailbox" }]);
-  const empty = await run({});
-  assert.deepEqual([empty.files.length, empty.unit(2).complete], [1, true]);
+  for (const probe of [{}, { threads: [] }]) {
+    const empty = await run(probe);
+    const h = empty.unit(2);
+    assert.deepEqual([empty.calls.map((c) => c[1].pageSize), empty.appCodes, empty.files.length, h.reads, h.complete, h.advanced],
+      [[50, 1], { gmail: "mailbox-unknown" }, 0, 0, false, false]);
+  }
   for (const bad of [{ __err: "boom" }, "Error: x"]) assert.deepEqual((await run(bad)).appCodes, { gmail: "mailbox-unknown" });
 });
 await t("M3 메일은 왔는데 주소가 없다 — 모르는 메일함이라 내지 않는다", async () => {
@@ -381,18 +388,21 @@ await t("M4 단위의 주소가 그 사람 것이 아니거나 기대 주소가 
     assert.deepEqual([r.tools, r.appCodes], [["notion-fetch"], { gmail: "mailbox" }]);
   }
 });
-await t("M5 모양이 바뀐 검색 결과(메일일 수 있다)는 내지 않는다 · 짧은 오류 글 · «파일에 저장했다» 안내는 낸다(못 푼 결과 → 다음 판이 구간을 줄인다)", async () => {
+await t("M5 모르는 검색 결과는 내지 않는다 · 크기 상한은 고정 표시로 남겨 다음 판이 구간을 줄인다", async () => {
   const run = (a: Answer) => play("claude", { search_threads: () => a }, { plan: collect([GMAIL]), mailbox: BOX });
-  for (const bad of [{ items: [{ body: "남의 메일" }] }, "남의 메일 본문 ".repeat(400)]) {
+  for (const bad of [{ items: [{ body: "남의 메일" }] }, "짧은 미확인 본문", "남의 메일 본문 ".repeat(400)]) {
     const r = await run(bad);
     assert.deepEqual([r.files, r.appCodes], [[], { gmail: "mailbox-unknown" }]);
   }
   const note = await run("Error: result (90,000 characters) exceeds maximum allowed tokens. Output has been saved to /x/y.txt.");
   assert.deepEqual([note.files.length, note.calls.length, note.unit(2).unparsed, note.unit(2).nextCursor], [1, 1, 1, { after: 1790900000, span: 43200 }]);
+  assert.ok(!JSON.stringify(note.files).includes("/x/y.txt"), "커넥터 오류의 파일 경로는 출력하지 않는다");
 });
-await t("M6 목록 실행도 다른 메일함이면 내지 않는다", async () => {
-  const r = await play("claude", { search_threads: () => ({ threads: [{ id: mid(1), messages: [other(mid(1))] }] }) }, { plan: { mode: "listing", app: "gmail" }, mailbox: BOX });
-  assert.deepEqual([r.files, r.appCodes], [[], { gmail: "mailbox" }]);
+await t("M6 목록 실행도 메일함을 확인했을 때만 원문을 낸다", async () => {
+  for (const [answer, code] of [[{ threads: [{ id: mid(1), messages: [other(mid(1))] }] }, "mailbox"], [{ threads: [] }, "mailbox-unknown"]] as const) {
+    const r = await play("claude", { search_threads: () => answer }, { plan: { mode: "listing", app: "gmail" }, mailbox: BOX });
+    assert.deepEqual([r.tools, r.files, r.appCodes], [["search_threads"], [], { gmail: code }]);
+  }
 });
 const cgEmail = (id: string) => ({ id, thread_id: id, from_: "Kim <kim@example.com>", to: [], subject: "제목", snippet: "요약", labels: [] });
 const cgMail = (id: string, o: Args = {}) => ({ id, thread_id: id, label_ids: ["INBOX"], snippet: "요약", internal_date: "1790989200000", payload: { part_id: "", mime_type: "multipart/alternative", filename: "",
