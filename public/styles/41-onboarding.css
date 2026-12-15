@@ -84,7 +84,7 @@
 .ob-guide{background:var(--bg-tint)}
 .ob-guide-steps{list-style:none; margin:0; padding:18px 20px 18px; display:flex; flex-direction:column; gap:20px}
 .ob-gs{display:grid; grid-template-columns:24px minmax(0,1fr); column-gap:12px; align-items:start}
-.ob-gs-n{width:24px; height:24px; border-radius:50%; display:grid; place-items:center; background:color-mix(in srgb, var(--blue) 14%, var(--card)); color:var(--blue); font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums}
+.ob-gs-n{width:24px; height:24px; border-radius:50%; display:grid; place-items:center; background:color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 14%, var(--card)); color:var(--blue); font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums}
 .ob-gs-b{min-width:0; display:flex; flex-direction:column; gap:8px; padding-top:2px}
 .ob-gs-t{font-size:14px; line-height:20px; font-weight:600; color:var(--ink)}
 .ob-gs-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
@@ -112,7 +112,7 @@
    단추([브라우저 다시 열기])는 이 판 아래 줄에 선다. */
 .ob-gs-note.ob-gs-twice[data-round="2"]{align-items:center; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--card);
   box-shadow:0 1px 2px rgba(18,24,38,.04), 0 6px 16px -10px rgba(18,24,38,.18); font-size:14px; line-height:20px}
-.ob-gs-note.ob-gs-twice[data-round="2"] .ob-gs-note-i{width:32px; height:32px; margin:0; padding:7px; box-sizing:border-box; border-radius:9px; background:color-mix(in srgb, var(--blue) 12%, var(--card))}
+.ob-gs-note.ob-gs-twice[data-round="2"] .ob-gs-note-i{width:32px; height:32px; margin:0; padding:7px; box-sizing:border-box; border-radius:9px; background:color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 12%, var(--card))}
 /* (#6015 원준 2026-12-09) 로그인이 끝나지 않은 사유 — 다음에 할 일을 정하는 글이다. 바닥줄의 작은 글씨가 아니라 걸음 제목 크기로, 걸음 글과 같은 줄에 맞춘다. */
 .ob-gs-fail{margin:0; padding:0 20px 18px 56px; font-size:14px; line-height:20px; font-weight:600; color:var(--danger)}
 .ob-gs-open{align-self:flex-start; text-decoration:none}
@@ -259,9 +259,9 @@
    영상은 늘 밝은 제품 화면이다(테마와 무관) — 그 위의 단추 · 조작줄은 테마 토큰이 아니라 흰 잉크(--on-fill)와 검은 스크림만 쓴다.
    DS-EXCEPTION: 영상 바탕색(#F3F6FB — 영상 첫 프레임의 바탕과 같은 값)과 영상 위 스크림의 검정 · 흰 알파. 영상이 뜨기 전 · 레터박스에
    다른 색이 비치면 테두리가 번쩍인다. 근거: ui-design-system-agent ▸ exception-policy §1 '외부 자산 위의 오버레이'. 2026-11-16, #5550 */
-.wf{position:relative; width:100%; aspect-ratio:16 / 9; border-radius:16px; overflow:hidden; isolation:isolate; background:#F3F6FB; color:var(--on-fill);
+.wf{position:relative; width:100%; aspect-ratio:16 / 9; border-radius:16px; overflow:hidden; isolation:isolate; background:var(--phone-mint-wash, #F3F6FB); color:var(--on-fill);
   box-shadow:0 26px 64px rgba(var(--shadow-ink), .30), 0 0 0 1px rgba(var(--shadow-ink), .14)}
-.wf-v{display:block; width:100%; height:100%; object-fit:cover; background:#F3F6FB; cursor:pointer; outline:none}
+.wf-v{display:block; width:100%; height:100%; object-fit:cover; background:var(--phone-mint-wash, #F3F6FB); cursor:pointer; outline:none}
 .wf-big{position:absolute; inset:0; margin:auto; width:76px; height:76px; border:0; border-radius:50%; display:grid; place-items:center; cursor:pointer;
   background:rgba(0, 0, 0, .5); color:var(--on-fill); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
   box-shadow:0 10px 30px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 255, 255, .22); opacity:0; pointer-events:none; transform:scale(.92); transition:opacity .18s ease, transform .18s ease, background .12s ease}

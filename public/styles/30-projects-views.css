@@ -59,7 +59,7 @@
 .pjv-gt-todaybtn:hover { border-color: var(--blue); color: var(--blue); }
 .pjv-gt-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
 .pjv-gt-key { width: 14px; height: 8px; border-radius: 3px; display: inline-block; }
-.pjv-gt-key.plan { background: color-mix(in srgb, var(--blue) 30%, var(--bg)); }
+.pjv-gt-key.plan { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg)); }
 .pjv-gt-key.none { background: repeating-linear-gradient(45deg, var(--line) 0 3px, transparent 3px 6px); border: 1px solid var(--line-net); }
 
 .pjv-gt-scroll { overflow: auto; max-height: calc(100vh - 260px); border-top: 1px solid var(--line); }
@@ -101,8 +101,8 @@
 
 /* 바 — pill 아님(radius 4px), 저채도 단색. 원색 pill + 바 안 흰 글씨는 ClickUp 구세대(2019~20) 디자인이라 따르지 않는다. */
 .pjv-gt-bar { position: absolute; top: 4px; height: 28px; border-radius: 4px; cursor: pointer; box-sizing: border-box;
-  background: color-mix(in srgb, var(--blue) 30%, var(--bg)); }
-.pjv-gt-bar:hover { background: color-mix(in srgb, var(--blue) 42%, var(--bg)); }
+  background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg)); }
+.pjv-gt-bar:hover { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 42%, var(--bg)); }
 .pjv-gt-bar.done { background: color-mix(in srgb, var(--mint) 32%, var(--bg)); }
 .pjv-gt-bar.done:hover { background: color-mix(in srgb, var(--mint) 44%, var(--bg)); }
 /* 실적 바 = 점선 — '계획이 아니라 지나간 자취'임을 형태로 구분한다. */
@@ -162,7 +162,7 @@
 
 /* 일정 없는 행의 트랙 — 클릭하면 그 날짜로 일정이 잡힌다. 호버로 '여기 놓을 수 있다'를 알린다. */
 .pjv-gt-track.schedulable { cursor: copy; }
-.pjv-gt-track.schedulable:hover { background: color-mix(in srgb, var(--blue) 5%, transparent); }
+.pjv-gt-track.schedulable:hover { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 5%, transparent); }
 .pjv-gt-row.group.unsched .pjv-gt-sheet { background: var(--bg-tint-2); }
 .pjv-gt-unsched-hint { position: sticky; left: 8px; display: inline-block; margin-top: 9px;
   font-size: 11.5px; color: var(--muted-2); }
@@ -182,9 +182,9 @@
 .pjv-gt-bar.lv2 { top: 9px; height: 18px; }
 /* 노드 롤업 — 자기 계획은 없고 하위에만 있는 행. 접힌 채로도 '그 안의 일정'을 보여주는 요약 띠.
    클릭은 트랙으로 흘려보낸다(이 자리를 눌러 자기 일정을 잡을 수 있어야 한다). */
-.pjv-gt-roll.node { pointer-events: none; background: color-mix(in srgb, var(--blue) 14%, var(--bg)); }
+.pjv-gt-roll.node { pointer-events: none; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 14%, var(--bg)); }
 .pjv-gt-range.roll { color: var(--muted-3); }
-.pjv-gt-key.task { width: 10px; height: 5px; background: color-mix(in srgb, var(--blue) 30%, var(--bg)); }
+.pjv-gt-key.task { width: 10px; height: 5px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 30%, var(--bg)); }
 /* 깊이 세그먼트 — 스케일과 같은 모양이라 붙어 보이지 않게 사이를 벌린다. */
 .pjv-gt-depths { margin-left: 2px; }
 

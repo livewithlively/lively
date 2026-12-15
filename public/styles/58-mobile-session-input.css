@@ -1,0 +1,42 @@
+/* 휴대폰에서는 중단된 세션의 대화와 실행 중 터미널이 같은 글 입력칸을 쓴다. */
+@media (max-width: 640px), (max-width: 900px) and (max-height: 500px) {
+  /* 소프트 키보드가 열린 입력 줄 아래에는 시스템 내비게이션 여백이 필요 없다. */
+  #mdock:has(.mcomp:focus),
+  .sc-chat .livc-wrap .livc-compose:has(.livc-input:focus) {
+    padding-bottom: 6px;
+  }
+
+  .sc-chat .livc-tui .livc-foot { padding: 0; }
+  .sc-chat .livc-wrap .livc-compose {
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .sc-chat .livc-tui .tui-box, .sc-chat .dt-box {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .sc-chat .livc-tui .tui-box { padding: 0; align-items: flex-end; }
+  .sc-chat .livc-tui .tui-prompt { display: none; }
+  .sc-chat .livc-tui .tui-box-acts { margin-left: 8px; }
+  .sc-chat .dt-box { padding: 0 46px 0 0; }
+  .sc-chat .dt-box-acts { right: 0; bottom: 0; }
+
+  :is(.sc-chat .livc-compose .livc-input, #mdock .mcomp) {
+    box-sizing: border-box;
+    min-height: 40px;
+    max-height: 112px;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+    border-radius: 10px;
+    background: var(--bg);
+    color: var(--ink, var(--fg));
+    font: 16px/1.375 Pretendard, "Apple SD Gothic Neo", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    letter-spacing: normal;
+    caret-color: auto;
+  }
+  :is(.sc-chat .livc-compose .livc-input, #mdock .mcomp):focus {
+    outline: none;
+    border: 1px solid var(--brand-mint, #16C79A);
+  }
+}

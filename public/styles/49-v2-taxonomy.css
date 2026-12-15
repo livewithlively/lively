@@ -58,7 +58,7 @@
 .v2-tx-rows-h { padding: 0 8px 4px; font-size: 11px; font-weight: 700; color: var(--muted-2); }
 .v2-tx-row { width: 100%; min-width: 0; height: 34px; padding: 0 8px; border: 0; border-bottom: 1px solid var(--line-row); background: none; font: inherit; color: var(--ink); text-align: left; text-decoration: none; cursor: pointer; }
 .v2-tx-row:hover { background: var(--bg-sel); }
-.v2-tx-row.sel { background: color-mix(in srgb, var(--blue) 10%, var(--bg)); box-shadow: inset 3px 0 0 var(--blue); }
+.v2-tx-row.sel { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 10%, var(--bg)); box-shadow: inset 3px 0 0 var(--blue); }
 .v2-tx-row.dim { opacity: .6; }
 .v2-tx-row .t { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 13px; font-weight: 600; }
 .v2-tx-row .tn { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

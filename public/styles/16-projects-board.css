@@ -265,10 +265,10 @@ body.pjv-col-resizing { cursor: col-resize; user-select: none; -webkit-user-sele
 .pjv-side-toggle { padding: 5px 8px; }
 
 /* 스코프 칩(#662) — 사이드바를 닫고 고른 리스트/폴더만 보는 중임을 표시. × 로 전체 보기 복귀. */
-.pjv-scope-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; box-sizing: border-box; padding: 0 4px 0 9px; border: 1px solid var(--blue); border-radius: 999px; background: color-mix(in srgb, var(--blue) 9%, var(--bg)); font-size: 12px; font-weight: 600; color: var(--blue); max-width: 220px; }
+.pjv-scope-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; box-sizing: border-box; padding: 0 4px 0 9px; border: 1px solid var(--blue); border-radius: 999px; background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 9%, var(--bg)); font-size: 12px; font-weight: 600; color: var(--blue); max-width: 220px; }
 .pjv-scope-chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.1px; }
 .pjv-scope-chip-x { flex: none; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; border-radius: 50%; cursor: pointer; font-size: 14px; line-height: 1; color: var(--blue); padding: 0; }
-.pjv-scope-chip-x:hover { background: color-mix(in srgb, var(--blue) 18%, transparent); }
+.pjv-scope-chip-x:hover { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 18%, transparent); }
 
 /* '보기' 팝오버 — 스위치 행 2개(영역으로 / 상태로). */
 .pjv-view-pop { min-width: 272px; padding: 5px; }

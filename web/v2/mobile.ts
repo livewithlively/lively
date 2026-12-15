@@ -31,8 +31,9 @@ import { appGlassIcon } from './glass-icon.js';
 import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub, type HubTile } from './apps.js';
 import { openMeModal } from './me-modal.js';
 import { notifyBell } from './notify-bell.js';
-import { onUnread, unreadCount } from './notifications.js';
+import { unreadCount } from './notifications.js';
 import { phoneDock, type DockPage } from './phone-dock.js';
+import { routeKey } from './tabs.js';
 import { openWorkspaceMenu, workspaceFace, workspaceInfo } from './switcher.js';
 import { openWorkspaceSettingsNow, railLitSection, railSections, setRailSection, type RailSection } from './rail.js';
 
@@ -89,7 +90,7 @@ export interface MobileChrome {
 }
 
 /** #v2-root 에 모바일 크롬을 단다. bar 는 root 맨 앞, scrim·tabs 는 맨 뒤에 호출자가 끼운다(그리드 열 순서를 안 건드리게). */
-export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: HTMLElement, openSearch?: () => void): MobileChrome {
+export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: HTMLElement): MobileChrome {
   const mq = window.matchMedia(MOBILE_MQ);
   const pmq = window.matchMedia(PHONE_MQ);
   const isMobile = (): boolean => mq.matches;
@@ -259,19 +260,19 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const tabs = el('div', { class: 'v2-mtabs' }) as HTMLElement;
   const sheet = el('div', { class: 'v2-msheet', hidden: true, role: 'dialog', 'aria-label': '나' }) as HTMLElement;
   let dockPage: DockPage | null = null;
+  let dockReady = false;
   const dock = phoneDock((page) => {
     closeAll();
     switch (page) {
       case 'home': onSectionTap('home'); break;
-      case 'apps': openLaunchpad(); break;
+      case 'sessions': location.hash = '#/app/sessions'; break;
       case 'projects': setRailSection('proj', { navigate: true }); break;
-      case 'inbox': location.hash = '#/inbox'; break;
-      case 'search': openSearch?.(); break;
+      case 'sources': location.hash = '#/sources'; break;
+      case 'wiki': location.hash = '#/app/knowledge'; break;
     }
   });
   bindDrag(sheet, 'y', 1, () => sheet.querySelector('.v2-msheet-list'), () => sheetOpen);
   tabs.append(dock.el, sheet);
-  onUnread(paintTabs);
   function onSectionTap(sec: RailSection): void {
     if (!isPhone()) return;
     //  홈은 **화면**이다(목록이 아니라) — 그 화면으로 간다. 이미 그 구역이면 setRailSection 이 changed=false 라
@@ -335,10 +336,10 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   });
   function paintTabs(): void {
     sheet.hidden = !sheetOpen;
-    const on = isPhone() && dockPage !== null && !open && !sheetOpen;
+    const on = isPhone() && dockReady && open !== 'aside' && !sheetOpen;
     dock.el.hidden = !on;
     root.classList.toggle('phone-has-dock', on);
-    if (on) dock.sync(dockPage, unreadCount());
+    if (on) dock.sync(dockPage);
   }
   //  앱 찾기 「바로가기」 줄(#5820) — 폰에서만 선다. 칸을 누르면 앱 찾기를 닫고 종전 탭과 같은 일을 한다.
   setLaunchpadHub((): HubTile[] | null => {
@@ -403,9 +404,14 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     syncTabs(): void { paintTabs(); },
     menuBtn, asideBtn, wsBtn, bellBtn, appsBtn,
     setRoute(route: string): void {
-      const [first, second] = route.replace(/^#\/?/, '').split('?')[0].split('/');
-      dockPage = !first ? 'home' : first === 'inbox' ? 'inbox'
-        : first === 'projects2' || (first === 'app' && second === 'projects2') ? 'projects' : null;
+      const key = routeKey(route);
+      dockReady = true;
+      if (key === 'home') dockPage = 'home';
+      else if (key === 'app:sessions' || key === 'raw:sessions') dockPage = 'sessions';
+      else if (key === 'app:projects2' || key.startsWith('raw:projects2') || key.startsWith('p:')) dockPage = 'projects';
+      else if (key === 'sources' || key === 'app:sources') dockPage = 'sources';
+      else if (key === 'app:knowledge' || key.startsWith('raw:knowledge')) dockPage = 'wiki';
+      else dockPage = null;
       paintTabs();
       paintWs();   // 워크스페이스 이름 · 얼굴은 설정 모달에서 바뀔 수 있다 — 화면을 옮길 때마다 다시 칠한다(싸다)
     },

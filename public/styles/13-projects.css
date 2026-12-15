@@ -349,7 +349,7 @@
 .cmt-head-actions { display: flex; align-items: center; gap: 2px; }
 .cmt-hbtn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: none; background: none; cursor: pointer; color: var(--muted); border-radius: 8px; }
 .cmt-hbtn:hover { background: var(--bg-tint); color: var(--ink); }
-.cmt-hbtn.on { color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); }
+.cmt-hbtn.on { color: var(--blue); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 12%, transparent); }
 .cmt-search { flex: none; padding: 8px 18px; border-bottom: 1px solid var(--line); }
 .cmt-search[hidden] { display: none; }
 .cmt-search-in { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; padding: 7px 11px; font: inherit; font-size: 13.5px; outline: none; background: var(--bg); color: var(--ink); }
@@ -385,10 +385,10 @@
 .cmt-reply { font-weight: 600; }
 .cmt-react-chip { border: 1px solid var(--line); background: var(--bg-tint); cursor: pointer; font-size: 12px; padding: 1px 9px; border-radius: 11px; color: var(--ink-sub); line-height: 1.6; }
 .cmt-react-chip:hover { border-color: var(--line-net); }
-.cmt-react-chip.mine { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); color: var(--blue); }
+.cmt-react-chip.mine { border-color: var(--blue); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 12%, transparent); color: var(--blue); }
 /* 스레드(답글) — 'N개의 답글' 칩 + 스레드 보기. 클릭업 Thread by 참고. */
 .cmt-thread-pill { display: inline-flex; align-items: center; gap: 8px; margin-top: 9px; padding: 5px 12px 5px 6px; border: 1px solid var(--line); background: var(--bg-tint); border-radius: 999px; cursor: pointer; color: var(--ink-sub); font-size: 12.5px; font-weight: 600; line-height: 1.4; transition: border-color .12s ease, background .12s ease; }
-.cmt-thread-pill:hover { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 8%, transparent); color: var(--blue); }
+.cmt-thread-pill:hover { border-color: var(--blue); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 8%, transparent); color: var(--blue); }
 .cmt-thread-pill-avas { display: inline-flex; }
 .cmt-thread-pill-ava { display: inline-flex; align-items: center; justify-content: center; width: 21px; height: 21px; border-radius: 50%; color: var(--on-fill); font-size: 9.5px; font-weight: 700; border: 2px solid var(--bg); margin-left: -7px; }
 .cmt-thread-pill-avas .cmt-thread-pill-ava:first-child { margin-left: 0; }

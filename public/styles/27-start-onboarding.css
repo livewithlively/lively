@@ -77,8 +77,8 @@
 .wk-src-more { display: flex; justify-content: center; padding: 10px 0; }
 .wk-more-btn { font: inherit; cursor: pointer; padding: 6px 16px; border-radius: 8px; font-weight: 600;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--bg));
-  background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); }
-.wk-more-btn:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  background: color-mix(in srgb, var(--phone-mint-pigment, var(--accent)) 8%, transparent); color: var(--accent); }
+.wk-more-btn:hover { background: color-mix(in srgb, var(--phone-mint-pigment, var(--accent)) 16%, transparent); }
 .wk-src-count { color: var(--muted); font-size: 12px; padding: 4px 0; }
 .wk-src-chan { color: var(--accent); font-weight: 600; }
 
@@ -111,8 +111,8 @@ a.ob-banner .ob-banner-go { flex: none; color: var(--blue); font-weight: 700; fo
 
 /* 미완 = 할 일 풀카드 — 파란 좌측 바 + 옅은 파란 틴트. 필수(.req)는 두껍고 진하게. */
 .ob-step { padding: 16px 18px; border: 1px solid var(--line-note); border-left: 3px solid var(--blue);
-  background: rgba(45,107,240,.04); }
-.ob-step.req { border-left-width: 4px; background: rgba(45,107,240,.07); box-shadow: 0 0 0 1px rgba(45,107,240,.08); }
+  background: color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 4%, transparent); }
+.ob-step.req { border-left-width: 4px; background: color-mix(in srgb, var(--phone-mint-pigment, rgb(45, 107, 240)) 7%, transparent); box-shadow: 0 0 0 1px rgba(45,107,240,.08); }
 .ob-step-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .ob-step-head { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 /* 미완 점 = 속 빈 파란 링. 필수는 채운 파란 원 + 흰 중심('지금 여기'). */
@@ -194,7 +194,7 @@ a.ob-banner .ob-banner-go { flex: none; color: var(--blue); font-weight: 700; fo
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--blue) 16%, transparent); animation: obPulse 2.1s ease-in-out infinite; }
 .ob-quest.is-upcoming .ob-quest-node { background: var(--bg); color: var(--muted-2); border: 2px solid var(--line); }
 /* 프로젝트 체험(#/start/project) — 진행판정 없는 손수 투어라 번호 노드로 정적 표시(흐리지 않게). */
-.ob-quest.is-step .ob-quest-node { background: color-mix(in srgb, var(--blue) 12%, var(--bg)); color: var(--blue);
+.ob-quest.is-step .ob-quest-node { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 12%, var(--bg)); color: var(--blue);
   border: 1.5px solid color-mix(in srgb, var(--blue) 32%, var(--line)); font-weight: 800; }
 /* 여정 카드 안 리드 + CTA(진행바가 없어 스텝과 버튼 사이 여백을 직접 준다) */
 .ob-journey-lead { margin: 10px 0 20px; font-size: 13.5px; line-height: 1.6; color: var(--ink-sub); }
@@ -216,7 +216,7 @@ a.ob-banner .ob-banner-go { flex: none; color: var(--blue); font-weight: 700; fo
 
 /* 지금 이 단계 — 크게, 강조 카드 */
 .ob-quest.is-active .ob-quest-body { margin: 1px 0 18px; padding: 15px 16px; border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--blue) 30%, var(--line)); background: color-mix(in srgb, var(--blue) 4%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--blue) 30%, var(--line)); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 4%, var(--bg));
   box-shadow: 0 3px 12px rgba(var(--shadow-ink), .06); }
 .ob-quest.is-active:last-child .ob-quest-body { margin-bottom: 1px; }
 .ob-quest.is-active .ob-quest-name { font-size: 15.5px; }
@@ -236,7 +236,7 @@ a.ob-banner .ob-banner-go { flex: none; color: var(--blue); font-weight: 700; fo
 /* 펼치면 '지금 단계' 카드와 같은 활성 느낌으로(요청: 접힘→펼침이 활성 상태와 통일되게) */
 .ob-quest-body.open { margin: 2px 0 18px; border-radius: 14px;
   border: 1px solid color-mix(in srgb, var(--blue) 30%, var(--line));
-  background: color-mix(in srgb, var(--blue) 4%, var(--bg));
+  background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 4%, var(--bg));
   box-shadow: 0 3px 12px rgba(var(--shadow-ink), .06); }
 /* 접힘용 padding-top:6px/bottom:20px(아래 규칙, 0,3,0)를 이기려 상태까지 스코프(0,4,0) — active 카드처럼 위아래 균일 */
 .ob-quest.is-upcoming .ob-quest-body.open,

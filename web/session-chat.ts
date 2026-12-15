@@ -20,7 +20,7 @@
 //   대화 uuid 를 추측하지 않는다(서버 원칙) — 매핑이 없으면 '기록 아직 없음'으로 말하고 터미널을 권한다.
 import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replaceKids, spin12, state, sv, toast, TOKEN_KEY } from './core.js';
 import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = 초대 명단(보는 사람은 진하게)
-import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
+import { ICONS, MOBILE_HOME_PATH } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { safeAreaBottomPx } from './lib/safe-area.js';   // #6197 — 액자 안 터미널에 아래 시스템 막대 높이를 넘긴다
 import { isIdLabel, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
 import { livWorkWhy, taskMarkOf } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
@@ -505,9 +505,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const openSidebar = opts.onOpenSidebar;
   const sideBtn = openSidebar ? el('button', { class: 'sc-side', type: 'button', 'aria-label': '사이드바 열기', title: '사이드바 열기', onclick: () => openSidebar() },
     sv('svg', { viewBox: '0 0 24 24', class: 'sc-side-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M4 7h16M4 12h16M4 17h16' }))) as HTMLButtonElement : null;
-  const phoneHome = openSidebar ? el('a', { class: 'sc-phone-home', href: '#/', 'aria-label': '홈' },
-    sv('svg', { viewBox: '0 0 24 24', class: 'sc-side-ic', 'aria-hidden': 'true' },
-      sv('path', { d: 'm3 10 9-7 9 7M6 9v11h4v-5h4v5h4V9' }))) : null;
+  const phoneHome = openSidebar ? el('a', { class: 'sc-phone-home', href: '#/', 'aria-label': '홈으로' },
+    sv('svg', { viewBox: '0 0 24 24', class: 'sc-phone-home-ic', 'aria-hidden': 'true' },
+      sv('path', { d: MOBILE_HOME_PATH }))) : null;
   // ★ 프로젝트 이름은 이 줄에 두지 않는다(원준님 2026-08-20) — 세션 이름을 걷어낸 것과 **같은 이유**다.
   //  그 이름은 화면에 이미 있다: 왼쪽 사이드바의 고정된 프로젝트 줄과 우패널 머리의 사실 줄(v2-sfacts). 머리줄에
   //  한 번 더 적으면 같은 말이 세 자리를 차지하고, 길면(실측: 40자 넘는 프로젝트명) 조작부까지 밀어냈다.

@@ -208,3 +208,6 @@ export const projGlyph = (px: number): 'proj' | 'projMini' => (px <= PROJ_MINI_M
 /** 이름을 그 자리 크기에 맞춘다: 'proj' 만 projGlyph 를 지나고 나머지는 그대로. 곁칸 부품처럼 이름을 표에서 받아
  *  여러 크기로 그리는 곳(탭 머리 14px · 탭 목록 13px · 우클릭 15px)이 자리마다 따로 정하지 않게 한다. */
 export const glyphAt = (name: string, px: number): string => (name === 'proj' ? projGlyph(px) : name);
+
+/** 휴대폰 탐색 독과 터미널 머리줄에서 함께 쓰는 채운 홈 아이콘. */
+export const MOBILE_HOME_PATH = 'M11.06 3.55a1.5 1.5 0 0 1 1.88 0l7.34 5.9a1 1 0 0 1-.63 1.78h-1.03v7.17c0 .88-.72 1.6-1.6 1.6h-3.17v-4.11a1.85 1.85 0 1 0-3.7 0V20H6.98a1.6 1.6 0 0 1-1.6-1.6v-7.17H4.35a1 1 0 0 1-.63-1.78z';

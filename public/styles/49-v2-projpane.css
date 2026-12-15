@@ -219,5 +219,5 @@ body.pj-lock { overflow: hidden; }
 .pj-card.pj-edit { margin: 0; }
 .pj-edit-note { margin: 6px 0 0 22px; font-size: 11px; color: var(--muted-head); }
 /* 방금 더한 줄 — 한 번 반짝인다 */
-@keyframes pj-fresh { from { background: color-mix(in srgb, var(--blue) 16%, transparent); } to { background: transparent; } }
+@keyframes pj-fresh { from { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 16%, transparent); } to { background: transparent; } }
 .pp-row.pj-fresh { animation: pj-fresh 1.6s ease-out; }

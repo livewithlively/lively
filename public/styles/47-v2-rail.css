@@ -541,7 +541,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-sa-head.pp, .v2-sa-gh.pp, .v2-sa-row.pp { grid-template-columns: minmax(0, 1fr) 112px 168px 96px 88px 92px 32px; }
 .v2-sa-row .c-ppl { min-width: 0; padding-right: 12px; }
 .v2-sa-gh .hint { font-size: 12px; color: var(--muted-2); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 4px; }
-.v2-sa-gh.rel-invited .pill { background: color-mix(in srgb, var(--blue) 14%, transparent); color: var(--blue); }
+.v2-sa-gh.rel-invited .pill { background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 14%, transparent); color: var(--blue); }
 .v2-sa-gh.rel-mine .pill { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .v2-sa-gh.rel-open .pill { background: transparent; border: 1px solid var(--line); color: var(--ink-sub); }
 .v2-sa-gmore { color: var(--blue); }
