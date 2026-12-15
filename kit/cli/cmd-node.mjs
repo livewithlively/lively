@@ -1403,7 +1403,8 @@ export function nodeStatus() {
   };
   try {
     const probe = nodeProcProbe();
-    const r = spawnSync(probe.cmd, probe.args, { encoding: "utf8", timeout: 8000 });
+    //  windowsHide(#6252) — 앱이 30초마다 status 를 부르므로 이 잼도 그만큼 돈다. 콘솔 창이 깜빡이지 않게 숨긴다.
+    const r = spawnSync(probe.cmd, probe.args, { encoding: "utf8", timeout: 8000, windowsHide: true });
     // 프로브 자체를 못 돌렸으면(명령 없음 등) **모름(null)** 이다 — 0 으로 적으면 "정지됨" 이라고 거짓말한다.
     //  파서도 같은 규율을 지킨다(#2215): 출력을 못 읽으면 null 을 내므로 그대로 실어 보낸다.
     const cnt = r.error ? null : parseProcCount(process.platform, r.stdout, r.status);
@@ -1412,7 +1413,7 @@ export function nodeStatus() {
   return out;
 }
 function winTaskExists() {
-  try { return spawnSync("schtasks", ["/Query", "/TN", WIN_TASK_NAME], { stdio: "ignore", timeout: 8000 }).status === 0; }
+  try { return spawnSync("schtasks", ["/Query", "/TN", WIN_TASK_NAME], { stdio: "ignore", timeout: 8000, windowsHide: true }).status === 0; }
   catch { return false; }
 }
 
