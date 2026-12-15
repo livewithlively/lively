@@ -1229,28 +1229,29 @@ function wheelPane(h: Harness, cmd: string, opts: { alt?: boolean; mouseOn?: boo
   h.mod.applyPaneState(h.mod.parsePaneState(`__LTSTATE__ mux=${mux} alt=${Number(alt)} any=${flag} btn=0 std=0 sgr=${flag} cx=0 cy=0 cmd=${cmd}`));
 }
 
-t("코덱스 전체 화면에서 마우스 추적이 꺼져 있어도 위아래 휠은 마우스 보고로 전달된다", async () => {
+t("코덱스 전체 화면에서 추적이 꺼진 경우 휠로 대화 페이지를 넘긴다", async () => {
   const h = await makeCtx();
   wheelPane(h, "codex");
   h.mod.setupWheel();
   // false이면 xterm이 휠을 방향키로 바꾸기 전에 소비한다.
   assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false);
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false);
   assert.equal(h.term._wheelHandler({ deltaY: 1, deltaMode: 1 }), false);
   assert.equal(h.term._wheelHandler({ deltaY: 0, deltaMode: 1 }), false);
-  assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M", "\x1b[<65;1;1M"]);
+  assert.deepEqual(h.inputs(), ["\x1b[5~", "\x1b[6~"]);
 });
 
-t("코덱스 전체 화면에서 모바일 스와이프도 마우스 보고로 전달된다", async () => {
+t("코덱스 전체 화면에서 추적이 꺼진 경우 스와이프로 대화 페이지를 넘긴다", async () => {
   const h = await makeCtx();
   wheelPane(h, "codex");
   h.mod.setupTouch();
   h.term.element._fire("touchstart", { touches: [{ clientX: 10, clientY: 60 }], timeStamp: 0 });
   h.term.element._fire("touchmove", { touches: [{ clientX: 10, clientY: 90 }], timeStamp: 30, preventDefault() {} });
   h.term.element._fire("touchcancel");
-  assert.match(h.inputs().join(""), /^(?:\x1b\[<64;1;1M)+$/);
+  assert.deepEqual(h.inputs(), ["\x1b[5~"]);
 });
 
-t("중앙 코덱스가 box-spawn으로 보고돼도 기존 전체 화면에 휠을 전달한다", async () => {
+t("중앙 코덱스가 box-spawn으로 보고돼도 기존 전체 화면에서 대화 페이지를 넘긴다", async () => {
   const h = await makeCtx();
   h.mod.setupWheel();
   const event = { deltaY: -1, deltaMode: 1 };
@@ -1260,6 +1261,14 @@ t("중앙 코덱스가 box-spawn으로 보고돼도 기존 전체 화면에 휠�
   assert.equal(h.term._wheelHandler(event), true, "같은 실행기로 뜬 다른 하네스");
   h.mod.__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
   assert.equal(h.term._wheelHandler(event), false);
+  assert.deepEqual(h.inputs(), ["\x1b[5~"]);
+});
+
+t("마우스를 추적하는 코덱스는 브라우저가 동기화되기 전에도 마우스 보고를 받는다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  wheelPane(h, "codex", { mouseOn: true, browserTracking: false });
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false);
   assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M"]);
 });
 
