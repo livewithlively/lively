@@ -5,12 +5,18 @@ import type { Readable } from "node:stream";
 
 // 시험 서버가 listen(0)으로 받은 포트는 전용 파이프(fd 3)로 전한다.
 export const REPORT_CJS_PORT = `function () { require("node:fs").writeSync(3, String(this.address().port) + "\\n"); }`;
+export const GUARD_TEST_ENV = { LIVELY_GUARD_PORT: "65535", LIVELY_GUARD_HOST: "127.0.0.1" };
 export const GUARD_LISTEN_REPORT = `"use strict";
 {
   const http = require("node:http");
   const { writeSync } = require("node:fs");
   const listen = http.Server.prototype.listen;
-  http.Server.prototype.listen = function (_port, ...args) {
+  http.Server.prototype.listen = function (port, ...args) {
+    // 운영 검사 층에서 env를 읽어 listen에 넘기는 약속까지 확인한다.
+    if (port !== ${Number(GUARD_TEST_ENV.LIVELY_GUARD_PORT)}) {
+      writeSync(3, "LIVELY_GUARD_PORT: " + port + "\\n");
+      throw new Error("검사 층이 받은 포트 설정을 사용하지 않았습니다");
+    }
     this.once("listening", ${REPORT_CJS_PORT});
     this.once("error", (err) => writeSync(3, "listen " + err.code + "\\n"));
     return listen.call(this, 0, ...args);
@@ -78,14 +84,23 @@ export interface LocalAppTestProcess {
   appPort: number;
   port: number;
   readonly log: string;
+  stopApp(): void;
 }
 
 export async function startLocalAppTestProcess(code: string, guardFile: string, env: Record<string, string>): Promise<LocalAppTestProcess> {
   let log = "";
   const capture = (data: Buffer): void => { log = (log + data.toString("utf8")).slice(-20_000); };
   const app = spawn("/bin/sh", [path.join(code, env._HANDLER ?? "lively-run.sh")], {
-    cwd: code, env: { ...env, PORT: "0" }, stdio: ["ignore", "pipe", "pipe", "pipe"],
+    cwd: code, env: { ...env, PORT: "0" }, stdio: ["ignore", "pipe", "pipe", "pipe"], detached: true,
   });
+  // 시작 셸 아래에서 뜬 앱까지 닫는다.
+  let appStopped = false;
+  const stopApp = (): void => {
+    if (appStopped || !app.pid) return;
+    try { process.kill(-app.pid, "SIGKILL"); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+    appStopped = true;
+  };
   app.stdout!.on("data", capture);
   app.stderr!.on("data", capture);
   let guard: ChildProcess | undefined;
@@ -94,17 +109,17 @@ export async function startLocalAppTestProcess(code: string, guardFile: string, 
     const appPort = await childListenPort(app, "시험 앱", 15_000, true);
     if (appPort === 0) await verifyClosedPort();
     const child = spawn(process.execPath, ["-e", GUARD_LISTEN_REPORT + "require(process.argv[1])", guardFile], {
-      env: { ...env, LIVELY_GUARD_HOST: "127.0.0.1", PORT: String(appPort || CLOSED_PORT) },
+      env: { ...env, ...GUARD_TEST_ENV, PORT: String(appPort || CLOSED_PORT) },
       stdio: ["ignore", "pipe", "pipe", "pipe"],
     });
     guard = child;
     child.stdout!.on("data", capture);
     child.stderr!.on("data", capture);
     const port = await childListenPort(child, "시험 검사 층", deadline - Date.now());
-    return { app, guard: child, appPort, port, get log() { return log; } };
+    return { app, guard: child, appPort, port, get log() { return log; }, stopApp };
   } catch (error) {
-    app.kill("SIGKILL");
     guard?.kill("SIGKILL");
+    stopApp();
     throw error;
   }
 }

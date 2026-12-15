@@ -75,12 +75,25 @@ class ProcDriver implements ContainerDriver {
     const { app, guard, port } = fixture;
     const fc: FakeC = Object.assign(fixture, { spec, running: true, exitCode: null, startedAt: new Date().toISOString(), env: penv });
     const appExit = (c: number | null): void => {
-      const stop = (): void => { fc.running = false; fc.exitCode = c ?? 137; if (!exited(guard)) guard.kill("SIGKILL"); };
+      fc.stopApp();
+      const stop = (): void => {
+        if (!fc.running) return;
+        fc.running = false;
+        fc.exitCode = c ?? 137;
+        if (!exited(guard)) guard.kill("SIGKILL");
+      };
       if (this.stopGapMs > 0) setTimeout(stop, this.stopGapMs); else stop();
     };
+    const guardExit = (): void => {
+      if (!fc.running) return;
+      fc.running = false;
+      fc.exitCode = 1;
+      fc.stopApp();
+    };
     app.once("exit", appExit);
-    guard.on("exit", () => { if (fc.running) { fc.running = false; fc.exitCode = 1; if (!exited(app)) app.kill("SIGKILL"); } });
+    guard.once("exit", guardExit);
     if (exited(app)) appExit(app.exitCode);
+    if (exited(guard)) guardExit();
     this.c.set(spec.name, fc);
     return { port };
   }
@@ -93,7 +106,8 @@ class ProcDriver implements ContainerDriver {
     const fc = this.c.get(name);
     if (!fc) return;
     this.c.delete(name);
-    for (const p of [fc.app, fc.guard]) if (!exited(p)) p.kill("SIGKILL");
+    fc.stopApp();
+    if (!exited(fc.guard)) fc.guard.kill("SIGKILL");
     await Promise.all([waitExit(fc.app), waitExit(fc.guard)]);
   }
   async list(label: string): Promise<ListedContainer[]> {
@@ -103,7 +117,7 @@ class ProcDriver implements ContainerDriver {
   spawnBuild(): ChildProcess { throw new Error("이 시험 겉면은 빌드를 띄우지 않는다"); }
   buildOutInContainer(spec: BuildRunSpec): string { return spec.outDir; }
   /** 게이트웨이 몰래 컨테이너가 죽는다(메모리 · 사람이 docker kill). */
-  async crash(name: string): Promise<void> { const fc = this.c.get(name)!; fc.app.kill("SIGKILL"); await Promise.all([waitExit(fc.app), waitExit(fc.guard)]); }
+  async crash(name: string): Promise<void> { const fc = this.c.get(name)!; fc.stopApp(); await Promise.all([waitExit(fc.app), waitExit(fc.guard)]); }
   async stopAll(): Promise<void> { for (const n of [...this.c.keys()]) await this.remove(n); }
 }
 

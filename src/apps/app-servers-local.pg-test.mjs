@@ -96,9 +96,23 @@ const driver = {
     const fixture = await startLocalAppTestProcess(code, path.join(opt, "guard.cjs"), penv);
     const { app, guard, port } = fixture;
     const fc = Object.assign(fixture, { spec, running: true, exitCode: null, startedAt: new Date().toISOString(), env: penv });
-    const appExit = (c) => { fc.running = false; fc.exitCode = c ?? 137; if (!exited(guard)) guard.kill("SIGKILL"); };
+    const appExit = (c) => {
+      fc.stopApp();
+      if (!fc.running) return;
+      fc.running = false;
+      fc.exitCode = c ?? 137;
+      if (!exited(guard)) guard.kill("SIGKILL");
+    };
+    const guardExit = () => {
+      if (!fc.running) return;
+      fc.running = false;
+      fc.exitCode = 1;
+      fc.stopApp();
+    };
     app.once("exit", appExit);
+    guard.once("exit", guardExit);
     if (exited(app)) appExit(app.exitCode);
+    if (exited(guard)) guardExit();
     this.c.set(spec.name, fc);
     return { port };
   },
@@ -109,7 +123,8 @@ const driver = {
     if (!fc) return;
     this.c.delete(name);
     if (fc.fake) return;
-    for (const p of [fc.app, fc.guard]) if (!exited(p)) p.kill("SIGKILL");
+    fc.stopApp();
+    if (!exited(fc.guard)) fc.guard.kill("SIGKILL");
     await Promise.all([waitExit(fc.app), waitExit(fc.guard)]);
   },
   async list(label) {

@@ -15,7 +15,7 @@ import pg from "pg";
 import crypto from "node:crypto";
 import http from "node:http";
 import { execFileSync, spawn } from "node:child_process";
-import { childListenPort, GUARD_LISTEN_REPORT } from "../../dist/apps/app-server-test-process.js";
+import { childListenPort, GUARD_LISTEN_REPORT, GUARD_TEST_ENV } from "../../dist/apps/app-server-test-process.js";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
@@ -269,7 +269,7 @@ try {
   // ── 진짜 검사 층 — 공개 키 없이(claim 길은 키를 쓰지 않는다 · #5052 ① (나)) ──
   guard = spawn(process.execPath, ["-e", GUARD_LISTEN_REPORT + GUARD_JS], {
     stdio: ["ignore", "ignore", "ignore", "pipe"],
-    env: { PATH: process.env.PATH ?? "", PORT: String(appPort), LIVELY_TENANT_ID: TA, LIVELY_APP_ID: "wiki",
+    env: { PATH: process.env.PATH ?? "", ...GUARD_TEST_ENV, PORT: String(appPort), LIVELY_TENANT_ID: TA, LIVELY_APP_ID: "wiki",
       LIVELY_API_URL: GW, LIVELY_APP_TOKEN: fn.token, LIVELY_REQUEST_TIMEOUT_S: "30", LIVELY_APP_IDENTITY_PUBKEYS: "" },
   });
   const guardPort = await childListenPort(guard, "시험 검사 층", 10_000);
