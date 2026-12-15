@@ -603,7 +603,7 @@
 
 /* Device-first Import (#6291). Login is an anchored overlay within the AI column. */
 .cnh-device-manage { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; border: 0; background: transparent; color: var(--ink-sub); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; }
-.cnh-device-manage-ic, .cnh-device-manage-ic svg { width: 14px; height: 14px; }
+.cnh-device-manage-ic { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
 .cnh-device-selector { position: relative; display: flex; align-items: center; gap: 10px; min-height: 68px; flex: none; margin-bottom: 12px; container-type: inline-size; }
 .cnh-device-tabs { position: relative; isolation: isolate; display: flex; flex: 1 1 auto; min-width: 0; height: 68px; gap: 3px; padding: 5px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-tint); box-shadow: inset 0 1px 2px rgba(var(--shadow-ink), .08); overflow: hidden; }
 .cnh-device-plate { position: absolute; z-index: -1; inset-block: 5px; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 2px 4px rgba(var(--shadow-ink), .11), 0 6px 10px -7px rgba(var(--shadow-ink), .32); transform-origin: left center; pointer-events: none; }

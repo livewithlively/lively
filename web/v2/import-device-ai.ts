@@ -60,7 +60,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     return { ...a, key, label: a?.label || AI_BRAND[key] || key, loggedIn, pc: null,
       pending: d.central ? a?.pending : false, disabled: preparing || !d.online || (d.central && (!a || installed === false)),
       action: preparing ? 'preparing' : !d.central && installed === true ? 'login' : undefined,
-      statusText: preparing || loggedIn ? '' : !d.online ? '꺼져 있어요' : installed === false ? '설치가 필요해요' : loggedIn === null ? '연결 상태 확인 안 됨' : '',
+      statusText: preparing || loggedIn ? '' : !d.online ? '꺼져 있어요' : installed === false ? '설치가 필요해요' : loggedIn === null ? '연결 상태 확인 안 됨' : d.central ? undefined : '',
     };
   });
   const guidance = (d: ImportDevice, a: AiAccountRow): AiLoginPanel => {
