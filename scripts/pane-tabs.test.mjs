@@ -348,8 +348,8 @@ check(/const zone: Zone = 'side';/.test(reopenFn) && !/t\.zone === 'bottom'/.tes
   "X17 닫은 탭 다시 열기 — 아래 칸에서 닫은 탭도 곁칸(맨 끝)으로 · 켜기는 bringUp(닫힌 아래 칸을 펼치지 않는다)");
 const loadAt = PANES.indexOf("function loadLayout(id: number): Layout {");
 const loadFn = loadAt >= 0 ? PANES.slice(loadAt, PANES.indexOf("\n}\n", loadAt)) : "";
-check(/if \(last\) return normalizeLayout\(foldBottom\(last\)\);/.test(loadFn) && /if \(v1\) return normalizeLayout\(foldBottom\(v1\)\);/.test(loadFn) && /if \(mine\) return mine;/.test(loadFn),
-  "X18 물려받는 배치(last · 옛 전역)는 아래 칸을 곁칸 뒤로 합친다 — 제 배치(mine)는 그대로");
+check(/return parseLayout\(st\.p \? st\.p\[String\(id\)\] : null\) \?\? DEF_LAYOUT\(\);/.test(loadFn) && !/st\.last|LAYOUT_KEY_V1|foldBottom/.test(loadFn) && !/LAYOUT_KEY_V1/.test(PANES),
+  "X18 저장한 적 없는 프로젝트는 물려받지 않는다(#6256 후속, 상민님 2026-12-15) — 제 배치가 아니면 기본 배치 · 마지막 배치(last) · 옛 전역 한 벌을 읽지 않는다");
 const PARTS_SRC = readFileSync(process.env.PANES_PARTS_SRC || path.join(root, "web/v2/panes-parts.ts"), "utf8");
 check(/\{ type: 'apps', name: '앱', icon: 'apps', pickable: false,/.test(PARTS_SRC), "X13 «앱» 칸은 pickable:false — [＋] · 빈 자리 메뉴로 탭을 못 연다(붙이기는 «이 세션에 붙이기» 묶음)");
 check(/onclick: \(\) => \{ if \(consumeDragClick\(\)\) return; if \(reselect\(zone, key\)\) return; activate\(zone, key\); \}/.test(PANES), "X5 탭 누르기 — 끈 뒤면 무시, 켜진 탭이면 «처음으로», 아니면 켠다");

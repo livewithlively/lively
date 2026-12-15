@@ -281,7 +281,7 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
     && /function appOf\(k: TabKey\): string \{ return isFileTab\(k\) \? 'files' : isKdocTab\(k\) \? 'knowledge' : tabBase\(k\); \}/.test(PANES_TS)
     && /actApp: \(\) => \{ const a = panes\.get\('side'\)\?\.act \?\? null; return a \? appOf\(a\) : blankApp; \}/.test(PANES_TS)
     && /const aa = host\.actApp\?\.\(\) \?\? null; if \(aa\) items = items\.map/.test(DOCK)
-    && /const MUST_APPS: readonly TabKey\[\] = \['console', 'tasks', 'files', 'knowledge'\];/.test(PANES_TS) && /if \(isDefaultApp\(key\)\) return;/.test(PANES_TS)
+    && /export const MUST_APPS: readonly string\[\] = \['console', 'tasks', 'files', 'knowledge'\];/.test(read(path.join(root, "web/lib/default-apps.ts"))) && /import \{ MUST_APPS, addedAppsFromLast \} from '\.\.\/lib\/default-apps\.js';/.test(PANES_TS) && /if \(isDefaultApp\(key\)\) return;/.test(PANES_TS)   // #6256 후속 — 늘 있는 넷은 lib/default-apps 한 곳
     && /function isPinned\(k: TabKey\): boolean \{ return lay\.pin\.includes\(k\) \|\| isDefaultApp\(k\); \}/.test(PANES_TS)
     && /label: isDefaultApp\(key\) \? '기본 앱에서 빼기' : '기본 앱으로 두기', icon: 'pin', off: isMustApp\(key\),/.test(PANES_TS)
     && /ensureDefaultApps\(\);\n\s*saveLayout\(\);   \/\/ loadLayout/.test(PANES_TS)

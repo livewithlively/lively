@@ -111,7 +111,7 @@ const read = (p) => readFileSync(path.join(root, p), "utf8");
     "W1 배치를 읽기 **전에** 들인다 — 뒤에 부르면 첫 화면은 탭 없이 뜨고 다음에야 보인다");
   //  #4443(원준 10-05): «앱» 탭은 기본 배치에서 뺐다 — 세션에 앱을 붙이는 일은 [＋] 앱 서랍 · 독 ⊞ 의 «이 세션에 붙이기».
   eq(/side: \['console', 'files', 'tasks', 'knowledge'\]/.test(panes), true, "W2 기본 배치의 곁칸에 tasks 가 선다(콘솔 · 자료 · 태스크 · 지식)");
-  eq(/JSON\.stringify\(\{ \.\.\.st, last: (lay|saved), p: map \}\)/.test(panes), true,   // #4225 — saved = 파생 탭(붙은 앱)을 걷은 사본
+  eq(/JSON\.stringify\(\{ \.\.\.st, p: map \}\)/.test(panes), true,   // #4225 — 파생 탭(붙은 앱)을 걷은 사본 · #6256 후속 last 는 더 적지 않는다(물려받기 없앰)
     "W3 배치를 저장할 때 표식(seeded)을 지우지 않는다 — 지우면 다음에 열 때 닫은 탭이 되살아난다");
   const parts = read("web/v2/panes-parts.ts");
   eq(/\{ type: 'tasks', name: '프로젝트', icon: 'proj'/.test(parts), true, "W4 종류 이름은 'tasks' 그대로(저장된 배치가 이 이름으로 기억한다) · 표시 이름은 프로젝트(#4135) · 그림은 프로젝트 과녁(#4233)");

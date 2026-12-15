@@ -47,8 +47,9 @@ import { bindCtx, bindCtxSurface } from './ctx-registry.js';   // #3784 곁칸 �
 import { type CtxRow } from './ctx-menu.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
+import { MUST_APPS, addedAppsFromLast } from '../lib/default-apps.js';   // #6256 후속 — 물려받기 없앰 · 더해 둔 앱은 기본 앱으로
 //  #3870 «곁칸 탭 관리» — 닫은 뒤 갈 곳 · 한꺼번에 닫기 · 끌어 옮길 자리 · 폭 · 닫은 탭 다시 열기(규칙은 lib, 끌기 손은 v2/pane-tabdrag).
-import { bottomShown, bulkTargets, dropAppsTab, fitName, foldBottom, landZone, landingAfterClose, landingInApp, normalizePins, newTabPart, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
+import { bottomShown, bulkTargets, dropAppsTab, fitName, landZone, landingAfterClose, landingInApp, normalizePins, newTabPart, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
 import { beginTabDrag, cancelTabDrag, consumeDragClick, type DragBar, type TabDragHost } from './pane-tabdrag.js';
 import { seedTasksTab } from '../lib/task-pane.js';   // #4084 — 저장된 배치에 «태스크» 탭을 한 번만 들인다
 import { hasBrowserSurface } from './browser-surface.js';
@@ -137,10 +138,13 @@ interface Layout {
 //  "띄워져 있는 창의 종류만 같은 프로젝트 안의 다른 세션들이 공유하게 해줘").
 //  종전엔 전역 한 벌이었다(위 ② 참조) — '프로젝트마다 설정할 게 많다'를 피하려던 선택이었지만, 정작 필요한 칸은
 //  프로젝트마다 달랐다(코드 프로젝트엔 편집기·웹, 글 프로젝트엔 지식·할 일). 세션 사이에서는 여전히 한 벌이라
-//  '설정할 게 많다'로 돌아가지는 않는다. 그리고 처음 여는 프로젝트는 **마지막으로 쓰던 배치를 물려받는다** —
-//  기본으로 되돌려 버리면 프로젝트를 옮길 때마다 같은 배치를 다시 맞춰야 한다.
-const LAYOUT_KEY = PANE_LAYOUT_KEY;   // #1875 — projectId 로 키를 잡으므로 워크스페이스별 · #6256 서버와 맞춘다(탭 목록만 — pane-sync 머리말)    // { last: Layout, p: { [projectId]: Layout } }
-const LAYOUT_KEY_V1 = 'lively_panes_layout_v1'; // 전역 한 벌이던 옛 판 — 첫 이사 때 'last' 의 씨앗으로만 읽는다
+//  '설정할 게 많다'로 돌아가지는 않는다.
+//  #6256 후속(상민님 2026-12-15 «탭 목록 물려받는 이유가 도대체 뭐임?») — 처음 여는 프로젝트는 **기본 배치**로 선다(«기본 배치로 되돌리기» 와 같다).
+//   종전엔 마지막으로 쓰던 배치(last)를 통째로 물려받았는데(원준 2026-08-20 «기본으로 되돌려 버리면 프로젝트를 옮길 때마다 같은 배치를
+//   다시 맞춰야 한다»), 그 배치엔 다른 세션의 웹 탭(주소는 세션마다라 새 세션에선 빈 브라우저 — 실측: 새 프로젝트 #6256 에 빈 웹 탭 셋) ·
+//   뷰어 · 지식 문서까지 실려 왔다. 앱의 순서는 독에 고정한 앱의 순서(사람마다 한 벌 · pane-dock PIN_STORE)라 물려받기와 상관이 없었고,
+//   사람이 곁칸에 더해 둔 앱은 한 번 기본 앱으로 옮긴다(seedAddedApps).
+const LAYOUT_KEY = PANE_LAYOUT_KEY;   // #1875 — projectId 로 키를 잡으므로 워크스페이스별 · #6256 서버와 맞춘다(탭 목록만 — pane-sync 머리말)    // { p: { [projectId]: Layout }, seeded } · last 는 옛 판(이관 때 한 번만 읽는다)
 //  #4084 — 곁칸 기본에 «태스크»가 선다(원준 2026-09-20: "연동되어서 자동으로 보이게"). 종전엔 [+] 로 넣어야만 보였다.
 //  #4443(원준 2026-10-01) — **아래 칸은 비워 둔다**. 종전엔 타임라인을 닫힌 아래 칸에 넣어 두어, [＋] › «아래 칸 열기» 를
 //   누르면 넣은 적 없는 타임라인이 터미널 밑에 있었다. 타임라인은 독에서 누르면 곁칸에 열린다. 저장된 옛 기본은 unparkBottom.
@@ -214,7 +218,7 @@ function layoutStore(): LayoutStore {
   try { const s = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null'); return s && typeof s === 'object' ? s : {}; } catch (_) { return {}; }
 }
 /** #4084 — 이미 배치를 저장한 사람에게 «태스크» 탭을 **한 번만** 들인다(lib/task-pane seedTasksTab).
- *  기본 배치만 고치면 쓰던 사람에겐 영영 안 보이고(배치는 프로젝트마다 저장되고 새 프로젝트는 마지막 것을 물려받는다),
+ *  기본 배치만 고치면 쓰던 사람에겐 영영 안 보이고(배치는 프로젝트마다 저장되고 새 프로젝트는 그때 마지막 것을 물려받았다 — #6256 후속에 없앰),
  *  열 때마다 넣으면 사람이 닫은 탭이 되살아난다 — 그래서 저장소에 표식(seeded.tasks)을 남기고 그 뒤론 손대지 않는다.
  *  배치가 아예 없는 브라우저도 표식은 찍는다: 그 사람은 기본 배치로 이미 받았고, 나중에 닫으면 닫힌 채여야 한다. */
 function seedLayoutStore(): void {
@@ -226,18 +230,28 @@ function seedLayoutStore(): void {
     const c = seedConsoleTab(a.store);           // #4876 — «콘솔» 탭을 곁칸 맨 앞에 한 번만 세운다(자료는 둘째로)
     //  #6256 한 번만 하는 이관이라 서버로는 pane-sync 의 훑기(몇 초)가 보낸다 — 여기서 따로 알리지 않는다.
     if (r.changed || u.changed || a.changed || c.changed) localStorage.setItem(LAYOUT_KEY, JSON.stringify(c.store));
+    seedAddedApps();
   } catch (_) { /* 저장소를 못 쓰는 문맥 — 기억만 못 할 뿐 */ }
 }
-/** 이 프로젝트의 배치 — 없으면 마지막으로 쓰던 것, 그것도 없으면 옛 전역 한 벌, 끝으로 기본.
- *  물려받을 때는 아래 칸을 곁칸 뒤로 합친다(lib/pane-tabs foldBottom · #4443) — 새 프로젝트에 아래 칸을 새로 세우지 않는다. */
+/** 이관 때 기본 앱으로 들일 곁칸 탭 — 종류 이름 그대로인 첫 탭이고 [＋] 로 고를 수 있는 앱이며 세션 · 붙은 앱 · 요청 · 웹이 아닌 것
+ *  (웹 칸은 세션마다 주소가 달라 다른 세션에선 빈 브라우저다 — 웹은 독의 [웹] 을 누르면 연다). */
+const MIGRATE_OK = (k: string): boolean => isTabKey(k) && tabBase(k) === k && ALL.has(k) && k !== 'sessions' && k !== 'web'
+  && !DERIVED_TABS.has(k) && PART_DEFS.find((d) => d.type === k)?.pickable !== false;
+/** #6256 후속 — 물려받기를 없애며, 마지막 배치(last)의 곁칸에 사람이 더해 두었던 앱을 **기기마다 한 번** 기본 앱으로 옮긴다(표식 seeded.addedApps ·
+ *  lib/default-apps). 다른 기기에서 옮긴 것은 기본 앱 저장소(서버와 맞춤)로 온다. 서버로는 pane-sync 의 훑기가 보낸다. */
+function seedAddedApps(): void {
+  const st = layoutStore();
+  if (st.seeded?.addedApps) return;
+  let raw: unknown = null;
+  try { raw = JSON.parse(localStorage.getItem(PANE_DEFAULT_APPS_KEY) || 'null'); } catch (_) { /* 깨진 값 — 빈 목록으로 */ }
+  const next = addedAppsFromLast(st.last, raw, MIGRATE_OK);
+  if (next) localStorage.setItem(PANE_DEFAULT_APPS_KEY, JSON.stringify(next));
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...st, seeded: { ...(st.seeded || {}), addedApps: 1 } }));
+}
+/** 이 프로젝트에 저장된 배치 — 저장한 적 없으면 기본 배치(사람이 더한 기본 앱은 마운트의 ensureDefaultApps 가 세운다). 물려받지 않는다(위 LAYOUT_KEY 머리말). */
 function loadLayout(id: number): Layout {
   const st = layoutStore();
-  const mine = parseLayout(st.p ? st.p[String(id)] : null);
-  if (mine) return mine;
-  const last = parseLayout(st.last);
-  if (last) return normalizeLayout(foldBottom(last));
-  try { const v1 = parseLayout(JSON.parse(localStorage.getItem(LAYOUT_KEY_V1) || 'null')); if (v1) return normalizeLayout(foldBottom(v1)); } catch (_) { /* noop */ }
-  return DEF_LAYOUT();
+  return parseLayout(st.p ? st.p[String(id)] : null) ?? DEF_LAYOUT();
 }
 
 export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
@@ -335,7 +349,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       const map = st.p && typeof st.p === 'object' ? st.p : {};
       const saved = stripDerived(lay);             // #4225 붙은 앱 탭은 세션에서 나온다 — 배치엔 안 적는다
       map[String(id)] = saved;
-      localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...st, last: saved, p: map }));   // ...st — 표식(seeded)을 지우지 않는다
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...st, p: map }));   // ...st — 표식(seeded)을 지우지 않는다 · #6256 후속 last 는 더 적지 않는다(물려받기 없앰)
       paneSyncTouch();   // #6256 — 다른 기기에서도 이 탭들이 보이게(보낼 것이 없으면 아무 일도 없다)
     } catch (_) { /* noop */ }
   }
@@ -348,7 +362,6 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   없어야할듯» — 이 넷은 그 세션의 프로젝트 자체(본문 · 자료 · 지식)와 세션 조작이라 닫을 일이 없다. 닫히는 것은 그 안에서 연 탭(뷰어 ·
   //   지식 문서 · 둘째 자료)뿐이다. 열쇠가 종류 이름 그대로인 첫 탭만 늘 있다('files' — 'files#2' 는 닫힌다).
   const DEFAULT_APPS_KEY = PANE_DEFAULT_APPS_KEY;   // #6256 사람이 더한 기본 앱도 서버와 맞춘다 — 맥미니에서 더한 앱이 맥북 곁칸에도 늘 열려 있게
-  const MUST_APPS: readonly TabKey[] = ['console', 'tasks', 'files', 'knowledge'];
   const isMustApp = (k: TabKey): boolean => MUST_APPS.includes(k);
   const readDefaultApps = (): TabKey[] => {
     try {
