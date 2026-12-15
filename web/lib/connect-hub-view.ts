@@ -13,6 +13,7 @@ import { AI_BRAND } from './ai-logos.js';
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
 export type HubKind = 'ai' | 'app' | 'data';
 export type AppAiProvider = 'claude' | 'chatgpt';
+type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string }>>;
 export interface HubTile {
   /** 칸마다 하나 — `ai:claude` · `app:slack` · `code:github` · `db:postgres`. */
   key: string;
@@ -32,7 +33,7 @@ export interface HubTile {
   /** (앱 줄만 · #5999) AI 없이 허용 화면을 바로 열 수 있다(connect-routes-view directConnect) — 차례에서 «바로 연결» 칸이 된다. */
   direct?: boolean;
   /** 추천 경로와 별개로 상세에서 선택한 AI 연결의 상태. */
-  aiStates?: Partial<Record<AppAiProvider, string>>;
+  aiRoutes?: AppAiRoutes;
   /** (앱 줄만 · #5999) AI 계정 길로 잇게 될 앱인데 그 AI 의 로그인이 라이블리(중앙)에 없다 — 차례에서 이 앱 앞에 로그인 칸이 선다. */
   login?: LoginNeed;
   /** (AI 줄만 · #5999) 라이블리(중앙)의 로그인 — 줄의 «연결됨»(tone)은 내 컴퓨터의 로그인도 세므로 따로 든다. null · 없음 = 모른다. */
@@ -55,7 +56,7 @@ export function loginNeed(ai: string | null | undefined, aiTiles: ReadonlyArray<
 /** loggedIn — 중앙 또는 내 컴퓨터 가운데 하나라도. central — 라이블리(중앙)만 · pc — 내 컴퓨터(#5999 — 없으면 모른다). */
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null; central?: boolean | null; pc?: boolean }
 /** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. ai — AI 계정 길로 잇게 될 앱이면 그 AI(connect-routes-view aiRouteHarness). */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; direct?: boolean; ai?: string | null; aiStates?: HubTile['aiStates'] }
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; direct?: boolean; ai?: string | null; aiRoutes?: AppAiRoutes }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -194,7 +195,7 @@ export function hubTiles(i: HubIn): HubGroups {
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiStates ? { aiStates: a.aiStates } : {}), ...loginOf(a) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
@@ -417,9 +418,11 @@ export function loginSkips(plan: ReadonlyArray<PlanItem>, login: Pick<PlanItem, 
  *  서버의 판정만 따른다(화면이 까닭을 다시 따지지 않는다): 필요하다고 했고(needed) · 그 AI 가 화면에서 승인할 수 있고(inline) · 아직 받을 것이 남았을 때만(ok 에 없음).
  *  모르면(hl null) 두지 않는다. explicit — 사람이 그 AI 를 짚어 왔다(주소 · 다시 로그인): 그 AI 만 본다. 아니면 다른 AI 의 승인이 이미 있으면 묻지 않는다(seatFor 와 같다).
  */
-export function loginSeat(ai: { ai: string; label: string }, hl: { needed: boolean; ok: readonly string[] } | null, inline: Readonly<Record<string, boolean | undefined>>, explicit: boolean): PlanItem | null {
+type ApprovalStatus = { needed: boolean; ok: readonly string[]; have: readonly string[] };
+
+export function loginSeat(ai: { ai: string; label: string }, hl: ApprovalStatus | null, inline: Readonly<Record<string, boolean | undefined>>, explicit: boolean): PlanItem | null {
   if (!hl || hl.needed !== true || inline[ai.ai] !== true || hl.ok.includes(ai.ai)) return null;
-  if (!explicit && hl.ok.some((k) => inline[k] === true)) return null;
+  if (!explicit && hl.have.some((k) => inline[k] === true)) return null;
   return { key: 'seat:' + ai.ai, kind: 'seat', label: ai.label, icon: ai.ai };
 }
 /**
@@ -474,12 +477,13 @@ export function seatReason(label: string): string { return `모은 자료를 ${l
  *  · 현황을 모르면(hl null) 두지 않는다(처음 설정을 막지 않는다).
  *  ai 는 연결 화면의 AI 줄(icon = 하네스 키 · label = 사람이 아는 이름 · tone on = 로그인됨).
  */
-export function seatFor(ai: ReadonlyArray<Pick<HubTile, 'icon' | 'label' | 'tone'>>, hl: { needed: boolean; ok: readonly string[] } | null,
+export function seatFor(ai: ReadonlyArray<Pick<HubTile, 'icon' | 'label' | 'tone'>>, hl: ApprovalStatus | null,
   inline: Readonly<Record<string, boolean | undefined>>): { harness: string; label: string } | null {
   if (!hl || hl.needed !== true) return null;
   const on = ai.filter((a) => a.tone === 'on' && inline[a.icon] === true);
-  if (!on.length || on.some((a) => hl.ok.includes(a.icon))) return null;
-  return { harness: on[0]!.icon, label: on[0]!.label };
+  if (on.some((a) => hl.have.includes(a.icon))) return null;
+  const needed = on.find((a) => !hl.ok.includes(a.icon));
+  return needed ? { harness: needed.icon, label: needed.label } : null;
 }
 
 /**
@@ -624,13 +628,13 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'>): string {
  *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
  *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiStates'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   if (it.kind === 'login') return tiles.find((x) => x.key === 'ai:' + it.icon)?.central === true;
   const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
   if (it.via) {
-    const state = t?.aiStates?.[it.via.provider];
-    return state === 'connected' || state === 'collecting' || (halfOk && state === 'set_scope');
+    const state = t?.aiRoutes?.[it.via.provider]?.state;
+    return state === 'collecting' || (it.via.provider === 'chatgpt' && state === 'connected');
   }
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
   if (!t) return false;
