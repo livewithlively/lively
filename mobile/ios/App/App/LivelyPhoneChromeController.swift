@@ -229,7 +229,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         headerWanted = state.headerVisible && !terminal
         let style: UIUserInterfaceStyle = state.theme == "dark" ? .dark : .light
         navigation.overrideUserInterfaceStyle = style
-        let statusStyle: UIStatusBarStyle = terminal || style == .dark ? .lightContent : .darkContent
+        let statusStyle: UIStatusBarStyle = style == .dark ? .lightContent : .darkContent
         if content.statusStyle != statusStyle { content.statusStyle = statusStyle }
         if lastHeader != state.header {
             updateHeader(state.header)

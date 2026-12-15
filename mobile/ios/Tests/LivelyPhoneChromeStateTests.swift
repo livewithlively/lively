@@ -34,11 +34,11 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
             controller.testEventSink = { [weak self] event, detail in self?.events.append((event, detail)) }
         }
 
-        func send(_ seq: Int, id: String = "doc-a", terminal: Bool = false, search: Bool = false) {
+        func send(_ seq: Int, id: String = "doc-a", terminal: Bool = false, search: Bool = false, theme: String = "light") {
             let face: [String: Any] = ["text": "L", "background": "#153D33", "foreground": "#FFFFFF"]
             controller.testReceiveState([
                 "version": 1, "type": "state", "documentId": id, "seq": seq,
-                "theme": "light", "headerVisible": true, "dockVisible": true, "terminal": terminal, "page": "home",
+                "theme": theme, "headerVisible": true, "dockVisible": true, "terminal": terminal, "page": "home",
                 "header": ["background": "#D0F5EB", "workspace": ["name": "Lively", "face": face], "profile": ["name": "내 프로필", "face": face], "canSide": true, "canAside": true],
                 "search": ["open": search, "query": "", "placeholder": "검색", "focusSeq": seq, "editSeq": 0],
             ], sourceURL: url)
@@ -54,6 +54,10 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         f.replies[1].1(true)
         XCTAssertEqual(f.controller.testState.seq, 2)
         XCTAssertTrue(f.controller.testState.terminal)
+        XCTAssertEqual(f.content.statusStyle, .darkContent)
+        f.send(3, terminal: true, theme: "dark")
+        f.replies[2].1(true)
+        XCTAssertEqual(f.content.statusStyle, .lightContent)
     }
 
     func testOutOfOrderVerificationCannotRollBackNewerState() {
@@ -140,7 +144,10 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         f.controller.testNavigate()
         f.send(1, id: "doc-b", terminal: true)
         f.replies[1].1(true)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !f.controller.testSearchDismissing && f.controller.testState.documentId == "doc-b" && f.controller.testState.terminal
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 2), .completed)
         XCTAssertFalse(f.controller.testSearchDismissing)
         XCTAssertEqual(f.controller.testState.documentId, "doc-b")
         XCTAssertEqual(f.controller.testState.seq, 1)
