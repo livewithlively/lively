@@ -17,6 +17,7 @@
 //   term                         **웹 터미널이 이 하네스를 다루는 화면 사실**(#4135 — term-ui.ts). 선택지 키·붙여넣기 접힘·
 //                                부팅 대화상자·마우스 소유. 종전엔 이 사실들이 web/standalone/terminal.ts 에 클로드 기준으로 박혀 있었다.
 //   run(tail)                    **화면이 말하는 실행 상태**(#4502 — ScreenRun). 목록의 «작업 중» 점이 훅 보고가 끊긴 구간에 기댄다.
+//   siblings                     대화 파일 폴더의 **형제**를 알아보는 자(#6302) — 세션 타임라인의 대화 사슬(conv-chain)이 쓴다.
 //  ⚠ 축을 하나 늘리면 **모든 하네스가 그 축을 답해야 한다**(null 도 답이다) — 그게 '빠진 자리'를 없애는 방법이다(harness-registry 원칙).
 //     계약 테스트(adapter.test.ts)가 catalog.ts HARNESSES 의 모든 key 가 여기 있는지 강제한다.
 import type { ChatKey } from "../send-keys.js";
@@ -84,6 +85,17 @@ export interface HarnessSessionAdapter {
   run: ((tail: string[]) => ScreenRun | null) | null;
   /** 웹 터미널이 이 하네스를 다루는 화면 사실 (#4135 — TermUi 머리말). 모든 하네스가 답한다(모르면 미실측 값). */
   term: TermUi;
+  /**
+   * (#6302) 대화 파일 폴더의 **형제**를 알아보는 자 — 세션 타임라인이 «이 세션이 돌린 대화 전부» 를 이을 때(conv-chain) 쓴다.
+   *  · idOf(name) 폴더 안 파일 이름 → 그 대화 id(이 하네스의 대화 파일 이름이 아니면 null). claude `<id>.jsonl` · codex `rollout-<시각>-<id>.jsonl`.
+   *  · perCwd     그 폴더가 **작업 폴더 하나의 것**인가. 참일 때만 «이 작업 폴더를 이 박스만 쓴다» 가 «폴더의 대화가 다 이 박스의 것» 이 된다.
+   *               claude 는 `<cwd 인코딩>/` 이라 참. codex 는 **날짜 칸**(`sessions/Y/M/D`)이라 거짓 — 그 칸엔 그날 그 홈의 모든 codex 대화
+   *               (다른 프로젝트 세션 · 승인 검토 · 보조 에이전트 · codex exec · 비격리 홈이면 다른 구성원의 대화)가 함께 있다.
+   *  null = 형제를 알아보지 못한다(대화마다 폴더가 따로라 형제가 없다 · 규약 미실측). 사슬은 기록된 대화(org_session_conv 의 경로)만 쓴다.
+   *  ⚠ 종전엔 이 축이 없어 사슬이 파일 이름에서 확장자만 떼어 대화 id 로 읽었다 — codex 이름(`rollout-…-<id>`)은 기록된 id 와 안 맞아
+   *   지난 대화가 빠졌고, 단독 작업 폴더면 날짜 칸의 **남의 대화가 전부** 이 세션 타임라인에 섞였다(배제 목록도 같은 꼴이라 못 걸렀다).
+   */
+  siblings: { idOf: (name: string) => string | null; perCwd: boolean } | null;
 }
 
 
@@ -106,6 +118,7 @@ const opencodeIo: HarnessSessionAdapter = {
   //  #4502 — 화면의 busy 가 곧 «턴이 돈다» 다(esc interrupt) — 맨 아래 몇 줄만(screen-run.ts). 백그라운드 표시는 미실측.
   run: (tail) => turnFromScreen(opencodeIo.screen, tail),
   term: TERM_UI_UNKNOWN,   // 화면 사실 미실측(#4135) — 선택지·붙여넣기·대화상자를 아직 눈으로 안 봤다
+  siblings: null,          // 대화 파일 규약 미확인(위 머리말) — 폴더 형제를 모른다
 };
 // 셸 세션 — AI 없음. 대화 파일도 승인도 없다.
 const shellIo: HarnessSessionAdapter = {
@@ -114,6 +127,7 @@ const shellIo: HarnessSessionAdapter = {
   //  #5332 — 단, 셸 pane 에선 무엇이든 돈다(손으로 띄운 claude 포함). ⌘C 다리와 «모드» 단추는 둘 다 **화면에서 본 것**으로만
   //   움직이므로(관측한 앱 드래그 선택 · 상태 줄 글) 종전대로 둔다 — 셸 세션에서 손으로 연 claude 의 복사가 끊기지 않게.
   term: { ...TERM_UI_UNKNOWN, copyBridge: true, permModes: true },
+  siblings: null,
 };
 
 export const HARNESS_IO: readonly HarnessSessionAdapter[] = [claudeIo, codexIo, opencodeIo, antigravityIo, grokIo, cursorIo, shellIo];

@@ -44,6 +44,9 @@ export interface TranscriptTargetOk {
   mapped: string;
   io: ReadableAdapter;
   cwd: string;
+  /** 세션 주인 — 그 사람의 뿌리(io.roots(ownerHomes(owner), owner)) 안의 경로만 믿는다(#6302 — 사슬의 기록된 경로 검증).
+   *  다른 자리(노드 stop-step 등)가 만든 값엔 없을 수 있다 — 없으면 공유 홈의 뿌리만 믿는다(ownerHomes 의 «주인 미상»). */
+  owner?: string;
   tfs: TranscriptFs;
   found: Located;
 }
@@ -88,5 +91,5 @@ export async function resolveTranscript(id: string, wantUuid = ""): Promise<Tran
     tfs.stat,
   );
   if (!found) return { ok: false, why: "not-found" };
-  return { ok: true, uuid, mapped, io: readable, cwd, tfs, found };
+  return { ok: true, uuid, mapped, io: readable, cwd, owner: st?.owner || "", tfs, found };
 }

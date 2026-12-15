@@ -132,4 +132,7 @@ export const antigravityIo: HarnessSessionAdapter = {
   //  #4502 — 화면의 busy 가 곧 «턴이 돈다» 다(생성 중 푸터 esc to cancel) — 맨 아래 몇 줄만(screen-run.ts). 백그라운드 표시는 미실측.
   run: (tail) => turnFromScreen(antigravityIo.screen, tail),
   term: { ...TERM_UI_UNKNOWN, startDialogRe: /Do you trust the contents|↑\/↓\s+Navigate|enter\s+Confirm/i },
+  //  #6302 — 대화마다 폴더가 따로다(`<대화 id>/.system_generated/logs/`). 그 폴더의 transcript.jsonl · transcript_full.jsonl 은 **같은 대화의
+  //   두 판**이라 형제로 잇지 않는다(종전 사슬은 단독 폴더면 둘을 이어 붙여 질문이 두 번 섰다).
+  siblings: null,
 };

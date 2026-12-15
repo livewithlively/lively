@@ -95,4 +95,5 @@ export const cursorIo: HarnessSessionAdapter = {
   screen: null,
   run: null,
   term: TERM_UI_UNKNOWN,
+  siblings: null,   // #6302 — 대화마다 폴더가 따로다(`agent-transcripts/<대화 id>/`) — 형제가 없다
 };

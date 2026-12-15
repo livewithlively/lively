@@ -15,11 +15,20 @@
 //     **남의 질문이 내 타임라인에 뜬다** — 빠지는 것보다 나쁘다. 그래서 공유면 ①②만 쓴다.
 //  어느 경우든 **다른 박스가 자기 것으로 갖고 있는 대화는 배제**한다(마지막 안전핀).
 //
+//  ── #6302 «폴더» 가 작업 폴더가 아닌 하네스 ──
+//  ③ 은 «대화 폴더 = 작업 폴더의 칸» 인 하네스(claude `<cwd 인코딩>/`)에서만 뜻이 있다. codex 의 대화 폴더는 **날짜 칸**
+//   (`sessions/Y/M/D`)이라 그날 그 홈의 모든 codex 대화(다른 프로젝트 · 승인 검토 · 보조 에이전트 · codex exec · 비격리 홈이면 다른
+//   구성원)가 함께 있다. 종전엔 이 구분이 없었고 파일 이름에서 확장자만 떼어 대화 id 로 읽었다 — codex 이름(`rollout-<시각>-<id>`)은
+//   기록된 id 와 안 맞아 ① 의 지난 대화가 빠졌고, 단독 작업 폴더면 ③ 이 그 칸의 **남의 대화를 전부** 이었다(배제 목록도 같은 꼴이라
+//   못 걸렀다). 이제 이름 → 대화 id 와 «폴더가 작업 폴더의 것인가» 는 어댑터가 답한다(adapter.ts siblings).
+//   ① 의 대화가 지금 폴더 밖에 있으면(codex 는 다른 날 칸) 기록된 경로(org_session_conv.transcript_path)로 찾는다 — 검증은 knownConvFiles.
+//
 //  ── 읽기는 왜 여기서 안 하나 ──
 //  여기서는 '어떤 파일들인가'만 정한다. 파일을 어떻게 여는지(로컬 fs · 멤버 실행환경 중계)는 transcript-fs 파사드가,
 //  창 정렬·파싱은 window/parse-cache 가 이미 안다 — 라우트가 그 셋을 엮는다.
 import path from "node:path";
 import type { HarnessSessionAdapter } from "./adapter.js";
+import { reportedPathOk } from "./locate.js";
 import type { TranscriptFs } from "./transcript-fs.js";
 import { readAlignedWindow } from "./window.js";
 import { parseWindow } from "./parse-cache.js";
@@ -32,10 +41,15 @@ export interface ConvChainOpts {
   curFile: string;
   curUuid: string;
   curSize: number;
-  /** 이 폴더를 이 박스만 쓰나 — 아니면 폴더의 나머지는 안 본다(머리말 ③). */
+  /** 이 폴더를 이 박스만 쓰나 — 아니면 폴더의 나머지는 안 본다(머리말 ③). 대화 폴더가 작업 폴더의 것인 하네스(siblings.perCwd)에서만 뜻이 있다. */
   exclusive: boolean;
   /** 기록된 사슬(org_session_conv)의 대화 uuid — 확정. */
   known?: string[];
+  /**
+   * #6302 — 기록된 사슬의 대화 파일 경로(대화 uuid → 경로). 지금 폴더에 없는 대화(codex 의 다른 날 칸)를 찾는다.
+   *  **검증된 것만** 넘긴다(knownConvFiles — 그 하네스 이름 규약 · 그 주인의 뿌리 안 · 이름이 그 대화의 것).
+   */
+  knownFiles?: ReadonlyMap<string, string>;
   /** 다른 박스가 갖고 있는 대화 uuid — 무슨 일이 있어도 배제. */
   taken?: ReadonlySet<string>;
   /** 사슬 전체(**지금 대화를 포함**)가 읽을 원문 바이트 상한. 넘치면 최신 대화부터 담고 거기서 끊는다. */
@@ -47,10 +61,35 @@ export interface ConvChainOpts {
 const MAX_FILES = 12;
 const COMPACT_HOPS = 8;
 
-/** 이 대화 파일이 있는 폴더의 대화 uuid 전부(어댑터 규약을 통과한 이름만). '누가 가져갔나'를 한 번에 묻는 데 쓴다. */
+/**
+ * 이 대화 파일이 있는 폴더의 대화 uuid 전부(어댑터 규약을 통과한 이름만). '누가 가져갔나'를 한 번에 묻는 데 쓴다.
+ *  #6302 — 이름 → 대화 id 는 어댑터가 읽는다(siblings.idOf). 형제를 모르는 하네스면 빈 배열이다.
+ */
 export async function convUuidsInDir(io: HarnessSessionAdapter, tfs: TranscriptFs, anyFile: string): Promise<string[]> {
+  const idOf = io.siblings?.idOf;
+  if (!idOf) return [];
   const entries = await tfs.listDir(path.dirname(anyFile)).catch(() => []);
-  return entries.filter((e) => io.filePattern.test(e.name)).map((e) => e.name.replace(/\.[A-Za-z0-9]+$/, ""));
+  return entries.filter((e) => io.filePattern.test(e.name)).map((e) => idOf(e.name)).filter((u): u is string => !!u);
+}
+
+/**
+ * #6302 — 기록된 사슬(org_session_conv)의 대화 파일 경로 중 **믿을 것만**(대화 uuid → 경로).
+ *  · 그 하네스의 대화 파일 이름이고 그 주인의 뿌리 안이어야 한다 — 대화창이 훅 보고 경로에 거는 바로 그 검사(locate.reportedPathOk).
+ *  · 경로가 **그 대화의 것**이어야 한다 — 이름으로 대화 id 를 읽는 하네스면 그 값이 같아야 하고, 아니면 경로에 그 id 가 들어 있어야 한다
+ *    (보고를 받는 자리 /claude-uuid 가 거는 «id · 경로 짝» 과 같은 자).
+ *  왜 기록된 경로를 쓰나: codex 는 대화가 **날마다 다른 칸**에 쌓여, 지난 대화가 지금 파일과 같은 폴더에 있다는 보장이 없다.
+ */
+export function knownConvFiles(
+  io: HarnessSessionAdapter, convs: ReadonlyArray<{ conv_uuid: string; transcript_path?: string | null }>, roots: string[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const c of convs) {
+    const p = String(c.transcript_path || "");
+    if (!c.conv_uuid || !p || !reportedPathOk(io, p, roots)) continue;
+    const mine = io.siblings ? io.siblings.idOf(path.basename(p)) === c.conv_uuid : p.includes(c.conv_uuid);
+    if (mine) out.set(c.conv_uuid, p);
+  }
+  return out;
 }
 
 /**
@@ -64,12 +103,22 @@ export async function resolveConvChain(
   const taken = opts.taken ?? new Set<string>();
   const maxFiles = opts.maxFiles ?? MAX_FILES;
 
-  // 폴더에 무엇이 있나 — 이름은 어댑터 규약을 통과한 것만(claude 는 <uuid>.jsonl).
-  const entries = (await tfs.listDir(dir).catch(() => []))
-    .filter((e) => io.filePattern.test(e.name));
-  const mtimeOf = new Map(entries.map((e) => [e.name, e.mtimeMs] as const));
-  const uuidOfName = (name: string): string => name.replace(/\.[A-Za-z0-9]+$/, "");
-  const nameOfUuid = new Map(entries.map((e) => [uuidOfName(e.name), e.name] as const));
+  // 폴더에 무엇이 있나 — 이름은 어댑터 규약을 통과하고 **대화 id 를 읽을 수 있는** 것만(claude `<uuid>.jsonl` · codex `rollout-<시각>-<uuid>.jsonl`).
+  //  #6302 — 형제를 모르는 하네스(siblings=null)면 폴더 이름으로는 아무것도 잇지 않는다(기록된 경로만 쓴다).
+  const listings = new Map<string, Map<string, number>>();       // 폴더 → (이름 → mtime) — 기록된 경로의 mtime 도 여기서 읽는다
+  const listing = async (d: string): Promise<Map<string, number>> => {
+    let m = listings.get(d);
+    if (!m) { m = new Map((await tfs.listDir(d).catch(() => [])).map((e) => [e.name, e.mtimeMs] as const)); listings.set(d, m); }
+    return m;
+  };
+  const idOf = io.siblings?.idOf ?? null;
+  const nameOfUuid = new Map<string, string>();
+  if (idOf) {
+    for (const name of (await listing(dir)).keys()) {
+      const u = io.filePattern.test(name) ? idOf(name) : null;
+      if (u) nameOfUuid.set(u, name);
+    }
+  }
 
   // ── 후보 모으기 ──
   const want = new Set<string>();                       // 대화 uuid
@@ -83,20 +132,22 @@ export async function resolveConvChain(
     const nm = nameOfUuid.get(prev);
     cursor = nm ? path.join(dir, nm) : null;
   }
-  //  ③ 단독 폴더면 나머지도 이 박스의 것이다.
-  if (opts.exclusive) for (const e of entries) { const u = uuidOfName(e.name); if (u !== opts.curUuid) want.add(u); }
+  //  ③ 단독 폴더면 나머지도 이 박스의 것이다 — **대화 폴더가 작업 폴더의 것일 때만**(#6302 siblings.perCwd — codex 의 날짜 칸은 아니다).
+  if (opts.exclusive && io.siblings?.perCwd) for (const u of nameOfUuid.keys()) if (u !== opts.curUuid) want.add(u);
 
   // ── 실물로 굳히기 ──
   const olders: ConvFile[] = [];
   for (const uuid of want) {
-    if (taken.has(uuid)) continue;
+    if (taken.has(uuid) || uuid === opts.curUuid) continue;
+    //  지금 폴더에 있으면 그 파일, 없으면 기록된 경로(#6302 — codex 의 다른 날 칸). 둘 다 없으면(지워졌거나 다른 호스트) 조용히 건너뛴다.
     const name = nameOfUuid.get(uuid);
-    if (!name) continue;                                // 폴더에 없는 대화(지워졌거나 다른 호스트) — 조용히 건너뛴다
-    const file = path.join(dir, name);
-    if (file === opts.curFile) continue;
+    const file = name ? path.join(dir, name) : opts.knownFiles?.get(uuid);
+    if (!file || file === opts.curFile) continue;
+    const mtimeMs = (await listing(path.dirname(file))).get(path.basename(file));
+    if (mtimeMs === undefined) continue;                // 그 폴더에 없다
     const size = await tfs.stat(file).catch(() => null);
     if (!size) continue;                                // 0바이트·없음
-    olders.push({ uuid, file, size, mtimeMs: mtimeOf.get(name) ?? 0 });
+    olders.push({ uuid, file, size, mtimeMs });
   }
   olders.sort((a, b) => a.mtimeMs - b.mtimeMs);
 

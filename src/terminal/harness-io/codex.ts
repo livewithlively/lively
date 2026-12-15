@@ -168,6 +168,19 @@ export function parseCodex(text: string, state: ParseState): { lines: ChatLine[]
   return { lines, state: st };
 }
 
+/**
+ * #6302 — codex 대화 파일 이름 `rollout-<YYYY-MM-DDTHH-MM-SS>-<대화 id>.jsonl` → 대화 id(아니면 null).
+ *  실측(2026-12-15, 이 맥 ~/.codex/sessions 253벌 · codex 0.137.0 ~ 0.172.0): 이름의 대화 id = 첫 줄 session_meta.payload.id 253/253
+ *  (훅이 보고하는 그 값 — /claude-uuid 가 `transcript_path.includes(uuid)` 로 짝을 본다). 이름의 시각 = payload.timestamp 의
+ *  **그 컴퓨터 현지 시각** 253/253(UTC 로는 0/253) · 날짜 칸 = 이름의 날짜 253/253.
+ *  대화 id 칸은 **통째로** 읽는다 — 꼬리만 견주면 짧은 id 가 긴 id 의 끝과 맞는다(conv-probe findCodexRollout 와 같은 이유).
+ */
+const ROLLOUT_NAME_RE = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([A-Za-z0-9][A-Za-z0-9._-]*)\.jsonl$/;
+export function codexRolloutConvId(name: string): string | null {
+  const m = ROLLOUT_NAME_RE.exec(String(name || ""));
+  return m ? m[1] : null;
+}
+
 /** 꼬리에서 **맨 아래** 커서 줄(`›`·`❯`·`>` 로 시작)이 번호 메뉴 줄인가(#5332 — screen 머리말). */
 function numberedCursorLast(tail: readonly string[]): boolean {
   for (let i = tail.length - 1; i >= 0; i--) {
@@ -248,4 +261,9 @@ export const codexIo: HarnessSessionAdapter = {
     //  판마다 문구가 바뀌므로(0.153.4 → 0.157.0 에서 신뢰 창이 통째로 다시 쓰였다) **번호 메뉴**를 첫 줄에 둔다.
     startDialogRe: /›\s*\d+[.)]\s|Do you trust the contents|Trust this folder|Folder access|Hooks need review|Update available|Press enter to (continue|confirm)|enter continue/i,
   },
+  //  #6302 — 대화 파일 폴더는 작업 폴더가 아니라 **날짜 칸**(`sessions/Y/M/D`)이다. 실측(2026-12-15 이 맥 — 그날 칸 44벌):
+  //   다른 프로젝트 세션 · 승인 검토(source.subagent=guardian) · 보조 에이전트(forked_from_id — 부모 대화를 통째로 복사해 시작한다) ·
+  //   codex exec 작업이 함께 있다. 비격리 박스는 CODEX_HOME 을 주지 않아(profiles.ts) **구성원 모두가 같은 칸**을 쓴다.
+  //   그래서 이름으로 대화 id 는 읽되, 형제를 «이 세션의 것» 으로 보지 않는다(perCwd=false) — 사슬은 기록된 대화만 잇는다.
+  siblings: { idOf: codexRolloutConvId, perCwd: false },
 };
