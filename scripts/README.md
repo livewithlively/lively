@@ -54,6 +54,7 @@ A unit file that exceeds the limit fails even if it passed. **Exceeding it means
 ## Main scripts
 - `run-tests.mjs` — the unit chain runner (① and ② above). Parallel, run-to-completion, plus `--build` — options are in the [execution policy](#runner-execution-policy-1431--run-to-completion--parallel) above
 - `build-node-agent.mjs` — esbuild bundle of the worker node agent
+- `build-collect-runner.mjs` — esbuild bundle of the model-free connector collect runner (`dist/collect-runner.mjs`)
 - `restart-gateway.sh` — build and restart the gateway on the live box (restarts only if the build succeeds)
 - `restage.sh` — rebuild the `stage` branch (lay main down as the new base and re-merge the branches that were on it). **Don't do it by hand with `reset --hard`** — branches without a PR and commits made directly on stage silently disappear. This script checks for those and blocks, and leaves a backup tag
 - `check-css-drops.mjs` — guard against dropped CSS selectors (#317)

@@ -563,6 +563,25 @@ async function collectSessionPolicyRaw(): Promise<unknown> {
   return (r.rows[0] as { collect_session_policy?: unknown } | undefined)?.collect_session_policy ?? null;
 }
 
+export type ClaudeCollectRunner = "model" | "direct";
+
+/** 워크스페이스 설정을 읽어 기존 실행과 직접 읽기 중 하나를 고른다. 읽기 실패를 기본값으로 접지 않는다. */
+export async function getClaudeCollectRunner(): Promise<ClaudeCollectRunner> {
+  // 새 칸을 만들기 전인 배포 창에도 기존 모델 수집은 계속 돈다. DB 오류는 호출자에게 보낸다.
+  const r = await itemsPool.query("SELECT to_jsonb(c)->>'collect_claude_direct' AS collect_claude_direct FROM org_runtime_config c WHERE id=1");
+  return r.rows[0]?.collect_claude_direct === "true" ? "direct" : "model";
+}
+
+export async function setClaudeCollectRunner(runner: ClaudeCollectRunner, ctx: { actor?: string; source?: string } = {}): Promise<void> {
+  const before = await getClaudeCollectRunner();
+  await itemsPool.query(
+    `INSERT INTO org_runtime_config(id, collect_claude_direct, updated_at, updated_by) VALUES(1,$1,now(),$2)
+     ON CONFLICT (tenant_id,id) DO UPDATE SET collect_claude_direct=EXCLUDED.collect_claude_direct,
+       version=org_runtime_config.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by`,
+    [runner === "direct", ctx.actor ?? null]);
+  await audit("org_runtime_config", "1", "collect_claude_direct", { runner: before }, { runner }, ctx.actor, ctx.source);
+}
+
 /** 유효 크기 — DB 우선, 비면 env 시드 → 1,024/640. 못 읽으면 **던진다**(세션 생성 쪽 캐시가 마지막 값 → 기본값으로 받는다). */
 export async function getCollectSessionPolicy(): Promise<CollectSessionPolicy> {
   return resolveCollectSessionPolicy(await collectSessionPolicyRaw());
