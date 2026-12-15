@@ -4,6 +4,7 @@
 // harness-io locate를 쓴다. 어느 쪽도 호출자가 파일 경로를 넘길 수 없다. 이 경계를 지켜야 게이트웨이의
 // 세션 접근 허가가 노드의 임의 파일 읽기로 넓어지지 않는다.
 import fsp from "node:fs/promises";
+import path from "node:path";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { harnessIo } from "../terminal/harness-io/adapter.js";
 import { CODEX_TRANSCRIPT_CHUNK_BYTES, readLocalRolloutChunk, type LocalRolloutChunk } from "../terminal/harness-io/codex-app-server-daemon.js";
@@ -17,6 +18,16 @@ type Locate = (adapter: NonNullable<ReturnType<typeof harnessIo>>, ctx: LocateCt
 export interface LocalChatTranscriptDeps {
   locate?: Locate;
   readCodex?: typeof readLocalRolloutChunk;
+}
+
+/** 게이트웨이가 저장·인가한 메타만 받는다. 파일 경로 대신 기존 규약으로 대화를 찾는다. */
+export function storedTranscriptSession(raw: unknown): SessionTranscript | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Record<string, unknown>;
+  if (typeof s.harness !== "string" || !harnessIo(s.harness)?.parse ||
+      typeof s.owner !== "string" || !s.owner ||
+      typeof s.dir !== "string" || (!path.posix.isAbsolute(s.dir) && !path.win32.isAbsolute(s.dir))) return null;
+  return { harness: s.harness, dir: s.dir, owner: s.owner };
 }
 
 async function readFileChunk(file: string, offsetRaw: number, lenRaw: number): Promise<LocalRolloutChunk> {
