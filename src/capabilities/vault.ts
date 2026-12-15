@@ -1,4 +1,4 @@
-// 암호 관리(#5918) — AI 가 쓰는 두 툴. AI 는 **값을 보지 않는다**: 칸의 이름 · 사이트 · 규칙만 보고, 넣기는 이름으로 부탁한다.
+// 암호 관리(#5918) — AI 는 칸의 이름 · 사이트 · 규칙을 보고 이름으로 값 입력을 요청한다.
 //
 //  · vault_list — 내가(이 토큰의 구성원이) 쓸 수 있는 칸: 이름 · 사이트 · 들어 있는 칸 종류 · AI 규칙. 아이디도 보여 주지 않는다.
 //  · browser_fill_secret — 칸 하나의 값(아이디 · 비밀번호 · 지금의 일회용 번호)을 브라우저 탭의 입력칸에 넣는다.
@@ -10,7 +10,7 @@
 //  개인 로그인의 값은 서버에 가지 않는다(원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식 · 너도 못봐야함») — store=device 칸은
 //   넣기도 그 컴퓨터가 제 파일에서 값을 골라 친다(서버는 칸 번호 · 칸 종류 · 서버 쪽 권한만 보낸다).
 //  칸을 만들고 고치는 길은 AI 에게 없다(사람 화면 · vault/routes.ts · 데스크톱 저장 창). ai_policy=never 칸은 이 툴로 쓸 수 없다.
-//  두 툴은 암호 관리가 켜진 워크스페이스에만 있다(vault/enabled.ts · 기본 꺼짐) — 꺼진 곳에서는 도구 목록에 없고 불러도 404 다.
+//  세 도구는 암호 관리가 켜진 워크스페이스에만 있다(vault/enabled.ts) — 꺼진 곳에서는 도구 목록에 없고 불러도 404 다.
 //  org_vault_set — 그 스위치를 바꾸는 관리자 창구(REST 만 · 세션의 도구 목록에는 싣지 않는다).
 import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
@@ -308,7 +308,7 @@ const vaultSet: Capability = {
   name: "org_vault_set",
   title: "암호 관리 켜기/끄기",
   description: "이 워크스페이스에서 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret · vault_save_ask)를 켜거나 끈다. 기본은 켜짐. "
-    + "켜면 /api/ui/vault/* 가 열리고 앱 찾기 · [나] 창에 「암호 관리」 가 서고(화면을 새로 고친 뒤) 세션의 도구 목록에 두 도구가 실린다(새로 붙는 세션부터). "
+    + "켜면 /api/ui/vault/* 가 열리고 앱 찾기 · [나] 창에 「암호 관리」 가 서고(화면을 새로 고친 뒤) 세션의 도구 목록에 세 도구가 실린다(새로 붙는 세션부터). "
     + "끄면 저장한 칸 · 기기 · 기록은 그대로 남고 길만 닫힌다. 관리자만 · 앱의 자격으로는 못 바꾼다. 지금 값은 GET /api/ui/me 의 vault.",
   scope: "admin",
   mutates: true,
@@ -335,5 +335,5 @@ const vaultSet: Capability = {
 
 export const vaultCapabilities: Capability[] = [vaultList, browserFillSecret, vaultSaveAsk, vaultSet];
 
-//  세션에 싣는 두 도구는 암호 관리가 켜진 워크스페이스에만 있다 — 세션의 도구 목록과 보여 주는 목록(관리 화면의 도구 · 자동 승인)이 이 묶음을 읽는다(mcp/mcp-surface).
+//  세션에 싣는 세 도구는 암호 관리가 켜진 워크스페이스에만 있다 — 세션의 도구 목록과 보여 주는 목록(관리 화면의 도구 · 자동 승인)이 이 묶음을 읽는다(mcp/mcp-surface).
 addToolGate(VAULT_MCP_TOOL_NAMES, vaultEnabled);

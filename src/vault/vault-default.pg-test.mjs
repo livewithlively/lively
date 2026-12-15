@@ -7,7 +7,7 @@ import pg from "pg";
 test("암호 관리 기본 제공", async (t) => {
   const base = process.env.ITEMS_DATABASE_URL;
   assert.ok(base, "ITEMS_DATABASE_URL(테스트 PostgreSQL)이 필요합니다");
-  const db = `lively_pgt_vault_default_${process.pid}`;
+  const db = `lively_pgt_vault_default_${randomUUID().replaceAll("-", "")}`;
   const owner = new pg.Client({ connectionString: base });
   await owner.connect();
   let endPool;

@@ -84,7 +84,7 @@ const me: Capability = {
       ui_mode: ui?.ui_mode ?? "v2",           // #1719 — 기본 화면 셸(v2|classic). main.ts boot 가 셸 선택 전에 읽는다
       // #5827 — 에이전트 기록이 이 워크스페이스에서 켜져 있나(기본 꺼짐). 화면은 true 일 때만 「에이전트」 앱을 세운다(web/lib/state.ts featureOn).
       agent_record: agentRecord === true,
-      // #5918 — 암호 관리가 이 워크스페이스에서 켜져 있나(기본 꺼짐). 화면은 true 일 때만 「암호 관리」 앱 · [나] 창의 줄을 세운다(featureOn).
+      // #5918, #6283 — 암호 관리가 이 워크스페이스에서 켜져 있나(기본 켜짐). 화면은 true 일 때만 앱 · [나] 창의 줄을 세운다(featureOn).
       vault: vaultOn === true,
       // #6107 — 관리자 세션의 바로 확정이 켜져 있나(기본 꺼짐). 「에이전트 ▸ 판정함」 이 관리자에게 그 스위치를 그린다.
       record_session_apply: sessionApply === true,
