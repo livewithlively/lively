@@ -135,9 +135,9 @@ for (const tool of ["project_update_v6", "task_update_v6", "task_comment_v6", "a
   check("E11 claude 헤드리스(-p: sdk-cli·ATTENDED 0)는 무발화, 대화형(cli·1)은 발화", !nudged(a) && !nudged(b) && nudged(c), `sdk=${nudged(a)} att0=${nudged(b)} cli=${nudged(c)}`);
 }
 // codex 대화 파일 첫 줄(session_meta) — 0.154.0 실측 모양(첫 줄이 18KB 안팎이라 뒤를 길게 채운다). 0.172.0 도 같은 키(앞 1KB 안 — #6302 실측).
-const rollout = (originator, source, cli = "0.154.0") => {
+const rollout = (originator, source, cli = "0.154.0", version) => {
   const p = join(SANDBOX, `rollout-${originator}-${++n}.jsonl`);
-  writeFileSync(p, JSON.stringify({ timestamp: "2026-09-30T00:00:00Z", ordinal: 0, type: "session_meta", payload: { session_id: "x", originator, cli_version: cli, source, base_instructions: { text: "…".repeat(6000) } } }) + "\n");
+  writeFileSync(p, JSON.stringify({ timestamp: "2026-09-30T00:00:00Z", ordinal: 0, type: "session_meta", payload: { session_id: "x", originator, cli_version: cli, source, base_instructions: { text: "…".repeat(6000) }, multi_agent_version: version } }) + "\n");
   return p;
 };
 // codex 모델 목록(<CODEX_HOME>/models_cache.json) — 0.172.0 실측 모양의 축약. 모델마다 multi_agent_version 이 v1/v2 를 정한다.
@@ -189,7 +189,24 @@ const cdx = (cli, model = "gpt-6.1-sol", extra = {}) => ({ turn_id: "t1", model,
   const mc = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0"), extra: { LIVELY_SESSION_KIND: "delegate" } });
   check("E29 codex 0.172 v2 라도 exec(헤드리스)·자식(agent_id)·기계 세션은 무발화", !nudged(ex) && !nudged(ch) && !nudged(mc), `exec=${nudged(ex)} child=${nudged(ch)} machine=${nudged(mc)}`);
 }
-// ③ 기록 방식 알림(SessionStart startup·resume·clear) — fork 를 권하지 않는 codex 대화형 세션에만 한 줄.
+// 0.177.4 실측에서 같은 모델의 캐시는 v2였지만 실제 스레드는 v1이었다.
+{
+  const out = (version, model, extra = {}) => write(newSid(), 1500, {
+    harness: "codex", payload: cdx("0.177.4", model, { transcript_path: rollout("codex-tui", "cli", "0.177.4", version) }), extra,
+  });
+  const installed = join(SANDBOX, "v2-config");
+  mkdirSync(installed);
+  const config = join(installed, "config.toml");
+  writeFileSync(config, "[features.multi_agent_v2]\npreserve_fork_prefix = false\n");
+  check("E30 0.177.4는 모델 캐시보다 스레드 실측 버전이 우선", !nudged(out("v1", "gpt-6.1-sol"))
+    && nudged(out("v2", "gpt-uncached")) && nudged(out("v3", "gpt-uncached")), "캐시와 스레드 판정 불일치");
+  check("E31 상속을 명시적으로 끈 설정은 기록 fork를 안내하지 않음",
+    !nudged(out("v2", "gpt-6.1-sol", { CODEX_HOME: installed })), "상속을 끈 세션에 fork 권유");
+  writeFileSync(config, "[features.multi_agent_v2]\nenabled = true\n");
+  const seeded = write(newSid(), 1500, { harness: "codex", payload: cdx("0.172.0", "gpt-uncached"), extra: { CODEX_HOME: installed } });
+  check("E32 0.172 설치 기본값에 v2가 있으면 목록이 없어도 fork 안내", nudged(seeded), "v2 기본값 무시");
+}
+// ③ 기록 방식 알림(SessionStart) — Codex 대화형에만 한 줄.
 const start = (payload, { harness = "codex", extra = {} } = {}) => run({ session_id: newSid(), hook_event_name: "SessionStart", source: "startup", ...payload }, { harness, extra });
 const hinted = (out) => envelope(out)?.hookEventName === "SessionStart" && contextOf(out).includes("[라이블리 기록 방식]");
 {
@@ -199,15 +216,15 @@ const hinted = (out) => envelope(out)?.hookEventName === "SessionStart" && conte
   const clr = start({ ...cdx("0.154.0"), source: "clear" });
   const frk = start({ ...cdx("0.160.0"), source: "fork" });
   check("S1 codex 대화형인데 fork 가 툴 결과를 못 받는 세션(0.163 미만·v1 모델) → 시작·재개·clear·복제(fork)에 «fork 없이 메인이 바로» 한 줄",
-    hinted(old) && hinted(v1) && hinted(res) && hinted(clr) && hinted(frk) && contextOf(old).includes("메인이 바로"), `old=${hinted(old)} v1=${hinted(v1)} resume=${hinted(res)} clear=${hinted(clr)} fork=${hinted(frk)}`);
+    hinted(old) && hinted(v1) && hinted(res) && hinted(clr) && hinted(frk) && contextOf(old).includes("직접 기록"), `old=${hinted(old)} v1=${hinted(v1)} resume=${hinted(res)} clear=${hinted(clr)} fork=${hinted(frk)}`);
 }
 {
   const ok172 = start(cdx("0.172.0"));
   const exec = start({ ...cdx("0.154.0"), transcript_path: rollout("codex_exec", "exec", "0.154.0") });
   const claude = start({ transcript_path: null }, { harness: "claude", extra: { CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" } });
   const machine = start(cdx("0.154.0"), { extra: { LIVELY_SESSION_KIND: "distill" } });
-  check("S2 fork 를 권하는 codex 세션·exec·claude·기계 세션 → 시작 알림 없음(가이드가 이미 맞다)",
-    !hinted(ok172) && !hinted(exec) && !hinted(claude) && !hinted(machine) && ok172.trim() === "", `172=${hinted(ok172)} exec=${hinted(exec)} claude=${hinted(claude)} machine=${hinted(machine)}`);
+  check("S2 지원 Codex 대화형에만 시작 안내(고정 호출), exec·claude·기계 세션은 무발화",
+    hinted(ok172) && contextOf(ok172).includes(RECORD_FORK_CALL_CODEX) && !hinted(exec) && !hinted(claude) && !hinted(machine), `172=${hinted(ok172)} exec=${hinted(exec)} claude=${hinted(claude)} machine=${hinted(machine)}`);
 }
 {
   const out = write(newSid(), 1500, { harness: "codex", payload: { turn_id: "t1", transcript_path: rollout("codex_exec", "exec") } });

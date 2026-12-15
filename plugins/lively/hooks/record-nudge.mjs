@@ -7,9 +7,7 @@
 //    codex 는 **fork 가 툴 결과까지 물려받는 세션에서만**(0.163+ · multi_agent v2 모델 — harness-registry codex.forkCarriesContext,
 //    #6302 실측) 넛지한다. 그 밖의 codex(구버전·v1 모델)는 fork 가 사용자 말·최종 답만 받아(#4201 §13) 규칙이 «메인이 바로 쓴다»다 —
 //    그 세션엔 시작 때 그 사실을 한 줄로 알린다(③).
-// ③ 기록 방식 알림(SessionStart startup·resume·clear·fork, codex) — 가이드는 «spawn_agent 에 fork_turns 가 있으면 fork»라고만 말할 수
-//    있다(모델은 자기 codex 판을 모른다). 0.163 미만 v2 세션은 fork_turns 가 있어도 툴 결과가 안 넘어가므로, fork 를 권하지 않는
-//    codex 대화형 세션에 «이 세션은 fork 없이 메인이 바로 쓴다»를 결정적으로 알린다.
+// ③ 기록 방식 알림(SessionStart, codex) — 세션에서 확인한 방식과 호출 예시를 짧게 주입한다.
 // ② 압축 넛지 — 두 하네스 모두 PreCompact 로는 모델에 말을 걸 수 없다(#4219 실측):
 //    · claude 2.1.285 — PreCompact 는 막기만 하고, 막은 이유는 모델이 아니라 사람 화면 경고·로그로 간다. 대신 **성공한 훅의
 //      stdout 이 압축 요약 지시문(newCustomInstructions)에 붙는다** → 요약에 미기록 사실을 원문대로 남기게 한다.
@@ -76,7 +74,7 @@ export function readHead(path, bytes = 4096) {
 }
 
 // forkCarriesContext 에 넘길 fs·홈(런타임 의존 0 규율 — 표는 fs 를 직접 부르지 않는다).
-const FORK_IO = { readHead: (p) => readHead(p), readText: (p) => readFileSync(p, "utf8"), home: homedir() };
+const FORK_IO = { readHead, readText: (p) => readFileSync(p, "utf8"), home: homedir() };
 
 // 이 세션에서 기록 fork 를 권해도 되나 — fork 가 툴 결과까지 물려받는 하네스·판 · 사람이 대화하는 실행 · 라이블리 기계 세션 아님.
 export function forkAdvisable(harnessId, payload, env) {
@@ -129,17 +127,16 @@ export function inlineNudgeText(harnessId, total) {
     `(쓸 목록·요지를 지시문에 적지 않습니다 — fork 가 대화 전체를 보고 정합니다).${wait} 한두 줄짜리 짧은 기록은 지금처럼 바로 써도 됩니다.`;
 }
 
-// ③ 기록 방식 알림 — codex 대화형인데 이 세션의 fork 가 툴 결과를 못 물려받으면(0.163 미만 · v1 모델 · 판·모델을 모름) 시작 때 한 줄.
-//  가이드의 codex 조건(«spawn_agent 에 fork_turns 가 있으면»)만으론 0.163 미만 v2 세션이 fork 로 간다 — 그걸 결정적으로 막는다.
-//  fork 를 권하는 세션(forkAdvisable)·헤드리스·기계 세션·서브에이전트·claude 에는 아무것도 내지 않는다(가이드가 이미 맞다).
+// 조직 맥락 전체가 출력 한도에 걸려도 같은 호출을 이 짧은 안내로 전달한다.
 export function recordModeHint({ harnessId, payload, env }) {
   if (harnessId !== "codex" || isSubagentPayload(payload)) return null;
   const src = String(payload?.source ?? "");
   if (src && !["startup", "resume", "clear", "fork"].includes(src)) return null;   // fork = `codex fork` 로 연 복제 세션(#6302)
   if (!canRecordFork(harnessId) || isMachineSession(env) || isHeadlessRun(harnessId, payload, env, (p) => readHead(p))) return null;
-  if (forkCarriesContext(harnessId, payload, env, FORK_IO)) return null;
-  return "[라이블리 기록 방식] 이 Codex 세션은 기록을 fork 로 넘기지 않고 메인이 바로 씁니다 — 이 판·모델의 spawn_agent fork 는 " +
-    "부모의 툴 결과를 물려받지 못합니다(codex 0.163 이상 + multi_agent v2 모델에서만 물려받습니다).";
+  if (forkCarriesContext(harnessId, payload, env, FORK_IO)) {
+    return "[라이블리 기록 방식] 이 대화형 세션에서 spawn_agent에 fork_turns 인자가 보이면, 한두 줄을 넘는 기록은 보고 직전에 아래 호출 한 번으로 넘기세요. <n>은 세션에서 중복되지 않는 번호입니다. 성공하면 기다리지 말고 바로 보고하세요. 띄우지 못하면 직접 기록하세요. " + RECORD_FORK_CALL_CODEX;
+  }
+  return "[라이블리 기록 방식] 이 세션의 전체 이력 상속을 확인하지 못했습니다. 메인이 보고 직전에 직접 기록하세요.";
 }
 
 // 지금 «기록 fork 진행 중» 표시의 수 — TTL 안의 `<sid>.writeback-pending.*`(work-flag 가 띄울 때 세우고 SubagentStop 이 걷는다).

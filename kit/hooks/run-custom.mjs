@@ -26,7 +26,7 @@
 //   ③ 맥락 이벤트(UserPromptSubmit·SessionStart)는 하네스가 러너를 끊는 상한보다 앞서 끝낸다 — 상한에 걸리면 하네스가
 //      러너를 통째로 취소해 그때까지 모은 맥락도 전부 버리므로(실측 hook_cancelled timeoutMs 30000), 남은 훅을 건너뛰고
 //      모은 것을 싣는다. 상한은 하네스마다 다르다(harness-registry 의 runnerCapMs).
-import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -889,6 +889,69 @@ async function readonlyVerdict(name, input) {
   return c.names.includes(name) ? "allow" : "deny";
 }
 
+// ── codex 의 «확인 필요» → 조직 Notification 훅 (#6302) ─────────────────────────────────────────────
+//  codex 에는 Notification 이벤트가 없다(0.172.0 훅 스키마의 이벤트 11개 — SessionStart·SessionEnd·UserPromptSubmit·PreToolUse·
+//  PostToolUse·PermissionRequest·Stop·SubagentStart·SubagentStop·PreCompact·PostCompact). 사람의 승인을 기다리는 자리는 PermissionRequest 다
+//  (work-flag 가 같은 자리를 «확인 필요» 로 보고한다). 그래서 codex 배선이 이 러너를 PermissionRequest 에 `Notification` 으로 걸면
+//  그 요청을 Claude 의 Notification(permission_prompt) 모양으로 바꿔 조직의 Notification 훅에 준다 — 같은 훅이 두 하네스에서 같은 입력을 본다.
+//  ⚠ 출력은 내지 않는다 — Notification 은 부수효과 이벤트다(main 끝의 출력 규칙). codex 의 PermissionRequest 출력은 allow·deny **결정**이라
+//   (0.172.0 permission-request.command.output) 알림 훅이 무언가 내면 승인을 대신하게 된다.
+
+// (순수) codex PermissionRequest 입력 → Claude Notification 입력. Claude 계약의 칸만 싣는다(도구 입력 원문은 싣지 않는다 — 크고, Claude 도 안 준다).
+function codexPermissionNotice(input) {
+  const tool = typeof input?.tool_name === "string" ? input.tool_name : "";
+  return {
+    session_id: String(input?.session_id || ""),
+    transcript_path: typeof input?.transcript_path === "string" ? input.transcript_path : "",
+    cwd: typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd(),
+    permission_mode: String(input?.permission_mode || ""),
+    hook_event_name: "Notification",
+    message: tool ? `Codex needs your permission to use ${tool}` : "Codex needs your permission",   // Claude: "Claude needs your permission to use Bash"
+    title: "Permission needed",
+    notification_type: "permission_prompt",
+  };
+}
+
+//  이 승인 요청이 사람이 아니라 codex 자동 검토로 가나(#6014) — 그러면 사람 화면엔 아무것도 안 뜬다(Claude 라면 알림이 없을 자리).
+//  codex 는 PermissionRequest 훅을 **먼저** 부르고 그 다음에 답할 쪽을 고른다(0.172.0 core/src/tools/approvals.rs). 판정 재료는 이 턴의 설정 —
+//  대화 기록의 마지막 turn_context(approvals_reviewer · approval_policy). 못 읽으면 사람에게 묻는 것으로 본다(진짜 물음을 놓치지 않게).
+//  ⚠ work-flag.mjs codexAutoReviews 와 같은 판정이다 — work-flag 는 불러오는 즉시 도는 훅이라 함수를 꺼내 쓸 수 없어 여기 한 벌을 더 둔다.
+//   판정을 바꾸면 둘을 함께 바꾼다(시험: run-custom.test §N · work-flag-lifecycle 의 자동 검토 행).
+const TURN_CTX_CHUNK = 256 * 1024;
+const TURN_CTX_MAX = 64 * 1024 * 1024;   // 긴 턴은 turn_context 가 수 MB 뒤에 있다
+function lastTurnContext(path) {
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    let end = fstatSync(fd).size;
+    const floor = Math.max(0, end - TURN_CTX_MAX);
+    let carry = Buffer.alloc(0);   // 뒤 조각의 첫 줄(앞이 잘린 것) — 앞 조각 뒤에 붙여 한 줄로 만든다
+    while (end > floor) {
+      const start = Math.max(floor, end - TURN_CTX_CHUNK);
+      const buf = Buffer.alloc(end - start);
+      readSync(fd, buf, 0, buf.length, start);
+      const data = Buffer.concat([buf, carry]);
+      end = start;
+      const cut = start > 0 ? data.indexOf(10) + 1 : 0;
+      if (start > 0 && cut === 0) { carry = data; continue; }   // 이 조각 전체가 한 줄의 가운데다
+      carry = data.subarray(0, cut);
+      const lines = data.subarray(cut).toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].includes('"turn_context"')) continue;
+        try { const o = JSON.parse(lines[i]); if (o?.type === "turn_context") return o.payload ?? null; } catch { /* 쓰는 중인 반쪽 줄 */ }
+      }
+    }
+  } catch { /* 못 읽음 — 모른다 */ } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* 무시 */ } }
+  return null;
+}
+function codexAutoReviews(transcriptPath) {
+  const c = typeof transcriptPath === "string" && transcriptPath ? lastTurnContext(transcriptPath) : null;
+  if (!c) return false;
+  const { approvals_reviewer: reviewer, approval_policy: policy } = c;
+  return (reviewer === "auto_review" || reviewer === "guardian_subagent")   // 뒤는 옛 이름(codex 의 serde alias)
+    && (policy === "on-request" || !!policy?.granular);
+}
+
 async function main() {
   if (!EVENT) return;
   const stdin = await readStdin(SESSIONEND ? STDIN_MS_SESSIONEND : undefined);
@@ -924,6 +987,14 @@ async function main() {
       }
     }
   }
+  //  #6302 — codex 의 승인 요청으로 불린 Notification(위 «codex 의 확인 필요» 머리말): 자동 검토가 답하는 요청이면 사람에게 안 뜨므로
+  //   여기서 끝낸다(목록도 묻지 않는다). 사람에게 묻는 요청이면 훅들이 받을 입력을 Claude 의 Notification 모양으로 바꾼다.
+  let hookIn = stdin;
+  if (EVENT === "Notification" && HARNESS === "codex" && input?.hook_event_name === "PermissionRequest") {
+    if (codexAutoReviews(input.transcript_path)) return;
+    input = codexPermissionNotice(input);
+    hookIn = JSON.stringify(input);
+  }
   const late = EVENT === "UserPromptSubmit" && !HOOK_ONLY.size ? await lateOrgContext(input) : "";
 
   // 예산의 기준은 이 프로세스가 뜬 시각이다 — 하네스의 상한도 러너를 띄운 순간부터 센다.
@@ -944,7 +1015,7 @@ async function main() {
   //  표시가 없던 때는 병렬 하위 에이전트 보고마다 라우터·지식 회수가 주입돼 세션 맥락이 불었다.
   const hookStdin = EVENT === "UserPromptSubmit" && isInjectedPrompt(input.prompt)
     ? JSON.stringify({ ...input, lively_prompt_injected: true })
-    : stdin;
+    : hookIn;
   const outputs = []; const fails = [];
   for (const { hk, out, fail } of await runAll(hooks, hookStdin, cfg, deadline)) {
     const trimmed = out && out.trim() ? out.trim() : "";

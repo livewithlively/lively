@@ -2533,11 +2533,14 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   //  rate limit 은 계정(로그인) 단위 quota 라 세션(:id) 이 아니라 **토큰의 계정**으로 키잉한다 — 같은 계정 아무 세션이나
   //  보고하면 그 계정의 소진율이 갱신된다. owner-gating 불필요(자기 계정 quota 를 자기 토큰으로 보고 = 스푸핑 불가).
   //  /active 와 달리 org_session_state 행에 의존하지 않는다(상시세션은 그 미러에서 제외 — sessions-infra.ts). fail-soft.
+  //  #6302 — Codex 도 같은 자리로 온다: work-flag 의 코덱스 Stop 이 대화 기록의 rate_limits 를 같은 꼴로 바꿔 `harness:"codex"` 를 붙여 보낸다
+  //   (usage-report.mjs reportCodexUsage). 스토어는 (계정, 하네스)로 따로 적는다 — 같은 계정의 Claude·Codex 한도가 서로를 덮지 않게.
+  //   하네스를 안 밝힌 보고(Claude 상태줄 · 그 전 훅)는 claude, 받는 하네스가 아니면 무기록(usage-store usageHarness).
   app.post("/api/ui/terminal/usage", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const account = idOf(userOf(req));
-    const rl = ((req.body ?? {}) as Record<string, unknown>).rate_limits;
-    recordUsage(account, rl);   // 유효 창이 없으면 조용히 무기록(rate_limits 는 구독자·첫 API 응답 후에만 존재)
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    recordUsage(account, body.rate_limits, Date.now(), body.harness);   // 유효 창이 없으면 조용히 무기록(rate_limits 는 구독자·첫 API 응답 후에만 존재)
     res.json({ ok: true });
   }));
 

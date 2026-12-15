@@ -26,7 +26,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join, dirname } from "node:path";
+import { join, dirname, basename } from "node:path";
 import { entrypointHostEffects, hostEffectsAllowed, removeWindowsUserPath } from "./host-effects.mjs";
 
 const hostEffects = entrypointHostEffects();
@@ -366,7 +366,8 @@ function uninstallHarnessAssets(harness) {
     try {
       let isLink = false; try { isLink = lstatSync(f).isSymbolicLink(); } catch { /* 파일 없음 */ }
       if (!isLink) rmSync(f, { force: true });
-      if (entry.kind === "skill") { const d = dirname(f); try { if (existsSync(d) && !lstatSync(d).isSymbolicLink() && readdirSync(d).length === 0) rmdirSync(d); } catch { /* 비-빈/경합 시 보존 */ } }
+      //  스킬 꼴(<root>/<id>/SKILL.md)이면 빈 폴더도 걷는다 — 스킬 + 스킬 꼴로 까는 코덱스 커맨드(sync-harness-assets removeAsset 과 같은 규칙).
+      if (entry.kind === "skill" || basename(f) === "SKILL.md") { const d = dirname(f); try { if (existsSync(d) && !lstatSync(d).isSymbolicLink() && readdirSync(d).length === 0) rmdirSync(d); } catch { /* 비-빈/경합 시 보존 */ } }
       removed++;
     } catch { /* fail-soft */ }
   }

@@ -42,7 +42,7 @@ const REAL_BEFORE = digest(REAL_CODEX_CFG);
 //  이 테스트가 "발행물에 훅 누락"으로 죽는다). DIRECT_RUN 가드가 있어 import 해도 설치는 돌지 않는다.
 //  ⚠ pathToFileURL 필수 — ESM 의 dynamic import 는 인자를 **URL 로** 해석해서, 윈도우 절대경로(`C:\…`)는
 //   드라이브문자가 스킴으로 오해돼 ERR_UNSUPPORTED_ESM_URL_SCHEME 로 죽는다(mac/linux 에선 우연히 통과한다).
-const { HOOK_SCRIPTS: HOOKS, CODEX_EXT_PULL_MATCHER } = await import(pathToFileURL(join(KIT, "setup", "user-install.mjs")).href);
+const { HOOK_SCRIPTS: HOOKS, CODEX_EXT_PULL_MATCHER, codexRecordForkDefaults } = await import(pathToFileURL(join(KIT, "setup", "user-install.mjs")).href);
 // 번들 setup/ 목록은 매니페스트 단일 출처를 따른다 — 사본을 두면 파일이 하나 늘 때 여기만 빠져
 //  "설치기가 번들 안에서 import 크래시" 로 죽는다(kit-manifest.SETUP_FILES 주석 참조).
 const { SETUP_FILES } = await import(pathToFileURL(join(KIT, "setup", "kit-manifest.mjs")).href);
@@ -168,14 +168,14 @@ let toml = install();
   const sig = (g) => `${g.event}:${g.matcher ?? "-"}:${g.wf ? "wf" : g.kind}`;
   for (const g of groups) g.kind = /session-preload\.mjs/.test(g.raw) ? "preload" : /sync-harness-assets\.mjs/.test(g.raw) ? "sync" : /run-custom|lively-runner|runner/.test(g.raw) ? "runner" : "x";
   //  #4217·#4219 의 세 엔트리 → 그 뒤에 #6302 의 SessionStart fork 네 엔트리(매번 끝에만 붙인다 — 앞 엔트리의 순번은 그대로).
-  const tail = groups.slice(-8).map(sig);
+  const tail = groups.slice(-9).map(sig);
   const want = ["PostToolUse:spawn_agent|collaborationspawn_agent:wf", "SubagentStop:-:wf", "SessionStart:compact:wf",
     "SessionStart:fork:preload", "SessionStart:fork:sync", "SessionStart:fork:wf", "SessionStart:fork:runner",
-    `PostToolUse:${CODEX_EXT_PULL_MATCHER}:wf`];
+    `PostToolUse:${CODEX_EXT_PULL_MATCHER}:wf`, "PermissionRequest:-:runner"];
   const compactOnce = groups.filter((g) => g.event === "SessionStart" && g.matcher === "compact").length === 1;
   JSON.stringify(tail) === JSON.stringify(want) && compactOnce
     ? ok("⑰ #4217·#4219·#6302 엔트리가 관리블록 맨 끝(기존 엔트리 신뢰 순번 유지) · SessionStart compact 1개")
-    : bad("⑰ 새 엔트리 위치", `끝 8개=${JSON.stringify(tail)} compactOnce=${compactOnce}`);
+    : bad("⑰ 새 엔트리 위치", `끝 9개=${JSON.stringify(tail)} compactOnce=${compactOnce}`);
   //  #6302 — `codex fork` 로 연 세션(source=fork)에도 claude 복제(source=resume)와 같은 시작 훅 넷이 붙는가. 앞쪽 엔트리 matcher 는
   //   그대로(startup|resume|clear) — 바꾸면 그 엔트리의 신뢰 해시가 바뀌어 멤버가 신뢰해 둔 훅이 조용히 멈춘다.
   const startGroups = groups.filter((g) => g.event === "SessionStart" && g.matcher === "startup|resume|clear").map((g) => g.wf ? "wf" : g.kind).sort();
@@ -191,6 +191,24 @@ let toml = install();
   ext.length === 1 && ext[0].wf && hit && miss
     ? ok("⑰d codex 자체설치 MCP 인입 엔트리 1개(work-flag --ext-pull) · matcher 가 라이블리 서버 것만 빼고 MCP 전부를 받는다(#6302)")
     : bad("⑰d ext-pull 엔트리", `n=${ext.length} hit=${hit} miss=${miss}`);
+}
+
+// 현재 두 버전에서 지원하는 v2 기본값은 사용자 설정이 없는 경우에만 붙는다.
+{
+  const enabled = codexRecordForkDefaults("[features]\nhooks = true", "codex-cli 0.177.4");
+  const explicit = [
+    "[features]\nmulti_agent_v2 = false",
+    'features = { hooks = true }',
+    "[features.multi_agent_v2]\npreserve_fork_prefix = false",
+    "[agents]\nenabled = false",
+  ];
+  enabled[0] === "[features.multi_agent_v2]" && enabled[1] === "enabled = true"
+    && codexRecordForkDefaults("", "codex-cli 0.172.0").length > 0
+    && codexRecordForkDefaults("", "codex-cli 0.163.0").length === 0
+    && codexRecordForkDefaults("", "codex-cli 0.177.4-alpha.1").length === 0
+    && explicit.every((t) => codexRecordForkDefaults(t, "codex-cli 0.177.4").length === 0)
+    ? ok("⑰e 검증된 Codex 판에서만 v2 기본값 추가 · 사용자 협업 설정 유지")
+    : bad("⑰e v2 기본값", "버전 또는 사용자 설정 판정 불일치");
 }
 
 // ── ⑨ codex 가 모르는 이벤트는 배선하지 않는다 ──────────────────────────────

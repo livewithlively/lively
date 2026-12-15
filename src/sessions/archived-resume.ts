@@ -91,9 +91,11 @@ export function archivedResumeStart(f: {
   }
   const harness = f.harness || "claude";
   if (f.nodeId === "" && f.underShared && f.cwd) {
-    //  #6101 — 중앙에서 잇는 길(대화 파일을 Claude 자리에 되살려 `--resume`)은 Claude 대화 전용이다. Codex 대화를 그 길로 보내면
-    //   rollout 바이트가 Claude 대화 파일로 놓이고 claude 가 뜬다. 종전엔 Codex 기록의 폴더를 못 읽어 이 갈래에 안 왔다.
-    if (harness === "claude") return { kind: "central" };
+    //  #6101 — 중앙에서 잇는 길은 대화 파일을 **그 하네스의 자리**에 되살려 이어 여는 것이다. Claude 는 `~/.claude/projects/<폴더>/<id>.jsonl`
+    //   (materializeTranscriptIfMissing), #6302 부터 Codex 는 그 사람의 `<홈>/.codex/sessions/Y/M/D/rollout-…-<id>.jsonl`
+    //   (session-fork-copy ensureCodexRollout — 그 id 의 rollout 이 이미 있으면 안 건드린다)에 두고 `codex resume <id>` 로 연다.
+    //   ⚠ 라우트는 하네스마다 **제 자리**에 되살려야 한다 — Codex 대화를 Claude 자리로 보내면 rollout 바이트가 Claude 대화 파일로 놓인다.
+    if (CENTRAL_RESUMABLE.has(harness)) return { kind: "central" };
     return refuse(409, `중앙 컴퓨터에서 연 ${harnessLabel(harness)} 대화는 아직 이어 열지 못해요.`, f.canNewSession);
   }
   //  폴더를 모르면 — 그 컴퓨터가 대화 id 로 폴더를 찾을 수 있는 하네스만 묻는다(Cursor 는 대화 파일에 폴더를 안 적는다).
@@ -101,6 +103,8 @@ export function archivedResumeStart(f: {
   return { kind: "probe", scope: f.nodeId ? "origin" : "mine" };
 }
 
+/** 중앙(공유 루트 아래)에서 연 대화를 중앙에서 이어 열 수 있는 하네스 — 대화 파일을 제 자리에 되살리는 길이 있는 것만(#6089 claude · #6302 codex). */
+export const CENTRAL_RESUMABLE: ReadonlySet<string> = new Set(["claude", "codex"]);
 /** 이 하네스의 대화를 원래 컴퓨터에서 이어 열 수 있나 — convProbe 가 대화 파일 자리를 아는 하네스만(#6089 claude · #6101 codex · cursor). */
 export const RESUMABLE_ON_NODE: ReadonlySet<string> = new Set(["claude", "codex", "cursor"]);
 /** 폴더를 몰라도 그 컴퓨터가 대화 id 로 폴더를 찾아내는 하네스 — Codex(대화 파일 첫 줄) · Cursor(chats/…/meta.json). */

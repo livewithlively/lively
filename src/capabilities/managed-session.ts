@@ -21,13 +21,16 @@ const list: Capability = {
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/managed-sessions"], parse: () => ({}) }] },
   handler: async () => {
     const sessions = await listManagedSessions();
-    // 각 상시세션 계정의 최신 rate-limit 소진율(5시간·7일) — statusLine 훅이 계정 단위로 보고한 라이브 값(usage-store).
+    // 각 상시세션 계정의 최신 rate-limit 소진율(5시간·7일) — 훅이 계정 단위로 보고한 라이브 값(usage-store).
     //  계정 quota 라 세션이 아니라 account 로 조회한다. 미보고/TTL경과면 null(모름) — 프론트가 '없음'과 구분해 그린다.
     const { getUsage } = await import("../terminal/usage-store.js");
     const { managedAccount } = await import("../sessions/managed-sessions.js");
     // ⚠ 스폰 주체와 **같은 실효 계정**으로 조회한다 — 스폰은 asUser(managedAccount(m)) 로 그 계정 토큰을 굽고
     //  훅은 그 계정으로 보고하므로, raw m.account(=null 가능)로 조회하면 값이 있어도 '미보고'가 된다(silent miss).
-    const withUsage = <T extends { account: string | null }>(m: T) => ({ ...m, usage: getUsage(managedAccount(m)) });
+    //  #6302 — 그리고 **그 세션의 하네스**로 조회한다. 한도는 하네스(제공자 로그인)마다 따로라(usage-store 머리말) 코덱스 상시세션은
+    //   Codex 한도(코덱스 턴 끝 보고)를, Claude 상시세션은 Claude 한도(상태줄)를 본다. 보고 통로가 없는 하네스는 null(모름).
+    const withUsage = <T extends { account: string | null; harness?: string | null }>(m: T) =>
+      ({ ...m, usage: getUsage(managedAccount(m), Date.now(), m.harness || "claude") });
     // #1675 ⑥ — 각 상시세션의 워크스페이스에 실제로 몇 개가 떠 있는지. 레지스트리는 1건인데 tmux 에 30개가
     //  떠 있던 실측이 있었고(claude 프로세스 29개 = 5.7GB), 그 사실이 **어느 화면에도 보이지 않았다**.
     //  keepalive 가 자동으로 정리하지만, 정리가 도는지·무엇을 걷었는지는 사람이 볼 수 있어야 한다.

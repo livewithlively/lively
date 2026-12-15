@@ -70,7 +70,7 @@ LIVELY_HARNESS = "codex"
 |---|---|---|
 | Skill | `~/.claude/skills/<id>/SKILL.md` | `~/.codex/skills/<id>/SKILL.md` — the Agent Skills open standard, so **the same file** |
 | Subagent | `~/.claude/agents/<id>.md` | `~/.codex/agents/<id>.toml` — **format conversion** (name, description, developer_instructions) |
-| Slash command | `~/.claude/commands/<id>.md` | `~/.codex/prompts/<id>.md` — custom prompt `/prompts:<id>` (only top-level .md files are scanned) |
+| Slash command | `~/.claude/commands/<id>.md` | `~/.codex/skills/<id>/SKILL.md` — invoke as `$<id>` |
 
 Harness-specific fields (`model` and `tools` in claude frontmatter) are **not carried over** in conversion — model slugs and tool names differ per harness, so copying them as is makes the agent fail to load or be silently ignored.
 

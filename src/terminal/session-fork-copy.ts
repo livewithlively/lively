@@ -22,6 +22,7 @@ import { MEMBER_HOME_BASE, ensureMemberOsUser, profileConfigDir, resolveRootPath
 import { memberMkdir, memberMv, memberNodeJson, memberRm, memberWriteFrom } from "./terminal-member-fs.js";
 import { forkCopyDest } from "./session-fork.js";
 import { fileReader } from "./harness-io/window.js";
+import { codexRolloutConvId } from "./harness-io/codex.js";
 
 /** 복사할 원본 — 크기와 구간 읽기. 짧게 돌아온 읽기는 «거기까지» 다(ByteReader 계약). */
 export interface ForkSource { size: number; read(start: number, end: number): Promise<Buffer> }
@@ -121,11 +122,25 @@ export async function removeForkCopy(dest: { osUser: string | null; file: string
 /** 멤버 경계에서 만든 파일을 그 사람만 읽게(0600) — `cat > 파일` 은 그 계정의 umask 를 따른다(#5925 격리 리뷰). 고정 스크립트, 경로는 입력으로. */
 const CHMOD_600_JS = 'let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{require("fs").chmodSync(JSON.parse(d).file,0o600);process.stdout.write("null")})';
 
+// 이미 열린 대화는 보존한다. 존재 확인과 파일 게시 사이에 생긴 기록도 덮지 않는다.
+const LINK_NEW_ROLLOUT_JS = String.raw`let input = "";
+process.stdin.on("data", (chunk) => { input += chunk; });
+process.stdin.on("end", () => {
+  const { from, to } = JSON.parse(input);
+  try {
+    require("fs").linkSync(from, to);
+    process.stdout.write("true");
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    process.stdout.write("false");
+  }
+});`;
+
 /** 임시 파일 이름 — 하네스의 파일 규약(`*.jsonl` · `rollout-*.jsonl`)에 안 걸리게 꼬리를 바꾼다. */
 const tmpOf = (file: string): string => `${file}.lively-fork-${crypto.randomBytes(4).toString("hex")}.tmp`;
 
 /** 원본을 dest.file 로 복사한다(임시 파일 → 옮기기). 실패하면 임시 파일을 치우고 던진다. 크기로 거절하지 않는다(session-fork 의 ⚠). */
-export async function writeForkCopy(src: ForkSource, dest: { osUser: string | null; file: string }): Promise<void> {
+export async function writeForkCopy(src: ForkSource, dest: { osUser: string | null; file: string }, { preserveExisting = false } = {}): Promise<boolean> {
   const dir = path.dirname(dest.file);
   const tmp = tmpOf(dest.file);
   if (dest.osUser) {
@@ -134,17 +149,31 @@ export async function writeForkCopy(src: ForkSource, dest: { osUser: string | nu
     try {
       await memberWriteFrom(osUser, tmp, Readable.from(forkSourceChunks(src)), src.size);
       await memberNodeJson(osUser, CHMOD_600_JS, { file: tmp });
+      if (preserveExisting) {
+        try { return await memberNodeJson<boolean>(osUser, LINK_NEW_ROLLOUT_JS, { from: tmp, to: dest.file }); }
+        finally { await memberRm(osUser, tmp).catch(() => undefined); }
+      }
       await memberMv(osUser, tmp, dest.file);
     } catch (e) {
       await memberRm(osUser, tmp).catch(() => undefined);
       throw e;
     }
-    return;
+    return true;
   }
   await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
   try {
     await pipeline(Readable.from(forkSourceChunks(src)), fs.createWriteStream(tmp, { mode: 0o600 }));
+    if (preserveExisting) {
+      try {
+        await fsp.link(tmp, dest.file);
+        return true;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException)?.code !== "EEXIST") throw e;
+        return false;
+      } finally { await fsp.rm(tmp, { force: true }).catch(() => undefined); }
+    }
     await fsp.rename(tmp, dest.file);
+    return true;
   } catch (e) {
     await fsp.rm(tmp, { force: true }).catch(() => undefined);
     throw e;
@@ -186,6 +215,67 @@ export async function placeForkCopy(src: ForkSource, dest: { osUser: string | nu
   if (have !== null && have >= src.size) return { created: false, wrote: false };
   await writeForkCopy(src, dest);
   return { created: have === null, wrote: true };
+}
+
+// ── 중앙에서 연 codex 대화 이어 열기(#6302) ─────────────────────────────────────────────
+//  기록만 남은 codex 대화의 [이어서 대화하기](sessions/archived-resume.ts — 중앙 · 공유 루트 아래)는 그 사람의 codex 자리에 그 대화가
+//   있어야 `codex resume <id>` 가 잇는다. 하네스는 대화 id 로 `<홈>/.codex/sessions/Y/M/D/rollout-<시각>-<id>.jsonl` 을 찾는다
+//   (날짜 칸은 상관없다 — session-fork forkCopyDest 머리말의 0.172 실측). 그래서 ① 그 id 의 rollout 이 **이미 있으면 안 건드리고**
+//   (지금 쓰는 파일일 수 있고, 같은 id 의 rollout 이 둘이면 codex 가 어느 쪽을 이을지 모른다) ② 없을 때만 중앙 기록을 둔다.
+//  ⚠ «못 쟀다» 를 «없다» 로 접지 않는다 — 못 보는 자리에 사본을 하나 더 만들면 ① 의 두 벌이 된다. 그래서 찾기 실패는 던진다.
+
+/**
+ * 그 홈의 codex 대화 파일을 대화 id 로 찾는 node 한 줄(멤버 경계 — 격리 홈은 게이트웨이가 못 읽어 그 사람 uid 로 돈다).
+ *  고정 리터럴 · 값은 stdin JSON `{root, convId}`. 날짜 칸(YYYY/MM/DD)만 돌고 이름의 대화 id 칸이 **통째로** 같아야 한다
+ *  (codexRolloutConvId 와 같은 규약 — 시험이 두 갈래의 답을 견준다). 뿌리가 없으면 null · 그 밖의 실패는 종료코드 1(= 못 쟀다).
+ */
+export const FIND_ROLLOUT_JS = String.raw`let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{const fs=require("fs"),p=require("path");let hit=null;try{const {root,convId}=JSON.parse(d);const RE=/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([A-Za-z0-9][A-Za-z0-9._-]*)\.jsonl$/;const ls=(x)=>{try{return fs.readdirSync(x,{withFileTypes:true})}catch(e){if(e&&e.code==="ENOENT")return [];throw e}};const dirs=(x,re)=>ls(x).filter((e)=>e.isDirectory()&&re.test(e.name)).map((e)=>p.join(x,e.name));out:for(const y of dirs(root,/^\d{4}$/))for(const m of dirs(y,/^\d{2}$/))for(const dd of dirs(m,/^\d{2}$/))for(const f of ls(dd)){const r=RE.exec(f.name);if(f.isFile()&&r&&r[1]===convId){hit=p.join(dd,f.name);break out}}}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(1)}process.stdout.write(JSON.stringify(hit))});`;
+
+/** 로컬 fs 갈래 — FIND_ROLLOUT_JS 와 같은 규칙. 없는 칸은 건너뛰고(ENOENT) 그 밖의 실패(권한 등)는 던진다. */
+async function findCodexRolloutLocal(root: string, convId: string): Promise<string | null> {
+  const ls = async (d: string): Promise<fs.Dirent[]> => {
+    try { return await fsp.readdir(d, { withFileTypes: true }); }
+    catch (e) { if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return []; throw e; }
+  };
+  const dirs = async (d: string, re: RegExp): Promise<string[]> => (await ls(d)).filter((e) => e.isDirectory() && re.test(e.name)).map((e) => path.join(d, e.name));
+  for (const y of await dirs(root, /^\d{4}$/)) {
+    for (const m of await dirs(y, /^\d{2}$/)) {
+      for (const day of await dirs(m, /^\d{2}$/)) {
+        for (const f of await ls(day)) if (f.isFile() && codexRolloutConvId(f.name) === convId) return path.join(day, f.name);
+      }
+    }
+  }
+  return null;
+}
+
+/** 그 사람 codex 자리(`<codexHome>/sessions`)에서 그 대화의 rollout — 없으면 null. 못 재면 던진다. osUser 가 있으면 그 사람 uid 로 찾는다. */
+export async function findCodexRolloutAt(where: { osUser: string | null; codexHome: string }, convId: string): Promise<string | null> {
+  if (!convId || !where.codexHome) return null;
+  const root = path.join(where.codexHome, "sessions");
+  if (where.osUser) {
+    const r = await memberNodeJson<unknown>(where.osUser, FIND_ROLLOUT_JS, { root, convId });
+    return typeof r === "string" && r ? r : null;
+  }
+  return findCodexRolloutLocal(root, convId);
+}
+
+/**
+ * 그 사람 codex 자리에 그 대화가 있게 한다 — 있으면 그대로(found), 없으면 중앙 기록(src)을 codex 가 찾는 이름으로 둔다(created).
+ *  첫 줄의 시각으로 위치를 정하고 임시 파일을 작성한다. 대상의 기존 내용을 보존하기 위해 링크로 게시한다.
+ */
+export async function ensureCodexRollout(
+  src: ForkSource, where: { osUser: string | null; codexHome: string }, convId: string, firstLine: string | null,
+): Promise<{ file: string; created: boolean; found: boolean }> {
+  const have = await findCodexRolloutAt(where, convId);
+  if (have) return { file: have, created: false, found: true };
+  const file = forkCopyDest({ harness: "codex", convId, cwd: "", claudeRoot: "", codexHome: where.codexHome, firstLine });
+  if (!file) throw new Error("codex 대화 기록을 둘 자리를 정하지 못했습니다(대화 id 형식)");
+  const dest = { osUser: where.osUser, file };
+  const previous = await destSize(dest);
+  if (previous !== null) return { file, created: false, found: true };
+  const created = await writeForkCopy(src, dest, { preserveExisting: true });
+  if (!created && await destSize(dest) === null) throw new Error("대화 기록이 이어 여는 동안 사라졌습니다");
+  return { file, created, found: !created };
 }
 
 // ── 다른 컴퓨터에서 받기(forkStage op, #5925 후속) ─────────────────────────────────────────

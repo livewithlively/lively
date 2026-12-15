@@ -5,7 +5,8 @@ import test from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FORK_STAGE_CHUNK, forkHomes, forkSourceChunks, forkStageDir, openLocalForkSource, placeForkCopy, removeForkCopy, runForkStage, waitForkPlaced, wholeLines, writeForkCopy, type ForkSource, type ForkStageReply } from "./session-fork-copy.js";
+import { spawnSync } from "node:child_process";
+import { FIND_ROLLOUT_JS, FORK_STAGE_CHUNK, ensureCodexRollout, findCodexRolloutAt, forkHomes, forkSourceChunks, forkStageDir, openLocalForkSource, placeForkCopy, removeForkCopy, runForkStage, waitForkPlaced, wholeLines, writeForkCopy, type ForkSource, type ForkStageReply } from "./session-fork-copy.js";
 import { claudeProjectsDirName } from "./terminal-transcript.js";
 import { MEMBER_HOME_BASE, profileConfigDir } from "./profiles.js";
 import type { LivelyUser } from "../context.js";
@@ -310,4 +311,105 @@ test("C15 기다리기 — 끝나면 자리 · 실패·모름(다시 켜짐)·�
   await assert.rejects(waitForkPlaced(seq({ ok: true, state: "running" }), { ...fast, gone: () => true }), /끊겼습니다/);
   let t = 0;
   await assert.rejects(waitForkPlaced(seq({ ok: true, state: "running" }), { ...fast, limitMs: 10, now: () => (t += 20) }), /너무 오래/);
+});
+
+// ── #6302 중앙에서 연 codex 대화 이어 열기 — 그 사람 codex 자리에 그 대화가 있나 · 없으면 중앙 기록으로 되살린다 ─────────────
+const CX = "01a2752c-fc1f-7cf1-8e91-3c4afcf1f1e0";
+const cxMeta = (id: string): string => JSON.stringify({ timestamp: "2026-12-14T15:30:12.275Z", type: "session_meta", payload: { id, timestamp: "2026-12-14T15:30:12.135Z", cwd: "/w/project/1", originator: "codex-tui", cli_version: "0.172.0" } });
+/** 실측 꼴의 rollout 을 홈 아래에 둔다(이름 시각 = 그 컴퓨터 현지 시각 — 여기선 아무 값이면 된다). */
+const putRollout = (home: string, day: string, id: string, body = cxMeta(id) + "\n"): string => {
+  const f = path.join(home, ".codex", "sessions", "2026", "12", day, `rollout-2026-12-${day}T00-30-12-${id}.jsonl`);
+  fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body);
+  return f;
+};
+/** 멤버 경계 스크립트를 이 프로세스의 node 로 돌린다(memberNodeJson 이 그 사람 uid 로 하는 일과 같은 입력 · 같은 출력 규약). */
+const runFindJs = (root: string, convId: string): unknown => {
+  const r = spawnSync(process.execPath, ["-e", FIND_ROLLOUT_JS], { input: JSON.stringify({ root, convId }), encoding: "utf8" });
+  if (r.status !== 0) throw new Error(r.stderr || `exit ${r.status}`);
+  return JSON.parse(r.stdout || "null");
+};
+
+test("X1 ★그 사람 codex 자리에서 대화 id 로 rollout 을 찾는다 — 날짜 칸을 다 돌고, 이름의 대화 id 칸이 통째로 같아야 한다", async () => {
+  const home = tmpDir();
+  try {
+    const where = { osUser: null, codexHome: path.join(home, ".codex") };
+    assert.equal(await findCodexRolloutAt(where, CX), null, "자리가 아예 없으면 «없다»(던지지 않는다)");
+    putRollout(home, "13", `ff${CX}`);                                  // 꼬리만 같은 다른 대화
+    fs.mkdirSync(path.join(home, ".codex", "sessions", "2026", "12", "x1"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".codex", "sessions", "2026", "12", "x1", `rollout-2026-12-15T00-30-12-${CX}.jsonl`), "{}\n");   // 날짜 칸이 아닌 폴더
+    assert.equal(await findCodexRolloutAt(where, CX), null, "🔴 다른 대화(꼬리만 같음) · 날짜 칸 밖의 파일을 그 대화로 읽었다");
+    const real = putRollout(home, "15", CX);
+    assert.equal(await findCodexRolloutAt(where, CX), real);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test("X2 ★멤버 경계 스크립트(FIND_ROLLOUT_JS)도 같은 답 — 격리 홈은 게이트웨이가 못 읽어 그 사람 uid 로 찾는다", () => {
+  const home = tmpDir();
+  try {
+    const root = path.join(home, ".codex", "sessions");
+    assert.equal(runFindJs(root, CX), null, "뿌리가 없으면 null");
+    putRollout(home, "13", `ff${CX}`);
+    assert.equal(runFindJs(root, CX), null, "꼬리만 같은 다른 대화는 아니다");
+    const real = putRollout(home, "15", CX);
+    assert.equal(runFindJs(root, CX), real);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test("X3 ★이미 그 자리에 있으면 안 건드린다 — 지금 쓰는 파일일 수 있고, 같은 id 의 rollout 이 둘이면 codex 가 어느 쪽을 이을지 모른다", async () => {
+  const home = tmpDir();
+  try {
+    const where = { osUser: null, codexHome: path.join(home, ".codex") };
+    const have = putRollout(home, "15", CX, cxMeta(CX) + "\n" + '{"type":"response_item"}\n');
+    const r = await ensureCodexRollout(bufSource(Buffer.from(cxMeta(CX) + "\n")), where, CX, cxMeta(CX));
+    assert.deepEqual(r, { file: have, created: false, found: true });
+    assert.equal(fs.readFileSync(have, "utf8").split("\n").length, 3, "🔴 있던 대화를 중앙 기록으로 덮었다");
+    assert.equal(fs.readdirSync(path.join(home, ".codex", "sessions"), { recursive: true }).filter((n) => String(n).endsWith(".jsonl")).length, 1, "🔴 같은 대화의 사본을 하나 더 만들었다");
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test("X4 ★없으면 중앙 기록을 그 자리에 되살린다 — codex 가 찾는 이름(rollout-<시각>-<대화 id>) · 바이트 그대로 · 0600", async () => {
+  const home = tmpDir();
+  try {
+    const where = { osUser: null, codexHome: path.join(home, ".codex") };
+    const log = Buffer.from(cxMeta(CX) + "\n" + '{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"안녕"}]}}\n');
+    const r = await ensureCodexRollout(bufSource(log), where, CX, cxMeta(CX));
+    assert.equal(r.found, false); assert.equal(r.created, true);
+    assert.equal(r.file, path.join(home, ".codex", "sessions", "2026", "12", "14", `rollout-2026-12-14T15-30-12-${CX}.jsonl`), "첫 줄 시각으로 이름을 짓는다(forkCopyDest)");
+    assert.ok(fs.readFileSync(r.file).equals(log), "🔴 바이트가 다르다");
+    assert.equal(fs.statSync(r.file).mode & 0o777, 0o600);
+    assert.equal(await findCodexRolloutAt(where, CX), r.file, "되살린 자리를 다시 찾으면 그 파일이다(다음 이어 열기는 안 건드린다)");
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test("X5 못 재면(권한 등) «없다» 로 접지 않는다 — 던진다(사본을 만들지 않는다)", async () => {
+  if (process.getuid?.() === 0) return;                                 // root 는 권한으로 막을 수 없다
+  const home = tmpDir();
+  const day = path.dirname(putRollout(home, "15", "other-conv-0001"));
+  try {
+    fs.chmodSync(day, 0o000);
+    const where = { osUser: null, codexHome: path.join(home, ".codex") };
+    await assert.rejects(findCodexRolloutAt(where, CX));
+    await assert.rejects(ensureCodexRollout(bufSource(Buffer.from("{}\n")), where, CX, cxMeta(CX)));
+  } finally { fs.chmodSync(day, 0o700); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test("X6 복사하는 동안 생긴 Codex 기록을 보존한다", async () => {
+  const home = tmpDir();
+  try {
+    const where = { osUser: null, codexHome: path.join(home, ".codex") };
+    const archived = Buffer.from(cxMeta(CX) + "\n");
+    let file = "";
+    const src = {
+      size: archived.length,
+      read: async (a: number, z: number) => {
+        file = path.join(where.codexHome, "sessions", "2026", "12", "14", `rollout-2026-12-14T15-30-12-${CX}.jsonl`);
+        fs.writeFileSync(file, "live record\n");
+        return archived.subarray(a, z);
+      },
+    };
+    const result = await ensureCodexRollout(src, where, CX, cxMeta(CX));
+    assert.deepEqual(result, { file, created: false, found: true });
+    assert.equal(fs.readFileSync(file, "utf8"), "live record\n");
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(file)]);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

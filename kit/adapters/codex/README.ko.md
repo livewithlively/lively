@@ -70,7 +70,7 @@ LIVELY_HARNESS = "codex"
 |---|---|---|
 | 스킬 | `~/.claude/skills/<id>/SKILL.md` | `~/.codex/skills/<id>/SKILL.md` — Agent Skills 오픈표준이라 **같은 파일** |
 | 서브에이전트 | `~/.claude/agents/<id>.md` | `~/.codex/agents/<id>.toml` — **포맷 변환**(name·description·developer_instructions) |
-| 슬래시커맨드 | `~/.claude/commands/<id>.md` | `~/.codex/prompts/<id>.md` — 커스텀 프롬프트 `/prompts:<id>`(최상위 .md 만 스캔) |
+| 슬래시커맨드 | `~/.claude/commands/<id>.md` | `~/.codex/skills/<id>/SKILL.md` — `$<id>`로 실행 |
 
 변환 시 하네스 고유 필드(claude frontmatter 의 `model`·`tools`)는 **옮기지 않는다** — 모델 슬러그도 툴 이름도 하네스마다 달라 그대로 넣으면 에이전트가 안 뜨거나 조용히 무시된다.
 

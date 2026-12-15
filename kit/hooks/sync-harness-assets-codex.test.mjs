@@ -5,7 +5,7 @@
 //  샌드박스 HOME(LIVELY_HOME) 안에서만 쓴다 — 실 ~/.codex 무접촉은 ⓪ 이 지문으로 못박는다.
 //  실행: node kit/hooks/sync-harness-assets-codex.test.mjs   (npm test 체인에 자동 포함)
 //
-//  왜: codex 는 서브에이전트가 **md 가 아니라 TOML**이고 슬래시커맨드 자리가 **prompts** 다. 포맷 변환이 조용히
+//  왜: codex 는 서브에이전트가 **md 가 아니라 TOML**이고 슬래시커맨드는 스킬 파일로 변환한다. 포맷 변환이 조용히
 //   틀리면 결과는 "파일은 있는데 하네스가 안 읽는다" — 아무 에러도 안 나고 조직 자산만 통째로 증발한다.
 //   그래서 단언은 "파일이 생겼나"가 아니라 **"그 하네스가 읽을 수 있는 형태인가"**(A3: 값 라운드트립)까지 본다.
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from "node:fs";
@@ -112,10 +112,10 @@ let r = await sync();
   toml && !/^model = /m.test(toml) && !/tools/.test(toml)
     ? ok("A5 하네스 고유 필드(model·tools) 미이식") : bad("A5 필드 이식", "model/tools 가 새어 들어갔다");
 
-  // A4 — 슬래시커맨드는 codex 커스텀 프롬프트 자리로, 하네스가 못 읽는 frontmatter 없이.
-  const cmd = read(join(CODEX, "prompts", "org-cmd.md"));
-  cmd && !/^---/.test(cmd) && cmd.includes("이 프롬프트를 실행하라.")
-    ? ok("A4 슬래시커맨드 → ~/.codex/prompts/<id>.md (frontmatter 없음)") : bad("A4 커맨드", String(cmd).slice(0, 80));
+  // A4 — 스킬 로더가 읽을 수 있는 메타데이터와 커맨드 본문이 있다.
+  const cmd = read(join(CODEX, "skills", "org-cmd", "SKILL.md"));
+  cmd && cmd.startsWith('---\nname: "org-cmd"\ndescription: "org-cmd 설명"\n---\n') && cmd.includes("이 프롬프트를 실행하라.\n$ARGUMENTS")
+    ? ok("A4 슬래시커맨드 → ~/.codex/skills/<id>/SKILL.md") : bad("A4 커맨드", String(cmd).slice(0, 80));
 }
 
 // ── 배선 단언 — 러너가 실제로 스텁을 불렀나(안 불렀으면 위 단언은 전부 무의미) ──
@@ -127,11 +127,31 @@ hits.includes("/api/ui/org/runner/assets")
   ASSETS = [asset("skill", "org-skill", "# 스킬 본문\n내용")];   // subagent·command 회수
   await sync();
   const goneAgent = !existsSync(join(CODEX, "agents", "diff-reviewer.toml"));
-  const gonePrompt = !existsSync(join(CODEX, "prompts", "org-cmd.md"));
+  const gonePrompt = !existsSync(join(CODEX, "skills", "org-cmd"));
   const keptSkill = existsSync(join(CODEX, "skills", "org-skill", "SKILL.md"));
   goneAgent && gonePrompt && keptSkill
-    ? ok("A6 회수 → agents/prompts 파일 삭제, 남은 자산은 유지")
+    ? ok("A6 회수 → agents 파일·커맨드 폴더 제거, 남은 스킬은 유지")
     : bad("A6 회수", `agent제거=${goneAgent} prompt제거=${gonePrompt} skill유지=${keptSkill}`);
+}
+
+// 예전 매니페스트에 등록된 프롬프트만 옮긴 뒤 거둔다. 사용자가 만든 파일은 보존한다.
+{
+  freshHome();
+  const prompts = join(CODEX, "prompts");
+  mkdirSync(prompts, { recursive: true });
+  const managed = join(prompts, "moving.md");
+  const personal = join(prompts, "personal.md");
+  writeFileSync(managed, "previous Lively copy");
+  writeFileSync(personal, "personal prompt");
+  writeFileSync(join(HOME, ".lively", "managed-harness-assets.json"), JSON.stringify({
+    codex: { moving: { kind: "command", hash: "old", file: managed } },
+  }));
+  ASSETS = [asset("command", "moving", "updated command", { description: "" })];
+  await sync();
+  const file = join(CODEX, "skills", "moving", "SKILL.md");
+  !existsSync(managed) && read(personal) === "personal prompt" && read(file)?.includes('description: "조직 커맨드 moving"')
+    ? ok("A9 관리 중인 구 프롬프트 이전 및 빈 설명 보완")
+    : bad("A9 이전", "구 관리 사본이 남았거나 새 스킬을 쓸 수 없음");
 }
 
 // ── A7 — 멤버 본인 파일과 id 가 겹치면 멤버 파일을 보존하고 배포를 생략한다 ──

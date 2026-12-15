@@ -34,6 +34,7 @@ import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResum
 import { openWork } from "./bg-jobs.mjs";
 import { inScopeNow, sessionModeNow } from "./record-scope.mjs";
 import { nestedRun, claudeContinuationOf } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다 · #6254 백그라운드로 옮겨 이어 간 대화는 본 AI 다
+import { reportCodexUsage } from "./usage-report.mjs";   // #6302 — 코덱스 구독 사용량(5시간·7일)을 턴 끝에 Claude 상태줄과 같은 통로로
 
 const fetch = (...args) => hostEffects.fetch(...args);
 
@@ -495,6 +496,10 @@ try {
       const p = String(input?.prompt ?? input?.prompt_text ?? "").replace(/\s+/g, " ").trim();
       if (p) jobs.push(post("/last-prompt", { prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다
     }
+    //  #6302 — 코덱스 구독 사용량(5시간·7일). 코덱스엔 Claude 의 상태줄 같은 통로가 없어 턴 끝 대화 기록의 rate_limits 를 읽는다
+    //   (usage-report.mjs «코덱스» 머리말). 자격·스로틀·본문은 그 파일이 정한다 — 위 박스 보고들과 갈래가 다르다(계정 사용량이라 box 가 아니어도 간다).
+    //   안쪽 실행(위 nested)은 여기 오지 않는다 — 사람 세션 안의 `codex exec` 가 박스 이름으로 사용량을 보내지 않는다.
+    if (event === "Stop" && HARNESS === "codex") jobs.push(reportCodexUsage({ payload: input }).catch(() => {}));
     await Promise.all(jobs);
   } catch { /* fail-open */ }
 } catch { /* fail-open */ }

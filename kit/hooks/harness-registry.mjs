@@ -235,9 +235,16 @@ export const HARNESS = {
     assets: {
       // 스킬은 Agent Skills 오픈표준 = claude 와 **같은 파일**.
       skill: { root: (h) => j(h, "skills"), dir: true, ext: "", compose: "markdown" },
-      // 서브에이전트만 TOML(포맷이 다르다) · 커맨드는 커스텀 프롬프트(`/prompts:<id>`, 최상위 .md 만 스캔).
+      // 서브에이전트만 TOML(포맷이 다르다) · 커맨드는 스킬 폴더다(아래).
       subagent: { root: (h) => j(h, "agents"), dir: false, ext: ".toml", compose: "codex-toml" },
-      command: { root: (h) => j(h, "prompts"), dir: false, ext: ".md", compose: "codex-prompt" },
+      // 커맨드 = **스킬 폴더**(skills/<id>/SKILL.md — `$<id>` 로 부른다). 커스텀 프롬프트(prompts/<id>.md = `/prompts:<id>`)는
+      //  0.170 에서 빠졌다(«Unrecognized command» — 2026-11-18 실측, setup/user-install.mjs connectCommandFiles 머리말 ·
+      //  0.172 바이너리엔 커스텀 프롬프트 문자열이 없다). 키트의 «여기 연결» 커맨드와 같은 꼴(스킬)로 깐다 — 스킬은 옛 판에도 있다.
+      //  본문 변환은 codex-command-skill(sync-harness-assets — 코덱스 스킬이 읽는 name·description + 본문).
+      //  스킬과 자리가 같다: id 는 종류를 가로질러 하나라(org_harness_asset.id PRIMARY KEY) 한 워크스페이스 안에선 안 겹치고,
+      //   워크스페이스끼리 겹치면 먼저 받은 쪽이 그 자리를 갖는다(sync-harness-assets desiredBy — 생략은 stderr 한 줄).
+      //  legacy — 종전 자리. 받은 목록에 그 자리로 적힌 사본은 sync 가 새 자리로 옮기며 거두고, 회수 화이트리스트에도 남긴다.
+      command: { root: (h) => j(h, "skills"), dir: true, ext: "", compose: "codex-command-skill", legacy: [{ root: (h) => j(h, "prompts"), ext: ".md" }] },
     },
     tools: {
       edit: ["apply_patch"],               // codex 편집 툴 — 단 0.149.1+gpt-5.6 계열은 편집이 **셸로** 온다(아래 editShellRe)
@@ -265,8 +272,13 @@ export const HARNESS = {
       r = r && typeof r === "object" ? r : {};
       const msg = String(input?.message ?? "");
       const task = String(input?.task_name ?? "");
-      const label = !isRecordForkLabel(msg) && isRecordForkTaskName(task) ? `${RECORD_FORK_PREFIX} ${task}` : msg;
-      return { label, agentId: String(r.agent_id ?? r.task_name ?? ""), async: true };
+      const agentId = String(r.agent_id ?? r.task_name ?? "");
+      if (task) {
+        const full = input.fork_turns == null || input.fork_turns === "all";
+        const label = isRecordForkTaskName(task) ? `${RECORD_FORK_PREFIX} ${task}` : msg;
+        return { label, agentId, async: full && !!agentId };
+      }
+      return { label: msg, agentId, async: true };
     },
     // SubagentStart/Stop 의 agent_id = 자식 스레드 id(hooks/src/schema.rs:606-622). 자식 턴이 정상 종료될 때 오고,
     //  중단(abort)엔 안 온다(core/src/session/turn.rs:615-617) — 그 경우 표시는 게이트의 TTL 이 걷는다.
@@ -285,22 +297,29 @@ export const HARNESS = {
     //  (기본 true, **rust-v0.163.0 부터** — core/src/agent/history.rs prepare_forked_history · features/src/feature_configs.rs).
     //  0.172.0·gpt-6.1-sol 실측: 부모의 `cat` 결과에만 있던 값을 자식이 그대로 썼다 · 자식 첫 호출 캐시 적중 97.2%.
     //  그 전(0.154 실측 #4201 §13-2)과 v1(`fork_context`)은 사용자 말·최종 답만 물려줘 툴 결과가 없다(캐시 23.6%).
-    //  판정: 대화 파일 첫 줄 session_meta 의 cli_version ≥ 0.163.0 **그리고** 지금 모델(payload.model)이 codex 모델 목록
-    //  ($CODEX_HOME/models_cache.json)에서 multi_agent_version "v2". 하나라도 모르면 거짓 — 툴 결과 없는 fork 에 기록을 맡기면
-    //  틀리거나 빠진 기록이 조용히 남는다(인라인으로 쓰는 쪽이 느릴 뿐 안전하다).
+    //  0.177.4 의 session_meta.multi_agent_version 은 실제 스레드의 값이다. 이 값이 v1 이면 캐시가 v2 여도 v1 도구만 열린다.
+    //  그 필드가 없던 0.172 에선 설치기가 켠 기능 또는 모델 캐시를 본다. 실제 fork_turns 도구도 보이는 세션에서만 사용한다.
     forkCarriesContext: (payload, env, io = {}) => {
       const t = typeof payload?.transcript_path === "string" ? payload.transcript_path : "";
-      let head = "";
-      try { head = t && io.readHead ? String(io.readHead(t) || "") : ""; } catch { head = ""; }
-      const m = /"cli_version"\s*:\s*"(\d+)\.(\d+)\.(\d+)/.exec(head);
+      const line = t && io.readHead ? io.readHead(t, 128 * 1024).split("\n", 1)[0] : "";
+      const row = JSON.parse(line);
+      if (row?.type !== "session_meta") return false;
+      const meta = row.payload;
+      const m = /^(\d+)\.(\d+)\.(\d+)(?:$|[-+])/.exec(meta?.cli_version ?? "");
       if (!m || !versionAtLeast([+m[1], +m[2], +m[3]], CODEX_FULL_FORK_MIN)) return false;
-      const model = String(payload?.model ?? "").trim();
       const home = String(env?.CODEX_HOME ?? "").trim() || (io.home ? j(io.home, ".codex") : "");
-      if (!model || !home || !io.readText) return false;
+      if (!home || !io.readText) return false;
+      let config = "";
+      try { config = io.readText(j(home, "config.toml")); } catch { /* 설정이 없는 홈도 기본값은 같다 */ }
+      if (/\b(?:preserve_fork_prefix["']?\s*=\s*false|disable_native_tools["']?\s*=\s*true)\b/.test(config)) return false;
+      if (meta.multi_agent_version != null) return meta.multi_agent_version === "v2" || meta.multi_agent_version === "v3";
+      if (/^\[features\.multi_agent_v2\][ \t]*\r?\n[ \t]*enabled[ \t]*=[ \t]*true\b/m.test(config)) return true;
+      const model = String(payload?.model ?? "").trim();
+      if (!model) return false;
       let cache = null;
       try { cache = JSON.parse(String(io.readText(j(home, "models_cache.json")) || "")); } catch { return false; }
       const entry = (Array.isArray(cache?.models) ? cache.models : []).find((x) => x && x.slug === model);
-      return entry?.multi_agent_version === "v2";
+      return entry?.multi_agent_version === "v2" || entry?.multi_agent_version === "v3";
     },
     // 사람이 대화하지 않는 실행인가(#4219) — `codex exec` 는 부모 턴이 끝나면 곧바로 내려가 늦게 끝나는 fork 가 끊긴다(#4201 §11-4).
     //  훅 env 는 세션 스냅샷이라 표지가 없고, 대화 파일(transcript_path) 첫 줄 session_meta 가 말해 준다(0.154.0 실측):
@@ -688,6 +707,7 @@ export function assetDirNames() {
       // home 을 빈 문자열로 넘기면 j() 의 filter(Boolean) 이 그 자리를 지워 디렉터리명만 남는다.
       const r = spec.root("");
       names.add(r.split(/[/\\]/).pop());
+      for (const old of spec.legacy ?? []) names.add(old.root("").split(/[/\\]/).pop());
     }
   }
   return names;

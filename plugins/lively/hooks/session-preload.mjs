@@ -7,7 +7,7 @@
 //     (raw 텍스트는 Codex 가 무시한다. 확인: codex 0.138.0 임베드 스키마 session-start.command.output.)
 //   어댑터가 훅 command 에 LIVELY_HARNESS=codex 를 박아 분기를 결정한다(미설정 시 raw=Claude 기본).
 // 페일오픈: 토큰/게이트웨이/네트워크 어떤 실패든 조용히 exit 0 — 실제 작업 세션을 절대 막지 않는다.
-// stdin 은 읽지 않는다(hang 원천 차단). 토큰 값은 절대 출력/로깅하지 않는다.
+// stdin 은 기록 범위 판정·세션 id 가 필요할 때만 짧게(300ms 상한 — readHookInput) 읽는다(hang 원천 차단). 토큰 값은 절대 출력/로깅하지 않는다.
 // 비활성화(incognito): LIVELY_OFF=1 (구 LIVELY_HOOKS_OFF — back-compat alias). OFF 면 정적·라이브 둘 다 미주입.
 // 부수효과(주입 외): 런타임설정 갱신 · auto-approve reconcile · 배선 자기치유/dedup · **키트 자가 업데이트 트리거**
 //   (#858 — 게이트웨이 kit_version ≠ 로컬 스탬프면 self-update.mjs 를 detached 로 띄운다. 적용은 다음 세션.)
@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 //   표 조회(harness())가 알아서 claude 로 폴백하므로 분기 결과는 종전과 같다.
 import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
-import { syncScopeSettings, decideRecordScope, sessionDirOf, outsideNotice, insideNotice, markStartedOutside, clearStartedOutside, sessionOff, sessionOffNotice, isSessionId, sessionReadonly, modeHint } from "./record-scope.mjs";
+import { syncScopeSettings, decideRecordScope, sessionDirOf, outsideNotice, insideNotice, markStartedOutside, clearStartedOutside, sessionOff, sessionOffNotice, isSessionId, sessionReadonly, modeHint, hookSessionId } from "./record-scope.mjs";
 
 const execFileSync = (...args) => hostEffects.execFileSync(...args);
 const spawn = (...args) => hostEffects.spawn(...args);
@@ -740,6 +740,18 @@ function emitSessionOff(sid, again) {
   const n = sessionOffNotice({ sid, harness: harness(HARNESS).id || "claude", lively: join(homedir(), ".lively") });
   process.stdout.write(JSON.stringify({ ...(again ? {} : { systemMessage: n.user }), hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: n.ai } }) + "\n");
 }
+//  라이블리가 띄운 세션(SPAWNED)의 세션 id — 범위 판정이 없는 자리라 입력을 읽지 않던 길이다.
+//   클로드: 훅에 싣는 env(지금 세션 값)로 본다 — 입력을 안 읽는다(종전 그대로 · again 없음).
+//   코덱스: 그 env 가 없다(훅 프로세스엔 CODEX_THREAD_ID 가 보장되지 않는다). 그래서 종전엔 sid 가 늘 빈 값이라, 사람이 꺼 둔
+//    라이블리 띄운 코덱스 세션을 이어 열면 회사 맥락이 다시 들어갔다. 훅 입력의 session_id 로 본다 — 셸의 `lively off`(CODEX_SESSION_ID
+//    = 뿌리 세션 id, codex-rs core/src/exec_env.rs)가 세운 표식과 같은 값이다(훅 입력 session_id 도 뿌리 세션 id — core/src/hook_runtime.rs).
+//   그 밖의 하네스는 세션 id 로 끄지 않는다(빈 값 — 종전 그대로).
+async function spawnedSession() {
+  const sid = envSessionId();
+  if (sid || (harness(HARNESS).id || "claude") !== "codex") return { sid, again: false };
+  const input = await readHookInput();
+  return { sid: hookSessionId(input), again: String(input.source || "") === "compact" };
+}
 async function scopeGate() {
   const input = await readHookInput();
   const lively = join(homedir(), ".lively");
@@ -782,9 +794,12 @@ async function scopeGate() {
 async function main() {
   if (OFF) process.exit(0);                              // incognito — 아무것도 안 함(클린룸)
   mirrorPluginCreds();                                   // 플러그인 설치면 자격을 ~/.lively 에도 굳힌다(#1473). 키트 설치면 무동작.
-  //  라이블리가 띄운 세션은 범위 판정을 건너뛰지만(언제나 켬) «이 세션만 끄기» 는 듣는다 — 입력을 안 읽는 자리라 클로드의 env 세션 id 로 본다.
-  if (SPAWNED && sessionOff(envSessionId(), join(homedir(), ".lively"))) { emitSessionOff(envSessionId(), false); process.exit(0); }
-  if (SPAWNED && !READONLY && sessionReadonly(envSessionId(), join(homedir(), ".lively"))) markReadonly();   // 세션 안에서 읽기전용으로 바꾼 세션(이어 열기)
+  //  라이블리가 띄운 세션은 범위 판정을 건너뛰지만(언제나 켬) «이 세션만 끄기» 는 듣는다 — 세션 id 는 spawnedSession 머리말.
+  if (SPAWNED) {
+    const sp = await spawnedSession();
+    if (sessionOff(sp.sid, join(homedir(), ".lively"))) { emitSessionOff(sp.sid, sp.again); process.exit(0); }
+    if (!READONLY && sessionReadonly(sp.sid, join(homedir(), ".lively"))) markReadonly();   // 세션 안에서 읽기전용으로 바꾼 세션(이어 열기)
+  }
   if (!SPAWNED && await scopeGate().catch(() => false)) { safeExit(0); return; }   // 기록 범위 밖(#5016) · 꺼 둔 세션 — 아래 전부 건너뜀
   // 레포 준비 실패 통지(#1155) — 로컬 마커만 읽으므로 토큰 유무와 무관하게 항상 계산한다(무토큰 세션도 코드는 필요하다).
   const repoNotice = repoStatusNotice();
