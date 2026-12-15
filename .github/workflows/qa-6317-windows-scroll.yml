@@ -1,0 +1,29 @@
+name: 6317 Windows terminal probe
+on:
+  push:
+    branches: [qa/6317-windows-scroll]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Probe Codex with psmux
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'codex-6317'
+          New-Item -ItemType Directory $root | Out-Null
+          $zip = Join-Path $root 'psmux.zip'
+          Invoke-WebRequest 'https://github.com/psmux/psmux/releases/download/v3.4.0/psmux-v3.4.0-windows-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'a66b6be7c13c6fa0dc3660a267b9e34eaa91a4eb7f07fbd55a0468018bd0f721') { throw 'psmux checksum mismatch' }
+          Expand-Archive $zip -DestinationPath $root
+          $env:PS6317 = (Get-ChildItem $root -Filter psmux.exe -Recurse | Select-Object -First 1).FullName
+          npm.cmd install --prefix $root --no-fund --no-audit @openai/codex@0.172.0
+          if ($LASTEXITCODE -ne 0) { throw 'Codex installation failed' }
+          $env:CODEX6317 = Join-Path $root 'node_modules/@openai/codex/bin/codex.js'
+          node scripts/qa-6317-windows-scroll.cjs
