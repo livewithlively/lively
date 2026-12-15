@@ -64,9 +64,26 @@ export function readCentralLogin(params: URLSearchParams): CentralLogin | null {
   const why = String(params.get('why') || ''), app = String(params.get('app') || ''), ends = endsDay(String(params.get('ends') || ''));
   return { ai, back: backOk(b) ? b : null, ...(LOGIN_WHYS.has(why) ? { why: why as LoginWhy } : {}), ...(ends ? { ends } : {}), ...(TAKE_KEY.test(app) ? { app } : {}) };
 }
+/**
+ * (#5999) **사람이 방금 이 화면에서 누른** 이동의 표시 — 주소만 보고는 단추로 온 것과 링크 · 알림 · 뒤로 가기로 온 것을 가를 수 없다.
+ *  openCentralLogin(단추)만 남기고, 가져오기가 한 번 꺼내 쓴다(takeLoginPress). 이 페이지의 메모리에만 있어 바깥에서 온 주소에는 절대 없다.
+ *  표시가 없으면: 이미 로그인된 사람의 연결을 저절로 시작하지 않고, 방금 마친 다시 로그인을 또 시키지 않는다(connect-hub openFlow).
+ */
+let pressed: { key: string; at: number } | null = null;
+const PRESS_MS = 30_000;
+const pressKey = (o: CentralLogin): string => [o.ai, o.why ?? '', o.app ?? '', o.back ?? ''].join('|');
+export function takeLoginPress(o: CentralLogin): boolean {
+  const p = pressed;
+  if (!p || p.key !== pressKey(o)) return false;
+  pressed = null;
+  return Date.now() - p.at < PRESS_MS;
+}
 /** 가져오기의 중앙 로그인 자리를 새 탭으로 연다(같은 주소의 탭이 이미 있으면 그 탭으로). 지금 탭은 그대로다. */
 export function openCentralLogin(ai: string, back?: string | null, o: { why?: string | null; ends?: string | null; app?: string | null } = {}): void {
-  requestOpenRoute(centralLoginHref(ai, back, o), true);
+  const href = centralLoginHref(ai, back, o);
+  const to = readCentralLogin(new URLSearchParams(href.slice(href.indexOf('?') + 1)));
+  pressed = to ? { key: pressKey(to), at: Date.now() } : null;
+  requestOpenRoute(href, true);
 }
 
 /**

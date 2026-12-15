@@ -140,6 +140,11 @@
 //   FL11 ★ 웹(도우미 없음) — 같은 흐름이 된다 · 앱이 있으면 그 앱의 상세로 · 상세의 [Claude 로그인하기] 도 이 흐름
 //   FL12 ★ 들어오는 자리 — AI 줄의 [중앙 컴퓨터에도 연결] · 웹의 [연결] · AI 계정 표의 [다시 로그인] · [연결](수집·증류) → 모두 이 창 / 앱 안의 [연결] 은 종전(이 컴퓨터에 로그인)
 //   FL14 ★ 어느 AI 인지 모르는 알림(login=auto) → 승인이 필요한 AI 로 · 쓰는 AI 가 ChatGPT 뿐이면 ChatGPT 로
+//   FL15 ★ 주소만으로 연결이 시작되지 않는다 — 이미 로그인됨 + app(AI 길 · 바로 연결 · 토큰) → 그 앱의 상세 · 맡기기 0 · 허용 화면 0 / 로그인을 건너뜀 → 상세 · 0 /
+//        승인을 마치면(사람이 한 걸음) 이어 간다 / 화면의 단추로 온 것은 종전대로 저절로 이어 간다(로그인을 마친 경우는 FL8)
+//   FL16 ★ 뒤로 가기 — 끝낸 뒤 주소는 바꿔치기다(기록이 늘지 않는다) · 같은 주소가 다시 들어와도 방금 마친 로그인을 또 시키지 않는다(ends 없음) · 사람이 [다시 로그인] 을 누르면 시킨다
+//   FL17 ★ ChatGPT 는 아직 모으지 않는다 — 까닭에 «모으기» 를 말하지 않는다
+//   PC6  Claude · ChatGPT 가 아닌 AI(이 서버에 있다) → 종전 띠 — 까닭 · 그 줄 아래 로그인 칸 · 마치면 «마쳤어요»(로그인 창은 서지 않는다)
 //   FL13 로그인을 건너뛰면 창이 닫히고 «다 됐어요» 라고 하지 않는다 / 승인만 건너뛰면 나중에 해도 된다고 말한다
 //  자동으로 가져올 폴더
 //   A1   ★ 데스크톱 — 정해 둔 폴더 줄 · [폴더 고르기] → 고르기 창 → 묻는 창(자동이 기본) → [가져오기] → 훑고 읽고 올린다(경로 = 폴더 이름/…) · [그만 가져오기] → 뺀다
@@ -165,7 +170,7 @@ if (!existsSync(path.join(ROOT, "web/v2/connect-hub.ts"))) { console.log("FAIL U
 //  없는 이름(고치기 전 코드의 resetHubRun 등)은 undefined 로 둔다 — 묶기에서 죽지 않고 행마다 빨갛게 떨어지게.
 const bundle = buildSync({
   //  hub-upload.ts 는 2026-12-10 에 생겼다 — 고치기 전 나무(SRC_ROOT)에 없으면 빈 것으로 묶는다(묶기에서 죽지 않고 행마다 빨갛게 떨어지게).
-  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, HELPER_CLOSE_RETRY_MS = H.HELPER_CLOSE_RETRY_MS, HELPER_CLOSE_TRIES = H.HELPER_CLOSE_TRIES, NOTE_POLL_MS = H.NOTE_POLL_MS, TALK_QUIET_MS = H.TALK_QUIET_MS, HELPER_LOOK_MS = H.HELPER_LOOK_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; import * as C from './web/v2/central-login.ts'; export const openCentralLogin = C.openCentralLogin; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, HELPER_CLOSE_RETRY_MS = H.HELPER_CLOSE_RETRY_MS, HELPER_CLOSE_TRIES = H.HELPER_CLOSE_TRIES, NOTE_POLL_MS = H.NOTE_POLL_MS, TALK_QUIET_MS = H.TALK_QUIET_MS, HELPER_LOOK_MS = H.HELPER_LOOK_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -209,6 +214,7 @@ async function PAGE_MAIN() {
       { key: "claude", label: "Claude Code", installed: true, loggedIn: srv.claude, ...(srv.canLogout ? { canLogout: srv.claude === true, scope: "isolated", where: "내 홈" } : {}),
         //  (#6237) 켜 둔 내 컴퓨터의 Claude 로그인 — 장면이 srv.claudePc 를 줄 때만 싣는다.
         ...(srv.claudePc !== undefined ? { pc: { loggedIn: srv.claudePc, node: "mac" } } : {}) },
+      ...(srv.grok !== undefined ? [{ key: "grok", label: "Grok", installed: true, loggedIn: srv.grok }] : []),
       { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex, ...(srv.canLogout ? { canLogout: srv.codex === true, scope: "isolated", where: "내 홈" } : {}) },
     ] });
     if (post && p === "/api/ui/me/ai-accounts/logout") {
@@ -1235,6 +1241,18 @@ async function PAGE_MAIN() {
     await sleep(300);
     return { banner: banner(), text: (q(".cnh-central") || {}).textContent || "" };
   });
+  //  PC6 — Claude · ChatGPT 가 아닌 AI 는 종전 띠다(로그인 창은 그 둘만 맡는다).
+  await step("pc6", async () => {
+    srv = base(); srv.claude = true; srv.grok = false;
+    const n0 = startCalls().length;
+    await mount("normal", { pane: "_ai", central: { ai: "grok", back: "#/p/7" } });
+    await sleep(300);
+    const wait = { banner: banner(), card: cardOf("Grok"), starts: startCalls().slice(n0), sheet: vis(".cnh-sheet") };
+    srv.grok = true; window.dispatchEvent(new Event("focus")); await sleep(500);
+    const done = { banner: banner(), sheet: vis(".cnh-sheet") };
+    routes.length = 0; await press(q('.cnh-central [data-act="back"]'), 120);
+    const r = { wait, done, routes: routes.slice() }; srv = base(); return r;
+  });
   //  PC5 — 내 컴퓨터만 연결된 줄의 [중앙 컴퓨터에도 연결] → 그 줄 아래 중앙 로그인 칸이 펴진다(원할 때 · 상민 «원하면»).
   await step("pc5", async () => {
     srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
@@ -1436,10 +1454,13 @@ async function PAGE_MAIN() {
       await flow(D, "u-fl5", C); const a = { ...fl(), login: since(m).starts };
       await focus(1200); const still = fl();
       srv.loginState = { loggedIn: true, exited: true, exitCode: 1, error: "코드가 맞지 않아요", step: "done" }; await sleep(5000); const bad = { ...fl(), note: q(".cnh-login .aiacct-note")?.textContent ?? "" };
+      srv.loginState = { loggedIn: true, exited: true, exitCode: -1, step: "done" }; await sleep(7000); const killed = fl();      // 신호로 죽었다(서버는 -1 로 적는다)
+      srv.loginState = { loggedIn: true, exited: true, step: "done" }; await sleep(7000); const blind = fl();                       // 종료 코드가 안 왔다
+      srv.loginState = { loggedIn: true, exited: true, exitCode: null, step: "done" }; await sleep(7000); const nul = fl();
       srv.loginState = { loggedIn: true, exited: true, exitCode: 0, step: "done" }; await sleep(9000); const ok = fl();
       srv.loginState = null; const m2 = marks(); await flow(D, "u-fl5", C); const again = { ...fl(), login: since(m2).starts.length };
       const m3 = marks(); await flow(D, "u-fl5", { why: "soon", ends: "2027-01-20" }); const next = { login: since(m3).starts.length, sheet: vis(".cnh-login") };
-      srv = base(); return { a, still, bad, ok, again, next };
+      srv = base(); return { a, still, bad, killed, blind, nul, ok, again, next };
     });
     await step("fl6", async () => { const D = mkDrive(); set({ claude: false }); await flow(D, "u-fl6", { why: "ended", ends: "2026-12-12" }); const r = fl(); srv = base(); return r; });
     await step("fl7", async () => { const D = mkDrive(); set({ claude: false, codex: false }); await flow(D, "u-fl7", { ai: "codex" }); const r = fl(); srv = base(); return r; });
@@ -1486,6 +1507,38 @@ async function PAGE_MAIN() {
       const D = mkDrive(); set({ claude: true, hl: HL({ needed: true }) }); await flow(D, "u-fl14", { ai: "auto", why: "distill" }); const a = fl();
       set({ claude: false, codex: true, hl: HL({ needed: true }, { needed: true }) }); await flow(D, "u-fl14b", { ai: "auto", why: "distill" }); const b = fl();
       srv = base(); return { a, b };
+    });
+    await step("fl15", async () => {
+      const at = async (D, c, uid) => { await flow(D, uid, c); await sleep(400); return { sheet: vis(".cnh-sheet"), qbar: vis(".cnh-qbar"), page: vis(".cnh-page"), hash: location.hash, starts: texts(D), authz: (srv.authzCalls || []).length, pages: (D.page || []).length }; };
+      const addr = async (app) => { location.hash = "#/connect/_ai?login=claude&app=" + app; await sleep(20); };
+      const D1 = mkDrive(); set({ claude: true }); await mount("normal", { drive: D1, userId: "u-fl15x" }); await addr("google"); const viaAi = await at(D1, { app: "google" }, "u-fl15a");
+      //  바로 연결(허용 화면) — 브라우저 칸을 주는 구동이어야 이 길이 있다.
+      const D2 = mkDrive(); D2.page = []; D2.api.page = (h, key, url) => { D2.page.push(url); return { destroy() {} }; }; set({ claude: true }); const direct = await at(D2, { app: "slack" }, "u-fl15b");
+      const D3 = mkDrive(); set({ claude: true }); const token = await at(D3, { app: "clickup", back: "#/p/7" }, "u-fl15c");
+      const D4 = mkDrive(); set({ claude: false }); await flow(D4, "u-fl15d", { app: "clickup" }); const before = plan(); await press(q(".cnh-plan-skip"), 500); const skip = { before, page: vis(".cnh-page"), sheet: vis(".cnh-sheet"), starts: texts(D4) };
+      const D5 = mkDrive(); set({ claude: false }); await flow(D5, "u-fl15e", { app: "google" }); await press(q(".cnh-plan-skip"), 500); const skipAi = { page: vis(".cnh-page"), sheet: vis(".cnh-sheet"), starts: texts(D5), toast: toasts() };
+      const D6 = mkDrive(); set({ claude: true, hl: HL({ needed: true }) }); await flow(D6, "u-fl15f", { app: "google" }); const n0 = D6.start.length; srv.hl = HL({ connected: true }); await focus(900); const seated = { n0, starts: texts(D6) };
+      //  화면의 단추로 왔다 — 사람이 눌렀다.
+      const D7 = mkDrive(); set({ claude: true }); HUB.openCentralLogin("claude", null, { app: "google" }); const pressed = await at(D7, { app: "google" }, "u-fl15g");
+      const D8 = mkDrive(); set({ claude: true }); const once = await at(D8, { app: "google" }, "u-fl15h");   // 그 표시는 한 번만 쓴다
+      srv = base(); return { viaAi, direct, token, skip, skipAi, seated, pressed, once };
+    });
+    await step("fl16", async () => {
+      const D = mkDrive(); set({ claude: true, hl: HL({ needed: false }) }); srv.loginState = { loggedIn: true, step: "done" };
+      await mount("normal", { drive: D, pane: "_ai", userId: "u-fl16" });
+      location.hash = "#/connect/_ai?login=claude&why=again"; await sleep(20); const C = { ai: "claude", back: null, why: "again" }; const m = marks();
+      cur.centralLogin(C); await sleep(500); const first = since(m).starts.length; const len = history.length;
+      srv.loginState = { loggedIn: true, exited: true, exitCode: 0, step: "done" }; await sleep(5000);
+      const ended = { ...fl(), hash: location.hash, grew: history.length - len };
+      await press(q('.cnh-plan-end [data-act="close"]'), 150);
+      //  [뒤로] 로 같은 주소가 다시 들어온다
+      srv.loginState = { loggedIn: true, step: "done" }; const m2 = marks(); cur.centralLogin(C); await sleep(500); const back = { ...fl(), login: since(m2).starts.length };
+      await press(q('.cnh-plan-end [data-act="close"]'), 150);
+      const m3 = marks(); HUB.openCentralLogin("claude", null, { why: "again" }); cur.centralLogin(C); await sleep(500); const press2 = { login: since(m3).starts.length, box: vis(".cnh-login") };
+      srv = base(); return { first, ended, back, press2 };
+    });
+    await step("fl17", async () => {
+      const D = mkDrive(); set({ claude: true, codex: false }); await flow(D, "u-fl17", { ai: "codex", why: "ended", ends: "2026-12-12" }); const r = fl(); srv = base(); return r;
     });
     await step("fl13", async () => {
       const D = mkDrive(); set({ claude: false }); await flow(D, "u-fl13", {}); await press(q(".cnh-plan-skip"), 300); const a = { ...fl(), toast: toasts() };
@@ -2596,6 +2649,13 @@ t("PC4 이 서버에 없는 AI 로 왔다 → 띠가 그 사실과 할 일을 �
   assert.ok(r.banner && r.banner.state === "wait" && r.banner.head === "이 서버에서는 Grok을 쓸 수 없어요", JSON.stringify(r.banner));
   assert.match(r.text, /내 컴퓨터를 고르거나 다른 AI를 골라/);
 });
+t("PC6 ★ Claude · ChatGPT 가 아닌 AI 는 종전 띠 — 까닭 · 그 줄 아래 로그인 칸 → «마쳤어요» · [하던 화면으로]", () => {
+  const r = got("pc6");
+  assert.deepEqual(r.wait.banner, { state: "wait", head: "중앙 컴퓨터에서 Grok을 쓰려고 로그인해요", back: true, backPrimary: false });
+  assert.deepEqual([r.wait.card && r.wait.card.panel, r.wait.starts, r.wait.sheet], [true, ["grok"], false]);
+  assert.deepEqual(r.done, { banner: { state: "done", head: "✓ 중앙 컴퓨터에 Grok 연결을 마쳤어요", back: true, backPrimary: true }, sheet: false });
+  assert.deepEqual(r.routes, ["#/p/7"]);
+});
 t("PC5 중앙 기기의 [연결]로 공통 로그인 창을 한 번 연다", () => {
   const r = got("pc5");
   assert.deepEqual([r.sheet, r.panel], [true, true]);
@@ -2722,6 +2782,7 @@ t("FL5 ★ 곧 끝남 — 로그인돼 있어도 다시 로그인하게 하고, 
   assert.deepEqual([r.a.login.map((x) => x.restart), r.a.t, r.a.s], [[true], LOGIN_T, "Claude 로그인이 12월 20일에 끝나요. 지금 다시 로그인해 두면 자료 모으기가 끊기지 않아요."], "★ 이미 로그인돼 있다고 그냥 지나갔다");
   assert.deepEqual([r.still.end, r.still.t], [null, LOGIN_T], "★ 서버가 «로그인됨» 이라고 했을 뿐인데 끝난 것으로 쳤다");
   assert.deepEqual([r.bad.end, /코드가 맞지 않아요/.test(r.bad.note)], [null, true], "★ 실패한 다시 로그인을 끝난 것으로 쳤다(옛 로그인이 남아 있어서)");
+  assert.deepEqual([r.killed.end, r.blind.end, r.nul.end], [null, null, null], "★ 신호로 죽었거나 종료 코드가 없는 로그인을 끝난 것으로 쳤다");
   assert.deepEqual(r.ok.end, ["다 됐어요", "닫기"], "★ 새로 로그인했는데 끝나지 않는다");
   assert.deepEqual([r.again.end, r.again.login], [["다 됐어요", "닫기"], 0], "같은 알림을 다시 눌렀더니 또 로그인을 시킨다");
   assert.deepEqual(r.next, { login: 1, sheet: true }, "다음 만료의 알림까지 걸렀다");
@@ -2757,6 +2818,25 @@ t("FL14 ★ 어느 AI 인지 모르는 알림 — 승인이 필요한 AI 로 간
   const r = got("fl14");
   assert.deepEqual([r.a.seat, r.a.name, r.b.seat, r.b.name], [true, "Claude 로그인", true, "ChatGPT 로그인"]);
 });
+t("FL15 ★ 주소만으로 연결이 시작되지 않는다 — 사람이 한 걸음이 없으면 그 앱의 상세로 · 한 걸음이라도 마쳤거나 단추로 왔으면 저절로", () => {
+  const r = got("fl15");
+  const DETAIL = (app) => ({ sheet: false, qbar: false, page: true, hash: "#/connect/" + app, starts: [], authz: 0, pages: 0 });
+  assert.deepEqual(r.viaAi, DETAIL("google"), "★ 이미 로그인된 사람이 링크를 열었을 뿐인데 도우미를 띄웠다");
+  assert.deepEqual(r.direct, DETAIL("slack"), "★ 링크를 열었을 뿐인데 허용 화면을 열었다");
+  assert.deepEqual(r.token, DETAIL("clickup"));
+  assert.deepEqual(r.skip, { before: ["login:claude:turn", "app:clickup:wait"], page: true, sheet: false, starts: [] }, "★ 로그인을 건너뛰었는데 연결을 시작했다");
+  assert.deepEqual([r.skipAi.page, r.skipAi.sheet, r.skipAi.starts], [true, false, []]);
+  assert.deepEqual(r.seated, { n0: 0, starts: [GOOGLE] }, "사람이 승인을 마쳤는데 이어 가지 않는다");
+  assert.deepEqual([r.pressed.starts, r.pressed.sheet], [[GOOGLE], true], "★ 화면의 단추로 왔는데 이어 가지 않는다");
+  assert.deepEqual(r.once.starts, [], "한 번 누른 표시가 다음 주소에도 쓰였다");
+});
+t("FL16 ★ 뒤로 가기로 방금 마친 로그인을 또 시키지 않는다 — 주소는 바꿔치기 · 사람이 다시 누르면 시킨다", () => {
+  const r = got("fl16");
+  assert.deepEqual([r.first, r.ended.end, r.ended.hash, r.ended.grew], [1, ["다 됐어요", "닫기"], "#/connect", 0], "★ 주소를 걷으면서 기록을 쌓았다(뒤로 가기가 로그인으로 돌아온다)");
+  assert.deepEqual([r.back.login, r.back.end], [0, ["다 됐어요", "닫기"]], "★ 뒤로 가기에 멀쩡한 로그인을 또 시켰다");
+  assert.deepEqual(r.press2, { login: 1, box: true }, "★ 사람이 [다시 로그인] 을 눌렀는데 시키지 않는다");
+});
+t("FL17 ★ ChatGPT — 아직 모으지 않으니 «모으기» 를 말하지 않는다", () => assert.equal(got("fl17").s, "ChatGPT 로그인이 12월 12일에 끝났어요. 다시 로그인하면 이어서 쓸 수 있어요."));
 t("FL13 건너뛰기 — 로그인을 미루면 «다 됐어요» 라 하지 않고 닫힌다 · 승인만 미루면 나중에 해도 된다고 말한다", () => {
   const r = got("fl13");
   assert.deepEqual([r.a.sheet, r.a.toast, r.b.sheet, r.b.toast], [false, "Claude에 로그인하면 이어서 할 수 있어요", false, "Claude 자료 정리는 나중에 허용해도 돼요"]);

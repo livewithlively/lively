@@ -50,7 +50,8 @@
 //      AO6 ★ 배선 — 화면(web/v2/connect-hub.ts)은 계정 서버가 준 스킴(app-gate 의 scheme)으로 이 함수를 부르고, lively:// 를 손으로 짓지 않는다
 //  LN  (#5999 · 2026-12-15 상민) AI 로그인 차례 — LN1 ★ 로그인이 먼저인가: 중앙 없음(내 컴퓨터 있음 · 없음) · 중앙 있음 · 모름 · AI 를 못 읽음 · 새 칸이 없음(옛 값)
 //      LN2 ★ 차례 — 같은 AI 둘 → 하나 · AI 가 섞이면 하나씩 · 바로 연결 → 로그인 → 승인 → 앱 · AI 길이 아닌 앱만 → 없음  LN3 끝 — 중앙 로그인으로만  LN4 건너뛰기는 그 AI 의 앱만
-//      LN5 ★ 승인 걸음(loginSeat) — 필요 · 필요 없음 · 이미 있음 · 모름 · 화면에서 못 하는 AI · 다른 AI 가 승인돼 있음(짚어 왔나에 따라)  LN6 까닭 한 줄 — 까닭마다 · 날짜 있음/없음 · 모르는 까닭 · 어려운 말 0
+//      LN5 ★ 승인 걸음(loginSeat) — 필요 · 필요 없음 · 이미 있음 · 모름 · 화면에서 못 하는 AI · 다른 AI 가 승인돼 있음(짚어 왔나에 따라)  LN6 까닭 한 줄 — 까닭마다 · 날짜 있음/없음 · 모르는 까닭 · 어려운 말 0 · ★ ChatGPT 는 «모은다» 고 하지 않는다
+//      LN7 ★ 주소가 청한 앱 — 걸음 없음 · 남의 AI 의 걸음 · 로그인 · 승인
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -970,12 +971,23 @@ t("LN5 ★ 자료 정리 승인 걸음 — 서버가 필요하다고 할 때만"
   assert.deepEqual([S(null, true), S({ needed: false, ok: [] }, true), S({ needed: true, ok: ["claude"] }, true), S({ needed: true, ok: [] }, true, { ai: "grok", label: "Grok" })], [null, null, null, null]);
   assert.deepEqual([S({ needed: true, ok: ["codex"] }, true), S({ needed: true, ok: ["codex"] }, false)], ["seat:claude", null], "짚어 온 AI 는 그 AI 만 본다 · 아니면 하나면 된다");
 });
+t("LN7 ★ 주소가 청한 앱을 저절로 이어도 되나 — 그 AI 의 걸음을 이번에 마쳤을 때만", () => {
+  const plan = [{ key: "login:codex", kind: "login", icon: "codex" }, { key: "login:claude", kind: "login", icon: "claude" }, { key: "seat:claude", kind: "seat", icon: "claude" }, { key: "app:google", kind: "app", icon: "google" }];
+  const ok = (...d) => need().addrAppReady(plan, "claude", (k) => d.includes(k));
+  assert.deepEqual([ok(), ok("login:codex"), ok("app:google"), ok("login:claude"), ok("seat:claude"), need().addrAppReady([], "claude", () => true)], [false, false, false, true, true, false]);
+});
 t("LN6 까닭 한 줄 — 까닭마다 다르고, 어려운 말이 없다", () => {
   const R = (o) => need().loginReason("Claude", o);
   const all = [R({ why: "app" }), R({ why: "app", pc: true }), R({ why: "soon", ends: "2026-12-20" }), R({ why: "soon" }), R({ why: "ended", ends: "2026-12-12" }), R({ why: "ended" }), R({ why: "distill" }), R({ why: "pc" }), R({ why: "again" }), R({}), need().seatReason("Claude")];
   assert.equal(new Set(all).size, all.length, "같은 말이 있다");
   for (const s of all) assert.doesNotMatch(s, /서버|중앙|세션|토큰|undefined|NaN/, s);
   assert.match(all[2], /12월 20일에 끝나요/); assert.match(all[3], /곧 끝나요/); assert.match(all[4], /12월 12일에 끝나서 .*멈췄어요/); assert.doesNotMatch(all[5], /월/);
+  //  ChatGPT 로는 아직 모으지 않는다(routeCollects) — «모은다» 고 말하지 않는다. 켜지면 그 함수 하나로 Claude 와 같은 말이 된다.
+  const G = (o) => need().loginReason("ChatGPT", { ai: "codex", ...o });
+  const gpt = [G({ why: "app" }), G({ why: "app", pc: true }), G({ why: "soon", ends: "2026-12-20" }), G({ why: "ended" }), G({ why: "pc" }), G({})];
+  assert.equal(new Set(gpt).size, gpt.length);
+  for (const s of gpt) { assert.doesNotMatch(s, /모으|모아|서버|중앙|세션|토큰|undefined/, "★ " + s); assert.match(s, /로그인/); }
+  assert.deepEqual([need().aiCollects("claude"), need().aiCollects("codex"), need().aiCollects(null)], [true, false, true]);
   assert.deepEqual([R({ why: "zzz" }), R({ why: "zzz", pc: true }), R({ why: "soon", ends: "x" })], [R({}), R({ why: "pc" }), R({ why: "soon" })], "모르는 값에 깨진다");
 });
 

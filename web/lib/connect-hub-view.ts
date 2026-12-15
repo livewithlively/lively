@@ -386,9 +386,10 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  */
 /** way 'direct' — (#5999) AI 없이 가져오기 창이 허용 화면을 바로 여는 앱 칸. 없으면 연결 AI 가 맡는다.
  *  (#5999 · 2026-12-15) ai — (앱 칸) 이 앱을 이으려면 먼저 로그인해야 하는 AI. 그 로그인 칸을 건너뛰면 이 칸도 같이 건너뛴다(loginSkips).
+ *  asked — (앱 칸) 주소가 이어서 연결해 달라고 한 앱이다: 이 흐름에서 사람이 한 걸음이 없으면 시작하지 않고 그 앱의 상세로 보낸다(addrAppReady).
  *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인). then — (로그인 칸) 로그인이 끝나면 도우미에게 맡길 말(상세의 [ChatGPT 로 연결] — 그 연결은 차례 칸이 없다).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; then?: { say: string; what: string }; again?: boolean }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; then?: { say: string; what: string }; again?: boolean; asked?: boolean }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -413,6 +414,20 @@ export function loginSeat(ai: { ai: string; label: string }, hl: { needed: boole
   if (!explicit && hl.ok.some((k) => inline[k] === true)) return null;
   return { key: 'seat:' + ai.ai, kind: 'seat', label: ai.label, icon: ai.ai };
 }
+/**
+ * (#5999) 주소가 청한 앱(asked)을 저절로 이어도 되나 — 그 AI 의 로그인 · 승인 가운데 **사람이 이번에 마친 걸음**이 있을 때만. 링크 하나로 연결이 시작되면 안 된다:
+ *  이미 로그인된 사람 · 로그인을 건너뛴 사람은 아무것도 누르지 않았다.
+ */
+export function addrAppReady(plan: ReadonlyArray<PlanItem>, ai: string, done: (key: string) => boolean): boolean {
+  return plan.some((x) => (x.kind === 'login' || x.kind === 'seat') && x.icon === ai && done(x.key));
+}
+/**
+ * (#5999) 그 AI 계정에 연결해 둔 앱으로 **지금 자료를 모으나** — 사람에게 «모으기» 를 말해도 되나. 잣대는 길 하나(routeCollects)다: ChatGPT 로 모으기가 켜지는 판에서
+ *  그 함수를 고치면 이 말들도 함께 바뀐다.
+ */
+export function aiCollects(ai: string | null | undefined): boolean {
+  return routeCollects({ kind: 'ai', provider: ai === 'codex' ? 'chatgpt' : null });
+}
 /** (#5999) 로그인 흐름으로 온 까닭(주소의 why) 가운데 «이미 로그인돼 있어도 다시» 인 것 — 건너뛰면 온 까닭이 풀리지 않는다. */
 export const RELOGIN_WHY: ReadonlySet<string> = new Set(['soon', 'ended', 'again']);
 /** 'YYYY-MM-DD' → «12월 20일». 꼴이 아니면 빈 글. */
@@ -422,10 +437,20 @@ export function dayWord(ends: string | null | undefined): string {
 }
 /**
  * (#5999) 로그인 칸의 까닭 한 줄 — 비개발자의 말로. 까닭을 모르면(없음 · 모르는 값) 컴퓨터에 로그인돼 있는 사람에게는 «왜 또» 를, 아니면 무엇에 쓰는지만 말한다.
- *  label 은 Claude · ChatGPT — 둘 다 받침 없이 읽는다(가 · 를).
+ *  label 은 Claude · ChatGPT — 둘 다 받침 없이 읽는다(가 · 를). ai 는 하네스 키 — 그 AI 로 아직 모으지 않으면(aiCollects) «모은다» 고 말하지 않는다.
  */
-export function loginReason(label: string, o: { why?: string | null; ends?: string | null; pc?: boolean } = {}): string {
+export function loginReason(label: string, o: { why?: string | null; ends?: string | null; pc?: boolean; ai?: string | null } = {}): string {
   const day = dayWord(o.ends);
+  if (!aiCollects(o.ai)) {
+    switch (o.why) {
+      case 'soon': return `${label} 로그인이 ${day ? day + '에' : '곧'} 끝나요. 지금 다시 로그인해 두면 끊기지 않고 쓸 수 있어요.`;
+      case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}끝났어요. 다시 로그인하면 이어서 쓸 수 있어요.`;
+      case 'app': return o.pc
+        ? `내 컴퓨터에는 이미 로그인돼 있지만, ${label}에 연결해 둔 앱을 라이블리가 확인하려면 여기서도 한 번 로그인해야 해요.`
+        : `${label}에 연결해 둔 앱을 라이블리가 확인하려면 한 번 로그인해야 해요.`;
+      default: break;
+    }
+  }
   switch (o.why) {
     case 'soon': return `${label} 로그인이 ${day ? day + '에' : '곧'} 끝나요. 지금 다시 로그인해 두면 자료 모으기가 끊기지 않아요.`;
     case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}끝나서 자료 모으기가 멈췄어요. 다시 로그인하면 이어서 모아요.`;
@@ -435,7 +460,7 @@ export function loginReason(label: string, o: { why?: string | null; ends?: stri
     case 'app': return o.pc
       ? `내 컴퓨터에는 이미 로그인돼 있지만, ${label}에 연결해 둔 앱의 자료를 라이블리가 읽으려면 여기서도 한 번 로그인해야 해요.`
       : `${label}에 연결해 둔 앱의 자료를 라이블리가 읽으려면 한 번 로그인해야 해요.`;
-    default: return o.pc ? loginReason(label, { why: 'pc' }) : `라이블리에서 ${label}를 쓰려면 한 번 로그인해 주세요.`;
+    default: return o.pc ? loginReason(label, { why: 'pc', ai: o.ai }) : `라이블리에서 ${label}를 쓰려면 한 번 로그인해 주세요.`;
   }
 }
 /** (#5999) 자료 정리 승인 칸의 한 줄. */

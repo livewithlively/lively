@@ -91,8 +91,9 @@ test("★ «이미 로그인돼 있다» 를 «이번에 끝났다» 로 읽지 
   //   grok 은 자격이 있어도 device-auth 주소를 찍고 기다린다) 주소가 뜨는 순간 완료가 돼 버린다.
   //   기준은 «이번 시도 중에 **바뀌었나**» 다 — 첫 조회를 기준선으로 잡는다.
   assert.match(c, /wasLoggedIn === null\) wasLoggedIn = st\.loggedIn === true/, "첫 조회를 기준선으로 잡는다");
-  //  (#5999) 끝났어도 실패로 끝났으면(종료 코드 ≠ 0) 새로 된 것이 아니다 — 옛 자격 파일이 남아 loggedIn 은 참이다.
-  assert.match(c, /loggedIn === true && \(wasLoggedIn === false \|\| \(st\.exited === true && !exitBad\)\)/,
+  //  (#5999) 끝났어도 종료 코드가 정확히 0 이 아니면(실패 · 신호로 죽음 · 코드 없음) 새로 된 것이 아니다 — 옛 자격 파일이 남아 loggedIn 은 참이다.
+  assert.match(c, /const exitOk = !!st && st\.exited === true && st\.exitCode === 0;/);
+  assert.match(c, /loggedIn === true && \(wasLoggedIn === false \|\| exitOk\)/,
     "완료는 «처음엔 아니었다» 또는 «프로세스가 성공으로 끝났다» 를 요구한다");
 });
 

@@ -123,11 +123,12 @@ export function startInlineAiLogin(
     if (st && wasLoggedIn === null) wasLoggedIn = st.loggedIn === true;   // 첫 조회가 기준선이다
     //  헤드리스(#4051)는 «이번 시도에서 서버가 저장했다» 하나만 끝이다 — 자격 파일 판정과 섞지 않는다.
     //  (#5999) 이미 로그인돼 있던 사람의 [다시 로그인] — 프로세스가 **실패로** 끝나도 옛 자격 파일은 그대로라 loggedIn 은 참이다. 종료 코드까지 본다:
-    //   0 이 아니면 새로 된 것이 아니다(틀린 코드 · 취소). 아니면 실패한 다시 로그인이 «끝났어요» 로 보인다.
-    const exitBad = !!st && st.exited === true && typeof st.exitCode === 'number' && st.exitCode !== 0;
+    //   **정확히 0** 일 때만 새로 된 것이다. 틀린 코드 · 취소(0 아닌 수) · 신호로 죽음(서버가 -1 로 적는다) · 코드가 안 옴은 새로 됐다고 보지 않는다 —
+    //   서버는 «끝났다» 를 종료 코드와 한 줄로 적어 둘은 늘 함께 온다(ai-login-flow parseAiLogin). 그래도 코드가 없으면 성공으로 짐작하지 않고 다시 하게 한다.
+    const exitOk = !!st && st.exited === true && st.exitCode === 0;
     const finished = purpose === 'headless'
       ? !!st && st.stored === true
-      : !!st && st.loggedIn === true && (wasLoggedIn === false || (st.exited === true && !exitBad));
+      : !!st && st.loggedIn === true && (wasLoggedIn === false || exitOk);
     if (finished) {
       if (!saidDone) {
         saidDone = true; stopped = true;
@@ -138,7 +139,7 @@ export function startInlineAiLogin(
       }
       return;
     }
-    if (st && (st.step === 'failed' || (purpose === 'login' && wasLoggedIn === true && exitBad))) {
+    if (st && (st.step === 'failed' || (purpose === 'login' && wasLoggedIn === true && st.exited === true && !exitOk))) {
       view.failed(String(st.error || '로그인이 실패했어요'));
       //  폴링은 **멈추지 않는다** — 사람이 브라우저에서 되살릴 수도 있고, [다시 시도]가 새로 띄울 수도 있다.
       //  다만 간격을 늘려 헛도는 조회를 줄인다.
