@@ -152,8 +152,23 @@ export interface NotifyPeopleEvent {
   ws?: NotifyWorkspace;
 }
 
+/**
+ * 곁칸 상태 사건(#6256) — 이 사람의 곁칸 상태(열린 앱 · 탭 · 웹 주소 · 뷰어 파일)가 어느 창에서 바뀌었다(src/v6/pane-state-store.ts).
+ *  **그 사람의 다른 창 · 다른 기기**가 받아 다시 읽는다(web/v2/pane-sync.ts). 내용은 싣지 않는다 — «다시 읽어라» 뿐이다.
+ *  origin = 저장한 창의 표식(그 창은 제 사건을 건너뛴다) · rev = 저장이 끝난 서버 시각(이보다 늦게 읽은 창은 건너뛴다).
+ *  배너 사건이 아니다 — 데스크톱 앱은 `type !== "session"` 을 거른다.
+ */
+export interface NotifyPaneEvent {
+  type: "pane";
+  origin: string;
+  rev: number;
+  key: string;
+  ts: number;
+  ws?: NotifyWorkspace;
+}
+
 /** 버스가 싣는 사건 — 종류(type)로 가른다. SSE 이벤트 이름도 이 값이다(notify-routes.ts). */
-export type NotifyEvent = NotifySessionEvent | NotifyAppEvent | NotifyPresenceEvent | NotifyBrowserEvent | NotifyAskEvent | NotifyPeopleEvent;
+export type NotifyEvent = NotifySessionEvent | NotifyAppEvent | NotifyPresenceEvent | NotifyBrowserEvent | NotifyAskEvent | NotifyPeopleEvent | NotifyPaneEvent;
 
 /**
  * 구독 하나가 받는 자리 — «이 워크스페이스에서 난, 이 조건에 맞는 사건».

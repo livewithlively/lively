@@ -88,7 +88,15 @@ const SCOPED: Array<[string, string]> = [
   ["web/v2/main.ts", "lively_v2_side_dismissed"],
   ["web/v2/last-ask.ts", "lively_v2_last_ask"],
   ["web/v2/notifications.ts", "lively_v2_notified"],
-  ["web/v2/panes.ts", "lively_panes_layout_v2"],
+  //  #6256 곁칸 상태 — 서버와 맞추는 저장소는 pane-sync.ts 한 곳에서 열쇠를 만든다(서버 정본이 워크스페이스별이라 사본도 워크스페이스별이어야
+  //   첫 맞춤의 «합치기» 가 다른 워크스페이스의 세션 주소를 이 워크스페이스 서버로 올리지 않는다).
+  ["web/v2/pane-sync.ts", "lively_panes_layout_v2"],
+  ["web/v2/pane-sync.ts", "pn_act_by_sess"],
+  ["web/v2/pane-sync.ts", "pn_web_url"],
+  ["web/v2/pane-sync.ts", "pn_ed_path"],
+  ["web/v2/pane-sync.ts", "pn_ed_tabs"],
+  ["web/v2/pane-sync.ts", "pn_kdoc_v1"],
+  ["web/v2/pane-sync.ts", "v2.side.defaultApps"],
   ["web/dash/prefs.ts", "dash_list_order_v1"],
   ["web/dash/prefs.ts", "dash_ov_hidden_v1"],
   ["web/dash/prefs.ts", "dash_ov_pinned_v1"],
@@ -124,7 +132,9 @@ test("★ E6b shell-prefs 의 두 선언은 **반드시** wsKey 를 지난다(E6
 
 test("★ E7 스코프 대상 키를 두 파일이 각자 적지 않는다(한쪽만 접미사가 붙는 사고 방지)", () => {
   const FILES = ["web/v2/tabs.ts", "web/v2/side.ts", "web/v2/main.ts", "web/v2/apps.ts", "web/v2/rail.ts",
-    "web/v2/last-ask.ts", "web/v2/notifications.ts", "web/v2/panes.ts", "web/dash/prefs.ts"];
+    "web/v2/last-ask.ts", "web/v2/notifications.ts", "web/v2/panes.ts", "web/dash/prefs.ts",
+    //  #6256 곁칸 상태 열쇠를 읽고 쓰는 곳 — 열쇠는 pane-sync.ts 에서 가져다 쓴다(제 문자열을 다시 적으면 그쪽만 워크스페이스를 안 가른다).
+    "web/v2/pane-sync.ts", "web/v2/panes-kit.ts", "web/v2/panes-parts.ts", "web/v2/browser-tabs.ts", "web/v2/session-app-pane.ts"];
   const dup: string[] = [];
   for (const [, key] of SCOPED) {
     const owners = FILES.filter((f) => readSrc(f).includes(`'${key}'`));

@@ -24,7 +24,7 @@
 //
 //  이 파일이 모르는 것: 각 칸에 들어가는 내용(v2/panes-parts.ts) · 프로젝트 설정 창(v2/proj-settings.ts).
 import { anchoredPopover, api, apiUrl, el, sv, toast, TOKEN_KEY } from '../core.js';
-import { deviceStore } from './shell-prefs.js';   // #2460 — 곁칸 배치는 이 창의 사실
+import { PANE_DEFAULT_APPS_KEY, PANE_LAYOUT_KEY, onPaneSync, paneSyncTouch, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
 import { canOpenInAside, openInAside } from './aside-slot.js';
 import { makeSplitter } from './split.js';
 import { mountSideSwap, type SideSwapHandle } from './side-swap.js';   // 곁칸이 절반을 넘으면 자리를 바꾼다(#1819)
@@ -139,7 +139,7 @@ interface Layout {
 //  프로젝트마다 달랐다(코드 프로젝트엔 편집기·웹, 글 프로젝트엔 지식·할 일). 세션 사이에서는 여전히 한 벌이라
 //  '설정할 게 많다'로 돌아가지는 않는다. 그리고 처음 여는 프로젝트는 **마지막으로 쓰던 배치를 물려받는다** —
 //  기본으로 되돌려 버리면 프로젝트를 옮길 때마다 같은 배치를 다시 맞춰야 한다.
-const LAYOUT_KEY = deviceStore('lively_panes_layout_v2');   // #1875 — projectId 로 키를 잡으므로 워크스페이스별    // { last: Layout, p: { [projectId]: Layout } }
+const LAYOUT_KEY = PANE_LAYOUT_KEY;   // #1875 — projectId 로 키를 잡으므로 워크스페이스별 · #6256 서버와 맞춘다(탭 목록만 — pane-sync 머리말)    // { last: Layout, p: { [projectId]: Layout } }
 const LAYOUT_KEY_V1 = 'lively_panes_layout_v1'; // 전역 한 벌이던 옛 판 — 첫 이사 때 'last' 의 씨앗으로만 읽는다
 //  #4084 — 곁칸 기본에 «태스크»가 선다(원준 2026-09-20: "연동되어서 자동으로 보이게"). 종전엔 [+] 로 넣어야만 보였다.
 //  #4443(원준 2026-10-01) — **아래 칸은 비워 둔다**. 종전엔 타임라인을 닫힌 아래 칸에 넣어 두어, [＋] › «아래 칸 열기» 를
@@ -224,7 +224,7 @@ function seedLayoutStore(): void {
     const u = unparkBottom(r.store);             // #4443 — 닫힌 아래 칸에 숨겨 둔 옛 기본 타임라인을 한 번만 걷는다
     const a = dropAppsTab(u.store);              // #4443 — «앱» 탭(옛 기본에서 물려받은 것)을 한 번만 걷는다
     const c = seedConsoleTab(a.store);           // #4876 — «콘솔» 탭을 곁칸 맨 앞에 한 번만 세운다(자료는 둘째로)
-    if (r.changed || u.changed || a.changed || c.changed) localStorage.setItem(LAYOUT_KEY, JSON.stringify(c.store));
+    if (r.changed || u.changed || a.changed || c.changed) { localStorage.setItem(LAYOUT_KEY, JSON.stringify(c.store)); paneSyncTouch(); }
   } catch (_) { /* 저장소를 못 쓰는 문맥 — 기억만 못 할 뿐 */ }
 }
 /** 이 프로젝트의 배치 — 없으면 마지막으로 쓰던 것, 그것도 없으면 옛 전역 한 벌, 끝으로 기본.
@@ -335,6 +335,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       const saved = stripDerived(lay);             // #4225 붙은 앱 탭은 세션에서 나온다 — 배치엔 안 적는다
       map[String(id)] = saved;
       localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...st, last: saved, p: map }));   // ...st — 표식(seeded)을 지우지 않는다
+      paneSyncTouch();   // #6256 — 다른 기기에서도 이 탭들이 보이게(보낼 것이 없으면 아무 일도 없다)
     } catch (_) { /* noop */ }
   }
   // ── #5319 기본 앱(원준 2026-11-06 «앱 탭도 항상 보이게 · 디폴트로 콘솔은 항상 켜져 있게 · 보이는 기본앱도 사람마다 커스텀 · 콘솔은 못 빼고») ──
@@ -345,16 +346,17 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   하나로 정해진거 아닌가 … 기본 창은 그 세션의 프로젝트여야» · «자료 앱도 그 프로젝트의 자료 탭은 기본으로 있어야지 … 자료탭을 삭제할 수는
   //   없어야할듯» — 이 넷은 그 세션의 프로젝트 자체(본문 · 자료 · 지식)와 세션 조작이라 닫을 일이 없다. 닫히는 것은 그 안에서 연 탭(뷰어 ·
   //   지식 문서 · 둘째 자료)뿐이다. 열쇠가 종류 이름 그대로인 첫 탭만 늘 있다('files' — 'files#2' 는 닫힌다).
-  const DEFAULT_APPS_KEY = 'v2.side.defaultApps';
+  const DEFAULT_APPS_KEY = PANE_DEFAULT_APPS_KEY;   // #6256 사람이 더한 기본 앱도 서버와 맞춘다 — 맥미니에서 더한 앱이 맥북 곁칸에도 늘 열려 있게
   const MUST_APPS: readonly TabKey[] = ['console', 'tasks', 'files', 'knowledge'];
   const isMustApp = (k: TabKey): boolean => MUST_APPS.includes(k);
-  let defaultApps: TabKey[] = (() => {
+  const readDefaultApps = (): TabKey[] => {
     try {
       const a = JSON.parse(localStorage.getItem(DEFAULT_APPS_KEY) || '[]');
       const xs = Array.isArray(a) ? a.filter((k): k is TabKey => typeof k === 'string' && !isMustApp(k)) : [];
       return [...MUST_APPS, ...xs];
     } catch (_) { return [...MUST_APPS]; }
-  })();
+  };
+  let defaultApps: TabKey[] = readDefaultApps();
   function isDefaultApp(k: TabKey): boolean { return !loose && defaultApps.includes(k); }
   /** 기본 앱이 곁칸에 다 서 있게 — 없으면 **앞에**(콘솔 바로 뒤) 세운다(켜지는 않는다). 다른 칸에 이미 있으면 거기 둔다.
    *  앞인 까닭: 처음 배치(A1) · «기본 배치로»(A7) · #4876 걷기(M1)가 전부 콘솔을 앞에 세운다 — 옛 배치에 없던 콘솔도 같은 자리에. */
@@ -369,7 +371,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   function setDefaultApp(k: TabKey, on: boolean): void {
     if (isMustApp(k) && !on) return;
     defaultApps = on ? [...defaultApps.filter((x) => x !== k), k] : defaultApps.filter((x) => x !== k);
-    try { localStorage.setItem(DEFAULT_APPS_KEY, JSON.stringify(defaultApps.filter((x) => !isMustApp(x)))); } catch (_) { /* 저장 못 해도 이번 화면은 바뀐다 */ }
+    try { localStorage.setItem(DEFAULT_APPS_KEY, JSON.stringify(defaultApps.filter((x) => !isMustApp(x)))); paneSyncTouch(); } catch (_) { /* 저장 못 해도 이번 화면은 바뀐다 */ }
     ensureDefaultApps();
     saveLayout(); paintAll();
   }
@@ -413,6 +415,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       const keys = Object.keys(m);
       if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) delete m[k];
       localStorage.setItem(ACT_KEY, JSON.stringify(m));
+      paneSyncTouch();   // #6256 — 같은 세션을 다른 기기에서 열면 이 탭이 켜져 있다
     } catch (_) { /* noop */ }
   }
   /** 이 세션이 마지막으로 보던 탭을 되살린다 — 지금 칸에 실제로 들어 있는 것만(빠진 탭은 무시). */
@@ -600,6 +603,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
 
   // 세션에 딸린 칸들(타임라인·웹·편집기)에게 '보는 세션이 바뀌었다'를 알린다 — 각자 자기 것을 그 세션 것으로 갈아입는다.
   const sessSubs = new Set<(sid: string | null) => void>();
+  //  #6256 다른 기기에서 탭의 **내용**(웹 주소 · 뷰어 파일 · 지식 문서)이 바뀌었다 — 사람이 이 창에 돌아왔을 때 부품들에게 알린다(PartCtx.onContent).
+  const contentSubs = new Set<() => void>();
   //  #4225 붙은 앱 탭의 구독(syncSessApps) — announceSession 이 부르므로 **그보다 먼저** 선언한다(아래에 두면 마운트 중
   //   세션이 바뀌는 길이 생기는 순간 TDZ 로 화면이 통째로 죽는다 — panes 선언 머리말과 같은 함정).
   let sessAppOff: (() => void) | null = null;
@@ -646,6 +651,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     trailHeadCut: () => !!trailW && trailCut,            // #6123 — 콘솔의 «처음 시킨 것» 이 뒤쪽만 담은 발자취를 믿지 않게
     // 세션에 딸린 값(웹 주소·편집 중인 파일)의 저장 열쇠. 세션이 없을 때만 프로젝트로 떨어진다(새 세션 자리).
     memKey: () => curSession() || 'p' + id,
+    onContent: (fn) => { contentSubs.add(fn); return () => { contentSubs.delete(fn); }; },
     // 부품끼리의 신호가 도는 **울타리**. 아래 wrap 은 이 객체보다 나중에 만들어지지만, 부르는 것은 늘
     //  부품이 살아 있을 때(그때는 이미 있다)라 게터로 둔다.
     paneRoot: () => wrap,
@@ -2371,7 +2377,16 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //   새 세션이 기억한 **다른 파일**을 편다. 남겨 두면 옛 세션의 링크를 눌렀을 때 새 세션의 뷰어를 갈아입힌다(격리 리뷰).
     liveViewers.clear();
     const r = viewerTabsFor(lay, { isViewer: isFileTab, want: viewerTabsOf(mem), has: (k) => !!rememberedViewerPath(mem, k), kin: [isFileTab, (k) => tabBase(k) === 'files'] });
-    if (!r.removed.length && !r.added.length) { if (!loose) noteViewerTabs(mem, viewerTabs().map((t) => t.key)); return; }
+    if (!r.removed.length && !r.added.length) {
+      //  #6256 적어 둔 목록과 **구성**이 같으면 다시 적지 않는다 — 기기마다 뷰어 탭 순서가 다르면, 받은 목록을 제 순서로 고쳐 적고 그걸 다시 보내
+      //   두 기기가 끝없이 주고받는다(pane-sync 머리말). 적어 둔 목록이 없는 세션(새 세션 · 이 판 이전)과 구성이 다를 때만 지금 것을 적는다.
+      if (!loose) {
+        const cur = viewerTabs().map((t) => t.key);
+        const had = viewerTabsOf(mem);
+        if (!had || had.length !== cur.length || cur.some((k) => !had.includes(k))) noteViewerTabs(mem, cur);
+      }
+      return;
+    }
     lay = r.lay;
     for (const k of r.removed) {
       for (const pane of panes.values()) dropPartFrom(pane, k);
@@ -2383,6 +2398,61 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (r.added.length) { const mine = readActs()[actKey()]; for (const z of ['main', 'side', 'bottom'] as Zone[]) { const t = mine?.[z]; if (t && r.added.includes(t) && lay[z].includes(t)) lay.act[z] = t; } }
     saveLayout();
   }
+  // ── #6256 다른 기기 · 창에서 받은 곁칸 상태를 얹는다(pane-sync) ─────────────────────────────
+  //  pane-sync 가 서버 값을 이 기기 저장소에 이미 적었다 — 여기서는 그걸 다시 읽어 지금 화면에 맞춘다.
+  //   · 배치: 탭 목록만 받는다. 접힘 · 켜진 탭은 이 기기 것(켜진 탭은 아래 applySessionAct 가 이 세션 것으로), 세션에서 나오는 탭(붙은 앱 · 요청)은 그 자리에.
+  //   · 뷰어 탭: 이 세션의 목록(viewers)으로 다시 맞춘다(syncSessViewers). · 사라진 탭의 부품은 걷는다(paintAll 은 만들기만 한다).
+  //   · 이미 떠 있는 탭의 **내용**은 사람이 이 창에 돌아왔을 때만(ev.content) 부품에 알린다 — 떠 있는 페이지를 몰래 옮기지 않는다.
+  //  ⚠ 여기서 saveLayout 을 부르지 않는다 — 받은 것을 다시 보내지 않게(맞춘 결과가 서버와 같으면 보낼 것도 없지만, 불필요한 쓰기 자체를 안 만든다).
+  function adoptSynced(ev: PaneSyncEvent): void {
+    if (dead || EMBEDDED) return;
+    const c = ev.changed;
+    let layoutTouched = false;
+    if (c.apps) {
+      const next = readDefaultApps();
+      if (next.join('\n') !== defaultApps.join('\n')) { defaultApps = next; layoutTouched = true; }
+    }
+    //  배치는 **이 프로젝트의 것**이 바뀌었을 때만 다시 읽는다 — 다른 프로젝트의 배치가 바뀐 것으로 지금 화면을 흔들지 않는다.
+    if (!loose && c.layout?.has('p:' + id)) {
+      const next = loadLayout(id);
+      next.sideOn = lay.sideOn; next.bottomOn = lay.bottomOn;
+      next.act = { ...lay.act };
+      for (const z of ['main', 'side', 'bottom'] as Zone[]) for (const k of lay[z]) if (DERIVED_TABS.has(tabBase(k)) && !next[z].includes(k)) next[z].push(k);
+      lay = next;
+      layoutTouched = true;
+    }
+    const mem = curSession() || 'p' + id;
+    const viewersHere = !!c.viewers?.has(mem) || [...(c.viewer ?? [])].some((k) => k === mem || k.startsWith(mem + '#'));
+    const kdocHere = [...(c.kdoc ?? [])].some((k) => k.startsWith(id + ':'));
+    const actHere = !!c.act?.has(actKey());
+    //  이 화면과 무관한 변화(다른 세션의 웹 주소 · 다른 프로젝트의 문서)만 왔으면 그리지 않는다 — 내용은 부품이 제 열쇠로 다시 읽는다(아래 content).
+    if (!layoutTouched && !viewersHere && !kdocHere && !actHere) {
+      if (ev.content) for (const fn of [...contentSubs]) { try { fn(); } catch (_) { /* 한 칸이 넘어져도 나머지는 간다 */ } }
+      return;
+    }
+    if (!loose && (layoutTouched || kdocHere)) dropUnknownKdocs();
+    if (layoutTouched) ensureDefaultApps();
+    if (layoutTouched || viewersHere) { viewerMem = null; syncSessViewers(); }
+    if (layoutTouched || actHere) applySessionAct();
+    for (const pane of panes.values()) {
+      for (const k of [...pane.parts.keys()]) {
+        if (tabBase(k) === 'sessions') continue;
+        const z = zoneOf(k);
+        const home: Zone | null = !z ? null : narrow() && z === 'bottom' ? 'side' : z;
+        if (home === pane.zone) continue;
+        dropPartFrom(pane, k);
+        if (!z) {
+          tabTitles.delete(k); tabFaces.delete(k); tabFavs.delete(k);
+          for (const zz of ['main', 'side', 'bottom'] as Zone[]) recent[zz] = recent[zz].filter((x) => x !== k);
+          if (sideActNarrow === k) sideActNarrow = null;
+          forgetLiveViewer(k);
+        }
+      }
+    }
+    if (ev.content) for (const fn of [...contentSubs]) { try { fn(); } catch (_) { /* 한 칸이 넘어져도 나머지는 간다 */ } }
+    paintAll();
+  }
+  const offSync = onPaneSync(adoptSynced);
   function forgetLiveViewer(key: TabKey): void { for (const [k, v] of liveViewers) if (v === key) liveViewers.delete(k); }
   function syncSessApps(): void {
     if (dead) return;
@@ -2559,7 +2629,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (dead || !oldId || !newId || oldId === newId || !sp?.rekeySession || curSession() !== oldId) return false;
     renamed.set(oldId, newId);
     if (!loose && !EMBEDDED) {   // 끼워 넣은 판은 바깥 사람의 기억을 건드리지 않는다(saveView 와 같다)
-      try { const m = readActs(); if (m[oldId] && !m[newId]) { m[newId] = m[oldId]; localStorage.setItem(ACT_KEY, JSON.stringify(m)); } } catch (_) { /* noop */ }
+      try { const m = readActs(); if (m[oldId] && !m[newId]) { m[newId] = m[oldId]; localStorage.setItem(ACT_KEY, JSON.stringify(m)); paneSyncTouch(); } } catch (_) { /* noop */ }
       try { const m = readViews(); if (m[oldId] && !m[newId]) { m[newId] = m[oldId]; localStorage.setItem(VIEW_KEY, JSON.stringify(m)); } } catch (_) { /* noop */ }
     }
     if (trailSid === oldId) trailSid = newId;   // 발자취 그릇은 그대로 — 세션 화면이 거기에 계속 붓는다
@@ -2593,6 +2663,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       swap?.destroy();
       for (const ro of ros) ro.disconnect();
       ros.length = 0;
+      offSync();   // #6256
+      contentSubs.clear();
       for (const pane of panes.values()) for (const p of pane.parts.values()) p.destroy?.();
       panes.clear();
       sessSubs.clear();
