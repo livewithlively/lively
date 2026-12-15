@@ -24,7 +24,7 @@
 //
 //  이 파일이 모르는 것: 각 칸에 들어가는 내용(v2/panes-parts.ts) · 프로젝트 설정 창(v2/proj-settings.ts).
 import { anchoredPopover, api, apiUrl, el, sv, toast, TOKEN_KEY } from '../core.js';
-import { PANE_DEFAULT_APPS_KEY, PANE_LAYOUT_KEY, onPaneSync, paneSyncTouch, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
+import { PANE_DEFAULT_APPS_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY, PANE_LAYOUT_KEY, PANE_WEB_URL_KEY, onPaneSync, paneSyncTouch, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
 import { canOpenInAside, openInAside } from './aside-slot.js';
 import { makeSplitter } from './split.js';
 import { mountSideSwap, type SideSwapHandle } from './side-swap.js';   // 곁칸이 절반을 넘으면 자리를 바꾼다(#1819)
@@ -247,6 +247,23 @@ function seedAddedApps(): void {
   const next = addedAppsFromLast(st.last, raw, MIGRATE_OK);
   if (next) localStorage.setItem(PANE_DEFAULT_APPS_KEY, JSON.stringify(next));
   localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...st, seeded: { ...(st.seeded || {}), addedApps: 1 } }));
+}
+/** #6256 후속 — 세션마다 적는 곁칸 기억(열쇠 `<세션>` · `<세션>#n`)을 새 id 로 복사한다. 새 id 에 이미 있는 항목은 덮지 않고 옛 항목은 남긴다
+ *  (서버 pane-state-store carryPaneStateToSession 과 같은 규칙). 이름 앞이 같은 다른 세션(`box-a-12` ↔ `box-a-1`)은 옮기지 않는다. */
+function carrySessionSlots(key: string, oldId: string, newId: string): void {
+  try {
+    const m = JSON.parse(localStorage.getItem(key) || '{}');
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return;
+    let changed = false;
+    for (const k of Object.keys(m)) {
+      if (k !== oldId && !k.startsWith(oldId + '#')) continue;
+      const nk = newId + k.slice(oldId.length);
+      if (nk in m) continue;
+      m[nk] = m[k];
+      changed = true;
+    }
+    if (changed) { localStorage.setItem(key, JSON.stringify(m)); paneSyncTouch(); }
+  } catch (_) { /* 저장소를 못 쓰는 문맥 — 서버 복사가 뒤따른다 */ }
 }
 /** 이 프로젝트에 저장된 배치 — 저장한 적 없으면 기본 배치(사람이 더한 기본 앱은 마운트의 ensureDefaultApps 가 세운다). 물려받지 않는다(위 LAYOUT_KEY 머리말). */
 function loadLayout(id: number): Layout {
@@ -2646,6 +2663,10 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       try { const m = readActs(); if (m[oldId] && !m[newId]) { m[newId] = m[oldId]; localStorage.setItem(ACT_KEY, JSON.stringify(m)); paneSyncTouch(); } } catch (_) { /* noop */ }
       try { const m = readViews(); if (m[oldId] && !m[newId]) { m[newId] = m[oldId]; localStorage.setItem(VIEW_KEY, JSON.stringify(m)); } } catch (_) { /* noop */ }
     }
+    //  #6256 후속(상민님 2026-12-15) — 웹 주소 · 뷰어 파일 · 열어 둔 뷰어 탭도 새 id 로. 안 하면 세션 화면은 이어 가는데 곁칸 웹 탭이 빈 페이지가 된다
+    //   (탭 목록은 프로젝트마다라 남고, 주소는 세션마다라 옛 id 에 묶인다). 서버도 같은 일을 한다(pane-state-store carryPaneStateToSession —
+    //   다른 기기 · 보고 있지 않던 화면 몫) — 이 창은 그걸 기다리지 않고 곧바로 옮겨, 아래 세션 바꾸기에서 부품이 새 열쇠로 주소를 찾게 한다.
+    if (!EMBEDDED) for (const key of [PANE_WEB_URL_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY]) carrySessionSlots(key, oldId, newId);
     if (trailSid === oldId) trailSid = newId;   // 발자취 그릇은 그대로 — 세션 화면이 거기에 계속 붓는다
     return sp.rekeySession(oldId, newId);
   }

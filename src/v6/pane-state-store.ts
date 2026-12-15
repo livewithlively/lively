@@ -194,6 +194,53 @@ export interface PanePatchResult {
  * 항목 단위 저장 — set 은 upsert, del 은 삭제. 한 트랜잭션이다(반만 적힌 배치가 남지 않게).
  *  넘친 저장소는 **오래 안 쓴 항목부터** 접는다(이번에 건드린 저장소만 — 매 저장마다 전부 세지 않는다).
  */
+/** 세션마다 적는 곁칸 저장소 — 열쇠가 세션 id(켜 둔 탭 act · 열어 둔 뷰어 탭 viewers) 또는 `<세션 id>` · `<세션 id>#n`(웹 주소 web · 뷰어 파일 viewer)다. */
+export const SESSION_PANE_STORES: readonly string[] = ["act", "web", "viewer", "viewers"];
+
+/**
+ * #6256 후속(상민님 2026-12-15 «회수된 세션이 새 id로 이어질 때 곁칸 기억(웹 주소 등)을 함께 옮기는 수정도 해») —
+ *  세션이 **새 id 로** 이어졌다(복원의 노드 · 강제 · 스위치 꺼짐 갈래, 끊긴 복원 이어 붙이기): 옛 id 에 적힌 곁칸 기억을 새 id 로 복사한다.
+ *  안 하면 탭 목록(프로젝트마다)은 남는데 주소 · 파일(세션마다)은 옛 id 에 묶여, 이어진 세션의 웹 탭이 빈 페이지로 선다.
+ *  · 그 세션을 본 **모든 사람**의 것을 옮긴다 — 곁칸 기억은 사람마다 따로라, 함께 보던 사람도 이어진 세션에서 같은 칸을 본다.
+ *  · 새 id 에 이미 적힌 항목은 덮지 않는다(그 사이 이어진 세션에서 사람이 고친 것).
+ *  · 옛 항목은 남긴다 — 옛 id 를 든 창 · 다른 기기가 아직 그걸 보고 있을 수 있다. 저장소 상한이 오래된 것부터 걷는다(아래에서도 한 번 접는다).
+ *  · 열쇠는 같은 자(KEY_RE · 200자)를 지킨다 — 넘치는 열쇠는 옮기지 않는다.
+ *  돌려주는 값: 옮긴 사람들과 줄 수 — 부르는 쪽이 그 사람들에게 «바뀌었다» 사건을 민다(열린 화면이 곧바로 받아 가게).
+ */
+export async function carryPaneStateToSession(oldId: string, newId: string): Promise<{ members: string[]; copied: number }> {
+  if (!oldId || !newId || oldId === newId || !KEY_RE.test(oldId) || !KEY_RE.test(newId)) return { members: [], copied: 0 };
+  const client = await itemsPool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query(
+      `INSERT INTO member_pane_state(member_id, store, k, v, updated_at)
+         SELECT member_id, store, $2 || substr(k, length($1) + 1), v, now() FROM member_pane_state
+          WHERE store = ANY($3::text[]) AND (k = $1 OR left(k, length($1) + 1) = $1 || '#')
+            AND length($2) + length(k) - length($1) <= 200
+       ON CONFLICT (tenant_id, member_id, store, k) DO NOTHING
+       RETURNING member_id, store`,
+      [oldId, newId, [...SESSION_PANE_STORES]]);
+    const rows = r.rows as Array<{ member_id: string; store: string }>;
+    const pairs = new Map<string, { member: string; store: string }>();
+    for (const x of rows) pairs.set(`${x.member_id}\u0000${x.store}`, { member: x.member_id, store: x.store });
+    for (const { member, store } of pairs.values()) {
+      const max = PANE_STATE_STORES[store]?.max ?? 0;
+      if (!max) continue;
+      await client.query(
+        `DELETE FROM member_pane_state WHERE member_id = $1 AND store = $2 AND k IN (
+           SELECT k FROM member_pane_state WHERE member_id = $1 AND store = $2 ORDER BY updated_at DESC, k OFFSET $3)`,
+        [member, store, max]);
+    }
+    await client.query("COMMIT");
+    return { members: [...new Set(rows.map((x) => x.member_id))], copied: rows.length };
+  } catch (e) {
+    try { await client.query("ROLLBACK"); } catch { /* 연결이 이미 끊겼다 */ }
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 export async function patchPaneState(memberId: string, input: unknown): Promise<PanePatchResult> {
   if (!memberId) throw new Error("no member");
   const { patch, dropped } = normalizePanePatch(input);

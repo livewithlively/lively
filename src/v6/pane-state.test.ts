@@ -14,12 +14,14 @@
 //  C1 ★화면 저장소 표(web/lib/pane-sync-merge.ts PANE_SYNC_STORES · PaneStoreName)와 서버 표(PANE_STATE_STORES)가 같은 이름 집합이다
 //  C2 화면의 키 자 · 지식 문서 키 자가 서버 것과 글자까지 같다(한쪽만 고치면 화면은 보냈다고 믿고 서버는 버린다)
 //  C3 ★배치에서 맞추지 않는 값(act · sideOn · bottomOn · 뷰어 탭)은 화면이 서버에 싣지 않는다(sharedLayout 이 넷만 만든다)
+//  C4 ★새 id 로 이어지는 세 자리(복원 박스 · 노드 · 이어 붙이기)가 전부 곁칸 기억을 옮긴다 — 이정표를 적는 곳마다 승계 함수를 부르고, 그 함수가
+//      carryPaneStateToSession 을 불러 «바뀌었다» 를 민다(#6256 후속). 화면의 rekeySession 도 같은 저장소 묶음(웹 · 뷰어 파일 · 뷰어 탭 + 켠 탭)을 옮긴다
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { KDOC_KEY_RE, KEY_RE, PANE_STATE_STORES, entriesFromRows, isPaneWebUrl, normalizePanePatch } from "./pane-state-store.js";
+import { KDOC_KEY_RE, KEY_RE, PANE_STATE_STORES, SESSION_PANE_STORES, entriesFromRows, isPaneWebUrl, normalizePanePatch } from "./pane-state-store.js";
 
 function repoRoot(): string {
   let d = path.dirname(fileURLToPath(import.meta.url));
@@ -158,4 +160,24 @@ test("C3 ★배치에서 맞추지 않는 값은 화면이 싣지 않는다 — 
   const keys = [...ret![1].matchAll(/(\w+):/g)].map((x) => x[1]).sort();
   assert.deepEqual(keys, ["bottom", "main", "pin", "side"], "배치에 이 기기 값(act · sideOn · bottomOn)이 실린다 — 두 기기가 서로 고쳐 적는 고리가 열린다");
   assert.match(m![1], /isViewerTab/, "뷰어 탭을 거르지 않는다");
+});
+
+test("C4 ★새 id 로 이어지는 세 자리가 전부 곁칸 기억을 옮긴다 — 서버(이정표 자리마다 승계) · 화면(rekeySession)이 같은 저장소 묶음", () => {
+  const routes = readFileSync(path.join(ROOT, "src/terminal/routes.ts"), "utf8");
+  const marks = [...routes.matchAll(/await markSessionSuperseded\(/g)].length;
+  const carries = [...routes.matchAll(/await carryAsksToRestored\(/g)].length;
+  assert.ok(marks >= 3, `이정표를 적는 자리가 셋 이상이어야 한다(실제 ${marks})`);
+  assert.equal(carries, marks, "이정표를 적는 자리마다 승계(carryAsksToRestored)를 불러야 한다 — 빠진 갈래는 이어진 세션의 웹 탭이 빈 페이지로 선다");
+  const body = /async function carryAsksToRestored\(oldId: string, newId: string\): Promise<void> \{([\s\S]*?)\n\}/.exec(routes);
+  assert.ok(body, "carryAsksToRestored 를 찾지 못했다");
+  assert.match(body![1], /carryPaneStateToSession\(oldId, newId\)/, "승계가 곁칸 기억을 옮기지 않는다");
+  assert.match(body![1], /type: "pane"/, "옮긴 뒤 «바뀌었다» 를 밀지 않는다 — 열린 화면이 받아 가지 않는다");
+  //  서버가 옮기는 저장소 = 세션마다 적는 저장소(허용목록 안) — 화면이 rekeySession 에서 옮기는 저장소와 같은 묶음
+  assert.deepEqual([...SESSION_PANE_STORES].sort(), ["act", "viewer", "viewers", "web"]);
+  for (const st of SESSION_PANE_STORES) assert.ok(PANE_STATE_STORES[st], `허용목록에 없는 저장소: ${st}`);
+  const panes = readFileSync(path.join(ROOT, "web/v2/panes.ts"), "utf8");
+  const rk = /function rekeySession\(oldId: string, newId: string\): boolean \{([\s\S]*?)\n  \}/.exec(panes);
+  assert.ok(rk, "rekeySession 을 찾지 못했다");
+  assert.match(rk![1], /\[PANE_WEB_URL_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY\]\) carrySessionSlots\(key, oldId, newId\)/, "화면이 웹 주소 · 뷰어 파일 · 뷰어 탭을 새 id 로 옮기지 않는다");
+  assert.match(rk![1], /readActs\(\)/, "화면이 켠 탭(act)을 새 id 로 옮기지 않는다");
 });
