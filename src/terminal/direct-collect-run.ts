@@ -17,7 +17,7 @@ import { aiCollectionAllowed, lockAiCollectionAllowed } from "../org/store/conne
 import { currentTenant } from "../org/tenant-context.js";
 import { axisOn } from "../v6/visibility-axes.js";
 import {
-  directCollectSeatTimeout, DirectCollectStartUnconfirmedError, localDirectCollectionAvailable, localDirectCollectOwnerAvailable,
+  directCollectSeatTimeout, DirectCollectStartUnconfirmedError, localDirectCollectionAvailable, localDirectCollectionRecoveryAvailable, localDirectCollectOwnerAvailable,
   reapDirectCollectSeat, readDirectCollectSeat, startDirectCollectSeat, type DirectCollectSeatState,
 } from "./direct-collect-seat.js";
 import type { CollectRunView } from "./collect-run.js";
@@ -157,7 +157,7 @@ export async function readDirectRun(user: LivelyUser, runId: string, known?: log
 
 export async function stopDirectRunsForRoute(user: LivelyUser, provider: CollectProvider, app: string): Promise<void> {
   const connector = COLLECT_APPS[provider][app];
-  if (!user.userId || !connector || !localDirectCollectionAvailable()) return;
+  if (!user.userId || !connector || !localDirectCollectionRecoveryAvailable()) return;
   for (const runId of await log.activeDirectRunsOfRoute(user.userId, provider, connector)) await readDirectRun(user, runId);
 }
 
@@ -179,7 +179,8 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
   const routes = plannedProvider && policy === "allowed" && permits
     ? await aiCollectionAllowed(member, plannedProvider, jobApps(r.plan)).catch(() => null) : false;
   if (routes === null) return view(runId, r, "running", savedExit);
-  const blocked = !routes || !localDirectCollectionAvailable();
+  // 신규 실행을 닫아도 시작된 로컬 판은 같은 자리에서 현재 수집 권한에 따라 저장한다.
+  const blocked = !routes;
   const seat = blocked ? null : await readDirectCollectSeat(user, runId);
   if (seat && waitForDirectSeat(seat.state, new Date(r.deadline_at).getTime(), Date.now())) return view(runId, r, "running", savedExit);
   const plan = toIngestPlan(r.plan.mode, r.plan);
