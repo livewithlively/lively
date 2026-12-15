@@ -73,6 +73,14 @@ async function page() {
   R.noComposingSearch = !location.hash.includes('q=');
   find.value='검토';find.dispatchEvent(new CompositionEvent('compositionend'));await wait(()=>location.hash.includes('q='));await pause(30);
   R.sourceQuery = new URLSearchParams(location.hash.split('?')[1]).get('q')==='검토' && document.activeElement===$('.v2-srl-search');
+  const parkedSourcesHash=location.hash;
+  const detailRequests=()=>reqs.filter(u=>/\/sources\/\d+(?:$|\?)/.test(u)).length;
+  const beforeInactiveDetail=detailRequests();
+  host.hidden=true;location.hash='#/home';await pause(30);
+  parent.postMessage({resize:1200},'*');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await pause(80);
+  R.inactiveSourceRoute=location.hash==='#/home';
+  R.inactiveSourceUnselected=!$('.v2-src.has-selection') && detailRequests()===beforeInactiveDetail;
+  host.hidden=false;location.hash=parkedSourcesHash;APP.renderSourcesApp(host,new URLSearchParams(parkedSourcesHash.split('?')[1]));await pause(30);
   parent.postMessage({resize:320},'*');await pause(80);
   R.narrowNoOverflow = innerWidth===320 && document.documentElement.scrollWidth<=innerWidth && host.scrollWidth<=host.clientWidth;
   parent.postMessage({resize:1200},'*');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await pause(100);await wait(()=>$('.v2-src.has-selection'));

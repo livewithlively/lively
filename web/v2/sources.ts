@@ -149,6 +149,10 @@ function paintPhonePage(): void {
   mounted.querySelector('.v2-src')?.classList.toggle('has-selection', view.selId !== null);
 }
 const phoneSourcesChanged = (): void => {
+  const at = parseHash(location.hash);
+  // A parked tab may still own its DOM; resizing another screen must not select
+  // or fetch a document inside that hidden tab.
+  if (!mounted || !view || !ownsHost(mounted) || mounted.closest('[hidden]') || !at || view.key !== selKey(at.sel)) return;
   paintPhonePage();
   // Desktop may open the first document when returning to its reading-room layout.
   if (!phoneSources.matches && view && !view.selId) {

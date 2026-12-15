@@ -24,7 +24,8 @@ try {
  (6,'f','minutes','Hidden','needle','authored','other','2030-01-01','2030-01-01','{}','active');`);
  await setup.end();
  ({itemsPool:pool}=await import('../db/client.ts'));
- const {listSources}=await import('./source-store.ts');
+ const sourceStore=process.env.LIVELY_SOURCE_STORE_UNDER_TEST || new URL('./source-store.ts',import.meta.url).href;
+ const {listSources}=await import(sourceStore);
  const ids=async(f={})=>(await listSources({system:'fixture',...f})).map(r=>r.id);
  assert.deepEqual(await ids(),[3,2,1,5,4]);
  assert.deepEqual(await ids({sort:'newest'}),[3,2,1,5,4]);

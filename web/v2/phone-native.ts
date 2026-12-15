@@ -23,3 +23,24 @@ window.addEventListener('lively:native-phone-ready', (event) => {
   phoneKeyboardInset = typeof detail.keyboardInset === 'number' && Number.isFinite(detail.keyboardInset) ? Math.max(0, detail.keyboardInset) : 0;
   window.dispatchEvent(new Event('lively:phone-native-viewport'));
 });
+
+export type NativePhoneSearchEvent =
+  | { documentId: string; action: 'open' | 'close' }
+  | { documentId: string; action: 'query' | 'submit'; query: string; composing: boolean; editSeq: number }
+  | { documentId: string; action: 'key'; key: string; composing: boolean; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean };
+export function parseNativePhoneSearchEvent(value: unknown): NativePhoneSearchEvent | null {
+  if (!value || typeof value !== 'object') return null;
+  const d = value as Record<string, unknown>;
+  if (typeof d.documentId !== 'string' || d.documentId !== phoneDocumentId) return null;
+  if (d.action === 'open' || d.action === 'close') return { documentId: d.documentId, action: d.action };
+  if (d.action === 'query' || d.action === 'submit') {
+    if (typeof d.query !== 'string' || d.query.length > 4096 || typeof d.composing !== 'boolean'
+        || typeof d.editSeq !== 'number' || !Number.isSafeInteger(d.editSeq) || d.editSeq < 0) return null;
+    return { documentId: d.documentId, action: d.action, query: d.query, composing: d.composing, editSeq: d.editSeq };
+  }
+  if (d.action !== 'key' || typeof d.key !== 'string' || typeof d.composing !== 'boolean'
+      || !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab','Escape','Enter','n','p'].includes(d.key)) return null;
+  for (const key of ['shiftKey','altKey','ctrlKey','metaKey']) if (d[key] !== undefined && typeof d[key] !== 'boolean') return null;
+  return { documentId: d.documentId, action: 'key', key: d.key, composing: d.composing,
+    shiftKey: d.shiftKey === true, altKey: d.altKey === true, ctrlKey: d.ctrlKey === true, metaKey: d.metaKey === true };
+}

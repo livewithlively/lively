@@ -33,8 +33,12 @@ final class LivelyDockController: UITabBarController, UITabBarControllerDelegate
     func update(visible: Bool, page: String?, style: UIUserInterfaceStyle) {
         overrideUserInterfaceStyle = style
         view.isHidden = !visible
-        if let page, let index = Self.pages.firstIndex(where: { $0.0 == page }), selectedIndex != index {
-            selectedIndex = index
+        if let page, let index = Self.pages.firstIndex(where: { $0.0 == page }) {
+            if selectedViewController !== viewControllers?[index] { selectedIndex = index }
+        } else {
+            // UIKit 26 rejects a nil selected controller and ignores NSNotFound.
+            // Match the web dock's home scope for apps without their own destination.
+            if selectedIndex != 0 { selectedIndex = 0 }
         }
     }
 

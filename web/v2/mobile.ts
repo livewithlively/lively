@@ -412,9 +412,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       if (key === 'home') dockPage = 'home';
       else if (key === 'app:sessions' || key === 'raw:sessions') dockPage = 'sessions';
       else if (key === 'app:projects2' || key.startsWith('raw:projects2') || key.startsWith('p:')) dockPage = 'projects';
-      else if (key === 'sources' || key === 'app:sources') dockPage = 'sources';
-      else if (key === 'app:knowledge' || key.startsWith('raw:knowledge')) dockPage = null;
-      else dockPage = null;
+      else if (key === 'sources' || key === 'app:sources' || /^#?\/sources(?:\/|$)/.test(route)) dockPage = 'sources';
+      else dockPage = 'home'; // Apps opened from home remain in the home section.
       paintTabs();
       paintProfile();
       paintWs();   // 워크스페이스 이름 · 얼굴은 설정 모달에서 바뀔 수 있다 — 화면을 옮길 때마다 다시 칠한다(싸다)

@@ -36,7 +36,7 @@
 //   화면은 덜 맞는 결과를 날짜 묶음 아래 «덜 맞는 결과» 로 따로 세우고, 줄마다 왜 그런지 한마디를 붙인다. 맨 위 셋·탭 숫자에는 넣지 않는다.
 //   다른 제품(Slack · Outlook · Gmail 모바일 · Yahoo 메일)의 표준이 «시간순 목록 + 맨 위 몇 개», Algolia 가 «층을 나누고 층 안에서 다른 기준» 이다.
 //   무엇을 쳤고 무엇을 열었는지는 한 번의 찾기에 한 줄 남긴다(POST /api/ui/v6/search-log) — 다음 판을 수치로 견주려고.
-import { focusNativePhoneSearch, nativePhoneSearchAvailable, phoneDocumentId, phoneKeyboardInset, phoneSearchState, setPhoneSearchState } from './phone-native.js';
+import { focusNativePhoneSearch, nativePhoneSearchAvailable, phoneKeyboardInset, phoneSearchState, setPhoneSearchState, parseNativePhoneSearchEvent, type NativePhoneSearchEvent } from './phone-native.js';
 import { api, el, sv, wsKey } from '../core.js';
 import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { searchDelay, typedQuery, wantsSimilar } from '../lib/omni-typing.js';
@@ -311,7 +311,7 @@ let openerFrame: Window | null = null;
 let onHash: (() => void) | null = null;
 let onCloseTimers: (() => void) | null = null;   // 창의 타이머(입력 기다림 · 자리 잡기)를 닫을 때 끊는다
 let onViewport: (() => void) | null = null;
-let nativeSearchEvent: ((detail: any) => void) | null = null;
+let nativeSearchEvent: ((detail: NativePhoneSearchEvent) => void) | null = null;
 let nativeInputMode = false;
 let onSheetEsc: (() => boolean) | null = null;   // 폰 — 미리보기 판이 올라와 있으면 Esc 는 판만 내린다
 
@@ -1426,8 +1426,8 @@ export function isOmniChord(e: ChordLike): boolean { return isOmniChordLike(e); 
 /** 어디서든 여는 키 + **자식 프레임이 넘겨 준 요청**. */
 export function bindOmniKey(): void {
   window.addEventListener('lively:native-phone-search', (event) => {
-    const d = (event as CustomEvent).detail;
-    if (d?.documentId !== phoneDocumentId) return;
+    const d = parseNativePhoneSearchEvent((event as CustomEvent<unknown>).detail);
+    if (!d) return;
     if (d.action === 'open') { omniOpen(); return; }
     nativeSearchEvent?.(d);
   });

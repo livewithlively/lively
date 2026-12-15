@@ -93,6 +93,25 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     private let workspaceGroup = UIStackView()
     private var workspaceWidth: NSLayoutConstraint?
     private var menuItem: UIBarButtonItem?
+#if DEBUG
+    // A headless native harness supplies only the asynchronous JS boundary. State
+    // validation, adoption, UIKit application, cancellation, and resets stay real.
+    var testDocumentURL: URL?
+    var testVerifyDocument: ((String, @escaping (Bool) -> Void) -> Void)?
+    var testEventSink: ((String, [String: Any]) -> Void)?
+    var testState: (documentId: String?, seq: Int, terminal: Bool, searchOpen: Bool, closing: Bool) {
+        (documentId, lastSeq, terminal, searchOpen, closingSearch)
+    }
+    func testReceiveState(_ body: [String: Any], sourceURL: URL) { receiveState(body, sourceURL: sourceURL) }
+    func testNavigate() { resetDocument() }
+#endif
+
+    private var currentDocumentURL: URL? {
+#if DEBUG
+        if let testDocumentURL { return testDocumentURL }
+#endif
+        return webView?.url
+    }
 
     private lazy var search: LivelyPhoneSearchController = {
         let controller = LivelyPhoneSearchController(searchResultsController: nil)
@@ -147,23 +166,40 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == Self.channel, message.frameInfo.isMainFrame,
-              let sourceURL = message.frameInfo.request.url, acceptsURL(sourceURL),
-              let webView, let currentURL = webView.url, acceptsURL(currentURL),
+              let sourceURL = message.frameInfo.request.url,
+              let raw = message.body as? [String: Any] else { return }
+        receiveState(raw, sourceURL: sourceURL)
+    }
+
+    private func receiveState(_ raw: [String: Any], sourceURL: URL) {
+        guard acceptsURL(sourceURL),
+              let currentURL = currentDocumentURL, acceptsURL(currentURL),
               Self.documentURL(sourceURL) == Self.documentURL(currentURL),
-              let raw = message.body as? [String: Any], let state = State(raw),
+              let state = State(raw),
               documentId != state.documentId || state.seq > lastSeq else { return }
         let receivedGeneration = generation
         // Comparing in the current JS world also rejects late messages from a same-URL reload.
-        webView.callAsyncJavaScript("return window.__livelyPhoneDocumentId === documentId", arguments: ["documentId": state.documentId], in: nil, in: .page) { [weak self] result in
+        verifyDocument(state.documentId) { [weak self] valid in
             guard let self, self.generation == receivedGeneration,
-                  case .success(let value) = result, value as? Bool == true,
-                  Self.documentURL(self.webView?.url) == Self.documentURL(currentURL),
+                  valid, Self.documentURL(self.currentDocumentURL) == Self.documentURL(currentURL),
                   self.documentId != state.documentId || state.seq > self.lastSeq else { return }
             if self.documentId != state.documentId {
-                self.resetDocument()
+                // Adoption clears the previous UI, but pending states already
+                // verified against this same navigation generation remain valid.
+                self.resetDocument(invalidatePending: false)
                 self.documentId = state.documentId
             }
             self.apply(state)
+        }
+    }
+
+    private func verifyDocument(_ id: String, completion: @escaping (Bool) -> Void) {
+#if DEBUG
+        if let testVerifyDocument { testVerifyDocument(id, completion); return }
+#endif
+        webView?.callAsyncJavaScript("return window.__livelyPhoneDocumentId === documentId", arguments: ["documentId": id], in: nil, in: .page) { result in
+            if case .success(let value) = result { completion(value as? Bool == true) }
+            else { completion(false) }
         }
     }
 
@@ -189,8 +225,8 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         reportReady()
     }
 
-    private func resetDocument() {
-        generation += 1
+    private func resetDocument(invalidatePending: Bool = true) {
+        if invalidatePending { generation += 1 }
         documentId = nil
         lastSeq = -1
         lastFocusSeq = -1
@@ -404,9 +440,12 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     }
 
     private func emit(_ event: String, detail: [String: Any]) {
-        guard let documentId, let webView, let url = webView.url, acceptsURL(url) else { return }
+        guard let documentId, let webView, let url = currentDocumentURL, acceptsURL(url) else { return }
         var scoped = detail
         scoped["documentId"] = documentId
+#if DEBUG
+        if let testEventSink { testEventSink(event, scoped); return }
+#endif
         webView.callAsyncJavaScript("if (window.__livelyPhoneDocumentId === documentId) window.dispatchEvent(new CustomEvent(event, {detail}))",
                                    arguments: ["documentId": documentId, "event": event, "detail": scoped], in: nil, in: .page, completionHandler: nil)
     }
