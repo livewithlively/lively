@@ -8,11 +8,11 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { BUILDER_VERSION, BUILD_RESULT_MARK, SERVER_BUILDER_JS, encodeBuildHeader, parseBuildResult, type BuildHeader, type BuildResult } from "./app-server-builder.js";
+import { childListenPort, REPORT_CJS_PORT } from "./app-server-test-process.js";
 
 let pass = 0;
 //  SKIP=A0b — 그 행을 건너뛴다(빌더 글을 일부러 바꿔 다른 행이 잡는지 보는 변이 시험용 · 지문 행이 먼저 멈추지 않게).
@@ -25,7 +25,9 @@ const t = async (name: string, fn: () => void | Promise<void>): Promise<void> =>
 // ── 표본 앱 ──
 const PKG = (extra: Record<string, unknown> = {}): string => JSON.stringify({ name: "s", version: "1.0.0", private: true, scripts: { start: "node server.js", build: "node build.js" }, ...extra });
 const LOCK = JSON.stringify({ name: "s", version: "1.0.0", lockfileVersion: 3, requires: true, packages: { "": { name: "s", version: "1.0.0" } } });
-const SERVER = "require('http').createServer((q,s)=>s.end('hi')).listen(Number(process.env.PORT||8080));\n";
+const READ_PORT = "if (process.env.PORT !== '0') throw new Error('PORT=0 must reach the app');\n";
+const LISTEN = `.listen(Number(process.env.PORT), '127.0.0.1', ${REPORT_CJS_PORT});\n`;
+const SERVER = READ_PORT + "require('http').createServer((q,s)=>s.end('hi'))" + LISTEN;
 const BUILD = "const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/out.txt','built');fs.mkdirSync('bin',{recursive:true});" +
   "fs.writeFileSync('bin/tool.sh','#!/bin/sh\\necho t\\n',{mode:0o755});fs.symlinkSync('../dist/out.txt','bin/link.txt');console.log('BUILD-DONE');\n";
 type Files = Record<string, string | Buffer>;
@@ -108,17 +110,9 @@ function readZip(buf: Buffer): ZEnt[] {
   return out;
 }
 const fileOf = (z: ZEnt[], n: string): ZEnt | undefined => z.find((e) => e.name === n);
-/** 지금 비어 있는 포트 — OS 에게 받고(listen(0)) 바로 닫는다. 표본 서버처럼 주소 없이 받아 같은 자리를 잰다. */
-const freePort = (): Promise<number> => new Promise((resolve, reject) => {
-  const s = net.createServer();
-  s.once("error", reject);
-  s.listen(0, () => { const { port } = s.address() as net.AddressInfo; s.close(() => resolve(port)); });
-});
 /**
- * zip 을 새 폴더에 풀고(링크는 링크로) 시작 스크립트(lively-run.sh)로 띄워 «/» 의 본문을 받는다 — 30초 안에 못 받으면 "".
- *  포트는 OS 가 빈 것으로 준다. 종전엔 20000~39999 에서 무작위로 골랐고 상한이 5초였다 — 그 자리를 다른 소켓이 쥐고 있거나
- *  부하(-j 4) 속에서 sh → node 기동이 5초를 넘기면 빈 본문이 되어 CI 에서 간헐적으로 빨갰다(2026-10-26 main run 40269685959 ·
- *  merge queue 40289205992). 서버가 먼저 죽으면 상한을 기다리지 않고 끝내고, 그 출력과 종료 사유를 남긴다.
+ * zip을 풀고 시작 스크립트로 표본 앱을 띄운다. 앱은 PORT=0을 받아 실제로 연 포트를 알린다.
+ * 그 포트에서 30초 안에 본문을 받는다. 기동이나 요청에 실패하면 자식 출력을 남긴다.
  */
 async function bootZip(z: ZEnt[]): Promise<string> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "boot-"));
@@ -128,29 +122,29 @@ async function bootZip(z: ZEnt[]): Promise<string> {
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     if ((e.mode & 0o170000) === 0o120000) fs.symlinkSync(e.data.toString(), abs); else fs.writeFileSync(abs, e.data, { mode: e.mode & 0o777 });
   }
-  const port = await freePort();
   //  detached = 제 프로세스 그룹. 시작 스크립트는 sh 라 서버(node)는 그 손자다 — sh 만 죽이면 node 가 PID 1 에 붙어 영영 남는다.
   //   그래서 그룹째 죽인다.
-  const srvProc = spawn(path.join(dir, "lively-run.sh"), [], { env: { ...process.env, PORT: String(port), LAMBDA_TASK_ROOT: dir }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const srvProc = spawn(path.join(dir, "lively-run.sh"), [], {
+    env: { ...process.env, PORT: "0", LAMBDA_TASK_ROOT: dir }, stdio: ["ignore", "pipe", "pipe", "pipe"], detached: true,
+  });
   let out = "";
-  let ended: string | null = null;
   srvProc.stdout!.on("data", (d: Buffer) => { out += d.toString(); });
   srvProc.stderr!.on("data", (d: Buffer) => { out += d.toString(); });
-  srvProc.on("exit", (code, signal) => { ended = `종료 code=${code} signal=${signal}`; });
-  srvProc.on("error", (err) => { ended = `실행 실패 ${err.message}`; });
-  let body = "";
+  const until = Date.now() + 30_000;
   try {
-    const until = Date.now() + 30_000;
-    while (!body && ended === null && Date.now() < until) {
-      await new Promise((r) => setTimeout(r, 100));
-      body = await new Promise<string>((r) => http.get(`http://127.0.0.1:${port}/`, (res) => { let b = ""; res.on("data", (d) => (b += d)); res.on("end", () => r(b)); }).on("error", () => r("")));
-    }
-    if (!body) console.error(`bootZip: 본문을 못 받았다(포트 ${port} · ${ended ?? "30초 상한"})\n${out}`);
+    const port = await childListenPort(srvProc, "빌더 표본 앱", until - Date.now());
+    const response = await fetch(`http://127.0.0.1:${port}/`, {
+      headers: { connection: "close" }, signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
+    });
+    if (!response.ok) throw new Error(`표본 앱 HTTP ${response.status}`);
+    return await response.text();
+  } catch (err) {
+    console.error(`bootZip: ${(err as Error).message}\n${out}`);
+    return "";
   } finally {
     if (srvProc.pid) { try { process.kill(-srvProc.pid, "SIGKILL"); } catch { /* 이미 끝났다 */ } }
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
-  return body;
 }
 const memFile = (mb: number): string => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mem-")), "meminfo");
@@ -344,7 +338,7 @@ await t("A15 머리 JSON 이 깨짐 → input · 결과 줄은 남김", async ()
 });
 
 // ── E: 올릴 폴더(web.server.dir) · /tmp 링크 ──
-const OUT_SERVER = "require('http').createServer((q,s)=>s.end('from-out')).listen(Number(process.env.PORT||8080));";
+const OUT_SERVER = READ_PORT + "require('http').createServer((q,s)=>s.end('from-out'))" + LISTEN;
 /** 빌드가 out/ 에 자기 완결 서버를 만든다(+ more 는 그 뒤에 더 할 일). */
 const outBuild = (more = ""): string => `const fs=require('fs');fs.mkdirSync('out/sub',{recursive:true});fs.writeFileSync('out/server.js',${JSON.stringify(OUT_SERVER)});` +
   `fs.writeFileSync('out/sub/a.txt','A');${more}console.log('BUILD-DONE');\n`;
@@ -408,7 +402,7 @@ await t("E7 풀린 크기를 넘고 큰 의존성에 next 가 있으면 standalo
 
 await t("E8 /tmp 아래를 가리키는 링크 → 링크로 담고 · 시작 스크립트가 그 자리를 만들어 앱이 그리로 쓴다", async () => {
   const target = `/tmp/lv-e8-${process.pid}-${Date.now()}/cache`;
-  const writer = "const fs=require('fs');require('http').createServer((q,s)=>{fs.writeFileSync('.cache/w.txt','w');s.end('wrote')}).listen(Number(process.env.PORT||8080));";
+  const writer = READ_PORT + "const fs=require('fs');require('http').createServer((q,s)=>{fs.writeFileSync('.cache/w.txt','w');s.end('wrote')})" + LISTEN;
   const build = `const fs=require('fs');fs.mkdirSync('out',{recursive:true});fs.writeFileSync('out/server.js',${JSON.stringify(writer)});fs.symlinkSync(${JSON.stringify(target)},'out/.cache');\n`;
   const r = await runBuilder(baseApp({ "build.js": build }), { dir: "out", start: "node server.js" });
   assert.equal(r.res?.ok, true, JSON.stringify(r.res));

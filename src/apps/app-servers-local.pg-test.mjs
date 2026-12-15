@@ -14,9 +14,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import net from "node:net";
 import { spawn } from "node:child_process";
 import express from "express";
+import { REPORT_CJS_PORT, startLocalAppTestProcess } from "../../dist/apps/app-server-test-process.js";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
@@ -66,7 +66,6 @@ let pass = 0, fail = 0;
 const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${why}`); } };
 const q = async (sql, params = []) => (await itemsPool.query(sql, params)).rows;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 const exited = (p) => p.exitCode !== null || p.signalCode !== null;
 const waitExit = (p) => (exited(p) ? Promise.resolve() : new Promise((r) => p.once("exit", () => r())));
 for (const [id, scopes] of [["pgt-alice", ["memory"]], ["pgt-bob", ["memory"]], ["pgt-boss", ["memory", "admin"]]]) {
@@ -93,14 +92,27 @@ const driver = {
     if (this.c.has(spec.name)) throw new DockerError(`Conflict: ${spec.name}`);
     const env = parseEnv(fs.readFileSync(spec.envFile, "utf8"));
     const code = spec.ro.find((m) => m.target === "/var/task").host, opt = spec.ro.find((m) => m.target === "/opt/lively").host;
-    const port = await freePort(), appPort = await freePort();
-    const penv = { PATH: process.env.PATH ?? "", ...env, LIVELY_GUARD_HOST: "127.0.0.1", LIVELY_GUARD_PORT: String(port), PORT: String(appPort), LAMBDA_TASK_ROOT: code };
-    const guard = spawn(process.execPath, [path.join(opt, "guard.cjs")], { env: penv, stdio: ["ignore", "pipe", "pipe"] });
-    const app = spawn("/bin/sh", [path.join(code, env._HANDLER)], { cwd: code, env: penv, stdio: ["ignore", "pipe", "pipe"] });
-    const fc = { spec, guard, app, port, running: true, exitCode: null, log: "", startedAt: new Date().toISOString(), env: penv };
-    const capLog = (d) => { fc.log = (fc.log + d.toString("utf8")).slice(-20_000); };
-    for (const p of [guard, app]) { p.stdout.on("data", capLog); p.stderr.on("data", capLog); }
-    app.on("exit", (c) => { fc.running = false; fc.exitCode = c ?? 137; if (!exited(guard)) guard.kill("SIGKILL"); });
+    const penv = { PATH: process.env.PATH ?? "", ...env, LAMBDA_TASK_ROOT: code };
+    const fixture = await startLocalAppTestProcess(code, path.join(opt, "guard.cjs"), penv);
+    const { app, guard, port } = fixture;
+    const fc = Object.assign(fixture, { spec, running: true, exitCode: null, startedAt: new Date().toISOString(), env: penv });
+    const appExit = (c) => {
+      fc.stopApp();
+      if (!fc.running) return;
+      fc.running = false;
+      fc.exitCode = c ?? 137;
+      if (!exited(guard)) guard.kill("SIGKILL");
+    };
+    const guardExit = () => {
+      if (!fc.running) return;
+      fc.running = false;
+      fc.exitCode = 1;
+      fc.stopApp();
+    };
+    app.once("exit", appExit);
+    guard.once("exit", guardExit);
+    if (exited(app)) appExit(app.exitCode);
+    if (exited(guard)) guardExit();
     this.c.set(spec.name, fc);
     return { port };
   },
@@ -111,7 +123,8 @@ const driver = {
     if (!fc) return;
     this.c.delete(name);
     if (fc.fake) return;
-    for (const p of [fc.app, fc.guard]) if (!exited(p)) p.kill("SIGKILL");
+    fc.stopApp();
+    if (!exited(fc.guard)) fc.guard.kill("SIGKILL");
     await Promise.all([waitExit(fc.app), waitExit(fc.guard)]);
   },
   async list(label) {
@@ -142,7 +155,7 @@ http.createServer((q, s) => {
     s.writeHead(200, { "content-type": "application/json" });
     s.end(JSON.stringify({ route: q.url, member, job: q.headers["x-lively-job"] ?? null, jobSource: q.headers["x-lively-job-source"] ?? null, keyOk, body: b ? JSON.parse(b) : null }));
   });
-}).listen(Number(process.env.PORT));`;
+}).listen(Number(process.env.PORT), "127.0.0.1", ${REPORT_CJS_PORT});`;
 const filesOf = ({ title = "서버 앱", server = SERVER } = {}) => [
   { path: "lively-app.json", content: JSON.stringify({ id: "srv", title, version: "1.0.0", permissions: { scopes: [], tools: [] }, data: { tables: [] }, ui: { pages: [{ key: "main", title, entry: "ui/index.html" }] }, web: { server: {} } }) },
   { path: "ui/index.html", content: "<p>서버 앱</p>" },

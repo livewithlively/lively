@@ -119,39 +119,11 @@ const capOf = (name) => { try { return readFileSync(join(CAP, name + ".log"), "u
 const sentOf = (name, i = 0) => { try { return JSON.parse(capOf(name)[i]?.stdin || "{}"); } catch { return {}; } };
 // 뒤로 미룬 이벤트(#5647)의 러너는 응답 뒤에 분리된 프로세스로 돈다 — 기대 건수가 찰 때까지 기다린다(최대 ms).
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-/**
- * 살아 있는 프로세스가 지금까지 쓴 CPU 시간(초). 프로세스가 없거나 못 재면 NaN — 부르는 쪽이 «살아 있다» 의 배선으로도 쓴다.
- *  · 윈도우: ps 가 없다(있어도 Git Bash 의 ps 는 -o 를 모른다) → PowerShell TotalProcessorTime(소수점은 문화권과 무관하게).
- *  · macOS `0:02.91`(분:초) · 리눅스 `00:00:02`(시:분:초) — 콜론으로 나눠 초로.
- */
-function cpuSecondsOf(pid) {
-  if (process.platform === "win32") {
-    const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command",
-      `(Get-Process -Id ${Number(pid)} -ErrorAction Stop).TotalProcessorTime.TotalMilliseconds.ToString([cultureinfo]::InvariantCulture)`],
-      { encoding: "utf8", timeout: 30000, windowsHide: true });
-    const ms = parseFloat(String(r.stdout || "").trim());
-    return r.status === 0 && Number.isFinite(ms) ? ms / 1000 : NaN;
-  }
-  const t = String(spawnSync("ps", ["-o", "time=", "-p", String(pid)], { encoding: "utf8" }).stdout || "").trim();
-  return t ? t.split(":").reduce((a, x) => a * 60 + parseFloat(x), 0) : NaN;
-}
 const waitCap = (name, n, ms = 10000) => { const end = Date.now() + ms; while (capOf(name).length < n && Date.now() < end) sleepMs(50); return capOf(name).length; };
 const bgFiles = () => { try { return readdirSync(join(SB, ".lively", "cursor-bg")).filter((f) => f.startsWith("job.")); } catch { return []; } };
-// 느린 스텁 — 기록은 ms 뒤에(«어댑터가 러너를 기다리면» 응답이 그만큼 늦는다).
-const slowStub = (name, ms, out = "") => writeFileSync(join(HOOKS, name), `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
-let stdin = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (c) => { stdin += c; });
-process.stdin.on("end", () => setTimeout(() => {
-  appendFileSync(${JSON.stringify(join(CAP, name + ".log"))}, JSON.stringify({ argv: process.argv.slice(2), stdin, harness: process.env.LIVELY_HARNESS || "", only: process.env.LIVELY_HOOK_ONLY || "", skip: process.env.LIVELY_HOOK_SKIP || "", budget: process.env.LIVELY_HOOK_EVENT_BUDGET_MS || "" }) + "\\n");
-  process.stdout.write(${JSON.stringify(out)});
-  process.exit(0);
-}, ${ms}));
-`);
 // 붙잡힌 스텁 — 그 세션의 문 파일(SB/release.<session_id>)이 설 때까지(상한 capMs) 기록을 미룬다. 시험이 어댑터의 **응답 뒤에** 문을 연다:
 //  어댑터가 러너를 기다리는 판이면 응답이 상한만큼 늦고, 기다리지 않으면 러너는 기동 시간만 쓴다(느린 자리에서도 제품 타임박스에 안 걸린다).
-const heldStub = (name, capMs) => writeFileSync(join(HOOKS, name), `#!/usr/bin/env node
+const heldStub = (name, capMs, out = "") => writeFileSync(join(HOOKS, name), `#!/usr/bin/env node
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 let stdin = "";
@@ -163,6 +135,7 @@ process.stdin.on("end", () => {
   const go = () => {
     if (!existsSync(join(${JSON.stringify(SB)}, "release." + sid)) && Date.now() < until) return void setTimeout(go, 20);
     appendFileSync(${JSON.stringify(join(CAP, name + ".log"))}, JSON.stringify({ argv: process.argv.slice(2), stdin, harness: process.env.LIVELY_HARNESS || "", only: process.env.LIVELY_HOOK_ONLY || "", skip: process.env.LIVELY_HOOK_SKIP || "", budget: process.env.LIVELY_HOOK_EVENT_BUDGET_MS || "" }) + "\\n");
+    process.stdout.write(${JSON.stringify(out)});
     process.exit(0);
   };
   go();
@@ -331,12 +304,12 @@ try {
   {
     resetCaps();
     stub("run-custom.mjs", envelope("UserPromptSubmit", "CTX-" + "다".repeat(500)));
-    slowStub("work-flag.mjs", 1500);
-    const t0 = Date.now();
+    const release = join(SB, `release.${BASE.session_id}`);
+    heldStub("work-flag.mjs", 4000);
     const r = runAdapter("beforeSubmitPrompt", { ...BASE, prompt: "한 줄 질문" });
-    const took = Date.now() - t0;
     eq("R40[E1] 응답 continue:true + 맥락 · 유효 JSON 한 줄", [isOneObject(r), outOf(r)], [true, { continue: true, additional_context: "CTX-" + "다".repeat(500) }]);
-    took < 1200 ? ok(`R40b[E1] work-flag(1.5초)는 기다리지 않는다(${took}ms)`) : bad("R40b[E1] work-flag 는 기다리지 않는다", `${took}ms`);
+    eq("R40b[E1] work-flag가 끝나기 전에 응답한다", capOf("work-flag.mjs").length, 0);
+    writeFileSync(release, "");
     eq("R40c[E1] run-custom 2회(앞: 맥락 몫 · 뒤: 동기화 몫) · work-flag 1회", [waitCap("run-custom.mjs", 2), waitCap("work-flag.mjs", 1)], [2, 1]);
     const [front, back] = capOf("run-custom.mjs");
     eq("R40d[E1] 앞 몫 = 동기화 훅 제외 · 예산 4초 · 늦은 맥락 허용(only 없음)", [front?.skip, front?.only, front?.budget], ["project-pull-turn,project-push-turn", "", "4000"]);
@@ -355,14 +328,15 @@ try {
     waitCap("run-custom.mjs", 2); waitCap("work-flag.mjs", 1);
     // 옛 앱(2.6.13 — additional_context 를 버림): 기다리지 않고, 조직 훅 전부를 뒤에서 한 번.
     resetCaps();
-    slowStub("run-custom.mjs", 1500, envelope("UserPromptSubmit", "CTX"));
-    const t1 = Date.now();
+    rmSync(release);
+    heldStub("run-custom.mjs", 4000, envelope("UserPromptSubmit", "CTX"));
     const r2 = runAdapter("beforeSubmitPrompt", { ...BASE, prompt: "q" }, { CURSOR_VERSION: "2.6.13" });
-    const took2 = Date.now() - t1;
     eq("R41c[E2] 옛 앱 → continue:true 만", outOf(r2), { continue: true });
-    took2 < 1200 ? ok(`R41d[E2] 옛 앱은 러너(1.5초)를 기다리지 않는다(${took2}ms)`) : bad("R41d[E2] 옛 앱은 러너를 기다리지 않는다", `${took2}ms`);
+    eq("R41d[E2] 옛 앱은 러너가 끝나기 전에 응답한다", capOf("run-custom.mjs").length, 0);
+    writeFileSync(release, "");
     eq("R41e[E2] 옛 앱 — run-custom 1회(뒤에서, 훅 전부)", [waitCap("run-custom.mjs", 1), capOf("run-custom.mjs")[0]?.only, capOf("run-custom.mjs")[0]?.skip], [1, "", ""]);
     waitCap("work-flag.mjs", 1);
+    rmSync(release);
     stub("run-custom.mjs"); stub("work-flag.mjs");
   }
   // [E3][E4][E5] stop — 기록 게이트는 기다리되 block 을 followup_message 로 내지 않는다(#5922 — Cursor 는 그것을 사용자 말풍선으로
@@ -506,22 +480,43 @@ process.stdin.on("end", () => {
     eq("R46[E10] 자물쇠 자리가 없으면 영영 돌지 않고 끝난다", [r.status, r.error?.code || ""], [0, ""]);
   }
   // [E11 · #6174] 묵은 자물쇠를 **걷을 수 없다**(자물쇠 자리에 디렉터리 — 권한이 없거나 디스크가 읽기 전용이 된 것과 같은 꼴: 만들기는
-  //  EEXIST · 걷기는 매번 실패). 종전엔 걷기가 실패하면 쉬지도 상한도 보지 않고 곧바로 다시 해 CPU 하나를 끝없이 썼다. 이제는 0.1초씩
-  //  쉬며 상한(25초)까지 기다린다 — 상한까지 기다리지 않고, 기다리는 3초 동안 쓴 CPU 시간으로 잰다(도는 판은 3초 가까이 쓴다).
+  //  EEXIST · 걷기는 매번 실패). 같은 잠금을 다시 열기 전에 실제 대기가 끝났는지 자식 안에서 세 번 확인한다.
+  //  윈도우에서 실패할 수 있는 외부 CPU 측정(#6310) 없이, 바로 재시도하는 회귀도 잡는다.
   {
     const home = join(SB, "stuck-home");
-    const bg = join(home, ".lively", "cursor-bg");
-    mkdirSync(join(bg, "lock.stuck-1"), { recursive: true });
+    const lock = join(home, ".lively", "cursor-bg", "lock.stuck-1");
+    mkdirSync(lock, { recursive: true });
     const old = new Date(Date.now() - 3600_000);
-    utimesSync(join(bg, "lock.stuck-1"), old, old);
+    utimesSync(lock, old, old);
     const f = join(TMP, "job.stuck.json");
     writeFileSync(f, JSON.stringify({ input: { ...BASE, session_id: "stuck-1", status: "aborted" }, sessionDir: "", opts: {} }));
-    const c = spawn(process.execPath, [ADAPTER, "--deferred", "stop", f], { stdio: "ignore",
+    const probe = join(TMP, "lock-retry.cjs");
+    writeFileSync(probe, `
+const fs = require("node:fs");
+const { syncBuiltinESMExports } = require("node:module");
+const writeFile = fs.writeFileSync;
+const wait = Atomics.wait;
+let attempts = 0;
+const waits = [];
+fs.writeFileSync = function (file, ...args) {
+  if (file === ${JSON.stringify(lock)} && ++attempts === 4) {
+    fs.writeSync(1, JSON.stringify(waits) + "\\n");
+    process.exit(0);
+  }
+  return writeFile.call(this, file, ...args);
+};
+Atomics.wait = function (array, index, value, ms) {
+  const result = wait(array, index, value, ms);
+  if (attempts > 0) waits.push([attempts, ms, result]);
+  return result;
+};
+syncBuiltinESMExports();
+`);
+    const r = spawnSync(process.execPath, ["--require", probe, ADAPTER, "--deferred", "stop", f], {
+      encoding: "utf8", timeout: 8000, killSignal: "SIGKILL",
       env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS: "deny", LIVELY_HOST_EFFECTS_TEST_MODE: "", LIVELY_HOME: home, TMPDIR: TMP } });
-    sleepMs(3000);
-    const cpu = cpuSecondsOf(c.pid);
-    try { c.kill("SIGKILL"); } catch { /* 이미 끝났다 */ }
-    eq("R47[E11] 못 걷는 자물쇠 앞에서 기다린다 — 아직 살아 있고(배선) CPU 를 쓰지 않는다", [Number.isFinite(cpu), cpu < 1.5], [true, true]);
+    eq("R47[E11] 못 걷는 자물쇠 앞에서 세 번 연속 기다린 뒤 다시 시도한다",
+      [r.status, r.error?.code ?? "", outOf(r)], [0, "", [[1, 100, "timed-out"], [2, 100, "timed-out"], [3, 100, "timed-out"]]]);
   }
   // [E12 · #6174] 묵은 자물쇠(파일)는 걷고 곧바로 돈다 — 위 고침이 «걷은 뒤 곧바로 다시» 를 깨지 않았다. 자물쇠는 남지 않는다.
   {
