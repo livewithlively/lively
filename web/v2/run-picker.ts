@@ -189,6 +189,8 @@ const runMenuIcon = (path: string): SVGElement => sv('svg', { viewBox: '0 0 24 2
 function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpen: (source: HTMLSelectElement) => void): { el: HTMLElement; sync(): void } {
   const phoneMedia = matchMedia('(max-width: 640px)');
   const phone = (): boolean => phoneMedia.matches;
+  const phoneLabel = (source: HTMLSelectElement, text: string): string =>
+    source.classList.contains('v2-run-node') ? text.replace(/🖥\uFE0F?\s*/gu, '').trim() : text;
   const buttons = selects.map((source) => {
     const label = el('span', { class: 'v2-run-phone-label' });
     return el('button', {
@@ -197,11 +199,11 @@ function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpe
     }, label, runMenuIcon('m8 10 4 4 4-4')) as HTMLButtonElement;
   });
   const controls = el('div', { class: 'v2-run-phone' }, ...buttons);
-  let open: { source: HTMLSelectElement; button: HTMLButtonElement; back: HTMLElement; list: HTMLElement; close(restore?: boolean): void } | null = null;
+  let open: { source: HTMLSelectElement; button: HTMLButtonElement; back: HTMLElement; list: HTMLElement; dismiss: HTMLElement; close(restore?: boolean): void } | null = null;
 
   function paintOptions(): void {
     if (!open) return;
-    const { source, list } = open;
+    const { source, list, dismiss } = open;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.value : undefined;
     list.replaceChildren(...[...source.options].map((option) => {
       const checked = option.value === source.value;
@@ -214,9 +216,14 @@ function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpe
           source.dispatchEvent(new Event('change', { bubbles: true }));
           open?.close();
         },
-      }, el('span', { text: option.label || option.textContent || '자동' }), runMenuIcon('m5 12 4 4L19 6'));
+      }, el('span', { text: phoneLabel(source, option.label || option.textContent || '자동') }), runMenuIcon('m5 12 4 4L19 6'));
     }));
-    if (focused !== undefined) [...list.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.dataset.value === focused && !button.disabled)?.focus();
+    if (focused !== undefined) {
+      const enabled = [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      (enabled.find((button) => button.dataset.value === focused)
+        || enabled.find((button) => button.getAttribute('aria-checked') === 'true')
+        || enabled[0] || dismiss).focus();
+    }
   }
   function show(source: HTMLSelectElement, button: HTMLButtonElement): void {
     if (!phone() || source.hidden || source.disabled || !source.options.length) return;
@@ -235,7 +242,7 @@ function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpe
     const back = el('div', { class: 'ov-back v2-run-phone-menu-back', onclick: (event: Event) => { if (event.target === back) close(); } }, panel);
     const onResize = (): void => { if (!phone()) close(); };
     const detached = new MutationObserver(() => { if (!root.isConnected) close(false); });
-    open = { source, button, back, list, close }; closePhoneRunMenu = close;
+    open = { source, button, back, list, dismiss, close }; closePhoneRunMenu = close;
     button.setAttribute('aria-expanded', 'true'); document.body.append(back); paintOptions();
     const choices = (): HTMLButtonElement[] => [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     back.addEventListener('keydown', (event: KeyboardEvent) => {
@@ -262,8 +269,9 @@ function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpe
     el: controls,
     sync(): void {
       selects.forEach((source, index) => {
-        const button = buttons[index], text = source.selectedOptions[0]?.label || source.selectedOptions[0]?.textContent || source.getAttribute('aria-label') || '실행 설정';
+        const button = buttons[index], text = phoneLabel(source, source.selectedOptions[0]?.label || source.selectedOptions[0]?.textContent || source.getAttribute('aria-label') || '실행 설정');
         button.hidden = source.hidden; button.disabled = source.disabled; button.title = source.title;
+        button.setAttribute('aria-label', `${source.getAttribute('aria-label') || '실행 설정'}: ${text}`);
         const label = button.querySelector('.v2-run-phone-label')!;
         if (label.textContent !== text) label.textContent = text;
       });

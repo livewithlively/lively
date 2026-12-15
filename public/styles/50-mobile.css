@@ -1157,4 +1157,9 @@
   .ov-box.v2-def-box { display: flex; flex-direction: column; overflow: hidden; }
   .v2-def-box > .ov-head, .v2-def-acts { flex: none; }
   .v2-def-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .pn-ctx-i { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; white-space: normal; }
+  .pn-ctx-i .pn-ctx-ic { grid-column: 1; grid-row: 1; }
+  .pn-ctx-i .pn-ctx-l { grid-column: 2; grid-row: 1; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  .pn-ctx-i .pn-ctx-hint { grid-column: 2 / -1; margin-left: 0; font-size: 13px; line-height: 18px; white-space: normal; }
+  .pn-ctx-i .pn-ctx-chev { grid-column: 3; grid-row: 1; }
 }
