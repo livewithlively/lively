@@ -17,6 +17,7 @@ import { mountAppUiFrame, type AppUiFrame, openAppBig } from './app-ui.js';
 import { ensureAppGrant } from './app-session.js';
 import { onAppEvent, type LiveAppEvent } from './live-sync.js';
 import { ctxMenu, pnIcon } from './panes-kit.js';
+import { PANE_ACT_KEY, paneSyncTouch } from './pane-sync.js';   // #6256 켠 탭 기억의 정본은 서버
 import type { Part, PartCtx } from './panes-parts.js';
 import { openVersionsMenu, revertToOrigin, revertToPrevious } from './app-versions.js';
 import { bandText, draftTextFor, isOwnWriteSource, sessAppMenuRows } from '../lib/app-menu.js';
@@ -47,8 +48,8 @@ export function composeDraft(session: string, text: string): void {
 
 /** 곁칸의 붙은 앱 탭 — 부품 종류 이름이자 탭 열쇠. 배치에 저장하지 않는다(머리말). */
 export const SESSAPP_TAB = 'sessapp';
-/** 세션마다 마지막으로 보던 곁칸 탭(v2/panes.ts 가 읽고 쓴다) — 이 브라우저 저장 열쇠. */
-export const PANE_ACT_KEY = 'pn_act_by_sess';
+/** 세션마다 마지막으로 보던 곁칸 탭(v2/panes.ts 가 읽고 쓴다) — 저장 열쇠. 서버와 맞춘다(#6256 pane-sync — 열쇠는 거기 한 벌). */
+export { PANE_ACT_KEY } from './pane-sync.js';
 /** 이 세션을 다음에 열면 우측 사이드바가 붙은 앱 탭으로 열리게 적어 둔다(#4632 앱빌더 「세션 위젯으로 보기」 — 늘 서던 「자료」 대신 만든 앱).
  *  셸은 앱 탭이 처음 설 때 이 기록을 보고 그 탭을 켠다(panes.ts syncSessApps). */
 export function preferSessAppTab(sid: string): void {
@@ -58,6 +59,7 @@ export function preferSessAppTab(sid: string): void {
     const all = m && typeof m === 'object' ? m : {};
     all[sid] = { ...(all[sid] && typeof all[sid] === 'object' ? all[sid] : {}), side: SESSAPP_TAB };
     localStorage.setItem(PANE_ACT_KEY, JSON.stringify(all));
+    paneSyncTouch();
   } catch (_) { /* 기록을 못 남겨도 화면은 선다 — 코멘트 층이 앱 탭을 다시 부른다 */ }
 }
 /** «그 앱 탭을 보여 달라» — 곁칸 [앱]에서 **이미 붙은** 앱을 다시 눌렀을 때(새로 붙은 게 아니라 셸이 스스로는 안 켠다).

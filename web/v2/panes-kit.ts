@@ -4,7 +4,7 @@
 import { showCtxMenu, type CtxOpts, type CtxRow } from './ctx-menu.js';   // #3784 우클릭 메뉴 엔진
 import { TOKEN_KEY, el, sv } from '../core.js';
 import { EMBEDDED } from './embed.js';
-import { deviceStore } from './shell-prefs.js';
+import { PANE_ED_PATH_KEY, PANE_ED_TABS_KEY, PANE_KDOC_KEY, paneSyncTouch } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버 — 열쇠 한 벌 · 고치면 알린다
 import { tabNum, type TabKey } from '../lib/tab-key.js';
 import { noteViewerList, viewerListOf } from '../lib/pane-tabs.js';   // #5577 세션마다 열어 둔 뷰어 탭의 저장 꼴
 import { iconPath } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
@@ -217,7 +217,7 @@ export const KDOC_EVT = 'pn-kdoc-open';
 /** 지식 문서 탭이 펴 둔 문서 — 프로젝트마다 · 탭마다. 지식은 프로젝트의 세션들이 같이 보는 공용물이라(자료와 같다) 세션이 아니라
  *  프로젝트로 기억한다 — 배치(어느 탭이 떠 있나)도 프로젝트 공용이라 다른 세션에서 열어도 그 탭이 같은 문서를 편다.
  *  t = 마지막으로 본 제목(부품이 서기 전 탭 이름 · 닫은 탭 되살리기). 끼워 넣은 판은 이 판 안에서만 기억한다(바깥 사람의 것을 덮지 않는다). */
-export const KDOC_KEY = deviceStore('pn_kdoc_v1');   // 프로젝트 번호로 키를 잡으므로 워크스페이스별(#1875 — 배치와 같다)
+export const KDOC_KEY = PANE_KDOC_KEY;   // 프로젝트 번호로 키를 잡으므로 워크스페이스별(#1875 — 배치와 같다) · 서버와 맞춘다(#6256 pane-sync)
 type KdocMem = { n: string; t?: string };
 const embeddedKdocs = new Map<string, KdocMem>();
 const kdocSlot = (pid: number, slot: TabKey): string => pid + ':' + slot;
@@ -239,6 +239,7 @@ export function rememberKdoc(pid: number, slot: TabKey, name: string, title?: st
     const m = readKdocs();
     if (v) m[k] = v; else delete m[k];
     localStorage.setItem(KDOC_KEY, JSON.stringify(m));
+    paneSyncTouch();
   } catch (_) { /* 저장이 막혀도 지금 떠 있는 탭은 그대로다 */ }
 }
 /** «[자료] 칸을 이 폴더로» — 셸(panes.ts ourLinkRun)이 이 곁칸 프로젝트의 폴더 링크를 받으면 칸을 세운 뒤 곁칸 한 벌 안에서 쏜다
@@ -246,8 +247,8 @@ export function rememberKdoc(pid: number, slot: TabKey, name: string, title?: st
  *  칸이 막 생겼으면 신호보다 늦게 들을 수 있어 filesPending 에도 적어 둔다(칸이 생길 때 읽고 지운다). */
 export const FILES_TO_EVT = 'pn-files-to';
 export const filesPending = new WeakMap<HTMLElement, string>();
-/** 어떤 파일을 펴 두었나 — 세션마다 따로(곁칸 부품은 그 세션의 것). */
-export const ED_PATH_KEY = 'pn_ed_path';
+/** 어떤 파일을 펴 두었나 — 세션마다 따로(곁칸 부품은 그 세션의 것). 서버와 맞춘다(#6256 pane-sync — 다른 기기에서 같은 세션을 열면 같은 파일). */
+export const ED_PATH_KEY = PANE_ED_PATH_KEY;
 /** 그 부품 인스턴스의 저장 열쇠 — 첫 탭은 세션 열쇠 **그대로**(옛 기억을 그대로 물려받는다),
  *  둘째부터 `#n` 이 붙는다. 두 뷰어가 각자 다른 파일을 펴 두려면 기억도 탭마다 갈라져야 한다(#762). */
 export const slotStoreKey = (mem: string, slot: TabKey): string => (tabNum(slot) >= 2 ? mem + '#' + tabNum(slot) : mem);
@@ -264,12 +265,13 @@ export function rememberViewerPath(mem: string, slot: TabKey, path: string): voi
     const m = JSON.parse(localStorage.getItem(ED_PATH_KEY) || '{}') || {};
     m[k] = String(path || '');
     localStorage.setItem(ED_PATH_KEY, JSON.stringify(m));
+    paneSyncTouch();
   } catch (_) { /* 저장이 막혀도 알림으로 지금 떠 있는 칸은 바뀐다 */ }
 }
 
 /** 세션마다 열어 둔 뷰어 탭(#5577) — 세션을 갈아 끼우면 그 세션이 열어 두었던 뷰어 탭이 돌아온다(lib/pane-tabs viewerTabsFor).
  *  끼워 넣은 판은 이 판 안에서만 기억한다(바깥 사람의 목록을 덮어쓰지 않는다 — rememberViewerPath 와 같은 이유). */
-export const ED_TABS_KEY = 'pn_ed_tabs';
+export const ED_TABS_KEY = PANE_ED_TABS_KEY;   // 서버와 맞춘다(#6256 pane-sync)
 let embeddedViewerLists: Record<string, TabKey[]> = {};
 export function viewerTabsOf(mem: string): TabKey[] | null {
   if (EMBEDDED) return viewerListOf(embeddedViewerLists, mem);
@@ -280,7 +282,9 @@ export function noteViewerTabs(mem: string, keys: readonly TabKey[]): void {
   try {
     let st: any = null;
     try { st = JSON.parse(localStorage.getItem(ED_TABS_KEY) || 'null'); } catch (_) { st = null; }   // 망가진 값은 새로 시작한다
-    localStorage.setItem(ED_TABS_KEY, JSON.stringify(noteViewerList(st, mem, keys)));
+    const next = JSON.stringify(noteViewerList(st, mem, keys));
+    //  같은 목록을 다시 적는 일이 잦다(saveLayout 마다) — 글자가 같으면 쓰지도 알리지도 않는다.
+    if (next !== localStorage.getItem(ED_TABS_KEY)) { localStorage.setItem(ED_TABS_KEY, next); paneSyncTouch(); }
   } catch (_) { /* 저장이 막혀도 이번 화면의 탭은 그대로다 */ }
 }
 

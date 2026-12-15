@@ -20,7 +20,8 @@ import { hasBrowserSurface } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
 import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
-import { type BTab, answerDialog, answerHandoff, dismissDialogs, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused } from './browser-tabs.js';
+import { type BTab, answerDialog, answerHandoff, dismissDialogs, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused, storedUrls } from './browser-tabs.js';
+import { PANE_WEB_URL_KEY, paneSyncTouch, safeWebUrl } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버 — 웹 주소 · 뷰어 파일을 고치면 알린다
 import { dialogHeadText, dialogKeyAction } from './browser-host-kit.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
 import { filesPart } from './panes-files.js';
 import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세션 작업 폴더 칸(프로젝트 없는 세션의 «자료»)
@@ -100,6 +101,9 @@ export interface PartCtx {
   trailHeadCut?: () => boolean;
   /** 그 세션에만 딸리는 값의 저장 열쇠 — 세션이 있으면 세션, 없으면(새 세션 자리) 프로젝트로 떨어진다. */
   memKey: () => string;
+  /** #6256 다른 기기 · 창에서 이 탭의 **내용**(웹 주소 · 뷰어 파일 · 지식 문서)이 바뀌었을 수 있다 — 저장값을 다시 읽어 다르면 따라가라.
+   *  사람이 이 창에 돌아왔을 때만 불린다(pane-sync 머리말 — 떠 있는 페이지를 몰래 옮기지 않는다). 돌려주는 함수로 끊는다. 없으면 받지 않는다. */
+  onContent?: (fn: () => void) => (() => void);
   /** **이 곁칸 한 벌의 뿌리**. 부품끼리의 신호는 여기서만 오간다 — `document` 에 뿌리면 열려 있는 **모든
    *  세션 탭**의 곁칸이 함께 받는다(실측 2026-08-21: 미리보기 한 번 눌렀더니 두 세션 탭의 웹 칸이 같이
    *  갈아 끼워지고 저장값에도 두 세션 키가 모두 박혔다). 값은 세션마다 갈라 두었는데 신호를 문서 전체로
@@ -597,8 +601,8 @@ function archivePart(ctx: PartCtx): Part {
 //  ⚠ 정직하게 말해 둘 것 — 많은 사이트가 남의 창 안에 뜨는 것을 스스로 막는다(X-Frame-Options·CSP).
 //   그건 우리가 뚫을 수 있는 것이 아니고(뚫으려면 서버가 남의 페이지를 대신 받아 오는 프록시가 되어야 하는데,
 //   그건 로그인도 깨지고 보안상 열어서는 안 되는 문이다). 그래서 **빈 화면이면 새 탭으로**를 그 자리에 둔다.
-/** 웹 칸에 실린 주소의 저장 열쇠 — 세션마다 따로다(webPart 와 같은 규칙을 써야 서로 어긋나지 않는다). */
-const WEB_URL_KEY = 'pn_web_url';
+/** 웹 칸에 실린 주소의 저장 열쇠 — 세션마다 따로다(webPart 와 같은 규칙을 써야 서로 어긋나지 않는다). 서버와 맞춘다(#6256 pane-sync). */
+const WEB_URL_KEY = PANE_WEB_URL_KEY;
 /** 밖(다른 부품)에서 웹 칸에 주소를 싣는 유일한 통로.
  *  ⚠ 저장을 **먼저** 한 다음 알린다 — 칸이 아직 없으면 셸이 그때 만드는데, 새로 만들어진 웹 칸은
  *   이벤트를 이미 놓친 뒤라 저장된 값에서 주소를 읽는다(둘 중 하나만 하면 '처음 한 번'이 조용히 안 먹는다).
@@ -610,7 +614,7 @@ export function openInWebPart(ctx: PartCtx, url: string): void {
   try {
     const m = JSON.parse(localStorage.getItem(WEB_URL_KEY) || '{}') || {};
     m[ctx.slotKey()] = u;
-    if (!EMBEDDED) localStorage.setItem(WEB_URL_KEY, JSON.stringify(m));
+    if (!EMBEDDED) { localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); paneSyncTouch(); }
   } catch (_) { /* 저장이 막혀도 아래 알림으로 지금 떠 있는 칸은 바뀐다 */ }
   ctx.paneRoot().dispatchEvent(new CustomEvent(WEB_OPEN_EVT, { detail: { url: u } }));
 }
@@ -785,7 +789,7 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
     //  여기서 저장하면 바깥 사람이 그 세션에서 보던 주소를 덮어쓴다.
     if (EMBEDDED) return;
     const m = store(); m[keyOf()] = u;
-    try { localStorage.setItem(KEY, JSON.stringify(m)); } catch (_) { /* noop */ }
+    try { localStorage.setItem(KEY, JSON.stringify(m)); paneSyncTouch(); } catch (_) { /* noop */ }
   };
   const go = (raw?: string): void => {
     const u = norm(raw ?? input.value);
@@ -917,6 +921,15 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
   zoom.apply();
   if (live) frame.addEventListener('dom-ready', () => zoom.apply());
   const offSess = ctx.onSession(() => { adopt(); zoom.apply(); });
+  //  #6256 다른 기기에서 이 탭의 주소가 바뀌었다(사람이 이 창에 돌아왔다) — 그 주소로. 재운 칸은 깰 때 그 주소로 깨운다.
+  //   주소칸에 치는 중이면 뺏지 않는다. 저장값은 http(s) 만 싣는다(pane-sync 머리말 ⚠).
+  const offContent = ctx.onContent?.(() => {
+    const u = safeWebUrl(store()[keyOf()]);
+    if (!u) return;
+    if (asleep) { asleep = u; input.value = u; return; }
+    if (document.activeElement === input) return;
+    if (u !== (frame.getAttribute('src') || '')) adopt();
+  }) ?? null;
 
   // ── 안 보이면 재운다 (원준 2026-08-21 신고: "웹에 뭘 띄워 놓으면 그 다음부터 랙이 걸린다") ─────────
   //  프레임 안 페이지는 **칸을 안 보고 있어도 계속 돈다** — 타이머·폴링·애니메이션·영상이 그대로 살아서
@@ -975,6 +988,7 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
     tick: () => { if (visible()) { hiddenSince = 0; wake(); } },
     destroy: () => {
       offSess();
+      offContent?.();
       zoom.destroy();
       window.clearInterval(watch);
       evtHost.removeEventListener(WEB_OPEN_EVT, onOpen);
@@ -1160,6 +1174,18 @@ function liveWebPart(ctx: PartCtx): Part {
   }
   adopt();
   const offSess = ctx.onSession(() => adopt());
+  //  #6256 다른 기기에서 이 탭의 주소가 바뀌었다(사람이 이 창에 돌아왔다) — 그 주소로. 재운 탭은 깰 때 그 주소로.
+  //   ⚠ AI 가 이 탭을 쓰고 있거나(조작 중 · 1분 안) 사람에게 넘긴 일 · 페이지 대화상자가 걸려 있으면 옮기지 않는다 — 그 일의 페이지를 뺏는다.
+  //   주소칸에 치는 중이어도 뺏지 않는다. 저장값은 http(s) 만 싣는다(pane-sync 머리말 ⚠).
+  const offContent = ctx.onContent?.(() => {
+    const u = safeWebUrl(storedUrls()[key]);
+    const t = getTab(key);
+    if (!u || !t || u === t.url) return;
+    if (t.aiBusy > 0 || (t.aiAt > 0 && Date.now() - t.aiAt < 60_000) || t.handoff || t.dialogs.length) return;
+    if (t.asleep) { t.asleep = u; t.url = u; sync(); return; }
+    if (document.activeElement === input) return;
+    go(u);
+  }) ?? null;
   //  탭 목록이 바뀌면(만들기·없애기) 내 탭이 아직 그 탭인지 본다 — 없어졌거나 갈렸으면 다시 붙인다(빈 자리로 남지 않게).
   const offTabs = onTabEvent((ev) => {
     if (ev.type === 'tabs') { if (!adopting && getTab(key) !== docked) adopt(); return; }
@@ -1188,7 +1214,7 @@ function liveWebPart(ctx: PartCtx): Part {
     root,
     tick: () => sync(),
     destroy: () => {
-      offSess(); offTabs();
+      offSess(); offTabs(); offContent?.();
       window.clearInterval(aiTimer);
       if (release) { release(); release = null; }
       zoom.destroy();
@@ -1336,7 +1362,7 @@ function viewerPart(ctx: PartCtx): Part {
   // 무엇을 열어 두었나도 **세션마다** 따로 — 자료(파일 자체)는 프로젝트 공용이지만, '내가 지금 뭘 펴 놨나'는 내 세션의 것이다.
   const remember = (p2: string): void => {
     if (EMBEDDED) return;   // 끼워 넣은 판 — 바깥 사람이 펴 둔 파일을 덮어쓰지 않는다
-    try { const m = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; m[ctx.slotKey()] = p2; localStorage.setItem(KEY, JSON.stringify(m)); } catch (_) { /* noop */ }
+    try { const m = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; if (m[ctx.slotKey()] === p2) return; m[ctx.slotKey()] = p2; localStorage.setItem(KEY, JSON.stringify(m)); paneSyncTouch(); } catch (_) { /* noop */ }
   };
   const remembered = (): string => {
     try { return (JSON.parse(localStorage.getItem(KEY) || '{}') || {})[ctx.slotKey()] || ''; } catch (_) { return ''; }
@@ -1734,6 +1760,12 @@ function viewerPart(ctx: PartCtx): Part {
     if (ed) return;   // 고치는 중 — 저장 안 한 글을 뺏지 않는다(위 머리말이 약속한 것)
     openRemembered();
   });
+  //  #6256 다른 기기에서 이 탭에 다른 파일을 폈다(사람이 이 창에 돌아왔다) — 그 파일로. 고치는 중이거나 세션 폴더의 파일(src)을 보고 있으면 그대로 둔다.
+  const offContent = ctx.onContent?.(() => {
+    if (ed || src) return;
+    const r = remembered();
+    if (r && r !== path) openRemembered();
+  }) ?? null;
 
   // ── 살아 있는 미리보기 (#762, 원준 2026-09-04: "우측에서 바로 수정하고 있으면 실시간 반영") ─────────
   //  세션이 시안(HTML)·PDF 를 고치는 동안 사람은 왼쪽 뷰어를 본다. 바뀔 때마다 새로고침을 누르게 하면 그 화면은
@@ -1774,7 +1806,7 @@ function viewerPart(ctx: PartCtx): Part {
     //  8초 틱에 할 일이 없다(#4135) — 목록을 안 그리고, 살아 있는 미리보기는 위 HEAD 감시(1.5초)가 맡는다. 종전엔 여기서
     //  매니페스트를 받아 목록을 통째로 다시 그렸고(미리보기 전부 다시 받음), 그 요청이 서버의 AGENTS.md 재작성을 또 불렀다.
     tick: () => { /* noop */ },
-    destroy: () => { offSess(); zoom.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
+    destroy: () => { offSess(); offContent?.(); zoom.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
   };
 }
 
