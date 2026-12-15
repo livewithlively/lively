@@ -143,8 +143,10 @@
 .livc-tui .tui-code { font: inherit; background: none; border: 0; border-radius: 0; padding: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tui-fg); }
 .livc-tui .tui-code-plain { color: var(--tui-code); }
 .livc-tui .livc-said .md pre.tui-code-plain code { color: var(--tui-code); }
-/* 표 — 상자 글자(┌─┬─┐)로 그린 줄들. 칸 폭은 글자 수로 맞췄으므로 줄을 바꾸지 않는다. */
+/* 표 — 상자 글자(┌─┬─┐)로 그린 줄들. 칸 폭은 글자 수로 맞췄으므로 줄을 바꾸지 않는다.
+   그래도 칸보다 넓으면(가장 좁은 꼴도 안 들어가는 폭) 표 한 덩이(.tui-tbl)만 가로로 굴린다 — 글은 화면 폭에서 꺾인다(#6240). */
 .livc-tui .tui-tl { white-space: pre; }
+.livc-tui .tui-tbl { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .livc-tui .livc-said .md p { margin: 0; line-height: inherit; }
 .livc-tui .livc-said .md h1, .livc-tui .livc-said .md h2, .livc-tui .livc-said .md h3,
 .livc-tui .livc-said .md h4, .livc-tui .livc-said .md h5, .livc-tui .livc-said .md h6 { font: inherit; font-weight: 700; margin: 0; letter-spacing: inherit; color: inherit; border: 0; padding: 0; }

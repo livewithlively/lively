@@ -228,7 +228,11 @@ body[data-route="liv"] main { flex: 1; min-height: 0; max-width: none; margin: 0
     살아있음=mint-deep, 실패=coral-text, 이 구역에서 채운 것은 [보내기] 하나. */
 :root { --livc-mono: 'D2Coding', ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
 
-.livc-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* min-width: 0 — 가로 flex(.sc-chat 등)에 든 이 틀의 기본 min-width:auto 는 **내용 폭**이다. 줄을 안 바꾸는 것(코드 블록 ·
+   tui 표 줄 · white-space: pre) 하나가 화면보다 길면 대화창 틀 전체가 그 폭으로 늘어나, 글도 그 넓은 폭에서 꺾여 오른쪽이
+   통째로 잘렸다(#6240 실측: 412px 폰에서 긴 코드 한 줄 → 틀 1146px · 글줄 131개 중 93개가 화면 밖). 넓은 것은 제 칸에서
+   가로로 굴린다(코드 = pre overflow-x · 표 = .tui-tbl) — 틀은 늘 화면 폭이다. */
+.livc-wrap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* 일지는 **아래에서 쌓인다.** 첫 항목을 바닥에 붙여 쓰는 자리(입력칸) 바로 위에서 시작하게 한다 —
    위로 붙이면 아래가 통째로 비고, 가운데 띄우면 '빈 채팅앱'이 된다. 남는 공백은 위에 둔다. */
 .livc-list { flex: 1; min-height: 0; overflow: auto; padding: 20px 22px 8px;
