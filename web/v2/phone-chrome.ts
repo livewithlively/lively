@@ -63,7 +63,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     const d = (event as CustomEvent).detail;
     if (d?.version !== 1 || d.documentId !== phoneDocumentId) return;
     root.classList.toggle('v2-native-header', d.headerVisible === true);
-    if (Number.isFinite(d.safeAreaTop)) root.style.setProperty('--v2-native-safe-top', `${Math.max(0, d.safeAreaTop)}px`);
+    if (Number.isFinite(d.safeAreaTop)) { const top = `${Math.max(0, d.safeAreaTop)}px`; root.style.setProperty('--v2-native-safe-top', top); document.documentElement.style.setProperty('--v2-phone-overlay-top', d.terminal ? top : '0px'); }
   });
   window.addEventListener('lively:native-dock-select', (event) => {
     const d = (event as CustomEvent).detail;

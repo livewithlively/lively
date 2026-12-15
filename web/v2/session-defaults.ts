@@ -143,10 +143,11 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
 
     const box = el('div', { class: 'ov-box v2-def-box', role: 'dialog', 'aria-modal': 'true', 'aria-label': '새 세션 기본값' },
       el('div', { class: 'ov-head' }, el('h3', { text: '새 세션 기본값' }), close),
-      el('p', { class: 'v2-def-lead', text: '홈과 프로젝트의 [시키기]로 여는 모든 새 세션에 적용돼요. 하나만 다르게 열려면 「새 AI 세션」 폼을 쓰세요.' }),
-      field('라이블리 모드', HELP.mode, modeSeg.el),
-      field('실행 승인', HELP.approve, okSeg.el, okHint),
-      visAxisOn('session_cap') ? field('작업 기록 범위', HELP.vis, visSel, visHint) : null,
+      el('div', { class: 'v2-def-body' },
+        el('p', { class: 'v2-def-lead', text: '새 세션에 기본으로 적용할 실행 방식을 정해요.' }),
+        field('라이블리 모드', HELP.mode, modeSeg.el),
+        field('실행 승인', HELP.approve, okSeg.el, okHint),
+        visAxisOn('session_cap') ? field('작업 기록 범위', HELP.vis, visSel, visHint) : null),
       el('div', { class: 'v2-def-acts' }, cancel, save));
     const back = el('div', { class: 'ov-back ov-confirm-back' }, box);
     back.addEventListener('click', (e) => { if (e.target === back) finish(false); });

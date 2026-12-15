@@ -1997,7 +1997,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       el('header', { class: 'v2me-h' },
         el('div', { class: 'v2me-h-txt' },
           el('div', { class: 'v2me-h-name', text: nm }),
-          el('div', { class: 'v2me-h-sub', text: [target.projectName || '', '#' + String(target.id).slice(0, 8)].filter(Boolean).join(' · ') })),
+          el('div', { class: 'v2me-h-sub sc-settings-sub', text: [target.projectName || '', ...(matchMedia('(max-width: 640px)').matches ? [] : ['#' + String(target.id).slice(0, 8)])].filter(Boolean).join(' · ') })),
         el('button', { class: 'v2me-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: close },
           sv('svg', { viewBox: '0 0 24 24', class: 'v2me-x-ic', 'aria-hidden': 'true' },
             sv('path', { d: 'M6 6l12 12' }), sv('path', { d: 'M18 6 6 18' })))),
