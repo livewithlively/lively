@@ -25,7 +25,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { directConnect, rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, appOpenUrl, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directOpenUrl, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directOpenUrl, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -82,7 +82,7 @@ export interface HubDrive {
    *  busy — 일하는 중이거나 화면에 질문을 띄웠다(모르면 null) · handoff — 이 컴퓨터의 그 세션 브라우저 탭이 사람에게 넘어와 있다.
    *  가져오기를 여는 것만으로 도우미를 새로 띄우지 않는다 — 이미 떠서 일하거나 사람을 기다리는 것만 그 창을 세운다.
    */
-  helper?(): { sessionId: string; busy: boolean | null; handoff: boolean } | null;
+  helper?(): { sessionId: string; busy: boolean | null; handoff: boolean; closed?: boolean; prompt?: string } | null;
   /** (#5999) 도우미의 사정이 바뀌었을 수 있다(브라우저 넘김이 뜨거나 걷혔다) — 화면이 곧 다시 본다. 돌려준 함수로 끊는다. */
   watch?(fn: () => void): () => void;
   /**
@@ -2100,7 +2100,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   function lookHelper(fresh: boolean): void {
     if (gone || !drive || !drive.helper || onb || !groups) return;
     if (sheet || booting || sending || resuming || modalOpen || starting.size > 0 || planLive()) return;
-    let h: { sessionId: string; busy: boolean | null; handoff: boolean } | null = null;
+    let h: ReturnType<NonNullable<HubDrive['helper']>> = null;
     try { h = drive.helper(); } catch (_) { h = null; }
     const shut = RUN.shut;
     if (!h || !h.sessionId) return;
@@ -2113,9 +2113,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  세운다 — 차례 없는 연결의 창으로(끝난 차례의 자국은 걷는다). 이 화면이 맡겨 두고 창만 닫았던 세션이면 그 연결 그대로다(맡긴 말을 안다).
     //   그 밖은 이 화면이 맡긴 말이 없다(이어 하기는 앱을 정하지 않은 말로 하고, 화면이 닫아 달라고 부르지 않는다).
     if (RUN.plan.length) resetPlan();
-    if (RUN.sessionId !== sid) { RUN.say = null; RUN.what = ''; RUN.own = false; }
+    //   맡긴 말은 그 도우미의 마지막 지시에서 되찾는다(가져오기가 맡긴 꼴일 때만) — [이어서 하기] 가 같은 연결을 이어 간다.
+    if (RUN.sessionId !== sid) { RUN.say = connectSayFrom(h.prompt); RUN.what = ''; RUN.own = false; }
     RUN.said = null;
     RUN.sessionId = sid; RUN.talk = true; RUN.seen = sid; RUN.shut = null; RUN.from = null;
+    //  넘김을 남긴 채 이미 닫힌 도우미 — 쉬는 중으로 세운다(대화 없이 로그인하던 브라우저 · [이어서 하기]). [완료] 를 누르면 저절로 이어 간다.
+    if (h.closed === true) RUN.closed = sid;
     restErr = ''; quietAt = 0;
     help = true; sheet = 'open';
     paint();

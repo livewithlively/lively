@@ -100,6 +100,8 @@
 //        다리에 새 함수가 없다(옛 셸 · alive · helper · unheard 없음) → 화면이 닫은 뒤의 쉬는 중 · 이어 하기는 그대로 된다(사라진 세션은 종전대로 걷는다 — G6)
 //   RC10 ★ 세션 행이 목록에서 사라졌다(그 컴퓨터가 끊겼다) — 잠깐이면 그대로 · 1분 이어지면 쉬는 중(브라우저 그대로) / 그사이 돌아오면 처음부터 다시 센다
 //   RC11 ★ 이어 하기의 말에 앞 도우미의 마지막 말이 실린다(말로 묻고 닫힌 도우미의 물음이 사라지지 않는다) / 차례 없는 연결의 머리말은 «멈춤» 이 아니다 · 차례 있는 연결은 «잠시 멈춤»
+//   RC12 ★ 가져오기를 열기 전에 도우미가 넘김을 남기고 닫혔다 → 쉬는 중으로 선다(맡기기 0 · 대화 없음 · 브라우저 있음) · [완료] → 그 연결의 말로 이어 간다 ·
+//        그만두면 다시 서지 않는다 / 맡긴 말을 모르면(빈 값) 앱을 정하지 않은 말
 //   빨강 증명(2026-12-15): 고치기 전 소스(SRC_ROOT=<origin/main 을 푼 폴더>)로 RA1~RB4 · RC1~RC9 17행이 빨강(RB5 는 종전 동작을 지키는 행이라 앞뒤 모두 초록).
 //    가드마다 한 줄씩 깬 변이(복사한 나무에서)로 행을 짚었다 — 닫은 세션 · 처음 설정 · 열린 창 · 쉬는 중/모름 가드 → RA3 / 사람이 닫은 창 · 새로 세움 예외 → RA4 /
 //    «잠깐» 25초 · 40초 → RB1 / 모르면 쉬는 것으로 · 넘김 · 물음 중에도 센다 → RB2 / 창 닫기의 일하는 중 · 방금 [완료] · 넘김 가드 → RB4 / 이어받은 도우미도 닫는다 → RB5 /
@@ -1434,6 +1436,23 @@ async function PAGE_MAIN() {
       const r = { brief, again, gone: rs(), b: D.bDestroy, calls: closes().length, toast: toasts() };
       srv = base(); return r;
     });
+    await step("rc12", async () => {
+      const PROMPT = "라이블리 liv-connect 스킬로 구글을 ChatGPT 로 연결해 줘.";
+      const D = mkDriveX(); D.live = { sessionId: "box-9", busy: false, handoff: true, closed: true, prompt: PROMPT }; D.aliveBy["box-9"] = false; srv = base();
+      await mount("normal", { drive: D, userId: "u-rc12" }); await sleep(300);
+      const atOpen = { ...rs(), starts: D.start.length, session: D.session.length, calls: closes().length };
+      D.sid = "box-10"; const took = D.pressed("box-9", true); await sleep(500);
+      const done = { ...rs(), starts: D.start.map((x) => x.text), sids: D.sids.slice() };
+      const D2 = mkDriveX(); D2.live = { sessionId: "box-8", busy: false, handoff: true, closed: true }; D2.aliveBy["box-8"] = false; srv = base();
+      await mount("normal", { drive: D2, userId: "u-rc12b" }); await sleep(300);
+      await press(q(".cnh-rest-x"), 200); await sleep(LOOK * 2 + 500);
+      const quit = { ...rs(), starts: D2.start.length };
+      const D3 = mkDriveX(); D3.live = { sessionId: "box-7", busy: false, handoff: true, closed: true }; D3.aliveBy["box-7"] = false; srv = base();
+      await mount("normal", { drive: D3, userId: "u-rc12c" }); await sleep(300);
+      D3.sid = "box-11"; await press(q(".cnh-rest-go"), 500);
+      const r = { PROMPT, atOpen, took, done, quit, blind: D3.start.map((x) => x.text) };
+      srv = base(); return r;
+    });
     await step("rc11", async () => {
       const D = mkDriveX(); await restGo(D, "u-rc11", "어느 메일함을 붙일까요?");
       const head = q(".cnh-now-h")?.textContent ?? null;
@@ -2182,6 +2201,14 @@ t("RC10 ★ 세션 행이 목록에서 사라졌다 — 잠깐이면 그대로 �
   const r = got("rc10");
   assert.deepEqual([pick(r.brief), pick(r.again)], [STOOD("box-1"), STOOD("box-1")], "★ 목록이 잠깐 비었을 뿐인데 창을 쉬는 중으로 바꿨다(또는 돌아온 뒤에도 이어서 셌다)");
   assert.deepEqual([pick(r.gone), r.b, r.calls, r.toast], [RESTING, 0, 0, ""], "★ 행이 사라진 지 1분이 넘었는데 끊긴 대화가 선 채 누를 것이 없다");
+});
+t("RC12 ★ 가져오기를 열기 전에 닫힌 도우미가 남긴 로그인 — 쉬는 중으로 선다 · [완료] 로 그 연결을 이어 간다 · 그만두면 다시 안 선다", () => {
+  const r = got("rc12");
+  assert.deepEqual([pick(r.atOpen), r.atOpen.starts, r.atOpen.session, r.atOpen.calls], [RESTING, 0, 0, 0], "★ 로그인 화면은 남아 있는데 창도 [이어서 하기] 도 없다(또는 저절로 다시 시작했다)");
+  assert.deepEqual([r.took, pick(r.done), r.done.sids], [[true], STOOD("box-10"), ["box-9"]], "★ [완료] 를 눌러도 이어 가지 않는다");
+  assert.equal(r.done.starts.length, 1); assert.ok(r.done.starts[0].startsWith(r.PROMPT + RESUME), `★ 무슨 연결이었는지 잃었다: ${r.done.starts[0]}`);
+  assert.deepEqual([r.quit.sheet, r.quit.go, r.quit.x, r.quit.starts], [false, false, false, 0], "★ 그만둔 창이 3초마다 다시 선다");   // 감춘 창 안에 남은 요소는 보지 않는다(RC6 과 같다)
+  assert.ok(r.blind.length === 1 && r.blind[0].includes("외부 앱 연결 도와줘"), "맡긴 말을 모를 때의 말이 없다");
 });
 t("RC11 ★ 이어 하기의 말에 앞 도우미의 마지막 말이 실린다 · 차례 없는 연결의 머리말은 «멈춤» 이 아니다", () => {
   const r = got("rc11");

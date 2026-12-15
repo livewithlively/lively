@@ -165,7 +165,15 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
   //   UH7 ★ 배선(호스트) — 못 넣었을 때 받을 곳에 먼저 묻고(세션 id · done), 받았으면 알림을 띄우지 않는다
   //   UH8 ★ 배선(셸) — 가져오기 화면의 다리가 이 받을 곳 · 탭 사건 · 살아 있는 도우미 · 떠 있나를 준다
   {
-    const { onUnheardHandoff, takeUnheardHandoff } = await import(join(root, "public/app/lib/helper-sessions.js"));
+    const { onUnheardHandoff, takeUnheardHandoff, pickHelper } = await import(join(root, "public/app/lib/helper-sessions.js"));
+    //  UH9 ★ 가져오기가 보여 줄 도우미 고르기 — 떠 있는 것 먼저 · 없으면 넘김을 남기고 닫힌 **가장 최근** 것만
+    const hr = (id, createdAt, o = {}) => ({ id, createdAt, up: false, busy: false, handoff: false, prompt: "", ...o });
+    const pk = (...rows) => { const p = pickHelper(rows); return p ? [p.sessionId, p.closed, p.handoff, p.busy] : null; };
+    eq(pk(), null, "UH9 도우미 없음");
+    eq(pk(hr("a", 1, { up: true }), hr("b", 2, { up: true, busy: true }), hr("c", 3, { up: true, handoff: true })), ["c", false, true, false], "UH9 떠 있는 것 — 넘김 → 일함 → 맨 앞");
+    eq(pk(hr("old", 1, { up: true }), hr("new", 2, { handoff: true })), ["old", false, false, false], "UH9 떠 있는 것이 있으면 닫힌 것을 보지 않는다");
+    eq(pk(hr("old", 1), hr("new", 2, { handoff: true, busy: true })), ["new", true, true, false], "UH9 ★ 넘김을 남기고 닫힌 최근 도우미 — 닫혔으니 일하는 중이 아니다");
+    eq(pk(hr("new", 2), hr("old", 1, { handoff: true })), null, "UH9 ★ 더 옛 도우미가 남긴 넘김은 되살리지 않는다(그 뒤 끝낸 연결이다)");
     eq(takeUnheardHandoff("box-1", { done: true }), false, "UH1 받을 곳이 없으면 안 받는다(종전 알림)");
     const seen = [];
     const offA = onUnheardHandoff((sid, r) => { seen.push(["a", sid, r.done]); return sid === "box-1"; });
@@ -191,7 +199,7 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
     const drive = main.slice(main.indexOf("function hubDrive(): HubDrive | null {"), main.indexOf("/** 목록에 세우는 세션인가"));
     ok(/unheard: \(take\) => onUnheardHandoff\(take\),/.test(drive), "UH8 ★ 가져오기 화면의 다리가 받을 곳을 건다");
     ok(/watch: \(fn\) => onTabEvent\(\(ev\) => \{ if \(ev\.type === 'handoff' \|\| ev\.type === 'tabs'\) fn\(\); \}\),/.test(drive), "UH8 넘김이 뜨거나 걷히면 가져오기 화면에 알린다");
-    ok(/helper: \(\) => \{\s*\n\s*if \(!data\.loadedAt\) return null;/.test(drive) && /\(data\.hidden \?\? \[\]\)\.filter\(\(s\) => s\.live && s\.alive\)/.test(drive) && /tabsOfSession\(s\.id\)\.some\(\(t\) => !!t\.handoff\)/.test(drive),
+    ok(/helper: \(\) => \{\s*\n\s*if \(!data\.loadedAt\) return null;/.test(drive) && /return pickHelper\(\(data\.hidden \?\? \[\]\)\.map\(/.test(drive) && /up: !!\(s\.live && s\.alive\)/.test(drive) && /createdAt: s\.createdAt \?\? 0/.test(drive) && /tabsOfSession\(s\.id\)\.some\(\(t\) => !!t\.handoff\)/.test(drive),
       "UH8 ★ 살아 있는 도우미는 숨은 목록의 떠 있는 행 · 넘김은 그 세션의 어느 탭이든 본다 · 목록을 못 읽었으면 모름");
     ok(/alive: \(sid\) => \{\s*\n\s*const s = data\.loadedAt \? findSess\(sid\) : undefined;\s*\n\s*return s \? !!\(s\.live && s\.alive\) : null;/.test(drive),
       "UH8 ★ 떠 있나 — 행이 멈췄다고 할 때만 거짓 · 목록을 못 읽었거나 행이 없으면 모름(방금 연 세션을 멈춘 것으로 보지 않는다)");

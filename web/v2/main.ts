@@ -115,7 +115,7 @@ import { startPaneSync } from './pane-sync.js';   // #6256 — 곁칸 상태(열
 import { startBrowserHost } from './browser-host.js';
 import { startVaultAutosave } from './vault-autosave.js';   // #5918 사람이 웹 칸에서 직접 로그인하면 앱이 «저장할까요?»   // #4993 AI 와 사람이 같이 쓰는 브라우저 — 게이트웨이 명령을 받는 자리
 import { NO_PROJECT_NAME, isSpentLoginSess, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
-import { onUnheardHandoff, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
+import { onUnheardHandoff, pickHelper, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, placeLivWork, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 
@@ -1451,13 +1451,14 @@ function hubDrive(): HubDrive | null {
     },
     //  (#5999 · 2026-12-15) 살아 있는 내 연결 도우미 — 숨은 목록(data.hidden)의 떠 있는 행. 서버가 «도우미» 표시를 그 사람의 기록으로 달아 내 것만 온다.
     //   둘 이상이면 사람이 눌러야 할 것(넘김)이 있는 것 → 일하는 것 → 맨 앞 순으로 하나. 넘김은 그 세션의 어느 탭이든 본다.
+    //   떠 있는 것이 없으면 넘김을 남긴 채 닫힌 가장 최근 도우미(closed) — 고르기는 pickHelper.
     helper: () => {
       if (!data.loadedAt) return null;
-      const rows = (data.hidden ?? []).filter((s) => s.live && s.alive).map((s) => {
-        const r = (s.raw || {}) as { working?: unknown; harnessWorking?: unknown; awaiting?: unknown; background?: unknown };
-        return { sessionId: s.id, busy: !!(r.working || r.harnessWorking || r.awaiting || r.background), handoff: tabsOfSession(s.id).some((t) => !!t.handoff) };
-      });
-      return rows.find((x) => x.handoff) ?? rows.find((x) => x.busy) ?? rows[0] ?? null;
+      return pickHelper((data.hidden ?? []).map((s) => {
+        const r = (s.raw || {}) as { working?: unknown; harnessWorking?: unknown; awaiting?: unknown; background?: unknown; lastPrompt?: unknown };
+        return { id: s.id, up: !!(s.live && s.alive), busy: !!(r.working || r.harnessWorking || r.awaiting || r.background), handoff: tabsOfSession(s.id).some((t) => !!t.handoff),
+          createdAt: s.createdAt ?? 0, prompt: typeof r.lastPrompt === 'string' ? r.lastPrompt : '' };
+      }));
     },
     //  넘김이 뜨거나 걷혔다 · 탭이 생기거나 사라졌다 — 가져오기 화면이 곧 다시 본다.
     watch: (fn) => onTabEvent((ev) => { if (ev.type === 'handoff' || ev.type === 'tabs') fn(); }),

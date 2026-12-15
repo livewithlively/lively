@@ -281,6 +281,16 @@ export function connectSayVia(label: string, provider: 'chatgpt'): string {
  *  «처음부터 다시» 가 아니라 «하던 것을 이어서» 라는 것과, 사람이 그사이 로그인을 마쳤을 수 있다는 것을 알려 준다(연결 스킬은 상태를 먼저 읽고 이어 간다).
  */
 export const SAY_RESUME = '앞서 하던 연결을 이어서 하는 거야. 내가 하던 로그인은 이미 마쳤을 수 있으니, 지금 연결 상태부터 확인하고 남은 것만 진행해 줘.';
+/**
+ * (#5999) 이 화면이 맡기지 않은 도우미의 마지막 지시에서 «맡긴 연결의 말» 을 되찾는다 — 가져오기가 맡기는 꼴일 때만. 이어 하기로 붙은 뒷말은 떼고
+ *  처음 말만 준다(거듭 붙지 않게). 다른 꼴([완료] 를 눌렀다는 말 · 사람이 따로 넣은 말)이면 null — 그때는 앱을 정하지 않은 말로 이어 간다.
+ */
+export function connectSayFrom(prompt: string | null | undefined): string | null {
+  const p = String(prompt ?? '').trim();
+  if (!p.startsWith('라이블리 liv-connect 스킬로 ')) return null;
+  const at = p.indexOf(SAY_RESUME);
+  return (at < 0 ? p : p.slice(0, at)).trim() || null;
+}
 /** (#5999) 이어 하기 말에 앞 도우미의 마지막 말을 옮길 때의 머리. */
 export const SAY_LAST = '앞서 돕던 도우미가 마지막으로 한 말은 이거야(참고만 하고, 다르면 지금 상태를 믿어 줘): ';
 /**
