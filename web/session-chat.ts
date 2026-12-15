@@ -336,17 +336,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  글자('대기 중'·'작업 중'…)는 뺐다 — 색이 이미 같은 말을 하고, 이 줄에서 사람이 가장 자주 읽는 것은 세션 이름이다.
   //  ⚠ 정보를 없애지는 않는다: 라벨을 점에 얹어 hover(title)·스크린리더(aria-label)로 그대로 읽힌다.
   const dot = el('span', { class: 'v2-dot', role: 'img' });
-  // 제목 = **pane 이름**(하네스가 써 두는 '지금 하는 일', 목록의 raw.title) — 상민님 2026-08-19.
-  //  화면 안에서 알고 싶은 것은 '이 세션이 지금 뭘 하고 있나'다.
-  //
-  //  ★ 세션 이름은 이 줄에 따로 두지 않는다(#1744, dev 213건 실측). 이름을 정하는 자리 9곳 중 사람이 정하는 건
-  //   사실상 새 세션 폼 하나뿐이고 — 홈 입력창은 첫 지시 앞 27자, 프로젝트에서 열면 프로젝트명이 기본값, 복원·위탁·
-  //   이어보기는 시스템 문구, 아무것도 안 주면 id 그대로 — 그 결과 **살아있는 세션의 38%·죽은 세션의 83%가
-  //   자동 생성 이름**이다(프로젝트명 에코 58%). 그 원본은 화면에 이미 다 있다: 프로젝트명은 옆 칩, 첫 지시는 대화
-  //   맨 위, id 는 주소. 반대로 pane 제목은 살아있는 세션의 88%에서 '지금 하는 일'을 말해 준다 —
-  //   실제로 세션을 구분해 주는 축은 그쪽이다(사이드바 side.ts sessText 가 같은 결론으로 먼저 걷어냈다).
-  //  ⚠ 이름 고치기(#1719)는 살아 있다 — pane 이름이 없으면(셸·방금 뜬 세션) 제목이 곧 세션 이름이라 **그 자리에서**
-  //   고치고, pane 이름이 제목을 차지했으면 [⋯ ▸ 세션 이름 바꾸기]가 같은 편집기를 제목 자리에 연다.
+  // 상단은 저장된 세션 이름을 우선한다(#6315). 이름이 없으면 pane 제목 → 대화 제목 → 하네스를 쓴다.
+  // 이름 고치기(#1719)는 제목 또는 [⋯ ▸ 세션 이름 바꾸기]에서 같은 편집기를 연다.
   const titleHost = el('span', { class: 'sc-titlebox' });
   let titleText = target.label;
   //  사람이 지은 이름인가(lib/sess-name.ts human) — 여기서 방금 고쳤으면 목록이 따라오기 전에도 참이다.
@@ -359,16 +350,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   // 이름을 안 주고 만든 세션은 이름이 **id 그대로**다(sessions.ts: label = cleanLabel(input.label) || id).
   //  그건 이름이 아니므로 화면에 쓰지 않는다 — 사이드바(side.ts isIdLabel)와 같은 판정.
   const idLabel = (x: string): boolean => isIdLabel(String(x || '').trim());
-  // ★이 줄의 이름은 사이드바 행과 **같은 규칙 한 벌**(lib/sess-name.ts)로 정한다(#3870, 원준 2026-09-30 «사이드바에 보이는
-  //  세션이름이랑 세션 위에 보이는 세션이름이 다르다»). 종전엔 여기 약한 사본이 있어, 이름 없는 세션에 첫 지시 60자를
-  //  이름으로 박아 두고 그게 pane 제목을 이겼다 — 사이드바는 pane 제목을 쓰는데. 재료도 같다: 이름(titleText — 방금
-  //  고친 이름이 목록보다 먼저 온다) · 하던 일(pane 제목 → 멈춘 세션은 대화 제목) · 하네스.
+  // 이름 판정과 이름 없는 세션의 대체는 공통 규칙을 쓴다. 상단에서는 프로젝트명 생략을 적용하지 않는다.
+  // #6315 — 에이전트가 저장한 이름도 프로젝트명과 같으면 남긴다. 사이드바의 생략 정책은 그대로 둔다.
   const face = () => sessNameFace({
     label: titleText,
     work: paneTitle() || String((target as any).logTitle || ''),
     harness: String(target.raw?.harness || ''),
     human: titleHuman,
-  }, String(target.projectName || '').trim());
+  }, '');
   const penIc = (): SVGElement => sv('svg', { viewBox: '0 0 24 24', class: 'sc-title-pen', 'aria-hidden': 'true' }, sv('path', { d: 'M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z' }));
   //  이름 뒤의 번호 — 이 세션이 맡은 태스크 번호다(세션 = 태스크, #4084). 프로젝트 문패의 `#번호` 와 같은 꼴로 적는다
   //   (원준 2026-10-10: «세션 제목 뒤에도 프로젝트처럼 #nnnn 해서 세션 번호 같이 적어 달라»). 태스크가 없는 세션(프로젝트 밖)은 안 적는다.
@@ -385,9 +374,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const f = face();
     const name = f.named ? f.main : '';
     const job = !f.named && !f.untitled ? f.main : '';
-    // ★굵은 자리의 임자 — **사람이 지은 이름이 있으면 그 이름**, 없으면 '지금 하는 일'(pane 제목, #1744).
-    //  종전엔 pane 제목이 늘 이겨서, 이름을 고쳐도 이 줄이 그대로였다(원준 2026-08-20 "탭에서 고쳤는데 여기는 반영이 안 된다").
-    //  #1744 가 막으려던 건 **자동 생성 이름**이 이 자리를 먹는 것이고, lib/sess-name.ts 가 그것들을 그대로 걷어낸다.
+    // 유효한 저장 이름이 있으면 그 이름, 없으면 '지금 하는 일'을 표시한다.
     if (name) {
       titleHost.replaceChildren(
         canRename()
