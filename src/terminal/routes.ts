@@ -1,3 +1,5 @@
+import { sendWithModelMemory } from "./model-use-observer.js";
+import { getLastUsedModels, rememberUsedModel } from "./last-used-model.js";
 // 중앙 박스 — 터미널 세션 매니저 정문. ([[central-box-design]] 경로 D: ttyd 대신 xterm.js+node-pty 깊은 통합)
 // REST(/api/ui/terminal/*, Bearer) = 세션 목록·생성·이름변경·삭제 + 설정(루트·하네스 카탈로그).
 // WS(/terminal/ws, ticket 쿠키) = PTY 스트림(terminal-pty.ts). 브라우저는 Authorization 헤더를 WS/네비에
@@ -410,7 +412,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
       res.setHeader("Cache-Control", "no-store");
       //  #5962 중앙 모델 목록도 함께 — 탭을 오래 열어 둬도 새 모델이 따라온다(기억이 있으면 왕복 없이 바로 준다).
       const [nodes, central] = await Promise.all([runNodesFor(idOf(userOf(req))), centralModelsFor(req)]);
-      res.json({ nodes, central: { models: central } });
+      res.json({ nodes, central: { models: central }, lastUsedModels: await getLastUsedModels(idOf(userOf(req))).catch(() => ({})) });
       return;
     }
     // 초대 후보 = 활성 구성원(시스템 계정 제외). 세션 owner id = org_member.id 라 그대로 매칭됨.
@@ -454,6 +456,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
       nodes,
       //  #5962 중앙 컴퓨터에서 열 때의 모델 목록 — 내 홈의 codex 가 받아 둔 것(없으면 null → 화면은 카탈로그). 노드는 nodes[].models.
       central: { models: centralModels },
+      lastUsedModels: await getLastUsedModels(idOf(userOf(req))).catch(() => ({})),
     });
   }));
 
@@ -1440,7 +1443,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //   ★ #2439 대화 런타임 세션(pane 이 셸 — tmux 에 치면 bash 가 받는다)은 프롬프트와 같은 통로 · 노드 세션은 릴레이 +
     //   #4772 확인창 · 이 박스의 세션은 아웃박스 control(세션당 직렬) 후 잠깐 결말을 본다.
     const { sendRuntimeCommands, nodeSwitchExec } = await import("./runtime-switch-send.js");
-    const sent = await sendRuntimeCommands(req.params.id, {
+    const rememberedFlags = codexFlags ?? { ...st?.flags, ...(wm ? { "--model": wm } : {}), ...(we ? { "--effort": we } : {}) };
+    const sent = await sendWithModelMemory(uid, st, nodeId, { model: wm, effort: we }, rememberedFlags, () => sendRuntimeCommands(req.params.id, {
       harness: h, cmds, owner: uid, nodeId, waitMs: 8_000,
       //  #5332 — codex 는 입력칸이 비었다고 확인될 때만 친다(아웃박스와 같은 판정 — codex.ts codexComposerState). 그 컴퓨터의 화면을
       //   못 읽으면(옛 번들) 종전대로 친다 — 읽을 수 있는데 비어 있지 않으면 치지 않는다(치면 사람의 글과 한 메시지로 나간다).
@@ -1450,7 +1454,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         const comp = seen.ok ? codexComposerState(String(seen.pane ?? "")) : "empty";
         if (comp !== "empty") throw new HttpError(409, comp === "draft" ? CODEX_DRAFT_REFUSAL : CODEX_NOT_READY_REFUSAL);
       } : undefined,
-    });
+    }));
+
     if (sent.via === "chat") { res.json({ ok: true, harness: h.key, sent: cmds, via: "chat" }); return; }
     if (sent.via === "node") {
       //  #5332 — 바꾼 값을 장부에도 적는다: 이 세션을 다시 열면(복원·이어 열기) 띄울 때 플래그가 아니라 지금 고른 값으로 뜬다.
@@ -2220,6 +2225,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       if (carried) await carryAsksToRestored(id, session.id);   // #5713 열린 요청도 새 id 로
       const ln = liveNodes().find((n) => n.id === nodeId);
       //  #3870 — «이어받았나» 를 사실대로 싣는다. 새 대화로 열었으면 화면이 «이어받았어요» 라고 말하면 안 된다.
+      await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
       res.json({ ok: true, resumed: resumedKind(nodePlan),
         session: { ...session, node: { id: nodeId, name: ln?.name || nodeId, online: true } } });
       return;
@@ -2342,7 +2348,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  인스턴스는 지금 상태로 가른다(치움 보존 · active 의 화면 상태 보존 — reviveSessionInstance 머리말).
       await reviveSessionInstance(id, st.owner, { appId: st.app_id, projectId: projRef.projectId ?? null, title: st.label || session.label });
       logger.info({ id, resumed: resumedKind(boxPlan) }, "restore: 같은 id 로 되살렸다(#4694)");
-      res.json({ ok: true, resumed: resumedKind(boxPlan), session });
+      await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
+    res.json({ ok: true, resumed: resumedKind(boxPlan), session });
       return;
     }
     // ★ 소속(워크스페이스) 기록 — **세션을 만드는 자리마다** 붙는다(#2179 → 되살림 #3579).
@@ -2388,6 +2395,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     if (carried) await inheritSessionTask(session.id, st.owner).catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore: 태스크 잇기 실패(비치명)"));
     if (carried) await carryAsksToRestored(id, session.id);   // #5713 열린 요청도 새 id 로
     //  #3870 — 위 노드 갈래와 같은 축(그 머리말).
+    await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
     res.json({ ok: true, resumed: resumedKind(boxPlan), session });
   })));
 

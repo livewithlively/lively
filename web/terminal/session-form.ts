@@ -1,3 +1,5 @@
+import { modelDefault } from '../lib/last-used-model.js';
+import { menuAt, withModelMenu } from '../lib/model-menu.js';
 // terminal/session-form.ts — 세션 **생성·수정 폼**과 그 부속: 실행 설정 기억(#673/#782) · 초대 피커 · 노드 관리 · 로그인 배너/프로필 안내.
 //  소비자: terminal/{session-list,routes}.ts + 프로젝트·대시보드 탭(배럴 terminal.ts 경유).
 //  import 방향: select-bar(아래층)만 본다. 목록 재렌더는 routes.ts 를 직접 import 하지 않고 아래 훅으로 부른다(순환 방지).
@@ -158,6 +160,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   const roots = cfg.roots || [];
   const harnesses = cfg.harnesses || [];
   const prefs = termCreatePrefs();
+  const explicitModels: Record<string, Record<string, string>> = {};
   // ⚠ 이름칸은 **비워 둔다**(#1808). 종전엔 프로젝트에서 열면 프로젝트 제목을 프리필했는데(#1145 — 그대로
   //  [생성하기] 를 눌러 끝낼 수 있게), 실제로 대다수가 그대로 눌러 **프로젝트 세션 147건 중 104건(71%)이
   //  이름이 프로젝트명 그대로**가 됐다(dev 실측 2026-08-20). 한 프로젝트 아래 세션 예닐곱이 전부 같은 이름이라
@@ -337,7 +340,10 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   const advCaret = el('span', { class: 'term-fold-caret', text: '▸' });
   const advToggle = el('button', { class: 'term-fold', type: 'button', 'data-tour': 'preset' },
     advCaret, el('b', { text: '고급 설정' }), advSum);
-  const harnessOf = () => harnesses.find((x) => x.key === harnessSel.value) || {};
+  const harnessOf = () => {
+    const h = harnesses.find((x) => x.key === harnessSel.value);
+    return h ? withModelMenu(h, menuAt(nodes, cfg.central?.models, nodeSel.value, h.key)) : {};
+  };
   // 라이블리 모드·기록 범위를 물을 수 있는 하네스인가 — **라이블리 MCP 가 붙는가**로 판정한다(셸만 제외, #1711).
   //  종전 기준은 `=== 'claude'` 였고 근거는 "codex 는 정적 헤더라 세션 env 를 못 싣는다" 였는데, 그 사이 네 하네스가
   //  전부 stdio 프록시(`lively mcp`)로 붙게 됐다 — 프록시가 상속한 env(LIVELY_MODE·LIVELY_SESSION_ID)를 읽어
@@ -380,9 +386,21 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
       if (f.type === 'select') ctrl = el('select', { class: 'term-input', 'data-flag': f.name }, ...(f.choices || []).map((c) => el('option', { value: c }, c || autoLabel)));
       else if (f.type === 'bool') ctrl = el('input', { type: 'checkbox', 'data-flag': f.name });
       else ctrl = el('input', { class: 'term-input', type: 'text', 'data-flag': f.name, placeholder: f.desc || '' });
-      const saved = prefs.flags && prefs.flags[f.name]; // 이전 설정 복원(#673)
-      if (saved != null) { if (ctrl.type === 'checkbox') ctrl.checked = !!saved; else ctrl.value = saved; }
-      ctrl.addEventListener('change', presetSummary);
+      if (f.name === '--model' || f.name === '--effort') {
+        const model = ctrls.find((c) => c.f.name === '--model')?.ctrl;
+        const choices = f.name === '--effort' ? (h.effortsByModel?.[model?.value || ''] || f.choices || []).filter(Boolean) : (f.choices || []).filter(Boolean);
+        ctrl.replaceChildren(el('option', { value: '' }, autoLabel), ...choices.map((v) => el('option', { value: v }, v)));
+        ctrl.value = modelDefault(choices, f.default || '', f.name, explicitModels[h.key], cfg.lastUsedModels?.[h.key]);
+        ctrl.addEventListener('change', () => {
+          (explicitModels[h.key] ||= {})[f.name] = ctrl.value;
+          if (f.name === '--model') renderFlags();
+          else presetSummary();
+        });
+      } else {
+        const saved = prefs.flags && prefs.flags[f.name];
+        if (saved != null) { if (ctrl.type === 'checkbox') ctrl.checked = !!saved; else ctrl.value = saved; }
+        ctrl.addEventListener('change', presetSummary);
+      }
       ctrl.classList.add('ig-sel');
       ctrls.push({ f, ctrl });
     }
