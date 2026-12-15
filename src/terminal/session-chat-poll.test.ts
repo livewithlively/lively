@@ -9,9 +9,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const SRC = readFileSync(
-  new URL("../../web/session-chat.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
+  fileURLToPath(new URL("../../web/session-chat.ts", import.meta.url)).replace(/([\\/])dist([\\/])/, "$1src$2"), "utf8");
 
 test("폴링 주기 계산이 **살아 있음**을 조건에 넣는다 — 죽은 세션에 700ms 를 쓰지 않는다", () => {
   const line = SRC.split("\n").find((l) => l.includes("POLL_RUN_MS") && l.includes("POLL_IDLE_MS"));
@@ -30,7 +31,7 @@ test("죽은 세션에도 «터미널에서 이유 보기» 길을 준다 — �
   //  래퍼는 하네스가 죽어도 pane 에 사유를 적고 세션을 살려 둔다(catalog.ts harnessExitNotice).
   //   실측 2026-08-31: 킥오프가 «폴더를 신뢰합니까?» 에 걸려 죽었고 그 물음이 pane 에 떠 있었는데,
   //   화면은 «대화 기록을 찾지 못했어요» 로 끝내고 그리로 갈 버튼조차 주지 않았다.
-  assert.match(SRC, /주고받은 말이 없이 끝났어요/,
+  assert.match(SRC, /이 세션의 대화 기록을 아직 불러오지 못했어요/,
     "죽은 세션의 빈 화면이 «찾지 못했어요» 로 끝난다 — 사유가 어디 있는지 말하지 않는다");
   assert.match(SRC, /canType\(\) \? '터미널로 보기' : '터미널에서 이유 보기'/,
     "죽은 세션엔 터미널 버튼이 없다 — 안내가 가리키는 곳으로 갈 길이 없다");

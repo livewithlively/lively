@@ -1742,7 +1742,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       };
       if (nodeId) {
         //  그 세션이 있는 PC — 노드가 제 tmux 에 살아 있는 그 세션의 기록을 청크로 보내 준다(forkRefusal 이 살아 있음·op 선언을 이미 봤다).
-        const o = { nodeId, sessionId: id, threadId: cvId, rpc: (n: string, op: "chatTranscript", a: Record<string, unknown>) => nodeRpc(n, op, a) };
+        const o = { nodeId, sessionId: id, threadId: cvId, rpc: (n: string, op: "chatTranscript" | "chatTranscriptStored", a: Record<string, unknown>) => nodeRpc(n, op, a) };
         const size = await nodeTranscriptSize(o).catch(() => null);
         if (size === null) refuse({ status: 409, message: "그 컴퓨터에서 원래 세션의 대화 기록을 받지 못했습니다 — 잠시 뒤 다시 시도해 주세요." }, nodeId);
         await copyFrom({ size: size!, read: (a, z) => readNodeTranscriptRange(o, a, z) }, null);

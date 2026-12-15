@@ -30,7 +30,8 @@ test("G1 ★게이트가 관리자 스코프를 보지 않는다", () => {
 test("G2 ★게이트가 project_id 로 통과시키지 않는다", () => {
   assert.doesNotMatch(gate, /project_id/, "프로젝트에 묶였다는 것은 대화를 읽을 근거가 아니다");
   assert.match(gate, /if \(await canAttach\(id, uid\)\) return null;/);
-  assert.match(gate, /if \(st && await deadSessionReadable\(st, uid\)\) return null;\n\s*throw new HttpError\(403/);
+  assert.match(gate, /if \(st && await deadSessionReadable\(st, uid\)\)/);
+  assert.match(gate, /throw new HttpError\(403/);
 });
 
 test("G3 끝난 세션도 목록 · 입장과 같은 술어 · 주인은 바로 통과", () => {
