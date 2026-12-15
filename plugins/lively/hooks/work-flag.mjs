@@ -20,8 +20,9 @@
 // 플래그 디렉토리: os.tmpdir()/lively-hooks (전 플랫폼 동일) — macOS 의 TMPDIR 는 유저별 0700 디렉토리라
 // 공유 /tmp 의 심링크 사전심기/스푸핑 표면이 없다. 재부팅 시 자동 소멸, GC 불요.
 // 페일오픈: 어떤 실패든 무출력 exit 0. 비활성화(incognito): LIVELY_OFF=1 (구 LIVELY_HOOKS_OFF — alias)
-// ⚠ argv 는 안 본다 — session-preload 가 자체설치 MCP 커버용 엔트리를 `work-flag.mjs --ext-pull` 로 배선하는데(#959),
-//  그 sentinel 인자는 settings 엔트리를 회수-교체하기 위한 **정체성 discriminator**일 뿐 이 스크립트는 무시한다(판정 동일).
+// ⚠ argv 는 거의 안 본다 — session-preload 가 자체설치 MCP 커버용 엔트리를 `work-flag.mjs --ext-pull` 로 배선하는데(#959),
+//  그 sentinel 인자는 settings 엔트리를 회수-교체하기 위한 **정체성 discriminator**다. 예외 하나(#6302): `--ext-pull` 로 불렸는데
+//  인입 도구(pull_tools)가 아니면 곧바로 나간다 — codex 엔트리는 matcher 를 넓게 고정할 수밖에 없어서다(아래 해당 줄 주석).
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, unlinkSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
@@ -259,6 +260,11 @@ try {
   // 이하 flag 기록 + claude UUID 매핑(SessionStart·PostToolUse) — 여기서부터는 sid 를 쓰므로 형식 검증 후 진행.
   if (!SID_RE.test(sid)) process.exit(0);
   const tool = String(input?.tool_name ?? "");
+  // #6302 — codex 의 자체설치 MCP 인입 엔트리(`--ext-pull`)는 matcher 가 «라이블리 것 아닌 MCP 전부»로 고정이다(codex 는 훅 신뢰가
+  //  matcher 해시라 claude 처럼 pull_tools 따라 matcher 를 매 세션 바꿀 수 없다 — user-install codexManagedBlock 끝). 그래서 이 갈래는
+  //  **인입 도구가 아니면 아무것도 하지 않고 곧바로 나간다**(플래그·단계 보고·넛지 전부 없음). claude 의 같은 엔트리는 matcher 가 이미
+  //  pull_tools 라 이 줄에 걸리지 않는다(종전 동작 그대로).
+  if (process.argv.includes("--ext-pull") && !effectivePullTools().some((p) => tool.startsWith(p))) process.exit(0);
 
   // 한 PostToolUse 가 여러 플래그를 만들 수 있다(예: lively 쓰기 툴 → .lively + .writeback).
   const flags = new Set();

@@ -644,6 +644,8 @@ const cdxHook = (event, command, timeout, matcher) => [
 //  실측 장치: kit/setup/codex-e2e.test.mjs(실 codex 바이너리 + 로컬 스텁 모델 — 계정 불요).
 // ⚠ SessionStart·UserPromptSubmit 의 timeout 은 harness-registry codex.runnerCapMs 와 같아야 한다 — 러너의 맥락 이벤트 예산이
 //  그 값보다 앞서 끝내도록 잡히기 때문이다(#5034). 바꾸면 함께 바꾼다.
+// #6302 — codex 자체설치 MCP 인입 엔트리의 고정 matcher: `mcp__` 로 시작하되 `mcp__lively__` 로 시작하지 않는 이름(아래 codexManagedBlock 끝 주석).
+export const CODEX_EXT_PULL_MATCHER = "^mcp__(?:[^l]|l[^i]|li[^v]|liv[^e]|live[^l]|livel[^y]|lively[^_]|lively_[^_])";
 const CODEX_RUNNER_EVENTS = [
   ["SessionStart", "startup|resume|clear", 10],
   ["SessionEnd", null, 3],
@@ -846,6 +848,12 @@ function codexManagedBlock(mcpUrl) {
     ...cdxHook("SessionStart", codexHookCmd("sync-harness-assets.mjs"), 10, "fork"),
     ...cdxHook("SessionStart", wf, 5, "fork"),
     ...cdxHook("SessionStart", codexRunnerCmd("SessionStart"), CODEX_RUNNER_EVENTS.find(([e]) => e === "SessionStart")[2], "fork"),
+    // #6302 자체설치 MCP 로 끌어온 외부 맥락 감지(#906·#959) — claude 는 session-preload 가 pull_tools 따라 matcher 를 매 세션 다시
+    //  배선한다(applyExtPullWiring). codex 는 훅 신뢰가 (이벤트·matcher·명령·순번) 해시라 matcher 를 바꾸면 그 훅이 조용히 미신뢰가 된다 —
+    //  그래서 **고정** matcher 로 «라이블리 서버 것이 아닌 MCP 전부»를 받고, work-flag 가 `--ext-pull` 일 때 pull_tools 가 아니면 곧바로
+    //  나간다. ⚠ codex matcher 는 regex::is_match(부분 일치)라 `^` 로 못박는다 · 뒤돌아보기가 없는 regex 크레이트라 `mcp__lively__` 만
+    //  빼는 부정을 글자 단위로 쓴다(`mcp__lively__*` 는 위 메인 엔트리가 이미 받는다 — 두 번 돌지 않게). 같은 이유로 맨 끝.
+    ...cdxHook("PostToolUse", `${wf} --ext-pull`, 5, CODEX_EXT_PULL_MATCHER),
     CDX_END,
   ].join("\n");
 }

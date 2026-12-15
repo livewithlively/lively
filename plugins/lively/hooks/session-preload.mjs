@@ -466,7 +466,8 @@ export function reconcileExtPullWiring(hooks, { extPullCmd, pullTools }) {
 }
 
 // 위 순수 로직을 Claude settings.json 에 적용 — refreshRuntimeConfig 가 pull_tools 받은 뒤 self-heal 들과 나란히 호출.
-//  codex 제외(config.toml 센티널 관리 — 동적 matcher 밖, 자체설치 MCP 커버는 Claude 한정). 전 경로 fail-soft.
+//  codex 는 여기서 안 한다 — config.toml 센티널이라 matcher 를 매 세션 못 바꾼다(신뢰 해시). 대신 설치기가 고정 엔트리를 깐다
+//   (#6302 user-install CODEX_EXT_PULL_MATCHER + work-flag `--ext-pull` 조기 종료). 전 경로 fail-soft.
 //  extPullCmd 는 **메인 work-flag 엔트리의 command 를 그대로 재사용** + ' --ext-pull' — node 토큰·경로 표기를 잇는다.
 export function applyExtPullWiring(pullTools) {
   if (harness(HARNESS).wiring !== "settings-merge") return false; // 동적 matcher 는 settings 머지 배선 전용
