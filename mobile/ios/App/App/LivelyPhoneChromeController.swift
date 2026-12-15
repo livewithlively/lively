@@ -81,6 +81,12 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     private var applyingSearch = false
     private var searchOpen = false
     private var closingSearch = false
+    private var searchDismissing = false
+    private var searchSettlementPending = false
+    private var searchTransitionGeneration = 0
+    private var searchActivationPending = false
+    private var searchNeedsFocus = false
+    private var latestState: State?
     private var lastFocusSeq = -1
     private var lastNativeEditSeq = 0
     private var keyboardFrame: CGRect = .null
@@ -99,6 +105,8 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     var testDocumentURL: URL?
     var testVerifyDocument: ((String, @escaping (Bool) -> Void) -> Void)?
     var testEventSink: ((String, [String: Any]) -> Void)?
+    var testSearchController: UISearchController { search }
+    var testSearchDismissing: Bool { searchDismissing }
     var testState: (documentId: String?, seq: Int, terminal: Bool, searchOpen: Bool, closing: Bool) {
         (documentId, lastSeq, terminal, searchOpen, closingSearch)
     }
@@ -205,28 +213,50 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
 
     private func apply(_ state: State) {
         guard let navigation, let content, let dock else { return }
-        applyingState = true
         lastSeq = state.seq
+        latestState = state
+        if !state.search.open { closingSearch = false }
+        // UIKit owns the bar throughout its dismissal animation. Coalesce web
+        // echoes until that transition has completely left its delegate stack.
+        guard !searchDismissing, !searchSettlementPending else { return }
+        let wantsSearch = state.search.open && state.headerVisible && !state.terminal
+        if !wantsSearch && search.isActive {
+            beginSearchDismissal()
+            return
+        }
+        applyingState = true
         terminal = state.terminal
         headerWanted = state.headerVisible && !terminal
         let style: UIUserInterfaceStyle = state.theme == "dark" ? .dark : .light
         navigation.overrideUserInterfaceStyle = style
-        content.statusStyle = terminal || style == .dark ? .lightContent : .darkContent
+        let statusStyle: UIStatusBarStyle = terminal || style == .dark ? .lightContent : .darkContent
+        if content.statusStyle != statusStyle { content.statusStyle = statusStyle }
         if lastHeader != state.header {
             updateHeader(state.header)
             lastHeader = state.header
         }
         content.setTerminal(terminal, headerVisible: headerWanted)
-        navigation.setNavigationBarHidden(!headerWanted, animated: false)
+        // An active UISearchController hides/restores the title row itself.
+        if !search.isActive, navigation.isNavigationBarHidden != !headerWanted {
+            navigation.setNavigationBarHidden(!headerWanted, animated: false)
+        }
         dock.update(visible: state.dockVisible, page: state.page, style: style)
         applySearch(state.search)
-        navigation.view.layoutIfNeeded()
+        // Never force synchronous UINavigationBar layout from a WebKit reply:
+        // search cancellation can be in the middle of updating the same bar.
+        navigation.view.setNeedsLayout()
         applyingState = false
         reportReady()
     }
 
     private func resetDocument(invalidatePending: Bool = true) {
         if invalidatePending { generation += 1 }
+        let dismissalAlreadyCompleted = searchSettlementPending
+        searchTransitionGeneration += 1
+        searchActivationPending = false
+        searchNeedsFocus = false
+        latestState = nil
+        searchSettlementPending = false
         documentId = nil
         lastSeq = -1
         lastFocusSeq = -1
@@ -236,12 +266,18 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         terminal = false
         closingSearch = false
         searchOpen = false
-        applyingSearch = true
-        search.isActive = false
-        content?.navigationItem.searchController = nil
-        applyingSearch = false
+        if dismissalAlreadyCompleted {
+            // didDismiss has run; its old queued task is being invalidated. Even
+            // with a search bar still in a window, no second delegate callback
+            // will arrive, so queue the completed work in the new generation.
+            settleSearchDismissal()
+        } else if search.isActive || searchDismissing {
+            beginSearchDismissal()
+        } else if content?.navigationItem.searchController != nil {
+            content?.navigationItem.searchController = nil
+        }
         dock?.view.isHidden = true
-        navigation?.setNavigationBarHidden(true, animated: false)
+        if !searchDismissing { navigation?.setNavigationBarHidden(true, animated: false) }
         content?.setTerminal(false, headerVisible: false)
         content?.view.backgroundColor = .systemBackground
         navigation?.view.backgroundColor = .systemBackground
@@ -339,13 +375,13 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         if !shouldOpen {
             searchOpen = false
             closingSearch = false
-            applyingSearch = true
-            search.isActive = false
-            content?.navigationItem.searchController = nil
-            applyingSearch = false
+            if content?.navigationItem.searchController != nil {
+                content?.navigationItem.searchController = nil
+            }
             lastFocusSeq = max(lastFocusSeq, state.focusSeq)
             return
         }
+        if closingSearch && state.focusSeq > lastFocusSeq { closingSearch = false }
         guard !closingSearch else { return }
         let firstOpen = !searchOpen
         searchOpen = true
@@ -357,16 +393,40 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         }
         if search.searchBar.placeholder != state.placeholder { search.searchBar.placeholder = state.placeholder }
         if content?.navigationItem.searchController !== search { content?.navigationItem.searchController = search }
-        if !search.isActive { search.isActive = true }
         applyingSearch = false
-        if firstOpen || state.focusSeq > lastFocusSeq {
-            let id = documentId
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.documentId == id, self.searchOpen, self.headerWanted, !self.closingSearch else { return }
-                self.search.searchBar.searchTextField.becomeFirstResponder()
-            }
-        }
+        requestSearchActivation(focus: firstOpen || state.focusSeq > lastFocusSeq)
         lastFocusSeq = max(lastFocusSeq, state.focusSeq)
+    }
+
+    private func requestSearchActivation(focus: Bool) {
+        searchNeedsFocus = searchNeedsFocus || focus
+        guard !searchActivationPending else { return }
+        searchActivationPending = true
+        let transitionGeneration = searchTransitionGeneration
+        let id = documentId
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.searchTransitionGeneration == transitionGeneration, self.documentId == id else { return }
+            self.searchActivationPending = false
+            guard self.searchOpen, self.headerWanted, !self.searchDismissing, !self.searchSettlementPending, !self.closingSearch else { return }
+            if !self.search.isActive {
+                // A newly attached stacked search row must first enter the bar's
+                // layout. This initial layout is outside the WebKit reply and
+                // never runs during presentation or dismissal.
+                self.navigation?.view.layoutIfNeeded()
+                self.applyingSearch = true
+                self.search.isActive = true
+                self.applyingSearch = false
+            }
+            DispatchQueue.main.async { [weak self] in self?.focusSearchIfRequested() }
+        }
+    }
+
+    func didPresentSearchController(_ searchController: UISearchController) { focusSearchIfRequested() }
+
+    private func focusSearchIfRequested() {
+        guard searchNeedsFocus, searchOpen, search.isActive, headerWanted,
+              !searchDismissing, !searchSettlementPending, !closingSearch else { return }
+        if search.searchBar.searchTextField.becomeFirstResponder() { searchNeedsFocus = false }
     }
 
     func updateSearchResults(for searchController: UISearchController) {
@@ -391,15 +451,54 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     }
 
     func searchBarCancelButtonClicked(_ searchBar: UISearchBar) { closeFromNative() }
+    func willDismissSearchController(_ searchController: UISearchController) {
+        searchDismissing = true
+        if searchOpen && !applyingSearch && !closingSearch { closeFromNative() }
+    }
     func didDismissSearchController(_ searchController: UISearchController) {
         if searchOpen && !applyingSearch && !closingSearch { closeFromNative() }
-        if !searchOpen || closingSearch { content?.navigationItem.searchController = nil }
-        reportReady()
+        searchOpen = false
+        settleSearchDismissal()
+    }
+
+    private func beginSearchDismissal() {
+        searchOpen = false
+        searchNeedsFocus = false
+        searchDismissing = true
+        applyingSearch = true
+        if search.isActive { search.isActive = false }
+        applyingSearch = false
+        // Detached unit fixtures have no UIKit presentation to finish.
+        if search.searchBar.window == nil { settleSearchDismissal() }
+    }
+
+    private func settleSearchDismissal() {
+        guard !searchSettlementPending else { return }
+        searchSettlementPending = true
+        let transitionGeneration = searchTransitionGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.searchTransitionGeneration == transitionGeneration else { return }
+            // Removing searchController inside didDismiss reenters UIKit's bar
+            // transition. Wait until the next main run loop before detaching it.
+            if self.content?.navigationItem.searchController === self.search {
+                self.content?.navigationItem.searchController = nil
+            }
+            self.searchDismissing = false
+            self.searchSettlementPending = false
+            if let latest = self.latestState { self.apply(latest) }
+            else { self.navigation?.setNavigationBarHidden(true, animated: false) }
+            self.reportReady()
+        }
     }
 
     private func closeFromNative() {
         guard searchOpen, !closingSearch else { return }
+        // Close the logical session now. A web ACK may clear closingSearch before
+        // didDismiss; that completion must not emit a second close into a reopen.
+        searchOpen = false
+        searchNeedsFocus = false
         closingSearch = true
+        searchDismissing = true
         emit("lively:native-phone-search", detail: ["action": "close"])
     }
 
@@ -415,14 +514,15 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
 
     func geometryDidChange() {
         if let width = navigation?.view.bounds.width {
-            workspaceWidth?.constant = max(100, min(260, width - 164))
+            let wanted = max(100, min(260, width - 164))
+            if workspaceWidth?.constant != wanted { workspaceWidth?.constant = wanted }
         }
         reportReady()
     }
 
     private var actualHeaderVisible: Bool {
         headerWanted && !terminal && navigation?.view.window != nil &&
-            (navigation?.isNavigationBarHidden == false || search.isActive)
+            (navigation?.isNavigationBarHidden == false || search.isActive || searchDismissing)
     }
 
     private func reportReady() {

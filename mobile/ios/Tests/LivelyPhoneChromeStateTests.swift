@@ -99,6 +99,14 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         XCTAssertEqual(close?.1["documentId"] as? String, "doc-a")
         f.replies[1].1(true)
         XCTAssertEqual(f.controller.testState.seq, 2)
+        // The web ACK can arrive while UIKit is still removing its search row.
+        let search = f.controller.testSearchController
+        XCTAssertTrue(f.content.navigationItem.searchController === search)
+        search.isActive = false
+        f.controller.didDismissSearchController(search)
+        XCTAssertTrue(f.content.navigationItem.searchController === search)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertNil(f.content.navigationItem.searchController)
         XCTAssertFalse(f.controller.testState.searchOpen)
         XCTAssertFalse(f.controller.testState.closing)
     }
@@ -116,4 +124,46 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         XCTAssertEqual(dock.selectedIndex, 0)
         XCTAssertNotNil(dock.tabBar.selectedItem)
     }
+
+    func testCompletedDismissalResetInSameTurnReschedulesSettlementForNewDocument() {
+        let f = Fixture()
+        f.send(1, search: true)
+        f.replies[0].1(true)
+        let search = f.controller.testSearchController
+        search.isActive = false
+        // Keep a real UIWindow association while exercising a completed UIKit
+        // delegate callback. No visible or key window is needed for this race.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.addSubview(search.searchBar)
+        XCTAssertNotNil(search.searchBar.window)
+        f.controller.didDismissSearchController(search)
+        f.controller.testNavigate()
+        f.send(1, id: "doc-b", terminal: true)
+        f.replies[1].1(true)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertFalse(f.controller.testSearchDismissing)
+        XCTAssertEqual(f.controller.testState.documentId, "doc-b")
+        XCTAssertEqual(f.controller.testState.seq, 1)
+        XCTAssertTrue(f.controller.testState.terminal)
+    }
+
+    func testCancelAckThenReopenBeforeDidDismissEmitsOneCloseAndKeepsReopen() {
+        let f = Fixture()
+        f.send(1, search: true)
+        f.replies[0].1(true)
+        let search = f.controller.testSearchController
+        f.controller.searchBarCancelButtonClicked(search.searchBar)
+        f.send(2, search: false)
+        f.replies[1].1(true)
+        f.send(3, search: true)
+        f.replies[2].1(true)
+        search.isActive = false
+        f.controller.didDismissSearchController(search)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(f.events.filter { $0.0 == "lively:native-phone-search" && $0.1["action"] as? String == "close" }.count, 1)
+        XCTAssertEqual(f.controller.testState.seq, 3)
+        XCTAssertTrue(f.controller.testState.searchOpen)
+        XCTAssertTrue(f.content.navigationItem.searchController === search)
+    }
+
 }
