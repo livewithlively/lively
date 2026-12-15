@@ -1221,11 +1221,12 @@ t("M12 한 줄 입력의 ⌘A 는 종전 그대로(Home → End) — 걷지 않�
   assert.equal(h.execData.pop(), "hello world");
 });
 
-function wheelPane(h: Harness, cmd: string, alt = true, mouseOn = false): void {
+function wheelPane(h: Harness, cmd: string, opts: { alt?: boolean; mouseOn?: boolean; mux?: string; browserTracking?: boolean } = {}): void {
+  const { alt = true, mouseOn = false, mux = "tmux", browserTracking = mouseOn } = opts;
   h.term.buffer.active.type = alt ? "alternate" : "normal";
-  h.term.modes.mouseTrackingMode = mouseOn ? "any" : "none";
+  h.term.modes.mouseTrackingMode = browserTracking ? "any" : "none";
   const flag = mouseOn ? 1 : 0;
-  h.mod.applyPaneState(h.mod.parsePaneState(`__LTSTATE__ mux=tmux alt=${Number(alt)} any=${flag} btn=0 std=0 sgr=${flag} cx=0 cy=0 cmd=${cmd}`));
+  h.mod.applyPaneState(h.mod.parsePaneState(`__LTSTATE__ mux=${mux} alt=${Number(alt)} any=${flag} btn=0 std=0 sgr=${flag} cx=0 cy=0 cmd=${cmd}`));
 }
 
 t("코덱스 전체 화면에서 마우스 추적이 꺼져 있어도 위아래 휠은 마우스 보고로 전달된다", async () => {
@@ -1249,6 +1250,25 @@ t("코덱스 전체 화면에서 모바일 스와이프도 마우스 보고로 �
   assert.match(h.inputs().join(""), /^(?:\x1b\[<64;1;1M)+$/);
 });
 
+t("윈도우 코덱스의 하위 Git 프로세스가 보고돼도 휠은 코덱스 기록으로 보낸다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  const event = { deltaY: -1, deltaMode: 1 };
+  const psmux = { mux: "psmux", mouseOn: true, browserTracking: false };
+  wheelPane(h, "git", psmux);
+  assert.equal(h.term._wheelHandler(event), true, "코덱스 세션인지 확인하기 전");
+  h.mod.__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
+  wheelPane(h, "git", { ...psmux, mouseOn: false });
+  assert.equal(h.term._wheelHandler(event), true, "전체 화면의 마우스 추적이 꺼진 다른 프로그램");
+  wheelPane(h, "less", psmux);
+  assert.equal(h.term._wheelHandler(event), true, "코덱스에서 띄운 다른 전체 화면 앱");
+  for (const cmd of ["git", "git-remote-https"]) {
+    wheelPane(h, cmd, psmux);
+    assert.equal(h.term._wheelHandler(event), false);
+  }
+  assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M", "\x1b[<64;1;1M"]);
+});
+
 t("화면 상태가 없을 때와 일반 화면, 다른 전체 화면 앱은 기존 휠 경로를 쓴다", async () => {
   const h = await makeCtx();
   h.mod.setupWheel();
@@ -1259,9 +1279,9 @@ t("화면 상태가 없을 때와 일반 화면, 다른 전체 화면 앱은 기
   assert.equal(h.term._wheelHandler(event), true, "아직 포그라운드 명령을 받지 못함");
   wheelPane(h, "less");
   assert.equal(h.term._wheelHandler(event), true);
-  wheelPane(h, "codex", true, true);
+  wheelPane(h, "codex", { mouseOn: true });
   assert.equal(h.term._wheelHandler(event), true, "추적이 켜진 코덱스에서 한 칸 휠은 xterm이 전달한다");
-  wheelPane(h, "codex", false);
+  wheelPane(h, "codex", { alt: false });
   assert.equal(h.term._wheelHandler(event), false);
   assert.deepEqual(lines, [-1]);
   assert.deepEqual(h.inputs(), [], "로컬 스크롤백을 내릴 때 입력을 보내지 않는다");

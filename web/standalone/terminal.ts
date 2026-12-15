@@ -492,14 +492,14 @@ const nodeQ = (joiner) => (NODE_ID ? joiner + 'node=' + encodeURIComponent(NODE_
 //  ⚠ 기본값은 **종전 동작(클로드 기준)** 이다: 메타가 아직 안 왔거나 서버가 모르는 하네스면 지금까지 하던 대로 움직인다(무회귀).
 //  ⚠ 기본값에 기대 **키를 먼저 보내지 않는다** — 하네스에 따라 답이 반대인 자리(선택지 Enter)는 whenTermUi 로 기다린다.
 interface TermUiProfile {
-  label: string; appMouse: boolean; choiceNeedsEnter: boolean; pastePlaceholder: boolean; startDialog: RegExp;
+  harness: string; label: string; appMouse: boolean; choiceNeedsEnter: boolean; pastePlaceholder: boolean; startDialog: RegExp;
   //  #5332 — 뜻은 src/terminal/harness-io/term-ui.ts 머리말. 구 서버가 안 주면 종전 동작(아래 기본값)이다.
   copyBridge: boolean; copySelectionKey?: 'ctrl-insert'; pasteBurst: boolean; permModes: boolean;
 }
 const TERM_UI_FALLBACK: TermUiProfile = {
   //  ⚠ 이름표의 기본값은 **'AI'** 다 — 서버가 이름을 안 주면(구서버·셸 세션) «클로드» 라고 단언하지 않는다.
   //   나머지 기본값은 종전 동작(클로드 화면)이다(무회귀).
-  label: 'AI', appMouse: true, choiceNeedsEnter: false, pastePlaceholder: true,
+  harness: '', label: 'AI', appMouse: true, choiceNeedsEnter: false, pastePlaceholder: true,
   startDialog: /trust (this|the) folder|Do you trust|Enter to confirm|❯\s*1\.\s|\bNo, exit\b|Bypass Permissions mode|accept the risk/i,
   copyBridge: true, pasteBurst: false, permModes: true,
 };
@@ -512,6 +512,7 @@ function applyTermUi(meta) {
     const t = meta && meta.termUi;
     if (t) {
       TERM_UI = {
+        harness: String(meta.harness || ''),
         label: String(meta.harnessLabel || TERM_UI_FALLBACK.label),
         appMouse: !!t.appMouse, choiceNeedsEnter: !!t.choiceNeedsEnter, pastePlaceholder: !!t.pastePlaceholder,
         //  필드가 없으면(구 서버) 종전 동작 — 다리·모드 단추는 있던 대로, 맨 글 붙여넣기도 그대로.
@@ -3471,7 +3472,12 @@ export function wheelStep(e: { deltaY: number; deltaMode: number; timeStamp?: nu
 // 같은 세션에서 셸이나 페이저를 열 수 있으므로 pane의 포그라운드 명령으로 확인한다.
 function codexAcceptsWheelReports(): boolean {
   const st = lastKnownState;
-  return st?.alt === true && /(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd);
+  if (!st?.alt) return false;
+  if (/(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd)) return true;
+  // psmux는 코덱스 시작 중 하위 프로세스인 git을 보고할 수 있다.
+  // 이때도 코덱스 세션의 전체 화면이 마우스를 추적 중이면 휠을 보낸다.
+  return st.mux === 'psmux' && st.mouseOn && TERM_UI.harness === 'codex'
+    && /(?:^|[\\/])git(?:-remote-https?)?(?:\.exe)?$/i.test(st.cmd);
 }
 
 export function setupWheel() {
