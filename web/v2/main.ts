@@ -1455,8 +1455,8 @@ function hubDrive(): HubDrive | null {
     helper: () => {
       if (!data.loadedAt) return null;
       return pickHelper((data.hidden ?? []).map((s) => {
-        const r = (s.raw || {}) as { working?: unknown; harnessWorking?: unknown; awaiting?: unknown; background?: unknown; lastPrompt?: unknown };
-        return { id: s.id, up: !!(s.live && s.alive), busy: !!(r.working || r.harnessWorking || r.awaiting || r.background), handoff: tabsOfSession(s.id).some((t) => !!t.handoff),
+        const r = (s.raw || {}) as { working?: unknown; harnessWorking?: unknown; awaiting?: unknown; background?: unknown; lastPrompt?: unknown; restorable?: unknown };
+        return { id: s.id, up: !!(s.live && s.alive), down: r.restorable === true, busy: !!(r.working || r.harnessWorking || r.awaiting || r.background), handoff: tabsOfSession(s.id).some((t) => !!t.handoff),
           createdAt: s.createdAt ?? 0, prompt: typeof r.lastPrompt === 'string' ? r.lastPrompt : '' };
       }));
     },
