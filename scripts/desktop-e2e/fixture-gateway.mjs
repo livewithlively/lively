@@ -20,6 +20,7 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildSync } from "esbuild";
@@ -86,7 +87,8 @@ export function controlModeOutput(text) {
     const line = raw.replace(/\r$/, "");
     const m = /^%(?:extended-)?output %\d+ (?:\d+ : )?(.*)$/.exec(line.replace(/^\x1bP1000p/, ""));
     if (!m) continue;
-    chunks.push(m[1].replace(/\\([0-7]{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8))).replace(/\\\\/g, "\\"));
+    //  tmux 는 32 미만 글자와 백슬래시를 8진(\ooo · 백슬래시는 \134)으로만 탈출시킨다 — 한 번에 푼다(두 번 풀면 «\\» 가 하나로 준다).
+    chunks.push(m[1].replace(/\\([0-7]{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8))));
   }
   return { out: chunks.join(""), rest };
 }
@@ -257,6 +259,9 @@ export async function startFixtureGateway({ root, box, token, page, nodeAgent = 
         clearInterval(ping); connected.delete(id); if (agents.get(id) === agent) agents.delete(id);
         for (const answer of agent.pending.values()) answer({ ok: false, error: "노드 연결이 끊겼다" });
         agent.pending.clear();
+        //  (#6261) 열린 채널도 곧바로 끝낸다 — 안 그러면 터미널 왕복이 제한 시간을 다 기다린다(fixture-terminal.test.mjs T3).
+        for (const c of agent.chans.values()) c.failed({ code: "ws-closed", reason: "노드 연결이 끊겼다" });
+        agent.chans.clear();
         nodeEvents.push({ t: Date.now(), kind: "ws-close", id });
       });
       ws.on("error", () => { /* close 가 뒤따른다 */ });
@@ -278,11 +283,15 @@ export async function startFixtureGateway({ root, box, token, page, nodeAgent = 
     const [, a] = entry;
     let rid = 1000;
     const request = (op, args, waitMs = 30_000) => new Promise((resolve) => {
+      //  닫힌 연결로 보내면 ws 는 던지지 않고 조용히 버린다 — 그러면 답을 waitMs 내내 기다린다. 먼저 본다.
+      if (a.ws.readyState !== a.ws.OPEN) { resolve({ ok: false, error: "노드 연결이 끊겼다" }); return; }
       const id = ++rid;
       const timer = setTimeout(() => { if (a.pending.delete(id)) resolve({ ok: false, error: `${op} 답 없음(${waitMs}ms)` }); }, waitMs);
       a.pending.set(id, (m) => { clearTimeout(timer); resolve(m); });
       try { a.ws.send(JSON.stringify({ t: "req", id, op, args })); } catch (e) { a.pending.delete(id); clearTimeout(timer); resolve({ ok: false, error: String(e?.message || e) }); }
     });
+    //  게이트웨이는 세션 id · 훅 · MCP 토큰을 먼저 구워 실어 보낸다(routes.ts withPreissuedIdentity) — 셸 판엔 쓰이지 않아 여기선 뺀다.
+    //   그러니 이 왕복은 «노드가 셸 판을 띄워 붙이고 입출력을 나른다» 를 본다(훅 · MCP 배선은 보지 않는다).
     const user = { userId: "e2e" };
     const made = await request("create", { user, input: { kind: "human", label: "e2e-terminal", rootKey: "shared", subpath: "", harness: "shell",
       flags: {}, autoApprove: false, invites: [], hostProfile: false } });
@@ -290,29 +299,43 @@ export async function startFixtureGateway({ root, box, token, page, nodeAgent = 
     const session = String(made.data.id);
     mark("created");
     const CHAN = 1;
-    let raw = Buffer.alloc(0), carry = "", out = "", found = false, firstOut = false;
+    //  프레임마다 따로 글로 바꾸면 프레임 경계에서 쪼개진 여러 바이트 글자(한글 등)가 깨진다 — 바이트를 이어 받는 풀개를 쓴다.
+    const utf8 = new StringDecoder("utf8");
+    //  판정은 풀어 낸 출력(out)으로만 한다 — 날 바이트(%begin…%end 응답 등)는 사람이 보는 화면이 아니다. 날 바이트는 수 · 진단 꼬리용.
+    //  settled — 판정이 난 뒤(찾음 · 시간 초과 · 열기 실패 · 끊김)엔 더 찾지 않는다. 시간 초과 뒤 진단으로 뜬 화면(cap)에 표지가 보여도
+    //   통과로 뒤집히면, 출력 중계가 고장 나도 화면 뜨기만 되면 초록이 된다(격리 리뷰 지적 · fixture-terminal.test.mjs T2).
+    const RAW_KEEP = 64 * 1024;
+    let raw = Buffer.alloc(0), bytes = 0, carry = "", out = "", found = false, firstOut = false, settled = false;
+    const inputTimers = [];
     const done = new Promise((resolve) => {
       const timer = setTimeout(() => resolve("timeout"), timeoutMs);
       a.chans.set(CHAN, {
         data: (buf) => {
+          bytes += buf.length;
           raw = Buffer.concat([raw, buf]);
+          if (raw.length > RAW_KEEP) raw = raw.subarray(raw.length - RAW_KEEP);
           if (!firstOut) { firstOut = true; mark("first-output"); }
-          const r = controlModeOutput(carry + buf.toString("utf8"));
+          const r = controlModeOutput(carry + utf8.write(buf));
           carry = r.rest; out += r.out;
-          if (!found && (out.includes(expect) || raw.toString("utf8").includes(expect))) { found = true; clearTimeout(timer); mark("found"); resolve("found"); }
+          if (out.length > RAW_KEEP) out = out.slice(-RAW_KEEP);
+          //  새로 붙은 꼬리만 본다(쪼개져 온 표지를 잇느라 표지 길이만큼 앞을 겹친다).
+          if (!settled && out.slice(-(r.out.length + expect.length)).includes(expect)) { found = true; settled = true; clearTimeout(timer); mark("found"); resolve("found"); }
         },
         opened: () => {
           mark("opened");
           const ctl = (m) => a.ws.send(JSON.stringify({ t: "ctl", chan: CHAN, m }));
           ctl({ t: "r", c: 120, r: 32 });
-          lines.forEach((line, i) => setTimeout(() => { try { ctl({ t: "i", d: `${line}\r` }); } catch { /* 닫혔다 */ } }, 800 + i * 700));
+          lines.forEach((line, i) => inputTimers.push(setTimeout(() => { try { ctl({ t: "i", d: `${line}\r` }); } catch { /* 닫혔다 */ } }, 800 + i * 700)));
         },
-        failed: (m) => { clearTimeout(timer); resolve(`openfail:${m.code}:${m.reason}`); },
+        failed: (m) => { clearTimeout(timer); resolve(m.code === "ws-closed" ? "ws-closed" : `openfail:${m.code}:${m.reason}`); },
       });
-      a.ws.send(JSON.stringify({ t: "open", chan: CHAN, session }));
+      try { a.ws.send(JSON.stringify({ t: "open", chan: CHAN, session })); }
+      catch (e) { clearTimeout(timer); resolve(`send-failed:${e?.message || e}`); }
     });
     const how = await done;
-    if (!found && how === "timeout") {   // 화면을 떠서 무엇이 떠 있었는지 남긴다(판정이 아니라 진단)
+    settled = true;
+    for (const t of inputTimers) clearTimeout(t);
+    if (!found && how === "timeout" && a.ws.readyState === a.ws.OPEN) {   // 화면을 떠서 무엇이 떠 있었는지 남긴다(판정이 아니라 진단 — settled 뒤라 표지를 찾지 않는다)
       try { a.ws.send(JSON.stringify({ t: "ctl", chan: CHAN, m: { t: "cap", n: 30 } })); } catch { /* 닫혔다 */ }
       await new Promise((r) => setTimeout(r, 2500));
     }
@@ -321,7 +344,7 @@ export async function startFixtureGateway({ root, box, token, page, nodeAgent = 
     const killed = await request("kill", { user, id: session }, 20_000);
     mark("killed");
     const tailOf = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "·").slice(-700);
-    return { ok: found, step: found ? "found" : how, session, ms, killed: killed.ok === true, bytes: raw.length,
+    return { ok: found, step: found ? "found" : how, session, ms, killed: killed.ok === true, bytes,
       tail: tailOf(out || raw.toString("utf8")), error: killed.ok ? undefined : killed.error };
   }
 
