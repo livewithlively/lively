@@ -3465,9 +3465,16 @@ export function wheelStep(e: { deltaY: number; deltaMode: number; timeStamp?: nu
 //  스크롤됐다 — 그래서 마우스 기준으로 맞춘 값(3)이 트랙패드에선 과속했다. 같은 값이 두 단위를 뜻한 셈.
 //  · 마우스 휠 = 종전 공식 그대로(회귀 방지): 픽셀 근사 × scrollSpeed.
 //  · 트랙패드 = 손가락 이동 픽셀을 실측 셀높이로 나눠 줄로 환산하고 소수 잔차는 다음 이벤트로 이월 × padGain(1이면 1:1).
-//  분기는 종전과 같다: normal buffer=로컬 스크롤백 / alt+앱 마우스모드=SGR 휠 전달 / alt 만=xterm 기본.
+//  normal buffer=로컬 스크롤백 / alt+SGR 휠을 받는 앱=SGR 휠 전달 / 그 밖의 alt=xterm 기본.
 //  줄·틱 셈은 위 wheelStep 한 자리다(대화창이 같은 셈을 옮겨 적는다).
-function setupWheel() {
+// 코덱스 0.172.0은 tmux mouse가 꺼진 채 시작했어도 SGR 휠을 받는다.
+// 같은 세션에서 셸이나 페이저를 열 수 있으므로 pane의 포그라운드 명령으로 확인한다.
+function codexAcceptsWheelReports(): boolean {
+  const st = lastKnownState;
+  return st?.alt === true && /(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd);
+}
+
+export function setupWheel() {
   if (!term.attachCustomWheelEventHandler) return; // 구버전 xterm — 네이티브 휠(스크롤백 미사용 시 무동작)
   const NOTCH_MIN_PX = 100; // wheelDeltaY 를 안 주는 브라우저용 폴백 임계 — 이보다 큰 픽셀 점프는 노치로 본다
   const cellFromEvent = (e) => {
@@ -3500,9 +3507,9 @@ function setupWheel() {
     if (alt && mouseOn && notch && scrollSpeed <= 1) return true; // 1칸=1줄이면 xterm 의 검증된 전달 그대로(회귀 없음)
     // 이 이벤트가 몇 줄인지 산출 — 마우스는 종전 공식, 트랙패드는 실측 셀높이로 픽셀→줄 환산(wheelStep).
     const { lines: n, reps } = wheelStep(e, notch, scrollSpeed, padGain, cellHeightPx(), term.rows, acc);
-    if (alt && mouseOn) {
+    if (alt && (mouseOn || codexAcceptsWheelReports())) {
       // 앱(Claude Code 등)에 SGR 휠을 직접 보낸다(틱 수는 wheelStep 머리말).
-      if (!reps) return false;                       // 아직 한 줄이 안 찼다(미세 스와이프) — 잔차만 쌓고 대기
+      if (!n || !reps) return false;                 // 세로 이동이 없거나 한 줄이 채 안 찼다
       const c = cellFromEvent(e);
       const btn = n < 0 ? 64 : 65;                   // 64=휠↑ 65=휠↓ (SGR 1006)
       let seq = '';
@@ -3519,10 +3526,10 @@ function setupWheel() {
 // 터치 스크롤(모바일, #585) — xterm.js 는 터치 스와이프를 자체 처리하지 않아 모바일에서 스크롤 무동작.
 //  스와이프 이동량을 줄 수로 환산해 휠 핸들러(setupWheel)와 같은 분기를 태운다:
 //   - normal buffer(셸 등): 로컬 스크롤백 직접 스크롤(term.scrollLines).
-//   - alt-screen + 앱 마우스모드(Claude Code 등): SGR 휠 시퀀스로 앱에 전달(앱이 자기 스크롤백 스크롤).
-//   - alt-screen + 마우스모드 아님(옛 pager 등): 방향키로 전달(xterm 의 alt 휠 기본과 동일한 관례).
+//   - alt-screen + SGR 휠을 받는 앱(Claude Code, Codex): SGR 휠 시퀀스로 앱에 전달.
+//   - 그 밖의 alt-screen(옛 pager 등): 방향키로 전달(xterm 의 alt 휠 기본과 동일한 관례).
 //  손을 놓으면 속도에 따라 관성(플링) 스크롤을 이어간다. 멀티터치(핀치)는 건드리지 않는다.
-function setupTouch() {
+export function setupTouch() {
   const hostEl = term.element;
   if (!hostEl) return;
   const cellFromXY = (x, y) => {
@@ -3543,7 +3550,7 @@ function setupTouch() {
     try { alt = term.buffer.active.type === 'alternate'; } catch (_) { /* noop */ }
     try { mouseOn = !!(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none'); } catch (_) { /* noop */ }
     const reps = Math.min(Math.abs(n), 8);
-    if (alt && mouseOn) {
+    if (alt && (mouseOn || codexAcceptsWheelReports())) {
       const c = cellFromXY(x, y);
       const btn = n < 0 ? 64 : 65; // 64=휠↑ 65=휠↓ (SGR 1006)
       let seq = '';
@@ -5127,7 +5134,7 @@ export async function boot() {
       try { alt = !!(term.buffer && term.buffer.active && term.buffer.active.type === 'alternate'); } catch (_) { /* noop */ }
       if (wheelResyncAction({ alt, mouseMode, sinceProbe: Date.now() - lastWheelProbeAt }) !== 'probe') return;
       lastWheelProbeAt = Date.now();
-      dlog('mouse', '휠이 화살표로 폴백 중(alt + 트래킹 off) → 상태 재질의');
+      dlog('mouse', '전체 화면에서 휠 입력(마우스 트래킹 꺼짐) → 상태 재질의');
       try { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'st' })); } catch (_) { /* noop */ }
     }, { passive: true, capture: true });
   } catch (_) { /* noop */ }

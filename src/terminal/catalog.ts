@@ -879,9 +879,14 @@ export interface CreateInput {
 //  자기 pgrp 리더 + tty foreground 가 되어 tmux 가 다시 하네스를 본다. 하네스가 끝나면 셸이 foreground 를
 //  되찾으므로 위 두 판정은 **그때** 정확히 참이 된다 — 이 런처가 원래 의도한 정합 그대로다.
 //  (비대화형 셸이라 job control 상태 메시지는 pane 에 찍히지 않는다 — 실측 확인.)
+// 코덱스는 시작할 때 tmux의 mouse 옵션을 읽는다. 게이트웨이가 pane 생성 뒤에 켜기 전에
+// 기본값(off)을 읽으면 마우스 추적을 끈 채 시작한다. 현재 pane의 세션에서 먼저 켠다.
+const CODEX_TMUX_MOUSE_SETUP = 'if [ "$1" = codex ] && [ -n "${TMUX_PANE:-}" ]; then tmux set-option -t "$TMUX_PANE" mouse on >/dev/null 2>&1 || true; fi';
+
 const LAUNCH_SH = [
   'set -m',
   'notice=$1; notfound=$2; shift 2',
+  CODEX_TMUX_MOUSE_SETUP,
   '"$@"',
   'rc=$?',
   '[ "$rc" -eq 0 ] && exit 0',
@@ -914,6 +919,7 @@ const LAUNCH_SH = [
 const LAUNCH_STOP_SH = [
   'set -m',
   'notice=$1; notfound=$2; nres=$3; shift 3',
+  CODEX_TMUX_MOUSE_SETUP,
   'case "$nres" in ""|*[!0-9]*) nres=0;; esac',
   'quick_sec=${LIVELY_LAUNCH_QUICK_SEC:-20}',
   'case "$quick_sec" in ""|*[!0-9]*) quick_sec=20;; esac',

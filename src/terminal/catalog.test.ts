@@ -84,6 +84,32 @@ test("#5332 런처의 판 확인을 실제 셸로 — 아는 판엔 끝에 붙�
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("코덱스 시작과 이어 열기는 자기 tmux 세션의 마우스를 먼저 켠다", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "codex-mouse-"));
+  try {
+    const log = path.join(dir, "order");
+    writeFileSync(path.join(dir, "tmux"), '#!/bin/sh\nprintf "tmux:%s\\n" "$*" >> "$ORDER_LOG"\n', { mode: 0o755 });
+    for (const bin of ["codex", "claude"]) {
+      writeFileSync(path.join(dir, bin), '#!/bin/sh\n[ "$1" = "--help" ] && exit 0\nprintf "harness:%s\\n" "$*" >> "$ORDER_LOG"\n', { mode: 0o755 });
+    }
+    const run = (harness: string, args: string[], stopRule: boolean, pane: string) => {
+      writeFileSync(log, "");
+      const [bin, ...rest] = harnessLaunchArgv(harness, [harness, ...args], "linux", { stopRule, resumeArgc: args.length });
+      const result = spawnSync(bin!, rest, {
+        encoding: "utf8",
+        env: { PATH: `${dir}:/usr/bin:/bin`, ORDER_LOG: log, TMUX_PANE: pane },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return readFileSync(log, "utf8").trim().split("\n");
+    };
+    const mouse = "tmux:set-option -t %7 mouse on";
+    assert.deepEqual(run("codex", [], false, "%7"), [mouse, "harness:"]);
+    assert.deepEqual(run("codex", ["resume", "abc"], true, "%7"), [mouse, "harness:resume abc"]);
+    assert.deepEqual(run("codex", [], false, ""), ["harness:"]);
+    assert.deepEqual(run("claude", [], true, "%7"), ["harness:"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("설치된 각 하네스의 현행 모델 목록을 반영한다", () => {
   const models = (key: string): string[] => HARNESSES.find((h) => h.key === key)!
     .flags.find((f) => f.name === "--model")!.choices!.filter(Boolean);
