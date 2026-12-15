@@ -33,6 +33,10 @@ on:
         description: '스토어 테스트 자리(TestFlight · Play 내부 테스트)에 올린다 — 끄면 산출물만'
         type: boolean
         default: false
+      testflight_104:
+        description: '검증된 아이폰 빌드 2.0.0 (104)만 테스트플라이트에 올린다'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,7 +46,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  testflight-104:
+    if: inputs.testflight_104 == true
+    runs-on: macos-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49456933277
+          name: lively-mobile-ios-2.0.0-104
+          path: ${{ runner.temp }}/lively-104
+      - name: 검증한 서명 빌드 업로드와 애플 처리 확인
+        shell: bash
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          ipa="$RUNNER_TEMP/lively-104/ios-export/App.ipa"
+          echo "608494fbf85aeb90b73ee5dace4b312662c2826ded382044c48ee6767c887032  $ipa" | shasum -a 256 -c -
+          auth_dir="$(mktemp -d "$RUNNER_TEMP/lively-apple.XXXXXXXX")"
+          key="$auth_dir/AuthKey_$APPLE_API_KEY_ID.p8"
+          trap 'rm -f "$key"; rmdir "$auth_dir"' EXIT
+          umask 077
+          printf '%s\n' "$APPLE_API_KEY" > "$key"
+          xcrun altool --upload-package "$ipa" --platform ios \
+            --apple-id 6757179315 --bundle-id io.lvly.app \
+            --bundle-short-version-string 2.0.0 --bundle-version 104 \
+            --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER" --p8-file-path "$key" \
+            --wait --output-format json
+
   prepare:
+    if: inputs.testflight_104 != true
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
