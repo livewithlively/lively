@@ -1032,9 +1032,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       onRows: () => { decorateAi(); paintCentral(); void reloadTiles(); },
       onEmpty: () => { paintCentral(); },
       onOpen: () => openAiPage(),
-      //  (#5999) Claude · ChatGPT 의 라이블리 로그인은 이 화면의 로그인 창이 받는다. 앱 안의 [연결] 은 그대로다 — 그건 이 컴퓨터에 로그인하는 일이다(#6237).
-      onLogin: (key, central) => {
-        if (!central || !isLoginFlowAi(key)) return false;
+      //  기기의 Claude [연결]은 줄 아래 로그인 칸만 연다. 처음 설정은 공통 흐름을 유지한다.
+      //  주소 · 알림 · 앱 연결에서 명시적으로 청한 전체 흐름은 openFlow로 따로 들어온다.
+      onLogin: (key, central, direct) => {
+        if (!central || (!firstRun && direct && key === 'claude') || !isLoginFlowAi(key)) return false;
         void openFlow({ ai: key, back: null });
         return true;
       },

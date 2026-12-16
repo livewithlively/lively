@@ -85,7 +85,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       host.append(listHost);
       let firstPaint = true;
       const list = mountAiList(listHost, { ...hooks, fixedCards: true, probe: d.central, alive,
-        onLogin: (key) => hooks.onLogin?.(key, d.central) ?? false,
+        onLogin: (key, central) => hooks.onLogin?.(key, central || d.central, !central) ?? false,
         loadRows: async () => {
           // The selector already has device facts when a tab first opens.
           if (firstPaint) firstPaint = false;
