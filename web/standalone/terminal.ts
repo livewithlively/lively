@@ -8,6 +8,7 @@
 'use strict';
 
 import { el, renderMarkdown } from './md.js';
+import { CODEX_AUTO_NAME, codexTheme } from './codex-theme.js';
 import { liteMenu } from './ctx-lite.js';   // #3784 터미널 우클릭 메뉴(의존 0 — 이 번들은 셸 밖에서 뜬다)
 import { isTerminalOmniChord, OMNI_MSG, OMNI_CLOSED_MSG } from './omni-chord.js';   // #4530 ⌘K 판정 — 한글 자판에서도(정본 web/lib/omni-chord.ts 의 사본)
 import { decideKey, UndoStack, countTyped, isCaretMove, SEQ, nativeUndoOk } from './line-edit.js'; // #3778 입력줄 선택·되돌리기(순수 판정) · #3864 앱 되돌리기 판 판정
@@ -509,6 +510,7 @@ let termUiDone = false;
 const termUiWaiters: (() => void)[] = [];
 /** 메타 응답(서버)이 실어 준 화면 사실을 받는다. 못 받으면(구서버·모르는 하네스) 종전 기본값 그대로 간다. */
 function applyTermUi(meta) {
+  const wasCodex = TERM_UI.harness === 'codex';
   try {
     const t = meta && meta.termUi;
     if (t) {
@@ -528,6 +530,8 @@ function applyTermUi(meta) {
     }
   } catch (_) { /* 종전 기본값 유지 */ }
   termUiDone = true;
+  // 보통 xterm 이 먼저 뜬다. 세션 종류가 정해진 시점에 자동 테마를 다시 해석한다.
+  if (wasCodex !== (TERM_UI.harness === 'codex') && term?.options) syncAppTheme();
   paintTermUiDeps();
   if (TERM_UI.harness === 'codex' && questionBar) scheduleScan();
   while (termUiWaiters.length) { const f = termUiWaiters.shift(); try { f && f(); } catch (_) { /* noop */ } }
@@ -650,8 +654,30 @@ function appIsDark() {
 /** 테마 키 → xterm 에 실을 실제 색 묶음. auto 는 호출 시점의 앱 테마로 해석된다. */
 export function resolveTheme(key) {
   const t = THEMES[key] || THEMES.auto;
+  if (t.auto && TERM_UI.harness === 'codex' && !glassOn) return codexTheme(appIsDark());
   if (t.auto) return appIsDark() ? APP_DARK : APP_LIGHT;
   return t.theme;
+}
+function themeName(key: string, name: string): string {
+  return key === 'auto' && TERM_UI.harness === 'codex' ? CODEX_AUTO_NAME : name;
+}
+function minContrast(key: string): number {
+  return TERM_UI.harness === 'codex' && (THEMES[key] || THEMES.auto).auto ? 4.5 : 1;
+}
+// xterm 5.5 는 SGR 2(흐린 글씨)를 원래 글자색의 50% 불투명도로 그린다. 흰 바탕에선
+// 검정도 이때 3.95:1 이하다. 기본색끼리의 조합만 대화 화면과 같은 보조색으로 그리게 한다.
+// 테마를 바꾸면 xterm 이 이 캐시를 비운다. 버전이 달라지면 공개 대비 옵션만 적용한다.
+function applyTermContrast(key: string): void {
+  if (!term?.options) return;
+  const ratio = minContrast(key);
+  if (term.options.minimumContrastRatio !== ratio) term.options.minimumContrastRatio = ratio;
+  if (ratio === 1 || glassOn) return;
+  const colors = term._core?._themeService?.colors;
+  const cache = colors?.halfContrastCache;
+  const dim = colors?.ansi?.[8];
+  if (!cache?.setColor || !dim || !colors.background || !colors.foreground) return;
+  cache.setColor(1 << 27, 0, dim); // WebGL · Canvas — 배경의 DIM 비트, 기본 글자색
+  cache.setColor(colors.background.rgba, colors.foreground.rgba, dim); // DOM
 }
 // ── 비침(원준 2026-09-30) ─────────────────────────────────────────────────────
 //  세션이 사이드바 위에 뜬 카드일 때 부모(v2/side-card.ts)가 {cmd:'glass', on} 을 보낸다. 켜지면 xterm 바탕을 비워
@@ -695,7 +721,12 @@ function setGlass(on: boolean): void {
   document.documentElement.classList.toggle('term-glass', on);   // 문서 바탕 걷기(terminal.html)
   applyGlassScheme();
   if (!term) return;                                               // 아직 안 떴다 — 만들 때 glassOn 을 읽는다
-  try { term.options.allowTransparency = on; term.options.theme = themeFor(prefs().theme); } catch (_) { /* 렌더러 준비 전 */ }
+  try {
+    const key = prefs().theme;
+    term.options.allowTransparency = on;
+    term.options.theme = themeFor(key);
+    if (TERM_UI.harness === 'codex') applyChrome(key);
+  } catch (_) { /* 렌더러 준비 전 */ }
   //  카드가 되거나 풀리면 크기가 크게 바뀐다. 카드에서 풀릴 때는 glassOn 이 이미 꺼져 applyFit 이 부르지 않으므로 여기서 건다.
   settleRedrawSoon();
 }
@@ -736,9 +767,10 @@ export function prefs() {
   merged.fontFamily = withKR(merged.fontFamily);
   return merged;
 }
-function savePrefs(p) { try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch (_) { /* noop */ } }
+function savePrefs(p) { try { localStorage.setItem(PREFS_KEY, JSON.stringify({ ...p, themeAutoMigrated: true })); } catch (_) { /* noop */ } }
 function applyChrome(themeKey) {
   const th = resolveTheme(themeKey);
+  applyTermContrast(themeKey);
   document.documentElement.dataset.theme = themeIsDark(themeKey) ? 'dark' : 'light';
   document.documentElement.style.setProperty('--term-bg', th.background);
 }
@@ -4515,7 +4547,7 @@ function openSettingsMobile() {
     el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 크게', text: '+', onclick: () => step(1) }));
   const sel = (opts, cur, on) => { const s2 = el('select', { class: 'mset-sel' }, ...opts.map(([v, t]) => el('option', { value: v, selected: v === cur ? '' : null }, t))); s2.addEventListener('change', () => on(s2.value)); return s2; };
   const fontSel = sel(FONTS.map((f) => [f.v, f.label]), np.fontFamily, (v) => { np.fontFamily = v; commit(); });
-  const themeSel = sel(Object.entries(THEMES).map(([k, v]) => [k, (v as any).name]), np.theme, (v) => { np.theme = v; commit(); });
+  const themeSel = sel(Object.entries(THEMES).map(([k, v]) => [k, themeName(k, v.name)]), np.theme, (v) => { np.theme = v; commit(); });
   const cursorSel = sel([['bar', '막대'], ['block', '네모'], ['underline', '밑줄']], np.cursorStyle, (v) => { np.cursorStyle = v; commit(); });
   const dockSw = el('input', { type: 'checkbox', class: 'mswitch', role: 'switch', 'aria-label': '아래 입력 줄로 쓰기', checked: np.mobileDock !== false ? '' : null });
   dockSw.addEventListener('change', () => { np.mobileDock = !!dockSw.checked; commit(); applyMobileDock(); });
@@ -4570,7 +4602,7 @@ function openSettings() {
   const p = prefs();
   const fontSel = el('select', {}, ...FONTS.map((f) => el('option', { value: f.v, selected: f.v === p.fontFamily ? '' : null }, f.label)));
   const sizeI = el('input', { type: 'number', min: '9', max: '30', value: String(p.fontSize) });
-  const themeSel = el('select', {}, ...Object.entries(THEMES).map(([k, v]) => el('option', { value: k, selected: k === p.theme ? '' : null }, v.name)));
+  const themeSel = el('select', {}, ...Object.entries(THEMES).map(([k, v]) => el('option', { value: k, selected: k === p.theme ? '' : null }, themeName(k, v.name))));
   const cursorSel = el('select', {}, ...['bar', 'block', 'underline'].map((c) => el('option', { value: c, selected: c === p.cursorStyle ? '' : null }, c)));
   const speedI = el('input', { type: 'number', min: '1', max: '12', step: '1', value: String(p.scrollSpeed || 3) });
   const gainI = el('input', { type: 'number', min: '0.5', max: '6', step: '0.5', value: String(p.padGain || 3) });
@@ -5188,6 +5220,7 @@ export async function boot() {
   term = new Terminal({
     fontFamily: p.fontFamily, fontSize: p.fontSize, cursorStyle: p.cursorStyle, cursorBlink: true,
     theme: themeFor(p.theme), allowTransparency: glassOn, scrollback: 10000, allowProposedApi: true,
+    minimumContrastRatio: minContrast(p.theme),
     // OSC 8 하이퍼링크(#1541) — TUI(claude 등)가 표시 텍스트와 별개의 URI 를 심는 형식. 핸들러가 없으면 xterm 은
     //  아무것도 안 한다(죽은 링크). 열기 규칙은 한 곳(openLinkFromTerminal) — 트래킹 pane 에선 클릭이 pty 로 가서
     //  이 핸들러까지 안 오는 경우가 있는데, 그 축은 아래 캡처 경로(urlAtColumn)가 표시 텍스트로 커버한다.
@@ -5237,6 +5270,7 @@ export async function boot() {
   if (window.WebLinksAddon && window.WebLinksAddon.WebLinksAddon) {
     term.loadAddon(new WebLinksAddon.WebLinksAddon((e: MouseEvent, uri: string) => { e.preventDefault(); openLinkFromTerminal(uri); }));
   }
+  if (TERM_UI.harness === 'codex') applyChrome(p.theme);
   term.open(host);
   quietXtermLinkUnderlines(term);   // #5650 xterm 의 OSC 8 점선·호버 밑줄 대신 라이블리 밑줄 하나
   wireLinkUnderlines();   // #5650 열리는 링크는 파란 글자 + 실선 밑줄

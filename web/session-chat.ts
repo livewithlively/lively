@@ -31,6 +31,7 @@ import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #562
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
 import { parseTermPrefs, serializeTermPrefs, TERM_CURSORS, TERM_FONTS, TERM_PREFS_KEY, TERM_THEMES, type TermPrefs } from './lib/term-prefs.js';   // #4707 웹 터미널 설정 = 대화창 설정
+import { CODEX_AUTO_NAME } from './standalone/codex-theme.js';
 import { composerAttach } from './v2/compose-attach.js';
 import { registerSessionInput, putIntoSession, SESSION_INPUT_EVENT } from './v2/sess-input.js';   // #4135 곁칸이 이 세션 입력칸에 글을 넣는 다리
 
@@ -1803,7 +1804,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         pick(TERM_FONTS.map((f) => [f.v, f.label] as [string, string]), p0.fontFamily, (v) => save((p) => { p.fontFamily = v; }), '글꼴')),
       ctl('글자 크기', '터미널과 같은 크기로 보여요.', sizeCtl),
       ctl('색', '«앱 테마 따름» 이면 앱의 밝기를 따라가요.',
-        pick(TERM_THEMES.map((t) => [t.key, t.name] as [string, string]), p0.theme, (v) => save((p) => { p.theme = v; }), '색 테마')),
+        pick(TERM_THEMES.map((t) => [t.key, codexStatus && t.key === 'auto' ? CODEX_AUTO_NAME : t.name] as [string, string]), p0.theme, (v) => save((p) => { p.theme = v; }), '색 테마')),
       ctl('커서 모양', '입력칸의 커서예요. 터미널은 이 모양으로, 대화창은 브라우저가 그릴 수 있는 만큼 따라가요.',
         pick(TERM_CURSORS.map((c) => [c.v, c.label] as [string, string]), p0.cursorStyle, (v) => save((p) => { p.cursorStyle = v === 'block' || v === 'underline' ? v : 'bar'; }), '커서 모양')),
       ctl('마우스 휠 속도', '휠 한 칸에 굴리는 줄 수예요(1~12).', num(p0.scrollSpeed, 1, 12, 1, '마우스 휠 속도', (n) => save((p) => { p.scrollSpeed = n; }))),
