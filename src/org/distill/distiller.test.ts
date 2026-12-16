@@ -1,4 +1,3 @@
-import { threadChannelSql, threadIdSql } from "./distiller.js";
 // 자료 증류기 스코프·배타배정·프롬프트 단위 체크(#1289) — DB 불요(순수 조립). node:assert 로 자급.
 // 실행: npm run build && node dist/org/distill/distiller.test.js
 //
@@ -19,7 +18,8 @@ import {
   buildInboxQuery, buildBacklogQuery, markDistillerSeen, buildStrandedQuery, markStrandedSeen, strandedWhereSql,
   prefilterThresholds, prefilterSql, DEFAULT_DECISIVE_KEYWORDS, type DistillerRow,
   buildGridSql, buildSourceDigest, DIGEST_PER_SOURCE, DIGEST_TOTAL_BYTES, ARG_MAX_STRLEN, buildDistillerTargeting, buildThreadKnowledgeQuery, buildThreadKnowledgeBlock, THREAD_KN_MAX, distillerSectionViews, PROMPT_SECTIONS, mergeDraftDistiller, isPrefilterActive, unfilteredImpact,
-  oneAudienceGroup, audienceGroupKey,} from "./distiller.js";
+  oneAudienceGroup, audienceGroupKey, threadChannelSql, threadIdSql,
+} from "./distiller.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };

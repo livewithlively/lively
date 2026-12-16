@@ -271,7 +271,7 @@ export const threadIdSql = (alias = "s"): string => {
   const f = a + "fields";
   const sys = a + "external_system";
   const root = `CASE WHEN ${sys} = 'gmail' THEN COALESCE(NULLIF(${f}->>'threadId',''),${a}parent_external_id,${a}external_id)
-    WHEN ${sys} = 'outlook' THEN COALESCE(${f}->>'conversationId',${f}->>'thread_ts',${a}external_id)
+    WHEN ${sys} = 'outlook' THEN COALESCE(NULLIF(${f}->>'conversationId',''),NULLIF(${f}->>'thread_ts',''),${a}external_id)
     ELSE COALESCE(${a}parent_external_id,${a}external_id) END`;
   return `CASE WHEN ${sys} IN ('gmail','outlook','github','gitlab','linear','figma') AND ${a}external_id IS NOT NULL
     THEN jsonb_build_array(${sys},${a}external_instance,${root})::text
