@@ -1291,6 +1291,25 @@ t("윈도우 코덱스의 하위 Git 프로세스가 보고돼도 휠은 코덱�
   assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M", "\x1b[<64;1;1M"]);
 });
 
+t("윈도우 코덱스 보조 프로세스가 보고돼도 휠로 대화를 스크롤한다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  const up = { deltaY: -1, deltaMode: 1 };
+  const down = { deltaY: 1, deltaMode: 1 };
+  const psmux = { mux: "psmux", mouseOn: true, browserTracking: false };
+
+  wheelPane(h, "codex-code-mode-host.exe", psmux);
+  assert.equal(h.term._wheelHandler(up), true, "코덱스 프로필이 확인되기 전");
+  h.mod.__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
+  assert.equal(h.term._wheelHandler(up), false);
+  assert.equal(h.term._wheelHandler(down), false);
+
+  wheelPane(h, "codex-code-mode-host", { ...psmux, mouseOn: false });
+  assert.equal(h.term._wheelHandler(up), false);
+  assert.equal(h.term._wheelHandler(down), false);
+  assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M", "\x1b[<65;1;1M", "\x1b[5~", "\x1b[6~"]);
+});
+
 t("화면 상태가 없을 때와 일반 화면, 다른 전체 화면 앱은 기존 휠 경로를 쓴다", async () => {
   const h = await makeCtx();
   h.mod.setupWheel();
