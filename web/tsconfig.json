@@ -22,6 +22,8 @@
   },
   // standalone/ 은 별도 프로젝트(web/standalone/tsconfig.json) — 단독 페이지(클래식 script)용 소스라
   //  산출 위치(dist/standalone)·컴파일러 옵션(strict off)이 다르다. SPA 번들(public/app)에 섞이면 안 된다.
+  // 두 화면이 공유하는 순수 색상표만 앱에서도 빌드한다.
+  "files": ["./standalone/codex-theme.ts"],
   "include": ["./**/*.ts"],
   "exclude": ["./standalone/**"]
 }

@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { importTerminalModule } from "./standalone-terminal-env.mjs";
 
-const { THEMES, APP_DARK, APP_LIGHT, resolveTheme } = await importTerminalModule();
+const { THEMES, APP_DARK, APP_LIGHT, resolveTheme, __injectRefsForTest } = await importTerminalModule();
 
 const ANSI_SLOTS = [
   "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
@@ -38,6 +38,20 @@ const ok = (name) => { pass++; console.log(`ok  ${name}`); };
 // 자가검증 — 계산이 맞아야 아래 판정이 뜻을 갖는다(검은 글자/흰 배경 = 21:1).
 assert.ok(Math.abs(contrast("#000000", "#ffffff") - 21) < 0.01, "대비 계산이 어긋났다");
 ok("대비 계산 자가검증 (#000 on #fff = 21:1)");
+
+const storage = globalThis.localStorage;
+__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
+for (const mode of ["light", "dark"]) {
+  globalThis.localStorage = { getItem: () => mode };
+  const pal = resolveTheme("auto");
+  assert.ok(contrast(pal.foreground, pal.background) >= 10);
+  for (const key of [...ANSI_SLOTS, "cursor"]) {
+    assert.ok(contrast(pal[key], pal.background) >= 4.5, [mode, key, pal[key]].join(" "));
+  }
+  ok("코덱스 기본 " + mode + " 본문 10 이상 · ANSI 16색과 커서 4.5 이상");
+}
+globalThis.localStorage = storage;
+__injectRefsForTest({ termMeta: { harness: "", termUi: {} } });
 
 // 1. 이름 있는 테마는 ANSI 16 슬롯을 전부 준다 — 하나라도 빠지면 xterm 기본 팔레트로 떨어진다.
 for (const [key, t] of Object.entries(THEMES)) {
