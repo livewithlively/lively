@@ -87,7 +87,7 @@ import { tmux } from "../terminal/tmux-exec.js";
 //   2026-09-14 계수: 카나리아에서 회수기 목록이 분당 1.5+ 번 전 세션 capture-pane 을 쳤다. 행은 호스트가 같은 함수로 만든다.
 import { listCentralSessions } from "../node/registry.js";
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
-import { listAllSessionStates } from "./session-state.js";
+import { listReapSessionStates } from "./session-state.js";
 import { listManagedSessions } from "./managed-sessions.js";
 import { getRuntimeConfig } from "../org/store.js";
 import { effectiveSessionReclaimPolicy, normalizeSessionReclaimPolicy, type SessionReclaimPolicy } from "./session-reclaim-policy.js";
@@ -638,7 +638,7 @@ export async function reapIdleSessions(deps?: ReapSources): Promise<ReapResult> 
   if (!ttlMin || ttlMin <= 0) return { enabled: false, ttlMin: 0, scanned: 0, reaped: [], skipped: 0 };
 
   const listLive = deps?.listLive ?? listCentralSessions;
-  const listStates = deps?.listStates ?? listAllSessionStates;
+  const listStates = deps?.listStates ?? listReapSessionStates;
   const listManaged = deps?.listManaged ?? listManagedSessions;
   const reap = deps?.reap ?? reapCentralSession;
   const now = deps?.now ?? Date.now;
@@ -856,7 +856,7 @@ export async function reapPressureSessions(deps?: PressureReapDeps): Promise<Pre
   const targetsOf = deps?.targets ?? schedulerTargets;
   const within = deps?.within ?? (<T,>(t: TenantContext | null, fn: () => Promise<T>) => (t ? withTenant(t, fn) : fn()));
   const listLive = deps?.listLive ?? listCentralSessions;
-  const listStates = deps?.listStates ?? listAllSessionStates;
+  const listStates = deps?.listStates ?? listReapSessionStates;
   const listManaged = deps?.listManaged ?? listManagedSessions;
   const reap = deps?.reap ?? reapCentralSession;
   const loadProc = deps?.procTable ?? readProcTable;
