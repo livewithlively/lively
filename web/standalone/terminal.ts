@@ -531,7 +531,7 @@ function applyTermUi(meta) {
   } catch (_) { /* 종전 기본값 유지 */ }
   termUiDone = true;
   // 보통 xterm 이 먼저 뜬다. 세션 종류가 정해진 시점에 자동 테마를 다시 해석한다.
-  if (wasCodex !== (TERM_UI.harness === 'codex') && term?.options) syncAppTheme();
+  if (wasCodex !== (TERM_UI.harness === 'codex') && term?.options) syncAppTheme(false);
   paintTermUiDeps();
   if (TERM_UI.harness === 'codex' && questionBar) scheduleScan();
   while (termUiWaiters.length) { const f = termUiWaiters.shift(); try { f && f(); } catch (_) { /* noop */ } }
@@ -771,6 +771,7 @@ function savePrefs(p) { try { localStorage.setItem(PREFS_KEY, JSON.stringify({ .
 function applyChrome(themeKey) {
   const th = resolveTheme(themeKey);
   applyTermContrast(themeKey);
+  if (!document.documentElement) return;
   document.documentElement.dataset.theme = themeIsDark(themeKey) ? 'dark' : 'light';
   document.documentElement.style.setProperty('--term-bg', th.background);
 }
@@ -781,11 +782,12 @@ function applyChrome(themeKey) {
 //   · matchMedia: 앱이 '시스템 따름' 인 채로 OS 설정이 바뀌었다.
 //  xterm 의 배경색을 바꾸면 **OSC 11 질의에 답하는 값도 함께 바뀐다** — 그래서 이 뒤에 새로 뜨는 TUI 는
 //  물어보기만 해도 맞는 색을 고른다. 이미 도는 하네스는 자기가 시작할 때 고른 색 그대로다(재시작해야 바뀐다).
-function syncAppTheme() {
+function syncAppTheme(resize = true) {
   const p = prefs();
-  if (p.theme !== 'auto') return;                 // 이름 있는 테마를 고른 사람의 선택이 이긴다
+  if (!(THEMES[p.theme] || THEMES.auto).auto) return; // 직접 고른 테마를 유지한다.
   try { if (term) term.options.theme = themeFor('auto'); } catch (_) { /* 아직 term 이 없다 */ }
   applyChrome('auto');
+  if (!resize) return; // 세션 정보가 도착했을 때는 색만 바뀐다.
   try { doResize(); } catch (_) { /* 레이아웃 준비 전 */ }
 }
 //  #4707 — 세션 대화창(부모 문서)의 [⋯ ▸ 화면] 이 같은 설정을 바꿨다. 저장은 저쪽이 이미 했으니 **화면에만** 반영한다
