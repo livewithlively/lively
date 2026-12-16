@@ -1071,7 +1071,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const row = pc ? null : aiList?.row(key);
     if (!login.opened && aiList) {
       if (pc && aiList.pcStatus(pc, key)) { login.opened = true; void aiList.focusPcLogin(pc, key); }
-      else if (!pc && row && row.loggedIn !== true) login.opened = aiList.openCentral(key);
+      else if (!pc && row && row.loggedIn !== true) {
+        // 기기가 바뀌면 openCentral 안에서 paintCentral이 다시 불릴 수 있다.
+        login.opened = true;
+        login.opened = aiList.openCentral(key);
+      }
     }
     const device = pc ? aiList?.pcStatus(pc, key) : null;
     const done = (pc ? device?.loggedIn : row?.loggedIn) === true;
@@ -1094,8 +1098,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     aiCentral.dataset.state = done ? 'done' : 'wait';
     aiCentral.replaceChildren(
       el('div', { class: 'cnh-central-m' }, el('b', { text: (done ? '✓ ' : '') + head }), el('span', { text: sub })),
-      pc && device?.online && !device.selected && !done ? el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'pc', text: '해당 컴퓨터 보기', onclick: () => { void aiList?.focusPcLogin(pc, key); } }) : null,
-      login.back ? el('button', { class: 'btn btn-sm ' + (done ? 'btn-primary' : 'btn-ghost'), type: 'button', 'data-act': 'back', text: '하던 화면으로', onclick: goBack }) : null);
+      ...(pc && device?.online && !device.selected && !done ? [el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'pc', text: '해당 컴퓨터 보기', onclick: () => { void aiList?.focusPcLogin(pc, key); } })] : []),
+      ...(login.back ? [el('button', { class: 'btn btn-sm ' + (done ? 'btn-primary' : 'btn-ghost'), type: 'button', 'data-act': 'back', text: '하던 화면으로', onclick: goBack })] : []));
   }
   function showLogin(target: ImportLoginTarget | null): void {
     if (gone) return;
@@ -1153,7 +1157,16 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       RUN.loginQueue.shift();
     }
     const t = groups.ai.find((x) => x.icon === o.ai) ?? null;
-    if (!t || !isLoginFlowAi(o.ai)) { login = { ai: o.ai, back: o.back, opened: false }; select(PANE_AI); ensureAi(); paintCentral(); return; }
+    // 시키기에서 온 Claude 로그인은 기기 카드의 팝업과 돌아가기 안내만 연다.
+    // 처음 설정, 앱 연결, 재로그인, 자료 정리 승인은 기존 단계별 창을 쓴다.
+    const sessionLogin = !firstRun && o.ai === 'claude' && !!o.back && !o.why && !o.app && !o.ends && !t?.central;
+    if (!t || !isLoginFlowAi(o.ai) || sessionLogin) {
+      login = { ai: o.ai, back: o.back, opened: false };
+      select(PANE_AI);
+      ensureAi();
+      paintCentral();
+      return;
+    }
     if (o.addr && RUN.flow?.done && sameLoginFlow(RUN.flow, o)) { sheet = 'open'; paint(); return; }
     login = null; detail = null; detailRow = null; aiPage = false;
     const again = RELOGIN_WHY.has(o.why ?? '') && t.central === true && !(o.addr && (reloginSeen(o) || redone(o)));
@@ -1958,6 +1971,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     nowHost.dataset.who = me ? 'me' : 'ai';
     //  AI 차례에는 움직이는 막대를 둔다 — 멈춘 건지 하는 중인지 사람이 알 수 있게(원준 2026-12-11). 얼마나 남았는지는 모르니 흐르는 막대다.
     const aiNow = !!it && !me;
+    const manual = manualSeatButton();
     nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, aiNow ? el('span', { class: 'cnh-live', 'aria-hidden': 'true' }) : null, me ? HUB_COPY.nowK : HUB_COPY.nowKAi),
       el('b', { class: 'cnh-now-t', text: t }), sub ? el('p', { class: 'cnh-now-s', text: sub }) : el('span'),
       //  (#5999) «바로 연결» 칸도 사람이 로그인하는 자리다 — 같은 안내를 보인다(운영 실측 2026-12-13: 윈도우에서 구글 비밀번호 뒤 [다음]이 한동안 안 넘어갔다).
@@ -1968,9 +1982,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //  로그인 칸이 서지 않았다(공용 계정 물음에 아니오 · 다른 로그인이 막 끝남) — 막다른 화면이 되지 않게 다시 열 단추를 둔다.
       lg && it!.kind === 'login' && loginTried === it!.key && !loginShown() && (it!.again ? !RUN.relogged.has(it!.icon) : aiList?.row(it!.icon)?.loggedIn !== true) ? el('button', { class: 'btn btn-sm cnh-now-retry', type: 'button', text: HUB_COPY.directRetry,
         onclick: () => { loginTried = ''; RUN.loginRun = ''; paintSheet(); } }) : el('span'),
-      check?.failed ? el('button', { class: 'btn btn-sm cnh-check-retry', type: 'button', text: '다시 확인',
-        onclick: () => { if (RUN.approvalCheck === check) { check.failed = false; paint(); void advance(); } } }) : null,
-      manualSeatButton(),
+      ...(check?.failed ? [el('button', { class: 'btn btn-sm cnh-check-retry', type: 'button', text: '다시 확인',
+        onclick: () => { if (RUN.approvalCheck === check) { check.failed = false; paint(); void advance(); } } })] : []),
+      ...(manual ? [manual] : []),
       aiNow ? el('div', { class: 'cnh-flow', role: 'progressbar', 'aria-label': HUB_COPY.nowKAi }) : el('span'),
       aiNow ? nowTime : el('span'));
     paintNowTime();
