@@ -20,7 +20,8 @@ export function codexQuestion(lines: readonly string[]): CodexQuestion | null {
   const body = lines.slice(start + 1).map(s => s.trimEnd());
   const waiting = body.findIndex(s => /^\s*⇧←\s+to answer$/.test(s));
   if (waiting > 0) {
-    const count = /^\s*\? (\d+) questions?$/.exec(body[waiting - 1]);
+    // 대기 중 잠시 «? 1 question · 11s»처럼 초가 붙는다. 숫자가 바뀌어도 같은 질문이다.
+    const count = /^\s*\? (\d+) questions?(?:\s+·\s+\d+s)?$/.exec(body[waiting - 1]);
     // 커서가 붙은 번호 메뉴(승인·신뢰 창)와 구별한다.
     if (Number(count?.[1]) > 0 && body.slice(waiting + 1).some(s => /^›(?!\s*\d+[.)]\s)/.test(s))) {
       return { kind: 'pending', count: Number(count[1]) };
