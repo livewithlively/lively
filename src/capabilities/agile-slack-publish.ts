@@ -1,6 +1,7 @@
 ﻿import { z } from 'zod';
 import type { Capability, CapabilityCtx } from './types.js';
 import type { LivelyUser } from '../context.js';
+import { permits } from '../auth/permissions.js';
 import { HttpError } from './rest-util.js';
 import { itemsPool } from '../db/client.js';
 import { currentTenant } from '../org/tenant-context.js';
@@ -23,8 +24,12 @@ const postInput = { day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dry_run: z.boo
 interface VaultChoice { id: string; title: string; ai: string; hosts: string[]; on_computers?: Array<{ computer: string; connected: boolean }> }
 const listVault = vaultCapabilities.find(c => c.name === 'vault_list')!;
 const fillVault = vaultCapabilities.find(c => c.name === 'browser_fill_secret')!;
-async function active(user: LivelyUser): Promise<void> {
+export function assertScrumSlackAccess(user: LivelyUser, write = false): void {
   if (!user.userId || isAppPrincipal(user) || user.toolCeiling) throw new HttpError(403, '본인 계정으로만 슬랙에 올릴 수 있습니다.');
+  if (!permits(user, 'memory', { perm: 'session', level: write ? 'write' : 'read' }) || !permits(user, 'memory', { perm: 'content', level: 'read' })) throw new HttpError(403, '스크럼 읽기와 브라우저 사용 권한이 필요합니다.');
+}
+async function active(user: LivelyUser, write = false): Promise<void> {
+  assertScrumSlackAccess(user, write);
   if (!(await agentRecordEnabled())) throw new HttpError(404, '애자일 앱을 사용할 수 없습니다.');
   const r = await itemsPool.query("SELECT id FROM org_member WHERE id=$1 AND state='active' AND kind='human'", [user.userId]);
   if (!r.rows.length) throw new HttpError(403, '활성화된 본인 계정이 필요합니다.');
@@ -106,7 +111,7 @@ async function execute(user: LivelyUser, config: PublishConfig, day: string, ope
     const tz = await orgTimezone(), users = await ids(user), target = await targetFor(user, config.channel, day, tz);
     const knownClients = new Set<string>();
     const result = await runSlackScrumPost({ users, target, message, operation, tab: existingTab, vault_item: config.vault_item, dry_run: dryRun }, {
-      active: async () => { await active(user); checkPublishDay(day, new Date(), tz); },
+      active: async () => { await active(user, true); checkPublishDay(day, new Date(), tz); },
       now: Date.now, wait: ms => new Promise(r => setTimeout(r, ms)),
       open: async (url, prior) => {
         if (prior) {
@@ -161,7 +166,7 @@ const getSettings: Capability = {
 const setSettings: Capability = {
   ...base, name: 'agile_slack_publish_settings_set', title: '내 Slack 게시 설정 저장', description: '내 스크럼을 게시할 개인 로그인과 기기를 정한다.', mutates: true, input: configInput, expose: { mcp: false, rest: [{ method: 'POST', paths: ['/api/ui/record/scrum/slack/publish/settings'], parse: req => req.body ?? {} }] },
   handler: async (input: unknown, user: LivelyUser) => mapped(async () => {
-    await active(user); const i = z.object(configInput).strict().parse(input), previous = await scrumSlackPreference(user.userId);
+    await active(user, true); const i = z.object(configInput).strict().parse(input), previous = await scrumSlackPreference(user.userId);
     if (!computers(user).some(c => c.id === i.computer) && previous.config?.computer !== i.computer) throw new ScrumPublishError('computer_missing', '로그인에 쓸 기기의 라이블리 앱을 켜 주세요.');
     if (!(await channels(user)).some(c => c.id === i.channel)) throw new ScrumPublishError('channel_missing', '볼 수 있는 Slack 채널을 선택해 주세요.');
     if (i.vault_item) { const item = (await vaultChoices(user)).find(v => v.id === i.vault_item); if (!item || item.ai === 'never') throw new ScrumPublishError('login_unavailable', '암호 관리에서 이 Slack 로그인 사용을 허용해 주세요.'); }
@@ -171,7 +176,7 @@ const setSettings: Capability = {
 const publish: Capability = {
   ...base, name: 'agile_slack_publish', title: '내 스크럼 Slack 게시', description: '내 오늘 스크럼을 개인 계정으로 당일 리마인더의 답글에 올린다.', mutates: true, input: postInput, expose: { mcp: false, rest: [{ method: 'POST', paths: ['/api/ui/record/scrum/slack/publish'], parse: req => req.body ?? {} }] },
   handler: async (input: unknown, user: LivelyUser, _ctx?: CapabilityCtx) => mapped(async () => {
-    await active(user); const i = z.object(postInput).strict().parse(input), tz = await orgTimezone(); checkPublishDay(i.day, new Date(), tz);
+    await active(user, true); const i = z.object(postInput).strict().parse(input), tz = await orgTimezone(); checkPublishDay(i.day, new Date(), tz);
     const pref = await scrumSlackPreference(user.userId); if (!pref.config) throw new ScrumPublishError('not_configured', '슬랙 설정에서 계정과 기기를 먼저 연결해 주세요.');
     pref.config = checkedConfig(pref.config); await ids(user); if (pref.config.vault_item) { const item = (await vaultChoices(user)).find(v => v.id === pref.config!.vault_item); if (!item || item.ai === 'never') throw new ScrumPublishError('login_unavailable', '암호 관리의 로그인 사용 설정을 확인해 주세요.'); }
     const message = await currentMessage(user, i.day), started = await beginScrumSlackPost(user.userId, i.day, message.hash);
@@ -189,7 +194,7 @@ const resolvePost: Capability = {
   input: { operation: z.string().uuid(), published: z.boolean() },
   expose: { mcp: false, rest: [{ method: 'POST', paths: ['/api/ui/record/scrum/slack/publish/resolve'], parse: req => req.body ?? {} }] },
   handler: async (input: unknown, user: LivelyUser) => mapped(async () => {
-    await active(user); const i = z.object({ operation: z.string().uuid(), published: z.boolean() }).strict().parse(input);
+    await active(user, true); const i = z.object({ operation: z.string().uuid(), published: z.boolean() }).strict().parse(input);
     return resolveScrumSlackPost(user.userId, i.operation, i.published);
   }),
 };
