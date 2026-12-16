@@ -65,7 +65,7 @@ test("B6 판 시작 upsert — 보고 런처로 뜬 판에만 표식을 찍고(I
   const b = fn(read("src/sessions/session-state.ts"), "upsertSessionState");
   assert.match(b, /CASE WHEN \$23::boolean THEN '\$\{END_NOTE_LIFE_MARK\}'::jsonb ELSE NULL END/, "🔴 보고하지 않는 판(셸·grok·opencode)에도 표식을 찍으면 그 정상 종료가 «오류» 가 된다");
   assert.match(b, /end_note=EXCLUDED\.end_note,/);
-  assert.match(b, /!!s\.end_mark\]/);
+  assert.match(b, /!!s\.end_mark,\s*s\.creation_origin/);
   const ss = read("src/terminal/sessions.ts");
   assert.match(ss, /end_mark: launchReportsEnd\(launch\),/);
   assert.match(read("src/terminal/catalog.ts"), /return argv\.length > 3 && argv\[0\] === "sh" && argv\[1\] === "-c" && argv\[2\] === LAUNCH_STOP_SH;/);
