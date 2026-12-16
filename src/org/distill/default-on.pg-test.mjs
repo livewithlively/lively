@@ -47,6 +47,7 @@ try {
   chk("앱별 자동 생성과 경로 간 재사용", lanes.length === keys.length && lanes.filter(d => d.enabled && d.requester == null).length === keys.length - 1);
   chk("꺼 둔 전체 예약을 보존하며 별도 예약을 추가하지 않는다", stopped.length === 1 && !stopped[0].enabled);
 
+  chk("기존에 켠 규칙도 꺼진 예약을 건드리지 않고 안내한다", (await on("gmail")).job_plan?.uncovered === true);
   const ws = async () => "__ws_runner__", none = async () => null;
   chk("G3 실행 계정 순서 — 증류기에 적은 계정 → 워크스페이스 실행 계정 → 잡을 만든 사람",
     (await resolveJobRunner(explicitRunner(r1.requester, undefined), "__don_a__", ws)) === "__ws_runner__"

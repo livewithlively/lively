@@ -1,3 +1,4 @@
+import { threadChannelSql, threadIdSql } from "./distiller.js";
 // 자료 증류기 스코프·배타배정·프롬프트 단위 체크(#1289) — DB 불요(순수 조립). node:assert 로 자급.
 // 실행: npm run build && node dist/org/distill/distiller.test.js
 //
@@ -543,8 +544,8 @@ t("F11 사전필터는 스레드 목록과 source 의 조인을 스레드 키로
   const sql = prefilterSql(mk({ prefilter_level: 50 }), new Params(), "th") || "";
   assert.match(sql, /^SELECT t\._ch, t\._tid FROM th t\s+JOIN source x ON /, `스레드 목록(th)과 source 의 조인이어야 한다:\n${sql.slice(0, 200)}`);
   assert.match(sql, /x\.lifecycle='active'/, "활성 자료만 집계한다");
-  assert.match(sql, /COALESCE\(x\.fields->>'container_name',''\) = t\._ch/, "채널 키가 스레드 목록과 등식으로 맞물려야 한다");
-  assert.match(sql, /COALESCE\(x\.fields->>'thread_ts'[^()]*\) = t\._tid/, "스레드 키가 스레드 목록과 등식으로 맞물려야 한다");
+  assert.ok(sql.includes(threadChannelSql("x") + " = t._ch"), "사전필터가 인박스와 같은 채널로 묶는다");
+  assert.ok(sql.includes(threadIdSql("x") + " = t._tid"), "사전필터가 인박스와 같은 대화로 묶는다");
   assert.match(sql, /GROUP BY t\._ch, t\._tid\s+HAVING /, "스레드 키로 묶어 HAVING 으로 집계 조건을 건다");
   //  앱 역할에는 source 에 행 수준 보안이 걸려, jsonb `->>`(leakproof 아님)가 든 키 비교로는 표현식 인덱스를 못 탄다.
   //  그 상태에서 스레드마다 도는 상관 서브쿼리(EXISTS·IN)는 스레드 수만큼 source 전체를 다시 읽는다(2026-11-07, 21초).
