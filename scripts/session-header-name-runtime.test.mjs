@@ -14,6 +14,7 @@ const bundle = buildSync({
     contents: [
       "export { mountSessionChat } from './web/session-chat.ts';",
       "export { sessText } from './web/v2/side.ts';",
+      "export { sessDisplayName } from './web/v2/views.ts';",
       "export { mergeSessions, sessWork } from './web/v2/sess-merge.ts';",
       "export { rememberNodePlatforms, clearNodePlatforms } from './web/lib/node-platform.ts';",
     ].join(''),
@@ -98,6 +99,9 @@ async function scene() {
     { name: 'E16 Mac·로컬 호스트명 → 대화', node: macNode, work: 'Laibeulliui-Macmini.local', logTitle: '처음 한 질문', want: '처음 한 질문' },
     { name: 'E17 운영체제 미도착·노드 표시명 → 프로젝트', rawNode: { id: 'alias-6438', name: '사무실 PC' }, work: '사무실 PC', want: project6404 },
     { name: 'E18 출처와 운영체제가 오기 전에도 첫 제목 유지', node: 'alias-6438', label: project6404, work: '다른 컴퓨터명', want: project6404 },
+    { name: 'E19 세션 번호로 시작하는 첫 지시', node: 'alias-6438', source: 'rule', label: 'box-abc 세션 로그 봐 줘', want: 'box-abc 세션 로그 봐 줘' },
+    { name: 'E20 위탁 번호로 시작하는 첫 지시', node: 'alias-6438', source: 'rule', label: '위탁 #23 진행 상황 알려줘', want: '위탁 #23 진행 상황 알려줘' },
+    { name: 'E21 실제 세션 번호는 숨김', node: 'alias-6438', source: 'id', label: sidWin, work: '실제 작업', want: '실제 작업' },
   ];
   for (const c of winCases) {
     const row = { id: sidWin, label: c.label ?? sidWin, logTitle: c.logTitle,
@@ -121,12 +125,13 @@ async function scene() {
     const [s] = SC.mergeSessions([raw], []);
     const box = document.createElement('div'); document.body.append(box);
     const view = SC.mountSessionChat(box, { ...s, projectName: raw.label }, { terminalSrc: () => null });
-    for (const next of [raw, { ...raw, label: '세션 임시 제목', labelSource: 'agent' }]) {
+    for (const next of [raw, { ...raw, label: '세션 임시 제목', labelSource: 'agent' }, { ...raw, label: '사람이 지은 제목', labelSource: 'human' }]) {
       const [row] = SC.mergeSessions([next], []);
       if (next !== raw) view.update({ ...row, projectName: next.label });
       const name = String(platform) + ' ' + next.labelSource;
       results.push({ name: name + ' 상단', got: box.querySelector('.sc-title-t, .sc-title')?.textContent, want: next.label });
       results.push({ name: name + ' 사이드바', got: SC.sessText(row, next.label).main, want: next.label });
+      results.push({ name: name + ' 휴대폰 홈', got: SC.sessDisplayName(row, next.label), want: next.label });
     }
     view.destroy(); box.remove();
   }

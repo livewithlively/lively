@@ -383,8 +383,8 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     }
     //  ★ 이 갈래는 **노드에 만든 세션**이다 — 그 기계에 산다(onNode=true).
     await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });
-    return { ...withChatFields(session, true), labelSource: session.labelSource ?? plan.createInput.labelSource,
-      kind: input.kind, creationOrigin: input.creationOrigin, node: { id: nodeId, online: true } };
+    return { ...withChatFields(session, true), node: { id: nodeId, online: true },
+      kind: input.kind, creationOrigin: input.creationOrigin, labelSource: session.labelSource ?? plan.createInput.labelSource };
   }
   const session = await createSession(user, input);
   // #4084 — 중앙 세션은 createSession 이 소속을 이미 썼다. 첫 지시는 하네스 입력창이 뜬 뒤(수 초) 들어가므로 여기서
