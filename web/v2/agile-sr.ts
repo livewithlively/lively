@@ -958,6 +958,7 @@ function editReviewText(ctx: any, i: number, tx: any): void {
   var done = false;
   var finish = function (save: boolean) {
     if (done) return; done = true; ctx.editing = false;
+    ctx.reviewKey = null; // Restore the read row even when Escape/blur saves no change.
     var v = ta.value.replace(/\s+$/, '');
     if (save && v.trim() && v !== it.t) setScrumItemText(S.me.id, ctx.pd, i, v);
     renderReview(ctx);
