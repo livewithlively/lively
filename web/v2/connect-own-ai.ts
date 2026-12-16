@@ -6,10 +6,12 @@
 //   커서·Claude Code 처럼 사람이 이미 쓰는 AI 가 연결 스킬을 받아 같은 일을 한다(스킬은 데스크톱 앱 설치가 그 AI 에 내려 준다).
 //  두 자리가 따로 그리면 말이 갈린다 — 문구·내려받기 판정은 여기 한 곳에만 둔다.
 import { api, toast } from '../core.js';
+import { boundElsewhere, readComputerState } from '../lib/computer-rules.js';
+import { computerBridge } from './me-computer.js';
 import { managedWorkspaces } from './switcher.js';   // 매니지드면 데스크톱 앱의 로그인 문이 다르다(클라우드 로그인 vs 주소 입력)
 import { rememberCreated } from './created-cache.js';
 import { rememberFirstPrompt } from './quick-session.js';
-import { sessionDefaults } from './run-prefs.js';   // «실행 컴퓨터» 설정값 — 새 세션 화면과 같은 자리에서 연다(#5999 · 상민 2026-12-12)
+import { runPrefs, sessionDefaults } from './run-prefs.js';   // «실행 컴퓨터» 설정값 — 새 세션 화면과 같은 자리에서 연다(#5999 · 상민 2026-12-12)
 
 /** 쓰는 AI 에 그대로 말할 한 마디 — 스킬 이름을 넣어 자동 호출이 빗나가도 사람과 AI 가 알아본다. */
 export const SAY_IN_AI = '라이블리 liv-connect 스킬로 외부 앱 연결 도와줘';
@@ -66,7 +68,7 @@ const cmdBox = (cmd: string) => `<div class="ob-cmd"><code>${esc(cmd)}</code><bu
 
 export type ConnectOpen = { ai: true; href: string } | { ai: false };
 
-export type ConnectRunOpen = { ai: true; sessionId: string; href: string; created: boolean; replaced: string | null } | { ai: false; reason?: string };
+export type ConnectRunOpen = { ai: true; sessionId: string; href: string; created: boolean; replaced: string | null; execution?: { computer: string; ai: string } } | { ai: false; reason?: string };
 
 /**
  * 가져오기에 일 맡기기(서버 me_connect_open — #5999 · 2026-12-12). **리브 세션을 쓰지 않는다** — 리브는 제품에서 걷혔고, 남아 있던 리브 좌표의
@@ -74,12 +76,26 @@ export type ConnectRunOpen = { ai: true; sessionId: string; href: string; create
  *  세션에 넣고, 멈췄거나 없으면 그 말을 첫 지시로 새로 연다. 넣지 못했으면 서버가 던진다 — 부르는 쪽이 사람에게 이유를 말한다.
  *  text 가 없으면 앱을 정하지 않은 가져오기(job connect).
  */
-export async function openConnectRun(o: { text?: string | null; sessionId?: string | null; fromWelcome?: boolean } = {}): Promise<ConnectRunOpen> {
+export async function openConnectRun(o: { text?: string | null; sessionId?: string | null; fromWelcome?: boolean; retryWith?: 'codex' } = {}): Promise<ConnectRunOpen> {
   const body: Record<string, unknown> = o.text ? { text: o.text } : { job: 'connect' };
   if (o.sessionId) body.session_id = o.sessionId;
   if (o.fromWelcome) body.from = 'welcome';
-  //  사람이 정해 둔 «실행 컴퓨터»('central' · 노드 id) — 비어 있으면(자동) 보내지 않는다: 서버가 같은 규칙(켜 둔 내 컴퓨터 → 공유 → 중앙)으로 정한다.
-  try { const pref = sessionDefaults().nodeDefault; if (pref) body.node = pref; } catch (_) { /* 기억을 못 읽으면 자동 */ }
+  if (o.retryWith) body.retry_with = o.retryWith;
+  const pref = sessionDefaults().nodeDefault;
+  const ai = runPrefs().harness;
+  if (ai) body.preferred_ai = ai;
+  if (pref) body.node = pref;
+  else {
+    // 이 컴퓨터는 자동 선택의 힌트다. 구 앱이나 응답 없는 다리 때문에 연결 시작이 늦어지지 않게 한다.
+    let timer: number | undefined;
+    try {
+      const info = readComputerState(await Promise.race([computerBridge()?.state(), new Promise<undefined>((done) => {
+        timer = window.setTimeout(() => done(undefined), 500);
+      })]));
+      if (info?.node.id && !boundElsewhere(info.gatewayUrl, location.origin)) body.local_node = info.node.id;
+    } catch { /* 서버가 로그인과 세션 수로 고른다 */ }
+    finally { window.clearTimeout(timer); }
+  }
   const r: any = await api('/api/ui/me/connect/open', { method: 'POST', body: JSON.stringify(body) });
   if (!(r && r.ai === true && r.session_id)) return { ai: false, reason: r && r.reason ? String(r.reason) : undefined };
   const id = String(r.session_id);
@@ -90,7 +106,9 @@ export async function openConnectRun(o: { text?: string | null; sessionId?: stri
       if (r.initialPrompt) rememberFirstPrompt(id, String(r.initialPrompt));
     }
   } catch (_) { /* 비치명 — 화면은 목록이 오면 그린다 */ }
-  return { ai: true, sessionId: id, href: String(r.href || `#/s/${encodeURIComponent(id)}`), created: !!r.created, replaced: r.replaced ? String(r.replaced) : null };
+  return { ai: true, sessionId: id, href: String(r.href || `#/s/${encodeURIComponent(id)}`), created: !!r.created, replaced: r.replaced ? String(r.replaced) : null,
+    execution: r.created && r.harness && r.node !== undefined
+      ? { computer: r.node ? String(r.node.name || r.node.id) : '중앙 컴퓨터', ai: String(r.harness) } : undefined };
 }
 
 /** 외부 앱 연결을 AI 세션에 맡기고 그 세션으로 갈 주소를 준다(브라우저로 연 웹 · 처음 설정의 [연결할게요]) — openConnectRun 한 벌.

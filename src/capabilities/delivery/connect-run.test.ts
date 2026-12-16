@@ -355,6 +355,41 @@ await t("P21~P22 자리 × 로그인 — 로그인된 내 PC 가 세션 많은 P
     "P21b 표가 없는 PC(모름)도 후보 — 둘 다 후보면 종전 동률 깨기(세션 많은 쪽)");
 });
 
+const mini = N("mini", { sessions: 29, logins: { claude: true, codex: true } });
+const book = N("book", { logins: { claude: false, codex: true } });
+await t("P23 연결을 누른 내 컴퓨터의 로그인 우선, 명시한 실행 컴퓨터와 진행 중인 차례는 유지", async () => {
+  const nodes = [mini, book];
+  const { deps, log } = fake({ nodes, usable: ["claude", "codex"], helper: { id: "old", node: "mini" }, alive: ["old"] });
+  const r = await openConnectRun(user, { text: "깃허브", local_node: "book", preferred_ai: "claude" }, deps);
+  assert.ok(r.ai && r.created && r.replaced === "old");
+  assert.deepEqual(log.open, [{ text: "깃허브", nodeId: "book", harness: "codex" }]);
+  await openConnectRun(user, { text: "계속", session_id: r.session_id, local_node: "mini" }, deps);
+  assert.equal(log.deliver[0].sid, r.session_id);
+  assert.equal(chooseConnectPlace(nodes, "central", "book").nodeId, "");
+  assert.equal(chooseConnectPlace(nodes, "mini", "book").nodeId, "mini");
+  for (const x of [{ mine: false }, { online: false }, { logins: null }, { logins: { claude: false, codex: false } }]) {
+    assert.equal(chooseConnectPlace([mini, { ...book, ...x }], "", "book").nodeId, "mini");
+  }
+  assert.equal(chooseConnectPlace([{ ...mini, logins: null }, book], "", "mini").nodeId, "book");
+  assert.equal(nodeHarnessFor(mini, ["claude"], "codex"), "codex");
+  assert.equal(nodeHarnessFor(mini, ["claude"], "shell"), "claude");
+});
+
+await t("P24 구독 오류 뒤 코덱스 재시도는 같은 지시를 새 세션에 한 번만 보낸다", async () => {
+  const opts = { nodes: [mini, book], helper: { id: "old", node: "mini" }, alive: ["old"] };
+  const input = { session_id: "old", retry_with: "codex", local_node: "book", text: "깃허브" };
+  const { deps, log } = fake(opts);
+  const r = await openConnectRun(user, input, deps);
+  assert.ok(r.ai && r.created && r.replaced === "old");
+  assert.equal(await status(openConnectRun(user, input, deps)), 409);
+  assert.deepEqual(log.open, [{ text: "깃허브", nodeId: "book", harness: "codex" }]);
+  assert.deepEqual(log.deliver, []);
+  const no = fake({ ...opts, nodes: [N("mini", { logins: { claude: true, codex: false } })] });
+  assert.equal(await status(openConnectRun(user, input, no.deps)), 409);
+  assert.equal(no.log.open.length + no.log.deliver.length, 0);
+  assert.equal(await status(openConnectRun(user, { ...input, retry_with: "shell" }, no.deps)), 400);
+});
+
 await t("C22 ★ 내 PC 의 AI 가 모두 로그인 전 · 서버엔 로그인 → 도우미는 중앙에서 연다(로그인 화면에서 멈추는 PC 대신)", async () => {
   const { deps, log } = fake({ usable: ["claude"], nodes: [N("pc", { harnesses: ["codex", "shell"], logins: { codex: false } })] });
   const r = await openConnectRun(user, { text: "노션 연결해 줘" }, deps);
