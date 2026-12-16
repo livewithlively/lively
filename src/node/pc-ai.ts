@@ -1,0 +1,110 @@
+// A job belongs to one connection and one provider. Never forward raw CLI output.
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import path from "node:path";
+import os from "node:os";
+import { aiLoginArgv, parseAiLogin } from "../terminal/ai-login-flow.js";
+
+export type Provider = "claude" | "codex";
+type Action = "install" | "login" | "logout";
+type Progress = { state: "running" | "done" | "failed" | "busy" | "expired"; url?: string; code?: string; paste?: boolean };
+type Job = {
+  id: string; ai: Provider; action: Action; result: Progress;
+  child?: ChildProcessWithoutNullStreams; timeout?: NodeJS.Timeout; submitted?: boolean;
+};
+export function validPcAction(a: Record<string, unknown>): boolean {
+  return (a.ai === "claude" || a.ai === "codex") && typeof a.id === "string" && /^[a-f0-9]{32}$/.test(a.id)
+    && (a.action === "install" || a.action === "login" || a.action === "logout" || a.action === "poll" || a.action === "cancel"
+      || (a.action === "submit" && a.ai === "claude" && typeof a.code === "string" && /^[\x21-\x7e]{1,2048}$/.test(a.code)));
+}
+
+export function deviceAuthUrl(ai: Provider, raw?: string): string | undefined {
+  if (!raw || raw.length > 8192) return;
+  try {
+    const u = new URL(raw);
+    const hosts = ai === "claude" ? ["https://claude.ai", "https://claude.com", "https://console.anthropic.com", "https://platform.claude.com"] : ["https://auth.openai.com", "https://chatgpt.com"];
+    if (!u.username && !u.password && hosts.includes(u.origin)) return u.href;
+  } catch { /* Not a sign-in link. */ }
+}
+
+export function launchPcAction(ai: Provider, action: Action): ChildProcessWithoutNullStreams {
+  // Arguments are a fixed list. Codes only go to the waiting Claude process via stdin.
+  const cli = path.join(process.env.LIVELY_HOME || os.homedir(), ".lively", "lib", "lively.mjs");
+  const [bin, ...args] = action === "install" ? [process.execPath, cli, "install", "--harness", ai, "--only", "--yes"]
+    : action === "logout" ? ai === "claude" ? ["claude", "auth", "logout"] : ["codex", "logout"]
+    : aiLoginArgv(ai);
+  return spawn(bin!, args, {
+    cwd: os.homedir(), windowsHide: true, shell: action !== "install" && process.platform === "win32",
+    env: { ...process.env, NO_OPEN_BROWSER: "1", BROWSER: "none", NO_COLOR: "1" },
+  });
+}
+
+export function pcAiJobs(
+  verify: (ai: Provider, action: Action, current: () => boolean) => Promise<boolean>,
+  launch = launchPcAction,
+) {
+  let job: Job | undefined;
+  function finish(j: Job, ok: boolean) {
+    if (job !== j || j.result.state !== "running") return;
+    clearTimeout(j.timeout);
+    j.result = { state: ok ? "done" : "failed" };
+    j.child = undefined;
+  }
+  function discard() {
+    const old = job;
+    job = undefined;
+    if (!old) return;
+    clearTimeout(old.timeout);
+    const child = old.child;
+    if (child && child.exitCode === null && child.signalCode === null) {
+      if (process.platform === "win32" && child.pid) {
+        spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill());
+      } else child.kill();
+    }
+  }
+  function handle(a: Record<string, unknown>): Progress {
+    if (!validPcAction(a)) return { state: "failed" };
+    const ai = a.ai as Provider, id = a.id as string;
+    const same = job && job.id === id && job.ai === ai ? job : undefined;
+    if (a.action === "cancel" || a.action === "poll" || a.action === "submit") {
+      if (!same) return { state: "expired" };
+      if (a.action === "cancel") { discard(); return { state: "expired" }; }
+      if (a.action === "submit" && same.action === "login" && same.result.paste && !same.submitted && same.child?.stdin.writable) {
+        same.submitted = true;
+        same.result = { state: "running" };
+        same.child.stdin.write(String(a.code) + "\n");
+      }
+      return same.result;
+    }
+    if (same) return same.action === a.action ? same.result : { state: "failed" };
+    if (job?.result.state === "running") return { state: "busy" };
+    const j: Job = { id, ai, action: a.action as Action, result: { state: "running" } };
+    job = j;
+    let child: ChildProcessWithoutNullStreams;
+    try { child = launch(ai, j.action); } catch { finish(j, false); return j.result; }
+    j.child = child;
+    j.timeout = setTimeout(discard, 10 * 60_000);
+    j.timeout.unref();
+    let output = "";
+    const read = (chunk: Buffer) => {
+      if (j.action !== "login" || job !== j || j.submitted || j.result.state !== "running") return;
+      output = (output + String(chunk)).slice(-32768);
+      const parsed = parseAiLogin(ai, output);
+      const url = deviceAuthUrl(ai, parsed.url);
+      if (url) j.result = { state: "running", url, code: parsed.code, paste: parsed.needsPaste };
+    };
+    child.stdout.on("data", read);
+    child.stderr.on("data", read);
+    child.stdin.on("error", () => { /* closed by the vendor */ });
+    child.on("error", () => finish(j, false));
+    child.once("close", (code) => {
+      output = "";
+      if (job !== j || j.result.state !== "running") return;
+      j.child = undefined;
+      j.result = { state: "running" };
+      if (code !== 0) { finish(j, false); return; }
+      void verify(ai, j.action, () => job === j && j.result.state === "running").then(ok => finish(j, ok), () => finish(j, false));
+    });
+    return j.result;
+  }
+  return { handle, discard };
+}

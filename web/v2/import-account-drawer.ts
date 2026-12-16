@@ -1,3 +1,4 @@
+import { logoutOnDevice } from './device-ai-panel.js';
 import { api, el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
@@ -22,7 +23,8 @@ export function accountDrawer(opts: {
   const key = account.key, brand = AI_BRAND[key] || account.label;
   const name = device.central ? '중앙 컴퓨터' : device.local ? '이 컴퓨터' : device.name;
   const bridge = (window as unknown as { livelyDesktop?: { computer?: PcActions } }).livelyDesktop?.computer;
-  const supported = device.local && bridge?.aiPcLogout && bridge.aiPcLogin;
+  const remote = !device.central && !device.local && device.remoteAi === true && (key === 'claude' || key === 'codex');
+  const supported = remote || device.local && bridge?.aiPcLogout && bridge.aiPcLogin;
   const actionable = device.online && (device.central ? account.scope !== 'shared' && showAiLogout(account) : !!supported);
   const opener = document.activeElement as HTMLElement | null;
   const layer = el('div', { class: 'cnh-account-layer' }) as HTMLElement;
@@ -55,6 +57,7 @@ export function accountDrawer(opts: {
   note.textContent = !device.online ? '이 컴퓨터를 켜고 다시 확인해 주세요.'
     : device.central ? !actionable ? '이 계정은 여기에서 변경하거나 로그아웃할 수 없어요.'
       : '이 로그인으로 자료를 수집하거나 정리하고 있다면 계정을 바꾼 뒤 권한을 다시 확인해 주세요.'
+    : remote ? name + '에서만 로그아웃해요. 다른 기기의 로그인은 유지돼요.'
     : !device.local ? '해당 컴퓨터의 라이블리 앱에서 계정을 관리해 주세요.'
     : !supported ? '이 컴퓨터의 계정을 바꾸려면 라이블리 앱을 업데이트해 주세요.'
     : '이 컴퓨터에서만 변경해요. 중앙 컴퓨터의 로그인은 유지돼요.';
@@ -75,8 +78,12 @@ export function accountDrawer(opts: {
         } : { ...aiLogoutConfirm({ label: brand }), title: '중앙 컴퓨터의 ' + brand + '에서 로그아웃할까요?', danger: true });
         if (!answer || disposed) return;
       }
+      if (remote && !await confirmDialog({ title: name + '에서 ' + brand + ' 계정을 로그아웃할까요?',
+        message: '선택한 컴퓨터에서 다시 사용하려면 로그인해야 해요.', confirmText: '로그아웃', danger: true })) return;
       if (!await opts.current() || disposed) { note.textContent = '연결 상태가 달라졌어요. 닫고 다시 확인해 주세요.'; return; }
-      if (device.central) {
+      if (remote) {
+        await logoutOnDevice(device, key);
+      } else if (device.central) {
         if (change) { close(); opts.changeCentral(); return; }
         await api('/api/ui/me/ai-accounts/logout', { method: 'POST', body: JSON.stringify({ harness: key }) });
       } else {
@@ -104,7 +111,7 @@ export function accountDrawer(opts: {
     }
   }
   if (actionable) panel.append(el('div', { class: 'cnh-account-actions' },
-    button('계정 변경', () => { void act(true); }, 'btn-primary'),
+    remote ? null : button('계정 변경', () => { void act(true); }, 'btn-primary'),
     button('로그아웃', () => { void act(false); }, 'btn-ghost cnh-account-out'), cancel));
   else if (!device.central) panel.append(button('기기 관리', () => { close(); opts.update(); }));
   panel.append(button('전체 AI 연결 관리', () => { close(); opts.all(); }, 'btn-ghost cnh-account-all'));

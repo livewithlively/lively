@@ -2,7 +2,7 @@
 // 실행: npm run build && node dist/terminal/pc-login.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pcLoginOf, pcDevicesOf, type PcNode } from "./pc-login.js";
+import { personalPc, pcLoginOf, pcDevicesOf, type PcNode } from "./pc-login.js";
 
 const N = (name: string, o: Partial<PcNode> = {}): PcNode =>
   ({ name, mine: true, online: true, harnesses: ["claude", "codex", "shell"], logins: { claude: true, codex: false }, ...o });
@@ -41,4 +41,16 @@ test("C4 ★ 모르는 컴퓨터(구 번들 · 그 AI 를 잴 줄 모름)가 하
 test("C5 ★ 공유 컴퓨터의 로그인은 내 로그인이 아니다 — 보지 않는다", () => {
   assert.equal(pcLoginOf("claude", [N("shared", { mine: false })]), null);
   assert.deepEqual(pcLoginOf("claude", [N("shared", { mine: false }), N("mac", { logins: { claude: false } })]), { loggedIn: false, node: "mac" });
+});
+
+
+test("remote AI management needs an enabled, connected personal PC owned by the caller", () => {
+  const row = { kind: "member", owner_member: "me", enabled: true };
+  const peer = { kind: "member", owner: "me", online: true };
+  assert.ok(personalPc("me", row, peer, false));
+  for (const bad of [null, { ...row, kind: "worker" }, { ...row, owner_member: "other" }, { ...row, enabled: false }])
+    assert.equal(personalPc("me", bad, peer, false), false);
+  for (const bad of [undefined, { ...peer, kind: "worker" }, { ...peer, owner: "other" }, { ...peer, online: false }])
+    assert.equal(personalPc("me", row, bad, false), false);
+  assert.equal(personalPc("me", row, peer, true), false);
 });

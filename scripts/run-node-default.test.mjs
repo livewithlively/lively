@@ -15,7 +15,7 @@
 //   그대로고, 서버가 mine·connectedAt 을 안 실어 보내면 규칙이 늘 '목록 첫 노드'로 무너진다(조용한 회귀).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,10 +29,10 @@ globalThis.window = globalThis;
 globalThis.location = { href: "http://localhost/", hash: "", search: "", pathname: "/", origin: "http://localhost" };
 globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 globalThis.document = { createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }), addEventListener() {}, documentElement: {}, body: {} };
-const { defaultNodeId, nodeCanRunAi } = await import(join(root, "public/app/v2/run-picker.js"));
+const { defaultNodeId, nodeCanRunAi } = await import(pathToFileURL(join(root, "public/app/v2/run-picker.js")).href);
 // #3778 — 규칙의 집은 run-prefs.ts 로 옮겨졌다(run-picker 는 재수출). [⚙] 기본값 창의 «실행 컴퓨터» 설정을 실제 노드로
 //  푸는 resolveNodeDefault 도 거기 산다 — 설정이 비었으면(규칙대로) 이 규칙과 **같은 답**이어야 한다.
-const { resolveNodeDefault, resolveNodeChoice, NODE_CENTRAL, nodeOptions, nodeWhere, saveRunPrefs, saveSessionDefaults, runPrefs, needsLoginAt, nodeAiLogin } = await import(join(root, "public/app/v2/run-prefs.js"));
+const { resolveNodeDefault, resolveNodeChoice, NODE_CENTRAL, nodeOptions, nodeWhere, saveRunPrefs, saveSessionDefaults, runPrefs, needsLoginAt, nodeAiLogin } = await import(pathToFileURL(join(root, "public/app/v2/run-prefs.js")).href);
 
 const n = (id, o) => ({ id, name: id, ...o });
 
@@ -332,7 +332,7 @@ for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "�
   ok(nodeOptions([mac({ claude: false })], want(false)).every((o) => o.off === false), "L11 로그인 전인 자리는 잠그지 않는다(고를 수 있다)");
   eq(optT([mac({ claude: false })], want(true))[0], "자동 · 중앙 컴퓨터", "L12 «자동» 줄이 풀린 자리(L3)를 말한다");
   ok(/로그인 전이에요/.test(nodeWhere([mac({ claude: false })], "", want(true))), "L13 중앙으로 풀린 까닭(내 PC 의 그 AI 가 로그인 전)을 말한다");
-  ok(/세션이 열리면 먼저 로그인을 물어요/.test(nodeWhere([mac({ claude: false })], "mac", want(true))), "L14 고른 PC 가 로그인 전이면 무엇이 일어날지");
+  ok(/이 컴퓨터의 Claude 로그인은 가져오기에서 할 수 있어요/.test(nodeWhere([mac({ claude: false })], "mac", want(true))), "L14 고른 PC 가 로그인 전이면 해당 AI와 가져오기를 안내한다");
   ok(/중앙 컴퓨터에 Claude 로그인이 필요해요/.test(nodeWhere([mac({ claude: true })], NODE_CENTRAL, want(false))), "L15 중앙을 골랐는데 로그인 없음");
   eq(needsLoginAt([mac({ claude: false })], "", want(null)), false, "L16 중앙 로그인 모름 → «필요» 라고 하지 않는다(경계)");
   eq(needsLoginAt([mac({ claude: false })], "mac", null), false, "L16b 쓸 AI 를 모르면 «필요» 라고 하지 않는다");

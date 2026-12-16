@@ -83,6 +83,8 @@ import { relayNodeId, sessionRelayNodeId, sameTmuxCoordinate, isBoxSessionRow } 
 import { cleanEditLabel, sessionEditPath, storedLabelRefusal } from "./session-edit-path.js";   // #4632 — 세션 고치기가 노드 · 기록 · 중앙 중 어디로 가나(순수)
 import type { NodeOp } from "../node/protocol.js";
 import { normalizeTheme, harnessResumeCommand } from "./catalog.js"; // #1683 테마 값 정규화 · #4135 셸에서 대화를 이어 여는 한 줄(순수 — catalog 가 소유)
+import { personalPc } from "./pc-login.js";
+import { deviceAuthUrl, validPcAction } from "../node/pc-ai.js";
 import { getNode, listNodes } from "../node/store.js";
 import { bindNodeSessionProjectOrKill } from "../node/provision-remote.js";   // #4135 — 복원된 노드 세션도 소속을 DB 에 확정한다(생성 ⑦ 과 같다)
 import { nodeOfflineNote } from "../node/offline-note.js";   // #1849 — 오프라인 원인 추정 한 문장
@@ -475,7 +477,10 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     // Import needs the individual owned computers, including disconnected ones.
     // Never infer installation from the legacy nodeHarnesses fallback.
     const devices = pcDevicesOf(idOf(userOf(req)), (await listNodes()).filter((n) => !isSelfNode(n.id)), liveNodes());
-    res.json({ devices, accounts: accounts.map((a, i) => {
+    res.json({ devices: devices.map(d => {
+      const remoteAi = d.online && nodeSupports(d.id, "pcAi") && !isSessionHostNode(d.id);
+      return { ...d, remoteAi, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
+    }), accounts: accounts.map((a, i) => {
       const pc = pcLoginOf(a.key, pcNodes);
       return { ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}), ...(pc ? { pc } : {}) };
     }) });
@@ -669,6 +674,32 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   }));
 
   // 로그아웃 = 내 자격증명 파일 삭제(재로그인으로 복구 가능). 공유 계정(비격리 codex 등)은 서비스가 409 로 막는다.
+  app.post("/api/ui/me/ai-accounts/device", auth, wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const { node, ai, action, id, code } = req.body ?? {};
+    const args = { ai, action, id, ...(action === "submit" ? { code } : {}) };
+    if (typeof node !== "string" || !/^[a-z0-9][a-z0-9-]{1,63}$/.test(node) || !validPcAction(args)) {
+      throw new HttpError(400, "기기와 AI를 다시 선택해 주세요.");
+    }
+    // A shared or admin-accessible PC is not the requesting member's personal profile.
+    const me = idOf(userOf(req));
+    const row = await getNode(node);
+    const peer = liveNodes().find(d => d.id === node && d.online);
+    if (!peer) throw new HttpError(409, "이 컴퓨터의 연결을 확인해 주세요.");
+    if (!personalPc(me, row, peer, isSelfNode(node) || isSessionHostNode(node))) {
+      throw new HttpError(403, "본인 컴퓨터에서만 계정을 관리할 수 있어요.");
+    }
+    if (!nodeSupports(node, "pcAi")) throw new HttpError(409, "선택한 컴퓨터의 라이블리를 업데이트해 주세요.");
+    const result = await nodeRpc<{state: string; url?: string; code?: string; paste?: boolean}>(node, "pcAi", args)
+      .catch(() => { throw new HttpError(409, "선택한 컴퓨터와 연결이 끊겼어요. 다시 확인해 주세요."); });
+    if (!result || !["running", "done", "busy", "failed", "expired"].includes(result.state)) {
+      throw new HttpError(502, "기기에서 진행 상태를 받지 못했어요.");
+    }
+    const url = result.state === "running" && typeof result.url === "string" ? deviceAuthUrl(ai, result.url) : undefined;
+    res.json({ state: result.state, url, paste: !!url && ai === "claude" && result.paste === true,
+      code: url && ai === "codex" && typeof result.code === "string" && /^[A-Z0-9]{3,8}-[A-Z0-9]{3,8}$/.test(result.code) ? result.code : undefined });
+  }));
+
   app.post("/api/ui/me/ai-accounts/logout", auth, wrap(async (req, res) => {
     const harness = String(((req.body ?? {}) as Record<string, unknown>).harness ?? "").trim();
     if (!harness) throw new HttpError(400, "harness(AI 키)가 필요합니다");

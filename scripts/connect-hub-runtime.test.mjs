@@ -209,13 +209,14 @@ async function PAGE_MAIN() {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
     //  (#5999) 로그아웃할 수 있나(canLogout)는 서버가 준다 — 로그인된 내 계정일 때만 참(srv.canLogout 을 켠 장면에서만 싣는다).
+    if (p === "/api/ui/me/ai-accounts" && srv.deviceReadFails) return J({}, 503);
     if (p === "/api/ui/me/ai-accounts") return J({ accounts: srv.noAi ? [] : [
       { key: "claude", label: "Claude Code", installed: true, loggedIn: srv.claude, ...(srv.canLogout ? { canLogout: srv.claude === true, scope: "isolated", where: "내 홈" } : {}),
         //  (#6237) 켜 둔 내 컴퓨터의 Claude 로그인 — 장면이 srv.claudePc 를 줄 때만 싣는다.
         ...(srv.claudePc !== undefined ? { pc: { loggedIn: srv.claudePc, node: "mac" } } : {}) },
       ...(srv.grok !== undefined ? [{ key: "grok", label: "Grok", installed: true, loggedIn: srv.grok }] : []),
       { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex, ...(srv.canLogout ? { canLogout: srv.codex === true, scope: "isolated", where: "내 홈" } : {}) },
-    ] });
+    ], devices: srv.devices });
     if (post && p === "/api/ui/me/ai-accounts/logout") {
       const b = JSON.parse(String(init.body || "{}")); (srv.logouts = srv.logouts || []).push(b);
       if (b.harness === "claude") srv.claude = false; if (b.harness === "codex") srv.codex = false;
@@ -332,7 +333,7 @@ async function PAGE_MAIN() {
     me(!!o.admin); HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
-    cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, central: o.central || null, onDone: () => { log.done++; } });
+    cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
     for (let i = 0; i < 50; i++) { const l = host.querySelector(".cnh-loading"); if (l && l.hidden) break; await sleep(20); }
     await sleep(140);
     return log;
@@ -1226,7 +1227,7 @@ async function PAGE_MAIN() {
   await step("pc2", async () => {
     srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
     const n0 = startCalls().length;
-    await mount("normal", { pane: "_ai", central: { ai: "claude", back: "#/p/7" } });
+    await mount("normal", { pane: "_ai", login: { ai: "claude", back: "#/p/7" } });
     await sleep(300);
     const wait = { banner: banner(), sheet: vis(".cnh-sheet"), t: q(".cnh-now-t")?.textContent, s: q(".cnh-now-s")?.textContent, panel: vis(".cnh-login .aiacct-login"), starts: startCalls().slice(n0) };
     srv.claude = true;
@@ -1240,14 +1241,14 @@ async function PAGE_MAIN() {
   await step("pc3", async () => {
     srv = base(); srv.claude = true; srv.codex = false; srv.claudePc = false;
     const n0 = startCalls().length;
-    await mount("normal", { pane: "_ai", central: { ai: "claude", back: "#/" } });
+    await mount("normal", { pane: "_ai", login: { ai: "claude", back: "#/" } });
     await sleep(300);
     return { banner: banner(), starts: startCalls().slice(n0), end: q(".cnh-plan-end-t")?.textContent ?? null, back: vis('.cnh-plan-end [data-act="back"]') };
   });
   //  PC4 — 이 서버에 없는 AI 로 왔다(목록에 그 줄이 없다) → 띠가 그 사실과 할 일을 말한다(칸을 펴지 않는다).
   await step("pc4", async () => {
     srv = base(); srv.claude = false;
-    await mount("normal", { pane: "_ai", central: { ai: "grok", back: "#/" } });
+    await mount("normal", { pane: "_ai", login: { ai: "grok", back: "#/" } });
     await sleep(300);
     return { banner: banner(), text: (q(".cnh-central") || {}).textContent || "" };
   });
@@ -1264,6 +1265,29 @@ async function PAGE_MAIN() {
     const r = { wait, done, routes: routes.slice() }; srv = base(); return r;
   });
   // 중앙 기기의 [연결]은 같은 중앙 로그인 창을 연다.
+  await step("pcRemote", async () => {
+    srv = base(); srv.claude = true;
+    srv.devices = [{ id: "mac", name: "Office", online: true, harnesses: ["claude"], logins: { claude: false } }];
+    let returns = 0;
+    await mount("normal", { pane: "_ai", login: { ai: "claude", pc: "mac", back: "#/" }, returnToSource: () => { returns++; return true; } });
+    const active = () => q('.cnh-device-cards:not([hidden])')?.dataset.device;
+    const wait = { banner: banner(), device: active(), focus: document.activeElement.textContent };
+    const pickCentral = () => press(qa('.cnh-device').find((b) => b.textContent.includes('중앙 컴퓨터')));
+    await pickCentral();
+    await press(q('.cnh-central [data-act="pc"]'));
+    srv.deviceReadFails = true;
+    await pickCentral();
+    const switched = { device: active(), action: q('.cnh-central [data-act="pc"]')?.textContent };
+    srv.deviceReadFails = false;
+    await press(q('.cnh-central [data-act="pc"]'));
+    const restored = active();
+    srv.devices[0].logins.claude = true;
+    window.dispatchEvent(new Event("focus")); await sleep(300);
+    const done = banner();
+    routes.length = 0;
+    await press(q('.cnh-central [data-act="back"]'));
+    return { wait, switched, restored, done, returns, routes: routes.slice() };
+  });
   await step("pc5", async () => {
     srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
     const n0 = startCalls().length;
@@ -2811,6 +2835,17 @@ t("PC4 이 서버에 없는 AI 로 왔다 → 띠가 그 사실과 할 일을 �
   const r = got("pc4");
   assert.ok(r.banner && r.banner.state === "wait" && r.banner.head === "이 서버에서는 Grok을 쓸 수 없어요", JSON.stringify(r.banner));
   assert.match(r.text, /내 컴퓨터를 고르거나 다른 AI를 골라/);
+});
+t("PC6 기기 로그인 안내는 현재 카드의 기기를 확인하고 원래 초안으로 복귀한다", () => {
+  const r = got("pcRemote");
+  assert.equal(r.wait.banner.state, "wait");
+  assert.equal(r.wait.device, "mac");
+  assert.equal(r.wait.focus, "로그인");
+  assert.deepEqual(r.switched, { device: "@central", action: "해당 컴퓨터 보기" });
+  assert.equal(r.restored, "mac");
+  assert.equal(r.done.state, "done");
+  assert.equal(r.returns, 1);
+  assert.deepEqual(r.routes, []);
 });
 t("PC6 ★ Claude · ChatGPT 가 아닌 AI 는 종전 띠 — 까닭 · 그 줄 아래 로그인 칸 → «마쳤어요» · [하던 화면으로]", () => {
   const r = got("pc6");

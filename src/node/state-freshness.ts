@@ -44,7 +44,7 @@ export function beatRefreshes(prev: { ts: number } | null | undefined): boolean 
 }
 
 /**
- * 성공한 RPC 뒤에 상태를 **곧바로 전량** 보낼까(순수) — 아웃박스 걸음(`outboxStep`)만 아니다 (#2600 T2 d6 · #3773).
+ * 성공한 RPC 뒤에 상태를 **곧바로 전량** 보낼까(순수) — 아웃박스 걸음과 AI 계정 폴링은 제외한다 (#2600 T2 d6 · #3773).
  *
  * 에이전트는 성공한 RPC 마다 강제 push 를 한다(`agent` 의 응답 처리 → `statePushKind({ force: true })` = `state`). 만들기·죽이기
  *  같은 변경이 다음 3초 주기를 기다리지 않고 올라가는 자리이고, 그 한 번이 strict 세션 목록 + 자원 표본이다(`agent.pushState`).
@@ -52,9 +52,9 @@ export function beatRefreshes(prev: { ts: number } | null | undefined): boolean 
  * 아웃박스 걸음은 사람 단위가 아니라 **폴 단위**로 온다 — 준비 판정은 500ms 마다 화면을 본다(`session-outbox` 의 waitReady).
  *  그 보기마다 강제 push 가 따라붙으면 걸음 하나가 목록 관측 한 판을 끌고 온다. 걸음은 세션을 만들거나 없애지 않으므로
  *  (보고·누르고·칠 뿐) 치기로 바뀌는 상태는 3초 주기 push 가 싣는다.
- * ⚠ 면제는 그 op 하나다. 모르는 op 를 포함해 나머지는 **종전대로 보낸다** — 안 보내는 쪽으로 틀리면 변경이 늦게 보인다.
+ * pcAi 도 폴링하며 완료 때 자체적으로 AI 상태를 보고한다. 모르는 op 를 포함해 나머지는 **종전대로 보낸다** — 안 보내는 쪽으로 틀리면 변경이 늦게 보인다.
  */
-const NO_FORCED_PUSH: ReadonlySet<string> = new Set<string>(["outboxStep" satisfies NodeOp]);
+const NO_FORCED_PUSH: ReadonlySet<string> = new Set<string>(["outboxStep", "pcAi"] satisfies NodeOp[]);
 
 export function pushesStateAfter(op: string): boolean {
   return !NO_FORCED_PUSH.has(op);

@@ -26,7 +26,8 @@ test("E3 openSessionRoute 는 셸에 새 탭(=사이드바 있는 세션 화면)
   assert.match(kit, /export const openSessionRoute = \(sid: string\): void => requestOpenRoute\('#\/s\/' \+ encodeURIComponent\(sid\), true\);/);
   const main = readFileSync(new URL("../web/v2/main.ts", import.meta.url), "utf8");
   const i = main.indexOf("m.type === 'lively:open-route'");
-  const b = main.slice(i, main.indexOf("return;", i));
+  const b = main.slice(i, main.indexOf("\n    }", i));
   assert.match(b, /setRailSection\('home'/, "세션은 홈 구역에서 연다");
+  assert.match(b, /m\.rememberSource === true && ev\.source === window\) \{ tabsApi\.openFromCurrent\(m\.href\); return;/, "현재 창이 요청한 경우에만 원래 탭을 기억한다");
   assert.match(b, /tabsApi\.find\(m\.href\)/, "이미 열린 세션이면 그 자리로");
 });
