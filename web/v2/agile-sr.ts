@@ -12,6 +12,7 @@
 //  CSS 는 41-agile.css — 모든 이름에 aj- 가 붙는다(h() 가 붙인다). 색은 3판 토큰만.
 /* eslint-disable @typescript-eslint/no-explicit-any, no-var */
 import { api, loadPeopleAvatars, personDisplayName, personFace, state, toast as shellToast } from '../core.js';
+import { scrumSlackControls } from './agile-slack-publish.js';
 import { onPeopleChanged } from '../lib/avatar.js';
 import {
   C_SIM, KPT_SECS, SIM,
@@ -803,6 +804,16 @@ function buildCompose(day?: any) {
   function copyButton(position: string) {
     return h('button', { type: 'button', class: 'chip primary copy ' + position, title: '슬랙에 그대로 붙여 넣을 수 있는 꼴로 복사합니다.', onclick: function () { copyText(scrumText(me, day), scrumHtml(me, day)); } }, h('span', { html: ICON.copy }), '슬랙 형식으로 복사');
   }
+  ctx.slack = scrumSlackControls(day, async function () {
+    if (doc.activeElement && ctx.el.contains(doc.activeElement)) doc.activeElement.blur();
+    await Promise.resolve();
+    for (var attempt = 0; attempt < 3; attempt++) {
+      await Promise.all(Object.keys(pend).map(function (key) { return flush(key); }));
+      await Promise.all(Object.values(chains));
+      if (!Object.keys(pend).length && !Object.keys(flying).length) return;
+    }
+    throw new Error('스크럼을 저장하지 못해 게시를 멈췄습니다. 저장 상태를 확인해 주세요.');
+  });
   ctx.el = h('section', { class: 'card compose scrum-compose', 'aria-label': '스크럼 쓰기' });
   ctx.el.appendChild(h('div', { class: 'c-head' },
     h('div', { class: 'c-tt' },
@@ -810,7 +821,7 @@ function buildCompose(day?: any) {
       h('span', { class: 'c-date' }, isToday ? mdLong(day) : cur ? mdLong(day) + ' · 주말이라 다음 영업일 것을 미리 씁니다.' : '지난 날을 고치고 있습니다.')),
     h('div', { class: 'c-acts' + (cur ? ' copy-only' : '') },
       cur ? null : h('button', { type: 'button', class: 'chip', onclick: function () { editDay(null); } }, dow(t) < 5 ? '오늘로 돌아가기' : '다음 영업일로'),
-      copyButton('copy-head'))));
+      ctx.slack.mount('head', copyButton('copy-head')))));
   // 내 한 주 — 날을 누르면 그날 것을 고친다
   ctx.weekEl = h('div', { class: 'wds', role: 'group', 'aria-label': '내 한 주 — 날을 누르면 그날 스크럼을 고칩니다' });
   ctx.el.appendChild(ctx.weekEl);
@@ -846,9 +857,10 @@ function buildCompose(day?: any) {
   ctx.pv = h('div', { class: 'pv-t pv-r' });
   ctx.pvd = h('details', { class: 'pv' }, h('summary', null, '슬랙에 올릴 글 미리 보기'), ctx.pv);
   ctx.pvd.addEventListener('toggle', function () { renderPreview(ctx); });
-  ctx.el.appendChild(h('div', { class: 'c-foot' }, copyButton('copy-foot'), ctx.pvd, h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
+  ctx.el.appendChild(h('div', { class: 'c-foot' }, ctx.slack.mount('foot', copyButton('copy-foot')), ctx.pvd, h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
     h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, '⇧Enter'), ' 줄 안에서 줄바꿈 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Enter'), ' 끝냄 표시 · ', h('kbd', null, KM + 'Z'), ' 되돌리기 · ', h('kbd', null, KA + '⇧↑↓'), ' 줄 옮기기. 글머리를 우클릭하면 메뉴가 열립니다. 슬랙 스크럼을 통째로 붙여 넣으면 칸에 나눠 담습니다.'))));
   renderReview(ctx);
+  ctx.slack.start();
   return ctx;
 }
 // 슬랙에서 통째로 붙여 넣으면 «직전 영업일 한 일 / 오늘 할 일» 을 알아서 나눈다
@@ -1056,7 +1068,7 @@ function seg(label?: any, opts?: any, cur?: any, onPick?: any, cls?: any) {
 function ensureCompose() {
   var slot = $('#aj-composeSlot');
   var day = S.editDay || planDay(), key = S.me.id + '|' + day;
-  if (!compose || compose.key !== key) { compose = buildCompose(day); slot.textContent = ''; slot.appendChild(compose.el); }
+  if (!compose || compose.key !== key) { if (compose) compose.slack.dispose(); compose = buildCompose(day); slot.textContent = ''; slot.appendChild(compose.el); }
   else { if (compose.el.parentNode !== slot) { slot.textContent = ''; slot.appendChild(compose.el); } syncCompose(compose); }
 }
 
