@@ -157,7 +157,9 @@ async function PAGE_MAIN(GROUP) {
         + activity + toolRes("a", "Script running with cell ID 9\n") + call("w", "wait", { cell_id: "9" })
         + toolRes("w", "Script completed\nWall time 0.0 seconds\nOutput:\n\u001b[31m결과\u001b[0m\n<img src=x>" + "가".repeat(800))
         + ai("확인했습니다.") + call("b", "exec_command", { cmd: "false" }) + call("c", "mcp__lively__test", {})
-        + toolRes("c", "완료") + failed + ai("마지막 답입니다.") + end();
+        + toolRes("c", "완료") + failed + ai("한 번 더 확인합니다.")
+        + call("bg", "exec", "work()") + toolRes("bg", "Script running with cell ID 10\n") + activity
+        + call("after", "wait", { cell_id: "10" }) + toolRes("after", "완료") + ai("마지막 답입니다.") + end();
       for (const [name, opts] of [["codex", { harness: "codex" }], ["claude", {}], ["desktop", { harness: "codex", desktop: true }]]) {
         const v = mount("box-cx", opts);
         v.box.style.width = "365px";
@@ -167,7 +169,7 @@ async function PAGE_MAIN(GROUP) {
         R[name] = { asks: v.asks(), text: v.text(), heads: heads.map((h) => h.innerText),
           prompt: v.box.querySelector(".tui-prompt")?.textContent, desktop: !!v.box.querySelector(".livc-desktop"),
           collapsed: heads.map((h) => h.getAttribute("aria-expanded")) };
-        if (heads.length === 2) {
+        if (heads.length === 3) {
           heads[0].click();
           await sleep(300);
           const body = v.box.querySelector(".cx-body");

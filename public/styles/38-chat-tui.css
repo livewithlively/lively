@@ -464,6 +464,10 @@
 
 /* #6446 코덱스 — 글꼴과 칸 크기, 명암은 웹 터미널 설정을 따른다. */
 .livc-codex .cx-banner { padding: var(--tui-lh) calc(2 * var(--tui-cw)); overflow-wrap: anywhere; }
+.livc-codex .cx-banner b { color: var(--tui-fg); }
+.livc-codex .livc-turn:has(> .livc-work-busy) { flex: 1 0 auto; display: flex; flex-direction: column; }
+.livc-codex .livc-work.tui-ai.livc-work-busy { flex: 1; display: flex; flex-direction: column; }
+.livc-codex .livc-work.tui-ai > .tui-spin { margin-top: auto; padding-top: var(--tui-lh); }
 .livc-codex .cx-banner > div { padding-left: calc(3 * var(--tui-cw)); }
 .livc-codex .tui-sticky { color: var(--tui-fg); }
 .livc-codex .tui-user { background: transparent; padding: var(--tui-lh) 0 var(--tui-lh) calc(2 * var(--tui-cw)); }

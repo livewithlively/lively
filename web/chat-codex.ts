@@ -123,8 +123,9 @@ export function codexCall(box: HTMLElement, name: string, input: unknown): HTMLE
 export function codexResult(row: HTMLElement, output: string, error: boolean): void {
   const call = calls.get(row);
   if (!call) return;
-  // 실행 안에 별도 도구가 없는 스크립트도 한 건이다. 이어지는 wait와 그 결과는 중복 집계하지 않는다.
-  if (call.name === 'exec' && call.output === undefined && call.started === call.group.calls && !output.startsWith('Script running with cell ID ')) {
+  // 첫 출력까지 내부 작업이 없으면 스크립트 자체가 한 건이다(백그라운드 실행 포함).
+  // 이후 도착한 개별 작업은 별도 집계하고, wait는 결과만 이어서 보여준다.
+  if (call.name === 'exec' && call.output === undefined && call.started === call.group.calls) {
     call.group.calls++;
     call.group.last = title(call.name, call.input);
   }
