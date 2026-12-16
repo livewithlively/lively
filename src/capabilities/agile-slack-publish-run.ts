@@ -48,7 +48,7 @@ export async function runSlackScrumPost(input: SlackRunInput, deps: SlackRunDeps
         triedLogin = true;
         if (await deps.login(tab, input.vault_item)) { await deps.wait(800); continue; }
       }
-      if (!['loading', 'opening_thread', 'thread_missing'].includes(r.code)) throw new Error(r.code);
+      if (!['loading', 'opening_thread', 'thread_missing', 'navigate_thread'].includes(r.code)) throw new Error(r.code);
       await deps.wait(700);
     }
     if (!ready) throw new Error('thread_missing');

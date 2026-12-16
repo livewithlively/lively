@@ -20,6 +20,7 @@ export const SLACK_SCRUM_PAGE = String.raw`(input) => {
     const team = /^\/client\/(T[A-Z0-9]{6,})(?:\/|$)/.exec(location.pathname)?.[1];
     return team ? { code: 'navigate_thread', team } : { code: 'loading' };
   }
+  const threadLocation = () => { const team = /^\/client\/(T[A-Z0-9]{6,})(?:\/|$)/.exec(location.pathname)?.[1]; return team ? { code: 'navigate_thread', team } : { code: 'loading' }; };
   const selectors = '[data-qa="thread_view_column"],[data-qa="threads_flexpane"],[data-qa="thread_view"],.p-thread_view,[data-qa="thread_flexpane"],.p-thread_flexpane';
   const hasParent = scope => !!scope.querySelector('[data-ts="' + target.ts + '"],[data-item-key="' + target.ts + '"]') || [...scope.querySelectorAll('a[href]')].some(a => a.href.includes('/p' + target.ts.replace('.', '')));
   const panes = [...document.querySelectorAll(selectors)].filter(hasParent);
@@ -27,14 +28,14 @@ export const SLACK_SCRUM_PAGE = String.raw`(input) => {
   if (!pane) {
     if (input.action !== 'open') return { code: 'thread_missing' };
     const row = document.querySelector('[data-item-key="' + target.ts + '"]');
-    if (!row) return { code: 'loading' };
+    if (!row) return threadLocation();
     let button = row.querySelector('[data-qa="reply_bar_count"],[data-qa="reply_in_thread"],[data-qa="start_thread"]');
     if (!button) {
       row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
       button = row.querySelector('[data-qa="reply_in_thread"],[data-qa="start_thread"]');
     }
     if (button) { button.click(); return { code: 'opening_thread' }; }
-    return { code: 'thread_missing' };
+    return threadLocation();
   }
   const editor = pane.querySelector('.ql-editor[contenteditable="true"]');
   const q = editor?.closest('.ql-container')?.__quill;

@@ -44,3 +44,7 @@ test('다른 요청은 새로 준비한 초안을 보낼 수 없다',()=>{
 test('본인 계정이 다른 채널을 보고 있으면 현재 워크스페이스에서 원문 스레드로 이동하도록 한다',()=>{
  const f=fixture();f.channel='C0OTHER001';const r=f.run({action:'open'}) as {code:string;team?:string};assert.equal(r.code,'navigate_thread');assert.equal(r.team,'T0TEAM0001');assert.equal(f.clicks,0);
 });
+
+test('같은 채널이어도 원문이 가상 스크롤 밖이면 원문 스레드로 이동한다',()=>{
+ const f=fixture();f.pane=false;const r=f.run({action:'open'}) as {code:string;team?:string};assert.equal(r.code,'navigate_thread');assert.equal(r.team,'T0TEAM0001');assert.equal(f.clicks,0);
+});

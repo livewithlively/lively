@@ -38,7 +38,7 @@ test('보내기 직전에 권한이 사라지면 게시하지 않는다', async 
 test('슬랙 원문 리디렉션 대신 로그인된 웹에서 대상 채널과 스레드로 이동한다',async()=>{
  const opened:string[]=[];const f=fixture();let checks=0;
  f.deps.open=async(url)=>{opened.push(url);return '1';};
- const original=f.deps.page;f.deps.page=async(tab,a)=>a.action==='open'&&checks++===0?{code:'navigate_thread',team:'T0TEAM0001'}:original(tab,a);
+ const original=f.deps.page;f.deps.page=async(tab,a)=>a.action==='open'&&checks++<2?{code:'navigate_thread',team:'T0TEAM0001'}:original(tab,a);
  assert.equal((await runSlackScrumPost(input,f.deps)).status,'sent');
- assert.equal(opened[0],'https://app.slack.com/client/');assert.equal(opened[1],'https://app.slack.com/client/T0TEAM0001/C0TEST0001/thread/C0TEST0001-1797375625.680249');
+ assert.equal(opened.length,2);assert.equal(opened[0],'https://app.slack.com/client/');assert.equal(opened[1],'https://app.slack.com/client/T0TEAM0001/C0TEST0001/thread/C0TEST0001-1797375625.680249');
 });
