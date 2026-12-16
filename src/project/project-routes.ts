@@ -730,7 +730,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     //  에선 격리 멤버면 멤버 저장소(SHARED_ISOLATED_BASE), 아니면 PROJECT_SHARED_BASE. 파일 라우트도 같은 해소를
     //  쓴다(projStore → project-storage, #4064) — 그래야 세션이 만든 파일이 곁칸 [자료]에 뜬다.
     const input: CreateInput = {
-      ...sessionInputFromBody(req.headers as Record<string, unknown>, b),
+      ...sessionInputFromBody(req.headers as Record<string, unknown>, b, userOf(req)),
       rootKey: "shared", subpath,
       restrictRead: !!b.restrictRead,   // #1291 v2 — read 축소. writeVis 미지정이면 프로젝트 폴더에서 파생한다(= 프로젝트 공개범위).
       // 세션에 프로젝트 id 를 박아 입장 게이트가 폴더가 아닌 멤버십(id)으로 판정하게 한다(폴더 드리프트 면역).
@@ -776,7 +776,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const nodeId = String(b.node ?? "").trim();
     const invites = nodeId ? await validateInvites(b.invites, idOf(userOf(req))) : [];   // 실제 org 멤버만·요청자(owner) 제외·중복 제거
     //  #4906 — 서버가 넣을 첫 지시(태스크로 채운 글 포함)를 함께 답한다 — 화면이 그 글을 첫 지시로 기억한다(launchReply 머리말).
-    res.json(launchReply(await launchSession(userOf(req), input, { nodeId, invites }), input));
+    res.json(launchReply(await launchSession(userOf(req), input, { nodeId, invites, requestHeaders: req.headers }), input));
   }));
   // ── ②-a 세션을 태스크에 붙이기(#4135 허브 세션 위젯 「태스크에 붙이기」) — 이미 도는 세션에 이 프로젝트의 태스크를 잇는다.
   //  잇기 규칙은 v6/session-task.ts bindSessionTask 그대로(세션 주인만 · 같은 프로젝트의 태스크만 · 잇는 순간 «진행 중»).

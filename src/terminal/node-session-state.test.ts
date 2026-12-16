@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 // #1791 — 노드 세션 desired-state 행 계산(nodeSessionStateInput)의 계약. 사양(행위)만 본다 — 노드가 돌려준 값과
 //  요청값 중 무엇이 이기나, 재생성 좌표가 노드의 createSession 규칙과 같나, 빈 값·부재가 어떻게 접히나.
 //  이 행이 틀리면 복원(restore)이 엉뚱한 폴더·하네스·소유자로 세션을 다시 띄운다 — 눈으로 보기 비싼 갈림길이라 표로 박는다.
@@ -177,7 +178,7 @@ test("N8 쓰기에 실패하면 다음 push 가 같은 값을 다시 쓴다", as
 });
 
 test("N9 배선 — 노드 스냅샷 구독이 미러를 부르고 · 발견 행도 활동 시각으로 서고 · SQL 은 더 늦은 값을 덮지 않는다", () => {
-  const src = (p: string) => readFileSync(new URL(p, import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8");
+  const src = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)).replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8");
   const ME = src("./node-session-state.js"), ST = src("../sessions/session-state.js");
   const sub = ME.slice(ME.indexOf("onNodeSessions((nodeId, sessions) => {"), ME.indexOf("onSelfNodeJudged("));
   assert.match(sub, /void mirrorNodeBusy\(nodeId, sessions\);/);
@@ -204,7 +205,7 @@ test("N11 행이 새로 서면(노드 create · 복원 upsert 가 last_busy 를 
   assert.equal(await mirrorNodeBusy("pc-1", [pushed("n11", 5000)], deps), 0, "같은 값 — 안 적는다");
   forgetNodeBusy("n11");
   assert.equal(await mirrorNodeBusy("pc-1", [pushed("n11", 5000)], deps), 1, "잊은 뒤엔 같은 값도 다시 적는다");
-  const src = readFileSync(new URL("./node-session-state.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8");
+  const src = readFileSync(fileURLToPath(new URL("./node-session-state.js", import.meta.url)).replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8");
   const fn = src.slice(src.indexOf("export async function mirrorNodeSession("), src.indexOf("export async function mirrorNodeSession(") + 400);
   assert.match(fn, /forgetNodeBusy\(session\.id\);/, "배선 — 노드 create·복원 미러가 기억을 잊는다");
 });

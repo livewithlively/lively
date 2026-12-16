@@ -19,6 +19,7 @@
 //  가시성·복원 판정은 전부 게이트웨이 몫이다(F7 정책/실행 분리).
 import { boundTenantId, itemsPool } from "../db/client.js";
 import { currentTenant } from "../org/tenant-context.js";
+import { creationOriginOf, type SessionCreationOrigin } from "./session-creation.js";
 import { type LabelSource } from "./session-label-source.js";
 // 노드 에이전트 프로세스 판별자 — #2599 T2 이후 실행 토폴로지가 그 판정의 단일 출처다(자리마다 되묻지 않는다).
 import { onNode } from "../exec-topology.js";
@@ -26,6 +27,7 @@ import { onNode } from "../exec-topology.js";
 import { endNoteOf, buildEndNote, END_NOTE_LIFE_MARK, END_REPORT_CLOCK_SLACK_SEC, type SessionEndNote, type SessionEndInput } from "./session-end.js";
 
 export interface SessionState {
+  creation_origin?: SessionCreationOrigin;
   id: string;                 // 세션 id(box-<slug>-<hex>) = tmux 세션명 = claude --resume 인자(#905 C1)
   owner: string;              // @box_owner
   // #2162 — **이 세션을 누가·무엇을 위해 열었나**(human|task|managed|app|login). 종류 판정의 정본.
@@ -136,6 +138,7 @@ export type SessionStateInput = Omit<SessionState, "last_seen" | "claude_session
 // export: session-desired.ts 가 자기 쿼리 결과를 같은 규칙으로 해석해야 한다(파싱이 두 벌이 되면 갈린다).
 export function rowToState(r: Record<string, any>): SessionState {
   return {
+    creation_origin: creationOriginOf(r.creation_origin),
     id: r.id, owner: r.owner, kind: (r.kind as string | null) ?? null, label: r.label ?? null, label_source: (r.label_source as string | null) ?? null, harness: r.harness || "claude",
     dir: r.dir ?? null, root_key: r.root_key ?? null, subpath: r.subpath ?? null,
     flags: (r.flags && typeof r.flags === "object" && !Array.isArray(r.flags)) ? r.flags : {},
@@ -562,6 +565,17 @@ export async function getSessionState(id: string): Promise<SessionState | undefi
   return r.rows[0] ? rowToState(r.rows[0]) : undefined;
 }
 
+/** Explicit owner repair after checking creation evidence. Does not touch the process or its files. */
+export async function markSessionAuxiliary(id: string, owner: string, origin: SessionCreationOrigin): Promise<boolean> {
+  const r = await itemsPool.query(
+    `UPDATE org_session_state SET kind='auxiliary', creation_origin=$3::jsonb, updated_at=now()
+     WHERE id=$1 AND owner=$2 AND (kind IS NULL OR kind='human') AND harness='shell'
+       AND app_id IS NULL AND creation_origin IS NULL AND superseded_by IS NULL`,
+    [id, owner, JSON.stringify(origin)],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
 /**
  * #2022 — 노드 스냅샷에서 **발견한** 세션의 행을 적는다. `discovered=true` 로 박고 **없을 때만** 넣는다.
  *
@@ -760,8 +774,8 @@ async function syncPrivateInviteMembers(sessionId: string): Promise<void> {
 export async function upsertSessionState(s: SessionStateInput): Promise<void> {
   if (onNode()) return;   // #1791 — 노드엔 DB 가 없다. 노드 세션의 행은 게이트웨이가 릴레이 직후 쓴다(헤더).
   await itemsPool.query(
-    `INSERT INTO org_session_state(id, owner, label, harness, dir, root_key, subpath, flags, auto_approve, invites, project_id, project_src, read_only, incognito, write_vis, restrict_read, created, last_busy, node_id, app_id, label_source, kind, end_note, last_seen, updated_at)
-     VALUES($1,$2,$3,COALESCE($4,'claude'),$5,$6,$7,COALESCE($8,'{}')::jsonb,COALESCE($9,false),COALESCE($10,'[]')::jsonb,$11,$12,COALESCE($13,false),COALESCE($14,false),$15,COALESCE($16,false),$17,$18,$19,$20,$21,COALESCE($22,'human'),CASE WHEN $23::boolean THEN '${END_NOTE_LIFE_MARK}'::jsonb ELSE NULL END,now(),now())
+    `INSERT INTO org_session_state(id, owner, label, harness, dir, root_key, subpath, flags, auto_approve, invites, project_id, project_src, read_only, incognito, write_vis, restrict_read, created, last_busy, node_id, app_id, label_source, kind, end_note, creation_origin, last_seen, updated_at)
+     VALUES($1,$2,$3,COALESCE($4,'claude'),$5,$6,$7,COALESCE($8,'{}')::jsonb,COALESCE($9,false),COALESCE($10,'[]')::jsonb,$11,$12,COALESCE($13,false),COALESCE($14,false),$15,COALESCE($16,false),$17,$18,$19,$20,$21,COALESCE($22,'human'),CASE WHEN $23::boolean THEN '${END_NOTE_LIFE_MARK}'::jsonb ELSE NULL END,$24::jsonb,now(),now())
      ON CONFLICT (tenant_id, id) DO UPDATE SET
        owner=EXCLUDED.owner, label=EXCLUDED.label, harness=EXCLUDED.harness, dir=EXCLUDED.dir,
        root_key=EXCLUDED.root_key, subpath=EXCLUDED.subpath, flags=EXCLUDED.flags, auto_approve=EXCLUDED.auto_approve,
@@ -784,6 +798,7 @@ export async function upsertSessionState(s: SessionStateInput): Promise<void> {
        --  세션 넷의 출처가 비어 이름짓기가 이겼다). 좌표도 이 기록이 채우므로 발견 표식은 여기서 거둔다.
        label_source=CASE WHEN org_session_state.discovered THEN EXCLUDED.label_source ELSE org_session_state.label_source END,
        kind=CASE WHEN org_session_state.discovered THEN EXCLUDED.kind ELSE org_session_state.kind END,
+       creation_origin=COALESCE(org_session_state.creation_origin, EXCLUDED.creation_origin),
        discovered=false,
        restrict_read=EXCLUDED.restrict_read,
        created=EXCLUDED.created,
@@ -801,7 +816,8 @@ export async function upsertSessionState(s: SessionStateInput): Promise<void> {
     [s.id, s.owner, s.label, s.harness, s.dir, s.root_key, s.subpath, JSON.stringify(s.flags || {}),
      s.auto_approve, JSON.stringify(s.invites || []), s.project_id, s.project_src, s.read_only, s.incognito,
      s.write_vis ?? null, s.restrict_read ?? false,
-     s.created, s.last_busy, s.node_id ?? null, s.app_id ?? null, s.label_source ?? null, s.kind ?? null, !!s.end_mark],
+     s.created, s.last_busy, s.node_id ?? null, s.app_id ?? null, s.label_source ?? null, s.kind ?? null, !!s.end_mark,
+     s.creation_origin ? JSON.stringify(s.creation_origin) : null],
   );
   invalidateDisplayRead();
   if (s.project_id && (s.invites?.length ?? 0) > 0) await syncPrivateInviteMembers(s.id);   // #5522 · #5598

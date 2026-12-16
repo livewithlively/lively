@@ -50,10 +50,15 @@ export function taskMarkOf(raw: unknown): TaskMark | null {
  *  실측(원준 계정 2026-11-15~16): 이틀 동안 원준 이름으로 열린 위탁 40건 중 38건이 예약 작업(자료 증류), 2건이 세션 안의 AI 였다.
  *  ⇒ 홈 사이드바는 이 세션을 **스스로 세우지 않는다**(main.ts sideInstances) — 사람이 연 창 · 고정한 것만 선다.
  *   [AI 세션] 전체 목록은 기본 보기에서 빼고 「AI가 연 세션」 칩으로만 보인다(lib/sess-all machine 축).
- *  판정은 서버가 얹는 위탁 표식(task) 하나다 — 표식은 `org_task` 기록이 있는 워커에만 붙는다(src/node/task-origin.ts).
+ *  위탁 작업의 출처 표식과 일반 API로 연 보조 세션의 저장된 종류를 본다(#6408).
  */
-export function isMachineOpened(s: { task?: TaskMark | null }): boolean {
-  return !!s.task;
+export function isMachineOpened(s: { task?: TaskMark | null; kind?: string }): boolean {
+  return !!s.task || s.kind === 'auxiliary';
+}
+
+export function machineOpenedWhy(s: { task?: TaskMark | null; kind?: string }): string {
+  if (s.task) return livWorkWhy(s.task);
+  return isMachineOpened(s) ? 'AI가 보조 작업을 위해 연 세션이에요.' : '';
 }
 
 /**
@@ -81,6 +86,7 @@ export function standingProjectId(ownProjectId: unknown, mark: TaskMark | null, 
 
 /** 이 잣대들이 세션에게 묻는 것. */
 export interface LivSessLike {
+  kind?: string;
   /** **소속** — 서버가 아는 진짜 묶임. 보관 · 휴지통 · 옮기기 · 프로젝트 화면은 이 값만 본다. */
   projectId?: number | null;
   task?: TaskMark | null;
@@ -107,7 +113,7 @@ export function placeLivWork<T extends LivSessLike>(sessions: T[], known: { has(
 
 /** 「리브가 한 일」 묶음에 설 줄인가 — 위탁 워커인데 설 프로젝트가 없다. */
 export function isLooseLivWork(s: LivSessLike): boolean {
-  return !!s.task && sideProjectId(s) === 0;
+  return isMachineOpened(s) && sideProjectId(s) === 0;
 }
 
 //  서버가 워커에 붙이는 기본 이름(src/node/tasks.ts `위탁 #<taskId>`). 사람이나 AI 가 지은 이름은 이 꼴이 아니다.

@@ -9,6 +9,7 @@ import { taskMarkOf, type TaskMark } from '../lib/liv-work.js';   // #4551 — �
 import { isWinNodePlatform, nodePlatformOf } from '../lib/node-platform.js';
 
 export interface Sess {
+  kind?: string;
   id: string; label: string; projectId: number | null; node: string | null;
   live: boolean; alive: boolean; owned: boolean; stateKey: string; stateLabel: string; lastSeen: number; raw: any;
   /** 만든 때(ms) — 박스는 `created`(초), 기록만 남은 것은 `first_seen`. 둘 다 있으면 이른 쪽(되살린 박스는 대화가 먼저다).
@@ -111,6 +112,7 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
       // pane 제목은 작업 제목으로만 쓴다. label이 없다고 저장 이름으로 승격하면 호스트 필터를 우회한다(#6404).
       id: String(r.id), label: String(r.label || r.id), projectId: r.projectId ? Number(r.projectId) : null,
       task: taskMarkOf(r.task),   // #4551 — 위탁 워커 표식. 소속(projectId)은 서버가 준 그대로 둔다
+      kind: typeof r.kind === 'string' ? r.kind : undefined,
       // 노드 세션의 node 는 {id,name,online[,platform]} 객체다 — id 만 든다(터미널 URL·중앙 기록 좌표에 문자열로 쓴다).
       //  platform 은 배지에 오면 raw 에 남기고, 없으면 노드 맵이 sessWork 에서 채운다(#6314 Windows pane 제외).
       node: r.node && typeof r.node === 'object' ? (String(r.node.id || '') || null) : (r.node ? String(r.node) : null),
