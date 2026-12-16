@@ -238,7 +238,7 @@ function readKeysOf(r: LinkedRead): string[] {
  *  (정책으로 못 넣은 것은 시도로 세지 않는다 — 계획이 미리 거른다). **던지지 않는다.**
  *  (#5999) provider = 그 판의 제공자(비우면 claude) — 시도는 그 제공자의 칸에 올리고, 링크로 읽어 구성원을 더할 때 «그 제공자로 봤다» 로 적는다.
  */
-export async function storeLinkedReads(member: string, reads: readonly LinkedRead[], provider: CollectProvider = "claude"):
+export async function storeLinkedReads(member: string, reads: readonly LinkedRead[], provider: CollectProvider = "claude", direct = false):
   Promise<LinkedStoreResult & { readTargets: Map<string, number>; tried: Set<string> }> {
   const res: LinkedStoreResult & { readTargets: Map<string, number>; tried: Set<string> } = {
     read: reads.length, stored: 0, created: 0, refused: 0, skipped: 0, held: 0, left: 0, failed: 0, readTargets: new Map(), tried: new Set(),
@@ -275,7 +275,7 @@ export async function storeLinkedReads(member: string, reads: readonly LinkedRea
           //  읽은 사람이 그 페이지를 볼 수 있다는 증거(그 사람 실행의 원문)로 단위를 올린다 — 후보 · 기본 «볼 수 있는 사람만».
           const lr = await recordUnitListing({
             member, app: "notion", connector: CLAUDE_COLLECT_APPS.notion, instance: r.instance,
-            items: [{ ref: r.ref, kind: r.kind === "database" ? "database" : "page", name: r.name ?? null }], verified: true, provider,
+            items: [{ ref: r.ref, kind: r.kind === "database" ? "database" : "page", name: r.name ?? null }], verified: true, provider, direct,
           }, { actor: member, source: "collect-link" });
           res.created += lr.created;
           unit = await unitByCoord(r.app, r.ref, r.instance);
@@ -283,7 +283,7 @@ export async function storeLinkedReads(member: string, reads: readonly LinkedRea
           //  있는 단위인데 이 사람이 구성원이 아니면 목록 증거로 더한다(읽었으니 볼 수 있다) — 공개범위는 그 단위의 것 그대로.
           await recordUnitListing({
             member, app: "notion", connector: CLAUDE_COLLECT_APPS.notion, instance: u.instance,
-            items: [{ ref: r.ref, kind: u.kind, name: u.name ?? r.name ?? null }], verified: true, provider,
+            items: [{ ref: r.ref, kind: u.kind, name: u.name ?? r.name ?? null }], verified: true, provider, direct,
           }, { actor: member, source: "collect-link" });
         }
       } else if (!u || !u.members.some((m) => m.member_id === member)) {
@@ -291,7 +291,7 @@ export async function storeLinkedReads(member: string, reads: readonly LinkedRea
         continue;
       }
       if (!unit) { res.failed++; continue; }
-      const s = await storeUnitItems(unit.id, r.items, { member });
+      const s = await storeUnitItems(unit.id, r.items, { member, directProvider: direct ? provider : undefined });
       //  저장 도중 공개범위가 «나만» 으로 바뀌었다(경합) — 넣지 않은 것으로 센다.
       if (s.refused > 0) { res.refused++; continue; }
       if (s.failed > 0) { res.failed++; continue; }

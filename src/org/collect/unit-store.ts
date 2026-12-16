@@ -40,7 +40,7 @@ import {
 import { unitEmbeddingText } from "./unit-find-plan.js";   // #4744 설명 벡터의 글(순수) — 바뀌었을 때만 다시 임베딩
 import { collectProviderOf, isCollectProvider, type CollectProvider } from "./run-provider.js";   // #5999 건강 칸의 제공자 축(순수)
 import { chatgptCollectEnabled } from "../store/member-ai-connectors.js";   // #5999 ChatGPT 길의 출시 스위치(담당 판정의 관문)
-import { loadAiOffRows } from "../store/connect-pref.js";   // #5999 구성원이 끈 «AI 계정으로 모으기»(담당 판정이 그 쌍을 건너뛴다)
+import { loadAiOffRows, lockAiCollectionAllowed } from "../store/connect-pref.js";
 import { aiOffIndex, aiOffPairs, aiOffProvidersFor, type AiOffIndex } from "../connect-ai-off.js";
 
 type Q = Pick<pg.PoolClient, "query">;
@@ -378,7 +378,9 @@ export interface PlannedUnits { units: UnitRow[]; plans: Map<number, UnitPlan>; 
  */
 async function openProviders(units: readonly UnitRow[], q: Q): Promise<CollectProvider[]> {
   const seen = units.some((u) => u.members.some((m) => m.ai && m.seen_via.includes("chatgpt")));
-  return seen && (await chatgptCollectEnabled({ q })) ? ["chatgpt"] : [];
+  const enabled = seen && await chatgptCollectEnabled({ q })
+    && await import("../../terminal/direct-collect-seat.js").then((m) => m.localDirectCollectionAvailable());
+  return enabled ? ["chatgpt"] : [];
 }
 
 /**
@@ -517,7 +519,7 @@ export async function dueAssignments(now = Date.now(), provider: CollectProvider
  */
 export async function advanceUnitCursor(
   unitId: number, by: { member?: string | null; collector_id?: number | null; provider?: CollectProvider | null },
-  next: { cursor?: Record<string, unknown> | null; readAt?: string | Date | null; lastItemAt?: string | Date | null },
+  next: { cursor?: Record<string, unknown> | null; readAt?: string | Date | null; lastItemAt?: string | Date | null; markRead?: boolean },
 ): Promise<{ ok: boolean; reason?: string }> {
   const u = await getUnit(unitId);
   if (!u) return { ok: false, reason: "no_unit" };
@@ -528,13 +530,14 @@ export async function advanceUnitCursor(
   await itemsPool.query(
     `UPDATE collect_unit SET
         cursor = COALESCE($2::jsonb, cursor),
-        read_at = COALESCE($3::timestamptz, now()), read_by = $4,
+        read_at = CASE WHEN $6::boolean THEN COALESCE($3::timestamptz, now()) ELSE read_at END,
+        read_by = CASE WHEN $6::boolean THEN $4 ELSE read_by END,
         last_item_at = CASE WHEN $5::timestamptz IS NULL THEN last_item_at
                             WHEN last_item_at IS NULL OR $5::timestamptz > last_item_at THEN $5::timestamptz
                             ELSE last_item_at END,
         updated_at = now()
       WHERE id = $1`,
-    [unitId, next.cursor == null ? null : JSON.stringify(next.cursor), next.readAt ?? null, readBy, next.lastItemAt ?? null]);
+    [unitId, next.cursor == null ? null : JSON.stringify(next.cursor), next.readAt ?? null, readBy, next.lastItemAt ?? null, next.markRead !== false]);
   return { ok: true };
 }
 
@@ -711,7 +714,7 @@ export interface StoreResult {
  *  한계: 쪼개기 전에 부모로 모은 자료는 부모 대상 그대로다(쪼개기는 앞으로 모을 것만 나눈다).
  */
 export async function storeUnitItems(
-  unitId: number, items: readonly RawItem[], by: { member?: string | null; collector_id?: number | null },
+  unitId: number, items: readonly RawItem[], by: { member?: string | null; collector_id?: number | null; directProvider?: CollectProvider },
 ): Promise<StoreResult> {
   const u = await getUnit(unitId);
   if (!u) throw new UnitError(404, `수집 단위 #${unitId} 가 없습니다`);
@@ -742,6 +745,11 @@ export async function storeUnitItems(
       };
       await client.query("BEGIN");
       try {
+        if (member && by.directProvider && !await lockAiCollectionAllowed(client, member, by.directProvider, [u.app])) {
+          await client.query("ROLLBACK");
+          res.refused++;
+          continue;
+        }
         //  단위 행을 먼저 잡고(FOR SHARE) 잡은 뒤의 값으로 «나만» 을 다시 본다 — 저장 도중 공개범위가 바뀌었을 수 있다.
         const now = (await client.query(`SELECT visibility, owner_member FROM collect_unit WHERE id=$1 FOR SHARE`, [unitId])).rows[0];
         if (!now || (member && now.visibility === "me" && now.owner_member !== member)) {
@@ -821,6 +829,7 @@ export interface ListingInput {
    *  (바꾸면 그 신고가 Claude 담당 후보에서 빠진다). 모르는 값은 400 — claude 로 접으면 다른 제공자가 본 것을 Claude 가 본 것으로 적는다.
    */
   provider?: CollectProvider | null;
+  direct?: boolean;
 }
 export interface ListingResult {
   created: number; joined: number; seen: number; verified: number; left: number; refused: string[]; audience_changed: number;
@@ -880,6 +889,9 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
     const touched = new Set<number>();
     try {
       await client.query("BEGIN");
+      if (input.direct && !await lockAiCollectionAllowed(client, member, provider, [app])) {
+        throw new UnitError(403, "꺼 둔 연결로 수집 목록을 저장할 수 없습니다");
+      }
       for (const it of allowed) {
         const kind = MAIL_APPS.has(app) ? "mailbox" : it.kind;
         //  공개범위의 첫 제안(종류별 — 공개 채널=모두 · DM·메일함=나만)은 **서버가 연 목록(verified)만** 쓴다. 본인 신고는 종류를 믿지

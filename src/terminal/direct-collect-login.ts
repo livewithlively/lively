@@ -1,0 +1,311 @@
+// 구성원 홈에서 직접 수집에 필요한 접근 자격만 빌린다. 자료 정리용 비밀이나 게이트웨이 공용 홈은 읽지 않는다.
+import path from "node:path";
+import type { LivelyUser } from "../context.js";
+import { execTopology } from "../exec-topology.js";
+import { HttpError } from "../http-error.js";
+import { jwtPayload } from "../org/credentials/codex-auth.js";
+import { loginFileOf } from "../org/collect/direct/login.js";
+import type { CollectProvider } from "../org/collect/run-provider.js";
+import { dropLoginSession, loginShQuote, spawnAtLoginSeat } from "./ai-login-run.js";
+import { tenantSlug } from "./catalog.js";
+import { claudeSessionAccessToken, LEASE_SEAT_KEY, refreshLoginScript, sessionLeaseRefreshing } from "./session-login-lease.js";
+import { memberSlug, osUsername } from "./terminal-isolation.js";
+import { memberNodeJson } from "./terminal-member-fs.js";
+
+const LOGIN_MAX = 64 * 1024;   // lvly-cloud collect 프로필 자격 한 칸 상한
+const REFRESH_TIMEOUT_MS = 150_000;
+const CODEX_LOCK_WAIT_SEC = 5;
+const CODEX_RPC_TIMEOUT_MS = 12_000;
+const CODEX_REFRESH_TIMEOUT_MS = CODEX_LOCK_WAIT_SEC * 1000 + CODEX_RPC_TIMEOUT_MS + 4000;
+
+// 파일을 통째로 중계하지 않는다. Linux에서는 디렉터리 fd를 붙잡아 두어 검사 뒤 링크로 교체돼도 따라가지 않는다.
+const ACCESS_FILE_JS = String.raw`
+const fs = require("node:fs"), path = require("node:path");
+const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+const max = ${LOGIN_MAX};
+const str = (value) => typeof value === "string" && value.trim() ? value : undefined;
+const at = (fd, dir) => process.platform === "linux" ? "/proc/self/fd/" + fd : dir;
+
+function readAuth(home, provider, ownerOnly = false) {
+  const opened = [];
+  const open = (file, flags) => {
+    const fd = fs.openSync(file, flags | O_RDONLY | O_NOFOLLOW);
+    opened.push(fd);
+    if (ownerOnly && fs.fstatSync(fd).uid !== process.getuid()) throw new Error();
+    return fd;
+  };
+  try {
+    if (fs.realpathSync(home) !== home) throw new Error();
+    const claude = provider === "claude";
+    const homeFd = open(home, O_DIRECTORY);
+    const config = path.join(at(homeFd, home), claude ? ".claude" : ".codex");
+    const configFd = open(config, O_DIRECTORY);
+    const file = path.join(at(configFd, config), claude ? ".credentials.json" : "auth.json");
+    const fd = open(file, O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1 || st.size > max) throw new Error();
+    const buf = Buffer.alloc(st.size + 1);
+    let read = 0;
+    while (read < buf.length) {
+      const got = fs.readSync(fd, buf, read, buf.length - read, null);
+      if (!got) break;
+      read += got;
+    }
+    if (read !== st.size) throw new Error();
+    return JSON.parse(buf.toString("utf8", 0, read));
+  } catch { return null; }
+  finally { for (const fd of opened.reverse()) fs.closeSync(fd); }
+}
+
+function accessOnly(raw, provider) {
+  if (provider === "claude") {
+    const o = raw?.claudeAiOauth;
+    if (str(o?.accessToken)) return { claudeAiOauth: {
+      accessToken: o.accessToken, expiresAt: Number.isFinite(o.expiresAt) ? o.expiresAt : undefined,
+      scopes: Array.isArray(o.scopes) ? o.scopes.filter(str) : [],
+      subscriptionType: str(o.subscriptionType), rateLimitTier: str(o.rateLimitTier),
+    } };
+  } else if (raw?.auth_mode === "chatgpt" && str(raw.tokens?.access_token) && str(raw.tokens?.id_token)) {
+    const t = raw.tokens;
+    return { auth_mode: "chatgpt", tokens: {
+      access_token: t.access_token, id_token: t.id_token, account_id: str(t.account_id),
+    } };
+  }
+  return null;
+}
+
+function respond(run) {
+  let input = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { input += chunk; });
+  process.stdin.on("end", async () => {
+    let access = null;
+    try { access = await run(JSON.parse(input)); } catch { /* 예외에 자격이나 계정 응답이 들어갈 수 있다. */ }
+    process.stdout.write(JSON.stringify(access));
+  });
+}
+`;
+const READ_ACCESS_JS = ACCESS_FILE_JS + `
+respond(({ home, provider }) => accessOnly(readAuth(home, provider), provider));
+`;
+
+// 계정 응답과 진단은 멤버 프로세스 안에서만 처리한다. 공식 RPC는 모델 턴 없이 인증만 갱신한다.
+// https://learn.chatgpt.com/docs/app-server#auth-endpoints
+const REFRESH_CODEX_JS = ACCESS_FILE_JS + String.raw`
+const { spawn, spawnSync } = require("node:child_process");
+
+function refresh(home, lock, timeoutMs) {
+  return new Promise((resolve) => {
+    const child = spawn("codex", ["-c", 'cli_auth_credentials_store="file"', "app-server"], {
+      cwd: home, detached: true, stdio: ["pipe", "pipe", "ignore", lock],
+      env: {
+        HOME: home, CODEX_HOME: path.join(home, ".codex"), PATH: process.env.PATH,
+        LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, LIVELY_OFF: "1", LIVELY_HOOKS_OFF: "1",
+      },
+    });
+    let stopping = false, refreshed = false, killTimer, expected = 1, pending = "";
+    const signal = (name) => {
+      if (child.pid) try { process.kill(-child.pid, name); } catch { /* 이미 닫혔다. */ }
+    };
+    const stop = (ok) => {
+      if (stopping) return;
+      stopping = true;
+      refreshed = ok;
+      child.stdin.end();
+      if (!ok) signal("SIGTERM");
+      killTimer = setTimeout(() => {
+        signal("SIGKILL");
+        child.stdout.destroy();
+      }, 750);
+    };
+    const cancel = () => stop(false);
+    const timer = setTimeout(cancel, timeoutMs);
+    process.once("SIGTERM", cancel);
+    process.once("SIGINT", cancel);
+    child.once("error", cancel);
+    child.stdin.on("error", cancel);
+    child.stdout.on("error", cancel);
+    child.once("close", () => {
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      process.off("SIGTERM", cancel);
+      process.off("SIGINT", cancel);
+      resolve(refreshed);
+    });
+    const send = (m) => child.stdin.write(JSON.stringify(m) + "\n");
+    child.once("spawn", () => {
+      if (!stopping) send({ method: "initialize", id: 1, params: { clientInfo: { name: "lively", title: "Lively", version: "1" } } });
+    });
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (stopping) return;
+      pending += chunk;
+      for (let nl; !stopping && (nl = pending.indexOf("\n")) >= 0;) {
+        if (nl > max) return stop(false);
+        const line = pending.slice(0, nl);
+        pending = pending.slice(nl + 1);
+        let r;
+        try { r = JSON.parse(line); } catch { continue; }
+        if (r?.id !== expected || r.method) continue;
+        if (r.error != null || !r.result || typeof r.result !== "object") return stop(false);
+        if (expected === 2) return stop(r.result.account?.type === "chatgpt");
+        expected = 2;
+        send({ method: "initialized" });
+        send({ method: "account/read", id: 2, params: { refreshToken: true } });
+      }
+      if (pending.length > max) stop(false);
+    });
+  });
+}
+
+function claim(token, key) {
+  const parts = token?.split(".");
+  if (parts?.length !== 3) return undefined;
+  try { return JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"))?.[key]; }
+  catch { return undefined; }
+}
+function expiry(access) {
+  const seconds = claim(access?.tokens.access_token, "exp");
+  return typeof seconds === "number" && Number.isFinite(seconds * 1000) ? seconds * 1000 : null;
+}
+
+respond(async ({ home, minimumExpiry, rpcTimeoutMs }) => {
+  if (process.env.HOME !== home || fs.realpathSync(home) !== home
+      || fs.statSync(home).uid !== process.getuid() || !Number.isFinite(minimumExpiry)) return null;
+  const { O_RDWR, O_CREAT } = fs.constants;
+  const lock = fs.openSync(path.join(home, ".lively-direct-codex-refresh.lock"), O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600);
+  try {
+    const st = fs.fstatSync(lock);
+    if (!st.isFile() || st.nlink !== 1 || st.uid !== process.getuid() || (st.mode & 0o077)) return null;
+    // flock가 상속된 fd를 잠근다. fd를 닫을 때 풀리므로 중단된 프로세스의 잠금 파일도 다시 사용할 수 있다.
+    const locked = spawnSync("flock", ["-x", "-w", "${CODEX_LOCK_WAIT_SEC}", "3"], {
+      env: { PATH: process.env.PATH },
+      stdio: ["ignore", "ignore", "ignore", lock], timeout: ${CODEX_LOCK_WAIT_SEC * 1000 + 1000},
+    });
+    if (locked.status !== 0) return null;
+    const original = readAuth(home, "chatgpt", true);
+    const before = accessOnly(original, "chatgpt");
+    const beforeExpiry = expiry(before);
+    if (!before || beforeExpiry === null) return null;
+    if (beforeExpiry > minimumExpiry) return before;
+    if (!str(original.tokens?.refresh_token) || !await refresh(home, lock, rpcTimeoutMs)) return null;
+    const after = accessOnly(readAuth(home, "chatgpt", true), "chatgpt");
+    const afterExpiry = expiry(after);
+    if (!after || afterExpiry === null || afterExpiry <= minimumExpiry
+        || after.tokens.account_id !== before.tokens.account_id
+        || claim(after.tokens.id_token, "sub") !== claim(before.tokens.id_token, "sub")) return null;
+    return after;
+  } finally { fs.closeSync(lock); }
+});
+`;
+
+type Access = {
+  claudeAiOauth?: { expiresAt?: number };
+  auth_mode?: string;
+  tokens?: { access_token?: string };
+};
+
+export interface DirectCollectLoginDeps {
+  read: typeof memberNodeJson;
+  mayBorrow(memberId: string, managed: boolean): Promise<boolean>;
+  refresh(user: LivelyUser, osUser: string, home: string): Promise<void>;
+  now(): number;
+}
+
+async function refreshOwnerLogin(user: LivelyUser, osUser: string, home: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // 실제 홈의 설정과 갱신 잠금을 쓰고, 게이트웨이·세션에 주입된 인증 환경변수를 물려주지 않는다.
+    const script = `env -i PATH="$PATH" sh -c ${loginShQuote(refreshLoginScript(home))}`;
+    await Promise.race([
+      spawnAtLoginSeat(user, osUser, LEASE_SEAT_KEY, script),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, REFRESH_TIMEOUT_MS); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    await dropLoginSession(user, LEASE_SEAT_KEY).catch(() => undefined);
+  }
+}
+
+const defaults: DirectCollectLoginDeps = {
+  read: memberNodeJson,
+  async mayBorrow(id, managed) {
+    if (managed) return false;
+    const { getMember, workspacePersonIds } = await import("../org/store/members.js");
+    const member = await getMember(id);
+    if (member?.kind !== "human" || member.state !== "active") return false;
+    // OS 계정 이름은 24자로 줄어든다. 실제 구성원 둘이 같은 홈에 대응하면 그 홈의 소유자를 확정할 수 없다.
+    const slug = memberSlug(id);
+    return ![...await workspacePersonIds({ managed })].some((other) => other !== id && memberSlug(other) === slug);
+  },
+  refresh: refreshOwnerLogin,
+  now: Date.now,
+};
+
+function codexExpiresAt(raw: Access): number | null {
+  const exp = jwtPayload(raw.tokens?.access_token)?.exp;
+  return typeof exp === "number" && Number.isFinite(exp * 1000) ? exp * 1000 : null;
+}
+
+const codexRelogin = (): HttpError => new HttpError(409, "수집을 실행하는 컴퓨터의 코덱스에서 챗지피티 계정에 다시 로그인해 주세요");
+
+export async function borrowDirectCollectLogin(
+  user: LivelyUser, seat: { osUser: string; home: string; managed: boolean },
+  provider: CollectProvider, requiredMs: number, d: DirectCollectLoginDeps = defaults,
+): Promise<Buffer> {
+  const member = user.userId;
+  if (!member || seat.osUser !== osUsername(memberSlug(member)) || !path.isAbsolute(seat.home)
+    || path.basename(seat.home) !== seat.osUser || !(await d.mayBorrow(member, seat.managed).catch(() => false))) {
+    throw new HttpError(403, "직접 수집에 쓸 구성원 전용 로그인 홈을 확인하지 못했습니다");
+  }
+  // lease-claude를 쓰는 자료 정리와 같은 키를 써서 갱신을 겹치지 않게 한다.
+  const key = `${tenantSlug() ?? ""}|${member}`;
+  const read = async (): Promise<Access | null> =>
+    d.read<Access | null>(seat.osUser, READ_ACCESS_JS, { home: seat.home, provider }, { timeoutMs: 10_000 }).catch(() => null);
+  const needsRefresh = (raw: Access): boolean => {
+    const exp = raw.claudeAiOauth?.expiresAt;
+    return typeof exp !== "number" || !Number.isFinite(exp) || exp <= d.now() + requiredMs;
+  };
+  let raw = await read();
+  if (provider === "claude" && raw && needsRefresh(raw) && !sessionLeaseRefreshing(key)) {
+    await claudeSessionAccessToken(member, {
+      now: d.now,
+      read: async () => JSON.stringify(await read()),
+      refresh: async () => {
+        const latest = await read();
+        if (latest && needsRefresh(latest) && !sessionLeaseRefreshing(key)) {
+          await d.refresh(user, seat.osUser, seat.home).catch(() => undefined);
+        }
+      },
+    }, key);
+    raw = await read();
+  }
+  if (provider === "chatgpt") {
+    if (raw?.auth_mode !== "chatgpt") throw codexRelogin();
+    const exp = codexExpiresAt(raw);
+    if (exp !== null && exp <= d.now() + requiredMs) {
+      const t = execTopology();
+      if (seat.managed !== false || t.sessionHost !== "local" || t.storage !== "colocated" || t.isolation !== "os-user"
+          || t.hooks.sessionEnsure || process.env.LIVELY_CODE_ROOT) {
+        throw codexRelogin();
+      }
+      raw = await d.read<Access | null>(seat.osUser, REFRESH_CODEX_JS, {
+        home: seat.home, minimumExpiry: d.now() + requiredMs, rpcTimeoutMs: CODEX_RPC_TIMEOUT_MS,
+      }, { timeoutMs: CODEX_REFRESH_TIMEOUT_MS }).catch(() => null);
+      const renewed = raw?.auth_mode === "chatgpt" ? codexExpiresAt(raw) : null;
+      if (renewed === null || renewed <= d.now() + requiredMs) throw codexRelogin();
+    }
+  }
+  const file = loginFileOf(provider, raw, d.now());
+  if (!raw || !file) {
+    if (provider === "chatgpt") throw codexRelogin();
+    throw new HttpError(409, "직접 수집에 필요한 구성원 AI 로그인을 찾지 못했습니다");
+  }
+  if (file.expired || (provider === "claude" && needsRefresh(raw))) {
+    throw new HttpError(409, "구성원 AI 로그인의 남은 시간이 수집 실행에 부족합니다");
+  }
+  const login = Buffer.from(file.text, "utf8");
+  if (login.length <= LOGIN_MAX) return login;
+  login.fill(0);
+  throw new HttpError(409, "구성원 AI 로그인 파일이 수집 실행의 크기 상한을 넘었습니다");
+}
