@@ -12,11 +12,22 @@ const other = "__import_b__";
 const prefix = "import-" + process.pid;
 try {
   await db.query("BEGIN");
+  const mailboxes = new Map();
   const add = async (system, instance, id, parent, channel, fields, who, day) => {
     const { rows } = await db.query(
       `INSERT INTO source(kind,title,body_md,fields,provenance,external_system,external_instance,external_id,parent_external_id,visibility,occurred_at)
        VALUES ($1,'시험','본문',$2,'observed',$3,$4,$5,$6,'members',$7) RETURNING id`,
-      [sourceKindOf(system), JSON.stringify({ container_name: channel, ...fields }), system, prefix + instance, id, parent, "2099-01-0" + day]);
+      [sourceKindOf(system), JSON.stringify({ container_name: channel, ...fields }), system, "default", prefix + id, parent ? prefix + parent : null, "2099-01-0" + day]);
+    if (system === "gmail" || system === "outlook") {
+      const ref = prefix + system + instance + "@example.invalid";
+      if (!mailboxes.has(ref)) {
+        const unit = await db.query(
+          `INSERT INTO collect_unit(app,instance,ref,kind,route,state)
+           VALUES($1,'default',$2,'mailbox','member_ai','active') RETURNING id`, [system, ref]);
+        mailboxes.set(ref, unit.rows[0].id);
+      }
+      await db.query("INSERT INTO collect_unit_source(unit_id,source_id,audience) VALUES($1,$2,true)", [mailboxes.get(ref), rows[0].id]);
+    }
     await db.query("INSERT INTO source_member(source_id,subject_kind,member_id) VALUES ($1,'member',$2)", [rows[0].id, who]);
   };
   const batch = async (system, viewer) => {
@@ -48,7 +59,7 @@ try {
     await add(app, "a", "repo!1", null, "팀", {}, owner, 2);
     await add(app, "a", "repo#1:c2", "repo#1", "팀", {}, owner, 4);
     const rows = await batch(app, owner);
-    assert.deepEqual(rows.map(r => r.parent_external_id), [null, "repo#1"], app);
+    assert.deepEqual(rows.map(r => r.parent_external_id), [null, prefix + "repo#1"], app);
     console.log("ok", app, "원글과 답글을 한 배치로 선택");
     await db.query("ROLLBACK TO one_app");
   }

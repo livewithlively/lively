@@ -270,11 +270,17 @@ export const threadIdSql = (alias = "s"): string => {
   const a = alias ? alias + "." : "";
   const f = a + "fields";
   const sys = a + "external_system";
+  // 두 메일함 모두 external_instance가 default일 수 있다. 같은 메일이 여럿에게 연결되면
+  // 실제 열람 대상을 결정하는 단위 집합 전체가 같은 경우에만 같은 대화로 묶는다.
+  const mailbox = `CASE WHEN ${sys} IN ('gmail','outlook') THEN COALESCE(
+    (SELECT string_agg(cus.unit_id::text, ',' ORDER BY cus.unit_id)
+       FROM collect_unit_source cus WHERE cus.source_id = ${alias || "source"}.id AND cus.audience),
+    ${f}->>'container_ref') END`;
   const root = `CASE WHEN ${sys} = 'gmail' THEN COALESCE(NULLIF(${f}->>'threadId',''),${a}parent_external_id,${a}external_id)
     WHEN ${sys} = 'outlook' THEN COALESCE(NULLIF(${f}->>'conversationId',''),NULLIF(${f}->>'thread_ts',''),${a}external_id)
     ELSE COALESCE(${a}parent_external_id,${a}external_id) END`;
   return `CASE WHEN ${sys} IN ('gmail','outlook','github','gitlab','linear','figma') AND ${a}external_id IS NOT NULL
-    THEN jsonb_build_array(${sys},${a}external_instance,${root})::text
+    THEN jsonb_build_array(${sys},${a}external_instance,${mailbox},${root})::text
     ELSE COALESCE(${f}->>'thread_ts', ${f}->>'ts', 'src:' || ${a}id::text) END`;
 };
 
