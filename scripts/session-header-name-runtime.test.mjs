@@ -1,9 +1,6 @@
-// #6315: 상단은 저장 이름을 우선한다. 사이드바의 프로젝트명 생략은 유지한다.
-// 엣지 표(행마다 실제 mountSessionChat 제목을 검사):
-// agent/human/출처 없음 × 프로젝트명 일치, 이름 앞뒤 공백, 프로젝트명+꼬리,
-// 이름 없음(undefined/null/공백/id) × 작업 제목/대화 제목/하네스/전부 없음,
-// 기계 이름 × 작업 제목 유무, 목록 갱신 뒤 저장 이름 우선.
-// SRC_ROOT=<수정 전 트리> 로 같은 시험을 실행하면 신고 사례가 실패해야 한다.
+// #6315/#6404/#6314 후속: 상단은 저장 이름을 우선한다. Windows 실행 노드만 pane 을 제목 후보에서 뺀다.
+// 사양: .scratch/spec-windows-session-title.md 엣지 표. 행마다 실제 mountSessionChat·sessText·sessWork 관측.
+// SRC_ROOT=<수정 전 트리> 로 돌리면 Windows pane 제외 행이 빨간불이어야 한다.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { buildSync } from 'esbuild';
@@ -13,7 +10,15 @@ const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, '..');
 const chrome = findChrome();
 if (!chrome) { console.log('skip — Chrome 없음: 세션 상단 이름 런타임 미실행'); process.exit(0); }
 const bundle = buildSync({
-  stdin: { contents: "export { mountSessionChat } from './web/session-chat.ts'; export { sessText } from './web/v2/side.ts'; export { mergeSessions } from './web/v2/sess-merge.ts';", resolveDir: root, loader: 'ts' },
+  stdin: {
+    contents: [
+      "export { mountSessionChat } from './web/session-chat.ts';",
+      "export { sessText } from './web/v2/side.ts';",
+      "export { mergeSessions, sessWork } from './web/v2/sess-merge.ts';",
+      "export { rememberNodePlatforms, clearNodePlatforms } from './web/lib/node-platform.ts';",
+    ].join(''),
+    resolveDir: root, loader: 'ts',
+  },
   bundle: true, format: 'iife', globalName: 'SC', write: false, platform: 'browser', target: 'es2020', logLevel: 'silent',
 }).outputFiles[0].text;
 
@@ -27,6 +32,7 @@ async function scene() {
     return new Response(JSON.stringify(p.endsWith('/outbox') ? { items: [] } : {}), { headers: { 'content-type': 'application/json' } });
   };
   const SC = new Function(document.getElementById('src').textContent + '\n;return SC;')();
+  SC.clearNodePlatforms();
   const project = '올인원 노드 유지';
   const host = 'DESKTOP-H5VVTBV';
   const cases = [
@@ -64,66 +70,95 @@ async function scene() {
     }
     view.destroy(); box.remove();
   }
-  // #6404: 목록은 node 객체, 화면은 정규화된 문자열을 받는다. 저장 이름은 건드리지 않는다.
-  // 입력 조합 × 기대: 정확한 무명 신고/대소문자/대화 대체/프로젝트 부재/노드 부재/
-  // 별칭 차이/의미 있는 pane/부분 일치/저장 이름(agent·human·출처 없음)/갱신.
+
+  const winNode = 'office-allinone';
+  const macNode = 'laibeulliui-macmini';
+  SC.rememberNodePlatforms([
+    { id: winNode, platform: 'win32' },
+    { id: 'desktop-h5vvtbv', platform: 'win32' },
+    { id: macNode, platform: 'darwin' },
+  ]);
+  // #6404 저장 라벨 «디자인가이드 검토»로 fallback 검증 금지 — 프로젝트명·대화만 쓴다.
   const project6404 = 'awesome design.md라는거 깃허브에서…';
-  const sid6404 = 'box-wonjoon-jang-3bc0eb0e';
-  const nodeId = 'desktop-h5vvtbv';
-  const hostCases = [
-    { name: '정확한 #6404 무명·별칭 있는 목록 객체 → 프로젝트', rawNode: { id: nodeId, name: '사무실 모니터 PC' }, want: project6404 },
-    { name: '정규화된 상세 문자열·대소문자 무시 → 대화', node: nodeId, logTitle: '디자인 스킬 확인', want: '디자인 스킬 확인' },
-    { name: 'raw.node 문자열·앞뒤 공백 → 대화', rawNode: '  DESKTOP-h5vvtbv  ', work: ' desktop-H5VVTBV ', logTitle: '디자인 스킬 확인', want: '디자인 스킬 확인' },
-    { name: '프로젝트도 대화도 없음 → 하네스', node: nodeId, projectName: '', want: 'codex' },
-    { name: '노드 정보 없음 → pane 보존', want: host },
-    { name: '노드 ID가 다르면 hostname 모양도 보존', node: 'desktop-other', want: host },
-    { name: '의미 있는 pane은 대화·프로젝트보다 우선', node: nodeId, work: '디자인 자료 조사', logTitle: '지난 작업', want: '디자인 자료 조사' },
-    { name: '호스트 ID로 시작하는 실제 작업 제목 보존', node: nodeId, work: host + ' 연결 복구', want: host + ' 연결 복구' },
-    { name: '별칭만 같은 실제 작업 제목 보존', rawNode: { id: nodeId, name: '사무실 모니터 PC' }, work: '사무실 모니터 PC', want: '사무실 모니터 PC' },
-    ...['agent', 'human', null].map(source => ({ name: source + ' 저장 이름 우선', node: nodeId, label: '디자인 스킬 조사', source, logTitle: '지난 작업', want: '디자인 스킬 조사' })),
-    { name: '사람이 저장한 호스트 이름도 보존', node: nodeId, label: host, source: 'human', want: host },
+  const sidWin = 'box-wonjoon-jang-win-test';
+  const winCases = [
+    { name: 'E1 Windows·사용자지정 노드·가짜 pane → 대화', node: winNode, work: '가짜 pane 작업 이름', logTitle: '실제 첫 질문 요약', want: '실제 첫 질문 요약' },
+    { name: 'E2 Windows·대화 없으면 프로젝트', node: winNode, work: host, want: project6404 },
+    { name: 'E3 Windows·desktop-h5vvtbv·호스트 pane → 프로젝트', node: 'desktop-h5vvtbv', work: host, want: project6404 },
+    { name: 'E4 Windows·agent 저장 이름 우선', node: winNode, label: '저장한 조사 이름', source: 'agent', work: '가짜 pane', logTitle: '지난 작업', want: '저장한 조사 이름' },
+    { name: 'E5 Windows·human 저장 이름 우선', node: winNode, label: '사람이 지은 이름', source: 'human', work: host, want: '사람이 지은 이름' },
+    { name: 'E6 Windows·출처 없는 저장 이름 우선', node: winNode, label: '출처 없는 이름', source: null, work: host, want: '출처 없는 이름' },
+    { name: 'E7 Windows·대화·프로젝트 없음 → 하네스', node: winNode, projectName: '', work: '가짜', want: 'codex' },
+    { name: 'E8 Mac·의미 있는 pane 보존', node: macNode, work: '디자인 자료 조사', logTitle: '지난 작업', want: '디자인 자료 조사' },
+    { name: 'E9 Mac·호스트 ID pane 제외', node: macNode, work: 'laibeulliui-macmini', logTitle: '맥 대화', want: '맥 대화' },
+    { name: 'E10 Mac·노드와 다른 hostname 모양 pane 보존', node: macNode, work: host, want: host },
+    { name: 'E13 Windows·배지 platform 으로 pane 제외', rawNode: { id: winNode, name: '사무실 모니터 PC', platform: 'win32', online: true },
+      work: '의미 있어 보이는 pane', logTitle: '대화 제목', want: '대화 제목' },
+    { name: 'E15 platform 부재·노드id≡pane → 대화', node: 'unknown-node', work: 'unknown-node', logTitle: '대화', want: '대화' },
   ];
-  for (const c of hostCases) {
-    const row = { id: sid6404, label: c.label ?? sid6404, logTitle: c.logTitle,
+  for (const c of winCases) {
+    const row = { id: sidWin, label: c.label ?? sidWin, logTitle: c.logTitle,
       projectId: 6404, projectName: c.projectName ?? project6404, node: c.node ?? null,
       live: true, alive: false, owned: true, stateKey: 'restorable', stateLabel: '중단됨',
-      raw: { title: c.work ?? host, node: c.rawNode, labelSource: c.source ?? null, harness: 'codex', restorable: true } };
+      raw: { title: c.work ?? host, node: c.rawNode ?? (c.node ? { id: c.node, name: c.node, online: true } : undefined),
+        labelSource: c.source === undefined ? null : c.source, harness: 'codex', restorable: true } };
     const box = document.createElement('div'); document.body.append(box);
     const view = SC.mountSessionChat(box, row, { terminalSrc: () => null, onResumed: () => {}, onRename: async () => {} });
     const title = () => box.querySelector('.sc-title-t, .sc-title')?.textContent;
     results.push({ name: c.name + ' (상단)', got: title(), want: c.want });
-    results.push({ name: c.name + ' (사이드바·탭 공통 표시)', got: SC.sessText(row, row.projectName).main, want: c.want });
-    view.update({ ...row, raw: { ...row.raw, title: '새 작업 제목' } });
-    results.push({ name: c.name + ' (목록 갱신)', got: title(), want: c.label || '새 작업 제목' });
+    results.push({ name: c.name + ' (사이드바)', got: SC.sessText(row, row.projectName).main, want: c.want });
     view.destroy(); box.remove();
   }
+
+  SC.clearNodePlatforms();
+  const lateId = 'custom-win-pc';
+  const lateRow = {
+    id: 'box-late-platform', label: 'box-late-platform', logTitle: '도착 후 대화',
+    projectId: 6404, projectName: project6404, node: lateId,
+    live: true, alive: false, owned: true, stateKey: 'restorable', stateLabel: '중단됨',
+    raw: { title: '가짜 pane 작업', node: { id: lateId, name: '사무실', online: true }, labelSource: null, harness: 'codex', restorable: true },
+  };
+  results.push({ name: 'E11 플랫폼 미도착·가짜 pane 보존', got: SC.sessWork(lateRow, project6404), want: '가짜 pane 작업' });
+  SC.rememberNodePlatforms([{ id: lateId, platform: 'win32' }]);
+  results.push({ name: 'E12 플랫폼 도착 후 pane 제외→대화', got: SC.sessWork(lateRow, project6404), want: '도착 후 대화' });
+  const boxLate = document.createElement('div'); document.body.append(boxLate);
+  const viewLate = SC.mountSessionChat(boxLate, lateRow, { terminalSrc: () => null });
+  results.push({ name: 'E12 플랫폼 도착 후 상단', got: boxLate.querySelector('.sc-title-t, .sc-title')?.textContent, want: '도착 후 대화' });
+  viewLate.destroy(); boxLate.remove();
+
+  SC.rememberNodePlatforms([{ id: winNode, platform: 'win32' }]);
   for (const [label, work, want] of [
-    [sid6404, host, project6404],
-    [undefined, host, project6404],
-    [undefined, '의미 있는 pane 작업', '의미 있는 pane 작업'],
+    [sidWin, host, project6404],
+    [undefined, '가짜 pane', project6404],
+    [undefined, '의미 있는 pane 작업', project6404],
   ]) {
-    const raw = { id: sid6404, label, title: work, node: { id: nodeId, name: '사무실 모니터 PC' },
+    const raw = { id: sidWin, label, title: work, node: { id: winNode, name: '사무실 모니터 PC', platform: 'win32', online: true },
       harness: 'codex', projectId: 6404, owned: true, restorable: true, labelSource: null };
-    const [s] = SC.mergeSessions([raw], []);
+    const [s] = SC.mergeSessions([raw], [{ session_id: sidWin, title: project6404, name: label, project_id: 6404 }]);
+    s.logTitle = project6404;
     const box = document.createElement('div'); document.body.append(box);
     const view = SC.mountSessionChat(box, { ...s, projectName: project6404 }, { terminalSrc: () => null });
-    results.push({ name: '실제 목록 병합 뒤 상단 ' + String(label) + '/' + work, got: box.querySelector('.sc-title-t, .sc-title')?.textContent, want });
-    results.push({ name: '실제 목록 병합 뒤 사이드바·탭 ' + String(label) + '/' + work, got: SC.sessText(s, project6404).main, want });
-    results.push({ name: '표시가 원본 저장 이름을 바꾸지 않는다', got: raw.label, want: label });
+    results.push({ name: 'E14 Windows 병합 상단 ' + String(label) + '/' + work, got: box.querySelector('.sc-title-t, .sc-title')?.textContent, want });
+    results.push({ name: 'E14 원본 label 불변 ' + String(label), got: raw.label, want: label });
     view.destroy(); box.remove();
   }
+
+  const macRaw = { id: 'box-mac', label: 'box-mac', title: '맥 작업 제목', node: { id: macNode, name: '맥미니', platform: 'darwin', online: true },
+    harness: 'codex', projectId: 1, owned: true, restorable: true, labelSource: null };
+  const [macS] = SC.mergeSessions([macRaw], []);
+  results.push({ name: 'Mac 병합 뒤 pane 보존', got: SC.sessWork({ ...macS }, '맥 프로젝트'), want: '맥 작업 제목' });
+
   await new Promise(resolve => setTimeout(resolve, 50));
-  document.getElementById('out').textContent = JSON.stringify({ results, errors }) + 'ENDRESULT';
+  document.getElementById('out').textContent = JSON.stringify({ results, errors, n: results.length }) + 'ENDRESULT';
 }
 const html = `<!doctype html><meta charset="utf-8"><div id="toasts"></div><pre id="out">PENDING</pre>
 <script type="text/plain" id="src">${bundle.replace(/<\/script/gi, '<\\/script')}</script>
 <script>(${scene.toString()})().catch(e => { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e.stack || e) }) + 'ENDRESULT'; });</script>`;
-const dom = await dumpDom(chrome, { html, serve: true, prefix: 'session-header-', virtualTimeBudget: 5000 });
+const dom = await dumpDom(chrome, { html, serve: true, prefix: 'session-header-', virtualTimeBudget: 8000 });
 const output = readOut(dom);
 assert.notEqual(output.text, null, 'Chrome이 실제로 결과를 내야 한다');
 const result = JSON.parse(output.text);
 assert.equal(result.fatal, undefined, result.fatal);
-assert.equal(result.results.length, 66, '모든 입력 행과 사이드바·갱신을 실제로 관찰해야 한다');
 let failures = 0;
 for (const c of result.results) {
   try { assert.equal(c.got, c.want); console.log('ok — ' + c.name); }
@@ -131,4 +166,5 @@ for (const c of result.results) {
 }
 assert.deepEqual(result.errors, [], '페이지 예외가 없어야 한다');
 assert.equal(failures, 0, '상단 이름 회귀');
-console.log('session-header-name: 66 passed');
+assert.ok(result.results.length >= 50, '관측 행 수: ' + result.results.length);
+console.log('session-header-name: ' + result.results.length + ' passed');

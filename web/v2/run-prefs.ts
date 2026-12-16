@@ -28,6 +28,8 @@ export interface RunNode {
   models?: Record<string, { models: string[]; efforts: Record<string, string[]> }> | null;
   // #6237 — 그 PC 의 AI 가 로그인돼 있나(노드 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null · 생략 = 모름(꺼짐 · 구 번들).
   logins?: Record<string, boolean> | null;
+  // #6314 — 실행 OS(process.platform). 세션 제목 Windows pane 제외의 근거. 구 게이트웨이는 생략.
+  platform?: string | null;
 }
 
 /** 내 소유인가 — 구 게이트웨이(mine 미보고)면 '공유가 아니면 내 것'으로 본다(서버가 내 소유 ∪ 공유만 주므로 정확한 폴백). */
