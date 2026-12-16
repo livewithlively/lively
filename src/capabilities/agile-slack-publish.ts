@@ -133,7 +133,7 @@ async function execute(user: LivelyUser, config: PublishConfig, day: string, ope
         return result as unknown as SlackPageReply;
       },
       login: async (tab, item) => { const ok = await login(user, config, tab, item); knownClients.delete(tab); return ok; },
-      phase: async (phase, tab) => { await updateScrumSlackPost(user.userId, operation, { phase, tab, url: target.url }); if (phase === 'sending') mayHaveSent = true; },
+      phase: async (phase, tab) => { await updateScrumSlackPost(user.userId, operation, { phase, tab, url: target.url, ...(phase === 'sending' ? { retry_after: new Date(Date.now() + 12_000).toISOString() } : {}) }); if (phase === 'sending') mayHaveSent = true; },
     });
     mayHaveSent = result.status === 'sent' || result.status === 'unknown';
     await updateScrumSlackPost(user.userId, operation, { status: result.status, code: result.code, message: result.message, message_ts: result.message_ts, tab: result.keep_tab ? result.tab : undefined, url: target.url });

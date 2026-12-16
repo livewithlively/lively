@@ -75,3 +75,8 @@ export function reminderTarget(rows: ReminderRow[], channel: string, day: string
   if (matches.size > 1) throw new ScrumPublishError('reminder_ambiguous', '오늘 스크럼 리마인더가 여러 개입니다. 슬랙에서 올릴 글을 먼저 확인해 주세요.');
   return [...matches.values()][0];
 }
+
+/** The browser's ten-second preparation lease must expire before a retry is unlocked. */
+export function assertSlackRetrySafe(retryAfter: string | undefined, now = Date.now()): void {
+  if (!retryAfter || !Number.isFinite(Date.parse(retryAfter)) || now < Date.parse(retryAfter)) throw new ScrumPublishError('send_pending', '직전 전송이 끝나는 것을 확인하고 있습니다. 12초 뒤 다시 선택해 주세요.');
+}

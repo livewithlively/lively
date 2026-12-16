@@ -1,6 +1,6 @@
 ﻿import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {scrumMessage,reminderTarget,checkPublishDay,previousBusinessDay,dayInZone} from './scrum-slack-publish.js';
+import {assertSlackRetrySafe,scrumMessage,reminderTarget,checkPublishDay,previousBusinessDay,dayInZone} from './scrum-slack-publish.js';
 const day='2026-12-16', channel='C0TEST0001', ts='1797375625.680249';
 const row={external_id:channel+':'+ts,external_url:'https://team.slack.com/archives/'+channel+'/p'+ts.replace('.',''),body_md:'10:30까지 스크럼 내용을 적어주세요. 앱에서 바로 쓰기',fields:{bot_id:'B0WORKFLOW',ts}};
 const current={day,plan:[{body:'A < B & C',depth:0},{body:'세부 항목',depth:1}],extra:[]};
@@ -29,4 +29,12 @@ test('조직 시간대의 당일 평일만 게시하며 월요일은 금요일�
  assert.doesNotThrow(()=>checkPublishDay(day,new Date('2026-12-15T16:00:00Z'),'Asia/Seoul'));
  assert.throws(()=>checkPublishDay('2026-12-15',new Date('2026-12-15T16:00:00Z'),'Asia/Seoul'));
  assert.throws(()=>checkPublishDay('2026-12-19',new Date('2026-12-19T00:00:00Z'),'Asia/Seoul'),/영업일/);
+});
+
+test('응답이 즉시 끊겨도 직전 전송 유효기간 안에는 미게시 해결과 재시도를 막는다',()=>{
+ const sending=100000, safeAfter=new Date(sending+12000).toISOString();
+ assert.throws(()=>assertSlackRetrySafe(safeAfter,sending+1000),/12초/);
+ assert.throws(()=>assertSlackRetrySafe(safeAfter,sending+10001),/12초/);
+ assert.doesNotThrow(()=>assertSlackRetrySafe(safeAfter,sending+12000));
+ assert.throws(()=>assertSlackRetrySafe(undefined,sending+12000));
 });

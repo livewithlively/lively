@@ -1,12 +1,12 @@
 ﻿import { randomUUID } from 'node:crypto';
 import { getMemberPref, updateMemberPref } from '../org/store/apps.js';
-import { ScrumPublishError, type PublishConfig } from '../v6/record/scrum-slack-publish.js';
+import { assertSlackRetrySafe, ScrumPublishError, type PublishConfig } from '../v6/record/scrum-slack-publish.js';
 
 export type PostPhase = 'opening' | 'preparing' | 'sending';
 export interface ScrumPostState {
   operation: string; day: string; hash: string; status: 'working' | 'sent' | 'failed' | 'unknown' | 'preview';
   phase: PostPhase; started_at: string; updated_at: string; url?: string; message_ts?: string;
-  code?: string; message?: string; tab?: string; computer?: string;
+  code?: string; message?: string; tab?: string; computer?: string; retry_after?: string;
 }
 interface Pref { config: PublishConfig | null; post: ScrumPostState | null }
 const APP = 'agile', KEY = 'slack_publish';
@@ -67,6 +67,7 @@ export async function updateScrumSlackPost(member: string, operation: string, ch
 export async function resolveScrumSlackPost(member: string, operation: string, published: boolean): Promise<Pref> {
   return mutate(member, pref => {
     if (pref.post?.operation !== operation || pref.post.status !== 'unknown') throw new ScrumPublishError('state_changed', '게시 상태가 바뀌었습니다. 새로 확인해 주세요.');
+    if (!published) assertSlackRetrySafe(pref.post.retry_after);
     return { ...pref, post: { ...pref.post, status: published ? 'sent' : 'failed', code: 'member_resolved', message: published ? '슬랙에 게시한 것을 확인했습니다.' : '게시되지 않은 것을 확인했습니다. 다시 올릴 수 있습니다.', updated_at: new Date().toISOString() } };
   });
 }

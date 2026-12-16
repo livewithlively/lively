@@ -60,16 +60,19 @@ export const SLACK_SCRUM_PAGE = String.raw`(input) => {
     if (!current.trim()) q.setContents(q.clipboard.convert(body.html), 'user');
     if (normal(q.getText()) !== normal(body.editor_text)) return { code: 'content_mismatch' };
     editor.dataset.livelyScrumOperation = input.operation;
+    editor.dataset.livelyScrumExpires = String(performance.now() + 10_000);
     return { code: 'prepared', user: me };
   }
   if (input.action !== 'send') return { code: 'invalid_action' };
-  if (!Number.isFinite(input.expires) || Date.now() > input.expires) return { code: 'expired' };
+  const expires = Number(editor.dataset.livelyScrumExpires);
+  if (!Number.isFinite(expires) || !expires || performance.now() > expires) return { code: 'expired' };
   if (editor.dataset.livelyScrumOperation !== input.operation || normal(q.getText()) !== normal(body.editor_text)) return { code: 'draft_changed' };
   if (userId() !== me || !hasParent(pane)) return { code: 'context_changed' };
   const send = pane.querySelector('[data-qa="texty_send_button"]');
   if (!send || send.disabled || send.getAttribute('aria-disabled') === 'true') return { code: 'send_unavailable' };
-  if (Date.now() > input.expires) return { code: 'expired' };
+  if (performance.now() > expires) return { code: 'expired' };
   delete editor.dataset.livelyScrumOperation;
+  delete editor.dataset.livelyScrumExpires;
   send.click();
   return { code: 'sending', user: me };
 }`;
@@ -80,7 +83,6 @@ export interface SlackPageInput {
   target?: { channel: string; ts: string };
   message?: { html: string; editor_text: string };
   operation?: string;
-  expires?: number;
 }
 export function slackScrumPageSource(input: SlackPageInput): string {
   return `(${SLACK_SCRUM_PAGE})(${JSON.stringify(input)})`;

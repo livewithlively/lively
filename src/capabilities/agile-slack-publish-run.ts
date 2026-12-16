@@ -56,7 +56,7 @@ export async function runSlackScrumPost(input: SlackRunInput, deps: SlackRunDeps
     await deps.active();
     await deps.phase('sending', tab);
     mayHaveSent = true;
-    const sent = await deps.page(tab, { ...args, action: 'send', expires: deps.now() + 15_000 });
+    const sent = await deps.page(tab, { ...args, action: 'send' });
     if (sent.code === 'posted' && sent.ts) return { status: 'sent', message_ts: sent.ts, tab, keep_tab: false };
     if (sent.code !== 'sending') { mayHaveSent = false; throw new Error(sent.code); }
     for (let i = 0; i < 20 && deps.now() < deadline; i++) {
