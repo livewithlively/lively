@@ -1053,7 +1053,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  새 세션이 중앙에서 열리려는데 중앙 컴퓨터에 그 AI 로그인이 없어 넘어온 사람(central-login.ts). 띠가 까닭과 돌아갈 길을 말하고,
    *  그 AI 의 중앙 로그인 칸을 곧바로 편다(목록이 그 줄을 그린 뒤 한 번). 로그인이 끝나면 띠가 «연결했어요» 와 [하던 화면으로] 를 앞세운다.
    *  돌아가기는 늘 있다(탈출로는 상시) — 로그인 중에도 하던 화면을 먼저 볼 수 있다. 하던 화면은 그 탭 그대로 남아 있다(쓰던 글 포함). */
-  //  (#5999) Claude · ChatGPT 는 띠 대신 로그인 창(openFlow)으로 선다 — 띠는 그 밖의 AI 와, 이 서버에 그 AI 가 없을 때의 자리다.
   let central: { ai: string; back: string | null; opened: boolean } | null = null;
   /** 주소로 온 로그인 — 상태를 새로 읽은 뒤에 연다(지난번에 읽은 칸으로 «이미 됐다» 고 말하지 않게). */
   const fromAddr = (o: CentralLogin): LoginFlowRequest => (takeLoginPress(o) ? { ...o } : { ...o, addr: true });
@@ -1134,7 +1133,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       RUN.loginQueue.shift();
     }
     const t = groups.ai.find((x) => x.icon === o.ai) ?? null;
-    if (!t || !isLoginFlowAi(o.ai)) { centralBand(o.ai, o.back); return; }
+    // 시키기에서 넘어온 Claude 로그인은 기기 카드와 돌아가기 안내만 연다.
+    // 처음 설정, 앱 연결, 재로그인, 자료 정리 승인은 기존 단계별 창을 쓴다.
+    const sessionLogin = !firstRun && o.ai === 'claude' && !!o.back && !o.why && !o.app && !o.ends && !t?.central;
+    if (!t || !isLoginFlowAi(o.ai) || sessionLogin) { centralBand(o.ai, o.back); return; }
     if (o.addr && RUN.flow?.done && sameLoginFlow(RUN.flow, o)) { sheet = 'open'; paint(); return; }
     central = null; detail = null; detailRow = null; aiPage = false;
     const again = RELOGIN_WHY.has(o.why ?? '') && t.central === true && !(o.addr && (reloginSeen(o) || redone(o)));
@@ -1939,6 +1941,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     nowHost.dataset.who = me ? 'me' : 'ai';
     //  AI 차례에는 움직이는 막대를 둔다 — 멈춘 건지 하는 중인지 사람이 알 수 있게(원준 2026-12-11). 얼마나 남았는지는 모르니 흐르는 막대다.
     const aiNow = !!it && !me;
+    const manual = manualSeatButton();
     nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, aiNow ? el('span', { class: 'cnh-live', 'aria-hidden': 'true' }) : null, me ? HUB_COPY.nowK : HUB_COPY.nowKAi),
       el('b', { class: 'cnh-now-t', text: t }), sub ? el('p', { class: 'cnh-now-s', text: sub }) : el('span'),
       //  (#5999) «바로 연결» 칸도 사람이 로그인하는 자리다 — 같은 안내를 보인다(운영 실측 2026-12-13: 윈도우에서 구글 비밀번호 뒤 [다음]이 한동안 안 넘어갔다).
@@ -1949,9 +1952,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //  로그인 칸이 서지 않았다(공용 계정 물음에 아니오 · 다른 로그인이 막 끝남) — 막다른 화면이 되지 않게 다시 열 단추를 둔다.
       lg && it!.kind === 'login' && loginTried === it!.key && !loginShown() && (it!.again ? !RUN.relogged.has(it!.icon) : aiList?.row(it!.icon)?.loggedIn !== true) ? el('button', { class: 'btn btn-sm cnh-now-retry', type: 'button', text: HUB_COPY.directRetry,
         onclick: () => { loginTried = ''; RUN.loginRun = ''; paintSheet(); } }) : el('span'),
-      check?.failed ? el('button', { class: 'btn btn-sm cnh-check-retry', type: 'button', text: '다시 확인',
-        onclick: () => { if (RUN.approvalCheck === check) { check.failed = false; paint(); void advance(); } } }) : null,
-      manualSeatButton(),
+      ...(check?.failed ? [el('button', { class: 'btn btn-sm cnh-check-retry', type: 'button', text: '다시 확인',
+        onclick: () => { if (RUN.approvalCheck === check) { check.failed = false; paint(); void advance(); } } })] : []),
+      ...(manual ? [manual] : []),
       aiNow ? el('div', { class: 'cnh-flow', role: 'progressbar', 'aria-label': HUB_COPY.nowKAi }) : el('span'),
       aiNow ? nowTime : el('span'));
     paintNowTime();
