@@ -268,7 +268,7 @@ export interface FilmWindowOpts {
   /** 영상 아래에 붙일 것(처음 설정의 설치 진행 줄 — setup-film.ts). */
   foot?: HTMLElement;
   /** 지금 닫아도 되나 — 아니면 창은 남고 onBlocked 를 부른다(✕ · Esc · 바깥 누르기 모두). */
-  canClose?: () => boolean;
+  canClose?: () => boolean | Promise<boolean>;
   onBlocked?: () => void;
   /** 사람이 창을 닫았다. */
   onClose?: () => void;
@@ -291,8 +291,7 @@ export function openWelcomeFilm(film: FilmSpec = WELCOME_FILM, win: FilmWindowOp
   //  닫기를 막는 창이면 뒤 화면을 잠근다 — 누르기만이 아니라 Tab 으로도 못 간다(아니면 뒤의 단추로 처음 설정을 끝낼 수 있다).
   //   이미 떠 있는 대화창은 영상보다 위에 있으니 그대로 둔다. 원래 잠겨 있던 것은 풀지 않는다.
   const locked: HTMLElement[] = [];
-  const shut = (): void => {
-    if (win.canClose && !win.canClose()) { win.onBlocked?.(); return; }
+  const closeNow = (): void => {
     locked.splice(0).forEach((n) => { n.inert = false; });
     win.onClose?.();
     player.destroy();
@@ -306,6 +305,17 @@ export function openWelcomeFilm(film: FilmSpec = WELCOME_FILM, win: FilmWindowOp
       return;
     }
     try { back?.focus(); } catch (_) { /* 사라진 요소 */ }
+  };
+  let checking = false;
+  const shut = (): void => {
+    if (checking) return;
+    const allowed = win.canClose?.();
+    if (allowed instanceof Promise) {
+      checking = true; close.disabled = true;
+      void allowed.then((ok) => { if (ok) closeNow(); else win.onBlocked?.(); }, () => { win.onBlocked?.(); })
+        .finally(() => { checking = false; close.disabled = false; });
+    } else if (allowed === false) win.onBlocked?.();
+    else closeNow();
   };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || document.fullscreenElement) return;

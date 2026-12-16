@@ -37,7 +37,7 @@ import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, ope
 import { detectHarnesses, HARNESS_ORDER } from "./harness-detect.mjs";
 import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploadAiLogin, toolsWith, LOGIN_URL_ORIGIN, aiLoginFlow, createAiLoginSlot, sameLoginTarget } from "./ai-login-local.mjs";   // #6015 이 컴퓨터에서 받는 AI 로그인(ChatGPT 를 기기 코드 없이)
 import { AI_TOOL_ON_CONNECT, parseAiToolArg, ensureAiTool } from "./ai-login-local.mjs";   // #6220 가져오기의 [연결] 이 그 AI 도구를 깐다(Claude Code)
-import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLogin, pcLoginStatus } from "./ai-login-local.mjs";   // #6237 [연결] 이 이 PC 에 로그인한다
+import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLogin, pcLoginStatus, signOutPcAi } from "./ai-login-local.mjs";
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
@@ -2952,6 +2952,29 @@ onComputer(IPC_WEB.COMPUTER_SETUP_APPLY, (arg) => computerSetupApply(arg));
 onComputer(IPC_WEB.COMPUTER_AI_TOOL, (arg) => computerAiTool(arg));
 //  (#6237) 이 PC 에 남기는 AI 로그인 — 페이지가 주는 값은 AI id 하나(parseAiPcLoginArg). 결과(토큰)는 페이지로도 서버로도 가지 않는다.
 onComputer(IPC_WEB.COMPUTER_AI_PC_LOGIN, (arg) => computerAiPcLogin(arg));
+onComputer(IPC_WEB.COMPUTER_AI_PC_LOGOUT, async (arg) => {
+  const v = parseAiPcLoginArg(arg);
+  if (!v.ok) return v;
+  if (running || computerBusy || signingIn || aiLoginSlot.current() || !appWinVisible() || appWin.isMinimized()) return { ok: false, error: COMPUTER_BUSY };
+  const win = appWin;
+  const { harness } = v;
+  const spec = AI_LOGIN_PC[harness];
+  computerBusy = "ai-login";
+  try {
+    const target = aiLoginTargetNow();
+    if (target.error) return { ok: false, error: target.error };
+    const bin = findHarnessBin({ id: harness, exists: existsSync, env: process.env, home: homedir() });
+    return await signOutPcAi({ harness, bin, spawn, poke: pokeNodeAi, confirm: async () => {
+      const { response } = await dialog.showMessageBox(win, {
+        type: "question", message: `이 컴퓨터의 ${spec.label}에서 로그아웃할까요?`,
+        detail: `${spec.tool}를 함께 쓰는 다른 작업에도 영향을 줄 수 있어요. 중앙 컴퓨터의 로그인은 유지돼요.`,
+        buttons: ["취소", "로그아웃"], defaultId: 0, cancelId: 0,
+      });
+      return response === 1 && win === appWin && appWinVisible() && !win.isMinimized() && sameLoginTarget(target, aiLoginTargetNow());
+    } });
+  } catch { return { ok: false, error: "로그아웃을 완료하지 못했어요." }; }
+  finally { computerBusy = null; pushComputerChange(); }
+});
 //  (#6015) 이 컴퓨터에서 받는 AI 로그인 — 페이지가 주는 값은 AI id · 용도 둘(parseAiLoginArg). 결과(토큰)는 페이지로 가지 않는다.
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN, (arg) => computerAiLogin(arg));
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN_CANCEL, () => { aiLoginSlot.abort(); return { ok: true }; });

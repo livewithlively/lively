@@ -22,9 +22,11 @@ import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
 
 /** /api/ui/me/ai-accounts 의 한 줄 — 이 장면이 읽는 칸만. */
 export interface AiAccountRow extends AiLoginAccount {
+  /** Planned providers remain visible without starting an unsupported login. */
+  soon?: boolean;
   disabled?: boolean;
   statusText?: string;
-  action?: 'login' | 'preparing';
+  canLogout?: boolean;
   loggedIn: boolean | null;
   /** 무엇으로 쟀나 — probe 면 목록이 로그인을 재지 않았다(모름으로 온다). */
   how?: string;
@@ -130,10 +132,9 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   note.setAttribute('aria-live', 'polite');
   note.hidden = true;
 
-  const actHtml = (a: AiAccountRow): string => aiRowOn(a)
-    ? '<span class="ob-ai-ok">✓ 연결됨</span>'
-    : a.disabled ? `<span class="ob-ai-unavailable">${a.action === 'preparing' ? '라이블리가 준비하고 있어요' : '연결할 수 없어요'}</span>`
-    : `<button type="button" class="ob-btn ob-btn-pri ob-btn-inline ob-ai-go">${a.action === 'login' ? '로그인' : '연결'}</button>`;
+  const actHtml = (a: AiAccountRow): string => a.soon ? '<span class="ob-ai-soon">준비 중</span>' : aiRowOn(a)
+    ? hooks.fixedCards && hooks.onOpen ? '<button type="button" class="ob-ai-ok cnh-account-open">계정 관리</button>' : '<span class="ob-ai-ok">✓ 연결됨</span>'
+    : a.disabled ? '<span class="ob-ai-unavailable">연결할 수 없어요</span>' : `<button type="button" class="ob-btn ob-btn-pri ob-btn-inline ob-ai-go">${hooks.fixedCards ? a.installed === false ? '설치' : '로그인' : '연결'}</button>`;
   /** (#6237) 내 컴퓨터에만 연결된 줄인가(중앙 로그인 칸이 펼쳐져 있지 않을 때) — «연결됨» 아래에 [중앙 컴퓨터에도 연결](원할 때 · 상민 «원하면»). */
   const wantsCentral = (it: Item): boolean => it.a.pc?.loggedIn === true && it.a.loggedIn !== true && !it.panel;
   const paintCentralLink = (it: Item): void => {
@@ -150,6 +151,8 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   };
 
   const wireGo = (it: Item): void => {
+    const manage = it.act.querySelector<HTMLButtonElement>('.cnh-account-open');
+    if (manage) manage.onclick = () => hooks.onOpen?.(it.a.key);
     const go = it.act.querySelector<HTMLButtonElement>('.ob-ai-go');
     if (!go) return;
     if (it.panel) { go.hidden = true; return; }   // 로그인 중 — 다시 시도는 칸 안의 [다시 시도]가 한다
@@ -248,6 +251,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   //  아래 작은 줄 — 실제로 깔리는 도구(Claude → Claude Code · ChatGPT → Codex. 이름과 같으면 두 번 쓰지 않는다 — Gemini 밑에 Gemini) ·
   //   공용 계정 · (#6237) 연결된 자리(내 컴퓨터 · 중앙 컴퓨터). 줄을 고칠 때마다 다시 쓴다(update).
   const subOf = (a: AiAccountRow): string => {
+    if (a.soon || hooks.fixedCards) return '';
     if (a.statusText !== undefined) return a.statusText;
     const brand = AI_BRAND[a.key] || a.label;
     return [a.label !== brand ? a.label : '', a.scope === 'shared' ? '이 서버 공용 계정' : '', aiRowWhere(a)].filter(Boolean).join(' · ');
@@ -296,18 +300,18 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   /** 그 줄을 제자리에서 고친다 — 연결됐으면 칸을 걷는다(떨어진 칸은 폴링이 스스로 멈춘다). */
   const update = (it: Item, a: AiAccountRow): void => {
     const was = aiRowOn(it.a);
-    const actionChanged = a.action !== it.a.action;
+    const previousAction = actHtml(it.a);
     it.a = a;
     const on = aiRowOn(a);
     it.card.classList.toggle('ob-on', on);
-    it.card.classList.toggle('ob-ai-preparing', a.action === 'preparing');
+    it.card.classList.toggle('ob-ai-preparing', !!a.soon);
     //  칸을 걷는 때 — 중앙 로그인 칸은 중앙 로그인이 끝났을 때(내 컴퓨터는 이미 연결돼 있을 수 있다), 그 밖의 칸은 이 AI 가 연결됐을 때.
     if (it.panel && (it.central ? a.loggedIn === true && !it.again : on)) {
       it.panel.panel.remove(); it.panel = null; it.central = false; it.onDone = null; it.wrap.classList.remove('ob-ai-open', 'ob-ai-has');
       //  보던 안내가 끝났으면 아직 도는 다른 AI 의 안내를 편다.
       if (shown === it.a.key) { const next = [...items.values()].find((x) => x.panel); showPanel(next ? next.a.key : ''); }
     }
-    if (on !== was || actionChanged || !it.act.firstElementChild || !!it.act.querySelector('.ob-ai-unavailable') !== !!a.disabled) { it.act.innerHTML = actHtml(a); wireGo(it); }
+    if (previousAction !== actHtml(a) || !it.act.firstElementChild) { it.act.innerHTML = actHtml(a); wireGo(it); }
     paintSub(it);
     if (on && !was) connected(it);
   };

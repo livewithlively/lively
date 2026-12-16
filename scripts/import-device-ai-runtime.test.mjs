@@ -90,7 +90,7 @@ async function run() {
   r.narrow=selector.scrollWidth<=selector.clientWidth+1&&track.scrollWidth<=track.clientWidth+1&&[...track.querySelectorAll('button')].every(b=>inside(b,track));
   more.click();
   const central=menu().querySelector('[data-device-id="third"]');
-  r.centralHidden=!selector.querySelector('[data-device-id="@central"]');
+  r.centralAvailable=!!selector.querySelector('[data-device-id="@central"]');
   if(!central) throw new Error(JSON.stringify({width:selector.clientWidth,tabs:[...track.querySelectorAll('button')].map(b=>b.dataset.deviceId),menu:menu().textContent}));
   r.narrowMenu=inside(central,selector);
   const bounds=central.getBoundingClientRect();
@@ -108,11 +108,11 @@ async function run() {
 const page=`<!doctype html><html data-theme="light"><meta charset="utf-8">${css.map(f=>`<link rel="stylesheet" href="${path.basename(f)}">`).join('')}<style>body{margin:0}</style><div class="cnh"><div class="cnh-scroll"><div class="cnh-wrap"><div class="cnh-duo"><section id="panel" data-sec="ai" class="cnh-panel"><div class="cnh-ph"><h2>AI</h2></div><p class="cnh-pd">기기마다 쓰는 AI로 로그인합니다.</p><div id="devices" class="cnh-device-selector"></div><div class="ob-root cnh-ai"><div id="cnhAiList"></div></div></section><section id="files" data-sec="files" class="cnh-panel"><div class="cnh-ph"><h2>파일</h2></div><p class="cnh-pd">파일과 폴더를 가져옵니다.</p><div class="cnh-fcols"><div class="cnh-fcol"><div class="cnh-drop">Files</div></div><div class="cnh-sync">폴더 동기화</div></div></section></div><section class="cnh-gal">Apps</section></div></div></div><pre id="out"></pre><script type="text/plain" id="src">${bundle.replace(/<\/script/gi,'<\\/script')}</script><script>(${run.toString()})().catch(e=>document.getElementById('out').textContent=JSON.stringify({fatal:String(e.stack)})+'ENDRESULT');</script>`;
 const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:10000,timeoutMs:30000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
 const r=JSON.parse(result.text); console.log(JSON.stringify(r));
-assert.deepEqual(r.errors,[]);assert.equal(r.firstSwitchCards,5);assert.deepEqual(r.slider,{moved:true,retargeted:true,canceled:true,selected:'third',keyboard:{selected:'@this',focussed:true,aligned:true,animations:0},keptFocus:true});assert.equal(r.initial.tabs,3);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
+assert.deepEqual(r.errors,[]);assert.equal(r.firstSwitchCards,5);assert.deepEqual(r.slider,{moved:true,retargeted:true,canceled:true,selected:'third',keyboard:{selected:'@this',focussed:true,aligned:true,animations:0},keptFocus:true});assert.equal(r.initial.tabs,4);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
 assert.ok(r.cards.every(c=>c.h===150&&c.y===r.cards[0].y));
 assert.equal(r.localCalls,1);assert.ok(r.closed&&r.same&&r.closeRestored);assert.equal(r.reopenCalls,1);assert.ok(r.registrationPreserved);
 assert.equal(r.overlay.before.h,r.overlay.after.h);assert.ok(r.overlay.panel.y>=r.overlay.card.b);assert.ok(r.overlay.panel.r<=r.overlay.files.x||r.overlay.panel.y>=r.overlay.files.b);
-assert.ok(r.hiddenDisplays.every(s=>s==='none'));assert.ok(r.office.on);assert.match(r.office.grok,/라이블리가 준비하고 있어요/);assert.equal(r.office.login,'로그인');assert.deepEqual(r.remote,{guide:true,starts:0,localCalls:1});
-assert.equal(r.offline.disabled,5);assert.equal(r.offline.buttons,0);assert.ok(r.offline.visible.some(t=>t.includes('Sleeping')));
-assert.ok(r.returnSame);assert.equal(r.returnCalls,1);assert.deepEqual(r.menu,{focused:true,expanded:'true',escape:true,refresh:true});assert.ok(r.narrow&&r.narrowMenu&&r.narrowHit&&r.centralHidden);assert.equal(r.narrowSelected,'third');assert.deepEqual(r.central,{on:0,cards:5});assert.deepEqual(r.centralRoute,{starts:1,importCalls:0,localCalls:1});assert.deepEqual(r.browserFallback,{device:'@central',centralListed:false,canConnect:true});
+assert.ok(r.hiddenDisplays.every(s=>s==='none'));assert.ok(r.office.on);assert.match(r.office.grok,/준비 중/);assert.equal(r.office.login,'로그인');assert.deepEqual(r.remote,{guide:true,starts:0,localCalls:1});
+assert.equal(r.offline.disabled,2);assert.equal(r.offline.buttons,0);assert.ok(r.offline.visible.some(t=>t.includes('Sleeping')));
+assert.ok(r.returnSame);assert.equal(r.returnCalls,1);assert.deepEqual(r.menu,{focused:true,expanded:'true',escape:true,refresh:true});assert.ok(r.narrow&&r.narrowMenu&&r.narrowHit&&r.centralAvailable);assert.equal(r.narrowSelected,'third');assert.deepEqual(r.central,{on:0,cards:5});assert.deepEqual(r.centralRoute,{starts:1,importCalls:0,localCalls:1});assert.deepEqual(r.browserFallback,{device:'@central',centralListed:true,canConnect:true});
 console.log('import-device-ai-runtime: device selection, isolation, progress preservation and overlay geometry passed');

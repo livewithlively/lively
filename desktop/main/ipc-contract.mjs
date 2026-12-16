@@ -164,6 +164,7 @@ export const IPC_WEB = {
   //     브라우저를 열지 않고 already:true. 도구가 없으면 네이티브 확인 뒤 깔고 잇는다. 취소 · 다시 열기는 COMPUTER_AI_LOGIN_* 를 같이 쓴다(한 번에 하나).
   //     규약: ai-login-local.mjs 의 «이 PC 에 남기는 AI 로그인».
   COMPUTER_AI_PC_LOGIN: "lively-web:computer:ai-pc-login",
+  COMPUTER_AI_PC_LOGOUT: "lively-web:computer:ai-pc-logout",
   COMPUTER_CHANGE: "lively-web:computer:change",
   COMPUTER_PROGRESS: "lively-web:computer:progress",
   OPEN_SETTINGS: "lively-web:open-settings",

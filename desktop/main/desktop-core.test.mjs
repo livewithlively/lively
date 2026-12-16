@@ -2510,7 +2510,7 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.deepEqual([...comp.matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]).sort(),
       //  aiTool(#6220) — 가져오기의 Claude [연결] 이 Claude Code 를 이 PC 에 있게 한다(AI id 한 칸 · 없으면 메인이 네이티브 확인 뒤에만 깐다 — ai-login-local.test.mjs T8).
       //  aiPcLogin(#6237) — 가져오기의 [연결] 이 이 PC 의 평소 자리에 로그인한다(AI id 한 칸 · 서버로 올리지 않는다 — ai-login-local.test.mjs P 행).
-      ["aiLogin", "aiLoginCancel", "aiLoginReopen", "aiPcLogin", "aiTool", "checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
+      ["aiLogin", "aiLoginCancel", "aiLoginReopen", "aiPcLogin", "aiPcLogout", "aiTool", "checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
       "computer 다리의 함수가 계약과 다르다");
     //  페이지가 주는 값은 그 칸만 골라 넘긴다 — 켬/끔은 boolean 이 아니면 null(메인이 거절), 도구는 id 글자 목록만.
     assert.match(comp, /setAutolaunch: \(on\) => ipcRenderer\.invoke\("lively-web:computer:set-autolaunch", \{ on: typeof on === "boolean" \? on : null \}\)/);
@@ -4249,7 +4249,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.ok(main.indexOf("const fromGateway =") < main.indexOf("const onComputer ="), "판정이 선언되기 전에 등록한다");
     const PUSH = ["COMPUTER_CHANGE", "COMPUTER_PROGRESS"];
     const invoke = Object.keys(IPC_WEB).filter((k) => k.startsWith("COMPUTER_") && !PUSH.includes(k));
-    assert.equal(invoke.length, 15, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);   // #6015 — AI 로그인 셋(AI_LOGIN · _CANCEL · _REOPEN)이 늘었다 · #6220 — AI_TOOL(연결할 때 도구만 깐다) · #6237 — AI_PC_LOGIN(이 PC 에 로그인)
+    assert.equal(invoke.length, 16, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);   // #6355 — AI_PC_LOGOUT
     for (const k of invoke) {
       assert.equal(main.split(`onComputer(IPC_WEB.${k},`).length - 1, 1, `${k} 가 onComputer 로 한 번 등록되지 않았다`);
       assert.ok(!new RegExp(`ipcMain\\.(handle|on|once|handleOnce)\\(IPC_WEB\\.${k}\\b`).test(main), `${k} 를 출처 확인 없이 등록했다`);

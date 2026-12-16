@@ -129,6 +129,9 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     aiPcLogin: (opts) => ipcRenderer.invoke("lively-web:computer:ai-pc-login", {
       harness: opts && typeof opts.harness === "string" ? opts.harness.slice(0, 64) : null,
     }),
+    aiPcLogout: (opts) => ipcRenderer.invoke("lively-web:computer:ai-pc-logout", {
+      harness: opts && typeof opts.harness === "string" ? opts.harness.slice(0, 64) : null,
+    }),
     onChange: (cb) => subscribe("lively-web:computer:change", cb),
     onProgress: (cb) => subscribe("lively-web:computer:progress", cb),
   },

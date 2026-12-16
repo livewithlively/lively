@@ -32,7 +32,7 @@ import {
 import { loadConnectStatus } from './connect-routes.js';
 import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from './connect.js';
 import { desktopDownloader, openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';
-import { aiRowOn, visibleAiRows, type AiAccountRow, type AiList } from './onboarding-ai.js';
+import { aiRowOn, visibleAiRows, type AiAccountRow } from './onboarding-ai.js';
 import { mountDeviceAiList } from './import-device-ai.js';
 import { openMeModal } from './me-modal.js';
 import { icon } from './icons.js';
@@ -226,7 +226,7 @@ export const HUB_COPY = {
   tourFilesMore: '더 올리거나 다음을 누르세요', tourNext: '다음',
   //  파일 칸
   sFiles: '파일', filesPd: '내 파일과 폴더를 AI가 읽게 합니다.',
-  filesDrop: '파일을 여기로 끌어다 놓으세요', filesDropS: '문서 · 시트 · PDF · 슬라이드. 폴더째도 돼요.',
+  filesDrop: '파일을 여기로 끌어다 놓으세요',
   filesPick: '파일 고르기', dirPick: '폴더째 올리기', filesNone: '올릴 파일을 찾지 못했습니다.',
   filesMore: '파일을 더 끌어 놓거나', filesUp: '올리는 중', filesN: '개', filesSee: '올린 파일 보기',
   fWait: '대기', fOk: '올렸어요', fFail: '못 올렸어요',
@@ -339,8 +339,8 @@ export const HUB_COPY = {
   wChecks: ['AI 연결', '파일 올리기', '쓰던 앱 연결'], wOpt: '선택',
   later: '나중에 할게요', home: '홈으로', starting: '준비하고 있어요…',
   //  [나중에 할게요] 확인 — 아직 다 안 끝났고, 끝내면 이 안내로 돌아올 수 없다(원준 2026-12-11). 가져오기 자체는 언제든 된다.
-  laterT: '처음 설정을 여기서 끝낼까요?', laterL1: '아직 다 끝나지 않았어요. 지금 끝내면 이 안내 화면으로 다시 돌아올 수 없어요.',
-  laterL2: '가져오기는 나중에도 왼쪽 가져오기에서 할 수 있어요.', laterGo: '끝내기', laterBack: '계속하기',
+  laterT: '처음 설정을 여기서 끝낼까요?', laterL1: '아직 다 끝나지 않았어요. 지금 끝내면 이 화면에서 가이드의 도움을 받을 수 없어요.',
+  laterL2: '다만 이 페이지의 설정은 나중에도 좌측 홈 버튼 하단에 가져오기 버튼에서 똑같이 할 수 있어요.', laterGo: '끝내기', laterBack: '계속하기',
   noAiTitle: 'AI 계정 없이 시작할까요?',
   noAiLines: ['AI 계정을 연결하지 않으면 올린 파일 정리와 자료 수집 뒤의 정리가 시작되지 않습니다.', '나중에 왼쪽 가져오기에서 언제든 연결할 수 있어요.'],
 } as const;
@@ -478,7 +478,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let help = false;
   /** (#6173) 첫 말을 맡기는 중 — 세션이 아직 없어도 창은 먼저 선다(윈도우 피드백 «창 뜨는 게 너무 오래 걸려 · 무조건 먼저 띄우고 로딩»). */
   let booting = false;
-  let aiList: (AiList & { destroy(): void }) | null = null;
+  let aiList: ReturnType<typeof mountDeviceAiList> | null = null;
   let busy = false;
   const starting = new Set<string>();
   let handoff = false;
@@ -593,7 +593,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const upDrop = el('div', { class: 'cnh-drop' },
     svgNode('cnh-drop-ic', M_ICON.up),
     el('b', { text: HUB_COPY.filesDrop }),
-    el('div', { class: 'cnh-drop-s', text: HUB_COPY.filesDropS }),
     el('div', { class: 'cnh-drop-btns' },
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.filesPick, 'data-up': 'files', onclick: () => pickFiles(false) }),
       canDir ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.dirPick, 'data-up': 'dir', onclick: () => pickFiles(true) }) : null)) as HTMLElement;
@@ -1021,7 +1020,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const t = groups.ai.find((x) => x.label === name);
       if (t) w.dataset.key = t.key;
       const ok = w.querySelector<HTMLElement>('.ob-ai-ok');
-      if (ok && !ok.querySelector('.cnh-ai-tick')) ok.replaceChildren(svgNode('cnh-ai-tick', CHECK_SVG), HUB_COPY.dOk);
+      if (ok && !ok.matches('button') && !ok.querySelector('.cnh-ai-tick')) ok.replaceChildren(svgNode('cnh-ai-tick', CHECK_SVG), HUB_COPY.dOk);
     }
   };
   const ensureAi = (): void => {
@@ -1032,6 +1031,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       onRows: () => { decorateAi(); paintCentral(); void reloadTiles(); },
       onEmpty: () => { paintCentral(); },
       onOpen: () => openAiPage(),
+      changeCentral: (key) => { if (isLoginFlowAi(key)) void openFlow({ ai: key, why: 'again', back: null }); },
+      usage: (key) => {
+        const provider = key === 'codex' ? 'chatgpt' : 'claude';
+        return {
+          apps: groups ? groups.apps.filter(t => t.aiRoutes?.[provider]?.state === 'connected').map(t => t.label) : null,
+          distill: !hl ? '확인 중' : hl.have.includes(key) ? '별도 승인 완료' : !hl.needed || hl.ok.includes(key) ? '별도 승인 불필요' : '승인 필요',
+        };
+      },
       //  기기의 Claude [연결]은 줄 아래 로그인 칸만 연다. 처음 설정은 공통 흐름을 유지한다.
       //  주소 · 알림 · 앱 연결에서 명시적으로 청한 전체 흐름은 openFlow로 따로 들어온다.
       onLogin: (key, central, direct) => {
@@ -2595,6 +2602,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const reading = loadHl().then((h) => {
       if (gone || hlWait !== reading) return hl;
       hl = h;
+      aiList?.updateUsage();
       if (HUB_LAST && HUB_LAST.who === hubWho()) HUB_LAST.hl = h;
       if (groups) { decorateAi(); if (planLive()) void advance(); }
       return h;
@@ -2615,6 +2623,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (gone) return;
       const hadAi = groups ? hubCounts(groups).ai : 0;
       groups = r.groups;
+      aiList?.updateUsage();
       HUB_LAST = { who: hubWho(), groups: r.groups, hl };
       if (!shown) firstShow();
       else { paintWelcome(); paintAttn(); paintAiHead(); paintFiles(); paintTiles(); paintSel(); paintSheet(); paintQbar(); decorateAi(); syncPoll(); }
@@ -2646,7 +2655,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   async function finishOnce(later: boolean): Promise<void> {
     if (busy) return;
     if (later) {
-      const ok = await confirmDialog({ title: HUB_COPY.laterT, lines: [HUB_COPY.laterL1, HUB_COPY.laterL2], confirmText: HUB_COPY.laterGo, cancelText: HUB_COPY.laterBack });
+      const ok = await confirmDialog({ title: HUB_COPY.laterT, lines: [HUB_COPY.laterL1, HUB_COPY.laterL2], confirmText: HUB_COPY.laterGo, cancelText: HUB_COPY.laterBack, primary: 'cancel' });
       if (!ok || gone) return;
     }
     if (!later && groups && hubCounts(groups).ai === 0) {

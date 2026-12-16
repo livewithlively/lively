@@ -580,6 +580,7 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
 export async function bootV2(): Promise<void> {
   root = document.getElementById('v2-root');
   if (!root) return;
+  await maybeOpenSetupFilm();
   //  #4632 앱빌더 ③ 의 앱 화면(#/i/…)을 보던 중 새로고침 — 앱빌더로 돌려보내 같은 화면과 코멘트 막대를 다시 연다(v2/review-resume.ts).
   { const to = reviewResumeTarget(location.hash); if (to) location.replace(location.pathname + location.search + to); }
   root.hidden = false;
@@ -2228,8 +2229,6 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       (tab as any).ob = { importShell: true, destroy: () => { obHub.destroy(); setObImport(false); drawRail(); } };
       markActive('connect');
       if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); }
-      //  앱 안에서 처음 온 사람에게 설치 영상을 한 번 — 그 사이 앱이 뒤에서 이 컴퓨터를 준비한다(영상 아래에 진행이 보인다).
-      void maybeOpenSetupFilm();
     } else if (page === 'p' && segs[1]) {
       //  #4632 앱빌더 프로젝트는 프로젝트 화면이 없다 — 어느 길로 오든 앱빌더가 열린다(새 세션 자리 = 새 앱).
       { const bp = data.projects.find((x) => Number(x.id) === Number(segs[1]));
