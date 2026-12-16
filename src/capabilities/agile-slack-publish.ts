@@ -12,7 +12,7 @@ import { browserRelay, relayKey, isAppPrincipal } from '../browser/relay.js';
 import { slackScrumPageSource, type SlackPageInput } from '../browser/slack-scrum-page.js';
 import { vaultCapabilities } from './vault.js';
 import { scrumMessage, reminderTarget, checkPublishDay, previousBusinessDay, ScrumPublishError, type PublishConfig, type PublishEntry, type ReminderRow, type ScrumMessage } from '../v6/record/scrum-slack-publish.js';
-import { beginScrumSlackPost, saveScrumSlackConfig, scrumSlackPreference, updateScrumSlackPost } from './agile-slack-publish-state.js';
+import { resolveScrumSlackPost, beginScrumSlackPost, saveScrumSlackConfig, scrumSlackPreference, updateScrumSlackPost } from './agile-slack-publish-state.js';
 import { runSlackScrumPost, type SlackPageReply } from './agile-slack-publish-run.js';
 import { logger } from '../log.js';
 
@@ -89,14 +89,14 @@ async function login(user: LivelyUser, config: PublishConfig, tab: string, item:
   let password = fieldRef(tree, /password|비밀번호|암호/i);
   if (!password) {
     const usePassword = fieldRef(tree, /sign in with.*password|비밀번호로.*로그인/i, 'link') ?? fieldRef(tree, /sign in with.*password|비밀번호로.*로그인/i, 'button');
-    if (usePassword) { await sendBrowser(user, config, 'act', { action: 'click', ref: usePassword }); await new Promise(r => setTimeout(r, 400)); view = await read(); tree = String(view.tree ?? ''); password = fieldRef(tree, /password|비밀번호|암호/i); }
+    if (usePassword) { await sendBrowser(user, config, 'act', { action: 'click', ref: usePassword, tab }); await new Promise(r => setTimeout(r, 400)); view = await read(); tree = String(view.tree ?? ''); password = fieldRef(tree, /password|비밀번호|암호/i); }
   }
   if (!password) return false;
   await fillVault.handler({ item, field: 'password', ref: password, tab, computer: config.computer }, user);
   view = await read(); tree = String(view.tree ?? '');
   const submit = fieldRef(tree, /"(?:Sign in|Log in|로그인|계속)"/i, 'button');
   if (!submit) return false;
-  await sendBrowser(user, config, 'act', { action: 'click', ref: submit });
+  await sendBrowser(user, config, 'act', { action: 'click', ref: submit, tab });
   for (let i = 0; i < 10; i++) { await new Promise(r => setTimeout(r, 500)); const status = await read(); if (String(status.url).startsWith('https://app.slack.com/client/')) return true; }
   return false;
 }
@@ -184,4 +184,13 @@ const getStatus: Capability = {
   expose: { mcp: false, rest: [{ method: 'GET', paths: ['/api/ui/record/scrum/slack/publish/status'], parse: () => ({}) }] },
   handler: async (_input: unknown, user: LivelyUser) => { await active(user); return scrumSlackPreference(user.userId); },
 };
-export const agileSlackPublishCapabilities: Capability[] = [getSettings, setSettings, publish, getStatus];
+const resolvePost: Capability = {
+  ...base, name: 'agile_slack_publish_resolve', title: '내 Slack 게시 결과 확인', description: '응답이 끊긴 게시 결과를 본인이 확인해 해결한다. 메시지를 보내지 않는다.', mutates: true,
+  input: { operation: z.string().uuid(), published: z.boolean() },
+  expose: { mcp: false, rest: [{ method: 'POST', paths: ['/api/ui/record/scrum/slack/publish/resolve'], parse: req => req.body ?? {} }] },
+  handler: async (input: unknown, user: LivelyUser) => mapped(async () => {
+    await active(user); const i = z.object({ operation: z.string().uuid(), published: z.boolean() }).strict().parse(input);
+    return resolveScrumSlackPost(user.userId, i.operation, i.published);
+  }),
+};
+export const agileSlackPublishCapabilities: Capability[] = [getSettings, setSettings, publish, getStatus, resolvePost];

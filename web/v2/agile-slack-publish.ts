@@ -1,7 +1,7 @@
 ﻿import { api, toast } from '../core.js';
 
 interface Config { computer: string; vault_item: string | null; channel: string }
-interface Post { day: string; status: 'working' | 'sent' | 'failed' | 'unknown' | 'preview'; message?: string; url?: string }
+interface Post { operation: string; day: string; status: 'working' | 'sent' | 'failed' | 'unknown' | 'preview'; message?: string; url?: string }
 interface Settings {
   config: Config | null; post: Post | null;
   computers: Array<{ id: string; name: string; connected: boolean }>;
@@ -31,7 +31,7 @@ export function scrumSlackControls(day: string, beforeSend: () => Promise<void>)
     const post = data?.post?.day === day ? data.post : null;
     for (const view of views) {
       view.post.textContent = pending || post?.status === 'working' ? '올리고 있습니다…' : post?.status === 'sent' ? '슬랙에 올렸습니다' : post?.status === 'unknown' ? '게시 결과 확인' : '슬랙에 올리기';
-      view.post.disabled = pending || post?.status === 'working' || post?.status === 'sent' || post?.status === 'unknown';
+      view.post.disabled = pending || post?.status === 'working' || post?.status === 'sent';
       view.status.replaceChildren();
       if (post?.message && post.status !== 'working') view.status.append(document.createTextNode(post.message + ' '));
       if (post?.url && ['sent', 'unknown', 'failed'].includes(post.status)) {
@@ -90,13 +90,35 @@ export function scrumSlackControls(day: string, beforeSend: () => Promise<void>)
     d.addEventListener('close', () => { d.remove(); if (dialog === d) dialog = null; });
     views[0]?.root.closest('.aj-page')?.append(d); d.showModal();
   }
+  function resolve(post: Post) {
+    if (dialog?.isConnected) return;
+    const d = dialog = element('dialog', 'aj-slack-dialog');
+    const title = element('h2', '', '슬랙 게시 결과 확인');
+    const explanation = element('p', 'aj-slack-help', '응답이 끊겨 게시 여부를 확인하지 못했습니다. 슬랙의 리마인더 댓글을 확인한 뒤 선택해 주세요. 이 선택으로 글을 보내지는 않습니다.');
+    const link = element('a', 'aj-slack-result-link', '슬랙에서 댓글 확인'); link.href = post.url || 'https://app.slack.com/'; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    const error = element('p', 'aj-slack-error'); error.setAttribute('role', 'alert');
+    const actions = element('div', 'aj-slack-dialog-actions');
+    async function choose(published: boolean) {
+      for (const b of actions.querySelectorAll('button')) b.disabled = true;
+      try {
+        const pref = await api(endpoint + '/resolve', { method: 'POST', body: JSON.stringify({ operation: post.operation, published }) }) as {config: Config; post: Post};
+        data = {...data!, ...pref}; paint(); d.close();
+      } catch (e) { error.textContent = message(e); for (const b of actions.querySelectorAll('button')) b.disabled = false; }
+    }
+    actions.append(button('이미 올렸어요', () => { void choose(true); }), button('게시되지 않았어요', () => { void choose(false); }));
+    const close = button('닫기', () => d.close());
+    d.append(title, explanation, link, error, actions, close);
+    d.addEventListener('close', () => { d.remove(); if (dialog === d) dialog = null; });
+    views[0]?.root.closest('.aj-page')?.append(d); d.showModal();
+  }
   async function publish() {
     if (pending || disposed) return;
     pending = true; paint();
     try {
       await load();
       if (!data?.config) { pending = false; paint(); await settings(); return; }
-      if (data.post?.day === day && ['sent', 'working', 'unknown'].includes(data.post.status)) return;
+      if (data.post?.day === day && data.post.status === 'unknown') { resolve(data.post); return; }
+      if (data.post?.day === day && ['sent', 'working'].includes(data.post.status)) return;
       await beforeSend();
       const pref = await api(endpoint, { method: 'POST', body: JSON.stringify({ day }) }) as { config: Config; post: Post | null };
       data = { ...data, ...pref };

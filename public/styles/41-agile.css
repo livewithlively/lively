@@ -855,8 +855,12 @@
 .aj-page .aj-slack-error:empty{display:none}
 .aj-page .aj-slack-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 @container aj (max-width:599px){
+ .aj-page .aj-scrum-compose .aj-slack-controls.aj-copy-foot{display:block;width:100%}
  .aj-page .aj-slack-actions{display:grid;grid-template-columns:1fr auto;gap:8px}
  .aj-page .aj-slack-actions .aj-slack-post{grid-column:1/-1;justify-content:center}
  .aj-page .aj-slack-actions .aj-copy{justify-content:center}
  .aj-page .aj-slack-dialog{padding:20px}
 }
+
+.aj-page .aj-slack-result-link{display:inline-block;margin:16px 0}
+.aj-page .aj-slack-dialog > .aj-chip{margin-top:16px}
