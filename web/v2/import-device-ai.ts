@@ -1,3 +1,4 @@
+import { devicePanel } from './device-ai-panel.js';
 import { api, el } from '../core.js';
 import { aiLoginPanel, type AiLoginPanel } from '../ai-login-panel.js';
 import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
@@ -10,19 +11,28 @@ import { accountDrawer, type AccountUsage } from './import-account-drawer.js';
 import { showAiLogout } from '../lib/ai-account-view.js';
 import { mountAiList, type AiAccountRow, type AiList, type AiListHooks } from './onboarding-ai.js';
 
+export interface DeviceAiList extends AiList {
+  pcStatus(node: string, ai: string): { name: string; online: boolean; loggedIn: boolean | null; selected: boolean } | null | undefined;
+  focusPcLogin(node: string, ai: string): Promise<void>;
+  updateUsage(): void;
+  destroy(): void;
+}
+
 let deviceListCount = 0;
 
 /** Lists and their panels stay mounted per device, so changing selection never restarts login. */
 export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hooks: AiListHooks & {
+  onDeviceChange?(): void;
   usage?(key: string): AccountUsage;
   changeCentral?(key: string): void;
-}): AiList & { destroy(): void; updateUsage(): void } {
+}): DeviceAiList {
   let drawer: ReturnType<typeof accountDrawer> | undefined;
   const central: ImportDevice = { id: CENTRAL_DEVICE, name: '중앙 컴퓨터', online: true, local: false, central: true, harnesses: null, logins: null };
   let devices: ImportDevice[] = [central], selected = CENTRAL_DEVICE, accounts: AiAccountRow[] = [], stopped = false;
   let firstFacts = true;
   type CentralOpts = Parameters<AiList['openCentral']>[1];
   let requestedCentral: { key: string; options: CentralOpts } | null = null;
+  let localNodeId: string | undefined;
   let inflight: Promise<void> | null = null;
   let facts: Promise<void> | null = null;
   const lists = new Map<string, { host: HTMLElement; list: AiList; observer: MutationObserver }>();
@@ -68,20 +78,21 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       // Its ordinary card still has no login or management action.
       pending: d.central ? a?.pending : false, disabled: !d.online || (d.central ? !a || installed === false || (soon && !installed) : soon),
       statusText: soon ? '' : !d.online ? '꺼져 있어요' : loggedIn === true ? '연결됨' : '',
+      scope: d.central ? a?.scope : undefined,
     };
   });
   const guidance = (d: ImportDevice, a: AiAccountRow): AiLoginPanel => {
-    const missing = d.harnesses?.includes(a.key) === false;
+    const action = a.installed === false ? '설치' : '로그인';
     const panel = el('div', { class: 'aiacct-login cnh-device-guide' },
-      el('b', { text: `${d.name}에서 ${AI_BRAND[a.key] || a.label} 연결하기` }),
-      el('p', { text: !d.online ? '이 컴퓨터를 켜면 AI를 보고 연결할 수 있어요.' : d.local ? ['claude', 'codex'].includes(a.key) ? 'Lively 앱을 업데이트한 뒤 다시 연결해 주세요. 기기 관리에서 앱 업데이트를 확인할 수 있어요.' : '이 AI는 이 컴퓨터에서 앱 안의 간편 로그인을 아직 지원하지 않아요. 해당 AI 도구에서 직접 로그인해 주세요. 이 화면에서는 로그인 여부를 확인할 수 없어요.' : missing
-        ? '그 컴퓨터에서 Lively 앱을 열고 가져오기에서 이 AI를 연결해 주세요. 설치 확인과 로그인은 그 컴퓨터에서 진행해요.'
-        : '이 AI는 다른 컴퓨터에서 코드로 로그인하는 기능을 아직 지원하지 않아요. 그 컴퓨터에서 Lively 앱을 열고 가져오기에서 연결해 주세요.' }),
+      el('b', { text: `${d.name}에서 ${AI_BRAND[a.key] || a.label} ${action}하기` }),
+      el('p', { text: !d.online ? '이 컴퓨터를 켜면 AI를 보고 연결할 수 있어요.' : d.local ? ['claude', 'codex'].includes(a.key) ? 'Lively 앱을 업데이트한 뒤 다시 연결해 주세요. 기기 관리에서 앱 업데이트를 확인할 수 있어요.' : '이 AI는 이 컴퓨터에서 앱 안의 간편 로그인을 아직 지원하지 않아요. 해당 AI 도구에서 직접 로그인해 주세요. 이 화면에서는 로그인 여부를 확인할 수 없어요.' : `${d.name}의 라이블리가 아직 이 기능을 지원하지 않아요. 기기 관리에서 업데이트를 확인해 주세요.` }),
       el('button', { type: 'button', class: 'btn btn-sm', text: '기기 관리', onclick: manage })) as HTMLElement;
     return { panel, run() { /* Guidance never runs a central login on behalf of another PC. */ } };
   };
   const current = (id: string): ImportDevice | undefined => devices.find((d) => d.id === id);
-  const show = (id: string, previous?: DOMRect): void => {
+  const pcByNode = (node: string): ImportDevice | undefined => current(node === localNodeId ? '@this' : node);
+  const show = (id: string, previous?: DOMRect): AiList | undefined => {
+    const changed = selected !== id;
     const d = current(id);
     if (!d) return;
     selected = id;
@@ -105,7 +116,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
               if (!alive() || selected !== id || !target?.online) return false;
               const latest = rowsFor(target).find(a => a.key === key);
               if (!latest?.loggedIn || latest.disabled) return false;
-              return target.central ? latest.scope !== 'shared' && showAiLogout(latest) : target.local;
+              return target.central ? latest.scope !== 'shared' && showAiLogout(latest) : target.local || target.remoteAi === true;
             },
             refresh: async () => { if (alive()) await reload(); },
             all: () => hooks.onOpen?.(key), update: manage,
@@ -127,6 +138,10 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
           if (target.local && ['claude', 'codex'].includes(a.key) && typeof bridge?.aiPcLogin === 'function') return aiLoginPanel(a, reload, {
             guide: true, headless: true, onCentral: () => { if (!hooks.onLogin?.(a.key, true)) openCentral(a.key); },
           });
+          if (!target.local && target.remoteAi && (a.key === 'claude' || a.key === 'codex')) {
+            return devicePanel(target, a.key, a.installed === false, () => list.close?.(), reload,
+              () => alive() && selected === id && current(id)?.online === true);
+          }
           return guidance(target, a);
         },
         onPanel: (key) => {
@@ -155,6 +170,8 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     entry.host.hidden = false;
     entry.host.dataset.offline = String(!d.online);
     paintSelector(previous);
+    if (changed) hooks.onDeviceChange?.();
+    return entry.list;
   };
   const deviceButton = (d: ImportDevice, inMenu = false): HTMLButtonElement => {
     const keys = rowsFor(d).filter(a => a.loggedIn === true).map(a => a.key);
@@ -257,8 +274,10 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       if (!alive()) return;
       accounts = data.accounts || [];
       devices = readImportDevices(data.devices);
+      localNodeId = undefined;
       if (pc && !boundElsewhere(pc.gatewayUrl, location.origin)) {
-        let local = devices.find((d) => d.id === pc!.node.id);
+        localNodeId = pc.node.id || undefined;
+        let local = devices.find((d) => d.id === localNodeId);
         if (!local) { local = { id: pc.node.id || '@this', name: '이 컴퓨터', online: true, local: true, central: false, harnesses: pc.tools.filter((t) => t.detected).map((t) => t.id), logins: null }; devices.unshift(local); }
         // Registration may assign a node id while installation/login is running.
         // Keep the current computer's UI identity stable; facts still come from its detected node.
@@ -309,7 +328,19 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
   return { reload, row: (key) => accounts.find((a) => a.key === key) || null,
     close: () => lists.get(selected)?.list.close?.(),
     openCentral,
+    pcStatus(node, ai) {
+      if (firstFacts) return undefined;
+      const d = pcByNode(node);
+      return d && !d.central ? { name: d.name, online: d.online, loggedIn: deviceLogin(d, ai), selected: selected === d.id } : null;
+    },
+    async focusPcLogin(node, ai) {
+      const d = pcByNode(node);
+      if (!d || d.central) return;
+      const list = show(d.id);
+      await list?.reload();
+      if (alive() && selected === d.id) list?.focusAction?.(ai);
+    },
     updateUsage() { drawer?.updateUsage(); },
-    destroy() { stopped = true; drawer?.close(); resize.disconnect(); selector.removeEventListener('keydown', menuKeydown); closeMenu(); slider.destroy(); for (const entry of lists.values()) entry.observer.disconnect(); clearInterval(timer); unsub?.(); host.removeEventListener('keydown', keydown); },
+    destroy() { stopped = true; for (const e of lists.values()) e.list.close?.(); drawer?.close(); resize.disconnect(); selector.removeEventListener('keydown', menuKeydown); closeMenu(); slider.destroy(); for (const entry of lists.values()) entry.observer.disconnect(); clearInterval(timer); unsub?.(); host.removeEventListener('keydown', keydown); },
   };
 }

@@ -18,7 +18,20 @@ async function run() {
     {id:'third',name:'Third',online:true,harnesses:[],logins:{}},
     {id:'offline',name:'Sleeping',online:false,harnesses:['claude'],logins:{claude:true}},
     {id:'fourth',name:'Fourth',online:true,harnesses:['codex'],logins:{codex:true}}];
+  const actions=[];
   window.fetch=async (url,init)=>{const p=new URL(String(url),location.href).pathname; if(p.endsWith('/ai-login/start'))starts++;
+    if (p.endsWith('/ai-accounts/device')) {
+      const {node,ai,action,code}=JSON.parse(init.body);
+      actions.push([node,ai,action]);
+      if (node!=='third') throw Error('misrouted');
+      const d=devices.find(x=>x.id===node);
+      let out={state:'done'};
+      if(action==='install') {d.harnesses.push(ai);d.logins[ai]=false;}
+      if(action==='login') out=ai==='claude'?{state:'running',url:'https://claude.ai/oauth/authorize',paste:true}:{state:'running',url:'https://auth.openai.com/codex/device',code:'DEMO-ONLY'};
+      if(action==='submit'&&code==='fixture'&&ai==='claude'||action==='poll'&&ai==='codex')d.logins[ai]=true;
+      if(action==='logout')d.logins[ai]=false;
+      return new Response(JSON.stringify(out),{headers:{'content-type':'application/json'}});
+    }
     if(p.endsWith('/ai-accounts')&&holdFacts)await holdFacts;
     return new Response(JSON.stringify(p.endsWith('/ai-accounts')?{accounts:keys.map(key=>({key,label:key,installed:true,loggedIn:false,scope:'member',appLogin:key==='codex'})),devices}:p.endsWith('/headless')?{needed:false}:p.endsWith('/ai-login/state')?{loggedIn:false,url:'https://auth.openai.com/codex/device',code:'TEST-ONLY',step:'open-url'}:{ok:true,state:'none'}),{headers:{'content-type':'application/json'}});};
   window.confirm=()=>true;
@@ -61,6 +74,8 @@ async function run() {
   await list.reload(); await sleep(30);
   r.slider.keptFocus=document.activeElement===tab('@this');
   const before=rect(document.getElementById('panel'));
+  await list.focusPcLogin('this','codex');
+  r.pcAction={selected:active().dataset.device, focus:document.activeElement.textContent, missing:item('grok').querySelector('.ob-ai-soon').textContent, localCalls};
   item('codex').querySelector('button').click();await sleep(50);
   const panel=active().querySelector('.aiacct-login'); r.localCalls=localCalls;
   r.overlay={before,after:rect(document.getElementById('panel')),panel:rect(panel),files:rect(document.getElementById('files')),card:rect(item('codex').querySelector('.ob-ai-card'))};
@@ -96,6 +111,31 @@ async function run() {
   const bounds=central.getBoundingClientRect();
   r.narrowHit=document.elementFromPoint(bounds.left+bounds.width/2,bounds.top+bounds.height/2)?.closest('button')===central;
   central.click();await sleep(30);r.narrowSelected=active().dataset.device;
+  devices.find(x=>x.id==='third').remoteAi=true;
+  await list.reload();
+  r.phases=[];
+  for(const provider of ['claude','codex']){
+    const action=()=>item(provider).querySelector('.ob-ai-go,.cnh-account-open');
+    r.phases.push(action().textContent);
+    action().click();await sleep(50);
+    const confirm=()=>[...document.querySelectorAll('.ov-confirm button')].find(b=>['설치','로그아웃'].includes(b.textContent));
+    if(!document.querySelector('.ov-confirm')?.textContent.includes('Third'))throw Error('install target');
+    confirm().click();await sleep(150);
+    r.phases.push(action().textContent);
+    action().click();await sleep(100);
+    const form=item(provider).querySelector('.cnh-pc-actions');
+    if(provider==='claude'){form.querySelector('input').value='fixture';form.querySelector('button').click();}
+    else if(!form.textContent.includes('DEMO-ONLY'))throw Error('device code');
+    await sleep(1600);
+    r.phases.push(action().textContent);
+    action().click();await sleep(40);
+    document.querySelector('.cnh-account-out').click();await sleep(50);
+    const text=document.querySelector('.ov-confirm')?.textContent||'';
+    if(!text.includes('Third')||!text.includes(provider==='claude'?'Claude':'ChatGPT'))throw Error('logout target');
+    confirm().click();await sleep(160);
+    r.phases.push(action().textContent);
+  }
+  r.actions=actions;
   list.openCentral('codex');await sleep(100);r.central={on:active().querySelectorAll('.ob-ai-ok').length,cards:active().querySelectorAll('.ob-ai-card').length};r.centralRoute={starts,importCalls,localCalls};
   list.destroy();
   delete window.livelyDesktop;
@@ -106,9 +146,11 @@ async function run() {
   browserList.destroy();document.getElementById('out').textContent=JSON.stringify(r)+'ENDRESULT';
 }
 const page=`<!doctype html><html data-theme="light"><meta charset="utf-8">${css.map(f=>`<link rel="stylesheet" href="${path.basename(f)}">`).join('')}<style>body{margin:0}</style><div class="cnh"><div class="cnh-scroll"><div class="cnh-wrap"><div class="cnh-duo"><section id="panel" data-sec="ai" class="cnh-panel"><div class="cnh-ph"><h2>AI</h2></div><p class="cnh-pd">기기마다 쓰는 AI로 로그인합니다.</p><div id="devices" class="cnh-device-selector"></div><div class="ob-root cnh-ai"><div id="cnhAiList"></div></div></section><section id="files" data-sec="files" class="cnh-panel"><div class="cnh-ph"><h2>파일</h2></div><p class="cnh-pd">파일과 폴더를 가져옵니다.</p><div class="cnh-fcols"><div class="cnh-fcol"><div class="cnh-drop">Files</div></div><div class="cnh-sync">폴더 동기화</div></div></section></div><section class="cnh-gal">Apps</section></div></div></div><pre id="out"></pre><script type="text/plain" id="src">${bundle.replace(/<\/script/gi,'<\\/script')}</script><script>(${run.toString()})().catch(e=>document.getElementById('out').textContent=JSON.stringify({fatal:String(e.stack)})+'ENDRESULT');</script>`;
-const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:10000,timeoutMs:30000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
+const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:18000,timeoutMs:30000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
 const r=JSON.parse(result.text); console.log(JSON.stringify(r));
-assert.deepEqual(r.errors,[]);assert.equal(r.firstSwitchCards,5);assert.deepEqual(r.slider,{moved:true,retargeted:true,canceled:true,selected:'third',keyboard:{selected:'@this',focussed:true,aligned:true,animations:0},keptFocus:true});assert.equal(r.initial.tabs,4);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
+assert.deepEqual(r.errors,[]);
+assert.deepEqual(r.phases,['설치','로그인','계정 관리','로그인','설치','로그인','계정 관리','로그인']);
+assert.deepEqual(r.actions,['claude','codex'].flatMap(k=>['install','login',k==='claude'?'submit':'poll','logout'].map(a=>['third',k,a])));assert.deepEqual(r.pcAction,{selected:'@this',focus:'설치',missing:'준비 중',localCalls:0});assert.equal(r.firstSwitchCards,5);assert.deepEqual(r.slider,{moved:true,retargeted:true,canceled:true,selected:'third',keyboard:{selected:'@this',focussed:true,aligned:true,animations:0},keptFocus:true});assert.equal(r.initial.tabs,4);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
 assert.ok(r.cards.every(c=>c.h===150&&c.y===r.cards[0].y));
 assert.equal(r.localCalls,1);assert.ok(r.closed&&r.same&&r.closeRestored);assert.equal(r.reopenCalls,1);assert.ok(r.registrationPreserved);
 assert.equal(r.overlay.before.h,r.overlay.after.h);assert.ok(r.overlay.panel.y>=r.overlay.card.b);assert.ok(r.overlay.panel.r<=r.overlay.files.x||r.overlay.panel.y>=r.overlay.files.b);

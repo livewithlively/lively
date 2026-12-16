@@ -45,12 +45,16 @@ async function PAGE_MAIN() {
 
   //  서버 — 장면마다 갈아 끼운다. acct.linked = 연결한 AI · mode: ok | 500 | never · delay = 답이 늦는 시간.
   let nodes = [];
+  let nodeRefreshFails = false;
   let acct = { mode: "ok", linked: [], delay: 0 };
   let hits = 0;   // 연결 상태 요청 수(배선 — 이게 0 이면 화면이 서버에 묻지 않은 것이다)
   const J = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
   window.fetch = async (url) => {
     const u = new URL(url, location.href);
-    if (u.pathname.endsWith("/api/ui/terminal/config")) return J({ harnesses: [CLAUDE, CODEX], nodes, members: [] });
+    if (u.pathname.endsWith("/api/ui/terminal/config")) {
+      if (nodeRefreshFails && u.searchParams.get("only") === "nodes") return new Response("{}", { status: 500, headers: { "content-type": "application/json" } });
+      return J({ harnesses: [CLAUDE, CODEX], nodes, members: [] });
+    }
     if (u.pathname.endsWith("/api/ui/me/ai-accounts")) {
       hits++;
       const a = acct;
@@ -100,7 +104,6 @@ async function PAGE_MAIN() {
     await sleep(40);   // 열기 알림(postMessage)이 오는 틈
     return { out: out === undefined ? "UNSET" : out, dialog, opened: [...opened], left: !!document.querySelector(".cl-box") };
   };
-  const toastText = () => (document.getElementById("toasts") || {}).textContent || "";
   const mount = (RP, o) => {
     document.getElementById("host")?.remove();
     const host = document.createElement("div"); host.id = "host"; document.body.append(host);
@@ -156,11 +159,18 @@ async function PAGE_MAIN() {
     m = mount(fresh());
     { await m.settle(); await sleep(60); acct = { mode: "ok", linked: ["claude"] };
       const r = await send(m, "cancel"); R.C5 = { out: r.out, dialog: r.dialog }; }
-    //  C6 사람이 고른 내 PC 의 Claude 가 로그인 전 → 막지 않고 그 PC 로 · 세션 안에서 로그인을 묻는다고 알린다.
-    reset({ harness: "claude" }); acct = { mode: "ok", linked: ["claude"] }; nodes = [pc("mac", ["claude"], { claude: false })];
+    // C6 중앙에 Claude가 연결돼 있어도 로그인 전인 내 공유 PC를 고르면 그 PC의 가져오기로 안내한다.
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: ["claude"] }; nodes = [{ ...pc("mac", ["claude"], { claude: false }), shared: true }];
+    location.hash = "#/p/17";
     m = mount(fresh());
     { await m.settle(); await sleep(60); await m.choose(".v2-run-node", "mac");
-      const r = await send(m, "cancel"); R.C6 = { out: r.out, dialog: r.dialog, toast: toastText() }; }
+      R.C6 = await send(m, "login");
+      nodeRefreshFails = true;
+      R.C7 = await send(m, "cancel");
+      nodeRefreshFails = false;
+      nodes = nodes.map(n => ({ ...n, mine: false }));
+      R.C8 = await send(m, "cancel"); }
+    location.hash = "";
     nodes = [];
     // P4
     reset(); acct = { mode: "500" };
@@ -276,8 +286,12 @@ check(!!R.C3 && /\(로그인 필요\)$/.test(R.C3.mac) && R.C3.auto === "자동 
 check(!!R.C4 && R.C4.dialog === null && !!R.C4.out && R.C4.out.node === "mac", "C4 «자동» · 내 PC 의 Claude 로그인 → 그 PC(창 없음)", R.C4);
 check(!!R.C5 && R.C5.dialog === null && !!R.C5.out && R.C5.out.node === "" && R.C5.out.harness === "claude",
   "C5 들고 있던 «중앙 로그인 없음» 은 묻기 전에 다시 읽는다 — 그사이 로그인했으면 창 없이 중앙", R.C5);
-check(!!R.C6 && R.C6.dialog === null && !!R.C6.out && R.C6.out.node === "mac" && /로그인 전/.test(R.C6.toast),
-  "C6 고른 내 PC 의 Claude 가 로그인 전 → 막지 않고 그 PC · 세션 안에서 로그인을 묻는다고 알린다", R.C6);
+check(!!R.C6 && R.C6.out === null && /mac.*Claude.*로그인/.test(R.C6.dialog?.title || "") &&
+  R.C6.opened.join() === "#/connect/_ai?login=claude&pc=mac&back=%23%2Fp%2F17",
+  "C6 선택한 PC와 AI를 가져오기에 열고 질문을 보내지 않는다", R.C6);
+check(!!R.C7 && R.C7.out?.node === "mac" && R.C7.dialog === null && R.C7.opened.length === 0,
+  "C7 기기 상태 조회가 실패하면 이전 로그아웃 상태만으로 전송을 막지 않는다", R.C7);
+check(!!R.C8 && !R.C8.dialog && R.C8.opened.length === 0, "C8 다른 사람의 공유 기기는 내 로그인 대상으로 열지 않는다", R.C8);
 check(!!R.P4 && R.P4.shown === "claude" && R.P4.locked === false && R.P4.sent === "claude" && R.P4.hits >= 1, "P4 연결 상태 요청이 500 → claude · 칸이 열려 있다", R.P4);
 check(!!R.P5 && R.P5.before.locked === true && R.P5.before.v === "" && R.P5.midDone === false && R.P5.sent === "codex" && R.P5.after === "codex",
   "P5 답이 늦음 → 답 전에는 값이 서지 않고 잠김 · 그때 누른 [시키기] 는 답을 기다려 codex", R.P5);

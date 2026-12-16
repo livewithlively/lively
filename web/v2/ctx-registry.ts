@@ -21,10 +21,10 @@ import { EMBEDDED } from './embed.js';
 /** 셸에게 「이 주소를 (새 탭에) 열어 달라」 — 부품·클래식 액자처럼 탭 API 가 없는 자리가 쓴다.
  *  같은 창이면 window 로, 액자 안이면 부모 창으로 postMessage 한다(main.ts 가 'lively:open-route' 를 받는다).
  *  newTab 이 아니면 그냥 주소를 바꾼다(액자 안에서는 액자 안 주소가 바뀐다 — 셸 탭은 그대로). */
-export function requestOpenRoute(href: string, newTab = false): void {
+export function requestOpenRoute(href: string, newTab = false, rememberSource = false): void {
   if (!newTab) { location.hash = href; return; }
   const w: Window = EMBEDDED && window.parent && window.parent !== window ? window.parent : window;
-  try { w.postMessage({ type: 'lively:open-route', href }, location.origin); }
+  try { w.postMessage({ type: 'lively:open-route', href, ...(rememberSource ? { rememberSource } : {}) }, location.origin); }
   catch (_) { location.hash = href; }
 }
 

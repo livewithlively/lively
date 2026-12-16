@@ -1,0 +1,93 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { setImmediate as tick } from "node:timers/promises";
+import { pcAiJobs, validPcAction, deviceAuthUrl } from "./pc-ai.js";
+
+const id = "a".repeat(32);
+const request = { id, ai: "claude", action: "login" };
+function fixture(ok = true) {
+  let killed = 0;
+  const checks: string[] = [];
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    exitCode: null, signalCode: null, kill() { killed++; },
+  });
+  const jobs = pcAiJobs(async (ai, action) => { checks.push(ai + "/" + action); return ok; },
+    () => child as unknown as ChildProcessWithoutNullStreams);
+  return { ...jobs, child, checks, killed: () => killed };
+}
+
+test("only the active provider gets one paste and verified success", async () => {
+  const f = fixture();
+  assert.equal(f.handle(request).state, "running");
+  f.child.stderr.write("https://claude.ai/oauth/authorize\nPaste code here:");
+  assert.equal(f.handle({ ...request, action: "poll" }).paste, true);
+  assert.equal(f.handle({ ...request, ai: "codex", action: "cancel" }).state, "expired");
+  assert.equal(f.handle({ ...request, id: "b".repeat(32) }).state, "busy");
+  assert.equal(f.handle({ ...request, action: "logout" }).state, "failed");
+  for (const code of ["first", "duplicate"]) f.handle({ ...request, action: "submit", code });
+  assert.equal(String(f.child.stdin.read()), "first\n");
+  f.child.emit("close", 0);
+  assert.equal(f.handle(request).state, "running");
+  await tick();
+  assert.deepEqual(f.handle(request), { state: "done" });
+  assert.deepEqual(f.checks, ["claude/login"]);
+});
+
+test("device code and login expire on disconnect, late exit cannot report success", async () => {
+  const f = fixture();
+  const req = { ...request, ai: "codex" };
+  f.handle(req);
+  f.child.stdout.write("https://auth.openai.com/codex/device\nABCD-");
+  f.child.stdout.write("1234\n");
+  assert.equal(f.handle(req).code, "ABCD-1234");
+  f.discard();
+  f.child.emit("close", 0);
+  await tick();
+  assert.equal(f.killed(), 1);
+  assert.deepEqual(f.checks, []);
+  assert.deepEqual(f.handle({ ...req, action: "poll" }), { state: "expired" });
+});
+
+test("a successful exit alone never changes install, login or logout to done", async () => {
+  for (const action of ["install", "login", "logout"]) {
+    const f = fixture(false);
+    f.handle({ ...request, action });
+    f.child.emit("close", 0);
+    await tick();
+    assert.deepEqual(f.handle({ ...request, action: "poll" }), { state: "failed" });
+    assert.deepEqual(f.checks, ["claude/" + action]);
+  }
+});
+
+test("only known actions and provider URLs are accepted", () => {
+  assert.equal(validPcAction({ ...request, action: "other" }), false);
+  assert.equal(validPcAction({ ...request, ai: "unknown" }), false);
+  assert.equal(validPcAction({ ...request, action: "submit", code: "a\nb" }), false);
+  assert.equal(deviceAuthUrl("claude", "https://auth.openai.com/"), undefined);
+  assert.equal(deviceAuthUrl("codex", "https://unrelated.invalid/"), undefined);
+});
+
+test("a cancelled verification cannot publish after the next job", async () => {
+  const output: string[] = [];
+  const first = fixture(), second = fixture();
+  let resume = () => {};
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const jobs = pcAiJobs(async (_ai, action, current) => {
+    if (action === "login") await gate;
+    if (current()) output.push(action);
+    return true;
+  }, (_ai, action) => (action === "login" ? first : second).child as unknown as ChildProcessWithoutNullStreams);
+  jobs.handle(request);
+  first.child.emit("close", 0);
+  jobs.handle({ ...request, action: "cancel" });
+  jobs.handle({ ...request, action: "logout", id: "b".repeat(32) });
+  second.child.emit("close", 0);
+  await tick();
+  resume();
+  await tick();
+  assert.deepEqual(output, ["logout"]);
+});
