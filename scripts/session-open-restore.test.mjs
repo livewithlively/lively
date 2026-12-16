@@ -357,10 +357,14 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   const blk = src.slice(i, end);
   // S4 — 같은 세션의 복원은 한 줄로 돈다. 뒤 요청은 **줄 안에서** 행을 다시 읽는다(줄 밖에서 읽으면 낡은 판정으로 만든다).
   const head = src.slice(i, src.indexOf("\n", i));
-  ok(/wrap\(restoreSerial\.wrap\(\(req: express\.Request\) => `\$\{currentTenant\(\)\?\.id \?\? ""\}\|\$\{req\.params\.id\}`, async \(req: express\.Request, res: express\.Response\) => \{/.test(head)
+  const key = 'const sessionEditKey = (req: express.Request) => `${currentTenant()?.id ?? ""}|${req.params.id}`;';
+  const serialized = 'wrap(restoreSerial.wrap(sessionEditKey, async (req: express.Request, res: express.Response) => {';
+  ok(src.includes(key) && head.includes(serialized)
     && blk.indexOf("const st = await getSessionState(id);") > 0,
     "⑩-S4 ★ 같은 세션(테넌트·id)의 복원 요청은 한 줄로 서고, 줄 안에서 행을 읽는다 — 동시에 두 번 불려도 둘 다 «아무도 안 만들었다» 를 보지 않는다");
   ok(/const restoreSerial = createKeyedSerializer\(\);/.test(src), "⑩-S4b 줄은 모듈에 하나다(요청마다 새로 만들면 아무것도 안 막는다)");
+  ok(src.includes('app.post("/api/ui/terminal/sessions/:id", auth, ' + serialized),
+    "⑩-S4c 초대 저장과 복원도 같은 세션 단위로 순서를 지킨다");
   // S5 — 후보를 못 물었으면 «없다» 가 아니라 «모른다»(만들지 않는다).
   //  #3870 — 그 409 를 만드는 자리가 stateUnknownRestore 헬퍼로 모였다(«모름» 409 셋이 같은 문구·같은
   //   canForce 를 내야 해서 — 화면이 어디서든 [강제로 되살리기] 를 그릴 수 있게). 계약은 그대로다.
