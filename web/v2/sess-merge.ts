@@ -74,11 +74,18 @@ export const sessNodePlatform = (s: Pick<Sess, 'raw' | 'node'>): string | null =
   return nodePlatformOf(nodeId);
 };
 
+/** 첫 지시로 지은 제목과 세션이 직접 정한 이름은 프로젝트가 같은 이름을 물려받아도 유지한다.
+ *  노드가 생성 직후 먼저 보낸 목록에는 아직 이름의 출처가 없을 수 있다. */
+export const keepSessionLabel = (s: Pick<Sess, 'raw' | 'node'>): boolean => {
+  const source = s.raw?.labelSource;
+  return source === 'rule' || source === 'agent' || (!source && !!s.node);
+};
+
 /** '하던 일' 후보 — pane 제목 → 대화 제목 → (Windows 이거나 호스트 기본 제목이면) 프로젝트명.
  *
  *  ★ Windows(win32) 실행 노드(#6314/#6404 후속): raw pane title 은 어떤 값이든 후보에서 뺀다.
  *    유효 저장 이름은 sessNameFace 가 우선하고, 여기 남는 것은 대화 제목/첫 지시 → 프로젝트명 → 하네스·빈 이름이다.
- *  ★ macOS·그 밖: 기존 pane 기반 + #2152 호스트 ID 완전일치 제외를 유지한다(별칭·PC 이름 패턴 추측 없음).
+ *  ★ macOS·그 밖: 실행 노드의 ID·표시명과 같은 기본 제목은 제외한다(.local 포함).
  *  플랫폼을 아직 모르면(#6404 배지 platform null · 노드 맵 미도착) Mac 과 같은 pane 규칙을 쓴다 —
  *    모르는 값을 Windows 로 단정하면 Mac 작업 제목이 사라진다. 노드 맵이 오면 다시 그린다. */
 export const sessWork = (s: Pick<Sess, 'raw' | 'node' | 'logTitle'>, projectName = ''): string => {
@@ -88,7 +95,9 @@ export const sessWork = (s: Pick<Sess, 'raw' | 'node' | 'logTitle'>, projectName
   if (isWinNodePlatform(sessNodePlatform(s))) return log || proj;
   const node = s.raw?.node;
   const nodeId = String((node && typeof node === 'object' ? node.id : node) || s.node || '').trim();
-  const hostTitle = !!pane && !!nodeId && pane.toLowerCase() === nodeId.toLowerCase();
+  const host = pane.toLowerCase().replace(/\.local$/, '');
+  const hostTitle = !!host && [nodeId, node?.name].some(value =>
+    host === String(value || '').trim().toLowerCase().replace(/\.local$/, ''));
   return (hostTitle ? '' : pane) || log || (hostTitle ? proj : '');
 };
 
