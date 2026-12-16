@@ -27,9 +27,11 @@
 //   R1~R6 런타임(실제 side.ts) — 아래
 //   W1~W4 배선
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
 import { dumpDom, findChrome } from "./headless-chrome.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -42,10 +44,15 @@ const eq = (got, want, name) => ok(JSON.stringify(got) === JSON.stringify(want),
 let L = null, P = null, F = null;
 try {
   const out = mkdtempSync(path.join(tmpdir(), "liv-work-"));
-  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
-    ["web/lib/liv-work.ts", "web/lib/home-pins.ts", "web/lib/sess-fold.ts"].map((f) => path.join(root, f)).concat(["--rootDir", path.join(root, "web"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"]), { stdio: "ignore" });
-  L = await import(path.join(out, "lib/liv-work.js")); P = await import(path.join(out, "lib/home-pins.js")); F = await import(path.join(out, "lib/sess-fold.js"));
-} catch { /* V0 가 빨간불 */ }
+  execFileSync(process.execPath,
+    [path.join(root, "node_modules/typescript/bin/tsc"),
+      ...["web/lib/liv-work.ts", "web/lib/home-pins.ts", "web/lib/sess-fold.ts"].map((f) => path.join(root, f)),
+      "--rootDir", path.join(root, "web"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
+    { stdio: "ignore" });
+  L = await import(pathToFileURL(path.join(out, "lib/liv-work.js")).href);
+  P = await import(pathToFileURL(path.join(out, "lib/home-pins.js")).href);
+  F = await import(pathToFileURL(path.join(out, "lib/sess-fold.js")).href);
+} catch (error) { console.error(error.message); }
 ok(!!L && !!P && !!F, "V0 잣대가 잎 모듈(lib/liv-work · home-pins · sess-fold)에 있다");
 
 if (L && P && F) {
@@ -58,6 +65,9 @@ if (L && P && F) {
 
   // ── #5579 AI · 예약 작업이 연 세션 — 판정 · 왜 열렸나 ──
   ok(isMachineOpened({ task: full }) && !isMachineOpened({}) && !isMachineOpened({ task: null }), "M1 ★ 위탁 표식이 있으면 AI가 연 세션, 없으면 사람이 연 세션");
+  ok(isMachineOpened({ kind: 'auxiliary' }), '#6408 auxiliary is machine-opened without a delegate record');
+  for (const kind of ['human', 'task', 'managed', 'collect', 'app', 'login', undefined, '']) ok(!isMachineOpened({ kind }), `#6408 ${kind} retains its existing policy`);
+  ok(isLooseLivWork({ kind: 'auxiliary', projectId: 0 }), '#6408 auxiliary shell belongs to machine work when explicitly opened');
   eq(livWorkWhy({ ...full, ask: "로그를 정리해 줘" }), "«결제 백오프» 세션의 AI가 맡긴 일이에요 · 로그를 정리해 줘", "M2 시킨 세션 이름 · 맡긴 일(첫 줄)");
   eq(livWorkWhy(full), "«결제 백오프» 세션의 AI가 맡긴 일이에요", "M3 맡긴 일을 모르면(남의 워커 · 옛 서버) 시킨 세션만");
   eq(livWorkWhy({ ...full, originLabel: null }), "다른 세션의 AI가 맡긴 일이에요", "M4 시킨 세션 이름도 모르면(남의 세션) 이름 없이");
@@ -153,11 +163,11 @@ ok(/c\.liv \? LIV_BUCKET_NAME/.test(SIDE) && /isLooseLivWork\(s\) === g\.liv/.te
 //   R5 시킨 프로젝트가 있는 워커는 그 프로젝트 카드 안에 선다
 //   R6 배선 — 카드가 실제로 그려졌다(R1 이 빈 화면에서 초록이 되지 않게)
 const chrome = findChrome();
-const ESBUILD = path.join(root, "node_modules/.bin/esbuild");
-if (!chrome || !existsSync(ESBUILD)) console.log("skip  크롬 · esbuild 가 없어 런타임 절을 건너뜁니다");
+if (!chrome) console.log("skip  크롬이 없어 런타임 절을 건너뜁니다");
 else {
   const SRC = process.env.SIDE_SRC || path.join(root, "web/v2/side.ts");
-  const bundle = execFileSync(ESBUILD, [SRC, "--bundle", "--format=iife", "--global-name=Side", "--platform=browser", "--log-level=error"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const { outputFiles } = await build({ entryPoints: [SRC], bundle: true, format: "iife", globalName: "Side", platform: "browser", logLevel: "error", write: false });
+  const bundle = outputFiles[0].text;
   const CSS = ["01-base.css", "40-v2.css", "47-v2-rail.css"].map((f) => read("public/styles/" + f)).join("\n");
   const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><style>${CSS.replace(/<\/style/gi, "<\\/style")}
   html,body{margin:0} #v2-root{display:block} .v2-side{width:300px;height:900px}</style>
@@ -235,8 +245,8 @@ else {
     && /last\?\.data\.sessions\?\.filter\(\(s\) => !isMachineOpened\(s\)\)/.test(SIDE),
     "X2 ★ 사이드바의 다른 길(프로젝트 트리 · 카드 수 · 「지난 세션」 접힘)도 같은 술어로 거른다");
   const CHAT = code(read("web/session-chat.ts"));
-  ok(/text: '열린 까닭' \}\),\s*el\('span', \{ class: 'm', text: livWorkWhy\(mk\) \}\)\),[\s\S]{0,120}?: null\)\)\(taskMarkOf\(target\.raw\?\.task\)\)/.test(CHAT),
-    "X3 세션 설정 창 «열린 까닭» 줄 — 위탁 표식이 있는 세션에만 서고 문구는 livWorkWhy 한 벌");
+  ok(CHAT.includes("text: '열린 까닭'") && CHAT.includes('machineOpenedWhy({ task: taskMarkOf(target.raw?.task), kind: target.raw?.kind })'),
+    "X3 세션 설정 창 «열린 까닭» 줄 — 위탁과 보조 세션 판정을 공유한다");
 }
 
 console.log(`\n#4551 위탁 워커 = 리브가 한 일: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);

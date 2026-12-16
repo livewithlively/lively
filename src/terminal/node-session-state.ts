@@ -44,6 +44,7 @@ export function nodeSessionStateInput(session: SessionInfo, nodeId: string, inpu
     //  #4418 — 세션의 종류(#2162). 종전엔 이 칸을 안 실어 노드 세션은 전부 human 으로 적혔다 — 노드 앱 세션을 되살리면(복원은 이 값을
     //   되살린다) 사람 세션으로 떠서 이름짓기 안내까지 받았다. 중앙 createSession 은 처음부터 싣는다(sessions.ts desiredRow).
     kind: input.kind,
+    creation_origin: input.creationOrigin,
     //  #4632 — 사람이 준 이름(input.label)으로 만든 세션은 그 이름이 **사람 것**이다. 중앙 createSession 과 같은 판정(sessions.ts labelSource).
     //   종전엔 이 칸을 안 실어 노드 세션은 'rule' 로 읽혔다 — 만들 때 준 이름도 AI 의 session_rename(agent)이 걸쇠를 이겨 덮는다.
     //   앱빌더가 세션 이름 «"이름" 앱 제작» 을 만들 때 싣게 되면서(「회의록 기획카드」 로 덮인 것, 원준 2026-10-15) 이 구멍이 드러났다.

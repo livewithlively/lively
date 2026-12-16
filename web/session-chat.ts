@@ -24,7 +24,7 @@ import { ICONS, MOBILE_HOME_PATH } from './lib/icon-paths.js';   // #4233 선 �
 import { safeAreaBottomPx } from './lib/safe-area.js';   // #6197 — 액자 안 터미널에 아래 시스템 막대 높이를 넘긴다
 import { isIdLabel, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
 import { sessWork } from './v2/sess-merge.js';
-import { livWorkWhy, taskMarkOf } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
+import { taskMarkOf, machineOpenedWhy } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
 import { pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
@@ -1891,8 +1891,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   무엇을 맡겼는지(지시 첫 줄)는 서버가 그 세션 주인에게만 싣는다(src/node/task-origin.ts applyTaskMarks).
       ((mk) => (mk ? el('div', { class: 'v2set-row' },
         el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '열린 까닭' }),
-          el('span', { class: 'm', text: livWorkWhy(mk) })),
-        el('span', { class: 'v2set-ro', text: '읽기 전용' })) : null))(taskMarkOf(target.raw?.task)),
+          el('span', { class: 'm', text: mk })),
+        el('span', { class: 'v2set-ro', text: '읽기 전용' })) : null))(machineOpenedWhy({ task: taskMarkOf(target.raw?.task), kind: target.raw?.kind })),
       note('칸이 좁아지면 머리줄의 칩이 물러납니다 — 그때도 여기서 바꿀 수 있어요.'),
     ] });
 

@@ -19,7 +19,7 @@ import { holdButton } from '../lib/hold-run.js';   // 안 11 — 기록 없는 �
 import { fmtSize } from '../projects/files-format.js';
 import { confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, confirmSessionTrash, purgeSessionRecord, purgedToast, sessionNames, sessionTrashOp, setTrashConfirmSkipped, trashConfirmSkipped, trashProjectsFlow, eulReul } from '../session-actions.js';
 import { sessText, sidePeople } from './side.js';
-import { isMachineOpened, livWorkName, livWorkWhy } from '../lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션은 「AI가 연 세션」 칩으로만 · 왜 열렸나
+import { isMachineOpened, livWorkName, machineOpenedWhy } from '../lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션은 「AI가 연 세션」 칩으로만 · 왜 열렸나
 import { dotCls, isArchivedProj, isLiveSess, isLooseTrashedSess, isMineSess, isTrashedProj, isTrashedSess, projName, type Proj, type Sess, type V2Data } from './views.js';
 import { listDismissedSessions, restoreDismissedSessions, type DismissedSession } from './app-instance.js';   // #3857 「치운 세션」
 import { TRASH_TABS, auditProjItems, bundleOpen, extraCountsOf, fileTrashUrl, groupByProject, knowItems, levelLabel, matchesQuery, pickInitialTab, srcItems, type DeletedEntry, type SrcItem, type TabCounts, type TrashTab, type TrashedFile } from '../lib/trash-tabs.js';   // #3778 — 휴지통 네 탭의 잣대(순수)
@@ -1045,7 +1045,7 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
     rowClass: (it) => (hooks.verdict(it.s) === 'dismissed' ? ' dism' : ''),
     //  #5579 — AI · 예약 작업이 연 세션은 이름 옆에 «왜 열렸나» 한 줄(원준 «그리고 그 세션이 왜 열렸는지»). 치운 꼬리표보다 앞선다 — 이 칩을
     //   켠 사람이 줄마다 알고 싶은 것은 그 세션이 무슨 일로 섰나다.
-    rowTag: (it) => (it.machine && it.s.task ? el('span', { class: 'v2-sa-why', text: livWorkWhy(it.s.task), title: livWorkWhy(it.s.task) })
+    rowTag: (it) => (it.machine ? el('span', { class: 'v2-sa-why', text: machineOpenedWhy(it.s), title: machineOpenedWhy(it.s) })
       : hooks.verdict(it.s) === 'dismissed' ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션이에요. 열면 홈 목록에 돌아와요' }) : null),
     repaint,
   });

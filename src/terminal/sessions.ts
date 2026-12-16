@@ -839,6 +839,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     write_vis: input.writeVis ?? null, restrict_read: !!input.restrictRead,
     app_id: input.appId || null,   // #1780 D4 — 앱 세션 desired-state 미러(복원이 앱 축을 잃지 않게)
     kind: input.kind,               // #2162 — 종류는 태어날 때 정해진다(복원이 되살린다)
+    creation_origin: input.creationOrigin,
     label_source: labelSource,     // #1979 — 이름 걸쇠. INSERT 때만 정해진다(복원은 저장된 출처를 유지)
     created: createdSec, last_busy: null,
     //  #4783 — 이 판이 끝을 보고하는 런처로 뜨나(그래야 «사유 없이 사라짐» 을 고장으로 읽을 수 있다 — SessionStateInput.end_mark 머리말).

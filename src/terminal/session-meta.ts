@@ -12,6 +12,8 @@ import { endNoteForRow, type SessionEndNote, type SessionEndForRow } from "../se
 
 /** 복원 판정에 필요한 desired-state 필드만(= org_session_state 의 부분집합). */
 export interface DeadSessionStateLike {
+  kind?: string | null;
+  creation_origin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   owner: string;
   label?: string | null;
   project_id?: number | null;
@@ -34,6 +36,8 @@ export interface DeadSessionStateLike {
 
 /** 죽은 세션의 메타 응답 본문. `restorable: true` 가 곧 "박스에 없다 = 되살릴 수 있다". */
 export interface DeadSessionMeta {
+  kind?: string;
+  creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   id: string;
   label: string;
   projectId: number;
@@ -121,6 +125,8 @@ export function deadSessionMeta(
     kind: "ok",
     body: {
       id,
+      kind: st.kind || "human",
+      ...(mine && st.creation_origin ? { creationOrigin: st.creation_origin } : {}),
       label: st.label || id,
       projectId,
       restorable: true,

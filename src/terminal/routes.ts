@@ -5,6 +5,9 @@ import { getLastUsedModels, rememberUsedModel } from "./last-used-model.js";
 // WS(/terminal/ws, ticket 쿠키) = PTY 스트림(terminal-pty.ts). 브라우저는 Authorization 헤더를 WS/네비에
 // 못 실으므로, Bearer 로 인증된 멤버에게 HttpOnly 티켓 쿠키(userId 보유)를 발급해 WS 소유권 판정에 쓴다.
 import { normalizeSessionKind } from "../sessions/session-kind.js";
+import { creationFieldsForViewer, ownedCreationParent } from "../sessions/session-creation.js";
+import { markSessionAuxiliary } from "../sessions/session-state.js";
+import { permits } from "../auth/permissions.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";   // #4418 — 복원이 원래 이름의 출처를 잇는다
 import type express from "express";
 import type { Server } from "node:http";
@@ -925,11 +928,15 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     // 프로젝트가 없는 세션에는 이유를 표시한다. 노드·중단된 세션도 DB의 생성 모드를
     // 한 번에 읽어야 현재 세션과 사이드바가 같은 말을 한다. 조회 실패 시 기존 표시로 남긴다.
     try {
-      const withoutProject = merged.filter((s) => !s.projectId);
+      const withoutProject = merged;
       const modes = await getSessionStates(withoutProject.map((s) => s.id));
       for (const s of withoutProject) {
         const st = modes.get(s.id);
-        if (st) s.livelyMode = st.incognito ? "incognito" : st.read_only ? "readonly" : "normal";
+        if (st) {
+          s.livelyMode = st.incognito ? "incognito" : st.read_only ? "readonly" : "normal";
+          if (!("task" in s && s.task)) s.kind = normalizeSessionKind(st.kind);
+          if (st.owner === idOf(userOf(req)) && st.creation_origin) s.creationOrigin = st.creation_origin;
+        }
       }
     } catch (e) { logger.warn({ err: e }, "세션 실행 모드 조회 실패 — 기본 문구로 표시"); }
     res.json({ sessions: merged });
@@ -1006,7 +1013,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         alive = nodeSessionsFor(uid).find((x) => x.node?.id === nid && x.id === id);
         return !!alive;
       });
-      if (mode === "alive" && alive) { res.json({ id: alive.id, label: alive.label, projectId: alive.projectId || 0, node: nodeBadge, ...termFields(alive.harness) }); return; }
+      if (mode === "alive" && alive) { res.json({ id: alive.id, label: alive.label, projectId: alive.projectId || 0, node: nodeBadge, ...creationFieldsForViewer(st, uid), ...termFields(alive.harness) }); return; }
       const dead = deadSessionMeta(id, st, uid, isAdmin, await viewerSeesFor(uid));
       // #2231 — 이미 이어진 id 다. 되살리라고 하지 말고 **이어진 세션을 알려 준다**(화면이 그리로 옮긴다).
       if (dead.kind === "moved") { res.json({ id, movedTo: (await resolveSessionSuccessor(id).catch(() => null)) ?? dead.to, node: nodeBadge }); return; }
@@ -1086,7 +1093,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  #4135 — 화면 사실은 desired-state 의 하네스로 답한다. **tmux 에 따로 묻지 않는다** — 이 메타는 세션을 열 때마다
     //   불리고 매니지드에선 show-options 하나가 중계 왕복 하나다(위 라벨 주석과 같은 이유). 행이 하네스를 모르면
     //   필드가 빠지고, 화면은 종전(특수동작 없음) 그대로 움직인다.
-    res.json({ id: req.params.id, label, projectId, ...termFields(st?.harness) });
+    res.json({ id: req.params.id, label, projectId, kind: normalizeSessionKind(st?.kind),
+      ...(st?.owner === uid && st.creation_origin ? { creationOrigin: st.creation_origin } : {}), ...termFields(st?.harness) });
   }));
   // 이 세션에서 사용자가 클로드에게 보낸 질문(프롬프트)만 모아 시간순 반환(#745 카드 '내 질문' 팝아웃).
   //  접근통제: canAttach(입장 가능한 사람 = 대화도 볼 수 있음, 프로젝트 세션은 전원 #452). 대화 기록 = ~/.claude 트랜스크립트.
@@ -1499,7 +1507,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     // #3626 — 공통 필드는 관문(session-launch.ts sessionInputFromBody)이 프로젝트 입구와 **같은 표로** 읽는다.
     //  여기 남는 것은 홈 입구만의 것 — 개인 루트 좌표(rootKey/subpath 는 표에 이미 있다)·초대·로그인 세션.
     const input: CreateInput = {
-      ...sessionInputFromBody(req.headers as Record<string, unknown>, b),
+      ...sessionInputFromBody(req.headers as Record<string, unknown>, b, userOf(req)),
       invites: b.invites, loginProfile: !!b.loginProfile,
       // #1516 — 로그인 전용 세션(관리탭 [연결된 AI 계정] ▸ 로그인). 값 검증은 harnessLoginArgv 가 한다
       //  (아는 하네스만 로그인 argv 를 내주고, 모르는 값은 평범한 셸 세션으로 접힌다 — 임의 문자열이 명령이 되지 않는다).
@@ -1545,10 +1553,33 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const session = await launchOrDiscardShell(shell, async () => {
       //  노드 세션의 초대는 여기서 구성원 디렉터리로 검증해 '검증된 목록'만 넘긴다(노드는 DB 가 없어 스스로 검증 불가).
       const invites = nodeId ? await validateInvites(b.invites, idOf(userOf(req))) : [];
-      return launchSession(userOf(req), input, { nodeId, invites });
+      return launchSession(userOf(req), input, { nodeId, invites, requestHeaders: req.headers });
     });
     //  #4906 — 서버가 넣을 첫 지시(첨부를 프로젝트로 옮기며 좌표를 고친 글 포함)를 함께 답한다(launchReply 머리말).
     res.json(launchReply(session, input));
+  }));
+  // #6408 — owner-confirmed repair of legacy command shells, after inspecting creation evidence.
+  // Metadata only: never stop the process, remove files, or guess from its name.
+  app.post("/api/ui/terminal/sessions/:id/mark-auxiliary", auth, wrap(async (req, res) => {
+    const caller = userOf(req);
+    if (caller.appId || caller.appServer || caller.oauthClientId || caller.tokenSource === "surface" ||
+        modeFromHeaders(req.headers) !== "normal" || !permits(caller, "context", { perm: "session", level: "write" })) {
+      throw new HttpError(403, "세션을 수정할 권한이 필요합니다.");
+    }
+    const owner = idOf(caller);
+    const st = await getSessionState(req.params.id);
+    if (!st || st.owner !== owner) throw new HttpError(404, SESSION_NOT_FOUND);
+    if (st.harness !== "shell") throw new HttpError(409, "이 보정은 명령 실행용 세션에만 적용할 수 있습니다.");
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (b.confirmed !== true || typeof b.evidence !== "string" || !b.evidence.trim() || b.evidence.length > 500) {
+      throw new HttpError(400, "AI가 생성했다는 기록을 확인한 뒤 보정해야 합니다.");
+    }
+    const parentId = typeof b.parentSession === "string" ? b.parentSession : "";
+    const parent = parentId ? await getSessionState(parentId) : undefined;
+    if (parentId && !ownedCreationParent(owner, parent)) throw new HttpError(404, SESSION_NOT_FOUND);
+    const origin = { actor: "agent" as const, purpose: "auxiliary" as const, parentSession: ownedCreationParent(owner, parent) };
+    const applied = await markSessionAuxiliary(st.id, owner, origin);
+    res.json({ applied, previous: { kind: st.kind ?? null, creationOrigin: st.creation_origin ?? null } });
   }));
   // 실행 중 세션의 하네스·모델·추론강도를 한 번에 바꾸는 **겉보기 전환**.
   // CLI마다 런타임 설정 수단이 다르고(Codex는 /model 피커, Antigravity는 launch flag),
@@ -1660,7 +1691,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         if (tno) refuse(tno, place.target);
       }
     }
-    const input = sessionForkInput(st!, String(convId));
+    const input = sessionForkInput(st!, String(convId), me);
     input.theme = themeOf(req, b);
     //  #5925 — 복제본의 초대는 **기본 0명**(누른 사람만 본다). 복제 창의 «원래 함께하던 사람도 초대» 를 고르면(share)
     //   원래 세션의 주인·초대받은 사람 전부에서 나를 뺀 명단. 누른 사람이 주인이어도 같은 규칙이다(session-fork.forkInvites).
@@ -2181,6 +2212,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const input: CreateInput = {
         // #2162 — 복원은 **원래 종류를 되살린다**. human 으로 굳히면 앱 세션이 복원될 때 종류를 잃는다.
         kind: normalizeSessionKind(st.kind),
+      creationOrigin: st.creation_origin,
         label: st.label || id, rootKey: st.root_key || "shared", subpath: st.subpath || "",
         labelSource: carriedSourceOf(st.label_source),   // #4418 — 새 id 로 뜨는 복원도 원래 이름의 출처를 잇는다
         harness: st.harness || "claude", flags: st.flags || {}, autoApprove: st.auto_approve,
@@ -2315,7 +2347,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       ...(sameId ? { reuseId: id } : {}),
       //  #4684 — 새 id 면 옛 세션에 붙어 있던 앱을 넘긴다(같은 id 는 기록이 그대로라 필요 없다).
       ...(sameId ? {} : { carryAppsFrom: id }),
-      kind: normalizeSessionKind(st.kind),   // #2162 — 복원은 원래 종류를 되살린다
+      kind: normalizeSessionKind(st.kind),
+      creationOrigin: st.creation_origin,   // #2162 — 복원은 원래 종류를 되살린다
       label: st.label || id, rootKey: st.root_key || "shared", subpath: st.subpath || "",
       labelSource: carriedSourceOf(st.label_source),   // #4418 — 새 id 로 뜨는 복원도 원래 이름의 출처를 잇는다(같은 id 는 행이 그대로)
       harness: st.harness || "claude", flags: st.flags || {}, autoApprove: st.auto_approve,
