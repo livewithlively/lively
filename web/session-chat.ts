@@ -171,7 +171,7 @@ const LIV_KICKOFF_LABEL = '리브 — 처음 설정 점검';
 const echoable = (t: string): boolean => !/^[/!]/.test(t.trim());
 
 /**
- * 이 세션 대화창을 **Claude Code 터미널 문법(tui)** 으로 그리나 (#4707, 상민님 «세션 대화창 ui를 클로드코드 tui랑 최대한 똑같이»).
+ * 이 세션 대화창을 터미널 문법(tui)으로 그리나 (#4707, #6446). 코덱스와 클로드는 글꼴·보기 설정을 함께 쓴다.
  *
  *  세션 화면은 같은 세션을 터미널과 대화 두 겹으로 보여 준다 — 대화 겹이 터미널과 같은 글자·같은 줄 문법이어야 두 겹을 오가도
  *  같은 세션으로 읽힌다. 그래서 세션 화면은 tui 가 기본이다.
@@ -724,8 +724,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const attachments = composerAttach({ projectId: () => Number(target.projectId) || 0 });
 
   // 대화창 ————
-  //  문법은 마운트 때 한 번 정한다(sessionChatLook 머리말) — 세션 화면은 Claude Code 터미널 문법, 리브 대화는 종전 문법.
+  // 세션의 터미널에 맞춘다. 리브 대화 화면은 그대로 둔다.
   const look = sessionChatLook(first.label, !!opts.chatHome);
+  const codexStatus = look === 'tui' && first.raw?.harness === 'codex' ? el('span', { class: 'cx-status' }) : null;
   const view: ChatView = createChatView(chatHost, {
     who: { me: '나', ai: 'AI' },
     // ⚠ '그 컴퓨터로 전달'은 **정말 다른 컴퓨터일 때만** 맞는 말이다. 게이트웨이 박스가 노드로도 등록돼
@@ -736,8 +737,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     thinking: 'fold',
     sendWhileBusy: true,
     style: look,
+    codex: !!codexStatus,
     //  tui 에선 권한 모드를 상태 줄이 Claude Code 문법(`⏵⏵ accept edits on`)으로 말한다(setPermissionMode) — 같은 사실을 칩으로 또 쓰지 않는다.
-    bar: { right: look === 'tui' ? null : el('span', { class: 'dt-chips' }, chipMode) },
+    bar: { left: codexStatus, right: look === 'tui' ? null : el('span', { class: 'dt-chips' }, chipMode) },
     compose: { chips: attachments.chips, button: attachments.btn, fileInput: attachments.fileIn },
     canSendEmpty: () => !!attachments.tail(),
     pathSession: () => target.id,                 // #5650 답 글 속 세션 폴더 경로(`docs/a.md`)를 이 세션 폴더에서 연다
@@ -888,6 +890,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     box.hidden = false;
   }
   function paintRun(): void {
+    if (codexStatus) {
+      const model = [nowVal('model'), nowVal('effort')].filter(Boolean).join(' ');
+      codexStatus.textContent = [model || 'Codex', codexStatus.dataset.cwd].filter(Boolean).join(' · ');
+    }
     const canHandoff = canType() && target.owned && hcats.some((h) => h.key !== 'shell');
     if (canHandoff) {
       const keep = selHarness.value || hcat?.key || '';
@@ -2668,11 +2674,16 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       if (!version && o?.version) version = String(o.version);
       if (!model && o?.type === 'assistant' && realModelId(String(o?.message?.model || ''))) model = String(o.message.model);
     }
-    bannerInfo = version ? { cwd, version, model } : null;
+    bannerInfo = version || codexStatus ? { cwd, version, model } : null;
+    if (codexStatus) { codexStatus.dataset.cwd = cwd; paintRun(); }
   }
   function paintBanner(): void {
     if (look !== 'tui') return;
     if (loadedFrom > 0 || oldestPrev || !bannerInfo) { view.banner(null); return; }
+    if (codexStatus) {
+      view.banner({ title: 'OpenAI Codex', version: bannerInfo.version, cwd: bannerInfo.cwd, welcome: '' });
+      return;
+    }
     const me = (state.me || {}) as { display_name?: string; userId?: string };
     const name = String(me.display_name || personDisplayName(String(me.userId || '')) || '').trim();
     view.banner({
