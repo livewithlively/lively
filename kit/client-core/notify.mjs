@@ -36,6 +36,15 @@ export const NOTIFY_DEFAULTS = { [NOTIFY.WAITING]: true, [NOTIFY.DONE]: true, [N
 /** 한 번의 폴에서 개별 배너로 띄울 최대 수. 넘으면 한 장으로 묶는다(대량 전이가 알림 폭탄이 되지 않게). */
 export const MAX_BANNERS = 3;
 
+// 이름 없이 생성한 세션은 label 자체가 id다. 복원 전 번호도 걸러내되 «box-… 로그 확인» 같은 이름은 보존한다.
+export function sessionNotifyName(id, ...candidates) {
+  for (const candidate of candidates) {
+    const name = String(candidate ?? "").trim();
+    if (name && name !== id && !/^box-[a-z0-9-]+-[a-f0-9]{8}$/i.test(name)) return name;
+  }
+  return "";
+}
+
 /**
  * API 응답(`/api/ui/terminal/sessions`)에서 **판정에 필요한 값만** 뽑은 스냅샷.
  *  - 내 세션만 본다(`owned`) — 남의 세션 상태로 내 화면을 방해하지 않는다. 서버가 이미 사람 단위로 판정해 준다.
@@ -49,7 +58,7 @@ export function snapshotSessions(sessions) {
     if (s.harness === "shell") continue;
     out.set(String(s.id), {
       id: String(s.id),
-      name: String(s.title || s.label || "").trim() || "이름 없는 세션",
+      name: sessionNotifyName(s.id, s.title, s.label) || "이름 없는 세션",
       awaiting: !!s.awaiting,
       working: !!s.working,
     });
@@ -304,7 +313,7 @@ export function streamEvent(ev, seen, prefs) {
   if (!on[kind]) return null;
   const key = String(ev.key || `s:${ev.id}:${ev.phase}`);
   if (seen && seen.has(key)) return null;              // 재연결 직후 같은 사건이 다시 올 수 있다
-  return { kind, id: String(ev.id), key, name: String(ev.name || "").trim() || "이름 없는 세션", ws: wsLabelOf(ev.ws) };
+  return { kind, id: String(ev.id), key, name: sessionNotifyName(ev.id, ev.name) || "이름 없는 세션", ws: wsLabelOf(ev.ws) };
 }
 
 /**

@@ -20,6 +20,18 @@ const WS = { slug: "lively-46e3", name: "Lively", current: true, via: "same" };
 const CFG = { cloudUrl: "https://app.lvly.io", accountUrl: "https://lvly.io" };
 const session = (over) => streamEvent({ type: "session", id: "box-sangmin-abc", name: "결제 백오프", prev: "busy", phase: "idle", key: "s:box-sangmin-abc:idle:100", ws: WS, ...over }, null, {});
 
+test("내부 번호는 폴링이나 이전 서버의 실시간 알림에도 표시하지 않는다 (#6452)", () => {
+  const id = "box-owner-0123abcd";
+  const poll = (title, label = id) => notify.snapshotSessions([{ id, owned: true, title, label }]).get(id).name;
+  assert.equal(poll(""), "이름 없는 세션");
+  assert.equal(poll("제목 | 6049"), "제목 | 6049");
+  assert.equal(poll(id, "직접 지은 이름"), "직접 지은 이름");
+  assert.equal(poll("  ", "box-로그 확인"), "box-로그 확인");
+  assert.equal(session({ id, name: id }).name, "이름 없는 세션");
+  assert.equal(session({ id, name: "box-owner-1234abcd" }).name, "이름 없는 세션");
+  assert.equal(session({ id, name: id + " 로그 확인" }).name, id + " 로그 확인");
+});
+
 // ── P: 푸시 한 통 = 데스크톱 배너와 같은 사건 · 같은 문구 ─────────────────────────
 
 test("P1(E1) 세션 완료 — 데스크톱 스트림 판정(streamEvent)이 고른 사건을 그대로 한 통으로 · 문구는 배너 함수 그대로", () => {
