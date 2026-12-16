@@ -1390,7 +1390,7 @@ function renderWriteSide() {
   var m = S.me.id, day = compose.day, t = todayKey(), w1 = mondayOf(day > t ? t : day), w0 = addDays(w1, -7);
   side.textContent = '';
   var a = weekStats(m, w0), b = weekStats(m, w1);
-  side.appendChild(h('section', { class: 'card scard' }, h('h3', null, '지난주와 견주면', h('span', null, md(w0) + ' – ' + md(addDays(w0, 4)) + ' 대비')),
+  side.appendChild(h('section', { class: 'card scard' }, h('h3', null, '지난주 대비', h('span', null, md(w0) + ' – ' + md(addDays(w0, 4)))),
     h('div', { class: 'kpis' },
       kpi(b.days + '일', '스크럼 쓴 날', b.days - a.days, '일', 1, a.days + '일'),
       kpi(b.rate == null ? null : b.rate + '%', '할 일 끝낸 비율', b.rate != null && a.rate != null ? b.rate - a.rate : null, '%p', 1, a.rate == null ? '–' : a.rate + '%'),
