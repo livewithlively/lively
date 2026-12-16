@@ -29,6 +29,7 @@
 - 피그마는 범위가 **꼭 있어야** 켜진다(비우면 `needs_scope` 로 켜지지 않는다). 둘 중 하나로 정한다:
   - 팀 전체: 팀 id 는 피그마가 목록으로 주지 않는다. 브라우저가 있으면 당신이 `https://www.figma.com/files` 를 열어 팀 페이지 주소 `figma.com/files/team/<숫자>/…` 의 숫자를 읽는다(없으면 사람에게 그 주소를 묻는다). 팀 id 가 있으면 `org_collect_scope_options { system:"figma", team_id:"<숫자>" }` 로 그 팀 파일 목록을 보고 고를 수 있다.
   - 파일 몇 개만: 위 팀 파일 목록에서 당신이 고른다. 목록이 없을 때만 사람에게 파일 링크를 받는다.
+- 첫 연결에서는 먼저 `org_figma_collect` 로 확인한다. `collector_id` 가 있으면 꺼 둔 상태와 범위를 그대로 두고, 사람이 변경을 요청했을 때만 바꾼다. 새로 켤 때는 아래 입력에 `only_if_new:true` 를 함께 보내고, `kept:true` 면 기존 설정을 유지했다고 알린다.
 - 켜기: `org_figma_collect_set { enabled:true, scope:{ file_keys:"<링크 또는 키, 공백 구분>" } }` 또는 `scope:{ team_ids:"<숫자>" }`.
   - 수집기는 사람마다 하나다 — 바꾸는 것은 이 사람의 범위뿐이다.
 

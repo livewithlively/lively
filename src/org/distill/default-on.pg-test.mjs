@@ -8,32 +8,44 @@
 //  G3 실행 계정을 정하는 순서 — 증류기에 적은 계정 → 워크스페이스 실행 계정 → 잡을 만든 사람(resolveJobRunner).
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
-const { ensureDistillerDefaultOn } = await import(`${DIST}/org/distill/default-on.js`);
-const { ensureGithubIssuesDistiller, GITHUB_DISTILLER_KEY, GITHUB_DISTILL_JOB_ID } = await import(`${DIST}/org/distill/github-preset.js`);
+const { ensureImportDistiller } = await import(`${DIST}/org/distill/default-on.js`);
+const { GITHUB_DISTILLER_KEY } = await import(`${DIST}/org/distill/github-preset.js`);
+const { ALL_LANES_JOB_ID } = await import(`${DIST}/org/distill/ensure-job.js`);
 const { resolveJobRunner, explicitRunner } = await import(`${DIST}/scheduler/actions/_headless.js`);
 
 let pass = 0, fail = 0;
 const chk = (n, c, why) => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${why || ""}`); } };
 const row = async () => (await itemsPool.query(`SELECT enabled, requester FROM org_distiller WHERE key=$1`, [GITHUB_DISTILLER_KEY])).rows[0];
+const db = (await itemsPool.query("SELECT current_database() AS name")).rows[0].name;
+if (!db.endsWith("_test")) throw new Error("시험 데이터베이스에서만 실행하세요.");
+const jobs = async () => (await itemsPool.query("SELECT * FROM org_cron WHERE action='distill_sources_headless'")).rows;
+const keys = ["issue-threads", "slack-threads", "gmail-threads", "outlook-threads", "gdrive-documents", "notion-documents", "figma-comments", "zotero-papers"];
+const byKey = async () => (await itemsPool.query("SELECT * FROM org_distiller WHERE key=ANY($1::text[])", [keys])).rows;
+if ((await jobs()).length || (await byKey()).length) throw new Error("기존 증류기 또는 실행 예약이 없는 전용 시험 DB가 필요합니다.");
 const cleanup = async () => {
-  await itemsPool.query(`DELETE FROM org_distiller WHERE key=$1`, [GITHUB_DISTILLER_KEY]);
-  await itemsPool.query(`DELETE FROM org_cron WHERE id=$1`, [GITHUB_DISTILL_JOB_ID]);
+  await itemsPool.query("DELETE FROM org_distiller WHERE key=ANY($1::text[]) AND created_by=$2", [keys, "__don_a__"]);
+  await itemsPool.query("DELETE FROM org_cron WHERE action='distill_sources_headless' AND id=$1", [ALL_LANES_JOB_ID]);
 };
-const on = (actor) => ensureDistillerDefaultOn(GITHUB_DISTILLER_KEY, ensureGithubIssuesDistiller, { actor, source: "pgtest-default-on" });
-
+const on = (app, via = "collector") => ensureImportDistiller(app, "__don_a__", "pgtest-default-on", via);
 try {
-  await cleanup();
-  await on("__don_a__");
+  const results = await Promise.all(["github", "gitlab", "linear"].map(app => on(app)));
   const r1 = await row();
-  const job = (await itemsPool.query(`SELECT enabled FROM org_cron WHERE id=$1`, [GITHUB_DISTILL_JOB_ID])).rows[0];
-  chk("G1 아직 없으면 켠 채로 만든다 · 실행 계정은 적지 않는다 · 돌릴 잡도 켜진다",
-    r1?.enabled === true && r1.requester == null && job?.enabled === true, JSON.stringify({ r1, job }));
+  const running = await jobs();
+  chk("G1 동시 연결해도 증류기와 예약은 각 하나이며 실행 계정은 상속한다",
+    results.every(r => r?.enabled) && r1?.enabled && r1.requester == null && running.length === 1
+      && running[0].enabled && running[0].id === ALL_LANES_JOB_ID, JSON.stringify(results));
 
-  await itemsPool.query(`UPDATE org_distiller SET enabled=false, requester='__don_human__' WHERE key=$1`, [GITHUB_DISTILLER_KEY]);
-  await on("__don_b__");
-  const r2 = await row();
-  chk("G2 이미 있는 증류기는 꺼져 있어도 건드리지 않는다 — 다른 사람이 수집을 켜도 되살아나지 않고 사람이 정한 실행 계정도 그대로다",
-    r2?.enabled === false && r2.requester === "__don_human__", JSON.stringify({ r2 }));
+  await itemsPool.query("UPDATE org_distiller SET enabled=false, requester='__don_human__', criteria_md='custom' WHERE key=$1", [GITHUB_DISTILLER_KEY]);
+  await itemsPool.query("UPDATE org_cron SET enabled=false WHERE id=$1", [ALL_LANES_JOB_ID]);
+  await on("linear");
+  const r2 = (await byKey())[0];
+  chk("G2 꺼 둔 증류기와 기준·실행 계정 보존", r2?.enabled === false && r2.requester === "__don_human__" && r2.criteria_md === "custom");
+  chk("지식·프로젝트 직행은 증류기 없음", await on("notion") === null && await on("clickup") === null);
+  for (const app of ["slack", "gmail", "outlook", "gdrive", "figma", "zotero"]) await on(app);
+  for (const app of ["notion", "gmail", "slack"]) await on(app, "member_ai");
+  const lanes = await byKey(), stopped = await jobs();
+  chk("앱별 자동 생성과 경로 간 재사용", lanes.length === keys.length && lanes.filter(d => d.enabled && d.requester == null).length === keys.length - 1);
+  chk("꺼 둔 전체 예약을 보존하며 별도 예약을 추가하지 않는다", stopped.length === 1 && !stopped[0].enabled);
 
   const ws = async () => "__ws_runner__", none = async () => null;
   chk("G3 실행 계정 순서 — 증류기에 적은 계정 → 워크스페이스 실행 계정 → 잡을 만든 사람",
@@ -43,7 +55,7 @@ try {
 } catch (e) {
   fail++; console.error("FAIL 예외 —", e?.stack ?? String(e));
 } finally {
-  try { await cleanup(); } catch (e) { console.error("cleanup 실패", e?.message); }
+  try { await cleanup(); } catch (e) { fail++; console.error("cleanup 실패", e?.message); }
   await itemsPool.end().catch(() => {});
 }
 console.log(`\n${pass} passed, ${fail} failed`);
