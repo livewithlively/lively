@@ -2510,12 +2510,12 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   //  #5964 — 미는 사건은 «알림 축의 단계» 로 고른다(turn-done-notify 머리말): 백그라운드 작업이 남은 idle · 턴 끝을 막은 훅이 이어 가는
   //   idle 은 끝이 아니다 · 끝은 몇 초 가라앉힌 뒤 민다. 저장된 단계(사이드바·종료 규칙)는 그대로다. 중앙·노드 세션 둘 다 여기를 지난다.
   const turnNotify = makeTurnNotifier();
-  const notifyPhaseChange = async (id: string, owner: string, change: { prev: string | null; phase: string; at: number }, info: NotifySessionInfo): Promise<void> => {
+  const notifyPhaseChange = async (id: string, owner: string, change: SessionPhaseChange, label: string | null, info: Omit<NotifySessionInfo, "label">): Promise<void> => {
     try {
       const account = accountRoutesActive() ? await notifyAccountOf(owner) : null;
       const name = phaseEventKind(change.prev, change.phase)
-        ? await phaseNotifyName(id, owner, info)
-        : sessionNotifyName(id, info.label, info.savedLabel, info.title);
+        ? await phaseNotifyName(id, owner, { label, ...info })
+        : sessionNotifyName(id, label, info.savedLabel, info.title);
       const key = sessionEventKey(id, change.phase, change.at);
       publishNotify({ ws: hereSlug(), member: owner, account }, {
         type: "session", id, name,
@@ -2529,7 +2529,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  #4180 — 리브의 답이면 「확인할 것」에도 남긴다(배너는 위 스트림이, 이력은 이것이). 판정·발췌는 그 모듈이 한다.
     try {
       const { maybeNotifyLivAnswer } = await import("../org/liv/answer-notify.js");
-      await maybeNotifyLivAnswer({ sessionId: id, owner, change, dir: info.dir ?? null, label: info.label });
+      await maybeNotifyLivAnswer({ sessionId: id, owner, change, dir: info.dir ?? null, label });
     } catch (e) { logger.warn({ err: e, id }, "리브 답 알림 판정 실패(비치명)"); }
   };
 
@@ -2566,7 +2566,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #5964 — «이어 간다» 는 알림 판정에만 쓴다. 저장된 단계(사이드바 · 종료 규칙)와 bg·예약은 건드리지 않는다 — 막힌 턴 끝의 idle 이
       //   그대로 남고, 이어 간 턴이 도구를 쓰면 busy 가, 끝나면 idle 이 종전대로 새긴다(리뷰 지적: hold 를 busy 로 새기면 bg·wake 를 잃는다).
       if (hold) {
-        turnNotify.report(id, turnOf(null), (c) => { void notifyPhaseChange(id, me, c, { label: st.label, dir: st.dir }); });
+        turnNotify.report(id, turnOf(null), (c) => { void notifyPhaseChange(id, me, c, st.label, { dir: st.dir }); });
         res.json({ ok: true });
         return;
       }
@@ -2580,7 +2580,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  "AI 를 여러 개 돌리다 끝나는 것마다 바로 받는다"가 여기서 성립한다. 구독자가 없으면 아무 일도 안 한다.
       //  이름은 desired 행의 라벨을 준다 — 종전엔 전이마다 tmux 로 @box_label 을 다시 읽었다(같은 계수 1.1/분).
       //  #5964 — 전이가 없어도 넘긴다: 백그라운드 작업이 다 끝난 idle(같은 idle 재보고)이 «끝» 이다. 무엇을 밀지는 turnNotify 가 정한다.
-      turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, { label: st.label, dir: st.dir }); });   // 응답을 막지 않는다 — 훅은 핫패스다
+      turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, st.label, { dir: st.dir }); });   // 응답을 막지 않는다 — 훅은 핫패스다
       //  #5790 — 턴이 끝났다(idle) → 이 세션이 프로젝트 폴더에 만든 결과물을 자료로. 중앙 세션은 공유 저장소에 직접 써서
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
       if (phase === "idle") void sweepSessionOutputs(st);
@@ -2595,9 +2595,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const ns = nodeSessionsFor(me).find((x) => x.id === id);
     if (!ns?.node) throw new HttpError(404, "세션 상태 기록이 없습니다");   // #2592 — 좌표 없는 행 = 이 박스 세션(릴레이 대상 아님)
     if (ns.owner !== me) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
-    const notifyInfo = { label: ns.label, savedLabel: st?.label, title: ns.title, nodeId: ns.node.id };
+    const notifyInfo = { savedLabel: st?.label, title: ns.title, nodeId: ns.node.id };
     if (hold) {   // #5964 — 위 중앙 갈래와 같다(알림 판정에만 · 노드에 새기지 않는다)
-      turnNotify.report(id, turnOf(null), (c) => { void notifyPhaseChange(id, me, c, notifyInfo); });
+      turnNotify.report(id, turnOf(null), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo); });
       res.json({ ok: true });
       return;
     }
@@ -2611,7 +2611,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // #1842 — 노드가 돌려준 전이를 그대로 민다. 구 노드는 change 를 안 보내므로 undefined → 폴링이 커버한다(무회귀).
       const change = relayedChange(relay);   // #5964 — 모양을 다시 본다(구 노드는 change 가 없다 → null)
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
-      if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, notifyInfo); });
+      if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo); });
     }
     res.json({ ok: true });
   }));
