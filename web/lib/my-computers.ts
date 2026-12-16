@@ -93,6 +93,7 @@ export interface UsageView {
   plan: PlanView | null;
   /** 요금 화면 주소(#6267 — 계정 서버가 준다). https 가 아니면 null */
   plansUrl: string | null;
+  plansAppUrl: string | null;
 }
 /** 지금 이 워크스페이스의 플랜(#6266). 한도를 걸지도 예고하지도 않은 워크스페이스면 null — 화면은 종전대로 그린다. */
 export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean }
@@ -165,7 +166,23 @@ export function readUsage(raw: unknown): UsageView | null {
     }),
     plan: readPlan(o.plan),
     plansUrl: /^https:\/\//.test(str(o.plans_url) ?? '') ? String(o.plans_url) : null,
+    plansAppUrl: str(o.plans_app_url),
   };
+}
+
+/** 앱 안에는 현재 워크스페이스의 계정 서버가 같은 대상을 가리킬 때만 요금표를 연다. */
+export function appPlanPage(u: Pick<UsageView, 'plansUrl' | 'plansAppUrl'>, origin: string): string | null {
+  if (!u.plansUrl || !u.plansAppUrl) return null;
+  try {
+    const page = new URL(u.plansAppUrl);
+    const gateway = new URL(origin);
+    const slug = gateway.hostname.split('.')[0];
+    const ws = page.searchParams.get('ws');
+    if (!/^[a-z0-9-]{1,63}$/.test(slug) || gateway.origin !== `https://${slug}.${page.host}`) return null;
+    if (!ws || !/^[a-z0-9-]{1,63}$/.test(ws) || new URL(u.plansUrl).searchParams.get('ws') !== ws) return null;
+    const expected = `https://${page.host}/plans?ws=${ws}`;
+    return page.href === expected ? expected : null;
+  } catch { return null; }
 }
 
 /** 막대의 채움(0~100). 넘었거나 비율을 모르는데 넘음이면 가득. */
