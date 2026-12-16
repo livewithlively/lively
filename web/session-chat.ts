@@ -23,6 +23,7 @@ import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = �
 import { ICONS, MOBILE_HOME_PATH } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { safeAreaBottomPx } from './lib/safe-area.js';   // #6197 — 액자 안 터미널에 아래 시스템 막대 높이를 넘긴다
 import { isIdLabel, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
+import { sessWork } from './v2/sess-merge.js';
 import { livWorkWhy, taskMarkOf } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
 import { pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
@@ -98,6 +99,7 @@ export interface SessionChatTarget {
   stateKey: string; stateLabel: string; projectId: number | null; projectName: string;
   raw: any;                                   // 라이브 행(harness·agentState·awaiting·restorable·claudeSessionId) 또는 기록 행
   logId?: string | null; logNode?: string | null;   // 중앙 기록 좌표(대화 uuid) — 라이브 행에 접힌 기록
+  logTitle?: string | null;
 }
 export interface SessionChatHandle {
   /** 이 화면(터미널 프레임 포함)이 붙어 있는 **세션 id** — 마운트 때 정해진다.
@@ -346,7 +348,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   // 이름은 실행 상태와 무관한 세션 기록이다. 중단된 세션도 서버가 저장된 이름을 고친다.
   const canRename = (): boolean => !!opts.onRename && (opts.canRename ? opts.canRename(target) : target.owned)
     && (target.live || !!target.raw?.restorable);
-  const paneTitle = (): string => String(target.raw?.title || '').trim();
   // 이름을 안 주고 만든 세션은 이름이 **id 그대로**다(sessions.ts: label = cleanLabel(input.label) || id).
   //  그건 이름이 아니므로 화면에 쓰지 않는다 — 사이드바(side.ts isIdLabel)와 같은 판정.
   const idLabel = (x: string): boolean => isIdLabel(String(x || '').trim());
@@ -354,7 +355,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   // #6315 — 에이전트가 저장한 이름도 프로젝트명과 같으면 남긴다. 사이드바의 생략 정책은 그대로 둔다.
   const face = () => sessNameFace({
     label: titleText,
-    work: paneTitle() || String((target as any).logTitle || ''),
+    work: sessWork(target, target.projectName),
     harness: String(target.raw?.harness || ''),
     human: titleHuman,
   }, '');
