@@ -884,7 +884,7 @@ function renderReview(ctx?: any) {
   var word = ctx.word;
   // Keep the rows above the focused textarea attached while today's text changes.
   // WKWebView scrolls #aj-main when those rows are removed, even if replaced immediately.
-  var reviewKey = JSON.stringify([pr && pr.plan, ctx.cur, word]);
+  var reviewKey = JSON.stringify([ctx.pd, pr && pr.plan, ctx.cur, word]);
   var rebuild = ctx.reviewKey !== reviewKey;
   if (rebuild) ctx.review.textContent = '';
   if (rebuild && !items.length) ctx.review.appendChild(h('p', { class: 'empty' }, mdw(ctx.pd) + '에 적은 계획이 없습니다.'));

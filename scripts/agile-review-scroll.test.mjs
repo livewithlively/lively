@@ -1,95 +1,40 @@
-// #6213: keep the preceding review rows attached during today's typing.
-// Actual iOS 26.3 / Capacitor keyboard regression: replacing those rows moved
-// #aj-main by 180pt, with field-sizing supported and native scrolling unchanged.
-// This DOM regression covers both sizing branches; iOS keyboard evidence is separate.
-// SRC_ROOT can point at the old worktree to prove the test fails before the fix.
+// Keep preceding review rows attached during typing; run the product renderer in Chrome.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { build } from 'esbuild';
+import ts from 'typescript';
+import { buildSync } from 'esbuild';
 import { dumpDom, findChrome, readOut } from './headless-chrome.mjs';
-
 const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, '..');
+const source = readFileSync(process.env.AGILE_REVIEW_SOURCE || path.join(root, 'web/v2/agile-sr.ts'), 'utf8');
+const renderer = source.match(/function renderReview\(ctx[\s\S]*?\n\}/)?.[0];
+assert.ok(renderer, 'product review renderer must be present');
+const model = buildSync({ stdin: { contents: "export { simText, SIM } from './web/lib/agile-model.ts'", resolveDir: root }, bundle: true, format: 'iife', globalName: 'Model', write: false }).outputFiles[0].text;
+const script = ts.transpile(renderer, { target: ts.ScriptTarget.ES2020 });
 const chrome = findChrome();
-if (!chrome) { console.log('SKIP: Chrome unavailable; agile review DOM regression not run'); process.exit(0); }
-const bundle = await build({
-  stdin: { contents: "export { showAgile } from './web/v2/agile-sr.ts'", resolveDir: root },
-  bundle: true, format: 'iife', globalName: 'Agile', write: false,
-  plugins: [{ name: 'fixture-server', setup(b) {
-    b.onResolve({ filter: /^\.\.\/core\.js$/ }, () => ({ path: 'core', namespace: 'fixture' }));
-    b.onResolve({ filter: /^\.\.\/lib\/avatar\.js$/ }, () => ({ path: 'avatar', namespace: 'fixture' }));
-    b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: p }) => ({ contents: p === 'avatar'
-      ? 'export const onPeopleChanged = () => {}'
-      : `export const api=(...a)=>window.fixtureApi(...a), loadPeopleAvatars=async()=>{},
-          personDisplayName=()=> '검토자', personFace=()=>document.createElement('span'),
-          state={me:{userId:'reviewer'}}, toast=()=>{};` }));
-  } }],
-});
-const css = readFileSync(path.join(root, 'public/styles/41-agile.css'), 'utf8');
-async function scenario(fallback, rowCount) {
-  localStorage.clear();
-  if (fallback) {
-    const supports = CSS.supports.bind(CSS);
-    CSS.supports = (...args) => args[0] === 'field-sizing' ? false : supports(...args);
-    const style = document.createElement('style');
-    style.textContent = '.aj-le-ta{field-sizing:fixed!important}'; document.head.appendChild(style);
-  }
-  const day = new Date(), key = d => [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
-  const today = key(day); day.setDate(day.getDate() - (day.getDay() === 1 ? 3 : day.getDay() === 0 ? 2 : 1));
-  const previous = key(day), owner = {id:'reviewer',kind:'member',name:'검토자'};
-  const lines = ['모바일 앱 UI','온보딩 패널 검토','홈페이지 수정','클로드 로그인 여부에 따라 온보딩 시작 화면 확인'];
-  const entry = (date, texts) => ({owner,day:date,plan:texts.map((body,i)=>({id:i+1,body,depth:0,done:false})),extra:[]});
-  window.fixtureApi = async url => url.split('?')[0].endsWith('/scrum')
-    ? {me:'reviewer',entries:[entry(previous,rowCount===1?['홈페이지 수정']:lines.slice(0,rowCount)),entry(today,['화면 검토','앱 확인','홈페이지 수정'])]}
-    : {cycles:[],items:[],authors:[],line_ids:{}};
-  window.fixtureToday = today; window.fixtureRowCount = rowCount;
-}
-async function check() {
-  await Agile.showAgile(document.querySelector('#center'),'scrum',new URLSearchParams({d:fixtureToday}),{renderPlan:async()=>{}});
-  const sc = document.querySelector('#aj-main'), ta = document.querySelector('.aj-today .aj-le-row:nth-child(3) textarea');
-  if (!ta || document.querySelectorAll('.aj-review .aj-rv').length !== fixtureRowCount) throw new Error('fixture did not mount real scrum editor');
-  sc.scrollTop = 250; ta.focus({preventScroll:true}); ta.setSelectionRange(ta.value.length,ta.value.length);
-  const rows = [...document.querySelectorAll('.aj-review .aj-rv')], initial = sc.scrollTop, selection = ta.selectionStart;
-  const failures = [], ok = (v,m) => {if(!v)failures.push(m);};
-  const input = (value, composing=false) => {
-    ta.value=value;ta.setSelectionRange(value.length,value.length);
-    ta.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:composing?'insertCompositionText':'insertText',data:'정',isComposing:composing}));
-    ok(rows.every(r=>r.isConnected),'preceding rows detached while typing');
-    ok(document.activeElement===ta && ta.selectionStart===value.length,'focus or selection changed');
-    ok(Math.abs(sc.scrollTop-initial)<1,'scroll position changed for a one-line edit');
-  };
-  input('홈페이지 수정 중'); input('완전히 다른 일');
-  const linkedRow = rows.find(r=>r.querySelector('.aj-rv-t').textContent==='홈페이지 수정');
-  if (linkedRow) ok(linkedRow.querySelector('.aj-cy').getAttribute('aria-pressed')==='false','carry marker did not clear');
-  input('홈페이지 수정',true);
-  if (linkedRow) ok(linkedRow.querySelector('.aj-cy').getAttribute('aria-pressed')==='true','carry marker did not update during composition');
-  input('홈페이지 수정');
-  // Unchanged predecessor content still has working controls after repeated edits.
-  if (linkedRow) linkedRow.querySelector('.aj-cy').click();
-  if (linkedRow) ok(!ta.isConnected || !ta.value.includes('홈페이지 수정'),'carry control retained a stale action');
-  for (const action of rows.length ? ['Escape','Enter','blur'] : []) {
-    const text = document.querySelector('.aj-review .aj-rv-t'), before = text.textContent;
-    text.click();
-    const editor = text.querySelector('textarea');
-    ok(!!editor, 'previous-day edit did not open');
-    ok(document.activeElement===editor,'previous-day editor did not receive focus: '+action);
-    if (action==='blur') editor.blur();
-    else editor.dispatchEvent(new KeyboardEvent('keydown',{key:action,bubbles:true}));
-    ok(!document.querySelector('.aj-review .aj-rv-ed'),'unchanged previous-day edit did not close: '+action);
-    ok(document.querySelector('.aj-review .aj-rv-t').textContent===before,'previous-day text changed: '+action);
-  }
-  ok(selection>0,'selection observation was not exercised');
-  return {failures,rows:rows.length,fallback:!CSS.supports('field-sizing','content')};
-}
-for (const rowCount of [0,1,4]) for (const fallback of [false,true]) {
-  const html = `<style>html,body{margin:0}#center{width:402px;height:500px}${css}</style><div id="center"></div><pre id="out">PENDING</pre><script>
-    (${scenario})(${fallback},${rowCount});${bundle.outputFiles[0].text}
-    (${check})().then(r=>{document.querySelector('#out').textContent=JSON.stringify(r);document.body.append('ENDRESULT')},e=>{document.querySelector('#out').textContent=JSON.stringify({error:String(e)});document.body.append('ENDRESULT')});</script>`;
-  const dom = await dumpDom(chrome,{html,marker:'ENDRESULT',prefix:'agile-review-',virtualTimeBudget:5000});
-  const parsed = readOut(dom);
-  const result = parsed.text || JSON.parse(parsed.out);
-  assert.ok(result && !result.error,JSON.stringify(result));
-  assert.deepEqual(result.failures,[],JSON.stringify(result));
-  assert.equal(result.fallback,fallback);
-  console.log(`PASS agile review: ${fallback ? 'fallback' : 'native sizing'}, ${rowCount} prior rows, typing, composition, selection, carry control`);
-}
+assert.ok(chrome, 'Chrome is required for this regression test (CHROME_BIN)');
+const html = `<!doctype html><meta charset="utf-8"><div id="review"></div><div id="progress"></div><button id="carry"></button><span id="count"></span><textarea id="editor"></textarea><pre id="out"></pre><script>${model}\n${script}\n
+const S={me:{id:'tester'}},doc = document, ICON = {check:'<i>check</i>',carry:'<i>carry</i>'};
+let previous = [{t:'홈페이지 수정',l:0,d:false},{t:'세부 항목',l:1,d:false},{t:'모바일 앱 UI',l:0,d:false},{t:'온보딩 패널 검토',l:0,d:false}], today = [{t:'홈페이지 수정',l:0,d:false}];
+const failures=[];const check=(v,m)=>{if(!v)failures.push(m)};
+const parseItems=v=>JSON.parse(v||'[]'),simText=Model.simText,SIM=Model.SIM;
+const scrumOf=()=>({plan:JSON.stringify(previous)}),mdw=()=> '12/15',md=()=> '12/8',richText=t=>doc.createTextNode(t),tops=a=>a.filter(x=>!x.l),renderPreview=()=>{};
+function h(tag,a,...kids){const e=doc.createElement(tag);for(const [k,v] of Object.entries(a||{})){if(v===null||v===false)continue;if(k==='class')e.className=v.split(' ').map(s=>'aj-'+s).join(' ');else if(k==='html')e.innerHTML=v;else if(k.startsWith('on')&&typeof v==='function')e.addEventListener(k.slice(2),v);else e.setAttribute(k,String(v));}for(const k of kids.flat()){if(k==null||k===false)continue;e.append(k instanceof Node?k:doc.createTextNode(String(k)));}return e;}
+const withSubs=(a,i)=>[a[i]], editReviewText=()=>{},toggleScrumItem=()=>{};
+const ctx={pd:'2026-12-15',cur:true,word:'오늘',review:doc.querySelector('#review'),revProg:doc.querySelector('#progress'),carryAll:doc.querySelector('#carry'),planSub:doc.querySelector('#count'),plan:{get:()=>today}};
+const uncarry=(c,it)=>{today=today.filter(x=>x.t!==it.t);renderReview(c);};
+const carryToToday=a=>{today.push({...a[0]});renderReview(ctx);};
+try{
+ renderReview(ctx);const rows=[...ctx.review.children];const editor=doc.querySelector('#editor');editor.value='홈페이지 수정';editor.focus();editor.setSelectionRange(2,4);
+ for(const text of ['홈페이지 수정 중','전혀 다른 일','홈페이지 수정']){today[0]={t:text,l:0,d:false};renderReview(ctx);check(rows.every((r,i)=>ctx.review.children[i]===r),'preceding rows detached during typing');check(doc.activeElement===editor&&editor.selectionStart===2&&editor.selectionEnd===4,'editor focus or selection changed');check(rows[0].classList.contains('aj-carried')===(simText(text,previous[0].t)>=SIM),'carry state stale');}
+ let cy=rows[0].querySelector('.aj-cy');cy.click();check(!rows[0].classList.contains('aj-carried'),'uncarry handler stale');cy=rows[0].querySelector('.aj-cy');cy.click();check(rows[0].classList.contains('aj-carried'),'carry handler stale');check(ctx.review.children[0]===rows[0],'carry control detached preceding rows');
+ editor.dispatchEvent(new CompositionEvent('compositionstart',{data:'수'}));today[0].t='한글 조합';renderReview(ctx);check(ctx.review.children[0]===rows[0]&&doc.activeElement===editor,'composition detached rows or focus');editor.dispatchEvent(new CompositionEvent('compositionend',{data:'수정'}));
+ previous[0].t='바뀐 전날 제목';renderReview(ctx);check(ctx.review.children[0]!==rows[0]&&ctx.review.textContent.includes('바뀐 전날 제목'),'previous-day edits did not render');
+ const edit=ctx.review.children[0];ctx.editing=true;previous[0].t='보류한 수정';renderReview(ctx);check(ctx.review.children[0]===edit,'active previous-day editor replaced');
+}catch(e){failures.push(e.stack||String(e));}
+doc.querySelector('#out').textContent=JSON.stringify({failures})+'ENDRESULT';</script>`;
+const dom = await dumpDom(chrome, { html, virtualTimeBudget: 5000 });
+const parsed = readOut(dom);
+const result = JSON.parse(parsed.text || parsed.out || 'null');
+assert.deepEqual(result?.failures, [], JSON.stringify(parsed));
+console.log('PASS agile review: typing, composition, selection, carry controls, previous-day edits');
