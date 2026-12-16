@@ -21,6 +21,7 @@ import { uiPaneLink } from './ui-link.js';   // #5583 우리 화면의 자료 �
 import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches } from './path-link.js';   // #5650 경로·지식 이름 판정 — 대화 화면(web/lib/path-link.ts 사본)과 한 규칙
 import type { UpJob } from './upload-queue.js';
 import { findInputBox, paletteColor } from './input-fold.js';   // #5820 폰 — Claude Code 빈 입력칸 접기(순수 판정)
+import { codexQuestion, questionShortcut, QUESTION_LEFT, QUESTION_RIGHT, type CodexQuestion } from './codex-questions.js';
 
 // xterm.js 는 CDN 클래식 스크립트로 먼저 로드된다(terminal.html) — 번들 대상이 아니라 전역으로 온다.
 declare const Terminal: any;
@@ -528,6 +529,7 @@ function applyTermUi(meta) {
   } catch (_) { /* 종전 기본값 유지 */ }
   termUiDone = true;
   paintTermUiDeps();
+  if (TERM_UI.harness === 'codex' && questionBar) scheduleScan();
   while (termUiWaiters.length) { const f = termUiWaiters.shift(); try { f && f(); } catch (_) { /* noop */ } }
 }
 /** 화면 사실에 매인 화면 조각을 다시 칠한다 — 메타보다 먼저 그려진 조각(폰 글쇠 줄)이 있다.
@@ -3198,6 +3200,15 @@ function copyAppSelection(sequence: string): void {
 export function setupClipboard() {
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
+    // #6448 — 글자 선택이 ⇧←/→를 일반 화살표로 바꾸기 전에, 지금 보이는 질문의 단축키만 전달한다.
+    if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const seq = questionShortcut(e, currentQuestion());
+      if (seq) {
+        e.preventDefault();
+        if (!e.repeat) { userTyped = true; sendInput(seq); }
+        return false;
+      }
+    }
     // ── 통합검색(Alt+K · 맥 ⌘K) — 이 프레임이 먹으면 셸이 못 듣는다 ─────────────────────────────
     //  세션 화면 안에서 터미널은 **iframe** 이라(session-chat.ts sc-term-frame) 여기서 눌린 키는 부모 문서에
     //  아예 도착하지 않는다. 그래서 셸의 전역 단축키가 "터미널만 켜 두면 안 먹는" 것처럼 보였다
@@ -3801,11 +3812,83 @@ function screenTail(n) {
   return out;
 }
 let scanTimer = null, pickN = -1, mTouchBtn = null;
+let questionBar: HTMLElement | null = null;
+let questionRows: HTMLElement | null = null;
+let paintedQuestion = '';
+
+function currentQuestion(): CodexQuestion | null {
+  if (TERM_UI.harness !== 'codex' || !term || sessionEnded || ws?.readyState !== 1 || isShellCmd(lastKnownState?.cmd)) return null;
+  const b = term.buffer.active;
+  if (b.viewportY !== b.baseY) return null;
+  return codexQuestion(screenTail(term.rows));
+}
+
+// 버튼은 질문 문구를 채팅으로 보내지 않는다. 코덱스가 선택창을 연 뒤에만 번호 한 글자를
+// 보내야 질문 ID와 답이 연결된다. 추가 Enter는 다음 질문이나 입력 중인 초안을 제출할 수 있다.
+function paintQuestion(q: CodexQuestion | null) {
+  if (!questionBar) return;
+  const key = q ? JSON.stringify([term.rows, q]) : '';
+  if (key === paintedQuestion) return;
+  paintedQuestion = key;
+  questionRows?.remove();
+  questionRows = null;
+  questionBar.replaceChildren();
+  questionBar.hidden = !q;
+  if (!q) return;
+  const button = (label: string, seq: string, cls = '') => el('button', {
+    type: 'button', class: cls, text: label,
+    onclick: (e: MouseEvent) => {
+      // 150ms 전 그린 번호가 이미 사라졌거나 다른 질문으로 넘어갔으면 누르지 않는다.
+      if (e.detail > 1 || key !== paintedQuestion || key !== JSON.stringify([term.rows, currentQuestion()])) return;
+      userTyped = true;
+      sendInput(seq);
+      if (!IS_MOBILE) term.focus();
+    },
+  });
+  if (q.kind === 'pending') {
+    questionBar.append(el('strong', { text: '코덱스 질문 ' + q.count + '개' }), button('답변하기  ⇧←', QUESTION_LEFT, 'primary'));
+    return;
+  }
+  const screen = term.element?.querySelector('.xterm-screen');
+  if (screen && q.choices.length) {
+    // 화면 자체의 행에 클릭 영역을 맞춘다. 글꼴과 확대 비율이 달라도 xterm과 같은 높이가 된다.
+    questionRows = el('div', { class: 'codex-question-rows', role: 'group', 'aria-label': '답변 선택' });
+    for (const choice of q.choices) {
+      const b = button('', String(choice.number));
+      b.setAttribute('aria-label', choice.number + '. ' + choice.label);
+      b.style.top = choice.row * 100 / term.rows + '%';
+      b.style.height = choice.height * 100 / term.rows + '%';
+      questionRows.append(b);
+    }
+    // xterm의 마우스 보고와 버튼 입력이 동시에 나가지 않게 한다.
+    questionRows.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); });
+    questionRows.addEventListener('mouseup', e => e.stopPropagation());
+    screen.append(questionRows);
+  }
+  const hint = q.choices.length ? '답을 누르거나 ↑ ↓ 로 고른 뒤 Enter를 누르세요.' : '답을 입력한 뒤 Enter를 누르세요.';
+  questionBar.append(el('span', { text: hint }),
+    button(q.previous ? '이전 질문  ⇧→' : '입력창으로  ⇧→', QUESTION_RIGHT));
+  if (q.next) questionBar.append(button('다음 질문  ⇧←', QUESTION_LEFT));
+}
+
+export function setupQuestionBar(pane: HTMLElement) {
+  questionBar = el('div', { class: 'codex-question-bar', hidden: '', 'aria-live': 'polite' });
+  pane.append(questionBar);
+  // 폰의 글 상자가 없는 데스크톱에서도 읽는다. 다른 하네스는 화면을 훑지 않는다.
+  const scan = () => { if (TERM_UI.harness === 'codex') scheduleScan(); };
+  term.onWriteParsed(scan);
+  term.onScroll(scan);
+  term.onResize(scan);
+  scan();
+}
+
 function scanScreen() {
   scanTimer = null;
+  const question = currentQuestion();
+  paintQuestion(question);
   if (!mdockEl || mdockEl.hidden) { if (foldRows) setFold(0); return; }   // 글 상자를 껐으면 입력칸도 다시 보인다(#5820)
   const tail = screenTail(18);
-  const n = detectChoiceCount(tail);
+  const n = question ? 0 : detectChoiceCount(tail);
   if (n !== pickN && mpicksEl && mkeysEl && mTouchBtn) {
     pickN = n;
     const btns = [];
@@ -5211,6 +5294,7 @@ export async function boot() {
   setupPaste();
   setupWheel();
   setupTouch();           // 모바일 터치 스와이프 스크롤(#585)
+  setupQuestionBar(termPane);
   setupMobileDock(main);  // 모바일 입력 바 — 보이는 입력칸에서 네이티브 IME 로 쓰고 한 번에 보낸다(#1719 폰 자모 분해·중복·복붙 불가)
   setupViewportFit();     // 소프트 키보드가 뜨면 보이는 높이에 맞춰 다시 fit
   setupOscClipboard();    // 앱 OSC52 복사 신호 → 맥북 클립보드에 조용히 씀 (#972 · #252 방식 복원, 배너 없음)
@@ -6138,6 +6222,7 @@ async function connectNow() {
   };
   sock.onclose = (e) => {
     if (ws !== sock) return; // 교체된 옛 소켓의 close 는 무시
+    paintQuestion(null);
     dlog('ws', 'close ' + ((e && e.code) || ''));
     clearTimeout(stableTimer);   // 이 연결은 «버팀» 을 증명하지 못했다
     connecting = false;
