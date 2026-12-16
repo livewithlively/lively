@@ -125,6 +125,13 @@ export function launchReply<T>(session: T, input: { initialPrompt?: unknown }): 
   return typeof p === "string" && p.trim() ? { session, initialPrompt: p } : { session };
 }
 
+interface SessionInstanceOptions {
+  kind: string | null | undefined;
+  appId?: string | null;
+  projectId?: number | null;
+  title?: string | null;
+}
+
 /**
  * 세션이 섰다 — 그 세션의 **앱 인스턴스**를 세운다(#1954 후속 · #1780 v2.2 §2.5: 일반 세션 = ai-session 앱의 인스턴스).
  *  종전엔 웹에서 그 세션을 처음 열 때만 만들어져(lazy), CLI 로 띄우고 웹에서 안 연 세션은 인스턴스가 없었다 —
@@ -135,7 +142,9 @@ export function launchReply<T>(session: T, input: { initialPrompt?: unknown }): 
  *  (#1631) export — 리브 킥오프(org/liv/kickoff.ts)가 서버에서 세션을 열 때 **같은 등록·바인딩**을 밟는다. 관문 밖에서
  *   세션을 여는 길이 생기면 이 둘을 반드시 함께 부른다(안 부르면 목록에 안 뜨고 primary 로 취급된다).
  */
-export const registerSessionInstance = async (sessionId: string, owner: string, opts: { appId?: string | null; projectId?: number | null; title?: string | null }): Promise<void> => {
+export const registerSessionInstance = async (sessionId: string, owner: string, opts: SessionInstanceOptions): Promise<void> => {
+  // Auxiliary sessions enter the home list only when opened in the UI.
+  if (opts.kind === "auxiliary") return;
   await createAppInstance({ appId: opts.appId || "ai-session", owner, projectId: opts.projectId ?? null,
     subjectKind: "session", subjectRef: sessionId, title: opts.title || null })
     .catch((e) => logger.warn({ err: e, sessionId }, "앱 인스턴스 등록 실패(비치명) — 세션은 살아 있다"));
@@ -149,7 +158,8 @@ export const registerSessionInstance = async (sessionId: string, owner: string, 
  *   · active → 그대로 · 사람이 치운 행 → **그대로**(보임 축은 사람만 바꾼다 — 직접 열면 화면의 멱등 생성이 연다)
  *  상태를 못 읽으면 아무것도 안 한다 — 모르는 채 세우면 치움을 풀 수 있다(목록은 열 때 화면이 다시 세운다).
  */
-export const reviveSessionInstance = async (sessionId: string, owner: string, opts: { appId?: string | null; projectId?: number | null; title?: string | null }): Promise<void> => {
+export const reviveSessionInstance = async (sessionId: string, owner: string, opts: SessionInstanceOptions): Promise<void> => {
+  if (opts.kind === "auxiliary") return;
   const state = await sessionInstanceStatus(opts.appId || "ai-session", owner, sessionId)
     .catch((e) => { logger.warn({ err: e, sessionId }, "같은 id 복원: 인스턴스 상태를 못 읽었다(비치명) — 손대지 않는다"); return null; });
   if (state === "none" || state === "closed") await registerSessionInstance(sessionId, owner, opts);
@@ -363,7 +373,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     const session = await withPreissuedIdentity(relayUser, plan.createInput, (created) =>
       relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: opts.invites }));
     await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: me }, id: session.id }));
-    if (input.kind !== "auxiliary") await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
+    await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
     if (input.projectId && input.projectSrc !== "org") {
       await bindNodeSessionProjectOrKill({
         nodeId, sessionId: session.id, requester: me, harness: session.harness || input.harness, projectId: input.projectId,
@@ -389,7 +399,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
   //  붙이면 첫 턴 문맥에 태스크가 실린다. 첫 지시 본문도 태스크 번호를 말하므로 경합해도 모델은 자기 일을 안다.
   if (input.projectId && input.projectSrc !== "org") await attachLaunchTask(session, me, input);
   await recordSessionTenant(session.id, () => killSession(user, session.id, {}));
-  if (input.kind !== "auxiliary") await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
+  await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
   await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });
   return { ...withChatFields(session), kind: input.kind, creationOrigin: input.creationOrigin };
 }
