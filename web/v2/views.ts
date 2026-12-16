@@ -38,7 +38,7 @@ export interface ProjList { id: number; name: string; folder_id?: number | null;
 export interface ProjFolder { id: number; name: string; parent_id?: number | null; settings?: Record<string, unknown> | null; external_id?: string | null; }
 // 세션 행 모양(Sess)과 그 재료 맞추기(mergeSessions) · '내 세션인가'(isMineSess) · '하던 일'(sessWork)은 v2/sess-merge.ts 한 벌이다 —
 //  셸 밖 화면(프로젝트 보드의 리스트 뷰)도 이 무거운 모듈을 끌지 않고 같은 규칙을 쓰도록 거기로 내렸다. 여기서는 그대로 다시 내보낸다.
-import { dotCls, isMineSess, sessWork, type Sess } from './sess-merge.js';
+import { dotCls, isMineSess, keepSessionLabel, sessWork, type Sess } from './sess-merge.js';
 export { dotCls, isMineSess, sessWork, type Sess };
 export { mergeSessions } from './sess-merge.js';
 export interface V2Data {
@@ -95,7 +95,7 @@ export const isLooseTrashedSess = (s: Sess): boolean => isTrashedSess(s) && s.tr
 export function sessDisplayName(s: Sess, projectName: string): string {
   const label = String(s.label || '').trim();
   const work = sessWork(s);
-  if (work && work !== label && label === projectName) return work;
+  if (work && work !== label && label === projectName && !keepSessionLabel(s) && s.raw?.labelSource !== 'human') return work;
   return label || work || '이름 없는 세션';
 }
 

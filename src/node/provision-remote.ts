@@ -14,6 +14,8 @@ import { nodeOnline, nodeRpc, nodeSupports, nodeSessionsFor, type NodeSessionInf
 import type { NodeOp } from "./protocol.js";
 import { resolveRepoInject, type RepoSpec, type ProvisionedRepo, type ProvisionResult } from "../project/project-provision.js";
 import type { CreateInput } from "../terminal/terminal-sessions.js"; // type-only — 런타임 순환 없음(erased)
+import { sessionNameFromPrompt } from "../terminal/session-name.js";
+import { isWorkSession } from "../sessions/session-kind.js";
 import { HttpError } from "../http-error.js";
 import { translateNodeRpcError } from "./rpc-error.js";
 import { logger } from "../log.js";
@@ -82,8 +84,14 @@ export function nodeProjectCreatePlan(input: CreateInput, supportsDeferredPrompt
   createInput: CreateInput; deferredPrompt: string | null;
 } {
   const prompt = typeof input.initialPrompt === "string" && input.initialPrompt.trim() ? input.initialPrompt : null;
-  if (!supportsDeferredPrompt || !prompt) return { createInput: input, deferredPrompt: null };
-  return { createInput: { ...input, initialPrompt: undefined }, deferredPrompt: prompt };
+  if (!prompt) return { createInput: input, deferredPrompt: null };
+  // #6438 첫 지시를 떼기 전에 이름을 정한다. 출처를 함께 보내야 노드가 사람 이름으로
+  // 고정하지 않고 첫 턴에 세션이 직접 이름을 바꿀 수 있다.
+  const label = isWorkSession(input.kind) && !input.incognito && input.harness !== "shell" && !input.label?.trim()
+    ? sessionNameFromPrompt(prompt) : "";
+  const createInput: CreateInput = label ? { ...input, label, labelSource: "rule" } : input;
+  if (!supportsDeferredPrompt) return { createInput, deferredPrompt: null };
+  return { createInput: { ...createInput, initialPrompt: undefined }, deferredPrompt: prompt };
 }
 
 // 노드 사용 게이트(#905 C4) — "이 요청자가 이 노드에 프로젝트 작업(provision·세션생성)을 시킬 수 있는가"의 단일 판정.

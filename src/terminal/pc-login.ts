@@ -48,3 +48,11 @@ export function pcLoginOf(key: string, nodes: readonly PcNode[]): PcLogin | null
   if (unknown) return { loggedIn: null, node: unknown.name };
   return { loggedIn: false, node: mine[0]!.name };
 }
+
+
+/** The stored owner and the connected computer must both match the caller. */
+export function personalPc(member: string, row: { enabled: boolean; kind: string; owner_member: string } | null | undefined,
+  peer: { online: boolean; owner: string; kind: string } | undefined, central: boolean): boolean {
+  return !!member && !central && !!row?.enabled && row.kind === "member" && row.owner_member === member
+    && !!peer?.online && peer.kind === "member" && peer.owner === member;
+}

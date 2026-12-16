@@ -115,6 +115,7 @@ export interface AiList {
    *  resume(#5999) — 하던 로그인을 잇는다(화면을 새로 세웠다): 도는 로그인을 새로 띄우지 않아, 사람이 이미 연 주소 · 받은 코드가 그대로 산다.
    *  again — 이미 로그인돼 있어도 편다(곧 끝남 · 다시 로그인). onDone — 이 칸에서 로그인이 새로 됐다. */
   openCentral(key: string, o?: { resume?: boolean; again?: boolean; onDone?: () => void }): boolean;
+  focusAction?(key: string): void;
   /** 지금 그린 그 AI 의 줄 — 없으면 null. */
   row(key: string): AiAccountRow | null;
 }
@@ -167,6 +168,12 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     shown = key;
     for (const [k, it] of items) {
       const on = !!it.panel && k === key;
+      if (!on && it.panel?.dispose) {
+        it.panel.dispose();
+        it.panel.panel.remove();
+        it.panel = null;
+        it.act.innerHTML = actHtml(it.a); wireGo(it);
+      }
       if (it.panel) it.panel.panel.hidden = !on;
       it.wrap.classList.toggle('ob-ai-open', on);
       it.wrap.classList.toggle('ob-ai-has', !!it.panel);
@@ -251,7 +258,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   //  아래 작은 줄 — 실제로 깔리는 도구(Claude → Claude Code · ChatGPT → Codex. 이름과 같으면 두 번 쓰지 않는다 — Gemini 밑에 Gemini) ·
   //   공용 계정 · (#6237) 연결된 자리(내 컴퓨터 · 중앙 컴퓨터). 줄을 고칠 때마다 다시 쓴다(update).
   const subOf = (a: AiAccountRow): string => {
-    if (a.soon || hooks.fixedCards) return '';
+    if (a.soon || hooks.fixedCards) return hooks.fixedCards && a.loggedIn && !a.soon ? '연결됨' : '';
     if (a.statusText !== undefined) return a.statusText;
     const brand = AI_BRAND[a.key] || a.label;
     return [a.label !== brand ? a.label : '', a.scope === 'shared' ? '이 서버 공용 계정' : '', aiRowWhere(a)].filter(Boolean).join(' · ');
@@ -307,7 +314,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     it.card.classList.toggle('ob-ai-preparing', !!a.soon);
     //  칸을 걷는 때 — 중앙 로그인 칸은 중앙 로그인이 끝났을 때(내 컴퓨터는 이미 연결돼 있을 수 있다), 그 밖의 칸은 이 AI 가 연결됐을 때.
     if (it.panel && (it.central ? a.loggedIn === true && !it.again : on)) {
-      it.panel.panel.remove(); it.panel = null; it.central = false; it.onDone = null; it.wrap.classList.remove('ob-ai-open', 'ob-ai-has');
+      it.panel.dispose?.(); it.panel.panel.remove(); it.panel = null; it.central = false; it.onDone = null; it.wrap.classList.remove('ob-ai-open', 'ob-ai-has');
       //  보던 안내가 끝났으면 아직 도는 다른 AI 의 안내를 편다.
       if (shown === it.a.key) { const next = [...items.values()].find((x) => x.panel); showPanel(next ? next.a.key : ''); }
     }
@@ -446,5 +453,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     void reload();
   };
   if (hooks.loadRows) void reload(); else void prepare();
-  return { reload, openCentral, close: () => showPanel(''), row: (key: string) => items.get(key)?.a ?? null };
+  return { reload, openCentral, close: () => showPanel(''), row: (key: string) => items.get(key)?.a ?? null,
+    focusAction: (key) => items.get(key)?.act.querySelector<HTMLButtonElement>('.ob-ai-go:not([hidden]):not(:disabled)')?.focus(),
+  };
 }

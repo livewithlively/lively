@@ -22,6 +22,8 @@
   "dist/node/conv-probe.js",
   "dist/node/harness-path.js",
   "dist/node/harness-login.js",
+  "dist/node/pc-ai.js",
+  "dist/terminal/ai-login-flow.js",
   "dist/node/keep-awake.js",
   "dist/node/link-liveness.js",
   "dist/node/local-chat-transcript.js",

@@ -3,7 +3,7 @@
 //  [하던 화면으로]. 주소가 틀리면 엉뚱한 탭으로 돌아가거나(가져오기 자신으로 맴돎) 로그인 칸이 안 펴진다.
 // 실행: npm run build && node scripts/central-login.test.mjs
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,7 +14,7 @@ globalThis.window = globalThis;
 globalThis.location = { href: "http://localhost/", hash: "", search: "", pathname: "/", origin: "http://localhost" };
 globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 globalThis.document = { createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }), addEventListener() {}, documentElement: {}, body: {} };
-const C = await import(join(root, "public/app/v2/central-login.js"));
+const C = await import(pathToFileURL(join(root, "public/app/v2/central-login.js")).href);
 
 eq(C.centralLoginHref("claude", "#/p/7"), "#/connect/_ai?login=claude&back=%23%2Fp%2F7", "X1 AI 와 돌아올 주소를 싣는다");
 eq(C.centralLoginHref("codex", "#/"), "#/connect/_ai?login=codex&back=%23%2F", "X1b 홈");
@@ -32,6 +32,9 @@ eq(read("login=claude&back=%23%2Fconnect"), { ai: "claude", back: null }, "X3d �
 eq(read("login=claude&back=javascript%3Aalert(1)"), { ai: "claude", back: null }, "X3e 셸 주소가 아닌 것은 버린다");
 const href = C.centralLoginHref("claude", "#/p/7?tab=files");
 eq(read(href.split("?").slice(1).join("?")), { ai: "claude", back: "#/p/7?tab=files" }, "X4 ★ 만든 주소를 그대로 읽으면 같은 값(돌아올 주소에 ? 가 있어도)");
+const pcHref = C.centralLoginHref("claude", "#/p/7", "desktop-h5vvtbv");
+eq(read(pcHref.split("?")[1]), { ai: "claude", back: "#/p/7", pc: "desktop-h5vvtbv" }, "X4b 선택한 컴퓨터와 AI가 링크에 남는다");
+eq(read("login=claude&pc=%40central"), null, "X4c 잘못된 PC 주소가 중앙 로그인으로 이어지지 않는다");
 
 eq(C.centralLoginCopy("Claude", null), {
   title: "중앙 컴퓨터에 Claude 로그인이 필요해요",

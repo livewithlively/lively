@@ -22,7 +22,7 @@ import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replac
 import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = 초대 명단(보는 사람은 진하게)
 import { ICONS, MOBILE_HOME_PATH } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { safeAreaBottomPx } from './lib/safe-area.js';   // #6197 — 액자 안 터미널에 아래 시스템 막대 높이를 넘긴다
-import { isIdLabel, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
+import { isIdLabel, isSessionTitle, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
 import { sessWork } from './v2/sess-merge.js';
 import { taskMarkOf, machineOpenedWhy } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
@@ -350,11 +350,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     && (target.live || !!target.raw?.restorable);
   // 이름을 안 주고 만든 세션은 이름이 **id 그대로**다(sessions.ts: label = cleanLabel(input.label) || id).
   //  그건 이름이 아니므로 화면에 쓰지 않는다 — 사이드바(side.ts isIdLabel)와 같은 판정.
-  const idLabel = (x: string): boolean => isIdLabel(String(x || '').trim());
+  const idLabel = (x: string): boolean => isIdLabel(String(x || '').trim()) && !isSessionTitle(x, target.id, target.raw?.labelSource);
   // 이름 판정과 이름 없는 세션의 대체는 공통 규칙을 쓴다. 상단에서는 프로젝트명 생략을 적용하지 않는다.
-  // #6315 — 에이전트가 저장한 이름도 프로젝트명과 같으면 남긴다. 사이드바의 생략 정책은 그대로 둔다.
+  // #6315 — 에이전트가 저장한 이름도 프로젝트명과 같으면 남긴다.
   const face = () => sessNameFace({
-    label: titleText,
+    id: target.id, label: titleText, labelSource: target.raw?.labelSource,
     work: sessWork(target, target.projectName),
     harness: String(target.raw?.harness || ''),
     human: titleHuman,

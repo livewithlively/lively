@@ -83,6 +83,8 @@ import { relayNodeId, sessionRelayNodeId, sameTmuxCoordinate, isBoxSessionRow } 
 import { cleanEditLabel, sessionEditPath, storedLabelRefusal } from "./session-edit-path.js";   // #4632 — 세션 고치기가 노드 · 기록 · 중앙 중 어디로 가나(순수)
 import type { NodeOp } from "../node/protocol.js";
 import { normalizeTheme, harnessResumeCommand } from "./catalog.js"; // #1683 테마 값 정규화 · #4135 셸에서 대화를 이어 여는 한 줄(순수 — catalog 가 소유)
+import { personalPc } from "./pc-login.js";
+import { deviceAuthUrl, validPcAction } from "../node/pc-ai.js";
 import { getNode, listNodes } from "../node/store.js";
 import { bindNodeSessionProjectOrKill } from "../node/provision-remote.js";   // #4135 — 복원된 노드 세션도 소속을 DB 에 확정한다(생성 ⑦ 과 같다)
 import { nodeOfflineNote } from "../node/offline-note.js";   // #1849 — 오프라인 원인 추정 한 문장
@@ -218,7 +220,7 @@ async function settleInterruptedRestore(oldId: string, st: SessionState, newId: 
     const moved = await carryOutbox(oldId, newId);
     if (moved) logger.info({ id: oldId, newId, moved }, "restore(이어 붙이기): 미배달 지시 승계");
   } catch (e) { logger.warn({ err: e, id: oldId, newId }, "restore(이어 붙이기): 미배달 지시 승계 실패(비치명 — 옛 행은 남는다)"); }
-  await registerSessionInstance(newId, st.owner, { appId: st.app_id, projectId, title: st.label || newId });
+  await registerSessionInstance(newId, st.owner, { kind: st.kind, appId: st.app_id, projectId, title: st.label || newId });
   await carrySessionDismissals(oldId, newId).catch((e) => logger.warn({ err: e, id: oldId, newId }, "restore(이어 붙이기): 치움 승계 실패(비치명)"));
   await closeSessionAppInstances(oldId, "restore").catch((e) => logger.warn({ err: e, id: oldId }, "restore(이어 붙이기): 옛 앱 인스턴스 닫기 실패(비치명)"));
   await markSessionSuperseded(oldId, newId).catch((e) => logger.warn({ err: e, id: oldId, newId }, "restore(이어 붙이기): 옛 행 이정표 기록 실패(비치명)"));
@@ -475,7 +477,10 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     // Import needs the individual owned computers, including disconnected ones.
     // Never infer installation from the legacy nodeHarnesses fallback.
     const devices = pcDevicesOf(idOf(userOf(req)), (await listNodes()).filter((n) => !isSelfNode(n.id)), liveNodes());
-    res.json({ devices, accounts: accounts.map((a, i) => {
+    res.json({ devices: devices.map(d => {
+      const remoteAi = d.online && nodeSupports(d.id, "pcAi") && !isSessionHostNode(d.id);
+      return { ...d, remoteAi, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
+    }), accounts: accounts.map((a, i) => {
       const pc = pcLoginOf(a.key, pcNodes);
       return { ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}), ...(pc ? { pc } : {}) };
     }) });
@@ -669,6 +674,32 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   }));
 
   // 로그아웃 = 내 자격증명 파일 삭제(재로그인으로 복구 가능). 공유 계정(비격리 codex 등)은 서비스가 409 로 막는다.
+  app.post("/api/ui/me/ai-accounts/device", auth, wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const { node, ai, action, id, code } = req.body ?? {};
+    const args = { ai, action, id, ...(action === "submit" ? { code } : {}) };
+    if (typeof node !== "string" || !/^[a-z0-9][a-z0-9-]{1,63}$/.test(node) || !validPcAction(args)) {
+      throw new HttpError(400, "기기와 AI를 다시 선택해 주세요.");
+    }
+    // A shared or admin-accessible PC is not the requesting member's personal profile.
+    const me = idOf(userOf(req));
+    const row = await getNode(node);
+    const peer = liveNodes().find(d => d.id === node && d.online);
+    if (!peer) throw new HttpError(409, "이 컴퓨터의 연결을 확인해 주세요.");
+    if (!personalPc(me, row, peer, isSelfNode(node) || isSessionHostNode(node))) {
+      throw new HttpError(403, "본인 컴퓨터에서만 계정을 관리할 수 있어요.");
+    }
+    if (!nodeSupports(node, "pcAi")) throw new HttpError(409, "선택한 컴퓨터의 라이블리를 업데이트해 주세요.");
+    const result = await nodeRpc<{state: string; url?: string; code?: string; paste?: boolean}>(node, "pcAi", args)
+      .catch(() => { throw new HttpError(409, "선택한 컴퓨터와 연결이 끊겼어요. 다시 확인해 주세요."); });
+    if (!result || !["running", "done", "busy", "failed", "expired"].includes(result.state)) {
+      throw new HttpError(502, "기기에서 진행 상태를 받지 못했어요.");
+    }
+    const url = result.state === "running" && typeof result.url === "string" ? deviceAuthUrl(ai, result.url) : undefined;
+    res.json({ state: result.state, url, paste: !!url && ai === "claude" && result.paste === true,
+      code: url && ai === "codex" && typeof result.code === "string" && /^[A-Z0-9]{3,8}-[A-Z0-9]{3,8}$/.test(result.code) ? result.code : undefined });
+  }));
+
   app.post("/api/ui/me/ai-accounts/logout", auth, wrap(async (req, res) => {
     const harness = String(((req.body ?? {}) as Record<string, unknown>).harness ?? "").trim();
     if (!harness) throw new HttpError(400, "harness(AI 키)가 필요합니다");
@@ -1614,7 +1645,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       const session = await withPreissuedIdentity(relayUser, input, (created) =>   // #4135 — id·훅·MCP 토큰은 게이트웨이가 굽는다
         relayNodeOp<SessionInfo>(nodeId, "create", { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: st.invites }));
       await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: me }, id: session.id }));
-      await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
+      await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
       await mirrorNodeSession({ ...session, invites: st.invites }, nodeId, input, me);
       res.json({ ok: true, from: id, session: { ...session, node: { id: nodeId, online: true, platform: nodePlatform(nodeId) } } });
       return;
@@ -1623,7 +1654,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (!moved && !(await canAttach(id, me))) throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다 — 이어서 열기를 사용해 주세요.");
     const session = await createSession(userOf(req), input);
     await recordSessionTenant(session.id, () => killSession(userOf(req), session.id, {}));
-    await registerSessionInstance(session.id, idOf(userOf(req)), { appId: input.appId, projectId: input.projectId, title: session.label });
+    await registerSessionInstance(session.id, idOf(userOf(req)), { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
     res.json({ ok: true, from: id, session });
   }));
   // 세션 복제(#4135, 원준 2026-09-27) — **이 세션의 대화를 아는 새 세션**을 하나 더 만든다. 원래 세션은 건드리지 않는다.
@@ -2232,7 +2263,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const session = await withPreissuedIdentity(relayUser, remoteInput, (created) =>   // #4135 — 복원도 새 id·토큰 한 벌로 뜬다
         relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites }));
       await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: owner }, id: session.id }));
-      await registerSessionInstance(session.id, owner, { appId: input.appId, projectId: input.projectId, title: session.label });
+      await registerSessionInstance(session.id, owner, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
       // #4135 — 복원도 생성(launchSession ⑦)과 같은 뒷일: 프로젝트 소속을 DB(execution_session)에 확정한다. 종전엔 이 줄이 없어
       //  복원된 노드 세션은 새 id 로 뜨고도 소속 행이 없었고, project-context 가 found:false 를 답했다(실측 2026-09-25
       //  box-wonjoon-jang-7c1e885a) — AGENTS 주입·자료 동기화·세션=태스크가 로컬 마커 캐시 없인 전부 죽는다.
@@ -2384,7 +2415,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
         kickOutbox(id);
       } catch (e) { logger.warn({ err: e, id }, "restore(같은 id): 미전달 지시 깨우기 실패(비치명 — 다음 재시도가 집는다)"); }
       //  인스턴스는 지금 상태로 가른다(치움 보존 · active 의 화면 상태 보존 — reviveSessionInstance 머리말).
-      await reviveSessionInstance(id, st.owner, { appId: st.app_id, projectId: projRef.projectId ?? null, title: st.label || session.label });
+      await reviveSessionInstance(id, st.owner, { kind: st.kind, appId: st.app_id, projectId: projRef.projectId ?? null, title: st.label || session.label });
       logger.info({ id, resumed: resumedKind(boxPlan) }, "restore: 같은 id 로 되살렸다(#4694)");
       await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
     res.json({ ok: true, resumed: resumedKind(boxPlan), session });
@@ -2419,7 +2450,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       if (moved) logger.info({ id, newId: session.id, moved }, "restore: 미배달 지시 승계");
     } catch (e) { logger.warn({ err: e, id, newId: session.id }, "restore: 미배달 지시 승계 실패(비치명 — 옛 행은 남는다)"); }
     //  복원도 세션 생성이다 — 새 id 로 인스턴스를 세운다(옛 세션의 인스턴스는 아래 옛 행 정리와 함께 닫힌다).
-    await registerSessionInstance(session.id, st.owner, { appId: st.app_id, projectId: projRef.projectId ?? null, title: st.label || session.label });
+    await registerSessionInstance(session.id, st.owner, { kind: st.kind, appId: st.app_id, projectId: projRef.projectId ?? null, title: st.label || session.label });
     //  #3857 — 되살리기가 **치움을 풀지 않게**: 옛 id 를 치워 뒀던 사람에겐 새 id 도 치운 채로 승계한다(보임 축은 사람만 바꾼다).
     //   사람이 직접 열어 되살린 경우는 화면이 여는 경로(멱등 생성)가 곧바로 active 로 되돌리므로 여기서 가를 필요가 없다.
     //   ⚠ 옛 id 를 닫기(아래) **전에** 한다 — 닫기는 이미 닫힌 행을 안 건드리지만, 순서가 뒤집히면 판정 재료가 흐려진다.

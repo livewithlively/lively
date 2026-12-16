@@ -16,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { dumpDom, findChrome } from "./headless-chrome.mjs";
 
@@ -33,10 +33,10 @@ const show = (v) => JSON.stringify(v);
 // ── 규칙 모듈을 따로 컴파일해 값으로 잰다 ──────────────────────────────────────
 const tmp = mkdtempSync(path.join(tmpdir(), "tab-landing-"));
 try {
-  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
-    [path.join(root, "web/lib/tab-landing.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
+  execFileSync(process.execPath,
+    [path.join(root, "node_modules/typescript/bin/tsc"), path.join(root, "web/lib/tab-landing.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
-  const { pickLanding, nextStamp, keepRecent, planRestore, seenValue } = await import(path.join(tmp, "tab-landing.js"));
+  const { pickLanding, nextStamp, keepRecent, planRestore, seenValue } = await import(pathToFileURL(path.join(tmp, "tab-landing.js")).href);
 
   // ── L — 착지 pickLanding ─────────────────────────────────────────────────
   const T = (id, seenAt) => ({ id, seenAt });
@@ -165,6 +165,24 @@ function cur(api) { var c = api.current(); return c ? c.route : null; }
 function routes(api) { return api.tabs.map(function (t) { return t.route; }); }
 function saved() { return JSON.parse(localStorage.getItem(KEY) || 'null'); }
 var R = {};
+
+(function () {
+  var api = mk();
+  var first = api.add('#/'); first.draft = 'first draft';
+  var second = api.add('#/'); second.draft = 'second draft';
+  var login = '#/connect/_ai?login=claude&pc=mac';
+  api.openFromCurrent(login);
+  var secondLogin = api.current();
+  var wentBack = api.returnToSource(secondLogin) && api.current() === second;
+  api.openFromCurrent(login);
+  var sameSourceReuses = api.current() === secondLogin;
+  api.activate(first);
+  api.openFromCurrent(login);
+  var differentSource = api.current() !== secondLogin;
+  var wentBackToFirst = api.returnToSource(api.current()) && api.current() === first;
+  api.close(second);
+  R.loginReturn = { wentBack, sameSourceReuses, differentSource, wentBackToFirst, closedSource: api.returnToSource(secondLogin), drafts: [first.draft, second.draft] };
+})();
 
 // R1 — 세 화면을 열고 첫 화면으로 돌아간 뒤 그걸 닫는다. 옆 칸은 b, 바로 전에 보던 것은 c.
 (function () {
@@ -301,4 +319,8 @@ ok(R.R9.cur === "#/s/b" && R.R9.activatedAfter === 0, "R9 P6 보고 있지 않�
 ok(R.R10.active === 1 && R.R10.seen[0] > R.R10.far && R.R10.seen[1] > R.R10.seen[0],
   "R10 R1·R3 도장은 저장본에 실리고, 복원값이 시계보다 앞서도 새로 들어온 화면의 도장이 더 크다", show(R.R10));
 
+const loginReturn = R.loginReturn;
+ok(loginReturn?.wentBack && loginReturn.sameSourceReuses && loginReturn.differentSource && loginReturn.wentBackToFirst
+  && !loginReturn.closedSource && loginReturn.drafts.join() === "first draft,second draft",
+  "R11 같은 주소의 다른 홈 초안에서 로그인해도 질문을 쓰던 탭으로 돌아온다");
 console.log(`\n${pass} passed`);

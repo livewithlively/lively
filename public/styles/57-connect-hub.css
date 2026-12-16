@@ -682,6 +682,10 @@
 .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card { padding: 13px 9px 11px; background: var(--bg-note); }
 .cnh-ai-close { float: right; position: relative; z-index: 1; margin: 8px; border: 0; border-radius: 8px; width: 28px; height: 28px; background: var(--bg-tint); color: var(--ink); cursor: pointer; }
 .cnh-device-guide { padding: 18px; font-size: 13px; }
+.cnh-pc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cnh-pc-actions input { flex: 1 1 130px; min-width: 0; padding: 7px 10px; border: 1px solid currentColor; border-radius: 8px; background: transparent; color: inherit; }
+.cnh-pc-actions strong { letter-spacing: .08em; user-select: all; }
+.cnh-pc-actions a { text-decoration: none; }
 .cnh-device-cards[data-offline="true"] .ob-ai-card { opacity: .35; pointer-events: none; }
 .cnh-device-cards[data-offline="true"]::before { content: '이 컴퓨터가 꺼져 있어요. 켜면 AI를 보고 연결할 수 있어요.'; position: absolute; z-index: 2; left: 8px; right: 8px; top: 50%; padding: 10px; transform: translateY(-50%); border-radius: 8px; background: var(--surface); font-size: 12px; text-align: center; }
 .cnh-ai .ob-ai-unavailable { font-size: 11px; color: var(--muted); }

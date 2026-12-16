@@ -14,6 +14,7 @@ const bundle = buildSync({
     contents: [
       "export { mountSessionChat } from './web/session-chat.ts';",
       "export { sessText } from './web/v2/side.ts';",
+      "export { sessDisplayName } from './web/v2/views.ts';",
       "export { mergeSessions, sessWork } from './web/v2/sess-merge.ts';",
       "export { rememberNodePlatforms, clearNodePlatforms } from './web/lib/node-platform.ts';",
     ].join(''),
@@ -64,7 +65,7 @@ async function scene() {
     const title = () => box.querySelector('.sc-title-t, .sc-title')?.textContent;
     results.push({ name: c.name, got: title(), want: c.want });
     if (i === 0) {
-      results.push({ name: '사이드바는 프로젝트명 생략 유지', got: SC.sessText(row, project).main, want: host });
+      results.push({ name: '세션이 지은 이름이 프로젝트명과 같아도 호스트로 바뀌지 않는다', got: SC.sessText(row, project).main, want: project });
       view.update({ ...row, label: project + ' 새 이름', raw: { ...row.raw, title: '다른 호스트', labelSource: 'agent' } });
       results.push({ name: '목록 갱신 뒤 저장 이름 우선', got: title(), want: project + ' 새 이름' });
     }
@@ -95,6 +96,12 @@ async function scene() {
     { name: 'E13 Windows·배지 platform 으로 pane 제외', rawNode: { id: winNode, name: '사무실 모니터 PC', platform: 'win32', online: true },
       work: '의미 있어 보이는 pane', logTitle: '대화 제목', want: '대화 제목' },
     { name: 'E15 platform 부재·노드id≡pane → 대화', node: 'unknown-node', work: 'unknown-node', logTitle: '대화', want: '대화' },
+    { name: 'E16 Mac·로컬 호스트명 → 대화', node: macNode, work: 'Laibeulliui-Macmini.local', logTitle: '처음 한 질문', want: '처음 한 질문' },
+    { name: 'E17 운영체제 미도착·노드 표시명 → 프로젝트', rawNode: { id: 'alias-6438', name: '사무실 PC' }, work: '사무실 PC', want: project6404 },
+    { name: 'E18 출처와 운영체제가 오기 전에도 첫 제목 유지', node: 'alias-6438', label: project6404, work: '다른 컴퓨터명', want: project6404 },
+    { name: 'E19 세션 번호로 시작하는 첫 지시', node: 'alias-6438', source: 'rule', label: 'box-abc 세션 로그 봐 줘', want: 'box-abc 세션 로그 봐 줘' },
+    { name: 'E20 위탁 번호로 시작하는 첫 지시', node: 'alias-6438', source: 'rule', label: '위탁 #23 진행 상황 알려줘', want: '위탁 #23 진행 상황 알려줘' },
+    { name: 'E21 실제 세션 번호는 숨김', node: 'alias-6438', source: 'id', label: sidWin, work: '실제 작업', want: '실제 작업' },
   ];
   for (const c of winCases) {
     const row = { id: sidWin, label: c.label ?? sidWin, logTitle: c.logTitle,
@@ -111,6 +118,23 @@ async function scene() {
   }
 
   SC.clearNodePlatforms();
+  // 생성 응답부터 목록 갱신까지 프로젝트가 세션 제목을 따라가도 이름이 바뀌지 않는다.
+  for (const platform of [undefined, 'win32', 'darwin']) {
+    const raw = { id: 'box-user-6438', node: { id: 'mac-or-win', platform }, harness: 'codex', owned: true, projectId: 6438,
+      label: '사이드바 제목을 고쳐 줘', labelSource: 'rule', title: 'laibeulliui-Macmini.local' };
+    const [s] = SC.mergeSessions([raw], []);
+    const box = document.createElement('div'); document.body.append(box);
+    const view = SC.mountSessionChat(box, { ...s, projectName: raw.label }, { terminalSrc: () => null });
+    for (const next of [raw, { ...raw, label: '세션 임시 제목', labelSource: 'agent' }, { ...raw, label: '사람이 지은 제목', labelSource: 'human' }]) {
+      const [row] = SC.mergeSessions([next], []);
+      if (next !== raw) view.update({ ...row, projectName: next.label });
+      const name = String(platform) + ' ' + next.labelSource;
+      results.push({ name: name + ' 상단', got: box.querySelector('.sc-title-t, .sc-title')?.textContent, want: next.label });
+      results.push({ name: name + ' 사이드바', got: SC.sessText(row, next.label).main, want: next.label });
+      results.push({ name: name + ' 휴대폰 홈', got: SC.sessDisplayName(row, next.label), want: next.label });
+    }
+    view.destroy(); box.remove();
+  }
   const lateId = 'custom-win-pc';
   const lateRow = {
     id: 'box-late-platform', label: 'box-late-platform', logTitle: '도착 후 대화',
