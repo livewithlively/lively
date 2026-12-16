@@ -168,6 +168,8 @@ if (M) {
   eq(M.scrumSlackText(M.scrumParts([], [], [], "  ")), "직전 영업일 한 일\n• (없음)\n\n오늘 할 일\n• (없음)", "K1 적은 것이 없으면 (없음) · 빈 메모는 칸째 뺀다");
   const html = M.scrumSlackHtml(M.scrumParts([], [], [it("<b>&\"")], "a\nb"));
   ok(html.includes("<li>&lt;b&gt;&amp;&quot;</li>") && !html.includes("<b>&") && html.includes("a<br>b") && html.startsWith('<meta charset="utf-8">'), "K2 서식 글은 글을 이스케이프하고 메모 줄바꿈을 <br> 로", html);
+  const sectionGap = /<\/ul>([\s\S]*?)<div><b>오늘 할 일<\/b>/.exec(html)?.[1] ?? '';
+  eq(sectionGap.replace(/<[^>]+>/g, '').replaceAll('&nbsp;', '\u00a0'), '\u00a0', 'K2 슬랙 정리에서 빈 요소로 사라지지 않는 공백 문단으로 구역을 나눈다');
   const kpt = { keep: [it("가"), it("세부", 1)], problem: [], tries: [it("나")] };
   eq(M.retroSlackText(kpt), "• Keep — 계속 유지할 것\n    ◦ 가\n        ▪ 세부\n• Problem — 아쉬웠거나 막혔던 것\n• Try — 다음번에 시도할 액션\n    ◦ 나", "K3 회고 글 — 팀 템플릿 꼴(칸 제목 아래 한 단 · 세부는 두 단)");
   eq(M.parseLines(M.retroSlackText(kpt)).map((x) => [x.head, x.l]), [["keep", 0], [null, 1], [null, 1], ["problem", 0], ["try", 0], [null, 1]], "K4 복사한 회고 글을 다시 붙여 넣으면 칸 제목과 단을 그대로 알아본다");

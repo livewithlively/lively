@@ -894,21 +894,39 @@ function renderReview(ctx?: any) {
   var today = ctx.plan.get().filter(function (x) { return !x.l; }).map(function (x) { return x.t; });
   function inToday(t?: any) { return today.some(function (u) { return simText(u, t) >= SIM; }); }
   var word = ctx.word;
-  ctx.review.textContent = '';
-  if (!items.length) ctx.review.appendChild(h('p', { class: 'empty' }, mdw(ctx.pd) + '에 적은 계획이 없습니다.'));
+  // Keep the rows above the focused textarea attached while today's text changes.
+  // WKWebView scrolls #aj-main when those rows are removed, even if replaced immediately.
+  var reviewKey = JSON.stringify([ctx.pd, pr && pr.plan, ctx.cur, word]);
+  var rebuild = ctx.reviewKey !== reviewKey;
+  if (rebuild) ctx.review.textContent = '';
+  if (rebuild && !items.length) ctx.review.appendChild(h('p', { class: 'empty' }, mdw(ctx.pd) + '에 적은 계획이 없습니다.'));
   var topN: any = 0, doneN: any = 0, rest: any = [], cur: any = null;
   items.forEach(function (it, i) {
     var carried = !it.l && inToday(it.t);
     if (!it.l) { topN++; if (it.d) doneN++; cur = !it.d && !carried ? { it: it, subs: [] } : null; if (cur) rest.push(cur); }
     else if (cur && !it.d) cur.subs.push(it);
-    var cy: any = null;
+    var row = !rebuild && ctx.review.children[i];
+    var cy: any = row ? row.querySelector('.aj-cy') : null;
+    var carry = function (e) { e.stopPropagation(); if (carried) uncarry(ctx, it); else carryToToday(withSubs(items, i), ctx.pd); };
     if (ctx.cur && !it.l && (!it.d || carried)) {
-      cy = h('button', { type: 'button', class: 'cy' + (carried ? ' on' : ''), 'aria-pressed': String(carried),
-        title: carried ? word + ' 할 일에 있습니다. 누르면 ' + word + ' 할 일에서 뺍니다.' : word + ' 할 일로 이어서 씁니다.',
-        onclick: function (e) { e.stopPropagation(); if (carried) uncarry(ctx, it); else carryToToday(withSubs(items, i), ctx.pd); } },
-        h('span', { html: carried ? ICON.check : ICON.carry }), carried ? word + '로 넘김' : word + '로');
+      var label = carried ? word + '로 넘김' : word + '로';
+      if (!cy) cy = h('button', { type: 'button', class: 'cy' }, h('span'), doc.createTextNode(label));
+      cy.classList.toggle('aj-on', carried);
+      cy.setAttribute('aria-pressed', String(carried));
+      cy.title = carried ? word + ' 할 일에 있습니다. 누르면 ' + word + ' 할 일에서 뺍니다.' : word + ' 할 일로 이어서 씁니다.';
+      cy.onclick = carry;
+      var icon = carried ? ICON.check : ICON.carry;
+      if (cy.firstChild.innerHTML !== icon) cy.firstChild.innerHTML = icon;
+      if (cy.lastChild.textContent !== label) cy.lastChild.textContent = label;
+    } else cy = null;
+    if (row) {
+      row.classList.toggle('aj-carried', carried);
+      var tail = row.lastChild;
+      if (cy && tail !== cy) row.replaceChild(cy, tail);
+      else if (!cy && tail.classList.contains('aj-cy')) row.replaceChild(h('span'), tail);
+      return;
     }
-    var row = h('div', { class: 'rv' + (it.l ? ' l1' : '') + (it.d ? ' done' : '') + (carried ? ' carried' : ''), role: 'listitem', 'data-menu': 'rv', 'data-i': i },
+    row = h('div', { class: 'rv' + (it.l ? ' l1' : '') + (it.d ? ' done' : '') + (carried ? ' carried' : ''), role: 'listitem', 'data-menu': 'rv', 'data-i': i },
       h('button', { type: 'button', class: 'gut cb' + (it.d ? ' on' : ''), role: 'checkbox', 'aria-checked': String(it.d), 'aria-label': (it.d ? '끝냄 취소: ' : '끝냄 표시: ') + it.t, html: ICON.check }),
       h('span', { class: 'rv-t' }, richText(it.t), it.c && !it.l ? h('span', { class: 'carry-badge', title: md(it.c) + '에 처음 계획한 일입니다.', html: ICON.carry + '<span>' + md(it.c) + '</span>' }) : null),
       cy || h('span'));
@@ -923,6 +941,7 @@ function renderReview(ctx?: any) {
     });
     ctx.review.appendChild(row);
   });
+  ctx.reviewKey = reviewKey;
   ctx.revProg.textContent = '';
   if (topN) {
     var pct = Math.round(doneN / topN * 100);
@@ -951,6 +970,7 @@ function editReviewText(ctx: any, i: number, tx: any): void {
   var done = false;
   var finish = function (save: boolean) {
     if (done) return; done = true; ctx.editing = false;
+    ctx.reviewKey = null; // Restore the read row even when Escape/blur saves no change.
     var v = ta.value.replace(/\s+$/, '');
     if (save && v.trim() && v !== it.t) setScrumItemText(S.me.id, ctx.pd, i, v);
     renderReview(ctx);
