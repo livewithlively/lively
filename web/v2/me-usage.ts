@@ -52,7 +52,7 @@ function planMeter(m: PlanMeterView, key: string, label: string, unit: string, s
 }
 
 // 데스크톱의 기본 브라우저와 곁칸 브라우저 모두 앱과 로그인이 다르다.
-// 설정 창 안에서 계정 서버를 직접 열면 앱의 로그인으로 플랜과 주문을 확인할 수 있다.
+// 설정 창 안에서 계정 서버를 직접 열면 앱의 로그인으로 플랜과 금액을 확인할 수 있다.
 function showPlans(src: string, browserUrl: string): void {
   const close = el('button', { type: 'button', class: 'btn btn-sm', text: '닫기', autofocus: true });
   const dialog = el('dialog', { class: 'v2mu-plans', 'aria-label': '워크스페이스 플랜' },
@@ -60,7 +60,7 @@ function showPlans(src: string, browserUrl: string): void {
       el('strong', { text: '워크스페이스 플랜' }),
       el('a', { class: 'btn-text', href: browserUrl, target: '_blank', rel: 'noopener noreferrer', text: '브라우저에서 열기' }),
       close),
-    el('iframe', { src, title: '플랜 선택과 결제', referrerpolicy: 'no-referrer',
+    el('iframe', { src, title: '플랜 선택과 금액 확인', referrerpolicy: 'no-referrer',
       sandbox: 'allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox' })) as HTMLDialogElement;
   close.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
