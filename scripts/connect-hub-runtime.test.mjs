@@ -558,7 +558,7 @@ async function PAGE_MAIN() {
     srv = base();
     return { first, second, count: D.start.length };
   });
-  await step("retry-navigation", async () => {
+  for (const fails of [false, true]) await step(fails ? "retry-navigation-failure" : "retry-navigation", async () => {
     const D = mkDrive();
     srv = { ...base(), codex: true };
     srv.transcript = JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), isApiErrorMessage: true, failedResponseHadNoToolCall: true,
@@ -567,13 +567,14 @@ async function PAGE_MAIN() {
     await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
     const label = q(".cnh-now-retry").textContent;
     let release;
-    D.api.start = () => new Promise(done => { release = () => done({ ai: true, sessionId: "box-2" }); });
+    D.api.start = () => new Promise((done, reject) => { release = () => fails ? reject(new Error("다시 연결해 주세요")) : done({ ai: true, sessionId: "box-2" }); });
     q(".cnh-now-retry").click();
     const next = mkDrive();
     await mount("normal", { drive: next, keepRun: true });
     await press(q(".cnh-qbar"), 150);
-    srv.transcript = "";
+    if (!fails) srv.transcript = "";
     release(); await sleep(200);
+    if (fails) { srv = base(); return q(".cnh-now").innerText; }
     srv = base();
     return { label, final: next.browser.at(-1), prompts: next.start.length };
   });
@@ -2413,6 +2414,7 @@ t("앞 앱의 구독 거절을 다음 앱의 재시도 사유로 쓰지 않는�
   assert.deepEqual(got("retry-next-app"), { first: true, second: false, count: 2 });
 });
 t("중앙에만 코덱스 로그인 · 재시도 중 재진입해도 새 세션으로 이어진다", () => {
+  assert.match(got("retry-navigation-failure"), /다시 연결해 주세요/);
   const r = got("retry-navigation");
   assert.deepEqual(r, { label: "중앙 컴퓨터에서 코덱스로 다시 시도", final: "box-2", prompts: 0 });
 });
