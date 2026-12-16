@@ -165,6 +165,32 @@
      그 값에 안쪽 여백(위아래 12 · 좌우 16)이 들어 있어 한 줄 · 한 칸을 더 잡고, 맨 아랫줄이 최대 12px 잘렸다(원준 2026-11-05
      «확인이 필요해요 바가 있으면 아랫부분 짤린다» — 바가 높이를 바꾸면 나머지가 달라져 그때 드러났다). content-box 면 computed 값이 곧 내용 칸이다. */
   #term-host { flex: 1; min-height: 0; background: var(--term-bg); padding: 6px 8px; box-sizing: content-box; }
+  .codex-question-bar:not([hidden]) {
+    display: flex; gap: 8px; align-items: center; flex: none; padding: 6px 12px;
+    background: var(--bg2); border-top: 1px solid var(--border); font-size: 13px;
+  }
+  .codex-question-bar > :first-child { margin-right: auto; }
+  .codex-question-bar span { color: var(--fg-dim); }
+  .codex-question-bar button {
+    cursor: pointer; font: inherit; font-weight: 600; color: var(--fg); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 7px; padding: 7px 12px; white-space: nowrap;
+  }
+  .codex-question-bar button.primary { color: #10283b; background: #2bd3a5; border-color: transparent; }
+  .codex-question-bar button:hover { border-color: var(--accent); filter: brightness(.95); }
+  .codex-question-rows button {
+    position: absolute; z-index: 6; left: 0; width: 100%; padding: 0; cursor: pointer;
+    background: color-mix(in srgb, var(--accent) 7%, transparent); border: 0;
+    border-left: 3px solid var(--accent); border-radius: 3px;
+  }
+  .codex-question-rows button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 21%, transparent); }
+  .codex-question-bar button:focus-visible, .codex-question-rows button:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: -2px;
+  }
+  @media (max-width: 600px) {
+    .codex-question-bar:not([hidden]) { padding: 4px 6px; justify-content: flex-end; flex-wrap: wrap; }
+    .codex-question-bar span { display: none; }
+    .codex-question-bar button { padding: 9px; }
+  }
   /* #5858 오른쪽 스크롤 막대를 걷는다(상민님 2026-12-01 «웹터미널 화면 우측 가장자리에 비활성화된 스크롤바가 의미없이 자리차지하는데 이거 없애고
      웹터미널 내용 화면으로 채워줘»). xterm 5.5 는 .xterm-viewport 를 overflow-y: scroll 로 두어, 막대가 자리를 차지하는 환경(윈도우 · 맥 «항상 보기» ·
      마우스)에선 막대가 늘 선다 — 넘칠 줄이 없으면(대체 화면 · 짧은 출력) 눌리지 않는 빈 막대다. 막대만 감추고 굴리는 것은 그대로다
