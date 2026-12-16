@@ -53,7 +53,30 @@ async function run() {
   window.livelyDesktop = undefined; const before = calls.filter((c) => c.p === '/api/ui/me/liv-profile').length;
   await freshModule().maybeOpenSetupFilm(); check('browser has no preparation film or profile query', !film() && before === calls.filter((c) => c.p === '/api/ui/me/liv-profile').length);
 
-  let b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
+  let b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/s/current';
+  await freshModule().maybeOpenSetupFilm(true);
+  check('workspace switch skips setup even with stale installation state', !film() && b.changes.size === 0 && !calls.some((c) => c.p === '/api/ui/me/liv-profile'));
+  for (const value of [
+    { ...ready(), gatewayUrl: 'https://other.example' },
+    { ...ready(), node: { running: true, connected: null } },
+    { ...ready(), node: { id: 'existing', running: false, connected: false } },
+    { ...ready(), cli: { found: true, outdated: true }, setup: { done: false } },
+  ]) {
+    b.value = value;
+    await freshModule().maybeOpenSetupFilm();
+    check('installed computer never enters setup on uncertain connection or workspace mismatch', !film() && b.changes.size === 0 && nodeCalls === 0 && location.hash === '#/s/current');
+  }
+  profile = {};
+  b.value = { ...ready(), gatewayUrl: 'https://other.example' };
+  await freshModule().maybeOpenSetupFilm();
+  check('new profile on a different workspace never opens a film or reconnects', !film() && nodeCalls === 0);
+  profile = { welcome_film_seen_at: 'seen-on-other-computer' };
+  b.next = new Promise(() => {});
+  await freshModule().maybeOpenSetupFilm();
+  check('slow initial status does not lock an existing workspace', !film() && b.changes.size === 0 && b.progress.size === 0);
+  b.fail = true; await freshModule().maybeOpenSetupFilm();
+  check('initial status failure does not start setup', !film() && b.changes.size === 0);
+  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
   await freshModule().maybeOpenSetupFilm(); await sleep();
   check('seen account on new computer uses original film over home', film() && !!q('.wf-modal video') && !q('.ds-screen') && line().includes('1/3'));
   check('workspace stays locked behind the original modal', document.getElementById('v2-root').inert);
@@ -65,14 +88,18 @@ async function run() {
   b.step('workroot', '완료'); b.step('node', '진행 중'); check('existing footer advances to 3/3 node connection', line().includes('3/3'));
   b.step('node', '완료'); b.emit({ ...ready(), node: { id: 'new-mac', running: true, connected: false } });
   q('.wf-close').click(); await sleep(); check('a completed progress event cannot replace actual node connection', film()); dismiss();
-  await advance(11 * 60_000); q('.wf-close').click(); await sleep(); check('eleven minutes including scheduled timers never unlocks setup', film()); dismiss();
+  await advance(29_999); q('.wf-close').click(); await sleep(); check('normal first installation still waits briefly', film()); dismiss();
+  await advance(1); q('.wf-close').click(); await sleep();
+  check('stalled 3/3 releases the workspace after 30 seconds without completing setup', !film() && !document.getElementById('v2-root').inert && b.changes.size === 0 && !calls.some((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST') && location.hash === '#/');
+  b = bridge(); window.livelyDesktop = { computer: b.api };
+  await freshModule().maybeOpenSetupFilm();
   await finish(b);
   check('node readiness closes film without any Codex or Claude installed', !film() && aiCalls === 0);
   check('returning new computer continues in existing import AI section', location.hash === '#/connect/ai');
   check('closing releases listeners, polling and workspace lock', b.changes.size === 0 && b.progress.size === 0 && !document.getElementById('v2-root').inert);
 
   b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/welcome'; profile = {};
-  await freshModule().maybeOpenSetupFilm(); b.step('node', '실패'); q('.wf-close').click(); await sleep();
+  await freshModule().maybeOpenSetupFilm(); b.step('node', '실패'); await sleep();
   check('failure stays in same video with status footer and retry', film() && q('.sf-prep').dataset.kind === 'fail' && !q('.sf-retry').hidden); dismiss();
   b.step('node', '완료'); b.emit({ ...ready(), node: { id: 'new-mac', running: false, connected: false } }); q('.sf-retry').click(); await sleep();
   check('reconnect failure keeps the film and uses nodeStart only', film() && nodeCalls === 1 && aiCalls === 0);
@@ -87,17 +114,26 @@ async function run() {
   b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
   b.step('workroot', '실패'); b.step('cli', '진행 중'); b.emit(ready());
   check('CLI restart cannot erase an unverified workroot failure', q('.sf-prep').dataset.kind === 'fail');
-  b.step('workroot', '진행 중'); q('.wf-close').click(); await sleep();
-  check('workroot retry stays blocked until its own success event', film() && q('.sf-prep').dataset.kind === 'fail'); dismiss();
+  b.step('workroot', '진행 중'); await sleep();
+  check('workroot retry stays unverified until its own success event', film() && q('.sf-prep').dataset.kind === 'fail');
   b.step('workroot', '완료'); q('.wf-close').click(); await sleep();
   check('workroot success releases its own failure and permits closing', !film());
 
   b = bridge(); window.livelyDesktop = { computer: b.api }; profileFail = true; location.hash = '#/s/deep-link';
   await freshModule().maybeOpenSetupFilm(); check('failed profile read cannot hide preparation on a deep link', film());
+  const posts = () => calls.filter((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST').length;
+  const beforeFailure = posts();
   b.fail = true; await advance(2000); await sleep(); q('.wf-close').click(); await sleep();
-  check('failed state query stays locked instead of passing unknown state', film() && q('.sf-prep').dataset.kind === 'fail'); dismiss();
-  b.fail = false; q('.sf-retry').click(); await sleep(); await finish(b); profileFail = false;
-  check('finishing setup preserves an explicitly opened session', location.hash === '#/s/deep-link');
+  check('failed state query allows closing without recording completion', !film() && b.progress.size === 0 && posts() === beforeFailure);
+  profileFail = false;
+  check('dismissing setup preserves an explicitly opened session', location.hash === '#/s/deep-link');
+  b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
+  b.next = new Promise(() => {}); await advance(17_000); await sleep();
+  q('.wf-modal').click(); await sleep();
+  check('unresponsive state query lets the user dismiss without marking seen', !film() && posts() === beforeFailure && !b.changes.size);
+  b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
+  b.step('cli', '실패'); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep();
+  check('installation error allows immediate Escape without marking seen', !film() && posts() === beforeFailure && b.changes.size === 0);
 
   b = bridge(); b.value = ready(); window.livelyDesktop = { computer: b.api }; profile = { welcome_film_seen_at: 'already-seen' };
   const oldRoute = location.hash; await freshModule().maybeOpenSetupFilm(); check('prepared seen computer has no repeated film or route change', !film() && oldRoute === location.hash && b.changes.size === 0);
@@ -106,8 +142,10 @@ async function run() {
   let resolveProfile; profilePending = new Promise((r) => { resolveProfile = r; }); const opening = freshModule().maybeOpenSetupFilm(); await sleep();
   b.emit({ ...ready(), node: { id: 'new-mac', running: true, connected: false } });
   resolveProfile(new Response(JSON.stringify(profile), { headers: { 'content-type': 'application/json' } })); await opening;
-  check('disconnect while reading film history still opens the preparation film', film()); profilePending = null; await finish(b);
-  profile = {}; await freshModule().maybeOpenSetupFilm(); check('unseen profile still receives the original welcome film', film()); await finish(b);
+  check('disconnect while reading film history never opens installation', !film() && !b.changes.size); profilePending = null; b.emit(ready());
+  profile = {}; await freshModule().maybeOpenSetupFilm(); check('unseen profile still receives the original welcome film', film() && !q('.sf-prep'));
+  b.emit(base()); q('.wf-close').click(); await sleep();
+  check('welcome film remains dismissible even if connection drops', !film() && !b.progress.size);
 
   b = bridge(); window.livelyDesktop = { computer: b.api }; profile = {}; await freshModule().maybeOpenSetupFilm();
   q('video').dispatchEvent(new Event('error')); check('video load failure leaves preparation footer visible and locked', film() && !!q('.sf-prep') && !q('.wf-note').hidden); await finish(b);
