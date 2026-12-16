@@ -351,7 +351,7 @@ export function scrumSlackText(p: ScrumParts): string {
 export function scrumSlackHtml(p: ScrumParts): string {
   const blocks = p.secs.map(([h, items]) => `<div><b>${escHtml(h)}</b></div>${listHtml(items)}`);
   if (p.note) blocks.push(`<div><b>메모</b></div><div>${escHtml(p.note).replace(/\n/g, '<br>')}</div>`);
-  return `<meta charset="utf-8">${blocks.join('<div><br></div>')}`;
+  return `<meta charset="utf-8">${blocks.join('<div>&nbsp;</div>')}`;
 }
 export const KPT_SECS: ReadonlyArray<[key: 'keep' | 'problem' | 'tries', label: string, hint: string]> = [['keep', 'Keep', '계속 유지할 것'], ['problem', 'Problem', '아쉬웠거나 막혔던 것'], ['tries', 'Try', '다음번에 시도할 액션']];
 type Kpt = Record<'keep' | 'problem' | 'tries', ReadonlyArray<Pick<Item, 't' | 'l'>>>;

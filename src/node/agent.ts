@@ -450,10 +450,12 @@ async function runOp(op: string, args: Record<string, unknown>): Promise<unknown
     }
     // 실제 답은 이 노드의 하네스 대화 파일에 남는다. 게이트웨이가 보관한 threadId만 받고, session id를
     // 이 노드의 tmux 메타와 다시 결합해 제한 청크를 돌려준다 — 사용자 입력 경로나 셸은 이 표면에 없다(#3982·#3870).
-    case "chatTranscript": {
+    case "chatTranscript":
+    case "chatTranscriptStored": {
       const id = String(args.id ?? "");
-      const session = (await listSessionsRaw({ strict: true })).find((s) => s.id === id);
-      const { readLocalSessionTranscriptChunk } = await import("./local-chat-transcript.js");
+      const { readLocalSessionTranscriptChunk, storedTranscriptSession } = await import("./local-chat-transcript.js");
+      const session = op === "chatTranscriptStored" ? storedTranscriptSession(args.session)
+        : (await listSessionsRaw({ strict: true })).find((s) => s.id === id);
       return readLocalSessionTranscriptChunk(
         session,
         String(args.threadId ?? ""),

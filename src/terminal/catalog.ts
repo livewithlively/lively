@@ -614,6 +614,8 @@ export function automationFlags(
 }
 
 export interface SessionInfo {
+  kind?: SessionKind;
+  creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   /**
    * 이 세션이 **세션 신원(훅·MCP 토큰)을 갖고 있나** — 노드가 자기 자리에서 보고 올린다(#4135, 2026-09-28).
    *  true = 신원 파일이 있거나 pane env 에 실려 떴다 · false = 둘 다 없다(확답) · 없음 = 모른다(옛 번들 · 아직 못 물어봄).
@@ -762,7 +764,9 @@ export interface SessionInfo {
   // #1791 — 이 세션이 도는 노드(라이브 노드 스냅샷 행은 node/registry 가 채우고, **복원 가능 노드 세션 행**은
   //  listRestorableSessions 가 desired-state 의 node_id 로 채운다 — 이름·온라인 여부는 routes 가 레지스트리로 보강). 없으면 게이트웨이 박스.
   //  프론트는 이 값으로 &node= 를 릴레이한다(입장·삭제·복원 결과 열기).
-  node?: { id: string; name: string; online: boolean };
+  // platform(#6314) — 실행 노드 process.platform(win32/darwin/…). 세션 제목이 Windows 에서만 pane 을 빼는 근거.
+  //  구 게이트웨이·자리표시자는 생략(화면은 노드 맵으로 채우거나 모를 때는 pane 규칙을 쓴다).
+  node?: { id: string; name: string; online: boolean; platform?: string | null };
 }
 export interface PreparedAppSession {
   appId: string;
@@ -772,6 +776,7 @@ export interface PreparedAppSession {
 }
 
 export interface CreateInput {
+  creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   // #2162 — **이 세션을 누가·무엇을 위해 여나.** 필수다: 새 세션 경로를 만들며 종류를 잊으면 컴파일이 안 된다.
   //  종전엔 종류 신호가 서버(managed·loginFor·appId)와 훅(env)으로 갈라져 겹치지도 이어지지도 않았고,
   //  그래서 새 경로가 말없이 '사람 세션'이 돼 #1979 에서 두 번(이름짓기 헤드리스·위탁 워커) 샜다.

@@ -5,6 +5,44 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { launchReply, sessionInputFromBody, themeOf } from "./session-launch.js";
+import type { LivelyUser } from "../context.js";
+import { firstPromptProjectPlan } from "../project/first-prompt-project.js";
+
+// #6408 specification: authentication actor × purpose × harness × execution mode.
+for (const tokenSource of ["db", "static", "surface"] as const) {
+  for (const harness of ["shell", "codex"]) {
+    test(`auxiliary creation ${tokenSource}/${harness}: no new project or human kind`, () => {
+      const caller: LivelyUser = { userId: "alice", email: "", scopes: [], projects: [], tokenSource };
+      const input = sessionInputFromBody({ "x-lively-session": "box-bob-12345678" }, { harness, kind: "human" }, caller);
+      assert.equal(input.kind, "auxiliary");
+      assert.equal(input.creationOrigin?.actor, "agent");
+      assert.equal(input.creationOrigin?.parentSession, null, "unverified header must not become a parent");
+      assert.equal(firstPromptProjectPlan(input), null);
+      for (const mode of [{ readOnly: true }, { incognito: true }]) {
+        const scoped = sessionInputFromBody({}, { harness, ...mode }, caller);
+        assert.equal(scoped.kind, "auxiliary");
+        assert.equal(firstPromptProjectPlan(scoped), null);
+      }
+    });
+  }
+}
+
+test("browser work and explicitly requested programmatic work remain human", () => {
+  const caller: LivelyUser = { userId: "alice", email: "", scopes: [], projects: [], tokenSource: "session" };
+  const work = sessionInputFromBody({}, { harness: "shell", kind: "task", creationOrigin: { actor: "agent" } }, caller);
+  assert.equal(work.kind, "human");
+  assert.equal(work.creationOrigin, undefined, "body cannot forge creation actor");
+  assert.ok(firstPromptProjectPlan(work));
+  const explicit = sessionInputFromBody({}, { harness: "codex", purpose: "work" }, { ...caller, tokenSource: "db" });
+  assert.equal(explicit.kind, "human");
+  assert.deepEqual(explicit.creationOrigin, { actor: "agent", purpose: "work", parentSession: null });
+});
+
+test("login and app retain their purpose even through programmatic authentication", () => {
+  const caller: LivelyUser = { userId: "alice", email: "", scopes: [], projects: [], tokenSource: "db" };
+  assert.equal(sessionInputFromBody({}, { loginFor: "codex" }, caller).kind, "login");
+  assert.equal(sessionInputFromBody({}, { appId: "notes" }, caller).kind, "app");
+});
 
 test("themeOf: 헤더가 정본, 바디는 폴백, 모르는 값은 미지정 (D1~D4)", () => {
   assert.equal(themeOf({ headers: { "x-lively-theme": "dark" } }, { theme: "light" }), "dark");

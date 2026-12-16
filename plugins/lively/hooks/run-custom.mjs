@@ -82,7 +82,7 @@ if (process.env.LIVELY_OFF === "1" || process.env.LIVELY_HOOKS_OFF === "1") proc
 
 const EVENT = process.argv[2] || "";
 const hIdx = process.argv.indexOf("--harness");
-const HARNESS = ((hIdx > -1 ? process.argv[hIdx + 1] : "") || process.env.LIVELY_HARNESS || "").toLowerCase();
+let HARNESS = ((hIdx > -1 ? process.argv[hIdx + 1] : "") || process.env.LIVELY_HARNESS || "").toLowerCase();
 
 const HOME = process.env.LIVELY_HOME || homedir();
 const LIVELY = join(HOME, ".lively");
@@ -126,8 +126,6 @@ const LIST_CACHE_KEEP_MS = 60 * 60 * 1000;   // 이보다 오래된 세션별 �
 //  LIVELY_HOOK_EVENT_BUDGET_MS 로 이 머신만 바꾼다(0 = 끔).
 const BUDGETED = EVENT === "UserPromptSubmit" || EVENT === "SessionStart";
 const capOf = (h, ev) => { const c = h && h.runnerCapMs; return typeof c === "number" ? c : (c && typeof c[ev] === "number" ? c[ev] : 0); };
-const CAP_MS = BUDGETED ? capOf(harness(HARNESS), EVENT) : 0;
-const EVENT_BUDGET_MS = BUDGETED ? envMs("LIVELY_HOOK_EVENT_BUDGET_MS", CAP_MS > 0 ? CAP_MS - Math.min(5000, Math.floor(CAP_MS / 3)) : 0) : 0;
 // 훅 고르기(#5675) — 한 이벤트의 조직 훅을 «기다릴 몫» 과 «뒤에서 돌 몫» 으로 나눠 부를 때 쓴다(Cursor 어댑터의
 //  beforeSubmitPrompt: 맥락을 내는 훅은 기다려 싣고, 맥락이 없는 느린 동기화 훅은 뒤에서). 쉼표로 나눈 훅 id.
 //  ONLY 가 있으면 그 훅만, SKIP 은 그 훅을 뺀다. ONLY 로 부른 몫은 뒤 작업이라 늦은 조직 맥락(lateOrgContext)을 건드리지
@@ -152,16 +150,18 @@ const TOKEN = sessionTokenFromFile("hook", HOME, (p) => readFileSync(p, "utf8"))
 const GW_PICKED = pickCred("LIVELY_GATEWAY_URL", readLocal("gateway-url")).replace(/\/$/, "");
 const GW = GW_PICKED || "http://localhost:8080";
 
-function emitContext(text) {
+async function emitContext(text) {
   if (!text) return;
-  // PostToolUse 는 Claude Code 가 raw stdout 을 컨텍스트로 안 넣는다 → hookSpecificOutput.additionalContext JSON 필수
-  //  (담당자 wiki-action-router 로 검증된 계약, #637 Stage2). SessionStart·UserPromptSubmit 는 claude 가 raw stdout 을
-  //  컨텍스트로 받으므로 raw 유지(codex 만 전 이벤트 JSON 래핑). → 기존 두 이벤트 동작 무변경.
-  if (harness(HARNESS).contextEnvelope === "json" || EVENT === "PostToolUse") {
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: EVENT, additionalContext: text } }) + "\n");
-  } else {
-    process.stdout.write(text + "\n");
-  }
+  // PostToolUse 는 Claude Code에서도 JSON이 필요하다(#637 Stage2).
+  // SessionStart·UserPromptSubmit 은 하네스의 출력 형식을 따른다.
+  const output = harness(HARNESS).contextEnvelope === "json" || EVENT === "PostToolUse"
+    ? JSON.stringify({ hookSpecificOutput: { hookEventName: EVENT, additionalContext: text } })
+    : text;
+  // main 종료 직후 process.exit(0) 이 실행된다. 파이프에 쓰기를 마쳐야 긴 JSON 끝부분까지 하네스가 받는다.
+  await new Promise((resolve) => {
+    process.stdout.once("error", resolve);
+    process.stdout.write(output + "\n", resolve);
+  });
 }
 
 // 훅 입력(JSON) — 짧은 타임박스로 읽는다(harness 가 stdin 을 안 닫아도 hang 방지).
@@ -957,6 +957,10 @@ async function main() {
   const stdin = await readStdin(SESSIONEND ? STDIN_MS_SESSIONEND : undefined);
   let input = {}, toolName = "";
   try { input = JSON.parse(stdin || "{}"); toolName = input.tool_name || input.toolName || ""; } catch { /* */ }
+  // #6337 — Codex에 클로드 훅을 가져왔거나 세션에 예전 배선이 남으면 하네스 지정이 빠진다.
+  // Codex 고유 입력인 turn_id로 판정해 조직 훅 조회·시간 예산·출력에 같은 하네스를 사용한다.
+  if ((!HARNESS || HARNESS === "claude") && EVENT === "UserPromptSubmit" && input?.hook_event_name === EVENT
+    && typeof input.turn_id === "string" && input.turn_id.length > 0) HARNESS = "codex";
   try { NESTED = nestedRun({ harnessId: harness(HARNESS).id, payload: input, env: process.env, readHead: readHead4k }); } catch { NESTED = false; }
   // 기록 범위(#5016) — 작업 폴더 밖에서 켠 세션이면 인코그니토와 같다: 게이트웨이 조회도 커스텀 훅 실행도 없이 끝낸다.
   //  (대화 업로드·첫 지시 프로젝트·지식 회수 같은 조직 훅이 전부 이 러너 뒤에 있다.) 판정 규칙은 record-scope.mjs 하나.
@@ -998,7 +1002,9 @@ async function main() {
   const late = EVENT === "UserPromptSubmit" && !HOOK_ONLY.size ? await lateOrgContext(input) : "";
 
   // 예산의 기준은 이 프로세스가 뜬 시각이다 — 하네스의 상한도 러너를 띄운 순간부터 센다.
-  const deadline = EVENT_BUDGET_MS > 0 ? performance.timeOrigin + EVENT_BUDGET_MS : Infinity;
+  const capMs = BUDGETED ? capOf(harness(HARNESS), EVENT) : 0;
+  const budgetMs = BUDGETED ? envMs("LIVELY_HOOK_EVENT_BUDGET_MS", capMs > 0 ? capMs - Math.min(5000, Math.floor(capMs / 3)) : 0) : 0;
+  const deadline = budgetMs > 0 ? performance.timeOrigin + budgetMs : Infinity;
   const key = listCacheKey(input);
   let cfg = loadFreshCache(key);                                                   // 방금 받은 목록이면 다시 묻지 않는다
   if (!cfg) {
@@ -1008,7 +1014,7 @@ async function main() {
   }
   const relay = cfg.relay.filter((d) => RANK[d]); // 잡값 방어
   const hooks = cfg.hooks.filter((hk) => hk && (hk.event === EVENT) && matches(hk, toolName) && picked(hk));
-  if (!hooks.length) { if (late) emitContext(late); return; }
+  if (!hooks.length) return emitContext(late);
 
   // 하네스가 밀어 넣은 프롬프트(작업 끝 알림·하위 에이전트 보고 등)면 훅 입력에 표시를 싣는다. 걸러 내지는 않는다 —
   //  공유폴더 동기화처럼 매 제출마다 돌아야 하는 훅이 있어서, 사람 의도에 반응하는 훅만 이 값을 보고 빠진다.
@@ -1079,7 +1085,9 @@ async function main() {
   //  PostToolUse 도 주입(#637 Stage2): 코드파일 Read 즉시 leaf 주입(domain-recall-action). emitContext 가 이벤트별 포맷
   //   (PostToolUse 는 hookSpecificOutput.additionalContext JSON — Claude Code 계약, 담당자 검증). 실행결과 없으면 no-op.
   //  나머지 이벤트(SessionEnd 등)는 여전히 부수효과만(stdout 미전파) — Stop 은 위에서 «막기» 만 전파한다.
-  if ((EVENT === "SessionStart" || EVENT === "UserPromptSubmit" || EVENT === "PostToolUse") && (outputs.length || late)) emitContext([late, ...outputs.map((o) => unwrapContext(o).trim())].filter(Boolean).join("\n\n"));
+  if ((EVENT === "SessionStart" || EVENT === "UserPromptSubmit" || EVENT === "PostToolUse") && (outputs.length || late)) {
+    await emitContext([late, ...outputs.map((o) => unwrapContext(o).trim())].filter(Boolean).join("\n\n"));
+  }
 }
 
 main().then(() => process.exit(0)).catch(() => process.exit(0));

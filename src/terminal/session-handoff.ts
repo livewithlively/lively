@@ -28,6 +28,7 @@ export function sessionHandoffInput(
   return {
     // #2162 — 핸드오버는 **그 세션을 잇는 것**이라 원래 종류를 그대로 물려받는다.
     kind: normalizeSessionKind(st.kind),
+    creationOrigin: st.creation_origin,
     label: st.label || "", rootKey: st.root_key || "personal", subpath: st.subpath || "",
     // #4418 — 이름과 함께 그 출처도 잇는다(받아 온 이름이라 human 으로 굳지 않게). 이름이 비었으면 쓰이지 않는다.
     //  출처가 비어 있는 옛 행은 싣지 않는다(누가 지었는지 모른다 — carriedSourceOf).

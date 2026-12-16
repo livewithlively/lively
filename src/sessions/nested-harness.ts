@@ -70,8 +70,7 @@ export const FOREIGN_REPORT_REPLY = Object.freeze({ ok: false as const, ignored:
 /**
  * 이 훅 보고를 **박스에 적지 않고** 돌려보낼 답 — 박스 안에서 띄운 다른 하네스의 보고면 그 답, 아니면 null(종전대로 적는다).
  *  라우트 세 곳이 저장하기 **전에** 이 한 함수를 지난다(scripts/nested-harness-wiring.test.mjs 가 그 순서를 잰다).
- *  ⚠ 200 으로 답한다 — 훅은 상태코드만 보고 (박스, 그 대화)를 «보고 끝» 으로 적는다. #2151 의 «못 적었으면 200 금지» 는
- *   다시 보내면 적힐 수 있는 실패 얘기고, 이건 영영 적지 않을 보고다. 박스 하네스의 대화(다른 짝)는 영향이 없다.
+ *  200과 ok:false로 미적용을 알린다. 대화 연결 훅은 ok:true인 응답만 완료로 기록한다(#6349).
  */
 export function foreignReportReply(
   box: { harness?: string | null } | null | undefined, declared: unknown, transcriptPath?: string | null,

@@ -317,7 +317,7 @@ ${RULE}
 t("W1 화면 판정이 대기 판정과 같은 캡처에서 나와 screenRunEffects 를 거쳐 목록 행의 다섯 자리에 실린다", () => {
   const here = new URL(".", import.meta.url).pathname.replace(/\/dist\//, "/src/");
   const src = readFileSync(`${here}sessions.ts`, "utf8");
-  assert.match(src, /const v = await scrapePane\(r\.name, harnessIo\(r\.harness\)\);[\s\S]{0,260}if \(v\.run\) screenRuns\.set\(r\.name, v\.run\);/, "캡처 한 번에서 run 을 모은다");
+  assert.match(src, /const v = await scrapePane\(r\.name, harnessIo\(r\.harness\), `\$\{r\.created\}:\$\{r\.harness\}`\);[\s\S]{0,260}if \(v\.run\) screenRuns\.set\(r\.name, v\.run\);/, "캡처 한 번에서 run 을 모은다");
   //  #3870 — 읽을 행은 screenReadPlan 이 고른다(busy 보고가 있는 행도 든다). 그 행에선 stopped 만 받고 대기 판정은 안 받는다(#853 오탐).
   assert.match(src, /plan: screenReadPlan\(\{ offline: r\.offline, spinning: r\.busy, reported: r\.reportedFresh, nowSec \}\) \}\)\)\.filter\(\(x\) => x\.plan !== "none"\)/, "읽을 행은 screenReadPlan 이 고른다");
   assert.match(src, /if \(plan === "stopped"\) \{ if \(v\.run === "stopped"\) screenRuns\.set\(r\.name, v\.run\); return; \}\s*if \(v\.waiting\) waitingIds\.add\(r\.name\);/, "busy 보고 행에선 stopped 만 — 대기 · turn · background 는 안 받는다");
@@ -333,7 +333,8 @@ t("W1 화면 판정이 대기 판정과 같은 캡처에서 나와 screenRunEffe
   assert.ok(pushAt > 0 && src.indexOf("if (screen.turn) {") < pushAt, "시각을 민 뒤에 행을 만든다(lastActive 에 실린다)");
   //  캡처 경로가 두 판정을 **readScreen 한 곳**에서 낸다(S1 의 «대화상자면 실행 상태 없음» 이 실제 경로에 걸린다).
   const phaseSrc = readFileSync(`${here}phase.ts`, "utf8");
-  assert.match(phaseSrc, /try \{ v = readScreen\(await tmux\(\["capture-pane", "-t", sessionId, "-p"\]\), io\); \}/, "scrapePane → readScreen");
+  assert.match(phaseSrc, /createPaneReader\(\s*\(id\) => tmux\(\["capture-pane", "-t", id, "-p"\]\)/, "scrapePane → capture-pane");
+  assert.match(phaseSrc, /result = readScreen\(await capture\(id\), io\);/, "한 번 읽고 대기와 실행을 함께 판정");
 });
 t("W2 노드 스냅샷 투영이 background 를 싣고, 끊긴 노드에선 접는다(working·awaiting 과 같은 라이브 신호 · #2533)", () => {
   const row = { id: "box-x", owner: "a", invites: [], agentState: "idle", attached: true, background: true } as unknown as Parameters<typeof projectNodeSession>[0];

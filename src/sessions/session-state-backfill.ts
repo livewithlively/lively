@@ -17,7 +17,7 @@ import { logger } from "../log.js";
 import { roots, resolveRootPath, type SessionInfo } from "../terminal/terminal-sessions.js";
 import { listCentralSessions } from "../node/registry.js";   // #2600 T2 d6 — 중앙 세션 목록의 출처는 한 곳(소유가 넘어갔으면 세션 호스트 스냅샷)
 import type { LivelyUser } from "../context.js";
-import { listAllSessionStates, upsertSessionState } from "./session-state.js";
+import { listCurrentSessionIds, upsertSessionState } from "./session-state.js";
 import { listManagedSessions } from "./managed-sessions.js";
 
 export interface RootBase { key: string; base: string }
@@ -62,7 +62,7 @@ export async function backfillSessionStates(deps?: {
   //   불리고, 호출부에 판정을 심으면 한 자리만 고쳐진다(#789 가 알림 스윕에서 그랬다 — 가드 S14).
   //   소유가 넘어간 테넌트면 세션 호스트 스냅샷, 아니면 종전 게이트웨이 tmux(listCentralSessions 머리말).
   const listLive = deps?.listLive ?? (() => listCentralSessions());
-  const listStates = deps?.listStates ?? listAllSessionStates;
+  const listStates = deps?.listStates ?? listCurrentSessionIds;
   const listManaged = deps?.listManaged ?? listManagedSessions;
   const resolve = deps?.resolveRoot ?? resolveRootPath;
   const upsert = deps?.upsert ?? upsertSessionState;

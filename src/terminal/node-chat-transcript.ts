@@ -19,7 +19,7 @@ export interface NodeRolloutChunk {
 
 type TranscriptRpc = (
   nodeId: string,
-  op: "chatTranscript",
+  op: "chatTranscript" | "chatTranscriptStored",
   args: Record<string, unknown>,
 ) => Promise<unknown>;
 
@@ -34,6 +34,21 @@ export interface NodeTranscript {
 
 const DEFAULT_CHUNK_BYTES = 384 * 1024;
 
+interface NodeTranscriptSource {
+  nodeId: string;
+  sessionId: string;
+  threadId: string;
+  rpc: TranscriptRpc;
+  stored?: { harness: string; dir: string; owner: string };
+}
+
+function readChunk(o: NodeTranscriptSource, offset: number, len: number): Promise<unknown> {
+  return o.rpc(o.nodeId, o.stored ? "chatTranscriptStored" : "chatTranscript", {
+    id: o.sessionId, threadId: o.threadId, offset, len,
+    ...(o.stored ? { session: o.stored } : {}),
+  });
+}
+
 const asChunk = (raw: unknown): NodeRolloutChunk | null => {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
@@ -43,8 +58,8 @@ const asChunk = (raw: unknown): NodeRolloutChunk | null => {
 };
 
 /** 노드 대화 파일 크기(len=0 조회). 없거나 답이 어긋나면 null. */
-export async function nodeTranscriptSize(o: { nodeId: string; sessionId: string; threadId: string; rpc: TranscriptRpc }): Promise<number | null> {
-  const stat = asChunk(await o.rpc(o.nodeId, "chatTranscript", { id: o.sessionId, threadId: o.threadId, offset: 0, len: 0 }));
+export async function nodeTranscriptSize(o: NodeTranscriptSource): Promise<number | null> {
+  const stat = asChunk(await readChunk(o, 0, 0));
   return stat?.found ? stat.size : null;
 }
 
@@ -53,7 +68,7 @@ export async function nodeTranscriptSize(o: { nodeId: string; sessionId: string;
  *  받은 만큼만 돌려준다 — 짧은 답은 «거기까지» 다(ByteReader 계약). 대화창 읽기(readNodeTranscript)와 복제 기록 복사(#5925)가 쓴다.
  */
 export async function readNodeTranscriptRange(
-  o: { nodeId: string; sessionId: string; threadId: string; rpc: TranscriptRpc; chunkBytes?: number },
+  o: NodeTranscriptSource & { chunkBytes?: number },
   from: number, to: number,
 ): Promise<Buffer> {
   const chunkBytes = Math.max(1, Math.min(DEFAULT_CHUNK_BYTES, Math.floor(o.chunkBytes ?? DEFAULT_CHUNK_BYTES)));
@@ -61,9 +76,7 @@ export async function readNodeTranscriptRange(
   let offset = from;
   while (offset < to) {
     const len = Math.min(chunkBytes, to - offset);
-    const part = asChunk(await o.rpc(o.nodeId, "chatTranscript", {
-      id: o.sessionId, threadId: o.threadId, offset, len,
-    }));
+    const part = asChunk(await readChunk(o, offset, len));
     if (!part?.found || part.offset !== offset) break;
     const buf = Buffer.from(part.data, "base64");
     if (!buf.length || buf.length > len) break;
@@ -82,6 +95,7 @@ export async function readNodeTranscript(o: {
   harness: string;
   query: { from?: unknown; to?: unknown; tail?: unknown; fmt?: unknown };
   rpc: TranscriptRpc;
+  stored?: NodeTranscriptSource["stored"];
   /** 테스트 seam. 운영은 WS 1MB 아래의 안전한 청크를 쓴다. */
   chunkBytes?: number;
 }): Promise<NodeTranscript | null> {

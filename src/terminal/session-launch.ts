@@ -22,6 +22,9 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { isWorkSession, sessionKindFromRequest } from "../sessions/session-kind.js";
+import { creationOriginForCaller, ownedCreationParent } from "../sessions/session-creation.js";
+import { getSessionState } from "../sessions/session-state.js";
+import { sessionFromHeaders } from "../org/auth/agent-identity.js";
 import { createSession, killSession, normalizeCap, type CreateInput, type SessionInfo } from "./terminal-sessions.js";
 import { normalizeTheme } from "./catalog.js";
 import { withPreissuedIdentity } from "./node-session-preissue.js";   // #4135 — 노드 세션의 id·훅·MCP 토큰은 relay 전에 게이트웨이가 굽는다
@@ -70,13 +73,16 @@ export function themeOf(req: { headers: Record<string, unknown> }, b: Record<str
  *  · initialPrompt — 하네스 입력창이 뜬 뒤 주입된다. cwd 는 rootKey/subpath 좌표이며 프로젝트 소속과 독립이다.
  *  · appId(#1780 D4) — 앱 세션. 존재·활성·grant 검증은 createSession(mintAppToken)이 하고 404/409/403 을 던진다.
  */
-export function sessionInputFromBody(headers: Record<string, unknown>, b: Record<string, unknown>): CreateInput {
+export function sessionInputFromBody(headers: Record<string, unknown>, b: Record<string, unknown>, caller?: LivelyUser): CreateInput {
+  const creationOrigin = creationOriginForCaller(caller, b.purpose);
+  const requestedKind = sessionKindFromRequest(b);
   return {
+    creationOrigin,
     label: String(b.label ?? ""),
     rootKey: String(b.rootKey ?? ""), subpath: String(b.subpath ?? ""),
     harness: String(b.harness ?? ""),
     flags: (b.flags && typeof b.flags === "object") ? b.flags as Record<string, unknown> : {},
-    kind: sessionKindFromRequest(b),
+    kind: requestedKind === "human" && creationOrigin?.purpose === "auxiliary" ? "auxiliary" : requestedKind,
     autoApprove: !!b.autoApprove,
     readOnly: !!b.readOnly,     // #1007 — 이 세션만 읽기전용(컨텍스트 스토어 쓰기 소거). 노드 세션도 relay 가 input 스프레드로 전파.
     incognito: !!b.incognito,   // #1007+ — 이 세션만 인코그니토(lively 전체 차단 + 훅 off). readOnly 보다 우선.
@@ -89,6 +95,14 @@ export function sessionInputFromBody(headers: Record<string, unknown>, b: Record
     projectName: typeof b.projectName === "string" && b.projectName.trim() ? b.projectName.trim().slice(0, 200) : undefined,
     appId: String(b.appId ?? "").trim() || undefined,
   };
+}
+
+/** Resolve a claimed parent before creation. Missing/foreign parents do not change classification. */
+export async function resolveCreationParent(input: CreateInput, headers: Record<string, unknown>, owner: string): Promise<void> {
+  if (!input.creationOrigin) return;
+  const id = sessionFromHeaders(headers as Record<string, string | string[] | undefined>);
+  const parent = id ? await getSessionState(id) : undefined;
+  input.creationOrigin.parentSession = ownedCreationParent(owner, parent);
 }
 
 /**
@@ -294,6 +308,7 @@ async function attachLaunchTask(session: { id: string; label?: string | null }, 
 }
 
 export interface LaunchOpts {
+  requestHeaders?: Record<string, unknown>;
   /** 실행 노드(#1744). '' = 중앙 컴퓨터(기본). 노드면 그 PC 에서 세션이 뜨고 첫 지시는 노드가 로컬로 넣는다. */
   nodeId: string;
   /**
@@ -316,8 +331,8 @@ export interface LaunchOpts {
 }
 
 /** 생성 응답의 세션 한 장 — 노드 세션이면 그 좌표(node)가 붙는다. */
-//  ⚠ 노드 좌표는 목록 행(SessionInfo.node — id·name·online)과 달리 **id·online 만** 싣는다(종전 생성 응답 그대로 —
-//   화면은 created-cache 로 이 한 장을 첫 그림에 쓰고, 이름은 목록 갱신이 채운다).
+//  ⚠ 노드 좌표는 목록 행(SessionInfo.node — id·name·online·platform)과 달리 **id·online 만** 싣는다(종전 생성 응답 그대로 —
+//   화면은 created-cache 로 이 한 장을 첫 그림에 쓰고, 이름·platform 은 목록 갱신·노드 맵이 채운다).
 export type LaunchedSession = Omit<SessionInfo, "node"> & { node?: { id: string; online: boolean } };
 
 /**
@@ -335,6 +350,7 @@ export type LaunchedSession = Omit<SessionInfo, "node"> & { node?: { id: string;
  */
 export async function launchSession(user: LivelyUser, input: CreateInput, opts: LaunchOpts): Promise<LaunchedSession> {
   const me = idOf(user);
+  if (opts.requestHeaders) await resolveCreationParent(input, opts.requestHeaders, me);
   const nodeId = String(opts.nodeId || "").trim();
   if (nodeId) {
     await requireCreatableNode(me, nodeId);
@@ -347,7 +363,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     const session = await withPreissuedIdentity(relayUser, plan.createInput, (created) =>
       relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: opts.invites }));
     await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: me }, id: session.id }));
-    await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
+    if (input.kind !== "auxiliary") await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
     if (input.projectId && input.projectSrc !== "org") {
       await bindNodeSessionProjectOrKill({
         nodeId, sessionId: session.id, requester: me, harness: session.harness || input.harness, projectId: input.projectId,
@@ -366,14 +382,14 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     }
     //  ★ 이 갈래는 **노드에 만든 세션**이다 — 그 기계에 산다(onNode=true).
     await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });
-    return { ...withChatFields(session, true), node: { id: nodeId, online: true } };
+    return { ...withChatFields(session, true), kind: input.kind, creationOrigin: input.creationOrigin, node: { id: nodeId, online: true } };
   }
   const session = await createSession(user, input);
   // #4084 — 중앙 세션은 createSession 이 소속을 이미 썼다. 첫 지시는 하네스 입력창이 뜬 뒤(수 초) 들어가므로 여기서
   //  붙이면 첫 턴 문맥에 태스크가 실린다. 첫 지시 본문도 태스크 번호를 말하므로 경합해도 모델은 자기 일을 안다.
   if (input.projectId && input.projectSrc !== "org") await attachLaunchTask(session, me, input);
   await recordSessionTenant(session.id, () => killSession(user, session.id, {}));
-  await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
+  if (input.kind !== "auxiliary") await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
   await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });
-  return withChatFields(session);
+  return { ...withChatFields(session), kind: input.kind, creationOrigin: input.creationOrigin };
 }

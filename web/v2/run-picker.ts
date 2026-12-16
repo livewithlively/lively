@@ -28,6 +28,7 @@ import { modelDefault, type LastUsedModels } from '../lib/last-used-model.js';
 //  홈 입력창(v2/views.ts) · 프로젝트 새 세션 자리(v2/panes-parts.ts) · 프로젝트 '클로드로 실행' 기본값(projects/selection.ts) ·
 //  세션 대화창(session-chat.ts — 헬퍼만).
 import { api, el, toast } from '../core.js';
+import { rememberNodePlatforms } from '../lib/node-platform.js';
 import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeOptions, nodeWhere, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode, type RunWant } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
@@ -89,6 +90,7 @@ function loadConfig(): Promise<RunConfig> {
           //  #5962 중앙에서 열 때의 모델 목록(내 홈의 codex 캐시) — 구 게이트웨이는 안 준다 → 카탈로그.
           central: cfg && cfg.central && cfg.central.models && typeof cfg.central.models === 'object' ? cfg.central.models : null,
         };
+        rememberNodePlatforms(cached.nodes);   // #6314 — 세션 제목 Windows 판정이 쓰는 실행 OS 표
         nodesAt = Date.now();
         return cached;
       })
@@ -117,6 +119,7 @@ export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
         if (!ns || !cached) return cached ? cached.nodes : [];
         nodesAt = Date.now();
         cached.nodes = ns;
+        rememberNodePlatforms(ns);   // #6314 — 갱신된 실행 OS 표(첫 렌더 뒤 도착해도 sessWork 가 읽는다)
         if (out?.lastUsedModels) cached.lastUsedModels = out.lastUsedModels;
         //  #5962 중앙 모델 목록도 같은 답에 온다 — 탭을 오래 열어 둬도 새 모델이 따라온다(구 게이트웨이는 안 준다 → 그대로).
         if (out && out.central && typeof out.central === 'object') cached.central = out.central.models && typeof out.central.models === 'object' ? out.central.models : null;

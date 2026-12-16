@@ -99,6 +99,25 @@ const conns = new Map<string, NodeConn>();
 const states = new Map<string, NodeState>();
 // 정본에 마지막으로 쓴 것 — 같은 목록을 3초마다 다시 쓰지 않기 위한 기억(node-state-store.shouldPersist).
 const persisted = new Map<string, { digest: string; at: number }>();
+/** 노드별 실행 OS(process.platform) — hello·연결 시 채우고 끊겨도 남긴다(#6314 세션 제목 Windows 판정). */
+const platforms = new Map<string, string>();
+function rememberPlatform(nodeId: string, platform: string | null | undefined): void {
+  const p = String(platform || "").trim();
+  if (p) platforms.set(keyOf(nodeId), p);
+}
+function platformOf(nodeId: string): string | null {
+  return platforms.get(keyOf(nodeId))
+    || conns.get(keyOf(nodeId))?.node.platform
+    || null;
+}
+/** 세션 배지·화면용 — 기억된 실행 OS. 없으면 null(추측하지 않는다). */
+export function nodePlatform(nodeId: string): string | null {
+  return platformOf(nodeId);
+}
+/** DB·복원 목록이 채운 platform 을 동기 캐시에 남긴다(끊긴 노드 세션 배지용). */
+export function rememberNodePlatform(nodeId: string, platform: string | null | undefined): void {
+  rememberPlatform(nodeId, platform);
+}
 
 /**
  * 부팅 hydrate — 정본(org_node_state)에서 캐시를 채운다. **재배포가 목록에 보이지 않게 하는 자리**다.
@@ -664,16 +683,17 @@ export async function nodeAgentStale(id: string): Promise<boolean> {
 //   같은 박스이므로 그 세션은 local(중앙 tmux) 목록에도 반드시 있고, 병합이 local 을 이기게 두면 화면은 종전대로
 //   한 장을 얻되 중앙 경로로 붙는다. 좌표만 떼는 이유는 행을 빼면 «remote 에만 보이던 행»이 사라질 여지가
 //   남기 때문이다(가시성 술어가 두 목록에서 다르다 — D2 원격 미적용 규칙).
-export interface NodeSessionInfo extends SessionInfo { node?: { id: string; name: string; online: boolean } }
+export interface NodeSessionInfo extends SessionInfo { node?: { id: string; name: string; online: boolean; platform?: string | null } }
 export function nodeSessionsFor(viewer: string): NodeSessionInfo[] {
   const out: NodeSessionInfo[] = [];
   for (const [id, st] of inScope(states)) {
     const online = conns.has(keyOf(id));
     const self = isSelfNode(id);
+    const platform = platformOf(id);
     for (const s of st.sessions) {
       if (!nodeSessionVisible(s, viewer)) continue;
       const row = projectNodeSession(s, online, viewer) as NodeSessionInfo;
-      out.push(self ? row : { ...row, node: { id, name: st.name, online } });
+      out.push(self ? row : { ...row, node: { id, name: st.name, online, platform } });
     }
   }
   return out;
@@ -1038,6 +1058,9 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     c.harnesses = nodeHarnesses(m.harnesses);
     c.models = cleanModelMenus(m.models);   // #5962 — 미보고(구 번들)면 null
     c.logins = m.logins === undefined ? null : nodeLogins(m.logins);   // #6237 — 미보고(구 번들) · 꼴이 틀림이면 null(모름)
+    // #6314 — 실행 OS 를 연결 수명·끊김 뒤에도 세션 배지가 읽게 기억한다(DB touch 와 별개로 동기 캐시).
+    if (m.platform) c.node.platform = m.platform;
+    rememberPlatform(c.node.id, m.platform || c.node.platform);
     // #1849 — 잠자기 억제 결과도 함께 기록한다(미보고면 COALESCE 가 기존 값을 지키고, 그건 '모름'으로 남는다).
     void touchNode(c.node.id, {
       platform: m.platform, agentVer: m.agentVer, host: m.host, caps: [...c.caps], harnesses: [...c.harnesses],
@@ -1207,6 +1230,7 @@ export function setupNodeUpgrade(server: Server): void {
           lastTouch: Date.now(), connectedAt: Date.now(), hasDocker: false, caps: new Set(NODE_BASELINE_OPS), harnesses: [...NODE_BASELINE_HARNESSES], models: null, logins: null,
           tenant,
         };
+        rememberPlatform(node.id, node.platform);   // DB 에 있던 platform 을 끊김 뒤 세션 배지용으로(#6314)
         conns.set(k, c);
         (ws as LiveWS).isAlive = true;
         ws.on("pong", () => { (ws as LiveWS).isAlive = true; });

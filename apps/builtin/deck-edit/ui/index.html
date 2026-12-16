@@ -2395,7 +2395,7 @@
   //  **이 세션이 방금 만든 파일**이 맨 위에 선다(가장 가까운 파일이 가장 적은 단계로 열려야 한다). 한 자리에 함께 있는 것: 찾기 ·
   //  이미 앱에 있는 문서와의 이음(같은 파일이면 새 문서가 아니라 「버전 N+1」 · 그대로면 그 문서 열기) · 진행 막대 · 상한 안내.
   //  전체 자료는 호스트가 할 수 있다고 인사했을 때만 선다(capabilities.files_all) · 줄마다 어느 프로젝트의 파일인지가 실려 온다.
-  var PK_SHOW = 6, PK_SMALL = 15 * 1024, PK_MAX = 8 * 1048576;
+  var PK_SHOW = 6, PK_SMALL = 15 * 1024;
   var pkS = { tab: '', q: '', small: false, more: {}, all: null, allErr: '', allBusy: false, allQ: null, allTrunc: false, canAll: false, pid: null, trunc: false, ask: null, qT: 0, seq: 0 };
   function byNew(a, b) { return Number(new Date(b.mtime)) - Number(new Date(a.mtime)); }
   function msgOf(e) { return e && e.message ? e.message : String(e); }
@@ -2562,7 +2562,7 @@
     if (c && c.fp) return link ? { kind: 'changed', doc: link, up: true, go: '버전 ' + (lv + 1) + ' 로 올리기', note: '「' + ln + '」 버전 ' + lv + ' 과 내용이 다름' } : { kind: 'new', doc: null, up: true, go: '열기', note: '' };
     if (c && c.err) return { kind: 'err', doc: link, up: true, go: '열기', note: link ? '「' + ln + '」 과 비교하지 못함' : '' };
     var cand = !!link || SRC.rows.some(function (x) { return Number(x.bytes) > 0 && Number(x.bytes) === Number(f.size); });
-    if (cand && Number(f.size) <= PK_MAX && sdk.files) { enqueue(f, keep); return { kind: 'pend', doc: link, up: true, go: '확인 중', note: link ? '「' + ln + '」 과 비교하는 중' : '앱의 문서와 비교하는 중' }; }
+    if (cand && sdk.files) { enqueue(f, keep); return { kind: 'pend', doc: link, up: true, go: '확인 중', note: link ? '「' + ln + '」 과 비교하는 중' : '앱의 문서와 비교하는 중' }; }
     return { kind: 'new', doc: null, up: true, go: '열기', note: '' };
   }
   function pkItem(icon, cls, title, meta, go, run, busy) {
@@ -2575,14 +2575,13 @@
   //  창이 어느 길로 닫히든(닫기 단추 · 바깥 누름 · Esc) 묻던 것은 취소로 끝낸다 — 답 없는 물음이 남으면 불러오기가 잠긴 채로 남는다.
   new MutationObserver(function () { if ($('pickModal').hidden && pkS.ask && $('empty').hidden) { var a = pkS.ask; pkS.ask = null; a.done('cancel'); } }).observe($('pickModal'), { attributes: true, attributeFilter: ['hidden'] });
   function fileRow(f) {
-    var s = fileState(f), big = Number(f.size) > PK_MAX;
+    var s = fileState(f);
     var dir = f.path.indexOf('/') >= 0 ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
-    var meta = [when(f.mtime), sizeOf(f.size), big ? '8MB 를 넘어 열 수 없어요' : s.note, dir].filter(Boolean).join(' · ');
+    var meta = [when(f.mtime), sizeOf(f.size), s.note, dir].filter(Boolean).join(' · ');
     var b = pkItem('file', s.doc ? 'doc' : '', f.name || f.path, meta, s.go, function () {
       if (s.doc && !s.up) { closePicker(); if (s.doc.doc !== st.doc || $('main').hidden) openDoc(s.doc.doc).catch(fail); return; }
       importFile(f, s.doc);
     }, st.importing === fileKey(f) ? '불러오는 중' : '');
-    if (big) b.disabled = true;
     b.title = (f.project_name ? f.project_name + ' / ' : '') + f.path;
     return b;
   }
@@ -2725,7 +2724,7 @@
     var foot = ui.foot; foot.innerHTML = '';
     var dz = el('div', 'pk-drop'), pb = el('button', 'ib'); pb.type = 'button'; pb.innerHTML = svg('up') + '<span>내 컴퓨터에서 고르기</span>'; pb.disabled = !!st.importing;
     pb.onclick = function () { var fp = $('filePick'); fp.value = ''; fp.click(); };
-    dz.appendChild(pb); dz.appendChild(el('small', '', '이 창에 끌어다 놓아도 됩니다 · 자료의 파일은 하나에 8MB 까지')); foot.appendChild(dz);
+    dz.appendChild(pb); dz.appendChild(el('small', '', '이 창에 끌어다 놓아도 됩니다')); foot.appendChild(dz);
     if (ui.start) {
       var say = el('div', 'pk-say');
       say.appendChild(el('span', '', '세션의 AI 가 방금 만든 것이면 가운데 세션에 이렇게 말해도 됩니다.'));
@@ -5126,7 +5125,7 @@
     if (nf.boot == null) return;
     var files = st.files || [], any = files.some(function (f) { return f.from_session; }), out = [];
     files.forEach(function (f) {
-      if (nf.seen[nfKey(f)] || Number(f.size) < PK_SMALL || Number(f.size) > PK_MAX) return;
+      if (nf.seen[nfKey(f)] || Number(f.size) < PK_SMALL) return;
       var link = linkOf(f), mine = !!link && link.doc === st.doc && !$('main').hidden, fresh = Number(new Date(f.mtime)) > nf.boot;
       if (!mine && !fresh) return;
       var s = fileState(f, true);

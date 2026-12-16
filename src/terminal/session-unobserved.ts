@@ -17,7 +17,7 @@
 //    tmux 가 없으면 세션도 없다), 그쪽 동작을 바꾸지 않는 것이 이 단계의 완료 조건이다.
 //  · strict 호출(«없음» 과 «모름» 을 갈라야 하는 생성·파괴 판정)은 종전대로 던진다 — 여기 오기 전에 throw 된다.
 import type { SessionInfo } from "./catalog.js";
-import type { SessionState } from "../sessions/session-state.js";
+import type { DisplaySessionState } from "../sessions/session-state.js";
 import { isNoTmuxServer } from "./tmux-exec.js";
 
 /**
@@ -36,7 +36,7 @@ export function shouldFallbackToDesired(err: unknown, viaRelay: boolean): boolea
  * DB desired 행 → «관측 못 한» 세션 행(순수). 관측값(attached·pane·phase)은 전부 기본값이다.
  *  ⚠ restorable 을 싣지 않는다 — 이 행은 «죽었다» 가 아니라 «모른다» 다.
  */
-export function unobservedSessionInfo(s: SessionState, me: string | null): SessionInfo {
+export function unobservedSessionInfo(s: DisplaySessionState, me: string | null): SessionInfo {
   return {
     id: s.id, label: s.label || s.id, harness: s.harness || "shell", dir: s.dir || "",
     autoApprove: !!s.auto_approve, owner: s.owner || "", owned: me !== null && !!s.owner && s.owner === me,

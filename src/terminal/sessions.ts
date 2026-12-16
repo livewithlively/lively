@@ -33,7 +33,7 @@ import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessi
 import { collectPaneArgv, isCollectRunDir } from "./collect-run-pane.js";   // #4213 T11 — 수집 실행 세션(판 = 러너 하나 · 작은 크기)
 import { onNode } from "../exec-topology.js";   // #2599 T2 — 「노드 프로세스인가」의 단일 출처
 import { effectiveSessionMemoryPolicy, effectiveCollectSessionPolicy } from "../sessions/session-memory-policy.js"; // #1059 D — per-session cgroup 메모리 캡 · #4213 T11 수집 세션 크기
-import { upsertSessionState, updateSessionStateMeta, deleteSessionState, touchSessionBusy, listAllSessionStates, getSessionState, setClaudeSessionId, reviveSessionState, markSessionEnded, revertSessionEnded, restoreSessionEndNote, type SessionState, type SessionStateInput } from "../sessions/session-state.js"; // #1059 E — 세션 desired-state DB 미러(재부팅 복원) · #3891 복원 대화 선기록 · #4694 같은 id 복원 · #4783 끝난 사유
+import { upsertSessionState, updateSessionStateMeta, deleteSessionState, touchSessionBusy, listSessionStatesForDisplay, getSessionState, setClaudeSessionId, reviveSessionState, markSessionEnded, revertSessionEnded, restoreSessionEndNote, type SessionState, type SessionStateInput } from "../sessions/session-state.js"; // #1059 E — 세션 desired-state DB 미러(재부팅 복원) · #3891 복원 대화 선기록 · #4694 같은 id 복원 · #4783 끝난 사유
 import { endNoteForRow, lastResultSeenFrom, LAST_RESULT_SEEN_FMT, type SessionEndInput, type SessionEndNote } from "../sessions/session-end.js";   // #4783 — 이 판이 왜 끝났나
 import { memberMkdir, memberWriteFile, memberShOut, execAt, type ExecAt } from "./terminal-member-fs.js";
 import os from "node:os";
@@ -163,7 +163,7 @@ export async function listRestorableSessions(user: LivelyUser, liveIds: Set<stri
   //  다른 팀원 화면에서 사라져 '삭제된 줄' 알았다(데이터는 그대로 있었다). 라이브일 때 보이던 게 회수되면
   //  안 보이는 건 그 자체로 버그다.
   let states;
-  try { states = await listAllSessionStates(); } catch { return []; }
+  try { states = await listSessionStatesForDisplay(); } catch { return []; }
   // 라이브 목록과 **같은 재료**로 판정한다(#1291) — 여기서 hidden 을 안 넘기면 죽은 세션만 공개범위를 안 타서,
   //  잠긴 프로젝트의 세션이 회수되는 순간 전원에게 다시 보이게 된다(이 목록은 라이브 목록과 한 응답에 합쳐진다).
   let hidden: HiddenProjects | undefined;
@@ -449,7 +449,7 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
   //   «답을 기다리는 세션» 이 목록에서 대기중으로 섰다.
   //  ⚠ 사람이 답할 화면이면 run 은 null 이다(phase.readScreen) — 한 행이 «확인 필요» 와 «작업 중» 을 함께 받지 않는다.
   await Promise.all(needScrape.map(async ({ r, plan }) => {
-    const v = await scrapePane(r.name, harnessIo(r.harness));
+    const v = await scrapePane(r.name, harnessIo(r.harness), `${r.created}:${r.harness}`);
     if (plan === "stopped") { if (v.run === "stopped") screenRuns.set(r.name, v.run); return; }
     if (v.waiting) waitingIds.add(r.name);
     if (v.run) screenRuns.set(r.name, v.run);
@@ -544,8 +544,8 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
 //  경고는 1분에 한 번만 — 이 함수는 폴링 경로라 장애 중엔 초당 수 회 불린다.
 let lastFallbackWarnAt = 0;
 async function desiredFallbackSessions(me: string | null, cause: unknown): Promise<SessionInfo[]> {
-  let states: SessionState[];
-  try { states = await listAllSessionStates(); } catch { return []; }   // DB 도 죽었다 — 그때는 정말 아무것도 모른다
+  let states: Awaited<ReturnType<typeof listSessionStatesForDisplay>>;
+  try { states = await listSessionStatesForDisplay(); } catch { return []; }   // DB 도 죽었다 — 그때는 정말 아무것도 모른다
   let hidden: HiddenProjects | undefined;
   let hiddenUnknown = false;
   if (me !== null) {
@@ -839,6 +839,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     write_vis: input.writeVis ?? null, restrict_read: !!input.restrictRead,
     app_id: input.appId || null,   // #1780 D4 — 앱 세션 desired-state 미러(복원이 앱 축을 잃지 않게)
     kind: input.kind,               // #2162 — 종류는 태어날 때 정해진다(복원이 되살린다)
+    creation_origin: input.creationOrigin,
     label_source: labelSource,     // #1979 — 이름 걸쇠. INSERT 때만 정해진다(복원은 저장된 출처를 유지)
     created: createdSec, last_busy: null,
     //  #4783 — 이 판이 끝을 보고하는 런처로 뜨나(그래야 «사유 없이 사라짐» 을 고장으로 읽을 수 있다 — SessionStateInput.end_mark 머리말).

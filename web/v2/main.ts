@@ -88,7 +88,7 @@ import { ASIDE_MSG, setAsideGuestOpener, type AsideGuest } from './aside-slot.js
 import { takeCreated } from './created-cache.js';
 import { canForkSess } from './ctx-shell.js';   // #4135 — 세션 복제 가능 판정(우클릭 메뉴와 한 벌)
 import { forkOthers, openForkPopover } from './session-fork.js';
-import { refreshNodes, runPrefs } from './run-picker.js';
+import { refreshNodes, runNodes, runPrefs } from './run-picker.js';
 import { openMeModal, type MeModalOpts } from './me-modal.js';   // #1898 — 클래식에서 올라온 부팅이 [화면] 자리를 되연다
 import { bindOmniKey, omniOpen, setOmniHooks } from './omni.js';
 import { omniKeyHint } from '../lib/omni-chord.js';   // #5807 맨 윗줄 맨 왼쪽 단추가 검색일 때의 단축키 이름 — 검색칸 · 레일 [검색] 칸과 같은 이름
@@ -1331,6 +1331,9 @@ async function loadData(opts?: { projects?: boolean }): Promise<void> {
     // ⚠ 실패를 '0건'으로 접지 않는다(null 로 구분) — 아래 '직전 목록 유지' 주석.
     api('/api/ui/terminal/sessions?includeProjects=1', { revalidate: true }).then((d) => (d && d.sessions) || []).catch(() => null),
     api('/api/ui/v6/sessions?limit=' + (wantDeepLogs ? LOGS_DEEP : LOGS_SHALLOW), { revalidate: true }).then((d) => { noteTruncated(!!(d && d.truncated)); return (d && d.sessions) || []; }).catch(() => null),
+    // #6314 — 실행 노드 platform 표를 세션 목록과 같이 채운다(Windows pane 제외이 첫 렌더에서 맞게).
+    //  결과는 안 쓴다 — runNodes → rememberNodePlatforms 부작용만 필요하다. 실패해도 세션 목록은 그린다.
+    runNodes().catch(() => []),
   ]);
   let projects = data.projects;
   if (Array.isArray(pj)) {

@@ -3476,11 +3476,12 @@ function codexWheelInput(): 'mouse' | 'page' | null {
   const codexPane = /(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd)
     || (st.mux === 'tmux' && st.cmd === 'box-spawn' && TERM_UI.harness === 'codex');
   if (codexPane) return paneMouseKnown(st) && !st.mouseOn ? 'page' : 'mouse';
-  // psmux는 코덱스 시작 중 하위 프로세스인 git을 보고할 수 있다.
-  // 이때도 코덱스 세션의 전체 화면이 마우스를 추적 중이면 휠을 보낸다.
-  if (st.mux === 'psmux' && st.mouseOn && TERM_UI.harness === 'codex'
-    && /(?:^|[\\/])git(?:-remote-https?)?(?:\.exe)?$/i.test(st.cmd)) return 'mouse';
-  return null;
+  if (st.mux !== 'psmux' || TERM_UI.harness !== 'codex') return null;
+  // Windows에서 psmux가 코덱스의 상주 보조 프로세스를 보고할 수 있다.
+  // 재접속 직후 브라우저에 마우스 추적 상태가 없어도 방향키 폴백을 막는다.
+  if (/(?:^|[\\/])codex-code-mode-host(?:\.exe)?$/i.test(st.cmd)) return st.mouseOn ? 'mouse' : 'page';
+  // Git 이름은 다른 프로그램도 쓸 수 있으므로 마우스 추적이 보고될 때만 휠을 보낸다.
+  return st.mouseOn && /(?:^|[\\/])git(?:-remote-https?)?(?:\.exe)?$/i.test(st.cmd) ? 'mouse' : null;
 }
 
 let lastCodexPageScroll = { at: -Infinity, direction: 0 };

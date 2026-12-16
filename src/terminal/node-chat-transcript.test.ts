@@ -43,6 +43,27 @@ test("rollout이 아직 없으면 빈 성공이 아니라 null로 구분한다",
   assert.equal(got, null);
 });
 
+test("꺼진 PC 기록도 모든 청크에 같은 저장 메타와 검증된 대화 id를 쓴다", async () => {
+  const bytes = Buffer.from(raw);
+  const stored = { harness: "codex", dir: "C:\\Users\\USER\\workspace", owner: "wonjoon-jang" };
+  let calls = 0;
+  const got = await readNodeTranscript({
+    nodeId: "pc", sessionId: "box-stopped", threadId: "01a0a3f3-8e21-7b41-a203-8b58dfbca1c5",
+    harness: "codex", stored, query: {}, chunkBytes: 41,
+    rpc: async (_node, op, args) => {
+      calls++;
+      assert.equal(op, "chatTranscriptStored");
+      assert.deepEqual(args.session, stored);
+      assert.equal(args.threadId, "01a0a3f3-8e21-7b41-a203-8b58dfbca1c5");
+      const offset = Number(args.offset), len = Number(args.len);
+      const part = bytes.subarray(offset, offset + len);
+      return { found: true, size: bytes.length, offset, data: part.toString("base64"), eof: len > 0 && offset + part.length === bytes.length };
+    },
+  });
+  assert.ok(calls > 2);
+  assert.ok(got?.ndjson.includes("MAC_CODEX_3982_FOLLOWUP"));
+});
+
 test("원격 Claude JSONL을 그대로 전달해 /model 결과를 화면이 관측할 수 있게 한다", async () => {
   const uuid = "4e2e9a14-34aa-45ca-b061-c8a97465ff0e";
   const bytes = Buffer.from([

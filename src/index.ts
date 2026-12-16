@@ -15,6 +15,8 @@ import { bearerWithResourceMetadata } from "./auth/http-auth.js";
 import { oauthAuthorizationServer, clientSecretGate } from "./org/auth/oauth-router.js";
 import { registerOAuthConsent } from "./org/auth/oauth-consent.js";
 import { itemsPool } from "./db/client.js";
+import { startGatewayMonitor } from "./ops/gateway-monitor.js";
+import { takePaneStats } from "./terminal/phase.js";
 import { cronConcurrencySnapshot } from "./scheduler/engine.js";
 import { buildToolCandidates, registry } from "./capabilities/index.js";
 import { installTenantBinding } from "./db/tenant-binding-boot.js";
@@ -438,6 +440,7 @@ const server = app.listen(PORT, BIND_HOST, () => {
   logger.info(`Lively gateway listening on ${BIND_HOST}:${PORT}/mcp`);
   // 부팅 하우스키핑(#1313 R17) — 종전 이 콜백의 ~120줄 .then 체인. 스텝 선언(이름·게이트·순서)·스키마 직렬
   //  체인(boot/schemas.ts)·LIVELY_NO_SCHEDULER 게이트 단일 판정은 전부 boot/housekeeping.ts 소유.
+  server.once("close", startGatewayMonitor(itemsPool, takePaneStats));
   runBootHousekeeping({ app, server, verifier });
 });
 applyServerTimeouts(server);

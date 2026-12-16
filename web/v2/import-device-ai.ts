@@ -5,7 +5,10 @@ import { boundElsewhere, readComputerState, type ComputerState } from '../lib/co
 import { CENTRAL_DEVICE, deviceLogin, readImportDevices, visibleImportDevices, type ImportDevice } from '../lib/import-devices.js';
 import { computerBridge } from './me-computer.js';
 import { openMeModal } from './me-modal.js';
+import { deviceTabSlider } from './import-device-slider.js';
 import { mountAiList, type AiAccountRow, type AiList, type AiListHooks } from './onboarding-ai.js';
+
+let deviceListCount = 0;
 
 /** Lists and their panels stay mounted per device, so changing selection never restarts login. */
 export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hooks: AiListHooks): AiList & { destroy(): void } {
@@ -17,24 +20,47 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
   let facts: Promise<void> | null = null;
   const lists = new Map<string, { host: HTMLElement; list: AiList; observer: MutationObserver }>();
   const alive = (): boolean => !stopped && hooks.alive();
+  const tabId = (id: string): string => tabsId + '-' + encodeURIComponent(id);
+  const tabsId = 'import-ai-' + (++deviceListCount);
+  const row = el('div', { class: 'cnh-device-tabs', role: 'tablist', 'aria-label': 'AI를 연결할 기기' }) as HTMLElement;
+  const more = el('button', { type: 'button', class: 'cnh-device-more', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }) as HTMLButtonElement;
+  const slider = deviceTabSlider(row);
+  let menu: HTMLElement | null = null;
+  let menuDevices: string | null = null;
+  const closeMenu = (focus = false): void => {
+    menu?.remove();
+    menu = null;
+    menuDevices = null;
+    more.setAttribute('aria-expanded', 'false');
+    if (focus) more.focus();
+  };
+  const openMenu = (box: HTMLElement): void => {
+    closeMenu();
+    menu = box;
+    selector.append(box);
+    more.setAttribute('aria-expanded', 'true');
+    box.querySelector<HTMLElement>('button, a')?.focus();
+  };
   const manage = (): void => openMeModal({ tab: 'computer' });
   const add = (): void => {
-    selector.querySelector('.cnh-device-menu')?.remove();
     const box = el('div', { class: 'cnh-device-menu', role: 'dialog', 'aria-label': '다른 컴퓨터 더하기' },
       el('b', { text: '다른 컴퓨터 더하기' }),
       el('p', { text: '그 컴퓨터에 Lively 앱을 설치하고 같은 계정으로 로그인하면 여기에 나타나요.' }),
       el('a', { class: 'btn btn-sm', href: 'https://app.lvly.io/download', target: '_blank', rel: 'noopener', text: '앱 받기' }),
       el('button', { type: 'button', class: 'btn btn-sm', text: '설치 링크 복사', onclick: () => { void navigator.clipboard.writeText('https://app.lvly.io/download'); } }),
-      el('button', { type: 'button', class: 'btn btn-sm', text: '닫기', onclick: () => box.remove() }));
-    selector.append(box);
+      el('button', { type: 'button', class: 'btn btn-sm', text: '닫기', onclick: () => closeMenu(true) })) as HTMLElement;
+    openMenu(box);
   };
+  const supportsImport = (key: string): boolean => key === 'claude' || key === 'codex';
   const rowsFor = (d: ImportDevice): AiAccountRow[] => AI_ORDER.map((key) => {
     const a = accounts.find((r) => r.key === key);
     const installed = d.central ? a?.installed ?? null : d.harnesses ? d.harnesses.includes(key) : null;
-    const loggedIn = d.central ? a?.loggedIn ?? null : deviceLogin(d, key);
+    const preparing = !d.central && !supportsImport(key);
+    const loggedIn = preparing ? null : d.central ? a?.loggedIn ?? null : deviceLogin(d, key);
     return { ...a, key, label: a?.label || AI_BRAND[key] || key, loggedIn, pc: null,
-      pending: d.central ? a?.pending : false, disabled: !d.online || (d.central && (!a || installed === false)),
-      statusText: !d.online ? '꺼져 있어요' : installed === false ? '설치가 필요해요' : loggedIn === null ? '연결 상태 확인 안 됨' : loggedIn ? '연결됨' : '',
+      pending: d.central ? a?.pending : false, disabled: preparing || !d.online || (d.central && (!a || installed === false)),
+      action: preparing ? 'preparing' : !d.central && installed === true ? 'login' : undefined,
+      statusText: preparing || loggedIn ? '' : !d.online ? '꺼져 있어요' : installed === false ? '설치가 필요해요' : loggedIn === null ? '연결 상태 확인 안 됨' : d.central ? undefined : '',
     };
   });
   const guidance = (d: ImportDevice, a: AiAccountRow): AiLoginPanel => {
@@ -48,18 +74,24 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     return { panel, run() { /* Guidance never runs a central login on behalf of another PC. */ } };
   };
   const current = (id: string): ImportDevice | undefined => devices.find((d) => d.id === id);
-  const show = (id: string): void => {
-    selected = id;
-    for (const [key, entry] of lists) { entry.host.hidden = key !== id; if (key !== id) entry.list.close?.(); }
+  const show = (id: string, previous?: DOMRect): void => {
     const d = current(id);
     if (!d) return;
+    selected = id;
+    for (const [key, entry] of lists) { entry.host.hidden = key !== id; if (key !== id) entry.list.close?.(); }
     let entry = lists.get(id);
     if (!entry) {
-      const listHost = el('div', { class: 'ob-opt-cards ob-ai cnh-device-cards', 'data-device': id }) as HTMLElement;
+      const listHost = el('div', { class: 'ob-opt-cards ob-ai cnh-device-cards', id: tabId(id) + '-cards', role: d.central ? null : 'tabpanel', 'aria-labelledby': d.central ? null : tabId(id), 'data-device': id }) as HTMLElement;
       host.append(listHost);
+      let firstPaint = true;
       const list = mountAiList(listHost, { ...hooks, fixedCards: true, probe: d.central, alive,
-        onLogin: (key) => hooks.onLogin?.(key, d.central) ?? false,
-        loadRows: async () => { await loadFacts(); return rowsFor(current(id) || { ...d, online: false }); },
+        onLogin: (key, central) => hooks.onLogin?.(key, central || d.central, !central) ?? false,
+        loadRows: async () => {
+          // The selector already has device facts when a tab first opens.
+          if (firstPaint) firstPaint = false;
+          else await loadFacts();
+          return rowsFor(current(id) || { ...d, online: false });
+        },
         createPanel: (a, reload) => {
           const target = current(id);
           if (!target?.online || a.disabled) return guidance(target || { ...d, online: false }, a);
@@ -90,41 +122,104 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       });
       observer.observe(listHost, { childList: true, subtree: true });
       entry = { host: listHost, list, observer }; lists.set(id, entry);
+    } else {
+      void entry.list.reload();
     }
     entry.host.hidden = false;
     entry.host.dataset.offline = String(!d.online);
-    void entry.list.reload();
-    paintSelector();
+    paintSelector(previous);
   };
-  const deviceButton = (d: ImportDevice): HTMLElement => {
-    const keys = AI_ORDER.filter((k) => (d.central ? accounts.find((a) => a.key === k)?.loggedIn : deviceLogin(d, k)) === true);
+  const deviceButton = (d: ImportDevice, inMenu = false): HTMLButtonElement => {
+    const keys = rowsFor(d).filter(a => a.loggedIn === true).map(a => a.key);
     const unknown = d.online && rowsFor(d).some((a) => !a.disabled && a.loggedIn === null && (d.central ? a.installed !== false : d.harnesses === null || d.harnesses.includes(a.key)));
     const status = !d.online ? '꺼져 있어요' : keys.length ? `${keys.length}개 연결` : unknown ? '연결 상태 확인 안 됨' : '연결된 AI 없음';
     const logos = el('span', { class: 'cnh-device-logos', 'aria-hidden': 'true' }) as HTMLElement;
     for (const key of keys) { const logo = el('i') as HTMLElement; logo.innerHTML = AI_LOGO[key] || ''; logos.append(logo); }
-    return el('button', { type: 'button', class: 'cnh-device', role: 'tab', 'aria-selected': String(d.id === selected), title: `${d.name} · ${status}`, onclick: () => show(d.id) },
-      el('span', { class: 'cnh-device-dot', 'data-online': String(d.online), 'aria-hidden': 'true' }),
+    return el('button', { type: 'button', class: 'cnh-device', 'data-device-id': d.id, role: inMenu ? null : 'tab',
+      id: inMenu ? null : tabId(d.id), 'aria-controls': !inMenu && lists.has(d.id) ? tabId(d.id) + '-cards' : null,
+      'aria-selected': inMenu ? null : String(d.id === selected), tabindex: inMenu || d.id === selected ? '0' : '-1', title: `${d.name} · ${status}`,
+      onclick: (event: MouseEvent) => {
+        if (d.id === selected) return;
+        const previous = event.detail > 0 ? slider.beforePointerSelection() : undefined;
+        if (inMenu) closeMenu();
+        show(d.id, previous);
+        if (inMenu) row.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
+      } },
       el('span', { class: 'cnh-device-text' }, el('b', { text: d.local ? '이 컴퓨터' : d.name }),
-        el('span', { class: 'cnh-device-status' }, logos, status)),
-    ) as HTMLElement;
+        el('span', { class: keys.length ? 'cnh-device-status cnh-device-connected' : 'cnh-device-status' }, logos, el('span', { class: 'cnh-device-status-label', text: status }))),
+    ) as HTMLButtonElement;
   };
-  function paintSelector(): void {
-    const visible = visibleImportDevices(devices, selected), hidden = devices.filter((d) => !visible.includes(d));
+  function paintSelector(previous?: DOMRect): void {
+    const computers = devices.filter(d => !d.central);
+    const candidates = visibleImportDevices(computers, selected);
+    const width = selector.clientWidth;
+    const capacity = width >= 530 ? 4 : width >= 405 ? 3 : width >= 270 ? 2 : 1;
+    const visible = candidates.slice(0, capacity);
+    const selectedDevice = current(selected);
+    if (selectedDevice && !selectedDevice.central && !visible.includes(selectedDevice)) visible[visible.length - 1] = selectedDevice;
+    const hidden = computers.filter(d => !visible.includes(d));
+    const menuVersion = JSON.stringify(hidden.map(d => [d.id, d.name, d.online, d.harnesses, d.logins]));
+    if (menuDevices !== null && menuDevices !== menuVersion) closeMenu(menu?.contains(document.activeElement));
     const chosen = current(selected);
-    const connected = chosen ? rowsFor(chosen).filter((a) => a.loggedIn === true).map((a) => AI_BRAND[a.key] || a.label) : [];
-    host.dataset.deviceStatus = chosen ? !chosen.online ? `${chosen.name}이 꺼져 있어요` : connected.length ? `${chosen.local ? '이 컴퓨터' : chosen.name} · ${connected.join(' · ')}` : '하나만 있으면 됩니다' : '';
-    const head = host.closest('[data-sec="ai"]')?.querySelector('.cnh-ph-r');
-    if (head) head.textContent = host.dataset.deviceStatus || '';
-    const row = el('div', { class: 'cnh-device-tabs', role: 'tablist', 'aria-label': 'AI를 연결할 기기' }, ...visible.map(deviceButton));
-    selector.replaceChildren(row, el('button', { type: 'button', class: 'cnh-device-more', text: hidden.length ? `+${hidden.length}대 더` : '+', 'aria-label': '다른 기기 보기', onclick: () => {
+    const buttons = visible.map(d => {
+      const fresh = deviceButton(d);
+      const prior = row.querySelector<HTMLButtonElement>(`[data-device-id="${CSS.escape(d.id)}"]`);
+      if (!prior) {
+        if (chosen?.central && d === visible[0]) fresh.tabIndex = 0;
+        return fresh;
+      }
+      prior.setAttribute('aria-selected', String(d.id === selected));
+      if (lists.has(d.id)) prior.setAttribute('aria-controls', tabId(d.id) + '-cards');
+      prior.tabIndex = d.id === selected || (chosen?.central && d === visible[0]) ? 0 : -1;
+      prior.title = fresh.title;
+      if (prior.innerHTML !== fresh.innerHTML) prior.replaceChildren(...fresh.childNodes);
+      return prior;
+    });
+    if (!row.isConnected) selector.replaceChildren(row, more);
+    const focused = row.contains(document.activeElement) ? document.activeElement : null;
+    const old = Array.from(row.querySelectorAll<HTMLButtonElement>('.cnh-device'));
+    let cursor: Element | null = old[0] || null;
+    for (const button of buttons) {
+      if (button !== cursor) row.insertBefore(button, cursor);
+      cursor = button.nextElementSibling;
+    }
+    for (const button of old) if (!buttons.includes(button)) button.remove();
+    const selectedTab = buttons.find(button => button.dataset.deviceId === selected) || null;
+    if (focused && document.activeElement !== focused) {
+      const nextFocus = buttons.find(button => button === focused) || selectedTab;
+      nextFocus?.focus({ preventScroll: true });
+    }
+    more.textContent = hidden.length ? `+${hidden.length}대 더` : '+';
+    more.setAttribute('aria-label', hidden.length ? `다른 기기 ${hidden.length}대 보기` : '다른 컴퓨터 더하기');
+    more.onclick = () => {
+      if (menu) { closeMenu(true); return; }
       if (!hidden.length) { add(); return; }
-      selector.querySelector('.cnh-device-menu')?.remove();
-      const menu = el('div', { class: 'cnh-device-menu', role: 'dialog', 'aria-label': '다른 기기' }, ...hidden.map(deviceButton),
+      openMenu(el('div', { class: 'cnh-device-menu', role: 'dialog', 'aria-label': '다른 기기' }, ...hidden.map(d => deviceButton(d, true)),
         el('button', { type: 'button', class: 'btn btn-sm', text: '다른 컴퓨터 더하기', onclick: add }),
-        el('button', { type: 'button', class: 'btn btn-sm', text: '기기 관리', onclick: manage }),
-        el('button', { type: 'button', class: 'btn btn-sm', text: '닫기', onclick: () => menu.remove() })); selector.append(menu);
-    } }));
+        el('button', { type: 'button', class: 'btn btn-sm', text: '기기 관리', onclick: () => { closeMenu(); manage(); } }),
+        el('button', { type: 'button', class: 'btn btn-sm', text: '닫기', onclick: () => closeMenu(true) })) as HTMLElement);
+      menuDevices = menuVersion;
+    };
+    slider.select(selectedTab, previous);
   }
+  const resize = new ResizeObserver(() => { if (alive() && row.isConnected) paintSelector(); });
+  resize.observe(selector);
+  const menuKeydown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape' && menu) { event.stopPropagation(); closeMenu(true); }
+  };
+  selector.addEventListener('keydown', menuKeydown);
+  row.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = Array.from(row.querySelectorAll<HTMLButtonElement>('.cnh-device'));
+    const index = tabs.findIndex(button => button === event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+    const id = tabs[next].dataset.deviceId;
+    if (id && id !== selected) show(id);
+    tabs[next].focus({ preventScroll: true });
+  });
   const loadFacts = (): Promise<void> => {
     if (facts) return facts;
     facts = (async () => {
@@ -142,7 +237,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
         local.id = '@this'; local.local = true;
       }
       devices.push(central);
-      if (!current(selected)) selected = devices.find((d) => d.local)?.id || CENTRAL_DEVICE;
+      if (!current(selected)) selected = devices.find((d) => d.local)?.id || devices.find((d) => d.online)?.id || CENTRAL_DEVICE;
     })().finally(() => { facts = null; });
     return facts;
   };
@@ -155,6 +250,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       show(selected);
     })().catch(() => {
       if (!alive()) return;
+      closeMenu();
       selector.replaceChildren(el('span', { text: '기기 상태를 불러오지 못했어요.' }), el('button', { type: 'button', class: 'btn btn-sm', text: '다시 시도', onclick: () => { void reload(); } }));
     }).finally(() => { inflight = null; });
     return inflight;
@@ -171,12 +267,12 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
   };
   const timer = setInterval(() => { if (alive()) void reload(); }, 8000);
   const unsub = computerBridge()?.onChange(() => { void reload(); });
-  const keydown = (e: KeyboardEvent): void => { if (e.key === 'Escape') { lists.get(selected)?.list.close?.(); selector.querySelector('.cnh-device-menu')?.remove(); } };
+  const keydown = (e: KeyboardEvent): void => { if (e.key === 'Escape') { lists.get(selected)?.list.close?.(); closeMenu(); } };
   host.addEventListener('keydown', keydown);
   void reload();
   return { reload, row: (key) => accounts.find((a) => a.key === key) || null,
     close: () => lists.get(selected)?.list.close?.(),
     openCentral,
-    destroy() { stopped = true; for (const entry of lists.values()) entry.observer.disconnect(); clearInterval(timer); unsub?.(); host.removeEventListener('keydown', keydown); },
+    destroy() { stopped = true; resize.disconnect(); selector.removeEventListener('keydown', menuKeydown); closeMenu(); slider.destroy(); for (const entry of lists.values()) entry.observer.disconnect(); clearInterval(timer); unsub?.(); host.removeEventListener('keydown', keydown); },
   };
 }
