@@ -1342,7 +1342,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //   (v2/main.ts — `have !== want` → renderRoute). 그 재렌더는 터미널 iframe 을 파괴·재생성하므로 사람 눈에는
   //   «클로드 코드가 떴다가 하얘졌다가 다시 뜬다» 로 보인다(원준·상민 신고 2026-09-04, 실측으로 확인).
   //   서버는 이 값을 **이미 알고 있다**(위에서 프로젝트를 선생성하고 @box_project 까지 박았다) — 안 실을 이유가 없었다.
-  return { id, label, harness: harness.key, dir: target, autoApprove: !!input.autoApprove, owner: ownerId(user), owned: true, created: createdSec, attached: false, invites, flags: appliedFlags,
+  return { id, label, labelSource, harness: harness.key, dir: target, autoApprove: !!input.autoApprove, owner: ownerId(user), owned: true, created: createdSec, attached: false, invites, flags: appliedFlags,
     ...(input.projectId ? { projectId: Number(input.projectId) } : {}),
     ...(input.appId ? { appId: String(input.appId) } : {}),
     ...(chatRuntime ? { runtimeChoice: "chat" as const } : {}),

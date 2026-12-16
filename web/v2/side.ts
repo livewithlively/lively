@@ -49,6 +49,7 @@ import { builderModelFailed, builderModelNow, memberName, onBuilderModel, refres
 import { installedAppFace } from './glass-icon.js';   // #4769 앱 줄의 그림 = 그 앱의 얼굴
 import { catId as taxCatId, fixList as taxFixList, groupKeyOf as taxGroupKey, isArchived as taxArchived, isEmptyCat as taxEmpty, knowledgeOf as taxKnow } from '../lib/taxonomy-map.js';
 import { sessNameFace, type SessFace } from '../lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(머리줄과 같은 것)
+import { keepSessionLabel } from './sess-merge.js';
 import { SIDE_BOOT_BARS, sideTruthReady } from '../lib/side-boot.js';   // #3870 — 목록 · 숫자 · «없어요» 안내는 정본을 받은 뒤에만 그린다
 import { createFavSaver, listFavMsg } from '../lib/list-fav.js';   // #3870 — 리스트 즐겨찾기: 셸 ↔ 액자 알림 한 줄 · 연달아 누를 때의 저장 순서
 import { editHold } from '../lib/edit-hold.js';   // #3870 — 이름 칸이 열린 동안 목록을 다시 그리지 않고, 건너뛴 그리기는 끝난 뒤 갚는다
@@ -212,7 +213,9 @@ const isPast = isPastSess;
 const stLabel = (k: string): string => (SESS_STATES[k] ? SESS_STATES[k].label : k === 'log' ? '기록' : k);
 /** 세션 행에 쓸 글 — 규칙은 lib/sess-name.ts 한 벌이다(세션 머리줄도 같은 것을 부른다, #3870). */
 export function sessText(s: Sess, projName: string): SessFace {
-  return sessNameFace({ label: s.label, work: sessWork(s, projName), harness: s.raw && s.raw.harness, human: !!s.raw && s.raw.labelSource === 'human' }, projName);
+  return sessNameFace({ id: s.id, label: s.label, labelSource: s.raw?.labelSource,
+    work: sessWork(s, projName), harness: s.raw?.harness, human: s.raw?.labelSource === 'human' },
+    keepSessionLabel(s) ? '' : projName);
 }
 // ★내 세션인가 — 얼굴(남의 세션 표시)과 보관(×)이 **같은 판정**을 써야 한다(상민님 2026-08-19:
 //  "윤상민 아바타 같은 게 있는데 왜 있는지 모르겠고, 그것 때문인지 x 버튼이 보이질 않음").
