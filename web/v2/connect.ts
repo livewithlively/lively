@@ -445,6 +445,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //   (관리자 전용으로 남는 것은 인원 관리와 인프라뿐 — 데이터베이스·게이트웨이 열쇠는 위에서 따로 admin 을 본다.)
   const isAdmin = hasScope('memory') || hasScope('admin');
   //  표에 없는 앱(관리자가 등록한 앱)은 다루는 것의 이름을 모른다 — 그때는 목적어를 빼고 말한다(«것을» 이라고 쓰지 않는다).
+  const registerToken = () => openToken(svc, reload, isAdmin && !viaToken && !viaOAuth);
   const noun = SCOPE_NOUN[svc.key] || '';
   const nounObj = noun ? `${noun}${eulReul(noun)} ` : '';
 
@@ -512,7 +513,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
       //  아직 이 앱을 직접 쓸 로그인이 없다 — 스위치는 되돌리고, 외부 동의(또는 토큰 창)로 보낸 뒤 돌아오면 다시 그린다.
       sw.checked = false;
       if (account) { sw.disabled = true; void startOAuth(svc, reload); }
-      else openToken(svc, reload);
+      else registerToken();
     } else if (canToggleTools) { void setTools(false); }
     else { sw.checked = true; void disconnect(); }
   };
@@ -548,7 +549,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //   스위치는 계정 길(account)로 가므로, 토큰 길은 옆의 버튼으로 연다(svcTokenForm — 호스트·헤더 형식은 CRED_KINDS 가 정한다).
   //   (#5999) 길 목록이 있는 앱은 서버가 길 하나를 정한다 — 토큰 길이면 위 «연결» 칸이 토큰을 받는다. 여기서 두 번째 길을 내밀지 않는다.
   if (!canToggleTools && PAT_ALWAYS.has(svc.key) && svc.token && !viaToken) {
-    readActs.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '개인 토큰으로 연결', onclick: () => openToken(svc, reload) }));
+    readActs.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '개인 토큰으로 연결', onclick: registerToken }));
   }
   //  쓰기 상자가 이 카드 «안»에 들어간다 — 연결은 하나인데 쓰기를 옆줄로 세우면 연결이 둘로 보인다(원준 2026-08-30).
   const writeBox = el('div');
@@ -609,7 +610,14 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   if (useOn) void paintWrite();   // 꺼져 있으면 쓰기 칸을 그리지 않는다(조회도 하지 않는다)
 
   // ── 연결 ② 「자료 가져오기」 줄 + 섹션 ② 설정 — 앱별 어댑터. 없는 앱도 칸을 비우지 않는다. ──
-  const onCollect: CollectState = () => { /* 목차가 사라져 더 알릴 곳이 없다 — 줄 자체가 상태다 */ };
+  const distillHost = el('div');
+  // 처음 그릴 때와 수집 범위가 바뀔 때 모두 다시 읽는다. 구글은 한 서비스만 추가해도 전체 스위치는 그대로다.
+  let version = 0;
+  const onCollect: CollectState = () => {
+    const current = ++version;
+    void paintDistillRow(distillHost, svc.key, svc.label, isAdmin, () => current === version);
+  };
+  onCollect('', false);
   const unit = COLLECT_UNIT[svc.key];
   let collect: CollectFace;
   //  ⚠ 자료 가져오기를 «직접 사용» 축에 매달지 않는다 — 근거가 달라 어긋난다(#2202 실측: 수집기가 돌고 있는데 화면은 «꺼짐»).
@@ -689,14 +697,11 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     ? () => { void startOAuth(svc, reload); }
     : () => { const c = collectSwitch(); if (c && !c.checked) c.click(); else toCollect(); };
   const parts = connApp ? routeParts(connApp, {
-    startAppConnect, toCollect, openToken: svc.token ? () => openToken(svc, reload) : null, reload, canManage: isAdmin,
+    startAppConnect, toCollect, openToken: svc.token ? registerToken : null, reload, canManage: isAdmin,
     aiConnect: opts.ai ? () => opts.ai!.connect() : null,
     aiVia: opts.aiVia ?? null,   // (#5999) ChatGPT 길의 [ChatGPT 로 연결] — 이미 이어진 앱의 상세에도 온다(opts.ai 와 따로)
     loginFirst: opts.loginFirst ?? null,
   }) : null;
-  //  «지식으로 정리» — 이 앱의 정리 규칙(증류기)이 있을 때만 줄이 선다. 워크스페이스 설정이라 관리 권한이 있는 사람만 켜고 끈다.
-  const distillHost = el('div');
-  void paintDistillRow(distillHost, svc.key, svc.label, isAdmin);
   //  모을 범위 — 줄 아래에 접어 둔다. 범위를 정해야 시작하는 상태면 펴 둔다.
   const needScope = !!connApp && Array.isArray(connApp.routes) && connApp.routes.some((r) => r.state === 'set_scope');
   const scopeBox = el('details', { class: 'cn-rt-more', id: 'cn-collect-sect', ...(needScope ? { open: 'open' } : {}) },
@@ -734,47 +739,52 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     more));
 }
 
-/** 앱 → 그 앱의 정리 규칙(증류기) 키. 깃허브·깃랩·리니어는 «이슈 대화» 규칙 하나를 함께 쓴다(서버 distill/github-preset). */
-const APP_DISTILLER: Readonly<Record<string, { key: string; shared?: string }>> = {
-  figma: { key: 'figma-comments' }, zotero: { key: 'zotero-papers' },
-  github: { key: 'issue-threads', shared: '깃허브 · 깃랩 · 리니어가 함께 쓰는 규칙이에요.' },
-  gitlab: { key: 'issue-threads', shared: '깃허브 · 깃랩 · 리니어가 함께 쓰는 규칙이에요.' },
-  linear: { key: 'issue-threads', shared: '깃허브 · 깃랩 · 리니어가 함께 쓰는 규칙이에요.' },
+// 서버 importDraft와 같은 키다. 구글은 서비스마다 독립이고 이슈 앱 세 곳은 규칙 하나를 쓴다.
+type AppDistiller = { key: string; verb?: string; note?: string };
+const issueRules = [{ key: 'issue-threads', note: '깃허브 · 깃랩 · 리니어가 함께 쓰는 규칙이에요.' }];
+const APP_DISTILLER: Readonly<Record<string, AppDistiller[]>> = {
+  github: issueRules, gitlab: issueRules, linear: issueRules,
+  figma: [{ key: 'figma-comments' }], zotero: [{ key: 'zotero-papers' }],
+  slack: [{ key: 'slack-threads' }], outlook: [{ key: 'outlook-threads' }],
+  notion: [{ key: 'notion-documents', note: 'AI로 모은 노션 자료만 정리해요. 직접 연결한 페이지는 바로 지식에 들어가요.' }],
+  google: [{ key: 'gmail-threads', verb: '지메일을 지식으로 정리' },
+    { key: 'gdrive-documents', verb: '드라이브 문서를 지식으로 정리' }],
 };
 
-/**
- * (#5999 결정 4) «지식으로 정리» 한 줄 — 가져온 자료를 지식으로 정리하는 규칙을 켜고 끈다.
- *  그 앱의 규칙이 아직 없으면(자료 가져오기를 켠 적이 없다) 줄을 세우지 않는다 — 켜면 그때 생긴다. 전용 규칙이 없는 앱(슬랙 · 구글 · 노션 ·
- *  아웃룩)은 워크스페이스의 공통 정리 규칙이 맡아서 여기 줄이 없다. 세부(기준 · 실행 계정 · 공개범위)는 [수집 · 증류] 화면이 맡는다.
- */
-async function paintDistillRow(host: HTMLElement, app: string, label: string, canManage: boolean): Promise<void> {
-  const spec = APP_DISTILLER[app];
-  if (!spec) return;
-  let d: any = null;
-  try {
-    const r: any = await api('/api/ui/org/distillers');
-    d = ((r && r.distillers) || []).find((x: any) => x && x.key === spec.key) || null;
-  } catch (_) { d = null; }
-  if (!d) return;
-  const on = d.enabled === true;
-  const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': '지식으로 정리' }) as HTMLInputElement;
-  sw.checked = on;
-  sw.disabled = !canManage;
-  sw.onchange = async () => {
-    sw.disabled = true;
-    try {
-      await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ key: spec.key, enabled: sw.checked }) });
-      toast(sw.checked ? `이제 ${label}에서 가져온 자료를 지식으로 정리해요` : '정리를 껐어요 — 자료는 계속 가져오고, 지식으로는 만들지 않아요');
-    } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
-    void paintDistillRow(host, app, label, canManage);
-  };
-  host.replaceChildren(actRow({
-    kind: 'collect', verb: '지식으로 정리',
-    detail: uiText((on ? `${label}에서 가져온 자료를 읽고 남길 것만 지식으로 정리해요.` : '꺼져 있어요 — 자료는 쌓이지만 지식으로 정리하지 않아요.')
-      + (spec.shared ? ` ${spec.shared}` : '') + (canManage ? '' : ' 워크스페이스 관리 권한이 있는 사람이 켜고 꺼요.')),
-    on, sw,
-    pill: on ? { text: '켜짐', cls: 'cn-pill-team', ic: 'team' } : { text: '꺼짐', cls: 'cn-pill-off' },
-  }));
+async function paintDistillRow(host: HTMLElement, app: string, label: string, canManage: boolean, current: () => boolean): Promise<void> {
+  const specs = APP_DISTILLER[app];
+  if (!specs) return;
+  let rules;
+  try { rules = (await api('/api/ui/org/distillers')).distillers; } catch { return; }
+  if (!current() || !Array.isArray(rules)) return;
+  const rows: HTMLElement[] = [];
+  for (const spec of specs) {
+    const d = rules.find(x => x?.key === spec.key);
+    if (!d) continue;
+    const on = d.enabled === true;
+    const verb = spec.verb ?? '지식으로 정리';
+    const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': verb }) as HTMLInputElement;
+    sw.checked = on;
+    sw.disabled = !canManage;
+    sw.onchange = async () => {
+      sw.disabled = true;
+      try {
+        const result = await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ key: spec.key, enabled: sw.checked }) });
+        if (sw.checked && result?.job_plan?.uncovered) toast('규칙을 켰지만 실행 예약이 없어요. 수집 · 증류에서 예약을 확인해 주세요.');
+        else toast(sw.checked ? '워크스페이스의 정리 규칙을 켰어요' : '이 정리 규칙만 껐어요. 자료는 계속 가져와요.');
+      } catch (e: any) { sw.checked = on; toast(e?.message || '바꾸지 못했습니다', true); }
+      sw.disabled = !canManage;
+      await paintDistillRow(host, app, label, canManage, current);
+    };
+    rows.push(actRow({
+      kind: 'collect', verb,
+      detail: uiText((spec.note ? spec.note + ' ' : (spec.verb ? '' : label + '에서 가져온 자료에 적용해요. ')) +
+        '워크스페이스 전체에 적용되는 규칙이에요.' + (canManage ? '' : ' 관리 권한이 있어야 바꿀 수 있어요.')),
+      on, sw,
+      pill: on ? { text: '켜짐', cls: 'cn-pill-team', ic: 'team' } : { text: '꺼짐', cls: 'cn-pill-off' },
+    }));
+  }
+  host.replaceChildren(...rows);
 }
 
 // ── 자료 가져오기(#1881) — 슬랙 수집을 토글 하나로. 상태·토글·비공개 채널 안내를 한 카드에. ──
@@ -1581,9 +1591,9 @@ async function startOAuth(svc: Svc, reload: () => void): Promise<void> {
   } catch (e: any) { toast((e && e.message) || '연결을 시작하지 못했습니다', true); }
 }
 
-function openToken(svc: Svc, reload: () => void): void {
+function openToken(svc: Svc, reload: () => void, initialImport = false): void {
   const body = el('div', { style: 'min-width:460px; max-width:560px' });
   const back = overlay(svc.label + ' 토큰 등록', body);
   document.body.append(back);
-  body.replaceChildren(svcTokenForm(String(svc.token), () => { back.remove(); reload(); }));
+  body.replaceChildren(svcTokenForm(String(svc.token), () => { back.remove(); reload(); }, initialImport));
 }

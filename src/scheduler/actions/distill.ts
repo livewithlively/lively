@@ -62,7 +62,8 @@ export async function runDistillHeadless(params: Record<string, unknown>, jobId:
 }
 
 async function enqueueBatches(params: Record<string, unknown>, jobId: string, createdBy: string | null): Promise<{ status: string; summary: unknown }> {
-  const pick = await pickDistillerBatch(params, { one: false, record: true });
+  const inherited = await resolveJobRunner(params.requester, createdBy);
+  const pick = await pickDistillerBatch(params, { one: false, inherited, record: true });
   if (pick.error) return { status: "error", summary: { error: pick.error } };
   const laneErrors = pick.laneErrors?.length ? { lane_errors: pick.laneErrors } : {};
   if (pick.skipped) return { status: "ok", summary: { skipped: pick.skipped, ...laneErrors } };
@@ -135,8 +136,9 @@ export interface DistillRunPlan {
  *   바꾸지 않는다. 다만 그걸 **돌린 뒤에야** 알 수 있었다 — 고객사 첫 세팅에서 레인 하나를 시범으로 돌리자 슬랙 자료 50건이 기본 기준 배치로
  *   붙어 나가 손으로 취소했다. 판정은 실행과 같은 pickDistillerBatch 하나다. 안내용 판정을 따로 두면 말과 실행이 갈린다.
  */
-export async function planDistillRun(action: string, params: Record<string, unknown>): Promise<DistillRunPlan> {
-  const pick = await pickDistillerBatch(params, { one: action === "distill_sources", record: false });
+export async function planDistillRun(action: string, params: Record<string, unknown>, createdBy: string | null = null): Promise<DistillRunPlan> {
+  const inherited = action === "distill_sources_headless" ? await resolveJobRunner(params.requester, createdBy) : undefined;
+  const pick = await pickDistillerBatch(params, { one: action === "distill_sources", inherited, record: false });
   const lanes = pick.batches.filter((b) => b.key).map((b) => ({ distiller: String(b.key), sources: b.ids.length, backlog: b.backlog }));
   const fallback = pick.batches.find((b) => !b.key);
   let unassigned: DistillRunPlan["unassigned"] = null;
@@ -184,11 +186,21 @@ async function onboardingHoldsDistill(): Promise<boolean> {
   }
 }
 
+// 기본 메일함은 «나만»이다. 예약으로 실행할 때에 한해 그 회차의 실제 실행 계정으로 먼저 읽는다.
+// 한 번 정한 값을 배치에도 실어 조회와 실행 사이에 설정이 바뀌어도 다른 계정으로 보내지 않는다.
+// 세션 주입과 다른 기존 규칙의 공개 자료 기본값은 유지한다.
+export function mailLaneForRun(d: DistillerRow, inherited?: string): DistillerRow {
+  if (!inherited || d.requester?.trim()) return d;
+  const mail = (d.key === "gmail-threads" && d.match_system === "gmail")
+    || (d.key === "outlook-threads" && d.match_system === "outlook");
+  return mail ? { ...d, requester: inherited } : d;
+}
+
 // 이번 실행에서 돌릴 증류기·배치를 정한다.
 //  · params.distiller 지정 → 그 하나(없으면 error — 오타를 조용히 삼키지 않는다).
 //  · 미지정 → enabled 증류기 전부(배정 순서). one=true 면 그중 잔량 있는 첫 하나만.
 //  · 증류기가 하나도 등록 안 됐으면 **구 전역 동작으로 폴백**(기존 잡 무중단 + 증류기 설정 전에도 바로 쓸 수 있게).
-async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: boolean; record: boolean }):
+async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: boolean; inherited?: string; record: boolean }):
   Promise<{ batches: DistillBatch[]; considered: number; error?: string; skipped?: string; claiming?: DistillerRow[]; laneErrors?: LaneError[] }> {
   //  (#5167) 처음 설정을 막 끝낸 사람이 있고 리브가 아직 정리 지시를 안 받았으면 쉰다 — 기본 증류가 올린 파일을 카테고리 없이 먼저
   //   집으면 리브가 세울 레인이 빈손이 된다(org/liv/setup-status.ts 머리말). 리브가 지시를 받거나(distill_at) 하루가 지나면 풀린다.
@@ -209,8 +221,9 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
 
   const ref = typeof params.distiller === "string" ? params.distiller.trim() : "";
   if (ref) {
-    const d = await getDistiller(ref);
-    if (!d) return { batches: [], considered: all.length, error: `증류기 '${ref}' 없음 — [AI 맥락 ▸ 자료 증류기]에서 확인하세요.` };
+    const rule = await getDistiller(ref);
+    if (!rule) return { batches: [], considered: all.length, error: `증류기 '${ref}' 없음 — [AI 맥락 ▸ 자료 증류기]에서 확인하세요.` };
+    const d = mailLaneForRun(rule, opt.inherited);
     //  자격 실패로 자동 정지된 레인은 오류가 아니라 대기다 — error 로 돌려주면 크론 브레이커가 연속 실패로 세어
     //   전용 잡까지 꺼 버리고, 사람이 레인만 다시 켜면 잡은 꺼진 채 남는다.
     if (isAutoDisabledLane(d)) return { batches: [], considered: 1, skipped: `레인 '${ref}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 레인을 켜세요` };
@@ -257,7 +270,8 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   const { servedDistillers } = await import("../../org/distill/ensure-job.js");
   const serve = servedDistillers(enabled, await dedicatedDistillersSafe());
   const { collectLaneBatches } = await import("../../org/distill/lanes.js");
-  const { batches, laneErrors, allFailed } = await collectLaneBatches<DistillerRow, DistillBatch>(serve, (d) => d.key, async (d) => {
+  const { batches, laneErrors, allFailed } = await collectLaneBatches<DistillerRow, DistillBatch>(serve, (d) => d.key, async (rule) => {
+    const d = mailLaneForRun(rule, opt.inherited);
     const inbox = oneAudienceGroup(await listDistillerInbox(d, all));   // #4824 같은 대상끼리
     // 이 스레드에 이미 있는 지식(#1289) — 답글만 혼자 온 배치가 부모 지식을 못 찾아 파편을 만드는 걸 막는다.
     const threadKn = await listThreadKnowledge(inbox);

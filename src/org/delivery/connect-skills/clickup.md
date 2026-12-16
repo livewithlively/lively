@@ -26,6 +26,7 @@
 
 - 리스트 목록: `org_collect_scope_options { system:"clickup" }`.
 - 비우면 **첫 번째 클릭업 워크스페이스의 모든 리스트**를 가져온다. 토큰이 여러 워크스페이스에 속해 있어도 첫 번째만 본다 — 다른 워크스페이스가 필요하면 사람에게 그 사실을 말한다.
+- 첫 연결에서는 먼저 `org_clickup_collect` 로 확인한다. `collector_id` 가 있으면 꺼 둔 상태와 범위를 그대로 두고, 사람이 변경을 요청했을 때만 바꾼다. 새로 켤 때는 아래 입력에 `only_if_new:true` 를 함께 보내고, `kept:true` 면 기존 설정을 유지했다고 알린다.
 - 켜기: `org_clickup_collect_set { enabled:true, scope:{ include_list_ids:"901,902" } }` — 범위는 꼭 `scope` 안에. 빼고 싶은 리스트만 정하려면 `exclude_list_ids`.
   - ⚠ `_set {enabled:true}` 는 가져오기를 **부른 사람의 연결**로 바꾼다. `member` 가 이 사람이 아니면 먼저 말하고 동의를 받는다.
 

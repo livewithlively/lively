@@ -33,7 +33,7 @@ function memberApp(list: readonly Capability[], system: string, mail: boolean): 
   const set = cap(list, `org_${system}_collect_set`);
   return {
     plan: async (user, o) => memberAppPlan((await call(get, {}, user)) as { collector_id: number | null } | null, { mail, mailOk: o.mailOk }),
-    enable: (user, input) => call(set, input, user),
+    enable: (user, input) => call(set, { ...input, only_if_new: true }, user),
   };
 }
 

@@ -51,6 +51,7 @@ GitHub App 이 없거나 사람이 원할 때. 저장소를 고르는 화면이 
 - 저장소 목록: `org_collect_scope_options { system:"github" }`.
 - ⚠ **범위를 비우면 이 연결이 볼 수 있는 저장소 전부(비공개 포함)를 모은다.** 모은 자료는 워크스페이스 구성원 모두에게 보인다(공개범위 규칙을 따로 정하지 않았다면). 비우기 전에 이 사실을 말하고 확인받는다.
 - 저장소마다 모을지 당신이 고르고, PR 리뷰 대화·릴리스 노트도 함께 모을지(기본 둘 다 켬), 언제부터 읽을지(비우면 전부)도 정한다.
+- 첫 연결에서는 먼저 `org_github_collect` 로 확인한다. `collector_id` 가 있으면 꺼 둔 상태와 범위를 그대로 두고, 사람이 변경을 요청했을 때만 바꾼다. 새로 켤 때는 아래 입력에 `only_if_new:true` 를 함께 보내고, `kept:true` 면 기존 설정을 유지했다고 알린다.
 - 켜기: `org_github_collect_set { enabled:true, scope:{ repos:"owner/repo owner/repo2", include_prs:"on", include_releases:"on", backfill_since:"YYYY-MM-DD" } }` — 범위는 꼭 `scope` 안에. 정하지 않은 항목은 빼고 보낸다.
   - 수집기는 사람마다 하나다 — 바꾸는 것은 이 사람의 범위뿐이다.
 - 앱을 설치할 때 고르지 않은 저장소는 범위에 적어도 읽히지 않는다(조용히 건너뛴다). 더 읽게 하려면 깃허브 ▸ Settings ▸ Applications 에서 그 앱의 저장소 선택을 넓힌다 — 브라우저가 있으면 당신이 그 화면을 열어 고른 저장소를 더하고 [Save]를 누른다(사람에게는 어느 저장소를 더할지 확인만 받는다).

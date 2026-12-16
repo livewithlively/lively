@@ -5163,7 +5163,7 @@
   "rest": [
    "POST /api/ui/org/figma/collect"
   ],
-  "input_hash": "26e355332def616d"
+  "input_hash": "63d6a5622d5efbe5"
  },
  {
   "name": "org_clickup_collect",
@@ -5183,7 +5183,7 @@
   "rest": [
    "POST /api/ui/org/clickup/collect"
   ],
-  "input_hash": "7be457c555b3532c"
+  "input_hash": "9abaa3164b878045"
  },
  {
   "name": "org_github_collect",
@@ -5203,7 +5203,7 @@
   "rest": [
    "POST /api/ui/org/github/collect"
   ],
-  "input_hash": "d32f2391669423cb"
+  "input_hash": "cb7f63448c0dc999"
  },
  {
   "name": "org_gitlab_collect",
@@ -5223,7 +5223,7 @@
   "rest": [
    "POST /api/ui/org/gitlab/collect"
   ],
-  "input_hash": "7fbb18feb3d790a5"
+  "input_hash": "472b2dcc9b5a9b2c"
  },
  {
   "name": "org_linear_collect",
@@ -5243,7 +5243,7 @@
   "rest": [
    "POST /api/ui/org/linear/collect"
   ],
-  "input_hash": "50798dbce4c3f367"
+  "input_hash": "d4d887e5ea677da1"
  },
  {
   "name": "org_linear_collect_connect",
@@ -5293,7 +5293,7 @@
   "rest": [
    "POST /api/ui/org/outlook/collect"
   ],
-  "input_hash": "67241d38485effa1"
+  "input_hash": "ff57455d467f2ca5"
  },
  {
   "name": "org_outlook_connect",
@@ -5343,7 +5343,7 @@
   "rest": [
    "POST /api/ui/org/zotero/collect"
   ],
-  "input_hash": "30d98aa6625ada69"
+  "input_hash": "40b080901544ab5b"
  },
  {
   "name": "org_google_collect",

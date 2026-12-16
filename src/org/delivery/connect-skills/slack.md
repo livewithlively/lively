@@ -54,7 +54,7 @@
 - `lively-bot` 이 초대된 채널이 없다는 이유로 실패하면, 위 «봇 초대»가 아직이다. 비공개 채널을 모으지 않을 거면 `lively-bot` 의 «대상 채널»에서 공개 채널을 빼거나 `org_collector_upsert { id:<lively-bot 의 id>, enabled:false }` 로 봇 수집을 끈다(공개 채널은 `lively-search` 가 모은다) — 사람에게 말한 뒤에.
 - **멈췄을 때** — `org_connect_status` 의 slack `stalled_collectors` 가 비어 있지 않으면 같은 실패가 이어져 자동 수집이 꺼진 것이다. 화면에는 «모으는 중»이 아니라 «자동 수집이 멈췄어요»로 보인다. `note` 의 원인(위 두 경우)을 먼저 풀고, 그다음 `org_collector_upsert { id:<그 id>, enabled:true }` 로 다시 켠다. 원인이 그대로면 다섯 번 더 실패한 뒤 다시 멈춘다.
 - 들어온 자료: `source_list { system:"slack", limit:5 }`.
-- 슬랙 자료를 지식으로 정리하는 규칙(증류기)은 자동으로 생기지 않는다 — 공통 규칙 «연결 뒤» 3을 꼭 한다.
+- 슬랙 대화 정리 규칙(`slack-threads`)은 수집을 켤 때 처음 한 번 만든다. 공통 규칙 «연결 뒤» 3에서 설정과 실제 실행을 구분한다.
 
 ### 함정
 
