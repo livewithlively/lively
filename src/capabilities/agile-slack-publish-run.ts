@@ -1,7 +1,7 @@
 ﻿import type { ReminderTarget, ScrumMessage } from '../v6/record/scrum-slack-publish.js';
 import type { SlackPageInput } from '../browser/slack-scrum-page.js';
 
-export interface SlackPageReply { code: string; ts?: string; user?: string; label?: string }
+export interface SlackPageReply { code: string; ts?: string; user?: string; label?: string; team?: string }
 export interface SlackRunInput { users: string[]; target: ReminderTarget; message: ScrumMessage; operation: string; tab?: string; vault_item?: string | null; dry_run?: boolean }
 export interface SlackRunDeps {
   open(url: string, tab?: string): Promise<string>;
@@ -33,13 +33,17 @@ export async function runSlackScrumPost(input: SlackRunInput, deps: SlackRunDeps
   const args = { users: input.users, target: input.target, message: input.message, operation: input.operation };
   try {
     await deps.active();
-    tab = await deps.open(input.target.url, input.tab);
+    const threadUrl = (team: string) => 'https://app.slack.com/client/' + team + '/' + input.target.channel + '/thread/' + input.target.channel + '-' + input.target.ts;
+    tab = await deps.open(input.target.team ? threadUrl(input.target.team) : 'https://app.slack.com/client/', input.tab);
     await deps.phase('opening', tab);
-    let ready = false, triedLogin = false;
+    let ready = false, triedLogin = false, navigated = false;
     for (let i = 0; i < 24 && deps.now() < deadline; i++) {
       const r = await deps.page(tab, { ...args, action: 'open' });
       if (r.code === 'posted' && r.ts) return { status: 'sent', message_ts: r.ts, tab, keep_tab: false };
       if (r.code === 'ready') { ready = true; break; }
+      if (r.code === 'navigate_thread' && !navigated && /^T[A-Z0-9]{6,}$/.test(r.team ?? '')) {
+        navigated = true; tab = await deps.open(threadUrl(r.team!), tab); await deps.wait(700); continue;
+      }
       if (r.code === 'needs_login' && input.vault_item && !triedLogin) {
         triedLogin = true;
         if (await deps.login(tab, input.vault_item)) { await deps.wait(800); continue; }

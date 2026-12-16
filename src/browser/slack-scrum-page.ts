@@ -15,7 +15,11 @@ export const SLACK_SCRUM_PAGE = String.raw`(input) => {
   const label = document.querySelector('[data-qa="user-button"]')?.getAttribute('aria-label') || '';
   if (input.action === 'profile') return { code: 'ok', user: me, label };
   const target = input.target;
-  if (!target || !location.href.includes(target.channel)) return { code: 'loading' };
+  if (!target) return { code: 'loading' };
+  if (!location.href.includes(target.channel)) {
+    const team = /^\/client\/(T[A-Z0-9]{6,})(?:\/|$)/.exec(location.pathname)?.[1];
+    return team ? { code: 'navigate_thread', team } : { code: 'loading' };
+  }
   const selectors = '[data-qa="thread_view_column"],[data-qa="threads_flexpane"],[data-qa="thread_view"],.p-thread_view,[data-qa="thread_flexpane"],.p-thread_flexpane';
   const hasParent = scope => !!scope.querySelector('[data-ts="' + target.ts + '"],[data-item-key="' + target.ts + '"]') || [...scope.querySelectorAll('a[href]')].some(a => a.href.includes('/p' + target.ts.replace('.', '')));
   const panes = [...document.querySelectorAll(selectors)].filter(hasParent);

@@ -12,8 +12,9 @@ function fixture(){
  const pane={querySelector:(selector:string)=>selector.startsWith('[data-ts=')?(hasParent?{}:null):selector.includes('.ql-editor')?editor:selector.includes('texty_send_button')?send:null,querySelectorAll:(selector:string)=>selector==='[data-item-key]'?replies.map(reply=>({getAttribute:()=>reply.ts,querySelector:()=>({innerText:reply.text}),querySelectorAll:()=>[{getAttribute:()=>`https://ca.slack-edge.com/T0TEAM0001-${reply.user}-photo-48`}]})):[]};
  const button={querySelectorAll:()=>[{getAttribute:()=>`https://ca.slack-edge.com/T0TEAM0001-${account}-photo-48`}],getAttribute:()=> '사용자: 본인'};
  const document={querySelector:(selector:string)=>selector.includes('user-button')?button:null,querySelectorAll:()=>hasPane?[pane]:[]};
- const run=(input:Partial<SlackPageInput>)=>runInNewContext(slackScrumPageSource({users:['U0TEST0001'],target,message,operation:'op-1',action:'open',...input}),{document,location:{protocol:'https:',hostname:'app.slack.com',href:'https://app.slack.com/client/T0TEAM0001/'+target.channel,pathname:'/client/T0TEAM0001/'+target.channel},Date,performance:{now:()=>clock},MouseEvent:class {}}) as {code:string};
- return {run,set replies(value:Array<{user:string;text:string;ts:string}>){replies=value;},advance:(ms:number)=>{clock+=ms;},get clicks(){return clicks;},set text(value:string){text=value;},get text(){return text;},set parent(value:boolean){hasParent=value;},set pane(value:boolean){hasPane=value;},set account(value:string){account=value;}};
+ const location={protocol:'https:',hostname:'app.slack.com',href:'https://app.slack.com/client/T0TEAM0001/'+target.channel,pathname:'/client/T0TEAM0001/'+target.channel};
+ const run=(input:Partial<SlackPageInput>)=>runInNewContext(slackScrumPageSource({users:['U0TEST0001'],target,message,operation:'op-1',action:'open',...input}),{document,location,Date,performance:{now:()=>clock},MouseEvent:class {}}) as {code:string};
+ return {run,set channel(value:string){location.href='https://app.slack.com/client/T0TEAM0001/'+value;location.pathname='/client/T0TEAM0001/'+value;},set replies(value:Array<{user:string;text:string;ts:string}>){replies=value;},advance:(ms:number)=>{clock+=ms;},get clicks(){return clicks;},set text(value:string){text=value;},get text(){return text;},set parent(value:boolean){hasParent=value;},set pane(value:boolean){hasPane=value;},set account(value:string){account=value;}};
 }
 test('본인 댓글창에서 준비한 같은 본문과 요청 표시가 있을 때만 보내기를 누른다',()=>{
  const f=fixture();assert.equal(f.run({action:'open'}).code,'ready');assert.equal(f.run({action:'prepare'}).code,'prepared');assert.equal(f.run({action:'send'}).code,'sending');assert.equal(f.clicks,1);
@@ -38,4 +39,8 @@ test('이미 게시된 본인의 같은 글만 중복으로 보고 준비하거�
 });
 test('다른 요청은 새로 준비한 초안을 보낼 수 없다',()=>{
  const f=fixture();assert.equal(f.run({action:'prepare',operation:'new-operation'}).code,'prepared');assert.equal(f.run({action:'send',operation:'old-operation'}).code,'draft_changed');assert.equal(f.clicks,0);
+});
+
+test('본인 계정이 다른 채널을 보고 있으면 현재 워크스페이스에서 원문 스레드로 이동하도록 한다',()=>{
+ const f=fixture();f.channel='C0OTHER001';const r=f.run({action:'open'}) as {code:string;team?:string};assert.equal(r.code,'navigate_thread');assert.equal(r.team,'T0TEAM0001');assert.equal(f.clicks,0);
 });
