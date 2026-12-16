@@ -378,7 +378,12 @@ export const STATE_MARKER = "__LTSTATE__";
 //  물론이고 앱의 재그리기·리사이즈 응답까지 통째로 막혀 웹터미널이 하얀 화면으로 굳는다.
 //  클라가 '이 백엔드에는 캡처를 걸면 안 된다'를 알아야 그 명령을 처음부터 보내지 않을 수 있다.
 export function stateCmd(psmux = false): string {
-  return `display-message -p '${STATE_MARKER} mux=${psmux ? "psmux" : "tmux"} alt=#{alternate_on} any=#{mouse_any_flag} btn=#{mouse_button_flag} std=#{mouse_standard_flag} sgr=#{mouse_sgr_flag} cx=#{cursor_x} cy=#{cursor_y} cmd=#{pane_current_command}'`;
+  // psmux의 현재 명령은 Codex가 실행한 도구 프로세스로 바뀔 수 있다.
+  // pane을 시작한 실행 파일이 Codex인지의 결과만 보낸다. 실행 인자는 브라우저에 보내지 않는다.
+  const codexLaunch = psmux
+    ? String.raw` codex_launch=#{m/ri:^(?:\x22(?:[^\x22]*[\\/])?codex(?:\.exe)?\x22|(?:[^\s\x22]*[\\/])?codex(?:\.exe)?)(?:\s|$),#{pane_start_command}}`
+    : "";
+  return `display-message -p '${STATE_MARKER} mux=${psmux ? "psmux" : "tmux"} alt=#{alternate_on} any=#{mouse_any_flag} btn=#{mouse_button_flag} std=#{mouse_standard_flag} sgr=#{mouse_sgr_flag} cx=#{cursor_x} cy=#{cursor_y}${codexLaunch} cmd=#{pane_current_command}'`;
 }
 // stale 마우스모드 복구 — tmux 가 아는 pane 상태 자체를 고친다(클라 게이팅은 이 클라의 garbage 만 막을 뿐,
 //  tmux 의 잘못된 진실은 그대로라 다른 클라·실 터미널 attach 는 계속 flood 를 받는다).

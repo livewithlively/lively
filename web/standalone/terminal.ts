@@ -1129,6 +1129,7 @@ export function parsePaneState(line) {
     // 구 노드 번들엔 mux 토큰이 없다 → 지문으로 판별한다: psmux 는 마우스 flag 포맷변수를 구현하지 않아
     //  `any= btn= std= sgr=` 처럼 **전부 빈 값**으로 온다(실측). tmux 는 0/1 을 준다.
     flagsMissing: any === null && btn === null && std === null && sgr === null,
+    codexLaunch: num('codex_launch') === 1,          // psmux pane을 Codex 실행 파일이 직접 시작했는지
     cmd: m.cmd || '',                               // foreground 프로세스 — flag 가 stale 인지 가리는 단서(paneMouseMode)
     cx, cy, hasCursor: cx !== null && cy !== null,
   };
@@ -1151,6 +1152,8 @@ export function parsePaneState(line) {
 //  psmux 상태블록은 마우스에 관해 **정보가 없다** — 그때의 진실은 xterm 이 스트림에서 스스로 추적한 모드뿐이다.
 export function paneMouseMode(st) {
   if (!st) return 'none';
+  // Codex가 만든 전체 화면에서 psmux가 잠시 셸 도구를 보고해도 앱이 종료된 것은 아니다.
+  if (st.mux === 'psmux' && st.alt && st.codexLaunch) return 'keep';
   if (isShellCmd(st.cmd)) return 'none';              // 셸이 포그라운드 = 앱 없음. flag 유무와 무관(psmux 에서도 성립 — #1302 보호 유지)
   if (!paneMouseKnown(st)) return 'keep';             // flag 를 못 주는 백엔드 — xterm 자체 추적을 건드리지 않는다
   if (!(st.any || st.btn || st.std)) return 'none';
@@ -3471,12 +3474,14 @@ export function wheelStep(e: { deltaY: number; deltaMode: number; timeStamp?: nu
 function codexWheelInput(): 'mouse' | 'page' | null {
   const st = lastKnownState;
   if (!st?.alt) return null;
+  const windowsCodex = st.mux === 'psmux' && TERM_UI.harness === 'codex';
+  if (windowsCodex && st.codexLaunch) return st.mouseOn ? 'mouse' : 'page';
   // 같은 세션에서 셸이나 페이저를 열 수 있으므로 pane의 포그라운드 명령으로 확인한다.
   // 중앙 tmux는 코덱스에 붙었을 때도 멤버 실행기 이름(box-spawn)을 보고한다.
   const codexPane = /(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd)
     || (st.mux === 'tmux' && st.cmd === 'box-spawn' && TERM_UI.harness === 'codex');
   if (codexPane) return paneMouseKnown(st) && !st.mouseOn ? 'page' : 'mouse';
-  if (st.mux !== 'psmux' || TERM_UI.harness !== 'codex') return null;
+  if (!windowsCodex) return null;
   // Windows에서 psmux가 코덱스의 상주 보조 프로세스를 보고할 수 있다.
   // 재접속 직후 브라우저에 마우스 추적 상태가 없어도 방향키 폴백을 막는다.
   if (/(?:^|[\\/])codex-code-mode-host(?:\.exe)?$/i.test(st.cmd)) return st.mouseOn ? 'mouse' : 'page';
