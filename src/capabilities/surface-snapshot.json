@@ -1634,7 +1634,7 @@
   "rest": [
    "POST /api/ui/me/connect/open"
   ],
-  "input_hash": "791706bec1f0d9b4"
+  "input_hash": "f46738b51c02cc84"
  },
  {
   "name": "me_connect_close",

@@ -594,6 +594,13 @@ t("HN ★ 도우미의 말 — 마지막 사람 말 뒤의 말만 · 턴 끝 표
   const ms = (s) => Date.parse(T(s));
   const V = need(); const f = V.helperNoteOf; const I = V.HELPER_IDLE_MS;
   assert.equal(V.NOTE_SINCE_SLACK_MS, 60000);
+  const failed = { ...A(T(1), "Claude Code can't use your Claude subscription, usually because a payment is past due"), isApiErrorMessage: true, error: "oauth_org_not_allowed", failedResponseHadNoToolCall: true };
+  assert.equal(f([failed]).waiting, true);
+  assert.equal(f([failed]).retryWith, "codex");
+  assert.match(f([failed]).text, /클로드/);
+  assert.equal(f([{ ...failed, isApiErrorMessage: false }]).retryWith, undefined);
+  assert.equal(f([A(T(0), "", { tool: true }), U(T(0)), failed]).retryWith, undefined);
+  assert.equal(f([failed, SAY(T(2), "새 요청")]), null);
   assert.equal(f([]), null, "말이 없는데 말을 지어낸다");
   //  N1 로그인 부탁 뒤 멈춘 판(리니어 실측) — 차례 지시 뒤 말로 끝나고 턴 끝 표식 → 기다림
   const ended = f([SAY(T(0), "리니어 연결해 줘"), A(T(1), "연결을 시작할게요.", { tool: true }), U(T(2)), A(T(3), "리니어에 로그인만 해 주세요."), END(T(4))]);

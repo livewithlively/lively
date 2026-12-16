@@ -15,11 +15,8 @@
 //     넣지 못한 말을 넣은 척하지 않는다(delivered:false 를 돌려주지 않는다).
 //  새 세션은 리브 세션과 같은 문(openLivSession — 로그인한 AI · 오토모드 · 첫 지시는 아웃박스)으로 열되 리브 좌표로 적지 않는다.
 //
-//  어디서 여나(2026-12-12 상민 «연결된 노드 있는데 중앙에서 실행되면 안 되지»): 새 세션 화면과 **같은 규칙**(web/v2/run-prefs.ts
-//   resolveNodeChoice)으로 실행 컴퓨터를 정한다 — 화면이 준 «실행 컴퓨터» 설정값(node: '' 자동 · 'central' · 노드 id)을 따르고, 자동이면
-//   켜져 있고 AI 를 띄울 수 있는 내 컴퓨터(세션이 많이 도는 쪽 · 최근 연결) → 공유 컴퓨터 → 중앙. 종전엔 늘 중앙에서 열었고, 중앙의 Claude 는
-//   자격 파일만 남고 실제로는 풀려 있어 새 세션이 «Not logged in · Please run /login» 에서 멈췄다(lively-46e3 실측 box-sangmin-yoon-f69e2cad).
-//   기억한 세션이 지금 고른 자리와 다른 컴퓨터에 있으면 거기 넣지 않고 새로 연다(화면이 준 이번 차례의 세션은 그대로 잇는다).
+//  실행 컴퓨터를 지정했다면 그대로 따른다. 자동일 때는 로그인된 내 컴퓨터 중 연결을 누른 컴퓨터가 먼저다.
+//  브라우저를 띄울 위치와 AI 를 실행할 위치는 별개다. 이번 차례에 이미 보낸 세션은 명시적으로 재시도할 때만 갈아탄다.
 
 import { z } from "zod";
 import type { Capability } from "../types.js";
@@ -90,11 +87,11 @@ const loginOn = (n: PlaceNode, k: string): boolean | null => (n.logins && typeof
 const readyAi = (n: PlaceNode): boolean => aiHarnessesOf(n).some((k) => loginOn(n, k) !== false);
 
 /**
- * (순수) 실행 컴퓨터를 정한다 — 화면 run-prefs 의 defaultNodeId · resolveNodeChoice 와 같은 규칙(서버 판).
+ * (순수) 연결을 맡길 컴퓨터를 정한다. localNode 는 데스크톱이 알린 힌트여서 내 컴퓨터 중에서만 쓴다.
  *  'central' → 중앙. 노드 id → 그 노드가 켜져 있고 AI 를 띄울 수 있으면 그것, 아니면 규칙으로 돌아오고 까닭을 남긴다.
- *  규칙(자동): 켜져 있고 AI 하네스가 있는 노드 중 내 것 → (내 것끼리) 세션 많은 쪽 → 최근 연결 / 없으면 공유 → 없으면 중앙('').
+ *  자동: 로그인 확인 → 모름 순으로 내 컴퓨터를 고른다. 같은 조건에서는 이 컴퓨터 → 세션 수 → 최근 접속 순서다.
  */
-export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string): ConnectPlace {
+export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string, localNode = ""): ConnectPlace {
   const central: ConnectPlace = { nodeId: "", nodeName: null, node: null, fellBack: null };
   if (pref === PLACE_CENTRAL) return central;
   const usableNode = (n: PlaceNode): boolean => n.online && aiHarnessesOf(n).length > 0;
@@ -109,8 +106,12 @@ export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string): C
   //   그런 내 컴퓨터가 없으면 종전 규칙 그대로다(내 것 먼저 — 그 다음 nodeHarnessFor 가 중앙으로 돌릴지 정한다. 공유 컴퓨터로 새지 않는다).
   const pool = nodes.filter(usableNode);
   const mineReady = pool.filter((n) => n.mine && readyAi(n));
-  const best = (mineReady.length ? mineReady : pool).slice().sort((a, b) =>
+  const loggedIn = mineReady.filter((n) => aiHarnessesOf(n).some((k) => loginOn(n, k) === true));
+  const candidates = loggedIn.length ? loggedIn : mineReady.length ? mineReady : pool;
+  const local = (n: PlaceNode): number => Number(n.mine && n.id === localNode);
+  const best = candidates.slice().sort((a, b) =>
     rank(b) - rank(a)
+    || local(b) - local(a)
     || (rank(a) === 1 ? b.sessions - a.sessions : 0)
     || (b.connectedAt ?? 0) - (a.connectedAt ?? 0))[0];
   return best ? { nodeId: best.id, nodeName: best.name, node: best, fellBack } : { ...central, fellBack };
@@ -124,10 +125,12 @@ export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string): C
  *    없으면 로그인을 모르는 AI(구 번들 · 잴 줄 모름)를 종전 규칙으로(중앙 로그인 순서 → PC 의 첫 AI).
  *    깔린 AI 가 모두 로그인 전이면: 중앙에 로그인한 AI 가 있으면 null(중앙에서 연다 — 바로 된다), 없으면 PC 의 첫 AI(세션 안에서 로그인을 묻는다).
  */
-export function nodeHarnessFor(n: PlaceNode, usable: readonly string[]): string | null {
+export function nodeHarnessFor(n: PlaceNode, usable: readonly string[], preferred = ""): string | null {
   const ai = aiHarnessesOf(n);
   const order = [...new Set([...usable.filter((k) => k !== "shell" && ai.includes(k)), ...ai])];
   if (!n.mine) return order.find((k) => usable.includes(k)) ?? null;
+  // 새 세션에서 마지막으로 고른 AI 는 이 컴퓨터에서 로그인이 확인된 경우에만 앞세운다.
+  if (ai.includes(preferred) && loginOn(n, preferred) === true) return preferred;
   const ok = order.find((k) => loginOn(n, k) === true);
   if (ok) return ok;
   const unknown = order.find((k) => loginOn(n, k) === null);
@@ -216,7 +219,7 @@ const opening = helperGate;
  */
 export async function openConnectRun(
   user: LivelyUser,
-  input: { text?: unknown; job?: unknown; session_id?: unknown; node?: unknown } | null | undefined,
+  input: { text?: unknown; job?: unknown; session_id?: unknown; node?: unknown; local_node?: unknown; preferred_ai?: unknown; retry_with?: unknown } | null | undefined,
   d: ConnectRunDeps,
 ): Promise<ConnectRunResult> {
   const userId = String(user?.userId ?? "");
@@ -230,6 +233,10 @@ export async function openConnectRun(
   if (askedRaw !== undefined && askedRaw !== null && askedRaw !== "" && !SESSION_ID_RE.test(asked)) {
     throw new HttpError(400, "session_id 꼴이 아닙니다");
   }
+  const localNode = typeof input?.local_node === "string" ? input.local_node : "";
+  const preferred = typeof input?.preferred_ai === "string" ? input.preferred_ai : "";
+  const retry = input?.retry_with === "codex";
+  if (input?.retry_with !== undefined && (!retry || !asked)) throw new HttpError(400, "다시 시도할 세션과 AI를 확인해 주세요.");
   const prefRaw = input?.node;
   const pref = typeof prefRaw === "string" ? prefRaw.trim() : "";
   if (prefRaw !== undefined && prefRaw !== null && prefRaw !== "" && (typeof prefRaw !== "string" || (pref !== PLACE_CENTRAL && !SESSION_ID_RE.test(pref)))) {
@@ -240,7 +247,19 @@ export async function openConnectRun(
     //  자리는 한 번만 정한다(노드 목록 한 번) — 기억한 세션을 가를 때 · 새로 열 때 같은 답을 쓴다.
     let placeP: Promise<ConnectPlace> | null = null;
     const place = (): Promise<ConnectPlace> =>
-      (placeP ??= d.nodes(userId).then((nodes) => chooseConnectPlace(nodes, pref), (err) => {
+      (placeP ??= d.nodes(userId).then((nodes) => {
+        // 재시도는 로그인된 내 코덱스만 허용한다. 자동에서 내 PC에 없으면 중앙을 확인하고, 고정한 컴퓨터는 바꾸지 않는다.
+        if (retry) {
+          const ready = nodes.filter((n) => n.mine && n.online && n.harnesses.includes("codex") && loginOn(n, "codex") === true);
+          const at = chooseConnectPlace(ready, pref, localNode);
+          if (pref && pref !== PLACE_CENTRAL && (!at.node || at.fellBack)) {
+            throw new HttpError(409, "실행할 컴퓨터에서 코덱스 로그인을 확인해 주세요.");
+          }
+          return at;
+        }
+        return chooseConnectPlace(nodes, pref, localNode);
+      }, (err) => {
+        if (retry) throw new HttpError(503, "컴퓨터 연결 상태를 확인하지 못했어요.");
         logger.warn({ err, member: userId }, "가져오기 — 컴퓨터 목록을 못 읽어 중앙으로 정한다(기억한 세션은 그대로 둔다)");
         return { ...chooseConnectPlace([], ""), unknown: true };
       }));
@@ -251,6 +270,11 @@ export async function openConnectRun(
       const h = await d.helper.get(userId).catch((err) => { logger.warn({ err, member: userId }, "가져오기 — 도우미 자리를 못 읽음(새로 열 수 있다)"); return null; });
       if (h?.id) { d.memo.set(key, h.id, h.node ?? ""); remembered = h.id; }
     }
+    // 같은 오류 창에서 두 번 눌러도 새 도우미는 하나다. 새 세션이 열리기 전까지 원래 자리를 유지한다.
+    if (retry) {
+      if (asked !== remembered) throw new HttpError(409, "이미 다른 연결이 시작됐어요. 가져오기 화면을 다시 열어 주세요.");
+      replaced = asked;
+    }
     //  기억한 세션이 지금 고른 자리와 다른 컴퓨터에 있으면 넣지 않는다(상민 2026-12-12). 화면이 준 이번 차례의 세션은 그대로 잇는다.
     //   자리를 모르면(목록 실패) 가르지 않는다 — 잠깐의 목록 실패로 내 컴퓨터의 세션을 버리고 중앙(로그인이 풀린 자리)에서 새로 열지 않게.
     if (remembered && remembered !== asked && !(await place()).unknown && (d.memo.nodeOf(key) ?? "") !== (await place()).nodeId) {
@@ -260,7 +284,7 @@ export async function openConnectRun(
       replaced = remembered;
       remembered = null;
     }
-    const tries = [...new Set([asked, remembered].filter((x): x is string => !!x))];
+    const tries = retry ? [] : [...new Set([asked, remembered].filter((x): x is string => !!x))];
     for (const sid of tries) {
       try {
         await d.deliver(sid, userId, text);
@@ -279,13 +303,14 @@ export async function openConnectRun(
     const [usable, launchable, at] = await Promise.all([d.usable(userId).catch(() => [] as string[]), d.launchable(), place()]);
     //  노드면 그 컴퓨터가 띄울 수 있는 하네스(이 사람이 로그인한 순서 → 내 PC 면 그 PC 의 첫 AI) · 중앙이면 로그인한 것 가운데 띄울 수 있는 첫째.
     //   공유 컴퓨터에 내 로그인이 없으면(null) 중앙으로 돌아간다 — 거기서 열면 로그인에서 멈춘다.
-    const centralHarness = (): string | null => pickLivHarness(usable, launchable);
+    const centralHarness = (): string | null => pickLivHarness(retry ? usable.filter((k) => k === "codex") : usable, launchable);
     let nodeId = at.nodeId, nodeName = at.nodeName;
-    let harness = at.node ? nodeHarnessFor(at.node, usable) : null;
+    let harness = at.node ? nodeHarnessFor(at.node, usable, retry ? "codex" : preferred) : null;
     if (!harness) {
       if (at.node) logger.info({ member: userId, node: at.nodeId }, "가져오기 — 공유 컴퓨터에 내 AI 로그인이 없어 중앙에서 연다");
       nodeId = ""; nodeName = null; harness = centralHarness();
     }
+    if (retry && harness !== "codex") throw new HttpError(409, "실행할 컴퓨터에서 코덱스 로그인을 확인해 주세요.");
     if (!harness) return { ai: false, reason: "ai-not-connected" };
     //  세션을 못 연 이유를 사람에게 그대로 말한다(#4032 — 500 «internal_error» 로 뭉개지면 원인을 못 찾는다).
     const failed = (e: unknown): never => {
@@ -297,7 +322,7 @@ export async function openConnectRun(
       made = await d.open(user, text, harness, nodeId);
     } catch (e) {
       //  목록과 여는 순간 사이에 그 컴퓨터가 꺼졌다(관문 404 · 409) — 중앙에서 한 번 더 연다(격리 리뷰 2026-12-12). 그 밖은 그대로 말한다.
-      const fallback = nodeId && e instanceof HttpError && (e.status === 404 || e.status === 409) ? centralHarness() : null;
+      const fallback = !retry && nodeId && e instanceof HttpError && (e.status === 404 || e.status === 409) ? centralHarness() : null;
       if (!fallback) failed(e);
       logger.warn({ member: userId, node: nodeId, err: (e as Error)?.message }, "가져오기 — 고른 컴퓨터에서 열지 못해 중앙에서 연다");
       nodeId = ""; nodeName = null; harness = fallback!;
@@ -437,7 +462,7 @@ export const connectRunCapabilities: Capability[] = [
   restRead("me_connect_open", "가져오기에 일 맡기기",
     "가져오기 화면이 앱 연결을 AI 세션에 맡긴다 — 이번 차례의 세션(session_id)이나 이 사람이 최근에 연 가져오기 세션이 떠 있으면 그 세션에 말을 넣고" +
     "(created:false), 멈췄거나 없으면 그 말을 첫 지시로 새 세션을 연다(created:true · replaced = 갈음한 세션). 리브 좌표는 쓰지 않는다. " +
-    "말은 text 로 주거나 job:connect(앱을 정하지 않은 가져오기). 새 세션은 새 세션 화면과 같은 규칙의 컴퓨터에서 연다(node — 자동이면 켜 둔 내 컴퓨터 → 공유 → 중앙). " +
+    "말은 text 로 주거나 job:connect(앱을 정하지 않은 가져오기). 실행 컴퓨터 설정을 따르며 자동이면 로그인된 내 컴퓨터 중 연결을 누른 곳을 우선한다. " +
     "로그인한 AI 가 없으면 열지 않고 ai:false. 넣지 못했으면(멈춤 밖의 실패) 던진다.",
     [{ method: "POST", paths: ["/api/ui/me/connect/open"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
@@ -456,6 +481,9 @@ export const connectRunCapabilities: Capability[] = [
       job: z.enum(["connect"]).optional().describe("text 가 없을 때 — connect = 앱을 정하지 않은 가져오기"),
       // ⚠ zod .max() 를 두지 않는다 — 꼴 · 길이 판정은 핸들러가 사람이 읽는 말로 한다.
       session_id: z.string().optional().describe("이번 차례의 세션 — 떠 있으면 거기 넣고, 멈췄거나 없으면 새로 연다"),
+      local_node: z.string().optional().describe("가져오기를 누른 컴퓨터의 노드 id — 자동 선택에만 사용"),
+      preferred_ai: z.string().optional().describe("내 컴퓨터에서 로그인한 AI 중 우선할 하네스"),
+      retry_with: z.literal("codex").optional().describe("클로드를 사용할 수 없을 때 session_id의 도우미 대신 코덱스로 다시 시작"),
       node: z.string().optional().describe("«실행 컴퓨터» 설정값 — '' 자동(켜 둔 내 컴퓨터 → 공유 → 중앙) · 'central' 늘 중앙 · 노드 id"),
       from: z.enum(["welcome"]).optional().describe("처음 설정에서 부를 때 — 이 세션이 연결을 마친 뒤 정리 지시(2턴)를 받는다"),
     }),

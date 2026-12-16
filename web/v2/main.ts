@@ -1404,11 +1404,19 @@ const findSess = (id: string): Sess | undefined => findSessIn(data.sessions, id)
  */
 function hubDrive(): HubDrive | null {
   if (SOLO || EMBEDDED || !hasBrowserSurface()) return null;
+  let opened: { id: string; computer: string; ai: string } | undefined;
   return {
     //  (#5999 · 2026-12-12) 리브 세션이 아니라 가져오기 세션에 맡긴다 — 이번 차례의 세션이 멈췄으면 서버가 새로 연다(connect-own-ai openConnectRun).
     start: async (text, o) => {
-      const r = await openConnectRun({ text, sessionId: o.sessionId ?? null, fromWelcome: o.fromWelcome });
+      const r = await openConnectRun({ text, ...o });
+      if (r.ai && r.execution) opened = { id: r.sessionId, ...r.execution };
       return r.ai ? { ai: true, sessionId: r.sessionId } : { ai: false };
+    },
+    execution: (sid) => {
+      if (opened?.id === sid) return opened;
+      const s = findSess(sid);
+      const raw = s?.raw as { harness?: string; node?: { name?: string } } | undefined;
+      return s?.live && raw?.harness ? { computer: raw.node?.name || s.node || '중앙 컴퓨터', ai: raw.harness } : null;
     },
     session: (host, sid, moved) => {
       let dead = false;
