@@ -17,7 +17,8 @@
 //  남겼다(하루 9천 줄 — 실 오류를 가렸다). 노드 세션의 정본 행은 게이트웨이가 create 릴레이 직후 쓴다
 //  (terminal/node-session-state.ts). 노드가 이 표를 읽지 않아도 되는 이유: 노드는 자기 tmux(@box_*)로 충분하고,
 //  가시성·복원 판정은 전부 게이트웨이 몫이다(F7 정책/실행 분리).
-import { itemsPool } from "../db/client.js";
+import { boundTenantId, itemsPool } from "../db/client.js";
+import { currentTenant } from "../org/tenant-context.js";
 import { type LabelSource } from "./session-label-source.js";
 // 노드 에이전트 프로세스 판별자 — #2599 T2 이후 실행 토폴로지가 그 판정의 단일 출처다(자리마다 되묻지 않는다).
 import { onNode } from "../exec-topology.js";
@@ -528,6 +529,7 @@ export async function reviveSessionState(id: string, owner: string): Promise<boo
       WHERE id=$1 AND owner=$2 AND superseded_by IS NULL`,
     [id, owner],
   );
+  invalidateDisplayRead();
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -640,6 +642,50 @@ export async function listSessionStatesForOwner(owner: string): Promise<SessionS
 export async function listAllSessionStates(): Promise<SessionState[]> {
   const r = await itemsPool.query("SELECT * FROM org_session_state WHERE superseded_by IS NULL");
   return r.rows.map(rowToState).sort((a, b) => (b.last_busy ?? b.created ?? 0) - (a.last_busy ?? a.created ?? 0));
+}
+
+// #6412 백필은 id 존재 여부만 쓴다. 은퇴한 행의 처리 기준은 listAllSessionStates 와 같다.
+export async function listCurrentSessionIds(): Promise<Array<{ id: string }>> {
+  const r = await itemsPool.query<{ id: string }>("SELECT id FROM org_session_state WHERE superseded_by IS NULL");
+  return r.rows;
+}
+
+// 회수기는 매번 새로 읽는다. 하네스 종료 규칙의 대상 판단까지 필요한 세 칸만 가져온다.
+export async function listReapSessionStates() {
+  const r = await itemsPool.query<Pick<SessionState, "id" | "kind" | "claude_session_id">>(
+    "SELECT id, kind, claude_session_id FROM org_session_state WHERE superseded_by IS NULL"
+  );
+  return r.rows;
+}
+
+// 화면에 쓸 복원 후보만 합친다. 회수·종료용 쿼리는 매번 새로 읽는다.
+// 필터된 목록을 공유하지 않는다. 사용자별 초대·프로젝트 공개 범위는 매 요청에서 판정한다.
+export type DisplaySessionState = Pick<SessionState,
+  "id" | "owner" | "label" | "harness" | "dir" | "root_key" | "flags" | "auto_approve" | "invites" | "project_id" |
+  "app_id" | "created" | "last_busy" | "claude_session_id" | "exited_at" | "exit_reason" | "node_id" | "discovered" |
+  "stop_note" | "end_note" | "last_run_state">;
+const displayReads = new Map<string, { at: number; result: Promise<readonly DisplaySessionState[]> }>();
+const displayScope = () => JSON.stringify([boundTenantId(), currentTenant()?.id]);
+function invalidateDisplayRead(): void { displayReads.delete(displayScope()); }
+
+export function listSessionStatesForDisplay(): Promise<readonly DisplaySessionState[]> {
+  const key = displayScope();
+  const at = performance.now();
+  const prev = displayReads.get(key);
+  // 지연 중인 옛 요청에 새로고침이 계속 따라붙지 않게 같은 순간의 요청만 합친다.
+  if (prev && at - prev.at < 100) return prev.result;
+  const result = itemsPool.query(
+    `SELECT id, owner, label, harness, dir, root_key, flags, auto_approve, invites, project_id, app_id,
+            created, last_busy, claude_session_id, exited_at, exit_reason, node_id, discovered,
+            stop_note, end_note, last_run_state
+       FROM org_session_state WHERE superseded_by IS NULL`
+  ).then(({ rows }) => rows.map(rowToState).sort((a, b) =>
+    (b.last_busy ?? b.created ?? 0) - (a.last_busy ?? a.created ?? 0)
+  )).finally(() => {
+    if (displayReads.get(key)?.result === result) displayReads.delete(key);
+  });
+  displayReads.set(key, { at, result });
+  return result;
 }
 
 // #2544 — 세션 장부용 최소 열(브로커가 «원한다/은퇴했다» 를 가르는 데 필요한 것만). **superseded 행도 준다** —
@@ -757,6 +803,7 @@ export async function upsertSessionState(s: SessionStateInput): Promise<void> {
      s.write_vis ?? null, s.restrict_read ?? false,
      s.created, s.last_busy, s.node_id ?? null, s.app_id ?? null, s.label_source ?? null, s.kind ?? null, !!s.end_mark],
   );
+  invalidateDisplayRead();
   if (s.project_id && (s.invites?.length ?? 0) > 0) await syncPrivateInviteMembers(s.id);   // #5522 · #5598
 }
 
@@ -777,6 +824,7 @@ export async function updateSessionStateMeta(id: string, patch: { label?: string
   sets.push("updated_at=now()");
   await itemsPool.query(`UPDATE org_session_state SET ${sets.join(", ")} WHERE id=$1`, vals);
   // #5522 — 초대가 바뀌었거나 프로젝트에 붙었으면, 그 프로젝트가 초안일 때 초대받은 사람을 팀원으로 맞춘다.
+  invalidateDisplayRead();
   if ((patch.invites !== undefined && patch.invites.length > 0) || patch.project_id) await syncPrivateInviteMembers(id);
 }
 
@@ -830,6 +878,7 @@ export async function markSessionSuperseded(id: string, newId: string): Promise<
   if (onNode()) return false;   // #1791 — 노드엔 DB 가 없다(복원은 게이트웨이가 하므로 노드에선 안 불린다)
   if (!id || !newId || id === newId) return false;   // 자기 자신을 가리키면 이정표가 아니라 무한고리다
   const r = await itemsPool.query("UPDATE org_session_state SET superseded_by=$2, updated_at=now() WHERE id=$1", [id, newId]);
+  invalidateDisplayRead();
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -942,4 +991,5 @@ export async function retiredSessionIds(ids: string[]): Promise<Set<string>> {
 export async function deleteSessionState(id: string): Promise<void> {
   if (onNode()) return;   // #1791 — 노드엔 DB 가 없다(노드 세션 kill 은 게이트웨이 DELETE 라우트가 행을 지운다)
   await itemsPool.query("DELETE FROM org_session_state WHERE id=$1", [id]);
+  invalidateDisplayRead();
 }

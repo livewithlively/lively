@@ -3,7 +3,10 @@
 //  우선순위는 resolveAgentPhase(순수 함수)가 표로 못박는다. 활동 시각 기록(markSessionActive)도 여기(보고 수신자).
 import type { ScreenState, ScreenRun } from "./harness-io/adapter.js";   // #4135 — 화면 판정은 하네스가 답한다(타입만: 순환 방지)
 import { touchSessionBusy } from "../sessions/session-state.js"; // #1059 E — 세션 desired-state DB 미러(재부팅 복원)
-import { tmux, tmuxQuiet, getOpt, setLastBusy, getPaneWait, setPaneWait } from "./tmux-exec.js";
+import { tmux, tmuxQuiet, getOpt, setLastBusy, tmuxViaRelay } from "./tmux-exec.js";
+import { tenantSlug } from "./catalog.js";
+import { currentTenant } from "../org/tenant-context.js";
+import { onNode } from "../exec-topology.js";
 
 // pane_title(=Claude Code 가 써두는 '지금 하는 일' 요약) → 표시용 제목. 상태 글리프(✳/스피너 등) 제거, 기본 셸 타이틀(user@host:path)·셸 세션은 무시.
 export function sessionActivityTitle(paneTitle: string, harness: string): string {
@@ -61,7 +64,7 @@ export function observeAgentRun(i: { harness: string; paneCmd: string; paneTitle
   return { offline, busy, reportedFresh, shellWorking };
 }
 
-// pane 화면 내용으로 '사용자 선택/승인 대기'(확인 필요) 감지. 2.5초 캐시(폴링 버스트 공유 — 캐시는 tmux-exec 에 은닉).
+// pane 화면 내용으로 '사용자 선택/승인 대기'(확인 필요) 감지. 2.5초 캐시(폴링 버스트 공유).
 //
 // ⚠ 화면 전체를 grep 하면 안 된다(#853 오탐). Claude Code 는 **과거 사용자 메시지도 '❯ ' 프리픽스로**
 //   전사(transcript)에 그린다 → 사용자가 번호목록을 붙여넣은 세션엔 화면에 "❯ 1. 최근에 위키를…" 이
@@ -119,16 +122,77 @@ export function readScreen(pane: string, io?: ScreenIo | null): { waiting: boole
   const waiting = detectAwaiting(pane, io?.screen);
   return { waiting, run: waiting ? null : detectRun(pane, io?.run) };
 }
-/** pane 하단 한 번 캡처로 readScreen. 2.5초 캐시(폴링 버스트 공유). */
-export async function scrapePane(sessionId: string, io?: ScreenIo | null): Promise<{ waiting: boolean; run: ScreenRun | null }> {
-  const now = Date.now();
-  const c = getPaneWait(sessionId);
-  if (c && now - c.at < 2500) return { waiting: c.waiting, run: c.run };
-  let v: { waiting: boolean; run: ScreenRun | null } = { waiting: false, run: null };
-  try { v = readScreen(await tmux(["capture-pane", "-t", sessionId, "-p"]), io); } catch { /* 무시 → idle 취급 */ }
-  setPaneWait(sessionId, { at: now, ...v });
-  return v;
+type PaneResult = ReturnType<typeof readScreen>;
+
+// #6412 목록·알림·상태 점검이 같은 화면을 동시에 요청한다. 진행 중인 읽기도 합친다.
+// 대기열에는 깨우는 함수만 넣는다. tmux 호출은 반드시 원래 요청의 테넌트 컨텍스트에서 실행한다.
+export function createPaneReader(capture: (id: string) => Promise<string>, limit: number, now = Date.now) {
+  if (!(limit > 0)) throw new RangeError("화면 조회 동시 실행 수는 양수여야 합니다.");
+  const cache = new Map<string, { at: number; result: PaneResult }>();
+  const pending = new Map<string, Promise<PaneResult>>();
+  const queue: Array<() => void> = [];
+  let running = 0, started = 0, joined = 0, failed = 0, peakQueue = 0;
+
+  async function run(id: string, key: string, io?: ScreenIo | null): Promise<PaneResult> {
+    if (running >= limit) {
+      await new Promise<void>((resolve) => {
+        queue.push(resolve);
+        peakQueue = Math.max(peakQueue, queue.length);
+      });
+    } else {
+      running++;
+    }
+    try {
+      started++;
+      const at = now();
+      let result: PaneResult;
+      try { result = readScreen(await capture(id), io); }
+      catch { failed++; result = { waiting: false, run: null }; }  // 종전 실패 처리 유지
+      // 판정만 기억한다. 오래된 세션이 계속 쌓이지 않게 생성 순서대로 제한한다.
+      cache.delete(key);
+      if (cache.size >= 4096) cache.delete(cache.keys().next().value!);
+      cache.set(key, { at, result });
+      return result;
+    } finally {
+      const wake = queue.shift();
+      if (wake) wake();   // 다음 읽기에 슬롯 양도
+      else running--;
+    }
+  }
+
+  function read(id: string, io?: ScreenIo | null, generation = ""): Promise<PaneResult> {
+    const key = JSON.stringify([currentTenant()?.id, tenantSlug(), id, generation]);
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < 2500) return Promise.resolve(hit.result);
+    const prev = pending.get(key);
+    if (prev) { joined++; return prev; }
+    const task = run(id, key, io).finally(() => pending.delete(key));
+    pending.set(key, task);
+    return task;
+  }
+
+  function takeStats() {
+    const out = { running, queued: queue.length, peakQueue, started, joined, failed };
+    started = joined = failed = 0;
+    peakQueue = queue.length;
+    return out;
+  }
+  return { read, takeStats };
 }
+
+// 로컬 게이트웨이의 목록 캡처만 제한한다. 중계와 노드는 실행 경로와 대기 상한이 다르다.
+// 토폴로지는 부팅 때 설정되므로 최초 사용 때 읽는다.
+let reader: ReturnType<typeof createPaneReader> | undefined;
+function paneReader() {
+  return reader ??= createPaneReader(
+    (id) => tmux(["capture-pane", "-t", id, "-p"]),
+    onNode() || tmuxViaRelay() ? Infinity : 8,
+  );
+}
+export function scrapePane(sessionId: string, io?: ScreenIo | null, generation = ""): Promise<PaneResult> {
+  return paneReader().read(sessionId, io, generation);
+}
+export function takePaneStats() { return reader?.takeStats(); }
 
 /**
  * #4502 — 화면 실행 상태가 목록 행에 무엇을 주나(순수 — 표는 screen-run.test E 행).

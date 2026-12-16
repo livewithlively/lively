@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import { gatewaySampler, traceSessionSweep } from "./gateway-monitor.js";
+
+const pool = { totalCount: 12, idleCount: 1, waitingCount: 4 };
+let samples = 0;
+const m = gatewaySampler(pool, () => { samples++; return undefined; }, 0);
+m.gc(3);
+m.gc(18);
+assert.equal(m.sample(1000), undefined);
+pool.waitingCount = 0;
+const delayed = m.sample(265_000)!;
+assert.equal(delayed.maxLagMs, 263_000);
+assert.equal(delayed.gcMs, 21);
+assert.equal(delayed.longestGcMs, 18);
+assert.equal(delayed.dbPool.peakWaiting, 4);
+assert.equal(samples, 1);
+for (let i = 1; i < 60; i++) assert.equal(m.sample(265_000 + i * 1000), undefined);
+const healthy = m.sample(325_000)!;
+assert.equal(healthy.gcMs + healthy.maxLagMs + healthy.dbPool.peakWaiting, 0);
+assert.equal(samples, 2);
+assert.equal(await traceSessionSweep("test", async () => 42), 42);
+await assert.rejects(traceSessionSweep("test", async () => { throw new Error("test failure"); }), /test failure/);
+console.log("gateway-monitor: ok");

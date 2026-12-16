@@ -24,6 +24,7 @@ import { listSessionPanePids, listSessionsRaw } from "../terminal/terminal-sessi
 import { markSessionOomKilled } from "../sessions/session-state.js";
 import { sessionFreezeTick, liveFreezeDeps, resetSessionFreeze } from "./session-disk-freeze.js";
 import { logger } from "../log.js";
+import { traceSessionSweep } from "./gateway-monitor.js";
 
 /** 알림 한 건 — 채널(웹훅 등)에 실어 보낼 내용. 채널 구현은 alerts.ts 가 맡는다(여기선 '무엇을 알릴지'만). */
 export interface BoxAlert {
@@ -441,7 +442,7 @@ async function tick(deps: BoxWatchDeps): Promise<void> {
       return { owners: sessionPidOwners(table, panes.panes), liveIds: new Set(live.map((x) => x.id)), liveKnown: panes.ok };
     });
     const markOom = deps.markOomKilled ?? markSessionOomKilled;
-    const snap = await snapshotSessions();
+    const snap = await traceSessionSweep("box-watch", snapshotSessions);
     if (lastKillAt === null) {
       lastKillAt = Date.now();
     } else {
