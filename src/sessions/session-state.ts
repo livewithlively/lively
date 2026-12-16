@@ -844,6 +844,26 @@ export async function updateSessionStateMeta(id: string, patch: { label?: string
   if ((patch.invites !== undefined && patch.invites.length > 0) || patch.project_id) await syncPrivateInviteMembers(id);
 }
 
+// #6444 회수된 세션에서는 이 행이 초대 명단의 정본이다. 확인한 주인·실행 위치·명단이 달라졌거나
+// 복원으로 이어진 행이면 저장하지 않는다. 이름도 함께 요청했다면 한 문장에서 바꾼다.
+export async function saveStoredSessionInvites(
+  row: Pick<SessionState, "id" | "node_id" | "invites">, owner: string, invites: string[], label?: string,
+): Promise<boolean> {
+  if (onNode() || !owner) return false;
+  const r = await itemsPool.query(
+    `UPDATE org_session_state SET invites=$5::jsonb, updated_at=now(),
+        label=COALESCE($6::text, label),
+        label_source=CASE WHEN $6::text IS NULL THEN label_source ELSE 'human' END
+      WHERE id=$1 AND owner=$2 AND node_id IS NOT DISTINCT FROM $3
+        AND superseded_by IS NULL AND invites=$4::jsonb`,
+    [row.id, owner, row.node_id ?? null, JSON.stringify(row.invites), JSON.stringify(invites), label ?? null],
+  );
+  if (!r.rowCount) return false;
+  invalidateDisplayRead();
+  if (invites.length) await syncPrivateInviteMembers(row.id);
+  return true;
+}
+
 // 세션 이름 **걸쇠**(#1979) — `source` 가 지금 출처를 이길 때만 이름을 바꾸고, 이겼는지 돌려준다.
 //
 //  왜 SQL 한 방인가: 읽고-판정하고-쓰면 그 사이에 다른 쓰는 자리가 끼어든다(이름 쓰는 자리가 넷이다).

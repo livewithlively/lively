@@ -6,7 +6,7 @@ import { getLastUsedModels, rememberUsedModel } from "./last-used-model.js";
 // 못 실으므로, Bearer 로 인증된 멤버에게 HttpOnly 티켓 쿠키(userId 보유)를 발급해 WS 소유권 판정에 쓴다.
 import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { creationFieldsForViewer, ownedCreationParent } from "../sessions/session-creation.js";
-import { markSessionAuxiliary } from "../sessions/session-state.js";
+import { markSessionAuxiliary, saveStoredSessionInvites } from "../sessions/session-state.js";
 import { permits } from "../auth/permissions.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";   // #4418 — 복원이 원래 이름의 출처를 잇는다
 import type express from "express";
@@ -200,8 +200,9 @@ async function carryConvMapping(newId: string, convId: string, st: { owner: stri
   return false;
 }
 
-/** #3891 — 같은 세션(테넌트·id)의 복원 요청을 이 프로세스 안에서 한 줄로 세운다(restore 라우트 · createKeyedSerializer 머리말). */
+/** #3891 · #6444 — 복원이 초대를 읽은 뒤 옛 명단으로 세션을 띄우는 사이에 편집이 끼어들지 않게 한다. */
 const restoreSerial = createKeyedSerializer();
+const sessionEditKey = (req: express.Request) => `${currentTenant()?.id ?? ""}|${req.params.id}`;
 
 /**
  * #3891 — 끊긴 복원의 뒷정리를 **이미 떠 있는 세션**에 채운다(멱등 — 이미 된 칸은 그대로 둔다).
@@ -1860,7 +1861,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     res.json({ ok: true, from: id, session });
   }));
   // 세션 수정 — 초대 명단은 소유자만, 이름만 고칠 때는 입장 가능한 초대 멤버도 허용한다.
-  app.post("/api/ui/terminal/sessions/:id", auth, wrap(async (req, res) => {
+  app.post("/api/ui/terminal/sessions/:id", auth, wrap(restoreSerial.wrap(sessionEditKey, async (req: express.Request, res: express.Response) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     //  #3870 — 초대 알림은 «이번 저장으로 새로 들어온 사람» 에게만(session-invite.ts). 이전 명단은 저장 **전에** 읽는다.
     //   명단 정본은 DB 행이다(ownerMeta 가 DB 를 먼저 본다). 못 읽으면 null — newInvitees 가 «모름» 으로 다룬다.
@@ -1878,6 +1879,12 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     }, fold);
     const labelOnly = b.label !== undefined && b.invites === undefined;
     const me = idOf(userOf(req));
+    if (b.invites !== undefined) {
+      if (readFailed) throw new HttpError(503, "세션 기록을 읽지 못했습니다 — 잠시 뒤 다시 해 주세요");
+      if (!me || (desired && desired.owner !== me)) throw new HttpError(403, "본인 세션이 아닙니다");
+      if (desired?.superseded_by) throw new HttpError(409, "새 세션으로 이어졌어요. 이어진 세션에서 공유해 주세요.");
+      if (!Array.isArray(b.invites)) throw new HttpError(400, "초대 명단을 확인해 주세요.");
+    }
     const invitedRename = !!(labelOnly && desired?.owner !== me && desired?.invites.includes(me));
     if (invitedRename && !(await canAttach(req.params.id, me))) throw new HttpError(404, SESSION_NOT_FOUND);
     // 노드·중앙의 editSession 은 주인만 받는다. 초대 여부를 게이트웨이에서 확인한 이름 요청만 주인 신원으로 실행한다.
@@ -1885,13 +1892,14 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       ? { userId: desired!.owner, email: "", scopes: [], projects: [] } as LivelyUser
       : userOf(req);
     const editorId = idOf(editor);
-    const centralGone = !relayId && labelOnly ? await sessionGoneVerdict(req.params.id).catch(() => null) : null;
+    // #6444 기록이 없는 구 세션은 실행 중인 곳에서만 편집한다. 응답이 없거나 단순히 오프라인이면 초대를 기록에만 쓰지 않는다.
+    const checkGone = labelOnly || !!before;
+    const centralGone = !relayId && checkGone ? await sessionGoneVerdict(req.params.id).catch(() => null) : null;
     const rowNode = sessionRelayNodeId({ desired: desired?.node_id }, fold);
     const onNodeUp = !!relayId && nodeOnline(relayId);
-    //  켜진 노드의 끝난 세션 — 이름만 바꿀 때는 그 노드에 «아직 있나» 를 묻는다(지우기 라우트의 gone op · 못 물으면 null = 살아 있다고 본다).
-    const nodeGone = onNodeUp && labelOnly && relayId === rowNode ? await nodeRpc<boolean>(relayId, "gone", { id: req.params.id }).catch(() => null) : null;
+    const nodeGone = onNodeUp && checkGone && relayId === rowNode ? await nodeRpc<boolean>(relayId, "gone", { id: req.params.id }).catch(() => null) : null;
     const editPath = sessionEditPath({ nodeId: relayId, rowNode, nodeOnline: onNodeUp, nodeGone, labelOnly, centralGone });
-    if (editPath === "stored") {
+    if (editPath === "stored" && labelOnly) {
       //  지금 어디서도 돌지 않는 세션의 이름 — 기록에 사람 이름으로 적는다(복원이 이 이름으로 띄운다 · AI 가 못 덮는다).
       const clean = cleanEditLabel(b.label);
       const no = storedLabelRefusal(desired, me, clean, readFailed);
@@ -1910,6 +1918,22 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       const label = (b.label !== undefined ? String(b.label) : "") || before?.label || "";
       return notifySessionInvitees({ sessionId: req.params.id!, label, actor, invitees: fresh });
     };
+    if (editPath === "stored") {
+      if (!before) throw new HttpError(404, SESSION_NOT_FOUND);
+      const label = b.label === undefined ? undefined : cleanEditLabel(b.label);
+      if (label === "") throw new HttpError(400, "이름이 필요합니다");
+      const invites = await validateInvites(b.invites, me);
+      // 명부를 못 읽어 검증 결과가 비어도 기존 초대를 지우거나 성공을 알리지 않는다.
+      if (!Array.isArray(b.invites) || b.invites.some((id) => id !== me && !invites.includes(id))) {
+        throw new HttpError(400, "초대할 구성원을 확인할 수 없어요. 명단을 다시 확인해 주세요.");
+      }
+      if (!(await saveStoredSessionInvites(before, me, invites, label))) {
+        throw new HttpError(409, "세션 정보가 바뀌었어요. 새로고침한 뒤 다시 공유해 주세요.");
+      }
+      const notified = await announce(invites, me);
+      res.json({ ok: true, notified, stored: true });
+      return;
+    }
     if (nodeId) {
       const invites = b.invites !== undefined ? await validateInvites(b.invites, editorId) : undefined;
       await relayNodeOp(nodeId, "edit", {
@@ -1952,7 +1976,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     });
     const notified = await announce(edited.invites, editorId);
     res.json({ ok: true, notified });
-  }));
+  })));
   // 세션에서 나가기(#3870, 원준 2026-10-14) — ⚠ 주소는 `/leave` 가 아니다: 그건 «보던 화면을 떠남»(얼굴 걷기, chat-routes.ts)이다.
   // — **초대받은 사람만**: 명단에서 나 하나를 뺀다. 만든 사람에겐 길이 없다(leaveRefusal).
   //  남의 명단을 고치는 일이라 실행은 **주인 이름으로** 한다(복제 · 옮기기와 같은 규율) — 노드의 assertManage 가 주인을 강제한다.
@@ -2137,7 +2161,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   //  ★ #3891 — 같은 세션의 복원은 **한 줄로** 돈다(restoreSerial — createKeyedSerializer 머리말). 뒤 요청은 앞 요청이
   //   끝난 뒤 아래 판정을 처음부터(행을 다시 읽어) 한다 — 그래서 동시에 두 번 불려도 세션이 둘로 서지 않는다.
   //  #4697 T7 — 복원 한 번마다 측정 한 줄(결말·걸린 시간·끄기 전 쪽지 — restore-measure.ts 머리말). 갈래 코드는 안 건드리고 라우트 앞에서 잰다.
-  app.post("/api/ui/terminal/sessions/:id/restore", auth, restoreMeasureMiddleware(async (id) => (await getSessionState(id))?.stop_note ?? null), wrap(restoreSerial.wrap((req: express.Request) => `${currentTenant()?.id ?? ""}|${req.params.id}`, async (req: express.Request, res: express.Response) => {
+  app.post("/api/ui/terminal/sessions/:id/restore", auth, restoreMeasureMiddleware(async (id) => (await getSessionState(id))?.stop_note ?? null), wrap(restoreSerial.wrap(sessionEditKey, async (req: express.Request, res: express.Response) => {
     res.setHeader("Cache-Control", "no-store");
     const id = req.params.id;
     const st = await getSessionState(id);
