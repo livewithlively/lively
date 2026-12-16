@@ -762,7 +762,9 @@ export interface SessionInfo {
   // #1791 — 이 세션이 도는 노드(라이브 노드 스냅샷 행은 node/registry 가 채우고, **복원 가능 노드 세션 행**은
   //  listRestorableSessions 가 desired-state 의 node_id 로 채운다 — 이름·온라인 여부는 routes 가 레지스트리로 보강). 없으면 게이트웨이 박스.
   //  프론트는 이 값으로 &node= 를 릴레이한다(입장·삭제·복원 결과 열기).
-  node?: { id: string; name: string; online: boolean };
+  // platform(#6314) — 실행 노드 process.platform(win32/darwin/…). 세션 제목이 Windows 에서만 pane 을 빼는 근거.
+  //  구 게이트웨이·자리표시자는 생략(화면은 노드 맵으로 채우거나 모를 때는 pane 규칙을 쓴다).
+  node?: { id: string; name: string; online: boolean; platform?: string | null };
 }
 export interface PreparedAppSession {
   appId: string;

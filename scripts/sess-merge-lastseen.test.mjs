@@ -22,11 +22,13 @@ const ok = (cond, name, detail) => {
 
 //  sess-merge.ts 를 그대로 옮겨 부른다 — core.js(셸 전체)와 liv-work 만 갈아 끼우고, 상태 판정(session-status)은 진짜 빌드를 쓴다.
 const status = await import(pathToFileURL(join(root, "public/app/session-status.js")).href);
-globalThis.__sm = { state: { me: { userId: "wonjoon-jang" } }, status, taskMarkOf: () => null };
+globalThis.__sm = { state: { me: { userId: "wonjoon-jang" } }, status, taskMarkOf: () => null,
+  isWinNodePlatform: () => false, nodePlatformOf: () => null };
 const js = ts.transpileModule(read("web/v2/sess-merge.ts"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
   .replace(/import \{[^}]*\} from '\.\.\/core\.js';/, "const { state } = globalThis.__sm;")
   .replace(/import \{[^}]*\} from '\.\.\/session-status\.js';/, "const { sessIsDead, sessLabel, sessStateKey, stoppedDotKey, stoppedIsPast } = globalThis.__sm.status;")
-  .replace(/import \{[^}]*\} from '\.\.\/lib\/liv-work\.js';[^\n]*/, "const { taskMarkOf } = globalThis.__sm;");
+  .replace(/import \{[^}]*\} from '\.\.\/lib\/liv-work\.js';[^\n]*/, "const { taskMarkOf } = globalThis.__sm;")
+  .replace(/import \{[^}]*\} from '\.\.\/lib\/node-platform\.js';/, "const { isWinNodePlatform, nodePlatformOf } = globalThis.__sm;");
 assert.ok(!/^import /m.test(js), "옮긴 모듈에 남은 import 가 없다(배선 — 갈아 끼우기가 먹었다)");
 const { mergeSessions } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
 const { sessGroupKey } = await import(pathToFileURL(join(root, "public/app/lib/sess-all.js")).href);

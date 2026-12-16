@@ -316,8 +316,8 @@ export interface LaunchOpts {
 }
 
 /** 생성 응답의 세션 한 장 — 노드 세션이면 그 좌표(node)가 붙는다. */
-//  ⚠ 노드 좌표는 목록 행(SessionInfo.node — id·name·online)과 달리 **id·online 만** 싣는다(종전 생성 응답 그대로 —
-//   화면은 created-cache 로 이 한 장을 첫 그림에 쓰고, 이름은 목록 갱신이 채운다).
+//  ⚠ 노드 좌표는 목록 행(SessionInfo.node — id·name·online·platform)과 달리 **id·online 만** 싣는다(종전 생성 응답 그대로 —
+//   화면은 created-cache 로 이 한 장을 첫 그림에 쓰고, 이름·platform 은 목록 갱신·노드 맵이 채운다).
 export type LaunchedSession = Omit<SessionInfo, "node"> & { node?: { id: string; online: boolean } };
 
 /**

@@ -73,7 +73,7 @@ const viewerSeesFor = async (uid: string): Promise<(st: DeadSessionStateLike) =>
   return (st) => sessionVisible({ owner: st.owner, invites: st.invites, dir: st.dir, projectId: st.project_id }, uid, hidden);
 };
 // 분산 노드(#869) — 원격 노드 세션의 목록 병합·CRUD 위임. 정책(소유·초대 검증)은 여기, 실행은 노드(F7).
-import { nodeSessionsFor, nodeRpc, nodeSupports, nodeHarnessList, nodeCanAttach, nodeOnline, nodeSessionGone, isSelfNode, isSessionHostNode, liveNodes, nodeOfSession, nodeSessionHarness, gatewayDefersHere, listCentralSessions, remoteNodeOfSession } from "../node/registry.js";
+import { nodeSessionsFor, nodeRpc, nodeSupports, nodeHarnessList, nodeCanAttach, nodeOnline, nodeSessionGone, isSelfNode, isSessionHostNode, liveNodes, nodeOfSession, nodeSessionHarness, gatewayDefersHere, listCentralSessions, remoteNodeOfSession, nodePlatform } from "../node/registry.js";
 import type { NodeSessionInfo } from "../node/registry.js";
 import { reportSessionActivity, relayedChange } from "./session-activity-relay.js";   // #2600 T2 d6 — 하네스 활동 보고를 그 세션의 호스트에
 import { relayNodeId, sessionRelayNodeId, sameTmuxCoordinate, isBoxSessionRow } from "../node/self-node.js";   // #2592 — 셀프 노드 좌표는 릴레이 지시가 아니다(중앙 경로로 접는다) · #2636 — 화면이 안 준 좌표는 서버가 되찾는다 · #3745 — 박스 세션엔 세션 호스트 좌표도 같은 tmux 다
@@ -338,6 +338,7 @@ async function runNodesFor(me: string): Promise<Array<{
   id: string; name: string; kind: string; shared: boolean; mine: boolean;
   online: boolean; connectedAt: number | null; sessions: number; harnesses: string[]; models: ModelMenus | null;
   logins: Record<string, boolean> | null;
+  platform: string | null;
 }>> {
   const live = new Map(liveNodes().map((n) => [n.id, n]));
   return (await listNodes().catch(() => []))
@@ -351,6 +352,8 @@ async function runNodesFor(me: string): Promise<Array<{
       models: live.get(n.id)?.models ?? null,
       //  #6237 — 그 PC 의 AI 가 로그인돼 있나(노드 보고 · 연결 중에만). null = 모름(꺼짐 · 구 번들). 화면이 «(로그인 필요)» 와 «자동» 의 자리를 정한다.
       logins: live.get(n.id)?.logins ?? null,
+      //  #6314 — 실행 OS. 화면이 Windows 세션 제목에서 pane 을 빼는 근거(브라우저 OS 로 추측하지 않는다).
+      platform: n.platform,
     }));
 }
 
@@ -986,7 +989,16 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  (그 id 는 여기 tmux 에 없고, canAttach 가 DB owner 로 통과해 빈 라벨을 돌려주는 오답을 막는다).
     if (st?.node_id) {
       const ln = liveNodes().find((n) => n.id === st.node_id);
-      const nodeBadge = { id: st.node_id, name: ln?.name || st.node_id, online: !!ln?.online };
+      // platform — 상세/복원 응답에도 실어 화면이 Windows pane 제외 규칙을 첫 렌더에서 쓴다(#6314).
+      //  캐시에 없으면 DB 한 행만 본다(목록 전체 listNodes 는 쓰지 않는다).
+      let platform = nodePlatform(st.node_id);
+      let nodeName = ln?.name || st.node_id;
+      if (platform == null || !ln?.name) {
+        const row = await getNode(st.node_id).catch(() => undefined);
+        if (row?.platform) platform = row.platform;
+        if (row?.name) nodeName = row.name;
+      }
+      const nodeBadge = { id: st.node_id, name: nodeName, online: !!ln?.online, platform };
       // ★ 좌표(?node=)를 못 받은 호출도 **여기서 생사를 확인한다** — 판정표는 session-meta.ts nodeSessionMetaMode.
       //  스냅샷은 메모리 레지스트리라 새 왕복이 없다.
       let alive: NodeSessionInfo | undefined;
@@ -1573,7 +1585,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: me }, id: session.id }));
       await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
       await mirrorNodeSession({ ...session, invites: st.invites }, nodeId, input, me);
-      res.json({ ok: true, from: id, session: { ...session, node: { id: nodeId, online: true } } });
+      res.json({ ok: true, from: id, session: { ...session, node: { id: nodeId, online: true, platform: nodePlatform(nodeId) } } });
       return;
     }
     //  원래 세션이 중앙에 있을 때만 «아직 이 컴퓨터에 있나» 를 본다 — 다른 컴퓨터의 세션을 중앙으로 옮겨 여는 전환(#6024)은 이 컴퓨터의 tmux 에 원래 세션이 없다.
@@ -2220,7 +2232,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #3870 — «이어받았나» 를 사실대로 싣는다. 새 대화로 열었으면 화면이 «이어받았어요» 라고 말하면 안 된다.
       await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
       res.json({ ok: true, resumed: resumedKind(nodePlan),
-        session: { ...session, node: { id: nodeId, name: ln?.name || nodeId, online: true } } });
+        session: { ...session, node: { id: nodeId, name: ln?.name || nodeId, online: true, platform: nodePlatform(nodeId) } } });
       return;
     }
     // 라이브 경합 방어 — 그새 다시 떠 있으면 복원 대신 그대로 안내(라이브가 SoT).
