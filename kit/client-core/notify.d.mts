@@ -65,6 +65,7 @@ export interface PersonFeedItem {
   [k: string]: unknown;
 }
 
+export declare function sessionNotifyName(id: string, ...candidates: (string | null | undefined)[]): string;
 export declare function snapshotSessions(sessions: unknown): Map<string, SessionSnapshot>;
 export declare function diffSessions(prev: Map<string, SessionSnapshot> | null, next: Map<string, SessionSnapshot>, prefs?: NotifyPrefsLike | null, ws?: WsLabelInput | null): NotifyEvent[];
 export declare function wsLabelOf(raw: unknown): WsLabel | null;
