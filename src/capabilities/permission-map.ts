@@ -123,6 +123,8 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   ],
   // 브라우저 도구 — 웹 터미널 세션은 등록부 밖이다(terminal/routes)
   session: [
+    // #6338 본인 기기의 Slack 게시 — 브라우저와 같은 권한, 스크럼 열람은 핸들러에서 함께 확인한다.
+    "agile_slack_publish_settings", "agile_slack_publish_settings_set", "agile_slack_publish_status", "agile_slack_publish", "agile_slack_publish_resolve",
     "browser_status", "browser_tabs", "browser_navigate", "browser_screenshot", "browser_act", "browser_read", "browser_fill", "browser_upload",
     "browser_text", "browser_eval", "browser_console", "browser_dialog", "browser_handoff",
     "vault_list", "browser_fill_secret", "vault_save_ask",   // #5918 암호 관리 — 값은 AI 에게 오지 않는다(저장도 사람이 데스크톱 앱 창에 넣는다)
