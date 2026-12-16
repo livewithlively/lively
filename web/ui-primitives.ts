@@ -77,6 +77,8 @@ export function overlayBox(title, ...content) {
 export function confirmDialog(opts: {
   title: string; message?: string; lines?: string[]; note?: string; extra?: any;
   confirmText?: string; cancelText?: string; danger?: boolean;
+  /** Prefer continuing the task when the alternative ends an unfinished flow. */
+  primary?: 'confirm' | 'cancel';
 }): Promise<boolean> {
   return new Promise((resolve) => {
     let done = false;
@@ -93,9 +95,10 @@ export function confirmDialog(opts: {
     for (const l of opts.lines || []) body.append(el('p', { class: 'ov-confirm-line', text: l }));
     if (opts.note) body.append(el('p', { class: 'ov-confirm-note' }, ...uiText(opts.note)));
     if (opts.extra) body.append(el('div', { class: 'ov-confirm-extra' }, opts.extra));
-    const cancel = el('button', { class: 'btn btn-ghost', type: 'button', text: opts.cancelText || '취소', onclick: () => finish(false) });
-    const ok = el('button', { class: 'btn ' + (opts.danger ? 'btn-danger' : 'btn-primary'), type: 'button', text: opts.confirmText || '확인', onclick: () => finish(true) });
-    const box = el('div', { class: 'ov-box ov-confirm' + (opts.danger ? ' danger' : '') },
+    const cancelPrimary = opts.primary === 'cancel';
+    const cancel = el('button', { class: 'btn ' + (cancelPrimary ? 'btn-primary' : 'btn-ghost'), type: 'button', text: opts.cancelText || '취소', onclick: () => finish(false) });
+    const ok = el('button', { class: 'btn ' + (opts.danger ? 'btn-danger' : cancelPrimary ? 'btn-ghost' : 'btn-primary'), type: 'button', text: opts.confirmText || '확인', onclick: () => finish(true) });
+    const box = el('div', { class: 'ov-box ov-confirm' + (opts.danger ? ' danger' : ''), 'data-primary': opts.primary || 'confirm' },
       el('div', { class: 'ov-head' }, el('h3', { text: opts.title })),
       body, el('div', { class: 'ov-confirm-acts' }, cancel, ok));
     const back = el('div', { class: 'ov-back ov-confirm-back' }, box);

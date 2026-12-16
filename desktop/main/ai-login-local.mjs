@@ -518,6 +518,23 @@ export function pcLaunch({ bin, args, platform = process.platform }) {
   return { cmd: bin, args: [...args], shell: false };
 }
 
+/** Only the two supported providers can sign out, after native confirmation. */
+export async function signOutPcAi({ harness, bin, spawn, confirm, poke, env = process.env, platform = process.platform }) {
+  const fail = (error) => ({ ok: false, error });
+  if (!parseAiPcLoginArg({ harness }).ok || !bin) return fail("이 컴퓨터에서 AI 도구를 찾지 못했어요.");
+  if (!await confirm()) return { ok: false, cancelled: true };
+  const args = harness === "claude" ? ["auth", "logout"] : ["logout"];
+  const launch = pcLaunch({ bin, args, platform });
+  if (!launch) return fail("AI 도구를 열지 못했어요.");
+  const r = await runCliUntilExit({ launch, env, spawn, platform, timeoutMs: 20000 });
+  poke();
+  if (r.why !== "exit" || r.code !== 0) return fail("로그아웃하지 못했어요. 다시 시도해 주세요.");
+  if (await pcLoginStatus({ harness, bin, spawn, env, platform }) !== false) {
+    return fail("로그아웃을 확인하지 못했어요. 연결 상태를 다시 확인해 주세요.");
+  }
+  return { ok: true };
+}
+
 /** 이 PC 에서 그 AI 가 로그인돼 있나 — 참 · 거짓 · 모름(못 띄움 · 시간 초과 · 모르는 답). env 는 그대로(평소 자리를 본다). */
 export async function pcLoginStatus({ harness, bin, spawn, env = process.env, platform = process.platform, timeoutMs = PC_STATUS_TIMEOUT_MS, signal }) {
   const spec = AI_LOGIN_PC[harness];

@@ -384,10 +384,10 @@ async function PAGE_MAIN() {
     await press(q(".cnh-w-btn"), 120);
     const cf = document.querySelector(".ov-confirm");
     const ask = cf ? { title: cf.querySelector("h3").textContent, lines: Array.from(cf.querySelectorAll(".ov-confirm-line")).map((x) => x.textContent), btns: Array.from(cf.querySelectorAll(".ov-confirm-acts button")).map((b) => b.textContent) } : null;
-    if (cf) cf.querySelector(".ov-confirm-acts .btn-ghost").click(); await sleep(80);
+    if (cf) cf.querySelector(".ov-confirm-acts .btn-primary").click(); await sleep(80);
     const stay = { posts: posts(W).length - n0, hash: location.hash, lock: cur.firstRun() };
     await press(q(".cnh-w-btn"), 120);
-    document.querySelector(".ov-confirm .btn-primary")?.click();
+    document.querySelector(".ov-confirm-back:not(.closing) .ov-confirm .btn-ghost")?.click();
     await sleep(300);
     const film = document.querySelector(".wf-modal");
     const r = { posts: posts(W).length - n0, hash: location.hash, done: done(), onDone: log.done, film: !!film, oldGuide: !!document.querySelector('.sg-back'), marks: posts('/api/ui/me/liv-profile').slice(p0), confirm: !!document.querySelector(".ov-confirm"), lockOn, lockOff: cur.firstRun() === false, ask, stay };
@@ -710,10 +710,12 @@ async function PAGE_MAIN() {
   const dface = () => ({ sheet: vis(".cnh-sheet"), who: q(".cnh-now")?.dataset.who ?? null, nowT: q(".cnh-now-t")?.textContent ?? null, note: vis(".cnh-note"), help: vis(".cnh-help-foot"),
     steps: qa(".cnh-step").map((x) => x.textContent + ":" + x.dataset.state), plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), page: q(".stub-page")?.dataset.url ?? null, term: !!q(".stub-term") });
   await step("s11", async () => {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Macintosh; Intel Mac OS X) Lively" });
     const D = mkDriveP(); srv = base(); await mount("normal", { drive: D });
     await press(tile("app:notion")); await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
     const a = { ...dface(), start: D.start.length, calls: (srv.authzCalls || []).map((c) => c.app + ":" + JSON.stringify(c.body)), pages: D.page.map((x) => x.key + "|" + x.url) };
     a.passkey = !!q(".cnh-now-key");
+    delete navigator.userAgent;
     //  사람이 허용을 마쳤다 — 중계가 돌려보낸 화면으로 탭이 바뀌고, 서버에서는 수집이 켜졌다.
     collecting("notion"); D.pnav("https://lively.example.invalid/ui/?notion=ok#/connect/notion"); await sleep(500);
     const b = { ...dface(), start: D.start.length, calls: (srv.authzCalls || []).map((c) => c.app), pages: D.page.map((x) => x.url), pDestroy: D.pDestroy, toast: toasts() };
@@ -962,7 +964,8 @@ async function PAGE_MAIN() {
     const b = snap();
     //  AI 칸 — 연결된 AI 를 누르면 AI 계정 페이지, 다시 [← 가져오기]
     const aiOk = Array.from(document.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => x.querySelector(".ob-ai-ok"));
-    aiOk?.querySelector(".ob-oc-t")?.click(); await sleep(150);
+    aiOk?.querySelector(".ob-oc-t")?.click();
+    await press(q(".cnh-account-all"), 150);
     const ai = snap();
     await press(q(".cnh-page-back"), 100);
     return { okKey, a, b, ai, aiBack: snap(), hadAi: !!aiOk, start: D.start.length };
@@ -1125,6 +1128,7 @@ async function PAGE_MAIN() {
     await mount("normal", { drive: D, userId: "u-l2" });
     const aiOk = Array.from(document.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => x.querySelector(".ob-ai-ok"));
     aiOk?.querySelector(".ob-oc-t")?.click();
+    await press(q(".cnh-account-all"), 100);
     const rows = () => Array.from(host.querySelectorAll(".cnh-detail .v2me-pblock")).map((b) => ({ name: b.querySelector(".v2me-pname")?.textContent ?? "",
       btns: Array.from(b.querySelectorAll(".aiacct-act button")).map((x) => x.textContent), out: Array.from(b.querySelectorAll(".aiacct-act button")).find((x) => x.textContent === "로그아웃") || null }));
     for (let i = 0; i < 60 && !rows().length; i++) await sleep(25);
@@ -1410,7 +1414,7 @@ async function PAGE_MAIN() {
       await mount("normal", { drive: D, userId: "u-lg9" }); await go(["app:google"]); await sleep(400);
       const failed = { ...pane(), plan: plan(), note: q(".cnh-login .aiacct-note")?.textContent ?? "", starts: D.start.length };
       srv.loginFail = null;
-      await press(Array.from(q(".cnh-login").querySelectorAll("button")).find((b) => b.textContent === "다시 시도"), 300);
+      await press(Array.from(q(".cnh-login").querySelectorAll(".aiacct-login button")).find((b) => b.textContent === "다시 시도" && !b.closest("[hidden]")), 300);
       const again = { login: since(m).starts.map((x) => x.restart), plan: plan() };
       srv.claude = true; await focus(900);
       const r = { failed, again, after: texts(D) }; srv = base(); return r;
@@ -1623,11 +1627,26 @@ async function PAGE_MAIN() {
       await press(cardBtns(CL).find((x) => x.textContent === "Claude 로그인하기"), 400); const d = fl();
       srv = base(); return { a, b, c, d };
     });
+    await step("accountPanel", async () => {
+      set({ claude: true, hl: HL({connected: true}), google: {
+        ...AIR("google", "구글"), routes: [{kind: "ai", provider: "claude", state: "connected", ai_app: "gmail"}],
+      } });
+      srv.canLogout = true;
+      await mount("normal", { drive: mkDrive(), userId: "account-panel" });
+      const m = marks();
+      await press(aiCard("Claude").querySelector(".cnh-account-open"), 120);
+      const usage = q(".cnh-account-drawer")?.textContent;
+      await press(q(".cnh-account-actions .btn-primary"), 120);
+      await press(document.querySelector(".ov-confirm-back:not(.closing) .ov-confirm-acts button:last-child"), 500);
+      const result = { usage, restarts: since(m).starts.map(x => x.restart), logouts: srv.logouts?.length || 0, drawer: !!q(".cnh-account-drawer") };
+      srv = base(); return result;
+    });
     await step("fl12", async () => {
       set({ claude: false }); await mount("normal", { userId: "u-fl12a" }); await press(aiCard("Claude").querySelector(".ob-ai-go"), 400); const web = fl();
       set({ claude: false }); await mount("normal", { drive: mkDrive(), desk: { computer: {} }, userId: "u-fl12b" }); await press(aiCard("Claude").querySelector(".ob-ai-go"), 400); const desk = { ...fl(), card: cardOf("Claude") };
       const grid = async (name, text, uid) => {
         await mount("normal", { drive: mkDrive(), userId: uid }); qa(".ob-ai-item .ob-oc-t").find((x) => x.textContent === "Claude").click();
+        await press(q(".cnh-account-all"), 100);
         for (let i = 0; i < 60 && !q(".cnh-detail .v2me-pblock"); i++) await sleep(25); await sleep(60);
         const row = qa(".cnh-detail .v2me-pblock").find((b) => b.querySelector(".v2me-pname")?.textContent === name);
         await press(Array.from(row.querySelectorAll(".aiacct-act button")).find((b) => b.textContent === text), 500); return { ...fl(), page: vis(".cnh-page") };
@@ -2085,7 +2104,7 @@ t("P5 관리자 — 데이터베이스 칸도 같은 페이지에(이름표 · �
 t("F1 ★ [나중에 할게요] → 가운데 확인 창([계속하기]면 그대로) → [끝내기]로 끝내고 곧바로 홈(영상 없음) · 잠금 풀림", () => {
   assert.deepEqual(got("f1"), { posts: 1, hash: "#/", done: "1", onDone: 1, film: false, oldGuide: false, marks: [{ share_guide_seen: true, welcome_film_seen: true }], confirm: false,
     lockOn: true, lockOff: true,
-    ask: { title: "처음 설정을 여기서 끝낼까요?", lines: ["아직 다 끝나지 않았어요. 지금 끝내면 이 안내 화면으로 다시 돌아올 수 없어요.", "가져오기는 나중에도 왼쪽 가져오기에서 할 수 있어요."], btns: ["계속하기", "끝내기"] },
+    ask: { title: "처음 설정을 여기서 끝낼까요?", lines: ["아직 다 끝나지 않았어요. 지금 끝내면 이 화면에서 가이드의 도움을 받을 수 없어요.", "다만 이 페이지의 설정은 나중에도 좌측 홈 버튼 하단에 가져오기 버튼에서 똑같이 할 수 있어요."], btns: ["계속하기", "끝내기"] },
     stay: { posts: 0, hash: "#/welcome", lock: true } });
 });
 t("F2 자료 정리 승인이 남았으면 [홈으로] 앞에 승인 창 — 끝내기 요청 0", () => {
@@ -2757,10 +2776,18 @@ t("RC9 새로 들인 값이 비었을 때 — 기억한 말이 없으면 앱을 
 t("A2 웹 — 폴더째 올리기와 앱에서 폴더 정하기 줄이 보인다", () => assert.deepEqual(got("a2"), { hint: false, dir: true, sync: true }));
 
 //  ── (#6237) 상민 2026-12-14 «AI 로그인은 PC 에 한 번 · 이미 로그인된 노드면 로그인 과정 없이 · 중앙을 고르면 안내 후 가져오기의 서버 로그인으로» ──
+t("accountPanel shows collection and distillation status and restarts central login without logout", () => {
+  const result = got("accountPanel");
+  assert.match(result.usage, /구글/);
+  assert.match(result.usage, /별도 승인 완료/);
+  assert.deepEqual(result.restarts, [true]);
+  assert.equal(result.logouts, 0);
+  assert.equal(result.drawer, false);
+});
 t("PC1 ★ 중앙 카드는 합쳐진 PC 로그인 상태를 상속하지 않는다", () => {
   const r = got("pc1");
   assert.ok(r.claude && !r.claude.on && r.claude.go, `Claude 줄: ${JSON.stringify(r.claude)}`);
-  assert.equal(r.claude.sub, "Claude Code"); // Central does not inherit aggregate PC login.
+  assert.equal(r.claude.sub, ""); // Fixed cards communicate the required action on the button.
   assert.equal(r.claude.more, false, "내 컴퓨터만 연결된 줄에 [중앙 컴퓨터에도 연결] 이 없다");
   assert.ok(r.codex && !r.codex.on && r.codex.go && !r.codex.more, `ChatGPT 줄(둘 다 없음)은 종전 그대로 [연결]: ${JSON.stringify(r.codex)}`);
   assert.equal(r.head, "", "AI 상태는 카드에 표시하고 머리글에는 반복하지 않는다");
