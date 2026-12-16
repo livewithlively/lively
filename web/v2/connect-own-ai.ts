@@ -81,10 +81,9 @@ export async function openConnectRun(o: { text?: string | null; sessionId?: stri
   if (o.sessionId) body.session_id = o.sessionId;
   if (o.fromWelcome) body.from = 'welcome';
   if (o.retryWith) body.retry_with = o.retryWith;
-  const pref = sessionDefaults().nodeDefault;
   const ai = runPrefs().harness;
   if (ai) body.preferred_ai = ai;
-  if (pref) body.node = pref;
+  const pref = sessionDefaults().nodeDefault; if (pref) body.node = pref;
   else {
     // 이 컴퓨터는 자동 선택의 힌트다. 구 앱이나 응답 없는 다리 때문에 연결 시작이 늦어지지 않게 한다.
     let timer: number | undefined;

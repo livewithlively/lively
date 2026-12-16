@@ -248,11 +248,11 @@ export async function openConnectRun(
     let placeP: Promise<ConnectPlace> | null = null;
     const place = (): Promise<ConnectPlace> =>
       (placeP ??= d.nodes(userId).then((nodes) => {
-        // 재시도는 로그인된 내 코덱스만 허용한다. 설정으로 고정한 컴퓨터를 몰래 바꾸지 않는다.
+        // 재시도는 로그인된 내 코덱스만 허용한다. 자동에서 내 PC에 없으면 중앙을 확인하고, 고정한 컴퓨터는 바꾸지 않는다.
         if (retry) {
           const ready = nodes.filter((n) => n.mine && n.online && n.harnesses.includes("codex") && loginOn(n, "codex") === true);
           const at = chooseConnectPlace(ready, pref, localNode);
-          if (pref !== PLACE_CENTRAL && (!at.node || at.fellBack)) {
+          if (pref && pref !== PLACE_CENTRAL && (!at.node || at.fellBack)) {
             throw new HttpError(409, "실행할 컴퓨터에서 코덱스 로그인을 확인해 주세요.");
           }
           return at;
@@ -310,7 +310,7 @@ export async function openConnectRun(
       if (at.node) logger.info({ member: userId, node: at.nodeId }, "가져오기 — 공유 컴퓨터에 내 AI 로그인이 없어 중앙에서 연다");
       nodeId = ""; nodeName = null; harness = centralHarness();
     }
-    if (retry && harness !== "codex") throw new HttpError(409, "코덱스에 로그인한 뒤 다시 시도해 주세요.");
+    if (retry && harness !== "codex") throw new HttpError(409, "실행할 컴퓨터에서 코덱스 로그인을 확인해 주세요.");
     if (!harness) return { ai: false, reason: "ai-not-connected" };
     //  세션을 못 연 이유를 사람에게 그대로 말한다(#4032 — 500 «internal_error» 로 뭉개지면 원인을 못 찾는다).
     const failed = (e: unknown): never => {

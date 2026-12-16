@@ -387,6 +387,12 @@ await t("P24 구독 오류 뒤 코덱스 재시도는 같은 지시를 새 세�
   const no = fake({ ...opts, nodes: [N("mini", { logins: { claude: true, codex: false } })] });
   assert.equal(await status(openConnectRun(user, input, no.deps)), 409);
   assert.equal(no.log.open.length + no.log.deliver.length, 0);
+  const central = fake({ ...opts, nodes: [], usable: ["claude", "codex"] });
+  await openConnectRun(user, input, central.deps);
+  assert.deepEqual(central.log.open, [{ text: "깃허브", nodeId: "", harness: "codex" }]);
+  const pinned = fake({ ...opts, nodes: [mini, { ...book, logins: { codex: false } }], usable: ["codex"] });
+  assert.equal(await status(openConnectRun(user, { ...input, node: "book" }, pinned.deps)), 409);
+  assert.equal(pinned.log.open.length + pinned.log.deliver.length, 0);
   assert.equal(await status(openConnectRun(user, { ...input, retry_with: "shell" }, no.deps)), 400);
 });
 

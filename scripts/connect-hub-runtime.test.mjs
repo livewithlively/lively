@@ -215,7 +215,7 @@ async function PAGE_MAIN() {
         //  (#6237) 켜 둔 내 컴퓨터의 Claude 로그인 — 장면이 srv.claudePc 를 줄 때만 싣는다.
         ...(srv.claudePc !== undefined ? { pc: { loggedIn: srv.claudePc, node: "mac" } } : {}) },
       ...(srv.grok !== undefined ? [{ key: "grok", label: "Grok", installed: true, loggedIn: srv.grok }] : []),
-      { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex, ...(srv.canLogout ? { canLogout: srv.codex === true, scope: "isolated", where: "내 홈" } : {}) },
+      { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex, ...(srv.codexPc ? { pc: { loggedIn: true, node: "book" } } : {}), ...(srv.canLogout ? { canLogout: srv.codex === true, scope: "isolated", where: "내 홈" } : {}) },
     ], devices: srv.devices });
     if (post && p === "/api/ui/me/ai-accounts/logout") {
       const b = JSON.parse(String(init.body || "{}")); (srv.logouts = srv.logouts || []).push(b);
@@ -529,7 +529,7 @@ async function PAGE_MAIN() {
   //   창이 대화 전체 대신 도우미가 사람에게 한 마지막 말 하나를 보이고, 그 말로 턴을 끝냈으면 «답을 기다려요»(사람 차례), 말 걸기는 이번 차례의 세션으로.
   await step("github-retry", async () => {
     const D = mkDrive();
-    srv = { ...base(), codex: true, repos: [], apps: [APP("github", "깃허브", "connect")] };
+    srv = { ...base(), codexPc: true, repos: [], apps: [APP("github", "깃허브", "connect")] };
     srv.transcript = JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), isApiErrorMessage: true, failedResponseHadNoToolCall: true,
       message: { content: [{ type: "text", text: "Claude Code can't use your Claude subscription, usually because a payment is past due" }] } });
     const start = D.api.start;
@@ -543,6 +543,39 @@ async function PAGE_MAIN() {
     if (retry) { retry.click(); retry.click(); await sleep(350); }
     srv = base();
     return { card, loading, retry: D.retry, starts: D.start, sids: D.sids, browser: D.browser, after: q(".cnh-now").innerText };
+  });
+  await step("retry-next-app", async () => {
+    const D = mkDrive();
+    srv = { ...base(), codex: true };
+    srv.transcript = JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), isApiErrorMessage: true, failedResponseHadNoToolCall: true,
+      message: { content: [{ type: "text", text: "Claude Code can't use your Claude subscription" }] } });
+    await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const first = vis(".cnh-now-retry");
+    await press(q(".cnh-plan-skip"), 200);
+    await sleep(HUB.NOTE_POLL_MS + 300);
+    const second = vis(".cnh-now-retry");
+    srv = base();
+    return { first, second, count: D.start.length };
+  });
+  await step("retry-navigation", async () => {
+    const D = mkDrive();
+    srv = { ...base(), codex: true };
+    srv.transcript = JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), isApiErrorMessage: true, failedResponseHadNoToolCall: true,
+      message: { content: [{ type: "text", text: "Claude Code can't use your Claude subscription" }] } });
+    await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const label = q(".cnh-now-retry").textContent;
+    let release;
+    D.api.start = () => new Promise(done => { release = () => done({ ai: true, sessionId: "box-2" }); });
+    q(".cnh-now-retry").click();
+    const next = mkDrive();
+    await mount("normal", { drive: next, keepRun: true });
+    await press(q(".cnh-qbar"), 150);
+    srv.transcript = "";
+    release(); await sleep(200);
+    srv = base();
+    return { label, final: next.browser.at(-1), prompts: next.start.length };
   });
   await step("connect-origin", async () => {
     const k = "lively_term_create_prefs", before = localStorage.getItem(k);
@@ -2375,6 +2408,13 @@ t("깃허브 구독 거절 직후 위치와 재시도 표시 · 두 번 눌러�
   assert.deepEqual(r.browser, ["box-1", "box-2"]);
   assert.deepEqual(r.starts[1], r.starts[0]);
   assert.match(r.after, /맥북 · 코덱스/);
+});
+t("앞 앱의 구독 거절을 다음 앱의 재시도 사유로 쓰지 않는다", () => {
+  assert.deepEqual(got("retry-next-app"), { first: true, second: false, count: 2 });
+});
+t("중앙에만 코덱스 로그인 · 재시도 중 재진입해도 새 세션으로 이어진다", () => {
+  const r = got("retry-navigation");
+  assert.deepEqual(r, { label: "중앙 컴퓨터에서 코덱스로 다시 시도", final: "box-2", prompts: 0 });
 });
 t("연결을 누른 컴퓨터와 선호 AI 전송 · 다른 워크스페이스와 중앙 고정은 제외", () => {
   const r = got("connect-origin");
