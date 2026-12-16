@@ -138,7 +138,7 @@
 //   FL9  ★ 도중에 닫고(새로 고침) 같은 주소로 → 남은 걸음부터(로그인은 했으니 승인)
 //   FL10 ★ 자료 정리 현황을 못 읽음 → 같은 창에서 다시 확인할 수 있다
 //   FL11 ★ 웹(도우미 없음) — 같은 흐름이 된다 · 앱이 있으면 그 앱의 상세로 · 상세의 [Claude 로그인하기] 도 이 흐름
-//   FL12 ★ 들어오는 자리 — AI 줄의 [중앙 컴퓨터에도 연결] · 웹의 [연결] · AI 계정 표의 [다시 로그인] · [연결](수집·증류) → 모두 이 창 / 앱 안의 [연결] 은 종전(이 컴퓨터에 로그인)
+//   FL12 ★ 직접 [연결]은 작은 칸만 · AI 계정 표의 [다시 로그인] · [연결](수집·증류)은 공통 창을 유지한다
 //   FL14 ★ 어느 AI 인지 모르는 알림(login=auto) → 승인이 필요한 AI 로 · 쓰는 AI 가 ChatGPT 뿐이면 ChatGPT 로
 //   FL15 ★ 주소에서 지정된 앱은 상세로 안내한다. 화면에서 누른 연결만 차례로 시작한다.
 //   FL16 ★ 뒤로 가기 — 끝낸 뒤 주소는 바꿔치기다(기록이 늘지 않는다) · 같은 주소가 다시 들어와도 방금 마친 로그인을 또 시키지 않는다(ends 없음) · 사람이 [다시 로그인] 을 누르면 시킨다
@@ -1265,7 +1265,46 @@ async function PAGE_MAIN() {
     const n0 = startCalls().length;
     await mount("normal", {});
     await press(aiCard("Claude").querySelector(".ob-ai-go"), 400);
-    return { sheet: vis(".cnh-sheet"), panel: vis(".cnh-login .aiacct-login"), s: q(".cnh-now-s")?.textContent, starts: startCalls().slice(n0) };
+    const small = () => ({ sheet: vis(".cnh-sheet"), panel: vis('#cnhAiList .ob-ai-open > .aiacct-login'), starts: startCalls().slice(n0) });
+    const opened = small();
+    await focus(500);
+    const refreshed = small();
+    const input = q('#cnhAiList .ob-ai-open input');
+    input.value = 'test-auth-code';
+    const paste0 = posts('/api/ui/me/ai-login/paste').length;
+    await press(Array.from(q('#cnhAiList .ob-ai-open').querySelectorAll('button')).find(b => b.textContent === '넣기'), 150);
+    return { opened, refreshed, pasted: posts('/api/ui/me/ai-login/paste').slice(paste0), sheet: vis('.cnh-sheet') };
+  });
+  await step("pc5codex", async () => {
+    srv = base(); srv.claude = false; srv.codex = false;
+    const n0 = startCalls().length;
+    await mount("normal", {});
+    await press(aiCard("ChatGPT").querySelector(".ob-ai-go"), 300);
+    return { sheet: vis('.cnh-sheet'), panel: vis('.cnh-login .aiacct-login'), starts: startCalls().slice(n0) };
+  });
+  await step("pc5first", async () => {
+    srv = base(); srv.claude = false; srv.codex = false;
+    const n0 = startCalls().length;
+    await mount("onboarding", {});
+    await press(aiCard("Claude").querySelector(".ob-ai-go"), 400);
+    return { sheet: vis('.cnh-sheet'), panel: vis('.cnh-login .aiacct-login'), starts: startCalls().slice(n0) };
+  });
+
+  await step("pc5local", async () => {
+    srv = base(); srv.claude = false; srv.codex = false;
+    let pcCalls = 0, cancelled = 0;
+    const n0 = startCalls().length;
+    const desk = { computer: {
+      state: async () => ({ tools: [{ id: 'claude', detected: true, installed: true }], node: { id: 'local-pc', connected: true }, gatewayUrl: location.origin }),
+      onChange: () => () => {},
+      aiPcLogin: () => { pcCalls++; return new Promise(() => {}); },
+      aiLoginCancel: async () => { cancelled++; },
+    } };
+    await mount("normal", { desk, userId: 'u-pc5local' });
+    await press(aiCard('Claude').querySelector('.ob-ai-go'), 400);
+    const direct = { sheet: vis('.cnh-sheet'), panel: vis('#cnhAiList .ob-ai-open > .aiacct-login'), pcCalls, starts: startCalls().slice(n0) };
+    await press(q('#cnhAiList .aiacct-code-login'), 400);
+    return { direct, explicit: { sheet: vis('.cnh-sheet'), panel: vis('.cnh-login .cnh-device-cards:not([hidden]) .aiacct-login'), pcCalls, cancelled, starts: startCalls().slice(n0) } };
   });
 
   /* ── AI 로그인 차례 — AI 계정 길의 앱(#5999 · 2026-12-15) ── */
@@ -2753,11 +2792,24 @@ t("PC6 ★ Claude · ChatGPT 가 아닌 AI 는 종전 띠 — 까닭 · 그 줄 
   assert.deepEqual(r.done, { banner: { state: "done", head: "✓ 중앙 컴퓨터에 Grok 연결을 마쳤어요", back: true, backPrimary: true }, sheet: false });
   assert.deepEqual(r.routes, ["#/p/7"]);
 });
-t("PC5 중앙 기기의 [연결]로 공통 로그인 창을 한 번 연다", () => {
+t("PC5 일반 기기 직접 연결은 작은 인증 칸만 열고 초점 복귀·코드 제출에도 큰 창을 열지 않는다", () => {
   const r = got("pc5");
-  assert.deepEqual([r.sheet, r.panel], [true, true]);
-  assert.match(r.s, /내 컴퓨터에는 이미 로그인돼 있지만, 라이블리에는 아직이에요/);
-  assert.deepEqual(r.starts, ["claude"]);
+  assert.deepEqual(r.opened, { sheet: false, panel: true, starts: ["claude"] });
+  assert.deepEqual(r.refreshed, r.opened);
+  assert.deepEqual(r.pasted.map(x => x.code), ["test-auth-code"]);
+  assert.equal(r.sheet, false);
+});
+t("PC5C ChatGPT 직접 연결은 기존 전체 흐름을 유지한다", () => {
+  assert.deepEqual(got("pc5codex"), { sheet: true, panel: true, starts: ["codex"] });
+});
+t("PC5F 처음 설정에서 요구하는 전체 로그인 흐름은 유지한다", () => {
+  assert.deepEqual(got("pc5first"), { sheet: true, panel: true, starts: ["claude"] });
+});
+
+t("PC5L 노드 PC 직접 로그인은 작은 칸 · 명시적으로 중앙 흐름을 열면 큰 창", () => {
+  const r = got('pc5local');
+  assert.deepEqual(r.direct, { sheet: false, panel: true, pcCalls: 1, starts: [] }, JSON.stringify(r));
+  assert.deepEqual(r.explicit, { sheet: true, panel: true, pcCalls: 1, cancelled: 1, starts: ['claude'] }, JSON.stringify(r));
 });
 
 //  ── (#5999 · 2026-12-15) AI 로그인 차례 ──
@@ -2941,10 +2993,10 @@ t("FL11 ★ 웹에서도 같은 흐름 — 두 걸음 → 그 앱의 상세 · �
   assert.deepEqual([r.a.login, r.b.seat, r.c], [true, true, { sheet: false, page: true, hash: "#/connect/google" }]);
   assert.deepEqual([r.d.sheet, r.d.login], [true, true], "★ 웹의 상세가 다른 창을 연다");
 });
-t("FL12 ★ 중앙 기기의 [연결], AI 계정의 [다시 로그인]과 자료 정리 [연결]은 공통 창을 쓴다", () => {
+t("FL12 ★ 직접 연결은 작은 칸 · 명시적인 다시 로그인과 자료 정리 연결은 공통 창을 유지한다", () => {
   const r = got("fl12");
-  assert.deepEqual([r.web.sheet, r.web.login], [true, true]);
-  assert.deepEqual([r.desk.sheet, r.desk.login], [true, true]);
+  assert.deepEqual([r.web.sheet, r.web.login], [false, false]);
+  assert.deepEqual([r.desk.sheet, r.desk.login, r.desk.card.panel], [false, false, true]);
   assert.deepEqual([r.relogin.login, r.relogin.page, r.relogin.s], [true, false, "Claude에 새로 로그인해 주세요. 지금 로그인을 새 로그인으로 바꿔요."]);
   assert.deepEqual([r.seat.seat, r.seat.page, r.seat.t], [false, false, HELPER_SEAT_T]);
 });

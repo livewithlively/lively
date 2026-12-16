@@ -75,8 +75,9 @@ export interface AiListHooks {
   /**
    * (#5999) 사람이 그 AI 의 로그인 단추를 눌렀다([연결] · [중앙 컴퓨터에도 연결] — central). true 를 돌려주면 이 목록은 칸을 펴지 않는다 —
    *  화면이 제 로그인 창으로 받는다(가져오기 — connect-hub openFlow).
+   *  direct는 기기 목록의 [연결]이다. 없으면 명시적으로 청한 공통 흐름이다.
    */
-  onLogin?(key: string, central: boolean): boolean;
+  onLogin?(key: string, central: boolean, direct?: boolean): boolean;
   esc(s: unknown): string;
   noneText: string;
 }
