@@ -275,6 +275,19 @@ t("U0 사용량 — 플랜 칸: 없거나 모양이 아니면 null, 예고 중�
   assert.equal(MY.readUsage(UBASE({ plans_url: "https://lvly.io/plans?ws=a" })).plansUrl, "https://lvly.io/plans?ws=a");
   for (const bad of [undefined, null, "javascript:x", "/plans", 1]) assert.equal(MY.readUsage(UBASE({ plans_url: bad })).plansUrl, null);
 });
+t("앱 로그인으로 현재 팀의 요금표만 연다. 구 서버와 주소가 다른 경우는 브라우저로 보낸다", () => {
+  const app = "https://app.lvly.io/plans?ws=acme-1";
+  const view = (url) => MY.readUsage(UBASE({ plans_url: "https://lvly.io/plans?ws=acme-1", plans_app_url: url }));
+  assert.equal(view(app).plansAppUrl, app);
+  for (const len of [1, 63]) assert.equal(MY.appPlanPage(view(app), `https://${"a".repeat(len)}.app.lvly.io`), app);
+  for (const origin of ["https://app.lvly.io", "http://a.app.lvly.io", "https://a.other.io", `https://${"a".repeat(64)}.app.lvly.io`]) {
+    assert.equal(MY.appPlanPage(view(app), origin), null);
+  }
+  for (const url of [undefined, "", "/plans", app.replace("app.", "other."), app.replace("acme-1", "other"),
+    app.replace("https:", "http:"), app.replace("plans", "account"), app + "&ws=other", app + "#extra"]) {
+    assert.equal(MY.appPlanPage(view(url), "https://a.app.lvly.io"), null);
+  }
+});
 t("U1 ★ 사용량 읽기 — available 아님 · 모양 아님 → null(탭이 «한도 없음» 을 말한다)", () => {
   for (const bad of [null, {}, { available: false }, { available: true, rows: "x" }]) assert.equal(MY.readUsage(bad), null, JSON.stringify(bad));
   const u = MY.readUsage(UBASE({ workspaces: [{ name: "A", folder_bytes: 5 }, { folder_bytes: 1 }] }));

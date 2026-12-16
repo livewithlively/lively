@@ -4,7 +4,7 @@
 //   계정 홈의 «한도를 초과했습니다» 를 앱 안에서 볼 길이 없었다. 판정은 계정 서버 그대로(GET /api/ui/me/usage → /api/tenant/usage).
 //   매니지드에서만 선다(셀프호스트는 계정 서버가 없다 — me-modal 이 탭을 넣지 않는다).
 import { api, el } from '../core.js';
-import { barPct, gbText, kstHourText, readUsage, usageNotice, type PlanMeterView, type PlanView, type UsageRow, type UsageView } from '../lib/my-computers.js';
+import { appPlanPage, barPct, gbText, kstHourText, readUsage, usageNotice, type PlanMeterView, type PlanView, type UsageRow, type UsageView } from '../lib/my-computers.js';
 
 /** 사용량을 한 번 묻는다 — 사이드바의 빨간 점(넘음)과 칸이 같은 답을 나눠 쓴다. 실패는 던진다(칸이 «불러오지 못했습니다» 를 그린다). */
 let pending: Promise<UsageView | null> | null = null;
@@ -51,10 +51,32 @@ function planMeter(m: PlanMeterView, key: string, label: string, unit: string, s
     el('div', { class: 'v2mu-s', text: sub }));
 }
 
-/** 요금 화면으로 가는 단추 — 계정 화면(lvly.io)에서 고르고 결제한다. 주소를 모르면(옛 계정 서버 · 셀프호스트) 그리지 않는다. */
+// 데스크톱의 기본 브라우저와 곁칸 브라우저 모두 앱과 로그인이 다르다.
+// 설정 창 안에서 계정 서버를 직접 열면 앱의 로그인으로 플랜과 금액을 확인할 수 있다.
+function showPlans(src: string, browserUrl: string): void {
+  const close = el('button', { type: 'button', class: 'btn btn-sm', text: '닫기', autofocus: true });
+  const dialog = el('dialog', { class: 'v2mu-plans', 'aria-label': '워크스페이스 플랜' },
+    el('div', { class: 'v2mu-plans-head' },
+      el('strong', { text: '워크스페이스 플랜' }),
+      el('a', { class: 'btn-text', href: browserUrl, target: '_blank', rel: 'noopener noreferrer', text: '브라우저에서 열기' }),
+      close),
+    el('iframe', { src, title: '플랜 선택과 금액 확인', referrerpolicy: 'no-referrer',
+      sandbox: 'allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox' })) as HTMLDialogElement;
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function plansLink(u: UsageView): HTMLElement | null {
-  if (!u.plansUrl) return null;
-  return el('p', { class: 'v2mu-act' }, el('a', { class: 'btn btn-primary btn-sm', href: u.plansUrl, target: '_blank', rel: 'noopener', text: u.plan && u.plan.paidUntil ? '플랜 연장 · 바꾸기' : '플랜 올리기' }));
+  const href = u.plansUrl;
+  if (!href) return null;
+  const src = 'livelyDesktop' in window ? appPlanPage(u, location.origin) : null;
+  const attrs = { class: 'btn btn-primary btn-sm', text: u.plan?.paidUntil ? '플랜 연장 · 바꾸기' : '플랜 올리기' };
+  if (!src) return el('p', { class: 'v2mu-act' }, el('a', { ...attrs, href, target: '_blank', rel: 'noopener noreferrer' }));
+  const button = el('button', { ...attrs, type: 'button' });
+  button.addEventListener('click', () => showPlans(src, href));
+  return el('p', { class: 'v2mu-act' }, button);
 }
 
 /** 플랜이 있는 워크스페이스 — 계정 합계 대신 이 워크스페이스의 크레딧과 저장 공간을 그린다(#6266). */
