@@ -22,8 +22,11 @@ export const SLACK_SCRUM_PAGE = String.raw`(input) => {
   }
   const threadLocation = () => { const team = /^\/client\/(T[A-Z0-9]{6,})(?:\/|$)/.exec(location.pathname)?.[1]; return team ? { code: 'navigate_thread', team } : { code: 'loading' }; };
   const selectors = '[data-qa="thread_view_column"],[data-qa="threads_flexpane"],[data-qa="thread_view"],.p-thread_view,[data-qa="thread_flexpane"],.p-thread_flexpane';
-  const hasParent = scope => !!scope.querySelector('[data-ts="' + target.ts + '"],[data-item-key="' + target.ts + '"]') || [...scope.querySelectorAll('a[href]')].some(a => a.href.includes('/p' + target.ts.replace('.', '')));
-  const panes = [...document.querySelectorAll(selectors)].filter(hasParent);
+  const isTargetThread = scope => {
+    const options = scope.querySelector('.ql-editor[contenteditable="true"]')?.closest('.ql-container')?.__quill?.clipboard?.options;
+    return typeof options?.getChannelId === 'function' && typeof options?.getThreadTs === 'function' && options.getChannelId() === target.channel && options.getThreadTs() === target.ts;
+  };
+  const panes = [...document.querySelectorAll(selectors)].filter(isTargetThread);
   const pane = panes.find(e => e.querySelector('.ql-editor[contenteditable="true"]'));
   if (!pane) {
     if (input.action !== 'open') return { code: 'thread_missing' };
@@ -72,7 +75,7 @@ export const SLACK_SCRUM_PAGE = String.raw`(input) => {
   const expires = Number(editor.dataset.livelyScrumExpires);
   if (!Number.isFinite(expires) || !expires || performance.now() > expires) return { code: 'expired' };
   if (editor.dataset.livelyScrumOperation !== input.operation || normal(q.getText()) !== normal(body.editor_text)) return { code: 'draft_changed' };
-  if (userId() !== me || !hasParent(pane)) return { code: 'context_changed' };
+  if (userId() !== me || !isTargetThread(pane)) return { code: 'context_changed' };
   const send = pane.querySelector('[data-qa="texty_send_button"]');
   if (!send || send.disabled || send.getAttribute('aria-disabled') === 'true') return { code: 'send_unavailable' };
   if (performance.now() > expires) return { code: 'expired' };

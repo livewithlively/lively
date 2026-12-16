@@ -7,7 +7,7 @@ function fixture(){
  let replies:Array<{user:string;text:string;ts:string}>=[];
  let clock=100,text='',clicks=0,hasParent=true,hasPane=true,account='U0TEST0001';
  const editor={dataset:{} as Record<string,string>,closest:()=>({__quill:q})};
- const q={getText:()=>text,clipboard:{convert:()=>({text:message.editor_text})},setContents:(delta:{text:string})=>{text=delta.text;}};
+ const q={getText:()=>text,clipboard:{options:{getChannelId:()=>target.channel,getThreadTs:()=>hasParent?target.ts:'1797289226.130289'},convert:()=>({text:message.editor_text})},setContents:(delta:{text:string})=>{text=delta.text;}};
  const send={disabled:false,getAttribute:()=>null,click:()=>{clicks++;}};
  const pane={querySelector:(selector:string)=>selector.startsWith('[data-ts=')?(hasParent?{}:null):selector.includes('.ql-editor')?editor:selector.includes('texty_send_button')?send:null,querySelectorAll:(selector:string)=>selector==='[data-item-key]'?replies.map(reply=>({getAttribute:()=>reply.ts,querySelector:()=>({innerText:reply.text}),querySelectorAll:()=>[{getAttribute:()=>`https://ca.slack-edge.com/T0TEAM0001-${reply.user}-photo-48`}]})):[]};
  const button={querySelectorAll:()=>[{getAttribute:()=>`https://ca.slack-edge.com/T0TEAM0001-${account}-photo-48`}],getAttribute:()=> '사용자: 본인'};
@@ -47,4 +47,8 @@ test('본인 계정이 다른 채널을 보고 있으면 현재 워크스페이�
 
 test('같은 채널이어도 원문이 가상 스크롤 밖이면 원문 스레드로 이동한다',()=>{
  const f=fixture();f.pane=false;const r=f.run({action:'open'}) as {code:string;team?:string};assert.equal(r.code,'navigate_thread');assert.equal(r.team,'T0TEAM0001');assert.equal(f.clicks,0);
+});
+
+test('원문 행이 화면 밖이어도 편집기의 채널과 원문 시각으로 대상 스레드를 식별한다',()=>{
+ const f=fixture();assert.equal(f.run({action:'open'}).code,'ready');f.parent=false;assert.equal(f.run({action:'send'}).code,'thread_missing');assert.equal(f.clicks,0);
 });
