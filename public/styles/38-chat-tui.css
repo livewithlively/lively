@@ -461,3 +461,39 @@
 .v2set-num { font: inherit; font-size: 13px; width: 76px; padding: 5px 8px; border: 1px solid var(--line-net); border-radius: 7px; background: var(--bg); color: var(--ink); }
 .v2set-step { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .v2set-stepv { min-width: 2.5em; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--ink); }
+
+/* #6446 코덱스 — 글꼴과 칸 크기, 명암은 웹 터미널 설정을 따른다. */
+.livc-codex .cx-banner { padding: var(--tui-lh) calc(2 * var(--tui-cw)); overflow-wrap: anywhere; }
+.livc-codex .cx-banner > div { padding-left: calc(3 * var(--tui-cw)); }
+.livc-codex .tui-sticky { color: var(--tui-fg); }
+.livc-codex .tui-user { background: transparent; padding: var(--tui-lh) 0 var(--tui-lh) calc(2 * var(--tui-cw)); }
+.livc-codex .tui-user::before { content: '›'; top: var(--tui-lh); font-weight: 700; }
+.livc-codex .tui-user .livc-ask-text { color: var(--tui-fg); word-break: normal; }
+.livc-codex .livc-work > .livc-said::before { content: '•'; color: var(--tui-dim); }
+.livc-codex .livc-work > .livc-said { word-break: normal; }
+.livc-codex .livc-work.tui-ai > .cx-group,
+.livc-codex .livc-work.tui-ai > .cx-group + .livc-said { margin-top: 0; }
+.livc-codex .cx-group { margin-left: calc(4 * var(--tui-cw)); min-width: 0; }
+.livc-codex .cx-summary { display: block; width: 100%; padding: 0 0 0 calc(2 * var(--tui-cw)); position: relative;
+  text-align: left; border: 0; border-radius: 0; background: none; color: var(--tui-dim); font: inherit; letter-spacing: inherit;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.livc-codex .cx-summary::before { position: absolute; left: 0; content: '▸'; }
+.livc-codex .cx-summary[aria-expanded="true"]::before { content: '▾'; }
+.livc-codex .cx-summary:hover, .livc-codex .cx-summary:focus-visible { background: var(--tui-user-bg); color: var(--tui-fg); }
+.livc-codex .cx-body { padding-bottom: var(--tui-lh); overflow-wrap: anywhere; }
+.livc-codex .cx-call { margin-top: var(--tui-lh); }
+.livc-codex .cx-label { font-weight: 700; }
+.livc-codex .cx-call pre { margin: 0; padding: 0 0 0 calc(2 * var(--tui-cw)); font: inherit; letter-spacing: inherit; max-height: calc(18 * var(--tui-lh)); overflow: auto;
+  white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; background: none; border: 0; color: var(--tui-fg); }
+.livc-codex .cx-activity, .livc-codex .cx-call pre.cx-output { color: var(--tui-dim); }
+.livc-codex .cx-call[data-st="err"] :is(.cx-label,pre.cx-output), .livc-codex .is-error, .livc-codex .tui-interrupted { color: var(--tui-err); }
+.livc-codex .tui-spin { color: var(--tui-dim); }
+.livc-codex .tui-spin-g { color: var(--tui-fg); }
+.livc-codex .tui-done { padding-left: 0; display: flex; align-items: center; gap: var(--tui-cw); }
+.livc-codex .tui-done::before, .livc-codex .tui-done::after { content: ''; width: calc(2 * var(--tui-cw)); border-top: 1px solid var(--tui-rule); }
+.livc-codex .tui-done::after { flex: 1; }
+.livc-codex .tui-res::before, .livc-codex .dt-qstate::before { content: '↳'; }
+.livc-codex .tui-box { border: 0; padding: var(--tui-lh) 0; }
+.livc-codex .tui-prompt { font-weight: 700; }
+.livc-codex .tui-status-mode { display: none; }
+.livc-codex .cx-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--tui-ok); }

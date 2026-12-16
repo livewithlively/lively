@@ -20,6 +20,7 @@
 //  클래스 이름은 리브 시절의 `livc-*` 를 그대로 둔다(35-liv.css 가 이미 그 이름으로 그린다 — 접두어를 바꾸면 얻는 게 없다).
 import { el, renderInline, renderMarkdown, toast } from './core.js';
 import { toolGroupSummary } from './chat-tool-group.js';
+import { codexActivity, codexCall, codexGroup, codexResult, openCodexGroup } from './chat-codex.js';
 import { scanDiff, type DiffScan } from './chat-diff.js';
 import { CHAT_FONT_KEY, fontScale, parseFontStep } from './chat-font.js';
 import { bindCtx, registerCtx } from './v2/ctx-registry.js';   // #3784 대화 덩이 우클릭(답·질문·코드)
@@ -107,6 +108,7 @@ export interface ChatViewOpts {
    *    **웹 터미널의 환경 설정을 그대로** 쓴다(lib/term-prefs.ts — 상민님 «웹터미널의 설정이 똑같이 대화화면에도»).
    */
   style?: 'journal' | 'desktop' | 'tui';
+  codex?: boolean;                                // 세션 대화 보기에서만 코덱스 터미널 문법을 쓴다.
   bar?: { left?: HTMLElement | null; right?: HTMLElement | null };   // desktop 입력칸 아래 바에 앉힐 것(모드·모델 등 — 호출자가 채움)
   /** 이 대화에 딸린 파일 첨부 UI. 입력칸과 같은 form 안에 두어 붙여넣기·선택·전송이 한 흐름이 되게 한다. */
   compose?: { chips?: HTMLElement | null; button?: HTMLElement | null; fileInput?: HTMLElement | null };
@@ -704,6 +706,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   const style: 'journal' | 'desktop' | 'tui' = opts.style === 'desktop' || opts.style === 'tui' ? opts.style : 'journal';
   const desktop = style === 'desktop';
   const tui = style === 'tui';
+  const codex = tui && !!opts.codex;
   const list = el('div', { class: 'livc-list' });
   //  #5583 자료 링크(우리 화면의 #/f · #/k/ — AI 가 file_url 로 준 꼴)는 새 탭이 아니라 곁칸에서(원준 2026-11-22). 종전엔 셸 해시가 바뀌어
   //   셸 탭이 하나 늘며 그리로 넘어갔다. 곁칸(v2/panes.ts onPaneLink)이 받으면 handled 를 켜고, **그때만** 기본 이동을 막는다 — 곁칸이 없는
@@ -737,7 +740,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (link.kind === 'web' && isCrossOrigin(link.url)) { e.preventDefault(); window.open(link.url, '_blank', 'noopener'); }
   });
   //  tui — Claude Code 의 입력줄엔 자리표시 글이 없다(`❯ ` 뒤가 빈 줄). 무엇을 하는 칸인지는 aria-label 로만 남긴다.
-  const placeholderOf = (s: string): string => (tui ? '' : s);
+  const placeholderOf = (s: string): string => codex ? 'Ask Codex to do anything' : tui ? '' : s;
   const input = el('textarea', { class: 'livc-input', rows: '1', placeholder: placeholderOf(opts.placeholder), 'aria-label': opts.placeholder }) as HTMLTextAreaElement;
   /** 답 글을 그리는 렌더러 — tui 는 줄 단위(tuiMarkdown), 그 밖은 앱 마크다운. */
   //   표의 꼴(상자/세로)은 글이 앉는 칸 수로 정한다 — 목록 폭 ÷ 칸 폭 − ⏺ 자리(2칸). 아직 화면에 안 붙었으면 터미널 기본 80칸.
@@ -781,14 +784,14 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       ['/ for commands', '이 세션에 슬래시 명령을 보냅니다'],
       ['shift + ⏎ for newline', '보내지 않고 줄을 바꿉니다'],
       ['esc to interrupt', '도는 턴을 멈춥니다'],
-      ['ctrl + o for verbose output', '도구 결과·생각을 전부 펼칩니다'],
+      [codex ? 'ctrl + t for transcript' : 'ctrl + o for verbose output', '도구 결과·생각을 전부 펼칩니다'],
       ['ctrl + v to paste files', '파일·그림을 붙여 넣어 함께 보냅니다'],
     ].map(([k, d]) => el('span', { class: 'tui-help-k', text: k, title: d })));
   const form = tui
     ? el('form', { class: 'livc-compose tui-compose' },
         opts.compose?.chips ?? undefined,
         //  입력줄 기호는 `❯`(U+276F) — Claude Code 2.1.299 터미널 실측(`>` 가 아니다).
-        el('div', { class: 'tui-box' }, el('span', { class: 'tui-prompt', 'aria-hidden': 'true', text: '❯' }), input, el('div', { class: 'tui-box-acts' }, stop, send)),
+        el('div', { class: 'tui-box' }, el('span', { class: 'tui-prompt', 'aria-hidden': 'true', text: codex ? '›' : '❯' }), input, el('div', { class: 'tui-box-acts' }, stop, send)),
         helpEl,
         el('div', { class: 'tui-status' },
           el('div', { class: 'tui-status-l' }, el('span', { class: 'tui-status-mode' }, modeEl, cycleEl, escSep, escBtn), opts.bar?.left ?? undefined),
@@ -806,6 +809,10 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   let statusBusy = false;
   const paintStatus = (): void => {
     if (!tui) return;
+    if (codex) {
+      modeEl.hidden = cycleEl.hidden = escSep.hidden = escBtn.hidden = true;
+      return;
+    }
     const m = tuiMode(permMode);
     const canEsc = statusBusy && !!opts.onStop;
     if (m) {
@@ -894,7 +901,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     stickyAsk = hit?.ask ?? null;
     const line = hit ? (hit.text.split('\n').find((l) => l.trim()) || hit.text).trim() : '';
     if (!hit || !line) { sticky.hidden = true; return; }
-    sticky.textContent = '❯ ' + line;
+    sticky.textContent = (codex ? '› ' : '❯ ') + line;
     sticky.hidden = false;
   };
   let stickyRaf = 0;
@@ -903,8 +910,9 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     sticky.addEventListener('click', () => { stickyAsk?.scrollIntoView({ block: 'start' }); });
   }
   //  tui — 쉬는 동안의 안내 한 줄(입력칸 바로 위 · 오른쪽): `new task? /clear to save 550.8k tokens`. 목록 아래 빈 줄 자리에 선다.
-  const idleEl = tui ? el('div', { class: 'tui-idle', hidden: true }) as HTMLElement : null;
+  const idleEl = tui && !codex ? el('div', { class: 'tui-idle', hidden: true }) as HTMLElement : null;
   const root = el('div', { class: 'livc-wrap' + (desktop ? ' livc-desktop' : '') + (tui ? ' livc-tui' : '') }, el('div', { class: 'livc-scroller' }, list, sticky ?? undefined, idleEl ?? undefined, jump), opts.askHost ?? undefined, note, footSlot);
+  if (codex) root.classList.add('livc-codex');
   applyFont(root, readFontStep());          // 이 브라우저가 고른 배율로 열린다(다음에 와도 그대로)
   host.replaceChildren(root);
   if (opts.opening) list.append(opts.opening);
@@ -1094,6 +1102,11 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (!meta) return;
     const bits: string[] = [];
     if (t.ask) bits.push(fmtElapsed(Date.now() - t.startedAt));
+    if (codex) {
+      if (opts.onStop) bits.push('esc to interrupt');
+      meta.textContent = bits.length ? ' (' + bits.join(' • ') + ')' : '';
+      return;
+    }
     const tok = t.tok ? [...t.tok.values()].reduce((a, b) => a + b, 0) : 0;
     if (tok > 0) bits.push(`↓ ${fmtTokens(tok)} tokens`);
     meta.textContent = bits.length ? ` (${bits.join(' · ')})` : '';
@@ -1136,11 +1149,13 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       let reduce = false;
       try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { reduce = false; }
       const g = live.querySelector('.tui-spin-g');
-      if (g && !reduce) spinTimer = window.setInterval(() => { g.textContent = TUI_SPIN_FRAMES[Math.floor(Date.now() / 120) % TUI_SPIN_FRAMES.length] + VS15; }, 120);
+      if (g && !reduce && !codex) spinTimer = window.setInterval(() => { g.textContent = TUI_SPIN_FRAMES[Math.floor(Date.now() / 120) % TUI_SPIN_FRAMES.length] + VS15; }, 120);
     }
   };
   /** tui 스피너 한 줄 — `✻ Cogitating… (12s · ↓ 1.2k tokens)`. 동사는 턴마다 하나(다시 그려도 같다). 멈춤 안내는 상태 줄이 말한다. */
   function tuiSpinner(t: ChatTurn): HTMLElement {
+    if (codex) return el('div', { class: 'tui-spin', role: 'status' },
+      el('span', { class: 'tui-spin-g', 'aria-hidden': 'true', text: '•' }), 'Working', el('span', { class: 'tui-spin-m' }));
     const verb = pickVerb(seedOf(String(t.ts || t.startedAt)));
     return el('div', { class: 'tui-spin', role: 'status', 'aria-live': 'polite' },
       el('span', { class: 'tui-spin-g', 'aria-hidden': 'true', text: '✻' + VS15 }),
@@ -1356,6 +1371,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   function toggleVerbose(): void {
     const on = !root.classList.contains('tui-verbose');
     root.classList.toggle('tui-verbose', on);
+    if (codex) list.querySelectorAll('.cx-group').forEach((box: HTMLElement) => openCodexGroup(box, on));
     (list.querySelectorAll('.tui-tool') as NodeListOf<HTMLElement>).forEach((c) => { const r = tuiRes.get(c); if (r) paintTuiResult(c, r); });
     (list.querySelectorAll('.tui-group') as NodeListOf<HTMLElement>).forEach((g) => paintGroup(g));
     (list.querySelectorAll('details.tui-think, details.tui-compact') as NodeListOf<HTMLDetailsElement>).forEach((d) => { d.open = on; });
@@ -1369,6 +1385,12 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   if (tui) {
     list.addEventListener('click', (e: MouseEvent) => {
       const tgt = e.target as HTMLElement | null;
+      if (codex && tgt?.closest('.cx-summary')) {
+        // 펼칠 때 방금 누른 줄이 창 밖으로 밀리지 않게 한다.
+        stick = list.scrollHeight - list.scrollTop - list.clientHeight <= NEAR_BOTTOM;
+        jump.hidden = stick;
+        return;
+      }
       const hit = tgt?.closest('.tui-tool-head, .tui-more, .tui-group-line') as HTMLElement | null;
       if (!hit || !list.contains(hit)) return;
       //  끌어서 글을 고르던 중이면 펼치지 않는다 — 결과 글을 복사하려다 카드가 접혀 버리면 안 된다.
@@ -1405,9 +1427,21 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (Array.isArray(content)) {
       for (const b of content) {
         if (!b) continue;
-        if (b.type === 'text' && isAssistant && String(b.text ?? '').trim()) {
+        if (codex && isAssistant && (b.type === 'tool_use' || b.type === 'tool_activity')) {
+          const box = codexGroup(lastWorkEl(t), root.classList.contains('tui-verbose'));
+          if (!box.parentElement) appendWork(t, box);
+          if (b.type === 'tool_activity') codexActivity(box, b);
+          else {
+            const row = codexCall(box, String(b.name || 'tool'), b.input);
+            if (b.id) r.cards.set(String(b.id), row);
+          }
+        } else if (b.type === 'text' && isAssistant && String(b.text ?? '').trim()) {
           lastText = String(b.text);
-          if (!already) appendWork(t, said(lastText, renderBody));   // 조각으로 이미 그렸으면 건너뛴다(같은 글이다)
+          if (!already) {
+            const body = said(lastText, renderBody);
+            if (codex && ev.message.phase) body.dataset.phase = ev.message.phase;
+            appendWork(t, body);
+          }
         } else if (b.type === 'thinking' && isAssistant) {
           if (opts.thinking === 'fold' && String(b.thinking ?? '').trim()) appendWork(t, tui ? tuiThink(String(b.thinking)) : thinkCard(String(b.thinking)));
         } else if (b.type === 'tool_use') {
@@ -1437,6 +1471,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
           const out = typeof b.content === 'string' ? b.content
             : Array.isArray(b.content) ? b.content.map((c: any) => (c && c.type === 'text' ? String(c.text ?? '') : c && c.type === 'image' ? '[이미지]' : pretty(c))).join('\n')
             : pretty(b.content ?? '');
+          if (card && codex) { codexResult(card, out, !!b.is_error); continue; }
           if (card && tui) { finishTui(card, out, !!b.is_error, ev?.toolUseResult, ev?.permissionDecision); continue; }
           if (card) { finishCard(card, out, !!b.is_error); if (desktop) refreshToolGroup(card.closest('.dt-tools') as HTMLElement | null); }
         }
@@ -1504,6 +1539,17 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       t.work.querySelectorAll<HTMLElement>(':scope > .tui-group').forEach((g) => paintGroup(g));
     }
     if (t === runningTurn) running(null);
+    if (codex) {
+      t.work.querySelectorAll<HTMLElement>('.cx-call[data-st="run"]').forEach((row) => { row.dataset.st = 'idle'; });
+      if (o?.interrupted && !t.work.querySelector('.tui-interrupted')) appendWork(t, el('div', { class: 'tui-interrupted', text: '■ Conversation interrupted' }));
+      if (o?.turnEnd && o.durationMs && !t.work.querySelector('.tui-done')) {
+        const done = el('div', { class: 'tui-done', text: 'Worked for ' + fmtElapsed(o.durationMs) });
+        const answer = t.work.lastElementChild;
+        if (answer?.classList.contains('livc-said') && (answer as HTMLElement).dataset.phase !== 'commentary') answer.before(done);
+        else appendWork(t, done);
+      }
+      if (o?.interrupted || o?.turnEnd) return;
+    }
     if (tui) {
       //  Claude Code 의 그 문장들 — 끊긴 턴은 빨간 `⎿`, 턴의 끝엔 `✻ Churned for 3m 51s · done 6:43 PM`(동사·시각은 그 기록에서 —
       //   터미널과 같은 낱말이 선다) 또는 백그라운드 에이전트가 아직 돌면 `✻ Waiting for 1 background agent to finish`. 한 턴에 한 번만.
@@ -1541,9 +1587,10 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     } else if (tui) {
       //  맥락 압축 — `✻ Conversation compacted · ctrl+o for history`. 요약 본문은 접혀 있고 누르거나 Ctrl+O 로 연다.
       const label = kind === 'compact' ? 'Conversation compacted' : text;
+      const caption = (codex ? '• ' : '✻' + VS15 + ' ') + label;
       node = details
-        ? el('details', { class: 'livc-divider tui-compact' }, el('summary', { text: `✻${VS15} ${label} · ctrl+o for history` }), el('div', { class: 'livc-divider-body', text: details }))
-        : el('div', { class: 'livc-divider tui-compact' }, el('span', { text: `✻${VS15} ${label}` }));
+        ? el('details', { class: 'livc-divider tui-compact' }, el('summary', { text: caption + (codex ? ' · ctrl+t' : ' · ctrl+o for history') }), el('div', { class: 'livc-divider-body', text: details }))
+        : el('div', { class: 'livc-divider tui-compact' }, el('span', { text: caption }));
       if (root.classList.contains('tui-verbose') && node instanceof HTMLDetailsElement) node.open = true;
     } else {
       node = details
@@ -1560,7 +1607,9 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (!tui) return;
     bannerEl?.remove(); bannerEl = null;
     if (!b) return;
-    bannerEl = tuiBannerEl(b);
+    bannerEl = codex ? el('div', { class: 'cx-banner' }, '>_ ', el('b', { text: b.title }),
+      b.version ? el('span', { class: 'tui-dim', text: ' (v' + b.version + ')' }) : null,
+      b.cwd ? el('div', { class: 'tui-dim', text: b.cwd }) : null) : tuiBannerEl(b);
     list.prepend(bannerEl);
   };
   //  `?` — 입력칸이 비었을 때 치면 단축키 표가 상태 줄 자리에 선다(Claude Code 와 같다). 다른 글자를 치면 물러난다.
@@ -1568,7 +1617,8 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   //  Ctrl+O — 이 대화창이 **보이는 동안**, 초점이 이 대화창 안에 있거나 아무 데도 없을 때만 받는다(다른 칸의 Ctrl+O 를 가로채지 않는다).
   const onTuiKey = (e: KeyboardEvent): void => {
     if (!tui || !root.isConnected || !root.getClientRects().length) return;
-    if (!(e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.code === 'KeyO' || e.key === 'o' || e.key === 'O'))) return;
+    if (!(e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.code === 'KeyO' || e.key === 'o' || e.key === 'O'
+      || (codex && (e.code === 'KeyT' || e.key === 't' || e.key === 'T'))))) return;
     const tgt = e.target as Node | null;
     if (tgt && tgt !== document.body && tgt !== document.documentElement && !root.contains(tgt)) return;
     e.preventDefault();

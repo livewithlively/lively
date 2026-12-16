@@ -21,6 +21,7 @@
 export type ChatBlock =
   | { type: "text"; text: string }
   | { type: "thinking"; thinking: string }
+  | { type: "tool_activity"; name: string; detail?: string; is_error?: boolean } // 한 호출 안에서 끝난 개별 작업. 별도 결과를 기다리지 않는다.
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | { type: "tool_result"; tool_use_id: string; content: string | Array<{ type: "text"; text: string }>; is_error?: boolean };
 
@@ -35,7 +36,9 @@ export interface ChatUserLine {
 export interface ChatAssistantLine {
   type: "assistant";
   timestamp: string;
-  message: { role: "assistant"; content: ChatBlock[]; model?: string; id?: string };
+  message: { role: "assistant"; content: ChatBlock[]; model?: string; id?: string; phase?: "commentary" | "final_answer" };
+  version?: string;
+  cwd?: string;
   isSidechain?: boolean;
   effort?: string;                  // 추론 강도(있으면 화면 칩)
 }
