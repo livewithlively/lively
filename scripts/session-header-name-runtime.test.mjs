@@ -13,7 +13,7 @@ const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, '..');
 const chrome = findChrome();
 if (!chrome) { console.log('skip — Chrome 없음: 세션 상단 이름 런타임 미실행'); process.exit(0); }
 const bundle = buildSync({
-  stdin: { contents: "export { mountSessionChat } from './web/session-chat.ts'; export { sessText } from './web/v2/side.ts';", resolveDir: root, loader: 'ts' },
+  stdin: { contents: "export { mountSessionChat } from './web/session-chat.ts'; export { sessText } from './web/v2/side.ts'; export { mergeSessions } from './web/v2/sess-merge.ts';", resolveDir: root, loader: 'ts' },
   bundle: true, format: 'iife', globalName: 'SC', write: false, platform: 'browser', target: 'es2020', logLevel: 'silent',
 }).outputFiles[0].text;
 
@@ -64,6 +64,54 @@ async function scene() {
     }
     view.destroy(); box.remove();
   }
+  // #6404: 목록은 node 객체, 화면은 정규화된 문자열을 받는다. 저장 이름은 건드리지 않는다.
+  // 입력 조합 × 기대: 정확한 무명 신고/대소문자/대화 대체/프로젝트 부재/노드 부재/
+  // 별칭 차이/의미 있는 pane/부분 일치/저장 이름(agent·human·출처 없음)/갱신.
+  const project6404 = 'awesome design.md라는거 깃허브에서…';
+  const sid6404 = 'box-wonjoon-jang-3bc0eb0e';
+  const nodeId = 'desktop-h5vvtbv';
+  const hostCases = [
+    { name: '정확한 #6404 무명·별칭 있는 목록 객체 → 프로젝트', rawNode: { id: nodeId, name: '사무실 모니터 PC' }, want: project6404 },
+    { name: '정규화된 상세 문자열·대소문자 무시 → 대화', node: nodeId, logTitle: '디자인 스킬 확인', want: '디자인 스킬 확인' },
+    { name: 'raw.node 문자열·앞뒤 공백 → 대화', rawNode: '  DESKTOP-h5vvtbv  ', work: ' desktop-H5VVTBV ', logTitle: '디자인 스킬 확인', want: '디자인 스킬 확인' },
+    { name: '프로젝트도 대화도 없음 → 하네스', node: nodeId, projectName: '', want: 'codex' },
+    { name: '노드 정보 없음 → pane 보존', want: host },
+    { name: '노드 ID가 다르면 hostname 모양도 보존', node: 'desktop-other', want: host },
+    { name: '의미 있는 pane은 대화·프로젝트보다 우선', node: nodeId, work: '디자인 자료 조사', logTitle: '지난 작업', want: '디자인 자료 조사' },
+    { name: '호스트 ID로 시작하는 실제 작업 제목 보존', node: nodeId, work: host + ' 연결 복구', want: host + ' 연결 복구' },
+    { name: '별칭만 같은 실제 작업 제목 보존', rawNode: { id: nodeId, name: '사무실 모니터 PC' }, work: '사무실 모니터 PC', want: '사무실 모니터 PC' },
+    ...['agent', 'human', null].map(source => ({ name: source + ' 저장 이름 우선', node: nodeId, label: '디자인 스킬 조사', source, logTitle: '지난 작업', want: '디자인 스킬 조사' })),
+    { name: '사람이 저장한 호스트 이름도 보존', node: nodeId, label: host, source: 'human', want: host },
+  ];
+  for (const c of hostCases) {
+    const row = { id: sid6404, label: c.label ?? sid6404, logTitle: c.logTitle,
+      projectId: 6404, projectName: c.projectName ?? project6404, node: c.node ?? null,
+      live: true, alive: false, owned: true, stateKey: 'restorable', stateLabel: '중단됨',
+      raw: { title: c.work ?? host, node: c.rawNode, labelSource: c.source ?? null, harness: 'codex', restorable: true } };
+    const box = document.createElement('div'); document.body.append(box);
+    const view = SC.mountSessionChat(box, row, { terminalSrc: () => null, onResumed: () => {}, onRename: async () => {} });
+    const title = () => box.querySelector('.sc-title-t, .sc-title')?.textContent;
+    results.push({ name: c.name + ' (상단)', got: title(), want: c.want });
+    results.push({ name: c.name + ' (사이드바·탭 공통 표시)', got: SC.sessText(row, row.projectName).main, want: c.want });
+    view.update({ ...row, raw: { ...row.raw, title: '새 작업 제목' } });
+    results.push({ name: c.name + ' (목록 갱신)', got: title(), want: c.label || '새 작업 제목' });
+    view.destroy(); box.remove();
+  }
+  for (const [label, work, want] of [
+    [sid6404, host, project6404],
+    [undefined, host, project6404],
+    [undefined, '의미 있는 pane 작업', '의미 있는 pane 작업'],
+  ]) {
+    const raw = { id: sid6404, label, title: work, node: { id: nodeId, name: '사무실 모니터 PC' },
+      harness: 'codex', projectId: 6404, owned: true, restorable: true, labelSource: null };
+    const [s] = SC.mergeSessions([raw], []);
+    const box = document.createElement('div'); document.body.append(box);
+    const view = SC.mountSessionChat(box, { ...s, projectName: project6404 }, { terminalSrc: () => null });
+    results.push({ name: '실제 목록 병합 뒤 상단 ' + String(label) + '/' + work, got: box.querySelector('.sc-title-t, .sc-title')?.textContent, want });
+    results.push({ name: '실제 목록 병합 뒤 사이드바·탭 ' + String(label) + '/' + work, got: SC.sessText(s, project6404).main, want });
+    results.push({ name: '표시가 원본 저장 이름을 바꾸지 않는다', got: raw.label, want: label });
+    view.destroy(); box.remove();
+  }
   await new Promise(resolve => setTimeout(resolve, 50));
   document.getElementById('out').textContent = JSON.stringify({ results, errors }) + 'ENDRESULT';
 }
@@ -75,7 +123,7 @@ const output = readOut(dom);
 assert.notEqual(output.text, null, 'Chrome이 실제로 결과를 내야 한다');
 const result = JSON.parse(output.text);
 assert.equal(result.fatal, undefined, result.fatal);
-assert.equal(result.results.length, 18, '모든 입력 행과 사이드바·갱신을 실제로 관찰해야 한다');
+assert.equal(result.results.length, 66, '모든 입력 행과 사이드바·갱신을 실제로 관찰해야 한다');
 let failures = 0;
 for (const c of result.results) {
   try { assert.equal(c.got, c.want); console.log('ok — ' + c.name); }
@@ -83,4 +131,4 @@ for (const c of result.results) {
 }
 assert.deepEqual(result.errors, [], '페이지 예외가 없어야 한다');
 assert.equal(failures, 0, '상단 이름 회귀');
-console.log('session-header-name: 18 passed');
+console.log('session-header-name: 66 passed');

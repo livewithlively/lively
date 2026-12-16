@@ -61,8 +61,16 @@ export const isMineSess = (s: Pick<Sess, 'owned' | 'raw'>): boolean => {
   return !!me && String((s.raw && s.raw.owner) || '') === me;
 };
 
-/** 그 세션이 '하던 일' — 하네스 pane 제목이 정본이고, 없으면(멈춘 세션) 중앙 기록의 대화 제목(= 처음 시킨 말). */
-export const sessWork = (s: Sess): string => String((s.raw && s.raw.title) || s.logTitle || '').trim();
+/** pane 제목 → 대화 제목. 실행 컴퓨터 ID 그대로인 기본 터미널 제목은 작업이 아니다(#6404).
+ * 목록의 raw.node 객체와 상세/정규화된 node 문자열을 모두 받는다. 별칭이나 호스트명 패턴으로 추측하지 않는다.
+ * 호스트 제목뿐이면 프로젝트명을 빌리되, 저장된 세션 이름의 우선순위는 이름 규칙에 맡긴다. */
+export const sessWork = (s: Pick<Sess, 'raw' | 'node' | 'logTitle'>, projectName = ''): string => {
+  const pane = String(s.raw?.title || '').trim();
+  const node = s.raw?.node;
+  const nodeId = String((node && typeof node === 'object' ? node.id : node) || s.node || '').trim();
+  const hostTitle = !!pane && !!nodeId && pane.toLowerCase() === nodeId.toLowerCase();
+  return (hostTitle ? '' : pane) || String(s.logTitle || '').trim() || (hostTitle ? projectName.trim() : '');
+};
 
 // ── 데이터 정규화 — 라이브(terminal/sessions) + 기록(v6/sessions) 를 한 목록으로 ─────────
 //  같은 세션이 두 목록에 있으면 한 장으로: 라이브 행의 claudeSessionId(박스가 도는 대화 uuid) == 기록 행의 session_id 면
@@ -81,7 +89,8 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
   for (const r of liveRows || []) {
     const k = sessStateKey(r, now);
     const s: Sess = {
-      id: String(r.id), label: String(r.label || r.title || r.id), projectId: r.projectId ? Number(r.projectId) : null,
+      // pane 제목은 작업 제목으로만 쓴다. label이 없다고 저장 이름으로 승격하면 호스트 필터를 우회한다(#6404).
+      id: String(r.id), label: String(r.label || r.id), projectId: r.projectId ? Number(r.projectId) : null,
       task: taskMarkOf(r.task),   // #4551 — 위탁 워커 표식. 소속(projectId)은 서버가 준 그대로 둔다
       // 노드 세션의 node 는 {id,name,online} 객체다 — id 만 든다(터미널 URL·중앙 기록 좌표에 문자열로 쓴다).
       node: r.node && typeof r.node === 'object' ? (String(r.node.id || '') || null) : (r.node ? String(r.node) : null),
