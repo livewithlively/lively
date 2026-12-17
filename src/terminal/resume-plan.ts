@@ -18,6 +18,8 @@
 //  ⚠ 바뀌는 것은 **«없다» 확답일 때뿐**이다. «모른다» 는 모든 갈래에서 종전 동작 그대로다 — 못 본 것을
 //   «없다» 로 접으면 멀쩡한 대화를 두고 새 대화를 열어 맥락을 잃는다(그게 더 나쁜 실패다).
 
+import { normalizeSessionKind } from "../sessions/session-kind.js";
+
 /** 이어받을 대화가 **그 기계에 있나**. `unknown` = 못 봤다(≠ 없다) — 호출부가 «없다» 로 접지 않는다. */
 export type ResumeCheck = "present" | "absent" | "unknown";
 
@@ -68,6 +70,28 @@ export function resumedKind(plan: ResumePlan): ResumedKind {
  *  (resume)는 건드리지 않는다. body 가 없거나 fresh 가 참이 아니면 그대로다(종전 복원 무변경).
  */
 export function freshInsteadOfPicker(plan: ResumePlan, body: unknown): ResumePlan {
-  const fresh = !!body && typeof body === "object" && (body as { fresh?: unknown }).fresh === true;
-  return fresh && plan.resumePick ? {} : plan;
+  return freshRequested(body) && plan.resumePick ? {} : plan;
+}
+
+function freshRequested(body: unknown): boolean {
+  return !!body && typeof body === "object" && (body as { fresh?: unknown }).fresh === true;
+}
+
+/**
+ * #6475 — codex resume <id> 는 그 대화에 마지막으로 적용된 모델·강도를 복원한다(0.178.0 실측).
+ * 터미널에서 직접 바꾸거나 늦게 적용된 값은 세션 생성 때의 flags 와 다를 수 있다.
+ * #5332 의 명시적 변경 재실행(fresh)은 이번 선택이 우선이다. 대화를 특정하지 못할 때도 기존 설정을 쓴다.
+ */
+export function restoreModelPlan(
+  session: { harness: string; kind?: string | null; flags: Record<string, string> },
+  plan: ResumePlan, body: unknown,
+): { flags: Record<string, string>; remember: boolean } {
+  if (session.harness !== "codex" || normalizeSessionKind(session.kind) !== "human" || !plan.resume || freshRequested(body)) {
+    return { flags: session.flags, remember: true };
+  }
+  const flags = { ...session.flags };
+  delete flags["--model"];
+  delete flags["--effort"];
+  // 여기서 빈 값을 개인 기본값으로 저장하면 다음 새 세션의 마지막 사용 설정까지 지워진다.
+  return { flags, remember: false };
 }
