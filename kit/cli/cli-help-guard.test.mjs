@@ -137,7 +137,7 @@ try {
     [["run", "--help"], /run \[<프로젝트번호>\]/],
     [["init", "--create", "--help"], /init\s+지금 폴더를 프로젝트로/],
     [["mode", "readonly", "--help"], /mode \[<normal/],
-    [["workspace", "switch", "--help"], /workspace\s+지금 매여 있는/],
+    [["workspace", "switch", "--help"], /workspace\s+이 PC에 연결한/],
     [["repo", "worktree", "lively", "--help"], /repo worktree <레포>/],
     [["file", "url", "x", "--help"], /file url <주소>/],
     [["share", "--help"], /share \[<세션id>\]/],

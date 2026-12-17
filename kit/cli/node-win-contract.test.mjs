@@ -6,6 +6,7 @@
 //  (실기기 e2e 는 별도 — Windows VM 에서 등록·기동까지 확인한다.)
 // 실행: node kit/cli/node-win-contract.test.mjs
 import assert from "node:assert/strict";
+import { isAbsolute, sep } from "node:path";
 import { readFileSync } from "node:fs";
 import { muxCandidates, winTaskXml, winRunnerCmd, resolveWinUserId, winInstallArgv, nodeDaemonArtifact, nodeProcProbe, parseProcCount, winStartupDir, winStartupVbs, tailLines, lastConnectedAt, logTailHint, nodeConnectedFrom, parseResidualProbe, winResidualAgentProcs, stopResidualNote, decodeConsoleText } from "./cmd-node.mjs";
 
@@ -240,7 +241,13 @@ t('N2 ★ 프로세스 프로브가 남의 Node 를 세지 않는다(커맨드�
   const script = win.args.join(' ');
   assert.ok(script.includes('node-agent*agent.mjs'), script);
   assert.ok(!/tasklist/i.test(script), 'tasklist /IM node.exe 는 사용자의 다른 Node 까지 센다');
-  assert.deepEqual(nodeProcProbe('linux'), { cmd: 'pgrep', args: ['-f', 'node-agent/agent.mjs'] });
+  const probe = nodeProcProbe('linux');
+  assert.equal(probe.cmd, 'pgrep');
+  assert.equal(probe.args[0], '-f');
+  // Windows 러너에서도 이 순수함수에 넘긴 플랫폼과 별개로 경로는 호스트의 구분자를 쓴다.
+  const pattern = probe.args[1].replaceAll("\\\\", sep);
+  assert.ok(isAbsolute(pattern), '다른 연결까지 잡는 공통 이름으로 검색하지 않는다');
+  assert.ok(pattern.endsWith(sep + 'node-agent' + sep + 'agent\\.mjs([[:space:]]|$)'));
 });
 
 // 사양(#2215): 개수를 **읽었으면** 그 수, **못 읽었으면 null**(모름). 0 은 «0 개» 라는 확답이다.

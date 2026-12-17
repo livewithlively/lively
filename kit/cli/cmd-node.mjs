@@ -82,16 +82,23 @@ export function decodeConsoleText(raw) {
   } catch { /* ICU 없음 등 */ }
   return "";
 }
-const LAUNCHD_LABEL = "io.lvly.node-agent";
-const PLIST_PATH = join(HOME, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
-const SYSTEMD_UNIT = join(HOME, ".config", "systemd", "user", "lively-node-agent.service");
+// 연결별 상태는 별도 홈, 자동 실행 서비스 파일만 OS 사용자 홈 아래에 둔다.
+const OS_HOME = process.env.LIVELY_MACHINE_HOME || HOME;
+const LINK = process.env.LIVELY_LINK_KEY || "";
+if (LINK && !/^[a-f0-9]{24}$/.test(LINK)) throw new Error("워크스페이스 식별자를 확인하세요.");
+const suffix = LINK ? "-" + LINK : "";
+const LAUNCHD_LABEL = "io.lvly.node-agent" + suffix;
+const UNIT = "lively-node-agent" + suffix + ".service";
+const agentPattern = () => join(NODE_AGENT_DIR, "agent.mjs").replace(/[.*+?^{}$()|[\]\\]/g, "\\$&") + "([[:space:]]|$)";
+const PLIST_PATH = join(OS_HOME, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
+const SYSTEMD_UNIT = join(OS_HOME, ".config", "systemd", "user", UNIT);
 const WIN = process.platform === "win32";
 // Windows 상시화 = 작업 스케줄러(로그온 트리거 + 실패 시 재시작). 서비스가 아니라 **사용자 작업**인 이유:
 //  노드가 띄우는 세션은 그 사용자의 하네스·자격·홈을 쓴다 — SYSTEM 권한 서비스로 돌리면 남의 신원이 된다.
-const WIN_TASK_NAME = "Lively Node Agent";
+const WIN_TASK_NAME = "Lively Node Agent" + suffix;
 // 폴백 상시화 — 작업 스케줄러를 **쓸 수 없는 계정**용(비관리자 + 그룹정책. 실측 #1541).
 //  시작프로그램 폴더는 자기 프로필의 파일 하나라 권한상승·정책을 안 탄다. 스케줄러가 되면 이건 안 쓴다.
-const WIN_STARTUP_VBS = "lively-node-agent.vbs";
+const WIN_STARTUP_VBS = "lively-node-agent" + suffix + ".vbs";
 // 우리가 직접 설치할 때의 자리(패키지 매니저가 없는 박스 — Server 등). ~/.lively 안이라 제거도 대칭이다.
 const WIN_MUX_DIR = join(LIVELY, "bin", "psmux");
 
@@ -550,6 +557,7 @@ export function defaultNodeId(inp, norm) {
 
 /** 이 기계의 tmux 세션 id — 게이트웨이가 «내 것과 겹치나»를 판정할 재료(겹친 id 는 응답에 안 실린다). */
 function boxSessionIds(tmuxPath) {
+  if (LINK) return [];
   try {
     const out = execFileSync(tmuxPath, ["list-sessions", "-F", "#{session_name}"],
       { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -767,8 +775,17 @@ async function cmdNode(rest) {
   //  #4931 — 노드 tmux 세대 스위치(LIVELY_MUX_PIN)는 **이 파일을 다시 써도 남아야 한다**(종전엔 통째로 다시 써서 사람이 넣은 줄이 사라졌다).
   //   이번 실행의 env 가 있으면 그것(`LIVELY_MUX_PIN=off lively node --daemon` 으로 끈다 — 기본은 auto), 없으면 파일에 있던 값.
   const muxPin = nodeMuxPinLine(process.env.LIVELY_MUX_PIN, readEnvFile(NODE_ENV_FILE, "LIVELY_MUX_PIN"));
+  // 새 프로세스가 부팅 시점부터 전용 홈만 보게 한다. 로그인 셸과 systemd 모두 이 파일을 읽는다.
+  const linkEnv = LINK ? {
+    LIVELY_LINK_KEY: LINK, LIVELY_HOME: HOME, LIVELY_MACHINE_HOME: OS_HOME,
+    LIVELY_PROFILES_ROOT: join(LIVELY, "profiles"),
+  } : {};
+  const binding = Object.entries(linkEnv).map(([key, value]) => {
+    if (/[\r\n']/.test(value)) die("연결 경로에 줄바꿈과 작은따옴표를 사용할 수 없습니다.", 2);
+    return key + "='" + value + "'\n";
+  }).join("");
   writeLively("node-agent.env",
-    `LIVELY_GATEWAY_URL=${gw}\nLIVELY_NODE_TOKEN=${nodeTok}\nLIVELY_NODE_ID=${nodeId}\nTMUX_BIN=${tmuxPath}\nPATH=${bakedNodePath()}\n${muxPin}`, 0o600);
+    `LIVELY_GATEWAY_URL=${gw}\nLIVELY_NODE_TOKEN=${nodeTok}\nLIVELY_NODE_ID=${nodeId}\nTMUX_BIN=${tmuxPath}\nPATH=${bakedNodePath()}\n${muxPin}${binding}`, 0o600);
 
   // 2) 에이전트 번들 내려받기(멤버 pull) → ~/.lively/node-agent/
   say(dim("· 노드 에이전트 내려받는 중…"));
@@ -797,11 +814,13 @@ async function cmdNode(rest) {
   }
 
   // 3) 실행 — 데몬(상시화) 또는 foreground.
+  if (LINK && !readFileSync(agentJs, "utf8").includes("workspace-isolation-v1"))
+    die("이 워크스페이스의 서버를 먼저 업데이트해 주세요. 기존 연결은 유지됩니다.", 2);
   if (daemon) return nodeInstallDaemon(agentJs, nodeId);
   say(green(`✓ 노드 '${nodeId}' 연결 — 웹 터미널 탭의 '실행 위치'에서 이 노드를 고르세요. (Ctrl-C 로 종료)`));
   const child = spawn(process.execPath, [agentJs], {
     stdio: "inherit",
-    env: { ...process.env, LIVELY_GATEWAY_URL: gw, LIVELY_NODE_TOKEN: nodeTok, LIVELY_NODE_ID: nodeId, TMUX_BIN: tmuxPath,
+    env: { ...process.env, ...linkEnv, LIVELY_GATEWAY_URL: gw, LIVELY_NODE_TOKEN: nodeTok, LIVELY_NODE_ID: nodeId, TMUX_BIN: tmuxPath,
       //  #4931 — 포그라운드는 env 파일을 안 읽으므로 세대 스위치를 여기서도 넘긴다(데몬과 같은 값).
       ...(muxPin ? { LIVELY_MUX_PIN: muxPin.slice("LIVELY_MUX_PIN=".length).trim() } : {}) },
   });
@@ -814,7 +833,7 @@ function nodeInstallDaemon(agentJs, nodeId) {
   const nodeBin = process.execPath;
   const runCmd = `set -a; . '${NODE_ENV_FILE}'; exec '${nodeBin}' '${agentJs}'`;
   if (process.platform === "darwin") {
-    mkdirSync(join(HOME, "Library", "LaunchAgents"), { recursive: true });
+    mkdirSync(join(OS_HOME, "Library", "LaunchAgents"), { recursive: true });
     const uid = process.getuid();
     spawnSync("launchctl", ["bootout", `gui/${uid}`, PLIST_PATH], { stdio: "ignore" });
     writeFileSync(PLIST_PATH, `<?xml version="1.0" encoding="UTF-8"?>
@@ -838,13 +857,13 @@ function nodeInstallDaemon(agentJs, nodeId) {
   }
   if (process.platform === "linux") {
     if (!existsSync("/run/systemd/system")) { // WSL2 등 systemd 미활성 → nohup
-      spawnSync("pkill", ["-f", "node-agent/agent.mjs"], { stdio: "ignore" });
+      spawnSync("pkill", ["-f", agentPattern()], { stdio: "ignore" });
       spawn("bash", ["-lc", `nohup bash -lc "${runCmd}" >> '${NODE_LOG}' 2>&1 &`], { detached: true, stdio: "ignore" }).unref();
       say(green(`✅ 노드 '${nodeId}' 기동(systemd 미활성 → nohup)`));
       say(dim("   상시화: /etc/wsl.conf 에 [boot] systemd=true 추가 후 'wsl --shutdown' → 재실행"));
       return;
     }
-    mkdirSync(join(HOME, ".config", "systemd", "user"), { recursive: true });
+    mkdirSync(join(OS_HOME, ".config", "systemd", "user"), { recursive: true });
     writeFileSync(SYSTEMD_UNIT, `[Unit]
 Description=Lively node agent (#869)
 After=network-online.target
@@ -861,7 +880,7 @@ StandardError=append:${NODE_LOG}
 [Install]
 WantedBy=default.target\n`);
     spawnSync("systemctl", ["--user", "daemon-reload"], { stdio: "ignore" });
-    const r = spawnSync("systemctl", ["--user", "enable", "--now", "lively-node-agent.service"], { stdio: "inherit" });
+    const r = spawnSync("systemctl", ["--user", "enable", "--now", UNIT], { stdio: "inherit" });
     if (r.status !== 0) die("systemd 등록 실패 — systemctl --user enable --now", 1);
     // linger 활성화(#869) — 이게 없으면 systemd --user 가 로그인 세션에 묶여 **세션 종료 시 데몬이 죽는다**(실측: SSH 닫힐
     //  때마다 정지). 상시화(부팅·로그아웃 후 유지)의 필수 조건. 자기 linger 는 polkit 로 sudo 없이 되기도, 안 되면 sudo 폴백.
@@ -1286,13 +1305,13 @@ export function stopResidualNote(residual) {
 //  registered = 등록(env 파일) · daemon = OS 데몬 등록 · running = 프로세스 실측.
 
 /** 플랫폼별 데몬 아티팩트(파일 경로 또는 작업 이름) — 순수. Windows 분기는 CI 에서 안 도므로 목록을 못박는다. */
-export function nodeDaemonArtifact(platform = process.platform, home = HOME, env = process.env) {
+export function nodeDaemonArtifact(platform = process.platform, home = OS_HOME, env = process.env) {
   // ⚠ 구분자는 **인자로 받은 platform** 을 따른다 — 호스트 join() 을 쓰면 안 된다. 이 함수는 platform 을
   //  파라미터로 받는 순수 함수인데 호스트 기본 join 은 '지금 도는 OS' 의 구분자를 쓰므로, Windows 에서
   //  nodeDaemonArtifact('darwin', …) 을 부르면 `\Users\…\Library\…` 를 돌려준다(윈도우 CI 에서 실제로 잡혔다).
   //  실기기에선 platform === process.platform 이라 안 드러나지만, 계약이 깨져 있으면 계약 테스트도 못 믿는다.
   if (platform === "darwin") return { kind: "file", path: pposix.join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`) };
-  if (platform === "linux") return { kind: "file", path: pposix.join(home, ".config", "systemd", "user", "lively-node-agent.service") };
+  if (platform === "linux") return { kind: "file", path: pposix.join(home, ".config", "systemd", "user", UNIT) };
   // Windows 는 **두 자리 중 하나**다 — 스케줄러가 거부된 계정은 시작프로그램으로 앉는다(#1541).
   //  둘 중 하나만 보면 "자동시작 꺼짐" 이라고 거짓말한다(폴백으로 설치된 PC 전부가 그렇게 보인다).
   if (platform === "win32") return { kind: "task", name: WIN_TASK_NAME, fallbackPath: pwin.join(winStartupDir(env, home), WIN_STARTUP_VBS) };
@@ -1306,7 +1325,7 @@ export function nodeProcProbe(platform = process.platform) {
     return { cmd: "powershell", args: ["-NoProfile", "-Command",
       "@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*node-agent*agent.mjs*' }).Count"] };
   }
-  return { cmd: "pgrep", args: ["-f", "node-agent/agent.mjs"] };
+  return { cmd: "pgrep", args: ["-f", agentPattern()] };
 }
 
 /**
@@ -1493,10 +1512,10 @@ function nodeStop(o = {}) {
     rmSync(PLIST_PATH, { force: true });
     say(green("✅ 노드 데몬 해제(LaunchAgent)"));
   } else if (process.platform === "linux") {
-    spawnSync("systemctl", ["--user", "disable", "--now", "lively-node-agent.service"], { stdio: "ignore" });
+    spawnSync("systemctl", ["--user", "disable", "--now", UNIT], { stdio: "ignore" });
     rmSync(SYSTEMD_UNIT, { force: true });
     spawnSync("systemctl", ["--user", "daemon-reload"], { stdio: "ignore" });
-    spawnSync("pkill", ["-f", "node-agent/agent.mjs"], { stdio: "ignore" });
+    spawnSync("pkill", ["-f", agentPattern()], { stdio: "ignore" });
     say(green("✅ 노드 데몬 해제(systemd)"));
   } else if (WIN) {
     // 폴백(시작프로그램)도 함께 걷는다 — **어느 쪽으로 앉았는지 모르고 stop 하기 때문**이다.

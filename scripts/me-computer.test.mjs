@@ -129,11 +129,16 @@ t("C4·C5 ★ 설정 전 · 미뤄 둠 — 할 일이 남았다 · 설정을 권
   for (const h of [fresh, later]) { assert.equal(h.tone, "todo"); assert.equal(h.action, "setup"); }
   assert.notEqual(fresh.title, later.title);
 });
-t("C6 ★ 다른 워크스페이스에 매여 있다 — 고쳐야 한다 · 그 주소를 말한다", () => {
-  const h = head({ gatewayUrl: "https://other.example.test/ui/" });
-  assert.equal(h.tone, "warn"); assert.equal(h.action, "setup");
-  assert.ok(h.body.includes("other.example.test"), `매인 곳을 말하지 않는다: ${h.body}`);
-  assert.ok(!h.body.includes("https://"), "주소에 프로토콜까지 적는다");
+t("C6 다른 곳에 연결된 PC는 추가 연결이 가능한 앱에서만 연결한다", () => {
+  const other = { gatewayUrl: "https://other.example.test/ui/" };
+  const legacy = head(other);
+  assert.equal(legacy.action, null);
+  assert.match(legacy.title, /업데이트/);
+  const oldCli = head({ ...other, workspaceLink: "available", canLink: false });
+  assert.equal(oldCli.action, "kit-update");
+  const add = head({ ...other, workspaceLink: "available", canLink: true });
+  assert.equal(add.action, "link");
+  assert.match(add.body, /유지/);
 });
 t("C7 도구가 낡았다 — 업데이트를 권한다", () => {
   const h = head({ cli: { found: true, outdated: true, broken: false } });
@@ -152,7 +157,7 @@ t("C11 순서 — 도구 없음 > 설정 전 > 다른 워크스페이스 > 낡�
   const all = { cli: { found: false, outdated: true, broken: false }, setup: { done: false, skipped: false }, gatewayUrl: "https://other.example.test" };
   assert.match(head(all).title, /설치되지/);
   assert.equal(head({ ...all, cli: { found: true, outdated: true, broken: false } }).tone, "todo");                       // 설정 전
-  assert.ok(head({ ...all, cli: { found: true, outdated: true, broken: false }, setup: { done: true, skipped: false } }).body.includes("other.example.test"));
+  assert.equal(head({ ...all, cli: { found: true, outdated: true, broken: false }, setup: { done: true, skipped: false } }).action, null);
   assert.equal(head({ cli: { found: true, outdated: true, broken: false } }).action, "kit-update");
 });
 

@@ -38,6 +38,7 @@ export const offlineLivelyEnv = () => ({
   // #5016 — `lively run` 표식(LIVELY_RUN)과 어댑터가 싣는 세션 폴더(LIVELY_SESSION_DIR)도 기록 범위 판정을 바꾸는 신원이다.
   //  `lively run` 으로 띄운 세션 안에서 테스트를 돌리면 상속돼 «범위 밖» 시나리오가 통째로 «라이블리가 띄운 세션» 이 된다.
   LIVELY_RUN: "", LIVELY_SESSION_DIR: "",
+  LIVELY_LINK_KEY: "", LIVELY_MACHINE_HOME: "", LIVELY_WORKSPACE: "", LIVELY_LINK_ADD: "", LIVELY_TARGET_GATEWAY: "",
   // `lively run <프로젝트#>` 가 싣는 프로젝트 번호 — 상속되면 «미연결 세션 → 새 프로젝트» 시나리오가 그 프로젝트에 붙이기로 바뀐다.
   LIVELY_RUN_PROJECT: "",
   // 하네스의 비대화형 표식도 같은 부류다 — `claude -p`·SDK 안에서 테스트를 돌리면 sdk-cli 가 상속돼

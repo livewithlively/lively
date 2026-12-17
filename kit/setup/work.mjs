@@ -24,6 +24,9 @@ const spawnSync = (...args) => hostEffects.spawnSync(...args);
 const fetch = (...args) => hostEffects.fetch(...args);
 
 const HOME = os.homedir();
+// 작업 대상과 내려받을 위치를 같은 연결로 고정한다. 셸에 남아 있는 다른 계정의 값은 받지 않는다.
+const workHome = process.env.LIVELY_MACHINE_HOME && process.env.LIVELY_HOME ? process.env.LIVELY_HOME : HOME;
+const linked = !!process.env.LIVELY_MACHINE_HOME;
 const die = (m) => { console.error("[work] " + m); process.exit(1); };
 const log = (m) => console.error("[work] " + m);
 
@@ -69,9 +72,9 @@ function readFirst(...candidates) {
   }
   return "";
 }
-let base = readFirst({ env: "LIVELY_GATEWAY_URL" }, { file: path.join(HOME, ".lively", "gateway-url") }) || "http://localhost:8080";
+let base = readFirst(!linked && { env: "LIVELY_GATEWAY_URL" }, { file: path.join(workHome, ".lively", "gateway-url") }) || "http://localhost:8080";
 base = base.replace(/\/?(mcp)?\/*$/i, "").replace(/\/+$/, ""); // 끝의 /mcp·슬래시 제거 → 호스트 루트
-const token = readFirst({ env: "LIVELY_TOKEN" }, { file: path.join(HOME, ".lively", "token") });
+const token = readFirst(!linked && { env: "LIVELY_TOKEN" }, { file: path.join(workHome, ".lively", "token") });
 if (!token) die("인증 토큰을 찾을 수 없습니다(~/.lively/token). 먼저 온보딩 설치를 완료하세요.");
 
 async function jfetch(p, opts = {}) {
@@ -81,7 +84,7 @@ async function jfetch(p, opts = {}) {
 }
 
 // ── 1) 프로젝트 폴더(=공유폴더, flat) ──
-const projDir = path.join(HOME, "lively", "projects", projectId);
+const projDir = path.join(workHome, "lively", "projects", projectId);
 await fsp.mkdir(projDir, { recursive: true });
 
 // ── 2) 공유폴더 pull (매니페스트 diff → 변경분만 다운로드, 단방향·삭제 없음) ──
@@ -245,7 +248,7 @@ function repoFailed(spec, rpath, expect, reason, hint) {
 
 for (const spec of repoSpecs) {
   let rpath = expand(spec.path);
-  if (!rpath) rpath = path.join(HOME, "lively", "repos", spec.name || `proj-${projectId}`);
+  if (!rpath) rpath = path.join(workHome, "lively", "repos", spec.name || `proj-${projectId}`);
   const br = (spec.branch && String(spec.branch).trim()) || branch;
   // 준비가 성공했을 때 코드가 놓일 자리 — worktree 면 프로젝트폴더 아래, 아니면 클론 경로 그 자체.
   const expect = spec.worktree ? path.join(projDir, path.basename(rpath)) : rpath;
