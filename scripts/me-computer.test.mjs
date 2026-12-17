@@ -665,6 +665,8 @@ async function PAGE_MAIN() {
       keep_awake: { mode: "ac", active: true, method: "caffeinate", gaps: ["clamshell", "battery"], hardware: { battery: true, lid: true } } },
     { id: "pc-old", name: "옛 연결", platform: "darwin", enabled: true, online: true, last_seen: seen,
       keep_awake: { mode: "ac", active: true, method: "caffeinate", gaps: ["clamshell", "battery"] } },
+    { id: "pc-desk-fail", name: "맥미니", platform: "darwin", enabled: true, online: true, last_seen: seen,
+      keep_awake: { mode: "always", active: false, method: null, gaps: [], reason: "spawn-failed", hardware: { battery: false, lid: false } } },
   ];
   await mount(); await sleep(20);
   const selOf = (id) => host.querySelector(`[data-awake="${id}"]`);
@@ -677,6 +679,11 @@ async function PAGE_MAIN() {
   if (sd) { sd.value = "off"; sd.dispatchEvent(new Event("change")); await sleep(60); }
   R.w6.post = posts("keep-awake").slice(k0);
   R.w6.after = { desk: optsOf("pc-desk"), deskVal: selOf("pc-desk")?.value, dialogs: document.querySelectorAll(".ov-confirm").length };
+  //  시작에 실패한 데스크톱(예전에 고른 «항상») — [다시 시도] 는 보이는 값(방지 = ac)으로 보내고 배터리 확인 창을 띄우지 않는다
+  const k1 = posts("keep-awake").length;
+  const retry = Array.from(host.querySelectorAll('[data-pc="pc-desk-fail"] .v2mc-power button')).find((b) => !b.classList.contains("v2-def-q"));
+  if (retry) { retry.click(); await sleep(60); }
+  R.w6.retry = { found: !!retry, post: posts("keep-awake").slice(k1), dialogs: document.querySelectorAll(".ov-confirm").length };
   window.livelyDesktop = keepBridge;
 
   // D10 — 앱 메뉴
@@ -786,6 +793,11 @@ t("W6b 데스크톱에서 «허용» 을 고르면 off 를 한 번 보낸다(확
   assert.equal(R.w6.after.dialogs, 0, "좁히는 쪽(허용)에 확인 창을 띄운다");
   assert.deepEqual(R.w6.after.desk, ["ac", "off"], "답에 하드웨어가 빠지자 노트북 선택지로 출렁인다");
   assert.equal(R.w6.after.deskVal, "off");
+});
+t("W6c 시작에 실패한 데스크톱의 [다시 시도] — 예전의 «항상» 이 아니라 보이는 «방지»(ac)를 보낸다 · 배터리 확인 창이 없다", () => {
+  assert.equal(R.w6.retry.found, true, "실패했는데 다시 시도 단추가 없다");
+  assert.deepEqual(R.w6.retry.post, [["pc-desk-fail", { mode: "ac" }]]);
+  assert.equal(R.w6.retry.dialogs, 0, "배터리 없는 컴퓨터에 «배터리 사용 중에도» 확인 창을 띄운다");
 });
 t("W2 ★ 목록 — 내 것만 묻는다 · 이 PC 가 맨 위에 하나만 표시 · 끊은 줄은 끊음 · 줄마다 ⋯", () => {
   assert.ok(R.w2.listCalls.length >= 1 && R.w2.listCalls.every((u) => /[?&]mine=1\b/.test(u)), `목록을 묻는 길: ${R.w2.listCalls}`);

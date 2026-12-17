@@ -294,7 +294,8 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     sel.onchange = () => { void setPower(p, sel.value as AwakeMode); };
     control.append(sel, help);
     if (pending) control.append(el('span', { role: 'status', text: '변경 중입니다…' }));
-    else if (p.awake.failed) control.append(btn('잠자기 방지 다시 시도', () => { void setPower(p, p.awake!.mode); }));
+    //  다시 시도는 보이는 값으로 — 데스크톱에 남은 «항상» 은 «방지»(ac)로 보내야 배터리 확인 창이 뜨지 않는다.
+    else if (p.awake.failed) control.append(btn('잠자기 방지 다시 시도', () => { void setPower(p, selected); }));
     return { control, tip };
   }
 

@@ -48,6 +48,8 @@ export function isAwakeMode(mode: unknown): mode is AwakeMode {
  *  «노트북인가» 를 직접 묻지 않는 이유: 설정의 «충전 중일 때만» 과 «배터리 사용 중에도» 가 갈리는 건
  *  내장 배터리가 있을 때뿐이고, 배터리 유무는 운영체제가 확답한다(기기 형태 값은 조립 PC · 가상머신에서 비거나 틀린다).
  *  UPS 는 배터리로 치지 않는다 — 정전 대비 장치이지 배터리로 들고 다니는 기기가 아니다.
+ *  battery=false 의 뜻은 «내장 배터리를 찾지 못했다» 다 — 배터리를 뺀(죽은) 노트북 · 가상머신도 여기 든다.
+ *  이 설정에는 그게 맞다(늘 전원으로 도니 «충전 중일 때만» 과 «항상» 이 같다).
  */
 export interface PowerHardware { battery: boolean; lid: boolean }
 
