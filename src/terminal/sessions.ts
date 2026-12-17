@@ -885,6 +885,13 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  ⚠ 격리(sudo → box-spawn) 분기는 env_reset 이 털어가므로 sudoers 가 명시 보존해야 한다(deploy/linux/sudoers-lively).
   //   구 sudoers 면 미보존 → 헤더 빈 값 → 미기록 = 종전 동작(무회귀).
   args.push("-e", `LIVELY_SESSION_ID=${id}`);
+  if (process.env.LIVELY_NODE_TOKEN && process.env.LIVELY_GATEWAY_URL) {
+    args.push("-e", "LIVELY_GATEWAY_URL=" + process.env.LIVELY_GATEWAY_URL);
+    if (process.env.LIVELY_LINK_KEY) {
+      for (const key of ["LIVELY_HOME", "LIVELY_MACHINE_HOME", "LIVELY_LINK_KEY"])
+        args.push("-e", key + "=" + process.env[key]);
+    }
+  }
   // #2162 — **훅이 읽는 유일한 종류 신호.** 종전엔 서버만 알고(managed·loginFor·appId) pane 엔 안 나가서,
   //  훅은 `LIVELY_TASK_WS` 같은 부산물을 스니핑해 종류를 되짚어야 했다. 이제 한 축이다.
   args.push("-e", `${SESSION_KIND_ENV}=${input.kind}`);

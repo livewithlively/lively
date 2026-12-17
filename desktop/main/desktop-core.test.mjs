@@ -2510,7 +2510,7 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.deepEqual([...comp.matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]).sort(),
       //  aiTool(#6220) — 가져오기의 Claude [연결] 이 Claude Code 를 이 PC 에 있게 한다(AI id 한 칸 · 없으면 메인이 네이티브 확인 뒤에만 깐다 — ai-login-local.test.mjs T8).
       //  aiPcLogin(#6237) — 가져오기의 [연결] 이 이 PC 의 평소 자리에 로그인한다(AI id 한 칸 · 서버로 올리지 않는다 — ai-login-local.test.mjs P 행).
-      ["aiLogin", "aiLoginCancel", "aiLoginReopen", "aiPcLogin", "aiPcLogout", "aiTool", "checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
+      ["aiLogin", "aiLoginCancel", "aiLoginReopen", "aiPcLogin", "aiPcLogout", "aiTool", "checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state", "workspace"],
       "computer 다리의 함수가 계약과 다르다");
     //  페이지가 주는 값은 그 칸만 골라 넘긴다 — 켬/끔은 boolean 이 아니면 null(메인이 거절), 도구는 id 글자 목록만.
     assert.match(comp, /setAutolaunch: \(on\) => ipcRenderer\.invoke\("lively-web:computer:set-autolaunch", \{ on: typeof on === "boolean" \? on : null \}\)/);
@@ -2717,7 +2717,7 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const wat = (k) => { const i = wl.indexOf(k); assert.ok(i >= 0, `workspaceLogin 에 없다: ${k}`); return i; };
     const grantFail = wat('if (!g.ok) return { ok: false, error: g.error || "로그인 정보를 받지 못했습니다." };');
     const gwFail = wat('if (normGateway(g.gateway) !== normGateway(target.gateway)) return { ok: false, error: "워크스페이스 주소가 화면과 다릅니다. 워크스페이스를 다시 연 뒤 시도하세요." };');
-    const grantOk = wat("return { ok: true, cloud: true, gateway: g.gateway, token: g.token };");
+    const grantOk = wat("return { ok: true, cloud: true, gateway: g.gateway, token: g.token, workspace: g.workspace };");
     assert.ok(grantFail < gwFail && gwFail < grantOk, "주소를 견주기 전에 토큰을 내준다");
     const loginStop = at('if (!login.ok) { markRow("cli", "fail", { reason: login.error }); return finish(); }');
     assert.ok(at("const login = await workspaceLogin(target);") < loginStop, "로그인 걸음을 밟기 전에 결과를 본다");
@@ -4263,7 +4263,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     const handler = (k) => { const at = main.indexOf(`onComputer(IPC_WEB.${k},`); assert.ok(at > 0, k); return main.slice(at, main.indexOf("\n});", at) + 4); };
     const order = (src, a, b, why) => { const i = src.indexOf(a), j = src.indexOf(b); assert.ok(i >= 0 && j >= 0 && i < j, why); };
     const ns = handler("COMPUTER_NODE_START");
-    order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(state.gatewayUrl) })))) return { ok: false };", 'const r = await start("node-start", {});', "노드를 확인 없이 켠다");
+    order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(presentGateway()) })))) return { ok: false };", 'const r = await start("node-start", {});', "노드를 확인 없이 켠다");
     //  켜기 · 끄기 뒤엔 그 상태가 될 때까지 다시 잰다 — 안 그러면 30초 폴링까지 화면이 옛 상태로 남는다(원준 2026-12-09)
     order(ns, 'const r = await start("node-start", {});', "if (r.ok) await settleNode(true);", "켠 뒤 다시 재지 않는다");
     order(handler("COMPUTER_NODE_STOP"), 'const r = await start("node-stop", {});', "if (r.ok) await settleNode(false);", "끈 뒤 다시 재지 않는다");

@@ -167,7 +167,7 @@ const RELOAD_SHELL_HINT = WIN ? "새 PowerShell 창을 여세요" : "새 터미�
 //  개발자는 LIVELY_DEBUG=1 로 되살릴 수 있다(경고를 영영 못 보게 만들지 않는다).
 if (!process.env.LIVELY_DEBUG) process.noDeprecation = true;
 const HOME = process.env.LIVELY_HOME || homedir();
-const LIVELY = join(HOME, ".lively");
+let LIVELY = join(HOME, ".lively");
 // claude 설정 디렉터리 — CLAUDE_CONFIG_DIR(프로필 격리 #346) > <HOME>/.claude. ★ LIVELY_HOME(샌드박스 격리)이 켜져 있으면
 //  CLAUDE_CONFIG_DIR 는 **그 샌드박스 안에 있을 때만** 존중한다 — 밖(개발자 셸·웹터미널 세션이 상속한 실 프로필)이면 무시.
 //  실측(2026-08-19): 테스트가 LIVELY_HOME 만 주고 설치기를 돌려, 상속된 CLAUDE_CONFIG_DIR=<실 프로필> 의 settings.json 에
@@ -1201,7 +1201,7 @@ export function installTarget(want, harnesses = []) {
 //  이 CLI 가 아는 id. 번들 표(harness-registry.mjs HARNESS_IDS)를 읽으면 그쪽이 이긴다(새 하네스는 번들이 먼저 안다) — 이건 표를 못 읽을 때의 폴백.
 const KNOWN_HARNESS_IDS = ["claude", "codex", "opencode", "antigravity", "grok", "cursor"];
 // 앱이 «이 CLI 가 이 계약을 아나» 를 `lively status --json` 의 caps 로 판정한다(구 CLI 는 칸이 없다 → 종전 한 개씩 경로).
-const CLI_CAPS = ["install-multi", "work-root-add", "login-env-token"];
+const CLI_CAPS = ["install-multi", "work-root-add", "login-env-token", "workspace-links"];
 
 /** (순수) `--harness` 값(쉼표 목록) → 아는 id · 모르는 id. 순서 유지 · 중복 제거 · 소문자. 모르는 것을 claude 로 접지 않는다. */
 export function parseHarnessList(want, known = KNOWN_HARNESS_IDS) {
@@ -1639,6 +1639,7 @@ async function validateAndStore(gw, tok, { announce = true, store = true } = {})
   if (store) {
     writeLively("token", tok);
     writeLively("gateway-url", gw);
+    if (process.env.LIVELY_LINK_NAME) writeLively("workspace-name", process.env.LIVELY_LINK_NAME);
     if (announce) {
       say("");
       ok(`${bold(me?.display_name || me?.id || "구성원")} 님으로 인증됐습니다.`);
@@ -1981,17 +1982,171 @@ async function afterLogin(gw, tok) {
   }
 }
 
+// 공용 설치 파일은 원래 자리에 둔다. 노드와 로그인 정보만 선택한 연결의 디렉터리를 쓴다.
+const linkHash = value => crypto.createHash("sha256").update(value).digest("hex").slice(0, 24);
+function useLink(link, root) {
+  LIVELY = link.lively;
+  process.env.LIVELY_MACHINE_HOME = dirname(root);
+  process.env.LIVELY_HOME = dirname(LIVELY);
+  if (link.original) delete process.env.LIVELY_LINK_KEY;
+  else process.env.LIVELY_LINK_KEY = link.id;
+  process.env.LIVELY_WORKSPACE = link.id;
+}
+function checkLoginTarget(gw) {
+  const current = normGw(readLively("gateway-url"));
+  if (current && current !== normGw(gw) && (existsSync(join(LIVELY, "node-agent.env")) ||
+      existsSync(join(LIVELY, "workspace-links", "index.json"))))
+    die("기존 연결이 유지됩니다. 데스크톱 앱에서 내 컴퓨터를 열고 이 PC를 추가로 연결해 주세요.", 2);
+}
+async function addWorkspace(opts) {
+  const rs = await loadRecordScope();
+  if (!rs.saveWorkspaceLinks) die("라이블리 도구를 먼저 업데이트해 주세요.", 2);
+  const root = rs.machineDir();
+  const gw = normGw(opts.gateway);
+  const tok = ENV_TOKEN_AT_START;
+  if (!gw || !tok || !opts.useEnvToken || opts.token || opts.cloud) die("워크스페이스 로그인이 필요합니다.", 2);
+  const me = await validateAndStore(gw, tok, { store: false });
+  const email = String(me.email || "").trim().toLowerCase();
+  if (!email || email !== String(process.env.LIVELY_LINK_ACCOUNT || "").trim().toLowerCase())
+    die("앱 계정과 워크스페이스의 계정이 일치하는지 확인해 주세요.", 2);
+  const account = linkHash(email);
+  const links = rs.workspaceLinks(root) || [];
+  const old = normGw(readLively("gateway-url"));
+  const make = (gateway, name, original) => {
+    const id = linkHash(account + "\n" + gateway);
+    return { id, name: name || new URL(gateway).hostname.split(".")[0], gateway, original, active: true,
+      lively: original ? root : rs.linkDir(root, id) };
+  };
+  if (!links.length && old && old !== gw && readLively("token")) {
+    const owner = await validateAndStore(old, readLively("token"), { store: false });
+    if (String(owner.email || "").trim().toLowerCase() !== email)
+      die("다른 계정으로 연결한 PC입니다. 기존 계정에서 로그아웃한 뒤 다시 시도해 주세요.", 2);
+    const agentGateway = readLively("node-agent.env").match(/^LIVELY_GATEWAY_URL=(.+)$/m)?.[1];
+    if (agentGateway && normGw(agentGateway) !== old) die("먼저 기존 노드의 연결 정보를 확인해 주세요.", 2);
+    links.push(make(old, readLively("workspace-name"), true));
+  }
+  if (links.some(l => l.account && l.account !== account))
+    die("이 컴퓨터에 다른 계정이 연결되어 있습니다. 먼저 로그아웃해 주세요.", 2);
+  const name = String(process.env.LIVELY_LINK_NAME || "").replace(/[\r\n]/g, " ").slice(0, 120);
+  const link = links.find(l => l.gateway === gw) || make(gw, name, !links.length);
+  if (!link.original && WIN) die("윈도우에서는 아직 두 워크스페이스의 터미널을 동시에 사용할 수 없습니다.", 2);
+  if (!links.includes(link)) links.push(link);
+  if (name) link.name = name;
+  link.active = true;
+  useLink(link, root);
+  writeLively("gateway-url", gw);
+  writeLively("token", tok);
+  writeLively("workspace-name", link.name);
+  if (links.length > 1) {
+    rs.saveWorkspaceLinks(root, account, links);
+    await rs.syncScopeSettings({ lively: LIVELY, gw, token: tok, send: fetch });
+  } else await afterLogin(gw, tok);
+  ok("이 PC를 «" + link.name + "»에 연결했습니다.");
+}
+
+function workspaceArgs(argv) {
+  const args = argv.slice();
+  const i = args.indexOf("--ws");
+  if (i < 0 || (args.includes("--") && args.indexOf("--") < i)) return { args, ws: "" };
+  const ws = args[i + 1]?.trim();
+  if (!ws || ws.startsWith("-") || args.indexOf("--ws", i + 1) >= 0) die("--ws 뒤에 워크스페이스 이름을 하나만 입력해 주세요.", 2);
+  args.splice(i, 2);
+  return { args, ws };
+}
+function chooseMessage(route) {
+  const choices = route.choices.map(l => l.name + " (" + l.slug + ")").join(", ");
+  if (route.reason === "fixed") return "이 세션은 이미 다른 곳에 연결돼 있습니다. 새 세션을 열어 주세요.";
+  if (route.reason === "unknown_settings") return "워크스페이스의 폴더 설정을 확인할 수 없어 라이블리가 꺼져 있습니다.";
+  return choices ? "워크스페이스를 선택해 주세요. " + choices + "\n--ws 뒤에 이름이나 주소를 입력하세요."
+    : "이 폴더에서 쓸 수 있는 연결이 없습니다. 내 컴퓨터에서 연결과 작업 폴더를 확인해 주세요.";
+}
+async function selectWorkspace(cmd, ws, argv) {
+  argv = argv.filter(v => v !== "--json-events");
+  const root = join(process.env.LIVELY_MACHINE_HOME || HOME, ".lively");
+  const target = normGw(process.env.LIVELY_TARGET_GATEWAY);
+  if (!existsSync(join(root, "workspace-links", "index.json"))) {
+    if (ws || (target && target !== normGw(readLively("gateway-url")))) {
+      const gw = normGw(readLively("gateway-url"));
+      if (!gw || ![gw, new URL(gw).hostname.split(".")[0], readLively("workspace-name")].includes(ws || target))
+        die("이 PC에 연결된 워크스페이스를 선택해 주세요.", 2);
+    }
+    return;
+  }
+  const rs = await loadRecordScope();
+  const links = rs.workspaceLinks(root);
+  const query = ws || target;
+  if (cmd === "workspace" && !query) {
+    if (argv.includes("switch")) die("연결은 유지됩니다. 실행할 때 --ws 뒤에 워크스페이스 이름을 지정해 주세요.", 2);
+    for (const l of links.filter(x => x.active)) say(l.name + " · " + l.gateway);
+    return true;
+  }
+  if (cmd === "logout" && !query) {
+    // 한 계정의 로그아웃은 모든 연결에 적용한다. 각 프로세스가 자기 서비스 하나만 정리한다.
+    for (const l of links.filter(x => x.active)) {
+      const r = spawnSync(process.execPath, [process.argv[1], "logout", "--ws", l.id], {
+        env: { ...process.env, LIVELY_HOME: dirname(root), LIVELY_TARGET_GATEWAY: "", LIVELY_WORKSPACE: "" }, stdio: "inherit" });
+      if (r.status !== 0) die("일부 연결을 해제하지 못했습니다. 내 컴퓨터에서 상태를 확인해 주세요.");
+    }
+    return true;
+  }
+  if (["help","version","install","update","upgrade","login","setup","doctor","uninstall","remove"].includes(cmd)) return;
+  if (cmd === "status" && !query && !shellSessionId() && !process.env.LIVELY_SESSION_ID) return;
+  if (["on","off","readonly","mode"].includes(cmd)) {
+    if (cmd === "on" && ["incognito","readonly"].includes(rs.envMode(process.env))) die("처음 열 때 정한 기록 모드는 바꿀 수 없습니다. 새 세션을 열어 주세요.", 2);
+    if (cmd === "on" && (query || argv.includes("--remember") || !switchSession(rs, switchArgs(argv.slice(argv.indexOf("on")+1))))) {
+      const opts = switchArgs(argv.slice(argv.indexOf("on")+1));
+      const dir = opts.path ? resolve(opts.path) : sessionFolderOf(rs);
+      const sid = switchSession(rs, opts);
+      const route = rs.workspaceRoute({ dir, sid, requested: query, preview: true });
+      if (!route.inScope) die(chooseMessage(route), 2);
+      if (opts.remember) {
+        rs.rememberWorkspace(root, dir, route.link.id);
+        ok(dir + "에서 새로 여는 세션은 «" + route.link.name + "»에 연결됩니다.");
+        return true;
+      }
+      if (!sid || !rs.workspaceRoute({ sid, dir })?.inScope) {
+        say("이전 대화는 전송하지 않습니다. 새 세션에서 한 번만 사용하려면 다음 명령을 실행하세요.\nlively run --ws " + route.link.id + (inCodexSession() ? " --harness codex" : ""));
+        return true;
+      }
+    }
+    if (cmd === "off" && argv.includes("--remember")) {
+      const opts = switchArgs(argv.slice(argv.indexOf("off")+1));
+      rs.rememberWorkspace(root, opts.path ? resolve(opts.path) : sessionFolderOf(rs), null);
+      ok("이 폴더에 기억한 워크스페이스를 지웠습니다.");
+      return true;
+    }
+    return;
+  }
+  const direct = ["node","work-root","scope","status","logout"].includes(cmd);
+  const link = direct && query ? rs.workspaceByName(links, query) : null;
+  const route = link ? { inScope: true, link } : rs.workspaceRoute({ requested: query || process.env.LIVELY_WORKSPACE, preview: !shellSessionId() });
+  if (!route.inScope || (direct && query && !link)) die(chooseMessage(route), 2);
+  useLink(route.link, root);
+  if (normGw(readLively("gateway-url")) !== route.link.gateway || !readLively("token")) die("워크스페이스에 다시 로그인해 주세요.", 2);
+  if (cmd === "logout") {
+    await cmdLogout();
+    route.link.active = false;
+    rs.saveWorkspaceLinks(root, links[0].account, links);
+    return true;
+  }
+}
+
 async function cmdLogin(opts) {
+  if (process.env.LIVELY_LINK_ADD === "1") return addWorkspace(opts);
+  if (existsSync(join(process.env.LIVELY_MACHINE_HOME || HOME, ".lively", "workspace-links", "index.json")))
+    die("여러 곳에 연결된 PC입니다. 데스크톱 앱에서 이 워크스페이스의 연결을 관리해 주세요.", 2);
+
   // #2044 — 클라우드 경로: 주소를 **받지 않고** 알아낸다. 승인 한 번으로 주소·자격이 함께 온다.
   if (opts.cloud) {
     const r = await cloudLogin(opts.cloud);
+    checkLoginTarget(r.gateway);
     const me = await validateAndStore(r.gateway, r.token);
     say(dim(`  워크스페이스: ${bold(r.workspace || r.gateway)}`));
     await afterLogin(r.gateway, r.token);
     return me;
   }
-  if (opts.gateway) writeLively("gateway-url", normGw(opts.gateway));
-  const gw = gateway();
+  if (opts.gateway) checkLoginTarget(opts.gateway);
+  const gw = opts.gateway ? normGw(opts.gateway) : gateway();
   if (!gw) die("게이트웨이 주소가 없습니다 — `lively login --gateway https://<주소>` 로 지정하세요.");
   const isInteractive = interactive();
 
@@ -2165,6 +2320,7 @@ async function cmdUninstall(opts) {
 async function gatherStatus() {
   const gw = gateway(), tok = token();
   const st = {
+    workspace: readLively("workspace-name") || null,
     recordScope: await recordScopeState(),   // 파일만 읽는다 — 네트워크가 죽어도 값이 나온다(아래 이른 return 앞이어야 한다)
     cli: CLI_VERSION,
     caps: CLI_CAPS,   // 이 CLI 가 아는 계약(#5650) — 앱이 보고 경로를 고른다. 구 CLI 엔 이 칸이 없다
@@ -3063,7 +3219,7 @@ async function cmdRun(rest0) {
   const onExit = (child) => child.on("exit", (code, sig) => process.exit(sig ? 1 : (code ?? 0)));
   // 프로젝트# → work.mjs (종전 동작 보존, 모드 env 만 추가)
   if (rest.length && /^\d+$/.test(rest[0])) {
-    const work = join(LIVELY, "work.mjs");
+    const work = join(HOME, ".lively", "work.mjs");
     if (!existsSync(work)) die("work.mjs 가 없습니다 — `lively install` 로 키트를 설치하세요.");
     say(dim(`프로젝트 #${rest[0]} 열기`) + badge);
     onExit(spawn(process.execPath, [work, ...rest], { stdio: "inherit", env }));
@@ -3444,6 +3600,12 @@ async function cmdOn(rest) {
     die("이 세션은 읽기전용으로 열었습니다 — 세션 안에서는 일반(on)으로 바꿀 수 없습니다. 새 세션을 일반 모드로 여세요(lively run --normal · 웹 새 세션의 «일반»).", 2);
   }
   //  꺼 둔 세션이 아니다 — 폴더가 꺼져 있는 것이다. 폴더는 세션 하나만 켤 수 없어(도구를 주는 MCP 프록시가 세션을 모른다) 이 컴퓨터에 남긴다.
+  if (rs.workspaceLinks?.()) {
+    const current = rs.workspaceRoute({ sid });
+    if (current?.inScope) { ok("이 세션은 «" + current.link.name + "»에 연결되어 있습니다."); return; }
+    const available = rs.workspaceRoute({ sid, preview: true });
+    die(chooseMessage(available), 2);
+  }
   return cmdWorkRoot(["add"]);
 }
 
@@ -3923,7 +4085,7 @@ async function cmdSetup(opts = {}) {
     setupDoneHints();
     return;
   }
-  if (opts.gateway) writeLively("gateway-url", normGw(opts.gateway));
+  if (opts.gateway) { checkLoginTarget(opts.gateway); writeLively("gateway-url", normGw(opts.gateway)); }
   // ⚠ 토큰이 **있는지**가 아니라 **먹히는지**를 본다(#1087). token() 은 파일 다음에 LIVELY_TOKEN 환경변수도
   //  보므로, 만료·회수된 토큰이나 셸에 남아 있던 옛 env 값이 로그인을 건너뛰게 만들었다. 그러면 설치는
   //  한참 뒤 [1/3] 키트 내려받기에서 401 로 죽고, 그 지점의 메시지만으론 사용자가 뭘 해야 할지 알 수 없다
@@ -4091,7 +4253,9 @@ ${bold("작업")}
   off [--remember [경로]]           이 세션에서 라이블리 끄기 ${dim("(기본은 이 세션만 · --remember = 이 폴더와 그 아래를 앞으로 여는 세션까지 · /lively-mode off 가 부르는 것)")}
   on [--remember [경로]]            꺼 둔·읽기전용 세션 다시 켜기, 꺼진 폴더면 이 폴더 켜기 ${dim("(/lively-mode on 이 부르는 것)")}
   readonly                          이 세션을 읽기전용으로 ${dim("(읽기만 — 기록·대화 업로드·쓰는 도구가 멈춤 · 이 세션만 · /lively-mode readonly 가 부르는 것)")}
-  workspace              지금 매여 있는 워크스페이스 + 이 PC 노드가 같은 곳을 보고 있는지
+  workspace              이 PC에 연결한 워크스페이스 목록
+  run --ws <이름>        선택한 워크스페이스에서 새 세션 열기
+  on --ws <이름> --remember    이 폴더와 하위 폴더의 새 세션에 적용
       switch             다른 워크스페이스로 옮기기 ${dim("(다시 로그인 — 노드·MCP 도 함께 따라갑니다)")}
   resume <세션id>         다른 환경/멤버에서 만든 내 세션을 이 PC 로 이어받기 ${dim("--node <id>  --print(내려받기만)")}
   backfill                이 PC 의 기존 대화 기록을 중앙에 소급 업로드 ${dim("--harness claude|codex (기본 claude)  --dry-run")}
@@ -4346,18 +4510,18 @@ function endEvents(okFlag, code) {
 }
 
 async function main() {
-  const argv = process.argv.slice(2);
+  const { args: argv, ws } = workspaceArgs(process.argv.slice(2));
   const o = parse(argv);
   // 도움말 요청이 **모든 명령보다 세다**(#5028) — 아무것도 실행하지 않고 도움말만 낸다.
   const helpReq = helpRequest(argv);
   const cmd = helpReq ? "help" : (o._[0] || (o.version ? "version" : "status"));
-  if (!o.jsonEvents) return dispatch(cmd, o, argv);
+  if (!o.jsonEvents) return (await selectWorkspace(cmd, ws, argv)) || dispatch(cmd, o, argv);
   startEvents(cmd);
   // end 는 **모든 경로**에서 정확히 한 번 나가야 한다(앱이 그 한 줄로 성공·실패를 판정한다):
   //  ⓐ 정상 반환 ⓑ 예외 ⓒ die() ⓓ 명령이 스스로 process.exit() 하는 경우(onboarding 등) — ⓓ 만 훅으로 잡힌다.
   process.on("exit", (code) => endEvents(!code, code));
   try {
-    await dispatch(cmd, o, argv);
+    if (!(await selectWorkspace(cmd, ws, argv))) await dispatch(cmd, o, argv);
     endEvents(true, 0);
   } catch (e) {
     if (EV) EV.notice("error", String(e?.message || e));

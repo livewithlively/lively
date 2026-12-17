@@ -5,6 +5,7 @@
 // 실행(설치 스크립트가 데몬으로 등록) — **게이트웨이가 서빙하는 단일 번들**을 돌린다:
 //   LIVELY_GATEWAY_URL=https://gw LIVELY_NODE_TOKEN=lvk_... node dist/node-agent/agent.mjs
 //   (tsc 원본 dist/node/agent.js 를 돌리면 자기해시 agentVer 가 서빙 번들과 영영 안 맞아 '구버전' 오판 — #905 C4)
+import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기 전에 적용
 import { pcAiJobs } from "./pc-ai.js";
 import WebSocket from "ws";
 import os from "node:os";
@@ -158,7 +159,8 @@ async function maybeSelfUpdate(latest: string | null | undefined): Promise<void>
       //  #4931 — **tmux 세대를 모르는 번들로는 내려가지 않는다**(전용 세대에 세션이 살아 있을 때). 자가 갱신은 지문만 보므로 게이트웨이를
       //   되돌리면 노드도 따라 내려간다. 옛 번들은 기본 소켓만 봐서 전용 세대 세션을 «끝났다» 로 답하고, 화면은 그 세션을 자동 복원해
       //   같은 대화에 하네스가 둘 붙는다. 여기서 멈추면 노드는 지금 번들로 계속 돈다(낡았다는 사실은 agentVer 로 계속 보고된다).
-      if (!fs.readFileSync(got, "utf8").includes(MUX_GENERATIONS_MARK)
+      if ((process.env.LIVELY_LINK_KEY && !fs.readFileSync(got, "utf8").includes("workspace-isolation-v1"))
+        || !fs.readFileSync(got, "utf8").includes(MUX_GENERATIONS_MARK)
         && await muxDedicatedSessionsAlive({ timeoutMs: 5_000, env: process.env })) {
         logger.warn({ have: AGENT_VER, want: latest },
           "받은 번들은 tmux 세대를 모른다 — 전용 세대(tmux -L lively-mux-*)에 세션이 살아 있어 교체하지 않는다(그 세션들이 끝나면 다음 연결에 받는다)");

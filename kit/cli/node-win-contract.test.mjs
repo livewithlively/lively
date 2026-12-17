@@ -240,7 +240,11 @@ t('N2 ★ 프로세스 프로브가 남의 Node 를 세지 않는다(커맨드�
   const script = win.args.join(' ');
   assert.ok(script.includes('node-agent*agent.mjs'), script);
   assert.ok(!/tasklist/i.test(script), 'tasklist /IM node.exe 는 사용자의 다른 Node 까지 센다');
-  assert.deepEqual(nodeProcProbe('linux'), { cmd: 'pgrep', args: ['-f', 'node-agent/agent.mjs'] });
+  const probe = nodeProcProbe('linux');
+  assert.equal(probe.cmd, 'pgrep');
+  assert.equal(probe.args[0], '-f');
+  assert.match(probe.args[1], /\/node-agent\/agent\\\.mjs/);
+  assert.ok(probe.args[1].startsWith('/'), '다른 연결까지 잡는 공통 이름으로 검색하지 않는다');
 });
 
 // 사양(#2215): 개수를 **읽었으면** 그 수, **못 읽었으면 null**(모름). 0 은 «0 개» 라는 확답이다.

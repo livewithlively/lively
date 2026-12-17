@@ -36,6 +36,7 @@
   "dist/node/stop-step.js",
   "dist/node/task-secrets.js",
   "dist/node/tasks.js",
+  "dist/node/workspace-env.js",
   "dist/ops/build-cache.js",
   "dist/ops/disk-guard.js",
   "dist/ops/health.js",

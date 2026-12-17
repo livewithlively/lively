@@ -42,7 +42,7 @@ import { fileURLToPath } from "node:url";
 const PROTOCOL = "2025-06-18";
 const HOME = process.env.LIVELY_HOME || homedir();
 const LIVELY = join(HOME, ".lively");
-const CACHE_FILE = join(LIVELY, "mcp-tools-cache.json");
+const cacheFile = () => join(currentRoute()?.link?.lively || LIVELY, "mcp-tools-cache.json");
 
 // 상류 타임아웃 — tools/list 는 짧게(부팅을 오래 붙잡지 않는다).
 //  tools/call 기본 60초의 근거(#1080 실측): 라이블리 툴의 실제 소요는 0.03~0.36초다
@@ -109,6 +109,8 @@ export function scopeKnowsFolder(env = process.env) {
 let foldLogged = false;
 /** 지금 이 세션이 기록 범위 안인가 — 판정이 터지면 종전 동작(켬). */
 function scopeInNow() {
+  if (currentRoute()) return scopeMod.inScopeNow({ lively: LIVELY }).inScope && !!scopedCredentials()?.token;
+  if (!scopeMod?.workspaceRoute && readLively("workspace-links/index.json")) return false;
   if (!scopeMod) return true;
   if (!scopeKnowsFolder()) {
     if (!foldLogged) { foldLogged = true; log(`이 하네스(${process.env.LIVELY_HARNESS || "?"})에선 세션 폴더를 알 수 없어 MCP 도구의 기록 범위를 판정하지 않습니다(훅은 판정합니다).`); }
@@ -126,7 +128,14 @@ const normGw = (u) => String(u || "").trim().replace(/\/+$/, "").replace(/\/mcp$
 //  프록시는 매 호출 런타임에 신원을 고르므로 여기서 같은 규칙을 지켜야 한다 — 안 그러면 옛 신원으로
 //  조용히 붙는다(둘 다 유효하니 401 도 안 난다 = 조용한 파손). 파일이 없을 때만 env 로 떨어진다
 //  (프로비저닝·컨테이너처럼 파일 없이 env 로만 주는 경로 보존).
-const gateway = () => normGw(readLively("gateway-url") || process.env.LIVELY_GATEWAY_URL);
+const currentRoute = () => scopeMod?.workspaceRoute?.();
+const scopedCredentials = () => {
+  const route = currentRoute();
+  if (route) return scopeMod.workspaceCreds(route, "mcp");
+  return null;
+};
+const gateway = () => scopedCredentials()?.gw ?? normGw(
+  (process.env.LIVELY_SESSION_ID && process.env.LIVELY_GATEWAY_URL) || readLively("gateway-url") || process.env.LIVELY_GATEWAY_URL);
 // ★ **세션 토큰이 있으면 그게 이긴다(#2234)** — 위 '파일이 env 를 이긴다' 규칙의 유일한 예외이자, 그 규칙이
 //  지키려던 것을 오히려 지키는 자리다. 두 값의 성격이 다르다:
 //   · LIVELY_TOKEN — 설치기가 셸 rc 에 심은 `export LIVELY_TOKEN="$(cat ~/.lively/token)"` 의 결과일 수 있다.
@@ -151,7 +160,7 @@ const sessionFileToken = () => {
   try { const j = JSON.parse(readFileSync(join(LIVELY, "session-tokens", `${sid}.json`), "utf8")); return typeof j?.mcp === "string" ? j.mcp.trim() : ""; }
   catch { return ""; }
 };
-const token = () => (
+const token = () => scopedCredentials()?.token ?? (
   sessionFileToken()
   || (process.env.LIVELY_MCP_TOKEN || "").trim()
   || readLively("token")
@@ -219,7 +228,7 @@ const log = (m) => writeErr("[lively-mcp] " + m + "\n");
 //  다른 조직/게이트웨이의 스냅샷을 잘못 쓰지 않게 한다(주소가 다르면 캐시 무시).
 function loadCache(gw) {
   try {
-    const c = JSON.parse(readFileSync(CACHE_FILE, "utf8"));
+    const c = JSON.parse(readFileSync(cacheFile(), "utf8"));
     if (!c || c.gateway !== gw || !Array.isArray(c.tools)) return null;
     return c;
   } catch { return null; }
@@ -227,7 +236,7 @@ function loadCache(gw) {
 function saveCache(gw, tools) {
   try {
     mkdirSync(LIVELY, { recursive: true });
-    writeFileSync(CACHE_FILE, JSON.stringify({ gateway: gw, tools, saved_at: new Date().toISOString() }, null, 2) + "\n", { mode: 0o600 });
+    writeFileSync(cacheFile(), JSON.stringify({ gateway: gw, tools, saved_at: new Date().toISOString() }, null, 2) + "\n", { mode: 0o600 });
   } catch { /* fail-soft — 캐시를 못 써도 이번 세션엔 영향 없다 */ }
 }
 

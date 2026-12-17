@@ -157,7 +157,10 @@ export function readCodexRateLimits(path, { nowMs = Date.now(), tailBytes = CODE
  *  env 가 이긴다(#959 — 근거 전문은 hooks/session-preload.mjs 의 «훅의 자격·주소 우선순위» 주석).
  *  #4135 — 세션 토큰 파일이 있으면 그것이 먼저다(게이트웨이가 이 세션 앞으로 나중에 실어 준 정본 — harness-registry sessionTokenFile 머리말).
  */
+import { workspaceRoute, workspaceCreds } from "./record-scope.mjs";
 export function usageCreds({ env = process.env, home = homedir(), readFile = (p) => readFileSync(p, "utf8") } = {}) {
+  const route = workspaceRoute({ env });
+  if (route) return { ...workspaceCreds(route, "hook", env), boxId: String(env.LIVELY_SESSION_ID || "").trim() };
   const readCfg = (rel) => { try { return String(readFile(join(home, ".lively", rel))).trim(); } catch { return ""; } };
   const spawned = !!String(env.LIVELY_SESSION_ID || "").trim();
   const pickCred = (envName, fileVal) => {

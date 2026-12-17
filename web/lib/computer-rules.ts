@@ -6,6 +6,9 @@
 
 export interface ComputerTool { id: string; label: string; detected: boolean; installed: boolean }
 export interface ComputerState {
+  workspaceLink?: 'connected' | 'available';
+  canLink?: boolean;
+  multiple?: boolean;
   appVersion: string;
   kitVersion: string | null;
   cli: { found: boolean; outdated: boolean; broken: boolean };
@@ -41,6 +44,9 @@ export function readComputerState(raw: unknown): ComputerState | null {
     tools.push({ id: r.id, label: typeof r.label === 'string' && r.label ? r.label : r.id, detected: bool(r.detected), installed: bool(r.installed) });
   }
   return {
+    ...(o.workspaceLink === 'connected' || o.workspaceLink === 'available' ? {
+      workspaceLink: o.workspaceLink, canLink: bool(o.canLink), multiple: bool(o.multiple),
+    } : {}),
     appVersion: typeof o.appVersion === 'string' ? o.appVersion : '',
     kitVersion: strOrNull(o.kitVersion),
     cli: { found: bool(cli.found), outdated: bool(cli.outdated), broken: bool(cli.broken) },
@@ -69,7 +75,7 @@ export function boundElsewhere(gatewayUrl: string | null, hereOrigin: string): b
   return !!g && !!h && g !== h;
 }
 
-export type ComputerAction = 'setup' | 'node-start' | 'kit-update';
+export type ComputerAction = 'link' | 'setup' | 'node-start' | 'kit-update';
 export interface ComputerHead {
   /** ok = 다 됐다 · todo = 할 일이 남았다 · warn = 고쳐야 한다 · busy = 지금 도는 중. */
   tone: 'ok' | 'todo' | 'warn' | 'busy';
@@ -111,7 +117,13 @@ export function computerHead(s: ComputerState, hereOrigin: string): ComputerHead
       body: '이 PC의 AI 도구와 라이블리를 잇는 도구입니다. 설정을 시작하면 이 PC에 있는 AI 도구를 연결합니다.',
     };
   }
-  if (!s.setup.done) {
+  if (s.workspaceLink === 'available') {
+    if (!s.canLink) return { tone: 'warn', title: '라이블리 도구를 업데이트해 주세요',
+      body: '기존 연결을 유지하면서 여기에 연결하려면 업데이트가 필요합니다.', action: 'kit-update' };
+    return { tone: 'todo', title: '이 워크스페이스에서도 이 PC를 쓸 수 있습니다',
+      body: '여기에 연결해도 다른 워크스페이스와 진행 중인 세션은 그대로 유지됩니다.', action: 'link' };
+  }
+  if (!s.setup.done && s.workspaceLink !== 'connected') {
     return {
       tone: 'todo', action: 'setup',
       title: s.setup.skipped ? '이 PC 설정을 미뤄 두셨습니다' : '이 PC 설정이 남아 있습니다',
@@ -119,11 +131,8 @@ export function computerHead(s: ComputerState, hereOrigin: string): ComputerHead
     };
   }
   if (boundElsewhere(s.gatewayUrl, hereOrigin)) {
-    return {
-      tone: 'warn', action: 'setup',
-      title: '이 PC는 다른 워크스페이스에 연결돼 있습니다',
-      body: `지금 연결된 곳: ${originOf(s.gatewayUrl)?.replace(/^https?:\/\//, '') ?? ''}. 이 워크스페이스로 바꾸려면 설정을 다시 하세요.`,
-    };
+    return { tone: 'warn', action: null, title: '데스크톱 앱을 업데이트해 주세요',
+      body: '기존 연결을 유지하면서 여기에 연결하려면 최신 앱이 필요합니다.' };
   }
   if (s.cli.outdated) {
     return { tone: 'warn', action: 'kit-update', title: '라이블리 도구가 오래됐습니다', body: '새 버전으로 업데이트하면 이 PC의 AI 도구가 최신 기능을 씁니다.' };

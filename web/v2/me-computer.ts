@@ -17,7 +17,7 @@ import { api, el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import {
-  actionResult, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction,
+  actionResult, boundElsewhere, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction,
   type ComputerAction, type ComputerState,
 } from '../lib/computer-rules.js';
 import { pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
@@ -25,6 +25,7 @@ import { pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '..
 /** 앱이 내어 주는 다리 — 구 앱 · 브라우저에는 없다(없으면 이 칸을 그리지 않는다). */
 interface ComputerBridge {
   state(): Promise<unknown>;
+  workspace?(action: 'add' | 'unlink' | 'folder'): Promise<unknown>;
   nodeStart(): Promise<unknown>; nodeStop(): Promise<unknown>;
   setAutolaunch(on: boolean): Promise<unknown>;
   setupApply(o: { tools: string[] }): Promise<unknown>; setupSkip(): Promise<unknown>;
@@ -114,9 +115,15 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     }
     await refresh();
   }
+  function workspace(action: 'add' | 'unlink' | 'folder'): void {
+    if (!bridge?.workspace) { toast('데스크톱 앱을 업데이트해 주세요.', true); return; }
+    const result = { add: '이 워크스페이스에 연결했습니다.', unlink: '이 워크스페이스에서 연결을 해제했습니다.', folder: '선택한 폴더에서 새로 여는 세션에 적용됩니다.' };
+    void run('워크스페이스 연결', () => bridge!.workspace!(action), r => toast(r.ok ? result[action] : r.text || '설정을 저장하지 못했습니다.', !r.ok));
+  }
   const act = (a: ComputerAction): void => {
     if (!bridge) return;
-    if (a === 'setup') void applyTools(cur ? defaultToolPicks(cur) : []);
+    if (a === 'link') workspace('add');
+    else if (a === 'setup') void applyTools(cur ? defaultToolPicks(cur) : []);
     else if (a === 'node-start') void setNode(true);
     else void run('라이블리 도구 업데이트', () => bridge.kitUpdate(), (r) => { show(r.text); if (!r.ok && !r.text) toast('업데이트하지 못했습니다.', true); });
   };
@@ -265,7 +272,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     b.disabled = locked();
     return b;
   };
-  const ACTION_LABEL: Record<ComputerAction, string> = { setup: '설정 시작', 'node-start': '켜기', 'kit-update': '업데이트' };
+  const ACTION_LABEL: Record<ComputerAction, string> = { link: '이 PC를 여기에도 연결', setup: '설정 시작', 'node-start': '켜기', 'kit-update': '업데이트' };
   const toggle = (label: string, desc: string, on: boolean, onchange: (on: boolean) => void, key: string, title = false): HTMLElement => {
     const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': label, 'data-sw': key }) as HTMLInputElement;
     sw.checked = on; sw.disabled = locked();
@@ -305,6 +312,11 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       el('p', { class: 'v2me-sec-d', text: '연결한 AI는 라이블리의 지식과 프로젝트를 보고 일합니다.' }),
       el('div', { class: 'v2mc-tools' }, ...toolRows), log);
 
+    const controls = s.multiple && bridge?.workspace ? el('section', { class: 'v2me-sec' },
+      el('h4', { class: 'v2me-sec-t', text: '이 워크스페이스에서 쓸 폴더' }),
+      el('p', { class: 'v2me-sec-d', text: '선택한 폴더와 그 안에서 새로 시작하는 대화를 여기에 기록합니다. 여러 곳에서 허용한 폴더는 선택할 때까지 기록하지 않습니다.' }),
+      btn('폴더 선택', () => workspace('folder')),
+      btn('이 워크스페이스 연결 해제', () => workspace('unlink'))) : null;
     const nodeSec = el('section', { class: 'v2me-sec' },
       toggle('웹에서 이 PC 쓰기', '켜 두면 다른 컴퓨터에서 로그인해도 이 PC의 AI를 쓸 수 있습니다.', nodeOp ? nodeOp === 'on' : s.node.running,
         (on) => { void setNode(on); }, 'node', true),
@@ -326,7 +338,9 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
         btn('기록 보기', () => { void run('기록 보기', () => bridge!.logTail().then((t) => ({ ok: true, text: typeof t === 'string' ? t : '' })), (r) => show(r.text || '남은 기록이 없습니다.')); })),
       report);
 
-    return [el('div', { class: 'v2mc-grp' }, el('div', { class: 'v2mc-grp-l', text: '이 PC 설정' }), ...(head ? [head] : []), toolsSec, nodeSec, fixSec)];
+    return [el('div', { class: 'v2mc-grp' }, el('div', { class: 'v2mc-grp-l', text: '이 PC 설정' }), ...(head ? [head] : []),
+      ...(s.workspaceLink === 'available' || boundElsewhere(s.gatewayUrl, location.origin)
+        ? [] : [toolsSec, nodeSec, ...(controls ? [controls] : [])]), fixSec)];
   }
 
   function paint(): void {

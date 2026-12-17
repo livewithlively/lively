@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 //   표 조회(harness())가 알아서 claude 로 폴백하므로 분기 결과는 종전과 같다.
 import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
-import { syncScopeSettings, decideRecordScope, sessionDirOf, outsideNotice, insideNotice, markStartedOutside, clearStartedOutside, sessionOff, sessionOffNotice, isSessionId, sessionReadonly, modeHint, hookSessionId } from "./record-scope.mjs";
+import { workspaceRoute, workspaceCreds, workspaceNotice, livelyDirOf, syncScopeSettings, decideRecordScope, sessionDirOf, outsideNotice, insideNotice, markStartedOutside, clearStartedOutside, sessionOff, sessionOffNotice, isSessionId, sessionReadonly, modeHint, hookSessionId } from "./record-scope.mjs";
 
 const execFileSync = (...args) => hostEffects.execFileSync(...args);
 const spawn = (...args) => hostEffects.spawn(...args);
@@ -45,6 +45,7 @@ const SCOPE_HDRS = {
 // #4927 — Cursor 도 같은 compat 로 이 훅을 돌린다(CLI 는 끌 수 없다). 정본은 cursor-adapter 가 LIVELY_HARNESS=cursor 로 띄우는 경로.
 if (isForeignGrokInvocation() || isForeignCursorInvocation()) process.exit(0);
 
+let routedDir = null;
 const OFF = process.env.LIVELY_OFF === "1" || process.env.LIVELY_HOOKS_OFF === "1";
 // 읽기전용 세션(#1007+) — 세션 pane 에 -e LIVELY_MODE=readonly 로 주입된다(게이트웨이 헤더 x-lively-mode 와 같은 값).
 //  주입 컨텍스트 맨 앞에 배너를 붙여 AI 가 '이 세션은 스토어에 안 쓴다'를 명확히 알게 한다(없는 writeback 툴을 찾는 혼란 방지).
@@ -71,7 +72,7 @@ const withRo = (t) => READONLY ? (RO_BANNER + "\n\n" + (t || "")).trimEnd() : t;
 // 어드민 런타임 설정 — ~/.lively/hooks-config.json 의 hooks[name]===false 면 비활성(fail-open: 못 읽으면 활성).
 function hookDisabled(name) {
   try {
-    const c = JSON.parse(readFileSync(join(homedir(), ".lively", "hooks-config.json"), "utf8"));
+    const c = JSON.parse(readFileSync(join(routedDir || livelyDirOf(), "hooks-config.json"), "utf8"));
     return !!(c && c.hooks && c.hooks[name] === false);
   } catch { return false; }
 }
@@ -113,12 +114,12 @@ function emitContext(text, opts = {}) {
 }
 
 const readLocal = (rel) => {
-  try { return readFileSync(join(homedir(), ".lively", rel), "utf8").trim() || null; }
+  try { return readFileSync(join(routedDir || livelyDirOf(), rel), "utf8").trim() || null; }
   catch { return null; }
 };
 
 // 정적 org-context (토큰 무관 — cross-repo user-level 전달의 핵심). 동기·저렴, 4.5s 네트워크 타임박스 밖.
-const STATIC = readLocal("context.md");
+let STATIC = readLocal("context.md");
 
 // 플러그인 설치 경로(#1473) — Claude Code 플러그인의 userConfig 값은 훅 프로세스에 CLAUDE_PLUGIN_OPTION_<KEY> 로 export 된다.
 //  키트 설치(curl|sh)는 ~/.lively/{token,gateway-url} 파일을 깔지만 플러그인 설치는 그 파일이 없다 — 그래서 env 폴백을 둔다.
@@ -144,9 +145,9 @@ const pickCred = (envName, pluginKey, fileVal) => {
 
 // OFF 면 토큰 파일도 안 읽는다(클린룸 유지 — 종전 최상단 exit 이 하던 일). !TOKEN 시 정적만 주입하는 처리는 main() 에서.
 //  #4135 — 세션 토큰 파일이 있으면 그것이 먼저다(게이트웨이가 이 세션 앞으로 나중에 실어 준 정본 — harness-registry sessionTokenFile 머리말).
-const TOKEN = OFF ? "" : (sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || pickCred("LIVELY_TOKEN", "TOKEN", readLocal("token")));
+let TOKEN = OFF ? "" : (sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || pickCred("LIVELY_TOKEN", "TOKEN", readLocal("token")));
 
-const GW = (pickCred("LIVELY_GATEWAY_URL", "GATEWAY_URL", readLocal("gateway-url")) || "http://localhost:8080").replace(/\/$/, "");
+let GW = (pickCred("LIVELY_GATEWAY_URL", "GATEWAY_URL", readLocal("gateway-url")) || "http://localhost:8080").replace(/\/$/, "");
 
 // 플러그인 모드 자격 미러(#1473) — 플러그인 설정값을 `~/.lively` 파일로도 굳힌다. **조직 스킬 본문과 lively CLI 가
 //  그 파일을 전제로 REST 를 호출**하기 때문이다(예: curl -H "Bearer $(cat ~/.lively/token)").
@@ -161,7 +162,7 @@ export function mirrorPluginCreds() {
   if (OFF) return;
   const want = { token: pluginOpt("TOKEN"), "gateway-url": pluginOpt("GATEWAY_URL") };
   if (!want.token && !want["gateway-url"]) return; // 플러그인 설치가 아니다(키트 경로) — 무동작
-  const dir = join(homedir(), ".lively");
+  const dir = routedDir || livelyDirOf();
   const markerPath = join(dir, "plugin-managed.json");
   try {
     mkdirSync(dir, { recursive: true });
@@ -211,7 +212,7 @@ async function fetchOrgContext() {
   //  멱등·fail-soft: 못 써도 이번 세션 주입엔 영향 없음. 시크릿 없음(preview 가 redact 통과한 텍스트).
   if (ctx) {
     try {
-      const dir = join(homedir(), ".lively");
+      const dir = routedDir || livelyDirOf();
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "context.md"), ctx + "\n");
     } catch { /* fail-soft */ }
@@ -501,7 +502,7 @@ async function refreshRuntimeConfig() {
   const rc = await jget("/api/ui/org/runtime-config", 2500);
   if (!rc || typeof rc !== "object") return null;
   try {
-    const dir = join(homedir(), ".lively");
+    const dir = routedDir || livelyDirOf();
     mkdirSync(dir, { recursive: true });
     const hooks = (rc.hooks && typeof rc.hooks === "object" && !Array.isArray(rc.hooks)) ? rc.hooks : {};
     // write_tools(기록 인정 툴 — work-flag 가 읽음): 비었으면 생략 → work-flag 내장 v6 기본목록 사용(오버라이드 해제).
@@ -525,7 +526,7 @@ async function refreshRuntimeConfig() {
       //  어느 표면에 반영할지는 표의 autoApprove.kind 가 정한다(하네스 이름으로 분기하지 않는다).
       //  아직 전략이 없는 하네스(opencode: config-permission)는 no-op — 캐시 파일만 남고 반영은 그 하네스 배선 작업에서.
       const reconcile = AUTO_APPROVE[harness(HARNESS).autoApprove.kind];
-      if (reconcile) reconcile(dir, want);
+      if (!routedDir && reconcile) reconcile(dir, want);
     }
     // work-roots 는 동적 갱신하지 않는다 — 디렉토리 경로 노출 회피(scope-null endpoint 가 work_roots 미반환).
     //  중앙 work-roots 는 설치 번들(.lively/work-roots)/재설치로만 적용된다(자동 업데이트가 그 재설치를 돌린다).
@@ -752,8 +753,7 @@ async function spawnedSession() {
   const input = await readHookInput();
   return { sid: hookSessionId(input), again: String(input.source || "") === "compact" };
 }
-async function scopeGate() {
-  const input = await readHookInput();
+async function scopeGate(input) {
   const lively = join(homedir(), ".lively");
   //  세션 id — 훅 입력이 정본이다. 입력을 제때 못 읽었으면 클로드가 훅에 싣는 env(지금 세션 값 — 2.1.327 실측)로 메운다.
   const hid = harness(HARNESS).id || "claude";
@@ -793,14 +793,34 @@ async function scopeGate() {
 // 출력 = [정적 org-context(게이트웨이 우선, 로컬 폴백)]. 라이브 현황 블록은 폐기(v6 — 구 item/curate 모델 기반이라 제거).
 async function main() {
   if (OFF) process.exit(0);                              // incognito — 아무것도 안 함(클린룸)
-  mirrorPluginCreds();                                   // 플러그인 설치면 자격을 ~/.lively 에도 굳힌다(#1473). 키트 설치면 무동작.
+  const input = SPAWNED ? null : await readHookInput();
+  const route = workspaceRoute({ input, harness: HARNESS, start: true });
+  if (route) {
+    const sid = hookSessionId(input) || envSessionId();
+    const off = sessionOff(sid, livelyDirOf());
+    if (!READONLY && sessionReadonly(sid, livelyDirOf())) markReadonly();
+    const creds = workspaceCreds(route, "hook");
+    const disabled = off || !route.inScope || !creds.token;
+    const message = workspaceNotice(route, HARNESS, disabled ? "incognito" : READONLY ? "readonly" : "normal");
+    if (disabled) {
+      const guidance = "라이블리에 대화를 보내지 마세요. 켜기를 요청받으면 대상과 이번만 쓸지, 이 폴더에 기억할지 물으세요. 이전 대화를 제외하려면 새 세션으로 시작합니다.";
+      process.stdout.write(JSON.stringify({ systemMessage: message, hookSpecificOutput: {
+        hookEventName: "SessionStart", additionalContext: message + "\n" + guidance } }) + "\n");
+      return;
+    }
+    GW = creds.gw;
+    TOKEN = creds.token;
+    routedDir = route.link.lively;
+    STATIC = readLocal("context.md");
+    if (!SPAWNED) ON_NOTICE = { user: message, ai: message };
+  } else mirrorPluginCreds();                                   // 플러그인 설치면 자격을 ~/.lively 에도 굳힌다(#1473). 키트 설치면 무동작.
   //  라이블리가 띄운 세션은 범위 판정을 건너뛰지만(언제나 켬) «이 세션만 끄기» 는 듣는다 — 세션 id 는 spawnedSession 머리말.
   if (SPAWNED) {
     const sp = await spawnedSession();
     if (sessionOff(sp.sid, join(homedir(), ".lively"))) { emitSessionOff(sp.sid, sp.again); process.exit(0); }
     if (!READONLY && sessionReadonly(sp.sid, join(homedir(), ".lively"))) markReadonly();   // 세션 안에서 읽기전용으로 바꾼 세션(이어 열기)
   }
-  if (!SPAWNED && await scopeGate().catch(() => false)) { safeExit(0); return; }   // 기록 범위 밖(#5016) · 꺼 둔 세션 — 아래 전부 건너뜀
+  if (!route && !SPAWNED && await scopeGate(input).catch(() => true)) { safeExit(0); return; }   // 기록 범위 밖(#5016) · 꺼 둔 세션 — 아래 전부 건너뜀
   // 레포 준비 실패 통지(#1155) — 로컬 마커만 읽으므로 토큰 유무와 무관하게 항상 계산한다(무토큰 세션도 코드는 필요하다).
   const repoNotice = repoStatusNotice();
   if (!TOKEN) { emitContext(withRo([repoNotice, STATIC].filter(Boolean).join("\n\n"))); process.exit(0); }  // 토큰 없으면 라이브 스킵, 정적 org-context 만 주입(멤버 기본 상태)
@@ -811,14 +831,14 @@ async function main() {
     const [rc, orgCtx] = Array.isArray(result) ? result : [null, null];
     // 자산 sync 자기치유 + kit 훅 중복 dedup — 타임박스 밖(로컬 FS + 러너 1회, 러너는 자체 타임박스).
     //  dedup 먼저(깨끗한 베이스 위에 배선 판정) — 둘 다 정상 상태면 즉시 false·무기록.
-    dedupKitWiring();
+    if (!route) dedupKitWiring();
     // ext-pull 배선(#959) — race 밖·다른 self-heal 과 순차(settings.json 쓰기 겹침 회피). rc 없으면(타임아웃) 스킵.
-    if (rc) applyExtPullWiring(rc.pull_tools);
-    const healed = healAssetSyncWiring();
+    if (!route && rc) applyExtPullWiring(rc.pull_tools);
+    const healed = !route && healAssetSyncWiring();
     // 자가 업데이트는 **맨 마지막**에 띄운다 — 업데이터도 settings.json 을 만지므로, 위 두 자기치유의 쓰기가
     //  끝난 뒤에 시작해야 read-modify-write 가 겹치지 않는다. spawn 은 즉시 반환한다(타임박스 무관).
     const notice = takeUpdateNotice(); // 직전 업데이트 결과 안내(있으면 이번 세션에 1회)
-    maybeSelfUpdate(rc && rc.kit_version);
+    if (!route || route.link.original) maybeSelfUpdate(rc && rc.kit_version);
     // 설정 갱신 후 판정 — session_preload 비활성이면 컨텍스트 주입만 스킵(설정은 이미 갱신돼 재활성화 가능).
     if (hookDisabled("session_preload")) { emitContext("", { reloadSkills: healed, contextOff: true }); safeExit(0); return; }
     // 레포 통지는 org-context 앞에 — 길이가 긴 컨텍스트 뒤에 묻히면 안 되는 '지금 이 세션의 상태'다.
