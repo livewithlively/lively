@@ -19,6 +19,17 @@ test("D1 Import only exposes owned computers and measured installation, includin
   assert.deepEqual(pcDevicesOf("me", [own], []), [{ id: "a", name: "A", online: false, harnesses: null, logins: null }]);
 });
 
+test("D2 (#6555) 가져오기에 그 컴퓨터의 배터리 · 덮개를 싣는다 — 잰 값만 · 꺼져 있어도 마지막 보고 · 못 쟀으면 칸 없음", () => {
+  const own = { id: "a", name: "A", owner_member: "me", enabled: true, agent_harnesses: null };
+  const hw = { battery: false, lid: false };
+  assert.deepEqual(pcDevicesOf("me", [{ ...own, keep_awake: { hardware: hw } }], [])[0]?.hardware, hw, "꺼진 컴퓨터도 마지막에 잰 값을 싣는다");
+  assert.deepEqual(pcDevicesOf("me", [{ ...own, keep_awake: { hardware: { battery: true, lid: true } } }], [{ id: "a", online: true }])[0]?.hardware, { battery: true, lid: true });
+  assert.equal("hardware" in pcDevicesOf("me", [{ ...own, keep_awake: null }], [])[0]!, false, "보고가 없으면 칸이 없다");
+  assert.equal("hardware" in pcDevicesOf("me", [{ ...own, keep_awake: {} }], [])[0]!, false, "옛 연결 프로그램(하드웨어 칸 없음)");
+  assert.equal("hardware" in pcDevicesOf("me", [{ ...own, keep_awake: { hardware: { battery: "false", lid: false } } }], [])[0]!, false, "참·거짓이 아닌 값을 믿는다");
+  assert.deepEqual(Object.keys(pcDevicesOf("me", [{ ...own, keep_awake: { hardware: { ...hw, extra: "x" } as never } }], [])[0]!.hardware!), ["battery", "lid"], "보고에 딸린 다른 칸까지 내보낸다");
+});
+
 test("C1 켜 둔 내 컴퓨터에 그 AI 가 없으면 칸을 싣지 않는다(null) — 컴퓨터가 없음 · 꺼짐 · 그 AI 가 안 깔림", () => {
   assert.equal(pcLoginOf("claude", []), null);
   assert.equal(pcLoginOf("claude", [N("mac", { online: false })]), null, "꺼진 컴퓨터는 보지 않는다");

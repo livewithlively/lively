@@ -7,10 +7,60 @@
 //   · 사용량(app.lvly.io/usage)을 설정 창으로 옮긴다. 판정은 계정 서버의 것 그대로(control/src/tenant-usage.ts).
 
 export type AwakeMode = 'ac' | 'always' | 'off';
-export function awakeSetting(raw: unknown): { mode: AwakeMode; failed: boolean } | null {
-  const s = raw as { mode?: unknown; active?: unknown } | null;
+export interface AwakeSetting {
+  mode: AwakeMode; failed: boolean;
+  /** #6555 — 내장 배터리 · 덮개가 있나. null = 모름(옛 연결 프로그램 · 아직 재는 중) — 노트북처럼 다 보여 준다. */
+  battery: boolean | null; lid: boolean | null;
+}
+export function awakeSetting(raw: unknown): AwakeSetting | null {
+  const s = raw as { mode?: unknown; active?: unknown; hardware?: unknown } | null;
   if (!s || (s.mode !== 'ac' && s.mode !== 'always' && s.mode !== 'off')) return null;
-  return { mode: s.mode, failed: s.mode !== 'off' && s.active !== true };
+  const hw = s.hardware && typeof s.hardware === 'object' ? s.hardware as { battery?: unknown; lid?: unknown } : null;
+  const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+  return { mode: s.mode, failed: s.mode !== 'off' && s.active !== true, battery: bool(hw?.battery), lid: bool(hw?.lid) };
+}
+
+/** 선택지 하나 — value 는 연결 프로그램에 보내는 모드. */
+export interface AwakeOption { value: AwakeMode; text: string }
+/**
+ * 잠자기 설정의 선택지(#6555, 원준 2026-12-18). 이름표 없이 선택지가 상태를 말한다 — «잠자기 방지: 잠자기 방지» 가 되지 않게.
+ *  · 배터리가 없다고 확인된 컴퓨터(데스크톱): 잠자기 방지 / 잠자기 허용. 늘 전원에 꽂혀 있어 «충전 중일 때만» 과 «항상» 이 같다.
+ *  · 그 밖(노트북 · 모름): 충전 중일 때만 / 항상 / 허용.
+ *  selected = 지금 모드를 보일 값. 데스크톱의 «항상»(예전에 고른 값)은 «잠자기 방지» 로 보인다 — 하는 일이 같다.
+ */
+export function awakeOptions(a: Pick<AwakeSetting, 'mode' | 'battery'>): { options: AwakeOption[]; selected: AwakeMode } {
+  if (a.battery === false) {
+    return {
+      options: [{ value: 'ac', text: '잠자기 방지' }, { value: 'off', text: '잠자기 허용' }],
+      selected: a.mode === 'off' ? 'off' : 'ac',
+    };
+  }
+  return {
+    options: [
+      { value: 'ac', text: '충전 중일 때만 잠자기 방지' },
+      { value: 'always', text: '항상 잠자기 방지' },
+      { value: 'off', text: '잠자기 허용' },
+    ],
+    selected: a.mode,
+  };
+}
+
+/** 물음표를 눌렀을 때의 설명(문단들) — 지금 모드와 기기에 맞춘다. 덮개가 없다고 확인된 기기엔 덮개 얘기를 하지 않는다. */
+export function awakeHelp(a: Pick<AwakeSetting, 'mode' | 'battery' | 'lid'>, platform: string | null): string[] {
+  const out: string[] = [];
+  if (a.mode === 'off') out.push('컴퓨터의 절전 설정을 따릅니다. 컴퓨터가 잠들면 라이블리에서 깨울 수 없습니다.');
+  else if (a.battery === false) out.push('화면이 꺼져도 컴퓨터가 자동으로 잠들지 않습니다.');
+  else if (a.mode === 'always') out.push('배터리를 쓸 때도 컴퓨터가 자동으로 잠들지 않습니다. 화면이 꺼져도 접속할 수 있지만 배터리가 더 빨리 닳습니다.');
+  else if (a.battery === true) out.push('전원에 연결해 두면 화면이 꺼져도 컴퓨터가 자동으로 잠들지 않습니다. 충전이 끝나도 전원이 연결돼 있으면 적용됩니다.');
+  else out.push('전원에 연결해 두면 화면이 꺼져도 컴퓨터가 자동으로 잠들지 않습니다. 충전이 끝난 노트북과 배터리가 없는 PC에도 적용됩니다.');
+  if (a.mode === 'off') return out;
+  const lid = a.lid !== false;
+  if (platform === 'darwin') {
+    if (lid) out.push('맥북은 덮개를 닫으면 잠들 수 있으니 열어 두세요.');
+  } else if (platform === 'win32') {
+    out.push((lid ? '노트북은 덮개를 열어 두세요. ' : '') + '일부 Windows PC는 대기 모드에 들어가면 연결이 끊길 수 있습니다.');
+  }
+  return out;
 }
 
 export interface MyComputer {

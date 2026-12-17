@@ -20,7 +20,8 @@ import {
   actionResult, appFacingText, boundElsewhere, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction,
   type ComputerAction, type ComputerState,
 } from '../lib/computer-rules.js';
-import { awakeSetting, type AwakeMode, pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
+import { awakeHelp, awakeOptions, awakeSetting, type AwakeMode, pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
+import { computerKind } from '../lib/computer-kind.js';
 
 /** 앱이 내어 주는 다리 — 구 앱 · 브라우저에는 없다(없으면 이 칸을 그리지 않는다). */
 interface ComputerBridge {
@@ -61,8 +62,9 @@ const UPDATE_TEXT: Record<string, string> = {
   error: '업데이트를 확인하지 못했습니다. 잠시 뒤 다시 해 보세요.',
 };
 
-/** 줄 앞 그림 — 노트북 · 모니터 대신 노트북 하나(어느 쪽인지 서버가 모른다). */
+/** 줄 앞 그림 — 노트북 · 모니터. 가져오기와 같은 판정(#6555 lib/computer-kind.ts — 잰 배터리, 못 쟀으면 이름). */
 const PC_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>';
+const DESKTOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
 const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>';
 const MORE = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>';
 const iconBtn = (svg: string, label: string, onclick: (e: Event) => void, extra: Record<string, string> = {}): HTMLButtonElement => {
@@ -236,22 +238,24 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     paint();
     try {
       if (mode === 'always' && !await confirmDialog({
-        title: p.name + '의 켜짐 상태를 배터리 사용 중에도 유지할까요?',
+        title: p.name + '에서 배터리 사용 중에도 잠자기를 막을까요?',
         message: '화면이 꺼져도 컴퓨터가 계속 작동해 배터리가 더 빨리 닳을 수 있습니다.',
         note: '덮개를 닫거나 직접 잠자기를 선택하면 연결이 끊길 수 있습니다.',
-        confirmText: '배터리 사용 중에도 켜기',
+        confirmText: '항상 잠자기 방지',
       })) return;
       const r = await api('/api/ui/nodes/' + encodeURIComponent(p.id) + '/keep-awake', {
         method: 'POST', body: JSON.stringify({ mode }),
       });
       const setting = awakeSetting(r?.keep_awake);
-      if (!setting || setting.mode !== mode) throw new Error('켜짐 상태 유지 설정을 확인하지 못했습니다.');
+      if (!setting || setting.mode !== mode) throw new Error('잠자기 설정을 확인하지 못했습니다.');
+      //  응답에 하드웨어가 빠졌으면(재는 중) 앞서 알던 값을 둔다 — 선택지가 노트북으로 되돌아가 출렁이지 않게.
+      if (setting.battery === null && p.awake) { setting.battery = p.awake.battery; setting.lid = p.awake.lid; }
       const item = pcs?.find((c) => c.id === p.id);
       if (item) item.awake = setting;
-      if (setting.failed) toast('설정을 저장했지만 켜짐 상태를 유지할 수 없습니다. 다시 시도해 주세요.', true);
-      else toast('켜짐 상태 유지 설정을 저장했습니다.');
+      if (setting.failed) toast('설정을 저장했지만 잠자기 방지를 시작하지 못했습니다. 다시 시도해 주세요.', true);
+      else toast('잠자기 설정을 저장했습니다.');
     } catch (e) {
-      toast((e as Error).message || '켜짐 상태 유지 설정을 바꾸지 못했습니다.', true);
+      toast((e as Error).message || '잠자기 설정을 바꾸지 못했습니다.', true);
       await loadPcs();
     } finally {
       changingPower.delete(p.id);
@@ -264,7 +268,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     if (!p.enabled || !p.online || (p.platform !== 'darwin' && p.platform !== 'win32')) return null;
     const control = el('div', { class: 'v2mc-power' });
     const help = el('button', {
-      class: 'v2-def-q', type: 'button', text: '?', 'aria-label': p.name + ' 켜짐 상태 유지 설명',
+      class: 'v2-def-q', type: 'button', text: '?', 'aria-label': p.name + ' 잠자기 설정 설명',
       'aria-expanded': String(openHelp.has(p.id)), 'aria-controls': 'v2mc-help-' + p.id,
     });
     const tip = el('div', { class: 'v2-def-tip', id: 'v2mc-help-' + p.id, role: 'note', hidden: !openHelp.has(p.id) });
@@ -274,42 +278,32 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       else openHelp.add(p.id);
       help.setAttribute('aria-expanded', String(!tip.hidden));
     };
-    control.append('켜짐 상태 유지', help);
     if (!p.awake) {
-      control.append(el('span', { text: '업데이트 필요' }));
+      control.append(el('span', { text: '잠자기 설정 업데이트 필요' }), help);
       tip.textContent = '이 컴퓨터에서 라이블리 연결 프로그램을 업데이트한 뒤 설정해 주세요.';
       return { control, tip };
     }
 
-    const explanation: Record<AwakeMode, string> = {
-      ac: '전원에 연결해 두면 화면이 꺼져도 컴퓨터가 자동으로 잠들지 않습니다. 충전이 끝난 노트북과 배터리가 없는 PC에도 적용됩니다.',
-      always: '라이블리가 배터리를 쓸 때도 자동 절전을 막습니다. 화면이 꺼져도 접속할 수 있지만 배터리가 더 빨리 닳습니다.',
-      off: '컴퓨터의 절전 설정을 따릅니다. 컴퓨터가 잠들면 라이블리에서 깨울 수 없습니다.',
-    };
-    tip.append(el('p', { text: explanation[p.awake.mode] }));
-    if (p.awake.mode !== 'off') {
-      tip.append(el('p', { text: p.platform === 'darwin'
-        ? '맥북은 덮개를 닫으면 잠들 수 있으니 열어 두세요.'
-        : '노트북은 덮개를 열어 두세요. 일부 Windows PC는 대기 모드에 들어가면 연결이 끊길 수 있습니다.' }));
-    }
+    //  #6555 — 이름표 없이 선택지가 상태를 말한다(데스크톱: 잠자기 방지 / 잠자기 허용 · 노트북: 셋). 판정은 lib/my-computers.ts.
+    for (const text of awakeHelp(p.awake, p.platform)) tip.append(el('p', { text }));
     const pending = changingPower.has(p.id);
-    const sel = el('select', { 'aria-label': p.name + ' 켜짐 상태 유지' },
-      el('option', { value: 'ac', text: '충전 중일 때만' }),
-      el('option', { value: 'always', text: '배터리 사용 중에도' }),
-      el('option', { value: 'off', text: '끄기' })) as HTMLSelectElement;
-    sel.value = p.awake.mode;
+    const { options, selected } = awakeOptions(p.awake);
+    const sel = el('select', { 'aria-label': p.name + ' 잠자기 설정', 'data-awake': p.id },
+      ...options.map((o) => el('option', { value: o.value, text: o.text }))) as HTMLSelectElement;
+    sel.value = selected;
     sel.disabled = pending || locked();
     sel.onchange = () => { void setPower(p, sel.value as AwakeMode); };
-    control.append(sel);
+    control.append(sel, help);
     if (pending) control.append(el('span', { role: 'status', text: '변경 중입니다…' }));
-    else if (p.awake.failed) control.append(btn('켜짐 상태 유지 다시 시도', () => { void setPower(p, p.awake!.mode); }));
+    //  다시 시도는 보이는 값으로 — 데스크톱에 남은 «항상» 은 «방지»(ac)로 보내야 배터리 확인 창이 뜨지 않는다.
+    else if (p.awake.failed) control.append(btn('잠자기 방지 다시 시도', () => { void setPower(p, selected); }));
     return { control, tip };
   }
 
   function pcRow(p: MyComputer): HTMLElement {
     const v = pcRowView(p, { thisId: bridge ? cur?.node.id ?? null : null, thisConnected: cur?.node.connected ?? null, now: Date.now() });
     const li = el('li', { class: 'v2mc-pc' + (v.isThis ? ' is-this' : ''), 'data-pc': p.id }) as HTMLElement;
-    const ic = el('span', { class: 'v2mc-pc-ic' }); ic.innerHTML = PC_ICON;
+    const ic = el('span', { class: 'v2mc-pc-ic' }); ic.innerHTML = computerKind(p.awake?.battery, p.name + ' ' + p.id) === 'desktop' ? DESKTOP_ICON : PC_ICON;
     if (renaming === p.id) {
       const input = el('input', { class: 'v2mc-ren-in', value: p.name, maxlength: '40', 'aria-label': '컴퓨터 이름' }) as HTMLInputElement;
       const form = el('form', { class: 'v2mc-ren' }, input,
