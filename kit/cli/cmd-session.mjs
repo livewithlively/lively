@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, dirname } from "node:path";
 import * as zlib from "node:zlib";
 import { createHostEffects, entrypointHostEffects } from "./host-effects.mjs";
-import { envMode, inScopeNow, sessionBackfillAllowed, sessionModeNow } from "../hooks/record-scope.mjs";
+import { workspaceRoute, envMode, inScopeNow, sessionBackfillAllowed, sessionModeNow } from "../hooks/record-scope.mjs";
 
 // lively.mjs 와 같은 계약(LIVELY_HOME 은 HOME 리다이렉트 — 샌드박스/테스트).
 const HOME = process.env.LIVELY_HOME || homedir();
@@ -330,6 +330,8 @@ async function cmdBackfill(args) {
   let sent = 0, already = 0, skipped = 0, failed = 0, bytesUp = 0, mapped = 0;
   for (const { sid, path: fp, rewritten } of files) {
     if (!SESSION_ID.test(sid)) { skipped++; continue; }
+    const route = workspaceRoute({ sid, env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_WORKSPACE: "" } });
+    if (route && (!route.inScope || route.link.gateway !== gw)) { skipped++; continue; }
     if (harness === "codex" && !sessionBackfillAllowed(sid, join(HOME, ".lively"))) { skipped++; continue; }
     let full;
     try { full = harness === "codex" ? readCodexRollout(fp) : readFileSync(fp); }

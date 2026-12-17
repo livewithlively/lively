@@ -32,7 +32,7 @@ import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isF
 import { hostEffects } from "./host-effects-port.mjs";
 import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext, recordModeHint, pendingRecordForkCount } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
-import { allowSessionBackfill, inScopeNow, revokeSessionBackfill, sessionModeNow } from "./record-scope.mjs";
+import { livelyDirOf, workspaceCreds, allowSessionBackfill, inScopeNow, revokeSessionBackfill, sessionModeNow } from "./record-scope.mjs";
 import { nestedRun, claudeContinuationOf } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다 · #6254 백그라운드로 옮겨 이어 간 대화는 본 AI 다
 import { reportCodexUsage } from "./usage-report.mjs";   // #6302 — 코덱스 구독 사용량(5시간·7일)을 턴 끝에 Claude 상태줄과 같은 통로로
 
@@ -251,8 +251,10 @@ try {
   try { input = JSON.parse(raw); } catch { process.exit(0); }
   const sid = String(input?.session_id ?? "");
   const event = String(input?.hook_event_name ?? "");
-  const lively = join(homedir(), ".lively");
-  const inScope = inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively }).inScope;
+  const lively = livelyDirOf();
+  const route = inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively });
+  const { inScope } = route;
+  const creds = route.link ? workspaceCreds(route, "hook") : null;
   if (HARNESS === "codex" && event === "SessionStart" && !input.agent_id) {
     // 단발성 shell env는 나중에 백필할 때 사라진다. 비공개 모드로 이어 연 세션도 역사적 전송 허용을 회수한다.
     if (off || disabled || !inScope || sessionModeNow({ input, lively }).mode !== "normal") revokeSessionBackfill(sid, lively);
@@ -272,13 +274,13 @@ try {
       const reason = String(input?.reason ?? "");
       const boxId = (process.env.LIVELY_SESSION_ID || "").trim();
       if ((reason === "prompt_input_exit" || reason === "logout") && boxId && /^box-/.test(boxId)) {
-        const readCfg = (rel) => { try { return readFileSync(join(homedir(), ".lively", rel), "utf8").trim(); } catch { return ""; } };
+        const readCfg = (rel) => { try { return readFileSync(join(livelyDirOf(), rel), "utf8").trim(); } catch { return ""; } };
         // 자격·주소는 **env 가 이긴다** — 이 분기는 라이블리가 띄운 box pane(LIVELY_SESSION_ID=box-*)에서만 돈다. 거기 env 는
         //  띄운 쪽이 그 세션 주인 몫으로 실은 훅 토큰이고, 공유 홈의 파일은 키트를 깐 사람 것이다(#1719 · #959 리뷰).
         //  근거 전문은 hooks/session-preload.mjs 의 «훅의 자격·주소 우선순위» 주석.
         //  #4135 — 세션 토큰 파일이 있으면 그것이 먼저다(게이트웨이가 이 세션 앞으로 나중에 실어 준 정본 — harness-registry sessionTokenFile 머리말).
-        const token = sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || (process.env.LIVELY_TOKEN || "").trim() || readCfg("token");
-        const gw = ((process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
+        const token = creds ? creds.token : sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || (process.env.LIVELY_TOKEN || "").trim() || readCfg("token");
+        const gw = creds ? creds.gw : ((process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
         if (token) {
           const ctl = new AbortController();
           const to = setTimeout(() => ctl.abort(), 1200);
@@ -425,11 +427,11 @@ try {
     const boxId = (process.env.LIVELY_SESSION_ID || "").trim();
     const mappedFlag = join(FLAG_DIR, `${boxId}.${sid}.${encodeURIComponent(HARNESS)}.mapped`);
     const isBox = boxId && /^box-/.test(boxId);
-    const readCfg = (rel) => { try { return readFileSync(join(homedir(), ".lively", rel), "utf8").trim(); } catch { return ""; } };
+    const readCfg = (rel) => { try { return readFileSync(join(livelyDirOf(), rel), "utf8").trim(); } catch { return ""; } };
     // 자격·주소는 **env 가 이긴다** — 보고는 box pane(라이블리가 띄운 세션)에서만 나가고, 거기 env 는 그 세션 주인 몫이다
     //  (#1719 · #959 리뷰 — 위 SessionEnd 분기와 같은 이유).
-    const token = isBox ? (sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || (process.env.LIVELY_TOKEN || "").trim() || readCfg("token")) : "";   // #4135 — 파일이 먼저(위 SessionEnd 분기와 같다)
-    const gw = ((process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
+    const token = creds ? (isBox ? creds.token : "") : isBox ? (sessionTokenFromFile("hook", homedir(), (p) => readFileSync(p, "utf8")) || (process.env.LIVELY_TOKEN || "").trim() || readCfg("token")) : "";   // #4135 — 파일이 먼저(위 SessionEnd 분기와 같다)
+    const gw = creds ? creds.gw : ((process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
     // 최근 N ms 안에 시도했나 — 실패를 영구화하지 않으면서 핫패스 스톨도 막는 쿨다운(플래그 mtime).
     const cooling = (flagPath, ms) => { try { return Date.now() - statSync(flagPath).mtimeMs < ms; } catch { return false; } };
     const post = async (path, body) => {
@@ -540,7 +542,7 @@ try {
     //  #5048 — 읽기전용·인코그니토는 보내지 않는다. 이 줄은 org_session_state.last_prompt 에 **저장**된다(지시 앞 300자) —
     //   «읽기전용은 기록하지 않음» 의 대상이다. /active(단계·시각)는 내용이 없어 그대로 보낸다. 서버도 그 세션의 모드로 거부한다.
     //   세션 안에서 읽기전용으로 바꾼 세션(record-scope.mjs «세션 모드» — 표식)도 같다. 서버는 그 세션의 모드를 모르므로 여기가 유일한 문이다.
-    const quiet = sessionModeNow({ env: process.env, input, lively: join(homedir(), ".lively") }).mode !== "normal";
+    const quiet = sessionModeNow({ env: process.env, input, lively: livelyDirOf() }).mode !== "normal";
     if (token && event === "UserPromptSubmit" && !quiet) {
       const p = String(input?.prompt ?? input?.prompt_text ?? "").replace(/\s+/g, " ").trim();
       if (p) jobs.push(post("/last-prompt", { prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다

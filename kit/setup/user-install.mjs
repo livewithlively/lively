@@ -310,7 +310,7 @@ const CLI_SHIM = [
   "#!/bin/sh",
   "# lively 런처 — lively CLI 를 적절한 Node 로 실행한다. (kit/cli/bootstrap.sh · user-install.mjs 가 생성)",
   "set -e",
-  'LV="${LIVELY_HOME:-$HOME}/.lively"',
+  'LV="${LIVELY_MACHINE_HOME:-${LIVELY_HOME:-$HOME}}/.lively"',
   'N="$LV/runtime/current/bin/node"',
   '[ -x "$N" ] || N="$(command -v node 2>/dev/null || true)"',
   '[ -n "$N" ] || { echo "lively: Node 를 찾을 수 없습니다. 다시 설치하세요:  curl -fsSL <게이트웨이>/cli | sh" >&2; exit 1; }',
@@ -559,6 +559,8 @@ export function connectCommandFiles({ format, shim = join(LIVELY, "bin", WIN ? "
         "라이블리 스위치다 — 이 세션의 라이블리를 on · off · readonly 로 바꾼다. 사람이 이 커맨드 뒤에 적은 말: «$ARGUMENTS»" + (win || format !== "claude" && format !== "codex" ? " (비었거나 달러 기호로 시작하는 글자 그대로면 적은 말이 없는 것이다)" : ""),
         "",
         "상태는 셋이다. on(켜짐 — 회사 맥락 · 기록 · 대화 업로드 · 라이블리 도구 전부) · readonly(읽기전용 — 회사 맥락과 읽는 도구만. 기록 · 대화 업로드 · 쓰는 도구는 멈춘다) · off(꺼짐 — 라이블리가 이 세션에서 멈춘다. 인코그니토와 같은 상태다).",
+        "워크스페이스를 선택하라는 알림이 있었거나 사람이 이름을 적었으면 이 지침이 우선이다. lively workspace 로 연결된 이름을 보고 한 곳을 고르게 한다. 같은 이름은 주소로 구별한다. 고른 다음 «이번 세션만», «이 폴더에 기억», «기록하지 않기»를 제시한다.",
+        "기록하지 않기는 꺼진 채로 둔다. 기억은 현재 폴더와 하위 폴더에서 새로 여는 세션에 적용된다고 알리고 명시적으로 고른 경우에만 lively on --ws <이름> --remember 를 실행한다. 이번만 쓸 때는 lively on --ws <이름> 을 쓴다. 이름은 인자 하나로 안전하게 인용한다. 켜기 전 대화가 있으면 새 세션으로 여는 안내를 따른다. 이 경우 여기서 멈춘다.",
         "세션 시작 때 라이블리 안내가 `on --session …` · `off --session …` · `readonly --session …` 꼴의 명령을 적어 줬으면 아래 명령 대신 그 꼴을 그대로 쓴다.",
         "",
         `1. 적은 말이 없으면 셸에서 ${cli} 명령으로 지금 상태만 확인하라: \`${lv} mode\` — 결과를 한 줄로 전하고 on · off · readonly 중 무엇으로 바꿀지 물어라(묻기 전에 바꾸지 마라).`,
@@ -752,7 +754,8 @@ function codexAutoApproveLines(includeLocal = true) {
 //   ⚠ LIVELY_TOKEN 은 넘기지 않는다 — pane 의 그 값은 훅 토큰(세션 최소권한)이라 MCP 가 집으면 권한이 틀린다(lively-mcp-local 머리말).
 //   ⚠ codex 의 공용 백그라운드 서버(app-server)가 띄운 MCP 는 세션의 자식이 아니라 이 길로도 세션 환경이 닿지 않는다 —
 //     그쪽은 남은 구멍이다(세션마다 도는 TUI 의 MCP 는 닿는다).
-const CODEX_MCP_ENV_VARS = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_MODE", "LIVELY_HOME", "LIVELY_APP_ID", "LIVELY_SESSION_KIND"];
+const CODEX_MCP_ENV_VARS = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_MODE", "LIVELY_HOME", "LIVELY_APP_ID", "LIVELY_SESSION_KIND",
+  "LIVELY_MACHINE_HOME", "LIVELY_LINK_KEY", "LIVELY_WORKSPACE", "LIVELY_GATEWAY_URL", "CODEX_THREAD_ID", "CODEX_SESSION_ID"];
 const codexEnvVarsLine = () => `env_vars = ${JSON.stringify(CODEX_MCP_ENV_VARS)}`;
 
 function codexLivelyServerLines(mcpUrl) {

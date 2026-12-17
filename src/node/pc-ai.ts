@@ -2,6 +2,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
+import { nodeChildEnv } from "../exec-topology.js";
 import { aiLoginArgv, parseAiLogin } from "../terminal/ai-login-flow.js";
 
 export type Provider = "claude" | "codex";
@@ -28,13 +29,20 @@ export function deviceAuthUrl(ai: Provider, raw?: string): string | undefined {
 
 export function launchPcAction(ai: Provider, action: Action): ChildProcessWithoutNullStreams {
   // Arguments are a fixed list. Codes only go to the waiting Claude process via stdin.
-  const cli = path.join(process.env.LIVELY_HOME || os.homedir(), ".lively", "lib", "lively.mjs");
+  const home = process.env.LIVELY_MACHINE_HOME || process.env.LIVELY_HOME || os.homedir();
+  const cli = path.join(home, ".lively", "lib", "lively.mjs");
+  const env = nodeChildEnv();
+  if (action === "install" && env.LIVELY_MACHINE_HOME) {
+    env.LIVELY_HOME = home;
+    delete env.LIVELY_LINK_KEY;
+    delete env.LIVELY_GATEWAY_URL;
+  }
   const [bin, ...args] = action === "install" ? [process.execPath, cli, "install", "--harness", ai, "--only", "--yes"]
     : action === "logout" ? ai === "claude" ? ["claude", "auth", "logout"] : ["codex", "logout"]
     : aiLoginArgv(ai);
   return spawn(bin!, args, {
     cwd: os.homedir(), windowsHide: true, shell: action !== "install" && process.platform === "win32",
-    env: { ...process.env, NO_OPEN_BROWSER: "1", BROWSER: "none", NO_COLOR: "1" },
+    env: { ...env, NO_OPEN_BROWSER: "1", BROWSER: "none", NO_COLOR: "1" },
   });
 }
 

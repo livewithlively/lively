@@ -100,6 +100,7 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
   computer: {
     state: () => ipcRenderer.invoke("lively-web:computer:state"),
     nodeStart: () => ipcRenderer.invoke("lively-web:computer:node-start"),
+    workspace: (action) => ipcRenderer.invoke("lively-web:computer:workspace", ["add", "unlink", "folder"].includes(action) ? action : null),
     nodeStop: () => ipcRenderer.invoke("lively-web:computer:node-stop"),
     //  값을 고쳐 읽지 않는다 — "false" 같은 글을 여기서 참으로 바꾸면 메인의 거절이 뜻을 잃는다. boolean 이 아니면 null 로 보내 거절되게 한다.
     setAutolaunch: (on) => ipcRenderer.invoke("lively-web:computer:set-autolaunch", { on: typeof on === "boolean" ? on : null }),

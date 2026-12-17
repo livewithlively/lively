@@ -370,6 +370,13 @@ export function unfreezeExecTopology(): void { frozen = null; }
 /** 이 프로세스가 노드 에이전트인가 — 흩어져 있던 `ON_NODE`/`onNode` 6벌의 단일 출처. */
 export function onNode(): boolean { return execTopology().sessionHost === "node"; }
 
+/** PC 설치기와 인증 도구는 노드 인증값을 상속하지 않는다. */
+export function nodeChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const child = { ...env };
+  delete child.LIVELY_NODE_TOKEN;
+  return child;
+}
+
 /**
  * **이 호출**의 tmux 서버가 그 워크스페이스 전용인가 (#2599 T3).
  *
