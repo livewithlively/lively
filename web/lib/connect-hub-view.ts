@@ -651,14 +651,14 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
 //  기다리나» 만 본다. 대화 기록 문(/api/ui/terminal/sessions/:id/transcript)은 하네스와 상관없이 공통 대화 줄(ChatLine)을 준다.
 
 /** 도우미의 말 — text: 마지막 사람 말 뒤에 도우미가 한 말 · at: 그 줄의 시각 · waiting: 그 말로 턴을 끝내고 사람을 기다린다. */
-export interface HelperNote { text: string; at: string; waiting: boolean }
+export interface HelperNote { text: string; at: string; waiting: boolean; subscriptionError?: boolean; retryWith?: 'codex' }
 /** 창에 보이는 도우미 말의 최대 길이(넘으면 자르고 «…»). */
 export const HELPER_NOTE_MAX = 400;
 /** 말로 끝난 뒤 기록이 이만큼 자라지 않으면 턴이 끝난 것으로 본다(턴 끝 표식이 없는 하네스 · 표식이 늦게 붙는 때). 화면이 잰 시간이다. */
 export const HELPER_IDLE_MS = 15_000;
 /** 이번 차례 전의 말로 치는 여유 — 화면 시계와 기록 시계(서버 · 노드)가 어긋나도 이번 차례의 말을 버리지 않게 넉넉히 둔다. */
 export const NOTE_SINCE_SLACK_MS = 60_000;
-type NoteLine = { type?: unknown; timestamp?: unknown; isSidechain?: unknown; isMeta?: unknown; subtype?: unknown; message?: { content?: unknown } | null } | null | undefined;
+type NoteLine = { isApiErrorMessage?: unknown; failedResponseHadNoToolCall?: unknown; type?: unknown; timestamp?: unknown; isSidechain?: unknown; isMeta?: unknown; subtype?: unknown; message?: { content?: unknown } | null } | null | undefined;
 
 /** (순수) 도우미 말을 창에 맞게 — 굵게 표시(**)를 걷고, 빈 줄을 줄이고, HELPER_NOTE_MAX 에서 자른다. */
 export function trimHelperNote(text: string): string {
@@ -683,6 +683,7 @@ function humanSaid(l: NonNullable<NoteLine>): boolean {
 export function helperNoteOf(lines: ReadonlyArray<NoteLine>, o: { sinceMs?: number; quietMs?: number } = {}): HelperNote | null {
   const since = Number.isFinite(o.sinceMs) ? Number(o.sinceMs) : 0;
   let note: HelperNote | null = null;
+  let usedTool = false;
   let last: 'text' | 'tool' | 'end' | 'user' | null = null;
   for (const l of lines) {
     if (!l || l.isSidechain === true) continue;
@@ -691,18 +692,29 @@ export function helperNoteOf(lines: ReadonlyArray<NoteLine>, o: { sinceMs?: numb
       const text = blocks.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => String(b.text)).join('\n').trim();
       const tool = blocks.some((b) => b && b.type === 'tool_use');
       const at = Date.parse(String(l.timestamp ?? '')) || 0;
-      if (text && (!at || at >= since)) note = { text: trimHelperNote(text), at: String(l.timestamp ?? ''), waiting: false };
+      if (tool) usedTool = true;
+      if (text && (!at || at >= since)) {
+        note = { text: trimHelperNote(text), at: String(l.timestamp ?? ''), waiting: false };
+        // 답변에 인용된 오류와 구분한다. 구독 거절만으로 미납이나 로그아웃이라고 단정하지 않는다.
+        if (l.isApiErrorMessage === true && /^Claude Code can['’]t use your Claude subscription/i.test(text)) {
+          note.text = '현재 계정의 클로드 구독을 사용할 수 없어요. 클로드 계정과 구독 상태를 확인해 주세요.';
+          note.subscriptionError = true;
+          if (!usedTool && l.failedResponseHadNoToolCall === true) note.retryWith = 'codex';
+        }
+      }
       if (tool) last = 'tool'; else if (text) last = 'text';
     } else if (l.type === 'user') {
       if (l.isMeta === true) continue;
-      if (humanSaid(l)) note = null;
+      if (humanSaid(l)) { note = null; usedTool = false; }
+      else usedTool = true;
       last = 'user';
     } else if (l.type === 'system' && l.subtype === 'turn_duration') {
       if (last === 'text') last = 'end';
     }
   }
   if (!note) return null;
-  note.waiting = last === 'end' || (last === 'text' && (Number(o.quietMs) || 0) >= HELPER_IDLE_MS);
+  if (last !== 'text' && last !== 'end') { delete note.retryWith; delete note.subscriptionError; }
+  note.waiting = note.subscriptionError === true || last === 'end' || (last === 'text' && (Number(o.quietMs) || 0) >= HELPER_IDLE_MS);
   return note;
 }
 

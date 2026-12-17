@@ -169,7 +169,7 @@ if (!existsSync(path.join(ROOT, "web/v2/connect-hub.ts"))) { console.log("FAIL U
 //  없는 이름(고치기 전 코드의 resetHubRun 등)은 undefined 로 둔다 — 묶기에서 죽지 않고 행마다 빨갛게 떨어지게.
 const bundle = buildSync({
   //  hub-upload.ts 는 2026-12-10 에 생겼다 — 고치기 전 나무(SRC_ROOT)에 없으면 빈 것으로 묶는다(묶기에서 죽지 않고 행마다 빨갛게 떨어지게).
-  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; import * as C from './web/v2/central-login.ts'; export const openCentralLogin = C.openCentralLogin; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, HELPER_CLOSE_RETRY_MS = H.HELPER_CLOSE_RETRY_MS, HELPER_CLOSE_TRIES = H.HELPER_CLOSE_TRIES, NOTE_POLL_MS = H.NOTE_POLL_MS, TALK_QUIET_MS = H.TALK_QUIET_MS, HELPER_LOOK_MS = H.HELPER_LOOK_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; import * as C from './web/v2/central-login.ts'; export const openCentralLogin = C.openCentralLogin; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, HELPER_CLOSE_RETRY_MS = H.HELPER_CLOSE_RETRY_MS, HELPER_CLOSE_TRIES = H.HELPER_CLOSE_TRIES, NOTE_POLL_MS = H.NOTE_POLL_MS, TALK_QUIET_MS = H.TALK_QUIET_MS, HELPER_LOOK_MS = H.HELPER_LOOK_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts'; export { openConnectRun } from './web/v2/connect-own-ai.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -215,7 +215,7 @@ async function PAGE_MAIN() {
         //  (#6237) 켜 둔 내 컴퓨터의 Claude 로그인 — 장면이 srv.claudePc 를 줄 때만 싣는다.
         ...(srv.claudePc !== undefined ? { pc: { loggedIn: srv.claudePc, node: "mac" } } : {}) },
       ...(srv.grok !== undefined ? [{ key: "grok", label: "Grok", installed: true, loggedIn: srv.grok }] : []),
-      { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex, ...(srv.canLogout ? { canLogout: srv.codex === true, scope: "isolated", where: "내 홈" } : {}) },
+      { key: "codex", label: "Codex", installed: true, loggedIn: srv.codex, ...(srv.codexPc ? { pc: { loggedIn: true, node: "book" } } : {}), ...(srv.canLogout ? { canLogout: srv.codex === true, scope: "isolated", where: "내 홈" } : {}) },
     ], devices: srv.devices });
     if (post && p === "/api/ui/me/ai-accounts/logout") {
       const b = JSON.parse(String(init.body || "{}")); (srv.logouts = srv.logouts || []).push(b);
@@ -440,7 +440,7 @@ async function PAGE_MAIN() {
     await press(q(".cnh-sel-go"), 120);
     const m = modal(); const before = D.start.length;
     await press(m.go, 260);
-    const s = snap(); s.time = vis(".cnh-now-time");
+    const s = snap(); s.time = vis(".cnh-now-time"); s.card = q(".cnh-now").textContent;
     //  내 차례 — Windows 면 암호 키 창 안내가 같이 뜬다(원준 2026-12-11)
     Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lively" });
     D.handoff(true); await sleep(60); const turn = snap(); turn.key = q(".cnh-now-key")?.textContent ?? null;
@@ -527,6 +527,77 @@ async function PAGE_MAIN() {
   });
   //  (#5999 · 2026-12-12 상민 «진행상황 및 사용자에게 주는 메세지가 있으면 그거 보여주고 필요시 사용자가 말걸고») 도우미의 말 —
   //   창이 대화 전체 대신 도우미가 사람에게 한 마지막 말 하나를 보이고, 그 말로 턴을 끝냈으면 «답을 기다려요»(사람 차례), 말 걸기는 이번 차례의 세션으로.
+  await step("github-retry", async () => {
+    const D = mkDrive();
+    srv = { ...base(), codexPc: true, repos: [], apps: [APP("github", "깃허브", "connect")] };
+    srv.transcript = JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), isApiErrorMessage: true, failedResponseHadNoToolCall: true,
+      message: { content: [{ type: "text", text: "Claude Code can't use your Claude subscription, usually because a payment is past due" }] } });
+    const start = D.api.start;
+    D.api.start = (text, o) => { D.retry = o.retryWith; return start(text, o); };
+    D.api.execution = (sid) => sid === "box-1" ? { computer: "맥미니", ai: "claude" } : { computer: "맥북", ai: "codex" };
+    await mount("normal", { drive: D });
+    await press(tile("code:github")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const card = q(".cnh-now").innerText, loading = vis(".cnh-web-cover");
+    const retry = q(".cnh-now-retry");
+    D.sid = "box-2"; srv.transcript = "";
+    if (retry) { retry.click(); retry.click(); await sleep(350); }
+    srv = base();
+    return { card, loading, retry: D.retry, starts: D.start, sids: D.sids, browser: D.browser, after: q(".cnh-now").innerText };
+  });
+  await step("retry-next-app", async () => {
+    const D = mkDrive();
+    srv = { ...base(), codex: true };
+    srv.transcript = JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), isApiErrorMessage: true, failedResponseHadNoToolCall: true,
+      message: { content: [{ type: "text", text: "Claude Code can't use your Claude subscription" }] } });
+    await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const first = vis(".cnh-now-retry");
+    await press(q(".cnh-plan-skip"), 200);
+    await sleep(HUB.NOTE_POLL_MS + 300);
+    const second = vis(".cnh-now-retry");
+    srv = base();
+    return { first, second, count: D.start.length };
+  });
+  for (const fails of [false, true]) await step(fails ? "retry-navigation-failure" : "retry-navigation", async () => {
+    const D = mkDrive();
+    srv = { ...base(), codex: true };
+    srv.transcript = JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), isApiErrorMessage: true, failedResponseHadNoToolCall: true,
+      message: { content: [{ type: "text", text: "Claude Code can't use your Claude subscription" }] } });
+    await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const label = q(".cnh-now-retry").textContent;
+    let release;
+    D.api.start = () => new Promise((done, reject) => { release = () => fails ? reject(new Error("다시 연결해 주세요")) : done({ ai: true, sessionId: "box-2" }); });
+    q(".cnh-now-retry").click();
+    const next = mkDrive();
+    await mount("normal", { drive: next, keepRun: true });
+    await press(q(".cnh-qbar"), 150);
+    if (!fails) srv.transcript = "";
+    release(); await sleep(200);
+    if (fails) { srv = base(); return q(".cnh-now").innerText; }
+    srv = base();
+    return { label, final: next.browser.at(-1), prompts: next.start.length };
+  });
+  await step("connect-origin", async () => {
+    const k = "lively_term_create_prefs", before = localStorage.getItem(k);
+    const post = async () => {
+      await HUB.openConnectRun({ text: "연결" });
+      return posts("/api/ui/me/connect/open").at(-1);
+    };
+    try {
+      localStorage.setItem(k, JSON.stringify({ harness: "codex" }));
+      const pc = { tools: [], node: { id: "book" } };
+      window.livelyDesktop = { computer: { state: async () => pc } };
+      const auto = await post();
+      pc.gatewayUrl = "https://another.example.invalid";
+      const other = await post();
+      localStorage.setItem(k, JSON.stringify({ nodeDefault: "central" }));
+      return { auto, other, fixed: await post() };
+    } finally {
+      if (before == null) localStorage.removeItem(k); else localStorage.setItem(k, before);
+      window.livelyDesktop = undefined;
+    }
+  });
   await step("s10", async () => {
     const D = mkDrive(); srv = base();
     const now = new Date().toISOString();
@@ -2170,6 +2241,7 @@ t("S1 ★ 칸을 눌러 여러 개 고른다 — 아래 띠 · 풀기 · 선택 
 });
 t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내 차례 · 작게 보기 · AI에게 물어보기 · 지난 시간 · 암호 키", () => {
   const r = got("s2");
+  assert.doesNotMatch(r.s.card, /null|undefined/);
   assert.equal(r.modal, "2개를 차례로 가져와요"); assert.equal(r.before, 0);
   assert.deepEqual(r.start, [{ text: SLACK, fromWelcome: false }], "★ 한 번에 하나가 아니다");
   assert.deepEqual({ session: r.session, browser: r.browser }, { session: 1, browser: 1 });
@@ -2325,6 +2397,32 @@ t("S20 ★ 돌아왔는데 한참 연결이 확인되지 않는다 — «확인 
   assert.match(r.b.sub || "", /허용을 확인하지 못했어요/);
   assert.equal(r.b.retry, true);
   assert.deepEqual(r.b.plan, ["app:slack:turn"]);
+});
+t("깃허브 구독 거절 직후 위치와 재시도 표시 · 두 번 눌러도 새 세션 한 번", () => {
+  const r = got("github-retry");
+  assert.doesNotMatch(r.card, /null|undefined|payment/);
+  assert.match(r.card, /맥미니 · 클로드/);
+  assert.match(r.card, /코덱스로 다시 시도/);
+  assert.equal(r.loading, false);
+  assert.equal(r.retry, "codex");
+  assert.deepEqual(r.sids, [null, "box-1"]);
+  assert.deepEqual(r.browser, ["box-1", "box-2"]);
+  assert.deepEqual(r.starts[1], r.starts[0]);
+  assert.match(r.after, /맥북 · 코덱스/);
+});
+t("앞 앱의 구독 거절을 다음 앱의 재시도 사유로 쓰지 않는다", () => {
+  assert.deepEqual(got("retry-next-app"), { first: true, second: false, count: 2 });
+});
+t("중앙에만 코덱스 로그인 · 재시도 중 재진입해도 새 세션으로 이어진다", () => {
+  assert.match(got("retry-navigation-failure"), /다시 연결해 주세요/);
+  const r = got("retry-navigation");
+  assert.deepEqual(r, { label: "중앙 컴퓨터에서 코덱스로 다시 시도", final: "box-2", prompts: 0 });
+});
+t("연결을 누른 컴퓨터와 선호 AI 전송 · 다른 워크스페이스와 중앙 고정은 제외", () => {
+  const r = got("connect-origin");
+  assert.deepEqual(r.auto, { text: "연결", preferred_ai: "codex", local_node: "book" });
+  assert.equal(r.other.local_node, undefined);
+  assert.deepEqual(r.fixed, { text: "연결", node: "central" });
 });
 t("S10 ★ 알리미(지금 상태) — 마지막 말 하나를 보이고 · 말로 턴을 끝냈으면 «확인이 필요해요»(내 차례) · (#6173) 말 걸기 칸 없음 · 도우미라는 말 없음", () => {
   const r = got("s10");

@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { HttpError } from "./rest-util.js";
 import type { Capability } from "./types.js";
-import { listCronJobs, getCronJob, getCronJobState, insertCronJob, updateCronJob, deleteCronJob } from "../org/cron-store.js";
+import { listCronJobs, getCronJobState, insertCronJob, updateCronJob, deleteCronJob } from "../org/cron-store.js";
 import { runCronById, CRON_ACTIONS, CRON_ACTION_KEYS } from "../scheduler/index.js";
 import { planDistillRun, DISTILL_ACTIONS } from "../scheduler/actions/distill.js";
 import { isValidCron, nextCronTime, parseCron } from "../scheduler/cron-expr.js";
@@ -229,8 +229,8 @@ const cronDelete: Capability = {
 };
 
 /** 증류 잡이 아니면 거절한다 — 모르는 값을 조용히 넘기면 시범 삼아 준 값이 안 듣고 그냥 돈다. */
-async function distillJob(id: string): Promise<{ action: string; params: Record<string, unknown> | null }> {
-  const job = await getCronJob(id);
+async function distillJob(id: string): Promise<{ action: string; params: Record<string, unknown> | null; created_by: string | null }> {
+  const job = await getCronJobState(id);
   if (!job) throw new HttpError(404, `잡 '${id}' 이(가) 없습니다`);
   if (!DISTILL_ACTIONS.has(job.action)) throw new HttpError(400, `증류 잡에만 쓸 수 있습니다 — '${id}' 의 액션은 ${job.action} 입니다`);
   return job;
@@ -287,7 +287,7 @@ const cronRunPlan: Capability = {
   handler: async (input: any) => {
     const id = parseCronId(input.id);
     const job = await distillJob(id);
-    return { id, action: job.action, plan: await planDistillRun(job.action, { ...(job.params ?? {}), ...(input.lanes_only === true ? { lanes_only: true } : {}) }) };
+    return { id, action: job.action, plan: await planDistillRun(job.action, { ...(job.params ?? {}), ...(input.lanes_only === true ? { lanes_only: true } : {}) }, job.created_by) };
   },
 };
 

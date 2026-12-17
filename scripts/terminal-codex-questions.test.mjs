@@ -28,6 +28,18 @@ test('대기 중엔 ⇧←만, 다른 수정자나 한글 조합 중에는 가�
     { ...left, shiftKey: false }, { ...left, isComposing: true }, { ...left, keyCode: 229 }]) assert.equal(questionShortcut(e, q), null);
 });
 
+test('코덱스가 질문 옆에 남은 초를 표시해도 답변 버튼과 단축키를 유지한다', () => {
+  const timed = text => codexQuestion(pending.map(s => s.replace('1 question', text)));
+  for (const line of ['1 question · 11s', '1 question · 6s', '1 question · 0s', '1 question']) {
+    const q = timed(line);
+    assert.deepEqual(q, { kind: 'pending', count: 1 });
+    assert.equal(questionShortcut(left, q), '\x1b[1;2D');
+  }
+  assert.deepEqual(timed('2 questions · 1s'), { kind: 'pending', count: 2 });
+  assert.equal(timed('0 questions · 9s'), null);
+  assert.equal(timed('1 question · answered'), null);
+});
+
 test('여러 질문은 안내가 있는 방향으로 전환한다', () => {
   assert.equal(codexQuestion(pending.map(s => s.replace('1 question', '2 questions'))).count, 2);
   assert.equal(questionShortcut(left, codexQuestion([...menu, '  ⇧← next question'])), '\x1b[1;2D');

@@ -80,6 +80,40 @@ test("모르는 테마 이름 — 둘 다 앱 따름 얼굴로 보인다", () =>
   assert.equal(String(w.background).toLowerCase(), String(t.background).toLowerCase());
 });
 
+test("코덱스는 세션 정보가 늦게 도착해도 두 화면에 같은 기본색을 쓴다", () => {
+  const storage = globalThis.localStorage, root = document.documentElement;
+  const term = { options: {} };
+  const setHarness = (harness) => TERM.__injectRefsForTest({ term, termMeta: { harness, termUi: {} } });
+  try {
+    for (const dark of [false, true]) {
+      let bg;
+      document.documentElement = { dataset: {}, style: { setProperty(k, v) { if (k === "--term-bg") bg = v; } } };
+      globalThis.localStorage = { getItem: (k) => k === "lv:theme" ? (dark ? "dark" : "light") : null };
+      const app = W.termFace("auto", dark);
+      assert.deepEqual(pick(TERM.resolveTheme("auto")), pick(app));
+      setHarness("codex");
+      const face = W.termFace(TERM.prefs().theme, dark, true);
+      assert.notEqual(face.foreground, app.foreground);
+      assert.equal(face.dark, dark);
+      assert.equal(term.options.minimumContrastRatio, 4.5);
+      assert.equal(bg, face.background);
+      assert.deepEqual(pick(term.options.theme), pick(face));
+      assert.deepEqual(pick(TERM.resolveTheme("unknown")), pick(face));
+      for (const key of ["light", "dark", "nord"]) {
+        assert.deepEqual(pick(TERM.resolveTheme(key)), pick(W.termFace(key, dark, true)));
+        assert.deepEqual(W.termFace(key, dark, true), W.termFace(key, dark));
+      }
+      setHarness("claude");
+      assert.deepEqual(pick(term.options.theme), pick(app));
+      assert.equal(term.options.minimumContrastRatio, 1);
+    }
+  } finally {
+    TERM.__injectRefsForTest({ term: null, termMeta: { harness: "", termUi: {} } });
+    globalThis.localStorage = storage;
+    document.documentElement = root;
+  }
+});
+
 test("저장 — 대화창이 쓴 값을 터미널이 같은 뜻으로 읽고, 모르는 칸은 지우지 않는다", () => {
   const p = W.parseTermPrefs('{"theme":"dracula","mobileDock":false,"lineSelect":"x"}', false);
   p.fontSize = 17; p.cursorStyle = "underline"; p.theme = "light";

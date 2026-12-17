@@ -174,6 +174,7 @@ await t("C8 ★ 구글 — 드라이브를 꺼 뒀고 지메일이 새로 닿는
 });
 
 await t("D 켜기 응답 풀이 — ok+enabled 만 started", () => {
+  assert.equal(outcomeOfEnable({ ok: true, enabled: false, kept: true }), "kept");
   assert.equal(outcomeOfEnable({ ok: true, enabled: true }), "started");
   for (const v of [null, undefined, "ok", {}, { ok: true }, { enabled: true }]) assert.equal(outcomeOfEnable(v), "refused", JSON.stringify(v));
 });

@@ -88,7 +88,8 @@ export function googlePlan(
 
 /** (순수) 켜기 응답 → 결과. 각 앱의 `_set` 은 ok:true+enabled:true 로 켰다고 하고, 못 켜면 needs_connect · needs_scope 를 싣는다. */
 export function outcomeOfEnable(r: unknown): AutostartOutcome {
-  const o = (r && typeof r === "object" ? r : {}) as { ok?: unknown; enabled?: unknown; needs_connect?: unknown; needs_scope?: unknown };
+  const o = (r && typeof r === "object" ? r : {}) as { kept?: boolean; ok?: unknown; enabled?: unknown; needs_connect?: unknown; needs_scope?: unknown };
+  if (o.kept === true) return "kept";
   if (o.needs_connect === true) return "not-connected";
   if (o.needs_scope === true) return "needs-scope";
   return o.ok === true && o.enabled === true ? "started" : "refused";

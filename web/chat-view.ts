@@ -942,7 +942,19 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   const applyTermLook = (): void => {
     if (!tui) return;
     termPrefs = readTermPrefs();
-    const face = termFace(termPrefs.theme, isDark());
+    const face = termFace(termPrefs.theme, isDark(), codex);
+    if (codex) {
+      // 직접 고른 테마로 옮길 때 자동 테마의 색도 함께 걷는다.
+      const cx = 'brightBlack' in face ? face : null;
+      const colors = {
+        dim: cx?.brightBlack, subtle: cx?.brightBlack, text: cx?.foreground, ok: cx?.green, err: cx?.red,
+        warn: cx?.yellow, perm: cx?.blue, plan: cx?.cyan, accept: cx?.magenta, think: cx?.brightBlack,
+        'add-word': cx?.green, 'del-word': cx?.red, 'hk-kw': cx?.magenta, 'hk-store': cx?.magenta,
+        'hk-fn': cx?.blue, 'hk-cls': cx?.foreground, 'hk-str': cx?.green, 'hk-com': cx?.brightBlack,
+        'hk-num': cx?.cyan, 'hk-lit': cx?.cyan, 'hk-bi': cx?.cyan, 'hk-attr': cx?.cyan, 'hk-prop': cx?.cyan,
+      };
+      for (const [key, color] of Object.entries(colors)) root.style.setProperty('--tui-' + key, color ?? '');
+    }
     root.style.setProperty('--tui-font', termPrefs.fontFamily);
     root.style.setProperty('--tui-fs', `${termPrefs.fontSize}px`);
     root.style.setProperty('--tui-bg', face.background);

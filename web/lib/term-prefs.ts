@@ -12,6 +12,8 @@
 //  «터미널은 Nord 인데 대화는 엉뚱한 색» 이 되므로 scripts/term-prefs-parity.test.mjs 가 터미널 모듈의 실제 값과 맞대어 잠근다.
 //  순수 함수 — DOM·localStorage 를 직접 만지지 않는다(읽은 글자를 받아 해석만 한다).
 
+import { codexTheme } from '../standalone/codex-theme.js';
+
 /** 터미널이 설정을 두는 자리 — web/standalone/terminal.ts 의 PREFS_KEY 와 같은 글자. */
 export const TERM_PREFS_KEY = 'lively_term_prefs';
 
@@ -115,8 +117,9 @@ export function serializeTermPrefs(p: TermPrefs): string {
 }
 
 /** 테마 키 → 지금 보일 얼굴. auto 는 앱이 지금 어두운가(appDark)로 정한다. */
-export function termFace(theme: string, appDark: boolean): TermFace {
+export function termFace(theme: string, appDark: boolean, codex = false): TermFace | (TermFace & ReturnType<typeof codexTheme>) {
   const t = TERM_THEMES.find((x) => x.key === theme);
+  if (!t?.face && codex) return { dark: appDark, ...codexTheme(appDark) };
   return (t && t.face) || (appDark ? TERM_APP_DARK : TERM_APP_LIGHT);
 }
 
