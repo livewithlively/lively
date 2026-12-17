@@ -40,7 +40,8 @@ import { mountDeviceAiList, type DeviceAiList } from './import-device-ai.js';
 import { openMeModal } from './me-modal.js';
 import { icon } from './icons.js';
 import { requestOpenRoute } from './ctx-registry.js';   // #6237 — 중앙 로그인을 마치고 하던 화면(탭)으로 돌아간다
-import { aiObj, LOGIN_AUTO, takeLoginPress, type CentralLogin, type ImportLoginTarget } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
+import { watchShown, type ShownWatch } from '../lib/shown.js';   // #6324 — 다 마쳤다는 창은 가져오기가 보일 때만
+import { aiObj, LOGIN_AUTO, loginDoneCopy, showLoginDone, takeLoginPress, type CentralLogin, type ImportLoginTarget } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
 import { AI_LOGIN_PHASE, type AiLoginPhaseDetail } from '../ai-login-panel.js';
 import { clearWelcomeDeferred, markWelcomeSeen, OB_DONE_KEY, onboardingDone } from './welcome-state.js';
 import { startSetupWatch } from './setup-watch.js';
@@ -393,7 +394,7 @@ export const HUB_COPY = {
   mLogin: (l: string): string => `먼저 ${l}에 로그인해 주세요`,
   seatT: (l: string): string => `${l} 자료 정리를 허용해 주세요`,
   seatLater: (l: string): string => `${l} 자료 정리는 나중에 허용해도 돼요`,
-  flowName: ' 로그인', flowList: '이번에 할 일', flowDone: '다 됐어요', flowDoneS: (l: string): string => `${l} 로그인이 준비돼 있어요. 더 할 일이 없어요.`, flowBack: '하던 화면으로',
+  flowName: ' 로그인', flowList: '이번에 할 일', flowDone: '다 됐어요', flowDoneS: (l: string): string => `${l} 로그인이 준비돼 있어요. 더 할 일이 없어요.`, flowBack: '원래 화면으로',
   loginNext: '로그인하면 바로 이어서 연결해요.', loginDone: (l: string): string => `${l}에 로그인했어요`,
   loginLater: '로그인하면 이어서 할 수 있어요', loginSkipped: (l: string): string => `${l}에 로그인하면 이어서 할 수 있어요`,
   //  가져오는 중(덮는 창)
@@ -1345,9 +1346,36 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const flowPending: LoginFlowRequest[] = initialLogin && !initialLogin.pc ? [fromAddr(initialLogin)] : [];
   const sameLoginFlow = (a: LoginFlowRequest | null, b: LoginFlowRequest): boolean =>
     !!a && a.ai === b.ai && a.app === b.app && a.back === b.back && a.why === b.why && a.ends === b.ends && a.addr === b.addr;
-  // 새 세션을 열기 전에 넘어온 사람에게 로그인할 AI와 컴퓨터, 하던 화면으로 돌아가는 길을 보여 준다.
-  let login: (ImportLoginTarget & { opened: boolean }) | null = initialLogin?.pc ? { ...initialLogin, opened: false } : null;
-  const goBack = (): void => { if (login?.back && !opts.returnToSource?.()) requestOpenRoute(login.back, true); };
+  // 새 세션을 열기 전에 넘어온 사람에게 로그인할 AI와 컴퓨터를 보여 주고, 마치면 쓰던 글로 돌려보낸다.
+  //  draft — (#6324) 새 세션의 [시키기] 에서 왔다(그 탭에 쓰던 글이 기다린다). 까닭(why) · 앱 · 끝나는 날이 붙은 로그인은 설정 · 알림에서 온 것이다.
+  const draftOf = (o: CentralLogin): boolean => !!o.back && !o.why && !o.app && !o.ends;
+  let login: (ImportLoginTarget & { opened: boolean; draft: boolean }) | null = initialLogin?.pc ? { ...initialLogin, opened: false, draft: draftOf(initialLogin) } : null;
+  /** (#6324) 돌아간다 — 이 가져오기 탭을 연 탭(쓰던 글)이 살아 있으면 그 탭으로. 그 탭이 닫혔을 때만 주소로 찾는다. */
+  const returnBack = (back: string): void => { if (!opts.returnToSource?.()) requestOpenRoute(back, true); };
+  const goBack = (): void => { if (login?.back) returnBack(login.back); };
+  /**
+   * (#6324 · 원준 2026-12-18 «로그인 마쳤으면 로그인 마쳤다는 팝업 띄우고 그거 확인 누르면 홈으로 자동으로 보내면 되지 저걸 왜 버튼을 누르게 만들어»)
+   *  다 마쳤다는 창 — 한 로그인에 한 번, 가져오기가 사람 눈앞에 있을 때만 띄운다. [확인](닫는 모든 길)이 쓰던 글로 돌려보낸다.
+   *  가져오기 탭은 숨은 채로도 기기 상태를 다시 읽는다(PC 로그인은 그 PC 에서 끝난다 — 사람은 그 사이 다른 탭에 있을 수 있다).
+   *  숨은 탭이 띄우면 창이 문서 전체를 덮어 지금 보는 화면을 가리고 그 입력칸의 초점을 뺏는다(#1907) — 보일 때까지 미룬다.
+   */
+  let shownWatch: ShownWatch | null = null;
+  let doneWait: { key: string; copy: ReturnType<typeof loginDoneCopy>; go: () => void } | null = null;
+  let doneSeen = '';
+  function flushDone(): void {
+    const d = doneWait;
+    if (!d || gone || !shownWatch?.shown()) return;
+    doneWait = null; doneSeen = d.key;
+    void showLoginDone(d.copy).then(() => { if (!gone) d.go(); });
+  }
+  function askDone(key: string, copy: ReturnType<typeof loginDoneCopy>, go: () => void): void {
+    if (gone || doneSeen === key) return;
+    //  기다리던 창이면 다시 읽을 때마다 띄워 본다 — 보임 신호(IO · RO)를 놓친 브라우저에서도 다음 읽기에 선다.
+    if (doneWait?.key !== key) doneWait = { key, copy, go };
+    flushDone();
+  }
+  //  숨어 있는 동안 마친 로그인은 다시 보일 때 알린다(root 는 이미 섰다 — 위 host.replaceChildren).
+  shownWatch = watchShown(root, (on) => { if (on) flushDone(); });
   function paintCentral(): void {
     if (gone) return;
     if (!login) { aiCentral.hidden = true; aiCentral.replaceChildren(); return; }
@@ -1365,32 +1393,40 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const device = pc ? aiList?.pcStatus(pc, key) : null;
     const done = (pc ? device?.loggedIn : row?.loggedIn) === true;
     const ai = aiObj(label);
+    //  (#6324) 돌아가는 곳의 이름 — [시키기] 에서 왔으면 쓰던 글, 아니면 원래 화면.
+    const back = login.back;
+    const backTo = login.draft ? '쓰던 글로' : '원래 화면으로';
+    const after = back ? ` 마치면 ${backTo} 돌아가요.` : '';
     let head: string, sub: string;
     if (!pc) {
       head = done ? `중앙 컴퓨터에 ${label} 연결을 마쳤어요` : !row && aiList ? `이 서버에서는 ${ai} 쓸 수 없어요` : `중앙 컴퓨터에서 ${ai} 쓰려고 로그인해요`;
-      sub = done ? '이제 중앙 컴퓨터에서도 이 AI로 세션을 열 수 있어요. 하던 화면에서 다시 보내 주세요.'
-        : !row && aiList ? '중앙 컴퓨터에 이 AI가 없어요. 하던 화면에서 내 컴퓨터를 고르거나 다른 AI를 골라 주세요.'
-        : '내 컴퓨터의 로그인은 그대로 두고, 중앙 컴퓨터에만 한 번 연결해요. 아래 안내를 따라 주세요.';
+      sub = done ? '이제 중앙 컴퓨터에서도 이 AI로 세션을 열 수 있어요.'
+        : !row && aiList ? `중앙 컴퓨터에 이 AI가 없어요. ${back ? backTo + ' 돌아가 ' : ''}내 컴퓨터를 고르거나 다른 AI를 골라 주세요.`
+        : '내 컴퓨터의 로그인은 그대로 두고, 중앙 컴퓨터에만 한 번 연결해요. 아래 안내를 따라 주세요.' + after;
     } else if (device) {
       head = `${device.name}에서 ${label} ${done ? '로그인을 마쳤어요' : '로그인이 필요해요'}`;
-      sub = done ? '하던 화면에서 다시 보내 주세요.' : !device.online ? '이 컴퓨터를 켜고 다시 확인해 주세요.'
-        : device.selected ? `${label} 카드의 버튼을 눌러 주세요.` : `${device.name}의 ${label} 카드를 열어 주세요.`;
+      sub = done ? '' : !device.online ? '이 컴퓨터를 켜고 다시 확인해 주세요.'
+        : (device.selected ? `${label} 카드의 버튼을 눌러 주세요.` : `${device.name}의 ${label} 카드를 열어 주세요.`) + after;
     } else {
       head = device === undefined ? '선택한 컴퓨터를 확인하고 있어요' : '선택한 컴퓨터를 찾을 수 없어요';
       sub = device === null ? '기기 관리에서 컴퓨터가 연결되어 있는지 확인해 주세요.' : '';
     }
+    //  (#6324) 돌아가는 단추는 **여기서 할 수 있는 일이 없을 때만** 둔다(이 서버에 그 AI 가 없다 · 그 컴퓨터를 못 찾는다).
+    //   로그인할 수 있는 동안 두면 — 돌아가 [시키기] 를 누르면 같은 안내로 다시 온다(원준 2026-12-18). 마치면 단추가 아니라 창이 돌려보낸다.
+    const stuck = !done && (pc ? device === null : !row && !!aiList);
     aiCentral.hidden = false;
-    aiCentral.dataset.state = done ? 'done' : 'wait';
+    aiCentral.dataset.state = done ? 'done' : stuck ? 'stuck' : 'wait';
     aiCentral.replaceChildren(
-      el('div', { class: 'cnh-central-m' }, el('b', { text: (done ? '✓ ' : '') + head }), el('span', { text: sub })),
+      el('div', { class: 'cnh-central-m' }, el('b', { text: (done ? '✓ ' : '') + head }), ...(sub ? [el('span', { text: sub })] : [])),
       ...(pc && device?.online && !device.selected && !done ? [el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'pc', text: '해당 컴퓨터 보기', onclick: () => { void aiList?.focusPcLogin(pc, key); } })] : []),
-      ...(login.back ? [el('button', { class: 'btn btn-sm ' + (done ? 'btn-primary' : 'btn-ghost'), type: 'button', 'data-act': 'back', text: '하던 화면으로', onclick: goBack })] : []));
+      ...(back && stuck ? [el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'back', text: login.draft ? '쓰던 글로 돌아가기' : '원래 화면으로', onclick: goBack })] : []));
+    if (done && back) askDone(['banner', key, pc ?? '', back].join('|'), loginDoneCopy(label, { pc: device?.name ?? null, draft: login.draft }), () => returnBack(back));
   }
   function showLogin(target: ImportLoginTarget | null): void {
     if (gone) return;
     if (target && !target.pc) { centralLogin(target); return; }
     if (!target || login?.ai !== target.ai || login.pc !== target.pc || login.back !== target.back) {
-      login = target ? { ...target, opened: false } : null;
+      login = target ? { ...target, opened: false, draft: draftOf(target) } : null;
     }
     if (target && groups) { select(PANE_AI); ensureAi(); }
     paintCentral();
@@ -1446,7 +1482,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     // 처음 설정, 앱 연결, 재로그인, 자료 정리 승인은 기존 단계별 창을 쓴다.
     const sessionLogin = !firstRun && o.ai === 'claude' && !!o.back && !o.why && !o.app && !o.ends && !t?.central;
     if (!t || !isLoginFlowAi(o.ai) || sessionLogin) {
-      login = { ai: o.ai, back: o.back, opened: false };
+      login = { ai: o.ai, back: o.back, opened: false, draft: draftOf(o) };
       select(PANE_AI);
       ensureAi();
       paintCentral();
@@ -1493,6 +1529,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     RUN.flow = { ...o, done: true }; sheet = 'open';
     flowAddrOff();   // 주소의 할 일은 끝났다 — 남기면 새로 고칠 때 다시 로그인을 시킨다
     paint();
+    //  (#6324) 돌아갈 곳이 있으면 «다 됐어요» 칸의 단추를 찾게 하지 않는다 — 창이 알리고 [확인] 이 돌려보낸다(띠와 같은 규칙).
+    if (o.back) {
+      const back = o.back;
+      const label = groups?.ai.find((x) => x.icon === o.ai)?.label ?? AI_BRAND[o.ai] ?? o.ai;
+      askDone(['flow', o.ai, o.why ?? '', o.app ?? '', back].join('|'), loginDoneCopy(label, { draft: draftOf(o) }), () => { if (RUN.flow?.done) flowClose(false); returnBack(back); });
+    }
   }
   /** 그 앱의 상세로 — 흐름의 주소를 상세의 주소로 바꿔치기한다(뒤로 가기가 로그인으로 돌아오지 않게). */
   function flowToApp(app: HubTile): void {
@@ -2455,15 +2497,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   function paintPlan(b = board()): void {
     if (RUN.flow?.done) {
-      //  (#5999) 로그인 흐름의 끝 — 한 줄과 닫기. 하던 화면이 있으면 그리로 가는 단추가 앞이다.
-      const back = RUN.flow.back;
+      //  (#5999) 로그인 흐름의 끝 — 한 줄과 닫기. (#6324) 돌아갈 곳이 있으면 단추가 아니라 «로그인을 마쳤어요» 창이 돌려보낸다(flowEnd).
       const label = groups?.ai.find((x) => x.icon === RUN.flow!.ai)?.label ?? '';
       const ic = el('span', { class: 'cnh-fin-ic', 'aria-hidden': 'true' }) as HTMLElement;
       ic.innerHTML = CHECK_SVG;
       planHost.replaceChildren(el('div', { class: 'cnh-plan-end' }, ic,
         el('p', { class: 'cnh-plan-end-t', text: HUB_COPY.flowDone }), el('p', { class: 'cnh-plan-end-s', text: HUB_COPY.flowDoneS(label) }),
-        back ? el('button', { class: 'btn btn-primary cnh-plan-fin', type: 'button', 'data-act': 'back', text: HUB_COPY.flowBack, onclick: () => { flowClose(false); requestOpenRoute(back, true); } }) : null,
-        el('button', { class: 'btn cnh-plan-fin ' + (back ? 'btn-ghost' : 'btn-primary'), type: 'button', 'data-act': 'close', text: HUB_COPY.close, onclick: () => flowClose() })));
+        el('button', { class: 'btn btn-primary cnh-plan-fin', type: 'button', 'data-act': 'close', text: HUB_COPY.close, onclick: () => flowClose() })));
       return;
     }
     if (!RUN.plan.length) { planHost.replaceChildren(); return; }
@@ -2497,15 +2537,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         //  (#6498) 저장소를 아직 안 골랐으면 [저장소 선택] 이 다음 할 일이다 — [닫기] 는 보조로 내린다(초록 단추 셋이 같은 무게로 서지 않게).
         el('button', { class: (codeDone.length ? 'btn btn-ghost' : 'btn btn-primary') + ' cnh-plan-fin', type: 'button', text: HUB_COPY.close, onclick: () => closeFinished() }),
         //  (#5999) 로그인하러 온 사람에게 하던 화면이 있으면 그리로 갈 길도 준다.
-        RUN.flow?.back ? el('button', { class: 'btn btn-ghost cnh-plan-fin', type: 'button', 'data-act': 'back', text: HUB_COPY.flowBack, onclick: () => { const to = RUN.flow!.back!; closeFinished(); requestOpenRoute(to, true); } }) : null)
+        RUN.flow?.back ? el('button', { class: 'btn btn-ghost cnh-plan-fin', type: 'button', 'data-act': 'back', text: HUB_COPY.flowBack, onclick: () => { const to = RUN.flow!.back!; closeFinished(); returnBack(to); } }) : null)
       : null;
     planHost.replaceChildren(...[
       end,
       el('div', { class: 'cnh-plan-h' }, el('p', { class: 'cnh-plan-t', text: RUN.plan.every((x) => x.kind === 'login' || x.kind === 'seat') ? HUB_COPY.flowList : HUB_COPY.planLabel })),
       RUN.note && !b.finished ? el('p', { class: 'cnh-plan-note', role: 'status', text: RUN.note }) : null,
       el('ol', { class: 'cnh-plan-list' }, ...items),
-      !b.finished && RUN.flow?.back ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.flowBack,
-        onclick: () => { const back = RUN.flow?.back; if (back) { sheet = 'mini'; paint(); requestOpenRoute(back, true); } } }) : null,
     ].filter((x): x is HTMLElement => !!x));
   }
   function paintQbar(): void {
@@ -3452,6 +3490,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     firstRun: () => !gone && firstRun && !!groups,
     destroy(): void {
       if (gone) return; gone = true;
+      shownWatch?.stop(); doneWait = null;   // (#6324)
       //  (#6518) 화면을 내린다(다른 화면으로 감) — 돌아오면 차례는 접힌 띠로 선다(마운트 머리). 그 사이 페이지가 새로 실려도 같은 모양이게 적는다.
       if (drive) { runView = sheet ? 'mini' : null; saveRun(); }
       RUN.resuming?.delete(afterResume);
