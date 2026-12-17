@@ -33,9 +33,9 @@ ok(/sbtn\('세션 열기', 'term', \(\) => openSessionRoute\(String\(a\.session_
 const main = read("web/v2/main.ts");
 const at = main.indexOf("m.type === 'lively:open-route'");
 ok(at > 0, "H4a 셸에 'lively:open-route' 받는 자리가 있다");
-const block = main.slice(at, main.indexOf("return;", at));
+const block = main.slice(at, main.indexOf("\n    }", at));
 const home = block.indexOf("routeKey(m.href).startsWith('s:')) setRailSection('home', { navigate: false })");
 ok(home > 0, "H4b 세션 주소면 구역을 홈으로 옮긴다(주소는 옮기지 않는다)");
-ok(home < block.indexOf("tabsApi.find(m.href)"), "H4c 구역을 먼저 옮기고 창을 연다");
+ok(home < block.indexOf("tabsApi.openFromCurrent(m.href)") && home < block.indexOf("tabsApi.find(m.href)"), "H4c 구역을 먼저 옮기고 창을 연다");
 
 console.log(`\n${pass} passed`);

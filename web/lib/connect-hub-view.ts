@@ -13,7 +13,7 @@ import { AI_BRAND } from './ai-logos.js';
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
 export type HubKind = 'ai' | 'app' | 'data';
 export type AppAiProvider = 'claude' | 'chatgpt';
-type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean }>>;
+type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean }>>;
 export interface HubTile {
   /** 칸마다 하나 — `ai:claude` · `app:slack` · `code:github` · `db:postgres`. */
   key: string;
@@ -28,8 +28,9 @@ export interface HubTile {
   pane: string;
   /** (앱 줄만) 이미 연결됐다 — 무엇을 모을지 정하는 일만 남았어도 연결은 끝났다(appLinked). 연결 중 표시보다 늘 앞선다. */
   linked?: boolean;
-  /** (앱 줄만) 손볼 것일 때 누를 단추 말(다시 연결 · 범위 정하기 · 원인 보기 — connect-routes-view rowView 의 button). */
+  /** (앱 줄만) 손볼 것일 때 누를 단추 말(다시 연결 · 수집 설정 · 원인 보기). */
   act?: string;
+  collectionOff?: true;
   /** (앱 줄만 · #5999) AI 없이 허용 화면을 바로 열 수 있다(connect-routes-view directConnect) — 차례에서 «바로 연결» 칸이 된다. */
   direct?: boolean;
   /** 추천 경로와 별개로 상세에서 선택한 AI 연결의 상태. */
@@ -56,7 +57,7 @@ export function loginNeed(ai: string | null | undefined, aiTiles: ReadonlyArray<
 /** loggedIn — 중앙 또는 내 컴퓨터 가운데 하나라도. central — 라이블리(중앙)만 · pc — 내 컴퓨터(#5999 — 없으면 모른다). */
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null; central?: boolean | null; pc?: boolean }
 /** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. ai — AI 계정 길로 잇게 될 앱이면 그 AI(connect-routes-view aiRouteHarness). */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; direct?: boolean; ai?: string | null; aiRoutes?: AppAiRoutes }
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; collectionOff?: true; direct?: boolean; ai?: string | null; aiRoutes?: AppAiRoutes }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -100,11 +101,13 @@ export function hubApps(status: readonly HubAppIn[] | null, mine: readonly MyApp
  *  무엇을 모을지만 남음(set_scope) · 연결은 됐고 수집은 관리자가 켬(ask_admin — 앱 길은 앱이 준비됐을 때만, 토큰 길은 늘).
  *  다시 로그인이 필요함(reconnect) · 연결 전 · 준비 중 · 못 읽음은 끝이 아니다.
  *  ⚠ 목록 묶음(bucket)으로 가르지 않는다 — set_scope 는 «확인 필요»(half)라 그것으로 가르면 연결을 마친 앱이 영영 «연결 중» 으로 남는다.
- *  ChatGPT에 앱을 붙인 상태만으로는 끝나지 않는다. 수집 담당이 된 경우를 센다.
+ *  ChatGPT에 앱을 붙인 상태만으로는 끝나지 않는다. 수집 담당이 된 경우를 센다. 연결 전용 앱(아웃룩 · 원드라이브)은 선택한 계정의 연결만 확인한다.
+ *  ⚠ (#5999) 모으지 못하는 ChatGPT 연결은 세지 않는다 — ChatGPT 에 앱을 붙여 둔 것만으로 칸이 «연결됨» 이 되면
+ *   모이는 것이 없는데 칸은 끝났다고 말하고, 사람은 실제로 모으는 길(Claude 커넥터 · 라이블리 앱)을 잇지 않는다(routeCollects 한 잣대).
  */
-export function appLinked(a: { routes?: ReadonlyArray<{ kind: string; state: string; provider?: string; ai_collect?: boolean }> | null; app_ready?: boolean | null; error?: string | null } | null | undefined): boolean {
+export function appLinked(a: { routes?: ReadonlyArray<{ kind: string; state: string; provider?: string; ai_collect?: boolean; connection_only?: boolean }> | null; app_ready?: boolean | null; error?: string | null } | null | undefined): boolean {
   if (!a || a.error || !Array.isArray(a.routes)) return false;
-  return a.routes.some((r) => !!r && routeCollects(r) && (r.provider !== 'chatgpt' || r.state === 'collecting')
+  return a.routes.some((r) => !!r && (r.connection_only || (routeCollects(r) && (r.provider !== 'chatgpt' || r.state === 'collecting')))
     && (r.state === 'collecting' || r.state === 'connected' || r.state === 'set_scope'
     || (r.state === 'ask_admin' && (r.kind === 'token' || (r.kind === 'app' && a.app_ready !== false)))));
 }
@@ -194,15 +197,21 @@ export function hubTiles(i: HubIn): HubGroups {
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...loginOf(a) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
-  //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
+  //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 워크스페이스 저장소 수는 개인 연결 여부에 영향을 주지 않는다.
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
     const a = codeApp.get(h.id);
     if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
     const has = (n ?? 0) > 0;
+    const showCount = has && !a.collectionOff;
+    const linked = linkedOf(a);
+    // 수집을 꺼도 이미 연결한 사람의 등록된 저장소는 집계에 남기고, 타일에는 수집 설정을 안내한다.
+    const tone = has && linked && a.collectionOff ? 'on' : a.bucket as HubTone;
     return { key: 'code:' + h.id, kind: 'app', icon: h.icon, label: h.label, pane: a.app,
-      word: has ? `저장소 ${n}개` : a.word, tone: has ? 'on' : a.bucket as HubTone, linked: has || linkedOf(a), ...(a.act && !has ? { act: a.act } : {}) };
+      word: showCount ? `${a.word} · 등록 ${n}개` : a.word, tone, linked,
+      ...(a.direct ? { direct: true } : {}),
+      ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}) };
   };
   const code: HubTile[] = i.repos == null
     ? [...CODE_HOSTS.map((h) => codeTile(h, null)).filter((t): t is HubTile => !!t),
@@ -306,11 +315,30 @@ export function connectSayVia(label: string, provider: AppAiProvider): string {
  */
 export const SAY_RESUME = '앞서 하던 연결을 이어서 하는 거야. 내가 하던 로그인은 이미 마쳤을 수 있으니, 지금 연결 상태부터 확인하고 남은 것만 진행해 줘.';
 /**
+ * (#6505 · 2026-12-17 상민 «건너뛰기 누르면 어차피 다음 거 연결 진행하라고 프롬프트 가지 않음?? 그 앞에 유저가 건너뛰기를 눌렀습니다 정도 붙이든가»)
+ *  사람이 [건너뛰기] 로 넘긴 앱이 있으면 다음에 도우미에게 맡기는 말 앞에 붙이는 머리. [건너뛰기] 는 화면의 차례만 넘긴다 — 도우미는 그 앱을 하던
+ *  중일 수 있고, 머리가 없으면 다음 말을 «하던 것을 끝내고 다음으로» 로 읽는다(실측 2026-12-17: 피그마를 끝까지 연결하고 «Moving on to ClickUp»).
+ *  머리는 도우미 대화 기록에도 남아, 사람이 정말 눌렀는지를 나중에 가릴 근거가 된다.
+ *  한 줄로 둔다(입력칸에서 줄바꿈이 먼저 보내질 수 있다). 맨 앞 낱말(SAY_SKIP_LEAD)로 connectSayFrom 이 걷어 낸다.
+ */
+export const SAY_SKIP_LEAD = '사용자가 [건너뛰기]를 눌렀어';
+/** skipped — 건너뛴 일의 이름(«피그마 연결» · «Claude 자료 정리 승인» — 부르는 쪽이 칸의 종류로 짓는다). 비었으면 다음 말 그대로. */
+export function connectSaySkipped(skipped: readonly string[], next: string): string {
+  const names = skipped.map((x) => String(x ?? '').trim()).filter(Boolean);
+  if (!names.length) return next;
+  const list = names.join(' · ');
+  const c = list.charCodeAt(list.length - 1);
+  const j = c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 !== 0 ? '은' : '는';
+  return `${SAY_SKIP_LEAD} — ${list}${j} 건너뛴다. 그 작업을 하던 중이면 거기서 멈추고, 이어서 이것만 해 줘: ${next}`;
+}
+/**
  * (#5999) 이 화면이 맡기지 않은 도우미의 마지막 지시에서 «맡긴 연결의 말» 을 되찾는다 — 가져오기가 맡기는 꼴일 때만. 이어 하기로 붙은 뒷말은 떼고
  *  처음 말만 준다(거듭 붙지 않게). 다른 꼴([완료] 를 눌렀다는 말 · 사람이 따로 넣은 말)이면 null — 그때는 앱을 정하지 않은 말로 이어 간다.
+ *  (#6505) 건너뛰기 머리(SAY_SKIP_LEAD)가 붙은 말이면 머리를 걷고 그 뒤의 맡긴 말을 본다.
  */
 export function connectSayFrom(prompt: string | null | undefined): string | null {
-  const p = String(prompt ?? '').trim();
+  let p = String(prompt ?? '').trim();
+  if (p.startsWith(SAY_SKIP_LEAD)) { const at = p.search(/라이블리 liv-connect(?:-[a-z]+)? 스킬로 /); p = at > 0 ? p.slice(at) : ''; }
   if (!/^라이블리 liv-connect(?:-claude)? 스킬로 /.test(p)) return null;
   const at = p.indexOf(SAY_RESUME);
   return (at < 0 ? p : p.slice(0, at)).trim() || null;
@@ -379,7 +407,12 @@ export function connectSaySeat(brand: string): string {
  *  ★ 데이터베이스 줄도 고른다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네») —
  *   #5999 부터 데이터베이스도 연결 세션이 맡는다(차례 칸 kind 'db'). 아직 한 곳도 없는 줄(연결 전)만 — 이미 연결된 줄에 하나 더는 상세에서.
  */
-export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>): boolean {
+export function hasConnectorChoice(t: Pick<HubTile, 'aiRoutes'>): boolean {
+  return !!(t.aiRoutes?.claude?.connectionOnly || t.aiRoutes?.chatgpt?.connectionOnly);
+}
+
+export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked' | 'aiRoutes' | 'direct'>): boolean {
+  if (hasConnectorChoice(t) && !t.direct) return false;
   if (t.kind === 'data') return t.pane === PANE_DB && (t.tone === 'off' || t.tone === 'unknown');
   return t.kind === 'app' && !!t.pane && !t.linked && (t.tone === 'off' || t.tone === 'unknown' || t.tone === 'half');
 }
@@ -393,7 +426,7 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  *  via — (앱 칸) 상세에서 고른 AI 경로와 앱 줄. 한 앱의 두 경로를 별개의 작업으로 진행한다.
  *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; via?: { provider: AppAiProvider; tileKey: string } }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; via?: { provider: AppAiProvider; tileKey: string } }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -404,8 +437,9 @@ export const LOGIN_SUB = '로그인';
 export function loginItem(n: LoginNeed): PlanItem {
   return { key: 'login:' + n.ai, kind: 'login', label: n.label, icon: n.ai, ...(n.pc ? { pc: true } : {}) };
 }
-export function appViaItem(t: Pick<HubTile, 'key' | 'icon' | 'label'>, provider: AppAiProvider): PlanItem {
+export function appViaItem(t: Pick<HubTile, 'key' | 'icon' | 'label' | 'aiRoutes'>, provider: AppAiProvider): PlanItem {
   return { key: `${t.key}:${provider}`, kind: 'app', label: t.label, icon: t.icon,
+    ...(t.aiRoutes?.[provider]?.connectionOnly ? { connectionOnly: true } : {}),
     ai: provider === 'chatgpt' ? 'codex' : 'claude', via: { provider, tileKey: t.key } };
 }
 /** (#5999) 로그인 칸을 건너뛸 때 함께 건너뛸 칸 — 그 AI 로 이어야 하는 앱들(로그인 없이는 이을 수 없다). 다른 앱은 그대로 간다. */
@@ -442,9 +476,9 @@ export function dayWord(ends: string | null | undefined): string {
  * (#5999) 로그인 칸의 까닭 한 줄 — 비개발자의 말로. 까닭을 모르면(없음 · 모르는 값) 컴퓨터에 로그인돼 있는 사람에게는 «왜 또» 를, 아니면 무엇에 쓰는지만 말한다.
  *  label 은 Claude · ChatGPT — 둘 다 받침 없이 읽는다(가 · 를). ai 는 하네스 키 — 그 AI 로 아직 모으지 않으면(aiCollects) «모은다» 고 말하지 않는다.
  */
-export function loginReason(label: string, o: { why?: string | null; ends?: string | null; pc?: boolean; ai?: string | null } = {}): string {
+export function loginReason(label: string, o: { why?: string | null; ends?: string | null; pc?: boolean; ai?: string | null; connectionOnly?: boolean } = {}): string {
   const day = dayWord(o.ends);
-  if (!aiCollects(o.ai)) {
+  if (o.connectionOnly || !aiCollects(o.ai)) {
     switch (o.why) {
       case 'soon': return `${label} 로그인이 ${day ? day + '에' : '곧'} 끝나요. 지금 다시 로그인해 두면 끊기지 않고 쓸 수 있어요.`;
       case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}끝났어요. 다시 로그인하면 이어서 쓸 수 있어요.`;
@@ -561,9 +595,28 @@ export const DIRECT_START: Readonly<Record<string, { path: string; body?: Record
   google: { path: '/api/ui/org/google/collect/connect', body: { services: ['drive'] } },
   outlook: { path: '/api/ui/org/outlook/connect' },
 };
+// 운영체제 브라우저에 보낼 수 있는 것은 각 서비스의 승인 시작 주소뿐이다.
+// 로그인 도중 이동한 주소나 콜백, 임의의 연결 주소는 전달하지 않는다.
+const AUTHORIZATION_PAGES = new Map([
+  ['slack', 'https://slack.com/oauth/v2/authorize'],
+  ['notion', 'https://api.notion.com/v1/oauth/authorize'],
+  ['linear', 'https://linear.app/oauth/authorize'],
+  ['google', 'https://accounts.google.com/o/oauth2/v2/auth'],
+  ['outlook', 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'],
+]);
+export function browserAuthorization(app: string, address: string): boolean {
+  try {
+    const u = new URL(address);
+    return !u.username && !u.password && !u.hash && u.origin + u.pathname === AUTHORIZATION_PAGES.get(app)
+      && !!u.searchParams.get('state') && !u.searchParams.has('code') && !u.searchParams.has('access_token');
+  } catch { return false; }
+}
+
 /** 차례 칸 열쇠(`app:slack`) → 그 앱의 문. 바로 연결 칸이 아니거나 문이 없으면 null. */
 export function directStartOf(it: Pick<PlanItem, 'key' | 'way'>): { app: string; path: string; body?: Record<string, unknown> } | null {
-  if (it.way !== 'direct' || !it.key.startsWith('app:')) return null;
+  if (it.way !== 'direct') return null;
+  if (it.key === 'code:github') return { app: 'github', path: '/api/ui/org/github/connect', body: { choose_repos: true } };
+  if (!it.key.startsWith('app:')) return null;
   const app = it.key.slice(4);
   const d = Object.prototype.hasOwnProperty.call(DIRECT_START, app) ? DIRECT_START[app] : undefined;
   return d ? { app, ...d } : null;
@@ -578,22 +631,31 @@ export function directAnswer(r: unknown): { url: string } | { authorized: true }
   const u = typeof o.authorization_url === 'string' ? o.authorization_url : typeof o.url === 'string' ? o.url : '';
   try { return u && new URL(u).protocol === 'https:' ? { url: u } : null; } catch { return null; }
 }
+/** (#6494) 한 번의 연결 시도에서 슬랙 주소 입력 화면을 로그인 화면으로 바꿔 싣는 횟수의 상한 — 슬랙이 로그인 화면을 다시 주소 입력으로 돌려도 돌고 돌지 않게. */
+export const SLACK_LOGIN_SWAPS = 2;
 /**
- * (#6205) 바로 연결 칸이 브라우저에 **처음** 여는 주소. 대개 허용 화면 주소 그대로다.
- *  슬랙만 다르다 — 로그인 안 된 브라우저에서 허용 주소를 바로 열면 슬랙이 «워크스페이스의 Slack URL을 입력하세요» 화면으로 돌린다.
- *  그건 로그인이 아니고 사람이 주소를 알 리도 없다(원준 2026-12-13 «맨 처음부터 로그인창» · 2026-12-14 다시 지적 — 바로 연결 길이
- *  AI 스킬의 «slack.com/signin 먼저» 를 거치지 않았다). 그래서 이메일 로그인 화면(slack.com/signin)을 열고, 로그인 뒤 돌아갈 곳(redir)으로
- *  허용 주소를 준다. 슬랙이 redir 을 따르지 않고 슬랙 앱 화면으로 가면 directSignedIn 이 잡아 허용 주소로 다시 보낸다.
+ * (#6494) 바로 연결의 슬랙 칸이 «워크스페이스의 Slack URL» 화면에 섰을 때 대신 실을 이메일 로그인 주소 — 아니면 null.
+ *  로그인 안 된 브라우저에서 허용 화면(oauth/v2/authorize)을 열면 슬랙은 `slack.com/workspace-signin?redir=/oauth?…` 로 돌린다
+ *  («워크스페이스에 로그인 · 워크스페이스의 Slack URL을 입력하세요»). 그 주소를 아는 사람은 드물다(상민 2026-12-17 «워크스페이스 주소 아는 사람이
+ *  얼마나되겠니 · 슬랙 계정으로 로그인한 후 워크스페이스 선택하는 플로우로»). 같은 redir(로그인 뒤 갈 허용 화면)을 단 이메일 로그인 화면
+ *  (`slack.com/signin` — 이메일 · Google · Apple)을 대신 연다 — 로그인하면 슬랙이 그 계정의 워크스페이스를 고르게 하고 허용 화면으로 간다.
+ *  실측(2026-12-17, 로그인 안 된 크롬): 그 로그인 화면의 단추들이 같은 redir 을 싣는다(entry_point=redirect_flow).
+ *  이미 로그인한 사람은 이 화면을 만나지 않는다 — 슬랙이 허용 화면을 바로 열고, 거기 오른쪽 위에서 워크스페이스를 고른다.
+ *  #6205 는 허용 주소가 slack.com 일 때 로그인 화면을 **먼저** 열었다. 매니지드의 허용 주소는 계정 서버 중계(app.lvly.io/oauth/slack/start)라
+ *  그 길이 한 번도 걸리지 않았다 — 그래서 주소가 아니라 슬랙이 돌린 화면을 보고 바꾼다(중계 · 직결 어느 쪽이든 같다).
+ *  redir 이 없거나 허용 화면으로 가는 길이 아니면 그대로 둔다 — 사람이 로그인 화면의 «워크스페이스 URL을 입력해 보세요» 를 고른 것이다.
  */
-export function directOpenUrl(app: string, url: string): string {
-  if (app !== 'slack') return url;
+export function slackLoginSwap(app: string, url: string): string | null {
+  if (app !== 'slack') return null;
   try {
     const u = new URL(url);
-    if (u.hostname !== 'slack.com') return url;
-    return 'https://slack.com/signin?redir=' + encodeURIComponent(u.pathname + u.search);
-  } catch { return url; }
+    if (u.protocol !== 'https:' || u.hostname !== 'slack.com' || !/^(?:\/intl\/[a-z]{2}(?:-[a-z]{2})?)?\/workspace-signin\/?$/i.test(u.pathname)) return null;
+    const redir = u.searchParams.get('redir') ?? '';
+    if (!/^\/oauth(?:[/?]|$)/.test(redir)) return null;
+    return 'https://slack.com/signin?redir=' + encodeURIComponent(redir);
+  } catch { return null; }
 }
-/** (#6205) 로그인을 먼저 연 칸(directOpenUrl)에서 «로그인은 끝났는데 허용 화면이 아닌 곳» 에 섰나 — 슬랙 앱 화면(app.slack.com/client). 서면 허용 주소로 보낸다. */
+/** (#6205) 로그인 화면으로 바꿔 실은 칸(slackLoginSwap)에서 «로그인은 끝났는데 허용 화면이 아닌 곳» 에 섰나 — 슬랙 앱 화면(app.slack.com/client). 서면 허용 주소로 보낸다. */
 export function directSignedIn(app: string, url: string): boolean {
   if (app !== 'slack') return false;
   try { const u = new URL(url); return u.hostname === 'app.slack.com' && u.pathname.startsWith('/client'); } catch { return false; }
@@ -601,20 +663,29 @@ export function directSignedIn(app: string, url: string): boolean {
 /**
  * 브라우저 칸의 주소가 «허용을 마치고 돌아온 화면» 인가 — 매니지드 중계의 결과 표지(`?<앱>=ok` · `?<앱>_error=`)나 직결 콜백(`/oauth/callback`).
  *  돌아왔으면 가져오기 창이 상태를 곧바로 다시 읽는다(8초 틱을 기다리지 않는다). err — 실패 사유(없으면 '').
+ *  (#6498) callback — 이 워크스페이스의 콜백 주소(연결 상태의 prereq.callback_url). 다른 출처의 /oauth/callback 에 섰으면
+ *   이 워크스페이스는 허용 결과를 받지 못한다 — 1분을 기다리지 않고 바로 실패(elsewhere)로 돌려준다.
+ *   콜백 주소를 모르면(없음 · 깨진 값) 종전처럼 «돌아옴» 으로 본다 — 모르는 것으로 막지 않는다.
  */
-export function directReturned(url: string, relay: (search: string) => { ok: boolean; err: string } | null): { ok: boolean; err: string } | null {
+export function directReturned(url: string, relay: (search: string) => { ok: boolean; err: string } | null, callback?: string | null): { ok: boolean; err: string; elsewhere?: true } | null {
   let u: URL;
   try { u = new URL(url); } catch { return null; }
   const rr = relay(u.search);
   if (rr) return { ok: rr.ok, err: rr.err };
-  if (u.pathname.replace(/\/+$/, '').endsWith('/oauth/callback')) return { ok: true, err: '' };
-  return null;
+  if (!u.pathname.replace(/\/+$/, '').endsWith('/oauth/callback')) return null;
+  let own = '';
+  try { own = callback ? new URL(callback).origin : ''; } catch { own = ''; }
+  if (own && own !== 'null' && u.origin !== own) return { ok: false, err: '', elsewhere: true };
+  return { ok: true, err: '' };
 }
 
 /** 차례 칸에 넣을 말. */
-export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'>): string {
+export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'> & Partial<Pick<PlanItem, 'key'>>): string {
   if (it.kind === 'seat') return connectSaySeat(it.label);
   if (it.via) return connectSayVia(it.label, it.via.provider);
+  if (it.key === 'code:github' || it.key === 'code:gitlab') {
+    return connectSay(it.label) + ' 이번에는 계정 인증과 확인까지만 해 줘. 깃허브 앱은 org_github_connect에 choose_repos=true를 보내 줘. 저장소 선택은 사용자가 화면에서 직접 하니 자료 수집이나 저장소 등록을 시작하지 마.';
+  }
   return it.kind === 'db' || it.kind === 'git' ? connectSayData(it.kind, it.label) : connectSay(it.label);
 }
 
@@ -633,7 +704,8 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
   const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
   if (it.via) {
     const route = t?.aiRoutes?.[it.via.provider];
-    return route?.state === 'collecting' || (it.via.provider === 'chatgpt' && route?.state === 'connected' && !route.canRead);
+    return route?.state === 'collecting'
+      || ((it.connectionOnly || (it.via.provider === 'chatgpt' && !route?.canRead)) && route?.state === 'connected');
   }
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
   if (!t) return false;
@@ -641,8 +713,19 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
   //   창은 «범위 정하기 → 첫 수집» 을 보여 준다(#5999 · 2026-12-12 상민: 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴고, 누르면 이미 AI 가
   //   정한 뒤라 «리니어 연결됨» 만 떴다). 다만 그대로 오래 남으면(halfOk — 부르는 쪽이 HALF_GRACE_MS 로 잰다) 끝으로 친다: AI 가 범위를
   //   못 정하고 떠났을 때 줄이 «연결 중» 으로 영영 돌지 않게(#5965 LK4 — 칸은 자기 상태 [범위 정하기]를 말한다).
-  if (t.tone === 'half') return halfOk && t.linked === true;
+  if (t.tone === 'half') return (halfOk || it.key === 'code:github' || it.key === 'code:gitlab') && t.linked === true;
   return t.linked === true || t.tone === 'on';
+}
+
+/**
+ * (#6505) 건너뛴 칸이 나중에 «완료» 가 될 수 있나 — 그 칸이 끝났나(planItemDone)를 건너뛴 뒤에도 본다.
+ *  [건너뛰기] 는 화면의 차례만 넘기고 도우미를 그 자리에서 멈추지 못한다(다음 말의 머리로 알릴 뿐 — connectSaySkipped). 그래서 도우미가 그 앱을
+ *  끝까지 연결할 수 있고, 그러면 그 줄은 «건너뜀» 이 아니라 «완료» 다(2026-12-17 상민 실측 — 피그마가 연결됐고 가져오기 칸도 «연결됨» 인데 차례만 «건너뜀»).
+ *  · 앱 · 데이터 칸만 — 로그인 · 승인 칸은 사람이 미룬 것이다(로그인을 미뤄 함께 남긴 앱은 앱 칸이라 연결되면 끝이다).
+ *  · «반쯤 됨» 유예(halfOk)는 주지 않는다 — 건너뛴 채 범위를 못 정한 칸이 시간만 지나 «완료» 가 되지 않게.
+ */
+export function skippedDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+  return (it.kind === 'app' || it.kind === 'db' || it.kind === 'git') && planItemDone(it, tiles, hl, false);
 }
 
 // ── 도우미의 말(#5999 · 2026-12-12 상민 «진행상황 및 사용자에게 주는 메시지가 있으면 그거 보여주고 필요시 사용자가 말걸고») ──
@@ -650,14 +733,14 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
 //  기다리나» 만 본다. 대화 기록 문(/api/ui/terminal/sessions/:id/transcript)은 하네스와 상관없이 공통 대화 줄(ChatLine)을 준다.
 
 /** 도우미의 말 — text: 마지막 사람 말 뒤에 도우미가 한 말 · at: 그 줄의 시각 · waiting: 그 말로 턴을 끝내고 사람을 기다린다. */
-export interface HelperNote { text: string; at: string; waiting: boolean }
+export interface HelperNote { text: string; at: string; waiting: boolean; subscriptionError?: boolean; retryWith?: 'codex' }
 /** 창에 보이는 도우미 말의 최대 길이(넘으면 자르고 «…»). */
 export const HELPER_NOTE_MAX = 400;
 /** 말로 끝난 뒤 기록이 이만큼 자라지 않으면 턴이 끝난 것으로 본다(턴 끝 표식이 없는 하네스 · 표식이 늦게 붙는 때). 화면이 잰 시간이다. */
 export const HELPER_IDLE_MS = 15_000;
 /** 이번 차례 전의 말로 치는 여유 — 화면 시계와 기록 시계(서버 · 노드)가 어긋나도 이번 차례의 말을 버리지 않게 넉넉히 둔다. */
 export const NOTE_SINCE_SLACK_MS = 60_000;
-type NoteLine = { type?: unknown; timestamp?: unknown; isSidechain?: unknown; isMeta?: unknown; subtype?: unknown; message?: { content?: unknown } | null } | null | undefined;
+type NoteLine = { isApiErrorMessage?: unknown; failedResponseHadNoToolCall?: unknown; type?: unknown; timestamp?: unknown; isSidechain?: unknown; isMeta?: unknown; subtype?: unknown; message?: { content?: unknown } | null } | null | undefined;
 
 /** (순수) 도우미 말을 창에 맞게 — 굵게 표시(**)를 걷고, 빈 줄을 줄이고, HELPER_NOTE_MAX 에서 자른다. */
 export function trimHelperNote(text: string): string {
@@ -682,6 +765,7 @@ function humanSaid(l: NonNullable<NoteLine>): boolean {
 export function helperNoteOf(lines: ReadonlyArray<NoteLine>, o: { sinceMs?: number; quietMs?: number } = {}): HelperNote | null {
   const since = Number.isFinite(o.sinceMs) ? Number(o.sinceMs) : 0;
   let note: HelperNote | null = null;
+  let usedTool = false;
   let last: 'text' | 'tool' | 'end' | 'user' | null = null;
   for (const l of lines) {
     if (!l || l.isSidechain === true) continue;
@@ -690,18 +774,29 @@ export function helperNoteOf(lines: ReadonlyArray<NoteLine>, o: { sinceMs?: numb
       const text = blocks.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => String(b.text)).join('\n').trim();
       const tool = blocks.some((b) => b && b.type === 'tool_use');
       const at = Date.parse(String(l.timestamp ?? '')) || 0;
-      if (text && (!at || at >= since)) note = { text: trimHelperNote(text), at: String(l.timestamp ?? ''), waiting: false };
+      if (tool) usedTool = true;
+      if (text && (!at || at >= since)) {
+        note = { text: trimHelperNote(text), at: String(l.timestamp ?? ''), waiting: false };
+        // 답변에 인용된 오류와 구분한다. 구독 거절만으로 미납이나 로그아웃이라고 단정하지 않는다.
+        if (l.isApiErrorMessage === true && /^Claude Code can['’]t use your Claude subscription/i.test(text)) {
+          note.text = '현재 계정의 클로드 구독을 사용할 수 없어요. 클로드 계정과 구독 상태를 확인해 주세요.';
+          note.subscriptionError = true;
+          if (!usedTool && l.failedResponseHadNoToolCall === true) note.retryWith = 'codex';
+        }
+      }
       if (tool) last = 'tool'; else if (text) last = 'text';
     } else if (l.type === 'user') {
       if (l.isMeta === true) continue;
-      if (humanSaid(l)) note = null;
+      if (humanSaid(l)) { note = null; usedTool = false; }
+      else usedTool = true;
       last = 'user';
     } else if (l.type === 'system' && l.subtype === 'turn_duration') {
       if (last === 'text') last = 'end';
     }
   }
   if (!note) return null;
-  note.waiting = last === 'end' || (last === 'text' && (Number(o.quietMs) || 0) >= HELPER_IDLE_MS);
+  if (last !== 'text' && last !== 'end') { delete note.retryWith; delete note.subscriptionError; }
+  note.waiting = note.subscriptionError === true || last === 'end' || (last === 'text' && (Number(o.quietMs) || 0) >= HELPER_IDLE_MS);
   return note;
 }
 
@@ -839,7 +934,7 @@ export function appOpenUrl(scheme: unknown, ws: string | null, keys: readonly st
 /** 연결 전 칸의 아랫줄 — 그 앱에서 무엇을 가져오나. 모르는 앱은 서버가 준 상태 말을 쓴다. */
 export const APP_WHAT: Readonly<Record<string, string>> = {
   slack: '채널 대화', notion: '페이지 · 데이터베이스', google: '드라이브 · 지메일 · 캘린더', linear: '이슈 · 프로젝트',
-  clickup: '태스크 · 문서', figma: '파일 코멘트', outlook: '메일 · 일정', zotero: '논문 · 주석',
+  clickup: '태스크 · 문서', figma: '파일 코멘트', outlook: '메일 · 일정', onedrive: '파일 · 폴더', zotero: '논문 · 주석',
   github: '저장소 · PR · 이슈', gitlab: '저장소 · MR',
 };
 
@@ -859,7 +954,6 @@ export const TEAM_SUB = '팀이 연결함 · 바로 씁니다';
 export function fixWord(word: string): string {
   const w = String(word ?? '');
   if (/다시 (로그인|연결)/.test(w)) return '다시 로그인이 필요해요';
-  if (/무엇을 모을지/.test(w)) return '모을 범위만 정하면 돼요';
   if (/멈췄/.test(w)) return '자동 수집이 멈췄어요';
   return w;
 }
@@ -871,9 +965,9 @@ export function restWord(word: string): string {
   const w = String(word ?? '');
   return /^내가 꺼 둔 길/.test(w) ? '내가 꺼 두었어요' : w;
 }
-/** 손볼 것인가 — 앱 줄인데 한 걸음이 남았다(다시 로그인 · 범위 정하기 · 멈춘 수집). 페이지 맨 위 알림 줄과 레일 배지가 센다. */
-export function needsFix(t: Pick<HubTile, 'kind' | 'tone' | 'pane'>): boolean {
-  return t.kind === 'app' && !!t.pane && t.tone === 'half';
+/** 손볼 것인가 — 앱 줄인데 한 걸음이 남았다(다시 로그인 · 꺼진 수집 · 멈춘 수집). 페이지 맨 위 알림 줄과 레일 배지가 센다. */
+export function needsFix(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'collectionOff'>): boolean {
+  return t.kind === 'app' && !!t.pane && (t.collectionOff === true || t.tone === 'half');
 }
 export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean; team?: boolean }): TileFace {
   const what = APP_WHAT[t.icon] || APP_WHAT[t.pane] || '';
@@ -881,10 +975,14 @@ export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean; 
   //   코드 저장소 · 데이터베이스 줄은 센 수(저장소 3개 · 2곳 연결됨)가 그 자리다.
   const okSub = (): string => (o.team ? TEAM_SUB : t.kind === 'app' && !t.key.startsWith('code:') ? (what || t.word) : (t.word === '연결됨' ? (what || t.word) : t.word));
   //  칸 오른쪽 위 단추는 무엇이 막혔는지를 말한다(시안: 로그인이 풀린 칸은 [다시 로그인]) — 맨 위 알림 줄은 [다시 연결].
-  const fix = (): TileFace => { const sub = fixWord(t.word); return { state: 'fix', mark: 'fix', sub, act: sub === '다시 로그인이 필요해요' ? '다시 로그인' : sub === '모을 범위만 정하면 돼요' ? '범위 정하기' : (t.act || '다시 연결') }; };
+  const fix = (): TileFace => { const sub = fixWord(t.word); return { state: 'fix', mark: 'fix', sub, act: sub === '다시 로그인이 필요해요' ? '다시 로그인' : (t.act || '다시 연결') }; };
+  if (t.collectionOff) return fix();
   if (t.tone === 'on') return { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
   if (t.linked) return t.tone === 'half' ? fix() : { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
   if (o.run) return { state: o.run === 'doing' ? 'doing' : o.run === 'turn' ? 'turn' : 'next', mark: null, sub: o.run, act: '' };
+  if (hasConnectorChoice(t) && !t.direct && t.tone !== 'soon' && t.tone !== 'err') {
+    return { state: 'add', mark: null, sub: '연결 방법 선택', act: '' };
+  }
   if (needsFix(t)) return fix();
   if (pickable(t)) return { state: o.picked ? 'sel' : 'pick', mark: 'check', sub: what || t.word, act: '' };
   if (t.kind === 'data' && t.pane && (t.tone === 'off' || t.tone === 'unknown')) return { state: 'add', mark: null, sub: t.pane === PANE_DB ? '읽기 전용 조회' : '저장소', act: '' };

@@ -44,7 +44,7 @@ export interface NotifyEvent {
 
 export interface Banner { title: string; subtitle?: string; body: string }
 
-export interface SessionSnapshot { id: string; name: string; awaiting: boolean; working: boolean }
+export interface SessionSnapshot { id: string; name: string; awaiting: boolean; working: boolean; helper?: boolean }
 
 /** 실시간 스트림이 싣는 세션 전이(서버 notify-bus 의 NotifySessionEvent 와 같은 모양). */
 export interface StreamSessionInput {
@@ -65,6 +65,7 @@ export interface PersonFeedItem {
   [k: string]: unknown;
 }
 
+export declare function sessionNotifyName(id: string, ...candidates: (string | null | undefined)[]): string;
 export declare function snapshotSessions(sessions: unknown): Map<string, SessionSnapshot>;
 export declare function diffSessions(prev: Map<string, SessionSnapshot> | null, next: Map<string, SessionSnapshot>, prefs?: NotifyPrefsLike | null, ws?: WsLabelInput | null): NotifyEvent[];
 export declare function wsLabelOf(raw: unknown): WsLabel | null;

@@ -1221,12 +1221,14 @@ t("M12 한 줄 입력의 ⌘A 는 종전 그대로(Home → End) — 걷지 않�
   assert.equal(h.execData.pop(), "hello world");
 });
 
-function wheelPane(h: Harness, cmd: string, opts: { alt?: boolean; mouseOn?: boolean; mux?: string; browserTracking?: boolean } = {}): void {
-  const { alt = true, mouseOn = false, mux = "tmux", browserTracking = mouseOn } = opts;
+function wheelPane(h: Harness, cmd: string, opts: { alt?: boolean; mouseOn?: boolean; mux?: string; browserTracking?: boolean; codexLaunch?: boolean } = {}): void {
+  const { alt = true, mouseOn = false, mux = "tmux", browserTracking = mouseOn, codexLaunch } = opts;
   h.term.buffer.active.type = alt ? "alternate" : "normal";
   h.term.modes.mouseTrackingMode = browserTracking ? "any" : "none";
   const flag = mouseOn ? 1 : 0;
-  h.mod.applyPaneState(h.mod.parsePaneState(`__LTSTATE__ mux=${mux} alt=${Number(alt)} any=${flag} btn=0 std=0 sgr=${flag} cx=0 cy=0 cmd=${cmd}`));
+  const launchFlag = codexLaunch === undefined ? "" : ` codex_launch=${Number(codexLaunch)}`;
+  const state = h.mod.parsePaneState(`__LTSTATE__ mux=${mux} alt=${Number(alt)} any=${flag} btn=0 std=0 sgr=${flag} cx=0 cy=0${launchFlag} cmd=${cmd}`);
+  h.mod.applyPaneState(state);
 }
 
 t("코덱스 전체 화면에서 추적이 꺼진 경우 휠로 대화 페이지를 넘긴다", async () => {
@@ -1289,6 +1291,54 @@ t("윈도우 코덱스의 하위 Git 프로세스가 보고돼도 휠은 코덱�
     assert.equal(h.term._wheelHandler(event), false);
   }
   assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M", "\x1b[<64;1;1M"]);
+});
+
+t("윈도우 코덱스 보조 프로세스가 보고돼도 휠로 대화를 스크롤한다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  const up = { deltaY: -1, deltaMode: 1 };
+  const down = { deltaY: 1, deltaMode: 1 };
+  const psmux = { mux: "psmux", mouseOn: true, browserTracking: false };
+
+  wheelPane(h, "codex-code-mode-host.exe", psmux);
+  assert.equal(h.term._wheelHandler(up), true, "코덱스 프로필이 확인되기 전");
+  h.mod.__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
+  assert.equal(h.term._wheelHandler(up), false);
+  assert.equal(h.term._wheelHandler(down), false);
+
+  wheelPane(h, "codex-code-mode-host", { ...psmux, mouseOn: false });
+  assert.equal(h.term._wheelHandler(up), false);
+  assert.equal(h.term._wheelHandler(down), false);
+  assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M", "\x1b[<65;1;1M", "\x1b[5~", "\x1b[6~"]);
+});
+
+t("윈도우 코덱스 전체 화면에서 도구 프로세스가 바뀌어도 휠로 대화를 스크롤한다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  h.mod.__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
+  const up = { deltaY: -1, deltaMode: 1 };
+  const down = { deltaY: 1, deltaMode: 1 };
+  const psmux = { mux: "psmux", mouseOn: true, browserTracking: false };
+
+  wheelPane(h, "node", { ...psmux, codexLaunch: false });
+  assert.equal(h.term._wheelHandler(up), true, "Node로 시작한 다른 전체 화면은 그대로 둔다");
+  wheelPane(h, "node", { ...psmux, codexLaunch: true, alt: false });
+  assert.equal(h.term._wheelHandler(up), false, "일반 화면은 로컬 스크롤을 쓴다");
+
+  for (const command of ["node", "powershell", "tmux"]) {
+    wheelPane(h, command, { ...psmux, codexLaunch: true });
+    assert.equal(h.term._wheelHandler(up), false, command);
+    assert.equal(h.term._wheelHandler(down), false, command);
+  }
+  wheelPane(h, "node", { ...psmux, mouseOn: false, codexLaunch: true });
+  assert.equal(h.term._wheelHandler(up), false);
+  assert.equal(h.term._wheelHandler(down), false);
+  assert.deepEqual(h.inputs(), [
+    "\x1b[<64;1;1M", "\x1b[<65;1;1M",
+    "\x1b[<64;1;1M", "\x1b[<65;1;1M",
+    "\x1b[<64;1;1M", "\x1b[<65;1;1M",
+    "\x1b[5~", "\x1b[6~",
+  ]);
 });
 
 t("화면 상태가 없을 때와 일반 화면, 다른 전체 화면 앱은 기존 휠 경로를 쓴다", async () => {

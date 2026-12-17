@@ -3,6 +3,7 @@
 // sleep 은 즉시-resolve, now 는 결정적 fake clock 을 주입해 실시간 대기 0 으로 돌린다.
 import assert from "node:assert/strict";
 import { drivePollProvision, nodeProjectCreatePlan, type ProvisionStatus } from "./provision-remote.js";
+import { canRelabel, openingLabelSource } from "../sessions/session-label-source.js";
 
 let pass = 0;
 const ok = (n: string) => { pass++; console.log(`ok  ${n}`); };
@@ -20,6 +21,38 @@ const sleep = async (_ms: number): Promise<void> => {};
   assert.equal(legacy.createInput.initialPrompt, "첫 지시", "구 노드는 종전 create 주입으로 호환한다");
   assert.equal(legacy.deferredPrompt, null);
   ok("0 새 노드 첫 지시를 DB 바인딩 뒤로 지연");
+}
+
+{
+  const initialPrompt = "  사이드바 제목을\n고쳐 줘. 다음 문장도 원문 그대로 보낸다.";
+  const input = { kind: "human" as const, label: " ", rootKey: "shared", subpath: "project/6438", harness: "codex", flags: {}, autoApprove: false, initialPrompt };
+  for (const deferred of [true, false]) {
+    const { createInput: c, deferredPrompt } = nodeProjectCreatePlan(input, deferred);
+    assert.equal(c.label, "사이드바 제목을 고쳐 줘");
+    assert.equal(c.labelSource, "rule");
+    assert.equal(canRelabel(openingLabelSource(c.label, c.label, "box-test", c.labelSource), "agent"), true);
+    assert.deepEqual([c.initialPrompt, deferredPrompt], deferred ? [undefined, initialPrompt] : [initialPrompt, null]);
+  }
+  assert.equal(input.label, " ");
+  const manual = nodeProjectCreatePlan({ ...input, label: "직접 지은 이름" }, true).createInput;
+  assert.equal(manual.label, "직접 지은 이름");
+  assert.equal(canRelabel(openingLabelSource(manual.label, manual.label, "box-test", manual.labelSource), "agent"), false);
+  const carried = nodeProjectCreatePlan({ ...input, label: "기존 제목", labelSource: "agent" }, true).createInput;
+  assert.deepEqual([carried.label, carried.labelSource], ["기존 제목", "agent"]);
+  for (const skip of [{ initialPrompt: undefined }, { initialPrompt: "   " }, { initialPrompt: "!?!" }, { kind: "app" as const }, { harness: "shell" }, { incognito: true }]) {
+    const { createInput } = nodeProjectCreatePlan({ ...input, ...skip }, true);
+    assert.equal(createInput.label.trim(), "");
+    assert.equal(createInput.labelSource, undefined);
+  }
+  for (const n of [28, 29]) {
+    const { createInput } = nodeProjectCreatePlan({ ...input, initialPrompt: "가".repeat(n) }, true);
+    assert.equal(createInput.label, n === 28 ? "가".repeat(28) : "가".repeat(27) + "…");
+  }
+  const secretLike = "lvk_" + "x".repeat(40);
+  const masked = nodeProjectCreatePlan({ ...input, initialPrompt: secretLike + " 연결 확인" }, true);
+  assert.equal(masked.createInput.label, "[REDACTED] 연결 확인");
+  assert.equal(masked.deferredPrompt, secretLike + " 연결 확인");
+  ok("0a 코덱스 노드 생성 시 지시 전달 시점과 무관하게 임시 이름을 먼저 지정하고 사람 이름은 보존한다");
 }
 
 // 호출마다 step 만큼 전진하는 결정적 시계. capMs 초과를 유도할 땐 step 을 크게 준다.

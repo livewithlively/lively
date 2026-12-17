@@ -68,7 +68,15 @@ export interface TabDialog {
   at: number;
 }
 
+export interface DockOptions {
+  /** 인증 중에는 다른 탭으로 옮겨도 입력값과 진행 상태를 잃지 않게 한다. */
+  keepAwake?: boolean;
+  /** 메일과 승인 링크 주소를 웹 칸에 저장하거나 다른 기기에 동기화하지 않는다. */
+  temporary?: boolean;
+}
+
 export interface BTab {
+  dockOptions?: DockOptions;
   key: string;
   view: any;                 // <webview>
   overlay: HTMLElement;      // webview 위에 같은 자리로 겹쳐 그리는 판(배율 알약·AI 표시) — 층 밖 요소는 webview 를 못 이긴다
@@ -113,7 +121,7 @@ export interface BTab {
 /**
  * 웹 칸 페이지가 새 탭으로 연 링크(#6305) — 셸의 곁칸(panes)이 받아 그 탭 옆에 새 웹 탭을 세운다. 받은 칸이 claimed 를 true 로 바꾼다.
  *  두 번 묻는다: exact(연 탭이 바로 그 칸에 붙어 있다 — 사람이 누른 그 자리)로 먼저, 아무도 안 받으면 같은 세션(memKey)을 보는 보이는 칸으로.
- *  그래도 아무도 안 받으면(세션 칸 밖의 탭 — 연결 도우미 · 'mcp') 종전대로 시스템 브라우저로 연다(openNewTabRequest).
+ *  그래도 아무도 안 받으면(연결 창에도 붙지 않은 탭 · 'mcp') 종전대로 시스템 브라우저로 연다(openNewTabRequest).
  */
 export interface TabOpenRequest {
   type: 'open';
@@ -198,6 +206,7 @@ export function storedUrls(): Record<string, string> {
   try { return JSON.parse(localStorage.getItem(WEB_URL_KEY) || '{}') || {}; } catch { return {}; }
 }
 export function rememberUrl(key: string, url: string): void {
+  if (tabs.get(key)?.dockOptions?.temporary) return;
   try {
     const m = storedUrls();
     if (m[key] === url) return;
@@ -271,7 +280,7 @@ function mountView(t: BTab, start: string, note = ''): void {
   const syncUrl = (): void => {
     try {
       const u = view.getURL();
-      if (u && u !== 'about:blank' && u !== t.url) { t.url = u; rememberUrl(key, u); }
+      if (u && u !== 'about:blank' && u !== t.url && getTab(key) === t) { t.url = u; rememberUrl(key, u); }
     } catch { /* 아직 안 붙었다 */ }
     try { t.title = view.getTitle() || t.title; } catch { /* noop */ }
     emit({ type: 'nav', key });
@@ -376,7 +385,8 @@ export function destroyTab(key: string, forget = false): void {
  *  남고 같은 번호로 다시 연 탭이 칸에 안 붙어 사람에게 안 보인다(#4993 격리 리뷰). 걸려 있던 부탁은 거절로 끝낸다.
  */
 export function blankTab(t: BTab): void {
-  if (t.handoff) { const h = t.handoff; t.handoff = null; h.resolve({ done: false, declined: true }); }
+  // 로그인 부탁이 걸린 탭을 비우면 가져오기 창도 원래 탭으로 돌아가야 한다.
+  if (t.handoff) { const h = t.handoff; cancelHandoff(t); h.resolve({ done: false, declined: true }); }
   try { const m = storedUrls(); delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); urlTouched(); } catch { /* noop */ }
   t.url = '';
   t.title = '';
@@ -397,10 +407,11 @@ export function blankTab(t: BTab): void {
  * @param scale 지금 배율(맞춤·고정) — 매 틀마다 읽는다(칸 폭이 바뀌면 맞춤 배율도 바뀐다)
  * @returns 자리를 놓는 함수(웹 칸이 세션을 갈아 끼우거나 사라질 때)
  */
-export function dockTab(key: string, anchor: HTMLElement, scale: () => number): () => void {
+export function dockTab(key: string, anchor: HTMLElement, scale: () => number, options?: DockOptions): () => void {
   const t = ensureTab(key);
   const id = ++anchorSeq;
   t.anchor = anchor;
+  t.dockOptions = options;
   t.anchorId = id;
   t.scale = scale;
   t.touchedAt = Date.now();
@@ -408,6 +419,7 @@ export function dockTab(key: string, anchor: HTMLElement, scale: () => number): 
   return () => {
     if (t.anchorId !== id) return;
     t.anchor = null;
+    t.dockOptions = undefined;
     t.anchorId = 0;
     park(t);
   };
@@ -612,6 +624,15 @@ function listenNewTabs(): void {
   newTabSub = b.subscribe((ev) => { openNewTabRequest(ev); });
 }
 
+// 웹 브라우저 앱도 같은 새 탭 알림을 받는다. 앱의 페이지는 세션 탭 목록과 주소 동기화에 넣지 않는다.
+type AppGuest = { getWebContentsId(): number };
+const appGuests = new Map<AppGuest, (url: string, background: boolean) => void>();
+export function registerAppGuest(view: AppGuest, open: (url: string, background: boolean) => void): () => void {
+  listenNewTabs();
+  appGuests.set(view, open);
+  return () => { appGuests.delete(view); };
+}
+
 /** 새 탭으로 열 주소 — http(s) 만(데스크톱이 이미 거른다 · 여기서도 못 박는다 — file: · javascript: 를 싣지 않게). 아니면 ''. */
 export function newTabUrl(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
@@ -623,14 +644,22 @@ export function newTabUrl(raw: unknown): string {
 }
 
 /**
- * 데스크톱이 넘긴 새 탭 요청 하나 — 연 탭을 찾아 셸의 곁칸에게 새 웹 탭을 세우게 한다(TabOpenRequest 를 두 번 — exact 먼저).
- * @returns 'tab' 곁칸이 받았다 · 'outside' 아무도 안 받아 시스템 브라우저로 넘겼다(연 탭을 못 찾은 것 포함) · '' 열 수 없는 주소라 버렸다
+ * 데스크톱이 넘긴 새 탭 요청을 연 쪽에서 처리한다. 앱은 자기 탭으로, 세션은 곁칸으로 보낸다.
+ * @returns 'tab' 앱 또는 곁칸이 받았다 · 'outside' 아무도 안 받아 시스템 브라우저로 넘겼다(연 탭을 못 찾은 것 포함) · '' 열 수 없는 주소라 버렸다
  */
 export function openNewTabRequest(raw: unknown): 'tab' | 'outside' | '' {
   const ev = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const url = newTabUrl(ev.url);
   if (!url) return '';
-  const from = tabOfGuest(Number(ev.guest) || 0);
+  const guest = Number(ev.guest) || 0;
+  if (guest) {
+    for (const [view, open] of appGuests) {
+      try { if (view.getWebContentsId() !== guest) continue; } catch { continue; } // 아직 붙지 않은 탭
+      open(url, ev.background === true);
+      return 'tab';
+    }
+  }
+  const from = tabOfGuest(guest);
   if (from) {
     const req: TabOpenRequest = {
       type: 'open', from: from.key, session: sessionOfKey(from.key), url, background: ev.background === true, exact: true, claimed: false,
@@ -787,7 +816,7 @@ function sweep(): void {
       //  사람의 칸 — 내리지 않는다(칸이 그 탭을 쥐고 있다). 오래 안 보이면 재우고, 다시 보이면 frame() 이 깨운다.
       if (!t.hiddenAt) t.hiddenAt = now;
       const aiRecent = t.aiAt > 0 && now - t.aiAt < AI_KEEP_MS;
-      if (!t.asleep && !aiRecent && !t.paused && now - t.hiddenAt >= SLEEP_AFTER_MS) sleepTab(t);
+      if (!t.dockOptions?.keepAwake && !t.asleep && !aiRecent && !t.paused && now - t.hiddenAt >= SLEEP_AFTER_MS) sleepTab(t);
       continue;
     }
     const keep = t.aiAt ? Math.max(DESTROY_AFTER_MS, AI_KEEP_MS - (now - t.aiAt)) : DESTROY_AFTER_MS;

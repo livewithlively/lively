@@ -47,7 +47,7 @@
   "rest": [
    "POST /api/ui/repos/discover"
   ],
-  "input_hash": "2c33cb6c1f905b2f"
+  "input_hash": "1f722c6fd69546bf"
  },
  {
   "name": "repo_check",
@@ -193,7 +193,7 @@
   "rest": [
    "POST /api/ui/domainmap/repo/create"
   ],
-  "input_hash": "9584ae03d2739f24"
+  "input_hash": "fc8aa71cfe604ad6"
  },
  {
   "name": "repo_rename",
@@ -1634,7 +1634,7 @@
   "rest": [
    "POST /api/ui/me/connect/open"
   ],
-  "input_hash": "791706bec1f0d9b4"
+  "input_hash": "f46738b51c02cc84"
  },
  {
   "name": "me_connect_close",
@@ -4033,7 +4033,7 @@
   "rest": [
    "GET /api/ui/cron"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "d475fa44592a915b"
  },
  {
   "name": "cron_set",
@@ -4043,7 +4043,7 @@
   "rest": [
    "POST /api/ui/cron"
   ],
-  "input_hash": "848fdb990f675fbc"
+  "input_hash": "fa955b9ff73a49b8"
  },
  {
   "name": "cron_delete",
@@ -5103,7 +5103,7 @@
   "rest": [
    "POST /api/ui/org/github/connect"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "ebb83a6e24e51e18"
  },
  {
   "name": "org_github_app_register",
@@ -5121,9 +5121,10 @@
   "mcp": false,
   "mutates": true,
   "rest": [
-   "POST /api/ui/org/github/oauth-complete"
+   "POST /api/ui/org/github/oauth-complete",
+   "POST /api/ui/org/github/oauth-selected"
   ],
-  "input_hash": "91c13448f6294c13"
+  "input_hash": "f85d97f0fdec6b4c"
  },
  {
   "name": "org_app_tools",
@@ -5163,7 +5164,7 @@
   "rest": [
    "POST /api/ui/org/figma/collect"
   ],
-  "input_hash": "26e355332def616d"
+  "input_hash": "63d6a5622d5efbe5"
  },
  {
   "name": "org_clickup_collect",
@@ -5183,7 +5184,7 @@
   "rest": [
    "POST /api/ui/org/clickup/collect"
   ],
-  "input_hash": "7be457c555b3532c"
+  "input_hash": "9abaa3164b878045"
  },
  {
   "name": "org_github_collect",
@@ -5203,7 +5204,7 @@
   "rest": [
    "POST /api/ui/org/github/collect"
   ],
-  "input_hash": "d32f2391669423cb"
+  "input_hash": "cb7f63448c0dc999"
  },
  {
   "name": "org_gitlab_collect",
@@ -5223,7 +5224,7 @@
   "rest": [
    "POST /api/ui/org/gitlab/collect"
   ],
-  "input_hash": "7fbb18feb3d790a5"
+  "input_hash": "472b2dcc9b5a9b2c"
  },
  {
   "name": "org_linear_collect",
@@ -5243,7 +5244,7 @@
   "rest": [
    "POST /api/ui/org/linear/collect"
   ],
-  "input_hash": "50798dbce4c3f367"
+  "input_hash": "d4d887e5ea677da1"
  },
  {
   "name": "org_linear_collect_connect",
@@ -5293,7 +5294,7 @@
   "rest": [
    "POST /api/ui/org/outlook/collect"
   ],
-  "input_hash": "67241d38485effa1"
+  "input_hash": "ff57455d467f2ca5"
  },
  {
   "name": "org_outlook_connect",
@@ -5343,7 +5344,7 @@
   "rest": [
    "POST /api/ui/org/zotero/collect"
   ],
-  "input_hash": "30d98aa6625ada69"
+  "input_hash": "40b080901544ab5b"
  },
  {
   "name": "org_google_collect",
@@ -7296,5 +7297,55 @@
    "GET /api/ui/record/scrum/slack"
   ],
   "input_hash": "b74c47872785ce21"
+ },
+ {
+  "name": "agile_slack_publish_settings",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/scrum/slack/publish"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "agile_slack_publish_settings_set",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/scrum/slack/publish/settings"
+  ],
+  "input_hash": "fabe123b2d3107d5"
+ },
+ {
+  "name": "agile_slack_publish",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/scrum/slack/publish"
+  ],
+  "input_hash": "1a907dd8fe13d841"
+ },
+ {
+  "name": "agile_slack_publish_status",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/scrum/slack/publish/status"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "agile_slack_publish_resolve",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/scrum/slack/publish/resolve"
+  ],
+  "input_hash": "6e7bd7bbd1219668"
  }
 ]

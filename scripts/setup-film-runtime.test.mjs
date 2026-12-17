@@ -1,291 +1,165 @@
-#!/usr/bin/env node
-// 처음 설정의 설치 영상(web/v2/setup-film.ts)이 실제로 하는 일 — 헤드리스 크롬에서 돌린다.
-//  판정(무엇을 말할까 · 닫아도 되나)은 src/v6/setup-film.test.ts 가 표로 본다. 여기는 창을 세워 **부작용**을 잰다 —
-//  영상 아래 줄 · ✕/Esc/바깥이 막히나 · 안내 창 · 닫을 때 나가는 표식 · 앱의 준비를 듣고 놓나(다리의 구독 수) · 구석 줄.
-//
-//  원준 2026-12-14 «노드 연결하는 도중에 모달 대신 영상 · 설치가 끝나야 닫을 수 있게 · n/3 진행이 실시간으로 ·
-//   설치 중에 X 를 누르면 조금만 더 기다려 달라는 안내».
-//
-// ── 엣지 표 ──
-//   F1 ★ 앱 · 영상을 안 본 사람 · 준비 중 — 영상 창(기초 영상)이 뜨고 아래 줄이 1/3 · 막대 3칸
-//   F2 ★ 준비 중 ✕ · Esc · 바깥 — 닫히지 않고 «아직 설치 중이에요» 안내 · 표식 없음 · [확인] 뒤에도 영상은 그대로
-//   F3 ★ 걸음이 나아가면 2/3 · 3/3 — 끝나면 떠 있던 안내가 저절로 걷히고 ✕ 로 닫힌다 · 표식 welcome_film_seen 1번 · 다시 볼 곳 알림 · 듣기를 놓는다
-//   F4 ★ 실패 — 가두지 않는다: 다시 할 곳을 말하고 닫힌다
-//   F5 앱의 답이 아직 없다 — 잠깐 막고, 15초가 지나면 열어 준다
-//   F6 ★ 10분 넘게 도는 준비 — 열어 준다 · 닫으면 구석 줄로 남는다
-//   F7 진행을 못 읽는 옛 앱(computer 다리 없음) — 영상은 뜨고 바로 닫힌다
-//   F8 다른 영상 창이 이미 떠 있다 — 새로 열지 않고 듣기를 놓는다(구독이 새지 않는다)
-//   F9 ★ 닫기를 막는 창 — 뒤 화면은 inert(누르기 · Tab 불가), 닫으면 되돌린다(원래 inert 였던 것은 그대로) · 영상 위에 뜬 대화창이 있으면 Esc 는 그 창의 것
-//   F10 ★ 준비가 시작되기 전에 닫았다 — 뒤늦게 시작하면 구석 줄에 보인다
-//   C1 ★ 이미 본 사람 — 영상 없음 · 준비가 돌 때만 구석 줄 · 끝나면 4초 뒤 걷히며 듣기를 놓는다
-//   C2 프로필을 못 읽었다 — 아무것도 띄우지 않고 듣지 않는다
-//   C3 프로필을 읽는 사이 처음 설정을 떠났다 — 영상을 띄우지 않는다
-//   C4 브라우저(앱 아님) — 아무것도 띄우지 않고 프로필도 묻지 않는다
-//
-// fail-first: `SRC_ROOT=<다른 트리>` 로 그 트리의 web/ 를 물린다.
-import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import path from "node:path";
-import { buildSync } from "esbuild";
-import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
-const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
-
-let pass = 0, fail = 0;
-const t = (name, fn) => {
-  try { fn(); pass++; console.log(`ok  ${name}`); }
-  catch (e) { fail++; console.log(`FAIL ${name}\n     ${String(e.message).split("\n").slice(0, 6).join("\n     ")}`); }
-};
-
+// Exercise the existing film and three-step footer. AI setup belongs only to the import page.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { buildSync } from 'esbuild';
+import { dumpDom, findChrome, readOut } from './headless-chrome.mjs';
+const root = process.env.SRC_ROOT || process.cwd();
 const chrome = findChrome();
-if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
-const CSS = ["01-base.css", "03-components.css", "41-onboarding.css", "59-setup-film.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
-const bundle = buildSync({
-  stdin: { contents: "export * from './web/v2/setup-film.ts';", resolveDir: ROOT, loader: "ts" },
-  bundle: true, format: "iife", globalName: "SF", write: false, platform: "browser", target: "es2020", logLevel: "silent",
-}).outputFiles[0].text;
-
-async function PAGE_MAIN() {
-  const R = {};
-  const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
-  const J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
-  const calls = [];
-  let liv = {}; let livFail = false; let onRead = null;
-  window.fetch = async (url, init) => {
-    const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
-    calls.push({ p, post, body: post ? String(init.body || "") : "" });
-    if (p === "/api/ui/me/liv-profile" && !post) { if (onRead) onRead(); return livFail ? J({ error: "x" }, 500) : J(liv); }
-    return J({ ok: true });
+if (!chrome) { console.log('skip Chrome unavailable (set CHROME_BIN)'); process.exit(0); }
+const source = process.env.SETUP_FILM_SOURCE;
+const bundle = buildSync({ stdin: { contents: source ? readFileSync(source, 'utf8') : "export * from './web/v2/setup-film.ts';", resolveDir: source ? path.join(root, 'web/v2') : root, loader: 'ts' }, bundle: true, format: 'iife', globalName: 'SF', write: false }).outputFiles[0].text;
+async function run() {
+  const results = [], calls = [];
+  const check = (name, pass) => { results.push({ name, pass: !!pass }); if (!pass) throw new Error(name); };
+  const sleep = () => new Promise((r) => setTimeout(r, 40));
+  const nativeSet = window.setTimeout.bind(window), nativeClear = window.clearTimeout.bind(window);
+  let now = Date.now(), id = 1_000_000; const timers = new Map(); Date.now = () => now;
+  window.setTimeout = (fn, ms = 0) => { if (ms < 2000) return nativeSet(fn, ms); const n = id++; timers.set(n, { fn, at: now + ms, every: 0 }); return n; };
+  window.setInterval = (fn, ms) => { const n = id++; timers.set(n, { fn, at: now + ms, every: ms }); return n; };
+  window.clearTimeout = window.clearInterval = (n) => { timers.delete(n); nativeClear(n); };
+  const advance = async (ms) => {
+    const until = now + ms;
+    for (;;) { const entry = [...timers].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at)[0]; if (!entry) break;
+      const [n, t] = entry; now = t.at; if (t.every) t.at += t.every; else timers.delete(n); t.fn(); for (let i = 0; i < 20; i++) await Promise.resolve(); }
+    now = until;
   };
-  const posts = () => calls.filter((c) => c.post && c.p === "/api/ui/me/liv-profile").map((c) => JSON.parse(c.body));
-  const gets = () => calls.filter((c) => !c.post && c.p === "/api/ui/me/liv-profile").length;
-  localStorage.setItem("lively_ui_token", "t");
-  location.hash = "#/welcome";
-  const fresh = () => (new Function(document.getElementById("src").textContent + "\n;return SF;"))();
-  const mkBridge = (o) => {
-    const B = { ch: new Set(), pr: new Set(), st: { busy: (o && o.busy) || null } };
-    B.api = { state: () => (o && o.silent ? new Promise(() => {}) : Promise.resolve(B.st)), onChange: (cb) => { B.ch.add(cb); return () => { B.ch.delete(cb); }; }, onProgress: (cb) => { B.pr.add(cb); return () => { B.pr.delete(cb); }; } };
-    B.change = (busy) => { B.st = { busy }; B.ch.forEach((f) => f(B.st)); };
-    B.prog = (step, text) => B.pr.forEach((f) => f({ step, text }));
-    B.n = () => B.ch.size + B.pr.size;
-    return B;
-  };
+  const freshModule = () => (new Function(document.getElementById('source').textContent + '\n;return SF;'))();
   const q = (s) => document.querySelector(s);
-  const text = (s) => { const n = q(s); return n && !n.hidden ? n.textContent.trim() : ""; };
-  const shown = (s) => { const n = q(s); return !!n && !n.hidden && getComputedStyle(n).display !== "none"; };
-  const look = () => ({
-    film: !!q(".wf-modal"), src: q(".wf-modal video")?.getAttribute("src") || null,
-    line: shown(".wf-modal .sf-prep") ? text(".wf-modal .sf-prep-t") : "", aside: text(".wf-modal .sf-prep-s"),
-    kind: q(".wf-modal .sf-prep")?.dataset.kind || "", bar: Array.from(document.querySelectorAll(".wf-modal .sf-prep-bar i")).map((i) => i.dataset.s),
-    notice: q(".wf-remind-t")?.textContent || "",
-  });
-  const esc = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-  const reset = () => { document.querySelectorAll(".wf-modal, .wf-remind, .sf-chip").forEach((n) => n.remove()); localStorage.removeItem("lv:film-remind-seen"); calls.length = 0; };
+  const film = () => !!q('.wf-modal');
+  const line = () => q('.sf-prep-t')?.textContent || '';
+  const dismiss = () => q('.wf-remind button')?.click();
+  const base = () => ({ appVersion: 'test', cli: { found: false }, setup: { done: false }, tools: [], node: {}, gatewayUrl: location.origin, busy: 'tool-install' });
+  const ready = () => ({ ...base(), cli: { found: true }, setup: { done: true }, node: { id: 'new-mac', running: true, connected: true }, busy: null });
+  let profile = { welcome_film_seen_at: 'seen-on-other-computer' }, profileFail = false, profilePending = null, aiCalls = 0, nodeCalls = 0;
+  window.fetch = async (url, init) => {
+    const p = new URL(String(url), location.href).pathname; calls.push({ p, method: init?.method || 'GET' });
+    if (p === '/api/ui/me/liv-profile') { if (profilePending && !init?.method) return profilePending; return new Response(JSON.stringify(profileFail ? { error: 'unavailable' } : profile), { status: profileFail ? 500 : 200, headers: { 'content-type': 'application/json' } }); }
+    return new Response('{}', { headers: { 'content-type': 'application/json' } });
+  };
+  localStorage.setItem('lively_ui_token', 'test'); localStorage.setItem('lv:film-remind-seen', '1');
+  const bridge = () => {
+    const b = { value: base(), changes: new Set(), progress: new Set(), next: null, fail: false, failNode: true };
+    b.emit = (s) => { b.value = s; b.changes.forEach((f) => f(s)); };
+    b.step = (step, status) => b.progress.forEach((f) => f({ step, text: `${step} — ${status}` }));
+    b.api = { state: async () => { if (b.next) { const n = b.next; b.next = null; return n; } if (b.fail) throw new Error('offline'); return b.value; },
+      onChange: (f) => { b.changes.add(f); return () => b.changes.delete(f); }, onProgress: (f) => { b.progress.add(f); return () => b.progress.delete(f); },
+      nodeStart: async () => { nodeCalls++; if (b.failNode) return { ok: false }; b.emit(ready()); return { ok: true }; },
+      setupApply: async () => { aiCalls++; throw new Error('must stay in import'); }, aiTool: async () => { aiCalls++; throw new Error('must stay in import'); } };
+    return b;
+  };
+  const finish = async (b) => { b.step('node', '완료'); b.emit(ready()); await sleep(); dismiss(); q('.wf-close')?.click(); await sleep(); dismiss(); };
 
-  // F1 · F2 · F3
-  {
-    const B = mkBridge({ busy: "tool-install" }); window.livelyDesktop = { computer: B.api }; liv = {};
-    const SF = fresh();
-    await SF.maybeOpenSetupFilm(); await sleep(60);
-    R.f1 = look();
-    R.f1head = { el: !!q(".wf-modal .wf-head"), words: /이렇게 생겼어요|1분 40초/.test(q(".wf-modal")?.textContent || ""), first: !!q(".wf-modal.wf-first") };
-    q(".wf-close")?.click(); await sleep(30);
-    R.f2 = { x: look(), posts: posts().length };
-    q(".wf-remind-ok")?.click(); await sleep(20);
-    R.f2.afterOk = look();
-    esc(); await sleep(30); R.f2.esc = look(); q(".wf-remind-ok")?.click(); await sleep(20);
-    q(".wf-modal")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(30);
-    R.f2.back = look(); R.f2.posts2 = posts().length;
-    B.prog("cli", "라이블리 명령어 — 완료"); B.prog("workroot", "작업 폴더 — 진행 중"); await sleep(20);
-    R.f3 = { two: look() };
-    B.prog("workroot", "작업 폴더 — 완료"); B.prog("node", "이 컴퓨터 — 진행 중"); await sleep(20);
-    R.f3.three = look();
-    //  안내를 띄워 둔 채 설치가 끝난다
-    q(".wf-close")?.click(); await sleep(20);
-    R.f3.asked = look().notice;
-    B.prog("node", "이 컴퓨터 — 완료"); B.change(null); await sleep(30);
-    R.f3.done = look();
-    q(".wf-close")?.click(); await sleep(40);
-    R.f3.after = { film: !!q(".wf-modal"), posts: posts(), notice: q(".wf-remind-t")?.textContent || "", subs: B.n(), chip: !!q(".sf-chip") };
-    reset();
+  window.livelyDesktop = undefined; const before = calls.filter((c) => c.p === '/api/ui/me/liv-profile').length;
+  await freshModule().maybeOpenSetupFilm(); check('browser has no preparation film or profile query', !film() && before === calls.filter((c) => c.p === '/api/ui/me/liv-profile').length);
+
+  let b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/s/current';
+  await freshModule().maybeOpenSetupFilm(true);
+  check('workspace switch skips setup even with stale installation state', !film() && b.changes.size === 0 && !calls.some((c) => c.p === '/api/ui/me/liv-profile'));
+  for (const value of [
+    { ...ready(), gatewayUrl: 'https://other.example' },
+    { ...ready(), node: { running: true, connected: null } },
+    { ...ready(), node: { id: 'existing', running: false, connected: false } },
+    { ...ready(), cli: { found: true, outdated: true }, setup: { done: false } },
+  ]) {
+    b.value = value;
+    await freshModule().maybeOpenSetupFilm();
+    check('installed computer never enters setup on uncertain connection or workspace mismatch', !film() && b.changes.size === 0 && nodeCalls === 0 && location.hash === '#/s/current');
   }
-  // F4 — 실패
-  {
-    const B = mkBridge({ busy: "tool-install" }); window.livelyDesktop = { computer: B.api };
-    const SF = fresh(); SF.openSetupFilm(); await sleep(40);
-    B.prog("workroot", "작업 폴더 — 실패: 권한"); await sleep(20);
-    R.f4 = { a: look() };
-    q(".wf-close")?.click(); await sleep(30);
-    R.f4.closed = !q(".wf-modal"); R.f4.posts = posts().length; R.f4.subs = B.n(); R.f4.chip = !!q(".sf-chip");
-    reset();
-  }
-  // F5 — 앱의 답이 없다
-  {
-    const B = mkBridge({ silent: true }); window.livelyDesktop = { computer: B.api };
-    const SF = fresh(); SF.openSetupFilm(); await sleep(40);
-    q(".wf-close")?.click(); await sleep(20);
-    R.f5 = { blocked: !!q(".wf-modal"), notice: q(".wf-remind-t")?.textContent || "" };
-    await sleep(15200);
-    R.f5.noticeAfter = q(".wf-remind-t")?.textContent || "";
-    q(".wf-close")?.click(); await sleep(30);
-    R.f5.closed = !q(".wf-modal");
-    reset();
-  }
-  // F6 — 너무 오래
-  {
-    const B = mkBridge({ busy: "tool-install" }); window.livelyDesktop = { computer: B.api };
-    const SF = fresh(); SF.openSetupFilm(); await sleep(40);
-    await sleep(10 * 60000 + 500);
-    R.f6 = { a: look() };
-    q(".wf-close")?.click(); await sleep(40);
-    R.f6.closed = !q(".wf-modal"); R.f6.chip = shown(".sf-chip") ? text(".sf-chip .sf-prep-t") : ""; R.f6.subs = B.n();
-    B.prog("node", "이 컴퓨터 — 완료"); B.change(null); await sleep(4300);
-    R.f6.end = { chip: !!q(".sf-chip"), subs: B.n() };
-    reset();
-  }
-  // F7 — 옛 앱
-  {
-    window.livelyDesktop = {};
-    const SF = fresh(); SF.openSetupFilm(); await sleep(40);
-    R.f7 = { a: look() };
-    q(".wf-close")?.click(); await sleep(30);
-    R.f7.closed = !q(".wf-modal");
-    reset();
-  }
-  // F8 — 다른 영상 창이 떠 있다
-  {
-    const other = document.createElement("div"); other.className = "wf-modal"; document.body.appendChild(other);
-    const B = mkBridge({ busy: "tool-install" }); window.livelyDesktop = { computer: B.api };
-    const SF = fresh(); const opened = SF.openSetupFilm(); await sleep(40);
-    R.f8 = { opened, windows: document.querySelectorAll(".wf-modal").length, subs: B.n() };
-    reset();
-  }
-  // F9 — 뒤 화면 잠금 · 위에 뜬 대화창
-  {
-    const root = document.getElementById("root"); const was = document.createElement("div"); was.id = "was-inert"; was.inert = true; document.body.appendChild(was);
-    const behind = document.createElement("button"); behind.textContent = "뒤 단추"; root.appendChild(behind);
-    const B = mkBridge({ busy: "tool-install" }); window.livelyDesktop = { computer: B.api };
-    const SF = fresh(); SF.openSetupFilm(); await sleep(40);
-    behind.focus();
-    R.f9 = { rootInert: root.inert, reached: document.activeElement === behind };
-    const dlg = document.createElement("div"); dlg.className = "ov-back"; document.body.appendChild(dlg);
-    esc(); await sleep(30);
-    R.f9.escWithDialog = { notice: q(".wf-remind-t")?.textContent || "", dialogInert: dlg.inert };
-    dlg.remove();
-    B.prog("node", "이 컴퓨터 — 완료"); B.change(null); await sleep(30);
-    q(".wf-close")?.click(); await sleep(40);
-    R.f9.after = { film: !!q(".wf-modal"), rootInert: root.inert, wasInert: was.inert };
-    was.remove(); behind.remove(); reset();
-  }
-  // F10 — 준비가 늦게 시작한다
-  {
-    const B = mkBridge({}); window.livelyDesktop = { computer: B.api };
-    const SF = fresh(); SF.openSetupFilm(); await sleep(40);
-    q(".wf-close")?.click(); await sleep(40);
-    R.f10 = { closed: !q(".wf-modal"), idle: shown(".sf-chip") };
-    B.change("tool-install"); await sleep(30);
-    R.f10.run = shown(".sf-chip") ? text(".sf-chip .sf-prep-t") : "";
-    B.prog("cli", "라이블리 명령어 — 완료"); B.change(null); await sleep(4400);
-    R.f10.end = { chip: !!q(".sf-chip"), subs: B.n() };
-    reset();
-  }
-  // C1 — 이미 본 사람
-  {
-    const B = mkBridge({}); window.livelyDesktop = { computer: B.api }; liv = { welcome_film_seen_at: "2026-12-14T00:00:00Z" };
-    const SF = fresh(); await SF.maybeOpenSetupFilm(); await sleep(60);
-    R.c1 = { film: !!q(".wf-modal"), idle: shown(".sf-chip") };
-    B.change("tool-install"); await sleep(20);
-    R.c1.run = shown(".sf-chip") ? text(".sf-chip .sf-prep-t") : "";
-    B.prog("cli", "라이블리 명령어 — 완료"); B.prog("node", "이 컴퓨터 — 완료"); B.change(null); await sleep(30);
-    R.c1.done = text(".sf-chip .sf-prep-t");
-    await sleep(4300);
-    R.c1.end = { chip: !!q(".sf-chip"), subs: B.n() };
-    reset();
-  }
-  // C2 — 프로필을 못 읽음
-  {
-    const B = mkBridge({ busy: "tool-install" }); window.livelyDesktop = { computer: B.api }; liv = {}; livFail = true;
-    const SF = fresh(); await SF.maybeOpenSetupFilm(); await sleep(60);
-    R.c2 = { film: !!q(".wf-modal"), chip: !!q(".sf-chip"), subs: B.n() };
-    livFail = false; reset();
-  }
-  // C3 — 읽는 사이 떠났다
-  {
-    const B = mkBridge({ busy: "tool-install" }); window.livelyDesktop = { computer: B.api }; liv = {};
-    onRead = () => { location.hash = "#/"; };
-    const SF = fresh(); await SF.maybeOpenSetupFilm(); await sleep(60);
-    R.c3 = { film: !!q(".wf-modal"), subs: B.n() };
-    onRead = null; location.hash = "#/welcome"; reset();
-  }
-  // C4 — 브라우저
-  {
-    window.livelyDesktop = undefined; liv = {};
-    const SF = fresh(); await SF.maybeOpenSetupFilm(); await sleep(60);
-    R.c4 = { film: !!q(".wf-modal"), chip: !!q(".sf-chip"), gets: gets() };
-  }
-  document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
+  profile = {};
+  b.value = { ...ready(), gatewayUrl: 'https://other.example' };
+  await freshModule().maybeOpenSetupFilm();
+  check('new profile on a different workspace never opens a film or reconnects', !film() && nodeCalls === 0);
+  profile = { welcome_film_seen_at: 'seen-on-other-computer' };
+  b.next = new Promise(() => {});
+  await freshModule().maybeOpenSetupFilm();
+  check('slow initial status does not lock an existing workspace', !film() && b.changes.size === 0 && b.progress.size === 0);
+  b.fail = true; await freshModule().maybeOpenSetupFilm();
+  check('initial status failure does not start setup', !film() && b.changes.size === 0);
+  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
+  await freshModule().maybeOpenSetupFilm(); await sleep();
+  check('seen account on new computer uses original film over home', film() && !!q('.wf-modal video') && !q('.ds-screen') && line().includes('1/3'));
+  check('workspace stays locked behind the original modal', document.getElementById('v2-root').inert);
+  q('.wf-close').click(); await sleep(); check('X before readiness is blocked with existing wait notice', film() && !!q('.wf-remind')); dismiss();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(); check('Escape cannot bypass preparation', film() && !!q('.wf-remind')); dismiss();
+  q('.wf-modal').click(); await sleep(); check('backdrop cannot bypass preparation', film()); dismiss();
+  b.step('cli', '완료'); b.step('workroot', '진행 중');
+  check('existing footer reports 2/3 workroot and exactly three segments', line().includes('2/3') && document.querySelectorAll('.sf-prep-bar i').length === 3);
+  b.step('workroot', '완료'); b.step('node', '진행 중'); check('existing footer advances to 3/3 node connection', line().includes('3/3'));
+  b.step('node', '완료'); b.emit({ ...ready(), node: { id: 'new-mac', running: true, connected: false } });
+  q('.wf-close').click(); await sleep(); check('a completed progress event cannot replace actual node connection', film()); dismiss();
+  await advance(29_999); q('.wf-close').click(); await sleep(); check('normal first installation still waits briefly', film()); dismiss();
+  await advance(1); q('.wf-close').click(); await sleep();
+  check('stalled 3/3 releases the workspace after 30 seconds without completing setup', !film() && !document.getElementById('v2-root').inert && b.changes.size === 0 && !calls.some((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST') && location.hash === '#/');
+  b = bridge(); window.livelyDesktop = { computer: b.api };
+  await freshModule().maybeOpenSetupFilm();
+  await finish(b);
+  check('node readiness closes film without any Codex or Claude installed', !film() && aiCalls === 0);
+  check('returning new computer continues in existing import AI section', location.hash === '#/connect/ai');
+  check('closing releases listeners, polling and workspace lock', b.changes.size === 0 && b.progress.size === 0 && !document.getElementById('v2-root').inert);
+
+  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/welcome'; profile = {};
+  await freshModule().maybeOpenSetupFilm(); b.step('node', '실패'); await sleep();
+  check('failure stays in same video with status footer and retry', film() && q('.sf-prep').dataset.kind === 'fail' && !q('.sf-retry').hidden); dismiss();
+  b.step('node', '완료'); b.emit({ ...ready(), node: { id: 'new-mac', running: false, connected: false } }); q('.sf-retry').click(); await sleep();
+  check('reconnect failure keeps the film and uses nodeStart only', film() && nodeCalls === 1 && aiCalls === 0);
+  b.failNode = false; q('.sf-retry').click(); await sleep(); await finish(b);
+  check('new-account import onboarding route is preserved', !film() && location.hash === '#/welcome' && nodeCalls === 2);
+
+  b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
+  b.step('cli', '실패'); b.step('node', '실패'); b.emit(ready()); await sleep();
+  check('a verified recovery snapshot clears stale CLI and node failures', q('.sf-prep').dataset.kind === 'done');
+  q('.wf-close').click(); await sleep(); check('recovered connection can close without another installation or progress event', !film());
+
+  b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
+  b.step('workroot', '실패'); b.step('cli', '진행 중'); b.emit(ready());
+  check('CLI restart cannot erase an unverified workroot failure', q('.sf-prep').dataset.kind === 'fail');
+  b.step('workroot', '진행 중'); await sleep();
+  check('workroot retry stays unverified until its own success event', film() && q('.sf-prep').dataset.kind === 'fail');
+  b.step('workroot', '완료'); q('.wf-close').click(); await sleep();
+  check('workroot success releases its own failure and permits closing', !film());
+
+  b = bridge(); window.livelyDesktop = { computer: b.api }; profileFail = true; location.hash = '#/s/deep-link';
+  await freshModule().maybeOpenSetupFilm(); check('failed profile read cannot hide preparation on a deep link', film());
+  const posts = () => calls.filter((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST').length;
+  const beforeFailure = posts();
+  b.fail = true; await advance(2000); await sleep(); q('.wf-close').click(); await sleep();
+  check('failed state query allows closing without recording completion', !film() && b.progress.size === 0 && posts() === beforeFailure);
+  profileFail = false;
+  check('dismissing setup preserves an explicitly opened session', location.hash === '#/s/deep-link');
+  b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
+  b.next = new Promise(() => {}); await advance(17_000); await sleep();
+  q('.wf-modal').click(); await sleep();
+  check('unresponsive state query lets the user dismiss without marking seen', !film() && posts() === beforeFailure && !b.changes.size);
+  b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
+  b.step('cli', '실패'); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep();
+  check('installation error allows immediate Escape without marking seen', !film() && posts() === beforeFailure && b.changes.size === 0);
+
+  b = bridge(); b.value = ready(); window.livelyDesktop = { computer: b.api }; profile = { welcome_film_seen_at: 'already-seen' };
+  const oldRoute = location.hash; await freshModule().maybeOpenSetupFilm(); check('prepared seen computer has no repeated film or route change', !film() && oldRoute === location.hash && b.changes.size === 0);
+  profilePending = new Promise(() => {}); await freshModule().maybeOpenSetupFilm();
+  check('unavailable profile cannot leave a prepared computer in a blank boot', !film() && b.changes.size === 0); profilePending = null;
+  let resolveProfile; profilePending = new Promise((r) => { resolveProfile = r; }); const opening = freshModule().maybeOpenSetupFilm(); await sleep();
+  b.emit({ ...ready(), node: { id: 'new-mac', running: true, connected: false } });
+  resolveProfile(new Response(JSON.stringify(profile), { headers: { 'content-type': 'application/json' } })); await opening;
+  check('disconnect while reading film history never opens installation', !film() && !b.changes.size); profilePending = null; b.emit(ready());
+  profile = {}; await freshModule().maybeOpenSetupFilm(); check('unseen profile still receives the original welcome film', film() && !q('.sf-prep'));
+  b.emit(base()); q('.wf-close').click(); await sleep();
+  check('welcome film remains dismissible even if connection drops', !film() && !b.progress.size);
+
+  b = bridge(); window.livelyDesktop = { computer: b.api }; profile = {}; await freshModule().maybeOpenSetupFilm();
+  q('video').dispatchEvent(new Event('error')); check('video load failure leaves preparation footer visible and locked', film() && !!q('.sf-prep') && !q('.wf-note').hidden); await finish(b);
+
+  b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm(); b.emit(ready());
+  let resolveStale; b.next = new Promise((r) => { resolveStale = r; }); await advance(2000); q('.wf-close').click();
+  b.emit({ ...ready(), node: { id: 'new-mac', running: false, connected: false } }); resolveStale(ready()); await sleep();
+  check('fresh close verification rejects late healthy state after disconnect', film()); dismiss(); await finish(b);
+  check('all film scenarios leave AI installation and login untouched', aiCalls === 0);
+  document.getElementById('out').textContent = JSON.stringify(results) + 'ENDRESULT';
 }
-
-const page = `<!doctype html><meta charset="utf-8">
-${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
-<div id="root"></div><div id="toasts"></div><pre id="out"></pre>
-<script type="text/plain" id="src">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
-<script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
-const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "setup-film-", virtualTimeBudget: 1200000, timeoutMs: 240000, args: ["--window-size=1200,900"], copy: CSS });
-const res = readOut(dom);
-assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
-const R = JSON.parse(res.text);
-assert.ok(!R.fatal, R.fatal);
-
-const NOTICE = "아직 설치 중이에요";
-t("F1 ★ 앱 · 처음 · 준비 중 — 영상 창 아래에 1/3 과 막대 3칸", () => {
-  assert.deepEqual([R.f1.film, R.f1.src], [true, "media/welcome-film.mp4"]);
-  assert.match(R.f1.line, /1\/3 라이블리 명령어 설치$/);
-  assert.equal(R.f1.aside, "설치가 끝나면 영상을 닫을 수 있어요");
-  assert.deepEqual(R.f1.bar, ["now", "todo", "todo"]);
-});
-t("F1b ★ 영상 위에 머리말 글이 없다(처음 창의 모양은 그대로)", () => assert.deepEqual(R.f1head, { el: false, words: false, first: true }));
-t("F2 ★ 설치 중엔 ✕ · Esc · 바깥으로 닫히지 않고 기다려 달라고 알린다", () => {
-  for (const [k, v] of Object.entries({ x: R.f2.x, esc: R.f2.esc, back: R.f2.back })) assert.deepEqual([v.film, v.notice], [true, NOTICE], k);
-  assert.deepEqual([R.f2.afterOk.film, R.f2.afterOk.notice], [true, ""]);
-  assert.deepEqual([R.f2.posts, R.f2.posts2], [0, 0], "안 닫혔는데 본 것으로 적었다");
-});
-t("F3 ★ 2/3 · 3/3 이 실시간으로 — 끝나면 안내가 걷히고 닫힌다 · 표식 1번 · 다시 볼 곳 알림", () => {
-  assert.match(R.f3.two.line, /2\/3 작업 폴더 등록$/); assert.deepEqual(R.f3.two.bar, ["done", "now", "todo"]);
-  assert.match(R.f3.three.line, /3\/3 웹에서 이 컴퓨터 쓰기 켜기$/);
-  assert.equal(R.f3.asked, NOTICE);
-  assert.deepEqual([R.f3.done.kind, R.f3.done.aside, R.f3.done.notice], ["done", "이제 영상을 닫고 시작할 수 있어요", ""], "끝났는데 기다려 달라는 안내가 남았다");
-  assert.deepEqual(R.f3.after, { film: false, posts: [{ welcome_film_seen: true }], notice: "영상은 언제든 다시 볼 수 있어요", subs: 0, chip: false });
-});
-t("F4 ★ 실패 — 다시 할 곳을 말하고 닫힌다", () => {
-  assert.equal(R.f4.a.kind, "fail"); assert.match(R.f4.a.aside, /내 컴퓨터/);
-  assert.deepEqual([R.f4.closed, R.f4.posts, R.f4.subs, R.f4.chip], [true, 1, 0, false]);
-});
-t("F5 앱의 답이 아직 없으면 잠깐 막고, 15초 뒤 열어 준다", () => assert.deepEqual(R.f5, { blocked: true, notice: NOTICE, noticeAfter: "", closed: true }));
-t("F6 ★ 10분 넘게 — 열어 주고, 닫으면 구석 줄이 끝까지 남는다", () => {
-  assert.equal(R.f6.a.aside, "준비가 길어지고 있어요. 닫아도 계속 진행돼요");
-  assert.equal(R.f6.closed, true); assert.match(R.f6.chip, /1\/3/); assert.equal(R.f6.subs, 2);
-  assert.deepEqual(R.f6.end, { chip: false, subs: 0 });
-});
-t("F7 진행을 못 읽는 옛 앱 — 영상은 뜨고 바로 닫힌다", () => assert.deepEqual([R.f7.a.film, R.f7.a.line, R.f7.closed], [true, "", true]));
-t("F8 다른 영상 창이 있으면 열지 않고 듣기를 놓는다", () => assert.deepEqual(R.f8, { opened: false, windows: 1, subs: 0 }));
-t("F9 ★ 닫기를 막는 동안 뒤 화면은 잠긴다 · 위에 뜬 대화창의 Esc 는 가로채지 않는다", () => {
-  assert.deepEqual([R.f9.rootInert, R.f9.reached], [true, false], "뒤 화면을 키보드로 조작할 수 있다");
-  assert.deepEqual(R.f9.escWithDialog, { notice: "", dialogInert: false });
-  assert.deepEqual(R.f9.after, { film: false, rootInert: false, wasInert: true });
-});
-t("F10 ★ 준비가 시작되기 전에 닫아도, 시작하면 구석 줄에 보인다", () => {
-  assert.deepEqual([R.f10.closed, R.f10.idle], [true, false]);
-  assert.match(R.f10.run, /1\/3/);
-  assert.deepEqual(R.f10.end, { chip: false, subs: 0 });
-});
-t("C1 ★ 이미 본 사람 — 영상 없이 구석 줄만, 끝나면 걷히며 듣기를 놓는다", () => {
-  assert.deepEqual([R.c1.film, R.c1.idle], [false, false]);
-  assert.match(R.c1.run, /1\/3/); assert.equal(R.c1.done, "이 컴퓨터 준비를 마쳤어요");
-  assert.deepEqual(R.c1.end, { chip: false, subs: 0 });
-});
-t("C2 프로필을 못 읽으면 아무것도 띄우지 않는다", () => assert.deepEqual(R.c2, { film: false, chip: false, subs: 0 }));
-t("C3 읽는 사이 처음 설정을 떠났으면 영상을 띄우지 않는다", () => assert.deepEqual(R.c3, { film: false, subs: 0 }));
-t("C4 브라우저 — 아무것도 띄우지 않고 묻지도 않는다", () => assert.deepEqual(R.c4, { film: false, chip: false, gets: 0 }));
-
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+const css = ['01-base.css', '03-components.css', '41-onboarding.css', '59-setup-film.css'].map((f) => readFileSync(path.join(root, 'public/styles', f), 'utf8')).join('\n');
+const html = `<!doctype html><html><meta charset="utf-8"><style>${css}</style><body><main id="v2-root"><button>Existing import page</button></main><pre id="out"></pre><script type="text/plain" id="source">${bundle.replace(/<\/script/gi, '<\\/script')}</script><script>(${run})().catch(e=>document.getElementById('out').textContent=JSON.stringify([{name:String(e.stack),pass:false}])+'ENDRESULT')</script></body></html>`;
+const dom = await dumpDom(chrome, { html, serve: true, virtualTimeBudget: 30000, timeoutMs: 30000 });
+const parsed = readOut(dom); assert.ok(parsed.text, `runtime did not finish: ${parsed.out}`);
+const results = JSON.parse(parsed.text); for (const r of results) console.log(`${r.pass ? 'ok' : 'FAIL'} ${r.name}`);
+assert.equal(results.filter((r) => !r.pass).length, 0); assert.ok(results.length >= 30);

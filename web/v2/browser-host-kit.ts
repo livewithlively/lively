@@ -15,6 +15,36 @@ export function isBlankUrl(v: unknown): boolean {
   return /^about:blank$/i.test(String(v ?? '').trim());
 }
 
+// ── AI 의 편집 단축키(#6522 · 상민 2026-12-17 «AI 가 브라우저 조작할 때 갑자기 라이블리 앱 화면 전체가 드래그됨») ──────────
+//  ⌘A·⌘Z 같은 편집 단축키는 키로 보내지 않고 페이지 안에서 편집 명령으로 한다(browser-page pageEditCommand) — 맥에선 합성 키가
+//  앱 메뉴를 안 지나 먹지 않고, webview.selectAll()·undo()·redo() 는 **지금 초점을 쥔 화면**(AI 가 누른 뒤엔 초점 지킴이가 돌려준 셸)으로 간다.
+
+/**
+ * (순수) AI 의 키 조합 하나를 어떻게 할지 — mods 는 'meta'·'control'·'shift'·'alt' 로 고친 것, key 는 마지막 키(대소문자 무시).
+ *  'selectAll' · 'undo' · 'redo' = 페이지 안 편집 명령으로 · 'clipboard' = 누르지 않는다(사람의 운영체제 클립보드 — #4993 격리 리뷰) ·
+ *  null = 키 사건으로 보낸다. ⌘/Ctrl 조합만 본다(Alt 가 섞이면 다른 단축키다). 가르는 키는 종전과 같다 — A · Z(Shift 면 다시 하기) · C·V·X.
+ *  Ctrl+Y 같은 그 밖의 조합은 종전대로 키로 보낸다(그 키를 스스로 받는 웹 앱이 있다).
+ */
+export function editKeyCommand(mods: readonly string[], key: string): 'selectAll' | 'undo' | 'redo' | 'clipboard' | null {
+  if ((!mods.includes('meta') && !mods.includes('control')) || mods.includes('alt')) return null;
+  const k = String(key || '').toLowerCase();
+  if (k === 'a') return 'selectAll';
+  if (k === 'c' || k === 'v' || k === 'x') return 'clipboard';
+  if (k === 'z') return mods.includes('shift') ? 'redo' : 'undo';
+  return null;
+}
+
+/**
+ * (순수) 페이지 안 편집 명령의 결과로 AI 에게 줄 안내 — 없으면 ''.
+ *  scope 'frame' = 초점이 다른 출처 액자 안이라 닿지 못했다 · ok:false = 페이지에서 아무 일도 안 했다(되돌릴 것 · 다시 할 것이 없는 등).
+ */
+export function editResultNote(cmd: string, r: { ok?: boolean; scope?: string } | null | undefined): string {
+  const what = cmd === 'selectAll' ? '전체 선택' : cmd === 'undo' ? '되돌리기' : '다시 하기';
+  if (r && r.scope === 'frame') return `초점이 다른 사이트의 액자(iframe) 안에 있어 ${what}을 하지 못했습니다(그 액자 안 문서에는 닿지 않습니다) — 결과를 browser_screenshot 으로 확인하세요.`;
+  if (r && r.ok === false) return `${what}이 페이지에서 아무 일도 하지 않았습니다(${cmd === 'selectAll' ? '페이지가 막았을 수 있습니다' : '되돌릴 것 · 다시 할 것이 없을 수 있습니다'}) — 결과를 browser_screenshot 으로 확인하세요.`;
+  return '';
+}
+
 // ── 사람이 이 컴퓨터를 만진 시각(#5999 · 상민 2026-12-15 «사람이 마지막으로 쓴 컴퓨터에 띄워줘야») ──────────────
 //  게이트웨이는 새 세션의 브라우저를 «사람이 가장 최근에 실제로 만진 컴퓨터» 로 보낸다(src/browser/relay.ts rank). 그 시각을 재는 곳이 여기다.
 //  «만졌다» 는 둘뿐이다 — 사람의 입력(셸 문서의 누르기 · 키) · 창에 초점을 준 것. 페이지가 실린 것 · 서버에 붙은 것 · 탭이 바뀐 것 ·

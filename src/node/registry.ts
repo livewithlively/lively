@@ -59,6 +59,7 @@ interface NodeConn {
   //  #6237 — 이 PC 의 AI 가 로그인돼 있나(hello · logins 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null = 구 번들(모름).
   //   연결 수명만 든다(DB 에 적지 않는다) — 꺼진 PC 의 로그인은 쓸 데가 없고, 다시 붙으면 hello 가 새로 싣는다.
   logins: Record<string, boolean> | null;
+  codexVersion?: string;   // 현 연결의 보고만 쓴다. 재연결 직후 이전 연결의 버전을 보여 주지 않는다.
   // 이 연결이 속한 테넌트(공유 게이트웨이). 업그레이드 헤더에서 한 번 정하고 연결 수명 내내 고정한다 —
   //  WS 이벤트 핸들러는 Express 를 안 타므로 요청 컨텍스트가 없다(아래 inTenant 가 이 값으로 다시 연다).
   //  단일 테넌트 배포에서는 null(종전 그대로 컨텍스트 없이 돈다).
@@ -99,6 +100,25 @@ const conns = new Map<string, NodeConn>();
 const states = new Map<string, NodeState>();
 // 정본에 마지막으로 쓴 것 — 같은 목록을 3초마다 다시 쓰지 않기 위한 기억(node-state-store.shouldPersist).
 const persisted = new Map<string, { digest: string; at: number }>();
+/** 노드별 실행 OS(process.platform) — hello·연결 시 채우고 끊겨도 남긴다(#6314 세션 제목 Windows 판정). */
+const platforms = new Map<string, string>();
+function rememberPlatform(nodeId: string, platform: string | null | undefined): void {
+  const p = String(platform || "").trim();
+  if (p) platforms.set(keyOf(nodeId), p);
+}
+function platformOf(nodeId: string): string | null {
+  return platforms.get(keyOf(nodeId))
+    || conns.get(keyOf(nodeId))?.node.platform
+    || null;
+}
+/** 세션 배지·화면용 — 기억된 실행 OS. 없으면 null(추측하지 않는다). */
+export function nodePlatform(nodeId: string): string | null {
+  return platformOf(nodeId);
+}
+/** DB·복원 목록이 채운 platform 을 동기 캐시에 남긴다(끊긴 노드 세션 배지용). */
+export function rememberNodePlatform(nodeId: string, platform: string | null | undefined): void {
+  rememberPlatform(nodeId, platform);
+}
 
 /**
  * 부팅 hydrate — 정본(org_node_state)에서 캐시를 채운다. **재배포가 목록에 보이지 않게 하는 자리**다.
@@ -113,8 +133,8 @@ export async function hydrateNodeStates(): Promise<number> {
   for (const r of rows) {
     const k = keyOf(r.nodeId);
     if (states.has(k)) continue;
-    states.set(k, { ts: r.reportedAt, sessions: r.sessions, name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
-    persisted.set(k, { digest: sessionsDigest(r.sessions), at: r.reportedAt });
+    states.set(k, { ts: r.reportedAt, sessions: r.sessions.filter(isListedSession), name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
+    persisted.set(k, { digest: sessionsDigest(r.sessions, r.res?.codex_version), at: r.reportedAt });
     n++;
   }
   logger.info({ nodes: n, sessions: rows.reduce((a, r) => a + r.sessions.length, 0) }, "노드 세션 스냅샷 복구(정본 org_node_state)");
@@ -143,6 +163,8 @@ export function liveNodes(): NodePublic[] {
   }
   return out;
 }
+
+export function nodeCodexVersion(id: string): string | undefined { return conns.get(keyOf(id))?.codexVersion; }
 
 export function nodeOnline(id: string): boolean { return conns.has(keyOf(id)); }
 
@@ -214,6 +236,11 @@ export function isSessionHostNode(nodeId: string): boolean {
 export const NODE_STATE_STALE_MS = STATE_STALE_MS;
 /** RPC 한 번의 상한(`nodeRpc`) — 아웃박스 한 행이 sending 에 머무는 상한의 합(`sessions/outbox-exec.test` E15)이 이 값을 센다. */
 export const NODE_RPC_TIMEOUT_MS = RPC_TIMEOUT_MS;
+
+// 자동화 접수에는 도구 확인(최대 15초)과 터미널 시작이 포함된다. #21099는 26초 뒤 시작했다.
+export function rpcTimeoutMs(op: NodeOp): number {
+  return op === "runAction" ? 45_000 : RPC_TIMEOUT_MS;
+}
 
 /**
  * 판정 계수 창 — 이 값마다 «어느 테넌트에서, 어떤 사유로, 어느 호출부가» 물었는지 표로 낸다 (#2600 T2 d6).
@@ -664,16 +691,17 @@ export async function nodeAgentStale(id: string): Promise<boolean> {
 //   같은 박스이므로 그 세션은 local(중앙 tmux) 목록에도 반드시 있고, 병합이 local 을 이기게 두면 화면은 종전대로
 //   한 장을 얻되 중앙 경로로 붙는다. 좌표만 떼는 이유는 행을 빼면 «remote 에만 보이던 행»이 사라질 여지가
 //   남기 때문이다(가시성 술어가 두 목록에서 다르다 — D2 원격 미적용 규칙).
-export interface NodeSessionInfo extends SessionInfo { node?: { id: string; name: string; online: boolean } }
+export interface NodeSessionInfo extends SessionInfo { node?: { id: string; name: string; online: boolean; platform?: string | null } }
 export function nodeSessionsFor(viewer: string): NodeSessionInfo[] {
   const out: NodeSessionInfo[] = [];
   for (const [id, st] of inScope(states)) {
     const online = conns.has(keyOf(id));
     const self = isSelfNode(id);
+    const platform = platformOf(id);
     for (const s of st.sessions) {
       if (!nodeSessionVisible(s, viewer)) continue;
       const row = projectNodeSession(s, online, viewer) as NodeSessionInfo;
-      out.push(self ? row : { ...row, node: { id, name: st.name, online } });
+      out.push(self ? row : { ...row, node: { id, name: st.name, online, platform } });
     }
   }
   return out;
@@ -744,7 +772,7 @@ export function nodeModelMenus(nodeId: string): ModelMenus | null {
 //   상관없지만, 치기(아웃박스)는 다시 보내면 같은 지시가 두 번 간다. 그래서 «안 갔다» 가 확실한 자리만 false 다:
 //   연결 없음 · 미지원 op · ws.send 가 던짐 = false / 시간 초과 · 응답 전 끊김 · 노드가 실행하다 실패 = true.
 //  ⚠ **메시지는 그대로다** — 호출부(deliver-prompt·routes·rpc-error·task-scheduler)가 문자열로 가른다. 읽는 쪽은 `rpc-error.rpcMaybeSent`.
-export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Record<string, unknown>): Promise<T> {
+export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Record<string, unknown>, timeoutMs = rpcTimeoutMs(op)): Promise<T> {
   const c = conns.get(keyOf(nodeId));
   if (!c) throw Object.assign(new Error("node-offline"), { sent: false });
   // 🔴 미지원 노드엔 **보내지 않는다**(#905 C4). 보내면 구 노드가 `unknown op: <op>` 라는 **문자열**을 돌려주고,
@@ -754,7 +782,7 @@ export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Re
   const id = c.nextReq++;
   const msg: GwToNodeMsg = { t: "req", id, op, args };
   return await new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => { c.pending.delete(id); reject(Object.assign(new Error("node-rpc-timeout"), { sent: true })); }, RPC_TIMEOUT_MS);
+    const timer = setTimeout(() => { c.pending.delete(id); reject(Object.assign(new Error("node-rpc-timeout"), { sent: true })); }, timeoutMs);
     c.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
     try { c.ws.send(JSON.stringify(msg)); } catch (e) { clearTimeout(timer); c.pending.delete(id); reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { sent: false })); }
   });
@@ -874,7 +902,14 @@ function replaySnapshotOnBeat(nodeId: string, k: string, sessions: SessionInfo[]
   });
 }
 
-function applyState(c: NodeConn, sessions: SessionInfo[], res?: NodeResources | null): NodeState {
+// #6472 노드 자동화는 org_task와 taskdone으로 추적한다. 일반 위탁과 달리
+// 사람이 이어 열 수 없으므로 실시간 목록, 발견 기록, 재시작 때 읽는 옛 목록에서 모두 뺀다.
+export function isListedSession(s: Pick<SessionInfo, "harness">): boolean {
+  return s.harness !== "action";
+}
+
+function applyState(c: NodeConn, snapshot: SessionInfo[], res?: NodeResources | null): NodeState {
+  const sessions = snapshot.filter(isListedSession);
   const nodeId = c.node.id;
   const k = keyOf(nodeId, c.tenant);
   const prev = states.get(k);
@@ -904,7 +939,7 @@ function applyState(c: NodeConn, sessions: SessionInfo[], res?: NodeResources | 
   // 정본(org_node_state)으로 흘려보낸다(#1834) — 이 게이트웨이가 재배포로 죽어도 다음 부팅이 여기서 목록을 되찾는다.
   //  세션 목록이 바뀌었을 때 즉시, 그대로면 최소 간격마다(node-state-store.shouldPersist). 비치명 —
   //  실패하면 기억을 지워 다음 보고(3초 뒤)가 곧바로 다시 시도한다.
-  const digest = sessionsDigest(sessions);
+  const digest = sessionsDigest(sessions, st.res?.codex_version);
   if (shouldPersist(persisted.get(k), digest, st.ts)) {
     persisted.set(k, { digest, at: st.ts });
     void saveNodeState(nodeId, sessions, st.res, st.ts).catch((err) => {
@@ -993,6 +1028,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     return;
   }
   if (m.t === "state") {
+    c.codexVersion = m.res?.codex_version;
     applyState(c, Array.isArray(m.sessions) ? m.sessions : [], m.res ?? null);
     const now = Date.now();
     if (now - c.lastTouch > TOUCH_MIN_MS) { c.lastTouch = now; void touchNode(c.node.id).catch(() => { /* 비치명 */ }); }
@@ -1038,6 +1074,9 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     c.harnesses = nodeHarnesses(m.harnesses);
     c.models = cleanModelMenus(m.models);   // #5962 — 미보고(구 번들)면 null
     c.logins = m.logins === undefined ? null : nodeLogins(m.logins);   // #6237 — 미보고(구 번들) · 꼴이 틀림이면 null(모름)
+    // #6314 — 실행 OS 를 연결 수명·끊김 뒤에도 세션 배지가 읽게 기억한다(DB touch 와 별개로 동기 캐시).
+    if (m.platform) c.node.platform = m.platform;
+    rememberPlatform(c.node.id, m.platform || c.node.platform);
     // #1849 — 잠자기 억제 결과도 함께 기록한다(미보고면 COALESCE 가 기존 값을 지키고, 그건 '모름'으로 남는다).
     void touchNode(c.node.id, {
       platform: m.platform, agentVer: m.agentVer, host: m.host, caps: [...c.caps], harnesses: [...c.harnesses],
@@ -1060,6 +1099,10 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
   }
   if (m.t === "taskdone") {
     try { taskDoneHandler?.(c.node.id, m); } catch { /* 스케줄러 오류는 태스크 1건에 한정 */ }
+    return;
+  }
+  if (m.t === "keepAwake") {
+    void touchNode(c.node.id, { keepAwake: m.status }).catch(() => { /* 다음 hello 에서 재보고 */ });
     return;
   }
   //  #6097 — hello 뒤 능력이 바뀌었다(노드 kit 갱신으로 새 노드 작업을 알게 됨 등). hello 와 같은 규칙으로 받아 DB 미러까지 갱신한다 —
@@ -1207,6 +1250,7 @@ export function setupNodeUpgrade(server: Server): void {
           lastTouch: Date.now(), connectedAt: Date.now(), hasDocker: false, caps: new Set(NODE_BASELINE_OPS), harnesses: [...NODE_BASELINE_HARNESSES], models: null, logins: null,
           tenant,
         };
+        rememberPlatform(node.id, node.platform);   // DB 에 있던 platform 을 끊김 뒤 세션 배지용으로(#6314)
         conns.set(k, c);
         (ws as LiveWS).isAlive = true;
         ws.on("pong", () => { (ws as LiveWS).isAlive = true; });

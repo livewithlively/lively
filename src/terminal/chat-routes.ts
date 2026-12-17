@@ -42,7 +42,7 @@ import { sessionVisible } from "./write-cap.js";
 import { hiddenProjects } from "../v6/visibility.js";
 import { getSessionState, sessionConvsFor, dirSharedWithOtherSession, convsTakenByOtherSession, nodeSessionMapFor } from "../sessions/session-state.js";
 import { isChatKey, sendKeyToSession, type ChatKey } from "./send-keys.js";
-import { nodeOfSession, nodeCanAttach, nodeSupports, nodeRpc, remoteNodeOfSession, nodeSessionHarness } from "../node/registry.js";
+import { nodeOfSession, nodeCanAttach, nodeSupports, nodeRpc, remoteNodeOfSession, nodeSessionHarness, isSelfNode, isSessionHostNode } from "../node/registry.js";
 import { markSessionSeen } from "./phase.js";
 import { markViewing, viewersOf, terminalViewersOf, leaveViewing, pushViewers, sweepPresence } from "./session-presence.js";   // #2116 — "지금 보고 있는 사람"(구글 문서식 얼굴 줄)
 import { listMembers } from "../org/store.js";
@@ -79,12 +79,20 @@ async function gateRead(id: string, req: express.Request, allowRemoteNode = fals
   const nodeId = await remoteNodeOfSession(id, sessionGone);
   if (nodeId) {
     const v = await nodeCanAttach(nodeId, id, uid);
-    if (!v.ok) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
-    if (allowRemoteNode) return nodeId;
-    throw new HttpError(409, "node");   // 정말 저쪽 컴퓨터 것 — 중앙 기록으로
+    if (v.ok) {
+      if (allowRemoteNode) return nodeId;
+      throw new HttpError(409, "node");
+    }
+    // 종료 확답은 기록 삭제가 아니다. 읽기만 저장된 세션의 권한으로 다시 판정한다.
+    if (!allowRemoteNode || v.code !== 4410) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
+  }
+  const st = await getSessionState(id);
+  // canAttach는 저장된 소유권으로도 true다. 그것을 로컬 실행의 증거로 쓰지 않는다.
+  if (allowRemoteNode && st?.node_id && !isSelfNode(st.node_id) && !isSessionHostNode(st.node_id)) {
+    if (await deadSessionReadable(st, uid)) return st.node_id;
+    throw new HttpError(403, "세션에 접근할 수 없습니다");
   }
   if (await canAttach(id, uid)) return null;
-  const st = await getSessionState(id);
   if (st && await deadSessionReadable(st, uid)) return null;
   throw new HttpError(403, "세션에 접근할 수 없습니다");
 }
@@ -157,6 +165,10 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
       if (!nodeSupports(nodeId, "chatTranscript")) throw new HttpError(409, "node");
       const mapped = (await nodeSessionMapFor([id])).get(id);
       if (!mapped || mapped.node_id !== nodeId) throw new HttpError(404, "이 노드 세션의 대화 id를 아직 모릅니다(첫 대화가 오가면 생깁니다).");
+      // PC 프로세스가 없어져도 대화 파일은 남는다. 요청자가 아닌 서버의 저장 메타만 전달한다.
+      const st = await getSessionState(id);
+      const stored = st?.node_id === nodeId && st.dir && nodeSupports(nodeId, "chatTranscriptStored")
+        ? { harness: st.harness, dir: st.dir, owner: st.owner } : undefined;
       // ?uuid는 압축 전 대화를 읽는 표면이다. 원격 노드는 현재 매핑만 서버가 소유하므로 다른 id를 임의로 넘기지 않는다.
       if (want && want !== mapped.conv_uuid) throw new HttpError(404, "요청한 원격 대화 기록을 찾지 못했습니다.");
       const got = await readNodeTranscript({
@@ -164,6 +176,7 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
         sessionId: id,
         threadId: mapped.conv_uuid,
         harness: nodeSessionHarness(nodeId, id),
+        ...(stored ? { harness: stored.harness, stored } : {}),
         query: req.query as Record<string, unknown>,
         rpc: (node, op, args) => nodeRpc(node, op, args),
       });

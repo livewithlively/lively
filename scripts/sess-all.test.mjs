@@ -150,7 +150,7 @@ ok(/const machine = isMachineOpened\(s\);/.test(all) && /machine: ui\.machine \}
   "S18 ★ 가운데 목록 — 줄마다 연 주체(isMachineOpened)를 싣고 칩 상태로 거른다 · 칩의 수는 같은 잣대로 센다");
 ok(/'data-pick': 'machine'/.test(all) && /AI가 연 세션 \$\{o\.machineCount \|\| 0\}/.test(all) && /o\.machineCount === undefined \? null/.test(all),
   "S19 「AI가 연 세션」 칩 — 수를 받은 자리에만 선다(프로젝트 보드엔 없다)");
-ok(/it\.machine && it\.s\.task \? el\('span', \{ class: 'v2-sa-why', text: livWorkWhy\(it\.s\.task\)/.test(all), "S20 AI가 연 세션 줄은 «왜 열렸나» 한 줄을 단다");
+ok(/it\.machine \? el\('span', \{ class: 'v2-sa-why', text: machineOpenedWhy\(it\.s\)/.test(all), "S20 AI가 연 세션 줄은 위탁과 보조 세션 모두 «왜 열렸나» 한 줄을 단다");
 
 
 // ───────────────────────── #4233 안 A — 묶기 · 상태 거르개 · 「지금 볼 것」 카드 · 이름 없는 세션 · 배선 ─────────────────────────

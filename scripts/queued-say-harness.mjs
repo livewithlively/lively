@@ -109,7 +109,7 @@ async function PAGE_MAIN(GROUP) {
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
 
   const target = (id, o = {}) => ({ id, label: "세션", live: true, alive: o.alive !== false, node: null, owned: true, stateKey: o.working ? "busy" : "idle", stateLabel: "",
-    projectId: null, projectName: "", raw: { harness: "claude", chatMode: "tmux", working: !!o.working, agentState: o.working ? "busy" : "idle" } });
+    projectId: null, projectName: "", raw: { harness: o.harness || "claude", chatMode: "tmux", working: !!o.working, agentState: o.working ? "busy" : "idle" } });
   const mount = (id, o = {}) => {
     const box = document.createElement("div");
     box.style.cssText = "position:fixed;left:0;top:0;width:1000px;height:700px;display:flex;flex-direction:column;background:#fff";
@@ -149,7 +149,63 @@ async function PAGE_MAIN(GROUP) {
   const freshSig = async (sid, o = {}) => { const v = mount(sid, { alive: false, desktop: o.desktop }); await sleep(1500); const s = v.sig(); const a = v.asks(); v.done(); return { sig: s, asks: a }; };
 
   try {
-    if (GROUP === "longturn") {
+    if (GROUP === "codex") {
+      localStorage.setItem("lv:theme", "light");
+      const call = (id, name, input) => line({ type: "assistant", timestamp: ts(), message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
+      const activity = line({ type: "assistant", timestamp: ts(), message: { role: "assistant", content: [{ type: "tool_activity", name: "lively.knowledge_get" }] } });
+      const failed = line({ type: "user", timestamp: ts(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "b", is_error: true, content: "오류" }] } });
+      TR["box-cx"] = user("한글로 확인", "u1") + call("a", "exec", "await tools.exec_command({cmd:'pwd'})")
+        + activity + toolRes("a", "Script running with cell ID 9\n") + call("w", "wait", { cell_id: "9" })
+        + toolRes("w", "Script completed\nWall time 0.0 seconds\nOutput:\n\u001b[31m결과\u001b[0m\n<img src=x>" + "가".repeat(800))
+        + ai("확인했습니다.") + call("b", "exec_command", { cmd: "false" }) + call("c", "mcp__lively__test", {})
+        + toolRes("c", "완료") + failed + ai("한 번 더 확인합니다.")
+        + call("bg", "exec", "work()") + toolRes("bg", "Script running with cell ID 10\n") + activity
+        + call("after", "wait", { cell_id: "10" }) + toolRes("after", "완료")
+        + ai("명령을 실행합니다.") + call("d", "exec_command", { cmd: "pwd" }) + call("e", "exec_command", { cmd: "ls" })
+        + call("f", "Agent", { description: "check" }) + toolRes("f", '{"task_name":"/root/check"}')
+        + ai("**마지막 답입니다.**\n\n- `완료` [내역](https://example.org/log)") + end()
+        + line({ type: "assistant", timestamp: ts(), message: { role: "assistant", content: [{ type: "tool_activity", name: "agent_completed", detail: "/root/check" }] } });
+      for (const [name, opts] of [["codex", { harness: "codex" }], ["claude", {}], ["desktop", { harness: "codex", desktop: true }]]) {
+        const v = mount("box-cx", opts);
+        v.box.style.width = "365px";
+        await sleep(1500);
+        const heads = [...v.box.querySelectorAll(".cx-summary")];
+        const list = v.box.querySelector(".livc-list");
+        R[name] = { asks: v.asks(), text: v.text(), heads: heads.map((h) => h.innerText),
+          prompt: v.box.querySelector(".tui-prompt")?.textContent, desktop: !!v.box.querySelector(".livc-desktop"),
+          collapsed: heads.map((h) => h.getAttribute("aria-expanded")) };
+        if (name === "codex") {
+          const box = v.box.querySelector(".tui-box");
+          R.border = getComputedStyle(box).borderTopWidth;
+          const rect = (node) => node.getBoundingClientRect();
+          const gap = (node) => (rect(node.nextElementSibling).top - rect(node).bottom) / parseFloat(getComputedStyle(node).lineHeight);
+          R.gaps = [...v.box.querySelectorAll(".cx-group, .cx-agent")].filter(n => n.nextElementSibling).map(gap);
+          R.code = getComputedStyle(v.box.querySelector(".livc-said code")).color;
+          R.bold = getComputedStyle(v.box.querySelector(".livc-said strong")).color;
+          localStorage.setItem("lv:theme", "dark");
+          document.dispatchEvent(new CustomEvent("lv:theme-change"));
+          R.dark = [".livc-said code", ".livc-said strong", ".cx-agent b"].map(s => getComputedStyle(v.box.querySelector(s)).color);
+          localStorage.setItem("lv:theme", "light");
+          document.dispatchEvent(new CustomEvent("lv:theme-change"));
+          heads[0].click();
+          await sleep(300);
+          R.openGap = gap(heads[0].parentElement);
+          const body = v.box.querySelector(".cx-body");
+          R.expanded = { text: norm(body.innerText), aria: heads[0].getAttribute("aria-expanded"),
+            injected: !!body.querySelector("img"), overflow: list.scrollWidth - list.clientWidth, top: heads[0].getBoundingClientRect().top };
+          heads[0].click();
+          R.closed = heads[0].getAttribute("aria-expanded");
+          heads[1].click();
+          R.errors = [...v.box.querySelectorAll('.cx-call[data-st="err"]')].map((n) => norm(n.innerText));
+          const key = () => heads[1].dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ctrlKey: true, key: "t" }));
+          key();
+          R.all = heads.map((h) => h.getAttribute("aria-expanded"));
+          key();
+          R.none = heads.map((h) => h.getAttribute("aria-expanded"));
+        }
+        v.done();
+      }
+    } else if (GROUP === "longturn") {
     // ── L1 한 턴이 창 여러 개에 걸친 기록 — 위로 끝까지 올려도 그 턴의 내용이 전부 남는다 (#5809) ─────────────
     //  신고(상민님 2026-11-26): «처음에 딱 들어갔을 땐 이전 것이 보이다가 스크롤을 올리다 보면 맨 마지막 것만 남고 사라진다».
     //   실측 세션(9.5MB · 사람 말 하나 · 13분짜리 턴)은 꼬리 창 + 위 창 넷으로 읽혔고, 다 올린 화면엔 머리 창의 도구 호출만 남았다.

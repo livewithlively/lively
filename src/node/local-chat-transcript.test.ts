@@ -4,9 +4,30 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { readLocalSessionTranscriptChunk } from "./local-chat-transcript.js";
+import { readLocalSessionTranscriptChunk, storedTranscriptSession } from "./local-chat-transcript.js";
 
 const uuid = "4e2e9a14-34aa-45ca-b061-c8a97465ff0e";
+
+test("종료된 PC 세션은 저장 메타와 대화 id로 프로세스 없이 읽는다", async () => {
+  const session = storedTranscriptSession({ harness: "codex", dir: "C:\\Users\\USER\\workspace", owner: "wonjoon-jang" });
+  let calls = 0;
+  const result = await readLocalSessionTranscriptChunk(session, uuid, 0, 0, {
+    readCodex: async (thread, offset, len) => {
+      calls++;
+      assert.deepEqual([thread, offset, len], [uuid, 0, 0]);
+      return { found: true, size: 1234, offset: 0, data: "", eof: false };
+    },
+  });
+  assert.equal(result.size, 1234);
+  assert.equal(calls, 1);
+});
+
+test("저장 메타 없음·상대 경로·모르는 하네스·소유자 없음은 읽지 않는다", () => {
+  for (const raw of [undefined, null, {}, { harness: "codex", dir: "relative", owner: "owner" },
+    { harness: "unknown", dir: "/work", owner: "owner" }, { harness: "codex", dir: "/work", owner: "" }]) {
+    assert.equal(storedTranscriptSession(raw), null);
+  }
+});
 
 test("Claude 세션 메타로 찾은 파일을 크기 조회와 제한 청크로 읽는다", async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "node-claude-transcript-"));

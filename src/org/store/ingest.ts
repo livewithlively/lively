@@ -262,11 +262,16 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
 }
 
 /** upsertDistiller + 이 레인을 돌릴 잡(job_plan) — 저장한 사람에게 응답으로 말하는 자리만 쓴다(#5235). 켜진 채 저장했을 때만 있다. */
-export async function saveDistiller(input: DistillerUpsertInput, actor?: string, source?: string): Promise<{ row: Record<string, unknown>; job_plan: LaneJobPlan | null }> {
+export async function saveDistiller(input: DistillerUpsertInput, actor?: string, source?: string, options?: { createOnly: boolean }): Promise<{ row: Record<string, unknown>; job_plan: LaneJobPlan | null }> {
+  // 가져오기 기본값은 두 연결이 함께 들어와도 사람이 먼저 저장한 설정을 절대 갱신하지 않는다.
+  if (options?.createOnly && input.id != null) throw new Error("기본 증류기는 key로만 만듭니다.");
   // 대상 행 — id 우선, 없으면 key(멱등 upsert: 같은 key 로 다시 저장하면 갱신).
   let targetId = input.id ?? null;
   const key = normText(input.key);
-  if (!targetId && key) {
+  if (options?.createOnly && key) {
+    const row = (await itemsPool.query(`SELECT ${D_SEL} FROM org_distiller WHERE key=$1`, [key])).rows[0];
+    if (row) return { row, job_plan: null };
+  } else if (!targetId && key) {
     const r = await itemsPool.query(`SELECT id FROM org_distiller WHERE key=$1`, [key]);
     targetId = r.rows[0]?.id ?? null;
   }
@@ -403,6 +408,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
        batch_size, mode, session_ref, model, effort, requester, note, created_by, updated_by,
        prefilter_level, prefilter_rules, batch_max_msgs, prompt_sections, harness, match_visibility)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$27,$28,$29::jsonb,$30,$31::jsonb,$32,$33)
+     ${options?.createOnly ? "ON CONFLICT DO NOTHING" : ""}
      RETURNING ${D_SEL}`,
     [vals.key, vals.label, vals.enabled, vals.priority,
      vals.match_kinds, vals.match_system, vals.include_channels, vals.exclude_channels,
@@ -411,6 +417,11 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
      vals.batch_size, vals.mode, vals.session_ref, vals.model, vals.effort, vals.requester, vals.note, actor ?? null,
      vals.prefilter_level, vals.prefilter_rules ? JSON.stringify(vals.prefilter_rules) : null, vals.batch_max_msgs,
      vals.prompt_sections ? JSON.stringify(vals.prompt_sections) : null, vals.harness, vals.match_visibility]);
+  if (options?.createOnly && !r.rows.length) {
+    const existing = (await itemsPool.query(`SELECT ${D_SEL} FROM org_distiller WHERE key=$1`, [key])).rows[0];
+    if (!existing) throw new Error("기본 증류기 생성 결과를 확인하지 못했습니다.");
+    return { row: existing, job_plan: null };
+  }
   await audit("org_distiller", String(r.rows[0].id), "insert", null, r.rows[0], actor, source);
   bumpCoverageVersion();
   return { row: r.rows[0], job_plan: await ensureJobForEnabled(r.rows[0], actor) };

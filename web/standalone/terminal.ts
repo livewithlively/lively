@@ -8,6 +8,7 @@
 'use strict';
 
 import { el, renderMarkdown } from './md.js';
+import { CODEX_AUTO_NAME, codexTheme } from './codex-theme.js';
 import { liteMenu } from './ctx-lite.js';   // #3784 터미널 우클릭 메뉴(의존 0 — 이 번들은 셸 밖에서 뜬다)
 import { isTerminalOmniChord, OMNI_MSG, OMNI_CLOSED_MSG } from './omni-chord.js';   // #4530 ⌘K 판정 — 한글 자판에서도(정본 web/lib/omni-chord.ts 의 사본)
 import { decideKey, UndoStack, countTyped, isCaretMove, SEQ, nativeUndoOk } from './line-edit.js'; // #3778 입력줄 선택·되돌리기(순수 판정) · #3864 앱 되돌리기 판 판정
@@ -21,18 +22,93 @@ import { uiPaneLink } from './ui-link.js';   // #5583 우리 화면의 자료 �
 import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches } from './path-link.js';   // #5650 경로·지식 이름 판정 — 대화 화면(web/lib/path-link.ts 사본)과 한 규칙
 import type { UpJob } from './upload-queue.js';
 import { findInputBox, paletteColor } from './input-fold.js';   // #5820 폰 — Claude Code 빈 입력칸 접기(순수 판정)
+import { codexQuestion, questionShortcut, QUESTION_LEFT, QUESTION_RIGHT, type CodexQuestion } from './codex-questions.js';
 
 // xterm.js 는 CDN 클래식 스크립트로 먼저 로드된다(terminal.html) — 번들 대상이 아니라 전역으로 온다.
 declare const Terminal: any;
 declare const FitAddon: any;
 declare const WebglAddon: any;
-declare const WebLinksAddon: any;
 
 // 터미널 속 링크 열기(#1541 → #4083) — 어디서 열지는 linkOpenTarget 한 곳이 정한다.
 //  · 브라우저에선 **새 탭**이 기본이다 — 같은 게이트웨이의 /ui/ 화면 링크도(#4083, 아래 linkOpenTarget 머리말).
 //  · 데스크톱 앱은 브라우저 탭이 없다 — /ui/ 화면 링크는 종전대로 부모 셸의 해시를 바꿔 **앱 안에서** 연다
 //    (window.open 이면 메인의 창 규칙 web-shell.openTargetFor 가 같은 출처 = 앱 창 하나 더 / 외부 = 시스템 브라우저).
 //  · 미리보기·아티팩트 주소는 곁칸의 웹 칸으로 보낸다(아래 openLinkFromTerminal).
+const URL_PROSE_BRACKETS: Readonly<Record<string, string>> = {
+  '(': ')', '[': ']', '（': '）', '「': '」', '『': '』', '〈': '〉', '《': '》', '【': '】',
+};
+
+// 라이블리가 만든 화면 주소만 한국어 조사 규칙을 적용한다. 외부 주소의 경로·쿼리는 그대로 둔다.
+const UI_LINK = /^(?:https?:\/\/)?[^/?#]+(?:\/preview\/[^/?#]+)?\/ui\/(?:index\.html)?(?:\?[^#]*)?#\//i;
+const KOREAN_ENDING = /^(?:(?:에서|으로|에게|한테|로)(?:부터|까지)?|부터|까지|보다|처럼|하고|이랑|이나|[은는이가을를의에와과도만께랑]|에선|입니다|이에요|예요|에요|이라서)(?:는|도|만)?$/;
+const KOREAN_PROSE = /^\p{Script=Hangul}[\p{Script=Hangul}\d]*[!?。、]*$/u;
+const NAME_ROUTE = /^(?:k\/|f\?)/i;
+
+function trimUiProse(token: string, prefix: string): string {
+  if (!prefix) return token;
+  const route = token.slice(prefix.length);
+  const project = /^projects(?:2\/[ptlf])?\/\d+/i.exec(route)?.[0];
+  if (project && /^(?:[)」』〉》】）。、\p{Script=Hangul}]|[.,·]\u0000?\p{Script=Hangul})/u.test(route.slice(project.length))) {
+    return prefix + project;
+  }
+  if (!project && !NAME_ROUTE.test(route)) return token;
+
+  // 지식 이름·파일 경로·옵션은 인코딩되어 발행된다. 주소 안의 쉼표, 점, 한글을 일괄 삭제하지 않는다.
+  // xterm 의 넓은 글자 둘째 칸은 화면 위치에 포함되므로 조사 비교에만 제거한다.
+  const next = /[,·]\u0000?(?=https?:\/\/)/i.exec(route);
+  const body = next ? route.slice(0, next.index) : route;
+  const hangul = body.search(/\p{Script=Hangul}/u);
+  if (hangul <= 0) return prefix + body;
+  const head = body.slice(0, hangul);
+  const tail = body.slice(hangul).replace(/\u0000/g, '');
+  // '회의.최종.pdf', '2026이.pdf'처럼 경로나 확장자가 이어지면 파일명이다.
+  // 한글이 처음 등장하는 곳만 살펴 한글 이름 중간의 가운뎃점도 보존한다.
+  const parts = tail.split(/[,·]/);
+  if (parts.length > 2 || (parts.length === 2 && !KOREAN_PROSE.test(parts[1]))) return prefix + body;
+  if (/[\w~!*')\]-]$/.test(head) && KOREAN_ENDING.test(parts[0].replace(/[!?。、]+$/, ''))) return prefix + head;
+  if (head.endsWith('.') && /^\p{Script=Hangul}+[!?。、]*$/u.test(tail)) return prefix + head.slice(0, -1);
+  if (/[,·]\u0000?$/.test(head) && KOREAN_PROSE.test(tail)) {
+    return prefix + head.replace(/[,·]\u0000?$/, '');
+  }
+  return prefix + body;
+}
+
+function trimUrlProse(token: string, opener: string): string {
+  const prefix = UI_LINK.exec(token)?.[0] ?? '';
+  // encodeURIComponent는 작은따옴표를 인코딩하지 않는다. 지식·파일 이름 안의 작은따옴표는 보존한다.
+  if (token.includes("'")) {
+    const inName = prefix && NAME_ROUTE.test(token.slice(prefix.length));
+    // 닫는 따옴표 뒤에 마침표나 괄호가 오더라도 이름 안의 따옴표와 구분한다.
+    const quote = inName ? token.search(/'(?![\w%~(*-]|\.[\w%]|[\p{Script=Hangul}\u0000]+\.\w)/u) : token.indexOf("'");
+    if (quote >= 0) token = token.slice(0, quote);
+  }
+  // 문장 속 짝이 있는 괄호는 명확한 경계다. 그 안의 주소에 든 한글·괄호는 보존한다.
+  const closer = URL_PROSE_BRACKETS[opener];
+  let depth = 0, parens = 0, squares = 0;
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i];
+    if (closer && ch === opener) depth++;
+    if (closer && ch === closer) {
+      if (depth === 0) return trimUiProse(token.slice(0, i), prefix);
+      depth--;
+    }
+    if (ch === '(') parens++;
+    if (ch === ')') parens--;
+    if (ch === '[') squares++;
+    if (ch === ']') squares--;
+  }
+  // 링크 자체가 괄호로 끝날 수 있다. 여는 괄호보다 많은 닫는 괄호만 뗀다.
+  let end = token.length;
+  while (end) {
+    const ch = token[end - 1];
+    if (ch === ')' && parens < 0) parens++;
+    else if (ch === ']' && squares < 0) squares++;
+    else if (!'.,;:!?'.includes(ch)) break;
+    end--;
+  }
+  return trimUiProse(token.slice(0, end), prefix);
+}
+
 // (순수 — 테스트 대상) 한 줄 텍스트에서 col(0-기준 셀 인덱스)이 걸친 URL 을 찾는다. 없으면 null.
 //  Cmd/Ctrl+클릭 링크 열기(#1541)의 판정부: 마우스 트래킹이 켜진 pane(claude 등 TUI)에서는 xterm 이
 //  클릭을 앱으로 보내므로 web-links 애드온(맨클릭)이 못 받는다 — 우회는 Shift+클릭뿐인데 사람들의 손은
@@ -42,11 +118,14 @@ export function urlMatches(text: string): { start: number; end: number; url: str
   //  ① https?:// 절대 URL  ② www. 시작  ③ 스킴 없는 host+경로(TLD 알파벳 2+ && `/` 경로 필수 — `package.json` 처럼
   //  경로 없는 점-이름을 오탐하지 않기 위해 ③ 은 경로가 있어야 한다). ②③ 은 열 때 https:// 를 붙인다.
   //  범위 [start,end) 는 **화면에 보이는 글자**의 자리다 — 호버 밑줄이 여기까지 그어진다(#4083 링크 제공자).
-  const re = /(https?:\/\/[^\s"\'<>\u3000]+|(?:www\.|(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}\/)[^\s"\'<>\u3000]*)/gi;
+  const re = /(https?:\/\/[^\s"<>]+|(?:www\.|(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}\/)[^\s"<>]*)/gi;
   const out: { start: number; end: number; url: string }[] = [];
   for (let m = re.exec(text); m; m = re.exec(text)) {
-    const raw = m[0].replace(/[.,;:!?)\]]+$/, "");   // 문장부호 꼬리 제거(문장 속 URL)
+    const before = text[m.index - 1] === '\u0000' ? m.index - 2 : m.index - 1;
+    const raw = trimUrlProse(m[0], text[before] ?? '');
     if (!raw) continue;
+    // 같은 줄에서 문장부호 바로 뒤에 다음 링크가 와도 다시 찾는다.
+    re.lastIndex = m.index + raw.length;
     const url = (/^https?:\/\//i.test(raw) ? raw : "https://" + raw).replace(/\u0000/g, '');   // 넓은 글자 뒤 칸 자리표 제거
     out.push({ start: m.index, end: m.index + raw.length, url });
   }
@@ -459,7 +538,7 @@ declare const CanvasAddon: any;
 declare const TERMJS_BUILD: string;
 declare global {
   interface Window {
-    Terminal?: any; FitAddon?: any; WebglAddon?: any; CanvasAddon?: any; WebLinksAddon?: any;
+    Terminal?: any; FitAddon?: any; WebglAddon?: any; CanvasAddon?: any;
     livelyTermDiag?: () => string;
     livelyJumpToPrompt?: (text: string) => void;
   }
@@ -508,6 +587,7 @@ let termUiDone = false;
 const termUiWaiters: (() => void)[] = [];
 /** 메타 응답(서버)이 실어 준 화면 사실을 받는다. 못 받으면(구서버·모르는 하네스) 종전 기본값 그대로 간다. */
 function applyTermUi(meta) {
+  const wasCodex = TERM_UI.harness === 'codex';
   try {
     const t = meta && meta.termUi;
     if (t) {
@@ -527,7 +607,10 @@ function applyTermUi(meta) {
     }
   } catch (_) { /* 종전 기본값 유지 */ }
   termUiDone = true;
+  // 보통 xterm 이 먼저 뜬다. 세션 종류가 정해진 시점에 자동 테마를 다시 해석한다.
+  if (wasCodex !== (TERM_UI.harness === 'codex') && term?.options) syncAppTheme(false);
   paintTermUiDeps();
+  if (TERM_UI.harness === 'codex' && questionBar) scheduleScan();
   while (termUiWaiters.length) { const f = termUiWaiters.shift(); try { f && f(); } catch (_) { /* noop */ } }
 }
 /** 화면 사실에 매인 화면 조각을 다시 칠한다 — 메타보다 먼저 그려진 조각(폰 글쇠 줄)이 있다.
@@ -648,8 +731,30 @@ function appIsDark() {
 /** 테마 키 → xterm 에 실을 실제 색 묶음. auto 는 호출 시점의 앱 테마로 해석된다. */
 export function resolveTheme(key) {
   const t = THEMES[key] || THEMES.auto;
+  if (t.auto && TERM_UI.harness === 'codex' && !glassOn) return codexTheme(appIsDark());
   if (t.auto) return appIsDark() ? APP_DARK : APP_LIGHT;
   return t.theme;
+}
+function themeName(key: string, name: string): string {
+  return key === 'auto' && TERM_UI.harness === 'codex' ? CODEX_AUTO_NAME : name;
+}
+function minContrast(key: string): number {
+  return TERM_UI.harness === 'codex' && (THEMES[key] || THEMES.auto).auto ? 4.5 : 1;
+}
+// xterm 5.5 는 SGR 2(흐린 글씨)를 원래 글자색의 50% 불투명도로 그린다. 흰 바탕에선
+// 검정도 이때 3.95:1 이하다. 기본색끼리의 조합만 대화 화면과 같은 보조색으로 그리게 한다.
+// 테마를 바꾸면 xterm 이 이 캐시를 비운다. 버전이 달라지면 공개 대비 옵션만 적용한다.
+function applyTermContrast(key: string): void {
+  if (!term?.options) return;
+  const ratio = minContrast(key);
+  if (term.options.minimumContrastRatio !== ratio) term.options.minimumContrastRatio = ratio;
+  if (ratio === 1 || glassOn) return;
+  const colors = term._core?._themeService?.colors;
+  const cache = colors?.halfContrastCache;
+  const dim = colors?.ansi?.[8];
+  if (!cache?.setColor || !dim || !colors.background || !colors.foreground) return;
+  cache.setColor(1 << 27, 0, dim); // WebGL · Canvas — 배경의 DIM 비트, 기본 글자색
+  cache.setColor(colors.background.rgba, colors.foreground.rgba, dim); // DOM
 }
 // ── 비침(원준 2026-09-30) ─────────────────────────────────────────────────────
 //  세션이 사이드바 위에 뜬 카드일 때 부모(v2/side-card.ts)가 {cmd:'glass', on} 을 보낸다. 켜지면 xterm 바탕을 비워
@@ -693,7 +798,12 @@ function setGlass(on: boolean): void {
   document.documentElement.classList.toggle('term-glass', on);   // 문서 바탕 걷기(terminal.html)
   applyGlassScheme();
   if (!term) return;                                               // 아직 안 떴다 — 만들 때 glassOn 을 읽는다
-  try { term.options.allowTransparency = on; term.options.theme = themeFor(prefs().theme); } catch (_) { /* 렌더러 준비 전 */ }
+  try {
+    const key = prefs().theme;
+    term.options.allowTransparency = on;
+    term.options.theme = themeFor(key);
+    if (TERM_UI.harness === 'codex') applyChrome(key);
+  } catch (_) { /* 렌더러 준비 전 */ }
   //  카드가 되거나 풀리면 크기가 크게 바뀐다. 카드에서 풀릴 때는 glassOn 이 이미 꺼져 applyFit 이 부르지 않으므로 여기서 건다.
   settleRedrawSoon();
 }
@@ -734,9 +844,11 @@ export function prefs() {
   merged.fontFamily = withKR(merged.fontFamily);
   return merged;
 }
-function savePrefs(p) { try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch (_) { /* noop */ } }
+function savePrefs(p) { try { localStorage.setItem(PREFS_KEY, JSON.stringify({ ...p, themeAutoMigrated: true })); } catch (_) { /* noop */ } }
 function applyChrome(themeKey) {
   const th = resolveTheme(themeKey);
+  applyTermContrast(themeKey);
+  if (!document.documentElement) return;
   document.documentElement.dataset.theme = themeIsDark(themeKey) ? 'dark' : 'light';
   document.documentElement.style.setProperty('--term-bg', th.background);
 }
@@ -747,11 +859,12 @@ function applyChrome(themeKey) {
 //   · matchMedia: 앱이 '시스템 따름' 인 채로 OS 설정이 바뀌었다.
 //  xterm 의 배경색을 바꾸면 **OSC 11 질의에 답하는 값도 함께 바뀐다** — 그래서 이 뒤에 새로 뜨는 TUI 는
 //  물어보기만 해도 맞는 색을 고른다. 이미 도는 하네스는 자기가 시작할 때 고른 색 그대로다(재시작해야 바뀐다).
-function syncAppTheme() {
+function syncAppTheme(resize = true) {
   const p = prefs();
-  if (p.theme !== 'auto') return;                 // 이름 있는 테마를 고른 사람의 선택이 이긴다
+  if (!(THEMES[p.theme] || THEMES.auto).auto) return; // 직접 고른 테마를 유지한다.
   try { if (term) term.options.theme = themeFor('auto'); } catch (_) { /* 아직 term 이 없다 */ }
   applyChrome('auto');
+  if (!resize) return; // 세션 정보가 도착했을 때는 색만 바뀐다.
   try { doResize(); } catch (_) { /* 레이아웃 준비 전 */ }
 }
 //  #4707 — 세션 대화창(부모 문서)의 [⋯ ▸ 화면] 이 같은 설정을 바꿨다. 저장은 저쪽이 이미 했으니 **화면에만** 반영한다
@@ -831,7 +944,6 @@ export function __injectRefsForTest(refs: Record<string, any>): void {
   if ('explorerEl' in refs) explorerEl = refs.explorerEl;
   if ('mdockEl' in refs) mdockEl = refs.mdockEl;   // #5820 입력칸 접기 시험 — 글 상자가 켜진 폰 화면으로 둔다
   if ('echoWaitMs' in refs) ECHO_WAIT_MS = refs.echoWaitMs;
-  if ('uploadDoneMs' in refs) UPLOAD_DONE_MS = refs.uploadDoneMs;
   if ('termMeta' in refs) applyTermUi(refs.termMeta);
 }
 let curDir = '';
@@ -1129,6 +1241,7 @@ export function parsePaneState(line) {
     // 구 노드 번들엔 mux 토큰이 없다 → 지문으로 판별한다: psmux 는 마우스 flag 포맷변수를 구현하지 않아
     //  `any= btn= std= sgr=` 처럼 **전부 빈 값**으로 온다(실측). tmux 는 0/1 을 준다.
     flagsMissing: any === null && btn === null && std === null && sgr === null,
+    codexLaunch: num('codex_launch') === 1,          // psmux pane을 Codex 실행 파일이 직접 시작했는지
     cmd: m.cmd || '',                               // foreground 프로세스 — flag 가 stale 인지 가리는 단서(paneMouseMode)
     cx, cy, hasCursor: cx !== null && cy !== null,
   };
@@ -1151,6 +1264,8 @@ export function parsePaneState(line) {
 //  psmux 상태블록은 마우스에 관해 **정보가 없다** — 그때의 진실은 xterm 이 스트림에서 스스로 추적한 모드뿐이다.
 export function paneMouseMode(st) {
   if (!st) return 'none';
+  // Codex가 만든 전체 화면에서 psmux가 잠시 셸 도구를 보고해도 앱이 종료된 것은 아니다.
+  if (st.mux === 'psmux' && st.alt && st.codexLaunch) return 'keep';
   if (isShellCmd(st.cmd)) return 'none';              // 셸이 포그라운드 = 앱 없음. flag 유무와 무관(psmux 에서도 성립 — #1302 보호 유지)
   if (!paneMouseKnown(st)) return 'keep';             // flag 를 못 주는 백엔드 — xterm 자체 추적을 건드리지 않는다
   if (!(st.any || st.btn || st.std)) return 'none';
@@ -1976,7 +2091,8 @@ function showDropHint() {
 //   다 올라갈 때까지 아무 표시가 없었다. 올라가는지 몰라 같은 파일을 다시 놓았고, 두 업로드가 같은 이름으로 가서 경로가
 //   입력창에 두 번 들어갔다. 그래서:
 //   · 올리는 동안 사라지지 않는 칸(.upq) — 파일 이름·크기·퍼센트·[취소]. fetch 는 업로드 진행률을 주지 않아 XHR 로 보낸다
-//     (putWithProgress). 다 올리면 «다 올렸어요» 로 바꾸고 UPLOAD_DONE_MS 뒤 걷는다. 못 올리면 이유를 남기고 사람이 [닫기]로 걷는다.
+//     (putWithProgress). 다 올리면 그 자리에서 줄을 걷는다 — 경로가 입력창에 들어가는 것이 곧 완료 표시다(#6526, 원준 2026-12-17:
+//     다 올린 뒤 몇 초 남는 줄이 필요 없다). 못 올리면 이유를 남기고 사람이 [닫기]로 걷는다.
 //   · 같은 파일(이름·크기·수정 시각)이 올라가는 중이면 다시 올리지 않고 알린다 · 함께 올라가는 같은 이름은 번호를 달리 준다
 //     (판정은 upload-queue.ts — 순수, 시험이 직접 부른다).
 //   · 올리는 동안 창을 닫거나 새로고침하려 하면 브라우저가 묻는다(guardUploadUnload).
@@ -1984,9 +2100,8 @@ function showDropHint() {
 //   바로 위»다(화면 고정 자리면 바를 덮는다). 세션 그리드의 칸(iframe)에서도 그 칸 안에 선다.
 //  끊겨도 반쯤 쓴 파일은 남지 않는다 — 서버는 임시 파일에 받다가 다 받은 뒤에야 이름을 바꾼다(src/terminal/upload-file.ts).
 const upBook = new UploadBook();
-const upUi = new Map<number, { row: any; nameEl: any; pctEl: any; bar: any; fill: any; sub: any; btn: any; ctl: AbortController | null; hideT: any }>();
+const upUi = new Map<number, { row: any; nameEl: any; pctEl: any; bar: any; fill: any; sub: any; btn: any; ctl: AbortController | null }>();
 let upqEl: any = null;
-let UPLOAD_DONE_MS = 4000;   // 다 올린 줄을 걷는 시간 — 시험이 줄인다(__injectRefsForTest)
 
 function upqPanel() {
   const host = panesEl || document.body;
@@ -2007,7 +2122,7 @@ function paintUpload(job: UpJob) {
     btn.addEventListener('mousedown', (e) => e.preventDefault());
     btn.addEventListener('click', () => upButton(job));
     const row = el('div', { class: 'upq-row' }, el('div', { class: 'upq-head' }, nameEl, pctEl), bar, el('div', { class: 'upq-foot' }, sub, btn));
-    u = { row, nameEl, pctEl, bar, fill, sub, btn, ctl: null, hideT: null };
+    u = { row, nameEl, pctEl, bar, fill, sub, btn, ctl: null };
     upUi.set(job.id, u);
     upqPanel().append(row);
   }
@@ -2029,7 +2144,6 @@ function paintUpload(job: UpJob) {
 function dropUpRow(job: UpJob) {
   const u = upUi.get(job.id);
   if (!u) return;
-  if (u.hideT) clearTimeout(u.hideT);
   u.row.remove();
   upUi.delete(job.id);
   if (!upUi.size && upqEl) upqEl.remove();
@@ -2039,11 +2153,10 @@ function upButton(job: UpJob) {
   if (job.state === 'send') { const u = upUi.get(job.id); if (u && u.ctl) u.ctl.abort(); return; }   // 마무리는 sendUpload 의 catch 가 한다
   dropUpRow(job);   // 다 올렸다·못 올렸다 — 사람이 닫는다
 }
-function upDone(job: UpJob, note: string) {
-  job.state = 'done'; job.note = note || ''; job.loaded = job.size;
-  paintUpload(job);
-  const u = upUi.get(job.id);
-  if (u) u.hideT = setTimeout(() => dropUpRow(job), UPLOAD_DONE_MS);
+//  다 올렸다 — 줄을 남기지 않고 바로 걷는다(#6526). 경로가 입력창에 들어간 것이 완료 표시다.
+function upDone(job: UpJob) {
+  job.state = 'done'; job.loaded = job.size;
+  dropUpRow(job);
 }
 
 // 올리는 동안 창을 닫거나 새로고침하려 하면 브라우저가 한 번 묻는다(올리던 파일은 거기서 멈춘다). 도는 동안만 건다.
@@ -2183,12 +2296,11 @@ async function runDrop(job: UpJob, file) {
   // ★ #4229 — 폰(모바일 입력 바가 켜진 상태)에선 경로를 PTY 가 아니라 **입력 바의 글 상자**에 넣는다. 폰의 글은 그 상자에서
   //  완성해 [보내기]로 한 번에 나가므로, 경로만 터미널 줄에 먼저 꽂으면 사람이 쓰는 글과 경로가 두 자리로 갈린다(그리고
   //  터미널 줄은 폰에서 읽기 전용이라 고칠 수도 없다). 데스크톱·바를 끈 폰은 종전대로 sendInput.
-  const toDock = insertIntoComposer(' ' + quoted + ' ');
-  if (!toDock) sendInput(' ' + quoted + ' '); // 경로를 입력창에 삽입(앞뒤 공백)
-  // 알림은 파일명 기준으로 말한다(#1235) — 절대경로는 입력창에 이미 보이고, 사람이 자기가 넣은 걸 알아보는 단서는 이름이다.
+  if (!insertIntoComposer(' ' + quoted + ' ')) sendInput(' ' + quoted + ' '); // 경로를 입력창에 삽입(앞뒤 공백)
+  //  경로가 입력창에 들어간 것이 곧 완료 표시라 진행 줄은 바로 걷는다(#6526 — «다 올렸어요» 줄을 남기지 않는다).
   //  ⚠ 입력창 표시 자체를 파일명으로 바꿀 수는 없다: sendInput 은 PTY 로 바이트를 흘릴 뿐이고 그 줄을 그리는 건
   //   클로드 코드 TUI 라, 화면에 보이는 문자열이 곧 클로드가 받는 문자열이다(표시만 갈아끼울 층이 없다).
-  upDone(job, toDock ? '경로를 입력칸에 넣었어요. 설명을 적고 보내세요.' : '경로를 입력창에 넣었어요. 설명을 적고 Enter 를 누르세요.');
+  upDone(job);
   if (explorerLoaded) loadDir(curDir);
 }
 // keyFile — 같은 파일 판정에 쓸 원본(queueUpload 머리말).
@@ -3195,6 +3307,15 @@ function copyAppSelection(sequence: string): void {
 export function setupClipboard() {
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
+    // #6448 — 글자 선택이 ⇧←/→를 일반 화살표로 바꾸기 전에, 지금 보이는 질문의 단축키만 전달한다.
+    if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const seq = questionShortcut(e, currentQuestion());
+      if (seq) {
+        e.preventDefault();
+        if (!e.repeat) { userTyped = true; sendInput(seq); }
+        return false;
+      }
+    }
     // ── 통합검색(Alt+K · 맥 ⌘K) — 이 프레임이 먹으면 셸이 못 듣는다 ─────────────────────────────
     //  세션 화면 안에서 터미널은 **iframe** 이라(session-chat.ts sc-term-frame) 여기서 눌린 키는 부모 문서에
     //  아예 도착하지 않는다. 그래서 셸의 전역 단축키가 "터미널만 켜 두면 안 먹는" 것처럼 보였다
@@ -3471,16 +3592,19 @@ export function wheelStep(e: { deltaY: number; deltaMode: number; timeStamp?: nu
 function codexWheelInput(): 'mouse' | 'page' | null {
   const st = lastKnownState;
   if (!st?.alt) return null;
+  const windowsCodex = st.mux === 'psmux' && TERM_UI.harness === 'codex';
+  if (windowsCodex && st.codexLaunch) return st.mouseOn ? 'mouse' : 'page';
   // 같은 세션에서 셸이나 페이저를 열 수 있으므로 pane의 포그라운드 명령으로 확인한다.
   // 중앙 tmux는 코덱스에 붙었을 때도 멤버 실행기 이름(box-spawn)을 보고한다.
   const codexPane = /(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd)
     || (st.mux === 'tmux' && st.cmd === 'box-spawn' && TERM_UI.harness === 'codex');
   if (codexPane) return paneMouseKnown(st) && !st.mouseOn ? 'page' : 'mouse';
-  // psmux는 코덱스 시작 중 하위 프로세스인 git을 보고할 수 있다.
-  // 이때도 코덱스 세션의 전체 화면이 마우스를 추적 중이면 휠을 보낸다.
-  if (st.mux === 'psmux' && st.mouseOn && TERM_UI.harness === 'codex'
-    && /(?:^|[\\/])git(?:-remote-https?)?(?:\.exe)?$/i.test(st.cmd)) return 'mouse';
-  return null;
+  if (!windowsCodex) return null;
+  // Windows에서 psmux가 코덱스의 상주 보조 프로세스를 보고할 수 있다.
+  // 재접속 직후 브라우저에 마우스 추적 상태가 없어도 방향키 폴백을 막는다.
+  if (/(?:^|[\\/])codex-code-mode-host(?:\.exe)?$/i.test(st.cmd)) return st.mouseOn ? 'mouse' : 'page';
+  // Git 이름은 다른 프로그램도 쓸 수 있으므로 마우스 추적이 보고될 때만 휠을 보낸다.
+  return st.mouseOn && /(?:^|[\\/])git(?:-remote-https?)?(?:\.exe)?$/i.test(st.cmd) ? 'mouse' : null;
 }
 
 let lastCodexPageScroll = { at: -Infinity, direction: 0 };
@@ -3795,11 +3919,83 @@ function screenTail(n) {
   return out;
 }
 let scanTimer = null, pickN = -1, mTouchBtn = null;
+let questionBar: HTMLElement | null = null;
+let questionRows: HTMLElement | null = null;
+let paintedQuestion = '';
+
+function currentQuestion(): CodexQuestion | null {
+  if (TERM_UI.harness !== 'codex' || !term || sessionEnded || ws?.readyState !== 1 || isShellCmd(lastKnownState?.cmd)) return null;
+  const b = term.buffer.active;
+  if (b.viewportY !== b.baseY) return null;
+  return codexQuestion(screenTail(term.rows));
+}
+
+// 버튼은 질문 문구를 채팅으로 보내지 않는다. 코덱스가 선택창을 연 뒤에만 번호 한 글자를
+// 보내야 질문 ID와 답이 연결된다. 추가 Enter는 다음 질문이나 입력 중인 초안을 제출할 수 있다.
+function paintQuestion(q: CodexQuestion | null) {
+  if (!questionBar) return;
+  const key = q ? JSON.stringify([term.rows, q]) : '';
+  if (key === paintedQuestion) return;
+  paintedQuestion = key;
+  questionRows?.remove();
+  questionRows = null;
+  questionBar.replaceChildren();
+  questionBar.hidden = !q;
+  if (!q) return;
+  const button = (label: string, seq: string, cls = '') => el('button', {
+    type: 'button', class: cls, text: label,
+    onclick: (e: MouseEvent) => {
+      // 150ms 전 그린 번호가 이미 사라졌거나 다른 질문으로 넘어갔으면 누르지 않는다.
+      if (e.detail > 1 || key !== paintedQuestion || key !== JSON.stringify([term.rows, currentQuestion()])) return;
+      userTyped = true;
+      sendInput(seq);
+      if (!IS_MOBILE) term.focus();
+    },
+  });
+  if (q.kind === 'pending') {
+    questionBar.append(el('strong', { text: '코덱스 질문 ' + q.count + '개' }), button('답변하기  ⇧←', QUESTION_LEFT, 'primary'));
+    return;
+  }
+  const screen = term.element?.querySelector('.xterm-screen');
+  if (screen && q.choices.length) {
+    // 화면 자체의 행에 클릭 영역을 맞춘다. 글꼴과 확대 비율이 달라도 xterm과 같은 높이가 된다.
+    questionRows = el('div', { class: 'codex-question-rows', role: 'group', 'aria-label': '답변 선택' });
+    for (const choice of q.choices) {
+      const b = button('', String(choice.number));
+      b.setAttribute('aria-label', choice.number + '. ' + choice.label);
+      b.style.top = choice.row * 100 / term.rows + '%';
+      b.style.height = choice.height * 100 / term.rows + '%';
+      questionRows.append(b);
+    }
+    // xterm의 마우스 보고와 버튼 입력이 동시에 나가지 않게 한다.
+    questionRows.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); });
+    questionRows.addEventListener('mouseup', e => e.stopPropagation());
+    screen.append(questionRows);
+  }
+  const hint = q.choices.length ? '답을 누르거나 ↑ ↓ 로 고른 뒤 Enter를 누르세요.' : '답을 입력한 뒤 Enter를 누르세요.';
+  questionBar.append(el('span', { text: hint }),
+    button(q.previous ? '이전 질문  ⇧→' : '입력창으로  ⇧→', QUESTION_RIGHT));
+  if (q.next) questionBar.append(button('다음 질문  ⇧←', QUESTION_LEFT));
+}
+
+export function setupQuestionBar(pane: HTMLElement) {
+  questionBar = el('div', { class: 'codex-question-bar', hidden: '', 'aria-live': 'polite' });
+  pane.append(questionBar);
+  // 폰의 글 상자가 없는 데스크톱에서도 읽는다. 다른 하네스는 화면을 훑지 않는다.
+  const scan = () => { if (TERM_UI.harness === 'codex') scheduleScan(); };
+  term.onWriteParsed(scan);
+  term.onScroll(scan);
+  term.onResize(scan);
+  scan();
+}
+
 function scanScreen() {
   scanTimer = null;
+  const question = currentQuestion();
+  paintQuestion(question);
   if (!mdockEl || mdockEl.hidden) { if (foldRows) setFold(0); return; }   // 글 상자를 껐으면 입력칸도 다시 보인다(#5820)
   const tail = screenTail(18);
-  const n = detectChoiceCount(tail);
+  const n = question ? 0 : detectChoiceCount(tail);
   if (n !== pickN && mpicksEl && mkeysEl && mTouchBtn) {
     pickN = n;
     const btns = [];
@@ -4239,7 +4435,7 @@ async function uploadMany(files, dir) {
   for (const [job, f] of jobs) {
     if (job.state !== 'wait') continue;
     upBook.reserve(job, []);
-    if (await sendUpload(job, f, (dir ? dir + '/' : '') + job.name)) upDone(job, '');
+    if (await sendUpload(job, f, (dir ? dir + '/' : '') + job.name)) upDone(job);
   }
   loadDir(curDir);
 }
@@ -4426,7 +4622,7 @@ function openSettingsMobile() {
     el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 크게', text: '+', onclick: () => step(1) }));
   const sel = (opts, cur, on) => { const s2 = el('select', { class: 'mset-sel' }, ...opts.map(([v, t]) => el('option', { value: v, selected: v === cur ? '' : null }, t))); s2.addEventListener('change', () => on(s2.value)); return s2; };
   const fontSel = sel(FONTS.map((f) => [f.v, f.label]), np.fontFamily, (v) => { np.fontFamily = v; commit(); });
-  const themeSel = sel(Object.entries(THEMES).map(([k, v]) => [k, (v as any).name]), np.theme, (v) => { np.theme = v; commit(); });
+  const themeSel = sel(Object.entries(THEMES).map(([k, v]) => [k, themeName(k, v.name)]), np.theme, (v) => { np.theme = v; commit(); });
   const cursorSel = sel([['bar', '막대'], ['block', '네모'], ['underline', '밑줄']], np.cursorStyle, (v) => { np.cursorStyle = v; commit(); });
   const dockSw = el('input', { type: 'checkbox', class: 'mswitch', role: 'switch', 'aria-label': '아래 입력 줄로 쓰기', checked: np.mobileDock !== false ? '' : null });
   dockSw.addEventListener('change', () => { np.mobileDock = !!dockSw.checked; commit(); applyMobileDock(); });
@@ -4481,7 +4677,7 @@ function openSettings() {
   const p = prefs();
   const fontSel = el('select', {}, ...FONTS.map((f) => el('option', { value: f.v, selected: f.v === p.fontFamily ? '' : null }, f.label)));
   const sizeI = el('input', { type: 'number', min: '9', max: '30', value: String(p.fontSize) });
-  const themeSel = el('select', {}, ...Object.entries(THEMES).map(([k, v]) => el('option', { value: k, selected: k === p.theme ? '' : null }, v.name)));
+  const themeSel = el('select', {}, ...Object.entries(THEMES).map(([k, v]) => el('option', { value: k, selected: k === p.theme ? '' : null }, themeName(k, v.name))));
   const cursorSel = el('select', {}, ...['bar', 'block', 'underline'].map((c) => el('option', { value: c, selected: c === p.cursorStyle ? '' : null }, c)));
   const speedI = el('input', { type: 'number', min: '1', max: '12', step: '1', value: String(p.scrollSpeed || 3) });
   const gainI = el('input', { type: 'number', min: '0.5', max: '6', step: '0.5', value: String(p.padGain || 3) });
@@ -5099,6 +5295,7 @@ export async function boot() {
   term = new Terminal({
     fontFamily: p.fontFamily, fontSize: p.fontSize, cursorStyle: p.cursorStyle, cursorBlink: true,
     theme: themeFor(p.theme), allowTransparency: glassOn, scrollback: 10000, allowProposedApi: true,
+    minimumContrastRatio: minContrast(p.theme),
     // OSC 8 하이퍼링크(#1541) — TUI(claude 등)가 표시 텍스트와 별개의 URI 를 심는 형식. 핸들러가 없으면 xterm 은
     //  아무것도 안 한다(죽은 링크). 열기 규칙은 한 곳(openLinkFromTerminal) — 트래킹 pane 에선 클릭이 pty 로 가서
     //  이 핸들러까지 안 오는 경우가 있는데, 그 축은 아래 캡처 경로(urlAtColumn)가 표시 텍스트로 커버한다.
@@ -5116,7 +5313,7 @@ export async function boot() {
   // ★ 호버 밑줄은 **우리 판정**으로 긋는다(#4083 원준님 «여전히 밑줄 쳐지는 건 한 줄밖에 없는데?»). 애드온의 제공자는 한 행씩,
   //  그것도 터미널 자동 줄바꿈(isWrapped)만 이어 보므로, Claude 가 제 손으로 끊은 두세 줄짜리 링크는 **첫 조각에만** 밑줄이
   //  그어졌다(클릭·복사는 캡처 경로라 이미 전체를 잡는데, 사람은 밑줄 그어진 데까지만 링크로 읽는다).
-  //  제공자는 애드온보다 **먼저** 등록한다 — xterm 은 앞선 제공자가 링크를 주면 뒤는 묻지 않는다.
+  //  일반 텍스트 링크는 이 제공자 하나로 판정한다. xterm 이 맡는 OSC 8 링크는 Terminal 의 linkHandler 로 연다.
   //  xterm 규약: y 는 버퍼 절대 줄(1-기준) · 범위 end.x 는 **포함**(spanToRange 머리말).
   try {
     term.registerLinkProvider({
@@ -5144,10 +5341,8 @@ export async function boot() {
         learnKnowledge(ask).catch(() => { /* 묻기가 깨져도 밑줄은 긋는다 */ }).finally(draw);
       },
     });
-  } catch (_) { /* 구 xterm(제공자 API 없음) — 아래 애드온이 종전대로 한 행씩 긋는다 */ }
-  if (window.WebLinksAddon && window.WebLinksAddon.WebLinksAddon) {
-    term.loadAddon(new WebLinksAddon.WebLinksAddon((e: MouseEvent, uri: string) => { e.preventDefault(); openLinkFromTerminal(uri); }));
-  }
+  } catch (_) { /* 제공자 등록 실패 시에도 캡처 경로의 링크 열기는 남는다 */ }
+  if (TERM_UI.harness === 'codex') applyChrome(p.theme);
   term.open(host);
   quietXtermLinkUnderlines(term);   // #5650 xterm 의 OSC 8 점선·호버 밑줄 대신 라이블리 밑줄 하나
   wireLinkUnderlines();   // #5650 열리는 링크는 파란 글자 + 실선 밑줄
@@ -5205,6 +5400,7 @@ export async function boot() {
   setupPaste();
   setupWheel();
   setupTouch();           // 모바일 터치 스와이프 스크롤(#585)
+  setupQuestionBar(termPane);
   setupMobileDock(main);  // 모바일 입력 바 — 보이는 입력칸에서 네이티브 IME 로 쓰고 한 번에 보낸다(#1719 폰 자모 분해·중복·복붙 불가)
   setupViewportFit();     // 소프트 키보드가 뜨면 보이는 높이에 맞춰 다시 fit
   setupOscClipboard();    // 앱 OSC52 복사 신호 → 맥북 클립보드에 조용히 씀 (#972 · #252 방식 복원, 배너 없음)
@@ -5374,15 +5570,16 @@ export const CODE_COLOR = { light: '#A04F12', dark: '#E7A36B' };
  *   어두운 판 = 바탕과의 차(difference)로 바탕을 검정으로 → 채도 걷기 → 회색을 흰색까지 끌어올림(color-dodge · 검정은 검정)
  *    → 파랑을 곱함(multiply · 흰 글자 = 파랑) → 바탕색과 밝은 쪽(lighten · 검정 = 바탕). 더 짧은 길은 실측으로 버렸다:
  *    color 하나 = 흰 글자가 흰 채 · darken 하나 = 코드 색 글자가 초록 · multiply·color = 바탕에 남색 띠. */
-export function linkTint(bg: string): { dark: boolean; blue: string; layers: Array<[string, string]> } {
+export function linkTint(bg: string, linkColor?: string): { dark: boolean; blue: string; layers: Array<[string, string]> } {
   const dark = bgIsDark(bg);
+  const blue = linkColor || (dark ? LINK_BLUE.dark : LINK_BLUE.light);
   //  비침(바탕 알파 0 — 카드 뒤가 비친다): 겹이 섞일 바탕이 없어 겹 색이 그대로 칠해진다(리뷰 지적 — 링크마다 색 상자). 밑줄만.
   if (/^rgba\([^)]*,\s*0(?:\.0*)?\s*\)$/i.test(String(bg || '').trim()) || /^#[0-9a-f]{6}00$/i.test(String(bg || '').trim())) {
-    return { dark, blue: dark ? LINK_BLUE.dark : LINK_BLUE.light, layers: [] };
+    return { dark, blue, layers: [] };
   }
-  if (!dark) return { dark, blue: LINK_BLUE.light, layers: [['saturation', '#808080'], ['lighten', LINK_BLUE.light]] };
+  if (!dark) return { dark, blue, layers: [['saturation', '#808080'], ['lighten', blue]] };
   const hex = '#' + bgRgb(bg).map((x) => x.toString(16).padStart(2, '0')).join('');
-  return { dark, blue: LINK_BLUE.dark, layers: [['difference', hex], ['saturation', '#808080'], ['color-dodge', '#999999'], ['multiply', LINK_BLUE.dark], ['lighten', hex]] };
+  return { dark, blue, layers: [['difference', hex], ['saturation', '#808080'], ['color-dodge', '#999999'], ['multiply', blue], ['lighten', hex]] };
 }
 /** (순수 — 테스트 대상) 같은 행의 겹치는·맞닿는 조각을 하나로 — 글자로 찾은 URL 과 OSC 8 로 찾은 같은 URL 이 두 번 칠해지지 않게
  *  (겹이 두 번이면 어두운 판 5겹은 색이 틀어지고 반투명 밑줄은 진해진다 — 리뷰 지적). */
@@ -5398,7 +5595,9 @@ export function mergeSegs(segs: Array<{ row: number; c0: number; c1: number }>):
 }
 /** (순수 — 테스트 대상) 하네스의 코드 색(256색 105 · 153)을 파랑이 아닌 코드 색으로 바꾼 테마 사본. */
 export function withCodeColor<T extends { background?: string }>(th: T): T & { extendedAnsi: string[] } {
-  const c = bgIsDark(String(th.background || '')) ? CODE_COLOR.dark : CODE_COLOR.light;
+  const dark = bgIsDark(String(th.background || ''));
+  const cx = codexTheme(dark);
+  const c = Object.is(th, cx) ? cx.green : dark ? CODE_COLOR.dark : CODE_COLOR.light;
   const ext: string[] = [];
   ext[105 - 16] = c; ext[153 - 16] = c;
   return Object.assign({}, th, { extendedAnsi: ext });
@@ -5569,7 +5768,9 @@ function drawLinkUnderlines(): void {
     }
   }
   const segs = mergeSegs(found);
-  const tint = linkTint(String((term.options.theme && term.options.theme.background) || ''));
+  const bg = String(term.options.theme?.background || '');
+  const cx = codexTheme(bgIsDark(bg));
+  const tint = linkTint(bg, TERM_UI.harness === 'codex' && bg === cx.background ? cx.blue : undefined);
   while (linkUlEls.length > segs.length) { for (const d of linkUlEls.pop()!) { try { d.remove(); } catch (_) { /* noop */ } } }
   segs.forEach((g, i) => {
     if (!linkUlEls[i] || linkUlEls[i].length !== tint.layers.length + 1) {
@@ -6132,6 +6333,7 @@ async function connectNow() {
   };
   sock.onclose = (e) => {
     if (ws !== sock) return; // 교체된 옛 소켓의 close 는 무시
+    paintQuestion(null);
     dlog('ws', 'close ' + ((e && e.code) || ''));
     clearTimeout(stableTimer);   // 이 연결은 «버팀» 을 증명하지 못했다
     connecting = false;

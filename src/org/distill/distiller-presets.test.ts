@@ -10,6 +10,7 @@
 //      '문제 → 조치 → 확인' 같은 **구조**를 신호로 넣어야 한다.
 //  프리셋을 늘릴 땐 PRESETS 에 한 줄 추가하면 전 규약을 그대로 지나간다.
 //  사양·엣지 표: 이 커밋의 PR 본문(17행) 참조.
+import { importDraft } from "./import-presets.js";
 import assert from "node:assert/strict";
 import { localFilesDistillerDraft } from "./local-preset.js";
 import { figmaCommentsDistillerDraft } from "./figma-preset.js";
@@ -25,6 +26,12 @@ const PRESETS: Array<[string, DistillerUpsertInput]> = [
   ["local-files", localFilesDistillerDraft()],
   ["figma-comments", figmaCommentsDistillerDraft()],
   ["zotero-papers", zoteroPapersDistillerDraft()],
+  ["issue-threads", importDraft("github", "collector")!],
+  ["slack", importDraft("slack", "collector")!],
+  ["gmail", importDraft("gmail", "collector")!],
+  ["outlook", importDraft("outlook", "collector")!],
+  ["gdrive", importDraft("gdrive", "collector")!],
+  ["notion", importDraft("notion", "member_ai")!],
 ];
 
 // ── 배선(엣지 표 17행) — 이게 없으면 아래 순회가 전부 vacuous 다 ──────────────────────────

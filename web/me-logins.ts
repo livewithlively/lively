@@ -94,6 +94,14 @@ function svcFromConnector(server: string, c: any): any {
 function partition(oauth: any, creds: any): SvcView {
   const oauthMap = new Map<string, any>((oauth.connectors || []).map((c: any) => [c.server, c]));
   const credMap = new Map<string, any>((creds.credentials || []).filter((c: any) => c.kind !== 'aws_role_arn').map((c: any) => [c.kind, c]));
+  // 같은 종류에 예전 호스트 토큰이 남아 있어도 실제로 선택한 앱 연결을 표시하고 해제한다.
+  const github = (creds.credentials || []).filter((c: any) => c.kind === 'github_pat' && c.has_secret);
+  if (github.length) {
+    const active = github.find((c: any) => !c.scope_key && c.meta?.github_installation_id) ||
+    github.find((c: any) => c.scope_key?.toLowerCase() === 'github.com') ||
+    github.find((c: any) => !c.scope_key) || github[0];
+    credMap.set('github_pat', { ...active, otherGithubCredential: github.length > 1 });
+  }
   const oauthOn = (s: any) => !!(s.oauth && oauthMap.get(s.oauth)?.connected);
   const tokenOn = (s: any) => !!(s.token && credMap.get(s.token)?.has_secret);
   // 내 힘으로 켤 수 있나 — OAuth 는 조직 등록이 선행돼야 하고, 토큰형은 내가 붙여넣으면 그만이다.
@@ -199,10 +207,15 @@ function connectedRow(svc: any, v: SvcView, reload: () => void) {
       if (!await confirmDialog({
         title: svc.label + ' 연결을 해제할까요?', danger: true, confirmText: '연결 해제',
         message: 'AI가 이 서비스를 내 계정으로 쓰지 못하게 됩니다.',
-        note: '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
+        note: cred?.otherGithubCredential
+          ? '현재 연결을 지우고 AI의 직접 사용을 꺼요. 따로 보관한 깃허브 자격은 남아 있어요.'
+          : '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
       })) return;
       try {
         if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
+        if (cred?.otherGithubCredential) await api('/api/ui/me/connect/tools', {
+          method: 'POST', body: JSON.stringify({ app: svc.key, enabled: false }),
+        });
         if (viaToken) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred.scope_key || '' }) });
         toast('연결을 해제했습니다'); reload();
       } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); }

@@ -269,9 +269,10 @@ export function forkInheritsTask(task: { id: number; status: string; project_id:
  *  ⚠ 첫 지시(initialPrompt)는 없다: 복제본은 원래 대화를 이미 알고, 사람의 다음 말을 기다리는 상태로 뜬다.
  *  ⚠ carryConv 도 없다(CreateInput.fork 머리말 — 복제본은 원래 대화를 «도는» 세션이 아니다).
  */
-export function sessionForkInput(st: SessionState, convId: string): CreateInput {
+export function sessionForkInput(st: SessionState, convId: string, owner = st.owner): CreateInput {
   return {
     kind: normalizeSessionKind(st.kind),
+    creationOrigin: owner === st.owner ? st.creation_origin : undefined,
     label: forkLabel(st.label, st.id), rootKey: st.root_key || "personal", subpath: st.subpath || "",
     harness: st.harness || "claude", flags: st.flags || {}, autoApprove: st.auto_approve, invites: st.invites,
     projectId: st.project_id || undefined, projectSrc: st.project_src === "org" ? "org" : "v6",

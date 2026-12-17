@@ -14,6 +14,7 @@ const ok = (n: string): void => { pass++; console.log(`ok  ${n}`); };
 const TABLE: Array<[SessionKind, work: boolean, machine: boolean, why: string]> = [
   ["human",   true,  false, "사람의 작업 세션 — 유일하게 프로젝트를 갖고 이름을 짓는다"],
   ["task",    false, true,  "★위탁 워커 — 첫 프롬프트가 서버 조립물이라 사람 지시와 구별이 안 됐다(#1979 항목4)"],
+  ["auxiliary", false, true, "자동화가 일반 세션 생성 기능에서 연 보조 작업은 프로젝트·이름 자동 생성에서 뺀다"],
   ["managed", false, true,  "★상시 세션 — 크론이 프롬프트를 주입한다. 종전엔 어느 가드에도 안 걸렸다"],
   ["app",     false, false, "앱 세션 — 사람이 열지만 소속이 인스턴스 축에 따로 있다(#1780)"],
   ["login",   false, false, "로그인 절차용 — 사람이 열지만 작업 세션이 아니다(#1516)"],

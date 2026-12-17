@@ -107,6 +107,10 @@ export async function saveOwnCredential(
   //  키를 저장한 순간 그 키를 쓰는 AI 도구가 있게 한다 — Zotero 는 원격 MCP 가 없어 이 REST 묶음이 «내 계정으로 직접 사용»의 전부다.
   //   없으면 키 칸은 수집에만 쓰이는 반쪽 표면이 된다(피그마 #1881 이 한 번 겪은 «토큰 칸은 있는데 도구 0개»).
   //   Outlook 이 연결 직후 묶음을 심는 것(#4211)과 같은 함수 — 관리자가 꺼 둔 도구는 되살리지 않는다. best-effort.
+  if (v.kind === "github_pat" && secret && (!v.scope_key || v.scope_key.toLowerCase() === "github.com")) {
+    try { await ensureHttpToolPresetGroup("github", { actor: memberId, source: "github-token" }); }
+    catch { logger.warn("깃허브 개인 토큰 저장 후 도구 준비 실패"); }
+  }
   if (v.kind === "zotero_token" && secret) {
     try { await ensureHttpToolPresetGroup("zotero", { actor: memberId, source: "zotero-key" }); }
     catch (e) { logger.warn({ err: (e as Error)?.message }, "Zotero 도구 묶음 준비 실패(무시) — org_http_tool_preset_apply {key:'zotero'} 로 다시 심을 수 있다"); }

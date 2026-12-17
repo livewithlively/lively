@@ -12,14 +12,15 @@ import { sessionOrBearer } from "../auth/http-auth.js";
 import type { BearerVerifier } from "../auth/bearer.js";
 import type { LivelyUser } from "../context.js";
 import { wrap, HttpError } from "../http/rest-util.js";
-import { authNodeTokenDetailed, createNode, deleteNode, getNode, listNodes, revokeNodeToken, rotateNodeToken, setNodeEnabled, setNodeName, setNodeShared, setNodeStopRule, loadRecentLinkEvents, type OrgNode } from "./store.js";
+import { isAwakeMode, type KeepAwakeStatus } from "./keep-awake.js";
+import { touchNode, authNodeTokenDetailed, createNode, deleteNode, getNode, listNodes, revokeNodeToken, rotateNodeToken, setNodeEnabled, setNodeName, setNodeShared, setNodeStopRule, loadRecentLinkEvents, type OrgNode } from "./store.js";
 import { effectiveNodeStopRule, mergeNodeStopRuleOverride, nodeStopRuleNote, parseNodeStopRuleOverride, type NodeStopRuleEffective, type NodeStopRuleOverride } from "../sessions/node-stop-rule-policy.js";   // #5043
 import { effectiveSessionReclaimPolicy, normalizeSessionReclaimPolicy, type SessionReclaimPolicy } from "../sessions/session-reclaim-policy.js";
 import { getRuntimeConfig } from "../org/store.js";
 import { diagnoseLink, type LinkDiagnosis, type LinkEvent } from "./sleep-pattern.js";   // #1849 — 링크 이력으로 원인 추정
 import { linkDiagMessage, linkDiagSummary, keepAwakeLine, staleAgentNote } from "./link-advice.js";     // #1849 — 그 판정을 사람의 말로 · #2127 낡은 인스턴스
-import { nodeOpenTo, shareChangeVerdict, normalizeNodeName, NODE_NAME_MAX } from "./node-access.js";
-import { liveNodes, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost, schedulableRemotes, nodeRpc } from "./registry.js";
+import { nodeOpenTo, visibleCodexVersion, shareChangeVerdict, normalizeNodeName, NODE_NAME_MAX } from "./node-access.js";
+import { liveNodes, nodeCodexVersion, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost, schedulableRemotes, nodeRpc } from "./registry.js";
 import { selfNodeMessage } from "./self-node.js";   // #2592 — «이 노드는 게이트웨이 자신» 을 말하는 문장의 단일 출처
 import { nodeHarnesses, agentIsLatest } from "./protocol.js";
 import { AGENT_BUNDLE, AGENT_BUNDLE_ROOT, servedAgentVersion, agentBundleExists } from "./agent-bundle.js";
@@ -166,7 +167,6 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     const usable = req.query.usable === "1" || req.query.usable === "true";
     //  mine=1(#5965 설정 «내 컴퓨터») — 관리자여도 **내 것만**. 그 화면은 «이 계정으로 연결한 내 컴퓨터» 를 말한다(남의 것은 관리 화면의 몫).
     const mine = req.query.mine === "1" || req.query.mine === "true";
-    const live = new Map(liveNodes().map((n) => [n.id, { online: n.online, sessions: n.sessions }]));
     // #1849 — 전 노드 24시간 이력을 **한 번에** 읽는다(노드마다 왕복하면 그게 곧 목록 지연이 된다).
     //  실패해도 목록은 나와야 한다 — 진단은 부가 정보지 목록의 전제가 아니다.
     const linkEvents = await loadRecentLinkEvents().catch(() => new Map<string, LinkEvent[]>());
@@ -178,8 +178,13 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
       : mine ? n.owner_member === me
       : (isAdmin(u) || n.owner_member === me));
     const stopPolicy = await loadNodeStopPolicy();   // #5043 — 컴퓨터마다 실제로 적용되는 하네스 종료 규칙 값
+    // 비동기 조회를 끝낸 뒤 연결 상태와 적용 버전을 같은 시점에 읽는다.
+    const live = new Map(liveNodes().map((n) => [n.id, { online: n.online, sessions: n.sessions }]));
     res.setHeader("Cache-Control", "no-store");
-    res.json({ nodes: rows.map((n) => toView(n, live, linkEvents, Date.now(), stopPolicy)) });
+    res.json({ nodes: rows.map((n) => ({
+      ...toView(n, live, linkEvents, Date.now(), stopPolicy),
+      codex_version: visibleCodexVersion(n, me, isAdmin(u), nodeCodexVersion(n.id)),
+    })) });
   }));
 
   // 등록 — member=본인, worker=admin. 평문 토큰은 이 응답 1회.
@@ -228,6 +233,22 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     if (n.owner_member !== idOf(u) && !isAdmin(u)) throw new HttpError(403, "본인 노드가 아닙니다");
     return n;
   };
+
+  // 공유를 받았거나 관리자인 것만으로 다른 사람의 배터리 사용 조건을 바꿀 수 없다.
+  app.post("/api/ui/nodes/:id/keep-awake", auth, wrap(async (req, res) => {
+    const n = await requireOwn(req);
+    if (!n.owner_member || n.owner_member !== idOf(userOf(req))) throw new HttpError(403, "직접 연결한 컴퓨터만 설정할 수 있습니다.");
+    const mode: unknown = req.body?.mode;
+    if (!isAwakeMode(mode)) throw new HttpError(400, "절전 방지 방식을 선택해 주세요.");
+    if (!n.enabled || !nodeOnline(n.id)) throw new HttpError(409, "컴퓨터를 연결한 뒤 다시 시도해 주세요.");
+    if ((n.platform !== "darwin" && n.platform !== "win32") || !nodeSupports(n.id, "setKeepAwake")) {
+      throw new HttpError(409, "이 컴퓨터의 연결 프로그램은 절전 설정을 지원하지 않습니다.");
+    }
+    const status = await nodeRpc<KeepAwakeStatus>(n.id, "setKeepAwake", { mode }).catch(() => null);
+    if (!status || status.mode !== mode) throw new HttpError(502, "컴퓨터에서 변경 결과를 확인하지 못했습니다. 설정을 다시 열어 확인해 주세요.");
+    await touchNode(n.id, { keepAwake: status });
+    res.json({ keep_awake: status });
+  }));
 
   // 토큰 회수(#2215) — **등록은 남기고 접속만 끊는다.** `lively logout` 이 부른다: 로그아웃했는데 그 PC 가
   //  옛 테넌트에 계속 붙어 있는 구멍을 막는 자리다. 회전(rotate)과 다르다 — 새 토큰을 주지 않는다.

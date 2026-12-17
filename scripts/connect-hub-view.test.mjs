@@ -29,7 +29,7 @@
 //  N. 평상시 AI 접기 (N1 일부 연결 → 접는다  N2 ★ 0개 연결 → 접지 않는다  N3 전부 연결 · 빈 목록 → 접을 것 없음)
 //  A. 앱 줄의 재료 (A1–A4)   F. 처음 설정을 끝낼 때 보낼 것
 //  ── 2026-12-09 원준(고르기 · 차례 · 연결됨이 앞선다) ──
-//  CA  깃허브 · 깃랩은 코드 저장소에만 (CA1 앱 상태가 있으면 코드 줄이 앱 줄 · 외부 앱에서 빠짐  CA2 등록 저장소 → 연결됨  CA3 ★ 저장소 못 읽음  CA4 주소)
+//  CA  깃허브 · 깃랩은 코드 저장소에만 (CA1 앱 상태가 있으면 코드 줄이 앱 줄 · 외부 앱에서 빠짐  CA2 저장소 등록과 개인 연결 분리  CA3 ★ 저장소 못 읽음  CA4 주소)
 //  LK  연결이 끝났나(appLinked) — LK1 이어진 길 · LK2 끝이 아닌 길 · LK3 ★ 못 읽음  LK4 ★ 슬랙 set_scope(half) → 끝 · 얼굴 없음(실서비스 버그)
 //  PK  고를 수 있나 (PK1 연결 전 앱 · PK2 ★ 연결됨 · 준비 필요 · 못 읽음 · 데이터 줄은 아님)
 //  ST  자료 정리 승인을 둘까 (ST1 필요 · 클로드 로그인 · 승인 없음 → Claude  ST2 ★ 승인 있음 · 필요 없음 · 모름 → 없음  ST3 승인 못 하는 AI 만 → 없음)
@@ -234,7 +234,7 @@ t("H7 ★ 같은 모양 — AI 계정 · 외부 앱 · 코드 저장소 · 데�
 });
 t("C 연결된 수 — 연결됨(on)만 센다. 코드 저장소와 데이터베이스는 한 수(data)다", () => {
   const g = need().hubTiles(IN({ ai: AI, apps: APPS, repos: REPOS, dbs: [DB("mysql", null)], canDb: true }));
-  assert.deepEqual(need().hubCounts(g), { ai: 1, apps: 2, data: 4 }, "깃허브 줄은 저장소가 있어 연결됨 — data 로 센다");
+  assert.deepEqual(need().hubCounts(g), { ai: 1, apps: 2, data: 3 }, "워크스페이스에 저장소만 있으면 개인 계정이 연결된 수에 넣지 않는다");
   assert.deepEqual(need().hubCounts(need().hubTiles(IN({ ai: null, apps: null, repos: null, dbs: null, canDb: true }))), { ai: 0, apps: 0, data: 0 });
 });
 
@@ -485,12 +485,33 @@ t("CA1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 앱 상태�
   assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true, onboarding: true }), "detail", "처음 설정의 다른 Git 서버는 등록 줄 그대로");
   assert.equal(need().pickable(g.code[0]), true); assert.equal(need().pickable(g.code[2]), false);
 });
-t("CA2 깃허브 줄 — 등록된 저장소가 있으면 연결됨(아랫줄에 저장소 수) · 앱만 연결돼도 연결됨", () => {
+t("CA2 깃허브 줄 — 등록된 저장소가 있어도 개인 연결 상태를 유지함 · 앱만 연결돼도 연결됨", () => {
   const a = need().hubTiles(IN({ apps: [GH("off", "아직 연결 전", false)], repos: REPOS })).code[0];
-  assert.deepEqual([a.tone, a.linked, a.word], ["on", true, "저장소 1개"]);
-  assert.deepEqual(need().tileFace(a, { run: null, picked: false }), { state: "ok", mark: "ok", sub: "저장소 1개", act: "" });
+  assert.deepEqual([a.tone, a.linked, a.word], ["off", false, "아직 연결 전 · 등록 1개"]);
+  assert.equal(need().pickable(a), true);
+  assert.equal(need().hubCounts({ ai: [], apps: [], code: [a], db: [] }).data, 0);
   const b = need().hubTiles(IN({ apps: [GH("half", "연결됨 — 무엇을 모을지만 정하면 돼요", true)], repos: [] })).code[0];
   assert.deepEqual([b.tone, b.linked, need().pickable(b)], ["half", true, false]);
+});
+t("CA2a 등록된 저장소 수와 관계없이 꺼진 수집을 설정할 수 있다", () => {
+  const app = { ...GH("half", "연결됨 · 수집 꺼짐", true), act: "수집 설정", collectionOff: true };
+  for (const repos of [[], REPOS]) {
+    const groups = need().hubTiles(IN({ apps: [app], repos }));
+    const b = groups.code[0];
+    assert.deepEqual([b.linked, need().pickable(b), need().needsFix(b)], [true, false, true]);
+    assert.equal(need().hubCounts({ ...groups, code: [b], db: [] }).data, repos.length ? 1 : 0);
+    assert.deepEqual(need().tileFace(b, { run: null, picked: false }), { state: "fix", mark: "fix", sub: app.word, act: app.act });
+  }
+});
+t("깃허브 앱은 저장소를 고르기 전까지 자동으로 수집하지 않는다", () => {
+  const tile = need().hubTiles(IN({ apps: [{ ...GH("off", "연결 전", false), direct: true }], repos: REPOS })).code[0];
+  const [item] = need().runPlan(null, [tile]);
+  assert.equal(item.way, "direct");
+  assert.equal(need().planItemDone(item, [{ ...tile, tone: "half", linked: true }], null), true);
+  const gitlab = { key: "code:gitlab", kind: "app", label: "깃랩" };
+  assert.match(need().planSay(gitlab), /계정 인증과 확인까지만/);
+  assert.equal(need().planItemDone(gitlab, [{ key: gitlab.key, tone: "half", linked: true }], null), true);
+  assert.deepEqual(need().directStartOf(item), { app: "github", path: "/api/ui/org/github/connect", body: { choose_repos: true } });
 });
 t("CA3 ★ 저장소를 못 읽어도 깃허브 · 깃랩 앱 줄은 선다 — 못 읽음 줄 하나가 뒤에", () => {
   const g = need().hubTiles(IN({ apps: [GH("off", "x", false)], repos: null }));
@@ -594,6 +615,13 @@ t("HN ★ 도우미의 말 — 마지막 사람 말 뒤의 말만 · 턴 끝 표
   const ms = (s) => Date.parse(T(s));
   const V = need(); const f = V.helperNoteOf; const I = V.HELPER_IDLE_MS;
   assert.equal(V.NOTE_SINCE_SLACK_MS, 60000);
+  const failed = { ...A(T(1), "Claude Code can't use your Claude subscription, usually because a payment is past due"), isApiErrorMessage: true, error: "oauth_org_not_allowed", failedResponseHadNoToolCall: true };
+  assert.equal(f([failed]).waiting, true);
+  assert.equal(f([failed]).retryWith, "codex");
+  assert.match(f([failed]).text, /클로드/);
+  assert.equal(f([{ ...failed, isApiErrorMessage: false }]).retryWith, undefined);
+  assert.equal(f([A(T(0), "", { tool: true }), U(T(0)), failed]).retryWith, undefined);
+  assert.equal(f([failed, SAY(T(2), "새 요청")]), null);
   assert.equal(f([]), null, "말이 없는데 말을 지어낸다");
   //  N1 로그인 부탁 뒤 멈춘 판(리니어 실측) — 차례 지시 뒤 말로 끝나고 턴 끝 표식 → 기다림
   const ended = f([SAY(T(0), "리니어 연결해 줘"), A(T(1), "연결을 시작할게요.", { tool: true }), U(T(2)), A(T(3), "리니어에 로그인만 해 주세요."), END(T(4))]);
@@ -720,16 +748,90 @@ t("DR5 ★ 허용을 마치고 돌아왔나 — 중계 결과 표지(성공 · �
     assert.equal(f(u), null, `★ 아직 허용 전인 화면을 «돌아왔다» 로 읽는다: ${u}`);
   }
 });
-t("DR9 ★ 슬랙은 로그인 화면부터 — 허용 주소를 바로 열면 «워크스페이스의 Slack URL» 화면이 뜬다(#6205 원준 2026-12-14)", () => {
-  const f = need().directOpenUrl;
-  const auth = "https://slack.com/oauth/v2/authorize?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fapp.lvly.io%2Foauth%2Fslack%2Fcallback&state=abc";
-  const o = new URL(f("slack", auth));
-  assert.equal(o.origin + o.pathname, "https://slack.com/signin", `★ 슬랙인데 로그인 화면이 아니라 다른 곳을 연다: ${o}`);
-  assert.equal(o.searchParams.get("redir"), "/oauth/v2/authorize?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fapp.lvly.io%2Foauth%2Fslack%2Fcallback&state=abc", "로그인 뒤 허용 화면으로 돌아갈 길(redir)이 허용 주소와 다르다");
-  //  다른 앱 · 슬랙이 아닌 호스트 · 깨진 주소는 그대로(남의 주소를 슬랙 로그인으로 감싸지 않는다)
-  for (const [app, u] of [["notion", "https://api.notion.com/v1/oauth/authorize?x=1"], ["google", "https://accounts.google.com/o/oauth2/v2/auth?x=1"], ["slack", "https://evil.example/oauth?x=1"], ["slack", "not a url"]]) {
-    assert.equal(f(app, u), u, `${app} · ${u} 를 바꿔 연다`);
+t("DR11 ★ 이 워크스페이스가 아닌 곳의 콜백 — 바로 실패(1분 기다리지 않는다) · 콜백 주소를 모르면 종전대로(#6498)", () => {
+  const relay = (search) => { const q = new URLSearchParams(search); if (q.get("github") === "ok") return { ok: true, err: "" }; if (q.get("github_error") != null) return { ok: false, err: q.get("github_error") }; return null; };
+  const own = "https://new-ws.app.lvly.io/oauth/callback";
+  const f = (u, cb = own) => need().directReturned(u, relay, cb);
+  //  B3 실제로 난 일 — 깃허브가 설치 뒤 다른 워크스페이스의 콜백으로 보냈다.
+  const other = "https://lively-46e3.app.lvly.io/oauth/callback?code=db010b8&installation_id=193996956&setup_action=install&state=a.b.c";
+  const bad = f(other);
+  assert.equal(bad?.ok, false, "★ 남의 워크스페이스 콜백을 «허용 마치고 돌아옴» 으로 읽어 1분을 기다린다");
+  assert.equal(bad?.elsewhere, true, "남의 콜백인데 그 까닭을 표시하지 않는다(문구를 가를 수 없다)");
+  //  B2 · B5 같은 출처는 종전처럼 돌아옴 — 호스트 대문자 · 기본 포트 표기 · 끝 슬래시는 같은 출처다
+  for (const u of ["https://new-ws.app.lvly.io/oauth/callback?code=a&state=b", "https://NEW-WS.app.lvly.io:443/oauth/callback/", "https://new-ws.app.lvly.io/oauth/callback"]) {
+    assert.deepEqual(f(u), { ok: true, err: "" }, `같은 출처를 남의 콜백으로 본다: ${u}`);
   }
+  assert.deepEqual(f("https://gw.example/oauth/callback?code=a", "https://GW.example:443/"), { ok: true, err: "" }, "콜백 주소 쪽의 대문자 · 포트 표기");
+  //  B6 같은 호스트라도 스킴 · 포트가 다르면 다른 출처
+  for (const u of ["http://new-ws.app.lvly.io/oauth/callback?code=a", "https://new-ws.app.lvly.io:8443/oauth/callback?code=a"]) {
+    assert.equal(f(u)?.elsewhere, true, `다른 출처를 같은 출처로 본다: ${u}`);
+  }
+  //  B4 ★ 콜백 주소를 모르면(새로 들인 값이 없음 · 빈 값 · 깨진 값 · 출처 없는 주소) 막지 않는다 — 종전 동작
+  for (const cb of [undefined, null, "", "not a url", "about:blank"]) {
+    assert.deepEqual(need().directReturned(other, relay, cb), { ok: true, err: "" }, `콜백 주소를 모르는데 남의 콜백이라고 막는다: ${String(cb)}`);
+  }
+  assert.deepEqual(need().directReturned(other, relay), { ok: true, err: "" }, "콜백 주소를 넘기지 않는 옛 부름이 막힌다");
+  //  배선 — 화면은 연결 상태에서 읽은 이 워크스페이스의 콜백 주소를 넘기고, 남의 콜백이면 그 까닭의 문구를 쓴다
+  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(hub, /directReturned\(url, relayReturnOf, hubCallback\(\)\)/, "★ 화면이 콜백 주소를 넘기지 않는다(판정이 늘 종전대로 돈다)");
+  assert.match(hub, /prereq\.callback_url/, "화면이 연결 상태의 콜백 주소를 읽지 않는다");
+  assert.match(hub, /back\.elsewhere \? HUB_COPY\.directElsewhere/, "남의 콜백인데 일반 실패 문구를 쓴다");
+  assert.doesNotMatch(hub, /끝까지 진행했는지 봐 주세요/, "1분 시한 문구가 사용자 탓으로 읽힌다");
+  //  B1 중계 결과 표지는 출처와 상관없이 종전 그대로(성공 · 실패 사유)
+  assert.deepEqual(f("https://new-ws.app.lvly.io/ui/?github=ok#/connect/github"), { ok: true, err: "" });
+  assert.deepEqual(f("https://elsewhere.example/ui/?github_error=denied#/connect/github"), { ok: false, err: "denied" });
+  //  B7 허용 전 화면 · 비슷한 경로 · 빈 값은 판정 없음
+  for (const u of ["https://github.com/login/oauth/authorize?client_id=1", "https://lively-46e3.app.lvly.io/oauth/callback-x", "https://app.lvly.io/oauth/github/callback?code=a", "", "not a url"]) {
+    assert.equal(f(u), null, `아직 돌아오지 않은 화면에 판정을 내린다: ${u}`);
+  }
+});
+t("기본 브라우저에는 해당 앱의 승인 시작 주소만 보낸다", () => {
+  const allow = need().browserAuthorization;
+  const page = "https://linear.app/oauth/authorize";
+  assert.equal(allow("linear", page + "?state=a"), true);
+  assert.equal(allow("slack", page + "?state=a"), false);
+  for (const u of [page, page + "?state=a&code=b", page + "?state=a#x", "https://linear.app/oauth/callback?state=a",
+    "https://linear.app.example/oauth/authorize?state=a", "https://test@linear.app/oauth/authorize?state=a", "file:///x"]) {
+    assert.equal(allow("linear", u), false, u);
+  }
+});
+
+//  (#6494 상민 2026-12-17 «워크스페이스 주소 아는 사람이 얼마나되겠니 · 슬랙 계정으로 로그인한 후 워크스페이스 선택하는 플로우로»)
+//   엣지 표 E1~E19 — 입력(앱 · 브라우저 칸 주소) × 기대(바꿔 실을 이메일 로그인 주소 · 아니면 null). 행마다 단언 하나.
+//   실측(2026-12-17, 로그인 안 된 크롬): 허용 화면(oauth/v2/authorize)을 열면 슬랙이 workspace-signin?redir=/oauth?… 로 돌린다(«워크스페이스의 Slack URL을 입력하세요»).
+//   signin?redir=<같은 값> 은 «로그인하려면 이메일 주소를 입력하세요»(이메일 · Google · Apple)이고, 그 화면의 로그인 단추들이 같은 redir 을 싣는다.
+t("DR9 ★ 슬랙 «워크스페이스의 Slack URL» 화면 → 같은 redir 을 단 이메일 로그인 화면(#6494) · 허용 화면으로 가는 길만 · 다른 앱 · 다른 호스트 · 사람이 고른 주소 입력은 그대로", () => {
+  const f = need().slackLoginSwap;
+  assert.equal(typeof f, "function", "slackLoginSwap 이 없다");
+  const redir = "/oauth?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fapp.lvly.io%2Foauth%2Fslack%2Fcallback&state=abc&granular_bot_scope=1&team=";
+  const wsi = "https://slack.com/workspace-signin?redir=" + encodeURIComponent(redir);
+  const login = (u) => { const r = f("slack", u); if (!r) return null; const o = new URL(r); return { at: o.origin + o.pathname, redir: o.searchParams.get("redir") }; };
+  //  E1~E4 — 바꿔 싣는다(로그인 화면 · 슬랙이 준 redir 그대로)
+  assert.deepEqual(login(wsi), { at: "https://slack.com/signin", redir }, "★ E1 주소 입력 화면을 이메일 로그인 화면으로 바꾸지 않았다(또는 돌아갈 길이 다르다)");
+  assert.deepEqual(login("https://slack.com/workspace-signin/?redir=" + encodeURIComponent("/oauth/v2/authorize?client_id=1&state=s")), { at: "https://slack.com/signin", redir: "/oauth/v2/authorize?client_id=1&state=s" }, "E2 끝 빗금 · v2 허용 주소");
+  assert.deepEqual(login("https://slack.com/intl/ko-kr/workspace-signin?redir=" + encodeURIComponent("/oauth?client_id=1&state=s")), { at: "https://slack.com/signin", redir: "/oauth?client_id=1&state=s" }, "E3 지역 경로");
+  assert.deepEqual(login("https://slack.com/workspace-signin?redir=%2Foauth#x"), { at: "https://slack.com/signin", redir: "/oauth" }, "E4 해시가 붙음");
+  //  E5~E19 — 그대로(null)
+  for (const [app, u, why] of [
+    ["slack", "https://slack.com/workspace-signin", "E5 사람이 로그인 화면의 «워크스페이스 URL을 입력해 보세요» 를 골랐다(redir 없음)"],
+    ["slack", "https://slack.com/workspace-signin?redir=", "E6 redir 이 빈 값"],
+    ["slack", "https://slack.com/workspace-signin?redir=%2Fmessages", "E7 허용 화면으로 가는 길이 아니다"],
+    ["slack", "https://slack.com/workspace-signin?redir=%2Foauthx", "E8 허용 화면이 아니다(/oauth 로 시작만 같다)"],
+    ["slack", "https://slack.com/workspace-signin?redir=https%3A%2F%2Fevil.example%2Foauth", "E9 redir 이 바깥 주소다"],
+    ["slack", "https://slack.com/signin?redir=" + encodeURIComponent(redir), "E10 이미 이메일 로그인 화면이다"],
+    ["slack", "https://slack.com/get-started?redir=%2Foauth#/find", "E11 이미 슬랙의 계정 찾기 화면이다"],
+    ["slack", "https://evil.example/workspace-signin?redir=%2Foauth", "E12 슬랙이 아닌 호스트"],
+    ["slack", "https://slack.com.evil.example/workspace-signin?redir=%2Foauth", "E13 슬랙처럼 보이는 남의 호스트"],
+    ["slack", "https://lvly.slack.com/workspace-signin?redir=%2Foauth", "E14 워크스페이스 하위 호스트는 이 화면이 아니다"],
+    ["slack", "http://slack.com/workspace-signin?redir=%2Foauth", "E15 https 가 아니다"],
+    ["slack", "https://slack.com/oauth/v2/authorize?client_id=1&state=s", "E16 허용 화면 자체(로그인돼 있으면 여기서 워크스페이스를 고른다)"],
+    ["slack", "https://app.slack.com/client/T1", "E17 슬랙 앱 화면"],
+    ["notion", wsi, "E18 슬랙이 아닌 칸"],
+    ["slack", "not a url", "E19 깨진 주소"], ["slack", "about:blank", "E19 빈 화면"], ["slack", "", "E19 빈 값"],
+  ]) {
+    assert.equal(f(app, u), null, `${why}: ${app} · ${u} 를 바꿔 싣는다`);
+  }
+  assert.equal(need().SLACK_LOGIN_SWAPS, 2, "한 시도에 바꿔 싣는 상한이 2 가 아니다(R8)");
 });
 t("DR10 로그인을 먼저 연 칸 — 슬랙 앱 화면(app.slack.com/client)에 서면 «로그인은 끝났다» 로 읽어 허용 주소로 보낸다 · 로그인 · 허용 화면은 아니다", () => {
   const f = need().directSignedIn;
@@ -880,7 +982,7 @@ t("K2 ★ 칸의 얼굴 — 연결 전은 체크칸(고르면 sel) · 연결됨�
   assert.deepEqual(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).mark, "check");
   assert.equal(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).state, "sel");
   assert.equal(need().tileFace(T({ tone: "on", word: "연결됨" }), { run: "doing", picked: false }).state, "ok", "★ 연결됐는데 가져오는 중으로 보인다");
-  assert.deepEqual(need().tileFace(T({ tone: "half", word: "무엇을 모을지 정하면 돼요", linked: true }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "모을 범위만 정하면 돼요", act: "범위 정하기" });
+  assert.deepEqual(need().tileFace(T({ tone: "half", word: "연결됨 · 수집 꺼짐", act: "수집 설정", collectionOff: true, linked: true }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "연결됨 · 수집 꺼짐", act: "수집 설정" });
   //  #6065 시안 — 손볼 칸의 말은 짧게, 로그인이 풀린 칸의 단추는 [다시 로그인]
   assert.deepEqual(need().tileFace(T({ tone: "half", word: "다시 로그인해 주세요", linked: true, act: "다시 연결" }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "다시 로그인이 필요해요", act: "다시 로그인" });
   assert.equal(need().tileFace(T({ tone: "half", word: "자동 수집이 멈췄습니다", linked: true }), { run: null, picked: false }).sub, "자동 수집이 멈췄어요");
@@ -986,6 +1088,17 @@ t("LN7 상세의 경로는 그 제공자가 연결됐을 때 끝난다", () => {
   assert.equal(view.planItemDone(codex, [state], null), false);
   assert.equal(view.planItemDone(codex, [{ ...state, aiRoutes: { chatgpt: { state: "connected" } } }], null), true);
 });
+t("MS1 연결 전용 앱은 선택한 제공자를 확인하면 끝난다", () => {
+  const v = need();
+  const tile = { key: "app:onedrive", kind: "app", icon: "onedrive", pane: "onedrive", label: "원드라이브", tone: "off",
+    aiRoutes: { claude: { state: "connected", connectionOnly: true }, chatgpt: { state: "connect", connectionOnly: true } } };
+  assert.equal(v.pickable(tile), false);
+  assert.equal(v.pickable({ ...tile, pane: "outlook", direct: true }), true);
+  assert.equal(v.planItemDone(v.appViaItem(tile, "claude"), [tile], null), true);
+  assert.equal(v.planItemDone(v.appViaItem(tile, "chatgpt"), [tile], null), false);
+  assert.equal(v.appLinked({ routes: [{ kind: "ai", provider: "chatgpt", connection_only: true, state: "connected" }] }), true);
+  assert.equal(v.appLinked({ routes: [{ kind: "ai", provider: "chatgpt", state: "connected" }] }), false);
+});
 t("LN6 까닭 한 줄 — 까닭마다 다르고, 어려운 말이 없다", () => {
   const R = (o) => need().loginReason("Claude", o);
   const all = [R({ why: "app" }), R({ why: "app", pc: true }), R({ why: "soon", ends: "2026-12-20" }), R({ why: "soon" }), R({ why: "ended", ends: "2026-12-12" }), R({ why: "ended" }), R({ why: "distill" }), R({ why: "pc" }), R({ why: "again" }), R({}), need().seatReason("Claude")];
@@ -999,6 +1112,41 @@ t("LN6 까닭 한 줄 — 까닭마다 다르고, 어려운 말이 없다", () =
   for (const s of gpt) { assert.doesNotMatch(s, /모으|모아|서버|중앙|세션|토큰|undefined/, "★ " + s); assert.match(s, /로그인/); }
   assert.deepEqual([need().aiCollects("claude"), need().aiCollects("codex"), need().aiCollects(null)], [true, false, true]);
   assert.deepEqual([R({ why: "zzz" }), R({ why: "zzz", pc: true }), R({ why: "soon", ends: "x" })], [R({}), R({ why: "pc" }), R({ why: "soon" })], "모르는 값에 깨진다");
+});
+
+//  (#6505 · 2026-12-17 상민 «피그마 연결 지가 알아서 하다가 끝나니까 갑자기 건너뛰기로 보인거임») 건너뛴 칸이 나중에 «완료» 가 되나 — 앱 · 데이터 칸만,
+//   반쯤 됨은 아니다(유예 없음), 로그인 · 승인 칸은 아니다.
+t("SK1 ★ 건너뛴 칸이 연결되면 끝 — 앱 on · linked / 반쯤 됨은 유예가 지나도 아니다 / 로그인 · 승인은 아니다 / 데이터는 수가 늘었을 때만", () => {
+  const D = (it, tiles, hl) => need().skippedDone(it, tiles, hl ?? null);
+  const app = { key: "app:figma", kind: "app", label: "피그마", icon: "figma" };
+  assert.equal(D(app, [{ key: "app:figma", tone: "on", linked: true }]), true, "★ 연결됐는데 «건너뜀» 으로 남는다");
+  assert.equal(D(app, [{ key: "app:figma", tone: "off", linked: false }]), false, "연결 전인데 «완료» 라 한다");
+  assert.equal(D(app, [{ key: "app:figma", tone: "half", linked: true }]), false, "★ 범위를 못 정한 칸이 «완료» 가 된다");
+  assert.equal(D(app, []), false, "줄이 사라졌는데 «완료» 라 한다");
+  const login = { key: "login:claude", kind: "login", label: "Claude", icon: "claude" };
+  assert.equal(D(login, [{ key: "ai:claude", tone: "on", linked: true, central: true }]), false, "★ 미룬 로그인이 «완료» 가 된다");
+  const seat = { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" };
+  assert.equal(D(seat, [], { needed: false, ok: [] }), false, "★ 미룬 승인이 «완료» 가 된다");
+  const db = { key: "db:supabase", kind: "db", label: "Supabase", icon: "supabase", from: "연결 전" };
+  assert.equal(D(db, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }]), true, "데이터 칸이 늘었는데 «완료» 가 아니다");
+  assert.equal(D({ ...db, from: "1곳 연결됨" }, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }]), false, "데이터 칸 수가 그대로인데 «완료» 라 한다");
+});
+//  건너뛴 다음 말의 머리 — 빈 목록이면 그대로 · 이름이 들고 다음 말이 그대로 뒤에 · 한 줄 · 되찾기(connectSayFrom)는 머리를 걷는다
+t("SK2 ★ 건너뛴 다음 말의 머리 — «사용자가 [건너뛰기]를 눌렀어» · 건너뛴 일 · 다음 지시 그대로 / 빈 목록 · 빈 이름은 머리 없음 / 조사 / 되찾기는 머리를 걷는다", () => {
+  const next = need().connectSay("클릭업");
+  for (const none of [[], [""], ["  "]]) assert.equal(need().connectSaySkipped(none, next), next, "건너뛴 게 없는데 머리를 붙였다 " + JSON.stringify(none));
+  const one = need().connectSaySkipped(["피그마 연결"], next);
+  assert.ok(one.startsWith("사용자가 [건너뛰기]를 눌렀어"), "★ 머리가 «사용자가 [건너뛰기]를 눌렀어» 로 시작하지 않는다: " + one);
+  assert.ok(one.endsWith(next), "다음 지시가 그대로 뒤에 오지 않는다");
+  assert.ok(one.slice(0, one.length - next.length).includes("피그마 연결은 "), "머리에 건너뛴 일이 없다(또는 조사가 틀렸다): " + one);
+  assert.ok(!one.includes("\n"), "여러 줄 — 입력칸에서 앞줄만 먼저 보내질 수 있다");
+  const two = need().connectSaySkipped(["슬랙 연결", "Claude 자료 정리 승인"], next);
+  const head2 = two.slice(0, two.length - next.length);
+  assert.ok(head2.includes("슬랙 연결") && head2.includes("Claude 자료 정리 승인은 "), "둘을 건너뛰었는데 하나만 말한다: " + head2);
+  assert.ok(need().connectSaySkipped(["노트"], next).includes("노트는 "), "받침 없는 이름에 «은» 을 붙였다");
+  assert.equal(need().connectSayFrom(one), next, "★ 머리가 붙은 말에서 맡긴 말을 되찾지 못한다");
+  assert.equal(need().connectSayFrom(need().connectSaySkipped(["피그마 연결"], need().connectSayVia("구글", "ChatGPT"))), need().connectSayVia("구글", "ChatGPT"));
+  assert.equal(need().connectSayFrom("사용자가 [건너뛰기]를 눌렀어 — 피그마 연결은 건너뛴다."), null, "머리만 있는 말을 맡긴 말로 읽었다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

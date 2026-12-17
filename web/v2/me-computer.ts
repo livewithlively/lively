@@ -17,14 +17,15 @@ import { api, el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import {
-  actionResult, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction,
+  actionResult, boundElsewhere, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction,
   type ComputerAction, type ComputerState,
 } from '../lib/computer-rules.js';
-import { pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
+import { awakeSetting, type AwakeMode, pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
 
 /** 앱이 내어 주는 다리 — 구 앱 · 브라우저에는 없다(없으면 이 칸을 그리지 않는다). */
 interface ComputerBridge {
   state(): Promise<unknown>;
+  workspace?(action: 'add' | 'unlink' | 'folder'): Promise<unknown>;
   nodeStart(): Promise<unknown>; nodeStop(): Promise<unknown>;
   setAutolaunch(on: boolean): Promise<unknown>;
   setupApply(o: { tools: string[] }): Promise<unknown>; setupSkip(): Promise<unknown>;
@@ -76,7 +77,7 @@ const iconBtn = (svg: string, label: string, onclick: (e: Event) => void, extra:
  */
 export function computerPane(pane: (title: string, hint: string, ...kids: unknown[]) => HTMLElement): { node: HTMLElement; init: () => void } {
   const body = el('div', { class: 'v2mc' }) as HTMLElement;
-  const node = pane('내 컴퓨터', '이 계정으로 라이블리에 연결한 내 컴퓨터를 관리합니다.', body);
+  const node = pane('내 컴퓨터', '다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 설정하세요.', body);
   const bridge = computerBridge();
   let cur: ComputerState | null = null;
   let pcs: MyComputer[] | null = null;       // 내 컴퓨터 목록 — null = 아직 못 읽음
@@ -114,9 +115,15 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     }
     await refresh();
   }
+  function workspace(action: 'add' | 'unlink' | 'folder'): void {
+    if (!bridge?.workspace) { toast('데스크톱 앱을 업데이트해 주세요.', true); return; }
+    const result = { add: '이 워크스페이스에 연결했습니다.', unlink: '이 워크스페이스에서 연결을 해제했습니다.', folder: '선택한 폴더에서 새로 여는 세션에 적용됩니다.' };
+    void run('워크스페이스 연결', () => bridge!.workspace!(action), r => toast(r.ok ? result[action] : r.text || '설정을 저장하지 못했습니다.', !r.ok));
+  }
   const act = (a: ComputerAction): void => {
     if (!bridge) return;
-    if (a === 'setup') void applyTools(cur ? defaultToolPicks(cur) : []);
+    if (a === 'link') workspace('add');
+    else if (a === 'setup') void applyTools(cur ? defaultToolPicks(cur) : []);
     else if (a === 'node-start') void setNode(true);
     else void run('라이블리 도구 업데이트', () => bridge.kitUpdate(), (r) => { show(r.text); if (!r.ok && !r.text) toast('업데이트하지 못했습니다.', true); });
   };
@@ -222,6 +229,83 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     paint();
   }
 
+  const changingPower = new Set<string>();
+  async function setPower(p: MyComputer, mode: AwakeMode): Promise<void> {
+    if (!p.awake || changingPower.has(p.id)) return;
+    changingPower.add(p.id);
+    paint();
+    try {
+      if (mode === 'always' && !await confirmDialog({
+        title: p.name + '의 켜짐 상태를 배터리 사용 중에도 유지할까요?',
+        message: '화면이 꺼져도 컴퓨터가 계속 작동해 배터리가 더 빨리 닳을 수 있습니다.',
+        note: '덮개를 닫거나 직접 잠자기를 선택하면 연결이 끊길 수 있습니다.',
+        confirmText: '배터리 사용 중에도 켜기',
+      })) return;
+      const r = await api('/api/ui/nodes/' + encodeURIComponent(p.id) + '/keep-awake', {
+        method: 'POST', body: JSON.stringify({ mode }),
+      });
+      const setting = awakeSetting(r?.keep_awake);
+      if (!setting || setting.mode !== mode) throw new Error('켜짐 상태 유지 설정을 확인하지 못했습니다.');
+      const item = pcs?.find((c) => c.id === p.id);
+      if (item) item.awake = setting;
+      if (setting.failed) toast('설정을 저장했지만 켜짐 상태를 유지할 수 없습니다. 다시 시도해 주세요.', true);
+      else toast('켜짐 상태 유지 설정을 저장했습니다.');
+    } catch (e) {
+      toast((e as Error).message || '켜짐 상태 유지 설정을 바꾸지 못했습니다.', true);
+      await loadPcs();
+    } finally {
+      changingPower.delete(p.id);
+      paint();
+    }
+  }
+
+  const openHelp = new Set<string>();
+  function powerControl(p: MyComputer): { control: HTMLElement; tip: HTMLElement } | null {
+    if (!p.enabled || !p.online || (p.platform !== 'darwin' && p.platform !== 'win32')) return null;
+    const control = el('div', { class: 'v2mc-power' });
+    const help = el('button', {
+      class: 'v2-def-q', type: 'button', text: '?', 'aria-label': p.name + ' 켜짐 상태 유지 설명',
+      'aria-expanded': String(openHelp.has(p.id)), 'aria-controls': 'v2mc-help-' + p.id,
+    });
+    const tip = el('div', { class: 'v2-def-tip', id: 'v2mc-help-' + p.id, role: 'note', hidden: !openHelp.has(p.id) });
+    help.onclick = () => {
+      tip.hidden = !tip.hidden;
+      if (tip.hidden) openHelp.delete(p.id);
+      else openHelp.add(p.id);
+      help.setAttribute('aria-expanded', String(!tip.hidden));
+    };
+    control.append('켜짐 상태 유지', help);
+    if (!p.awake) {
+      control.append(el('span', { text: '업데이트 필요' }));
+      tip.textContent = '이 컴퓨터에서 라이블리 연결 프로그램을 업데이트한 뒤 설정해 주세요.';
+      return { control, tip };
+    }
+
+    const explanation: Record<AwakeMode, string> = {
+      ac: '전원에 연결해 두면 화면이 꺼져도 컴퓨터가 자동으로 잠들지 않습니다. 충전이 끝난 노트북과 배터리가 없는 PC에도 적용됩니다.',
+      always: '라이블리가 배터리를 쓸 때도 자동 절전을 막습니다. 화면이 꺼져도 접속할 수 있지만 배터리가 더 빨리 닳습니다.',
+      off: '컴퓨터의 절전 설정을 따릅니다. 컴퓨터가 잠들면 라이블리에서 깨울 수 없습니다.',
+    };
+    tip.append(el('p', { text: explanation[p.awake.mode] }));
+    if (p.awake.mode !== 'off') {
+      tip.append(el('p', { text: p.platform === 'darwin'
+        ? '맥북은 덮개를 닫으면 잠들 수 있으니 열어 두세요.'
+        : '노트북은 덮개를 열어 두세요. 일부 Windows PC는 대기 모드에 들어가면 연결이 끊길 수 있습니다.' }));
+    }
+    const pending = changingPower.has(p.id);
+    const sel = el('select', { 'aria-label': p.name + ' 켜짐 상태 유지' },
+      el('option', { value: 'ac', text: '충전 중일 때만' }),
+      el('option', { value: 'always', text: '배터리 사용 중에도' }),
+      el('option', { value: 'off', text: '끄기' })) as HTMLSelectElement;
+    sel.value = p.awake.mode;
+    sel.disabled = pending || locked();
+    sel.onchange = () => { void setPower(p, sel.value as AwakeMode); };
+    control.append(sel);
+    if (pending) control.append(el('span', { role: 'status', text: '변경 중입니다…' }));
+    else if (p.awake.failed) control.append(btn('켜짐 상태 유지 다시 시도', () => { void setPower(p, p.awake!.mode); }));
+    return { control, tip };
+  }
+
   function pcRow(p: MyComputer): HTMLElement {
     const v = pcRowView(p, { thisId: bridge ? cur?.node.id ?? null : null, thisConnected: cur?.node.connected ?? null, now: Date.now() });
     const li = el('li', { class: 'v2mc-pc' + (v.isThis ? ' is-this' : ''), 'data-pc': p.id }) as HTMLElement;
@@ -240,11 +324,14 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     const name = el('div', { class: 'v2mc-pc-name' }, el('b', { text: p.name }),
       v.isThis ? el('span', { class: 'v2mc-tag', text: '이 PC' }) : null,
       iconBtn(PENCIL, '이름 바꾸기', () => { renaming = p.id; menuFor = null; paint(); }, { 'data-rename': p.id }));
-    const txt = el('div', { class: 'v2mc-pc-txt' }, name, v.meta ? el('div', { class: 'v2mc-pc-meta', text: v.meta }) : null);
+    const power = powerControl(p);
+    const meta = v.meta ? el('div', { class: 'v2mc-pc-meta' }, v.meta, power?.control) : null;
+    const txt = el('div', { class: 'v2mc-pc-txt' }, name, meta);
     const pill = el('span', { class: 'pill' + (v.tone === 'ok' ? ' pill-ok' : v.tone === 'cut' ? ' pill-warn' : ''), text: v.pill });
     const more = iconBtn(MORE, '더 보기', (e) => { e.stopPropagation(); menuFor = menuFor === p.id ? null : p.id; paint(); },
       { 'data-menu': p.id, 'aria-expanded': String(menuFor === p.id), 'aria-haspopup': 'menu' });
     li.append(ic, txt, pill, more);
+    if (power) li.append(power.tip);
     if (menuFor === p.id) {
       li.append(el('div', { class: 'v2mc-menu', role: 'menu' },
         p.enabled
@@ -265,7 +352,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     b.disabled = locked();
     return b;
   };
-  const ACTION_LABEL: Record<ComputerAction, string> = { setup: '설정 시작', 'node-start': '켜기', 'kit-update': '업데이트' };
+  const ACTION_LABEL: Record<ComputerAction, string> = { link: '이 PC를 여기에도 연결', setup: '설정 시작', 'node-start': '켜기', 'kit-update': '업데이트' };
   const toggle = (label: string, desc: string, on: boolean, onchange: (on: boolean) => void, key: string, title = false): HTMLElement => {
     const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': label, 'data-sw': key }) as HTMLInputElement;
     sw.checked = on; sw.disabled = locked();
@@ -305,6 +392,11 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       el('p', { class: 'v2me-sec-d', text: '연결한 AI는 라이블리의 지식과 프로젝트를 보고 일합니다.' }),
       el('div', { class: 'v2mc-tools' }, ...toolRows), log);
 
+    const controls = s.multiple && bridge?.workspace ? el('section', { class: 'v2me-sec' },
+      el('h4', { class: 'v2me-sec-t', text: '이 워크스페이스에서 쓸 폴더' }),
+      el('p', { class: 'v2me-sec-d', text: '선택한 폴더와 그 안에서 새로 시작하는 대화를 여기에 기록합니다. 여러 곳에서 허용한 폴더는 선택할 때까지 기록하지 않습니다.' }),
+      btn('폴더 선택', () => workspace('folder')),
+      btn('이 워크스페이스 연결 해제', () => workspace('unlink'))) : null;
     const nodeSec = el('section', { class: 'v2me-sec' },
       toggle('웹에서 이 PC 쓰기', '켜 두면 다른 컴퓨터에서 로그인해도 이 PC의 AI를 쓸 수 있습니다.', nodeOp ? nodeOp === 'on' : s.node.running,
         (on) => { void setNode(on); }, 'node', true),
@@ -326,7 +418,9 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
         btn('기록 보기', () => { void run('기록 보기', () => bridge!.logTail().then((t) => ({ ok: true, text: typeof t === 'string' ? t : '' })), (r) => show(r.text || '남은 기록이 없습니다.')); })),
       report);
 
-    return [el('div', { class: 'v2mc-grp' }, el('div', { class: 'v2mc-grp-l', text: '이 PC 설정' }), ...(head ? [head] : []), toolsSec, nodeSec, fixSec)];
+    return [el('div', { class: 'v2mc-grp' }, el('div', { class: 'v2mc-grp-l', text: '이 PC 설정' }), ...(head ? [head] : []),
+      ...(s.workspaceLink === 'available' || boundElsewhere(s.gatewayUrl, location.origin)
+        ? [] : [toolsSec, nodeSec, ...(controls ? [controls] : [])]), fixSec)];
   }
 
   function paint(): void {

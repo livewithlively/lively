@@ -28,6 +28,7 @@ import { modelDefault, type LastUsedModels } from '../lib/last-used-model.js';
 //  홈 입력창(v2/views.ts) · 프로젝트 새 세션 자리(v2/panes-parts.ts) · 프로젝트 '클로드로 실행' 기본값(projects/selection.ts) ·
 //  세션 대화창(session-chat.ts — 헬퍼만).
 import { api, el, toast } from '../core.js';
+import { rememberNodePlatforms } from '../lib/node-platform.js';
 import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeOptions, nodeWhere, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode, type RunWant } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
@@ -35,7 +36,7 @@ import { refitAfterFonts, type FontSetLike } from '../lib/font-refit.js';   // #
 import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록
 import { defaultRunAi, rememberedAi } from '../lib/run-default-ai.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { centralLoginsNow, connectedAi, connectedAiNow } from './ai-connected.js';
-import { askCentralLogin, openCentralLogin } from './central-login.js';   // #6237 — 중앙에 그 AI 로그인이 없을 때의 창과 가져오기로 보내기
+import { askImportLogin, openImportLogin } from './central-login.js';
 import { AI_BRAND } from '../lib/ai-logos.js';
 // 잎 모듈로 옮긴 것들의 재수출 — 종전 import 경로(run-picker)를 그대로 쓰는 소비자를 깨지 않는다.
 export { defaultNodeId, nodeCanRunAi, runPrefs, saveRunPrefs, type RunNode, type RunPrefs } from './run-prefs.js';
@@ -89,6 +90,7 @@ function loadConfig(): Promise<RunConfig> {
           //  #5962 중앙에서 열 때의 모델 목록(내 홈의 codex 캐시) — 구 게이트웨이는 안 준다 → 카탈로그.
           central: cfg && cfg.central && cfg.central.models && typeof cfg.central.models === 'object' ? cfg.central.models : null,
         };
+        rememberNodePlatforms(cached.nodes);   // #6314 — 세션 제목 Windows 판정이 쓰는 실행 OS 표
         nodesAt = Date.now();
         return cached;
       })
@@ -105,6 +107,7 @@ function loadConfig(): Promise<RunConfig> {
 //  세션 스트림은 다른 경로라 멀쩡히 붙어 있어서 «세션은 되는데 홈만 꺼졌다고 한다» 가 됐다.
 //  그래서 이 축만 다시 읽는 문을 둔다 — 실행 컴퓨터 칸에 손이 닿을 때와 [시키기] 직전, 즉 그 값이 실제로 쓰이는 두 자리에서 부른다.
 let nodesAt = 0;
+let nodeReads = 0;
 let nodesInflight: Promise<RunNode[]> | null = null;
 /** 노드 축만 재조회. maxAgeMs 안에 이미 읽었으면 그대로 쓴다(연타·두 자리 연속 호출이 요청을 겹치지 않게). */
 export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
@@ -116,7 +119,9 @@ export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
         const ns = Array.isArray(out && out.nodes) ? out.nodes as RunNode[] : null;
         if (!ns || !cached) return cached ? cached.nodes : [];
         nodesAt = Date.now();
+        nodeReads++;
         cached.nodes = ns;
+        rememberNodePlatforms(ns);   // #6314 — 갱신된 실행 OS 표(첫 렌더 뒤 도착해도 sessWork 가 읽는다)
         if (out?.lastUsedModels) cached.lastUsedModels = out.lastUsedModels;
         //  #5962 중앙 모델 목록도 같은 답에 온다 — 탭을 오래 열어 둬도 새 모델이 따라온다(구 게이트웨이는 안 준다 → 그대로).
         if (out && out.central && typeof out.central === 'object') cached.central = out.central.models && typeof out.central.models === 'object' ? out.central.models : null;
@@ -422,9 +427,16 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   const resolve = async (): Promise<RunPick | null> => {
     //  고른 적 없는 사람 — 연결한 AI 를 알고 나서 정한다(방금 읽었으면 기다리지 않는다 · 상한 4초). 칸이 «불러오는 중» 일 때 누른 [시키기] 도 여기서 기다린다.
     if (!chosen) takeLinked(await connectedAi(), true);
+    const readsBeforeSend = nodeReads;
     nodes = await refreshNodes(0);
     paint();   // 칸이 말하는 곳을 방금 읽은 사실로 맞춘다
     let ch = resolveNodeChoice(nodes, nodePref(), want());
+    // 로그인 전을 이유로 전송을 멈추기 전에 최신 기기 응답을 받는다. 조회에 실패하면 실행 위치의 사본만 쓴다.
+    if (ch.id && nodeReads === readsBeforeSend && needsLoginAt(nodes, ch.id, wantFor(harnessKey))) {
+      nodes = await refreshNodes();
+      ch = resolveNodeChoice(nodes, nodePref(), want());
+    }
+    paintNode(); fit();
     //  (#6237) 중앙에서 열린다 — 그때만 중앙 로그인을 기다린다(내 PC 로 가는 [시키기] 는 그 답을 기다리지 않는다 · 격리 리뷰).
     //   고른 적 있는 사람은 칸이 설 때 읽어 둔 답이 아직 없으면 여기서 읽는다(방금 읽었으면 기다리지 않는다 · 상한 4초).
     if (!ch.id && chosen && central === null) {
@@ -448,15 +460,16 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     if (!ch.id && needsLoginAt(nodes, '', wantFor(ai))) {
       //  창 — [중앙 컴퓨터에 로그인] 은 가져오기를 **새 탭**으로 연다(이 탭의 쓰던 글 · 고른 칸은 그대로). 돌아올 주소로 지금 탭을 싣는다.
       const alt = loggedPc(ai);
-      const choice = await askCentralLogin({ label: aiLabel(ai), alt: alt ? (alt.name || alt.id) : null });
+      const choice = await askImportLogin({ label: aiLabel(ai), alt: alt ? (alt.name || alt.id) : null });
       if (choice === 'alt' && alt) return { ...pick(), node: alt.id };
-      if (choice === 'login') openCentralLogin(ai, location.hash || '#/');
+      if (choice === 'login') openImportLogin(ai, location.hash || '#/');
       return null;
     }
-    //  내 컴퓨터에서 여는데 그 컴퓨터의 그 AI 가 로그인 전이다 — 막지 않는다(세션 안에서 로그인할 수 있다). 무엇이 일어날지만 말한다.
-    if (ch.id && needsLoginAt(nodes, ch.id, wantFor(ai))) {
-      const n = nodes.find((x) => x.id === ch.id);
-      toast(`🖥 ${(n && n.name) || ch.id} 의 ${aiLabel(ai)}는 아직 로그인 전이에요. 세션이 열리면 먼저 로그인을 물어요.`);
+    if (ch.id && nodeReads > readsBeforeSend && needsLoginAt(nodes, ch.id, wantFor(ai))) {
+      const pc = nodes.find((n) => n.id === ch.id);
+      const choice = await askImportLogin({ label: aiLabel(ai), pc: pc?.name || ch.id });
+      if (choice === 'login') openImportLogin(ai, location.hash || '#/', ch.id);
+      return null;
     }
     return { ...pick(), node: ch.id };
   };

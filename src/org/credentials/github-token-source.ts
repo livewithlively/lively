@@ -10,7 +10,7 @@ import { GATEWAY_OWNER, listMemberSecretsPublic, resolveMemberSecret, type Membe
 //   org/store/collectors → connectors/config 순환이 생긴다(check-imports 게이트). 해소 시점에만 필요한 부품이라 그때 든다.
 
 export const GITHUB_TOKEN_KIND = "github_pat";
-export interface GithubTokenResolution { token?: string; warning?: string }
+export interface GithubTokenResolution { token?: string; installationId?: string; warning?: string }
 
 /**
  * 이 칸이 [GitHub 연결](라이블리 앱 연결)이 저장한 토큰 묶음인가 — 붙여 넣은 개인 토큰과 같은 칸(github_pat)을 써서 meta 로만 갈린다.
@@ -25,13 +25,14 @@ export function isGithubAppToken(row: Pick<MemberSecretPublic, "meta">): boolean
 }
 
 /**
- * 그 사람의 github_pat 슬롯 중 **어느 것을 쓸지** — 순수. 호스트 일치(정적 PAT) > 빈 scope_key(OAuth 묶음) > 첫 것.
+ * 그 사람의 github_pat 슬롯 중 **어느 것을 쓸지** — 순수. 선택된 깃허브 앱 설치 > 호스트 일치(정적 PAT) > 빈 scope_key(OAuth 묶음) > 첫 것.
  *  대소문자만 다른 호스트도 같은 것으로 본다(DNS 는 대소문자 무시 — repo-discover 와 같은 규칙).
  */
-export function pickGithubSlot<T extends Pick<MemberSecretPublic, "kind" | "scope_key" | "has_secret">>(rows: readonly T[], host: string): T | null {
+export function pickGithubSlot<T extends Pick<MemberSecretPublic, "kind" | "scope_key" | "has_secret"> & { meta?: Record<string, unknown> }>(rows: readonly T[], host: string): T | null {
   const h = String(host ?? "github.com").trim().toLowerCase();
   const mine = rows.filter((r) => r.kind === GITHUB_TOKEN_KIND && r.has_secret);
-  return mine.find((r) => r.scope_key.toLowerCase() === h)
+  return mine.find(r => h === "github.com" && !r.scope_key && r.meta?.github_installation_id)
+    ?? mine.find((r) => r.scope_key.toLowerCase() === h)
     ?? mine.find((r) => r.scope_key === "")
     ?? mine[0] ?? null;
 }
@@ -65,7 +66,11 @@ export async function resolveGithubTokenSource(
   if (!resolved?.secret) return { warning: `GitHub 토큰을 읽지 못했습니다(${owner}) ${CONNECT}` };
   try {
     const token = await deps.bearer(resolved);
-    return token ? { token } : { warning: `GitHub 토큰이 비어 있습니다(${owner}) ${CONNECT}` };
+    const id = resolved.meta?.github_installation_id;
+    if (id !== undefined && (host.toLowerCase() !== "github.com" || !/^[1-9][0-9]*$/.test(String(id)))) {
+      return { warning: "깃허브에서 연결한 계정을 확인해 주세요." };
+    }
+    return token ? { token, ...(id ? { installationId: String(id) } : {}) } : { warning: `GitHub 토큰이 비어 있습니다(${owner}) ${CONNECT}` };
   } catch (e) {
     // 만료 갱신 실패(refresh token 소진·앱 자격 소실) — 옛 토큰으로 계속 긁지 않는다.
     return { warning: `GitHub 토큰 갱신에 실패했습니다(${owner}): ${(e as Error).message} ${CONNECT}` };
@@ -75,9 +80,6 @@ export async function resolveGithubTokenSource(
 /** 실제 금고 리더 — 커넥터 설정 해소(connectors/config.ts)가 쓴다. */
 export const githubVaultDeps: GithubVaultDeps = {
   list: (owner) => listMemberSecretsPublic(owner),
-  resolve: async (memberId, scopeKey, allowFallback) => {
-    const { resolveOAuthMemberSecret } = await import("./oauth-proxy-auth.js");
-    return resolveOAuthMemberSecret(memberId, GITHUB_TOKEN_KIND, { scopeKey, allowFallback }, resolveMemberSecret);
-  },
+  resolve: (memberId, scopeKey, allowFallback) => resolveMemberSecret(memberId, GITHUB_TOKEN_KIND, { scopeKey, allowFallback }),
   bearer: async (resolved) => { const { resolveProxyBearer } = await import("./oauth-proxy-auth.js"); return resolveProxyBearer(resolved, GITHUB_TOKEN_KIND); },
 };

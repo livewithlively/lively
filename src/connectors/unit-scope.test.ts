@@ -14,7 +14,7 @@
 //  C3 모르는 프리셋은 전부 wanted
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planUnitPasses, scopeOverlayFor, splitByConfiguredScope, unitScopeSupported } from "./unit-scope.js";
+import { checkInstallationScope, planUnitPasses, scopeOverlayFor, splitByConfiguredScope, unitScopeSupported } from "./unit-scope.js";
 import type { CollectorUnit } from "../org/collect/unit-readers.js";
 
 const u = (ref: string, o: Partial<CollectorUnit> = {}): CollectorUnit => ({
@@ -66,6 +66,11 @@ test("C1 포함 범위가 비면 전부 · 차 있으면 그 안만", () => {
     { ref: "C01", name: "devops", kind: "channel" }, { ref: "C02", name: "random", kind: "channel" }, { ref: "C03", name: "etc", kind: "channel" }]);
   assert.deepEqual(slack.wanted.map((x) => x.ref), ["C01", "C02"]);
 });
+test("깃랩은 하이픈을 포함한 전체 프로젝트 경로로 구분한다", () => {
+  const selected = splitByConfiguredScope("gitlab", { projects: "https://git.example/team/web-ui.git" },
+    [vis("team/web-ui"), vis("team/webui"), vis("new/web-ui")]);
+  assert.deepEqual(selected.wanted.map(x => x.ref), ["team/web-ui"]);
+});
 test("C2 제외 범위는 포함보다 먼저다", () => {
   const r = splitByConfiguredScope("slack", { channels: "", noise_exclude: "alerts" }, [
     { ref: "C01", name: "alerts", kind: "channel" }, { ref: "C02", name: "dev", kind: "channel" }]);
@@ -77,4 +82,18 @@ test("C2 제외 범위는 포함보다 먼저다", () => {
 test("C3 모르는 프리셋은 전부 wanted", () => {
   const r = splitByConfiguredScope("gdrive", { folders: "x" }, [vis("f1")]);
   assert.equal(r.wanted.length, 1); assert.equal(r.rest.length, 0);
+});
+
+test("깃허브의 빈 설치와 범위 불일치는 0건 성공으로 처리하지 않는다", () => {
+  const cfg = { github_installation_id: "17", repos: "https://github.com/Team/front-end.git" };
+  const check = (refs: string[]) => {
+    const items = refs.map(ref => ({ ref, name: ref, kind: "repo" as const }));
+    const { wanted } = splitByConfiguredScope("github", cfg, items);
+    checkInstallationScope("github", cfg, wanted);
+    return wanted.map(u => u.ref);
+  };
+  assert.throws(() => check([]), /저장소/);
+  assert.throws(() => check(["old/repo","team/frontend"]), /저장소/);
+  assert.deepEqual(check(["team/front-end","team/frontend"]), ["team/front-end"]);
+  checkInstallationScope("github", {}, []);
 });

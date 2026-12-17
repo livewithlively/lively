@@ -6,7 +6,15 @@
 //     지워도 그 컴퓨터의 앱이 로그인돼 있으면 다시 켤 때 돌아와서 막는 효과가 없다.
 //   · 사용량(app.lvly.io/usage)을 설정 창으로 옮긴다. 판정은 계정 서버의 것 그대로(control/src/tenant-usage.ts).
 
+export type AwakeMode = 'ac' | 'always' | 'off';
+export function awakeSetting(raw: unknown): { mode: AwakeMode; failed: boolean } | null {
+  const s = raw as { mode?: unknown; active?: unknown } | null;
+  if (!s || (s.mode !== 'ac' && s.mode !== 'always' && s.mode !== 'off')) return null;
+  return { mode: s.mode, failed: s.mode !== 'off' && s.active !== true };
+}
+
 export interface MyComputer {
+  awake: ReturnType<typeof awakeSetting>;
   id: string; name: string; platform: string | null;
   /** false = 연결을 끊었다(서버가 막는다 — 다시 허용할 때까지 그 컴퓨터로 작업을 열 수 없다) */
   enabled: boolean;
@@ -26,7 +34,7 @@ export function readMyComputers(raw: unknown): MyComputer[] {
     const id = str(o.id);
     if (!id) continue;
     out.push({
-      id, name: str(o.name) ?? id, platform: str(o.platform),
+      id, name: str(o.name) ?? id, platform: str(o.platform), awake: awakeSetting(o.keep_awake),
       //  enabled 가 빠진 줄(구 서버)은 끊었다고 말하지 않는다 — 거짓 «연결 끊음» 이 더 나쁘다.
       enabled: o.enabled !== false, online: o.online === true, lastSeen: str(o.last_seen),
     });
@@ -60,12 +68,12 @@ export interface PcRowView { pill: string; tone: PcTone; meta: string; isThis: b
 /**
  * 한 줄의 표시. 상태는 하나만 — 끊음이 먼저다(끊은 컴퓨터는 켜져 있어도 쓸 수 없다).
  *  이 PC 는 앱이 아는 연결(thisConnected)을 함께 본다 — 서버 목록은 몇 초 늦을 수 있다.
- *  meta = 운영체제 · (꺼져 있으면) 마지막 연결.
+ *  meta = 운영체제 · (오프라인이면) 마지막 연결.
  */
 export function pcRowView(c: MyComputer, o: { thisId: string | null; thisConnected?: boolean | null; now: number }): PcRowView {
   const isThis = !!o.thisId && c.id === o.thisId;
   const on = c.online || (isThis && o.thisConnected === true);
-  const [pill, tone]: [string, PcTone] = !c.enabled ? ['연결 끊음', 'cut'] : on ? ['연결됨', 'ok'] : ['꺼져 있음', 'off'];
+  const [pill, tone]: [string, PcTone] = !c.enabled ? ['연결 끊음', 'cut'] : on ? ['온라인', 'ok'] : ['오프라인', 'off'];
   const ago = tone === 'off' ? agoText(c.lastSeen, o.now) : null;
   const meta = [platformLabel(c.platform), ago ? `마지막 연결 ${ago}` : null].filter(Boolean).join(' · ');
   return { pill, tone, meta, isThis };
@@ -93,6 +101,7 @@ export interface UsageView {
   plan: PlanView | null;
   /** 요금 화면 주소(#6267 — 계정 서버가 준다). https 가 아니면 null */
   plansUrl: string | null;
+  plansAppUrl: string | null;
 }
 /** 지금 이 워크스페이스의 플랜(#6266). 한도를 걸지도 예고하지도 않은 워크스페이스면 null — 화면은 종전대로 그린다. */
 export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean }
@@ -107,6 +116,10 @@ export interface PlanView {
   compute: PlanMeterView;
   storage: PlanMeterView;
   blockMessage: string | null;
+  /** #6493 — 이번 주 AI 크레딧. 옛 계정 서버(칸 없음)면 null — 칸을 그리지 않는다 */
+  ai: PlanMeterView | null;
+  /** AI 크레딧을 다 써서 라이블리 AI 를 막는 동안의 문장(계정 서버가 준다). 막지 않으면 null */
+  aiMessage: string | null;
 }
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
@@ -124,10 +137,11 @@ export function readPlan(raw: unknown): PlanView | null {
   return {
     label, enforced: p.enforced === true, startsAt: str(p.starts_at) ?? null, paidUntil: str(p.paid_until) ?? null, resetsAt: str(p.resets_at) ?? null,
     compute, storage, blockMessage: p.block_compute === true ? (str(p.block_message) ?? null) : null,
+    ai: readMeter(p.ai), aiMessage: p.block_ai === true ? (str(p.ai_message) ?? null) : null,
   };
 }
 /** 플랜의 한도를 넘었나 — 사이드바의 빨간 점. 예고만 한 동안은 아니다. */
-export function planOver(p: PlanView | null): boolean { return !!p && p.enforced && (p.compute.over || p.storage.over); }
+export function planOver(p: PlanView | null): boolean { return !!p && p.enforced && (p.compute.over || p.storage.over || !!p.ai?.over); }
 /** «12월 21일(월) 0시» — 크레딧은 한국 시각으로 찬다. 보는 사람의 시간대로 바꾸지 않는다. */
 export function kstHourText(iso: string | null): string {
   const ms = iso ? Date.parse(iso) : NaN;
@@ -165,7 +179,23 @@ export function readUsage(raw: unknown): UsageView | null {
     }),
     plan: readPlan(o.plan),
     plansUrl: /^https:\/\//.test(str(o.plans_url) ?? '') ? String(o.plans_url) : null,
+    plansAppUrl: str(o.plans_app_url),
   };
+}
+
+/** 앱 안에는 현재 워크스페이스의 계정 서버가 같은 대상을 가리킬 때만 요금표를 연다. */
+export function appPlanPage(u: Pick<UsageView, 'plansUrl' | 'plansAppUrl'>, origin: string): string | null {
+  if (!u.plansUrl || !u.plansAppUrl) return null;
+  try {
+    const page = new URL(u.plansAppUrl);
+    const gateway = new URL(origin);
+    const slug = gateway.hostname.split('.')[0];
+    const ws = page.searchParams.get('ws');
+    if (!/^[a-z0-9-]{1,63}$/.test(slug) || gateway.origin !== `https://${slug}.${page.host}`) return null;
+    if (!ws || !/^[a-z0-9-]{1,63}$/.test(ws) || new URL(u.plansUrl).searchParams.get('ws') !== ws) return null;
+    const expected = `https://${page.host}/plans?ws=${ws}`;
+    return page.href === expected ? expected : null;
+  } catch { return null; }
 }
 
 /** 막대의 채움(0~100). 넘었거나 비율을 모르는데 넘음이면 가득. */

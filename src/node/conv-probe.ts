@@ -411,7 +411,7 @@ async function sessionCoordOf(user: LivelyUser, abs: string): Promise<{ rootKey:
  *  ⚠ 노드는 격리 OS 계정이 없다(격리는 리눅스 중앙 박스 전용) — 하네스 자리는 forkHomes(user, null, hostProfile) 로 정한다.
  */
 export async function runConvProbe(user: LivelyUser, a: Record<string, unknown>): Promise<ConvProbeReply> {
-  const { claudeRoot, codexHome } = forkHomes(user, null, a.hostProfile === true);
+  const { claudeRoot, codexHome } = forkHomes(user, null, typeof a.hostProfile === "boolean" ? a.hostProfile : undefined);
   //  Cursor 는 설정 폴더를 env 로 못 바꾼다(~/.cursor 고정 — lively-onboarding 도구별 자리 표).
   const cursorHome = path.join(process.env.HOME || os.homedir(), ".cursor");
   return probeConversationAt({

@@ -27,7 +27,10 @@ export interface RunNode {
   // #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(하네스 키 → 목록 · 강도). 없으면 카탈로그(lib/model-menu).
   models?: Record<string, { models: string[]; efforts: Record<string, string[]> }> | null;
   // #6237 — 그 PC 의 AI 가 로그인돼 있나(노드 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null · 생략 = 모름(꺼짐 · 구 번들).
+  memberProfile?: boolean;
   logins?: Record<string, boolean> | null;
+  // #6314 — 실행 OS(process.platform). 세션 제목 Windows pane 제외의 근거. 구 게이트웨이는 생략.
+  platform?: string | null;
 }
 
 /** 내 소유인가 — 구 게이트웨이(mine 미보고)면 '공유가 아니면 내 것'으로 본다(서버가 내 소유 ∪ 공유만 주므로 정확한 폴백). */
@@ -84,10 +87,10 @@ export interface RunWant { ai: string; label?: string; central: boolean | null }
 export const nodeHasAi = (n: RunNode, ai: string): boolean => !Array.isArray(n.harnesses) || !n.harnesses.length || n.harnesses.includes(ai);
 /**
  * (#6237) 그 노드에서 이 AI 가 로그인돼 있나 — 노드가 알린 표. 표가 없거나(구 번들 · 꺼짐) 그 AI 를 잴 줄 모르면 null(모름).
- *  ⚠ 공유 컴퓨터는 늘 모름이다 — 그 표는 그 PC 주인의 로그인이고, 내 세션은 그 로그인으로 돌지 않는다.
+ *  공유받은 컴퓨터에서는 내 프로필을 확인한 응답만 쓴다.
  */
 export function nodeAiLogin(n: RunNode, ai: string): boolean | null {
-  if (!nodeIsMine(n)) return null;
+  if (!nodeIsMine(n) && !n.memberProfile) return null;
   const v = n.logins && typeof n.logins === 'object' ? (n.logins as Record<string, unknown>)[ai] : undefined;
   return typeof v === 'boolean' ? v : null;
 }
@@ -140,7 +143,7 @@ export function nodeOptions(nodes: RunNode[], want?: RunWant | null): NodeOpt[] 
   const auto = defaultNodeId(nodes, want);
   return [
     { v: '', t: '자동 · ' + (auto ? nodeName(nodes, auto) : '중앙 컴퓨터'), off: false },
-    //  (#6237) 로그인 전인 자리는 잠그지 않는다 — 고를 수 있고, [시키기] 때 무엇을 해야 하는지 말한다(중앙: 로그인하러 가기 · 내 PC: 세션 안에서 로그인).
+    //  (#6237) 로그인 전인 자리는 잠그지 않는다 — 고를 수 있고, [시키기] 때 무엇을 해야 하는지 말한다(가져오기에서 로그인).
     { v: NODE_CENTRAL, t: '중앙 컴퓨터' + (needsLoginAt(nodes, '', want) ? NEED_LOGIN : ''), off: false },
     ...nodes.map((n) => ({
       v: n.id,
@@ -156,7 +159,7 @@ export function nodeWhere(nodes: RunNode[], pref: string, want?: RunWant | null)
   //  (#6237) 그 자리에서 쓸 AI 가 로그인 전이면 무엇이 일어나는지 덧붙인다.
   const ai = (want && (want.label || want.ai)) || 'AI';
   const login = !needsLoginAt(nodes, ch.id, want) ? ''
-    : ch.id ? ` 이 컴퓨터의 ${ai}는 로그인 전이라 세션이 열리면 먼저 로그인을 물어요.`
+    : ch.id ? ` 이 컴퓨터의 ${ai} 로그인은 가져오기에서 할 수 있어요.`
     : ` 중앙 컴퓨터에 ${ai} 로그인이 필요해요. 보낼 때 안내할게요.`;
   if (ch.fellBack) {
     const why = ch.fellBack.why === 'offline' ? '지금 꺼져 있어' : ch.fellBack.why === 'gone' ? '지금 목록에 없어' : '띄울 수 있는 AI 를 못 찾아';

@@ -14,7 +14,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { CLAUDE_CONNECTORS_URL, scanErrorText } from '../lib/claude-connectors.js';
 import {
-  aiBrand, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeCollects, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView, withLoginFirst,
+  aiBrand, aiOffConfirm, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeCollects, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView, withLoginFirst,
   type ConnectAppIn, type RegistrationIn, type RouteIn, type RowBucket,
 } from '../lib/connect-routes-view.js';
 import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
@@ -33,7 +33,7 @@ export interface ConnectAppStatus extends ConnectAppIn {
 }
 export interface ConnectStatus {
   prereq: { vault_ready: boolean; callback_url: string | null };
-  can_collect: boolean;
+  can_collect?: boolean;
   gateway_url: string | null;
   apps: ConnectAppStatus[];
 }
@@ -53,13 +53,13 @@ export function routesAppFor(status: ConnectStatus | null, key: string, label: s
 
 export async function loadConnectStatus(): Promise<ConnectStatus> {
   const r: any = await api('/api/ui/org/connect-status');
-  return { prereq: r?.prereq || { vault_ready: true, callback_url: null }, can_collect: !!r?.can_collect, gateway_url: r?.gateway_url ?? null, apps: Array.isArray(r?.apps) ? r.apps : [] };
+  return { prereq: r?.prereq || { vault_ready: true, callback_url: null }, can_collect: typeof r?.can_collect === 'boolean' ? r.can_collect : undefined, gateway_url: r?.gateway_url ?? null, apps: Array.isArray(r?.apps) ? r.apps : [] };
 }
 
 // ══ 목록 ═══════════════════════════════════════════════════════════════════════════
 
 const GROUPS: Array<{ b: RowBucket[]; title: string; note: string }> = [
-  { b: ['half'], title: '하나만 더 하면 돼요', note: '무엇을 모을지 정하거나, 다시 로그인하면 돼요' },
+  { b: ['half'], title: '하나만 더 하면 돼요', note: '수집 상태나 로그인을 확인해 주세요.' },
   { b: ['off'], title: '바로 연결할 수 있어요', note: '눌러서 안내대로 하면 돼요' },
   { b: ['on'], title: '연결돼 있어요', note: '모으고 있거나, Claude 커넥터로 이어 두었어요' },
   { b: ['soon'], title: '먼저 준비가 필요해요', note: '관리자나 라이블리가 먼저 할 일이 있어요' },
@@ -151,7 +151,7 @@ export interface RoutesCtx {
    *  aiConnect 와 따로다: aiConnect 는 «이 앱을 연결» (도우미가 권하는 길을 고른다)이고, 이것은 사람이 고른 길을 말에 싣는다.
    *  이미 다른 길로 이어진 앱의 상세에도 온다(그 앱의 [연결] 은 맡길 것이 없어도 ChatGPT 길은 따로 이을 수 있다). 없으면 직접 여는 링크만 남는다.
    */
-  aiVia?: ((provider: 'chatgpt') => void) | null;
+  aiVia?: ((provider: 'claude' | 'chatgpt') => void) | null;
   /**
    * (#5999 · 2026-12-15) 그 AI 의 로그인이 라이블리에 없는 것이 확인됐으면 «로그인하고 이어서 연결» 을 시작하는 일, 아니면(있다 · 모른다) null.
    *  가져오기 화면이 건넨다 — 카드의 [로그인하기] 가 다른 창을 여는 대신 가져오기의 로그인 차례로 가고, 끝나면 그 연결로 이어진다.
@@ -273,14 +273,16 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
       //  plain — 길이 하나뿐인 «연결» 칸. 길 이름 대신 «연결됐나» 를 말하고, «권하는 길» 딱지는 달지 않는다(고를 것이 없다).
       el('b', { text: plain ? connectHeadWord(r) : routeName(r) }),
       primary && !plain ? el('span', { class: 'cn-rt-rec', text: '권하는 길' }) : null,
-      el('span', { class: 'cn-rt-st', text: routeStateText(r, a) })),
+      plain && r.state === 'collecting' && !r.stalled ? null : el('span', { class: 'cn-rt-st', text: routeStateText(r, a) })),
     //  이미 이어진 «연결» 칸에는 길 설명을 되풀이하지 않는다 — 연결할 때만 읽을 글이다.
     //  (#5999) 맡길 길이 있고 아직 연결 전이면 «AI 가 대신 한다» 를 먼저 말한다 — 그때 사람이 읽을 것은 길의 절차가 아니라 자기 몫(로그인)이다.
     //  (#5999) ChatGPT 길은 제 말을 쓴다 — 그 칸의 단추는 [연결] 이 아니라 [ChatGPT 로 연결] 이고, 로그인할 곳도 그 앱이 아니라 ChatGPT 다.
     //  (#5999) 내가 꺼 둔 길 — 길의 절차 대신 «다시 켜면 어떻게 되나» 한 줄(켜는 단추가 바로 아래 선다).
-    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: memberOffRoute(r) ? MEMBER_OFF_BLURB : isChatgptRoute(r)
+    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: r.connection_only
+      ? (memberOffRoute(r) ? '라이블리에서 이 연결을 다시 사용할 수 있어요.' : routeBlurb(r, a.label, a.app))
+      : memberOffRoute(r) ? MEMBER_OFF_BLURB : isChatgptRoute(r)
       ? (ctx.aiVia && !r.needs && (r.state === 'connect' || r.state === 'reconnect') ? aiViaBlurb(r) : routeBlurb(r, a.label, a.app))
-      : ctx.aiConnect && (r.state === 'connect' || r.state === 'set_scope' || (r.state === 'register' && !!a.registration))
+      : ctx.aiConnect && (r.state === 'connect' || (r.state === 'register' && !!a.registration))
         ? aiConnectBlurb(a.label, r.state) : routeBlurb(r, a.label, a.app) }),
     //  (#5999) 아직 모으지 못하는 길(ChatGPT) — 연결해도 수집이 시작되지 않는다는 한 줄을 단추보다 먼저 보인다(거짓 «모으는 중» 을 만들지 않는다).
     routeSoonNote(r) ? el('p', { class: 'cn-rt-bl cn-rt-soon', style: 'color:var(--warn-text)', text: routeSoonNote(r)! }) : null,
@@ -290,7 +292,6 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
 
 /** (#5999) 맡길 때의 한 줄 — 사람 몫이 무엇인지만 말한다. */
 function aiConnectBlurb(label: string, state: string): string {
-  if (state === 'set_scope') return `${label} 계정은 연결됐어요. 무엇을 모을지는 AI가 골라 켜고, 고른 것을 알려 드려요.`;
   if (state === 'register') return `${label} 쪽 앱 준비부터 AI가 옆 브라우저에서 대신 해요. 로그인만 해 주시면 돼요.`;
   return `[연결]을 누르면 AI가 옆 브라우저에서 대신 연결해요. ${label} 로그인만 해 주시면 돼요.`;
 }
@@ -357,10 +358,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
       if (ctx.aiConnect) acts.append(btn('연결', ctx.aiConnect, true), btn('직접 연결', ctx.startAppConnect || ctx.toCollect));
       else acts.appendChild(ctx.startAppConnect ? btn('연결', ctx.startAppConnect, true) : btn('아래 «자료 가져오기» 에서 켜기 ↓', ctx.toCollect, true));
     }
-    if (r.state === 'set_scope') {
-      if (ctx.aiConnect) acts.append(btn('AI에게 맡기기', ctx.aiConnect, true), btn('직접 정하기 ↓', ctx.toCollect));
-      else acts.appendChild(btn('무엇을 모을지 정하기 ↓', ctx.toCollect, true));
-    }
+    if (r.state === 'set_scope') acts.appendChild(btn('수집 설정', ctx.toCollect, true));
     if (r.state === 'collecting' && r.stalled) body.appendChild(stallPanel(a, ctx));
     if (r.state === 'collecting' && !plain) acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));   // «연결» 칸(plain)에서는 바로 아래 줄이 범위다
     if (r.state === 'ask_admin') body.appendChild(adminAsk(a, '수집을 켜는 건 관리자가 해요. 관리자에게 이 화면 주소를 보내 주세요.'));
@@ -370,6 +368,26 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
       body.appendChild(registrationManage(a, ctx));
       return null;
     }
+  } else if (r.connection_only && r.kind === 'ai') {
+    if (memberOffRoute(r)) { acts.appendChild(turnOnBtn(a, r, ctx.reload)); body.append(acts); return null; }
+    if (r.state === 'off') return null;
+    const provider = aiRouteProvider(r), ai = aiBrand(r);
+    if (r.needs) {
+      acts.appendChild(btn(`${ai} 로그인하기`, ctx.loginFirst?.(provider) ?? (() => openMeModal({ tab: 'aiacct' })), true));
+    } else if (r.state === 'connected') {
+      acts.appendChild(btn('라이블리에서 끄기', async () => {
+        if (await confirmDialog({ ...aiOffConfirm(a.label, [r]), danger: true }) && await setAiRoutes(a, [r], false)) ctx.reload();
+      }));
+    } else {
+      const label = `${ai}로 ${r.state === 'reconnect' ? '다시 ' : ''}연결`;
+      if (ctx.aiVia) acts.appendChild(btn(label, () => ctx.aiVia!(provider), true));
+      const url = provider === 'claude' ? CLAUDE_CONNECTORS_URL : httpsUrl(r.ai_connect_url);
+      if (url) acts.appendChild(el('a', { class: 'btn btn-sm ' + (ctx.aiVia ? 'btn-ghost' : 'btn-primary'),
+        href: url, target: '_blank', rel: 'noopener noreferrer', text: ctx.aiVia ? `${ai}에서 직접 열기 ↗` : label + ' ↗' }));
+    }
+    acts.appendChild(refreshBtn(ctx.reload, r.provider));
+    body.append(acts);
+    return null;
   } else if (isChatgptRoute(r)) {
     // ChatGPT에 연결해 둔 지메일은 [모으기 시작]을 눌러 도우미가 범위와 첫 수집을 확인한다.
     if (memberOffRoute(r)) { body.append(el('div', { class: 'cn-rt-acts' }, turnOnBtn(a, r, ctx.reload))); return null; }
@@ -426,10 +444,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
       if (ctx.aiConnect) { acts.appendChild(btn('연결', ctx.aiConnect, true)); if (ctx.openToken) acts.appendChild(btn('토큰 직접 넣기', ctx.openToken)); }
       else if (ctx.openToken) acts.appendChild(btn('토큰 넣기', ctx.openToken, true));
     }
-    if (r.state === 'set_scope') {
-      if (ctx.aiConnect) acts.append(btn('AI에게 맡기기', ctx.aiConnect, true), btn('직접 정하기 ↓', ctx.toCollect));
-      else acts.appendChild(btn('무엇을 모을지 정하기 ↓', ctx.toCollect, true));
-    }
+    if (r.state === 'set_scope') acts.appendChild(btn('수집 설정', ctx.toCollect, true));
     if (r.state === 'collecting' && r.stalled) body.appendChild(stallPanel(a, ctx));
     if (r.state === 'collecting' && !plain) acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));   // «연결» 칸(plain)에서는 바로 아래 줄이 범위다
     if (r.state === 'ask_admin') body.appendChild(adminAsk(a, '수집을 켜는 건 관리자가 해요. 관리자에게 이 화면 주소를 보내 주세요.'));

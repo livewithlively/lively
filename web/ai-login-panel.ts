@@ -84,6 +84,7 @@ export interface AiLoginPanel {
   panel: HTMLElement;
   /** 로그인을 띄운다. 사람이 [로그인]을 눌렀으면 restart — 지난 시도의 코드는 이미 죽었다(#2232). */
   run(restart?: boolean): void;
+  dispose?(): void;
 }
 
 /**

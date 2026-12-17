@@ -345,3 +345,15 @@ export function armQualityStats(rows: readonly QualityRow[], thr: number = READE
   }
   return { rows: rows.length, judged_rows: judgedRows, judge_cost_usd: r6(judgeCost), arms, agreement };
 }
+
+// ── AI 크레딧(#6493, 2026-12-17 상민 «지금 회상때 우리 ai쓰니까 그거기반으로 청구 진행해») ──────────────────────
+/** 회상 1회가 쓰는 AI 크레딧 — 플랜 설계 3판 차감표의 «회상: 요청 1회에 읽는 모델이 지식을 골라 넣음 = 1». */
+export const RECALL_AI_CREDITS = 1;
+/**
+ * 이 회상이 쓴 AI 크레딧(순수). 넣는 모드(on)에서 읽는 모델이 성공해 골랐고, 그 자격이 라이블리 AI(매니지드 «우리 키» — platform)일 때만이다.
+ *  세지 않는 것: 워크스페이스가 등록한 키 · 구성원 본인 구독(member) · 읽는 모델 실패(첫 단계 상위 2건) · 읽는 모델 없음 ·
+ *   기록만 남기는 그림자(shadow) · 나란히 기록 · 표본 판정(이 함수를 거치지 않는다 — 우리가 낸다).
+ */
+export function recallAiCredits(mode: "shadow" | "on", readerStatus: "ok" | "failed" | "skipped" | null | undefined, key: string | null | undefined): number {
+  return mode === "on" && readerStatus === "ok" && key === "platform" ? RECALL_AI_CREDITS : 0;
+}

@@ -245,7 +245,7 @@ export function prefilterSql(d: DistillerRow, p: Params, threads: string): strin
   const join = th.match === "any" ? " OR " : " AND ";
   return `SELECT t._ch, t._tid FROM ${threads} t
       JOIN source x ON x.lifecycle='active'
-        AND COALESCE(x.fields->>'container_name','') = t._ch
+        AND ${threadChannelSql("x")} = t._ch
         AND ${threadIdSql("x")} = t._tid
       GROUP BY t._ch, t._tid
       HAVING ${conds.join(join)}`;
@@ -261,10 +261,27 @@ export function prefilterSql(d: DistillerRow, p: Params, threads: string): strin
 //      첫 스레드 예외(rn=1)로 배치에 통째로 실리고, 사전필터의 스레드 집계(메시지·참여자 수)도 거짓이 된다.
 //  id 폴백은 "스레드 정보가 없는 자료 = 각자 1건짜리 스레드"라는 뜻이고, 그게 이 자료들의 실제 모습이다.
 //  ⚠ 이 표현식은 **비교하는 양쪽이 같아야** 한다 — 한쪽만 폴백을 주면 매칭이 어긋난다.
+// 받은편지함과 보낸편지함의 같은 대화는 함께 읽는다. 원래 폴더는 범위 판정과 화면 표시용으로 유지한다.
+// 등록된 인스턴스와 앱이 다르면 같은 대화 번호라도 서로 다른 대화다. 이슈와 피그마 답글의 부모 좌표도 보존한다.
+export const threadChannelSql = (alias: string): string =>
+  `CASE WHEN ${alias}.external_system IN ('gmail','outlook') THEN '' ELSE COALESCE(${alias}.fields->>'container_name','') END`;
+
 export const threadIdSql = (alias = "s"): string => {
-  const f = alias ? `${alias}.fields` : "fields";
-  const id = alias ? `${alias}.id` : "id";
-  return `COALESCE(${f}->>'thread_ts', ${f}->>'ts', 'src:' || ${id}::text)`;
+  const a = alias ? alias + "." : "";
+  const f = a + "fields";
+  const sys = a + "external_system";
+  // 두 메일함 모두 external_instance가 default일 수 있다. 같은 메일이 여럿에게 연결되면
+  // 실제 열람 대상을 결정하는 단위 집합 전체가 같은 경우에만 같은 대화로 묶는다.
+  const mailbox = `CASE WHEN ${sys} IN ('gmail','outlook') THEN COALESCE(
+    (SELECT string_agg(cus.unit_id::text, ',' ORDER BY cus.unit_id)
+       FROM collect_unit_source cus WHERE cus.source_id = ${alias || "source"}.id AND cus.audience),
+    ${f}->>'container_ref') END`;
+  const root = `CASE WHEN ${sys} = 'gmail' THEN COALESCE(NULLIF(${f}->>'threadId',''),${a}parent_external_id,${a}external_id)
+    WHEN ${sys} = 'outlook' THEN COALESCE(NULLIF(${f}->>'conversationId',''),NULLIF(${f}->>'thread_ts',''),${a}external_id)
+    ELSE COALESCE(${a}parent_external_id,${a}external_id) END`;
+  return `CASE WHEN ${sys} IN ('gmail','outlook','github','gitlab','linear','figma') AND ${a}external_id IS NOT NULL
+    THEN jsonb_build_array(${sys},${a}external_instance,${mailbox},${root})::text
+    ELSE COALESCE(${f}->>'thread_ts', ${f}->>'ts', 'src:' || ${a}id::text) END`;
 };
 
 // ⚠ body_md 를 포함한다 — 배치 프롬프트에 본문을 동봉하기 위해서다(buildSourceDigest). 빼면 에이전트가
@@ -334,7 +351,7 @@ export function buildInboxQuery(d: DistillerRow, all: DistillerRow[], limitThrea
   //  cand 는 스레드를 고르는 데 필요한 열만 담는다 — 본문(body_md)까지 담으면 후보가 큰 레인에서 CTE 가 디스크로 넘친다
   //   (2026-11-07 운영 사례: 후보 2.2만 행 레인에서 CTE 17MB 가 디스크로 넘쳤다). 본문은 고른 스레드의 행에서만 다시 읽는다.
   const cand = `SELECT s.id, s.occurred_at, s.updated_at,
-             COALESCE(s.fields->>'container_name','') AS _ch,
+             ${threadChannelSql("s")} AS _ch,
              ${threadIdSql("s")} AS _tid
         FROM source s
         WHERE s.lifecycle='active'
@@ -694,7 +711,7 @@ export function buildBacklogQuery(d: DistillerRow, all: DistillerRow[], withPref
   //  사전필터는 인박스와 같이 스레드로 묶은 뒤 건다(왜 = prefilterSql 머리말 · MATERIALIZED = buildInboxQuery 주석).
   const sql = pre
     ? `WITH g AS MATERIALIZED (
-        SELECT COALESCE(s.fields->>'container_name','') AS _ch, ${threadIdSql("s")} AS _tid, count(*)::int AS n
+        SELECT ${threadChannelSql("s")} AS _ch, ${threadIdSql("s")} AS _tid, count(*)::int AS n
         ${base}
         GROUP BY 1, 2)
       SELECT COALESCE(sum(g.n), 0)::int AS n FROM g JOIN (${pre}) ok ON ok._ch = g._ch AND ok._tid = g._tid`
@@ -1148,7 +1165,7 @@ export function digestLine(r: Record<string, unknown>, lockEnforced = true): { h
   const when = s(r.occurred_at ?? r.updated_at).slice(0, 19).replace("T", " ");
   const who = s(f.author_name);
   const ch = s(f.container_name);
-  const tid = s(f.thread_ts ?? f.ts);
+  const tid = s(f.thread_ts ?? f.ts ?? f.threadId ?? r.parent_external_id);
   // #4824 — 잠긴 자료(볼 수 있는 사람만)는 머리줄에 그 사실을 단다. 안 알려주면 증류기가 그 내용을 더 넓게 보이는
   //  기존 지식에 합치려 한다(서버가 거절하지만, 미리 알아야 처음부터 새 지식으로 따로 쓴다). 판정은 자료의 공개범위 하나다 —
   //  #1881 의 «개인 폴더(올린 사람만 봄)» 는 #4007 이 개인 업로드 자동 잠금을 걷어낸 뒤로 사실이 아니어서 자리만 남긴다.

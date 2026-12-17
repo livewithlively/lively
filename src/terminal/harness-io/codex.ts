@@ -19,7 +19,7 @@
 //      response_item/function_call_output{call_id,output(문자열|블록 배열)} → user tool_result
 //      event_msg/task_started · task_complete                → 턴 경계 — system turn_duration(시각차). 시작은 state 에만.
 //  · 버리는 것: response_item/message role=developer(주입) · event_msg/agent_message(assistant 와 중복 채널) ·
-//    reasoning(encrypted_content 뿐 — 생각 원문이 없다) · session_meta · token_count · turn_context · world_state 등.
+//    reasoning(encrypted_content 뿐 — 생각 원문이 없다) · token_count · world_state 등.
 //  · 승인 UI 는 2026-09-24 에 실측했다(answer 주석) — 종전엔 미실측이라 answer=null 이었다.
 import path from "node:path";
 import type { HarnessSessionAdapter } from "./adapter.js";
@@ -161,37 +161,83 @@ function functionOutputText(out: unknown): { text: string; isError: boolean } {
   if (typeof out === "string") return { text: maskCipher(out), isError: false };
   if (Array.isArray(out)) {
     const parts: string[] = [];
-    for (const c of out) { const co = asObj(c); if (co && typeof co.text === "string") parts.push(co.text); }
+    for (const c of out) {
+      const co = asObj(c);
+      if (typeof co?.text === "string") parts.push(co.text);
+      else if (co?.type === "input_image" || co?.type === "image") parts.push("\n[이미지]\n");
+    }
     return { text: maskCipher(parts.join("")), isError: false };
   }
   //  옛 꼴(FunctionCallOutputPayload{content, success}) — 실측 파일엔 없지만 실패 표시는 살린다.
   const o = asObj(out);
-  if (o) return { text: maskCipher(typeof o.content === "string" ? o.content : JSON.stringify(o)), isError: o.success === false };
+  if (o) {
+    const body = Array.isArray(o.content) ? functionOutputText(o.content).text : typeof o.content === "string" ? o.content : JSON.stringify(o);
+    return { text: maskCipher(body), isError: o.success === false || o.isError === true };
+  }
   return { text: "", isError: false };
+}
+
+// 0.177.4 — exec 안에서 여러 도구가 돌 수 있고, wait 이후에 끝나기도 한다.
+// exec-* 완료 항목의 제목만 보탠다. 일반 call_id의 중복, MCP 원문과 내부 메시지는 싣지 않는다.
+function completedActivity(item: unknown): ChatBlock | null {
+  const i = asObj(item);
+  // 시작은 spawn_agent와 그 결과로 그린다. 완료 알림은 턴이 끝난 뒤에도 별도로 온다.
+  if (i?.type === "SubAgentActivity" && i.kind === "completed" && strOf(i.agent_path)) {
+    return { type: "tool_activity", name: "agent_completed", detail: headLine(maskCipher(strOf(i.agent_path))) };
+  }
+  if (!i || !strOf(i.id).startsWith("exec-")) return null;
+  const status = i.status === "failed" || (typeof i.exit_code === "number" && i.exit_code !== 0) ? { is_error: true } : {};
+  if (i.type === "McpToolCall" && strOf(i.tool)) {
+    return { type: "tool_activity", name: [strOf(i.server), strOf(i.tool)].filter(Boolean).join("."), ...status };
+  }
+  if (i.type !== "CommandExecution") return null;
+  const cmd = i.command;
+  const text = Array.isArray(cmd) ? (cmd.length === 3 && /^-[il]*c$/.test(cmd[1]) ? strOf(cmd[2]) : cmd.join(" ")) : strOf(cmd);
+  return { type: "tool_activity", name: "exec_command", detail: headLine(maskCipher(text)), ...status };
 }
 
 export function parseCodex(text: string, state: ParseState): { lines: ChatLine[]; state: ParseState } {
   const st: ParseState = { ...state };
   const lines: ChatLine[] = [];
+  const assistant = (timestamp: string, content: ChatBlock[], phase?: unknown): void => {
+    const stage = phase === "commentary" || phase === "final_answer" ? phase : undefined;
+    lines.push({ type: "assistant", timestamp, message: { role: "assistant", content, model: st.model as string | undefined, ...(stage && { phase: stage }) },
+      ...(st.effort ? { effort: String(st.effort) } : {}),
+      ...(st.version ? { version: String(st.version) } : {}), ...(st.cwd ? { cwd: String(st.cwd) } : {}) });
+    delete st.version;
+    delete st.cwd;
+  };
   for (const raw of parseJsonLines(text)) {
     const o = asObj(raw); if (!o) continue;
     const p = asObj(o.payload); if (!p) continue;
     const ts = isoOf(o.timestamp);
     const top = String(o.type || "");
-    if (top === "event_msg") {
+    if (top === "session_meta") {
+      st.version = strOf(p.cli_version);
+      st.cwd = strOf(p.cwd);
+    } else if (top === "event_msg") {
       const k = String(p.type || "");
       if (k === "user_message") {
         const t = String(p.message ?? ""); if (!t.trim()) continue;
         //  옛 판(0.149.1)은 같은 말을 RI 와 여기 **둘 다** 적는다(RI 가 먼저). 그대로 두면 사람의 말이 두 번 보인다.
         if (st.lastUser === t.trim()) { delete st.lastUser; continue; }
         lines.push({ type: "user", timestamp: ts, message: { role: "user", content: t } });
+      } else if (k === "item_completed") {
+        const activity = completedActivity(p.item);
+        if (activity) assistant(ts, [activity]);
+      } else if (k === "turn_aborted") {
+        lines.push({ type: "system", subtype: "interrupted", timestamp: ts });
+        delete st.turnStartMs;
+      } else if (k === "context_compacted") {
+        lines.push({ type: "system", subtype: "compact", timestamp: ts });
       } else if (k === "task_started") {
         const ms = Date.parse(String(o.timestamp || ""));
         if (Number.isFinite(ms)) st.turnStartMs = ms;
       } else if (k === "task_complete") {
         const endMs = Date.parse(String(o.timestamp || ""));
         const startMs = typeof st.turnStartMs === "number" ? st.turnStartMs : 0;
-        const durationMs = Number.isFinite(endMs) && startMs && endMs >= startMs ? endMs - startMs : undefined;
+        const durationMs = typeof p.duration_ms === "number" && Number.isFinite(p.duration_ms) && p.duration_ms >= 0
+          ? p.duration_ms : Number.isFinite(endMs) && startMs && endMs >= startMs ? endMs - startMs : undefined;
         lines.push({ type: "system", subtype: "turn_duration", timestamp: ts, ...(durationMs !== undefined ? { durationMs } : {}) });
         delete st.turnStartMs;
       } else if (k === "thread_settings_applied") {
@@ -228,23 +274,16 @@ export function parseCodex(text: string, state: ParseState): { lines: ChatLine[]
           const t = String(co.text ?? "");
           if (co.type === "output_text" && t.trim()) blocks.push({ type: "text", text: t });
         }
-        if (blocks.length) lines.push({ type: "assistant", timestamp: ts, message: { role: "assistant", content: blocks, model: st.model as string | undefined }, ...(st.effort ? { effort: String(st.effort) } : {}) });
+        if (blocks.length) assistant(ts, blocks, p.phase);
       } else if (k === "custom_tool_call") {
         const id = String(p.call_id || p.id || ""); if (!id) continue;
-        lines.push({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "tool_use", id, name: String(p.name || "tool"), input: p.input ?? {} }], model: st.model as string | undefined }, ...(st.effort ? { effort: String(st.effort) } : {}) });
-      } else if (k === "custom_tool_call_output") {
-        const id = String(p.call_id || ""); if (!id) continue;
-        const parts: string[] = [];
-        for (const c of Array.isArray(p.output) ? p.output : []) {
-          const co = asObj(c); if (co && typeof co.text === "string") parts.push(co.text);
-        }
-        lines.push({ type: "user", timestamp: ts, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: parts.join("") }] } });
+        assistant(ts, [{ type: "tool_use", id, name: String(p.name || "tool"), input: scrubCipher(p.input) ?? {} }]);
       } else if (k === "function_call") {
         //  #6302 — 보조 에이전트 · 묻기 · 기다리기(위 codexFunctionCall 머리말). 짝(call_id)이 없으면 결과와 이을 수 없어 버린다.
         const id = String(p.call_id || p.id || ""); if (!id) continue;
         const call = codexFunctionCall(String(p.name || "tool"), p.arguments);
-        lines.push({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "tool_use", id, name: call.name, input: call.input }], model: st.model as string | undefined }, ...(st.effort ? { effort: String(st.effort) } : {}) });
-      } else if (k === "function_call_output") {
+        assistant(ts, [{ type: "tool_use", id, ...call }]);
+      } else if (k === "function_call_output" || k === "custom_tool_call_output") {
         const id = String(p.call_id || ""); if (!id) continue;
         const { text: body, isError } = functionOutputText(p.output);
         lines.push({ type: "user", timestamp: ts, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: body, ...(isError ? { is_error: true } : {}) }] } });
@@ -255,11 +294,11 @@ export function parseCodex(text: string, state: ParseState): { lines: ChatLine[]
     //   payload.effort). 0.157.1 은 thread_settings_applied 를 세션 시작에 안 적어서(실측 — 바꿀 때만 한 번), 이것을 안 읽으면
     //   «지금» 칸이 띄울 때 플래그로만 남았다. 이어 열기로 플래그가 바뀐 뒤에도 옛 thread_settings_applied 가 아니라 이 값이 이긴다.
     if (top === "turn_context") {
+      if (strOf(p.cwd)) st.cwd = strOf(p.cwd);
       const m = p.model, e = p.effort;
       if (typeof m === "string" && m) st.model = m;
       if (typeof e === "string" && e) st.effort = e;
     }
-    // session_meta · world_state 등 → 버린다
   }
   return { lines, state: st };
 }

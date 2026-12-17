@@ -27,3 +27,6 @@
   background: var(--surface, #fff); box-shadow: 0 18px 40px -18px rgba(20, 33, 58, .45), 0 0 0 1px var(--line, #E5E7EC); }
 .sf-chip-x { margin-left: 4px; border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; padding: 2px 4px; }
 .sf-chip-x[hidden] { display: none; }
+.sf-retry { flex: none; border: 1px solid var(--line, #dce2e0); border-radius: 7px; padding: 6px 10px; background: var(--surface, #fff); color: var(--ink, #1b2232); font-size: 12px; cursor: pointer; }
+.sf-retry[hidden] { display: none; }
+.sf-retry:disabled { opacity: .5; cursor: wait; }

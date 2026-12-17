@@ -3,10 +3,8 @@
 //  종전엔 화면이 좌표(node)를 실어 줄 때만 노드로 갔다. 좌표 없이 온 고침은 중앙 tmux 로 가서, 다른 컴퓨터(노드)에서 뜬 세션과
 //  쉬고 있는 세션(tmux 가 없다)은 500 으로 끝났다 — 앱빌더가 세션 이름 «"회의록" 앱 제작» 을 박는 호출이 그렇게 조용히 실패해
 //  AI 가 지은 「회의록 기획카드」 가 남았다. 지금:
-//   · node   — 좌표(화면이 준 것 → 기록 → 스냅샷, 호출부가 sessionRelayNodeId 로 되찾는다)가 있고 그 노드가 켜져 있다. 초대가 섞였으면
-//              노드가 꺼져 있어도 종전대로 노드로 간다(초대 명단의 정본은 그 노드의 tmux 다 — 기록만 고치면 다시 켜질 때 되돌아간다).
-//   · stored — **이름만** 바꾸는데 그 세션이 지금 어디서도 돌지 않는다(노드가 꺼졌거나, 켜진 노드가 «없다» 고 확답했거나, 중앙 tmux 가 확답으로 없다). 기록(desired-state)에
-//              사람 이름으로 적는다 — 복원이 이 이름으로 세션을 다시 띄우고, AI 의 session_rename 은 이 이름을 못 덮는다.
+//   · node   — 실행 중이거나 상태를 모르는 노드. 오프라인만으로는 실행이 끝났다고 볼 수 없어 초대를 기록에만 적지 않는다.
+//   · stored — 실행이 없다는 확답을 받으면 복원에 쓰이는 기록을 고친다. 이름만 고칠 때는 오프라인 노드도 허용한다.
 //   · central — 그 밖(종전). 중앙 tmux 가 살아 있는지 모르면(null) 살아 있다고 본다(#3752 — 모름을 죽음으로 읽지 않는다).
 export type SessionEditPath = "node" | "stored" | "central";
 
@@ -16,10 +14,11 @@ export type SessionEditPath = "node" | "stored" | "central";
  *  이름이 기록에만 적히고 화면(tmux)은 옛 이름으로 남는 일을 막는다(격리 리뷰). 다르면 종전대로 노드로 보낸다(그 노드가 답한다).
  */
 export function sessionEditPath(i: { nodeId: string; rowNode: string; nodeOnline: boolean; nodeGone?: boolean | null; labelOnly: boolean; centralGone: boolean | null }): SessionEditPath {
-  //  켜진 노드라도 그 세션이 끝났으면(노드의 gone 확답 true — 지우기 라우트와 같은 3값, 모르면 null) 노드는 «본인 세션이 아닙니다» 로 거절한다 —
-  //   끝난 세션은 그 노드의 tmux 에 없어 주인을 못 읽기 때문이다(실측 2026-10-15 「회의록 기획카드」). 이름만이면 기록에 적는다.
-  if (i.nodeId) return i.labelOnly && i.nodeId === i.rowNode && (!i.nodeOnline || i.nodeGone === true) ? "stored" : "node";
-  return i.labelOnly && i.centralGone === true ? "stored" : "central";
+  // #6444 회수 후에는 tmux 에 주인 표식도 없다. 기록과 같은 자리에서 받은 종료 확답만 인정한다.
+  if (!i.nodeId) return i.centralGone === true ? "stored" : "central";
+  if (i.nodeId !== i.rowNode) return "node";
+  if (!i.nodeOnline) return i.labelOnly ? "stored" : "node";
+  return i.nodeGone === true ? "stored" : "node";
 }
 
 /** 기록에 적을 이름 — 중앙 editSession(cleanLabel) · 노드 미러와 같은 다듬기(탭 · 줄바꿈은 공백 · 앞뒤 공백 · 80자). */

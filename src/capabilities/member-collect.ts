@@ -12,8 +12,10 @@
 //   ③ 자격이 없으면 켜지 않고 needs_connect 로 말한다(400 이 아니라 200 — 화면이 «먼저 토큰을 저장하세요» 로 안내한다).
 //   ④ 범위가 필요한 앱(피그마: 파일 링크/팀 id)은 범위 없이는 켜지 않고 needs_scope 로 말한다 — 안 그러면 크론이 붙어
 //      매 주기 «수집할 파일이 없습니다» 실패 로그만 쌓인다(노션 needs_connect 와 같은 모양의 «아직 못 켬» 응답).
+import { ensureImportDistiller } from "../org/distill/default-on.js";
 import { z } from "zod";
 import type { Capability } from "./types.js";
+import { canManageWorkspace } from "./principal.js";
 import { HttpError } from "./rest-util.js";
 import { findMemberCollector, listCollectors, unitManagedOnSave, upsertCollector, type CollectorView } from "../org/store/collectors.js";
 export { findMemberCollector, unitManagedOnSave };
@@ -64,14 +66,14 @@ export interface MemberCollectSpec {
   requireScope?: boolean;
   /** needs_scope 문장. */
   scopeHint?: string;
+  /** 켤 때 실제로 저장할 범위를 검사한다. 오류 메시지가 있으면 설정을 쓰지 않는다. */
+  scopeError?: (scope: Record<string, unknown>) => string | null;
   /**
    * #2243 3차 — 범위가 아니라 «어떻게 모을지»인 config 키(무엇을 include_prs · 언제부터 backfill_since).
    * scopeKeys 와 나눠 두는 이유: scopeSatisfied 는 scopeKeys 만 본다(requireScope 인 앱 — 지금은 피그마뿐).
    * #2232 — github·gitlab 은 «비면 전체»가 기본이 됐다(커넥터가 열거). 피그마만 API 가 팀 목록을 안 줘 범위가 필수다.
    */
   optionKeys?: string[];
-  /** 켜진 뒤 한 번 더 할 일(예 피그마 증류기 준비). best-effort — 실패가 토글을 되돌리면 안 된다. */
-  onEnabled?: (ctx: { actor: string; source: string }) => Promise<void>;
   /** 토글 설명에 붙는 한 줄(무엇이 어디로 가는지). */
   outcome: string;
 }
@@ -204,6 +206,7 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
       "false 면 끈다(삭제 아님 — 커서·자료 보존).",
     scope: "memory",
     input: {
+      only_if_new: z.boolean().optional().describe("첫 연결에서만 켜기. 이미 있으면 꺼 둔 상태와 범위를 그대로 둔다"),
       enabled: z.boolean().describe("true=켜기(내 자격으로) · false=끄기"),
       scope: z.record(z.union([z.string(), z.array(z.string())])).optional().describe(
         spec.scopeKeys?.length ? `범위(${spec.scopeKeys.join(" | ")}) — 켜면서 함께 저장. 켜진 뒤 범위만 바꿀 때도 enabled:true 와 함께` : "이 앱은 범위 입력이 없다"),
@@ -213,12 +216,17 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
     expose: { mcp: true, rest: [{ method: "POST", paths: [`/api/ui/org/${spec.system}/collect`], parse: (req) => req.body ?? {} }] },
     handler: async (input, user, ctx) => {
       if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
-      const i = (input ?? {}) as { enabled?: unknown; scope?: unknown; sync_interval_sec?: unknown };
+      const i = (input ?? {}) as { enabled?: unknown; only_if_new?: boolean; scope?: unknown; sync_interval_sec?: unknown };
       //  주기는 «켜기»와 무관하게 저장된다 — 값이 안 오면 undefined 로 두어 upsert 가 지금 값을 유지하게 한다.
       const interval = i.sync_interval_sec === undefined ? undefined : (normalizeInterval(i.sync_interval_sec) ?? undefined);
       const actor = user.userId;
       const source = ctx?.source ?? "web";
       const inst = find(await listCollectors(), actor);
+      if (i.only_if_new) {
+        if (!canManageWorkspace(user)) throw new HttpError(403, "수집 설정 권한이 필요합니다.");
+        if (i.enabled !== true) throw new HttpError(400, "첫 연결에서는 수집을 켜는 요청만 가능합니다.");
+        if (inst) return { ok: true, kept: true, enabled: inst.enabled, state: await stateOf(actor) };
+      }
       let scopeIn = normalizeScopeInput(spec, i.scope);
       let merged: Record<string, unknown> = { ...(inst?.config ?? {}), ...scopeIn };
       // 범위가 비면 앱이 아는 기본값(예 [GitHub 연결]에서 고른 저장소)으로 채운다 — 그 선택이 곧 범위라 사람이 두 번 고르지 않는다.
@@ -256,6 +264,8 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
         // 범위 입력이 왔지만 아직 부족하면(비어 있는 값) 저장할 것도 없다 — 켜지 않고 무엇이 필요한지만 말한다.
         return { ok: false, needs_scope: true, message: spec.scopeHint ?? "모을 범위를 먼저 넣어 주세요.", state: await stateOf(actor) };
       }
+      const scopeError = spec.scopeError?.(merged);
+      if (scopeError) return { ok: false, needs_scope: true, message: scopeError, state: await stateOf(actor) };
       // enable — 항상 호출자의 자격으로. 범위 입력은 프리셋 필드에 있는 키만 저장된다(upsertCollector 계약).
       const extra = spec.extraConfig ? await spec.extraConfig(actor).catch(() => ({})) : {};
       await upsertCollector({
@@ -269,11 +279,8 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
         ...unitManagedOnSave(inst, !!spec.unitManaged),
       }, actor, source);
       resetConnectorConfigCache();
-      if (spec.onEnabled) {
-        try { await spec.onEnabled({ actor, source }); }
-        catch (e) { console.warn(`${spec.system} collect onEnabled 실패(무시): ${(e as Error).message}`); }
-      }
-      return { ok: true, enabled: true, state: await stateOf(actor) };
+      const distiller = await ensureImportDistiller(spec.preset, actor, source);
+      return { ok: true, enabled: true, distiller, state: await stateOf(actor) };
     },
   };
   return [get, set];

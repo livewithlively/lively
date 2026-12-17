@@ -2,7 +2,7 @@
 //  표의 한 행 = 시험 하나. 바뀌는 것은 «없다» 확답 행(★)뿐이고, 나머지는 종전 동작을 **못 박는** 회귀 방지다.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resumePlan, resumedKind, type ResumePlanInput, type ResumePlan } from "./resume-plan.js";
+import { restoreModelPlan, resumePlan, resumedKind, type ResumePlanInput, type ResumePlan } from "./resume-plan.js";
 
 const ID = "dd17f75c-f920-4883-ad9a-7cbc2000bd50";
 const HARNESSES = ["claude", "codex", "antigravity", "shell", ""];
@@ -89,4 +89,26 @@ test("resumedKind 는 세 갈래를 그대로 옮긴다 — 화면이 «이어�
   assert.equal(resumedKind({ resume: ID }), "precise");
   assert.equal(resumedKind({ resumePick: true }), "picker");
   assert.equal(resumedKind({}), "fresh");
+});
+
+const stored = { harness: "codex", kind: "human", flags: { "--model": "gpt-6-sol", "--effort": "medium", "--auto-mode": "1" } };
+
+test("코덱스 절전 후 첫 지시 — 같은 대화의 마지막 모델·강도를 시작 옵션으로 덮지 않는다", () => {
+  for (const branch of BRANCHES) for (const check of ["present", "unknown"] as const) {
+    const resume = plan({ harness: "codex", branch, check });
+    const result = restoreModelPlan(stored, resume, {});
+    assert.deepEqual(result.flags, { "--auto-mode": "1" });
+    assert.equal(result.remember, false, "코덱스에 맡긴 설정을 빈 개인 기본값으로 기록하지 않는다");
+    assert.equal(stored.flags["--model"], "gpt-6-sol");
+    assert.equal(stored.flags["--effort"], "medium");
+  }
+});
+
+test("명시적인 모델 변경으로 재실행하거나 기존 대화를 특정하지 못하면 저장 설정을 넘긴다", () => {
+  const expected = { flags: stored.flags, remember: true };
+  assert.deepEqual(restoreModelPlan(stored, { resume: ID }, { fresh: true }), expected);
+  assert.deepEqual(restoreModelPlan(stored, {}, {}), expected);
+  assert.deepEqual(restoreModelPlan(stored, { resumePick: true }, undefined), expected);
+  assert.deepEqual(restoreModelPlan({ ...stored, harness: "claude" }, { resume: ID }, {}), expected);
+  assert.deepEqual(restoreModelPlan({ ...stored, kind: "managed" }, { resume: ID }, {}), expected);
 });

@@ -198,6 +198,10 @@ jobs:
       #  그래서 windows 잡은 '초록인데 아무도 안 보는 면' 이었다. --scope 는 src→dist 매핑을 건너뛰므로
       #  이 잡이 npm ci·빌드 없이(=kit/desktop 은 node 내장 + 자기 모듈뿐) 러너를 그대로 쓸 수 있다.
       #  실패 수집·병렬·느린 파일 보고도 리눅스와 같은 규칙으로 따라온다.
+      - name: 워크스페이스별 윈도우 터미널과 노드 종료 확인
+        if: matrix.shard == 1
+        timeout-minutes: 3
+        run: node scripts/windows-workspace.ci.mjs
       - name: kit·desktop 테스트 (윈도우 · 공통 러너)
         run: node scripts/run-tests.mjs --scope=kit,desktop --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 

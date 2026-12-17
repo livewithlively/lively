@@ -22,6 +22,9 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { isWorkSession, sessionKindFromRequest } from "../sessions/session-kind.js";
+import { creationOriginForCaller, ownedCreationParent } from "../sessions/session-creation.js";
+import { getSessionState } from "../sessions/session-state.js";
+import { sessionFromHeaders } from "../org/auth/agent-identity.js";
 import { createSession, killSession, normalizeCap, type CreateInput, type SessionInfo } from "./terminal-sessions.js";
 import { normalizeTheme } from "./catalog.js";
 import { withPreissuedIdentity } from "./node-session-preissue.js";   // #4135 — 노드 세션의 id·훅·MCP 토큰은 relay 전에 게이트웨이가 굽는다
@@ -70,13 +73,16 @@ export function themeOf(req: { headers: Record<string, unknown> }, b: Record<str
  *  · initialPrompt — 하네스 입력창이 뜬 뒤 주입된다. cwd 는 rootKey/subpath 좌표이며 프로젝트 소속과 독립이다.
  *  · appId(#1780 D4) — 앱 세션. 존재·활성·grant 검증은 createSession(mintAppToken)이 하고 404/409/403 을 던진다.
  */
-export function sessionInputFromBody(headers: Record<string, unknown>, b: Record<string, unknown>): CreateInput {
+export function sessionInputFromBody(headers: Record<string, unknown>, b: Record<string, unknown>, caller?: LivelyUser): CreateInput {
+  const creationOrigin = creationOriginForCaller(caller, b.purpose);
+  const requestedKind = sessionKindFromRequest(b);
   return {
+    creationOrigin,
     label: String(b.label ?? ""),
     rootKey: String(b.rootKey ?? ""), subpath: String(b.subpath ?? ""),
     harness: String(b.harness ?? ""),
     flags: (b.flags && typeof b.flags === "object") ? b.flags as Record<string, unknown> : {},
-    kind: sessionKindFromRequest(b),
+    kind: requestedKind === "human" && creationOrigin?.purpose === "auxiliary" ? "auxiliary" : requestedKind,
     autoApprove: !!b.autoApprove,
     readOnly: !!b.readOnly,     // #1007 — 이 세션만 읽기전용(컨텍스트 스토어 쓰기 소거). 노드 세션도 relay 가 input 스프레드로 전파.
     incognito: !!b.incognito,   // #1007+ — 이 세션만 인코그니토(lively 전체 차단 + 훅 off). readOnly 보다 우선.
@@ -89,6 +95,14 @@ export function sessionInputFromBody(headers: Record<string, unknown>, b: Record
     projectName: typeof b.projectName === "string" && b.projectName.trim() ? b.projectName.trim().slice(0, 200) : undefined,
     appId: String(b.appId ?? "").trim() || undefined,
   };
+}
+
+/** Resolve a claimed parent before creation. Missing/foreign parents do not change classification. */
+export async function resolveCreationParent(input: CreateInput, headers: Record<string, unknown>, owner: string): Promise<void> {
+  if (!input.creationOrigin) return;
+  const id = sessionFromHeaders(headers as Record<string, string | string[] | undefined>);
+  const parent = id ? await getSessionState(id) : undefined;
+  input.creationOrigin.parentSession = ownedCreationParent(owner, parent);
 }
 
 /**
@@ -111,6 +125,13 @@ export function launchReply<T>(session: T, input: { initialPrompt?: unknown }): 
   return typeof p === "string" && p.trim() ? { session, initialPrompt: p } : { session };
 }
 
+interface SessionInstanceOptions {
+  kind: string | null | undefined;
+  appId?: string | null;
+  projectId?: number | null;
+  title?: string | null;
+}
+
 /**
  * 세션이 섰다 — 그 세션의 **앱 인스턴스**를 세운다(#1954 후속 · #1780 v2.2 §2.5: 일반 세션 = ai-session 앱의 인스턴스).
  *  종전엔 웹에서 그 세션을 처음 열 때만 만들어져(lazy), CLI 로 띄우고 웹에서 안 연 세션은 인스턴스가 없었다 —
@@ -121,7 +142,9 @@ export function launchReply<T>(session: T, input: { initialPrompt?: unknown }): 
  *  (#1631) export — 리브 킥오프(org/liv/kickoff.ts)가 서버에서 세션을 열 때 **같은 등록·바인딩**을 밟는다. 관문 밖에서
  *   세션을 여는 길이 생기면 이 둘을 반드시 함께 부른다(안 부르면 목록에 안 뜨고 primary 로 취급된다).
  */
-export const registerSessionInstance = async (sessionId: string, owner: string, opts: { appId?: string | null; projectId?: number | null; title?: string | null }): Promise<void> => {
+export const registerSessionInstance = async (sessionId: string, owner: string, opts: SessionInstanceOptions): Promise<void> => {
+  // Auxiliary sessions enter the home list only when opened in the UI.
+  if (opts.kind === "auxiliary") return;
   await createAppInstance({ appId: opts.appId || "ai-session", owner, projectId: opts.projectId ?? null,
     subjectKind: "session", subjectRef: sessionId, title: opts.title || null })
     .catch((e) => logger.warn({ err: e, sessionId }, "앱 인스턴스 등록 실패(비치명) — 세션은 살아 있다"));
@@ -135,7 +158,8 @@ export const registerSessionInstance = async (sessionId: string, owner: string, 
  *   · active → 그대로 · 사람이 치운 행 → **그대로**(보임 축은 사람만 바꾼다 — 직접 열면 화면의 멱등 생성이 연다)
  *  상태를 못 읽으면 아무것도 안 한다 — 모르는 채 세우면 치움을 풀 수 있다(목록은 열 때 화면이 다시 세운다).
  */
-export const reviveSessionInstance = async (sessionId: string, owner: string, opts: { appId?: string | null; projectId?: number | null; title?: string | null }): Promise<void> => {
+export const reviveSessionInstance = async (sessionId: string, owner: string, opts: SessionInstanceOptions): Promise<void> => {
+  if (opts.kind === "auxiliary") return;
   const state = await sessionInstanceStatus(opts.appId || "ai-session", owner, sessionId)
     .catch((e) => { logger.warn({ err: e, sessionId }, "같은 id 복원: 인스턴스 상태를 못 읽었다(비치명) — 손대지 않는다"); return null; });
   if (state === "none" || state === "closed") await registerSessionInstance(sessionId, owner, opts);
@@ -294,6 +318,7 @@ async function attachLaunchTask(session: { id: string; label?: string | null }, 
 }
 
 export interface LaunchOpts {
+  requestHeaders?: Record<string, unknown>;
   /** 실행 노드(#1744). '' = 중앙 컴퓨터(기본). 노드면 그 PC 에서 세션이 뜨고 첫 지시는 노드가 로컬로 넣는다. */
   nodeId: string;
   /**
@@ -316,8 +341,8 @@ export interface LaunchOpts {
 }
 
 /** 생성 응답의 세션 한 장 — 노드 세션이면 그 좌표(node)가 붙는다. */
-//  ⚠ 노드 좌표는 목록 행(SessionInfo.node — id·name·online)과 달리 **id·online 만** 싣는다(종전 생성 응답 그대로 —
-//   화면은 created-cache 로 이 한 장을 첫 그림에 쓰고, 이름은 목록 갱신이 채운다).
+//  ⚠ 노드 좌표는 목록 행(SessionInfo.node — id·name·online·platform)과 달리 **id·online 만** 싣는다(종전 생성 응답 그대로 —
+//   화면은 created-cache 로 이 한 장을 첫 그림에 쓰고, 이름·platform 은 목록 갱신·노드 맵이 채운다).
 export type LaunchedSession = Omit<SessionInfo, "node"> & { node?: { id: string; online: boolean } };
 
 /**
@@ -335,6 +360,7 @@ export type LaunchedSession = Omit<SessionInfo, "node"> & { node?: { id: string;
  */
 export async function launchSession(user: LivelyUser, input: CreateInput, opts: LaunchOpts): Promise<LaunchedSession> {
   const me = idOf(user);
+  if (opts.requestHeaders) await resolveCreationParent(input, opts.requestHeaders, me);
   const nodeId = String(opts.nodeId || "").trim();
   if (nodeId) {
     await requireCreatableNode(me, nodeId);
@@ -347,7 +373,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     const session = await withPreissuedIdentity(relayUser, plan.createInput, (created) =>
       relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: opts.invites }));
     await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: me }, id: session.id }));
-    await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
+    await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
     if (input.projectId && input.projectSrc !== "org") {
       await bindNodeSessionProjectOrKill({
         nodeId, sessionId: session.id, requester: me, harness: session.harness || input.harness, projectId: input.projectId,
@@ -355,7 +381,8 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
       // #4084 — 소속을 쓴 **뒤**, 보류한 첫 지시를 넣기 **전**에 태스크를 붙인다(첫 턴 문맥에 태스크가 실린다).
       await attachLaunchTask(session, me, input);
     }
-    await mirrorNodeSession({ ...session, invites: opts.invites }, nodeId, input, me);
+    // 노드에 보낸 임시 제목과 출처를 복원용 기록과 첫 화면에도 그대로 쓴다(구 노드는 출처를 돌려주지 않는다).
+    await mirrorNodeSession({ ...session, invites: opts.invites }, nodeId, plan.createInput, me);
     if (plan.deferredPrompt) {
       // 첫 지시도 후속 지시와 같은 판정을 쓴다. Codex App Server pane 은 셸이므로 여기서 곧바로
       // injectFirstPrompt(send-keys)를 부르면 사람의 지시가 zsh/PowerShell 명령이 된다(#3982).
@@ -366,14 +393,15 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     }
     //  ★ 이 갈래는 **노드에 만든 세션**이다 — 그 기계에 산다(onNode=true).
     await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });
-    return { ...withChatFields(session, true), node: { id: nodeId, online: true } };
+    return { ...withChatFields(session, true), node: { id: nodeId, online: true },
+      kind: input.kind, creationOrigin: input.creationOrigin, labelSource: session.labelSource ?? plan.createInput.labelSource };
   }
   const session = await createSession(user, input);
   // #4084 — 중앙 세션은 createSession 이 소속을 이미 썼다. 첫 지시는 하네스 입력창이 뜬 뒤(수 초) 들어가므로 여기서
   //  붙이면 첫 턴 문맥에 태스크가 실린다. 첫 지시 본문도 태스크 번호를 말하므로 경합해도 모델은 자기 일을 안다.
   if (input.projectId && input.projectSrc !== "org") await attachLaunchTask(session, me, input);
   await recordSessionTenant(session.id, () => killSession(user, session.id, {}));
-  await registerSessionInstance(session.id, me, { appId: input.appId, projectId: input.projectId, title: session.label });
+  await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
   await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });
-  return withChatFields(session);
+  return { ...withChatFields(session), kind: input.kind, creationOrigin: input.creationOrigin };
 }

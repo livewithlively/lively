@@ -85,6 +85,11 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     description: "아웃룩(Microsoft 365·outlook.com)을 라이블리에 연결한다 — 앱 준비 확인, 계정 연결(회사 계정은 관리자 허용), 첫 수집. 트리거 «아웃룩 연결» / «Outlook 연결» / «회사 메일 연결».",
   },
   {
+    id: "liv-connect-onedrive", source: "onedrive", label: "원드라이브 연결",
+    summary: "클로드나 챗지피티 계정에 원드라이브를 연결합니다.",
+    description: "원드라이브(OneDrive)를 Claude의 Microsoft 365 또는 ChatGPT의 SharePoint 앱에 연결하고 상태를 확인한다. 트리거 «원드라이브 연결» / «OneDrive 연결».",
+  },
+  {
     id: "liv-connect-clickup", source: "clickup", label: "클릭업 연결",
     summary: "클릭업 API 토큰을 저장하고 가져올 리스트를 정합니다.",
     description: "클릭업을 라이블리에 연결한다 — 개인 API 토큰 저장, 가져올 리스트 정하기, 첫 가져오기. 트리거 «클릭업 연결» / «ClickUp 연결».",

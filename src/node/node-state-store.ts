@@ -21,9 +21,9 @@ export const STATE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
  *  노드당 분당 20회 write 다 — 정본의 쓸모(재부팅 복구)에 필요한 신선도는 분 단위면 충분하다. */
 export const STATE_WRITE_MIN_MS = 60_000;
 
-/** 변경 감지용 서명 — **세션 목록만** 본다. 리소스(res)는 매 보고마다 흔들려서 넣으면 늘 '바뀜'이 된다. */
-export function sessionsDigest(sessions: SessionInfo[] | null | undefined): string {
-  return JSON.stringify(sessions ?? []);
+/** 변경 감지용 서명 — 세션 목록과 코덱스 선택 버전만 본다. CPU·메모리 등 매번 바뀌는 값은 제외한다. */
+export function sessionsDigest(sessions: SessionInfo[] | null | undefined, codexVersion?: string): string {
+  return JSON.stringify(codexVersion ? [sessions ?? [], codexVersion] : sessions ?? []);
 }
 
 /** 지금 이 보고를 정본에 쓸까 — 처음이거나, 세션 목록이 바뀌었거나, 무변경이라도 최소 간격이 지났으면 쓴다. */

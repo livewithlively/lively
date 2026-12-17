@@ -22,14 +22,16 @@ import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replac
 import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = 초대 명단(보는 사람은 진하게)
 import { ICONS, MOBILE_HOME_PATH } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { safeAreaBottomPx } from './lib/safe-area.js';   // #6197 — 액자 안 터미널에 아래 시스템 막대 높이를 넘긴다
-import { isIdLabel, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
-import { livWorkWhy, taskMarkOf } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
+import { isIdLabel, isSessionTitle, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
+import { sessWork } from './v2/sess-merge.js';
+import { taskMarkOf, machineOpenedWhy } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
 import { pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
 import { parseTermPrefs, serializeTermPrefs, TERM_CURSORS, TERM_FONTS, TERM_PREFS_KEY, TERM_THEMES, type TermPrefs } from './lib/term-prefs.js';   // #4707 웹 터미널 설정 = 대화창 설정
+import { CODEX_AUTO_NAME } from './standalone/codex-theme.js';
 import { composerAttach } from './v2/compose-attach.js';
 import { registerSessionInput, putIntoSession, SESSION_INPUT_EVENT } from './v2/sess-input.js';   // #4135 곁칸이 이 세션 입력칸에 글을 넣는 다리
 
@@ -98,6 +100,7 @@ export interface SessionChatTarget {
   stateKey: string; stateLabel: string; projectId: number | null; projectName: string;
   raw: any;                                   // 라이브 행(harness·agentState·awaiting·restorable·claudeSessionId) 또는 기록 행
   logId?: string | null; logNode?: string | null;   // 중앙 기록 좌표(대화 uuid) — 라이브 행에 접힌 기록
+  logTitle?: string | null;
 }
 export interface SessionChatHandle {
   /** 이 화면(터미널 프레임 포함)이 붙어 있는 **세션 id** — 마운트 때 정해진다.
@@ -169,7 +172,7 @@ const LIV_KICKOFF_LABEL = '리브 — 처음 설정 점검';
 const echoable = (t: string): boolean => !/^[/!]/.test(t.trim());
 
 /**
- * 이 세션 대화창을 **Claude Code 터미널 문법(tui)** 으로 그리나 (#4707, 상민님 «세션 대화창 ui를 클로드코드 tui랑 최대한 똑같이»).
+ * 이 세션 대화창을 터미널 문법(tui)으로 그리나 (#4707, #6446). 코덱스와 클로드는 글꼴·보기 설정을 함께 쓴다.
  *
  *  세션 화면은 같은 세션을 터미널과 대화 두 겹으로 보여 준다 — 대화 겹이 터미널과 같은 글자·같은 줄 문법이어야 두 겹을 오가도
  *  같은 세션으로 읽힌다. 그래서 세션 화면은 tui 가 기본이다.
@@ -336,17 +339,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  글자('대기 중'·'작업 중'…)는 뺐다 — 색이 이미 같은 말을 하고, 이 줄에서 사람이 가장 자주 읽는 것은 세션 이름이다.
   //  ⚠ 정보를 없애지는 않는다: 라벨을 점에 얹어 hover(title)·스크린리더(aria-label)로 그대로 읽힌다.
   const dot = el('span', { class: 'v2-dot', role: 'img' });
-  // 제목 = **pane 이름**(하네스가 써 두는 '지금 하는 일', 목록의 raw.title) — 상민님 2026-08-19.
-  //  화면 안에서 알고 싶은 것은 '이 세션이 지금 뭘 하고 있나'다.
-  //
-  //  ★ 세션 이름은 이 줄에 따로 두지 않는다(#1744, dev 213건 실측). 이름을 정하는 자리 9곳 중 사람이 정하는 건
-  //   사실상 새 세션 폼 하나뿐이고 — 홈 입력창은 첫 지시 앞 27자, 프로젝트에서 열면 프로젝트명이 기본값, 복원·위탁·
-  //   이어보기는 시스템 문구, 아무것도 안 주면 id 그대로 — 그 결과 **살아있는 세션의 38%·죽은 세션의 83%가
-  //   자동 생성 이름**이다(프로젝트명 에코 58%). 그 원본은 화면에 이미 다 있다: 프로젝트명은 옆 칩, 첫 지시는 대화
-  //   맨 위, id 는 주소. 반대로 pane 제목은 살아있는 세션의 88%에서 '지금 하는 일'을 말해 준다 —
-  //   실제로 세션을 구분해 주는 축은 그쪽이다(사이드바 side.ts sessText 가 같은 결론으로 먼저 걷어냈다).
-  //  ⚠ 이름 고치기(#1719)는 살아 있다 — pane 이름이 없으면(셸·방금 뜬 세션) 제목이 곧 세션 이름이라 **그 자리에서**
-  //   고치고, pane 이름이 제목을 차지했으면 [⋯ ▸ 세션 이름 바꾸기]가 같은 편집기를 제목 자리에 연다.
+  // 상단은 저장된 세션 이름을 우선한다(#6315). 이름이 없으면 pane 제목 → 대화 제목 → 하네스를 쓴다.
+  // 이름 고치기(#1719)는 제목 또는 [⋯ ▸ 세션 이름 바꾸기]에서 같은 편집기를 연다.
   const titleHost = el('span', { class: 'sc-titlebox' });
   let titleText = target.label;
   //  사람이 지은 이름인가(lib/sess-name.ts human) — 여기서 방금 고쳤으면 목록이 따라오기 전에도 참이다.
@@ -355,20 +349,17 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   // 이름은 실행 상태와 무관한 세션 기록이다. 중단된 세션도 서버가 저장된 이름을 고친다.
   const canRename = (): boolean => !!opts.onRename && (opts.canRename ? opts.canRename(target) : target.owned)
     && (target.live || !!target.raw?.restorable);
-  const paneTitle = (): string => String(target.raw?.title || '').trim();
   // 이름을 안 주고 만든 세션은 이름이 **id 그대로**다(sessions.ts: label = cleanLabel(input.label) || id).
   //  그건 이름이 아니므로 화면에 쓰지 않는다 — 사이드바(side.ts isIdLabel)와 같은 판정.
-  const idLabel = (x: string): boolean => isIdLabel(String(x || '').trim());
-  // ★이 줄의 이름은 사이드바 행과 **같은 규칙 한 벌**(lib/sess-name.ts)로 정한다(#3870, 원준 2026-09-30 «사이드바에 보이는
-  //  세션이름이랑 세션 위에 보이는 세션이름이 다르다»). 종전엔 여기 약한 사본이 있어, 이름 없는 세션에 첫 지시 60자를
-  //  이름으로 박아 두고 그게 pane 제목을 이겼다 — 사이드바는 pane 제목을 쓰는데. 재료도 같다: 이름(titleText — 방금
-  //  고친 이름이 목록보다 먼저 온다) · 하던 일(pane 제목 → 멈춘 세션은 대화 제목) · 하네스.
+  const idLabel = (x: string): boolean => isIdLabel(String(x || '').trim()) && !isSessionTitle(x, target.id, target.raw?.labelSource);
+  // 이름 판정과 이름 없는 세션의 대체는 공통 규칙을 쓴다. 상단에서는 프로젝트명 생략을 적용하지 않는다.
+  // #6315 — 에이전트가 저장한 이름도 프로젝트명과 같으면 남긴다.
   const face = () => sessNameFace({
-    label: titleText,
-    work: paneTitle() || String((target as any).logTitle || ''),
+    id: target.id, label: titleText, labelSource: target.raw?.labelSource,
+    work: sessWork(target, target.projectName),
     harness: String(target.raw?.harness || ''),
     human: titleHuman,
-  }, String(target.projectName || '').trim());
+  }, '');
   const penIc = (): SVGElement => sv('svg', { viewBox: '0 0 24 24', class: 'sc-title-pen', 'aria-hidden': 'true' }, sv('path', { d: 'M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z' }));
   //  이름 뒤의 번호 — 이 세션이 맡은 태스크 번호다(세션 = 태스크, #4084). 프로젝트 문패의 `#번호` 와 같은 꼴로 적는다
   //   (원준 2026-10-10: «세션 제목 뒤에도 프로젝트처럼 #nnnn 해서 세션 번호 같이 적어 달라»). 태스크가 없는 세션(프로젝트 밖)은 안 적는다.
@@ -385,9 +376,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const f = face();
     const name = f.named ? f.main : '';
     const job = !f.named && !f.untitled ? f.main : '';
-    // ★굵은 자리의 임자 — **사람이 지은 이름이 있으면 그 이름**, 없으면 '지금 하는 일'(pane 제목, #1744).
-    //  종전엔 pane 제목이 늘 이겨서, 이름을 고쳐도 이 줄이 그대로였다(원준 2026-08-20 "탭에서 고쳤는데 여기는 반영이 안 된다").
-    //  #1744 가 막으려던 건 **자동 생성 이름**이 이 자리를 먹는 것이고, lib/sess-name.ts 가 그것들을 그대로 걷어낸다.
+    // 유효한 저장 이름이 있으면 그 이름, 없으면 '지금 하는 일'을 표시한다.
     if (name) {
       titleHost.replaceChildren(
         canRename()
@@ -736,8 +725,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const attachments = composerAttach({ projectId: () => Number(target.projectId) || 0 });
 
   // 대화창 ————
-  //  문법은 마운트 때 한 번 정한다(sessionChatLook 머리말) — 세션 화면은 Claude Code 터미널 문법, 리브 대화는 종전 문법.
+  // 세션의 터미널에 맞춘다. 리브 대화 화면은 그대로 둔다.
   const look = sessionChatLook(first.label, !!opts.chatHome);
+  const codexStatus = look === 'tui' && first.raw?.harness === 'codex' ? el('span', { class: 'cx-status' }) : null;
   const view: ChatView = createChatView(chatHost, {
     who: { me: '나', ai: 'AI' },
     // ⚠ '그 컴퓨터로 전달'은 **정말 다른 컴퓨터일 때만** 맞는 말이다. 게이트웨이 박스가 노드로도 등록돼
@@ -748,8 +738,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     thinking: 'fold',
     sendWhileBusy: true,
     style: look,
+    codex: !!codexStatus,
     //  tui 에선 권한 모드를 상태 줄이 Claude Code 문법(`⏵⏵ accept edits on`)으로 말한다(setPermissionMode) — 같은 사실을 칩으로 또 쓰지 않는다.
-    bar: { right: look === 'tui' ? null : el('span', { class: 'dt-chips' }, chipMode) },
+    bar: { left: codexStatus, right: look === 'tui' ? null : el('span', { class: 'dt-chips' }, chipMode) },
     compose: { chips: attachments.chips, button: attachments.btn, fileInput: attachments.fileIn },
     canSendEmpty: () => !!attachments.tail(),
     pathSession: () => target.id,                 // #5650 답 글 속 세션 폴더 경로(`docs/a.md`)를 이 세션 폴더에서 연다
@@ -900,6 +891,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     box.hidden = false;
   }
   function paintRun(): void {
+    if (codexStatus) {
+      const id = nowVal('model').replace(/^gpt-/i, 'GPT-').replace(/-astra$/i, '-Astra');
+      const model = [id, nowVal('effort')].filter(Boolean).join(' ');
+      const cwd = codexStatus.dataset.cwd || target.raw?.cwd;
+      codexStatus.replaceChildren(el('span', { class: 'cx-model', text: model || 'Codex' }));
+      if (cwd) codexStatus.append(' · ', el('span', { class: 'cx-cwd', text: String(cwd) }));
+      if (titleText && !idLabel(titleText)) codexStatus.append(' · ', el('span', { class: 'cx-title', text: titleText }));
+    }
     const canHandoff = canType() && target.owned && hcats.some((h) => h.key !== 'shell');
     if (canHandoff) {
       const keep = selHarness.value || hcat?.key || '';
@@ -1809,7 +1808,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         pick(TERM_FONTS.map((f) => [f.v, f.label] as [string, string]), p0.fontFamily, (v) => save((p) => { p.fontFamily = v; }), '글꼴')),
       ctl('글자 크기', '터미널과 같은 크기로 보여요.', sizeCtl),
       ctl('색', '«앱 테마 따름» 이면 앱의 밝기를 따라가요.',
-        pick(TERM_THEMES.map((t) => [t.key, t.name] as [string, string]), p0.theme, (v) => save((p) => { p.theme = v; }), '색 테마')),
+        pick(TERM_THEMES.map((t) => [t.key, codexStatus && t.key === 'auto' ? CODEX_AUTO_NAME : t.name] as [string, string]), p0.theme, (v) => save((p) => { p.theme = v; }), '색 테마')),
       ctl('커서 모양', '입력칸의 커서예요. 터미널은 이 모양으로, 대화창은 브라우저가 그릴 수 있는 만큼 따라가요.',
         pick(TERM_CURSORS.map((c) => [c.v, c.label] as [string, string]), p0.cursorStyle, (v) => save((p) => { p.cursorStyle = v === 'block' || v === 'underline' ? v : 'bar'; }), '커서 모양')),
       ctl('마우스 휠 속도', '휠 한 칸에 굴리는 줄 수예요(1~12).', num(p0.scrollSpeed, 1, 12, 1, '마우스 휠 속도', (n) => save((p) => { p.scrollSpeed = n; }))),
@@ -1903,8 +1902,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   무엇을 맡겼는지(지시 첫 줄)는 서버가 그 세션 주인에게만 싣는다(src/node/task-origin.ts applyTaskMarks).
       ((mk) => (mk ? el('div', { class: 'v2set-row' },
         el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '열린 까닭' }),
-          el('span', { class: 'm', text: livWorkWhy(mk) })),
-        el('span', { class: 'v2set-ro', text: '읽기 전용' })) : null))(taskMarkOf(target.raw?.task)),
+          el('span', { class: 'm', text: mk })),
+        el('span', { class: 'v2set-ro', text: '읽기 전용' })) : null))(machineOpenedWhy({ task: taskMarkOf(target.raw?.task), kind: target.raw?.kind })),
       note('칸이 좁아지면 머리줄의 칩이 물러납니다 — 그때도 여기서 바꿀 수 있어요.'),
     ] });
 
@@ -2134,11 +2133,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return;
     }
     if (o.type === 'assistant') {
-      if (o.message?.model && realModelId(String(o.message.model))) setModel(prettyModel(String(o.message.model)));
+      if (codexStatus && o.cwd && codexStatus.dataset.cwd !== o.cwd) { codexStatus.dataset.cwd = String(o.cwd); paintRun(); }
+      if (o.message?.model && realModelId(String(o.message.model))) setModel(codexStatus ? String(o.message.model) : prettyModel(String(o.message.model)));
       if (o.effort) setObserved('effort', String(o.effort));
       if (!cur) cur = newRec(null);
       cur.t.work.querySelector('.sc-liv-boot')?.remove();   // #1631 킥오프 로딩 걷기 — 첫 답이 온다
-      cur.evs.push(o); view.event(cur.t, o); running = true;
+      cur.evs.push(o); view.event(cur.t, o);
+      if (codexStatus && o.message?.content?.[0]?.type === 'tool_activity' && o.message.content[0].name === 'agent_completed') return;
+      running = true;
       if (trail) trailMsg(trail, o, 'end');
       return;
     }
@@ -2582,7 +2584,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         //   킥오프가 첫 실행 «폴더를 신뢰합니까?» 에 걸려 죽었고, 그 물음이 pane 에 그대로 떠 있었는데 화면은
         //   그걸 안 보여 줬다. 답이 한 화면 뒤에 있는데 사람은 «기록을 못 찾았다» 만 읽는다.
         : notYet ? (canType() ? '아직 대화 기록이 없어요. 세션이 방금 떴다면 곧 여기 보이고, 계속 비어 있으면 로그인이나 확인 창에 멈춰 있는 것일 수 있어요. 터미널로 확인해 보세요.'
-          : '주고받은 말이 없이 끝났어요. 시작하다 멈췄을 수 있어요. 터미널 화면에 그 이유가 적혀 있어요.')
+          : '이 세션의 대화 기록을 아직 불러오지 못했어요. 이전에 대화한 컴퓨터의 연결 상태를 확인해 주세요.')
         : unreadable ? String(lastErr.message)
         : lastErr?.status === 409 ? '이 세션의 대화 파일은 그 컴퓨터에 있어 여기서 바로 읽지 못해요. 첫 턴이 끝나면 중앙 기록으로 보입니다.'
         : `대화 기록을 불러오지 못했습니다. ${lastErr?.message || ''}`;
@@ -2680,11 +2682,16 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       if (!version && o?.version) version = String(o.version);
       if (!model && o?.type === 'assistant' && realModelId(String(o?.message?.model || ''))) model = String(o.message.model);
     }
-    bannerInfo = version ? { cwd, version, model } : null;
+    bannerInfo = version || codexStatus ? { cwd, version, model } : null;
+    if (codexStatus && cwd && !codexStatus.dataset.cwd) { codexStatus.dataset.cwd = cwd; paintRun(); }
   }
   function paintBanner(): void {
     if (look !== 'tui') return;
     if (loadedFrom > 0 || oldestPrev || !bannerInfo) { view.banner(null); return; }
+    if (codexStatus) {
+      view.banner({ title: 'OpenAI Codex', version: bannerInfo.version, cwd: bannerInfo.cwd, welcome: '' });
+      return;
+    }
     const me = (state.me || {}) as { display_name?: string; userId?: string };
     const name = String(me.display_name || personDisplayName(String(me.userId || '')) || '').trim();
     view.banner({

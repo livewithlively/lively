@@ -19,18 +19,22 @@ import { resolveGithubTokenSource, githubVaultDeps } from "./credentials/github-
 import { resolveGitlabTokenSource, gitlabVaultDeps } from "./credentials/gitlab-token-source.js";
 import { resolveLinearTokenSource, linearVaultDeps } from "./credentials/linear-token-source.js";
 import { resolveSlackTokenSource, vaultReader as slackVaultReader } from "./credentials/slack-token-source.js";
-import { listGithub, listGitlab } from "./repo-discover.js";
+import { listGitCredentialsPublic, memberOwner, GATEWAY_OWNER } from "./credentials/git-credential-store.js";
+import { listGithub, listGitlab, type RepoOption } from "./repo-discover.js";
 import { findMemberCollector, listCollectors } from "./store/collectors.js";
 import { LINEAR_GRAPHQL_URL } from "./credentials/linear-oauth.js";
 
 /** 고를 수 있는 한 칸. id 가 곧 저장되는 값(그 앱의 최소 단위). */
-export interface ScopeOption { id: string; label: string; hint?: string }
+export interface ScopeOption { id: string; label: string; hint?: string; default_branch?: string }
 export interface ScopeOptionsResult {
   /** 수집기 config 의 스코프 키 — 화면이 그대로 scope 로 되돌려 보낸다. */
   key: string;
   /** 사람이 읽는 단위 이름(«저장소»·«팀»). 화면 문구가 이걸 쓴다. */
   unit: string;
   options: ScopeOption[];
+  host?: string;
+  transport?: "ssh" | "https";
+  truncated?: boolean;
   /** true = 목록을 못 만들었다 → 화면은 텍스트 입력으로. 이유는 note. */
   freeform: boolean;
   note?: string;
@@ -57,29 +61,34 @@ async function collectorConfig(preset: string, memberId?: string): Promise<Recor
 const free = (key: string, unit: string, note: string, emptyMeansAll = false): ScopeOptionsResult =>
   ({ key, unit, options: [], freeform: true, note, emptyMeansAll });
 
-// ── GitHub — 그 사람이 볼 수 있는 저장소(설치로 열린 것 우선 표시). ──
-async function githubOptions(memberId: string): Promise<ScopeOptionsResult> {
-  const r = await resolveGithubTokenSource(MEMBER(memberId), "github.com", githubVaultDeps);
-  if (!r?.token) return free("repos", "저장소", r?.warning ?? "GitHub 연결이 없습니다.");
-  const { options } = await listGithub("github.com", r.token);
+// 수집과 코드 등록이 같은 사람의 같은 저장소 목록을 사용한다. 주소에는 자격을 싣지 않는다.
+async function repositoryOptions(memberId: string, host: string, key: string, unit: string,
+  result: { options: Omit<RepoOption, "clone_url">[]; truncated: boolean }): Promise<ScopeOptionsResult> {
+  const creds = await Promise.all([memberOwner(memberId), GATEWAY_OWNER].map(owner =>
+    listGitCredentialsPublic(owner).catch(() => [])));
+  const transport = creds.flat().find(c => c.host === host)?.kind === "ssh" ? "ssh" : "https";
+  const { options, truncated } = result;
   return {
-    key: "repos", unit: "저장소", emptyMeansAll: false, freeform: false,
-    options: options.map((o) => ({ id: o.full_path, label: o.full_path, hint: o.private ? "비공개" : undefined })),
-    note: options.length ? undefined : "볼 수 있는 저장소가 없습니다 — [계정으로 연결]에서 저장소를 고르셨는지 확인해 주세요.",
+    key, unit, host, transport, truncated, emptyMeansAll: true, freeform: false,
+    options: options.map(o => ({ id: o.full_path, label: o.full_path, hint: o.private ? "비공개" : undefined,
+      ...(o.default_branch ? { default_branch: o.default_branch } : {}) })),
+    note: truncated ? "목록에 일부 저장소만 표시돼요." : options.length ? undefined : "이 계정으로 볼 수 있는 저장소가 없어요. 접근 권한을 확인해 주세요.",
   };
 }
 
-// ── GitLab — 멤버십 있는 프로젝트(Reporter 이상 = 읽을 수 있는 것). ──
+async function githubOptions(memberId: string): Promise<ScopeOptionsResult> {
+  const r = await resolveGithubTokenSource(MEMBER(memberId), "github.com", {
+    ...githubVaultDeps, list: async owner => (await githubVaultDeps.list(owner)).filter(s => !s.scope_key || s.scope_key.toLowerCase() === "github.com"),
+  });
+  if (!r?.token) return free("repos", "저장소", "깃허브 계정 연결을 확인해 주세요.");
+  return repositoryOptions(memberId, "github.com", "repos", "저장소", await listGithub("github.com", r.token, r.installationId));
+}
+
 async function gitlabOptions(memberId: string): Promise<ScopeOptionsResult> {
-  const cfg = await collectorConfig("gitlab", memberId);
-  const r = await resolveGitlabTokenSource(MEMBER(memberId), cfg.host, gitlabVaultDeps);
-  if (!r?.token) return free("projects", "프로젝트", r?.warning ?? "GitLab 개인 토큰이 없습니다.");
-  const { options } = await listGitlab(r.host ?? "gitlab.com", r.token);
-  return {
-    key: "projects", unit: "프로젝트", emptyMeansAll: false, freeform: false,
-    options: options.map((o) => ({ id: o.full_path, label: o.full_path, hint: o.private ? "비공개" : undefined })),
-    note: options.length ? undefined : "볼 수 있는 프로젝트가 없습니다 — 토큰 범위(read_api)를 확인해 주세요.",
-  };
+  // 저장 시 extraConfig 와 똑같이 내 토큰에 묶인 주소를 사용한다. 다른 사람의 수집기에서 주소를 빌리지 않는다.
+  const r = await resolveGitlabTokenSource(MEMBER(memberId), undefined, gitlabVaultDeps);
+  if (!r?.token || !r.host) return free("projects", "프로젝트", "깃랩 계정 연결을 확인해 주세요.");
+  return repositoryOptions(memberId, r.host, "projects", "프로젝트", await listGitlab(r.host, r.token, true));
 }
 
 // ── Linear — 내가 속한 팀(비공개 팀은 애초에 토큰에 안 보인다). ──

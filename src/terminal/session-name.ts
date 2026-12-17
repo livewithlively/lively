@@ -11,6 +11,8 @@
 // 규칙: 재료가 안 되는 줄을 버리고 · **첫 문장**에서 끊고 · 끝의 문장부호를 떼고 · 28자에서 자른다.
 //  그 이상은 목록 어디서도 안 보인다(사이드바 · 탭 · 카드).
 
+import { redactTokenShapes } from "../org/ingest/redact.js";
+
 const MAX = 28;
 
 // ⭐ **이름의 값어치는 길이가 아니라 경계다**(#2116, 2026-08-26 실측).
@@ -49,7 +51,9 @@ function promptLines(text: string): string[] {
 
 /** 첫 지시 → 세션 이름. 이름으로 쓸 게 없으면 빈 문자열(호출자가 폴백을 정한다). */
 export function sessionNameFromPrompt(text: string): string {
-  const whole = squeeze(String(text || ""));
+  // 제목을 먼저 자르면 토큰의 앞부분이 패턴에 잡히지 않는다. 하네스에 전달할 원문은 건드리지 않는다.
+  const safe = redactTokenShapes(String(text || ""));
+  const whole = squeeze(safe);
   if (!whole) return "";
   // ⚠ 폴백은 **종전 동작을 글자 그대로** 재현한다 — 줄 필터가 다 걷어냈을 때만 쓴다.
   //  (여기서 "빈 이름 금지" 같은 개선을 슬쩍 끼우지 않는다: 부호만 친 입력은 종전대로 ""이고, 그게 계약이다.)
@@ -58,7 +62,7 @@ export function sessionNameFromPrompt(text: string): string {
 
   // ⚠ **줄바꿈은 문장의 끝이 아니다** — 한 지시가 두 줄에 걸쳐 있으면 이어 붙여야 한다("랜딩 카피를\n고쳐 줘").
   //  그래서 '첫 줄'이 아니라 '살아남은 줄을 이은 것'에서 첫 문장을 찾는다. URL·스택은 이미 위에서 빠졌다.
-  const joined = squeeze(promptLines(text).join(" "));
+  const joined = squeeze(promptLines(safe).join(" "));
   if (!joined) return fallback;
 
   const m = SENTENCE_END.exec(joined);

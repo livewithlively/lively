@@ -6,8 +6,10 @@
 import { state } from '../core.js';
 import { sessIsDead, sessLabel, sessStateKey, stoppedDotKey, stoppedIsPast } from '../session-status.js';
 import { taskMarkOf, type TaskMark } from '../lib/liv-work.js';   // #4551 — 위탁 워커 표식(누가 시켰나)
+import { isWinNodePlatform, nodePlatformOf } from '../lib/node-platform.js';
 
 export interface Sess {
+  kind?: string;
   id: string; label: string; projectId: number | null; node: string | null;
   live: boolean; alive: boolean; owned: boolean; stateKey: string; stateLabel: string; lastSeen: number; raw: any;
   /** 만든 때(ms) — 박스는 `created`(초), 기록만 남은 것은 `first_seen`. 둘 다 있으면 이른 쪽(되살린 박스는 대화가 먼저다).
@@ -61,8 +63,43 @@ export const isMineSess = (s: Pick<Sess, 'owned' | 'raw'>): boolean => {
   return !!me && String((s.raw && s.raw.owner) || '') === me;
 };
 
-/** 그 세션이 '하던 일' — 하네스 pane 제목이 정본이고, 없으면(멈춘 세션) 중앙 기록의 대화 제목(= 처음 시킨 말). */
-export const sessWork = (s: Sess): string => String((s.raw && s.raw.title) || s.logTitle || '').trim();
+/** 세션 행·raw.node 에서 실행 노드 platform 을 읽는다.
+ *  배지에 실리면 그걸 쓰고, 없으면 노드 맵(rememberNodePlatforms)을 본다. 브라우저 OS 로 추측하지 않는다. */
+export const sessNodePlatform = (s: Pick<Sess, 'raw' | 'node'>): string | null => {
+  const node = s.raw?.node;
+  if (node && typeof node === 'object' && node.platform != null && String(node.platform).trim()) {
+    return String(node.platform).trim();
+  }
+  const nodeId = String((node && typeof node === 'object' ? node.id : node) || s.node || '').trim();
+  return nodePlatformOf(nodeId);
+};
+
+/** 첫 지시로 지은 제목과 세션이 직접 정한 이름은 프로젝트가 같은 이름을 물려받아도 유지한다.
+ *  노드가 생성 직후 먼저 보낸 목록에는 아직 이름의 출처가 없을 수 있다. */
+export const keepSessionLabel = (s: Pick<Sess, 'raw' | 'node'>): boolean => {
+  const source = s.raw?.labelSource;
+  return source === 'rule' || source === 'agent' || (!source && !!s.node);
+};
+
+/** '하던 일' 후보 — pane 제목 → 대화 제목 → (Windows 이거나 호스트 기본 제목이면) 프로젝트명.
+ *
+ *  ★ Windows(win32) 실행 노드(#6314/#6404 후속): raw pane title 은 어떤 값이든 후보에서 뺀다.
+ *    유효 저장 이름은 sessNameFace 가 우선하고, 여기 남는 것은 대화 제목/첫 지시 → 프로젝트명 → 하네스·빈 이름이다.
+ *  ★ macOS·그 밖: 실행 노드의 ID·표시명과 같은 기본 제목은 제외한다(.local 포함).
+ *  플랫폼을 아직 모르면(#6404 배지 platform null · 노드 맵 미도착) Mac 과 같은 pane 규칙을 쓴다 —
+ *    모르는 값을 Windows 로 단정하면 Mac 작업 제목이 사라진다. 노드 맵이 오면 다시 그린다. */
+export const sessWork = (s: Pick<Sess, 'raw' | 'node' | 'logTitle'>, projectName = ''): string => {
+  const pane = String(s.raw?.title || '').trim();
+  const log = String(s.logTitle || '').trim();
+  const proj = projectName.trim();
+  if (isWinNodePlatform(sessNodePlatform(s))) return log || proj;
+  const node = s.raw?.node;
+  const nodeId = String((node && typeof node === 'object' ? node.id : node) || s.node || '').trim();
+  const host = pane.toLowerCase().replace(/\.local$/, '');
+  const hostTitle = !!host && [nodeId, node?.name].some(value =>
+    host === String(value || '').trim().toLowerCase().replace(/\.local$/, ''));
+  return (hostTitle ? '' : pane) || log || (hostTitle ? proj : '');
+};
 
 // ── 데이터 정규화 — 라이브(terminal/sessions) + 기록(v6/sessions) 를 한 목록으로 ─────────
 //  같은 세션이 두 목록에 있으면 한 장으로: 라이브 행의 claudeSessionId(박스가 도는 대화 uuid) == 기록 행의 session_id 면
@@ -81,9 +118,12 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
   for (const r of liveRows || []) {
     const k = sessStateKey(r, now);
     const s: Sess = {
-      id: String(r.id), label: String(r.label || r.title || r.id), projectId: r.projectId ? Number(r.projectId) : null,
+      // pane 제목은 작업 제목으로만 쓴다. label이 없다고 저장 이름으로 승격하면 호스트 필터를 우회한다(#6404).
+      id: String(r.id), label: String(r.label || r.id), projectId: r.projectId ? Number(r.projectId) : null,
       task: taskMarkOf(r.task),   // #4551 — 위탁 워커 표식. 소속(projectId)은 서버가 준 그대로 둔다
-      // 노드 세션의 node 는 {id,name,online} 객체다 — id 만 든다(터미널 URL·중앙 기록 좌표에 문자열로 쓴다).
+      kind: typeof r.kind === 'string' ? r.kind : undefined,
+      // 노드 세션의 node 는 {id,name,online[,platform]} 객체다 — id 만 든다(터미널 URL·중앙 기록 좌표에 문자열로 쓴다).
+      //  platform 은 배지에 오면 raw 에 남기고, 없으면 노드 맵이 sessWork 에서 채운다(#6314 Windows pane 제외).
       node: r.node && typeof r.node === 'object' ? (String(r.node.id || '') || null) : (r.node ? String(r.node) : null),
       //  ⚠ **관측 못 한 행은 «살아 있다» 고도 말하지 않는다**(#2544 후속). 폴백 행은 `restorable` 을 안 실어
       //   `sessIsDead` 가 거짓이 되는데, 그 한 틱에 DB 의 세션 **전량**이 «도는 세션» 으로 서서 사이드바의

@@ -6,6 +6,7 @@ import type { SessionStopNote } from "../sessions/session-state.js";   // #4695 
 import type { SessionEndForRow } from "../sessions/session-end.js";   // #4783 — 타입만(같은 이유)
 import type { ReportedState } from "./phase.js";
 import path from "node:path";
+import { nodeCodexBin } from "./node-codex-bin.js";
 import os from "node:os";
 import { CLAUDE_AI_CONNECTORS_OFF_ENV, CODEX_APPS_OFF_ARGV } from "./claude-ai-connectors-off.js";   // #4427 · #6302 — import 0 인 잎(대화 런타임과 한 벌)
 
@@ -614,6 +615,8 @@ export function automationFlags(
 }
 
 export interface SessionInfo {
+  kind?: SessionKind;
+  creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   /**
    * 이 세션이 **세션 신원(훅·MCP 토큰)을 갖고 있나** — 노드가 자기 자리에서 보고 올린다(#4135, 2026-09-28).
    *  true = 신원 파일이 있거나 pane env 에 실려 떴다 · false = 둘 다 없다(확답) · 없음 = 모른다(옛 번들 · 아직 못 물어봄).
@@ -762,7 +765,9 @@ export interface SessionInfo {
   // #1791 — 이 세션이 도는 노드(라이브 노드 스냅샷 행은 node/registry 가 채우고, **복원 가능 노드 세션 행**은
   //  listRestorableSessions 가 desired-state 의 node_id 로 채운다 — 이름·온라인 여부는 routes 가 레지스트리로 보강). 없으면 게이트웨이 박스.
   //  프론트는 이 값으로 &node= 를 릴레이한다(입장·삭제·복원 결과 열기).
-  node?: { id: string; name: string; online: boolean };
+  // platform(#6314) — 실행 노드 process.platform(win32/darwin/…). 세션 제목이 Windows 에서만 pane 을 빼는 근거.
+  //  구 게이트웨이·자리표시자는 생략(화면은 노드 맵으로 채우거나 모를 때는 pane 규칙을 쓴다).
+  node?: { id: string; name: string; online: boolean; platform?: string | null };
 }
 export interface PreparedAppSession {
   appId: string;
@@ -772,6 +777,7 @@ export interface PreparedAppSession {
 }
 
 export interface CreateInput {
+  creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   // #2162 — **이 세션을 누가·무엇을 위해 여나.** 필수다: 새 세션 경로를 만들며 종류를 잊으면 컴파일이 안 된다.
   //  종전엔 종류 신호가 서버(managed·loginFor·appId)와 훅(env)으로 갈라져 겹치지도 이어지지도 않았고,
   //  그래서 새 경로가 말없이 '사람 세션'이 돼 #1979 에서 두 번(이름짓기 헤드리스·위탁 워커) 샜다.
@@ -1146,7 +1152,10 @@ function withProbe(script: string, flags: readonly string[]): string {
  * @param opts.resumeArgc 실행 파일 바로 뒤에 붙은 이어 열기 인자 수(②가 빼는 수). 0 이면 ② 는 없다.
  */
 export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: string = process.platform, opts: { stopRule?: boolean; resumeArgc?: number } = {}): string[] {
-  const argv = Array.isArray(cmd) ? cmd : [];
+  const managed = harnessKey === "codex" && cmd?.[0] === "codex" ? nodeCodexBin() : "codex";
+  const argv = managed !== "codex" ? [managed, ...cmd.slice(1)] : Array.isArray(cmd) ? cmd : [];
+  // Windows도 검증한 실행 파일은 이 옵션을 지원한다. 기존 설치의 raw argv는 그대로 둔다.
+  if (platform === "win32" && managed !== "codex") return [...argv, "--no-daemon"];
   // #3982 hammurabi 실측: Windows PowerShell 5.1은 CreateProcessW access denied였고, 명령 없는 pane도
   // psmux가 실행 가능성이 아니라 파일 존재만 보고 그 PowerShell을 먼저 골라 즉시 죽었다. 빈 pane은 실행 정책의
   // 영향을 받지 않는 cmd.exe를 명시한다. 실제 하네스 argv는 계속 raw argv 직접 실행 경계를 탄다.
@@ -1154,7 +1163,7 @@ export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: s
   if (!argv.length) return argv;
   //  #5332 — 그 하네스 자신을 TUI 로 띄울 때만 판 확인 줄을 끼운다(argv[0] 이 그 실행 파일). 시험·대역 명령(`sh -c …`)엔 안 붙는다.
   const h = HARNESSES.find((x) => x.key === harnessKey);
-  const probe = h?.tuiProbeArgv?.length && argv[0] === (h.bin || h.key) ? h.tuiProbeArgv : [];
+  const probe = h?.tuiProbeArgv?.length && cmd?.[0] === (h.bin || h.key) ? h.tuiProbeArgv : [];
   if (opts.stopRule && STOP_RULE_HARNESSES.has(harnessKey)) {
     const nres = Number.isInteger(opts.resumeArgc) && (opts.resumeArgc as number) > 0 ? String(opts.resumeArgc) : "0";
     return ["sh", "-c", withProbe(LAUNCH_STOP_SH, probe), "lively-launch", harnessFailNotice(harnessKey), harnessNotFoundNotice(harnessKey), nres, ...argv];

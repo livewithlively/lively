@@ -17,13 +17,15 @@ import { connectorOfApp } from "./collect/connector-names.js";
 /**
  * 가져오기의 앱 키 → 그 앱의 `ai` 길이 모으는 앱 키(제공자마다). 여기 없는 (앱, 제공자)에는 `ai` 길이 없다.
  *  · claude — 구성원 Claude 커넥터로 모으는 앱(수집은 슬랙 · 지메일 · 노션만 — collect-plan CLAUDE_COLLECT_APPS). 구글은 지메일만 모은다.
- *  · chatgpt — 구성원 ChatGPT 계정에 연결해 둔 앱의 길. 지금은 구글(지메일) 하나다: 슬랙 · 노션은 라이블리 앱 길이 기본이라 ChatGPT 길을
+ *  · chatgpt — 구성원 ChatGPT 계정에 연결해 둔 앱의 길. 구글(지메일), 아웃룩, 원드라이브에 제공한다: 슬랙 · 노션은 라이블리 앱 길이 기본이라 ChatGPT 길을
  *    더해도 얻는 것이 없고(상민 2026-12-14), 구글은 라이블리 앱이 준비 중인 워크스페이스에서 AI 계정 길이 유일한 길이다.
  */
 export const AI_ROUTE_APPS: Readonly<Record<string, Readonly<Partial<Record<CollectProvider, string>>>>> = Object.freeze({
   slack: Object.freeze({ claude: "slack" }),
   notion: Object.freeze({ claude: "notion" }),
   google: Object.freeze({ claude: "gmail", chatgpt: "gmail" }),
+  outlook: Object.freeze({ claude: "outlook", chatgpt: "outlookmail" }),
+  onedrive: Object.freeze({ claude: "onedrive", chatgpt: "sharepoint" }),
 });
 
 /** 그 앱의 그 제공자 `ai` 길이 모으는 앱 키 — 길이 없으면 null. */

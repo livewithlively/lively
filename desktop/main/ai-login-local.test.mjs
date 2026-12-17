@@ -39,6 +39,28 @@ import {
 import { setupRows, aiToolInstallConfirmSpec } from "./computer-bridge.mjs";
 import { HARNESS_ORDER } from "./harness-detect.mjs";
 import { IPC_WEB } from "./ipc-contract.mjs";
+import { signOutPcAi } from "./ai-login-local.mjs";
+
+test("PC logout uses only the selected tool after consent and verifies the result", async () => {
+  for (const harness of ["claude", "codex"]) {
+    const w = world({ plan(c, log) {
+      if (log.spawns.length === 1) return c.emit("close", 0);
+      if (harness === "claude") c.stdout.emit("data", '{"loggedIn":false}');
+      else c.stderr.emit("data", "Not logged in");
+      c.emit("close", 1);
+    } });
+    let poked = 0;
+    const opts = { harness, bin: "/fixture/tool", spawn: w.spawn, platform: "darwin", env: {}, confirm: async () => true, poke: () => poked++ };
+    assert.equal((await signOutPcAi({ ...opts, harness: "other" })).ok, false);
+    assert.equal((await signOutPcAi({ ...opts, confirm: async () => false })).cancelled, true);
+    assert.equal(w.spawns.length, 0);
+    assert.deepEqual(await signOutPcAi(opts), { ok: true });
+    assert.equal(poked, 1);
+    assert.deepEqual(w.spawns.map(s => s.args), harness === "claude" ? [["auth", "logout"], ["auth", "status", "--json"]] : [["logout"], ["login", "status"]]);
+    const stillIn = world({ plan(c) { c.stdout.emit("data", '{"loggedIn":true}'); c.emit("close", 0); } });
+    assert.equal((await signOutPcAi({ ...opts, spawn: stillIn.spawn })).ok, false);
+  }
+});
 
 // 시험용 값 — 조각으로 잇는다(긴 리터럴은 시크릿 스캔이 자격증명으로 오인한다).
 const REFRESH = ["rt", "REFRESH", "secret", "0001", "x".repeat(20)].join("_");

@@ -11,14 +11,28 @@ const bundle = buildSync({stdin:{contents:"export {mountDeviceAiList} from './we
 async function run() {
   const r={errors:[]}; window.addEventListener('error',e=>r.errors.push(e.message)); window.addEventListener('unhandledrejection',e=>r.errors.push(String(e.reason)));
   const sleep=ms=>new Promise(z=>setTimeout(z,ms));
-  let localCalls=0,starts=0,importCalls=0,currentId='this';
+  let localCalls=0,starts=0,importCalls=0,currentId='this',holdFacts=null;
   const keys=['claude','codex','antigravity','cursor','grok'];
   const devices=[{id:'this',name:'My laptop',online:true,harnesses:['claude','codex'],logins:{claude:false,codex:false}},
-    {id:'other',name:'Office',online:true,harnesses:['claude','grok'],logins:{claude:true}},
-    {id:'third',name:'Third',online:true,harnesses:[],logins:{}},
+    {id:'other',name:'Office',online:true,harnesses:['claude','codex','grok'],logins:{claude:true,codex:false}},
+    {id:'third',name:'Third',shared:true,mine:false,memberProfile:true,online:true,harnesses:[],logins:{}},
     {id:'offline',name:'Sleeping',online:false,harnesses:['claude'],logins:{claude:true}},
     {id:'fourth',name:'Fourth',online:true,harnesses:['codex'],logins:{codex:true}}];
+  const actions=[];
   window.fetch=async (url,init)=>{const p=new URL(String(url),location.href).pathname; if(p.endsWith('/ai-login/start'))starts++;
+    if (p.endsWith('/ai-accounts/device')) {
+      const {node,ai,action,code}=JSON.parse(init.body);
+      actions.push([node,ai,action]);
+      if (!JSON.parse(init.body).memberProfile || node!=='third') throw Error('misrouted');
+      const d=devices.find(x=>x.id===node);
+      let out={state:'done'};
+      if(action==='install') {d.harnesses.push(ai);d.logins[ai]=false;}
+      if(action==='login') out=ai==='claude'?{state:'running',url:'https://claude.ai/oauth/authorize',paste:true}:{state:'running',url:'https://auth.openai.com/codex/device',code:'DEMO-ONLY'};
+      if(action==='submit'&&code==='fixture'&&ai==='claude'||action==='poll'&&ai==='codex')d.logins[ai]=true;
+      if(action==='logout')d.logins[ai]=false;
+      return new Response(JSON.stringify(out),{headers:{'content-type':'application/json'}});
+    }
+    if(p.endsWith('/ai-accounts')&&holdFacts)await holdFacts;
     return new Response(JSON.stringify(p.endsWith('/ai-accounts')?{accounts:keys.map(key=>({key,label:key,installed:true,loggedIn:false,scope:'member',appLogin:key==='codex'})),devices}:p.endsWith('/headless')?{needed:false}:p.endsWith('/ai-login/state')?{loggedIn:false,url:'https://auth.openai.com/codex/device',code:'TEST-ONLY',step:'open-url'}:{ok:true,state:'none'}),{headers:{'content-type':'application/json'}});};
   window.confirm=()=>true;
   window.livelyDesktop={computer:{state:async()=>({tools:[{id:'claude',installed:true}],node:{id:currentId,connected:true},gatewayUrl:location.origin}),onChange:()=>()=>{},aiLogin:()=>{importCalls++;return new Promise(()=>{});},aiPcLogin:()=>{localCalls++;return new Promise(()=>{});}}};
@@ -32,7 +46,36 @@ async function run() {
   r.initial={tabs:selector.querySelectorAll('.cnh-device-tabs .cnh-device').length,cards:active().querySelectorAll('.ob-ai-card').length,which:active().dataset.device};
   const rect=n=>{const b=n.getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height,b:b.bottom,r:b.right};};
   r.cards=[...active().querySelectorAll('.ob-ai-card')].map(rect);
+
+  // Step the first pointer animation before retargeting, without depending on wall-clock cadence.
+  const track=selector.querySelector('.cnh-device-tabs');
+  const plate=track.querySelector('.cnh-device-plate');
+  const tab=id=>track.querySelector(`[data-device-id="${id}"]`);
+  const tap=id=>tab(id).dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+  let releaseFacts;
+  holdFacts=new Promise(resolve=>{releaseFacts=resolve;});
+  const from=plate.getBoundingClientRect().left;
+  tap('other');
+  const first=plate.getAnimations()[0];
+  first.pause(); first.currentTime=65;
+  const mid=plate.getBoundingClientRect().left;
+  tap('third');
+  const second=plate.getAnimations()[0];
+  second.pause(); second.currentTime=0;
+  r.slider={moved:mid>from,retargeted:Math.abs(plate.getBoundingClientRect().left-mid)<1,
+    canceled:first.playState==='idle',selected:active().dataset.device};
+  await sleep(0);
+  r.firstSwitchCards=active().querySelectorAll('.ob-ai-card').length;
+  holdFacts=null; releaseFacts();
+  tab('third').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Home'}));
+  r.slider.keyboard={selected:active().dataset.device,focussed:document.activeElement===tab('@this'),
+    aligned:Math.abs(plate.getBoundingClientRect().left-tab('@this').getBoundingClientRect().left)<1,
+    animations:plate.getAnimations().length};
+  await list.reload(); await sleep(30);
+  r.slider.keptFocus=document.activeElement===tab('@this');
   const before=rect(document.getElementById('panel'));
+  await list.focusPcLogin('this','codex');
+  r.pcAction={selected:active().dataset.device, focus:document.activeElement.textContent, missing:item('grok').querySelector('.ob-ai-soon').textContent, localCalls};
   item('codex').querySelector('button').click();await sleep(50);
   const panel=active().querySelector('.aiacct-login'); r.localCalls=localCalls;
   r.overlay={before,after:rect(document.getElementById('panel')),panel:rect(panel),files:rect(document.getElementById('files')),card:rect(item('codex').querySelector('.ob-ai-card'))};
@@ -42,22 +85,95 @@ async function run() {
   item('codex').querySelector('.ob-ai-card').click();r.same=panel===active().querySelector('.aiacct-login')&&!panel.hidden;r.reopenCalls=localCalls;
   devices[0].id='registered';currentId='registered';await list.reload();await sleep(30);r.registrationPreserved=panel===active().querySelector('.aiacct-login')&&!panel.hidden;
   pick('Office');await sleep(30);r.hiddenDisplays=[...host.querySelectorAll('.cnh-device-cards[hidden]')].map(n=>getComputedStyle(n).display);r.office={on:!!item('claude').querySelector('.ob-ai-ok'),grok:item('grok').textContent};
-  item('grok').querySelector('button').click();await sleep(20);r.remote={guide:!!active().querySelector('.cnh-device-guide'),starts,localCalls};
+  r.office.login=item('codex').querySelector('button').textContent;
+  item('codex').querySelector('button').click();await sleep(20);r.remote={guide:!!active().querySelector('.cnh-device-guide'),starts,localCalls};
   selector.querySelector('.cnh-device-more').click();pick('Sleeping');await sleep(30);
   r.offline={id:active().dataset.device,disabled:active().querySelectorAll('.ob-ai-unavailable').length,buttons:active().querySelectorAll('.ob-ai-go').length,visible:[...selector.querySelectorAll('.cnh-device-tabs .cnh-device')].map(n=>n.textContent)};
   pick('이 컴퓨터');await sleep(20);item('codex').querySelector('.ob-ai-card').click();r.returnSame=panel===active().querySelector('.aiacct-login')&&!panel.hidden;r.returnCalls=localCalls;
-  document.getElementById('panel').style.width='300px';await sleep(30);r.narrow=selector.scrollWidth<=selector.clientWidth+1;
-  pick('중앙 컴퓨터');await sleep(30);r.central={on:active().querySelectorAll('.ob-ai-ok').length,cards:active().querySelectorAll('.ob-ai-card').length};item('codex').querySelector('.ob-ai-go').click();await sleep(100);r.centralRoute={starts,importCalls,localCalls};
-  list.destroy();document.getElementById('out').textContent=JSON.stringify(r)+'ENDRESULT';
+  const more=selector.querySelector('.cnh-device-more');
+  more.click();
+  const menu=()=>selector.querySelector('.cnh-device-menu');
+  r.menu={focused:menu().contains(document.activeElement),expanded:more.getAttribute('aria-expanded')};
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Escape'}));
+  r.menu.escape=!menu()&&document.activeElement===more&&more.getAttribute('aria-expanded')==='false';
+  more.click();
+  devices.splice(devices.findIndex(d=>d.id==='offline'),1);
+  await list.reload();await sleep(30);
+  r.menu.refresh=!menu()&&document.activeElement===more&&active().dataset.device==='@this';
+  document.getElementById('panel').style.width='300px';await list.reload();await sleep(50);
+  const inside=(element,outer)=>{const a=rect(element),b=rect(outer);return a.w>0&&a.x>=b.x&&a.r<=b.r;};
+  r.narrow=selector.scrollWidth<=selector.clientWidth+1&&track.scrollWidth<=track.clientWidth+1&&[...track.querySelectorAll('button')].every(b=>inside(b,track));
+  more.click();
+  const central=menu().querySelector('[data-device-id="third"]');
+  r.centralAvailable=!!selector.querySelector('[data-device-id="@central"]');
+  if (!central?.textContent.includes('공유받음') || !menu().textContent.includes('온라인')) throw Error('shared device missing');
+  if(!central) throw new Error(JSON.stringify({width:selector.clientWidth,tabs:[...track.querySelectorAll('button')].map(b=>b.dataset.deviceId),menu:menu().textContent}));
+  r.narrowMenu=inside(central,selector);
+  const bounds=central.getBoundingClientRect();
+  r.narrowHit=document.elementFromPoint(bounds.left+bounds.width/2,bounds.top+bounds.height/2)?.closest('button')===central;
+  central.click();await sleep(30);r.narrowSelected=active().dataset.device;
+  devices.find(x=>x.id==='third').remoteAi=true;
+  await list.reload();
+  r.phases=[];
+  for(const provider of ['claude','codex']){
+    const action=()=>item(provider).querySelector('.ob-ai-go,.cnh-account-open');
+    r.phases.push(action().textContent);
+    action().click();await sleep(50);
+    const confirm=()=>[...document.querySelectorAll('.ov-confirm button')].find(b=>['설치','로그아웃','로그인'].includes(b.textContent));
+    if(!document.querySelector('.ov-confirm')?.textContent.includes('Third'))throw Error('install target');
+    confirm().click();await sleep(150);
+    r.phases.push(action().textContent);
+    action().click();await sleep(100);
+    if(!document.querySelector('.ov-confirm')?.textContent.includes('Third'))throw Error('shared profile consent');
+    confirm().click();await sleep(100);
+    const form=item(provider).querySelector('.cnh-pc-actions');
+    if(provider==='claude'){form.querySelector('input').value='fixture';form.querySelector('button').click();}
+    else if(!form.textContent.includes('DEMO-ONLY'))throw Error('device code');
+    await sleep(1600);
+    r.phases.push(action().textContent);
+    action().click();await sleep(40);
+    document.querySelector('.cnh-account-out').click();await sleep(50);
+    const text=document.querySelector('.ov-confirm')?.textContent||'';
+    if(!text.includes('Third')||!text.includes(provider==='claude'?'Claude':'ChatGPT'))throw Error('logout target');
+    confirm().click();await sleep(160);
+    r.phases.push(action().textContent);
+  }
+  r.actions=actions;
+  list.openCentral('codex');await sleep(100);r.central={on:active().querySelectorAll('.ob-ai-ok').length,cards:active().querySelectorAll('.ob-ai-card').length};r.centralRoute={starts,importCalls,localCalls};
+  document.getElementById('panel').style.width='720px';
+  await sleep(50);
+  currentId='third';
+  await list.reload();
+  const allTabIds=()=>{
+    if(!menu())more.click();
+    const ids=[...selector.querySelectorAll('[data-device-id]')].map(b=>b.dataset.deviceId);
+    if(menu())more.click();
+    return ids;
+  };
+  const sharedIds=allTabIds();
+  if(sharedIds.includes('@this') || !sharedIds.includes('third'))throw Error("shared computer mapped to owner");
+  devices.splice(devices.findIndex(d=>d.id==='third'),1);
+  await list.reload();
+  const revokedIds=allTabIds();
+  if(revokedIds.includes('@this') || revokedIds.includes('third'))throw Error("revoked device became local");
+  list.destroy();
+  delete window.livelyDesktop;
+  for (const device of devices) device.online=false;
+  const browserList=IMP.mountDeviceAiList(host,selector,{esc:s=>String(s),noneText:'none',alive:()=>true,onRows(){},onEmpty(){}});
+  await browserList.reload();await sleep(30);
+  r.browserFallback={device:active().dataset.device,centralListed:!!selector.querySelector('[data-device-id="@central"]'),canConnect:!!active().querySelector('.ob-ai-go')};
+  browserList.destroy();document.getElementById('out').textContent=JSON.stringify(r)+'ENDRESULT';
 }
-const page=`<!doctype html><html data-theme="light"><meta charset="utf-8">${css.map(f=>`<link rel="stylesheet" href="${path.basename(f)}">`).join('')}<style>body{margin:0}.cnh-device-menu{min-width:250px}</style><div class="cnh"><div class="cnh-scroll"><div class="cnh-wrap"><div class="cnh-duo"><section id="panel" data-sec="ai" class="cnh-panel"><div class="cnh-ph"><h2>AI</h2></div><p class="cnh-pd">기기마다 쓰는 AI로 로그인합니다.</p><div id="devices" class="cnh-device-selector"></div><div class="ob-root cnh-ai"><div id="cnhAiList"></div></div></section><section id="files" data-sec="files" class="cnh-panel"><div class="cnh-ph"><h2>파일</h2></div><p class="cnh-pd">파일과 폴더를 가져옵니다.</p><div class="cnh-fcols"><div class="cnh-fcol"><div class="cnh-drop">Files</div></div><div class="cnh-sync">폴더 동기화</div></div></section></div><section class="cnh-gal">Apps</section></div></div></div><pre id="out"></pre><script type="text/plain" id="src">${bundle.replace(/<\/script/gi,'<\\/script')}</script><script>(${run.toString()})().catch(e=>document.getElementById('out').textContent=JSON.stringify({fatal:String(e.stack)})+'ENDRESULT');</script>`;
-const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:10000,timeoutMs:30000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
+const page=`<!doctype html><html data-theme="light"><meta charset="utf-8">${css.map(f=>`<link rel="stylesheet" href="${path.basename(f)}">`).join('')}<style>body{margin:0}</style><div class="cnh"><div class="cnh-scroll"><div class="cnh-wrap"><div class="cnh-duo"><section id="panel" data-sec="ai" class="cnh-panel"><div class="cnh-ph"><h2>AI</h2></div><p class="cnh-pd">기기마다 쓰는 AI로 로그인합니다.</p><div id="devices" class="cnh-device-selector"></div><div class="ob-root cnh-ai"><div id="cnhAiList"></div></div></section><section id="files" data-sec="files" class="cnh-panel"><div class="cnh-ph"><h2>파일</h2></div><p class="cnh-pd">파일과 폴더를 가져옵니다.</p><div class="cnh-fcols"><div class="cnh-fcol"><div class="cnh-drop">Files</div></div><div class="cnh-sync">폴더 동기화</div></div></section></div><section class="cnh-gal">Apps</section></div></div></div><pre id="out"></pre><script type="text/plain" id="src">${bundle.replace(/<\/script/gi,'<\\/script')}</script><script>(${run.toString()})().catch(e=>document.getElementById('out').textContent=JSON.stringify({fatal:String(e.stack)})+'ENDRESULT');</script>`;
+const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:18000,timeoutMs:30000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
 const r=JSON.parse(result.text); console.log(JSON.stringify(r));
-assert.deepEqual(r.errors,[]);assert.equal(r.initial.tabs,4);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
+assert.deepEqual(r.errors,[]);
+assert.deepEqual(r.phases,['설치','로그인','계정 관리','로그인','설치','로그인','계정 관리','로그인']);
+assert.deepEqual(r.actions,['claude','codex'].flatMap(k=>['install','login',k==='claude'?'submit':'poll','logout'].map(a=>['third',k,a])));assert.deepEqual(r.pcAction,{selected:'@this',focus:'설치',missing:'준비 중',localCalls:0});assert.equal(r.firstSwitchCards,5);assert.deepEqual(r.slider,{moved:true,retargeted:true,canceled:true,selected:'third',keyboard:{selected:'@this',focussed:true,aligned:true,animations:0},keptFocus:true});assert.equal(r.initial.tabs,4);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
 assert.ok(r.cards.every(c=>c.h===150&&c.y===r.cards[0].y));
 assert.equal(r.localCalls,1);assert.ok(r.closed&&r.same&&r.closeRestored);assert.equal(r.reopenCalls,1);assert.ok(r.registrationPreserved);
 assert.equal(r.overlay.before.h,r.overlay.after.h);assert.ok(r.overlay.panel.y>=r.overlay.card.b);assert.ok(r.overlay.panel.r<=r.overlay.files.x||r.overlay.panel.y>=r.overlay.files.b);
-assert.ok(r.hiddenDisplays.every(s=>s==='none'));assert.ok(r.office.on);assert.match(r.office.grok,/확인 안 됨/);assert.deepEqual(r.remote,{guide:true,starts:0,localCalls:1});
-assert.equal(r.offline.disabled,5);assert.equal(r.offline.buttons,0);assert.ok(r.offline.visible.some(t=>t.includes('Sleeping')));
-assert.ok(r.returnSame);assert.equal(r.returnCalls,1);assert.ok(r.narrow);assert.deepEqual(r.central,{on:0,cards:5});assert.deepEqual(r.centralRoute,{starts:1,importCalls:0,localCalls:1});
+assert.ok(r.hiddenDisplays.every(s=>s==='none'));assert.ok(r.office.on);assert.match(r.office.grok,/준비 중/);assert.equal(r.office.login,'로그인');assert.deepEqual(r.remote,{guide:true,starts:0,localCalls:1});
+assert.equal(r.offline.disabled,2);assert.equal(r.offline.buttons,0);assert.ok(r.offline.visible.some(t=>t.includes('Sleeping')));
+assert.ok(r.returnSame);assert.equal(r.returnCalls,1);assert.deepEqual(r.menu,{focused:true,expanded:'true',escape:true,refresh:true});assert.ok(r.narrow&&r.narrowMenu&&r.narrowHit&&r.centralAvailable);assert.equal(r.narrowSelected,'third');assert.deepEqual(r.central,{on:0,cards:5});assert.deepEqual(r.centralRoute,{starts:1,importCalls:0,localCalls:1});assert.deepEqual(r.browserFallback,{device:'@central',centralListed:true,canConnect:true});
 console.log('import-device-ai-runtime: device selection, isolation, progress preservation and overlay geometry passed');

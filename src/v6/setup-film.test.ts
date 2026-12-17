@@ -16,24 +16,23 @@
 //   V6 실패 → fail    V7 다른 작업(ai-login) → none    V8 끝남 → done(명령어 또는 마지막 걸음 완료) · 글에 겹화살괄호 없음
 //  G. 닫기 막기(filmCloseGate)
 //   G1 ★ run → 막는다(wait) · «설치가 끝나면 영상을 닫을 수 있어요»
-//   G2 done → 연다(ready)    G3 ★ fail → 연다 · 다시 할 곳    G5 ★ 10분 넘게 run → 연다(late) · 이상한 시간값은 막는 쪽
-//   G6 ★ 말할 것 없음 — 앱의 답을 아직 못 받았으면 15초까지 막는다(check) · 받았거나 지나면 연다
+//   G2 실제 완료만 ready   G3 실패 시 재확인 또는 닫기   G5 30초 후 닫기
+//   G6 상태를 모르면 완료 처리 없이 닫기
 //   G7 설치 중 안내 글 — 겹화살괄호 없고 «설치 중» 과 «기다려» 를 말한다
 //  W. 배선
 //   W1 · W5 서버의 옛 소개 카드 칸(intro_seen · intro_step)은 그대로 받는다
-//   W2 처음 설정(가져오기 페이지)이 선 뒤에 띄운다 · 앱 안에서만 · 닫으면 welcome_film_seen 을 남긴다
+//   W2 앱의 기존 영상으로 준비를 확인한다 · 닫으면 welcome_film_seen 을 남긴다
 //   W3 ★ 처음 설정을 마칠 때 영상을 띄우지 않는다 · 웹의 앱 받기 화면에도 소개 카드가 없다 · 옛 파일이 남지 않았다
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import ts from "typescript";
+import { buildSync } from "esbuild";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let rules: any = null;
 async function load() {
   if (rules) return rules;
-  const js = ts.transpileModule(readFileSync("web/lib/setup-film-rules.ts", "utf8"),
-    { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const js = buildSync({ entryPoints: ["web/lib/setup-film-rules.ts"], bundle: true, write: false, format: "esm" }).outputFiles[0].text;
   rules = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
   return rules;
 }
@@ -86,11 +85,12 @@ test("V3 · V4 · V5 · V6 · V8 진행 · 끝 · 실패", async () => {
   assert.equal(at(V({ node: "run" }, "tool-install")), "3/3", "앞 걸음의 알림을 놓쳤다 — 도는 걸음의 번호");
   assert.equal(at(V({ workroot: "done" }, "tool-install")), "3/3", "★ 1번 알림을 놓쳤다고 1/3 에 머물렀다");
   assert.equal(at(V({ cli: "done", workroot: "done", node: "done" }, "tool-install")), "3/3");
-  assert.equal(at(V({ cli: "done", workroot: "done", node: "done" })), "done");
-  assert.equal(at(V({ node: "done" })), "done", "늦게 듣기 시작해 마지막 걸음만 받았다");
+  assert.equal(at(V({ cli: "done", workroot: "done", node: "done" })), "3/3", "알림만으로 완료하지 않는다");
+  assert.equal(at(V({ node: "done" })), "3/3", "마지막 알림 뒤에도 실제 연결 확인을 기다린다");
+  assert.deepEqual(prepView({ ...V({ node: 'done' }), ready: true }), { kind: 'done' });
   assert.equal(at(V({ cli: "done", workroot: "fail" }, "tool-install")), "fail");
   const texts = [prepText(prepView(V({}, "tool-install"))), prepText({ kind: "done" }), prepText({ kind: "fail", label: "작업 폴더 등록" })];
-  assert.match(texts[0], /1\/3 라이블리 명령어 설치$/);
+  assert.match(texts[0], /1\/3 라이블리 도구 설치$/);
   for (const t of texts) { assert.ok(t.length > 0); assert.ok(!/[«»]/.test(t), `겹화살괄호: ${t}`); }
 });
 
@@ -104,18 +104,28 @@ test("G1 ~ G6 닫기 막기", async () => {
   assert.equal(filmCloseGate(run, { waitedMs: NaN }).enabled, false);
   assert.deepEqual([filmCloseGate({ kind: "done" }).enabled, filmCloseGate({ kind: "done" }).kind], [true, "ready"]);
   const f = filmCloseGate({ kind: "fail", label: "작업 폴더 등록" });
-  assert.equal(f.enabled, true); assert.match(f.aside, /내 컴퓨터/);
+  assert.equal(f.enabled, true); assert.equal(f.kind, "failed"); assert.match(f.aside, /다시 시도/);
   const none = { kind: "none" } as const;
-  assert.deepEqual([filmCloseGate(none, { known: false, waitedMs: 0 }).enabled, filmCloseGate(none, { known: false }).kind], [false, "check"]);
-  assert.equal(filmCloseGate(none, { known: false, waitedMs: PREP_CHECK_MAX_MS }).enabled, true);
-  assert.equal(filmCloseGate(none, { known: true }).enabled, true);
-  assert.equal(filmCloseGate(none).enabled, true);
+  assert.deepEqual([filmCloseGate(none).enabled, filmCloseGate(none).kind], [true, "check"]);
+  assert.equal(filmCloseGate(none, { waitedMs: PREP_CHECK_MAX_MS }).enabled, true);
+  assert.equal(PREP_GATE_MAX_MS, 30_000);
+  assert.equal(filmCloseGate(run, { waitedMs: PREP_GATE_MAX_MS }).enabled, true);
 });
 
 test("G7 설치 중 안내 글", async () => {
   const { FILM_WAIT } = await load();
   for (const t of [FILM_WAIT.title, FILM_WAIT.body, FILM_WAIT.ok]) { assert.ok(t.length > 0); assert.ok(!/[«»]/.test(t)); }
   assert.match(FILM_WAIT.title, /설치 중/); assert.match(FILM_WAIT.body, /기다려/);
+});
+
+test('실제 연결만 완료로 인정하며 AI 설치는 완료 조건이 아니다', async () => {
+  const { prepReady } = await load();
+  const origin = 'https://workspace.example';
+  const good = { cli: { found: true }, setup: { done: true }, node: { id: 'my-mac', running: true, connected: true }, gatewayUrl: origin, busy: null, tools: [] };
+  assert.equal(prepReady(good, origin), true, 'AI 도구가 없어도 영상 단계는 완료된다');
+  for (const state of [null, {}, { ...good, cli: { found: false } }, { ...good, cli: { found: true, broken: true } }, { ...good, cli: { found: true, outdated: true } }, { ...good, setup: { done: false } }, { ...good, busy: 'tool-install' }, { ...good, gatewayUrl: 'https://other.example' }, { ...good, gatewayUrl: null }, { ...good, node: { id: 'my-mac', running: true, connected: false } }, { ...good, node: { id: 'my-mac', running: true, connected: null } }, { ...good, node: { running: true, connected: true } }]) {
+    assert.equal(prepReady(state, origin), false, JSON.stringify(state));
+  }
 });
 
 test("W1 서버 표식 intro_seen", () => {
@@ -144,8 +154,11 @@ test("W5 옛 소개 카드의 보던 장 칸 — 서버는 그대로 받는다(�
 
 test("W2 · W3 화면 배선", () => {
   const main = readFileSync("web/v2/main.ts", "utf8");
-  assert.ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding'[\s\S]{0,900}void maybeOpenSetupFilm\(\);/.test(main), "처음 설정이 선 뒤에 띄우지 않는다");
-  assert.equal((main.match(/maybeOpenSetupFilm\(\)/g) || []).length, 1);
+  const switched = main.indexOf('const wsSwitched =');
+  const filmStart = main.indexOf('await maybeOpenSetupFilm(wsSwitched);');
+  assert.ok(switched >= 0 && switched < filmStart && filmStart < main.indexOf('root.hidden = false;'), '워크스페이스 전환 여부를 먼저 판정한다');
+  assert.equal((main.match(/await maybeOpenSetupFilm\(/g) || []).length, 1);
+  assert.ok(!main.includes('device-setup'), '별도 설정 화면을 만들지 않는다');
   assert.ok(!/intro-tour|intro:\s*\{/.test(main), "옛 소개 카드 배선이 남았다");
   const film = readFileSync("web/v2/setup-film.ts", "utf8");
   assert.ok(/livelyDesktop\) return;/.test(film), "브라우저에서도 띄운다");

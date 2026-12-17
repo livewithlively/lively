@@ -400,3 +400,13 @@ console.log(`\n${pass} passed`);
     }
   }
 }
+
+{
+  const lookup = (selected: boolean): SecretResolver => async (_m, kind, opts) => ({
+    owner: "member:test", kind, scope_key: opts.scopeKey ?? "", secret: opts.scopeKey ? "host" : "default",
+    meta: selected && !opts.scopeKey ? {github_installation_id: "17"} : {},
+  });
+  assert.equal((await resolveOAuthMemberSecret("test", "github_pat", {}, lookup(true)))?.secret, "default");
+  assert.equal((await resolveOAuthMemberSecret("test", "github_pat", {}, lookup(false)))?.secret, "host");
+  console.log("ok  선택한 앱 설치를 우선하고 호스트별 개인 토큰도 지원한다");
+}

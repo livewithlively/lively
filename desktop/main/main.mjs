@@ -26,6 +26,7 @@ import { locateCli, cliMissingHelp, cliLaunchSpec } from "./cli-locate.mjs";
 import { runBootstrap, bootstrapPreview, bootstrapManualHint } from "./bootstrap.mjs";
 import { runCli, cliContractVerdict } from "./cli-runner.mjs";
 import { trayMenuModel } from "./tray-menu.mjs";
+import { createPasskeyChooser, siteHome } from "./browser-auth.mjs";
 import { contextMenuModel, runContextMenuAction } from "./context-menu.mjs";
 import { IPC, IPC_WEB, RUN_KINDS, INTERNAL_KINDS, argvFor, cloudUrl, DEFAULT_CLOUD_URL } from "./ipc-contract.mjs";
 import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway, DESKTOP_ACCOUNT_PURPOSE } from "./device-login.mjs";
@@ -37,11 +38,11 @@ import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, ope
 import { detectHarnesses, HARNESS_ORDER } from "./harness-detect.mjs";
 import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploadAiLogin, toolsWith, LOGIN_URL_ORIGIN, aiLoginFlow, createAiLoginSlot, sameLoginTarget } from "./ai-login-local.mjs";   // #6015 이 컴퓨터에서 받는 AI 로그인(ChatGPT 를 기기 코드 없이)
 import { AI_TOOL_ON_CONNECT, parseAiToolArg, ensureAiTool } from "./ai-login-local.mjs";   // #6220 가져오기의 [연결] 이 그 AI 도구를 깐다(Claude Code)
-import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLogin, pcLoginStatus } from "./ai-login-local.mjs";   // #6237 [연결] 이 이 PC 에 로그인한다
+import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLogin, pcLoginStatus, signOutPcAi } from "./ai-login-local.mjs";
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
-  computerStateOf, harnessWiredFrom, aiToolWireConfirmSpec, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
+  computerStateOf, nodeRegistrationParts, harnessWiredFrom, aiToolWireConfirmSpec, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, repairSetupKit, doctorReport, kitUpdateReport, updateCheckStatus,
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
@@ -180,7 +181,8 @@ async function refreshState({ deep = false } = {}) {
   next.kitInstalled = existsSync(join(LIVELY_DIR, "kit-version"));
   // «이 컴퓨터 설정» 을 나중으로 미뤘나 — 창을 고르지 않는다(로그인된 사람은 어차피 워크스페이스 화면이다). 설정 칸이 다시 권할지에만 쓴다.
   next.setupSkipped = existsSync(SETUP_SKIPPED_FILE);
-  next.nodeRegistered = existsSync(join(LIVELY_DIR, "node-agent.env"));
+  const registration = nodeRegistrationParts(pcLinks(), presentGateway());
+  next.nodeRegistered = !!registration && existsSync(join(LIVELY_DIR, ...registration));
   next.appAutoLaunch = appAutoLaunchEnabled();
   // 버전 — 제보·지원에서 가장 먼저 묻는 값인데 화면 어디에도 없었다. 두 축을 따로 보여준다:
   //  앱(=이 바이너리)과 키트(=CLI 가 설치한 것). 서로 다른 주기로 갱신되므로 하나로 합치면 오해가 된다.
@@ -227,8 +229,25 @@ function dropAppPage() {
 }
 
 /** `lively status --json` 의 node 축을 읽어 실제 상태로 덮는다(폴링·작업 직후). */
+function pcLinks() {
+  const file = join(LIVELY_DIR, "workspace-links", "index.json");
+  if (!existsSync(file)) return null;
+  try {
+    const registry = JSON.parse(readTrim(file));
+    if (!accountEmail || createHash("sha256").update(accountEmail.trim().toLowerCase()).digest("hex").slice(0, 24) !== registry.account) return [];
+    return registry.links.filter(l => l.active === true && typeof l.gateway === "string");
+  } catch { return []; }
+}
+function presentGateway() {
+  const selected = normGateway(selectedGatewayUrl || state.gatewayUrl || "");
+  const links = pcLinks();
+  return links ? links.find(l => l.gateway === selected)?.gateway || "" : normGateway(state.gatewayUrl || "");
+}
+const targetEnv = gateway => gateway ? { LIVELY_TARGET_GATEWAY: gateway } : {};
 async function refreshNodeStatus(cli) {
-  const r = await runCli({ cli, launch: launchSpecFor(cli, argvFor("status")), env: { ...process.env }, timeoutMs: 30_000 });
+  const forGateway = presentGateway();
+  const r = await runCli({ cli, launch: launchSpecFor(cli, argvFor("status")), env: { ...process.env, ...targetEnv(forGateway) }, timeoutMs: 30_000 });
+  if (forGateway !== presentGateway()) return;
   // ★ 같은 호출로 '이 CLI 가 우리 말을 아는가' 도 같이 안다 — 앱보다 먼저 CLI 를 깔아 둔 PC 는 구 CLI 가
   //  `--json-events` 를 조용히 무시하고 exit 0 으로 끝낸다(이벤트 0개). 그걸 모르면 앱은 아무 설명 없이 멈춘다.
   const verdict = cliContractVerdict(r);
@@ -250,7 +269,7 @@ async function refreshNodeStatus(cli) {
   // nodeConnected: 게이트웨이가 보는 연결 여부(true/false/null=모름). running 과 다른 축 — 프로세스가 돌아도 안 붙어 있을 수 있다.
   // nodeSleepNote(#1849): 게이트웨이가 연결 이력으로 판정한 "왜 안 붙어 있나"(잠자기 추정). 없으면 null(모름).
   //  ⚠ 문구는 서버가 만든다 — 앱이 지으면 웹·CLI 와 다른 말을 하게 된다.
-  patchState({ nodeRegistered: !!n.registered, nodeDaemon: !!n.daemon, nodeRunning: n.running, nodeId: n.id || null,
+  patchState({ nodeRegistered: !!n.registered, nodeGateway: r.result.gateway?.url || null, nodeDaemon: !!n.daemon, nodeRunning: n.running, nodeId: n.id || null,
     nodeConnected: typeof n.connected === "boolean" ? n.connected : null,
     // #2592 — 이 컴퓨터가 게이트웨이 박스인가(확답일 때만 true). nextAfterSetup 이 이 값으로 노드 자동 시작을 건너뛴다.
     nodeSelfBox: typeof n.selfBox === "boolean" ? n.selfBox : null,
@@ -719,11 +738,24 @@ function pushWebUpdate() {
 }
 // ── «이 컴퓨터 설정» 을 웹에 밀기 (#5965 2026-12-07) ─────────────────────────
 /** 웹이 받는 이 컴퓨터의 상태 — 모양은 computer-bridge.computerStateOf 가 정한다(토큰 · 경로 없음). */
-const computerState = () => computerStateOf({
-  state, detected: detectNow(), busy: computerBusy || (running ? running.kind : null),
+const computerState = () => {
+  const gateway = presentGateway();
+  const here = normGateway(selectedGatewayUrl || state.gatewayUrl || "");
+  const linked = !!gateway && here === gateway;
+  const fresh = linked && (!state.nodeGateway || normGateway(state.nodeGateway) === gateway);
+  const view = computerStateOf({
+  state: { ...state, gatewayUrl: linked ? gateway : state.gatewayUrl }, detected: detectNow(), busy: computerBusy || (running ? running.kind : null),
   // 누구로 로그인했나 — 계정으로 들어온 판은 계정 이메일, 회사 서버에 직접 로그인한 판은 CLI 가 아는 사람.
   account: selectedGatewayUrl ? accountEmail : (state.cliAccount || null),
-});
+  });
+  if (!fresh) view.node = { id: null, running: false, connected: null };
+  if (selectedGatewayUrl && state.accountLoggedIn) {
+    if (state.gatewayUrl || pcLinks()) view.workspaceLink = linked ? "connected" : "available";
+    view.canLink = (state.cliCaps || []).includes("workspace-links");
+    view.multiple = !!pcLinks();
+  }
+  return view;
+};
 let computerSent = "";
 function pushComputerChange() {
   const payload = computerState();
@@ -1457,6 +1489,15 @@ function browserSurfaceSession() {
   const s = session.fromPartition(BROWSER_SURFACE_PARTITION);
   if (!surfaceSessionReady) {
     surfaceSessionReady = true;
+    // 웹 칸의 문서와 그 팝업에만 적용한다. 라이블리 본창은 별도 세션이다.
+    s.registerPreloadScript({ type: "frame", filePath: join(HERE, "..", "preload", "proton-web.cjs") });
+    if (process.platform === "win32") {
+      s.registerPreloadScript({ type: "frame", filePath: join(HERE, "..", "preload", "windows-passkey.cjs") });
+    }
+    s.on("select-webauthn-account", createPasskeyChooser((frame, starting) => {
+      const wc = webContents.fromFrame(frame);
+      return wc && wc.session === s && (!starting || wc.isFocused()) ? surfaceOwnerWindow(wc) : null;
+    }, (owner, options) => dialog.showMessageBox(owner, options)));
     // UA 는 스톡 Electron UA 그대로 둔다(고쳐 쓰지 않는다) — #5023. UA 문자열을 재작성하면 Cloudflare Turnstile 이
     //  600010 으로 막는다(UA 와 클라이언트 힌트가 어긋나 위장으로 읽힘). 상세·근거는 browser-surface.mjs 「UA」 머리말.
     // 요구를 조용히 삼키지 않고 거부한다. 사람이 허용하는 흐름이 생기면 surfacePermissionAllowed 를 그때 넓힌다.
@@ -1740,6 +1781,9 @@ app.on("web-contents-created", (_e, wc) => {
     //  웹 칸(남의 사이트)의 링크만 «새 탭에서 열기» · «기본 브라우저에서 열기»(#6305) — 우리 화면 · 자식 창은 종전대로 주소 복사만.
     const linkOpen = surfaceLinkOpen(wc, params);
     const model = contextMenuModel(params, linkOpen);
+    // 기본 브라우저에 저장된 패스키가 필요할 때 사용자가 사이트 첫 화면부터 다시 열 수 있다.
+    const home = !params.linkURL && !params.isEditable && isSurfaceContents(wc) && siteHome(wc.getURL());
+    if (home) model.push({ id: "site-home", label: "기본 브라우저에서 이 사이트 열기 (패스키 로그인)" });
     if (!model.length) return;
     const open = linkOpen ? {
       //  메뉴를 그린 뒤 누르기 전에 화면이 다시 실렸으면(받는 화면 없음) 아무 일도 없이 끝나지 않게 — 종전대로 시스템 브라우저로.
@@ -1748,7 +1792,10 @@ app.on("web-contents-created", (_e, wc) => {
     } : undefined;
     Menu.buildFromTemplate(model.map((m) => (m.type === "separator"
       ? { type: "separator" }
-      : { label: m.label, click: () => runContextMenuAction(m.id, params, wc, clipboard, open) }))).popup();
+      : { label: m.label, click: () => {
+          if (m.id !== "site-home") return runContextMenuAction(m.id, params, wc, clipboard, open);
+          if (home && !wc.isDestroyed() && home === siteHome(wc.getURL())) void shell.openExternal(home).catch(() => {});
+        } }))).popup();
   });
 
   // ── 브라우저 서피스 안(=`<webview>` 게스트와 그 팝업 창)은 규칙이 정반대다 ───────────────────────────
@@ -1894,6 +1941,12 @@ async function offerWorkspaceRebind(navUrl) {
 }
 
 async function start(kind, opts, { internal = false, env = {}, onStep = null } = {}) {
+  if (kind === "node-start" || kind === "node-stop") {
+    const target = env.LIVELY_TARGET_GATEWAY || presentGateway();
+    if (!target || (selectedGatewayUrl && normGateway(selectedGatewayUrl) !== target))
+      return { ok: false, error: "먼저 내 컴퓨터에서 이 워크스페이스에 PC를 연결해 주세요." };
+    env = { ...env, ...targetEnv(target) };
+  }
   if (running) return { ok: false, error: "이미 실행 중인 작업이 있습니다." };
   // 내부 작업(#5650 applySetup)은 그 함수만 부른다 — 트레이 · 다리의 고정 동작은 internal 을 넘기지 않는다.
   if (!RUN_KINDS.includes(kind) && !(internal && INTERNAL_KINDS.includes(kind))) return { ok: false, error: `알 수 없는 작업: ${kind}` };
@@ -2464,7 +2517,7 @@ async function workspaceLogin(target) {
     if (!g.ok) return { ok: false, error: g.error || "로그인 정보를 받지 못했습니다." };
     //  화면이 보는 워크스페이스와 서버가 답한 곳이 다르면 걸지 않는다 — 사람이 승인한 것만 한다.
     if (normGateway(g.gateway) !== normGateway(target.gateway)) return { ok: false, error: "워크스페이스 주소가 화면과 다릅니다. 워크스페이스를 다시 연 뒤 시도하세요." };
-    return { ok: true, cloud: true, gateway: g.gateway, token: g.token };
+    return { ok: true, cloud: true, gateway: g.gateway, token: g.token, workspace: g.workspace };
   }
   const token = readTrim(join(LIVELY_DIR, "token"));
   if (!token) return { ok: false, error: "로그인 정보가 없습니다. 다시 로그인하세요." };
@@ -2505,7 +2558,15 @@ async function applySetup({ tools, target, rows: rows0, still }) {
   //  앱이 권한 설치(auto-tool)는 저장 직전에 «아직 그 워크스페이스를 보고 있나» 를 본다 — 명령어를 까는 몇 분 사이 옮겼으면 매지 않는다(확인 창에 적은 곳에만 맨다).
   if (still && !still()) { markRow("cli", "fail", { reason: "워크스페이스가 바뀌어 로그인 정보를 저장하지 않았습니다." }); return finish(); }
   // 로그인 정보를 이 PC 에 저장한다 — 토큰은 argv 가 아니라 env 로(ipc-contract login-token 주석).
-  const lr = await start("login-token", { gateway: login.gateway }, { internal: true, env: { LIVELY_TOKEN: login.token } });
+  const links = pcLinks();
+  const bound = presentGateway();
+  if ((bound || links) && bound !== normGateway(login.gateway)) {
+    markRow("cli", "fail", { reason: "먼저 내 컴퓨터에서 이 워크스페이스에 PC를 연결해 주세요." });
+    return finish();
+  }
+  // 기존 연결의 도구 배선은 공용 설치본에서만 한다. 연결을 추가하는 동작은 별도 확인을 받는다.
+  const lr = links ? { ok: true } : await start("login-token", { gateway: login.gateway }, { internal: true, env: {
+    LIVELY_TOKEN: login.token, LIVELY_LINK_NAME: login.workspace || "" } });
   if (!lr.ok) { markRow("cli", "fail", { reason: lr.error || "로그인 정보를 저장하지 못했습니다." }); return finish(); }
   markRow("cli", "done");
 
@@ -2560,7 +2621,7 @@ async function applySetup({ tools, target, rows: rows0, still }) {
     markRow("workroot", "run");
     try { mkdirSync(WORK_ROOT, { recursive: true }); } catch { /* CLI 가 사유를 말한다 */ }
     const wr = (state.cliCaps || []).includes("work-root-add")
-      ? await start("work-root-add", { path: WORK_ROOT }, { internal: true })
+      ? await start("work-root-add", { path: WORK_ROOT }, { internal: true, env: targetEnv(login.gateway) })
       : { ok: false, error: "이 라이블리 명령어 버전은 작업 폴더 등록을 지원하지 않습니다." };
     markRow("workroot", wr.ok ? "done" : "fail", wr.ok ? undefined : { reason: wr.error || "작업 폴더를 등록하지 못했습니다." });
   }
@@ -2888,13 +2949,17 @@ async function settleNode(want, { tries = NODE_SETTLE_TRIES, gapMs = NODE_SETTLE
 const NODE_SETTLE_TRIES = 10, NODE_SETTLE_GAP_MS = 1000;
 /** 다리의 한 번에 하나짜리 동작 — 도는 중이면 거절하고, 도는 동안 busy 를 세운다. 실패는 진행 알림(step "error")으로 말한다. */
 async function computerRun(name, fn) {
-  if (running || computerBusy) { webProgress(progressOfError(COMPUTER_BUSY)); return; }
+  if (running || computerBusy) { webProgress(progressOfError(COMPUTER_BUSY)); return { ok: false, error: COMPUTER_BUSY }; }
   computerBusy = name; pushComputerChange();
   try {
     const r = await fn();
     //  사유는 CLI 가 만든 글이다 — 원격 페이지로 가므로 진행 줄과 같은 규칙(토큰 꼴 가림)을 거친다(computer-bridge.progressOfError).
     if (r && r.ok === false && r.error) { appendSetupLog(name, String(r.error)); webProgress(progressOfError(String(r.error))); }
-  } catch (e) { appendSetupLog(name, String((e && e.message) || e)); webProgress(progressOfError(e)); }
+    return { ok: r?.ok === true, cancelled: !!r?.cancelled, error: r?.error ? progressOfError(String(r.error)).text : undefined };
+  } catch (e) {
+    appendSetupLog(name, String((e && e.message) || e)); webProgress(progressOfError(e));
+    return { ok: false, error: progressOfError(e).text };
+  }
   finally { computerBusy = null; pushComputerChange(); }
 }
 
@@ -2926,10 +2991,68 @@ const fromWorkspace = (e) => {
 };
 const onComputer = (channel, fn) => ipcMain.handle(channel, computerHandler(fromWorkspace, fn));
 onComputer(IPC_WEB.COMPUTER_STATE, async () => { await refreshState(); return computerState(); });
+onComputer(IPC_WEB.COMPUTER_WORKSPACE, async action => {
+  const gateway = normGateway(selectedGatewayUrl || "");
+  const workspaceId = workspaceIdFor(selectedGatewayUrl);
+  const fail = error => ({ ok: false, error });
+  if (!gateway || !workspaceId || !state.accountLoggedIn || !accountEmail || !state.cliCaps?.includes("workspace-links"))
+    return fail("앱과 라이블리 도구를 업데이트하고 다시 로그인해 주세요.");
+  if (!["add", "unlink", "folder"].includes(action)) return fail("지원하지 않는 요청입니다.");
+  const email = accountEmail;
+  const current = () => accountEmail === email && state.accountLoggedIn && normGateway(selectedGatewayUrl || "") === gateway;
+  return computerRun("workspace", async () => {
+    const env = targetEnv(gateway);
+    const internal = { internal: true, env };
+    const target = hostOf(gateway);
+    const ask = (label, message, detail) => confirmOnApp({ type: "question", buttons: [label, "취소"], defaultId: 1, cancelId: 1, noLink: true, message, detail });
+    if (action === "add") {
+      if (presentGateway() === gateway) return fail("이 워크스페이스에는 이미 연결되어 있습니다.");
+      if (!(await ask("여기에도 연결", "이 PC를 " + target + "에도 연결할까요?", "이 워크스페이스에서 이 PC로 세션을 열 수 있습니다. 기존 연결과 세션은 유지됩니다. 다른 사람에게는 자동으로 공유되지 않습니다.")))
+        return { ok: false, cancelled: true };
+      if (!current()) return fail("워크스페이스가 바뀌었습니다.");
+      const grant = await workspaceLogin({ mode: "account", gateway, workspaceId });
+      if (!grant.ok) return grant;
+      if (!current()) return fail("워크스페이스가 바뀌었습니다.");
+      const login = await start("login-token", { gateway }, { internal: true, env: {
+        LIVELY_TOKEN: grant.token, LIVELY_LINK_ADD: "1", LIVELY_LINK_ACCOUNT: email, LIVELY_LINK_NAME: grant.workspace || "" } });
+      if (!login.ok || !current()) return login.ok ? fail("워크스페이스가 바뀌었습니다.") : login;
+      const result = await start("node-start", {}, internal);
+      if (!result.ok) {
+        // 새로 추가한 연결 한 곳만 해제한다. 원래 연결의 서비스와 인증에는 손대지 않는다.
+        const rollback = await start("logout", {}, internal);
+        return rollback.ok ? result : fail("노드를 시작하지 못했습니다. 내 컴퓨터에서 이 연결의 상태를 확인해 주세요.");
+      }
+      for (let i = 0; i < NODE_SETTLE_TRIES && current(); i++) {
+        if (!state.cliPath) break;
+        await refreshNodeStatus(state.cliPath);
+        if (normGateway(state.nodeGateway || "") === gateway && state.nodeConnected === true) return { ok: true };
+        await new Promise(resolve => setTimeout(resolve, NODE_SETTLE_GAP_MS));
+      }
+      return fail("이 PC를 등록했습니다. 서버 연결은 아직 확인되지 않았습니다. 내 컴퓨터에서 연결 상태를 확인해 주세요.");
+    }
+    if (presentGateway() !== gateway || !pcLinks()) return fail("워크스페이스 연결을 확인해 주세요.");
+    if (action === "unlink") {
+      if (!(await ask("연결 해제", target + "에서 이 PC 연결을 해제할까요?", "이 워크스페이스에서 PC 사용과 로컬 기록을 중지합니다. 다른 워크스페이스의 세션과 폴더는 그대로 둡니다.")))
+        return { ok: false, cancelled: true };
+      if (!current()) return fail("워크스페이스가 바뀌었습니다.");
+      return start("logout", {}, internal);
+    }
+    const pick = await dialog.showOpenDialog(appWin, { title: "새 세션을 " + target + "에 기록할 폴더 선택", properties: ["openDirectory"] });
+    const folder = pick.filePaths[0];
+    if (!folder || pick.canceled) return { ok: false, cancelled: true };
+    if (!(await ask("이 폴더에 기억", "이 폴더에서 새로 시작하는 대화를 " + target + "에 기록할까요?",
+      folder + "\n\n이 폴더와 하위 폴더를 작업 폴더로 등록합니다. 이미 열린 대화는 바뀌지 않습니다.")))
+      return { ok: false, cancelled: true };
+    if (!current()) return fail("워크스페이스가 바뀌었습니다.");
+    const result = await start("work-root-add", { path: folder }, internal);
+    if (!result.ok) return result;
+    return start("remember-workspace", { path: folder }, internal);
+  });
+});
 onComputer(IPC_WEB.COMPUTER_NODE_START, async () => {
   await computerRun("node-start", async () => {
     // 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다 — 페이지의 스크립트가 조용히 켜지 못하게 사람에게 묻는다.
-    if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(state.gatewayUrl) })))) return { ok: false };
+    if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(presentGateway()) })))) return { ok: false };
     const r = await start("node-start", {});
     if (r.ok) await settleNode(true);
     return r;
@@ -2952,6 +3075,29 @@ onComputer(IPC_WEB.COMPUTER_SETUP_APPLY, (arg) => computerSetupApply(arg));
 onComputer(IPC_WEB.COMPUTER_AI_TOOL, (arg) => computerAiTool(arg));
 //  (#6237) 이 PC 에 남기는 AI 로그인 — 페이지가 주는 값은 AI id 하나(parseAiPcLoginArg). 결과(토큰)는 페이지로도 서버로도 가지 않는다.
 onComputer(IPC_WEB.COMPUTER_AI_PC_LOGIN, (arg) => computerAiPcLogin(arg));
+onComputer(IPC_WEB.COMPUTER_AI_PC_LOGOUT, async (arg) => {
+  const v = parseAiPcLoginArg(arg);
+  if (!v.ok) return v;
+  if (running || computerBusy || signingIn || aiLoginSlot.current() || !appWinVisible() || appWin.isMinimized()) return { ok: false, error: COMPUTER_BUSY };
+  const win = appWin;
+  const { harness } = v;
+  const spec = AI_LOGIN_PC[harness];
+  computerBusy = "ai-login";
+  try {
+    const target = aiLoginTargetNow();
+    if (target.error) return { ok: false, error: target.error };
+    const bin = findHarnessBin({ id: harness, exists: existsSync, env: process.env, home: homedir() });
+    return await signOutPcAi({ harness, bin, spawn, poke: pokeNodeAi, confirm: async () => {
+      const { response } = await dialog.showMessageBox(win, {
+        type: "question", message: `이 컴퓨터의 ${spec.label}에서 로그아웃할까요?`,
+        detail: `${spec.tool}를 함께 쓰는 다른 작업에도 영향을 줄 수 있어요. 중앙 컴퓨터의 로그인은 유지돼요.`,
+        buttons: ["취소", "로그아웃"], defaultId: 0, cancelId: 0,
+      });
+      return response === 1 && win === appWin && appWinVisible() && !win.isMinimized() && sameLoginTarget(target, aiLoginTargetNow());
+    } });
+  } catch { return { ok: false, error: "로그아웃을 완료하지 못했어요." }; }
+  finally { computerBusy = null; pushComputerChange(); }
+});
 //  (#6015) 이 컴퓨터에서 받는 AI 로그인 — 페이지가 주는 값은 AI id · 용도 둘(parseAiLoginArg). 결과(토큰)는 페이지로 가지 않는다.
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN, (arg) => computerAiLogin(arg));
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN_CANCEL, () => { aiLoginSlot.abort(); return { ok: true }; });

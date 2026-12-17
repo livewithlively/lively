@@ -4,6 +4,7 @@
 //   조용히 어긋난다 — 그래서 여기 한 곳에만 둔다.
 //  소비자 import 문을 지키려고 admin.ts 가 아래 전부를 그대로 재수출한다.
 import { api, busy, cardHead, el, errorNote, memberCombo, secretInput, secretRow, toast, uiText } from './core.js';
+import { startTokenImport, tokenImports } from './lib/import-collection.js';
 import { copyButton, field, overlay, skeleton } from './ui-primitives.js';
 import { sectionHead } from './admin-widgets.js';
 import { ctxPath } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
@@ -252,9 +253,18 @@ async function credentialsEditor(detail) {
 }
 
 // 특정 종류(kind) 토큰 입력 폼 — CRED_KINDS 스펙 사용.
-function svcTokenForm(kind: string, reload: () => void) {
+function svcTokenForm(kind: string, reload: () => void, initialImport = false) {
   const spec = CRED_KINDS.find((x) => x.kind === kind);
   if (!spec) return el('div', {});
+  const plan = initialImport ? tokenImports[kind] : undefined;
+  const enable = el('input', { type: 'checkbox' }) as HTMLInputElement;
+  enable.checked = !!plan;
+  const file = el('input', { type: 'text', placeholder: '피그마 파일 링크 또는 키' }) as HTMLInputElement;
+  enable.onchange = () => { file.disabled = !enable.checked; };
+  const importBox = plan ? el('div', { style: 'margin-top:10px' },
+    el('label', {}, enable, ' 연결 확인 후 바로 가져오기'),
+    el('p', { class: 'admin-hint', text: plan.detail }),
+    plan.app === 'figma' ? field('가져올 파일 한 개(선택)', file) : null) : null;
   const scopeIn = el('input', { type: 'text', placeholder: spec.scopePh || '' });
   const secretIn = secretInput({ placeholder: spec.secretPh || '토큰 값 붙여넣기' });   // 계정 비번 아님 — #1250
   const submit = el('button', { class: 'btn btn-primary btn-sm', text: '저장' });
@@ -274,19 +284,28 @@ function svcTokenForm(kind: string, reload: () => void) {
     const payload: any = { kind: spec.kind, secret: secretIn.value };
     if (spec.scope && scopeIn.value.trim()) payload.scope_key = scopeIn.value.trim();
     if (spec.meta) payload.meta = spec.meta;
+    const start = enable.checked && plan;
+    const fileInput = file.value.trim();
     (submit as any).disabled = true; status.textContent = '저장 중…'; verdict.style.display = 'none';
     try {
       await api('/api/ui/me/credential', { method: 'POST', body: JSON.stringify(payload) });
       toast('저장됨');
       // 저장은 끝났다 — 확인은 덤이다. 확인이 실패해도 저장을 되돌리지 않는다(사용자가 다시 시도할 수 있어야 한다).
       status.textContent = '연결 확인 중…';
+      let verified;
       try {
         const r: any = await api('/api/ui/me/credential/verify', {
           method: 'POST',
-          body: JSON.stringify({ kind: spec.kind, scope_key: (spec.scope && scopeIn.value.trim()) || '' }),
+          body: JSON.stringify({ kind: spec.kind, scope_key: payload.scope_key || '' }),
         });
+        verified = r;
         if (r && r.supported !== false) showVerdict(r.ok, String(r.message || ''));
-      } catch (_) { /* 확인 경로가 없는 배포(구 이미지)면 조용히 넘어간다 — 저장은 이미 성공했다 */ }
+      } catch { /* 이미 저장한 토큰은 유지한다. */ }
+      if (start) {
+        status.textContent = '가져오기 설정 중…';
+        try { toast(await startTokenImport(api, start.app, verified, payload.scope_key || '', fileInput)); }
+        catch { toast('토큰은 저장했어요. 앱 상세에서 수집 상태를 확인해 주세요.', true); }
+      }
       status.textContent = '';
       reload();
     }
@@ -324,6 +343,7 @@ function svcTokenForm(kind: string, reload: () => void) {
     el('div', { style: 'margin-top:12px' },
       spec.scope ? field(spec.scope + '(선택)', scopeIn) : null,
       field(spec.secretLabel, secretRow(secretIn))),
+    importBox,
     el('div', { class: 'admin-actions', style: 'margin-top:10px' }, submit, status),
     verdict);
 }

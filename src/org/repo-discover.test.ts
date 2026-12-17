@@ -10,7 +10,7 @@ const ta = async (name: string, fn: () => Promise<void>): Promise<void> => { awa
 
 // fetch 스텁 — 요청 URL/헤더를 기록하고, 페이지별 고정 응답을 돌려준다.
 interface Call { url: string; headers: Record<string, string> }
-function stubFetch(pages: unknown[][]): { calls: Call[]; restore: () => void } {
+function stubFetch(pages: unknown[]): { calls: Call[]; restore: () => void } {
   const calls: Call[] = [];
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: { headers?: Record<string, string> }) => {
@@ -43,6 +43,29 @@ await ta("listGithub: 필드 매핑(name·full_name·clone_url·ssh_url·default
     assert.equal(r.options[1].private, false);
     assert.equal(s.calls[0].headers.Authorization, "Bearer T");
     assert.match(s.calls[0].url, /^https:\/\/api\.github\.com\/user\/repos\?/);
+  } finally { s.restore(); }
+});
+
+await ta("설치 승인한 개인 계정과 조직의 저장소만 읽고 기본 브랜치를 유지한다", async () => {
+  for (const owner of ["individual", "team"]) {
+    const s = stubFetch([{ repositories: [{ full_name: owner + "/web", private: true, default_branch: "develop" }] }]);
+    try {
+      const result = await listGithub("github.com", "T", "72");
+      assert.equal(s.calls.length, 1);
+      assert.equal(new URL(s.calls[0].url).pathname, "/user/installations/72/repositories");
+      assert.equal(result.options[0].full_path, owner + "/web");
+      assert.equal(result.options[0].default_branch, "develop");
+      assert.equal(result.options[0].private, true);
+      assert.equal(result.options[0].http_url, "https://github.com/" + owner + "/web.git");
+    } finally { s.restore(); }
+  }
+});
+
+await ta("설치 목록이 잘못돼도 전체 계정으로 넓히지 않는다", async () => {
+  const s = stubFetch([[]]);
+  try {
+    await assert.rejects(listGithub("github.com", "T", "72"));
+    assert.equal(s.calls.length, 1);
   } finally { s.restore(); }
 });
 

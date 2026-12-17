@@ -68,6 +68,10 @@ lively ALL=(LIVELY_BOX_MEMBERS,LIVELY_BROKERS) NOPASSWD: /opt/lively/libexec/box
 #      넓히는 게 아니라 좁히는** 플래그라 보존이 안전하고, 오히려 미보존이 fail-open 이다. LIVELY_READONLY/INCOGNITO 는 전이기 dual-env(#1021 에서 함께
 #      제거), LIVELY_OFF 는 incognito 가 훅까지 끄는 플래그.
 #
+#  ✖ PC 워크스페이스 연결  [never]
+#      LIVELY_MACHINE_HOME LIVELY_LINK_KEY
+#      #6299 — PC 노드가 로컬 터미널에만 싣는 설치 경로와 연결 식별자다. 서버에서 다른 사용자로 실행할 때는 절대 넘기지 않는다.
+#
 #  ▸ 앱 세션
 #      LIVELY_HOME LIVELY_APP_ID
 #      #1780 D3 — LIVELY_HOME 은 프록시가 앱 토큰 파일을 찾는 뿌리, LIVELY_APP_ID 는 귀속(x-lively-app → mcp_call_log.app). 경로와 식별자라
@@ -135,6 +139,10 @@ lively ALL=(LIVELY_BOX_MEMBERS,LIVELY_BROKERS) NOPASSWD: /opt/lively/libexec/box
 #      #6097 — 노드 에이전트가 노드 작업(저장소 자동 정리) 판을 띄울 때만 싣는다(node/tasks.ts spawnActionSession). 그 판은 멤버 컴퓨터에서 그 주인으로 바로 돌고
 #      sudo(box-spawn)를 타지 않는다 — 격리 세션에는 애초에 싣지 않는다. 앞의 것은 정리 러너가 볼 라이블리 루트, 뒤의 것은 그 노드에 배정돼 도는 위탁 폴더(작업 중 판정 재료)라
 #      비밀 아님.
+#
+#  ✖ 공유 컴퓨터의 AI 프로필  [never]
+#      CODEX_HOME ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY
+#      공유 기기에서 멤버별 Codex 폴더를 지정하고 호스트의 인증 환경 변수는 빈 값으로 가린다. 격리 세션으로 전달하지 않는다.
 #
 #  ✖ 비격리 전용 — 보존 금지  [never]
 #      CLAUDE_CONFIG_DIR LIVELY_TOKEN LIVELY_MCP_TOKEN

@@ -149,7 +149,7 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
   };
 
   let jobs: any[] = [];
-  try { const r = await api('/api/ui/cron'); jobs = (r && r.jobs) || []; }
+  try { const r = await api('/api/ui/cron?view=all'); jobs = (r && r.jobs) || []; }
   catch {
     // 못 읽었다 — 조용히 비우면 '없음'으로 오독되므로 사정을 말한다(cron 은 #3872 로 구성원 scope=memory — 권한 탓이 아니다).
     line.textContent = `${spec.stage} 자동 실행 상태를 불러오지 못했습니다 — 잠시 뒤 다시 열어 보세요.`;

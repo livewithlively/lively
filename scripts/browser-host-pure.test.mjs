@@ -202,7 +202,7 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
     const drive = main.slice(main.indexOf("function hubDrive(): HubDrive | null {"), main.indexOf("/** 목록에 세우는 세션인가"));
     ok(/unheard: \(take\) => onUnheardHandoff\(take\),/.test(drive), "UH8 ★ 가져오기 화면의 다리가 받을 곳을 건다");
     ok(/watch: \(fn\) => onTabEvent\(\(ev\) => \{ if \(ev\.type === 'handoff' \|\| ev\.type === 'tabs'\) fn\(\); \}\),/.test(drive), "UH8 넘김이 뜨거나 걷히면 가져오기 화면에 알린다");
-    ok(/helper: \(\) => \{\s*\n\s*if \(!data\.loadedAt\) return null;/.test(drive) && /return pickHelper\(\(data\.hidden \?\? \[\]\)\.map\(/.test(drive) && /up: !!\(s\.live && s\.alive\), down: r\.restorable === true/.test(drive) && /createdAt: s\.createdAt \?\? 0/.test(drive) && /tabsOfSession\(s\.id\)\.some\(\(t\) => !!t\.handoff\)/.test(drive),
+    ok(/helper: \(requested\) => \{\s*\n\s*if \(!data\.loadedAt\) return null;/.test(drive) && /const rows = \(data\.hidden \?\? \[\]\)\.map\(/.test(drive) && /return pickHelper\(target \? \[target\] : rows\)/.test(drive) && /up: !!\(s\.live && s\.alive\), down: r\.restorable === true/.test(drive) && /createdAt: s\.createdAt \?\? 0/.test(drive) && /tabsOfSession\(s\.id\)\.some\(\(t\) => !!t\.handoff\)/.test(drive),
       "UH8 ★ 살아 있는 도우미는 숨은 목록의 떠 있는 행 · 넘김은 그 세션의 어느 탭이든 본다 · 목록을 못 읽었으면 모름");
     ok(/alive: \(sid\) => \{\s*\n\s*const s = data\.loadedAt \? findSess\(sid\) : undefined;\s*\n\s*return s \? !!\(s\.live && s\.alive\) : null;/.test(drive),
       "UH8 ★ 떠 있나 — 행이 멈췄다고 할 때만 거짓 · 목록을 못 읽었거나 행이 없으면 모름(방금 연 세션을 멈춘 것으로 보지 않는다)");
@@ -761,6 +761,100 @@ const settle = async (p) => { const t0 = Date.now(); try { return { v: await p, 
     await flush(); await flush(); await flush();
     ok(st.done && st.err && v.count() === 0, "DN5 이동 실패는 오류로 · 듣개 0");
   }
+}
+
+// ── ED. AI 의 편집 단축키는 페이지 안에서만(#6522 · 상민 2026-12-17 «AI 가 브라우저 조작할 때 라이블리 앱 화면 전체가 드래그됨») ──────
+//  ⌘A·⌘Z 를 webview.selectAll()·undo()·redo() 로 보내면 Chromium 이 앱 창에서 지금 초점을 쥔 화면으로 보낸다 — AI 가 누른 뒤엔 초점 지킴이가
+//  돌려준 셸이다. 실측(Electron 43.3, 2026-12-17): 셸 화면 전체가 선택되고 페이지 칸은 안 골라져 이어 친 날짜가 «2027-01-162027-12-16» 으로 붙었다.
+//  A(E1~E17) 키 조합 판정 — 가르는 키는 종전과 같다(A · Z · C·V·X) · B(P1~P15) 페이지 안 동작(가짜 DOM: 부른 명령 · 고른 칸을 적는다) ·
+//  N(N1~N4) AI 에게 줄 안내 · C(W1~W3) 배선. 실제 Chromium 에서의 동작(셸 선택 0자 · 칸 글 바뀜 · 되돌리기)은 Electron 하네스로 쟀다
+//  (지식 ai-browser-edit-keys-in-page-6522).
+{
+  const { editKeyCommand, editResultNote } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+  const { pageEditCommand } = await import(join(root, "public/app/lib/browser-page.js"));
+
+  // A. 키 조합 판정
+  const A = [
+    ["E1", ["meta"], "a", "selectAll"], ["E2", ["control"], "a", "selectAll"], ["E3", ["control", "shift"], "a", "selectAll"],
+    ["E4", ["meta"], "z", "undo"], ["E5", ["control"], "z", "undo"], ["E6", ["meta", "shift"], "z", "redo"], ["E7", ["control", "shift"], "z", "redo"],
+    ["E8", ["control"], "y", null], ["E9", ["meta"], "y", null], ["E10", ["control", "shift"], "y", null],
+    ["E11", ["meta"], "c", "clipboard"], ["E11", ["control"], "v", "clipboard"], ["E11", ["control"], "x", "clipboard"],
+    ["E12", ["control", "alt"], "a", null], ["E12", ["meta", "alt"], "z", null],
+    ["E13", [], "a", null], ["E14", ["shift"], "a", null], ["E15", ["control"], "A", "selectAll"],
+    ["E16", ["control"], "k", null], ["E16", ["control"], "enter", null],
+    ["E17", [], "", null], ["E17", ["control"], "", null],
+  ];
+  for (const [id, mods, key, want] of A) assert.equal(editKeyCommand(mods, key), want, `${id} ${[...mods, key].join("+")} 은 ${want} 여야 한다`);
+  ok(true, `ED-A 키 조합 판정 ${A.length}행(E1~E17)`);
+
+  // B. 페이지 안 동작 — 가짜 문서 · 요소. log 에 «무엇을 불렀나» 만 적는다(문서 이름:명령 · select:칸).
+  const log = [];
+  const doc = (name, o = {}) => ({ activeElement: null, execCommand(cmd) { log.push(`${name}:${cmd}`); if (o.throws) throw new Error("막힘"); return true; } });
+  const el = (tagName, o = {}) => ({ tagName, id: o.id || "", type: o.type, isContentEditable: !!o.editable, shadowRoot: o.shadowRoot || null,
+    contentDocument: o.contentDocument, select() { log.push(`select:${o.id || tagName}`); } });
+  const run = (d, cmd) => {
+    const saved = globalThis.document;
+    log.length = 0;
+    globalThis.document = d;
+    try { return { r: pageEditCommand(cmd), log: [...log] }; } finally { if (saved === undefined) delete globalThis.document; else globalThis.document = saved; }
+  };
+  const B = [];
+  const row = (id, d, cmd, want) => { const got = run(d, cmd); eq({ scope: got.r.scope, ok: got.r.ok, log: got.log }, want, `${id}`); B.push(id); };
+  { const d = doc("top"); d.activeElement = el("INPUT", { id: "f", type: "text" }); row("P1 글 입력칸 → 그 칸 전부 선택 · 문서 명령 0건", d, "selectAll", { scope: "field", ok: true, log: ["select:f"] }); }
+  { const d = doc("top"); d.activeElement = el("TEXTAREA", { id: "t" }); row("P2 textarea → 그 칸 전부 선택", d, "selectAll", { scope: "field", ok: true, log: ["select:t"] }); }
+  { const d = doc("top"); d.activeElement = el("INPUT", { id: "c", type: "checkbox" }); row("P3 글이 아닌 입력칸(checkbox) → 문서의 전체 선택", d, "selectAll", { scope: "page", ok: true, log: ["top:selectAll"] }); }
+  { const d = doc("top"); d.activeElement = el("DIV", { id: "ed", editable: true }); row("P4 글 편집 영역 → 문서의 전체 선택", d, "selectAll", { scope: "editable", ok: true, log: ["top:selectAll"] }); }
+  { const d = doc("top"); d.activeElement = el("BODY"); row("P5 초점 없음(body) → 문서의 전체 선택", d, "selectAll", { scope: "page", ok: true, log: ["top:selectAll"] }); }
+  { const d = doc("top"); d.activeElement = null; row("P6 activeElement 없음 → 문서의 전체 선택(예외 없음)", d, "selectAll", { scope: "page", ok: true, log: ["top:selectAll"] }); }
+  { const inner = doc("inner"); inner.activeElement = el("INPUT", { id: "g", type: "text" });
+    const d = doc("top"); d.activeElement = el("IFRAME", { contentDocument: inner });
+    row("P7 같은 출처 액자 안 입력칸 → 그 칸 선택 · 바깥 문서 명령 0건", d, "selectAll", { scope: "field", ok: true, log: ["select:g"] }); }
+  { const d = doc("top"); d.activeElement = el("IFRAME", { contentDocument: null });
+    row("P8 다른 출처 액자(contentDocument null) → 아무것도 안 함 · ok:false", d, "selectAll", { scope: "frame", ok: false, log: [] }); }
+  { const d = doc("top"); const fr = el("IFRAME"); Object.defineProperty(fr, "contentDocument", { get() { throw new Error("SecurityError"); } }); d.activeElement = fr;
+    row("P9 다른 출처 액자(읽기 예외) → 아무것도 안 함 · ok:false", d, "selectAll", { scope: "frame", ok: false, log: [] }); }
+  { const d = doc("top"); d.activeElement = el("MY-FIELD", { shadowRoot: { activeElement: el("INPUT", { id: "s", type: "search" }) } });
+    row("P10 열린 shadow root 안 입력칸 → 그 칸 선택", d, "selectAll", { scope: "field", ok: true, log: ["select:s"] }); }
+  { const d = doc("top"); d.activeElement = el("INPUT", { id: "f", type: "text" }); row("P11 글 입력칸에서 되돌리기 → 문서의 undo(칸 선택 안 함)", d, "undo", { scope: "field", ok: true, log: ["top:undo"] }); }
+  { const d = doc("top"); d.activeElement = el("INPUT", { id: "f", type: "email" }); row("P11 글 입력칸에서 다시 하기 → 문서의 redo", d, "redo", { scope: "field", ok: true, log: ["top:redo"] }); }
+  { const d = doc("top", { throws: true }); d.activeElement = el("BODY"); row("P12 문서 명령이 예외 → ok:false(밖으로 안 샌다)", d, "selectAll", { scope: "page", ok: false, log: ["top:selectAll"] }); }
+  { const d = doc("top"); d.activeElement = el("INPUT", { id: "n", type: "" }); row("P13 type 이 빈 input → 글 칸(기본 text)", d, "selectAll", { scope: "field", ok: true, log: ["select:n"] }); }
+  { const inner = doc("inner"); inner.activeElement = el("DIV", { id: "ed", editable: true });
+    const d = doc("top"); d.activeElement = el("IFRAME", { contentDocument: inner });
+    row("P14 같은 출처 액자 안 글 편집 영역 → 액자 문서의 undo(바깥 0건)", d, "undo", { scope: "editable", ok: true, log: ["inner:undo"] }); }
+  { let leaf = doc("leaf"); leaf.activeElement = el("INPUT", { id: "deep", type: "text" });
+    let d = leaf;
+    for (let i = 0; i < 20; i++) { const up = doc(`d${i}`); up.activeElement = el("IFRAME", { contentDocument: d }); d = up; }
+    row("P15 액자가 너무 깊다(20겹) → 닿지 못한 것으로 · 어느 문서에도 명령 0건", d, "selectAll", { scope: "frame", ok: false, log: [] }); }
+  ok(B.length === 16, `ED-B 페이지 안 동작 ${B.length}행(P1~P15)`);
+  // N. AI 에게 줄 안내
+  const blocked = ["selectAll", "undo", "redo"].map((c) => editResultNote(c, { ok: false, scope: "frame" }));
+  ok(new Set(blocked).size === 3 && blocked.every((n) => /iframe/.test(n)), "N1 액자에 막힘 → 명령마다 다른 안내 · 액자 때문임을 말한다");
+  const noop = ["undo", "redo"].map((c) => editResultNote(c, { ok: false, scope: "field" }));
+  ok(noop.every((n) => n && !/iframe/.test(n)) && new Set(noop).size === 2, "N2 페이지에서 아무 일도 안 함(되돌릴 것 없음) → 안내(액자 안내와 다르다)");
+  eq(["selectAll", "undo", "redo"].map((c) => editResultNote(c, { ok: true, scope: "field" })), ["", "", ""], "N3 잘 됐으면 안내 없음");
+  eq([editResultNote("undo", null), editResultNote("undo", undefined), editResultNote("undo", {})], ["", "", ""], "N4 결과가 없거나 비었으면 안내 없음(부재 입력)");
+
+  // C. 배선 — browser-host 의 key 동작
+  //  주석(왜 안 쓰는지 적은 글)은 빼고 코드만 본다 — 줄 주석은 줄 머리 · 빈칸 뒤의 // 만(문자열 속 https:// 는 남긴다)
+  const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+  eq(stripComments("const u = 'https://x.test/a'; v.go(); // v.selectAll() 는 안 쓴다\n/* v.undo() */ w();"), "const u = 'https://x.test/a'; v.go(); \n w();",
+    "W1 주석 빼기 — 주석만 빠지고 문자열 속 https:// 뒤 코드는 남는다");
+  const codeOf = (f) => stripComments(readFileSync(join(root, f), "utf8"));
+  const hostSrc = readFileSync(join(root, "web/v2/browser-host.ts"), "utf8");
+  ok(/editKeyCommand\(mods, k\)/.test(codeOf("web/v2/browser-host.ts")), "W1 주석을 뺀 코드에 key 동작이 남아 있다(빼기가 코드를 지우지 않았다)");
+  //  webview 를 쥐는 파일 셋 — 탭 대장 · 명령 실행 · 웹 판 원격 화면
+  for (const f of ["web/v2/browser-host.ts", "web/v2/browser-tabs.ts", "web/v2/remote-web.ts"]) {
+    assert.doesNotMatch(codeOf(f), /\.(?:selectAll|undo|redo)\(\s*\)/, `★ W1 ${f} 가 webview 의 selectAll()·undo()·redo() 를 부른다 — 앱 창에서 초점을 쥔 화면(셸)으로 가 라이블리 앱 화면 전체가 선택된다`);
+  }
+  const keyBlock = /\} else if \(act === 'key'\) \{[\s\S]*?\} else if \(act === 'scroll'\) \{/.exec(hostSrc)?.[0] ?? "";
+  ok(keyBlock.length > 0, "W 배선 — key 동작 덩어리를 찾았다");
+  assert.match(keyBlock, /const edit = editKeyCommand\(mods, k\);/, "★ W2 key 동작이 편집 단축키를 editKeyCommand 로 가르지 않는다");
+  assert.match(keyBlock, /if \(edit === 'clipboard'\) \{ skipped\.push\(combo\); continue; \}/, "W3 클립보드 단축키를 건너뛰지 않는다");
+  assert.match(keyBlock, /exec\(t, callSource\(pageEditCommand, edit\)/, "★ W2 편집 단축키를 페이지 안(pageEditCommand)에서 하지 않는다");
+  assert.match(keyBlock, /const note = editResultNote\(edit, r\);\s*if \(note\) notes\.push\(note\);/, "W3 편집 명령의 결과(액자에 막힘 · 아무 일도 안 함)를 알리지 않는다");
+  assert.match(keyBlock, /if \(notes\.length\) out\.note = /, "W3 모은 안내를 결과에 싣지 않는다");
+  ok(true, "ED-C 배선 W1~W3");
 }
 
 console.log(`\n${pass} 통과`);

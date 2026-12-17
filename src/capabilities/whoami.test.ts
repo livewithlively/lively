@@ -14,6 +14,10 @@ const ta = (name: string, fn: () => Promise<void>): Promise<void> =>
 
 const whoami = registry.get("whoami")!;
 const me = registry.get("me")!;
+
+t("사람에게 줄 프로젝트 링크는 현재 상세 주소 형식이다", () => {
+  assert.ok(whoami.description.includes("<base>/ui/#/projects2/p/123"));
+});
 // 어느 DB 상태에서도 '멤버 레코드 없음'이 보장되는 principal(E2/E3 공통 경로).
 const ghost = { userId: "__no_such_member_1072__", email: "ghost@example.invalid", scopes: ["memory"], projects: ["*"], tokenSource: "db" } as any;
 

@@ -33,7 +33,7 @@ import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessi
 import { collectPaneArgv, isCollectRunDir } from "./collect-run-pane.js";   // #4213 T11 — 수집 실행 세션(판 = 러너 하나 · 작은 크기)
 import { onNode } from "../exec-topology.js";   // #2599 T2 — 「노드 프로세스인가」의 단일 출처
 import { effectiveSessionMemoryPolicy, effectiveCollectSessionPolicy } from "../sessions/session-memory-policy.js"; // #1059 D — per-session cgroup 메모리 캡 · #4213 T11 수집 세션 크기
-import { upsertSessionState, updateSessionStateMeta, deleteSessionState, touchSessionBusy, listAllSessionStates, getSessionState, setClaudeSessionId, reviveSessionState, markSessionEnded, revertSessionEnded, restoreSessionEndNote, type SessionState, type SessionStateInput } from "../sessions/session-state.js"; // #1059 E — 세션 desired-state DB 미러(재부팅 복원) · #3891 복원 대화 선기록 · #4694 같은 id 복원 · #4783 끝난 사유
+import { upsertSessionState, updateSessionStateMeta, deleteSessionState, touchSessionBusy, listSessionStatesForDisplay, getSessionState, setClaudeSessionId, reviveSessionState, markSessionEnded, revertSessionEnded, restoreSessionEndNote, type SessionState, type SessionStateInput } from "../sessions/session-state.js"; // #1059 E — 세션 desired-state DB 미러(재부팅 복원) · #3891 복원 대화 선기록 · #4694 같은 id 복원 · #4783 끝난 사유
 import { endNoteForRow, lastResultSeenFrom, LAST_RESULT_SEEN_FMT, type SessionEndInput, type SessionEndNote } from "../sessions/session-end.js";   // #4783 — 이 판이 왜 끝났나
 import { memberMkdir, memberWriteFile, memberShOut, execAt, type ExecAt } from "./terminal-member-fs.js";
 import os from "node:os";
@@ -63,6 +63,7 @@ import { sessionActivityTitle, scrapePane, screenRunEffects, screenReadPlan, res
 import { sessionMetaCmds, sessionWindowCmds, metaHealCmds, needsMetaHeal, makeMetaHealGate } from "./session-meta-heal.js";   // #3892 — 표식 한 벌 + 표식 없는 세션 되채우기
 import { ownerId, resolveRootPath, ensureMemberOsUser, profileConfigDir, mintSessionHookToken, mintSessionMcpToken, retireSessionTokens } from "./profiles.js";
 import { ensureMemberKitSeeded } from "./member-kit-seed.js";
+import { memberHomes, prepareMemberHomes } from "../node/member-ai.js";
 import { ensureProfileKitWired } from "./profile-kit-seed.js";   // #4135 — 프로필 dir 은 mkdir 만으론 빈 껍데기다
 import { logger } from "../log.js";
 import { canSeeSession } from "./write-cap.js";
@@ -163,7 +164,7 @@ export async function listRestorableSessions(user: LivelyUser, liveIds: Set<stri
   //  다른 팀원 화면에서 사라져 '삭제된 줄' 알았다(데이터는 그대로 있었다). 라이브일 때 보이던 게 회수되면
   //  안 보이는 건 그 자체로 버그다.
   let states;
-  try { states = await listAllSessionStates(); } catch { return []; }
+  try { states = await listSessionStatesForDisplay(); } catch { return []; }
   // 라이브 목록과 **같은 재료**로 판정한다(#1291) — 여기서 hidden 을 안 넘기면 죽은 세션만 공개범위를 안 타서,
   //  잠긴 프로젝트의 세션이 회수되는 순간 전원에게 다시 보이게 된다(이 목록은 라이브 목록과 한 응답에 합쳐진다).
   let hidden: HiddenProjects | undefined;
@@ -449,7 +450,7 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
   //   «답을 기다리는 세션» 이 목록에서 대기중으로 섰다.
   //  ⚠ 사람이 답할 화면이면 run 은 null 이다(phase.readScreen) — 한 행이 «확인 필요» 와 «작업 중» 을 함께 받지 않는다.
   await Promise.all(needScrape.map(async ({ r, plan }) => {
-    const v = await scrapePane(r.name, harnessIo(r.harness));
+    const v = await scrapePane(r.name, harnessIo(r.harness), `${r.created}:${r.harness}`);
     if (plan === "stopped") { if (v.run === "stopped") screenRuns.set(r.name, v.run); return; }
     if (v.waiting) waitingIds.add(r.name);
     if (v.run) screenRuns.set(r.name, v.run);
@@ -544,8 +545,8 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
 //  경고는 1분에 한 번만 — 이 함수는 폴링 경로라 장애 중엔 초당 수 회 불린다.
 let lastFallbackWarnAt = 0;
 async function desiredFallbackSessions(me: string | null, cause: unknown): Promise<SessionInfo[]> {
-  let states: SessionState[];
-  try { states = await listAllSessionStates(); } catch { return []; }   // DB 도 죽었다 — 그때는 정말 아무것도 모른다
+  let states: Awaited<ReturnType<typeof listSessionStatesForDisplay>>;
+  try { states = await listSessionStatesForDisplay(); } catch { return []; }   // DB 도 죽었다 — 그때는 정말 아무것도 모른다
   let hidden: HiddenProjects | undefined;
   let hiddenUnknown = false;
   if (me !== null) {
@@ -839,6 +840,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     write_vis: input.writeVis ?? null, restrict_read: !!input.restrictRead,
     app_id: input.appId || null,   // #1780 D4 — 앱 세션 desired-state 미러(복원이 앱 축을 잃지 않게)
     kind: input.kind,               // #2162 — 종류는 태어날 때 정해진다(복원이 되살린다)
+    creation_origin: input.creationOrigin,
     label_source: labelSource,     // #1979 — 이름 걸쇠. INSERT 때만 정해진다(복원은 저장된 출처를 유지)
     created: createdSec, last_busy: null,
     //  #4783 — 이 판이 끝을 보고하는 런처로 뜨나(그래야 «사유 없이 사라짐» 을 고장으로 읽을 수 있다 — SessionStateInput.end_mark 머리말).
@@ -863,6 +865,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     await setClaudeSessionId(id, c.convId, ownerId(user), c.transcriptPath ?? null)
       .catch((e) => { console.warn(`[terminal] 복원 대화 매핑 선기록 실패(${id}) — 뒤 승계가 다시 적는다:`, (e as Error)?.message ?? e); });
   };
+  const sharedHomes = onNode() && !osUser && input.hostProfile === false ? memberHomes(ownerId(user)) : null;
   const args = ["new-session", "-d", "-s", id];
   // 한글(멀티바이트) 편집 정상화 — pane 에 UTF-8 로케일 주입(#633). 세션스코프 -e 라 전역/타세션 누수 없음.
   //  격리(box-spawn=sudo)·비격리 두 분기 공통으로 먼저 넣는다(sudo 기본 env_keep 이 LANG/LC_* 를 보존). 근거는 PANE_LOCALE 주석.
@@ -884,6 +887,14 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  ⚠ 격리(sudo → box-spawn) 분기는 env_reset 이 털어가므로 sudoers 가 명시 보존해야 한다(deploy/linux/sudoers-lively).
   //   구 sudoers 면 미보존 → 헤더 빈 값 → 미기록 = 종전 동작(무회귀).
   args.push("-e", `LIVELY_SESSION_ID=${id}`);
+  if (onNode() && process.env.LIVELY_GATEWAY_URL) {
+    args.push("-e", "LIVELY_GATEWAY_URL=" + process.env.LIVELY_GATEWAY_URL);
+    if (process.env.LIVELY_LINK_KEY) {
+      args.push("-e", "LIVELY_HOME=" + process.env.LIVELY_HOME);
+      args.push("-e", "LIVELY_MACHINE_HOME=" + process.env.LIVELY_MACHINE_HOME);
+      args.push("-e", "LIVELY_LINK_KEY=" + process.env.LIVELY_LINK_KEY);
+    }
+  }
   // #2162 — **훅이 읽는 유일한 종류 신호.** 종전엔 서버만 알고(managed·loginFor·appId) pane 엔 안 나가서,
   //  훅은 `LIVELY_TASK_WS` 같은 부산물을 스니핑해 종류를 되짚어야 했다. 이제 한 축이다.
   args.push("-e", `${SESSION_KIND_ENV}=${input.kind}`);
@@ -1052,8 +1063,15 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //  (input.loginProfile 은 이제 기본 동작에 흡수됨 — 항상 dir 을 만들어 주므로 별도 강제 분기 불요.)
     //  #1541 hostProfile — member 노드에서 주인이 여는 세션은 주입하지 않는다(그 PC 의 ~/.claude 가 곧 본인 신원 —
     //   주입하면 빈 프로필이 돼 MCP·훅·로그인이 전부 사라진다). 판정은 게이트웨이가 했다(CreateInput 주석).
-    if (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile) {
-      const profileDir = profileConfigDir(user);
+    if (sharedHomes) {
+      prepareMemberHomes(sharedHomes);
+      args.push("-e", "CODEX_HOME=" + sharedHomes.codexHome);
+      // Mask provider credentials inherited from a long-running host tmux server.
+      args.push("-e", "ANTHROPIC_API_KEY=", "-e", "ANTHROPIC_AUTH_TOKEN=", "-e", "CLAUDE_CODE_OAUTH_TOKEN=",
+        "-e", "OPENAI_API_KEY=", "-e", "CODEX_API_KEY=");
+    }
+    if (sharedHomes || (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile)) {
+      const profileDir = sharedHomes?.claudeRoot ?? profileConfigDir(user);
       await fsp.mkdir(profileDir, { recursive: true, mode: 0o700 });
       // 빈 프로필 방지(#4135) — 노드에는 provisionProfile(게이트웨이 관리자 버튼)이 없어 이 dir 이 훅·MCP 없이 **비어 있었고**,
       //  CLAUDE_CONFIG_DIR 이 있으면 claude 는 홈의 settings.json 을 안 보므로 그 멤버의 모든 세션에서 훅이 통째로 안 돌았다
@@ -1123,15 +1141,15 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //     그것도 없으면(hostProfile·MULTIPROFILE=0) 이 호스트의 홈.
     //   · antigravity — 설정 자리를 바꾸는 환경변수가 **없다**(#1689 실측). 늘 그 홈의 `.gemini` 다.
     const home = osUser ? `${MEMBER_HOME_BASE}/${osUser}` : (process.env.HOME || os.homedir());
-    //   · codex — CODEX_HOME 을 세션에 주입하지 않으므로(profiles.ts 머리말) 늘 그 홈의 `.codex/config.toml` 이다.
+    const codexHome = sharedHomes?.codexHome ?? path.join(home, ".codex");
     const configFile = harness.key === "claude"
       ? path.join(
         osUser
           ? home
-          : (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile ? profileConfigDir(user) : home),
+          : sharedHomes?.claudeRoot ?? (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile ? profileConfigDir(user) : home),
         ".claude.json")
       : harness.key === "codex"
-        ? path.join(home, ".codex", "config.toml")
+        ? path.join(codexHome, "config.toml")
         : path.join(home, ".gemini", "antigravity-cli", "settings.json");
     //  ⚠ 부모 디렉터리를 먼저 만든다 — agy 를 한 번도 안 켠 홈엔 `.gemini/antigravity-cli/` 가 아예 없다.
     //   (claude 쪽은 이미 있는 자리라 no-op. 없으면 쓰기가 ENOENT 로 조용히 실패해 신뢰가 안 심긴다.)
@@ -1174,7 +1192,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
             execFile("/bin/sh", ["-c", cmd], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }, (_e, out) => res(String(out || "")));
           });
         });
-      await ensureCodexHooksTrusted({ io, configFile, codexHome: path.join(home, ".codex"), sh });
+      await ensureCodexHooksTrusted({ io, configFile, codexHome, sh });
     }
   }
   // 첫 화면이 브라우저 연결보다 먼저 그려진다. 생성과 같은 tmux 명령 큐에서 첫 출력을 처리하기 전에 적용한다.
@@ -1341,7 +1359,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //   (v2/main.ts — `have !== want` → renderRoute). 그 재렌더는 터미널 iframe 을 파괴·재생성하므로 사람 눈에는
   //   «클로드 코드가 떴다가 하얘졌다가 다시 뜬다» 로 보인다(원준·상민 신고 2026-09-04, 실측으로 확인).
   //   서버는 이 값을 **이미 알고 있다**(위에서 프로젝트를 선생성하고 @box_project 까지 박았다) — 안 실을 이유가 없었다.
-  return { id, label, harness: harness.key, dir: target, autoApprove: !!input.autoApprove, owner: ownerId(user), owned: true, created: createdSec, attached: false, invites, flags: appliedFlags,
+  return { id, label, labelSource, harness: harness.key, dir: target, autoApprove: !!input.autoApprove, owner: ownerId(user), owned: true, created: createdSec, attached: false, invites, flags: appliedFlags,
     ...(input.projectId ? { projectId: Number(input.projectId) } : {}),
     ...(input.appId ? { appId: String(input.appId) } : {}),
     ...(chatRuntime ? { runtimeChoice: "chat" as const } : {}),

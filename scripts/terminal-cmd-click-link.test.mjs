@@ -10,7 +10,7 @@ import { importTerminalModule } from "./standalone-terminal-env.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = readFileSync(join(root, "web/standalone/terminal.ts"), "utf8");
-const { urlAtColumn, urlAtCell, urlSpansAt, spanToRange, cellRow, linkOpenTarget, ctxCopyPlan, shortLink, oscLinkAtCell } = await importTerminalModule();
+const { urlMatches, urlAtColumn, urlAtCell, urlSpansAt, spanToRange, cellRow, linkOpenTarget, ctxCopyPlan, shortLink, oscLinkAtCell } = await importTerminalModule();
 for (const f of [urlAtColumn, urlAtCell, urlSpansAt, spanToRange, cellRow, linkOpenTarget, ctxCopyPlan, shortLink, oscLinkAtCell]) assert.equal(typeof f, "function");
 
 let pass = 0;
@@ -32,6 +32,90 @@ t("U3 문장부호 꼬리를 URL 에 넣지 않는다(문장 속 링크)", () =>
   assert.equal(urlAtColumn("보세요: https://a.io/x. 그리고", 10), "https://a.io/x");
   assert.equal(urlAtColumn("(https://a.io/x)", 3), "https://a.io/x");
 });
+const ui = 'https://lively.example/ui/#/';
+const addresses = [
+  ui + 'projects2/p/123', ui + 'projects/123', ui + 'projects2/t/123',
+  ui + 'k/test-note', 'https://gw.test/ui/index.html#/k/s', ui + 'f?root=shared&path=test.pdf', ui + 'projects2/p/123?tab=files',
+  ui + 'k/%ED%95%9C%EA%B8%80', ui + 'f?root=shared&path=project%2F1%2F%ED%95%9C%2C%28a%29.pdf',
+  'https://gw.test/preview/p6460/ui/?shell=classic#/k/a',
+  ui + "k/O'Reilly", ui + "f?root=shared&path=O'Reilly.pdf", ui + 'k/slug-', ui + 'k/version~',
+];
+for (const url of addresses) {
+  t('한국어 문장 속 링크의 밑줄과 클릭은 주소 끝에서 멈춘다 ' + url, () => {
+    for (const [before, after] of [
+      ['(', ')에서'], ['', '에서'], ['「', '」'], ['', ',다음'], ['', '·다음'], ['（', '）'],
+      ['(', ')'], ['(', ') 에서'], ['(', ').'], ['', '.'], ['', ' 에서'], ['', ', 다음'], ['링크: ', ''],
+      ['', ',다음2개'], ['', '에서,다음'], ['', '으로부터'], ['', '입니다'], ["'", "'에서"], ["'", "'."], ["('", "')"],
+      ['(', '에서)'], ['', '.다음'], ['', '을'], ['', '에\u0000서\u0000'], ['', '·\u0000다\u0000음\u0000'],
+    ]) {
+      const line = before + url + after;
+      const end = before.length + url.length;
+      assert.deepEqual(urlMatches(line), [{ start: before.length, end, url }], line);
+      assert.equal(urlAtColumn(line, end - 1), url, line);
+      assert.equal(urlAtColumn(line, end), null, line);
+      assert.deepEqual(urlSpansAt([line], [false], 0, 160), [
+        { url, startRow: 0, startCol: before.length, endRow: 0, endCol: end },
+      ], line);
+    }
+    for (const width of [23, 32, 40]) {
+      if (url.length <= width) continue;
+      const rows = (url + '에\u0000서\u0000').match(new RegExp('.{1,' + width + '}', 'g'));
+      assert.equal(urlAtCell(rows, rows.map((_, i) => i > 0), 1, 0, width), url);
+    }
+  });
+}
+
+t('붙어 있는 두 링크를 따로 연다', () => {
+  const first = addresses[0], second = ui + 'k/test';
+  assert.equal(urlAtColumn(first + ',다음2개', 0), first);
+  assert.deepEqual(urlMatches(first + ',다음에(' + second + ')').map(m => m.url), [first, second]);
+  for (const sep of [',', '·', '·\u0000']) {
+    const a = addresses[0], b = addresses[3];
+    const quoted = "'" + b + "'" + sep + "'" + second + "'";
+    assert.deepEqual(urlMatches(quoted).map(m => m.url), [b, second]);
+    assert.equal(urlAtColumn(quoted, 1), b);
+    assert.equal(urlAtColumn(quoted, quoted.lastIndexOf(second)), second);
+    assert.equal(urlAtColumn("'" + b + "'에서,다음", 1), b);
+    const line = a + sep + b;
+    assert.deepEqual(urlMatches(line).map(m => m.url), [a, b]);
+    assert.equal(urlAtColumn(line, a.length + sep.length), b);
+    assert.deepEqual(urlMatches('(' + line + ')').map(m => m.url), [a, b]);
+  }
+});
+
+t('주소 끝에 포함된 괄호와 한글 경로는 보존한다', () => {
+  for (const url of [
+    'https://example.org/wiki/Foo_(bar)', 'https://example.org/문서(최종(2))', 'https://example.org/a[b]',
+    'https://[::1]', 'https://example.org/문서에서', 'https://example.org/data?list=a,b',
+    ui + 'k/한글이름', ui + 'f?root=shared&path=보고서.pdf', ui + 'projects2/p/123?tab=한글',
+    ui + 'f?root=shared&path=자료.최종.pdf', ui + 'f?root=shared&path=2026.최종.pdf',
+    ui + 'f?root=shared&path=2026이.pdf', ui + 'k/자료·공유', ui + 'f?root=shared&path=sample,최종.pdf', ui + 'k/2026.한글2', ui + 'k/note-한글',
+    ui + "f?root=shared&path=O'한글.pdf", ui + 'f?root=shared&path=summary-도,final.pdf', ui + 'f?root=shared&path=2026년.pdf',
+  ]) {
+    assert.equal(urlAtColumn(url, 0), url);
+    assert.equal(urlAtColumn('(' + url + ')에서', 1), url);
+    assert.equal(urlAtColumn(url + '.', 0), url);
+  }
+});
+
+t("URL 자체의 한글, 중첩 괄호, 인코딩된 파일 경로를 보존한다", () => {
+  const external = "https://example.com/문서(초안)·내용";
+  assert.equal(urlAtColumn(external, 0), external);
+  assert.equal(urlAtColumn("(" + external + ")에서", 1), external);
+  const fullwidth = "https://example.com/문서（초안）";
+  assert.equal(urlAtColumn(fullwidth, 0), fullwidth);
+  assert.equal(urlAtColumn("（\u0000" + fullwidth + "）\u0000에서", 2), fullwidth);
+  const otherProject = "https://example.com/ui/#/projects2/p/123,456";
+  assert.equal(urlAtColumn(otherProject, 0), otherProject);
+  const redirectQuery = "https://example.com/read?next=/ui/#/projects2/p/123문서";
+  assert.equal(urlAtColumn(redirectQuery, 0), redirectQuery);
+  const previewProject = "https://gw.test/preview/p6460/ui/?shell=classic#/projects2/p/123";
+  assert.equal(urlAtColumn(previewProject + "에서", 0), previewProject);
+  assert.deepEqual(urlMatches("「" + fullwidth + "」또는「" + otherProject + "」").map(({ url }) => url), [fullwidth, otherProject]);
+  const file = "https://gw.test/ui/#/f?root=shared&path=%ED%95%9C%EA%B8%80%2C%20%28a%29";
+  assert.equal(urlAtColumn("「" + file + "」를", 1), file);
+});
+
 t("U4 한 줄에 URL 둘 — 클릭한 쪽이 열린다", () => {
   const two = "https://a.io/1 사이 https://b.io/2";
   assert.equal(urlAtColumn(two, 2), "https://a.io/1");
@@ -368,10 +452,12 @@ t("W4 [복사]·[링크 복사]·[링크 열기] 가 plan 을 따른다 — 링�
   assert.match(src, /\.\.\.\(plan\.linkRow \? \[\{ label: '링크 복사', hint: shortLink\(link\), run: \(\) => copyText\(link, false, true\) \}\] : \[\]\)/);
   assert.match(src, /\.\.\.\(url \? \[\{ label: '링크 열기', hint: openHint, run: \(\) => openLinkFromTerminal\(url\) \}\] : \[\]\)/);
 });
-t("W6 배선 — 호버 밑줄도 우리 판정(링크 제공자)이 긋고, 애드온보다 먼저 등록된다", () => {
+t("W6 배선 — 호버도 동일한 링크 제공자가 판정한다", () => {
   assert.match(src, /try \{\s*term\.registerLinkProvider\(\{\s*provideLinks:/, "링크 제공자를 (조건 없이) 등록하지 않는다 — 애드온이 한 행씩만 긋는다");
   assert.match(src, /range: spanToRange\(sp, w!\.from\), text: sp\.url,/, "범위를 spanToRange 로 안 만든다");
-  assert.ok(src.indexOf("term.registerLinkProvider({") < src.indexOf("new WebLinksAddon.WebLinksAddon"), "애드온이 먼저 등록되면 그쪽 링크가 이긴다");
+  assert.doesNotMatch(src, /WebLinksAddon/, "별도 애드온이 문장부호를 다시 링크로 잡는다");
+  const html = readFileSync(join(root, "public/terminal.html"), "utf8");
+  assert.doesNotMatch(html, /addon-web-links/);
   assert.match(src, /const spans = w \? urlSpansAt\(w\.rows, w\.soft, w\.at, term\.cols\) : \[\];/, "제공자가 urlSpansAt 을 안 쓴다");
   assert.match(src, /const absY = term\.buffer\.active\.viewportY \+ row;\n\s+const w = readRows\(absY\);/, "클릭 판정과 호버가 같은 창 읽기를 안 쓴다");
 });

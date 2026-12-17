@@ -1,3 +1,4 @@
+import { markIndexChanged } from "../scheduler/index-work.js";
 // v6/knowledge-lex-store.ts — 지식 낱말 색인(BM25)을 knowledge 에 맞춰 둔다(#5201 · 프로젝트 #5198). 규칙은 knowledge-lex.ts.
 //
 //  ── 쓰는 길을 하나로 — 스윕 ──
@@ -131,6 +132,7 @@ async function syncChunks(c: PoolClient, d: { name: string; title: string | null
 
 /** 저장 뒤 그 문서를 곧바로 맞춘다 — 기다리지 않고 던지지 않는다. 실패하면 스윕이 줍는다. */
 export function syncKnowledgeLexSoon(name: string): void {
+  markIndexChanged("knowledge-lex");
   void syncKnowledgeLex(name)
     .then((r) => { if (r === "indexed") embedChunksSoon(name); })
     .catch((e) => console.warn(`[knowledge-lex] 색인 실패(스윕이 다시) ${name}: ${(e as Error)?.message}`));
@@ -142,7 +144,10 @@ const sweeping = new Set<string>();
 export async function sweepKnowledgeLex(budgetMs: number = LEX_SWEEP_BUDGET_MS): Promise<{ indexed: number; removed: number; failed: number }> {
   const out = { indexed: 0, removed: 0, failed: 0 };
   const key = tenantKey();
-  if (sweeping.has(key) || sweeping.size >= LEX_SWEEP_CONCURRENCY) return out;
+  if (sweeping.has(key) || sweeping.size >= LEX_SWEEP_CONCURRENCY) {
+    markIndexChanged("knowledge-lex");
+    return out;
+  }
   sweeping.add(key);
   const deadline = Date.now() + budgetMs;
   //  한 번 실패한 문서는 이번 판에서 다시 집지 않는다 — 시간 상한까지 같은 문서만 붙들지 않게.

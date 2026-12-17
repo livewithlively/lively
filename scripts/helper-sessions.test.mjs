@@ -5,7 +5,7 @@
 //  엣지 표
 //   HS1 helper:"connect" 만 도우미다 — 다른 값 · 빈 값 · 없는 행 · 종류(kind)만 task 인 행은 아니다
 //   HS2 도우미 id 자리 — 채우면 알고 · 갈아 끼우면 앞의 것은 잊고 · 빈 id 는 무시
-//   HS3 주소 — 도우미면 #/connect · 아니면 #/s/<id>(id 는 주소 안전하게) · 모르면(목록을 못 읽었다) 세션 화면
+//   HS3 주소 — 도우미면 해당 연결 창 · 아니면 #/s/<id>(id 는 주소 안전하게) · 모르면(목록을 못 읽었다) 세션 화면
 //   HS4 ★ 배선 — 셸이 목록을 읽을 때 도우미를 빼 숨은 목록에 두고 도우미 id 를 채운다 · 세션 찾기 · 세션 화면이 숨은 목록도 본다 ·
 //       브라우저 넘기기 알림이 그 주소를 쓴다
 import assert from "node:assert/strict";
@@ -44,16 +44,27 @@ t("HS2 도우미 id 자리 — 채우면 알고 · 갈아 끼우면 앞의 것�
 
 t("HS3 주소 — 도우미면 가져오기 · 아니면 세션 화면(주소 안전하게) · 모르면 세션 화면", () => {
   H.setHelperSessions(["box-help"]);
-  assert.equal(H.sessionRoute("box-help"), "#/connect", "★ 도우미 알림이 숨은 세션 화면으로 간다");
+  assert.equal(H.sessionRoute("box-help"), "#/connect?helper=box-help", "★ 도우미 알림이 숨은 세션 화면으로 간다");
   assert.equal(H.sessionRoute("box-x#1"), "#/s/box-x%231");
   H.setHelperSessions([]);
   assert.equal(H.sessionRoute("box-help"), "#/s/box-help", "목록을 못 읽었는데 가져오기로 보낸다");
 });
 
+t("목록이 늦게 와도 새 도우미의 브라우저 요청이 일반 세션을 열지 않는다", () => {
+  H.rememberHelperSession("box-new");
+  H.setHelperSessions(["old"]);
+  assert.equal(H.sessionRoute("box-new"), "#/connect?helper=box-new");
+  H.setHelperSessions(["box-new", "alias"]);
+  assert.equal(H.sessionRoute("alias"), "#/connect?helper=alias");
+  H.setHelperSessions([]);
+  assert.equal(H.sessionRoute("box-new"), "#/s/box-new");
+  assert.equal(H.helperRoute("box-a&take=x"), "#/connect?helper=box-a%26take%3Dx");
+});
+
 t("HS4 ★ 배선 — 셸 · 세션 화면 · 알림이 도우미를 빼고 · 숨은 목록에서 찾고 · 가져오기로 보낸다", () => {
   const main = readFileSync(path.join(root, "web/v2/main.ts"), "utf8");
   assert.match(main, /const sessions = listed\.filter\(\(s\) => !isHelperSessRow\(s\.raw\)\);/, "★ 셸이 도우미 세션을 목록에 세운다");
-  assert.match(main, /const hidden = listed\.filter\(\(s\) => isHelperSessRow\(s\.raw\)\);\s*setHelperSessions\(hidden\.map\(\(s\) => s\.id\)\);/, "도우미를 숨은 목록 · id 자리에 안 둔다");
+  assert.match(main, /const hidden = listed\.filter\(\(s\) => isHelperSessRow\(s\.raw\)\);\s*setHelperSessions\(hidden\.flatMap\(\(s\) => \[s\.id, s\.logId .*s\.altIds/, "도우미를 숨은 목록 · id 자리에 안 둔다");
   assert.match(main, /data = \{ projects, sessions, hidden,/, "숨은 목록을 셸 데이터에 안 싣는다");
   assert.match(main, /const findSess = \(id: string\): Sess \| undefined => findSessIn\(data\.sessions, id\) \?\? findSessIn\(data\.hidden \?\? \[\], id\);/, "★ 세션 찾기가 숨은 목록을 안 본다(가져오기 창의 세션 화면이 «찾을 수 없어요»)");
   const views = readFileSync(path.join(root, "web/v2/views.ts"), "utf8");

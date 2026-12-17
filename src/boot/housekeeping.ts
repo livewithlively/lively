@@ -34,7 +34,7 @@ import { setupPreviewWsUpgrade } from "../preview/ws-proxy.js";
 import { startTaskScheduler, armTaskDoneHook, armNodeHelloRewatch, armNodeActionDefaults } from "../node/task-scheduler.js";
 import { backfillMarkerSync, backfillSharedGroupWrite } from "../project/project-fs.js";
 import { startScheduler } from "../scheduler/index.js";
-import { forEachTenant } from "../scheduler/tenant-fanout.js";   // #2479 — 주기 정비의 워크스페이스 순회(#2418 기계 재사용)
+import { scheduleSelfHosted } from "../scheduler/system-sweeps.js";   // #2479 — 주기 정비의 워크스페이스 순회(#2418 기계 재사용)
 import { ensureStateDirs, stateRoot } from "../ops/state-dir.js";
 import { roots, sharedRoot } from "../terminal/terminal-sessions.js";
 import { startLogJanitor } from "../ops/log-janitor.js";
@@ -49,6 +49,7 @@ import { sweepAwaitingNotifications } from "../sessions/awaiting-notifier.js"; /
 import { backfillSessionStates } from "../sessions/session-state-backfill.js"; // #1059 F 후속 — 레코드 없는 라이브 세션에 desired-state 미러
 import { ensureSharedCache } from "../ops/build-cache.js";
 import { startBoxWatch } from "../ops/box-watch.js";
+import { traceSessionSweep } from "../ops/gateway-monitor.js";
 import { startCronWatch } from "../ops/cron-watch.js";
 import { startOutboxWatch } from "../ops/outbox-watch.js";
 import { sendBoxAlert, primeAlertCache } from "../ops/alerts.js";
@@ -388,7 +389,10 @@ function startBoxWatchStep(): void {
  *  실패는 삼킨다 — 주기 스윕은 다음 tick 이 재시도한다(종전 각 스윕의 catch 와 같은 시맨틱).
  */
 const perTenant = (job: string, fn: () => Promise<unknown>): Promise<void> =>
-  forEachTenant(job, fn).catch((err) => logger.warn({ err, job }, "정비 스윕 실패(비치명 — 다음 tick 재시도)"));
+  (job === "session-state-backfill" || job === "idle-reap" || job === "awaiting-notify"
+    ? traceSessionSweep(job, () => scheduleSelfHosted(job, fn))
+    : scheduleSelfHosted(job, fn)
+  ).catch((err) => logger.warn({ err, job }, "정비 스윕 실패(비치명 — 다음 tick 재시도)"));
 
 function startBackgroundSweeps(): void {
   setTimeout(() => { void perTenant("embedding-backfill", () => runAutoBackfillSweep()); }, 30_000).unref();
@@ -466,7 +470,7 @@ function startBackgroundSweeps(): void {
     void perTenant("session-state-backfill", () => backfillSessionStates())
       .then(() => perTenant("idle-reap", () => reapIdleSessions()))
       //  ⚠ 압박 축은 순회 **밖**이다(위 머리말) — 스스로 워크스페이스를 돈다.
-      .then(() => reapPressureSessions())
+      .then(() => traceSessionSweep("pressure-reap", () => reapPressureSessions()))
       .catch((err) => logger.warn({ err }, "session-reaper tick 실패"));
   }, 5 * 60_000).unref();
   // #5368 — 디스크가 경고 임계를 넘으면 쉬는 워크트리의 파생물(node_modules · dist …)을 오래 안 쓴 것부터 지운다.

@@ -31,7 +31,7 @@
 //      그 도구는 [설치하고 연결] 이고, 다른 도구를 이을 때 함께 넘기지 않는다(넘기면 Claude Code 를 깔아 버린다).
 //  H. 머리말 상자를 그릴까 — 다 됐다(ok) · 꺼짐(토글이 같은 일) → 안 그린다 / 고칠 것 · 도는 중 · 연결 중 → 그린다
 //  L. 내 컴퓨터 목록 — 모양 아님 → 빈 목록 · id 없는 줄 버림 · 이름 없으면 id · enabled 빠짐 = 끊지 않음(거짓 «끊음» 금지)
-//     줄 표시 — 끊음 > 연결됨 > 꺼져 있음 · 이 PC 는 앱이 아는 연결도 본다 · 꺼진 줄만 «마지막 연결» · 모르는 운영체제는 적지 않음
+//     줄 표시 — 끊음 > 온라인 > 오프라인 · 이 PC 는 앱이 아는 연결도 본다 · 오프라인인 줄만 «마지막 연결» · 모르는 운영체제는 적지 않음
 //     순서 — 이 PC > 연결됨 > 최근 / 지난 시각 — 1분 안 «방금» · 60분 = 1시간 · 24시간 = 1일 · 못 읽음 null
 //  U. 사용량 — available 아님 → null · ok 면 알림 없음 · 임박은 % 를 · 넘음은 남은 유예 또는 «자동화가 멈췄습니다» · 사유는 막는 칸만
 //     막대 — 넘음 가득 · 비율 모름 0 · 0~100 / 유예 글 — 59분 · 1시간 · 1시간 30분
@@ -129,11 +129,16 @@ t("C4·C5 ★ 설정 전 · 미뤄 둠 — 할 일이 남았다 · 설정을 권
   for (const h of [fresh, later]) { assert.equal(h.tone, "todo"); assert.equal(h.action, "setup"); }
   assert.notEqual(fresh.title, later.title);
 });
-t("C6 ★ 다른 워크스페이스에 매여 있다 — 고쳐야 한다 · 그 주소를 말한다", () => {
-  const h = head({ gatewayUrl: "https://other.example.test/ui/" });
-  assert.equal(h.tone, "warn"); assert.equal(h.action, "setup");
-  assert.ok(h.body.includes("other.example.test"), `매인 곳을 말하지 않는다: ${h.body}`);
-  assert.ok(!h.body.includes("https://"), "주소에 프로토콜까지 적는다");
+t("C6 다른 곳에 연결된 PC는 추가 연결이 가능한 앱에서만 연결한다", () => {
+  const other = { gatewayUrl: "https://other.example.test/ui/" };
+  const legacy = head(other);
+  assert.equal(legacy.action, null);
+  assert.match(legacy.title, /업데이트/);
+  const oldCli = head({ ...other, workspaceLink: "available", canLink: false });
+  assert.equal(oldCli.action, "kit-update");
+  const add = head({ ...other, workspaceLink: "available", canLink: true });
+  assert.equal(add.action, "link");
+  assert.match(add.body, /유지/);
 });
 t("C7 도구가 낡았다 — 업데이트를 권한다", () => {
   const h = head({ cli: { found: true, outdated: true, broken: false } });
@@ -152,7 +157,7 @@ t("C11 순서 — 도구 없음 > 설정 전 > 다른 워크스페이스 > 낡�
   const all = { cli: { found: false, outdated: true, broken: false }, setup: { done: false, skipped: false }, gatewayUrl: "https://other.example.test" };
   assert.match(head(all).title, /설치되지/);
   assert.equal(head({ ...all, cli: { found: true, outdated: true, broken: false } }).tone, "todo");                       // 설정 전
-  assert.ok(head({ ...all, cli: { found: true, outdated: true, broken: false }, setup: { done: true, skipped: false } }).body.includes("other.example.test"));
+  assert.equal(head({ ...all, cli: { found: true, outdated: true, broken: false }, setup: { done: true, skipped: false } }).action, null);
   assert.equal(head({ cli: { found: true, outdated: true, broken: false } }).action, "kit-update");
 });
 
@@ -225,14 +230,15 @@ t("L1 ★ 내 컴퓨터 목록 읽기 — 모양이 아니면 빈 목록 · id �
   assert.deepEqual(l.map((x) => [x.id, x.name, x.enabled]), [["a", "A", true], ["b", "b", true], ["c", "c", false]]);
   assert.equal(l[1].online, false); assert.equal(l[1].platform, null);
 });
-t("L2 ★ 줄 표시 — 끊음 > 연결됨 > 꺼져 있음 · 이 PC 는 앱이 아는 연결도 본다 · 꺼진 줄만 마지막 연결", () => {
+t("L2 ★ 줄 표시 — 끊음 > 온라인 > 오프라인 · 이 PC 는 앱이 아는 연결도 본다 · 오프라인인 줄만 마지막 연결", () => {
   const c = (o) => ({ id: "a", name: "A", platform: "win32", enabled: true, online: false, lastSeen: "2026-12-06T12:00:00Z", ...o });
   assert.deepEqual(MY.pcRowView(c({ enabled: false, online: true }), { thisId: null, now: NOW }), { pill: "연결 끊음", tone: "cut", meta: "Windows", isThis: false });
   assert.equal(MY.pcRowView(c({ online: true }), { thisId: null, now: NOW }).tone, "ok");
   assert.equal(MY.pcRowView(c({ online: true }), { thisId: null, now: NOW }).meta, "Windows", "연결된 줄에 마지막 연결을 적는다");
-  assert.deepEqual(MY.pcRowView(c({}), { thisId: null, now: NOW }), { pill: "꺼져 있음", tone: "off", meta: "Windows · 마지막 연결 3일 전", isThis: false });
+  assert.deepEqual(MY.pcRowView(c({}), { thisId: null, now: NOW }), { pill: "오프라인", tone: "off", meta: "Windows · 마지막 연결 3일 전", isThis: false });
   const me = MY.pcRowView(c({}), { thisId: "a", thisConnected: true, now: NOW });
-  assert.equal(me.isThis, true); assert.equal(me.tone, "ok", "이 PC 가 연결됐는데 서버 목록이 늦어 «꺼져 있음» 이라 한다");
+  assert.equal(me.pill, "온라인");
+  assert.equal(me.isThis, true); assert.equal(me.tone, "ok", "이 PC 가 연결됐는데 서버 목록이 늦어 «오프라인» 이라 한다");
   assert.equal(MY.pcRowView(c({ platform: "freebsd", lastSeen: null }), { thisId: null, now: NOW }).meta, "", "모르는 운영체제를 적는다");
   assert.equal(MY.pcRowView(c({ platform: "darwin", online: true }), { thisId: null, now: NOW }).meta, "macOS");
   assert.equal(MY.pcRowView(c({ platform: "linux", online: true }), { thisId: null, now: NOW }).meta, "Linux");
@@ -274,6 +280,34 @@ t("U0 사용량 — 플랜 칸: 없거나 모양이 아니면 null, 예고 중�
   //  #6267 — 요금 화면 주소는 https 만 받는다.
   assert.equal(MY.readUsage(UBASE({ plans_url: "https://lvly.io/plans?ws=a" })).plansUrl, "https://lvly.io/plans?ws=a");
   for (const bad of [undefined, null, "javascript:x", "/plans", 1]) assert.equal(MY.readUsage(UBASE({ plans_url: bad })).plansUrl, null);
+});
+t("U0-AI 사용량 — AI 크레딧 칸(#6493): 옛 계정 서버(칸 없음)는 null · 막을 때만 문장 · 다 쓰면 빨간 점", () => {
+  const m = (o = {}) => ({ used: 3, limit: 20, over: false, warn: false, ...o });
+  const plan = (o = {}) => ({ label: "무료", enforced: true, starts_at: null, resets_at: "2026-12-20T15:00:00.000Z", compute: m(), storage: m({ limit: 5 }), block_compute: false, block_message: null, ...o });
+  const old = MY.readPlan(plan());
+  assert.equal(old.ai, null, "K24 칸이 없으면 0/0 으로 그리지 않는다");
+  assert.equal(old.aiMessage, null);
+  assert.equal(MY.planOver(old), false);
+  const open = MY.readPlan(plan({ ai: { used: 12, limit: 200, over: false, warn: false }, block_ai: false, ai_message: "숨겨야 할 문장" }));
+  assert.deepEqual(open.ai, { used: 12, limit: 200, over: false, warn: false });
+  assert.equal(open.aiMessage, null, "막지 않는데 문장을 그리지 않는다");
+  const done = MY.readPlan(plan({ ai: { used: 200, limit: 200, over: true, warn: false }, block_ai: true, ai_message: "이번 주 AI 크레딧을 다 썼습니다" }));
+  assert.equal(done.aiMessage, "이번 주 AI 크레딧을 다 썼습니다");
+  assert.equal(MY.planOver(done), true, "AI 를 다 썼으면 사용량에 빨간 점");
+  assert.equal(MY.planOver(MY.readPlan(plan({ enforced: false, ai: { used: 999, limit: 200, over: true, warn: false } }))), false, "예고 중에는 점이 없다");
+});
+t("앱 로그인으로 현재 팀의 요금표만 연다. 구 서버와 주소가 다른 경우는 브라우저로 보낸다", () => {
+  const app = "https://app.lvly.io/plans?ws=acme-1";
+  const view = (url) => MY.readUsage(UBASE({ plans_url: "https://lvly.io/plans?ws=acme-1", plans_app_url: url }));
+  assert.equal(view(app).plansAppUrl, app);
+  for (const len of [1, 63]) assert.equal(MY.appPlanPage(view(app), `https://${"a".repeat(len)}.app.lvly.io`), app);
+  for (const origin of ["https://app.lvly.io", "http://a.app.lvly.io", "https://a.other.io", `https://${"a".repeat(64)}.app.lvly.io`]) {
+    assert.equal(MY.appPlanPage(view(app), origin), null);
+  }
+  for (const url of [undefined, "", "/plans", app.replace("app.", "other."), app.replace("acme-1", "other"),
+    app.replace("https:", "http:"), app.replace("plans", "account"), app + "&ws=other", app + "#extra"]) {
+    assert.equal(MY.appPlanPage(view(url), "https://a.app.lvly.io"), null);
+  }
 });
 t("U1 ★ 사용량 읽기 — available 아님 · 모양 아님 → null(탭이 «한도 없음» 을 말한다)", () => {
   for (const bad of [null, {}, { available: false }, { available: true, rows: "x" }]) assert.equal(MY.readUsage(bad), null, JSON.stringify(bad));
@@ -549,6 +583,8 @@ async function PAGE_MAIN() {
   const rows = () => Array.from(host.querySelectorAll(".v2mc-pc"));
   const pillOf = (id) => (host.querySelector(`[data-pc="${id}"] .pill`) || {}).textContent;
   R.w2 = { order: rows().map((r) => r.dataset.pc), thisTag: rows()[0] && !!rows()[0].querySelector(".v2mc-tag"), tagCount: host.querySelectorAll(".v2mc-tag").length,
+    onlinePill: pillOf("pc-this"), offlinePill: pillOf("pc-other"),
+    offlinePower: !!host.querySelector('[data-pc="pc-other"] .v2mc-power'),
     cutPill: pillOf("pc-cut"), menus: host.querySelectorAll("[data-menu]").length, listCalls: api.filter((a) => a[1].startsWith("/api/ui/nodes?")).map((a) => a[1]) };
   // W3 — 이름 바꾸기
   host.querySelector('[data-rename="pc-other"]').click(); await sleep(10);
@@ -679,6 +715,9 @@ t("W2 ★ 목록 — 내 것만 묻는다 · 이 PC 가 맨 위에 하나만 표
   assert.ok(R.w2.listCalls.length >= 1 && R.w2.listCalls.every((u) => /[?&]mine=1\b/.test(u)), `목록을 묻는 길: ${R.w2.listCalls}`);
   assert.deepEqual(R.w2.order, ["pc-this", "pc-other", "pc-cut"]);
   assert.equal(R.w2.thisTag, true); assert.equal(R.w2.tagCount, 1);
+  assert.equal(R.w2.onlinePill, "온라인");
+  assert.equal(R.w2.offlinePill, "오프라인");
+  assert.equal(R.w2.offlinePower, false);
   assert.equal(R.w2.cutPill, "연결 끊음"); assert.equal(R.w2.menus, 3, "이 PC 줄에도 ⋯ 이 있어야 한다");
 });
 t("W3 ★ 이름 바꾸기 — 한 번 · 앞뒤 공백을 걷어 보낸다 · 줄 이름이 바뀌고 입력이 닫힌다", () => {

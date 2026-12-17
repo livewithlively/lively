@@ -140,6 +140,7 @@ export const IPC_WEB = {
   COMPUTER_STATE: "lively-web:computer:state",
   COMPUTER_NODE_START: "lively-web:computer:node-start",
   COMPUTER_NODE_STOP: "lively-web:computer:node-stop",
+  COMPUTER_WORKSPACE: "lively-web:computer:workspace",
   COMPUTER_SET_AUTOLAUNCH: "lively-web:computer:set-autolaunch",
   COMPUTER_SETUP_APPLY: "lively-web:computer:setup-apply",
   COMPUTER_SETUP_SKIP: "lively-web:computer:setup-skip",
@@ -164,6 +165,7 @@ export const IPC_WEB = {
   //     브라우저를 열지 않고 already:true. 도구가 없으면 네이티브 확인 뒤 깔고 잇는다. 취소 · 다시 열기는 COMPUTER_AI_LOGIN_* 를 같이 쓴다(한 번에 하나).
   //     규약: ai-login-local.mjs 의 «이 PC 에 남기는 AI 로그인».
   COMPUTER_AI_PC_LOGIN: "lively-web:computer:ai-pc-login",
+  COMPUTER_AI_PC_LOGOUT: "lively-web:computer:ai-pc-logout",
   COMPUTER_CHANGE: "lively-web:computer:change",
   COMPUTER_PROGRESS: "lively-web:computer:progress",
   OPEN_SETTINGS: "lively-web:open-settings",
@@ -190,7 +192,7 @@ export const IPC_WEB = {
 export const RUN_KINDS = ["setup", "login", "logout", "install", "update", "node-start", "node-stop", "status", "doctor", "setup-cloud"];
 
 /** «이 컴퓨터 설정»(applySetup)만 부르는 작업(#5650) — 토큰을 env 로 받거나 도구를 까는 것이라 RUN_KINDS 와 **섞지 않는다**. */
-export const INTERNAL_KINDS = ["login-token", "install-multi", "work-root-add"];
+export const INTERNAL_KINDS = ["login-token", "install-multi", "work-root-add", "remember-workspace"];
 
 /**
  * 작업 종류 → CLI argv (순수). `--json-events` 는 runCli 가 붙인다.
@@ -298,6 +300,7 @@ export function argvFor(kind, opts, channel = CHANNEL) {
       if (!list.length) throw new Error("연결할 AI 도구를 하나 이상 고르세요.");
       return ["install", "--harness", list.join(","), "--only", "--yes"];
     }
+    case "remember-workspace": return ["on", "--remember", workRootPath(o.path)];
     case "work-root-add": return ["work-root", "add", workRootPath(o.path)];
     // 키트 갱신 — **앱 자신의 자동 업데이트와 다른 축**이다(그건 electron-updater 가 앱 바이너리를 바꾼다).
     case "update": return ["update"];

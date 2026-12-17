@@ -12,6 +12,7 @@
 //  CSS 는 41-agile.css — 모든 이름에 aj- 가 붙는다(h() 가 붙인다). 색은 3판 토큰만.
 /* eslint-disable @typescript-eslint/no-explicit-any, no-var */
 import { api, loadPeopleAvatars, personDisplayName, personFace, state, toast as shellToast } from '../core.js';
+import { scrumSlackControls } from './agile-slack-publish.js';
 import { onPeopleChanged } from '../lib/avatar.js';
 import {
   C_SIM, KPT_SECS, SIM,
@@ -803,6 +804,16 @@ function buildCompose(day?: any) {
   function copyButton(position: string) {
     return h('button', { type: 'button', class: 'chip primary copy ' + position, title: '슬랙에 그대로 붙여 넣을 수 있는 꼴로 복사합니다.', onclick: function () { copyText(scrumText(me, day), scrumHtml(me, day)); } }, h('span', { html: ICON.copy }), '슬랙 형식으로 복사');
   }
+  ctx.slack = scrumSlackControls(day, async function () {
+    if (doc.activeElement && ctx.el.contains(doc.activeElement)) doc.activeElement.blur();
+    await Promise.resolve();
+    for (var attempt = 0; attempt < 3; attempt++) {
+      await Promise.all(Object.keys(pend).map(function (key) { return flush(key); }));
+      await Promise.all(Object.values(chains));
+      if (!Object.keys(pend).length && !Object.keys(flying).length) return;
+    }
+    throw new Error('스크럼을 저장하지 못해 게시를 멈췄습니다. 저장 상태를 확인해 주세요.');
+  });
   ctx.el = h('section', { class: 'card compose scrum-compose', 'aria-label': '스크럼 쓰기' });
   ctx.el.appendChild(h('div', { class: 'c-head' },
     h('div', { class: 'c-tt' },
@@ -810,7 +821,7 @@ function buildCompose(day?: any) {
       h('span', { class: 'c-date' }, isToday ? mdLong(day) : cur ? mdLong(day) + ' · 주말이라 다음 영업일 것을 미리 씁니다.' : '지난 날을 고치고 있습니다.')),
     h('div', { class: 'c-acts' + (cur ? ' copy-only' : '') },
       cur ? null : h('button', { type: 'button', class: 'chip', onclick: function () { editDay(null); } }, dow(t) < 5 ? '오늘로 돌아가기' : '다음 영업일로'),
-      copyButton('copy-head'))));
+      ctx.slack.mount('head', copyButton('copy-head')))));
   // 내 한 주 — 날을 누르면 그날 것을 고친다
   ctx.weekEl = h('div', { class: 'wds', role: 'group', 'aria-label': '내 한 주 — 날을 누르면 그날 스크럼을 고칩니다' });
   ctx.el.appendChild(ctx.weekEl);
@@ -846,9 +857,10 @@ function buildCompose(day?: any) {
   ctx.pv = h('div', { class: 'pv-t pv-r' });
   ctx.pvd = h('details', { class: 'pv' }, h('summary', null, '슬랙에 올릴 글 미리 보기'), ctx.pv);
   ctx.pvd.addEventListener('toggle', function () { renderPreview(ctx); });
-  ctx.el.appendChild(h('div', { class: 'c-foot' }, copyButton('copy-foot'), ctx.pvd, h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
+  ctx.el.appendChild(h('div', { class: 'c-foot' }, ctx.slack.mount('foot', copyButton('copy-foot')), ctx.pvd, h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
     h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, '⇧Enter'), ' 줄 안에서 줄바꿈 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Enter'), ' 끝냄 표시 · ', h('kbd', null, KM + 'Z'), ' 되돌리기 · ', h('kbd', null, KA + '⇧↑↓'), ' 줄 옮기기. 글머리를 우클릭하면 메뉴가 열립니다. 슬랙 스크럼을 통째로 붙여 넣으면 칸에 나눠 담습니다.'))));
   renderReview(ctx);
+  ctx.slack.start();
   return ctx;
 }
 // 슬랙에서 통째로 붙여 넣으면 «직전 영업일 한 일 / 오늘 할 일» 을 알아서 나눈다
@@ -882,21 +894,39 @@ function renderReview(ctx?: any) {
   var today = ctx.plan.get().filter(function (x) { return !x.l; }).map(function (x) { return x.t; });
   function inToday(t?: any) { return today.some(function (u) { return simText(u, t) >= SIM; }); }
   var word = ctx.word;
-  ctx.review.textContent = '';
-  if (!items.length) ctx.review.appendChild(h('p', { class: 'empty' }, mdw(ctx.pd) + '에 적은 계획이 없습니다.'));
+  // Keep the rows above the focused textarea attached while today's text changes.
+  // WKWebView scrolls #aj-main when those rows are removed, even if replaced immediately.
+  var reviewKey = JSON.stringify([ctx.pd, pr && pr.plan, ctx.cur, word]);
+  var rebuild = ctx.reviewKey !== reviewKey;
+  if (rebuild) ctx.review.textContent = '';
+  if (rebuild && !items.length) ctx.review.appendChild(h('p', { class: 'empty' }, mdw(ctx.pd) + '에 적은 계획이 없습니다.'));
   var topN: any = 0, doneN: any = 0, rest: any = [], cur: any = null;
   items.forEach(function (it, i) {
     var carried = !it.l && inToday(it.t);
     if (!it.l) { topN++; if (it.d) doneN++; cur = !it.d && !carried ? { it: it, subs: [] } : null; if (cur) rest.push(cur); }
     else if (cur && !it.d) cur.subs.push(it);
-    var cy: any = null;
+    var row = !rebuild && ctx.review.children[i];
+    var cy: any = row ? row.querySelector('.aj-cy') : null;
+    var carry = function (e) { e.stopPropagation(); if (carried) uncarry(ctx, it); else carryToToday(withSubs(items, i), ctx.pd); };
     if (ctx.cur && !it.l && (!it.d || carried)) {
-      cy = h('button', { type: 'button', class: 'cy' + (carried ? ' on' : ''), 'aria-pressed': String(carried),
-        title: carried ? word + ' 할 일에 있습니다. 누르면 ' + word + ' 할 일에서 뺍니다.' : word + ' 할 일로 이어서 씁니다.',
-        onclick: function (e) { e.stopPropagation(); if (carried) uncarry(ctx, it); else carryToToday(withSubs(items, i), ctx.pd); } },
-        h('span', { html: carried ? ICON.check : ICON.carry }), carried ? word + '로 넘김' : word + '로');
+      var label = carried ? word + '로 넘김' : word + '로';
+      if (!cy) cy = h('button', { type: 'button', class: 'cy' }, h('span'), doc.createTextNode(label));
+      cy.classList.toggle('aj-on', carried);
+      cy.setAttribute('aria-pressed', String(carried));
+      cy.title = carried ? word + ' 할 일에 있습니다. 누르면 ' + word + ' 할 일에서 뺍니다.' : word + ' 할 일로 이어서 씁니다.';
+      cy.onclick = carry;
+      var icon = carried ? ICON.check : ICON.carry;
+      if (cy.firstChild.innerHTML !== icon) cy.firstChild.innerHTML = icon;
+      if (cy.lastChild.textContent !== label) cy.lastChild.textContent = label;
+    } else cy = null;
+    if (row) {
+      row.classList.toggle('aj-carried', carried);
+      var tail = row.lastChild;
+      if (cy && tail !== cy) row.replaceChild(cy, tail);
+      else if (!cy && tail.classList.contains('aj-cy')) row.replaceChild(h('span'), tail);
+      return;
     }
-    var row = h('div', { class: 'rv' + (it.l ? ' l1' : '') + (it.d ? ' done' : '') + (carried ? ' carried' : ''), role: 'listitem', 'data-menu': 'rv', 'data-i': i },
+    row = h('div', { class: 'rv' + (it.l ? ' l1' : '') + (it.d ? ' done' : '') + (carried ? ' carried' : ''), role: 'listitem', 'data-menu': 'rv', 'data-i': i },
       h('button', { type: 'button', class: 'gut cb' + (it.d ? ' on' : ''), role: 'checkbox', 'aria-checked': String(it.d), 'aria-label': (it.d ? '끝냄 취소: ' : '끝냄 표시: ') + it.t, html: ICON.check }),
       h('span', { class: 'rv-t' }, richText(it.t), it.c && !it.l ? h('span', { class: 'carry-badge', title: md(it.c) + '에 처음 계획한 일입니다.', html: ICON.carry + '<span>' + md(it.c) + '</span>' }) : null),
       cy || h('span'));
@@ -911,6 +941,7 @@ function renderReview(ctx?: any) {
     });
     ctx.review.appendChild(row);
   });
+  ctx.reviewKey = reviewKey;
   ctx.revProg.textContent = '';
   if (topN) {
     var pct = Math.round(doneN / topN * 100);
@@ -939,6 +970,7 @@ function editReviewText(ctx: any, i: number, tx: any): void {
   var done = false;
   var finish = function (save: boolean) {
     if (done) return; done = true; ctx.editing = false;
+    ctx.reviewKey = null; // Restore the read row even when Escape/blur saves no change.
     var v = ta.value.replace(/\s+$/, '');
     if (save && v.trim() && v !== it.t) setScrumItemText(S.me.id, ctx.pd, i, v);
     renderReview(ctx);
@@ -1056,7 +1088,7 @@ function seg(label?: any, opts?: any, cur?: any, onPick?: any, cls?: any) {
 function ensureCompose() {
   var slot = $('#aj-composeSlot');
   var day = S.editDay || planDay(), key = S.me.id + '|' + day;
-  if (!compose || compose.key !== key) { compose = buildCompose(day); slot.textContent = ''; slot.appendChild(compose.el); }
+  if (!compose || compose.key !== key) { if (compose) compose.slack.dispose(); compose = buildCompose(day); slot.textContent = ''; slot.appendChild(compose.el); }
   else { if (compose.el.parentNode !== slot) { slot.textContent = ''; slot.appendChild(compose.el); } syncCompose(compose); }
 }
 
@@ -1390,7 +1422,7 @@ function renderWriteSide() {
   var m = S.me.id, day = compose.day, t = todayKey(), w1 = mondayOf(day > t ? t : day), w0 = addDays(w1, -7);
   side.textContent = '';
   var a = weekStats(m, w0), b = weekStats(m, w1);
-  side.appendChild(h('section', { class: 'card scard' }, h('h3', null, '지난주와 견주면', h('span', null, md(w0) + ' – ' + md(addDays(w0, 4)) + ' 대비')),
+  side.appendChild(h('section', { class: 'card scard' }, h('h3', null, '지난주 대비', h('span', null, md(w0) + ' – ' + md(addDays(w0, 4)))),
     h('div', { class: 'kpis' },
       kpi(b.days + '일', '스크럼 쓴 날', b.days - a.days, '일', 1, a.days + '일'),
       kpi(b.rate == null ? null : b.rate + '%', '할 일 끝낸 비율', b.rate != null && a.rate != null ? b.rate - a.rate : null, '%p', 1, a.rate == null ? '–' : a.rate + '%'),
