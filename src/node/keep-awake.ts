@@ -18,14 +18,14 @@
 //     말없이 바꾸는 건 우리가 할 일이 아니다(그건 명시적 동의를 받는 `lively node keepawake --force` 의 몫).
 //  ② **프로세스 수명 한정** — 에이전트가 사는 동안만 억제하고 죽으면 자동 해제된다(시스템 설정 영구 변경 없음).
 //     에이전트가 죽어 있는 동안의 잠자기는 막을 이유도 없다 — 어차피 노드가 안 붙는다.
-//  ③ **AC 전원일 때만** — 배터리로 도는 노트북을 깨워 두면 배터리를 태운다. macOS `caffeinate -s` 는 이 시맨틱이
+//  ③ **기본은 AC 전원일 때만** (소유자가 배터리까지 선택할 수 있다) — 배터리로 도는 노트북을 깨워 두면 배터리를 태운다. macOS `caffeinate -s` 는 이 시맨틱이
 //     명령 자체에 있고(man: "valid only when system is running on AC power"), Windows 는 우리가 전원 상태를
 //     주기적으로 보고 같은 규칙을 흉내낸다(그쪽 API 엔 전원 조건이 없다).
 //  ④ **디스플레이는 재운다** — 화면이 꺼지는 건 막지 않는다(막을 이유가 없고, 사용자가 싫어한다).
 //
 // 못 막는 구멍 — 조용히 실패하지 않고 **상태로 보고**한다(hello.keepAwake → 게이트웨이 → CLI·웹·앱 안내):
 //  · macOS 뚜껑 닫기(clamshell): power assertion 으로 막히지 않는다 → `sudo pmset -a disablesleep 1` 필요.
-//  · 배터리 사용 중: 위 ③ 에 의해 **의도적으로** 안 막는다.
+//  · 배터리 사용 중에는 기본 설정에서 막지 않는다.
 //  · Windows modern standby(S0): ES_SYSTEM_REQUIRED 가 무시될 수 있다 → 전원 옵션 변경 필요.
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -37,14 +37,20 @@ export type KeepAwakeMethod = "caffeinate" | "win-execution-state";
 /** 자동으로는 못 막는 구멍(키) — 사용자에게 무엇을 더 해야 하는지 말하기 위한 목록. */
 export type KeepAwakeGap = "clamshell" | "battery" | "modern-standby";
 
+export type AwakeMode = "off" | "ac" | "always";
+export function isAwakeMode(mode: unknown): mode is AwakeMode {
+  return mode === "off" || mode === "ac" || mode === "always";
+}
+
 export interface KeepAwakeStatus {
+  mode?: AwakeMode; // 구 노드는 선택 기능이 없다
   /** 억제를 실제로 걸었나. false 면 method=null 이고 reason 에 이유가 있다. */
   active: boolean;
   method: KeepAwakeMethod | null;
   /** 이 플랫폼에서 자동으로 막지 못하는 구멍 — 안내(②)의 입력. */
   gaps: KeepAwakeGap[];
   /** active=false 인 이유(미지원 OS·수단 부재). 사람이 읽는 짧은 키. */
-  reason?: "unsupported-platform" | "tool-missing" | "spawn-failed";
+  reason?: "unsupported-platform" | "tool-missing" | "spawn-failed" | "disabled";
 }
 
 export interface KeepAwakeSpec {
@@ -78,20 +84,24 @@ export const WIN_POLL_MS = 60_000;
  *      배터리 클래스가 없으면 데스크톱 = 항상 AC 로 본다.
  *   ④ 본문은 **ASCII 로만** 쓴다 — -EncodedCommand 로 넘기지만, 진단할 때 사람이 콘솔에 붙여 넣어도 안 깨지게.
  */
-export function winKeepAwakeScript(ppid: number, pollMs: number = WIN_POLL_MS): string {
+export function winKeepAwakeScript(ppid: number, pollMs: number = WIN_POLL_MS, includeBattery = false): string {
   const sig = '[DllImport("kernel32.dll", SetLastError=true)] public static extern uint SetThreadExecutionState(uint f);';
   const sleepSec = Math.max(1, Math.round(pollMs / 1000));
   return [
-    "$ErrorActionPreference='SilentlyContinue'",
+    "$ErrorActionPreference='Stop'",
     `$api=Add-Type -MemberDefinition '${sig}' -Name KeepAwake -Namespace Lively -PassThru`,
     `$ON=[uint32]${WIN_STATE_ON}`,
     `$OFF=[uint32]${WIN_STATE_OFF}`,
+    "$reported=$false",
     "try{",
     "while($true){",
     `if(-not (Get-Process -Id ${ppid} -ErrorAction SilentlyContinue)){break}`,
-    "$b=@(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)",
-    "$onBattery=($b.Count -gt 0) -and (@($b | Where-Object {$_.BatteryStatus -eq 1}).Count -gt 0)",
-    "if($onBattery){[void]$api::SetThreadExecutionState($OFF)}else{[void]$api::SetThreadExecutionState($ON)}",
+    ...(includeBattery ? ["if($api::SetThreadExecutionState($ON) -eq 0){throw 'Power request failed'}"] : [
+      "$b=@(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)",
+      "$onBattery=($b.Count -gt 0) -and (@($b | Where-Object {$_.BatteryStatus -eq 1}).Count -gt 0)",
+      "if($onBattery){[void]$api::SetThreadExecutionState($OFF)}else{[void]$api::SetThreadExecutionState($ON)}",
+    ]),
+    "if(-not $reported){[Console]::WriteLine('ready');$reported=$true}",
     `Start-Sleep -Seconds ${sleepSec}`,
     "}",
     "}finally{[void]$api::SetThreadExecutionState($OFF)}",
@@ -115,25 +125,27 @@ export function winPowerShellBin(env: NodeJS.ProcessEnv = process.env): string {
 export function keepAwakeSpec(
   platform: NodeJS.Platform,
   ppid: number,
-  deps: { exists?: (p: string) => boolean; env?: NodeJS.ProcessEnv } = {},
+  deps: { includeBattery?: boolean; exists?: (p: string) => boolean; env?: NodeJS.ProcessEnv } = {},
 ): KeepAwakeSpec | null {
   const exists = deps.exists ?? existsSync;
   if (platform === "darwin") {
     // `-s` = 시스템 잠자기 방지(AC 전원에서만 유효 — 계약 ③ 이 명령 자체에 들어 있다).
+    // 배터리까지 선택했을 때만 유휴 잠자기를 전원과 무관하게 막는 -i 를 더한다.
     // `-w` = 그 pid 가 끝날 때까지만. 디스플레이 잠자기(`-d`)는 **일부러 안 건다**(계약 ④).
     const bin = "/usr/bin/caffeinate";
     if (!exists(bin)) return null;   // macOS 기본 동봉이라 사실상 없지만, 없으면 exec 실패로 에이전트를 죽일 수 없다
+    if (deps.includeBattery) return { cmd: bin, args: ["-i", "-s", "-w", String(ppid)], method: "caffeinate", gaps: ["clamshell"] };
     return { cmd: bin, args: ["-s", "-w", String(ppid)], method: "caffeinate", gaps: ["clamshell", "battery"] };
   }
   if (platform === "win32") {
     // -EncodedCommand(UTF-16LE base64) — 인용 지옥을 통째로 피한다. 스크립트에 큰따옴표·괄호가 있어
     //  평문으로 넘기면 cmd/Node 의 인자 이스케이프와 겹쳐 아주 깨지기 쉽다(#1541 에서 .cmd 로 겪은 부류).
-    const b64 = Buffer.from(winKeepAwakeScript(ppid), "utf16le").toString("base64");
+    const b64 = Buffer.from(winKeepAwakeScript(ppid, WIN_POLL_MS, deps.includeBattery), "utf16le").toString("base64");
     return {
       cmd: winPowerShellBin(deps.env),
       args: ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", b64],
       method: "win-execution-state",
-      gaps: ["modern-standby", "battery"],
+      gaps: deps.includeBattery ? ["modern-standby"] : ["modern-standby", "battery"],
     };
   }
   // linux — 서버는 애초에 잠들지 않고, 데스크톱 리눅스 노드는 아직 실사용이 없다. 억제를 흉내내느니
@@ -143,6 +155,7 @@ export function keepAwakeSpec(
 
 export interface KeepAwakeHandle {
   status: KeepAwakeStatus;
+  ready?: Promise<void>;
   /** 억제 해제(에이전트 종료 경로). 자식이 이미 죽었으면 무해. */
   stop(): void;
 }
@@ -154,6 +167,8 @@ export interface KeepAwakeHandle {
  */
 export function startKeepAwake(
   opts: {
+    mode?: AwakeMode;
+    onFailure?: () => void;
     platform?: NodeJS.Platform;
     ppid?: number;
     spawnFn?: typeof spawn;
@@ -167,29 +182,52 @@ export function startKeepAwake(
   const spawnFn = opts.spawnFn ?? spawn;
   const log = opts.onLog ?? (() => { /* noop */ });
 
-  const spec = keepAwakeSpec(platform, ppid, { exists: opts.exists, env: opts.env });
+  const mode = opts.mode ?? "ac";
+  if (mode === "off") {
+    return { status: { mode, active: false, method: null, gaps: [], reason: "disabled" }, stop() {} };
+  }
+  const spec = keepAwakeSpec(platform, ppid, { includeBattery: mode === "always", exists: opts.exists, env: opts.env });
   if (!spec) {
     const reason: KeepAwakeStatus["reason"] = platform === "darwin" ? "tool-missing" : "unsupported-platform";
     log("info", "잠자기 억제 미적용", { platform, reason });
-    return { status: { active: false, method: null, gaps: [], reason }, stop: () => { /* noop */ } };
+    return { status: { active: false, method: null, gaps: [], reason, mode }, stop: () => { /* noop */ } };
   }
 
+  const status: KeepAwakeStatus = { mode, active: true, method: spec.method, gaps: spec.gaps };
+  let stopped = false;
+  // 설정 요청은 Mac의 프로세스 시작, Windows의 첫 전원 상태 처리까지 기다린다.
+  let finish!: () => void;
+  const ready = new Promise<void>((resolve) => { finish = resolve; });
+  function failed(): void {
+    if (stopped || !status.active) return;
+    Object.assign(status, { active: false, method: null, reason: "spawn-failed" });
+    finish();
+    opts.onFailure?.();
+  }
   let child: ChildProcess | null = null;
   try {
     // stdio 무시 · unref — 이 자식이 에이전트의 이벤트 루프를 잡으면 안 된다(에이전트 종료를 막는다).
     //  detached 는 쓰지 않는다: 부모가 정상 종료하면 같이 사라지는 편이 낫고, 강제 종료(SIGKILL) 케이스는
     //  자식 자신의 pid 감시(caffeinate -w · PowerShell 폴링)가 처리한다.
-    child = spawnFn(spec.cmd, spec.args, { stdio: "ignore", windowsHide: true });
+    child = spawnFn(spec.cmd, spec.args, { stdio: ["ignore", platform === "win32" ? "pipe" : "ignore", "ignore"], windowsHide: true });
     child.unref();
+    if (platform === "win32") {
+      child.stdout?.once("data", () => finish());
+      const timeout = setTimeout(() => { failed(); child?.kill(); }, 10_000);
+      timeout.unref();
+      void ready.then(() => clearTimeout(timeout));
+    } else child.on("spawn", finish);
+    child.on("exit", failed);
+    child.on("error", failed);
     child.on("error", (err: Error) => log("warn", "잠자기 억제 프로세스 오류(비치명)", { err: err?.message }));
   } catch (err) {
     log("warn", "잠자기 억제 기동 실패(비치명)", { err: (err as Error)?.message, cmd: spec.cmd });
-    return { status: { active: false, method: null, gaps: spec.gaps, reason: "spawn-failed" }, stop: () => { /* noop */ } };
+    return { status: { mode, active: false, method: null, gaps: spec.gaps, reason: "spawn-failed" }, stop: () => { /* noop */ } };
   }
 
-  log("info", "잠자기 억제 시작 — 이 PC 는 전원 연결 상태에서 자지 않는다", { method: spec.method, gaps: spec.gaps });
+  log("info", "잠자기 방지 시작", { mode, method: spec.method, gaps: spec.gaps });
   return {
-    status: { active: true, method: spec.method, gaps: spec.gaps },
-    stop: () => { try { child?.kill(); } catch { /* 이미 죽었으면 무해 */ } },
+    status, ready,
+    stop: () => { stopped = true; finish(); try { child?.kill(); } catch { /* 이미 죽었으면 무해 */ } },
   };
 }
