@@ -204,7 +204,7 @@ async function PAGE_MAIN() {
     fs: {}, fsDel: [],
   });
   let srv = base();
-  const W = "/api/ui/me/welcome", ST = "/api/ui/org/connect-status";
+  const W = "/api/ui/me/welcome", ST = "/api/ui/org/connect-status", GC = "/api/ui/org/github/collect";
   window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
@@ -242,7 +242,28 @@ async function PAGE_MAIN() {
     //   srv.loginState 는 그 답을 통째로 정한다(이미 로그인된 사람의 다시 로그인 — loggedIn 은 처음부터 참이다).
     if (p === "/api/ui/me/ai-login/state" && srv.loginState) return J(srv.loginState);
     if (p === "/api/ui/me/ai-login/state" && srv.loginFail) return J({ step: "failed", error: srv.loginFail });
-    if (p === ST) return J({ prereq: { vault_ready: true, callback_url: null }, can_collect: true, gateway_url: null, apps: srv.apps });
+    if (p === ST) return J({ prereq: { vault_ready: true, callback_url: null }, can_collect: srv.canCollect ?? true, gateway_url: null, apps: srv.apps });
+    if (p === "/api/ui/me/credentials" && srv.credentials) return J({ credentials: srv.credentials });
+    if (p === GC && srv.githubCollection) {
+      if (!post) return J(srv.githubCollection);
+      if (srv.failGitHubSave) { srv.failGitHubSave = false; return J({ error: "잠시 뒤 다시 시도해 주세요." }, 503); }
+      if (srv.githubSaveDelay) await sleep(srv.githubSaveDelay);
+      const next = JSON.parse(init.body);
+      if (next.scope?.repos === "archive") return J({ ok: false, needs_scope: true, message: "저장소를 소유자/저장소 형식으로 입력해 주세요." });
+      srv.githubCollection = { ...srv.githubCollection, ...next };
+      const github = APP("github", "깃허브", srv.githubCollection.enabled ? "collecting" : "set_scope");
+      if (srv.githubCollection.enabled) github.routes.push({ kind: "token", state: "set_scope" });
+      srv.apps = [github];
+      return J({ ok: true });
+    }
+    if (srv.personalRepo) {
+      if (p === GC + "/options") return J({ key: "repos", unit: "저장소", host: "github.com", can_register: true,
+        can_collect: true, options: [{ id: "solo/diary", label: "solo/diary", hint: "비공개", default_branch: "work" }] });
+      if (p === "/api/ui/repos") return J({ repos: [], can_register: true, domainmapRepos: [] });
+      if (p === "/api/ui/domainmap/repo/create" && post) return J({ id: 17 });
+    }
+    if (p === GC + "/options" && srv.githubCollection) return J({ key: "repos", unit: "저장소", emptyMeansAll: true,
+      options: srv.noRepoOptions ? [] : [{ id: "acme/web", label: "acme/web" }, { id: "acme/docs", label: "acme/docs" }] });
     if (p === "/api/ui/repos") return J({ repos: srv.repos });
     //  개인 폴더 uploads/ — 올린 파일 창이 읽고 지운다. 지우면 목록에서도 빠진다.
     if (p === "/api/ui/terminal/browse") {
@@ -524,6 +545,104 @@ async function PAGE_MAIN() {
     await press(q(".cnh-sel-manual"), 400);
     web.way = q(".cnh-detail")?.dataset.way ?? null;
     srv = base(); return { one, two, back, opened, viaHash, web };
+  });
+  await step("github-collection-settings", async () => {
+    const md = () => ({
+      title: q(".cnh-page .v2-title")?.textContent, scopeOpen: q("#cn-collect-sect")?.open === true,
+      optionCount: qa(".cn-pick-list input").length, focused: document.activeElement?.id === "cn-tool", sheet: vis(".cnh-sheet"),
+      hasSwitch: !!q('#cn-tool input[aria-label="자료 가져오기"]'),
+    });
+    const D = mkDrive();
+    const setup = { ...base(), apps: [APP("github", "깃허브", "set_scope")], credentials: [{ kind: "github_pat", has_secret: true }],
+      githubCollection: { enabled: false, scope: {} } };
+    srv = { ...setup, repos: [] };
+    await mount("normal", { drive: D, admin: true });
+    const cardCopy = tile("code:github").querySelector(".cnh-tile-s").textContent;
+    await press(tile("code:github"), 300);
+    const fromTile = { ...md(), starts: D.start.length, browsers: D.browser.length };
+
+    const D2 = mkDrive();
+    srv = { ...setup, failGitHubSave: true };
+    const before = posts(GC).length;
+    await mount("normal", { drive: D2 });
+    const action = q('.cnh-attn[data-key="code:github"] button');
+    const actionCopy = action?.textContent;
+    if (action) await press(action, 300);
+    const fromNotice = md();
+    const choices = qa(".cn-pick-list input");
+    if (choices.length) await press(choices[1]);
+    const writesBeforeEnable = posts(GC).length - before;
+    const save = q(".cn-pick-ft button");
+    if (save) await press(save, 400);
+    const canRetry = !!choices[1]?.checked && !!save?.isConnected && !save.disabled && !q('#cn-tool input[aria-label="자료 가져오기"]');
+    if (canRetry) await press(save, 400);
+    const enabled = q('#cn-tool input[aria-label="자료 가져오기"]')?.checked === true;
+    const keptScopeOpen = q("#cn-collect-sect")?.open === true;
+    const focusedAfterEnable = document.activeElement?.id === "cn-tool";
+    const headingAfterEnable = q("#cn-tool h3")?.textContent;
+    if (vis(".cnh-page")) await press(q(".cnh-page-back"));
+    const noticeRemains = !!q('.cnh-attn[data-key="code:github"]');
+    srv = base();
+    return { cardCopy, actionCopy, fromTile, fromNotice, writesBeforeEnable, canRetry, enabled, keptScopeOpen, focusedAfterEnable, headingAfterEnable, noticeRemains,
+      starts: D2.start.length, browsers: D2.browser.length, changes: posts(GC).slice(before) };
+  });
+  await step("github-personal-code-only", async () => {
+    const create = "/api/ui/domainmap/repo/create";
+    const before = posts(GC).length, added = posts(create).length;
+    srv = { ...base(), apps: [APP("github", "깃허브", "set_scope")], credentials: [{ kind: "github_pat", has_secret: true }],
+      githubCollection: { me_connected: true, enabled: false, scope: {} }, personalRepo: true };
+    const drive = mkDrive();
+    await mount("normal", { drive, admin: true });
+    await press(tile("code:github"), 300);
+    await press(q("#cn-tool .rc-entry button"), 250);
+    await press(document.querySelector('.rc-row input[aria-label="solo/diary 코드 작업"]'));
+    await press(document.querySelector(".rc-actions .btn-primary"), 400);
+    srv = base();
+    return { collection: posts(GC).slice(before), registered: posts(create).slice(added), logins: drive.browser.length };
+  });
+  await step("github-collection-scope-input", async () => {
+    const baseApp = { ...base(), apps: [APP("github", "깃허브", "set_scope")], credentials: [{ kind: "github_pat", has_secret: true }], repos: [] };
+    srv = { ...baseApp, githubCollection: { enabled: false, scope: { repos: "acme/archive" } } };
+    const before = posts(GC).length;
+    await mount("normal", { pane: "github" });
+    const input = q(".cn-scope-in");
+    const saved = input?.value;
+    let invalid = null;
+    if (input) {
+      input.value = "archive";
+      await press(q(".cn-scope-row button"));
+      invalid = { feedback: toasts(), kept: q(".cn-scope-in")?.value, enabled: srv.githubCollection.enabled };
+      input.value = saved;
+    }
+    if (q(".cn-scope-row button")) await press(q(".cn-scope-row button"), 300);
+    const savedAfterEnable = q(".cn-scope-in")?.value;
+
+    srv = { ...baseApp, noRepoOptions: true, githubCollection: { enabled: false, scope: {} } };
+    await mount("normal", { pane: "github" });
+    const all = q(".cn-scope-row button")?.textContent;
+    const privateNote = q(".cn-pick .cn-set-hint")?.textContent;
+    if (q(".cn-scope-row button")) await press(q(".cn-scope-row button"), 300);
+    srv = base();
+    return { saved, savedAfterEnable, invalid, all, privateNote, changes: posts(GC).slice(before) };
+  });
+  await step("github-collection-return", async () => {
+    srv = { ...base(), apps: [APP("github", "깃허브", "set_scope")], credentials: [{ kind: "github_pat", has_secret: true }],
+      githubCollection: { enabled: false, scope: {} }, githubSaveDelay: 350 };
+    const D = mkDrive();
+    const before = posts(GC).length;
+    await mount("normal", { drive: D });
+    await press(tile("code:github"), 200);
+    if (!q(".cn-pick-ft button")) return null;
+    await press(qa(".cn-pick-list input")[0]);
+    await press(q(".cn-pick-ft button"), 30);
+    await press(q(".cnh-page-back"), 500);
+    const enabled = tile("code:github").dataset.state;
+    await press(tile("code:github"), 200);
+    await press(q('#cn-tool input[aria-label="자료 가져오기"]'), 500);
+    await press(q(".cnh-page-back"));
+    const disabled = !!q('.cnh-attn[data-key="code:github"]');
+    srv = base();
+    return { enabled, disabled, changes: posts(GC).slice(before) };
   });
   //  (#5999 · 2026-12-12 상민 «진행상황 및 사용자에게 주는 메세지가 있으면 그거 보여주고 필요시 사용자가 말걸고») 도우미의 말 —
   //   창이 대화 전체 대신 도우미가 사람에게 한 마지막 말 하나를 보이고, 그 말로 턴을 끝냈으면 «답을 기다려요»(사람 차례), 말 걸기는 이번 차례의 세션으로.
@@ -2311,6 +2430,38 @@ t("P3 ★ AI 0 — [나중에 할게요](주 아님) · AI 칸 먼저 · 팀이 
 });
 t("P4 ★ 평소 주소 · 처음 설정이 남은 사람 — 같은 띠가 선다", () => assert.deepEqual(got("p4").welcome, got("p2").welcome));
 t("P5 관리자 — 데이터베이스 칸도 같은 페이지에(이름표 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], ["코드 · 데이터베이스", ["all", "work", "code", "db"]]));
+t("연결된 깃허브의 타일을 누르면 수집 설정이 열리고 도우미가 시작하지 않는다", () => {
+  const r = got("github-collection-settings");
+  assert.deepEqual(r.fromTile, { title: "GitHub", scopeOpen: true, optionCount: 2, focused: true, sheet: false, hasSwitch: false, starts: 0, browsers: 0 });
+  assert.equal(r.cardCopy, "연결됨 · 수집 꺼짐");
+});
+t("등록된 코드 저장소가 있어도 꺼진 수집을 알리고 선택한 저장소로만 켠다", () => {
+  const r = got("github-collection-settings");
+  assert.equal(r.actionCopy, "수집 설정");
+  assert.deepEqual(r.fromNotice, { title: "GitHub", scopeOpen: true, optionCount: 2, focused: true, sheet: false, hasSwitch: false });
+  assert.deepEqual([r.starts, r.browsers, r.writesBeforeEnable], [0, 0, 0]);
+  assert.equal(r.canRetry, true);
+  assert.deepEqual(r.changes, [{ enabled: true, scope: { repos: "acme/docs" } }, { enabled: true, scope: { repos: "acme/docs" } }]);
+  assert.deepEqual([r.enabled, r.keptScopeOpen, r.focusedAfterEnable, r.noticeRemains], [true, true, true, false]);
+  assert.equal(r.headingAfterEnable, "켜고 끄기");
+});
+t("연결된 개인 계정에서 코드 작업만 선택하면 다시 로그인하거나 수집을 켜지 않고 저장소를 등록한다", () => {
+  assert.deepEqual(got("github-personal-code-only"), { collection: [], logins: 0,
+    registered: [{ name: "diary", git_url: "https://github.com/solo/diary.git", default_branch: "work" }] });
+});
+t("목록에서 저장한 범위를 못 찾으면 입력란에 범위를 유지하고, 전체 범위는 명시해서 켠다", () => {
+  const r = got("github-collection-scope-input");
+  assert.deepEqual([r.saved, r.savedAfterEnable], ["acme/archive", "acme/archive"]);
+  assert.deepEqual([r.invalid.kept, r.invalid.enabled], ["archive", false]);
+  assert.match(r.invalid.feedback, /소유자\/저장소/);
+  assert.equal(r.all, "전체 저장소 수집 켜기");
+  assert.match(r.privateNote, /비공개 저장소/);
+  assert.deepEqual(r.changes, [{ enabled: true, scope: { repos: "archive" } }, { enabled: true, scope: { repos: "acme/archive" } }, { enabled: true, scope: { repos: "" } }]);
+});
+t("저장 중 목록으로 돌아가거나 수집을 끄면 깃허브 카드 상태가 갱신된다", () => {
+  assert.deepEqual(got("github-collection-return"), { enabled: "ok", disabled: true,
+    changes: [{ enabled: true, scope: { repos: "acme/web" } }, { enabled: false }] });
+});
 
 //  원준 2026-12-11 — [나중에 할게요] 를 누르기 전까지 셸은 잠기고(firstRun), 누르면 가운데 확인 창 하나: 아직 안 끝났다 · 이 안내로 못 돌아온다.
 t("F1 ★ [나중에 할게요] → 가운데 확인 창([계속하기]면 그대로) → [끝내기]로 끝내고 곧바로 홈(영상 없음) · 잠금 풀림", () => {

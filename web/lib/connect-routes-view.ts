@@ -57,6 +57,8 @@ export interface RowView {
   /** 다음 걸음 글(없으면 null — 줄 끝의 «›» 만). 줄 전체가 그 앱 상세로 가고, 걸음은 상세의 «연결하는 길» 이 이끈다. */
   button: string | null;
   bucket: RowBucket;
+  /** 연결은 끝났고 사용자가 수집을 켤 수 있다. */
+  collectionOff?: true;
   /** 권하는 길보다 앞의 막힌 길 — 한 줄(없으면 null). «더 좋은 길이 왜 아닌가» 를 말한다. */
   blockedNote: string | null;
 }
@@ -242,7 +244,7 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
     case 'connected':
       return { blockedNote, word: `${name}로 연결됨`, button: null, bucket: 'on' };
     case 'set_scope':
-      return { blockedNote, word: '연결됨 — 무엇을 모을지만 정하면 돼요', button: '범위 정하기', bucket: 'half' };
+      return { blockedNote, word: '연결됨 · 수집 꺼짐', button: '수집 설정', bucket: 'half', collectionOff: true };
     case 'reconnect':
       return { blockedNote, word: `${name} — 다시 로그인이 필요해요`, button: '다시 연결', bucket: 'half' };
     case 'register': {
@@ -329,7 +331,7 @@ export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_
   switch (r.state) {
     case 'collecting': return r.stalled ? '자동 수집이 멈췄어요 — 같은 실패가 이어져 자동으로 껐어요.' : '모으고 있어요.';
     case 'connected': return `Claude 에 ${aiName(r, L)} 커넥터가 연결돼 있어요.`;
-    case 'set_scope': return '연결됐어요. 무엇을 모을지 정하면 시작해요.';
+    case 'set_scope': return '수집이 꺼져 있어요.';
     case 'reconnect': return r.kind === 'ai' ? `Claude 에서 ${aiName(r, L)} 커넥터에 다시 로그인해야 해요.` : '다시 로그인해야 해요.';
     case 'register': {
       const g = a.registration;

@@ -489,8 +489,19 @@ t("CA2 깃허브 줄 — 등록된 저장소가 있어도 개인 연결 상태�
   const a = need().hubTiles(IN({ apps: [GH("off", "아직 연결 전", false)], repos: REPOS })).code[0];
   assert.deepEqual([a.tone, a.linked, a.word], ["off", false, "아직 연결 전 · 등록 1개"]);
   assert.equal(need().pickable(a), true);
+  assert.equal(need().hubCounts({ ai: [], apps: [], code: [a], db: [] }).data, 0);
   const b = need().hubTiles(IN({ apps: [GH("half", "연결됨 — 무엇을 모을지만 정하면 돼요", true)], repos: [] })).code[0];
   assert.deepEqual([b.tone, b.linked, need().pickable(b)], ["half", true, false]);
+});
+t("CA2a 등록된 저장소 수와 관계없이 꺼진 수집을 설정할 수 있다", () => {
+  const app = { ...GH("half", "연결됨 · 수집 꺼짐", true), act: "수집 설정", collectionOff: true };
+  for (const repos of [[], REPOS]) {
+    const groups = need().hubTiles(IN({ apps: [app], repos }));
+    const b = groups.code[0];
+    assert.deepEqual([b.linked, need().pickable(b), need().needsFix(b)], [true, false, true]);
+    assert.equal(need().hubCounts({ ...groups, code: [b], db: [] }).data, repos.length ? 1 : 0);
+    assert.deepEqual(need().tileFace(b, { run: null, picked: false }), { state: "fix", mark: "fix", sub: app.word, act: app.act });
+  }
 });
 t("깃허브 앱은 저장소를 고르기 전까지 자동으로 수집하지 않는다", () => {
   const tile = need().hubTiles(IN({ apps: [{ ...GH("off", "연결 전", false), direct: true }], repos: REPOS })).code[0];
@@ -908,7 +919,7 @@ t("K2 ★ 칸의 얼굴 — 연결 전은 체크칸(고르면 sel) · 연결됨�
   assert.deepEqual(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).mark, "check");
   assert.equal(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).state, "sel");
   assert.equal(need().tileFace(T({ tone: "on", word: "연결됨" }), { run: "doing", picked: false }).state, "ok", "★ 연결됐는데 가져오는 중으로 보인다");
-  assert.deepEqual(need().tileFace(T({ tone: "half", word: "무엇을 모을지 정하면 돼요", linked: true }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "모을 범위만 정하면 돼요", act: "범위 정하기" });
+  assert.deepEqual(need().tileFace(T({ tone: "half", word: "연결됨 · 수집 꺼짐", act: "수집 설정", collectionOff: true, linked: true }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "연결됨 · 수집 꺼짐", act: "수집 설정" });
   //  #6065 시안 — 손볼 칸의 말은 짧게, 로그인이 풀린 칸의 단추는 [다시 로그인]
   assert.deepEqual(need().tileFace(T({ tone: "half", word: "다시 로그인해 주세요", linked: true, act: "다시 연결" }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "다시 로그인이 필요해요", act: "다시 로그인" });
   assert.equal(need().tileFace(T({ tone: "half", word: "자동 수집이 멈췄습니다", linked: true }), { run: null, picked: false }).sub, "자동 수집이 멈췄어요");
