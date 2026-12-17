@@ -1752,13 +1752,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (!await (live ? confirmSessionTrashLive({ title: `「${name}」${eulReul(name)} 멈추고 휴지통으로 보낼까요?` })
       : confirmSessionTrash({ title: `「${name}」${eulReul(name)} 휴지통으로 보낼까요?` }))) return;
     try {
-      const ids = sessionNames({ id: target.id, logId: target.logId || null });
-      let r = await sessionTrashOp('trash', ids, live ? { stopLive: true } : {});
+      let r = await sessionTrashOp('trash', sessionNames({ id: target.id, logId: target.logId || null }), live ? { stopLive: true } : {});
       //  화면은 끝난 세션으로 알았는데 서버는 돈다고 한다(목록이 한 박자 늦다) — 사이드바와 같이 그 자리에서 멈출지 묻고 다시 보낸다.
       //   꺼진 컴퓨터라 멈출 수 없는 세션은 서버가 받지 않고 이유를 돌려준다(session-trash-ops liveTrashRefusal) — 그 이유를 그대로 말한다.
       if (!live && !r.done.length && r.skipped.some((x) => /돌고 있는/.test(x.why || ''))) {
         if (!await confirmSessionTrashLive({ title: `「${name}」${eulReul(name)} 멈추고 휴지통으로 보낼까요?` })) return;
-        r = await sessionTrashOp('trash', ids, { stopLive: true });
+        r = await sessionTrashOp('trash', sessionNames({ id: target.id, logId: target.logId || null }), { stopLive: true });
       }
       if (!r.done.length) { toast(r.skipped[0]?.why || '휴지통으로 보내지 못했습니다.'); return; }
       toast('휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요');
