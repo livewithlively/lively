@@ -200,6 +200,10 @@ jobs:
       #  실패 수집·병렬·느린 파일 보고도 리눅스와 같은 규칙으로 따라온다.
       - name: kit·desktop 테스트 (윈도우 · 공통 러너)
         run: node scripts/run-tests.mjs --scope=kit,desktop --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: 워크스페이스별 윈도우 터미널과 노드 종료 확인
+        if: matrix.shard == 1
+        timeout-minutes: 3
+        run: node scripts/windows-workspace.ci.mjs
 
   # ── 윈도우 — 설치 도우미 · HKCU 왕복. 시험 조각과 나란히 돈다(서로 기다리지 않는다).
   test-windows-installer:

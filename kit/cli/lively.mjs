@@ -2033,7 +2033,6 @@ async function addWorkspace(opts) {
     die("이 컴퓨터에 다른 계정이 연결되어 있습니다. 먼저 로그아웃해 주세요.", 2);
   const name = String(process.env.LIVELY_LINK_NAME || "").replace(/[\r\n]/g, " ").slice(0, 120);
   const link = links.find(l => l.gateway === gw) || make(gw, name, !links.length && !replaceAccount);
-  if (!link.original && WIN) die("윈도우에서는 아직 두 워크스페이스의 터미널을 동시에 사용할 수 없습니다.", 2);
   if (!links.includes(link)) links.push(link);
   if (name) link.name = name;
   link.active = true;

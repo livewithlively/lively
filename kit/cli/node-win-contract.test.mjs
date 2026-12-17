@@ -239,7 +239,9 @@ t('N2 ★ 프로세스 프로브가 남의 Node 를 세지 않는다(커맨드�
   const win = nodeProcProbe('win32');
   assert.equal(win.cmd, 'powershell');
   const script = win.args.join(' ');
-  assert.ok(script.includes('node-agent*agent.mjs'), script);
+  assert.ok(script.includes("[regex]::Escape('"), script);
+  assert.ok(script.includes("\\.lively\\node-agent\\agent.mjs'"), script);
+  assert.ok(!script.includes("-like"), "다른 워크스페이스 노드까지 찾지 않는다");
   assert.ok(!/tasklist/i.test(script), 'tasklist /IM node.exe 는 사용자의 다른 Node 까지 센다');
   const probe = nodeProcProbe('linux');
   assert.equal(probe.cmd, 'pgrep');
