@@ -38,12 +38,14 @@ const addresses = [
   ui + 'k/test-note', 'https://gw.test/ui/index.html#/k/s', ui + 'f?root=shared&path=test.pdf', ui + 'projects2/p/123?tab=files',
   ui + 'k/%ED%95%9C%EA%B8%80', ui + 'f?root=shared&path=project%2F1%2F%ED%95%9C%2C%28a%29.pdf',
   'https://gw.test/preview/p6460/ui/?shell=classic#/k/a',
+  ui + "k/O'Reilly", ui + "f?root=shared&path=O'Reilly.pdf", ui + 'k/slug-', ui + 'k/version~',
 ];
 for (const url of addresses) {
   t('한국어 문장 속 링크의 밑줄과 클릭은 주소 끝에서 멈춘다 ' + url, () => {
     for (const [before, after] of [
       ['(', ')에서'], ['', '에서'], ['「', '」'], ['', ',다음'], ['', '·다음'], ['（', '）'],
       ['(', ')'], ['(', ') 에서'], ['(', ').'], ['', '.'], ['', ' 에서'], ['', ', 다음'], ['링크: ', ''],
+      ['', ',다음2개'], ['', '에서,다음'], ['', '으로부터'], ['', '입니다'], ["'", "'에서"], ["'", "'."], ["('", "')"],
       ['(', '에서)'], ['', '.다음'], ['', '을'], ['', '에\u0000서\u0000'], ['', '·\u0000다\u0000음\u0000'],
     ]) {
       const line = before + url + after;
@@ -55,8 +57,11 @@ for (const url of addresses) {
         { url, startRow: 0, startCol: before.length, endRow: 0, endCol: end },
       ], line);
     }
-    const rows = [url.slice(0, 32), url.slice(32) + '에\u0000서\u0000'];
-    assert.equal(urlAtCell(rows, [false, true], 1, 0, 32), url);
+    for (const width of [23, 32, 40]) {
+      if (url.length <= width) continue;
+      const rows = (url + '에\u0000서\u0000').match(new RegExp('.{1,' + width + '}', 'g'));
+      assert.equal(urlAtCell(rows, rows.map((_, i) => i > 0), 1, 0, width), url);
+    }
   });
 }
 
@@ -66,6 +71,11 @@ t('붙어 있는 두 링크를 따로 연다', () => {
   assert.deepEqual(urlMatches(first + ',다음에(' + second + ')').map(m => m.url), [first, second]);
   for (const sep of [',', '·', '·\u0000']) {
     const a = addresses[0], b = addresses[3];
+    const quoted = "'" + b + "'" + sep + "'" + second + "'";
+    assert.deepEqual(urlMatches(quoted).map(m => m.url), [b, second]);
+    assert.equal(urlAtColumn(quoted, 1), b);
+    assert.equal(urlAtColumn(quoted, quoted.lastIndexOf(second)), second);
+    assert.equal(urlAtColumn("'" + b + "'에서,다음", 1), b);
     const line = a + sep + b;
     assert.deepEqual(urlMatches(line).map(m => m.url), [a, b]);
     assert.equal(urlAtColumn(line, a.length + sep.length), b);
@@ -79,7 +89,8 @@ t('주소 끝에 포함된 괄호와 한글 경로는 보존한다', () => {
     'https://[::1]', 'https://example.org/문서에서', 'https://example.org/data?list=a,b',
     ui + 'k/한글이름', ui + 'f?root=shared&path=보고서.pdf', ui + 'projects2/p/123?tab=한글',
     ui + 'f?root=shared&path=자료.최종.pdf', ui + 'f?root=shared&path=2026.최종.pdf',
-    ui + 'f?root=shared&path=2026이.pdf', ui + 'k/자료·공유', ui + 'f?root=shared&path=sample,최종.pdf', ui + 'k/note-한글', ui + 'f?root=shared&path=2026년.pdf',
+    ui + 'f?root=shared&path=2026이.pdf', ui + 'k/자료·공유', ui + 'f?root=shared&path=sample,최종.pdf', ui + 'k/2026.한글2', ui + 'k/note-한글',
+    ui + "f?root=shared&path=O'한글.pdf", ui + 'f?root=shared&path=summary-도,final.pdf', ui + 'f?root=shared&path=2026년.pdf',
   ]) {
     assert.equal(urlAtColumn(url, 0), url);
     assert.equal(urlAtColumn('(' + url + ')에서', 1), url);
