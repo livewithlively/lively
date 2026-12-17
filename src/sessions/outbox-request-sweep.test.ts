@@ -32,10 +32,11 @@ function asManaged(fn: () => void): void {
 }
 
 /** 미들웨어를 한 번 태우고 next 호출 횟수를 돌려준다. */
-function run(env: NodeJS.ProcessEnv = {} as NodeJS.ProcessEnv, tenant: typeof TENANT | null = TENANT): number {
+function run(env: NodeJS.ProcessEnv = {} as NodeJS.ProcessEnv, tenant: typeof TENANT | null = TENANT,
+             req = { method: "GET", path: "/" }): number {
   const mw = outboxRequestSweepMiddleware(env);
   let nexts = 0;
-  const call = (): void => { mw({} as never, {} as never, (() => { nexts++; }) as never); };
+  const call = (): void => { mw(req as never, {} as never, (() => { nexts++; }) as never); };
   if (tenant) withTenant(tenant, call); else call();
   return nexts;
 }
@@ -48,6 +49,18 @@ t("[F1] 첫 목격이면 등록된 정비를 **전부** 발사한다 — 하나�
   const want = SWEEP_JOBS.map((j) => (j.scope === "global" ? `${j.key}:*` : `${j.key}:${TENANT.id}`));
   assert.deepEqual(sweptKeys().sort(), want.sort());
   assert.ok(SWEEP_JOBS.length >= 2, "표에 정비가 둘 이상이어야 이 검사가 뜻이 있다");
+});
+
+t("[6481] 관리 호출에서는 세 정비를 중복 실행하지 않고 뒤이은 일반 요청의 주기를 보존한다", () => {
+  resetSweepDebounce();
+  asManaged(() => {
+    assert.equal(run(undefined, TENANT, { method: "POST", path: "/api/ops/housekeeping/tick" }), 1);
+    const handled = ["session-state-backfill", "session-stop-rule", "node-stop-rule"];
+    assert.deepEqual(SWEEP_JOBS.filter((job) => sweptAt(job.key, TENANT.id, job.scope) === undefined)
+      .map((job) => job.key).sort(), handled.sort());
+    assert.equal(run(), 1);
+    for (const key of handled) assert.ok(sweptAt(key, TENANT.id));
+  });
 });
 
 // ── F2·F3 · P2·P3 정비마다 주기가 다르다 ────────────────────────────────────────
@@ -287,15 +300,9 @@ t("[G2] 각 정비의 주기가 원래 하우스키핑과 같은 값이다 — �
   for (const j of SWEEP_JOBS) assert.equal(j.intervalMs, want[j.key], `${j.key} 의 주기가 다르다`);
   assert.deepEqual(Object.keys(want).sort(), SWEEP_JOBS.map((j) => j.key).sort(), "표와 기대가 같은 집합이어야 한다");
 });
-t("[G3] 설정이 필요한 정비가 터져도 나머지는 돈다 — 새 의존이 표 전체를 막으면 안 된다", () => {
-  //  ⚠ `session-log-reap` 만 런타임 설정(retention_days)을 읽는다. 그 조회가 실패해도
-  //   **그 정비만** 죽어야 한다 — 표의 run 은 각자 발사되고 각자 catch 되므로 구조적으로 그렇다.
-  //   여기서는 그 구조를 못 박는다: run 은 서로를 await 하지 않는다.
+t("[G3] 런타임 설정에 의존하는 정비는 하나다", () => {
+  // 예외가 다른 작업을 막지 않는지는 sweep-targets.test 에서 실제 호출로 확인한다.
   const src = readFileSync(SRC, "utf8");
-  const loop = src.slice(src.indexOf("for (const job of SWEEP_JOBS)"));
-  const body = loop.slice(0, loop.indexOf("\n  }"));
-  assert.match(body, /void job\.run\(\)/, "각 정비는 void 로 던져야 한다 — await 하면 앞선 실패가 뒤를 막는다");
-  assert.match(body, /\.catch\(/, "각 정비가 자기 catch 를 가져야 한다");
   //  설정을 읽는 정비가 **하나뿐**인지도 못 박는다 — 늘어나면 이 격리를 다시 생각해야 한다.
   const table = src.slice(src.indexOf("export const SWEEP_JOBS"), src.indexOf("const lastSweep"));
   assert.equal((table.match(/getRuntimeConfig\(\)/g) ?? []).length, 1,
