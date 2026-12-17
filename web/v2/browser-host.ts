@@ -20,7 +20,7 @@ import { type UploadFile, callSource, evalSource, pageCaretEnd, pageEditCommand,
 import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
   activeAtField, dialogAnswer, dialogHeadText, dialogOpenedNote, editKeyCommand, editResultNote, humanTouchAt, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
-import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
+import { type FocusEl, createFocusGuard, createScrollKeeper } from './browser-focus-guard.js';
 import { localVault, registerLocalMeta, vaultBridge } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
 import { connectThisComputer } from './vault-sync.js';   // #6211 — 사람이 저장 창에서 [저장]한 뒤 이 컴퓨터를 [연결된 컴퓨터]에
 import { type ComputerMark, COMPUTER_STORE_KEY, computerIdFrom, computerQuery, computerReport, mergeComputer, newComputerId } from './browser-computer.js';   // #6211
@@ -56,7 +56,8 @@ const viewOf = (el: FocusEl): 'shown' | 'hidden' | null => {
   const t = getTab(key);
   return t && tabVisible(t) ? 'shown' : 'hidden';
 };
-const focusGuard = createFocusGuard({ doc: document, now: () => performance.now(), later: (fn, ms) => { window.setTimeout(fn, ms); }, viewOf });
+//  scroll(#6540) — AI 의 Tab 이 셸 칸으로 초점을 옮기며 굴린 셸 스크롤을 붙들기 시작 때 자리로 되돌린다.
+const focusGuard = createFocusGuard({ doc: document, now: () => performance.now(), later: (fn, ms) => { window.setTimeout(fn, ms); }, viewOf, scroll: createScrollKeeper(document) });
 
 /**
  * 이 컴퓨터의 표시(#6211 — browser-computer.ts 머리말). id 는 앱 저장소에 두어 화면을 다시 실어도 같다 —
@@ -845,12 +846,18 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
             continue;
           }
           const code = KEY[k] || (raw.length === 1 ? raw.toUpperCase() : raw);
-          await send({ type: 'keyDown', keyCode: code, modifiers: mods });
-          if (!cmdLike) {
-            const ch = code === 'Enter' ? '\r' : code === 'Space' ? ' ' : raw.length === 1 ? raw : '';
-            if (ch) await send({ type: 'char', keyCode: ch, modifiers: mods });
-          }
-          await send({ type: 'keyUp', keyCode: code, modifiers: mods });
+          const stroke = async (): Promise<void> => {
+            await send({ type: 'keyDown', keyCode: code, modifiers: mods });
+            if (!cmdLike) {
+              const ch = code === 'Enter' ? '\r' : code === 'Space' ? ' ' : raw.length === 1 ? raw : '';
+              if (ch) await send({ type: 'char', keyCode: ch, modifiers: mods });
+            }
+            await send({ type: 'keyUp', keyCode: code, modifiers: mods });
+          };
+          //  (#6540) Tab 이 페이지의 마지막 칸을 넘으면 Chromium 이 초점을 셸(라이블리 앱 화면)의 다음 칸으로 옮긴다 — 붙들기 안에서 보내
+          //   셸 초점을 제자리에 둔다(browser-focus-guard holdFocus). 다른 키는 셸 초점을 옮기지 않는다(실측).
+          if (code === 'Tab') await focusGuard.holdFocus(v as HTMLElement, stroke);
+          else await stroke();
           await nap(t, 40);
         }
         if (skipped.length) notes.unshift(`클립보드 단축키(${skipped.join(' ')})는 누르지 않았습니다 — 사람의 클립보드를 건드립니다. 글은 action=type, 고른 글은 browser_eval 로 읽으세요.`);
