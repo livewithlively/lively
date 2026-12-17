@@ -10,6 +10,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { nodeCodexBin } from "../terminal/node-codex-bin.js";
 import os from "node:os";
 import crypto from "node:crypto";
 import type { LivelyUser } from "../context.js";
@@ -717,7 +718,9 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
   //   워커 uid 안에서 읽는다. 그 선언을 거두는 건 sudoers 재생성이 따르는 별건이라 여기서 건드리지 않는다(남아 있어도 무해).
   const lease = Object.entries(input.env ?? {}).filter((kv): kv is [string, string] => LEASE_ENV_NAME.test(kv[0]) && typeof kv[1] === "string");
   const spawnNonce = crypto.randomBytes(8).toString("hex");
-  const script = taskScript(harness.key, harness.bin, flags, taskDir, { bypassPermissions: input.bypassPermissions, leaseEnv: lease.map(([k]) => k), spawnNonce });
+  const selected = harness.key === "codex" ? nodeCodexBin() : harness.bin;
+  const executable = selected === harness.bin ? harness.bin : "'" + selected.replaceAll("'", "'\"'\"'") + "'";
+  const script = taskScript(harness.key, executable, flags, taskDir, { bypassPermissions: input.bypassPermissions, leaseEnv: lease.map(([k]) => k), spawnNonce });
   if (osUser) {
     args.push(...wrapAsMember(osUser, ["sh", "-lc", script], workspace, input.freezableScope ? SCOPE_WITHOUT_CAPS : undefined));
   } else {
