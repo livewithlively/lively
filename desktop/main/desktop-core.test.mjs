@@ -30,7 +30,7 @@ import { manifestRefs, manifestProblems, GITHUB_SAFE } from "../verify-update-ma
 import { versionLabel } from "./tray-menu.mjs";
 import { NOTIFY, snapshotSessions, diffSessions, bannerFor, planBanners, sessionHash, pickPersonEvents, rememberSeen, personLink, planPersonBanners, SEEN_MAX, phaseEventKind, streamEvent, parseSse, reconnectDelay, stableStream, keepBanner, BANNER_KEEP_MAX, wsLabelOf, digestFor, clickTarget, bannerHome, shouldFollowGateway, enterUrlWith, tenantUrlWith, streamUrl, WEB_WORKSPACE_KEY, READ_WEB_WORKSPACE_JS, WS_NAME_MAX } from "./notify.mjs";
 import { createHashNav } from "./web-shell.mjs";
-import { computerHandler, computerSenderOk, accountSwitchConfirmSpec, NOT_GATEWAY, COMPUTER_BUSY, SETTINGS_WAIT_MS, openSettingsPlan, computerStateOf, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, kitUpdateConfirmSpec, nodeStartConfirmSpec, promptFallback, cliPromptSpec, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, doctorReport, kitUpdateReport, updateCheckStatus } from "./computer-bridge.mjs";
+import { computerHandler, computerSenderOk, accountSwitchConfirmSpec, NOT_GATEWAY, COMPUTER_BUSY, SETTINGS_WAIT_MS, openSettingsPlan, computerStateOf, nodeRegistrationParts, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, kitUpdateConfirmSpec, nodeStartConfirmSpec, promptFallback, cliPromptSpec, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, doctorReport, kitUpdateReport, updateCheckStatus } from "./computer-bridge.mjs";
 import { DESKTOP_ACCOUNT_PURPOSE } from "./device-login.mjs";
 import { updateStatusNote } from "./update-policy.mjs";
 import { posix as pposix } from "node:path";
@@ -1248,6 +1248,11 @@ t('N1 트레이 — running 인데 connected=false 면 "연결 끊김" + 다시 
   // #5965 2026-12-07 «창은 하나»: 설치 창(renderer)의 좀비 문구 · [다시 연결하기] 단추 · 잠자기 문구는 그 창과 함께 없앴다.
   //  워크스페이스 화면의 «이 컴퓨터 설정» 이 같은 사실을 ComputerState.node 로 받는다 — 좀비는 running:true · connected:false 로 갈린다
   //  (웹이 «연결 끊김» 을 그린다). 잠자기 원인 문구는 ComputerState 에 칸이 없다 — 트레이만 말한다(보고서의 열린 결정).
+  const link = { id: 'b'.repeat(24), gateway: 'https://b.test', active: true };
+  assert.deepEqual(nodeRegistrationParts([link], link.gateway), ['workspace-links', link.id, '.lively', 'node-agent.env']);
+  assert.equal(nodeRegistrationParts([link], 'https://a.test'), null);
+  assert.deepEqual(nodeRegistrationParts(null, ''), ['node-agent.env']);
+  assert.equal(nodeRegistrationParts([{ ...link, id: '..' }], link.gateway), null);
   assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: false } }).node, { running: true, connected: false, id: null }, '좀비를 «연결됨» 으로 보낸다');
   assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: true } }).node, { running: true, connected: true, id: null });
   assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: null } }).node, { running: true, connected: null, id: null }, '모름(null)을 끊김으로 보낸다');

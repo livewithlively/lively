@@ -2,6 +2,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
+import { nodeChildEnv } from "../exec-topology.js";
 import { aiLoginArgv, parseAiLogin } from "../terminal/ai-login-flow.js";
 
 export type Provider = "claude" | "codex";
@@ -30,8 +31,7 @@ export function launchPcAction(ai: Provider, action: Action): ChildProcessWithou
   // Arguments are a fixed list. Codes only go to the waiting Claude process via stdin.
   const home = process.env.LIVELY_MACHINE_HOME || process.env.LIVELY_HOME || os.homedir();
   const cli = path.join(home, ".lively", "lib", "lively.mjs");
-  const env = { ...process.env };
-  delete env.LIVELY_NODE_TOKEN;
+  const env = nodeChildEnv();
   if (action === "install" && env.LIVELY_MACHINE_HOME) {
     env.LIVELY_HOME = home;
     delete env.LIVELY_LINK_KEY;

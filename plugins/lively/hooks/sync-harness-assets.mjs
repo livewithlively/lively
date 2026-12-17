@@ -38,7 +38,7 @@ import { join, dirname, basename, relative, isAbsolute } from "node:path";
 //   (설치 시 ~/.lively/hooks/ 로 평평하게 복사되므로) → user-install 의 HOOK_SCRIPTS 에 등재돼 있다.
 import { resolveHarness, harness, placementFor, assetDirsFor, assetDirNames, isForeignGrokInvocation, isForeignCursorInvocation, claudeConfigDir, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
-import { inScopeNow } from "./record-scope.mjs";
+import { workspaceRoute, inScopeNow } from "./record-scope.mjs";
 
 const fetch = (...args) => hostEffects.fetch(...args);
 
@@ -638,6 +638,8 @@ function readHookInput(ms = 300) {
 }
 
 async function main() {
+  // 전역 도구 설정에 한 조직의 자산을 다른 조직용으로 덮어쓰지 않는다.
+  if (workspaceRoute()) return;
   if (hookDisabled()) return;
   if (!TOKEN) return;
   // 기록 범위(#5016) — 작업 폴더 밖 세션은 인코그니토와 같다(자산 받기·인벤토리 보고 없음). 이미 깔린 스킬 파일은 그대로다 —

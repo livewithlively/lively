@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { sandboxEnv } from "../testlib/os-sandbox.mjs";
-import { workspaceLinks, writeScopeFile, workspaceRoute, rememberWorkspace, readScopeFile } from "./record-scope.mjs";
+import { workspaceLinks, markSessionOff, writeScopeFile, workspaceRoute, rememberWorkspace, readScopeFile } from "./record-scope.mjs";
 
 test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 서버에서만 처리된다", { skip: process.platform === "win32" }, async t => {
   const home = mkdtempSync(join(tmpdir(), "workspace-pair-"));
@@ -83,9 +83,24 @@ test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 �
     LIVELY_WORKSPACE: name, CLAUDE_CODE_SESSION_ID: sid,
   }, JSON.stringify({ session_id: sid, cwd: dir, source: "startup", hook_event_name: "SessionStart" }));
   requests.length = 0;
-  assert.match((await start("closed")).out, /꺼짐/);
+  // 로컬에는 A만 허용되어 있지만, 서버의 B도 이 폴더를 허용했다.
+  writeScopeFile(team.lively, { scope: "work_folders", work_roots: [] });
+  const closed = await start("closed");
+  assert.match(closed.out, /꺼짐/);
+  assert.match(closed.out, /개인/);
+  assert.match(closed.out, /팀/);
+  assert.deepEqual(requests.map(r => r.name).sort(), ["a", "b"]);
+  assert.ok(requests.every(r => r.authenticated && r.path.startsWith("/api/ui/me/local-scope?machine_id=")));
+  requests.length = 0;
+  markSessionOff("codex-off", team.lively);
+  const web = await run("./session-preload.mjs", ["--harness", "codex"], {
+    LIVELY_MACHINE_HOME: home, LIVELY_HOME: dirname(team.lively), LIVELY_GATEWAY_URL: b,
+    LIVELY_SESSION_ID: "web-team", LIVELY_LINK_KEY: team.id, LIVELY_TOKEN: "fake-b",
+  }, JSON.stringify({ session_id: "codex-off", source: "resume", cwd: dir }));
+  assert.match(web.out, /꺼짐/);
   assert.equal(requests.length, 0);
   assert.equal((await run(cli, ["on", "--remember", dir, "--json-events"], { LIVELY_TARGET_GATEWAY: b })).code, 0);
+  requests.length = 0;
   assert.match((await start("closed")).out, /꺼짐/);
   assert.equal(requests.length, 0);
   assert.match((await start("team-session")).out, /팀/);
@@ -111,6 +126,12 @@ test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 �
   assert.equal((await run(cli, ["off", "--remember", dir])).code, 0);
   assert.match((await start("folder-disabled")).out, /꺼짐/);
   assert.equal(requests.length, 0);
+  // 프로젝트 실행은 처음 명령을 부른 폴더의 권한과 독립적이다.
+  writeFileSync(join(root, "work.mjs"), 'console.log("project-launch", process.env.LIVELY_WORKSPACE, process.argv[2])');
+  const project = await run(cli, ["run", "--ws", "팀", "42"]);
+  assert.equal(project.code, 0);
+  assert.ok(project.out.includes("project-launch " + team.id + " 42"));
+  requests.length = 0;
   online = false;
   assert.match((await start("offline", "팀")).out, /꺼짐/);
   assert.ok(requests.every(r => r.name === "b" && r.path.startsWith("/api/ui/me/local-scope")));

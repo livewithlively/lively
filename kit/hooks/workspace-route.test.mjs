@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   linkDir,
   noteSingleSession,
+  prepareWorkspace,
   rememberWorkspace,
   saveWorkspaceLinks,
   workspaceRoute,
@@ -195,4 +196,48 @@ test('한 곳을 쓰던 때 확인한 세션은 다른 곳을 연결한 뒤에�
   rememberWorkspace(root, home, b.id);
   assertTarget(workspaceRoute({ root, dir: home, sid: 'old-session', env: {} }), a);
   assert.equal(workspaceRoute({ root, dir: home, sid: 'unknown-old', env: {} }).inScope, false);
+});
+
+test('이전 계정에서 기억한 폴더는 새 계정으로 넘어가지 않는다', t => {
+  const { root, shared, route } = setup(t);
+  rememberWorkspace(root, shared, b.id);
+  saveWorkspaceLinks(root, 'another', [a]);
+  assertTarget(route('new-account'), a);
+});
+
+test('전용 프로젝트에서 실행한 세션은 재개할 수 있고 다른 폴더는 허용하지 않는다', t => {
+  const { root, route, outside } = setup(t);
+  const dir = join(linkDir(root, b.id), '..', 'lively', 'projects', '42');
+  mkdirSync(dir, { recursive: true });
+  const env = { LIVELY_RUN: '1', LIVELY_WORKSPACE: b.id, LIVELY_RUN_PROJECT: '42' };
+  assertTarget(route('project', { dir, env }), b);
+  assertTarget(route('project', { dir, input: { source: 'resume' } }), b);
+  assert.equal(route('other', { dir: outside, env }).inScope, false);
+});
+
+test('허용 범위를 확인한 뒤에만 도구가 열린다', async t => {
+  const { root, shared, route } = setup(t);
+  const env = { LIVELY_WORKSPACE: b.id };
+  let checked = false;
+  const result = await prepareWorkspace({ root, dir: shared, env, sid: 'checking', start: true, send: async () => {
+    checked = true;
+    assert.equal(route('checking', { start: false, env }).inScope, false);
+    return new Response(JSON.stringify({ preference: { scope: 'work_folders', work_roots: [shared], exclude_roots: [], off_roots: [] } }));
+  } });
+  assert.ok(checked);
+  assertTarget(result, b);
+  assertTarget(route('checking', { start: false, env }), b);
+});
+
+test('기존에 프로젝트로 확인한 세션만 단일 연결에서 이관한다', t => {
+  const home = mkdtempSync(join(realpathSync(tmpdir()), 'workspace-project-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, '.lively');
+  noteSingleSession(root, 'confirmed', home, a.gateway, 'project');
+  saveWorkspaceLinks(root, account, [a, b]);
+  writeFileSync(join(root, 'gateway-url'), a.gateway);
+  writeFileSync(join(root, 'token'), 'dummy');
+  writeScopeFile(root, { scope: 'work_folders', work_roots: [] });
+  assertTarget(workspaceRoute({ root, dir: home, sid: 'confirmed', env: {} }), a);
+  assert.equal(workspaceRoute({ root, dir: home, sid: 'unknown', env: {}, start: true, input: { source: 'resume' } }).inScope, false);
 });

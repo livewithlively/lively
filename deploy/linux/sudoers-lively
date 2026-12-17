@@ -68,6 +68,10 @@ lively ALL=(LIVELY_BOX_MEMBERS,LIVELY_BROKERS) NOPASSWD: /opt/lively/libexec/box
 #      넓히는 게 아니라 좁히는** 플래그라 보존이 안전하고, 오히려 미보존이 fail-open 이다. LIVELY_READONLY/INCOGNITO 는 전이기 dual-env(#1021 에서 함께
 #      제거), LIVELY_OFF 는 incognito 가 훅까지 끄는 플래그.
 #
+#  ✖ PC 워크스페이스 연결  [never]
+#      LIVELY_MACHINE_HOME LIVELY_LINK_KEY
+#      #6299 — PC 노드가 로컬 터미널에만 싣는 설치 경로와 연결 식별자다. 서버에서 다른 사용자로 실행할 때는 절대 넘기지 않는다.
+#
 #  ▸ 앱 세션
 #      LIVELY_HOME LIVELY_APP_ID
 #      #1780 D3 — LIVELY_HOME 은 프록시가 앱 토큰 파일을 찾는 뿌리, LIVELY_APP_ID 는 귀속(x-lively-app → mcp_call_log.app). 경로와 식별자라

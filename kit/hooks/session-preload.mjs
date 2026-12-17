@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 //   표 조회(harness())가 알아서 claude 로 폴백하므로 분기 결과는 종전과 같다.
 import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
-import { workspaceRoute, workspaceCreds, workspaceNotice, noteSingleSession, blockSession, machineDir, livelyDirOf, syncScopeSettings, decideRecordScope, sessionDirOf, outsideNotice, insideNotice, markStartedOutside, clearStartedOutside, sessionOff, sessionOffNotice, isSessionId, sessionReadonly, modeHint, hookSessionId } from "./record-scope.mjs";
+import { workspaceRoute, workspaceCreds, workspaceNotice, noteSingleSession, prepareWorkspace, machineDir, livelyDirOf, syncScopeSettings, decideRecordScope, sessionDirOf, outsideNotice, insideNotice, markStartedOutside, clearStartedOutside, sessionOff, sessionOffNotice, isSessionId, sessionReadonly, modeHint, hookSessionId } from "./record-scope.mjs";
 
 const execFileSync = (...args) => hostEffects.execFileSync(...args);
 const spawn = (...args) => hostEffects.spawn(...args);
@@ -770,7 +770,7 @@ async function scopeGate(input) {
   }
   const d = decideRecordScope({ env: process.env, dir: sessionDirOf({ env: process.env, input, cwd: process.cwd(), harness: HARNESS }), lively });
   if (d.inScope) {
-    if (TOKEN) noteSingleSession(lively, sid, d.dir, GW);
+    if (TOKEN) noteSingleSession(lively, sid, d.dir, GW, d.reason);
     clearStartedOutside(sid);   // 이어 연 세션이 이제 범위 안이면 시작 주입이 맞는다 — 늦은 주입 표식은 걷는다
     //  켜짐 알림(꺼짐 알림의 짝 — record-scope.mjs insideNotice 머리말). 토큰이 없는 컴퓨터는 연결된 것이 아니라 알리지 않는다.
     //  압축 뒤 다시 도는 시작 훅(source: compact)은 같은 대화의 한가운데다 — AI 안내만 다시 싣고 사람에게 한 줄은 되풀이하지 않는다.
@@ -795,22 +795,15 @@ async function scopeGate(input) {
 async function main() {
   if (OFF) process.exit(0);                              // incognito — 아무것도 안 함(클린룸)
   const input = SPAWNED ? null : await readHookInput();
-  let route = workspaceRoute({ input, harness: HARNESS, start: true });
+  const sp = SPAWNED ? await spawnedSession() : null;
+  const sid = sp?.sid || hookSessionId(input) || envSessionId();
+  const modeDir = SPAWNED ? livelyDirOf() : machineDir();
+  const off = sessionOff(sid, modeDir);
+  const options = { input, harness: HARNESS, ...(sid ? { sid } : {}) };
+  const route = off ? workspaceRoute(options) : await prepareWorkspace({ ...options, start: true, send: fetch });
   if (route) {
-    const sid = hookSessionId(input) || envSessionId();
-    const modeDir = SPAWNED ? livelyDirOf() : machineDir();
-    const off = sessionOff(sid, modeDir);
     if (!READONLY && sessionReadonly(sid, modeDir)) markReadonly();
     const creds = workspaceCreds(route, "hook");
-    if (!SPAWNED && !off && route.inScope && creds.token) {
-      const sync = await syncScopeSettings({ lively: route.link.lively, gw: creds.gw, token: creds.token, send: fetch })
-        .catch(() => ({ ok: false }));
-      // 설정을 확인하지 못한 세션은 꺼 둔다. 늦게 다시 켜서 이전 대화까지 전송하지 않는다.
-      if (!sync.ok) {
-        blockSession(machineDir(), sid);
-        route = { ...route, inScope: false, reason: "unknown_settings" };
-      } else route = workspaceRoute({ input, harness: HARNESS }) || { inScope: false, choices: [] };
-    }
     const disabled = off || !route.inScope || !creds.token;
     const message = workspaceNotice(route, HARNESS, disabled ? "incognito" : READONLY ? "readonly" : "normal");
     if (disabled) {
@@ -826,8 +819,7 @@ async function main() {
     if (!SPAWNED) ON_NOTICE = { user: message, ai: message };
   } else mirrorPluginCreds();                                   // 플러그인 설치면 자격을 ~/.lively 에도 굳힌다(#1473). 키트 설치면 무동작.
   //  라이블리가 띄운 세션은 범위 판정을 건너뛰지만(언제나 켬) «이 세션만 끄기» 는 듣는다 — 세션 id 는 spawnedSession 머리말.
-  if (SPAWNED) {
-    const sp = await spawnedSession();
+  if (!route && sp) {
     if (sessionOff(sp.sid, join(homedir(), ".lively"))) { emitSessionOff(sp.sid, sp.again); process.exit(0); }
     if (!READONLY && sessionReadonly(sp.sid, join(homedir(), ".lively"))) markReadonly();   // 세션 안에서 읽기전용으로 바꾼 세션(이어 열기)
   }

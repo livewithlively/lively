@@ -2104,7 +2104,7 @@ async function selectWorkspace(cmd, ws, argv) {
       const opts = switchArgs(argv.slice(argv.indexOf("on")+1));
       const dir = opts.path ? resolve(opts.path) : sessionFolderOf(rs);
       const sid = switchSession(rs, opts);
-      const route = rs.workspaceRoute({ dir, sid, requested: query, preview: true });
+      const route = await rs.prepareWorkspace({ dir, sid, requested: query, preview: true, send: fetch });
       if (!route.inScope) die(chooseMessage(route), 2);
       if (opts.remember) {
         rs.rememberWorkspace(root, dir, route.link.id);
@@ -2125,9 +2125,12 @@ async function selectWorkspace(cmd, ws, argv) {
     }
     return;
   }
-  const direct = ["node","work-root","scope","status","logout"].includes(cmd);
+  const projectRun = cmd === "run" && /^\d+$/.test(extractMode(argv.slice(argv.indexOf("run")+1), "normal").rest[0] || "");
+  const direct = projectRun || ["node","work-root","scope","status","logout"].includes(cmd);
   const link = direct && query ? rs.workspaceByName(links, query) : null;
-  const route = link ? { inScope: true, link } : rs.workspaceRoute({ requested: query || process.env.LIVELY_WORKSPACE, preview: !shellSessionId() });
+  const options = { requested: query || process.env.LIVELY_WORKSPACE, preview: cmd === "run" || !shellSessionId() };
+  const route = link ? { inScope: true, link } : options.preview
+    ? await rs.prepareWorkspace({ ...options, send: fetch }) : rs.workspaceRoute(options);
   if (!route.inScope || (direct && query && !link)) die(chooseMessage(route), 2);
   useLink(route.link, root);
   if (normGw(readLively("gateway-url")) !== route.link.gateway || !readLively("token")) die("워크스페이스에 다시 로그인해 주세요.", 2);

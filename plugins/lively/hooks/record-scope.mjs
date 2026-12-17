@@ -45,7 +45,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync, renameSync, unlinkSync, readdirSync, statSync, utimesSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, dirname, sep, delimiter, isAbsolute } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { isAbsWinNodeExe } from "./stdio-launch.mjs";
 
 export const SCOPES = ["work_folders", "anywhere"];
@@ -330,6 +330,10 @@ export function decideRecordScope({ env = process.env, dir = "", lively = lively
 export function inScopeNow({ env = process.env, input = null, cwd = process.cwd(), harness = "", lively = livelyDirOf(env) } = {}) {
   try {
     const dir = sessionDirOf({ env, input, cwd, harness });
+    const route = workspaceRoute({ env, input, dir, harness });
+    const sid = hookSessionId(input) || localSid(env, harness);
+    if (route && (!route.inScope || sessionOff(sid, env.LIVELY_SESSION_ID ? lively : machineDir(env)) || envMode(env) === "incognito")) return { ...route, inScope: false, reason: "session_off" };
+    if (route) return route;
     if (sessionOff(hookSessionId(input), lively)) return { inScope: false, reason: "session_off", dir };
     return decideRecordScope({ env, dir, lively });
   } catch { return { inScope: true, reason: "error", dir: "" }; }
@@ -380,10 +384,10 @@ async function pushPending({ lively, base, token, send, machineId, timeoutMs }) 
 }
 
 /** 이 컴퓨터 설정을 서버에 올리고(pending) 받는다. 실패는 조용히 — 사본은 그대로 둔다. */
-export async function syncScopeSettings({ lively, gw, token, send, machineId = machineIdOf(lively), timeoutMs = 1500 }) {
+export async function syncScopeSettings({ lively, gw, token, send, pullOnly = false, machineId = machineIdOf(lively), timeoutMs = 1500 }) {
   if (!gw || !token || !machineId || typeof send !== "function") return { ok: false };
   const base = String(gw).replace(/\/+$/, "");
-  await pushPending({ lively, base, token, send, machineId, timeoutMs });
+  if (!pullOnly) await pushPending({ lively, base, token, send, machineId, timeoutMs });
   const g = await call(send, `${base}/api/ui/me/local-scope?machine_id=${encodeURIComponent(machineId)}`, { token, timeoutMs });
   if (!g.ok || !validPref(g.body?.preference)) return { ok: false, status: g.status };
   //  받는 사이에 CLI 가 더 새 값을 서버에서 받아 굳혔으면(응답이 그보다 옛것) 덮지 않는다. pending 은 쓰기 직전 것을 그대로 둔다.
@@ -744,6 +748,7 @@ export function sessionModeMark(sid, lively = livelyDirOf()) {
 export function sessionModeNow({ env = process.env, input = null, sid = "", lively = livelyDirOf(env) } = {}) {
   try {
     const e = envMode(env);
+    if (env.LIVELY_MACHINE_HOME && !env.LIVELY_SESSION_ID) lively = machineDir(env);
     if (e === "incognito") return { mode: e, from: "env" };
     const m = sessionModeMark(sid || hookSessionId(input), lively);
     if (m === "incognito") return { mode: m, from: "mark" };
@@ -777,4 +782,216 @@ export function startedOutside(sid, flagDir = hookFlagDir()) {
 export function clearStartedOutside(sid, flagDir = hookFlagDir()) {
   if (!SID_RE.test(String(sid || ""))) return;
   try { unlinkSync(lateMarker(sid, flagDir)); } catch { /* 없음 */ }
+}
+
+// 한 사용자의 PC에만 두는 연결 목록. 첫 설치의 파일 위치와 실행 중인 세션은 그대로 둔다.
+// 저장소의 project.json, 마지막으로 연 앱 화면, 목록 순서는 연결 선택에 관여하지 않는다.
+export const machineDir = (env = process.env) => join(env.LIVELY_MACHINE_HOME || env.LIVELY_HOME || homedir(), ".lively");
+const registryPath = (root) => join(root, "workspace-links", "index.json");
+const localRead = (file) => {
+  try { return readFileSync(file, "utf8").trim(); }
+  catch (e) { if (e.code === "ENOENT") return ""; throw e; }
+};
+const localSave = (file, value) => {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = file + "." + randomUUID();
+  writeFileSync(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+  renameRetrying(tmp, file);
+};
+export function linkDir(root, id) {
+  if (!/^[a-f0-9]{24}$/.test(id)) throw new Error("잘못된 워크스페이스 식별자입니다.");
+  return join(root, "workspace-links", id, ".lively");
+}
+export function workspaceLinks(root = machineDir()) {
+  const file = registryPath(root);
+  if (!existsSync(file)) return null;
+  const data = JSON.parse(localRead(file));
+  if (!Array.isArray(data.links) || data.links.filter(x => x.original).length > 1 || !data.account)
+    throw new Error("워크스페이스 목록을 읽을 수 없습니다.");
+  return data.links.map(({ id, name, gateway, original, active }) => {
+    const dir = linkDir(root, id);
+    const slug = new URL(gateway).hostname.split(".")[0];
+    return { id, name: name || slug, gateway, slug, original: !!original, active: active === true,
+      account: data.account, lively: original ? root : dir };
+  });
+}
+export function saveWorkspaceLinks(root, account, links) {
+  localSave(registryPath(root), { account, links: links.map(({ id, name, gateway, original, active }) =>
+    ({ id, name, gateway, original, active })) });
+}
+
+const choiceFile = (root, kind, key) => join(root, "workspace-links", kind,
+  createHash("sha256").update(key).digest("hex") + ".json");
+const folderKey = (dir) => normPath(real(dir) || resolve(dir));
+const folderChoice = (root, account, dir) => choiceFile(root, "folders", account + "\n" + dir);
+export function rememberWorkspace(root, dir, id) {
+  if (!isAbsolute(dir)) throw new Error("기억할 폴더를 선택해 주세요.");
+  const account = workspaceLinks(root)?.[0]?.account;
+  if (!account) throw new Error("먼저 워크스페이스를 연결해 주세요.");
+  const file = folderChoice(root, account, folderKey(dir));
+  if (id) localSave(file, { id });
+  else if (existsSync(file)) unlinkSync(file);
+}
+function remembered(root, account, dir) {
+  if (!dir) return "";
+  for (let p = folderKey(dir); ; p = dirname(p)) {
+    const file = folderChoice(root, account, p);
+    if (existsSync(file)) {
+      const { id } = JSON.parse(localRead(file));
+      if (!id) throw new Error("폴더 선택을 확인할 수 없습니다.");
+      return id;
+    }
+    if (dirname(p) === p) return "";
+  }
+}
+export function workspaceByName(links, query) {
+  const q = String(query || "").trim().toLowerCase();
+  const matches = links.filter(x => x.active && [x.name, x.slug, x.gateway, x.id].some(k => k.toLowerCase() === q));
+  return matches.length === 1 ? matches[0] : null;
+}
+function allowedHere(link, dir, home) {
+  const settings = effectiveSettings(link.lively);
+  if (!settings || settings.corrupt) return null;
+  if (!dir) return false;
+  const roots = settings.scope === "anywhere" ? settings.exclude_roots : settings.work_roots;
+  const paths = roots.map(p => expandHome(p, home)).filter(isAbsolute);
+  const hit = paths.some(p => underRoot(folderKey(dir), folderKey(p)));
+  return settings.scope === "anywhere" ? !hit : hit;
+}
+
+function localSid(env, harness = "") {
+  const codex = env.CODEX_THREAD_ID || env.CODEX_SESSION_ID;
+  const claude = env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID;
+  return ((harness || env.LIVELY_HARNESS) === "codex" ? codex || claude : claude || codex) || "";
+}
+
+// 단일 연결 시절 이미 이 키트가 확인한 세션만 이관한다. 경로만으로 옛 대화의 소속을 추측하지 않는다.
+export function noteSingleSession(root, sid, dir, gateway, reason) {
+  if (!gateway || !isSessionId(sid) || workspaceLinks(root)) return;
+  const file = choiceFile(root, "sessions", sid);
+  if (!existsSync(file)) localSave(file, { gateway, dir: folderKey(dir), project: reason === "project" });
+}
+// null = 기존 단일 설치. 그 밖에는 실패도 명시적 꺼짐이다. 처음 정한 대상은 세션 ID별로
+// 한 번만 저장한다. 미선택으로 시작한 대화를 나중에 다른 곳에 소급해서 올리지 않는다.
+export function workspaceRoute({ env = process.env, input = null, harness = "", cwd = process.cwd(),
+  root = machineDir(env), dir = sessionDirOf({ env, input, cwd, harness }),
+  sid = hookSessionId(input) || localSid(env, harness),
+  requested = env.LIVELY_WORKSPACE || "", start = false, preview = false, plan = false } = {}) {
+  const off = (reason, choices = [], link = null) => ({ inScope: false, reason, choices, link, dir });
+  try {
+    const links = workspaceLinks(root);
+    if (!links) return null;
+    const active = links.filter(l => l.active);
+    const ready = l => l && l.active && localRead(join(l.lively, "gateway-url")).replace(/\/+$/, "") === l.gateway
+      && !!localRead(join(l.lively, "token"));
+    const on = l => ready(l) ? { inScope: true, reason: "workspace", link: l, dir, choices: [] } : off("unavailable", [], l);
+    if (env.LIVELY_SESSION_ID) {
+      const l = env.LIVELY_LINK_KEY ? links.find(x => x.id === env.LIVELY_LINK_KEY) : links.find(x => x.original);
+      if (!l || (env.LIVELY_GATEWAY_URL && env.LIVELY_GATEWAY_URL.replace(/\/+$/, "") !== l.gateway)) return off("unavailable");
+      return on(l);
+    }
+    const file = isSessionId(sid) ? choiceFile(root, "sessions", String(sid)) : "";
+    if (file && !plan && !start && !preview && existsSync(file + ".pending")) return off("checking");
+    if (file && existsSync(file)) {
+      const saved = JSON.parse(localRead(file));
+      if (saved.gateway && !saved.id) {
+        const original = links.find(l => l.original && l.gateway === saved.gateway);
+        if (!original) return off("unavailable");
+        saved.id = original.id;
+      }
+      if (saved.id) {
+        const link = links.find(l => l.id === saved.id);
+        if (requested && workspaceByName(active, requested)?.id !== saved.id) return off("fixed", [], link);
+        if (!ready(link)) return off("unavailable", [], link);
+        if (plan) return { sync: [link], file };
+        if (saved.dir && !saved.project && !allowedHere(link, saved.dir, dirname(root))) return off("unavailable", [], link);
+        return on(link);
+      }
+      if (!preview) return off("unselected", active);
+    }
+    if (!file && !preview) return off("unknown_session", active);
+    if (file && !start && !preview) return off("unselected", active);
+    const pin = requested ? "" : remembered(root, links[0]?.account, dir);
+    if (pin === "off") return off("folder_off");
+    const selected = requested ? workspaceByName(active, requested) : pin ? links.find(l => l.id === pin) : null;
+    // 시작 시에만 확인한다. 명시한 곳이 없으면 모든 연결의 최신 허용 범위가 필요하다.
+    if (plan) {
+      const sync = requested || pin ? [selected] : active;
+      return sync.length && sync.every(ready) ? { sync, file } : off("unavailable", active, selected);
+    }
+    // work.mjs가 이 연결의 전용 프로젝트 폴더에서 실제로 실행한 세션만 인정한다.
+    const project = !!(selected && requested === selected.id && env.LIVELY_RUN === "1"
+      && /^\d+$/.test(env.LIVELY_RUN_PROJECT || "")
+      && folderKey(dir) === folderKey(join(dirname(selected.lively), "lively", "projects", env.LIVELY_RUN_PROJECT)));
+    const permissions = active.map(l => ({ l, allowed: allowedHere(l, dir, dirname(root)) }));
+    const choices = permissions.filter(p => p.allowed).map(p => p.l);
+    let result;
+    if (requested || pin) {
+      result = selected && (project || choices.includes(selected)) ? on(selected) : off("unavailable", choices, selected);
+    } else if (permissions.some(p => p.allowed === null)) result = off("unknown_settings", choices);
+    else if (choices.length === 1) result = on(choices[0]);
+    else result = off(choices.length ? "ambiguous" : "outside", choices);
+    if (start && file && !preview) {
+      if (input?.source === "resume" || input?.source === "compact") result = off("unselected", choices);
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      try { writeFileSync(file, JSON.stringify({ id: result.inScope ? result.link.id : null, dir: folderKey(dir), project }), { mode: 0o600, flag: "wx" }); }
+      catch (e) {
+        if (e.code !== "EEXIST") throw e;
+        return workspaceRoute({ env, input, root, dir, sid, requested, start: true });
+      }
+    }
+    return result;
+  } catch { return off("unknown_settings"); }
+}
+// 후보가 여럿이면 경로·세션 정보가 없는 설정 조회만 병렬로 보낸다.
+// 확인이 끝나기 전에는 같은 세션의 도구도 사용할 수 없다. 웹 세션은 시작한 서버가 이미 정해져 있다.
+export async function prepareWorkspace({ send, ...options }) {
+  const plan = workspaceRoute({ ...options, plan: true });
+  if (!plan?.sync) return plan;
+  const { file, sync } = plan;
+  const pending = options.start && file ? file + ".pending" : "";
+  const failed = { inScope: false, reason: "unknown_settings", choices: [] };
+  try {
+    if (pending) localSave(pending, {});
+    const results = await Promise.all(sync.map(async link => {
+      const token = localRead(join(link.lively, "token"));
+      return syncScopeSettings({ lively: link.lively, token, gw: link.gateway, send, pullOnly: sync.length > 1 });
+    }));
+    const now = workspaceRoute({ ...options, plan: true });
+    if (!results.every(r => r.ok) || !now?.sync || now.sync.length !== sync.length ||
+        !now.sync.every((link, i) => link.gateway === sync[i].gateway && link.id === sync[i].id)) {
+      if (pending && !existsSync(file)) localSave(file, { id: null });
+      return failed;
+    }
+    const result = workspaceRoute(options);
+    if (pending && existsSync(pending)) unlinkSync(pending);
+    return result || failed;
+  } catch { return failed; }
+}
+
+export function workspaceNotice(route, harness, mode = "normal") {
+  const hint = modeHint(harness);
+  const name = route.link?.name;
+  if (route.inScope && mode !== "incognito")
+    return "[라이블리] " + (mode === "readonly" ? "읽기전용 · «" + name + "» · 기록하지 않음" : "켜짐 · «" + name + "»에 기록") + " · " + hint;
+  const labels = route.choices.map(l => "«" + l.name + "»").join("·");
+  const message = route.reason === "folder_off" ? "이 폴더에서 기록하지 않음" : name ? "«" + name + "»" : route.reason === "unknown_settings" ? "연결 설정을 확인해 주세요"
+    : labels ? labels + " 중 선택" : "작업 폴더 설정을 확인해 주세요";
+  return "[라이블리] 꺼짐 · " + message + " · " + hint + " on";
+}
+
+
+// 공통 파일과 세션 환경에서 주소와 자격을 각각 따로 고르지 않는다.
+export function workspaceCreds(route, kind, env = process.env) {
+  if (!route?.inScope) return { gw: "", token: "" };
+  const { lively, gateway } = route.link;
+  const sid = env.LIVELY_SESSION_ID;
+  let token = "";
+  if (sid) {
+    if (!isSessionId(sid)) return { gw: "", token: "" };
+    const file = join(lively, "session-tokens", sid + ".json");
+    const fresh = JSON.parse(localRead(file) || "{}");
+    token = fresh[kind] || (kind === "mcp" ? env.LIVELY_MCP_TOKEN : env.LIVELY_TOKEN);
+  } else token = localRead(join(lively, "token"));
+  return { gw: gateway, token: typeof token === "string" ? token.trim() : "" };
 }

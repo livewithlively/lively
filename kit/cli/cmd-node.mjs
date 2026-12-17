@@ -775,7 +775,15 @@ async function cmdNode(rest) {
   //  #4931 — 노드 tmux 세대 스위치(LIVELY_MUX_PIN)는 **이 파일을 다시 써도 남아야 한다**(종전엔 통째로 다시 써서 사람이 넣은 줄이 사라졌다).
   //   이번 실행의 env 가 있으면 그것(`LIVELY_MUX_PIN=off lively node --daemon` 으로 끈다 — 기본은 auto), 없으면 파일에 있던 값.
   const muxPin = nodeMuxPinLine(process.env.LIVELY_MUX_PIN, readEnvFile(NODE_ENV_FILE, "LIVELY_MUX_PIN"));
-  const binding = LINK ? "LIVELY_LINK_KEY=" + LINK + "\n" : "";
+  // 새 프로세스가 부팅 시점부터 전용 홈만 보게 한다. 로그인 셸과 systemd 모두 이 파일을 읽는다.
+  const linkEnv = LINK ? {
+    LIVELY_LINK_KEY: LINK, LIVELY_HOME: HOME, LIVELY_MACHINE_HOME: OS_HOME,
+    LIVELY_PROFILES_ROOT: join(LIVELY, "profiles"),
+  } : {};
+  const binding = Object.entries(linkEnv).map(([key, value]) => {
+    if (/[\r\n']/.test(value)) die("연결 경로에 줄바꿈과 작은따옴표를 사용할 수 없습니다.", 2);
+    return key + "='" + value + "'\n";
+  }).join("");
   writeLively("node-agent.env",
     `LIVELY_GATEWAY_URL=${gw}\nLIVELY_NODE_TOKEN=${nodeTok}\nLIVELY_NODE_ID=${nodeId}\nTMUX_BIN=${tmuxPath}\nPATH=${bakedNodePath()}\n${muxPin}${binding}`, 0o600);
 
@@ -812,7 +820,7 @@ async function cmdNode(rest) {
   say(green(`✓ 노드 '${nodeId}' 연결 — 웹 터미널 탭의 '실행 위치'에서 이 노드를 고르세요. (Ctrl-C 로 종료)`));
   const child = spawn(process.execPath, [agentJs], {
     stdio: "inherit",
-    env: { ...process.env, LIVELY_GATEWAY_URL: gw, LIVELY_NODE_TOKEN: nodeTok, LIVELY_NODE_ID: nodeId, TMUX_BIN: tmuxPath,
+    env: { ...process.env, ...linkEnv, LIVELY_GATEWAY_URL: gw, LIVELY_NODE_TOKEN: nodeTok, LIVELY_NODE_ID: nodeId, TMUX_BIN: tmuxPath,
       //  #4931 — 포그라운드는 env 파일을 안 읽으므로 세대 스위치를 여기서도 넘긴다(데몬과 같은 값).
       ...(muxPin ? { LIVELY_MUX_PIN: muxPin.slice("LIVELY_MUX_PIN=".length).trim() } : {}) },
   });

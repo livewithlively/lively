@@ -384,10 +384,10 @@ async function pushPending({ lively, base, token, send, machineId, timeoutMs }) 
 }
 
 /** 이 컴퓨터 설정을 서버에 올리고(pending) 받는다. 실패는 조용히 — 사본은 그대로 둔다. */
-export async function syncScopeSettings({ lively, gw, token, send, machineId = machineIdOf(lively), timeoutMs = 1500 }) {
+export async function syncScopeSettings({ lively, gw, token, send, pullOnly = false, machineId = machineIdOf(lively), timeoutMs = 1500 }) {
   if (!gw || !token || !machineId || typeof send !== "function") return { ok: false };
   const base = String(gw).replace(/\/+$/, "");
-  await pushPending({ lively, base, token, send, machineId, timeoutMs });
+  if (!pullOnly) await pushPending({ lively, base, token, send, machineId, timeoutMs });
   const g = await call(send, `${base}/api/ui/me/local-scope?machine_id=${encodeURIComponent(machineId)}`, { token, timeoutMs });
   if (!g.ok || !validPref(g.body?.preference)) return { ok: false, status: g.status };
   //  받는 사이에 CLI 가 더 새 값을 서버에서 받아 굳혔으면(응답이 그보다 옛것) 덮지 않는다. pending 은 쓰기 직전 것을 그대로 둔다.
@@ -823,16 +823,19 @@ export function saveWorkspaceLinks(root, account, links) {
 const choiceFile = (root, kind, key) => join(root, "workspace-links", kind,
   createHash("sha256").update(key).digest("hex") + ".json");
 const folderKey = (dir) => normPath(real(dir) || resolve(dir));
+const folderChoice = (root, account, dir) => choiceFile(root, "folders", account + "\n" + dir);
 export function rememberWorkspace(root, dir, id) {
   if (!isAbsolute(dir)) throw new Error("기억할 폴더를 선택해 주세요.");
-  const file = choiceFile(root, "folders", folderKey(dir));
+  const account = workspaceLinks(root)?.[0]?.account;
+  if (!account) throw new Error("먼저 워크스페이스를 연결해 주세요.");
+  const file = folderChoice(root, account, folderKey(dir));
   if (id) localSave(file, { id });
   else if (existsSync(file)) unlinkSync(file);
 }
-function remembered(root, dir) {
+function remembered(root, account, dir) {
   if (!dir) return "";
   for (let p = folderKey(dir); ; p = dirname(p)) {
-    const file = choiceFile(root, "folders", p);
+    const file = folderChoice(root, account, p);
     if (existsSync(file)) {
       const { id } = JSON.parse(localRead(file));
       if (!id) throw new Error("폴더 선택을 확인할 수 없습니다.");
@@ -863,21 +866,17 @@ function localSid(env, harness = "") {
 }
 
 // 단일 연결 시절 이미 이 키트가 확인한 세션만 이관한다. 경로만으로 옛 대화의 소속을 추측하지 않는다.
-export function noteSingleSession(root, sid, dir, gateway) {
+export function noteSingleSession(root, sid, dir, gateway, reason) {
   if (!gateway || !isSessionId(sid) || workspaceLinks(root)) return;
   const file = choiceFile(root, "sessions", sid);
-  if (!existsSync(file)) localSave(file, { gateway, dir: folderKey(dir) });
+  if (!existsSync(file)) localSave(file, { gateway, dir: folderKey(dir), project: reason === "project" });
 }
-export function blockSession(root, sid) {
-  if (isSessionId(sid)) localSave(choiceFile(root, "sessions", sid), { id: null });
-}
-
 // null = 기존 단일 설치. 그 밖에는 실패도 명시적 꺼짐이다. 처음 정한 대상은 세션 ID별로
 // 한 번만 저장한다. 미선택으로 시작한 대화를 나중에 다른 곳에 소급해서 올리지 않는다.
 export function workspaceRoute({ env = process.env, input = null, harness = "", cwd = process.cwd(),
   root = machineDir(env), dir = sessionDirOf({ env, input, cwd, harness }),
   sid = hookSessionId(input) || localSid(env, harness),
-  requested = env.LIVELY_WORKSPACE || "", start = false, preview = false } = {}) {
+  requested = env.LIVELY_WORKSPACE || "", start = false, preview = false, plan = false } = {}) {
   const off = (reason, choices = [], link = null) => ({ inScope: false, reason, choices, link, dir });
   try {
     const links = workspaceLinks(root);
@@ -892,6 +891,7 @@ export function workspaceRoute({ env = process.env, input = null, harness = "", 
       return on(l);
     }
     const file = isSessionId(sid) ? choiceFile(root, "sessions", String(sid)) : "";
+    if (file && !plan && !start && !preview && existsSync(file + ".pending")) return off("checking");
     if (file && existsSync(file)) {
       const saved = JSON.parse(localRead(file));
       if (saved.gateway && !saved.id) {
@@ -902,36 +902,73 @@ export function workspaceRoute({ env = process.env, input = null, harness = "", 
       if (saved.id) {
         const link = links.find(l => l.id === saved.id);
         if (requested && workspaceByName(active, requested)?.id !== saved.id) return off("fixed", [], link);
-        if (saved.dir && link && !allowedHere(link, saved.dir, dirname(root))) return off("unavailable", [], link);
+        if (!ready(link)) return off("unavailable", [], link);
+        if (plan) return { sync: [link], file };
+        if (saved.dir && !saved.project && !allowedHere(link, saved.dir, dirname(root))) return off("unavailable", [], link);
         return on(link);
       }
       if (!preview) return off("unselected", active);
     }
-    if (!file && !preview && !requested) return off("unknown_session", active);
-    if (file && !start && !preview && !requested) return off("unselected", active);
-    const pin = requested ? "" : remembered(root, dir);
+    if (!file && !preview) return off("unknown_session", active);
+    if (file && !start && !preview) return off("unselected", active);
+    const pin = requested ? "" : remembered(root, links[0]?.account, dir);
     if (pin === "off") return off("folder_off");
     const selected = requested ? workspaceByName(active, requested) : pin ? links.find(l => l.id === pin) : null;
+    // 시작 시에만 확인한다. 명시한 곳이 없으면 모든 연결의 최신 허용 범위가 필요하다.
+    if (plan) {
+      const sync = requested || pin ? [selected] : active;
+      return sync.length && sync.every(ready) ? { sync, file } : off("unavailable", active, selected);
+    }
+    // work.mjs가 이 연결의 전용 프로젝트 폴더에서 실제로 실행한 세션만 인정한다.
+    const project = !!(selected && requested === selected.id && env.LIVELY_RUN === "1"
+      && /^\d+$/.test(env.LIVELY_RUN_PROJECT || "")
+      && folderKey(dir) === folderKey(join(dirname(selected.lively), "lively", "projects", env.LIVELY_RUN_PROJECT)));
     const permissions = active.map(l => ({ l, allowed: allowedHere(l, dir, dirname(root)) }));
     const choices = permissions.filter(p => p.allowed).map(p => p.l);
     let result;
     if (requested || pin) {
-      result = selected && choices.includes(selected) ? on(selected) : off("unavailable", choices, selected);
+      result = selected && (project || choices.includes(selected)) ? on(selected) : off("unavailable", choices, selected);
     } else if (permissions.some(p => p.allowed === null)) result = off("unknown_settings", choices);
     else if (choices.length === 1) result = on(choices[0]);
     else result = off(choices.length ? "ambiguous" : "outside", choices);
     if (start && file && !preview) {
       if (input?.source === "resume" || input?.source === "compact") result = off("unselected", choices);
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      try { writeFileSync(file, JSON.stringify({ id: result.inScope ? result.link.id : null, dir: folderKey(dir) }), { mode: 0o600, flag: "wx" }); }
+      try { writeFileSync(file, JSON.stringify({ id: result.inScope ? result.link.id : null, dir: folderKey(dir), project }), { mode: 0o600, flag: "wx" }); }
       catch (e) {
         if (e.code !== "EEXIST") throw e;
-        return workspaceRoute({ env, input, root, dir, sid, requested });
+        return workspaceRoute({ env, input, root, dir, sid, requested, start: true });
       }
     }
     return result;
   } catch { return off("unknown_settings"); }
 }
+// 후보가 여럿이면 경로·세션 정보가 없는 설정 조회만 병렬로 보낸다.
+// 확인이 끝나기 전에는 같은 세션의 도구도 사용할 수 없다. 웹 세션은 시작한 서버가 이미 정해져 있다.
+export async function prepareWorkspace({ send, ...options }) {
+  const plan = workspaceRoute({ ...options, plan: true });
+  if (!plan?.sync) return plan;
+  const { file, sync } = plan;
+  const pending = options.start && file ? file + ".pending" : "";
+  const failed = { inScope: false, reason: "unknown_settings", choices: [] };
+  try {
+    if (pending) localSave(pending, {});
+    const results = await Promise.all(sync.map(async link => {
+      const token = localRead(join(link.lively, "token"));
+      return syncScopeSettings({ lively: link.lively, token, gw: link.gateway, send, pullOnly: sync.length > 1 });
+    }));
+    const now = workspaceRoute({ ...options, plan: true });
+    if (!results.every(r => r.ok) || !now?.sync || now.sync.length !== sync.length ||
+        !now.sync.every((link, i) => link.gateway === sync[i].gateway && link.id === sync[i].id)) {
+      if (pending && !existsSync(file)) localSave(file, { id: null });
+      return failed;
+    }
+    const result = workspaceRoute(options);
+    if (pending && existsSync(pending)) unlinkSync(pending);
+    return result || failed;
+  } catch { return failed; }
+}
+
 export function workspaceNotice(route, harness, mode = "normal") {
   const hint = modeHint(harness);
   const name = route.link?.name;
