@@ -189,7 +189,17 @@ import { buildSync } from "esbuild";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 let pass = 0, fail = 0;
+//  (#6509) 이 파일은 네 몫으로 돈다 — 기본(main · 이 파일을 바로 돌릴 때) · 도우미 창 RA·RB·RC·RS(helper: connect-hub-helper-runtime.test.mjs) ·
+//   [못 해요] DH1~DH5(decline: connect-hub-decline-runtime.test.mjs) · DH6~DH11 · DHQ(decline-edge: connect-hub-decline-edge-runtime.test.mjs).
+//   세 파일은 HUB_PART 를 정하고 이 파일을 부른다.
+//   한 파일로는 CI 파일당 예산(45초 · run-tests --budget)을 자주 넘었다 — 병렬 묶음 뒤쪽에 놓이면 46~51초(2026-12-17 · main 머지 큐 포함 최근 10건 중 4건).
+//   DH 는 도우미가 일하는 창을 연 채 가상 시간을 오래 보내는 장면이라 가상 1초당 CI 시간이 다른 장면의 몇 배다(DH 12행 한 파일이 CI 27~45초) — 둘로 나눴다.
+//   하네스(가짜 서버 · 가짜 도우미 · 페이지)는 하나이고 몫마다 장면(step)과 행(t)만 고른다. 몫은 장면 열쇠 · 행 이름의 머리로 가른다(행 «RC4» ↔ 장면 «rc4»).
+//   ⚠ 새 장면 · 행은 머리가 같은 묶음의 몫으로 간다 — 새 머리는 기본 몫이다.
+const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : "main");
+const HUB_PART = ["decline", "decline-edge", "helper"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
 const t = (name, fn) => {
+  if (hubPartOf(String(name).split(/\s/)[0].toLowerCase()) !== HUB_PART) return;
   try { fn(); pass++; console.log(`ok  ${name}`); }
   catch (e) { fail++; console.log(`FAIL ${name}\n     ${String(e.message).split("\n").slice(0, 4).join("\n     ")}`); }
 };
@@ -201,7 +211,7 @@ if (!existsSync(path.join(ROOT, "web/v2/connect-hub.ts"))) { console.log("FAIL U
 //  없는 이름(고치기 전 코드의 resetHubRun 등)은 undefined 로 둔다 — 묶기에서 죽지 않고 행마다 빨갛게 떨어지게.
 const bundle = buildSync({
   //  hub-upload.ts 는 2026-12-10 에 생겼다 — 고치기 전 나무(SRC_ROOT)에 없으면 빈 것으로 묶는다(묶기에서 죽지 않고 행마다 빨갛게 떨어지게).
-  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; import * as C from './web/v2/central-login.ts'; export const openCentralLogin = C.openCentralLogin; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, HELPER_CLOSE_RETRY_MS = H.HELPER_CLOSE_RETRY_MS, HELPER_CLOSE_TRIES = H.HELPER_CLOSE_TRIES, NOTE_POLL_MS = H.NOTE_POLL_MS, TALK_QUIET_MS = H.TALK_QUIET_MS, HELPER_LOOK_MS = H.HELPER_LOOK_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts'; export { openConnectRun } from './web/v2/connect-own-ai.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; import * as C from './web/v2/central-login.ts'; export const openCentralLogin = C.openCentralLogin; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, HELPER_CLOSE_RETRY_MS = H.HELPER_CLOSE_RETRY_MS, HELPER_CLOSE_TRIES = H.HELPER_CLOSE_TRIES, NOTE_POLL_MS = H.NOTE_POLL_MS, TALK_QUIET_MS = H.TALK_QUIET_MS, HELPER_LOOK_MS = H.HELPER_LOOK_MS, DECLINE_IDLE_MS = H.DECLINE_IDLE_MS, askedInWords = H.askedInWords, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts'; export { openConnectRun } from './web/v2/connect-own-ai.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -322,6 +332,7 @@ async function PAGE_MAIN() {
     //  (#5999) 도우미의 말 — 대화 기록 문은 공통 대화 줄(ndjson)을 준다.
     if (/^\/api\/ui\/terminal\/sessions\/[^/]+\/transcript$/.test(p)) {
       srv.trReads = (srv.trReads || 0) + 1;
+      if (srv.trDelay) await sleep(srv.trDelay);   // (#6509) 느린 기록 읽기 — 첫 읽기 전에 [못 해요] 를 누르는 장면
       (srv.trQs = srv.trQs || []).push(u.search);
       if (!srv.transcript) return J({ error: "아직 없음" }, 404);
       const all = srv.transcript + "\n";
@@ -400,7 +411,8 @@ async function PAGE_MAIN() {
   const qa = (s) => Array.from(host.querySelectorAll(s));
   const toasts = () => document.getElementById("toasts").textContent;
   const done = () => localStorage.getItem("lively_ob_done");
-  const step = async (k, fn) => { try { R[k] = await fn(); } catch (e) { R[k] = { threw: String((e && e.stack) || e).slice(0, 400) }; } };
+  //  (#6509) 몫이 아닌 장면은 돌지 않는다(위 hubPartOf · HUB_PART — 페이지에 그대로 실린다).
+  const step = async (k, fn) => { if (window.hubPartOf(k) !== window.HUB_PART) return; try { R[k] = await fn(); } catch (e) { R[k] = { threw: String((e && e.stack) || e).slice(0, 400) }; } };
   const press = async (el, ms) => { if (!el) throw new Error("누를 것이 없다"); el.click(); await sleep(ms || 80); };
   const tile = (k) => q('.cnh-tile[data-key="' + k + '"]');
   const vis = (s) => { const n = typeof s === "string" ? q(s) : s; return !!n && !n.hidden && n.getClientRects().length > 0; };
@@ -3094,6 +3106,189 @@ async function PAGE_MAIN() {
     if (cur) { try { cur.destroy(); } catch (_) { /* 마지막 판 */ } cur = null; }
   }
 
+  /* ── (#6509) [못 해요] 뒤에도 차례가 멈추지 않는다 — 상민 2026-12-17 «클릭업 로그인하다가 못해요 눌렀더니 그냥 이 상태로 멈춰버림 ·
+   *    모든 차례 다 끝날 때까지 멈추지 않게» · «유저가 무슨 문제 겪는지 확인도 안 하고 그냥 끝내버리는 게 맞냐» ── */
+  {
+    const POLL = HUB.NOTE_POLL_MS || 6000, LOOK = HUB.HELPER_LOOK_MS || 3000, IDLE = HUB.DECLINE_IDLE_MS || 45000;
+    const iso = (ms) => new Date(Date.now() + ms).toISOString();
+    const J1 = (o) => JSON.stringify(o);
+    const aiSaid = (text, ts) => [J1({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "text", text }] } }), J1({ type: "system", subtype: "turn_duration", timestamp: ts })].join("\n");
+    const human = (text, ts) => J1({ type: "user", timestamp: ts, message: { role: "user", content: text } });
+    const sn = (D) => ({ plan: qa(".cnh-plan-i").map((i) => i.dataset.key + ":" + i.dataset.state), nowT: q(".cnh-now-t")?.textContent ?? null, nowS: q(".cnh-now-s")?.textContent ?? null,
+      who: q(".cnh-now")?.dataset.who ?? null, note: vis(".cnh-note") ? q(".cnh-note-t").textContent : null, skip: vis(".cnh-now-skip") ? q(".cnh-now-skip").textContent : null,
+      cover: vis(".cnh-web-cover") ? q(".cnh-cover-t").textContent : null, starts: D.start.map((x) => x.text), sids: D.sids.slice() });
+    //  도우미가 슬랙 로그인을 넘기고 턴을 끝낸 자리(«지금 상태» 에 그 말이 보인다) — 클릭업 실측과 같은 자리다.
+    const handed = async (D, uid, keys) => {
+      //  화면이 다음 칸을 맡기면 그 지시는 도우미의 대화 기록에 사람 말로 남는다(실제와 같게 — 그 뒤 앞 앱의 말은 지난 말이다).
+      const start = D.api.start;
+      D.api.start = async (text, o) => { const r = await start(text, o); if (typeof srv.transcript === "string") srv.transcript += "\n" + human(text, iso(0)); return r; };
+      srv = base(); await mount("normal", { drive: D, userId: uid }); await pickGo(keys || ["slack", "notion"]);
+      srv.transcript = aiSaid("슬랙 로그인 화면을 열었어요. 로그인하고 [완료]를 눌러 주세요.", iso(0));
+      D.handoff(true); await sleep(POLL + 500);
+    };
+    await step("dh1", async () => {
+      const D = mkDrive(); D.busy = true; await handed(D, "u-dh1");
+      const turn = sn(D);
+      D.handoff(false, { done: false, reason: "no_account" }); await sleep(200);
+      const asked = sn(D);
+      await sleep(POLL * 2 + 500);   // 깨우는 말이 들어가기 전 — 누르기 전의 옛 말로는 넘어가지 않는다
+      const stale = sn(D);
+      srv.transcript += "\n" + human("[못 해요]를 눌렀어요 — 까닭: 계정이 없어요.", iso(1000)) + "\n" + aiSaid("슬랙 계정이 없어서 건너뛰었어요.", iso(2000));
+      D.busy = false;   // 턴이 끝났다 — 세션 목록도 쉬는 중
+      await sleep(POLL + 800);
+      const moved = { ...sn(D), sub: q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-sub')?.textContent ?? null, notice: q(".cnh-plan-note")?.textContent ?? null };
+      srv = base(); return { turn, asked, stale, moved };
+    });
+    await step("dh2", async () => {
+      //  «다음에 할게요» — 같은 길(AI 가 한 줄로 끝내면 넘어간다) · 그 사이 창은 «건너뛰는 중» · 마지막 칸이면 차례가 끝난다(멈추지 않는다)
+      const D = mkDrive(); D.busy = true; await handed(D, "u-dh2", ["slack"]);
+      D.handoff(false, { done: false, reason: "later" }); await sleep(200);
+      const asked = sn(D);
+      srv.transcript += "\n" + human("[못 해요]를 눌렀어요 — 까닭: 다음에 할게요.", iso(1000)) + "\n" + aiSaid("슬랙은 다음에 하기로 하고 건너뛰었어요.", iso(2000));
+      D.busy = false;
+      await sleep(POLL + 800);
+      const end = { ...sn(D), fin: vis(".cnh-plan-end") ? q(".cnh-plan-end-t").textContent : null, sub: q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-sub')?.textContent ?? null };
+      srv = base(); return { asked, end };
+    });
+    await step("dh3", async () => {
+      //  AI 가 다른 길(비밀번호 재설정)로 다시 넘겼다 → 사람 차례(넘어가지 않는다) → [완료] 는 [못 해요] 를 지운다 → 그 뒤 AI 가 말로 멈추면 «확인이 필요해요» + [건너뛰고 다음으로]
+      const D = mkDrive(); D.busy = true; await handed(D, "u-dh3");
+      D.handoff(false, { done: false, reason: "forgot" }); await sleep(200);
+      const asked = sn(D);
+      srv.transcript += "\n" + human("[못 해요]를 눌렀어요 — 까닭: 비밀번호를 몰라요.", iso(1000)) + "\n" + aiSaid("비밀번호 재설정 화면을 열었어요. 메일을 받아 새 비밀번호로 로그인해 주세요.", iso(2000));
+      D.handoff(true); await sleep(POLL + 800);
+      const again = sn(D);
+      D.handoff(false, { done: true }); await sleep(100);
+      srv.transcript += "\n" + human("[완료]를 눌렀어요 — 부탁하신 것(로그인 등)을 마쳤어요.", iso(3000)) + "\n" + aiSaid("토큰 화면이 열리지 않아요.", iso(4000));
+      await sleep(POLL + 800);
+      const stopped = sn(D);
+      await sleep(IDLE + LOOK * 2);   // [못 해요] 가 지워졌다 — 말 없는 받침도 돌지 않는다
+      const still = sn(D);
+      await press(q(".cnh-now-skip"), 400);
+      const skipped = sn(D);
+      srv = base(); return { asked, again, stopped, still, skipped };
+    });
+    await step("dh4", async () => {
+      //  AI 가 고르는 물음을 걸었다 → 답할 때까지 넘어가지 않는다 / 사람이 [AI에게 물어보기] 로 말하는 중이면 넘어가지 않고, 닫으면 넘어간다
+      const D = mkDrive(); D.busy = true; await handed(D, "u-dh4");
+      D.handoff(false, { done: false, reason: "other", note: "회사 SSO 로만 들어가요" }); await sleep(200);
+      const asked = sn(D);
+      srv.asks = [{ id: "a61", kind: "choice", kind_label: "고르기", title: "어떻게 할까요?", session_id: "box-1", status: "open", created_at: "2026-12-17T00:00:00Z", resolved_at: null, result: null,
+        payload: { question: "회사 SSO 로 로그인할까요?", options: [{ id: "sso", label: "SSO 로 로그인" }, { id: "skip", label: "건너뛰기" }], allow_other: true } }];
+      srv.transcript += "\n" + human("[못 해요]를 눌렀어요 — 까닭: 직접 적음.", iso(1000)) + "\n" + aiSaid("SSO 로 로그인할지 골라 주세요.", iso(2000));
+      await sleep(16000);
+      const asking = { ...sn(D), dock: vis(".cnh-ask") };
+      srv.asks = []; await press(q(".cnh-trouble"), 100);   // 답했고 · 사람이 도우미와 말하기를 폈다
+      srv.transcript += "\n" + human("건너뛰기", iso(3000)) + "\n" + aiSaid("슬랙은 건너뛸게요.", iso(4000));
+      D.busy = false;
+      await sleep(16000);
+      const talking = { ...sn(D), talk: vis(".cnh-talk-h") };
+      await press(q(".cnh-talk-x"), 100); await sleep(LOOK + 500);
+      const closed = sn(D);
+      srv = base(); return { asked, asking, talking, closed };
+    });
+    await step("dh5", async () => {
+      //  AI 가 말 없이 턴을 끝냈다 — 세션 목록이 쉬는 중이라 하고 DECLINE_IDLE_MS 가 지나면 넘어간다(그 전엔 · 일하는 중이면 아니다)
+      const D = mkDrive(); D.busy = true; await handed(D, "u-dh5");
+      D.handoff(false, { done: false, reason: "broken" }); await sleep(200);
+      await sleep(IDLE + LOOK * 2);
+      const busy = sn(D);
+      D.busy = false; await sleep(LOOK + 300);
+      const early = sn(D);   // 쉬는 중이 된 지 얼마 안 됐어도 누른 지는 IDLE 이 지났다 — 넘어간다
+      const D2 = mkDrive(); D2.busy = false; await handed(D2, "u-dh5b");
+      D2.handoff(false, { done: false, reason: "broken" }); await sleep(IDLE - LOOK * 3);
+      const before = sn(D2);
+      await sleep(LOOK * 5);
+      const after = sn(D2);
+      srv = base(); return { busy, early, before, after };
+    });
+    await step("dh6", async () => {
+      //  도우미가 닫혀 [못 해요] 를 전하지 못했다(셸이 알린다) — 차례 도중이면 쉬는 채로 멈추지 않는다:
+      //   «다음에 할게요» · «계정이 없어요» → 건너뛰고 다음 칸(새 도우미) / 그 밖 → 그 까닭을 실어 도우미를 다시 부른다
+      const withUnheard = (D) => { D.takers = []; D.api.unheard = (take) => { D.takers.push(take); return () => { D.takers = D.takers.filter((x) => x !== take); }; }; return D; };
+      const D = withUnheard(mkDrive()); D.busy = true; await handed(D, "u-dh6");
+      D.handoff(false, { done: false, reason: "later" }); await sleep(100);
+      D.sid = "box-2";
+      const took = D.takers.map((take) => take("box-1", { done: false, reason: "later" })); await sleep(500);
+      const later = { ...sn(D), took, toast: toasts() };
+      const D2 = withUnheard(mkDrive()); D2.busy = true; await handed(D2, "u-dh6b");
+      D2.handoff(false, { done: false, reason: "forgot" }); await sleep(100);
+      D2.sid = "box-3";
+      D2.takers.forEach((take) => take("box-1", { done: false, reason: "forgot" })); await sleep(500);
+      const forgot = sn(D2);
+      //  다시 부른 도우미도 곧 닫혔다 — 같은 [못 해요] 로 거듭 부르지 않는다(쉬는 창의 [이어서 하기] 가 남는다)
+      D2.takers.forEach((take) => take("box-3", { done: false })); await sleep(LOOK * 3);
+      const again = { starts: D2.start.length, rest: !!q(".cnh-sheet") && q(".cnh-sheet").dataset.rest === "true", go: vis(".cnh-rest-go") };
+      //  사람이 [이어서 하기] — 그 [못 해요] 로 새 도우미의 일을 건너뛰지 않는다(새 도우미가 말로 멈추면 «확인이 필요해요»)
+      D2.sid = "box-4"; await press(q(".cnh-rest-go"), 400);
+      srv.transcript += "\n" + aiSaid("슬랙 로그인 상태를 확인했어요.", iso(9000));
+      await sleep(POLL + 800);
+      const manual = { ...sn(D2), last: D2.start.at(-1).text };
+      srv = base(); return { later, forgot, again, manual };
+    });
+    await step("dh7", async () => {
+      //  [못 해요] 뒤 AI 의 다음 턴이 구독 오류로 멈췄다 — «AI 가 마쳤다» 로 건너뛰지 않는다 · «연결이 멈췄어요» 창이 선다
+      const D = mkDrive(); D.busy = false; await handed(D, "u-dh7");
+      D.handoff(false, { done: false, reason: "forgot" }); await sleep(200);
+      const ts = iso(2000);
+      srv.transcript += "\n" + human("[못 해요]를 눌렀어요 — 까닭: 비밀번호를 몰라요.", iso(1000)) + "\n" + JSON.stringify({ type: "assistant", timestamp: ts, isApiErrorMessage: true, failedResponseHadNoToolCall: true,
+        message: { role: "assistant", content: [{ type: "text", text: "Claude Code can't use your Claude subscription right now." }] } });
+      await sleep(POLL + 800); await sleep(LOOK * 2);
+      const r = sn(D);
+      srv = base(); return r;
+    });
+    await step("dh8", async () => {
+      //  AI 가 새 말을 했지만 세션 목록은 아직 «일하는 중» — 넘기지 않는다 · 쉬는 중이 되면 넘어간다
+      const D = mkDrive(); D.busy = true; await handed(D, "u-dh8");
+      D.handoff(false, { done: false, reason: "broken" }); await sleep(200);
+      srv.transcript += "\n" + human("[못 해요]를 눌렀어요 — 까닭: 화면이 이상해요.", iso(1000)) + "\n" + aiSaid("로그인 화면을 처음부터 다시 열어 볼게요.", iso(2000));
+      await sleep(POLL + 800); await sleep(LOOK * 2);
+      const busy = sn(D);
+      D.busy = false; await sleep(LOOK + 800);
+      const idle = sn(D);
+      srv = base(); return { busy, idle };
+    });
+    await step("dh9", async () => {
+      //  [못 해요] 뒤 AI 가 물음 카드 대신 말로 물었다 — 사람이 답할 차례(넘기지 않는다 · 말이 보인다 · [건너뛰고 다음으로])
+      const D = mkDrive(); D.busy = false; await handed(D, "u-dh9");
+      D.handoff(false, { done: false, reason: "other", note: "회사 계정으로만 들어가요" }); await sleep(200);
+      srv.transcript += "\n" + human("[못 해요]를 눌렀어요 — 까닭: 직접 적음.", iso(1000)) + "\n" + aiSaid("회사 계정이면 [SSO 로 로그인]을 눌러 볼까요?", iso(2000));
+      await sleep(POLL + 800); await sleep(IDLE + LOOK * 2);   // 말 없는 받침(45초)도 그 물음을 넘기지 않는다
+      const r = sn(D);
+      srv = base(); return r;
+    });
+    await step("dh10", async () => {
+      //  화면이 기록을 처음 읽기 전에 [못 해요] 를 눌렀다 — 첫 읽기의 옛 말(누르기 전)로 건너뛰지 않는다 · AI 의 새 말로는 넘어간다
+      const D = mkDrive(); D.busy = false;
+      const start = D.api.start;
+      D.api.start = async (text, o) => { const r = await start(text, o); if (typeof srv.transcript === "string") srv.transcript += "\n" + human(text, iso(0)); return r; };
+      srv = base(); srv.transcript = ""; srv.trDelay = 1500;
+      await mount("normal", { drive: D, userId: "u-dh10" }); await pickGo(["slack", "notion"]);
+      srv.transcript += "\n" + aiSaid("슬랙 로그인 화면을 열었어요. 로그인하고 [완료]를 눌러 주세요.", iso(0));
+      D.handoff(true); await sleep(50);
+      D.handoff(false, { done: false, reason: "no_account" }); await sleep(200);
+      const early = sn(D);
+      await sleep(2500 + LOOK * 2);   // 첫 읽기가 옛 말을 가져왔다
+      const first = sn(D);
+      srv.trDelay = 0;
+      srv.transcript += "\n" + human("[못 해요]를 눌렀어요 — 까닭: 계정이 없어요.", iso(3000)) + "\n" + aiSaid("슬랙 계정이 없어서 건너뛰었어요.", iso(4000));
+      await sleep(POLL + 800);
+      const moved = sn(D);
+      srv = base(); return { early, first, moved };
+    });
+    await step("dh11", async () => {
+      //  사람이 목록의 [건너뛰기] 로 다음 앱으로 넘긴 뒤 옛 앱(슬랙)의 띠에서 [못 해요] 를 눌렀다 — 그 답을 새 앱(노션)에 붙이지 않는다
+      const D = mkDrive(); D.busy = false; await handed(D, "u-dh11");
+      await press(q(".cnh-plan-skip"), 400);
+      D.handoff(false, { done: false, reason: "later" }); await sleep(200);
+      srv.transcript += "\n" + aiSaid("노션 로그인 화면을 열었어요.", iso(5000));
+      await sleep(POLL + 800); await sleep(LOOK * 2);
+      const r = sn(D);
+      srv = base(); return r;
+    });
+    R.dhq = ["할까요?", "할까요? ", "할까요?»", "할까요?)", "보낼까요？", "건너뛰었어요.", "다음에 다시 연결할 수 있어요", "어디서 막혔나요? 알려 주세요.", "", null].map((x) => HUB.askedInWords ? HUB.askedInWords(x) : "없음");
+  }
+
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
@@ -3101,8 +3296,10 @@ const page = `<!doctype html><html data-theme="light"><meta charset="utf-8">
 ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <style>html,body{margin:0}</style><div id="toasts"></div><pre id="out" style="position:fixed;left:-9999px">PENDING</pre><div id="root"></div>
 <script type="text/plain" id="src">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
+<script>window.HUB_PART = ${JSON.stringify(HUB_PART)}; window.hubPartOf = ${hubPartOf.toString()};</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
-const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "connect-hub-", virtualTimeBudget: 3000000, timeoutMs: 300000, args: ["--window-size=1280,900"], copy: CSS });
+//  (#6509) 가상 시간 예산 — DH 장면들(45초 받침 대기 포함)이 더해져 3,000초를 넘었다. 실제 시간은 20초 안팎이다.
+const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "connect-hub-", virtualTimeBudget: 4500000, timeoutMs: 300000, args: ["--window-size=1280,900"], copy: CSS });
 const res = readOut(dom);
 assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
 const R = JSON.parse(res.text);
@@ -4573,6 +4770,103 @@ t("TK1 ★ 차례 없는 연결 — 대화 머리에 ✕ · 누르면 진행 화
   assert.deepEqual([r.adoptedOpen.talk, r.adoptedOpen.x], [true, true], "★ 이어받은 도우미의 창(신고한 그 창)에 ✕ 가 없다");
   assert.deepEqual({ talk: r.adopted.talk, now: r.adopted.now, nowT: r.adopted.nowT }, { talk: false, now: true, nowT: r.want.what }, "이어받은 도우미의 진행 화면 — 맡긴 일을 모르면 «AI에게 부탁한 일»");
   assert.equal(r.starts, 1, "✕ · [AI에게 물어보기] · 새로 세우기가 도우미에게 말을 또 보냈다");
+});
+
+// ── (#6509) [못 해요] 뒤에도 차례가 멈추지 않는다 ──────────────────────────────────────────
+//  사양: 사람이 넘김에 [못 해요] 를 누르고 까닭을 고르면, 창은 «다른 방법을 찾고 있어요»(사람 차례가 아니다 · 누르기 전의 옛 말은 걷는다)를 말한다.
+//   AI 가 그 까닭을 받고 새 말로 턴을 끝냈는데 그 앱이 연결되지 않았고 다시 넘기지도 묻지도 않았으면, 화면이 그 앱을 건너뛰고 다음 앱을 맡긴다
+//   (그 칸에 «못 해요 · 까닭» 을 남긴다). 다시 넘겼거나 · 물음이 걸렸거나 · 사람이 도우미와 말하는 중이면 넘기지 않는다. [완료] 는 [못 해요] 를 지운다.
+//   말 없이 끝냈으면 세션 목록이 쉬는 중이고 누른 지 DECLINE_IDLE_MS 가 지났을 때 넘어간다. 도우미가 닫혀 답을 전하지 못했으면 «다음에» · «계정 없음» 은
+//   건너뛰고 다음 칸, 그 밖은 까닭을 실어 도우미를 다시 부른다. AI 가 말로 멈춘 «확인이 필요해요» 창에는 [건너뛰고 다음으로] 가 선다.
+//  엣지 표:
+//   DH1 ★ 클릭업 실측 — [못 해요]·계정 없음 → «다른 방법을 찾고 있어요» · 옛 말 숨김 · 옛 말로는 안 넘어감 → AI 가 한 줄로 끝냄 → 다음 앱(같은 세션) · 칸에 까닭
+//   DH2 ★ 다음에 할게요 · 마지막 칸 → «건너뛰는 중» → 차례가 끝난다(일부만 가져왔어요)
+//   DH3 ★ 다시 넘김 → 사람 차례 · [완료] 뒤 AI 가 말로 멈춤 → 저절로 안 넘어감(받침도 안 돈다) · [건너뛰고 다음으로] → 다음 앱
+//   DH4 ★ 물음이 걸림 → 안 넘어감 · 사람이 도우미와 말하는 중 → 안 넘어감 · 닫으면 넘어감
+//   DH5 말 없이 끝냄 — 일하는 중이면 안 넘어감 · 쉬는 중 + IDLE 지남 → 넘어감 · IDLE 전엔 안 넘어감
+//   DH6 ★ 도우미가 닫혀 답을 전하지 못함 — 다음에 → 건너뛰고 다음 칸 · 비밀번호 모름 → 까닭을 실어 다시 부름(차례는 그대로)
+t("DH1 ★ [못 해요](계정 없음) 뒤 AI 가 한 줄로 끝내면 다음 앱으로 넘어간다 — 클릭업 실측 · 옛 말로는 넘어가지 않는다", () => {
+  const r = got("dh1");
+  assert.deepEqual([r.turn.plan, r.turn.who, r.turn.starts], [["app:slack:turn", "app:notion:wait"], "me", [SLACK]], "넘김 자리를 못 세웠다");
+  assert.deepEqual([r.asked.nowT, r.asked.who, r.asked.note, r.asked.plan, r.asked.starts], ["슬랙 — 다른 방법을 찾고 있어요", "ai", null, ["app:slack:doing", "app:notion:wait"], [SLACK]],
+    "★ [못 해요] 뒤에 사람 차례(확인이 필요해요)로 서거나 · 누르기 전의 옛 말을 그대로 보였다");
+  assert.match(r.asked.nowS, /계정이 없어요/, "고른 까닭을 말하지 않는다");
+  assert.deepEqual([r.stale.plan, r.stale.starts], [["app:slack:doing", "app:notion:wait"], [SLACK]], "★ 누르기 전의 옛 말(턴 끝)로 건너뛰었다");
+  assert.deepEqual([r.moved.plan, r.moved.starts, r.moved.sids], [["app:slack:skip", "app:notion:doing"], [SLACK, NOTION], [null, "box-1"]], "★ AI 가 건너뛰었다고 했는데 다음 앱으로 안 갔다(클릭업 실측 — 멈춤) · 또는 AI 가 스스로 건너뛴 칸에 «사용자가 [건너뛰기]를 눌렀어» 를 붙였다");
+  assert.equal(r.moved.sub, "못 해요 · 계정이 없어요", "건너뛴 칸에 까닭이 없다");
+  assert.equal(r.moved.notice, "슬랙 건너뜀 · 다음은 노션");
+});
+t("DH2 ★ «다음에 할게요» · 마지막 칸 → «건너뛰는 중» → 차례가 끝난다(멈추지 않는다)", () => {
+  const r = got("dh2");
+  assert.deepEqual([r.asked.nowT, r.asked.who, r.asked.cover], ["슬랙 — 건너뛰는 중이에요", "ai", "다음으로 넘어가는 중이에요"], "★ «다음에 할게요» 뒤에 «여는 중» 이라고 하거나 사람 차례로 섰다");
+  assert.deepEqual([r.end.plan, r.end.starts], [["app:slack:skip"], [SLACK]], "마지막 칸을 건너뛰지 못했다");
+  assert.equal(r.end.fin, "가져오기를 마쳤어요", "★ 마지막 칸을 건너뛰었는데 차례의 끝 칸이 서지 않았다(멈춤)");
+  assert.equal(r.end.sub, "못 해요 · 다음에 할게요");
+});
+t("DH3 ★ 다른 길로 다시 넘기면 사람 차례 · [완료] 뒤 AI 가 말로 멈추면 저절로 안 넘어가고 [건너뛰고 다음으로] 가 선다", () => {
+  const r = got("dh3");
+  assert.match(r.asked.nowS, /비밀번호를 몰라요/);
+  assert.deepEqual([r.again.plan, r.again.who, r.again.starts], [["app:slack:turn", "app:notion:wait"], "me", [SLACK]], "★ AI 가 다시 넘겼는데 건너뛰었다");
+  assert.deepEqual([r.stopped.plan, r.stopped.nowT, r.stopped.skip, r.stopped.starts], [["app:slack:turn", "app:notion:wait"], "슬랙 — 확인이 필요해요", "건너뛰고 다음으로", [SLACK]],
+    "★ [완료] 를 누른 뒤의 멈춤을 [못 해요] 처럼 건너뛰었거나 · 사람이 넘길 단추가 없다");
+  assert.deepEqual([r.still.plan, r.still.starts], [["app:slack:turn", "app:notion:wait"], [SLACK]], "★ 지워진 [못 해요] 의 받침이 돌았다");
+  assert.deepEqual([r.skipped.plan, r.skipped.starts.length, r.skipped.starts[0]], [["app:slack:skip", "app:notion:doing"], 2, SLACK], "[건너뛰고 다음으로] 가 다음 앱을 맡기지 않았다");
+  skipHead(r.skipped.starts[1], "슬랙", NOTION);   // 사람이 누른 건너뛰기 — #6505 의 머리가 붙는다(도우미가 하던 슬랙을 멈춘다)
+});
+t("DH4 ★ 물음이 걸렸거나 사람이 도우미와 말하는 중이면 넘어가지 않는다 · 말하기를 닫으면 넘어간다", () => {
+  const r = got("dh4");
+  assert.match(r.asked.nowS, /직접 적음: «회사 SSO 로만 들어가요»/);
+  assert.deepEqual([r.asking.dock, r.asking.plan, r.asking.starts], [true, ["app:slack:turn", "app:notion:wait"], [SLACK]], "★ 물음이 걸렸는데 건너뛰었다");
+  assert.deepEqual([r.talking.talk, r.talking.starts], [true, [SLACK]], "★ 사람이 도우미와 말하는 중인데 건너뛰었다");
+  assert.deepEqual([r.closed.plan, r.closed.starts], [["app:slack:skip", "app:notion:doing"], [SLACK, NOTION]], "말하기를 닫았는데 넘어가지 않았다");
+});
+t("DH5 말 없이 끝낸 AI — 쉬는 중 + DECLINE_IDLE_MS 가 지나야 넘어간다(일하는 중 · 그 전엔 아니다)", () => {
+  const r = got("dh5");
+  assert.deepEqual(r.busy.starts, [SLACK], "★ 일하는 중인데 넘어갔다");
+  assert.deepEqual([r.early.plan, r.early.starts], [["app:slack:skip", "app:notion:doing"], [SLACK, NOTION]], "쉬는 중 + 시간이 지났는데 넘어가지 않았다");
+  assert.deepEqual(r.before.starts, [SLACK], "★ DECLINE_IDLE_MS 전에 넘어갔다(AI 가 찾던 다른 길을 버린다)");
+  assert.deepEqual(r.after.starts, [SLACK, NOTION], "DECLINE_IDLE_MS 뒤에도 넘어가지 않았다");
+});
+t("DH6 ★ 도우미가 닫혀 [못 해요] 를 전하지 못했다 — 다음에 → 건너뛰고 다음 칸 · 비밀번호 모름 → 까닭을 실어 다시 부른다(쉬는 채로 멈추지 않는다)", () => {
+  const r = got("dh6");
+  assert.deepEqual([r.later.took, r.later.plan, r.later.starts, r.later.sids, r.later.toast.includes("전하지 못했어요")], [[true], ["app:slack:skip", "app:notion:doing"], [SLACK, NOTION], [null, "box-1"], false],
+    "★ «다음에 할게요» 를 받고도 쉬는 채로 멈췄다");
+  assert.deepEqual(r.forgot.plan, ["app:slack:doing", "app:notion:wait"], "까닭이 있는데 건너뛰었다");
+  assert.equal(r.forgot.starts.length, 2, "도우미를 다시 부르지 않았다");
+  assert.ok(r.forgot.starts[1].startsWith(SLACK) && /까닭: 비밀번호를 몰라요/.test(r.forgot.starts[1]) && /앞서 하던 연결을 이어서/.test(r.forgot.starts[1]), "★ 다시 부르는 말에 [못 해요] 의 까닭이 없다: " + r.forgot.starts[1]);
+  assert.deepEqual(r.forgot.sids, [null, "box-1"], "닫힌 세션 id 로 다시 부르지 않았다");
+  assert.deepEqual(r.again, { starts: 2, rest: true, go: true }, "★ 다시 부른 도우미가 또 닫혔는데 같은 [못 해요] 로 거듭 불렀거나 · [이어서 하기] 가 없다");
+  assert.ok(!/까닭:/.test(r.manual.last) && r.manual.starts.length === 3, "[이어서 하기] 의 말에 [못 해요] 를 다시 실었다: " + r.manual.last);
+  assert.deepEqual([r.manual.plan, r.manual.nowT], [["app:slack:turn", "app:notion:wait"], "슬랙 — 확인이 필요해요"], "★ 사람이 [이어서 하기] 를 눌렀는데 앞 [못 해요] 로 건너뛰었다");
+});
+//  리뷰(2026-12-17, 격리 리뷰어)가 짚은 자리 — DH7~DH11 · DHQ
+t("DH7 ★ [못 해요] 뒤 구독 오류로 멈춤 → 건너뛰지 않고 «연결이 멈췄어요» 창", () => {
+  const r = got("dh7");
+  assert.deepEqual([r.plan, r.starts, r.nowT], [["app:slack:turn", "app:notion:wait"], [SLACK], "슬랙 연결이 멈췄어요"], "★ 구독 오류를 «AI 가 마쳤다» 로 보고 건너뛰었거나 · 멈춤 창을 가렸다");
+});
+t("DH8 ★ AI 가 새 말을 했어도 세션 목록이 «일하는 중» 이면 넘기지 않는다 · 쉬는 중이 되면 넘어간다", () => {
+  const r = got("dh8");
+  assert.deepEqual([r.busy.plan, r.busy.starts], [["app:slack:doing", "app:notion:wait"], [SLACK]], "★ AI 가 일하는 중인데 건너뛰었다(15초 조용함은 턴 끝이 아니다)");
+  assert.deepEqual([r.idle.plan, r.idle.starts], [["app:slack:skip", "app:notion:doing"], [SLACK, NOTION]], "쉬는 중이 됐는데 넘어가지 않았다");
+});
+t("DH9 ★ [못 해요] 뒤 AI 가 말로 물었다 → 사람 차례(넘기지 않는다 · 물음이 보인다 · [건너뛰고 다음으로])", () => {
+  const r = got("dh9");
+  assert.deepEqual([r.plan, r.starts, r.nowT, r.note, r.skip], [["app:slack:turn", "app:notion:wait"], [SLACK], "슬랙 — 확인이 필요해요", "회사 계정이면 [SSO 로 로그인]을 눌러 볼까요?", "건너뛰고 다음으로"],
+    "★ AI 가 사람에게 물었는데 묻는 말을 숨기고 건너뛰었다(«확인도 안 하고 끝낸다»)");
+});
+t("DH10 ★ 첫 읽기 전에 누른 [못 해요] — 첫 읽기의 옛 말로 건너뛰지 않는다 · AI 의 새 말로는 넘어간다", () => {
+  const r = got("dh10");
+  assert.deepEqual(r.early.starts, [SLACK]);
+  assert.deepEqual([r.first.plan, r.first.starts], [["app:slack:doing", "app:notion:wait"], [SLACK]], "★ 누르기 전의 옛 말(첫 읽기)로 건너뛰었다");
+  assert.deepEqual([r.moved.plan, r.moved.starts], [["app:slack:skip", "app:notion:doing"], [SLACK, NOTION]], "AI 가 새로 말하고 끝냈는데 넘어가지 않았다");
+});
+t("DH11 ★ [건너뛰기] 로 넘긴 뒤 옛 앱 띠에서 누른 [못 해요] 는 새 앱에 붙지 않는다", () => {
+  const r = got("dh11");
+  assert.deepEqual([r.plan, r.starts.length, r.starts[0]], [["app:slack:skip", "app:notion:turn"], 2, SLACK], "★ 옛 앱의 [못 해요] 로 새 앱(노션)까지 건너뛰었다");
+  skipHead(r.starts[1], "슬랙", NOTION);
+});
+t("DHQ 말로 묻기 — 끝이 물음표(닫는 따옴표 · 괄호 · 빈칸 건너뜀)일 때만", () => {
+  assert.deepEqual(R.dhq, [true, true, true, true, true, false, false, false, false, false]);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

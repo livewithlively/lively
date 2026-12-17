@@ -23,6 +23,7 @@ import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
 import { type BTab, type DockOptions, answerDialog, answerHandoff, dismissDialogs, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused, storedUrls } from './browser-tabs.js';
 import { PANE_WEB_URL_KEY, paneSyncTouch, safeWebUrl } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버 — 웹 주소 · 뷰어 파일을 고치면 알린다
 import { dialogHeadText, dialogKeyAction } from './browser-host-kit.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
+import { HANDOFF_NOTE_MAX, HANDOFF_REASONS, HANDOFF_WHY_ASK, type HandoffReason } from './browser-host-kit.js';   // #6509 [못 해요] 의 까닭(따로 둔 줄)
 import { filesPart } from './panes-files.js';
 import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세션 작업 폴더 칸(프로젝트 없는 세션의 «자료»)
 import { tasksPart } from './panes-tasks.js';
@@ -1063,12 +1064,40 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   const aiChip = el('button', { class: 'pn-web-ai', type: 'button', hidden: true }) as HTMLButtonElement;
   aiChip.onclick = () => { const t = tab(); setPaused(t, !t.paused); sync(); toast(t.paused ? '이 탭의 AI 조작을 멈췄어요. 다시 누르면 풀립니다.' : 'AI 가 이 탭을 다시 쓸 수 있어요.'); };
   // 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증 등)을 사람이 끝내고 [완료]를 누른다.
+  //  (#6509 · 상민 2026-12-17 «못해요 누르니까 유저가 무슨 문제 겪는지 확인도 안 하고 그냥 끝내버리는 게 맞냐») [못 해요] 는 곧바로 «못 한다» 로
+  //   끝내지 않는다 — 무엇이 막혔는지 하나를 고르게 하고(계정 없음 · 비밀번호 모름 · 화면 이상 · 다음에 · 직접 적기) 그 까닭을 AI 에게 함께 보낸다.
+  //   AI 는 그 까닭에 맞는 다른 길(비밀번호 재설정 · 다른 로그인 단추 · 다시 열기)을 먼저 찾고, 길이 없거나 «다음에 할게요» 면 그 일만 건너뛴다.
   const hoText = el('span', { class: 'pn-web-ho-t' });
+  /** 까닭을 고르는 중인 부탁 — 그 탭의 부탁이 바뀌면(새 부탁 · 걷힘) 고르기를 접는다. */
+  let whyFor: object | null = null;
+  const reply = (done: boolean, why?: { reason: HandoffReason; note?: string }): void => {
+    const t = getTab(hoKey());   // (#6529) 막대가 보이는 부탁의 탭
+    whyFor = null;
+    if (t) answerHandoff(t, done, why ?? null);
+    sync();
+  };
+  const noBtn = el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: '무엇이 막혔는지 고르면 AI 가 다른 방법을 찾아요.',
+    onclick: () => { const t = getTab(hoKey()); if (!t?.handoff) return; whyFor = t.handoff; whyNote.value = ''; whyForm.hidden = true; sync(); whyFirst.focus(); } }) as HTMLButtonElement;
+  const hoActs = el('span', { class: 'pn-web-ho-acts' },
+    el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => reply(true) }), noBtn);
+  const whyNote = el('input', { class: 'pn-web-why-in', type: 'text', maxlength: String(HANDOFF_NOTE_MAX), placeholder: '무엇이 막혔는지 적어 주세요', 'aria-label': '무엇이 막혔는지 적기' }) as HTMLInputElement;
+  const whySend = el('button', { class: 'pn-web-btn pri', type: 'button', text: '보내기',
+    onclick: () => { const n = whyNote.value.trim(); if (!n) { whyNote.focus(); return; } reply(false, { reason: 'other', note: n }); } }) as HTMLButtonElement;
+  const whyBack = (): void => { whyFor = null; sync(); noBtn.focus(); };
+  whyNote.onkeydown = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); whySend.click(); } else if (e.key === 'Escape') { e.preventDefault(); whyBack(); }
+  };
+  const whyForm = el('span', { class: 'pn-web-why-form', hidden: true }, whyNote, whySend);
+  const whyChips = HANDOFF_REASONS.map((r) => el('button', { class: 'pn-web-btn', type: 'button', 'data-why': r.id, text: r.label, onclick: () => reply(false, { reason: r.id }) }) as HTMLButtonElement);
+  const whyFirst = whyChips[0]!;
+  const whyActs = el('span', { class: 'pn-web-ho-acts pn-web-why', role: 'group', 'aria-label': '무엇이 막혔나요?', hidden: true,
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); whyBack(); } } },
+    ...whyChips,
+    el('button', { class: 'pn-web-btn', type: 'button', 'data-why': 'other', text: '직접 적기', onclick: () => { whyForm.hidden = false; whyNote.focus(); } }),
+    el('button', { class: 'pn-web-btn ghost', type: 'button', text: '돌아가기', title: '[완료] · [못 해요] 로 돌아갑니다.', onclick: () => whyBack() }));
   const handoffBar = el('div', { class: 'pn-web-handoff', role: 'status', hidden: true },
-    el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText,
-    el('span', { class: 'pn-web-ho-acts' },
-      el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => { const t = getTab(hoKey()); if (t) answerHandoff(t, true); sync(); } }),
-      el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: 'AI 에게 못 한다고 알립니다.', onclick: () => { const t = getTab(hoKey()); if (t) answerHandoff(t, false); sync(); } })));
+    el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText, hoActs, whyActs, whyForm);
   // 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 **이 탭 위에만** 그린다(데스크톱이 넘겨준다).
   //  떠 있는 동안 페이지는 멈춰 있다 — 판이 탭 전체를 덮어 페이지를 누르지 못하게 한다(시스템 창과 같은 뜻). AI 도 browser_dialog 로 같은 창에 답한다.
   const dlgHead = el('p', { class: 'pn-web-dlg-h' });
@@ -1141,9 +1170,16 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     aiChip.classList.toggle('paused', t.paused);
     aiChip.textContent = t.paused ? 'AI 멈춤' : (t.aiBusy > 0 ? 'AI 조작 중' : 'AI');
     aiChip.title = t.paused ? 'AI 조작을 멈춰 두었어요 — 누르면 다시 쓸 수 있게 합니다.' : 'AI 가 이 탭을 쓰고 있어요 — 누르면 AI 조작을 멈춥니다(사람은 계속 쓸 수 있어요).';
+    //  (#6529) 새 탭 칸은 부탁이 걸린 탭(handoffKey)의 부탁을 보인다 — 그 칸에서 누른 답이 그 부탁의 답이다.
     const ho = (hoKey() === key ? t : getTab(hoKey()))?.handoff ?? null;
     handoffBar.hidden = !ho;
-    hoText.textContent = ho ? ho.message : '';
+    //  (#6509) 까닭 고르기는 그 부탁에만 선다 — 부탁이 바뀌거나 걷히면 접는다(새 부탁에 옛 고르기가 남지 않게).
+    if (whyFor && whyFor !== ho) whyFor = null;
+    const askingWhy = !!ho && whyFor === ho;
+    hoActs.hidden = askingWhy;
+    whyActs.hidden = !askingWhy;
+    if (!askingWhy) whyForm.hidden = true;
+    hoText.textContent = !ho ? '' : askingWhy ? HANDOFF_WHY_ASK : ho.message;
     empty.hidden = !!t.url;
     const d = t.dialogs[0];
     dlg.hidden = !d;

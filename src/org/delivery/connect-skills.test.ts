@@ -329,7 +329,14 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.doesNotMatch(md("git.md"), /그 앱 스킬의 개인 토큰 절차\(`browser_capture_secret/, "★ S10e git HTTPS 를 수집용 토큰으로 푼다(git 받아오기에 안 쓰인다)");
   const common = md("_common.md");
   assert.match(common, /\*\*로그인 화면에서 먼저 부르지 않는다\*\*/, "★ S10f capture 를 로그인 화면에서 먼저 불러 암호 관리 넣기가 막힌다");
-  assert.match(common, /`declined: true` 면 사람이 \[못 해요\]를 눌렀다/, "S10f [못 해요]에 할 일이 없다");
+  assert.match(common, /`declined: true` 면 사람이 \[못 해요\]를 누르고 무엇이 막혔는지 골랐다/, "S10f [못 해요]에 할 일이 없다");
+  //  (#6509 · 상민 2026-12-17 «못해요 누르니까 유저가 무슨 문제 겪는지 확인도 안 하고 그냥 끝내버리는 게 맞냐») 까닭마다 할 일 ·
+  //   까닭이 없으면 먼저 묻기 · 건너뛸 때는 한 줄로 끝내고 다음 일을 사람에게 떠넘기지 않기(다음 앱은 가져오기 화면이 이어 맡긴다)
+  for (const r of ["later", "forgot", "no_account", "broken", "other"]) assert.match(common, new RegExp("     - `" + r + "`\\("), `★ S10f [못 해요] 까닭 ${r} 에 할 일이 없다`);
+  assert.match(common, /`reason` 이 없으면 무엇이 막혔는지부터 `session_ask_choice` 로 묻는다/, "★ S10f 까닭 없는 [못 해요] 를 묻지도 않고 끝낸다");
+  assert.match(common, /`later`\(다음에 할게요\): 묻지 않는다/, "S10f «다음에 할게요» 에 또 묻는다");
+  assert.match(common, /다음 앱은 가져오기 화면이 저절로 이어서 맡긴다/, "★ S10f 건너뛴 뒤 사람에게 다음 일을 떠넘긴다(차례가 멈춘다)");
+  assert.match(common, /`no_account`\(계정이 없어요\): 계정을 대신 만들지 않는다/, "S10f 계정 없음에 AI 가 가입을 대신한다");
   assert.match(common, /«\[완료\]를 눌렀어요 — …» 라는 말이 들어오면 사람이 넘긴 일을 마친 것이다/, "S10f 화면이 넣은 깨우는 말에 할 일이 없다");
   //  S10g 공통 «지키는 것» 6 — 브라우저가 없을 때 토큰 · 키는 [가져오기] 화면 칸이 먼저, 대화는 사람이 원할 때만(경고 뒤)
   for (const [f, pane] of [["clickup.md", "clickup"], ["figma.md", "figma"], ["gitlab.md", "gitlab"], ["zotero.md", "zotero"], ["github.md", "github"]] as const) {

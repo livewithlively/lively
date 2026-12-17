@@ -892,6 +892,14 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 .pn-web-handoff .pn-web-btn:hover { border-color: var(--on-fill); background: rgba(255, 255, 255, .12); color: var(--on-fill); }
 .pn-web-handoff .pn-web-btn.pri { border-color: var(--on-fill); background: var(--on-fill); color: var(--turn-deep); }
 .pn-web-handoff .pn-web-btn.pri:hover { background: rgba(255, 255, 255, .9); color: var(--turn-deep); }
+/* (#6509) [못 해요] → 무엇이 막혔는지 고르기 · 직접 적기. 고르기가 많아 줄을 넘긴다 — 띠 안에서 접혀 들어간다. */
+.pn-web-ho-acts.pn-web-why { flex: 1 1 100%; flex-wrap: wrap; }
+.pn-web-handoff .pn-web-btn.ghost { border-color: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.pn-web-why-form { flex: 1 1 100%; display: flex; gap: 6px; }
+.pn-web-why-in { flex: 1; min-width: 160px; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid rgba(255, 255, 255, .55); border-radius: 8px;
+  background: rgba(255, 255, 255, .12); color: var(--on-fill); font: inherit; font-size: 13px; font-weight: 500; }
+.pn-web-why-in::placeholder { color: rgba(255, 255, 255, .72); }
+.pn-web-why-in:focus { outline: 2px solid var(--on-fill); outline-offset: 1px; }
 /* 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt. 앱 창 전체를 막는 시스템 창 대신 그 탭(겹침 판) 위에만 뜬다.
    판이 탭 전체를 덮는다 — 떠 있는 동안 페이지는 멈춰 있어 눌러도 소용이 없다(시스템 창과 같은 뜻). 글은 페이지가 쓴 것이라 줄바꿈을 살린다. */
 .pn-web-dlg { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 16px; background: rgba(var(--shadow-ink), .28); }

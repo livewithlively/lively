@@ -86,7 +86,52 @@ export const HANDOFF_REPLAY_MS = 120_000;
 /** 답이 왔는데 기다리는 AI 가 없을 때 이만큼 기다렸다가(곧 다시 부를 수 있다) 아직 아무도 안 가져갔으면 깨운다. */
 export const HANDOFF_WAKE_MS = 8_000;
 
-export interface HandoffAnswer { message: string; at: number; r: { done: boolean; declined?: boolean } }
+// ── [못 해요] 의 까닭(#6509 · 상민 2026-12-17 «못해요 누르니까 유저가 무슨 문제 겪는지 확인도 안 하고 그냥 끝내버리는 게 맞냐?») ──
+//  종전엔 [못 해요] 가 곧바로 «할 수 없다» 로만 갔다 — AI 는 까닭을 모른 채 «다른 방법이 없다» 며 그 앱을 건너뛰었다(클릭업 로그인 실측).
+//  이제 [못 해요] 를 누르면 무엇이 막혔는지 하나를 고르게 하고(panes-parts 넘김 띠), 그 까닭이 AI 에게 함께 간다 — AI 가 그 까닭에 맞는
+//  다른 길(비밀번호 재설정 화면 · 다른 로그인 단추 · 다시 열기)을 먼저 찾고, 길이 없거나 «다음에 할게요» 면 그 앱만 건너뛴다.
+
+/** 사람이 고르는 까닭 — other 는 «직접 적기»(사람이 적은 말이 note 로 함께 간다). */
+export type HandoffReason = 'no_account' | 'forgot' | 'broken' | 'later' | 'other';
+/** [못 해요] 를 누르면 넘김 띠에 서는 고르기 — 화면 순서 그대로. «직접 적기» 는 따로(적는 칸이 열린다). */
+export const HANDOFF_REASONS: ReadonlyArray<{ id: Exclude<HandoffReason, 'other'>; label: string }> = [
+  { id: 'no_account', label: '계정이 없어요' },
+  { id: 'forgot', label: '비밀번호를 몰라요' },
+  { id: 'broken', label: '화면이 이상해요' },
+  { id: 'later', label: '다음에 할게요' },
+];
+/** [못 해요] 를 누르면 넘김 띠의 글이 이 물음으로 바뀐다. */
+export const HANDOFF_WHY_ASK = '무엇이 막혔나요? 고르시면 AI가 다른 방법을 찾아볼게요.';
+/** «직접 적기» 로 적은 말의 최대 길이 — 넘으면 자른다. */
+export const HANDOFF_NOTE_MAX = 300;
+/** (순수) 까닭 값 가리기 — 아는 값만, 모르면 null. */
+export function handoffReasonOf(v: unknown): HandoffReason | null {
+  return v === 'no_account' || v === 'forgot' || v === 'broken' || v === 'later' || v === 'other' ? v : null;
+}
+/** (순수) 사람이 적은 말 다듬기 — 줄바꿈 · 겹화살괄호를 걷고(인용이 한 줄 안에서 끝나게) HANDOFF_NOTE_MAX 에서 자른다. */
+export function handoffNoteOf(v: unknown): string {
+  return String(v ?? '').replace(/[«»]/g, '').replace(/\s+/g, ' ').trim().slice(0, HANDOFF_NOTE_MAX);
+}
+/** (순수) 까닭을 사람 말로 — «비밀번호를 몰라요» · 직접 적었으면 «직접 적음: «…»». 까닭이 없으면 ''. */
+export function handoffWhyText(reason: HandoffReason | null | undefined, note?: string | null): string {
+  const n = handoffNoteOf(note);
+  if (reason === 'other') return n ? `직접 적음: «${n}»` : '직접 적음';
+  const label = HANDOFF_REASONS.find((x) => x.id === reason)?.label ?? '';
+  return label && n ? `${label} — «${n}»` : label;
+}
+/**
+ * (순수) 넘기기 결과에 싣는 [못 해요] 칸 — declined 와 함께 까닭(reason · why)과 사람이 적은 말(note).
+ *  [완료] · 사람이 아닌 끝맺음(탭이 닫혔다)이면 { declined:true } 만(종전 모양).
+ */
+export function handoffDeclineFields(r: { declined?: boolean; reason?: HandoffReason; note?: string }): Record<string, unknown> {
+  if (!r.declined) return {};
+  const reason = handoffReasonOf(r.reason);
+  if (!reason) return { declined: true };
+  const note = handoffNoteOf(r.note);
+  return { declined: true, reason, why: handoffWhyText(reason, note), ...(note ? { note } : {}) };
+}
+
+export interface HandoffAnswer { message: string; at: number; r: { done: boolean; declined?: boolean; reason?: HandoffReason; note?: string } }
 
 /**
  * (순수) 이 끝맺음이 **사람의 답**인가 — 사람이 [완료]·[못 해요]를 눌렀을 때만 참(byHuman).
@@ -118,11 +163,17 @@ export function handoffReplay(prev: HandoffAnswer | null | undefined, message: s
   return prev.r;
 }
 
-/** (순수) 답을 받을 AI 가 없을 때 세션에 넣는 말 — 사람이 대화창에 친 것처럼 들어간다. */
+/**
+ * (순수) 답을 받을 AI 가 없을 때 세션에 넣는 말 — 사람이 대화창에 친 것처럼 들어간다.
+ *  [못 해요] 는 사람이 고른 까닭을 싣는다(#6509) — 까닭에 맞는 다른 길을 먼저 찾게 하고, «다음에 할게요» 면 묻지 않고 건너뛰게 한다.
+ *  까닭이 없으면(사람이 고르지 않은 옛 화면) 무엇이 막혔는지부터 묻게 한다 — 묻지도 않고 끝내지 않는다.
+ */
 export function handoffWakeText(r: HandoffAnswer['r']): string {
-  return r.done
-    ? '[완료]를 눌렀어요 — 부탁하신 것(로그인 등)을 마쳤어요. 이어서 끝까지 진행해 주세요.'
-    : '[못 해요]를 눌렀어요 — 지금은 그 일을 할 수 없어요. 다른 방법이 있으면 알려 주고, 없으면 이 앱은 건너뛰어 주세요.';
+  if (r.done) return '[완료]를 눌렀어요 — 부탁하신 것(로그인 등)을 마쳤어요. 이어서 끝까지 진행해 주세요.';
+  const reason = handoffReasonOf(r.reason);
+  if (reason === 'later') return '[못 해요]를 눌렀어요 — 까닭: 다음에 할게요. 이 일은 지금 하지 않을게요. 이 앱은 건너뛰어 주세요.';
+  if (reason) return `[못 해요]를 눌렀어요 — 까닭: ${handoffWhyText(reason, r.note)}. 그 까닭에 맞는 다른 방법이 있으면 그 길로 도와주고, 정말 방법이 없으면 이 앱은 건너뛰어 주세요.`;
+  return '[못 해요]를 눌렀어요 — 무엇이 막혔는지는 아직 말하지 않았어요. 무엇이 문제인지 먼저 물어보고, 그에 맞는 다른 방법으로 도와주세요. 방법이 없으면 이 앱은 건너뛰어 주세요.';
 }
 
 /** loadAndWait 가 쓰는 webview 의 부분 — 사건 표적 + 지금 적재 중인가. */
