@@ -150,6 +150,7 @@ async function PAGE_MAIN(GROUP) {
 
   try {
     if (GROUP === "codex") {
+      localStorage.setItem("lv:theme", "light");
       const call = (id, name, input) => line({ type: "assistant", timestamp: ts(), message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
       const activity = line({ type: "assistant", timestamp: ts(), message: { role: "assistant", content: [{ type: "tool_activity", name: "lively.knowledge_get" }] } });
       const failed = line({ type: "user", timestamp: ts(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "b", is_error: true, content: "오류" }] } });
@@ -159,7 +160,11 @@ async function PAGE_MAIN(GROUP) {
         + ai("확인했습니다.") + call("b", "exec_command", { cmd: "false" }) + call("c", "mcp__lively__test", {})
         + toolRes("c", "완료") + failed + ai("한 번 더 확인합니다.")
         + call("bg", "exec", "work()") + toolRes("bg", "Script running with cell ID 10\n") + activity
-        + call("after", "wait", { cell_id: "10" }) + toolRes("after", "완료") + ai("마지막 답입니다.") + end();
+        + call("after", "wait", { cell_id: "10" }) + toolRes("after", "완료")
+        + ai("명령을 실행합니다.") + call("d", "exec_command", { cmd: "pwd" }) + call("e", "exec_command", { cmd: "ls" })
+        + call("f", "Agent", { description: "check" }) + toolRes("f", '{"task_name":"/root/check"}')
+        + ai("**마지막 답입니다.**\n\n- `완료` [내역](https://example.org/log)") + end()
+        + line({ type: "assistant", timestamp: ts(), message: { role: "assistant", content: [{ type: "tool_activity", name: "agent_completed", detail: "/root/check" }] } });
       for (const [name, opts] of [["codex", { harness: "codex" }], ["claude", {}], ["desktop", { harness: "codex", desktop: true }]]) {
         const v = mount("box-cx", opts);
         v.box.style.width = "365px";
@@ -169,9 +174,22 @@ async function PAGE_MAIN(GROUP) {
         R[name] = { asks: v.asks(), text: v.text(), heads: heads.map((h) => h.innerText),
           prompt: v.box.querySelector(".tui-prompt")?.textContent, desktop: !!v.box.querySelector(".livc-desktop"),
           collapsed: heads.map((h) => h.getAttribute("aria-expanded")) };
-        if (heads.length === 3) {
+        if (name === "codex") {
+          const box = v.box.querySelector(".tui-box");
+          R.border = getComputedStyle(box).borderTopWidth;
+          const rect = (node) => node.getBoundingClientRect();
+          const gap = (node) => (rect(node.nextElementSibling).top - rect(node).bottom) / parseFloat(getComputedStyle(node).lineHeight);
+          R.gaps = [...v.box.querySelectorAll(".cx-group, .cx-agent")].filter(n => n.nextElementSibling).map(gap);
+          R.code = getComputedStyle(v.box.querySelector(".livc-said code")).color;
+          R.bold = getComputedStyle(v.box.querySelector(".livc-said strong")).color;
+          localStorage.setItem("lv:theme", "dark");
+          document.dispatchEvent(new CustomEvent("lv:theme-change"));
+          R.dark = [".livc-said code", ".livc-said strong", ".cx-agent b"].map(s => getComputedStyle(v.box.querySelector(s)).color);
+          localStorage.setItem("lv:theme", "light");
+          document.dispatchEvent(new CustomEvent("lv:theme-change"));
           heads[0].click();
           await sleep(300);
+          R.openGap = gap(heads[0].parentElement);
           const body = v.box.querySelector(".cx-body");
           R.expanded = { text: norm(body.innerText), aria: heads[0].getAttribute("aria-expanded"),
             injected: !!body.querySelector("img"), overflow: list.scrollWidth - list.clientWidth, top: heads[0].getBoundingClientRect().top };
