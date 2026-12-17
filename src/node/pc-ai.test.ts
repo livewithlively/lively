@@ -4,7 +4,11 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { setImmediate as tick } from "node:timers/promises";
-import { pcAiJobs, validPcAction, deviceAuthUrl } from "./pc-ai.js";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { memberAiEnv, memberHomes } from "./member-ai.js";
+import { memberAiJobs, pcAiJobs, validPcAction, deviceAuthUrl } from "./pc-ai.js";
 
 const id = "a".repeat(32);
 const request = { id, ai: "claude", action: "login" };
@@ -90,4 +94,41 @@ test("a cancelled verification cannot publish after the next job", async () => {
   resume();
   await tick();
   assert.deepEqual(output, ["logout"]);
+});
+
+
+test("shared profile operations do not expose the owner's login or cross member boundaries", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "member-ai-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const alice = memberHomes("a.b", root), bob = memberHomes("a-b", root);
+  assert.notEqual(alice.claudeRoot, bob.claudeRoot);
+  assert.notEqual(alice.codexHome, bob.codexHome);
+  assert.ok(memberHomes("../a", root).claudeRoot.startsWith(root + path.sep));
+  assert.deepEqual(memberAiEnv(alice, { OPENAI_API_KEY: "test", CLAUDE_CODE_OAUTH_TOKEN: "test", LIVELY_TOKEN: "test" }),
+    { CLAUDE_CONFIG_DIR: alice.claudeRoot, CODEX_HOME: alice.codexHome });
+  const installed: string[] = [];
+  const state = new Map<string, boolean>();
+  const shared = memberAiJobs(() => installed, async (keys, env) =>
+    ({ logins: Object.fromEntries(keys.map(k => [k, state.get(env.CODEX_HOME + k) ?? false])) }),
+    async ai => { installed.push(ai); return true; }, (ai, action, env) => {
+      const f = fixture();
+      if (action !== "install") state.set(env!.CODEX_HOME + ai, action === "login");
+      queueMicrotask(() => f.child.emit("close", 0));
+      return f.child as unknown as ChildProcessWithoutNullStreams;
+    }, root);
+  t.after(shared.discard);
+  let counter = 0;
+  const status = (member: string) => shared.handle({ member, action: "status" }) as Promise<Record<string, boolean>>;
+  for (const ai of ["claude", "codex"]) {
+    for (const [member, action] of [["a.b", "install"], ["a.b", "login"], ["a-b", "login"], ["a.b", "logout"]]) {
+      const job = { id: String(++counter).padStart(32, "0"), ai, action, member };
+      assert.deepEqual(shared.handle(job), { state: "running" });
+      await tick();
+      assert.deepEqual(shared.handle({ ...job, action: "poll", member: "other" }), { state: "expired" });
+      assert.deepEqual(shared.handle({ ...job, action: "poll" }), { state: "done" });
+      assert.equal((await status(member!))[ai], action === "login");
+    }
+    assert.equal((await status("a-b"))[ai], true);
+    assert.equal((await status("a.b"))[ai], false);
+  }
 });

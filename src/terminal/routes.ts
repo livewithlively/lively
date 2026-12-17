@@ -85,7 +85,7 @@ import { relayNodeId, sessionRelayNodeId, sameTmuxCoordinate, isBoxSessionRow } 
 import { cleanEditLabel, sessionEditPath, storedLabelRefusal } from "./session-edit-path.js";   // #4632 — 세션 고치기가 노드 · 기록 · 중앙 중 어디로 가나(순수)
 import type { NodeOp } from "../node/protocol.js";
 import { normalizeTheme, harnessResumeCommand } from "./catalog.js"; // #1683 테마 값 정규화 · #4135 셸에서 대화를 이어 여는 한 줄(순수 — catalog 가 소유)
-import { personalPc } from "./pc-login.js";
+import { pcOperation } from "./pc-login.js";
 import { deviceAuthUrl, validPcAction } from "../node/pc-ai.js";
 import { getNode, listNodes } from "../node/store.js";
 import { bindNodeSessionProjectOrKill } from "../node/provision-remote.js";   // #4135 — 복원된 노드 세션도 소속을 DB 에 확정한다(생성 ⑦ 과 같다)
@@ -342,26 +342,38 @@ export function registerTerminal(app: express.Express, server: Server, verifier:
  *   전 노드가 **동시에** 재접속해(실측 2026-09-09: 두 노드 134ms 차) 사실상 핸드셰이크 경주가 기본을 정했다.
  *   registry 가 이미 들고 있는 값이라 조회 비용이 늘지 않는다.
  */
-async function runNodesFor(me: string): Promise<Array<{
+async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNodes>>, peers = liveNodes()): Promise<Array<{
   id: string; name: string; kind: string; shared: boolean; mine: boolean;
   online: boolean; connectedAt: number | null; sessions: number; harnesses: string[]; models: ModelMenus | null;
-  logins: Record<string, boolean> | null;
+  logins: Record<string, boolean> | null; memberProfile?: boolean; remoteAi: boolean;
   platform: string | null;
 }>> {
-  const live = new Map(liveNodes().map((n) => [n.id, n]));
-  return (await listNodes().catch(() => []))
+  const live = new Map(peers.map((n) => [n.id, n]));
+  return Promise.all((rows ?? await listNodes().catch(() => []))
     .filter((n) => n.enabled && nodeOpenTo(n, me) && !isSelfNode(n.id))
-    .map((n) => ({
-      id: n.id, name: n.name, kind: n.kind, shared: n.shared, mine: n.owner_member === me,
-      online: live.get(n.id)?.online ?? false, connectedAt: live.get(n.id)?.connectedAt ?? null,
-      sessions: live.get(n.id)?.sessions ?? 0,
-      harnesses: nodeHarnesses(n.agent_harnesses),
-      //  #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(hello 보고). null 이면 화면은 카탈로그(구 번들 · 꺼진 노드).
-      models: live.get(n.id)?.models ?? null,
-      //  #6237 — 그 PC 의 AI 가 로그인돼 있나(노드 보고 · 연결 중에만). null = 모름(꺼짐 · 구 번들). 화면이 «(로그인 필요)» 와 «자동» 의 자리를 정한다.
-      logins: live.get(n.id)?.logins ?? null,
-      //  #6314 — 실행 OS. 화면이 Windows 세션 제목에서 pane 을 빼는 근거(브라우저 OS 로 추측하지 않는다).
-      platform: n.platform,
+    .map(async (n) => {
+      const peer = live.get(n.id);
+      const op = pcOperation(me, n, peer, isSessionHostNode(n.id));
+      const remoteAi = !!op && nodeSupports(n.id, op);
+      const memberProfile = !nodeHostProfile(n, me);
+      let logins = op === "pcAi" ? peer?.logins ?? null : null;
+      if (op === "pcAiMember" && remoteAi) {
+        const scoped = await nodeRpc<Record<string, unknown>>(n.id, op, { member: me, action: "status" }, 1800).catch(() => null);
+        if (scoped) logins = Object.fromEntries(Object.entries(scoped).filter(([k,v]) =>
+          (k === "claude" || k === "codex") && typeof v === "boolean")) as Record<string, boolean>;
+      }
+      return {
+        id: n.id, name: n.name, kind: n.kind, shared: n.shared, mine: n.owner_member === me,
+        online: live.get(n.id)?.online ?? false, connectedAt: live.get(n.id)?.connectedAt ?? null,
+        sessions: live.get(n.id)?.sessions ?? 0,
+        harnesses: nodeHarnesses(n.agent_harnesses),
+        //  #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(hello 보고). null 이면 화면은 카탈로그(구 번들 · 꺼진 노드).
+        models: live.get(n.id)?.models ?? null,
+        //  #6237 — 그 PC 의 AI 가 로그인돼 있나(노드 보고 · 연결 중에만). null = 모름(꺼짐 · 구 번들). 화면이 «(로그인 필요)» 와 «자동» 의 자리를 정한다.
+        logins, memberProfile, remoteAi,
+        //  #6314 — 실행 OS. 화면이 Windows 세션 제목에서 pane 을 빼는 근거(브라우저 OS 로 추측하지 않는다).
+        platform: n.platform,
+      };
     }));
 }
 
@@ -476,13 +488,16 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     //  (#6237) pc — 켜 둔 내 컴퓨터에서 그 AI 가 로그인돼 있나(pc-login.ts). loggedIn 은 그대로 **중앙 컴퓨터**의 로그인이다.
     //   켜 둔 내 컴퓨터에 그 AI 가 없으면 싣지 않는다. 목록을 못 읽으면 칸 없이 종전 답이다.
     const { pcLoginOf, pcDevicesOf } = await import("./pc-login.js");
-    const pcNodes = await runNodesFor(idOf(userOf(req))).catch(() => []);
-    // Import needs the individual owned computers, including disconnected ones.
-    // Never infer installation from the legacy nodeHarnesses fallback.
-    const devices = pcDevicesOf(idOf(userOf(req)), (await listNodes()).filter((n) => !isSelfNode(n.id)), liveNodes());
+    const me = idOf(userOf(req));
+    const rows = (await listNodes()).filter(n => !isSelfNode(n.id) && !isSessionHostNode(n.id));
+    const peers = liveNodes();
+    const pcNodes = await runNodesFor(me, rows, peers);
+    const byId = new Map(pcNodes.map(n => [n.id, n]));
+    const devices = pcDevicesOf(me, rows, peers);
     res.json({ devices: devices.map(d => {
-      const remoteAi = d.online && nodeSupports(d.id, "pcAi") && !isSessionHostNode(d.id);
-      return { ...d, remoteAi, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
+      const fact = byId.get(d.id);
+      const remoteAi = fact?.remoteAi === true;
+      return { ...d, remoteAi, logins: fact?.logins ?? null, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
     }), accounts: accounts.map((a, i) => {
       const pc = pcLoginOf(a.key, pcNodes);
       return { ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}), ...(pc ? { pc } : {}) };
@@ -689,11 +704,13 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const row = await getNode(node);
     const peer = liveNodes().find(d => d.id === node && d.online);
     if (!peer) throw new HttpError(409, "이 컴퓨터의 연결을 확인해 주세요.");
-    if (!personalPc(me, row, peer, isSelfNode(node) || isSessionHostNode(node))) {
-      throw new HttpError(403, "본인 컴퓨터에서만 계정을 관리할 수 있어요.");
-    }
-    if (!nodeSupports(node, "pcAi")) throw new HttpError(409, "선택한 컴퓨터의 라이블리를 업데이트해 주세요.");
-    const result = await nodeRpc<{state: string; url?: string; code?: string; paste?: boolean}>(node, "pcAi", args)
+    const op = pcOperation(me, row, peer, isSelfNode(node) || isSessionHostNode(node));
+    if (!op) throw new HttpError(403, "이 컴퓨터의 공유 상태를 확인해 주세요.");
+    if ((req.body.memberProfile === true) !== (op === "pcAiMember"))
+      throw new HttpError(409, "기기 설정이 바뀌었어요. 기기를 다시 선택해 주세요.");
+    if (!nodeSupports(node, op)) throw new HttpError(409, "선택한 컴퓨터의 라이블리를 업데이트해 주세요.");
+    const result = await nodeRpc<{state: string; url?: string; code?: string; paste?: boolean}>(node, op,
+      op === "pcAiMember" ? { ...args, member: me } : args)
       .catch(() => { throw new HttpError(409, "선택한 컴퓨터와 연결이 끊겼어요. 다시 확인해 주세요."); });
     if (!result || !["running", "done", "busy", "failed", "expired"].includes(result.state)) {
       throw new HttpError(502, "기기에서 진행 상태를 받지 못했어요.");

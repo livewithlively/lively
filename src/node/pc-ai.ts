@@ -1,5 +1,7 @@
 // A job belongs to one connection and one provider. Never forward raw CLI output.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { memberAiEnv, memberHomes, prepareMemberHomes } from "./member-ai.js";
+import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { nodeChildEnv } from "../exec-topology.js";
@@ -27,11 +29,11 @@ export function deviceAuthUrl(ai: Provider, raw?: string): string | undefined {
   } catch { /* Not a sign-in link. */ }
 }
 
-export function launchPcAction(ai: Provider, action: Action): ChildProcessWithoutNullStreams {
+export function launchPcAction(ai: Provider, action: Action, profile?: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams {
   // Arguments are a fixed list. Codes only go to the waiting Claude process via stdin.
   const home = process.env.LIVELY_MACHINE_HOME || process.env.LIVELY_HOME || os.homedir();
   const cli = path.join(home, ".lively", "lib", "lively.mjs");
-  const env = nodeChildEnv();
+  const env = action === "install" || !profile ? nodeChildEnv() : profile;
   if (action === "install" && env.LIVELY_MACHINE_HOME) {
     env.LIVELY_HOME = home;
     delete env.LIVELY_LINK_KEY;
@@ -41,7 +43,7 @@ export function launchPcAction(ai: Provider, action: Action): ChildProcessWithou
     : action === "logout" ? ai === "claude" ? ["claude", "auth", "logout"] : ["codex", "logout"]
     : aiLoginArgv(ai);
   return spawn(bin!, args, {
-    cwd: os.homedir(), windowsHide: true, shell: action !== "install" && process.platform === "win32",
+    cwd: action === "install" ? os.homedir() : profile?.CODEX_HOME ?? os.homedir(), windowsHide: true, shell: action !== "install" && process.platform === "win32",
     env: { ...env, NO_OPEN_BROWSER: "1", BROWSER: "none", NO_COLOR: "1" },
   });
 }
@@ -113,6 +115,59 @@ export function pcAiJobs(
       void verify(ai, j.action, () => job === j && j.result.state === "running").then(ok => finish(j, ok), () => finish(j, false));
     });
     return j.result;
+  }
+  return { handle, discard };
+}
+
+
+// One map per connection. No member status is ever published as a host login.
+export function memberAiJobs(
+  installed: () => readonly string[],
+  probe: (keys: readonly string[], env: NodeJS.ProcessEnv) => Promise<{ logins: Record<string, boolean | null> }>,
+  verifyInstall: (ai: Provider, current: () => boolean) => Promise<boolean>,
+  launch = launchPcAction,
+  root?: string,
+) {
+  function create(member: string) {
+    const homes = memberHomes(member, root);
+    let cached: { until: number; result: Promise<Record<string, boolean | null>> } | undefined;
+    const jobs = pcAiJobs(async (ai, action, current) => {
+      cached = undefined;
+      if (action === "install") return verifyInstall(ai, current);
+      const logins = await status();
+      if (!current()) { cached = undefined; return false; }
+      return logins[ai] === (action === "login");
+    }, (ai, action) => {
+      if (action === "install" && installed().includes(ai)) throw new Error("already installed");
+      prepareMemberHomes(homes);
+      return launch(ai, action, memberAiEnv(homes));
+    });
+    function status(): Record<string, boolean | null> | Promise<Record<string, boolean | null>> {
+      if (!fs.existsSync(homes.claudeRoot) && !fs.existsSync(homes.codexHome)) return { claude: false, codex: false };
+      if (cached && cached.until > Date.now()) return cached.result;
+      prepareMemberHomes(homes);
+      const keys = ["claude", "codex"].filter(k => installed().includes(k));
+      const result = Promise.all(keys.map(key => probe([key], memberAiEnv(homes))))
+        .then(replies => Object.assign({}, ...replies.map(r => r.logins)) as Record<string, boolean | null>);
+      cached = { until: Date.now() + 15_000, result };
+      return result;
+    }
+    return { jobs, status, touched: Date.now() };
+  }
+  const members = new Map<string, ReturnType<typeof create>>();
+  function handle(a: Record<string, unknown>) {
+    if (typeof a.member !== "string" || (a.action !== "status" && !validPcAction(a))) return { state: "failed" };
+    for (const [id, entry] of members) {
+      if (Date.now() - entry.touched > 12 * 60_000) { entry.jobs.discard(); members.delete(id); }
+    }
+    const entry = members.get(a.member) ?? create(a.member);
+    members.set(a.member, entry);
+    entry.touched = Date.now();
+    return a.action === "status" ? entry.status() : entry.jobs.handle(a);
+  }
+  function discard() {
+    for (const entry of members.values()) entry.jobs.discard();
+    members.clear();
   }
   return { handle, discard };
 }

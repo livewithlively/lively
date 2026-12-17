@@ -9,11 +9,11 @@ type Operation = 'install' | 'login' | 'logout';
 const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 // One immutable target per attempt. Switching cards never reuses a login URL or job ID.
-async function perform(node: string, ai: string, operation: Operation, alive: () => boolean,
+async function perform(device: ImportDevice, ai: string, operation: Operation, alive: () => boolean,
   challenge?: (r: Reply, submit: (code: string) => void) => void): Promise<void> {
   const id = crypto.randomUUID().replaceAll('-', '');
   const send = (action: string, code?: string): Promise<Reply> => api('/api/ui/me/ai-accounts/device',
-    { method: 'POST', body: JSON.stringify({ node, ai, id, action, code }) });
+    { method: 'POST', body: JSON.stringify({ node: device.id, memberProfile: !!device.memberProfile, ai, id, action, code }) });
   let pending = '', finished = false;
   try {
     let r = await send(operation);
@@ -35,7 +35,7 @@ async function perform(node: string, ai: string, operation: Operation, alive: ()
 }
 
 export async function logoutOnDevice(device: ImportDevice, key: string): Promise<void> {
-  await perform(device.id, key, 'logout', () => true);
+  await perform(device, key, 'logout', () => true);
 }
 
 export function devicePanel(d: ImportDevice, ai: string, install: boolean, close: () => void,
@@ -74,11 +74,13 @@ export function devicePanel(d: ImportDevice, ai: string, install: boolean, close
   async function start() {
     if (install && !await confirmDialog({ title: d.name + '에 ' + label + '를 설치할까요?',
       message: '선택한 컴퓨터에만 설치해요. 설치가 끝나면 여기서 로그인할 수 있어요.', confirmText: '설치' })) { close(); return; }
+    if (!install && d.memberProfile && !await confirmDialog({ title: d.name + '에서 ' + label + '에 로그인할까요?',
+      message: '이 공유 기기에 내 로그인 정보가 저장돼요. 기기 관리자나 같은 컴퓨터 계정을 쓰는 사람이 접근할 수 있으니 신뢰하는 기기에서만 로그인해 주세요.', confirmText: '로그인' })) { close(); return; }
     if (!active()) return;
     controls.replaceChildren(); challenge = '';
     status.textContent = install ? '선택한 컴퓨터에 설치하고 있어요.' : '로그인 화면을 준비하고 있어요.';
     try {
-      await perform(d.id, ai, install ? 'install' : 'login', active, authorize);
+      await perform(d, ai, install ? 'install' : 'login', active, authorize);
       if (!disposed) { close(); await reload(); }
     } catch (error) {
       if (!active()) return;
