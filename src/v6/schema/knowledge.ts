@@ -208,6 +208,9 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
     -- 세 방식 나란히 기록(#6183, 2026-12-14): 방식마다 고른 것 · 시간 · 사용량 {v1, haiku, decision} · 표본 판정(Sonnet) 점수 {model, scores:{이름: 0~100}}.
     ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS arms JSONB;
     ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS judge JSONB;
+    -- AI 크레딧(#6493): 이 회상이 쓴 크레딧 — 라이블리 AI(매니지드 «우리 키»)로 골라 넣은 회상이면 1, 아니면 비운다.
+    --  이 칸의 KST 날짜별 합이 계정 서버로 가는 장부다(capabilities/delivery/ai-credit.ts). 칸을 더한 뒤의 회상만 센다(소급하지 않는다).
+    ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS ai_credits SMALLINT;
   `);
 
   // ── knowledge_revision — 지식 '수정' 검토 큐(#783). 신규 지식은 lifecycle='pending' 으로 격리되지만, ──

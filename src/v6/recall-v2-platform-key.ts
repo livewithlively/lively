@@ -11,6 +11,9 @@
 //   운영 워크스페이스의 요청이 한 번 오기 전까지는 우리 키가 없다(그동안은 키 없음 갈래). LIVELY_PLATFORM_KEY_TENANT_ID 를 주면 그 값을 쓴다.
 //  얼마나 — 칸마다 · 워크스페이스마다 하루(UTC) 상한(기본 1,500회). 넘으면 키 없음으로 간다. 상한은 게이트웨이 프로세스 기억이다
 //   (다시 뜨면 0 부터) — 안전판이지 청구 장부가 아니다. 우리가 낸 몫은 회수 기록의 reader_usage(key=platform)로 센다.
+//  AI 크레딧(#6493) — 우리 키 한 번은 그 워크스페이스의 AI 크레딧으로 센다(회상 기록 ai_credits). 계정 서버가 «막음» 이라 하면
+//   (주간 크레딧을 다 씀 · capabilities/delivery/ai-credit.ts) 여기서 우리 키를 내주지 않는다 — 우리 키를 쓰는 길(회상 · 나란히 기록 · 판정)이
+//   모두 이 한 곳을 지나므로 빠지는 길이 없다. 워크스페이스가 등록한 키는 막지 않는다(그 워크스페이스가 낸다).
 //  셀프호스트 · 구축형에는 이 길이 없다(운영 워크스페이스를 아예 읽지 않는다).
 import { managedMode } from "../org/tenancy/state.js";
 import { currentTenant, seenTenantBySlug, withTenant, type TenantContext } from "../org/tenant-context.js";
@@ -89,6 +92,8 @@ export interface PlatformKeyDeps {
   operatorSecret: (op: TenantContext) => Promise<GatewaySecret | null>;
   cap: number;
   nowMs?: number;
+  /** #6493 — 이 워크스페이스가 지금 라이블리 AI 를 써도 되나(AI 크레딧). 안 주면 된다. 던지면 된다로 본다(못 물으면 연다). */
+  aiAllowed?: () => Promise<boolean>;
 }
 
 const clean = (s: GatewaySecret | null | undefined): GatewaySecret | null => {
@@ -108,6 +113,8 @@ export async function resolvePlatformKey(kind: string, d: PlatformKeyDeps, o: { 
   if (d.current && (d.current.id === d.operator.id || d.current.slug === d.operator.slug)) return null;
   const op = clean(await d.operatorSecret(d.operator).catch(() => null));
   if (!op) return null;
+  //  AI 크레딧을 다 쓴 워크스페이스 — 상태 화면(peek)은 «있나» 만 보므로 묻지 않는다. 하루 상한은 세기 전에 거른다(못 쓴 몫을 세지 않게).
+  if (!o.peek && d.aiAllowed && !(await d.aiAllowed().catch(() => true))) return null;
   if (!o.peek && !takePlatformQuota(kind, d.current?.id ?? d.current?.slug ?? "primary", d.cap, d.nowMs)) return null;
   return { key: op.secret, source: "platform", meta: op.meta };
 }
@@ -137,5 +144,6 @@ export async function livePlatformKey(kind: string, o: { peek?: boolean } = {}):
   return resolvePlatformKey(kind, {
     managed: managedMode(), current: currentTenant(), operator: platformTenant(),
     workspaceSecret: () => readGatewaySecret(kind), operatorSecret: (op) => liveOperatorSecret(op, kind), cap: platformDailyCap(),
+    aiAllowed: async () => !(await (await import("../capabilities/delivery/ai-credit.js")).liveAiCredit.check()).blocked,
   }, o);
 }

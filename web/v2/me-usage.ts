@@ -42,7 +42,7 @@ function weekText(iso: string): string {
 /** 플랜 한 칸 — 한도 없음이면 막대 없이 쓴 양만. */
 function planMeter(m: PlanMeterView, key: string, label: string, unit: string, sub: string): HTMLElement {
   const cls = m.over ? ' over' : m.warn ? ' warn' : '';
-  const pill = m.over ? el('span', { class: 'pill pill-warn v2mu-over', text: key === 'compute' ? '다 씀' : '넘음' }) : m.warn ? el('span', { class: 'pill pill-warn', text: '80% 넘음' }) : null;
+  const pill = m.over ? el('span', { class: 'pill pill-warn v2mu-over', text: key === 'compute' || key === 'ai' ? '다 씀' : '넘음' }) : m.warn ? el('span', { class: 'pill pill-warn', text: '80% 넘음' }) : null;
   const pct = m.limit === null ? 0 : barPct({ ratio: m.limit > 0 ? m.used / m.limit : null, over: m.over });
   return el('div', { class: 'v2mu-m', 'data-key': `plan-${key}` },
     el('div', { class: 'v2mu-l' }, el('span', { text: label }), pill),
@@ -89,11 +89,15 @@ function renderPlan(u: UsageView, p: PlanView): HTMLElement[] {
   const note = p.blockMessage
     ? el('div', { class: 'v2mu-note v2mu-note-over', role: 'status', text: p.blockMessage })
     : start ? el('div', { class: 'v2mu-note v2mu-note-warn', role: 'status', text: `아래 한도는 ${start}부터 적용됩니다. 그 전에는 넘어도 막지 않습니다.` }) : null;
+  //  #6493 — AI 크레딧을 다 썼으면 그것도 따로 말한다(컴퓨팅과 따로 막힌다).
+  const aiNote = p.aiMessage ? el('div', { class: 'v2mu-note v2mu-note-over', role: 'status', text: p.aiMessage }) : null;
   return [
     ...(note ? [note] : []),
+    ...(aiNote ? [aiNote] : []),
     ...(acct ? [el('div', { class: 'v2mu-note v2mu-note-' + acct.tone, role: 'status' }, el('b', { text: acct.title }), ' ', acct.body)] : []),
     el('section', { class: 'v2me-sec' },
       el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: `${p.label} 플랜` }), el('span', { text: p.paidUntil ? `${kstHourText(p.paidUntil)}까지` : '워크스페이스 사람들이 함께 씁니다' })),
+      ...(p.ai ? [planMeter(p.ai, 'ai', '이번 주 AI 크레딧', '', reset ? `${reset}에 다시 찹니다` : '')] : []),
       planMeter(p.compute, 'compute', '이번 주 컴퓨팅 크레딧', '', reset ? `${reset}에 다시 찹니다` : ''),
       planMeter(p.storage, 'storage', '저장 공간', 'GB', '파일과 폴더의 합입니다'), plansLink(u)),
     el('section', { class: 'v2me-sec' },
@@ -101,6 +105,10 @@ function renderPlan(u: UsageView, p: PlanView): HTMLElement[] {
       meter(embed, '임베딩')),
     el('details', { class: 'v2mu-how' }, el('summary', { text: '한도 안내' }),
       el('ul', {},
+        ...(p.ai ? [
+          el('li', { text: '요청을 보낼 때마다 컴퍼니 브레인이 관련 지식을 골라 넣습니다. 이때 라이블리 AI가 고르면 AI 크레딧 1을 씁니다.' }),
+          el('li', { text: 'AI 크레딧을 다 쓰면 다시 찰 때까지 AI 없이 고릅니다. 연결한 AI 키나 구독으로 도는 기능은 크레딧을 쓰지 않습니다.' }),
+        ] : []),
         el('li', { text: '라이블리 서버에서 세션이나 작업이 1시간 열려 있으면 컴퓨팅 크레딧 1을 씁니다. 쓰지 않는 세션은 닫으면 크레딧이 나가지 않습니다.' }),
         el('li', { text: '내 컴퓨터에서 여는 세션은 크레딧을 쓰지 않습니다.' }),
         el('li', { text: '크레딧을 다 쓰면 라이블리 서버에서 새 세션과 자동화가 시작되지 않습니다. 열려 있는 세션은 끊지 않습니다.' }),

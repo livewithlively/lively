@@ -62,6 +62,11 @@ export interface ReaderDeps {
   claudeBin: () => string | null;
   /** 결정모델 키(OpenRouter) — 워크스페이스 → (매니지드) 우리 키. 없으면 null. 안 주면 없음으로 본다. */
   decisionKey?: (o?: { peek?: boolean }) => Promise<KeyLike>;
+  /**
+   * #6493 — 라이블리 AI(우리 키)를 지금 못 쓰는 까닭(AI 크레딧을 다 씀). 쓸 수 있으면 null. 키를 거르는 것은 우리 키 해소가 한다 —
+   *  이것은 읽는 모델 없이 갈 때 그 까닭(why · 회수 기록 reader_error)에 싣기만 한다.
+   */
+  platformBlocked?: () => Promise<string | null>;
 }
 
 const normKey = (v: KeyLike): { key: string; source: KeySource; meta: Record<string, unknown> } | null => {
@@ -78,6 +83,11 @@ const ANTHROPIC_WORKSPACE_ID = /^[A-Za-z0-9_-]{1,128}$/;   // ai-runs/anthropic 
  */
 export async function planReader(pref: RecallV2Reader, member: string | null, deps: ReaderDeps): Promise<ReaderPlan> {
   if (pref === "none") return { kind: "none", why: "읽는 모델 꺼짐(reader=none)" };
+  //  읽는 모델 없이 갈 때 — 우리 키를 AI 크레딧 때문에 못 쓴 것이면 그 까닭을 앞에 싣는다(기록을 읽는 사람이 «키가 없다» 로 오해하지 않게).
+  const none = async (why: string): Promise<ReaderPlan> => {
+    const blocked = await deps.platformBlocked?.().catch(() => null);
+    return { kind: "none", why: blocked ? `${blocked} · ${why}` : why };
+  };
   const api = async (): Promise<ReaderPlan | null> => {
     const k = normKey(await deps.apiKey().catch(() => null));
     if (!k) return null;
@@ -96,14 +106,14 @@ export async function planReader(pref: RecallV2Reader, member: string | null, de
     if (!tok) { subWhy = "본인 Claude 헤드리스 토큰(claude_setup_token)이 등록돼 있지 않다"; return null; }
     return { kind: "subscription", token: tok, bin };
   };
-  if (pref === "api_key") return (await api()) ?? { kind: "none", why: "워크스페이스 API 키가 없다" };
+  if (pref === "api_key") return (await api()) ?? none("워크스페이스 API 키가 없다");
   if (pref === "subscription") return (await sub()) ?? { kind: "none", why: subWhy };
   if (pref === "decision") {
     const k = normKey(await deps.decisionKey?.().catch(() => null));
     if (k) return { kind: "decision", key: k.key, source: k.source };
-    return (await api()) ?? (await sub()) ?? { kind: "none", why: `결정모델 키(${DECISION_KEY_KIND})와 API 키가 없고 ${subWhy}` };
+    return (await api()) ?? (await sub()) ?? none(`결정모델 키(${DECISION_KEY_KIND})와 API 키가 없고 ${subWhy}`);
   }
-  return (await api()) ?? (await sub()) ?? { kind: "none", why: `API 키가 없고 ${subWhy}` };
+  return (await api()) ?? (await sub()) ?? none(`API 키가 없고 ${subWhy}`);
 }
 
 /**
@@ -337,5 +347,7 @@ export async function liveReaderDeps(): Promise<ReaderDeps> {
     },
     claudeBin: () => claudeBin(),
     decisionKey: async (o) => (await import("./recall-v2-platform-key.js")).livePlatformKey(DECISION_KEY_KIND, o),
+    platformBlocked: async () => ((await (await import("../capabilities/delivery/ai-credit.js")).liveAiCredit.check()).blocked
+      ? "이번 주 AI 크레딧을 다 써서 라이블리 AI 를 쓰지 않았다" : null),
   };
 }
