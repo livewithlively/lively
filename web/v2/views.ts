@@ -200,7 +200,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   //   경우가 없으므로, 그걸 막자고 초안 저장 규약(tabs.ts)까지 바꾸지 않는다.
   type Dest = { kind: 'none' } | { kind: 'proj'; id: number; name: string } | { kind: 'new'; name: string };
   const destRows = dests || [];
-  interface DestBox { wrap: HTMLElement; get(): Dest; lock(hint: string | null): void }
+  interface DestBox { wrap: HTMLElement; get(): Dest; clear(): void; lock(hint: string | null): void }
   /** 칸 하나 — label 이 머리, allowNew 면 «이 이름으로 새로 만들기» 줄이 붙는다. onPick 은 값이 바뀔 때. */
   function destBox(o: { label: string; placeholder: string; allowNew: boolean; onPick?: () => void }): DestBox {
     let dest: Dest = { kind: 'none' };
@@ -281,7 +281,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
       close();
     });
     return {
-      wrap, get: () => dest,
+      wrap, get: () => dest, clear: () => set({ kind: 'none' }),
       lock(hint) {
         const off = hint != null;
         if (off && dest.kind !== 'none') set({ kind: 'none' });
@@ -332,6 +332,8 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   const sending = (on: boolean, viaKey = false): void => {
     card.classList.toggle('sending', on); card.classList.toggle('kbd', on && viaKey);
     send.disabled = on; runPicker.disable(on); runControl.disable(on);
+    // 전송이 끝나면 함께 비울 프로젝트·첨부·초대도 기다리는 동안 바뀌지 않게 한다.
+    destWrap.inert = card.inert = on;
     //  ⚠ 글 칸은 disabled 가 아니라 readOnly — 꺼진 칸은 opacity .55(40-v2.css .v2-launch-in:disabled)라 방금 쓴 글이 흐려진다.
     ta.readOnly = on;
     if (on) { send.setAttribute('aria-busy', 'true'); send.setAttribute('aria-label', '세션을 여는 중'); }
@@ -339,7 +341,8 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   };
   const submit = async (viaKey = false): Promise<void> => {
     const text = ta.value.trim();
-    if (!text || isCreatingQuickSession()) return;
+    // Enter 는 버튼이 잠겨도 들어온다. 실행 위치를 확인하는 동안에도 같은 지시는 한 번만 보낸다.
+    if (!text || send.disabled || isCreatingQuickSession()) return;
     // 올리는 중 전송 금지 — 막지 않으면 아직 안 올라간 파일이 지시에서 조용히 빠진다.
     if (att.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 보내주세요.'); return; }
     sending(true, viaKey);
@@ -349,16 +352,36 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
     const d = dest(); const pre = destPre.get();
     // resolve() — value() 가 아니다(#3833): 어느 컴퓨터가 켜져 있나는 «지금» 을 물어야 한다.
     //  null(#6237) — 보내지 않는다(중앙 컴퓨터 로그인 창에서 로그인하러 갔거나 취소했다). 쓰던 글을 되돌려 두고 입력을 다시 연다.
-    const run = await runPicker.resolve();
-    if (!run) { draft?.onChange(ta.value); sending(false); return; }
-    const ok = await openQuickSession(text + mention.tail() + att.tail(), {
-      run,
-      projectId: d.kind === 'proj' ? d.id : null,
-      projectName: d.kind === 'new' ? d.name : '',
-      invites: mention.invites(),
-      predecessorId: pre.kind === 'proj' ? pre.id : null,
-    });
-    if (!ok) { draft?.onChange(ta.value); sending(false); ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) { /* noop */ } }
+    let ok = false;
+    try {
+      const run = await runPicker.resolve();
+      if (!run) return;
+      ok = await openQuickSession(text + mention.tail() + att.tail(), {
+        run,
+        projectId: d.kind === 'proj' ? d.id : null,
+        projectName: d.kind === 'new' ? d.name : '',
+        invites: mention.invites(),
+        predecessorId: pre.kind === 'proj' ? pre.id : null,
+      });
+    } catch (e) {
+      toast('세션을 열지 못했어요. ' + (e instanceof Error ? e.message : String(e)), true);
+    } finally {
+      sending(false);
+      if (!ok) {
+        draft?.onChange(ta.value);
+        if (!host.hidden && card.isConnected) {
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
+      }
+    }
+    // #6478 — 응답 전에 탭을 옮기면 원래 홈은 그대로 남는다. 보낸 지시와 그 지시의 선택만 비운다.
+    if (ok) {
+      ta.value = '';
+      att.clear(); mention.clear();
+      destMain.clear(); destPre.clear();
+      ta.style.height = 'auto';   // 숨은 탭에서 scrollHeight 를 재면 0 이다.
+    }
   };
   send.onclick = () => { void submit(false); };
   //  ⚠ 값만 밖으로 넘긴다 — 이 칸을 다시 그리지 않는다(한글 조합이 흩어진다, [[ime-safe-search-input-no-full-rerender]]).
