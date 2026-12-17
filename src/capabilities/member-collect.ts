@@ -66,6 +66,8 @@ export interface MemberCollectSpec {
   requireScope?: boolean;
   /** needs_scope 문장. */
   scopeHint?: string;
+  /** 켤 때 실제로 저장할 범위를 검사한다. 오류 메시지가 있으면 설정을 쓰지 않는다. */
+  scopeError?: (scope: Record<string, unknown>) => string | null;
   /**
    * #2243 3차 — 범위가 아니라 «어떻게 모을지»인 config 키(무엇을 include_prs · 언제부터 backfill_since).
    * scopeKeys 와 나눠 두는 이유: scopeSatisfied 는 scopeKeys 만 본다(requireScope 인 앱 — 지금은 피그마뿐).
@@ -262,6 +264,8 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
         // 범위 입력이 왔지만 아직 부족하면(비어 있는 값) 저장할 것도 없다 — 켜지 않고 무엇이 필요한지만 말한다.
         return { ok: false, needs_scope: true, message: spec.scopeHint ?? "모을 범위를 먼저 넣어 주세요.", state: await stateOf(actor) };
       }
+      const scopeError = spec.scopeError?.(merged);
+      if (scopeError) return { ok: false, needs_scope: true, message: scopeError, state: await stateOf(actor) };
       // enable — 항상 호출자의 자격으로. 범위 입력은 프리셋 필드에 있는 키만 저장된다(upsertCollector 계약).
       const extra = spec.extraConfig ? await spec.extraConfig(actor).catch(() => ({})) : {};
       await upsertCollector({
