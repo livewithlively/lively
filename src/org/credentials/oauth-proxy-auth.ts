@@ -11,7 +11,7 @@
 //  설계 원칙: 정적 토큰 경로는 한 글자도 바뀌지 않는다. 묶음으로 해석되지 않으면 그대로 통과시킨다(무회귀).
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { decodeTokenBlob, encodeTokenBlob, tokenMeta, CLIENT_SCOPE, gatewaySsrfFetch } from "./oauth-broker.js";
-import { getMemberSecret, setMemberSecret, resolveMemberSecret, type MemberSecretResolved, type ResolveOpts } from "./member-secret-store.js";
+import { listMemberSecretsPublic, memberOwner, updateGithubGrant, getMemberSecret, setMemberSecret, resolveMemberSecret, type MemberSecretResolved, type ResolveOpts } from "./member-secret-store.js";
 import { presetOAuthTokenUrl } from "../delivery/mcp-server-presets.js";
 import { GOOGLE_KIND, GOOGLE_LEGACY_KINDS, GOOGLE_TOKEN_URL, googleUnifiedKindFor } from "./google-oauth.js";
 import { resolveGoogleOAuthClient, googleVaultReader } from "./google-token-source.js";
@@ -100,6 +100,19 @@ export async function resolveOAuthMemberSecret(
   memberId: string | null | undefined, authKind: string, opts: ResolveOpts = {},
   resolve: SecretResolver = resolveMemberSecret,
 ): Promise<MemberSecretResolved | null> {
+  // 기본 깃허브 도구는 선택한 앱 → 개인 호스트 토큰 → 개인 기본 칸 → 허용된 공용 칸 순서다.
+  if (memberId && authKind === GITHUB_USER_TOKEN_KIND && !opts.scopeKey) {
+    const mine = await resolve(memberId, authKind, { scopeKey: "", allowFallback: false });
+    if (mine?.secret && mine.meta?.github_installation_id) return mine;
+    const host = await resolve(memberId, authKind, { scopeKey: "github.com", allowFallback: false });
+    if (host?.secret) return host;
+    if (resolve === resolveMemberSecret) {
+      const alias = (await listMemberSecretsPublic(memberOwner(memberId)))
+        .find(r => r.kind === authKind && r.has_secret && r.scope_key.toLowerCase() === "github.com");
+      if (alias) return resolve(memberId, authKind, { scopeKey: alias.scope_key, allowFallback: false });
+    }
+    if (mine?.secret || !opts.allowFallback) return mine;
+  }
   const direct = await resolve(memberId, authKind, opts);
   if (direct?.secret) return direct;
   for (const kind of googleAliasChain(authKind)) {
@@ -133,9 +146,17 @@ async function vaultClient(authKind: string): Promise<OAuthClientInfo | null> {
  * 갱신에 쓸 클라이언트. 대개 금고(gateway `<kind>/oauth:client`)지만 **플랫폼 소유 앱**으로 발급된 토큰은 다르다(#4211):
  *  매니지드는 CP 릴레이가 동의·교환을 대신해 테넌트 금고에 클라이언트가 **없다** — 그 kind 는 공유 게이트웨이 env 의
  *  플랫폼 클라이언트로 갱신해야 한다. 안 그러면 연결 1시간 뒤 «OAuth 클라이언트 정보가 없습니다» 로 도구가 전멸한다.
- *  규칙(릴레이면 플랫폼 먼저 · 직결이면 금고 먼저)은 kind 별 해소기가 갖는다. 지금은 Microsoft 만 이 길을 탄다.
+ *  규칙(릴레이면 플랫폼 먼저 · 직결이면 금고 먼저)은 kind 별 해소기가 갖는다.
  */
+export function githubRefreshClient(env: NodeJS.ProcessEnv): OAuthClientInfo | null {
+  const client_id = env.GITHUB_OAUTH_CLIENT_ID?.trim();
+  const client_secret = env.GITHUB_OAUTH_CLIENT_SECRET?.trim();
+  if (!env.GITHUB_OAUTH_RELAY_URL?.trim() || !client_id || !client_secret) return null;
+  return { client_id, client_secret };
+}
+
 async function defaultLoadClient(authKind: string): Promise<OAuthClientInfo | null> {
+  if (authKind === GITHUB_USER_TOKEN_KIND) return githubRefreshClient(process.env) ?? vaultClient(authKind);
   if (authKind === MICROSOFT_KIND) return resolveMicrosoftOAuthClient(() => vaultClient(authKind));
   //  [Google 연결](google_oauth) — 릴레이면 플랫폼 클라이언트(GOOGLE_OAUTH_CLIENT_*)가 먼저다(#4211). 종전엔 금고만 봐서 매니지드에선
   //   «OAuth 클라이언트 정보가 없습니다» 로 1시간 뒤 구글 도구가 끊겼다(플랫폼 클라이언트는 수집기 해소에만 걸려 있었다).
@@ -187,6 +208,7 @@ async function refreshBlob(
   if (client.client_secret) form.set("client_secret", client.client_secret);
   const res = await (deps.postRefresh ?? defaultPostRefresh)(tokenUrl, form);
   if (!res.ok) {
+    if (authKind === GITHUB_USER_TOKEN_KIND) throw new Error(`깃허브 계정 갱신 실패(${res.status}) — ${reconnect}`);
     // 본문을 통째로 싣지 않는다 — 토큰 교환 실패 응답에 자격이 되비쳐 오는 상류가 있다. invalid_grant 면 갱신 토큰 폐기(재연결).
     throw new Error(`자격 갱신 실패(${res.status}) — ${res.text.slice(0, 160)}${res.text.length > 160 ? "…" : ""} / ${reconnect}`);
   }
@@ -196,6 +218,10 @@ async function refreshBlob(
   if (typeof next.access_token !== "string" || !next.access_token) throw new Error(`자격 갱신 응답에 access_token 이 없습니다 — ${reconnect}`);
 
   const merged = mergeRefreshedTokens(tokens, next);
+  if (authKind === GITHUB_USER_TOKEN_KIND && !deps.persist) {
+    await updateGithubGrant(resolved, encodeTokenBlob(merged), refreshedMeta(resolved.meta, merged));
+    return merged;
+  }
   // 저장 실패는 호출을 막지 않는다 — 방금 받은 토큰은 유효하므로 이번 호출은 성공시키고, 다음 호출이 다시 갱신할 뿐이다.
   await (deps.persist ?? defaultPersist)(resolved.owner, resolved.kind, resolved.scope_key, merged, resolved.meta)
     .catch((err) => logger.warn({ err, kind: resolved.kind }, "갱신된 OAuth 토큰 저장 실패 — 이번 호출은 진행(다음 호출이 재갱신)"));
