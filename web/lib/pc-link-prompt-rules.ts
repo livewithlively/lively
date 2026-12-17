@@ -59,7 +59,8 @@ export interface LinkPromptCopy { title: string; message: string; note: string; 
 export function linkPromptCopy(action: LinkPromptAction, name: string): LinkPromptCopy {
   const ws = name.trim() ? `«${name.trim()}»` : '이 워크스페이스';
   const why = `연결하면 ${ws}에서 여는 새 세션과 가져오기가 이 컴퓨터의 AI로 실행됩니다. 연결하지 않으면 중앙 컴퓨터에서 실행됩니다.`;
-  const note = '나중에 연결하려면 왼쪽 아래 「나」 › 「내 컴퓨터」에서 [이 PC를 여기에도 연결]을 누르세요.';
+  //  왼쪽 아래 프로필 그림(«내 프로필 · 환경설정» — v2/rail.ts · side.ts)이 설정 창을 연다. 그 안의 «내 컴퓨터» 칸에 [이 PC를 여기에도 연결] 이 있다.
+  const note = '나중에 연결하려면 왼쪽 아래 내 프로필 그림을 누르고 「내 컴퓨터」에서 연결할 수 있습니다.';
   if (action === 'kit-update') {
     return {
       title: '이 컴퓨터를 이 워크스페이스에 연결할까요?',
