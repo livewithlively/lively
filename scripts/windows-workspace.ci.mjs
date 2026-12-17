@@ -81,8 +81,12 @@ try {
   assert.ok(hasSession(dataA) && hasSession(dataB));
   await cmdNode(["stop"]);
   assert.equal(list(), "0");
-  assert.notEqual(b.exitCode, null);
-  assert.equal(a.exitCode, null);
+  // 중지와 조회가 모두 동기 호출이라 자식의 exit 이벤트는 이벤트 루프로 돌아가야 전달된다.
+  const exited = child => child.exitCode !== null || child.signalCode !== null;
+  for (let i = 0; i < 50 && !exited(b); i++) await wait(100);
+  assert.ok(exited(b), "추가 연결의 실행기가 남아 있습니다.");
+  assert.ok(!exited(a), "기존 연결이 함께 종료됐습니다.");
+  assert.ok(hasSession(dataB), "노드를 중지해도 해당 터미널은 유지돼야 합니다.");
   mux(dataB, "kill-session", "-t", name);
   assert.ok(hasSession(dataA));
   console.log("두 워크스페이스 동명 세션 및 개별 노드 종료 확인");
