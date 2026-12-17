@@ -5,6 +5,7 @@ import type { RequestHandler } from "express";
 import { requestScopedTenancy } from "../boot/housekeeping.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { logger } from "../log.js";
+import { dispatchSweeps } from "./sweep-targets.js";
 
 /** 아웃박스 정비 주기. 종전 하우스키핑 스윕과 **같은 자**(5분)를 쓴다 — 대체지 새 정책이 아니다. */
 export const SWEEP_MIN_INTERVAL_MS = 5 * 60_000;
@@ -319,27 +320,37 @@ export function shouldSweep(jobKey: string, tenantId: string, now: number, inter
  *   사람이 아무것도 안 만져도 그 호출이 곧 요청이라 정비가 돈다(실측: 7개 테넌트가 5~6분 간격으로 규칙적).
  */
 export function outboxRequestSweepMiddleware(env: NodeJS.ProcessEnv = process.env): RequestHandler {
-  return (_req, _res, next) => {
+  return (req, _res, next) => {
     //  ⚠ 요청을 늦추지 않는 방법은 "next() 를 먼저 부르기"가 **아니다** — 그러면 하류가 동기 예외를
     //   던졌을 때 이 아래가 아예 안 돈다(express 함정). 여기 동기 코드는 Map 조회 몇 번뿐이고 실제
     //   작업은 `void ...` 뒤라 어차피 블로킹하지 않는다. 그러니 **판정→발사→next()** 로 둔다.
-    try { maybeSweep(env); } catch (err) { logger.warn({ err }, "정비: 스윕 판정 실패(비치명)"); }
+    try { maybeSweep(env, req.method === "POST" && req.path === "/api/ops/housekeeping/tick"); }
+    catch (err) { logger.warn({ err }, "정비: 스윕 판정 실패(비치명)"); }
     next();
   };
 }
 
+// web.ts의 관리 서버 틱이 직접 수행하는 세 단계. 자동화 휴면 중에도 실행된다.
+// 이 요청에서는 중복 실행과 주기 차감 모두 생략한다. 일반 요청의 짧은 주기는 유지한다.
+const handledByTick = new Set(["session-state-backfill", "session-stop-rule", "node-stop-rule"]);
+
 /** 판정하고, 돌 차례인 정비를 **기다리지 않고** 던진다. 정비끼리 독립이다 — 하나가 터져도 나머지는 돈다. */
-function maybeSweep(env: NodeJS.ProcessEnv): void {
+function maybeSweep(env: NodeJS.ProcessEnv, housekeepingTick: boolean): void {
   // ⚠ 이 판정이 거짓이면 하우스키핑이 스스로 돈다 — 여기서 또 돌면 **이중**이다.
   if (!requestScopedTenancy()) return;
   const t = currentTenant();
   if (!t) return; // 컨텍스트 없음(테넌트 무관 경로) — 쓸 대상이 특정되지 않는다.
   const now = Date.now();
+  const due: SweepJob[] = [];
   for (const job of SWEEP_JOBS) {
-    if (!shouldSweep(job.key, String(t.id), now, jobIntervalMs(job, env), job.scope ?? "tenant")) continue;
+    if (housekeepingTick && handledByTick.has(job.key)) continue;
+    if (shouldSweep(job.key, String(t.id), now, jobIntervalMs(job, env), job.scope ?? "tenant")) due.push(job);
+  }
+  if (!due.length) return;
+  void dispatchSweeps(due, (job) => {
     //  컨텍스트 **안**에서 부른다 — 여기서 등록한 then 체인은 AsyncLocalStorage 저장소를 그대로
     //  물려받는다(enqueue→deliverLoop 가 이미 같은 원리로 돈다).
-    void job.run()
+    void Promise.resolve().then(() => job.run())
       //  ⚠ **정비가 돌려준 것을 함께 찍는다.** "돌았다"만 찍으면 «돌았는데 아무것도 안 했다» 와
       //   «돌았지만 볼 게 없었다» 가 로그에서 같아 보인다 — 그 구별이 없어서 이 스윕이 죽어 있던 걸
       //   이틀 몰랐다. 결과가 객체면 그대로 펼쳐 찍고, void 면(예: resumeOutbox) 그냥 돌았다고만 찍는다.
@@ -348,7 +359,7 @@ function maybeSweep(env: NodeJS.ProcessEnv): void {
         "정비: 요청에 얹은 테넌트 스윕"))
       .catch((err) => logger.warn({ err, tenant: t.slug, job: job.key },
         "정비: 테넌트 스윕 실패(비치명 — 다음 요청이 다시 시도)"));
-  }
+  }).catch((err) => logger.warn({ err, tenant: t.slug }, "정비: 스윕 시작 실패"));
 }
 
 /** 주기 오버라이드(운영 중 조정용). 잘못된 값은 조용히 기본값으로 — 정비가 설정 오타로 멈추면 안 된다.

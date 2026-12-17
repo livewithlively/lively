@@ -568,6 +568,23 @@ export const DIRECT_START: Readonly<Record<string, { path: string; body?: Record
   google: { path: '/api/ui/org/google/collect/connect', body: { services: ['drive'] } },
   outlook: { path: '/api/ui/org/outlook/connect' },
 };
+// 운영체제 브라우저에 보낼 수 있는 것은 각 서비스의 승인 시작 주소뿐이다.
+// 로그인 도중 이동한 주소나 콜백, 임의의 연결 주소는 전달하지 않는다.
+const AUTHORIZATION_PAGES = new Map([
+  ['slack', 'https://slack.com/oauth/v2/authorize'],
+  ['notion', 'https://api.notion.com/v1/oauth/authorize'],
+  ['linear', 'https://linear.app/oauth/authorize'],
+  ['google', 'https://accounts.google.com/o/oauth2/v2/auth'],
+  ['outlook', 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'],
+]);
+export function browserAuthorization(app: string, address: string): boolean {
+  try {
+    const u = new URL(address);
+    return !u.username && !u.password && !u.hash && u.origin + u.pathname === AUTHORIZATION_PAGES.get(app)
+      && !!u.searchParams.get('state') && !u.searchParams.has('code') && !u.searchParams.has('access_token');
+  } catch { return false; }
+}
+
 /** 차례 칸 열쇠(`app:slack`) → 그 앱의 문. 바로 연결 칸이 아니거나 문이 없으면 null. */
 export function directStartOf(it: Pick<PlanItem, 'key' | 'way'>): { app: string; path: string; body?: Record<string, unknown> } | null {
   if (it.way !== 'direct') return null;

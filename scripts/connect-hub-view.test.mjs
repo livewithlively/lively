@@ -737,6 +737,17 @@ t("DR5 ★ 허용을 마치고 돌아왔나 — 중계 결과 표지(성공 · �
     assert.equal(f(u), null, `★ 아직 허용 전인 화면을 «돌아왔다» 로 읽는다: ${u}`);
   }
 });
+t("기본 브라우저에는 해당 앱의 승인 시작 주소만 보낸다", () => {
+  const allow = need().browserAuthorization;
+  const page = "https://linear.app/oauth/authorize";
+  assert.equal(allow("linear", page + "?state=a"), true);
+  assert.equal(allow("slack", page + "?state=a"), false);
+  for (const u of [page, page + "?state=a&code=b", page + "?state=a#x", "https://linear.app/oauth/callback?state=a",
+    "https://linear.app.example/oauth/authorize?state=a", "https://test@linear.app/oauth/authorize?state=a", "file:///x"]) {
+    assert.equal(allow("linear", u), false, u);
+  }
+});
+
 t("DR9 ★ 슬랙은 로그인 화면부터 — 허용 주소를 바로 열면 «워크스페이스의 Slack URL» 화면이 뜬다(#6205 원준 2026-12-14)", () => {
   const f = need().directOpenUrl;
   const auth = "https://slack.com/oauth/v2/authorize?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fapp.lvly.io%2Foauth%2Fslack%2Fcallback&state=abc";

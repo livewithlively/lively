@@ -9,19 +9,26 @@ import { fileURLToPath } from "node:url";
 import { sandboxEnv } from "../testlib/os-sandbox.mjs";
 import { workspaceLinks, markSessionOff, writeScopeFile, workspaceRoute, rememberWorkspace, readScopeFile } from "./record-scope.mjs";
 
-test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 서버에서만 처리된다", { skip: process.platform === "win32" }, async t => {
+test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 서버에서만 처리된다", async t => {
   const home = mkdtempSync(join(tmpdir(), "workspace-pair-"));
   const root = join(home, ".lively"), dir = join(home, "work");
   mkdirSync(root); mkdirSync(dir);
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const requests = [];
   const kit = fileURLToPath(new URL("..", import.meta.url));
-  const shim = join(root, "bin", "lively");
+  const win = process.platform === "win32";
+  const shim = join(root, "bin", win ? "lively.cmd" : "lively");
   mkdirSync(dirname(shim));
-  const bootstrap = readFileSync(join(kit, "cli", "bootstrap.sh"), "utf8");
-  const shell = bootstrap.slice(bootstrap.indexOf("#!/bin/sh\n# lively 런처"));
-  assert.ok(shell.startsWith("#!/bin/sh"));
-  writeFileSync(shim, shell.split('exec "$N" "$LV/lib/lively.mjs" "$@"')[0] + 'exec "$N" "$LV/lib/lively.mjs" "$@"\n', { mode: 0o700 });
+  if (win) {
+    const bootstrap = readFileSync(join(kit, "cli", "bootstrap.ps1"), "utf8");
+    const shell = bootstrap.split("$shim = @'")[1].split("'@")[0].trim();
+    writeFileSync(shim, shell.replace(/\r?\n/g, "\r\n"));
+  } else {
+    const bootstrap = readFileSync(join(kit, "cli", "bootstrap.sh"), "utf8");
+    const shell = bootstrap.slice(bootstrap.indexOf("#!/bin/sh\n# lively 런처"));
+    assert.ok(shell.startsWith("#!/bin/sh"));
+    writeFileSync(shim, shell.split('exec "$N" "$LV/lib/lively.mjs" "$@"')[0] + 'exec "$N" "$LV/lib/lively.mjs" "$@"\n', { mode: 0o700 });
+  }
   for (const [from, to] of [["cli","lib"], ["hooks","hooks"], ["setup","setup"]])
     cpSync(join(kit, from), join(root, to), { recursive: true, filter: path => !path.endsWith(".test.mjs") });
   let online = true;
@@ -44,8 +51,13 @@ test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 �
   };
   const a = await listen("a"), b = await listen("b");
   const run = async (file, args, env = {}, input = "") => {
-    const child = spawn(file === shim ? shim : process.execPath, file === shim ? args : [fileURLToPath(new URL(file, import.meta.url)), ...args], {
-      cwd: dir, env: { PATH: process.env.PATH, ...sandboxEnv({ home }), LIVELY_HOME: home, LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", ...env },
+    const batch = win && file === shim;
+    const cmd = batch ? process.env.ComSpec : file === shim ? shim : process.execPath;
+    const argv = batch ? ["/d", "/s", "/c", '"' + [shim, ...args].map(x => '"' + x + '"').join(" ") + '"']
+      : file === shim ? args : [fileURLToPath(new URL(file, import.meta.url)), ...args];
+    const child = spawn(cmd, argv, {
+      windowsVerbatimArguments: batch,
+      cwd: dir, env: { PATH: process.env.PATH, ...(win ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec } : {}), ...sandboxEnv({ home }), LIVELY_HOME: home, LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", ...env },
       timeout: 12000, stdio: "pipe",
     });
     let out = "";
