@@ -56,11 +56,16 @@ export function holdsCredential(rows: readonly Pick<MemberSecretPublic, "kind" |
 export function orphanedCollectors(
   collectors: readonly Pick<CollectorView, "id" | "preset_key" | "enabled" | "config">[],
   deletedKind: string, tokenSource: string, remaining: readonly Pick<MemberSecretPublic, "kind" | "scope_key" | "has_secret">[],
+  removedGithubInstallation = false,
 ): number[] {
   const out: number[] = [];
   for (const link of COLLECTOR_CREDENTIAL_LINKS) {
-    if (!link.kinds.includes(deletedKind) || holdsCredential(remaining, link)) continue;
+    if (!link.kinds.includes(deletedKind)) continue;
+    const hasOther = holdsCredential(remaining, link);
     for (const c of collectors) {
+      const usesRemovedApp = removedGithubInstallation && c.preset_key === "github"
+        && (!c.config?.host || String(c.config.host).trim().toLowerCase() === "github.com");
+      if (hasOther && !usesRemovedApp) continue;
       if (c.enabled && link.presets.includes(c.preset_key) && (c.config?.token_source ?? "") === tokenSource) out.push(c.id);
     }
   }
@@ -74,8 +79,8 @@ export function orphanedCollectors(
 export async function stopOrphanedCollectors(owner: string, kind: string, source = "credential-delete", removedGithubInstallation = false): Promise<number[]> {
   if (!COLLECTOR_CREDENTIAL_LINKS.some((l) => l.kinds.includes(kind))) return [];
   // 선택한 깃허브 설치를 해제한 뒤 예전 개인 토큰으로 수집을 자동 재개하지 않는다.
-  const remaining = removedGithubInstallation ? [] : await listMemberSecretsPublic(owner);
-  const ids = orphanedCollectors(await listCollectors(), kind, tokenSourceOfOwner(owner), remaining);
+  const remaining = await listMemberSecretsPublic(owner);
+  const ids = orphanedCollectors(await listCollectors(), kind, tokenSourceOfOwner(owner), remaining, removedGithubInstallation);
   const actor = owner.startsWith("member:") ? owner.slice("member:".length) : owner;
   for (const id of ids) await upsertCollector({ id, enabled: false }, actor, source);
   if (ids.length) resetConnectorConfigCache();
