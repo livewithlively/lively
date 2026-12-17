@@ -892,8 +892,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   }
   function paintRun(): void {
     if (codexStatus) {
-      const model = [nowVal('model'), nowVal('effort')].filter(Boolean).join(' ');
-      codexStatus.textContent = [model || 'Codex', codexStatus.dataset.cwd].filter(Boolean).join(' · ');
+      const id = nowVal('model').replace(/^gpt-/i, 'GPT-').replace(/-astra$/i, '-Astra');
+      const model = [id, nowVal('effort')].filter(Boolean).join(' ');
+      const cwd = codexStatus.dataset.cwd || target.raw?.cwd;
+      codexStatus.replaceChildren(el('span', { class: 'cx-model', text: model || 'Codex' }));
+      if (cwd) codexStatus.append(' · ', el('span', { class: 'cx-cwd', text: String(cwd) }));
+      if (titleText && !idLabel(titleText)) codexStatus.append(' · ', el('span', { class: 'cx-title', text: titleText }));
     }
     const canHandoff = canType() && target.owned && hcats.some((h) => h.key !== 'shell');
     if (canHandoff) {
@@ -2129,11 +2133,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return;
     }
     if (o.type === 'assistant') {
-      if (o.message?.model && realModelId(String(o.message.model))) setModel(prettyModel(String(o.message.model)));
+      if (codexStatus && o.cwd && codexStatus.dataset.cwd !== o.cwd) { codexStatus.dataset.cwd = String(o.cwd); paintRun(); }
+      if (o.message?.model && realModelId(String(o.message.model))) setModel(codexStatus ? String(o.message.model) : prettyModel(String(o.message.model)));
       if (o.effort) setObserved('effort', String(o.effort));
       if (!cur) cur = newRec(null);
       cur.t.work.querySelector('.sc-liv-boot')?.remove();   // #1631 킥오프 로딩 걷기 — 첫 답이 온다
-      cur.evs.push(o); view.event(cur.t, o); running = true;
+      cur.evs.push(o); view.event(cur.t, o);
+      if (codexStatus && o.message?.content?.[0]?.type === 'tool_activity' && o.message.content[0].name === 'agent_completed') return;
+      running = true;
       if (trail) trailMsg(trail, o, 'end');
       return;
     }
@@ -2676,7 +2683,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       if (!model && o?.type === 'assistant' && realModelId(String(o?.message?.model || ''))) model = String(o.message.model);
     }
     bannerInfo = version || codexStatus ? { cwd, version, model } : null;
-    if (codexStatus) { codexStatus.dataset.cwd = cwd; paintRun(); }
+    if (codexStatus && cwd && !codexStatus.dataset.cwd) { codexStatus.dataset.cwd = cwd; paintRun(); }
   }
   function paintBanner(): void {
     if (look !== 'tui') return;
