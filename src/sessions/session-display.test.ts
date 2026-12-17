@@ -13,7 +13,7 @@ const calls: string[] = [];
 (itemsPool as unknown as { query: unknown }).query = async (sql: string) => {
   const q = sql.replace(/\s+/g, " ").trim();
   if (q.startsWith("UPDATE org_session_state SET invites=")) return { rows: [] };
-  if (!q.endsWith("FROM org_session_state WHERE superseded_by IS NULL")) throw new Error("unrelated query");
+  if (!q.includes("FROM org_session_state WHERE superseded_by IS NULL")) throw new Error("unrelated query");
   if (q.startsWith("SELECT id FROM")) { ids++; return { rows: [{ id: "live" }] }; }
   if (q.startsWith("SELECT id, kind, claude_session_id FROM")) { reaper++; return { rows: [] }; }
   queries++;

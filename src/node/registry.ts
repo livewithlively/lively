@@ -132,7 +132,7 @@ export async function hydrateNodeStates(): Promise<number> {
   for (const r of rows) {
     const k = keyOf(r.nodeId);
     if (states.has(k)) continue;
-    states.set(k, { ts: r.reportedAt, sessions: r.sessions, name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
+    states.set(k, { ts: r.reportedAt, sessions: r.sessions.filter(isListedSession), name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
     persisted.set(k, { digest: sessionsDigest(r.sessions), at: r.reportedAt });
     n++;
   }
@@ -233,6 +233,11 @@ export function isSessionHostNode(nodeId: string): boolean {
 export const NODE_STATE_STALE_MS = STATE_STALE_MS;
 /** RPC 한 번의 상한(`nodeRpc`) — 아웃박스 한 행이 sending 에 머무는 상한의 합(`sessions/outbox-exec.test` E15)이 이 값을 센다. */
 export const NODE_RPC_TIMEOUT_MS = RPC_TIMEOUT_MS;
+
+// 자동화 접수에는 도구 확인(최대 15초)과 터미널 시작이 포함된다. #21099는 26초 뒤 시작했다.
+export function rpcTimeoutMs(op: NodeOp): number {
+  return op === "runAction" ? 45_000 : RPC_TIMEOUT_MS;
+}
 
 /**
  * 판정 계수 창 — 이 값마다 «어느 테넌트에서, 어떤 사유로, 어느 호출부가» 물었는지 표로 낸다 (#2600 T2 d6).
@@ -774,7 +779,7 @@ export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Re
   const id = c.nextReq++;
   const msg: GwToNodeMsg = { t: "req", id, op, args };
   return await new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => { c.pending.delete(id); reject(Object.assign(new Error("node-rpc-timeout"), { sent: true })); }, RPC_TIMEOUT_MS);
+    const timer = setTimeout(() => { c.pending.delete(id); reject(Object.assign(new Error("node-rpc-timeout"), { sent: true })); }, rpcTimeoutMs(op));
     c.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
     try { c.ws.send(JSON.stringify(msg)); } catch (e) { clearTimeout(timer); c.pending.delete(id); reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { sent: false })); }
   });
@@ -894,7 +899,14 @@ function replaySnapshotOnBeat(nodeId: string, k: string, sessions: SessionInfo[]
   });
 }
 
-function applyState(c: NodeConn, sessions: SessionInfo[], res?: NodeResources | null): NodeState {
+// #6472 노드 자동화는 org_task와 taskdone으로 추적한다. 일반 위탁과 달리
+// 사람이 이어 열 수 없으므로 실시간 목록, 발견 기록, 재시작 때 읽는 옛 목록에서 모두 뺀다.
+export function isListedSession(s: Pick<SessionInfo, "harness">): boolean {
+  return s.harness !== "action";
+}
+
+function applyState(c: NodeConn, snapshot: SessionInfo[], res?: NodeResources | null): NodeState {
+  const sessions = snapshot.filter(isListedSession);
   const nodeId = c.node.id;
   const k = keyOf(nodeId, c.tenant);
   const prev = states.get(k);
