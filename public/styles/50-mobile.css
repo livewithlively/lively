@@ -79,6 +79,7 @@
     --gi-c-ctx: var(--phone-mint-ink);
     --gi-c-agent: var(--phone-mint-ink);
     --gi-c-link: var(--phone-mint-ink);
+    --gi-c-import: var(--phone-mint-ink);
     --gi-c-lock: var(--phone-mint-ink);
     accent-color: var(--phone-mint-ink);
     --bg-punch: var(--phone-mint-tint);
@@ -140,6 +141,7 @@
     --gi-c-web: var(--phone-accent-text);
     --gi-c-agent: var(--phone-accent-text);
     --gi-c-link: var(--phone-accent-text);
+    --gi-c-import: var(--phone-accent-text);
     --gi-c-lock: var(--phone-accent-text);
     --gi-c-liv: var(--phone-accent-text);
     --gi-c-agile: var(--phone-accent-text);

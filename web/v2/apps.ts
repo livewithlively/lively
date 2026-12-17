@@ -31,7 +31,7 @@ export interface AppDef {
   desc: string;       // 한 줄
   route: string;      // 클래식 해시(#/ 뒤) — iframe 에 실릴 경로
   tab: string | null; // navOn 게이팅에 쓸 클래식 탭 키(없으면 항상 노출)
-  icon: 'home' | 'term' | 'chat' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'liv' | 'sess' | 'web' | 'src' | 'tags' | 'builder' | 'link' | 'archive' | 'trash' | 'agent' | 'lock' | 'agile';
+  icon: 'home' | 'term' | 'chat' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'liv' | 'sess' | 'web' | 'src' | 'tags' | 'builder' | 'link' | 'import' | 'archive' | 'trash' | 'agent' | 'lock' | 'agile';
   // 무엇으로 그리는가. 없으면 'classic'(같은 index.html 을 ?embed=1 로 iframe).
   //  'browser' = 브라우저 서피스(#1829) — 우리 화면이 아니라 **남의 웹**이라 iframe 이 아니라 `<webview>` 로 띄운다
   //   (사이트가 X-Frame-Options 로 프레임 삽입을 막기 때문 — web/v2/browser-surface.ts 머리말).
@@ -99,7 +99,7 @@ export const APPS: AppDef[] = [
   //   종전엔 어느 구역에서나 사이드바 발치 도크 세 칸이 문이었다(side.ts 의 옛 secFoot). 이제 셋 다 셸이 직접 그리는 native 앱이고(화면은 그대로 —
   //   connect.ts · bins.ts), 문은 앱 찾기 · 통합검색 · 최근 연 앱이다. 주소(#/connect · #/archive · #/trash)는 그대로 정본이다.
   //  #6065(2026-12-10 원준) — 외부 앱 연결을 «가져오기» 로 격상했다(이름 · 레일 고정). 옛 이름은 찾기 말(aka)로 남긴다.
-  { key: 'connect', title: '가져오기', desc: '쓰던 AI 계정 · 내 파일 · 슬랙 · 노션 같은 쓰던 앱을 라이블리로 가져오기', route: 'connect', tab: null, icon: 'link', kind: 'native', aka: ['외부 앱 연결', '앱 연결', '연동', '커넥터', '파일 올리기'] },
+  { key: 'connect', title: '가져오기', desc: '쓰던 AI 계정 · 내 파일 · 슬랙 · 노션 같은 쓰던 앱을 라이블리로 가져오기', route: 'connect', tab: null, icon: 'import', kind: 'native', aka: ['외부 앱 연결', '앱 연결', '연동', '커넥터', '파일 올리기'] },
   { key: 'archive', title: '지난 세션', desc: '멈춘 세션과 목록에서 치운 세션 · 그대로 이어서 열기', route: 'archive', tab: null, icon: 'archive', kind: 'native', aka: ['아카이브', '보관함', '치운 세션'] },
   { key: 'trash', title: '휴지통', desc: '버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지우기', route: 'trash', tab: null, icon: 'trash', kind: 'native', aka: ['삭제한 것', '지운 것'] },
   //  암호 관리(#5918, 원준 2026-12-04 «만들어 앱 이름은 암호 관리») — Aside Vault 처럼 AI 가 이름으로만 로그인 값을 넣게. 셸이 직접 그린다(passwords.ts).
@@ -282,6 +282,7 @@ const ICON_PATHS: Record<AppDef['icon'], string> = {
   home: ICONS.dashboard, term: ICONS.term, chat: ICONS.chat, proj: ICONS.proj, wiki: ICONS.wiki, ctx: ICONS.ctx,
   sys: ICONS.sys, learn: ICONS.learn, liv: ICONS.liv, sess: ICONS.sess, web: ICONS.web, src: ICONS.src, tags: ICONS.tags, builder: ICONS.builder,
   link: ICONS.link, archive: ICONS.archive, trash: ICONS.trash,   // #5568 외부 앱 연결 · 지난 세션 · 휴지통
+  import: ICONS.import, // #6559 가져오기 — 세 선이 한 선으로 모인다(종전 수집 · 증류 그림)
   agent: ICONS.agent,   // #5827 에이전트
   lock: ICONS.lock,     // #5918 암호 관리
   agile: ICONS.agile,   // #5975 애자일

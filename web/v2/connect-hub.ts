@@ -19,7 +19,7 @@
 //   registerHubAction(fn) — 앱 · 데이터 · 코드 칸마다 불려서 단추(또는 null)를 돌려준다. 돌려준 노드는 그 칸 아래에 붙는다.
 import { api, apiUrl, closeOverlay, el, hasScope, openOverlay, relTime, state, toast, TOKEN_KEY } from '../core.js';
 import { openRepoChoices } from '../repository-picker.js';
-import { confirmDialog, skeleton } from '../ui-primitives.js';
+import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { NODE_CENTRAL, sessionDefaults } from './run-prefs.js';
 import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
@@ -533,6 +533,23 @@ function loadHl(): Promise<HlState | null> {
     };
   }).catch(() => null);
 }
+/** (#6559) 불러오는 동안의 뼈대 — 다 불러온 화면과 같은 틀 · 같은 폭(AI 칸 | 파일 칸 · 쓰던 앱 칸 넷 줄)으로 선다.
+ *  종전에는 공용 뼈대(폭 820 가운데 상자 셋)를 썼는데, 이 화면 폭(1120)과 달라 불러오기가 끝나는 순간 화면이 좌우로 튀었다(원준 2026-12-18 «폭이 안 맞아서 눈에서 티틱거려»).
+ *  칸 이름(.cnh-panel · .cnh-gal · data-sec)은 쓰지 않는다 — 그 이름은 다 불러온 칸만 갖는다(찾는 쪽이 뼈대를 잡지 않게). 글은 화면 읽기 프로그램에만 읽힌다. */
+function hubSkeleton(): HTMLElement {
+  const sk = (cls: string): HTMLElement => el('i', { class: 'cnh-sk ' + cls }) as HTMLElement;
+  const head = (): HTMLElement[] => [el('div', { class: 'cnh-sk-ph' }, sk('cnh-sk-h')) as HTMLElement, el('div', { class: 'cnh-sk-pd' }, sk('cnh-sk-l')) as HTMLElement];
+  const ai = el('div', { class: 'cnh-sk-panel', 'data-sk': 'ai' }, ...head(), sk('cnh-sk-dev'),
+    el('div', { class: 'cnh-sk-cards' }, ...Array.from({ length: 5 }, () => sk('cnh-sk-card'))));
+  const files = el('div', { class: 'cnh-sk-panel', 'data-sk': 'files' }, ...head(), sk('cnh-sk-drop'), sk('cnh-sk-sync'));
+  const apps = el('div', { class: 'cnh-sk-gal' },
+    el('div', { class: 'cnh-gh' }, sk('cnh-sk-gt'), sk('cnh-sk-find')),
+    el('div', { class: 'cnh-tiles' }, ...Array.from({ length: 8 }, () => sk('cnh-sk-tile'))));
+  return el('div', { class: 'cnh-loading', role: 'status' },
+    el('span', { class: 'cnh-sk-cap', text: '가져오기 상태를 불러오는 중…' }),
+    el('div', { class: 'cnh-duo', 'aria-hidden': 'true' }, ai, files),
+    el('div', { 'aria-hidden': 'true' }, apps)) as HTMLElement;
+}
 /** 지난번에 읽은 칸 — 가져오기를 다시 열면 이걸 먼저 그리고 새로 읽어 바꾼다(같은 워크스페이스 · 같은 사람만). */
 let HUB_LAST: { who: string; groups: HubGroups; hl: HlState | null } | null = null;
 /** (#6498) 이 워크스페이스의 콜백 주소(연결 상태 prereq.callback_url) — [허용] 뒤 남의 콜백에 선 것을 바로 가린다. 같은 워크스페이스 · 같은 사람일 때만 쓴다. */
@@ -709,6 +726,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const lede = el('p', { class: 'cnh-lede', text: HUB_COPY.lede }) as HTMLElement;
   //  손볼 것 — 맨 위 한 줄(다시 로그인 · 범위 정하기 · 멈춘 수집). 같은 수가 레일의 가져오기 배지다.
   const attn = el('div', { class: 'cnh-attn-list' }) as HTMLElement;
+  //  (#6559) 손볼 것을 읽기 전에는 숨겨 둔다 — 빈 줄의 아래 여백(18)이 불러오는 동안의 뼈대를 밀어 내렸다가, 다 불러오면 칸이 그만큼 올라가 튀었다.
+  attn.hidden = true;
   //  가져오는 중을 접었을 때의 한 줄
   const qbar = el('button', { class: 'cnh-qbar', type: 'button', onclick: () => openSheet() }) as HTMLButtonElement;
   qbar.hidden = true;
@@ -821,7 +840,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const coachS = el('span', { class: 'cnh-coach-s' }) as HTMLElement;
   const coach = el('div', { class: 'cnh-coach', role: 'note' }, coachN, el('span', { class: 'cnh-coach-m' }, coachT, coachS), spotLater) as HTMLElement;
   coach.hidden = true;
-  const loading = el('div', { class: 'v2-center cnh-loading' }, skeleton('가져오기 상태를 불러오는 중')) as HTMLElement;
+  const loading = hubSkeleton();
   const body = el('div', { class: 'cnh-body' }, coach, el('div', { class: 'cnh-duo' }, secAi, secFiles), secApps) as HTMLElement;
   body.hidden = true;
   //  상세 — 한 페이지(원준 2026-12-11 «오른쪽에서 튀어나오는 칸 말고, 가져오기 전 외부 앱 연결 화면처럼»).

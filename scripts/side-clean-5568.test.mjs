@@ -55,7 +55,8 @@ const done = () => { console.log(`\n#5568 사이드바 정리: ${pass} passed${f
 
 // ── A · D — 등록부와 배선(소스) ──────────────────────────────────────────────────────
 const APPS_SRC = read("web/v2/apps.ts");
-const THREE = [["connect", "가져오기", "link"], ["archive", "지난 세션", "archive"], ["trash", "휴지통", "trash"]];
+const THREE = [["connect", "가져오기", "import"],   // #6559 가져오기 그림 = import(세 선이 한 선으로 — 종전 수집 · 증류 그림)
+  ["archive", "지난 세션", "archive"], ["trash", "휴지통", "trash"]];
 {
   const table = APPS_SRC.slice(APPS_SRC.indexOf("export const APPS"), APPS_SRC.indexOf("\n];", APPS_SRC.indexOf("export const APPS")));
   const row = (k) => (table.split("\n").find((l) => new RegExp(`^\\s*\\{\\s*key:\\s*'${k}'`).test(l)) || "");
