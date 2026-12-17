@@ -1194,9 +1194,10 @@ t("MS5 묻는 말 · 단추 — 을/를 · 둘 다 연결이면 그 사실 · �
   const v = need();
   assert.deepEqual(v.askViaWords("아웃룩", 2), { t: "아웃룩을 어느 계정으로 연결할까요?", s: "Claude와 ChatGPT가 모두 연결돼 있어요. 아웃룩을 연결할 계정을 골라 주세요." });
   assert.equal(v.askViaWords("원드라이브", 0).t, "원드라이브를 어느 계정으로 연결할까요?");
-  assert.equal(v.askViaWords("원드라이브", 0).s, "원드라이브를 연결하려면 Claude나 ChatGPT 계정이 필요해요. 쓰실 계정을 골라 주세요.");
+  assert.equal(v.askViaWords("원드라이브", 0).s, "원드라이브를 연결하려면 Claude나 ChatGPT 계정이 필요해요. 고른 계정에 로그인하면 이어서 연결해요.");
+  assert.equal(v.askViaWords("아웃룩", 1).s, "아웃룩을 Claude나 ChatGPT 계정으로 연결해요. 쓰실 계정을 골라 주세요.", "하나만 연결된 채로 묻는 때 — 사실만 말한다");
   assert.deepEqual(["claude", "chatgpt"].map((x) => v.askViaButton(x)), ["Claude로 연결", "ChatGPT로 연결"]);
-  for (const w of [v.askViaWords("아웃룩", 2), v.askViaWords("원드라이브", 0), v.askViaWords("", 1)]) {
+  for (const w of [v.askViaWords("아웃룩", 2), v.askViaWords("원드라이브", 0), v.askViaWords("아웃룩", 1), v.askViaWords("", 1)]) {
     for (const x of [w.t, w.s]) assert.doesNotMatch(x, /undefined|null|서버|세션|토큰|방법 선택|\s{2}/, x);
   }
 });

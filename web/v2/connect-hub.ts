@@ -166,11 +166,13 @@ const RUN: { restErr?: string; resuming?: Set<() => void>; previousError?: strin
   later: Set<string>; loginRun: string; manualSeat: string | null; flow: (LoginFlowRequest & { done?: boolean }) | null; relogged: Set<string>;
   approvalCheck: ApprovalCheck | null; loginQueue: LoginFlowRequest[]; handed: Set<string>; told: Set<string>; noteOf: { key: string; next: PlanItem | null } | null;
   /** (#6498) 코드 저장소 칸 — 계정은 연결됐고 저장소를 고르기를 기다린다(codeWait) · 고르고 저장했다(codePicked) · [나중에 고르기](codeLater) · 고르는 창을 한 번 열었다(codeOpened). */
-  codeWait: Set<string>; codePicked: Set<string>; codeLater: Set<string>; codeOpened: Set<string> } =
+  codeWait: Set<string>; codePicked: Set<string>; codeLater: Set<string>; codeOpened: Set<string>;
+  /** (#6531) 차례에서 계정을 골라(askVia → chooseVia) 바뀐 칸의 열쇠 — 고른 뒤 도우미가 뜨는 동안에도 창이 서 있게 한다(runOn). */
+  asked: Set<string> } =
   { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set(), halfAt: new Map(), direct: null, closed: null, talk: false,
     say: null, what: '', own: false, said: null, seen: null, from: null, shut: null, later: new Set(), loginRun: '', manualSeat: null, flow: null, relogged: new Set(),
-    approvalCheck: null, loginQueue: [], handed: new Set(), told: new Set(), noteOf: null, codeWait: new Set(), codePicked: new Set(), codeLater: new Set(), codeOpened: new Set() };
-const resetPlan = (): void => { RUN.restErr = ''; RUN.resuming = undefined; RUN.previousError = undefined; RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); RUN.halfAt.clear(); RUN.direct = null; RUN.manualSeat = null; RUN.approvalCheck = null; RUN.handed.clear(); RUN.told.clear(); RUN.noteOf = null; RUN.codeWait.clear(); RUN.codePicked.clear(); RUN.codeLater.clear(); RUN.codeOpened.clear(); };
+    approvalCheck: null, loginQueue: [], handed: new Set(), told: new Set(), noteOf: null, codeWait: new Set(), codePicked: new Set(), codeLater: new Set(), codeOpened: new Set(), asked: new Set() };
+const resetPlan = (): void => { RUN.restErr = ''; RUN.resuming = undefined; RUN.previousError = undefined; RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); RUN.halfAt.clear(); RUN.direct = null; RUN.manualSeat = null; RUN.approvalCheck = null; RUN.handed.clear(); RUN.told.clear(); RUN.noteOf = null; RUN.codeWait.clear(); RUN.codePicked.clear(); RUN.codeLater.clear(); RUN.codeOpened.clear(); RUN.asked.clear(); };
 /** (#6498) 코드 저장소 칸(깃허브 · 깃랩) — 계정 연결 뒤 이 자리에서 저장소를 고르게 멈추는 칸. */
 const isCodeKey = (k: string): boolean => k === 'code:github' || k === 'code:gitlab';
 /** «바로 연결» 칸의 브라우저 탭 열쇠 — 세션 id 꼴이 아니다(AI 의 브라우저 도구가 이 탭을 찾지 못한다). */
@@ -1048,8 +1050,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  ⚠ «지금 칸이 바로 연결인가» 로 재지 않는다 — 바로 연결 칸만으로 차례가 끝나면 끝 칸(«다 가져왔어요» · [닫기])을 보일 창이 사라진다.
    */
   //  (#6173) 첫 말을 맡기는 중(booting)이면 세션이 아직 없어도 창을 세운다.
-  //  (#6531) 계정을 차례에서 고르는 칸(askVia)도 세션 없이 창을 세운다 — 아웃룩만 고른 사람도 그 물음을 볼 수 있어야 한다.
-  const runOn = (): boolean => !!RUN.sessionId || booting || RUN.flow?.done === true || RUN.plan.some((i) => i.way === 'direct' || i.kind === 'login' || i.kind === 'seat' || i.askVia === true);
+  //  (#6531) 계정을 차례에서 고르는 칸(askVia)도 세션 없이 창을 세운다 — 아웃룩만 고른 사람도 그 물음을 볼 수 있어야 한다. 고른 뒤(asked)에도
+  //   도우미가 뜨기까지 몇 초 동안 창이 사라졌다 다시 서지 않게 그 칸을 센다(로그인 · 바로 연결 칸이 차례에 남아 창을 지키는 것과 같다).
+  const runOn = (): boolean => !!RUN.sessionId || booting || RUN.flow?.done === true || RUN.plan.some((i) => i.way === 'direct' || i.kind === 'login' || i.kind === 'seat' || i.askVia === true || RUN.asked.has(i.key));
   /** (#5999) 차례 칸 없이 말만 맡긴 연결이 열려 있나([ChatGPT 로 연결] · [AI에게 부탁하기] · 이 화면이 이어받은 도우미). */
   const talkRun = (): boolean => RUN.talk && RUN.plan.length === 0;
   /**
@@ -2436,6 +2439,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (gone || !groups || sending || RUN.resuming) return;
     if (RUN.approvalCheck) { void checkApproval(); return; }
     syncDone();
+    syncAskVia();
     if (RUN.approvalCheck) { paint(); void checkApproval(); return; }
     const b = board();
     if (!b.send) {
@@ -2482,23 +2486,25 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       paint();
       return;
     }
-    //  (#6531) 연결 전용 앱의 계정을 아직 정하지 않았다 — 도우미에게 맡기지 않는다. 그사이 하나로 정해졌으면(로그인 · 로그아웃 · 길을 끔) 묻지 않고
-    //   그 계정으로 가고, 아니면 창이 «어느 계정으로 연결할까요?» 를 묻는다(사람 차례 — chooseVia 가 잇는다).
+    //  (#6531) 연결 전용 앱의 계정을 아직 정하지 않았다 — 도우미에게 맡기지 않는다. 차례가 온 이때 하나로 정해져 있으면(그사이 로그인 · 로그아웃 ·
+    //   길을 끔) 묻지 않고 그 계정으로 간다 — 이 칸이 첫 말이었으면 그 표시를 되돌려, 다음 칸이 첫 말로 창을 띄우고 «준비 중» 을 보이게 한다.
+    //   아니면 창이 «어느 계정으로 연결할까요?» 를 묻는다(사람 차례 — chooseVia 가 잇는다). 물음이 선 뒤에는 저절로 바꾸지 않는다(syncAskVia).
     if (it.askVia) {
       sending = false;
       for (const x of RUN.plan) picked.delete(x.key);
       if (first) { reserved = picked.size > 0 && reserved; help = false; }
-      if (!sheet) sheet = 'open';
       const now = allTiles().find((x) => x.key === it.key);
       if (!now || !connectorProviders(now).length) {
         //  고를 계정이 남지 않았다(앱이 목록에서 사라짐 · 두 길이 모두 꺼짐) — 빈 물음을 세우지 않고 건너뛴다.
+        RUN.sent = was;
         RUN.skipped.add(it.key);
         toast(HUB_COPY.askViaNone(it.label));
         void advance();
         return;
       }
       const via = connectorPick(now, groups.ai);
-      if (via) { chooseVia(it, via); return; }
+      if (via) { RUN.sent = was; chooseVia(it, via); return; }
+      if (!sheet) sheet = 'open';   // 물음은 창에서만 답할 수 있다
       paint();
       return;
     }
@@ -2626,10 +2632,23 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const at = RUN.plan.indexOf(it);
     if (at < 0) return;
     RUN.plan.splice(at, 1, ...add);
+    RUN.asked.add(via.key);
     RUN.later.delete(it.key);
     if (RUN.sent === it.key) RUN.sent = '';   // 같은 열쇠의 새 칸이다 — «다시 맡겨야 한다» 이지 «첫 말» 이 아니다
     paint();
     void advance();
+  }
+  /**
+   * (#6531) 묻고 있는 계정 고르기 칸 — 그사이 이을 계정이 하나도 남지 않았으면(두 길이 모두 꺼짐 · 앱이 목록에서 사라짐) 빈 물음에 가두지 않고
+   *  건너뛴다. 하나로 줄었을 때는 그대로 둔다 — 사람이 보고 있는 물음을 저절로 넘기지 않는다(남은 단추 하나를 누르면 된다).
+   */
+  function syncAskVia(): void {
+    const c = curAskVia();
+    if (!c || RUN.sent !== c.key) return;
+    const now = allTiles().find((x) => x.key === c.key);
+    if (now && connectorProviders(now).length) return;
+    RUN.skipped.add(c.key);
+    toast(HUB_COPY.askViaNone(c.label));
   }
   /**
    * [건너뛰기] — 그 단추가 붙은 줄(key)만 건너뛴다. (#6505) 단추를 그린 뒤 차례가 바뀌었으면(그사이 끝났다 · 앞 누름으로 넘어갔다) 그 누름은

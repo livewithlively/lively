@@ -473,7 +473,8 @@ export function connectorItem(t: Pick<HubTile, 'key' | 'icon' | 'label' | 'aiRou
 }
 /**
  * (#6531) 가져오기 창에서 그 앱의 차례에 묻는 말 — 어느 계정으로 연결할까. on = 이을 수 있는 계정 가운데 연결된(로그인된) 수.
- *  둘 다 연결돼 있으면 그 사실을, 아니면 계정 하나가 필요하다는 것을 말한다(고르면 그 계정의 로그인이 필요할 때 로그인 차례가 이어서 선다).
+ *  둘 다 연결돼 있으면 그 사실을, 둘 다 아니면 고른 계정에 로그인하면 이어진다는 것을 말한다(고르면 로그인 차례가 그 앞에 선다).
+ *  하나만 연결된 채로 묻는 것은 물음이 선 뒤에 바뀐 때뿐이다(차례가 올 때 하나면 묻지 않는다) — 그때는 사실만 말한다.
  */
 export function askViaWords(label: string, on: number): { t: string; s: string } {
   const name = String(label ?? '').trim() || '이 앱';
@@ -481,7 +482,8 @@ export function askViaWords(label: string, on: number): { t: string; s: string }
   return {
     t: `${o} 어느 계정으로 연결할까요?`,
     s: on >= 2 ? `Claude와 ChatGPT가 모두 연결돼 있어요. ${o} 연결할 계정을 골라 주세요.`
-      : `${o} 연결하려면 Claude나 ChatGPT 계정이 필요해요. 쓰실 계정을 골라 주세요.`,
+      : on <= 0 ? `${o} 연결하려면 Claude나 ChatGPT 계정이 필요해요. 고른 계정에 로그인하면 이어서 연결해요.`
+        : `${o} Claude나 ChatGPT 계정으로 연결해요. 쓰실 계정을 골라 주세요.`,
   };
 }
 /** (#6531) 차례에서 계정을 고르는 단추의 말 — 상세의 연결 단추와 같은 꼴(«Claude로 연결»). */

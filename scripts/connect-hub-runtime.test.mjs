@@ -52,9 +52,12 @@
 //   MS6531a ★ Claude 만 연결 — 아웃룩 칸은 체크칸 · 슬랙과 함께 [가져오기] · 아웃룩 차례에 묻지 않고 «아웃룩을 Claude 로» 를 맡긴다 · 상세로 안 간다
 //   MS6531b ★ 둘 다 연결 — 슬랙 차례엔 묻지 않는다 · 아웃룩 차례에 창이 묻는다(물음 · 까닭 · [Claude로 연결] [ChatGPT로 연결] · 사람 차례 · 맡기기 그대로 ·
 //            칸의 아랫줄 · 걸음 · [AI에게 물어보기] 없음 · 브라우저 자리 말 · 접힌 띠의 말) → [ChatGPT로 연결] → 같은 세션에 «아웃룩을 ChatGPT 로» → 연결되면 끝
-//   MS6531c ★ 원드라이브만(둘 다 연결) — 세션이 없어도 창이 서서 묻는다 · 자료 정리 승인 칸 없음 · [Claude로 연결] → 그 계정으로 맡긴다
+//   MS6531c ★ 원드라이브만(둘 다 연결) — 세션이 없어도 창이 서서 묻는다 · 자료 정리 승인 칸 없음 · [Claude로 연결] → 그 계정으로 맡긴다 ·
+//            고른 뒤 도우미가 뜨는 동안에도 창이 서 있다(사라졌다 다시 서지 않는다)
 //   MS6531d ★ 웹에서 넘어온 아웃룩(ChatGPT 만) — 곧바로 ChatGPT 로 맡긴다 · 상세 · 창 · «가져오기 목록에서 선택해 주세요» 알림 없음
 //   MS6531e 다시 로그인이 필요한 아웃룩(Claude 길) — 손볼 칸을 누르면 그 계정으로 곧바로 맡긴다
+//   MS6531f ★ 고를 때는 둘이었는데 차례가 오기 전에 하나로 줄었다 — 묻지 않고 남은 계정으로 맡긴다
+//   MS6531g 묻는 동안 두 길이 모두 꺼졌다 — 빈 물음에 가두지 않고 건너뛰고 까닭을 알린다(그 앱만이었으면 창이 닫힌다)
 //   G5   ChatGPT 길이 없는 응답(스위치 꺼짐) — 상세에 ChatGPT 칸이 없다
 //   G6   ★ 차례 칸 없이 맡긴 창([ChatGPT 로 연결] · [AI에게 부탁하기])은 화면을 새로 세워도 다시 선다(같은 세션 · 말을 다시 보내지 않는다)
 //        · 사람이 닫았으면 서지 않는다 · 세션이 사라졌으면 서지 않는다 · (대조) 연 적이 없으면 서지 않는다
@@ -1555,8 +1558,35 @@ async function PAGE_MAIN() {
       await press(tile("app:onedrive")); await press(q(".cnh-sel-go"), 120);
       const m = modal(); await press(m.go, 300);
       const ask = { sheet: vis(".cnh-sheet"), shown: vis(".cnh-via-acts"), t: q(".cnh-now-t")?.textContent ?? null, starts: D.start.length, seat: !!q(".cnh-plan-i[data-key^='seat:']") };
-      await press(q('.cnh-via-acts button[data-provider="claude"]'), 400);
-      const r = { modal: m.title, ask, start: D.start.map((x) => x.text) };
+      //  고른 뒤 도우미가 뜨기까지(실제로는 몇 초) — 창이 사라졌다 다시 서지 않는다
+      D.delay = 400;
+      await press(q('.cnh-via-acts button[data-provider="claude"]'), 120);
+      const boot = { sheet: vis(".cnh-sheet"), asked: vis(".cnh-via-acts"), cover: vis(".cnh-web-cover") ? q(".cnh-cover-t").textContent : null };
+      await sleep(500);
+      const r = { modal: m.title, ask, boot, start: D.start.map((x) => x.text), after: { sheet: vis(".cnh-sheet"), session: D.session.slice(), browser: D.browser.slice() } };
+      srv = base(); return r;
+    });
+    //  고를 때는 둘이었는데 아웃룩 차례가 오기 전에 ChatGPT 에서 로그아웃했다 — 차례가 온 때 하나면 묻지 않는다
+    await step("ms6531late", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = true; srv.codex = true;
+      srv.apps = srv.apps.concat(MS_APP("outlook", "아웃룩"));
+      await mount("normal", { drive: D, userId: "u-ms6531-late" });
+      await press(tile("app:slack")); await press(tile("app:outlook"));
+      await press(q(".cnh-sel-go"), 120); await press(modal().go, 300);
+      srv.codex = false; slackOn(); window.dispatchEvent(new Event("focus")); await sleep(700);
+      const r = { asked: vis(".cnh-via-acts"), start: D.start.map((x) => x.text), sheet: vis(".cnh-sheet") };
+      srv = base(); return r;
+    });
+    //  묻는 동안 두 길이 모두 꺼졌다(관리자가 막음) — 빈 물음에 가두지 않고 건너뛴다 · 아웃룩만 남아 있었으면 창이 닫힌다
+    await step("ms6531gone", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = true; srv.codex = true;
+      srv.apps = srv.apps.concat(MS_APP("outlook", "아웃룩"));
+      await mount("normal", { drive: D, userId: "u-ms6531-gone" });
+      await press(tile("app:outlook")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 300);
+      const before = vis(".cnh-via-acts");
+      srv.apps = srv.apps.map((a) => (a.app !== "outlook" ? a : { ...a, recommended: 0, routes: a.routes.map((r) => (r.kind === "ai" ? { ...r, state: "off", off_reason: "blocked" } : r)) }));
+      window.dispatchEvent(new Event("focus")); await sleep(700);
+      const r = { before, asked: vis(".cnh-via-acts"), sheet: vis(".cnh-sheet"), start: D.start.length, toasts: toasts() };
       srv = base(); return r;
     });
     await step("ms6531take", async () => {
@@ -3651,7 +3681,23 @@ t("MS6531c ★ 원드라이브만 골랐다(둘 다 연결) — 세션이 없어
   const r = got("ms6531solo");
   assert.equal(r.modal, "1개를 차례로 가져와요");
   assert.deepEqual(r.ask, { sheet: true, shown: true, t: "원드라이브를 어느 계정으로 연결할까요?", starts: 0, seat: false });
+  assert.deepEqual(r.boot, { sheet: true, asked: false, cover: "원드라이브 여는 중이에요" }, "★ 고른 뒤 도우미가 뜨는 동안 창이 사라졌다");
   assert.deepEqual(r.start, [MS_VIA("원드라이브", "Claude")]);
+  assert.deepEqual(r.after, { sheet: true, session: ["box-1"], browser: ["box-1"] }, "도우미가 뜬 뒤 창에 그 세션이 서지 않았다");
+});
+t("MS6531f ★ 고를 때는 둘이었는데 차례가 오기 전에 하나로 줄었다 — 묻지 않고 남은 계정(Claude)으로 맡긴다", () => {
+  const r = got("ms6531late");
+  assert.equal(r.asked, false, "★ 하나로 줄었는데 물었다");
+  assert.deepEqual(r.start.slice(1), [MS_VIA("아웃룩", "Claude")]);
+  assert.equal(r.sheet, true);
+});
+t("MS6531g 묻는 동안 두 길이 모두 꺼졌다 — 빈 물음에 가두지 않고 건너뛰고 까닭을 알린다(아웃룩만이면 창이 닫힌다)", () => {
+  const r = got("ms6531gone");
+  assert.equal(r.before, true);
+  assert.equal(r.asked, false, "★ 고를 계정이 없는 물음에 가뒀다");
+  assert.equal(r.start, 0);
+  assert.equal(r.sheet, false);
+  assert.match(r.toasts, /아웃룩은 지금 연결할 수 있는 계정이 없어서 건너뛰었어요/);
 });
 t("MS6531d ★ 웹에서 넘어온 아웃룩(ChatGPT 만 연결) — 상세로 돌려보내지 않고 곧바로 ChatGPT 로 맡긴다 · 안내 알림 없음", () => {
   const r = got("ms6531take");
