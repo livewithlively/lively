@@ -28,38 +28,43 @@ export function openRepoChoices(app: CodeApp | null, reload: () => void, manual?
       onclick: () => closeOverlay(back) });
     body.replaceChildren(note(labels[provider] + ' 저장소를 불러오고 있어요.'));
     try {
-      const state = await api(base) as Collection;
-      if (!state.me_connected) {
+      const state = await api(base).catch(e => {
+        if (e.status !== 403) throw e;
+        return null;
+      }) as Collection | null;
+      if (state && !state.me_connected) {
         body.replaceChildren(note('먼저 ' + labels[provider] + ' 계정을 연결하세요. 연결 후 저장소별로 용도를 고를 수 있어요.'), detail);
         return;
       }
-      const list = await api(base + '/options') as Listing & { can_register: boolean; can_collect: boolean };
+      const list = await (state ? api(base + '/options') :
+        post('/api/ui/repos/discover', { connected_app: provider })) as Listing & { can_register: boolean; can_collect: boolean };
       if (!list.host || !list.options?.length) {
-        body.replaceChildren(note(list.note || '이 계정에서 볼 수 있는 저장소가 없어요.'), retry);
+        body.replaceChildren(note(list.note || '이 계정에서 볼 수 있는 저장소가 없어요.'), retry, detail);
         return;
       }
       const registered = list.can_register ? await api('/api/ui/repos').catch(() => null) : null;
       if (!back.isConnected) return;
       const canCode = list.can_register && registered?.can_register === true &&
         !registered.domainmapError && Array.isArray(registered.domainmapRepos);
-      const plan = choices(provider, list, state, registered?.domainmapRepos || []);
-      const canCollect = list.can_collect && !(list.truncated && plan.all);
+      const plan = choices(provider, list, state ?? { enabled: false, me_connected: true, scope: {} }, registered?.domainmapRepos || []);
+      const canCollect = !!state && list.can_collect && !(list.truncated && plan.all);
       const summary = el('span', { class: 'rc-count', 'aria-live': 'polite' });
       const errors = el('div', { role: 'alert', class: 'rc-error' });
       const save = button('선택 저장', () => void persist()) as HTMLButtonElement;
+      save.classList.add('btn-primary');
       const search = el('input', { type: 'search', placeholder: '저장소 찾기', class: 'cn-scope-in', 'aria-label': '저장소 찾기' });
       const table = el('div', { class: 'rc-list' });
       const update = () => {
         const n = plan.rows.filter(r => r.code).length;
         const m = plan.rows.filter(r => r.collect).length + plan.hidden.length;
         const msg = plan.change()?.enabled === false ? '수집 중지' : plan.all && !plan.change() ? '전체 수집' : `수집 ${m}개`;
-        summary.textContent = canCode ? `${msg} · 새로 등록 ${n}개` : msg;
+        summary.textContent = !state ? `새로 등록 ${n}개` : canCode ? `${msg} · 새로 등록 ${n}개` : msg;
         save.disabled = !n && !plan.change();
       };
       const paint = () => {
         const q = search.value.trim().toLowerCase();
         const shown = plan.rows.filter(r => r.path.toLowerCase().includes(q));
-        table.replaceChildren(el('div', { class: 'rc-row rc-head' }, el('span', { text: '저장소' }),
+        table.replaceChildren(el('div', { class: 'rc-row rc-head' }, el('span', { text: list.host }),
           el('span', { text: '자료 수집' }), el('span', { text: '코드 작업' })));
         for (const r of shown) {
           const check = (key: 'collect' | 'code', allowed: boolean) => {
@@ -79,8 +84,8 @@ export function openRepoChoices(app: CodeApp | null, reload: () => void, manual?
         update();
       };
       search.oninput = paint;
-      body.replaceChildren(note(list.host + '에서 허용한 저장소예요. 자료 수집을 켜면 이슈와 코드 검토 대화를 가져오고 기본 증류기를 준비해요.'),
-        note('코드 작업을 선택하면 워크스페이스에 등록돼요. 비공개 저장소도 이름과 주소가 팀에 보이며, 내려받으려면 접근 권한이 필요해요.'),
+      body.replaceChildren(note('자료 수집을 켜면 이슈와 코드 검토 대화를 가져오고 기본 증류기를 준비해요.'),
+        note('코드 작업용으로 등록하면 비공개 저장소도 이름과 주소가 팀에 보여요. 코드를 내려받으려면 저장소 접근 권한이 필요해요.'),
         ...(!canCode ? [note(list.can_register ? '기존 등록 목록을 읽지 못해 코드 등록을 잠시 껐어요.' : '코드를 등록하려면 워크스페이스의 코드 쓰기 권한이 필요해요.')] : []),
         ...(!list.can_collect ? [note('수집 설정을 바꿀 권한이 없어요.')] : []),
         ...(list.truncated ? [note('저장소가 많아 일부만 표시해요. 현재 전체 수집 중이면 여기에서 수집을 변경할 수 없어요.')] : []),
@@ -108,7 +113,7 @@ export function openRepoChoices(app: CodeApp | null, reload: () => void, manual?
             } catch { failed.push('자료 수집'); }
           }
           let added = 0;
-          for (const r of pending) {
+          for (const r of canCode ? pending : []) {
             try {
               const result = await post('/api/ui/domainmap/repo/create', { name: r.name, git_url: r.url, default_branch: r.branch });
               if (!result?.id) throw new Error();

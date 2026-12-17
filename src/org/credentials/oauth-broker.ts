@@ -289,12 +289,12 @@ async function startSlackConsent(memberId: string, serverName: string, srv: { au
  *  방향을 뒤집어 고리로 받는 이유: 저장은 자격 계층, «그래서 수집을 켠다» 는 전달 계층이라 직접 부르면 순환 import 가 된다.
  */
 export type ConnectedApp = "slack" | "linear" | "github" | "google" | "outlook";
-export type AppConnectedHook = (app: ConnectedApp, memberId: string) => Promise<void>;
+export type AppConnectedHook = (app: ConnectedApp, memberId: string, chooseRepos?: boolean) => Promise<void>;
 let appConnectedHook: AppConnectedHook | null = null;
 export function onAppConnected(fn: AppConnectedHook | null): void { appConnectedHook = fn; }
-async function fireAppConnected(app: ConnectedApp, memberId: string): Promise<void> {
+async function fireAppConnected(app: ConnectedApp, memberId: string, chooseRepos = false): Promise<void> {
   if (!appConnectedHook) return;
-  await appConnectedHook(app, memberId).catch((e) =>
+  await appConnectedHook(app, memberId, chooseRepos).catch((e) =>
     logger.warn({ err: (e as Error)?.message, app, member: memberId }, "연결 뒤 기본 수집 켜기 실패 — 연결은 저장됐습니다(화면의 토글로 켤 수 있습니다)"));
 }
 
@@ -392,6 +392,23 @@ async function saveGithubInstallation(installationId: string, connectedBy: strin
   await setMemberSecret(GATEWAY_OWNER, GITHUB_INSTALL_KIND, installationId,
     { secret: installationId, meta: { installation_id: installationId, connected_by: connectedBy } }, actor ?? "oauth", db);
 }
+// 계정 전환과 기존 계정의 수집 일시 중지는 같은 트랜잭션에서 처리한다.
+// 이전 설치의 «전체»가 새 개인 계정까지 자동으로 읽지 않게 한다. 같은 설치에 다시 로그인하면 그대로 둔다.
+async function saveGithubAccount(p: StatePayload, bundle: OAuthTokens, inst: string | null, actor: string) {
+  const owner = memberOwner(p.m);
+  const { pauseGithubCollectors, stopRunningCollectorRuns } = await import("../store/collectors.js");
+  const paused = await withTx(async db => {
+    const ids = await pauseGithubCollectors(db, owner, inst, p.m);
+    await setMemberSecret(owner, "github_pat", "", { secret: encodeTokenBlob(bundle),
+      meta: { ...tokenMeta(bundle), ...(inst ? { github_installation_id: inst } : {}) } }, actor, db);
+    if (inst) await saveGithubInstallation(inst, p.m, actor, db);
+    return ids;
+  });
+  const { resetConnectorConfigCache } = await import("../../connectors/config.js");
+  resetConnectorConfigCache();
+  for (const id of paused) await stopRunningCollectorRuns(id, p.m);
+}
+
 async function finishGithubAppConsent(p: StatePayload, code: string, installationId: string | null, actor?: string): Promise<void> {
   const app = await loadGithubApp();
   if (!app) throw new Error("GitHub App client 가 없어 토큰을 교환할 수 없습니다(연결 도중 설정이 지워졌습니다).");
@@ -409,10 +426,13 @@ async function finishGithubAppConsent(p: StatePayload, code: string, installatio
   };
   //  meta 에 expires_at 이 실려야 oauth-proxy-auth 의 만료 판정이 돈다 — 없으면 '만료 아님'으로 떨어져
   //  8시간 뒤 도구가 401 을 맞을 때까지 아무도 갱신하지 않는다(tokenMeta 가 그 계산을 한다).
-  await setMemberSecret(memberOwner(p.m), "github_pat", "",
-    { secret: encodeTokenBlob(bundle), meta: tokenMeta(bundle) }, actor ?? "oauth");
-  if (installationId) await saveGithubInstallation(installationId, p.m, actor);
-  if (!p.chooseRepos) await fireAppConnected("github", p.m);
+  if (installationId) {
+    // 직결 콜백의 설치 번호는 브라우저에서 온다. 실제로 접근이 허용된 설치인지 먼저 확인한다.
+    const { installationRepos } = await import("./github-installation-repos.js");
+    await installationRepos(installationId, tokens.access_token);
+  }
+  await saveGithubAccount(p, bundle, installationId, actor ?? "oauth");
+  await fireAppConnected("github", p.m, p.chooseRepos);
 }
 
 // ── 노션 공개 통합 직결(#1881 N2) — org_mcp_server 행이 아니라 예약 서버명(notion-public)으로 콜백을 라우팅한다.
@@ -778,13 +798,8 @@ export async function completeGithubAppInstall(
     ...(tokens.refresh_token ? { refresh_token: tokens.refresh_token } : {}),
     ...(tokens.scope !== undefined ? { scope: tokens.scope } : {}),
   };
-  // 공유 설치 목록과 별개로 연결한 구성원이 선택한 설치를 기록한다. 갱신 시에도 이 범위를 유지한다.
-  await withTx(async db => {
-    await setMemberSecret(memberOwner(p.m), "github_pat", "",
-      { secret: encodeTokenBlob(bundle), meta: { ...tokenMeta(bundle), github_installation_id: inst } }, actor ?? "cp-relay", db);
-    await saveGithubInstallation(inst, p.m, actor ?? "cp-relay", db);
-  });
-  if (!p.chooseRepos) await fireAppConnected("github", p.m);
+  await saveGithubAccount(p, bundle, inst, actor ?? "cp-relay");
+  await fireAppConnected("github", p.m, p.chooseRepos);
   return { ok: true, memberId: p.m, saved: { token: true, installation: true } };
 }
 

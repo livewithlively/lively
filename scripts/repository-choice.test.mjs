@@ -35,6 +35,11 @@ test('기존 전체 범위를 손대지 않음, 전체 해제는 중지, 잘린 
     assert.equal(p.change(), null);
     for (const r of p.rows) r.collect = false;
     assert.deepEqual(p.change(), truncated ? null : { enabled: false });
+    if (!truncated) {
+      p.saved();
+      assert.equal(p.all, false);
+      assert.equal(p.change(), null);
+    }
   }
 });
 test('사내 깃랩 하위 그룹과 기존 선택을 보존한다', () => {

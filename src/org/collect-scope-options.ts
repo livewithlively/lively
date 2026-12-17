@@ -88,7 +88,7 @@ async function gitlabOptions(memberId: string): Promise<ScopeOptionsResult> {
   // 저장 시 extraConfig 와 똑같이 내 토큰에 묶인 주소를 사용한다. 다른 사람의 수집기에서 주소를 빌리지 않는다.
   const r = await resolveGitlabTokenSource(MEMBER(memberId), undefined, gitlabVaultDeps);
   if (!r?.token || !r.host) return free("projects", "프로젝트", "깃랩 계정 연결을 확인해 주세요.");
-  return repositoryOptions(memberId, r.host, "projects", "프로젝트", await listGitlab(r.host, r.token));
+  return repositoryOptions(memberId, r.host, "projects", "프로젝트", await listGitlab(r.host, r.token, true));
 }
 
 // ── Linear — 내가 속한 팀(비공개 팀은 애초에 토큰에 안 보인다). ──
