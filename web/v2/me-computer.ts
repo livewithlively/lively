@@ -17,7 +17,7 @@ import { api, el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import {
-  actionResult, boundElsewhere, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction,
+  actionResult, appFacingText, boundElsewhere, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction,
   type ComputerAction, type ComputerState,
 } from '../lib/computer-rules.js';
 import { awakeSetting, type AwakeMode, pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
@@ -451,10 +451,12 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       if (!alive()) return;
       const o = (p ?? {}) as { step?: unknown; text?: unknown };
       if (typeof o.text !== 'string') return;
+      //  (#6535) 옛 앱은 CLI 의 «`lively login` 을 실행하세요» 를 그대로 보낸다 — 화면에는 앱의 말로(computer-rules appFacingText).
+      const text = appFacingText(o.text);
       //  켜기 · 끄기 중 — 실패 사유만 받아 두고(끝나면 알림) 기록 상자는 건드리지 않는다.
-      if (nodeOp) { nodeWork = true; if (o.step === 'error') nodeErr = o.text; return; }
+      if (nodeOp) { nodeWork = true; if (o.step === 'error') nodeErr = text; return; }
       if (o.step === 'log') return;   // CLI 의 날 글 — 화면에 싣지 않는다(머리말 ★)
-      say(o.text);
+      say(text);
     }));
     void refresh();
   };

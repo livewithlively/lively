@@ -42,11 +42,12 @@ import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLo
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
-  computerStateOf, nodeRegistrationParts, harnessWiredFrom, aiToolWireConfirmSpec, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
+  computerStateOf, computerLinkView, nodeRegistrationParts, harnessWiredFrom, aiToolWireConfirmSpec, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, repairSetupKit, doctorReport, kitUpdateReport, updateCheckStatus,
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
 import { asklessFor, createAutoTool, firstRunRows } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
+import { pcLinkLive, cliLoginPlan, runCliLoginSync } from "./cli-login.mjs";   // #6535 이 PC 의 라이블리 도구 로그인은 앱의 로그인을 따른다(판단 · 순서는 거기)
 import { AI_SURFACE_HEADER, surfaceMarkTarget, learnedHostOf, BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfaceTabRequest, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
@@ -243,6 +244,20 @@ function presentGateway() {
   const links = pcLinks();
   return links ? links.find(l => l.gateway === selected)?.gateway || "" : normGateway(state.gatewayUrl || "");
 }
+/**
+ * (#6535) 이 PC 의 연결을 이루는 파일들 — 그 자리에서 다시 잰다(파일 유무 — 싸다). 판정은 cli-login.mjs.
+ *  ★ 로그아웃이 남긴 `gateway-url` 한 줄은 여기 없다 — 그 줄만으로는 연결이 아니다(cli-login.mjs 머리말).
+ */
+function linkFacts() {
+  const tok = readTrim(join(LIVELY_DIR, "token"));
+  return {
+    token: !!tok, tokenRejected: !!(tok && rejectedToken === tok),
+    nodeAgent: existsSync(join(LIVELY_DIR, "node-agent.env")),
+    linksIndex: existsSync(join(LIVELY_DIR, "workspace-links", "index.json")),
+  };
+}
+/** 이 PC 가 워크스페이스에 살아 있는 연결을 갖고 있나(CLI 로그인 · 노드 · 여러 곳 연결 목록 가운데 하나). */
+const pcLive = () => pcLinkLive(linkFacts());
 const targetEnv = gateway => gateway ? { LIVELY_TARGET_GATEWAY: gateway } : {};
 async function refreshNodeStatus(cli) {
   const forGateway = presentGateway();
@@ -743,18 +758,17 @@ const computerState = () => {
   const here = normGateway(selectedGatewayUrl || state.gatewayUrl || "");
   const linked = !!gateway && here === gateway;
   const fresh = linked && (!state.nodeGateway || normGateway(state.nodeGateway) === gateway);
+  //  #6535 «이 PC 가 매인 곳» 은 살아 있는 연결(CLI 로그인 · 노드 · 여러 곳 목록)이 있을 때만 싣는다 — 로그아웃이 남긴 gateway-url 한 줄은 아니다
+  //   (computer-bridge computerLinkView 머리말). 연결이 없는 PC 는 처음 설정(auto-tool · [설정 시작])이 지금 워크스페이스에 잇는다.
+  const { gatewayUrl, ...link } = computerLinkView({ live: pcLive(), linked, present: gateway, gatewayUrl: state.gatewayUrl, links: pcLinks(),
+    account: !!(selectedGatewayUrl && state.accountLoggedIn), caps: state.cliCaps || [] });
   const view = computerStateOf({
-  state: { ...state, gatewayUrl: linked ? gateway : state.gatewayUrl }, detected: detectNow(), busy: computerBusy || (running ? running.kind : null),
+  state: { ...state, gatewayUrl }, detected: detectNow(), busy: computerBusy || (running ? running.kind : null),
   // 누구로 로그인했나 — 계정으로 들어온 판은 계정 이메일, 회사 서버에 직접 로그인한 판은 CLI 가 아는 사람.
   account: selectedGatewayUrl ? accountEmail : (state.cliAccount || null),
   });
   if (!fresh) view.node = { id: null, running: false, connected: null };
-  if (selectedGatewayUrl && state.accountLoggedIn) {
-    if (state.gatewayUrl || pcLinks()) view.workspaceLink = linked ? "connected" : "available";
-    view.canLink = (state.cliCaps || []).includes("workspace-links");
-    view.multiple = !!pcLinks();
-  }
-  return view;
+  return { ...view, ...link };
 };
 let computerSent = "";
 function pushComputerChange() {
@@ -2524,6 +2538,51 @@ async function workspaceLogin(target) {
   return { ok: true, cloud: false, gateway: target.gateway, token };
 }
 
+// ── 이 PC 의 라이블리 도구 로그인 = 앱의 로그인 (#6535) ────────────────────────
+//  앱이 CLI 를 부르는 동작([업데이트] · [점검] · [켜기]) 앞에서, CLI 가 로그인돼 있지 않으면 앱의 로그인으로 맞춘다.
+//  판단(무엇을 · 언제 · 확인이 필요한가)은 cli-login.mjs, 여기는 배선이다. 입장 직후의 새 연결은 처음 설정(auto-tool)이 맡는다.
+/**
+ * CLI 의 토큰이 아직 먹히나 — 서버가 401 로 거부하면 거부된 토큰으로 적는다(rejectedToken). 못 닿으면 판정하지 않는다(모르는 것을 «거부» 로 치지 않는다).
+ *  계정 판에서는 앱 창이 그 토큰을 쓰지 않아 거부를 알아챌 길이 없었다(watchTokenRejection 은 토큰 판 창의 요청만 본다).
+ *  여러 곳 연결 목록이 있는 PC(#6299)는 보지 않는다 — 그 연결들의 로그인은 [이 PC를 여기에도 연결] 이 관리한다.
+ */
+async function checkCliToken() {
+  const tok = readTrim(join(LIVELY_DIR, "token")), gw = readTrim(join(LIVELY_DIR, "gateway-url"));
+  if (!tok || !gw || rejectedToken === tok || existsSync(join(LIVELY_DIR, "workspace-links", "index.json"))) return;
+  try {
+    const res = await fetch(`${normGateway(gw)}/api/ui/me`, { headers: { Authorization: `Bearer ${tok}` }, signal: AbortSignal.timeout(8000) });
+    if (res.status === 401) rejectedToken = tok;
+  } catch { /* 못 닿았다 — 판정하지 않는다 */ }
+}
+/** 지금의 사실로 CLI 로그인 계획을 세운다(cli-login.mjs cliLoginPlan). 토큰이 있으면 먹히는지 먼저 본다 — 거부된 토큰은 없는 것과 같다. */
+async function cliLoginPlanNow() {
+  await checkCliToken();
+  let target;
+  try { target = aiLoginTargetNow(); } catch (e) { target = { error: String((e && e.message) || e) }; }
+  const f = linkFacts();
+  return cliLoginPlan({ target, cliFound: !!locateCli(existsSync), token: f.token, tokenRejected: f.tokenRejected,
+    boundGateway: readTrim(join(LIVELY_DIR, "gateway-url")), nodeAgent: f.nodeAgent, linksIndex: f.linksIndex });
+}
+/**
+ * CLI 로그인을 앱의 로그인으로 맞춘다 — 계획(cliLoginPlanNow)대로. 계정 세션으로 그 워크스페이스의 토큰을 받아 `lively login --use-env-token` 으로 저장한다.
+ *  순서(무엇을 · 확인이 있을 때만 · 대상이 그대로일 때만)는 cli-login.mjs runCliLoginSync 에 있고, 여기는 실제 일(받기 · 저장)을 넣는다.
+ *  ⚠ 토큰은 메인 밖으로 나가지 않는다 — env 로만 CLI 에 넘기고, 화면 · 진행 알림 · 기록에 싣지 않는다(workspaceLogin 과 같다).
+ *  consent — 사람이 방금 이 동작을 확인했나(네이티브 확인 창). 새로 잇는 로그인(fresh)은 확인을 받았을 때만 한다(cli-login.mjs 머리말 ★).
+ *  맞출 것이 없거나 어디에 맞출지 모르면 아무것도 하지 않고 ok 다 — 부른 동작이 그대로 돈다(그 동작의 실패 사유는 앱의 말로 바뀐다 — computer-bridge appWords).
+ *  부르는 쪽이 «작업 중»(computerBusy)을 잡고 부른다.
+ * @returns {Promise<{ok:true, did:boolean} | {ok:false, error:string}>}
+ */
+function syncCliLogin(plan, { consent }) {
+  return runCliLoginSync(plan, { consent }, {
+    //  묻는 사이 다른 워크스페이스로 옮겼거나 로그아웃했으면 걸지 않는다 — 확인 창에 적은 곳에만 건다.
+    still: (target) => sameLoginTarget(target, aiLoginTargetNow()),
+    grant: (target) => workspaceLogin(target),
+    save: (login) => start("login-token", { gateway: login.gateway }, { internal: true, env: {
+      LIVELY_TOKEN: login.token, LIVELY_LINK_NAME: login.workspace || "" } }),
+    progress: (label) => webProgress(progressOfRow({ id: "cli", label, status: "run" })),
+  });
+}
+
 /**
  * 고른 AI 도구를 이 컴퓨터에 설치 · 연결한다 — 워크스페이스 화면의 설정 칸이 부른다(livelyDesktop.computer.setupApply → computerSetupApply).
  *  걸음: 명령어 확보 · 로그인 저장 → 도구 설치 · 연결 → 작업 폴더 → 노드. 각 줄의 결과를 진행 알림으로 보내고,
@@ -2559,7 +2618,8 @@ async function applySetup({ tools, target, rows: rows0, still }) {
   if (still && !still()) { markRow("cli", "fail", { reason: "워크스페이스가 바뀌어 로그인 정보를 저장하지 않았습니다." }); return finish(); }
   // 로그인 정보를 이 PC 에 저장한다 — 토큰은 argv 가 아니라 env 로(ipc-contract login-token 주석).
   const links = pcLinks();
-  const bound = presentGateway();
+  //  #6535 살아 있는 연결이 없으면(로그아웃이 남긴 gateway-url 한 줄뿐) 매인 곳이 없는 PC 다 — 지금 워크스페이스로 로그인을 저장한다.
+  const bound = pcLive() ? presentGateway() : "";
   if ((bound || links) && bound !== normGateway(login.gateway)) {
     markRow("cli", "fail", { reason: "먼저 내 컴퓨터에서 이 워크스페이스에 PC를 연결해 주세요." });
     return finish();
@@ -2684,7 +2744,8 @@ const autoTool = createAutoTool({
     cliFound: !!locateCli(existsSync),
     nodeRegistered: nodeKnown ? !!state.nodeRegistered : null,
     nodeSelfBox: state.nodeSelfBox === true,
-    boundGateway: readTrim(join(LIVELY_DIR, "gateway-url")),
+    //  #6535 살아 있는 연결(CLI 로그인 · 노드 · 여러 곳 목록)이 있을 때만 그 주소가 «매인 곳» 이다 — 로그아웃이 남긴 한 줄은 아니다.
+    boundGateway: pcLive() ? readTrim(join(LIVELY_DIR, "gateway-url")) : null,
     skipped: existsSync(SETUP_SKIPPED_FILE),
     busy: !!(running || computerBusy || aiLoginSlot.current()),
   }),
@@ -3053,6 +3114,9 @@ onComputer(IPC_WEB.COMPUTER_NODE_START, async () => {
   await computerRun("node-start", async () => {
     // 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다 — 페이지의 스크립트가 조용히 켜지 못하게 사람에게 묻는다.
     if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(presentGateway()) })))) return { ok: false };
+    //  #6535 노드는 이 PC 의 CLI 로그인으로 등록한다 — 로그인이 빠졌으면 방금 받은 확인으로 앱의 로그인을 먼저 넣는다(터미널 로그인을 시키지 않는다).
+    const lg = await syncCliLogin(await cliLoginPlanNow(), { consent: true });
+    if (!lg.ok) return { ok: false, error: lg.error };
     const r = await start("node-start", {});
     if (r.ok) await settleNode(true);
     return r;
@@ -3120,7 +3184,13 @@ onComputer(IPC_WEB.COMPUTER_SETUP_SKIP, async () => {
 onComputer(IPC_WEB.COMPUTER_DOCTOR, async () => {
   if (running || computerBusy) return { ok: false, text: COMPUTER_BUSY };
   computerBusy = "doctor"; pushComputerChange();
-  try { return doctorReport(await start("doctor", {})); }
+  try {
+    //  #6535 점검 앞에서 이 워크스페이스에 매인 PC 의 빠진 CLI 로그인을 앱의 로그인으로 되살린다. 새로 잇는 것은 하지 않는다(확인 창이 없는 동작이다) —
+    //   그때는 점검 결과 맨 위에 할 일을 적는다.
+    const lg = await syncCliLogin(await cliLoginPlanNow(), { consent: false });
+    const rep = doctorReport(await start("doctor", {}));
+    return lg.ok ? rep : { ...rep, ok: false, text: `${lg.error}\n\n${rep.text}` };
+  }
   finally { computerBusy = null; pushComputerChange(); }
 });
 onComputer(IPC_WEB.COMPUTER_KIT_UPDATE, async () => {
@@ -3128,8 +3198,14 @@ onComputer(IPC_WEB.COMPUTER_KIT_UPDATE, async () => {
   if (!state.cliFound) return { ok: false, text: "라이블리 명령어가 아직 없습니다. 먼저 이 컴퓨터를 설정하세요." };
   computerBusy = "kit-update"; pushComputerChange();
   try {
+    //  #6535 키트는 CLI 의 로그인으로 받는다 — 로그인이 빠졌으면 앱의 로그인으로 먼저 맞춘다(종전엔 여기서 «먼저 `lively login` 을 실행하세요» 가 화면에 떴다).
+    //   새로 잇는 로그인이면 확인 창에 그 워크스페이스를 적고, 확인을 받은 뒤에만 한다(cli-login.mjs 머리말 ★).
+    const plan = await cliLoginPlanNow();
+    const loginTo = plan.do === "login" && plan.fresh ? hostOf(plan.gateway) : null;
     // ★ 깔린 키트(명령어 · 훅 · AI 도구 연결)를 바꾸는 일이다 — 사람에게 묻는다.
-    if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion })))) return { ok: false, cancelled: true, text: "취소했습니다." };
+    if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion, loginTo })))) return { ok: false, cancelled: true, text: "취소했습니다." };
+    const lg = await syncCliLogin(plan, { consent: true });
+    if (!lg.ok) return kitUpdateReport({ ok: false, error: lg.error }, state.kitVersion);
     const r = await start("update", {});
     return kitUpdateReport(r, state.kitVersion);
   } finally { computerBusy = null; pushComputerChange(); }
@@ -3818,6 +3894,8 @@ ipcMain.handle(IPC_WEB.LOGOUT, async (e) => {
     // CLI 없이 앱만으로 회사 서버에 로그인한 사람 — 그 토큰은 앱이 적은 것이다. 앱이 지운다(안 지우면 로그아웃이 안 된다).
     try { rmSync(join(LIVELY_DIR, "token"), { force: true }); } catch { /* 없음 */ }
   }
+  //  #6535 다음에 로그인하는 사람의 입장에서 처음 설정을 다시 본다 — 로그아웃이 CLI 로그인과 노드를 지웠으니, 그 사람의 CLI 로그인은 그 판이 잇는다.
+  autoTool.rearm();
   await refreshState();
   // ★ 로그아웃의 끝은 로그인 창이다(#5965 2026-12-07) — 실려 있던 화면을 내리고 로그인 창을 띄운다.
   //  로그인이 남아 있으면(CLI 로그아웃이 실패했다) 창을 바꾸지 않고 그 사유를 답으로 돌려준다.

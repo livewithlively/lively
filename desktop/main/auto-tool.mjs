@@ -108,6 +108,9 @@ export function createAutoTool(d) {
   return {
     running: () => !!cur,
     async wait() { const c = cur; if (c) { try { await c; } catch { /* kick 은 던지지 않는다 */ } } },
+    //  (#6535) 앱에서 로그아웃했다 — «이번 실행에서 이미 답을 들었다» 는 그 사람의 답이다. 다음 로그인의 입장에서 다시 본다
+    //   (로그아웃은 이 PC 의 CLI 로그인 · 노드를 지운다 — 다시 로그인한 사람의 CLI 로그인은 이 판이 잇는다). 도는 판은 건드리지 않는다.
+    rearm() { tried = false; },
     kick() {
       if (cur) return cur;
       let f;

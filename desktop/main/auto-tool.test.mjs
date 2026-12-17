@@ -26,6 +26,9 @@
 //         → apply 0번 · «나중에» 0번 · 다음 kick 에 다시 묻는다
 //    B12 «나중에» 적기 · 놓기 · 잡기 · 보이나 판정이 던져도 답은 그대로다(던지지 않는다 · 자리가 남지 않는다)
 //    B13 ★ «작업 중» 은 판정과 같은 순간에 잡는다(kick 이 돌아오기 전) — 잡은 판마다 놓기는 한 번
+//   G. (#6535) rearm — 로그아웃 뒤 다시 로그인한 사람에게 처음 설정을 다시 본다
+//    G1 답을 들은 뒤(설치 · [취소]) rearm → 다시 묻는다 · «나중에» 표시는 그대로 판정한다
+//    G2 도는 판 중의 rearm 은 그 판을 건드리지 않는다 · 한 번도 안 물은 판의 rearm 은 아무 일 없다
 //   E. (#6066) 앱에서 로그인한 판은 묻지 않는다
 //    E1 askless 참 → 확인 창 없이 잡기 → 깔기 → 놓기 · 다시 하지 않는다 · 판정이 막으면 깔지 않는다
 //    E2 askless 가 참이 아니거나 던진다 → 묻는다          E3 배선 — askless 는 asklessFor · 묻는 판엔 [취소] 가 있다
@@ -298,6 +301,36 @@ test("B13 ★ «작업 중» 은 판정과 같은 순간에 잡는다 — kick �
   q.open(); await k;
   assert.deepEqual([n("hold"), n("release")], [1, 1], "잡은 판마다 놓기는 한 번이다");
 });
+//  G. (#6535) 로그아웃 뒤 다시 로그인한 사람의 CLI 로그인은 처음 설정이 잇는다 — «이번 실행에서 답을 들었다» 는 앞사람의 답이다.
+test("G1 ★ 답을 들은 뒤에는 묻지 않다가, rearm(로그아웃) 뒤의 kick 에서는 다시 묻고 깐다", async () => {
+  const { slot, n } = rig();
+  await slot.kick();
+  assert.deepEqual(await slot.kick(), { ran: false, why: "tried" });
+  slot.rearm();
+  assert.deepEqual(await slot.kick(), { ran: true, ok: true }, "로그아웃 뒤 다음 로그인에서 처음 설정을 다시 보지 않는다");
+  assert.deepEqual([n("confirm"), n("apply")], [2, 2]);
+  //  [취소] 로 답한 판도 같다 — 그 답은 앞사람의 것이다(«나중에» 파일은 판정의 사실이라 rearm 이 지우지 않는다).
+  const d = rig(); d.s.answer = ANSWER_CANCEL;
+  await d.slot.kick(); d.slot.rearm(); d.s.answer = ANSWER_INSTALL;
+  assert.deepEqual(await d.slot.kick(), { ran: true, ok: true });
+  const skip = rig(); skip.s.answer = ANSWER_CANCEL;
+  await skip.slot.kick(); skip.slot.rearm(); skip.s.facts = { ...FRESH, skipped: true };
+  assert.deepEqual(await skip.slot.kick(), { ran: false, why: "skipped" }, "rearm 이 «나중에» 표시까지 무시한다");
+});
+test("G2 도는 판 중의 rearm 은 그 판을 건드리지 않는다 — 한 번만 깐다 · 한 번도 안 물은 판의 rearm 은 아무 일 없다", async () => {
+  const { s, slot, n } = rig();
+  const g = gate(); s.gate = g.p;
+  const k = slot.kick(); await tick();
+  slot.rearm();
+  const again = slot.kick();   // 도는 판이 있으면 그 판을 돌려준다
+  g.open();
+  assert.deepEqual([await k, await again], [{ ran: true, ok: true }, { ran: true, ok: true }]);
+  assert.deepEqual([n("confirm"), n("apply")], [1, 1], "도는 중의 rearm 으로 겹쳐 깔았다");
+  const fresh = rig();
+  fresh.slot.rearm();
+  assert.deepEqual([fresh.n("hold"), fresh.n("confirm")], [0, 0], "rearm 만으로 무언가를 했다");
+  assert.deepEqual(await fresh.slot.kick(), { ran: true, ok: true });
+});
 
 // ── C. 줄 목록 ────────────────────────────────────────────────────────────
 test("E1 ★ (#6066) 앱에서 로그인한 판(askless) → 묻지 않고 곧바로 깐다 — 잡기 → 깔기 → 놓기 · 그 실행에서 다시 하지 않는다", async () => {
@@ -380,7 +413,8 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   //  사실은 그 자리에서 다시 잰다(파일 유무) — 30초 폴링의 옛 값으로 판단하지 않고, 입장마다 상태 전체를 다시 읽지도 않는다.
   assert.match(blk, /cliFound: !!locateCli\(existsSync\),/);
   assert.match(blk, /skipped: existsSync\(SETUP_SKIPPED_FILE\),/);
-  assert.match(blk, /boundGateway: readTrim\(join\(LIVELY_DIR, "gateway-url"\)\),/);
+  //  (#6535) 매인 곳은 살아 있는 연결(CLI 로그인 · 노드 · 여러 곳 목록)이 있을 때만 — 로그아웃이 남긴 gateway-url 한 줄로는 «다른 곳» 이 아니다.
+  assert.match(blk, /boundGateway: pcLive\(\) \? readTrim\(join\(LIVELY_DIR, "gateway-url"\)\) : null,/);
   //  «다른 작업» 은 이 컴퓨터의 작업(명령어 실행 · 설정 칸의 동작 · AI 로그인)이다. 로그인 · 앱 주소 처리 중은 넣지 않는다 —
   //   처음 온 사람은 바로 그 흐름 안에서 들어오므로, 넣으면 정작 그 사람에게 권하지 않는다.
   assert.match(blk, /busy: !!\(running \|\| computerBusy \|\| aiLoginSlot\.current\(\)\)/, "다른 작업이 도는 중에도 묻는다");

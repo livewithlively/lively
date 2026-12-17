@@ -4175,8 +4175,9 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
   t("CB8 점검 · 키트 업데이트 결과 — 권고는 실패가 아니다, CLI 가 실패라 하면 실패, 사유는 가린다", () => {
     const r = { ok: true, result: { checks: [{ name: "CLI", pass: true }, { name: "PATH", pass: false, advisory: true, detail: "d", fix: "f" }, null] } };
     assert.deepEqual(doctorReport(r), { ok: true, text: "✓ CLI\n! PATH — d\n    → f" });
-    const bad = doctorReport({ ok: true, result: { checks: [{ name: "노드", pass: false, fix: `lively login ${TOK}` }] } });
-    assert.equal(bad.ok, false); assert.equal(bad.text, `✗ 노드\n    → lively login ${MASK}`);
+    //  고치는 법 줄의 토큰도 가린다. (#6535 부터 `lively login` 안내는 앱의 말로 바뀐다 — 그 행은 cli-login.test.mjs E. 가림만 보려고 다른 명령을 쓴다.)
+    const bad = doctorReport({ ok: true, result: { checks: [{ name: "노드", pass: false, fix: `lively node --daemon ${TOK}` }] } });
+    assert.equal(bad.ok, false); assert.equal(bad.text, `✗ 노드\n    → lively node --daemon ${MASK}`);
     assert.equal(doctorReport({ ok: false, result: { checks: [{ name: "a", pass: true }] } }).ok, false, "CLI 가 실패라 했는데 통과로 그린다");
     assert.deepEqual(doctorReport({ ok: false, error: `x ${TOK}` }), { ok: false, text: `x ${MASK}` });
     assert.deepEqual(doctorReport(null), { ok: false, text: "점검 결과를 읽지 못했습니다." });
@@ -4277,7 +4278,9 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     order(ns, 'const r = await start("node-start", {});', "if (r.ok) await settleNode(true);", "켠 뒤 다시 재지 않는다");
     order(handler("COMPUTER_NODE_STOP"), 'const r = await start("node-stop", {});', "if (r.ok) await settleNode(false);", "끈 뒤 다시 재지 않는다");
     const ku = handler("COMPUTER_KIT_UPDATE");
-    order(ku, 'if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion })))) return { ok: false, cancelled: true, text: "취소했습니다." };', 'await start("update", {})', "키트를 확인 없이 바꾼다(또는 [취소] 의 답이 계약과 다르다)");
+    order(ku, 'if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion, loginTo })))) return { ok: false, cancelled: true, text: "취소했습니다." };', 'await start("update", {})', "키트를 확인 없이 바꾼다(또는 [취소] 의 답이 계약과 다르다)");
+    //  (#6535) 앱의 로그인으로 CLI 로그인을 맞추는 것도 확인 뒤다 — 새 워크스페이스에 로그인하는 일이 될 수 있다(cli-login.test.mjs H1).
+    order(ku, "kitUpdateConfirmSpec({ kitVersion: state.kitVersion, loginTo })", "await syncCliLogin(plan, { consent: true })", "확인 전에 CLI 로그인을 바꾼다");
     assert.match(main, /onComputer\(IPC_WEB\.COMPUTER_SETUP_APPLY, \(arg\) => computerSetupApply\(arg\)\);/);
     const sa = main.slice(main.indexOf("async function computerSetupApply("), main.indexOf("async function computerRun("));
     order(sa, "const v = parseSetupTools(arg);", "if (running || computerBusy || signingIn) return fail(COMPUTER_BUSY);", "입력을 거르기 전에 다른 판단을 한다");

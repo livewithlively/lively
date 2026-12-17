@@ -50,9 +50,12 @@
 //   D16 연결 동작이 예외를 던진다                           → 실패로 알린다(오류 알림 1)
 //   D17 ★ 처음 읽을 때 앱이 다른 작업 중(busy)               → 그동안 묻지 않고, 앱이 작업을 끝냈다고 밀어 주면(onChange) 그 상태로 묻는다
 //   D17b 작업이 상한까지 안 끝난다                          → 포기 · 창 없음 · 구독을 끊는다
-//  K. 앱 · 도구와의 약속(소스 계약) — 이게 바뀌면 «로그아웃 뒤 새 계정» 에서 이 안내가 조용히 안 뜬다
-//   K1 앱은 이 PC 의 연결 주소 파일(gateway-url)을 읽고, 그것이나 추가 연결이 있으면 workspaceLink 를 싣는다
-//   K2 `lively logout`(앱의 로그아웃이 부른다)은 gateway-url 을 지우지 않는다 — 토큰 · 노드 접속정보만
+//  K. 앱 · 도구와의 약속(소스 계약)
+//   K1 앱은 이 PC 에 살아 있는 연결(CLI 로그인 · 노드 · 여러 곳 목록)이 있을 때만 workspaceLink 를 싣는다(#6535 — computerLinkView).
+//      ★ 로그아웃이 남긴 gateway-url 한 줄은 연결이 아니다 — 그 PC 에는 이 안내가 뜨지 않고, 처음 설정(auto-tool)이 지금 워크스페이스에 잇는다.
+//      종전(#6501)엔 그 한 줄로 이 안내를 띄웠는데, 옛 도구면 [업데이트하고 연결] 이 옛 워크스페이스의 CLI 로그인을 요구해
+//      «먼저 `lively login` 을 실행하세요» 로 막혔다(윈도우 실측 2026-12-17).
+//   K2 `lively logout`(앱의 로그아웃이 부른다)은 토큰과 노드 접속정보를 지운다 — 그래서 로그아웃 뒤의 PC 는 «연결 없음» 이다
 //  크롬이 없는 면에서는 런타임 행(D)을 건너뛴다 — 순수 행은 늘 돈다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -164,15 +167,17 @@ import { readFileSync } from "node:fs";
 const src = (f) => readFileSync(path.join(ROOT, f), "utf8");
 /** 함수 본문 — `async function NAME(` 부터 줄머리 `}` 까지(이 저장소의 최상위 함수 꼴). */
 const bodyOf = (text, name) => { const i = text.indexOf(`async function ${name}(`); if (i < 0) return null; const j = text.indexOf("\n}\n", i); return j < 0 ? null : text.slice(i, j); };
-t("K1 ★ 앱은 연결 주소 파일을 읽고, 그것이나 추가 연결이 있으면 «여기에 연결할 수 있다» 를 싣는다", () => {
+t("K1 ★ 앱은 살아 있는 연결이 있을 때만 «여기에 연결할 수 있다» 를 싣는다 — 로그아웃이 남긴 주소 한 줄로는 싣지 않는다(#6535)", () => {
   const main = src("desktop/main/main.mjs");
-  assert.match(main, /next\.gatewayUrl = readTrim\(join\(LIVELY_DIR, "gateway-url"\)\)/, "앱이 이 PC 의 연결 주소를 gateway-url 파일에서 읽지 않는다 — 로그아웃 뒤 판정이 바뀌었을 수 있다");
-  assert.match(main, /if \(state\.gatewayUrl \|\| pcLinks\(\)\) view\.workspaceLink = linked \? "connected" : "available";/, "앱이 workspaceLink 를 싣는 조건이 바뀌었다 — 이 안내가 뜨는 때를 다시 재라");
+  const cs = main.slice(main.indexOf("const computerState = () => {"), main.indexOf("let computerSent ="));
+  assert.match(cs, /computerLinkView\(\{ live: pcLive\(\),/, "앱이 workspaceLink 를 싣는 조건이 바뀌었다 — 이 안내가 뜨는 때를 다시 재라");
+  const view = src("desktop/main/computer-bridge.mjs");
+  assert.match(view, /if \(live === true && \(url \|\| links\)\) out\.workspaceLink = linked \? "connected" : "available";/, "연결이 없는 PC 에도 workspaceLink 를 싣는다");
 });
-t("K2 ★ 로그아웃은 연결 주소 파일(gateway-url)을 지우지 않는다", () => {
+t("K2 ★ 로그아웃은 토큰과 노드 접속정보를 지운다 — 그래서 로그아웃 뒤의 PC 는 이 안내 대신 처음 설정이 잇는다", () => {
   const logout = bodyOf(src("kit/cli/lively.mjs"), "cmdLogout");
   assert.ok(logout, "cmdLogout 을 못 찾았다");
-  assert.doesNotMatch(logout, /gateway-url/, "로그아웃이 gateway-url 을 건드린다 — 로그아웃 뒤 앱이 workspaceLink 를 안 실어 이 안내가 안 뜬다");
+  assert.match(logout, /const p = join\(LIVELY, "token"\);[\s\S]*rmSync\(p, \{ force: true \}\);/, "로그아웃이 토큰을 지우지 않는다 — 로그아웃 뒤에도 «연결됨» 으로 읽혀 처음 설정이 돌지 않는다");
   const unbind = bodyOf(src("kit/cli/cmd-node.mjs"), "nodeUnbind");
   assert.ok(unbind, "nodeUnbind 를 못 찾았다");
   const removed = [...unbind.matchAll(/rmSync\(([^,)]+)/g)].map((m) => m[1].trim());
