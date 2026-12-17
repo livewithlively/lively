@@ -1066,8 +1066,9 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     if (sharedHomes) {
       prepareMemberHomes(sharedHomes);
       args.push("-e", "CODEX_HOME=" + sharedHomes.codexHome);
-      for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"])
-        args.push("-e", key + "=");
+      // Mask provider credentials inherited from a long-running host tmux server.
+      args.push("-e", "ANTHROPIC_API_KEY=", "-e", "ANTHROPIC_AUTH_TOKEN=", "-e", "CLAUDE_CODE_OAUTH_TOKEN=",
+        "-e", "OPENAI_API_KEY=", "-e", "CODEX_API_KEY=");
     }
     if (sharedHomes || (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile)) {
       const profileDir = sharedHomes?.claudeRoot ?? profileConfigDir(user);

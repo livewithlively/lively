@@ -140,12 +140,22 @@ async function run() {
   }
   r.actions=actions;
   list.openCentral('codex');await sleep(100);r.central={on:active().querySelectorAll('.ob-ai-ok').length,cards:active().querySelectorAll('.ob-ai-card').length};r.centralRoute={starts,importCalls,localCalls};
+  document.getElementById('panel').style.width='720px';
+  await sleep(50);
   currentId='third';
   await list.reload();
-  if(track.querySelector('[data-device-id="@this"]')) throw Error("shared computer mapped to owner");
+  const allTabIds=()=>{
+    if(!menu())more.click();
+    const ids=[...selector.querySelectorAll('[data-device-id]')].map(b=>b.dataset.deviceId);
+    if(menu())more.click();
+    return ids;
+  };
+  const sharedIds=allTabIds();
+  if(sharedIds.includes('@this') || !sharedIds.includes('third'))throw Error("shared computer mapped to owner");
   devices.splice(devices.findIndex(d=>d.id==='third'),1);
   await list.reload();
-  if(track.querySelector('[data-device-id="@this"]')) throw Error("revoked device became local");
+  const revokedIds=allTabIds();
+  if(revokedIds.includes('@this') || revokedIds.includes('third'))throw Error("revoked device became local");
   list.destroy();
   delete window.livelyDesktop;
   for (const device of devices) device.online=false;
