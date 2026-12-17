@@ -52,6 +52,17 @@
 //      LN2 ★ 차례 — 같은 AI 둘 → 하나 · AI 가 섞이면 하나씩 · 바로 연결 → 로그인 → 승인 → 앱 · AI 길이 아닌 앱만 → 없음  LN3 끝 — 중앙 로그인으로만  LN4 건너뛰기는 그 AI 의 앱만
 //      LN5 ★ 승인 걸음(loginSeat) — 필요 · 필요 없음 · 이미 있음 · 모름 · 화면에서 못 하는 AI · 다른 AI 가 승인돼 있음(짚어 왔나에 따라)  LN6 까닭 한 줄 — 까닭마다 · 날짜 있음/없음 · 모르는 까닭 · 어려운 말 0 · ★ ChatGPT 는 «모은다» 고 하지 않는다
 //      LN7 ★ 주소가 청한 앱 — 걸음 없음 · 남의 AI 의 걸음 · 로그인 · 승인
+//  MS  (#6531 · 2026-12-17 상민 «아웃룩은 다른 앱이랑 같이 선택해서 자동연결이 안 되고 연결 방법 선택이라 뜬다 · 클로드나 챗지피티 중 하나만 연결돼 있으면
+//      굳이 연결 방법 선택 안 해도 되잖아 · 선택할 수 있는 상황이더라도 자동연결 창 안에서 아웃룩 진행할 때 선택하게 · 이렇게 ux 안 좋은 방식으로 앱 추가되지 않게 해»)
+//      MS1 ★ 연결 전용 앱(아웃룩 · 원드라이브)도 고를 수 있다 · 고른 계정의 길이 연결되면 끝
+//      MS2 ★ 어느 계정으로(connectorPick) — 길 하나 · 연결된 AI 하나(Claude 만 · ChatGPT 만) → 그 계정 / 둘 다 연결 · 둘 다 연결 전 → 차례에서 묻기 /
+//          꺼진 길은 빼고 · 다시 로그인이 필요한 길이 하나면 그 길 · 연결 전용이 아닌 길(구글)은 세지 않는다 · 빈 값
+//      MS3 ★ 칸 — 정해진 계정과 그 계정의 로그인(서버가 권한 길의 로그인이 아니다) · 둘이면 묻기 · 바로 연결 앱은 종전 · 묻는 칸도 체크칸
+//      MS4 ★ 차례 — 정해진 계정의 길(열쇠는 줄의 열쇠 · 도우미에게 «아웃룩을 Claude 로» ) · 묻는 칸 · 그 앱들만 쓰는 로그인은 연결 확인용 ·
+//          모으는 앱이 같은 로그인을 쓰면 종전 로그인 · 연결 전용만이면 자료 정리 승인을 묻지 않는다
+//      MS5 묻는 말 · 단추 말 — 을/를 · 둘 다 연결이면 그 사실 · 어려운 말 0
+//  RULE1 ★ 규칙 — 연결 전인 앱 줄은 길이 어떻게 생겼든(서버 길 → 목록 줄 → 칸 → 얼굴을 화면과 같은 길로) 체크칸이고, 고르면 그 앱의 차례 칸이 선다.
+//      연결 전용 앱은 고를 것이 하나면 묻지 않는다. 새 앱 · 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 이 행이 빨갛게 떨어진다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -1088,16 +1099,163 @@ t("LN7 상세의 경로는 그 제공자가 연결됐을 때 끝난다", () => {
   assert.equal(view.planItemDone(codex, [state], null), false);
   assert.equal(view.planItemDone(codex, [{ ...state, aiRoutes: { chatgpt: { state: "connected" } } }], null), true);
 });
-t("MS1 연결 전용 앱은 선택한 제공자를 확인하면 끝난다", () => {
+t("MS1 ★ 연결 전용 앱도 다른 앱처럼 고를 수 있고, 선택한 제공자를 확인하면 끝난다", () => {
   const v = need();
   const tile = { key: "app:onedrive", kind: "app", icon: "onedrive", pane: "onedrive", label: "원드라이브", tone: "off",
     aiRoutes: { claude: { state: "connected", connectionOnly: true }, chatgpt: { state: "connect", connectionOnly: true } } };
-  assert.equal(v.pickable(tile), false);
+  assert.equal(v.pickable(tile), true, "★ 연결 전용 앱이 다시 고르기에서 빠졌다(#6531)");
   assert.equal(v.pickable({ ...tile, pane: "outlook", direct: true }), true);
+  assert.equal(v.tileFace(tile, { run: null, picked: false }).mark, "check", "★ «연결 방법 선택» 같은 칸으로 돌려보낸다");
+  assert.equal(v.tileFace(tile, { run: null, picked: false }).sub, "파일 · 폴더");
   assert.equal(v.planItemDone(v.appViaItem(tile, "claude"), [tile], null), true);
   assert.equal(v.planItemDone(v.appViaItem(tile, "chatgpt"), [tile], null), false);
   assert.equal(v.appLinked({ routes: [{ kind: "ai", provider: "chatgpt", connection_only: true, state: "connected" }] }), true);
   assert.equal(v.appLinked({ routes: [{ kind: "ai", provider: "chatgpt", state: "connected" }] }), false);
+});
+//  ── #6531 연결 전용 앱(아웃룩 · 원드라이브)도 함께 고른다 · 계정은 하나면 묻지 않고, 둘이면 그 앱의 차례에서 묻는다 ──
+const MSR = (claude, chatgpt) => ({ aiRoutes: { ...(claude ? { claude: { state: claude, connectionOnly: true } } : {}), ...(chatgpt ? { chatgpt: { state: chatgpt, connectionOnly: true } } : {}) } });
+const MSA = (claude, codex) => [{ icon: "claude", tone: claude ? "on" : "off" }, { icon: "codex", tone: codex ? "on" : "off" }];
+const MSI = (o = {}) => ({ app: "outlook", label: "아웃룩", bucket: "off", word: "Claude 에 앱을 연결해 둘 수 있어요", linked: false, ai: "claude", ...MSR("connect", "connect"), ...o });
+const MSAI = (claude, codex) => [{ key: "claude", label: "Claude", loggedIn: claude, central: claude }, { key: "codex", label: "ChatGPT", loggedIn: codex, central: codex }];
+t("MS2 ★ 어느 계정으로 이을까 — 고를 것이 하나면 묻지 않는다(Claude 만 · ChatGPT 만 연결) · 둘이면 차례에서 묻는다", () => {
+  const p = need().connectorPick;
+  assert.equal(p(MSR("connect", "connect"), MSA(true, false)), "claude", "★ Claude 만 연결돼 있는데 물었다");
+  assert.equal(p(MSR("connect", "connect"), MSA(false, true)), "chatgpt", "★ ChatGPT 만 연결돼 있는데 물었다");
+  assert.equal(p(MSR("connect", "connect"), MSA(true, true)), null, "둘 다 연결 — 차례에서 묻는다");
+  assert.equal(p(MSR("connect", "connect"), MSA(false, false)), null, "둘 다 연결 전 — 차례에서 묻는다(고른 계정의 로그인이 이어진다)");
+  //  길이 하나뿐이면 AI 연결과 상관없이 그 길
+  assert.equal(p(MSR("connect", null), MSA(false, true)), "claude");
+  assert.equal(p(MSR(null, "connect"), MSA(true, true)), "chatgpt");
+  //  꺼진 길(관리자가 막음 · 내가 꺼 둠 · 못 읽음)은 고를 것이 아니다
+  assert.equal(p(MSR("off", "connect"), MSA(true, true)), "chatgpt", "★ 꺼진 길을 내밀었다");
+  assert.equal(p(MSR("off", "off"), MSA(true, true)), null);
+  assert.deepEqual(need().connectorProviders(MSR("off", "off")), []);
+  //  다시 로그인이 필요한 길이 하나면 그 길 — 이어 둔 연결을 고치는 일이다(연결된 AI 보다 먼저)
+  assert.equal(p(MSR("reconnect", "connect"), MSA(true, true)), "claude");
+  assert.equal(p(MSR("connect", "reconnect"), MSA(true, false)), "chatgpt");
+  assert.equal(p(MSR("reconnect", "reconnect"), MSA(true, false)), "claude", "둘 다 다시 로그인 — 연결된 AI 로");
+  //  연결 전용이 아닌 길(구글의 Claude · ChatGPT 길)은 세지 않는다
+  assert.equal(p({ aiRoutes: { claude: { state: "connect" }, chatgpt: { state: "connect" } } }, MSA(true, false)), null);
+  assert.equal(need().connectionOnlyApp({ aiRoutes: { claude: { state: "connect" } } }), false);
+  //  빈 값 · AI 를 못 읽음
+  assert.equal(p({}, MSA(true, true)), null);
+  assert.equal(p(MSR("connect", "connect"), []), null);
+});
+t("MS3 ★ 칸 — 정해진 계정과 그 계정의 로그인 · 둘이면 묻기 · 바로 연결 앱은 종전 · 어느 경우든 체크칸", () => {
+  const T = (ai, o) => need().hubTiles(IN({ ai, apps: [MSI(o)] })).apps[0];
+  let x = T(MSAI(true, false));
+  assert.deepEqual([x.connectVia, x.askVia, x.login], ["claude", undefined, undefined]);
+  //  서버가 권한 길이 Claude 여도 ChatGPT 만 연결돼 있으면 ChatGPT — 그 로그인을 세우지 않는다
+  x = T(MSAI(false, true));
+  assert.deepEqual([x.connectVia, x.askVia, x.login], ["chatgpt", undefined, undefined], "★ 연결되지 않은 Claude 로 가거나 Claude 로그인을 세웠다");
+  x = T(MSAI(true, true));
+  assert.deepEqual([x.connectVia, x.askVia, x.login], [undefined, true, undefined]);
+  x = T(MSAI(false, false));
+  assert.deepEqual([x.connectVia, x.askVia, x.login], [undefined, true, undefined], "둘 다 연결 전 — 로그인은 고른 뒤에 정한다");
+  //  컴퓨터에만 로그인한 ChatGPT — 그 계정이고, 라이블리 로그인이 먼저다
+  x = T([{ key: "claude", label: "Claude", loggedIn: false, central: false }, { key: "codex", label: "ChatGPT", loggedIn: true, central: false, pc: true }]);
+  assert.deepEqual([x.connectVia, x.login], ["chatgpt", { ai: "codex", label: "ChatGPT", pc: true }]);
+  //  바로 연결(라이블리 앱이 준비된 아웃룩) — 종전 그대로(허용 화면)
+  x = T(MSAI(true, true), { direct: true });
+  assert.deepEqual([x.connectVia, x.askVia], [undefined, undefined]);
+  for (const ai of [MSAI(true, false), MSAI(true, true), MSAI(false, false)]) {
+    assert.equal(need().tileFace(T(ai), { run: null, picked: false }).state, "pick", "★ 연결 전용 앱 칸이 체크칸이 아니다");
+    assert.equal(need().tileFace(T(ai), { run: null, picked: false }).sub, "메일 · 일정");
+  }
+});
+t("MS4 ★ 차례 — 정해진 계정의 길(열쇠는 줄의 열쇠) · 묻는 칸 · 연결 확인용 로그인 · 자료 정리 승인은 모으는 앱이 있을 때만", () => {
+  const v = need();
+  const g = v.hubTiles(IN({ ai: [{ key: "claude", label: "Claude", loggedIn: true, central: false, pc: true }, { key: "codex", label: "ChatGPT", loggedIn: false, central: false }],
+    apps: [MSI(), MSI({ app: "onedrive", label: "원드라이브" }), { app: "google", label: "구글", bucket: "off", word: "", ai: "claude" }] }));
+  const [ol, od, gg] = ["outlook", "onedrive", "google"].map((k) => g.apps.find((t) => t.pane === k));
+  const p1 = v.runPlan(null, [ol, od]);
+  assert.deepEqual(p1.map((x) => [x.key, x.kind, x.via?.provider ?? null, x.ai ?? null, !!x.connectionOnly]), [
+    ["login:claude", "login", null, null, true], ["app:outlook", "app", "claude", "claude", true], ["app:onedrive", "app", "claude", "claude", true]]);
+  assert.match(v.planSay(p1[1]), /^라이블리 liv-connect-claude 스킬로 아웃룩을 Claude 로 연결해 줘\./, "★ 도우미에게 계정을 정해 맡기지 않았다");
+  assert.deepEqual(v.loginSkips(p1, p1[0]), ["app:outlook", "app:onedrive"], "로그인을 건너뛰면 그 계정으로 이을 앱도 함께 남긴다");
+  //  모으는 앱(구글)이 같은 로그인을 쓰면 종전 로그인 칸(로그인 뒤 자료 정리 승인을 확인한다)
+  const p2 = v.runPlan(null, [gg, ol]);
+  assert.deepEqual(p2.map((x) => [x.key, !!x.connectionOnly]), [["login:claude", false], ["app:google", false], ["app:outlook", true]]);
+  //  둘 다 연결 — 묻는 칸 하나(로그인 칸 없음)
+  const p3 = v.runPlan(null, [v.hubTiles(IN({ ai: MSAI(true, true), apps: [MSI()] })).apps[0]]);
+  assert.deepEqual(p3, [{ key: "app:outlook", kind: "app", label: "아웃룩", icon: "outlook", connectionOnly: true, askVia: true }]);
+  assert.equal(v.planNeedsAi(p3), true, "고른 뒤에는 도우미가 맡는다");
+  //  자료 정리 승인 — 연결 확인으로 끝나는 칸만이면 묻지 않는다 / 모으는 칸이 섞이면 묻는다
+  assert.deepEqual([v.planWantsSeat(p1), v.planWantsSeat(p3), v.planWantsSeat(p2)], [false, false, true]);
+  assert.equal(v.planWantsSeat([{ key: "app:slack", kind: "app", label: "슬랙", icon: "slack", way: "direct" }]), false, "바로 연결만 — 종전처럼 묻지 않는다");
+  //  끝 — 고른 계정의 길이 연결되면 끝(다른 계정의 길은 세지 않는다)
+  const at = (claude, chatgpt) => v.planItemDone(p1[1], [{ ...ol, ...MSR(claude, chatgpt) }], null);
+  assert.deepEqual([at("connect", "connect"), at("connect", "connected"), at("connected", "connect")], [false, false, true]);
+  //  같은 칸 · 같은 열쇠 — 고른 칸이 차례 얼굴 · 건너뜀과 같은 열쇠로 이어진다
+  const c = v.connectorItem(ol, "chatgpt");
+  assert.deepEqual([c.key, c.via, c.ai, c.connectionOnly], ["app:outlook", { provider: "chatgpt", tileKey: "app:outlook" }, "codex", true]);
+});
+t("MS5 묻는 말 · 단추 — 을/를 · 둘 다 연결이면 그 사실 · 어려운 말 0", () => {
+  const v = need();
+  assert.deepEqual(v.askViaWords("아웃룩", 2), { t: "아웃룩을 어느 계정으로 연결할까요?", s: "Claude와 ChatGPT가 모두 연결돼 있어요. 아웃룩을 연결할 계정을 골라 주세요." });
+  assert.equal(v.askViaWords("원드라이브", 0).t, "원드라이브를 어느 계정으로 연결할까요?");
+  assert.equal(v.askViaWords("원드라이브", 0).s, "원드라이브를 연결하려면 Claude나 ChatGPT 계정이 필요해요. 쓰실 계정을 골라 주세요.");
+  assert.deepEqual(["claude", "chatgpt"].map((x) => v.askViaButton(x)), ["Claude로 연결", "ChatGPT로 연결"]);
+  for (const w of [v.askViaWords("아웃룩", 2), v.askViaWords("원드라이브", 0), v.askViaWords("", 1)]) {
+    for (const x of [w.t, w.s]) assert.doesNotMatch(x, /undefined|null|서버|세션|토큰|방법 선택|\s{2}/, x);
+  }
+});
+//  ★ 규칙(#6531) — 서버 길(routes) → 목록 줄(rowView) → 칸(hubAppIn · hubTiles) → 얼굴(tileFace) → 차례(runPlan)를 화면과 같은 길로 지난다.
+//   길의 생김새 × 연결된 AI × 서버가 권할 수 있는 «연결» 길마다 — 연결 전인 앱 줄은 체크칸이고, 고르면 그 앱의 차례 칸이 선다.
+//   새 앱이나 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 여기서 빨갛게 떨어진다(규칙 문장은 connect-hub-view.ts pickable 머리말).
+t("RULE1 ★ 연결 전인 앱 줄은 길이 어떻게 생겼든 모두 함께 고를 수 있다 — 연결 전용 앱은 고를 것이 하나면 묻지 않는다", () => {
+  const v = need();
+  const CL = (state, o) => ({ kind: "ai", state, ai_app: "x", ...o });
+  const GPT = (state, o) => ({ kind: "ai", provider: "chatgpt", state, ai_app: "x", ...o });
+  const CO = { connection_only: true };
+  //  지금 서버 표(src/capabilities/connect-status.ts CONNECT_APPS)가 내는 꼴 전부와, 그 둘을 섞은 꼴. 앱 키는 그 꼴의 실제 앱(바로 연결 판정이 앱 키를 본다).
+  const shapes = [
+    ["slack", "라이블리 앱", [{ kind: "app", state: "connect" }]],
+    ["clickup", "개인 토큰", [{ kind: "token", state: "connect" }]],
+    ["github", "앱 + 토큰", [{ kind: "app", state: "connect" }, { kind: "token", state: "connect" }]],
+    ["google", "앱 준비 중 + Claude", [{ kind: "app", state: "preparing" }, CL("connect")]],
+    ["google", "앱 준비 중 + Claude + ChatGPT", [{ kind: "app", state: "preparing" }, CL("connect"), GPT("connect")]],
+    ["notion", "앱 + Claude + ChatGPT", [{ kind: "app", state: "connect" }, CL("connect"), GPT("connect")]],
+    ["onedrive", "연결 전용 Claude + ChatGPT", [CL("connect", CO), GPT("connect", CO)]],
+    ["outlook", "연결 전용 + 앱 준비 중(매니지드)", [{ kind: "app", state: "preparing" }, CL("connect", CO), GPT("connect", CO)]],
+    ["outlook", "연결 전용 + 앱 준비됨(셀프호스트)", [{ kind: "app", state: "connect" }, CL("connect", CO), GPT("connect", CO)]],
+    ["onedrive", "연결 전용 Claude 만", [CL("connect", CO)]],
+    ["onedrive", "연결 전용 ChatGPT 만", [GPT("connect", CO)]],
+    ["outlook", "연결 전용 · Claude 를 관리자가 막음", [{ kind: "app", state: "preparing" }, CL("off", { ...CO, off_reason: "blocked" }), GPT("connect", CO)]],
+    ["onedrive", "연결 전용 · ChatGPT 를 내가 꺼 둠", [CL("connect", CO), GPT("off", { ...CO, off_reason: "member" })]],
+    ["outlook", "연결 전용 · 로그인부터", [{ kind: "app", state: "preparing" }, CL("connect", { ...CO, needs: "claude_login" }), GPT("connect", { ...CO, needs: "chatgpt_login" })]],
+    ["zz-new", "처음 보는 앱 · 연결 전용 Claude + ChatGPT", [CL("connect", CO), GPT("connect", CO)]],
+  ];
+  const AIS = [["AI 없음", false, false], ["Claude 만", true, false], ["ChatGPT 만", false, true], ["둘 다", true, true]];
+  let rows = 0;
+  for (const [app, shape, routes] of shapes) {
+    //  서버가 권할 수 있는 길 — 이어진 길이 없는 꼴이라 «연결» 길 가운데 하나다(src/org/connect-routes.ts recommend). 어느 것을 권해도 같아야 한다.
+    const recs = routes.map((r, i) => (r.state === "connect" ? i : -1)).filter((i) => i >= 0);
+    assert.ok(recs.length, shape + " — 시험 전제: 연결할 수 있는 길이 없다");
+    for (const rec of recs) for (const [who, c, g] of AIS) for (const browser of [true, false]) {
+      const blocked = routes.slice(0, rec).map((r, i) => (r.state === "preparing" || r.state === "off" ? i : -1)).filter((i) => i >= 0);
+      const a = v.hubAppIn({ app, label: "새 앱", app_ready: !routes.some((r) => r.state === "preparing"), routes, recommended: rec, blocked_before: blocked }, browser);
+      const groups = v.hubTiles(IN({ ai: MSAI(c, g), apps: [a] }));
+      const tile = [...groups.apps, ...groups.code].find((t) => t.pane === app);
+      const at = `${shape} · 권하는 길 ${rec} · ${who} · ${browser ? "브라우저 칸 있음" : "없음"}`;
+      assert.ok(tile, at + " — 칸이 없다");
+      const face = v.tileFace(tile, { run: null, picked: false });
+      assert.equal(face.mark, "check", `${at} — 체크칸이 아니다(${face.state} · ${face.sub})`);
+      assert.equal(v.pickable(tile), true, at + " — 고를 수 없다");
+      const plan = v.runPlan(null, [tile]);
+      const last = plan[plan.length - 1];
+      assert.equal(last.key, tile.key, at + " — 고른 앱의 차례 칸이 없다");
+      if (v.connectionOnlyApp(tile) && !tile.direct) {
+        const can = v.connectorProviders(tile);
+        const on = can.filter((p) => (p === "claude" ? c : g)).length;
+        const ask = can.length >= 2 && on !== 1;
+        assert.equal(!!last.askVia, ask, `${at} — ${ask ? "골라야 하는데 정해 버렸다" : "고를 것이 하나인데 물었다"}`);
+        if (!ask) assert.ok(last.via && can.includes(last.via.provider), at + " — 이을 수 없는 계정으로 정했다");
+      }
+      rows++;
+    }
+  }
+  assert.ok(rows >= 200, "시험한 줄이 너무 적다: " + rows);
 });
 t("LN6 까닭 한 줄 — 까닭마다 다르고, 어려운 말이 없다", () => {
   const R = (o) => need().loginReason("Claude", o);

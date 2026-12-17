@@ -48,6 +48,13 @@
 //   G2   ★ 대조 — 연결 전 앱(클릭업 · AI 가 맡는 토큰 길) 상세의 [연결] 이 넘기는 말은 종전 그대로(ChatGPT 가 없다)
 //   G3   ★ ChatGPT 에만 연결된 구글 — 가져오기 칸이 «연결됨» 이 아니다(그 길은 아직 모으지 못한다) · 상세에 «모으기는 준비 중» 한 줄
 //   G4   웹(맡길 세션 없음) — [ChatGPT 로 연결] 대신 서버가 준 주소의 [ChatGPT 에서 연결 ↗] · 맡기기 0
+//  연결 전용 앱도 함께 골라 한 번에(#6531 · 2026-12-17 상민 «아웃룩은 다른 앱이랑 같이 선택해서 자동연결이 안 되고 연결 방법 선택이라 뜬다 · ux 개 안 좋아»)
+//   MS6531a ★ Claude 만 연결 — 아웃룩 칸은 체크칸 · 슬랙과 함께 [가져오기] · 아웃룩 차례에 묻지 않고 «아웃룩을 Claude 로» 를 맡긴다 · 상세로 안 간다
+//   MS6531b ★ 둘 다 연결 — 슬랙 차례엔 묻지 않는다 · 아웃룩 차례에 창이 묻는다(물음 · 까닭 · [Claude로 연결] [ChatGPT로 연결] · 사람 차례 · 맡기기 그대로 ·
+//            칸의 아랫줄 · 걸음 · [AI에게 물어보기] 없음 · 브라우저 자리 말 · 접힌 띠의 말) → [ChatGPT로 연결] → 같은 세션에 «아웃룩을 ChatGPT 로» → 연결되면 끝
+//   MS6531c ★ 원드라이브만(둘 다 연결) — 세션이 없어도 창이 서서 묻는다 · 자료 정리 승인 칸 없음 · [Claude로 연결] → 그 계정으로 맡긴다
+//   MS6531d ★ 웹에서 넘어온 아웃룩(ChatGPT 만) — 곧바로 ChatGPT 로 맡긴다 · 상세 · 창 · «가져오기 목록에서 선택해 주세요» 알림 없음
+//   MS6531e 다시 로그인이 필요한 아웃룩(Claude 길) — 손볼 칸을 누르면 그 계정으로 곧바로 맡긴다
 //   G5   ChatGPT 길이 없는 응답(스위치 꺼짐) — 상세에 ChatGPT 칸이 없다
 //   G6   ★ 차례 칸 없이 맡긴 창([ChatGPT 로 연결] · [AI에게 부탁하기])은 화면을 새로 세워도 다시 선다(같은 세션 · 말을 다시 보내지 않는다)
 //        · 사람이 닫았으면 서지 않는다 · 세션이 사라졌으면 서지 않는다 · (대조) 연 적이 없으면 서지 않는다
@@ -1477,11 +1484,14 @@ async function PAGE_MAIN() {
               ai_connect_url: "https://chatgpt.com/apps/" + app + "/connector_x", connection_only: true })] };
         srv.apps = srv.apps.filter(a => a.app !== app).concat(ms);
         await mount("normal", { drive: D, userId: "u-" + key });
-        await press(tile("app:" + app), 250);
+        //  (#6531) 연결 전용 앱 칸도 체크칸이다 — 계정을 사람이 먼저 고르려면 하나만 골라 아래 띠의 [직접 연결]로 상세를 연다.
+        const face = { state: tile("app:" + app)?.dataset.state ?? null, role: tile("app:" + app)?.getAttribute("role") ?? null };
+        await press(tile("app:" + app), 120);
+        await press(q(".cnh-sel-manual"), 250);
         const box = q("#cn-routes");
         const seen = { text: box?.textContent, links: Array.from(box?.querySelectorAll("a") || []).map(a => a.href), tools: !!q("#cn-tool") };
         await press(btnOf(box, ai + "로 연결"), 400);
-        const result = { seen, starts: D.start.map(x => x.text), progress: q(".cnh-sheet")?.textContent || "" };
+        const result = { face, seen, starts: D.start.map(x => x.text), progress: q(".cnh-sheet")?.textContent || "" };
         srv = base(); return result;
       });
     }
@@ -1495,6 +1505,76 @@ async function PAGE_MAIN() {
       await sleep(250);
       await press(btnOf(q("#cn-routes"), "연결"), 300);
       const r = { starts: D.start.length, consent: calls.slice(before).filter(c => c.post && c.p === "/api/ui/me/oauth/connect" && JSON.parse(c.body).server === "microsoft").length };
+      srv = base(); return r;
+    });
+    /* ── (#6531 · 2026-12-17 상민) 연결 전용 앱(아웃룩 · 원드라이브)도 다른 앱과 함께 골라 한 번에 — 연결된 AI 가 하나면 묻지 않고 그 계정으로,
+       둘이면 그 앱의 차례에 창이 «어느 계정으로?» 를 묻는다(상세로 돌려보내지 않는다) ── */
+    const MS_APP = (app, label) => ({ app, label, app_ready: false, recommended: app === "outlook" ? 1 : 0, blocked_before: [],
+      routes: [...(app === "outlook" ? [{ kind: "app", state: "preparing" }] : []),
+        { kind: "ai", state: "connect", ai_app: app, connection_only: true },
+        GPT("connect", { ai_app: app === "outlook" ? "outlookmail" : "sharepoint", ai_connect_url: "https://chatgpt.com/apps/" + app + "/connector_x", connection_only: true })] });
+    const setMs = (app, provider, state) => { srv.apps = srv.apps.map((a) => (a.app !== app ? a : { ...a, routes: a.routes.map((r) => (r.kind === "ai" && (provider === "chatgpt") === (r.provider === "chatgpt") ? { ...r, state } : r)) })); };
+    const slackOn = () => { srv.apps = srv.apps.map((a) => (a.app === "slack" ? { ...a, routes: [{ kind: "app", state: "collecting" }] } : a)); };
+    const tileSub = (k) => tile(k)?.querySelector(".cnh-tile-s")?.textContent ?? null;
+    await step("ms6531one", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = true; srv.codex = false;
+      srv.apps = srv.apps.concat(MS_APP("outlook", "아웃룩"));
+      await mount("normal", { drive: D, userId: "u-ms6531-one" });
+      const face = { state: tile("app:outlook")?.dataset.state ?? null, role: tile("app:outlook")?.getAttribute("role") ?? null, sub: tileSub("app:outlook") };
+      await press(tile("app:slack")); await press(tile("app:outlook"));
+      await press(q(".cnh-sel-go"), 120);
+      const m = modal(); await press(m.go, 300);
+      const during = { start: D.start.map((x) => x.text), asked: vis(".cnh-via-acts") };
+      slackOn(); window.dispatchEvent(new Event("focus")); await sleep(600);
+      const r = { face, modal: m.title, during, asked: vis(".cnh-via-acts"), start: D.start.map((x) => x.text), page: vis(".cnh-page") };
+      srv = base(); return r;
+    });
+    await step("ms6531both", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = true; srv.codex = true;
+      srv.apps = srv.apps.concat(MS_APP("outlook", "아웃룩"));
+      await mount("normal", { drive: D, userId: "u-ms6531-both" });
+      const face = tile("app:outlook")?.dataset.state ?? null;
+      await press(tile("app:slack")); await press(tile("app:outlook"));
+      await press(q(".cnh-sel-go"), 120); await press(modal().go, 300);
+      const during = { start: D.start.length, asked: vis(".cnh-via-acts") };   // 슬랙 차례에는 묻지 않는다
+      slackOn(); window.dispatchEvent(new Event("focus")); await sleep(600);
+      const ask = { shown: vis(".cnh-via-acts"), btns: qa(".cnh-via-acts button").map((b) => b.textContent), t: q(".cnh-now-t")?.textContent ?? null, s: q(".cnh-now-s")?.textContent ?? null,
+        who: q(".cnh-sheet")?.dataset.who ?? null, starts: D.start.length, tileSub: tileSub("app:outlook"), steps: qa(".cnh-step").map((x) => x.textContent).join("|"),
+        help: vis(".cnh-help-foot"), cover: vis(".cnh-web-cover") ? q(".cnh-cover-t").textContent : null, page: vis(".cnh-page") };
+      await press(q(".cnh-mini"), 100); const mini = q(".cnh-qbar")?.textContent ?? null; await press(q(".cnh-qbar"), 150);
+      await press(q('.cnh-via-acts button[data-provider="chatgpt"]'), 400);
+      const after = { start: D.start.map((x) => x.text), asked: vis(".cnh-via-acts"), sids: D.sids.slice() };
+      setMs("outlook", "chatgpt", "connected"); window.dispatchEvent(new Event("focus")); await sleep(600);
+      const fin = { end: vis(".cnh-plan-end"), t: q(".cnh-plan-end-t")?.textContent ?? null, outlook: tile("app:outlook")?.dataset.state ?? null };
+      srv = base(); return { face, during, ask, mini, after, fin };
+    });
+    await step("ms6531solo", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = true; srv.codex = true;
+      srv.apps = srv.apps.concat(MS_APP("onedrive", "원드라이브"));
+      await mount("normal", { drive: D, userId: "u-ms6531-solo" });
+      await press(tile("app:onedrive")); await press(q(".cnh-sel-go"), 120);
+      const m = modal(); await press(m.go, 300);
+      const ask = { sheet: vis(".cnh-sheet"), shown: vis(".cnh-via-acts"), t: q(".cnh-now-t")?.textContent ?? null, starts: D.start.length, seat: !!q(".cnh-plan-i[data-key^='seat:']") };
+      await press(q('.cnh-via-acts button[data-provider="claude"]'), 400);
+      const r = { modal: m.title, ask, start: D.start.map((x) => x.text) };
+      srv = base(); return r;
+    });
+    await step("ms6531take", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = false; srv.codex = true;
+      srv.apps = srv.apps.concat(MS_APP("outlook", "아웃룩"));
+      await mount("normal", { drive: D, take: ["outlook"], userId: "u-ms6531-take" });
+      await sleep(300);
+      const r = { start: D.start.map((x) => x.text), modal: !!modal(), page: vis(".cnh-page"), toasts: toasts() };
+      srv = base(); return r;
+    });
+    await step("ms6531fix", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = true; srv.codex = true;
+      const ms = MS_APP("outlook", "아웃룩"); ms.routes[1] = { ...ms.routes[1], state: "reconnect" };
+      srv.apps = srv.apps.concat(ms);
+      await mount("normal", { drive: D, userId: "u-ms6531-fix" });
+      const face = { state: tile("app:outlook")?.dataset.state ?? null, sub: tileSub("app:outlook") };
+      await press(tile("app:outlook"), 400);
+      const r = { face, start: D.start.map((x) => x.text), page: vis(".cnh-page"), asked: vis(".cnh-via-acts") };
       srv = base(); return r;
     });
     await step("g1", async () => {
@@ -3521,6 +3601,7 @@ t("D2 주소 #/connect/_git → 상세 페이지", () => assert.equal(got("d2").
 for (const app of ["outlook", "onedrive"]) for (const ai of ["Claude", "ChatGPT"]) {
   t("마이크로소프트 연결 선택 " + app + " " + ai, () => {
     const r = got(app + ai);
+    assert.deepEqual(r.face, { state: "pick", role: "checkbox" }, "★ 연결 전용 앱 칸이 체크칸이 아니다(#6531)");
     assert.match(r.progress, /연결 확인/);
     assert.doesNotMatch(r.progress, /범위 정하기|첫 수집/);
     assert.match(r.seen.text, /Microsoft 365/);
@@ -3534,6 +3615,55 @@ for (const app of ["outlook", "onedrive"]) for (const ai of ["Claude", "ChatGPT"
 }
 t("클로드만 연결된 아웃룩에서 자체 연결을 누르면 허용 절차를 시작한다", () => {
   assert.deepEqual(got("msNative"), { starts: 0, consent: 1 });
+});
+const MS_VIA = (app, ai) => (ai === "Claude" ? "라이블리 liv-connect-claude 스킬로 " : "라이블리 liv-connect 스킬로 ") + app + (app === "아웃룩" ? "을 " : "를 ") + ai + " 로 연결해 줘." + HOW;
+t("MS6531a ★ Claude 만 연결 — 아웃룩 칸은 체크칸 · 슬랙과 함께 골라 한 번에 · 아웃룩 차례에 묻지 않고 Claude 로 맡긴다", () => {
+  const r = got("ms6531one");
+  assert.deepEqual(r.face, { state: "pick", role: "checkbox", sub: "메일 · 일정" }, "★ 아웃룩이 여전히 «연결 방법 선택» 칸이다");
+  assert.equal(r.modal, "2개를 차례로 가져와요");
+  assert.equal(r.during.start.length, 1); assert.match(r.during.start[0], /슬랙/); assert.equal(r.during.asked, false);
+  assert.deepEqual(r.start.slice(1), [MS_VIA("아웃룩", "Claude")], "★ Claude 만 연결돼 있는데 계정을 물었거나 다른 계정으로 맡겼다");
+  assert.equal(r.asked, false, "★ 고를 것이 하나인데 물었다");
+  assert.equal(r.page, false, "상세로 돌려보냈다");
+});
+t("MS6531b ★ 둘 다 연결 — 슬랙 차례엔 묻지 않고, 아웃룩 차례에 창이 «어느 계정으로?» 를 묻는다 · 고르면 그 계정으로 이어 간다", () => {
+  const r = got("ms6531both");
+  assert.equal(r.face, "pick");
+  assert.deepEqual(r.during, { start: 1, asked: false });
+  assert.equal(r.ask.shown, true, "★ 아웃룩 차례에 묻는 칸이 없다");
+  assert.deepEqual(r.ask.btns, ["Claude로 연결", "ChatGPT로 연결"]);
+  assert.equal(r.ask.t, "아웃룩을 어느 계정으로 연결할까요?");
+  assert.equal(r.ask.s, "Claude와 ChatGPT가 모두 연결돼 있어요. 아웃룩을 연결할 계정을 골라 주세요.");
+  assert.equal(r.ask.who, "me", "사람 차례로 보이지 않는다");
+  assert.equal(r.ask.starts, 1, "★ 고르기 전에 도우미에게 맡겼다");
+  assert.equal(r.ask.tileSub, "연결할 계정을 골라 주세요");
+  assert.match(r.ask.steps, /계정 고르기/);
+  assert.equal(r.ask.help, false, "고르는 칸에 [AI에게 물어보기] 가 선다");
+  assert.equal(r.ask.cover, "아웃룩 연결 계정을 고르고 있어요", "브라우저 자리에 «여는 중» 이 보인다");
+  assert.equal(r.ask.page, false, "상세로 돌려보냈다");
+  assert.match(r.mini, /아웃룩 · 연결할 계정을 골라 주세요/);
+  assert.deepEqual(r.after.start, [r.after.start[0], MS_VIA("아웃룩", "ChatGPT")], "★ 고른 계정으로 맡기지 않았다");
+  assert.equal(r.after.asked, false);
+  assert.equal(r.after.sids[1], "box-1", "같은 도우미 세션에 이어서 맡기지 않았다");
+  assert.deepEqual(r.fin, { end: true, t: "다 가져왔어요", outlook: "ok" });
+});
+t("MS6531c ★ 원드라이브만 골랐다(둘 다 연결) — 세션이 없어도 창이 서서 묻는다 · 자료 정리 승인은 얹지 않는다 · 고르면 그 계정으로", () => {
+  const r = got("ms6531solo");
+  assert.equal(r.modal, "1개를 차례로 가져와요");
+  assert.deepEqual(r.ask, { sheet: true, shown: true, t: "원드라이브를 어느 계정으로 연결할까요?", starts: 0, seat: false });
+  assert.deepEqual(r.start, [MS_VIA("원드라이브", "Claude")]);
+});
+t("MS6531d ★ 웹에서 넘어온 아웃룩(ChatGPT 만 연결) — 상세로 돌려보내지 않고 곧바로 ChatGPT 로 맡긴다 · 안내 알림 없음", () => {
+  const r = got("ms6531take");
+  assert.deepEqual(r.start, [MS_VIA("아웃룩", "ChatGPT")]);
+  assert.equal(r.modal, false); assert.equal(r.page, false);
+  assert.doesNotMatch(r.toasts, /선택해 주세요/);
+});
+t("MS6531e 다시 로그인이 필요한 아웃룩(Claude 길) — 손볼 칸을 누르면 그 계정으로 곧바로 맡긴다(상세 · 물음 없음)", () => {
+  const r = got("ms6531fix");
+  assert.deepEqual(r.face, { state: "fix", sub: "다시 로그인이 필요해요" });
+  assert.deepEqual(r.start, [MS_VIA("아웃룩", "Claude")]);
+  assert.equal(r.page, false); assert.equal(r.asked, false);
 });
 const GOOGLE_VIA = "라이블리 liv-connect 스킬로 구글을 ChatGPT 로 연결해 줘." + HOW;
 t("G1 ★ 구글 상세의 [ChatGPT 로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» · 상세가 닫히고 창이 선다 · 차례 칸은 없다", () => {
