@@ -16,6 +16,7 @@ export type AccountUsage = { apps: string[] | null; distill: string };
 
 export function accountDrawer(opts: {
   host: HTMLElement; device: ImportDevice; account: AiAccountRow;
+  identity(): Promise<string | null>;
   usage(): AccountUsage; current(): Promise<boolean>; refresh(): Promise<void>;
   all(): void; changeCentral(): void; update(): void;
 }): { close(): void; updateUsage(): void } {
@@ -30,7 +31,8 @@ export function accountDrawer(opts: {
   const layer = el('div', { class: 'cnh-account-layer' }) as HTMLElement;
   const panel = el('div', { class: 'cnh-account-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': brand + ' 계정 관리' }) as HTMLElement;
   const button = (text: string, cb: () => void, cls = '') => el('button', { type: 'button', class: 'btn ' + cls, text, onclick: cb }) as HTMLButtonElement;
-  const row = (title: string, value: string) => el('div', { class: 'cnh-account-row' }, el('span', { text: title }), el('b', { text: value }));
+  const row = (title: string, value: string | HTMLElement) => el('div', { class: 'cnh-account-row' }, el('span', { text: title }),
+    typeof value === 'string' ? el('b', { text: value }) : value);
   const group = (...nodes: HTMLElement[]) => el('div', { class: 'cnh-account-group' }, ...nodes);
   const note = el('div', { class: 'cnh-account-note', role: 'status' }) as HTMLElement;
   let busy = false, disposed = false, waiting = false;
@@ -44,9 +46,14 @@ export function accountDrawer(opts: {
   quit.setAttribute('aria-label', '계정 관리 닫기');
   const icon = el('span', { class: 'cnh-account-logo', 'aria-hidden': 'true' }) as HTMLElement;
   icon.innerHTML = AI_LOGO[key] || '';
+  const identity = key === 'claude' || key === 'codex' ? el('b', { text: '확인 중', 'aria-live': 'polite' }) : null;
   panel.append(el('div', { class: 'cnh-account-row' }, el('h2', { text: 'AI 계정 관리' }), quit),
     el('div', { class: 'cnh-account-id' }, icon, el('strong', { text: brand })),
-    group(row('기기', name), row('로그인 상태', device.online ? '연결됨' : '확인할 수 없어요')));
+    group(row('기기', name), row('로그인 상태', device.online ? '연결됨' : '확인할 수 없어요'),
+      ...(identity ? [row('로그인 계정', identity)] : [])));
+  if (identity) void opts.identity().catch(() => null).then(value => {
+    if (!disposed) identity.textContent = value || '확인할 수 없어요';
+  });
   const usageBox = group();
   const updateUsage = (): void => {
     if (!device.central || disposed) return;

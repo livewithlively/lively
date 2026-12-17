@@ -95,6 +95,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     const changed = selected !== id;
     const d = current(id);
     if (!d) return;
+    if (changed) drawer?.close();
     selected = id;
     for (const [key, entry] of lists) { entry.host.hidden = key !== id; if (key !== id) entry.list.close?.(); }
     let entry = lists.get(id);
@@ -106,9 +107,20 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
         onOpen: (key) => {
           const device = current(id), account = list.row(key);
           if (!device || !account?.loggedIn || selected !== id || !alive()) return;
+          const node = device.local ? localNodeId : device.id;
           drawer?.close();
           drawer = accountDrawer({
             host: host.closest<HTMLElement>('.cnh') || host, device, account,
+            identity: async () => {
+              if (!device.online || (!device.central && !node)) return null;
+              const params = new URLSearchParams({ ai: key });
+              if (node && !device.central) {
+                params.set('node', node);
+                if (device.memberProfile) params.set('memberProfile', 'true');
+              }
+              const data = await api('/api/ui/me/ai-accounts/identity?' + params);
+              return typeof data?.identity === 'string' ? data.identity : null;
+            },
             usage: () => hooks.usage?.(key) ?? { apps: null, distill: '확인 중' },
             current: async () => {
               await loadFacts();
@@ -300,6 +312,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       let pc: ComputerState | null = null;
       try { pc = readComputerState(await computerBridge()?.state()); } catch { /* Browser or old app. */ }
       if (!alive()) return;
+      const previousDevice = current(selected), previousLocalNodeId = localNodeId;
       accounts = data.accounts || [];
       devices = readImportDevices(data.devices);
       localNodeId = undefined;
@@ -317,6 +330,9 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
         local.id = '@this'; local.local = true;
       }
       devices.push(central);
+      const selectedDevice = current(selected);
+      if (!selectedDevice || selectedDevice.memberProfile !== previousDevice?.memberProfile ||
+          (previousDevice?.online && !selectedDevice.online) || (selectedDevice.local && localNodeId !== previousLocalNodeId)) drawer?.close();
       if (firstFacts || !current(selected)) selected = devices.find((d) => d.local)?.id || CENTRAL_DEVICE;
       firstFacts = false;
     })().finally(() => { facts = null; });

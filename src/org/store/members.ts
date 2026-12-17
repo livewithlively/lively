@@ -100,6 +100,15 @@ export async function listMembers(): Promise<OrgMember[]> {
   return r.rows.map(mapMember);
 }
 
+/** Removed members may still have home directories. Include them when checking whether a home is unambiguous. */
+export async function otherMemberHomeIds(current: string): Promise<string[]> {
+  const r = await itemsPool.query<{ id: string }>(
+    `SELECT id FROM org_member WHERE id <> $1
+     UNION SELECT entity_key FROM org_content_audit
+     WHERE entity='org_member' AND op='delete' AND entity_key IS NOT NULL`, [current]);
+  return r.rows.map(row => row.id);
+}
+
 /**
  * «이 워크스페이스를 자기 계정으로 쓰는 사람» (#3872) — **사람 수를 세는 모든 자리의 잣대**다: 처음 설정 팀 소개와 합류 판정 폴백
  *  (delivery/welcome.ts `joining`), 조직 셋업 체크리스트 «구성원»(delivery/onboarding.ts), 명부 응답의 사람 표식(`is_person`).

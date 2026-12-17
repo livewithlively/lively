@@ -2,16 +2,47 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { setImmediate as tick } from "node:timers/promises";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { bindVerifiedClaudeProfile, memberAiEnv, memberHomes } from "./member-ai.js";
 import { memberAiJobs, pcAiJobs, validPcAction, deviceAuthUrl } from "./pc-ai.js";
+import { fileIdentitySource } from "./ai-account-identity.js";
+import { codexAuthParserSource } from "../org/credentials/codex-auth.js";
 
 const id = "a".repeat(32);
 const request = { id, ai: "claude", action: "login" };
+
+test("shared PC identity uses the requested member profile and only returns the provider identity", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lvly-pc-identity-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const home = memberHomes("member-a", root).codexHome;
+  fs.mkdirSync(home, { recursive: true });
+  const file = path.join(home, "auth.json");
+  const claims = Buffer.from(JSON.stringify({ email: "member-a@example.test" })).toString("base64url");
+  const accountId = "ec9b8bc0-9057-4492-beb4-5f2069696f4e";
+  fs.writeFileSync(file, JSON.stringify({ tokens: { access_token: "private-token", id_token: `a.${claims}.b`, account_id: accountId } }));
+  const jobs = memberAiJobs(() => ["codex"], async () => ({ logins: {} }), async () => true, undefined, root);
+  const get = (member: string) => jobs.handle({ action: "identity", ai: "codex", member });
+  assert.deepEqual(await get("member-a"), { identity: "member-a@example.test" });
+  assert.deepEqual(await get("member-b"), { identity: null });
+
+  const source = fileIdentitySource(codexAuthParserSource()) + '\nprocess.stdout.write(JSON.stringify(fileAccountIdentity("codex", process.argv[1], require("node:fs"))));';
+  const result = spawnSync(process.execPath, ["-e", source, file], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '"member-a@example.test"');
+
+  fs.writeFileSync(file, JSON.stringify({ tokens: { access_token: "private-token", account_id: accountId } }));
+  assert.deepEqual(await get("member-a"), { identity: accountId });
+  fs.writeFileSync(file, JSON.stringify({ OPENAI_API_KEY: "private-api-key" }));
+  assert.deepEqual(await get("member-a"), { identity: null });
+
+  fs.writeFileSync(file, JSON.stringify({ tokens: { access_token: "private-token", account_id: accountId } }));
+  fs.symlinkSync(path.dirname(home), path.dirname(memberHomes("member-b", root).codexHome), "junction");
+  assert.deepEqual(await get("member-b"), { identity: null }, "never follow a linked profile ancestor");
+});
 function fixture(ok = true) {
   let killed = 0;
   const checks: string[] = [];
