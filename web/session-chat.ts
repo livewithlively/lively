@@ -25,7 +25,8 @@ import { safeAreaBottomPx } from './lib/safe-area.js';   // #6197 — 액자 안
 import { isIdLabel, isSessionTitle, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
 import { sessWork } from './v2/sess-merge.js';
 import { taskMarkOf, machineOpenedWhy } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
-import { remoteNodeOf } from './lib/node-coord.js';   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
+import { remoteNodeOf } from './lib/node-coord.js';
+import { computerLabel } from './lib/node-platform.js';   // 돌아가는 컴퓨터는 id 가 아니라 컴퓨터 이름으로   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
 import { pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
@@ -1896,7 +1897,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   «중앙 컴퓨터» 는 새 세션의 실행 위치 칸이 쓰는 이름 그대로다(web/v2/run-prefs.ts).
       el('div', { class: 'v2set-row' },
         el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '돌아가는 컴퓨터' }),
-          el('span', { class: 'm', text: remoteNode() ?? '중앙 컴퓨터' })),
+          el('span', { class: 'm', text: computerLabel(target.node, (target.raw?.node as { name?: string } | null | undefined)?.name) })),
         el('span', { class: 'v2set-ro', text: '읽기 전용' })),
       //  #5579(원준 2026-11-17 «그 세션이 왜 열렸는지») — 세션 안의 AI(위탁)나 예약 작업이 연 세션에만 선다. 사람이 연 세션엔 없다.
       //   무엇을 맡겼는지(지시 첫 줄)는 서버가 그 세션 주인에게만 싣는다(src/node/task-origin.ts applyTaskMarks).

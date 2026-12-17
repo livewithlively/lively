@@ -13,14 +13,20 @@ source "$DIR/lib/common.sh"
 cd "$APP_DIR"
 [ -f "$APP_DIR/.env" ] || die ".env 없음."
 PORT="$(grep -E '^PORT=' "$APP_DIR/.env" | head -n1 | cut -d= -f2- || true)"; export PORT="${PORT:-8080}"
-PGUSER="$(grep -E '^PGUSER=' "$APP_DIR/.env" | head -n1 | cut -d= -f2- || true)"
-PGDATABASE="$(grep -E '^PGDATABASE=' "$APP_DIR/.env" | head -n1 | cut -d= -f2- || true)"
 
 phase "provider=off (DB + .env — 어느 경로로 켰든 확실히)"
 # DB config(관리탭 UI 로 켠 경우) 우선순위가 env 보다 높으므로 DB 도 반드시 off. best-effort.
-dc compose exec -T items-db psql -U "${PGUSER:-lively}" -d "${PGDATABASE:-items}" \
-  -c "UPDATE org_runtime_config SET embedding_config='{\"provider\":\"off\"}'::jsonb WHERE id=1;" >/dev/null 2>&1 \
-  && ok "DB embedding_config → off" || warn "DB off 스킵(store 미기동/미설정 — env 경로면 불필요)"
+if db_err="$(node --env-file="$APP_DIR/.env" -e '
+const { pathToFileURL } = require("node:url");
+import(pathToFileURL(process.argv[1]).href).then(async ({ itemsPool }) => {
+  try { await itemsPool.query("UPDATE org_runtime_config SET embedding_config=$1::jsonb WHERE id=1", [JSON.stringify({ provider: "off" })]); }
+  finally { await itemsPool.end(); }
+}).then(() => process.exit(0), (e) => { console.error(e?.message || e?.errors?.map((x) => x.message).join("; ") || e?.code || String(e)); process.exit(1); });
+' "$APP_DIR/dist/items/store.js" 2>&1 >/dev/null)"; then
+  ok "DB embedding_config → off"
+else
+  warn "DB off 실패 — 관리탭에서 임베딩을 켰다면 DB 설정이 .env 보다 우선이라 켜진 채 남는다(관리탭에서 끄기). env 로만 켰다면 무시: ${db_err##*$'\n'}"
+fi
 set_env "$APP_DIR/.env" EMBEDDINGS_PROVIDER off
 ok ".env EMBEDDINGS_PROVIDER=off (벡터 컬럼·임베딩 데이터는 보존)"
 

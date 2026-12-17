@@ -53,6 +53,10 @@ t("O8 stderr 에 로그인 요구 → login (T10 판정과 같다)", () => {
 t("O9 stderr 에 한도 → quota", () => {
   assert.equal(outcome(exitOf({ code: 1, error: "claude exit 1" }), sumOf({ stderrTail: "Claude AI usage limit reached|1760000000" }, null)), "quota");
 });
+t("O9b 결과 줄의 Claude 2.1 한도 문구(«You've hit your weekly limit · resets …») → quota — 운영 실측 모양(#6514)", () => {
+  assert.equal(outcome(exitOf({ code: 1, error: "claude exit 1" }), sumOf({ stderrTail: "" }, { subtype: "success", error: true, text: "You've hit your weekly limit · resets Dec 19, 6am (Asia/Seoul)" })), "quota");
+  assert.equal(outcome(exitOf({ code: 1, error: "claude exit 1" }), sumOf({ stderrTail: "" }, { subtype: "success", error: true, text: "" })), "error");
+});
 t("O10 허락할 커넥터 없음 → no_connector", () => {
   assert.equal(outcome(exitOf({ code: null, error: "no-connector" }), sumOf({ allowed: [], missing: ["Slack"] }, null)), "no_connector");
 });

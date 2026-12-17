@@ -6,7 +6,7 @@
 //  같은 날 다시(원준 «AI 계정 연결과 외부 앱 연결은 단계가 다른 것처럼 보여야 … 지금은 AI 계정부터»):
 //   처음 설정은 **두 단계** 다 — ① AI 계정 → ② 외부 앱(코드 저장소 · 데이터베이스 포함). 한 번에 한 단계만 보인다. 평상시는 같은 줄을 한 장에 차례로 세운다.
 //  여기는 «무엇을 어떤 줄로 보일까 · 지금 어느 단계의 무엇을 보일까 · 단계 단추가 무엇인가 · 처음 설정을 끝낼 때 무엇을 보낼까» 만 정한다.
-import { routeCollects, type RowBucket } from './connect-routes-view.js';
+import { aiRouteHarness, directConnect, routeCollects, rowView, type ConnectAppIn, type RowBucket } from './connect-routes-view.js';
 import { AI_BRAND } from './ai-logos.js';
 
 /** 칸의 빛깔 — 연결됨 · 하나만 더 · 연결 전 · 먼저 준비 필요 · 못 읽음 · 모름(재 보지 않았다). */
@@ -37,6 +37,13 @@ export interface HubTile {
   aiRoutes?: AppAiRoutes;
   /** (앱 줄만 · #5999) AI 계정 길로 잇게 될 앱인데 그 AI 의 로그인이 라이블리(중앙)에 없다 — 차례에서 이 앱 앞에 로그인 칸이 선다. */
   login?: LoginNeed;
+  /**
+   * (연결 전용 앱 줄만 — 아웃룩 · 원드라이브 · #6531) 이을 AI 계정이 정해졌다 — 고를 것이 하나뿐이다(connectorPick). login 은 이 계정의 것이다.
+   *  차례에서는 이 계정의 길로 곧바로 간다(묻지 않는다).
+   */
+  connectVia?: AppAiProvider;
+  /** (연결 전용 앱 줄만 · #6531) 이을 수 있는 AI 계정이 둘이고 어느 쪽인지 정할 근거가 없다 — 가져오기 창에서 그 앱의 차례가 오면 고른다. */
+  askVia?: true;
   /** (AI 줄만 · #5999) 라이블리(중앙)의 로그인 — 줄의 «연결됨»(tone)은 내 컴퓨터의 로그인도 세므로 따로 든다. null · 없음 = 모른다. */
   central?: boolean | null;
   /** (AI 줄만) 켜 둔 내 컴퓨터에는 로그인돼 있다. */
@@ -74,6 +81,25 @@ export interface HubIn {
 }
 /** 묶음 넷 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스(2026-12-08 원준 «카테고리가 외부 앱 / 코드 저장소 / 데이터베이스 3개가 되도록»). */
 export interface HubGroups { ai: HubTile[]; apps: HubTile[]; code: HubTile[]; db: HubTile[] }
+
+/**
+ * 연결 상태(org_connect_status)의 앱 한 줄 → 칸의 재료(HubAppIn). 가져오기 화면(connect-hub loadAll)과 시험이 **같은 길로** 칸을 세운다 —
+ *  #6531 의 규칙(연결 전인 앱 줄은 길의 생김새와 상관없이 고를 수 있다)을 시험이 서버 길 → 줄 → 칸까지 한 번에 재게.
+ *  browser — 세션 없는 브라우저 칸을 쓸 수 있다(깃허브 «바로 연결» 은 그때만 — 저장소 고르기 창이 그 칸에 뜬다).
+ */
+export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
+  const v = rowView(a);
+  const aiRoutes: AppAiRoutes = {};
+  for (const r of a.routes ?? []) {
+    if (a.error || !r || r.kind !== 'ai') continue;
+    const pv = r.provider as string | undefined;
+    if (pv === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
+    else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
+  }
+  return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a),
+    ...(v.collectionOff ? { collectionOff: v.collectionOff, act: v.button ?? undefined } : {}),
+    direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes };
+}
 
 /** 내 연결 표(me-logins)의 앱 한 줄 — 연결 화면이 앱 칸에 보태는 데 쓰는 칸만. */
 export interface MyAppIn { key: string; label: string; dynamic: boolean; connected: boolean }
@@ -189,7 +215,17 @@ export function hubTiles(i: HubIn): HubGroups {
       tone: (a.loggedIn === true ? 'on' : a.loggedIn === false ? 'off' : 'unknown') as HubTone,
       ...(a.central !== undefined ? { central: a.central } : {}), ...(a.pc ? { pc: true } : {}),
     }));
-  const loginOf = (a: HubAppIn): { login?: LoginNeed } => { const n = loginNeed(a.ai, ai); return n ? { login: n } : {}; };
+  //  (#6531) 연결 전용 앱(아웃룩 · 원드라이브)은 이을 AI 계정을 여기서 정한다 — 하나로 정해지면 그 계정의 로그인을, 아니면 «차례에서 묻기» 를 싣는다.
+  //   그 밖의 앱은 종전대로 서버가 권한 길의 AI 로그인을 본다.
+  const loginOf = (a: HubAppIn): Pick<HubTile, 'login' | 'connectVia' | 'askVia'> => {
+    if (!a.direct && connectionOnlyApp(a) && connectorProviders(a).length) {
+      const via = connectorPick(a, ai);
+      if (!via) return { askVia: true };
+      const n = loginNeed(PROVIDER_AI[via], ai);
+      return { connectVia: via, ...(n ? { login: n } : {}) };
+    }
+    const n = loginNeed(a.ai, ai); return n ? { login: n } : {};
+  };
   const linkedOf = (a: HubAppIn): boolean => (typeof a.linked === 'boolean' ? a.linked : a.bucket === 'on');
   //  깃허브 · 깃랩은 코드 저장소 묶음에만 선다(CODE_APPS) — 외부 앱 묶음에서는 뺀다.
   const codeApp = new Map((i.apps ?? []).filter((a) => CODE_APPS.has(a.app)).map((a) => [a.app, a] as const));
@@ -400,18 +436,75 @@ export function connectSaySeat(brand: string): string {
 // ── 고르기 · 차례(2026-12-09 원준 «처음 설정 2단계는 골라서 [다음] · 하나씩 차례로») ─────────────────────────────
 
 /**
+ * 연결 전용 앱인가 — 아웃룩 · 원드라이브 · 드롭박스처럼 Claude · ChatGPT 계정에 연결해 두고 «연결 확인» 으로 끝나는 앱(서버 길의 connection_only).
+ *  이런 앱도 다른 앱과 똑같이 고른다(pickable 머리말의 규칙) — 이 판정은 «어느 AI 계정으로 이을까» 를 정할 때만 쓴다.
+ */
+export function connectionOnlyApp(t: Pick<HubTile, 'aiRoutes'>): boolean {
+  return !!(t.aiRoutes?.claude?.connectionOnly || t.aiRoutes?.chatgpt?.connectionOnly);
+}
+/** AI 계정(제공자) → 그 AI 줄의 하네스 키. ChatGPT 계정은 코덱스로 로그인한다. */
+export const PROVIDER_AI: Readonly<Record<AppAiProvider, string>> = { claude: 'claude', chatgpt: 'codex' };
+/** 연결 전용 앱을 이을 수 있는 AI 계정 — 그 길이 있고 꺼져 있지 않은 것(관리자가 막음 · 내가 꺼 둠 · 못 읽음은 빠진다). Claude → ChatGPT 차례. */
+export function connectorProviders(t: Pick<HubTile, 'aiRoutes'>): AppAiProvider[] {
+  return (['claude', 'chatgpt'] as const).filter((p) => { const r = t.aiRoutes?.[p]; return !!r && !!r.connectionOnly && r.state !== 'off'; });
+}
+/**
+ * (#6531 · 2026-12-17 상민 «클로드나 챗지피티 중 하나만 연결돼 있으면 굳이 연결 방법 선택 안 해도 되잖아») 연결 전용 앱을 **어느 AI 계정으로 이을까** —
+ *  고를 것이 하나뿐이면 그것, 아니면 null(가져오기 창에서 그 앱의 차례가 오면 사람이 고른다).
+ *  · 이을 수 있는 계정이 하나 → 그 계정
+ *  · 다시 로그인이 필요한 길이 하나 → 그 계정(이미 이어 둔 연결을 고치는 일이다)
+ *  · 연결된(로그인된) AI 계정이 하나 → 그 계정 — AI 줄의 «연결됨»(tone on)은 사람이 가져오기 화면에서 보는 그 말이다
+ *  · 둘 다 연결됨 · 둘 다 연결 전 · 이을 수 있는 계정이 없음 → null
+ */
+export function connectorPick(t: Pick<HubTile, 'aiRoutes'>, ai: ReadonlyArray<Pick<HubTile, 'icon' | 'tone'>>): AppAiProvider | null {
+  const can = connectorProviders(t);
+  if (can.length <= 1) return can[0] ?? null;
+  const fix = can.filter((p) => t.aiRoutes?.[p]?.state === 'reconnect');
+  if (fix.length === 1) return fix[0]!;
+  const on = can.filter((p) => ai.some((a) => a.icon === PROVIDER_AI[p] && a.tone === 'on'));
+  return on.length === 1 ? on[0]! : null;
+}
+/**
+ * 고른 연결 전용 앱의 차례 칸 — 정한 AI 계정의 길(appViaItem)이되 **열쇠는 그 줄의 열쇠**다: 고른 칸 · 건너뜀 · 차례 얼굴 · «로그인하면 이어서» 가
+ *  모두 줄의 열쇠로 그 칸을 찾는다. (상세의 [Claude로 연결] 이 만드는 칸은 한 앱의 두 계정을 따로 돌리려고 열쇠에 계정을 붙인다 — 그쪽은 그대로다.)
+ */
+export function connectorItem(t: Pick<HubTile, 'key' | 'icon' | 'label' | 'aiRoutes'>, provider: AppAiProvider): PlanItem {
+  return { ...appViaItem(t, provider), key: t.key };
+}
+/**
+ * (#6531) 가져오기 창에서 그 앱의 차례에 묻는 말 — 어느 계정으로 연결할까. on = 이을 수 있는 계정 가운데 연결된(로그인된) 수.
+ *  둘 다 연결돼 있으면 그 사실을, 둘 다 아니면 고른 계정에 로그인하면 이어진다는 것을 말한다(고르면 로그인 차례가 그 앞에 선다).
+ *  하나만 연결된 채로 묻는 것은 물음이 선 뒤에 바뀐 때뿐이다(차례가 올 때 하나면 묻지 않는다) — 그때는 사실만 말한다.
+ */
+export function askViaWords(label: string, on: number): { t: string; s: string } {
+  const name = String(label ?? '').trim() || '이 앱';
+  const o = name + objJ(name);
+  return {
+    t: `${o} 어느 계정으로 연결할까요?`,
+    s: on >= 2 ? `Claude와 ChatGPT가 모두 연결돼 있어요. ${o} 연결할 계정을 골라 주세요.`
+      : on <= 0 ? `${o} 연결하려면 Claude나 ChatGPT 계정이 필요해요. 고른 계정에 로그인하면 이어서 연결해요.`
+        : `${o} Claude나 ChatGPT 계정으로 연결해요. 쓰실 계정을 골라 주세요.`,
+  };
+}
+/** (#6531) 차례에서 계정을 고르는 단추의 말 — 상세의 연결 단추와 같은 꼴(«Claude로 연결»). */
+export function askViaButton(p: AppAiProvider): string {
+  return `${p === 'chatgpt' ? AI_BRAND.codex! : AI_BRAND.claude!}로 연결`;
+}
+
+/**
  * 처음 설정 2단계에서 고를 수 있는 줄인가 — 연결 세션이 맡을 수 있는 앱 줄(깃허브 · 깃랩 줄 포함)이고 아직 연결 전인 것.
  *  이미 연결됨(linked · on) · 준비 필요(soon) · 못 읽음(err) · 누를 곳 없음 · 다른 Git 서버는 고르지 않는다.
  *  «확인 필요»(half)라도 연결이 끝나지 않았으면(다시 로그인 필요) 고를 수 있다.
  *  ★ 데이터베이스 줄도 고른다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네») —
  *   #5999 부터 데이터베이스도 연결 세션이 맡는다(차례 칸 kind 'db'). 아직 한 곳도 없는 줄(연결 전)만 — 이미 연결된 줄에 하나 더는 상세에서.
+ *  ★ 규칙(#6531 · 2026-12-17 상민 «아웃룩은 다른 앱이랑 같이 선택해서 자동연결이 안 되고 연결 방법 선택이라 뜬다 · ux 개 안 좋아 ·
+ *   이렇게 ux 안 좋은 방식으로 앱 추가되지 않게 해»): **연결 전인 앱 줄은 길이 어떻게 생겼든 모두 고를 수 있다.**
+ *   연결 방법(어느 AI 계정 · 어느 길)을 정해야 하는 앱이라고 목록에서 빼거나 «연결 방법 선택» 같은 칸으로 상세에 돌려보내지 않는다 —
+ *   · 고를 것이 하나뿐이면 묻지 않는다(connectorPick — 연결된 AI 계정이 하나면 그 계정).
+ *   · 정말 골라야 하면 가져오기 창에서 **그 앱의 차례가 왔을 때** 묻는다(askVia 칸 — 차례가 그 자리에서 사람을 기다린다).
+ *   시험이 이 규칙을 지킨다(connect-hub-view.test RULE1 — 길의 생김새마다 연결 전 앱 줄은 체크칸).
  */
-export function hasConnectorChoice(t: Pick<HubTile, 'aiRoutes'>): boolean {
-  return !!(t.aiRoutes?.claude?.connectionOnly || t.aiRoutes?.chatgpt?.connectionOnly);
-}
-
-export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked' | 'aiRoutes' | 'direct'>): boolean {
-  if (hasConnectorChoice(t) && !t.direct) return false;
+export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>): boolean {
   if (t.kind === 'data') return t.pane === PANE_DB && (t.tone === 'off' || t.tone === 'unknown');
   return t.kind === 'app' && !!t.pane && !t.linked && (t.tone === 'off' || t.tone === 'unknown' || t.tone === 'half');
 }
@@ -423,9 +516,11 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked' | 
 /** way 'direct' — (#5999) AI 없이 가져오기 창이 허용 화면을 바로 여는 앱 칸. 없으면 연결 AI 가 맡는다.
  *  (#5999 · 2026-12-15) ai — (앱 칸) 이 앱을 이으려면 먼저 로그인해야 하는 AI. 그 로그인 칸을 건너뛰면 이 칸도 같이 건너뛴다(loginSkips).
  *  via — (앱 칸) 상세에서 고른 AI 경로와 앱 줄. 한 앱의 두 경로를 별개의 작업으로 진행한다.
+ *  askVia — (앱 칸 · #6531) 연결 전용 앱인데 이을 AI 계정을 아직 정하지 않았다 — 이 칸의 차례가 오면 창이 «어느 계정으로?» 를 묻고,
+ *   고르면 그 자리가 [그 계정의 로그인(필요하면), 그 계정의 길(connectorItem)] 로 바뀐다. 도우미에게 맡기지 않는 사람 차례다.
  *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; via?: { provider: AppAiProvider; tileKey: string } }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; via?: { provider: AppAiProvider; tileKey: string } }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -532,9 +627,13 @@ export function seatAtFinish<T extends { harness: string; label: string }>(seat:
   return o.plan.some((x) => x.kind === 'seat') ? null : seat;
 }
 
-/** 차례를 짠다 — 바로 연결 → AI 로그인(필요한 것만 · AI 마다 하나) → 자료 정리 승인(있으면) → 고른 줄(고른 차례 · 겹치면 한 번). */
+/**
+ * 차례를 짠다 — 바로 연결 → AI 로그인(필요한 것만 · AI 마다 하나) → 자료 정리 승인(있으면) → 고른 줄(고른 차례 · 겹치면 한 번).
+ *  (#6531) 연결 전용 앱(아웃룩 · 원드라이브)은 정해진 AI 계정의 길(connectVia → connectorItem)로, 정하지 못했으면 «차례에서 묻기» 칸(askVia)으로 선다.
+ *   그 앱들만 쓰는 로그인 칸은 «연결 확인용» 이라 표시한다(connectionOnly — 까닭 한 줄과 자료 정리 승인 확인이 다르다).
+ */
 export function runPlan(seat: { harness: string; label: string } | null,
-  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word' | 'direct' | 'login'>>>): PlanItem[] {
+  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word' | 'direct' | 'login' | 'aiRoutes' | 'connectVia' | 'askVia'>>>): PlanItem[] {
   //  (#5999) «바로 연결» 칸이 맨 앞이다 — AI 를 기다리지 않고 사람이 로그인 · 허용만 하면 끝나는 칸부터. 그 뒤에 승인 칸 · AI 가 맡는 칸.
   //   고른 순서는 묶음 안에서 지킨다.
   const direct: PlanItem[] = [];
@@ -547,11 +646,18 @@ export function runPlan(seat: { harness: string; label: string } | null,
     const dk = t.kind ? dataKindOf({ kind: t.kind, pane: t.pane ?? '' }) : null;
     if (dk) rest.push({ key: t.key, kind: dk, label: t.label, icon: t.icon, from: t.word ?? '' });
     else if (t.direct) direct.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, way: 'direct' });
+    else if (t.askVia) rest.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, connectionOnly: true, askVia: true });
     else {
       const n = t.login;
       if (n && !logins.some((x) => x.icon === n.ai)) logins.push(loginItem(n));
-      rest.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, ...(n ? { ai: n.ai } : {}) });
+      rest.push(t.connectVia ? connectorItem({ key: t.key, label: t.label, icon: t.icon, aiRoutes: t.aiRoutes }, t.connectVia)
+        : { key: t.key, kind: 'app', label: t.label, icon: t.icon, ...(n ? { ai: n.ai } : {}) });
     }
+  }
+  //  로그인 칸이 연결 전용 앱만 위한 것이면 그렇게 적는다 — 모으는 앱이 하나라도 그 로그인을 쓰면 종전 로그인 칸이다(자료 정리 승인을 확인해야 한다).
+  for (const l of logins) {
+    const mine = rest.filter((x) => x.kind === 'app' && x.ai === l.icon);
+    if (mine.length && mine.every((x) => x.connectionOnly)) l.connectionOnly = true;
   }
   //  ⚠ 승인 칸은 받은 대로 싣는다 — «바로 연결만 골랐으면 승인을 얹지 않는다» 는 부르는 쪽(가져오기 시작)이 정한다(planNeedsAi).
   //   여기서 빼면 끝내기 전의 «승인만» 차례(runPlan(seat, []))가 빈 차례가 된다(격리 리뷰 2026-12-12 — 승인 창이 아무것도 시작하지 못했다).
@@ -561,6 +667,13 @@ export function runPlan(seat: { harness: string; label: string } | null,
 /** (#5999) 이 차례에 AI 가 맡을 칸이 있나 — 없으면(전부 «바로 연결») 자료 정리 승인을 얹지 않는다. 로그인 · 승인 칸은 사람이 하는 칸이라 세지 않는다. */
 export function planNeedsAi(plan: ReadonlyArray<Pick<PlanItem, 'way'> & Partial<Pick<PlanItem, 'kind'>>>): boolean {
   return plan.some((it) => it.way !== 'direct' && it.kind !== 'login' && it.kind !== 'seat');
+}
+/**
+ * (#6531) 이 차례에 자료 정리 승인을 물을 까닭이 있나 — AI 가 맡아 **자료를 모으게 될** 칸이 있을 때만. 연결 전용 앱(아웃룩 · 원드라이브)은
+ *  연결 확인으로 끝나고 모으지 않는다 — 그 앱만 고른 사람에게 자료 정리 승인을 얹지 않는다(상세의 [Claude로 연결] 길과 같다).
+ */
+export function planWantsSeat(plan: ReadonlyArray<Pick<PlanItem, 'way'> & Partial<Pick<PlanItem, 'kind' | 'connectionOnly'>>>): boolean {
+  return plan.some((it) => it.way !== 'direct' && it.kind !== 'login' && it.kind !== 'seat' && !it.connectionOnly);
 }
 
 /** 받아 둔 허용 화면 주소를 다시 써도 되는 시간 — 주소에 든 서명 state 가 10분 뒤 죽는다(서버 oauth-broker signState). 여유를 두고 8분. */
@@ -870,6 +983,41 @@ export function runBoard(plan: readonly PlanItem[], o: { done: (key: string) => 
 /** 차례 머리 한 줄. */
 export function runHead(doneN: number, total: number): string { return `${total}개 중 ${doneN}개 완료`; }
 /** 한 칸이 끝나고 다음 칸으로 넘어갈 때 보일 한 줄 — «Claude 승인 끝 · 다음은 슬랙». 다음이 없으면 앞 말만. */
+// ── (상민 2026-12-17) 도우미가 알린 칸의 끝 — «여기서 멈출게요» 를 골랐는데 뒤에 남은 앱으로 넘어가지 않고 도우미가 끝나 버렸다 ──────────
+//  창은 칸을 맡길 때 «지금 칸 · 남은 칸» 을 서버에 알리고(planStepInfo), 도우미가 session_connect_step 으로 칸의 끝을 알리면 그 끝을 읽어
+//  건너뜀이면 다음 칸을 곧바로 맡긴다(stepEndMove). 서버 · 턴 끝 훅 쪽은 src/sessions/connect-step.ts.
+
+/** (순수) 칸의 이름 — 앱 · 데이터 칸은 그 이름, 로그인 · 자료 정리 승인 칸은 그 일까지(«Claude 로그인» · «Claude 자료 정리 승인»). */
+export function planStepName(it: Pick<PlanItem, 'kind' | 'label'>): string {
+  return it.kind === 'login' ? `${it.label} 로그인` : it.kind === 'seat' ? `${it.label} ${SEAT_SUB}` : it.label;
+}
+/** (순수) 칸을 맡길 때 알릴 것 — 지금 칸의 이름과, 그 뒤에 남은(끝나지도 건너뛰지도 않은) 칸의 이름. */
+export function planStepInfo(plan: ReadonlyArray<PlanItem>, cur: PlanItem, gone: (key: string) => boolean): { label: string; left: string[] } {
+  const at = plan.indexOf(cur);
+  const after = at < 0 ? [] : plan.slice(at + 1);
+  return { label: planStepName(cur), left: after.filter((i) => !gone(i.key)).map(planStepName) };
+}
+/** 건너뜀을 알린 도우미의 턴이 끝나기를 이만큼까지만 기다린다 — 바쁨 판정이 고장 나도 차례가 멈추지 않게. #6509 의 DECLINE_IDLE_MS 와 같은 크기
+ *  (도는 턴 한가운데 다음 지시를 넣는 일을 줄인다 — 넣어도 대기 줄이 받아 둔다). */
+export const STEP_END_WAIT_MS = 45_000;
+/**
+ * (순수) 도우미가 알린 칸의 끝 → 창이 할 일. 판정 순서(사양 엣지 표 connect-hub-view.test H3~H8):
+ *  · 끝이 없다 · 지금 칸이 없다 · 이미 처리한 끝이다 → null
+ *  · 끝의 칸 이름이 지금 칸과 다르다(사람이 그 칸을 먼저 넘겼다) → null — 다음 칸까지 덩달아 건너뛰지 않는다
+ *  · 끝냄(done) → recheck — 서버 상태를 다시 읽는다(연결됨이면 차례가 스스로 넘어간다)
+ *  · 건너뜀(skipped) → 턴이 끝났거나 본 지 STEP_END_WAIT_MS 가 지났으면 skip, 아니면 wait(다음 지시가 도는 턴 한가운데 들어가지 않게)
+ */
+export function stepEndMove(o: {
+  ended: { outcome: 'done' | 'skipped'; label: string | null; at: number } | null | undefined;
+  cur: string | null; turnOver: boolean; seenMs: number; handled: boolean;
+}): 'skip' | 'recheck' | 'wait' | null {
+  const e = o.ended;
+  if (!e || !o.cur || o.handled) return null;
+  if (e.label !== o.cur) return null;
+  if (e.outcome === 'done') return 'recheck';
+  return o.turnOver || o.seenMs >= STEP_END_WAIT_MS ? 'skip' : 'wait';
+}
+
 export function runNotice(prev: Pick<PlanItem, 'kind' | 'label'>, skipped: boolean, next: (Pick<PlanItem, 'label'> & Partial<Pick<PlanItem, 'kind'>>) | null): string {
   const a = prev.kind === 'login' ? `${prev.label} 로그인 ${skipped ? '건너뜀' : '끝'}` : skipped ? `${prev.label} 건너뜀` : prev.kind === 'seat' ? `${prev.label} 승인 끝` : `${prev.label} 연결 끝`;
   //  같은 AI 의 다음 걸음이면 이름만으로는 같은 말이 된다(«Claude 로그인 끝 · 다음은 Claude») — 무엇인지까지 적는다.
@@ -932,7 +1080,7 @@ export function appOpenUrl(scheme: unknown, ws: string | null, keys: readonly st
 /** 연결 전 칸의 아랫줄 — 그 앱에서 무엇을 가져오나. 모르는 앱은 서버가 준 상태 말을 쓴다. */
 export const APP_WHAT: Readonly<Record<string, string>> = {
   slack: '채널 대화', notion: '페이지 · 데이터베이스', google: '드라이브 · 지메일 · 캘린더', linear: '이슈 · 프로젝트',
-  clickup: '태스크 · 문서', figma: '파일 코멘트', outlook: '메일 · 일정', onedrive: '파일 · 폴더', zotero: '논문 · 주석',
+  clickup: '태스크 · 문서', figma: '파일 코멘트', outlook: '메일 · 일정', onedrive: '파일 · 폴더', dropbox: '파일 · 폴더', zotero: '논문 · 주석',
   github: '저장소 · PR · 이슈', gitlab: '저장소 · MR',
 };
 
@@ -978,9 +1126,7 @@ export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean; 
   if (t.tone === 'on') return { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
   if (t.linked) return t.tone === 'half' ? fix() : { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
   if (o.run) return { state: o.run === 'doing' ? 'doing' : o.run === 'turn' ? 'turn' : 'next', mark: null, sub: o.run, act: '' };
-  if (hasConnectorChoice(t) && !t.direct && t.tone !== 'soon' && t.tone !== 'err') {
-    return { state: 'add', mark: null, sub: '연결 방법 선택', act: '' };
-  }
+  //  (#6531) 연결 방법을 정해야 하는 앱도 따로 세우지 않는다 — 고르는 일은 차례에서 한다(pickable 머리말의 규칙).
   if (needsFix(t)) return fix();
   if (pickable(t)) return { state: o.picked ? 'sel' : 'pick', mark: 'check', sub: what || t.word, act: '' };
   if (t.kind === 'data' && t.pane && (t.tone === 'off' || t.tone === 'unknown')) return { state: 'add', mark: null, sub: t.pane === PANE_DB ? '읽기 전용 조회' : '저장소', act: '' };

@@ -7,7 +7,7 @@
 //   🔴 정상 통지를 거르면 — 터미널 크기가 브라우저를 안 따라간다.
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import {
   healTinyWindow, windowTooSmall, noticeUnusable, parseWindowFacts,
@@ -102,12 +102,35 @@ test("W9 실물 tmux — 2×1 을 통지하고 떠난 클라이언트가 남긴 
   const L = `lvly-heal-${process.pid}`;
   const T = (...a: string[]): string => execFileSync("tmux", ["-L", L, "-f", "/dev/null", ...a], { encoding: "utf8" });
   const size = (): string => T("display-message", "-p", "-t", "s1", "#{window_width}x#{window_height} #{session_attached} #{window-size}").trim();
-  const client = (line: string): void => { spawnSync("sh", ["-c", `( printf '%s\\n' '${line}'; sleep 1 ) | tmux -L ${L} -C attach -t s1 > /dev/null 2>&1`]); };
+  const until = async (want: (s: string) => boolean): Promise<void> => {
+    for (const end = Date.now() + 10_000; !want(size()) && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+  };
+  // tmux 3.3a 는 붙기 전에 stdin 에 온 명령을 먼저 처리해 «no current client» 로 버린다 — %session-changed 를 보고 나서 보낸다.
+  const client = async (line: string, applied: (s: string) => boolean): Promise<string> => {
+    const c = spawn("tmux", ["-L", L, "-C", "attach", "-t", "s1"], { stdio: ["pipe", "pipe", "ignore"] });
+    const gone = new Promise((r) => c.once("close", r));
+    let out = "";
+    let attachTimeout: NodeJS.Timeout | undefined;
+    await new Promise<void>((r) => {
+      c.stdout.on("data", (d: Buffer) => { out += d; if (out.includes("%session-changed")) r(); });
+      c.once("close", () => r());
+      attachTimeout = setTimeout(r, 10_000);
+    });
+    clearTimeout(attachTimeout);
+    c.stdin.write(`${line}\n`);
+    await until(applied);
+    c.stdin.end();
+    const killIfStuck = setTimeout(() => c.kill("SIGKILL"), 10_000);
+    await gone;
+    clearTimeout(killIfStuck);
+    await until((s) => s.split(" ")[1] === "0");
+    return out;
+  };
   try {
     T("new-session", "-d", "-s", "s1", "-x", "120", "-y", "40", "sleep 600");
     T("set-window-option", "-t", "s1", "window-size", "latest");
-    client("refresh-client -C 2x1");
-    assert.equal(size(), "2x1 0 latest", "재현 — 그 클라이언트가 떠난 뒤에도 창이 2×1 로 남는다");
+    const control = await client("refresh-client -C 2x1", (s) => s.startsWith("2x1 "));
+    assert.equal(size(), "2x1 0 latest", `재현 — 그 클라이언트가 떠난 뒤에도 창이 2×1 로 남는다(control 출력: ${control})`);
     const io: WindowHealIo = {
       tmux: async (args) => T(...args),
       tmuxQuiet: async (args) => { try { T(...args); } catch { /* 비치명 */ } },
@@ -115,7 +138,7 @@ test("W9 실물 tmux — 2×1 을 통지하고 떠난 클라이언트가 남긴 
     assert.equal(await healTinyWindow("s1", io), true);
     assert.equal(size(), `${WINDOW_HEAL_COLS}x${WINDOW_HEAL_ROWS} 0 latest`, "크기가 돌아오고 window-size 는 latest 다");
     assert.equal(await healTinyWindow("s1", io), false, "한 번 되돌린 창은 다시 건드리지 않는다");
-    client("refresh-client -C 100x30");
+    await client("refresh-client -C 100x30", (s) => s.startsWith("100x30 "));
     assert.equal(size().split(" ")[0], "100x30", "그 뒤 붙은 클라이언트의 통지를 다시 따른다(manual 로 굳지 않았다)");
   } finally {
     try { T("kill-server"); } catch { /* 이미 없음 */ }

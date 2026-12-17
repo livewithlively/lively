@@ -202,10 +202,32 @@ export function connectTools(s: ComputerState, id: string): string[] {
  *     그 동작의 실패는 진행 알림(onProgress 의 step "error")으로 따로 온다. 그래서 «ok 가 없다» 를 실패로 읽지 않는다.
  *  던진 오류 · 그 밖의 꼴은 실패다.
  */
+/**
+ * (#6535) 터미널 명령(«`lively login` 을 실행하세요»)을 화면에 보이지 않는다 — 앱만 쓰는 사람은 그 말로 할 수 있는 일이 없다
+ *  (상민 2026-12-17 «유저가 터미널 열고 LIVELY LOGIN하라고? 비개발자는 뭔 소린지 이해도 못 할 텐데»).
+ *  새 앱은 CLI 로그인을 앱의 로그인으로 맞추고, 남은 글도 앱의 말로 바꿔 보낸다(desktop/main cli-login.mjs · computer-bridge appWords).
+ *  그래서 이 글이 여기까지 왔다면 옛 앱(0.1.458 까지)이다 — CLI 의 글을 그대로 넘긴다. 앱을 업데이트하면 풀린다고 알린다.
+ *  줄마다 본다(점검 결과는 여러 줄이다). 같은 뜻의 줄이 여럿이면 한 번만 말한다.
+ */
+const CLI_LOGIN_CMD = /lively\s+login/i;
+export const OLD_APP_LOGIN_TEXT = '이 PC의 라이블리 도구가 로그인되어 있지 않습니다. 「앱 업데이트 확인」으로 앱을 최신 버전으로 업데이트하면 앱의 로그인으로 이 PC를 연결할 수 있습니다.';
+export function appFacingText(text: string): string {
+  if (!CLI_LOGIN_CMD.test(text)) return text;
+  const out: string[] = [];
+  let said = false;
+  for (const line of text.split('\n')) {
+    if (!CLI_LOGIN_CMD.test(line)) { out.push(line); continue; }
+    const lead = /^\s*/.exec(line)?.[0] ?? '';
+    if (/^\s*→/.test(line)) { out.push(`${lead}→ 앱을 최신 버전으로 업데이트해 주세요.`); continue; }   // 점검의 «고치는 법» 줄
+    if (!said) { out.push(lead + OLD_APP_LOGIN_TEXT); said = true; }
+  }
+  return out.join('\n');
+}
+
 export function actionResult(r: unknown): { ok: boolean; cancelled: boolean; text: string } {
   if (r && typeof r === 'object' && !Array.isArray(r)) {
     const o = r as { ok?: unknown; cancelled?: unknown; error?: unknown; text?: unknown; tools?: unknown };
-    const text = typeof o.text === 'string' ? o.text : typeof o.error === 'string' ? o.error : '';
+    const text = appFacingText(typeof o.text === 'string' ? o.text : typeof o.error === 'string' ? o.error : '');
     if (o.cancelled === true) return { ok: false, cancelled: true, text };
     if (!('ok' in o) && Array.isArray(o.tools)) return { ok: true, cancelled: false, text: '' };
     return { ok: o.ok === true, cancelled: false, text };

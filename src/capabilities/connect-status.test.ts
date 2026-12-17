@@ -11,7 +11,7 @@ delete process.env.ITEMS_DATABASE_URL;
 delete process.env.LIVELY_TENANT_HEADER_SECRET;
 const { decideConnectNext } = await import("../org/connect-next.js");
 const { registry } = await import("./index.js");
-const { CONNECT_APPS, routeFactsOf, githubViaOf, githubSlotKindOf, claudeLoginOf, chatgptStatusOf, aiStatusByName, stalledOf, markStalled, memberRouteReenabledWarning } = await import("./connect-status.js");
+const { CONNECT_APPS, routeFactsOf, githubViaOf, githubSlotKindOf, claudeLoginOf, chatgptStatusOf, aiStatusByName, aiStatusOf, stalledOf, markStalled, memberRouteReenabledWarning } = await import("./connect-status.js");
 const { CHATGPT_WORK_APPS, chatgptLoginOf, chatgptWorkAppOfKey } = await import("../org/collect/chatgpt-apps.js");
 const { tokenMeta } = await import("../org/credentials/oauth-broker.js");
 const { decideRoutes, appRouteState } = await import("../org/connect-routes.js");
@@ -65,9 +65,12 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(r.apps.length, CONNECT_APPS.length, "앱 하나의 실패가 목록을 줄이면 안 된다");
   assert.equal(r.variant, "selfhost", "테넌트 헤더 비밀이 없는 테스트 환경 = selfhost");
   assert.equal(r.can_collect, true, "memory scope = 워크스페이스 관리(수집 켜기) 가능");
+  //  AI 계정 연결만 있는 앱(원드라이브 · 드롭박스 #6546) — 라이블리 앱 자격 · 수집기를 조회하지 않으니 DB 가 없어도 실패하지 않는다.
+  const AI_ONLY = ["onedrive", "dropbox"];
+  assert.deepEqual(r.apps.filter((a) => AI_ONLY.includes(a.app)).map((a) => a.app), AI_ONLY, "N12 AI 계정 연결만 있는 앱이 목록에 있다");
   for (const a of r.apps) {
     assert.equal(a.skill, `liv-connect-${a.app}`);
-    if (a.app === "onedrive") {
+    if (AI_ONLY.includes(a.app)) {
       assert.equal(a.can_register, false);
       assert.equal(a.error, undefined);
       continue;
@@ -81,7 +84,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(byApp.get("github")!.can_register, true);
   //  (#4970 길) 조회가 실패한 앱은 길을 지어내지 않는다.
   for (const a of r.apps as unknown as Array<{ app: string; routes: unknown; recommended: unknown }>) {
-    if (a.app === "onedrive") {
+    if (AI_ONLY.includes(a.app)) {
       assert.ok(Array.isArray(a.routes) && a.routes.every((r) => r.kind === "ai" && r.state === "off"));
       continue;
     }
@@ -95,7 +98,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 // ── (#4970 길) 앱마다 길 구성 — 사양 표 1 ──
 {
   const want: Record<string, string[]> = {
-    slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app", "ai"], onedrive: ["ai"],
+    slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app", "ai"], onedrive: ["ai"], dropbox: ["ai"],
     github: ["app"], gitlab: ["token"], clickup: ["token"], figma: ["token"], zotero: ["token"],
   };
   //  (#5999 결정 6) 구성원 토큰 길(app · token)은 한 사람에게 하나만 보인다 — 깃허브는 둘을 가졌지만 보이는 것은 앞선 하나다.
@@ -359,6 +362,51 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     assert.ok(blocked.routes.filter(r => r.kind === "ai").every(r => r.state === "off"));
   }
 
+  //  (#6546) 드롭박스 — 원드라이브와 같은 «연결 전용» 앱이다. 라이블리 앱 길 · 수집기가 없고, Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱에 연결만 한다.
+  //   엣지 표: DB1 표의 줄(이름 · 앱 등록 불요 · 길 칸) · DB2 프로브는 모두 거짓 · DB3 Claude 기록 «Dropbox» connected → Claude 길 connected(대소문자 무시) ·
+  //   DB4 ChatGPT 기록 «Dropbox» connected → ChatGPT 길 connected · DB5 ChatGPT 설치 주소는 잰 적이 없어 길에 싣지 않는다 ·
+  //   DB6 두 길 모두 connection_only · 어떤 기록이어도 collecting 이 아니다 · DB7 다른 앱의 기록(Microsoft 365 · SharePoint)으로 연결됨이 되지 않는다 ·
+  //   DB8 관리자가 막으면 두 길 모두 off · DB9 아무것도 연결 전이면 두 길 모두 connect
+  {
+    const db = CONNECT_APPS.find((a) => a.app === "dropbox");
+    assert.ok(db, "DB1 서버 연결 표에 드롭박스가 없다");
+    assert.deepEqual({ label: db!.label, needsApp: db!.needsApp, registerBy: db!.registerBy, routes: db!.routes },
+      { label: "드롭박스", needsApp: false, registerBy: "admin", routes: { aiApp: "dropbox", chatgptApp: "dropbox", connectionOnly: true } }, "DB1 표의 줄");
+    assert.equal(CONNECT_APPS.findIndex((a) => a.app === "dropbox"), CONNECT_APPS.findIndex((a) => a.app === "onedrive") + 1, "DB1 원드라이브 바로 뒤");
+    assert.deepEqual(await db!.probe({ userId: "__dropbox__" } as never), { app_ready: false, me_connected: false, collecting: false }, "DB2 라이블리 앱 자격 · 수집기를 보지 않는다");
+    //  DB3 — aiStatusOf 는 커넥터 이름 표(connectorOfApp)에 없는 앱 키를 그 키 그대로 찾는다: «dropbox» 와 Claude 의 «Dropbox» 가 대소문자 무시로 맞는다.
+    assert.equal(aiStatusOf(aiStatusByName([{ app: "Dropbox", status: "connected" }]), "dropbox"), "connected", "★ DB3 Claude 기록의 Dropbox 를 찾지 못한다");
+    assert.equal(aiStatusOf(aiStatusByName([{ app: " DROPBOX ", status: "needs-auth" }]), "dropbox"), "needs-auth", "DB3 대소문자 · 공백을 접는다");
+    const claudeDb = decideRoutes(routeFactsOf(db!, p, { ...base, aiMine: aiStatusByName([{ app: "Dropbox", status: "connected" }]), chatgpt: on([]) }));
+    assert.deepEqual(claudeDb.routes.map((r) => `${r.provider ?? "claude"}:${r.state}`), ["claude:connected", "chatgpt:connect"], "★ DB3 Claude 의 Dropbox 연결이 Claude 길에 닿지 않는다");
+    assert.equal(claudeDb.routes[claudeDb.recommended]!.provider, undefined, "DB3 이어진 길(Claude)을 권한다");
+    const gptDb = decideRoutes(routeFactsOf(db!, p, { ...base, aiMine: aiStatusByName([]), chatgpt: on([{ app: "Dropbox", status: "connected" }]) }));
+    assert.deepEqual(gptDb.routes.map((r) => `${r.provider ?? "claude"}:${r.state}`), ["claude:connect", "chatgpt:connected"], "★ DB4 ChatGPT 의 Dropbox 연결이 ChatGPT 길에 닿지 않는다");
+    assert.equal(gptDb.routes[gptDb.recommended]!.provider, "chatgpt", "DB4 이어진 길(ChatGPT)을 권한다");
+    //  DB5 — chatgpt-apps 표의 Dropbox 줄에는 installUrl 이 없다(잰 적 없음 — 지어내지 않는다). 길에 주소 칸이 없으면 화면은 null 로 다룬다.
+    assert.equal(chatgptWorkAppOfKey("dropbox")?.installUrl, undefined, "DB5 Dropbox 의 ChatGPT 설치 주소는 잰 적이 없다");
+    for (const d of [claudeDb, gptDb]) {
+      const g = d.routes.find((r) => r.provider === "chatgpt")!;
+      assert.equal(g.ai_connect_url ?? null, null, "★ DB5 잰 적 없는 설치 주소가 길에 실렸다");
+      assert.equal(g.ai_app, "dropbox");
+    }
+    //  DB6 — 연결 전용: 어떤 기록 · 로그인이어도 수집 중이 아니다.
+    for (const st of ["connected", "needs-auth", "failed"] as const) for (const login of [null, false, true]) {
+      const d = decideRoutes(routeFactsOf(db!, { app_ready: true, me_connected: true, collecting: true },
+        { ...base, aiLogin: login, aiMine: aiStatusByName([{ app: "Dropbox", status: st }]), chatgpt: on([{ app: "Dropbox", status: st }], login) }));
+      assert.ok(d.routes.length === 2 && d.routes.every((r) => r.kind === "ai" && r.connection_only === true), `DB6 ${st}/${login} 두 길 모두 연결 전용`);
+      assert.ok(d.routes.every((r) => r.state !== "collecting"), `★ DB6 ${st}/${login} 연결 전용 앱이 «모으는 중» 이 됐다`);
+    }
+    //  DB7 — 원드라이브의 연결 증명(Microsoft 365 · SharePoint)을 빌려 쓰지 않는다.
+    const msOnly = decideRoutes(routeFactsOf(db!, p, { ...base, aiMine: aiStatusByName([{ app: "Microsoft 365", status: "connected" }]),
+      chatgpt: on([{ app: "Microsoft SharePoint", status: "connected" }, { app: "Box", status: "connected" }]) }));
+    assert.deepEqual(msOnly.routes.map((r) => r.state), ["connect", "connect"], "★ DB7 다른 앱의 연결로 드롭박스가 연결됨이 됐다");
+    //  DB8 · DB9
+    assert.deepEqual(decideRoutes(routeFactsOf(db!, p, { ...base, aiPolicy: "blocked", chatgpt: on([{ app: "Dropbox", status: "connected" }]) })).routes.map((r) => `${r.state}/${r.off_reason}`),
+      ["off/blocked", "off/blocked"], "DB8 관리자가 막으면 두 길 모두 off");
+    assert.deepEqual(decideRoutes(routeFactsOf(db!, p, { ...base, aiMine: aiStatusByName([]), chatgpt: on([]) })).routes.map((r) => r.state), ["connect", "connect"], "DB9 연결 전");
+  }
+
   // H2
   const fresh = routesOf(gg, on([]));
   const url = chatgptWorkAppOfKey("gmail")!.installUrl!;
@@ -410,10 +458,13 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   for (const e of ["timeout", "external-policy", "probe-output", "no-cli", "unconfirmed-empty", null]) assert.equal(chatgptLoginOf({ ok: false, error: e }), null, `H6 ${e} 는 로그인 탓이 아니다`);
 
   // H7
-  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.chatgptApp).map((a) => `${a.app}:${a.routes.chatgptApp}`), ["google:gmail", "outlook:outlookmail", "onedrive:sharepoint"], "H7 ChatGPT 지원 앱");
+  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.chatgptApp).map((a) => `${a.app}:${a.routes.chatgptApp}`), ["google:gmail", "outlook:outlookmail", "onedrive:sharepoint", "dropbox:dropbox"], "H7 ChatGPT 지원 앱");
+  //  (#6546) 설치 주소는 잰 앱에만 있다(chatgpt-apps 머리말 — 지어내지 않는다). 드롭박스는 잰 적이 없어 비어 있고, 스킬이 ChatGPT 의 앱 메뉴에서 이름으로 찾는다.
+  const UNMEASURED_URL = new Set(["dropbox"]);
   for (const a of CONNECT_APPS.filter((x) => x.routes.chatgptApp)) {
     const w = chatgptWorkAppOfKey(a.routes.chatgptApp!);
     assert.ok(w, `H7 ${a.app}: 길을 여는 앱 키가 업무 앱 표에 없다 — 기록의 이름을 못 찾는다`);
+    if (UNMEASURED_URL.has(a.app)) { assert.equal(w!.installUrl, undefined, `H7 ${a.app}: 잰 적 없는 설치 주소가 표에 있다`); continue; }
     assert.match(w!.installUrl ?? "", /^https:\/\/chatgpt\.com\/apps\/[a-z0-9-]+\/[A-Za-z0-9_]+$/, `H7 ${a.app}: 화면 주소가 실측 꼴이 아니다`);
   }
   //  화면 주소의 끝은 그 앱의 id 다(실측 꼴) — 다른 앱의 주소를 잘못 붙여 넣지 않았다.
@@ -421,7 +472,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(chatgptWorkAppOfKey("GMAIL")!.name, "Gmail");
   assert.equal(chatgptWorkAppOfKey(""), null);
   assert.equal(chatgptWorkAppOfKey("constructor"), null, "표의 키가 아닌 글자");
-  ok("H1~H7 ChatGPT 길 — 꺼지면 종전과 같다 · 켜지면 구글·아웃룩·원드라이브에 표시 · 기록 → 상태 · 로그인 → 먼저 할 일 · 다른 앱과 권하는 길은 그대로");
+  ok("H1~H7 · DB1~DB9 ChatGPT 길 — 꺼지면 종전과 같다 · 켜지면 구글·아웃룩·원드라이브·드롭박스에 표시 · 기록 → 상태 · 로그인 → 먼저 할 일 · 다른 앱과 권하는 길은 그대로");
 }
 
 // ── (#5999 · 2026-12-14) 본인이 끈 `ai` 길 — 사실 옮기기 · 앱 키 대응 한 곳 · 도구의 문(DB 없이 닿는 갈래) ──
@@ -471,7 +522,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     assert.equal(a.routes.chatgptApp, AI_ROUTE_APPS[a.app]?.chatgpt, `J4 ${a.app}: ChatGPT 길의 앱 키가 대응 표와 다르다`);
   }
   for (const app of Object.keys(AI_ROUTE_APPS)) assert.ok(CONNECT_APPS.some((a) => a.app === app), `J4 ${app}: 대응 표에만 있고 길을 내는 앱이 없다`);
-  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.aiApp).map((a) => `${a.app}:${a.routes.aiApp}`), ["slack:slack", "notion:notion", "google:gmail", "outlook:outlook", "onedrive:onedrive"], "J4 Claude 길을 내는 앱은 종전 그대로");
+  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.aiApp).map((a) => `${a.app}:${a.routes.aiApp}`), ["slack:slack", "notion:notion", "google:gmail", "outlook:outlook", "onedrive:onedrive", "dropbox:dropbox"], "J4 Claude 길을 내는 앱(#6546 드롭박스를 더했다)");
 
   // J5
   const cap = registry.get("me_connect_route_set");

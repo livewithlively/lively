@@ -716,6 +716,44 @@ try {
       r3.code !== 0 && readFileSync(join(h.home, ".lively", "token"), "utf8").trim() === OLD_TOKEN, `code=${r3.code}`);
   }
 
+  // ⑱-d **#6535 — 로그아웃 뒤(토큰 · 노드 없이 gateway-url 한 줄만 남은 PC) 앱이 자기 로그인으로 CLI 를 다른 워크스페이스에 잇는다.**
+  //   데스크톱 앱(desktop/main cli-login.mjs)은 이 PC 를 «연결 없음» 으로 보고 `login --gateway <지금 워크스페이스> --use-env-token` 을 부른 뒤
+  //   업데이트한다. 그 판단은 CLI 가 이 상태에서 그 로그인을 받아 준다는 전제 위에 있다 — 여기서 진짜 CLI 로 못박는다.
+  //   단언은 부작용으로: 파일(gateway-url · token)이 새 곳으로 바뀌었나 · 키트를 그 로그인으로 받았나(/install 요청 수) · 종료코드.
+  //   대조: 같은 상태에서 로그인 없이 `update` 를 부르면 CLI 는 «먼저 `lively login`» 으로 죽는다(앱이 예전에 화면에 그대로 띄운 글) —
+  //   앱이 그 전에 로그인을 맞춰야 하는 까닭이다. 그리고 노드가 남아 있으면(살아 있는 연결) 다른 곳으로의 로그인을 CLI 가 거절한다 —
+  //   앱이 그 판을 «elsewhere» 로 건드리지 않는 까닭이다.
+  {
+    const h = newHome("h-6535-relogin");
+    const lv = join(h.home, ".lively");
+    const OLD_WS = "http://127.0.0.1:1";                                     // 로그아웃 전에 매였던 곳(지금은 닿지 않는다)
+    await lively(h, ["login", "--gateway", GW, "--token", TOKEN]);           // 처음 설정과 같은 판을 만든 뒤
+    rmSync(join(lv, "token"));                                               // 로그아웃이 남기는 모양으로 — 토큰 · 노드 없음, gateway-url 은 옛 곳
+    writeFileSync(join(lv, "gateway-url"), OLD_WS + "\n");
+    const dead = await lively(h, ["update", "--json-events"], { expectFail: true });
+    check("⑱-d #6535 — 로그아웃 뒤 로그인 없이 update 하면 CLI 는 «lively login» 으로 죽는다(앱이 먼저 로그인을 맞춰야 하는 까닭)",
+      dead.code !== 0 && /lively login/.test(dead.out + dead.err), `code=${dead.code} out=${(dead.out + dead.err).slice(0, 200)}`);
+    const hits0 = serving.installHits;
+    const r = await lively(h, ["login", "--gateway", GW, "--use-env-token", "--json-events"], { env: { LIVELY_TOKEN: TOKEN } });
+    const gwNow = readFileSync(join(lv, "gateway-url"), "utf8").trim();
+    const tokNow = existsSync(join(lv, "token")) ? readFileSync(join(lv, "token"), "utf8").trim() : "";   // 거절됐으면 없다 — 던지지 않고 FAIL 로 남긴다
+    check("⑱-d #6535 — gateway-url 한 줄만 남은 PC 는 다른 워크스페이스로의 앱 로그인(--use-env-token)을 받는다",
+      r.code === 0 && gwNow === GW && tokNow === TOKEN, `code=${r.code} gw=${gwNow} err=${r.err.slice(0, 200)}`);
+    const up = await lively(h, ["update", "--json-events"]);
+    check("⑱-d #6535 — 앱이 로그인을 맞춘 뒤의 update 는 그 로그인으로 키트를 받는다",
+      up.code === 0 && serving.installHits > hits0 && !/lively login/.test(up.out + up.err), `code=${up.code} hits=${serving.installHits - hits0} err=${up.err.slice(0, 200)}`);
+    //  노드 접속정보가 남은 PC(살아 있는 연결)는 다른 곳으로의 로그인을 거절한다 — 앱은 이 판을 건드리지 않는다(elsewhere).
+    const h2 = newHome("h-6535-node-elsewhere");
+    const lv2 = join(h2.home, ".lively");
+    mkdirSync(lv2, { recursive: true });
+    writeFileSync(join(lv2, "gateway-url"), OLD_WS + "\n");
+    writeFileSync(join(lv2, "node-agent.env"), `LIVELY_GATEWAY_URL=${OLD_WS}\nLIVELY_NODE_ID=e2e\n`);
+    const r2 = await lively(h2, ["login", "--gateway", GW, "--use-env-token", "--json-events"], { env: { LIVELY_TOKEN: TOKEN }, expectFail: true });
+    check("⑱-d #6535 — 노드가 다른 곳에 매인 PC 는 다른 워크스페이스로의 로그인을 CLI 가 거절한다(앱의 elsewhere 와 같은 선)",
+      r2.code !== 0 && readFileSync(join(lv2, "gateway-url"), "utf8").trim() === OLD_WS && !existsSync(join(lv2, "token")),
+      `code=${r2.code} err=${r2.err.slice(0, 200)}`);
+  }
+
   // ⑱-b **#2617 — 게이트웨이 주소도 파일이 SoT.** 바로 위 ⑱(#916)이 token() 에 적용한 판정의 **나머지 절반**이다.
   //   env 는 override 가 아니라 '파일의 캐시'다(셸 rc 가 로그인 시각의 값을 export 하고, 라이블리 세션은 tmux
   //   pane 이라 **서버가 처음 뜬 시점의 환경**을 물려받는다). 그래서 env-우선과 파일-우선이 갈리는 경우가

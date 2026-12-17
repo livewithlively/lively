@@ -12,6 +12,7 @@
 //   S4 자료: «%» 는 글자 그대로(종전엔 와일드카드라 태그가 든 자료가 전부 맞았다)
 //   S5 자료: 낱말 AND — 떨어져 있어도 둘 다 들어 있으면 맞는다(종전엔 붙은 구절만)
 //   S6 자료: 제목에 낱말이 든 것이 먼저(종전엔 시각 순뿐)
+//   S6b~e 자료 목록+총계 한 번에(listSourcesPage): total = countSources · 페이지마다 다음 행·같은 총계 · 끝을 지난 offset 은 빈 목록에 맞는 총계 · 0건은 총계 0
 //   S7 프로젝트: 휴지통 프로젝트와 그 태스크·서브태스크는 grep·count 어디에도 안 나온다(plain 이든 아니든)
 //   S8 프로젝트 행: archived(뿌리 기준)·draft·parent_name 이 실린다
 //   S9 프로젝트 grep: 이름에 낱말이 든 옛 프로젝트가 본문만 스친 새 프로젝트보다 먼저
@@ -87,6 +88,31 @@ try {
     chk("S5 자료: 떨어진 두 낱말도 AND 로 맞는다", split.includes(sSplit), JSON.stringify(split));
     const order = (await ss.listSources({ q: `회의록 ${TAG}`, limit: 5 })).map((r) => Number(r.id));
     chk("S6 자료: 제목에 든 것이 본문만 스친 새 로그보다 먼저", order[0] === sTitle && order.includes(sBody), JSON.stringify(order));
+  }
+
+  // ── S6b~S6e 자료 목록·총계 한 번에(listSourcesPage) — total 은 countSources 와 같고, 페이지를 넘겨도 순서·총계가 흔들리지 않는다 ──
+  const sAbody = await mkS(TAG + "_abody", `공지 ${TAG}`, `안내 문구가 본문에만 ${TAG}`, "2026-10-15T00:00:00Z");
+  {
+    const f = { q: `안내 ${TAG}` };
+    const want = [sNo, sPct, sAbody];   // 제목에 든 것(새 것 먼저) 다음에 본문만 스친 것 — 본문 쪽이 가장 새것이어도
+    const all = await ss.listSourcesPage({ ...f, limit: 10 });
+    const n = await ss.countSources(f);
+    chk("S6b 목록 total = countSources · 순서 = 제목 먼저, 그 안은 시각 역순",
+      all.total === n && n === 3 && JSON.stringify(all.entries.map((r) => Number(r.id))) === JSON.stringify(want),
+      `total=${all.total} count=${n} ids=${JSON.stringify(all.entries.map((r) => Number(r.id)))} want=${JSON.stringify(want)}`);
+    chk("S6b' 행에 내부 총계 열(_total)이 실리지 않는다", all.entries.every((r) => !("_total" in r)), JSON.stringify(Object.keys(all.entries[0] ?? {})));
+    const pages = [];
+    for (let offset = 0; offset < 3; offset++) pages.push(await ss.listSourcesPage({ ...f, limit: 1, offset }));
+    const pIds = pages.map((p) => p.entries.map((r) => Number(r.id)));
+    chk("S6c limit 1 로 넘기면 페이지마다 다음 행 · 총계는 매 페이지 같다",
+      JSON.stringify(pIds) === JSON.stringify(want.map((id) => [id])) && pages.every((p) => p.total === 3),
+      `pages=${JSON.stringify(pIds)} totals=${JSON.stringify(pages.map((p) => p.total))}`);
+    for (const offset of [3, 50]) {
+      const past = await ss.listSourcesPage({ ...f, limit: 1, offset });
+      chk(`S6d 끝을 지난 offset(${offset}) = 빈 목록 + 맞는 총계`, past.entries.length === 0 && past.total === 3, JSON.stringify(past));
+    }
+    const none = await ss.listSourcesPage({ q: `없는낱말 ${TAG}` });
+    chk("S6e 맞는 게 없으면(offset 0) 빈 목록 + 총계 0", none.entries.length === 0 && none.total === 0, JSON.stringify(none));
   }
 
   // ── S7·S8·S9 프로젝트 ──

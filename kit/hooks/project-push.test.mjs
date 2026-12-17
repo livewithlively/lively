@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
+import { sandboxEnv } from "../testlib/os-sandbox.mjs";
 
 const HOOK = path.join(fileURLToPath(import.meta.url), "..", "examples", "project-push.org-hook.mjs");
 const PROJECT_ID = 905;
@@ -81,6 +81,7 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), "lively-push-"));
+const HOOK_TMP = path.join(root, ".hook-tmp");
 async function mkProj(name, marker, files = {}, ledger = null) {
   const dir = path.join(root, name);
   await fsp.mkdir(path.join(dir, ".lively"), { recursive: true });
@@ -112,7 +113,7 @@ async function runHook(dir, hookTimeoutMs = null, extra = null) {
   const c = spawn(process.execPath, [HOOK], {
     cwd: dir,
     env: {
-      ...process.env, ...offlineLivelyEnv(), LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: BASE, LIVELY_HOME: dir,
+      ...process.env, ...sandboxEnv({ tmp: HOOK_TMP }), LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: BASE, LIVELY_HOME: dir,
       ...(hookTimeoutMs ? { LIVELY_HOOK_TIMEOUT_MS: String(hookTimeoutMs) } : {}),
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -546,6 +547,9 @@ try {
     assert.equal(upOf(dir).unopenable?.length, 1, "붙잡지 않아도 기록은 남는다");
     // 답을 판정하지 않는 판(PostToolUse)이 기록을 덮어도 **아직 서버에 없는 것은 이어 적는다** — 지우면 `lively status` 가 깨끗해 보인다.
     await fsp.writeFile(path.join(dir, "다음문서.md"), "다음 턴에 만든 문서");
+    // 느린 러너에서 직전 판의 훑기가 길면 자기제한이 걸려 PostToolUse 판이 기록을 다시 쓰지 않는다 — 상태 파일을 지워 자기제한 밖에서 돌린다.
+    const clearPushState = () => fsp.rm(path.join(HOOK_TMP, "lively-hooks"), { recursive: true, force: true });
+    await clearPushState();
     const out3 = await runHook(dir, null, { hook_event_name: "PostToolUse" });
     assert.ok(puts.some((x) => x.path === "다음문서.md"), "PostToolUse 판이 새 문서를 올리지 않았다(이 단언의 전제)");
     assert.deepEqual((upOf(dir).unopenable || []).map((x) => x.path), ["소개 영상.mp4"], "🔴 PostToolUse 판이 «서버에 없는 파일» 기록을 지웠다");
@@ -553,6 +557,7 @@ try {
     // 풀리면(파일이 없어지면) 기록에서도 빠진다.
     await fsp.rm(big);
     await fsp.writeFile(path.join(dir, "그다음문서.md"), "또 만든 문서");
+    await clearPushState();
     await runHook(dir, null, { hook_event_name: "PostToolUse" });
     assert.deepEqual(upOf(dir).unopenable, [], "로컬에서 없어진 파일이 기록에 남았다");
     ok("🔴 답에 적힌 파일이 25MiB 초과 → decision:block(경로 · 까닭) + 기록 · stop_hook_active 면 안 붙잡음 · 다른 판이 기록을 지우지 않음");

@@ -17,7 +17,7 @@ import { coverAppGate, planAppGate, startAppGate } from './app-gate.js';   // #5
 import { maybeOpenSetupFilm } from './setup-film.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { readCentralLogin } from './central-login.js';   // #6237 — 가져오기의 중앙 컴퓨터 로그인 자리(?login=&back=)
-import { mountConnectBrowser } from './connect-browser.js';
+import { mountConnectBrowser, resetConnectTabs } from './connect-browser.js';
 import { onTabEvent, tabsOfSession } from './browser-tabs.js';
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
@@ -90,6 +90,7 @@ import { takeCreated } from './created-cache.js';
 import { canForkSess } from './ctx-shell.js';   // #4135 — 세션 복제 가능 판정(우클릭 메뉴와 한 벌)
 import { forkOthers, openForkPopover } from './session-fork.js';
 import { refreshNodes, runNodes, runPrefs } from './run-picker.js';
+import { computerLabel } from '../lib/node-platform.js';   // 곁칸 머리의 «도는 컴퓨터» 도 id 가 아니라 컴퓨터 이름으로
 import { openMeModal, type MeModalOpts } from './me-modal.js';   // #1898 — 클래식에서 올라온 부팅이 [화면] 자리를 되연다
 import { bindOmniKey, omniOpen, setOmniHooks } from './omni.js';
 import { omniKeyHint } from '../lib/omni-chord.js';   // #5807 맨 윗줄 맨 왼쪽 단추가 검색일 때의 단축키 이름 — 검색칸 · 레일 [검색] 칸과 같은 이름
@@ -1423,8 +1424,10 @@ function hubDrive(): HubDrive | null {
     start: async (text, o) => {
       const r = await openConnectRun({ text, ...o });
       if (r.ai && r.execution) opened = { id: r.sessionId, ...r.execution };
-      return r.ai ? { ai: true, sessionId: r.sessionId } : { ai: false };
+      return r.ai ? { ai: true, sessionId: r.sessionId, created: r.created, canceledAsks: r.canceledAsks } : { ai: false };
     },
+    //  (2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») 다른 앱을 맡기기 전에 도우미 탭에 남은 앞 일의 화면을 걷는다.
+    reset: (sid, since) => resetConnectTabs(sid, since),
     execution: (sid) => {
       if (opened?.id === sid) return opened;
       const s = findSess(sid);
@@ -3699,7 +3702,7 @@ function drawAsideSession(tab: ShellTab, s: Sess | null): TimelineHandle | null 
     el('span', { class: 'v2-dot ' + dotCls(s.stateKey), 'aria-hidden': 'true' }), stateText(s.stateLabel, factsWas(host, s)),
     el('span', { class: 'sep', text: '·' }), s.projectId ? el('a', { href: '#/p/' + s.projectId, text: projName(data, s.projectId) }) : el('span', { text: looseName }),
     raw.harness ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'mono', text: String(raw.harness) })] : null,
-    s.node ? [el('span', { class: 'sep', text: '·' }), el('span', { text: String(s.node) })] : null,
+    s.node ? [el('span', { class: 'sep', text: '·' }), el('span', { text: computerLabel(String(s.node), raw.node && typeof raw.node === 'object' ? raw.node.name : null) })] : null,
     !s.owned && (raw.owner_name || raw.owner) ? [el('span', { class: 'sep', text: '·' }), el('span', { text: String(raw.owner_name || raw.owner) })] : null);
   if (host.__trail && host.__trail.id === s.id && host.__trail.w.root.isConnected) { host.__trail.w.setMeta(factsEl); paintAsidePanes(host); return host.__trail.w; }
   dropTabGuest(tab);             // 우패널을 통째로 다시 세운다 — 이 탭의 미리보기도 함께 물러난다(팝아웃 세션 창 · 셸 탭은 위에서 돌아갔다). 고정 문서는 남는다

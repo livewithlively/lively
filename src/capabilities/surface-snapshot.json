@@ -1634,7 +1634,27 @@
   "rest": [
    "POST /api/ui/me/connect/open"
   ],
-  "input_hash": "f46738b51c02cc84"
+  "input_hash": "1d1028694781b58c"
+ },
+ {
+  "name": "session_connect_step",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/connect/step"
+  ],
+  "input_hash": "59c9a9bbdcd0254a"
+ },
+ {
+  "name": "me_connect_turn",
+  "scope": null,
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/me/connect/turn"
+  ],
+  "input_hash": "5682f08259306b72"
  },
  {
   "name": "me_connect_close",

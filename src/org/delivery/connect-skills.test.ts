@@ -329,7 +329,14 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.doesNotMatch(md("git.md"), /그 앱 스킬의 개인 토큰 절차\(`browser_capture_secret/, "★ S10e git HTTPS 를 수집용 토큰으로 푼다(git 받아오기에 안 쓰인다)");
   const common = md("_common.md");
   assert.match(common, /\*\*로그인 화면에서 먼저 부르지 않는다\*\*/, "★ S10f capture 를 로그인 화면에서 먼저 불러 암호 관리 넣기가 막힌다");
-  assert.match(common, /`declined: true` 면 사람이 \[못 해요\]를 눌렀다/, "S10f [못 해요]에 할 일이 없다");
+  assert.match(common, /`declined: true` 면 사람이 \[못 해요\]를 누르고 무엇이 막혔는지 골랐다/, "S10f [못 해요]에 할 일이 없다");
+  //  (#6509 · 상민 2026-12-17 «못해요 누르니까 유저가 무슨 문제 겪는지 확인도 안 하고 그냥 끝내버리는 게 맞냐») 까닭마다 할 일 ·
+  //   까닭이 없으면 먼저 묻기 · 건너뛸 때는 한 줄로 끝내고 다음 일을 사람에게 떠넘기지 않기(다음 앱은 가져오기 화면이 이어 맡긴다)
+  for (const r of ["later", "forgot", "no_account", "broken", "other"]) assert.match(common, new RegExp("     - `" + r + "`\\("), `★ S10f [못 해요] 까닭 ${r} 에 할 일이 없다`);
+  assert.match(common, /`reason` 이 없으면 무엇이 막혔는지부터 `session_ask_choice` 로 묻는다/, "★ S10f 까닭 없는 [못 해요] 를 묻지도 않고 끝낸다");
+  assert.match(common, /`later`\(다음에 할게요\): 묻지 않는다/, "S10f «다음에 할게요» 에 또 묻는다");
+  assert.match(common, /다음 앱은 가져오기 화면이 저절로 이어서 맡긴다/, "★ S10f 건너뛴 뒤 사람에게 다음 일을 떠넘긴다(차례가 멈춘다)");
+  assert.match(common, /`no_account`\(계정이 없어요\): 계정을 대신 만들지 않는다/, "S10f 계정 없음에 AI 가 가입을 대신한다");
   assert.match(common, /«\[완료\]를 눌렀어요 — …» 라는 말이 들어오면 사람이 넘긴 일을 마친 것이다/, "S10f 화면이 넣은 깨우는 말에 할 일이 없다");
   //  S10g 공통 «지키는 것» 6 — 브라우저가 없을 때 토큰 · 키는 [가져오기] 화면 칸이 먼저, 대화는 사람이 원할 때만(경고 뒤)
   for (const [f, pane] of [["clickup.md", "clickup"], ["figma.md", "figma"], ["gitlab.md", "gitlab"], ["zotero.md", "zotero"], ["github.md", "github"]] as const) {
@@ -734,6 +741,117 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
     assert.ok(src.indexOf("me_connect_route_set") < src.indexOf("켜면 도구가 `warning` 을 돌려준다"), `M6 ${k}: 알리라는 말이 켜는 도구 뒤에 있다`);
   }
   ok("M1~M6 본인이 꺼 둔 ai 길 — off_reason 을 가르는 스킬마다 member 갈래 · 대신 켜지 않는다 · 켜는 도구 · 켠 뒤 알린다");
+}
+
+// ── S15 (상민 2026-12-17 «PostgreSQL 에서 여기서 멈출게요 눌렀는데 도우미가 끝나 버림 · 뒤에 앱 많이 남았는데» · «선택지는 항상 사람에게 표시») ──
+//  가져오기가 맡긴 연결의 턴은 셋 중 하나로만 끝낸다 — 요청 카드 · 로그인 넘김 · session_connect_step(done/skipped).
+//  S15a ★ 공통 규칙에 그 절이 있고 세 갈래 · 도구 이름 · «이 앱은 건너뛰고 다음 앱으로» · 짧은 글도 카드(allow_other)를 말한다
+//  S15b ★ [못 해요] · 막힘(7) · 권한(7) · 나중(8) · 연결 뒤(done)가 그 도구로 이어진다
+//  S15c ★ DB — 직접 운영하는 서버의 접속 정보를 대화로 묻지 않고 카드로 받는다 · 닿지 못할 때 «멈춘다» 대신 «건너뛰기» 카드 · skipped
+//  S15d 스킬이 부르라는 도구가 MCP 로 등록돼 있다(session_connect_step) · 앱 맥락에서는 막혀 있다
+{
+  const common = fs.readFileSync(path.join(SRC_DIR, "_common.md"), "utf8");
+  const at = common.indexOf("### 가져오기가 맡긴 연결의 끝");
+  assert.ok(at >= 0 && at < common.indexOf("### 지키는 것"), "★ S15a 공통 규칙에 «가져오기가 맡긴 연결의 끝» 절이 없다 — 도우미가 말로만 멈추고 끝낸다");
+  const sec = common.slice(at, common.indexOf("### 지키는 것"));
+  assert.match(sec, /턴을 끝낼 수 있는 때는 셋뿐이다/);
+  assert.match(sec, /요청 카드를 걸고 끝낸다[^\n]*`session_ask_choice`[^\n]*`allow_other:true`[^\n]*`session_ask_secret`[^\n]*`session_ask_upload`/, "★ S15a 묻는 길(카드 셋)이 없다");
+  assert.match(sec, /`browser_handoff` 로 \[완료\]를 기다린다/);
+  assert.match(sec, /`session_connect_step` 으로 알린다[^\n]*outcome:"done"[^\n]*outcome:"skipped", why:/, "★ S15a 이 앱을 끝내는 신호가 없다");
+  assert.match(sec, /남은 다음 앱을 곧바로 맡긴다/);
+  assert.match(sec, /«이 앱은 건너뛰고 다음 앱으로» 로 쓴다[^\n]*«여기서 멈출게요»/, "★ S15a «여기서 멈출게요» 같은 차례 전체 멈춤 선택지를 막지 않는다");
+  assert.match(sec, /턴 끝 훅이 한 번 붙들고/, "S15a 훅이 붙든다는 사실");
+  assert.match(common, /\*\*고를 것만이 아니라 알려 줄 것도 카드로 받는다\.\*\*[^\n]*«직접 적기»\(`allow_other:true`\)/, "★ S15a 짧은 글을 대화로 묻는 길이 남았다");
+  // S15b
+  assert.match(sec, /\[못 해요\]를 눌렀거나[^\n]*outcome:"skipped"/, "★ S15b [못 해요] 뒤에 칸을 끝내지 않는다");
+  assert.match(common, /7\. \*\*막히면 두 번까지\.\*\*[^\n]*«멈춘다» 는 이 앱을 건너뛴다는 뜻이다/, "S15b 막힘 뒤에 칸을 끝내지 않는다");
+  assert.match(common, /다음 앱으로 넘어가는 것은 `session_connect_step \{ outcome:"skipped" \}` 다/, "S15b 권한이 막힐 때");
+  assert.match(common, /8\. \*\*«나중에 할게요»는 다시 꺼내지 않는다\.\*\*[^\n]*이어서 `session_connect_step \{ outcome:"skipped" \}`/, "S15b 나중에 할게요");
+  assert.match(common, /1\. \*\*첫 수집을 확인한다\.\*\*[^\n]*`session_connect_step \{ outcome:"done" \}` 을 부른다/, "S15b 연결을 마친 뒤 done 이 없다");
+  // S15c
+  const db = fs.readFileSync(path.join(SRC_DIR, "db.md"), "utf8");
+  assert.doesNotMatch(db, /호스트 · 포트 · 데이터베이스 · 사용자 이름을 한 번에 묻는다/, "★ S15c 직접 운영 서버의 접속 정보를 대화로 묻던 줄이 남았다(MySQL 실측)");
+  assert.match(db, /직접 운영하는 PostgreSQL · MySQL: 볼 화면이 없다 — 접속 주소 한 줄을 \*\*요청 카드로\*\* 받는다/, "★ S15c 직접 운영 서버의 접속 주소를 카드로 받지 않는다");
+  assert.match(db, /session_ask_choice \{ question:"<서비스> 접속 주소를 알려 주세요\(비밀번호는 빼고요\)"[^\n]*allow_other:true \}/);
+  assert.doesNotMatch(db, /Publicly accessible» 이 No 면 라이블리 클라우드가 닿지 못한다 — 그 사실을 말하고 멈춘다/, "★ S15c RDS 가 닿지 못할 때 «멈춘다» 가 남았다(PostgreSQL 실측)");
+  const unreach = db.split("\n").find((l) => l.startsWith("- **닿지 못할 때**")) ?? "";
+  assert.ok(unreach, "★ S15c «닿지 못할 때» 갈래가 없다");
+  assert.match(unreach, /«이 앱은 건너뛰고 다음 앱으로»\(id `skip`\)/);
+  assert.match(unreach, /`session_connect_step \{ outcome:"skipped", why \}`/);
+  assert.match(unreach, /«여기서 멈출게요» 같은 선택지를 쓰지 않는다/);
+  assert.doesNotMatch(db, /그대로 전하고 멈춘다/, "S15c 사설 주소에서 «멈춘다» 가 남았다");
+  // S15d
+  const tool = registry.get("session_connect_step");
+  assert.ok(tool?.expose.mcp, "★ S15d 스킬이 부르라는 session_connect_step 이 MCP 도구로 없다");
+  assert.equal(tool?.scope ?? null, null, "S15d 도우미(구성원)가 부를 수 있어야 한다(로그인만)");
+  ok("S15 가져오기가 맡긴 연결의 끝 — 카드로 묻고 · 이 앱을 끝내면 session_connect_step · DB 는 접속 주소를 카드로 · 닿지 못하면 건너뛰기");
+}
+
+// ── S16 (#6546) 드롭박스 연결 스킬 — 원드라이브와 같은 «연결 전용» 앱. Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱에 연결만 하고 확인하면 끝 ──
+//  엣지 표
+//   S16a 카탈로그 — 원드라이브 바로 뒤 · id · 원본 · 이름 · 한 줄 · 설명(트리거 둘) · 앱 스킬 목록에 든다
+//   S16b 본문 — «길 고르기» · «확인» 두 절 · Claude 는 liv-connect-claude 로 Dropbox 커넥터 · ChatGPT 는 liv-connect-chatgpt 로 Dropbox 앱 ·
+//         계정 선택 · 권한 허용은 browser_handoff · 팀 관리자가 막았거나 Claude 조직 관리자 허용이 필요하면 알리고 멈춘다 · 연결만 확인하고 끝
+//   S16c 본문에 마이크로소프트 말이 섞이지 않는다(드롭박스는 Microsoft 365 가 아니다) · 수집 도구를 부르라고 하지 않는다
+//   S16d 길 스킬 · 입구 — Claude 스킬 0절과 2절 3번 · ChatGPT 스킬 첫 문단과 0절 · 입구의 connection_only 줄에 드롭박스가 있다 ·
+//         Claude 스킬은 여전히 ChatGPT 를 한 줄에서만 말한다(S14f) · 드롭박스 문장에 Microsoft 365 를 섞지 않는다
+{
+  const ids = CONNECT_SKILL_SPECS.map((x) => x.id);
+  const spec = CONNECT_SKILL_SPECS.find((x) => x.id === "liv-connect-dropbox");
+  assert.ok(spec, "★ S16a 카탈로그에 liv-connect-dropbox 가 없다");
+  assert.equal(ids.indexOf("liv-connect-dropbox"), ids.indexOf("liv-connect-onedrive") + 1, "S16a 원드라이브 바로 뒤");
+  assert.deepEqual({ source: spec!.source, label: spec!.label, summary: spec!.summary, description: spec!.description }, {
+    source: "dropbox", label: "드롭박스 연결",
+    summary: "클로드나 챗지피티 계정에 드롭박스를 연결합니다.",
+    description: "드롭박스(Dropbox)를 Claude의 Dropbox 커넥터 또는 ChatGPT의 Dropbox 앱에 연결하고 상태를 확인한다. 트리거 «드롭박스 연결» / «Dropbox 연결».",
+  }, "S16a 카탈로그 줄");
+  assert.ok(!CONNECT_NON_APP_SKILLS.has("liv-connect-dropbox"), "S16a 앱 스킬이다");
+  const appSkills = CONNECT_SKILL_SPECS.filter((x) => /^liv-connect-/.test(x.id) && !CONNECT_NON_APP_SKILLS.has(x.id)).map((x) => x.id.slice("liv-connect-".length));
+  assert.deepEqual(appSkills, ["slack", "notion", "linear", "github", "gitlab", "google", "outlook", "onedrive", "dropbox", "clickup", "figma", "zotero"], "S16a 앱 스킬 12종");
+
+  // S16b
+  const src = fs.readFileSync(path.join(SRC_DIR, "dropbox.md"), "utf8");
+  assert.equal(CONNECT_SKILL_SOURCES.dropbox, src, "S16b 생성물이 원본과 같다(sync)");
+  assert.deepEqual(src.match(/^## .+$/gm), ["## 길 고르기", "## 확인"], "S16b 절은 «길 고르기» · «확인» 둘");
+  const pick = src.slice(src.indexOf("## 길 고르기"), src.indexOf("## 확인"));
+  const check = src.slice(src.indexOf("## 확인"));
+  assert.match(pick, /`org_connect_status` 의 `dropbox` 줄의 `routes`/, "S16b 서버의 드롭박스 줄을 읽는다");
+  assert.match(pick, /Claude는 `liv-connect-claude` 로 Claude의 Dropbox 커넥터를 연결한다/, "★ S16b Claude 길");
+  assert.match(pick, /ChatGPT는 `liv-connect-chatgpt` 로 ChatGPT의 Dropbox 앱을 연결한다/, "★ S16b ChatGPT 길");
+  assert.match(pick, /드롭박스 계정 선택과 권한 허용은 `browser_handoff` 로 사람에게 맡긴다/, "★ S16b 계정 선택 · 허용은 사람에게");
+  assert.match(pick, /드롭박스 팀 관리자가[^\n]*막았[^\n]*알리고 멈춘다/, "★ S16b 드롭박스 팀 관리자가 막았을 때");
+  assert.match(pick, /Claude 조직[^\n]*관리자[^\n]*허용[^\n]*알리고 멈춘다/, "★ S16b Claude 조직 관리자 허용이 필요할 때");
+  assert.match(check, /`member_ai_connectors_refresh`[^\n]*`org_connect_status` 의 같은 길이 `connected` 인지 확인한다/, "S16b 연결 확인");
+  assert.match(check, /연결만 확인했다고 알리고 끝낸다/, "★ S16b 연결 확인으로 끝낸다");
+  assert.match(check, /파일 접근[^\n]*따로 확인/, "S16b 파일 접근은 따로");
+  assert.match(check, /자동 수집, 자료 정리, 앱 등록을 시작하지 않는다/, "★ S16b 수집 · 자료 정리 · 앱 등록을 시작하지 않는다");
+  // S16c
+  assert.doesNotMatch(src, /Microsoft|마이크로소프트|SharePoint|셰어포인트|원드라이브/, "★ S16c 드롭박스 스킬에 마이크로소프트 말이 섞였다");
+  assert.doesNotMatch(src, /collect_claude_run|collect_units|org_collector_upsert|org_distiller/, "★ S16c 수집 · 증류 도구를 부르라고 한다");
+  assert.match(assembleConnectBody(spec!), /^# liv-connect-dropbox — 드롭박스 연결$/m, "S16b 제목");
+
+  // S16d
+  const claude = fs.readFileSync(path.join(SRC_DIR, "claude-connector.md"), "utf8");
+  const zero = claude.slice(claude.indexOf("## 0. 길 상태"), claude.indexOf("## 원칙"));
+  const dropLine = zero.split("\n").find((l) => /드롭박스/.test(l)) ?? "";
+  assert.match(dropLine, /\*\*드롭박스\*\*의 `connection_only:true` 길은 Dropbox 커넥터를 쓴다/, "★ S16d Claude 스킬 0절에 드롭박스 문단이 없다");
+  assert.doesNotMatch(dropLine, /Microsoft|마이크로소프트/, "★ S16d 드롭박스 문단에 Microsoft 365 가 섞였다");
+  assert.match(dropLine, /드롭박스 계정 선택과 권한 허용은 `browser_handoff` 로 사람에게 맡긴다/);
+  const attach = claude.slice(claude.indexOf("## 2. Claude 웹에서 커넥터 붙이기"), claude.indexOf("## 3. "));
+  assert.match(attach, /^3\. [^\n]*Microsoft 365는 계정 선택과 허용도 사람에게 넘긴다[^\n]*Dropbox는[^\n]*드롭박스 계정 선택과 허용도 사람에게 넘긴다/m, "★ S16d Claude 스킬 2절 3번에 드롭박스가 없다");
+  assert.equal(claude.split("\n").filter((l) => /chatgpt|ChatGPT/.test(l)).length, 1, "S16d Claude 스킬은 ChatGPT 를 한 줄에서만 말한다(S14f)");
+  const gpt = fs.readFileSync(path.join(SRC_DIR, "chatgpt-connector.md"), "utf8");
+  const lead = gpt.split("\n").find((l) => l.startsWith("이 사람의 **ChatGPT 계정에 앱(")) ?? "";
+  assert.match(lead, /앱\(지메일, 아웃룩 메일, 회사·학교 원드라이브, 드롭박스\)/, "★ S16d ChatGPT 스킬 첫 문단의 앱 목록에 드롭박스가 없다");
+  const gzero = gpt.slice(gpt.indexOf("## 0. 길 상태"), gpt.indexOf("## 원칙"));
+  const gDrop = gzero.split("\n").find((l) => /드롭박스/.test(l)) ?? "";
+  assert.match(gDrop, /드롭박스는 Dropbox\(`dropbox`\)로 확인한다/, "★ S16d ChatGPT 스킬 0절에 드롭박스가 없다");
+  assert.match(gDrop, /드롭박스 계정 선택과 권한 허용은 `browser_handoff` 로 사람에게 맡기고/);
+  assert.match(gDrop, /드롭박스 팀 관리자가[^\n]*막았으면 알리고 멈춘다/);
+  assert.doesNotMatch(gDrop, /Microsoft|마이크로소프트/, "★ S16d 드롭박스 문장에 마이크로소프트 말이 섞였다");
+  const router = fs.readFileSync(path.join(SRC_DIR, "_router.md"), "utf8");
+  assert.match(router, /^- 아웃룩·원드라이브·드롭박스의 `connection_only:true` 길은 지정한 제공자의 연결만 확인하고 끝낸다/m, "★ S16d 입구 스킬의 connection_only 줄에 드롭박스가 없다");
+  ok("S16 드롭박스 연결 스킬 — 카탈로그 · 길 고르기 · 확인 · 계정 선택은 사람에게 · 관리자가 막으면 멈춤 · 마이크로소프트 말 없음 · 길 스킬과 입구에 드롭박스");
 }
 
 console.log(`\n${pass} passed`);

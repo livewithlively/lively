@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
-import { dumpDom, findChrome, readOut } from './headless-chrome.mjs';
+import { BREATHE_URL, dumpDom, findChrome, readOut } from './headless-chrome.mjs';
 
 const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, '..');
 const chrome = findChrome();
@@ -43,6 +43,14 @@ async function scenario(fallback, rowCount) {
     ? {me:'reviewer',entries:[entry(previous,rowCount===1?['홈페이지 수정']:lines.slice(0,rowCount)),entry(today,['화면 검토','앱 확인','홈페이지 수정'])]}
     : {cycles:[],items:[],authors:[],line_ids:{}};
   window.fixtureToday = today; window.fixtureRowCount = rowCount;
+}
+// Headless Chrome grants page focus a few ms after the inline script starts. Until then it dispatches no
+// focus/blur events, so editor.blur() would leave the editor open although real users always have page focus.
+async function pageFocus(breathe) {
+  for (let i = 0; !document.hasFocus(); i++) {
+    if (i === 200) throw new Error('headless page never gained focus');
+    await fetch(breathe);
+  }
 }
 async function check() {
   await Agile.showAgile(document.querySelector('#center'),'scrum',new URLSearchParams({d:fixtureToday}),{renderPlan:async()=>{}});
@@ -84,7 +92,7 @@ async function check() {
 for (const rowCount of [0,1,4]) for (const fallback of [false,true]) {
   const html = `<style>html,body{margin:0}#center{width:402px;height:500px}${css}</style><div id="center"></div><pre id="out">PENDING</pre><script>
     (${scenario})(${fallback},${rowCount});${bundle.outputFiles[0].text}
-    (${check})().then(r=>{document.querySelector('#out').textContent=JSON.stringify(r);document.body.append('ENDRESULT')},e=>{document.querySelector('#out').textContent=JSON.stringify({error:String(e)});document.body.append('ENDRESULT')});</script>`;
+    (${pageFocus})(${JSON.stringify(BREATHE_URL)}).then(${check}).then(r=>{document.querySelector('#out').textContent=JSON.stringify(r);document.body.append('ENDRESULT')},e=>{document.querySelector('#out').textContent=JSON.stringify({error:String(e)});document.body.append('ENDRESULT')});</script>`;
   const dom = await dumpDom(chrome,{html,marker:'ENDRESULT',prefix:'agile-review-',virtualTimeBudget:5000});
   const parsed = readOut(dom);
   const result = parsed.text || JSON.parse(parsed.out);

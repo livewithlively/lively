@@ -14,6 +14,7 @@ set -euo pipefail
 #     BOOTSTRAP_ADMIN_PASSWORD=…             첫 관리자 초기 비번(생략 시 랜덤 — 요약에 출력)
 #     ORG_DOMAIN=org.com                     에이전트 토큰 이메일 도메인
 #     WITH_EMBEDDINGS=1                      임베딩 사이드카 동반(t4g.large+ 권장)
+#     ITEMS_DATABASE_URL=postgres://…@<host>/items  원격 items DB(관리형 Postgres) — 로컬 items-db 를 띄우지 않는다
 #     LIVELY_MEMBER_ISOLATION=off|on         구성원 격리(리눅스 새 설치 기본 켬 — 구성원마다 OS 계정). off=깔지 않음(1인용·디스크 작은 박스) ·
 #                                            on=기존 설치 위 · OFFLINE · LIVELY_SERVER_AIS=off 박스에서도 켬(그때는 기본으로 안 켠다)
 #     FORCE=1                                기존 게이트웨이 감지해도 강행

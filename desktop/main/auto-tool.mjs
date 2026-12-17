@@ -104,15 +104,22 @@ export function asklessFor({ accountByApp, appLoginGateway, target } = {}) {
 export function createAutoTool(d) {
   let cur = null;
   let tried = false;
+  let gen = 0;   // rearm 마다 오른다 — 그 앞에서 시작한 판의 답이 rearm 뒤의 «답을 들었다» 를 되살리지 않게
   const unseen = () => Promise.resolve({ ran: false, why: "unseen" });
   return {
     running: () => !!cur,
     async wait() { const c = cur; if (c) { try { await c; } catch { /* kick 은 던지지 않는다 */ } } },
+    //  (#6535) 앱에서 로그아웃했다 — «이번 실행에서 이미 답을 들었다» 는 그 사람의 답이다. 다음 로그인의 입장에서 다시 본다
+    //   (로그아웃은 이 PC 의 CLI 로그인 · 노드를 지운다 — 다시 로그인한 사람의 CLI 로그인은 이 판이 잇는다).
+    //   도는 판은 건드리지 않는다(그 판은 끝까지 간다). 다만 그 판이 rearm 뒤에 답을 받아도 «답을 들었다» 로 적지 않는다(격리 리뷰 2026-12-17 —
+    //   확인 창이 떠 있는 동안 로그아웃하면 그 창의 답이 다음 로그인의 처음 설정을 막았다).
+    rearm() { gen++; tried = false; },
     kick() {
       if (cur) return cur;
       let f;
       try { f = d.facts(); } catch { f = null; }
       const plan = autoToolPlan({ ...(f && typeof f === "object" ? f : {}), tried });
+      const born = gen;
       if (!plan.run) return Promise.resolve({ ran: false, why: plan.why });
       let seen = false;
       try { seen = d.visible() === true; } catch { seen = false; }
@@ -127,7 +134,7 @@ export function createAutoTool(d) {
           if (askless) answer = ANSWER_INSTALL;
           else { try { answer = await d.confirm(target); } catch { answer = null; } }
           if (answer !== ANSWER_INSTALL && answer !== ANSWER_CANCEL) return { ran: false, why: "unseen" };
-          tried = true;
+          if (born === gen) tried = true;
           if (answer === ANSWER_CANCEL) {
             try { await d.declined(); } catch { /* 못 적으면 다음 실행에서 다시 물을 뿐이다 */ }
             return { ran: false, why: "declined" };

@@ -14,6 +14,7 @@
 import { HARNESS_ORDER, HARNESS_LABEL } from "./harness-detect.mjs";
 import { harnessList } from "./ipc-contract.mjs";
 import { appReady, nodeStateOf } from "./web-shell.mjs";
+import { CLI_LOGIN_TEXT } from "./cli-login.mjs";   // #6535 CLI 의 «`lively login` 을 실행하세요» 대신 보일 말 — 앱이 로그인을 맞추지 못한 까닭과 같은 표
 
 /** 게이트웨이 출처가 아닌 프레임이 불렀을 때의 답 — 상태를 조금도 내주지 않는다. */
 export const NOT_GATEWAY = "허용되지 않은 출처입니다.";
@@ -98,6 +99,29 @@ export function computerStateOf({ state, detected, busy, account }) {
     account: typeof account === "string" && account ? account : null,
     busy: typeof busy === "string" && busy ? busy : null,
   };
+}
+
+/**
+ * (#6535) 화면이 «이 PC 가 어디에 연결됐나» 를 읽는 칸 — gatewayUrl · workspaceLink · canLink · multiple. main computerState 가 computerStateOf 의 답에 얹는다.
+ *  · live — 이 PC 에 살아 있는 연결이 있나(cli-login pcLinkLive).
+ *    ★ 없으면(로그아웃이 남긴 gateway-url 한 줄뿐) 그 주소를 «이 PC 가 매인 곳» 으로 싣지 않고 workspaceLink 도 싣지 않는다. 실으면 화면이
+ *     «다른 워크스페이스에 연결된 PC» 로 읽고 «라이블리 도구를 업데이트해 주세요» 를 권했다 — 그 업데이트는 옛 워크스페이스의 CLI 로그인을 요구해
+ *     «먼저 `lively login` 을 실행하세요» 로 막혔다(윈도우 실측 2026-12-17). 연결이 없는 PC 는 «이 PC 설정» 을 권한다(web computerHead).
+ *  · linked — 이 PC 의 연결이 지금 화면의 워크스페이스다(main: presentGateway() === 지금 보는 곳). present 는 그 주소.
+ *  · account — 계정으로 들어온 워크스페이스 화면인가. 아니면(회사 서버 토큰 판) workspaceLink · canLink · multiple 을 싣지 않는다(종전 그대로).
+ *  · links — 여러 곳 연결 목록(main pcLinks — 없으면 null, 있으면 배열) · caps — `lively status` 의 caps.
+ * @param {{ live:boolean, linked:boolean, present:string, gatewayUrl:string|null, links:Array|null, account:boolean, caps?:string[] }} o
+ * @returns {{ gatewayUrl:string|null, workspaceLink?:"connected"|"available", canLink?:boolean, multiple?:boolean }}
+ */
+export function computerLinkView({ live, linked, present, gatewayUrl, links, account, caps }) {
+  const url = typeof gatewayUrl === "string" && gatewayUrl ? gatewayUrl : null;
+  const out = { gatewayUrl: linked && present ? present : live === true ? url : null };
+  if (account === true) {
+    if (live === true && (url || links)) out.workspaceLink = linked ? "connected" : "available";
+    out.canLink = Array.isArray(caps) && caps.includes("workspace-links");
+    out.multiple = !!links;
+  }
+  return out;
 }
 
 /** `lively status --json` 의 harness 축 → { id: 연결됐나 }. 아는 도구만, 참일 때만 참(모름 · 구 CLI = 전부 false). */
@@ -244,17 +268,25 @@ export function aiToolWireConfirmSpec({ rows, target, service, tool }) {
   return confirmSpec("연결", `${tool}를 라이블리와 연결할까요?`,
     `이 컴퓨터의 ${tool}가 아직 라이블리와 연결되어 있지 않습니다. ${service}를 라이블리에서 쓰려면 연결해야 합니다.\n\n${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
 }
-/** kitUpdate 전에 띄우는 확인 창. */
-export function kitUpdateConfirmSpec({ kitVersion }) {
+/**
+ * kitUpdate 전에 띄우는 확인 창.
+ *  loginTo(#6535) — 이 PC 의 라이블리 도구가 어디에도 로그인돼 있지 않아, 업데이트 전에 앱의 로그인으로 그 워크스페이스에 로그인할 때 그 주소.
+ *   새로 잇는 일이라 창에 적는다(적지 않은 곳에 로그인하지 않는다 — main syncCliLogin 은 이 확인을 받은 뒤에만 한다).
+ */
+export function kitUpdateConfirmSpec({ kitVersion, loginTo = null }) {
+  const login = typeof loginTo === "string" && loginTo ? `\n\n업데이트하기 전에 이 PC의 라이블리 도구를 앱의 로그인으로 ${loginTo.slice(0, 200)}에 연결합니다.` : "";
   return confirmSpec("업데이트", "라이블리 키트를 업데이트할까요?",
-    `이 컴퓨터에 설치된 라이블리 키트(명령어 · 훅 · AI 도구 연결)를 최신으로 바꿉니다.${kitVersion ? `\n지금 버전: ${kitVersion}` : ""}`);
+    `이 컴퓨터에 설치된 라이블리 키트(명령어 · 훅 · AI 도구 연결)를 최신으로 바꿉니다.${kitVersion ? `\n지금 버전: ${kitVersion}` : ""}${login}`);
 }
 /** nodeStart 전에 띄우는 확인 창 — 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다.
  *  끄는 쪽은 앱이 묻지 않는다(좁히는 동작) — 웹 설정 칸이 자기 확인 창을 띄운다(web/v2/me-computer.ts setNode).
  *  문구는 원준 2026-12-09 지정(워크스페이스 주소를 적지 않는다 — target 은 받기만 한다). */
-export function nodeStartConfirmSpec(_o = {}) {
+export function nodeStartConfirmSpec({ loginTo = null } = {}) {
+  //  (#6535) 켜기 전에 이 PC 의 라이블리 도구를 앱의 로그인으로 그 워크스페이스에 잇는 판이면 그 주소를 적는다 — 적지 않은 곳에 로그인하지 않는다
+  //   (격리 리뷰 2026-12-17: 로그아웃 뒤의 PC 에서 [켜기] 가 새 워크스페이스에 잇는데 창이 어디인지 말하지 않았다). 그 밖엔 원준 지정 문구 그대로.
+  const login = typeof loginTo === "string" && loginTo ? `\n\n켜기 전에 이 PC의 라이블리 도구를 앱의 로그인으로 ${loginTo.slice(0, 200)}에 연결합니다.` : "";
   return confirmSpec("켜기", "라이블리에서 이 PC를 사용할 수 있게 할까요?",
-    "켜 두어야 라이블리의 워크스페이스에서 이 PC를 사용할 수 있습니다.");
+    `켜 두어야 라이블리의 워크스페이스에서 이 PC를 사용할 수 있습니다.${login}`);
 }
 /**
  * 앱이 물어볼 수 없는 종류의 CLI 질문에 돌려줄 답 — 답하지 않으면 CLI 가 매달린다.
@@ -276,7 +308,28 @@ const TOKEN_LIKE = /\blv[a-z]?_[A-Za-z0-9_-]{12,}/g;
 //   43자 미만(git 커밋 40자 · uuid 36자)은 그대로 둔다.
 const LONG_SECRET = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43,}(?![A-Za-z0-9_-])/g;
 const mask = (s) => String(s || "").replace(TOKEN_LIKE, "lv…(가림)").replace(LONG_SECRET, "(가림)");
-const redact = (s) => mask(s).slice(0, 2000);
+const redact = (s) => appWords(mask(s)).slice(0, 2000);
+
+/**
+ * (#6535) CLI 가 터미널의 사람에게 하는 «`lively login` 을 실행하세요» 를 앱 화면의 말로 바꾼다.
+ *  앱이 부른 CLI 의 오류 · 점검 글은 그대로 원격 페이지(설정 «내 컴퓨터»)로 간다 — 그 글이 터미널 명령을 시키면 앱만 쓰는 사람은 할 수 있는 일이 없다
+ *  (상민 2026-12-17 «지금 이게 뭐야 유저가 터미널 열고 LIVELY LOGIN하라고? 비개발자는뭔소린지 이해도못할텐데?»).
+ *  빠진 로그인은 앱이 먼저 맞춘다(main syncCliLogin). 그래도 남은 글만 여기서 바꾼다. 점검 결과는 여러 줄이라 줄마다 보고, 들여쓰기는 둔다.
+ *  ⚠ 웹으로 가는 글은 전부 redact 를 거친다(가림 규칙 머리말) — 그래서 이 바꿈도 거기 한 곳에 둔다. 진행 · 실패 · 점검 · 업데이트 결과가 다 여기를 지난다.
+ */
+const LOGIN_CMD = /lively\s+login/i;
+export function appWords(s) {
+  const text = String(s ?? "");
+  if (!LOGIN_CMD.test(text)) return text;
+  return text.split("\n").map((line) => {
+    if (!LOGIN_CMD.test(line)) return line;
+    const lead = /^\s*/.exec(line)[0];
+    if (/^\s*→/.test(line)) return `${lead}→ ${CLI_LOGIN_TEXT.fix}`;   // 점검의 «고치는 법» 줄(doctorReport)
+    if (/게이트웨이 주소/.test(line)) return lead + CLI_LOGIN_TEXT.notLinked;
+    if (/유효하지 않|만료|해제/.test(line)) return lead + CLI_LOGIN_TEXT.expired;
+    return lead + CLI_LOGIN_TEXT.notSignedIn;
+  }).join("\n");
+}
 
 /** CLI 이벤트 → 웹에 보낼 진행 한 줄 `{ step, text }`. 진행이 아닌 이벤트(prompt · start · end · result)는 null. */
 export function progressOfCliEvent(e) {

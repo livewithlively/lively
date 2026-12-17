@@ -38,9 +38,17 @@ assert.match(rm, /\brm\s+-sf\b/, "rm 은 -s(멈춘 뒤)·-f(확인 없이) 로 �
 const named = rm.replace(/^.*\brm\s+-sf\b/, "").replace(/>.*$/, "").trim().split(/\s+/);   // `--profile embeddings` 는 대상이 아니다
 assert.deepEqual(named.sort(), [...embeddingServices].sort(), `rm 대상 = embeddings profile 서비스 전부: ${rm.trim()}`);
 
-// D3 — store 는 어떤 호출도 대상으로 삼지 않는다(DB off 는 exec psql 로만 — 컨테이너 수명은 건드리지 않는다).
-for (const l of composeCalls.filter((c) => !/\bexec\b/.test(c))) {
-  assert.ok(!/\bitems-db\b/.test(l), `items-db 의 수명을 건드리는 호출이 있다: ${l.trim()}`);
+// D4 — DB off 는 compose 컨테이너가 아니라 ITEMS_DATABASE_URL 로 붙는다. store 가 원격 Postgres 인 박스엔 items-db 컨테이너가
+//  없어 `compose exec items-db psql` 은 warn 하나 남기고 조용히 건너뛴다 — 관리탭으로 켠 임베딩(DB 설정이 env 보다 우선)이 꺼지지 않는다.
+//  D3 보다 먼저 둔다 — exec 회귀는 D3 에도 걸리지만 이 메시지가 원인을 말한다.
+const code = sh.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+assert.ok(!/\bexec\b[^\n]*\bitems-db\b/.test(code), "DB off 를 items-db 컨테이너 exec 로 하지 않는다(원격 store 에서 조용히 건너뛴다)");
+assert.ok(!/\bpsql\b/.test(code), "호스트 psql 클라이언트에 기대지 않는다");
+assert.match(code, /UPDATE org_runtime_config SET embedding_config/, "DB off 단계(embedding_config UPDATE)가 남아 있다");
+
+// D3 — 어떤 compose 호출도 store(items-db)를 대상으로 삼지 않는다(수명·exec 모두).
+for (const l of composeCalls) {
+  assert.ok(!/\bitems-db\b/.test(l), `items-db 컨테이너를 대상으로 삼는 호출이 있다: ${l.trim()}`);
 }
 
-console.log("✓ disable-embeddings — 임베딩 사이드카만 이름으로 지우고 items-db 는 건드리지 않는다");
+console.log("✓ disable-embeddings — 임베딩 사이드카만 이름으로 지우고 items-db 는 건드리지 않는다 · DB off 는 ITEMS_DATABASE_URL 로");
