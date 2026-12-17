@@ -4507,7 +4507,7 @@ t("PC2 시키기에서 중앙 Claude 로그인으로 이동하면 작은 팝업�
   assert.deepEqual(r.done.banner, { state: "done", head: "✓ 중앙 컴퓨터에 Claude 연결을 마쳤어요", back: false, backPrimary: false });
   assert.deepEqual([r.done.sheet, r.done.panel, r.done.stray, r.done.starts], [false, false, false, ["claude"]]);
   //  마치면 단추를 찾게 하지 않는다 — 창이 알리고 [확인] 이 쓰던 탭(#/p/7)으로 돌려보낸다.
-  assert.deepEqual(r.done.popup, { title: "✓ 중앙 컴퓨터에 Claude 로그인을 마쳤어요", msg: "쓰던 글로 돌아갈게요. 글은 그대로 있으니 다시 보내 주세요.", n: 1 });
+  assert.deepEqual(r.done.popup, { title: "✓ 중앙 컴퓨터에 Claude 로그인을 마쳤어요", msg: "원래 화면으로 돌아갑니다.", n: 1 });
   assert.deepEqual([r.routes, r.sheet], [["#/p/7"], false], "★ [확인] 이 쓰던 탭(#/p/7)으로 데려가지 않는다");
   assert.equal(r.again, null, "★ 같은 로그인에 창이 또 섰다");
 });
@@ -4522,15 +4522,15 @@ t("PC3 이미 중앙에 로그인 → 칸을 펴지 않고 곧바로 «다 됐�
   assert.deepEqual([r.banner, r.end, r.back], [null, "다 됐어요", false]);
   assert.deepEqual(r.starts, [], "이미 된 로그인을 또 시작했다");
   //  (#6324) 이미 돼 있어도 같은 창 — [확인] 이 돌려보내고 흐름 창도 닫힌다.
-  assert.deepEqual(r.popup, { title: "✓ 중앙 컴퓨터에 Claude 로그인을 마쳤어요", msg: "쓰던 글로 돌아갈게요. 글은 그대로 있으니 다시 보내 주세요.", n: 1 });
+  assert.deepEqual(r.popup, { title: "✓ 중앙 컴퓨터에 Claude 로그인을 마쳤어요", msg: "홈 화면으로 돌아갑니다.", n: 1 });
   assert.deepEqual([r.routes, r.sheet, r.after], [["#/"], false, null]);
 });
 t("PC4 이 서버에 없는 AI 로 왔다 → 띠가 그 사실과 할 일을 말한다", () => {
   const r = got("pc4");
   //  (#6324) 여기서 할 수 있는 일이 없다 — 이때만 돌아가는 단추를 둔다(기본 단추가 아니다).
   assert.deepEqual(r.banner, { state: "stuck", head: "이 서버에서는 Grok을 쓸 수 없어요", back: true, backPrimary: false });
-  assert.match(r.text, /쓰던 글로 돌아가 내 컴퓨터를 고르거나 다른 AI를 골라/);
-  assert.match(r.text, /쓰던 글로 돌아가기$/);
+  assert.match(r.text, /홈 화면으로 돌아가 내 컴퓨터를 고르거나 다른 AI를 골라/);
+  assert.match(r.text, /홈 화면으로 돌아가기$/);
   assert.equal(r.popup, null);
 });
 t("PC6 기기 로그인 안내는 현재 카드의 기기를 확인하고 원래 초안으로 복귀한다", () => {
@@ -4543,7 +4543,7 @@ t("PC6 기기 로그인 안내는 현재 카드의 기기를 확인하고 원래
   //  (#6324) 그 PC 에서 마쳤을 때 가져오기가 숨어 있으면 창은 기다린다(지금 보는 탭을 덮지 않는다) — 다시 보이면 선다.
   assert.deepEqual([r.hidden.banner.state, r.hidden.popup], ["done", null], "★ 숨은 가져오기가 지금 보는 화면 위에 창을 띄웠다");
   assert.deepEqual(r.done, { banner: { state: "done", head: "✓ Office에서 Claude 로그인을 마쳤어요", back: false, backPrimary: false },
-    popup: { title: "✓ Office에서 Claude 로그인을 마쳤어요", msg: "쓰던 글로 돌아갈게요. 글은 그대로 있으니 다시 보내 주세요.", n: 1 } });
+    popup: { title: "✓ Office에서 Claude 로그인을 마쳤어요", msg: "홈 화면으로 돌아갑니다.", n: 1 } });
   //  돌아가는 곳은 이 탭을 연 탭(쓰던 글)이다 — 주소로 찾지 않는다.
   assert.deepEqual([r.returns, r.routes, r.after], [1, [], null]);
   assert.deepEqual(r.relogout, { banner: { state: "wait", head: "Office에서 Claude 로그인이 필요해요", back: false, backPrimary: false }, popup: null });
@@ -4556,7 +4556,7 @@ t("PC6 ★ Claude · ChatGPT 가 아닌 AI 는 종전 띠 — 까닭 · 그 줄 
   assert.deepEqual(r.wait.banner, { state: "wait", head: "중앙 컴퓨터에서 Grok을 쓰려고 로그인해요", back: false, backPrimary: false });
   assert.deepEqual([r.wait.card && r.wait.card.panel, r.wait.starts, r.wait.sheet], [true, ["grok"], false]);
   assert.deepEqual(r.done, { banner: { state: "done", head: "✓ 중앙 컴퓨터에 Grok 연결을 마쳤어요", back: false, backPrimary: false }, sheet: false,
-    popup: { title: "✓ 중앙 컴퓨터에 Grok 로그인을 마쳤어요", msg: "쓰던 글로 돌아갈게요. 글은 그대로 있으니 다시 보내 주세요.", n: 1 } });
+    popup: { title: "✓ 중앙 컴퓨터에 Grok 로그인을 마쳤어요", msg: "원래 화면으로 돌아갑니다.", n: 1 } });
   assert.deepEqual([r.routes, r.after], [["#/p/7"], null], "★ Esc 로 닫은 사람이 돌아가지 못했다");
 });
 t("PC5 일반 기기 직접 연결은 작은 인증 칸만 열고 초점 복귀·코드 제출에도 큰 창을 열지 않는다", () => {
