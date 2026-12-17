@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  addPending,
   linkDir,
   noteSingleSession,
   prepareWorkspace,
@@ -234,10 +235,30 @@ test('기존에 프로젝트로 확인한 세션만 단일 연결에서 이관�
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const root = join(home, '.lively');
   noteSingleSession(root, 'confirmed', home, a.gateway, 'project');
+  const dir = join(home, 'lively', 'projects', '42');
+  mkdirSync(dir, { recursive: true });
+  const env = { LIVELY_RUN: '1', LIVELY_RUN_PROJECT: '42' };
+  noteSingleSession(root, 'run-42', dir, a.gateway, 'spawned', env);
+  noteSingleSession(root, 'wrong-path', home, a.gateway, 'spawned', env);
   saveWorkspaceLinks(root, account, [a, b]);
   writeFileSync(join(root, 'gateway-url'), a.gateway);
   writeFileSync(join(root, 'token'), 'dummy');
   writeScopeFile(root, { scope: 'work_folders', work_roots: [] });
   assertTarget(workspaceRoute({ root, dir: home, sid: 'confirmed', env: {} }), a);
+  assertTarget(workspaceRoute({ root, dir, sid: 'run-42', env: {} }), a);
+  assert.equal(workspaceRoute({ root, dir: home, sid: 'wrong-path', env: {} }).inScope, false);
   assert.equal(workspaceRoute({ root, dir: home, sid: 'unknown', env: {}, start: true, input: { source: 'resume' } }).inScope, false);
+});
+
+test('한 곳으로 기억한 폴더도 권한 확인 중에는 미전송 설정을 보내지 않는다', async t => {
+  const { root, shared } = setup(t);
+  rememberWorkspace(root, shared, b.id);
+  addPending(linkDir(root, b.id), { remove: [shared] });
+  const methods = [];
+  const result = await prepareWorkspace({ root, dir: shared, env: {}, sid: 'check-only', start: true, send: async (_, opts) => {
+    methods.push(opts.method || 'GET');
+    return new Response(JSON.stringify({ preference: { scope: 'work_folders', work_roots: [], exclude_roots: [], off_roots: [] } }));
+  } });
+  assert.equal(result.inScope, false);
+  assert.deepEqual(methods, ['GET']);
 });

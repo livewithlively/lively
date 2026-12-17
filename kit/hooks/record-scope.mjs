@@ -866,10 +866,14 @@ function localSid(env, harness = "") {
 }
 
 // 단일 연결 시절 이미 이 키트가 확인한 세션만 이관한다. 경로만으로 옛 대화의 소속을 추측하지 않는다.
-export function noteSingleSession(root, sid, dir, gateway, reason) {
+function launchedProject(env, lively, dir) {
+  return env.LIVELY_RUN === "1" && /^\d+$/.test(env.LIVELY_RUN_PROJECT || "") &&
+    folderKey(dir) === folderKey(join(dirname(lively), "lively", "projects", env.LIVELY_RUN_PROJECT));
+}
+export function noteSingleSession(root, sid, dir, gateway, reason, env = process.env) {
   if (!gateway || !isSessionId(sid) || workspaceLinks(root)) return;
   const file = choiceFile(root, "sessions", sid);
-  if (!existsSync(file)) localSave(file, { gateway, dir: folderKey(dir), project: reason === "project" });
+  if (!existsSync(file)) localSave(file, { gateway, dir: folderKey(dir), project: reason === "project" || (reason === "spawned" && launchedProject(env, root, dir)) });
 }
 // null = 기존 단일 설치. 그 밖에는 실패도 명시적 꺼짐이다. 처음 정한 대상은 세션 ID별로
 // 한 번만 저장한다. 미선택으로 시작한 대화를 나중에 다른 곳에 소급해서 올리지 않는다.
@@ -920,9 +924,7 @@ export function workspaceRoute({ env = process.env, input = null, harness = "", 
       return sync.length && sync.every(ready) ? { sync, file } : off("unavailable", active, selected);
     }
     // work.mjs가 이 연결의 전용 프로젝트 폴더에서 실제로 실행한 세션만 인정한다.
-    const project = !!(selected && requested === selected.id && env.LIVELY_RUN === "1"
-      && /^\d+$/.test(env.LIVELY_RUN_PROJECT || "")
-      && folderKey(dir) === folderKey(join(dirname(selected.lively), "lively", "projects", env.LIVELY_RUN_PROJECT)));
+    const project = !!(selected && requested === selected.id && launchedProject(env, selected.lively, dir));
     const permissions = active.map(l => ({ l, allowed: allowedHere(l, dir, dirname(root)) }));
     const choices = permissions.filter(p => p.allowed).map(p => p.l);
     let result;
@@ -955,7 +957,7 @@ export async function prepareWorkspace({ send, ...options }) {
     if (pending) localSave(pending, {});
     const results = await Promise.all(sync.map(async link => {
       const token = localRead(join(link.lively, "token"));
-      return syncScopeSettings({ lively: link.lively, token, gw: link.gateway, send, pullOnly: sync.length > 1 });
+      return syncScopeSettings({ lively: link.lively, token, gw: link.gateway, send, pullOnly: true });
     }));
     const now = workspaceRoute({ ...options, plan: true });
     if (!results.every(r => r.ok) || !now?.sync || now.sync.length !== sync.length ||
