@@ -1,5 +1,6 @@
 // Device facts for Import. Missing probe data remains unknown.
 export interface ImportDevice {
+  shared?: boolean; mine?: boolean; memberProfile?: boolean;
   remoteAi?: boolean; id: string; name: string; online: boolean; local: boolean; central: boolean;
   harnesses: string[] | null; logins: Record<string, boolean> | null;
 }
@@ -10,7 +11,8 @@ export function readImportDevices(raw: unknown): ImportDevice[] {
     if (!n || typeof n !== 'object' || typeof n.id !== 'string' || !n.id || n.id.startsWith('@')) return [];
     const logins: Record<string, boolean> = {};
     if (n.logins && typeof n.logins === 'object') for (const [k, v] of Object.entries(n.logins)) if (typeof v === 'boolean') logins[k] = v;
-    return [{ ...(n.remoteAi === true ? { remoteAi: true } : {}), id: n.id, name: typeof n.name === 'string' ? n.name : n.id, online: n.online === true, local: false, central: false,
+    return [{ ...(n.shared === true ? { shared: true, mine: n.mine === true } : {}),
+      ...(n.memberProfile === true ? { memberProfile: true } : {}), ...(n.remoteAi === true ? { remoteAi: true } : {}), id: n.id, name: typeof n.name === 'string' ? n.name : n.id, online: n.online === true, local: false, central: false,
       harnesses: Array.isArray(n.harnesses) ? n.harnesses.filter((h: unknown): h is string => typeof h === 'string') : null,
       logins: n.logins && typeof n.logins === 'object' ? logins : null }];
   });

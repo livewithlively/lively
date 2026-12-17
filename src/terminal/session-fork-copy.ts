@@ -18,7 +18,9 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { LivelyUser } from "../context.js";
-import { MEMBER_HOME_BASE, ensureMemberOsUser, profileConfigDir, resolveRootPath } from "./profiles.js";
+import { memberHomes } from "../node/member-ai.js";
+import { onNode } from "../exec-topology.js";
+import { ownerId, MEMBER_HOME_BASE, ensureMemberOsUser, profileConfigDir, resolveRootPath } from "./profiles.js";
 import { memberMkdir, memberMv, memberNodeJson, memberRm, memberWriteFrom } from "./terminal-member-fs.js";
 import { forkCopyDest } from "./session-fork.js";
 import { fileReader } from "./harness-io/window.js";
@@ -53,11 +55,12 @@ export async function* forkSourceChunks(src: ForkSource, chunk = COPY_CHUNK): As
  *    codex 는 CODEX_HOME 을 주지 않아 늘 이 호스트 홈이다.
  *  · hostProfile(#1541 — 내 PC 노드에서 내가 여는 세션): CLAUDE_CONFIG_DIR 을 주지 않으므로 그 PC 의 홈 `.claude` 다.
  */
-export function forkHomes(user: LivelyUser, osUser: string | null, hostProfile = false): { claudeRoot: string; codexHome: string } {
+export function forkHomes(user: LivelyUser, osUser: string | null, hostProfile?: boolean): { claudeRoot: string; codexHome: string } {
   if (osUser) {
     const home = path.join(MEMBER_HOME_BASE, osUser);
     return { claudeRoot: path.join(home, ".claude"), codexHome: path.join(home, ".codex") };
   }
+  if (onNode() && hostProfile === false) return memberHomes(ownerId(user));
   const home = process.env.HOME || os.homedir();
   return {
     claudeRoot: process.env.LIVELY_MULTIPROFILE !== "0" && !hostProfile ? profileConfigDir(user) : path.join(home, ".claude"),
@@ -324,7 +327,7 @@ async function stageDest(user: LivelyUser, a: Record<string, unknown>): Promise<
   const osUser = await ensureMemberOsUser(user);
   const cwd = await resolveRootPath(user, String(a.rootKey || "personal"), String(a.subpath || ""), osUser).then((r) => r.abs);
   const file = forkCopyDest({
-    harness: String(a.harness || ""), convId: String(a.convId || ""), cwd, ...forkHomes(user, osUser, a.hostProfile === true),
+    harness: String(a.harness || ""), convId: String(a.convId || ""), cwd, ...forkHomes(user, osUser, typeof a.hostProfile === "boolean" ? a.hostProfile : undefined),
     sourceName: a.sourceName ? String(a.sourceName) : null, firstLine: a.firstLine ? String(a.firstLine) : null,
   });
   return file ? { osUser, file } : null;

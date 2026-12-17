@@ -27,6 +27,7 @@ export interface RunNode {
   // #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(하네스 키 → 목록 · 강도). 없으면 카탈로그(lib/model-menu).
   models?: Record<string, { models: string[]; efforts: Record<string, string[]> }> | null;
   // #6237 — 그 PC 의 AI 가 로그인돼 있나(노드 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null · 생략 = 모름(꺼짐 · 구 번들).
+  memberProfile?: boolean;
   logins?: Record<string, boolean> | null;
   // #6314 — 실행 OS(process.platform). 세션 제목 Windows pane 제외의 근거. 구 게이트웨이는 생략.
   platform?: string | null;
@@ -86,10 +87,10 @@ export interface RunWant { ai: string; label?: string; central: boolean | null }
 export const nodeHasAi = (n: RunNode, ai: string): boolean => !Array.isArray(n.harnesses) || !n.harnesses.length || n.harnesses.includes(ai);
 /**
  * (#6237) 그 노드에서 이 AI 가 로그인돼 있나 — 노드가 알린 표. 표가 없거나(구 번들 · 꺼짐) 그 AI 를 잴 줄 모르면 null(모름).
- *  ⚠ 공유 컴퓨터는 늘 모름이다 — 그 표는 그 PC 주인의 로그인이고, 내 세션은 그 로그인으로 돌지 않는다.
+ *  공유받은 컴퓨터에서는 내 프로필을 확인한 응답만 쓴다.
  */
 export function nodeAiLogin(n: RunNode, ai: string): boolean | null {
-  if (!nodeIsMine(n)) return null;
+  if (!nodeIsMine(n) && !n.memberProfile) return null;
   const v = n.logins && typeof n.logins === 'object' ? (n.logins as Record<string, unknown>)[ai] : undefined;
   return typeof v === 'boolean' ? v : null;
 }
