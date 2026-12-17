@@ -58,6 +58,10 @@
 //   MS6531e 다시 로그인이 필요한 아웃룩(Claude 길) — 손볼 칸을 누르면 그 계정으로 곧바로 맡긴다
 //   MS6531f ★ 고를 때는 둘이었는데 차례가 오기 전에 하나로 줄었다 — 묻지 않고 남은 계정으로 맡긴다
 //   MS6531g 묻는 동안 두 길이 모두 꺼졌다 — 빈 물음에 가두지 않고 건너뛰고 까닭을 알린다(그 앱만이었으면 창이 닫힌다)
+//  드롭박스(#6546) — 원드라이브와 같은 연결 전용 앱(Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱 · ChatGPT 설치 주소 없음)
+//   DB6546a ★ Claude 만 연결 — 드롭박스 칸은 체크칸(아랫줄 «파일 · 폴더») · 슬랙과 함께 [가져오기] · 드롭박스 차례에 묻지 않고 «드롭박스를 Claude 로» · 연결되면 끝
+//   DB6546b ★ 상세(renderConnectApp) — «그런 앱이 없어요» 가 아니라 AI 계정 카드 둘(Dropbox 이름 · 설명 · 공식 로고) · 수집 · 도구 칸 없음 ·
+//            ChatGPT 칸에 설치 주소 링크 없음 · [ChatGPT로 연결] → 도우미에게 «드롭박스를 ChatGPT 로»
 //   G5   ChatGPT 길이 없는 응답(스위치 꺼짐) — 상세에 ChatGPT 칸이 없다
 //   G6   ★ 차례 칸 없이 맡긴 창([ChatGPT 로 연결] · [AI에게 부탁하기])은 화면을 새로 세워도 다시 선다(같은 세션 · 말을 다시 보내지 않는다)
 //        · 사람이 닫았으면 서지 않는다 · 세션이 사라졌으면 서지 않는다 · (대조) 연 적이 없으면 서지 않는다
@@ -1660,6 +1664,48 @@ async function PAGE_MAIN() {
       const face = { state: tile("app:outlook")?.dataset.state ?? null, sub: tileSub("app:outlook") };
       await press(tile("app:outlook"), 400);
       const r = { face, start: D.start.map((x) => x.text), page: vis(".cnh-page"), asked: vis(".cnh-via-acts") };
+      srv = base(); return r;
+    });
+    /* ── (#6546) 드롭박스 — 서버가 주는 꼴 그대로(라이블리 앱 길 없음 · Claude · ChatGPT 연결 전용 · ChatGPT 설치 주소는 잰 적이 없어 없다) ── */
+    const DBX_APP = () => ({ app: "dropbox", label: "드롭박스", app_ready: false, recommended: 0, blocked_before: [],
+      routes: [{ kind: "ai", state: "connect", ai_app: "dropbox", connection_only: true },
+        { kind: "ai", provider: "chatgpt", state: "connect", ai_app: "dropbox", connection_only: true }] });
+    await step("dbx6546pick", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = true; srv.codex = false;
+      srv.apps = srv.apps.concat(DBX_APP());
+      await mount("normal", { drive: D, userId: "u-dbx6546-pick" });
+      const face = { state: tile("app:dropbox")?.dataset.state ?? null, role: tile("app:dropbox")?.getAttribute("role") ?? null, sub: tileSub("app:dropbox") };
+      await press(tile("app:slack")); await press(tile("app:dropbox"));
+      await press(q(".cnh-sel-go"), 120);
+      const m = modal(); await press(m.go, 300);
+      const during = { start: D.start.map((x) => x.text), asked: vis(".cnh-via-acts") };
+      slackOn(); window.dispatchEvent(new Event("focus")); await sleep(600);
+      const mid = { asked: vis(".cnh-via-acts"), start: D.start.map((x) => x.text), page: vis(".cnh-page") };
+      srv.apps = srv.apps.map((a) => (a.app !== "dropbox" ? a : { ...a, routes: a.routes.map((r) => (r.provider ? r : { ...r, state: "connected" })) }));
+      window.dispatchEvent(new Event("focus")); await sleep(600);
+      const fin = { end: vis(".cnh-plan-end"), t: q(".cnh-plan-end-t")?.textContent ?? null, dropbox: tile("app:dropbox")?.dataset.state ?? null };
+      srv = base(); return { face, modal: m.title, during, mid, fin };
+    });
+    await step("dbx6546detail", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = true; srv.codex = true;
+      srv.apps = srv.apps.concat(DBX_APP());
+      await mount("normal", { drive: D, userId: "u-dbx6546-detail" });
+      await press(tile("app:dropbox"), 120);
+      await press(q(".cnh-sel-manual"), 250);
+      const box = q("#cn-routes");
+      const page = q(".v2-connect-app");
+      const seen = {
+        title: page?.querySelector(".v2-title")?.textContent ?? null, desc: page?.querySelector(".v2-desc")?.textContent ?? null,
+        heads: Array.from(box?.querySelectorAll(".cn-rt-hd b") || []).map((b) => b.textContent),
+        blurbs: Array.from(box?.querySelectorAll(".cn-rt-bl") || []).map((b) => b.textContent),
+        text: box?.textContent ?? "", links: Array.from(box?.querySelectorAll("a") || []).map((a) => a.href),
+        tools: !!q("#cn-tool"), collect: !!q("#cn-collect"),
+        missing: Array.from(document.querySelectorAll(".v2-empty")).filter((e) => e.offsetParent !== null).map((e) => e.textContent).join("|"),
+        logo: page?.querySelector('.svc-tile[data-svc="dropbox"] svg path')?.getAttribute("fill") ?? null,
+      };
+      const go = btnOf(box, "ChatGPT로 연결");   // 없으면 누르지 않는다 — 아래 단언이 «무엇이 그려졌나» 로 떨어진다(누를 것이 없다는 예외보다 읽기 쉽다)
+      if (go) await press(go, 400);
+      const r = { seen, starts: D.start.map((x) => x.text), progress: q(".cnh-sheet")?.textContent || "" };
       srv = base(); return r;
     });
     await step("g1", async () => {
@@ -3951,6 +3997,35 @@ t("MS6531g 묻는 동안 두 길이 모두 꺼졌다 — 빈 물음에 가두지
   assert.equal(r.start, 0);
   assert.equal(r.sheet, false);
   assert.match(r.toasts, /아웃룩은 지금 연결할 수 있는 계정이 없어서 건너뛰었어요/);
+});
+t("DB6546a ★ 드롭박스를 슬랙과 함께 골라 한 번에(Claude 만 연결) — 체크칸 · 아랫줄 «파일 · 폴더» · 드롭박스 차례에 묻지 않고 Claude 로 맡긴다 · 연결되면 끝", () => {
+  const r = got("dbx6546pick");
+  assert.deepEqual(r.face, { state: "pick", role: "checkbox", sub: "파일 · 폴더" }, "★ 드롭박스 칸이 체크칸이 아니거나 아랫줄이 가져오는 것이 아니다");
+  assert.equal(r.modal, "2개를 차례로 가져와요");
+  assert.equal(r.during.start.length, 1); assert.match(r.during.start[0], /슬랙/); assert.equal(r.during.asked, false);
+  assert.deepEqual(r.mid.start.slice(1), [MS_VIA("드롭박스", "Claude")], "★ Claude 만 연결돼 있는데 계정을 물었거나 다른 계정으로 맡겼다");
+  assert.equal(r.mid.asked, false, "★ 고를 것이 하나인데 물었다");
+  assert.equal(r.mid.page, false, "상세로 돌려보냈다");
+  assert.deepEqual(r.fin, { end: true, t: "다 가져왔어요", dropbox: "ok" }, "★ 드롭박스의 Claude 길이 연결됐는데 차례가 끝나지 않는다");
+});
+t("DB6546b ★ 드롭박스 상세 — AI 계정 카드 둘(«그런 앱이 없어요» 아님 · 수집 · 도구 칸 없음) · Dropbox 이름과 설명 · 공식 로고 · [ChatGPT로 연결] → 도우미에게 맡긴다", () => {
+  const r = got("dbx6546detail");
+  assert.doesNotMatch(r.seen.missing, /그런 앱이 없어요/, "★ 드롭박스 상세가 «그런 앱이 없어요» 로 떨어졌다");
+  assert.equal(r.seen.title, "드롭박스");
+  assert.equal(r.seen.desc, "연결할 AI 계정을 선택하세요. 라이블리에서 자료를 자동으로 수집하지 않아요.", "★ AI 계정 전용 상세가 아니다");
+  assert.deepEqual(r.seen.heads, ["Claude 커넥터", "ChatGPT 앱"]);
+  assert.deepEqual(r.seen.blurbs, ["Claude 에 드롭박스를 연결해 두면 Claude 가 내 드롭박스 파일을 찾아 읽을 수 있어요.", "ChatGPT 의 Dropbox 앱으로 내 드롭박스 파일을 찾아 읽을 수 있어요."], "★ 드롭박스 설명이 아니다");
+  assert.match(r.seen.text, /Claude 에서 Dropbox 커넥터를 연결하면 여기서 보여요\./);
+  assert.match(r.seen.text, /ChatGPT 에서 Dropbox 앱을 연결하면 여기서 보여요\./);
+  assert.doesNotMatch(r.seen.text, /Microsoft|마이크로소프트|셰어포인트|원드라이브/, "★ 드롭박스 상세에 마이크로소프트 말이 섞였다");
+  assert.deepEqual({ tools: r.seen.tools, collect: r.seen.collect }, { tools: false, collect: false }, "수집 · 도구 칸이 선다");
+  assert.ok(r.seen.links.some((u) => u.startsWith("https://claude.ai/")), "Claude 커넥터 화면 링크가 없다");
+  assert.ok(!r.seen.links.some((u) => u.startsWith("https://chatgpt.com/")), "잰 적 없는 ChatGPT 설치 주소 링크가 있다");
+  assert.equal(r.seen.logo, "#0061FF", "드롭박스 공식 로고(브랜드색)가 아니다");
+  assert.equal(r.starts.length, 1);
+  assert.ok(r.starts[0].includes("드롭박스를 ChatGPT 로 연결해 줘"), r.starts[0]);
+  assert.match(r.progress, /연결 확인/);
+  assert.doesNotMatch(r.progress, /범위 정하기|첫 수집/);
 });
 t("MS6531d ★ 웹에서 넘어온 아웃룩(ChatGPT 만 연결) — 상세로 돌려보내지 않고 곧바로 ChatGPT 로 맡긴다 · 안내 알림 없음", () => {
   const r = got("ms6531take");

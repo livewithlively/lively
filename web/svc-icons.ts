@@ -22,6 +22,7 @@ const SVC_BRAND: Record<string, string> = {
   'google-drive': '#0F9D58',
   'google-calendar': '#4285F4',
   outlook: '#0078D4', // #4211 Microsoft Outlook
+  dropbox: '#0061FF', // #6546 Dropbox(simple-icons 의 브랜드색)
   github: '#181717',
   gitlab: '#FC6D26',
   clickup: '#7B68EE',

@@ -787,4 +787,71 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok("S15 가져오기가 맡긴 연결의 끝 — 카드로 묻고 · 이 앱을 끝내면 session_connect_step · DB 는 접속 주소를 카드로 · 닿지 못하면 건너뛰기");
 }
 
+// ── S16 (#6546) 드롭박스 연결 스킬 — 원드라이브와 같은 «연결 전용» 앱. Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱에 연결만 하고 확인하면 끝 ──
+//  엣지 표
+//   S16a 카탈로그 — 원드라이브 바로 뒤 · id · 원본 · 이름 · 한 줄 · 설명(트리거 둘) · 앱 스킬 목록에 든다
+//   S16b 본문 — «길 고르기» · «확인» 두 절 · Claude 는 liv-connect-claude 로 Dropbox 커넥터 · ChatGPT 는 liv-connect-chatgpt 로 Dropbox 앱 ·
+//         계정 선택 · 권한 허용은 browser_handoff · 팀 관리자가 막았거나 Claude 조직 관리자 허용이 필요하면 알리고 멈춘다 · 연결만 확인하고 끝
+//   S16c 본문에 마이크로소프트 말이 섞이지 않는다(드롭박스는 Microsoft 365 가 아니다) · 수집 도구를 부르라고 하지 않는다
+//   S16d 길 스킬 · 입구 — Claude 스킬 0절과 2절 3번 · ChatGPT 스킬 첫 문단과 0절 · 입구의 connection_only 줄에 드롭박스가 있다 ·
+//         Claude 스킬은 여전히 ChatGPT 를 한 줄에서만 말한다(S14f) · 드롭박스 문장에 Microsoft 365 를 섞지 않는다
+{
+  const ids = CONNECT_SKILL_SPECS.map((x) => x.id);
+  const spec = CONNECT_SKILL_SPECS.find((x) => x.id === "liv-connect-dropbox");
+  assert.ok(spec, "★ S16a 카탈로그에 liv-connect-dropbox 가 없다");
+  assert.equal(ids.indexOf("liv-connect-dropbox"), ids.indexOf("liv-connect-onedrive") + 1, "S16a 원드라이브 바로 뒤");
+  assert.deepEqual({ source: spec!.source, label: spec!.label, summary: spec!.summary, description: spec!.description }, {
+    source: "dropbox", label: "드롭박스 연결",
+    summary: "클로드나 챗지피티 계정에 드롭박스를 연결합니다.",
+    description: "드롭박스(Dropbox)를 Claude의 Dropbox 커넥터 또는 ChatGPT의 Dropbox 앱에 연결하고 상태를 확인한다. 트리거 «드롭박스 연결» / «Dropbox 연결».",
+  }, "S16a 카탈로그 줄");
+  assert.ok(!CONNECT_NON_APP_SKILLS.has("liv-connect-dropbox"), "S16a 앱 스킬이다");
+  const appSkills = CONNECT_SKILL_SPECS.filter((x) => /^liv-connect-/.test(x.id) && !CONNECT_NON_APP_SKILLS.has(x.id)).map((x) => x.id.slice("liv-connect-".length));
+  assert.deepEqual(appSkills, ["slack", "notion", "linear", "github", "gitlab", "google", "outlook", "onedrive", "dropbox", "clickup", "figma", "zotero"], "S16a 앱 스킬 12종");
+
+  // S16b
+  const src = fs.readFileSync(path.join(SRC_DIR, "dropbox.md"), "utf8");
+  assert.equal(CONNECT_SKILL_SOURCES.dropbox, src, "S16b 생성물이 원본과 같다(sync)");
+  assert.deepEqual(src.match(/^## .+$/gm), ["## 길 고르기", "## 확인"], "S16b 절은 «길 고르기» · «확인» 둘");
+  const pick = src.slice(src.indexOf("## 길 고르기"), src.indexOf("## 확인"));
+  const check = src.slice(src.indexOf("## 확인"));
+  assert.match(pick, /`org_connect_status` 의 `dropbox` 줄의 `routes`/, "S16b 서버의 드롭박스 줄을 읽는다");
+  assert.match(pick, /Claude는 `liv-connect-claude` 로 Claude의 Dropbox 커넥터를 연결한다/, "★ S16b Claude 길");
+  assert.match(pick, /ChatGPT는 `liv-connect-chatgpt` 로 ChatGPT의 Dropbox 앱을 연결한다/, "★ S16b ChatGPT 길");
+  assert.match(pick, /드롭박스 계정 선택과 권한 허용은 `browser_handoff` 로 사람에게 맡긴다/, "★ S16b 계정 선택 · 허용은 사람에게");
+  assert.match(pick, /드롭박스 팀 관리자가[^\n]*막았[^\n]*알리고 멈춘다/, "★ S16b 드롭박스 팀 관리자가 막았을 때");
+  assert.match(pick, /Claude 조직[^\n]*관리자[^\n]*허용[^\n]*알리고 멈춘다/, "★ S16b Claude 조직 관리자 허용이 필요할 때");
+  assert.match(check, /`member_ai_connectors_refresh`[^\n]*`org_connect_status` 의 같은 길이 `connected` 인지 확인한다/, "S16b 연결 확인");
+  assert.match(check, /연결만 확인했다고 알리고 끝낸다/, "★ S16b 연결 확인으로 끝낸다");
+  assert.match(check, /파일 접근[^\n]*따로 확인/, "S16b 파일 접근은 따로");
+  assert.match(check, /자동 수집, 자료 정리, 앱 등록을 시작하지 않는다/, "★ S16b 수집 · 자료 정리 · 앱 등록을 시작하지 않는다");
+  // S16c
+  assert.doesNotMatch(src, /Microsoft|마이크로소프트|SharePoint|셰어포인트|원드라이브/, "★ S16c 드롭박스 스킬에 마이크로소프트 말이 섞였다");
+  assert.doesNotMatch(src, /collect_claude_run|collect_units|org_collector_upsert|org_distiller/, "★ S16c 수집 · 증류 도구를 부르라고 한다");
+  assert.match(assembleConnectBody(spec!), /^# liv-connect-dropbox — 드롭박스 연결$/m, "S16b 제목");
+
+  // S16d
+  const claude = fs.readFileSync(path.join(SRC_DIR, "claude-connector.md"), "utf8");
+  const zero = claude.slice(claude.indexOf("## 0. 길 상태"), claude.indexOf("## 원칙"));
+  const dropLine = zero.split("\n").find((l) => /드롭박스/.test(l)) ?? "";
+  assert.match(dropLine, /\*\*드롭박스\*\*의 `connection_only:true` 길은 Dropbox 커넥터를 쓴다/, "★ S16d Claude 스킬 0절에 드롭박스 문단이 없다");
+  assert.doesNotMatch(dropLine, /Microsoft|마이크로소프트/, "★ S16d 드롭박스 문단에 Microsoft 365 가 섞였다");
+  assert.match(dropLine, /드롭박스 계정 선택과 권한 허용은 `browser_handoff` 로 사람에게 맡긴다/);
+  const attach = claude.slice(claude.indexOf("## 2. Claude 웹에서 커넥터 붙이기"), claude.indexOf("## 3. "));
+  assert.match(attach, /^3\. [^\n]*Microsoft 365는 계정 선택과 허용도 사람에게 넘긴다[^\n]*Dropbox는[^\n]*드롭박스 계정 선택과 허용도 사람에게 넘긴다/m, "★ S16d Claude 스킬 2절 3번에 드롭박스가 없다");
+  assert.equal(claude.split("\n").filter((l) => /chatgpt|ChatGPT/.test(l)).length, 1, "S16d Claude 스킬은 ChatGPT 를 한 줄에서만 말한다(S14f)");
+  const gpt = fs.readFileSync(path.join(SRC_DIR, "chatgpt-connector.md"), "utf8");
+  const lead = gpt.split("\n").find((l) => l.startsWith("이 사람의 **ChatGPT 계정에 앱(")) ?? "";
+  assert.match(lead, /앱\(지메일, 아웃룩 메일, 회사·학교 원드라이브, 드롭박스\)/, "★ S16d ChatGPT 스킬 첫 문단의 앱 목록에 드롭박스가 없다");
+  const gzero = gpt.slice(gpt.indexOf("## 0. 길 상태"), gpt.indexOf("## 원칙"));
+  const gDrop = gzero.split("\n").find((l) => /드롭박스/.test(l)) ?? "";
+  assert.match(gDrop, /드롭박스는 Dropbox\(`dropbox`\)로 확인한다/, "★ S16d ChatGPT 스킬 0절에 드롭박스가 없다");
+  assert.match(gDrop, /드롭박스 계정 선택과 권한 허용은 `browser_handoff` 로 사람에게 맡기고/);
+  assert.match(gDrop, /드롭박스 팀 관리자가[^\n]*막았으면 알리고 멈춘다/);
+  assert.doesNotMatch(gDrop, /Microsoft|마이크로소프트/, "★ S16d 드롭박스 문장에 마이크로소프트 말이 섞였다");
+  const router = fs.readFileSync(path.join(SRC_DIR, "_router.md"), "utf8");
+  assert.match(router, /^- 아웃룩·원드라이브·드롭박스의 `connection_only:true` 길은 지정한 제공자의 연결만 확인하고 끝낸다/m, "★ S16d 입구 스킬의 connection_only 줄에 드롭박스가 없다");
+  ok("S16 드롭박스 연결 스킬 — 카탈로그 · 길 고르기 · 확인 · 계정 선택은 사람에게 · 관리자가 막으면 멈춤 · 마이크로소프트 말 없음 · 길 스킬과 입구에 드롭박스");
+}
+
 console.log(`\n${pass} passed`);
