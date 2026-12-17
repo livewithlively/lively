@@ -1,6 +1,6 @@
 // 가져오기 브라우저 — 연결 탭은 고정하고, 메일과 인증 링크는 같은 브라우저의 임시 탭에서 연다.
 import { el } from '../core.js';
-import { destroyTab, ensureTab, getTab, onTabEvent } from './browser-tabs.js';
+import { destroyTab, ensureTab, getTab, onTabEvent, tabsOfSession } from './browser-tabs.js';
 import { liveWebPart, type Part } from './panes-parts.js';
 
 let extraSeq = 0;
@@ -23,6 +23,10 @@ export function mountConnectBrowser(
     destroyTab(primary, true);
     ensureTab(primary, source.url);
   }
+  // 고정 칸에 붙일 실제 탭. 도우미가 둘째 탭에서 로그인을 부탁하면 그 탭을 다시 열지 않고 옮겨 붙인다.
+  const requestedTab = () => direct ? undefined : tabsOfSession(primary).find((t) => t.handoff);
+  let current = requestedTab()?.key || primary;
+  let adopt: (() => void) | undefined;
   const tabs: Entry[] = [];
   const list = el('div', { class: 'cnh-tabs-list' }) as HTMLElement;
   const plus = el('button', { type: 'button', class: 'cnh-tab-add', text: '＋ 새 탭',
@@ -64,7 +68,11 @@ export function mountConnectBrowser(
       'aria-label': '새 탭 닫기', onclick: () => close(entry) }) as HTMLButtonElement;
     if (!main) item.append(x);
     const part = liveWebPart({
-      slotKey: () => key, paneRoot: () => host, onSession: () => () => {},
+      slotKey: () => main ? current : key, paneRoot: () => host,
+      onSession: (fn) => {
+        if (main) adopt = () => fn(primary);
+        return () => { if (main) adopt = undefined; };
+      },
       setTabTitle: (name) => {
         if (main) return;
         button.textContent = button.title = name || '새 탭';
@@ -92,20 +100,23 @@ export function mountConnectBrowser(
   }
 
   select(add(primary));
-  // 연결 결과와 사람에게 넘긴 상태는 원래 탭에서만 읽는다. 메일을 보는 동안에도 계속 받는다.
+  // 메일을 보는 동안에도 연결 결과와 부탁은 고정 칸에 붙은 탭에서 계속 받는다.
   function sync(): void {
-    const t = getTab(primary);
-    if ('handoff' in source) source.handoff(!!t?.handoff);
-    nav(t?.url || '');
+    const request = requestedTab();
+    const next = request?.key || primary;
+    if (current !== next) { current = next; adopt?.(); }
+    if ('handoff' in source) source.handoff(!!request);
+    nav(getTab(current)?.url || '');
   }
   const off = onTabEvent((ev) => {
     if (ev.type === 'open' && ev.exact && !ev.claimed) {
-      const from = tabs.find((t) => t.key === ev.from);
+      const from = ev.from === current ? tabs[0] : tabs.find((t) => t.key === ev.from);
       const anchor = getTab(ev.from)?.anchor;
       if (!from || !anchor || !from.part.root.contains(anchor)) return;
       ev.claimed = true;
       openExtra(ev.url, ev.background || !!from.part.root.hidden, from);
-    } else if (ev.type === 'tabs' || ((ev.type === 'handoff' || ev.type === 'nav') && ev.key === primary)) sync();
+    } else if (ev.type === 'tabs' || ev.type === 'handoff') sync();
+    else if (ev.type === 'nav' && ev.key === current) nav(getTab(current)?.url || '');
   });
   sync();
   return { destroy() {

@@ -10,7 +10,7 @@ import { listSessionsRaw } from "../terminal/terminal-sessions.js";
 import { pickAwaitingTransitions } from "../apps/notify-policy.js";
 import { mergeSessionViews } from "./session-merge.js";                    // #3741 — 목록 화면과 같은 병합·같은 우선순위
 import { notifyMember } from "../apps/notify.js";
-import { CONNECT_HELPER_HREF, CONNECT_HELPER_LABEL, helperIdsOf } from "./connect-helper.js";   // #5999 — 연결 도우미는 가져오기로
+import { helperHref, CONNECT_HELPER_LABEL, helperIdsOf } from "./connect-helper.js";
 
 /** 세션 id → 직전 관측의 awaiting. 프로세스 메모리에만 산다 — 재시작하면 첫 관측이 전이로 잡힌다(놓친 알림을 살리는 쪽). */
 let lastSeen = new Map<string, boolean>();
@@ -97,11 +97,11 @@ export async function sweepAwaitingNotifications(deps?: {
   const byId = new Map(all.map((s) => [s.id, s]));
   let notified = 0, suppressed = 0, denied = 0;
   //  (#5999) 도우미 id 는 알릴 세션이 있을 때만 · 사람마다 한 번 읽는다. 못 읽으면 이름으로만 알아본다(비치명).
-  const helperIdsBy = new Map<string, Promise<ReadonlySet<string>>>();
+  const helperIdsBy = new Map<string, Promise<ReadonlySet<string> | null>>();
   const helperIds = deps?.helperIds ?? defaultHelperIds;
   const isHelper = async (owner: string, id: string, label: string): Promise<boolean> => {
-    if (!helperIdsBy.has(owner)) helperIdsBy.set(owner, helperIds(owner).catch((err) => { logger.warn({ err, owner }, "awaiting — 도우미 자리를 못 읽음(이름으로만 가른다)"); return new Set<string>(); }));
-    return (await helperIdsBy.get(owner)!).has(id) || label === CONNECT_HELPER_LABEL;
+    if (!helperIdsBy.has(owner)) helperIdsBy.set(owner, helperIds(owner).catch((err) => { logger.warn({ err, owner }, "awaiting — 도우미 자리를 못 읽음(이름으로만 가른다)"); return null; }));
+    return (await helperIdsBy.get(owner)!)?.has(id) ?? (label === CONNECT_HELPER_LABEL);
   };
 
   for (const id of ids) {
@@ -116,7 +116,7 @@ export async function sweepAwaitingNotifications(deps?: {
       memberId: s.owner,
       title: helper ? `${CONNECT_HELPER_LABEL}가 기다려요` : `${name} — 답을 기다려요`,
       body: helper ? "가져오기에서 도우미의 말을 확인해 주세요." : "AI 세션이 내 확인이나 답을 기다리고 있어요.",
-      href: helper ? CONNECT_HELPER_HREF : `#/s/${encodeURIComponent(s.id)}`,
+      href: helper ? helperHref(s.id) : `#/s/${encodeURIComponent(s.id)}`,
       // 같은 세션의 같은 대기로는 쿨다운 안에 다시 울리지 않는다(하네스 상태 떨림 방어).
       dedupe_key: `ai-session:awaiting:${s.id}`,
       //  #4180 — 세션 대기 알림은 **배너 전용**이다. 「확인할 것」 목록엔 서지 않는다(회의 2026-09-21: 하루 수십 건이

@@ -88,6 +88,26 @@ function check() {
     ok(!bar.children.length && !host.children.length && B.allTabs().length === (direct ? 0 : 1), "임시 탭 정리");
     if (!direct) B.destroyTab(key, true);
   }
+  // 도우미가 여러 탭을 쓰면 로그인을 부탁한 실제 탭을 고정 칸에서 보여 준다.
+  const sid = "box-other";
+  const first = B.ensureTab(sid, "https://app.example.org");
+  const second = B.ensureTab(sid + "#2", "https://verify.example.org");
+  second.view.getWebContentsId = () => 52;
+  B.requestHandoff(second, "두 번째 탭에서 로그인해 주세요.");
+  const urls = [];
+  const run = B.mountConnectBrowser(host, bar, sid, { handoff() {} }, url => urls.push(url));
+  ok(!!second.anchor && !first.anchor && urls.at(-1) === second.url, "처음부터 부탁이 걸린 둘째 탭 표시");
+  window.onNewTab({ guest: 52, url: "https://mail.example.org" });
+  ok(active() === "mail.example.org", "둘째 탭에서 연 링크도 가져오기 안에 표시");
+  B.answerHandoff(second, true);
+  ok(!!first.anchor && !second.anchor && active() === "mail.example.org", "부탁이 끝나도 메일 유지");
+  B.requestHandoff(second, "추가 확인");
+  q(".cnh-tab-pick").click();
+  ok(!!second.anchor && !first.anchor && urls.at(-1) === second.url, "메일에서 돌아가면 새로 부탁한 탭 표시");
+  run.destroy();
+  ok(!first.anchor && !second.anchor && B.allTabs().length === 2, "도우미의 두 탭은 그대로 유지");
+  B.destroyTab(second.key);
+  B.destroyTab(first.key);
   return results;
 }
 

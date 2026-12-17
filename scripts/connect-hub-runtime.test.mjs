@@ -333,7 +333,7 @@ async function PAGE_MAIN() {
     me(!!o.admin); HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
-    cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
+    cur = HUB.renderConnectHub(host, { mode, noticeSid: o.noticeSid, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
     for (let i = 0; i < 50; i++) { const l = host.querySelector(".cnh-loading"); if (l && l.hidden) break; await sleep(20); }
     await sleep(140);
     return log;
@@ -1889,6 +1889,40 @@ async function PAGE_MAIN() {
       D.busy = false; await talkGo(D, uid); await sleep(QT + 1500);
     };
 
+    await step("helperNoticeFirst", async () => {
+      const D = mkDriveX(); srv = base();
+      await mount("normal", { drive: D, userId: "u-notice-cache" });
+      D.api.helper = (sid) => ({ sessionId: sid === "box-2" ? "box-2" : "box-1", busy: true, handoff: true });
+      await mount("normal", { drive: D, userId: "u-notice-cache", noticeSid: "box-2" });
+      const r = { ...rs(), browser: D.browser.slice(), starts: D.start.length };
+      srv = base(); return r;
+    });
+    await step("helperNotice", async () => {
+      const D = mkDriveX(); srv = base();
+      const opts = { drive: D, userId: "u-helper-notice" };
+      await mount("normal", opts);
+      await pickGo(["slack", "notion"]); await press(q(".cnh-mini"), 100);
+      const sid = D.session[0];
+      D.live = { sessionId: sid, busy: false, handoff: true };
+      const snap = () => ({ sheet: vis(".cnh-sheet"), qbar: vis(".cnh-qbar"), browser: D.browser.at(-1), starts: D.start.length });
+      cur.revealHelper("old-helper"); await sleep(100);
+      const stale = snap();
+      cur.revealHelper(sid); await sleep(100);
+      const same = snap();
+      await press(q(".cnh-mini"), 100);
+      D.tell(); await sleep(200);
+      const collapsed = snap();
+      await mount("normal", { ...opts, keepRun: true });
+      const back = snap();
+      cur.revealHelper(sid); await sleep(100);
+      const returned = snap();
+      const B = mkDriveX(); B.live = { sessionId: "box-9", busy: false, handoff: true };
+      await mount("normal", { drive: B, userId: "u-helper-shut" });
+      B.handoff(true); await press(q(".cnh-mini"), 100);
+      cur.revealHelper("box-9"); await sleep(100);
+      const reopened = { ...rs(), starts: B.start.length };
+      srv = base(); return { sid, stale, same, collapsed, back, returned, reopened };
+    });
     await step("ra1", async () => {
       const D = mkDriveX(); D.live = { sessionId: "box-9", busy: true, handoff: false }; srv = base();
       await mount("normal", { drive: D, userId: "u-ra1" }); await sleep(300);
@@ -2804,6 +2838,19 @@ const STOOD = (sid) => ({ sheet: true, rest: false, go: false, x: false, term: s
 const RESTING = { sheet: true, rest: true, go: true, x: true, term: null, web: true };
 const NOWIN = { sheet: false, rest: false, go: false, x: false, term: null, web: false };
 const pick = (o) => ({ sheet: o.sheet, rest: o.rest, go: o.go, x: o.x, term: o.term, web: o.web });
+t("도우미가 둘인 경우 이전 화면을 다시 그릴 때도 알림을 보낸 도우미부터 연다", () => {
+  const r = got("helperNoticeFirst");
+  assert.deepEqual([pick(r), r.browser, r.starts], [STOOD("box-2"), ["box-2"], 0]);
+});
+
+t("알림을 누르면 해당 도우미의 접힌 창을 펼친다. 돌아오거나 닫은 뒤에도 원래 브라우저를 쓰고 새 지시를 보내지 않는다", () => {
+  const r = got("helperNotice");
+  assert.ok(r.sid);
+  for (const s of [r.stale, r.collapsed, r.back]) assert.deepEqual([s.sheet, s.qbar], [false, true]);
+  for (const s of [r.same, r.returned]) assert.deepEqual(s, { sheet: true, qbar: false, browser: r.sid, starts: 1 });
+  assert.deepEqual([pick(r.reopened), r.reopened.starts], [STOOD("box-9"), 0]);
+});
+
 t("RA1 ★ 살아 있는 도우미가 일하는 중(이 화면이 시작하지 않았다) → 그 세션의 연결 창이 선다 · 맡기기 0 · 차례 칸 없음", () => {
   const r = got("ra1");
   assert.equal(r.asked, true, "시험 전제 — 화면이 셸에 도우미를 물어야 한다");
