@@ -5,6 +5,7 @@ import { FIGMA_TOKEN_KIND } from "../org/credentials/figma-token-source.js";
 import { CLICKUP_TOKEN_KIND, ZOTERO_TOKEN_KIND } from "../org/credentials/plain-token-source.js";
 import { permits } from "../auth/permissions.js";
 import { GITHUB_TOKEN_KIND } from "../org/credentials/github-token-source.js";
+import { parseRepoList } from "../connectors/github-repos.js";
 import { GITLAB_TOKEN_KIND, pickGitlabSlot } from "../org/credentials/gitlab-token-source.js";
 import { listMemberSecretsPublic, memberOwner, getMemberSecret } from "../org/credentials/member-secret-store.js";
 import { z } from "zod";
@@ -64,6 +65,10 @@ export const githubCollectCapabilities = makeMemberTokenCollect({
   //  #2232 — requireScope 를 걷었다: 범위가 비면 커넥터가 «이 토큰이 보는 전부»를 열거한다(비공개 포함).
   //  고르기는 옵션이다 — 화면은 org_collect_scope_options 목록으로 좁히기를 «원하는 사람에게만» 보여 준다.
   scopeKeys: ["repos"],
+  scopeError: (scope) => {
+    const repos = String(scope.repos ?? "").trim();
+    return repos && !parseRepoList(repos).length ? "저장소를 소유자/저장소 형식이나 깃허브 주소로 입력해 주세요." : null;
+  },
   //  #2243 3차 — 사람이 정하는 «무엇을·언제부터». 범위(repos)와 달리 비어 있어도 켜진다(커넥터 기본값 = 전부 켬).
   optionKeys: ["include_prs", "include_releases", "backfill_since"],
   scopeHint: "비워 두면 이 연결이 볼 수 있는 저장소 전부를 가져옵니다 — 좁히려면 owner/repo 를 넣으세요.",

@@ -38,7 +38,8 @@ eq(V.rowView(app({ routes: [{ kind: "app", state: "connect" }, { kind: "token", 
 const v5 = V.rowView(app({ routes: [{ kind: "app", state: "connect" }, { kind: "ai", state: "connected", ai_app: "slack" }], recommended: 1 }));
 eq([v5.word, ...pick(v5)], ["Claude 커넥터로 연결됨", null, "on"], "V5");
 // V6~V7
-eq(pick(V.rowView(app({ routes: [{ kind: "app", state: "set_scope" }], recommended: 0 }))), ["범위 정하기", "half"], "V6");
+const collectOff = V.rowView(app({ routes: [{ kind: "app", state: "set_scope" }], recommended: 0 }));
+eq([collectOff.word, collectOff.button, collectOff.bucket, collectOff.collectionOff], ["연결됨 · 수집 꺼짐", "수집 설정", "half", true], "V6");
 eq(pick(V.rowView(app({ routes: [{ kind: "ai", state: "reconnect" }], recommended: 0 }))), ["다시 연결", "half"], "V7");
 // V8
 const v8 = V.rowView(app({ app_ready: false, routes: [{ kind: "app", state: "register" }], recommended: 0, registration: { minutes: 5 } }));
@@ -401,7 +402,7 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   // N2
   for (const [first, word] of [
     [{ kind: "app", state: "collecting" }, "라이블리 앱으로 모으는 중"],
-    [{ kind: "app", state: "set_scope" }, "연결됨 — 무엇을 모을지만 정하면 돼요"],
+    [{ kind: "app", state: "set_scope" }, "연결됨 · 수집 꺼짐"],
     [{ kind: "app", state: "connect" }, "아직 연결 전 — 계정으로 한 번 허용하면 돼요"],
     [{ kind: "app", state: "register" }, "라이블리 앱 등록부터 해요"],
     [{ kind: "app", state: "reconnect" }, "라이블리 앱 — 다시 로그인이 필요해요"],

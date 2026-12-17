@@ -23,7 +23,7 @@ import { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from 
 import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';   // #1968 — 노션 고르기 안내·모은 페이지 수(처음 설정과 한 벌)
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
 import { loadConnectStatus, routesAppFor, routeParts, setAiRoutes, type RoutesCtx } from './connect-routes.js';
-import { aiOffConfirm, disconnectPlan, memberOffRoute, routeLinked } from '../lib/connect-routes-view.js';   // (#5999) «이미 이어졌나» 의 잣대 — 길 칸과 한 벌   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
+import { aiOffConfirm, disconnectPlan, memberOffRoute, routeLinked, rowView } from '../lib/connect-routes-view.js';
 import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
 //   레포·DB 는 아래 [코드와 데이터] 두 화면이, 아웃바운드 둘은 노션·클릭업 **앱 상세의 [내보내기] 칸**이 편다.
@@ -379,7 +379,7 @@ function srow(k: string, v: string | Node[], acts: HTMLElement[] = [], cls = '')
  */
 /** quiet — 지금은 켤 수 없는 얼굴(권한 · 연결 전 · 아직 없는 앱). 화면이 범위 칸을 펴 보이지 않는다. */
 export interface CollectFace { box: HTMLElement; row: HTMLElement; quiet?: boolean }
-function collectFace(onState: CollectState, teamSee = true, countKind = '', countSystem = ''): CollectFace & { body: HTMLElement; set: (chk: HTMLInputElement, stateText: string, notes: string[], extra: HTMLElement[]) => void } {
+function collectFace(onState: CollectState, teamSee = true, countKind = '', countSystem = ''): CollectFace & { body: HTMLElement; set: (chk: HTMLInputElement, stateText: string, notes: string[], extra: HTMLElement[], showSwitch?: boolean) => void } {
   const rowHost = el('div');
   //  ★ ② 는 어떤 앱에서도 같은 «카드 + 라벨 열» 이어야 한다(#2243 최우선 요구). 어댑터가 무엇을 넣든
   //   이 틀 안에 들어간다 — 종전엔 노션·구글이 라벨 없이 체크박스만 떨궈 ①·③ 과 딴판이었다(원준 실측 2026-08-30).
@@ -387,12 +387,12 @@ function collectFace(onState: CollectState, teamSee = true, countKind = '', coun
   const box = el('div', { class: 'cn-collect-body', id: 'cn-collect' }, body);
   return {
     box, row: rowHost, body,
-    set(chk, stateText, notes, extra) {
+    set(chk, stateText, notes, extra, showSwitch = true) {
       chk.className = 'cn-sw'; chk.setAttribute('role', 'switch'); chk.setAttribute('aria-label', '자료 가져오기');
       rowHost.replaceChildren(actRow({
         kind: 'collect', verb: '자료 가져오기',
         detail: uiText(notes.join(' ')),
-        on: chk.checked, sw: chk,
+        on: chk.checked, sw: showSwitch ? chk : undefined,
         pill: chk.checked && teamSee
           ? { text: '함께 봐요', cls: 'cn-pill-team', ic: 'team' }
           : { text: chk.checked ? '나만 봐요' : '아직 꺼짐', cls: chk.checked ? 'cn-pill-me' : 'cn-pill-off', ic: chk.checked ? 'usr' : undefined },
@@ -433,7 +433,7 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
 }
 
 //  이 앱에 대한 모든 것이 여기 있다 — 두 얼굴의 상태 · 범위 · 방식 · 해제.
-export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null; aiVia?: RoutesCtx['aiVia']; onChange?: () => void; loginFirst?: RoutesCtx['loginFirst'] } = {}): Promise<void> {
+export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null; aiVia?: RoutesCtx['aiVia']; onChange?: () => void; loginFirst?: RoutesCtx['loginFirst']; focusCollection?: boolean } = {}): Promise<void> {
   //  먼저 읽고 나서 앱을 찾는다 — 이 키가 표에 없는 커넥터일 수 있고, 그건 서버 응답에만 있다.
   host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), skeleton('연결 상태를 불러오는 중')));
   const reload = () => { opts.onChange?.(); void renderConnectApp(host, key, opts); };
@@ -473,6 +473,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  2026-09-12 대표 결정 — 팀 수집·쓰기 도구·아웃바운드는 «워크스페이스를 어떻게 굴릴까»라 구성원이 한다.
   //   (관리자 전용으로 남는 것은 인원 관리와 인프라뿐 — 데이터베이스·게이트웨이 열쇠는 위에서 따로 admin 을 본다.)
   const isAdmin = hasScope('memory') || hasScope('admin');
+  const canCollect = connStatus?.can_collect ?? isAdmin;
   //  표에 없는 앱(관리자가 등록한 앱)은 다루는 것의 이름을 모른다 — 그때는 목적어를 빼고 말한다(«것을» 이라고 쓰지 않는다).
   const codeApp = key === 'github' || key === 'gitlab' ? key : null;
   const pickRepos = () => { if (codeApp) openRepoChoices(codeApp, reload); };
@@ -645,32 +646,47 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   const distillHost = el('div');
   // 처음 그릴 때와 수집 범위가 바뀔 때 모두 다시 읽는다. 구글은 한 서비스만 추가해도 전체 스위치는 그대로다.
   let version = 0;
-  const onCollect: CollectState = () => {
+  const refreshDistill = (): void => {
     const current = ++version;
     void paintDistillRow(distillHost, svc.key, svc.label, isAdmin, () => current === version);
   };
-  onCollect('', false);
+  let collectionEnabled: boolean | undefined;
+  const onCollect: CollectState = (_, enabled) => {
+    const changed = collectionEnabled !== undefined && collectionEnabled !== enabled;
+    collectionEnabled = enabled;
+    if (changed) {
+      opts.onChange?.();
+      if (opts.focusCollection && host.isConnected) {
+        void renderConnectApp(host, key, opts);
+        return;
+      }
+      if (!enabled && svc.key === 'github' && host.isConnected) toCollect();
+    }
+    refreshDistill();
+  };
+  refreshDistill();
   const unit = COLLECT_UNIT[svc.key];
+  const collectDenied = (note: string): CollectFace => quietCollectFace('권한 필요', `수집 권한이 있는 구성원이 켤 수 있어요. ${note}`, onCollect);
   let collect: CollectFace;
   //  ⚠ 자료 가져오기를 «직접 사용» 축에 매달지 않는다 — 근거가 달라 어긋난다(#2202 실측: 수집기가 돌고 있는데 화면은 «꺼짐»).
-  if (svc.key === 'slack') collect = !isAdmin ? quietCollectFace('권한 필요', '이 워크스페이스의 구성원이 켤 수 있어요 — 켜면 공개 채널이 함께 보는 자료함으로 들어옵니다.', onCollect)
+  if (svc.key === 'slack') collect = !canCollect ? collectDenied('켜면 공개 채널이 함께 보는 자료함으로 들어옵니다.')
     : slackTeamCollectCard(onCollect);
-  else if (svc.key === 'notion') collect = isAdmin ? notionTeamCollectCard(onCollect)
-    : quietCollectFace('관리자만', '워크스페이스 관리자가 켤 수 있어요 — 노션에서 고른 페이지만 함께 보는 자료함으로 들어옵니다.', onCollect);
-  else if (svc.key === 'google') collect = isAdmin ? googleTeamCollectCard(onCollect)
-    : quietCollectFace('관리자만', '워크스페이스 관리자가 켤 수 있어요 — Drive 문서가 함께 보는 자료함으로 들어옵니다.', onCollect);
-  else if (svc.key === 'outlook') collect = isAdmin ? memberTokenCollectCard(svc.key, onCollect)
-    : quietCollectFace('권한 필요', '이 워크스페이스의 구성원이 켤 수 있어요 — 켜면 내 메일이 함께 보는 자료함으로 들어옵니다.', onCollect);
-  else if (svc.key === 'linear') collect = isAdmin ? memberTokenCollectCard(svc.key, onCollect)
-    : quietCollectFace('관리자만', '워크스페이스 관리자가 켤 수 있어요 — 켜면 이슈·댓글·문서가 함께 보는 자료함으로 들어옵니다.', onCollect);
-  else if (svc.key === 'gitlab') collect = !isAdmin ? quietCollectFace('권한 필요', '이 워크스페이스의 구성원이 켤 수 있어요 — 켜면 고른 프로젝트의 이슈·MR 대화가 함께 보는 자료함으로 들어옵니다.', onCollect)
+  else if (svc.key === 'notion') collect = canCollect ? notionTeamCollectCard(onCollect)
+    : collectDenied('켜면 노션에서 고른 페이지가 함께 보는 자료함으로 들어옵니다.');
+  else if (svc.key === 'google') collect = canCollect ? googleTeamCollectCard(onCollect)
+    : collectDenied('켜면 Drive 문서가 함께 보는 자료함으로 들어옵니다.');
+  else if (svc.key === 'outlook') collect = canCollect ? memberTokenCollectCard(svc.key, onCollect)
+    : collectDenied('켜면 내 메일이 함께 보는 자료함으로 들어옵니다.');
+  else if (svc.key === 'linear') collect = canCollect ? memberTokenCollectCard(svc.key, onCollect)
+    : collectDenied('켜면 이슈·댓글·문서가 함께 보는 자료함으로 들어옵니다.');
+  else if (svc.key === 'gitlab') collect = !canCollect ? collectDenied('켜면 고른 프로젝트의 이슈·MR 대화가 함께 보는 자료함으로 들어옵니다.')
     : !(cred && cred.has_secret) ? quietCollectFace('꺼짐', 'GitLab 은 개인 액세스 토큰(read_api)으로 자료를 읽어요 — 위 «연결» 에서 토큰을 넣으면 여기서 켤 수 있어요.', onCollect)
     : memberTokenCollectCard(svc.key, onCollect);
-  else if (svc.key === 'figma' || svc.key === 'clickup' || svc.key === 'github') collect = !isAdmin ? quietCollectFace('권한 필요', `이 워크스페이스의 구성원이 켤 수 있어요 — 켜면 ${svc.label}의 ${unit}${eulReul(unit) === '을' ? '이' : '가'} 함께 보는 자료함으로 들어옵니다.`, onCollect)
+  else if (svc.key === 'figma' || svc.key === 'clickup' || svc.key === 'github') collect = !canCollect ? collectDenied(`켜면 ${svc.label}의 ${unit}${eulReul(unit) === '을' ? '이' : '가'} 함께 보는 자료함으로 들어옵니다.`)
     : st !== 'on' ? quietCollectFace('꺼짐', svc.key === 'github' ? '위 «연결» 을 먼저 하면 여기서 켤 수 있어요 — 연결할 때 고른 저장소가 범위가 돼요.' : '위 «연결» 에서 토큰을 넣으면 여기서 켤 수 있어요 — 내 토큰으로 읽어 와요.', onCollect)
     : memberTokenCollectCard(svc.key, onCollect);
   //  Zotero — 수집기가 사람마다 하나다(내 라이브러리). 켤 수 있는 사람은 다른 토큰 앱과 같다(서버 org_zotero_collect_set 의 scope).
-  else if (svc.key === 'zotero') collect = !isAdmin ? quietCollectFace('권한 필요', '이 워크스페이스의 구성원이 켤 수 있어요 — 켜면 내 라이브러리의 논문과 주석·노트가 자료함으로 들어옵니다.', onCollect)
+  else if (svc.key === 'zotero') collect = !canCollect ? collectDenied('켜면 내 라이브러리의 논문과 주석·노트가 자료함으로 들어옵니다.')
     : st !== 'on'
     ? quietCollectFace('꺼짐', '위 «연결» 에서 API 키를 넣으면 여기서 켤 수 있어요 — 내 키로 내 라이브러리를 읽어 와요.', onCollect)
     : memberTokenCollectCard(svc.key, onCollect);
@@ -714,10 +730,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //   구글 서비스 고르기 · 리니어·아웃룩 켜기)는 그 앱만의 단추가 있는 아래 «자료 가져오기» 칸으로 보낸다(같은 연결을 두 벌로 만들지 않는다).
   const toCollect = (): void => {
     const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    //  (#5999) 범위 칸은 접혀 있다 — 가리킬 때는 펴서 보인다.
-    const scope = document.getElementById('cn-collect-sect') as HTMLDetailsElement | null;
-    if (scope && 'open' in scope) scope.open = true;
-    document.getElementById('cn-tool')?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+    if (!collect.quiet) scopeBox.open = true;
+    collectSection.focus({ preventScroll: true });
+    collectSection.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
     collect.row.classList.add('cn-flash');
     setTimeout(() => collect.row.classList.remove('cn-flash'), 1800);
   };
@@ -735,10 +750,17 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     loginFirst: opts.loginFirst ?? null,
   }) : null;
   //  모을 범위 — 줄 아래에 접어 둔다. 범위를 정해야 시작하는 상태면 펴 둔다.
-  const needScope = !!connApp && Array.isArray(connApp.routes) && connApp.routes.some((r) => r.state === 'set_scope');
+  const needScope = !!connApp && rowView(connApp).collectionOff === true;
   const scopeBox = el('details', { class: 'cn-rt-more', id: 'cn-collect-sect', ...(needScope ? { open: 'open' } : {}) },
-    el('summary', { text: '무엇을 · 얼마나 자주 가져올지 정하기' }), collect.box);
+    el('summary', { text: '무엇을 · 얼마나 자주 가져올지 정하기' }), collect.box) as HTMLDetailsElement;
   if (collect.quiet) scopeBox.hidden = true;   // 지금 켤 수 없는 줄 — 빈 범위 칸을 펴 보이지 않는다
+  const collectSection = el('section', { class: 'cn-sect', id: 'cn-tool', tabindex: '-1', 'aria-label': '수집 설정' },
+    sectHead(parts?.connect ? '2' : '1', needScope ? '수집 설정' : '켜고 끄기',
+      needScope && !collect.quiet ? '가져올 범위를 확인한 뒤 수집을 켜세요.' : ''),
+    ...(codeApp && viaToken ? [el('div', { class: 'rc-entry' },
+      el('div', {}, el('strong', { text: '저장소' }), el('p', { class: 'rc-note', text: '자료를 가져올 곳과 코드 작업에 쓸 곳을 따로 고를 수 있어요.' })),
+      el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '저장소 선택', onclick: pickRepos }))] : []),
+    el('div', { class: 'cn-actlist' }, collect.row, scopeBox, distillHost, readRow)) as HTMLElement;
   const moreKids: HTMLElement[] = [];
   if (!microsoft && parts?.claude) moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '내 Claude 계정으로 모으기' }), parts.claude.node));
   //  (#5999) ChatGPT 길 — «모으기» 라 하지 않는다(아직 연결까지만 된다 — 칸 안의 «준비 중» 한 줄이 말한다).
@@ -773,17 +795,13 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     //  ══ (#5999 결정 4) 화면은 둘이다 — ① 연결(한 번) ② 켜고 끄기. 나머지는 «더 보기» 에 접는다 ══
     //   종전엔 «연결하는 길» · «연결 두 가지» · «가져올 자료 정하기» · «보는 사람» 넷이 늘 펼쳐져, 처음 온 사람이 무엇부터 할지 찾아야 했다.
     ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 돼요'), parts.connect)] : []),
-    ...(codeApp && viaToken ? [el('section', { class: 'cn-sect rc-entry' },
-      el('div', {}, el('strong', { text: '저장소' }), el('p', { class: 'rc-note', text: '자료를 가져올 곳과 코드 작업에 쓸 곳을 따로 고를 수 있어요.' })),
-      el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '저장소 선택', onclick: pickRepos }))] : []),
     ...(microsoft && parts?.claude ? [el('section', { class: 'cn-sect cn-rt' },
       el('h2', { class: 'cn-more-h', text: 'AI 계정으로 연결' }),
       el('p', { class: 'cn-help', text: 'AI 계정에 연결해도 자동 수집은 시작되지 않아요.' }),
       parts.claude.node, parts.chatgpt?.node ?? null)] : []),
-    el('section', { class: 'cn-sect', id: 'cn-tool' },
-      sectHead(parts?.connect ? '2' : '1', '켜고 끄기', '연결한 뒤에는 스위치만 쓰면 돼요'),
-      el('div', { class: 'cn-actlist' }, collect.row, scopeBox, distillHost, readRow)),
+    collectSection,
     more));
+  if (opts.focusCollection && !collect.quiet && host.isConnected) toCollect();
 }
 
 // 서버 importDraft와 같은 키다. 구글은 서비스마다 독립이고 이슈 앱 세 곳은 규칙 하나를 쓴다.
@@ -947,7 +965,7 @@ const MEMBER_COLLECT_TEXT: Record<string, { desc: string; on: string; off: strin
     on: '논문과 주석·노트를 가져오고 있어요.', off: '켜면 내 Zotero 키로 내 라이브러리(개인·그룹)를 읽어 옵니다. 내 수집기라 다른 사람의 수집은 그대로예요.',
     where: '그룹 라이브러리는 함께 · 개인 라이브러리는 자료 공개범위를 켜면 나만 봐요' },
   github: { desc: '내가 고른 저장소의 이슈·PR 대화와 릴리스 노트만 라이블리가 미리 읽어 자료함으로 가져와요. 워크스페이스가 함께 봐요.',
-    on: '고른 저장소의 이슈·PR 대화를 가져오고 있어요.', off: '켜면 내 GitHub 연결로 고른 저장소의 이슈·PR 대화를 읽어 옵니다. 연결 화면에서 고른 저장소가 기본 범위예요.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
+    on: '고른 저장소의 이슈·PR 대화를 가져오고 있어요.', off: '아래에서 가져올 저장소를 정한 뒤 수집을 켜세요.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
 };
 /**
  * 라이블리 소유 OAuth 앱이 있어야 켜지는 앱(#2247 Linear · #4211 Outlook) — 앱이 없으면(app_ready=false) 스위치를 막는다.
@@ -999,23 +1017,48 @@ function scopeChooser(app: string, cur: Record<string, string>, enabled: boolean
   save: (scope: Record<string, string>) => Promise<void>): HTMLElement {
   const host = el('div', { class: 'cn-pick' }, srow('범위', '고를 수 있는 목록을 불러오는 중…', [], 'note'));
   const vals = (v: unknown): string[] => String(v ?? '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const startingGitHub = app === 'github' && !enabled;
+  const allRepos = '이 연결로 볼 수 있는 저장소 전체를 가져와요. 비공개 저장소도 포함돼요.';
+  const saveLabel = (all: boolean): string => enabled ? '범위 저장' : !startingGitHub ? '이 범위로 켜기'
+    : all ? '전체 저장소 수집 켜기' : '이 범위로 수집 켜기';
+  const saveScope = async (scope: Record<string, string>, button: HTMLButtonElement): Promise<void> => {
+    button.disabled = true;
+    try { await save(scope); } finally { button.disabled = false; }
+  };
   void (async () => {
     let o: any = null;
     try { o = await api(`/api/ui/org/${app}/collect/options`); } catch (_) { o = null; }
     host.replaceChildren();
     const SF = SCOPE_FIELD[app];
+    const options = (Array.isArray(o?.options) ? o.options : []) as Array<{ id: string; label: string; hint?: string }>;
+    const listed = new Set(options.map((opt) => opt.id));
+    const savedRepoMissing = app === 'github' && vals(cur.repos).some((repo) => !listed.has(repo));
     //  ── 목록을 못 만들었다 → 이유를 말하고 텍스트 칸으로(그 앱에 칸이 있으면).
-    if (!o || o.freeform || !Array.isArray(o.options) || o.options.length === 0) {
+    if (o?.freeform || !options.length || savedRepoMissing) {
       if (o && o.note) host.append(srow('', String(o.note), [], 'note'));
+      else if (savedRepoMissing) host.append(srow('', '목록에 없는 저장소가 있어요. 저장해 둔 범위를 아래에서 확인하세요.', [], 'note'));
       if (!SF) return;
       const inp = el('input', { type: 'text', class: 'cn-scope-in', value: SF.keys.map((k) => cur[k]).filter(Boolean).join(' '), placeholder: SF.ph }) as HTMLInputElement;
-      const btn = el('button', { class: 'btn btn-sm', type: 'button', text: enabled ? '범위 저장' : '이 범위로 켜기', onclick: async () => {
-        const sc = SF.parse(inp.value);
+      const btn = el('button', { class: 'btn btn-sm', type: 'button', text: saveLabel(!inp.value.trim()), onclick: async () => {
+        const raw = inp.value.trim();
+        const sc = startingGitHub ? { repos: raw } : SF.parse(raw);
         if (SF.missing && !Object.keys(sc).length) { toast(SF.missing, true); inp.focus(); return; }
-        btn.setAttribute('disabled', 'true');
-        await save(sc);
-      } });
+        await saveScope(sc, btn);
+      } }) as HTMLButtonElement;
       host.append(el('div', { class: 'cn-scope-row' }, inp, btn));
+      if (startingGitHub) {
+        inp.setAttribute('aria-label', '가져올 저장소');
+        const note = el('span', { class: 'cn-set-hint' });
+        const update = (): void => {
+          const all = !inp.value.trim();
+          btn.textContent = saveLabel(all);
+          note.textContent = all ? allRepos : '';
+          note.hidden = !all;
+        };
+        inp.addEventListener('input', update);
+        host.append(note);
+        update();
+      }
       return;
     }
     //  ── 토글 목록.
@@ -1027,12 +1070,17 @@ function scopeChooser(app: string, cur: Record<string, string>, enabled: boolean
     const summary = (): string => {
       const n = picked().length;
       if (n > 0) return `${n}개 선택됨`;
+      if (startingGitHub && o.emptyMeansAll) return allRepos;
       return o.emptyMeansAll ? `아무것도 안 고르면 전체 ${o.unit}를 가져와요` : `가져올 ${o.unit}${eulReul(o.unit)} 하나는 골라 주세요`;
     };
-    for (const opt of o.options as Array<{ id: string; label: string; hint?: string }>) {
+    const update = (): void => {
+      count.textContent = summary();
+      save1.textContent = saveLabel(picked().length === 0 && o.emptyMeansAll);
+    };
+    for (const opt of options) {
       const box = el('input', { type: 'checkbox' }) as HTMLInputElement;
       box.checked = chosen.has(opt.id);
-      box.onchange = () => { count.textContent = summary(); };
+      box.onchange = update;
       const row = el('label', { class: 'cn-pick-row' }, box, el('span', { class: 't', text: opt.label }),
         opt.hint ? el('span', { class: 'h', text: opt.hint }) : null);
       rows.push({ id: opt.id, box, row, text: (opt.label + ' ' + (opt.hint ?? '')).toLowerCase() });
@@ -1046,16 +1094,15 @@ function scopeChooser(app: string, cur: Record<string, string>, enabled: boolean
         oninput: () => { const t = q.value.trim().toLowerCase(); for (const r of rows) r.row.style.display = !t || r.text.includes(t) ? '' : 'none'; } }) as HTMLInputElement;
       bar.push(q);
     }
-    const save1 = el('button', { class: 'btn btn-sm', type: 'button', text: enabled ? '범위 저장' : '이 범위로 켜기', onclick: async () => {
+    const save1 = el('button', { class: 'btn btn-sm', type: 'button', text: saveLabel(picked().length === 0 && o.emptyMeansAll), onclick: async () => {
       const sel = picked();
       if (!sel.length && !o.emptyMeansAll) { toast(`가져올 ${o.unit}${eulReul(o.unit)} 하나는 골라 주세요`, true); return; }
-      save1.setAttribute('disabled', 'true');
-      await save({ [o.key]: sel.join(' ') });
-    } });
+      await saveScope({ [o.key]: sel.join(' ') }, save1);
+    } }) as HTMLButtonElement;
     host.append(
       el('div', { class: 'cn-pick-hd' }, ...bar, count,
-        el('button', { class: 'btn-text', type: 'button', text: '전체', onclick: () => { for (const r of rows) if (r.row.style.display !== 'none') r.box.checked = true; count.textContent = summary(); } }),
-        el('button', { class: 'btn-text', type: 'button', text: '해제', onclick: () => { for (const r of rows) r.box.checked = false; count.textContent = summary(); } })),
+        el('button', { class: 'btn-text', type: 'button', text: '전체', onclick: () => { for (const r of rows) if (r.row.style.display !== 'none') r.box.checked = true; update(); } }),
+        el('button', { class: 'btn-text', type: 'button', text: '해제', onclick: () => { for (const r of rows) r.box.checked = false; update(); } })),
       list,
       el('div', { class: 'cn-pick-ft' }, save1));
   })();
@@ -1215,9 +1262,9 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
       : scopeChooser(key, (s.scope ?? {}) as Record<string, string>, !!s.enabled, async (sc) => {
       try {
         const r: any = await post({ enabled: true, scope: sc });
-        if (r && r.ok) toast(s.enabled ? '범위를 저장했어요' : '자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다');
-        else toast((r && r.message) || '바꾸지 못했습니다', true);
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+        if (!r?.ok) { toast(r?.message || '바꾸지 못했습니다', true); return; }
+        toast(s.enabled ? '범위를 저장했어요' : '자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다');
+      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); return; }
       await paint();
     });
     //  #2243 3차 — «무엇을·얼마나 자주·언제부터» 는 켜기와 무관하게 저장된다(꺼져 있어도 미리 정해 둘 수 있다).
@@ -1276,7 +1323,8 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
       await paint();
     };
     if (REG && s.app_ready === false) chk.disabled = true;   // 앱이 없으면 켤 수 없다 — 등록 칸이 먼저
-    panel.set(chk, chk.checked ? '켜짐' : (REG && s.app_ready === false ? (s.managed === true ? '준비 중' : '앱 등록 필요') : (s.needs_scope && SF ? '범위 필요' : '꺼짐')), notes, extra);
+    // 깃허브 수집은 고른 범위를 보내는 버튼으로 켠다. 켜진 수집은 스위치로 끌 수 있다.
+    panel.set(chk, chk.checked ? '켜짐' : (REG && s.app_ready === false ? (s.managed === true ? '준비 중' : '앱 등록 필요') : (s.needs_scope && SF ? '범위 필요' : '꺼짐')), notes, extra, key !== 'github' || chk.checked);
   };
   void paint();
   return { box: panel.box, row: panel.row };
