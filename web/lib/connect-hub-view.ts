@@ -197,13 +197,13 @@ export function hubTiles(i: HubIn): HubGroups {
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
       .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
-  //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
+  //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 워크스페이스 저장소 수는 개인 연결 여부에 영향을 주지 않는다.
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
     const a = codeApp.get(h.id);
     if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
     const has = (n ?? 0) > 0;
     return { key: 'code:' + h.id, kind: 'app', icon: h.icon, label: h.label, pane: a.app,
-      word: has ? `저장소 ${n}개` : a.word, tone: has ? 'on' : a.bucket as HubTone, linked: has || linkedOf(a), ...(a.act && !has ? { act: a.act } : {}) };
+      word: has ? `${a.word} · 등록 ${n}개` : a.word, tone: a.bucket as HubTone, linked: linkedOf(a), ...(a.direct ? { direct: true } : {}), ...(a.act ? { act: a.act } : {}) };
   };
   const code: HubTile[] = i.repos == null
     ? [...CODE_HOSTS.map((h) => codeTile(h, null)).filter((t): t is HubTile => !!t),
@@ -570,7 +570,9 @@ export const DIRECT_START: Readonly<Record<string, { path: string; body?: Record
 };
 /** 차례 칸 열쇠(`app:slack`) → 그 앱의 문. 바로 연결 칸이 아니거나 문이 없으면 null. */
 export function directStartOf(it: Pick<PlanItem, 'key' | 'way'>): { app: string; path: string; body?: Record<string, unknown> } | null {
-  if (it.way !== 'direct' || !it.key.startsWith('app:')) return null;
+  if (it.way !== 'direct') return null;
+  if (it.key === 'code:github') return { app: 'github', path: '/api/ui/org/github/connect', body: { choose_repos: true } };
+  if (!it.key.startsWith('app:')) return null;
   const app = it.key.slice(4);
   const d = Object.prototype.hasOwnProperty.call(DIRECT_START, app) ? DIRECT_START[app] : undefined;
   return d ? { app, ...d } : null;

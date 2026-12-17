@@ -59,7 +59,7 @@ export function generatePkce(): Pkce {
 
 // ── 서명된 state — CSRF·위변조 방지 + 콜백 라우팅용 문맥 운반(멤버·서버·토큰scope·nonce·만료). HMAC-SHA256. ──
 //  포맷: base64url(payloadJSON) "." base64url(hmac). nonce 는 pkce vault 슬롯 키에도 쓰인다(콜백이 verifier 를 찾음).
-export interface StatePayload { m: string; s: string; k: string; n: string; e: number } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec
+export interface StatePayload { chooseRepos?: true; m: string; s: string; k: string; n: string; e: number } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec
 export function signState(p: Omit<StatePayload, "e">, ttlSec = 600): string {
   const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec };
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString(B64);
@@ -370,9 +370,9 @@ export async function githubAppReady(): Promise<boolean> {
  * 연결 시작. **설치 화면을 먼저 보낸다** — 그 화면의 레포 선택기가 곧 접근 범위 선언이고, 이미 설치한 사람은
  *  GitHub 이 인가 단계로 바로 넘겨 준다(왕복이 늘지 않는다). slug 를 모르면 인가 URL 로 떨어뜨린다(설치는 GitHub 이 유도).
  */
-export async function startGithubAppConsent(memberId: string): Promise<ConsentStart> {
+export async function startGithubAppConsent(memberId: string, chooseRepos = false): Promise<ConsentStart> {
   const nonce = crypto.randomBytes(16).toString(B64);
-  const state = signState({ m: memberId, s: GITHUB_APP_SERVER, k: "", n: nonce });
+  const state = signState({ m: memberId, s: GITHUB_APP_SERVER, k: "", n: nonce, ...(chooseRepos ? { chooseRepos: true } : {}) });
   const relay = process.env.GITHUB_OAUTH_RELAY_URL?.trim();   // 매니지드는 CP가 최초 교환을 맡는다
   if (relay) {
     const gatewayUrl = (await getOrgProfile()).gateway_url ?? "";
@@ -412,7 +412,7 @@ async function finishGithubAppConsent(p: StatePayload, code: string, installatio
   await setMemberSecret(memberOwner(p.m), "github_pat", "",
     { secret: encodeTokenBlob(bundle), meta: tokenMeta(bundle) }, actor ?? "oauth");
   if (installationId) await saveGithubInstallation(installationId, p.m, actor);
-  await fireAppConnected("github", p.m);
+  if (!p.chooseRepos) await fireAppConnected("github", p.m);
 }
 
 // ── 노션 공개 통합 직결(#1881 N2) — org_mcp_server 행이 아니라 예약 서버명(notion-public)으로 콜백을 라우팅한다.
@@ -784,7 +784,7 @@ export async function completeGithubAppInstall(
       { secret: encodeTokenBlob(bundle), meta: { ...tokenMeta(bundle), github_installation_id: inst } }, actor ?? "cp-relay", db);
     await saveGithubInstallation(inst, p.m, actor ?? "cp-relay", db);
   });
-  await fireAppConnected("github", p.m);
+  if (!p.chooseRepos) await fireAppConnected("github", p.m);
   return { ok: true, memberId: p.m, saved: { token: true, installation: true } };
 }
 

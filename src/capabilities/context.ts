@@ -14,6 +14,7 @@ import { uiStats } from "../items/store.js";
 import type { Capability } from "./types.js";
 import { DM_KINDS, HttpError } from "./rest-util.js";
 import { refreshSharedRepo, checkGitRemote } from "../project/project-provision.js";
+import { permits } from "../auth/permissions.js";
 import { discoverRepos } from "../org/repo-discover.js";
 import { listRepoBranches } from "../preview/preview-stage.js";
 
@@ -40,7 +41,7 @@ const repoList: Capability = {
   scope: "context",
   input: {},
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/repos"], parse: () => ({}) }] },
-  handler: async () => {
+  handler: async (_input, user) => {
     let domainmapRepos: unknown[] = [];
     let domainmapError: string | null = null;
     try {
@@ -56,7 +57,8 @@ const repoList: Capability = {
       if (typeof r === "string") names.add(r);
       else if (r && typeof (r as { name?: unknown }).name === "string") names.add((r as { name: string }).name);
     }
-    return { domainmapRepos, mappingRepos, repos: [...names].sort(), domainmapError };
+    return { domainmapRepos, mappingRepos, repos: [...names].sort(), domainmapError,
+      can_register: permits(user, "context", { perm: "code", level: "write" }) };
   },
 };
 
