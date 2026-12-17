@@ -6,7 +6,7 @@
 //   · 비-PII read(gitlab read·prometheus·describe …) → allowFallback=true: member 자격 없으면 gateway(통합) 폴백.
 //   · write/외부발신/raw-PII(MR push·slack send·google write) → allowFallback=false: member 자격만(사칭·통합오용 방지).
 //  두 축(read/write)이 아니라 '호출자가 그 작업의 성격으로 allowFallback 을 정한다'가 규약.
-import { itemsPool } from "../../db/client.js";
+import { itemsPool, type Db, withTx } from "../../db/client.js";
 import { encryptSecret, decryptSecret, tryDecryptSecret } from "./secret-box.js";
 import { KIND_RE, SCOPE_RE, RESERVED_KINDS, isReservedKind, RESERVED_KIND_MESSAGE } from "./member-secret-rules.js";
 
@@ -101,18 +101,18 @@ export async function getMemberSecretPublic(owner: string, kindRaw: unknown, sco
 // upsert — secret 은 봉투 암호화(있을 때만; 없으면 기존 유지). meta 는 병합 아니라 교체(명시적). owner 검증은 호출자.
 export async function setMemberSecret(
   owner: string, kindRaw: unknown, scopeKeyRaw: unknown,
-  input: { secret?: string | null; meta?: Record<string, unknown>; label?: string | null }, actor: string,
+  input: { secret?: string | null; meta?: Record<string, unknown>; label?: string | null }, actor: string, db: Db = itemsPool,
 ): Promise<MemberSecretPublic> {
   const kind = normalizeKind(kindRaw);
   assertNotReserved(kind);
   const scopeKey = normalizeScopeKey(scopeKeyRaw);
-  return upsertSecretRow(owner, kind, scopeKey, input, actor);
+  return upsertSecretRow(owner, kind, scopeKey, input, actor, db);
 }
 
 /** 칸 하나 쓰기(일반 · 예약 공용 몸통) — kind · scope_key 검증은 부르는 쪽이 끝냈다. */
 async function upsertSecretRow(
   owner: string, kind: string, scopeKey: string,
-  input: { secret?: string | null; meta?: Record<string, unknown>; label?: string | null }, actor: string,
+  input: { secret?: string | null; meta?: Record<string, unknown>; label?: string | null }, actor: string, db: Db = itemsPool,
 ): Promise<MemberSecretPublic> {
   // secret: undefined/null=변경 안 함(기존 유지), 빈 문자열도 "변경 안 함"으로 취급(실수로 비우기 방지 — 삭제는 delete 로).
   //  ⚠ trim 필수 — 여기 오는 건 전부 한 줄 API 토큰(PAT·xoxp·refresh token·ARN)인데, 사람이 복붙하면
@@ -122,15 +122,19 @@ async function upsertSecretRow(
   const hasSecret = typeof secret === "string" && secret.length > 0;
   const enc = hasSecret ? encryptSecret(secret as string) : null;
   const meta = input.meta && typeof input.meta === "object" ? input.meta : {};
-  await itemsPool.query(
+  // 표시 이름만 바꿨을 때 저장된 앱의 설치 범위와 만료 정보를 잃으면 전체 저장소로 범위가 넓어진다.
+  await db.query(
     `INSERT INTO member_secret(owner,kind,scope_key,secret_enc,meta,label,updated_at,updated_by)
        VALUES($1,$2,$3,$4,$5::jsonb,$6,now(),$7)
      ON CONFLICT (tenant_id, owner,kind,scope_key) DO UPDATE SET
        secret_enc=COALESCE(EXCLUDED.secret_enc, member_secret.secret_enc),
-       meta=EXCLUDED.meta, label=EXCLUDED.label, updated_at=now(), updated_by=EXCLUDED.updated_by`,
+       meta=CASE WHEN member_secret.kind='github_pat' AND EXCLUDED.secret_enc IS NULL
+                      AND member_secret.meta ? 'github_installation_id'
+                 THEN member_secret.meta ELSE EXCLUDED.meta END,
+       label=EXCLUDED.label, updated_at=now(), updated_by=EXCLUDED.updated_by`,
     [owner, kind, scopeKey, enc, JSON.stringify(meta), input.label ?? null, actor],
   );
-  const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
+  const r = await db.query("SELECT * FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
   return toPublic(r.rows[0] as Row);
 }
 
@@ -138,7 +142,7 @@ export async function deleteMemberSecret(owner: string, kindRaw: unknown, scopeK
   const kind = normalizeKind(kindRaw);
   assertNotReserved(kind);
   const scopeKey = normalizeScopeKey(scopeKeyRaw);
-  const r = await itemsPool.query("DELETE FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
+  const r = await itemsPool.query("DELETE FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3 RETURNING meta", [owner, kind, scopeKey]);
   const deleted = (r.rowCount ?? 0) > 0;
   //  그 칸으로 돌던 수집기를 끈다 — 안 그러면 키가 사라져도 «모으는 중» 깃발이 남는다(collector-orphans.ts).
   //   지우는 길이 여럿(내 자격·관리자·OAuth 끊기)이라 여기 한 자리에서 한다. 동적 import 는 금고 ↔ 수집기 저장소 순환을 끊으려고.
@@ -146,10 +150,24 @@ export async function deleteMemberSecret(owner: string, kindRaw: unknown, scopeK
   if (deleted) {
     try {
       const { stopOrphanedCollectors } = await import("./collector-orphans.js");
-      await stopOrphanedCollectors(owner, kind);
+      const removedInstallation = kind === "github_pat" && !!r.rows[0]?.meta?.github_installation_id;
+      await stopOrphanedCollectors(owner, kind, "credential-delete", removedInstallation);
     } catch (e) { console.warn(`stopOrphanedCollectors 실패(무시) owner=${owner} kind=${kind}: ${(e as Error).message}`); }
   }
   return deleted;
+}
+
+// 갱신을 기다리던 사이 해제하거나 다른 설치로 바꿨다면 오래된 응답을 반영하지 않는다.
+export async function updateGithubGrant(previous: MemberSecretResolved, secret: string, meta: Record<string, unknown>): Promise<void> {
+  await withTx(async db => {
+    const values = [previous.owner, "github_pat", previous.scope_key];
+    const { rows } = await db.query("SELECT secret_enc FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3 FOR UPDATE", values);
+    if (!rows[0]?.secret_enc || decryptSecret(rows[0].secret_enc) !== previous.secret) {
+      throw new Error("깃허브 연결이 바뀌었습니다. 현재 연결로 다시 시도해 주세요.");
+    }
+    await db.query(`UPDATE member_secret SET secret_enc=$4,meta=$5::jsonb,updated_at=now(),updated_by='oauth-refresh'
+      WHERE owner=$1 AND kind=$2 AND scope_key=$3`, [...values, encryptSecret(secret), JSON.stringify(meta)]);
+  });
 }
 
 // 내부 — 복호 포함 조회(단일 owner). last_used_at 갱신(best-effort). 커넥터 주입 전용.

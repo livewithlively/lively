@@ -17,6 +17,7 @@ import { getMemberSecret, setMemberSecret, deleteMemberSecret, memberOwner, GATE
 import { getMcpServer, getRuntimeConfig, getOrgProfile } from "../store.js";
 import { presetOAuthScope } from "../delivery/mcp-server-presets.js";
 import { makeSsrfFetch } from "../../net/mcp-ssrf-fetch.js";
+import { withTx, type Db } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { isSlackOAuthKind, buildSlackAuthorizeUrl, exchangeSlackCode, slackInstallToSlots, parseSlackAccessResponse, relayStartUrl, SLACK_BOT_KIND, type SlackInstall } from "./slack-oauth.js";
 import { isNotionPublicServer, buildNotionAuthorizeUrl, exchangeNotionCode, parseNotionTokenResponse, refreshNotionToken, notionInstallToSlot, NOTION_PUBLIC_KIND, NOTION_PUBLIC_SERVER, type NotionInstall } from "./notion-oauth.js";
@@ -387,9 +388,9 @@ export async function startGithubAppConsent(memberId: string): Promise<ConsentSt
   return { authorized: false, state, authorizationUrl };
 }
 /** 설치 결과를 조직 슬롯에 기록 — 토큰이 아니라 **어디에 설치됐고 무엇을 골랐는가**만. */
-async function saveGithubInstallation(installationId: string, connectedBy: string, actor?: string): Promise<void> {
+async function saveGithubInstallation(installationId: string, connectedBy: string, actor?: string, db?: Db): Promise<void> {
   await setMemberSecret(GATEWAY_OWNER, GITHUB_INSTALL_KIND, installationId,
-    { secret: installationId, meta: { installation_id: installationId, connected_by: connectedBy } }, actor ?? "oauth");
+    { secret: installationId, meta: { installation_id: installationId, connected_by: connectedBy } }, actor ?? "oauth", db);
 }
 async function finishGithubAppConsent(p: StatePayload, code: string, installationId: string | null, actor?: string): Promise<void> {
   const app = await loadGithubApp();
@@ -778,9 +779,11 @@ export async function completeGithubAppInstall(
     ...(tokens.scope !== undefined ? { scope: tokens.scope } : {}),
   };
   // 공유 설치 목록과 별개로 연결한 구성원이 선택한 설치를 기록한다. 갱신 시에도 이 범위를 유지한다.
-  await setMemberSecret(memberOwner(p.m), "github_pat", "",
-    { secret: encodeTokenBlob(bundle), meta: { ...tokenMeta(bundle), github_installation_id: inst } }, actor ?? "cp-relay");
-  await saveGithubInstallation(inst, p.m, actor ?? "cp-relay");
+  await withTx(async db => {
+    await setMemberSecret(memberOwner(p.m), "github_pat", "",
+      { secret: encodeTokenBlob(bundle), meta: { ...tokenMeta(bundle), github_installation_id: inst } }, actor ?? "cp-relay", db);
+    await saveGithubInstallation(inst, p.m, actor ?? "cp-relay", db);
+  });
   await fireAppConnected("github", p.m);
   return { ok: true, memberId: p.m, saved: { token: true, installation: true } };
 }

@@ -94,6 +94,12 @@ function svcFromConnector(server: string, c: any): any {
 function partition(oauth: any, creds: any): SvcView {
   const oauthMap = new Map<string, any>((oauth.connectors || []).map((c: any) => [c.server, c]));
   const credMap = new Map<string, any>((creds.credentials || []).filter((c: any) => c.kind !== 'aws_role_arn').map((c: any) => [c.kind, c]));
+  // 같은 종류에 예전 호스트 토큰이 남아 있어도 실제로 선택한 앱 연결을 표시하고 해제한다.
+  const github = (creds.credentials || []).filter((c: any) => c.kind === 'github_pat' && c.has_secret);
+  if (github.length) credMap.set('github_pat',
+    github.find((c: any) => !c.scope_key && c.meta?.github_installation_id) ||
+    github.find((c: any) => c.scope_key?.toLowerCase() === 'github.com') ||
+    github.find((c: any) => !c.scope_key) || github[0]);
   const oauthOn = (s: any) => !!(s.oauth && oauthMap.get(s.oauth)?.connected);
   const tokenOn = (s: any) => !!(s.token && credMap.get(s.token)?.has_secret);
   // 내 힘으로 켤 수 있나 — OAuth 는 조직 등록이 선행돼야 하고, 토큰형은 내가 붙여넣으면 그만이다.

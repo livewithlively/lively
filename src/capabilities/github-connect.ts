@@ -132,7 +132,7 @@ const orgGithubOauthComplete: Capability = {
     token: z.record(z.unknown()).optional().describe("GitHub 계정 승인 결과"),
     installation_id: z.string().optional().describe("계정이 접근할 수 있는 설치 번호"),
   },
-  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/github/oauth-complete"], parse: (req) => req.body ?? {} }] },
+  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/github/oauth-complete", "/api/ui/org/github/oauth-selected"], parse: (req) => req.body ?? {} }] },
   handler: async (input, user) => {
     const i = (input ?? {}) as { state?: unknown; token?: unknown; installation_id?: unknown };
     if (typeof i.state !== "string" || !i.state) throw new HttpError(400, "state 는 필수입니다");

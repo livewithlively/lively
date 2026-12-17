@@ -66,7 +66,7 @@ async function githubOptions(memberId: string): Promise<ScopeOptionsResult> {
     ? (await installationRepos(r.installationId, r.token)).map(row => ({ full_path: row.full_name, private: row.private }))
     : (await listGithub("github.com", r.token)).options;
   return {
-    key: "repos", unit: "저장소", emptyMeansAll: false, freeform: false,
+    key: "repos", unit: "저장소", emptyMeansAll: true, freeform: false,
     options: options.map((o) => ({ id: o.full_path, label: o.full_path, hint: o.private ? "비공개" : undefined })),
     note: options.length ? undefined : "볼 수 있는 저장소가 없습니다 — [계정으로 연결]에서 저장소를 고르셨는지 확인해 주세요.",
   };

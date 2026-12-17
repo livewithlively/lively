@@ -25,13 +25,14 @@ export function isGithubAppToken(row: Pick<MemberSecretPublic, "meta">): boolean
 }
 
 /**
- * 그 사람의 github_pat 슬롯 중 **어느 것을 쓸지** — 순수. 호스트 일치(정적 PAT) > 빈 scope_key(OAuth 묶음) > 첫 것.
+ * 그 사람의 github_pat 슬롯 중 **어느 것을 쓸지** — 순수. 선택된 깃허브 앱 설치 > 호스트 일치(정적 PAT) > 빈 scope_key(OAuth 묶음) > 첫 것.
  *  대소문자만 다른 호스트도 같은 것으로 본다(DNS 는 대소문자 무시 — repo-discover 와 같은 규칙).
  */
-export function pickGithubSlot<T extends Pick<MemberSecretPublic, "kind" | "scope_key" | "has_secret">>(rows: readonly T[], host: string): T | null {
+export function pickGithubSlot<T extends Pick<MemberSecretPublic, "kind" | "scope_key" | "has_secret"> & { meta?: Record<string, unknown> }>(rows: readonly T[], host: string): T | null {
   const h = String(host ?? "github.com").trim().toLowerCase();
   const mine = rows.filter((r) => r.kind === GITHUB_TOKEN_KIND && r.has_secret);
-  return mine.find((r) => r.scope_key.toLowerCase() === h)
+  return mine.find(r => h === "github.com" && !r.scope_key && r.meta?.github_installation_id)
+    ?? mine.find((r) => r.scope_key.toLowerCase() === h)
     ?? mine.find((r) => r.scope_key === "")
     ?? mine[0] ?? null;
 }
@@ -55,10 +56,7 @@ export async function resolveGithubTokenSource(
   const memberId = isMember ? s.slice(7).trim() : null;
   const owner = isOrg ? GATEWAY_OWNER : `member:${memberId}`;
   const rows = await deps.list(owner).catch(() => []);
-  // 앱에서 계정을 선택한 뒤에는 예전에 저장한 호스트별 토큰으로 수집 범위가 바뀌지 않게 한다.
-  const selected = host.toLowerCase() === "github.com" && isMember
-    ? rows.find(r => r.kind === GITHUB_TOKEN_KIND && r.has_secret && !r.scope_key && r.meta?.github_installation_id) : undefined;
-  const slot = selected ?? pickGithubSlot(rows, host);
+  const slot = pickGithubSlot(rows, host);
   if (!slot) {
     return { warning: isOrg
       ? `조직 공용 GitHub 토큰이 없습니다 — 관리탭 ▸ 자격 금고에 github_pat 을 등록하거나 token_source 를 member:<구성원 id> 로 바꾸세요`
@@ -82,9 +80,6 @@ export async function resolveGithubTokenSource(
 /** 실제 금고 리더 — 커넥터 설정 해소(connectors/config.ts)가 쓴다. */
 export const githubVaultDeps: GithubVaultDeps = {
   list: (owner) => listMemberSecretsPublic(owner),
-  resolve: async (memberId, scopeKey, allowFallback) => {
-    const { resolveOAuthMemberSecret } = await import("./oauth-proxy-auth.js");
-    return resolveOAuthMemberSecret(memberId, GITHUB_TOKEN_KIND, { scopeKey, allowFallback }, resolveMemberSecret);
-  },
+  resolve: (memberId, scopeKey, allowFallback) => resolveMemberSecret(memberId, GITHUB_TOKEN_KIND, { scopeKey, allowFallback }),
   bearer: async (resolved) => { const { resolveProxyBearer } = await import("./oauth-proxy-auth.js"); return resolveProxyBearer(resolved, GITHUB_TOKEN_KIND); },
 };
