@@ -116,7 +116,7 @@ export function localFileUrl(root: LocalRoot, rel: string, folder?: string | nul
   const r = normalizeLocalRel(rel);
   if (root.kind === "personal") return `#/f?root=personal&path=${encodeURIComponent(r)}`;
   if (root.kind === "project") {
-    return folder ? `#/f?root=shared&path=${encodeURIComponent(`${normalizeLocalRel(folder)}/${r}`)}` : `#/projects/${root.id}`;
+    return folder ? `#/f?root=shared&path=${encodeURIComponent(`${normalizeLocalRel(folder)}/${r}`)}` : `#/projects2/p/${root.id}`;
   }
   return `#/f?root=shared&path=${encodeURIComponent(r)}`;
 }

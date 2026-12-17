@@ -19,7 +19,7 @@ import { ctxMenu } from './panes-kit.js';
 import { studioRecBuildingFor, studioRecForApp } from './app-studio.js';   // #4592 — 「이어서 만들기」 표식(이 브라우저에서 만들던 앱)
 import { builderRoute, isAppInProgress, isBuilderSession, isBuildingSession } from '../lib/builder-flow.js';   // #4632 — 「+ 새 앱」 · ⋯ 는 앱빌더 주소로 간다: ① 이 바로 서고(원준 «이전처럼 바로»), 주소가 있어 **새로고침해도 만들던 자리로 돌아온다**(원준 «만들다가 새로고침하니까 나가져버렸는데»)
 import { verJ } from '../lib/studio-flow.js';   // #4632 판 번호는 버전 이름으로(초안 · V2 …)
-import { CLASSIC_PAGES } from '../lib/classic-pages.js';   // #4632 클래식 첫 칸 → 앱 키(활성 키 판정과 한 벌)
+import { CLASSIC_PAGES, legacyProjectsHash } from '../lib/classic-pages.js';   // #4632 클래식 첫 칸 → 앱 키(활성 키 판정과 한 벌)
 //  칸 메뉴 줄의 아이콘(icons.ts 이름) — 앱 표의 icon 과 섞이지 않게 여기 모아 둔다(scripts/icon-table.test.mjs G4 는 `icon: '…'` 글자를 앱 표로 센다).
 const MENU_ICON = { resume: 'plus', copy: 'copy', edit: 'pen' } as const;
 import { icon as lineIcon } from './icons.js';
@@ -291,6 +291,7 @@ const ICON_PATHS: Record<AppDef['icon'], string> = {
 export const ROUTE_ALIAS: Record<string, string> = { categories: '#/taxonomy', domainmap: '#/taxonomy' };
 /** 옛 주소면 새 주소, 아니면 null. `#/categories/<id>`(분류 하나)는 그 분류로 가고, 다른 옛 주소의 뒤 칸은 새 앱에 뜻이 없어 버린다. */
 export function aliasRoute(page: string, segs: string[]): string | null {
+  if (page === 'projects') return legacyProjectsHash(segs);
   const to = ROUTE_ALIAS[page];
   if (!to) return null;
   return to + (page === 'categories' && segs[1] ? '/' + encodeURIComponent(decodeURIComponent(segs[1])) : '');

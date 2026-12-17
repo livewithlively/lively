@@ -28,13 +28,36 @@ import { codexQuestion, questionShortcut, QUESTION_LEFT, QUESTION_RIGHT, type Co
 declare const Terminal: any;
 declare const FitAddon: any;
 declare const WebglAddon: any;
-declare const WebLinksAddon: any;
 
 // 터미널 속 링크 열기(#1541 → #4083) — 어디서 열지는 linkOpenTarget 한 곳이 정한다.
 //  · 브라우저에선 **새 탭**이 기본이다 — 같은 게이트웨이의 /ui/ 화면 링크도(#4083, 아래 linkOpenTarget 머리말).
 //  · 데스크톱 앱은 브라우저 탭이 없다 — /ui/ 화면 링크는 종전대로 부모 셸의 해시를 바꿔 **앱 안에서** 연다
 //    (window.open 이면 메인의 창 규칙 web-shell.openTargetFor 가 같은 출처 = 앱 창 하나 더 / 외부 = 시스템 브라우저).
 //  · 미리보기·아티팩트 주소는 곁칸의 웹 칸으로 보낸다(아래 openLinkFromTerminal).
+const URL_PROSE_BRACKETS: Readonly<Record<string, string>> = {
+  '(': ')', '[': ']', '（': '）', '「': '」', '『': '』', '〈': '〉', '《': '》', '【': '】',
+};
+
+function trimUrlProse(token: string, opener: string): string {
+  // 프로젝트 화면의 숫자 뒤에 붙은 조사나 구분자를 뗀다. 주소에 쉼표 뒤 숫자가 이어지는 경우는 그대로 읽는다.
+  const projectUrl = /^(?:https?:\/\/)?[^/?#]+(?:\/preview\/[^/?#]+)?\/ui\/(?:\?[^#]*)?#\/projects(?:2\/[ptlf])?\/\d+(?=[)」』〉》】）。、\p{Script=Hangul}]|[,·]\p{Script=Hangul})/iu.exec(token);
+  if (projectUrl) return projectUrl[0];
+
+  // 링크 앞에 여는 문장부호가 보일 때만 짝을 찾는다. 주소 안의 한글과 전각 문장부호는 유지한다.
+  const closer = URL_PROSE_BRACKETS[opener];
+  if (closer) {
+    let depth = 0;
+    for (let i = 0; i < token.length; i++) {
+      if (token[i] === opener) depth++;
+      if (token[i] === closer) {
+        if (depth === 0) return token.slice(0, i);
+        depth--;
+      }
+    }
+  }
+  return token.replace(/[.,;:!?)\]]+$/, '');
+}
+
 // (순수 — 테스트 대상) 한 줄 텍스트에서 col(0-기준 셀 인덱스)이 걸친 URL 을 찾는다. 없으면 null.
 //  Cmd/Ctrl+클릭 링크 열기(#1541)의 판정부: 마우스 트래킹이 켜진 pane(claude 등 TUI)에서는 xterm 이
 //  클릭을 앱으로 보내므로 web-links 애드온(맨클릭)이 못 받는다 — 우회는 Shift+클릭뿐인데 사람들의 손은
@@ -44,11 +67,14 @@ export function urlMatches(text: string): { start: number; end: number; url: str
   //  ① https?:// 절대 URL  ② www. 시작  ③ 스킴 없는 host+경로(TLD 알파벳 2+ && `/` 경로 필수 — `package.json` 처럼
   //  경로 없는 점-이름을 오탐하지 않기 위해 ③ 은 경로가 있어야 한다). ②③ 은 열 때 https:// 를 붙인다.
   //  범위 [start,end) 는 **화면에 보이는 글자**의 자리다 — 호버 밑줄이 여기까지 그어진다(#4083 링크 제공자).
-  const re = /(https?:\/\/[^\s"\'<>\u3000]+|(?:www\.|(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}\/)[^\s"\'<>\u3000]*)/gi;
+  const re = /(https?:\/\/[^\s"'<>]+|(?:www\.|(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}\/)[^\s"'<>]*)/gi;
   const out: { start: number; end: number; url: string }[] = [];
   for (let m = re.exec(text); m; m = re.exec(text)) {
-    const raw = m[0].replace(/[.,;:!?)\]]+$/, "");   // 문장부호 꼬리 제거(문장 속 URL)
+    const before = text[m.index - 1] === '\u0000' ? m.index - 2 : m.index - 1;
+    const raw = trimUrlProse(m[0], text[before] ?? '');
     if (!raw) continue;
+    // 같은 줄에서 문장부호 바로 뒤에 다음 링크가 와도 다시 찾는다.
+    re.lastIndex = m.index + raw.length;
     const url = (/^https?:\/\//i.test(raw) ? raw : "https://" + raw).replace(/\u0000/g, '');   // 넓은 글자 뒤 칸 자리표 제거
     out.push({ start: m.index, end: m.index + raw.length, url });
   }
@@ -461,7 +487,7 @@ declare const CanvasAddon: any;
 declare const TERMJS_BUILD: string;
 declare global {
   interface Window {
-    Terminal?: any; FitAddon?: any; WebglAddon?: any; CanvasAddon?: any; WebLinksAddon?: any;
+    Terminal?: any; FitAddon?: any; WebglAddon?: any; CanvasAddon?: any;
     livelyTermDiag?: () => string;
     livelyJumpToPrompt?: (text: string) => void;
   }
@@ -5240,7 +5266,7 @@ export async function boot() {
   // ★ 호버 밑줄은 **우리 판정**으로 긋는다(#4083 원준님 «여전히 밑줄 쳐지는 건 한 줄밖에 없는데?»). 애드온의 제공자는 한 행씩,
   //  그것도 터미널 자동 줄바꿈(isWrapped)만 이어 보므로, Claude 가 제 손으로 끊은 두세 줄짜리 링크는 **첫 조각에만** 밑줄이
   //  그어졌다(클릭·복사는 캡처 경로라 이미 전체를 잡는데, 사람은 밑줄 그어진 데까지만 링크로 읽는다).
-  //  제공자는 애드온보다 **먼저** 등록한다 — xterm 은 앞선 제공자가 링크를 주면 뒤는 묻지 않는다.
+  //  일반 텍스트 링크는 이 제공자 하나로 판정한다. xterm 이 맡는 OSC 8 링크는 Terminal 의 linkHandler 로 연다.
   //  xterm 규약: y 는 버퍼 절대 줄(1-기준) · 범위 end.x 는 **포함**(spanToRange 머리말).
   try {
     term.registerLinkProvider({
@@ -5268,10 +5294,7 @@ export async function boot() {
         learnKnowledge(ask).catch(() => { /* 묻기가 깨져도 밑줄은 긋는다 */ }).finally(draw);
       },
     });
-  } catch (_) { /* 구 xterm(제공자 API 없음) — 아래 애드온이 종전대로 한 행씩 긋는다 */ }
-  if (window.WebLinksAddon && window.WebLinksAddon.WebLinksAddon) {
-    term.loadAddon(new WebLinksAddon.WebLinksAddon((e: MouseEvent, uri: string) => { e.preventDefault(); openLinkFromTerminal(uri); }));
-  }
+  } catch (_) { /* 제공자 등록 실패 시에도 캡처 경로의 링크 열기는 남는다 */ }
   if (TERM_UI.harness === 'codex') applyChrome(p.theme);
   term.open(host);
   quietXtermLinkUnderlines(term);   // #5650 xterm 의 OSC 8 점선·호버 밑줄 대신 라이블리 밑줄 하나
