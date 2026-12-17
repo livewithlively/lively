@@ -19,4 +19,18 @@ assert.equal(deviceLogin(pc('off',{online:false,logins:{claude:true}}),'claude')
 assert.equal(deviceLogin(pc('unknown',{logins:null}),'claude'), null);
 assert.equal(deviceLogin(pc('unsupported'),'grok'), null);
 assert.equal(deviceLogin(pc('absent',{harnesses:[],logins:{claude:true}}),'claude'), null);
-console.log('import-devices: 11 device selection and probe assertions passed');
+//  #6555 배터리 — 서버가 실은 hardware.battery(참·거짓)만 읽는다. 모르면 칸이 없다.
+assert.equal(readImportDevices([{id:'a', hardware:{battery:true, lid:true}}])[0].battery, true);
+assert.equal(readImportDevices([{id:'a', hardware:{battery:false, lid:false}}])[0].battery, false);
+assert.equal('battery' in readImportDevices([{id:'a'}])[0], false, '옛 서버 · 못 잰 컴퓨터에 배터리를 지어낸다');
+assert.equal('battery' in readImportDevices([{id:'a', hardware:{battery:'false'}}])[0], false, '참·거짓이 아닌 값을 믿는다');
+//  #6555 그림 종류 — 내 컴퓨터 · 가져오기가 같이 쓴다. 잰 값이 이름을 이기고, 못 쟀을 때만 이름을 본다.
+const kindMod = { exports: {} };
+new Function('module', 'exports', buildSync({ entryPoints: ['web/lib/computer-kind.ts'], bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text)(kindMod, kindMod.exports);
+const { computerKind } = kindMod.exports;
+assert.equal(computerKind(true, 'DESKTOP-7Q2 desktop-7q2'), 'laptop', 'C1 배터리가 있으면 이름이 DESKTOP 이어도 노트북');
+assert.equal(computerKind(false, 'Jang MacBook Pro jang-macbook-pro'), 'desktop', 'C2 배터리가 없으면 이름이 MacBook 이어도 데스크톱');
+assert.equal(computerKind(null, '옛 MacBook Air old-mba'), 'laptop', 'C3 못 쟀으면 이름 — macbook');
+assert.equal(computerKind(undefined, '회의실 노트북 pc-1'), 'laptop', 'C3 못 쟀으면 이름 — 노트북');
+assert.equal(computerKind(undefined, '원준 PC desktop-h5vvtbv'), 'desktop', 'C4 못 쟀고 이름에도 없으면 데스크톱');
+console.log('import-devices: 20 device selection, probe and computer-kind assertions passed');

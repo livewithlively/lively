@@ -4,6 +4,7 @@ import { aiLoginPanel, type AiLoginPanel } from '../ai-login-panel.js';
 import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
 import { boundElsewhere, readComputerState, type ComputerState } from '../lib/computer-rules.js';
 import { CENTRAL_DEVICE, deviceLogin, readImportDevices, visibleImportDevices, type ImportDevice } from '../lib/import-devices.js';
+import { computerKind } from '../lib/computer-kind.js';
 import { computerBridge } from './me-computer.js';
 import { openMeModal } from './me-modal.js';
 import { deviceTabSlider } from './import-device-slider.js';
@@ -180,7 +181,10 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     const logos = el('span', { class: 'cnh-device-logos', 'aria-hidden': 'true' }) as HTMLElement;
     for (const key of keys) { const logo = el('i') as HTMLElement; logo.innerHTML = AI_LOGO[key] || ''; logos.append(logo); }
     const icon = el('span', { class: 'cnh-device-icon', 'aria-hidden': 'true' }) as HTMLElement;
-    const kind = inMenu && /mac[ -]?mini|맥미니/i.test(d.name) ? 'mini' : d.central ? 'server' : /macbook|laptop|notebook|노트북/i.test(d.name + ' ' + d.id) ? 'laptop' : 'desktop';
+    //  #6555 — 노트북 · 데스크톱은 연결 프로그램이 잰 배터리로 가른다(내 컴퓨터와 같은 판정 lib/computer-kind.ts · 못 쟀을 때만 이름).
+    //   맥미니 그림은 더보기에서 데스크톱을 이름으로 한 번 더 나눌 때만 쓴다(배터리로는 맥미니 · 아이맥을 가를 수 없다).
+    const form = d.central ? null : computerKind(d.battery, d.name + ' ' + d.id);
+    const kind = !form ? 'server' : form === 'desktop' && inMenu && /mac[ -]?mini|맥미니/i.test(d.name) ? 'mini' : form;
     const shapes = { mini: '<rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 14h.1M14 14h4"/>', server: '<rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01M12 6.5h5M12 17.5h5"/>', laptop: '<rect x="5" y="4" width="14" height="12" rx="1.5"/><path d="M5 16 2 20h20l-3-4M10 20h4"/>', desktop: '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v5M8 21h8"/>' };
     icon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" data-kind="${kind}">${shapes[kind]}</svg>`;
     const button = el('button', { type: 'button', class: inMenu ? 'cnh-choice' : 'cnh-device', 'data-device-id': d.id, role: inMenu ? null : 'tab',

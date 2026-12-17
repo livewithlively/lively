@@ -88,13 +88,17 @@ async function run() {
   check('failed account query keeps central device and a retry action', selector.textContent.includes('중앙 컴퓨터') && [...host.querySelectorAll('button')].some((b) => b.textContent === '다시 시도'));
   mounted.destroy(); apiMode = 'normal';
   let tools = [{ id: 'claude', detected: false }, { id: 'codex', detected: false }], changes = new Set();
-  devices = [{ id: 'my-macbook', name: 'My MacBook', online: true, harnesses: ['claude', 'codex'], logins: { claude: false, codex: false } }, { id: 'desktop-pc', name: 'Office Desktop', online: true, harnesses: [], logins: {} }];
+  //  #6555 — 이름은 일부러 잰 배터리와 어긋나게 둔다(그림은 이름이 아니라 연결 프로그램이 잰 값을 따른다).
+  devices = [{ id: 'my-macbook', name: 'My MacBook', online: true, harnesses: ['claude', 'codex'], logins: { claude: false, codex: false }, hardware: { battery: false, lid: false } }, { id: 'desktop-pc', name: 'Office Desktop', online: true, harnesses: [], logins: {}, hardware: { battery: true, lid: true } }];
   window.livelyDesktop = { computer: { state: async () => ({ tools, node: { id: 'my-macbook', running: true, connected: true }, gatewayUrl: location.origin }), onChange: (f) => { changes.add(f); return () => changes.delete(f); }, aiPcLogin: () => { localCalls++; return new Promise(() => {}); } } };
   accounts = keys.map((key) => ({ key, label: key, installed: true, loggedIn: false, scope: 'member' }));
   mount(); await mounted.reload(); await sleep();
   check('current PC with no detected tools offers install despite central installation', go(0)?.textContent === '설치' && go(1)?.textContent === '설치');
   check('installation warning and one-is-enough copy are absent', !host.textContent.includes('설치가 필요') && !host.closest('.cnh').textContent.includes('하나만'));
   check('server laptop and desktop have distinct device icons', new Set([...selector.querySelectorAll('.cnh-device-icon svg')].map((n) => n.dataset.kind)).size === 3);
+  const kindOf = (id) => selector.querySelector(`.cnh-device[data-device-id="${id}"] .cnh-device-icon svg`)?.dataset.kind;
+  check('measured battery beats the name: "My MacBook" without battery is a desktop, "Office Desktop" with battery is a laptop',
+    kindOf('@this') === 'desktop' && kindOf('desktop-pc') === 'laptop' && kindOf('@central') === 'server');
   const rect = (n) => n.getBoundingClientRect();
   const local = selector.querySelector('.cnh-device');
   const left = (node) => { const range = document.createRange(); range.selectNodeContents(node); return rect(range).left; };

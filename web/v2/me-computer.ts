@@ -21,6 +21,7 @@ import {
   type ComputerAction, type ComputerState,
 } from '../lib/computer-rules.js';
 import { awakeHelp, awakeOptions, awakeSetting, type AwakeMode, pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
+import { computerKind } from '../lib/computer-kind.js';
 
 /** 앱이 내어 주는 다리 — 구 앱 · 브라우저에는 없다(없으면 이 칸을 그리지 않는다). */
 interface ComputerBridge {
@@ -61,7 +62,7 @@ const UPDATE_TEXT: Record<string, string> = {
   error: '업데이트를 확인하지 못했습니다. 잠시 뒤 다시 해 보세요.',
 };
 
-/** 줄 앞 그림 — 노트북. 배터리가 없다고 확인된 컴퓨터만 모니터(#6555 — 모르면 노트북으로 둔다). */
+/** 줄 앞 그림 — 노트북 · 모니터. 가져오기와 같은 판정(#6555 lib/computer-kind.ts — 잰 배터리, 못 쟀으면 이름). */
 const PC_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>';
 const DESKTOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
 const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>';
@@ -302,7 +303,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
   function pcRow(p: MyComputer): HTMLElement {
     const v = pcRowView(p, { thisId: bridge ? cur?.node.id ?? null : null, thisConnected: cur?.node.connected ?? null, now: Date.now() });
     const li = el('li', { class: 'v2mc-pc' + (v.isThis ? ' is-this' : ''), 'data-pc': p.id }) as HTMLElement;
-    const ic = el('span', { class: 'v2mc-pc-ic' }); ic.innerHTML = p.awake?.battery === false ? DESKTOP_ICON : PC_ICON;
+    const ic = el('span', { class: 'v2mc-pc-ic' }); ic.innerHTML = computerKind(p.awake?.battery, p.name + ' ' + p.id) === 'desktop' ? DESKTOP_ICON : PC_ICON;
     if (renaming === p.id) {
       const input = el('input', { class: 'v2mc-ren-in', value: p.name, maxlength: '40', 'aria-label': '컴퓨터 이름' }) as HTMLInputElement;
       const form = el('form', { class: 'v2mc-ren' }, input,

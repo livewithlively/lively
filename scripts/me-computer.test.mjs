@@ -659,21 +659,24 @@ async function PAGE_MAIN() {
   // W6 — 잠자기 선택지(#6555): 배터리 없음 확인 = 둘 · 노트북 · 모름(옛 연결 프로그램) = 셋 · 데스크톱 그림 · 고르면 그 모드를 보낸다
   const seen = new Date().toISOString();
   NODES = [
-    { id: "pc-desk", name: "데스크톱", platform: "win32", enabled: true, online: true, last_seen: seen,
+    //  이름은 일부러 잰 값과 어긋나게 둔다 — 그림은 이름이 아니라 잰 배터리를 따라야 한다(못 쟀을 때만 이름).
+    { id: "pc-desk", name: "회의실 노트북", platform: "win32", enabled: true, online: true, last_seen: seen,
       keep_awake: { mode: "always", active: true, method: "win-execution-state", gaps: ["modern-standby"], hardware: { battery: false, lid: false } } },
-    { id: "pc-lap", name: "노트북", platform: "darwin", enabled: true, online: true, last_seen: seen,
+    { id: "pc-lap", name: "DESKTOP-7Q2", platform: "darwin", enabled: true, online: true, last_seen: seen,
       keep_awake: { mode: "ac", active: true, method: "caffeinate", gaps: ["clamshell", "battery"], hardware: { battery: true, lid: true } } },
     { id: "pc-old", name: "옛 연결", platform: "darwin", enabled: true, online: true, last_seen: seen,
       keep_awake: { mode: "ac", active: true, method: "caffeinate", gaps: ["clamshell", "battery"] } },
     { id: "pc-desk-fail", name: "맥미니", platform: "darwin", enabled: true, online: true, last_seen: seen,
       keep_awake: { mode: "always", active: false, method: null, gaps: [], reason: "spawn-failed", hardware: { battery: false, lid: false } } },
+    { id: "pc-old-mac", name: "옛 MacBook Air", platform: "darwin", enabled: true, online: false, last_seen: seen,
+      keep_awake: { mode: "ac", active: true, method: "caffeinate", gaps: ["clamshell", "battery"] } },
   ];
   await mount(); await sleep(20);
   const selOf = (id) => host.querySelector(`[data-awake="${id}"]`);
   const optsOf = (id) => (selOf(id) ? Array.from(selOf(id).options).map((o) => o.value) : null);
   const deskIcon = (id) => !!host.querySelector(`[data-pc="${id}"] .v2mc-pc-ic rect`);
   R.w6 = { desk: optsOf("pc-desk"), deskVal: selOf("pc-desk")?.value, lap: optsOf("pc-lap"), old: optsOf("pc-old"),
-    icons: { desk: deskIcon("pc-desk"), lap: deskIcon("pc-lap"), old: deskIcon("pc-old") } };
+    icons: { desk: deskIcon("pc-desk"), lap: deskIcon("pc-lap"), old: deskIcon("pc-old"), oldMac: deskIcon("pc-old-mac") } };
   const k0 = posts("keep-awake").length;
   const sd = selOf("pc-desk");   //  없으면(선택지를 못 그렸으면) 페이지를 죽이지 않고 행이 말하게 둔다
   if (sd) { sd.value = "off"; sd.dispatchEvent(new Event("change")); await sleep(60); }
@@ -786,7 +789,9 @@ t("W6 ★ 잠자기 선택지(#6555) — 데스크톱은 방지 · 허용 둘(�
   assert.equal(R.w6.deskVal, "ac", "데스크톱에 남은 «항상» 이 빈 선택으로 보인다");
   assert.deepEqual(R.w6.lap, ["ac", "always", "off"]);
   assert.deepEqual(R.w6.old, ["ac", "always", "off"], "모르는 컴퓨터에서 «항상» 을 고를 길이 사라졌다");
-  assert.deepEqual(R.w6.icons, { desk: true, lap: false, old: false });
+  //  잰 값이 이름을 이긴다(«회의실 노트북» 이어도 배터리가 없으면 모니터 · «DESKTOP-…» 이어도 배터리가 있으면 노트북).
+  //  못 잰 컴퓨터만 이름을 본다 — 가져오기와 같은 판정(lib/computer-kind.ts).
+  assert.deepEqual(R.w6.icons, { desk: true, lap: false, old: true, oldMac: false });
 });
 t("W6b 데스크톱에서 «허용» 을 고르면 off 를 한 번 보낸다(확인 창 없이) · 답에 하드웨어가 없어도 선택지가 셋으로 되돌아가지 않는다", () => {
   assert.deepEqual(R.w6.post, [["pc-desk", { mode: "off" }]]);
