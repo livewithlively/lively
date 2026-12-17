@@ -161,7 +161,6 @@ export const DIRECT_TAB = 'connect-direct';
 /** 오래 걸린다고 말하기 시작하는 때 · 지난 시간을 다시 쓰는 간격. */
 const NOW_LONG_MS = 60_000;
 const NOW_TICK_MS = 15_000;
-const onWindows = (): boolean => { try { return /Windows/i.test(navigator.userAgent); } catch (_) { return false; } };
 /** (#5999) 이 페이지에서 방금 마친 «다시 로그인»(사람 · AI · 까닭 · 끝나는 날 → 때) — 뒤로 가기로 같은 주소가 다시 들어와도 또 시키지 않는다. 차례를 비워도 남는다. */
 const REDONE = new Map<string, number>();
 const REDONE_MS = 60 * 60_000;
@@ -293,8 +292,8 @@ export const HUB_COPY = {
   noteHead: '알리미 · 지금 상태',
   nowWait: ' — 확인이 필요해요', nowWaitS: '아래 알리미를 확인해 주세요. 답할 게 있으면 맨 아래 AI에게 물어보기에서 말해 주세요.',
   nowMe: '에 로그인해 주세요', nowMeS: '오른쪽 브라우저에서 직접 로그인해 주세요. 나머지는 AI가 합니다.',
-  //  Windows 의 브라우저는 로그인 화면에서 암호 키(패스키) 창을 먼저 띄우기도 한다 — 취소해도 된다는 것을 미리 말한다(원준 2026-12-11).
-  nowPasskey: '윈도우 보안 창에서 패스키를 저장한 기기를 선택하세요. USB 보안 키만 보이고 사용 중인 키가 없다면 [취소] 후 다른 로그인 방법을 선택하세요.',
+  //  윈도우 암호 키(패스키) 창 안내는 두지 않는다(#6496 상민 2026-12-17 «패스키 뜨지도 않았는데 경고문구») — 저절로 뜨던 창은
+  //   데스크톱 앱이 막고(desktop/preload/windows-passkey.cjs), 남는 창은 사람이 직접 패스키를 눌렀을 때뿐이다.
   //  처음 연결은 몇 분 걸린다 — 멈춘 게 아니라는 것을 지난 시간으로 보인다(원준 2026-12-11 «슬랙 첫 연결이 생각보다 오래 걸려 답답»).
   nowFor: (m: number): string => `${m}분째 하고 있어요`,
   nowLong: '처음 연결은 몇 분 걸려요. 조금만 기다려 주세요. 이 창을 닫아도 계속돼요.',
@@ -2036,8 +2035,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     };
     nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, aiNow ? el('span', { class: 'cnh-live', 'aria-hidden': 'true' }) : null, me ? HUB_COPY.nowK : HUB_COPY.nowKAi),
       el('b', { class: 'cnh-now-t', text: t }), sub ? el('p', { class: 'cnh-now-s', text: sub }) : el('span'),
-      //  (#5999) «바로 연결» 칸도 사람이 로그인하는 자리다 — 같은 안내를 보인다(운영 실측 2026-12-13: 윈도우에서 구글 비밀번호 뒤 [다음]이 한동안 안 넘어갔다).
-      it && !lg && (handoff || (dir && !!dnow && !!dnow.url && !dnow.external && !dnow.back && !dnow.err)) && onWindows() ? el('p', { class: 'cnh-now-key' }, svgNode('cnh-now-key-i', M_ICON.key), el('span', { text: HUB_COPY.nowPasskey })) : el('span'),
       canSwitch ? el('button', { class: 'btn btn-sm cnh-now-retry cnh-switch-browser', type: 'button',
         text: dnow.external ? '앱에서 다시 열기' : '기본 브라우저에서 로그인', onclick: switchBrowser }) : el('span'),
       //  (#5999) 바로 연결 칸이 막혔으면(주소를 못 받았다 · 허용이 실패했다) 다시 열어 볼 수 있다 — 같은 칸을 한 번 더 시작한다.

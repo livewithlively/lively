@@ -377,14 +377,9 @@
 .cnh-now[data-who="me"] .cnh-now-h { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .2); color: var(--on-fill); }
 .cnh-now-t { display: block; margin: 4px 0 6px; font-size: 18px; line-height: 1.35; letter-spacing: -.03em; word-break: keep-all; }
 .cnh-now-s { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-sub); word-break: keep-all; }
-/* 오래 걸릴 때 — 지난 시간과 기다려 달라는 말(원준 2026-12-11). 내 차례의 암호 키 안내는 주의 상자. */
+/* 오래 걸릴 때 — 지난 시간과 기다려 달라는 말(원준 2026-12-11). */
 .cnh-now-time { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); word-break: keep-all; }
 .cnh-now-time b { color: var(--blue); }
-/* (#6205 원준 2026-12-14 «노란 카드 혼자 다 깬다») 상자 없이 카드 안의 한 줄 — 위에 가는 선, 열쇠 아이콘, 카드 글색을 따른다. */
-.cnh-now-key { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink-sub); font-size: 12.5px; line-height: 1.5; word-break: keep-all; }
-.cnh-now-key-i { flex: none; display: inline-flex; width: 15px; height: 15px; margin-top: 2px; opacity: .85; }
-.cnh-now-key-i svg { width: 100%; height: 100%; }
-.cnh-now[data-who="me"] .cnh-now-key { border-top-color: rgba(255, 255, 255, .28); color: rgba(255, 255, 255, .92); }
 /* [AI에게 물어보기] — 마지막 수단이라 작은 글 링크로 둔다(원준 2026-12-11 «누르는 일은 최대한 없어야»). */
 .cnh-help-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
 .cnh-help-cap { font-size: 12px; color: var(--muted); }

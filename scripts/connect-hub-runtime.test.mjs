@@ -462,7 +462,7 @@ async function PAGE_MAIN() {
     const m = modal(); const before = D.start.length;
     await press(m.go, 260);
     const s = snap(); s.time = vis(".cnh-now-time"); s.card = q(".cnh-now").textContent;
-    //  내 차례 — Windows 면 암호 키 창 안내가 같이 뜬다(원준 2026-12-11)
+    //  내 차례 — Windows 여도 암호 키 창 안내는 없다(#6496 상민 2026-12-17 «패스키 뜨지도 않았는데 경고문구»)
     Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lively" });
     D.handoff(true); await sleep(60); const turn = snap(); turn.key = q(".cnh-now-key")?.textContent ?? null;
     delete navigator.userAgent;
@@ -1042,7 +1042,7 @@ async function PAGE_MAIN() {
     } finally { window.open = nativeOpen; srv = base(); }
   });
   await step("s22", async () => {
-    //  윈도우 — «바로 연결» 칸도 사람이 로그인하는 자리다. 암호 키 창 안내를 같이 보인다(허용 화면이 열린 동안만).
+    //  윈도우 — «바로 연결» 칸에서 사람이 로그인하는 동안에도 암호 키 창 안내는 없다(#6496).
     Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lively" });
     try {
       const D = mkDriveP(); srv = base(); srv.authzDelay = 250; await mount("normal", { drive: D });
@@ -2509,7 +2509,7 @@ t("S1 ★ 칸을 눌러 여러 개 고른다 — 아래 띠 · 풀기 · 선택 
   assert.deepEqual(r.a.s.sel, { n: "슬랙 · 노션", s: "로그인만 차례로 해 주시면 나머지는 AI가 합니다", go: "2개 한 번에 가져오기", off: false });
   assert.equal(r.b.go, "1개 한 번에 가져오기"); assert.equal(r.c, null); assert.equal(r.start, 0);
 });
-t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내 차례 · 작게 보기 · AI에게 물어보기 · 지난 시간 · 암호 키", () => {
+t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내 차례 · 작게 보기 · AI에게 물어보기 · 지난 시간 · 암호 키 안내 없음", () => {
   const r = got("s2");
   assert.doesNotMatch(r.s.card, /null|undefined/);
   assert.equal(r.modal, "2개를 차례로 가져와요"); assert.equal(r.before, 0);
@@ -2521,10 +2521,10 @@ t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내
   assert.deepEqual([r.s.tiles["app:slack"].split(":")[0], r.s.tiles["app:notion"].split(":")[0]], ["doing", "next"]);
   assert.equal(r.s.sel, null, "시작한 칸이 아래 띠에 남았다");
   assert.deepEqual([r.turn.sheet.now, r.turn.sheet.nowT, r.turn.tiles["app:slack"].split(":")[0]], ["me", "슬랙에 로그인해 주세요", "turn"]);
-  //  오래 걸릴 때 · 암호 키 창 — 1분 전엔 조용하고, 2분째엔 지난 시간과 기다려 달라는 말. 내 차례(Windows)엔 [취소]를 눌러도 된다고 미리 말한다.
+  //  오래 걸릴 때 — 1분 전엔 조용하고, 2분째엔 지난 시간과 기다려 달라는 말. 내 차례(Windows)에 암호 키 창 안내를 붙이지 않는다(#6496 — 저절로 뜨던 창은 앱이 막는다).
   assert.equal(r.s.time, false, "막 시작했는데 지난 시간을 보였다");
   assert.equal(r.late.time, "2분째 하고 있어요 · 처음 연결은 몇 분 걸려요. 조금만 기다려 주세요. 이 창을 닫아도 계속돼요.");
-  assert.equal(r.turn.key, "윈도우 보안 창에서 패스키를 저장한 기기를 선택하세요. USB 보안 키만 보이고 사용 중인 키가 없다면 [취소] 후 다른 로그인 방법을 선택하세요.");
+  assert.equal(r.turn.key, null, "★ 패스키 창이 뜨지도 않았는데 윈도우 내 차례 카드에 암호 키 안내를 보였다");
   assert.equal(r.late.key, false, "AI 차례인데 암호 키 안내가 남았다");
   assert.equal(r.troubleT, "AI에게 물어보기", "도움 단추가 «문제가 있어요» 로 남았다");
   assert.equal(r.mini.sheet, null); assert.match(r.mini.qbar, /가져오는 중.*슬랙.*다음 노션.*열기/);
@@ -2655,10 +2655,10 @@ t("기본 브라우저 로그인은 새 승인 주소를 열고, 다시 앱으�
   assert.deepEqual(r.done.plan, ["app:slack:done"]);
   assert.equal(r.start, 0);
 });
-t("S22 ★ 윈도우의 바로 연결 — 허용 화면이 열린 동안 암호 키 창 안내를 보인다(여는 중 · 확인 중에는 아니다 · 윈도우가 아니면 없다)", () => {
+t("S22 ★ 윈도우의 바로 연결 — 여는 중 · 허용 화면 · 돌아온 뒤 어디에도 암호 키 창 안내가 없다(#6496)", () => {
   const r = got("s22");
   assert.equal(r.opening.key, false, "주소를 받기 전인데 안내가 떴다");
-  assert.equal(r.open.key, "윈도우 보안 창에서 패스키를 저장한 기기를 선택하세요. USB 보안 키만 보이고 사용 중인 키가 없다면 [취소] 후 다른 로그인 방법을 선택하세요.", "★ 윈도우에서 바로 연결로 로그인하는데 암호 키 창 안내가 없다");
+  assert.equal(r.open.key, null, "★ 윈도우에서 바로 연결로 로그인하는 동안 암호 키 창 안내를 보였다");
   assert.equal(r.back.key, false, "허용을 마치고 돌아왔는데 안내가 남았다");
   assert.equal(got("s11").a.passkey, false, "윈도우가 아닌데 암호 키 창 안내가 떴다");
 });
