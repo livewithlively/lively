@@ -27,6 +27,7 @@
 // ⚠ 이 모듈은 데스크톱 앱 안(hasBrowserSurface)에서만 쓴다. 브라우저에서 연 웹 UI 에는 webview 가 없다.
 import { normWebUrl } from './web-url.js';
 import { callSource, pageSameTab, sameTabUntil } from '../lib/browser-page.js';
+import { handoffNoteOf, handoffReasonOf, type HandoffReason } from './browser-host-kit.js';   // #6509 [못 해요] 의 까닭
 
 export const DEFAULT_W = 1280;
 export const DEFAULT_H = 800;
@@ -106,7 +107,7 @@ export interface BTab {
   secretAt: number;
   console: ConsoleLine[];
   lastError: string;
-  handoff: { message: string; resolve: (r: { done: boolean; declined?: boolean; byHuman?: boolean }) => void } | null;
+  handoff: { message: string; resolve: (r: HandoffEnd) => void } | null;
   /** 마지막으로 입힌 인라인 스타일 — 매 틀 같은 값을 다시 쓰지 않게(읽은 cssText 는 브라우저가 정규화해 내 문자열과 늘 다르다). */
   lastCss: string;
   lastOverlayCss: string;
@@ -136,11 +137,19 @@ export interface TabOpenRequest {
   claimed: boolean;
 }
 
+/**
+ * 넘기기의 끝맺음 — 사람이 누른 답이면 byHuman. [못 해요] 는 사람이 고른 까닭(reason)과 적은 말(note)을 싣는다(#6509).
+ *  탭이 닫히거나 비워져 끝난 부탁은 byHuman 없이 { done:false, declined:true } 다(사람의 답이 아니다).
+ */
+export type HandoffEnd = { done: boolean; declined?: boolean; byHuman?: boolean; reason?: HandoffReason; note?: string };
+/** 사람이 넘김에 답했다 — 탭 사건에 실려 가져오기 화면이 그 차례를 잇는다(#6509). */
+export type HandoffReply = { done: boolean; reason?: HandoffReason; note?: string };
+
 export type TabEvent =
   | { type: 'tabs' }
   | { type: 'nav'; key: string }
   | { type: 'ai'; key: string }
-  | { type: 'handoff'; key: string }
+  | { type: 'handoff'; key: string; answer?: HandoffReply }
   | { type: 'dialog'; key: string }
   | { type: 'reveal'; key: string; session: string; slot: string }
   | TabOpenRequest;
@@ -471,7 +480,7 @@ export function aiBusy(t: BTab, d: 1 | -1): void {
 export function setPaused(t: BTab, on: boolean): void { t.paused = on; emit({ type: 'ai', key: t.key }); }
 
 /** 사람에게 넘기기 — 탭에 부탁 글을 걸고 [완료]·[못 해요]를 기다린다. 새 부탁이 오면 앞 부탁은 거절로 끝낸다. */
-export function requestHandoff(t: BTab, message: string): Promise<{ done: boolean; declined?: boolean; byHuman?: boolean }> {
+export function requestHandoff(t: BTab, message: string): Promise<HandoffEnd> {
   if (t.handoff) { const prev = t.handoff; t.handoff = null; prev.resolve({ done: false, declined: true }); }
   return new Promise((resolve) => {
     t.handoff = { message, resolve };
@@ -480,13 +489,20 @@ export function requestHandoff(t: BTab, message: string): Promise<{ done: boolea
     emit({ type: 'handoff', key: t.key });
   });
 }
-export function answerHandoff(t: BTab, done: boolean): void {
+/**
+ * 사람이 넘김에 답한다 — [완료](done) · [못 해요](done=false, 까닭 why). 까닭은 넘김 띠의 고르기가 준다(#6509 — 무엇이 막혔는지 모른 채
+ *  «못 한다» 만 가면 AI 는 다른 길을 찾지 못하고 그 앱을 건너뛰었다). 탭 사건에 답을 실어 가져오기 화면이 그 차례를 잇게 한다.
+ */
+export function answerHandoff(t: BTab, done: boolean, why?: { reason: HandoffReason; note?: string } | null): void {
   const h = t.handoff;
   if (!h) return;
   t.handoff = null;
+  const reason = done ? null : handoffReasonOf(why?.reason);
+  const note = reason ? handoffNoteOf(why?.note) : '';
+  const told = reason ? { reason, ...(note ? { note } : {}) } : {};
   //  byHuman — 사람이 단추를 눌러 낸 답이다. 탭이 닫히거나 비워져 끝난 부탁(destroyTab · blankTab)과 가른다 — 그건 사람의 답이 아니다.
-  h.resolve(done ? { done: true, byHuman: true } : { done: false, declined: true, byHuman: true });
-  emit({ type: 'handoff', key: t.key });
+  h.resolve(done ? { done: true, byHuman: true } : { done: false, declined: true, byHuman: true, ...told });
+  emit({ type: 'handoff', key: t.key, answer: { done, ...told } });
 }
 export function cancelHandoff(t: BTab): void {
   if (!t.handoff) return;

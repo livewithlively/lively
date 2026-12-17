@@ -26,6 +26,7 @@ import { connectThisComputer } from './vault-sync.js';   // #6211 — 사람이 
 import { type ComputerMark, COMPUTER_STORE_KEY, computerIdFrom, computerQuery, computerReport, mergeComputer, newComputerId } from './browser-computer.js';   // #6211
 import { featureOn } from '../lib/state.js';
 import { sessionRoute, takeUnheardHandoff } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
+import { type HandoffReason, handoffDeclineFields } from './browser-host-kit.js';   // #6509 — [못 해요] 의 까닭(따로 둔 줄 — 위 묶음 줄을 여러 판이 함께 고친다)
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
 const PROTOCOL = 1;
@@ -1154,8 +1155,8 @@ function noticeDialog(key: string): void {
   requestReveal(t);
 }
 
-/** 떠 있는 넘기기의 답 — 탭 열쇠마다. 나눠 기다리는 다음 부름이 같은 답을 기다린다. */
-type HandoffEnd = { done: boolean; declined?: boolean; byHuman?: boolean };
+/** 떠 있는 넘기기의 답 — 탭 열쇠마다. 나눠 기다리는 다음 부름이 같은 답을 기다린다. [못 해요] 는 까닭(reason · note)을 싣는다(#6509). */
+type HandoffEnd = { done: boolean; declined?: boolean; byHuman?: boolean; reason?: HandoffReason; note?: string };
 const handoffWaits = new Map<string, Promise<HandoffEnd>>();
 /** (#5999) 지금 그 탭의 답을 기다리는 도구 호출 수 · 아직 아무 AI 도 안 가져간 사람의 답. */
 const handoffWaiters = new Map<string, number>();
@@ -1172,7 +1173,7 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
   //  (#5999) 같은 부탁을 다시 불렀는데 단추가 없다 — 나눠 기다리던 틈에 사람이 이미 답했다. 그 답을 준다(새 단추를 띄우지 않는다).
   if (!t.handoff) {
     const again = handoffReplay(handoffAnswers.get(t.key), msg, Date.now());
-    if (again) { handoffAnswers.delete(t.key); return { ...summary(t), done: again.done, ...(again.declined ? { declined: true } : {}) }; }
+    if (again) { handoffAnswers.delete(t.key); return { ...summary(t), done: again.done, ...handoffDeclineFields(again) }; }
   }
   //  나눠 기다리기(keep) — 도구를 짧게 끊는 하네스(Codex)는 같은 부탁을 여러 번 불러 이어서 기다린다.
   //  단추가 아직 떠 있으면 새로 띄우지 않고(알림도 다시 안 울린다) 그 부탁의 답을 그대로 기다린다.
@@ -1189,7 +1190,8 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
     void p.then((r) => {
       //  사람이 누른 답만 적는다 — 탭이 닫히거나 비워져 끝난 부탁은 사람의 답이 아니다(handoffByHuman).
       if (!handoffByHuman(r)) return;
-      const ans: HandoffAnswer = { message: msg, at: Date.now(), r: { done: r.done, ...(r.declined ? { declined: true } : {}) } };
+      //  (#6509) [못 해요] 는 사람이 고른 까닭을 함께 적는다 — 다시 부른 AI · 깨우는 말이 그 까닭을 싣는다.
+      const ans: HandoffAnswer = { message: msg, at: Date.now(), r: { done: r.done, ...(r.declined ? { declined: true } : {}), ...(r.reason ? { reason: r.reason } : {}), ...(r.note ? { note: r.note } : {}) } };
       handoffAnswers.set(t.key, ans);
       if ((handoffWaiters.get(t.key) ?? 0) > 0) return;
       window.setTimeout(() => {
@@ -1203,7 +1205,7 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
             console.warn('[browser] 넘기기 답을 세션에 넣지 못했습니다:', (e as Error)?.message);
             //  (#5999 · 2026-12-15) 가져오기 화면이 그 연결을 기억하면 화면이 받아 도우미를 다시 부른다(사람이 단추를 한 번 더 누르지 않게).
             //   받을 곳이 없으면(가져오기 밖의 일반 세션 화면 · 사람이 그만둔 연결) 종전대로 알린다.
-            if (takeUnheardHandoff(S, { done: ans.r.done })) return;
+            if (takeUnheardHandoff(S, { done: ans.r.done, ...(ans.r.reason ? { reason: ans.r.reason } : {}) })) return;
             toast(HANDOFF_WAKE_FAIL);
           });
       }, HANDOFF_WAKE_MS);
@@ -1222,7 +1224,8 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
   if (!('timeout' in r)) handoffAnswers.delete(t.key);   // 이 호출이 답을 가져갔다
   if ('timeout' in r && a.keep) return { ...summary(t), done: false, waiting: true, note: '사람이 아직 하는 중입니다 — [완료] 단추는 그대로 떠 있습니다. 같은 탭으로 browser_handoff 를 다시 불러 이어서 기다리세요.' };
   if ('timeout' in r) { cancelHandoff(t); return { ...summary(t), done: false, timeout: true, note: `${wait}초 동안 사람이 [완료]를 누르지 않았습니다.` }; }
-  return { ...summary(t), done: r.done, ...(r.declined ? { declined: true } : {}) };
+  //  (#6509) [못 해요] 면 사람이 고른 까닭(reason · why · note)을 싣는다 — AI 가 그 까닭에 맞는 다른 길을 찾는다.
+  return { ...summary(t), done: r.done, ...handoffDeclineFields(r) };
 }
 
 /** 사람에게 알린다 — OS 알림(누르면 그 세션으로) + 셸 토스트. */

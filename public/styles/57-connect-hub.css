@@ -751,3 +751,7 @@
 
 /* When columns stack, keep Files above the AI overlay and Apps below it. */
 @media (max-width: 860px) { .cnh-duo > [data-sec="files"] { grid-row: 1; } .cnh-duo > [data-sec="ai"] { grid-row: 2; } }
+
+/* (#6509) 빨간 «내 차례» 칸 안의 [건너뛰고 다음으로] — 흰 테두리 단추(넘김 띠의 [못 해요] 와 같은 결). */
+.cnh-now[data-who="me"] .cnh-now-skip { border-color: rgba(255, 255, 255, .6); background: transparent; color: var(--on-fill); }
+.cnh-now[data-who="me"] .cnh-now-skip:hover { border-color: var(--on-fill); background: rgba(255, 255, 255, .12); color: var(--on-fill); }
