@@ -104,6 +104,11 @@ const knowledgeRecall: Capability = {
     //  v2(#6183) — 워크스페이스 설정을 본다. 사람 구성원의 요청만(앱 토큰은 그 앱 사용자의 것이라 넣지 않는다).
     const member = !user?.appId && user?.userId ? user.userId : null;
     const cfg = member ? await recallV2Config() : RECALL_V2_DEFAULT;
+    //  AI 크레딧(#6493) — 우리 키를 써도 되나를 첫 단계와 나란히 미리 물어 둔다(읽는 모델을 고를 때 기억에서 바로 읽힌다). 기다리지 않는다.
+    //   우리 키를 쓰지 않는 읽는 방식(본인 구독 · 없음)은 묻지 않는다 — 표본 비교 · 판정은 뒤에서 돌아 기다리게 하지 않는다.
+    if (member && cfg.mode !== "off" && cfg.reader !== "subscription" && cfg.reader !== "none") {
+      void import("./delivery/ai-credit.js").then((m) => m.liveAiCredit.check()).catch(() => { /* 고를 때 다시 묻는다 */ });
+    }
     //  공개범위의 신원 — 디스패처가 viewer 를 안 실었으면 요청한 사람으로 좁힌다(null 은 특권 = 거르지 않음이라 열린 쪽으로 실패하면 안 된다).
     const v2Base = { text, prev: prev ?? null, ctx: convo ?? "", member: member ?? "", session: ctx?.session ?? null, viewer: ctx?.viewer ?? member, cfg };
     //  on — 뒤에서 고르고 첫 도구 호출 때 넘긴다. 그 사람에게 전달 훅이 돌 때만이다(훅이 꺼져 있으면 아무도 결과를 안 가져가 소환이 통째로 사라진다).

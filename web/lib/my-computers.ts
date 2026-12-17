@@ -116,6 +116,10 @@ export interface PlanView {
   compute: PlanMeterView;
   storage: PlanMeterView;
   blockMessage: string | null;
+  /** #6493 — 이번 주 AI 크레딧. 옛 계정 서버(칸 없음)면 null — 칸을 그리지 않는다 */
+  ai: PlanMeterView | null;
+  /** AI 크레딧을 다 써서 라이블리 AI 를 막는 동안의 문장(계정 서버가 준다). 막지 않으면 null */
+  aiMessage: string | null;
 }
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
@@ -133,10 +137,11 @@ export function readPlan(raw: unknown): PlanView | null {
   return {
     label, enforced: p.enforced === true, startsAt: str(p.starts_at) ?? null, paidUntil: str(p.paid_until) ?? null, resetsAt: str(p.resets_at) ?? null,
     compute, storage, blockMessage: p.block_compute === true ? (str(p.block_message) ?? null) : null,
+    ai: readMeter(p.ai), aiMessage: p.block_ai === true ? (str(p.ai_message) ?? null) : null,
   };
 }
 /** 플랜의 한도를 넘었나 — 사이드바의 빨간 점. 예고만 한 동안은 아니다. */
-export function planOver(p: PlanView | null): boolean { return !!p && p.enforced && (p.compute.over || p.storage.over); }
+export function planOver(p: PlanView | null): boolean { return !!p && p.enforced && (p.compute.over || p.storage.over || !!p.ai?.over); }
 /** «12월 21일(월) 0시» — 크레딧은 한국 시각으로 찬다. 보는 사람의 시간대로 바꾸지 않는다. */
 export function kstHourText(iso: string | null): string {
   const ms = iso ? Date.parse(iso) : NaN;

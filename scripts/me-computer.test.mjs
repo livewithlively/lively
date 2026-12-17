@@ -280,6 +280,21 @@ t("U0 사용량 — 플랜 칸: 없거나 모양이 아니면 null, 예고 중�
   assert.equal(MY.readUsage(UBASE({ plans_url: "https://lvly.io/plans?ws=a" })).plansUrl, "https://lvly.io/plans?ws=a");
   for (const bad of [undefined, null, "javascript:x", "/plans", 1]) assert.equal(MY.readUsage(UBASE({ plans_url: bad })).plansUrl, null);
 });
+t("U0-AI 사용량 — AI 크레딧 칸(#6493): 옛 계정 서버(칸 없음)는 null · 막을 때만 문장 · 다 쓰면 빨간 점", () => {
+  const m = (o = {}) => ({ used: 3, limit: 20, over: false, warn: false, ...o });
+  const plan = (o = {}) => ({ label: "무료", enforced: true, starts_at: null, resets_at: "2026-12-20T15:00:00.000Z", compute: m(), storage: m({ limit: 5 }), block_compute: false, block_message: null, ...o });
+  const old = MY.readPlan(plan());
+  assert.equal(old.ai, null, "K24 칸이 없으면 0/0 으로 그리지 않는다");
+  assert.equal(old.aiMessage, null);
+  assert.equal(MY.planOver(old), false);
+  const open = MY.readPlan(plan({ ai: { used: 12, limit: 200, over: false, warn: false }, block_ai: false, ai_message: "숨겨야 할 문장" }));
+  assert.deepEqual(open.ai, { used: 12, limit: 200, over: false, warn: false });
+  assert.equal(open.aiMessage, null, "막지 않는데 문장을 그리지 않는다");
+  const done = MY.readPlan(plan({ ai: { used: 200, limit: 200, over: true, warn: false }, block_ai: true, ai_message: "이번 주 AI 크레딧을 다 썼습니다" }));
+  assert.equal(done.aiMessage, "이번 주 AI 크레딧을 다 썼습니다");
+  assert.equal(MY.planOver(done), true, "AI 를 다 썼으면 사용량에 빨간 점");
+  assert.equal(MY.planOver(MY.readPlan(plan({ enforced: false, ai: { used: 999, limit: 200, over: true, warn: false } }))), false, "예고 중에는 점이 없다");
+});
 t("앱 로그인으로 현재 팀의 요금표만 연다. 구 서버와 주소가 다른 경우는 브라우저로 보낸다", () => {
   const app = "https://app.lvly.io/plans?ws=acme-1";
   const view = (url) => MY.readUsage(UBASE({ plans_url: "https://lvly.io/plans?ws=acme-1", plans_app_url: url }));

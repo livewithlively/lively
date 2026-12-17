@@ -2,6 +2,7 @@
 //  누가 읽나 — 그 요청을 한 구성원만(member 가 같아야 한다). 표는 db_query 내장 소스 목록에 없어 기본 차단이다.
 //  프롬프트 원문 · 대화는 남기지 않는다. 후보 이름 · 점수 · 시간만 남긴다.
 import { itemsPool } from "../db/client.js";
+import { logger } from "../log.js";
 import { type ArmKey, type GateStatsRow, type ImmediateGateStats, type QualityRow, type QualityStats, armQualityStats, immediateGateStats } from "./recall-v2-logic.js";
 
 export const RECALL_LOG_KEEP_DAYS = 90;
@@ -55,13 +56,46 @@ export async function finishRecallAttempt(id: number, f: {
   //  usage.key = 누구 자격으로 냈나(workspace · platform «우리 키» · member 본인 구독) — 우리가 낸 몫을 워크스페이스별로 센다.
   readerMs?: number | null; usage?: { input_tokens?: number; output_tokens?: number; cost_usd?: number; key?: string | null } | null; scores?: readonly number[] | null;
   reader?: string | null;
+  /** AI 크레딧(#6493) — 이 회상이 쓴 크레딧(recall-v2-logic recallAiCredits). 0 이면 칸을 비운다. */
+  aiCredits?: number;
 }): Promise<void> {
-  await itemsPool.query(
+  const credits = f.aiCredits && f.aiCredits > 0 ? Math.round(f.aiCredits) : null;
+  const sql = (withCredits: boolean) =>
     `UPDATE knowledge_recall_log SET status=$2, picked=$3, reader_status=$4, reader_error=$5, reader_ms=$6, reader_usage=$7::jsonb, scores=$8,
-            reader=COALESCE($9, reader), done_at=now() WHERE id=$1`,
-    [id, f.status, [...f.picked], f.readerStatus ?? null, f.readerError ? String(f.readerError).slice(0, 300) : null,
-      f.readerMs != null ? Math.round(f.readerMs) : null, f.usage ? JSON.stringify(f.usage) : null,
-      f.scores ? f.scores.map((x) => Math.max(0, Math.min(100, Math.round(x)))) : null, f.reader ?? null]);
+            reader=COALESCE($9, reader), done_at=now()${withCredits ? ", ai_credits=$10" : ""} WHERE id=$1`;
+  const params: unknown[] = [id, f.status, [...f.picked], f.readerStatus ?? null, f.readerError ? String(f.readerError).slice(0, 300) : null,
+    f.readerMs != null ? Math.round(f.readerMs) : null, f.usage ? JSON.stringify(f.usage) : null,
+    f.scores ? f.scores.map((x) => Math.max(0, Math.min(100, Math.round(x)))) : null, f.reader ?? null];
+  if (credits === null) { await itemsPool.query(sql(false), params); return; }
+  //  칸이 아직 없는 DB(게이트웨이가 스키마보다 먼저 바뀐 사이)면 크레딧만 빼고 닫는다 — 회상 기록을 잃지 않는다(그 회상은 세지 않는다).
+  //   조용히 빠지지 않게 프로세스마다 한 번 알린다(운영이 «안 센 회상» 을 볼 수 있게).
+  try { await itemsPool.query(sql(true), [...params, credits]); }
+  catch (e) {
+    if (!isMissingColumn(e)) throw e;
+    if (!warnedNoCreditColumn) { warnedNoCreditColumn = true; logger.warn("[recall-v2] knowledge_recall_log.ai_credits 칸이 아직 없다 — 스키마가 따라올 때까지 우리 키 회상을 AI 크레딧으로 세지 못한다"); }
+    await itemsPool.query(sql(false), params);
+  }
+}
+let warnedNoCreditColumn = false;
+
+/**
+ * AI 크레딧(#6493) — 이 워크스페이스가 최근 쓴 크레딧, KST 날짜별 합계(계정 서버로 보내는 장부). 요청의 테넌트 문맥에서 부른다(RLS 가 그 워크스페이스로 좁힌다).
+ *  days = 오늘을 넣어 며칠을 볼지(이번 주 + 어제를 닫는 몫 = 8). 칸이 아직 없는 DB 면 빈 목록이다.
+ *  ⚠ 창의 시작은 «KST 날짜 → ::timestamp → AT TIME ZONE» 이다. date 에 바로 AT TIME ZONE 을 걸면 date 가 세션 시간대의 timestamptz 로
+ *   먼저 바뀌어 반대 방향 변환이 된다(9시간 어긋남 — recall-v2-ai-credit.pg-test A3 가 잰다).
+ */
+export async function aiCreditDays(days = 8): Promise<Array<{ date: string; credits: number }>> {
+  try {
+    const r = await itemsPool.query(
+      `SELECT to_char((ts AT TIME ZONE 'Asia/Seoul')::date, 'YYYY-MM-DD') AS date, sum(ai_credits)::int AS credits
+         FROM knowledge_recall_log
+        WHERE ai_credits > 0 AND ts >= ((now() AT TIME ZONE 'Asia/Seoul')::date - ($1::int - 1))::timestamp AT TIME ZONE 'Asia/Seoul'
+        GROUP BY 1 ORDER BY 1`, [Math.max(1, Math.floor(days))]);
+    return (r.rows as Array<{ date: string; credits: number | string }>).map((x) => ({ date: String(x.date), credits: Number(x.credits) }));
+  } catch (e) {
+    if (isMissingColumn(e)) return [];
+    throw e;
+  }
 }
 
 /** 그 구성원의 줄 하나. 다른 사람의 줄 · 없는 줄은 null 이다. 오래 진행 중인 줄은 실패로 읽는다. */
