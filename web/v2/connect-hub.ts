@@ -426,7 +426,9 @@ async function loadAll(): Promise<Loaded> {
           if (r.provider === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
           else if (!r.provider || r.provider === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
         }
-        return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), direct: directConnect(a), ai: aiRouteHarness(a), aiRoutes };
+        return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a),
+          ...(v.collectionOff ? { collectionOff: v.collectionOff, act: v.button ?? undefined } : {}),
+          direct: directConnect(a), ai: aiRouteHarness(a), aiRoutes };
       }) : null, mine),
       repos, dbs, canDb: hasScope('admin'),
     }),
@@ -1343,8 +1345,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       return;
     }
     if (st === 'doing' || st === 'turn' || st === 'next') { openSheet(); return; }
-    //  손볼 것(다시 로그인) — 앱이면 곧바로 맡긴다(웹이면 상세). 그 밖(연결됨 · 등록 칸 · 준비 필요)은 상세를 연다.
-    if (st === 'fix' && t.kind === 'app' && drive && !hasConnectorChoice(t)) { void begin(t); return; }
+    // 수집만 꺼진 앱은 상세에서 범위를 보고 켠다. 다시 로그인이 필요한 앱은 도우미에게 맡길 수 있다.
+    if (st === 'fix' && t.kind === 'app' && !t.collectionOff && drive && !hasConnectorChoice(t)) { void begin(t); return; }
     openDetail(t);
   }
   const hit = (t: HubTile): boolean => { const q = query.toLowerCase(); return !q || `${t.label} ${t.icon} ${t.pane}`.toLowerCase().includes(q); };
@@ -1457,7 +1459,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     const named = allTiles().find((t) => t.pane === want && t.key === detailRow) || null;
     const first = named || allTiles().find((t) => t.pane === want) || null;
-    const linked = !!first && !hasConnectorChoice(first) && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
+    const collectionOff = first?.collectionOff === true;
+    const linked = !!first && !collectionOff && !hasConnectorChoice(first) && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
     //  연결 전용 앱은 선택한 제공자의 연결만 확인한다. 그 외 앱의 [ChatGPT 로 연결] — 앱을 정하지 않은 일감처럼 도우미에게 말로 맡긴다(차례 칸으로 올리지 않는다). 차례 칸은 «그 앱이 연결됐나»
     //   로 끝을 재는데, ChatGPT 길은 이미 다른 길로 이어진 앱에도 있고(그 칸은 올리자마자 끝난 것이 된다) 이어도 앱 칸의 연결 여부를 바꾸지 않는다.
     //   앱 안에서만(맡길 세션이 있을 때) 준다 — 웹에서는 상세의 직접 여는 링크가 남는다. AI 가 없으면 begin 이 AI 계정부터 연결하게 한다.
@@ -1489,20 +1492,21 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         else void openFlow({ ai: need.ai, back: null, why: 'app', app: first.pane });
       };
     } : null;
+    const onChange = (): void => { void reloadTiles(); };
     //  연결된 앱 — 옛 상세 위에 «지금» 한 칸(모으는 곳 · 마지막으로 가져온 때 · 말로 범위 바꾸기 · 다시 로그인)을 얹는다.
     if (linked) {
       const now = el('div', { class: 'cnh-pg-now' }) as HTMLElement;
       const rest = el('div') as HTMLElement;
       box.append(now, rest);
       appDrawer(now, first!);
-      void renderConnectApp(rest, want, { ai: null, aiVia, loginFirst }).then(() => {
+      void renderConnectApp(rest, want, { ai: null, aiVia, loginFirst, onChange }).then(() => {
         //  옛 상세의 머리(로고 · 이름)를 «지금» 칸 위로 올린다 — 이름이 두 번 서지 않게 «지금» 칸의 머리는 걷는다.
         const h = rest.querySelector('.cn-head');
         if (h && box.isConnected) { now.querySelector('.cnh-d-h')?.remove(); box.insertBefore(h, now); }
       });
       return;
     }
-    const ai = first && manualRow !== first.key && detailHandsOff(first, { aiOn: counts().ai, canDrive: !!drive })
+    const ai = first && !collectionOff && manualRow !== first.key && detailHandsOff(first, { aiOn: counts().ai, canDrive: !!drive })
       ? { label: first.label, connect: () => {
         const now = allTiles().find((t) => t.key === first.key) || first;
         const dk = dataKindOf(now);
@@ -1510,7 +1514,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         void begin(!named && dk ? { ...now, label: DATA_GROUP_LABEL[dk] } : now);
       } } : null;
     box.dataset.way = ai ? 'ai' : 'manual';   // 어느 길로 연 상세인가 — AI 에게 맡김 · 사람이 직접(시험 · 진단이 읽는다)
-    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, { ai, aiVia, loginFirst, onChange: () => { void reloadTiles(); } }));
+    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, {
+      ai, aiVia, loginFirst, focusCollection: collectionOff, onChange,
+    }));
   }
   /** 연결된 앱의 서랍. 모으는 곳은 수집 단위(/api/ui/collect/units)에서 센다 — 못 읽으면 그 줄만 비운다. */
   function appDrawer(box: HTMLElement, t: HubTile): void {
