@@ -216,6 +216,17 @@ export function rememberUrl(key: string, url: string): void {
   } catch { /* 저장소가 막혀도 탭은 산다 */ }
 }
 
+/** 웹 칸 저장값에서 그 열쇠의 주소를 잊는다(다음에 그 열쇠로 탭을 열면 빈 페이지). 떠 있는 탭은 건드리지 않는다 — 떠 있으면 blankTab. */
+export function forgetUrl(key: string): void {
+  try {
+    const m = storedUrls();
+    if (!(key in m)) return;
+    delete m[key];
+    localStorage.setItem(WEB_URL_KEY, JSON.stringify(m));
+    urlTouched();
+  } catch { /* 저장소가 막혀도 탭은 산다 */ }
+}
+
 export function getTab(key: string): BTab | null { return tabs.get(key) || null; }
 export function allTabs(): BTab[] { return [...tabs.values()]; }
 export function tabsOfSession(session: string): BTab[] { return allTabs().filter((t) => sessionOfKey(t.key) === session); }

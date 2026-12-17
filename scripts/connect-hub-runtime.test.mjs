@@ -102,6 +102,13 @@
 //   RC11 ★ 이어 하기의 말에 앞 도우미의 마지막 말이 실린다(말로 묻고 닫힌 도우미의 물음이 사라지지 않는다) / 차례 없는 연결의 머리말은 «멈춤» 이 아니다 · 차례 있는 연결은 «잠시 멈춤»
 //   RC12 ★ 가져오기를 열기 전에 도우미가 넘김을 남기고 닫혔다 → 쉬는 중으로 선다(맡기기 0 · 대화 없음 · 브라우저 있음) · [완료] → 그 연결의 말로 이어 간다 ·
 //        그만두면 다시 서지 않는다 / 맡긴 말을 모르면(빈 값) 앱을 정하지 않은 말
+//  앱이 바뀌면 앞 일의 상태를 걷는다 · 차례 없는 연결의 ✕(2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가» · «닫고 진행상황확인 화면으로 바꿀 수 있어야»)
+//   AP1  ★ 앞 일(RDS)의 물음을 건 도우미에 다른 앱을 맡김 — 맡기는 동안 · 맡긴 뒤 그 물음 0(늦게 온 목록에 섞여도) · 맡기기 전 브라우저 걷기(reset) · clearAsks ·
+//        빈 탭 위 «○○ 여는 중이에요» · 새 일의 물음은 보인다(내 차례)
+//   AP2  ★ 한 차례 안의 다음 칸(앞 칸 건너뜀) — 같은 도우미에 맡기기 전에 걷는다 · 앞 칸의 물음이 사라진다 / 첫 칸(새로 연 세션)은 걷지 않는다
+//   AP3  세션을 모른 채 맡겼는데 떠 있던 도우미가 받았다 → 맡긴 뒤 걷는다(맡긴 때 기준) · 새로 열었으면 걷지 않는다 · 차례 없는 말([AI에게 부탁하기])은 걷지 않는다
+//   TK1  ★ 차례 없는 연결 — ✕ 가 선다 · 누르면 진행 화면(지금 할 일 = 맡긴 일 · [AI에게 물어보기]) · 넘김 · 물음은 내 차례 · [AI에게 물어보기] 로 대화 ·
+//        창을 새로 세우면 종전대로 대화가 먼저 · 이어받은 도우미 창에도 ✕(이름 «AI에게 부탁한 일») · 말을 다시 보내지 않는다
 //   빨강 증명(2026-12-15): 고치기 전 소스(SRC_ROOT=<origin/main 을 푼 폴더>)로 RA1~RB4 · RC1~RC9 17행이 빨강(RB5 는 종전 동작을 지키는 행이라 앞뒤 모두 초록).
 //    가드마다 한 줄씩 깬 변이(복사한 나무에서)로 행을 짚었다 — 닫은 세션 · 처음 설정 · 열린 창 · 쉬는 중/모름 가드 → RA3 / 사람이 닫은 창 · 새로 세움 예외 → RA4 /
 //    «잠깐» 25초 · 40초 → RB1 / 모르면 쉬는 것으로 · 넘김 · 물음 중에도 센다 → RB2 / 창 닫기의 일하는 중 · 방금 [완료] · 넘김 가드 → RB4 / 이어받은 도우미도 닫는다 → RB5 /
@@ -2874,6 +2881,95 @@ async function PAGE_MAIN() {
       document.querySelector(".rc-picker")?.remove();
       srv = base(); return { before, after, later };
     });
+
+    /* ── 앱이 바뀌면 앞 일의 상태를 걷는다(2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») ── */
+    //  도우미는 사람마다 하나다 — 조테로를 맡겼더니 RDS 를 하던 그 세션의 구글 로그인 화면과 «어느 RDS 인가요?» 가 그대로 떴고, 조테로로 넘어간 뒤에도 물음이 남았다.
+    const ASK = (id, sid, question) => ({ id, kind: "choice", kind_label: "고르기", title: question, session_id: sid, status: "open", created_at: "2026-12-17T00:00:00Z", resolved_at: null, result: null,
+      payload: { question, options: [{ id: "a", label: "가" }, { id: "b", label: "나" }], allow_other: true } });
+    const askShown = (text) => vis(".cnh-ask") && q(".cnh-ask").innerText.includes(text);
+    //  맡기기를 적는 다리 — reset(앞 화면 걷기) · start(clearAsks) 의 차례와 값을 적는다. ans — 서버의 답(created · canceledAsks).
+    const mkDriveH = (sid, ans) => {
+      const D = mkDriveX(); D.sid = sid; D.order = []; D.resets = []; D.clears = []; D.mid = null; D.holdMs = 0;
+      D.api.reset = (s, since) => { D.order.push("reset:" + s); D.resets.push({ sid: s, since }); };
+      D.api.start = async (text, o) => {
+        D.start.push({ text, fromWelcome: !!(o && o.fromWelcome) }); D.sids.push((o && o.sessionId) || null);
+        D.order.push("start:" + ((o && o.sessionId) || "")); D.clears.push(o && o.clearAsks === true); D.startAt = Date.now();
+        //  맡기는 동안(서버가 아직 답하지 않았다)의 창 — 앞 일의 물음이 보이면 안 된다.
+        if (D.holdMs) { await sleep(D.holdMs); D.mid = { ask: !!q(".cnh-ask") && vis(".cnh-ask"), who: q(".cnh-now")?.dataset.who ?? null, nowT: q(".cnh-now-t")?.textContent ?? null }; }
+        await sleep(20);
+        return { ai: true, sessionId: D.sid, ...(typeof ans === "function" ? ans() : ans || {}) };
+      };
+      return D;
+    };
+    await step("ap1", async () => {
+      //  가져오기를 열자 RDS 물음을 건 채 일하는 도우미의 창이 선다(RA1) → 사람이 창을 닫고 노션을 골라 맡긴다.
+      const D = mkDriveH("box-9", { created: false, canceledAsks: ["a-rds"] });
+      D.busy = true; D.live = { sessionId: "box-9", busy: true, handoff: false }; D.holdMs = 600;
+      srv = base(); srv.asks = [ASK("a-rds", "box-9", "이번에 연결할 RDS · Aurora 데이터베이스는 어느 것인가요?")];
+      await mount("normal", { drive: D, userId: "u-ap1" }); await sleep(400);
+      const before = { sheet: vis(".cnh-sheet"), ask: askShown("RDS") };
+      await press(q(".cnh-mini"), 150);
+      await pickGo(["notion"]); await sleep(800);
+      //  (늦게 온 목록) 서버 가짜는 물음을 실제로 지우지 않는다 — 내렸다고 답한 물음이 목록에 다시 섞여 와도 그리지 않아야 한다.
+      const after = { sheet: vis(".cnh-sheet"), name: q(".cnh-sh-name")?.textContent ?? null, ask: askShown("RDS"), who: q(".cnh-now")?.dataset.who ?? null, nowT: q(".cnh-now-t")?.textContent ?? null,
+        cover: vis(".cnh-web-cover") ? q(".cnh-cover-t").textContent : null };
+      D.nav(""); await sleep(40); const blank = vis(".cnh-web-cover") ? q(".cnh-cover-t").textContent : null;
+      //  새 일의 물음은 그대로 보인다(되묻기 15초).
+      srv.asks = [ASK("a-rds", "box-9", "이번에 연결할 RDS · Aurora 데이터베이스는 어느 것인가요?"), ASK("a-notion", "box-9", "어느 노션 페이지를 가져올까요?")];
+      await sleep(16000);
+      const fresh = { notion: askShown("노션 페이지"), rds: askShown("RDS"), who: q(".cnh-now")?.dataset.who ?? null, nowT: q(".cnh-now-t")?.textContent ?? null };
+      const r = { before, mid: D.mid, after, blank, fresh, order: D.order.slice(), clears: D.clears.slice(), sinceOk: D.resets.every((x) => x.since <= D.startAt) };
+      srv = base(); return r;
+    });
+    await step("ap2", async () => {
+      //  한 차례 안에서 다음 칸으로 — 슬랙을 하다 물음이 걸린 채 건너뛰면 노션을 같은 도우미에 맡기며 걷는다.
+      const D = mkDriveH("box-1", () => (D.start.length >= 2 ? { created: false, canceledAsks: ["a-slack"] } : { created: true }));
+      srv = base(); await mount("normal", { drive: D, userId: "u-ap2" });
+      await pickGo(["slack", "notion"]); await sleep(200);
+      srv.asks = [ASK("a-slack", "box-1", "어느 슬랙 워크스페이스인가요?")]; await sleep(16000);
+      const asked = { ask: askShown("슬랙 워크스페이스"), name: q(".cnh-sh-name").textContent };
+      await press(q(".cnh-plan-skip"), 600);
+      const r = { asked, name: q(".cnh-sh-name").textContent, ask: askShown("슬랙 워크스페이스"), order: D.order.slice(), clears: D.clears.slice(), sids: D.sids.slice() };
+      srv = base(); return r;
+    });
+    await step("ap3", async () => {
+      //  화면이 세션을 모른 채 맡겼다(새 창 · 다시 연 앱) — 서버가 떠 있던 도우미에 넣었으면 그 세션도 걷는다 · 새로 열었으면 걷지 않는다.
+      const D = mkDriveH("box-7", { created: false });
+      srv = base(); await mount("normal", { drive: D, userId: "u-ap3" }); await pickGo(["notion"]); await sleep(200);
+      const existing = { order: D.order.slice(), sinceOk: D.resets.every((x) => x.since <= D.startAt) };
+      const N = mkDriveH("box-5", { created: true });
+      srv = base(); await mount("normal", { drive: N, userId: "u-ap3b" }); await pickGo(["notion"]); await sleep(200);
+      const created = { order: N.order.slice() };
+      //  (대조) 차례 없는 말([AI에게 부탁하기]) · 그 연결을 잇는 말 — 앞 일을 걷지 않는다(같은 일이다).
+      const T = mkDriveH("box-3", { created: false });
+      srv = base(); await talkGo(T, "u-ap3c");
+      const talk = { order: T.order.slice(), clears: T.clears.slice() };
+      srv = base(); return { existing, created, talk };
+    });
+
+    /* ── 차례 없는 연결의 닫기(✕) · 진행 화면(2026-12-17 상민 «닫고 진행상황확인 화면으로 바꿀 수 있어야 하는데? 이거 버그임?») ── */
+    await step("tk1", async () => {
+      const D = mkDriveX(); D.busy = true; srv = base(); await talkGo(D, "u-tk1");
+      const view = () => ({ talk: vis(".cnh-talk-h"), x: vis(".cnh-talk-x"), term: vis(".cnh-term"), now: vis(".cnh-now"), help: vis(".cnh-trouble"),
+        who: q(".cnh-now")?.dataset.who ?? null, nowT: q(".cnh-now-t")?.textContent ?? "", nowS: q(".cnh-now-s")?.textContent ?? "" });
+      const open = view();
+      await press(q(".cnh-talk-x"), 120); const closed = view();
+      D.handoff(true); await sleep(80); const hand = view();
+      D.handoff(false); await sleep(80);
+      srv.asks = [ASK("a-jira", "box-1", "어느 지라 프로젝트인가요?")]; await sleep(16000); const asked = { ...view(), ask: askShown("지라 프로젝트") };
+      srv.asks = []; await sleep(16000);
+      await press(q(".cnh-trouble"), 120); const reopened = view();
+      await press(q(".cnh-talk-x"), 120);
+      //  다른 화면에 갔다 오면(창을 새로 세움) 종전대로 대화가 먼저다.
+      await mount("normal", { drive: D, userId: "u-tk1", keepRun: true }); await sleep(200); const remount = view();
+      //  이어받은 도우미(이 화면이 맡긴 일을 모른다 — 사람이 신고한 그 창) — ✕ 로 진행 화면 · 이름은 «AI에게 부탁한 일».
+      const A = mkDriveX(); A.busy = true; A.live = { sessionId: "box-9", busy: true, handoff: true }; srv = base();
+      await mount("normal", { drive: A, userId: "u-tk1b" }); await sleep(300);
+      const adoptedOpen = view();
+      await press(q(".cnh-talk-x"), 120); const adopted = view();
+      const r = { open, closed, hand, asked, reopened, remount, adoptedOpen, adopted, starts: D.start.length + A.start.length, want: { what: HUB.HUB_COPY.whatHelp, me: HUB.HUB_COPY.talkMeS, ai: HUB.HUB_COPY.talkAiS } };
+      srv = base(); return r;
+    });
     if (cur) { try { cur.destroy(); } catch (_) { /* 마지막 판 */ } cur = null; }
   }
 
@@ -4250,6 +4346,46 @@ t("RS10 (#6498) 깃허브 저장소 고르기를 기다리는 채 다시 떴다 
   assert.deepEqual([r.after.calls, r.after.pages], [["github"], 0], "★ 다시 뜬 앱이 깃허브를 다시 허용하게 하거나 노션을 열었다");
   assert.equal(r.after.picker, false, "이미 한 번 띄운 고르는 창을 다시 뜬 앱이 또 띄웠다");
   assert.deepEqual([r.later.plan, r.later.calls], [["code:github:done", "app:notion:turn"], ["github", "notion"]], "[나중에 고르기] 뒤 노션으로 가지 않는다");
+});
+
+//  ── (2026-12-17 상민) 앱이 바뀌면 앞 일의 상태를 걷는다 · 차례 없는 연결의 ✕ ──
+t("AP1 ★ 앞 일(RDS)의 물음을 건 도우미에 다른 앱을 맡기면 — 맡기는 동안 · 맡긴 뒤 그 물음이 안 보이고, 맡기기 전에 브라우저를 걷고 서버에 물음을 내려 달라고 한다", () => {
+  const r = got("ap1");
+  assert.deepEqual(r.before, { sheet: true, ask: true }, "시험 전제 — 가져오기를 열면 RDS 물음을 건 도우미의 창이 선다");
+  assert.deepEqual([r.mid && r.mid.ask, r.mid && r.mid.who], [false, "ai"], "★ 노션을 맡기는 동안 앞 일(RDS)의 물음이 창 아래에 떴다 — 사람은 노션의 물음으로 읽는다");
+  assert.ok(r.mid && !String(r.mid.nowT).includes("골라 주세요"), "★ 맡기는 동안 지금 할 일이 «골라 주세요»(앞 일의 물음)였다");
+  assert.deepEqual({ sheet: r.after.sheet, name: r.after.name, ask: r.after.ask, who: r.after.who }, { sheet: true, name: "노션", ask: false, who: "ai" },
+    "★ 서버가 내렸다고 답한 앞 일의 물음이 (늦게 온 목록에 섞여) 다시 그려졌다 — 조테로로 넘어간 뒤에도 RDS 선택창이 남던 그 모양");
+  assert.equal(r.blank, "노션 여는 중이에요", "걷어 낸 빈 브라우저 위에 «노션 여는 중이에요» 가 서지 않는다");
+  assert.deepEqual(r.order, ["reset:box-9", "start:box-9"], "★ 맡기기 전에 도우미 브라우저(앞 일의 구글 로그인 화면)를 걷지 않았다");
+  assert.deepEqual([r.clears, r.sinceOk], [[true], true], "★ 새 칸을 맡기면서 앞 일의 물음을 내려 달라고 하지 않았다(또는 걷는 기준 시각이 맡긴 뒤다)");
+  assert.deepEqual(r.fresh, { notion: true, rds: false, who: "me", nowT: "노션 — 골라 주세요" }, "★ 새 일(노션)의 물음까지 숨겼거나 앞 일의 물음이 되살아났다");
+});
+t("AP2 ★ 한 차례 안에서 다음 칸으로(앞 칸을 물음이 걸린 채 건너뜀) — 같은 도우미에 맡기기 전에 걷고 앞 칸의 물음이 사라진다", () => {
+  const r = got("ap2");
+  assert.deepEqual(r.asked, { ask: true, name: "슬랙" }, "시험 전제 — 슬랙 차례에 슬랙의 물음이 보인다");
+  assert.deepEqual({ name: r.name, ask: r.ask }, { name: "노션", ask: false }, "★ 노션으로 넘어갔는데 슬랙의 물음이 남았다");
+  assert.deepEqual(r.order, ["start:", "reset:box-1", "start:box-1"], "★ 둘째 칸을 맡기기 전에 첫 칸의 화면을 걷지 않았다(첫 칸은 걷을 것이 없다)");
+  assert.deepEqual([r.clears, r.sids], [[true, true], [null, "box-1"]]);
+});
+t("AP3 화면이 세션을 모른 채 맡겼는데 서버가 떠 있던 도우미에 넣었다 → 그 세션을 맡긴 뒤 걷는다(맡긴 때 기준) · 새로 열었으면 걷지 않는다 · 차례 없는 말은 걷지 않는다", () => {
+  const r = got("ap3");
+  assert.deepEqual([r.existing.order, r.existing.sinceOk], [["start:", "reset:box-7"], true], "★ 새 창에서 맡긴 앱이 떠 있던 도우미로 갔는데 그 세션의 앞 화면을 걷지 않았다");
+  assert.deepEqual(r.created.order, ["start:"], "새로 연 세션은 걷을 것이 없다");
+  assert.deepEqual(r.talk, { order: ["start:"], clears: [false] }, "★ [AI에게 부탁하기](같은 연결을 잇는 말)에서 앞 일을 걷었다");
+});
+t("TK1 ★ 차례 없는 연결 — 대화 머리에 ✕ · 누르면 진행 화면(지금 할 일 · [AI에게 물어보기]) · 넘김 · 물음은 내 차례 · [AI에게 물어보기] 로 대화 · 새로 세우면 대화가 먼저", () => {
+  const r = got("tk1");
+  assert.deepEqual([r.open.talk, r.open.x, r.open.term], [true, true, true], "★ 차례 없는 연결의 대화에 ✕ 가 없다 — 진행 화면으로 바꿀 길이 없다(상민 신고)");
+  assert.deepEqual({ talk: r.closed.talk, term: r.closed.term, now: r.closed.now, help: r.closed.help, who: r.closed.who, nowT: r.closed.nowT, nowS: r.closed.nowS },
+    { talk: false, term: false, now: true, help: true, who: "ai", nowT: "지라 연결", nowS: r.want.ai }, "★ ✕ 를 눌러도 진행 화면(지금 할 일)으로 바뀌지 않는다");
+  assert.deepEqual({ talk: r.hand.talk, who: r.hand.who, nowT: r.hand.nowT, nowS: r.hand.nowS }, { talk: false, who: "me", nowT: "지라 연결", nowS: r.want.me }, "진행 화면에서 넘김이 내 차례로 보이지 않는다");
+  assert.deepEqual({ talk: r.asked.talk, who: r.asked.who, nowT: r.asked.nowT, ask: r.asked.ask }, { talk: false, who: "me", nowT: "지라 연결 — 골라 주세요", ask: true }, "진행 화면에서 물음이 «골라 주세요» 로 보이지 않는다");
+  assert.deepEqual([r.reopened.talk, r.reopened.term, r.reopened.now], [true, true, false], "[AI에게 물어보기] 가 대화를 다시 열지 않는다");
+  assert.deepEqual([r.remount.talk, r.remount.x], [true, true], "창을 새로 세웠을 때의 기본(대화가 먼저)이 바뀌었다");
+  assert.deepEqual([r.adoptedOpen.talk, r.adoptedOpen.x], [true, true], "★ 이어받은 도우미의 창(신고한 그 창)에 ✕ 가 없다");
+  assert.deepEqual({ talk: r.adopted.talk, now: r.adopted.now, nowT: r.adopted.nowT }, { talk: false, now: true, nowT: r.want.what }, "이어받은 도우미의 진행 화면 — 맡긴 일을 모르면 «AI에게 부탁한 일»");
+  assert.equal(r.starts, 1, "✕ · [AI에게 물어보기] · 새로 세우기가 도우미에게 말을 또 보냈다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -37,11 +37,26 @@ function isLivMade(c: any): boolean {
   return !!String(c?.config?.token_source ?? '').trim();
 }
 
+/**
+ * 프리셋 → [가져오기]에서 그 앱을 연결하는 화면의 앱 키(#6533). 여기 있는 앱은 토큰을 손으로 넣지 않아도 된다 — 가져오기 연결이
+ *  라이블리 앱 [허용] 한 번이거나, 토큰이 필요한 앱이면 도우미가 그 서비스 화면에서 대신 만들어 넣고 리브가 수집기를 만든다.
+ *  여기 없는 프리셋(디스코드 · 직접 정의한 방식 …)은 토큰을 직접 넣는 길뿐이다. 가져오기에 앱이 늘면 여기도 더한다.
+ */
+const CONNECT_APP_OF: Readonly<Record<string, string>> = {
+  slack: 'slack', notion: 'notion', linear: 'linear', github: 'github', gitlab: 'gitlab',
+  gdrive: 'google', gmail: 'google', outlook: 'outlook', clickup: 'clickup', figma: 'figma', zotero: 'zotero',
+};
+/** 가져오기에서 연결할 때 사람이 토큰을 만들어야 하는 앱 — 그 일은 도우미가 대신한다(가져오기 ▸ 앱 상세의 [연결]). */
+const TOKEN_APPS: ReadonlySet<string> = new Set(['clickup', 'gitlab', 'figma', 'zotero']);
+
+function connectAppOf(presetKey: string): string | null {
+  return CONNECT_APP_OF[String(presetKey || '')] ?? null;
+}
+
 /** 외부 앱 연결 화면의 그 앱 상세 — 리브가 만든 수집기의 「연결 관리」가 가리키는 자리. */
 function connectHref(presetKey: string): string {
   const k = String(presetKey || '');
-  const app = k === 'gdrive' || k === 'gmail' ? 'google' : k;
-  return '#/connect/' + encodeURIComponent(app);
+  return '#/connect/' + encodeURIComponent(connectAppOf(k) ?? k);
 }
 
 function intervalLabel(sec: number): string {
@@ -111,7 +126,7 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
       canEdit ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/connect', text: '가져오기 열기 →' }) : null));
   }
   for (const c of collectors) {
-    list.append(collectorRow(c, presets, reload, canEdit, runs));
+    list.append(collectorRow(c, collectors, presets, reload, canEdit, runs));
   }
   body.append(list);
 
@@ -164,7 +179,7 @@ async function localRow() {
 }
 
 // ── 수집기 행 — 이름·상태 한 줄 + 「Notion 수집기 · 리브가 세팅 · 10분마다 · 마지막 수집」 한 줄. 편집 중이면 아래로 펼쳐진다. ──
-function collectorRow(c: any, presets: any[], reload: () => void, canEdit: boolean, runsBy: RunsByMachine) {
+function collectorRow(c: any, all: any[], presets: any[], reload: () => void, canEdit: boolean, runsBy: RunsByMachine) {
   const liv = isLivMade(c);
   const row = el('div', { class: 'cxc-row' + (liv ? ' ' + LIV_ROW : '') + (c.enabled ? '' : ' is-off') + (editingId === c.id ? ' is-editing' : '') });
   const runs = machineRuns(runsBy, 'c', c.id);
@@ -201,12 +216,10 @@ function collectorRow(c: any, presets: any[], reload: () => void, canEdit: boole
     lastSlot);
 
   // 문제 줄 — **문제일 때만**. 직접 만든 수집기인데 토큰이 하나도 없으면 돌 수 없다(리브가 만든 것은 연결의 토큰을 쓰므로 해당 없음).
+  //  (#6533) 무엇을 하라고 할지는 가져오기 상태와 맞춘다 — tokenlessIssue.
   const secTotal = (c.fields || []).filter((f: any) => f.secret).length;
   const secSet = Object.values(c.secretsSet || {}).filter(Boolean).length;
-  let issue: HTMLElement | null = null;
-  if (!liv && secTotal > 0 && secSet === 0) {
-    issue = el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: '접속 토큰이 없어 수집할 수 없습니다 — [설정]에서 넣어 주세요.' }));
-  }
+  const issue = !liv && secTotal > 0 && secSet === 0 ? tokenlessIssue(c, all, canEdit, reload) : null;
 
   const main = el('div', { class: 'cxc-main' }, title, meta, issue);
   row.append(tile, main);
@@ -246,6 +259,50 @@ function collectorRow(c: any, presets: any[], reload: () => void, canEdit: boole
   if (historyId === c.id && hasHist) row.append(historyBox('c', c.id, runs));
   if (editingId === c.id) row.append(collectorEditor(c, presets, reload));
   return row;
+}
+
+/**
+ * 토큰이 하나도 없는 직접 만든 수집기의 문제 줄(#6533) — 가져오기 화면과 같은 말을 한다.
+ *  ⓐ 같은 앱을 이미 가져오기 연결로 맡고 있다(리브가 만든 수집기가 있다) → 이 칸은 쓰지 않는다고 말하고 [지우기]. 토큰을 넣으라고 하지 않는다 —
+ *     종전엔 가져오기는 «연결됨(모으는 중)» 인데 여기만 «토큰을 넣어 주세요» 라 두 화면이 엇갈렸다(상민 2026-12-17 · 원인은 CP 가 심는 빈 칸).
+ *  ⓑ 가져오기에 그 앱이 있다 → 토큰 대신 가져오기 연결로 보낸다(토큰이 필요한 앱은 거기서 도우미가 대신 만든다).
+ *  ⓒ 가져오기에 없는 방식 → 종전대로 토큰을 넣으라고 한다(다른 길이 없다).
+ */
+function tokenlessIssue(c: any, all: any[], canEdit: boolean, reload: () => void): HTMLElement {
+  const app = connectAppOf(c.preset_key);
+  if (!app) return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: '접속 토큰이 없어 수집할 수 없습니다 — [설정]에서 넣어 주세요.' }));
+  const takers = all.filter((x) => x.id !== c.id && x.preset_key === c.preset_key && isLivMade(x));
+  if (takers.length) {
+    const on = takers.filter((x) => x.enabled);
+    const names = (on.length ? on : takers).map((x) => `«${x.label || x.key}»`).join(', ');
+    const text = on.length
+      ? `쓰지 않는 칸입니다 — 이 앱은 [가져오기]에서 연결한 ${names} 수집기가 토큰 없이 모으고 있습니다. 지워도 됩니다.`
+      : `쓰지 않는 칸입니다 — 이 앱은 [가져오기]에서 연결한 ${names} 수집기가 맡습니다(지금은 꺼져 있습니다). 토큰을 넣지 않아도 됩니다.`;
+    const box = el('div', { class: 'cxc-issue is-quiet' }, infoIcon(), el('span', { text }));
+    if (canEdit) box.append(removeUnusedBtn(c, reload));
+    return box;
+  }
+  const how = TOKEN_APPS.has(app)
+    ? '토큰을 손으로 넣지 않아도 됩니다 — [가져오기]에서 연결하면 도우미가 토큰을 대신 만들어 넣고 리브가 수집기를 만들어 둡니다.'
+    : '토큰을 넣지 않아도 됩니다 — [가져오기]에서 이 앱을 연결하면 리브가 수집기를 만들어 모읍니다.';
+  return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: how }),
+    el('a', { class: 'btn-text', href: connectHref(c.preset_key), text: '가져오기에서 연결 →' }));
+}
+
+/** 쓰지 않는 칸 지우기(#6533) — 편집기의 [이 수집기 삭제] 와 같은 확인 창 · 같은 길. */
+function removeUnusedBtn(c: any, reload: () => void): HTMLButtonElement {
+  const b = el('button', { class: 'btn-text', type: 'button', text: '지우기' }) as HTMLButtonElement;
+  b.addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: `‘${c.label || c.key}’ 수집기를 지울까요?`,
+      lines: ['이미 모인 자료와 지식은 그대로 남습니다.', '이 앱은 [가져오기]에서 연결한 수집기가 맡습니다.'],
+      confirmText: '지우기', danger: true,
+    });
+    if (!ok) return;
+    try { await api(`/api/ui/org/collectors/${c.id}/remove`, { method: 'POST', body: '{}' }); toast('지웠습니다'); reload(); }
+    catch (e) { toast((e as Error).message, true); }
+  });
+  return b;
 }
 
 function lastRunText(c: any): HTMLElement {
@@ -414,10 +471,25 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
       el('div', {},
         el('p', {}, ...uiText(`리브가 [가져오기 ▸ ${preset.label}]에서 연결할 때 자동으로 만든 수집기입니다. 계정과 토큰은 그 연결을 그대로 쓰므로 여기서 넣을 것이 없습니다.`)),
         el('a', { class: 'btn btn-ghost btn-sm', href: connectHref(c.preset_key), text: '연결 관리 →' }))));
-  } else if (preset.guide?.steps?.length) {
-    // 토큰 발급 안내 — 직접 만드는 사람 기준. 이미 토큰이 있으면 접어 둔다.
+  } else {
+    //  (#6533) [가져오기]에 있는 앱이면 토큰보다 그 길을 먼저 말한다 — 이 칸은 토큰을 손으로 넣을 때만 쓴다.
+    //   토큰이 필요한 앱도 가져오기에서는 도우미가 그 서비스 화면에서 대신 만들어 넣는다.
+    const app = connectAppOf(preset.key);
+    if (app) {
+      box.append(el('div', { class: 'cxc-note' },
+        livIcon('cxc-ic'),
+        el('div', {},
+          el('p', {}, ...uiText(TOKEN_APPS.has(app)
+            ? '토큰을 손으로 넣지 않아도 됩니다 — [가져오기]에서 연결하면 도우미가 토큰을 대신 만들어 넣고 리브가 수집기를 만들어 둡니다. 여기서는 토큰을 직접 넣을 때만 씁니다.'
+            : '토큰 없이 붙이는 길이 있습니다 — [가져오기]에서 이 앱을 연결하면 리브가 수집기를 만들어 둡니다. 여기서는 토큰을 직접 넣을 때만 씁니다.')),
+          el('a', { class: 'btn btn-ghost btn-sm', href: connectHref(preset.key), text: '가져오기에서 연결 →' }))));
+    }
+  }
+  if (!liv && preset.guide?.steps?.length) {
+    // 토큰 발급 안내 — 직접 만드는 사람 기준. 이미 토큰이 있거나 가져오기에 있는 앱이면 접어 둔다(토큰 길로 먼저 이끌지 않는다).
     const hasToken = Object.values(c?.secretsSet ?? {}).some(Boolean);
-    const guideEl = el('details', { class: 'cxc-guide', ...(hasToken ? {} : { open: '' }) },
+    const viaImport = !!connectAppOf(preset.key);
+    const guideEl = el('details', { class: 'cxc-guide', ...(hasToken || viaImport ? {} : { open: '' }) },
       el('summary', { text: `${preset.label} 토큰 발급 방법` }));
     if (preset.guide.intro) guideEl.append(el('p', { class: 'cxc-guide-p', text: preset.guide.intro }));
     const ol = el('ol', { class: 'cxc-guide-steps' });
@@ -523,6 +595,11 @@ function chevIcon(up: boolean): SVGElement {
 function warnIcon(): SVGElement {
   const n = sv('svg', { class: 'cxc-ic', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
   n.append(sv('path', { d: 'M12 3 2.5 19.5h19z' }), sv('path', { d: 'M12 10v4M12 17.5h.01' }));
+  return n;
+}
+function infoIcon(): SVGElement {
+  const n = sv('svg', { class: 'cxc-ic', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  n.append(sv('circle', { cx: 12, cy: 12, r: 9 }), sv('path', { d: 'M12 11v5M12 7.5h.01' }));
   return n;
 }
 function computerIcon(): SVGElement {

@@ -1197,7 +1197,7 @@ t("SE7 끝냄 → 상태 다시 읽기(턴과 무관)", () => {
 });
 t("SE9 배선 — 칸을 맡길 때 · 이어 하기 때 지금 칸을 보내고, 칸의 끝을 서버에서 읽어 건너뜀이면 그 칸을 건너뛰고 다음 칸을 맡긴다", () => {
   const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
-  assert.match(hub, /drive!\.start\(connectSaySkipped\([\s\S]{0,200}?planSay\(it\)\), \{ fromWelcome: firstRun, sessionId: RUN\.sessionId, step: stepOf\(it\) \}\)/, "★ 칸을 맡길 때 지금 칸을 안 보낸다 — 서버가 붙들 칸 · 끝을 묶을 칸이 없다");
+  assert.match(hub, /drive!\.start\(connectSaySkipped\([\s\S]{0,200}?planSay\(it\)\), \{ fromWelcome: firstRun, sessionId: RUN\.sessionId,(?: clearAsks: true,)? step: stepOf\(it\) \}\)/, "★ 칸을 맡길 때 지금 칸을 안 보낸다 — 서버가 붙들 칸 · 끝을 묶을 칸이 없다");
   assert.match(hub, /RUN\.skipped\.add\(it\.key\);\n\s+RUN\.told\.add\(it\.key\);[^\n]*\n[\s\S]{0,120}?void advance\(\);/, "★ 도우미가 스스로 건너뛴 칸에 «사용자가 [건너뛰기]를 눌렀어» 머리를 붙인다");
   assert.match(hub, /drive\.start\(text, \{ fromWelcome: firstRun, sessionId: old, retryWith, \.\.\.\(cur \? \{ step: stepOf\(cur\) \} : \{\}\) \}\)/, "이어 하기로 새 도우미를 열 때 지금 칸을 안 보낸다");
   assert.match(hub, /api\('\/api\/ui\/me\/connect\/turn\?session_id=' \+ encodeURIComponent\(sid\)\)/, "칸의 끝을 서버에서 읽지 않는다");

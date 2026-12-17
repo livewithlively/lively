@@ -17,7 +17,7 @@ import { coverAppGate, planAppGate, startAppGate } from './app-gate.js';   // #5
 import { maybeOpenSetupFilm } from './setup-film.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { readCentralLogin } from './central-login.js';   // #6237 — 가져오기의 중앙 컴퓨터 로그인 자리(?login=&back=)
-import { mountConnectBrowser } from './connect-browser.js';
+import { mountConnectBrowser, resetConnectTabs } from './connect-browser.js';
 import { onTabEvent, tabsOfSession } from './browser-tabs.js';
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
@@ -1423,8 +1423,10 @@ function hubDrive(): HubDrive | null {
     start: async (text, o) => {
       const r = await openConnectRun({ text, ...o });
       if (r.ai && r.execution) opened = { id: r.sessionId, ...r.execution };
-      return r.ai ? { ai: true, sessionId: r.sessionId } : { ai: false };
+      return r.ai ? { ai: true, sessionId: r.sessionId, created: r.created, canceledAsks: r.canceledAsks } : { ai: false };
     },
+    //  (2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») 다른 앱을 맡기기 전에 도우미 탭에 남은 앞 일의 화면을 걷는다.
+    reset: (sid, since) => resetConnectTabs(sid, since),
     execution: (sid) => {
       if (opened?.id === sid) return opened;
       const s = findSess(sid);
