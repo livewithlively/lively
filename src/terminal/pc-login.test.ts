@@ -2,7 +2,7 @@
 // 실행: npm run build && node dist/terminal/pc-login.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { personalPc, pcLoginOf, pcDevicesOf, type PcNode } from "./pc-login.js";
+import { pcOperation, personalPc, pcLoginOf, pcDevicesOf, type PcNode } from "./pc-login.js";
 
 const N = (name: string, o: Partial<PcNode> = {}): PcNode =>
   ({ name, mine: true, online: true, harnesses: ["claude", "codex", "shell"], logins: { claude: true, codex: false }, ...o });
@@ -53,4 +53,21 @@ test("remote AI management needs an enabled, connected personal PC owned by the 
   for (const bad of [undefined, { ...peer, kind: "worker" }, { ...peer, owner: "other" }, { ...peer, online: false }])
     assert.equal(personalPc("me", row, bad, false), false);
   assert.equal(personalPc("me", row, peer, true), false);
+});
+
+
+test("shared computer access is distinct from host access and is checked on every operation", () => {
+  const row = { id: "mac", name: "Mac", owner_member: "owner", shared: true, enabled: true, kind: "member", agent_harnesses: ["claude"] };
+  const peer = { id: row.id, online: true, owner: "owner", kind: row.kind, logins: { claude: true } };
+  assert.equal(pcOperation("owner", row, peer, false), "pcAi");
+  assert.equal(pcOperation("guest", row, peer, false), "pcAiMember");
+  assert.equal(pcOperation("guest", { ...row, kind: "worker" }, { ...peer, kind: "worker" }, false), "pcAiMember");
+  for (const bad of [{ ...row, shared: false }, { ...row, enabled: false }, { ...row, owner_member: "new" }, { ...row, kind: "worker" }])
+    assert.equal(pcOperation("guest", bad, peer, false), null);
+  assert.equal(pcOperation("guest", row, peer, true), null);
+  assert.equal(pcOperation("guest", row, { ...peer, online: false }, false), null);
+  assert.equal(pcOperation("", row, peer, false), null);
+  assert.equal(pcDevicesOf("guest", [row], [peer])[0]?.logins, null);
+  assert.equal(pcDevicesOf("guest", [row], [])[0]?.online, false);
+  assert.equal(pcDevicesOf("guest", [{ ...row, shared: false }], [peer]).length, 0);
 });

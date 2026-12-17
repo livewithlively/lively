@@ -6,7 +6,7 @@
 //   LIVELY_GATEWAY_URL=https://gw LIVELY_NODE_TOKEN=lvk_... node dist/node-agent/agent.mjs
 //   (tsc 원본 dist/node/agent.js 를 돌리면 자기해시 agentVer 가 서빙 번들과 영영 안 맞아 '구버전' 오판 — #905 C4)
 import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기 전에 적용
-import { pcAiJobs } from "./pc-ai.js";
+import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import WebSocket from "ws";
 import os from "node:os";
 import path from "node:path";
@@ -348,11 +348,12 @@ async function nodeSessionAbs(id: string, sub: string, requireSub = false): Prom
 //  ★ #2600 T1 — **세션 op 는 여기서 구현하지 않는다.** `terminal/session-ops.ts` 한 곳이 갖고, 이 파일은
 //   봉투를 그대로 넘기는 전송 어댑터다. 아래 남은 case 들은 노드 전용(그 PC 의 파일·위탁 태스크·앱 워커·
 //   provision·대화 런타임)이라 세션 호스트의 몫이 아니다.
-async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType<typeof pcAiJobs>): Promise<unknown> {
+async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType<typeof pcAiJobs>, memberAi: ReturnType<typeof memberAiJobs>): Promise<unknown> {
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
     case "pcAi": return pcAi.handle(args);
+    case "pcAiMember": return memberAi.handle(args);
     case "stageWorkerChunk": return workerBundleStages.stage(args);
     case "startWorker": {
       const runId = String(args.runId ?? "");
@@ -750,17 +751,23 @@ function connect(): void {
     } finally { loginChecking = false; }
   };
   //  앱이 AI 를 깔거나 로그인했다(LOGIN_POKE_FILE 이 바뀌었다) — 못 찾은 AI 와 로그인을 곧바로 다시 잰다(15초 판을 기다리지 않는다).
-  const pcAi = pcAiJobs(async (ai, action, current) => {
+  const verifyInstalled = async (ai: Provider, current: () => boolean, refresh = true) => {
     // Re-probe on the target. The final status is sent on this very connection before the job completes.
-    if (action === "install") await applyFreshPath("pc-ai");
+    if (refresh) await applyFreshPath("pc-ai");
     if (!(await detectHarnesses([ai])).includes(ai)) return false;
-    const { logins: got } = await detectLogins([ai]);
     if (!current() || ws.readyState !== WebSocket.OPEN) return false;
     if (!reported.includes(ai)) {
       reported = mergeReported(reported, [ai], HARNESSES.map(h => h.key));
       ws.send(JSON.stringify({ t: "harnesses", harnesses: reported } satisfies NodeToGwMsg));
       void killEmptyTmuxServer().catch(() => {});
     }
+    return true;
+  };
+  const memberAi = memberAiJobs(() => reported, detectLogins, verifyInstalled);
+  const pcAi = pcAiJobs(async (ai, action, current) => {
+    if (!await verifyInstalled(ai, current, action === "install")) return false;
+    const { logins: got } = await detectLogins([ai]);
+    if (!current() || ws.readyState !== WebSocket.OPEN) return false;
     loginRevision++;
     loginNext.delete(ai);
     loginsReported = mergeLogins(loginsReported, got, reported);
@@ -866,7 +873,7 @@ function connect(): void {
       const req = m as ReqMsg;
       //  성공한 RPC 뒤엔 상태를 곧바로 전량 보낸다 — 단 아웃박스 걸음과 AI 상태 조회는 뺀다(#3773 · `pushesStateAfter` 머리말). 그 걸음은
       //   준비 판정의 폴 단위(500ms)로 오는데, 강제 push 한 번이 strict 세션 목록 + 자원 표본이다.
-      void runOp(req.op, req.args ?? {}, pcAi)
+      void runOp(req.op, req.args ?? {}, pcAi, memberAi)
         .then((data) => { ws.send(JSON.stringify({ t: "res", id: req.id, ok: true, data } satisfies NodeToGwMsg)); if (pushesStateAfter(req.op)) void pushState(true); })
         .catch((e) => { try { ws.send(JSON.stringify({ t: "res", id: req.id, ok: false, error: (e as Error)?.message ?? String(e) } satisfies NodeToGwMsg)); } catch { /* noop */ } });
       return;
@@ -897,6 +904,7 @@ function connect(): void {
 
   const teardown = (code?: number, reason?: string): void => {
     pcAi.discard();
+    memberAi.discard();
     if (workerStateSocket === ws) workerStateSocket = null;
     if (chatEventSocket === ws) chatEventSocket = null;
     if (pusher) { clearInterval(pusher); pusher = null; }
