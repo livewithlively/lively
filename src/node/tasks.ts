@@ -811,8 +811,11 @@ export async function spawnActionSession(input: {
   const user = input.user;
   const id = `${sessionPrefix(user)}${crypto.randomBytes(4).toString("hex")}`;
   const q = (v: string) => `"${v.replace(/(["\\$`])/g, "\\$1")}"`;
+  // 완료는 결과 파일로 확인한다. 중앙이 접수 응답을 놓쳐도 대화형 셸을 남기지 않는다.
+  const exitFile = path.join(runDir, "exit");
   const script = `${q(cli)} node-action ${input.action} --params ${q(path.join(runDir, "params.json"))} --json`
-    + ` > ${q(path.join(runDir, "stream.jsonl"))} 2> ${q(path.join(runDir, "stderr.log"))}; echo $? > ${q(path.join(runDir, "exit"))}; exec "\${SHELL:-sh}"`;
+    + ` > ${q(path.join(runDir, "stream.jsonl"))} 2> ${q(path.join(runDir, "stderr.log"))}`
+    + `; echo $? > ${q(exitFile + ".tmp")} && mv ${q(exitFile + ".tmp")} ${q(exitFile)}`;
   const args = ["new-session", "-d", "-s", id];
   args.push("-e", `LANG=${PANE_LOCALE}`, "-e", `LC_CTYPE=${PANE_LOCALE}`, "-e", `LC_ALL=${PANE_LOCALE}`);
   args.push("-e", `LIVELY_TASK_ID=${input.taskId}`, "-e", `${SESSION_KIND_ENV}=task`, "-e", `LIVELY_SESSION_ID=${id}`);
@@ -820,16 +823,15 @@ export async function spawnActionSession(input: {
   args.push("-e", `LIVELY_NODE_OPEN_TASK_DIRS=${JSON.stringify((input.openTaskDirs ?? []).filter((x) => typeof x === "string").slice(0, 200))}`);
   args.push(...taskGatewayEnvArgs(input.gatewayUrl, input.tenantSlug));
   args.push("-c", runDir, "sh", "-lc", script);
-  await tmux(args);
   const ownerId = user.userId || user.email || "";
-  await tmux(["set-option", "-t", id, "@box_owner", ownerId]);
-  await tmux(["set-option", "-t", id, "@box_kind", "task"]);
-  await tmux(["set-option", "-t", id, "@box_label", `노드 작업 ${input.action} #${input.taskId}`]);
-  await tmux(["set-option", "-t", id, "@box_harness", "action"]);
-  await tmux(["set-option", "-t", id, "@box_dir", runDir]);
-  await tmux(["set-option", "-t", id, "@box_auto", "1"]);
-  await tmux(["set-option", "-t", id, "@box_task", String(input.taskId)]);
-  await tmux(["set-option", "-t", id, "@box_invites", "[]"]);
+  // 한 번에 시작하고 표식을 붙여 즉시 끝나는 회차도 별도 set-option 호출과 경합하지 않게 한다.
+  args.push(";", "set-window-option", "-t", id + ":", "remain-on-exit", "off");
+  for (const [name, value] of Object.entries({
+    "@box_harness": "action", "@box_owner": ownerId, "@box_kind": "task",
+    "@box_label": `노드 작업 ${input.action} #${input.taskId}`, "@box_dir": runDir,
+    "@box_auto": "1", "@box_task": String(input.taskId), "@box_invites": "[]",
+  })) args.push(";", "set-option", "-t", id, name, value);
+  await tmux(args);
   return { sessionId: id, taskDir: runDir, workspace: runDir };
 }
 
