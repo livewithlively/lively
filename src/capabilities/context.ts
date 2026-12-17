@@ -176,7 +176,10 @@ const repoDiscover: Capability = {
     "⚠ SSH 자격뿐인 호스트는 목록 조회가 원천적으로 불가능하다(SSH 키를 받는 REST API 가 없다) — 빈 목록 + 안내를 반환하니 " +
     "git 주소를 직접 입력하면 된다. 반환 {options:[{host,name,full_path,http_url,ssh_url,default_branch,private}],hosts,note}.",
   scope: "context",
-  input: { host: z.string().trim().max(253).optional().describe("특정 호스트만 조회(생략하면 자격이 있는 전 호스트)") },
+  input: {
+    host: z.string().trim().max(253).optional().describe("특정 호스트만 조회(생략하면 자격이 있는 전 호스트)"),
+    connected_app: z.enum(["github", "gitlab"]).optional().describe("연결한 내 계정의 저장소 선택 목록만 조회. host보다 우선한다."),
+  },
   expose: {
     mcp: true,
     rest: [{

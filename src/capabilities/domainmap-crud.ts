@@ -51,7 +51,11 @@ const repoCreate: Capability = {
     "새 레포(repo)를 도메인맵에 만든다 — 도메인의 상위 통제 계층. 이름 형식(A-Za-z0-9._-)·중복 검증, " +
     "예약된 리포 이름은 403. 신뢰우선(곧바로 active). 반환 {id,name,change_id}.",
   scope: "context",
-  input: { name: z.string().trim().min(1).max(100).regex(REPO_RE).describe("레포 이름") },
+  input: {
+    name: z.string().trim().min(1).max(100).regex(REPO_RE).describe("레포 이름"),
+    git_url: z.string().trim().min(1).max(500).optional().describe("웹에서 사람이 선택한 저장소 주소. 에이전트는 지정할 수 없다."),
+    default_branch: z.string().trim().max(200).optional().describe("웹 등록 시의 기본 브랜치. 에이전트는 지정할 수 없다."),
+  },
   expose: {
     mcp: true,
     rest: [{
