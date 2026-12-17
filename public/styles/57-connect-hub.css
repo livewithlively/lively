@@ -69,6 +69,10 @@
 .cnh-central-m b { color: inherit; font-weight: 800; }
 .cnh-central-m span { color: var(--ink-sub); line-height: 1.5; }
 .cnh-central[data-state="done"] { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink); }
+/* (#6324 원준 2026-12-18 «파란색이 나면 안 되고 뭔가 문제 있는 걸 뜻하는 걸 — 붉은색») 로그인이 필요한 동안(wait) · 여기서 할 수 없는 때(stuck) 는
+    알림(파랑) 이 아니라 문제(빨강) 다. 종전 --line-note 가 민트로 덮여 «파란 띠에 초록 테두리» 로 보였다. 마치면 done(초록). */
+.cnh-central[data-state="wait"], .cnh-central[data-state="stuck"] { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger-ink); }
+.cnh-central[data-state="wait"] .cnh-central-m span, .cnh-central[data-state="stuck"] .cnh-central-m span { color: var(--danger-ink); opacity: .82; }
 .cnh-central .btn { flex: none; }
 /* 가져오는 중을 접었을 때의 한 줄 */
 .cnh-qbar { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 14px; padding: 9px 12px; border: 1px solid var(--line-note); border-radius: 12px; background: var(--surface); box-shadow: 0 4px 14px color-mix(in srgb, var(--blue) 8%, transparent); color: var(--ink); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }

@@ -49,15 +49,18 @@ eq(C.centralLoginCopy("ChatGPT", "mac").alt, "🖥 mac 에서 열기", "X5b 그 
 //  (#6324) 로그인하러 가는 창은 «돌아오면 돼요»(사람이 돌아오는 길을 찾아야 하는 말) 대신 «마치면 돌아와요» 라고 말한다.
 eq(C.centralLoginCopy("Claude", null, "사무실 모니터 PC"), {
   title: "사무실 모니터 PC에서 Claude 로그인이 필요해요",
-  msg: "가져오기에서 사무실 모니터 PC의 Claude 카드로 이동해요. 로그인을 마치면 쓰던 글로 돌아와요.",
+  msg: "사무실 모니터 PC에서 Claude에 로그인해주세요.",
   line: "쓰던 글은 이 자리에 그대로 남아 있어요.",
   login: "가져오기에서 로그인",
   alt: null,
 }, "X5c 그 컴퓨터의 로그인 창 글");
-//  (#6324) 다 마쳤다는 창 — 쓰던 글(새 세션의 [시키기])이면 그 글로, 아니면 원래 화면으로.
-eq(C.loginDoneCopy("Claude", { pc: "사무실 모니터 PC", draft: true }), { title: "사무실 모니터 PC에서 Claude 로그인을 마쳤어요", msg: "쓰던 글로 돌아갈게요. 글은 그대로 있으니 다시 보내 주세요.", ok: "확인" }, "X7 그 컴퓨터 · 쓰던 글");
-eq(C.loginDoneCopy("ChatGPT", { draft: true }).title, "중앙 컴퓨터에 ChatGPT 로그인을 마쳤어요", "X7b 중앙");
-eq(C.loginDoneCopy("Claude", { draft: false }).msg, "원래 화면으로 돌아갈게요.", "X7c 설정 · 알림에서 온 로그인은 쓰던 글을 말하지 않는다");
+//  (#6324) 다 마쳤다는 창 — 가는 곳을 말한다(원준 2026-12-18 «홈 화면으로 돌아갑니다. 이렇게 바꿔»). 홈이면 «홈 화면», 그 밖은 «원래 화면».
+eq(C.loginDoneCopy("Claude", { pc: "사무실 모니터 PC", back: "#/" }), { title: "사무실 모니터 PC에서 Claude 로그인을 마쳤어요", msg: "홈 화면으로 돌아갑니다.", ok: "확인" }, "X7 그 컴퓨터 · 홈");
+eq(C.loginDoneCopy("ChatGPT", { back: "#/" }).title, "중앙 컴퓨터에 ChatGPT 로그인을 마쳤어요", "X7b 중앙");
+eq(C.loginDoneCopy("Claude", { back: "#/p/7" }).msg, "원래 화면으로 돌아갑니다.", "X7c 프로젝트 · 설정 · 알림에서 온 로그인은 원래 화면");
+for (const b of ["#/", "#", "", "/", "#/?from=x"]) eq(C.backPlace(b), "홈 화면", "X7d 홈 주소 " + JSON.stringify(b));
+for (const b of ["#/p/7", "#/connect", "#/system/ai", null, undefined]) eq(C.backPlace(b), "원래 화면", "X7e 홈 아닌 주소 " + JSON.stringify(b));
+for (const m of [C.loginDoneCopy("Claude", { back: "#/" }).msg, C.loginDoneCopy("Claude", { back: "#/p/7" }).msg]) eq(/보내 주세요|쓰던 글/.test(m), false, "X7f 마침 창은 다시 보내라고 시키지 않는다");
 //  (#6324) ★ [시키기] 가 여는 로그인 탭은 «지금 탭에서 열었다» 고 셸에 적는다 — 마치면 주소(첫 홈 탭)가 아니라 쓰던 글이 있는 그 탭으로 돌아온다.
 posted.length = 0;
 C.openImportLogin("claude", "#/");
