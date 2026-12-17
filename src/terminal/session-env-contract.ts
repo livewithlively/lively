@@ -278,6 +278,12 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
       "앞의 것은 정리 러너가 볼 라이블리 루트, 뒤의 것은 그 노드에 배정돼 도는 위탁 폴더(작업 중 판정 재료)라 비밀 아님.",
   },
   {
+    title: "공유 컴퓨터의 AI 프로필",
+    names: ["CODEX_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"],
+    keep: "never",
+    why: "공유 기기에서 멤버별 Codex 폴더를 지정하고 호스트의 인증 환경 변수는 빈 값으로 가린다. 격리 세션으로 전달하지 않는다.",
+  },
+  {
     title: "비격리 전용 — 보존 금지",
     names: ["CLAUDE_CONFIG_DIR", "LIVELY_TOKEN", "LIVELY_MCP_TOKEN"],
     keep: "never",

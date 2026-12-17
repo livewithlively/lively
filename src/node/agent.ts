@@ -6,7 +6,9 @@
 //   LIVELY_GATEWAY_URL=https://gw LIVELY_NODE_TOKEN=lvk_... node dist/node-agent/agent.mjs
 //   (tsc 원본 dist/node/agent.js 를 돌리면 자기해시 agentVer 가 서빙 번들과 영영 안 맞아 '구버전' 오판 — #905 C4)
 import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기 전에 적용
-import { pcAiJobs } from "./pc-ai.js";
+import { codexUpdater } from "./codex-release.js";
+import { selectNodeCodex } from "../terminal/node-codex-bin.js";
+import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import WebSocket from "ws";
 import os from "node:os";
 import path from "node:path";
@@ -151,7 +153,7 @@ async function maybeSelfUpdate(latest: string | null | undefined): Promise<void>
     const tgz = Buffer.from(await res.arrayBuffer());
     const tmpDir = fs.mkdtempSync(path.join(path.dirname(self), ".update-"));
     try {
-      const tar = spawnSync("tar", ["-xzf", "-", "-C", tmpDir], { input: tgz });
+      const tar = spawnSync("tar", ["-xzf", "-"], { cwd: tmpDir, input: tgz });
       if (tar.status !== 0) { logger.warn({ status: tar.status }, "번들 해제 실패 — 교체하지 않는다"); return; }
       const got = path.join(tmpDir, path.basename(self));
       const ver = crypto.createHash("sha256").update(fs.readFileSync(got)).digest("hex").slice(0, 12);
@@ -159,7 +161,8 @@ async function maybeSelfUpdate(latest: string | null | undefined): Promise<void>
       //  #4931 — **tmux 세대를 모르는 번들로는 내려가지 않는다**(전용 세대에 세션이 살아 있을 때). 자가 갱신은 지문만 보므로 게이트웨이를
       //   되돌리면 노드도 따라 내려간다. 옛 번들은 기본 소켓만 봐서 전용 세대 세션을 «끝났다» 로 답하고, 화면은 그 세션을 자동 복원해
       //   같은 대화에 하네스가 둘 붙는다. 여기서 멈추면 노드는 지금 번들로 계속 돈다(낡았다는 사실은 agentVer 로 계속 보고된다).
-      if ((process.env.LIVELY_LINK_KEY && !fs.readFileSync(got, "utf8").includes("workspace-isolation-v1"))
+      if ((process.env.LIVELY_LINK_KEY && !fs.readFileSync(got, "utf8").includes(
+        process.platform === "win32" ? "workspace-isolation-win-v1" : "workspace-isolation-v1"))
         || !fs.readFileSync(got, "utf8").includes(MUX_GENERATIONS_MARK)
         && await muxDedicatedSessionsAlive({ timeoutMs: 5_000, env: process.env })) {
         logger.warn({ have: AGENT_VER, want: latest },
@@ -202,6 +205,19 @@ if (tmuxNeedsTenantSlug(TOPOLOGY.tmux)) {
   }
   installTenantSlugResolver(() => slug);
 }
+
+// 중앙 세션 호스트는 이미지로 관리한다. 사용자 PC에서만 로컬 코덱스를 선택한다.
+let activeNodeCodex: string | undefined;
+const checkNodeCodex = codexUpdater({
+  gateway: GW_URL,
+  local: TOPOLOGY.tmux.kind === "socket" && TOPOLOGY.tmux.socket === null && !TOPOLOGY.hooks.sessionExec,
+  home: os.homedir(), root: path.join(process.env.LIVELY_HOME || os.homedir(), ".lively", "node-codex"),
+  env: process.env,
+  idle: async () => !(await listSessionsRaw({ strict: true })).length && !muxUnansweredSessionIds().size,
+  select: (bin, version) => { selectNodeCodex(bin); activeNodeCodex = version; },
+  report: (version) => logger.info({ version }, "중앙 검증을 마친 코덱스를 새 노드 세션에 적용"),
+  failed: (err) => logger.warn({ err: (err as Error).message }, "코덱스 갱신 실패 — 기존 설치를 유지하고 5분 뒤 재시도"),
+});
 
 const STATE_PUSH_MS = 3_000;
 // 재연결 지연은 reconnect-delay.ts 가 계산한다(#1865) — 왜 두 구간(촘촘/느슨)으로 갈랐는지는 그 파일 머리말.
@@ -348,11 +364,12 @@ async function nodeSessionAbs(id: string, sub: string, requireSub = false): Prom
 //  ★ #2600 T1 — **세션 op 는 여기서 구현하지 않는다.** `terminal/session-ops.ts` 한 곳이 갖고, 이 파일은
 //   봉투를 그대로 넘기는 전송 어댑터다. 아래 남은 case 들은 노드 전용(그 PC 의 파일·위탁 태스크·앱 워커·
 //   provision·대화 런타임)이라 세션 호스트의 몫이 아니다.
-async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType<typeof pcAiJobs>): Promise<unknown> {
+async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType<typeof pcAiJobs>, memberAi: ReturnType<typeof memberAiJobs>): Promise<unknown> {
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
     case "pcAi": return pcAi.handle(args);
+    case "pcAiMember": return memberAi.handle(args);
     case "stageWorkerChunk": return workerBundleStages.stage(args);
     case "startWorker": {
       const runId = String(args.runId ?? "");
@@ -580,6 +597,7 @@ function connect(): void {
   let pusher: NodeJS.Timeout | null = null;
   let modelsWatch: NodeJS.Timeout | null = null;   // #5962 — 모델 목록 파일이 바뀌면 다시 보고한다
   let actionCapsWatch: NodeJS.Timeout | null = null;   // #6097 — kit 의 노드 작업 능력이 바뀌면 다시 알린다
+  let connected = false;
   let harnessWatch: NodeJS.Timeout | null = null;   // #6218 — 붙은 뒤 새로 깔린 AI 를 알린다
   let reported: string[] = [];                       // 이 연결에서 게이트웨이에 알린 AI 목록(hello · harnesses)
   const binTries = new Map<string, number>();        // 실행 파일은 보이는데 아직 못 잰 AI → 다시 잰 횟수
@@ -655,7 +673,9 @@ function connect(): void {
       }
       //  #4135 — 세션마다 «세션 신원을 갖고 있나» 를 실어 올린다. 게이트웨이는 이 값으로만 «발급은 했는데 거기엔 없다» 를 안다.
       const sessions = await withTokenPresence(rawSessions);
-      const sesKey = JSON.stringify(sessions);
+      // 게이트웨이의 기존 노드 현황에 실행 확인한 판만 남긴다. 세션이 그대로여도 전환 시 한 번 보고한다.
+      if (activeNodeCodex) res.codex_version = activeNodeCodex;
+      const sesKey = JSON.stringify([sessions, activeNodeCodex]);
       //  ★ 침묵하지 않는다 (#2600 T2 d6). 종전엔 «지난번과 같으면» 아무것도 안 보냈는데, 게이트웨이의 목록
       //   소유 판정은 **스냅샷의 나이**를 보므로(12초) 한가한 테넌트에서는 소유가 영영 안 넘어갔다. 실을 내용이
       //   없을 뿐 관측은 했으니 박동을 보낸다 — 근거·실측은 `state-freshness.ts` 머리말.
@@ -750,17 +770,23 @@ function connect(): void {
     } finally { loginChecking = false; }
   };
   //  앱이 AI 를 깔거나 로그인했다(LOGIN_POKE_FILE 이 바뀌었다) — 못 찾은 AI 와 로그인을 곧바로 다시 잰다(15초 판을 기다리지 않는다).
-  const pcAi = pcAiJobs(async (ai, action, current) => {
+  const verifyInstalled = async (ai: Provider, current: () => boolean, refresh = true) => {
     // Re-probe on the target. The final status is sent on this very connection before the job completes.
-    if (action === "install") await applyFreshPath("pc-ai");
+    if (refresh) await applyFreshPath("pc-ai");
     if (!(await detectHarnesses([ai])).includes(ai)) return false;
-    const { logins: got } = await detectLogins([ai]);
     if (!current() || ws.readyState !== WebSocket.OPEN) return false;
     if (!reported.includes(ai)) {
       reported = mergeReported(reported, [ai], HARNESSES.map(h => h.key));
       ws.send(JSON.stringify({ t: "harnesses", harnesses: reported } satisfies NodeToGwMsg));
       void killEmptyTmuxServer().catch(() => {});
     }
+    return true;
+  };
+  const memberAi = memberAiJobs(() => reported, detectLogins, verifyInstalled);
+  const pcAi = pcAiJobs(async (ai, action, current) => {
+    if (!await verifyInstalled(ai, current, action === "install")) return false;
+    const { logins: got } = await detectLogins([ai]);
+    if (!current() || ws.readyState !== WebSocket.OPEN) return false;
     loginRevision++;
     loginNext.delete(ai);
     loginsReported = mergeLogins(loginsReported, got, reported);
@@ -846,7 +872,10 @@ function connect(): void {
       }, ACTION_CAPS_RECHECK_MS);
       //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(hello 는 연결 때 한 번뿐이다 — 앱의 처음 설정은 노드를 켠 뒤 AI 를 깐다).
       if (harnessWatch) clearInterval(harnessWatch);
-      if (ws.readyState === WebSocket.OPEN) harnessWatch = setInterval(() => { void recheckHarnesses().then(() => recheckLogins()); }, HARNESS_RECHECK_MS);
+      if (ws.readyState === WebSocket.OPEN) harnessWatch = setInterval(() => {
+        void recheckHarnesses().then(() => recheckLogins());
+        if (connected) void checkNodeCodex(reported.includes("codex"));
+      }, HARNESS_RECHECK_MS);
       void recheckLogins();   // #6237 — hello 뒤 첫 측정(다시 잴 때가 비어 있어 깔린 AI 를 모두 잰다)
       //  #6237 — 앱이 알리는 파일을 2초마다 본다(stat 하나). 파일이 아직 없어도 된다 — 생기면 바뀐 것으로 본다.
       if (!loginPokeOn && ws.readyState === WebSocket.OPEN) { fs.watchFile(loginPokeFile, { interval: 2000, persistent: false }, onLoginPoke); loginPokeOn = true; }
@@ -861,12 +890,17 @@ function connect(): void {
     const m = parseMsg<GwToNodeMsg>(raw);
     if (!m) return;
     // #1713 — 게이트웨이가 알려준 서빙 지문. 내가 낡았으면 스스로 받아 교체하고 종료한다(런처가 되살린다).
-    if (m.t === "helloOk") { void maybeSelfUpdate(m.agentVerLatest); return; }
+    if (m.t === "helloOk") {
+      connected = true;
+      void maybeSelfUpdate(m.agentVerLatest);
+      if (!selfUpdating) void checkNodeCodex(reported.includes("codex"), true);
+      return;
+    }
     if (m.t === "req") {
       const req = m as ReqMsg;
       //  성공한 RPC 뒤엔 상태를 곧바로 전량 보낸다 — 단 아웃박스 걸음과 AI 상태 조회는 뺀다(#3773 · `pushesStateAfter` 머리말). 그 걸음은
       //   준비 판정의 폴 단위(500ms)로 오는데, 강제 push 한 번이 strict 세션 목록 + 자원 표본이다.
-      void runOp(req.op, req.args ?? {}, pcAi)
+      void runOp(req.op, req.args ?? {}, pcAi, memberAi)
         .then((data) => { ws.send(JSON.stringify({ t: "res", id: req.id, ok: true, data } satisfies NodeToGwMsg)); if (pushesStateAfter(req.op)) void pushState(true); })
         .catch((e) => { try { ws.send(JSON.stringify({ t: "res", id: req.id, ok: false, error: (e as Error)?.message ?? String(e) } satisfies NodeToGwMsg)); } catch { /* noop */ } });
       return;
@@ -897,6 +931,7 @@ function connect(): void {
 
   const teardown = (code?: number, reason?: string): void => {
     pcAi.discard();
+    memberAi.discard();
     if (workerStateSocket === ws) workerStateSocket = null;
     if (chatEventSocket === ws) chatEventSocket = null;
     if (pusher) { clearInterval(pusher); pusher = null; }

@@ -6,6 +6,7 @@ import type { SessionStopNote } from "../sessions/session-state.js";   // #4695 
 import type { SessionEndForRow } from "../sessions/session-end.js";   // #4783 — 타입만(같은 이유)
 import type { ReportedState } from "./phase.js";
 import path from "node:path";
+import { nodeCodexBin } from "./node-codex-bin.js";
 import os from "node:os";
 import { CLAUDE_AI_CONNECTORS_OFF_ENV, CODEX_APPS_OFF_ARGV } from "./claude-ai-connectors-off.js";   // #4427 · #6302 — import 0 인 잎(대화 런타임과 한 벌)
 
@@ -1151,7 +1152,10 @@ function withProbe(script: string, flags: readonly string[]): string {
  * @param opts.resumeArgc 실행 파일 바로 뒤에 붙은 이어 열기 인자 수(②가 빼는 수). 0 이면 ② 는 없다.
  */
 export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: string = process.platform, opts: { stopRule?: boolean; resumeArgc?: number } = {}): string[] {
-  const argv = Array.isArray(cmd) ? cmd : [];
+  const managed = harnessKey === "codex" && cmd?.[0] === "codex" ? nodeCodexBin() : "codex";
+  const argv = managed !== "codex" ? [managed, ...cmd.slice(1)] : Array.isArray(cmd) ? cmd : [];
+  // Windows도 검증한 실행 파일은 이 옵션을 지원한다. 기존 설치의 raw argv는 그대로 둔다.
+  if (platform === "win32" && managed !== "codex") return [...argv, "--no-daemon"];
   // #3982 hammurabi 실측: Windows PowerShell 5.1은 CreateProcessW access denied였고, 명령 없는 pane도
   // psmux가 실행 가능성이 아니라 파일 존재만 보고 그 PowerShell을 먼저 골라 즉시 죽었다. 빈 pane은 실행 정책의
   // 영향을 받지 않는 cmd.exe를 명시한다. 실제 하네스 argv는 계속 raw argv 직접 실행 경계를 탄다.
@@ -1159,7 +1163,7 @@ export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: s
   if (!argv.length) return argv;
   //  #5332 — 그 하네스 자신을 TUI 로 띄울 때만 판 확인 줄을 끼운다(argv[0] 이 그 실행 파일). 시험·대역 명령(`sh -c …`)엔 안 붙는다.
   const h = HARNESSES.find((x) => x.key === harnessKey);
-  const probe = h?.tuiProbeArgv?.length && argv[0] === (h.bin || h.key) ? h.tuiProbeArgv : [];
+  const probe = h?.tuiProbeArgv?.length && cmd?.[0] === (h.bin || h.key) ? h.tuiProbeArgv : [];
   if (opts.stopRule && STOP_RULE_HARNESSES.has(harnessKey)) {
     const nres = Number.isInteger(opts.resumeArgc) && (opts.resumeArgc as number) > 0 ? String(opts.resumeArgc) : "0";
     return ["sh", "-c", withProbe(LAUNCH_STOP_SH, probe), "lively-launch", harnessFailNotice(harnessKey), harnessNotFoundNotice(harnessKey), nres, ...argv];

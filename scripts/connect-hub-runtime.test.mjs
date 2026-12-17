@@ -1021,6 +1021,26 @@ async function PAGE_MAIN() {
     const b = { sheet: vis(".cnh-sheet"), nowT: q(".cnh-now-t")?.textContent ?? null, pages: D2.page.map((x) => x.url) };
     srv = base(); return { a, b };
   });
+  await step("externalPasskey", async () => {
+    const D = mkDriveP(), calls = [], nativeOpen = window.open;
+    const url = "https://slack.com/oauth/v2/authorize?client_id=1.2&state=";
+    window.open = (...args) => { calls.push(args); return null; };
+    try {
+      srv = base(); srv.authz = { slack: { authorization_url: url + "first" } };
+      await mount("normal", { drive: D });
+      await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+      D.pnav("https://example.invalid/signin?step=private");
+      srv.authz.slack.authorization_url = url + "second";
+      await press(q(".cnh-switch-browser"), 300);
+      const outside = { ...dface(), label: q(".cnh-switch-browser")?.textContent, calls: calls.slice(), dropped: D.pDestroy };
+      srv.authz.slack.authorization_url = url + "third";
+      await press(q(".cnh-switch-browser"), 300);
+      const inside = { pages: D.page.length, label: q(".cnh-switch-browser")?.textContent };
+      await press(q(".cnh-switch-browser"), 300);
+      collecting("slack"); window.dispatchEvent(new Event("focus")); await sleep(HUB.HUB_POLL_MS + 600);
+      return { outside, inside, done: dface(), start: D.start.length };
+    } finally { window.open = nativeOpen; srv = base(); }
+  });
   await step("s22", async () => {
     //  윈도우 — «바로 연결» 칸도 사람이 로그인하는 자리다. 암호 키 창 안내를 같이 보인다(허용 화면이 열린 동안만).
     Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lively" });
@@ -2504,7 +2524,7 @@ t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내
   //  오래 걸릴 때 · 암호 키 창 — 1분 전엔 조용하고, 2분째엔 지난 시간과 기다려 달라는 말. 내 차례(Windows)엔 [취소]를 눌러도 된다고 미리 말한다.
   assert.equal(r.s.time, false, "막 시작했는데 지난 시간을 보였다");
   assert.equal(r.late.time, "2분째 하고 있어요 · 처음 연결은 몇 분 걸려요. 조금만 기다려 주세요. 이 창을 닫아도 계속돼요.");
-  assert.equal(r.turn.key, "Windows 보안의 암호 키 선택 창이 뜨면 [취소]를 누르고 이메일이나 다른 방법으로 로그인해 주세요.");
+  assert.equal(r.turn.key, "윈도우 보안 창에서 패스키를 저장한 기기를 선택하세요. USB 보안 키만 보이고 사용 중인 키가 없다면 [취소] 후 다른 로그인 방법을 선택하세요.");
   assert.equal(r.late.key, false, "AI 차례인데 암호 키 안내가 남았다");
   assert.equal(r.troubleT, "AI에게 물어보기", "도움 단추가 «문제가 있어요» 로 남았다");
   assert.equal(r.mini.sheet, null); assert.match(r.mini.qbar, /가져오는 중.*슬랙.*다음 노션.*열기/);
@@ -2626,10 +2646,19 @@ t("S21 ★ 주소를 기다리다 떠났다 돌아오면 그 칸을 다시 시�
   assert.match(r.b.nowT || "", /슬랙에 로그인하고 허용해 주세요/);
   assert.deepEqual(r.b.pages, ["https://slack.example.invalid/authorize?state=x"]);
 });
+t("기본 브라우저 로그인은 새 승인 주소를 열고, 다시 앱으로 돌아오거나 서버에서 연결을 확인할 수 있다", () => {
+  const r = got("externalPasskey");
+  assert.deepEqual(r.outside.calls, [["https://slack.com/oauth/v2/authorize?client_id=1.2&state=second", "_blank", "noopener,noreferrer"]]);
+  assert.equal(r.outside.dropped, 1);
+  assert.equal(r.outside.label, "앱에서 다시 열기");
+  assert.deepEqual(r.inside, { pages: 2, label: "기본 브라우저에서 로그인" });
+  assert.deepEqual(r.done.plan, ["app:slack:done"]);
+  assert.equal(r.start, 0);
+});
 t("S22 ★ 윈도우의 바로 연결 — 허용 화면이 열린 동안 암호 키 창 안내를 보인다(여는 중 · 확인 중에는 아니다 · 윈도우가 아니면 없다)", () => {
   const r = got("s22");
   assert.equal(r.opening.key, false, "주소를 받기 전인데 안내가 떴다");
-  assert.equal(r.open.key, "Windows 보안의 암호 키 선택 창이 뜨면 [취소]를 누르고 이메일이나 다른 방법으로 로그인해 주세요.", "★ 윈도우에서 바로 연결로 로그인하는데 암호 키 창 안내가 없다");
+  assert.equal(r.open.key, "윈도우 보안 창에서 패스키를 저장한 기기를 선택하세요. USB 보안 키만 보이고 사용 중인 키가 없다면 [취소] 후 다른 로그인 방법을 선택하세요.", "★ 윈도우에서 바로 연결로 로그인하는데 암호 키 창 안내가 없다");
   assert.equal(r.back.key, false, "허용을 마치고 돌아왔는데 안내가 남았다");
   assert.equal(got("s11").a.passkey, false, "윈도우가 아닌데 암호 키 창 안내가 떴다");
 });

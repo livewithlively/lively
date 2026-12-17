@@ -201,8 +201,8 @@ export function spawnDetachedLocal(o: {
         detached: true,
         stdio: ["ignore", o.logFd, o.logFd],
         // npm 이 Windows 에 설치하는 codex 는 codex.cmd 다. CreateProcess 로 직접 띄우면 ENOENT 이므로
-        // 이 플랫폼에서만 cmd.exe 를 통한다. 프롬프트는 이 argv 에 들어오지 않는다(고정 인자뿐).
-        shell: platform === "win32",
+        // 검증한 .exe는 공백이 들어간 절대경로도 한 인자로 받도록 직접 실행한다.
+        shell: platform === "win32" && !o.bin?.toLowerCase().endsWith(".exe"),
       });
     } catch (e) {
       reject(e);

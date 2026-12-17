@@ -59,6 +59,7 @@ interface NodeConn {
   //  #6237 — 이 PC 의 AI 가 로그인돼 있나(hello · logins 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null = 구 번들(모름).
   //   연결 수명만 든다(DB 에 적지 않는다) — 꺼진 PC 의 로그인은 쓸 데가 없고, 다시 붙으면 hello 가 새로 싣는다.
   logins: Record<string, boolean> | null;
+  codexVersion?: string;   // 현 연결의 보고만 쓴다. 재연결 직후 이전 연결의 버전을 보여 주지 않는다.
   // 이 연결이 속한 테넌트(공유 게이트웨이). 업그레이드 헤더에서 한 번 정하고 연결 수명 내내 고정한다 —
   //  WS 이벤트 핸들러는 Express 를 안 타므로 요청 컨텍스트가 없다(아래 inTenant 가 이 값으로 다시 연다).
   //  단일 테넌트 배포에서는 null(종전 그대로 컨텍스트 없이 돈다).
@@ -133,7 +134,7 @@ export async function hydrateNodeStates(): Promise<number> {
     const k = keyOf(r.nodeId);
     if (states.has(k)) continue;
     states.set(k, { ts: r.reportedAt, sessions: r.sessions.filter(isListedSession), name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
-    persisted.set(k, { digest: sessionsDigest(r.sessions), at: r.reportedAt });
+    persisted.set(k, { digest: sessionsDigest(r.sessions, r.res?.codex_version), at: r.reportedAt });
     n++;
   }
   logger.info({ nodes: n, sessions: rows.reduce((a, r) => a + r.sessions.length, 0) }, "노드 세션 스냅샷 복구(정본 org_node_state)");
@@ -162,6 +163,8 @@ export function liveNodes(): NodePublic[] {
   }
   return out;
 }
+
+export function nodeCodexVersion(id: string): string | undefined { return conns.get(keyOf(id))?.codexVersion; }
 
 export function nodeOnline(id: string): boolean { return conns.has(keyOf(id)); }
 
@@ -769,7 +772,7 @@ export function nodeModelMenus(nodeId: string): ModelMenus | null {
 //   상관없지만, 치기(아웃박스)는 다시 보내면 같은 지시가 두 번 간다. 그래서 «안 갔다» 가 확실한 자리만 false 다:
 //   연결 없음 · 미지원 op · ws.send 가 던짐 = false / 시간 초과 · 응답 전 끊김 · 노드가 실행하다 실패 = true.
 //  ⚠ **메시지는 그대로다** — 호출부(deliver-prompt·routes·rpc-error·task-scheduler)가 문자열로 가른다. 읽는 쪽은 `rpc-error.rpcMaybeSent`.
-export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Record<string, unknown>): Promise<T> {
+export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Record<string, unknown>, timeoutMs = rpcTimeoutMs(op)): Promise<T> {
   const c = conns.get(keyOf(nodeId));
   if (!c) throw Object.assign(new Error("node-offline"), { sent: false });
   // 🔴 미지원 노드엔 **보내지 않는다**(#905 C4). 보내면 구 노드가 `unknown op: <op>` 라는 **문자열**을 돌려주고,
@@ -779,7 +782,7 @@ export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Re
   const id = c.nextReq++;
   const msg: GwToNodeMsg = { t: "req", id, op, args };
   return await new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => { c.pending.delete(id); reject(Object.assign(new Error("node-rpc-timeout"), { sent: true })); }, rpcTimeoutMs(op));
+    const timer = setTimeout(() => { c.pending.delete(id); reject(Object.assign(new Error("node-rpc-timeout"), { sent: true })); }, timeoutMs);
     c.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
     try { c.ws.send(JSON.stringify(msg)); } catch (e) { clearTimeout(timer); c.pending.delete(id); reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { sent: false })); }
   });
@@ -936,7 +939,7 @@ function applyState(c: NodeConn, snapshot: SessionInfo[], res?: NodeResources | 
   // 정본(org_node_state)으로 흘려보낸다(#1834) — 이 게이트웨이가 재배포로 죽어도 다음 부팅이 여기서 목록을 되찾는다.
   //  세션 목록이 바뀌었을 때 즉시, 그대로면 최소 간격마다(node-state-store.shouldPersist). 비치명 —
   //  실패하면 기억을 지워 다음 보고(3초 뒤)가 곧바로 다시 시도한다.
-  const digest = sessionsDigest(sessions);
+  const digest = sessionsDigest(sessions, st.res?.codex_version);
   if (shouldPersist(persisted.get(k), digest, st.ts)) {
     persisted.set(k, { digest, at: st.ts });
     void saveNodeState(nodeId, sessions, st.res, st.ts).catch((err) => {
@@ -1025,6 +1028,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     return;
   }
   if (m.t === "state") {
+    c.codexVersion = m.res?.codex_version;
     applyState(c, Array.isArray(m.sessions) ? m.sessions : [], m.res ?? null);
     const now = Date.now();
     if (now - c.lastTouch > TOUCH_MIN_MS) { c.lastTouch = now; void touchNode(c.node.id).catch(() => { /* 비치명 */ }); }

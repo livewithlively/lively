@@ -54,6 +54,7 @@ export function decodeChanFrame(buf: Buffer): { kind: number; chan: number; payl
 
 // 노드 리소스 스냅샷(P2 §10) — 상시 노출(상태 push 에 동봉). 스케줄러의 리소스-적합 배치 입력.
 export interface NodeResources {
+  codex_version?: string; // 새 세션이 쓰는 중앙 검증판. 기존 노드·수동 고정은 생략
   cpus: number; load1: number;            // 논리 코어 수 · 1분 로드애버리지
   mem_total_mb: number; mem_free_mb: number;
   disk_total_mb: number; disk_free_mb: number; // 공유 워크스페이스 루트 기준
@@ -202,7 +203,7 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //  runAction(#6097) = 노드 작업(등록 작업 — 첫 작업 저장소 정리)을 tmux 판으로 띄운다. 무엇을 할 줄 아는지는 caps 의 `action:<key>@<v>` 로
 //   따로 선언한다(kit 이 그 작업을 아는지 확인한 뒤에만). actionArtifact = 그 판이 노드에 남긴 상세(plan · evicted · report)를 읽는다.
 //   둘 다 선언하지 않은 옛 번들 노드엔 보내지 않는다 — 게이트웨이는 그 노드에 노드 작업을 배정하지 않는다.
-const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "pcAi", "setKeepAwake"] as const;
+const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "pcAi", "pcAiMember", "setKeepAwake"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;

@@ -57,6 +57,7 @@ export function accountDrawer(opts: {
   note.textContent = !device.online ? '이 컴퓨터를 켜고 다시 확인해 주세요.'
     : device.central ? !actionable ? '이 계정은 여기에서 변경하거나 로그아웃할 수 없어요.'
       : '이 로그인으로 자료를 수집하거나 정리하고 있다면 계정을 바꾼 뒤 권한을 다시 확인해 주세요.'
+    : device.memberProfile ? name + '에서 내 계정만 로그아웃해요. 다른 사람의 연결은 유지돼요.'
     : remote ? name + '에서만 로그아웃해요. 다른 기기의 로그인은 유지돼요.'
     : !device.local ? '해당 컴퓨터의 라이블리 앱에서 계정을 관리해 주세요.'
     : !supported ? '이 컴퓨터의 계정을 바꾸려면 라이블리 앱을 업데이트해 주세요.'

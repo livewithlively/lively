@@ -10,6 +10,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { nodeCodexBin } from "../terminal/node-codex-bin.js";
 import os from "node:os";
 import crypto from "node:crypto";
 import type { LivelyUser } from "../context.js";
@@ -93,7 +94,7 @@ export async function detectHarnesses(only?: readonly string[]): Promise<string[
 //  잴 줄 모르는 AI 는 답에 없다. 명령은 detectHarnesses 와 같이 **지금 이 프로세스의 env** 로 띄운다 — 내 PC 세션이 쓰는 그 평소 로그인이다(#1541).
 //  ⚠ 원문(stdout · stderr)은 판정에만 쓰고 어디에도 남기지 않는다 — claude 의 답에는 이메일 · 조직이 있다.
 //  slow — 시간 초과로 끊긴 AI(답은 «모름»). 부르는 쪽이 그 AI 는 오래 쉬었다 다시 잰다(harness-login nextLoginCheckIn).
-export async function detectLogins(keys: readonly string[]): Promise<{ logins: Record<string, boolean | null>; slow: string[] }> {
+export async function detectLogins(keys: readonly string[], env?: NodeJS.ProcessEnv): Promise<{ logins: Record<string, boolean | null>; slow: string[] }> {
   const logins: Record<string, boolean | null> = {};
   const slow: string[] = [];
   for (const k of keys) {
@@ -101,7 +102,7 @@ export async function detectLogins(keys: readonly string[]): Promise<{ logins: R
     const bin = HARNESSES.find((h) => h.key === k)?.bin;
     if (!probe || !bin) continue;
     try {
-      const { stdout, stderr } = await execFileAsync(bin, [...probe.args], { timeout: 5000, shell: process.platform === "win32", windowsHide: true });
+      const { stdout, stderr } = await execFileAsync(bin, [...probe.args], { env, cwd: env?.CODEX_HOME, timeout: 5000, shell: process.platform === "win32", windowsHide: true });
       logins[k] = probe.read({ code: 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
     } catch (e) {
       //  0 이 아닌 끝도 여기로 온다(로그인 전 = 1). 못 띄웠거나 시간이 지났으면 code 가 숫자가 아니다 → 표가 «모름» 으로 읽는다.
@@ -717,7 +718,9 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
   //   워커 uid 안에서 읽는다. 그 선언을 거두는 건 sudoers 재생성이 따르는 별건이라 여기서 건드리지 않는다(남아 있어도 무해).
   const lease = Object.entries(input.env ?? {}).filter((kv): kv is [string, string] => LEASE_ENV_NAME.test(kv[0]) && typeof kv[1] === "string");
   const spawnNonce = crypto.randomBytes(8).toString("hex");
-  const script = taskScript(harness.key, harness.bin, flags, taskDir, { bypassPermissions: input.bypassPermissions, leaseEnv: lease.map(([k]) => k), spawnNonce });
+  const selected = harness.key === "codex" ? nodeCodexBin() : harness.bin;
+  const executable = selected === harness.bin ? harness.bin : "'" + selected.replaceAll("'", "'\"'\"'") + "'";
+  const script = taskScript(harness.key, executable, flags, taskDir, { bypassPermissions: input.bypassPermissions, leaseEnv: lease.map(([k]) => k), spawnNonce });
   if (osUser) {
     args.push(...wrapAsMember(osUser, ["sh", "-lc", script], workspace, input.freezableScope ? SCOPE_WITHOUT_CAPS : undefined));
   } else {

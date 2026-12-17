@@ -10,6 +10,13 @@ const T = 1_700_000_000_000;
 const sess = (id: string, extra: Record<string, unknown> = {}): SessionInfo =>
   ({ id, label: id, owner: "yoon", agentState: "idle", attached: false, ...extra } as unknown as SessionInfo);
 
+t("D0 세션이 그대로여도 검증판 적용·갱신·해제를 즉시 저장한다", () => {
+  const first = sessionsDigest([], "0.178.0");
+  assert.notEqual(first, sessionsDigest([]));
+  assert.notEqual(first, sessionsDigest([], "0.179.0"));
+  assert.equal(shouldPersist({ digest: first, at: T }, sessionsDigest([]), T + 1), true);
+});
+
 t("D1 같은 목록은 같은 서명, 세션이 늘거나 줄면 다른 서명", () => {
   assert.equal(sessionsDigest([sess("a"), sess("b")]), sessionsDigest([sess("a"), sess("b")]));
   assert.notEqual(sessionsDigest([sess("a")]), sessionsDigest([sess("a"), sess("b")]));
