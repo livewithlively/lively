@@ -103,6 +103,8 @@ export interface HubOpts {
   pane?: string | null;
   /** 웹에서 고르고 [앱에서 가져오기] 로 넘어온 칸(#/connect?take=slack,notion) — 첫 읽기 뒤 곧바로 가져오기를 시작한다. */
   take?: readonly string[] | null;
+  /** 캐시로 즉시 다시 그려도 첫 도우미 선택부터 알림 대상을 우선한다. */
+  noticeSid?: string;
   /** 처음 설정을 끝냈다(셸이 목록을 다시 읽는다). */
   onDone?: () => void;
   /** 연결을 세션에 맡기는 길 — 없으면(브라우저로 연 웹) 고른 칸은 데스크톱 앱으로 넘긴다. */
@@ -484,7 +486,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let aiPage = false;
   /** 가져오는 중 창 — open(크게) · mini(맨 위 한 줄) · 없음. help — 왼쪽에 세션 대화를 연다. */
   let sheet: 'open' | 'mini' | null = null;
-  let noticeSid = '';
+  let noticeSid = opts.noticeSid || '';
   let help = false;
   /** (#6173) 첫 말을 맡기는 중 — 세션이 아직 없어도 창은 먼저 선다(윈도우 피드백 «창 뜨는 게 너무 오래 걸려 · 무조건 먼저 띄우고 로딩»). */
   let booting = false;
@@ -2625,7 +2627,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     noticeSid = '';
     if (shut && shut.sid === sid && !hand) shut.hand = false;   // 닫은 뒤 넘김이 걷혔다 — 다음 넘김은 새 넘김이다
     if (RUN.closed === sid) return;
-    if (!hand && h.busy !== true) return;
+    if (!requested && !hand && h.busy !== true) return;
     if (!requested && shut && shut.sid === sid && (!hand || (shut.hand && !fresh))) return;
     //  세운다 — 차례 없는 연결의 창으로(끝난 차례의 자국은 걷는다). 이 화면이 맡겨 두고 창만 닫았던 세션이면 그 연결 그대로다(맡긴 말을 안다).
     //   그 밖은 이 화면이 맡긴 말이 없다(이어 하기는 앱을 정하지 않은 말로 하고, 화면이 닫아 달라고 부르지 않는다).

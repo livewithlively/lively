@@ -97,11 +97,11 @@ export async function sweepAwaitingNotifications(deps?: {
   const byId = new Map(all.map((s) => [s.id, s]));
   let notified = 0, suppressed = 0, denied = 0;
   //  (#5999) 도우미 id 는 알릴 세션이 있을 때만 · 사람마다 한 번 읽는다. 못 읽으면 이름으로만 알아본다(비치명).
-  const helperIdsBy = new Map<string, Promise<ReadonlySet<string>>>();
+  const helperIdsBy = new Map<string, Promise<ReadonlySet<string> | null>>();
   const helperIds = deps?.helperIds ?? defaultHelperIds;
   const isHelper = async (owner: string, id: string, label: string): Promise<boolean> => {
-    if (!helperIdsBy.has(owner)) helperIdsBy.set(owner, helperIds(owner).catch((err) => { logger.warn({ err, owner }, "awaiting — 도우미 자리를 못 읽음(이름으로만 가른다)"); return new Set<string>(); }));
-    return (await helperIdsBy.get(owner)!).has(id) || label === CONNECT_HELPER_LABEL;
+    if (!helperIdsBy.has(owner)) helperIdsBy.set(owner, helperIds(owner).catch((err) => { logger.warn({ err, owner }, "awaiting — 도우미 자리를 못 읽음(이름으로만 가른다)"); return null; }));
+    return (await helperIdsBy.get(owner)!)?.has(id) ?? (label === CONNECT_HELPER_LABEL);
   };
 
   for (const id of ids) {

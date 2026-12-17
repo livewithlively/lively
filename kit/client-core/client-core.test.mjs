@@ -34,15 +34,18 @@ test("내부 번호는 폴링이나 이전 서버의 실시간 알림에도 표�
 
 // ── P: 푸시 한 통 = 데스크톱 배너와 같은 사건 · 같은 문구 ─────────────────────────
 
-test("실시간 연결이 끊겨 목록을 비교할 때도 도우미의 대기와 완료는 일반 세션 알림에서 빠진다", () => {
+test("실시간 연결이 끊겨 목록을 비교할 때도 도우미의 완료만 빠지고 승인을 위한 대기는 남는다", () => {
   const rows = (working, awaiting) => notify.snapshotSessions([
     { id: "box-h", owned: true, helper: "connect", label: "새 이름", working, awaiting },
     { id: "box-me", owned: true, label: "연결 도우미", working, awaiting },
   ]);
   const before = rows(true, false);
+  const unmarked = (working) => notify.snapshotSessions([{ id: "box-h", owned: true, working }]);
+  assert.deepEqual(notify.diffSessions(unmarked(true), before, {}), []);
+  assert.deepEqual(notify.diffSessions(before, unmarked(false), {}), []);
   for (const waiting of [false, true]) {
     const events = notify.diffSessions(before, rows(false, waiting), {});
-    assert.deepEqual(events.map(e => e.id), ["box-me"]);
+    assert.deepEqual(events.map(e => e.id), waiting ? ["box-h", "box-me"] : ["box-me"]);
   }
 });
 

@@ -202,7 +202,7 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
     const drive = main.slice(main.indexOf("function hubDrive(): HubDrive | null {"), main.indexOf("/** 목록에 세우는 세션인가"));
     ok(/unheard: \(take\) => onUnheardHandoff\(take\),/.test(drive), "UH8 ★ 가져오기 화면의 다리가 받을 곳을 건다");
     ok(/watch: \(fn\) => onTabEvent\(\(ev\) => \{ if \(ev\.type === 'handoff' \|\| ev\.type === 'tabs'\) fn\(\); \}\),/.test(drive), "UH8 넘김이 뜨거나 걷히면 가져오기 화면에 알린다");
-    ok(/helper: \(\) => \{\s*\n\s*if \(!data\.loadedAt\) return null;/.test(drive) && /return pickHelper\(\(data\.hidden \?\? \[\]\)\.map\(/.test(drive) && /up: !!\(s\.live && s\.alive\), down: r\.restorable === true/.test(drive) && /createdAt: s\.createdAt \?\? 0/.test(drive) && /tabsOfSession\(s\.id\)\.some\(\(t\) => !!t\.handoff\)/.test(drive),
+    ok(/helper: \(requested\) => \{\s*\n\s*if \(!data\.loadedAt\) return null;/.test(drive) && /const rows = \(data\.hidden \?\? \[\]\)\.map\(/.test(drive) && /return pickHelper\(target \? \[target\] : rows\)/.test(drive) && /up: !!\(s\.live && s\.alive\), down: r\.restorable === true/.test(drive) && /createdAt: s\.createdAt \?\? 0/.test(drive) && /tabsOfSession\(s\.id\)\.some\(\(t\) => !!t\.handoff\)/.test(drive),
       "UH8 ★ 살아 있는 도우미는 숨은 목록의 떠 있는 행 · 넘김은 그 세션의 어느 탭이든 본다 · 목록을 못 읽었으면 모름");
     ok(/alive: \(sid\) => \{\s*\n\s*const s = data\.loadedAt \? findSess\(sid\) : undefined;\s*\n\s*return s \? !!\(s\.live && s\.alive\) : null;/.test(drive),
       "UH8 ★ 떠 있나 — 행이 멈췄다고 할 때만 거짓 · 목록을 못 읽었거나 행이 없으면 모름(방금 연 세션을 멈춘 것으로 보지 않는다)");

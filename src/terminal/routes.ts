@@ -38,7 +38,7 @@ import { memberModelMenus } from "./member-model-menus.js";
 import { makeTurnNotifier } from "./turn-done-notify.js";   // #5964 — «작업 끝» 을 정말 끝났을 때만
 import { phaseNotifyName, type NotifySessionInfo } from "./session-notify-name.js";
 import { CONNECT_HELPER_MARK, helperIdsOf, isHelperLaunch, markHelperRows } from "../sessions/connect-helper.js";
-import { phaseEventKind, sessionNotifyName } from "../../kit/client-core/notify.mjs";
+import { NOTIFY, phaseEventKind, sessionNotifyName } from "../../kit/client-core/notify.mjs";
 import { pushSessionPhase } from "../push/dispatch.js";   // #6197 휴대폰 푸시 — 데스크톱 배너와 같은 사건
 import type { SessionPhaseChange } from "./phase.js";
 import { prepareMemberSeat, awaitMemberSeat } from "./login-seat-prep.js";   // #4970 — 로그인 전 서버 계정(게이트웨이 전용)
@@ -2513,16 +2513,17 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   const turnNotify = makeTurnNotifier();
   const notifyPhaseChange = async (id: string, owner: string, change: SessionPhaseChange, label: string | null, info: Omit<NotifySessionInfo, "label">, state: SessionState | undefined): Promise<void> => {
     try {
-      // 도우미의 대기 요청은 가져오기에서 따로 보낸다. 일반 세션 배너와 휴대폰 푸시는 모두 생략한다.
+      // 브라우저 조작이 아닌 승인 요청은 대기 알림이 유일할 수 있다. 완료 배너와 완료 푸시만 거른다.
       // 상태 저장은 이미 마쳤다. 이름이 바뀐 도우미도 소유자의 기록으로 확인한다.
-      if (phaseEventKind(change.prev, change.phase)) {
+      const kind = phaseEventKind(change.prev, change.phase);
+      if (kind === NOTIFY.DONE) {
         if (isHelperLaunch(state)) return;
         const { getLivProfile } = await import("../org/store.js");
         const profile = await getLivProfile(owner).catch(() => null);
         if (helperIdsOf(profile?.connect_helper).includes(id)) return;
       }
       const account = accountRoutesActive() ? await notifyAccountOf(owner) : null;
-      const name = phaseEventKind(change.prev, change.phase)
+      const name = kind
         ? await phaseNotifyName(id, owner, { label, ...info })
         : sessionNotifyName(id, label, info.savedLabel, info.title);
       const key = sessionEventKey(id, change.phase, change.at);

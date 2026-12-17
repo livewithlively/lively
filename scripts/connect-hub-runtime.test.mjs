@@ -333,7 +333,7 @@ async function PAGE_MAIN() {
     me(!!o.admin); HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
-    cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
+    cur = HUB.renderConnectHub(host, { mode, noticeSid: o.noticeSid, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
     for (let i = 0; i < 50; i++) { const l = host.querySelector(".cnh-loading"); if (l && l.hidden) break; await sleep(20); }
     await sleep(140);
     return log;
@@ -1889,6 +1889,14 @@ async function PAGE_MAIN() {
       D.busy = false; await talkGo(D, uid); await sleep(QT + 1500);
     };
 
+    await step("helperNoticeFirst", async () => {
+      const D = mkDriveX(); srv = base();
+      await mount("normal", { drive: D, userId: "u-notice-cache" });
+      D.api.helper = (sid) => ({ sessionId: sid === "box-2" ? "box-2" : "box-1", busy: true, handoff: true });
+      await mount("normal", { drive: D, userId: "u-notice-cache", noticeSid: "box-2" });
+      const r = { ...rs(), browser: D.browser.slice(), starts: D.start.length };
+      srv = base(); return r;
+    });
     await step("helperNotice", async () => {
       const D = mkDriveX(); srv = base();
       const opts = { drive: D, userId: "u-helper-notice" };
@@ -2830,6 +2838,11 @@ const STOOD = (sid) => ({ sheet: true, rest: false, go: false, x: false, term: s
 const RESTING = { sheet: true, rest: true, go: true, x: true, term: null, web: true };
 const NOWIN = { sheet: false, rest: false, go: false, x: false, term: null, web: false };
 const pick = (o) => ({ sheet: o.sheet, rest: o.rest, go: o.go, x: o.x, term: o.term, web: o.web });
+t("도우미가 둘인 경우 이전 화면을 다시 그릴 때도 알림을 보낸 도우미부터 연다", () => {
+  const r = got("helperNoticeFirst");
+  assert.deepEqual([pick(r), r.browser, r.starts], [STOOD("box-2"), ["box-2"], 0]);
+});
+
 t("알림을 누르면 해당 도우미의 접힌 창을 펼친다. 돌아오거나 닫은 뒤에도 원래 브라우저를 쓰고 새 지시를 보내지 않는다", () => {
   const r = got("helperNotice");
   assert.ok(r.sid);
