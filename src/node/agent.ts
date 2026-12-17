@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import { spawnSync, execFile } from "node:child_process";   // #1713 자가 갱신 — 받은 tar.gz 해제 · #6218 레지스트리 PATH 읽기
 import { promisify } from "node:util";
 import { linkIsStale, LINK_CHECK_MS, LINK_STALE_MS } from "./link-liveness.js";   // #1541 — 클라이언트 쪽 생존 감시
-import { startKeepAwake, isAwakeMode, type AwakeMode } from "./keep-awake.js";        // #1849 — 이 PC 가 자지 않게 붙잡는다
+import { startKeepAwake, isAwakeMode, detectPowerHardware, withPowerHardware, type AwakeMode, type PowerHardware } from "./keep-awake.js";        // #1849 — 이 PC 가 자지 않게 붙잡는다 · #6555 배터리 · 덮개
 import { reconnectDelayMs } from "./reconnect-delay.js";   // #1865 — 재연결 지연(두 구간)
 import {
   listSessionsRaw, killEmptyTmuxServer, sessionDir, sharedRoot,
@@ -983,19 +983,33 @@ function savedAwakeMode(): AwakeMode {
   } catch { /* 최초 실행 */ }
   return "ac";
 }
+/** 억제 상태가 hello 뒤에 바뀌었을 때 게이트웨이에 다시 알린다(링크가 없으면 다음 hello 가 싣는다). */
+function reportKeepAwake(): void {
+  const ws = workerStateSocket;
+  if (ws?.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ t: "keepAwake", status: keepAwake.status } satisfies NodeToGwMsg));
+  }
+}
+// #6555 — 배터리 · 덮개. 아래 감지가 끝나기 전엔 null(모름)이고, 설정을 바꿔 억제를 다시 걸 때도 이 값을 싣는다.
+let powerHardware: PowerHardware | null = null;
 function launchKeeper(mode: AwakeMode) {
   return startKeepAwake({
     mode,
+    hardware: powerHardware,
     onLog: (level, msg, extra) => { if (level === "warn") logger.warn(extra ?? {}, msg); else logger.info(extra ?? {}, msg); },
-    onFailure() {
-      const ws = workerStateSocket;
-      if (ws?.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ t: "keepAwake", status: keepAwake.status } satisfies NodeToGwMsg));
-      }
-    },
+    onFailure: reportKeepAwake,
   });
 }
 let keepAwake = launchKeeper(savedAwakeMode());
+// #6555 — 배터리 · 덮개는 뜰 때 한 번 잰다(켜져 있는 동안 바뀌지 않는다). 억제 · 연결을 붙잡지 않게 뒤에서 재고,
+//  다 재면 지금 상태에 싣는다. hello 전에 끝나면 hello 가 싣고, 뒤에 끝나면 keepAwake 로 한 번 더 알린다.
+void detectPowerHardware().then((hw) => {
+  if (!hw) return;
+  powerHardware = hw;
+  withPowerHardware(keepAwake.status, process.platform, hw);
+  logger.info({ hardware: hw }, "전원 하드웨어 확인");
+  reportKeepAwake();
+}).catch(() => { /* 비치명 — 화면은 모름으로 그린다 */ });
 async function changeKeepAwake(mode: unknown) {
   if (!isAwakeMode(mode) || (process.platform !== "darwin" && process.platform !== "win32")) throw new Error("unsupported-mode");
   // 파일 교체와 프로세스 교체 사이에 다른 변경이 끼어들지 않게 한다. 저장 실패 시 기존 상태를 보존한다.
