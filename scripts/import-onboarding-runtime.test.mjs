@@ -23,10 +23,17 @@ async function run() {
   const keys = ['claude', 'codex', 'antigravity', 'cursor', 'grok'];
   let accounts = keys.map((key) => ({ key, label: key, installed: true, loggedIn: false, scope: 'member' })), devices = [];
   const centralLogouts = [], pcActions = [], changesCentral = [];
+  let pendingPcIdentity, delayPcIdentity = false;
   const drawer = () => document.querySelector('.cnh-account-drawer');
   const press = async (box, label) => { [...box.querySelectorAll('button')].find(b => b.textContent === label).click(); await sleep(); };
   window.fetch = async (url, init) => {
-    const p = new URL(String(url), location.href).pathname;
+    const target = new URL(String(url), location.href), p = target.pathname;
+    if (p.endsWith('/ai-accounts/identity')) {
+      const ai = target.searchParams.get('ai'), node = target.searchParams.get('node');
+      if (delayPcIdentity && node) return new Promise(resolve => { pendingPcIdentity = resolve; });
+      return response({ identity: ai === 'claude' && !node ? 'central@example.test'
+        : ai === 'codex' && node === 'my-macbook' ? 'laptop@example.test' : null });
+    }
     if (p.endsWith('/ai-accounts/logout')) {
       const { harness } = JSON.parse(init.body); centralLogouts.push(harness);
       accounts.find(a => a.key === harness).loggedIn = false;
@@ -63,6 +70,7 @@ async function run() {
   check('confirmed login changes card to connected', !!item(0).querySelector('.ob-ai-ok'));
   await press(item(0), '계정 관리');
   check('no logout is offered without explicit central capability', drawer().textContent.includes('중앙 컴퓨터') && !drawer().querySelector('.cnh-account-out'));
+  check('central account drawer shows the provider email', drawer().textContent.includes('로그인 계정') && drawer().textContent.includes('central@example.test'));
   await press(drawer(), '×');
   accounts[0].canLogout = true; await mounted.reload();
   await press(item(0), '계정 관리');
@@ -119,6 +127,7 @@ async function run() {
   tools = []; await mounted.reload(); check('an omitted app tool probe preserves verified node login facts', !!item(1).querySelector('.ob-ai-ok'));
   await press(item(1), '계정 관리');
   check('old desktop cannot log out central by mistake', drawer().textContent.includes('업데이트') && !drawer().querySelector('.cnh-account-out'));
+  check('current PC asks for the registered PC and provider', drawer().textContent.includes('laptop@example.test') && !drawer().textContent.includes('central@example.test'));
   await press(drawer(), '×');
   const pc = window.livelyDesktop.computer;
   pc.aiPcLogout = async ({harness}) => { pcActions.push('out ' + harness); return {ok:true}; };
@@ -128,6 +137,13 @@ async function run() {
   pc.aiPcLogout = async () => ({ok:false,cancelled:true});
   await press(item(1), '계정 관리'); await press(drawer(), '계정 변경');
   check('native cancellation never starts re-login', !!drawer() && pcActions.length === 2 && centralLogouts.length === 1);
+  await press(drawer(), '×');
+  delayPcIdentity = true;
+  await press(item(1), '계정 관리');
+  check('account lookup stays pending in its own device drawer', drawer().textContent.includes('확인 중'));
+  devices.shift(); await mounted.reload();
+  pendingPcIdentity(response({ identity: 'previous@example.test' })); await sleep();
+  check('device removal closes the drawer and drops its late identity', !drawer() && active().dataset.device === '@central' && !host.textContent.includes('previous@example.test'));
   mounted.destroy(); host.closest('.cnh').remove(); delete window.livelyDesktop;
   const hubRoot = document.getElementById('hub');
   APP.state.me = { userId: 'fixture', first_run: true, scopes: ['memory', 'terminal', 'context'] };

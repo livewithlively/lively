@@ -1,11 +1,12 @@
 // A job belongs to one connection and one provider. Never forward raw CLI output.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { memberAiEnv, memberHomes, prepareMemberHomes } from "./member-ai.js";
+import { memberAiEnv, memberHomes, memberProfilesRoot, prepareMemberHomes } from "./member-ai.js";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { nodeChildEnv } from "../exec-topology.js";
 import { aiLoginArgv, parseAiLogin } from "../terminal/ai-login-flow.js";
+import { exactProfileDirectory, pcAccountIdentity } from "./ai-account-identity.js";
 
 export type Provider = "claude" | "codex";
 type Action = "install" | "login" | "logout";
@@ -127,6 +128,7 @@ export function memberAiJobs(
   verifyInstall: (ai: Provider, current: () => boolean) => Promise<boolean>,
   launch = launchPcAction,
   root?: string,
+  identity = pcAccountIdentity,
 ) {
   function create(member: string) {
     const homes = memberHomes(member, root);
@@ -156,6 +158,13 @@ export function memberAiJobs(
   }
   const members = new Map<string, ReturnType<typeof create>>();
   function handle(a: Record<string, unknown>) {
+    if (a.action === "identity" && typeof a.member === "string" && (a.ai === "claude" || a.ai === "codex")) {
+      const profiles = root ?? memberProfilesRoot();
+      const homes = memberHomes(a.member, profiles);
+      const dir = a.ai === "claude" ? homes.claudeRoot : homes.codexHome;
+      if (!exactProfileDirectory(profiles, dir, fs, path)) return { identity: null };
+      return identity(a.ai, memberAiEnv(homes), true).then(value => ({ identity: value }));
+    }
     if (typeof a.member !== "string" || (a.action !== "status" && !validPcAction(a))) return { state: "failed" };
     for (const [id, entry] of members) {
       if (Date.now() - entry.touched > 12 * 60_000) { entry.jobs.discard(); members.delete(id); }

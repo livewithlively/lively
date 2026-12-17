@@ -59,6 +59,10 @@ export interface CodexAppServerOptions {
 }
 
 interface Pending { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+interface AccountRead {
+  account?: { type?: string; email?: unknown } | null;
+  workspaceRouting?: { chatgptAccountId?: unknown };
+}
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
@@ -91,6 +95,15 @@ export class CodexAppServer {
     const res = await this.request("initialize", { clientInfo });
     this.notify("initialized", {});
     return res as Record<string, unknown>;
+  }
+
+  async readAccount(): Promise<AccountRead> {
+    return await this.request("account/read", { refreshToken: false }) as AccountRead ?? {};
+  }
+
+  async accountStorage(): Promise<unknown> {
+    const result = await this.request("config/read", { includeLayers: false }) as { config?: { cli_auth_credentials_store?: unknown } };
+    return result?.config?.cli_auth_credentials_store;
   }
 
   async startThread(params: {
@@ -229,10 +242,10 @@ export function appServerArgv(bin = "codex", extra: string[] = []): string[] {
  *  ⚠ argv 를 **호출자가 정한다**: 매니지드에선 `memberSpawnArgv(osUser, appServerArgv())` 로 감싸 그 멤버의
  *   실행 환경(테넌트 세션 컨테이너)에서 돌아야 한다. 여기서 직접 조립하면 경계 계산이 두 벌이 된다.
  */
-export function stdioTransport(o: { argv?: string[]; bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; args?: string[] } = {}): AppServerTransport {
+export function stdioTransport(o: { argv?: string[]; bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; args?: string[]; shell?: boolean } = {}): AppServerTransport {
   const argv = o.argv?.length ? o.argv : appServerArgv(o.bin ?? "codex", o.args ?? []);
   const p = spawn(argv[0], argv.slice(1), {
-    cwd: o.cwd, env: o.env ?? process.env, stdio: ["pipe", "pipe", "pipe"],
+    cwd: o.cwd, env: o.env ?? process.env, shell: o.shell, stdio: ["pipe", "pipe", "pipe"],
   });
   let buf = "";
   let onLineCb: ((l: string) => void) | null = null;
@@ -250,10 +263,14 @@ export function stdioTransport(o: { argv?: string[]; bin?: string; cwd?: string;
   p.stderr?.on("data", (c: Buffer) => { errTail = (errTail + c.toString("utf8")).slice(-2000); });
   p.on("exit", (code, sig) => onCloseCb?.(`app-server 종료(code=${code ?? "-"} sig=${sig ?? "-"})${errTail ? ` — ${errTail.trim().slice(-300)}` : ""}`));
   p.on("error", (e) => onCloseCb?.(`app-server 실행 실패 — ${e.message}`));
+  p.stdin?.on("error", () => onCloseCb?.("app-server 입력 연결이 끊겼습니다"));
   return {
     send: (line) => { if (!p.killed) p.stdin?.write(line + "\n"); },
     onLine: (cb) => { onLineCb = cb; },
     onClose: (cb) => { onCloseCb = cb; },
-    close: () => { try { p.kill(); } catch { /* 이미 죽었다 */ } },
+    close: () => {
+      p.stdin?.end();
+      try { p.kill(); } catch { /* 이미 죽었다 */ }
+    },
   };
 }

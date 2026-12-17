@@ -1,6 +1,7 @@
 // 중앙 박스 — 멤버 신원 파생(slug) + 멀티프로필(#346) + OS 유저 프로비저닝(#524) + AI 계정 상태/로그아웃(#1085).
 //  terminal-sessions.ts 분할(#1313 R15). "이 멤버의 세션이 누구 계정·어느 홈으로 뜨나"의 단일 소유 모듈.
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import { effectiveScopes } from "../auth/permissions.js";
 import { promisify } from "node:util";
 import fsp from "node:fs/promises";
@@ -9,12 +10,14 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
-import { getMember } from "../org/store/members.js";
+import { getMember, otherMemberHomeIds } from "../org/store/members.js";
 import { mintToken, listTokens, revokeToken, expireTokenSoon } from "../org/store/tokens.js";   // #2165 — 배럴(org/store.js) 대신 좁은 모듈: 배럴을 타면 커넥터·수집기·토큰소스가 통째로 노드 번들에 실린다
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
 import { DANGEROUS_SCOPES, isScope } from "../auth/scopes.js";
 import { resolveMemberOsUser, osUsername, isolationInfraReady, osUserExists, memberSlug } from "./terminal-isolation.js";
-import { memberSh, memberShOut, execAt, type ExecAt, type MemberExecAt } from "./terminal-member-fs.js";
+import { memberSh, memberShOut, memberNodeJson, execAt, type ExecAt, type MemberExecAt } from "./terminal-member-fs.js";
+import { exactProfileDirectory, fileAccountIdentity, fileIdentitySource, type IdentityProvider } from "../node/ai-account-identity.js";
+import { codexAuthParserSource } from "../org/credentials/codex-auth.js";
 import { sessionExecConfigured } from "./session-exec.js";   // #3668 T3 — 하네스 바이너리를 돌릴 자리가 세션 컨테이너인가
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — 세션 생성은 게이트웨이 능력이다(노드 번들에 로그인 러너를 안 싣는다)
 import { memberExecConfigured } from "./terminal-isolation.js";   // #2148 — 중계 배포에는 멤버 OS 계정이 없다(아래 memberOsStatus)
@@ -804,6 +807,25 @@ export async function memberUsableHarnesses(memberId: string): Promise<string[]>
     loggedIn: await aiLoginCheck(user, key).then((c) => c.loggedIn).catch(() => null),
   })));
   return mergeProbeResults(fileList, probed);
+}
+
+export async function centralAccountIdentity(user: LivelyUser, ai: IdentityProvider): Promise<string | null> {
+  const id = ownerId(user), homeSlug = userSlug(user);
+  // Older member homes use a truncated slug. A collision must never expose a different member's identity.
+  if (!id || (await otherMemberHomeIds(id)).some(other => slug(other) === homeSlug)) return null;
+  const osSt = await memberOsStatus(id);
+  const account = (await aiAccountStatus(user, osSt)).find(a => a.key === ai);
+  if (account?.loggedIn !== true || account.scope === "shared") return null;
+  if (account.scope === "profile") {
+    const dir = profileConfigDir(user);
+    return exactProfileDirectory(PROFILES_ROOT, dir, fs, path) ? fileAccountIdentity(ai, path.join(dir, ".claude.json"), fs) : null;
+  }
+  const home = path.join(MEMBER_HOME_BASE, osSt.osUser);
+  const file = path.join(home, ai === "claude" ? ".claude.json" : HARNESS_CRED.codex!);
+  const program = fileIdentitySource(codexAuthParserSource()) + '\n' +
+    'const fs = require("node:fs"), path = require("node:path"); const { ai, file, root } = JSON.parse(fs.readFileSync(0, "utf8"));' +
+    'process.stdout.write(JSON.stringify(exactProfileDirectory(root, path.dirname(file), fs, path) ? fileAccountIdentity(ai, file, fs) : null));';
+  return memberNodeJson<string | null>(osSt.osUser, program, { ai, file, root: MEMBER_HOME_BASE }, { timeoutMs: 5000 }).catch(() => null);
 }
 
 // 로그아웃 = 자격증명 파일 삭제(재로그인으로 되돌릴 수 있다). **본인 것만** — 호출자(라우트)가 principal 을 넘긴다.
