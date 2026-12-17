@@ -77,7 +77,7 @@ const iconBtn = (svg: string, label: string, onclick: (e: Event) => void, extra:
  */
 export function computerPane(pane: (title: string, hint: string, ...kids: unknown[]) => HTMLElement): { node: HTMLElement; init: () => void } {
   const body = el('div', { class: 'v2mc' }) as HTMLElement;
-  const node = pane('내 컴퓨터', '이 계정으로 라이블리에 연결한 내 컴퓨터를 관리합니다.', body);
+  const node = pane('내 컴퓨터', '다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 설정하세요.', body);
   const bridge = computerBridge();
   let cur: ComputerState | null = null;
   let pcs: MyComputer[] | null = null;       // 내 컴퓨터 목록 — null = 아직 못 읽음
@@ -259,27 +259,53 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     }
   }
 
-  function powerControl(p: MyComputer): HTMLElement | null {
+  const openHelp = new Set<string>();
+  function powerControl(p: MyComputer): { control: HTMLElement; tip: HTMLElement } | null {
     if (!p.enabled || (p.platform !== 'darwin' && p.platform !== 'win32')) return null;
-    if (!p.online || !p.awake) return el('div', { class: 'v2mc-pc-meta',
-      text: p.online ? '연결 프로그램을 업데이트하면 절전 방지를 설정할 수 있습니다.' : '컴퓨터가 연결되면 절전 방지를 설정할 수 있습니다.' });
+    const control = el('div', { class: 'v2mc-power' });
+    const help = el('button', {
+      class: 'v2-def-q', type: 'button', text: '?', 'aria-label': p.name + ' 자동 절전 방지 설명',
+      'aria-expanded': String(openHelp.has(p.id)), 'aria-controls': 'v2mc-help-' + p.id,
+    });
+    const tip = el('div', { class: 'v2-def-tip', id: 'v2mc-help-' + p.id, role: 'note', hidden: !openHelp.has(p.id) });
+    help.onclick = () => {
+      tip.hidden = !tip.hidden;
+      if (tip.hidden) openHelp.delete(p.id);
+      else openHelp.add(p.id);
+      help.setAttribute('aria-expanded', String(!tip.hidden));
+    };
+    control.append('자동 절전 방지', help);
+    if (!p.online || !p.awake) {
+      control.append(el('span', { text: p.online ? '업데이트 필요' : '연결 후 설정 가능' }));
+      tip.textContent = p.online
+        ? '이 컴퓨터에서 라이블리 연결 프로그램을 업데이트한 뒤 설정해 주세요.'
+        : '이 컴퓨터를 라이블리에 다시 연결한 뒤 설정해 주세요.';
+      return { control, tip };
+    }
+
+    const explanation: Record<AwakeMode, string> = {
+      ac: '전원을 연결해 두면 라이블리가 컴퓨터의 자동 절전을 막습니다. 화면이 꺼져도 다른 기기에서 접속할 수 있습니다.',
+      always: '라이블리가 배터리를 쓸 때도 자동 절전을 막습니다. 화면이 꺼져도 접속할 수 있지만 배터리가 더 빨리 닳습니다.',
+      off: '컴퓨터의 절전 설정을 따릅니다. 컴퓨터가 잠들면 라이블리에서 깨울 수 없습니다.',
+    };
+    tip.append(el('p', { text: explanation[p.awake.mode] }));
+    if (p.awake.mode !== 'off') {
+      tip.append(el('p', { text: p.platform === 'darwin'
+        ? '맥북은 덮개를 닫으면 잠들 수 있으니 열어 두세요.'
+        : '노트북은 덮개를 열어 두세요. 일부 Windows PC는 대기 모드에 들어가면 연결이 끊길 수 있습니다.' }));
+    }
     const pending = changingPower.has(p.id);
-    const sel = el('select', { 'aria-label': p.name + ' 절전 방지' },
-      el('option', { value: 'ac', text: '전원 연결 시만' }),
+    const sel = el('select', { 'aria-label': p.name + ' 자동 절전 방지' },
+      el('option', { value: 'ac', text: '전원 연결 시에만' }),
       el('option', { value: 'always', text: '배터리 사용 중에도' }),
       el('option', { value: 'off', text: '끄기' })) as HTMLSelectElement;
     sel.value = p.awake.mode;
-    sel.title = '라이블리 연결 프로그램이 실행되는 동안 자동 절전을 막습니다.';
     sel.disabled = pending || locked();
     sel.onchange = () => { void setPower(p, sel.value as AwakeMode); };
-    const hint = p.awake.mode === 'off' ? '컴퓨터의 절전 설정을 따릅니다.'
-      : p.platform === 'darwin' ? '화면은 꺼져도 됩니다. 덮개는 열어 두세요.'
-      : '덮개를 닫거나 최신 대기 모드에 들어가면 연결이 끊길 수 있습니다.';
-    return el('div', { class: 'v2mc-power' },
-      el('label', {}, '절전 방지', sel),
-      pending ? el('span', { role: 'status', text: '변경 중입니다…' })
-        : p.awake.failed ? btn('절전 방지 다시 시도', () => { void setPower(p, p.awake!.mode); })
-        : el('span', { text: hint }));
+    control.append(sel);
+    if (pending) control.append(el('span', { role: 'status', text: '변경 중입니다…' }));
+    else if (p.awake.failed) control.append(btn('절전 방지 다시 시도', () => { void setPower(p, p.awake!.mode); }));
+    return { control, tip };
   }
 
   function pcRow(p: MyComputer): HTMLElement {
@@ -300,13 +326,14 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     const name = el('div', { class: 'v2mc-pc-name' }, el('b', { text: p.name }),
       v.isThis ? el('span', { class: 'v2mc-tag', text: '이 PC' }) : null,
       iconBtn(PENCIL, '이름 바꾸기', () => { renaming = p.id; menuFor = null; paint(); }, { 'data-rename': p.id }));
-    const txt = el('div', { class: 'v2mc-pc-txt' }, name, v.meta ? el('div', { class: 'v2mc-pc-meta', text: v.meta }) : null);
+    const power = powerControl(p);
+    const meta = v.meta ? el('div', { class: 'v2mc-pc-meta' }, v.meta, power?.control) : null;
+    const txt = el('div', { class: 'v2mc-pc-txt' }, name, meta);
     const pill = el('span', { class: 'pill' + (v.tone === 'ok' ? ' pill-ok' : v.tone === 'cut' ? ' pill-warn' : ''), text: v.pill });
     const more = iconBtn(MORE, '더 보기', (e) => { e.stopPropagation(); menuFor = menuFor === p.id ? null : p.id; paint(); },
       { 'data-menu': p.id, 'aria-expanded': String(menuFor === p.id), 'aria-haspopup': 'menu' });
-    const power = powerControl(p);
-    if (power) txt.append(power);
     li.append(ic, txt, pill, more);
+    if (power) li.append(power.tip);
     if (menuFor === p.id) {
       li.append(el('div', { class: 'v2mc-menu', role: 'menu' },
         p.enabled
