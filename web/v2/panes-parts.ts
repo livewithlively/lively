@@ -1082,7 +1082,8 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   const whyForm = el('span', { class: 'pn-web-why-form', hidden: true }, whyNote, whySend);
   const whyChips = HANDOFF_REASONS.map((r) => el('button', { class: 'pn-web-btn', type: 'button', 'data-why': r.id, text: r.label, onclick: () => reply(false, { reason: r.id }) }) as HTMLButtonElement);
   const whyFirst = whyChips[0]!;
-  const whyActs = el('span', { class: 'pn-web-ho-acts pn-web-why', role: 'group', 'aria-label': '무엇이 막혔나요?', hidden: true },
+  const whyActs = el('span', { class: 'pn-web-ho-acts pn-web-why', role: 'group', 'aria-label': '무엇이 막혔나요?', hidden: true,
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); whyBack(); } } },
     ...whyChips,
     el('button', { class: 'pn-web-btn', type: 'button', 'data-why': 'other', text: '직접 적기', onclick: () => { whyForm.hidden = false; whyNote.focus(); } }),
     el('button', { class: 'pn-web-btn ghost', type: 'button', text: '돌아가기', title: '[완료] · [못 해요] 로 돌아갑니다.', onclick: () => whyBack() }));

@@ -139,6 +139,9 @@ function check() {
       ok(document.activeElement === band().querySelector('.pn-web-why [data-why="no_account"]'), "WB2 첫 고르기에 초점");
       press("돌아가기"); await tick();
       ok(!!t.handoff && got() === null && text() === MSG && btns(".pn-web-ho-acts .pn-web-btn").join(",") === "완료,못 해요", "WB3 돌아가기 → 원래 부탁 · 답하지 않았다");
+      press("못 해요"); await tick();
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await tick();
+      ok(!!t.handoff && got() === null && text() === MSG && btns(".pn-web-ho-acts .pn-web-btn").join(",") === "완료,못 해요" && document.activeElement?.textContent === "못 해요", "WB12 고르기에서 Esc → 원래 부탁 · [못 해요] 에 초점");
       press("못 해요"); press("비밀번호를 몰라요"); await tick();
       ok(!t.handoff && JSON.stringify(got()) === JSON.stringify({ done: false, declined: true, byHuman: true, reason: "forgot" }), "WB4 ★ 고른 까닭이 부탁의 답에 실린다(AI 가 받는다)");
       ok(JSON.stringify(hands.at(-1)) === JSON.stringify([false, { done: false, reason: "forgot" }]) && !vis(band()), "WB4 ★ 가져오기 화면에도 답과 까닭이 간다 · 띠가 걷힌다");

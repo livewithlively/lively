@@ -138,11 +138,12 @@ interface ApprovalCheck { item: PlanItem; failed: boolean }
 export interface HandAnswer { done: boolean; reason?: HandoffReason; note?: string }
 /**
  * (#6509 · 상민 2026-12-17 «못해요 눌렀더니 멈춰버림 · 모든 차례 다 끝날 때까지 멈추지 않게») 지금 칸의 넘김에 사람이 [못 해요] 를 눌렀다.
- *  key — 그 칸 · at — 누른 때 · noteAt — 그때 보이던 도우미 말의 시각(그 뒤에 새로 한 말이어야 «까닭을 받고 한 말» 이다) · why — 사람이 고른 까닭(사람 말).
+ *  key — 그 칸 · at — 누른 때 · noteAt — 그때 보이던 도우미 말의 시각(그 뒤에 새로 한 말이어야 «까닭을 받고 한 말» 이다 · '' = 그때 말이 없었다 ·
+ *  null = 이 화면이 아직 기록을 못 읽었다 — 첫 읽기가 기준을 정한다) · why — 사람이 고른 까닭(사람 말).
  *  AI 는 그 까닭으로 다른 길을 찾는다(다시 넘기기 · 묻기). 그러지 않고 새 말로 턴을 끝내면 그 칸은 끝난 것이다 — 화면이 건너뛰고 다음 칸을 맡긴다.
  */
 /** resumed — 도우미가 닫혀 이 [못 해요] 를 실어 다시 불렀다(한 번만 — 다시 부르기가 실패해도 거듭 부르지 않는다. 그다음은 [이어서 하기]). */
-interface Declined { key: string; at: number; noteAt: string; reason: HandoffReason | null; why: string; resumed?: boolean }
+interface Declined { key: string; at: number; noteAt: string | null; reason: HandoffReason | null; why: string; resumed?: boolean }
 /** talk — (#5999 · 2026-12-15) 차례 칸 없이 도우미에게 말만 맡긴 창이 열려 있다([AI에게 부탁하기] · 상세의 [ChatGPT 로 연결]). 차례(plan)가 없어
  *   «가져오는 중이던 차례가 남았나» 로는 잡히지 않는다 — 이 표시가 없으면 화면을 새로 세울 때(다른 화면에 갔다 옴 · 화면이 덮였다 돌아옴) 그 창과
  *   AI 브라우저가 사라지고, 사람은 로그인 넘김의 [완료] 를 누를 자리를 잃는다(윤상민 2026-12-15 «연결 화면 + 브라우저는 사라져 있음»). 사람이 창을 닫으면 내린다. */
@@ -207,6 +208,13 @@ export const HELPER_LOOK_MS = 3_000;
  *  세션 목록이 «일하는 중» 으로 바뀌기까지의 틈보다 넉넉히 길어야 한다(일찍 넘기면 AI 가 찾던 다른 길을 버린다).
  */
 export const DECLINE_IDLE_MS = 45_000;
+/**
+ * (#6509) 도우미의 말이 사람에게 묻는 말로 끝나나 — 끝이 물음표(? · ？, 닫는 따옴표 · 괄호는 건너뛴다). 잘린 말(…)은 모른다(묻지 않은 것으로 본다).
+ *  [못 해요] 뒤 AI 가 물음 카드(session_ask_choice) 대신 말로 물었으면 사람이 답할 차례다 — 건너뛰지 않는다.
+ */
+export function askedInWords(text: string | null | undefined): boolean {
+  return /[?？][\s"'»」』)\]]*$/.test(String(text ?? ''));
+}
 /** (#5999) 방금 맡긴 세션의 «멈춤» 은 이만큼 믿지 않는다 — 새로 연 세션이 목록에 «떠 있다» 로 오르기까지의 틈. 떠 있는 것을 한 번 봤으면 곧바로 믿는다. */
 export const REST_GRACE_MS = 60_000;
 export interface Hub {
@@ -532,6 +540,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let busy = false;
   const starting = new Set<string>();
   let handoff = false;
+  /** (#6509) 지금 떠 있는 넘김을 받았을 때 맡겨 둔 칸 — 그 넘김의 답은 그 칸의 것이다(사이에 사람이 [건너뛰기] 로 다음 칸으로 넘어갔으면 버린다). */
+  let handFor: string | null = null;
   /** 브라우저 탭의 지금 주소('' = 빈 탭) · 열린 AI 물음(이 연결 세션의 요청). */
   let webUrl = '';
   let asks: Ask[] = [];
@@ -758,6 +768,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let noteFeed: NoteFeed = noteFeedEmpty();
   let noteFeedSid = '';
   let noteReading = false;
+  //  (#6509) 이 화면이 그 세션의 기록을 한 번이라도 다 읽었나 — 안 읽은 채 누른 [못 해요] 는 «그때의 말» 을 모른다(첫 읽기가 기준을 정한다).
+  let noteSeen = false;
   //  기록이 마지막으로 자란 때(화면 시계) — «말 뒤 조용함» 은 이 값으로 잰다(줄의 시각과 화면 시계를 빼지 않는다).
   let noteGrewAt = 0;
   const talkX = el('button', { class: 'cnh-talk-x', type: 'button', 'aria-label': HUB_COPY.showPlan, text: '✕' }) as HTMLButtonElement;
@@ -898,7 +910,17 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     void advance();
   }
   /** (#5999) 도우미가 말로 턴을 끝내고 사람을 기다린다 — 로그인 넘김 · 물음이 없을 때만(그쪽이 먼저 말한다). */
-  const waitingNow = (): boolean => !!note && note.waiting && !handoff && asks.length === 0 && !declinedNow();
+  const waitingNow = (): boolean => {
+    if (!note || !note.waiting || handoff || asks.length > 0) return false;
+    const d = declinedNow();
+    return !d || declineHandsBack(d);
+  };
+  /**
+   * (#6509) [못 해요] 뒤 AI 가 새로 한 말이 차례를 사람에게 넘겼나 — 구독 오류로 멈췄다(«연결이 멈췄어요» 창 · [코덱스로 다시 시도] 가 말한다) ·
+   *  말로 물었다(사람이 답할 차례다 — 묻지도 않고 넘기면 «확인도 안 하고 끝낸다» 가 된다). 그때는 건너뛰지 않고 종전의 «확인이 필요해요» 로 선다.
+   */
+  const declineHandsBack = (d: Declined): boolean => !!note && note.waiting && d.noteAt !== null && note.at !== d.noteAt
+    && (note.subscriptionError === true || askedInWords(note.text));
   /**
    * (#6509) 지금 칸에 걸린 [못 해요] — 그 칸을 도우미에게 맡겨 둔 동안만(다른 칸으로 넘어갔으면 없다). 걸려 있는 동안은 «사람 차례» 가 아니다:
    *  AI 가 고른 까닭으로 다른 길을 찾는 중이고(창은 그렇게 말한다), 누르기 전에 보이던 도우미 말은 옛 말이다.
@@ -1663,7 +1685,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     stood = null; handoff = false; webUrl = ''; asks = []; handEndAt = 0;
     termHost.replaceChildren(); webHost.replaceChildren(); askList.replaceChildren();
     if (noteTimer) { clearInterval(noteTimer); noteTimer = undefined; }
-    note = null; noteFeed = noteFeedEmpty(); noteFeedSid = ''; noteGrewAt = 0;
+    note = null; noteFeed = noteFeedEmpty(); noteFeedSid = ''; noteGrewAt = 0; noteSeen = false; handFor = null;
   };
   /**
    * (#5999 · 2026-12-15) 쉬는 도우미의 창 — 대화 · 물음 · 말 읽기만 걷는다(끊긴 대화창을 보이지 않는다). **브라우저는 그대로 둔다**:
@@ -1737,7 +1759,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (noteReading) return;
     noteReading = true;
     try {
-      if (noteFeedSid !== sid) { noteFeedSid = sid; noteFeed = noteFeedEmpty(); }
+      if (noteFeedSid !== sid) { noteFeedSid = sid; noteFeed = noteFeedEmpty(); noteSeen = false; }
       const headers: Record<string, string> = {};
       const tok = localStorage.getItem(TOKEN_KEY); if (tok) headers.Authorization = 'Bearer ' + tok;
       const res = await fetch(apiUrl('/api/ui/terminal/sessions/' + encodeURIComponent(sid) + '/transcript?' + noteFeedQuery(noteFeed)), { headers, credentials: 'same-origin' });
@@ -1752,9 +1774,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const next = helperNoteOf(noteFeed.lines as Parameters<typeof helperNoteOf>[0],
         { sinceMs: RUN.sentAt ? RUN.sentAt - NOTE_SINCE_SLACK_MS : 0, quietMs: Date.now() - noteGrewAt });
       // 이전 앱을 건너뛴 직후, 같은 세션의 다음 지시가 기록되기 전까지는 지난 오류를 다시 띄우지 않는다.
-      if (next?.subscriptionError && next.at && next.at === RUN.previousError) return;
-      if (JSON.stringify(next) === JSON.stringify(note)) return;
+      if (next?.subscriptionError && next.at && next.at === RUN.previousError) { noteSeen = true; return; }
+      if (JSON.stringify(next) === JSON.stringify(note)) { noteSeen = true; return; }
       note = next;
+      noteSeen = true;
       paintTiles(); paintSheet(); paintQbar();
       void settleDeclined();
     } catch (_) { /* 비치명 — 다음 판에 다시 읽는다 */ }
@@ -1848,6 +1871,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           if (ans) { heardAnswer(ans); if (handoff === !!on) { paintTiles(); paintSheet(); paintQbar(); return; } }
           if (handoff === !!on) return;
           handoff = !!on;
+          if (on) handFor = RUN.sent;   // (#6509) 이 넘김의 답은 지금 맡긴 칸의 것이다
           if (!on) handEndAt = Date.now();   // 넘김이 방금 걷혔다 — [완료] 를 눌렀으면 화면이 곧 도우미를 깨운다(그 틈에는 닫지 않는다)
           paintTiles(); paintSheet(); paintQbar(); trackQuiet(); void syncClose();
         },
@@ -2027,7 +2051,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const asking = asks.length > 0;
     const waiting = waitingNow();
     //  (#6509) [못 해요] 를 받은 AI 가 다른 길을 찾는 중 — 사람 차례가 아니다(넘김 · 물음이 다시 서면 그쪽이 먼저 말한다).
-    const dec = !dir && !lg && !rest && !handoff && !asking ? declinedNow() : null;
+    const dec = !dir && !lg && !rest && !handoff && !asking && !waiting ? declinedNow() : null;
     const rejected = waiting && note?.subscriptionError;
     const retry = codexRetryLabel(it);
     const execution = RUN.sessionId && !dir && !lg && !RUN.approvalCheck && !booting ? drive?.execution?.(RUN.sessionId) : null;
@@ -2139,7 +2163,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         onclick: () => { if (RUN.approvalCheck === check) { check.failed = false; paint(); void advance(); } } })] : []),
       ...(manual ? [manual] : []),
       //  (#6509) AI 가 말로 턴을 끝내고 사람을 기다린다 — 그 앱이 막혔으면 사람이 여기서 한 번에 넘긴다(목록 아래 작은 [건너뛰기] 를 찾지 않아도).
-      ...(waiting && !rejected && !retry && it && helperApp(it) ? [el('button', { class: 'btn btn-sm cnh-now-retry cnh-now-skip', type: 'button',
+      ...(waiting && !rejected && !retry && !codeNow && it && helperApp(it) ? [el('button', { class: 'btn btn-sm cnh-now-retry cnh-now-skip', type: 'button',
         text: b.steps.some((x) => x.state === 'wait') ? HUB_COPY.skipNext : HUB_COPY.skip, onclick: () => { if (curItem() === it) skipCur(); } })] : []),
       ...(execution ? [el('p', { class: 'cnh-now-s', text: [execution.computer, aiLabel].join(' · ') })] : []),
       ...(retry ? [el('button', { class: 'btn btn-sm cnh-now-retry', type: 'button', text: RUN.resuming ? '코덱스를 열고 있어요' : retry,
@@ -2167,7 +2191,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (!d || (!d.url && !d.err)) say = HUB_COPY.coverOpen(it.label);
       else if (d.external) say = '기본 브라우저에서 로그인을 마쳐 주세요.';
       else if (d.back) say = HUB_COPY.coverCheck(it.label);
-    } else if (it && !handoff && !asks.length && declinedNow()) {
+    } else if (it && !handoff && !asks.length && declinedNow() && !waitingNow()) {
       //  (#6509) [못 해요] 뒤 — AI 가 화면을 비웠으면(로그인 화면을 닫았다) «여는 중» 이 아니라 지금 하는 일을 말한다.
       if (!webUrl || webUrl === 'about:blank') say = declinedNow()!.reason === 'later' ? HUB_COPY.coverSkip : HUB_COPY.coverDecl(it.label);
     } else if (it && !handoff && !asks.length && it.kind === 'app') {
@@ -2353,6 +2377,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (note?.subscriptionError && note.at) RUN.previousError = note.at;
     RUN.sent = it.key; RUN.sentAt = Date.now(); sending = true;
     note = null;   // 앞 앱의 말 · «기다려요» 를 새 앱 줄에 남기지 않는다(다음 읽기가 새 차례의 말을 채운다)
+    RUN.declined = null;   // (#6509) 새로 맡기는 말이다 — 앞 [못 해요] 는 그 말 전의 일이다
     if (inlineLoginStep(it)) {
       sending = false;
       for (const x of RUN.plan) picked.delete(x.key);
@@ -2439,10 +2464,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    */
   function heardAnswer(ans: HandAnswer): void {
     const c = curItem();
-    if (!c || RUN.sent !== c.key || !helperApp(c)) return;
+    //  그 넘김을 받았을 때 맡겨 둔 칸의 답만 — 사람이 그사이 [건너뛰기] 로 다음 칸으로 넘어갔으면 옛 칸의 띠에서 누른 답이다(새 칸에 붙이지 않는다).
+    if (!c || RUN.sent !== c.key || !helperApp(c) || handFor !== c.key) return;
     if (ans.done) { if (RUN.declined?.key === c.key) RUN.declined = null; return; }
     const reason = handoffReasonOf(ans.reason);
-    RUN.declined = { key: c.key, at: Date.now(), noteAt: note?.at ?? '', reason, why: handoffWhyText(reason, ans.note) };
+    RUN.declined = { key: c.key, at: Date.now(), noteAt: noteSeen ? (note?.at ?? '') : null, reason, why: handoffWhyText(reason, ans.note) };
   }
   /** (#6509) 도우미가 맡아 브라우저를 조작하는 칸인가 — 바로 연결 · AI 로그인 · 자료 정리 승인 칸이 아니다. */
   const helperApp = (c: PlanItem): boolean => c.way !== 'direct' && c.kind !== 'login' && c.kind !== 'seat';
@@ -2456,22 +2482,30 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let settling = false;
   async function settleDeclined(): Promise<void> {
     const d = declinedNow();
-    const ready = (): boolean => !!d && declinedNow() === d && !gone && !sending && !booting && !RUN.resuming && !handoff && asks.length === 0 && !help;
-    if (!d || !ready() || settling) return;
+    const sid = RUN.sessionId;
+    //  (#6498) 저장소를 고르는 칸(계정은 이미 연결됐다)이면 사람이 고르는 중이다 — 건너뛰지 않는다.
+    const ready = (): boolean => !!d && !!sid && declinedNow() === d && RUN.sessionId === sid && !gone && !sending && !booting && !RUN.resuming && !handoff && asks.length === 0 && !help && !codeWaiting();
+    if (!d || !sid || !ready() || settling) return;
     if (restNow()) { restDeclined(); return; }
-    const said = !!note && note.waiting && note.at !== d.noteAt;
-    const quiet = !said && !!RUN.sessionId && busyOf(RUN.sessionId) === false && Date.now() - d.at >= DECLINE_IDLE_MS;
+    //  누를 때 이 화면이 기록을 아직 못 읽었다 — 첫 읽기의 말이 «누르기 전의 말» 이다(그것으로 건너뛰지 않는다).
+    if (d.noteAt === null) { if (noteSeen) d.noteAt = note?.at ?? ''; return; }
+    //  AI 가 아직 일하는 중이면(세션 목록) 넘기지 않는다 — «말 뒤 조용함 15초» 는 턴 끝이 아니라 짐작이다(생각 · 긴 도구 입력 중일 수 있다).
+    const idle = (): boolean => busyOf(sid) !== true;
+    const fresh = !!note && note.at !== d.noteAt;   // 누른 뒤에 AI 가 새로 한 말이 있다
+    //  ① 새 말로 턴을 끝냈다 — 구독 오류 · 말로 물음이면 사람 차례다(declineHandsBack · 종전 창이 선다).
+    const said = fresh && note!.waiting && !declineHandsBack(d) && idle();
+    //  ② 말 없이 끝냈다 — 세션 목록이 쉬는 중이라 하고 누른 지 DECLINE_IDLE_MS 가 지났다.
+    const quiet = !fresh && busyOf(sid) === false && Date.now() - d.at >= DECLINE_IDLE_MS;
     if (!said && !quiet) return;
     //  물음을 걸고 턴을 끝냈을 수 있다 — 물음은 서버가 밀어 주지만 밀기가 끊기면 15초 주기로만 읽혀, 6초마다 읽는 «턴 끝» 보다 늦을 수 있다
     //   (시험 DH4 가 잡은 경합). 넘기기 직전에 그 세션의 열린 물음을 한 번 더 읽는다 — 있거나 못 읽었으면 넘기지 않는다(다음 판에 다시 본다).
-    const sid = RUN.sessionId as string;
     settling = true;
     let open: boolean | null = null;
     try { open = (await listAsks(sid)).some((a) => a.status === 'open'); } catch (_) { open = null; }
     finally { settling = false; }
     if (open === true) { refreshAsks(sid); return; }
-    if (open !== false || RUN.sessionId !== sid || !ready()) return;
-    RUN.why.set(d!.key, d!.why);
+    if (open !== false || !ready() || !idle()) return;
+    RUN.why.set(d.key, d.why);
     RUN.declined = null;
     skipCur();
   }
@@ -2735,6 +2769,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const cur = planLive() ? RUN.plan.find((i) => !RUN.done.has(i.key) && !RUN.skipped.has(i.key)) ?? null : null;
     // 거절된 지시를 다른 AI 에 맡길 때는 오류 문구를 지시에 섞지 않는다.
     const text = retryWith && cur ? planSay(cur) : connectSayResume(cur ? planSay(cur) : RUN.say, (RUN.said ?? note)?.text) + (extra ? ' ' + extra : '');
+    //  (#6509) 사람이 [이어서 하기] · [코덱스로 다시 시도] 를 눌렀다 — 앞 [못 해요] 로 새 도우미의 일을 건너뛰지 않는다(그 까닭을 실어 부를 때만 남긴다).
+    if (!extra) RUN.declined = null;
     const sent = RUN.sent;
     const attempt = RUN.resuming = new Set([afterResume]);
     const current = () => RUN.resuming === attempt && RUN.sessionId === old && RUN.sent === sent;
