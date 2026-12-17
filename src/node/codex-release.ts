@@ -63,7 +63,7 @@ function binary(root: string, p: Platform) {
 }
 
 async function probe(bin: string, version: string) {
-  const options = { timeout: 15_000, windowsHide: true };
+  const options = { timeout: 60_000, windowsHide: true };  // 첫 실행에 운영체제의 서명 검사 시간이 든다.
   const { stdout } = await exec(bin, ["--version"], options);
   if (stdout.trim() !== "codex-cli " + version) throw new Error("Codex version mismatch");
   // 라이블리 터미널은 공유 서버에 붙지 않아야 한다. 이 인자를 못 받는 판은 선택하지 않는다.
