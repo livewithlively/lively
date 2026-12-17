@@ -163,11 +163,30 @@ function looksLikeUrl(text: string, href: string): boolean {
   return !!t && (t === href || /^https?:\/\//i.test(t) || t.startsWith('#/'));
 }
 /** 이미 링크인 것 중 **우리 화면의 지식·자료 주소**를 이름으로 보이게 하고, 모든 링크에 우클릭 메뉴 표지를 단다. */
-export function relabelLinks(root: HTMLElement): void {
+export function relabelLinks(root: HTMLElement, hasSession = false): void {
   for (const a of Array.from(root.querySelectorAll('a[href]')) as HTMLAnchorElement[]) {
     if (a.hasAttribute('data-path') || a.hasAttribute('data-kn')) continue;
     a.setAttribute('data-ctx', 'chat-link');
     const href = a.getAttribute('href') || '';
+    //  #6464 마크다운 링크의 목적지가 **파일 경로**(`[보고서](/work/shared/project/12/a.docx)`)면 글 속 경로와 같은 길로 연다.
+    //   종전엔 그 경로가 이 게이트웨이의 주소로 읽혀 누르면 `/work/…`(꺾쇠가 남으면 `/ui/%3C/…`) 로 이동해 Cannot GET 이었다.
+    //   href 는 자료 보기(#/f)로 바꾼다 — 곁칸이 없는 화면·⌘클릭도 그 길로 간다. 세션 폴더 경로는 그 세션을 아는 화면에서만(linkifyPaths 와 같은 규칙).
+    //   `//호스트/…`(다른 사이트) · 쿼리·조각이 붙은 것(`/api/…?path=…`)은 주소다 — 경로로 읽지 않는다.
+    if (!href.startsWith('#') && !href.startsWith('//') && !/[?#]/.test(href)) {
+      let dec = href;
+      try { dec = decodeURI(href); } catch (_) { /* 깨진 % — 글자 그대로 */ }
+      const path = pathLinkTarget(dec) ? dec : href;
+      const t = pathLinkTarget(path);
+      if (t && (t.kind === 'project' || hasSession)) {
+        a.setAttribute('data-path', path);
+        a.classList.add('md-path');
+        const to = pathHref(t);
+        if (to) a.setAttribute('href', to); else { a.removeAttribute('href'); a.setAttribute('role', 'link'); a.tabIndex = 0; }
+        if (looksLikeUrl(a.textContent || '', href) || (a.textContent || '').trim() === path) a.textContent = fileNameOf(path);
+        a.title = path;
+        continue;
+      }
+    }
     //  `#/…` 는 **우리 화면(같은 폴더의 첫 페이지)** 의 주소다 — 지금 문서 이름(`index.html` 등)에 붙이면 우리 화면으로 안 읽힌다.
     const base = href.startsWith('#') ? location.origin + location.pathname.replace(/[^/]*$/, '') : location.href;
     let url = href;
@@ -200,7 +219,7 @@ export function relabelLinks(root: HTMLElement): void {
 
 /** 답 글 한 덩이에 링크를 단다(경로는 곧바로, 지식 이름은 확인 뒤). */
 export function linkifyChat(root: HTMLElement, hasSession: boolean): HTMLElement {
-  try { relabelLinks(root); } catch (_) { /* noop */ }
+  try { relabelLinks(root, hasSession); } catch (_) { /* noop */ }
   try { linkifyPaths(root, hasSession); } catch (_) { /* 링크는 편의다 — 글은 그대로 보인다 */ }
   void linkifyKnowledge(root).catch(() => { /* noop */ });
   return root;
