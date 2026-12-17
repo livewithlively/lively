@@ -16,6 +16,7 @@ import { pendingRevisionFor } from "../../v6/knowledge-revision-store.js";
 import type { SearchRouteDiag } from "../../v6/knowledge-search.js";
 import type { SimilarDiag } from "../../v6/knowledge-similar.js";
 import { logKnowledgeSearch } from "../../v6/knowledge-search-log-store.js";   // #5201 세션의 지식 찾기 기록
+import { latestQuery, type SqlExec } from "../../v6/latest-query.js";
 import { canSeeKnowledge, type Viewer } from "../../v6/visibility.js";
 import { contradictsWarning } from "../../v6/knowledge-links.js";
 import { openReviewHints } from "../../org/store/managers.js";
@@ -325,6 +326,12 @@ const knowledgeScreenSearchInput = {
   semantic: z.boolean().optional().describe("true 면 뜻으로도 찾는다(knowledge_search 와 같은 하이브리드) · 생략하면 글자만(knowledge_grep 과 같다)"),
 };
 type KnowledgeScreenSearchInput = z.infer<z.ZodObject<typeof knowledgeScreenSearchInput>>;
+/** ⌘K(plain) 는 글자마다 다시 묻고 앞 요청을 버린다 — 같은 사람의 앞선 검색·건수 문장을 DB 에서 끊는다. 다른 화면은 앞 요청을 버리지 않으므로 끊지 않는다.
+ *  워크스페이스는 latestQuery 가 가른다(구성원 id 만으로는 워크스페이스가 갈리지 않는다). */
+function screenSearchLane(input: KnowledgeScreenSearchInput, ctx?: CapabilityCtx): SqlExec | undefined {
+  if (input.plain !== true || input.semantic === true || !ctx?.actor) return undefined;
+  return latestQuery(`knowledge-screen:${input.mode === "count" ? "count" : "rows"}:${ctx.actor}`);
+}
 export const knowledgeScreenSearch: Capability = {
   name: "knowledge_screen_search",
   title: "지식 찾기(사람 화면)",
@@ -344,14 +351,15 @@ export const knowledgeScreenSearch: Capability = {
     //   (knowledge_search 의 forSession 과 같은 구분). 웹 화면은 둘 다 싣지 않는다. 권한 경계가 아니라 에이전트 잡음을 막는 울타리다 —
     //   검색 제외 문서는 같은 사람이 knowledge_list · knowledge_get 으로 이미 읽는다.
     if (user?.appId || ctx?.session) throw new HttpError(403, "knowledge_screen_search 는 사람 화면 전용입니다 — 에이전트는 knowledge_search · knowledge_grep 을 쓰세요.");
+    const exec = screenSearchLane(input, ctx);   // await 앞에서 — 도착 순서대로 차례를 받는다
     const viewer = ctx?.viewer ?? null;
     const opts = {
       injection: input.injection, provenance: input.provenance, plain: input.plain === true,
       categories: await categoryArg(input.category), includeUnsearchable: true,
     };
-    if (input.mode === "count") return { mode: "count", total: await countKnowledgeGrep(input.q, opts, viewer) };
+    if (input.mode === "count") return { mode: "count", total: await countKnowledgeGrep(input.q, { ...opts, exec }, viewer) };
     const find = input.semantic === true ? hybridSearchKnowledge : searchKnowledge;
-    return { mode: input.mode ?? "snippets", entries: await find(input.q, { ...opts, limit: input.limit, mode: input.mode, context: input.context }, viewer) };
+    return { mode: input.mode ?? "snippets", entries: await find(input.q, { ...opts, limit: input.limit, mode: input.mode, context: input.context, exec }, viewer) };
   },
 };
 

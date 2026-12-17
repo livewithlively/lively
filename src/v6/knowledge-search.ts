@@ -5,6 +5,7 @@
 import type { PoolClient } from "pg";
 import { itemsPool } from "../db/client.js";
 import { q, one, withTx } from "../db/client.js";
+import type { SqlExec } from "./latest-query.js";
 import { toVectorLiteral } from "./embedding-provider.js";
 import {
   type GrepPlan, parseGrep, parsePlainGrep, grepWhere, grepExec, grepSnippet, exactFirst, titleFirst,
@@ -145,7 +146,7 @@ const flagOf = (opts: { includeUnsearchable?: boolean }, r: { searchable?: boole
 
 // mode='count' — 본문/스니펫 없이 매치 총건수만(페이징·존재확인용).
 export async function countKnowledgeGrep(
-  qstr: string, opts: KnowledgeSearchFilter & { plain?: boolean } = {}, viewer?: Viewer,
+  qstr: string, opts: KnowledgeSearchFilter & { plain?: boolean; exec?: SqlExec } = {}, viewer?: Viewer,
 ): Promise<number> {
   const categories = await knowledgeCategoryRestriction(viewer, opts.categories);
   const { result } = await grepExec(qstr, async (plan) => {
@@ -153,7 +154,8 @@ export async function countKnowledgeGrep(
     const where = grepWhereSql(plan, { ...opts, categories }, params);
     // 건수도 뷰어 기준이어야 한다 — 본문을 안 줘도 "그 단어가 들어간 문서가 3건 있다"는 그 자체로 새는 정보다.
     const vis = await knowledgeVisWhere(viewer, params);
-    const rows = await q(itemsPool, `SELECT count(*)::int AS n FROM knowledge k WHERE ${where} AND ${vis}`, params);
+    const sql = `SELECT count(*)::int AS n FROM knowledge k WHERE ${where} AND ${vis}`;
+    const rows = opts.exec ? await opts.exec(sql, params) : await q(itemsPool, sql, params);
     return Number(rows[0]?.n ?? 0);
   }, { plain: opts.plain });
   return result;
@@ -161,7 +163,7 @@ export async function countKnowledgeGrep(
 
 export async function searchKnowledge(
   qstr: string,
-  opts: KnowledgeSearchFilter & { limit?: number; mode?: KnowledgeGrepMode; context?: number; plain?: boolean } = {},
+  opts: KnowledgeSearchFilter & { limit?: number; mode?: KnowledgeGrepMode; context?: number; plain?: boolean; exec?: SqlExec } = {},
   viewer?: Viewer,
   diag?: SearchRouteDiag,
 ): Promise<KnowledgeSearchRow[]> {
@@ -183,7 +185,7 @@ export async function searchKnowledge(
     params.push(Math.min(opts.limit ?? 20, 100));
     const sql = `${bm ? `WITH ${bm} ` : ""}SELECT ${sel} FROM knowledge k ${bm ? "LEFT JOIN bm ON bm.name = k.name " : ""}WHERE ${where} AND ${vis}
        ORDER BY ${first}${tf}${keptFirst(opts)}${bm ? "bm.score DESC NULLS LAST, " : ""}k.updated_at DESC LIMIT $${params.length}`;
-    return bm ? withoutNestloop((c) => q(c, sql, params)) : q(itemsPool, sql, params);
+    return bm ? withoutNestloop((c) => q(c, sql, params)) : opts.exec ? opts.exec(sql, params) : q(itemsPool, sql, params);
   }, { plain: opts.plain });
   const { result: rows, plan } = await find(terms).catch((e) => {
     if (!terms) throw e;
