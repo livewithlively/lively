@@ -1216,6 +1216,22 @@ async function PAGE_MAIN() {
     const r = { failed, rows: kRows(), starts: kStarts(D) };
     srv = base(); return r;
   });
+  //  E16 — 깃허브 칸을 건너뛰었는데 계정이 이어졌다(#6498 의 코드 칸) → «완료» 로 올리되 [나중에 고르기] 로 친다 — 끝 칸에 [깃허브 저장소 선택] 이 남는다
+  await step("skp11", async () => {
+    const D = mkDriveP();
+    srv = { ...base(), apps: [APP("github", "깃허브", "connect"), APP("notion", "노션", "connect")], githubCollection: { me_connected: true, enabled: false, scope: {} }, personalRepo: true };
+    await mount("normal", { drive: D, admin: true });
+    await press(tile("code:github")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    await press(q('.cnh-plan-i[data-key="code:github"] .cnh-plan-skip'), 400);
+    const skipped = kRows();
+    srv.apps = [APP("github", "깃허브", "set_scope"), APP("notion", "노션", "connect")];
+    window.dispatchEvent(new Event("focus")); await sleep(500);
+    const promoted = { rows: kRows(), picker: !!document.querySelector(".rc-picker:not(.closing)") };
+    srv.apps = [APP("github", "깃허브", "set_scope"), APP("notion", "노션", "collecting")];
+    window.dispatchEvent(new Event("focus")); await sleep(600);
+    const end = { rows: kRows(), endT: q(".cnh-plan-end-t")?.textContent ?? null, repoBtn: qa(".cnh-plan-end .cnh-plan-fin").map((y) => y.textContent) };
+    srv = base(); return { skipped, promoted, end };
+  });
   //  E12 — 마지막 AI 칸(노션)을 건너뛴다 → 더 맡기는 말이 없다
   await step("skp7", async () => {
     const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
@@ -2972,6 +2988,14 @@ t("SP10 맡기다 실패한 앱(도우미가 못 받음)을 건너뛰면 다음 
   assert.equal(r.rows[1], "app:notion:skip");
   assert.equal(r.starts.length, 3);
   assert.equal(r.starts[2], FIGMA, "★ 도우미가 받지 못한 앱을 «하던 중이면 멈춰» 라고 알렸다");
+});
+t("SP11 ★ 건너뛴 깃허브 칸의 계정이 이어지면 «완료» · 저장소는 나중에 고르는 것으로 — 끝 칸에 [깃허브 저장소 선택] (#6505 × #6498)", () => {
+  const r = got("skp11");
+  assert.equal(r.skipped[0], "code:github:skip", "장면이 사양과 다르다 — 깃허브를 건너뛰지 못했다: " + r.skipped.join(","));
+  assert.equal(r.promoted.rows[0], "code:github:done", "★ 계정이 이어졌는데 «건너뜀» 으로 남았다");
+  assert.equal(r.promoted.picker, false, "건너뛴 칸인데 저장소 고르는 창을 띄웠다(지금 차례는 노션이다)");
+  assert.deepEqual(r.end.rows, ["code:github:done", "app:notion:done"]);
+  assert.ok(r.end.repoBtn.includes("깃허브 저장소 선택"), "★ 저장소를 고르지 않았는데 끝 칸에 [깃허브 저장소 선택] 이 없다: " + JSON.stringify(r.end));
 });
 t("SP7 마지막 AI 칸을 건너뛰면 더 맡기는 말이 없다 (#6505)", () => {
   const r = got("skp7");

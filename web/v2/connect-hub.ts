@@ -808,6 +808,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     for (const it of RUN.plan) {
       if (RUN.done.has(it.key) || !RUN.skipped.has(it.key) || !skippedDone(it, tiles, hl)) continue;
       RUN.skipped.delete(it.key); RUN.later.delete(it.key); RUN.done.add(it.key);
+      //  (#6498) 코드 저장소 칸은 저장소를 고르기 전에는 끝이 아니다 — 건너뛴 채 계정만 이어졌으면 [나중에 고르기] 로 친다(끝 칸에 [저장소 선택] 이 남는다).
+      if (isCodeKey(it.key) && !RUN.codePicked.has(it.key)) { RUN.codeLater.add(it.key); RUN.codeWait.delete(it.key); }
       if (RUN.noteOf?.key === it.key) RUN.note = runNotice(it, false, RUN.noteOf.next);
       toast(it.label + HUB_COPY.connected);
       moved = true;
