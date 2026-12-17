@@ -29,7 +29,7 @@
 //  N. 평상시 AI 접기 (N1 일부 연결 → 접는다  N2 ★ 0개 연결 → 접지 않는다  N3 전부 연결 · 빈 목록 → 접을 것 없음)
 //  A. 앱 줄의 재료 (A1–A4)   F. 처음 설정을 끝낼 때 보낼 것
 //  ── 2026-12-09 원준(고르기 · 차례 · 연결됨이 앞선다) ──
-//  CA  깃허브 · 깃랩은 코드 저장소에만 (CA1 앱 상태가 있으면 코드 줄이 앱 줄 · 외부 앱에서 빠짐  CA2 등록 저장소 → 연결됨  CA3 ★ 저장소 못 읽음  CA4 주소)
+//  CA  깃허브 · 깃랩은 코드 저장소에만 (CA1 앱 상태가 있으면 코드 줄이 앱 줄 · 외부 앱에서 빠짐  CA2 저장소 등록과 개인 연결 분리  CA3 ★ 저장소 못 읽음  CA4 주소)
 //  LK  연결이 끝났나(appLinked) — LK1 이어진 길 · LK2 끝이 아닌 길 · LK3 ★ 못 읽음  LK4 ★ 슬랙 set_scope(half) → 끝 · 얼굴 없음(실서비스 버그)
 //  PK  고를 수 있나 (PK1 연결 전 앱 · PK2 ★ 연결됨 · 준비 필요 · 못 읽음 · 데이터 줄은 아님)
 //  ST  자료 정리 승인을 둘까 (ST1 필요 · 클로드 로그인 · 승인 없음 → Claude  ST2 ★ 승인 있음 · 필요 없음 · 모름 → 없음  ST3 승인 못 하는 AI 만 → 없음)
@@ -234,7 +234,7 @@ t("H7 ★ 같은 모양 — AI 계정 · 외부 앱 · 코드 저장소 · 데�
 });
 t("C 연결된 수 — 연결됨(on)만 센다. 코드 저장소와 데이터베이스는 한 수(data)다", () => {
   const g = need().hubTiles(IN({ ai: AI, apps: APPS, repos: REPOS, dbs: [DB("mysql", null)], canDb: true }));
-  assert.deepEqual(need().hubCounts(g), { ai: 1, apps: 2, data: 4 }, "깃허브 줄은 저장소가 있어 연결됨 — data 로 센다");
+  assert.deepEqual(need().hubCounts(g), { ai: 1, apps: 2, data: 3 }, "워크스페이스에 저장소만 있으면 개인 계정이 연결된 수에 넣지 않는다");
   assert.deepEqual(need().hubCounts(need().hubTiles(IN({ ai: null, apps: null, repos: null, dbs: null, canDb: true }))), { ai: 0, apps: 0, data: 0 });
 });
 
@@ -485,12 +485,18 @@ t("CA1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 앱 상태�
   assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true, onboarding: true }), "detail", "처음 설정의 다른 Git 서버는 등록 줄 그대로");
   assert.equal(need().pickable(g.code[0]), true); assert.equal(need().pickable(g.code[2]), false);
 });
-t("CA2 깃허브 줄 — 등록된 저장소가 있으면 연결됨(아랫줄에 저장소 수) · 앱만 연결돼도 연결됨", () => {
+t("CA2 깃허브 줄 — 등록된 저장소가 있어도 개인 연결 상태를 유지함 · 앱만 연결돼도 연결됨", () => {
   const a = need().hubTiles(IN({ apps: [GH("off", "아직 연결 전", false)], repos: REPOS })).code[0];
-  assert.deepEqual([a.tone, a.linked, a.word], ["on", true, "저장소 1개"]);
-  assert.deepEqual(need().tileFace(a, { run: null, picked: false }), { state: "ok", mark: "ok", sub: "저장소 1개", act: "" });
+  assert.deepEqual([a.tone, a.linked, a.word], ["off", false, "아직 연결 전 · 등록 1개"]);
+  assert.equal(need().pickable(a), true);
   const b = need().hubTiles(IN({ apps: [GH("half", "연결됨 — 무엇을 모을지만 정하면 돼요", true)], repos: [] })).code[0];
   assert.deepEqual([b.tone, b.linked, need().pickable(b)], ["half", true, false]);
+});
+t("깃허브 앱은 저장소를 고르기 전까지 자동으로 수집하지 않는다", () => {
+  const tile = need().hubTiles(IN({ apps: [{ ...GH("off", "연결 전", false), direct: true }], repos: REPOS })).code[0];
+  const [item] = need().runPlan(null, [tile]);
+  assert.equal(item.way, "direct");
+  assert.deepEqual(need().directStartOf(item), { app: "github", path: "/api/ui/org/github/connect", body: { choose_repos: true } });
 });
 t("CA3 ★ 저장소를 못 읽어도 깃허브 · 깃랩 앱 줄은 선다 — 못 읽음 줄 하나가 뒤에", () => {
   const g = need().hubTiles(IN({ apps: [GH("off", "x", false)], repos: null }));

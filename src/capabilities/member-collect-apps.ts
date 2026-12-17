@@ -3,6 +3,7 @@
 import { makeMemberTokenCollect } from "./member-collect.js";
 import { FIGMA_TOKEN_KIND } from "../org/credentials/figma-token-source.js";
 import { CLICKUP_TOKEN_KIND, ZOTERO_TOKEN_KIND } from "../org/credentials/plain-token-source.js";
+import { permits } from "../auth/permissions.js";
 import { GITHUB_TOKEN_KIND } from "../org/credentials/github-token-source.js";
 import { GITLAB_TOKEN_KIND, pickGitlabSlot } from "../org/credentials/gitlab-token-source.js";
 import { listMemberSecretsPublic, memberOwner, getMemberSecret } from "../org/credentials/member-secret-store.js";
@@ -245,7 +246,12 @@ const orgCollectScopeOptions: Capability = {
     const i = input as { system?: unknown; team_id?: unknown };
     const system = String(i?.system ?? "").toLowerCase();
     if (!scopeOptionsSupported(system)) throw new HttpError(404, `'${system}' 은 범위 목록 조회를 지원하지 않습니다`);
-    return collectScopeOptions(system, user.userId, typeof i?.team_id === "string" ? i.team_id : undefined);
+    const options = await collectScopeOptions(system, user.userId, typeof i?.team_id === "string" ? i.team_id : undefined);
+    if (system === "github" || system === "gitlab") {
+      return { ...options, can_collect: permits(user, "memory", { perm: "pipeline", level: "write" }),
+        can_register: permits(user, "context", { perm: "code", level: "write" }) };
+    }
+    return options;
   },
 };
 
