@@ -1109,6 +1109,87 @@ async function PAGE_MAIN() {
     const r = { plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), calls: (srv.authzCalls || []).map((x) => x.app), pages: D.page.map((x) => x.url) };
     srv = base(); return r;
   });
+  //  (#6505 · 2026-12-17 상민 «건너뛰기 누른 적 없어 · 피그마 연결 지가 알아서 하다가 끝나니까 갑자기 건너뛰기로 보인거임» ·
+  //   «건너뛰기 누르면 어차피 다음 거 연결 진행하라고 프롬프트 가지 않음?? 그 앞에 유저가 건너뛰기를 눌렀습니다 정도 붙이든가»)
+  const kRows = () => qa(".cnh-plan-i").map((i) => i.dataset.key + ":" + i.dataset.state);
+  const kNote = () => q(".cnh-plan-note")?.textContent ?? null;
+  const kStarts = (D) => D.start.map((x) => x.text);
+  //  E6 · E2 — 맡긴 앱(슬랙)을 건너뛰면 다음 말(노션)에 머리 · 연결 전이면 다시 읽어도 건너뜀 · 노션이 끝나 다음 말(피그마)엔 머리가 다시 붙지 않는다
+  await step("skp1", async () => {
+    const D = mkDrive(); srv = base(); srv.apps = [...srv.apps, APP("figma", "피그마", "connect")]; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(tile("app:figma")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    await press(q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip'), 300);
+    const skipped = { rows: kRows(), note: kNote(), starts: kStarts(D) };
+    window.dispatchEvent(new Event("focus")); await sleep(500);
+    const still = { rows: kRows() };
+    collecting("notion"); window.dispatchEvent(new Event("focus")); await sleep(500);
+    const next = { rows: kRows(), starts: kStarts(D) };
+    srv = base(); return { skipped, still, next };
+  });
+  //  E1 — 건너뛴 슬랙을 도우미가 마저 연결했다 → 슬랙 줄 «완료» · 넘어갈 때의 한 줄도 «연결 끝» · 알림
+  await step("skp2", async () => {
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    await press(q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip'), 300);
+    const before = { rows: kRows(), note: kNote() };
+    document.getElementById("toasts").replaceChildren();
+    collecting("slack"); window.dispatchEvent(new Event("focus")); await sleep(500);
+    const after = { rows: kRows(), note: kNote(), toast: toasts(), starts: kStarts(D) };
+    srv = base(); return { before, after };
+  });
+  //  E7 — 맡긴 적 없는 칸(바로 연결 슬랙)을 건너뛰면 다음 말(피그마)엔 머리가 없다
+  await step("skp3", async () => {
+    const D = mkDriveP(); srv = base(); srv.apps = [...srv.apps, APP("figma", "피그마", "connect")]; await mount("normal", { drive: D });
+    await press(tile("app:figma")); await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const first = kRows();
+    await press(q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip'), 400);
+    const r = { first, rows: kRows(), starts: kStarts(D) };
+    srv = base(); return r;
+  });
+  //  E9 — 슬랙 단추를 잡아 둔 채 슬랙을 건너뛰고, 한참(0.7초) 뒤 그 옛 단추를 또 누른다 → 노션은 그대로 지금 칸
+  await step("skp4", async () => {
+    const D = mkDrive(); srv = base(); srv.apps = [...srv.apps, APP("figma", "피그마", "connect")]; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(tile("app:figma")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    const old = q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip');
+    await press(old, 700);
+    const mid = { rows: kRows(), n: D.start.length };
+    old.click(); await sleep(300);
+    const r = { mid, rows: kRows(), n: D.start.length };
+    srv = base(); return r;
+  });
+  //  E10 — 건너뛴 뒤 599ms 의 누름은 받지 않고(경계 안) · 600ms 의 누름은 받는다(경계). 화면의 시계(Date.now)를 장면이 쥔다 — 타이머가 늦게 깨도 경계가 정확하다.
+  await step("skp5", async () => {
+    const D = mkDrive(); srv = base(); srv.apps = [...srv.apps, APP("figma", "피그마", "connect")]; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(tile("app:figma")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    const realNow = Date.now; let clock = realNow(); Date.now = () => clock;
+    try {
+      q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip').click(); await sleep(150);
+      clock += 599; const btn599 = q('.cnh-plan-i[data-key="app:notion"] .cnh-plan-skip'); btn599?.click(); await sleep(150);
+      const inside = { btn: !!btn599, rows: kRows(), n: D.start.length };
+      clock += 1; const btn600 = q('.cnh-plan-i[data-key="app:notion"] .cnh-plan-skip'); btn600?.click(); await sleep(300);
+      return { inside, btn600: !!btn600, rows: kRows(), starts: kStarts(D) };
+    } finally { Date.now = realNow; srv = base(); }
+  });
+  //  E11 — 첫 말(슬랙)을 넣는 데 1.5초 걸린다 · 그사이 슬랙을 건너뛴다 → 곧바로 «건너뜀» · 넣기가 끝나면 8초 틱 전에 노션을 맡긴다(머리 포함)
+  await step("skp6", async () => {
+    const D = mkDrive(); D.delay = 1500; srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 200);
+    await press(q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip'), 100);
+    const now = { rows: kRows(), n: D.start.length };
+    D.delay = 20; await sleep(1500);
+    const r = { now, rows: kRows(), starts: kStarts(D) };
+    srv = base(); return r;
+  });
+  //  E12 — 마지막 AI 칸(노션)을 건너뛴다 → 더 맡기는 말이 없다
+  await step("skp7", async () => {
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    collecting("slack"); window.dispatchEvent(new Event("focus")); await sleep(500);
+    const mid = { rows: kRows(), n: D.start.length };
+    await press(q('.cnh-plan-i[data-key="app:notion"] .cnh-plan-skip'), 400);
+    const r = { mid, rows: kRows(), n: D.start.length };
+    srv = base(); return r;
+  });
   await step("s20", async () => {
     //  허용을 마치고 돌아왔는데 서버가 한참 «연결됨» 이라 하지 않는다 — «확인 중» 에 가두지 않고 까닭과 [다시 열기].
     const D = mkDriveP(); srv = base(); await mount("normal", { drive: D });
@@ -2767,6 +2848,73 @@ t("S19 주소를 기다리는 사이 건너뛰면 답이 오는 대로 다음 �
   assert.deepEqual(r.plan, ["app:slack:skip", "app:notion:turn"]);
   assert.deepEqual(r.calls, ["slack", "notion"], "건너뛴 뒤 다음 앱을 시작하지 않았다(8초 틱을 기다린다)");
   assert.deepEqual(r.pages, ["https://notion.example.invalid/authorize?state=x"], "건너뛴 앱의 허용 화면을 열었다");
+});
+//  (#6505) 기대값 — 사양(spec)의 머리: «사용자가 [건너뛰기]를 눌렀어» 로 시작하고 · 건너뛴 앱 이름이 들고 · 다음 앱의 지시가 그대로 뒤에 온다.
+const FIGMA = "라이블리 liv-connect 스킬로 피그마 연결해 줘." + HOW;
+const SKIP_LEAD = "사용자가 [건너뛰기]를 눌렀어";
+const skipHead = (text, skippedName, next) => {
+  assert.ok(text.startsWith(SKIP_LEAD), `★ 건너뛴 다음 지시가 «${SKIP_LEAD}» 로 시작하지 않는다: ${text.slice(0, 80)}`);
+  assert.ok(text.slice(0, text.length - next.length).includes(skippedName), `머리에 건너뛴 앱(${skippedName})이 없다: ${text.slice(0, 80)}`);
+  assert.ok(text.endsWith(next), `머리 뒤에 다음 앱의 지시가 그대로 오지 않는다: ${text}`);
+};
+t("SP1 ★ 맡긴 앱을 건너뛰면 다음 말 앞에 «사용자가 [건너뛰기]를 눌렀어» — 한 번만 · 연결 전이면 다시 읽어도 건너뜀(#6505)", () => {
+  const r = got("skp1");
+  assert.equal(r.skipped.rows[0], "app:slack:skip");
+  assert.match(r.skipped.rows[1], /^app:notion:(doing|turn)$/);
+  assert.equal(r.skipped.starts.length, 2, "건너뛴 뒤 다음 앱을 맡기지 않았다");
+  assert.equal(r.skipped.starts[0], SLACK);
+  skipHead(r.skipped.starts[1], "슬랙", NOTION);
+  assert.ok(r.skipped.note.includes("슬랙 건너뜀"), `넘어갈 때의 한 줄: ${r.skipped.note}`);
+  assert.equal(r.still.rows[0], "app:slack:skip", "연결되지 않았는데 «완료» 가 됐다");
+  assert.equal(r.next.starts.length, 3, "노션이 끝났는데 피그마를 맡기지 않았다");
+  assert.equal(r.next.starts[2], FIGMA, "★ 이미 알린 건너뜀을 다음 말에 또 붙였다");
+  assert.deepEqual(r.next.rows.slice(0, 2), ["app:slack:skip", "app:notion:done"]);
+});
+t("SP2 ★ 건너뛴 앱을 도우미가 마저 연결하면 그 줄은 «완료» · 넘어갈 때의 한 줄도 «연결 끝» (#6505 피그마 실측)", () => {
+  const r = got("skp2");
+  assert.equal(r.before.rows[0], "app:slack:skip");
+  assert.ok(r.before.note.includes("슬랙 건너뜀"));
+  assert.equal(r.after.rows[0], "app:slack:done", "★ 연결됐는데 차례에는 «건너뜀» 으로 남았다");
+  assert.equal(r.after.note, "슬랙 연결 끝 · 다음은 노션", "★ 연결됐는데 한 줄은 아직 «건너뜀» 이라 한다");
+  assert.ok(r.after.toast.includes("슬랙 연결됨"), `알림: ${r.after.toast}`);
+  assert.equal(r.after.starts.length, 2, "«완료» 로 올리면서 도우미에게 말을 더 넣었다");
+});
+t("SP3 맡긴 적 없는 칸(바로 연결)을 건너뛴 뒤의 말에는 머리가 없다 (#6505)", () => {
+  const r = got("skp3");
+  assert.match(r.first[0], /^app:slack:/, "바로 연결 칸이 맨 앞이 아니다 — 장면이 사양과 다르다");
+  assert.equal(r.rows[0], "app:slack:skip");
+  assert.deepEqual(r.starts, [FIGMA], "도우미가 모르는 앱을 건너뛰었다고 알렸다");
+});
+t("SP4 ★ [건너뛰기] 는 그 단추가 붙은 줄만 — 이미 넘어간 줄의 옛 단추를 또 눌러도 다음 앱을 건너뛰지 않는다 (#6505)", () => {
+  const r = got("skp4");
+  assert.equal(r.mid.rows[0], "app:slack:skip"); assert.match(r.mid.rows[1], /^app:notion:(doing|turn)$/); assert.equal(r.mid.n, 2);
+  assert.match(r.rows[1], /^app:notion:(doing|turn)$/, "★ 옛 슬랙 단추가 노션을 건너뛰었다");
+  assert.equal(r.n, 2, "옛 단추가 다음 앱(피그마)을 맡겼다");
+});
+t("SP5 ★ 건너뛴 뒤 600ms 안의 누름은 받지 않는다 — 599ms 무시 · 600ms 받음(경계) (#6505)", () => {
+  const r = got("skp5");
+  assert.equal(r.inside.btn, true, "장면이 사양과 다르다 — 599ms 에 노션의 [건너뛰기] 가 없었다(누름이 아무것도 안 눌렀다)");
+  assert.ok(r.inside.n >= 2, "장면이 사양과 다르다 — 노션을 맡기지 않았다");
+  assert.match(r.inside.rows[1], /^app:notion:(doing|turn)$/, "★ 건너뛴 직후(599ms)의 누름이 다음 앱까지 건너뛰었다");
+  assert.equal(r.inside.n, 2, "★ 599ms 의 누름이 다음 앱(피그마)을 맡겼다");
+  assert.equal(r.btn600, true, "600ms 에 노션의 [건너뛰기] 가 없었다");
+  assert.equal(r.rows[1], "app:notion:skip", "600ms 가 지났는데 [건너뛰기] 가 듣지 않는다(경계)");
+  assert.equal(r.starts.length, 3);
+  skipHead(r.starts[2], "노션", FIGMA);
+});
+t("SP6 ★ 말을 넣는 중에 건너뛰면 곧바로 «건너뜀» · 넣기가 끝나면 8초를 기다리지 않고 다음 앱(머리 포함) (#6505)", () => {
+  const r = got("skp6");
+  assert.equal(r.now.n, 1, "장면이 사양과 다르다 — 첫 말을 넣는 중이어야 한다");
+  assert.equal(r.now.rows[0], "app:slack:skip", "★ 눌렀는데 줄이 그대로다(또 누르게 된다)");
+  assert.equal(r.starts.length, 2, "★ 넣기가 끝났는데 다음 앱을 맡기지 않았다(8초 틱을 기다린다)");
+  skipHead(r.starts[1], "슬랙", NOTION);
+  assert.deepEqual(r.rows, ["app:slack:skip", "app:notion:doing"]);
+});
+t("SP7 마지막 AI 칸을 건너뛰면 더 맡기는 말이 없다 (#6505)", () => {
+  const r = got("skp7");
+  assert.deepEqual(r.mid.rows, ["app:slack:done", "app:notion:doing"]); assert.equal(r.mid.n, 2);
+  assert.deepEqual(r.rows, ["app:slack:done", "app:notion:skip"]);
+  assert.equal(r.n, 2, "건너뛸 다음 칸이 없는데 도우미에게 말을 넣었다");
 });
 t("S20 ★ 돌아왔는데 한참 연결이 확인되지 않는다 — «확인 중» 에 가두지 않고 까닭과 [다시 열기]", () => {
   const r = got("s20");
