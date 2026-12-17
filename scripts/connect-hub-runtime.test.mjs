@@ -1302,7 +1302,10 @@ async function PAGE_MAIN() {
     const closed = { plan: qa(".cnh-plan-i").map((y) => y.dataset.key + ":" + y.dataset.state), pick: vis(".cnh-code-pick"), fin: !!q(".cnh-plan-end") };
     if (q(".cnh-code-later")) await press(q(".cnh-code-later"), 600);
     const done = { plan: qa(".cnh-plan-i").map((y) => y.dataset.key + ":" + y.dataset.state), endT: q(".cnh-plan-end-t")?.textContent ?? null,
-      repoBtn: qa(".cnh-plan-end .cnh-plan-fin").map((y) => y.textContent) };
+      repoBtn: qa(".cnh-plan-end .cnh-plan-fin").map((y) => y.textContent),
+      //  (#6498) 끝 칸 단추 — 붙지 않는다(사이 간격) · [닫기] 는 주 단추가 아니다
+      gaps: qa(".cnh-plan-end .cnh-plan-fin").map((y) => y.getBoundingClientRect()).slice(1).map((r, i, arr) => r.top - qa(".cnh-plan-end .cnh-plan-fin")[i].getBoundingClientRect().bottom),
+      closePrimary: qa(".cnh-plan-end .cnh-plan-fin").find((y) => y.textContent === HUB.HUB_COPY.close)?.classList.contains("btn-primary") ?? null };
     srv = base(); return { closed, done };
   });
   await step("s3", async () => {
@@ -3047,6 +3050,8 @@ t("CP2 [나중에 고르기] — 창을 그냥 닫으면 멈춘 채로 남고, �
   assert.deepEqual(r.done.plan, ["code:github:done"]);
   assert.match(r.done.endT || "", /계정 연결을 마쳤어요/);
   assert.ok(r.done.repoBtn.includes("깃허브 저장소 선택"), "나중에 고른다고 했는데 끝 칸에 [깃허브 저장소 선택] 이 없다");
+  assert.ok(r.done.gaps.length >= 1 && r.done.gaps.every((g) => g >= 6), `★ 끝 칸 단추가 붙어 한 덩어리로 보인다(간격 ${JSON.stringify(r.done.gaps)})`);
+  assert.equal(r.done.closePrimary, false, "저장소를 고를 차례인데 [닫기] 가 같은 주 단추로 섰다");
 });
 t("깃허브 구독 거절 직후 위치와 재시도 표시 · 두 번 눌러도 새 세션 한 번", () => {
   const r = got("github-retry");
