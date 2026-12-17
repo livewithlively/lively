@@ -22,6 +22,8 @@ import { SLACK_BOT_KIND, buildSlackAppManifest, slackAppCreateUrl, slackManifest
 import { getOrgProfile } from "../org/store.js";
 import { completeSlackInstall, slackAppReady } from "../org/credentials/oauth-broker.js";
 import { COLLECT_INTERVALS, normalizeInterval } from "./member-collect.js";
+import { pruneUntouchedShells } from "../org/collector-shells.js";
+import { logger } from "../log.js";
 
 export const SEARCH_INSTANCE = "lively-search";
 export const BOT_INSTANCE = "lively-bot";
@@ -166,7 +168,13 @@ const orgSlackCollectSet: Capability = {
         changed.push(BOT_INSTANCE);
       }
     }
-    return { ok: true, enabled: true, changed, distiller, state: await slackCollectState(actor) };
+    //  (#6533) 프로비저너가 심어 둔 «토큰 붙여넣기» 빈 칸은 이제 할 일이 없다 — 남으면 수집기 설정이 «토큰을 넣어 주세요» 로 서서
+    //   가져오기 화면(«모으는 중»)과 말이 갈린다. 가져오기 연결보다 먼저 생긴, 손대지 않은 칸만 지운다(org/collector-shells.ts).
+    //   정리 실패가 켜기를 되돌리지 않는다 — 남은 칸은 요청 정비(collector-shell-prune)가 다시 줍는다.
+    const pruned = await pruneUntouchedShells({ presetKey: "slack", actor, source })
+      .then((r) => r.removed.map((x) => x.id))
+      .catch((err) => { logger.warn({ err }, "슬랙 빈 수집기 칸 정리 실패(비치명 — 요청 정비가 다시 줍는다)"); return [] as number[]; });
+    return { ok: true, enabled: true, changed, distiller, pruned_shells: pruned, state: await slackCollectState(actor) };
   },
 };
 
