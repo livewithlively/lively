@@ -397,7 +397,18 @@
 /* 오른쪽 — AI 가 조작하는 브라우저. 내 차례면 주황 테두리. */
 .cnh-web-frame { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 18px; border: 1px solid var(--line-net-2); border-radius: 14px; background: var(--surface); box-shadow: 0 10px 30px rgba(18, 24, 38, .06); overflow: hidden; }
 .cnh-web-bar { display: flex; align-items: center; justify-content: flex-end; height: 34px; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg-tint); }
-.cnh-web-tag { padding: 2px 8px; border-radius: 6px; background: var(--bg-punch); color: var(--blue); font-size: 11px; font-weight: 800; }
+.cnh-tabs, .cnh-tabs-list, .cnh-tab { display: flex; align-items: center; min-width: 0; gap: 4px; }
+.cnh-tabs { flex: 1; margin-right: 8px; }
+.cnh-tabs-list { overflow-x: auto; scrollbar-width: none; }
+.cnh-tab { flex: none; max-width: 160px; border-radius: 8px; color: var(--ink-sub); }
+.cnh-tab:has([aria-pressed="true"]) { background: var(--surface); color: var(--blue); box-shadow: inset 0 0 0 1px var(--line-net); }
+.cnh-tabs button { height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.cnh-tabs button:hover { background: var(--bg-punch); color: var(--blue); }
+.cnh-tabs button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.cnh-tab-pick { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cnh-tabs .cnh-tab-close { flex: none; width: 28px; padding: 0; font-size: 16px; }
+.cnh-tabs .cnh-tab-add { flex: none; color: var(--ink-sub); }
+.cnh-web-tag { flex: none; padding: 2px 8px; border-radius: 6px; background: var(--bg-punch); color: var(--blue); font-size: 11px; font-weight: 800; }
 .cnh-web-tag[data-who="me"] { background: var(--turn); color: var(--on-fill); }
 .cnh-web-glow { position: absolute; inset: 34px 0 0; pointer-events: none; }
 .cnh-sheet[data-who="me"] .cnh-web-glow { box-shadow: none; }   /* 옛 주황 안쪽 테두리는 걷었다 — 틀 바깥의 빨강 고리가 대신한다 */
@@ -406,7 +417,8 @@
 @keyframes cnh-me-ring { 0%, 100% { box-shadow: 0 0 0 2px var(--turn), 0 0 0 6px rgba(var(--turn-rgb), .14); } 50% { box-shadow: 0 0 0 2px var(--turn), 0 0 0 12px rgba(var(--turn-rgb), .06); } }
 @keyframes cnh-me-dot { 0% { box-shadow: 0 0 0 0 rgba(var(--turn-rgb), .5); } 100% { box-shadow: 0 0 0 8px rgba(var(--turn-rgb), 0); } }
 /* 덮는 판 — 앞 앱의 끝 화면 · 빈 탭 대신. 덮는 동안 페이지 자리를 숨겨 층이 페이지를 뒤로 보낸다(browser-tabs anchorShown). */
-.cnh-web-frame[data-cover="true"] .pn-webstage { visibility: hidden; }
+.cnh-web-frame[data-cover="true"]:not(:has(.cnh-tabs-list [aria-pressed="true"])) .pn-webstage { visibility: hidden; }
+.cnh-web-frame:has(.cnh-tabs-list [aria-pressed="true"]) .cnh-web-cover { display: none; }
 .cnh-web-cover { position: absolute; inset: 34px 0 0; z-index: 8; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: var(--surface); text-align: center; }
 .cnh-web-cover[hidden] { display: none; }
 .cnh-cover-ic { width: 34px; height: 34px; margin-bottom: 6px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--blue-fill) 18%, transparent); border-top-color: var(--blue-fill); animation: cnh-spin .9s linear infinite; }
