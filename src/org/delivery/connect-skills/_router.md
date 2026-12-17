@@ -30,7 +30,8 @@
 - 길마다 `state` 가 있다: `collecting` 모으는 중(단 `stalled:true` 면 자동 수집이 연속 실패로 멈췄다 — 앱의 `stalled_collectors[].note` 가 이유) · `set_scope` 연결됨(모을 범위만 남음) · `connected` 연결됨 · `connect` 지금 연결할 수 있음 · `register` 앱 등록부터(이 사람이 할 수 있음) · `reconnect` 다시 로그인 · `ask_admin` 관리자가 먼저(`app_ready=false` 면 앱 등록 · 아니면 수집 켜기) · `preparing` 라이블리가 준비 중 · `off` 안 씀(`off_reason` 이 `blocked` 면 관리자 설정 · `unknown` 이면 설정을 지금 못 읽었다 · `member` 면 이 사람이 가져오기에서 직접 꺼 둔 길이다 — 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 `me_connect_route_set { app, provider?, enabled:true }` 로 켠다 — 켜면 도구가 `warning` 을 돌려준다. 그 말대로 «꺼 두셨던 길을 다시 켰어요» 라고 사람에게 반드시 알린다).
 - `recommended` 가 그 앱에서 **이 사람이 지금 할 수 있는 가장 좋은 길**이고, `blocked_before` 는 그보다 앞에 있는데 막힌 길이다(관리자가 먼저 · 라이블리 준비 중).
 - `ai` 길에 `needs:"claude_login"` 이 있으면 서버에서 이 사람의 Claude 로그인이 확인되지 않은 것이다 — 그 길은 «Claude 로그인부터»다.
-- `ai` 길에 `provider:"chatgpt"` 가 있으면 Claude 커넥터가 아니라 **이 사람의 ChatGPT 계정에 앱을 연결해 두는 길**이다(그 길을 쓰는 워크스페이스의 일부 앱에만 온다 · 늘 맨 뒤 · `recommended` 가 가리키지 않는다). 연결까지만 되고 그 길로 모으기는 준비 중이다 — «모을 수 있다» 고 말하지 않는다. 요청에 «ChatGPT 로 연결» 이 있으면 그 앱의 스킬로 넘기고, 그 스킬의 «길 고르기» 가 `liv-connect-chatgpt` 로 넘긴다. `needs:"chatgpt_login"` 이면 «ChatGPT 로그인부터»다.
+- `ai` 길에 `provider:"chatgpt"` 가 있으면 Claude 커넥터가 아니라 **이 사람의 ChatGPT 계정에 앱을 연결해 두는 길**이다(그 길을 쓰는 워크스페이스의 일부 앱에만 온다 · 구글에서는 `recommended` 가 가리키지 않는다). 연결까지만 되고 그 길로 모으기는 준비 중이다 — «모을 수 있다» 고 말하지 않는다. 요청에 «ChatGPT 로 연결» 이 있으면 그 앱의 스킬로 넘기고, 그 스킬의 «길 고르기» 가 `liv-connect-chatgpt` 로 넘긴다. `needs:"chatgpt_login"` 이면 «ChatGPT 로그인부터»다.
+- 아웃룩·원드라이브의 `connection_only:true` 길은 지정한 제공자의 연결만 확인하고 끝낸다. 수집이나 자료 정리 승인은 시작하지 않는다.
 - 그 밖의 칸: `skill`(넘길 스킬) · `connect_url`(그 앱의 라이블리 화면 절대 주소) · `note`(그 앱에만 있는 사정) · `registration`(앱 등록 안내 — 앱 등록이 필요할 때만) · (응답 맨 위의) `can_collect`(이 사람이 수집을 켜고 범위를 정할 수 있나 — 앱마다가 아니라 한 값). `error` 가 있는 앱은 상태를 못 읽은 것이다(`routes` 가 null) — 그 앱 스킬에서 다시 확인한다.
 - 배포 방식(`variant`)으로 안내를 가르지 않는다 — 길의 상태가 이미 그것을 반영한다.
 

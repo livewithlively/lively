@@ -120,7 +120,9 @@ const cut = registry.get("org_notion_workspace_disconnect");
 {
   const status = registry.get("org_connect_status")!;
   const r = await status.handler({}, admin) as { apps: Array<{ app: string; error?: string; can_edit_registration?: unknown }> };
-  assert.ok(r.apps.length >= 6 && r.apps.every((a) => !!a.error), "배선 — DB 없는 환경이라 앱마다 조회 실패여야 한다");
+  // 원드라이브는 AI 연결만 지원해 자체 앱 등록을 조회하지 않는다.
+  assert.ok(r.apps.length >= 7);
+  assert.deepEqual(r.apps.filter((a) => !a.error).map((a) => a.app), ["onedrive"], "DB가 없으면 자체 연결을 조회하는 앱은 모두 실패해야 한다");
   for (const a of r.apps) assert.equal(a.can_edit_registration, false, `${a.app}: 조회 실패면 false`);
   ok("E7 앱 조회가 실패한 앱은 can_edit_registration=false");
 }

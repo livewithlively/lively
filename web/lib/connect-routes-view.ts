@@ -21,7 +21,7 @@ export type RouteState =
  * off_reason — 꺼진 길의 까닭. blocked = 관리자가 끔 · unknown = 설정을 못 읽음 · member = (#5999 · 2026-12-14) **내가** 꺼 둠(다시 켤 수 있다).
  */
 export interface RouteIn {
-  kind: RouteKind; state: RouteState; ai_app?: string; provider?: 'chatgpt'; needs?: 'claude_login' | 'chatgpt_login';
+  kind: RouteKind; state: RouteState; ai_app?: string; connection_only?: boolean; provider?: 'chatgpt'; needs?: 'claude_login' | 'chatgpt_login';
   off_reason?: 'blocked' | 'unknown' | 'member'; stalled?: true; ai_connect_url?: string;
 }
 
@@ -80,12 +80,12 @@ export function routeName(r: Pick<RouteIn, 'kind' | 'provider'>): string {
  *  화면이 «연결됨» 을 «모으는 중» 처럼 말하지 않게 하는 잣대 하나다: 칸의 «준비 중» 한 줄(routeSoonNote) · 가져오기 칸의 «연결을 마쳤나»
  *  (connect-hub-view appLinked)가 같은 값을 본다. 모으는 실행이 놓이는 판에서 이 함수 하나를 고친다.
  */
-export function routeCollects(r: { kind: string; provider?: string | null }): boolean {
-  return !isChatgptRoute(r);
+export function routeCollects(r: { kind: string; provider?: string | null; connection_only?: boolean }): boolean {
+  return !r.connection_only && !isChatgptRoute(r);
 }
 /** (#5999) 아직 모으지 못하는 길의 한 줄 — 연결은 지금 해 둘 수 있다는 것과, 해 두어도 수집이 시작되지 않는다는 것. 모을 수 있는 길 · 꺼진 길은 null. */
 export function routeSoonNote(r: RouteIn): string | null {
-  if (routeCollects(r) || r.state === 'off') return null;
+  if (r.connection_only || routeCollects(r) || r.state === 'off') return null;
   const ai = aiBrand(r);
   return r.state === 'connected'
     ? `${ai} 로 모으기는 준비 중이에요 — 연결은 돼 있고, 수집은 아직 시작되지 않아요.`
@@ -152,6 +152,9 @@ export function aiOffConfirm(label: string, routes: ReadonlyArray<Pick<RouteIn, 
 /** 끈 뒤 · 다시 켠 뒤의 알림 한 줄. */
 export function aiOffToast(label: string, routes: ReadonlyArray<Pick<RouteIn, 'kind' | 'provider'>>, on: boolean): string {
   const ai = andList([...new Set(routes.map((r) => aiBrand(r)))]);
+  if (routes.every(r => !routeCollects(r))) return on
+    ? `${ai}의 ${label} 연결을 다시 켰어요. 자동 수집은 시작되지 않아요.`
+    : `라이블리에서 ${label} 연결을 껐어요. ${ai}의 연결은 그대로예요.`;
   return on ? `다시 켰어요 — 내 ${ai} 계정으로 ${label} 자료를 이어서 모아요.` : `껐어요 — 내 ${ai} 계정으로 ${label} 자료를 모으지 않아요. 이미 모은 자료는 남아요.`;
 }
 /** 꺼진 `ai` 길의 목록 한 줄(권하는 길이 그 길일 때) — 까닭마다 다른 말. */
@@ -169,6 +172,10 @@ function offStateText(r: RouteIn, label: string): string {
 
 /** Claude 길이 모으는 커넥터의 이름 — 구글의 Claude 길은 «Gmail» 이다(드라이브가 아니다). */
 function aiName(r: RouteIn, label: string): string {
+  if (r.connection_only) {
+    if (!isChatgptRoute(r)) return 'Microsoft 365';
+    return r.ai_app === 'sharepoint' ? 'Microsoft SharePoint' : 'Microsoft Outlook Email';
+  }
   return r.ai_app ? appLabel(r.ai_app, label) : label;
 }
 
@@ -224,8 +231,8 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
     .map((j) => routes[j]).filter((x): x is RouteIn => !!x)
     .map((x) => blockedWord(x, a.app_ready)).filter((x): x is string => !!x)
     .join(' · ') || null;
-  //  (#5999) ChatGPT 길 — 지금은 권하는 길이 되지 않아(서버 decideRoutes) 목록 줄에 서지 않지만, 서더라도 «모을 수 있다» 고 말하지 않는다.
-  if (isChatgptRoute(r)) return { blockedNote, ...chatgptRowView(r) };
+  // 연결 전용 앱은 두 제공자 모두 수집과 구분한다.
+  if (isChatgptRoute(r) || r.connection_only) return { blockedNote, ...connectionRowView(r) };
   const name = ROUTE_NAME[r.kind];
   switch (r.state) {
     case 'collecting':
@@ -257,9 +264,9 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
 }
 
 /** (#5999) ChatGPT 길의 목록 한 줄 — Claude 길과 같은 자리의 말을 ChatGPT 이름으로. 모으지 못하는 동안에는 «모으기는 준비 중» 을 붙인다. */
-function chatgptRowView(r: RouteIn): Omit<RowView, 'blockedNote'> {
+function connectionRowView(r: RouteIn): Omit<RowView, 'blockedNote'> {
   const ai = aiBrand(r);
-  const soon = routeCollects(r) ? '' : ' — 모으기는 준비 중이에요';
+  const soon = r.connection_only || routeCollects(r) ? '' : ' — 모으기는 준비 중이에요';
   switch (r.state) {
     case 'connected': return { word: `${ai} 로 연결됨${soon}`, button: null, bucket: 'on' };
     case 'reconnect': return { word: `${ai} — 다시 로그인이 필요해요`, button: '다시 연결', bucket: 'half' };
@@ -283,6 +290,12 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
     return app && WORKSPACE_LINKED.has(app)
       ? `${label}의 공식 연결이에요. 한 사람이 연결하면 워크스페이스가 함께 모아요.`
       : `${label}의 공식 연결이에요. 내 계정으로 한 번 허용하면 내가 볼 수 있는 것을 모아요. 다른 구성원도 각자 연결하면 그 사람이 보는 것까지 모여요.`;
+  }
+  if (r.connection_only) {
+    if (!isChatgptRoute(r)) return '마이크로소프트 365에 한 번 연결하면 아웃룩과 원드라이브를 함께 쓸 수 있어요.';
+    return r.ai_app === 'sharepoint'
+      ? '셰어포인트 앱으로 회사·학교 계정의 원드라이브 파일을 찾아요. 개인 계정은 지원하지 않아요.'
+      : '아웃룩 메일 앱에서 내 메일을 검색하고 읽을 수 있어요.';
   }
   if (isChatgptRoute(r)) return `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.`;
   if (r.kind === 'ai') return `내가 Claude 에 연결해 둔 ${aiName(r, label)} 커넥터로 모아요. 내가 볼 수 있는 것만 모아요.`;

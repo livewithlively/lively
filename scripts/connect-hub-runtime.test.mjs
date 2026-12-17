@@ -258,7 +258,7 @@ async function PAGE_MAIN() {
     {
       const AUTHZ = { "/api/ui/me/oauth/connect": "slack", "/api/ui/org/notion/collect/connect": "notion", "/api/ui/org/linear/collect/connect": "linear", "/api/ui/org/google/collect/connect": "google", "/api/ui/org/outlook/connect": "outlook" };
       if (post && AUTHZ[p]) {
-        const app = AUTHZ[p];
+        const app = p === "/api/ui/me/oauth/connect" && JSON.parse(init.body || "{}").server === "microsoft" ? "outlook" : AUTHZ[p];
         (srv.authzCalls = srv.authzCalls || []).push({ app, body: (() => { try { return JSON.parse(String((init && init.body) || "{}")); } catch (_) { return null; } })() });
         const a = (srv.authz || {})[app];
         if (srv.authzDelay) await sleep(srv.authzDelay);
@@ -1055,6 +1055,39 @@ async function PAGE_MAIN() {
     //  장면마다 다른 사람으로 연다 — 가져오기는 지난번에 읽은 칸을 먼저 그리는데(같은 사람일 때만), 그 칸으로 상세의 길이 정해지면
     //   이 장면이 바꿔 둔 앱 상태가 아니라 앞 장면의 것을 보게 된다.
     const openMore = async () => { for (let i = 0; i < 40 && !q("#cn-who"); i++) await sleep(25); const m = q("#cn-who"); if (m) m.open = true; await sleep(60); };
+    for (const app of ["outlook", "onedrive"]) for (const ai of ["Claude", "ChatGPT"]) {
+      const name = app === "outlook" ? "아웃룩" : "원드라이브";
+      const key = app + ai;
+      await step(key, async () => {
+        const D = mkDrive(); srv = base(); srv.codex = true; srv.claude = true;
+        const ms = { app, label: name, app_ready: false, recommended: app === "outlook" ? 1 : 0,
+          blocked_before: [], routes: [
+            ...(app === "outlook" ? [{ kind: "app", state: "preparing" }] : []),
+            { kind: "ai", state: "connect", ai_app: app, connection_only: true },
+            GPT("connect", { ai_app: app === "outlook" ? "outlookmail" : "sharepoint",
+              ai_connect_url: "https://chatgpt.com/apps/" + app + "/connector_x", connection_only: true })] };
+        srv.apps = srv.apps.filter(a => a.app !== app).concat(ms);
+        await mount("normal", { drive: D, userId: "u-" + key });
+        await press(tile("app:" + app), 250);
+        const box = q("#cn-routes");
+        const seen = { text: box?.textContent, links: Array.from(box?.querySelectorAll("a") || []).map(a => a.href), tools: !!q("#cn-tool") };
+        await press(btnOf(box, ai + "로 연결"), 400);
+        const result = { seen, starts: D.start.map(x => x.text), progress: q(".cnh-sheet")?.textContent || "" };
+        srv = base(); return result;
+      });
+    }
+    await step("msNative", async () => {
+      const D = mkDrive(); srv = base(); srv.claude = true;
+      srv.apps = srv.apps.filter(a => a.app !== "outlook").concat({
+        app: "outlook", label: "아웃룩", app_ready: true, recommended: 1, blocked_before: [],
+        routes: [{ kind: "app", state: "connect" }, { kind: "ai", state: "connected", ai_app: "outlook", connection_only: true }] });
+      const before = calls.length;
+      await mount("normal", { drive: D, pane: "outlook", userId: "u-ms-native" });
+      await sleep(250);
+      await press(btnOf(q("#cn-routes"), "연결"), 300);
+      const r = { starts: D.start.length, consent: calls.slice(before).filter(c => c.post && c.p === "/api/ui/me/oauth/connect" && JSON.parse(c.body).server === "microsoft").length };
+      srv = base(); return r;
+    });
     await step("g1", async () => {
       const D = mkDrive(); withGoogle(google("connected", GPT("connect"))); srv.codex = true;   // ChatGPT 로그인이 있는 사람 — 없으면 로그인 차례가 먼저다(LG12)
       await mount("normal", { drive: D, pane: "google", userId: "u-g1" }); await openMore();
@@ -1627,6 +1660,20 @@ async function PAGE_MAIN() {
     const fl = () => ({ sheet: vis(".cnh-sheet"), name: vis(".cnh-sheet") ? q(".cnh-sh-name").textContent : null, login: vis('.cnh-login .ob-ai-item.cnh-login-on .aiacct-login'), seat: vis(".cnh-seat .aiacct-login"),
       t: vis(".cnh-now") ? q(".cnh-now-t").textContent : null, s: vis(".cnh-now") ? q(".cnh-now-s")?.textContent ?? "" : null, steps: qa(".cnh-step").map((x) => x.textContent.replace(/^\d/, "") + ":" + x.dataset.state),
       end: vis(".cnh-plan-end") ? [q(".cnh-plan-end-t").textContent, ...qa(".cnh-plan-end button").map((b) => b.textContent)] : null });
+    await step("msWebLogin", async () => {
+      const results = [];
+      for (const logged of [false, true]) {
+        set({ claude: logged, hl: HL({ needed: true }) });
+        const h0 = hstarts().length;
+        srv.apps.push({ app: "onedrive", label: "원드라이브", app_ready: false, recommended: 0, blocked_before: [],
+          routes: [{ kind: "ai", ai_app: "onedrive", state: "connect", connection_only: true }] });
+        await flow(null, "u-ms-web" + logged, { app: "onedrive", why: "app" });
+        const login = fl().login;
+        if (!logged) { srv.claude = true; await focus(900); await focus(400); }
+        results.push({ login, seat: fl().seat, approvals: hstarts().length - h0, detail: vis("#cn-routes") });
+      }
+      srv = base(); return results;
+    });
     await step("fl1", async () => {
       const D = mkDrive(); set({ claude: false, hl: HL({ needed: true }) }); const h0 = hstarts().length;
       await flow(D, "u-fl1", {}); const a = { ...fl(), starts: texts(D) };
@@ -2540,6 +2587,23 @@ t("D1 ★ 상세는 한 페이지 — 목록 자리를 쓰고 [← 가져오기]
   assert.deepEqual({ drawer: r.b.drawer, hash: r.b.hash, start: r.start }, { drawer: false, hash: "#/connect", start: 0 });
 });
 t("D2 주소 #/connect/_git → 상세 페이지", () => assert.equal(got("d2").drawer, true));
+for (const app of ["outlook", "onedrive"]) for (const ai of ["Claude", "ChatGPT"]) {
+  t("마이크로소프트 연결 선택 " + app + " " + ai, () => {
+    const r = got(app + ai);
+    assert.match(r.progress, /연결 확인/);
+    assert.doesNotMatch(r.progress, /범위 정하기|첫 수집/);
+    assert.match(r.seen.text, /Microsoft 365/);
+    assert.match(r.seen.text, app === "outlook" ? /Microsoft Outlook Email/ : /회사·학교/);
+    assert.equal(r.seen.tools, false);
+    assert.ok(r.seen.links.some(url => url.startsWith("https://claude.ai/")));
+    assert.ok(r.seen.links.includes("https://chatgpt.com/apps/" + app + "/connector_x"));
+    assert.equal(r.starts.length, 1);
+    assert.ok(r.starts[0].includes(ai + " 로 연결") && r.starts[0].includes(app === "outlook" ? "아웃룩" : "원드라이브"));
+  });
+}
+t("클로드만 연결된 아웃룩에서 자체 연결을 누르면 허용 절차를 시작한다", () => {
+  assert.deepEqual(got("msNative"), { starts: 0, consent: 1 });
+});
 const GOOGLE_VIA = "라이블리 liv-connect 스킬로 구글을 ChatGPT 로 연결해 줘." + HOW;
 t("G1 ★ 구글 상세의 [ChatGPT 로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» · 상세가 닫히고 창이 선다 · 차례 칸은 없다", () => {
   const r = got("g1");
@@ -3104,6 +3168,9 @@ t("LG13 ★ 처음 설정 — AI 가 없으면 종전대로 예약 · AI 칸이 
   assert.deepEqual([r.a.modal, r.a.sheet, r.a.sel && r.a.sel.go, r.a.login], [false, false, "1개 예약됨", 0], "처음 설정의 종전 흐름이 깨졌다");
   assert.deepEqual([r.b.plan, r.b.starts, r.b.box, r.b.celeb], [["login:claude:turn", "app:google:wait"], 0, true, false]);
   assert.deepEqual([r.after, r.welcome, r.hash], [[GOOGLE], true, "#/welcome"]);
+});
+t("원드라이브 웹 로그인 전후 모두 자료 정리 승인 없이 연결 선택으로 돌아온다", () => {
+  assert.deepEqual(got("msWebLogin"), [true, false].map(login => ({ login, seat: false, approvals: 0, detail: true })));
 });
 const FLOW = (o) => ({ sheet: true, name: "Claude 로그인", login: false, seat: false, t: null, s: null, steps: [], end: null, ...o });
 const LOGIN_T = "Claude에 로그인해 주세요", SEAT_T = "Claude 자료 정리를 허용해 주세요", SEAT_S = "모은 자료를 Claude가 정리할 수 있게 한 번만 더 허용해 주세요.", PLAIN_S = "라이블리에서 Claude를 쓰려면 한 번 로그인해 주세요.";

@@ -26,7 +26,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { aiRouteHarness, directConnect, rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, appOpenUrl, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directOpenUrl, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directOpenUrl, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hasConnectorChoice, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, loginItem, loginNeed, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -419,8 +419,8 @@ async function loadAll(): Promise<Loaded> {
         const aiRoutes: HubTile['aiRoutes'] = {};
         for (const r of a.routes ?? []) {
           if (a.error || !r || r.kind !== 'ai') continue;
-          if (r.provider === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app };
-          else if (!r.provider || r.provider === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app };
+          if (r.provider === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
+          else if (!r.provider || r.provider === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
         }
         return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), direct: directConnect(a), ai: aiRouteHarness(a), aiRoutes };
       }) : null, mine),
@@ -792,7 +792,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const via = it?.via;
     if (!it || via?.provider !== 'claude' || !sid || RUN.sent !== it.key || sending || handoff || asks.length || checkingCollection === it) return;
     const route = allTiles().find((t) => t.key === via.tileKey)?.aiRoutes?.claude;
-    if (route?.state !== 'connected' || !route.app) return;
+    if (route?.connectionOnly || route?.state !== 'connected' || !route.app) return;
     // Claude의 연결 상태는 커넥터 확인 결과다. 같은 앱에서 내 Claude가 맡아 읽은 활성 단위까지 확인한다.
     checkingCollection = it;
     try {
@@ -814,7 +814,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    */
   let checkingApproval: ApprovalCheck | null = null;
   function loggedIn(it: PlanItem): void {
-    RUN.approvalCheck = { item: it, failed: false };
+    if (!it.connectionOnly) RUN.approvalCheck = { item: it, failed: false };
     if (it.checkOnly) return;
     toast(HUB_COPY.loginDone(it.label));
     void api('/api/ui/me/ai-connectors/refresh', { method: 'POST', body: it.icon === 'codex' ? JSON.stringify({ provider: 'chatgpt' }) : '{}' })
@@ -1183,13 +1183,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (o.addr && RUN.flow?.done && sameLoginFlow(RUN.flow, o)) { sheet = 'open'; paint(); return; }
     login = null; detail = null; detailRow = null; aiPage = false;
     const again = RELOGIN_WHY.has(o.why ?? '') && t.central === true && !(o.addr && (reloginSeen(o) || redone(o)));
-    const checkOnly = !again && t.central === true && !hl;
-    const first: PlanItem | null = again || t.central !== true || checkOnly
-      ? { ...loginItem({ ai: t.icon, label: t.label, pc: t.pc === true }), again, checkOnly }
-      : null;
-    const seat = first ? null : loginSeat({ ai: t.icon, label: t.label }, hl, HEADLESS_INLINE, true);   // 로그인이 먼저면 그 뒤에 다시 본다(loggedIn)
     const app = flowApp(o);
-    const next = !o.addr && app && drive && pickable(app) ? runPlan(null, [drive.page ? app : { ...app, direct: false }]).filter((x) => x.kind !== 'login') : [];
+    const connectionOnly = !!app && hasConnectorChoice(app) && o.why !== 'distill';
+    const checkOnly = !connectionOnly && !again && t.central === true && !hl;
+    const first: PlanItem | null = again || t.central !== true || checkOnly
+      ? { ...loginItem({ ai: t.icon, label: t.label, pc: t.pc === true }), again, checkOnly, connectionOnly }
+      : null;
+    const seat = first || connectionOnly ? null : loginSeat({ ai: t.icon, label: t.label }, hl, HEADLESS_INLINE, true);   // 로그인이 먼저면 그 뒤에 다시 본다(loggedIn)
+    const next = !connectionOnly && !o.addr && app && drive && pickable(app) ? runPlan(null, [drive.page ? app : { ...app, direct: false }]).filter((x) => x.kind !== 'login') : [];
     const plan = [...(first ? [first] : []), ...(seat ? [seat] : []), ...next];
     RUN.relogged.delete(o.ai);
     if (plan.length) { enqueue(plan, o); return; }
@@ -1337,7 +1338,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     if (st === 'doing' || st === 'turn' || st === 'next') { openSheet(); return; }
     //  손볼 것(다시 로그인) — 앱이면 곧바로 맡긴다(웹이면 상세). 그 밖(연결됨 · 등록 칸 · 준비 필요)은 상세를 연다.
-    if (st === 'fix' && t.kind === 'app' && drive) { void begin(t); return; }
+    if (st === 'fix' && t.kind === 'app' && drive && !hasConnectorChoice(t)) { void begin(t); return; }
     openDetail(t);
   }
   const hit = (t: HubTile): boolean => { const q = query.toLowerCase(); return !q || `${t.label} ${t.icon} ${t.pane}`.toLowerCase().includes(q); };
@@ -1450,13 +1451,19 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     const named = allTiles().find((t) => t.pane === want && t.key === detailRow) || null;
     const first = named || allTiles().find((t) => t.pane === want) || null;
-    const linked = !!first && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
-    //  (#5999) 상세의 [ChatGPT 로 연결] — 앱을 정하지 않은 일감처럼 도우미에게 말로 맡긴다(차례 칸으로 올리지 않는다). 차례 칸은 «그 앱이 연결됐나»
+    const linked = !!first && !hasConnectorChoice(first) && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
+    //  연결 전용 앱은 선택한 제공자의 연결만 확인한다. 그 외 앱의 [ChatGPT 로 연결] — 앱을 정하지 않은 일감처럼 도우미에게 말로 맡긴다(차례 칸으로 올리지 않는다). 차례 칸은 «그 앱이 연결됐나»
     //   로 끝을 재는데, ChatGPT 길은 이미 다른 길로 이어진 앱에도 있고(그 칸은 올리자마자 끝난 것이 된다) 이어도 앱 칸의 연결 여부를 바꾸지 않는다.
     //   앱 안에서만(맡길 세션이 있을 때) 준다 — 웹에서는 상세의 직접 여는 링크가 남는다. AI 가 없으면 begin 이 AI 계정부터 연결하게 한다.
     const aiVia = first && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && drive
-      ? (provider: 'chatgpt'): void => {
+      ? (provider: 'claude' | 'chatgpt'): void => {
         closeDetail();
+        const item = appViaItem(first, provider);
+        if (item.connectionOnly) {
+          const login = loginNeed(item.ai, groups!.ai);
+          enqueue(login ? [{ ...loginItem(login), connectionOnly: true }, item] : [item]);
+          return;
+        }
         const job = { say: connectSayVia(first.label, provider), what: HUB_COPY.whatVia(first.label) };
         //  그 AI 의 로그인이 라이블리에 없으면 로그인 차례가 먼저 서고, 끝나면 이 말을 맡긴다(runThen).
         const need = loginNeed('codex', groups!.ai);
@@ -1469,7 +1476,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const loginFirst = first && first.kind === 'app' ? (provider: 'claude' | 'chatgpt'): (() => void) | null => {
       const need = groups ? loginNeed(provider === 'chatgpt' ? 'codex' : 'claude', groups.ai) : null;
       if (!need) return null;
-      if (provider === 'chatgpt' && aiVia) return () => aiVia('chatgpt');
+      if (aiVia && (provider === 'chatgpt' || hasConnectorChoice(first))) return () => aiVia(provider);
       return () => {
         closeDetail();
         if (drive && provider === 'claude') enqueue([loginItem(need), appViaItem(first, provider)]);
@@ -1497,7 +1504,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         void begin(!named && dk ? { ...now, label: DATA_GROUP_LABEL[dk] } : now);
       } } : null;
     box.dataset.way = ai ? 'ai' : 'manual';   // 어느 길로 연 상세인가 — AI 에게 맡김 · 사람이 직접(시험 · 진단이 읽는다)
-    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, { ai, aiVia, loginFirst }));
+    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, { ai, aiVia, loginFirst, onChange: () => { void reloadTiles(); } }));
   }
   /** 연결된 앱의 서랍. 모으는 곳은 수집 단위(/api/ui/collect/units)에서 센다 — 못 읽으면 그 줄만 비운다. */
   function appDrawer(box: HTMLElement, t: HubTile): void {
@@ -1832,7 +1839,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         return el('li', { class: 'cnh-step', 'data-state': st, 'data-who': i === 0 ? 'me' : 'ai', 'aria-current': i === cur ? 'step' : null }, dot, n) as HTMLElement;
       });
     }
-    const names = it.kind === 'seat' ? HUB_COPY.stepsSeat : HUB_COPY.stepsApp;
+    const names = it.kind === 'seat' ? HUB_COPY.stepsSeat
+      : it.connectionOnly ? ['열기', '로그인 · 허용', '연결 확인'] : HUB_COPY.stepsApp;
     const signIdx = it.kind === 'seat' ? 0 : 1;
     const past = RUN.turned.has(it.key) && !handoff;
     const cur = handoff ? signIdx : past ? signIdx + 1 : it.kind === 'seat' ? 0 : 0;
@@ -1958,8 +1966,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       : ['자료 정리 승인 상태 확인 중', '이 계정에 자료 정리 승인이 필요한지 확인하고 있어요.'])
       : !it ? ['', '']
       : lg && it.kind === 'seat' ? [HUB_COPY.seatT(it.label), seatReason(it.label)]
-      : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon })
-        : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon })} ${HUB_COPY.loginNext}`]
+      : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })
+        : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })} ${HUB_COPY.loginNext}`]
       : dir ? (dnow && dnow.err ? [it.label + HUB_COPY.nowDirectErr, `${dnow.err} ${HUB_COPY.directSkipHint}`]
         : dnow && dnow.back ? [it.label + HUB_COPY.nowDirectBack, HUB_COPY.nowDirectBackS]
           : dnow && dnow.url ? [it.label + HUB_COPY.nowDirect, HUB_COPY.nowDirectS] : [it.label + HUB_COPY.nowDirectOpen, HUB_COPY.nowDirectOpenS])
@@ -1968,6 +1976,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           : rejected ? [it.label + ' 연결이 멈췄어요', retry ? '클로드 구독을 사용할 수 없어요. 코덱스로 다시 시도할 수 있어요.' : '클로드 계정과 구독 상태를 확인해 주세요.']
           : waiting ? [it.label + HUB_COPY.nowWait, HUB_COPY.nowWaitS]
             : it.kind === 'seat' ? [it.label + ' 자료 정리 승인 준비 중', '도우미가 승인 화면을 열고 있어요. 직접 확인할 차례가 되면 알려 드릴게요.']
+            : it.connectionOnly ? [it.label + ' 연결 중', '도우미가 선택한 계정의 연결을 확인하고 있어요.']
               : [it.label + HUB_COPY.nowAi, HUB_COPY.nowAiS];
     if (rest) {
       //  쉬고 있어요 — 하던 일 · 까닭 한 줄 · [이어서 하기] · [닫기]. 오류나 빈 화면을 보이지 않는다(상민 2026-12-15).
@@ -2171,6 +2180,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (RUN.approvalCheck) { paint(); void checkApproval(); return; }
     const b = board();
     if (!b.send) {
+      if (b.finished && !RUN.flow && RUN.plan.length > 0 && RUN.plan.every(i => i.connectionOnly)) {
+        // 완료 표시를 유지해야 도우미가 아직 응답 중이어도 닫기를 재시도할 수 있다.
+        if (RUN.sessionId) RUN.shut = { sid: RUN.sessionId, hand: handoff };
+        help = false; RUN.talk = false;
+        void syncClose();
+        flowClose();
+        return;
+      }
       if (b.finished && loginOnly()) {
         //  로그인만 있던 차례 · 로그인을 건너뛰어 남은 앱만 있는 차례 — 가져온 것이 없으니 «다 가져왔어요» 를 보이지 않고 창을 닫는다.
         const skipped = RUN.plan.find((i) => i.kind === 'login' && RUN.skipped.has(i.key));
@@ -2321,7 +2338,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       type Pt = { ic: string; t: string; d: string };
       //  (#5999) 바로 연결만 있는 차례 — AI 가 하지 않는다(AI 계정이 없는 사람도 이 창을 본다). AI 얘기 대신 사람이 할 일을 말한다.
       const noAiPlan = plan.length > 0 && !planNeedsAi(plan);
-      const login = plan.filter((it) => it.kind === 'login').map((it): Pt => ({ ic: M_ICON.key, t: HUB_COPY.mLogin(it.label), d: loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon }) }));
+      const login = plan.filter((it) => it.kind === 'login').map((it): Pt => ({ ic: M_ICON.key, t: HUB_COPY.mLogin(it.label), d: loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly }) }));
       const raw: Array<Pt | null> = plan.every((it) => it.kind === 'seat') ? [
         //  승인만 남았다(처음 설정을 끝내기 전) — AI 가 하는 일이 없다.
         seat ? { ic: M_ICON.key, t: seat.label + HUB_COPY.mSeat, d: HUB_COPY.mSeatD } : null,
@@ -2657,6 +2674,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  웹에서 넘어온 칸 — 고른 채로 세우고 곧바로 시작한다(웹에서 이미 [앱에서 가져오기] 로 정했다 — 창을 다시 묻지 않는다).
     if (pendingTake.length) {
       const want = new Set(pendingTake); pendingTake = [];
+      const choice = runTiles().find(t => want.has(takeToken(t)) && hasConnectorChoice(t));
+      if (choice && want.size === 1) { openDetail(choice); return; }
+      if (choice && !choice.direct) toast('아웃룩과 원드라이브는 가져오기 목록에서 연결할 AI 계정을 선택해 주세요.');
       for (const t of runTiles()) if (want.has(takeToken(t)) && pickable(t)) picked.add(t.key);
       paintTiles(); paintSel();
       if (picked.size) void selGoNow({ ask: false });

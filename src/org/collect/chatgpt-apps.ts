@@ -34,6 +34,9 @@ export const CHATGPT_WORK_APPS: Readonly<Record<string, ChatgptWorkApp>> = {
   connector_2128aebfecb84f64a069897515042a44: { name: "Gmail", key: "gmail", installUrl: "https://chatgpt.com/apps/gmail/connector_2128aebfecb84f64a069897515042a44" },
   connector_5f3c8c41a1e54ad7a76272c89e2554fa: { name: "Google Drive", key: "gdrive" },
   connector_947e0d954944416db111db556030eea6: { name: "Google Calendar", key: "gcal" },
+  // 2026-12-17 Codex app/list에서 확인. 일정 연결만으로는 메일을 읽을 수 없다.
+  connector_4aaab2856305417b993eca9a216aaf6e: { name: "Microsoft Outlook Email", key: "outlookmail", installUrl: "https://chatgpt.com/apps/microsoft-outlook-email/connector_4aaab2856305417b993eca9a216aaf6e" },
+  connector_1e4f6a44acf14e3ca1d96672f8c945bc: { name: "Microsoft SharePoint", key: "sharepoint", installUrl: "https://chatgpt.com/apps/microsoft-sharepoint/connector_1e4f6a44acf14e3ca1d96672f8c945bc" },
   connector_246af0940da3457da0e751171dc1ce60: { name: "Microsoft Teams", key: "microsoft-teams" },
   connector_76869538009648d5b282a4bb21c3d157: { name: "GitHub", key: "github" },
   asdk_app_69a089a326dc8191b32a3f2553f5be2c: { name: "Linear", key: "linear" },
