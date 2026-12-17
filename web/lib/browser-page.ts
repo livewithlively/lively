@@ -346,6 +346,47 @@ export function pageFill(ref: string, value: string | boolean | number): { ok: b
   return { ok: false, error: '값을 넣을 수 있는 요소가 아닙니다(' + tag.toLowerCase() + ') — browser_act action=type 을 쓰세요.' };
 }
 
+/**
+ * 편집 단축키(전체 선택 · 되돌리기 · 다시 하기)를 **이 페이지 안에서** 한다(#6522). 게스트 안에서 돈다(위 규칙 ①②).
+ *  ⚠ `<webview>.selectAll()` · `undo()` · `redo()` 를 쓰지 않는 까닭: 그 셋은 Chromium 이 **앱 창 전체에서 지금 키보드 초점을 쥔 화면**
+ *   (WebContentsImpl::GetFocusedWebContents — 바깥 셸까지 한 나무로 본다)으로 보낸다. AI 가 누른 뒤 초점 지킴이(#5577)가 초점을
+ *   셸로 돌려주면 그 명령이 셸에 떨어진다 — 실측(Electron 43.3, 2026-12-17): 사람 자리가 없으면 라이블리 앱 화면 전체가 선택되고,
+ *   사람이 치던 입력칸이 있으면 그 칸의 글이 선택됐다. 페이지 칸은 선택되지 않아 이어 친 날짜가 «2027-01-162027-12-16» 으로 붙었다
+ *   (상민 2026-12-17 — 가져오기 깃랩 토큰 만료일).
+ *  초점 요소를 같은 출처 액자 · 열린 shadow root 안까지 따라 내려간다. 글 칸(input 의 글 종류 · textarea)의 전체 선택은 select(),
+ *  그 밖(글 편집 영역 · 고를 목록 · 초점 없음)은 그 문서의 execCommand — 사람이 페이지에서 누른 ⌘A·⌘Z 와 같은 편집 명령이다.
+ *  초점이 다른 출처 액자 안이면 닿을 수 없어 손대지 않는다(ok:false · scope 'frame' — 글 넣기(insertText)도 그 액자에는 안 들어간다).
+ */
+export function pageEditCommand(cmd: 'selectAll' | 'undo' | 'redo'): { ok: boolean; scope: 'field' | 'editable' | 'page' | 'frame'; focused: string } {
+  let doc: Document = document;
+  let el: Element | null = doc.activeElement;
+  for (let i = 0; i < 16 && el; i++) {
+    const sr = (el as HTMLElement).shadowRoot;
+    if (sr && sr.activeElement) { el = sr.activeElement; continue; }
+    if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+      let d: Document | null = null;
+      try { d = (el as HTMLIFrameElement).contentDocument; } catch { d = null; }
+      if (!d) return { ok: false, scope: 'frame', focused: el.tagName.toLowerCase() };
+      doc = d; el = d.activeElement;
+      continue;
+    }
+    break;
+  }
+  //  액자가 너무 깊어 다 못 내려갔으면 닿지 못한 것과 같다 — 바깥 문서에 명령하지 않는다.
+  if (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) return { ok: false, scope: 'frame', focused: el.tagName.toLowerCase() };
+  const tag = el ? String(el.tagName || '').toUpperCase() : '';
+  const focused = el ? tag.toLowerCase() + ((el as HTMLElement).id ? '#' + (el as HTMLElement).id : '') : '';
+  const type = tag === 'INPUT' ? String((el as HTMLInputElement).type || 'text').toLowerCase() : '';
+  const field = tag === 'TEXTAREA' || (tag === 'INPUT' && ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].indexOf(type) >= 0);
+  if (cmd === 'selectAll' && field && typeof (el as HTMLInputElement).select === 'function') {
+    (el as HTMLInputElement).select();
+    return { ok: true, scope: 'field', focused };
+  }
+  let ok = false;
+  try { ok = doc.execCommand(cmd, false); } catch { ok = false; }
+  return { ok, scope: field ? 'field' : el && (el as HTMLElement).isContentEditable ? 'editable' : 'page', focused };
+}
+
 export interface UploadFile { name: string; type: string; b64: string }
 
 /**

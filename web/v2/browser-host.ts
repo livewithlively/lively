@@ -16,10 +16,10 @@ import {
   ensureCapturable, ensureTab, getTab, keyOfTab, markAi, onTabEvent, requestHandoff, requestReveal, sessionOfKey, storedUrls, tabNoOfKey,
   tabVisible, tabsOfSession, wakeTab,
 } from './browser-tabs.js';
-import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageFocus, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
+import { type UploadFile, callSource, evalSource, pageCaretEnd, pageEditCommand, pageFill, pageFocus, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
 import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
-  activeAtField, dialogAnswer, dialogHeadText, dialogOpenedNote, humanTouchAt, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
+  activeAtField, dialogAnswer, dialogHeadText, dialogOpenedNote, editKeyCommand, editResultNote, humanTouchAt, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
 import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
 import { localVault, registerLocalMeta, vaultBridge } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
 import { connectThisComputer } from './vault-sync.js';   // #6211 — 사람이 저장 창에서 [저장]한 뒤 이 컴퓨터를 [연결된 컴퓨터]에
@@ -822,20 +822,27 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
       } else if (act === 'key') {
         //  한도 — 키 글은 툴 입력에서도 100자로 막지만 화면이 한 번 더 자른다(긴 글 하나가 그 세션의 명령 줄을 몇 분 붙잡지 않게).
         const skipped: string[] = [];
+        const notes: string[] = [];
         for (const combo of String(a.keys || '').slice(0, 200).trim().split(/\s+/).filter(Boolean).slice(0, 50)) {
           const parts = combo.split('+').filter((x, i, arr) => x !== '' || i === arr.length - 1);
           const raw = parts.pop() || '';
           const mods = [...new Set(parts.map((m) => MOD[m.toLowerCase()]).filter(Boolean))];
           const k = raw.toLowerCase();
           const cmdLike = mods.includes('meta') || mods.includes('control');
-          // 편집 단축키는 webview 의 편집 명령으로 — 맥에서는 ⌘A·⌘C 같은 키가 앱 메뉴를 거쳐야 먹는데, 합성 키는 메뉴를 안 지난다.
-          if (cmdLike && !mods.includes('alt')) {
-            if (k === 'a') { input(() => v.selectAll()); continue; }
-            //  ⌘C·⌘V·⌘X 는 **사람의 운영체제 클립보드**를 건드린다 — 붙여넣기는 사람이 복사해 둔 것(비밀번호 · 계좌번호)을 페이지에 넣고
-            //   (페이지 지시에 속은 AI 가 그걸 보내거나 다시 읽을 수 있다), 복사·잘라내기는 사람의 클립보드를 덮어쓴다(#4993 격리 리뷰).
-            //   AI 는 쓰지 않는다 — 글은 action=type, 고른 글 읽기는 browser_eval(window.getSelection()).
-            if (k === 'c' || k === 'v' || k === 'x') { skipped.push(combo); continue; }
-            if (k === 'z') { input(() => { if (mods.includes('shift')) v.redo(); else v.undo(); }); continue; }
+          //  편집 단축키(⌘A·⌘Z·⌘⇧Z — Ctrl 도 같다)는 키로 보내지 않고 **페이지 안에서** 편집 명령으로 한다(#6522 · browser-host-kit editKeyCommand).
+          //   ⚠ webview.selectAll()·undo()·redo() 를 쓰지 않는다 — Chromium 이 그 명령을 앱 창에서 지금 초점을 쥔 화면으로 보내는데, AI 가 누른 뒤엔
+          //    초점 지킴이(#5577)가 초점을 셸로 돌려준다. 그래서 «전체 선택»이 라이블리 앱 화면 전체(또는 사람이 치던 입력칸)를 골랐고, 페이지 칸은
+          //    안 골라져 이어 친 글이 덧붙었다(상민 2026-12-17 — 가져오기 깃랩 만료일 «2027-01-162027-12-16»).
+          //   ⌘C·⌘V·⌘X 는 **사람의 운영체제 클립보드**를 건드린다 — 붙여넣기는 사람이 복사해 둔 것(비밀번호 · 계좌번호)을 페이지에 넣고
+          //    (페이지 지시에 속은 AI 가 그걸 보내거나 다시 읽을 수 있다), 복사·잘라내기는 사람의 클립보드를 덮어쓴다(#4993 격리 리뷰).
+          //    AI 는 쓰지 않는다 — 글은 action=type, 고른 글 읽기는 browser_eval(window.getSelection()).
+          const edit = editKeyCommand(mods, k);
+          if (edit === 'clipboard') { skipped.push(combo); continue; }
+          if (edit) {
+            const r = await input(() => exec(t, callSource(pageEditCommand, edit), 5_000));
+            const note = editResultNote(edit, r);
+            if (note) notes.push(note);
+            continue;
           }
           const code = KEY[k] || (raw.length === 1 ? raw.toUpperCase() : raw);
           await send({ type: 'keyDown', keyCode: code, modifiers: mods });
@@ -846,7 +853,8 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
           await send({ type: 'keyUp', keyCode: code, modifiers: mods });
           await nap(t, 40);
         }
-        if (skipped.length) out.note = `클립보드 단축키(${skipped.join(' ')})는 누르지 않았습니다 — 사람의 클립보드를 건드립니다. 글은 action=type, 고른 글은 browser_eval 로 읽으세요.`;
+        if (skipped.length) notes.unshift(`클립보드 단축키(${skipped.join(' ')})는 누르지 않았습니다 — 사람의 클립보드를 건드립니다. 글은 action=type, 고른 글은 browser_eval 로 읽으세요.`);
+        if (notes.length) out.note = [...new Set(notes)].join(' ');
       } else if (act === 'scroll') {
         const p = a.ref ? await point(a.ref, 0, 0)
           : (a.x !== undefined && a.y !== undefined ? { x: Math.round(Number(a.x) / s), y: Math.round(Number(a.y) / s) } : { x: Math.round(t.layoutW / 2), y: Math.round(t.layoutH / 2) });
