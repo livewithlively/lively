@@ -2,7 +2,7 @@
 // 노드마다 하나인 에이전트가 다음 실행에 쓸 절대경로를 선택한다. 이미 실행 중인 판의 폴더는 유지한다.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -134,7 +134,8 @@ export async function syncRelease(root: string, p: Platform, feed: string, curre
     const archive = path.join(staging, "package.tgz");
     await download(REGISTRY + release.version + "-" + p.key + ".tgz", archive, release.integrity, get);
     // npm 에서 검사값이 일치한 공식 플랫폼 패키지만 푼다. npm 스크립트를 실행하지 않는다.
-    const tar = process.platform === "win32" ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar";
+    const tar = process.platform === "win32" ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
+      : existsSync("/usr/bin/tar") ? "/usr/bin/tar" : "/bin/tar";
     await exec(tar, ["-xzf", "package.tgz"], { cwd: staging, windowsHide: true, timeout: 90_000, env: { ...process.env, TAR_OPTIONS: "" } });
     await fs.unlink(archive);
     const bin = binary(staging, p);
