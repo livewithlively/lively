@@ -14,7 +14,7 @@ import {
   collectorAssignedUnits, makeCollectorSourceLinker, markCollectorRead, recordCollectorListing, takeoverSince,
 } from "../org/collect/unit-readers.js";
 import { resolveConnectorConfig, setScopeOverride } from "./config.js";
-import { listVisibleUnits, planUnitPasses, scopeOverlayFor, splitByConfiguredScope, unitScopeSupported } from "./unit-scope.js";
+import { checkInstallationScope, listVisibleUnits, planUnitPasses, scopeOverlayFor, splitByConfiguredScope, unitScopeSupported } from "./unit-scope.js";
 
 export interface UnitRunPass {
   /** 이 판의 범위 덮어쓰기(프리셋의 범위 칸 → 맡은 단위). */
@@ -91,6 +91,8 @@ export async function beginUnitRun(o: {
         collector_id: o.collectorId, app: o.system, instance: listing.instance, member,
         items: wanted, also_visible: rest.map((r) => r.ref), complete: listing.complete, authoritative: true,
       });
+      // 이전 설치의 담당과 열람자 기록은 빈 목록까지 반영한 다음에 범위 오류를 알린다.
+      checkInstallationScope(o.system, cfg, wanted);
       let assigned = (await collectorAssignedUnits(o.collectorId))
         .filter((u) => u.app === o.system && u.instance === listing.instance);
       //  단위 관리로 넘어온 뒤 아직 한 번도 성공하지 못한 실행(읽은 위치는 있다) — 이 수집기는 그동안 제 범위를 통째로 읽어 왔다.

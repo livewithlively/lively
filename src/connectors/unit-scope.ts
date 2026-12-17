@@ -1,3 +1,5 @@
+import { parseRepoList } from "./github-repos.js";
+import { installationRepos } from "../org/credentials/github-installation-repos.js";
 // 단위 관리 수집기의 실행 범위(#5999) — «이 수집기가 이번 실행에 무엇을 읽나» 를 수집 단위 표의 담당 판정으로 정한다.
 //
 //  종전: 수집기 하나가 제 설정 범위(비면 토큰이 보는 전부)를 읽은 위치 하나로 통째로 훑었다.
@@ -73,6 +75,11 @@ export function splitByConfiguredScope(
 ): { wanted: VisibleUnit[]; rest: VisibleUnit[] } {
   const spec = SCOPE_SPECS[preset];
   if (!spec) return { wanted: [...items], rest: [] };
+  if (preset === "github" && cfg.repos?.trim()) {
+    const repos = new Set(parseRepoList(cfg.repos).map(r => r.full.toLowerCase()));
+    const selected = (u: VisibleUnit) => repos.has(u.ref.toLowerCase());
+    return { wanted: items.filter(selected), rest: items.filter(u => !selected(u)) };
+  }
   const inc = new Set(splitScope(cfg[spec.key]).map(tok));
   const exc = new Set(spec.excludeKey ? splitScope(cfg[spec.excludeKey]).map(tok) : []);
   const wanted: VisibleUnit[] = [], rest: VisibleUnit[] = [];
@@ -82,6 +89,13 @@ export function splitByConfiguredScope(
     (ok ? wanted : rest).push(it);
   }
   return { wanted, rest };
+}
+
+export function checkInstallationScope(preset: string, cfg: Record<string, string | undefined>, wanted: readonly VisibleUnit[]): void {
+  // 다른 담당자에게 배정되어 실행이 없는 경우와 애초에 읽을 수 있는 범위가 없는 경우를 가른다.
+  if (preset === "github" && cfg.github_installation_id && !wanted.length) {
+    throw new Error("선택한 깃허브 계정에서 읽을 수 있는 저장소가 없습니다. 수집 범위를 확인해 주세요.");
+  }
 }
 
 export interface UnitPass {
@@ -153,6 +167,10 @@ export async function listVisibleUnits(preset: string, cfg: Record<string, strin
     const token = cfg.token;
     if (!token) return null;
     const host = String(cfg.host ?? "").trim().toLowerCase() || "github.com";
+    if (cfg.github_installation_id) {
+      const rows = await installationRepos(cfg.github_installation_id, token);
+      return { instance: host, items: rows.map(r => ({ ref: r.full_name, name: r.full_name, kind: "repo" as const })), complete: true };
+    }
     const base = host === "github.com" ? "https://api.github.com" : `https://${host}/api/v3`;
     const items: VisibleUnit[] = [];
     let complete = false;

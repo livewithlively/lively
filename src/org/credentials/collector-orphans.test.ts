@@ -82,3 +82,11 @@ await t("13 안내 — 내 것이면 «다시 연결», 남의 것이면 그 사
 });
 
 console.log(`\n${pass} passed`);
+
+{
+  const app = col(1, "github", "member:m");
+  const enterprise = { ...app, id: 2, config: { ...app.config, host: "git.example.org" } };
+  const remaining = ["github.com", "git.example.org"].map(scope_key => ({kind: "github_pat", scope_key, has_secret: true}));
+  assert.deepEqual(orphanedCollectors([app, enterprise], "github_pat", "member:m", remaining, true), [1]);
+  assert.deepEqual(orphanedCollectors([app, enterprise], "github_pat", "member:m", remaining), []);
+}

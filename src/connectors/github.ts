@@ -1,3 +1,4 @@
+import { installationRepos } from "../org/credentials/github-installation-repos.js";
 // GitHub 커넥터 (#2247) — 저장소의 **이슈·PR 대화**(본문 + 댓글 + 리뷰 댓글)와 **릴리스 노트**를 canonical RawItem 으로.
 //
 // ── 왜 이슈·PR 대화인가 ────────────────────────────────────────────────────────
@@ -26,28 +27,8 @@ const PAGE_SIZE = 100;
 /** 엔드포인트·저장소당 한 run 에 받는 최대 페이지 — 오름차순 커서라 잘려도 다음 run 이 이어간다. */
 export const MAX_PAGES = 30;
 
-export interface GithubRepoRef { owner: string; repo: string; full: string }
-
-/** `repos` 설정 → owner/repo 목록. 주소(https://github.com/o/r/issues/3)·`o/r.git`·`o/r` 을 다 받는다. 못 알아보면 버린다. */
-export function parseRepoList(v: string | undefined): GithubRepoRef[] {
-  const out = new Map<string, GithubRepoRef>();
-  for (const tok of String(v ?? "").split(/[\s,]+/)) {
-    const s = tok.trim();
-    if (!s) continue;
-    let path = s;
-    if (/^https?:\/\//i.test(s)) {
-      try { path = new URL(s).pathname; } catch { continue; }
-    } else if (/^(www\.)?github\.com\//i.test(s)) {
-      path = s.replace(/^(www\.)?github\.com/i, "");
-    }
-    // owner 는 영숫자·하이픈(GitHub 규칙), repo 는 점·밑줄도 되지만 점만으로 된 이름(../x 같은 경로 조각)은 아니다.
-    const m = path.replace(/^\/+/, "").match(/^([A-Za-z0-9][A-Za-z0-9-]*)\/([\w.-]+?)(?:\.git)?(?:\/|$)/);
-    if (!m || !/[A-Za-z0-9_]/.test(m[2])) continue;
-    const full = `${m[1]}/${m[2]}`;
-    if (!out.has(full.toLowerCase())) out.set(full.toLowerCase(), { owner: m[1], repo: m[2], full });
-  }
-  return [...out.values()];
-}
+import { parseRepoList, type GithubRepoRef } from "./github-repos.js";
+export { parseRepoList, type GithubRepoRef } from "./github-repos.js";
 
 export function apiBaseOf(host: string | undefined): string {
   const h = String(host ?? "").trim().toLowerCase() || "github.com";
@@ -188,6 +169,14 @@ async function* pages<T>(token: string, first: string, label: string): AsyncGene
   }
 }
 
+export function selectedGithubRepos(repos: GithubRepoRef[], visible: Array<{ full_name: string }>): GithubRepoRef[] {
+  const allowed = new Set(visible.map(r => r.full_name.toLowerCase()));
+  const result = repos.length ? repos.filter(r => allowed.has(r.full.toLowerCase()))
+    : parseRepoList(visible.map(r => r.full_name).join(" "));
+  if (!result.length) throw new Error("선택한 깃허브 계정에서 읽을 수 있는 저장소가 없습니다.");
+  return result;
+}
+
 export const githubConnector: Connector = {
   name: "github",
 
@@ -201,8 +190,11 @@ export const githubConnector: Connector = {
     }
     const host = String(cfg.host ?? "").trim().toLowerCase() || "github.com";
     const base = apiBaseOf(host);
-    const repos = parseRepoList(cfg.repos);
-    if (repos.length === 0) {
+    let repos = parseRepoList(cfg.repos);
+    if (cfg.github_installation_id) {
+      const visible = await installationRepos(cfg.github_installation_id, token);
+      repos = selectedGithubRepos(repos, visible);
+    } else if (repos.length === 0) {
       // #2232 — 범위가 비면 «전체»다(비공개 포함): 이 토큰이 볼 수 있는 저장소를 전부 훑는다.
       //  종전엔 여기서 죽었는데, 그 게이트는 «고르라»는 걸음을 모두에게 강요했다. 결정(원준님 2026-08-31):
       //  기본은 전부, 고르기는 옵션. 가시성의 울타리는 토큰 자체다 — 이 토큰이 못 보는 저장소는 목록에 안 나온다.

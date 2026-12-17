@@ -38,4 +38,18 @@ await t("미지정 → null · 알 수 없는 출처 → 형식 안내", async (
   assert.equal(await resolveGithubTokenSource("", "github.com", none), null);
   assert.match(String((await resolveGithubTokenSource("team:1", "github.com", none))?.warning), /member:<구성원 id>/);
 });
+await t("선택한 앱 설치가 있으면 종전 호스트별 개인 토큰으로 돌아가지 않는다", async () => {
+  const meta = { github_installation_id: "42", token_type: "bearer" };
+  const deps: GithubVaultDeps = {
+    list: async () => [row("github.com"), { ...row(""), meta }],
+    resolve: async (_m, sk) => {
+      assert.equal(sk, "");
+      return { secret: "placeholder", meta } as unknown as MemberSecretResolved;
+    },
+    bearer: async () => "mock",
+  };
+  assert.deepEqual(await resolveGithubTokenSource("member:test", "github.com", deps), { token: "mock", installationId: "42" });
+  meta.github_installation_id = "bad";
+  assert.equal((await resolveGithubTokenSource("member:test", "github.com", deps))?.token, undefined);
+});
 console.log(`\n${pass} passed`);

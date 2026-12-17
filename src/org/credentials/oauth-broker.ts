@@ -17,6 +17,7 @@ import { getMemberSecret, setMemberSecret, deleteMemberSecret, memberOwner, GATE
 import { getMcpServer, getRuntimeConfig, getOrgProfile } from "../store.js";
 import { presetOAuthScope } from "../delivery/mcp-server-presets.js";
 import { makeSsrfFetch } from "../../net/mcp-ssrf-fetch.js";
+import { withTx, type Db } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { isSlackOAuthKind, buildSlackAuthorizeUrl, exchangeSlackCode, slackInstallToSlots, parseSlackAccessResponse, relayStartUrl, SLACK_BOT_KIND, type SlackInstall } from "./slack-oauth.js";
 import { isNotionPublicServer, buildNotionAuthorizeUrl, exchangeNotionCode, parseNotionTokenResponse, refreshNotionToken, notionInstallToSlot, NOTION_PUBLIC_KIND, NOTION_PUBLIC_SERVER, type NotionInstall } from "./notion-oauth.js";
@@ -372,7 +373,7 @@ export async function githubAppReady(): Promise<boolean> {
 export async function startGithubAppConsent(memberId: string): Promise<ConsentStart> {
   const nonce = crypto.randomBytes(16).toString(B64);
   const state = signState({ m: memberId, s: GITHUB_APP_SERVER, k: "", n: nonce });
-  const relay = process.env.GITHUB_OAUTH_RELAY_URL?.trim();   // 매니지드(G7): CP 가 client·private key 를 쥔다
+  const relay = process.env.GITHUB_OAUTH_RELAY_URL?.trim();   // 매니지드는 CP가 최초 교환을 맡는다
   if (relay) {
     const gatewayUrl = (await getOrgProfile()).gateway_url ?? "";
     return { authorized: false, state, authorizationUrl: relayStartUrl(relay, state, gatewayUrl) };
@@ -387,9 +388,9 @@ export async function startGithubAppConsent(memberId: string): Promise<ConsentSt
   return { authorized: false, state, authorizationUrl };
 }
 /** 설치 결과를 조직 슬롯에 기록 — 토큰이 아니라 **어디에 설치됐고 무엇을 골랐는가**만. */
-async function saveGithubInstallation(installationId: string, connectedBy: string, actor?: string): Promise<void> {
+async function saveGithubInstallation(installationId: string, connectedBy: string, actor?: string, db?: Db): Promise<void> {
   await setMemberSecret(GATEWAY_OWNER, GITHUB_INSTALL_KIND, installationId,
-    { secret: installationId, meta: { installation_id: installationId, connected_by: connectedBy } }, actor ?? "oauth");
+    { secret: installationId, meta: { installation_id: installationId, connected_by: connectedBy } }, actor ?? "oauth", db);
 }
 async function finishGithubAppConsent(p: StatePayload, code: string, installationId: string | null, actor?: string): Promise<void> {
   const app = await loadGithubApp();
@@ -758,7 +759,7 @@ export async function completeMicrosoftInstall(stateToken: string, tokenResponse
  *  ⚠ 슬랙·노션·Linear 와 다른 점: GitHub 은 **토큰과 설치가 서로 다른 것**이다.
  *   · 토큰(user token) → 그 사람 금고(github_pat). 도구 호출·자료 가져오기가 이걸 쓴다.
  *   · 설치(installation_id) → 조직 슬롯. «어느 저장소가 열렸나»가 여기서 나온다(clone·기본 범위).
- *  둘 중 하나만 와도 온 것만 저장한다 — 사람이 설치만 하고 인가를 건너뛰거나 그 반대일 수 있다.
+ *  릴레이는 사용자가 고른 설치에 접근할 수 있음을 확인하고 두 값을 함께 보낸다.
  *  파싱·판정은 직결 경로와 **같은 함수**(parseGithubTokenResponse)를 쓴다. 두 경로가 갈리면 조용히 어긋난다.
  */
 export async function completeGithubAppInstall(
@@ -766,24 +767,25 @@ export async function completeGithubAppInstall(
 ): Promise<{ ok: true; memberId: string; saved: { token: boolean; installation: boolean } }> {
   const p = verifyState(stateToken);
   if (!isGithubAppServer(p.s)) throw new Error("이 state 는 GitHub 연결이 아닙니다");
-  let token = false;
-  if (tokenResponse && typeof tokenResponse === "object") {
-    const t = parseGithubTokenResponse(tokenResponse);   // 실패(HTTP 200 + {error})는 여기서 던진다
-    const bundle: OAuthTokens = {
-      access_token: t.access_token, token_type: t.token_type,
-      ...(t.expires_in !== undefined ? { expires_in: t.expires_in } : {}),
-      ...(t.refresh_token ? { refresh_token: t.refresh_token } : {}),
-      ...(t.scope !== undefined ? { scope: t.scope } : {}),
-    };
-    await setMemberSecret(memberOwner(p.m), "github_pat", "",
-      { secret: encodeTokenBlob(bundle), meta: tokenMeta(bundle) }, actor ?? "cp-relay");
-    token = true;
-  }
+  // 설치만 하고 돌아온 콜백으로는 계정 연결도 수집도 시작할 수 없다.
+  if (!tokenResponse) throw new Error("깃허브 계정 사용 승인이 필요합니다.");
+  const tokens = parseGithubTokenResponse(tokenResponse);
   const inst = String(installationId ?? "").trim();
-  if (inst) await saveGithubInstallation(inst, p.m, actor ?? "cp-relay");
-  if (!token && !inst) throw new Error("토큰도 설치 id 도 없습니다 — 저장할 것이 없습니다");
+  if (!/^[1-9][0-9]*$/.test(inst)) throw new Error("깃허브에서 가져올 계정을 선택해 주세요.");
+  const bundle: OAuthTokens = {
+    access_token: tokens.access_token, token_type: tokens.token_type,
+    ...(tokens.expires_in !== undefined ? { expires_in: tokens.expires_in } : {}),
+    ...(tokens.refresh_token ? { refresh_token: tokens.refresh_token } : {}),
+    ...(tokens.scope !== undefined ? { scope: tokens.scope } : {}),
+  };
+  // 공유 설치 목록과 별개로 연결한 구성원이 선택한 설치를 기록한다. 갱신 시에도 이 범위를 유지한다.
+  await withTx(async db => {
+    await setMemberSecret(memberOwner(p.m), "github_pat", "",
+      { secret: encodeTokenBlob(bundle), meta: { ...tokenMeta(bundle), github_installation_id: inst } }, actor ?? "cp-relay", db);
+    await saveGithubInstallation(inst, p.m, actor ?? "cp-relay", db);
+  });
   await fireAppConnected("github", p.m);
-  return { ok: true, memberId: p.m, saved: { token, installation: !!inst } };
+  return { ok: true, memberId: p.m, saved: { token: true, installation: true } };
 }
 
 /** 릴레이 완료(#2247) — CP 가 Linear 와 교환한 토큰 응답 원문. state 검증·귀속은 여기서. */

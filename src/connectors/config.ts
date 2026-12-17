@@ -615,6 +615,7 @@ async function loadConnectorConfig(
     const r = await resolveGithubTokenSource(out.token_source, out.host ?? "github.com", githubVaultDeps);
     if (r) {
       if (r.warning) console.warn(`github token_source: ${r.warning}`);
+      out.github_installation_id = r.installationId;
       out.token = r.token;
     }
   }

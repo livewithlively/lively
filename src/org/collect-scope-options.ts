@@ -1,3 +1,4 @@
+import { installationRepos } from "./credentials/github-installation-repos.js";
 // «모아 두기» 범위 선택지 — 그 사람의 자격으로 **외부 앱에 들어가지 않고** 고를 수 있는 목록을 만든다(#2243).
 //
 // ── 왜 필요한가 ────────────────────────────────────────────────────────────────
@@ -61,9 +62,11 @@ const free = (key: string, unit: string, note: string, emptyMeansAll = false): S
 async function githubOptions(memberId: string): Promise<ScopeOptionsResult> {
   const r = await resolveGithubTokenSource(MEMBER(memberId), "github.com", githubVaultDeps);
   if (!r?.token) return free("repos", "저장소", r?.warning ?? "GitHub 연결이 없습니다.");
-  const { options } = await listGithub("github.com", r.token);
+  const options = r.installationId
+    ? (await installationRepos(r.installationId, r.token)).map(row => ({ full_path: row.full_name, private: row.private }))
+    : (await listGithub("github.com", r.token)).options;
   return {
-    key: "repos", unit: "저장소", emptyMeansAll: false, freeform: false,
+    key: "repos", unit: "저장소", emptyMeansAll: true, freeform: false,
     options: options.map((o) => ({ id: o.full_path, label: o.full_path, hint: o.private ? "비공개" : undefined })),
     note: options.length ? undefined : "볼 수 있는 저장소가 없습니다 — [계정으로 연결]에서 저장소를 고르셨는지 확인해 주세요.",
   };
