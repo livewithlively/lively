@@ -444,6 +444,7 @@ function sessionsPart(ctx: PartCtx): Part {
     destroy: () => {
       if (retryTimer) { window.clearTimeout(retryTimer); retryTimer = 0; }
       if (mounted) { mounted.h?.destroy(); mounted = null; }
+      runPicker?.destroy();
     },
     selectSession: (sid) => select(sid),
     currentSession: () => (composing ? null : sel),
