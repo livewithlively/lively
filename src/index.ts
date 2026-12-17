@@ -24,7 +24,7 @@ import { tenantContextMiddleware } from "./org/tenant-middleware.js";
 import { outboxRequestSweepMiddleware } from "./sessions/outbox-request-sweep.js";
 import { lookupWorkspace, workspaceForSession } from "./org/tenancy/registry.js";
 import { setToolCandidates } from "./mcp/mcp-surface.js";
-import { finishConsent, abandonConsent, describeMicrosoftConsentError, MICROSOFT_ADMIN_STATE } from "./org/credentials/oauth-broker.js";
+import { finishConsent, abandonConsent, describeMicrosoftConsentError, withConsentWorkspace, MICROSOFT_ADMIN_STATE } from "./org/credentials/oauth-broker.js";
 import { parseInstallCallback } from "./org/credentials/github-app.js";
 import { buildInstallBundle } from "./org/delivery/publish.js";
 import { domainmapWebhookRouter } from "./domainmap/webhook.js";
@@ -349,16 +349,18 @@ app.get("/oauth/callback", async (req, res) => {
   }
   if (q.error) {
     //  Microsoft 연결이면 «관리자 허용이 먼저»인지 가려 **다음 한 걸음**(관리자에게 보낼 링크)을 함께 준다.
-    const ms = q.state ? await describeMicrosoftConsentError(String(q.state), q.error, q.error_description).catch(() => null) : null;
-    if (q.state) await abandonConsent(String(q.state)).catch(() => { /* best-effort 정리 */ }); // 거부 시 임시 PKCE verifier 정리(리뷰 #1)
+    const st = String(q.state ?? "");
+    const ms = q.state ? await withConsentWorkspace(st, () => describeMicrosoftConsentError(st, q.error, q.error_description)).catch(() => null) : null;
+    if (q.state) await withConsentWorkspace(st, () => abandonConsent(st)).catch(() => { /* best-effort 정리 */ }); // 거부 시 임시 PKCE verifier 정리(리뷰 #1)
     if (ms) return res.status(400).send(oauthPage(ms.text, false, ms.adminLink ? { label: "회사 관리자에게 보낼 «조직 전체 허용» 링크", href: ms.adminLink } : null));
     return res.status(400).send(oauthPage(`인증이 거부되었습니다: ${q.error}`));
   }
   if (!q.code || !q.state) return res.status(400).send(oauthPage("code 또는 state 가 없습니다."));
   try {
     //  GitHub App 은 설치 직후 installation_id 를 함께 보낸다(#1881 G5) — 숫자만 통과시킨다(그 값이 API 경로에 들어간다).
-    const r = await finishConsent(String(q.state), String(q.code), undefined,
-      { installationId: parseInstallCallback(q).installationId });
+    //  콜백 요청엔 워크스페이스 신호가 없다 — 서버·프로필이 있는 워크스페이스 문맥은 state 로 연다(withConsentWorkspace).
+    const r = await withConsentWorkspace(String(q.state), () => finishConsent(String(q.state), String(q.code), undefined,
+      { installationId: parseInstallCallback(q).installationId }));
     res.send(oauthPage(`연결이 완료되었습니다 — ${r.serverName}. 이 창을 닫아도 됩니다.`, true));
   } catch (err) {
     logger.warn({ err: (err as Error).message }, "oauth 콜백 실패");

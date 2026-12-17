@@ -19,6 +19,9 @@ import { presetOAuthScope } from "../delivery/mcp-server-presets.js";
 import { makeSsrfFetch } from "../../net/mcp-ssrf-fetch.js";
 import { withTx, type Db } from "../../db/client.js";
 import { logger } from "../../log.js";
+import { currentTenant, withTenant, type TenantContext } from "../tenant-context.js";
+import { registryModeActive, managedMode } from "../tenancy/state.js";
+import { lookupWorkspace } from "../tenancy/registry.js";
 import { isSlackOAuthKind, buildSlackAuthorizeUrl, exchangeSlackCode, slackInstallToSlots, parseSlackAccessResponse, relayStartUrl, SLACK_BOT_KIND, type SlackInstall } from "./slack-oauth.js";
 import { isNotionPublicServer, buildNotionAuthorizeUrl, exchangeNotionCode, parseNotionTokenResponse, refreshNotionToken, notionInstallToSlot, NOTION_PUBLIC_KIND, NOTION_PUBLIC_SERVER, type NotionInstall } from "./notion-oauth.js";
 import {
@@ -59,9 +62,10 @@ export function generatePkce(): Pkce {
 
 // ── 서명된 state — CSRF·위변조 방지 + 콜백 라우팅용 문맥 운반(멤버·서버·토큰scope·nonce·만료). HMAC-SHA256. ──
 //  포맷: base64url(payloadJSON) "." base64url(hmac). nonce 는 pkce vault 슬롯 키에도 쓰인다(콜백이 verifier 를 찾음).
-export interface StatePayload { chooseRepos?: true; m: string; s: string; k: string; n: string; e: number } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec
-export function signState(p: Omit<StatePayload, "e">, ttlSec = 600): string {
-  const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec };
+export interface StatePayload { chooseRepos?: true; m: string; s: string; k: string; n: string; e: number; w?: string } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec, workspace
+export function signState(p: Omit<StatePayload, "e" | "w">, ttlSec = 600): string {
+  const w = currentTenant()?.slug;
+  const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec, ...(w ? { w } : {}) };
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString(B64);
   const mac = crypto.createHmac("sha256", stateKey()).update(body).digest().toString(B64);
   return `${body}.${mac}`;
@@ -75,7 +79,8 @@ export function verifyState(token: string): StatePayload {
   let payload: StatePayload;
   try { payload = JSON.parse(Buffer.from(parts[0], B64).toString("utf8")); }
   catch { throw new Error("state 페이로드 파싱 실패"); }
-  if (!payload || typeof payload.m !== "string" || typeof payload.s !== "string" || typeof payload.k !== "string" || typeof payload.n !== "string" || typeof payload.e !== "number") {
+  if (!payload || typeof payload.m !== "string" || typeof payload.s !== "string" || typeof payload.k !== "string" || typeof payload.n !== "string" || typeof payload.e !== "number"
+      || (payload.w !== undefined && typeof payload.w !== "string")) {
     throw new Error("state 페이로드 필드 누락");
   }
   if (Math.floor(Date.now() / 1000) > payload.e) throw new Error("state 만료");
@@ -886,6 +891,31 @@ export async function finishConsent(
     // 성공/실패 무관 1회용 PKCE verifier 정리(리뷰 #1 — 실패·예외 경로에서도 고아 방지).
     await provider.invalidateCredentials("verifier").catch(() => { /* best-effort */ });
   }
+}
+
+/**
+ * 콜백 처리(fn)를 연결을 시작한 워크스페이스(state 의 w) 문맥에서 돈다. 콜백은 브라우저가 고정 주소로 돌아오는 요청이라
+ *  워크스페이스 신호가 없고, 그대로 두면 primary 에서 돌아 둘째 워크스페이스에만 있는 서버·프로필을 못 찾는다.
+ *  등록부 모드가 아니면 등록부를 찾지 않는다 — 매니지드 배포에는 등록부 표가 없다.
+ */
+export async function withConsentWorkspace<T>(
+  stateToken: string, fn: () => Promise<T>,
+  deps: { lookup?: (slug: string) => Promise<{ id: string; slug: string } | null>; env?: NodeJS.ProcessEnv } = {},
+): Promise<T> {
+  let w: string | undefined;
+  try { w = verifyState(stateToken).w; } catch { return fn(); }
+  if (!w) return fn();
+  const cur = currentTenant();
+  if (cur) {
+    if (cur.slug !== w) throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+    return fn();
+  }
+  const env = deps.env ?? process.env;
+  if (!registryModeActive(env) || managedMode(env)) return fn();
+  const ws = await (deps.lookup ?? lookupWorkspace)(w);
+  if (!ws) throw new Error(`연결을 시작한 워크스페이스 '${w}' 를 찾지 못했습니다 — 연결을 처음부터 다시 시작하세요.`);
+  const t: TenantContext = { id: ws.id, slug: ws.slug };
+  return withTenant(t, fn);
 }
 
 // 동의 취소/거부/실패(콜백 error 경로 등) 시 임시 PKCE verifier 정리 — state 만으로. 위조/만료 state 는 조용히 무시(무해).
