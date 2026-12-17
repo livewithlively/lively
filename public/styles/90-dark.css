@@ -327,3 +327,9 @@
   :root:not([data-theme="light"]) .cxr-tile[data-svc="github"] svg path,
   :root:not([data-theme="light"]) .cxr-tile[data-svc="linear"] svg path { fill: var(--ink); }
 }
+
+/*  #6549 — 완전 삭제 확인창의 위험 단추. 다크의 --danger-deep 은 글자용으로 밝아져(#F08379) 흰 글자가 안 읽힌다. 채움용 빨강으로. */
+:root[data-theme="dark"] .spg-del { background: var(--danger-fill); border-color: var(--danger-fill); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .spg-del { background: var(--danger-fill); border-color: var(--danger-fill); }
+}

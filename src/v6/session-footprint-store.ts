@@ -30,12 +30,23 @@ import { auditOrgContent } from "./content-audit.js";
 //   (others_during=true) 되돌리기가 그 사람의 수정을 덮으므로 역시 건드리지 않는다. 종전 규칙 B 는 "끝난 뒤"만
 //   봐서 이 자리를 놓쳤다.
 export interface FootprintKnowledge { name: string; title: string | null; created_at: string; touched_after: boolean; others_during?: boolean }
-export interface FootprintProject { id: number; name: string; created_here: boolean; touched_after: boolean; other_sessions: number }
+//  #6549 — 확인창이 항목 줄마다 보조 글을 달려면 더 알아야 한다: 폴더가 있나(has_folder · 확인창 첫 줄의 «폴더 N개»),
+//   안에 든 태스크 수(task_count), ClickUp 미러인가(external — 1안: 세션 완전 삭제는 미러 프로젝트를 지우지 않는다).
+export interface FootprintProject {
+  id: number; name: string; created_here: boolean; touched_after: boolean; other_sessions: number;
+  has_folder: boolean; task_count: number; external: boolean;
+}
 //  자료(source)는 세션 좌표를 안 가진다(표에 session_id 가 없다). 그래서 둘을 이 세션의 것으로 본다:
 //   ① **이 세션이 만든 지식에만 붙은 자료**(다른 지식이 인용하면 남의 근거이므로 뺀다 — linked=true)
 //   ② 세션 창 안에 세션 주인이 만들었고(provenance=authored) **어느 지식에도 안 붙은 자료**(#1850 P4 — 올려만 두고
 //      안 쓴 원본. 종전엔 목록에도 안 잡혀 영영 남았다 — linked=false).
-export interface FootprintSource { id: number; title: string | null; kind: string | null; linked: boolean }
+//  knowledge_names(#6549) — 그 자료가 붙은 지식 이름. 지식을 하나씩 고르게 되면서, 자료는 «붙은 지식을 모두 지울 때»만
+//   지울 수 있다(남는 지식이 그 자료를 쓰면 안 지운다). 화면이 그 판정을 줄마다 하려면 이 목록이 있어야 한다.
+export interface FootprintSource { id: number; title: string | null; kind: string | null; linked: boolean; knowledge_names: string[] }
+//  작업 기록 한 줄(#6549) — 종전엔 개수만 줬다. 확인창이 한 줄씩 보이고 고른 것만 지우려면 id·제목·시각이 필요하다.
+export interface FootprintActivity { id: number; title: string; at: string | null }
+//  한 번에 내려주는 작업 기록 상한 — 개수(activities)는 따로 전부 센다.
+export const ACTIVITY_LIST_MAX = 1000;
 //  태스크(#1850 P4) — 세션이 **살아남는 프로젝트 안에** 만든 작업. 프로젝트째 지워지는 것은 CASCADE 가 맡지만,
 //  프로젝트가 남으면 그 안의 태스크는 종전 발자국에 안 잡혀 영영 남았다. 좌표는 project.created_by + created_at 창.
 //  ⚠ 외부 미러(external_id 있는 것)는 빼고, 창이 끝난 뒤 감사 행이 붙은 것도 뺀다(규칙 B).
@@ -53,6 +64,7 @@ export interface SessionFootprint {
   tasks: FootprintTask[];
   categories: FootprintCategory[];
   activities: number;
+  activity_list: FootprintActivity[];
 }
 
 // 대화 uuid → tmux 세션 id. 없으면 null(그 세션의 작업 기록은 추적 불가 — 위 주석).
@@ -81,7 +93,7 @@ export async function claudeSessionIdsFor(tmuxSessionId: string): Promise<Array<
 export async function sessionFootprint(nodeId: string, sessionId: string, owner?: string | null): Promise<SessionFootprint> {
   const empty: SessionFootprint = {
     tmux_session_id: null, window: null,
-    knowledge_created: [], knowledge_edited: [], projects: [], sources: [], tasks: [], categories: [], activities: 0,
+    knowledge_created: [], knowledge_edited: [], projects: [], sources: [], tasks: [], categories: [], activities: 0, activity_list: [],
   };
 
   // 활동 창 — 이 세션이 살아 있던 구간. '만든 것' 판정의 기준자다.
@@ -99,7 +111,14 @@ export async function sessionFootprint(nodeId: string, sessionId: string, owner?
     `SELECT DISTINCT p.id, p.name, (p.created_at >= $2 AND p.created_at <= $3) AS created_here,
             EXISTS (SELECT 1 FROM org_content_audit a WHERE a.entity='project' AND a.entity_key = p.id::text AND a.at > $3) AS touched_after,
             (SELECT count(DISTINCT sp2.session_id)::int FROM session_project sp2
-              WHERE sp2.project_id = p.id AND NOT (sp2.session_id = ANY($1))) AS other_sessions
+              WHERE sp2.project_id = p.id AND NOT (sp2.session_id = ANY($1))) AS other_sessions,
+            (COALESCE(p.folder, '') <> '') AS has_folder,
+            (p.external_id IS NOT NULL) AS external,
+            (WITH RECURSIVE sub AS (
+                SELECT c.id, c.level FROM project c WHERE c.parent_id = p.id
+                UNION ALL
+                SELECT c.id, c.level FROM project c JOIN sub ON c.parent_id = sub.id)
+             SELECT count(*)::int FROM sub WHERE sub.level <> 'project') AS task_count
        FROM session_project sp JOIN project p ON p.id = sp.project_id
       WHERE sp.session_id = ANY($1)
       ORDER BY p.id`,
@@ -107,11 +126,15 @@ export async function sessionFootprint(nodeId: string, sessionId: string, owner?
   const projRows = (): FootprintProject[] => proj.rows.map((r) => ({
     id: Number(r.id), name: String(r.name), created_here: !!r.created_here,
     touched_after: !!r.touched_after, other_sessions: Number(r.other_sessions ?? 0),
+    has_folder: !!r.has_folder, task_count: Number(r.task_count ?? 0), external: !!r.external,
   }));
 
   if (!tmux) return { ...empty, window: { from, to }, projects: projRows() };
 
   const act = await itemsPool.query(`SELECT count(*)::int AS n FROM activity WHERE session_id = $1`, [tmux]);
+  const actList = await itemsPool.query(
+    `SELECT id, title, created_at FROM activity WHERE session_id = $1
+      ORDER BY created_at DESC NULLS LAST, id DESC LIMIT ${ACTIVITY_LIST_MAX}`, [tmux]);
 
   // 이 세션의 작업이 **산출(produced)** 로 연결한 지식 + (주인을 알면) 창 안에서 주인이 만들었지만 작업 기록을
   //  안 남긴 지식(#1850 P4 — knowledge_save 만 부르고 activity_log 를 안 부른 세션의 지식이 종전엔 안 잡혔다).
@@ -152,13 +175,17 @@ export async function sessionFootprint(nodeId: string, sessionId: string, owner?
   const sources: FootprintSource[] = [];
   if (created.length) {
     const src = await itemsPool.query(
-      `SELECT s.id, s.title, s.kind
+      `SELECT s.id, s.title, s.kind,
+              ARRAY(SELECT DISTINCT ks3.name FROM knowledge_source ks3 WHERE ks3.source_id = s.id ORDER BY ks3.name) AS knowledge_names
          FROM source s
         WHERE EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.name = ANY($1))
           AND NOT EXISTS (SELECT 1 FROM knowledge_source ks2 WHERE ks2.source_id = s.id AND NOT (ks2.name = ANY($1)))
         ORDER BY s.id`,
       [created.map((k) => k.name)]);
-    for (const r of src.rows) sources.push({ id: Number(r.id), title: (r.title as string) ?? null, kind: (r.kind as string) ?? null, linked: true });
+    for (const r of src.rows) sources.push({
+      id: Number(r.id), title: (r.title as string) ?? null, kind: (r.kind as string) ?? null, linked: true,
+      knowledge_names: Array.isArray(r.knowledge_names) ? (r.knowledge_names as unknown[]).map(String) : [],
+    });
   }
   // ② 창 안에 주인이 만들었고 어느 지식에도 안 붙은 자료(#1850 P4)
   if (who) {
@@ -171,7 +198,7 @@ export async function sessionFootprint(nodeId: string, sessionId: string, owner?
         ORDER BY s.id LIMIT 100`,
       [from, to, who]);
     const seen = new Set(sources.map((x) => x.id));
-    for (const r of src2.rows) if (!seen.has(Number(r.id))) sources.push({ id: Number(r.id), title: (r.title as string) ?? null, kind: (r.kind as string) ?? null, linked: false });
+    for (const r of src2.rows) if (!seen.has(Number(r.id))) sources.push({ id: Number(r.id), title: (r.title as string) ?? null, kind: (r.kind as string) ?? null, linked: false, knowledge_names: [] });
   }
 
   // 태스크 — 살아남는 프로젝트 안에 창 안에서 주인이 만든 작업(#1850 P4). 이 세션이 만든 프로젝트(created_here)
@@ -237,7 +264,19 @@ export async function sessionFootprint(nodeId: string, sessionId: string, owner?
     tasks,
     categories,
     activities: Number(act.rows[0]?.n ?? 0),
+    activity_list: actList.rows.map((r) => ({
+      id: Number(r.id), title: String(r.title ?? ""),
+      at: r.created_at == null ? null : new Date(r.created_at as string).toISOString(),
+    })),
   };
+}
+
+// 자료를 지울 수 있나(#6549) — 붙은 지식이 **모두** 이번에 지우는 지식일 때만. 붙은 데가 없으면(linked=false) 그 자체로 대상.
+//  남는 지식이 하나라도 그 자료를 쓰면 지우지 않는다(인용만 남고 근거가 사라지는 일을 막는다). 라우트와 화면이 같은 규칙을 쓴다.
+export function sourcePurgeable(src: Pick<FootprintSource, "linked" | "knowledge_names">, deleting: ReadonlySet<string>): boolean {
+  if (!src.linked) return true;
+  const names = src.knowledge_names ?? [];
+  return names.length > 0 && names.every((n) => deleting.has(n));
 }
 
 // ── 실제 삭제 ───────────────────────────────────────────────────────────────
@@ -260,7 +299,9 @@ export interface PurgeSelection {
   sources?: number[];      // 완전 삭제할 자료 id
   tasks?: number[];        // 완전 삭제할 태스크 id (#1850 P4 — 살아남는 프로젝트 안에 만든 것)
   categories?: number[];   // 완전 삭제할 카테고리 id (#1850 P4 — 빈 분류만, 지우기 직전에 서버가 다시 확인)
-  activities?: boolean;    // 이 세션의 작업 기록을 지운다
+  //  이 세션의 작업 기록 — true 면 전부, id 배열이면(#6549) 그 id 만. 어느 쪽이든 **이 세션(tmux id)의 것만** 지운다 —
+  //   남의 세션 작업 기록 id 를 실어 보내도 session_id 조건에 걸려 0건이다.
+  activities?: boolean | number[];
 }
 export interface PurgeFootprintResult {
   knowledge_deleted: number; knowledge_reverted: number; knowledge_revert_failed: string[];
@@ -275,7 +316,7 @@ export async function purgeFootprint(
   const ctx = { actor: actor ?? null, source: "web" };
   let kNames = sel.knowledge ?? [];
   let rNames = sel.revert ?? [];
-  const pIds = sel.projects ?? [];
+  const pIdsAsked = sel.projects ?? [];
   const sIds = sel.sources ?? [];
   const tIds = sel.tasks ?? [];
   const cIds = sel.categories ?? [];
@@ -338,6 +379,13 @@ export async function purgeFootprint(
     //   폴더(첨부·자료 파일이 사는 곳)는 여기서 지우지 않고 **경로만 돌려준다** — 트랜잭션 밖에서 라우트가 지운다
     //   (DB 롤백은 되지만 디스크 삭제는 되돌릴 수 없으니, DB 가 확정된 뒤에만 손댄다). 원준 결정: 프로젝트를 완전히
     //   지우면 그 안의 자료도 함께.
+    //   ★ ClickUp 미러 프로젝트(external_id 있음)는 여기서 지우지 않는다(#6549 1안). 이 길은 라이블리 행만 지우고 ClickUp 에
+    //    삭제를 보내지 않아, 카드가 남았다가 다음 동기화에 번호가 다른 새 프로젝트로 되돌아온다. 지우려면 프로젝트 휴지통의
+    //    완전 삭제(deleteProject — ClickUp 카드까지 지운다)로 간다. 라우트가 먼저 거르지만, 이 함수를 부르는 다른 길
+    //    (project_purge_v6 의 묶음 세션 정리)도 같은 규칙을 받게 여기서 한 번 더 거른다.
+    const pIds = pIdsAsked.length
+      ? (await client.query(`SELECT id FROM project WHERE id = ANY($1) AND external_id IS NULL`, [pIdsAsked])).rows.map((r) => Number(r.id))
+      : [];
     if (pIds.length) {
       const f = await client.query(`SELECT folder FROM project WHERE id = ANY($1) AND folder IS NOT NULL`, [pIds]);
       out.project_folders = f.rows.map((r) => String(r.folder)).filter(Boolean);
@@ -348,11 +396,20 @@ export async function purgeFootprint(
     }
 
     // ③-b 자료 완전 삭제 — 같은 원칙. knowledge_source 는 FK CASCADE.
+    //   #6549 — **남는 지식이 쓰는 자료는 지우지 않는다.** ② 에서 지운 지식의 연결은 CASCADE 로 이미 빠졌으니, 지금도
+    //   knowledge_source 에 줄이 남아 있으면 그건 남는 지식(고르지 않았거나 주입 문구라 못 지운 것)이 그 자료를 쓰는 것이다.
+    //   화면·라우트도 같은 판정(sourcePurgeable)을 하지만, 마지막 판정은 같은 트랜잭션 안의 실제 연결로 한다.
     if (sIds.length) {
-      const r = await client.query(`DELETE FROM source WHERE id = ANY($1)`, [sIds]);
-      out.sources_deleted = r.rowCount ?? 0;
-      await blankAuditSnapshots(client, "source", sIds.map((n) => String(n)));
-      for (const id of sIds) await auditOrgContent("source", String(id), "delete", null, null, ctx);
+      const free = await client.query(
+        `SELECT s.id FROM source s WHERE s.id = ANY($1)
+            AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`, [sIds]);
+      const delIds = free.rows.map((r) => Number(r.id));
+      if (delIds.length) {
+        const r = await client.query(`DELETE FROM source WHERE id = ANY($1)`, [delIds]);
+        out.sources_deleted = r.rowCount ?? 0;
+        await blankAuditSnapshots(client, "source", delIds.map((n) => String(n)));
+        for (const id of delIds) await auditOrgContent("source", String(id), "delete", null, null, ctx);
+      }
     }
 
     // ③-c 태스크 완전 삭제(#1850 P4) — 살아남는 프로젝트 안의 것만 온다(발자국이 그렇게 모은다).
@@ -380,9 +437,16 @@ export async function purgeFootprint(
     // ④ 작업 기록 — activity_knowledge·activity_touch 는 FK CASCADE 로 함께 정리된다.
     //   tmux 세션 id 로 전부 지운다 — 이 id 는 박스 세션 하나에 고정이고, 같은 박스에서 이어진 옛 대화의 기록도
     //   '이 세션의 기록'이다(#1850 P4 검토 후 유지).
-    if (sel.activities && tmuxSessionId) {
+    //   #6549 — id 배열이면 그 id 만. session_id 조건을 늘 함께 걸어, 남의 세션 작업 기록 id 는 지워지지 않는다.
+    if (tmuxSessionId && sel.activities === true) {
       const r = await client.query(`DELETE FROM activity WHERE session_id = $1`, [tmuxSessionId]);
       out.activities_deleted = r.rowCount ?? 0;
+    } else if (tmuxSessionId && Array.isArray(sel.activities) && sel.activities.length) {
+      const ids = sel.activities.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+      if (ids.length) {
+        const r = await client.query(`DELETE FROM activity WHERE session_id = $1 AND id = ANY($2::int[])`, [tmuxSessionId, ids]);
+        out.activities_deleted = r.rowCount ?? 0;
+      }
     }
     return out;
   });

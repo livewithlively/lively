@@ -103,8 +103,9 @@ async function renderTerminal(view) {
     const openBtn: any = el('button', { class: 'dash-bulkbar-btn primary dash-bulkbar-push', type: 'button',
       title: '고른 세션 열기 — 각각 새 탭으로 또는 한 탭에 나란히', text: '열기' + (n ? ' (' + n + ')' : ''), onclick: () => bulkOpen() });
     openBtn.disabled = n === 0;
+    //  #6549 — '종료' → '보관'(원준 2026-12-18 — 터미널을 내리는 동작의 이름은 «보관» 하나).
     const endBtn: any = el('button', { class: 'dash-bulkbar-btn danger', type: 'button',
-      title: '고른 세션을 끝냅니다 — 대화록은 세션 기록에 남습니다', text: '종료' + (n ? ' (' + n + ')' : ''), onclick: () => bulkEnd(endBtn) });
+      title: '고른 세션을 보관합니다. 대화 기록은 세션 기록에 남습니다.', text: '보관' + (n ? ' (' + n + ')' : ''), onclick: () => bulkEnd(endBtn) });
     endBtn.disabled = n === 0;
     // #1141 복원 — 고른 것 중 '복원 가능'(tmux 는 죽고 desired-state 만 남은) 세션만 대상. 카드 [복원]과 같은 경로.
     const nRestore = pickedRestorable().length;
@@ -113,7 +114,7 @@ async function renderTerminal(view) {
       text: '이어서 열기' + (nRestore ? ' (' + nRestore + ')' : ''), onclick: () => bulkRestore(restoreBtn) });
     restoreBtn.disabled = nRestore === 0;
     bulkBar.replaceChildren(
-      el('span', { class: 'dash-bulkbar-n', text: n ? (n + '개 선택') : '세션을 골라 열거나 복원·종료하세요' }),
+      el('span', { class: 'dash-bulkbar-n', text: n ? (n + '개 선택') : '세션을 고르면 열거나 복원하거나 보관할 수 있습니다.' }),
       ...pickBtns, openBtn, restoreBtn, endBtn,
       el('button', { class: 'dash-bulkbar-btn', type: 'button', title: sel.mode ? '선택 모드 종료' : '선택 해제', text: '완료',
         onclick: () => { sel.mode = false; sel.ids.clear(); draw(); } }));
@@ -130,7 +131,7 @@ async function renderTerminal(view) {
     //  data-tour 앵커는 유지(#517 온보딩 — [+ 새 세션] 이 첫 스텝).
     const iconBtn = (cls, label, icon, fn) => { const b = el('button', { class: 'pjv-tb-btn ' + cls, type: 'button', title: label, 'aria-label': label }, icon); b.onclick = (e) => { e.stopPropagation(); fn(b); }; return b; };
     const qBtn = iconBtn('tsess-q-btn', '질문 검색 — 여러 세션에서 내가 보낸 질문을 한 번에 찾기', pjvTbIcon('search'), () => openGlobalPromptSearch(ctx));
-    const selBtn = iconBtn('tsess-sel-btn' + (sel.mode ? ' active' : ''), sel.mode ? '선택 모드 끝내기' : '선택 — 여러 세션을 골라 한 탭 그리드로 열거나 한 번에 종료', pjvTbIcon('check'), () => { if (sel.mode) { sel.mode = false; sel.ids.clear(); } else sel.mode = true; draw(); });
+    const selBtn = iconBtn('tsess-sel-btn' + (sel.mode ? ' active' : ''), sel.mode ? '선택 모드 끝내기' : '선택. 여러 세션을 골라 한 탭 그리드로 열거나 한 번에 보관합니다.', pjvTbIcon('check'), () => { if (sel.mode) { sel.mode = false; sel.ids.clear(); } else sel.mode = true; draw(); });
     if (!sessions.length) selBtn.setAttribute('aria-disabled', 'true');
     const logBtn = iconBtn('tsess-log-btn', '세션 기록 — 중앙에 기록된 내 AI 세션 대화록(끝난 세션 포함)', tsessHistoryIcon(), () => openMySessionsModal());
     const nodeBtn = iconBtn('tsess-node-btn', '노드 — 내 PC·서버를 노드로 연결/관리', tsessNodeIcon(), () => openNodeManager(view));
@@ -327,14 +328,14 @@ async function renderTerminal(view) {
     //  — 안 그러면 '전체 선택 → 종료'가 대량 403 실패 토스트로 끝난다.
     const items = picked.filter((s) => s.owned);
     const skipped = picked.length - items.length;
-    if (!items.length) { toast(picked.length ? '내가 만든 세션만 종료할 수 있습니다' : '', true); return; }
+    if (!items.length) { toast(picked.length ? '내가 만든 세션만 보관할 수 있습니다' : '', true); return; }
     const live = items.filter((s) => !sessDead(s)).length;   // 아직 도는 세션은 따로 경고(진행 중 작업이 끊긴다)
     const stopped = items.filter((s) => s.restorable).length;   // 이미 멈춘 세션은 끝낼 것이 없다 — 휴지통으로 간다(#3778)
     const lines: string[] = [];
     if (live) lines.push('⚠ 이 중 ' + live + '개는 아직 도는 세션입니다.');
     if (stopped) lines.push('이미 멈춘 세션 ' + stopped + '개는 휴지통으로 갑니다 — 휴지통에서 되돌릴 수 있어요.');
-    if (skipped) lines.push('남의 세션 ' + skipped + '개는 제외됩니다(소유자만 종료 가능).');
-    if (!await tsessConfirmEnd(items.length + '개 세션을 종료할까요?', lines, items)) return;
+    if (skipped) lines.push('남의 세션 ' + skipped + '개는 제외됩니다. 만든 사람만 보관할 수 있습니다.');
+    if (!await tsessConfirmEnd('세션 ' + items.length + '개를 보관할까요?', lines, items)) return;
     btn.disabled = true;
     // 병렬 — 일부 실패해도 나머지는 진행(건수 보고). 도는 세션은 터미널만 내리고, 멈춘 세션은 휴지통으로(#3778 retireSessions).
     const r = await retireSessions(items);
@@ -347,7 +348,7 @@ async function renderTerminal(view) {
   const crumbBar = el('div', { class: 'pjv-crumbbar' },
     el('nav', { class: 'pjv-crumbs', 'aria-label': '현재 위치' },
       el('span', { class: 'pjv-crumb is-leaf tsess-crumb' }, tsessNodeIcon('pjv-crumb-ic'), el('span', { class: 'pjv-crumb-label', text: '세션 관리' })),
-      el('span', { class: 'tsess-crumb-sub', text: '새 세션 만들기 · 노드 연결 · 여러 세션 한꺼번에 종료·복원' })));
+      el('span', { class: 'tsess-crumb-sub', text: '새 세션 만들기 · 노드 연결 · 여러 세션 한꺼번에 보관·복원' })));
   const viewTabs = el('div', { class: 'pjv-vtabs', role: 'tablist', 'aria-label': '뷰' },
     el('button', { class: 'pjv-vtab active', type: 'button', role: 'tab', 'aria-selected': 'true' }, pjvTabIcon('list'), el('span', { text: '리스트' })));
   const headerStack = el('div', { class: 'pjv-board-header' }, crumbBar, viewTabs, toolbar);

@@ -13,17 +13,22 @@ import { clearUnsaved, keepUnsaved } from './unsaved-store.js';   // #4084 — �
 import { autoSaveCore } from '../lib/autosave.js';
 import { pnIcon } from './panes-parts.js';
 import { confirmProjectArchive, trashProjectFlow } from '../session-actions.js';   // #1851 — [보관] 확인창(사이드바 우클릭과 같은 문구)
+import { archiveSessionUrl, myLiveSessionsIn } from '../lib/sess-archive.js';   // #6549 — 도는 내 세션을 사이드바와 같은 자로 세고 멈춘다
+import { isMineSess } from './sess-merge.js';
+import type { Sess } from './views.js';
 
 export interface ProjSettingsOpts {
   id: number;
   detail: any;
   onChanged?: () => void;
+  /** #6549 — 셸이 들고 있는 세션 목록. 보관할 때 이 프로젝트의 도는 내 세션을 세고 멈춘다(상세 응답에는 세션이 없다). */
+  sessions?: () => readonly Sess[];
 }
 
 const STATES: Array<{ key: string; label: string; status: string }> = [
-  { key: 'todo', label: '시작 전', status: 'todo' },
+  { key: 'todo', label: '할 일', status: 'todo' },
   { key: 'in_progress', label: '진행 중', status: 'in_progress' },
-  { key: 'done', label: '끝남', status: 'done' },
+  { key: 'done', label: '완료', status: 'done' },
 ];
 
 export function openProjSettings(opts: ProjSettingsOpts): void {
@@ -182,16 +187,23 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
     el('section', { class: 'pn-set-sec' }, el('h3', { text: title }), el('p', { class: 'pn-fine', text: hint }), ...kids);
 
   // ── 보관(#1851) — 통째로 아카이브로 / 해제. 삭제가 아니라 '평소 화면에서 치우기'. ──
-  //  도는 세션 수는 셸이 들고 있는 목록이 아니라 상세 응답엔 없으므로 여기선 묻지 않고(0), 사이드바 경로가 그 숫자를 안다.
+  //  #6549 — 도는 내 세션 수는 셸이 넘긴 목록(opts.sessions)에서 사이드바(side.ts setArchived)와 같은 함수로 센다.
+  //   종전엔 liveN 에 0 을 박아 넣어 «세션 N개는 멈춥니다» 가 늘 빠졌고, 이 창은 세션을 멈추지도 않았다(사이드바만 멈췄다).
   //  보내고 나면 창을 닫고 아카이브 화면으로 — 사라진 것이 어디로 갔는지 바로 보여 준다.
   const archived = !!p.archived_at;
   const archBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: archived ? '보관 해제' : '보관하기',
     title: archived ? '원래 자리(사이드바·보드)로 되돌립니다' : '사이드바·보드에서 빼고 [지난 세션] ▸ 「보관한 프로젝트」에 둡니다' }) as HTMLButtonElement;
   archBtn.onclick = () => {
     void (async () => {
-      if (!archived && !await confirmProjectArchive({ name: String(p.name || ''), liveN: 0 })) return;
+      const live = archived ? [] : myLiveSessionsIn(opts.sessions?.() || [], Number(id), isMineSess);
+      if (!archived && !await confirmProjectArchive({ name: String(p.name || ''), liveN: live.length })) return;
       archBtn.disabled = true;
       try {
+        //  확인창이 말한 그 세션들을 먼저 멈춘다(사이드바와 같은 순서) — 하나가 실패해도 보관은 계속한다.
+        for (const s of live) {
+          try { await api(archiveSessionUrl({ id: s.id, node: s.node || null }), { method: 'DELETE' }); }
+          catch (e: any) { toast('세션 하나를 멈추지 못했습니다. ' + ((e && e.message) || e), true); }
+        }
         await api('/api/ui/v6/projects/' + id + '/archive', { method: 'POST', body: JSON.stringify({ archived: !archived }) });
         toast(archived ? '보관을 해제했어요 — 원래 자리로 돌아왔어요.' : '보관했어요 — [지난 세션] ▸ 「보관한 프로젝트」에 있어요.');
         p.archived_at = archived ? null : new Date().toISOString();

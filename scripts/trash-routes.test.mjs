@@ -68,16 +68,22 @@ const webFiles = walk("web");
 ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으면 아래 단언이 빈손으로 통과한다)");
 
 //  W1 — 세션 DELETE 는 전부 reclaim. 같은 줄에 없으면 앞 10줄 안의 쿼리 조립(q = '?reclaim=1' + …)을 본다.
+//   #6549 — 보관 요청 주소는 한 자리(web/lib/sess-archive.ts archiveSessionUrl)에서 만든다. 그 함수를 부르는 DELETE 는
+//   그 함수가 reclaim=1 을 싣는 한 보관이다(아래 W1b 가 그 함수를 본다).
 {
   const bare = []; let seen = 0;
   for (const f of webFiles) {
     const lines = read(f).split("\n");
     lines.forEach((ln, i) => {
-      if (!/terminal\/sessions\/'/.test(ln) || !/method: 'DELETE'/.test(ln)) return;
+      if (!/method: 'DELETE'/.test(ln)) return;
+      if (/archiveSessionUrl\(/.test(ln)) { seen++; return; }
+      if (!/terminal\/sessions\/'/.test(ln)) return;
       seen++;
       if (!/reclaim=1/.test(lines.slice(Math.max(0, i - 10), i + 1).join("\n"))) bare.push(`${f}:${i + 1}`);
     });
   }
+  ok(/export function archiveSessionUrl\([^)]*\)[^{]*\{\s*return '\/api\/ui\/terminal\/sessions\/' \+ encodeURIComponent\(s\.id\) \+ '\?reclaim=1'/.test(read("web/lib/sess-archive.ts")),
+    "W1b 보관 요청 주소 한 자리(archiveSessionUrl)는 늘 reclaim=1 을 싣는다");
   ok(seen >= 4, `W1a 세션 DELETE 호출을 실제로 찾았다(${seen}건) — 찾는 눈이 살아 있다`);
   eq(bare, [], "W1 ★세션 DELETE 는 전부 reclaim=1 — 되살리기 좌표까지 그 자리에서 지우는 호출이 없다");
 }

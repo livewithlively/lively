@@ -109,7 +109,7 @@ function projectMenu(p: Proj | undefined, pid: number): { rows: CtxRow[]; title?
   const rows: CtxRow[] = [...openRows(href), { label: '보드로 열기', icon: 'board', hint: '할 일·상세', run: () => hooks?.openRoute(board) }];
   if (p) rows.push({ sep: true, label: '' }, ...projectCtxRows(p));
   rows.push({ sep: true, label: '' }, copyRow('링크 복사', absUrl(href), '링크를 복사했어요'));
-  return { rows, title: p ? p.name : '프로젝트 #' + pid, sub: p ? (p.status_category === 'done' ? '끝남' : p.status_category === 'unstarted' ? '시작 전' : '진행 중') : undefined };
+  return { rows, title: p ? p.name : '프로젝트 #' + pid, sub: p ? (p.status_category === 'done' ? '완료' : p.status_category === 'unstarted' ? '할 일' : '진행 중') : undefined };
 }
 
 export function mountCtxShell(h: CtxShellHooks): void {

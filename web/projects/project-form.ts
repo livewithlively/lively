@@ -256,8 +256,8 @@ export function openProjectV2Form(reload, prefill?: any) {
         ...(accessRow.hidden ? {} : { access: accessSel.value }),   // #5598 — 줄이 안 섰으면 서버 기본값(워크스페이스 설정)
       }) });
       const np = r && (r.project || r);
-      // 인라인 그룹에서 연 경우 그 상태로 생성(기본 생성은 active=진행 중). 커스텀 상태면 status_raw 도 함께(#475).
-      if (np && np.id && (prefill.status_raw || (prefill.status && prefill.status !== 'active'))) {
+      // 인라인 그룹에서 연 경우 그 상태로 생성(기본 생성은 in_progress=진행 중 — #6549 전엔 옛 값 active). 커스텀 상태면 status_raw 도 함께(#475).
+      if (np && np.id && (prefill.status_raw || (prefill.status && prefill.status !== 'in_progress' && prefill.status !== 'active'))) {
         await api('/api/ui/v6/projects/' + np.id + '/status', { method: 'POST', body: JSON.stringify({ status: prefill.status || 'in_progress', status_raw: prefill.status_raw ?? null }) }).catch(() => {});
       }
       // 인라인 추가행에서 지정해 둔 마감·우선순위 드래프트가 있으면 생성 직후 반영.

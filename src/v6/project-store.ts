@@ -11,6 +11,7 @@ import { findRecommendedKnowledge, type KnowledgeRecommendRow } from "./knowledg
 import { appScopeKnowledgeWhere } from "./knowledge-common.js";   // #5100 앱 맥락 범위 — 필요 · 산출 지식
 // 아웃바운드 write-through(#177) — 로컬 편집을 외부 PM(ClickUp) 푸시 아웃박스에 적재. 커넥터는 project-store 우회라 루프 없음.
 import { enqueueExternalPush, closeNoteOf } from "./external-outbox.js";
+import { normalizeStatus, statusFilterValues } from "./project-status.js";   // #6549 옛 active = in_progress
 // 프로젝트 검색(#631) — knowledge 와 동일 seam. 검색 경로의 쿼리 벡터 리터럴만 toVectorLiteral 로 만든다.
 import { toVectorLiteral } from "./embedding-provider.js";
 import { releaseProjectDraft } from "./project-draft.js";
@@ -103,6 +104,7 @@ export async function markProjectEmbeddingPending(id: number, opts?: { nudge?: b
 
 // 네이티브 status → 정규 카테고리(크로스툴: backlog|unstarted|started|done|canceled).
 //  외부 미러 행의 카테고리는 커넥터가 소스 상태에서 직접 정한다(여기는 네이티브 active/done/todo/in_progress 만).
+//  active 는 #6549 이후 새로 쓰지 않는 옛 값이다 — 읽을 때는 in_progress 와 같이 started.
 export function categoryOf(status: string): string {
   switch (status) {
     case "done": return "done";
@@ -296,7 +298,8 @@ export async function listProjects(filter: ProjectFilter = {}): Promise<ProjectR
     join = `JOIN project_list plc ON plc.id=p.list_id AND plc.category_id=$${params.length}`;
   }
   const wh: string[] = [`p.level='project'`];
-  if (filter.status) { params.push(filter.status); wh.push(`p.status=$${params.length}`); }
+  //  #6549 — in_progress(별칭 active) 필터는 아직 안 옮겨진 옛 active 행도 잡는다(project-status.ts statusFilterValues).
+  if (filter.status) { params.push(statusFilterValues(filter.status)); wh.push(`p.status = ANY($${params.length}::text[])`); }
   // viewer 지정(웹 '내 프로젝트') → 생성자이거나 팀원인 것만.
   if (filter.viewer) {
     params.push(filter.viewer);
@@ -527,7 +530,7 @@ export async function createProject(
     if (dup) return { row: dup, deduped: true };
     const fresh: ProjectRow = await one(c,
       `INSERT INTO project(level, name, description, folder, list_id, created_by, status, status_category, name_source, draft${hasInviteCol ? ", invite_only" : ""}, created_at, updated_at)
-       VALUES('project',$1,$2,$3,$4,$5,'active','started',$6,$7${hasInviteCol ? ",$8" : ""},now(),now())
+       VALUES('project',$1,$2,$3,$4,$5,'in_progress','started',$6,$7${hasInviteCol ? ",$8" : ""},now(),now())
        RETURNING ${projectCols()}`,
       [input.name, input.description ?? null, input.folder ?? null, input.list_id ?? null, ctx?.actor ?? null,
        input.name_source ?? "human", input.draft === true, ...(hasInviteCol ? [inviteOnly] : [])]);
@@ -633,6 +636,7 @@ export async function restoreProject(before: Record<string, unknown>, ctx?: Writ
  */
 export async function updateProjectStatus(id: number, status: string, ctx?: WriteCtx, statusRaw?: string | null,
   opts: { keepDraft?: boolean } = {}): Promise<ProjectRow> {
+  status = normalizeStatus(status);   // #6549 옛 active 는 in_progress 로 쓴다(되돌리기가 옛 스냅숏을 다시 써도 같다)
   const before: ProjectRow | undefined = await one(itemsPool,
     `SELECT ${projectCols()} FROM project WHERE id=$1 AND level='project'`, [id]);
   if (!before) throw new Error(`프로젝트 #${id} 없음`);
@@ -836,8 +840,8 @@ export async function getOrCreateBoardAnchor(): Promise<number> {
     `SELECT id FROM project WHERE level='project' AND folder='__board_anchor__' LIMIT 1`, []);
   if (existing) return existing.id;
   const row: { id: number } = await one(itemsPool,
-    `INSERT INTO project(level, name, status, folder, created_at, updated_at)
-     VALUES('project', '__board__', 'active', '__board_anchor__', now(), now()) RETURNING id`, []);
+    `INSERT INTO project(level, name, status, status_category, folder, created_at, updated_at)
+     VALUES('project', '__board__', 'in_progress', 'started', '__board_anchor__', now(), now()) RETURNING id`, []);
   return row.id;
 }
 
@@ -1005,8 +1009,7 @@ export async function createTask(
     parentId = parent.id;
     level = "task";
   }
-  // 네이티브 태스크 기본 상태 = 'todo'(다단계 상태 모델). project 의 active|done 와 구분 — 리스트뷰가 상태로 그룹.
-  //  (클릭업 미러 태스크는 connector-mirror 가 'active' 로 적재 — 합집합 CHECK 가 둘 다 허용, schema.ts:5b 참조.)
+  // 네이티브 태스크 기본 상태 = 'todo'. 저장 값은 프로젝트와 같은 셋 todo|in_progress|done 이다(#6549 — 옛 active 는 쓰지 않는다).
   const row: ProjectRow = await one(itemsPool,
     `INSERT INTO project(level, parent_id, name, description, created_by, status, status_category, name_source, created_at, updated_at)
      VALUES($1,$2,$3,$4,$5,'todo','unstarted',$6,now(),now())
@@ -1019,6 +1022,7 @@ export async function createTask(
 }
 
 export async function updateTaskStatus(id: number, status: string, ctx?: WriteCtx): Promise<ProjectRow> {
+  status = normalizeStatus(status);   // #6549 옛 active 는 in_progress 로 쓴다
   const before: ProjectRow | undefined = await one(itemsPool,
     `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask')`, [id]);
   if (!before) throw new Error(`작업 #${id} 없음`);
@@ -1099,11 +1103,12 @@ export async function updateTask(
   if (patch.start_date !== undefined) set("start_date", patch.start_date);
   if (patch.due_date !== undefined) set("due_date", patch.due_date);
   if (patch.status !== undefined) {
-    vals.push(patch.status);
+    const st = normalizeStatus(patch.status);   // #6549 옛 active 는 in_progress 로 쓴다
+    vals.push(st);
     const si = vals.length;
     sets.push(`status=$${si}`);
     sets.push(`completed_at=CASE WHEN $${si}='done' THEN now() ELSE NULL END`);
-    vals.push(categoryOf(patch.status));
+    vals.push(categoryOf(st));
     sets.push(`status_category=$${vals.length}`);
   }
   // #731 리스트 커스텀 상태 키(개방 어휘). status 와 함께(또는 단독) 지정 — 태스크도 프로젝트처럼 status_raw 로 커스텀 상태 보존.
@@ -1410,7 +1415,7 @@ function projectGrepWhere(plan: GrepPlan, opts: ProjectSearchOpts, params: unkno
   const wh: string[] = [idPred ? `((${match}) OR ${idPred}${family})` : match, P_SEARCH_BASE];
   if (opts.level) { params.push(opts.level); wh.push(`p.level=$${params.length}`); }
   if (opts.listId != null) { params.push(opts.listId); wh.push(`p.list_id=$${params.length}`); }
-  if (opts.status) { params.push(opts.status); wh.push(`p.status=$${params.length}`); }
+  if (opts.status) { params.push(statusFilterValues(opts.status)); wh.push(`p.status = ANY($${params.length}::text[])`); }
   // 공개범위(#1291) — 태스크/서브태스크는 자기 list_id 가 비어 있으므로 **조상 프로젝트**의 list_id 로 판정한다.
   //  (자기 행 기준으로 걸면 잠긴 프로젝트의 태스크가 'NULL=전원'으로 전부 새어나간다.)
   if (pv !== undefined) wh.push(projectVisPredicate(PROJECT_ROW_LIST_ID_SQL, PROJECT_ROW_ROOT_ID_SQL, pv));
@@ -1512,7 +1517,7 @@ async function rrfSearchProjects(qstr: string, qvec: number[], opts: ProjectSear
   const vecWh: string[] = [P_SEARCH_BASE, `p.embedding_vector IS NOT NULL`];
   if (opts.level) { params.push(opts.level); vecWh.push(`p.level=$${params.length}`); }
   if (opts.listId != null) { params.push(opts.listId); vecWh.push(`p.list_id=$${params.length}`); }
-  if (opts.status) { params.push(opts.status); vecWh.push(`p.status=$${params.length}`); }
+  if (opts.status) { params.push(statusFilterValues(opts.status)); vecWh.push(`p.status = ANY($${params.length}::text[])`); }
   const vecWhere = vecWh.join(" AND ");
   params.push(toVectorLiteral(qvec)); const qp = `$${params.length}::vector`;
   params.push(HYBRID_CANDIDATES); const candP = `$${params.length}`;
@@ -1590,7 +1595,7 @@ export async function findSimilarProjects(opts: ProjectSimilarOpts = {}, diag?: 
     if (opts.id != null) { params.push(opts.id); wh.push(`p.id <> $${params.length}`); }
     if (opts.level) { params.push(opts.level); wh.push(`p.level=$${params.length}`); }
     if (opts.listId != null) { params.push(opts.listId); wh.push(`p.list_id=$${params.length}`); }
-    if (opts.status) { params.push(opts.status); wh.push(`p.status=$${params.length}`); }
+    if (opts.status) { params.push(statusFilterValues(opts.status)); wh.push(`p.status = ANY($${params.length}::text[])`); }
     if (!opts.includeDone) wh.push(`COALESCE(p.status_category,'') NOT IN ('done','canceled')`);
     params.push(minScore); const minP = `$${params.length}`;
     params.push(Math.min(limit * 10, 500)); const candP = `$${params.length}`;   // 후보는 넓게(공개범위 필터 여유분)

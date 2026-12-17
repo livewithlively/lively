@@ -20,7 +20,7 @@ import { type SessionGroupDef, nodeLabel, orderHubSessions, sessionGroupsFor, se
 const TOOLS: Map<number, { group: 'task' | 'state'; state: string; person: string; picked: string }> = new Map();
 const toolsOf = (pid: number) => { let t = TOOLS.get(pid); if (!t) { t = { group: 'task', state: '', person: '', picked: '' }; TOOLS.set(pid, t); } return t; };
 
-const STATE_FILTERS: Array<[string, string]> = [['', '전체'], ['waiting', '확인 필요'], ['busy', '작업 중'], ['done', '작업 완료'], ['idle', '대기 중'], ['off', '끝남·오프라인']];
+const STATE_FILTERS: Array<[string, string]> = [['', '전체'], ['waiting', '확인 필요'], ['busy', '작업 중'], ['done', '새 결과'], ['idle', '대기 중'], ['off', '끝남·오프라인']];
 const stateMatch = (v: SessView, filter: string): boolean => !filter ? true : filter === 'off' ? !v.live : v.key === filter;
 
 export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {

@@ -215,18 +215,19 @@ function openSessMenu(anchor, s, onChange) {
   //  확인창은 전 화면 공용 정의(session-actions)를 쓴다 — 같은 동작이 화면마다 다른 말을 하면 한쪽이 거짓이 된다.
   // #3778 — 어느 쪽도 그 자리에서 영영 지우지 않는다: 이미 꺼진 세션은 휴지통으로(되돌릴 수 있다), 도는 세션은 터미널만 내려
   //  [복원]으로 남는다. 종전엔 둘 다 되살리기 좌표까지 바로 지웠다(휴지통을 안 거쳤다). 좌표(?node=, #2636)는 retireSession 이 싣는다.
-  if (s.owned) item(s.restorable ? '휴지통으로' : '종료',
-    s.restorable ? '휴지통에서 되돌릴 수 있어요 — 완전히 지우는 건 거기서만 합니다' : '이 세션을 끝냅니다(목록에 남아 [복원]으로 다시 열 수 있어요)', true, async () => {
+  //  #6549 — 도는 세션의 이름은 [보관](종전 [종료]) — 터미널을 내리는 동작의 이름은 «보관» 하나다.
+  if (s.owned) item(s.restorable ? '휴지통으로' : '보관',
+    s.restorable ? '휴지통에서 되돌릴 수 있어요 — 완전히 지우는 건 거기서만 합니다' : '터미널을 내려놓습니다. 목록에 남아 다시 열 수 있습니다.', true, async () => {
     const nm = s.label || '(이름 없음)';
     const ok = s.restorable
       ? await confirmSessionTrash({ title: '「' + nm + '」' + eulReul(nm) + ' 휴지통으로 보낼까요?' })
-      : await confirmSessionEnd({ title: '‘' + nm + '’ 세션을 종료할까요?', sessions: [s] });
+      : await confirmSessionEnd({ title: '「' + nm + '」 세션을 보관할까요?', sessions: [s] });
     if (!ok) return;
     try {
       const how = await retireSession(s);
       toast(how === 'trashed' ? '휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요' : await endedToast(1, [s]));
       onChange && onChange();
-    } catch (e: any) { toast((s.restorable ? '휴지통으로 보내기' : '종료') + ' 실패 — ' + (e && e.message || e), true); }
+    } catch (e: any) { toast((s.restorable ? '휴지통으로 보내지 못했습니다. ' : '보관하지 못했습니다. ') + (e && e.message || e), true); }
   });
   close = dashPopover(anchor, panel);
 }

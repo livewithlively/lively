@@ -2776,23 +2776,55 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-ss-row:hover .v2-ss-del { opacity: .85; }
 .v2-ss-del:hover { opacity: 1; }
 
-/* 완전 삭제 확인창의 범위 선택(#1850 P2) — '무엇을 지울지'를 개수만이 아니라 이름까지 보여준다.
-   개수만 보이면 사람은 무엇이 사라지는지 모른 채 체크한다. */
-.sess-purge { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
-.sess-purge-h { display: flex; flex-direction: column; gap: 1px; font-size: 13px; font-weight: 600; color: var(--ink); margin: 2px 0 0; }
-.sess-purge-h .sub { font-size: 12px; font-weight: 500; color: var(--muted); }
-.sess-purge-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; padding: 6px 8px; border-radius: 8px; background: var(--bg-tint-2, #F4F6FA); }
-.sess-purge-row:hover { background: var(--bg-tint, #F6FAFF); }
-.sess-purge-row input { margin-top: 2px; flex: none; }
-.sess-purge-row .b { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.sess-purge-row .n { font-size: 13px; font-weight: 600; }
-.sess-purge-row .h { font-size: 12px; color: var(--blue); }
-.sess-purge-row .l { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 남는 것(규칙 B — 그 뒤에 남이 손댄 것)·'결과물은 남기기' 한 줄 — 체크행과 같은 결이되 고를 수 없음이 보이게 배경 없이. */
-.sess-purge-keep { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 4px 8px; font-size: 12.5px; }
-.sess-purge-keep .n { color: var(--ink); }
-.sess-purge-keep .w { font-size: 12px; color: var(--muted); }
-.sess-purge-only { align-self: flex-start; font-size: 12px; color: var(--ink-note); padding: 2px 8px; }
+/* 세션 완전 삭제 확인창(#6549, 원준 2026-12-18 «마이크 방식 + 3판 시안») — 12/18 세션 «…» 모달 문법.
+   둥근 16 · 머리줄 아래 선 · 줄 사이 선 하나 · 단추 높이 36. 옛 .ov-confirm(코랄 왼쪽 띠 · 회색 줄 채움)은 쓰지 않는다.
+   목록은 창 안에서만 스크롤하고 창 높이 상한은 640. 색은 토큰만 써서 다크는 90-dark.css 토큰이 맡는다(위험 단추만 보정). */
+.spg-back { position: fixed; inset: 0; z-index: 1500; background: rgba(var(--shadow-ink), .38);
+  display: flex; align-items: center; justify-content: center; padding: 24px; }
+.spg { display: flex; flex-direction: column; width: min(620px, 100%); max-height: min(640px, 100%);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+  box-shadow: 0 24px 70px rgba(var(--shadow-ink), .35); color: var(--ink); }
+.spg-h { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 20px 16px 24px; }
+.spg-ht { min-width: 0; }
+.spg-t { font-size: 17px; font-weight: 700; line-height: 1.35; }
+.spg-s { font-size: 13.5px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spg-x { flex: none; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 8px; background: none; cursor: pointer; padding: 0; }
+.spg-x:hover { background: var(--bg-tint); }
+.spg-x svg { width: 18px; height: 18px; stroke: var(--ink-sub); stroke-width: var(--ic-stroke); fill: none; stroke-linecap: round; }
+.spg-lead { flex: none; padding: 4px 24px 16px; }
+.spg-lead p { margin: 0; }
+.spg-lead .l1 { font-size: 15px; font-weight: 600; line-height: 1.5; }
+.spg-lead .l2, .spg-lead .l3 { font-size: 14px; line-height: 1.55; color: var(--ink-sub); margin-top: 3px; }
+.spg-list { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; border-top: 1px solid var(--line); padding: 0 24px 10px; }
+.spg input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue-fill); cursor: pointer; }
+.spg input[type="checkbox"]:disabled { cursor: default; }
+.spg-all, .spg-gh, .spg-il { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.spg-all { height: 46px; border-bottom: 1px solid var(--line); font-size: 14px; font-weight: 600; }
+.spg-grp { padding: 4px 0 8px; border-bottom: 1px solid var(--line-row); }
+.spg-grp:last-child { border-bottom: 0; }
+.spg-gh { height: 44px; font-size: 14.5px; font-weight: 700; }
+.spg-it { display: flex; align-items: center; gap: 12px; height: 38px; padding-left: 28px; }
+.spg-il { flex: 1; min-width: 0; height: 100%; }
+.spg-il .t { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spg-il .m { flex: none; max-width: 46%; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spg-il .m:empty { display: none; }
+.spg-op { flex: none; width: 34px; text-align: right; font-size: 13px; font-weight: 600; color: var(--blue); text-decoration: none; }
+.spg-op:hover { text-decoration: underline; }
+.spg-op.no { visibility: hidden; }
+.spg-it.off .spg-il, .spg-gh.off, .spg-all:has(input:disabled) { cursor: default; }
+.spg-it.off .t, .spg-it.off .m, .spg-gh.off .t { color: var(--muted-3); }
+.spg-f { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 14px 24px 16px; border-top: 1px solid var(--line); }
+.spg-f .btn { height: 36px; padding: 0 16px; border-radius: 8px; font-size: 14px; font-weight: 600; }
+.spg-cancel { background: var(--surface); border: 1px solid var(--line-net-2); color: var(--ink); }
+.spg-cancel:hover { background: var(--bg-tint); }
+.spg-del { background: var(--danger-deep); border: 1px solid var(--danger-deep); color: var(--on-fill); }
+.spg-del:hover { filter: brightness(.94); }
+@media (max-width: 760px) {
+  .spg-back { padding: 0; }
+  .spg { width: 100%; max-height: 100%; height: 100%; border-radius: 0; border: 0; }
+  .spg-it { padding-left: 20px; }
+}
 /* 휴지통 여러 개 선택 — 행 앞 체크박스 + 고른 것이 있을 때만 뜨는 동작 줄 */
 .v2-bin-row .sel { margin: 0 2px 0 0; flex: none; }
 .v2-bin-selbar { display: flex; align-items: center; gap: 10px; padding: 6px 8px 8px; margin: 0 0 4px; border-bottom: 1px solid var(--line); font-size: 12.5px; }

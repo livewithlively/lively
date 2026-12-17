@@ -15,7 +15,7 @@ import type { LivelyUser } from "../context.js";
 import { wrap, HttpError } from "../http/rest-util.js";
 import { getRuntimeConfig, getLivProfile } from "../org/store.js";
 import { auditOrgContent } from "../v6/content-audit.js";
-import { sessionFootprint, purgeFootprint, type PurgeSelection } from "../v6/session-footprint-store.js";
+import { sessionFootprint, purgeFootprint, sourcePurgeable, ACTIVITY_LIST_MAX, type PurgeSelection } from "../v6/session-footprint-store.js";
 import { projectDirOnThisHost } from "../terminal/session-project.js";   // #1850 — 완전 삭제한 프로젝트의 폴더(첨부·자료 파일)
 import { rm as fsRm } from "node:fs/promises";   // #1850 P2 — 이 세션이 남긴 것   // #1850 — 삭제 '사실'만 남긴다(내용 없이)
 import { appendOrAdoptSessionLog, adoptVerifiedTo, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, sessionTitle, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
@@ -933,13 +933,20 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     //  others_during(창 안에 다른 사람 손이 닿은 것)은 규칙 B 의 반쪽 — 되돌리기·삭제 어느 쪽도 하지 않는다.
     const okCreated = new Set(fp.knowledge_created.filter((k) => !k.touched_after && !k.others_during).map((k) => k.name));
     const okEdited = new Set(fp.knowledge_edited.filter((k) => !k.touched_after && !k.others_during).map((k) => k.name));
-    const okProjects = new Set(fp.projects.filter((p) => p.created_here && !p.touched_after && p.other_sessions === 0).map((p) => p.id));
+    //  ClickUp 미러 프로젝트(external)는 고를 수 없다(#6549 1안) — 화면은 회색 줄로 보이고, 서버도 여기서 거른다.
+    const okProjects = new Set(fp.projects.filter((p) => p.created_here && !p.touched_after && p.other_sessions === 0 && !p.external).map((p) => p.id));
     const knowledge = strArr(b.knowledge).filter((n) => okCreated.has(n));
-    //  자료는 지식에 묶인다 — 지식에 붙은 자료(linked)는 **그 지식을 실제로 지울 때만** 함께 지운다. 종전엔 "만든 지식 지우기"를
-    //  풀어도 자료가 지워져 인용은 남고 근거가 사라졌다. 안 붙은 자료(linked=false)는 그 자체로 대상.
-    const okSources = new Set(fp.sources.filter((x) => !x.linked || knowledge.length > 0).map((x) => x.id));
+    //  자료는 지식에 묶인다(#6549) — 지식을 하나씩 고르게 되었으니, 지식에 붙은 자료(linked)는 **붙은 지식을 모두 이번에 지울 때만**
+    //  지운다. 남는 지식이 하나라도 그 자료를 쓰면 지우지 않는다. 안 붙은 자료(linked=false)는 사람이 고르면 대상.
+    const deleting = new Set(knowledge);
+    const okSources = new Set(fp.sources.filter((x) => sourcePurgeable(x, deleting)).map((x) => x.id));
     const okTasks = new Set(fp.tasks.map((t) => t.id));
     const okCategories = new Set(fp.categories.map((c) => c.id));
+    //  작업 기록 — true(전부, 옛 화면) 또는 id 배열(#6549). id 는 이 세션 목록에 있는 것만 남기고, 지울 때도 세션 조건을 건다.
+    const okActs = new Set(fp.activity_list.map((a) => a.id));
+    const acts: boolean | number[] = b.activities === true ? true
+      : Array.isArray(b.activities) ? (b.activities as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n > 0 && okActs.has(n)).slice(0, ACTIVITY_LIST_MAX)
+      : false;
     const sel: PurgeSelection = {
       knowledge,
       revert: strArr(b.revert).filter((n) => okEdited.has(n)),
@@ -947,7 +954,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       sources: numArr(b.sources).filter((i) => okSources.has(i)),
       tasks: numArr(b.tasks).filter((i) => okTasks.has(i)),
       categories: numArr(b.categories).filter((i) => okCategories.has(i)),
-      activities: b.activities === true,
+      activities: acts,
     };
 
     const footprint = await purgeFootprint(sel, fp.tmux_session_id, fp.window?.from ?? null, requester);

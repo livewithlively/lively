@@ -33,10 +33,12 @@ export interface SessLike {
 }
 
 // 표시 문구 · CSS 클래스 · 정렬 우선순위(작을수록 먼저) · 필터 설명.
-//  '지금 볼 것 먼저' 정렬은 rank 순 — 확인 필요 → 작업 완료 → 작업 중 → 대기 중 → … → 끝난 것들.
+//  '지금 볼 것 먼저' 정렬은 rank 순 — 확인 필요 → 새 결과 → 작업 중 → 대기 중 → … → 끝난 것들.
+//  #6549(원준 2026-12-18) — done 의 표시어 '작업 완료' → '새 결과'. 태스크·프로젝트 상태 «완료» 와 사이드바 ✓ «완료» 와 겹쳐
+//   세 뜻이 됐다. 이 상태는 «안 본 결과가 있다» 는 뜻이다(주석의 옛 이름 '작업 완료' 는 이 칸을 가리킨다).
 export const SESS_STATES: Record<string, { label: string; cls: string; rank: number; hint: string }> = {
   waiting:     { label: '확인 필요', cls: 'waiting',    rank: 0, hint: '내 승인·선택을 기다리는 세션 — 가장 먼저 볼 것' },
-  done:        { label: '작업 완료', cls: 'done',       rank: 1, hint: '시킨 작업이 끝났는데 아직 안 본 세션(들어가 보면 해제)' },
+  done:        { label: '새 결과',   cls: 'done',       rank: 1, hint: '시킨 작업이 끝났는데 아직 안 본 세션(들어가 보면 해제)' },
   busy:        { label: '작업 중',   cls: 'busy',       rank: 2, hint: '지금 돌고 있는 세션' },
   idle:        { label: '대기 중',   cls: 'idle',       rank: 3, hint: '탭에 열려 있고 안 바쁜 세션' },
   offline:     { label: '오프라인',  cls: 'offline',    rank: 4, hint: '어느 탭에도 안 열려 있음(또는 노드 미연결) — 프로세스는 대개 살아 있다' },

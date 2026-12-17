@@ -42,7 +42,7 @@ function pjvTaskModalStatusField(t, listStatus, onPick) {
           const isCur = d.key === cur.key;
           const item = el('button', { class: 'pjv-menu-item' + (isCur ? ' sel' : ''), type: 'button' },
             pjvCustomStatusDot(d, 'sm'), el('span', { text: d.label }));
-          item.onclick = () => { close(); if (!isCur) onPick({ status: pjvNativeStatusOf(d.category), status_raw: d.key }); };
+          item.onclick = () => { close(); if (!isCur) onPick({ status: pjvNativeStatusOf(d, defs), status_raw: d.key }); };
           menu.append(item);
         }
       }

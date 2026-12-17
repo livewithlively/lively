@@ -261,7 +261,10 @@ export function forkCopyDest(f: {
  *  복제했다는 이유만으로 끝난 일이 다시 열리면 안 된다.
  */
 export function forkInheritsTask(task: { id: number; status: string; project_id: number } | null | undefined, projectId: number | null | undefined): boolean {
-  return !!task && Number(task.id) > 0 && Number(task.project_id) === Number(projectId) && String(task.status) === "in_progress";
+  //  #6549 — 옛 값 active 도 진행 중으로 읽는다(부팅 이주 전 · 롤링 배포 중 옛 판이 쓴 행).
+  //   v6/project-status.ts 를 가져오지 않는다 — 이 파일은 노드 에이전트 번들에 들고, 노드는 v6/ 를 싣지 않는 것이 계약이다.
+  const st = String(task?.status ?? "");
+  return !!task && Number(task.id) > 0 && Number(task.project_id) === Number(projectId) && (st === "in_progress" || st === "active");
 }
 
 /**

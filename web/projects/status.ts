@@ -5,6 +5,7 @@
 //  ⚠ pjvSpaceDefaultDefs·pjvStatusTemplatesCache·pjvStatusReg·pjvProjListReg 은 이 모듈이 **단독 소유**한다 —
 //   밖에서는 읽기만 하고(ESM live binding), 갱신은 pjvLoadStatusTemplates·pjvSetStatusRegistry·pjvRegisterProjList 로만.
 import { api, el, sv } from '../core.js';
+import { nativeStatusOfDef, statusBucket } from '../lib/proj-status.js';   // #6549 · #499 상태 값 규칙(순수)
 
 function pjvProjStatusMeta(status) {
   // 태스크 리스트와 동일한 3단계 — 할 일(점선 링)·진행 중(◐)·완료(✓ 민트).
@@ -32,9 +33,13 @@ const PJV_STATUS_CATS = [
   { key: 'done', label: 'Done' },
   { key: 'closed', label: 'Closed' },
 ];
-// 커스텀 상태 category → 저장할 네이티브 status(CHECK 유효 todo|in_progress|done).
-//  Done·Closed 는 둘 다 네이티브 done(완료됨), 그 외(Active)는 in_progress. (todo 버킷은 Active 로 흡수 — #499)
-function pjvNativeStatusOf(category) { return (category === 'done' || category === 'closed') ? 'done' : 'in_progress'; }
+// 커스텀 상태 def → 저장할 네이티브 status(todo|in_progress|done).
+//  Done·Closed 는 done, Active 의 첫 상태(점선 빈 링 «할 일» 단계)는 todo, 그 뒤 Active 는 in_progress.
+//  #499 — 종전엔 카테고리만 받아 Active 를 모두 in_progress 로 보내 «할 일» 단계가 진행 중으로 저장됐다. 규칙은 lib/proj-status.ts.
+//  def 는 pjvListStatusDefs 를 거친 것(frac 포함)이다. defs 를 주면 그 목록 안 자리로 가린다.
+function pjvNativeStatusOf(def, defs?) {
+  return nativeStatusOfDef(def, defs);
+}
 function pjvListIsCustomStatus(list) {
   const s = list && list.settings;
   return !!(s && s.statusMode === 'custom' && Array.isArray(s.statuses) && s.statuses.length);
@@ -207,11 +212,9 @@ const PJV_TASK_STATUS = {
   done:        { label: '완료',    bucket: 'done',        glyph: '✓', cls: 'done' },   // #731 프로젝트('완료')와 라벨 통일(구 'Closed')
 };
 const PJV_STATUS_ORDER = ['todo', 'in_progress', 'done'];
-// 레거시 'active'(구 토글)·클릭업 미러 적재값을 'todo' 버킷으로 흡수. 그 외 미지정도 todo.
+// 옛 값 'active' 는 진행 중으로 읽는다(#6549 — 저장 값 정리 전 행 · 서버의 status_category 도 started). 그 외 미지정은 todo.
 function pjvStatusMeta(s) {
-  if (s === 'done') return PJV_TASK_STATUS.done;
-  if (s === 'in_progress') return PJV_TASK_STATUS.in_progress;
-  return PJV_TASK_STATUS.todo;
+  return PJV_TASK_STATUS[statusBucket(s)];
 }
 const PJV_PRIORITY = {
   urgent: { label: '긴급', cls: 'urgent' },

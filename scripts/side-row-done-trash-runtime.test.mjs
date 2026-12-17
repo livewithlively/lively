@@ -16,6 +16,9 @@
 //  D1′ ✓ — 태스크를 새로 만들지 않는다(요청에 only_existing:true) · 서버는 그 값이면 없는 태스크를 안 만든다
 //  D2 ✓ — 태스크 요청이 실패해도 내리기는 이미 갔다(훅 한 번) · 실패를 말한다(오류 토스트)
 //  D3 ✓ — 태스크가 없는 세션(서버가 task:null)도 내리기는 간다 · 오류로 말하지 않는다
+//  D4 ✓ = 태스크 완료 + 세션 보관(#6549, 원준 2026-12-18) — 도는 세션이면 그 세션을 보관 요청(DELETE …?reclaim=1)으로 멈추고
+//     셸에 «보관했다» 를 알린다(onArchived) · 멈춘 세션엔 보관 요청이 없다 · 어느 쪽도 묻는 창이 없다
+//  D5 ✓ — 멈추기 요청이 실패하면 오류로 말한다(목록에서 내리기는 이미 갔다)
 //  T1 휴지통 · 도는 세션 — 멈춘다는 창이 뜬다. «다음부터 묻지 않기» 가 켜져 있어도 뜬다
 //  T2 휴지통 · 도는 세션 · 확인 — 요청에 stop_live:true 와 그 세션의 이름들(박스 id · 대화 uuid)
 //  T3 휴지통 · 도는 세션 · 취소 — 요청이 안 간다
@@ -39,6 +42,7 @@
 //    남의 세션 판정 제거(B3) · 압정이 안 물러남(C2) · 제목이 안 줄어듦(C2) · 휴지통이 늘 보임(C1) · 한 줄 모드 높이(C3).
 //  · 격리 리뷰 반영분도 빨강: 제 뜻을 든 줄도 갈아 끼움(B6) · only_existing 안 실음(D1′) · 옛 session-task.ts(D1′ 서버) ·
 //    거절 뒤 다시 안 물음(T6) · 고정 압정 안 옮김(C4) · 터치에 휴지통 안 보임 / 터치 여백 그대로(C5).
+//  · #6549(2026-12-18): 고치기 전 side.ts(HEAD 판) → D4a · D4c(보관 요청 없음) · D5(오류 없음) 빨강, D4b · D1~D3 초록.
 //  · 초록으로 남은 변이 둘(겹친 가드라 뜻이 같다): 줄의 `!inst.owner` 만 뺌(isMine 이 받는다) · 세션 줄 판정만 뺌(목록 재료에 없어 B5 갈래가 받는다).
 // ⚠ 글자는 ASCII 만 쓴다(줄 이름) — 글꼴 없는 면에서 한글 조판이 크롬을 죽인 적이 있다(side-past-dim-runtime 머리말).
 import { execFileSync } from "node:child_process";
@@ -68,8 +72,8 @@ const j = (o) => JSON.stringify(o);
   const SIDE = code(readFileSync(process.env.SIDE_SRC || path.join(ROOT, "web/v2/side.ts"), "utf8"));
   const a = SIDE.indexOf("export function sessionCtxRows("), b = SIDE.indexOf("export function projectCtxRows(");
   const CTX = a > 0 && b > a ? SIDE.slice(a, b) : "";
-  check(/if \(mine && !isTrashedSess\(s\)\) rows\.push\(\{ sep: true, label: '' \}, \{ label: '완료 — 목록에서 내리기'[^\n]*run: \(\) => doDone\(s\) \}\);/.test(CTX)
-    && /if \(mine && !isTrashedSess\(s\)\) rows\.push\(\{ label: live \? '멈추고 휴지통으로 보내기' : '휴지통으로 보내기'[^\n]*run: \(\) => void doTrash\(s\) \}\);/.test(CTX)
+  check(/if \(mine && !isTrashedSess\(s\)\) rows\.push\(\{ sep: true, label: '' \}, \{ label: '완료'[^\n]*run: \(\) => doDone\(s\) \}\);/.test(CTX)
+    && /if \(mine && !isTrashedSess\(s\)\) rows\.push\(\{ label: live \? '멈추고 휴지통으로' : '휴지통으로'[^\n]*run: \(\) => void doTrash\(s\) \}\);/.test(CTX)
     && !/mine && !live && !isTrashedSess/.test(CTX),
     "W1 우클릭 메뉴 — 내 세션엔 «완료» 와 휴지통(도는 세션도) · 휴지통에 든 세션엔 없다");
 }
@@ -103,12 +107,13 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
 <pre id="out">PENDING</pre>
 <script>
   //  서버 흉내 — 요청을 적고, 장면이 정한 답을 준다. 쓰기 두 가지(태스크 · 휴지통)만 뜻이 있다.
-  window.__req = []; window.__taskMode = 'ok';
+  window.__req = []; window.__taskMode = 'ok'; window.__delMode = 'ok';
   window.fetch = function (url, init) {
     var u = String(url), body = null; try { body = JSON.parse((init && init.body) || 'null'); } catch (_) {}
     var m = (init && init.method) || 'GET';
     if (m !== 'GET') window.__req.push({ m: m, u: u.replace(/^.*\\/api\\//, '/api/'), body: body });
     var out = {};
+    if (m === 'DELETE' && window.__delMode === 'fail') return Promise.resolve(new Response(JSON.stringify({ error: 'STOP-DOWN' }), { status: 500, headers: { 'Content-Type': 'application/json' } }));
     if (/\\/task$/.test(u)) {
       if (window.__taskMode === 'fail') return Promise.resolve(new Response(JSON.stringify({ error: 'TASK-DOWN' }), { status: 500, headers: { 'Content-Type': 'application/json' } }));
       out = window.__taskMode === 'none' ? { ok: true, task: null, reason: 'no-project' } : { ok: true, task: { id: 9, status: 'done' } };
@@ -155,8 +160,9 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
     data.sessions.push(sess('box-past2', { alive: false, stateKey: 'restorable', raw: { id: 'box-past2', owner: 'me', owned: true, restorable: true } }));
     data.sessions.push(sess('box-live2'));
     const closed = [];
+    const archived = [];
     const ownRuns = [];
-    const hooks = { section: () => 'home', instances: () => rows, navHost: () => null, railHidden: () => false, onCloseInstance: (k) => { closed.push(k); } };
+    const hooks = { section: () => 'home', instances: () => rows, navHost: () => null, railHidden: () => false, onCloseInstance: (k) => { closed.push(k); }, onArchived: (id) => { archived.push(id || ''); } };
     Side.drawSide(host, data, () => '', hooks); await sleep(40);
     const rowEl = (id) => host.querySelector('.v2-app-inst[data-instance="' + id + '"]');
     const shape = (id) => { const e = rowEl(id); if (!e) return null;
@@ -191,15 +197,21 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
     // ── D. ✓
     const toasts = () => Array.from(document.querySelectorAll('#toasts .toast')).map((t) => ({ err: t.classList.contains('coral') }));
     const click = (id, sel) => { const b = rowEl(id).querySelector(sel); b.click(); };
-    const reset = () => { window.__req.length = 0; closed.length = 0; };
+    const reset = () => { window.__req.length = 0; closed.length = 0; archived.length = 0; };
+    const anyDlg = () => !!document.querySelector('.ov-confirm');
     reset(); window.__taskMode = 'ok'; click('sess:box-live', '.v2-app-inst-close--done'); await sleep(60);
-    R.d1 = { closed: closed.slice(), req: window.__req.slice() };
+    R.d1 = { closed: closed.slice(), req: window.__req.slice(), archived: archived.slice(), dlg: anyDlg() };
     reset(); window.__taskMode = 'fail'; click('sess:box-past', '.v2-app-inst-close--done'); await sleep(80);
-    R.d2 = { closed: closed.slice(), req: window.__req.slice(), toasts: toasts() };
+    R.d2 = { closed: closed.slice(), req: window.__req.slice(), toasts: toasts(), archived: archived.slice(), dlg: anyDlg() };
     document.querySelectorAll('#toasts .toast').forEach((t) => t.remove());
     reset(); window.__taskMode = 'none'; click('sess:box-live2', '.v2-app-inst-close--done'); await sleep(80);
-    R.d3 = { closed: closed.slice(), req: window.__req.slice(), toasts: toasts() };
+    R.d3 = { closed: closed.slice(), req: window.__req.slice(), toasts: toasts(), archived: archived.slice(), dlg: anyDlg() };
+    document.querySelectorAll('#toasts .toast').forEach((t) => t.remove());
     window.__taskMode = 'ok';
+    reset(); window.__delMode = 'fail'; click('sess:box-live', '.v2-app-inst-close--done'); await sleep(80);
+    R.d5 = { closed: closed.slice(), req: window.__req.slice(), toasts: toasts(), archived: archived.slice() };
+    document.querySelectorAll('#toasts .toast').forEach((t) => t.remove());
+    window.__delMode = 'ok';
 
     // ── T. 휴지통
     const dlg = () => { const b = document.querySelector('.ov-confirm'); return b ? { danger: b.classList.contains('danger'), text: (b.textContent || '').length, stop: !!b.querySelector('.btn-danger'), skipBox: !!b.querySelector('#sess-trash-skip') } : null; };
@@ -264,6 +276,15 @@ check(j(R.d2.closed) === j(["sess:box-past"]) && taskReq(R.d2.req).length === 1 
   "D2 ✓ — 태스크 요청이 실패해도 내리기는 갔다 · 실패를 말한다", j(R.d2));
 check(j(R.d3.closed) === j(["sess:box-live2"]) && taskReq(R.d3.req).length === 1 && R.d3.toasts.length >= 1 && !R.d3.toasts.some((t) => t.err),
   "D3 ✓ — 태스크가 없는 세션도 내리기는 간다 · 오류로 말하지 않는다", j(R.d3));
+const stopReq = (r) => r.filter((x) => x.m === "DELETE" && /\/api\/ui\/terminal\/sessions\//.test(x.u));
+check(j(stopReq(R.d1.req).map((x) => x.u)) === j(["/api/ui/terminal/sessions/box-live?reclaim=1"]) && j(R.d1.archived) === j(["box-live"]) && R.d1.dlg === false,
+  "D4a ✓ · 도는 세션 — 묻지 않고 보관 요청(reclaim=1)으로 멈추고 셸에 보관을 알린다", j(R.d1));
+check(stopReq(R.d2.req).length === 0 && R.d2.archived.length === 0 && R.d2.dlg === false,
+  "D4b ✓ · 멈춘 세션 — 보관 요청이 없다(목록에서만 뺀다) · 묻는 창도 없다", j(R.d2));
+check(j(stopReq(R.d3.req).map((x) => x.u)) === j(["/api/ui/terminal/sessions/box-live2?reclaim=1"]) && R.d3.dlg === false,
+  "D4c ✓ · 태스크 없는 도는 세션 — 그래도 보관 요청이 간다", j(R.d3));
+check(j(R.d5.closed) === j(["sess:box-live"]) && stopReq(R.d5.req).length === 1 && R.d5.toasts.some((t) => t.err) && R.d5.archived.length === 0,
+  "D5 ✓ — 멈추기가 실패하면 오류로 말한다(내리기는 이미 갔다 · 보관했다고 알리지 않는다)", j(R.d5));
 
 check(!!R.t1.dlg && R.t1.dlg.danger === true && R.t1.dlg.stop === true && R.t1.dlg.skipBox === false && R.t1.reqBefore === 0,
   "T1 휴지통 · 도는 세션 — «묻지 않기» 가 켜져 있어도 멈춘다는 창이 뜬다(답 전엔 요청 0 · 건너뛰기 칸 없음)", j(R.t1));

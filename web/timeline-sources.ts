@@ -37,7 +37,7 @@ const TYPE_VERB: Record<string, string> = {
   feature: '만듦', fix: '고침', decision: '정함', docs: '남김', research: '알아봄', review: '살펴봄', chore: '손봄', other: '했음',
 };
 // 상태 원값(todo·active·in_progress·done)은 화면 말이 아니다 — 사람 말로 바꿔 보여준다.
-const STATUS_LABEL: Record<string, string> = { todo: '시작 전', active: '진행 중', in_progress: '진행 중', done: '완료' };
+const STATUS_LABEL: Record<string, string> = { todo: '할 일', active: '진행 중', in_progress: '진행 중', done: '완료' };
 const statusWord = (v: unknown): string => { const k = s(v); return k ? (STATUS_LABEL[k] || k) : '—'; };
 
 /** 작업 기록 한 건 → **장(章)** 한 줄. 접힌 줄은 사람 말 요약, 펼치면 그 작업에서 남은 것. */

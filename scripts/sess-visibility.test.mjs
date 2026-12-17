@@ -128,10 +128,10 @@ ok(V({ lastSeen: DAY - 1 }) === "cut",
   const ctxRows = SIDE.slice(SIDE.indexOf("export function sessionCtxRows("), SIDE.indexOf("export function projectCtxRows("));
   ok(asInst.length > 0 && ctxRows.length > 0
     && !/doArchive|reclaim=1/.test(code(asInst)) && /hooks\.onCloseInstance\?\.\('sess:' \+ s\.id\)/.test(asInst)
-    && !/doArchive|reclaim=1/.test(code(ctxRows)) && /label: '완료 — 목록에서 내리기'[^\n]*run: \(\) => doDone\(s\)/.test(ctxRows)
+    && !/doArchive|reclaim=1/.test(code(ctxRows)) && /label: '완료'[^\n]*run: \(\) => doDone\(s\)/.test(ctxRows)
     && /hooks\.onCloseInstance\?\.\('sess:' \+ s\.id\);/.test(SIDE.slice(SIDE.indexOf("function doDone(s: Sess)"), SIDE.indexOf("async function doTrash(")))
     && /isMine\(s\) \? dismissBtn\(s\)/.test(SIDE) && !/function (doArchive|archiveBtn)\(/.test(code(SIDE)),
-    "W4 세션 × · ✓ 의 자리([AI 세션] 행·프로젝트 트리 행·우클릭)는 전부 치움 — 박스를 내리지 않는다(#3870: 우클릭의 치움은 «완료» 가 됐고 같은 치움 길을 탄다. 박스를 멈추는 건 묻고 나서 가는 휴지통뿐)");
+    "W4 세션 × · ✓ 의 자리([AI 세션] 행·프로젝트 트리 행·우클릭)는 전부 치움 길을 탄다 — × 는 박스를 내리지 않는다(#3870: 우클릭의 치움은 «완료» 가 됐다. #6549: ✓ 완료는 그 치움에 보관(reclaim=1)을 더한다 — doDone 한 자리, sess-archive.test W7 · side-row-done-trash D4)");
   const reg = ROUTES.indexOf("await registerSessionInstance(session.id, st.owner");
   const carry = ROUTES.indexOf("await carrySessionDismissals(id, session.id)");
   const shut = ROUTES.indexOf('await closeSessionAppInstances(id, "restore")');
@@ -153,7 +153,7 @@ ok(V({ lastSeen: DAY - 1 }) === "cut",
     "W9 치운 세션 id 는 성공한 판에서만 갈아 끼운다 — 실패 판에 빈 집합으로 덮으면 한 틱에 전부 되살아난다");
   //  #3778(2026-09-19) — 「아카이브 ▸ 치운 세션」 표는 「지난 세션」 화면의 **한 표**로 합쳐졌다.
   //   치운 것은 그 표에 「치움」 꼬리표를 달고 서고, 칩 하나로 그것만 골라 볼 수 있다.
-  ok(/scope === 'dismissed'/.test(BINS) && /'치운 것'/.test(BINS) && /restoreDismissedSessions\(ids\)/.test(BINS),
+  ok(/scope === 'dismissed'/.test(BINS) && /'숨긴 것'/.test(BINS) && /restoreDismissedSessions\(ids\)/.test(BINS),   // #6549 — 화면 이름 «숨긴 것»
     "W10 「지난 세션」 화면이 치운 것을 골라 보고 되돌릴 자리를 준다");
 
   //  W11 — 치움과 #3856 자물쇠(hold-rules.ts)의 맞물림. 「지금 볼 것」에 붙들린 세션을 치우면 그 행은 목록을 떠나고,
