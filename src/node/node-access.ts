@@ -16,6 +16,12 @@ export interface NodeAccessFacts {
   shared?: boolean | null;                  // 관리자가 공유 노드로 지정했나(구 스키마 행 = undefined → 비공유)
 }
 
+// 코덱스 갱신 확인은 소유자와 관리자에게만 제공한다. 공유 노드를 쓸 수 있다는 것만으로는 부족하다.
+export function visibleCodexVersion(node: NodeAccessFacts, member: string, admin: boolean, value: unknown): string | null {
+  if (!admin && (!member || node.owner_member !== member)) return null;
+  return typeof value === "string" && /^(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/.test(value) ? value : null;
+}
+
 // 소유 또는 공유 — provision·노드 세션생성·노드 지정·목록 노출의 기본 판정.
 // #1541 — 이 노드 세션이 '그 PC 주인의 네이티브 하네스 설정'(CLAUDE_CONFIG_DIR 미주입)을 써도 되는가.
 //  member(개인 PC) 노드 && 생성자가 곧 등록자일 때만 — 공유(shared) 노드·타인 세션은 종전 프로필 주입 유지

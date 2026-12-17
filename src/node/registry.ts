@@ -59,6 +59,7 @@ interface NodeConn {
   //  #6237 — 이 PC 의 AI 가 로그인돼 있나(hello · logins 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null = 구 번들(모름).
   //   연결 수명만 든다(DB 에 적지 않는다) — 꺼진 PC 의 로그인은 쓸 데가 없고, 다시 붙으면 hello 가 새로 싣는다.
   logins: Record<string, boolean> | null;
+  codexVersion?: string;   // 현 연결의 보고만 쓴다. 재연결 직후 이전 연결의 버전을 보여 주지 않는다.
   // 이 연결이 속한 테넌트(공유 게이트웨이). 업그레이드 헤더에서 한 번 정하고 연결 수명 내내 고정한다 —
   //  WS 이벤트 핸들러는 Express 를 안 타므로 요청 컨텍스트가 없다(아래 inTenant 가 이 값으로 다시 연다).
   //  단일 테넌트 배포에서는 null(종전 그대로 컨텍스트 없이 돈다).
@@ -162,6 +163,8 @@ export function liveNodes(): NodePublic[] {
   }
   return out;
 }
+
+export function nodeCodexVersion(id: string): string | undefined { return conns.get(keyOf(id))?.codexVersion; }
 
 export function nodeOnline(id: string): boolean { return conns.has(keyOf(id)); }
 
@@ -1025,6 +1028,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     return;
   }
   if (m.t === "state") {
+    c.codexVersion = m.res?.codex_version;
     applyState(c, Array.isArray(m.sessions) ? m.sessions : [], m.res ?? null);
     const now = Date.now();
     if (now - c.lastTouch > TOUCH_MIN_MS) { c.lastTouch = now; void touchNode(c.node.id).catch(() => { /* 비치명 */ }); }

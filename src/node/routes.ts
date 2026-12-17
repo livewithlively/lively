@@ -19,8 +19,8 @@ import { effectiveSessionReclaimPolicy, normalizeSessionReclaimPolicy, type Sess
 import { getRuntimeConfig } from "../org/store.js";
 import { diagnoseLink, type LinkDiagnosis, type LinkEvent } from "./sleep-pattern.js";   // #1849 — 링크 이력으로 원인 추정
 import { linkDiagMessage, linkDiagSummary, keepAwakeLine, staleAgentNote } from "./link-advice.js";     // #1849 — 그 판정을 사람의 말로 · #2127 낡은 인스턴스
-import { nodeOpenTo, shareChangeVerdict, normalizeNodeName, NODE_NAME_MAX } from "./node-access.js";
-import { liveNodes, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost, schedulableRemotes, nodeRpc } from "./registry.js";
+import { nodeOpenTo, visibleCodexVersion, shareChangeVerdict, normalizeNodeName, NODE_NAME_MAX } from "./node-access.js";
+import { liveNodes, nodeCodexVersion, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost, schedulableRemotes, nodeRpc } from "./registry.js";
 import { selfNodeMessage } from "./self-node.js";   // #2592 — «이 노드는 게이트웨이 자신» 을 말하는 문장의 단일 출처
 import { nodeHarnesses, agentIsLatest } from "./protocol.js";
 import { AGENT_BUNDLE, AGENT_BUNDLE_ROOT, servedAgentVersion, agentBundleExists } from "./agent-bundle.js";
@@ -180,7 +180,10 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
       : (isAdmin(u) || n.owner_member === me));
     const stopPolicy = await loadNodeStopPolicy();   // #5043 — 컴퓨터마다 실제로 적용되는 하네스 종료 규칙 값
     res.setHeader("Cache-Control", "no-store");
-    res.json({ nodes: rows.map((n) => toView(n, live, linkEvents, Date.now(), stopPolicy)) });
+    res.json({ nodes: rows.map((n) => ({
+      ...toView(n, live, linkEvents, Date.now(), stopPolicy),
+      codex_version: visibleCodexVersion(n, me, isAdmin(u), nodeCodexVersion(n.id)),
+    })) });
   }));
 
   // 등록 — member=본인, worker=admin. 평문 토큰은 이 응답 1회.
