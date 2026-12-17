@@ -75,7 +75,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     el('button', { class: 'v2-bs-add', type: 'button', text: '＋ 새 탭', title: '새 탭 열기', onclick: () => add() }),
     el('span', { class: 'v2-bs-acts' },
       live && featureOn('vault') ? el('button', { class: 'btn-text', type: 'button', text: '암호 관리',
-        title: '곁칸 웹과 함께 쓰는 암호 관리를 엽니다.', onclick: () => requestOpenRoute('#/passwords', true) }) : null,
+        title: '우측 사이드바의 웹과 함께 쓰는 암호 관리를 엽니다.', onclick: () => requestOpenRoute('#/passwords', true) }) : null,
       ext ? el('button', { class: 'btn-text', type: 'button', text: '확장', title: '이 브라우저에 설치된 확장',
         onclick: (e: Event) => openExtensions(e.currentTarget as HTMLElement, ext) }) : null));
   const root = el('div', { class: 'v2-app v2-bs' }, strip);
