@@ -385,7 +385,8 @@ export function destroyTab(key: string, forget = false): void {
  *  남고 같은 번호로 다시 연 탭이 칸에 안 붙어 사람에게 안 보인다(#4993 격리 리뷰). 걸려 있던 부탁은 거절로 끝낸다.
  */
 export function blankTab(t: BTab): void {
-  if (t.handoff) { const h = t.handoff; t.handoff = null; h.resolve({ done: false, declined: true }); }
+  // 로그인 부탁이 걸린 탭을 비우면 가져오기 창도 원래 탭으로 돌아가야 한다.
+  if (t.handoff) { const h = t.handoff; cancelHandoff(t); h.resolve({ done: false, declined: true }); }
   try { const m = storedUrls(); delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); urlTouched(); } catch { /* noop */ }
   t.url = '';
   t.title = '';

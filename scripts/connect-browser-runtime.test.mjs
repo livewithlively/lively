@@ -104,6 +104,8 @@ function check() {
   B.requestHandoff(second, "추가 확인");
   q(".cnh-tab-pick").click();
   ok(!!second.anchor && !first.anchor && urls.at(-1) === second.url, "메일에서 돌아가면 새로 부탁한 탭 표시");
+  B.blankTab(second);
+  ok(!!first.anchor && !second.anchor && urls.at(-1) === first.url, "도우미가 부탁한 탭을 비우면 첫 탭으로 복귀");
   run.destroy();
   ok(!first.anchor && !second.anchor && B.allTabs().length === 2, "도우미의 두 탭은 그대로 유지");
   B.destroyTab(second.key);
