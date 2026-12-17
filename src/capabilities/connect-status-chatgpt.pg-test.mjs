@@ -120,8 +120,10 @@ try {
   process.env.LIVELY_SESSION_ENSURE = "qa-hosted-fixture";
   try {
     const hosted = await read(GPT_ONLY);
-    chk("P10 매니지드에서는 ChatGPT 지메일 연결 상태를 표시하고 신규 수집은 열지 않는다",
-      hosted.gpt?.state === "connected" && hosted.gpt.ai_collect === undefined, JSON.stringify(hosted.gpt));
+    //  (#6533) 사양이 바뀌었다 — 종전엔 «매니지드에서는 연결 상태만 표시하고 신규 수집은 열지 않는다» 였다(윤상민 2026-12-17 «매니지드에서 되게해»).
+    chk("P10 매니지드에서도 ChatGPT 지메일 수집을 연다 — 맡은 지메일은 수집 중 · 권하는 길",
+      hosted.gpt?.state === "collecting" && hosted.gpt.ai_collect === true && hosted.google.routes[hosted.google.recommended] === hosted.gpt,
+      JSON.stringify(hosted.gpt));
   } finally {
     if (priorEnsure === undefined) delete process.env.LIVELY_SESSION_ENSURE;
     else process.env.LIVELY_SESSION_ENSURE = priorEnsure;
