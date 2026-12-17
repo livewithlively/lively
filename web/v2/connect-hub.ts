@@ -67,7 +67,7 @@ export interface HubDrive {
   /** 그 세션의 화면을 세운다. moved — 세션이 되살아나 id 가 바뀌었다(이 화면이 새 id 로 다시 세운다). */
   session(host: HTMLElement, sessionId: string, moved: (sessionId: string) => void): { destroy(): void } | null;
   /** 그 세션의 AI 가 조작하는 브라우저를 세운다. handoff — 브라우저가 사람에게 넘긴 동안 true. nav — 탭의 주소가 바뀌었다(빈 탭이면 ''). */
-  browser(host: HTMLElement, sessionId: string, handoff: (on: boolean) => void, nav?: (url: string) => void): { destroy(): void } | null;
+  browser(host: HTMLElement, sessionId: string, handoff: (on: boolean) => void, nav: (url: string) => void, bar: HTMLElement): { destroy(): void } | null;
   /** 그 세션이 아직 있나 — 모르면 null. 화면을 새로 세울 때 사라진 세션의 차례를 걷는 데 쓴다. */
   exists?(sessionId: string): boolean | null;
   /** (#5999) 그 세션의 AI 가 지금 일하는 중인가(턴이 돈다 · 질문을 띄웠다 · 띄운 작업이 남았다) — 모르면 null. 차례가 끝난 뒤 도우미를 닫을지에 쓴다. */
@@ -76,7 +76,7 @@ export interface HubDrive {
    * (#5999) 세션 없이 주소 하나를 브라우저 칸에 연다 — «바로 연결» 칸의 허용 화면. key 는 그 탭의 열쇠(세션 id 가 아니라 AI 의 브라우저 도구가
    *  닿지 않는다 — 사람이 로그인하는 탭이다). nav — 탭의 주소가 바뀌었다. 치우면 그 탭도 없앤다.
    */
-  page?(host: HTMLElement, key: string, url: string, nav?: (url: string) => void): { destroy(): void } | null;
+  page?(host: HTMLElement, key: string, url: string, nav: (url: string) => void, bar: HTMLElement): { destroy(): void } | null;
   /**
    * (#5999 · 2026-12-15) 그 세션이 지금 떠 있나 — 멈췄으면(닫혔다 · 보관됐다) false · 모르면(목록을 못 읽었다 · 아직 목록에 없다) null.
    *  끝나지 않은 연결의 도우미가 멈췄으면 창이 «도우미가 쉬고 있어요» 로 바뀐다([이어서 하기]).
@@ -725,6 +725,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const talkX = el('button', { class: 'cnh-talk-x', type: 'button', 'aria-label': HUB_COPY.showPlan, text: '✕' }) as HTMLButtonElement;
   const talkHead = el('div', { class: 'cnh-talk-h' }, el('b', { text: HUB_COPY.talkHead }), talkX) as HTMLElement;
   const termHost = el('div', { class: 'cnh-term' }) as HTMLElement;
+  const webTabs = el('div', { class: 'cnh-tabs', role: 'group', 'aria-label': '가져오기 브라우저 탭' }) as HTMLElement;
   const webTag = el('span', { class: 'cnh-web-tag' }) as HTMLElement;
   const webHost = el('div', { class: 'cnh-web' }) as HTMLElement;
   //  덮는 판 — 앞 앱의 끝 화면 · 빈 탭 대신 «○○ 여는 중이에요». 덮는 동안 페이지 자리는 visibility:hidden(층이 페이지를 뒤로 숨긴다).
@@ -736,7 +737,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const askList = el('div', { class: 'cnh-ask-list liv-askdock' }) as HTMLElement;
   const askDock = el('section', { class: 'cnh-ask', hidden: true, 'aria-label': HUB_COPY.askHead },
     el('p', { class: 'cnh-ask-h' }, el('span', { class: 'cnh-q-dot', 'aria-hidden': 'true' }), HUB_COPY.askHead), askList) as HTMLElement;
-  const webFrame = el('div', { class: 'cnh-web-frame' }, el('div', { class: 'cnh-web-bar' }, webTag), webHost, webCover, askDock, el('div', { class: 'cnh-web-glow', 'aria-hidden': 'true' })) as HTMLElement;
+  const webFrame = el('div', { class: 'cnh-web-frame' }, el('div', { class: 'cnh-web-bar' }, webTabs, webTag), webHost, webCover, askDock, el('div', { class: 'cnh-web-glow', 'aria-hidden': 'true' })) as HTMLElement;
   const sheetEl = el('div', { class: 'cnh-sheet', role: 'dialog', 'aria-modal': 'false', 'aria-label': HUB_COPY.qbar },
     el('div', { class: 'cnh-sh-h' }, el('span', { class: 'cnh-sh-ttl' }, sheetLogo, sheetName), sheetSteps, el('div', { class: 'cnh-sh-r' }, miniBtn)),
     el('div', { class: 'cnh-sh-b' }, el('aside', { class: 'cnh-sh-left' }, talkHead, nowHost, noteHost, planHost, termHost, helpFoot), webFrame)) as HTMLElement;
@@ -1626,7 +1627,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         if (back.ok) { cur.back = true; cur.backAt = Date.now(); cur.err = ''; } else { cur.err = back.err || HUB_COPY.openFail; }
         paintSheet(); paintQbar();
         if (back.ok) void reloadTiles();
-      });
+      }, webTabs);
     } catch (e) { console.warn('[connect-hub] 허용 화면을 세우지 못했다', e); }
     if (!h) { d.err = HUB_COPY.openFail; return; }
     stoodPage = { url: d.url, h };
@@ -1750,7 +1751,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           if (!on) handEndAt = Date.now();   // 넘김이 방금 걷혔다 — [완료] 를 눌렀으면 화면이 곧 도우미를 깨운다(그 틈에는 닫지 않는다)
           paintTiles(); paintSheet(); paintQbar(); trackQuiet(); void syncClose();
         },
-        (url) => { if (gone || webUrl === url) return; webUrl = url; paintCover(); });
+        (url) => { if (gone || webUrl === url) return; webUrl = url; paintCover(); }, webTabs);
     } catch (e) { console.warn('[connect-hub] 브라우저를 세우지 못했다', e); }
     webHost.hidden = !web;
     //  쉬는 도우미 — 대화 · 물음 · 말 읽기는 세우지 않는다(그 세션은 닫혔다).
