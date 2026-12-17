@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 앱 그룹(#6565) — 앱이 옮겨 둔 공유 창 몫(ShareStore.swift)을 읽는다. App.entitlements 와 같은 이름이어야 한다. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.io.lvly.app</string>
+	</array>
+</dict>
+</plist>
