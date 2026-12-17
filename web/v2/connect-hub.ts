@@ -29,6 +29,7 @@ import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js
 import {
   appLinked, appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, slackLoginSwap, SLACK_LOGIN_SWAPS, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hasConnectorChoice, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, loginItem, loginNeed, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
+  connectSaySkipped, skippedDone,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
 import { loadConnectStatus } from './connect-routes.js';
@@ -148,17 +149,19 @@ interface ApprovalCheck { item: PlanItem; failed: boolean }
  *   said — 쉬기 직전 도우미가 한 마지막 말(화면을 새로 세워도 보인다)  seen — 떠 있는 것을 본 세션(그 뒤 «멈춤» 은 정말 멈춘 것이다).
  *   from — 이어 하기로 갈음한 옛 세션(그 세션의 늦은 [완료] 를 두 번 받지 않는다).
  *   shut — 사람이 닫은 창의 세션 · hand: 닫을 때(또는 그 뒤로) 넘김이 떠 있었나 — 같은 넘김으로는 창을 다시 세우지 않는다. */
+/** (#6505) 건너뛰기를 도우미에게 알리는 기억: handed — 도우미에게 말을 맡긴 칸 · told — 건너뛰었다고 이미 알린 칸(다음 말의 머리로 한 번만 —
+ *   connectSaySkipped) · noteOf — 칸이 넘어갈 때의 한 줄(note)이 말하는 칸과 그때의 다음 칸(건너뛴 칸이 나중에 연결되면 그 줄을 «연결 끝» 으로 고친다). */
 // 재시도 중에 화면을 나갔다 돌아와도 같은 차례의 응답은 한 번만 반영한다.
 const RUN: { restErr?: string; resuming?: Set<() => void>; previousError?: string; sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string; turned: Set<string>; halfAt: Map<string, number>; direct: DirectNow | null; closed: string | null; talk: boolean;
   say: string | null; what: string; own: boolean; said: HelperNote | null; seen: string | null; from: string | null; shut: { sid: string; hand: boolean } | null;
   later: Set<string>; loginRun: string; manualSeat: string | null; flow: (LoginFlowRequest & { done?: boolean }) | null; relogged: Set<string>;
-  approvalCheck: ApprovalCheck | null; loginQueue: LoginFlowRequest[];
+  approvalCheck: ApprovalCheck | null; loginQueue: LoginFlowRequest[]; handed: Set<string>; told: Set<string>; noteOf: { key: string; next: PlanItem | null } | null;
   /** (#6498) 코드 저장소 칸 — 계정은 연결됐고 저장소를 고르기를 기다린다(codeWait) · 고르고 저장했다(codePicked) · [나중에 고르기](codeLater) · 고르는 창을 한 번 열었다(codeOpened). */
   codeWait: Set<string>; codePicked: Set<string>; codeLater: Set<string>; codeOpened: Set<string> } =
   { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set(), halfAt: new Map(), direct: null, closed: null, talk: false,
     say: null, what: '', own: false, said: null, seen: null, from: null, shut: null, later: new Set(), loginRun: '', manualSeat: null, flow: null, relogged: new Set(),
-    approvalCheck: null, loginQueue: [], codeWait: new Set(), codePicked: new Set(), codeLater: new Set(), codeOpened: new Set() };
-const resetPlan = (): void => { RUN.restErr = ''; RUN.resuming = undefined; RUN.previousError = undefined; RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); RUN.halfAt.clear(); RUN.direct = null; RUN.manualSeat = null; RUN.approvalCheck = null; RUN.codeWait.clear(); RUN.codePicked.clear(); RUN.codeLater.clear(); RUN.codeOpened.clear(); };
+    approvalCheck: null, loginQueue: [], handed: new Set(), told: new Set(), noteOf: null, codeWait: new Set(), codePicked: new Set(), codeLater: new Set(), codeOpened: new Set() };
+const resetPlan = (): void => { RUN.restErr = ''; RUN.resuming = undefined; RUN.previousError = undefined; RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); RUN.halfAt.clear(); RUN.direct = null; RUN.manualSeat = null; RUN.approvalCheck = null; RUN.handed.clear(); RUN.told.clear(); RUN.noteOf = null; RUN.codeWait.clear(); RUN.codePicked.clear(); RUN.codeLater.clear(); RUN.codeOpened.clear(); };
 /** (#6498) 코드 저장소 칸(깃허브 · 깃랩) — 계정 연결 뒤 이 자리에서 저장소를 고르게 멈추는 칸. */
 const isCodeKey = (k: string): boolean => k === 'code:github' || k === 'code:gitlab';
 /** «바로 연결» 칸의 브라우저 탭 열쇠 — 세션 id 꼴이 아니다(AI 의 브라우저 도구가 이 탭을 찾지 못한다). */
@@ -166,6 +169,11 @@ export const DIRECT_TAB = 'connect-direct';
 /** 오래 걸린다고 말하기 시작하는 때 · 지난 시간을 다시 쓰는 간격. */
 const NOW_LONG_MS = 60_000;
 const NOW_TICK_MS = 15_000;
+/**
+ * (#6505) [건너뛰기] 를 누른 뒤 이만큼은 다음 누름을 받지 않는다 — 두 번 누름이나, 줄이 밀려 다음 줄의 [건너뛰기] 가 손 밑에 온 누름이
+ *  다음 앱까지 건너뛰지 않게(2026-12-17 상민 «건너뛰기 누른 적 없어» — 피그마가 «건너뜀» 으로 찍혔다). 사람이 일부러 잇달아 건너뛰는 간격보다 짧다.
+ */
+export const SKIP_AGAIN_MS = 600;
 /** (#5999) 이 페이지에서 방금 마친 «다시 로그인»(사람 · AI · 까닭 · 끝나는 날 → 때) — 뒤로 가기로 같은 주소가 다시 들어와도 또 시키지 않는다. 차례를 비워도 남는다. */
 const REDONE = new Map<string, number>();
 const REDONE_MS = 60 * 60_000;
@@ -529,6 +537,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** AI 가 없을 때 [예약] 한 것 — AI 가 연결되면 이어서 시작한다. */
   let reserved = false;
   let sending = false;
+  /** (#6505) 마지막으로 [건너뛰기] 를 받은 때 · 도우미에게 말을 넣는 사이 건너뛰었나(넣기가 끝나면 곧바로 다음 칸을 맡긴다 — skipCur). */
+  let skippedAt = 0;
+  let skipWhileSending = false;
   let modalOpen = false;
   let seatTried = false;
   let pendingTake: string[] = takeKeys((opts.take ?? []).join(','));
@@ -788,9 +799,28 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const all = runTiles();
     return [...picked].map((k) => all.find((t) => t.key === k)).filter((t): t is HubTile => !!t && pickable(t));
   };
+  /**
+   * (#6505) 건너뛴 칸이 그 뒤에 연결됐으면 «완료» 로 올린다 — 도우미가 건너뛴 앱을 마저 끝낼 수 있다(skippedDone). 칸이 넘어갈 때의 한 줄이 그 칸의
+   *  «건너뜀» 을 말하고 있으면 «연결 끝» 으로 고친다. 올린 칸이 있으면 참.
+   */
+  const promoteSkipped = (tiles: HubTile[]): boolean => {
+    let moved = false;
+    for (const it of RUN.plan) {
+      if (RUN.done.has(it.key) || !RUN.skipped.has(it.key) || !skippedDone(it, tiles, hl)) continue;
+      RUN.skipped.delete(it.key); RUN.later.delete(it.key); RUN.done.add(it.key);
+      //  (#6498) 코드 저장소 칸은 저장소를 고르기 전에는 끝이 아니다 — 건너뛴 채 계정만 이어졌으면 [나중에 고르기] 로 친다(끝 칸에 [저장소 선택] 이 남는다).
+      if (isCodeKey(it.key) && !RUN.codePicked.has(it.key)) { RUN.codeLater.add(it.key); RUN.codeWait.delete(it.key); }
+      if (RUN.noteOf?.key === it.key) RUN.note = runNotice(it, false, RUN.noteOf.next);
+      toast(it.label + HUB_COPY.connected);
+      moved = true;
+    }
+    return moved;
+  };
+  //  끝났나를 재는 칸 — AI 줄은 목록이 따로 잰 답(물어봐야 아는 AI)까지 얹어 본다 — 이 화면의 칸 목록은 그 AI 를 «모름» 으로 준다.
+  const doneTiles = (): HubTile[] => [...runTiles(), ...(groups ? groups.ai.map((t) => (aiList?.row(t.icon)?.loggedIn === true ? { ...t, central: true } : t)) : [])];
   const syncDone = (): void => {
-    //  AI 줄은 목록이 따로 잰 답(물어봐야 아는 AI)까지 얹어 본다 — 이 화면의 칸 목록은 그 AI 를 «모름» 으로 준다.
-    const tiles = [...runTiles(), ...(groups ? groups.ai.map((t) => (aiList?.row(t.icon)?.loggedIn === true ? { ...t, central: true } : t)) : [])];
+    const tiles = doneTiles();
+    promoteSkipped(tiles);
     for (const it of RUN.plan) {
       if (RUN.done.has(it.key) || RUN.skipped.has(it.key) || (it.kind === 'login' && it !== curItem())) continue;
       //  (#5999) 연결됐지만 «반쯤 됨»(범위 정하기 등) — 처음 본 때를 적고, AI 가 범위를 정할 시간(HALF_GRACE_MS)을 준다.
@@ -2185,7 +2215,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         el('span', { class: 'cnh-plan-txt' }, el('span', { class: 'cnh-plan-nm', text: it.label }), it.kind === 'seat' ? el('span', { class: 'cnh-plan-sub', text: SEAT_SUB }) : it.kind === 'login' ? el('span', { class: 'cnh-plan-sub', text: LOGIN_SUB })
           : s.state === 'skip' && RUN.later.has(it.key) ? el('span', { class: 'cnh-plan-sub', text: HUB_COPY.loginLater }) : null),
         el('span', { class: 'cnh-plan-st', text: word }),
-        now ? el('button', { class: 'cnh-plan-skip', type: 'button', text: HUB_COPY.skip, onclick: () => skipCur() }) : null);
+        now ? el('button', { class: 'cnh-plan-skip', type: 'button', text: HUB_COPY.skip, onclick: () => skipCur(it.key) }) : null);
     });
     //  끝 칸 — 위에 한 번만. 체크 · 한 줄 · [닫기]. 닫으면 처음 설정이면 축하 창 → 홈(closeFinished).
     const endIc = el('span', { class: 'cnh-fin-ic', 'aria-hidden': 'true' }) as HTMLElement;
@@ -2313,7 +2343,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!drive && it.kind !== 'login' && it.kind !== 'seat') return;   // 웹에는 맡길 도우미가 없다(로그인 흐름만 선다)
     const was = RUN.sent;
     const first = was === null;
-    if (b.prev) RUN.note = runNotice(b.prev, !RUN.done.has(b.prev.key), it);
+    if (b.prev) { RUN.note = runNotice(b.prev, !RUN.done.has(b.prev.key), it); RUN.noteOf = { key: b.prev.key, next: it }; }
     RUN.restErr = '';
     if (note?.subscriptionError && note.at) RUN.previousError = note.at;
     RUN.sent = it.key; RUN.sentAt = Date.now(); sending = true;
@@ -2357,7 +2387,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         if (gone) return;
         if (!stale()) RUN.direct!.err = String((e && e.message) || HUB_COPY.openFail).slice(0, 160);
       } finally {
-        sending = false;
+        sending = false; skipWhileSending = false;   // (#6505) 넣는 사이 건너뛴 것은 아래 stale() 가 이어 간다
         if (!gone) { paint(); if (again) void reloadTiles(); else if (stale()) void advance(); }
       }
       return;
@@ -2366,8 +2396,16 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //   종전엔 서버 답을 기다린 뒤에야 창이 떠서, 누른 뒤 한참 아무 일도 없는 것처럼 보였다(윈도우 피드백 2026-12-13).
     if (first) { booting = true; help = false; sheet = 'open'; paint(); }
     else { paintTiles(); paintSheet(); paintQbar(); }
+    //  (#6505) 사람이 [건너뛰기] 로 넘긴 앱을 도우미가 아직 하던 중일 수 있다 — 아직 알리지 않았으면 이 말의 머리로 알린다(connectSaySkipped).
+    //   이 칸은 맡긴 칸으로 적는다(말을 넣는 사이 건너뛰어도 다음 말이 알린다).
+    const skipNow = RUN.plan.filter((x) => RUN.skipped.has(x.key) && RUN.handed.has(x.key) && !RUN.told.has(x.key) && !RUN.done.has(x.key));
+    //  넣기가 실패하면 맡긴 칸에서 다시 뺀다(도우미가 받지 못한 일을 «하던 중이면 멈춰» 라 하지 않게) — 앞서 이미 맡겼던 칸이면 그대로 둔다.
+    const handedBefore = RUN.handed.has(it.key);
+    RUN.handed.add(it.key);
     try {
-      const r = await drive!.start(planSay(it), { fromWelcome: firstRun, sessionId: RUN.sessionId });
+      const r = await drive!.start(connectSaySkipped(skipNow.map((x) => (x.kind === 'seat' ? `${x.label} ${SEAT_SUB}` : `${x.label} 연결`)), planSay(it)), { fromWelcome: firstRun, sessionId: RUN.sessionId });
+      //  말이 도우미에게 들어갔으면 알린 것이다(화면이 그사이 닫혔어도 다시 알리지 않는다). AI 가 없다는 답이면 아무도 받지 않았다.
+      if (r.ai) { for (const x of skipNow) RUN.told.add(x.key); } else if (!handedBefore) RUN.handed.delete(it.key);
       if (gone) return;
       if (!r.ai) {
         booting = false;
@@ -2387,6 +2425,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       else if (fresh) { for (const x of RUN.plan) picked.delete(x.key); paint(); }
       else if ((moved || !stood) && sheet === 'open') ensureRun();   // 로그인 칸에서 화면을 새로 세웠으면 세션 화면이 아직 없다
     } catch (e: any) {
+      if (!handedBefore) RUN.handed.delete(it.key);   // (#6505) 도우미가 받지 못했다
       if (gone) return;
       booting = false;
       if (helperSeat(it) && curItem() === it) { approveDirectly(it); return; }
@@ -2395,11 +2434,20 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     } finally {
       sending = false; booting = false;
       if (!gone) { paintTiles(); paintSel(); paintSheet(); paintQbar(); syncPoll(); }
+      //  (#6505) 말을 넣는 사이 건너뛴 칸이 있다 — 다음 칸을 곧바로 맡긴다(8초 틱을 기다리지 않는다 · 그 말의 머리가 건너뛰었다고 알린다).
+      if (!gone && skipWhileSending) { skipWhileSending = false; void advance(); }
     }
   }
-  function skipCur(): void {
+  /**
+   * [건너뛰기] — 그 단추가 붙은 줄(key)만 건너뛴다. (#6505) 단추를 그린 뒤 차례가 바뀌었으면(그사이 끝났다 · 앞 누름으로 넘어갔다) 그 누름은
+   *  다른 칸을 건너뛰지 않는다 — 종전엔 «누른 순간의 지금 칸» 을 건너뛰어, 화면이 늦게 바뀐 줄의 단추를 한 번 더 누르면 다음 앱이 건너뛰어졌다.
+   *  막 건너뛴 뒤 SKIP_AGAIN_MS 안의 누름도 받지 않는다(두 번 누름).
+   */
+  function skipCur(key: string): void {
     const c = board().cur;
-    if (!c || gone || RUN.resuming) return;
+    if (!c || c.key !== key || gone || RUN.resuming) return;
+    if (Date.now() - skippedAt < SKIP_AGAIN_MS) return;
+    skippedAt = Date.now();
     RUN.skipped.add(c.key);
     if (RUN.approvalCheck?.item === c) { RUN.approvalCheck = null; RUN.done.delete(c.key); }
     if (RUN.direct && RUN.direct.key === c.key) RUN.direct = null;
@@ -2408,6 +2456,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       for (const k of loginSkips(RUN.plan, c)) if (!RUN.done.has(k)) { RUN.skipped.add(k); RUN.later.add(k); }
       for (const x of RUN.plan) if (x.kind === 'seat' && x.icon === c.icon && !RUN.done.has(x.key)) RUN.skipped.add(x.key);   // 로그인을 미룬 사람에게 곧바로 또 묻지 않는다
     }
+    //  (#6505) 도우미에게 말을 넣는 중이면 advance 가 곧바로 물러난다 — 화면은 지금 바꾸고(눌렀는데 그대로면 또 누르게 된다), 다 넣은 뒤 이어 간다.
+    if (sending) { skipWhileSending = true; paintTiles(); paintSheet(); paintQbar(); }
     void advance();
   }
   /** (#5999) 이 차례에 «가져온 것» 이 있을 수 없나 — 로그인 칸과, 로그인을 건너뛰어 남긴 앱뿐이다. */
@@ -2423,7 +2473,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         //  (#5999) 건너뛴 칸을 다시 골랐다 · 끝난 로그인이 또 필요해졌다 — 자국을 걷고 맨 뒤에 새로 세운다.
         if (RUN.skipped.has(it.key) || (it.kind === 'login' && RUN.done.has(it.key) && RUN.approvalCheck?.item.key !== it.key)) {
           RUN.plan = RUN.plan.filter((x) => x.key !== it.key);
-          RUN.skipped.delete(it.key); RUN.done.delete(it.key);
+          RUN.skipped.delete(it.key); RUN.done.delete(it.key); RUN.handed.delete(it.key); RUN.told.delete(it.key);   // (#6505) 다시 건너뛰면 다시 알린다
           if (RUN.sent === it.key) RUN.sent = '';   // 빈 글 — «다시 맡겨야 한다» 이지 «첫 말» 이 아니다
         }
         const same = RUN.plan.find((x) => x.key === it.key);
@@ -2589,7 +2639,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const item = plan[plan.length - 1]!;
       if ((item.kind === 'db' || item.kind === 'git') && (RUN.done.has(item.key) || RUN.skipped.has(item.key))) {
         RUN.plan = RUN.plan.filter((x) => x.key !== item.key);
-        RUN.done.delete(item.key); RUN.skipped.delete(item.key);
+        RUN.done.delete(item.key); RUN.skipped.delete(item.key); RUN.handed.delete(item.key); RUN.told.delete(item.key);
         if (RUN.sent === item.key) RUN.sent = null;
       }
       enqueue(plan);
@@ -2847,6 +2897,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //  예약해 둔 칸 — AI 가 막 연결됐으면 이어서 시작한다.
       if (reserved && hadAi < 1 && hubCounts(groups).ai >= 1 && picked.size) void selGoNow({ ask: false });
       if (planLive()) void advance();
+      //  (#6505) 차례가 끝난 뒤에도 건너뛴 칸이 연결되면(도우미가 마저 끝냈다) «완료» 로 고친다 — 다시 읽을 때마다(창으로 돌아옴 등).
+      else if (RUN.plan.length && promoteSkipped(doneTiles())) { paintSheet(); paintQbar(); }
       void checkClaudeCollection();
       //  (#5999) 주소로 온 로그인 — 방금 새로 읽은 상태로 연다.
       for (const f of flowPending.splice(0)) void openFlow(f);

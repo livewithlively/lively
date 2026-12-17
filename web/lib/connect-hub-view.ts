@@ -314,11 +314,30 @@ export function connectSayVia(label: string, provider: AppAiProvider): string {
  */
 export const SAY_RESUME = '앞서 하던 연결을 이어서 하는 거야. 내가 하던 로그인은 이미 마쳤을 수 있으니, 지금 연결 상태부터 확인하고 남은 것만 진행해 줘.';
 /**
+ * (#6505 · 2026-12-17 상민 «건너뛰기 누르면 어차피 다음 거 연결 진행하라고 프롬프트 가지 않음?? 그 앞에 유저가 건너뛰기를 눌렀습니다 정도 붙이든가»)
+ *  사람이 [건너뛰기] 로 넘긴 앱이 있으면 다음에 도우미에게 맡기는 말 앞에 붙이는 머리. [건너뛰기] 는 화면의 차례만 넘긴다 — 도우미는 그 앱을 하던
+ *  중일 수 있고, 머리가 없으면 다음 말을 «하던 것을 끝내고 다음으로» 로 읽는다(실측 2026-12-17: 피그마를 끝까지 연결하고 «Moving on to ClickUp»).
+ *  머리는 도우미 대화 기록에도 남아, 사람이 정말 눌렀는지를 나중에 가릴 근거가 된다.
+ *  한 줄로 둔다(입력칸에서 줄바꿈이 먼저 보내질 수 있다). 맨 앞 낱말(SAY_SKIP_LEAD)로 connectSayFrom 이 걷어 낸다.
+ */
+export const SAY_SKIP_LEAD = '사용자가 [건너뛰기]를 눌렀어';
+/** skipped — 건너뛴 일의 이름(«피그마 연결» · «Claude 자료 정리 승인» — 부르는 쪽이 칸의 종류로 짓는다). 비었으면 다음 말 그대로. */
+export function connectSaySkipped(skipped: readonly string[], next: string): string {
+  const names = skipped.map((x) => String(x ?? '').trim()).filter(Boolean);
+  if (!names.length) return next;
+  const list = names.join(' · ');
+  const c = list.charCodeAt(list.length - 1);
+  const j = c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 !== 0 ? '은' : '는';
+  return `${SAY_SKIP_LEAD} — ${list}${j} 건너뛴다. 그 작업을 하던 중이면 거기서 멈추고, 이어서 이것만 해 줘: ${next}`;
+}
+/**
  * (#5999) 이 화면이 맡기지 않은 도우미의 마지막 지시에서 «맡긴 연결의 말» 을 되찾는다 — 가져오기가 맡기는 꼴일 때만. 이어 하기로 붙은 뒷말은 떼고
  *  처음 말만 준다(거듭 붙지 않게). 다른 꼴([완료] 를 눌렀다는 말 · 사람이 따로 넣은 말)이면 null — 그때는 앱을 정하지 않은 말로 이어 간다.
+ *  (#6505) 건너뛰기 머리(SAY_SKIP_LEAD)가 붙은 말이면 머리를 걷고 그 뒤의 맡긴 말을 본다.
  */
 export function connectSayFrom(prompt: string | null | undefined): string | null {
-  const p = String(prompt ?? '').trim();
+  let p = String(prompt ?? '').trim();
+  if (p.startsWith(SAY_SKIP_LEAD)) { const at = p.search(/라이블리 liv-connect(?:-[a-z]+)? 스킬로 /); p = at > 0 ? p.slice(at) : ''; }
   if (!/^라이블리 liv-connect(?:-claude)? 스킬로 /.test(p)) return null;
   const at = p.indexOf(SAY_RESUME);
   return (at < 0 ? p : p.slice(0, at)).trim() || null;
@@ -694,6 +713,17 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
   //   못 정하고 떠났을 때 줄이 «연결 중» 으로 영영 돌지 않게(#5965 LK4 — 칸은 자기 상태 [범위 정하기]를 말한다).
   if (t.tone === 'half') return (halfOk || it.key === 'code:github' || it.key === 'code:gitlab') && t.linked === true;
   return t.linked === true || t.tone === 'on';
+}
+
+/**
+ * (#6505) 건너뛴 칸이 나중에 «완료» 가 될 수 있나 — 그 칸이 끝났나(planItemDone)를 건너뛴 뒤에도 본다.
+ *  [건너뛰기] 는 화면의 차례만 넘기고 도우미를 그 자리에서 멈추지 못한다(다음 말의 머리로 알릴 뿐 — connectSaySkipped). 그래서 도우미가 그 앱을
+ *  끝까지 연결할 수 있고, 그러면 그 줄은 «건너뜀» 이 아니라 «완료» 다(2026-12-17 상민 실측 — 피그마가 연결됐고 가져오기 칸도 «연결됨» 인데 차례만 «건너뜀»).
+ *  · 앱 · 데이터 칸만 — 로그인 · 승인 칸은 사람이 미룬 것이다(로그인을 미뤄 함께 남긴 앱은 앱 칸이라 연결되면 끝이다).
+ *  · «반쯤 됨» 유예(halfOk)는 주지 않는다 — 건너뛴 채 범위를 못 정한 칸이 시간만 지나 «완료» 가 되지 않게.
+ */
+export function skippedDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+  return (it.kind === 'app' || it.kind === 'db' || it.kind === 'git') && planItemDone(it, tiles, hl, false);
 }
 
 // ── 도우미의 말(#5999 · 2026-12-12 상민 «진행상황 및 사용자에게 주는 메시지가 있으면 그거 보여주고 필요시 사용자가 말걸고») ──
