@@ -1598,9 +1598,8 @@ async function startOAuth(svc: Svc, reload: () => void): Promise<void> {
   try {
     //  #1881 G5 — GitHub 은 MCP 서버 행이 없어 공용 창구(/me/oauth/connect)를 못 탄다. 전용 op 가 설치+인가를
     //   한 번에 여는 URL 을 준다(그 화면의 저장소 선택이 곧 접근 범위 선언이다).
-    const ep = svc.key === 'outlook' ? '/api/ui/org/outlook/connect'
-      : (svc as any).appConnect ? '/api/ui/org/github/connect' : '/api/ui/me/oauth/connect';
-    const r: any = await api(ep, { method: 'POST', body: JSON.stringify(ep === '/api/ui/me/oauth/connect' ? { server: svc.oauth } : {}) });
+    const ep = (svc as any).appConnect ? '/api/ui/org/github/connect' : '/api/ui/me/oauth/connect';
+    const r: any = await api(ep, { method: 'POST', body: JSON.stringify((svc as any).appConnect ? {} : { server: svc.oauth }) });
     const url = r && (r.authorization_url || r.url); // 서버는 authorization_url 을 준다(me-logins 와 동일) — r.url 만 보던 v2 는 늘 실패했다(#1881)
     if (r && r.authorized) { toast('이미 연결돼 있어요'); reload(); return; }
     if (url) {

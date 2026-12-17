@@ -258,7 +258,7 @@ async function PAGE_MAIN() {
     {
       const AUTHZ = { "/api/ui/me/oauth/connect": "slack", "/api/ui/org/notion/collect/connect": "notion", "/api/ui/org/linear/collect/connect": "linear", "/api/ui/org/google/collect/connect": "google", "/api/ui/org/outlook/connect": "outlook" };
       if (post && AUTHZ[p]) {
-        const app = AUTHZ[p];
+        const app = p === "/api/ui/me/oauth/connect" && JSON.parse(init.body || "{}").server === "microsoft" ? "outlook" : AUTHZ[p];
         (srv.authzCalls = srv.authzCalls || []).push({ app, body: (() => { try { return JSON.parse(String((init && init.body) || "{}")); } catch (_) { return null; } })() });
         const a = (srv.authz || {})[app];
         if (srv.authzDelay) await sleep(srv.authzDelay);
@@ -1085,7 +1085,7 @@ async function PAGE_MAIN() {
       await mount("normal", { drive: D, pane: "outlook", userId: "u-ms-native" });
       await sleep(250);
       await press(btnOf(q("#cn-routes"), "연결"), 300);
-      const r = { starts: D.start.length, consent: calls.slice(before).filter(c => c.post && c.p === "/api/ui/org/outlook/connect").length };
+      const r = { starts: D.start.length, consent: calls.slice(before).filter(c => c.post && c.p === "/api/ui/me/oauth/connect" && JSON.parse(c.body).server === "microsoft").length };
       srv = base(); return r;
     });
     await step("g1", async () => {
@@ -2590,6 +2590,7 @@ t("D2 주소 #/connect/_git → 상세 페이지", () => assert.equal(got("d2").
 for (const app of ["outlook", "onedrive"]) for (const ai of ["Claude", "ChatGPT"]) {
   t("마이크로소프트 연결 선택 " + app + " " + ai, () => {
     const r = got(app + ai);
+    assert.match(r.progress, /연결 확인/);
     assert.doesNotMatch(r.progress, /범위 정하기|첫 수집/);
     assert.match(r.seen.text, /Microsoft 365/);
     assert.match(r.seen.text, app === "outlook" ? /Microsoft Outlook Email/ : /회사·학교/);
