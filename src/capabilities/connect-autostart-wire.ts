@@ -67,11 +67,11 @@ export function realAutostartDeps(): AutostartDeps {
 // 등록 — 연결이 저장된 직후 한 번. 결과는 로그 한 줄로 남긴다(켰다 · 그대로 뒀다 · 권한 없음 …).
 //  콜백 응답(사람이 보는 «연결됐어요» 화면 · 매니지드 중계)은 AUTOSTART_TIMEOUT_MS 까지만 기다린다 — 넘으면 켜기는 뒤에서 끝까지 가고
 //  결과 로그도 그때 남는다(요청의 워크스페이스 맥락은 비동기 흐름을 따라 이어진다).
-onAppConnected(async (app, memberId) => {
+onAppConnected(async (app, memberId, chooseRepos) => {
   // 도구 준비는 수집 권한이나 기존 수집기의 켜짐 상태와 무관하다. 꺼 둔 도구는 그대로 둔다.
   const tools = app === "github" ? ensureHttpToolPresetGroup("github", { actor: memberId, source: AUTOSTART_SOURCE })
     .catch(() => logger.warn("깃허브 연결 후 도구 준비 실패")) : undefined;
-  const collection = autostartCollect(app, memberId, realAutostartDeps())
+  const collection = chooseRepos ? undefined : autostartCollect(app, memberId, realAutostartDeps())
     .then((r) => { logger.info({ app: r.app, member: r.member, outcome: r.outcome }, "연결 뒤 기본 수집 켜기"); })
     .catch((e) => { logger.warn({ err: (e as Error)?.message, app, member: memberId }, "연결 뒤 기본 수집 켜기 실패 — 연결은 저장됐습니다(화면의 토글로 켤 수 있습니다)"); });
   const work = Promise.all([collection, tools]);

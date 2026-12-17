@@ -7,6 +7,7 @@
 //  ⚠ org_connector 와의 관계 — 지우지 않고 **폴백원으로 남긴다**. 마이그레이션이 그 행을 여기로 복사하되
 //   원본을 삭제하지 않으므로, 롤백(구 코드 배포)해도 종전 그대로 동작한다. 이 되돌릴 수 있음이 무중단의 실체다.
 import { failReason } from "./run-fail-reason.js";
+import type { PoolClient } from "pg";
 import { itemsPool } from "../../db/client.js";
 import { CONNECTOR_SPECS, type ConnectorField } from "../../connectors/config.js";
 import { encryptSecret, secretsEnabled } from "../credentials/secret-box.js";
@@ -332,6 +333,26 @@ export function fullSweepOf(presetKey: string, managed: boolean): { intervalSec:
   return null;
 }
 
+// 다른 설치의 전체 수집을 이어받지 않도록 계정 저장 트랜잭션 안에서 이전 수집과 예약을 멈춘다.
+export async function pauseGithubCollectors(db: PoolClient, owner: string, installation: string | null, member: string): Promise<number[]> {
+  const previous = await db.query(
+    `SELECT meta->>'github_installation_id' AS installation FROM member_secret
+      WHERE owner=$1 AND kind='github_pat' AND scope_key='' FOR UPDATE`, [owner]);
+  if (installation && previous.rows[0]?.installation === installation) return [];
+  const changed = await db.query(
+    `UPDATE org_collector SET enabled=false, version=version+1, updated_at=now(), updated_by=$2
+      WHERE preset_key='github' AND enabled AND config->>'token_source'=$1
+        AND lower(coalesce(nullif(trim(config->>'host'), ''), 'github.com'))='github.com'
+      RETURNING id`, [owner, member]);
+  const ids = changed.rows.map(r => Number(r.id));
+  if (!ids.length) return [];
+  await db.query("UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])",
+    [ids.flatMap(id => [collectorJobId(id), collectorJobId(id) + "-full"])]);
+  for (const id of ids) await audit("org_collector", String(id), "update", { enabled: true }, { enabled: false },
+    member, "github-account-changed", db);
+  return ids;
+}
+
 /**
  * 자동 싱크 잡 동기 — 수집기 활성화 = 싱크가 그냥 돈다(#586 계승, 인스턴스별로).
  *  이미 있으면 enabled·주기만 갱신하고 나머지(관리자가 조정한 파라미터)는 보존. 실패는 비치명(저장은 성공).
@@ -402,7 +423,7 @@ export async function removeCollector(id: number, actor?: string, source?: strin
  *  수집기가 계속 자료를 쌓는다(실측: 켠 지 20초 만에 끈 수집기의 첫 실행이 25시간 돌며 약 140만 건을 넣었다).
  *  취소된 실행은 커서를 전진시키지 않으므로 다시 켜면 다음 실행이 그 자리부터 이어 모은다.
  */
-async function stopRunningCollectorRuns(id: number, actor?: string): Promise<void> {
+export async function stopRunningCollectorRuns(id: number, actor?: string): Promise<void> {
   try {
     const rows = (await itemsPool.query(
       `SELECT id FROM connector_run WHERE collector_id=$1 AND status='running'`, [id])).rows as Array<{ id: string | number }>;

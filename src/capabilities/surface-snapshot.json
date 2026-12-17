@@ -47,7 +47,7 @@
   "rest": [
    "POST /api/ui/repos/discover"
   ],
-  "input_hash": "2c33cb6c1f905b2f"
+  "input_hash": "1f722c6fd69546bf"
  },
  {
   "name": "repo_check",
@@ -193,7 +193,7 @@
   "rest": [
    "POST /api/ui/domainmap/repo/create"
   ],
-  "input_hash": "9584ae03d2739f24"
+  "input_hash": "fc8aa71cfe604ad6"
  },
  {
   "name": "repo_rename",
@@ -5103,7 +5103,7 @@
   "rest": [
    "POST /api/ui/org/github/connect"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "ebb83a6e24e51e18"
  },
  {
   "name": "org_github_app_register",

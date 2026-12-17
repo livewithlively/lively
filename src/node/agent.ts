@@ -6,6 +6,8 @@
 //   LIVELY_GATEWAY_URL=https://gw LIVELY_NODE_TOKEN=lvk_... node dist/node-agent/agent.mjs
 //   (tsc 원본 dist/node/agent.js 를 돌리면 자기해시 agentVer 가 서빙 번들과 영영 안 맞아 '구버전' 오판 — #905 C4)
 import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기 전에 적용
+import { codexUpdater } from "./codex-release.js";
+import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import WebSocket from "ws";
 import os from "node:os";
@@ -203,6 +205,19 @@ if (tmuxNeedsTenantSlug(TOPOLOGY.tmux)) {
   }
   installTenantSlugResolver(() => slug);
 }
+
+// 중앙 세션 호스트는 이미지로 관리한다. 사용자 PC에서만 로컬 코덱스를 선택한다.
+let activeNodeCodex: string | undefined;
+const checkNodeCodex = codexUpdater({
+  gateway: GW_URL,
+  local: TOPOLOGY.tmux.kind === "socket" && TOPOLOGY.tmux.socket === null && !TOPOLOGY.hooks.sessionExec,
+  home: os.homedir(), root: path.join(process.env.LIVELY_HOME || os.homedir(), ".lively", "node-codex"),
+  env: process.env,
+  idle: async () => !(await listSessionsRaw({ strict: true })).length && !muxUnansweredSessionIds().size,
+  select: (bin, version) => { selectNodeCodex(bin); activeNodeCodex = version; },
+  report: (version) => logger.info({ version }, "중앙 검증을 마친 코덱스를 새 노드 세션에 적용"),
+  failed: (err) => logger.warn({ err: (err as Error).message }, "코덱스 갱신 실패 — 기존 설치를 유지하고 5분 뒤 재시도"),
+});
 
 const STATE_PUSH_MS = 3_000;
 // 재연결 지연은 reconnect-delay.ts 가 계산한다(#1865) — 왜 두 구간(촘촘/느슨)으로 갈랐는지는 그 파일 머리말.
@@ -582,6 +597,7 @@ function connect(): void {
   let pusher: NodeJS.Timeout | null = null;
   let modelsWatch: NodeJS.Timeout | null = null;   // #5962 — 모델 목록 파일이 바뀌면 다시 보고한다
   let actionCapsWatch: NodeJS.Timeout | null = null;   // #6097 — kit 의 노드 작업 능력이 바뀌면 다시 알린다
+  let connected = false;
   let harnessWatch: NodeJS.Timeout | null = null;   // #6218 — 붙은 뒤 새로 깔린 AI 를 알린다
   let reported: string[] = [];                       // 이 연결에서 게이트웨이에 알린 AI 목록(hello · harnesses)
   const binTries = new Map<string, number>();        // 실행 파일은 보이는데 아직 못 잰 AI → 다시 잰 횟수
@@ -657,7 +673,9 @@ function connect(): void {
       }
       //  #4135 — 세션마다 «세션 신원을 갖고 있나» 를 실어 올린다. 게이트웨이는 이 값으로만 «발급은 했는데 거기엔 없다» 를 안다.
       const sessions = await withTokenPresence(rawSessions);
-      const sesKey = JSON.stringify(sessions);
+      // 게이트웨이의 기존 노드 현황에 실행 확인한 판만 남긴다. 세션이 그대로여도 전환 시 한 번 보고한다.
+      if (activeNodeCodex) res.codex_version = activeNodeCodex;
+      const sesKey = JSON.stringify([sessions, activeNodeCodex]);
       //  ★ 침묵하지 않는다 (#2600 T2 d6). 종전엔 «지난번과 같으면» 아무것도 안 보냈는데, 게이트웨이의 목록
       //   소유 판정은 **스냅샷의 나이**를 보므로(12초) 한가한 테넌트에서는 소유가 영영 안 넘어갔다. 실을 내용이
       //   없을 뿐 관측은 했으니 박동을 보낸다 — 근거·실측은 `state-freshness.ts` 머리말.
@@ -854,7 +872,10 @@ function connect(): void {
       }, ACTION_CAPS_RECHECK_MS);
       //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(hello 는 연결 때 한 번뿐이다 — 앱의 처음 설정은 노드를 켠 뒤 AI 를 깐다).
       if (harnessWatch) clearInterval(harnessWatch);
-      if (ws.readyState === WebSocket.OPEN) harnessWatch = setInterval(() => { void recheckHarnesses().then(() => recheckLogins()); }, HARNESS_RECHECK_MS);
+      if (ws.readyState === WebSocket.OPEN) harnessWatch = setInterval(() => {
+        void recheckHarnesses().then(() => recheckLogins());
+        if (connected) void checkNodeCodex(reported.includes("codex"));
+      }, HARNESS_RECHECK_MS);
       void recheckLogins();   // #6237 — hello 뒤 첫 측정(다시 잴 때가 비어 있어 깔린 AI 를 모두 잰다)
       //  #6237 — 앱이 알리는 파일을 2초마다 본다(stat 하나). 파일이 아직 없어도 된다 — 생기면 바뀐 것으로 본다.
       if (!loginPokeOn && ws.readyState === WebSocket.OPEN) { fs.watchFile(loginPokeFile, { interval: 2000, persistent: false }, onLoginPoke); loginPokeOn = true; }
@@ -869,7 +890,12 @@ function connect(): void {
     const m = parseMsg<GwToNodeMsg>(raw);
     if (!m) return;
     // #1713 — 게이트웨이가 알려준 서빙 지문. 내가 낡았으면 스스로 받아 교체하고 종료한다(런처가 되살린다).
-    if (m.t === "helloOk") { void maybeSelfUpdate(m.agentVerLatest); return; }
+    if (m.t === "helloOk") {
+      connected = true;
+      void maybeSelfUpdate(m.agentVerLatest);
+      if (!selfUpdating) void checkNodeCodex(reported.includes("codex"), true);
+      return;
+    }
     if (m.t === "req") {
       const req = m as ReqMsg;
       //  성공한 RPC 뒤엔 상태를 곧바로 전량 보낸다 — 단 아웃박스 걸음과 AI 상태 조회는 뺀다(#3773 · `pushesStateAfter` 머리말). 그 걸음은

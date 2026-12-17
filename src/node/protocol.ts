@@ -54,6 +54,7 @@ export function decodeChanFrame(buf: Buffer): { kind: number; chan: number; payl
 
 // 노드 리소스 스냅샷(P2 §10) — 상시 노출(상태 push 에 동봉). 스케줄러의 리소스-적합 배치 입력.
 export interface NodeResources {
+  codex_version?: string; // 새 세션이 쓰는 중앙 검증판. 기존 노드·수동 고정은 생략
   cpus: number; load1: number;            // 논리 코어 수 · 1분 로드애버리지
   mem_total_mb: number; mem_free_mb: number;
   disk_total_mb: number; disk_free_mb: number; // 공유 워크스페이스 루트 기준

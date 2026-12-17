@@ -3750,3 +3750,23 @@ html.v2-pv-on { --v2-pv-h: calc(34px + env(safe-area-inset-top, 0px)); }
 .cn-aibar-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .cn-aibar-t b { font-size: 14px; font-weight: 650; color: var(--ink); }
 .cn-aibar-t span { font-size: 13px; line-height: 1.5; color: var(--ink-sub); }
+
+/* 가져오기와 워크스페이스에서 함께 쓰는 저장소 선택 */
+.rc-picker .ov-box { width: min(610px, calc(100vw - 28px)); max-width: 100%; }
+.rc-body { display: grid; gap: 12px; min-width: 0; padding-block: 12px; }
+.rc-entry, .rc-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+.rc-actions .btn { flex: 1; }
+.rc-actions .rc-count + .btn { flex: 0 0 auto; }
+.rc-entry { padding: 16px 18px; }
+.rc-note, .rc-count, .rc-row small { display: block; margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink-sub); }
+.rc-list { max-height: min(42vh, 400px); overflow: auto; border: 1px solid var(--line-row); border-radius: 10px; }
+.rc-list > .rc-note { padding: 12px; }
+.rc-row { display: grid; grid-template-columns: minmax(0,1fr) repeat(2,clamp(64px,15vw,88px)); align-items: center; gap: 3px; padding: 6px 4px 6px 12px; font-size: 14px; overflow-wrap: anywhere; }
+.rc-row + .rc-row { border-top: 1px solid var(--line-row); }
+.rc-row > :not(:first-child) { text-align: center; }
+.rc-head { position: sticky; top: 0; background: var(--bg-tint); font-size: 12px; font-weight: 600; padding-block: 10px; }
+.rc-row label { display: grid; min-height: 36px; place-items: center; cursor: pointer; }
+.rc-row input { width: 17px; height: 17px; cursor: inherit; }
+.rc-row label:has(:disabled) { cursor: default; }
+.rc-error:empty { display: none; }
+.rc-error .rc-note { color: var(--coral-text); }

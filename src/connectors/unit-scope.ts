@@ -1,3 +1,4 @@
+import { parseProjectList } from "./gitlab-projects.js";
 import { parseRepoList } from "./github-repos.js";
 import { installationRepos } from "../org/credentials/github-installation-repos.js";
 // 단위 관리 수집기의 실행 범위(#5999) — «이 수집기가 이번 실행에 무엇을 읽나» 를 수집 단위 표의 담당 판정으로 정한다.
@@ -75,6 +76,11 @@ export function splitByConfiguredScope(
 ): { wanted: VisibleUnit[]; rest: VisibleUnit[] } {
   const spec = SCOPE_SPECS[preset];
   if (!spec) return { wanted: [...items], rest: [] };
+  if (preset === "gitlab" && cfg.projects?.trim()) {
+    const projects = new Set(parseProjectList(cfg.projects, cfg.host ?? "gitlab.com").map(s => s.toLowerCase()));
+    const selected = (u: VisibleUnit) => projects.has(u.ref.toLowerCase());
+    return { wanted: items.filter(selected), rest: items.filter(u => !selected(u)) };
+  }
   if (preset === "github" && cfg.repos?.trim()) {
     const repos = new Set(parseRepoList(cfg.repos).map(r => r.full.toLowerCase()));
     const selected = (u: VisibleUnit) => repos.has(u.ref.toLowerCase());

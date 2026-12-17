@@ -40,17 +40,18 @@ const URL_PROSE_BRACKETS: Readonly<Record<string, string>> = {
 
 // 라이블리가 만든 화면 주소만 한국어 조사 규칙을 적용한다. 외부 주소의 경로·쿼리는 그대로 둔다.
 const UI_LINK = /^(?:https?:\/\/)?[^/?#]+(?:\/preview\/[^/?#]+)?\/ui\/(?:index\.html)?(?:\?[^#]*)?#\//i;
-const KOREAN_PARTICLE = /^(?:에서부터|에서|으로|부터|까지|에게|한테|보다|처럼|하고|이랑|이나|[은는이가을를의에로와과도만께랑])(?:는|도|만)?(?=$|[!?。、])/u;
+const KOREAN_ENDING = /^(?:(?:에서|으로|에게|한테|로)(?:부터|까지)?|부터|까지|보다|처럼|하고|이랑|이나|[은는이가을를의에와과도만께랑]|에선|입니다|이에요|예요|에요|이라서)(?:는|도|만)?$/;
+const KOREAN_PROSE = /^\p{Script=Hangul}[\p{Script=Hangul}\d]*[!?。、]*$/u;
+const NAME_ROUTE = /^(?:k\/|f\?)/i;
 
-function trimUiProse(token: string): string {
-  const prefix = UI_LINK.exec(token)?.[0];
+function trimUiProse(token: string, prefix: string): string {
   if (!prefix) return token;
   const route = token.slice(prefix.length);
   const project = /^projects(?:2\/[ptlf])?\/\d+/i.exec(route)?.[0];
   if (project && /^(?:[)」』〉》】）。、\p{Script=Hangul}]|[.,·]\u0000?\p{Script=Hangul})/u.test(route.slice(project.length))) {
     return prefix + project;
   }
-  if (!project && !/^(?:k\/|f\?)/i.test(route)) return token;
+  if (!project && !NAME_ROUTE.test(route)) return token;
 
   // 지식 이름·파일 경로·옵션은 인코딩되어 발행된다. 주소 안의 쉼표, 점, 한글을 일괄 삭제하지 않는다.
   // xterm 의 넓은 글자 둘째 칸은 화면 위치에 포함되므로 조사 비교에만 제거한다.
@@ -62,14 +63,25 @@ function trimUiProse(token: string): string {
   const tail = body.slice(hangul).replace(/\u0000/g, '');
   // '회의.최종.pdf', '2026이.pdf'처럼 경로나 확장자가 이어지면 파일명이다.
   // 한글이 처음 등장하는 곳만 살펴 한글 이름 중간의 가운뎃점도 보존한다.
-  if (/[\w)\]]$/.test(head) && KOREAN_PARTICLE.test(tail)) return prefix + head;
-  if (/[.,·]\u0000?$/.test(head) && /^\p{Script=Hangul}+[!?。、]*$/u.test(tail)) {
-    return prefix + head.replace(/[.,·]\u0000?$/, '');
+  const parts = tail.split(/[,·]/);
+  if (parts.length > 2 || (parts.length === 2 && !KOREAN_PROSE.test(parts[1]))) return prefix + body;
+  if (/[\w~!*')\]-]$/.test(head) && KOREAN_ENDING.test(parts[0].replace(/[!?。、]+$/, ''))) return prefix + head;
+  if (head.endsWith('.') && /^\p{Script=Hangul}+[!?。、]*$/u.test(tail)) return prefix + head.slice(0, -1);
+  if (/[,·]\u0000?$/.test(head) && KOREAN_PROSE.test(tail)) {
+    return prefix + head.replace(/[,·]\u0000?$/, '');
   }
   return prefix + body;
 }
 
 function trimUrlProse(token: string, opener: string): string {
+  const prefix = UI_LINK.exec(token)?.[0] ?? '';
+  // encodeURIComponent는 작은따옴표를 인코딩하지 않는다. 지식·파일 이름 안의 작은따옴표는 보존한다.
+  if (token.includes("'")) {
+    const inName = prefix && NAME_ROUTE.test(token.slice(prefix.length));
+    // 닫는 따옴표 뒤에 마침표나 괄호가 오더라도 이름 안의 따옴표와 구분한다.
+    const quote = inName ? token.search(/'(?![\w%~(*-]|\.[\w%]|[\p{Script=Hangul}\u0000]+\.\w)/u) : token.indexOf("'");
+    if (quote >= 0) token = token.slice(0, quote);
+  }
   // 문장 속 짝이 있는 괄호는 명확한 경계다. 그 안의 주소에 든 한글·괄호는 보존한다.
   const closer = URL_PROSE_BRACKETS[opener];
   let depth = 0, parens = 0, squares = 0;
@@ -77,7 +89,7 @@ function trimUrlProse(token: string, opener: string): string {
     const ch = token[i];
     if (closer && ch === opener) depth++;
     if (closer && ch === closer) {
-      if (depth === 0) return trimUiProse(token.slice(0, i));
+      if (depth === 0) return trimUiProse(token.slice(0, i), prefix);
       depth--;
     }
     if (ch === '(') parens++;
@@ -94,7 +106,7 @@ function trimUrlProse(token: string, opener: string): string {
     else if (!'.,;:!?'.includes(ch)) break;
     end--;
   }
-  return trimUiProse(token.slice(0, end));
+  return trimUiProse(token.slice(0, end), prefix);
 }
 
 // (순수 — 테스트 대상) 한 줄 텍스트에서 col(0-기준 셀 인덱스)이 걸친 URL 을 찾는다. 없으면 null.
@@ -106,7 +118,7 @@ export function urlMatches(text: string): { start: number; end: number; url: str
   //  ① https?:// 절대 URL  ② www. 시작  ③ 스킴 없는 host+경로(TLD 알파벳 2+ && `/` 경로 필수 — `package.json` 처럼
   //  경로 없는 점-이름을 오탐하지 않기 위해 ③ 은 경로가 있어야 한다). ②③ 은 열 때 https:// 를 붙인다.
   //  범위 [start,end) 는 **화면에 보이는 글자**의 자리다 — 호버 밑줄이 여기까지 그어진다(#4083 링크 제공자).
-  const re = /(https?:\/\/[^\s"'<>]+|(?:www\.|(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}\/)[^\s"'<>]*)/gi;
+  const re = /(https?:\/\/[^\s"<>]+|(?:www\.|(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}\/)[^\s"<>]*)/gi;
   const out: { start: number; end: number; url: string }[] = [];
   for (let m = re.exec(text); m; m = re.exec(text)) {
     const before = text[m.index - 1] === '\u0000' ? m.index - 2 : m.index - 1;

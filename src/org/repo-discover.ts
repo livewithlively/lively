@@ -13,6 +13,8 @@
 //
 //  provider 판정은 호스트로 한다 — github.com → GitHub REST, 그 외 → GitLab REST(self-managed 도 문법 동일).
 import { resolveMemberSecret, listMemberSecretsPublic } from "./credentials/member-secret-store.js";
+import { installationRepos } from "./credentials/github-installation-repos.js";
+import { githubVaultDeps, resolveGithubTokenSource } from "./credentials/github-token-source.js";
 import { decodeTokenBlob } from "./credentials/oauth-broker.js";
 import {
   GATEWAY_OWNER, memberOwner, listGitCredentialsPublic, resolveGitSecret, normalizeHost,
@@ -46,11 +48,8 @@ const MAX_PAGES = 3;          // 픽커 용도 상한 300건(선례 #586 과 동
 const API_TIMEOUT_MS = 15_000;
 
 async function apiJson(url: string, headers: Record<string, string>): Promise<unknown> {
-  const res = await fetch(url, { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
-  if (!res.ok) {
-    const body = (await res.text().catch(() => "")).slice(0, 160);
-    throw new Error(`${res.status}${body ? " " + body : ""}`);
-  }
+  const res = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`목록 조회에 실패했어요(${res.status}).`);
   return res.json();
 }
 
@@ -89,8 +88,18 @@ async function apiToken(memberId: string | null | undefined, kind: string, host:
 //  조회 토큰: API 전용 토큰(member → gateway 폴백) 우선, 없으면 git 전송 자격의 HTTPS 토큰 재사용.
 async function hostAuth(
   memberId: string | null | undefined, host: string,
-): Promise<{ token: string | null; transport: "ssh" | "https" | null }> {
+): Promise<{ token: string | null; installationId?: string; transport: "ssh" | "https" | null }> {
   const git = await resolveGitSecret(memberId, host).catch(() => null);
+  // 개인 계정과 조직 모두 수집과 같은 설치만 조회한다. 갱신 실패 시 다른 계정으로 넓히지 않는다.
+  if (memberId && host === "github.com") {
+    const slots = (await listMemberSecretsPublic(memberOwner(memberId)))
+      .filter(r => !r.scope_key || r.scope_key.toLowerCase() === host);
+    if (slots.some(r => r.kind === "github_pat" && r.has_secret)) {
+      const own = await resolveGithubTokenSource(memberOwner(memberId), host, { ...githubVaultDeps, list: async () => slots });
+      if (!own?.token) throw new Error("깃허브 연결을 확인해 주세요.");
+      return { token: own.token, installationId: own.installationId, transport: git?.kind ?? null };
+    }
+  }
   const apiKind = host === "github.com" ? "github_pat" : "gitlab_pat";
   const token = (await apiToken(memberId, apiKind, host)) || (git?.kind === "https" ? git.https_token : null) || null;
   return { token, transport: git?.kind ?? null };
@@ -100,7 +109,16 @@ async function hostAuth(
 type RawOption = Omit<RepoOption, "clone_url">;
 
 // ── GitHub — GET /user/repos. 토큰이 볼 수 있는 레포(본인·협업자·조직원). GHE(self-hosted)는 /api/v3. ──
-export async function listGithub(host: string, token: string): Promise<{ options: RawOption[]; truncated: boolean }> {
+export async function listGithub(host: string, token: string, installationId?: string): Promise<{ options: RawOption[]; truncated: boolean }> {
+  if (installationId) {
+    if (host !== "github.com") throw new Error("깃허브 설치 주소를 확인해 주세요.");
+    const rows = await installationRepos(installationId, token);
+    return { truncated: false, options: rows.map(r => ({
+      host, name: r.full_name.split("/").pop()!, full_path: r.full_name, private: r.private !== false,
+      http_url: `https://github.com/${r.full_name}.git`, ssh_url: `git@github.com:${r.full_name}.git`,
+      default_branch: r.default_branch ?? null,
+    })) };
+  }
   const base = host === "github.com" ? "https://api.github.com" : `https://${host}/api/v3`;
   const headers = {
     Authorization: `Bearer ${token}`,
@@ -138,13 +156,13 @@ export async function listGithub(host: string, token: string): Promise<{ options
 //  min_access_level=20(Reporter) 으로 조회한다 — membership=true 는 '멤버십' 기준이라 그룹으로 상속된 접근
 //  (예: 그룹 Reporter 로 붙은 봇 계정)을 놓칠 수 있는 반면, min_access_level 은 상속을 포함한 '실효 접근권'
 //  기준이다. 20=Reporter 는 GitLab 에서 코드 read/clone 이 가능한 최소 레벨이라, 목록 = 클론 가능한 것 이 된다.
-export async function listGitlab(host: string, token: string): Promise<{ options: RawOption[]; truncated: boolean }> {
+export async function listGitlab(host: string, token: string, membershipOnly = false): Promise<{ options: RawOption[]; truncated: boolean }> {
   const headers = { "PRIVATE-TOKEN": token };
   const options: RawOption[] = [];
   let truncated = false;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const rows = await apiJson(
-      `https://${host}/api/v4/projects?min_access_level=20&simple=true&order_by=path&sort=asc&per_page=${PAGE_SIZE}&page=${page}`,
+      `https://${host}/api/v4/projects?${membershipOnly ? "membership=true" : "min_access_level=20"}&simple=true&order_by=path&sort=asc&per_page=${PAGE_SIZE}&page=${page}`,
       headers,
     ) as Array<Record<string, unknown>>;
     if (!Array.isArray(rows) || rows.length === 0) break;
@@ -212,7 +230,9 @@ export async function discoverRepos(
   const notes: string[] = [];
   // 호스트 단위 부분 실패 허용(선례 #586 clickup 과 동일) — 한 호스트가 죽어도 나머지는 나온다.
   for (const host of targets) {
-    const { token, transport } = await hostAuth(memberId, host).catch(() => ({ token: null, transport: null }));
+    const auth = await hostAuth(memberId, host).catch(() => null);
+    if (!auth) { notes.push(`${host} 연결을 확인해 주세요.`); continue; }
+    const { token, transport, installationId } = auth;
     if (!token) {
       const what = host === "github.com" ? "GitHub" : "GitLab";
       notes.push(`${host}: 목록 조회에 API 토큰이 필요합니다 — SSH 키로는 레포 목록 API 인증이 불가능합니다(SSH 키를 받는 REST API 가 없습니다). git 전송용 SSH 는 그대로 두고 [자격]에 ${what} 읽기 토큰(${host === "github.com" ? "Metadata read" : "read_api"})만 추가하면 목록이 뜹니다. 지금도 git 주소를 직접 입력하면 등록됩니다.`);
@@ -220,13 +240,12 @@ export async function discoverRepos(
     }
     try {
       const r = host === "github.com" || host.endsWith(".github.com")
-        ? await listGithub(host, token)
+        ? await listGithub(host, token, installationId)
         : await listGitlab(host, token);
       options.push(...r.options.map((o) => ({ ...o, clone_url: preferUrl(o, transport) })));
       if (r.truncated) notes.push(`${host}: 목록이 ${MAX_PAGES * PAGE_SIZE}건에서 잘렸습니다 — 안 보이면 git 주소를 직접 입력하세요.`);
       if (r.options.length === 0) notes.push(`${host}: 토큰이 볼 수 있는 레포가 없습니다 — 토큰 권한(GitLab: read_api / GitHub: repo·Metadata)과 그룹 접근 레벨(GitLab 은 Reporter 이상)을 확인하세요.`);
     } catch (e) {
-      // 토큰·URL 은 절대 싣지 않는다 — 상태코드/본문 앞부분만(apiJson 이 이미 잘라둠).
       notes.push(`${host}: 조회 실패 — ${(e as Error).message}`);
     }
   }

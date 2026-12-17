@@ -198,15 +198,19 @@ export function hubTiles(i: HubIn): HubGroups {
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
       .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
-  //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
+  //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 워크스페이스 저장소 수는 개인 연결 여부에 영향을 주지 않는다.
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
     const a = codeApp.get(h.id);
     if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
     const has = (n ?? 0) > 0;
     const showCount = has && !a.collectionOff;
+    const linked = linkedOf(a);
+    // 수집을 꺼도 이미 연결한 사람의 등록된 저장소는 집계에 남기고, 타일에는 수집 설정을 안내한다.
+    const tone = has && linked && a.collectionOff ? 'on' : a.bucket as HubTone;
     return { key: 'code:' + h.id, kind: 'app', icon: h.icon, label: h.label, pane: a.app,
-      word: showCount ? `저장소 ${n}개` : a.word, tone: has ? 'on' : a.bucket as HubTone, linked: has || linkedOf(a),
-      ...(a.act && !showCount ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}) };
+      word: showCount ? `${a.word} · 등록 ${n}개` : a.word, tone, linked,
+      ...(a.direct ? { direct: true } : {}),
+      ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}) };
   };
   const code: HubTile[] = i.repos == null
     ? [...CODE_HOSTS.map((h) => codeTile(h, null)).filter((t): t is HubTile => !!t),
@@ -590,7 +594,9 @@ export function browserAuthorization(app: string, address: string): boolean {
 
 /** 차례 칸 열쇠(`app:slack`) → 그 앱의 문. 바로 연결 칸이 아니거나 문이 없으면 null. */
 export function directStartOf(it: Pick<PlanItem, 'key' | 'way'>): { app: string; path: string; body?: Record<string, unknown> } | null {
-  if (it.way !== 'direct' || !it.key.startsWith('app:')) return null;
+  if (it.way !== 'direct') return null;
+  if (it.key === 'code:github') return { app: 'github', path: '/api/ui/org/github/connect', body: { choose_repos: true } };
+  if (!it.key.startsWith('app:')) return null;
   const app = it.key.slice(4);
   const d = Object.prototype.hasOwnProperty.call(DIRECT_START, app) ? DIRECT_START[app] : undefined;
   return d ? { app, ...d } : null;
@@ -639,9 +645,12 @@ export function directReturned(url: string, relay: (search: string) => { ok: boo
 }
 
 /** 차례 칸에 넣을 말. */
-export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'>): string {
+export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'> & Partial<Pick<PlanItem, 'key'>>): string {
   if (it.kind === 'seat') return connectSaySeat(it.label);
   if (it.via) return connectSayVia(it.label, it.via.provider);
+  if (it.key === 'code:github' || it.key === 'code:gitlab') {
+    return connectSay(it.label) + ' 이번에는 계정 인증과 확인까지만 해 줘. 깃허브 앱은 org_github_connect에 choose_repos=true를 보내 줘. 저장소 선택은 사용자가 화면에서 직접 하니 자료 수집이나 저장소 등록을 시작하지 마.';
+  }
   return it.kind === 'db' || it.kind === 'git' ? connectSayData(it.kind, it.label) : connectSay(it.label);
 }
 
@@ -668,7 +677,7 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
   //   창은 «범위 정하기 → 첫 수집» 을 보여 준다(#5999 · 2026-12-12 상민: 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴고, 누르면 이미 AI 가
   //   정한 뒤라 «리니어 연결됨» 만 떴다). 다만 그대로 오래 남으면(halfOk — 부르는 쪽이 HALF_GRACE_MS 로 잰다) 끝으로 친다: AI 가 범위를
   //   못 정하고 떠났을 때 줄이 «연결 중» 으로 영영 돌지 않게(#5965 LK4 — 칸은 자기 상태 [범위 정하기]를 말한다).
-  if (t.tone === 'half') return halfOk && t.linked === true;
+  if (t.tone === 'half') return (halfOk || it.key === 'code:github' || it.key === 'code:gitlab') && t.linked === true;
   return t.linked === true || t.tone === 'on';
 }
 

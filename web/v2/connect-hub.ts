@@ -18,6 +18,7 @@
 //  ── 지식 만들기(상민) 자리 ──
 //   registerHubAction(fn) — 앱 · 데이터 · 코드 칸마다 불려서 단추(또는 null)를 돌려준다. 돌려준 노드는 그 칸 아래에 붙는다.
 import { api, apiUrl, closeOverlay, el, hasScope, openOverlay, relTime, state, toast, TOKEN_KEY } from '../core.js';
+import { openRepoChoices } from '../repository-picker.js';
 import { confirmDialog, skeleton } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { NODE_CENTRAL, sessionDefaults } from './run-prefs.js';
@@ -402,12 +403,12 @@ function loadHl(): Promise<HlState | null> {
 /** 지난번에 읽은 칸 — 가져오기를 다시 열면 이걸 먼저 그리고 새로 읽어 바꾼다(같은 워크스페이스 · 같은 사람만). */
 let HUB_LAST: { who: string; groups: HubGroups; hl: HlState | null } | null = null;
 const hubWho = (): string => String(location.host) + ':' + String((state.me && (state.me as { userId?: unknown }).userId) || '');
-async function loadAll(): Promise<Loaded> {
+async function loadAll(browser = false): Promise<Loaded> {
   const [ai, status, mine, repos, dbs] = await Promise.all([
     api('/api/ui/me/ai-accounts').then((r: any) => visibleAiRows((Array.isArray(r?.accounts) ? r.accounts : []) as AiAccountRow[])).catch(() => null),
     loadConnectStatus().catch(() => null),
     loadMyApps(),
-    api('/api/ui/repos').then((r: any) => (Array.isArray(r?.repos) ? (r.repos as any[]).map((x) => String(x?.clone_url ?? '')) : null)).catch(() => null),
+    api('/api/ui/repos').then((r: any) => (Array.isArray(r?.domainmapRepos ?? r?.repos) ? ((r.domainmapRepos ?? r.repos) as any[]).map((x) => String(x?.clone_url ?? '')) : null)).catch(() => null),
     hasScope('admin')
       ? api('/api/ui/org/db-sources').then((r: any) => (Array.isArray(r?.sources) ? (r.sources as any[]).map((x) => ({ driver: String(x?.driver ?? ''), host: typeof x?.host === 'string' ? x.host : null })) : null)).catch(() => null)
       : Promise.resolve(null),
@@ -428,7 +429,7 @@ async function loadAll(): Promise<Loaded> {
         }
         return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a),
           ...(v.collectionOff ? { collectionOff: v.collectionOff, act: v.button ?? undefined } : {}),
-          direct: directConnect(a), ai: aiRouteHarness(a), aiRoutes };
+          direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes };
       }) : null, mine),
       repos, dbs, canDb: hasScope('admin'),
     }),
@@ -1345,6 +1346,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       return;
     }
     if (st === 'doing' || st === 'turn' || st === 'next') { openSheet(); return; }
+    if (t.kind === 'app' && t.linked && (t.key === 'code:github' || t.key === 'code:gitlab')) {
+      openDetail(t, true);
+      return;
+    }
     // 수집만 꺼진 앱은 상세에서 범위를 보고 켠다. 다시 로그인이 필요한 앱은 도우미에게 맡길 수 있다.
     if (st === 'fix' && t.kind === 'app' && !t.collectionOff && drive && !hasConnectorChoice(t)) { void begin(t); return; }
     openDetail(t);
@@ -1393,6 +1398,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
 
   /* ── 아래 띠 ── */
+  const webCodeChoice = (list: HubTile[]): HubTile | null =>
+    !drive && list.length === 1 && (list[0].key === 'code:github' || list[0].key === 'code:gitlab') ? list[0] : null;
+  function openManual(t: HubTile): void {
+    picked.clear(); reserved = false; paintTiles(); paintSel(); openDetail(t, true);
+  }
   function paintSel(): void {
     const list = pickedTiles();
     //  (#6173) 창을 먼저 띄운 동안(booting)은 띠를 숨긴다 — 창 아래로 비쳐 보였다. 실패하면 고른 칸과 함께 돌아온다.
@@ -1403,14 +1413,16 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     selLogos.replaceChildren(...list.slice(0, 5).map((t) => tileIcon(t)));
     selNames.textContent = list.map((t) => t.label).join(' · ');
     const noAi = counts().ai < 1;
-    if (!drive) { selSub.textContent = HUB_COPY.selSubWeb; selGo.textContent = HUB_COPY.selApp; }
+    const code = webCodeChoice(list);
+    if (code) { selSub.textContent = '계정을 연결한 뒤 저장소를 고를 수 있어요.'; selGo.textContent = HUB_COPY.selManual; }
+    else if (!drive) { selSub.textContent = HUB_COPY.selSubWeb; selGo.textContent = HUB_COPY.selApp; }
     else if (noAi) { selSub.textContent = HUB_COPY.selSubReserve; selGo.textContent = `${list.length}${reserved ? HUB_COPY.selReserved : HUB_COPY.selReserve}`; }
     else { selSub.textContent = HUB_COPY.selSub; selGo.textContent = `${list.length}${HUB_COPY.selGo}`; }
     selGo.disabled = modalOpen || (!!drive && noAi && reserved);
     //  한 앱만 골랐을 때만 — 직접 연결은 한 번에 한 앱이다(코드 · 데이터 줄은 상세가 따로 있다).
     const one = list.length === 1 && list[0]!.kind === 'app' && !!list[0]!.pane ? list[0]! : null;
-    selManual.hidden = !one;
-    selManual.onclick = one ? () => { picked.clear(); reserved = false; paintTiles(); paintSel(); openDetail(one, true); } : null;
+    selManual.hidden = !one || !!code;
+    selManual.onclick = one && !code ? () => openManual(one) : null;
   }
   selOff.onclick = () => { picked.clear(); reserved = false; paintTiles(); paintSel(); };
   selGo.onclick = () => { if (tour === 'apps') tourNext(); void selGoNow(); };
@@ -1609,12 +1621,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!d || d.external || !d.url || !drive || !drive.page) { dropPage(); return; }
     if (stoodPage && stoodPage.url === d.url) return;
     dropPage();
-    openDirect(d, directOpenUrl(d.key.slice(4), d.url));
+    openDirect(d, directOpenUrl(d.key.split(':')[1], d.url));
   };
   /** 허용 화면 칸을 세운다 — open 은 처음 실을 주소(슬랙은 로그인 화면 · directOpenUrl). stoodPage 의 열쇠는 늘 허용 주소(d.url)다. */
   const openDirect = (d: DirectNow, open: string): void => {
     if (!drive || !drive.page) return;
-    const app = d.key.slice(4);
+    const app = d.key.split(':')[1];
     let h: { destroy(): void } | null = null;
     try {
       h = drive.page(webHost, DIRECT_TAB, open, (url) => {
@@ -2115,10 +2127,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  끝 칸 — 위에 한 번만. 체크 · 한 줄 · [닫기]. 닫으면 처음 설정이면 축하 창 → 홈(closeFinished).
     const endIc = el('span', { class: 'cnh-fin-ic', 'aria-hidden': 'true' }) as HTMLElement;
     endIc.innerHTML = CHECK_SVG;
+    const codeDone = RUN.plan.filter(i => (i.key === 'code:github' || i.key === 'code:gitlab') && RUN.done.has(i.key));
     const end = b.finished
       ? el('div', { class: 'cnh-plan-end' }, endIc,
-        el('p', { class: 'cnh-plan-end-t', text: allOk ? HUB_COPY.finT : HUB_COPY.finTPart }),
-        el('p', { class: 'cnh-plan-end-s', text: HUB_COPY.finS }),
+        el('p', { class: 'cnh-plan-end-t', text: codeDone.length ? '계정 연결을 마쳤어요' : allOk ? HUB_COPY.finT : HUB_COPY.finTPart }),
+        el('p', { class: 'cnh-plan-end-s', text: codeDone.length ? '저장소별로 자료 수집과 코드 작업을 선택하세요.' : HUB_COPY.finS }),
+        ...codeDone.map(i => el('button', { class: 'btn btn-primary cnh-plan-fin', type: 'button', text: i.label + ' 저장소 선택',
+          onclick: () => openRepoChoices(i.key === 'code:github' ? 'github' : 'gitlab', () => { void reloadTiles(); }) })),
         el('button', { class: 'btn btn-primary cnh-plan-fin', type: 'button', text: HUB_COPY.close, onclick: () => closeFinished() }),
         //  (#5999) 로그인하러 온 사람에게 하던 화면이 있으면 그리로 갈 길도 준다.
         RUN.flow?.back ? el('button', { class: 'btn btn-ghost cnh-plan-fin', type: 'button', 'data-act': 'back', text: HUB_COPY.flowBack, onclick: () => { const to = RUN.flow!.back!; closeFinished(); requestOpenRoute(to, true); } }) : null)
@@ -2431,6 +2446,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (gone || !groups || modalOpen) return;
     const list = pickedTiles();
     if (!list.length) return;
+    const code = webCodeChoice(list);
+    if (code) { openManual(code); return; }
     if (!drive) { openInApp(list); return; }
     //  (#5999) AI 계정이 없어도 «바로 연결» 칸은 간다 — 허용 화면을 사람이 직접 누르는 칸이라 AI 가 필요 없다.
     //   AI 가 맡을 칸이 섞여 있으면 그 칸은 골라 둔 채로 남기고(예약) AI 계정을 연결하면 이어서 한다.
@@ -2756,7 +2773,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     reloading = true;
     try {
       reloadHl();
-      const r = await loadAll();
+      const r = await loadAll(!!drive?.page);
       if (gone) return;
       const hadAi = groups ? hubCounts(groups).ai : 0;
       groups = r.groups;
