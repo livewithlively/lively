@@ -68,12 +68,12 @@ export interface PcRowView { pill: string; tone: PcTone; meta: string; isThis: b
 /**
  * 한 줄의 표시. 상태는 하나만 — 끊음이 먼저다(끊은 컴퓨터는 켜져 있어도 쓸 수 없다).
  *  이 PC 는 앱이 아는 연결(thisConnected)을 함께 본다 — 서버 목록은 몇 초 늦을 수 있다.
- *  meta = 운영체제 · (꺼져 있으면) 마지막 연결.
+ *  meta = 운영체제 · (오프라인이면) 마지막 연결.
  */
 export function pcRowView(c: MyComputer, o: { thisId: string | null; thisConnected?: boolean | null; now: number }): PcRowView {
   const isThis = !!o.thisId && c.id === o.thisId;
   const on = c.online || (isThis && o.thisConnected === true);
-  const [pill, tone]: [string, PcTone] = !c.enabled ? ['연결 끊음', 'cut'] : on ? ['연결됨', 'ok'] : ['꺼져 있음', 'off'];
+  const [pill, tone]: [string, PcTone] = !c.enabled ? ['연결 끊음', 'cut'] : on ? ['온라인', 'ok'] : ['오프라인', 'off'];
   const ago = tone === 'off' ? agoText(c.lastSeen, o.now) : null;
   const meta = [platformLabel(c.platform), ago ? `마지막 연결 ${ago}` : null].filter(Boolean).join(' · ');
   return { pill, tone, meta, isThis };

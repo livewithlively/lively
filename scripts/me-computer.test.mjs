@@ -31,7 +31,7 @@
 //      그 도구는 [설치하고 연결] 이고, 다른 도구를 이을 때 함께 넘기지 않는다(넘기면 Claude Code 를 깔아 버린다).
 //  H. 머리말 상자를 그릴까 — 다 됐다(ok) · 꺼짐(토글이 같은 일) → 안 그린다 / 고칠 것 · 도는 중 · 연결 중 → 그린다
 //  L. 내 컴퓨터 목록 — 모양 아님 → 빈 목록 · id 없는 줄 버림 · 이름 없으면 id · enabled 빠짐 = 끊지 않음(거짓 «끊음» 금지)
-//     줄 표시 — 끊음 > 연결됨 > 꺼져 있음 · 이 PC 는 앱이 아는 연결도 본다 · 꺼진 줄만 «마지막 연결» · 모르는 운영체제는 적지 않음
+//     줄 표시 — 끊음 > 온라인 > 오프라인 · 이 PC 는 앱이 아는 연결도 본다 · 오프라인인 줄만 «마지막 연결» · 모르는 운영체제는 적지 않음
 //     순서 — 이 PC > 연결됨 > 최근 / 지난 시각 — 1분 안 «방금» · 60분 = 1시간 · 24시간 = 1일 · 못 읽음 null
 //  U. 사용량 — available 아님 → null · ok 면 알림 없음 · 임박은 % 를 · 넘음은 남은 유예 또는 «자동화가 멈췄습니다» · 사유는 막는 칸만
 //     막대 — 넘음 가득 · 비율 모름 0 · 0~100 / 유예 글 — 59분 · 1시간 · 1시간 30분
@@ -230,14 +230,15 @@ t("L1 ★ 내 컴퓨터 목록 읽기 — 모양이 아니면 빈 목록 · id �
   assert.deepEqual(l.map((x) => [x.id, x.name, x.enabled]), [["a", "A", true], ["b", "b", true], ["c", "c", false]]);
   assert.equal(l[1].online, false); assert.equal(l[1].platform, null);
 });
-t("L2 ★ 줄 표시 — 끊음 > 연결됨 > 꺼져 있음 · 이 PC 는 앱이 아는 연결도 본다 · 꺼진 줄만 마지막 연결", () => {
+t("L2 ★ 줄 표시 — 끊음 > 온라인 > 오프라인 · 이 PC 는 앱이 아는 연결도 본다 · 오프라인인 줄만 마지막 연결", () => {
   const c = (o) => ({ id: "a", name: "A", platform: "win32", enabled: true, online: false, lastSeen: "2026-12-06T12:00:00Z", ...o });
   assert.deepEqual(MY.pcRowView(c({ enabled: false, online: true }), { thisId: null, now: NOW }), { pill: "연결 끊음", tone: "cut", meta: "Windows", isThis: false });
   assert.equal(MY.pcRowView(c({ online: true }), { thisId: null, now: NOW }).tone, "ok");
   assert.equal(MY.pcRowView(c({ online: true }), { thisId: null, now: NOW }).meta, "Windows", "연결된 줄에 마지막 연결을 적는다");
-  assert.deepEqual(MY.pcRowView(c({}), { thisId: null, now: NOW }), { pill: "꺼져 있음", tone: "off", meta: "Windows · 마지막 연결 3일 전", isThis: false });
+  assert.deepEqual(MY.pcRowView(c({}), { thisId: null, now: NOW }), { pill: "오프라인", tone: "off", meta: "Windows · 마지막 연결 3일 전", isThis: false });
   const me = MY.pcRowView(c({}), { thisId: "a", thisConnected: true, now: NOW });
-  assert.equal(me.isThis, true); assert.equal(me.tone, "ok", "이 PC 가 연결됐는데 서버 목록이 늦어 «꺼져 있음» 이라 한다");
+  assert.equal(me.pill, "온라인");
+  assert.equal(me.isThis, true); assert.equal(me.tone, "ok", "이 PC 가 연결됐는데 서버 목록이 늦어 «오프라인» 이라 한다");
   assert.equal(MY.pcRowView(c({ platform: "freebsd", lastSeen: null }), { thisId: null, now: NOW }).meta, "", "모르는 운영체제를 적는다");
   assert.equal(MY.pcRowView(c({ platform: "darwin", online: true }), { thisId: null, now: NOW }).meta, "macOS");
   assert.equal(MY.pcRowView(c({ platform: "linux", online: true }), { thisId: null, now: NOW }).meta, "Linux");
@@ -582,6 +583,8 @@ async function PAGE_MAIN() {
   const rows = () => Array.from(host.querySelectorAll(".v2mc-pc"));
   const pillOf = (id) => (host.querySelector(`[data-pc="${id}"] .pill`) || {}).textContent;
   R.w2 = { order: rows().map((r) => r.dataset.pc), thisTag: rows()[0] && !!rows()[0].querySelector(".v2mc-tag"), tagCount: host.querySelectorAll(".v2mc-tag").length,
+    onlinePill: pillOf("pc-this"), offlinePill: pillOf("pc-other"),
+    offlinePower: !!host.querySelector('[data-pc="pc-other"] .v2mc-power'),
     cutPill: pillOf("pc-cut"), menus: host.querySelectorAll("[data-menu]").length, listCalls: api.filter((a) => a[1].startsWith("/api/ui/nodes?")).map((a) => a[1]) };
   // W3 — 이름 바꾸기
   host.querySelector('[data-rename="pc-other"]').click(); await sleep(10);
@@ -712,6 +715,9 @@ t("W2 ★ 목록 — 내 것만 묻는다 · 이 PC 가 맨 위에 하나만 표
   assert.ok(R.w2.listCalls.length >= 1 && R.w2.listCalls.every((u) => /[?&]mine=1\b/.test(u)), `목록을 묻는 길: ${R.w2.listCalls}`);
   assert.deepEqual(R.w2.order, ["pc-this", "pc-other", "pc-cut"]);
   assert.equal(R.w2.thisTag, true); assert.equal(R.w2.tagCount, 1);
+  assert.equal(R.w2.onlinePill, "온라인");
+  assert.equal(R.w2.offlinePill, "오프라인");
+  assert.equal(R.w2.offlinePower, false);
   assert.equal(R.w2.cutPill, "연결 끊음"); assert.equal(R.w2.menus, 3, "이 PC 줄에도 ⋯ 이 있어야 한다");
 });
 t("W3 ★ 이름 바꾸기 — 한 번 · 앞뒤 공백을 걷어 보낸다 · 줄 이름이 바뀌고 입력이 닫힌다", () => {
