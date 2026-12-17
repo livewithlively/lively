@@ -66,6 +66,11 @@ test("C1 포함 범위가 비면 전부 · 차 있으면 그 안만", () => {
     { ref: "C01", name: "devops", kind: "channel" }, { ref: "C02", name: "random", kind: "channel" }, { ref: "C03", name: "etc", kind: "channel" }]);
   assert.deepEqual(slack.wanted.map((x) => x.ref), ["C01", "C02"]);
 });
+test("깃랩은 하이픈을 포함한 전체 프로젝트 경로로 구분한다", () => {
+  const selected = splitByConfiguredScope("gitlab", { projects: "https://git.example/team/web-ui.git" },
+    [vis("team/web-ui"), vis("team/webui"), vis("new/web-ui")]);
+  assert.deepEqual(selected.wanted.map(x => x.ref), ["team/web-ui"]);
+});
 test("C2 제외 범위는 포함보다 먼저다", () => {
   const r = splitByConfiguredScope("slack", { channels: "", noise_exclude: "alerts" }, [
     { ref: "C01", name: "alerts", kind: "channel" }, { ref: "C02", name: "dev", kind: "channel" }]);

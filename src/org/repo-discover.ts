@@ -156,13 +156,13 @@ export async function listGithub(host: string, token: string, installationId?: s
 //  min_access_level=20(Reporter) 으로 조회한다 — membership=true 는 '멤버십' 기준이라 그룹으로 상속된 접근
 //  (예: 그룹 Reporter 로 붙은 봇 계정)을 놓칠 수 있는 반면, min_access_level 은 상속을 포함한 '실효 접근권'
 //  기준이다. 20=Reporter 는 GitLab 에서 코드 read/clone 이 가능한 최소 레벨이라, 목록 = 클론 가능한 것 이 된다.
-export async function listGitlab(host: string, token: string): Promise<{ options: RawOption[]; truncated: boolean }> {
+export async function listGitlab(host: string, token: string, membershipOnly = false): Promise<{ options: RawOption[]; truncated: boolean }> {
   const headers = { "PRIVATE-TOKEN": token };
   const options: RawOption[] = [];
   let truncated = false;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const rows = await apiJson(
-      `https://${host}/api/v4/projects?min_access_level=20&simple=true&order_by=path&sort=asc&per_page=${PAGE_SIZE}&page=${page}`,
+      `https://${host}/api/v4/projects?${membershipOnly ? "membership=true" : "min_access_level=20"}&simple=true&order_by=path&sort=asc&per_page=${PAGE_SIZE}&page=${page}`,
       headers,
     ) as Array<Record<string, unknown>>;
     if (!Array.isArray(rows) || rows.length === 0) break;

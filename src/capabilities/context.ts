@@ -183,12 +183,22 @@ const repoDiscover: Capability = {
       method: "POST",
       paths: ["/api/ui/repos/discover"],
       parse: (req) => {
+        const app = req.body?.connected_app;
+        if (app === "github" || app === "gitlab") return { connected_app: app };
         const h = (req.body ?? {}).host;
         return h ? { host: String(h).trim() } : {};
       },
     }],
   },
-  handler: async (input: { host?: string }, user) => discoverRepos(user?.userId ?? null, input.host ?? null),
+  handler: async (input: { host?: string; connected_app?: string }, user) => {
+    // 수집 설정을 읽지 못해도 코드 등록 권한이 있으면 본인의 저장소를 고를 수 있다.
+    if (user?.userId && (input.connected_app === "github" || input.connected_app === "gitlab")) {
+      const { collectScopeOptions } = await import("../org/collect-scope-options.js");
+      const list = await collectScopeOptions(input.connected_app, user.userId);
+      return { ...list, can_register: permits(user, "context", { perm: "code", level: "write" }), can_collect: false };
+    }
+    return discoverRepos(user?.userId ?? null, input.host ?? null);
+  },
 };
 
 // git 주소 연결 확인(#825) — 저장 전에 ls-remote 로 접근 가능 여부 + 실제 기본 브랜치를 확인한다.

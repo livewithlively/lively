@@ -1345,6 +1345,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     if (st === 'doing' || st === 'turn' || st === 'next') { openSheet(); return; }
     //  손볼 것(다시 로그인) — 앱이면 곧바로 맡긴다(웹이면 상세). 그 밖(연결됨 · 등록 칸 · 준비 필요)은 상세를 연다.
+    if (t.kind === 'app' && t.linked && (t.key === 'code:github' || t.key === 'code:gitlab')) {
+      openDetail(t, true);
+      return;
+    }
     if (st === 'fix' && t.kind === 'app' && drive && !hasConnectorChoice(t)) { void begin(t); return; }
     openDetail(t);
   }

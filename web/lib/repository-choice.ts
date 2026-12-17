@@ -25,7 +25,7 @@ export function choices(app: CodeApp, list: Listing, state: Collection, existing
     else path = path.split('/-/')[0];
     paths.set(path.replace(/\.git$/i, '').toLowerCase(), token);
   }
-  const all = state.enabled && !paths.size;
+  let all = state.enabled && !paths.size;
   const taken = new Set(existing.map(r => r.name.toLowerCase()));
   const sources = new Map(existing.map(r => [repoIdentity(r.clone_url || ''), r.name]));
   const rows: RepoRow[] = [];
@@ -61,5 +61,5 @@ export function choices(app: CodeApp, list: Listing, state: Collection, existing
     // 이 앱들은 빈 범위로 켜면 비공개까지 전부 읽는다. 선택 해제는 수집 중지다.
     return values.length ? { enabled: true, scope: { [key]: values.join(' ') } } : { enabled: false };
   }
-  return { rows, hidden, all, change, saved: () => { before = selected().join(' '); } };
+  return { rows, hidden, get all() { return all; }, change, saved: () => { before = selected().join(' '); all = false; } };
 }

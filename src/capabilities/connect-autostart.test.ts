@@ -221,8 +221,11 @@ await t("W 배선 — 사람의 허용이 끝난 일곱 자리에서만 고리�
   //  구글 저장 함수는 토큰 갱신도 지나간다 — 그 안에서 부르면 갱신 때마다 꺼 둔 수집을 살피게 된다.
   const saveGoogle = /async function saveGoogleInstall\([\s\S]*?\n\}/.exec(broker)?.[0] ?? "";
   assert.ok(saveGoogle.length > 0 && !saveGoogle.includes("fireAppConnected"), "★ 구글 토큰 갱신 길에서 고리를 부른다");
-  assert.match(broker, /await appConnectedHook\(app, memberId\)\.catch\(/, "고리의 실패가 연결 저장을 막는다");
+  assert.match(broker, /await appConnectedHook\(app, memberId, chooseRepos\)\.catch\(/, "고리의 실패가 연결 저장을 막는다");
+  assert.equal(broker.match(/await fireAppConnected\("github", p\.m, p\.chooseRepos\);/g)?.length, 2,
+    "직결과 중계 모두 저장소 선택 모드에도 도구를 준비해야 한다");
   const wire = src("capabilities/connect-autostart-wire.ts");
+  assert.match(wire, /ensureHttpToolPresetGroup\("github"[\s\S]*const collection = chooseRepos \? undefined : autostartCollect/);
   assert.match(wire, /canCollect: \(user\) => canManageWorkspace\(user\),/, "★ 수집 권한을 워크스페이스 관리 권한으로 재지 않는다");
   assert.match(wire, /visibilityOn: \(\) => axisOn\("source"\),/, "메일 판정이 자료 공개범위 축을 보지 않는다");
   assert.match(wire, /c\.handler\(input, user, \{ source: AUTOSTART_SOURCE \}\)/, "켜기가 출처(connect-autostart)를 남기지 않는다");

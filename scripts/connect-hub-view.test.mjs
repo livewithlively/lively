@@ -496,6 +496,10 @@ t("깃허브 앱은 저장소를 고르기 전까지 자동으로 수집하지 �
   const tile = need().hubTiles(IN({ apps: [{ ...GH("off", "연결 전", false), direct: true }], repos: REPOS })).code[0];
   const [item] = need().runPlan(null, [tile]);
   assert.equal(item.way, "direct");
+  assert.equal(need().planItemDone(item, [{ ...tile, tone: "half", linked: true }], null), true);
+  const gitlab = { key: "code:gitlab", kind: "app", label: "깃랩" };
+  assert.match(need().planSay(gitlab), /계정 인증과 확인까지만/);
+  assert.equal(need().planItemDone(gitlab, [{ key: gitlab.key, tone: "half", linked: true }], null), true);
   assert.deepEqual(need().directStartOf(item), { app: "github", path: "/api/ui/org/github/connect", body: { choose_repos: true } });
 });
 t("CA3 ★ 저장소를 못 읽어도 깃허브 · 깃랩 앱 줄은 선다 — 못 읽음 줄 하나가 뒤에", () => {
