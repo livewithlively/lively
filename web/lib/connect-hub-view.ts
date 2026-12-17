@@ -319,6 +319,19 @@ export function hubCounts(g: HubGroups): { ai: number; apps: number; data: numbe
  * 주소의 칸 이름(#/connect/<pane>) → 오른쪽에 열 것. 모르는 이름이면 null(아무것도 고르지 않은 화면).
  *  앱은 **읽어 온 목록에 있을 때만** 연다 — 다만 목록을 못 읽었으면(앱 칸이 «못 읽음») 이름을 믿고 연다(그 앱 상세가 스스로 다시 읽는다).
  */
+/**
+ * (#6539) 상세가 말하는 줄 — 앱 상세는 그 상세의 **주인 줄**(app:<상세>)이다.
+ *  구글 세 줄은 상세(google)를 함께 쓴다. AI 계정 길(Claude · ChatGPT 의 지메일)과 종전 구글 줄의 길은 모두 주인 줄(지메일)에 있으므로,
+ *  드라이브 · 캘린더 줄을 눌러 열었거나 목록에서 캘린더가 먼저 서도 상세의 [Claude/ChatGPT 로 연결] 은 지메일 줄로 잇고 끝도 그 줄로 잰다
+ *  (캘린더 줄로 이으면 «구글 캘린더를 ChatGPT 로 연결해 줘» 가 되고, 그 줄엔 AI 길이 없어 차례가 끝나지 않는다).
+ *  주인 줄이 없는 상세(코드 저장소 _git · 데이터베이스 _db · 깃허브 code:github)는 종전대로 누른 줄 → 그 상세의 첫 줄.
+ */
+export function detailTile<T extends Pick<HubTile, 'key' | 'pane'>>(tiles: readonly T[], pane: string, row: string | null): T | null {
+  return tiles.find((t) => t.pane === pane && t.key === 'app:' + pane)
+    ?? tiles.find((t) => t.pane === pane && t.key === row)
+    ?? tiles.find((t) => t.pane === pane)
+    ?? null;
+}
 export function hubPane(pane: string | null | undefined, g: HubGroups): string | null {
   const p = String(pane ?? '').trim();
   if (!p) return null;

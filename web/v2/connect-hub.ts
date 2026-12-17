@@ -29,7 +29,7 @@ import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js
 import {
   appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, slackLoginSwap, SLACK_LOGIN_SWAPS, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, connectionOnlyApp, hubAppIn, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay, planStepInfo, planStepName, stepEndMove,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, askViaButton, askViaWords, connectorItem, connectorPick, connectorProviders, planWantsSeat, PROVIDER_AI, loginItem, loginNeed, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
-  connectSaySkipped, skippedDone, splitAppRows,
+  connectSaySkipped, skippedDone, splitAppRows, detailTile,
   PANE_AI, PANE_DB, PANE_GIT, type AppAiProvider, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
 import { loadConnectStatus } from './connect-routes.js';
@@ -1722,8 +1722,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           onFlow: ({ ai, why }) => { void openFlow({ ai, back: null, ...(why ? { why } : {}) }); } }));
       return;
     }
-    const named = allTiles().find((t) => t.pane === want && t.key === detailRow) || null;
-    const first = named || allTiles().find((t) => t.pane === want) || null;
+    //  (#6539) 앱 상세는 주인 줄(app:<상세>)을 말한다 — 구글 드라이브 · 캘린더 줄로 열어도 AI 계정 길은 지메일 줄로 잇는다(detailTile).
+    const first = detailTile(allTiles(), want, detailRow);
+    const named = allTiles().some((t) => t.pane === want && t.key === detailRow);   // 줄을 눌러 열었나(주소로 열었으면 아니다)
     const collectionOff = first?.collectionOff === true;
     const linked = !!first && !collectionOff && !connectionOnlyApp(first) && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
     //  연결 전용 앱은 선택한 제공자의 연결만 확인한다. 그 외 앱의 [ChatGPT 로 연결] — 앱을 정하지 않은 일감처럼 도우미에게 말로 맡긴다(차례 칸으로 올리지 않는다). 차례 칸은 «그 앱이 연결됐나»

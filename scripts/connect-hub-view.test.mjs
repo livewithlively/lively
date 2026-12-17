@@ -323,6 +323,36 @@ t("GS5 ★ 칸 — 열쇠 · 로고 · 상세(구글 하나) · 이름 · 차례
   assert.deepEqual(gg.map((x) => sub(x, "on")), ["메일", "파일 · 문서 · 시트", "일정"]);
   assert.ok(!gg.some((x) => sub(x, "on").includes("·") && sub(x, "on").includes("지메일")), "구글 줄이 묶음 시절의 아랫줄을 말한다");
 });
+t("GS6 ★ 상세가 말하는 줄 — 앱 상세는 주인 줄(app:<상세>)이다: 구글 상세를 캘린더 · 드라이브 줄에서 열어도 AI 계정 길은 지메일 줄 · 주인 줄이 없는 상세는 누른 줄", () => {
+  const v = need();
+  assert.equal(typeof v.detailTile, "function", "detailTile 이 없다 — 상세가 어느 줄을 말하는지 정하는 판정이 없다");
+  //  캘린더(모으지 않아 «연결됨»)가 목록에서 지메일보다 앞에 선 꼴 — 매니지드 · 시험 고정값에서 실제로 생긴다.
+  const rows = split(GG([APPR("set_scope"), CLG("connected"), GPTG("connect")], { app_ready: true, recommended: 1, blocked_before: [] }));
+  const apps = v.hubTiles(IN({ apps: rows.map((r) => v.hubAppIn(r, true)) })).apps;
+  const cal = apps.find((x) => x.key === "app:google-calendar"), gm = apps.find((x) => x.key === "app:google");
+  const tiles = [cal, apps.find((x) => x.key === "app:google-drive"), gm];
+  for (const row of ["app:google-calendar", "app:google-drive", "app:google", null, "app:nope"]) {
+    const d = v.detailTile(tiles, "google", row);
+    assert.equal(d && d.key, "app:google", `${row} 로 연 구글 상세가 지메일 줄이 아닌 줄을 말한다`);
+  }
+  //  그 줄이 AI 계정 길을 가진 줄이다 — 상세의 [ChatGPT 로 연결] 이 이 줄로 잇고, 끝도 이 줄의 길로 잰다.
+  assert.deepEqual(Object.keys(v.detailTile(tiles, "google", "app:google-calendar").aiRoutes ?? {}).sort(), ["chatgpt", "claude"]);
+  assert.equal(v.planSay(v.appViaItem(v.detailTile(tiles, "google", "app:google-calendar"), "chatgpt")).split(".")[0], "라이블리 liv-connect 스킬로 지메일을 ChatGPT 로 연결해 줘");
+  //  주인 줄이 없는 상세 — 누른 줄, 없으면 그 상세의 첫 줄(종전 그대로).
+  const g = v.hubTiles(IN({ repos: REPOS, dbs: [], canDb: true }));
+  const data = [...g.code, ...g.db];
+  assert.equal(v.detailTile(data, "_db", "db:neon").key, "db:neon");
+  assert.equal(v.detailTile(data, "_db", null).key, "db:rds");
+  assert.equal(v.detailTile(data, "_git", "code:other").key, "code:other");
+  assert.equal(v.detailTile(data, "_git", null).key, "code:github");
+  //  깃허브 앱 상태가 있으면 깃허브 줄의 상세는 github 다 — 주인 줄(app:github)이 없어도 그 줄을 말한다.
+  const gh = v.hubTiles(IN({ apps: [{ app: "github", label: "깃허브", bucket: "off", word: "연결 전" }], repos: [] })).code;
+  assert.equal(v.detailTile(gh, "github", null).key, "code:github");
+  assert.equal(v.detailTile(data, "nope", null), null);
+  //  다른 앱은 종전과 같다(주인 줄 = 그 줄).
+  const sl = { ...tile({ key: "app:slack", pane: "slack" }) };
+  assert.equal(v.detailTile([sl], "slack", null), sl);
+});
 t("C1 ★ 줄 말 «연결됨» 의 조사 — 라이블리 앱(받침) «앱으로» · Claude 커넥터 «커넥터로»", () => {
   const w = (r) => RV.rowView({ app: "x", label: "x", app_ready: true, routes: [r], recommended: 0, blocked_before: [] }).word;
   assert.equal(w(APPR("connected")), "라이블리 앱으로 연결됨");
