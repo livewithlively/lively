@@ -870,6 +870,40 @@ export function runBoard(plan: readonly PlanItem[], o: { done: (key: string) => 
 /** 차례 머리 한 줄. */
 export function runHead(doneN: number, total: number): string { return `${total}개 중 ${doneN}개 완료`; }
 /** 한 칸이 끝나고 다음 칸으로 넘어갈 때 보일 한 줄 — «Claude 승인 끝 · 다음은 슬랙». 다음이 없으면 앞 말만. */
+// ── (상민 2026-12-17) 도우미가 알린 칸의 끝 — «여기서 멈출게요» 를 골랐는데 뒤에 남은 앱으로 넘어가지 않고 도우미가 끝나 버렸다 ──────────
+//  창은 칸을 맡길 때 «지금 칸 · 남은 칸» 을 서버에 알리고(planStepInfo), 도우미가 session_connect_step 으로 칸의 끝을 알리면 그 끝을 읽어
+//  건너뜀이면 다음 칸을 곧바로 맡긴다(stepEndMove). 서버 · 턴 끝 훅 쪽은 src/sessions/connect-step.ts.
+
+/** (순수) 칸의 이름 — 앱 · 데이터 칸은 그 이름, 로그인 · 자료 정리 승인 칸은 그 일까지(«Claude 로그인» · «Claude 자료 정리 승인»). */
+export function planStepName(it: Pick<PlanItem, 'kind' | 'label'>): string {
+  return it.kind === 'login' ? `${it.label} 로그인` : it.kind === 'seat' ? `${it.label} ${SEAT_SUB}` : it.label;
+}
+/** (순수) 칸을 맡길 때 알릴 것 — 지금 칸의 이름과, 그 뒤에 남은(끝나지도 건너뛰지도 않은) 칸의 이름. */
+export function planStepInfo(plan: ReadonlyArray<PlanItem>, cur: PlanItem, gone: (key: string) => boolean): { label: string; left: string[] } {
+  const at = plan.indexOf(cur);
+  const after = at < 0 ? [] : plan.slice(at + 1);
+  return { label: planStepName(cur), left: after.filter((i) => !gone(i.key)).map(planStepName) };
+}
+/** 건너뜀을 알린 도우미의 턴이 끝나기를 이만큼까지만 기다린다 — 바쁨 판정이 고장 나도 차례가 멈추지 않게. */
+export const STEP_END_WAIT_MS = 20_000;
+/**
+ * (순수) 도우미가 알린 칸의 끝 → 창이 할 일. 판정 순서(사양 엣지 표 connect-hub-view.test H3~H8):
+ *  · 끝이 없다 · 지금 칸이 없다 · 이미 처리한 끝이다 → null
+ *  · 끝의 칸 이름이 지금 칸과 다르다(사람이 그 칸을 먼저 넘겼다) → null — 다음 칸까지 덩달아 건너뛰지 않는다
+ *  · 끝냄(done) → recheck — 서버 상태를 다시 읽는다(연결됨이면 차례가 스스로 넘어간다)
+ *  · 건너뜀(skipped) → 턴이 끝났거나 본 지 STEP_END_WAIT_MS 가 지났으면 skip, 아니면 wait(다음 지시가 도는 턴 한가운데 들어가지 않게)
+ */
+export function stepEndMove(o: {
+  ended: { outcome: 'done' | 'skipped'; label: string | null; at: number } | null | undefined;
+  cur: string | null; turnOver: boolean; seenMs: number; handled: boolean;
+}): 'skip' | 'recheck' | 'wait' | null {
+  const e = o.ended;
+  if (!e || !o.cur || o.handled) return null;
+  if (e.label !== o.cur) return null;
+  if (e.outcome === 'done') return 'recheck';
+  return o.turnOver || o.seenMs >= STEP_END_WAIT_MS ? 'skip' : 'wait';
+}
+
 export function runNotice(prev: Pick<PlanItem, 'kind' | 'label'>, skipped: boolean, next: (Pick<PlanItem, 'label'> & Partial<Pick<PlanItem, 'kind'>>) | null): string {
   const a = prev.kind === 'login' ? `${prev.label} 로그인 ${skipped ? '건너뜀' : '끝'}` : skipped ? `${prev.label} 건너뜀` : prev.kind === 'seat' ? `${prev.label} 승인 끝` : `${prev.label} 연결 끝`;
   //  같은 AI 의 다음 걸음이면 이름만으로는 같은 말이 된다(«Claude 로그인 끝 · 다음은 Claude») — 무엇인지까지 적는다.

@@ -736,4 +736,48 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok("M1~M6 본인이 꺼 둔 ai 길 — off_reason 을 가르는 스킬마다 member 갈래 · 대신 켜지 않는다 · 켜는 도구 · 켠 뒤 알린다");
 }
 
+// ── S15 (상민 2026-12-17 «PostgreSQL 에서 여기서 멈출게요 눌렀는데 도우미가 끝나 버림 · 뒤에 앱 많이 남았는데» · «선택지는 항상 사람에게 표시») ──
+//  가져오기가 맡긴 연결의 턴은 셋 중 하나로만 끝낸다 — 요청 카드 · 로그인 넘김 · session_connect_step(done/skipped).
+//  S15a ★ 공통 규칙에 그 절이 있고 세 갈래 · 도구 이름 · «이 앱은 건너뛰고 다음 앱으로» · 짧은 글도 카드(allow_other)를 말한다
+//  S15b ★ [못 해요] · 막힘(7) · 권한(7) · 나중(8) · 연결 뒤(done)가 그 도구로 이어진다
+//  S15c ★ DB — 직접 운영하는 서버의 접속 정보를 대화로 묻지 않고 카드로 받는다 · 닿지 못할 때 «멈춘다» 대신 «건너뛰기» 카드 · skipped
+//  S15d 스킬이 부르라는 도구가 MCP 로 등록돼 있다(session_connect_step) · 앱 맥락에서는 막혀 있다
+{
+  const common = fs.readFileSync(path.join(SRC_DIR, "_common.md"), "utf8");
+  const at = common.indexOf("### 가져오기가 맡긴 연결의 끝");
+  assert.ok(at >= 0 && at < common.indexOf("### 지키는 것"), "★ S15a 공통 규칙에 «가져오기가 맡긴 연결의 끝» 절이 없다 — 도우미가 말로만 멈추고 끝낸다");
+  const sec = common.slice(at, common.indexOf("### 지키는 것"));
+  assert.match(sec, /턴을 끝낼 수 있는 때는 셋뿐이다/);
+  assert.match(sec, /요청 카드를 걸고 끝낸다[^\n]*`session_ask_choice`[^\n]*`allow_other:true`[^\n]*`session_ask_secret`[^\n]*`session_ask_upload`/, "★ S15a 묻는 길(카드 셋)이 없다");
+  assert.match(sec, /`browser_handoff` 로 \[완료\]를 기다린다/);
+  assert.match(sec, /`session_connect_step` 으로 알린다[^\n]*outcome:"done"[^\n]*outcome:"skipped", why:/, "★ S15a 이 앱을 끝내는 신호가 없다");
+  assert.match(sec, /남은 다음 앱을 곧바로 맡긴다/);
+  assert.match(sec, /«이 앱은 건너뛰고 다음 앱으로» 로 쓴다[^\n]*«여기서 멈출게요»/, "★ S15a «여기서 멈출게요» 같은 차례 전체 멈춤 선택지를 막지 않는다");
+  assert.match(sec, /턴 끝 훅이 한 번 붙들고/, "S15a 훅이 붙든다는 사실");
+  assert.match(common, /\*\*고를 것만이 아니라 알려 줄 것도 카드로 받는다\.\*\*[^\n]*«직접 적기»\(`allow_other:true`\)/, "★ S15a 짧은 글을 대화로 묻는 길이 남았다");
+  // S15b
+  assert.match(sec, /\[못 해요\]를 눌렀거나[^\n]*outcome:"skipped"/, "★ S15b [못 해요] 뒤에 칸을 끝내지 않는다");
+  assert.match(common, /7\. \*\*막히면 두 번까지\.\*\*[^\n]*«멈춘다» 는 이 앱을 건너뛴다는 뜻이다/, "S15b 막힘 뒤에 칸을 끝내지 않는다");
+  assert.match(common, /다음 앱으로 넘어가는 것은 `session_connect_step \{ outcome:"skipped" \}` 다/, "S15b 권한이 막힐 때");
+  assert.match(common, /8\. \*\*«나중에 할게요»는 다시 꺼내지 않는다\.\*\*[^\n]*이어서 `session_connect_step \{ outcome:"skipped" \}`/, "S15b 나중에 할게요");
+  assert.match(common, /1\. \*\*첫 수집을 확인한다\.\*\*[^\n]*`session_connect_step \{ outcome:"done" \}` 을 부른다/, "S15b 연결을 마친 뒤 done 이 없다");
+  // S15c
+  const db = fs.readFileSync(path.join(SRC_DIR, "db.md"), "utf8");
+  assert.doesNotMatch(db, /호스트 · 포트 · 데이터베이스 · 사용자 이름을 한 번에 묻는다/, "★ S15c 직접 운영 서버의 접속 정보를 대화로 묻던 줄이 남았다(MySQL 실측)");
+  assert.match(db, /직접 운영하는 PostgreSQL · MySQL: 볼 화면이 없다 — 접속 주소 한 줄을 \*\*요청 카드로\*\* 받는다/, "★ S15c 직접 운영 서버의 접속 주소를 카드로 받지 않는다");
+  assert.match(db, /session_ask_choice \{ question:"<서비스> 접속 주소를 알려 주세요\(비밀번호는 빼고요\)"[^\n]*allow_other:true \}/);
+  assert.doesNotMatch(db, /Publicly accessible» 이 No 면 라이블리 클라우드가 닿지 못한다 — 그 사실을 말하고 멈춘다/, "★ S15c RDS 가 닿지 못할 때 «멈춘다» 가 남았다(PostgreSQL 실측)");
+  const unreach = db.split("\n").find((l) => l.startsWith("- **닿지 못할 때**")) ?? "";
+  assert.ok(unreach, "★ S15c «닿지 못할 때» 갈래가 없다");
+  assert.match(unreach, /«이 앱은 건너뛰고 다음 앱으로»\(id `skip`\)/);
+  assert.match(unreach, /`session_connect_step \{ outcome:"skipped", why \}`/);
+  assert.match(unreach, /«여기서 멈출게요» 같은 선택지를 쓰지 않는다/);
+  assert.doesNotMatch(db, /그대로 전하고 멈춘다/, "S15c 사설 주소에서 «멈춘다» 가 남았다");
+  // S15d
+  const tool = registry.get("session_connect_step");
+  assert.ok(tool?.expose.mcp, "★ S15d 스킬이 부르라는 session_connect_step 이 MCP 도구로 없다");
+  assert.equal(tool?.scope ?? null, null, "S15d 도우미(구성원)가 부를 수 있어야 한다(로그인만)");
+  ok("S15 가져오기가 맡긴 연결의 끝 — 카드로 묻고 · 이 앱을 끝내면 session_connect_step · DB 는 접속 주소를 카드로 · 닿지 못하면 건너뛰기");
+}
+
 console.log(`\n${pass} passed`);

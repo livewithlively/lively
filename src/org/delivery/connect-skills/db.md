@@ -4,9 +4,9 @@ AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL ·
 
 ## 1. 지금 상태를 잰다
 
-- `org_db_sources {}` — 등록된 소스. 403 이면 이 사람은 등록할 수 없다 — «데이터베이스 등록은 관리자가 해요» 라고 말하고 멈춘다(공통 규칙 «지키는 것» 7).
-- 응답의 `vaultReady` 가 false 면 이 워크스페이스는 비밀번호를 보관할 수 없다 — 그 사실을 말하고 멈춘다(운영자가 풀 일이다).
-- 어느 서비스인지 요청에 있으면(Supabase · Neon …) 그것으로 간다. 없으면 한 번만 묻는다.
+- `org_db_sources {}` — 등록된 소스. 403 이면 이 사람은 등록할 수 없다 — «데이터베이스 등록은 관리자가 해요» 라고 말하고 이 앱은 건너뛴다(공통 규칙 «지키는 것» 7 · 가져오기가 맡긴 연결이면 `session_connect_step { outcome:"skipped" }`).
+- 응답의 `vaultReady` 가 false 면 이 워크스페이스는 비밀번호를 보관할 수 없다 — 그 사실을 말하고 이 앱은 건너뛴다(운영자가 풀 일이다 · 위와 같이 skipped).
+- 어느 서비스인지 요청에 있으면(Supabase · Neon …) 그것으로 간다. 없으면 `session_ask_choice` 로 한 번만 묻는다(Supabase · Neon · Amazon RDS · Aurora · Google Cloud SQL · 직접 운영하는 서버 · `allow_other:true`).
 
 ## 2. 접속 주소를 찾는다
 
@@ -14,9 +14,11 @@ AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL ·
 
 - Supabase: `https://supabase.com/dashboard/projects` → 프로젝트 → [Connect] → «Session pooler» 의 접속 문자열(IPv4 로 닿는다). 사용자 이름은 `postgres.<프로젝트 ref>` 꼴이다.
 - Neon: `https://console.neon.tech` → 프로젝트 → [Connect] → 접속 문자열의 호스트 · 데이터베이스 · 역할.
-- Amazon RDS · Aurora: AWS 콘솔 ▸ RDS ▸ Databases → 그 DB 의 Endpoint · Port. «Publicly accessible» 이 No 면 라이블리 클라우드가 닿지 못한다 — 그 사실을 말하고 멈춘다.
-- Google Cloud SQL: 콘솔 ▸ SQL → 인스턴스의 Public IP. 공개 IP 가 없으면 닿지 못한다.
-- 직접 운영하는 PostgreSQL · MySQL: 화면이 없다 — 호스트 · 포트 · 데이터베이스 · 사용자 이름을 한 번에 묻는다.
+- Amazon RDS · Aurora: AWS 콘솔 ▸ RDS ▸ Databases → 그 DB 의 Endpoint · Port. «Publicly accessible» 이 No 면 라이블리 클라우드가 닿지 못한다 — 아래 «닿지 못할 때» 로 간다.
+- Google Cloud SQL: 콘솔 ▸ SQL → 인스턴스의 Public IP. 공개 IP 가 없으면 닿지 못한다 — 아래 «닿지 못할 때» 로 간다.
+- 직접 운영하는 PostgreSQL · MySQL: 볼 화면이 없다 — 접속 주소 한 줄을 **요청 카드로** 받는다. 대화 글로 묻지 않는다(사람은 대화를 보지 않는다 — 공통 규칙 «가져오기가 맡긴 연결의 끝»).
+  `session_ask_choice { question:"<서비스> 접속 주소를 알려 주세요(비밀번호는 빼고요)", why:"호스트 · 포트 · 데이터베이스 이름 · 사용자 이름이 든 한 줄이면 돼요. 예: mysql://읽기전용계정@db.example.com:3306/shop", options:[{ id:"skip", label:"이 앱은 건너뛸게요" }, { id:"later", label:"주소를 알아보고 나중에 할게요" }], allow_other:true }` — 사람이 «직접 적기» 칸에 쓴 주소가 이 대화에 들어온다. 비밀번호가 섞여 오면 그 값은 쓰지도 다시 보이지도 않고, 4의 입력칸으로 다시 받는다. 건너뛰기 · 나중이면 `session_connect_step { outcome:"skipped" }`.
+- **닿지 못할 때**(공개 접속이 꺼져 있음 · 공개 IP 없음 · 사설 주소): 무엇이 막고 있는지 한 줄로 알리고, 사람이 고를 길을 `session_ask_choice` 로 건다 — 선택지 첫째는 «이 앱은 건너뛰고 다음 앱으로»(id `skip`), 그 밖은 그 사람이 할 수 있는 것만(«읽기 전용 복제본 · 다른 데이터베이스로 잇기» · «접속을 열고 다시 할게요»). 설정을 당신이 바꾸지 않는다. 건너뛰기면 `session_connect_step { outcome:"skipped", why }` 를 부르고 한 줄로 알린 뒤 턴을 끝낸다 — 가져오기 창이 남은 다음 앱을 곧바로 맡긴다. «여기서 멈출게요» 같은 선택지를 쓰지 않는다(차례 전체를 멈추는 것으로 읽힌다).
 
 화면에 비밀번호가 들어 있는 접속 문자열이 보이면 그 값을 읽어 옮기지 않는다(공통 규칙 «브라우저로 대신 한다» 6) — 호스트 · 포트 · 이름만 쓴다. `browser_capture_secret` 은 데이터베이스 비밀번호를 받지 않는다.
 
@@ -30,7 +32,7 @@ AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL ·
 
 - 주소 꼴 — PostgreSQL: `postgres://<사용자>@<호스트>:<포트>/<데이터베이스>?sslmode=require`. MySQL: `mysql://<사용자>@<호스트>:<포트>/<데이터베이스>?ssl=require`. 주소에 비밀번호를 넣지 않는다(넣으면 거절된다).
 - `auth_ref` 의 이름은 소스 이름과 같아야 한다.
-- «차단된 host» 로 거절되면 사설 주소다 — 라이블리 클라우드에서는 닿지 못한다. 그대로 전하고 멈춘다.
+- «차단된 host» 로 거절되면 사설 주소다 — 라이블리 클라우드에서는 닿지 못한다. 위 «닿지 못할 때» 로 간다.
 - 등록이 비밀번호보다 먼저다 — 비밀번호 입력칸이 «이 값이 어느 주소로 가는지» 를 사람에게 보여 주려면 소스가 등록돼 있어야 한다.
 
 ## 4. 비밀번호 — 사람이 한 번 넣는다
@@ -47,13 +49,13 @@ AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL ·
 1. `db_schema { source:"<소스 이름>" }` 로 테이블 목록이 읽히는지 본다. 읽히면 연결된 것이다.
 2. 실패하면 오류 문장으로 가른다.
    - 인증 실패 → 사용자 이름 또는 비밀번호. 4를 다시 한다(같은 `session_ask_secret` 을 다시 부르면 값이 바뀐다).
-   - 시간 초과 · 연결 거부 → 그 데이터베이스의 방화벽(허용 IP)이 막고 있다. 그 서비스의 네트워크 설정 화면을 열어 지금 상태를 읽고, 무엇을 열어야 하는지 한 줄로 말한다. 모든 주소에 여는 것(0.0.0.0/0)은 사람에게 확인받는다.
+   - 시간 초과 · 연결 거부 → 그 데이터베이스의 방화벽(허용 IP)이 막고 있다. 그 서비스의 네트워크 설정 화면을 열어 지금 상태를 읽고, 무엇을 열어야 하는지 한 줄로 말한다. 모든 주소에 여는 것(0.0.0.0/0)은 사람에게 확인받는다 — 확인도 그 뒤의 «열었어요 — 다시 확인해 주세요» · «이 앱은 건너뛸게요» 도 `session_ask_choice` 로 묻는다.
 3. 조회 권한 — 소스는 기본으로 아무도 조회하지 못한다. `org_db_source_access { name }` 으로 보고, 이 사람이 빠져 있으면 `org_db_source_access_set { name, members:[…기존 members, 이 사람], teams:[…기존 teams] }` 로 이 사람을 **더한다** — 이 도구는 대상 전체를 통째로 바꾼다(빠진 대상은 지워진다). 다른 사람 · 팀을 넣는 것은 묻고 한다.
 
 ## 연결 뒤
 
-- 개인정보가 든 테이블이 보이면(이름 · 이메일 · 전화 · 주민번호 꼴의 칸) 그 사실을 한 줄로 말하고, 가릴지 묻는다 — 가림은 `org_db_column_mask_set`, 테이블을 통째로 막는 것은 `org_db_table_policy_set`.
-- 공통 규칙의 «연결 뒤» 가운데 수집 · 정리 규칙은 데이터베이스에 해당하지 않는다(모으지 않고 물을 때마다 조회한다). 무엇을 연결했는지만 `me_liv_profile_set { decision }` 으로 남긴다.
+- 개인정보가 든 테이블이 보이면(이름 · 이메일 · 전화 · 주민번호 꼴의 칸) 그 사실을 한 줄로 말하고, 가릴지 `session_ask_choice` 로 묻는다 — 가림은 `org_db_column_mask_set`, 테이블을 통째로 막는 것은 `org_db_table_policy_set`.
+- 공통 규칙의 «연결 뒤» 가운데 수집 · 정리 규칙은 데이터베이스에 해당하지 않는다(모으지 않고 물을 때마다 조회한다). 무엇을 연결했는지만 `me_liv_profile_set { decision }` 으로 남긴다. 가져오기가 맡긴 연결이면 `session_connect_step { outcome:"done" }` 을 부르고 끝낸다.
 
 ## 함정
 
