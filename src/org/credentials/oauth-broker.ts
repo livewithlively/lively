@@ -202,11 +202,12 @@ export class VaultOAuthProvider implements OAuthClientProvider {
 // ── 오케스트레이션(SDK auth() 래퍼) — 콜백 라우트/커넥트 capability 가 호출. OAuth 디스커버리·토큰교환도 SSRF-가드 fetch 로. ──
 //  ⚠ 네트워크 경로 — 단위테스트 불가(빌드 타입검증만). 실 OAuth 서버 대상 통합검증은 콜백 라우트 배선 시.
 //  TODO(T1 리뷰 후 DRY): connectUpstream(mcp-proxy.ts)와 동일한 ssrf-fetch 구성 — 공용 헬퍼로 추출.
+export const GATEWAY_FETCH_TIMEOUT_MS = 15_000;
 export async function gatewaySsrfFetch(): Promise<ReturnType<typeof makeSsrfFetch>> {
   const cfg = await getRuntimeConfig().catch(() => null);
   const selfHosts: string[] = [];
   try { const p = await getOrgProfile(); if (p.gateway_url) selfHosts.push(new URL(p.gateway_url).hostname.toLowerCase()); } catch { /* 프로필 없음 */ }
-  return makeSsrfFetch({ allowedInternalHosts: cfg?.allowed_internal_hosts ?? [], selfHosts, timeoutMs: 15000 });
+  return makeSsrfFetch({ allowedInternalHosts: cfg?.allowed_internal_hosts ?? [], selfHosts, timeoutMs: GATEWAY_FETCH_TIMEOUT_MS });
 }
 // 콜백 URL(고정) — org_profile.gateway_url + /oauth/callback. start/finish 가 동일 값을 써야 OAuth redirect_uri 검증 통과.
 async function callbackUrl(): Promise<string> {
