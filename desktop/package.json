@@ -17,7 +17,7 @@
     "icon": "node tools-gen-icon.mjs"
   },
   "devDependencies": {
-    "electron": "^43.3.0",
+    "electron": "^43.10.0",
     "electron-builder": "^26.16.1"
   },
   "build": {

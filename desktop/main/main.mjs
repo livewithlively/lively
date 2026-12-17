@@ -26,6 +26,7 @@ import { locateCli, cliMissingHelp, cliLaunchSpec } from "./cli-locate.mjs";
 import { runBootstrap, bootstrapPreview, bootstrapManualHint } from "./bootstrap.mjs";
 import { runCli, cliContractVerdict } from "./cli-runner.mjs";
 import { trayMenuModel } from "./tray-menu.mjs";
+import { createPasskeyChooser, siteHome } from "./browser-auth.mjs";
 import { contextMenuModel, runContextMenuAction } from "./context-menu.mjs";
 import { IPC, IPC_WEB, RUN_KINDS, INTERNAL_KINDS, argvFor, cloudUrl, DEFAULT_CLOUD_URL } from "./ipc-contract.mjs";
 import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway, DESKTOP_ACCOUNT_PURPOSE } from "./device-login.mjs";
@@ -1488,6 +1489,12 @@ function browserSurfaceSession() {
   const s = session.fromPartition(BROWSER_SURFACE_PARTITION);
   if (!surfaceSessionReady) {
     surfaceSessionReady = true;
+    // 웹 칸의 문서와 그 팝업에만 적용한다. 라이블리 본창은 별도 세션이다.
+    s.registerPreloadScript({ type: "frame", filePath: join(HERE, "..", "preload", "proton-web.cjs") });
+    s.on("select-webauthn-account", createPasskeyChooser((frame, starting) => {
+      const wc = webContents.fromFrame(frame);
+      return wc && wc.session === s && (!starting || wc.isFocused()) ? surfaceOwnerWindow(wc) : null;
+    }, (owner, options) => dialog.showMessageBox(owner, options)));
     // UA 는 스톡 Electron UA 그대로 둔다(고쳐 쓰지 않는다) — #5023. UA 문자열을 재작성하면 Cloudflare Turnstile 이
     //  600010 으로 막는다(UA 와 클라이언트 힌트가 어긋나 위장으로 읽힘). 상세·근거는 browser-surface.mjs 「UA」 머리말.
     // 요구를 조용히 삼키지 않고 거부한다. 사람이 허용하는 흐름이 생기면 surfacePermissionAllowed 를 그때 넓힌다.
@@ -1771,6 +1778,9 @@ app.on("web-contents-created", (_e, wc) => {
     //  웹 칸(남의 사이트)의 링크만 «새 탭에서 열기» · «기본 브라우저에서 열기»(#6305) — 우리 화면 · 자식 창은 종전대로 주소 복사만.
     const linkOpen = surfaceLinkOpen(wc, params);
     const model = contextMenuModel(params, linkOpen);
+    // 기본 브라우저에 저장된 패스키가 필요할 때 사용자가 사이트 첫 화면부터 다시 열 수 있다.
+    const home = !params.linkURL && !params.isEditable && isSurfaceContents(wc) && siteHome(wc.getURL());
+    if (home) model.push({ id: "site-home", label: "기본 브라우저에서 이 사이트 열기 (패스키 로그인)" });
     if (!model.length) return;
     const open = linkOpen ? {
       //  메뉴를 그린 뒤 누르기 전에 화면이 다시 실렸으면(받는 화면 없음) 아무 일도 없이 끝나지 않게 — 종전대로 시스템 브라우저로.
@@ -1779,7 +1789,10 @@ app.on("web-contents-created", (_e, wc) => {
     } : undefined;
     Menu.buildFromTemplate(model.map((m) => (m.type === "separator"
       ? { type: "separator" }
-      : { label: m.label, click: () => runContextMenuAction(m.id, params, wc, clipboard, open) }))).popup();
+      : { label: m.label, click: () => {
+          if (m.id !== "site-home") return runContextMenuAction(m.id, params, wc, clipboard, open);
+          if (home && !wc.isDestroyed() && home === siteHome(wc.getURL())) void shell.openExternal(home).catch(() => {});
+        } }))).popup();
   });
 
   // ── 브라우저 서피스 안(=`<webview>` 게스트와 그 팝업 창)은 규칙이 정반대다 ───────────────────────────
