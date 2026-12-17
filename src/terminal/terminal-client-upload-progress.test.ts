@@ -6,7 +6,7 @@
 // 사양·엣지 표 — 케이스 이름이 곧 행이다:
 //  U1~U6 순수 판정(web/standalone/upload-queue.ts): 같은 파일 표지 · 겹치지 않는 이름 · 장부(세우기·예약·빼기·busy) · 숫자·문장.
 //  P1~P19 동작(단독 터미널 모듈 dist/standalone/terminal.js 를 가짜 DOM·가짜 XHR 로): 칸이 3초 뒤에도 남는다 · 퍼센트 ·
-//   다 보낸 뒤 «마무리»(경계 크기·크기-1) · 끝나면 경로 한 번 + 걷힘 · 본문 없는 응답 폴백 · 같은 파일 다시 놓기 차단 ·
+//   다 보낸 뒤 «마무리»(경계 크기·크기-1) · 끝나면 경로 한 번 + 즉시 걷힘 · 본문 없는 응답 폴백 · 같은 파일 다시 놓기 차단 ·
 //   같은 이름 예약(목록 실패 포함) · 취소 · 실패 이유 · 네트워크 · 창 닫기 경고 · 데스크톱 앱 예외 · 여러 파일 · 기다리는 파일
 //   취소 · 끝난 뒤 다시 놓기 · 폰 자리 · 파일 탐색기 · 요청 머리 · 판이 서기 전 붙여넣기 · 진행률 없는 XHR.
 // fail-first: TERMJS_MOD=<고치기 전 산출 모듈(HEAD 의 web/standalone 컴파일본)> UPQ_MOD=<없는 경로> 로 돌리면 P11(데스크톱 앱
@@ -193,7 +193,6 @@ async function makeCtx(opts: CtxOpts = {}): Promise<Harness> {
     fit: null,
     panesEl: opts.noPanes ? null : zone,
     explorerEl: explorer,
-    uploadDoneMs: 40,
   });
   return {
     mod, zone, main, explorer, body, xhrs, sent, winL, ls,
@@ -374,19 +373,15 @@ t("P3b 경계 — 크기보다 1바이트 덜 보냈으면 99% 이고 [취소]�
   assert.equal(btnOf(row).hidden, false);
   assert.equal(btnOf(row).textContent, "취소");
 });
-t("P4 끝나면 — 경로가 입력창(PTY)에 정확히 한 번 · 줄은 «다 올렸어요» · 잠시 뒤 줄과 칸이 걷힌다", async () => {
+t("P4 끝나면 — 경로가 입력창(PTY)에 정확히 한 번 · 그 순간 줄과 칸이 걷힌다(다 올린 줄을 남기지 않는다 #6526)", async () => {
   const h = await makeCtx();
   h.mod.setupTermDrop();
   dropOnTerm(h, [REC()]);
   await until(() => h.xhrs.length === 1, "XHR");
   h.xhrs[0].respond(200, { ok: true, path: "/work/shared/project/5133/uploads/" + REC_NAME });
   await until(() => pathsSent(h).length === 1, "경로 삽입");
+  assert.equal(panel(h), null, "경로가 들어간 그 순간 줄과 칸이 걷힌다");
   assert.deepEqual(pathsSent(h), [" '/work/shared/project/5133/uploads/" + REC_NAME + "' "]);
-  const [row] = rows(h);
-  assert.equal(row.attrs["data-state"], "done");
-  assert.match(part(row, "upq-sub").textContent, /^다 올렸어요\. 경로를 입력창에 넣었어요\./);
-  assert.equal(btnOf(row).textContent, "닫기");
-  await until(() => !panel(h), "칸이 걷힌다");
   assert.equal(pathsSent(h).length, 1, "경로는 한 번뿐");
 });
 t("P4b 서버가 본문 없이 200 으로 답하면 — 종전처럼 상대경로 'uploads/<이름>' 을 넣는다", async () => {
@@ -460,7 +455,7 @@ t("P8 서버가 거절하면(413) — 이유와 함께 줄이 남는다(저절�
   await until(() => !!rows(h)[0] && rows(h)[0].attrs["data-state"] === "fail", "실패 줄");
   const [row] = rows(h);
   assert.equal(part(row, "upq-sub").textContent, "올리지 못했어요. 파일이 너무 큽니다(1GB 초과)");
-  await tick(120);   // 다 올린 줄을 걷는 시간(40ms)보다 오래
+  await tick(120);   // 시간이 지나도
   assert.equal(rows(h).length, 1, "실패 줄은 사람이 닫을 때까지 남는다");
   assert.equal(btnOf(row).textContent, "닫기");
   btnOf(row).click();
@@ -520,6 +515,8 @@ t("P12 여러 파일을 한 번에 — 두 줄이 바로 뜨고(둘째는 «차�
   assert.equal(h.xhrs.length, 1, "하나씩 보낸다");
   h.xhrs[0].respond(200, { path: "/w/uploads/1.png" });
   await until(() => h.xhrs.length === 2, "둘째 XHR");
+  assert.equal(rows(h).length, 1, "다 올린 파일 줄은 바로 빠지고 올리는 중인 것만 남는다");
+  assert.equal(part(rows(h)[0], "upq-name").textContent, "2.png");
   h.xhrs[1].respond(200, { path: "/w/uploads/2.png" });
   await until(() => pathsSent(h).length === 2, "경로 둘");
   assert.deepEqual(pathsSent(h), [" '/w/uploads/1.png' ", " '/w/uploads/2.png' "]);
@@ -564,9 +561,9 @@ t("P15 폰 — 칸은 터미널 판(#panes) 안이라 입력 바(#mdock) 위에 
   const comp = h.main.find((n) => n.tag === "textarea");
   await until(() => !!comp && comp.value.includes("IMG_0001.jpeg"), "글 상자");
   assert.equal(pathsSent(h).length, 0, "PTY 로는 안 간다");
-  assert.match(part(rows(h)[0], "upq-sub").textContent, /입력칸에 넣었어요/);
+  assert.equal(panel(h), null, "다 올리면 칸이 걷힌다");
 });
-t("P16 파일 탐색기에 놓은 파일도 같은 칸에 줄이 서고 지금 폴더로 간다 · 끝나면 «다 올렸어요.» · 경로는 넣지 않는다", async () => {
+t("P16 파일 탐색기에 놓은 파일도 같은 칸에 줄이 서고 지금 폴더로 간다 · 끝나면 줄이 걷힌다 · 경로는 넣지 않는다", async () => {
   const h = await makeCtx();
   h.mod.setupDnd();
   h.explorer.fire("drop", { dataTransfer: { types: ["Files"], files: [file("doc.pdf", 50, 1, "application/pdf")] }, preventDefault() { /* noop */ } });
@@ -574,8 +571,7 @@ t("P16 파일 탐색기에 놓은 파일도 같은 칸에 줄이 서고 지금 �
   assert.ok(h.puts()[0].includes("path=doc.pdf"), `지금 폴더(최상위)로: ${h.puts()[0]}`);
   assert.equal(rows(h).length, 1, "같은 칸");
   h.xhrs[0].respond(200, { ok: true });
-  await until(() => !!rows(h)[0] && rows(h)[0].attrs["data-state"] === "done", "다 올림");
-  assert.equal(part(rows(h)[0], "upq-sub").textContent, "다 올렸어요.");
+  await until(() => !panel(h), "다 올리면 줄이 걷힌다");
   assert.equal(pathsSent(h).length, 0, "탐색기 업로드는 경로를 입력창에 넣지 않는다(종전 그대로)");
 });
 t("P17 요청 머리 — 본문은 octet-stream(.json 이 전역 json 파서에 먹히지 않게) · 토큰이 있으면 Bearer · 이 세션 주소", async () => {

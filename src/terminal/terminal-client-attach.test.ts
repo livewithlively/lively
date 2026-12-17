@@ -250,7 +250,8 @@ t("A2 ★신고 — 고른 사진은 이 세션 uploads/ 로 올라가고, 경�
   assert.equal(c.value, " '/srv/box/work/uploads/IMG_0001.jpeg' ", "따옴표로 감싼 절대경로 + 앞뒤 공백");
   assert.equal(h.sent.length, 0, "PTY 로는 아무것도 안 나가야 한다(사람이 글을 붙여 [보내기]로 보낸다)");
   assert.ok(c.focused >= 1, "글 상자로 초점을 돌려준다");
-  assert.ok(h.toasts().some((s) => s.includes("IMG_0001.jpeg")), "파일명으로 알린다");
+  assert.ok(c.value.includes("IMG_0001.jpeg"), "파일명은 글 상자의 경로로 보인다");
+  assert.ok(!h.toasts().some((s) => s.includes("IMG_0001.jpeg")), "다 올리면 올리기 칸이 걷힌다(#6526 — 다 올린 줄을 남기지 않는다)");
 });
 t("A3 쓰던 글이 있으면 캐럿 자리에 끼운다 — 글은 지워지지 않고 캐럿은 끼운 글 뒤", async () => {
   const h = await makeCtx();
