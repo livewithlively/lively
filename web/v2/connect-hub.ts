@@ -57,6 +57,8 @@ import { refreshAsks, watchAsks, type Ask } from '../asks/api.js';
 import { syncAskCards } from '../asks/registry.js';
 import '../asks/kinds.js';   // 요청 카드 종류 등록(고르기 · 값 넣기 · 파일)
 import { relayReturnOf } from '../lib/relay-return.js';
+import { deviceStore } from './shell-prefs.js';
+import { HUB_RUN_TOUCH_MS, packHubRun, unpackHubRun, type HubRunView } from '../lib/hub-run-store.js';   // #6518 — 차례를 이 기기에 적어 두고 페이지가 새로 실린 뒤 되살린다
 
 /** 연결을 세션에 맡기는 데 필요한 것 — 셸이 준다(세션 화면 · 웹 칸은 셸의 부품이다). */
 export interface HubDrive {
@@ -121,7 +123,9 @@ export interface HubOpts {
 }
 
 /**
- * 맡긴 차례 — 화면을 다시 세워도(탭을 오가도) 남는다(페이지 메모리에만).
+ * 맡긴 차례 — 화면을 다시 세워도(탭을 오가도) 남는다. (#6518) 페이지가 새로 실려도(앱 업데이트 재시작 · 새로고침) 남는다 —
+ *  이 기기 · 이 워크스페이스의 저장소에 적어 두고(saveRun) 새 페이지에서 가져오기가 처음 설 때 한 번 되살린다(restoreRun · lib/hub-run-store).
+ *  ★ 칸을 더하면 lib/hub-run-store.ts 의 HUB_RUN_KEPT(적어 둔다) 나 HUB_RUN_NOT_KEPT(적지 않는다 · 까닭)에 넣는다 — 시험(hub-run-store S12)이 지킨다.
  *  plan — 차례 칸  done — 끝난 칸  skipped — 건너뛴 칸  sent — 마지막으로 말을 넣은 칸  note — 칸이 넘어갈 때의 한 줄.
  *  turned — 브라우저가 사람에게 넘어온 적이 있는 칸(로그인을 지났다 — 창 머리의 단계가 «범위 정하기» 로 넘어간다).
  *  ★ 다 끝난 차례 · 사라진 세션의 차례는 새 화면에 가져가지 않는다.
@@ -177,8 +181,67 @@ export const SKIP_AGAIN_MS = 600;
 /** (#5999) 이 페이지에서 방금 마친 «다시 로그인»(사람 · AI · 까닭 · 끝나는 날 → 때) — 뒤로 가기로 같은 주소가 다시 들어와도 또 시키지 않는다. 차례를 비워도 남는다. */
 const REDONE = new Map<string, number>();
 const REDONE_MS = 60 * 60_000;
-/** 차례를 비운다(시험 · 로그아웃 · 처음 설정을 끝냄). */
-export function resetHubRun(): void { RUN.sessionId = null; RUN.closed = null; RUN.talk = false; RUN.say = null; RUN.what = ''; RUN.own = false; RUN.said = null; RUN.seen = null; RUN.from = null; RUN.shut = null; RUN.later.clear(); RUN.loginRun = ''; RUN.flow = null; RUN.relogged.clear(); RUN.loginQueue = []; resetPlan(); }
+/** 차례를 비운다(시험 · 로그아웃 · 처음 설정을 끝냄). 적어 둔 차례도 지운다 — 다음 페이지가 끝난 차례를 되살리지 않게. */
+export function resetHubRun(): void { RUN.sessionId = null; RUN.closed = null; RUN.talk = false; RUN.say = null; RUN.what = ''; RUN.own = false; RUN.said = null; RUN.seen = null; RUN.from = null; RUN.shut = null; RUN.later.clear(); RUN.loginRun = ''; RUN.flow = null; RUN.relogged.clear(); RUN.loginQueue = []; resetPlan(); dropSavedRun(); }
+
+/* ── (#6518) 차례를 이 기기에 적어 둔다 — 페이지가 새로 실려도 하던 가져오기가 이어진다 ──
+ *  신고(2026-12-17 윤상민): 가져오기에서 연결하다 아직 시작하지 않은 앱이 남았는데, 업데이트 재시작으로 앱이 다시 뜨자 연결 창도 · 창으로 가는 단추
+ *   (접힌 띠)도 사라졌다 — 차례가 페이지 메모리에만 있었다. 꼴 · 검사 · 버리는 때는 lib/hub-run-store.ts 머리말.
+ *  · 적는 때: 가져오기가 띠를 다시 그릴 때마다(paintQbar — 차례가 바뀌는 길은 모두 여기를 지난다) · 화면을 내릴 때 · 페이지가 내려가거나 가려질 때.
+ *    같은 값이면 다시 쓰지 않는다(HUB_RUN_TOUCH_MS 마다 적은 때만 새로 한다).
+ *  · 되살리는 때: 이 페이지에서 가져오기가 **처음** 설 때 한 번(restoreRun). 그 뒤로는 이 페이지의 메모리가 정본이다 — 메모리에서 비운 차례를
+ *    저장소의 옛 값이 되살리지 않는다.
+ *  · 도우미를 세울 수 있는 화면(데스크톱 앱 — drive 가 있다)만 적고 되살린다. 웹은 앱을 맡길 도우미가 없다(로그인 흐름은 주소가 다시 세운다).
+ *  · 전제: 한 기기에서 drive 를 가진 페이지는 하나다 — 데스크톱 앱의 워크스페이스 창은 하나(desktop/main createAppWindow)이고, 팝아웃(?solo=1)과
+ *    끼워 넣은 판(?embed=1)은 drive 가 없다(main.ts canShowHelperBrowser). drive 를 가진 창이 둘 서게 되면 두 창이 같은 값을 쓰고 지우며,
+ *    뒤에 연 창이 앞 창의 차례를 되살려 같은 도우미에게 겹쳐 맡길 수 있다 — 그때는 적은 페이지(주인)를 가리는 표시가 필요하다.
+ */
+const RUN_STORE = deviceStore('lively_v2_import_run');   // 워크스페이스별 · 이 기기의 기억(`*_KEY` 로 두지 않는다 — gitleaks 오탐)
+/** 마지막으로 적은 값(적은 때를 뺀 글) · 그때 — 같은 값을 거듭 쓰지 않는다. '-' 는 «비워 뒀다». */
+let runSaved = '';
+let runSavedAt = 0;
+/** 페이지가 내려갈 때의 창 모양 — 되살린 뒤 같은 모양으로 선다(크게 펴 둔 창은 크게 · 접어 둔 띠는 띠로). */
+let runView: HubRunView = null;
+/** 이 페이지에서 도우미를 세울 수 있는 가져오기가 선 적이 있다 — 그때부터만 적는다(가져오기를 열지 않은 페이지가 적어 둔 차례를 지우지 않게). */
+let runKeep = false;
+/** 이 페이지에서 되살리기를 해 봤다(한 번만). */
+let runTried = false;
+function saveRun(): void {
+  const snap = packHubRun(RUN, { who: hubWho(), view: runView, now: Date.now() });
+  try {
+    if (!snap) { if (runSaved !== '-') { localStorage.removeItem(RUN_STORE); runSaved = '-'; } return; }
+    const body = JSON.stringify({ ...snap, at: 0 });
+    if (body === runSaved && Date.now() - runSavedAt < HUB_RUN_TOUCH_MS) return;
+    localStorage.setItem(RUN_STORE, JSON.stringify(snap));
+    runSaved = body; runSavedAt = Date.now();
+  } catch (_) { /* 저장 차단 · 가득 참 — 이번 페이지는 메모리로 돈다 */ }
+}
+function dropSavedRun(): void {
+  runSaved = '-'; runSavedAt = 0;
+  try { localStorage.removeItem(RUN_STORE); } catch (_) { /* 저장 차단 */ }
+}
+/**
+ * 새로 실린 페이지에서 가져오기가 처음 설 때 — 적어 둔 차례를 메모리에 얹는다. 되살렸으면 그때의 창 모양, 아니면 undefined.
+ *  이 페이지에서 이미 돈 차례가 있으면(메모리) 그것이 정본이라 건드리지 않는다(데스크톱 앱에선 첫 가져오기가 늘 drive 를 가져 일어나지 않는 방어다).
+ *  되살릴 수 없는 값(남의 것 · 오래됨 · 꼴이 틀림)은 따로 지우지 않는다 — 곧이어 띠를 그릴 때 빈 차례를 적으며(saveRun) 지운다.
+ */
+function restoreRun(): HubRunView | undefined {
+  if (runTried) return undefined;
+  runTried = true;
+  if (RUN.plan.length || RUN.sessionId || RUN.talk || RUN.flow) return undefined;
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(RUN_STORE); } catch (_) { raw = null; }
+  const got = unpackHubRun(raw, { who: hubWho(), now: Date.now() });
+  if (!got) return undefined;
+  Object.assign(RUN, got.run);
+  return got.view;
+}
+//  페이지가 내려간다(앱 재시작 · 새로고침 · 창 닫기) · 가려진다 — 마지막 값을 적는다. 띠를 그린 뒤에 바뀐 것(뒤에서 끝난 이어 하기 등)까지 남긴다.
+if (typeof window !== 'undefined') {
+  const flushRun = (): void => { if (runKeep) saveRun(); };
+  window.addEventListener('pagehide', flushRun);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushRun(); });
+}
 const planOver = (): boolean => !RUN.approvalCheck && RUN.plan.length > 0 && RUN.plan.every((i) => RUN.done.has(i.key) || RUN.skipped.has(i.key));
 const planLive = (): boolean => RUN.plan.length > 0 && !planOver();
 /** 가져오는 동안 칸 상태를 다시 읽는 간격. */
@@ -549,6 +612,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 처음 온 사람이 이 화면을 처음 열 때 이미 연결돼 있던 앱 — 팀이 이어 둔 것(초대받은 사람 · 시안 «팀이 연결함»). */
   let teamKeys = new Set<string>();
 
+  //  (#6518) 페이지가 새로 실렸다(앱 업데이트 재시작 · 새로고침) — 이 페이지에서 처음 서는 가져오기가 적어 둔 차례를 되살린다. 그 뒤는 종전 길 그대로다
+  //   (아래: 사라진 세션 · 다 끝난 차례는 걷고, 남은 차례는 접힌 띠로 선다 — 페이지가 내려갈 때 창을 크게 펴 두었으면 크게).
+  let restoredView: HubRunView | undefined;
+  if (drive) { runKeep = true; restoredView = restoreRun(); }
   //  (#5999 · 2026-12-15) 사라진 세션의 차례는 걷는다 — 다만 연결이 끝나지 않았고 셸이 «떠 있나» 를 알려 줄 수 있으면(drive.alive) 걷지 않고
   //   «도우미가 쉬고 있어요» 로 남긴다(다시 열었을 때 막다른 화면 대신 [이어서 하기]). 방금 맡긴 세션은 아직 목록에 없을 수 있어 그대로 둔다(잠깐 뒤 다시 본다).
   {
@@ -568,6 +635,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //   닫힌 세션(RUN.closed)이어도 다시 세운다 — 사람이 그만두지 않은 연결이다: 대화 대신 «도우미가 쉬고 있어요» 와 [이어서 하기] 가 선다(restNow).
   else if (RUN.talk && RUN.sessionId) { sheet = 'open'; help = true; }
   else RUN.talk = false;
+  //  (#6518) 되살린 차례 — 페이지가 내려갈 때 창을 크게 펴 두었으면 크게 다시 세운다(신고 «연결 화면도 닫히고»). 접어 두었으면 띠 그대로다.
+  if (restoredView === 'open' && sheet === 'mini') sheet = 'open';
 
   /* ── 뼈대 ── */
   const ph = (title: string, chip: HTMLElement | null, right: HTMLElement | null): HTMLElement =>
@@ -2242,6 +2311,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     ].filter((x): x is HTMLElement => !!x));
   }
   function paintQbar(): void {
+    //  (#6518) 차례가 바뀌는 길은 모두 띠를 다시 그린다 — 여기서 차례와 창 모양을 이 기기에 적는다(같은 값이면 쓰지 않는다).
+    if (drive && !gone) { runView = sheet; saveRun(); }
     const on = sheet === 'mini' && runOn() && planLive();
     qbar.hidden = !on;
     if (!on) return;
@@ -3000,6 +3071,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     firstRun: () => !gone && firstRun && !!groups,
     destroy(): void {
       if (gone) return; gone = true;
+      //  (#6518) 화면을 내린다(다른 화면으로 감) — 돌아오면 차례는 접힌 띠로 선다(마운트 머리). 그 사이 페이지가 새로 실려도 같은 모양이게 적는다.
+      if (drive) { runView = sheet ? 'mini' : null; saveRun(); }
       RUN.resuming?.delete(afterResume);
       window.removeEventListener('focus', onFocus);
       offUpload(); offFiles(); offFolders?.(); window.removeEventListener('resize', placeCoach); unspotLogin();
