@@ -19,7 +19,7 @@
 //   P4 모르는 값은 claude 로 접지 않고 거절한다(빈 글자 · 대소문자 다른 값 · 숫자 · 모르는 이름 · 깨진 계획)
 //   P5 실행 기록에서 읽기 — 행 없음 · 계획 없음 → claude · 읽기 실패 → null
 //   P6 저장 단계는 다른 제공자의 판을 넣지 않고 실패로 닫는다(저장을 한 줄도 부르지 않는다)
-//   P7 수집 실행 띄우기 — ChatGPT 출시 스위치, 지원하는 실행과 앱만 허용(자리 · 폴더를 만들기 전)
+//   P7 수집 실행 띄우기 — ChatGPT 출시 스위치, 지원하는 실행과 앱만 허용(자리 · 폴더를 만들기 전) · 매니지드에서도 문을 연다(#6533)
 //   ── K 건강 칸의 키 ──
 //   K1 claude 키는 종전 키(connectorKey) 그대로        K2 chatgpt 는 «chatgpt:<앱>» · 로그인 전체는 «chatgpt:*»
 //   K3 parseHealthKey 가 둘을 되돌린다 — 앱 이름 안의 «:» 도      K4 제공자 앞머리로 시작하는 Claude 이름은 ChatGPT 줄과 겹치지 않는다
@@ -353,7 +353,10 @@ await t("P7 수집 실행은 출시 스위치와 지원하는 종류·앱을 자
     const prior = process.env.LIVELY_SESSION_ENSURE;
     process.env.LIVELY_SESSION_ENSURE = "qa-hosted-fixture";
     try {
-      await assert.rejects(startCollectRun(user, { mode: "listing", app: "gmail", provider: "chatgpt" }), (e: { status?: number; message?: string }) => e.status === 403 && /매니지드/.test(String(e.message)));
+      //  (#6533) 사양이 바뀌었다 — 종전엔 매니지드에서 403(«매니지드 직접 수집에는 …»)으로 거절했다(윤상민 2026-12-17 «매니지드에서 되게해»).
+      //   이제 실행 자리 판정에서 막지 않고 구성원 확인(가짜 저장이 모르는 members 조회)까지 간다.
+      await assert.rejects(startCollectRun(user, { mode: "listing", app: "gmail", provider: "chatgpt" }),
+        (e: { status?: number; message?: string }) => e.status !== 403 && /가짜 저장이 모르는 문장: SELECT id, kind/.test(String(e.message)));
     } finally {
       if (prior === undefined) delete process.env.LIVELY_SESSION_ENSURE;
       else process.env.LIVELY_SESSION_ENSURE = prior;
