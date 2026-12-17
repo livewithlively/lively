@@ -260,7 +260,8 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
       if (r.stalled) return { blockedNote, word: '자동 수집이 멈췄어요 — 원인을 보고 다시 켜 주세요', button: '원인 보기', bucket: 'half' };
       return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 모으는 중`, button: null, bucket: 'on' };
     case 'connected':
-      return { blockedNote, word: `${name}로 연결됨`, button: null, bucket: 'on' };
+      //  (#6539) 라이블리 앱 길도 «연결됨» 일 수 있다(모으지 않는 구글 캘린더 줄) — 받침에 맞춰 «앱으로» 라 쓴다.
+      return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 연결됨`, button: null, bucket: 'on' };
     case 'set_scope':
       return { blockedNote, word: '연결됨 · 수집 꺼짐', button: '수집 설정', bucket: 'half', collectionOff: true };
     case 'reconnect':
@@ -426,7 +427,7 @@ export function routeOrder(a: Pick<ConnectAppIn, 'routes' | 'recommended'>): { f
  *  서버가 허용 화면 주소를 주는 문이 있고(connect-hub-view DIRECT_START), 허용이 저장되면 수집도 저절로 켜진다
  *  (src/capabilities/connect-autostart.ts) — 사람은 로그인하고 [허용]만 누르면 끝난다. 깃허브는 가져오기 화면에서 «코드 저장소» 줄이라 여기 없다.
  */
-export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'outlook', 'github']);
+export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'google-drive', 'google-calendar', 'outlook', 'github']);
 
 /**
  * (#5999 · 2026-12-15 상민 «AI 커넥터로 연결하는 앱은 그 AI 로그인이 안 돼 있으면 로그인부터») 이 앱이 **AI 계정 길로 잇게 될 앱**이면 그 길이 쓰는 AI 의

@@ -12,13 +12,15 @@
 //   O1  앱 차례 — 하나만 더 → 연결됨 → 연결 전 → 준비 필요 → 못 읽음. 같은 묶음 안에서는 받은 차례 그대로
 //   O2  ★ 빈 목록 · 한 개 → 그대로
 //   H4  앱을 못 읽음(null) → 못 읽음 줄 하나 · 누를 곳 없음
-//   G1  코드 저장소 — 지원하는 곳마다 줄 하나(깃허브 → 깃랩 → 다른 Git 서버), 등록된 저장소는 주소의 호스트로 센다
+//   G1  코드 저장소 — 지원하는 곳마다 줄 하나(깃허브 → 깃랩 → 다른 Git 저장소), 등록된 저장소는 주소의 호스트로 센다
 //   G2  ★ 저장소 0개 → 세 줄 전부 연결 전 / 못 읽음 → 못 읽음 줄 하나(_git 는 열린다)
 //   G3  ★ 경계 — 호스트 판정(ssh 주소 · 회사 깃허브 · 비슷한 이름 · 경로에만 있는 이름 · 대문자 · 계정 정보 · 포트 · 빈 값)
-//   DK  등록된 한 곳이 어느 줄인가(6판) — DK1 회사 pg  DK2 mysql · IP  DK3 rds(두 드라이버 · 중국 리전)  DK4 supabase  DK5 neon  DK6 cloud sql
-//       DK7 ★ 호스트 없음 → 드라이버 줄  DK8 ★ 꼬리만 닮은 남의 도메인 → 드라이버 줄  DK9 ★ 대문자 · 끝 점 · 포트  DK10 ★ 모르는 드라이버 → 어느 줄도 아님
+//   DK  등록된 한 곳이 어느 줄인가(#6539 — 엔진 줄 없음) — DK1 회사 pg  DK2 mysql · IP → 다른 데이터베이스  DK3 rds(두 드라이버 · 중국 리전)  DK4 supabase  DK5 neon  DK6 cloud sql
+//       DK7 ★ 호스트 없음 → 다른 데이터베이스  DK8 ★ 꼬리만 닮은 남의 도메인 → 다른 데이터베이스  DK9 ★ 대문자 · 끝 점 · 포트  DK10 ★ 모르는 드라이버 → 어느 줄도 아님
 //       DK11 드라이버 대문자 · 빈칸  DK12 ★ 경계 — 꼬리와 정확히 같은 호스트
-//   DT  데이터베이스 묶음(6판) — DT1 ★ 0곳 → 줄 6개 정해진 차례 · 모두 연결 전  DT2 섞어 4곳 → 한 곳은 한 줄에만(합 4)  DT3 ★ 모르는 드라이버만
+//   DT  데이터베이스 묶음(#6539) — DT1 ★ 0곳 → 줄 5개 정해진 차례(서비스 넷 → 다른 데이터베이스) · 모두 연결 전  DT2 섞어 4곳 → 한 곳은 한 줄에만(합 4)  DT3 ★ 모르는 드라이버만
+//   GS  (#6539 · 원준 2026-12-18) 구글을 지메일 · 구글 드라이브 · 구글 캘린더 세 줄로 — GS1 AI 계정 길은 지메일에만  GS2 라이블리 앱 길은 세 줄 모두 · 자리 옮김
+//       GS3 ★ 캘린더는 모으지 않는다(모으는 중 → 연결됨)  GS4 ★ 못 읽음 · 다른 앱은 그대로  GS5 칸 — 로고 · 상세는 구글 하나 · 열쇠
 //       DT4 ★ 못 읽음 → 못 읽음 줄 하나  DT5 관리자 아님 → 묶음 없음
 //   H7  ★ 같은 모양 — 묶음이 달라도 줄은 같은 일곱 칸 · 열쇠가 겹치지 않는다
 //   C   연결된 수 — on 만 센다. 코드 저장소 + 데이터베이스가 data 한 수다
@@ -38,7 +40,7 @@
 //  K1  ★ 웹 → 앱으로 넘기는 열쇠(꼴 · 소문자 · 겹침 · 12개 · 하나씩 버림)   K2 ★ 칸의 얼굴(체크 · 고름 · 연결됨이 앞선다 · 손볼 것)   K3 연결 전 아랫줄
 //  K4  ★ 처음 설정 띠(나중에 할게요 · 홈으로 · 준비 끝 · 팀 환영 · 경계)
 //  ── 데이터베이스도 골라 맡긴다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네») ──
-//  PK3 ★ 연결 전(모름 포함) 데이터베이스 줄은 고를 수 있다 · 이미 연결된 줄 · 못 읽음 · 다른 Git 서버 줄은 아니다 · 얼굴은 체크칸
+//  PK3 ★ 연결 전(모름 포함) 데이터베이스 줄은 고를 수 있다 · 이미 연결된 줄 · 못 읽음 · 다른 Git 저장소 줄은 아니다 · 얼굴은 체크칸
 //  K5  ★ 넘기는 열쇠 — 앱 줄은 앱 키 · 데이터베이스 줄은 db-<종류>(밑줄로 시작하는 _db 는 열쇠 꼴이 아니라 앱이 버린다) · 열쇠 꼴을 지난다
 //  K6  고른 데이터베이스 줄은 차례에서 데이터베이스 칸이 된다(맡길 때의 줄 글을 들고 간다)
 //  SF  (#6015 · 2026-12-10 원준) 끝내기 전에 받아 둘 승인이 남았나 — SF1 남음 · 빈 차례 → 그 AI  SF2 ★ 남은 승인 없음(null)  SF3 ★ 세션에 맡길 길 없음
@@ -134,12 +136,12 @@ t("H4 앱을 못 읽었으면 못 읽음 줄 하나 — 누를 곳이 없다(거
   assert.equal(a.length, 1); assert.equal(a[0].tone, "err"); assert.equal(a[0].pane, ""); assert.equal(a[0].label, "외부 앱");
 });
 
-t("G1 ★ 코드 저장소 — 지원하는 곳마다 줄 하나(깃허브 → 깃랩 → 다른 Git 서버). 등록된 저장소는 주소의 호스트로 그 줄에 센다", () => {
+t("G1 ★ 코드 저장소 — 지원하는 곳마다 줄 하나(깃허브 → 깃랩 → 다른 Git 저장소). 등록된 저장소는 주소의 호스트로 그 줄에 센다", () => {
   const g = need().hubTiles(IN({ repos: REPOS }));
   assert.deepEqual(g.code, [
     { key: "code:github", kind: "data", icon: "github", label: "깃허브", pane: "_git", word: "1개 연결됨", tone: "on" },
     { key: "code:gitlab", kind: "data", icon: "gitlab", label: "깃랩", pane: "_git", word: "1개 연결됨", tone: "on" },
-    { key: "code:other", kind: "data", icon: "git", label: "다른 Git 서버", pane: "_git", word: "2개 연결됨", tone: "on" },
+    { key: "code:other", kind: "data", icon: "git", label: "다른 Git 저장소", pane: "_git", word: "2개 연결됨", tone: "on" },
   ]);
   assert.equal(g.data, undefined, "«데이터 · 코드» 한 묶음이 아직 있다");
 });
@@ -161,11 +163,11 @@ t("G3 ★ 경계 — 주소의 호스트로 가른다(경로 · 비슷한 이름
   for (const [url, host] of want) assert.equal(h(url), host, String(url));
 });
 const DB = (driver, host) => ({ driver, host });
-const DB_KEYS = ["db:postgres", "db:mysql", "db:rds", "db:supabase", "db:neon", "db:gcloud"];
+const DB_KEYS = ["db:rds", "db:supabase", "db:neon", "db:gcloud", "db:other"];
 const kind = (driver, host) => { const f = need().dbKindOf; assert.equal(typeof f, "function", "dbKindOf 가 없다 — 등록된 데이터베이스를 줄에 가르는 판정이 없다"); return f(driver, host); };
-t("DK1 · DK2 회사 서버 이름 · IP 는 드라이버 줄이다", () => {
-  assert.equal(kind("postgres", "db.internal.example.com"), "postgres");
-  assert.equal(kind("mysql", "10.0.0.5"), "mysql");
+t("DK1 · DK2 ★ 회사 서버 이름 · IP 는 «다른 데이터베이스» 줄이다 — 엔진(드라이버)은 줄이 아니다(#6539)", () => {
+  assert.equal(kind("postgres", "db.internal.example.com"), "other");
+  assert.equal(kind("mysql", "10.0.0.5"), "other");
 });
 t("DK3 Amazon RDS · Aurora 의 주소는 드라이버와 상관없이 그 줄이다 — 클러스터 · 인스턴스 · 중국 리전", () => {
   assert.equal(kind("mysql", "prod.cluster-ro-abc123.ap-northeast-2.rds.amazonaws.com"), "rds");
@@ -179,13 +181,13 @@ t("DK4 · DK5 · DK6 Supabase · Neon · Google Cloud SQL 의 주소는 그 줄�
   assert.equal(kind("postgres", "ep-cool-rain-1234.ap-southeast-1.aws.neon.tech"), "neon");
   assert.equal(kind("postgres", "abc123.asia-northeast3.sql.goog"), "gcloud");
 });
-t("DK7 ★ 호스트가 없으면(null · 빈 글 · 안 줌) 드라이버 줄이다", () => {
-  for (const h of [null, undefined, "", "   "]) { assert.equal(kind("postgres", h), "postgres", String(h)); assert.equal(kind("mysql", h), "mysql", String(h)); }
-  assert.equal(need().dbKindOf("postgres"), "postgres");
+t("DK7 ★ 호스트가 없으면(null · 빈 글 · 안 줌) «다른 데이터베이스» 줄이다", () => {
+  for (const h of [null, undefined, "", "   "]) { assert.equal(kind("postgres", h), "other", String(h)); assert.equal(kind("mysql", h), "other", String(h)); }
+  assert.equal(need().dbKindOf("postgres"), "other");
 });
-t("DK8 ★ 꼬리만 닮은 남의 도메인은 관리형 줄에 세지 않는다 — 점 경계로만 맞춘다", () => {
+t("DK8 ★ 꼬리만 닮은 남의 도메인은 관리형 줄에 세지 않는다 — 점 경계로만 맞춘다(그 곳은 «다른 데이터베이스»)", () => {
   for (const h of ["rds.amazonaws.com.evil.example", "notsupabase.co", "supabase.co.kr", "myneon.tech", "xsql.goog", "fakerds.amazonaws.com", "supabase.co.evil.example"]) {
-    assert.equal(kind("postgres", h), "postgres", h);
+    assert.equal(kind("postgres", h), "other", h);
   }
 });
 t("DK9 ★ 대문자 · 끝 점 · 포트가 붙어도 정리해서 맞춘다", () => {
@@ -199,30 +201,32 @@ t("DK10 ★ 모르는 드라이버 · 드라이버 없음은 어느 줄도 아�
   assert.equal(kind("mssql", null), null);
 });
 t("DK11 드라이버의 대문자 · 앞뒤 빈칸은 정리한다", () => {
-  assert.equal(kind("POSTGRES", "db.example.com"), "postgres");
-  assert.equal(kind(" MySQL ", null), "mysql");
+  assert.equal(kind("POSTGRES", "db.example.com"), "other");
+  assert.equal(kind(" MySQL ", null), "other");
+  assert.equal(kind(" MySQL ", "m.abc.rds.amazonaws.com"), "rds");
 });
 t("DK12 ★ 경계 — 꼬리와 정확히 같은 호스트는 그 줄이다", () => {
   assert.equal(kind("postgres", "supabase.co"), "supabase");
   assert.equal(kind("postgres", "neon.tech"), "neon");
   assert.equal(kind("mysql", "rds.amazonaws.com"), "rds");
 });
-t("DT1 ★ 등록 0곳 — 줄 6개가 정해진 차례로 서고 모두 연결 전이다", () => {
-  assert.deepEqual(need().hubTiles(IN({ dbs: [], canDb: true })).db, [
-    { key: "db:postgres", kind: "data", icon: "postgresql", label: "PostgreSQL", pane: "_db", word: "연결 전", tone: "off" },
-    { key: "db:mysql", kind: "data", icon: "mysql", label: "MySQL", pane: "_db", word: "연결 전", tone: "off" },
+t("DT1 ★ 등록 0곳 — 줄 5개가 정해진 차례로 서고(서비스 넷 → 다른 데이터베이스) 모두 연결 전이다 · 엔진 줄(PostgreSQL · MySQL)은 없다", () => {
+  const d = need().hubTiles(IN({ dbs: [], canDb: true })).db;
+  assert.deepEqual(d, [
     { key: "db:rds", kind: "data", icon: "aws", label: "Amazon RDS · Aurora", pane: "_db", word: "연결 전", tone: "off" },
     { key: "db:supabase", kind: "data", icon: "supabase", label: "Supabase", pane: "_db", word: "연결 전", tone: "off" },
     { key: "db:neon", kind: "data", icon: "neon", label: "Neon", pane: "_db", word: "연결 전", tone: "off" },
     { key: "db:gcloud", kind: "data", icon: "google-cloud", label: "Google Cloud SQL", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:other", kind: "data", icon: "database", label: "다른 데이터베이스", pane: "_db", word: "연결 전", tone: "off" },
   ]);
+  assert.ok(!d.some((x) => /PostgreSQL|MySQL/.test(x.label)), "엔진 이름이 줄로 섰다");
 });
-t("DT2 섞어 4곳 — 한 곳은 한 줄에만 센다(관리형 주소면 그 줄 · 아니면 드라이버 줄). 센 합이 등록 수와 같다", () => {
+t("DT2 섞어 4곳 — 한 곳은 한 줄에만 센다(관리형 주소면 그 줄 · 아니면 «다른 데이터베이스»). 센 합이 등록 수와 같다", () => {
   const d = need().hubTiles(IN({ canDb: true, dbs: [DB("postgres", "db.internal.example.com"), DB("postgres", "pg.abc.ap-northeast-2.rds.amazonaws.com"),
     DB("mysql", "my.cluster-abc.ap-northeast-2.rds.amazonaws.com"), DB("postgres", "db.abcd.supabase.co")] })).db;
   assert.deepEqual(d.map((x) => [x.key, x.tone, x.word]), [
-    ["db:postgres", "on", "1곳 연결됨"], ["db:mysql", "off", "연결 전"], ["db:rds", "on", "2곳 연결됨"],
-    ["db:supabase", "on", "1곳 연결됨"], ["db:neon", "off", "연결 전"], ["db:gcloud", "off", "연결 전"]]);
+    ["db:rds", "on", "2곳 연결됨"], ["db:supabase", "on", "1곳 연결됨"], ["db:neon", "off", "연결 전"], ["db:gcloud", "off", "연결 전"],
+    ["db:other", "on", "1곳 연결됨"]]);
   assert.equal(d.reduce((n, x) => n + (Number.parseInt(x.word, 10) || 0), 0), 4, "한 곳을 두 줄에 셌거나 빠뜨렸다");
 });
 t("DT3 ★ 모르는 드라이버 · 빈 행만 있으면 모두 연결 전이다 — 예외도 없다", () => {
@@ -234,12 +238,102 @@ t("DT4 · DT5 ★ 못 읽었으면 못 읽음 줄 하나 · 관리자가 아니�
   assert.deepEqual(need().hubTiles(IN({ dbs: [DB("postgres", null)], canDb: false })).db, [], "등록할 수 없는 사람에게 데이터베이스 줄이 선다");
   assert.deepEqual(need().hubTiles(IN({ dbs: null, canDb: false })).db, []);
 });
+
+//  ── GS (#6539 · 원준 2026-12-18 «구글 하나로 퉁치지 않고 쪼개자») — 구글 한 줄 → 지메일 · 구글 드라이브 · 구글 캘린더 ──
+const APPR = (state, o) => ({ kind: "app", state, ...o });
+const CLG = (state) => ({ kind: "ai", state, ai_app: "gmail" });
+const GPTG = (state) => ({ kind: "ai", provider: "chatgpt", state, ai_app: "gmail" });
+const GG = (routes, o) => ({ app: "google", label: "구글", app_ready: false, routes, recommended: 1, blocked_before: [0], ...o });
+const split = (a) => { const f = need().splitAppRows; assert.equal(typeof f, "function", "splitAppRows 가 없다 — 구글을 세 줄로 나누는 판정이 없다"); return f(a); };
+const shape = (rows) => rows.map((r) => [r.app, r.label, Array.isArray(r.routes) ? r.routes.map((x) => `${x.kind}${x.provider ? "/" + x.provider : ""}:${x.state}`) : null, r.recommended, r.blocked_before]);
+t("GS1 · GS2 ★ 매니지드의 지금 꼴 — AI 계정 길(지메일)은 지메일 줄에만 · 라이블리 앱 길은 세 줄 모두 · 권하는 길 · 막힌 길 자리를 옮긴다", () => {
+  const rows = split(GG([APPR("preparing"), CLG("connected"), GPTG("connect")]));
+  assert.deepEqual(shape(rows), [
+    ["google", "지메일", ["app:preparing", "ai:connected", "ai/chatgpt:connect"], 1, [0]],
+    ["google-drive", "구글 드라이브", ["app:preparing"], 0, []],
+    ["google-calendar", "구글 캘린더", ["app:preparing"], 0, []],
+  ]);
+  //  줄 말 — 지메일은 Claude 로 연결돼 있고, 드라이브 · 캘린더는 라이블리 앱이 준비 중이다(지메일의 연결을 빌려 «연결됨» 이라 하지 않는다).
+  assert.deepEqual(rows.map((r) => [RV.rowView(r).word, RV.rowView(r).bucket]), [
+    ["Claude 커넥터로 연결됨", "on"], ["라이블리가 준비하고 있어요", "soon"], ["라이블리가 준비하고 있어요", "soon"]]);
+});
+t("GS3 ★ 캘린더는 모으지 않는다 — 앱 길이 모으는 중 · 수집 설정 · 멈춤이어도 캘린더 줄은 «연결됨» (드라이브 · 지메일은 그대로)", () => {
+  const on = split(GG([APPR("collecting"), CLG("connect")], { app_ready: true, recommended: 0, blocked_before: [] }));
+  assert.deepEqual(shape(on), [
+    ["google", "지메일", ["app:collecting", "ai:connect"], 0, []],
+    ["google-drive", "구글 드라이브", ["app:collecting"], 0, []],
+    ["google-calendar", "구글 캘린더", ["app:connected"], 0, []],
+  ]);
+  assert.deepEqual(on.map((r) => RV.rowView(r).word), ["라이블리 앱으로 모으는 중", "라이블리 앱으로 모으는 중", "라이블리 앱으로 연결됨"]);
+  const scope = split(GG([APPR("set_scope")], { app_ready: true, recommended: 0, blocked_before: [] }));
+  assert.deepEqual(scope.map((r) => r.routes[0].state), ["set_scope", "set_scope", "connected"]);
+  assert.equal(RV.rowView(scope[1]).collectionOff, true, "드라이브의 «수집 설정» 이 사라졌다");
+  assert.equal(RV.rowView(scope[2]).collectionOff, undefined, "모으지 않는 캘린더에 «수집 설정» 이 섰다");
+  const stalled = split(GG([APPR("collecting", { stalled: true })], { app_ready: true, recommended: 0, blocked_before: [] }));
+  assert.equal(RV.rowView(stalled[1]).bucket, "half", "드라이브의 «자동 수집이 멈췄어요» 가 사라졌다");
+  assert.equal("stalled" in stalled[2].routes[0], false, "캘린더 줄에 수집 멈춤 표시가 남았다");
+  assert.equal(RV.rowView(stalled[2]).word, "라이블리 앱으로 연결됨");
+  //  나누기가 받은 줄을 고치지 않는다(같은 상태 표를 다른 곳도 읽는다).
+  const src = GG([APPR("collecting", { stalled: true })], { recommended: 0, blocked_before: [] });
+  split(src);
+  assert.deepEqual(src.routes, [{ kind: "app", state: "collecting", stalled: true }], "받은 길을 고쳤다");
+});
+t("GS4 ★ 못 읽음 · 길 없음 · 권하는 길 없음 · 막힌 길 자리가 권하는 길 뒤 — 구글이 아닌 앱은 그대로 한 줄", () => {
+  const unread = split(GG(null, { error: "boom", recommended: null, blocked_before: null }));
+  assert.deepEqual(unread.map((r) => [r.app, r.label, r.routes, r.error]), [
+    ["google", "지메일", null, "boom"], ["google-drive", "구글 드라이브", null, "boom"], ["google-calendar", "구글 캘린더", null, "boom"]]);
+  assert.deepEqual(unread.map((r) => RV.rowView(r).bucket), ["err", "err", "err"]);
+  //  앱 길이 없는 구글(Claude 지메일만) — 드라이브 · 캘린더는 이을 길이 없다고 말한다(지메일의 길을 빌리지 않는다).
+  const aiOnly = split(GG([CLG("connect")], { recommended: 0, blocked_before: [] }));
+  assert.deepEqual(shape(aiOnly).slice(1), [["google-drive", "구글 드라이브", [], null, []], ["google-calendar", "구글 캘린더", [], null, []]]);
+  assert.deepEqual(aiOnly.slice(1).map((r) => RV.rowView(r).word), ["연결할 길이 없어요", "연결할 길이 없어요"]);
+  //  권하는 길을 모르면(null) 남은 첫 길이다.
+  assert.deepEqual(split(GG([APPR("preparing"), CLG("connect")], { recommended: null, blocked_before: [] })).map((r) => r.recommended), [0, 0, 0]);
+  //  ★ 앱 길이 AI 길 뒤에 있으면 자리를 옮긴다 — 드라이브 · 캘린더의 권하는 길은 남은 길 안의 자리(0)이지 원래 자리(1)가 아니다.
+  const late = split(GG([CLG("off"), APPR("connect")], { app_ready: true, recommended: 1, blocked_before: [0] }));
+  assert.deepEqual(shape(late), [
+    ["google", "지메일", ["ai:off", "app:connect"], 1, [0]],
+    ["google-drive", "구글 드라이브", ["app:connect"], 0, []],
+    ["google-calendar", "구글 캘린더", ["app:connect"], 0, []]]);
+  for (const r of late.slice(1)) assert.ok(r.routes[r.recommended], `${r.app} — 권하는 길이 남은 길 밖을 가리킨다`);
+  //  막힌 길 자리가 권하는 길 뒤면 버린다(앞의 막힌 길만 말한다).
+  assert.deepEqual(split(GG([APPR("connect"), CLG("off")], { recommended: 0, blocked_before: [1] })).map((r) => r.blocked_before), [[], [], []]);
+  const slack = { app: "slack", label: "슬랙", app_ready: true, routes: [APPR("collecting")], recommended: 0, blocked_before: [] };
+  const s = split(slack);
+  assert.equal(s.length, 1); assert.equal(s[0], slack, "구글이 아닌 앱 줄을 바꿨다");
+});
+t("GS5 ★ 칸 — 열쇠 · 로고 · 상세(구글 하나) · 이름 · 차례(지메일 → 드라이브 → 캘린더) · 바로 연결은 줄마다 그 서비스만", () => {
+  const v = need();
+  const rows = split(GG([APPR("connect")], { app_ready: true, recommended: 0, blocked_before: [] }));
+  const g = v.hubTiles(IN({ apps: [{ app: "slack", label: "슬랙", bucket: "off", word: "연결 전" }, ...rows.map((r) => v.hubAppIn(r, true))] }));
+  const gg = g.apps.filter((x) => x.pane === "google");
+  assert.deepEqual(gg.map((x) => [x.key, x.icon, x.label, x.pane, x.tone]), [
+    ["app:google", "google-gmail", "지메일", "google", "off"],
+    ["app:google-drive", "google-drive", "구글 드라이브", "google", "off"],
+    ["app:google-calendar", "google-calendar", "구글 캘린더", "google", "off"]]);
+  assert.equal(v.hubPane("google", g), "google", "구글 상세가 열리지 않는다");
+  //  고른 줄 → 차례 칸 → 바로 연결 문: 줄마다 그 서비스의 범위만 요청한다(다른 서비스를 몰래 요청하지 않는다).
+  const doors = gg.map((x) => { const plan = v.runPlan(null, [x]); assert.equal(plan.length, 1, x.key); return v.directStartOf(plan[0])?.body?.services ?? null; });
+  assert.deepEqual(doors, [["gmail"], ["drive"], ["calendar"]]);
+  //  구글이 아닌 앱 줄의 로고 · 상세는 종전대로 앱 키다.
+  const sl = g.apps.find((x) => x.key === "app:slack");
+  assert.deepEqual([sl.icon, sl.pane], ["slack", "slack"]);
+  //  ★ 칸의 아랫줄 — 줄마다 그 서비스에서 가져오는 것(세 줄이 «드라이브 · 지메일 · 캘린더» 를 똑같이 말하지 않는다).
+  const sub = (x, tone) => v.tileFace({ ...x, tone, word: "x" }, { run: null, picked: false }).sub;
+  assert.deepEqual(gg.map((x) => sub(x, "on")), ["메일", "파일 · 문서 · 시트", "일정"]);
+  assert.ok(!gg.some((x) => sub(x, "on").includes("·") && sub(x, "on").includes("지메일")), "구글 줄이 묶음 시절의 아랫줄을 말한다");
+});
+t("C1 ★ 줄 말 «연결됨» 의 조사 — 라이블리 앱(받침) «앱으로» · Claude 커넥터 «커넥터로»", () => {
+  const w = (r) => RV.rowView({ app: "x", label: "x", app_ready: true, routes: [r], recommended: 0, blocked_before: [] }).word;
+  assert.equal(w(APPR("connected")), "라이블리 앱으로 연결됨");
+  assert.equal(w({ kind: "ai", state: "connected", ai_app: "x" }), "Claude 커넥터로 연결됨");
+});
 t("H7 ★ 같은 모양 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스의 줄이 전부 같은 일곱 칸이고 열쇠가 겹치지 않는다", () => {
   const g = need().hubTiles(IN({ ai: AI, apps: APPS, repos: REPOS, dbs: [DB("mysql", null)], canDb: true }));
   assert.deepEqual(Object.keys(g).sort(), ["ai", "apps", "code", "db"]);
   const all = [...g.ai, ...g.apps, ...g.code, ...g.db];
-  //  깃허브는 코드 저장소 묶음에만 선다(CA) — 외부 앱은 6줄.
-  assert.equal(all.length, 3 + 6 + 3 + 6);
+  //  깃허브는 코드 저장소 묶음에만 선다(CA) — 외부 앱은 6줄. 데이터베이스는 5줄(#6539 — 서비스 넷 + 다른 데이터베이스).
+  assert.equal(all.length, 3 + 6 + 3 + 5);
   //  앱 줄만 «연결이 끝났나»(linked) 칸을 더 갖는다.
   for (const x of all) assert.deepEqual(Object.keys(x).sort(), ["icon", "key", "kind", "label", "pane", "tone", "word", ...(x.kind === "app" ? ["linked"] : [])].sort(), x.key);
   assert.equal(new Set(all.map((x) => x.key)).size, all.length, "줄의 열쇠가 겹친다");
@@ -300,18 +394,27 @@ t("W5 처음 설정의 데이터 줄은 종전대로 상세다 — 그 화면의
   assert.equal(need().connectWay({ kind: "ai" }, { aiOn: 1, canDrive: true }), "detail");
 });
 t("W6 데이터 줄을 맡기는 말 — 스킬 이름과 그 줄의 이름을 싣는다 · 이름이 없어도 스킬은 부른다", () => {
-  const db = need().connectSayData("db", "Supabase"), git = need().connectSayData("git", "다른 Git 서버");
+  const db = need().connectSayData("db", "Supabase"), git = need().connectSayData("git", "다른 Git 저장소");
   assert.ok(db.includes("liv-connect-db") && db.includes("Supabase"), db);
-  assert.ok(git.includes("liv-connect-git") && git.includes("다른 Git 서버"), git);
+  assert.ok(git.includes("liv-connect-git") && git.includes("다른 Git 저장소"), git);
   assert.ok(need().connectSayData("db", "").includes("liv-connect-db"));
   assert.ok(!db.includes("liv-connect-git") && !git.includes("liv-connect-db"));
   for (const x of [db, git]) assert.ok(x.includes("브라우저"), "브라우저로 대신 한다는 말이 빠졌다");
+  //  ★ (#6539) 이름이 이미 묶음 말로 끝나는 «다른 …» 줄은 묶음 말을 겹쳐 붙이지 않는다.
+  const head = (s) => s.slice(0, s.indexOf(".") + 1);
+  assert.equal(head(need().connectSayData("db", "다른 데이터베이스")), "라이블리 liv-connect-db 스킬로 다른 데이터베이스를 연결해 줘.");
+  assert.equal(head(git), "라이블리 liv-connect-git 스킬로 다른 Git 저장소를 연결해 줘.");
+  //  서비스 이름 줄은 종전 그대로.
+  assert.equal(head(db), "라이블리 liv-connect-db 스킬로 Supabase 데이터베이스를 연결해 줘.");
+  assert.equal(head(need().connectSayData("git", "깃랩")), "라이블리 liv-connect-git 스킬로 깃랩의 코드 저장소를 연결해 줘.");
+  assert.equal(head(need().connectSayData("db", "")), "라이블리 liv-connect-db 스킬로 데이터베이스를 연결해 줘.");
 });
 t("W7 ★ 데이터 줄의 차례 칸 — 묶음(db · git)과 맡길 때의 글을 싣고, 말도 그 묶음의 스킬로 간다", () => {
   const g = need().hubTiles(IN({ apps: [], repos: [], canDb: true, dbs: [{ driver: "postgres", host: "db.abc.supabase.co" }] }));
-  const supa = g.db.find((x) => x.key === "db:supabase"), pg = g.db.find((x) => x.key === "db:postgres"), other = g.code.find((x) => x.key === "code:other");
-  const plan = need().runPlan(null, [supa, pg, other]);
-  assert.deepEqual(plan.map((x) => [x.key, x.kind, x.from]), [["db:supabase", "db", "1곳 연결됨"], ["db:postgres", "db", "연결 전"], ["code:other", "git", "연결 전"]]);
+  const supa = g.db.find((x) => x.key === "db:supabase"), odb = g.db.find((x) => x.key === "db:other"), other = g.code.find((x) => x.key === "code:other");
+  const plan = need().runPlan(null, [supa, odb, other]);
+  assert.deepEqual(plan.map((x) => [x.key, x.kind, x.from]), [["db:supabase", "db", "1곳 연결됨"], ["db:other", "db", "연결 전"], ["code:other", "git", "연결 전"]]);
+  assert.ok(need().planSay(plan[1]).includes("다른 데이터베이스"), "«다른 데이터베이스» 를 맡기는 말에 그 줄 이름이 없다");
   assert.ok(need().planSay(plan[0]).includes("liv-connect-db"));
   assert.ok(need().planSay(plan[2]).includes("liv-connect-git"));
   //  앱 줄은 종전 그대로(from 없음).
@@ -346,7 +449,7 @@ t("W11 줄을 모르고 맡길 때(묶음 이름)는 이름 없는 말이다 · 
 });
 t("W9 데이터 칸도 목록에 «연결 중» 얼굴이 선다(아직 연결 전인 줄) — 승인 칸은 줄이 없다", () => {
   const steps = [{ item: { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" }, state: "done" }, { item: { key: "db:neon", kind: "db", label: "Neon", icon: "neon", from: "연결 전" }, state: "doing" },
-    { item: { key: "code:other", kind: "git", label: "다른 Git 서버", icon: "git", from: "연결 전" }, state: "wait" }];
+    { item: { key: "code:other", kind: "git", label: "다른 Git 저장소", icon: "git", from: "연결 전" }, state: "wait" }];
   assert.deepEqual(need().planFaces(steps, [{ key: "db:neon", tone: "off" }, { key: "code:other", tone: "off" }]), { "db:neon": "doing", "code:other": "next" });
 });
 t("W5 ★ AI 수를 모르면(NaN · 음수 · undefined) 연결된 것이 없다고 본다", () => {
@@ -488,14 +591,14 @@ t("LK5 linked 를 안 주면 연결됨 묶음(on)인지로 본다", () => {
 
 const GH = (bucket, word, linked) => ({ app: "github", label: "깃허브", bucket, word, ...(linked == null ? {} : { linked }) });
 const GL = (bucket, word, linked) => ({ app: "gitlab", label: "깃랩", bucket, word, ...(linked == null ? {} : { linked }) });
-t("CA1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 앱 상태가 있으면 그 줄이 앱 줄(세션에 맡긴다 · 상세는 그 앱), 다른 Git 서버는 처음 설정에서 등록 줄 그대로", () => {
+t("CA1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 앱 상태가 있으면 그 줄이 앱 줄(세션에 맡긴다 · 상세는 그 앱), 다른 Git 저장소는 처음 설정에서 등록 줄 그대로", () => {
   const g = need().hubTiles(IN({ apps: [APPS[0], GH("off", "아직 연결 전", false), GL("off", "아직 연결 전 — 개인 토큰으로 연결해요", false)], repos: [] }));
   assert.deepEqual(g.apps.map((x) => x.key), ["app:slack"], "★ 외부 앱 묶음에 깃허브 · 깃랩이 또 선다");
   assert.deepEqual(g.code.map((x) => [x.key, x.kind, x.pane, x.tone, x.linked]), [
     ["code:github", "app", "github", "off", false], ["code:gitlab", "app", "gitlab", "off", false], ["code:other", "data", "_git", "off", undefined]]);
   assert.equal(need().connectWay(g.code[0], { aiOn: 1, canDrive: true }), "session", "깃허브 줄을 세션에 못 맡긴다");
-  assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true }), "session", "(#5999) 다른 Git 서버도 평상시에는 세션에 맡긴다");
-  assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true, onboarding: true }), "detail", "처음 설정의 다른 Git 서버는 등록 줄 그대로");
+  assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true }), "session", "(#5999) 다른 Git 저장소도 평상시에는 세션에 맡긴다");
+  assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true, onboarding: true }), "detail", "처음 설정의 다른 Git 저장소는 등록 줄 그대로");
   assert.equal(need().pickable(g.code[0]), true); assert.equal(need().pickable(g.code[2]), false);
 });
 t("CA2 깃허브 줄 — 등록된 저장소가 있어도 개인 연결 상태를 유지함 · 앱만 연결돼도 연결됨", () => {
@@ -545,7 +648,7 @@ t("PK2 ★ 고를 수 없다 — 연결됨 · 연결 끝난 확인 필요 · 준
 });
 
 const DBT = (id, o) => ({ key: "db:" + id, kind: "data", icon: id, label: id, word: "연결 전", tone: "off", pane: "_db", ...o });
-t("PK3 ★ 연결 전 데이터베이스 줄은 고를 수 있다 — 연결됨 · 못 읽음 · 다른 Git 서버 줄은 아니다 · 얼굴은 체크칸", () => {
+t("PK3 ★ 연결 전 데이터베이스 줄은 고를 수 있다 — 연결됨 · 못 읽음 · 다른 Git 저장소 줄은 아니다 · 얼굴은 체크칸", () => {
   assert.deepEqual([DBT("mysql"), DBT("neon", { tone: "unknown" })].map((x) => need().pickable(x)), [true, true]);
   assert.deepEqual([DBT("postgres", { tone: "on", word: "1곳 연결됨" }), DBT("_", { tone: "err", word: "상태를 불러오지 못했어요" }), tile({ kind: "data", tone: "off", pane: "_git" })].map((x) => need().pickable(x)), [false, false, false]);
   assert.deepEqual(need().tileFace(DBT("mysql"), { run: null, picked: false }), { state: "pick", mark: "check", sub: "연결 전", act: "" });
@@ -553,13 +656,19 @@ t("PK3 ★ 연결 전 데이터베이스 줄은 고를 수 있다 — 연결됨 
   assert.equal(need().tileFace(DBT("postgres", { tone: "on", word: "1곳 연결됨" }), { run: null, picked: false }).mark, "ok");
 });
 t("K5 ★ 넘기는 열쇠 — 앱 줄은 앱 키 · 데이터베이스 줄은 db-<종류> · 둘 다 열쇠 꼴을 지난다", () => {
-  const toks = [tile({ pane: "slack" }), tile({ key: "code:github", pane: "github" }), DBT("mysql"), DBT("gcloud")].map((x) => need().takeToken(x));
-  assert.deepEqual(toks, ["slack", "github", "db-mysql", "db-gcloud"]);
+  const toks = [tile({ key: "app:slack", pane: "slack" }), tile({ key: "code:github", pane: "github" }), DBT("neon"), DBT("gcloud"), DBT("other")].map((x) => need().takeToken(x));
+  assert.deepEqual(toks, ["slack", "github", "db-neon", "db-gcloud", "db-other"]);
   assert.deepEqual(need().takeKeys(toks.join(",")), toks, "넘기는 열쇠가 열쇠 꼴에서 버려진다");
+  //  ★ (#6539) 구글 세 줄은 상세(pane)가 하나지만 넘기는 열쇠는 줄마다 다르다 — 드라이브를 골라 넘겼는데 앱에서 세 줄이 다 골리면 안 된다.
+  const v = need(), rows = split(GG([APPR("connect")], { app_ready: true, recommended: 0, blocked_before: [] }));
+  const gt = v.hubTiles(IN({ apps: rows.map((r) => v.hubAppIn(r, true)) })).apps;
+  const gtok = gt.map((x) => v.takeToken(x));
+  assert.deepEqual(gtok, ["google", "google-drive", "google-calendar"]);
+  assert.deepEqual(v.takeKeys(gtok.join(",")), gtok, "구글 줄의 넘기는 열쇠가 열쇠 꼴에서 버려진다");
   assert.deepEqual(need().takeKeys("_db"), [], "옛 꼴(_db)은 열쇠가 아니다");
 });
 t("K6 고른 데이터베이스 줄은 차례의 데이터베이스 칸이 된다", () => {
-  assert.deepEqual(need().runPlan(null, [DBT("mysql", { label: "MySQL" })]), [{ key: "db:mysql", kind: "db", label: "MySQL", icon: "mysql", from: "연결 전" }]);
+  assert.deepEqual(need().runPlan(null, [DBT("other", { label: "다른 데이터베이스", icon: "database" })]), [{ key: "db:other", kind: "db", label: "다른 데이터베이스", icon: "database", from: "연결 전" }]);
 });
 
 const AIT = (icon, label, tone) => ({ key: "ai:" + icon, kind: "ai", icon, label, word: "", tone, pane: "_ai" });
@@ -723,8 +832,8 @@ t("DR1 ★ 바로 연결 칸이 차례 맨 앞 — 고른 순서는 묶음 안�
   assert.deepEqual(need().runPlan(null, [T("app:slack", { direct: true }), T("app:slack", { direct: true })]).length, 1, "같은 칸을 두 번 올렸다");
   //  데이터 칸(코드 저장소 · 데이터베이스)은 direct 표시가 있어도 AI 가 맡는다
   const g = need().hubTiles(IN({ apps: [], repos: [], canDb: true, dbs: [] }));
-  const pg = g.db.find((x) => x.key === "db:postgres");
-  assert.equal(need().runPlan(null, [{ ...pg, direct: true }])[0].way, undefined, "데이터 칸을 바로 연결로 올렸다");
+  const odb = g.db.find((x) => x.key === "db:other");
+  assert.equal(need().runPlan(null, [{ ...odb, direct: true }])[0].way, undefined, "데이터 칸을 바로 연결로 올렸다");
   assert.deepEqual([need().planNeedsAi(plan), need().planNeedsAi([{ way: "direct" }]), need().planNeedsAi([])], [true, false, false]);
   assert.equal(need().planNeedsAi([{ way: "direct" }, { kind: "login" }, { kind: "seat" }]), false, "(#5999) 로그인 · 승인은 사람이 하는 칸이다");
 });
@@ -735,11 +844,20 @@ t("DR2 ★ 타일 — 앱 줄에만 «바로 연결» 표시가 실린다(없으
 t("DR3 ★ 허용 화면 주소를 받는 문 — 다섯 앱 · 바로 연결 칸만 · 모르는 앱 · 프로토타입 열쇠는 null", () => {
   const f = need().directStartOf;
   assert.deepEqual(f({ key: "app:slack", way: "direct" }), { app: "slack", path: "/api/ui/me/oauth/connect", body: { server: "slack" } });
-  assert.deepEqual(f({ key: "app:google", way: "direct" }), { app: "google", path: "/api/ui/org/google/collect/connect", body: { services: ["drive"] } }, "★ 구글이 드라이브 밖의 권한(지메일)까지 요청한다");
+  //  (#6539) 구글은 세 줄이다 — 줄마다 그 서비스의 범위만 요청한다(지메일 줄이 드라이브를, 드라이브 줄이 지메일을 요청하지 않는다).
+  const G = "/api/ui/org/google/collect/connect";
+  assert.deepEqual(f({ key: "app:google", way: "direct" }), { app: "google", path: G, body: { services: ["gmail"] } }, "★ 지메일 줄이 지메일 밖의 권한까지 요청한다");
+  assert.deepEqual(f({ key: "app:google-drive", way: "direct" }), { app: "google-drive", path: G, body: { services: ["drive"] } }, "★ 드라이브 줄이 드라이브 밖의 권한까지 요청한다");
+  assert.deepEqual(f({ key: "app:google-calendar", way: "direct" }), { app: "google-calendar", path: G, body: { services: ["calendar"] } }, "★ 캘린더 줄이 캘린더 밖의 권한까지 요청한다");
+  //  허용 화면 주소는 세 줄 모두 구글의 승인 주소만 받는다.
+  for (const a of ["google", "google-drive", "google-calendar"]) {
+    assert.equal(need().browserAuthorization(a, "https://accounts.google.com/o/oauth2/v2/auth?state=s1"), true, a);
+    assert.equal(need().browserAuthorization(a, "https://slack.com/oauth/v2/authorize?state=s1"), false, a + " — 남의 승인 주소를 받는다");
+  }
   assert.deepEqual(["notion", "linear", "outlook"].map((a) => f({ key: "app:" + a, way: "direct" }).path), ["/api/ui/org/notion/collect/connect", "/api/ui/org/linear/collect/connect", "/api/ui/org/outlook/connect"]);
   assert.equal(f({ key: "app:slack" }), null, "★ 바로 연결 칸이 아닌데 문을 준다(AI 칸이 허용 화면을 연다)");
-  for (const k of ["app:figma", "app:constructor", "app:__proto__", "app:toString", "db:postgres", "seat:claude", "slack"]) assert.equal(f({ key: k, way: "direct" }), null, `모르는 칸에 문을 준다: ${k}`);
-  assert.deepEqual(Object.keys(need().DIRECT_START).sort(), ["google", "linear", "notion", "outlook", "slack"]);
+  for (const k of ["app:figma", "app:constructor", "app:__proto__", "app:toString", "app:google-docs", "db:postgres", "db:other", "seat:claude", "slack"]) assert.equal(f({ key: k, way: "direct" }), null, `모르는 칸에 문을 준다: ${k}`);
+  assert.deepEqual(Object.keys(need().DIRECT_START).sort(), ["google", "google-calendar", "google-drive", "linear", "notion", "outlook", "slack"]);
 });
 t("DR4 ★ 문의 답 풀이 — https 주소만 연다 · 이미 연결됨 · 그 밖은 null", () => {
   const f = need().directAnswer;
@@ -1354,7 +1472,7 @@ t("SE2 로그인 · 승인 칸은 그 일을 붙인다 / 차례에 없는 칸 �
   const { planStepInfo, planStepName } = need();
   const plan = [PI("seat:claude", "seat", "Claude"), PI("login:codex", "login", "ChatGPT"), PI("app:notion", "app", "노션")];
   assert.deepEqual(planStepInfo(plan, plan[0], () => false), { label: "Claude 자료 정리 승인", left: ["ChatGPT 로그인", "노션"] });
-  assert.equal(planStepName(PI("git:x", "git", "다른 Git 서버")), "다른 Git 서버");
+  assert.equal(planStepName(PI("git:x", "git", "다른 Git 저장소")), "다른 Git 저장소");
   assert.deepEqual(planStepInfo(plan, PI("app:x", "app", "X"), () => false), { label: "X", left: [] });
 });
 const END = (o = {}) => ({ outcome: "skipped", label: "PostgreSQL", at: 1000, ...o });
