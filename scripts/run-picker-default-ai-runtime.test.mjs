@@ -46,12 +46,14 @@ async function PAGE_MAIN() {
   //  서버 — 장면마다 갈아 끼운다. acct.linked = 연결한 AI · mode: ok | 500 | never · delay = 답이 늦는 시간.
   let nodes = [];
   let nodeRefreshFails = false;
+  let nodeHits = 0;   // 노드 축만 다시 읽은 요청 수(?only=nodes)
   let acct = { mode: "ok", linked: [], delay: 0 };
   let hits = 0;   // 연결 상태 요청 수(배선 — 이게 0 이면 화면이 서버에 묻지 않은 것이다)
   const J = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
   window.fetch = async (url) => {
     const u = new URL(url, location.href);
     if (u.pathname.endsWith("/api/ui/terminal/config")) {
+      if (u.searchParams.get("only") === "nodes") nodeHits++;
       if (nodeRefreshFails && u.searchParams.get("only") === "nodes") return new Response("{}", { status: 500, headers: { "content-type": "application/json" } });
       return J({ harnesses: [CLAUDE, CODEX], nodes, members: [] });
     }
@@ -66,6 +68,11 @@ async function PAGE_MAIN() {
     return J({});
   };
   window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  //  IntersectionObserver — 이 헤드리스(가상 시간)에선 그리기 단계가 돌지 않아 알림이 오지 않는다(실측 #6324). 그래서 가짜로 둔다 —
+  //   칸을 숨기거나 다시 보이게 할 때 시험이 브라우저 대신 알림을 낸다(ioNotify). 실제 브라우저는 display:none ↔ 보임 에서 이 알림을 낸다.
+  const IOS = new Set();
+  window.IntersectionObserver = class { constructor(cb) { this.cb = cb; this.els = []; IOS.add(this); } observe(e) { this.els.push(e); } unobserve() {} disconnect() { IOS.delete(this); } };
+  const ioNotify = () => { for (const io of [...IOS]) if (io.els.length) io.cb(io.els.map((e) => ({ target: e })), io); };
 
   const PREF = "lively_term_create_prefs";
   const reset = (prefs) => {
@@ -109,6 +116,7 @@ async function PAGE_MAIN() {
     const host = document.createElement("div"); host.id = "host"; document.body.append(host);
     const p = RP.createRunPicker({ remember: !!(o && o.remember) });
     host.append(p.el);
+    ioNotify();   // 붙은 칸에 상자가 생긴다 — 브라우저는 이때 관찰자에 알린다
     const prov = host.querySelector(".v2-run-prov");
     const see = () => ({ v: prov.value, locked: prov.disabled, opts: [...prov.options].map((x) => x.value) });
     const settle = async () => { for (let i = 0; i < 300 && prov.disabled; i++) await sleep(20); return see(); };
@@ -171,6 +179,72 @@ async function PAGE_MAIN() {
       nodes = nodes.map(n => ({ ...n, mine: false }));
       R.C8 = await send(m, "cancel"); }
     location.hash = "";
+    //  ── V. 다시 보일 때(#6324) — 가져오기에서 로그인하고 돌아오면 칸에 손대지 않아도 «(로그인 필요)» 가 걷힌다 ──
+    const optText = (m, v) => ([...m.p.el.querySelectorAll(".v2-run-node option")].find((o) => o.value === v) || {}).textContent || "";
+    const host = () => document.getElementById("host");
+    /** 셸 탭 전환 — 칸이 든 자리를 숨기고 보인다(브라우저가 관찰자에 알리는 것을 ioNotify 가 대신한다). */
+    const showHost = async (on) => { host().hidden = !on; ioNotify(); await sleep(on ? 300 : 100); };
+    let tabHidden = false;
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (tabHidden ? "hidden" : "visible") });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => tabHidden });
+    const browserTab = async (on) => { tabHidden = !on; document.dispatchEvent(new Event("visibilitychange")); await sleep(on ? 300 : 100); };
+    //  V1 로그인 전인 공유 PC 를 고름 → 셸 탭이 가져오기로 바뀜(칸이 숨는다) → 그 PC 에 로그인 → [하던 화면으로](칸이 다시 보인다)
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: ["claude"] }; nodes = [{ ...pc("mac", ["claude"], { claude: false }), shared: true }];
+    m = mount(fresh());
+    { await m.settle(); await sleep(60); await m.choose(".v2-run-node", "mac");
+      const before = optText(m, "mac");
+      await showHost(false);
+      nodes = [{ ...pc("mac", ["claude"], { claude: true }), shared: true }];
+      await sleep(5200);   // 로그인은 칸이 들고 있는 5초 기억보다 오래 걸린다
+      const away = optText(m, "mac");
+      await showHost(true);
+      R.V1 = { before, away, after: optText(m, "mac") }; }
+    //  V2 중앙을 고름 · 중앙에 Claude 로그인 없음 → 셸 탭에서 중앙 로그인 → 돌아옴 → «중앙 컴퓨터» (기억 30초를 건너뛰고 읽는다)
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: [] }; nodes = [pc("mac", ["claude"], { claude: false })];
+    m = mount(fresh());
+    { await m.settle(); await sleep(60); await m.choose(".v2-run-node", "central");
+      const before = optText(m, "central");
+      await showHost(false);
+      acct = { mode: "ok", linked: ["claude"] };
+      await sleep(5200);
+      const away = optText(m, "central");
+      await showHost(true);
+      R.V2 = { before, away, after: optText(m, "central") }; }
+    //  V3 브라우저 탭을 떠나 그 PC 에서 직접 로그인하고 돌아옴(visibilitychange)
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: ["claude"] }; nodes = [{ ...pc("mac", ["claude"], { claude: false }), shared: true }];
+    m = mount(fresh());
+    { await m.settle(); await sleep(60); await m.choose(".v2-run-node", "mac");
+      const before = optText(m, "mac");
+      await browserTab(false);
+      nodes = [{ ...pc("mac", ["claude"], { claude: true }), shared: true }];
+      await sleep(5200);
+      const away = optText(m, "mac");
+      await browserTab(true);
+      R.V3 = { before, away, after: optText(m, "mac") }; }
+    //  V4 탭을 잦게 오가도 노드 요청은 5초에 한 번 이하 · 중앙 로그인이 필요 없으면 연결 상태를 다시 묻지 않는다
+    { await sleep(5200); const n0 = nodeHits, a0 = hits;
+      for (let i = 0; i < 4; i++) { await showHost(false); await showHost(true); }
+      R.V4 = { nodes: nodeHits - n0, accounts: hits - a0 }; }
+    //  V6 프로젝트 칸 — 세션을 보는 동안 칸을 떼어 두었다가 새 세션 자리로 돌아오면 다시 붙인다(panes-parts mountStage).
+    //   그 뒤에도 가져오기 탭을 오가면 다시 잰다(떼어 냈다고 지켜보기를 놓으면 여기서 멈춘다).
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: ["claude"] }; nodes = [{ ...pc("mac", ["claude"], { claude: false }), shared: true }];
+    m = mount(fresh());
+    { await m.settle(); await sleep(60); await m.choose(".v2-run-node", "mac");
+      const root = m.p.el, parent = root.parentNode;
+      root.remove(); ioNotify(); await sleep(100);
+      parent.append(root); ioNotify(); await sleep(300);
+      const before = optText(m, "mac");
+      await showHost(false);
+      nodes = [{ ...pc("mac", ["claude"], { claude: true }), shared: true }];
+      await sleep(5200);
+      await showHost(true);
+      R.V6 = { before, after: optText(m, "mac") }; }
+    //  V5 destroy() 한 칸은 다시 보임에 답하지 않는다 — 문서 듣개가 화면보다 오래 살지 않는다(두 번 불러도 된다)
+    { await sleep(5200); m.p.destroy(); m.p.destroy();
+      const n0 = nodeHits;
+      await browserTab(false); await browserTab(true); await showHost(false); await showHost(true);
+      R.V5 = { nodes: nodeHits - n0 }; }
+    delete document.visibilityState; delete document.hidden;
     nodes = [];
     // P4
     reset(); acct = { mode: "500" };
@@ -292,6 +366,18 @@ check(!!R.C6 && R.C6.out === null && /mac.*Claude.*로그인/.test(R.C6.dialog?.
 check(!!R.C7 && R.C7.out?.node === "mac" && R.C7.dialog === null && R.C7.opened.length === 0,
   "C7 기기 상태 조회가 실패하면 이전 로그아웃 상태만으로 전송을 막지 않는다", R.C7);
 check(!!R.C8 && !R.C8.dialog && R.C8.opened.length === 0, "C8 다른 사람의 공유 기기는 내 로그인 대상으로 열지 않는다", R.C8);
+//  (#6324) 다시 보일 때 — 종전엔 칸에 손이 닿거나 [시키기] 를 눌러야 다시 읽어 «(로그인 필요)» 가 남았다.
+check(!!R.V1 && /mac \(공유\) \(로그인 필요\)$/.test(R.V1.before) && R.V1.away === R.V1.before && /mac \(공유\)$/.test(R.V1.after),
+  "V1 가져오기 탭에서 그 PC 에 로그인하고 [하던 화면으로] → 칸에 손대지 않아도 «(로그인 필요)» 가 걷힌다", R.V1);
+check(!!R.V2 && R.V2.before === "중앙 컴퓨터 (로그인 필요)" && R.V2.away === R.V2.before && R.V2.after === "중앙 컴퓨터",
+  "V2 가져오기 탭에서 중앙 로그인하고 돌아옴 → «중앙 컴퓨터» (30초 기억을 건너뛰고 읽는다)", R.V2);
+check(!!R.V3 && /mac \(공유\) \(로그인 필요\)$/.test(R.V3.before) && R.V3.away === R.V3.before && /mac \(공유\)$/.test(R.V3.after),
+  "V3 브라우저 탭을 떠나 그 PC 에서 로그인하고 돌아옴 → «(로그인 필요)» 가 걷힌다", R.V3);
+check(!!R.V4 && R.V4.nodes <= 1 && R.V4.accounts === 0,
+  "V4 탭을 잦게 오가도 노드 요청은 5초에 한 번 이하 · 중앙 로그인이 필요 없으면 연결 상태를 다시 묻지 않는다", R.V4);
+check(!!R.V5 && R.V5.nodes === 0, "V5 destroy() 한 칸은 다시 보임에 노드를 읽지 않는다(두 번 불러도 된다)", R.V5);
+check(!!R.V6 && /mac \(공유\) \(로그인 필요\)$/.test(R.V6.before) && /mac \(공유\)$/.test(R.V6.after),
+  "V6 프로젝트 칸에서 떼었다 다시 붙인 칸도 가져오기 탭을 오간 뒤 «(로그인 필요)» 가 걷힌다", R.V6);
 check(!!R.P4 && R.P4.shown === "claude" && R.P4.locked === false && R.P4.sent === "claude" && R.P4.hits >= 1, "P4 연결 상태 요청이 500 → claude · 칸이 열려 있다", R.P4);
 check(!!R.P5 && R.P5.before.locked === true && R.P5.before.v === "" && R.P5.midDone === false && R.P5.sent === "codex" && R.P5.after === "codex",
   "P5 답이 늦음 → 답 전에는 값이 서지 않고 잠김 · 그때 누른 [시키기] 는 답을 기다려 codex", R.P5);
