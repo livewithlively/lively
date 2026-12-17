@@ -48,6 +48,25 @@ await t("H2 요청/응답은 id 로 짝지어진다 — 순서가 뒤바뀌어 �
   assert.equal((await b).threadId, "T-B");
 });
 
+await t("Read the active ChatGPT account without refreshing credentials or starting a thread", async () => {
+  const tr = fake();
+  const c = new CodexAppServer({ transport: tr });
+  const reading = c.readAccount();
+  assert.deepEqual(tr.sent.map(x => [x.method, x.params]), [["account/read", { refreshToken: false }]]);
+  const account = { type: "chatgpt", email: "pc@example.test" };
+  reply(tr, tr.sent[0].id, { account });
+  assert.deepEqual(await reading, { account });
+});
+
+await t("Read the configured account storage alongside other Codex settings", async () => {
+  const tr = fake();
+  const c = new CodexAppServer({ transport: tr });
+  const reading = c.accountStorage();
+  assert.deepEqual(tr.sent.map(x => [x.method, x.params]), [["config/read", { includeLayers: false }]]);
+  reply(tr, tr.sent[0].id, { config: { check_for_update_on_startup: false, cli_auth_credentials_store: "file", projects: {} } });
+  assert.equal(await reading, "file");
+});
+
 await t("H3 서버가 error 로 답하면 그 요청만 거부된다 — active writer 충돌이 이 경로다", async () => {
   const tr = fake();
   const c = new CodexAppServer({ transport: tr });

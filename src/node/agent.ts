@@ -9,6 +9,7 @@ import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기
 import { codexUpdater } from "./codex-release.js";
 import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
+import { pcAccountIdentity } from "./ai-account-identity.js";
 import WebSocket from "ws";
 import os from "node:os";
 import path from "node:path";
@@ -43,7 +44,7 @@ import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models
 import { sampleResources, detectDocker, detectHarnesses, detectLogins, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
-import { freezeExecTopology, tmuxNeedsTenantSlug } from "../exec-topology.js";   // #2599 T2 — 부팅 때 한 번 확정
+import { freezeExecTopology, nodeChildEnv, tmuxNeedsTenantSlug } from "../exec-topology.js";   // #2599 T2 — 부팅 때 한 번 확정
 import { installTenantSlugResolver, tenantSlugIsWellFormed, TENANT_SLUG_SHAPE, TMUX_BIN, HARNESSES } from "../terminal/catalog.js";   // #2600 T2 — 매니지드 세션 호스트는 테넌트가 프로세스에 붙는다 · #4931 레거시 세대 바이너리
 import { WorkerHost, WorkerBundleStager, type WorkerStartSpec, type WorkerStopReason } from "../apps/worker-host.js";
 import { planNodeMux, ensurePinnedTmux, installedPinnedTmux, muxSocketDir, type MuxInstallDeps } from "./mux-install.js";   // #4931 — tmux 고정판·세대
@@ -368,7 +369,8 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
-    case "pcAi": return pcAi.handle(args);
+    case "pcAi": return args.action === "identity" && (args.ai === "claude" || args.ai === "codex")
+      ? { identity: await pcAccountIdentity(args.ai, nodeChildEnv()) } : pcAi.handle(args);
     case "pcAiMember": return memberAi.handle(args);
     case "stageWorkerChunk": return workerBundleStages.stage(args);
     case "startWorker": {

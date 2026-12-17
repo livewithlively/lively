@@ -5,7 +5,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-function profilePaths(member: string, root = process.env.LIVELY_PROFILES_ROOT || path.join(os.homedir(), ".lively", "profiles")) {
+export function memberProfilesRoot(): string {
+  return process.env.LIVELY_PROFILES_ROOT || path.join(os.homedir(), ".lively", "profiles");
+}
+
+function profilePaths(member: string, root = memberProfilesRoot()) {
   if (!member || typeof member !== "string" || member.length > 512) throw new Error("missing member");
   const key = createHash("sha256").update(JSON.stringify([process.env.LIVELY_GATEWAY_URL, member])).digest("hex");
   const base = path.join(root, "shared-ai", key);

@@ -87,6 +87,9 @@ import { cleanEditLabel, sessionEditPath, storedLabelRefusal } from "./session-e
 import type { NodeOp } from "../node/protocol.js";
 import { normalizeTheme, harnessResumeCommand } from "./catalog.js"; // #1683 테마 값 정규화 · #4135 셸에서 대화를 이어 여는 한 줄(순수 — catalog 가 소유)
 import { pcOperation } from "./pc-login.js";
+import { centralAccountIdentity } from "./profiles.js";
+import { accountIdentity } from "../node/ai-account-identity.js";
+import { getMember } from "../org/store/members.js";
 import { deviceAuthUrl, validPcAction } from "../node/pc-ai.js";
 import { getNode, listNodes } from "../node/store.js";
 import { bindNodeSessionProjectOrKill } from "../node/provision-remote.js";   // #4135 — 복원된 노드 세션도 소속을 DB 에 확정한다(생성 ⑦ 과 같다)
@@ -690,6 +693,32 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     if (!out.ok) throw new HttpError(out.status, out.error);
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, runner: out.runner });   // 화면은 이 뒤에 칸을 다시 그린다(상태를 여기서 또 만들지 않는다)
+  }));
+
+  app.get("/api/ui/me/ai-accounts/identity", auth, wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const user = userOf(req), me = idOf(user);
+    // The desktop uses a member bearer instead of a web cookie. Both must resolve to a member.
+    if (!me || user.appId || user.oauthClientId || !["session", "db"].includes(user.tokenSource ?? "") || (await getMember(me))?.state !== "active")
+      throw new HttpError(403, "라이블리에 로그인한 뒤 확인해 주세요.");
+    const { ai, node, memberProfile } = req.query;
+    if (ai !== "claude" && ai !== "codex") throw new HttpError(400, "AI를 다시 선택해 주세요.");
+    if (node === undefined) {
+      res.json({ identity: await centralAccountIdentity(user, ai) });
+      return;
+    }
+    if (typeof node !== "string" || !/^[a-z0-9][a-z0-9-]{1,63}$/.test(node)) throw new HttpError(400, "기기를 다시 선택해 주세요.");
+    const row = await getNode(node);
+    const peer = liveNodes().find(d => d.id === node && d.online);
+    const op = pcOperation(me, row, peer, isSelfNode(node) || isSessionHostNode(node));
+    if (!op || (memberProfile === "true") !== (op === "pcAiMember") || !nodeSupports(node, op)) {
+      res.json({ identity: null });
+      return;
+    }
+    const args = { action: "identity", ai };
+    const result = await nodeRpc<{ identity?: unknown }>(node, op, op === "pcAiMember" ? { ...args, member: me } : args, 6500)
+      .catch(() => null);
+    res.json({ identity: accountIdentity(result?.identity, result?.identity) });
   }));
 
   // 로그아웃 = 내 자격증명 파일 삭제(재로그인으로 복구 가능). 공유 계정(비격리 codex 등)은 서비스가 409 로 막는다.
