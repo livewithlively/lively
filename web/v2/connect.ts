@@ -53,6 +53,18 @@ async function load(): Promise<{ v: SvcView }> {
 const findSvc = (v: SvcView, key: string): Svc | undefined =>
   (v.all as Svc[]).find((s) => s.key === key) || LOGIN_SERVICES.find((s) => s.key === key);
 
+async function removeAppCredential(svc: Svc, cred: any): Promise<void> {
+  const setTools = (enabled: boolean) => api('/api/ui/me/connect/tools', {
+    method: 'POST', body: JSON.stringify({ app: svc.key, enabled }),
+  });
+  // 남아 있는 개인 토큰으로 도구가 바뀌는 순간이 없도록 먼저 끈다. 끄기 실패 시 해제를 진행하지 않는다.
+  if (cred?.otherGithubCredential) await setTools(false);
+  if (cred) await api('/api/ui/me/credential/delete', {
+    method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred.scope_key || '' }),
+  });
+  if (!cred?.otherGithubCredential) await setTools(true).catch(() => undefined);
+}
+
 /**
  * (#6065 가져오기 서랍의 [연결 끊기]) 내 연결을 끊는 길 — 끊을 것이 없거나 못 읽었으면 null.
  *  · 내 계정 연결(OAuth · 토큰)이 있으면 종전대로 그것을 끊는다(로그인 정보 삭제 — 상세의 해제와 같다).
@@ -85,12 +97,13 @@ export async function appDisconnector(key: string): Promise<(() => Promise<boole
     if (!await confirmDialog({
       title: svc.label + ' 연결을 해제할까요?', danger: true, confirmText: '연결 해제',
       message: 'AI가 이 앱을 내 계정으로 쓰지 못하게 됩니다.',
-      note: '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
+      note: cred?.otherGithubCredential
+        ? '현재 연결을 지우고 AI의 직접 사용을 꺼요. 따로 보관한 깃허브 자격은 남아 있어요.'
+        : '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
     })) return false;
     try {
       if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
-      if (viaToken) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred.scope_key || '' }) });
-      await api('/api/ui/me/connect/tools', { method: 'POST', body: JSON.stringify({ app: svc.key, enabled: true }) }).catch(() => undefined);
+      await removeAppCredential(svc, viaToken ? cred : null);
       toast('연결을 해제했습니다');
       return true;
     } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); return false; }
@@ -484,13 +497,13 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     if (!await confirmDialog({
       title: svc.label + ' 연결을 해제할까요?', danger: true, confirmText: '연결 해제',
       message: 'AI가 이 앱을 내 계정으로 쓰지 못하게 됩니다.',
-      note: '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
+      note: cred?.otherGithubCredential
+        ? '현재 연결을 지우고 AI의 직접 사용을 꺼요. 따로 보관한 깃허브 자격은 남아 있어요.'
+        : '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
     })) { reload(); return; }
     try {
       if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
-      if (viaToken) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred.scope_key || '' }) });
-      //  (#5999) 꺼 둔 «직접 사용» 을 연결과 함께 푼다 — 남겨 두면 다시 연결했을 때 까닭 없이 꺼진 채로 돌아온다. 못 풀어도 해제는 끝났다.
-      await api('/api/ui/me/connect/tools', { method: 'POST', body: JSON.stringify({ app: svc.key, enabled: true }) }).catch(() => undefined);
+      await removeAppCredential(svc, viaToken ? cred : null);
       toast('연결을 해제했습니다'); reload();
     } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); reload(); }
   };
