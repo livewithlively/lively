@@ -284,3 +284,28 @@ test("멤버 실행이 다른 홈으로 연결되면 자격 갱신을 시작하�
     await assert.rejects(fs.stat(codexTrace(seat.home)), { code: "ENOENT" });
   });
 });
+
+// ── (#6533) 매니지드의 로그인 읽기는 구성원 중계로 ──────────────────────────────────────
+//  LM1 매니지드 자리 — readSeat 로 읽는다(게이트웨이 호스트의 구성원 OS 계정 실행 read 는 부르지 않는다) · 접근 토큰만 넘긴다
+//  LM2 셀프호스트 자리 — readSeat 가 있어도 read 로 읽는다
+test("LM1 매니지드 자리는 구성원 중계(readSeat)로 읽고 접근 토큰만 넘긴다", () => setup("alice", async (seat, deps) => {
+  await claudeFile(seat.home, now + 3_600_000);
+  let viaSeat = 0;
+  const d: DirectCollectLoginDeps = {
+    ...deps,
+    readSeat: async (osUser, js, input, opts) => { viaSeat++; return deps.read(osUser, js, input, opts); },
+    read: async () => { assert.fail("매니지드에서 게이트웨이 호스트의 구성원 실행으로 읽었다"); },
+  };
+  const login = await borrowDirectCollectLogin(userOf("alice"), { ...seat, managed: true }, "claude", required, d);
+  assert.ok(viaSeat >= 1, "구성원 중계로 읽어야 한다");
+  const text = login.toString("utf8");
+  assert.ok(text.includes("synthetic-claude-access"), "접근 토큰은 넘긴다");
+  assert.ok(!text.includes(privateField), "갱신 토큰은 넘기지 않는다");
+}));
+
+test("LM2 셀프호스트 자리는 readSeat 가 있어도 read 로 읽는다", () => setup("alice", async (seat, deps) => {
+  await claudeFile(seat.home, now + 3_600_000);
+  const d: DirectCollectLoginDeps = { ...deps, readSeat: async () => { assert.fail("셀프호스트에서 구성원 중계로 읽었다"); } };
+  const login = await borrowDirectCollectLogin(userOf("alice"), { ...seat, managed: false }, "claude", required, d);
+  assert.ok(login.toString("utf8").includes("synthetic-claude-access"));
+}));

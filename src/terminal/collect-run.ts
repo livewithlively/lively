@@ -39,7 +39,7 @@ import { aiOffHas, aiOffIndex, aiOffPairs, aiOffRunMessage } from "../org/connec
 import { loadAiOffRows } from "../org/store/connect-pref.js";
 import { itemsPool } from "../db/client.js";
 import { readDirectRun, startDirectRun } from "./direct-collect-run.js";
-import { localDirectCollectionAvailable } from "./direct-collect-seat.js";
+import { directCollectionAvailable } from "./direct-collect-seat.js";
 import {
   COLLECT_CAPTURE_JS, COLLECT_GATE_JS, COLLECT_PROBE_PROMPT, COLLECT_RUNNER_JS, COLLECT_RUN_ID_RE, COLLECT_SESSION_LABEL,
   collectCapsReadSh, collectJob, collectReadSh, collectRunDir, collectRunStartedAt, collectSessionNoteSh, collectWriteSh, newCollectRunId,
@@ -129,7 +129,7 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
     if (!reading) throw new HttpError(400, "ChatGPT 앱 수집은 목록이나 수집 실행을 골라 주세요");
   }
   const direct = provider === "chatgpt" || (reading && await getClaudeCollectRunner() === "direct");
-  if (direct && !localDirectCollectionAvailable()) throw new HttpError(403, "매니지드 직접 수집에는 제공사가 지원하는 별도 연결이 필요합니다");
+  if (direct && !directCollectionAvailable()) throw new HttpError(403, "직접 수집을 실행할 자리가 없습니다");
   await refuseMemberOff(memberOf(user), input, provider);
   //  한 사람(같은 워크스페이스)에 한 번에 하나 — 확인과 자리 잡기를 **같은 동기 구간**에서 한다. 사이에 await 이 끼면 사람이 누른
   //   «지금 수집» 과 기본 주기 틱(#4744)이 겹쳐 둘 다 통과한다(리뷰 2026-10-17). 중앙 모드는 한 프로세스가 여러 워크스페이스를 돈다 —

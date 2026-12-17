@@ -10,7 +10,7 @@ import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http/rest-util.js";
 import { readCollectRun, startCollectRun } from "../terminal/collect-run.js";
-import { localDirectCollectionAvailable } from "../terminal/direct-collect-seat.js";
+import { directCollectionAvailable } from "../terminal/direct-collect-seat.js";
 import { collectRunStats } from "../org/collect/run-log.js";
 import { waitForCollectRun } from "../org/collect/run-wait.js";
 import { getClaudeCollectRunner, getCollectSessionPolicyView, setClaudeCollectRunner, setCollectSessionPolicy } from "../org/store/runtime-config.js";
@@ -213,7 +213,7 @@ const collectSessionPolicySet: Capability = {
     "Claude 커넥터 수집 실행(collect_claude_run)이 띄우는 작은 세션의 상한·예약(MB)을 저장한다(#4213 T11). 다음 수집 실행부터 쓴다. " +
     "범위: 상한 256~8192 · 예약 128~8192 · 예약 ≤ 상한(어기면 400). 한 칸만 주면 다른 칸은 지금 값을 둔다. reset:true 는 저장값을 비워 기본값(1024/640, " +
     ".env 시드가 있으면 그 값)으로 되돌린다. 일반 세션 메모리 정책과 따로다. 판단 근거는 collect_claude_run_stats(실패율·최고 메모리·추천). 관리자만. " +
-    "runner를 주면 Claude 수집 방식을 저장한다(model 또는 로컬에서만 지원하는 direct). 크기 설정은 별도로 바꾼다. " +
+    "runner를 주면 Claude 수집 방식을 저장한다(model = 모델이 도구를 부름 · direct = 모델 없이 커넥터 도구를 직접 부름 — 셀프호스트 · 매니지드). 크기 설정은 별도로 바꾼다. " +
     "REST 등가: POST /api/ui/collect/session-policy {runner?, max_mb?, request_mb?, reset?}.",
   scope: "admin",
   input: policyInput,
@@ -232,7 +232,7 @@ const collectSessionPolicySet: Capability = {
     const actor = String(user.userId || user.email || "") || undefined;
     if (input.runner) {
       if (input.max_mb != null || input.request_mb != null || input.reset) throw new HttpError(400, "수집 방식과 세션 크기는 따로 설정해 주세요");
-      if (input.runner === "direct" && !localDirectCollectionAvailable()) throw new HttpError(403, "매니지드 직접 수집에는 제공사가 지원하는 별도 연결이 필요합니다");
+      if (input.runner === "direct" && !directCollectionAvailable()) throw new HttpError(403, "직접 수집을 실행할 자리가 없습니다");
       await setClaudeCollectRunner(input.runner, { actor, source: ctx?.source ?? "web" });
       return { ok: true, runner: await getClaudeCollectRunner(), policy: await getCollectSessionPolicyView() };
     }

@@ -379,7 +379,7 @@ export interface PlannedUnits { units: UnitRow[]; plans: Map<number, UnitPlan>; 
 async function openProviders(units: readonly UnitRow[], q: Q): Promise<CollectProvider[]> {
   const seen = units.some((u) => u.members.some((m) => m.ai && m.seen_via.includes("chatgpt")));
   const enabled = seen && await chatgptCollectEnabled({ q })
-    && await import("../../terminal/direct-collect-seat.js").then((m) => m.localDirectCollectionAvailable());
+    && await import("../../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable());
   return enabled ? ["chatgpt"] : [];
 }
 

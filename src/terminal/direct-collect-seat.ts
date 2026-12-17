@@ -66,6 +66,16 @@ function configuredMode(checkOpSocket: boolean): Mode {
   return t.storage === "colocated" && t.sessionHost === "local" ? "local" : "unavailable";
 }
 
+/**
+ * (#6533) 실제 매니지드 배포인가 — 세션을 CP 가 보장하는 자리(세션 보장 훅 · 코드 루트). 실행기 소켓 파일만 있는 셀프호스트 박스는 아니다.
+ *  매니지드에서는 그 사람의 접근 토큰만 빌려 CP 수집 샌드박스에서 돌린다(갱신 토큰은 그 사람 홈에 남는다).
+ *  윤상민 2026-12-17: «매니지드에서 되게해 … 이거는 유저가 EC2 띄워서 자동화 만든 거랑 똑같은 구조임. 그래서 약관 상 ㄱㅊ음».
+ */
+export function managedDirectCollection(): boolean {
+  const t = execTopology();
+  return t.sessionHost !== "node" && !!(t.hooks.sessionEnsure || process.env.LIVELY_CODE_ROOT);
+}
+
 const defaults: SeatDeps = {
   mode: () => configuredMode(true),
   workspace: () => ({ slug: tenantSlug(), id: currentTenant()?.id ?? null }),
@@ -477,7 +487,8 @@ class LaunchGuardError extends Error {
   constructor(cause: unknown) { super("직접 수집 시작 잠금 실패", { cause }); }
 }
 
-export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStart = false } = {}) {
+export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStart = false as boolean | (() => boolean) } = {}) {
+  const managedStart = (): boolean => typeof allowManagedStart === "function" ? allowManagedStart() : allowManagedStart;
   const starting = new Map<string, Promise<void>>();
   function location(user: LivelyUser, runId: string, mode: Mode) {
     const { slug, id } = d.workspace();
@@ -486,9 +497,9 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
     return { digest, mode, managed: mode === "managed" ? managedCoords(slug!, digest, d.root()) : null };
   }
   function recoveryLocation(user: LivelyUser, runId: string) {
-    if (allowManagedStart) return location(user, runId, d.mode());
-    // 제품은 로컬에서만 실행한다. 나중에 생긴 op 소켓이 기존 실행의 좌표를 바꾸지 않는다.
-    return localDirectCollectionRecoveryAvailable() ? location(user, runId, "local") : null;
+    if (managedStart()) return location(user, runId, d.mode());
+    // 매니지드 배포가 아니면 로컬에서만 실행한다. 나중에 생긴 op 소켓이 기존 실행의 좌표를 바꾸지 않는다.
+    return configuredMode(false) === "local" ? location(user, runId, "local") : null;
   }
 
   async function start(
@@ -586,8 +597,8 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
     async start(user: LivelyUser, runId: string, job: DirectJob, guardLaunch?: LaunchGuard): Promise<void> {
       const at = location(user, runId, d.mode());
       if (!at) throw new HttpError(503, "직접 수집을 실행할 중앙 자리를 확인하지 못했습니다");
-      // 관리형 실행은 가짜 실행기 시험에서만 연다.
-      if (at.mode !== "local" && !allowManagedStart) throw new HttpError(403, "직접 수집에 사용할 수 있는 로컬 실행 자리가 필요합니다");
+      // 관리형 실행은 실제 매니지드 배포(managedDirectCollection)와 가짜 실행기 시험에서만 연다.
+      if (at.mode !== "local" && !managedStart()) throw new HttpError(403, "직접 수집에 사용할 수 있는 실행 자리가 필요합니다");
       const pending = starting.get(at.digest);
       if (pending) return pending;
       const p = start(user, at, job, guardLaunch).catch((error: unknown) => {
@@ -644,15 +655,25 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
   };
 }
 
-const seat = makeDirectCollectSeat();
-/** 제공사 구독 인증을 쓰는 새 수집은 로컬에서만 연다. 호스팅 서비스에는 별도의 공식 인증이 필요하다. */
-export const localDirectCollectionAvailable = (): boolean => defaults.mode() === "local";
-export const localDirectCollectionRecoveryAvailable = (): boolean => configuredMode(false) === "local";
-export async function localDirectCollectOwnerAvailable(
-  user: LivelyUser, d: Pick<SeatDeps, "mode" | "ownerHome" | "member"> = defaults,
+const seat = makeDirectCollectSeat(defaults, { allowManagedStart: managedDirectCollection });
+/**
+ * 직접 수집을 새로 시작할 자리가 있는가 — 셀프호스트는 구성원 OS 계정 홈, 매니지드는 CP 수집 샌드박스(#6533 — 종전엔 로컬에서만 열었다).
+ *  실행기 소켓만 있는 셀프호스트 박스는 매니지드로 보지 않는다(managedDirectCollection).
+ */
+export const directCollectionAvailable = (): boolean => {
+  const mode = defaults.mode();
+  return mode === "local" || (mode === "managed" && managedDirectCollection());
+};
+export const directCollectionRecoveryAvailable = (): boolean => configuredMode(false) === "local" || managedDirectCollection();
+export async function directCollectOwnerAvailable(
+  user: LivelyUser, d: Pick<SeatDeps, "mode" | "ownerHome" | "member"> = defaults, managed: () => boolean = managedDirectCollection,
 ): Promise<boolean> {
   try {
-    if (!user.userId || d.mode() !== "local") return false;
+    if (!user.userId) return false;
+    //  매니지드 — 그 사람 홈은 게이트웨이 호스트가 아니라 멤버 중계 너머에 있다. 홈 자리만 확인하고, 로그인은 빌릴 때 확인한다
+    //   (borrowDirectCollectLogin — 없거나 만료면 409 로 사람에게 다시 로그인을 부탁한다).
+    if (d.mode() === "managed") return managed() && !!(await d.ownerHome(user));
+    if (d.mode() !== "local") return false;
     const owner = await d.ownerHome(user);
     if (!owner) return false;
     const check = await d.member<{ available?: boolean }>(

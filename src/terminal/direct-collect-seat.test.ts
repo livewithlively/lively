@@ -15,8 +15,8 @@ import { captureLine, directJob, summaryLine } from "../org/collect/direct/job.j
 import type { CollectProvider } from "../org/collect/run-provider.js";
 import { installTenantSlugResolver, tenantSlug } from "./catalog.js";
 import {
-  DIRECT_COLLECT_MANAGED_MAX_JOB_SEC, DirectCollectStartUnconfirmedError, localDirectCollectionAvailable, localDirectCollectOwnerAvailable,
-  makeDirectCollectSeat, readDirectCollectSeat, reapDirectCollectSeat, startDirectCollectSeat,
+  DIRECT_COLLECT_MANAGED_MAX_JOB_SEC, DirectCollectStartUnconfirmedError, directCollectionAvailable, directCollectOwnerAvailable,
+  makeDirectCollectSeat, managedDirectCollection, readDirectCollectSeat, reapDirectCollectSeat, startDirectCollectSeat,
 } from "./direct-collect-seat.js";
 
 const alice: LivelyUser = { userId: "alice", email: "", scopes: [], projects: [] };
@@ -84,7 +84,7 @@ class FakeOp {
     return { ok: true, unit, removed_dir: true };
   };
 
-  seat(over: Partial<NonNullable<Parameters<typeof makeDirectCollectSeat>[0]>> = {}, allowManagedStart = true) {
+  seat(over: Partial<NonNullable<Parameters<typeof makeDirectCollectSeat>[0]>> = {}, allowManagedStart: boolean | (() => boolean) = true) {
     return makeDirectCollectSeat({
       mode: () => "managed",
       workspace: () => ({ slug: "example-tenant", id: "fixture-tenant" }),
@@ -115,7 +115,9 @@ const count = (op: FakeOp, name: string) => op.calls.filter((x) => x.op === name
 const plain503 = (err: unknown): boolean => !(err instanceof DirectCollectStartUnconfirmedError)
   && (err as { status?: number }).status === 503 && !String(err).includes(raw);
 
-test("제품은 관리형에서 시작을 거절하고 조회와 회수도 관리형 실행기를 호출하지 않는다", (t) =>
+//  (#6533) 사양이 바뀌었다 — 종전엔 «제품은 관리형에서 시작을 거절한다»(403)였다. 윤상민 2026-12-17 «매니지드에서 되게해 … 약관 상 ㄱㅊ음».
+//   이제 실제 매니지드 배포(코드 루트 · 세션 보장 훅)에서는 관리형 자리로 시작한다. 실행기 소켓이 없으면 거절이 아니라 «자리 없음»(503)이다.
+test("제품은 매니지드 배포에서 관리형 자리로 시작한다 — 실행기 소켓이 없으면 403 이 아니라 503 · 조회와 회수는 관리형 실행기에 묻는다", (t) =>
   inScratch("direct-seat-product-", async (root) => {
     const names = ["LIVELY_CODE_ROOT", "LIVELY_TASK_DATA_ROOT", "LIVELY_NODE_TOKEN"] as const;
     const original = names.map((key) => process.env[key]);
@@ -127,10 +129,13 @@ test("제품은 관리형에서 시작을 거절하고 조회와 회수도 관�
     delete process.env.LIVELY_NODE_TOKEN;
     installTenantSlugResolver(() => "fixture-product");
     try {
-      await assert.rejects(startDirectCollectSeat(alice, runId, job()), { status: 403 });
-      assert.equal((await readDirectCollectSeat(alice, runId)).state, "unknown");
+      assert.equal(managedDirectCollection(), true, "코드 루트가 있으면 매니지드 배포다");
+      assert.equal(directCollectionAvailable(), true, "매니지드 배포에서도 새 직접 수집을 연다");
+      await assert.rejects(startDirectCollectSeat(alice, runId, job()), { status: 503, message: /실행 자리를 준비하지 못했습니다/ });
+      assert.equal(calls, 1, "빈 자리인지 상태를 한 번 묻다가 실행기에 닿지 못해 멈춘다 — 시작(launch)까지 가지 않는다");
+      assert.equal((await readDirectCollectSeat(alice, runId)).state, "unknown", "실행기에 닿지 못하면 «모름» 이다 — 없다고 단정하지 않는다");
       assert.equal(await reapDirectCollectSeat(alice, runId, true), false);
-      assert.equal(calls, 0);
+      assert.ok(calls > 0, "조회는 관리형 실행기에 묻는다(종전처럼 로컬로 내려가지 않는다)");
     } finally {
       installTenantSlugResolver(() => slug);
       names.forEach((key, i) => {
@@ -430,12 +435,12 @@ test("예약 전 같은 구성원 실행 경계에서 계정의 실제 홈을 �
       ownerHome: async () => ({ osUser: "box_alice", home }),
       member: localMember(home),
     };
-    assert.equal(await localDirectCollectOwnerAvailable(alice, check), false);
+    assert.equal(await directCollectOwnerAvailable(alice, check), false);
     await fs.mkdir(home, { mode: 0o700 });
-    assert.equal(await localDirectCollectOwnerAvailable(alice, check), true);
+    assert.equal(await directCollectOwnerAvailable(alice, check), true);
     assert.deepEqual(await fs.readdir(home), []);
-    assert.equal(await localDirectCollectOwnerAvailable(alice, { ...check, member: localMember(root) }), false);
-    assert.equal(await localDirectCollectOwnerAvailable(alice, { ...check, mode: () => "managed" }), false);
+    assert.equal(await directCollectOwnerAvailable(alice, { ...check, member: localMember(root) }), false);
+    assert.equal(await directCollectOwnerAvailable(alice, { ...check, mode: () => "managed" }), false);
   }));
 
 function localStage(root: string, id = runId) {
@@ -465,11 +470,11 @@ test("제품은 실행 뒤 관리형 소켓이 나타나도 재시작 뒤 로컬
   for (const key of names) delete process.env[key];
   process.env.LIVELY_TASK_OP_SOCK = socket;
   const make = () => op.seat({
-    mode: () => localDirectCollectionAvailable() ? "local" : "managed",
+    mode: () => directCollectionAvailable() ? "local" : "managed",
     ownerHome: async () => ({ osUser: "box_alice", home }),
     member: localMember(home),
   }, false);
-  assert.equal(localDirectCollectionAvailable(), true);
+  assert.equal(directCollectionAvailable(), true);
   const nonce = digest.slice(13, 45) + "a".repeat(32);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   await fs.writeFile(path.join(dir, "meta.json"), JSON.stringify({ nonce, harness: "claude", created: Date.now() }), { mode: 0o600 });
@@ -478,7 +483,7 @@ test("제품은 실행 뒤 관리형 소켓이 나타나도 재시작 뒤 로컬
   await fs.writeFile(path.join(dir, "stream.jsonl"), capture + "\n" + summary() + "\n", { mode: 0o600 });
   // 제품의 소켓 경로 존재 판정만 바꾼다. 실제 소켓이나 중계는 실행하지 않는다.
   await fs.writeFile(socket, "", { mode: 0o600 });
-  assert.equal(localDirectCollectionAvailable(), false);
+  assert.equal(directCollectionAvailable(), false);
   const restarted = make();
   await assert.rejects(restarted.start(alice, runId, job()), { status: 403 });
   const result = await restarted.read(alice, runId);
@@ -636,3 +641,28 @@ test("셀프호스트는 전용 홈에서 돌아가고 재시작과 개별 중�
     assert.equal(await restarted.reap(alice, other), true);
     assert.equal((await fs.readdir(slots)).length, 0);
   }));
+
+// ── (#6533) 매니지드에서 직접 수집을 연다 ─────────────────────────────────────────────
+//  M1 매니지드의 실행 홈 확인 — 홈 자리가 풀리면 연다 · 홈이 없으면 닫는다 · 매니지드 배포가 아니면(실행기 소켓만 있는 박스) 닫는다
+//  M2 관리형 시작 허용을 부를 때마다 판정한다 — 거짓이면 관리형 자리에서 403 · 참이면 관리형 실행기로 띄운다
+test("M1 매니지드의 실행 홈 확인 — 홈 자리 · 매니지드 배포 여부로만 판정한다(구성원 OS 계정 스크립트를 부르지 않는다)", async () => {
+  const managedCheck = {
+    mode: () => "managed" as const,
+    ownerHome: async () => ({ osUser: "box_alice", home: "/synthetic/box_alice" }),
+    member: async () => { assert.fail("매니지드에서 구성원 OS 계정 스크립트를 불렀다"); },
+  };
+  assert.equal(await directCollectOwnerAvailable(alice, managedCheck, () => true), true);
+  assert.equal(await directCollectOwnerAvailable(alice, { ...managedCheck, ownerHome: async () => null }, () => true), false);
+  assert.equal(await directCollectOwnerAvailable(alice, managedCheck, () => false), false, "실행기 소켓만 있는 박스는 매니지드가 아니다");
+  assert.equal(await directCollectOwnerAvailable({ ...alice, userId: "" }, managedCheck, () => true), false);
+});
+
+test("M2 관리형 시작 허용은 부를 때마다 판정한다 — 거짓이면 403 · 참이면 관리형 실행기로 띄운다", () => withOp(async (op) => {
+  let allow = false;
+  const s = op.seat({}, () => allow);
+  await assert.rejects(s.start(alice, runId, job()), { status: 403 });
+  assert.equal(count(op, "launch"), 0, "허용 전에는 실행기에 보내지 않는다");
+  allow = true;
+  await s.start(alice, runId, job());
+  assert.equal(count(op, "launch"), 1, "허용 뒤에는 관리형 실행기로 띄운다");
+}));

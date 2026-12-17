@@ -207,6 +207,11 @@ type Access = {
 
 export interface DirectCollectLoginDeps {
   read: typeof memberNodeJson;
+  /**
+   * (#6533) 매니지드의 읽기 — 그 사람 홈이 게이트웨이 호스트에 없어 구성원 중계(runAtLoginSeatSh)로 같은 스크립트를 돌린다.
+   *  자료 정리의 로그인 빌리기(session-login-lease)와 같은 통로다. 없으면 read 를 쓴다(시험).
+   */
+  readSeat?: typeof memberNodeJson;
   mayBorrow(memberId: string, managed: boolean): Promise<boolean>;
   refresh(user: LivelyUser, osUser: string, home: string): Promise<void>;
   now(): number;
@@ -227,10 +232,28 @@ async function refreshOwnerLogin(user: LivelyUser, osUser: string, home: string)
   }
 }
 
+/**
+ * (#6533) 구성원 중계로 node 스크립트를 돌려 JSON 을 받는다 — memberNodeJson 과 같은 계약(입력은 표준 입력 JSON · 출력은 JSON 한 줄).
+ *  node 가 없는 자리면 null(빌릴 로그인이 없는 것으로 접힌다 — 파일을 통째로 읽는 길로 물러나지 않는다).
+ */
+async function seatNodeJson<T>(osUser: string, js: string, input: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
+  const { runAtLoginSeatSh } = await import("./ai-login-run.js");
+  const script = `command -v node >/dev/null 2>&1 || { echo null; exit 0; }\nprintf '%s' ${loginShQuote(JSON.stringify(input))} | node -e ${loginShQuote(js)}`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const out = await Promise.race([
+      runAtLoginSeatSh(osUser, script),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("member seat node: 시간 초과")), opts.timeoutMs ?? 15_000); }),
+    ]);
+    return JSON.parse(out.trim() || "null") as T;
+  } finally { clearTimeout(timer); }
+}
+
 const defaults: DirectCollectLoginDeps = {
   read: memberNodeJson,
+  readSeat: seatNodeJson,
   async mayBorrow(id, managed) {
-    if (managed) return false;
+    //  (#6533) 매니지드도 같은 판정으로 빌린다 — 활성 사람 구성원이고, 그 사람 홈에 대응하는 구성원이 하나뿐일 때만.
     const { getMember, workspacePersonIds } = await import("../org/store/members.js");
     const member = await getMember(id);
     if (member?.kind !== "human" || member.state !== "active") return false;
@@ -260,8 +283,9 @@ export async function borrowDirectCollectLogin(
   }
   // lease-claude를 쓰는 자료 정리와 같은 키를 써서 갱신을 겹치지 않게 한다.
   const key = `${tenantSlug() ?? ""}|${member}`;
+  const readAt = seat.managed ? (d.readSeat ?? d.read) : d.read;
   const read = async (): Promise<Access | null> =>
-    d.read<Access | null>(seat.osUser, READ_ACCESS_JS, { home: seat.home, provider }, { timeoutMs: 10_000 }).catch(() => null);
+    readAt<Access | null>(seat.osUser, READ_ACCESS_JS, { home: seat.home, provider }, { timeoutMs: seat.managed ? 20_000 : 10_000 }).catch(() => null);
   const needsRefresh = (raw: Access): boolean => {
     const exp = raw.claudeAiOauth?.expiresAt;
     return typeof exp !== "number" || !Number.isFinite(exp) || exp <= d.now() + requiredMs;

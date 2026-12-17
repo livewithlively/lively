@@ -17,7 +17,7 @@ import { aiCollectionAllowed, lockAiCollectionAllowed } from "../org/store/conne
 import { currentTenant } from "../org/tenant-context.js";
 import { axisOn } from "../v6/visibility-axes.js";
 import {
-  directCollectSeatTimeout, DirectCollectStartUnconfirmedError, localDirectCollectionAvailable, localDirectCollectionRecoveryAvailable, localDirectCollectOwnerAvailable,
+  directCollectSeatTimeout, DirectCollectStartUnconfirmedError, directCollectionAvailable, directCollectionRecoveryAvailable, directCollectOwnerAvailable,
   reapDirectCollectSeat, readDirectCollectSeat, startDirectCollectSeat, type DirectCollectSeatState,
 } from "./direct-collect-seat.js";
 import type { CollectRunView } from "./collect-run.js";
@@ -32,10 +32,10 @@ const permitsChatgptMail = async (): Promise<boolean> => await chatgptCollectEna
 
 /** 자격이나 원문을 건드리기 전에 실행의 주인·계획을 기록한다. */
 export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null): Promise<number> {
-  if (!localDirectCollectionAvailable()) throw new HttpError(403, "직접 수집에 사용할 수 있는 로컬 실행 자리가 필요합니다");
+  if (!directCollectionAvailable()) throw new HttpError(403, "직접 수집을 실행할 자리가 없습니다");
   const member = user.userId ? await getMember(user.userId) : null;
   if (member?.kind !== "human" || member.state !== "active") throw new HttpError(403, "활성 구성원의 중앙 계정으로만 수집할 수 있습니다");
-  if (!await localDirectCollectOwnerAvailable(user)) throw new HttpError(503, "수집에 사용할 구성원 전용 실행 홈이 없습니다");
+  if (!await directCollectOwnerAvailable(user)) throw new HttpError(503, "수집에 사용할 구성원 실행 홈을 확인하지 못했습니다");
   if (hasGmail(plan) && !member.email) throw new HttpError(409, "라이블리 계정의 메일함 주소를 확인하지 못했습니다");
   if (plan.provider === "chatgpt" && !await permitsChatgptMail().catch(() => false)) throw new HttpError(409, "지메일 수집에는 자료 공개범위가 필요합니다");
   const recorded: log.DirectRunPlan = { ...plan, execution: "direct" };
@@ -157,7 +157,7 @@ export async function readDirectRun(user: LivelyUser, runId: string, known?: log
 
 export async function stopDirectRunsForRoute(user: LivelyUser, provider: CollectProvider, app: string): Promise<void> {
   const connector = COLLECT_APPS[provider][app];
-  if (!user.userId || !connector || !localDirectCollectionRecoveryAvailable()) return;
+  if (!user.userId || !connector || !directCollectionRecoveryAvailable()) return;
   for (const runId of await log.activeDirectRunsOfRoute(user.userId, provider, connector)) await readDirectRun(user, runId);
 }
 
