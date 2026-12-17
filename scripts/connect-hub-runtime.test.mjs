@@ -288,6 +288,8 @@ async function PAGE_MAIN() {
     //   srv.loginState 는 그 답을 통째로 정한다(이미 로그인된 사람의 다시 로그인 — loggedIn 은 처음부터 참이다).
     if (p === "/api/ui/me/ai-login/state" && srv.loginState) return J(srv.loginState);
     if (p === "/api/ui/me/ai-login/state" && srv.loginFail) return J({ step: "failed", error: srv.loginFail });
+    //  (#6559) 칸 목록(연결 상태)이 늦다 — 풀어 줄 때까지 불러오는 동안의 뼈대가 선다.
+    if (srv.hangStatus && p === ST) await srv.hangStatus;
     if (p === ST) return J({ prereq: { vault_ready: true, callback_url: srv.callbackUrl ?? null }, can_collect: srv.canCollect ?? true, gateway_url: null, apps: srv.apps });
     if (p === "/api/ui/me/credentials" && srv.credentials) return J({ credentials: srv.credentials });
     if (p === GC && srv.githubCollection) {
@@ -448,6 +450,22 @@ async function PAGE_MAIN() {
     const r = { shown: q(".cnh-loading")?.hidden === true, tiles: qa(".cnh-tile").length, ms: Date.now() - t0 };
     release(); srv = base(); await sleep(80);
     return r;
+  });
+  //  (#6559) 불러오는 동안의 뼈대 — 다 불러온 칸과 같은 틀 · 같은 자리(원준 2026-12-18 «폭이 안 맞아서 눈에서 티틱거려»).
+  await step("sk1", async () => {
+    let release; srv = base(); srv.hangStatus = new Promise((r) => { release = r; });
+    //  처음 여는 사람으로(앞 장면이 읽어 둔 칸 — 같은 사람이면 그것부터 그려 뼈대가 서지 않는다).
+    await mount("normal", { drive: mkDrive(), userId: "sk1-fresh" });
+    const box = (n) => { if (!n) return null; const b = n.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width)]; };
+    const cols = (n) => (n ? getComputedStyle(n).gridTemplateColumns.trim().split(/\s+/).length : 0);
+    const sk = { shown: vis(".cnh-loading"), frame: box(q(".cnh-loading .cnh-duo")), ai: box(q('.cnh-loading [data-sk="ai"]')), files: box(q('.cnh-loading [data-sk="files"]')), tiles: cols(q(".cnh-loading .cnh-tiles")) };
+    release(); await sleep(200);
+    //  위에 새로 선 줄(손볼 것 · 안내 · 처음 설정)만큼은 다 불러온 칸이 내려가는 게 맞다 — 그 높이를 빼고 잰다.
+    const above = [".cnh-welcome", ".cnh-attn-list", ".cnh-qbar", ".cnh-note", ".cnh-coach"].map((s) => q(s)).filter((n) => vis(n)).reduce((h, n) => h + n.getBoundingClientRect().height + (parseFloat(getComputedStyle(n).marginTop) || 0) + (parseFloat(getComputedStyle(n).marginBottom) || 0), 0);
+    const lift = (b) => (b ? [b[0], b[1] - Math.round(above), b[2]] : b);
+    const real = { shown: vis(".cnh-loading"), frame: lift(box(q(".cnh-body .cnh-duo"))), ai: lift(box(q('.cnh-body [data-sec="ai"]'))), files: lift(box(q('.cnh-body [data-sec="files"]'))), tiles: cols(q('.cnh-gal[data-sec="apps"] .cnh-tiles')) };
+    srv = base();
+    return { sk, real, above: Math.round(above), galFirst: q(".cnh-gal")?.dataset.sec ?? null, panelFirst: q(".cnh-panel")?.dataset.sec ?? null };
   });
   await step("p5", async () => { await mount("onboarding", { drive: mkDrive(), admin: true }); return { a: snap(), sameAsNormal: null }; });
 
@@ -4159,6 +4177,15 @@ const q0 = (x) => String(x ?? "");
 //  줄이 이미 무엇을 하는지 말했으니 고른 뒤 다시 묻지 않는다.
 //  원준 2026-12-11 «가져오기 탭 로딩이 미친듯이 오래» — 처음 설정 진행(GET /me/welcome 실측 3초)과 자료 정리 자리(/me/headless 1초)를 기다리지 않고 칸을 그린다.
 t("L1 ★ 느린 진행 · 자료 정리 자리를 기다리지 않고 칸부터 그린다", () => { const r = got("l1"); assert.equal(r.shown, true, JSON.stringify(r)); assert.ok(r.tiles > 0, JSON.stringify(r)); });
+//  (#6559) 원준 2026-12-18 «가져오기 화면의 로딩 중 화면이 옛날 화면이라 지금이랑 폭이 안맞아서 화면이 눈에서 티틱거려» — 종전 뼈대는 폭 820 가운데 상자 셋이었고,
+//   손볼 것 줄의 빈 여백(18)이 뼈대를 밀어 내렸다. 뼈대는 다 불러온 칸의 틀을 그대로 쓰고, 칸 이름(.cnh-gal · .cnh-panel)은 다 불러온 칸만 갖는다.
+t("SK1 ★ 불러오는 동안의 뼈대가 다 불러온 칸과 같은 틀 · 같은 자리에 선다(AI 칸 | 파일 칸 · 쓰던 앱 줄 수) — 끝나는 순간 칸이 옮겨 가지 않는다", () => {
+  const r = got("sk1");
+  assert.equal(r.sk.shown, true, JSON.stringify(r)); assert.equal(r.real.shown, false, JSON.stringify(r));
+  assert.ok(r.sk.frame && r.real.frame && r.sk.ai && r.sk.files, JSON.stringify(r));
+  assert.deepEqual([r.sk.frame, r.sk.ai, r.sk.files, r.sk.tiles], [r.real.frame, r.real.ai, r.real.files, r.real.tiles], JSON.stringify(r));
+  assert.deepEqual([r.galFirst, r.panelFirst], ["apps", "ai"], "칸 이름은 다 불러온 칸만 갖는다(찾는 쪽이 뼈대를 잡지 않는다)");
+});
 t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 · 묻지 않고 올리기 · 그만", () => {
   const r = got("a1");
   assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);

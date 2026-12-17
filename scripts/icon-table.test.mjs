@@ -85,7 +85,9 @@ const PICKED = {
   //  #4882(원준 2026-10-19 «전부 폴더 느낌으로 통일») — 자료는 모서리 접힌 문서가 아니라 둥근 폴더(folder 와 같은 그림)다.
   src: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   tags: "M2.5 5h6.5l8 8-6 6-8.5-8.5z M6.5 9h.01 M13 5l8 8-5.5 5.5",
-  ctx: "M3 5h5l4 7h9 M3 12h9 M3 19h5l4-7 M18 9l3 3-3 3",
+  //  #6559(원준 2026-12-18 «가져오기 로고를 지금 수집 증류 로고로 · 수집 증류 로고는 깔대기 모양으로») — 수집 · 증류는 깔때기, 종전 그림은 가져오기(import)로.
+  ctx: "M3 4h18l-7 7.5V17h-4v-5.5z M12 20.5h.01",
+  import: "M3 5h5l4 7h9 M3 12h9 M3 19h5l4-7 M18 9l3 3-3 3",
   sess: "M3 4h12v9H8l-5 4z M18 8h3v13l-4-3H9v-2",
   dashboard: "M4 4h7v9H4z M13 4h7v5h-7z M13 11h7v9h-7z M4 15h7v5H4z",
   learn: RING + " M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8 M12 17h.01",
@@ -385,7 +387,7 @@ const GLYPH_OF = { home: "dashboard", sys: "gear" };
   const defs = [...T.matchAll(/^function (walk\w*)\(/gm)].map((m) => m[1]);
   ok(defs.length === 1, "T1 ctx-rename 시험의 파일 훑기 도구가 하나다", defs.join(","));
 }
-const NAMES = ["home", "term", "chat", "proj", "wiki", "src", "tags", "ctx", "sess", "sys", "web", "learn", "liv", "apps", "bell", "builder", "link", "archive", "trash"];   // link · archive · trash = 외부 앱 연결 · 지난 세션 · 휴지통(#5568)
+const NAMES = ["home", "term", "chat", "proj", "wiki", "src", "tags", "ctx", "sess", "sys", "web", "learn", "liv", "apps", "bell", "builder", "link", "import", "archive", "trash"];   // link · archive · trash = 외부 앱 연결 · 지난 세션 · 휴지통(#5568) · import = 가져오기(#6559)
 for (const n of NAMES) {
   const mk = markup(n), d = ICONS[GLYPH_OF[n] || n];
   ok(!!d && mk.includes(`d="${d}"`) && mk.includes(`var(--gi-c-${n})`) && (mk.match(/class="v2-gi-tile"/g) || []).length === 1, `P1 · P2 앱 아이콘 ${n}: 타일 하나 + 그 선 그림 + 그 색 토큰`);

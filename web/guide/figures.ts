@@ -61,7 +61,7 @@ function figLayout(): HTMLElement {
           el('div', { class: 'gd-lay-card' }, ...bars(3)),
           el('div', { class: 'gd-lay-card' }, ...bars(2)),
           el('div', { class: 'gd-lay-card' }, ...bars(4)),
-          el('div', { class: 'gd-lay-foot' }, guideIcon('archive', 'gd-lay-ic'), guideIcon('trash', 'gd-lay-ic'), guideIcon('link', 'gd-lay-ic'))),
+          el('div', { class: 'gd-lay-foot' }, guideIcon('archive', 'gd-lay-ic'), guideIcon('trash', 'gd-lay-ic'), guideIcon('import', 'gd-lay-ic'))),
         el('div', { class: 'gd-lay-center' }, no(4),
           el('div', { class: 'gd-lay-head' }, ...bars(1, 'is-strong')),
           el('div', { class: 'gd-lay-talk' }, ...bars(5)),
