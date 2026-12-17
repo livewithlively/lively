@@ -3,7 +3,7 @@
 import { api } from '../core.js';
 import { readComputerState, type ComputerState } from '../lib/computer-rules.js';
 import { openFilmNotice, openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
-import { filmCloseGate, filmDue, prepReady, prepText, prepView, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
+import { filmCloseGate, filmDue, needsSetupFilm, prepReady, prepText, prepView, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
 
 interface ComputerBridge {
   state(): Promise<unknown>;
@@ -18,7 +18,7 @@ const bridgeOf = (): ComputerBridge | null => {
 interface Prep {
   initial: Promise<void>;
   view(): PrepView;
-  known(): boolean;
+  needsSetup(): boolean;
   aiMissing(): boolean;
   canReconnect(): boolean;
   verify(): Promise<boolean>;
@@ -85,7 +85,7 @@ function watchPrep(): Prep {
   const poll = setInterval(() => { void read(); }, 2000);
   void read();
   return {
-    initial, view, known: () => !!state,
+    initial, view, needsSetup: () => needsSetupFilm(state, location.origin),
     aiMissing: () => !!state && !state.tools.some((t) => t.detected && t.installed),
     canReconnect,
     verify: async () => { if (readTask) await readTask; return await read() && view().kind === 'done'; },
@@ -116,6 +116,10 @@ function paintPrep(node: HTMLElement, v: PrepView, asideText: string): void {
   const n = v.kind === 'run' ? v.n : v.kind === 'done' ? 4 : 0;
   bar.innerHTML = Array.from({ length: 3 }, (_, i) => `<i data-s="${i < n - 1 ? 'done' : i === n - 1 ? 'now' : 'todo'}"></i>`).join('');
 }
+function markFilmSeen(): void {
+  void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ welcome_film_seen: true }) }).catch(() => { /* May repeat the film next time. */ });
+}
+
 function openWithPrep(prep: Prep, goToImport: boolean): boolean {
   const foot = document.createElement('div');
   foot.className = 'sf-prep'; foot.setAttribute('role', 'status'); foot.setAttribute('aria-live', 'polite');
@@ -123,7 +127,7 @@ function openWithPrep(prep: Prep, goToImport: boolean): boolean {
   const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'sf-retry'; retry.hidden = true; foot.append(retry);
   const openedAt = Date.now(), initialRoute = location.hash;
   let retrying = false, shutNotice: (() => void) | null = null;
-  const gateNow = () => filmCloseGate(prep.view(), { waitedMs: Date.now() - openedAt, known: prep.known() });
+  const gateNow = () => filmCloseGate(prep.view(), { waitedMs: Date.now() - openedAt });
   const paint = (): void => {
     const gate = gateNow(); paintPrep(foot, prep.view(), gate.aside);
     retry.hidden = gate.kind !== 'failed' && gate.kind !== 'late' && !prep.canReconnect();
@@ -136,15 +140,20 @@ function openWithPrep(prep: Prep, goToImport: boolean): boolean {
   const release = (): void => { clearTimeout(timer); off(); prep.stop(); };
   const opened = openWelcomeFilm(WELCOME_FILM, {
     first: true, foot,
-    canClose: () => gateNow().enabled ? prep.verify() : false,
+    canClose: () => {
+      const gate = gateNow();
+      return gate.kind === 'ready' ? prep.verify() : gate.enabled;
+    },
     onBlocked: () => {
       const copy = prep.view().kind === 'fail' ? { title: '설정을 마치지 못했어요', body: gateNow().aside, ok: '확인' } : FILM_WAIT;
       shutNotice = openFilmNotice(copy) ?? shutNotice;
     },
     onClose: () => {
-      const importNeeded = goToImport && prep.aiMissing();
+      const completed = prep.view().kind === 'done';
+      const importNeeded = completed && goToImport && prep.aiMissing();
       release();
-      void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ welcome_film_seen: true }) }).catch(() => { /* May repeat the film next time. */ });
+      if (!completed) return;
+      markFilmSeen();
       if (importNeeded && location.hash === initialRoute && ['', '#', '#/'].includes(initialRoute)) location.hash = '#/connect/ai';
     },
   });
@@ -155,10 +164,10 @@ export function openSetupFilm(): boolean { return openWithPrep(watchPrep(), fals
 
 let checked = false;
 /** Same film, also for a previously onboarded account on a computer that still needs preparing. */
-export async function maybeOpenSetupFilm(): Promise<void> {
+export async function maybeOpenSetupFilm(wsSwitched = false): Promise<void> {
   if (checked) return;
   checked = true;
-  if (!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop) return;
+  if (wsSwitched || !(window as unknown as { livelyDesktop?: unknown }).livelyDesktop) return;
   const prep = watchPrep();
   let profileTimer: ReturnType<typeof setTimeout> | undefined;
   const profile = Promise.race([api('/api/ui/me/liv-profile').catch(() => null), new Promise<null>((r) => { profileTimer = setTimeout(() => r(null), 1500); })])
@@ -166,9 +175,14 @@ export async function maybeOpenSetupFilm(): Promise<void> {
   let wait: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([prep.initial, new Promise<void>((r) => { wait = setTimeout(r, 400); })]);
   clearTimeout(wait);
-  if (prep.view().kind !== 'done') { openWithPrep(prep, true); return; }
+  if (prep.needsSetup()) { openWithPrep(prep, true); return; }
+  if (prep.view().kind !== 'done') { prep.stop(); return; }
   const previous = await profile;
-  if (prep.view().kind !== 'done') openWithPrep(prep, true);
-  else if (filmDue(previous)) openWithPrep(prep, false);
-  else prep.stop();
+  const showWelcome = prep.view().kind === 'done' && filmDue(previous);
+  prep.stop();
+  // An introduction on a prepared device must never turn into an installation lock.
+  if (showWelcome) openWelcomeFilm(WELCOME_FILM, {
+    first: true,
+    onClose: markFilmSeen,
+  });
 }

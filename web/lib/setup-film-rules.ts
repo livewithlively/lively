@@ -2,9 +2,14 @@
 //
 //  왜: 앱을 처음 켠 사람은 온보딩 영상(기초)을 보는 동안 앱이 뒤에서 이 컴퓨터를 준비한다(라이블리 명령어 · 작업 폴더 ·
 //   웹에서 이 컴퓨터 쓰기 — desktop/main/auto-tool.mjs firstRunRows). 영상 아래에 그 진행(1/3~3/3)을 보이고,
-//   ★ 준비가 끝나기 전에는 영상을 닫지 못한다 — 닫으려 하면 «조금만 기다려 주세요» 를 알린다(원준 2026-12-14).
-//   기기 준비가 끝난 사실을 확인하기 전에는 실패·조회 오류·시간 초과도 닫기를 허용하지 않는다.
-import type { ComputerState } from './computer-rules.js';
+//   처음 설치할 때만 잠시 기다린다. 실패하거나 오래 걸리면 완료 처리 없이 영상을 닫을 수 있다.
+import { boundElsewhere, type ComputerState } from './computer-rules.js';
+
+/** 연결 상태나 프로필 응답 지연만으로 처음 설치라고 판단하지 않는다. */
+export function needsSetupFilm(s: ComputerState | null, origin: string): boolean {
+  if (!s || s.setup.done || s.setup.skipped || boundElsewhere(s.gatewayUrl, origin)) return false;
+  return s.busy === 'tool-install' || (!s.cli.found && !s.kitVersion && !s.node.id);
+}
 
 /** 진행 알림의 «완료»와 별개로, 지금 이 컴퓨터가 실제로 연결됐는지 확인한다. AI 도구는 가져오기에서 다룬다. */
 export function prepReady(s: ComputerState | null, origin: string): boolean {
@@ -90,7 +95,7 @@ export function prepView(f: PrepFacts): PrepView {
 }
 
 /** 영상 창을 닫지 않고 상태 확인을 다시 할 수 있게 안내한다. */
-export const PREP_RETRY_WHERE = '연결을 확인한 뒤 다시 확인해 주세요. 설치가 실패했다면 앱을 다시 실행해 주세요';
+export const PREP_RETRY_WHERE = '다시 시도하거나 영상을 닫고 설정에서 이 컴퓨터의 연결을 확인할 수 있어요.';
 
 /** 준비 줄의 글 — 겹화살괄호 없이 짧게. */
 export function prepText(v: PrepView): string {
@@ -103,34 +108,33 @@ export function prepText(v: PrepView): string {
 }
 
 /** 오래 걸린다는 안내를 보일 시점이다. 시간이 지나도 준비 완료를 대신하지 않는다. */
-export const PREP_GATE_MAX_MS = 10 * 60_000;
-/** 상태 조회 제한 시간이다. 넘으면 실패를 알리고 다시 확인하며 닫기를 허용하지 않는다. */
+export const PREP_GATE_MAX_MS = 30_000;
+/** 상태 조회 제한 시간이다. 넘으면 실패를 알리고 닫기를 허용한다. */
 export const PREP_CHECK_MAX_MS = 15_000;
 
 export interface CloseGate {
   /** 영상을 닫을 수 있나. */
   enabled: boolean;
-  /** ready 이외에는 닫기를 허용하지 않는다. */
+  /** ready일 때만 설치 후 다음 단계로 이동한다. */
   kind: 'open' | 'check' | 'wait' | 'ready' | 'failed' | 'late';
   /** 진행 줄의 둘째 줄 — 빈 글이면 말하지 않는다. */
   aside: string;
 }
 /**
  * 설치 영상을 닫을 수 있나.
- *  · 실제 준비 완료(done)만 연다.
- *  · 진행 중, 실패, 모르는 상태, 오래 걸리는 상태는 기존 창에서 안내하고 계속 막는다.
+ *  · 정상적인 첫 설치 진행 중에만 잠시 막는다.
  */
-export function filmCloseGate(v: PrepView, o: { waitedMs?: number; known?: boolean } = {}): CloseGate {
+export function filmCloseGate(v: PrepView, o: { waitedMs?: number } = {}): CloseGate {
   const waited = Number.isFinite(o.waitedMs) ? (o.waitedMs as number) : 0;
   switch (v.kind) {
     case 'run':
       return waited >= PREP_GATE_MAX_MS
-        ? { enabled: false, kind: 'late', aside: '준비가 길어지고 있어요. 이 컴퓨터의 연결이 확인될 때까지 기다려 주세요' }
+        ? { enabled: true, kind: 'late', aside: '준비가 길어지고 있어요. 영상을 닫고 설정에서 연결을 확인할 수 있어요.' }
         : { enabled: false, kind: 'wait', aside: '설치가 끝나면 영상을 닫을 수 있어요' };
     case 'done': return { enabled: true, kind: 'ready', aside: '이제 영상을 닫고 시작할 수 있어요' };
-    case 'fail': return { enabled: false, kind: 'failed', aside: PREP_RETRY_WHERE };
+    case 'fail': return { enabled: true, kind: 'failed', aside: PREP_RETRY_WHERE };
     default:
-      return { enabled: false, kind: 'check', aside: '이 컴퓨터의 준비 상태를 확인하고 있어요' };
+      return { enabled: true, kind: 'check', aside: '이 컴퓨터의 준비 상태를 확인하고 있어요' };
   }
 }
 

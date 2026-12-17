@@ -16,8 +16,8 @@
 //   V6 실패 → fail    V7 다른 작업(ai-login) → none    V8 끝남 → done(명령어 또는 마지막 걸음 완료) · 글에 겹화살괄호 없음
 //  G. 닫기 막기(filmCloseGate)
 //   G1 ★ run → 막는다(wait) · «설치가 끝나면 영상을 닫을 수 있어요»
-//   G2 실제 완료만 연다    G3 실패는 같은 창에서 재확인    G5 10분 초과도 닫기 금지
-//   G6 상태 조회 실패·알 수 없음도 닫기 금지
+//   G2 실제 완료만 ready   G3 실패 시 재확인 또는 닫기   G5 30초 후 닫기
+//   G6 상태를 모르면 완료 처리 없이 닫기
 //   G7 설치 중 안내 글 — 겹화살괄호 없고 «설치 중» 과 «기다려» 를 말한다
 //  W. 배선
 //   W1 · W5 서버의 옛 소개 카드 칸(intro_seen · intro_step)은 그대로 받는다
@@ -26,14 +26,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import ts from "typescript";
+import { buildSync } from "esbuild";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let rules: any = null;
 async function load() {
   if (rules) return rules;
-  const js = ts.transpileModule(readFileSync("web/lib/setup-film-rules.ts", "utf8"),
-    { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const js = buildSync({ entryPoints: ["web/lib/setup-film-rules.ts"], bundle: true, write: false, format: "esm" }).outputFiles[0].text;
   rules = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
   return rules;
 }
@@ -105,13 +104,12 @@ test("G1 ~ G6 닫기 막기", async () => {
   assert.equal(filmCloseGate(run, { waitedMs: NaN }).enabled, false);
   assert.deepEqual([filmCloseGate({ kind: "done" }).enabled, filmCloseGate({ kind: "done" }).kind], [true, "ready"]);
   const f = filmCloseGate({ kind: "fail", label: "작업 폴더 등록" });
-  assert.equal(f.enabled, false); assert.match(f.aside, /다시 확인/);
+  assert.equal(f.enabled, true); assert.equal(f.kind, "failed"); assert.match(f.aside, /다시 시도/);
   const none = { kind: "none" } as const;
-  assert.deepEqual([filmCloseGate(none, { known: false, waitedMs: 0 }).enabled, filmCloseGate(none, { known: false }).kind], [false, "check"]);
-  assert.equal(filmCloseGate(none, { known: false, waitedMs: PREP_CHECK_MAX_MS }).enabled, false);
-  assert.equal(filmCloseGate(none, { known: true }).enabled, false);
-  assert.equal(filmCloseGate(none).enabled, false);
-  assert.equal(filmCloseGate(run, { waitedMs: PREP_GATE_MAX_MS }).enabled, false);
+  assert.deepEqual([filmCloseGate(none).enabled, filmCloseGate(none).kind], [true, "check"]);
+  assert.equal(filmCloseGate(none, { waitedMs: PREP_CHECK_MAX_MS }).enabled, true);
+  assert.equal(PREP_GATE_MAX_MS, 30_000);
+  assert.equal(filmCloseGate(run, { waitedMs: PREP_GATE_MAX_MS }).enabled, true);
 });
 
 test("G7 설치 중 안내 글", async () => {
@@ -156,8 +154,10 @@ test("W5 옛 소개 카드의 보던 장 칸 — 서버는 그대로 받는다(�
 
 test("W2 · W3 화면 배선", () => {
   const main = readFileSync("web/v2/main.ts", "utf8");
-  assert.ok(main.indexOf('await maybeOpenSetupFilm();') < main.indexOf('root.hidden = false;'), '새 기기에서는 기존 영상이 앱보다 먼저 열린다');
-  assert.equal((main.match(/await maybeOpenSetupFilm\(\)/g) || []).length, 1);
+  const switched = main.indexOf('const wsSwitched =');
+  const filmStart = main.indexOf('await maybeOpenSetupFilm(wsSwitched);');
+  assert.ok(switched >= 0 && switched < filmStart && filmStart < main.indexOf('root.hidden = false;'), '워크스페이스 전환 여부를 먼저 판정한다');
+  assert.equal((main.match(/await maybeOpenSetupFilm\(/g) || []).length, 1);
   assert.ok(!main.includes('device-setup'), '별도 설정 화면을 만들지 않는다');
   assert.ok(!/intro-tour|intro:\s*\{/.test(main), "옛 소개 카드 배선이 남았다");
   const film = readFileSync("web/v2/setup-film.ts", "utf8");

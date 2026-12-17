@@ -580,19 +580,16 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
 export async function bootV2(): Promise<void> {
   root = document.getElementById('v2-root');
   if (!root) return;
-  await maybeOpenSetupFilm();
+  // 전환 표식은 설치 영상과 나머지 부팅 경로가 함께 사용한다.
+  const wsSwitched = (() => {
+    try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
+    catch (_) { return false; }
+  })();
+  await maybeOpenSetupFilm(wsSwitched);
   //  #4632 앱빌더 ③ 의 앱 화면(#/i/…)을 보던 중 새로고침 — 앱빌더로 돌려보내 같은 화면과 코멘트 막대를 다시 연다(v2/review-resume.ts).
   { const to = reviewResumeTarget(location.hash); if (to) location.replace(location.pathname + location.search + to); }
   root.hidden = false;
   watchStaleShell();   // #1841 낡은 화면 자가복구 — 데스크톱 앱 창은 다시 열려도 loadURL 을 건너뛴다.
-  // ★ 이 부팅이 «워크스페이스 전환»으로 온 것인가 — switcher.ts switchTo 가 찍고 가는 표식(#2171).
-  //  표식은 **딱 이 한 번의 부팅**만 살아야 하므로 읽는 즉시 지운다. 아래 세 자리가 이 값을 본다:
-  //   ① 구역을 홈으로 되돌리기(#2230, 바로 아래) ② 처음 설정 자동 진입 차단(#2171) ③ 착지 탭을 홈으로(#2230).
-  //  ⚠ 여기서 한 번만 읽는다 — 자리마다 따로 읽으면 먼저 읽은 쪽이 지워서 뒤의 자리는 늘 거짓을 본다.
-  const wsSwitched = (() => {
-    try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
-    catch (_) { return false; }   // 프라이빗 모드 — 표식을 못 읽으면 종전 동작(복원·자동 진입 판정 그대로)
-  })();
   // 릴레이 복귀 알림(#1881) — CP OAuth 릴레이(슬랙·노션)가 테넌트로 돌려보낼 때 ?slack=ok|slack_error= /
   //  ?notion=ok|notion_error= 를 붙인다(해시 라우트 #/connect/<앱> 은 그대로 열린다). 여기서 한 번 알리고
   //  주소에서 지운다 — 안 지우면 새로고침·탭 복제 때마다 같은 토스트가 또 뜬다.
