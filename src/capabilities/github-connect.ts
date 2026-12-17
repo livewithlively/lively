@@ -64,7 +64,7 @@ const orgGithubConnect: Capability = {
   description:
     "GitHub App 설치·인가를 시작한다 — 반환된 authorization_url 의 GitHub 화면에서 **어느 저장소를 줄지 고르고** [허용]하면 " +
     "① 내 계정 토큰(이슈·PR 도구가 쓴다) ② 설치 정보(그 저장소들을 clone 할 수 있는 근거)가 함께 저장된다. " +
-    "그 선택 화면이 곧 접근 범위 선언이라 따로 권한을 고를 필요가 없다. 이미 설치한 사람은 GitHub 이 인가 단계로 바로 넘긴다.",
+    "매니지드에서는 계정을 승인한 뒤 가져올 개인 계정이나 조직을 고른다. 설치가 없다면 깃허브에서 앱을 설치한다.",
   scope: "items", input: {},
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/github/connect"], parse: () => ({}) }] },
   handler: async (_input, user) => {
@@ -73,7 +73,7 @@ const orgGithubConnect: Capability = {
       const c = await startGithubAppConsent(user.userId);
       return {
         ok: true, authorization_url: c.authorizationUrl,
-        message: "이 URL 의 GitHub 화면에서 연결할 저장소를 고르고 허용하세요 — 완료되면 자동으로 저장됩니다.",
+        message: "깃허브에서 계정을 승인하고 가져올 개인 계정이나 조직을 선택해 주세요.",
       };
     } catch (err) {
       // 앱 미등록은 사용자 잘못이 아니다 — 관리자가 할 일을 그대로 말해 준다(막다른 에러로 두지 않는다).
@@ -124,13 +124,13 @@ const orgGithubAppRegister: Capability = {
 const orgGithubOauthComplete: Capability = {
   name: "org_github_oauth_complete", title: "GitHub OAuth 릴레이 완료(CP 전용)",
   description:
-    "라이블리 컨트롤플레인이 GitHub 과 교환한 토큰 응답(+설치 id)을 이 게이트웨이의 서명 state 와 함께 넣는다. " +
+    "라이블리 컨트롤플레인이 GitHub 과 교환한 토큰 응답과 확인한 설치 번호을 이 게이트웨이의 서명 state 와 함께 넣는다. " +
     "토큰은 연결자의 금고(github_pat), 설치 id 는 조직 슬롯에 저장한다. 사람이 직접 부를 일은 없다.",
   scope: "admin",
   input: {
     state: z.string().describe("이 게이트웨이가 발급한 서명 state"),
-    token: z.record(z.unknown()).optional().describe("GitHub 토큰 엔드포인트 응답 JSON 원문(인가를 건너뛴 설치-only 면 생략)"),
-    installation_id: z.string().optional().describe("설치 id(인가만 하고 설치를 안 했으면 생략)"),
+    token: z.record(z.unknown()).optional().describe("GitHub 계정 승인 결과"),
+    installation_id: z.string().optional().describe("계정이 접근할 수 있는 설치 번호"),
   },
   expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/github/oauth-complete"], parse: (req) => req.body ?? {} }] },
   handler: async (input, user) => {
@@ -138,7 +138,7 @@ const orgGithubOauthComplete: Capability = {
     if (typeof i.state !== "string" || !i.state) throw new HttpError(400, "state 는 필수입니다");
     const inst = typeof i.installation_id === "string" ? i.installation_id : null;
     const tok = i.token && typeof i.token === "object" ? i.token : null;
-    if (!tok && !inst) throw new HttpError(400, "token 이나 installation_id 중 하나는 있어야 합니다");
+    if (!tok || !inst) throw new HttpError(400, "깃허브 계정 승인과 설치 확인이 모두 필요합니다.");
     try { return await completeGithubAppInstall(i.state, tok, inst, user?.userId ?? "cp-relay"); }
     catch (err) { throw new HttpError(400, (err as Error).message); }
   },

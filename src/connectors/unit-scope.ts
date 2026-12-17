@@ -1,3 +1,4 @@
+import { installationRepos } from "../org/credentials/github-installation-repos.js";
 // 단위 관리 수집기의 실행 범위(#5999) — «이 수집기가 이번 실행에 무엇을 읽나» 를 수집 단위 표의 담당 판정으로 정한다.
 //
 //  종전: 수집기 하나가 제 설정 범위(비면 토큰이 보는 전부)를 읽은 위치 하나로 통째로 훑었다.
@@ -153,6 +154,10 @@ export async function listVisibleUnits(preset: string, cfg: Record<string, strin
     const token = cfg.token;
     if (!token) return null;
     const host = String(cfg.host ?? "").trim().toLowerCase() || "github.com";
+    if (cfg.github_installation_id) {
+      const rows = await installationRepos(cfg.github_installation_id, token);
+      return { instance: host, items: rows.map(r => ({ ref: r.full_name, name: r.full_name, kind: "repo" as const })), complete: true };
+    }
     const base = host === "github.com" ? "https://api.github.com" : `https://${host}/api/v3`;
     const items: VisibleUnit[] = [];
     let complete = false;

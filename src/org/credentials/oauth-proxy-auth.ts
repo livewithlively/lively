@@ -133,9 +133,17 @@ async function vaultClient(authKind: string): Promise<OAuthClientInfo | null> {
  * 갱신에 쓸 클라이언트. 대개 금고(gateway `<kind>/oauth:client`)지만 **플랫폼 소유 앱**으로 발급된 토큰은 다르다(#4211):
  *  매니지드는 CP 릴레이가 동의·교환을 대신해 테넌트 금고에 클라이언트가 **없다** — 그 kind 는 공유 게이트웨이 env 의
  *  플랫폼 클라이언트로 갱신해야 한다. 안 그러면 연결 1시간 뒤 «OAuth 클라이언트 정보가 없습니다» 로 도구가 전멸한다.
- *  규칙(릴레이면 플랫폼 먼저 · 직결이면 금고 먼저)은 kind 별 해소기가 갖는다. 지금은 Microsoft 만 이 길을 탄다.
+ *  규칙(릴레이면 플랫폼 먼저 · 직결이면 금고 먼저)은 kind 별 해소기가 갖는다.
  */
+export function githubRefreshClient(env: NodeJS.ProcessEnv): OAuthClientInfo | null {
+  const client_id = env.GITHUB_OAUTH_CLIENT_ID?.trim();
+  const client_secret = env.GITHUB_OAUTH_CLIENT_SECRET?.trim();
+  if (!env.GITHUB_OAUTH_RELAY_URL?.trim() || !client_id || !client_secret) return null;
+  return { client_id, client_secret };
+}
+
 async function defaultLoadClient(authKind: string): Promise<OAuthClientInfo | null> {
+  if (authKind === GITHUB_USER_TOKEN_KIND) return githubRefreshClient(process.env) ?? vaultClient(authKind);
   if (authKind === MICROSOFT_KIND) return resolveMicrosoftOAuthClient(() => vaultClient(authKind));
   //  [Google 연결](google_oauth) — 릴레이면 플랫폼 클라이언트(GOOGLE_OAUTH_CLIENT_*)가 먼저다(#4211). 종전엔 금고만 봐서 매니지드에선
   //   «OAuth 클라이언트 정보가 없습니다» 로 1시간 뒤 구글 도구가 끊겼다(플랫폼 클라이언트는 수집기 해소에만 걸려 있었다).

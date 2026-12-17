@@ -10,7 +10,7 @@ import { GATEWAY_OWNER, listMemberSecretsPublic, resolveMemberSecret, type Membe
 //   org/store/collectors → connectors/config 순환이 생긴다(check-imports 게이트). 해소 시점에만 필요한 부품이라 그때 든다.
 
 export const GITHUB_TOKEN_KIND = "github_pat";
-export interface GithubTokenResolution { token?: string; warning?: string }
+export interface GithubTokenResolution { token?: string; installationId?: string; warning?: string }
 
 /**
  * 이 칸이 [GitHub 연결](라이블리 앱 연결)이 저장한 토큰 묶음인가 — 붙여 넣은 개인 토큰과 같은 칸(github_pat)을 써서 meta 로만 갈린다.
@@ -55,7 +55,10 @@ export async function resolveGithubTokenSource(
   const memberId = isMember ? s.slice(7).trim() : null;
   const owner = isOrg ? GATEWAY_OWNER : `member:${memberId}`;
   const rows = await deps.list(owner).catch(() => []);
-  const slot = pickGithubSlot(rows, host);
+  // 앱에서 계정을 선택한 뒤에는 예전에 저장한 호스트별 토큰으로 수집 범위가 바뀌지 않게 한다.
+  const selected = host.toLowerCase() === "github.com" && isMember
+    ? rows.find(r => r.kind === GITHUB_TOKEN_KIND && r.has_secret && !r.scope_key && r.meta?.github_installation_id) : undefined;
+  const slot = selected ?? pickGithubSlot(rows, host);
   if (!slot) {
     return { warning: isOrg
       ? `조직 공용 GitHub 토큰이 없습니다 — 관리탭 ▸ 자격 금고에 github_pat 을 등록하거나 token_source 를 member:<구성원 id> 로 바꾸세요`
@@ -65,7 +68,11 @@ export async function resolveGithubTokenSource(
   if (!resolved?.secret) return { warning: `GitHub 토큰을 읽지 못했습니다(${owner}) ${CONNECT}` };
   try {
     const token = await deps.bearer(resolved);
-    return token ? { token } : { warning: `GitHub 토큰이 비어 있습니다(${owner}) ${CONNECT}` };
+    const id = resolved.meta?.github_installation_id;
+    if (id !== undefined && (host.toLowerCase() !== "github.com" || !/^[1-9][0-9]*$/.test(String(id)))) {
+      return { warning: "깃허브에서 연결한 계정을 확인해 주세요." };
+    }
+    return token ? { token, ...(id ? { installationId: String(id) } : {}) } : { warning: `GitHub 토큰이 비어 있습니다(${owner}) ${CONNECT}` };
   } catch (e) {
     // 만료 갱신 실패(refresh token 소진·앱 자격 소실) — 옛 토큰으로 계속 긁지 않는다.
     return { warning: `GitHub 토큰 갱신에 실패했습니다(${owner}): ${(e as Error).message} ${CONNECT}` };

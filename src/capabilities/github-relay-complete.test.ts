@@ -35,3 +35,29 @@ t("GR3 토큰 파싱 — 만료 있는 앱/없는 앱 둘 다 받는다(expires_
 });
 
 console.log(`\nok  #2243 GitHub 릴레이 완료 — ${pass}건`);
+
+const { completeGithubAppInstall } = await import("../org/credentials/oauth-broker.js");
+const { githubRefreshClient, refreshedMeta } = await import("../org/credentials/oauth-proxy-auth.js");
+const { installationRepos } = await import("../org/credentials/github-installation-repos.js");
+const { parseRepoList, selectedGithubRepos } = await import("../connectors/github.js");
+const signed = signState({ m: "test", s: GITHUB_APP_SERVER, k: "", n: "test" });
+await assert.rejects(completeGithubAppInstall(signed, null, "9"), /계정 사용 승인/);
+await assert.rejects(completeGithubAppInstall(signed, { access_token: "placeholder" }, null), /선택/);
+const client = { GITHUB_OAUTH_CLIENT_ID: "test", GITHUB_OAUTH_CLIENT_SECRET: "test-only" };
+assert.equal(githubRefreshClient(client), null);
+assert.equal(githubRefreshClient({ GITHUB_OAUTH_RELAY_URL: "https://example.org" }), null);
+assert.deepEqual(githubRefreshClient({ ...client, GITHUB_OAUTH_RELAY_URL: "https://example.org" }),
+  { client_id: "test", client_secret: "test-only" });
+assert.equal(refreshedMeta({ github_installation_id: "9" }, { access_token: "test", token_type: "bearer" }).github_installation_id, "9");
+let pages = 0;
+const repos = await installationRepos("9", "test", async (url) => {
+  assert.equal(String(url), "https://api.github.com/user/installations/9/repositories?per_page=100&page=" + (++pages));
+  return Response.json({ repositories: pages === 1 ? Array.from({length:100}, (_,i) => ({full_name:"acme/r"+i})) : [{full_name:"acme/last"}] });
+});
+assert.equal(selectedGithubRepos([], repos).length, 101);
+assert.deepEqual(selectedGithubRepos(parseRepoList("acme/last another/org"), repos).map(r => r.full), ["acme/last"]);
+assert.throws(() => selectedGithubRepos([], []), /저장소/);
+assert.throws(() => selectedGithubRepos(parseRepoList("another/org"), repos), /저장소/);
+await assert.rejects(installationRepos("9", "test", async () => new Response("", { status: 401 })), /401/);
+await assert.rejects(installationRepos("../", "test", async () => { throw new Error("잘못된 주소로 호출"); }), /번호/);
+console.log("ok  설치 확인·갱신·저장소 범위");
