@@ -337,6 +337,11 @@ async function PAGE_MAIN() {
       if (a && a.status) return J({ error: a.error || "거절" }, a.status);
       return J(a || { closed: true, session_id: body && body.session_id });
     }
+    //  (상민 2026-12-17) 가져오기 칸의 사정 — 도우미가 알린 칸의 끝(ended). srv.turn 이 답을 정한다(없으면 칸 없음). 부른 세션을 적는다.
+    if (!post && p === "/api/ui/me/connect/turn") {
+      (srv.turnQs = srv.turnQs || []).push(u.searchParams.get("session_id"));
+      return J(srv.turn || { step: null, ended: null, hold: false, why: "no-step" });
+    }
     //  연결 세션이 건 물음(session_ask_choice) — 가져오는 중 창이 브라우저 아래에 그린다.
     if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
@@ -723,6 +728,44 @@ async function PAGE_MAIN() {
     const second = vis(".cnh-now-retry");
     srv = base();
     return { first, second, count: D.start.length };
+  });
+  //  (상민 2026-12-17 «PostgreSQL 에서 여기서 멈출게요 눌렀는데 도우미가 끝나 버림 · 뒤에 앱 많이 남았는데») 도우미가 칸의 끝을 알리면(서버 me_connect_turn 의 ended)
+  //   창이 그 칸을 건너뛰고 다음 칸을 곧바로 맡긴다 — 맡길 때 지금 칸 · 남은 칸을 싣고, 다른 칸의 끝 · 끝냄(done)으로는 건너뛰지 않는다.
+  await step("step-end-skip", async () => {
+    //  6초 주기(NOTE_POLL_MS)를 이 장면에서만 0.15초로 돌린다 — 주기 세 번을 실제로 기다리면 이 파일 하나가 CI 파일당 예산(45초)을 넘었다(50초).
+    //   고정 시간 대신 «창이 칸의 끝을 읽으러 온 횟수» 로 판정 시점을 잡는다. 이 장면이 만든 주기 타이머는 다음 장면의 mount(destroy → dropRun)가 걷는다.
+    const realSI = window.setInterval;
+    window.setInterval = (fn, ms, ...a) => realSI(fn, ms === HUB.NOTE_POLL_MS ? 150 : ms, ...a);
+    try {
+      const D = mkDrive();
+      const steps = [];
+      const start = D.api.start;
+      D.api.start = (text, o) => { steps.push(o && o.step ? JSON.parse(JSON.stringify(o.step)) : null); return start(text, o); };
+      srv = { ...base() };
+      await mount("normal", { drive: D });
+      await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+      const plan = () => qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state);
+      const reads = () => (srv.turnQs || []).length;
+      //  새 값을 준 뒤 창이 n 번 더 읽으러 올 때까지(상한 4초) — 읽기는 겹치지 않으니 n 번째 읽기가 오면 그 앞 읽기의 처리는 끝났다.
+      const readsAfter = async (n) => { const want = reads() + n; for (let i = 0; i < 160 && reads() < want; i++) await sleep(25); await sleep(200); };
+      const first = { starts: D.start.length, step: steps[0] ?? null };
+      D.busy = false;   // 도우미의 턴이 끝났다(세션 목록이 쉬는 중)
+      const lab = steps[0] ? steps[0].label : "";
+      srv.turn = { step: steps[0], ended: { outcome: "skipped", label: "다른 앱", why: "", at: 11 }, hold: false, why: "ended" };
+      await readsAfter(2);
+      const other = { starts: D.start.length, plan: plan() };
+      srv.turn = { step: steps[0], ended: { outcome: "done", label: lab, why: "", at: 12 }, hold: false, why: "ended" };
+      await readsAfter(2);
+      const done = { starts: D.start.length, plan: plan() };
+      srv.turn = { step: steps[0], ended: { outcome: "skipped", label: lab, why: "접속이 막혔다", at: 13 }, hold: false, why: "ended" };
+      const before = D.start.length;
+      for (let i = 0; i < 160 && D.start.length <= before; i++) await sleep(25);
+      await sleep(200);
+      const skipped = { starts: D.start.length, step: steps[1] ?? null, plan: plan(), text: D.start.length ? D.start.at(-1).text : "" };
+      const turnReads = reads(), turnSid = (srv.turnQs || [])[0] ?? null;
+      srv = base();
+      return { first, other, done, skipped, turnReads, turnSid };
+    } finally { window.setInterval = realSI; }
   });
   for (const fails of [false, true]) await step(fails ? "retry-navigation-failure" : "retry-navigation", async () => {
     const D = mkDrive();
@@ -3483,6 +3526,19 @@ t("깃허브 구독 거절 직후 위치와 재시도 표시 · 두 번 눌러�
 });
 t("앞 앱의 구독 거절을 다음 앱의 재시도 사유로 쓰지 않는다", () => {
   assert.deepEqual(got("retry-next-app"), { first: true, second: false, count: 2 });
+});
+t("SE ★ 도우미가 칸의 끝(건너뜀)을 알리면 그 칸을 건너뛰고 다음 앱을 곧바로 맡긴다 — 지금 칸 · 남은 칸을 싣고, 다른 칸의 끝 · 끝냄으로는 넘기지 않는다", () => {
+  const r = got("step-end-skip");
+  assert.deepEqual(r.first, { starts: 1, step: { label: "슬랙", left: ["노션"] } }, "★ 칸을 맡길 때 지금 칸 · 남은 칸을 안 보낸다");
+  assert.equal(r.other.starts, 1, "★ 다른 칸의 끝으로 지금 칸을 건너뛰었다");
+  assert.equal(r.done.starts, 1, "끝냄(done)인데 연결 확인 없이 다음 칸을 맡겼다");
+  assert.equal(r.skipped.starts, 2, "★ 도우미가 건너뜀을 알렸는데 다음 앱을 맡기지 않는다 — PostgreSQL 에서 멈춘 그 버그");
+  assert.deepEqual(r.skipped.step, { label: "노션", left: [] }, "다음 칸을 맡길 때 지금 칸이 틀렸다");
+  assert.equal(r.skipped.plan[0], "app:slack:skip", "건너뛴 칸이 «건너뜀» 으로 남지 않는다");
+  assert.match(r.skipped.text, /노션/, "다음 지시가 노션이 아니다");
+  assert.doesNotMatch(r.skipped.text, /^사용자가 \[건너뛰기\]를 눌렀어/, "도우미가 스스로 건너뛴 칸을 «사용자가 [건너뛰기]를 눌렀어» 로 알렸다(#6505 머리)");
+  assert.ok(r.turnReads >= 3, `칸의 끝을 서버에서 읽지 않는다(${r.turnReads}번)`);
+  assert.equal(r.turnSid, "box-1", "다른 세션의 칸을 읽었다");
 });
 t("중앙에만 코덱스 로그인 · 재시도 중 재진입해도 새 세션으로 이어진다", () => {
   assert.match(got("retry-navigation-failure"), /다시 연결해 주세요/);

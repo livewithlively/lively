@@ -78,9 +78,11 @@ export type ConnectRunOpen = { ai: true; sessionId: string; href: string; create
  *  세션에 넣고, 멈췄거나 없으면 그 말을 첫 지시로 새로 연다. 넣지 못했으면 서버가 던진다 — 부르는 쪽이 사람에게 이유를 말한다.
  *  text 가 없으면 앱을 정하지 않은 가져오기(job connect).
  */
-export async function openConnectRun(o: { text?: string | null; sessionId?: string | null; fromWelcome?: boolean; retryWith?: 'codex'; clearAsks?: boolean } = {}): Promise<ConnectRunOpen> {
+export async function openConnectRun(o: { text?: string | null; sessionId?: string | null; fromWelcome?: boolean; retryWith?: 'codex'; clearAsks?: boolean; step?: { label: string; left: string[] } | null } = {}): Promise<ConnectRunOpen> {
   const body: Record<string, unknown> = o.text ? { text: o.text } : { job: 'connect' };
   if (o.sessionId) body.session_id = o.sessionId;
+  //  (상민 2026-12-17) 차례 있는 연결의 한 칸 — 서버가 그 세션에 «지금 칸 · 남은 칸» 을 적는다(턴 끝 훅 · 칸의 끝 읽기가 쓴다).
+  if (o.step) body.step = o.step;
   if (o.fromWelcome) body.from = 'welcome';
   if (o.retryWith) body.retry_with = o.retryWith;
   //  (2026-12-17 상민) 새 칸(다른 앱)을 맡긴다 — 도우미에 걸린 앞 일의 물음을 말을 넣기 전에 내려 달라고 한다(서버 me_connect_open clear_asks).

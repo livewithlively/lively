@@ -666,7 +666,8 @@ t("HN ★ 도우미의 말 — 마지막 사람 말 뒤의 말만 · 턴 끝 표
   //  N8 배선 — 창이 화면 시계로 조용함을 재고 · 접어도 읽고 · 새 앱을 보낼 때 지난 말을 지운다
   const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
   assert.match(hub, /\{ sinceMs: RUN\.sentAt \? RUN\.sentAt - NOTE_SINCE_SLACK_MS : 0, quietMs: Date\.now\(\) - noteGrewAt \}/, "창이 조용함을 화면 시계로 재지 않는다");
-  assert.match(hub, /noteTimer = window\.setInterval\(\(\) => \{ if \(sheet\) void readNote\(sid\); \}, NOTE_POLL_MS\);/, "접어 둔 동안 도우미 말을 안 읽는다(띠가 «기다려요» 를 못 말한다)");
+  //  (상민 2026-12-17) 같은 박자에 도우미가 알린 칸의 끝도 읽는다 — 접어 둔 동안에도 건너뜀이면 다음 칸으로 간다.
+  assert.match(hub, /noteTimer = window\.setInterval\(\(\) => \{ if \(sheet\) \{ void readNote\(sid\); void readStep\(sid\); \} \}, NOTE_POLL_MS\);/, "접어 둔 동안 도우미 말 · 칸의 끝을 안 읽는다(띠가 «기다려요» 를 못 말하고, 건너뜀을 알려도 다음 칸으로 안 간다)");
   assert.match(hub, /RUN\.sent = it\.key; RUN\.sentAt = Date\.now\(\); sending = true;\s*note = null;/, "새 앱을 보낼 때 앞 앱의 말을 지우지 않는다");
 });
 t("HF ★ 도우미 말 이어 읽기 — 처음만 꼬리 · 다음부터 받은 끝부터 · 빈 판은 그대로 · 대화 파일이 갈리거나 줄면 처음부터 · 끝을 못 받으면 꼬리로 남아 겹치지 않는다 · 들고 있는 줄 상한", () => {
@@ -1306,6 +1307,75 @@ t("SK2 ★ 건너뛴 다음 말의 머리 — «사용자가 [건너뛰기]를 �
   assert.equal(need().connectSayFrom(one), next, "★ 머리가 붙은 말에서 맡긴 말을 되찾지 못한다");
   assert.equal(need().connectSayFrom(need().connectSaySkipped(["피그마 연결"], need().connectSayVia("구글", "ChatGPT"))), need().connectSayVia("구글", "ChatGPT"));
   assert.equal(need().connectSayFrom("사용자가 [건너뛰기]를 눌렀어 — 피그마 연결은 건너뛴다."), null, "머리만 있는 말을 맡긴 말로 읽었다");
+});
+
+// ── 도우미가 알린 칸의 끝(상민 2026-12-17 «여기서 멈출게요 눌렀는데 도우미가 끝나 버림 · 뒤에 앱 많이 남았는데») ──────────────
+//  SE1 지금 칸 · 남은 칸 — 끝난 칸 · 건너뛴 칸은 남은 칸에서 빠진다 · 지금 칸 앞의 칸은 남은 칸이 아니다
+//  SE2 로그인 · 자료 정리 승인 칸은 이름 뒤에 그 일을 붙인다 / 차례에 없는 칸 → 남은 칸 없음
+//  SE3 ★ 건너뜀 · 지금 칸의 끝 · 턴이 끝났다 → 건너뛴다
+//  SE4 건너뜀 · 턴이 아직 돈다 · 본 지 45초 안 → 기다린다(도는 턴 한가운데 다음 지시를 넣지 않는다)
+//  SE5 ★ 건너뜀 · 턴이 돈다 · 본 지 45초(경계 포함) → 건너뛴다(바쁨 판정이 고장 나도 차례가 멈추지 않게)
+//  SE6 ★ 끝의 칸 이름이 지금 칸과 다르다(사람이 먼저 넘겼다) → 아무것도 안 한다 / 이름 없는 끝도
+//  SE7 끝냄 → 상태 다시 읽기(턴과 무관)
+//  SE8 끝 없음 · 지금 칸 없음 · 이미 처리한 끝 → 아무것도 안 한다
+//  red 입증(mutation — 고친 뒤 되돌렸다): 이름 비교를 빼면 SE6 · 기다림 경계를 > 로 바꾸면 SE5 · 처리 표시를 안 보면 SE8 이 빨갛다.
+const PI = (key, kind, label) => ({ key, kind, label, icon: key });
+t("SE1 지금 칸 · 남은 칸 — 끝난 · 건너뛴 칸은 빠지고, 앞의 칸은 남은 칸이 아니다", () => {
+  const { planStepInfo } = need();
+  const plan = [PI("app:a", "app", "슬랙"), PI("db:pg", "db", "PostgreSQL"), PI("db:my", "db", "MySQL"), PI("db:gcs", "db", "Google Cloud SQL"), PI("db:rds", "db", "Amazon RDS · Aurora")];
+  const gone = (k) => k === "db:gcs" || k === "app:a";
+  assert.deepEqual(planStepInfo(plan, plan[1], gone), { label: "PostgreSQL", left: ["MySQL", "Amazon RDS · Aurora"] });
+  assert.deepEqual(planStepInfo(plan, plan[4], () => false), { label: "Amazon RDS · Aurora", left: [] }, "마지막 칸인데 남은 칸이 있다");
+});
+t("SE2 로그인 · 승인 칸은 그 일을 붙인다 / 차례에 없는 칸 → 남은 칸 없음", () => {
+  const { planStepInfo, planStepName } = need();
+  const plan = [PI("seat:claude", "seat", "Claude"), PI("login:codex", "login", "ChatGPT"), PI("app:notion", "app", "노션")];
+  assert.deepEqual(planStepInfo(plan, plan[0], () => false), { label: "Claude 자료 정리 승인", left: ["ChatGPT 로그인", "노션"] });
+  assert.equal(planStepName(PI("git:x", "git", "다른 Git 서버")), "다른 Git 서버");
+  assert.deepEqual(planStepInfo(plan, PI("app:x", "app", "X"), () => false), { label: "X", left: [] });
+});
+const END = (o = {}) => ({ outcome: "skipped", label: "PostgreSQL", at: 1000, ...o });
+const MV = (o = {}) => need().stepEndMove({ ended: END(), cur: "PostgreSQL", turnOver: true, seenMs: 0, handled: false, ...o });
+t("SE3 ★ 건너뜀 · 지금 칸 · 턴 끝남 → 건너뛴다", () => {
+  assert.equal(MV(), "skip", "★ 도우미가 건너뜀을 알렸는데 다음 칸으로 넘어가지 않는다 — PostgreSQL 에서 멈춘 그 버그");
+});
+t("SE4 건너뜀 · 턴이 돈다 · 45초 안 → 기다린다", () => {
+  assert.equal(MV({ turnOver: false, seenMs: 0 }), "wait");
+  assert.equal(MV({ turnOver: false, seenMs: need().STEP_END_WAIT_MS - 1 }), "wait");
+});
+t("SE5 ★ 건너뜀 · 턴이 돈다 · 45초(경계 포함) → 건너뛴다", () => {
+  assert.equal(MV({ turnOver: false, seenMs: need().STEP_END_WAIT_MS }), "skip", "★ 바쁨 판정이 «도는 중» 에 굳으면 차례가 영영 멈춘다");
+});
+t("SE6 ★ 끝의 칸 이름이 지금 칸과 다르다 → 아무것도 안 한다", () => {
+  assert.equal(MV({ cur: "MySQL" }), null, "★ 사람이 먼저 넘긴 칸(PostgreSQL)의 끝으로 MySQL 까지 건너뛰었다");
+  assert.equal(MV({ ended: END({ label: null }) }), null, "어느 칸의 끝인지 모르는데 건너뛰었다");
+});
+t("SE7 끝냄 → 상태 다시 읽기(턴과 무관)", () => {
+  assert.equal(MV({ ended: END({ outcome: "done" }) }), "recheck");
+  assert.equal(MV({ ended: END({ outcome: "done" }), turnOver: false }), "recheck");
+});
+t("SE9 배선 — 칸을 맡길 때 · 이어 하기 때 지금 칸을 보내고, 칸의 끝을 서버에서 읽어 건너뜀이면 그 칸을 건너뛰고 다음 칸을 맡긴다", () => {
+  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(hub, /drive!\.start\(connectSaySkipped\([\s\S]{0,200}?planSay\(it\)\), \{ fromWelcome: firstRun, sessionId: RUN\.sessionId,(?: clearAsks: true,)? step: stepOf\(it\) \}\)/, "★ 칸을 맡길 때 지금 칸을 안 보낸다 — 서버가 붙들 칸 · 끝을 묶을 칸이 없다");
+  assert.match(hub, /RUN\.skipped\.add\(it\.key\);\n\s+RUN\.told\.add\(it\.key\);[^\n]*\n[\s\S]{0,120}?void advance\(\);/, "★ 도우미가 스스로 건너뛴 칸에 «사용자가 [건너뛰기]를 눌렀어» 머리를 붙인다");
+  assert.match(hub, /drive\.start\(text, \{ fromWelcome: firstRun, sessionId: old, retryWith, \.\.\.\(cur \? \{ step: stepOf\(cur\) \} : \{\}\) \}\)/, "이어 하기로 새 도우미를 열 때 지금 칸을 안 보낸다");
+  assert.match(hub, /api\('\/api\/ui\/me\/connect\/turn\?session_id=' \+ encodeURIComponent\(sid\)\)/, "칸의 끝을 서버에서 읽지 않는다");
+  assert.match(hub, /stepEndMove\(\{ ended: e, cur: planStepName\(it\),/, "지금 칸의 이름으로 끝을 대어 보지 않는다(다른 칸의 끝으로 건너뛴다)");
+  assert.match(hub, /if \(move === 'recheck'\) \{ void reloadTiles\(\); return; \}\n\s+RUN\.skipped\.add\(it\.key\);[\s\S]{0,200}?void advance\(\);/, "★ 건너뜀을 받고도 그 칸을 건너뛰고 다음 칸을 맡기지 않는다");
+  assert.match(hub, /stepEndSeen = null;[^\n]*\n\s+RUN\.sent = it\.key; RUN\.sentAt = Date\.now\(\); sending = true;/, "새 칸을 맡길 때 앞 칸의 끝 기억을 안 지운다");
+  const own = readFileSync(path.join(root, "web/v2/connect-own-ai.ts"), "utf8");
+  assert.match(own, /if \(o\.step\) body\.step = o\.step;/, "가져오기 문에 지금 칸을 싣지 않는다");
+  //  창이 칸을 끝냈을 때(연결됨을 봤다 · 사람이 [건너뛰기]) 서버의 지금 칸도 끝낸다 — 안 끝내면 그 뒤 다른 일(정리 지시)의 턴을 훅이 지난 칸으로 붙든다.
+  assert.match(hub, /RUN\.done\.add\(it\.key\);\n\s+closeStep\(it, 'done'\);/, "★ 연결됨을 보고 넘긴 칸을 서버에 끝내지 않는다");
+  assert.match(hub, /RUN\.skipped\.add\(c\.key\);\n\s+closeStep\(c, 'skipped'\);/, "★ 사람이 [건너뛰기] 한 칸을 서버에 끝내지 않는다");
+  assert.match(hub, /api\('\/api\/ui\/me\/connect\/step', \{ method: 'POST', body: JSON\.stringify\(\{ session_id: sid, app: planStepName\(it\), outcome \}\) \}\)/, "칸 끝내기 문의 주소 · 몸통");
+  assert.match(hub, /if \(!sid \|\| !drive \|\| RUN\.sent !== it\.key \|\| it\.way === 'direct' \|\| inlineLoginStep\(it\)\) return;/, "도우미에게 맡기지 않은 칸(바로 연결 · 로그인)까지 서버에 끝낸다");
+});
+t("SE8 끝 없음 · 지금 칸 없음 · 이미 처리한 끝 → 아무것도 안 한다", () => {
+  assert.equal(MV({ ended: null }), null);
+  assert.equal(MV({ ended: undefined }), null);
+  assert.equal(MV({ cur: null }), null);
+  assert.equal(MV({ handled: true }), null, "같은 끝을 두 번 처리했다 — 칸 둘을 건너뛴다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -201,6 +201,9 @@ export const APP_CONTEXT_UNSAFE_TOOLS: ReadonlyMap<string, string> = new Map([
   ["me_connect_open", NEW_TOKEN_OR_RUN_WHY],
   //  (#5999) 연결 도우미 닫기 — 구성원의 AI 세션을 끈다(같은 묶음 · 앱이 부를 까닭이 없다).
   ["me_connect_close", NEW_TOKEN_OR_RUN_WHY],
+  //  (상민 2026-12-17) 연결 도우미의 칸 끝내기 · 그 칸의 사정 — 구성원의 가져오기 창을 다음 앱으로 넘기고 그 세션의 턴을 붙든다(같은 묶음).
+  ["session_connect_step", NEW_TOKEN_OR_RUN_WHY],
+  ["me_connect_turn", NEW_TOKEN_OR_RUN_WHY],
 ]);
 //  묶음은 이름 꼴로 막는다 — 이름을 하나씩 적으면 새 형제가 생길 때마다 열린다(재재검토에서 둘이, 재재재검토 뒤에 셋이 그렇게 빠졌다).
 //   꼴로 막으면 같은 묶음의 새 도구도 기본이 닫힘이다.
