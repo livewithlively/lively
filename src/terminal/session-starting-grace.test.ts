@@ -45,7 +45,7 @@ let nodeQueries = 0;
 const NODE_ROWS = [{ id: "n-mac", name: "상민 맥북" }];
 (itemsPool as unknown as { query: unknown }).query = async (sqlIn: unknown) => {
   const sql = String(sqlIn).replace(/\s+/g, " ").trim();
-  if (sql.startsWith("SELECT id, owner, label, harness,") && sql.endsWith("FROM org_session_state WHERE superseded_by IS NULL")) { stateQueries++; return { rows }; }
+  if (sql.startsWith("SELECT id, owner, label, harness,") && sql.includes("FROM org_session_state WHERE superseded_by IS NULL")) { stateQueries++; return { rows }; }
   //  노드 행 보강(decorateNodeRows)이 이름을 찾는 조회 — 이 시험 프로세스엔 연결된 노드가 없어 DB 갈래로 온다.
   if (sql.startsWith("SELECT * FROM org_node ORDER BY created_at")) { nodeQueries++; return { rows: NODE_ROWS }; }
   throw new Error(`시험 페이크가 모르는 SQL: ${sql.slice(0, 80)}`);
