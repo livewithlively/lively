@@ -332,8 +332,10 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   const sending = (on: boolean, viaKey = false): void => {
     card.classList.toggle('sending', on); card.classList.toggle('kbd', on && viaKey);
     send.disabled = on; runPicker.disable(on); runControl.disable(on);
-    // 전송이 끝나면 함께 비울 프로젝트·첨부·초대도 기다리는 동안 바뀌지 않게 한다.
-    destWrap.inert = card.inert = on;
+    // 보낸 뒤 비울 선택만 잠근다. 카드 전체를 잠그면 화면 읽기 도구가 전송 상태도 읽지 못한다.
+    destWrap.inert = on;
+    att.btn.inert = att.chips.inert = on;
+    mention.chips.inert = mention.menu.inert = on;
     //  ⚠ 글 칸은 disabled 가 아니라 readOnly — 꺼진 칸은 opacity .55(40-v2.css .v2-launch-in:disabled)라 방금 쓴 글이 흐려진다.
     ta.readOnly = on;
     if (on) { send.setAttribute('aria-busy', 'true'); send.setAttribute('aria-label', '세션을 여는 중'); }
@@ -346,14 +348,12 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
     // 올리는 중 전송 금지 — 막지 않으면 아직 안 올라간 파일이 지시에서 조용히 빠진다.
     if (att.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 보내주세요.'); return; }
     sending(true, viaKey);
-    // ⚠ 초안은 **보내기 전에** 비운다. 이 글은 이제 세션의 것이고, 홈 탭이 그대로 그 세션 화면이 되어야 하기
-    //  때문이다 — 초안이 남아 있으면 라우터가 '쓰던 홈'으로 보고 세션을 새 탭에 연다(main.ts onHash).
-    draft?.onChange('');
-    const d = dest(); const pre = destPre.get();
-    // resolve() — value() 가 아니다(#3833): 어느 컴퓨터가 켜져 있나는 «지금» 을 물어야 한다.
-    //  null(#6237) — 보내지 않는다(중앙 컴퓨터 로그인 창에서 로그인하러 갔거나 취소했다). 쓰던 글을 되돌려 두고 입력을 다시 연다.
     let ok = false;
     try {
+      // 초안이 남아 있으면 라우터가 '쓰던 홈'으로 보고 세션을 새 탭에 연다(main.ts onHash).
+      draft?.onChange('');
+      const d = dest(); const pre = destPre.get();
+      // 실행 위치를 다시 확인한다. 로그인을 취소하면 전송하지 않고 초안을 복원한다.
       const run = await runPicker.resolve();
       if (!run) return;
       ok = await openQuickSession(text + mention.tail() + att.tail(), {
@@ -373,14 +373,13 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
           ta.focus();
           ta.setSelectionRange(ta.value.length, ta.value.length);
         }
+      } else {
+        // #6478 — 응답 전에 탭을 옮기면 원래 홈은 그대로 남는다. 보낸 지시와 그 지시의 선택만 비운다.
+        ta.value = '';
+        att.clear(); mention.clear();
+        destMain.clear(); destPre.clear();
+        ta.style.height = 'auto';   // 숨은 탭에서 scrollHeight 를 재면 0 이다.
       }
-    }
-    // #6478 — 응답 전에 탭을 옮기면 원래 홈은 그대로 남는다. 보낸 지시와 그 지시의 선택만 비운다.
-    if (ok) {
-      ta.value = '';
-      att.clear(); mention.clear();
-      destMain.clear(); destPre.clear();
-      ta.style.height = 'auto';   // 숨은 탭에서 scrollHeight 를 재면 0 이다.
     }
   };
   send.onclick = () => { void submit(false); };

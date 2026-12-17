@@ -70,7 +70,8 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
 
   let srcCount = 0;   // 이번 배치에서 자료(source)로 등록된 파일 수(#1881) — 서버 PUT 응답의 source_id 로 센다.
   async function attachFiles(files: File[]): Promise<void> {
-    if (!files.length) return;
+    // 전송 중에는 첨부 단추 외에 붙여넣기와 드롭으로도 새 파일을 받지 않는다.
+    if (!files.length || btn.inert) return;
     let ok = 0;
     for (const f of files) {
       if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} — 파일이 너무 커요(상한 1GB). 나눠서 올려주세요.`, true); continue; }

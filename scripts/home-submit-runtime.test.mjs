@@ -7,7 +7,7 @@ import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬이 없어 홈 전송 검증을 건너뜁니다"); process.exit(0); }
 const bundle = buildSync({
-  stdin: { contents: "export { renderHome } from './web/v2/views.ts';", resolveDir: path.resolve(import.meta.dirname, "..") },
+  stdin: { contents: "export { renderHome } from './web/v2/views.ts'; export { createTabs } from './web/v2/tabs.ts';", resolveDir: path.resolve(import.meta.dirname, "..") },
   bundle: true, format: "iife", globalName: "Home", write: false, platform: "browser", target: "es2020",
   define: { "import.meta.url": "location.href" },
 }).outputFiles[0].text;
@@ -15,6 +15,18 @@ const bundle = buildSync({
 async function exercise() {
   const posts = [];
   let reply, loggedIn = false;
+  const uploads = [];
+  window.XMLHttpRequest = class {
+    upload = {};
+    open() {}
+    setRequestHeader() {}
+    send(file) {
+      uploads.push(file.name);
+      this.status = 200;
+      this.responseText = JSON.stringify({ path: file.name });
+      this.onload();
+    }
+  };
   const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
   window.fetch = async (url, init) => {
     const route = new URL(url, location.href).pathname;
@@ -28,16 +40,24 @@ async function exercise() {
     return json({});
   };
   const tick = () => new Promise(resolve => setTimeout(resolve, 50));
-  const host = document.getElementById("home");
-  let draft = "";
-  Home.renderHome(host, { sessions: [], projects: [], loadedAt: 1 }, { text: "", onChange: v => { draft = v; } });
+  const tabs = Home.createTabs(document.getElementById("home"), document.createElement("aside"), {
+    titleFor: title => ({ title, noAside: true }), onActivate() {}, onClose() {},
+  });
+  const home = tabs.add("#/");
+  const host = home.center;
+  Home.renderHome(host, { sessions: [], projects: [], loadedAt: 1 }, { text: "", onChange: v => { home.draft = v; } });
   await tick();
   const input = host.querySelector(".v2-launch-in");
   const send = host.querySelector(".v2-launch-send");
   const type = (value, field = input) => { field.value = value; field.dispatchEvent(new Event("input")); };
   const enter = () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+  const paste = name => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(["sample"], name, { type: "text/plain" }));
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData }));
+  };
   const state = () => ({
-    text: input.value, draft, hash: location.hash, project: !!host.querySelector(".v2-dest-chip"),
+    text: input.value, draft: home.draft, hash: location.hash, project: !!host.querySelector(".v2-dest-chip"),
     locked: input.readOnly || send.disabled || send.hasAttribute("aria-busy") || !!host.querySelector(".sending, .kbd, [inert]"),
   });
   type(" ");
@@ -54,14 +74,19 @@ async function exercise() {
   type("가");
   send.click();
   await tick();
-  const pending = input.readOnly && send.disabled && send.getAttribute("aria-busy") === "true";
-  host.hidden = true;
+  const pending = input.readOnly && send.disabled && send.getAttribute("aria-busy") === "true" && !send.closest("[inert]");
+  paste("pending.txt");
+  tabs.add("#/s/other");
+  if (!host.hidden) throw new Error("다른 탭으로 전환되지 않았습니다");
   reply(json({ session: { id: "one" } }));
   await tick();
-  host.hidden = false;
+  tabs.activate(tabs.find("#/"));
+  if (host.hidden || !input.isConnected) throw new Error("보내던 홈으로 돌아오지 않았습니다");
   const returned = state();
   type("테스트", host.querySelector(".v2-dest-in"));
   host.querySelector(".v2-dest-row").click();
+  paste("next.txt");
+  await tick();
   type("다음 지시");
   enter();
   enter();
@@ -74,7 +99,8 @@ async function exercise() {
   await tick();
   reply(json({ session: { id: "two" } }));
   await tick();
-  return { empty, cancelled, pending, returned, repeatLocked, failed, posts, retried: state() };
+  return { empty, cancelled, pending, returned, repeatLocked, failed, posts, retried: state(), uploads,
+    remaining: host.querySelectorAll(".pn-att-c").length };
 }
 
 const html = `<!doctype html><meta charset="utf-8"><div id="toasts"></div><div id="home"></div><pre id="out"></pre>
@@ -92,6 +118,12 @@ assert.ok(result.pending);
 assert.deepEqual(result.returned, { text: "", draft: "", locked: false, project: false, hash: "#/s/one" });
 assert.ok(result.repeatLocked);
 assert.deepEqual(result.failed, { text: "다음 지시", draft: "다음 지시", locked: false, project: true, hash: "#/s/one" });
-assert.deepEqual(result.posts, [["가", ""], ["다음 지시", "테스트"], ["다음 지시", "테스트"]]);
+assert.deepEqual(result.uploads, ["next.txt"]);
+assert.equal(result.remaining, 0);
+assert.equal(result.posts.length, 3);
+assert.deepEqual(result.posts[0], ["가", ""]);
+assert.match(result.posts[1][0], /^다음 지시[\s\S]*next\.txt/);
+assert.equal(result.posts[1][1], "테스트");
+assert.deepEqual(result.posts[2], result.posts[1]);
 assert.deepEqual(result.retried, { text: "", draft: "", locked: false, project: false, hash: "#/s/two" });
 console.log("ok  홈 전송 중 탭 이동 · 중복 입력 방지 · 복귀 · 실패 후 재전송");
