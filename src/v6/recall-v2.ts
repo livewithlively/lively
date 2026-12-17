@@ -18,7 +18,7 @@ import { type KnowledgeRecallRow, chunkHitsSql, chunkIndex, recallKnowledge, rec
 import { bm25Scores } from "./knowledge-search.js";
 import {
   type ArmKey, BM25_QUERY_CHARS, IMMEDIATE_GAP, MAIN_QUERY_CHARS, NO_READER_TOP, STAGE1_K,
-  buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, selectImmediate, selectInjection, splitPieces, tailCp, READER_CTX_CHARS,
+  buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, recallAiCredits, selectImmediate, selectInjection, splitPieces, tailCp, READER_CTX_CHARS,
 } from "./recall-v2-logic.js";
 import { type RecallCand, finishRecallAttempt, getRecallAttempt, markDelivered, openRecallAttempt, saveArm, saveImmediate, saveJudge, saveStage1 } from "./recall-v2-store.js";
 import {
@@ -46,6 +46,8 @@ export interface RecallV2Deps {
   rng?: () => number;
   /** 판정이 후보에 더할 지금 소환(v1)의 결과 — 안 주면 살아 있는 지금 소환. */
   v1?: (text: string, prev: string | null, viewer: Viewer | null) => Promise<KnowledgeRecallRow[]>;
+  /** #6493 — AI 크레딧을 쓴 회상을 닫은 뒤 부른다(계정 서버로 합계 보고를 건다). 안 주면 아무것도 하지 않는다. */
+  aiNote?: () => void;
 }
 
 async function liveEmbed(texts: string[]): Promise<number[][] | null> {
@@ -61,7 +63,15 @@ async function liveEmbed(texts: string[]): Promise<number[][] | null> {
   } catch { return null; } finally { if (timer) clearTimeout(timer); }
 }
 
-const liveDeps: RecallV2Deps = { embed: liveEmbed, reader: liveReaderDeps };
+/** 살아 있는 보고 — 매니지드에서만 실제로 보낸다(셀프호스트는 계정 서버가 없어 ai-credit 이 그냥 돌아간다). */
+function liveAiNote(): void {
+  void import("../capabilities/delivery/ai-credit.js").then((m) => m.liveAiCredit.note()).catch(() => { /* 보고만 빠진다 — 다음 회상이 합계로 바로잡는다 */ });
+}
+
+const liveDeps: RecallV2Deps = { embed: liveEmbed, reader: liveReaderDeps, aiNote: liveAiNote };
+
+/** AI 크레딧(#6493) — 읽는 모델이 골라 닫은 회상의 크레딧. 우리 키로 넣는 모드에서만 1(recall-v2-logic recallAiCredits). */
+const creditsOf = (mode: "shadow" | "on", plan: ReaderPlan): number => recallAiCredits(mode, "ok", keySourceOf(plan));
 
 /**
  * 첫 단계 — 후보 15건(첫 단계 순서). 설 수 없으면 null(조각 색인이 덜 참 · 임베딩 꺼짐 · 다른 모델).
@@ -236,8 +246,10 @@ export async function startRecallV2On(
       if (r !== "late" && r.ok && r.scores) {
         const sel = selectInjection(raced.cands, r.scores);
         const names = sel.map((x) => x.item.name);
+        const credits = creditsOf("on", plan);
         await saveStage1(id, { cands: candRows(raced.cands), pieces: raced.pieces, ms: s1ms, reader: "decision", note: raced.note });
-        await finishRecallAttempt(id, { status: "done", picked: names, readerStatus: "ok", readerMs: r.ms, usage: withKey(r.usage, plan), scores: r.scores, readerError: r.error });
+        await finishRecallAttempt(id, { status: "done", picked: names, readerStatus: "ok", readerMs: r.ms, usage: withKey(r.usage, plan), scores: r.scores, readerError: r.error, aiCredits: credits });
+        if (credits > 0) deps.aiNote?.();
         await markDelivered(id, i.member, names, "prompt");
         await saveArm(id, "decision", { role: "primary", status: "ok", picked: names, scores: r.scores, ms: r.ms, usage: withKey(r.usage, plan), error: r.error });
         await later(() => sideRuns(id, i, raced.cands, new Set(["decision"]), deps));
@@ -299,14 +311,16 @@ async function runRecallV2Inner(
   if (plan.kind === "none") {
     await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "skipped", readerError: plan.why });
   } else if (plan.kind !== "decision") {
-    await readWithPrompt(id, i, s1.cands, plan, topN, null);
+    if (await readWithPrompt(id, i, s1.cands, plan, topN, null) > 0) deps.aiNote?.();
     attempted.add("haiku");
   } else {
     const dr = await (pre?.decision ?? runDecision(plan, decisionInputOf(i, s1.cands)));
     attempted.add("decision");
     if (dr.ok && dr.scores) {
       const picked = selectInjection(s1.cands, dr.scores).map((x) => x.item.name);
-      await finishRecallAttempt(id, { status: "done", picked, readerStatus: "ok", readerMs: dr.ms, usage: withKey(dr.usage, plan), scores: dr.scores, readerError: dr.error });
+      const credits = creditsOf(i.mode, plan);
+      await finishRecallAttempt(id, { status: "done", picked, readerStatus: "ok", readerMs: dr.ms, usage: withKey(dr.usage, plan), scores: dr.scores, readerError: dr.error, aiCredits: credits });
+      if (credits > 0) deps.aiNote?.();
       await saveArm(id, "decision", { role: "primary", status: "ok", picked, scores: dr.scores, ms: dr.ms, usage: withKey(dr.usage, plan), error: dr.error });
     } else {
       await saveArm(id, "decision", { role: "primary", status: "failed", picked: [], ms: dr.ms, usage: withKey(dr.usage, plan), error: dr.error ?? "답 없음" });
@@ -314,7 +328,7 @@ async function runRecallV2Inner(
       const why = `결정모델 실패(${dr.error ?? "답 없음"})`;
       const fb = await planReader(readerPrefFor(i.mode, "auto"), i.member, rdeps);
       if (fb.kind === "api_key" || fb.kind === "subscription") {
-        await readWithPrompt(id, i, s1.cands, fb, topN, why);
+        if (await readWithPrompt(id, i, s1.cands, fb, topN, why) > 0) deps.aiNote?.();
         attempted.add("haiku");
       } else {
         await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "failed", readerError: `${why} · 대체 읽는 모델 없음`, readerMs: dr.ms, usage: withKey(dr.usage, plan) });
@@ -393,8 +407,9 @@ async function runJudge(id: number, i: RecallV2Start, cands: readonly Stage1Cand
 /**
  * 지시문 한 덩어리를 읽는 모델(Haiku · API 키나 본인 구독)로 읽고 고른다. note = 결정모델 대신 읽는 까닭(대체일 때) —
  *  그때는 기록의 reader 를 실제로 고른 쪽으로 고치고 reader_error 에 결정모델 실패를 남긴다.
+ *  돌려주는 것 = 이 회상이 쓴 AI 크레딧(#6493 — 우리 키로 골랐을 때만 1).
  */
-async function readWithPrompt(id: number, i: RecallV2Start, cands: readonly Stage1Cand[], plan: PromptReaderPlan, topN: string[], note: string | null): Promise<void> {
+async function readWithPrompt(id: number, i: RecallV2Start, cands: readonly Stage1Cand[], plan: PromptReaderPlan, topN: string[], note: string | null): Promise<number> {
   const prompt = buildReaderPrompt(tailCp(i.ctx ?? "", READER_CTX_CHARS), i.text, readerCands(cands));
   const run = await runReader(plan, prompt);
   const scores = run.ok ? parseReaderOutput(run.text, cands.length) : null;
@@ -404,11 +419,13 @@ async function readWithPrompt(id: number, i: RecallV2Start, cands: readonly Stag
     const err = run.ok ? "답을 읽지 못했다" : run.error;
     await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "failed", readerError: note ? `${note} → ${plan.kind}: ${err}` : err, readerMs: run.ms, usage: withKey(run.usage, plan), reader });
     await saveArm(id, "haiku", { role: "primary", status: "failed", picked: [], ms: run.ms, usage: withKey(run.usage, plan), error: err });
-    return;
+    return 0;
   }
   const picked = selectInjection([...cands], scores).map((x) => x.item.name);
-  await finishRecallAttempt(id, { status: "done", picked, readerStatus: "ok", readerMs: run.ms, usage: withKey(run.usage, plan), scores, readerError: note ? `${note} → ${plan.kind}` : null, reader });
+  const credits = creditsOf(i.mode, plan);
+  await finishRecallAttempt(id, { status: "done", picked, readerStatus: "ok", readerMs: run.ms, usage: withKey(run.usage, plan), scores, readerError: note ? `${note} → ${plan.kind}` : null, reader, aiCredits: credits });
   await saveArm(id, "haiku", { role: "primary", status: "ok", picked, scores, ms: run.ms, usage: withKey(run.usage, plan) });
+  return credits;
 }
 
 export type RecallV2Delivery = { status: "pending" | "done" | "failed" | "gone"; entries: KnowledgeRecallRow[] };
