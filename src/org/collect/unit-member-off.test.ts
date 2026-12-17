@@ -336,7 +336,7 @@ await t("G5 배선 — 수집 실행 띄우기가 자리를 잡기 전에 이 �
   assert.ok(start.indexOf("memberAiConnectorsPolicy()") < iRefuse, "워크스페이스 정책이 먼저다(막은 곳은 403 — 본인 설정을 읽기 전에)");
   //  주기 틱도 같은 문이다 — 틱은 startCollectRun 으로 띄운다.
   const sched = readFileSync(new URL("../../../src/org/collect/collect-schedule.ts", import.meta.url), "utf8");
-  assert.ok(sched.includes('await startCollectRun(memberUser(member), { mode: "collect", dueOnly: true, trigger: "schedule" })'));
+  assert.ok(sched.includes('await startCollectRun(memberUser(member), { mode: "collect", dueOnly: true, trigger: "schedule", provider })'));
   const proofSrc = readFileSync(new URL("../../../src/org/collect/unit-proof.ts", import.meta.url), "utf8");
   assert.equal((proofSrc.match(/AND \$\{notMemberOffSql\("\$[0-9]"\)\}/g) ?? []).length, 2, "★ 확인 대기 고르기(계획 · 주기 판) 둘 다 본인 끔 조건을 싣는다");
   assert.ok(proofSrc.includes('const notMemberOffSql = (provider: string) => `NOT ${aiOffExistsSql("p.member_id", "u.app", provider)}`;'));

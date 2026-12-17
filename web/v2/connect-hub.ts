@@ -518,7 +518,7 @@ async function loadAll(browser = false): Promise<Loaded> {
         const aiRoutes: HubTile['aiRoutes'] = {};
         for (const r of a.routes ?? []) {
           if (a.error || !r || r.kind !== 'ai') continue;
-          if (r.provider === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
+          if (r.provider === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, canRead: r.ai_collect === true, connectionOnly: r.connection_only };
           else if (!r.provider || r.provider === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
         }
         return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a),

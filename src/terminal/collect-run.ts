@@ -23,20 +23,23 @@ import { currentTenant, withTenant, type TenantContext } from "../org/tenant-con
 import { runAtLoginSeatSh, loginHomeOf, loginShQuote } from "./ai-login-run.js";
 import { resolveMemberOsUser } from "./terminal-isolation.js";
 import { userSlug } from "./profiles.js";
-import { memberAiConnectorsPolicy, recordFromCollectSummary } from "../org/store/member-ai-connectors.js";   // #4427 — 정책 · 커넥터 기록
-import { getCollectSessionPolicy } from "../org/store/runtime-config.js";
+import { chatgptCollectEnabled, memberAiConnectorsPolicy, recordFromCollectSummary } from "../org/store/member-ai-connectors.js";
+import { getClaudeCollectRunner, getCollectSessionPolicy } from "../org/store/runtime-config.js";
 import { effectiveCollectSessionPolicy } from "../sessions/session-memory-policy.js";
 import { endedByOf, gatewayExit } from "../org/collect/run-outcome.js";   // #4213 T11 — 실행 기록의 «누가 끝을 적었나» (순수)
 import {
-  CLAUDE_COLLECT_APPS, PROOF_ONLY_PER_RUN, PROOF_PER_RUN, collectMaxTurns, collectPrompt, listingPrompt, pickUnitsForRun, planProofUnits, sameRunLinkUnit,
+  COLLECT_APPS, PROOF_ONLY_PER_RUN, PROOF_PER_RUN, collectsApp, collectMaxTurns, collectPrompt, listingPrompt, pickUnitsForRun, planProofUnits, sameRunLinkUnit,
   unitsToLease, type CollectMode, type CollectPlan,
   type PlannedLink, type PlannedUnit,
 } from "../org/collect/collect-plan.js";
 import { PLANNED_LINKS_PER_RUN, SAME_APP_LINKS_PER_UNIT } from "../org/collect/link-plan.js";   // #4744 링크 따라 읽기(순수 상수)
 import { collectProviderOf, planWithProvider, type CollectProvider } from "../org/collect/run-provider.js";   // #5999 이 판의 제공자(순수)
+import { failReservedCollectStart, getDirectRun, INGEST_STALE_MIN, reserveCollectRun } from "../org/collect/run-log.js";
 import { aiOffHas, aiOffIndex, aiOffPairs, aiOffRunMessage } from "../org/connect-ai-off.js";   // #5999 본인이 끈 «AI 계정으로 모으기»(순수)
 import { loadAiOffRows } from "../org/store/connect-pref.js";
 import { itemsPool } from "../db/client.js";
+import { readDirectRun, startDirectRun } from "./direct-collect-run.js";
+import { directCollectionAvailable } from "./direct-collect-seat.js";
 import {
   COLLECT_CAPTURE_JS, COLLECT_GATE_JS, COLLECT_PROBE_PROMPT, COLLECT_RUNNER_JS, COLLECT_RUN_ID_RE, COLLECT_SESSION_LABEL,
   collectCapsReadSh, collectJob, collectReadSh, collectRunDir, collectRunStartedAt, collectSessionNoteSh, collectWriteSh, newCollectRunId,
@@ -62,7 +65,7 @@ export interface CollectRunStart {
   trigger?: "schedule" | null;
   /**
    * (#5999) 이 판의 제공자 — 누구의 계정에 연결된 앱으로 읽나. 생략하면 claude. 계획에 적혀 실행 기록에 남고, 끝난 판의 담당 건강 ·
-   *  커넥터 기록이 이 값의 줄로 간다. ⚠ 지금 띄울 수 있는 것은 claude 뿐이다 — 러너가 Claude Code 하나다(다른 값은 400).
+   *  커넥터 기록이 이 값의 줄로 간다. ChatGPT 지메일은 직접 읽기로만 실행한다.
    */
   provider?: CollectProvider | null;
   /** 지시. 없으면 점검 지시(COLLECT_PROBE_PROMPT). probe 에서만 쓴다. */
@@ -85,6 +88,7 @@ interface RunRec {
   done: boolean;
   tenant: TenantContext | null;
   timer?: ReturnType<typeof setInterval>;
+  polling?: boolean;
   /** 끝 신호 없이 세션이 «없다» 로 확답된 연속 횟수 — 러너가 죽었다(메모리 상한에 걸린 경우 등). */
   goneStrikes: number;
   /** 이 판이 뜬 크기(수집 세션 크기 정책) — 실행 기록의 시작·끝이 같이 싣는다. 읽기 전이면 없다. */
@@ -94,6 +98,7 @@ interface RunRec {
   plan: CollectPlan | null;
   /** (#5999) 이 판의 제공자 — 끝난 판의 결과를 어느 제공자의 줄(담당 건강 · 커넥터 기록)에 적을지. 계획에 적힌 값과 같다. */
   provider: CollectProvider;
+  direct?: true;
 }
 
 /** 이 게이트웨이가 띄우고 지켜보는 실행. 재기동하면 비지만, 상태 읽기가 폴더에서 다시 판정한다. */
@@ -116,11 +121,15 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
     throw new HttpError(403, "이 워크스페이스는 구성원 Claude 커넥터를 쓰지 않도록 설정돼 있어 수집 실행을 띄우지 않습니다 — 관리자가 [고급 설정 ▸ 구성원 권한 관리 ▸ Claude 커넥터]에서 켤 수 있습니다");
   }
   if (policy !== "allowed") throw new HttpError(503, "구성원 Claude 커넥터 정책을 읽지 못해 수집 실행을 띄우지 않았습니다 — 잠시 뒤 다시 시도해 주세요");
-  //  (#5999) 제공자 — 모르는 값을 claude 로 접지 않는다(Claude 판으로 띄워 Claude 줄에 적게 된다). 아는 값이어도 러너가 Claude Code 하나라
-  //   claude 가 아니면 띄우지 않는다: 띄우면 Claude 러너가 돈 결과가 다른 제공자의 건강 줄에 적힌다.
   const provider = collectProviderOf(input.provider);
   if (!provider) throw new HttpError(400, "provider 는 claude · chatgpt 가운데 하나입니다");
-  if (provider !== "claude") throw new HttpError(400, "ChatGPT 에 연결한 앱으로 모으는 수집 실행은 아직 띄울 수 없습니다");
+  const reading = input.mode === "listing" || input.mode === "collect";
+  if (provider === "chatgpt") {
+    if (!await chatgptCollectEnabled()) throw new HttpError(404, "이 워크스페이스에서는 ChatGPT 앱 수집을 쓰지 않습니다");
+    if (!reading) throw new HttpError(400, "ChatGPT 앱 수집은 목록이나 수집 실행을 골라 주세요");
+  }
+  const direct = provider === "chatgpt" || (reading && await getClaudeCollectRunner() === "direct");
+  if (direct && !directCollectionAvailable()) throw new HttpError(403, "직접 수집을 실행할 자리가 없습니다");
   await refuseMemberOff(memberOf(user), input, provider);
   //  한 사람(같은 워크스페이스)에 한 번에 하나 — 확인과 자리 잡기를 **같은 동기 구간**에서 한다. 사이에 await 이 끼면 사람이 누른
   //   «지금 수집» 과 기본 주기 틱(#4744)이 겹쳐 둘 다 통과한다(리뷰 2026-10-17). 중앙 모드는 한 프로세스가 여러 워크스페이스를 돈다 —
@@ -133,7 +142,7 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
   }
   starting.add(slot);
   try {
-    return await startCollectRunHeld(user, input, owner, provider);
+    return await startCollectRunHeld(user, input, owner, provider, direct);
   } finally {
     starting.delete(slot);
   }
@@ -163,32 +172,46 @@ export async function refuseMemberOff(member: string, input: Pick<CollectRunStar
 }
 
 /** 자리를 잡은 뒤의 띄우기(startCollectRun 의 몸통). */
-async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, owner: string, provider: CollectProvider): Promise<{
+async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, owner: string, provider: CollectProvider, direct: boolean): Promise<{
   runId: string; sessionId: string | null; model: string; apps: string[]; timeoutSec: number; mode: CollectMode; units?: number;
 }> {
-  const planned = await planRun(user, input);
+  const planned = await planRun(user, input, provider);
   const { mode, prompt, apps, maxTurns } = planned;
   //  (#5999) 계획에 제공자를 적는다 — 실행 기록의 이 칸이 정본이다(재기동 뒤에도 끝난 판의 결과가 제 줄로 간다). Claude 판은 칸을 적지 않아
   //   계획이 종전과 같다. 점검 판은 계획이 없다(Claude 로만 돈다 — 없는 계획은 claude 로 읽힌다).
   const plan = planned.plan ? planWithProvider(planned.plan, provider) : null;
+  const runId = newCollectRunId(new Date(), crypto.randomBytes(8).toString("base64url").toLowerCase());
+  if (direct && plan) {
+    const timeoutSec = await startDirectRun(user, runId, plan, input.timeoutSec);
+    const rec: RunRec = {
+      runId, owner, user, osUser: null, dir: "", deadline: Date.now() + timeoutSec * 1000 + GRACE_MS,
+      sessionId: null, done: false, tenant: currentTenant(), goneStrikes: 0, mode, plan, provider, direct: true,
+    };
+    runs.set(runId, rec);
+    watchRun(rec);
+    return { runId, sessionId: null, model: "direct", apps: [...(apps ?? [])], timeoutSec, mode, ...(plan.units ? { units: plan.units.length } : {}) };
+  }
   const osUser = await resolveMemberOsUser(userSlug(user));
   const home = loginHomeOf(osUser);
-  const runId = newCollectRunId(new Date(), crypto.randomBytes(8).toString("base64url").toLowerCase());
   const dir = collectRunDir(home, runId);
   const job = collectJob({
     runId, home, prompt,
     model: input.model, maxTurns: input.maxTurns ?? maxTurns, timeoutSec: input.timeoutSec, apps,
   });
-  const wrote = await runAtLoginSeatSh(osUser, collectWriteSh(dir, {
-    "job.json": JSON.stringify(job), "run.cjs": COLLECT_RUNNER_JS, "gate.cjs": COLLECT_GATE_JS, "cap.cjs": COLLECT_CAPTURE_JS,
-  }));
-  if (!/written/.test(wrote)) throw new HttpError(500, `수집 실행 파일을 쓰지 못했습니다 — ${wrote.slice(0, 160)}`);
+  const started = new Date();
+  const deadline = started.getTime() + job.timeoutSec * 1000 + GRACE_MS;
+  const reservation = { runId, member: memberOf(user), apps: job.apps, model: job.model, started, deadline: new Date(deadline), mode, plan };
+  if (!await reserveCollectRun(reservation)) throw new HttpError(409, "이미 도는 수집 실행이 있습니다. 끝난 뒤 다시 시작해 주세요");
   const rec: RunRec = {
-    runId, owner, user, osUser, dir, deadline: Date.now() + job.timeoutSec * 1000 + GRACE_MS,
+    runId, owner, user, osUser, dir, deadline,
     sessionId: null, done: false, tenant: currentTenant(), goneStrikes: 0, mode, plan, provider,
   };
   runs.set(runId, rec);
   try {
+    const wrote = await runAtLoginSeatSh(osUser, collectWriteSh(dir, {
+      "job.json": JSON.stringify(job), "run.cjs": COLLECT_RUNNER_JS, "gate.cjs": COLLECT_GATE_JS, "cap.cjs": COLLECT_CAPTURE_JS,
+    }));
+    if (!/written/.test(wrote)) throw new HttpError(500, "수집 실행 파일을 쓰지 못했습니다");
     const { createSession } = await import("./sessions.js");
     const s = await createSession(user, {
       kind: "collect", label: COLLECT_SESSION_LABEL, rootKey: "personal", subpath: "",
@@ -197,6 +220,7 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
     rec.sessionId = s.id;
   } catch (e) {
     runs.delete(runId);
+    await failReservedCollectStart(reservation);
     throw e;
   }
   //  #4744 이 판에 실은 단위를 붙잡는다 — 저장 단계가 다음 확인 시각을 적을 때까지 기본 주기 틱이 같은 단위로 판을 또 띄우지 않게.
@@ -210,8 +234,7 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
   //  세션 id 를 폴더에 적는다 — 게이트웨이가 재기동해도 상태 읽기가 그 세션을 찾아 지운다. 못 적어도 실행은 계속된다.
   await runAtLoginSeatSh(osUser, collectSessionNoteSh(dir, rec.sessionId!)).catch((e) =>
     logger.warn({ runId, err: (e as Error)?.message }, "수집 실행 세션 id 기록 실패 — 지켜보기가 대신 지운다"));
-  rec.timer = setInterval(() => { void inTenant(rec.tenant, () => pollOnce(rec)); }, POLL_MS);
-  rec.timer.unref?.();
+  watchRun(rec);
   //  시작 기록 — 세션 생성이 쓴 것과 같은 크기 정책(같은 캐시)을 함께 적는다. 지켜보기를 건 **뒤에**, 기다리지 않고 던지지 않는다
   //   (DB 가 막혀도 실행·뒷정리를 붙잡지 않는다 — 기다리는 사이 지켜보기가 없으면 세션이 안 지워지고 그 사람의 다음 실행이 409 로 막힌다).
   //   끝 기록도 같은 크기를 싣는다 — 시작 기록이 늦거나 빠져도 그 판이 어떤 크기로 돌았는지 남게.
@@ -232,25 +255,25 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
  * 실행 종류 → 지시 · 허락할 앱 · 턴 · 계획. 목록·수집은 지시를 서버가 고정한다(사람이 준 prompt 는 점검에서만 쓴다).
  *  수집할 단위가 없으면 띄우지 않는다(409 — 빈 판으로 세션 컨테이너를 띄우지 않게).
  */
-async function planRun(user: LivelyUser, input: CollectRunStart): Promise<{
+async function planRun(user: LivelyUser, input: CollectRunStart, provider: CollectProvider): Promise<{
   mode: CollectMode; prompt: string; apps: readonly string[] | null | undefined; maxTurns: number | undefined; plan: RunRec["plan"];
 }> {
   const mode: CollectMode = input.mode === "listing" || input.mode === "collect" ? input.mode : "probe";
   if (mode === "probe") return { mode, prompt: input.prompt || COLLECT_PROBE_PROMPT, apps: input.apps, maxTurns: undefined, plan: null };
   const app = input.app ? String(input.app).trim().toLowerCase() : null;
-  if (app && !CLAUDE_COLLECT_APPS[app]) throw new HttpError(400, `Claude 커넥터 수집을 아직 모르는 앱입니다: ${app} (slack · gmail · notion)`);
+  if (app && !collectsApp(provider, app)) throw new HttpError(400, "이 계정 방식으로 수집할 수 있는 앱을 선택해 주세요");
   if (mode === "listing") {
-    if (!app) throw new HttpError(400, "목록 실행은 앱(app: slack · gmail · notion)을 주세요");
-    return { mode, prompt: listingPrompt(app), apps: [CLAUDE_COLLECT_APPS[app]], maxTurns: 30, plan: { mode: "listing", app } };
+    if (!app) throw new HttpError(400, "목록 실행에 필요한 앱을 선택해 주세요");
+    return { mode, prompt: listingPrompt(app), apps: [COLLECT_APPS[provider][app]], maxTurns: 30, plan: { mode: "listing", app } };
   }
   const now = Date.now();
   const scheduled = input.trigger === "schedule";
-  //  (#5999) 판 = (구성원, 제공자) — 그 제공자로 맡은 단위 · 확인 대기 · 링크만 싣는다. 지금 여기까지 오는 판은 Claude 뿐이다(위 400).
+  //  이 계정 방식으로 맡은 단위, 확인 대기, 링크만 싣는다.
   const { prompt, units, links } = await planCollectUnits(memberOf(user), {
-    app, dueOnly: input.dueOnly === true, scheduled, now, provider: collectProviderOf(input.provider) ?? "claude",
+    app, dueOnly: input.dueOnly === true, scheduled, now, provider,
   });
   //  허락할 앱은 앱 키에서 고정 이름으로 — 비면 러너가 «연결된 것 전부» 를 허락하므로 여기서 비지 않음을 보장한다.
-  const apps = [...new Set(units.map((u) => CLAUDE_COLLECT_APPS[u.app]))];
+  const apps = [...new Set(units.map((u) => COLLECT_APPS[provider][u.app]))];
   if (!apps.length) throw new HttpError(500, "수집 실행의 허락할 앱을 정하지 못했습니다");
   return {
     mode, prompt, apps,
@@ -289,9 +312,9 @@ export async function planCollectUnits(member: string, opts: {
   const guard = await guardsByUnitId(member, assigned.map((u) => u.id));
   const held = assigned.filter((u) => guard.get(u.id) === true).map((u) => u.id);
   if (held.length) await requestProof(member, held);
-  const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), { now, app });
+  const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), { now, app, provider });
   const slots = planned.length ? PROOF_PER_RUN : PROOF_ONLY_PER_RUN;
-  const proofs = planProofUnits(await pendingProofs(member, slots + planned.length, { app, provider, now }), planned, { app, max: slots });
+  const proofs = planProofUnits(await pendingProofs(member, slots + planned.length, { app, provider, now }), planned, { app, max: slots, provider });
   //  #4744 링크 따라 읽기 — 지난 판들이 적어 둔 이 사람의 «다른 앱 링크» 가운데 이 판에 모을(확인 읽기 아닌) 앱의 것(상한은 collectPrompt 가 자른다).
   const { pendingLinksFor } = await import("../org/collect/link-store.js");
   const pending = await pendingLinksFor(member, [...new Set(planned.map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);
@@ -314,8 +337,27 @@ export async function planCollectUnits(member: string, opts: {
   return r;
 }
 
+function watchRun(rec: RunRec): void {
+  rec.timer = setInterval(() => { void inTenant(rec.tenant, () => pollOnce(rec)); }, POLL_MS);
+  rec.timer.unref?.();
+}
+
 async function pollOnce(rec: RunRec): Promise<void> {
   if (rec.done) return;
+  if (rec.direct) {
+    if (rec.polling) return;
+    rec.polling = true;
+    try {
+      if ((await readDirectRun(rec.user, rec.runId))?.state === "done") await finalize(rec, null);
+    } catch {
+      logger.warn({ runId: rec.runId }, "직접 수집 상태 확인 실패. 다음 차례에 다시 확인한다");
+    } finally {
+      rec.polling = false;
+    }
+    // DB 기록과 정비는 계속 유효하다. 장시간 조회 불명인 판 때문에 이 프로세스의 수집 자리를 계속 붙잡지 않는다.
+    if (Date.now() >= rec.deadline + INGEST_STALE_MIN * 60_000) await finalize(rec, null);
+    return;
+  }
   try {
     const st = parseCollectRead(await runAtLoginSeatSh(rec.osUser, collectReadSh(rec.dir)));
     if (st.state === "done") {
@@ -506,10 +548,26 @@ export interface CollectRunView {
  */
 export async function readCollectRun(user: LivelyUser, runId: string): Promise<CollectRunView> {
   if (!COLLECT_RUN_ID_RE.test(String(runId))) throw new HttpError(400, "수집 실행 id 형식이 올바르지 않습니다");
+  const remembered = runs.get(runId);
+  let lookupFailed = false;
+  if (user.userId && (!remembered || remembered.direct)) {
+    // 직접 실행은 구성원에게 귀속된 DB 행으로 찾는다. 기존 판은 DB 장애 중에도 자기 홈의 상태를 확인할 수 있다.
+    const direct = await getDirectRun(runId, user.userId).catch(() => {
+      lookupFailed = true;
+      return null;
+    });
+    if (direct) {
+      const result = await readDirectRun(user, runId, direct);
+      if (result) return result;
+    }
+  }
   const osUser = await resolveMemberOsUser(userSlug(user));
   const dir = collectRunDir(loginHomeOf(osUser), runId);
   const st = parseCollectRead(await runAtLoginSeatSh(osUser, collectReadSh(dir)));
-  if (st.state === "missing") throw new HttpError(404, "그 수집 실행을 찾지 못했습니다");
+  if (st.state === "missing") {
+    if (lookupFailed) throw new HttpError(503, "수집 실행 기록을 읽지 못했습니다");
+    throw new HttpError(404, "그 수집 실행을 찾지 못했습니다");
+  }
   const rec = runs.get(runId);
   const started = collectRunStartedAt(runId);
   if (st.state === "done") {
