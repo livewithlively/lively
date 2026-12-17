@@ -1519,6 +1519,7 @@ function softReconnect() {
   if (sessionEnded) return;      // 종료된 세션엔 붙을 곳이 없다(#835) — 마지막 화면을 그대로 둔다
   try { if (fit && term) fitTerm(); } catch (_) { /* noop */ }
   didBackfill = false;           // 재연결 시 현재 화면 백필을 다시 받게
+  focusOnNextOpen = true;        // #6458 — 사람이 누른 복구다. 붙으면 이어 칠 수 있게 초점을 돌려준다(자동 재연결은 안 준다)
   reconnectDelay = 250;          // 즉시성 — onclose 자동재연결이 곧바로 붙도록 짧게
   if (ws && ws.readyState <= 1) { try { ws.close(); } catch (_) { /* noop */ } } // onclose → scheduleReconnect → connectNow
   else { connectNow(); }         // 이미 끊겨 있으면 바로 연결
@@ -5086,6 +5087,8 @@ export async function reloadIfNewBuild(why: string): Promise<void> {
     try { tried = sessionStorage.getItem(GEN_RELOADED_KEY) || ''; } catch (_) { /* noop */ }
     if (tried === v) return;                                   // 이미 이 세대로 한 번 실었다 — 고리 금지
     if (term && term.hasSelection && term.hasSelection()) return;   // 복사하려고 고르는 중
+    //  #6458 — 폰 입력 줄 · 검색 칸에 쓰는 중이면 미룬다. 글은 남지만(MDRAFT_KEY) 다시 싣는 순간 자판이 내려간다. 다음 재연결 · 다시 보일 때 또 묻는다.
+    if (typingInFrame()) return;
     try { sessionStorage.setItem(GEN_RELOADED_KEY, v); } catch (_) { /* noop */ }
     dlog('gen', why + ' — 새 판 ' + mine + ' → ' + v + ' · 다시 싣는다');
     location.reload();
@@ -5203,8 +5206,57 @@ export function frameHiddenNow(): boolean {
   try {
     const fe = window.frameElement as HTMLElement | null;
     if (!fe) return false;
-    return !!fe.closest('[inert]') || getComputedStyle(fe).visibility === 'hidden';
+    if (fe.closest('[inert]') || getComputedStyle(fe).visibility === 'hidden') return true;
+    //  #6458 — 숨은 탭(셸 .v2-tabpane[hidden] · display:none)의 액자도 숨었다. 크로미움은 그 안의 focus() 를 스스로 막지만
+    //   웹킷(아이폰 앱)이 같은지는 장담 못 한다 — 상자가 하나도 없으면(display:none 조상 · 떨어져 나감) 여기서 숨었다고 답한다.
+    return typeof fe.getClientRects === 'function' && fe.getClientRects().length === 0;
   } catch (_) { return false; }
+}
+
+/** #6458 — 글을 받는 칸인가(자판이 뜨는 칸). readonly · disabled · 글이 아닌 input(단추 · 체크 등)은 아니다. */
+function isTypingField(el: Element | null | undefined): boolean {
+  if (!el) return false;
+  if ((el as HTMLElement).isContentEditable) return true;
+  if (el.tagName === 'TEXTAREA') { const t = el as HTMLTextAreaElement; return !t.readOnly && !t.disabled; }
+  if (el.tagName === 'INPUT') {
+    const i = el as HTMLInputElement;
+    return !i.readOnly && !i.disabled && /^(text|search|email|tel|url|number|password)$/i.test(i.type || 'text');
+  }
+  return false;
+}
+/** #6458 — 이 문서 안에서 터미널이 아닌 글칸(폰 입력 줄 · 검색 · 설정 칸)에 쓰는 중인가. xterm 제 글 상자(own)는 «다른 칸» 이 아니다. */
+export function typingInFrame(own: Element | null | undefined = term && term.textarea): boolean {
+  try {
+    const a = document.activeElement;
+    return !!a && a !== own && isTypingField(a);
+  } catch (_) { return false; }
+}
+/** #6458 — 같은 출처 부모 문서(셸)의 글칸에 쓰는 중인가 — 대화 입력칸 · 홈의 지시 · 프로젝트 이름 칸.
+ *  부모의 초점이 **다른** 액자(다른 세션의 터미널 · 앱)에 있어도 쓰는 중으로 본다 — 그 안은 들여다보지 못한다.
+ *  액자 밖(단독 창) · 다른 출처라 못 읽으면 «아니다» — 종전 동작. */
+export function typingInParent(): boolean {
+  try {
+    const fe = window.frameElement as HTMLElement | null;
+    if (!fe) return false;
+    const pa = fe.ownerDocument.activeElement;
+    if (!pa || pa === fe) return false;
+    if (pa.tagName === 'IFRAME') return true;
+    return isTypingField(pa);
+  } catch (_) { return false; }
+}
+/**
+ * #6458 — 연결이 열릴 때(onopen) 터미널에 초점을 줘도 되나. 아이폰 앱에서 «몇 초마다 자판이 내려간다» 의 뿌리가 여기였다:
+ *  종전엔 **연결마다**(재연결 포함) term.focus() 를 걸었는데, 폰에서 xterm 의 글 상자는 readonly · inputmode=none 이라
+ *  초점이 그리로 가는 순간 iOS 가 자판을 내린다(setTermTextareaReadonly). 롤 · 망 흔들림으로 웹소켓이 다시 붙을 때마다
+ *  사람이 쓰던 칸(폰 입력 줄 · 대화 입력칸 · 홈 입력칸)의 초점을 빼앗았다.
+ *  · first — 이 문서의 첫 연결이거나 사람이 [화면 복구] 를 눌렀다. 끊겼다 다시 붙는 동안 초점은 제자리에 그대로 있다 — 다시 주면 그 사이
+ *    사람이 옮겨 간 칸에서 빼앗는다([[auto-focus-only-on-first-mount-1907]] — 자동 초점은 화면을 처음 세울 때만).
+ *  · mobileDock — 폰 입력 줄이 켜져 있으면 xterm 글 상자는 글을 못 받는다. 초점을 줘 봐야 자판만 내린다.
+ *  · typing — 사람이 다른 칸에 쓰는 중(typingInFrame · typingInParent).
+ *  · glassIdle · hidden — 종전 그대로(비치는 카드 · 숨겨 붙인 액자 · #4794).
+ */
+export function focusOnOpenOk(s: { first: boolean; glassIdle: boolean; hidden: boolean; mobileDock: boolean; typing: boolean }): boolean {
+  return s.first && !s.glassIdle && !s.hidden && !s.mobileDock && !s.typing;
 }
 
 export async function boot() {
@@ -5642,6 +5694,9 @@ let denyRetries = 0; const MAX_DENY_RETRIES = 5;
 //  촘촘한 구간이 끝나면 종전 백오프로 넘어간다 — 노드가 정말 꺼져 있는 경우의 동작은 그대로다.
 let offlineTries = 0; const OFFLINE_FAST_TRIES = 45, OFFLINE_FAST_MS = 1000;
 let sessionEnded = false; // 4410 수신 = 세션 종료 확정 → 재연결 영구 중단(아래 endSession)
+// #6458 — 다음 onopen 이 터미널에 초점을 줘도 되나 — 이 문서의 첫 연결과 사람이 누른 [화면 복구](softReconnect)만 참이다.
+//  자동 재연결(롤 · 망 흔들림)은 초점을 다시 주지 않는다(focusOnOpenOk 머리말).
+let focusOnNextOpen = true;
 // 게이트웨이가 아예 응답하지 않을 때 **언젠가는 포기한다**. 예전엔 5초 간격으로 영원히 재시도했는데,
 //  그러면 서버가 죽었든 노트북이 절전에서 깼든 화면은 똑같이 '재연결 중… (417회째)' 만 돈다 —
 //  사용자는 기다려야 하는지 새로고침해야 하는지 알 수 없고, 탭을 열어둔 채로 무한히 요청이 나간다.
@@ -6312,7 +6367,11 @@ async function connectNow() {
     lastCols = 0; lastRows = 0; // 재attach 후 사이즈 강제 재동기화(→ control mode: refresh-client -C 재전송)
     applyFit(); setTimeout(applyFit, 350);
     initialSettleRedraw(); // 첫 연결 1회: 폰트 준비 후 자동 화면복구(초기 어긋남 방지)
-    if (!glassIdle && !frameHiddenNow()) term.focus();   // 비치는(고르지 않은) 카드면 초점을 두고 간다 — 위 glassIdle · #4794 숨겨 붙인 액자도(보이게 되면 세션 화면이 focus 를 보낸다)
+    //  초점은 첫 연결 · [화면 복구] 에만, 사람이 다른 칸에 쓰지 않을 때만(#6458 focusOnOpenOk 머리말). 비치는(고르지 않은) 카드 · 숨겨 붙인 액자도
+    //   초점을 두고 간다(glassIdle · #4794 — 보이게 되면 세션 화면이 focus 를 보낸다).
+    const firstOpen = focusOnNextOpen;
+    focusOnNextOpen = false;
+    if (focusOnOpenOk({ first: firstOpen, glassIdle, hidden: frameHiddenNow(), mobileDock: mobileDockOn(), typing: typingInFrame() || typingInParent() })) term.focus();
     if (AUTOSEND && !autosendDone) { autosendDeadline = Date.now() + 12000; autosendLastOut = Date.now(); scheduleAutosend(); }
   };
   sock.onmessage = (e) => {
