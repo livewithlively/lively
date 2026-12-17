@@ -168,3 +168,19 @@ test("repair missing binary and retain active, previous and unrelated files", po
   assert.ok(!fs.existsSync(dir));
   for (const keep of [unknown, second.bin, third.bin]) assert.ok(fs.existsSync(keep));
 });
+
+test("missing executable plus failed download falls back to user's Codex and clears reported version", posix, async t => {
+  const f = fixture(t);
+  f.release("0.178.0");
+  let offline = false, active: string | undefined, version: string | undefined;
+  const tick = codexUpdater({ ...f, gateway, local: true, env: {},
+    select: (bin, v) => { active = bin; version = v; }, report: () => {}, failed: () => {},
+    get: (async (url, init) => offline ? new Response("", { status: 503 }) : f.get(url, init)) as typeof fetch });
+  await tick(true, true);
+  assert.ok(active);
+  fs.unlinkSync(active);
+  offline = true;
+  await tick(true, true);
+  assert.equal(active, undefined);
+  assert.equal(version, undefined);
+});

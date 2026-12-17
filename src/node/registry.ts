@@ -133,7 +133,7 @@ export async function hydrateNodeStates(): Promise<number> {
     const k = keyOf(r.nodeId);
     if (states.has(k)) continue;
     states.set(k, { ts: r.reportedAt, sessions: r.sessions.filter(isListedSession), name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
-    persisted.set(k, { digest: sessionsDigest(r.sessions), at: r.reportedAt });
+    persisted.set(k, { digest: sessionsDigest(r.sessions, r.res?.codex_version), at: r.reportedAt });
     n++;
   }
   logger.info({ nodes: n, sessions: rows.reduce((a, r) => a + r.sessions.length, 0) }, "노드 세션 스냅샷 복구(정본 org_node_state)");
@@ -936,7 +936,7 @@ function applyState(c: NodeConn, snapshot: SessionInfo[], res?: NodeResources | 
   // 정본(org_node_state)으로 흘려보낸다(#1834) — 이 게이트웨이가 재배포로 죽어도 다음 부팅이 여기서 목록을 되찾는다.
   //  세션 목록이 바뀌었을 때 즉시, 그대로면 최소 간격마다(node-state-store.shouldPersist). 비치명 —
   //  실패하면 기억을 지워 다음 보고(3초 뒤)가 곧바로 다시 시도한다.
-  const digest = sessionsDigest(sessions);
+  const digest = sessionsDigest(sessions, st.res?.codex_version);
   if (shouldPersist(persisted.get(k), digest, st.ts)) {
     persisted.set(k, { digest, at: st.ts });
     void saveNodeState(nodeId, sessions, st.res, st.ts).catch((err) => {

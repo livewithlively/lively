@@ -70,15 +70,24 @@ async function probe(bin: string, version: string) {
   await exec(bin, ["--no-daemon", "--help"], options);
 }
 
-export async function installed(root: string, p: Platform): Promise<Selection | null> {
+async function recorded(root: string, p: Platform): Promise<Selection | null> {
   try {
     const { version, integrity, dir } = JSON.parse(await fs.readFile(path.join(root, "active.json"), "utf8"));
     if (typeof version !== "string" || !VERSION.test(version) || typeof integrity !== "string" || !DIGEST.test(integrity)
       || typeof dir !== "string" || !/^release-[a-zA-Z0-9]{6}$/.test(dir)) return null;
     const bin = binary(path.join(root, dir), p);
-    await probe(bin, version);
     return { version, integrity, bin };
   } catch { return null; }
+}
+
+async function usable(selection: Selection) {
+  try { await probe(selection.bin, selection.version); return true; }
+  catch { return false; }
+}
+
+export async function installed(root: string, p: Platform) {
+  const saved = await recorded(root, p);
+  return saved && await usable(saved) ? saved : null;
 }
 
 async function download(url: string, to: string, expected: string, get: typeof fetch) {
@@ -113,10 +122,8 @@ export async function syncRelease(root: string, p: Platform, feed: string, curre
     if (older(release.version, current.version)) throw new Error("Codex downgrade refused");
     if (release.version === current.version) {
       if (release.integrity !== current.integrity) throw new Error("Codex release changed");
-      try {
-        await probe(current.bin, current.version);
-        return current;
-      } catch { /* 실행 파일이 유실됐으면 같은 공식 배포본을 새 폴더에 복구한다. */ }
+      if (await usable(current)) return current;
+      // 실행 파일이 유실됐으면 같은 공식 배포본을 새 폴더에 복구한다.
     }
   }
 
@@ -188,8 +195,8 @@ export function codexUpdater(options: {
         return;
       }
       if (!current) {
-        current = await installed(options.root, p);
-        if (current) options.select(current.bin, current.version);
+        current = await recorded(options.root, p);
+        if (current && await usable(current)) options.select(current.bin, current.version);
       }
       const selected = await syncRelease(options.root, p, feed, current, options.get);
       if (await pinned()) {
@@ -203,6 +210,9 @@ export function codexUpdater(options: {
       options.report(current.version);
       if (options.idle) await retireOldCopies(options.root, p, selected.bin, options.idle).catch(() => {});
     } catch (err) {
+      // 운영판을 못 읽어도 기존 관리본이 정상이라면 계속 쓴다. 손상됐다면 PATH로
+      // 복귀하되 다음 검사에서 하향 설치하지 않도록 current의 버전·검사값은 유지한다.
+      if (current && !await usable(current)) options.select(undefined);
       options.failed(err);
     } finally {
       running = false;

@@ -94,6 +94,16 @@ function fakeSpawn(outcome: "spawn" | "error", calls: SpawnCall[], unrefs: { n: 
 
 await (async () => {
   const calls: SpawnCall[] = [], unrefs = { n: 0 };
+  const bin = "C:\\Users\\Jane Doe\\node-codex\\bin\\codex.exe";
+  await spawnDetachedLocal({ bin, port: 39123, cwd: "C:\\work", logFd: 7, platform: "win32",
+    spawnFn: fakeSpawn("spawn", calls, unrefs) });
+  assert.equal(calls[0]?.command, bin);
+  assert.equal(calls[0]?.options.shell, false, "윈도우 검증판은 공백 경로를 셸에 넘기지 않는다");
+  pass++;
+})();
+
+await (async () => {
+  const calls: SpawnCall[] = [], unrefs = { n: 0 };
   const pid = await spawnDetachedLocal({
     port: 39123, cwd: "C:\\work", logFd: 7, platform: "win32",
     spawnFn: fakeSpawn("spawn", calls, unrefs),
