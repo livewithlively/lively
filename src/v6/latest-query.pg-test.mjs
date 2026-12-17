@@ -7,8 +7,11 @@
 //   L4 남이 끊은 문장(이 장치가 보낸 취소가 아님)은 409 로 바꾸지 않고 원래 오류를 낸다
 //   L5 문장 전에 추월당한 차례는 연결을 꺼내지 않고 409 — 준비 단계에서 온 새 차례도 놓치지 않는다
 //   L6 공유 풀이 가득 차도 취소는 닿는다 — 취소가 공유 풀 슬롯을 기다리지 않는다
+//   L7 워크스페이스가 다르면 같은 열쇠라도 끊지 않는다 — 한 프로세스가 워크스페이스 여럿을 받는 배포(등록부 · 매니지드)에서 구성원 id 는
+//      워크스페이스를 가르지 못한다. 같은 워크스페이스면 바인딩 모드에서도 여전히 끊고, 끊긴 연결을 버린다
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
-const { itemsPool, itemsPoolConfig } = await import(`${DIST}/db/client.js`);
+const { itemsPool, itemsPoolConfig, installTenantResolver, clearTenantResolver } = await import(`${DIST}/db/client.js`);
+const { currentTenant, withTenant } = await import(`${DIST}/org/tenant-context.js`);
 const { latestQuery } = await import(`${DIST}/v6/latest-query.js`);
 
 let pass = 0, fail = 0;
@@ -86,6 +89,33 @@ try {
       chk("L6 끊긴 자리로 새 차례가 돈다", n.v?.[0]?.v === "next", String(n.e?.message));
     } finally {
       for (const c of held) c.release();
+    }
+  }
+
+  // L7 — 요청별 바인딩(매니지드 공유 게이트웨이, db/tenant-binding-boot.ts 의 request 모드)과 같은 리졸버로 돈다
+  {
+    installTenantResolver(() => currentTenant()?.id ?? null);
+    try {
+      const A = { id: "11111111-1111-4111-8111-111111111111", slug: "l7-a" };
+      const B = { id: "22222222-2222-4222-8222-222222222222", slug: "l7-b" };
+      const inA = settle(withTenant(A, () => latestQuery(KEY)("SELECT pg_sleep(2), 'a' AS v /* l7-ws-a */", [])));
+      await pidOf("l7-ws-a");
+      const inB = await settle(withTenant(B, () => latestQuery(KEY)("SELECT 'b' AS v", [])));
+      const ra = await inA;
+      chk("L7 다른 워크스페이스의 같은 열쇠는 끊지 않는다", ra.v?.[0]?.v === "a" && inB.v?.[0]?.v === "b",
+        JSON.stringify({ a: ra.e ? `${ra.e.status ?? ""} ${ra.e.message}` : ra.v?.[0]?.v, b: inB.e?.message }));
+
+      const t0 = Date.now();
+      const a1 = settle(withTenant(A, () => latestQuery(KEY)("SELECT pg_sleep(10) /* l7-same-ws */", [])));
+      const a1Pid = await pidOf("l7-same-ws");
+      const a2 = await settle(withTenant(A, () => latestQuery(KEY)("SELECT 'a2' AS v", [])));
+      const r1 = await a1;
+      chk("L7 같은 워크스페이스는 여전히 끊는다", r1.e?.status === 409 && a2.v?.[0]?.v === "a2" && Date.now() - t0 < 8000,
+        `${r1.e?.status} ${a2.e?.message} ${Date.now() - t0}ms`);
+      await wait(300);
+      chk("L7 바인딩 모드에서도 끊긴 연결은 버려진다", a1Pid > 0 && (await alive(a1Pid)) === 0, `pid=${a1Pid}`);
+    } finally {
+      clearTenantResolver();
     }
   }
 } finally {

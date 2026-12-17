@@ -326,7 +326,8 @@ const knowledgeScreenSearchInput = {
   semantic: z.boolean().optional().describe("true 면 뜻으로도 찾는다(knowledge_search 와 같은 하이브리드) · 생략하면 글자만(knowledge_grep 과 같다)"),
 };
 type KnowledgeScreenSearchInput = z.infer<z.ZodObject<typeof knowledgeScreenSearchInput>>;
-/** ⌘K(plain) 는 글자마다 다시 묻고 앞 요청을 버린다 — 같은 사람의 앞선 검색·건수 문장을 DB 에서 끊는다. 다른 화면은 앞 요청을 버리지 않으므로 끊지 않는다. */
+/** ⌘K(plain) 는 글자마다 다시 묻고 앞 요청을 버린다 — 같은 사람의 앞선 검색·건수 문장을 DB 에서 끊는다. 다른 화면은 앞 요청을 버리지 않으므로 끊지 않는다.
+ *  워크스페이스는 latestQuery 가 가른다(구성원 id 만으로는 워크스페이스가 갈리지 않는다). */
 function screenSearchLane(input: KnowledgeScreenSearchInput, ctx?: CapabilityCtx): SqlExec | undefined {
   if (input.plain !== true || input.semantic === true || !ctx?.actor) return undefined;
   return latestQuery(`knowledge-screen:${input.mode === "count" ? "count" : "rows"}:${ctx.actor}`);

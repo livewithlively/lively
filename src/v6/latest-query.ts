@@ -1,7 +1,7 @@
 // 같은 열쇠의 새 요청이 오면 앞 요청의 DB 문장을 끊는다 — 브라우저가 fetch 를 abort 해도 서버의 Postgres 문장은 끝까지 돈다.
 //  화면이 글자마다 다시 묻는 검색은 버려진 문장이 쌓여 CPU 를 나눠 먹고 서로를 statement_timeout 까지 늘린다.
 import pg from "pg";
-import { itemsPool, itemsPoolConfig } from "../db/client.js";
+import { boundTenantId, itemsPool, itemsPoolConfig } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 
 export type SqlExec = (sql: string, params: unknown[]) => Promise<any[]>;   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -42,13 +42,17 @@ function discard(client: pg.PoolClient): void {
 /**
  * 열쇠의 새 차례를 연다 — 부르는 순간 앞 차례의 문장을 끊는다. 요청 처음에 부르고, 돌려받은 exec 로 무거운 문장 하나만 돌린다.
  * exec 는 문장 직전에 자기가 아직 최신인지 다시 보고, 아니면 연결을 꺼내지 않고 409 로 끝난다. 앞 차례가 끊기면 그쪽 exec 도 409 다.
+ * 차례는 워크스페이스마다 따로다 — 한 프로세스가 워크스페이스 여럿을 받는 배포(등록부 · 매니지드)에서 구성원 id 는 워크스페이스를 가르지 못한다
+ *  (등록부는 신원이 박스 전역, 매니지드는 워크스페이스마다 이메일 앞부분으로 만든다 — capabilities/delivery/members.ts uniqueMemberId).
+ *  가르지 않으면 다른 워크스페이스의 같은 id 가 서로의 문장을 끊는다. 풀이 거는 테넌트(boundTenantId)로 가른다 — 문장이 도는 워크스페이스가 곧 그 값이다.
  */
 export function latestQuery(key: string): SqlExec {
+  const lane = `${boundTenantId() ?? ""}\u0000${key}`;
   const ticket = ++tickets;
-  latestTicket.set(key, ticket);
-  const prev = inFlight.get(key);
+  latestTicket.set(lane, ticket);
+  const prev = inFlight.get(lane);
   if (prev) cancel(prev);
-  const isLatest = (): boolean => latestTicket.get(key) === ticket;
+  const isLatest = (): boolean => latestTicket.get(lane) === ticket;
 
   return async (sql, params) => {
     if (!isLatest()) throw superseded();
@@ -56,7 +60,7 @@ export function latestQuery(key: string): SqlExec {
     if (!isLatest()) { client.release(); throw superseded(); }
     const pid = (client as unknown as { processID?: number }).processID;
     const me: InFlight | null = pid ? { pid } : null;
-    if (me) inFlight.set(key, me);
+    if (me) inFlight.set(lane, me);
     try {
       return (await client.query(sql, params as never[])).rows;
     } catch (e) {
@@ -65,8 +69,8 @@ export function latestQuery(key: string): SqlExec {
       if (err?.code !== QUERY_CANCELED) console.warn(`[latest-query] 끊으려던 문장이 다른 오류로 끝났다(409 로 돌려준다): ${err?.code ?? ""} ${err?.message ?? ""}`);
       throw superseded();
     } finally {
-      if (me && inFlight.get(key) === me) inFlight.delete(key);
-      if (isLatest()) latestTicket.delete(key);
+      if (me && inFlight.get(lane) === me) inFlight.delete(lane);
+      if (isLatest()) latestTicket.delete(lane);
       if (me?.cancelling) {
         //  취소 신호는 pid 에 간다 — 신호가 끝나기 전에 연결을 놓으면 늦게 닿은 신호가 그 pid 의 다음 문장을 끊는다. 기다린 뒤 버린다.
         await me.cancelling;
