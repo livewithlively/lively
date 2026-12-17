@@ -620,6 +620,8 @@
 .cnh-rest-what { margin: 0 0 6px; font-size: 13px; font-weight: 700; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
 .cnh-rest-err { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--danger); word-break: keep-all; overflow-wrap: anywhere; }
 .cnh-rest-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+/* (#6498) 코드 저장소 칸 — 계정 연결 뒤 [저장소 선택하기] · [나중에 고르기] */
+.cnh-code-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 /* Device-first Import (#6291). Login is an anchored overlay within the AI column. */
 .cnh-device-manage { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; border: 0; background: transparent; color: var(--ink-sub); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; }

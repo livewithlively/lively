@@ -277,7 +277,7 @@ async function PAGE_MAIN() {
     if (p === "/api/ui/org/db-sources") return J({ sources: srv.dbs, envSources: [] });
     //  (#5999) 바로 연결 — 허용 화면 주소를 주는 문(앱마다). srv.authz[앱] = 답(없으면 그 앱의 주소) · srv.authzCalls = 부른 기록.
     {
-      const AUTHZ = { "/api/ui/me/oauth/connect": "slack", "/api/ui/org/notion/collect/connect": "notion", "/api/ui/org/linear/collect/connect": "linear", "/api/ui/org/google/collect/connect": "google", "/api/ui/org/outlook/connect": "outlook" };
+      const AUTHZ = { "/api/ui/org/github/connect": "github", "/api/ui/me/oauth/connect": "slack", "/api/ui/org/notion/collect/connect": "notion", "/api/ui/org/linear/collect/connect": "linear", "/api/ui/org/google/collect/connect": "google", "/api/ui/org/outlook/connect": "outlook" };
       if (post && AUTHZ[p]) {
         const app = p === "/api/ui/me/oauth/connect" && JSON.parse(init.body || "{}").server === "microsoft" ? "outlook" : AUTHZ[p];
         (srv.authzCalls = srv.authzCalls || []).push({ app, body: (() => { try { return JSON.parse(String((init && init.body) || "{}")); } catch (_) { return null; } })() });
@@ -1132,6 +1132,45 @@ async function PAGE_MAIN() {
     D2.pnav("https://GW.example.invalid:443/oauth/callback?code=x&state=y"); await sleep(400);
     const b = { nowT: q(".cnh-now-t")?.textContent ?? null, retry: vis(".cnh-now-retry") };
     srv = base(); return { a, b };
+  });
+  await step("code-pick", async () => {
+    //  (#6498 · 2026-12-17 상민 «저장소 연결하기 버튼 떴는데 누를 수 있기 전에 다음 앱으로 넘어가») 깃허브 계정이 연결돼도 곧바로 다음 앱으로 가지 않는다 —
+    //   이 자리에서 고르는 창이 뜨고, 저장해야 다음 앱이 시작된다.
+    const D = mkDriveP(), created0 = posts("/api/ui/domainmap/repo/create").length;
+    srv = { ...base(), apps: [APP("github", "깃허브", "connect"), APP("notion", "노션", "connect")], githubCollection: { me_connected: true, enabled: false, scope: {} }, personalRepo: true };
+    await mount("normal", { drive: D, admin: true });
+    await press(tile("code:github")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const opened = { calls: (srv.authzCalls || []).map((c) => c.app), pages: D.page.map((x) => x.url) };
+    srv.apps = [APP("github", "깃허브", "set_scope"), APP("notion", "노션", "connect")];
+    D.pnav("https://gw.example.invalid/ui/?github=ok#/connect/github"); await sleep(900);
+    const a = { plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), nowT: q(".cnh-now-t")?.textContent ?? null,
+      pick: vis(".cnh-code-pick"), later: vis(".cnh-code-later"), picker: !!document.querySelector(".rc-picker"), who: q(".cnh-now")?.dataset.who ?? null,
+      calls: (srv.authzCalls || []).map((c) => c.app), pDestroy: D.pDestroy };
+    await sleep(HUB.HUB_POLL_MS + 300);   // 상태를 다시 읽어도(8초 틱) 넘어가지 않는다
+    const held = { plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), calls: (srv.authzCalls || []).map((c) => c.app) };
+    //  고르는 창이 없으면(고치기 전) 누르지 않고 지나간다 — 단언이 «넘어갔다» 를 잡게.
+    const box = document.querySelector('.rc-row input[aria-label="solo/diary 코드 작업"]');
+    if (box) { await press(box); await press(document.querySelector(".rc-picker .rc-actions .btn-primary"), 900); }
+    const b = { plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), calls: (srv.authzCalls || []).map((c) => c.app),
+      created: posts("/api/ui/domainmap/repo/create").length - created0, picker: !!document.querySelector(".rc-picker:not(.closing)") };
+    srv = base(); return { opened, a, held, b };
+  });
+  await step("code-later", async () => {
+    //  (#6498) [나중에 고르기] — 그 칸은 끝으로 치고, 끝 칸에 [깃허브 저장소 선택]을 남긴다. 고르는 창을 그냥 닫으면 멈춘 채로 남는다.
+    const D = mkDriveP();
+    srv = { ...base(), apps: [APP("github", "깃허브", "connect")], githubCollection: { me_connected: true, enabled: false, scope: {} }, personalRepo: true };
+    await mount("normal", { drive: D, admin: true });
+    await press(tile("code:github")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    srv.apps = [APP("github", "깃허브", "set_scope")];
+    D.pnav("https://gw.example.invalid/ui/?github=ok#/connect/github"); await sleep(900);
+    const x = document.querySelector(".rc-picker .ov-x, .rc-picker [aria-label='닫기'], .rc-picker .ov-close");
+    if (x) x.click(); else document.querySelector(".rc-picker")?.remove();
+    await sleep(300);
+    const closed = { plan: qa(".cnh-plan-i").map((y) => y.dataset.key + ":" + y.dataset.state), pick: vis(".cnh-code-pick"), fin: !!q(".cnh-plan-end") };
+    if (q(".cnh-code-later")) await press(q(".cnh-code-later"), 600);
+    const done = { plan: qa(".cnh-plan-i").map((y) => y.dataset.key + ":" + y.dataset.state), endT: q(".cnh-plan-end-t")?.textContent ?? null,
+      repoBtn: qa(".cnh-plan-end .cnh-plan-fin").map((y) => y.textContent) };
+    srv = base(); return { closed, done };
   });
   await step("s3", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; await mount("normal", { drive: D });
@@ -2747,6 +2786,32 @@ t("S20e ★ 남의 워크스페이스 콜백에 서면 1분을 기다리지 않�
   assert.deepEqual(r.a.plan, ["app:slack:turn"], "실패했는데 칸을 끝냈다");
   assert.match(r.b.nowT || "", /슬랙 연결 확인 중/, "★ 내 워크스페이스 콜백(대문자 · 기본 포트 표기)을 남의 것으로 본다");
   assert.equal(r.b.retry, false);
+});
+t("CP1 ★ 깃허브 계정이 연결돼도 곧바로 다음 앱으로 넘어가지 않는다 — 이 자리에서 고르는 창이 뜨고, 저장해야 다음 앱이 시작된다(#6498)", () => {
+  const r = got("code-pick");
+  assert.deepEqual(r.opened.calls, ["github"], "깃허브 바로 연결이 허용 주소를 받지 않았다(장면이 전제를 못 세웠다)");
+  assert.deepEqual(r.a.plan, ["code:github:turn", "app:notion:wait"], "★ 계정 연결만으로 깃허브 칸을 끝내고 다음 앱으로 넘어갔다(저장소를 고를 틈이 없다)");
+  assert.deepEqual(r.a.calls, ["github"], "★ 저장소를 고르기 전에 다음 앱(노션)의 허용 화면을 열었다");
+  assert.match(r.a.nowT || "", /깃허브 계정을 연결했어요/);
+  assert.equal(r.a.pick, true, "[저장소 선택하기] 가 없다");
+  assert.equal(r.a.later, true, "[나중에 고르기] 가 없다");
+  assert.equal(r.a.picker, true, "연결 직후 고르는 창이 뜨지 않았다(사람이 단추를 찾아야 한다)");
+  assert.equal(r.a.who, "me", "고르는 차례인데 AI 차례로 보인다");
+  assert.ok(r.a.pDestroy >= 1, "중계의 결과 화면(그 안의 [저장소 선택하기] 링크)이 남았다 — 단추가 둘이 된다");
+  assert.deepEqual(r.held.plan, ["code:github:turn", "app:notion:wait"], "★ 상태를 다시 읽자(8초 틱) 넘어갔다");
+  assert.deepEqual(r.held.calls, ["github"]);
+  assert.equal(r.b.created, 1, "고르는 창의 저장이 저장소를 등록하지 않았다");
+  assert.deepEqual(r.b.plan, ["code:github:done", "app:notion:turn"], "저장했는데 다음 앱으로 가지 않는다");
+  assert.deepEqual(r.b.calls, ["github", "notion"], "저장 뒤 노션의 허용 화면을 열지 않았다");
+});
+t("CP2 [나중에 고르기] — 창을 그냥 닫으면 멈춘 채로 남고, 누르면 끝 칸에 [깃허브 저장소 선택] 이 남는다(#6498)", () => {
+  const r = got("code-later");
+  assert.deepEqual(r.closed.plan, ["code:github:turn"], "고르는 창을 닫았더니 칸을 끝냈다");
+  assert.equal(r.closed.pick, true, "창을 닫은 뒤 다시 열 [저장소 선택하기] 가 없다");
+  assert.equal(r.closed.fin, false);
+  assert.deepEqual(r.done.plan, ["code:github:done"]);
+  assert.match(r.done.endT || "", /계정 연결을 마쳤어요/);
+  assert.ok(r.done.repoBtn.includes("깃허브 저장소 선택"), "나중에 고른다고 했는데 끝 칸에 [깃허브 저장소 선택] 이 없다");
 });
 t("깃허브 구독 거절 직후 위치와 재시도 표시 · 두 번 눌러도 새 세션 한 번", () => {
   const r = got("github-retry");
