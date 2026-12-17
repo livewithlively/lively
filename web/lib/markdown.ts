@@ -43,6 +43,30 @@ function safeHref(raw) {
   return url;
 }
 
+// 링크 `[라벨](목적지)` 의 목적지 — from = `(` 바로 뒤. 돌려주는 end 는 닫는 `)` 자리(#6464).
+//  종전엔 첫 `)` 에서 잘랐다 — AI 가 준 `[보고서](</…/project/12/학사_(26-2)요약본.docx>)` 가 `(26-2` 에서 잘리고 `<` 가 남아
+//   `/ui/%3C/…` 로 이동해 Cannot GET 이 됐다. CommonMark 처럼 두 꼴을 받는다.
+//   · `<…>` — 꺾쇠를 벗긴 안쪽 전체(괄호·빈칸 포함). `>` 바로 뒤가 `)` 일 때만. 아니면 꺾쇠 문법이 아니다(아래 종전 길).
+//   · 맨 목적지 — 괄호 짝이 맞는 동안은 목적지의 일부, 짝 없는 첫 `)` 에서 끝. 빈칸은 종전대로 목적지에 둔다(빈칸 든 경로가 흔하다).
+//  짝이 끝내 안 맞거나 줄이 끝나면 종전(첫 `)`)으로 — 불완전한 글은 예전과 같게 그린다.
+function linkDestAt(s: string, from: number): { url: string; end: number } | null {
+  const eol = s.indexOf('\n', from);
+  const lim = eol < 0 ? s.length : eol;
+  if (s[from] === '<') {
+    const gt = s.indexOf('>', from + 1);
+    if (gt > from && gt < lim && s[gt + 1] === ')' && s.slice(from + 1, gt).indexOf('<') < 0) return { url: s.slice(from + 1, gt), end: gt + 1 };
+  } else {
+    let depth = 0;
+    for (let j = from; j < lim; j++) {
+      const c = s[j];
+      if (c === '(') depth++;
+      else if (c === ')') { if (depth === 0) return { url: s.slice(from, j), end: j }; depth--; }
+    }
+  }
+  const paren = s.indexOf(')', from);
+  return paren >= 0 ? { url: s.slice(from, paren), end: paren } : null;
+}
+
 // 그림 주소 — 링크 규칙(safeHref)에 두 가지를 더한다(#4582).
 //  ① `![](<a b.png>)` 꺾쇠 감싸기와 `![](a.png "제목")` 제목 꼬리 — 둘 다 CommonMark 문법이라 벗겨서 주소만 남긴다.
 //  ② `data:image/…` — md 안에 그림을 통째로 박아 둔 것. <img> 로만 쓰이므로(스크립트가 돌지 않는다) 그림 MIME 만 받는다.
@@ -238,10 +262,11 @@ function renderInline(text, opts?: { noAutolink?: boolean; wikiLinks?: WikiLinks
     if (ch === '[') {
       const close = s.indexOf(']', i + 1);
       if (close > i && s[close + 1] === '(') {
-        const paren = s.indexOf(')', close + 2);
+        const dest = linkDestAt(s, close + 2);
+        const paren = dest ? dest.end : -1;
         if (paren > close) {
           const label = s.slice(i + 1, close);
-          const href = safeHref(s.slice(close + 2, paren));
+          const href = safeHref(dest!.url);
           flush();
           if (href) {
             // 내부 앵커(#/k/…)는 같은 SPA 이동이라 새 탭 힌트 불필요, 외부는 noopener.
