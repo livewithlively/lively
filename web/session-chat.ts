@@ -3778,7 +3778,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //   말로 되살리는 중(reviving)에도 넘기지 않는다 — 곧 새 화면(같은 id 로 다시 마운트)이 숨겨 붙였다가 그린 순간 넘긴다. 그 사이 목록이 «살아 있다» 를
     //   먼저 실어 오면 종전엔 이 줄이 옛 화면을 빈 터미널로 넘겼고, 다시 마운트되며 대화창으로 돌아갔다가 또 터미널로 갔다(매니지드 실측 2026-10-16).
     //   #5620 — 걸쇠가 서 있는 동안(낡은 «살아 있음» 행)에도 넘기지 않는다 — 넘기면 죽은 터미널에 다시 붙었다 걷히며 깜빡이고 그 사이 걸쇠가 풀린다.
-    if (!goneByFrame && !termWarm && !reviving && !yieldTerm && !modeChosen && termGoneN < 2 && mode === 'chat' && !chatHome() && String(target.raw?.chatMode || '') === 'tmux' && hasTerm()) setMode('term');
+    //   #6458 — 입력칸에 쓰는 중이면 넘기지 않는다(말을 보낸 뒤 넘기는 갈래 · 숨겨 붙인 판을 끝내는 갈래와 같은 규칙). 넘기면 대화창이 숨으며
+    //   입력칸이 초점을 잃어 아이폰 자판이 내려간다. 다 쓰고 보내거나 비우면 다음 목록 갱신이 넘긴다.
+    const composingNow = document.activeElement === view.input && !!view.input.value.trim();
+    if (!composingNow && !goneByFrame && !termWarm && !reviving && !yieldTerm && !modeChosen && termGoneN < 2 && mode === 'chat' && !chatHome() && String(target.raw?.chatMode || '') === 'tmux' && hasTerm()) setMode('term');
     // 노드 세션(#1744) — 열 때는 대화 uuid 를 몰랐는데 목록 갱신이 가져왔다(행 claudeSessionId·logId): 이제 중앙 기록을 연다.
     //  같은 세션인데 uuid 가 바뀌었으면(/clear·압축) 새 기록으로 갈아탄다.
     const ls = logSrc();

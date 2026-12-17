@@ -147,6 +147,14 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
     "③-p 사람이 터미널을 고르면 그 자리에서 걸쇠가 풀린다(수기 전환의 문은 늘 열려 있다)");
   ok(/termGoneN < 2 && mode === 'chat'/.test(chat),
     "③-q 자동 되돌리기는 한 번만 다시 시도한다 — blip 출구는 남기고 터미널↔대화 왕복은 막는다");
+  //  #6458 — 목록 갱신의 대화→터미널 자동 전환은 대화 입력칸에 쓰는 중(초점 + 공백 아닌 글)이면 하지 않는다. 넘기면 대화창이 숨으며
+  //   입력칸이 초점을 잃어 아이폰 자판이 내려간다. «쓰는 중» 의 잣대는 말을 보낸 뒤 넘기는 갈래와 같다(초점만 있고 비었으면 종전대로 넘긴다).
+  {
+    const auto = chat.split("\n").find((l) => /termGoneN < 2 && mode === 'chat'/.test(l) && /setMode\('term'\)/.test(l)) || "";
+    ok(/^\s*if \(!composingNow && /.test(auto), "③-q2 자동 전환 조건의 맨 앞에 «쓰는 중이 아님» 이 선다", auto);
+    ok(/const composingNow = document\.activeElement === view\.input && !!view\.input\.value\.trim\(\);/.test(chat),
+      "③-q3 «쓰는 중» = 대화 입력칸에 초점이 있고 공백 아닌 글이 있다(공백만이면 쓰는 중이 아니다)");
+  }
   //  #3891 이 같은 줄에 «전달 못 한 글을 들고 왔으면 대화로» 를 한 항 더 붙였다 — 재는 것은 observed:false 항이 살아 있나다.
   //  #4794 가 그 조건을 chatFirstView 로 꺼내고 «말을 보낸 직후(warmFirst — 대화창에 머물며 터미널을 숨겨 붙인다)» 를 더했다.
   //   observed:false 는 여전히 «대화가 첫 화면» 조건 안에 있어야 한다.
