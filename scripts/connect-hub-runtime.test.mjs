@@ -108,6 +108,21 @@
 //    쉬는 창이 브라우저를 치운다 → RC1 · RC2 외 / 방금 맡긴 세션의 멈춤을 믿는다 → RC2 / 겹침 가드 제거 → RC3 · RC4 / 늦은 [완료] 기억 제거 · [못 해요] 에도 다시 맡김 → RC4 /
 //    다시 열면 쉬는 창을 안 세움 · 사라진 세션의 연결을 걷음 → RC5 / 그만둬도 기억을 남김 → RC6 / ai:false 를 성공처럼 · 실패 까닭을 버림 → RC7 / 차례 있는 연결은 쉬는 중이 아님 → RC8 /
 //    이어 하기 한 줄을 안 붙임 · 닫힌 세션 id 를 안 줌 → RC3 · RC4 · RC8 · RC9.
+//  페이지가 새로 실린 뒤 — 하던 가져오기가 이어진다(#6518 · 2026-12-17 상민 «아직 연결 시작 안 한 앱이 남았는데 … 재시작되니까 연결 화면도 닫히고 연결 화면으로 가는 버튼도 사라져 있음»)
+//   사양: 페이지가 새로 실려도(앱 업데이트 재시작 · 새로고침) 차례 · 맡겨 둔 도우미 · 창 모양이 그대로 서고, 남은 앱을 이어서 맡긴다. 새 페이지 = 새 모듈 판 + 같은 저장소(reborn).
+//    앞 판은 «갑자기 내려간» 것으로 친다(kill — 화면을 내리는 길이 적는 값에 기대지 않는다). 꼴 · 검사의 표는 hub-run-store.test S1~S11.
+//   RS0  페이지가 내려갈 때(pagehide) 마지막 값을 적는다 — 떠 있는 것을 본 도우미(화면을 다시 그리지 않는 변화)가 멈춰 있으면 다시 뜬 앱에서 곧바로 쉬는 중
+//   RS1  ★ 신고 그대로 — 창을 크게 편 채 [슬랙 하는 중 · 노션 아직] → 창 · 차례 그대로 · 맡기기 0 · 같은 세션의 화면 · 브라우저 → 접으면 띠 → 슬랙이 끝나면 노션을 같은 도우미에게
+//   RS2  띠로 접어 둔 채 → 띠 · [열기] → 같은 세션의 창 / 창을 편 채 다른 화면에 가 있다(화면 내림) → 띠
+//   RS3  ★ 다시 뜨는 사이 도우미가 닫혔다 → 쉬는 중(차례 그대로 · 저절로 다시 맡기지 않음) → [이어서 하기] → 지금 칸의 말 + 한 줄 · 닫힌 세션 id
+//   RS4  ★ 첫 지시를 맡기는 도중(세션을 아직 못 받음)에 내려갔다 → 슬랙부터 다시 맡기고 창이 선다(막다른 차례가 아니다)
+//   RS5  같은 기기의 다른 사람 → 되살리지 않고 지운다 / RS6 다 끝난 차례 → 되살리지 않고 지운다 / RS7 웹(도우미 없음) → 되살리지 않고 그대로 둔다
+//   RS8  저장 차단(읽기 · 쓰기 · 지우기가 던진다) → 가져오기는 메모리로 그대로 돈다 · 새 페이지는 빈 화면(죽지 않는다)
+//   RS9  띄워 둔 동안 — 같은 값은 1분 안에 다시 쓰지 않는다 · 바뀐 값(창을 접음)은 곧바로 · 1분이 지나면 적은 때를 새로 한다
+//   ⏱ 1분 넘는 기다림(RS3 · RS9)은 기다리지 않고 Date.now 만 민다 — 가상 시계라도 그동안 도는 살핌(3초) · 다시 읽기(8초)가 실제 시간을 먹어
+//     파일당 45초 예산에 걸렸다(CI 실측 47.0s · 2026-12-17). 다시 읽기는 창 포커스로 부른다(같은 reloadTiles 길).
+//   RS10 (#6498 코드 저장소 칸) 깃허브 계정 연결 뒤 저장소 고르기를 기다리는 채 다시 떴다 → 그대로 내 차례 · [저장소 선택하기] · 노션을 열지 않음 ·
+//        고르는 창을 저절로 다시 띄우지 않음 → [나중에 고르기] → 노션으로 간다
 //  AI 로그인 차례 — AI 계정 길의 앱(#5999 · 2026-12-15 상민 «ai커넥터로 연결하는앱을 가져오기에서 연결할때는 해당 ai 서버로그인안돼있으면 하는 플로우 추가해»)
 //   LG1  ★ 중앙 없음 · 컴퓨터 있음 · 구글(Claude 길) → 시작 창이 까닭을 말한다 · 차례 [Claude 로그인, 구글] · 맡기기 0 · 그 AI 의 로그인 칸만 펴진다(로그인 시작 1) ·
 //        «내 컴퓨터에는 이미 로그인돼 있지만 …» · 서버 · 중앙 · 세션 · 토큰이라는 말 0 → 로그인되면 누르지 않아도 구글이 맡겨진다(1) · 연결 확인 1 · AI 목록은 페이지로 돌아온다
@@ -2633,6 +2648,201 @@ async function PAGE_MAIN() {
       const oldResumed = { ...rs(), starts: D2.start.length, sids: D2.sids.slice() };
       srv = base(); return { adopted, resumed, old, oldResumed };
     });
+
+    /* ── (#6518) 페이지가 새로 실린 뒤(앱 업데이트 재시작 · 새로고침) — 하던 가져오기가 이어진다 ──
+     *  새 페이지 = 새 모듈 판(메모리가 빈 차례) + 같은 저장소(localStorage). 앞 판은 «갑자기 내려간» 것으로 친다 — 화면을 내리는 길(destroy)이 적는 값에
+     *  기대지 않게, 내리기 전의 저장소 값을 쥐었다가 내린 뒤 그대로 되돌린다(앱이 꺼질 때 화면 내리기가 돌지 않을 수 있다).
+     *  ⚠ RS0 은 맨 앞이어야 한다 — 새 판을 만든 뒤에는 그 판들도 pagehide 를 들어 저마다의 차례를 적는다(시험 페이지에만 있는 일). */
+    const RUN_KEY = "lively_v2_import_run";
+    const kill = () => {
+      const v = localStorage.getItem(RUN_KEY);
+      if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } cur = null; }
+      if (host) { host.remove(); host = null; }
+      if (v === null) localStorage.removeItem(RUN_KEY); else localStorage.setItem(RUN_KEY, v);
+      return v;
+    };
+    const reborn = async (D, uid, admin) => {
+      const H = (new Function(document.getElementById("src").textContent + "\n;return HUB;"))();
+      H.state.me = { email: "me@example.test", display_name: "김하나", first_run: true, welcome_pending: false, scopes: admin ? ["read", "write", "admin"] : ["read", "write"], workspace: { kind: "team", hub_url: "https://app.example.test" }, userId: uid };
+      localStorage.setItem("lively_ob_done", "1");
+      document.getElementById("toasts").replaceChildren();
+      location.hash = "#/connect"; await sleep(10);
+      host = document.createElement("div"); document.getElementById("root").append(host);
+      cur = H.renderConnectHub(host, { mode: "normal", pane: null, take: null, drive: D ? D.api : null, login: null, onDone: () => {} });
+      for (let i = 0; i < 50; i++) { const l = host.querySelector(".cnh-loading"); if (l && l.hidden) break; await sleep(20); }
+      await sleep(140);
+      return H;
+    };
+    const planOf = () => qa(".cnh-plan-i").map((i) => i.dataset.key + ":" + i.dataset.state);
+    const qb = () => (vis(".cnh-qbar") ? { t: q(".cnh-q-t")?.textContent ?? "", n: q(".cnh-q-n")?.textContent ?? "", rest: q(".cnh-qbar").dataset.rest } : null);
+    const slackOn = () => { srv.apps = srv.apps.map((a) => a.app === "slack" ? { ...a, routes: [{ kind: "app", state: "collecting" }] } : a); };
+    const stored = () => { try { return JSON.parse(localStorage.getItem(RUN_KEY) || "null"); } catch (_) { return "깨짐"; } };
+
+    //  RS0 페이지가 내려갈 때(pagehide) 마지막 값을 적는다 — 도우미가 떠 있는 것을 본 것(화면을 다시 그리지 않는 변화)까지.
+    await step("rs0", async () => {
+      const D = mkDriveX(); D.busy = true; D.aliveBy["box-1"] = true; srv = base(); await mount("normal", { drive: D, userId: "u-rs0" });
+      await pickGo(["slack", "notion"]); await sleep(LOOK + 500);   // 살핌이 «떠 있다» 를 봤다
+      window.dispatchEvent(new Event("pagehide"));
+      kill();
+      const D2 = mkDriveX(); D2.aliveBy["box-1"] = false;   // 다시 뜬 앱에서 보니 그 도우미는 멈춰 있다
+      await reborn(D2, "u-rs0"); await sleep(LOOK + 500);
+      const r = { ...rs(), starts: D2.start.length };
+      srv = base(); return r;
+    });
+    //  RS1 ★ 신고 그대로 — 창을 크게 편 채 [슬랙(도우미가 하는 중) · 노션(아직 시작 안 함)] 에서 앱이 다시 떴다.
+    await step("rs1", async () => {
+      const D = mkDrive(); srv = base(); await mount("normal", { drive: D, userId: "u-rs1" });
+      await pickGo(["slack", "notion"]);
+      const before = { sheet: vis(".cnh-sheet"), starts: D.start.map((x) => x.text), plan: planOf() };
+      const saved = kill();
+      const D2 = mkDrive(); await reborn(D2, "u-rs1");
+      const after = { sheet: vis(".cnh-sheet"), name: vis(".cnh-sheet") ? q(".cnh-sh-name").textContent : null, plan: planOf(), starts: D2.start.length, session: D2.session.slice(), browser: D2.browser.slice() };
+      await press(q(".cnh-mini"), 120);
+      const mini = { sheet: vis(".cnh-sheet"), qbar: qb() };
+      //  슬랙이 연결됐다 — 앱이 다시 뜨기 전에 맡기지 못한 노션을 같은 도우미에게 이어서 맡긴다.
+      slackOn(); window.dispatchEvent(new Event("focus")); await sleep(500);
+      const next = { starts: D2.start.map((x) => x.text), sids: D2.sids.slice(), qbar: qb() };
+      await press(q(".cnh-qbar"), 150);
+      const opened = { sheet: vis(".cnh-sheet"), plan: planOf() };
+      srv = base(); return { before, saved: saved !== null, after, mini, next, opened };
+    });
+    //  RS2 띠로 접어 둔 채 다시 떴다 → 띠 · [열기] → 같은 세션의 창 / RS2b 창을 크게 편 채 다른 화면에 갔다가(화면 내림) 다시 떴다 → 띠
+    await step("rs2", async () => {
+      const D = mkDrive(); srv = base(); await mount("normal", { drive: D, userId: "u-rs2" });
+      await pickGo(["slack", "notion"]); await press(q(".cnh-mini"), 120);
+      const before = { sheet: vis(".cnh-sheet"), qbar: qb() };
+      kill();
+      const D2 = mkDrive(); await reborn(D2, "u-rs2");
+      const after = { sheet: vis(".cnh-sheet"), qbar: qb(), starts: D2.start.length };
+      await press(q(".cnh-qbar"), 150);
+      const opened = { sheet: vis(".cnh-sheet"), plan: planOf(), starts: D2.start.length, session: D2.session.slice() };
+      const D3 = mkDrive(); srv = base(); await mount("normal", { drive: D3, userId: "u-rs2b" });
+      await pickGo(["slack", "notion"]);
+      cur.destroy(); cur = null;   // 다른 화면으로 갔다
+      kill();
+      const D4 = mkDrive(); await reborn(D4, "u-rs2b");
+      const away = { sheet: vis(".cnh-sheet"), qbar: qb(), starts: D4.start.length };
+      srv = base(); return { before, after, opened, away };
+    });
+    //  RS3 ★ 다시 뜨는 사이 도우미가 닫혔다 → 쉬는 중(차례 그대로 · 저절로 다시 맡기지 않음) → [이어서 하기] → 지금 칸의 말 + 한 줄 · 닫힌 세션 id
+    await step("rs3", async () => {
+      const D = mkDrive(); srv = base(); await mount("normal", { drive: D, userId: "u-rs3" });
+      await pickGo(["slack", "notion"]);
+      kill();
+      const D2 = mkDriveX(); D2.aliveBy["box-1"] = false;
+      await reborn(D2, "u-rs3");
+      //  방금 맡긴 세션의 «멈춤» 을 믿는 때(1분)가 지났다 — 1분을 기다리지 않고 시계만 민다(기다리면 그동안의 살핌 · 다시 읽기가 시험 시간을 잡아먹는다).
+      const realNow = Date.now; Date.now = () => realNow() + 61_000;
+      try {
+        await sleep(LOOK + 500);
+        const resting = { ...rs(), plan: planOf(), starts: D2.start.length };
+        D2.sid = "box-2"; D2.aliveBy["box-2"] = true;
+        await press(q(".cnh-rest-go"), 500);
+        const r = { resting, after: rs(), starts: D2.start.map((x) => x.text), sids: D2.sids.slice(), plan: planOf() };
+        srv = base(); return r;
+      } finally { Date.now = realNow; }
+    });
+    //  RS4 ★ 첫 지시를 맡기는 도중(세션을 아직 못 받음)에 앱이 내려갔다 → 막다른 차례가 아니다: 슬랙부터 다시 맡기고 창이 선다.
+    await step("rs4", async () => {
+      const D = mkDrive(); D.api.start = (text) => { D.start.push({ text }); return new Promise(() => { /* 답이 오기 전에 내려간다 */ }); };
+      srv = base(); await mount("normal", { drive: D, userId: "u-rs4" });
+      await pickGo(["slack", "notion"]);
+      const before = { sheet: vis(".cnh-sheet"), starts: D.start.length };
+      kill();
+      const D2 = mkDrive(); await reborn(D2, "u-rs4"); await sleep(300);
+      const r = { before, sheet: vis(".cnh-sheet"), starts: D2.start.map((x) => x.text), sids: D2.sids.slice(), plan: planOf(), session: D2.session.slice() };
+      srv = base(); return r;
+    });
+    //  RS5 같은 기기 · 같은 워크스페이스의 다른 사람 → 되살리지 않고 지운다
+    await step("rs5", async () => {
+      const D = mkDrive(); srv = base(); await mount("normal", { drive: D, userId: "u-rs5a" });
+      await pickGo(["slack", "notion"]);
+      const saved = kill();
+      const D2 = mkDrive(); await reborn(D2, "u-rs5b");
+      const r = { saved: saved !== null, sheet: vis(".cnh-sheet"), qbar: qb(), starts: D2.start.length, plan: planOf(), kept: localStorage.getItem(RUN_KEY) };
+      srv = base(); return r;
+    });
+    //  RS6 다 끝난 차례(끝 칸) → 되살리지 않고 지운다
+    await step("rs6", async () => {
+      const D = mkDrive(); srv = base(); await mount("normal", { drive: D, userId: "u-rs6" });
+      await pickGo(["slack"]);
+      slackOn(); window.dispatchEvent(new Event("focus")); await sleep(500);
+      const end = vis(".cnh-plan-end");
+      const saved = kill();
+      const D2 = mkDrive(); await reborn(D2, "u-rs6");
+      const r = { end, saved: saved !== null, sheet: vis(".cnh-sheet"), qbar: qb(), starts: D2.start.length, kept: localStorage.getItem(RUN_KEY) };
+      srv = base(); return r;
+    });
+    //  RS7 웹(도우미 없음) → 되살리지 않고 적어 둔 값도 그대로 둔다(데스크톱 앱의 것이다)
+    await step("rs7", async () => {
+      const D = mkDrive(); srv = base(); await mount("normal", { drive: D, userId: "u-rs7" });
+      await pickGo(["slack", "notion"]);
+      const saved = kill();
+      await reborn(null, "u-rs7"); await sleep(200);
+      const r = { saved: saved !== null, sheet: vis(".cnh-sheet"), qbar: qb(), plan: planOf(), same: localStorage.getItem(RUN_KEY) === saved };
+      srv = base(); return r;
+    });
+    //  RS8 적어 두는 곳을 못 쓴다(저장 차단 — 읽기 · 쓰기 · 지우기가 던진다) → 가져오기는 메모리로 그대로 돈다 · 새 페이지는 빈 화면(죽지 않는다)
+    await step("rs8", async () => {
+      const P = Storage.prototype, real = { get: P.getItem, set: P.setItem, del: P.removeItem };
+      const blocked = (k) => String(k).startsWith(RUN_KEY);
+      P.getItem = function (k) { if (blocked(k)) throw new Error("저장 차단"); return real.get.call(this, k); };
+      P.setItem = function (k, v) { if (blocked(k)) throw new Error("저장 차단"); return real.set.call(this, k, v); };
+      P.removeItem = function (k) { if (blocked(k)) throw new Error("저장 차단"); return real.del.call(this, k); };
+      try {
+        const D = mkDrive(); srv = base(); await mount("normal", { drive: D, userId: "u-rs8" });
+        await pickGo(["slack", "notion"]);
+        const running = { sheet: vis(".cnh-sheet"), starts: D.start.map((x) => x.text), plan: planOf() };
+        if (cur) { try { cur.destroy(); } catch (_) { /* */ } cur = null; } if (host) { host.remove(); host = null; }
+        const D2 = mkDrive(); await reborn(D2, "u-rs8");
+        const reborned = { sheet: vis(".cnh-sheet"), qbar: qb(), loaded: qa(".cnh-tile").length > 0 };
+        srv = base(); return { running, reborned };
+      } finally { P.getItem = real.get; P.setItem = real.set; P.removeItem = real.del; }
+    });
+    //  RS9 띄워 둔 동안 — 같은 값은 1분 안에 다시 쓰지 않는다(적은 때 그대로) · 바뀐 값은 곧바로 · 1분이 지나면 적은 때만 새로 한다
+    await step("rs9", async () => {
+      const D = mkDrive(); srv = base(); await mount("normal", { drive: D, userId: "u-rs9" });
+      await pickGo(["slack", "notion"]);
+      const s0 = stored();
+      //  시계만 민다(오래 기다리면 그동안의 살핌 · 다시 읽기가 시험 시간을 잡아먹는다) · 다시 읽기는 창 포커스로 부른다(8초 틱과 같은 길 — reloadTiles → 띠).
+      const realNow = Date.now; let shift = 0; Date.now = () => realNow() + shift;
+      let s30, sMini, s95;
+      try {
+        shift = 30_000; window.dispatchEvent(new Event("focus")); await sleep(300);   // 30초 뒤 상태를 다시 읽어 띠를 다시 그렸다
+        s30 = stored();
+        await press(q(".cnh-mini"), 120);
+        sMini = stored();
+        shift = 30_000 + 61_000; window.dispatchEvent(new Event("focus")); await sleep(300);   // 그로부터 1분 넘게 지나 다시 읽었다
+        s95 = stored();
+      } finally { Date.now = realNow; }
+      srv = base();
+      return { a0: s0 && s0.at, a30: s30 && s30.at, view0: s0 && s0.view, viewMini: sMini && sMini.view, aMini: sMini && sMini.at, a95: s95 && s95.at, view95: s95 && s95.view };
+    });
+    //  RS10 (#6498 의 코드 저장소 칸) 깃허브 계정은 연결됐고 저장소 고르기를 기다리는 채(고르는 창은 닫았다) 다시 떴다 →
+    //   깃허브 칸은 그대로 내 차례 · [저장소 선택하기] · [나중에 고르기] · 다음 앱(노션)을 열지 않는다 · 고르는 창을 저절로 다시 띄우지 않는다(한 번만) →
+    //   [나중에 고르기] → 노션으로 간다
+    await step("rs10", async () => {
+      const D = mkDriveP();
+      srv = { ...base(), apps: [APP("github", "깃허브", "connect"), APP("notion", "노션", "connect")], githubCollection: { me_connected: true, enabled: false, scope: {} }, personalRepo: true };
+      await mount("normal", { drive: D, admin: true, userId: "u-rs10" });
+      await press(tile("code:github")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+      srv.apps = [APP("github", "깃허브", "set_scope"), APP("notion", "노션", "connect")];
+      D.pnav("https://gw.example.invalid/ui/?github=ok#/connect/github"); await sleep(900);
+      const x = document.querySelector(".rc-picker .ov-x, .rc-picker [aria-label='닫기'], .rc-picker .ov-close");
+      if (x) x.click(); else document.querySelector(".rc-picker")?.remove();
+      await sleep(300);
+      const before = { plan: planOf(), pick: vis(".cnh-code-pick"), calls: (srv.authzCalls || []).map((c) => c.app) };
+      kill();
+      const D2 = mkDriveP(); await reborn(D2, "u-rs10", true);
+      window.dispatchEvent(new Event("focus")); await sleep(600);   // 상태를 다시 읽어도(8초 틱과 같은 길) 넘어가지 않는다
+      const after = { sheet: vis(".cnh-sheet"), plan: planOf(), pick: vis(".cnh-code-pick"), later: vis(".cnh-code-later"), picker: !!document.querySelector(".rc-picker:not(.closing)"),
+        calls: (srv.authzCalls || []).map((c) => c.app), pages: D2.page.length };
+      if (q(".cnh-code-later")) await press(q(".cnh-code-later"), 600);
+      const later = { plan: planOf(), calls: (srv.authzCalls || []).map((c) => c.app) };
+      document.querySelector(".rc-picker")?.remove();
+      srv = base(); return { before, after, later };
+    });
+    if (cur) { try { cur.destroy(); } catch (_) { /* 마지막 판 */ } cur = null; }
   }
 
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -3918,6 +4128,83 @@ t("LG14 웹 — 고른 앱은 종전대로 데스크톱 앱으로 넘긴다(로�
   const r = got("lg14");
   assert.deepEqual([r.opened.length, r.sheet, r.login], [1, false, 0]);
   assert.match(r.opened[0], /^lively:\/\/open\?.*take=google/);
+});
+
+//  ── (#6518 · 2026-12-17 윤상민 «아직 연결 시작 안 한 앱이 남았는데 … 재시작되니까 연결 화면도 닫히고 연결 화면으로 가는 버튼도 사라져 있음») ──
+//   페이지가 새로 실린 뒤(앱 업데이트 재시작 · 새로고침) 하던 가져오기가 이어진다. 꼴 · 검사 · 버리는 때의 표는 hub-run-store.test S1~S11.
+const NO_RUN = { sheet: false, qbar: null };
+t("RS0 페이지가 내려갈 때(pagehide) 마지막 값을 적는다 — 떠 있는 것을 본 도우미가 멈춰 있으면 다시 뜬 앱에서 곧바로 쉬는 중", () => {
+  const r = got("rs0");
+  assert.deepEqual([pick(r), r.starts], [RESTING, 0], "★ 내려가기 전에 본 것(도우미가 떠 있었다)을 적지 않아 멈춘 도우미를 «하는 중» 으로 보인다(또는 저절로 다시 맡겼다)");
+});
+t("RS1 ★ 신고 — 창을 크게 편 채 앱이 다시 떴다: 창 · 차례 그대로 · 지시를 다시 보내지 않는다 · 접으면 띠 · 슬랙이 끝나면 남은 노션을 같은 도우미에게", () => {
+  const r = got("rs1");
+  assert.deepEqual([r.before.sheet, r.before.starts, r.before.plan], [true, [SLACK], ["app:slack:doing", "app:notion:wait"]], "시험 전제 — 슬랙을 맡긴 채 창이 떠 있어야 한다");
+  assert.deepEqual([r.after.sheet, r.after.name, r.after.plan], [true, "슬랙", ["app:slack:doing", "app:notion:wait"]], "★ 다시 뜬 앱에서 연결 창이 닫혀 있다(또는 차례가 사라졌다)");
+  assert.deepEqual([r.after.starts, r.after.session, r.after.browser], [0, ["box-1"], ["box-1"]], "★ 같은 도우미의 화면 · 브라우저로 다시 서지 않았다(또는 지시를 다시 보냈다)");
+  assert.equal(r.mini.sheet, false);
+  assert.ok(r.mini.qbar, "★ 창을 접었는데 창으로 가는 띠([열기])가 없다");
+  assert.deepEqual([r.mini.qbar.t, r.mini.qbar.rest], ["슬랙 · AI가 가져오는 중", "false"]);
+  assert.match(r.mini.qbar.n, /노션/, "띠가 남은 앱을 말하지 않는다");
+  assert.deepEqual([r.next.starts, r.next.sids], [[NOTION], ["box-1"]], "★ 앱이 다시 뜨기 전에 맡기지 못한 노션을 이어서 맡기지 않는다(또는 새 도우미를 띄웠다)");
+  assert.deepEqual([r.opened.sheet, r.opened.plan], [true, ["app:slack:done", "app:notion:doing"]]);
+});
+t("RS2 띠로 접어 둔 채 다시 떴다 → 띠 · [열기] → 같은 세션의 창(맡기기 0) / 창을 편 채 다른 화면에 가 있다 다시 떴다 → 띠", () => {
+  const r = got("rs2");
+  assert.deepEqual([r.before.sheet, !!r.before.qbar], [false, true], "시험 전제 — 띠로 접혀 있어야 한다");
+  assert.deepEqual([r.after.sheet, !!r.after.qbar, r.after.starts], [false, true, 0], "★ 접어 둔 채 다시 떴는데 띠가 없다(또는 창을 크게 폈다)");
+  assert.deepEqual([r.opened.sheet, r.opened.plan, r.opened.starts, r.opened.session], [true, ["app:slack:doing", "app:notion:wait"], 0, ["box-1"]], "★ 띠의 [열기] 가 하던 도우미의 창을 세우지 않는다");
+  assert.deepEqual([r.away.sheet, !!r.away.qbar, r.away.starts], [false, true, 0], "다른 화면에 가 있다 다시 떴는데 창이 크게 섰다(돌아왔을 때와 다르다) · 또는 띠가 없다");
+});
+t("RS3 ★ 다시 뜨는 사이 도우미가 닫혔다 → 쉬는 중(차례 그대로 · 저절로 다시 맡기지 않음) → [이어서 하기] → 지금 칸의 말 + 한 줄 · 닫힌 세션 id · 새 세션", () => {
+  const r = got("rs3");
+  assert.deepEqual([pick(r.resting), r.resting.starts, r.resting.plan.length, r.resting.plan[1]], [RESTING, 0, 2, "app:notion:wait"], "★ 닫힌 도우미를 «하는 중» 으로 두거나 차례를 잃었다(또는 저절로 다시 맡겼다)");
+  assert.deepEqual([r.starts, r.sids], [[SLACK + RESUME], ["box-1"]], "★ 이어 하기가 지금 칸의 말 + 한 줄을 닫힌 세션 id 와 함께 맡기지 않는다");
+  assert.deepEqual([pick(r.after), r.plan.length], [STOOD("box-2"), 2], "새 세션으로 다시 서지 않았다(또는 차례가 걷혔다)");
+});
+t("RS4 ★ 첫 지시를 맡기는 도중에 내려갔다 → 막다른 차례가 아니다: 슬랙부터 다시 맡기고(세션 없이) 창이 선다", () => {
+  const r = got("rs4");
+  assert.deepEqual([r.before.sheet, r.before.starts], [true, 1], "시험 전제 — 첫 지시를 맡기는 중이어야 한다");
+  assert.deepEqual([r.sheet, r.starts, r.sids], [true, [SLACK], [null]], "★ 첫 지시가 닿았는지 모르는 차례가 창도 띠도 없이 멈췄다(또는 다른 말을 맡겼다)");
+  assert.deepEqual([r.plan, r.session], [["app:slack:doing", "app:notion:wait"], ["box-1"]]);
+});
+t("RS5 같은 기기 · 같은 워크스페이스의 다른 사람 → 되살리지 않고 지운다", () => {
+  const r = got("rs5");
+  assert.equal(r.saved, true, "시험 전제 — 앞사람의 차례가 적혀 있어야 한다");
+  assert.deepEqual([r.sheet, r.qbar, r.starts, r.plan, r.kept], [false, null, 0, [], null], "★ 다른 사람의 가져오기 차례를 되살렸다(또는 남겨 두었다)");
+});
+t("RS6 다 끝난 차례(끝 칸) → 되살리지 않고 지운다", () => {
+  const r = got("rs6");
+  assert.deepEqual([r.end, r.saved], [true, true], "시험 전제 — 끝 칸이 선 채 적혀 있어야 한다");
+  assert.deepEqual({ sheet: r.sheet, qbar: r.qbar, starts: r.starts, kept: r.kept }, { ...NO_RUN, starts: 0, kept: null }, "★ 다 끝난 차례가 다시 떴다(또는 적어 둔 값이 남았다)");
+});
+t("RS7 웹(도우미 없음) → 되살리지 않고 적어 둔 값은 그대로 둔다", () => {
+  const r = got("rs7");
+  assert.equal(r.saved, true, "시험 전제");
+  assert.deepEqual([r.sheet, r.qbar, r.plan, r.same], [false, null, [], true], "웹이 데스크톱 앱의 차례를 세웠거나 지웠다");
+});
+t("RS8 적어 두는 곳을 못 쓴다(저장 차단) → 가져오기는 그대로 돈다 · 새 페이지는 빈 화면(죽지 않는다)", () => {
+  const r = got("rs8");
+  assert.deepEqual([r.running.sheet, r.running.starts, r.running.plan], [true, [SLACK], ["app:slack:doing", "app:notion:wait"]], "★ 저장소를 못 쓴다고 가져오기가 멈췄다");
+  assert.deepEqual([r.reborned.sheet, r.reborned.qbar, r.reborned.loaded], [false, null, true], "저장소를 못 읽는 새 페이지가 칸도 못 그렸다");
+});
+t("RS9 띄워 둔 동안 — 같은 값은 1분 안에 다시 쓰지 않는다 · 바뀐 값은 곧바로 · 1분이 지나면 적은 때를 새로 한다", () => {
+  const r = got("rs9");
+  assert.ok(Number.isFinite(r.a0), "시험 전제 — 적혀 있어야 한다");
+  assert.equal(r.a30, r.a0, "같은 값을 상태를 다시 읽을 때마다 다시 썼다");
+  assert.deepEqual([r.view0, r.viewMini], ["open", "mini"], "★ 창을 접었는데 곧바로 적지 않았다(그 사이 다시 뜨면 크게 선다)");
+  assert.ok(r.aMini > r.a30, "바뀐 값을 적은 때가 그대로다");
+  assert.ok(r.a95 > r.aMini, `★ 1분이 지나도 적은 때를 새로 하지 않는다(오래 띄워 둔 가져오기가 하루 규칙에 걸린다) — 적은 때 ${JSON.stringify([r.a0, r.a30, r.aMini, r.a95])}`);
+  assert.equal(r.view95, "mini");
+});
+t("RS10 (#6498) 깃허브 저장소 고르기를 기다리는 채 다시 떴다 → 그대로 내 차례 · [저장소 선택하기] · 노션을 열지 않음 · 고르는 창은 한 번만 → [나중에 고르기] → 노션", () => {
+  const r = got("rs10");
+  assert.deepEqual([r.before.plan, r.before.pick, r.before.calls], [["code:github:turn", "app:notion:wait"], true, ["github"]], "시험 전제 — 깃허브 저장소 고르기를 기다려야 한다");
+  assert.deepEqual([r.after.sheet, r.after.plan], [true, ["code:github:turn", "app:notion:wait"]], "★ 다시 뜬 앱에서 저장소 고르기 차례가 사라졌다(또는 다음 앱으로 넘어갔다)");
+  assert.deepEqual([r.after.pick, r.after.later], [true, true], "★ 다시 뜬 앱에서 [저장소 선택하기] · [나중에 고르기] 가 없다");
+  assert.deepEqual([r.after.calls, r.after.pages], [["github"], 0], "★ 다시 뜬 앱이 깃허브를 다시 허용하게 하거나 노션을 열었다");
+  assert.equal(r.after.picker, false, "이미 한 번 띄운 고르는 창을 다시 뜬 앱이 또 띄웠다");
+  assert.deepEqual([r.later.plan, r.later.calls], [["code:github:done", "app:notion:turn"], ["github", "notion"]], "[나중에 고르기] 뒤 노션으로 가지 않는다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
