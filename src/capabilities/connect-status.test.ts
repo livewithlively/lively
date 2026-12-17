@@ -67,6 +67,11 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(r.can_collect, true, "memory scope = 워크스페이스 관리(수집 켜기) 가능");
   for (const a of r.apps) {
     assert.equal(a.skill, `liv-connect-${a.app}`);
+    if (a.app === "onedrive") {
+      assert.equal(a.can_register, false);
+      assert.equal(a.error, undefined);
+      continue;
+    }
     assert.ok(a.error && a.error.length > 0, `DB 없는 환경에서 '${a.app}' 는 error 가 있어야 한다(배선이 진짜 조회를 탔는지)`);
     assert.equal(a.next, null, `조회 실패한 '${a.app}' 는 다음 걸음을 지어내지 않는다`);
   }
@@ -76,17 +81,21 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(byApp.get("github")!.can_register, true);
   //  (#4970 길) 조회가 실패한 앱은 길을 지어내지 않는다.
   for (const a of r.apps as unknown as Array<{ app: string; routes: unknown; recommended: unknown }>) {
+    if (a.app === "onedrive") {
+      assert.ok(Array.isArray(a.routes) && a.routes.every((r) => r.kind === "ai" && r.state === "off"));
+      continue;
+    }
     assert.equal(a.routes, null, `조회 실패한 '${a.app}' 의 길은 null`);
     assert.equal(a.recommended, null, a.app);
   }
   await assert.rejects(cap!.handler({}, undefined as never), (e: unknown) => (e as { status?: number }).status === 401, "신원 없는 호출은 401");
-  ok("N12 모든 앱 조회 실패 — 도구는 성공, 앱마다 error·next=null · 권한별 can_register · 신원 없으면 401");
+  ok("N12 자체 앱 조회 실패와 AI 전용 앱 구분 — 도구는 성공, 앱마다 error·next=null · 권한별 can_register · 신원 없으면 401");
 }
 
 // ── (#4970 길) 앱마다 길 구성 — 사양 표 1 ──
 {
   const want: Record<string, string[]> = {
-    slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app"],
+    slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app", "ai"], onedrive: ["ai"],
     github: ["app"], gitlab: ["token"], clickup: ["token"], figma: ["token"], zotero: ["token"],
   };
   //  (#5999 결정 6) 구성원 토큰 길(app · token)은 한 사람에게 하나만 보인다 — 깃허브는 둘을 가졌지만 보이는 것은 앞선 하나다.
@@ -331,6 +340,25 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     assert.equal(JSON.stringify(routesOf(a)).includes("chatgpt"), false, `H1 ${a.app}`);
   }
 
+  for (const app of ["outlook", "onedrive"]) {
+    const spec = CONNECT_APPS.find((a) => a.app === app)!;
+    const chatgpt = on([{ app: "Microsoft Outlook Email", status: "connected" }]);
+    const d = routesOf(spec, chatgpt);
+    assert.equal(d.routes.at(-1)?.state, app === "outlook" ? "connected" : "connect");
+    if (app === "outlook") assert.equal(d.routes[d.recommended].provider, "chatgpt");
+    assert.equal(routesOf(spec, on([{ app: "Microsoft SharePoint", status: "connected" }])).routes.at(-1)?.state,
+      app === "onedrive" ? "connected" : "connect");
+    assert.ok(d.routes.filter(r => r.kind === "ai").every(r => r.connection_only && r.state !== "collecting"));
+    const retry = decideRoutes(routeFactsOf(spec, p, { ...base, aiMine: aiStatusByName([{ app: "Microsoft 365", status: "needs-auth" }]),
+      chatgpt: on([{ app: app === "outlook" ? "Microsoft Outlook Email" : "Microsoft SharePoint", status: "connected" }]) }));
+    assert.equal(retry.routes[retry.recommended].provider, "chatgpt");
+    const ms = { ...base, aiMine: aiStatusByName([{ app: "Microsoft 365", status: "connected" }]), chatgpt };
+    const linked = decideRoutes(routeFactsOf(spec, p, ms));
+    assert.equal(linked.routes.find(r => r.kind === "ai" && !r.provider)?.state, "connected");
+    const blocked = decideRoutes(routeFactsOf(spec, p, { ...ms, aiPolicy: "blocked" }));
+    assert.ok(blocked.routes.filter(r => r.kind === "ai").every(r => r.state === "off"));
+  }
+
   // H2
   const fresh = routesOf(gg, on([]));
   const url = chatgptWorkAppOfKey("gmail")!.installUrl!;
@@ -354,7 +382,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(decideRoutes(routeFactsOf(gg, p, { ...base, aiMine: aiStatusByName([]), chatgpt: on([{ app: "Gmail", status: "connected" }]) })).routes[1]!.state, "connect", "chatgpt 기록을 Claude 길의 상태로 읽었다");
 
   // H5
-  for (const a of CONNECT_APPS.filter((x) => x.app !== "google")) {
+  for (const a of CONNECT_APPS.filter((x) => !x.routes.chatgptApp)) {
     assert.equal(JSON.stringify(routesOf(a, on([{ app: "Gmail", status: "connected" }, { app: "Slack", status: "connected" }, { app: "Notion", status: "connected" }]))), JSON.stringify(routesOf(a)),
       `★ H5 ${a.app}: 스위치가 켜지자 길이 달라졌다`);
   }
@@ -382,7 +410,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   for (const e of ["timeout", "external-policy", "probe-output", "no-cli", "unconfirmed-empty", null]) assert.equal(chatgptLoginOf({ ok: false, error: e }), null, `H6 ${e} 는 로그인 탓이 아니다`);
 
   // H7
-  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.chatgptApp).map((a) => `${a.app}:${a.routes.chatgptApp}`), ["google:gmail"], "H7 ChatGPT 길을 여는 앱은 구글(지메일) 하나");
+  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.chatgptApp).map((a) => `${a.app}:${a.routes.chatgptApp}`), ["google:gmail", "outlook:outlookmail", "onedrive:sharepoint"], "H7 ChatGPT 지원 앱");
   for (const a of CONNECT_APPS.filter((x) => x.routes.chatgptApp)) {
     const w = chatgptWorkAppOfKey(a.routes.chatgptApp!);
     assert.ok(w, `H7 ${a.app}: 길을 여는 앱 키가 업무 앱 표에 없다 — 기록의 이름을 못 찾는다`);
@@ -393,7 +421,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(chatgptWorkAppOfKey("GMAIL")!.name, "Gmail");
   assert.equal(chatgptWorkAppOfKey(""), null);
   assert.equal(chatgptWorkAppOfKey("constructor"), null, "표의 키가 아닌 글자");
-  ok("H1~H7 ChatGPT 길 — 꺼지면 종전과 같다 · 켜지면 구글에만 맨 뒤 · 기록 → 상태 · 로그인 → 먼저 할 일 · 다른 앱과 권하는 길은 그대로");
+  ok("H1~H7 ChatGPT 길 — 꺼지면 종전과 같다 · 켜지면 구글·아웃룩·원드라이브에 표시 · 기록 → 상태 · 로그인 → 먼저 할 일 · 다른 앱과 권하는 길은 그대로");
 }
 
 // ── (#5999 · 2026-12-14) 본인이 끈 `ai` 길 — 사실 옮기기 · 앱 키 대응 한 곳 · 도구의 문(DB 없이 닿는 갈래) ──
@@ -443,7 +471,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     assert.equal(a.routes.chatgptApp, AI_ROUTE_APPS[a.app]?.chatgpt, `J4 ${a.app}: ChatGPT 길의 앱 키가 대응 표와 다르다`);
   }
   for (const app of Object.keys(AI_ROUTE_APPS)) assert.ok(CONNECT_APPS.some((a) => a.app === app), `J4 ${app}: 대응 표에만 있고 길을 내는 앱이 없다`);
-  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.aiApp).map((a) => `${a.app}:${a.routes.aiApp}`), ["slack:slack", "notion:notion", "google:gmail"], "J4 Claude 길을 내는 앱은 종전 그대로");
+  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.aiApp).map((a) => `${a.app}:${a.routes.aiApp}`), ["slack:slack", "notion:notion", "google:gmail", "outlook:outlook", "onedrive:onedrive"], "J4 Claude 길을 내는 앱은 종전 그대로");
 
   // J5
   const cap = registry.get("me_connect_route_set");

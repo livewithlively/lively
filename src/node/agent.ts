@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import { spawnSync, execFile } from "node:child_process";   // #1713 자가 갱신 — 받은 tar.gz 해제 · #6218 레지스트리 PATH 읽기
 import { promisify } from "node:util";
 import { linkIsStale, LINK_CHECK_MS, LINK_STALE_MS } from "./link-liveness.js";   // #1541 — 클라이언트 쪽 생존 감시
-import { startKeepAwake } from "./keep-awake.js";        // #1849 — 이 PC 가 자지 않게 붙잡는다
+import { startKeepAwake, isAwakeMode, type AwakeMode } from "./keep-awake.js";        // #1849 — 이 PC 가 자지 않게 붙잡는다
 import { reconnectDelayMs } from "./reconnect-delay.js";   // #1865 — 재연결 지연(두 구간)
 import {
   listSessionsRaw, killEmptyTmuxServer, sessionDir, sharedRoot,
@@ -351,6 +351,7 @@ async function nodeSessionAbs(id: string, sub: string, requireSub = false): Prom
 async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType<typeof pcAiJobs>): Promise<unknown> {
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
+    case "setKeepAwake": return changeKeepAwake(args.mode);
     case "pcAi": return pcAi.handle(args);
     case "stageWorkerChunk": return workerBundleStages.stage(args);
     case "startWorker": {
@@ -937,9 +938,43 @@ function connect(): void {
 // 잠자기 억제(#1849) — **connect() 보다 먼저** 건다: 이 PC 가 자면 아래 재연결 루프가 통째로 무의미해진다.
 //  실패는 비치명(억제는 부가 기능이지 노드 동작의 전제가 아니다) — 상태만 남기고 그대로 진행한다.
 //  hello 로 게이트웨이에 보고되고(HelloMsg.keepAwake), 게이트웨이가 CLI·웹·앱에 그대로 흘린다.
-const keepAwake = startKeepAwake({
-  onLog: (level, msg, extra) => { if (level === "warn") logger.warn(extra ?? {}, msg); else logger.info(extra ?? {}, msg); },
-});
+// 같은 PC의 다른 워크스페이스와 설정을 섞지 않는다. 경로에 외부 입력을 직접 쓰지 않는다.
+const awakeKey = crypto.createHash("sha256").update(JSON.stringify([GW_URL, NODE_ID || TOKEN])).digest("hex");
+const awakeFile = path.join(process.env.LIVELY_HOME || os.homedir(), ".lively", "keep-awake-" + awakeKey);
+function savedAwakeMode(): AwakeMode {
+  try {
+    const value = fs.readFileSync(awakeFile, "utf8").trim();
+    if (isAwakeMode(value)) return value;
+  } catch { /* 최초 실행 */ }
+  return "ac";
+}
+function launchKeeper(mode: AwakeMode) {
+  return startKeepAwake({
+    mode,
+    onLog: (level, msg, extra) => { if (level === "warn") logger.warn(extra ?? {}, msg); else logger.info(extra ?? {}, msg); },
+    onFailure() {
+      const ws = workerStateSocket;
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ t: "keepAwake", status: keepAwake.status } satisfies NodeToGwMsg));
+      }
+    },
+  });
+}
+let keepAwake = launchKeeper(savedAwakeMode());
+async function changeKeepAwake(mode: unknown) {
+  if (!isAwakeMode(mode) || (process.platform !== "darwin" && process.platform !== "win32")) throw new Error("unsupported-mode");
+  // 파일 교체와 프로세스 교체 사이에 다른 변경이 끼어들지 않게 한다. 저장 실패 시 기존 상태를 보존한다.
+  fs.mkdirSync(path.dirname(awakeFile), { recursive: true });
+  const tmp = awakeFile + "." + crypto.randomUUID();
+  fs.writeFileSync(tmp, mode, { flag: "wx", mode: 0o600 });
+  try { fs.renameSync(tmp, awakeFile); }
+  catch (err) { fs.rmSync(tmp, { force: true }); throw err; }
+  keepAwake.stop();
+  const next = keepAwake = launchKeeper(mode);
+  await next.ready;
+  if (next !== keepAwake) throw new Error("setting-changed");
+  return next.status;
+}
 // 종료 시 attach pty 일괄 회수(#687 — 게이트웨이와 동일 불변식: 자식이 init 로 재부모화돼 PTY 점유하지 않게).
 //  잠자기 억제도 같이 푼다 — 자식은 부모 pid 를 감시해 스스로도 끝나지만(계약 ②), 여기서 끊으면 즉시 풀린다.
 for (const sig of ["SIGTERM", "SIGINT"] as const) {

@@ -63,12 +63,12 @@ interface AppSpec {
    *  app = 라이블리 앱(OAuth 앱 · 공식 API) · aiApp = 구성원 Claude 커넥터로 모으는 앱 키(수집은 슬랙·지메일·노션만 — web/lib/claude-connectors CLAUDE_COLLECT_APP_KEYS)
    *  · token = 개인 토큰·API 키.
    *  · chatgptApp = (#5999) 구성원 ChatGPT 계정에 연결해 둔 앱으로 잇는 길의 앱 키 — **ChatGPT 길을 여는 앱 표가 이 칸이다.**
-   *    지금은 구글 하나(gmail)다: 슬랙 · 노션은 라이블리 앱 길이 기본이라 ChatGPT 길을 더해도 얻는 것이 없고(상민 2026-12-14),
+   *    구글(gmail), 아웃룩, 원드라이브에 제공한다: 슬랙 · 노션은 라이블리 앱 길이 기본이라 ChatGPT 길을 더해도 얻는 것이 없고(상민 2026-12-14),
    *    구글은 라이블리 앱이 준비 중인 워크스페이스에서 AI 계정 길이 유일한 길이다. 출시 스위치가 켜진 워크스페이스에서만 길이 나간다.
    *  ★ aiApp · chatgptApp 은 여기 손으로 적지 않는다 — org/connect-ai-off.ts 의 AI_ROUTE_APPS 에서 온다(aiRoutes). 구성원이 끈 길을
    *    수집 단위에 맞추는 쪽(담당 판정 · 수집 실행)이 같은 표를 읽는다: 두 벌이면 화면은 «꺼 둠» 인데 그 사람 메일함은 계속 모인다.
    */
-  routes: { app?: true; aiApp?: string; token?: true; chatgptApp?: string };
+  routes: { connectionOnly?: true; app?: true; aiApp?: string; token?: true; chatgptApp?: string };
 }
 
 /** (#5999) 그 앱의 `ai` 길 칸(aiApp · chatgptApp) — 앱 키 대응 표(AI_ROUTE_APPS) 한 곳에서. */
@@ -183,7 +183,13 @@ export const CONNECT_APPS: readonly AppSpec[] = [
       };
     },
   },
-  { app: "outlook", label: "아웃룩", needsApp: true, registerBy: "admin", routes: { app: true }, probe: memberCollectProbe(outlookCollectCapabilities, "outlook") },
+  { app: "outlook", label: "아웃룩", needsApp: true, registerBy: "admin", routes: { app: true, ...aiRoutes("outlook"), connectionOnly: true }, probe: memberCollectProbe(outlookCollectCapabilities, "outlook") },
+  {
+    app: "onedrive", label: "원드라이브", needsApp: false, registerBy: "admin",
+    routes: { ...aiRoutes("onedrive"), connectionOnly: true },
+    // 연결은 AI 계정에서 확인한다. 독립적인 라이블리 앱 자격과 수집기가 없다.
+    probe: async () => ({ app_ready: false, me_connected: false, collecting: false }),
+  },
   { app: "clickup", label: "클릭업", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(clickupCollectCapabilities, "clickup") },
   { app: "figma", label: "피그마", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(figmaCollectCapabilities, "figma") },
   { app: "zotero", label: "조테로", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(zoteroCollectCapabilities, "zotero") },
@@ -203,7 +209,7 @@ export interface ConnectAppStatus {
   note: string | null;
   /**
    * (#4970) 이 앱의 길 — 우선순위 순서(app → ai → token, 있는 것만). 화면·스킬은 이것만 읽는다. 조회 실패면 null.
-   *  (#5999) ChatGPT 길(ai · provider chatgpt)은 켜진 워크스페이스의 그 앱에만, 늘 맨 뒤에 온다 — recommended · blocked_before 가 가리키지 않는다.
+   *  (#5999) ChatGPT 길(ai · provider chatgpt)은 켜진 워크스페이스의 그 앱에만, 맨 뒤에 온다. 두 제공자가 연결 전용인 앱에서는 추천 대상이 된다.
    */
   routes: ConnectRoute[] | null;
   /** 권하는 길(routes 의 자리) · 그보다 앞의 막힌 길들(관리자에게 요청 · 라이블리 준비 중 · 꺼짐). */
@@ -283,7 +289,9 @@ export function aiStatusByName(connectors: ReadonlyArray<{ app: string; status: 
 }
 export function aiStatusOf(byName: ReadonlyMap<string, AiConnectorStatus> | null, aiApp: string): AiConnectorStatus | null {
   if (!byName) return null;
-  return byName.get(connectorOfApp(aiApp).trim().toLowerCase()) ?? null;
+  // 두 서비스의 연결 증명은 하나다. 구성원이 끈 설정은 서비스마다 따로 적용한다.
+  const connector = aiApp === "onedrive" ? "Microsoft 365" : connectorOfApp(aiApp);
+  return byName.get(connector.trim().toLowerCase()) ?? null;
 }
 
 /** (#4970 길) 마지막 커넥터 확인 → 서버에서 이 사람의 Claude 로그인. 순수. 로그인 사유가 아닌 실패(시간 초과 등)는 모른다(null). */
@@ -321,7 +329,7 @@ export function routeFactsOf(
     memberOff?: { claude?: MemberOff; chatgpt?: MemberOff } | null;
   },
 ): AppRouteFacts {
-  const f: AppRouteFacts = {};
+  const f: AppRouteFacts = spec.routes.connectionOnly ? { connectionOnly: true } : {};
   //  한 수집기를 앱 연결·개인 토큰이 함께 쓰는 앱(깃허브): 모으는 중이면 어느 길로인가 — 수집기가 실제로 쓰는 칸(via.collecting)이 정본이다.
   //   그걸 못 읽었으면 앱이 없으면 토큰, 내가 토큰만 있으면 토큰, 그 밖엔 앱으로 어림한다.
   const shared = !!(spec.routes.app && spec.routes.token);
@@ -365,7 +373,7 @@ const orgConnectStatus: Capability = {
     "routes[](연결할 수 있는 길, 우선순위 순: kind app=라이블리 앱 · ai=구성원 Claude 커넥터(ai_app) · token=개인 토큰 — " +
     "구성원 토큰 길(app·token)은 둘 다 되는 앱이어도 이 사람이 쓸 길 하나만 온다 / " +
     "state collecting·set_scope·connected·connect·register·reconnect·ask_admin·preparing·off / needs=claude_login 이면 Claude 로그인부터 / " +
-    "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 오고, 늘 맨 뒤이며 권하는 길이 되지 않는다. " +
+    "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 오고, 맨 뒤에 온다. connection_only=true 이면 두 AI 모두 연결 확인까지만 하고 수집을 시작하지 않는다. " +
     "이 길은 연결까지만 된다(ChatGPT 로 모으기는 준비 중 — collecting 이 되지 않는다) · needs=chatgpt_login 이면 ChatGPT 로그인부터 · ai_connect_url = ChatGPT 웹에서 그 앱을 붙이는 화면 주소(있을 때만) / " +
     "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다)·" +
     "member(이 사람이 가져오기에서 이 길을 꺼 두었다 — 그 사람의 AI 계정으로 이 앱을 모으지 않는다. 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 me_connect_route_set — 켜면 응답의 warning 대로 다시 켰다고 알린다) / " +
@@ -419,7 +427,7 @@ const orgConnectStatus: Capability = {
     const memberOffOf = (app: string): { claude?: MemberOff; chatgpt?: MemberOff } =>
       aiOff ? { claude: aiOff.get(app)?.has("claude") === true, chatgpt: aiOff.get(app)?.has("chatgpt") === true } : { claude: "unknown", chatgpt: "unknown" };
     const apps = await Promise.all(CONNECT_APPS.map(async (a): Promise<ConnectAppStatus> => {
-      const canRegister = a.registerBy === "admin" ? admin : canCollect;
+      const canRegister = !!(a.routes.app || a.routes.token) && (a.registerBy === "admin" ? admin : canCollect);
       const common = {
         app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister, tools_on: !toolsOff.has(a.app),
         connect_url: base ? `${base.replace(/\/+$/, "")}/ui/#/connect/${a.app}` : null,
@@ -528,13 +536,13 @@ type MeRouteSetInput = z.infer<z.ZodObject<typeof meRouteSetInput>>;
  *   · 아직 모으지 못하는 길(ChatGPT)은 «수집이 시작되지 않는다» 고 말한다(화면 · chatgpt 스킬의 말과 같다).
  * @param connector 그 길이 모으는 것의 이름(커넥터 이름 표) — 앱 이름과 같은 것이면 null.
  */
-export function memberRouteReenabledWarning(label: string, provider: "claude" | "chatgpt", connector: string | null = null): string {
+export function memberRouteReenabledWarning(label: string, provider: "claude" | "chatgpt", connector: string | null = null, connectionOnly = false): string {
   const ai = provider === "chatgpt" ? "ChatGPT" : "Claude";
   const what = connector ? `${label}(${connector})` : label;
   const head = `이 길은 이 사람이 가져오기에서 직접 꺼 두었던 길이다. 방금 다시 켜졌다`;
   const tell = `이 사실을 사람에게 반드시 알려라(알리지 않고 다음 일로 넘어가지 않는다)`;
   const undo = `원하지 않으시면 가져오기에서 다시 끌 수 있어요.`;
-  return AI_ROUTE_COLLECTS[provider]
+  return AI_ROUTE_COLLECTS[provider] && !connectionOnly
     ? `${head} — 이 사람의 ${ai} 계정에 ${what} 연결이 살아 있으면 그 계정으로 다시 모은다(연결 전 · 다시 로그인이 필요한 상태면 그것부터다 — org_connect_status 로 본다). ` +
       `${tell}: «꺼 두셨던 ${what}의 ${ai} 계정 연결을 다시 켰어요. ${ai} 에 연결돼 있으면 그 계정으로 다시 모아요. ${undo}»`
     : `${head} — 다만 ${ai} 계정으로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않는다(연결만 해 둘 수 있다). ` +
@@ -572,7 +580,7 @@ const meConnectRouteSet: Capability = {
     //   꺼 둔 길을 다시 켠 호출에는 경고를 싣는다. 부른 쪽이 사람 화면인지 AI 인지 가르지 않는다 — 화면은 이 칸을 읽지 않고(제 말로 알린다),
     //   AI 는 어느 문(MCP · REST)으로 부르든 받는다. 이미 켜져 있던 길(changed:false)과 끄는 호출에는 싣지 않는다.
     const unitApp = aiRouteAppOf(app, provider) ?? app;
-    const warning = input.enabled && changed ? memberRouteReenabledWarning(spec.label, provider, unitApp === app ? null : connectorOfApp(unitApp)) : null;
+    const warning = input.enabled && changed ? memberRouteReenabledWarning(spec.label, provider, unitApp === app || spec.routes.connectionOnly ? null : connectorOfApp(unitApp), spec.routes.connectionOnly) : null;
     return { ok: true, app, provider, enabled: input.enabled, changed, ...(warning ? { warning } : {}) };
   },
 };

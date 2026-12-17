@@ -30,9 +30,9 @@ const DEFAULT_APPS = [
   app("connector_openai_plugin_management", "Plugin Management", true, true),
 ];
 
-t("T1 표 — 업무 앱 16개 · 이름과 키가 겹치지 않고 · id 는 디렉터리 모양이다", () => {
+t("T1 표 — 업무 앱 18개 · 이름과 키가 겹치지 않고 · id 는 디렉터리 모양이다", () => {
   const ids = Object.keys(CHATGPT_WORK_APPS);
-  assert.equal(ids.length, 16);
+  assert.equal(ids.length, 18);
   for (const id of ids) assert.match(id, /^(asdk_app|connector)_[0-9a-f]{32}$/, id);
   const names = ids.map((id) => CHATGPT_WORK_APPS[id].name), keys = ids.map((id) => CHATGPT_WORK_APPS[id].key);
   assert.equal(new Set(names).size, names.length, "이름이 겹친다 — 두 id 가 한 줄로 합쳐진다");

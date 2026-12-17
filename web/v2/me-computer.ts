@@ -20,7 +20,7 @@ import {
   actionResult, boundElsewhere, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction,
   type ComputerAction, type ComputerState,
 } from '../lib/computer-rules.js';
-import { pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
+import { awakeSetting, type AwakeMode, pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
 
 /** 앱이 내어 주는 다리 — 구 앱 · 브라우저에는 없다(없으면 이 칸을 그리지 않는다). */
 interface ComputerBridge {
@@ -229,6 +229,59 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     paint();
   }
 
+  const changingPower = new Set<string>();
+  async function setPower(p: MyComputer, mode: AwakeMode): Promise<void> {
+    if (!p.awake || changingPower.has(p.id)) return;
+    changingPower.add(p.id);
+    paint();
+    try {
+      if (mode === 'always' && !await confirmDialog({
+        title: p.name + '에서 배터리로 사용할 때도 절전을 막을까요?',
+        message: '화면이 꺼져도 컴퓨터가 계속 작동해 배터리가 더 빨리 닳을 수 있습니다.',
+        note: '덮개를 닫거나 직접 잠자기를 선택하면 연결이 끊길 수 있습니다.',
+        confirmText: '배터리 사용 중에도 켜기',
+      })) return;
+      const r = await api('/api/ui/nodes/' + encodeURIComponent(p.id) + '/keep-awake', {
+        method: 'POST', body: JSON.stringify({ mode }),
+      });
+      const setting = awakeSetting(r?.keep_awake);
+      if (!setting || setting.mode !== mode) throw new Error('절전 설정을 확인하지 못했습니다.');
+      const item = pcs?.find((c) => c.id === p.id);
+      if (item) item.awake = setting;
+      if (setting.failed) toast('설정을 저장했지만 절전 방지를 시작하지 못했습니다.', true);
+      else toast('절전 방지 설정을 저장했습니다.');
+    } catch (e) {
+      toast((e as Error).message || '절전 설정을 바꾸지 못했습니다.', true);
+      await loadPcs();
+    } finally {
+      changingPower.delete(p.id);
+      paint();
+    }
+  }
+
+  function powerControl(p: MyComputer): HTMLElement | null {
+    if (!p.enabled || (p.platform !== 'darwin' && p.platform !== 'win32')) return null;
+    if (!p.online || !p.awake) return el('div', { class: 'v2mc-pc-meta',
+      text: p.online ? '연결 프로그램을 업데이트하면 절전 방지를 설정할 수 있습니다.' : '컴퓨터가 연결되면 절전 방지를 설정할 수 있습니다.' });
+    const pending = changingPower.has(p.id);
+    const sel = el('select', { 'aria-label': p.name + ' 절전 방지' },
+      el('option', { value: 'ac', text: '전원 연결 시만' }),
+      el('option', { value: 'always', text: '배터리 사용 중에도' }),
+      el('option', { value: 'off', text: '끄기' })) as HTMLSelectElement;
+    sel.value = p.awake.mode;
+    sel.title = '라이블리 연결 프로그램이 실행되는 동안 자동 절전을 막습니다.';
+    sel.disabled = pending || locked();
+    sel.onchange = () => { void setPower(p, sel.value as AwakeMode); };
+    const hint = p.awake.mode === 'off' ? '컴퓨터의 절전 설정을 따릅니다.'
+      : p.platform === 'darwin' ? '화면은 꺼져도 됩니다. 덮개는 열어 두세요.'
+      : '덮개를 닫거나 최신 대기 모드에 들어가면 연결이 끊길 수 있습니다.';
+    return el('div', { class: 'v2mc-power' },
+      el('label', {}, '절전 방지', sel),
+      pending ? el('span', { role: 'status', text: '변경 중입니다…' })
+        : p.awake.failed ? btn('절전 방지 다시 시도', () => { void setPower(p, p.awake!.mode); })
+        : el('span', { text: hint }));
+  }
+
   function pcRow(p: MyComputer): HTMLElement {
     const v = pcRowView(p, { thisId: bridge ? cur?.node.id ?? null : null, thisConnected: cur?.node.connected ?? null, now: Date.now() });
     const li = el('li', { class: 'v2mc-pc' + (v.isThis ? ' is-this' : ''), 'data-pc': p.id }) as HTMLElement;
@@ -251,6 +304,8 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     const pill = el('span', { class: 'pill' + (v.tone === 'ok' ? ' pill-ok' : v.tone === 'cut' ? ' pill-warn' : ''), text: v.pill });
     const more = iconBtn(MORE, '더 보기', (e) => { e.stopPropagation(); menuFor = menuFor === p.id ? null : p.id; paint(); },
       { 'data-menu': p.id, 'aria-expanded': String(menuFor === p.id), 'aria-haspopup': 'menu' });
+    const power = powerControl(p);
+    if (power) txt.append(power);
     li.append(ic, txt, pill, more);
     if (menuFor === p.id) {
       li.append(el('div', { class: 'v2mc-menu', role: 'menu' },
