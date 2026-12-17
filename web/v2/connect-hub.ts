@@ -328,7 +328,9 @@ export const HUB_COPY = {
   nowDirect: '에 로그인하고 허용해 주세요', nowDirectS: '오른쪽 브라우저에서 로그인하고 [허용]을 누르면 연결돼요. 수집은 기본 범위로 켜져요(메일이거나 권한이 없으면 따로 켜야 할 수 있어요).',
   //  (#6494) 슬랙은 워크스페이스 주소를 묻지 않는다 — 계정으로 로그인하고 워크스페이스를 고른다(slackLoginSwap).
   nowDirectSlackS: '오른쪽 브라우저에서 슬랙 계정으로 로그인하고, 연결할 워크스페이스를 고른 뒤 [허용]을 누르면 연결돼요. 수집은 기본 범위로 켜져요.',
-  directLate: '허용을 확인하지 못했어요. 허용 화면에서 끝까지 진행했는지 봐 주세요.',
+  directLate: '허용 뒤 1분이 지나도 연결이 확인되지 않았어요. 오른쪽 브라우저에 오류가 보이면 [다시 열기]로 다시 시도해 주세요.',
+  //  (#6498) 허용 뒤 이 워크스페이스가 아닌 주소의 콜백에 섰다 — 결과가 이 워크스페이스에 오지 않는다. 1분을 기다리지 않고 바로 알린다.
+  directElsewhere: '허용은 마쳤는데 이 워크스페이스가 아닌 주소로 돌아와서 연결이 저장되지 않았어요.',
   nowDirectOpen: ' 여는 중', nowDirectOpenS: '허용 화면을 열고 있어요.',
   nowDirectBack: ' 연결 확인 중', nowDirectBackS: '허용을 확인하고 있어요. 잠시만요.',
   nowDirectErr: ' 연결을 열지 못했어요', directSkipHint: '[건너뛰기]로 다음 앱으로 넘어갈 수 있어요.',
@@ -404,6 +406,9 @@ function loadHl(): Promise<HlState | null> {
 }
 /** 지난번에 읽은 칸 — 가져오기를 다시 열면 이걸 먼저 그리고 새로 읽어 바꾼다(같은 워크스페이스 · 같은 사람만). */
 let HUB_LAST: { who: string; groups: HubGroups; hl: HlState | null } | null = null;
+/** (#6498) 이 워크스페이스의 콜백 주소(연결 상태 prereq.callback_url) — [허용] 뒤 남의 콜백에 선 것을 바로 가린다. 같은 워크스페이스 · 같은 사람일 때만 쓴다. */
+let HUB_CALLBACK: { who: string; url: string | null } | null = null;
+const hubCallback = (): string | null => (HUB_CALLBACK && HUB_CALLBACK.who === hubWho() ? HUB_CALLBACK.url : null);
 const hubWho = (): string => String(location.host) + ':' + String((state.me && (state.me as { userId?: unknown }).userId) || '');
 async function loadAll(browser = false): Promise<Loaded> {
   const [ai, status, mine, repos, dbs] = await Promise.all([
@@ -415,6 +420,7 @@ async function loadAll(browser = false): Promise<Loaded> {
       ? api('/api/ui/org/db-sources').then((r: any) => (Array.isArray(r?.sources) ? (r.sources as any[]).map((x) => ({ driver: String(x?.driver ?? ''), host: typeof x?.host === 'string' ? x.host : null })) : null)).catch(() => null)
       : Promise.resolve(null),
   ]);
+  if (status) HUB_CALLBACK = { who: hubWho(), url: status.prereq.callback_url ?? null };
   return {
     groups: hubTiles({
       //  (#6237) 내 컴퓨터에만 로그인한 AI 도 «연결됨» 이다(aiRowOn) — 세는 수 · 도우미에게 맡길 수 있나(connectWay 의 aiOn)가 이 값을 본다.
@@ -1651,9 +1657,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           setTimeout(() => { if (!gone && RUN.direct === d && stoodPage?.url === d.url) { dropPage(); openDirect(d, d.url); } }, 0);
           return;
         }
-        const back = directReturned(url, relayReturnOf);
+        const back = directReturned(url, relayReturnOf, hubCallback());
         if (!back) return;
-        if (back.ok) { cur.back = true; cur.backAt = Date.now(); cur.err = ''; } else { cur.err = back.err || HUB_COPY.openFail; }
+        if (back.ok) { cur.back = true; cur.backAt = Date.now(); cur.err = ''; } else { cur.err = back.elsewhere ? HUB_COPY.directElsewhere : (back.err || HUB_COPY.openFail); }
         paintSheet(); paintQbar();
         if (back.ok) void reloadTiles();
       }, webTabs);

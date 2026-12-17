@@ -242,7 +242,7 @@ async function PAGE_MAIN() {
     //   srv.loginState 는 그 답을 통째로 정한다(이미 로그인된 사람의 다시 로그인 — loggedIn 은 처음부터 참이다).
     if (p === "/api/ui/me/ai-login/state" && srv.loginState) return J(srv.loginState);
     if (p === "/api/ui/me/ai-login/state" && srv.loginFail) return J({ step: "failed", error: srv.loginFail });
-    if (p === ST) return J({ prereq: { vault_ready: true, callback_url: null }, can_collect: srv.canCollect ?? true, gateway_url: null, apps: srv.apps });
+    if (p === ST) return J({ prereq: { vault_ready: true, callback_url: srv.callbackUrl ?? null }, can_collect: srv.canCollect ?? true, gateway_url: null, apps: srv.apps });
     if (p === "/api/ui/me/credentials" && srv.credentials) return J({ credentials: srv.credentials });
     if (p === GC && srv.githubCollection) {
       if (!post) return J(srv.githubCollection);
@@ -1118,6 +1118,19 @@ async function PAGE_MAIN() {
     const realNow = Date.now; Date.now = () => realNow() + 61_000;
     try { window.dispatchEvent(new Event("focus")); await sleep(500); } finally { Date.now = realNow; }
     const b = { nowT: q(".cnh-now-t")?.textContent ?? null, sub: q(".cnh-now-s")?.textContent ?? null, retry: vis(".cnh-now-retry"), plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state) };
+    srv = base(); return { a, b };
+  });
+  await step("s20e", async () => {
+    //  (#6498) [허용] 뒤 이 워크스페이스가 아닌 주소의 콜백에 섰다 — 1분을 기다리지 않고 바로 까닭과 [다시 열기]. 내 콜백은 종전처럼 «확인 중».
+    const D = mkDriveP(); srv = base(); srv.callbackUrl = "https://gw.example.invalid/oauth/callback"; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    D.pnav("https://other-ws.example.invalid/oauth/callback?code=x&installation_id=9&state=a.b.c"); await sleep(400);
+    const a = { nowT: q(".cnh-now-t")?.textContent ?? null, sub: q(".cnh-now-s")?.textContent ?? null, retry: vis(".cnh-now-retry"), plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state) };
+    srv = base(); srv.callbackUrl = "https://gw.example.invalid/oauth/callback";
+    const D2 = mkDriveP(); await mount("normal", { drive: D2 });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    D2.pnav("https://GW.example.invalid:443/oauth/callback?code=x&state=y"); await sleep(400);
+    const b = { nowT: q(".cnh-now-t")?.textContent ?? null, retry: vis(".cnh-now-retry") };
     srv = base(); return { a, b };
   });
   await step("s3", async () => {
@@ -2721,9 +2734,19 @@ t("S20 ★ 돌아왔는데 한참 연결이 확인되지 않는다 — «확인 
   assert.match(r.a.nowT || "", /슬랙 연결 확인 중/);
   assert.equal(r.a.retry, false);
   assert.match(r.b.nowT || "", /슬랙 연결을 열지 못했어요/, "★ 1분이 지나도 «확인 중» 그대로다(빠져나올 길이 없다)");
-  assert.match(r.b.sub || "", /허용을 확인하지 못했어요/);
+  assert.match(r.b.sub || "", /허용 뒤 1분이 지나도 연결이 확인되지 않았어요/);
+  assert.doesNotMatch(r.b.sub || "", /끝까지 진행했는지/, "1분 시한 문구가 사용자 탓으로 읽힌다");
   assert.equal(r.b.retry, true);
   assert.deepEqual(r.b.plan, ["app:slack:turn"]);
+});
+t("S20e ★ 남의 워크스페이스 콜백에 서면 1분을 기다리지 않고 바로 까닭과 [다시 열기] · 내 콜백은 종전처럼 확인 중(#6498)", () => {
+  const r = got("s20e");
+  assert.match(r.a.nowT || "", /슬랙 연결을 열지 못했어요/, "★ 남의 콜백인데 «확인 중» 으로 1분을 기다린다");
+  assert.match(r.a.sub || "", /이 워크스페이스가 아닌 주소로 돌아와서 연결이 저장되지 않았어요/);
+  assert.equal(r.a.retry, true, "남의 콜백인데 [다시 열기] 가 없다");
+  assert.deepEqual(r.a.plan, ["app:slack:turn"], "실패했는데 칸을 끝냈다");
+  assert.match(r.b.nowT || "", /슬랙 연결 확인 중/, "★ 내 워크스페이스 콜백(대문자 · 기본 포트 표기)을 남의 것으로 본다");
+  assert.equal(r.b.retry, false);
 });
 t("깃허브 구독 거절 직후 위치와 재시도 표시 · 두 번 눌러도 새 세션 한 번", () => {
   const r = got("github-retry");
