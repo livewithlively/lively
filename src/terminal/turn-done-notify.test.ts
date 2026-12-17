@@ -17,6 +17,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeTurnNotifier, notifyLevel, type TurnReport } from "./turn-done-notify.js";
 import type { SessionPhaseChange } from "./phase.js";
+import { isHelperLaunch } from "../sessions/connect-helper.js";
+
+test("도우미 기록이 아직 없는 첫 알림은 생성 경로로 가르며 동명인 일반 세션은 남긴다", () => {
+  const helper = { kind: "task", label: "연결 도우미", root_key: "personal", subpath: "liv" };
+  assert.equal(isHelperLaunch(helper), true);
+  for (const other of [{ kind: "human" }, { label: "다른 작업" }, { root_key: "shared" }, { subpath: "work" }]) {
+    assert.equal(isHelperLaunch({ ...helper, ...other }), false);
+  }
+  assert.equal(isHelperLaunch(undefined), false);
+});
 
 function rig(o: { settleMs?: number; holdMs?: number; workMaxMs?: number; maxSessions?: number } = {}) {
   let t = 1_800_000_000_000;

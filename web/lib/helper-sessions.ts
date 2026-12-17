@@ -4,21 +4,31 @@
 //  잎 모듈이다 — 무엇도 가져오지 않는다(브라우저 호스트처럼 셸 밖에서 도는 층도 부를 수 있게).
 
 const ids = new Set<string>();
+// 새 세션을 연 직후에는 그보다 먼저 요청한 목록이 늦게 도착할 수 있다.
+const pending = new Set<string>();
+
+export function rememberHelperSession(id: string): void {
+  if (id && !ids.has(id)) pending.add(id);
+}
 
 /** 지금 아는 도우미 세션을 갈아 끼운다(세션 목록을 새로 읽을 때마다). */
 export function setHelperSessions(list: Iterable<string>): void {
   ids.clear();
-  for (const id of list) if (typeof id === 'string' && id) ids.add(id);
+  for (const id of list) if (typeof id === 'string' && id) { ids.add(id); pending.delete(id); }
 }
 
 /** 이 세션이 연결 도우미인가 — 모르면(아직 목록을 못 읽었다) false. */
 export function isHelperSession(id: string | null | undefined): boolean {
-  return !!id && ids.has(id);
+  return !!id && (ids.has(id) || pending.has(id));
 }
 
 /** 그 세션으로 가는 주소 — 도우미면 가져오기, 아니면 세션 화면. */
 export function sessionRoute(id: string): string {
-  return isHelperSession(id) ? '#/connect' : '#/s/' + encodeURIComponent(id);
+  return isHelperSession(id) ? helperRoute(id) : '#/s/' + encodeURIComponent(id);
+}
+
+export function helperRoute(id: string): string {
+  return '#/connect?helper=' + encodeURIComponent(id);
 }
 
 // ── 전하지 못한 넘김의 답(#5999 · 2026-12-15) ──────────────────────────────────────────────
