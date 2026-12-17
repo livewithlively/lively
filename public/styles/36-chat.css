@@ -639,7 +639,8 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
    ⚠ 종전 드롭다운(.sc-more*)의 규칙은 그대로 둔다: 그 클래스는 아직 다른 팝오버가 쓴다. */
 .v2set .v2me-h { padding-left: 20px; }
 /*  #5577(원준 2026-12-18 장표 2안) — 하위 분류가 생겨 한 화면의 줄이 6개 남짓이라 창을 줄인다(프로필 창 620 → 480). */
-@media (min-width: 761px) { .v2me.v2set { height: min(480px, 100%); } }   /* 좁은 화면은 46-v2-me.css 대로 화면 전체 */
+/*  폭도 줄인다(880 → 680) — 줄의 이름과 단추 사이가 쓸데없이 멀었다(원준 2026-12-18). 가장 긴 줄(사용하는 AI)이 약 360px 라 내용 칸 446px 에 들어간다. */
+@media (min-width: 761px) { .v2me.v2set { width: min(680px, 100%); height: min(480px, 100%); } }   /* 좁은 화면은 46-v2-me.css 대로 화면 전체 */
 /*  #5577(원준 2026-12-18) — 줄과 구분선은 칸 오른쪽 여백까지 꽉 찬다. 종전 560px 상한은 프로필 창(긴 설명 줄)에서 물려받은 것이라
     오른쪽이 비어 보였다. 프로필 창(.v2me-pane)의 상한은 그대로 둔다. */
 .v2me-pane.v2set-pane { display: flex; flex-direction: column; gap: 2px; max-width: none; }
@@ -659,7 +660,7 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 .v2set-danger { border: 1px solid var(--danger-line, var(--line-net)); background: none; color: var(--danger-ink); }
 .v2set-danger:hover { background: var(--danger-bg); }
 /*  [세션 정보] 사용하는 AI — 머리줄에서 데려온 선택기가 앉는 자리. 세 칸을 한 줄에 둔다(#5577 — 세로로 쌓으면 줄 높이가 혼자 커졌다). */
-.v2set-run { flex: none; display: flex; flex-direction: row; align-items: center; gap: 6px; }
+.v2set-run { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }   /* 하네스 이름이 아주 길면 넘치지 않고 다음 줄로 */
 .v2set-run .dt-chip-sel { max-width: none; }
 .v2set-run .dt-chip[hidden], .v2set-run .dt-chip-sel[hidden] { display: none; }
 .v2set-ro { flex: none; font-size: 11.5px; color: var(--muted-2); }
