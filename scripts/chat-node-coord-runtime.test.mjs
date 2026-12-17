@@ -19,6 +19,11 @@
 //   P1~P6 멤버 PC(laibeulliui-macmini) · 같은 장면 → 종전 그대로(큐 안 물음 · «멈출 턴이 없어요.» · 단추 없음 · «그 컴퓨터로 전달했어요…» ·
 //          중앙 기록 폴링) · 단 #5577 부터 머리줄 노드 칩은 없다 — 설정 창 «돌아가는 컴퓨터» 에만 그 이름
 //   N1 좌표 없음(중앙) · 열기 · 멈춤 → 큐를 묻고 interrupt 키 요청(회귀 가드) · 설정 창 «돌아가는 컴퓨터 — 중앙 컴퓨터»(#5577)
+//   Q1~Q4 설정 창 «돌아가는 컴퓨터» 는 컴퓨터 id 가 아니라 **컴퓨터 이름**을 말한다(원준 2026-12-17 «컴퓨터 이름을 띄워야 하는데 id 를 띄운다»)
+//   Q1 멤버 PC · 행 배지에 이름('사무실 모니터 PC') → 그 이름, id(desktop-h5vvtbv) 없음
+//   Q2 멤버 PC · 이름 끝 «.local»('laibeulliui-Macmini.local') → «.local» 뗀 이름
+//   Q3 멤버 PC · 배지에 이름 없음(문자열 좌표만) → id 로 폴백(이름을 지어내지 않는다)
+//   Q4 세션 호스트 · 배지에 이름이 있어도 → «중앙 컴퓨터»(호스트 이름·id 새지 않음)
 //
 //  가짜는 «서버»(기록 · 중앙 기록 · 큐 · 키 · 보내기 응답)뿐이다. 세션 화면은 실제 모듈(web/session-chat.ts)을 싣는다.
 //  fail-first: `SRC_ROOT=<옛 트리>`(web/ · public/styles 가 있는 곳)로 옛 코드를 물린다.
@@ -206,6 +211,15 @@ async function PAGE_MAIN() {
     box.remove();
     return { first, after };
   };
+  //  설정 창 «돌아가는 컴퓨터» 줄 — 행의 node 배지(이름 · 없음)만 바꿔 본다. 줄 글을 돌려준다.
+  const machineRow = async (sid, node, badge, kind) => {
+    KIND[sid] = kind; EMPTY.add(sid);
+    const v = mount(live(sid, node, badge === undefined ? {} : { node: badge }));
+    await sleep(1500);
+    const rows = await v.settings();
+    v.done();
+    return (rows || []).find((r) => r.includes("돌아가는 컴퓨터")) || null;
+  };
   const stopOnly = async (sid, node, kind) => {
     KIND[sid] = kind;
     const v = mount(live(sid, node));
@@ -220,6 +234,10 @@ async function PAGE_MAIN() {
     R.host = await full("box-host", HOST, "host");
     R.pc = await full("box-pc", PC, "pc");
     R.central = await full("box-central", null, "central");
+    R.q1 = await machineRow("box-q1", "desktop-h5vvtbv", { id: "desktop-h5vvtbv", name: "사무실 모니터 PC", online: true, platform: "win32" }, "pc");
+    R.q2 = await machineRow("box-q2", PC, { id: PC, name: "laibeulliui-Macmini.local", online: true, platform: "darwin" }, "pc");
+    R.q3 = await machineRow("box-q3", PC, undefined, "pc");
+    R.q4 = await machineRow("box-q4", HOST, { id: HOST, name: "호스트이름", online: true }, "host");
     R.hostEmpty = await empty("box-host-empty", HOST, "host");
     R.pcEmpty = await empty("box-pc-empty", PC, "pc");
     R.hostWait = await wait("box-host-wait", HOST, "host");
@@ -292,7 +310,15 @@ check(p.sent && p.sentEarly.qstates.some((s) => s.includes("그 컴퓨터로 전
   "P4 멤버 PC · 보내기 → «그 컴퓨터로 전달했어요…» · 큐는 안 묻는다(종전)", { sentEarly: p.sentEarly, sent: p.sent, later: p.later });
 check(p.opened && p.opened.chip === "" && !p.opened.head.includes("laibeulliui-macmini"), "P6 멤버 PC · 머리줄에 노드 칩이 없다(#5577 — 설정 창에서 본다)", p.opened);
 check(p.opened && Array.isArray(p.opened.settings) && p.opened.settings.some((r) => r.includes("돌아가는 컴퓨터") && r.includes("laibeulliui-macmini")),
-  "P6 멤버 PC · 설정 창에 «돌아가는 컴퓨터 — 그 이름»(종전)", p.opened && p.opened.settings);
+  "P6 멤버 PC · 배지에 이름이 없을 때 설정 창 «돌아가는 컴퓨터» 는 id 로 폴백(Q3 와 같은 갈래)", p.opened && p.opened.settings);
+check(typeof R.q1 === "string" && R.q1.includes("사무실 모니터 PC") && !R.q1.includes("desktop-h5vvtbv"),
+  "Q1 멤버 PC · 배지에 이름 → 설정 창 «돌아가는 컴퓨터» 가 그 이름을 말한다(id 아님)", R.q1);
+check(typeof R.q2 === "string" && R.q2.includes("laibeulliui-Macmini") && !R.q2.includes(".local") && !R.q2.includes("laibeulliui-macmini"),
+  "Q2 멤버 PC · 이름 끝 «.local» 을 뗀다 · id 는 말하지 않는다", R.q2);
+check(typeof R.q3 === "string" && R.q3.includes("laibeulliui-macmini"),
+  "Q3 멤버 PC · 배지에 이름이 없으면 id 로 폴백한다(이름을 지어내지 않는다)", R.q3);
+check(typeof R.q4 === "string" && R.q4.includes("중앙 컴퓨터") && !R.q4.includes("호스트이름") && !R.q4.includes("sesshost"),
+  "Q4 세션 호스트 · 배지에 이름이 있어도 «중앙 컴퓨터» — 호스트 이름·id 가 새지 않는다", R.q4);
 check(p.opened && p.opened.aria === "이 세션에 보내기(그 컴퓨터로 전달)", "P4 멤버 PC · 입력칸 이름 «(그 컴퓨터로 전달)»(종전)", p.opened && p.opened.aria);
 
 const pe = R.pcEmpty || {};
