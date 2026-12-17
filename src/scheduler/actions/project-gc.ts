@@ -47,20 +47,25 @@ const OPEN = (alias: string) =>
  *   (접두 목록의 출처 kit/hooks/run-custom.mjs executionSessionId) — 접두를 떼면 대화 기록 미러의 키가 된다.
  *  ⚠ 외부 하네스 세션은 박스 행이 없어 last_prompt_at·last_busy 가 없다. 그 하네스에 기록 캡처 훅이 없으면 대화 기록 미러도 비어
  *   활동 신호가 실행 세션 last_seen 뿐이다 — 그런 세션은 실제로 쓰여도 손길이 오래돼 보일 수 있다.
+ *  ⚠ bound 를 루트마다 도는 LATERAL(`= ANY(a.ids)`)로 되돌리지 마라 — org_session_state 는 project_id 로 인덱스를 타지 못해 루트 수 × 표 전체를
+ *   읽고, 앱 역할에서는 그 행마다 테넌트 정책 조건까지 평가해 statement_timeout 에 걸린다. (root, id) 쌍과 한 번씩 조인한다
+ *   (project-gc-rls-scan.pg-test.mjs R1·R2 가 잡는다).
  */
 const SESSION_CTES = `
-bound AS (
-  SELECT a.root, x.sid FROM agg a CROSS JOIN LATERAL (
-    SELECT xs.id AS sid FROM execution_session xs WHERE xs.desired_project_id = ANY(a.ids) OR xs.task_id = ANY(a.ids)
-    UNION
-    SELECT st.id FROM org_session_state st WHERE st.project_id = ANY(a.ids) AND st.project_src IS DISTINCT FROM 'org'
-    UNION
-    SELECT o.session_id FROM (
-      SELECT DISTINCT ON (sp.session_id) sp.session_id, sp.project_id FROM session_project sp
-       WHERE sp.session_id IN (SELECT s0.session_id FROM session_project s0 WHERE s0.project_id = ANY(a.ids))
-       ORDER BY sp.session_id, sp.valid_from DESC) o
-     WHERE o.project_id = ANY(a.ids)
-  ) x
+pairs AS (
+  SELECT a.root, u.id FROM agg a CROSS JOIN LATERAL unnest(a.ids) u(id)
+), bound AS (
+  SELECT p.root, xs.id AS sid FROM pairs p JOIN execution_session xs ON xs.desired_project_id = p.id
+  UNION
+  SELECT p.root, xs.id FROM pairs p JOIN execution_session xs ON xs.task_id = p.id
+  UNION
+  SELECT p.root, st.id FROM pairs p JOIN org_session_state st ON st.project_id = p.id WHERE st.project_src IS DISTINCT FROM 'org'
+  UNION
+  SELECT p.root, o.session_id FROM (
+    SELECT DISTINCT ON (sp.session_id) sp.session_id, sp.project_id FROM session_project sp
+     WHERE sp.session_id IN (SELECT s0.session_id FROM session_project s0 JOIN pairs p0 ON p0.id = s0.project_id)
+     ORDER BY sp.session_id, sp.valid_from DESC) o
+  JOIN pairs p ON p.id = o.project_id
 ), convs AS (
   SELECT b.root, c.cid FROM bound b CROSS JOIN LATERAL (
     SELECT b.sid
