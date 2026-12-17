@@ -14,6 +14,7 @@ import { uiStats } from "../items/store.js";
 import type { Capability } from "./types.js";
 import { DM_KINDS, HttpError } from "./rest-util.js";
 import { refreshSharedRepo, checkGitRemote } from "../project/project-provision.js";
+import { permits } from "../auth/permissions.js";
 import { discoverRepos } from "../org/repo-discover.js";
 import { listRepoBranches } from "../preview/preview-stage.js";
 
@@ -40,7 +41,7 @@ const repoList: Capability = {
   scope: "context",
   input: {},
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/repos"], parse: () => ({}) }] },
-  handler: async () => {
+  handler: async (_input, user) => {
     let domainmapRepos: unknown[] = [];
     let domainmapError: string | null = null;
     try {
@@ -56,7 +57,8 @@ const repoList: Capability = {
       if (typeof r === "string") names.add(r);
       else if (r && typeof (r as { name?: unknown }).name === "string") names.add((r as { name: string }).name);
     }
-    return { domainmapRepos, mappingRepos, repos: [...names].sort(), domainmapError };
+    return { domainmapRepos, mappingRepos, repos: [...names].sort(), domainmapError,
+      can_register: permits(user, "context", { perm: "code", level: "write" }) };
   },
 };
 
@@ -181,12 +183,22 @@ const repoDiscover: Capability = {
       method: "POST",
       paths: ["/api/ui/repos/discover"],
       parse: (req) => {
+        const app = req.body?.connected_app;
+        if (app === "github" || app === "gitlab") return { connected_app: app };
         const h = (req.body ?? {}).host;
         return h ? { host: String(h).trim() } : {};
       },
     }],
   },
-  handler: async (input: { host?: string }, user) => discoverRepos(user?.userId ?? null, input.host ?? null),
+  handler: async (input: { host?: string; connected_app?: string }, user) => {
+    // 수집 설정을 읽지 못해도 코드 등록 권한이 있으면 본인의 저장소를 고를 수 있다.
+    if (user?.userId && (input.connected_app === "github" || input.connected_app === "gitlab")) {
+      const { collectScopeOptions } = await import("../org/collect-scope-options.js");
+      const list = await collectScopeOptions(input.connected_app, user.userId);
+      return { ...list, can_register: permits(user, "context", { perm: "code", level: "write" }), can_collect: false };
+    }
+    return discoverRepos(user?.userId ?? null, input.host ?? null);
+  },
 };
 
 // git 주소 연결 확인(#825) — 저장 전에 ls-remote 로 접근 가능 여부 + 실제 기본 브랜치를 확인한다.

@@ -404,7 +404,7 @@ export function routeOrder(a: Pick<ConnectAppIn, 'routes' | 'recommended'>): { f
  *  서버가 허용 화면 주소를 주는 문이 있고(connect-hub-view DIRECT_START), 허용이 저장되면 수집도 저절로 켜진다
  *  (src/capabilities/connect-autostart.ts) — 사람은 로그인하고 [허용]만 누르면 끝난다. 깃허브는 가져오기 화면에서 «코드 저장소» 줄이라 여기 없다.
  */
-export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'outlook']);
+export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'outlook', 'github']);
 
 /**
  * (#5999 · 2026-12-15 상민 «AI 커넥터로 연결하는 앱은 그 AI 로그인이 안 돼 있으면 로그인부터») 이 앱이 **AI 계정 길로 잇게 될 앱**이면 그 길이 쓰는 AI 의

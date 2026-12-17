@@ -57,12 +57,27 @@ const repoCreate: Capability = {
     rest: [{
       method: "POST",
       paths: ["/api/ui/domainmap/repo/create"],
-      parse: (req) => ({ name: parseRepo((req.body ?? {}).name) }),
+      parse: (req) => {
+        const b = req.body ?? {};
+        return { name: parseRepo(b.name), ...(b.git_url !== undefined ? {
+          git_url: String(b.git_url ?? "").trim(), default_branch: String(b.default_branch ?? "").trim(),
+        } : {}) };
+      },
     }],
   },
-  handler: async (input: { name: string }, user, ctx) =>
-    audited("repo_create", user, ctx, { name: input.name }, () =>
-      dmWrite(() => coreCreateRepo(input.name, webActor(user.userId, actorType(ctx))))),
+  handler: async (input: { name: string; git_url?: string; default_branch?: string }, user, ctx) => {
+    // 소스 지정은 웹에서만 받는다. MCP 의 이름만 만드는 동작은 그대로 둔다.
+    if (input.git_url !== undefined || input.default_branch !== undefined) {
+      denyAgentRepoCuration(ctx, "git 소스 설정");
+      if (!input.git_url || input.git_url.length > 500 || (input.default_branch?.length ?? 0) > 200 ||
+          !/^(?:https:\/\/[\w.-]+(?::\d+)?\/|git@[\w.-]+:)(?:[\w.-]+\/)+[\w.-]+\.git$/.test(input.git_url) ||
+          input.git_url.split(/[/:]/).some(p => p === "." || p === "..")) {
+        throw new HttpError(400, "저장소 주소와 기본 브랜치를 확인해 주세요.");
+      }
+    }
+    return audited("repo_create", user, ctx, { name: input.name }, () =>
+      dmWrite(() => coreCreateRepo(input.name, webActor(user.userId, actorType(ctx)), input.git_url, input.default_branch)));
+  },
 };
 
 const repoRename: Capability = {

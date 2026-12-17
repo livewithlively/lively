@@ -58,19 +58,19 @@ export async function setLastRefreshedSha(client: pg.PoolClient, repoId: number,
 //  (create 는 신규 이름이므로 보호대상일 수 없음 — 단, 보호 리포 이름으로 만들려는 시도는 막는다).
 
 // repo 생성 — 이름 형식·중복 검증. detected_stack 빈 객체로 초기화(ingest 가 추후 채움).
-export async function createRepo(name: string, actor: Actor): Promise<RepoCreateResult> {
+export async function createRepo(name: string, actor: Actor, gitUrl?: string, defaultBranch?: string): Promise<RepoCreateResult> {
   const nm = (name ?? "").trim();
-  if (!REPO_NAME_RE.test(nm) || nm.length > 100) throw httpErr(400, `bad repo name: '${nm}' (A-Za-z0-9._- , 1~100 chars)`);
+  if (!REPO_NAME_RE.test(nm) || nm.length > 100 || nm === "." || nm === "..") throw httpErr(400, `bad repo name: '${nm}' (A-Za-z0-9._- , 1~100 chars)`);
   if (syncBlockedRepos().has(nm)) throw httpErr(403, `repo '${nm}' is reserved/write-protected (see SYNC_BLOCKED_REPOS)`);
   const pool = itemsPool;
   const ex = await one(pool, "SELECT id FROM repo WHERE name=$1", [nm]);
   if (ex) throw httpErr(409, `repo already exists: ${nm} (#${ex.id})`);
   const row = await one(pool,
-    "INSERT INTO repo(name,root_path,detected_stack,state,created_at,last_scan_at) VALUES($1,$2,$3,'active',$4,$4) RETURNING id",
-    [nm, null, JSON.stringify({}), now()]);
+    "INSERT INTO repo(name,root_path,detected_stack,state,created_at,last_scan_at,git_url,default_branch) VALUES($1,$2,$3,'active',$4,$4,$5,$6) RETURNING id",
+    [nm, null, JSON.stringify({}), now(), gitUrl ?? null, defaultBranch || "main"]);
   const cid = await logChange(pool, {
     repoId: row.id, entityType: "repo", entityId: row.id, op: "insert", actor,
-    before: null, after: { name: nm, state: "active" }, note: "create repo",
+    before: null, after: { name: nm, state: "active", ...(gitUrl ? { has_git_url: true, default_branch: defaultBranch || "main" } : {}) }, note: "create repo",
   });
   return { id: row.id, name: nm, change_id: cid };
 }

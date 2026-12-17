@@ -102,7 +102,10 @@ test("W1 ★ 게이트웨이 배선 — hello · logins 알림을 연결에 넣�
   const guard = body.indexOf("if (!next) return;");
   assert.ok(guard > 0 && guard < body.indexOf("c.logins = next"), "꼴이 틀린 알림(null)은 표를 바꾸기 전에 돌아가야 한다");
   assert.match(reg, /logins: c\.logins \}\);/, "liveNodes 가 로그인 표를 안 내준다(화면 · 연결 도우미가 못 본다)");
-  assert.match(code("src/terminal/routes.ts"), /logins: live\.get\(n\.id\)\?\.logins \?\? null/, "새 세션 칸의 컴퓨터 목록에 로그인 표가 없다");
+  const routes = code("src/terminal/routes.ts");
+  assert.match(routes, /op === "pcAi" \? peer\?\.logins \?\? null : null/, "소유자에게만 호스트 로그인 표를 준다");
+  assert.match(routes, /op === "pcAiMember" && remoteAi[\s\S]*?member: me, action: "status"/, "공유받은 컴퓨터는 요청자의 로그인 표를 조회한다");
+  assert.match(routes, /logins, memberProfile, remoteAi,/, "새 세션 칸의 컴퓨터 목록에 프로필별 로그인 표가 없다");
   assert.match(code("src/capabilities/delivery/connect-run.ts"), /logins: lv\?\.logins \?\? null/, "연결 도우미의 컴퓨터 목록에 로그인 표가 없다");
 });
 

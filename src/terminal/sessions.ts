@@ -63,6 +63,7 @@ import { sessionActivityTitle, scrapePane, screenRunEffects, screenReadPlan, res
 import { sessionMetaCmds, sessionWindowCmds, metaHealCmds, needsMetaHeal, makeMetaHealGate } from "./session-meta-heal.js";   // #3892 — 표식 한 벌 + 표식 없는 세션 되채우기
 import { ownerId, resolveRootPath, ensureMemberOsUser, profileConfigDir, mintSessionHookToken, mintSessionMcpToken, retireSessionTokens } from "./profiles.js";
 import { ensureMemberKitSeeded } from "./member-kit-seed.js";
+import { memberHomes, prepareMemberHomes } from "../node/member-ai.js";
 import { ensureProfileKitWired } from "./profile-kit-seed.js";   // #4135 — 프로필 dir 은 mkdir 만으론 빈 껍데기다
 import { logger } from "../log.js";
 import { canSeeSession } from "./write-cap.js";
@@ -864,6 +865,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     await setClaudeSessionId(id, c.convId, ownerId(user), c.transcriptPath ?? null)
       .catch((e) => { console.warn(`[terminal] 복원 대화 매핑 선기록 실패(${id}) — 뒤 승계가 다시 적는다:`, (e as Error)?.message ?? e); });
   };
+  const sharedHomes = onNode() && !osUser && input.hostProfile === false ? memberHomes(ownerId(user)) : null;
   const args = ["new-session", "-d", "-s", id];
   // 한글(멀티바이트) 편집 정상화 — pane 에 UTF-8 로케일 주입(#633). 세션스코프 -e 라 전역/타세션 누수 없음.
   //  격리(box-spawn=sudo)·비격리 두 분기 공통으로 먼저 넣는다(sudo 기본 env_keep 이 LANG/LC_* 를 보존). 근거는 PANE_LOCALE 주석.
@@ -1061,8 +1063,15 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //  (input.loginProfile 은 이제 기본 동작에 흡수됨 — 항상 dir 을 만들어 주므로 별도 강제 분기 불요.)
     //  #1541 hostProfile — member 노드에서 주인이 여는 세션은 주입하지 않는다(그 PC 의 ~/.claude 가 곧 본인 신원 —
     //   주입하면 빈 프로필이 돼 MCP·훅·로그인이 전부 사라진다). 판정은 게이트웨이가 했다(CreateInput 주석).
-    if (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile) {
-      const profileDir = profileConfigDir(user);
+    if (sharedHomes) {
+      prepareMemberHomes(sharedHomes);
+      args.push("-e", "CODEX_HOME=" + sharedHomes.codexHome);
+      // Mask provider credentials inherited from a long-running host tmux server.
+      args.push("-e", "ANTHROPIC_API_KEY=", "-e", "ANTHROPIC_AUTH_TOKEN=", "-e", "CLAUDE_CODE_OAUTH_TOKEN=",
+        "-e", "OPENAI_API_KEY=", "-e", "CODEX_API_KEY=");
+    }
+    if (sharedHomes || (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile)) {
+      const profileDir = sharedHomes?.claudeRoot ?? profileConfigDir(user);
       await fsp.mkdir(profileDir, { recursive: true, mode: 0o700 });
       // 빈 프로필 방지(#4135) — 노드에는 provisionProfile(게이트웨이 관리자 버튼)이 없어 이 dir 이 훅·MCP 없이 **비어 있었고**,
       //  CLAUDE_CONFIG_DIR 이 있으면 claude 는 홈의 settings.json 을 안 보므로 그 멤버의 모든 세션에서 훅이 통째로 안 돌았다
@@ -1132,15 +1141,15 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //     그것도 없으면(hostProfile·MULTIPROFILE=0) 이 호스트의 홈.
     //   · antigravity — 설정 자리를 바꾸는 환경변수가 **없다**(#1689 실측). 늘 그 홈의 `.gemini` 다.
     const home = osUser ? `${MEMBER_HOME_BASE}/${osUser}` : (process.env.HOME || os.homedir());
-    //   · codex — CODEX_HOME 을 세션에 주입하지 않으므로(profiles.ts 머리말) 늘 그 홈의 `.codex/config.toml` 이다.
+    const codexHome = sharedHomes?.codexHome ?? path.join(home, ".codex");
     const configFile = harness.key === "claude"
       ? path.join(
         osUser
           ? home
-          : (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile ? profileConfigDir(user) : home),
+          : sharedHomes?.claudeRoot ?? (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile ? profileConfigDir(user) : home),
         ".claude.json")
       : harness.key === "codex"
-        ? path.join(home, ".codex", "config.toml")
+        ? path.join(codexHome, "config.toml")
         : path.join(home, ".gemini", "antigravity-cli", "settings.json");
     //  ⚠ 부모 디렉터리를 먼저 만든다 — agy 를 한 번도 안 켠 홈엔 `.gemini/antigravity-cli/` 가 아예 없다.
     //   (claude 쪽은 이미 있는 자리라 no-op. 없으면 쓰기가 ENOENT 로 조용히 실패해 신뢰가 안 심긴다.)
@@ -1183,7 +1192,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
             execFile("/bin/sh", ["-c", cmd], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }, (_e, out) => res(String(out || "")));
           });
         });
-      await ensureCodexHooksTrusted({ io, configFile, codexHome: path.join(home, ".codex"), sh });
+      await ensureCodexHooksTrusted({ io, configFile, codexHome, sh });
     }
   }
   // 첫 화면이 브라우저 연결보다 먼저 그려진다. 생성과 같은 tmux 명령 큐에서 첫 출력을 처리하기 전에 적용한다.

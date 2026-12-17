@@ -30,6 +30,7 @@ import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-ow
 //   그 패널들은 host 에 붙은 표식(markEmbedded)을 보고 자기 제목만 접는다 — 저장 경로·조회 경로는 한 벌.
 import { loadAdmin } from '../admin-rerender.js';
 import { markEmbedded } from '../admin-widgets.js';
+import { openRepoChoices } from '../repository-picker.js';
 import { reposPanel } from '../admin-repos.js';
 import { dbSourceEditor } from '../admin-db-sources.js';
 import { feedTargetsEditor, projectOutboundEditor } from '../admin-outbound.js';
@@ -473,7 +474,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //   (관리자 전용으로 남는 것은 인원 관리와 인프라뿐 — 데이터베이스·게이트웨이 열쇠는 위에서 따로 admin 을 본다.)
   const isAdmin = hasScope('memory') || hasScope('admin');
   //  표에 없는 앱(관리자가 등록한 앱)은 다루는 것의 이름을 모른다 — 그때는 목적어를 빼고 말한다(«것을» 이라고 쓰지 않는다).
-  const registerToken = () => openToken(svc, reload, isAdmin && !viaToken && !viaOAuth);
+  const codeApp = key === 'github' || key === 'gitlab' ? key : null;
+  const pickRepos = () => { if (codeApp) openRepoChoices(codeApp, reload); };
+  const registerToken = () => openToken(svc, () => { reload(); pickRepos(); }, !codeApp && isAdmin && !viaToken && !viaOAuth);
   const noun = SCOPE_NOUN[svc.key] || '';
   const nounObj = noun ? `${noun}${eulReul(noun)} ` : '';
 
@@ -564,7 +567,8 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     if (viaOAuth) readActs.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '다시 연결', onclick: () => void startOAuth(svc, reload) }));
     if (viaToken) readActs.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '토큰 교체', onclick: () => openToken(svc, reload) }));
     if (svc.key === 'slack') readActs.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '대화별 허용 정하기', onclick: () => overlay('Slack 대화별 허용', slackChannelPolicyCard()) }));
-    if (svc.key === 'github') readActs.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '열린 저장소 보기', onclick: () => overlay('GitHub 열린 저장소', githubReposCard()) }));
+    if (svc.key === 'github' && (cred as any)?.meta?.github_installation_id) readActs.appendChild(el('button', {
+      class: 'btn btn-ghost btn-sm', type: 'button', text: '연결 계정 변경', onclick: () => void startOAuth(svc, reload) }));
   } else if (svc.key === 'outlook' && st === 'off') {
     //  #4211 — 연결 **전에** 관리자 링크를 곁에 둔다. 회사 계정은 Microsoft 화면에서 막히고 이 화면으로 안 돌아오는 일이 많다.
     readActs.appendChild(el('div', { style: 'flex:1 1 100%' }, outlookAdminConsentBox(null)));
@@ -751,6 +755,14 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  (#5999) 내가 꺼 둔 길이 있으면 «더 보기» 를 펴 둔다 — 그 사실과 [다시 켜기] 가 접힌 칸 안에 숨으면, 끈 사람이 왜 안 모이는지 찾지 못한다.
   if (connApp && Array.isArray(connApp.routes) && connApp.routes.some((r) => memberOffRoute(r))) more.open = true;
 
+  if (codeApp === 'github' && viaToken && host.isConnected) {
+    const here = new URL(location.href);
+    if (here.searchParams.get('github') === 'ok') {
+      here.searchParams.delete('github');
+      history.replaceState(history.state, '', here.href);
+      pickRepos();
+    }
+  }
   host.replaceChildren(el('div', { class: 'v2-wide v2-connect-app' },
     backLink(),
     ...(hiddenNote ? [hiddenNote] : []),
@@ -761,6 +773,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     //  ══ (#5999 결정 4) 화면은 둘이다 — ① 연결(한 번) ② 켜고 끄기. 나머지는 «더 보기» 에 접는다 ══
     //   종전엔 «연결하는 길» · «연결 두 가지» · «가져올 자료 정하기» · «보는 사람» 넷이 늘 펼쳐져, 처음 온 사람이 무엇부터 할지 찾아야 했다.
     ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 돼요'), parts.connect)] : []),
+    ...(codeApp && viaToken ? [el('section', { class: 'cn-sect rc-entry' },
+      el('div', {}, el('strong', { text: '저장소' }), el('p', { class: 'rc-note', text: '자료를 가져올 곳과 코드 작업에 쓸 곳을 따로 고를 수 있어요.' })),
+      el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '저장소 선택', onclick: pickRepos }))] : []),
     ...(microsoft && parts?.claude ? [el('section', { class: 'cn-sect cn-rt' },
       el('h2', { class: 'cn-more-h', text: 'AI 계정으로 연결' }),
       el('p', { class: 'cn-help', text: 'AI 계정에 연결해도 자동 수집은 시작되지 않아요.' }),
@@ -820,63 +835,6 @@ async function paintDistillRow(host: HTMLElement, app: string, label: string, ca
 }
 
 // ── 자료 가져오기(#1881) — 슬랙 수집을 토글 하나로. 상태·토글·비공개 채널 안내를 한 카드에. ──
-// ── 연결된 저장소(#1881 G10) — "목록에 보이는 것"과 "clone 되는 것"의 경계를 드러낸다 ──────────────
-//  레포 목록은 user token(`/user/repos`)이라 내가 볼 수 있는 전부가 나오고, clone 은 installation token 이라
-//  설치 때 고른 것만 된다. 목록을 좁히는 건 답이 아니다(드롭다운은 제안이지 제약이 아니다 — #825).
-//  대신 **어느 것이 열려 있는지 표시하고**, 안 열린 걸 쓰려면 GitHub 설치 화면으로 보낸다.
-function githubReposCard(): HTMLElement {
-  const body = el('div', { class: 'cn-help' }, ...uiText('불러오는 중…'));
-  const box = el('div', {}, body);   // #2243 — [열린 저장소 보기] 로 펼쳐지는 상자
-  const paint = async (): Promise<void> => {
-    let st: any, disc: any;
-    try {
-      st = await api('/api/ui/org/github/connect');
-      disc = await api('/api/ui/repos/discover', { method: 'POST', body: JSON.stringify({ host: 'github.com' }) }).catch(() => ({ options: [] }));
-    } catch (e) { body.replaceChildren(errorNote(e, '저장소 목록을 불러오지 못했습니다')); return; }
-
-    const open: string[] | null = Array.isArray(st?.open_repositories) ? st.open_repositories : null;
-    const openSet = new Set((open ?? []).map((x) => String(x).toLowerCase()));
-    const all = (disc?.options ?? []) as Array<{ full_path: string; private?: boolean }>;
-    const rows: HTMLElement[] = [];
-
-    if (open === null) {
-      //  알 수 없음 — 목록을 막지 않는다. 매니지드는 private key 가 CP 에 있어 여기서 못 물어볼 수 있다.
-      rows.push(el('p', { class: 'cn-help' }, ...uiText('어느 저장소가 열려 있는지 확인하지 못했습니다 — 아래 목록은 내 계정이 볼 수 있는 전부입니다.')));
-    } else {
-      rows.push(el('p', { class: 'cn-help' }, ...uiText(
-        open.length
-          ? `AI가 코드를 가져올 수 있는 저장소는 ${open.length}개입니다. 나머지는 목록에 보여도 가져오지 못합니다.`
-          : '아직 열어 준 저장소가 없습니다 — 아래 [저장소 고르기]에서 고르면 그때부터 코드를 가져올 수 있어요.')));
-    }
-
-    for (const r of all.slice(0, 40)) {
-      const isOpen = openSet.has(String(r.full_path).toLowerCase());
-      rows.push(el('div', { class: 'cn-repo-row' },
-        el('span', { class: 'v2-k', text: r.full_path }),
-        r.private ? el('span', { class: 'dm-tag', text: '비공개' }) : null,
-        open === null ? null
-          : el('span', { class: isOpen ? 'dm-tag dm-tag-ok' : 'dm-tag', text: isOpen ? '열림' : '안 열림' })));
-    }
-    if (all.length > 40) rows.push(el('p', { class: 'cn-help' }, ...uiText(`… 외 ${all.length - 40}개`)));
-
-    //  안 열린 저장소를 쓰려면 GitHub 설치 화면에서 추가해야 한다 — 우리 화면에서 할 수 있는 일이 아니다.
-    const add = el('button', {
-      class: 'btn btn-ghost btn-sm', type: 'button', text: '저장소 고르기 (GitHub에서)',
-      onclick: async () => {
-        try {
-          const r: any = await api('/api/ui/org/github/connect', { method: 'POST', body: JSON.stringify({}) });
-          if (r?.authorization_url) window.open(r.authorization_url, '_blank', 'noopener');
-          toast('GitHub 화면에서 저장소를 고르고 허용하면 이 목록에 반영됩니다');
-        } catch (e: any) { toast((e && e.message) || '열지 못했습니다', true); }
-      },
-    });
-    const refresh = el('button', { class: 'btn-text', type: 'button', text: '새로고침', onclick: () => void paint() });
-    body.replaceChildren(...rows, el('div', { class: 'cn-acts' }, add, refresh));
-  };
-  void paint();
-  return box;
-}
-
 /**
  * 슬랙 다리 상태(공통 다리 중 받는 방식이 slack_socket 인 것) — 다리마다 «무엇을 어디로 넘기나 · 지금 붙어 있나 · 받고 넘기고 거른 수 · 마지막 오류» 한 줄.
  *  만들고 고치는 칸은 두지 않는다(금고 칸 참조 · 채널 id 를 고르는 일이라 AI 에게 맡긴다 — 도구 org_bridge_set · 순서는 org_bridges 의 setup.slack_socket).
@@ -1612,13 +1570,20 @@ async function startOAuth(svc: Svc, reload: () => void): Promise<void> {
     //  #1881 G5 — GitHub 은 MCP 서버 행이 없어 공용 창구(/me/oauth/connect)를 못 탄다. 전용 op 가 설치+인가를
     //   한 번에 여는 URL 을 준다(그 화면의 저장소 선택이 곧 접근 범위 선언이다).
     const ep = (svc as any).appConnect ? '/api/ui/org/github/connect' : '/api/ui/me/oauth/connect';
-    const r: any = await api(ep, { method: 'POST', body: JSON.stringify((svc as any).appConnect ? {} : { server: svc.oauth }) });
+    const r: any = await api(ep, { method: 'POST', body: JSON.stringify((svc as any).appConnect ? { choose_repos: true } : { server: svc.oauth }) });
     const url = r && (r.authorization_url || r.url); // 서버는 authorization_url 을 준다(me-logins 와 동일) — r.url 만 보던 v2 는 늘 실패했다(#1881)
     if (r && r.authorized) { toast('이미 연결돼 있어요'); reload(); return; }
     if (url) {
       window.open(url, '_blank', 'noopener');
       toast('새 탭에서 ' + svc.label + ' 로그인을 마치면 이 화면이 자동으로 갱신됩니다');
-      window.addEventListener('focus', () => reload(), { once: true });
+      window.addEventListener('focus', async () => {
+        reload();
+        if (svc.key !== 'github' || !location.hash.startsWith('#/connect/github')) return;
+        const state = await api('/api/ui/org/github/collect').catch(() => null);
+        if (state?.me_connected && !document.querySelector('.rc-picker') && location.hash.startsWith('#/connect/github')) {
+          openRepoChoices('github', reload);
+        }
+      }, { once: true });
     } else { toast('연결 주소를 받지 못했습니다', true); }
   } catch (e: any) { toast((e && e.message) || '연결을 시작하지 못했습니다', true); }
 }

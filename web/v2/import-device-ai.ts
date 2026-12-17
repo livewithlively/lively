@@ -56,7 +56,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     menu = box;
     selector.append(box);
     more.setAttribute('aria-expanded', 'true');
-    box.querySelector<HTMLElement>('button, a')?.focus();
+    (box.querySelector<HTMLElement>('[data-device-id]') || box.querySelector<HTMLElement>('button, a'))?.focus({ preventScroll: true });
   };
   const manage = (): void => openMeModal({ tab: 'computer' });
   const add = (): void => {
@@ -113,7 +113,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
             current: async () => {
               await loadFacts();
               const target = current(id);
-              if (!alive() || selected !== id || !target?.online) return false;
+              if (!alive() || selected !== id || !target?.online || device.memberProfile !== target.memberProfile) return false;
               const latest = rowsFor(target).find(a => a.key === key);
               if (!latest?.loggedIn || latest.disabled) return false;
               return target.central ? latest.scope !== 'shared' && showAiLogout(latest) : target.local || target.remoteAi === true;
@@ -140,7 +140,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
           });
           if (!target.local && target.remoteAi && (a.key === 'claude' || a.key === 'codex')) {
             return devicePanel(target, a.key, a.installed === false, () => list.close?.(), reload,
-              () => alive() && selected === id && current(id)?.online === true);
+              () => alive() && selected === id && current(id)?.online === true && target.memberProfile === current(id)?.memberProfile);
           }
           return guidance(target, a);
         },
@@ -180,10 +180,10 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     const logos = el('span', { class: 'cnh-device-logos', 'aria-hidden': 'true' }) as HTMLElement;
     for (const key of keys) { const logo = el('i') as HTMLElement; logo.innerHTML = AI_LOGO[key] || ''; logos.append(logo); }
     const icon = el('span', { class: 'cnh-device-icon', 'aria-hidden': 'true' }) as HTMLElement;
-    const kind = d.central ? 'server' : /macbook|laptop|notebook|노트북/i.test(d.name + ' ' + d.id) ? 'laptop' : 'desktop';
-    const shapes = { server: '<rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01M12 6.5h5M12 17.5h5"/>', laptop: '<rect x="5" y="4" width="14" height="12" rx="1.5"/><path d="M5 16 2 20h20l-3-4M10 20h4"/>', desktop: '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v5M8 21h8"/>' };
+    const kind = inMenu && /mac[ -]?mini|맥미니/i.test(d.name) ? 'mini' : d.central ? 'server' : /macbook|laptop|notebook|노트북/i.test(d.name + ' ' + d.id) ? 'laptop' : 'desktop';
+    const shapes = { mini: '<rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 14h.1M14 14h4"/>', server: '<rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01M12 6.5h5M12 17.5h5"/>', laptop: '<rect x="5" y="4" width="14" height="12" rx="1.5"/><path d="M5 16 2 20h20l-3-4M10 20h4"/>', desktop: '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v5M8 21h8"/>' };
     icon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" data-kind="${kind}">${shapes[kind]}</svg>`;
-    return el('button', { type: 'button', class: 'cnh-device', 'data-device-id': d.id, role: inMenu ? null : 'tab',
+    const button = el('button', { type: 'button', class: inMenu ? 'cnh-choice' : 'cnh-device', 'data-device-id': d.id, role: inMenu ? null : 'tab',
       id: inMenu ? null : tabId(d.id), 'aria-controls': !inMenu && lists.has(d.id) ? tabId(d.id) + '-cards' : null,
       'aria-selected': inMenu ? null : String(d.id === selected), tabindex: inMenu || d.id === selected ? '0' : '-1', title: `${d.name} · ${status}`,
       onclick: (event: MouseEvent) => {
@@ -193,12 +193,43 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
         show(d.id, previous);
         if (inMenu) row.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
       } },
-      el('span', { class: 'cnh-device-dot', 'data-online': String(d.online), 'aria-hidden': 'true' }),
+      inMenu ? null : el('span', { class: 'cnh-device-dot', 'data-online': String(d.online), 'aria-hidden': 'true' }),
       icon,
-      el('span', { class: 'cnh-device-text' }, el('b', { text: d.local ? '이 컴퓨터' : d.name }),
+      inMenu ? el('span', { class: 'cnh-choice-name', text: d.local ? '이 컴퓨터' : d.name }) : el('span', { class: 'cnh-device-text' }, el('b', { text: d.local ? '이 컴퓨터' : d.name }),
         el('span', { class: keys.length ? 'cnh-device-status cnh-device-connected' : 'cnh-device-status' }, logos, el('span', { class: 'cnh-device-status-label', text: status }))),
     ) as HTMLButtonElement;
+    if (inMenu && d.shared) {
+      const badge = el('span', { class: 'cnh-share-badge', text: d.mine ? '공유 중' : '공유받음' });
+      badge.prepend(menuIcon('<circle cx="9" cy="8" r="4"/><path d="M2 21v-2c0-6 14-6 14 0v2M16 4a4 4 0 0 1 0 8M18 15q4 1 4 6"/>'));
+      button.append(badge);
+    }
+    if (inMenu && d.online) button.append(menuIcon('<path d="m9 5 7 7-7 7"/>'));
+    return button;
   };
+  function menuIcon(shape: string) {
+    const icon = el('span', { class: 'cnh-choice-icon', 'aria-hidden': 'true' });
+    icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + shape + '</svg>';
+    return icon;
+  }
+  function deviceMenu(hidden: ImportDevice[]) {
+    const groups = el('div', { class: 'cnh-choice-groups' });
+    for (const online of [true, false]) {
+      const list = hidden.filter(d => d.online === online);
+      if (!list.length) continue;
+      const label = online ? '온라인' : '오프라인';
+      groups.append(el('div', { role: 'group', 'aria-label': label, 'data-online': String(online) },
+        el('div', { class: 'cnh-choice-label' }, label, el('span', { text: String(list.length) })),
+        ...list.map(d => deviceButton(d, true))));
+    }
+    return el('div', { class: 'cnh-device-menu cnh-choices', role: 'dialog', 'aria-label': '다른 기기' },
+      el('div', { class: 'cnh-choice-head' }, el('b', { text: '다른 기기' }),
+        el('button', { type: 'button', 'aria-label': '닫기', onclick: () => closeMenu(true) }, menuIcon('<path d="m5 5 14 14M5 19 19 5"/>'))),
+      groups,
+      el('div', { class: 'cnh-choice-foot' },
+        el('button', { type: 'button', onclick: add }, menuIcon('<path d="M12 3v18M3 12h18"/>'), '기기 추가'),
+        el('button', { type: 'button', onclick: () => { closeMenu(); manage(); } },
+          menuIcon('<path d="m10 2 4 0 1 3 3 1 3-1 2 4-3 2v2l3 2-2 4-3-1-3 1-1 3h-4l-1-3-3-1-3 1-2-4 3-2v-2L1 9l2-4 3 1 3-1Z"/><circle cx="12" cy="12" r="3"/>'), '기기 관리'))) as HTMLElement;
+  }
   function paintSelector(previous?: DOMRect): void {
     const candidates = visibleImportDevices(devices, selected);
     const width = selector.clientWidth;
@@ -207,7 +238,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     const selectedDevice = current(selected);
     if (selectedDevice && !visible.includes(selectedDevice)) visible[visible.length - 1] = selectedDevice;
     const hidden = devices.filter(d => !visible.includes(d));
-    const menuVersion = JSON.stringify(hidden.map(d => [d.id, d.name, d.online, d.harnesses, d.logins]));
+    const menuVersion = JSON.stringify(hidden.map(d => [d.id, d.name, d.online, d.shared, d.mine, d.harnesses, d.logins]));
     if (menuDevices !== null && menuDevices !== menuVersion) closeMenu(menu?.contains(document.activeElement));
     const buttons = visible.map(d => {
       const fresh = deviceButton(d);
@@ -239,10 +270,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     more.onclick = () => {
       if (menu) { closeMenu(true); return; }
       if (!hidden.length) { add(); return; }
-      openMenu(el('div', { class: 'cnh-device-menu', role: 'dialog', 'aria-label': '다른 기기' }, ...hidden.map(d => deviceButton(d, true)),
-        el('button', { type: 'button', class: 'btn btn-sm', text: '다른 컴퓨터 더하기', onclick: add }),
-        el('button', { type: 'button', class: 'btn btn-sm', text: '기기 관리', onclick: () => { closeMenu(); manage(); } }),
-        el('button', { type: 'button', class: 'btn btn-sm', text: '닫기', onclick: () => closeMenu(true) })) as HTMLElement);
+      openMenu(deviceMenu(hidden));
       menuDevices = menuVersion;
     };
     slider.select(selectedTab, previous);
@@ -275,7 +303,10 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       accounts = data.accounts || [];
       devices = readImportDevices(data.devices);
       localNodeId = undefined;
-      if (pc && !boundElsewhere(pc.gatewayUrl, location.origin)) {
+      // Legacy servers omit devices. Once a list is available, a missing registered ID can mean revoked access.
+      const localAllowed = !pc?.node.id || !Array.isArray(data.devices) ||
+        devices.some(d => d.id === pc.node.id && !d.memberProfile && d.mine !== false);
+      if (pc && localAllowed && !boundElsewhere(pc.gatewayUrl, location.origin)) {
         localNodeId = pc.node.id || undefined;
         let local = devices.find((d) => d.id === localNodeId);
         if (!local) { local = { id: pc.node.id || '@this', name: '이 컴퓨터', online: true, local: true, central: false, harnesses: pc.tools.filter((t) => t.detected).map((t) => t.id), logins: null }; devices.unshift(local); }

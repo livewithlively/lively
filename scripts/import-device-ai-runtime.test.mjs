@@ -15,7 +15,7 @@ async function run() {
   const keys=['claude','codex','antigravity','cursor','grok'];
   const devices=[{id:'this',name:'My laptop',online:true,harnesses:['claude','codex'],logins:{claude:false,codex:false}},
     {id:'other',name:'Office',online:true,harnesses:['claude','codex','grok'],logins:{claude:true,codex:false}},
-    {id:'third',name:'Third',online:true,harnesses:[],logins:{}},
+    {id:'third',name:'Third',shared:true,mine:false,memberProfile:true,online:true,harnesses:[],logins:{}},
     {id:'offline',name:'Sleeping',online:false,harnesses:['claude'],logins:{claude:true}},
     {id:'fourth',name:'Fourth',online:true,harnesses:['codex'],logins:{codex:true}}];
   const actions=[];
@@ -23,7 +23,7 @@ async function run() {
     if (p.endsWith('/ai-accounts/device')) {
       const {node,ai,action,code}=JSON.parse(init.body);
       actions.push([node,ai,action]);
-      if (node!=='third') throw Error('misrouted');
+      if (!JSON.parse(init.body).memberProfile || node!=='third') throw Error('misrouted');
       const d=devices.find(x=>x.id===node);
       let out={state:'done'};
       if(action==='install') {d.harnesses.push(ai);d.logins[ai]=false;}
@@ -106,6 +106,7 @@ async function run() {
   more.click();
   const central=menu().querySelector('[data-device-id="third"]');
   r.centralAvailable=!!selector.querySelector('[data-device-id="@central"]');
+  if (!central?.textContent.includes('공유받음') || !menu().textContent.includes('온라인')) throw Error('shared device missing');
   if(!central) throw new Error(JSON.stringify({width:selector.clientWidth,tabs:[...track.querySelectorAll('button')].map(b=>b.dataset.deviceId),menu:menu().textContent}));
   r.narrowMenu=inside(central,selector);
   const bounds=central.getBoundingClientRect();
@@ -118,11 +119,13 @@ async function run() {
     const action=()=>item(provider).querySelector('.ob-ai-go,.cnh-account-open');
     r.phases.push(action().textContent);
     action().click();await sleep(50);
-    const confirm=()=>[...document.querySelectorAll('.ov-confirm button')].find(b=>['설치','로그아웃'].includes(b.textContent));
+    const confirm=()=>[...document.querySelectorAll('.ov-confirm button')].find(b=>['설치','로그아웃','로그인'].includes(b.textContent));
     if(!document.querySelector('.ov-confirm')?.textContent.includes('Third'))throw Error('install target');
     confirm().click();await sleep(150);
     r.phases.push(action().textContent);
     action().click();await sleep(100);
+    if(!document.querySelector('.ov-confirm')?.textContent.includes('Third'))throw Error('shared profile consent');
+    confirm().click();await sleep(100);
     const form=item(provider).querySelector('.cnh-pc-actions');
     if(provider==='claude'){form.querySelector('input').value='fixture';form.querySelector('button').click();}
     else if(!form.textContent.includes('DEMO-ONLY'))throw Error('device code');
@@ -137,6 +140,22 @@ async function run() {
   }
   r.actions=actions;
   list.openCentral('codex');await sleep(100);r.central={on:active().querySelectorAll('.ob-ai-ok').length,cards:active().querySelectorAll('.ob-ai-card').length};r.centralRoute={starts,importCalls,localCalls};
+  document.getElementById('panel').style.width='720px';
+  await sleep(50);
+  currentId='third';
+  await list.reload();
+  const allTabIds=()=>{
+    if(!menu())more.click();
+    const ids=[...selector.querySelectorAll('[data-device-id]')].map(b=>b.dataset.deviceId);
+    if(menu())more.click();
+    return ids;
+  };
+  const sharedIds=allTabIds();
+  if(sharedIds.includes('@this') || !sharedIds.includes('third'))throw Error("shared computer mapped to owner");
+  devices.splice(devices.findIndex(d=>d.id==='third'),1);
+  await list.reload();
+  const revokedIds=allTabIds();
+  if(revokedIds.includes('@this') || revokedIds.includes('third'))throw Error("revoked device became local");
   list.destroy();
   delete window.livelyDesktop;
   for (const device of devices) device.online=false;
