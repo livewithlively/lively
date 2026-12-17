@@ -128,6 +128,7 @@ export function memberAiJobs(
   verifyInstall: (ai: Provider, current: () => boolean) => Promise<boolean>,
   launch = launchPcAction,
   root?: string,
+  identity = pcAccountIdentity,
 ) {
   function create(member: string) {
     const homes = memberHomes(member, root);
@@ -162,7 +163,7 @@ export function memberAiJobs(
       const homes = memberHomes(a.member, profiles);
       const dir = a.ai === "claude" ? homes.claudeRoot : homes.codexHome;
       if (!exactProfileDirectory(profiles, dir, fs, path)) return { identity: null };
-      return pcAccountIdentity(a.ai, memberAiEnv(homes), true).then(identity => ({ identity }));
+      return identity(a.ai, memberAiEnv(homes), true).then(value => ({ identity: value }));
     }
     if (typeof a.member !== "string" || (a.action !== "status" && !validPcAction(a))) return { state: "failed" };
     for (const [id, entry] of members) {

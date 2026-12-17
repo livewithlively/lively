@@ -7,9 +7,9 @@ import { setImmediate as tick } from "node:timers/promises";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { bindVerifiedClaudeProfile, memberAiEnv, memberHomes, MEMBER_CODEX_FILE_CONFIG } from "./member-ai.js";
+import { bindVerifiedClaudeProfile, memberAiEnv, memberHomes } from "./member-ai.js";
 import { memberAiJobs, pcAiJobs, validPcAction, deviceAuthUrl } from "./pc-ai.js";
-import { fileIdentitySource } from "./ai-account-identity.js";
+import { codexAccountIdentity, fileIdentitySource } from "./ai-account-identity.js";
 import { codexAuthParserSource } from "../org/credentials/codex-auth.js";
 
 const id = "a".repeat(32);
@@ -21,16 +21,30 @@ test("shared PC identity uses the requested member profile and only returns the 
   const home = memberHomes("member-a", root).codexHome;
   fs.mkdirSync(home, { recursive: true });
   const file = path.join(home, "auth.json");
-  const config = path.join(home, "config.toml");
   const claims = Buffer.from(JSON.stringify({ email: "member-a@example.test" })).toString("base64url");
   const accountId = "ec9b8bc0-9057-4492-beb4-5f2069696f4e";
   fs.writeFileSync(file, JSON.stringify({ tokens: { access_token: "private-token", id_token: `a.${claims}.b`, account_id: accountId } }));
-  const jobs = memberAiJobs(() => ["codex"], async () => ({ logins: {} }), async () => true, undefined, root);
+  let storage: string | undefined, reportedHome = home;
+  let account: { type: string; email?: string } = { type: "chatgpt", email: "member-a@example.test" };
+  const server = {
+    initialize: async () => ({ codexHome: reportedHome }), accountStorage: async () => storage,
+    readAccount: async () => ({ account, workspaceRouting: { chatgptAccountId: accountId } }), close() {},
+  };
+  const jobs = memberAiJobs(() => ["codex"], async () => ({ logins: {} }), async () => true, undefined, root,
+    (ai, env, memberProfile) => {
+      assert.equal(ai, "codex");
+      assert.equal(memberProfile, true);
+      assert.equal(env.CODEX_HOME, home);
+      return codexAccountIdentity(server, env.CODEX_HOME);
+    });
   const get = (member: string) => jobs.handle({ action: "identity", ai: "codex", member });
   assert.deepEqual(await get("member-a"), { identity: null }, "an auth file does not prove which store is active");
-  fs.writeFileSync(config, 'cli_auth_credentials_store = "keyring"\n');
+  storage = "keyring";
   assert.deepEqual(await get("member-a"), { identity: null }, "a stale auth file must not represent the keyring account");
-  fs.writeFileSync(config, MEMBER_CODEX_FILE_CONFIG + "\n");
+  storage = "file";
+  reportedHome = root;
+  assert.deepEqual(await get("member-a"), { identity: null }, "reject a CLI using a different profile");
+  reportedHome = home;
   assert.deepEqual(await get("member-a"), { identity: "member-a@example.test" });
   assert.deepEqual(await get("member-b"), { identity: null });
 
@@ -39,14 +53,23 @@ test("shared PC identity uses the requested member profile and only returns the 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, '"member-a@example.test"');
 
+  account = { type: "chatgpt", email: "unrelated@example.test" };
+  assert.deepEqual(await get("member-a"), { identity: null }, "the active identity must match the member's regular credential file");
   fs.writeFileSync(file, JSON.stringify({ tokens: { access_token: "private-token", account_id: accountId } }));
+  account = { type: "chatgpt" };
   assert.deepEqual(await get("member-a"), { identity: accountId });
-  fs.writeFileSync(file, JSON.stringify({ OPENAI_API_KEY: "private-api-key" }));
+  account = { type: "apiKey" };
   assert.deepEqual(await get("member-a"), { identity: null });
 
-  fs.writeFileSync(file, JSON.stringify({ tokens: { access_token: "private-token", account_id: accountId } }));
   fs.symlinkSync(path.dirname(home), path.dirname(memberHomes("member-b", root).codexHome), "junction");
   assert.deepEqual(await get("member-b"), { identity: null }, "never follow a linked profile ancestor");
+  if (process.platform !== "win32") {
+    const linkedAuth = path.join(root, "outside-auth.json");
+    fs.renameSync(file, linkedAuth);
+    fs.symlinkSync(linkedAuth, file);
+    account = { type: "chatgpt" };
+    assert.deepEqual(await get("member-a"), { identity: null }, "never follow a linked credential file");
+  }
 });
 function fixture(ok = true) {
   let killed = 0;

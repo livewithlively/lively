@@ -101,6 +101,11 @@ export class CodexAppServer {
     return await this.request("account/read", { refreshToken: false }) as AccountRead ?? {};
   }
 
+  async accountStorage(): Promise<unknown> {
+    const result = await this.request("config/read", { includeLayers: false }) as { config?: { cli_auth_credentials_store?: unknown } };
+    return result?.config?.cli_auth_credentials_store;
+  }
+
   async startThread(params: {
     cwd: string; model?: string; approvalPolicy?: string; sandbox?: string; ephemeral?: boolean;
     config?: Record<string, unknown>;

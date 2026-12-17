@@ -9,8 +9,6 @@ export function memberProfilesRoot(): string {
   return process.env.LIVELY_PROFILES_ROOT || path.join(os.homedir(), ".lively", "profiles");
 }
 
-export const MEMBER_CODEX_FILE_CONFIG = 'cli_auth_credentials_store = "file"';
-
 function profilePaths(member: string, root = memberProfilesRoot()) {
   if (!member || typeof member !== "string" || member.length > 512) throw new Error("missing member");
   const key = createHash("sha256").update(JSON.stringify([process.env.LIVELY_GATEWAY_URL, member])).digest("hex");
@@ -53,7 +51,7 @@ export function prepareMemberHomes(homes: ReturnType<typeof memberHomes>) {
   }
   // Explicit file storage keeps Codex credentials inside this CODEX_HOME, including on macOS.
   try {
-    fs.writeFileSync(path.join(homes.codexHome, "config.toml"), MEMBER_CODEX_FILE_CONFIG + "\n", { flag: "wx", mode: 0o600 });
+    fs.writeFileSync(path.join(homes.codexHome, "config.toml"), 'cli_auth_credentials_store = "file"\n', { flag: "wx", mode: 0o600 });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }

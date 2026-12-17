@@ -7,7 +7,6 @@ import { parseCodexAuth } from "../org/credentials/codex-auth.js";
 import { CodexAppServer, stdioTransport } from "../terminal/harness-io/codex-app-server.js";
 import { nodeCodexBin } from "../terminal/node-codex-bin.js";
 import { LOGIN_PROBES } from "./harness-login.js";
-import { MEMBER_CODEX_FILE_CONFIG } from "./member-ai.js";
 
 export type IdentityProvider = "claude" | "codex";
 
@@ -62,30 +61,39 @@ export function fileIdentitySource(codexParser: string): string {
 
 const execFileAsync = promisify(execFile);
 
-async function personalCodexIdentity(env: NodeJS.ProcessEnv): Promise<string | null> {
+function codexAccountServer(env: NodeJS.ProcessEnv, cwd: string): CodexAppServer {
   // Ask the CLI which credential store it is using, including a system keyring.
   const bin = nodeCodexBin();
-  const server = new CodexAppServer({
-    transport: stdioTransport({ bin, env, cwd: os.homedir(), shell: process.platform === "win32" && !bin.toLowerCase().endsWith(".exe") }),
-    requestTimeoutMs: 3000,
+  return new CodexAppServer({
+    transport: stdioTransport({ bin, env, cwd, shell: process.platform === "win32" && !bin.toLowerCase().endsWith(".exe") }),
+    requestTimeoutMs: 2000,
   });
+}
+
+export async function codexAccountIdentity(server: Pick<CodexAppServer, "initialize" | "accountStorage" | "readAccount" | "close">,
+  memberHome?: string): Promise<string | null> {
   try {
-    await server.initialize();
+    const { codexHome } = await server.initialize();
+    let expected: string | null = null;
+    if (memberHome) {
+      // Shared profiles keep OAuth in the member directory. Verify the CLI is
+      // looking at that directory and using its file store before asking it.
+      if (typeof codexHome !== "string" || fs.realpathSync(codexHome) !== fs.realpathSync(memberHome) || await server.accountStorage() !== "file") return null;
+      expected = fileAccountIdentity("codex", path.join(memberHome, "auth.json"), fs);
+      if (!expected) return null;
+    }
     const { account, workspaceRouting } = await server.readAccount();
-    return account?.type === "chatgpt" ? accountIdentity(account.email, workspaceRouting?.chatgptAccountId) : null;
-  } finally { server.close(); }
+    const active = account?.type === "chatgpt" ? accountIdentity(account.email, workspaceRouting?.chatgptAccountId) : null;
+    return !memberHome || active === expected ? active : null;
+  } catch { return null; } finally { server.close(); }
 }
 
 export async function pcAccountIdentity(ai: IdentityProvider, env: NodeJS.ProcessEnv, memberProfile = false): Promise<string | null> {
   try {
     if (ai === "codex") {
-      if (!memberProfile) return await personalCodexIdentity(env);
-      const home = env.CODEX_HOME;
-      if (!home || !fs.lstatSync(home).isDirectory()) return null;
-      // Shared profiles get an isolated file store at setup. An existing custom
-      // config may point at the keyring, so an auth.json alone is insufficient.
-      if (readJsonFile(path.join(home, "config.toml"), fs).trim() !== MEMBER_CODEX_FILE_CONFIG) return null;
-      return fileAccountIdentity(ai, path.join(home, "auth.json"), fs);
+      const home = memberProfile ? env.CODEX_HOME : undefined;
+      if (memberProfile && !home) return null;
+      return await codexAccountIdentity(codexAccountServer(env, home ?? os.homedir()), home);
     }
     const root = env.CLAUDE_CONFIG_DIR;
     const scoped = memberProfile && root && fs.lstatSync(root).isDirectory()
