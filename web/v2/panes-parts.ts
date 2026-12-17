@@ -1007,11 +1007,19 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
 //  (칸 안의 webview 는 셸이 탭을 숨기는 순간 스크린샷이 영영 멈춘다 — browser-tabs 머리말의 실측).
 //  탭의 열쇠 = 이 칸의 저장 열쇠(slotKey) — 그래서 이 세션 AI 의 browser_* 툴이 여는 탭이 곧 이 칸이다.
 //  배율은 setZoomFactor 가 아니라 «배치 크기 ÷ 배율 + transform» 이다(층이 매 틀 scale() 을 읽는다).
-type LiveWebCtx = Pick<PartCtx, 'slotKey' | 'paneRoot' | 'onSession' | 'onContent' | 'setTabTitle' | 'setTabFavicon'>;
+type LiveWebCtx = Pick<PartCtx, 'slotKey' | 'paneRoot' | 'onSession' | 'onContent' | 'setTabTitle' | 'setTabFavicon'> & {
+  /**
+   * 부탁 막대([완료] · [못 해요])가 보일 탭 — 기본은 이 칸의 탭. 가져오기 브라우저의 새 탭(메일 · 인증 링크)은 연결 화면 탭의 부탁을 보인다:
+   *  메일에서 인증 번호를 찾는 동안에도 부탁 글과 단추가 남아 있어야 한다(2026-12-17 상민 «탭 바꿔도 보이게 하는 게 맞지 않냐»).
+   */
+  handoffKey?: () => string;
+};
 export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   const root = el('div', { class: 'pn-part pn-web pn-web-live' });
   const FIT_BASE = 1280;
   let key = ctx.slotKey();
+  /** 부탁 막대가 보이는 탭의 열쇠(handoffKey 머리말) — 없으면 이 칸의 탭. */
+  const hoKey = (): string => ctx.handoffKey?.() || key;
   let release: (() => void) | null = null;
   /** 이 칸이 자리에 붙여 둔 탭 — 대장의 그 열쇠 탭이 이것과 다르면(없어졌다가 다시 생겼다) 다시 붙인다. */
   let docked: BTab | null = null;
@@ -1059,8 +1067,8 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   const handoffBar = el('div', { class: 'pn-web-handoff', role: 'status', hidden: true },
     el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText,
     el('span', { class: 'pn-web-ho-acts' },
-      el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, true); sync(); } }),
-      el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: 'AI 에게 못 한다고 알립니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, false); sync(); } })));
+      el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => { const t = getTab(hoKey()); if (t) answerHandoff(t, true); sync(); } }),
+      el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: 'AI 에게 못 한다고 알립니다.', onclick: () => { const t = getTab(hoKey()); if (t) answerHandoff(t, false); sync(); } })));
   // 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 **이 탭 위에만** 그린다(데스크톱이 넘겨준다).
   //  떠 있는 동안 페이지는 멈춰 있다 — 판이 탭 전체를 덮어 페이지를 누르지 못하게 한다(시스템 창과 같은 뜻). AI 도 browser_dialog 로 같은 창에 답한다.
   const dlgHead = el('p', { class: 'pn-web-dlg-h' });
@@ -1133,8 +1141,9 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     aiChip.classList.toggle('paused', t.paused);
     aiChip.textContent = t.paused ? 'AI 멈춤' : (t.aiBusy > 0 ? 'AI 조작 중' : 'AI');
     aiChip.title = t.paused ? 'AI 조작을 멈춰 두었어요 — 누르면 다시 쓸 수 있게 합니다.' : 'AI 가 이 탭을 쓰고 있어요 — 누르면 AI 조작을 멈춥니다(사람은 계속 쓸 수 있어요).';
-    handoffBar.hidden = !t.handoff;
-    hoText.textContent = t.handoff ? t.handoff.message : '';
+    const ho = (hoKey() === key ? t : getTab(hoKey()))?.handoff ?? null;
+    handoffBar.hidden = !ho;
+    hoText.textContent = ho ? ho.message : '';
     empty.hidden = !!t.url;
     const d = t.dialogs[0];
     dlg.hidden = !d;
@@ -1191,7 +1200,10 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   }) ?? null;
   //  탭 목록이 바뀌면(만들기·없애기) 내 탭이 아직 그 탭인지 본다 — 없어졌거나 갈렸으면 다시 붙인다(빈 자리로 남지 않게).
   const offTabs = onTabEvent((ev) => {
-    if (ev.type === 'tabs') { if (!adopting && getTab(key) !== docked) adopt(); return; }
+    //  남의 탭 부탁을 보이는 칸(handoffKey)은 부탁이 뜨고 걷힐 때마다 · 탭이 생기고 없어질 때마다 다시 맞춘다 — 부탁이 그 세션의 다른 탭으로
+    //   옮겨 가거나(둘째 탭의 로그인) 탭째 없어지며 끝날 수 있다(destroyTab 은 'handoff' 없이 'tabs' 만 알린다).
+    if (ev.type === 'tabs') { if (!adopting && getTab(key) !== docked) adopt(); else if (ctx.handoffKey) sync(); return; }
+    if (ctx.handoffKey && ev.type === 'handoff') { sync(); return; }
     if ('key' in ev && ev.key === key && ev.type !== 'reveal') sync();
   });
   const aiTimer = window.setInterval(() => { const t = getTab(key); if (t && t.aiAt) sync(); }, 5_000);   // AI 표시가 1분 뒤 저절로 꺼지게

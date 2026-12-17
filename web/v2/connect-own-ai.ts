@@ -68,7 +68,9 @@ const cmdBox = (cmd: string) => `<div class="ob-cmd"><code>${esc(cmd)}</code><bu
 
 export type ConnectOpen = { ai: true; href: string } | { ai: false };
 
-export type ConnectRunOpen = { ai: true; sessionId: string; href: string; created: boolean; replaced: string | null; execution?: { computer: string; ai: string } } | { ai: false; reason?: string };
+export type ConnectRunOpen = { ai: true; sessionId: string; href: string; created: boolean; replaced: string | null; execution?: { computer: string; ai: string };
+  /** clearAsks 로 서버가 내린 앞 일의 물음 id(없으면 빈 배열). */
+  canceledAsks: string[] } | { ai: false; reason?: string };
 
 /**
  * 가져오기에 일 맡기기(서버 me_connect_open — #5999 · 2026-12-12). **리브 세션을 쓰지 않는다** — 리브는 제품에서 걷혔고, 남아 있던 리브 좌표의
@@ -76,11 +78,13 @@ export type ConnectRunOpen = { ai: true; sessionId: string; href: string; create
  *  세션에 넣고, 멈췄거나 없으면 그 말을 첫 지시로 새로 연다. 넣지 못했으면 서버가 던진다 — 부르는 쪽이 사람에게 이유를 말한다.
  *  text 가 없으면 앱을 정하지 않은 가져오기(job connect).
  */
-export async function openConnectRun(o: { text?: string | null; sessionId?: string | null; fromWelcome?: boolean; retryWith?: 'codex' } = {}): Promise<ConnectRunOpen> {
+export async function openConnectRun(o: { text?: string | null; sessionId?: string | null; fromWelcome?: boolean; retryWith?: 'codex'; clearAsks?: boolean } = {}): Promise<ConnectRunOpen> {
   const body: Record<string, unknown> = o.text ? { text: o.text } : { job: 'connect' };
   if (o.sessionId) body.session_id = o.sessionId;
   if (o.fromWelcome) body.from = 'welcome';
   if (o.retryWith) body.retry_with = o.retryWith;
+  //  (2026-12-17 상민) 새 칸(다른 앱)을 맡긴다 — 도우미에 걸린 앞 일의 물음을 말을 넣기 전에 내려 달라고 한다(서버 me_connect_open clear_asks).
+  if (o.clearAsks) body.clear_asks = true;
   const ai = runPrefs().harness;
   if (ai) body.preferred_ai = ai;
   const pref = sessionDefaults().nodeDefault; if (pref) body.node = pref;
@@ -106,6 +110,7 @@ export async function openConnectRun(o: { text?: string | null; sessionId?: stri
     }
   } catch (_) { /* 비치명 — 화면은 목록이 오면 그린다 */ }
   return { ai: true, sessionId: id, href: String(r.href || `#/s/${encodeURIComponent(id)}`), created: !!r.created, replaced: r.replaced ? String(r.replaced) : null,
+    canceledAsks: Array.isArray(r.canceled_asks) ? r.canceled_asks.map((x: unknown) => String(x)) : [],
     execution: r.created && r.harness && r.node !== undefined
       ? { computer: r.node ? String(r.node.name || r.node.id) : '중앙 컴퓨터', ai: String(r.harness) } : undefined };
 }

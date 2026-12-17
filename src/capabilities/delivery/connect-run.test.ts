@@ -40,6 +40,9 @@
 //   X6 ★ 닫은 뒤 다음 맡기기는 새 세션을 연다(replaced = 닫은 세션) · 도우미 기록은 닫은 세션을 «지난 것» 으로 남겨 «도우미» 표시가 유지된다
 //   X7 ★ 맡길 때마다 «방금 맡김» 을 적는다(넣었을 때 · 새로 열었을 때) — 닫기가 그 직후엔 물러나는 근거 · 맡기기와 닫기가 같은 줄(helperGate)
 //   X8 배선(소스) — 문의 주소 · 실제 닫기는 내 도우미만(closeMyHelper) · 앱 맥락에서는 못 부른다
+//  앞 일의 물음 내리기(2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») — clear_asks
+//   C36 ★ 떠 있는 도우미의 열린 물음을 말을 넣기 전에 내린다 · canceled_asks   C37 clear_asks 가 없거나 참이 아니면 건드리지 않는다 · 내린 것 없으면 필드 없음
+//   C38 ★ 멈춘 도우미가 갈음되면 그 물음도 내린다(새로 연 응답에도)   C39 내리기 실패는 비치명(말은 맡긴다)   C40 배선(소스)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { HttpError } from "../../http-error.js";
@@ -68,13 +71,18 @@ function fake(o: {
   openThrows?: unknown; tenant?: string; memo?: ConnectRunDeps["memo"]; openDelayMs?: number;
   nodes?: PlaceNode[]; nodesThrow?: boolean; openThrowsOn?: Record<string, () => unknown>;
   helper?: { id: string; node: string } | null; helperThrows?: boolean;
+  /** 세션마다 열린 물음 id(clear_asks 가 내린다) · 내리기가 실패한다. */
+  asks?: Record<string, string[]>; asksThrow?: boolean;
 } = {}) {
-  const log = { deliver: [] as Array<{ sid: string; text: string }>, open: [] as Array<{ text: string; harness: string; nodeId: string }>, usable: 0, nodes: 0, helperGet: 0, helperPut: [] as Array<{ id: string; node: string }> };
+  const log = { deliver: [] as Array<{ sid: string; text: string }>, open: [] as Array<{ text: string; harness: string; nodeId: string }>, usable: 0, nodes: 0, helperGet: 0, helperPut: [] as Array<{ id: string; node: string }>,
+    cancel: [] as Array<{ uid: string; sid: string }>, order: [] as string[] };
   const alive = new Set(o.alive ?? []);
+  const openAsks = new Map(Object.entries(o.asks ?? {}).map(([k, v]) => [k, v.slice()]));
   let n = 0;
   const deps: ConnectRunDeps = {
     deliver: async (sid, _uid, text) => {
       log.deliver.push({ sid, text });
+      log.order.push("deliver:" + sid);
       const f = o.fails?.[sid];
       if (f) throw f();
       if (!alive.has(sid)) throw NOT_FOUND();
@@ -98,6 +106,16 @@ function fake(o: {
     },
     launchable: async () => o.launchable ?? ["claude", "codex"],
     memo: o.memo ?? connectRunMemo(),
+    asks: {
+      cancel: async (uid, sid) => {
+        log.cancel.push({ uid, sid });
+        log.order.push("cancel:" + sid);
+        if (o.asksThrow) throw new Error("물음 DB 오류");
+        const ids = openAsks.get(sid) ?? [];
+        openAsks.delete(sid);
+        return ids;
+      },
+    },
     tenant: () => o.tenant ?? "t1",
   };
   return { deps, log };
@@ -762,6 +780,57 @@ await t("X8 배선 — 문의 주소 · 실제 닫기는 내 도우미만 · 앱
   //  화면의 «일하는 중» 은 세션 목록의 행 그대로다(턴 · 질문 · 띄운 작업) — 셸이 준다(main.ts hubDrive).
   const main = readFileSync(new URL("../../../web/v2/main.ts", import.meta.url), "utf8");
   assert.match(main, /busy: \(sid\) => \{[\s\S]{0,400}?return !!\(r\.working \|\| r\.harnessWorking \|\| r\.awaiting \|\| r\.background\);/, "셸이 화면에 «일하는 중» 을 주지 않는다");
+});
+
+//  앞 일의 물음 내리기(2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») — RDS 를 하던 도우미에 조테로를 맡겼더니
+//   «이번에 연결할 RDS 는 어느 것인가요?» 가 조테로 창 아래에 그대로 떴다. 화면이 새 칸을 맡길 때 clear_asks 를 준다.
+await t("C36 ★ clear_asks — 떠 있는 도우미의 열린 물음을 말을 넣기 전에 내리고 canceled_asks 로 돌려준다", async () => {
+  const { deps, log } = fake({ alive: ["box-u1-helper"], asks: { "box-u1-helper": ["ask-rds-1", "ask-rds-2"] } });
+  const r = await openConnectRun(user, { text: "조테로 연결해 줘", session_id: "box-u1-helper", clear_asks: true }, deps);
+  assert.ok(r.ai && !r.created && r.session_id === "box-u1-helper");
+  assert.deepEqual(r.ai ? r.canceled_asks : null, ["ask-rds-1", "ask-rds-2"], "★ 내린 물음을 화면에 알려 주지 않았다");
+  assert.deepEqual(log.cancel, [{ uid: "u1", sid: "box-u1-helper" }], "이 사람 · 그 세션의 물음만 내려야 한다");
+  assert.deepEqual(log.order, ["cancel:box-u1-helper", "deliver:box-u1-helper"], "★ 말을 넣은 뒤에 내렸다 — 새 말을 받은 AI 가 건 물음까지 내릴 수 있다");
+});
+
+await t("C37 clear_asks 가 없거나 참이 아니면(이어서 하기 · AI에게 부탁하기) 물음을 건드리지 않는다 · 내린 것이 없으면 canceled_asks 도 없다", async () => {
+  const a = fake({ alive: ["box-u1-helper"], asks: { "box-u1-helper": ["ask-1"] } });
+  const r = await openConnectRun(user, { text: "이어서 해 줘", session_id: "box-u1-helper" }, a.deps);
+  assert.ok(r.ai && !("canceled_asks" in r));
+  assert.deepEqual(a.log.cancel, [], "★ 같은 일을 잇는 말인데 걸어 둔 물음을 내렸다");
+  const b = fake({ alive: ["box-u1-helper"] });
+  const r2 = await openConnectRun(user, { text: "x", session_id: "box-u1-helper", clear_asks: true }, b.deps);
+  assert.ok(r2.ai && !("canceled_asks" in r2), "내린 것이 없는데 빈 목록을 실었다");
+  assert.equal(b.log.cancel.length, 1);
+  const c = fake({ alive: ["box-u1-helper"], asks: { "box-u1-helper": ["ask-1"] } });
+  await openConnectRun(user, { text: "x", session_id: "box-u1-helper", clear_asks: "yes" }, c.deps);
+  assert.deepEqual(c.log.cancel, [], "참(true)이 아닌 값을 켜짐으로 읽었다");
+});
+
+await t("C38 ★ 멈춘 도우미가 새 세션으로 갈음되면 그 세션의 물음도 내린다(답할 곳이 없다) · 새로 연 응답에도 실린다", async () => {
+  const { deps, log } = fake({ fails: { "box-u1-old": STOPPED }, asks: { "box-u1-old": ["ask-old"] } });
+  const r = await openConnectRun(user, { text: "노션 연결해 줘", session_id: "box-u1-old", clear_asks: true }, deps);
+  assert.ok(r.ai && r.created && r.replaced === "box-u1-old");
+  assert.deepEqual(r.ai ? r.canceled_asks : null, ["ask-old"]);
+  assert.deepEqual(log.order, ["cancel:box-u1-old", "deliver:box-u1-old"]);
+  assert.equal(log.open.length, 1);
+});
+
+await t("C39 물음 내리기가 실패해도 말은 맡긴다(비치명) · 내린 것이 없으니 canceled_asks 없음", async () => {
+  const { deps, log } = fake({ alive: ["box-u1-helper"], asks: { "box-u1-helper": ["ask-1"] }, asksThrow: true });
+  const r = await openConnectRun(user, { text: "x", session_id: "box-u1-helper", clear_asks: true }, deps);
+  assert.ok(r.ai && !r.created && !("canceled_asks" in r));
+  assert.deepEqual(log.deliver.map((x) => x.sid), ["box-u1-helper"], "★ 물음 DB 오류로 연결 자체를 못 맡겼다");
+});
+
+await t("C40 배선 — 실제 내리기는 세션 요청 표면과 같은 길(cancelOpenAsks + 알림) · 문이 clear_asks 를 받는다 · 화면이 새 칸에 clear_asks 를 준다", () => {
+  const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
+  assert.match(run, /cancelOpenAsks\(userId, sessionId\);[\s\S]{0,200}?publishAsk\(userId, \{ kind: "canceled", id, session: sessionId/, "★ 내린 물음을 화면에 알리지 않는다 — 카드가 다음 되묻기(15초)까지 남는다");
+  assert.match(run, /clear_asks: z\.boolean\(\)\.optional\(\)/, "문의 입력에 clear_asks 가 없다");
+  const own = readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url), "utf8");
+  assert.match(own, /if \(o\.clearAsks\) body\.clear_asks = true;/, "화면 → 문 배선이 clear_asks 를 싣지 않는다");
+  const hub = readFileSync(new URL("../../../web/v2/connect-hub.ts", import.meta.url), "utf8");
+  assert.match(hub, /drive!\.start\([^;]*planSay\(it\)\), \{ fromWelcome: firstRun, sessionId: RUN\.sessionId, clearAsks: true \}\)/, "★ 새 칸을 맡길 때 앞 일의 물음을 내려 달라고 하지 않는다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

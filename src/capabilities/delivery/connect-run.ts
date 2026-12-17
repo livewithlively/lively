@@ -17,6 +17,10 @@
 //
 //  실행 컴퓨터를 지정했다면 그대로 따른다. 자동일 때는 로그인된 내 컴퓨터 중 연결을 누른 컴퓨터가 먼저다.
 //  브라우저를 띄울 위치와 AI 를 실행할 위치는 별개다. 이번 차례에 이미 보낸 세션은 명시적으로 재시도할 때만 갈아탄다.
+//
+//  (2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») 도우미는 사람마다 하나라, 화면이 새 칸(다른 앱)을 맡길 때 그 세션에는
+//   앞 일이 걸어 둔 물음(«이번에 연결할 RDS 는 어느 것인가요?»)이 열린 채 남아 있다 — 조테로 창 아래에 그 물음이 그대로 떴다. 화면이 clear_asks 를 주면
+//   **말을 넣기 전에** 그 세션의 열린 물음을 내린다(canceled). 넣은 뒤엔 새 말을 받은 AI 가 새로 건 물음과 가를 수 없어서다.
 
 import { z } from "zod";
 import type { Capability } from "../types.js";
@@ -154,6 +158,8 @@ export type ConnectRunResult =
     node?: { id: string; name: string | null } | null;
     /** «실행 컴퓨터» 설정값의 컴퓨터를 못 써서 규칙으로 돌아왔다 — 화면이 그 사실을 말할 수 있게. */
     node_fell_back?: { id: string; why: "offline" | "gone" | "no-ai" };
+    /** clear_asks 로 내린 앞 일의 물음 id(있으면) — 화면이 그 물음 카드를 곧바로 걷는다(다시 읽기를 기다리지 않는다). */
+    canceled_asks?: string[];
   };
 
 /** 의존(시험 seam) — 실제 구현은 아래 realDeps. */
@@ -175,6 +181,8 @@ export interface ConnectRunDeps {
   };
   /** 최근에 연 가져오기 세션 기억(열쇠 = 워크스페이스 | 사람) — 그 세션이 도는 컴퓨터(nodeOf — '' 중앙)도 함께. */
   memo: { get(key: string): string | null; nodeOf(key: string): string | null; set(key: string, id: string, node?: string): void; drop(key: string): void };
+  /** 그 세션에 걸린 이 사람의 열린 물음을 내린다(clear_asks) — 내린 id. 물음을 보던 화면에도 알린다. */
+  asks: { cancel: (userId: string, sessionId: string) => Promise<string[]> };
   /** 워크스페이스 열쇠 — 게이트웨이 한 프로세스가 여러 워크스페이스를 받는다. */
   tenant: () => string;
 }
@@ -219,7 +227,7 @@ const opening = helperGate;
  */
 export async function openConnectRun(
   user: LivelyUser,
-  input: { text?: unknown; job?: unknown; session_id?: unknown; node?: unknown; local_node?: unknown; preferred_ai?: unknown; retry_with?: unknown } | null | undefined,
+  input: { text?: unknown; job?: unknown; session_id?: unknown; node?: unknown; local_node?: unknown; preferred_ai?: unknown; retry_with?: unknown; clear_asks?: unknown } | null | undefined,
   d: ConnectRunDeps,
 ): Promise<ConnectRunResult> {
   const userId = String(user?.userId ?? "");
@@ -237,6 +245,7 @@ export async function openConnectRun(
   const preferred = typeof input?.preferred_ai === "string" ? input.preferred_ai : "";
   const retry = input?.retry_with === "codex";
   if (input?.retry_with !== undefined && (!retry || !asked)) throw new HttpError(400, "다시 시도할 세션과 AI를 확인해 주세요.");
+  const clear = input?.clear_asks === true;
   const prefRaw = input?.node;
   const pref = typeof prefRaw === "string" ? prefRaw.trim() : "";
   if (prefRaw !== undefined && prefRaw !== null && prefRaw !== "" && (typeof prefRaw !== "string" || (pref !== PLACE_CENTRAL && !SESSION_ID_RE.test(pref)))) {
@@ -285,14 +294,24 @@ export async function openConnectRun(
       remembered = null;
     }
     const tries = retry ? [] : [...new Set([asked, remembered].filter((x): x is string => !!x))];
+    //  (2026-12-17) 내린 앞 일의 물음(clear_asks) — 멈춘 세션의 것도 함께 내린다(새 세션으로 갈음되면 그 물음은 답할 곳이 없다).
+    const dropped: string[] = [];
+    const dropAsks = async (sid: string): Promise<void> => {
+      if (!clear) return;
+      try { dropped.push(...await d.asks.cancel(userId, sid)); }
+      catch (err) { logger.warn({ err, member: userId, session: sid }, "가져오기 — 앞 일의 물음을 내리지 못함(비치명 — 말은 그대로 맡긴다)"); }
+    };
+    const withDropped = (): { canceled_asks?: string[] } => (dropped.length ? { canceled_asks: dropped.slice() } : {});
     for (const sid of tries) {
       try {
+        //  말을 넣기 **전에** 내린다 — 넣은 뒤엔 새 말을 받은 AI 가 새로 건 물음까지 내릴 수 있다(머리말).
+        await dropAsks(sid);
         await d.deliver(sid, userId, text);
         //  기억을 새로 적는다(시각 갱신). 기억한 그 세션이면 자리도 그대로 · 화면이 준 다른 세션이면 «모르는 자리»(NODE_UNKNOWN) — 어느
         //   컴퓨터인지 여기서 모르니, 다음에 화면이 세션을 안 주면 거기 넣지 않고 지금 규칙의 자리에서 새로 연다(엉뚱한 곳에 넣는 것보다 낫다).
         d.memo.set(key, sid, sid === remembered ? (d.memo.nodeOf(key) ?? "") : NODE_UNKNOWN);
         noteHelperSent(key, sid);   // (#5999) 방금 맡겼다 — 닫기가 이 직후엔 물러난다
-        return { ai: true, session_id: sid, href: livSessionHref(sid), created: false };
+        return { ai: true, session_id: sid, href: livSessionHref(sid), created: false, ...withDropped() };
       } catch (e) {
         if (!stoppedOrGone(e)) throw e;
         if (remembered === sid) d.memo.drop(key);
@@ -337,6 +356,7 @@ export async function openConnectRun(
       harness: made!.harness, session: made!.session, initialPrompt: text, ...(replaced ? { replaced } : {}),
       node: nodeId ? { id: nodeId, name: nodeName } : null,
       ...(at.fellBack ? { node_fell_back: at.fellBack } : {}),
+      ...withDropped(),
     };
   });
 }
@@ -455,6 +475,15 @@ const realDeps: ConnectRunDeps = {
     },
   },
   memo,
+  asks: {
+    //  세션 요청 표면(session_ask_status cancel)과 같은 길 — 그 세션의 열린 물음을 내리고, 그 물음을 보던 화면(가져오기 · 세션 곁칸)에 알린다.
+    cancel: async (userId, sessionId) => {
+      const [{ cancelOpenAsks }, { publishAsk }] = await Promise.all([import("../../asks/store.js"), import("../../asks/notify.js")]);
+      const ids = await cancelOpenAsks(userId, sessionId);
+      for (const id of ids) publishAsk(userId, { kind: "canceled", id, session: sessionId, ask_kind: "" });
+      return ids;
+    },
+  },
   tenant: () => String(currentTenant()?.id ?? ""),
 };
 
@@ -463,6 +492,7 @@ export const connectRunCapabilities: Capability[] = [
     "가져오기 화면이 앱 연결을 AI 세션에 맡긴다 — 이번 차례의 세션(session_id)이나 이 사람이 최근에 연 가져오기 세션이 떠 있으면 그 세션에 말을 넣고" +
     "(created:false), 멈췄거나 없으면 그 말을 첫 지시로 새 세션을 연다(created:true · replaced = 갈음한 세션). 리브 좌표는 쓰지 않는다. " +
     "말은 text 로 주거나 job:connect(앱을 정하지 않은 가져오기). 실행 컴퓨터 설정을 따르며 자동이면 로그인된 내 컴퓨터 중 연결을 누른 곳을 우선한다. " +
+    "clear_asks:true 면 말을 넣기 전에 그 세션에 걸린 열린 물음(앞 일의 것)을 내리고 canceled_asks 로 돌려준다. " +
     "로그인한 AI 가 없으면 열지 않고 ai:false. 넣지 못했으면(멈춤 밖의 실패) 던진다.",
     [{ method: "POST", paths: ["/api/ui/me/connect/open"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
@@ -484,6 +514,7 @@ export const connectRunCapabilities: Capability[] = [
       local_node: z.string().optional().describe("가져오기를 누른 컴퓨터의 노드 id — 자동 선택에만 사용"),
       preferred_ai: z.string().optional().describe("내 컴퓨터에서 로그인한 AI 중 우선할 하네스"),
       retry_with: z.literal("codex").optional().describe("클로드를 사용할 수 없을 때 session_id의 도우미 대신 코덱스로 다시 시작"),
+      clear_asks: z.boolean().optional().describe("새 칸(다른 앱)을 맡긴다 — 말을 넣기 전에 그 세션에 걸린 열린 물음(앞 일의 것)을 내린다"),
       node: z.string().optional().describe("«실행 컴퓨터» 설정값 — '' 자동(켜 둔 내 컴퓨터 → 공유 → 중앙) · 'central' 늘 중앙 · 노드 id"),
       from: z.enum(["welcome"]).optional().describe("처음 설정에서 부를 때 — 이 세션이 연결을 마친 뒤 정리 지시(2턴)를 받는다"),
     }),
