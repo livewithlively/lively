@@ -38,24 +38,63 @@ const URL_PROSE_BRACKETS: Readonly<Record<string, string>> = {
   '(': ')', '[': ']', '（': '）', '「': '」', '『': '』', '〈': '〉', '《': '》', '【': '】',
 };
 
-function trimUrlProse(token: string, opener: string): string {
-  // 프로젝트 화면의 숫자 뒤에 붙은 조사나 구분자를 뗀다. 주소에 쉼표 뒤 숫자가 이어지는 경우는 그대로 읽는다.
-  const projectUrl = /^(?:https?:\/\/)?[^/?#]+(?:\/preview\/[^/?#]+)?\/ui\/(?:\?[^#]*)?#\/projects(?:2\/[ptlf])?\/\d+(?=[)」』〉》】）。、\p{Script=Hangul}]|[,·]\p{Script=Hangul})/iu.exec(token);
-  if (projectUrl) return projectUrl[0];
+// 라이블리가 만든 화면 주소만 한국어 조사 규칙을 적용한다. 외부 주소의 경로·쿼리는 그대로 둔다.
+const UI_LINK = /^(?:https?:\/\/)?[^/?#]+(?:\/preview\/[^/?#]+)?\/ui\/(?:index\.html)?(?:\?[^#]*)?#\//i;
+const KOREAN_PARTICLE = /^(?:에서부터|에서|으로|부터|까지|에게|한테|보다|처럼|하고|이랑|이나|[은는이가을를의에로와과도만께랑])(?:는|도|만)?(?=$|[!?。、])/u;
 
-  // 링크 앞에 여는 문장부호가 보일 때만 짝을 찾는다. 주소 안의 한글과 전각 문장부호는 유지한다.
-  const closer = URL_PROSE_BRACKETS[opener];
-  if (closer) {
-    let depth = 0;
-    for (let i = 0; i < token.length; i++) {
-      if (token[i] === opener) depth++;
-      if (token[i] === closer) {
-        if (depth === 0) return token.slice(0, i);
-        depth--;
-      }
-    }
+function trimUiProse(token: string): string {
+  const prefix = UI_LINK.exec(token)?.[0];
+  if (!prefix) return token;
+  const route = token.slice(prefix.length);
+  const project = /^projects(?:2\/[ptlf])?\/\d+/i.exec(route)?.[0];
+  if (project && /^(?:[)」』〉》】）。、\p{Script=Hangul}]|[.,·]\u0000?\p{Script=Hangul})/u.test(route.slice(project.length))) {
+    return prefix + project;
   }
-  return token.replace(/[.,;:!?)\]]+$/, '');
+  if (!project && !/^(?:k\/|f\?)/i.test(route)) return token;
+
+  // 지식 이름·파일 경로·옵션은 인코딩되어 발행된다. 주소 안의 쉼표, 점, 한글을 일괄 삭제하지 않는다.
+  // xterm 의 넓은 글자 둘째 칸은 화면 위치에 포함되므로 조사 비교에만 제거한다.
+  const next = /[,·]\u0000?(?=https?:\/\/)/i.exec(route);
+  const body = next ? route.slice(0, next.index) : route;
+  const hangul = body.search(/\p{Script=Hangul}/u);
+  if (hangul <= 0) return prefix + body;
+  const head = body.slice(0, hangul);
+  const tail = body.slice(hangul).replace(/\u0000/g, '');
+  // '회의.최종.pdf', '2026이.pdf'처럼 경로나 확장자가 이어지면 파일명이다.
+  // 한글이 처음 등장하는 곳만 살펴 한글 이름 중간의 가운뎃점도 보존한다.
+  if (/[\w)\]]$/.test(head) && KOREAN_PARTICLE.test(tail)) return prefix + head;
+  if (/[.,·]\u0000?$/.test(head) && /^\p{Script=Hangul}+[!?。、]*$/u.test(tail)) {
+    return prefix + head.replace(/[.,·]\u0000?$/, '');
+  }
+  return prefix + body;
+}
+
+function trimUrlProse(token: string, opener: string): string {
+  // 문장 속 짝이 있는 괄호는 명확한 경계다. 그 안의 주소에 든 한글·괄호는 보존한다.
+  const closer = URL_PROSE_BRACKETS[opener];
+  let depth = 0, parens = 0, squares = 0;
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i];
+    if (closer && ch === opener) depth++;
+    if (closer && ch === closer) {
+      if (depth === 0) return trimUiProse(token.slice(0, i));
+      depth--;
+    }
+    if (ch === '(') parens++;
+    if (ch === ')') parens--;
+    if (ch === '[') squares++;
+    if (ch === ']') squares--;
+  }
+  // 링크 자체가 괄호로 끝날 수 있다. 여는 괄호보다 많은 닫는 괄호만 뗀다.
+  let end = token.length;
+  while (end) {
+    const ch = token[end - 1];
+    if (ch === ')' && parens < 0) parens++;
+    else if (ch === ']' && squares < 0) squares++;
+    else if (!'.,;:!?'.includes(ch)) break;
+    end--;
+  }
+  return trimUiProse(token.slice(0, end));
 }
 
 // (순수 — 테스트 대상) 한 줄 텍스트에서 col(0-기준 셀 인덱스)이 걸친 URL 을 찾는다. 없으면 null.
