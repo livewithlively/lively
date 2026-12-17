@@ -121,7 +121,7 @@ import { memberExecConfigured } from "./terminal-isolation.js";   // #5925 — �
 import { ownerHomes } from "./harness-io/locate.js";   // #5925 — 남의 세션 복제본은 기록을 내 자리로 복사해 내 이름으로
 import { nodeTranscriptSize, readNodeTranscriptRange } from "./node-chat-transcript.js";   // #5925 — 주인 PC 세션의 기록 받기
 import { inheritSessionTask, sessionTaskOf, sessionTaskIdsFor } from "../v6/session-task.js";   // #4135 — 복제본이 물려받을 태스크
-import { resumePlan, resumedKind, freshInsteadOfPicker, type ResumeCheck } from "./resume-plan.js";
+import { restoreModelPlan, resumePlan, resumedKind, freshInsteadOfPicker, type ResumeCheck } from "./resume-plan.js";
 import { checkResumeTranscript, type ResumeCheckDeps } from "./resume-check.js";   // #6302 — 이어받을 대화가 그 기계에 있나(세 값 판정의 몸통)   // #3870 — 이어받기 인자 결정(순수·엣지 표 시험)
 import { codexStampForRestorable } from "./codex-chat-mode.js";   // #5332 — 판이 없는 codex 행은 되살릴 때의 모드로 읽는다
 import { claudeProjectsDirExact } from "./terminal-transcript.js";   // #3870 — 규약으로 폴더를 정확히 짚을 수 있나
@@ -2260,6 +2260,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  세션호스트 노드는 같은 멤버 홈을 보므로 확답이 나온다 — 없으면 피커가 아니라 **새 대화**다(resumeTranscriptCheck 머리말).
       const nodeCheck: ResumeCheck = mappedNodeId ? await resumeTranscriptCheck(id, st, mappedNodeId, nodeId) : "unknown";
       const nodePlan = freshInsteadOfPicker(resumePlan({ mappedId: mappedNodeId, harness: st.harness || "claude", check: nodeCheck, branch: "node" }), req.body);
+      const modelPlan = restoreModelPlan(st, nodePlan, req.body);
       //  ⚠ 아래 승계(carryConvMapping·내구 맵)도 이 값을 쓴다 — 그게 맞다. «새 대화» 로 열었으면 그 세션은
       //   옛 대화를 **안 돌고 있으므로**, 새 세션 id → 옛 대화 uuid 를 적으면 거짓 매핑이다(#3891 의 adopt 판정이
       //   그걸 보고 «이 대화를 도는 세션» 이라고 답하게 된다). 옛 매핑 자체는 잃지 않는다 —
@@ -2272,7 +2273,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       creationOrigin: st.creation_origin,
         label: st.label || id, rootKey: st.root_key || "shared", subpath: st.subpath || "",
         labelSource: carriedSourceOf(st.label_source),   // #4418 — 새 id 로 뜨는 복원도 원래 이름의 출처를 잇는다
-        harness: st.harness || "claude", flags: st.flags || {}, autoApprove: st.auto_approve,
+        harness: st.harness || "claude", flags: modelPlan.flags, autoApprove: st.auto_approve,
         projectId: projRef.projectId, projectSrc: projRef.projectSrc,
         readOnly: st.read_only, incognito: st.incognito,
         writeVis: st.write_vis ?? undefined, restrictRead: !!st.restrict_read,
@@ -2319,7 +2320,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       if (carried) await carryAsksToRestored(id, session.id);   // #5713 열린 요청도 새 id 로
       const ln = liveNodes().find((n) => n.id === nodeId);
       //  #3870 — «이어받았나» 를 사실대로 싣는다. 새 대화로 열었으면 화면이 «이어받았어요» 라고 말하면 안 된다.
-      await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
+      if (modelPlan.remember) await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
       res.json({ ok: true, resumed: resumedKind(nodePlan),
         session: { ...session, node: { id: nodeId, name: ln?.name || nodeId, online: true, platform: nodePlatform(nodeId) } } });
       return;
@@ -2396,6 +2397,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //   사람이 거기서 빠져나올 수 없다. «모른다» 만 종전대로 피커로 간다(사람이 눈으로 고를 기회를 뺏지 않는다).
     const boxCheck: ResumeCheck = mappedId ? await resumeTranscriptCheck(id, st, mappedId, null) : "unknown";
     const boxPlan = freshInsteadOfPicker(resumePlan({ mappedId, harness: st.harness || "claude", check: boxCheck, branch: "box" }), req.body);
+    const modelPlan = restoreModelPlan(st, boxPlan, req.body);
     if (boxCheck === "absent") logger.warn({ id, convId: mappedId }, "restore: 이어받을 대화가 이 기계에 없다 — 빈 피커 대신 새 대화로 연다(#3870)");
     //  #4694 — **같은 id 로 되살리나**(판정·근거는 restore-same-id.ts 머리말). 옛 판이 없다는 확답(goneVerdict === true)이
     //   있을 때만 — 강제(모름)는 종전대로 새 id 로 가서 옛 id 를 은퇴시킨다(살아 있었을 수 있는 옛 판을 브로커가 걷게).
@@ -2408,7 +2410,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       creationOrigin: st.creation_origin,   // #2162 — 복원은 원래 종류를 되살린다
       label: st.label || id, rootKey: st.root_key || "shared", subpath: st.subpath || "",
       labelSource: carriedSourceOf(st.label_source),   // #4418 — 새 id 로 뜨는 복원도 원래 이름의 출처를 잇는다(같은 id 는 행이 그대로)
-      harness: st.harness || "claude", flags: st.flags || {}, autoApprove: st.auto_approve,
+      harness: st.harness || "claude", flags: modelPlan.flags, autoApprove: st.auto_approve,
       invites: st.invites, projectId: projRef.projectId,   // #2549 — 삭제된 프로젝트면 undefined(위 판정)
       projectSrc: projRef.projectSrc,
       readOnly: st.read_only, incognito: st.incognito,
@@ -2443,7 +2445,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  인스턴스는 지금 상태로 가른다(치움 보존 · active 의 화면 상태 보존 — reviveSessionInstance 머리말).
       await reviveSessionInstance(id, st.owner, { kind: st.kind, appId: st.app_id, projectId: projRef.projectId ?? null, title: st.label || session.label });
       logger.info({ id, resumed: resumedKind(boxPlan) }, "restore: 같은 id 로 되살렸다(#4694)");
-      await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
+      if (modelPlan.remember) await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
     res.json({ ok: true, resumed: resumedKind(boxPlan), session });
       return;
     }
@@ -2490,7 +2492,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     if (carried) await inheritSessionTask(session.id, st.owner).catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore: 태스크 잇기 실패(비치명)"));
     if (carried) await carryAsksToRestored(id, session.id);   // #5713 열린 요청도 새 id 로
     //  #3870 — 위 노드 갈래와 같은 축(그 머리말).
-    await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
+    if (modelPlan.remember) await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });
     res.json({ ok: true, resumed: resumedKind(boxPlan), session });
   })));
 
