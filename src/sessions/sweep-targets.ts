@@ -1,6 +1,8 @@
 // 매니지드 요청 한 번에 정비가 여럿 돌아온다. 대상이 없다는 사실을 한 번에 확인한다.
 // 읽는 범위는 요청의 테넌트(itemsPool의 RLS). 다음 주기에는 반드시 다시 확인한다.
 import { itemsPool } from "../db/client.js";
+import { currentTenant } from "../org/tenant-context.js";
+import { SystemWorkQueue } from "../scheduler/system-work.js";
 import { logger } from "../log.js";
 
 // 실제 작업보다 넓은 조건이어도 된다. 종료 후 자원 회수가 남은 행도 대상이다.
@@ -19,11 +21,22 @@ const targets = new Map([
 
 type Query = (sql: string) => Promise<{ rows: Record<string, unknown>[] }>;
 
+// 대상 조회 자체도 공유 풀에 몰리지 않게 한다. 조건이 다른 두 조회는 합치지 않는다.
+const probes = new SystemWorkQueue(2);
+let probeId = 0;
+const queryTargets: Query = async sql => {
+  let rows: Record<string, unknown>[] = [];
+  await probes.submit(currentTenant()?.id ?? "", String(++probeId), async () => {
+    rows = (await itemsPool.query(sql)).rows;
+  });
+  return { rows };
+};
+
 /** 대상을 확인하는 동안에도 알림·세션 회수 등 무관한 정비는 바로 시작한다. */
 export async function dispatchSweeps<T extends { key: string }>(
   due: readonly T[],
   launch: (job: T) => void,
-  query: Query = (sql) => itemsPool.query(sql),
+  query: Query = queryTargets,
 ): Promise<void> {
   const pending: T[] = [];
   const checks: string[] = [];

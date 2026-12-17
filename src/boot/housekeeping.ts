@@ -34,7 +34,7 @@ import { setupPreviewWsUpgrade } from "../preview/ws-proxy.js";
 import { startTaskScheduler, armTaskDoneHook, armNodeHelloRewatch, armNodeActionDefaults } from "../node/task-scheduler.js";
 import { backfillMarkerSync, backfillSharedGroupWrite } from "../project/project-fs.js";
 import { startScheduler } from "../scheduler/index.js";
-import { forEachTenant } from "../scheduler/tenant-fanout.js";   // #2479 — 주기 정비의 워크스페이스 순회(#2418 기계 재사용)
+import { scheduleSelfHosted } from "../scheduler/system-sweeps.js";   // #2479 — 주기 정비의 워크스페이스 순회(#2418 기계 재사용)
 import { ensureStateDirs, stateRoot } from "../ops/state-dir.js";
 import { roots, sharedRoot } from "../terminal/terminal-sessions.js";
 import { startLogJanitor } from "../ops/log-janitor.js";
@@ -390,8 +390,8 @@ function startBoxWatchStep(): void {
  */
 const perTenant = (job: string, fn: () => Promise<unknown>): Promise<void> =>
   (job === "session-state-backfill" || job === "idle-reap" || job === "awaiting-notify"
-    ? traceSessionSweep(job, () => forEachTenant(job, fn))
-    : forEachTenant(job, fn)
+    ? traceSessionSweep(job, () => scheduleSelfHosted(job, fn))
+    : scheduleSelfHosted(job, fn)
   ).catch((err) => logger.warn({ err, job }, "정비 스윕 실패(비치명 — 다음 tick 재시도)"));
 
 function startBackgroundSweeps(): void {

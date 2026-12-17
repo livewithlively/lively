@@ -13,7 +13,7 @@ async function cronPanel(detail, data) {
   const reload = () => cronPanel(detail, data);
   busy(detail, el('div', { class: 'card' }, skeleton('스케줄 잡을 불러오는 중')));
   let jobs; let actions: any[] = []; let tz = 'Asia/Seoul'; // tz(#778) = cron식을 해석하는 벽시계 기준(조직 시간대)
-  try { const r = await api('/api/ui/cron'); jobs = (r && r.jobs) || []; actions = (r && r.actions) || []; tz = (r && r.timezone) || tz; }
+  try { const r = await api('/api/ui/cron?view=workspace'); jobs = (r && r.jobs) || []; actions = (r && r.actions) || []; tz = (r && r.timezone) || tz; }
   catch (e) { detail.replaceChildren(el('div', { class: 'card' }, errorNote(e, '스케줄 잡을 불러오지 못했습니다'))); return; }
 
   // 자동 생성 잡(#837) — 수집기를 켜면 서버가 싱크 잡을 **자동으로 등록/해제**한다(syncCollectorJob).
@@ -30,7 +30,7 @@ async function cronPanel(detail, data) {
   };
 
   const rows = el('div', { class: 'wikicat-rows' });
-  if (!jobs.length) rows.append(el('div', { class: 'wikicat-empty', text: '아직 스케줄 잡이 없습니다.' }));
+  if (!jobs.length) rows.append(el('div', { class: 'wikicat-empty', text: '이 워크스페이스에서 예약한 작업이 없습니다.' }));
   for (const j of jobs) {
     const autoSys = autoSystemOf(j);
     // fix#75: 주기 표시만 사람 단위로 — 60 배수는 분, 3600 배수는 시간(원값 괄호 병기). 저장·입력 단위(초)는 그대로.
@@ -84,16 +84,11 @@ async function cronPanel(detail, data) {
     rows.append(el('div', { class: 'wikicat-row' }, main, acts));
   }
   const head = el('div', { class: 'wikicat-grouphead' },
-    el('span', { class: 'wikicat-grouptitle', text: '스케줄 잡' }),
+    el('span', { class: 'wikicat-grouptitle', text: '예약 작업' }),
     el('span', { class: 'wikicat-groupcount', text: String(jobs.length) }),
-    el('button', { class: 'btn btn-ghost btn-sm wikicat-add', text: '+ 잡 추가', onclick: () => openCronForm(null, actions, reload, tz) }));
+    el('button', { class: 'btn btn-ghost btn-sm wikicat-add', text: '+ 작업 추가', onclick: () => openCronForm(null, actions, reload, tz) }));
   const card = el('div', { class: 'card' },
-    cardHead('정기 실행 잡', '게이트웨이가 정해진 주기마다 실행하는 잡입니다. 실제 코드 의존(is) 최신화(refresh), 미매핑 코드 유닛 LLM 분류(map_unmapped — 타깃 상시 에이전트에 주입, 팀플랜 과금), 자료 가져오기 싱크 등이 있습니다. 주기는 초 단위 간격 또는 cron식으로 지정합니다. cron식의 시각은 '),
-    // 두 종류가 한 표에 섞여 있다는 사실을 표보다 먼저 말한다(#1618 후속) — 행마다 붙는 링크만으로는
-    //  "왜 어떤 줄에만 있지?"가 되고, 없는 줄이 '누락'인지 '원래 없는 것'인지 구분이 안 된다.
-    el('p', { class: 'admin-hint', style: 'margin:0 0 10px' },
-      el('b', { text: '전용 화면이 있는 잡과 없는 잡이 섞여 있습니다. ' }),
-      el('span', { text: '오른쪽에 화면 이름이 붙은 잡은 그곳이 정본입니다 — 거기서 켜고 끄면 주기·의뢰자 같은 짝이 함께 맞춰집니다(여기서 고칠 수도 있지만 어긋나기 쉽습니다). 이름이 없는 잡은 이 표가 곧 주인입니다.' })),
+    cardHead('워크스페이스 자동화', '이 워크스페이스에서 예약한 작업을 관리합니다. 실행 시각은 ' + tz + ' 기준입니다.'),
     el('div', { class: 'wikicat' }, el('div', { class: 'wikicat-group' }, head, rows)));
   detail.replaceChildren(card);
 }
@@ -108,7 +103,7 @@ async function openCronForm(job, actions, reload, tz) {
   const idInp = el('input', { type: 'text', style: psInputStyle, value: job ? job.id : '', placeholder: 'my-job', ...(isNew ? {} : { disabled: true }) });
   const labelInp = el('input', { type: 'text', style: psInputStyle, value: (job && job.label) || '', placeholder: '잡 이름' });
   const actionSel = el('select', { style: psInputStyle });
-  for (const a of (actions || [])) actionSel.append(el('option', { value: a.key, text: a.label }));
+  for (const a of (actions || []).filter(a => !a.system || a.key === job?.action)) actionSel.append(el('option', { value: a.key, text: a.label }));
   if (job && job.action) actionSel.value = job.action; // 신뢰 가능한 선택(속성 spread 대신 value 할당)
   const intervalInp = el('input', { type: 'number', style: psInputStyle, value: String((job && job.interval_sec) || 1800), min: '60' });
   const cronInp = el('input', { type: 'text', style: psInputStyle, value: (job && job.cron_expr) || '', placeholder: '예: 0 9 * * 1-5 (비우면 위 주기초 사용)' });
@@ -234,7 +229,7 @@ async function openCronForm(job, actions, reload, tz) {
       max_fail_streak: breakerRaw === '' ? 5 : Math.max(0, Math.min(100, Math.round(Number(breakerRaw) || 0))) };
     saveBtn.disabled = true;
     try {
-      const r: any = await api('/api/ui/cron', { method: 'POST', body: JSON.stringify(body) });
+      const r: any = await api('/api/ui/cron', { method: 'POST', body: JSON.stringify({ ...body, view: 'workspace' }) });
       const done = isNew ? '잡을 추가했습니다' : '저장했습니다';
       const note = firstRunNote(r?.first_run_at, tz);   // #5235 지난 날짜를 넣으면 다음 해를 조용히 기다린다 — 저장할 때 보이게 한다
       if (note) toast(`${done}. ${note.text}`, note.warn, 9000); else toast(done);
@@ -249,7 +244,7 @@ async function cronRunNow(id, reload) {
   catch (e) { toast('실패 — ' + e.message, true); }
 }
 async function cronToggle(job, reload) {
-  try { await api('/api/ui/cron', { method: 'POST', body: JSON.stringify({ id: job.id, enabled: !job.enabled }) }); reload(); }
+  try { await api('/api/ui/cron', { method: 'POST', body: JSON.stringify({ view: 'workspace', id: job.id, enabled: !job.enabled }) }); reload(); }
   catch (e) { toast('실패 — ' + e.message, true); }
 }
 // autoSys 가 있으면 이 잡은 [외부 자료 수집]이 만든 것 — 지워도 커넥터를 다시 켜면 되살아나고(ON CONFLICT DO UPDATE),

@@ -16,7 +16,9 @@ import { cronBreakerDecision } from "./cron-breaker.js";
 import { cronMaxConcurrency, pickCronRunnable, rotate } from "./cron-concurrency.js";
 import { sendBoxAlert } from "../ops/alerts.js";
 import { logger } from "../log.js";
-import { withTenant } from "../org/tenant-context.js";
+import { currentTenant, withTenant } from "../org/tenant-context.js";
+import { SystemWorkQueue } from "./system-work.js";
+import { automationOf, executionKey } from "./system-automation.js";
 import { schedulerTargets } from "./tenant-fanout.js";
 
 /** 구 DB(컬럼 부재)에서 쓸 기본 임계 — 스키마 마이그레이션 전에도 보호가 걸리게. */
@@ -52,6 +54,7 @@ async function tripBreaker(job: CronJob, streak: number): Promise<void> {
 }
 
 const TICK_MS = 30_000;             // 폴 주기(잡 due 판정 해상도). interval 잡 최소 60s 앱 강제. cron 은 분당 2틱이라 매치분 안 놓침.
+const scheduledSystem = new SystemWorkQueue(2); // 오래 걸리는 증류·분류가 알림과 정비를 막지 않게 별도 제한
 const running = new Set<string>();  // 잡당 인메모리 락 — 느린 잡이 다음 틱과 중첩되지 않게.
 
 const DEFER_LOG_EVERY_MS = 5 * 60_000;
@@ -89,8 +92,9 @@ function computeNextRun(job: CronJob, tz: string, startedAt: Date): string | nul
 
 // 한 잡 실행 + org_cron 상태 갱신(틱·즉시실행 공용). 잡당 인메모리 락으로 중첩 방지(이미 실행 중이면 skip).
 async function executeAndRecord(job: CronJob): Promise<{ status: string; summary: unknown }> {
-  if (running.has(job.id)) return { status: "skipped", summary: { detail: "already running" } };
-  running.add(job.id);
+  const lock = executionKey(currentTenant()?.id, job);
+  if (running.has(lock)) return { status: "skipped", summary: { detail: "already running" } };
+  running.add(lock);
   try {
     const started = new Date();
     const startedIso = started.toISOString();
@@ -126,7 +130,7 @@ async function executeAndRecord(job: CronJob): Promise<{ status: string; summary
     logger.info({ job: job.id, action: job.action, status: res.status, streak: brk.nextStreak }, "cron job done");
     if (brk.disable && !job.run_once) await tripBreaker(job, brk.nextStreak);
     return res;
-  } finally { running.delete(job.id); }
+  } finally { running.delete(lock); }
 }
 
 // 잡이 지금 due 인가 — cron_expr(절대) 또는 interval_sec(상대). tz(#778) = cron 벽시계 기준 = 조직 시간대.
@@ -177,10 +181,24 @@ async function tick(): Promise<void> {
 
   const tz = await orgTimezone(); // 틱당 1회(캐시) — cron_expr 벽시계 기준.
   const now = Date.now();
-  const due = jobs.filter((job) => !running.has(job.id) && isDue(job, now, tz));
+  const tenant = currentTenant()?.id;
+  const due = jobs.filter((job) => !running.has(executionKey(tenant, job)) && isDue(job, now, tz));
   const cap = cronMaxConcurrency();
   const { run, deferred } = pickCronRunnable(due, running.size, cap);
-  for (const job of run) void executeAndRecord(job); // fire-and-forget — 락이 중첩을 막는다.
+  for (const job of run) {
+    if (automationOf(job).kind === "workspace") {
+      void executeAndRecord(job);
+      continue;
+    }
+    // 한 서버의 모든 시스템 일정을 합쳐 제한한다. 대기 중 저장·중지·즉시 실행될 수 있어
+    // 슬롯을 얻은 뒤 현재 설정으로 다시 판정한다. 대기 자체는 사용자 예약 한도를 차지하지 않는다.
+    void scheduledSystem.submit(tenant ?? "", job.id, async () => {
+      const [fresh]: CronJob[] = await q(itemsPool, "SELECT * FROM org_cron WHERE id=$1 AND enabled=true", [job.id]);
+      if (!fresh || automationOf(fresh).kind !== "system" || !isDue(fresh, Date.now(), tz)) return;
+      if (cap && running.size >= cap) return;
+      await executeAndRecord(fresh);
+    }).catch(err => logger.warn({ err, job: job.id }, "시스템 자동화 실행 실패"));
+  }
   if (deferred.length) {
     capStats.deferralsTotal += deferred.length;
     capStats.lastDeferredAt = new Date(now).toISOString();

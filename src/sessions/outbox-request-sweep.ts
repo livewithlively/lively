@@ -5,6 +5,8 @@ import type { RequestHandler } from "express";
 import { requestScopedTenancy } from "../boot/housekeeping.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { logger } from "../log.js";
+import { checkIndexWork, needsIndexCheck } from "../scheduler/index-work.js";
+import { runSystemWork } from "../scheduler/system-work.js";
 import { dispatchSweeps } from "./sweep-targets.js";
 
 /** 아웃박스 정비 주기. 종전 하우스키핑 스윕과 **같은 자**(5분)를 쓴다 — 대체지 새 정책이 아니다. */
@@ -276,9 +278,10 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
 //   좀비를 만드는 사건이므로, 재기동 직후 첫 요청이 곧바로 쓸어야 한다.
 //  키는 `<정비>:<테넌트>` — 정비끼리도, 테넌트끼리도 서로의 시계를 건드리지 않는다.
 const lastSweep = new Map<string, number>();
+const nextCheck = new Map<string, number>();
 
 /** 테스트용 — 디바운스 상태를 비운다. */
-export function resetSweepDebounce(): void { lastSweep.clear(); }
+export function resetSweepDebounce(): void { lastSweep.clear(); nextCheck.clear(); }
 
 /** 관측용(읽기 전용) — 지금까지 슬롯을 가져간 `<정비>:<테넌트>` 들. "아무도 안 쓸렸다"를 볼 수 있어야
  *  '컨텍스트 없으면 무동작'을 실제로 검증할 수 있다(대상 하나만 보면 늘 참이라 아무것도 못 잡는다). */
@@ -341,22 +344,30 @@ function maybeSweep(env: NodeJS.ProcessEnv, housekeepingTick: boolean): void {
   const t = currentTenant();
   if (!t) return; // 컨텍스트 없음(테넌트 무관 경로) — 쓸 대상이 특정되지 않는다.
   const now = Date.now();
+  // 다음 주기까지는 전체 정비표와 환경변수를 다시 읽지 않는다. 관리 틱은 세 단계를
+  // 건너뛰므로 일반 요청의 다음 확인 시각을 뒤로 밀지 않는다.
+  if (now < (nextCheck.get(t.id) ?? 0)) return;
+  let next = Infinity;
   const due: SweepJob[] = [];
   for (const job of SWEEP_JOBS) {
     if (housekeepingTick && handledByTick.has(job.key)) continue;
-    if (shouldSweep(job.key, String(t.id), now, jobIntervalMs(job, env), job.scope ?? "tenant")) due.push(job);
+    const interval = jobIntervalMs(job, env);
+    if (needsIndexCheck(job.key, now) && shouldSweep(job.key, String(t.id), now, interval, job.scope ?? "tenant")) due.push(job);
+    const last = sweptAt(job.key, t.id, job.scope);
+    next = Math.min(next, last === undefined || last + interval <= now ? now + interval : last + interval);
   }
+  if (!housekeepingTick && Number.isFinite(next)) nextCheck.set(t.id, next);
   if (!due.length) return;
   void dispatchSweeps(due, (job) => {
     //  컨텍스트 **안**에서 부른다 — 여기서 등록한 then 체인은 AsyncLocalStorage 저장소를 그대로
     //  물려받는다(enqueue→deliverLoop 가 이미 같은 원리로 돈다).
-    void Promise.resolve().then(() => job.run())
+    void runSystemWork(job.scope === "global" ? "*" : t.id, job.key, () => checkIndexWork(job.key, job.run)
       //  ⚠ **정비가 돌려준 것을 함께 찍는다.** "돌았다"만 찍으면 «돌았는데 아무것도 안 했다» 와
       //   «돌았지만 볼 게 없었다» 가 로그에서 같아 보인다 — 그 구별이 없어서 이 스윕이 죽어 있던 걸
       //   이틀 몰랐다. 결과가 객체면 그대로 펼쳐 찍고, void 면(예: resumeOutbox) 그냥 돌았다고만 찍는다.
       .then((r) => logger.info(
         { tenant: t.slug, job: job.key, scope: job.scope ?? "tenant", ...(r && typeof r === "object" ? r : {}) },
-        "정비: 요청에 얹은 테넌트 스윕"))
+        "정비: 요청에 얹은 테넌트 스윕")))
       .catch((err) => logger.warn({ err, tenant: t.slug, job: job.key },
         "정비: 테넌트 스윕 실패(비치명 — 다음 요청이 다시 시도)"));
   }).catch((err) => logger.warn({ err, tenant: t.slug }, "정비: 스윕 시작 실패"));

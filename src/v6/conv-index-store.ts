@@ -1,3 +1,4 @@
+import { markIndexChanged } from "../scheduler/index-work.js";
 // 세션 대화 색인·검색 저장 경로(#4517, 원준 2026-09-30) — 중앙 세션 기록(session_log_chunk)에서 사람 말·AI 말만 뽑아
 //  session_msg 에 담고, ⌘K 가 그 표를 찾는다. 규칙(무엇을 뽑나·어떻게 순위를 매기나)은 conv-search.ts(순수)에 있다.
 //
@@ -212,6 +213,7 @@ async function indexConvSessionNow(nodeId: string, sessionId: string, opts: Inde
       next = lineEnd;                                            // 상한보다 길면(거대한 도구 결과) 글 없이 건너뛴다
     }
     if (!(await commitWindow(nodeId, sessionId, at, next, msgs, nextState))) return { read, done: false };
+    markIndexChanged("session-card");
     read += next - at;
     at = next;
     state = nextState;
@@ -281,6 +283,8 @@ const DEBOUNCE_MAX_WAIT_MS = 10_000;
 const UPLOAD_INDEX_BYTES = 16 * 1024 * 1024;
 const scheduled = new Map<string, { timer: ReturnType<typeof setTimeout>; first: number }>();
 export function scheduleConvIndex(nodeId: string, sessionId: string): void {
+  markIndexChanged("conv-index");
+  markIndexChanged("session-card");
   const t = currentTenant();
   const key = `${t?.id ?? "-"}\u0001${nodeId}\u0001${sessionId}`;
   const prev = scheduled.get(key);

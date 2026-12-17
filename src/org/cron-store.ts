@@ -42,7 +42,7 @@ export interface CronJobUpdate {
 }
 
 // 전체 목록 — 관리탭 표시 순서(sort, id). 정의 전체를 그대로 싣는다(액션·주기·마지막 실행 상태).
-export async function listCronJobs(): Promise<CronJobRow[]> {
+export async function listCronJobs(): Promise<Array<CronJobRow & { id: string; action: string }>> {
   return (await itemsPool.query(`SELECT * FROM org_cron ORDER BY sort, id`)).rows;
 }
 
