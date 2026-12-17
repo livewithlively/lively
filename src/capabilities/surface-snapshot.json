@@ -1644,7 +1644,7 @@
   "rest": [
    "POST /api/ui/me/connect/step"
   ],
-  "input_hash": "0fd089535a83f546"
+  "input_hash": "59c9a9bbdcd0254a"
  },
  {
   "name": "me_connect_turn",

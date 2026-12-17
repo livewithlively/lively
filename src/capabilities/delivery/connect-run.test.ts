@@ -46,7 +46,7 @@ import { HttpError } from "../../http-error.js";
 import {
   CONNECT_HELPER_KEEP, CONNECT_RUN_LABEL, NODE_UNKNOWN, chooseConnectPlace, closeConnectRun, connectRunMemo, nextHelperRef, nodeHarnessFor, openConnectRun,
   stoppedOrGone, welcomeRebindOf, type ConnectRunDeps, type PlaceNode,
-  connectTurn, endConnectStep, stepEndNext, type ConnectStepDeps,
+  connectTurn, endConnectStep, stepEndNext, asksSince, ASK_SINCE_SLACK_MS, type ConnectStepDeps,
 } from "./connect-run.js";
 import { noteStepSent, resetConnectSteps, stepKey, stepStateOf } from "../../sessions/connect-step.js";
 import { CONNECT_HELPER_MARK, helperIdsOf, helperLogKeys, markHelperRows } from "../../sessions/connect-helper.js";
@@ -782,10 +782,10 @@ await t("X8 배선 — 문의 주소 · 실제 닫기는 내 도우미만 · 앱
 //   U6 남의 세션 → 칸 없음 / session_id 꼴 아님 · 비었음 → 400
 //   O1 ★ 차례 칸을 떠 있는 세션에 넣으면 그 세션에 지금 칸 · O2 새로 연 세션에 지금 칸 · O3 차례 없는 맡김(step 없음) → 칸 없음
 function stepFake(o: { asks?: number; asksThrow?: boolean; handoff?: boolean; foreign?: boolean; tenant?: string } = {}) {
-  const log = { asks: 0 };
+  const log = { asks: 0, since: [] as number[] };
   const deps: ConnectStepDeps = {
     tenant: () => o.tenant ?? "t1",
-    openAsks: async () => { log.asks++; if (o.asksThrow) throw new Error("물음 DB 오류"); return o.asks ?? 0; },
+    openAsks: async (_m, _s, since) => { log.asks++; log.since.push(since); if (o.asksThrow) throw new Error("물음 DB 오류"); return o.asks ?? 0; },
     handoffWait: () => !!o.handoff,
     foreign: async () => (o.foreign ? { note: "안쪽 실행 — 적용하지 않았습니다" } : null),
   };
@@ -794,7 +794,7 @@ function stepFake(o: { asks?: number; asksThrow?: boolean; handoff?: boolean; fo
 const ctxOf = (session: string) => ({ session }) as never;
 const SID = "box-u1-step";
 
-await t("E1 인증 없음 401 · outcome 잘못 400 · 세션 없음 400 — 적지 않는다", async () => {
+await t("E1 인증 없음 401 · outcome 잘못 400 · 세션 없음 400 · ★ 앱 이름 없음 400 — 적지 않는다", async () => {
   resetConnectSteps();
   noteStepSent(stepKey("t1", "u1", SID), { label: "PostgreSQL", left: ["MySQL"] });
   const { deps } = stepFake();
@@ -802,6 +802,8 @@ await t("E1 인증 없음 401 · outcome 잘못 400 · 세션 없음 400 — 적
   assert.equal(await status(endConnectStep(user, { outcome: "stop" }, ctxOf(SID), deps)), 400);
   assert.equal(await status(endConnectStep(user, { outcome: "skipped" }, undefined, deps)), 400);
   assert.equal(await status(endConnectStep(user, { outcome: "skipped", session_id: "bad id!" }, undefined, deps)), 400);
+  assert.equal(await status(endConnectStep(user, { outcome: "skipped" }, ctxOf(SID), deps)), 400, "★ 앱 이름 없는 끝을 받았다 — 어느 칸의 끝인지 모른다(늦게 오면 다음 칸에 붙는다)");
+  assert.equal(await status(endConnectStep(user, { app: "  ", outcome: "skipped" }, ctxOf(SID), deps)), 400);
   assert.equal(stepStateOf(stepKey("t1", "u1", SID)).ended, null, "거절한 요청이 끝을 적었다");
 });
 
@@ -812,21 +814,29 @@ await t("E2 ★ 지금 칸이 아닌 앱의 끝 → 409 · 지금 칸 이름 · 
   let msg = "";
   try { await endConnectStep(user, { app: "PostgreSQL", outcome: "skipped" }, ctxOf(SID), deps); } catch (e) { assert.ok(e instanceof HttpError); assert.equal(e.status, 409); msg = e.message; }
   assert.match(msg, /«MySQL»/, "지금 칸을 알려 주지 않았다");
+  assert.match(msg, /app:"MySQL"/, "정확한 이름으로 다시 부르는 길을 알려 주지 않았다");
   assert.equal(stepStateOf(stepKey("t1", "u1", SID)).ended, null, "★ 지난 칸의 건너뜀이 지금 칸(MySQL)에 붙었다 — 창이 MySQL 까지 건너뛴다");
+  //  (격리 리뷰) 창의 칸 닫기가 다음 칸을 맡기는 말보다 늦게 닿았다 — 앞 칸 이름이 다음 칸 이름에 품겨 있어도 붙지 않는다.
+  resetConnectSteps();
+  noteStepSent(stepKey("t1", "u1", SID), { label: "Cloud SQL for PostgreSQL", left: [] });
+  assert.equal(await status(endConnectStep(user, { app: "PostgreSQL", outcome: "skipped" }, undefined, { ...deps }).catch((e) => { throw e; })), 400, "세션 없이(웹) 세션 id 도 없으면 400");
+  assert.equal(await status(endConnectStep(user, { app: "PostgreSQL", outcome: "skipped", session_id: SID }, undefined, deps)), 409, "★ 품는 이름의 다음 칸에 앞 칸의 끝이 붙었다");
+  assert.equal(stepStateOf(stepKey("t1", "u1", SID)).ended, null);
 });
 
-await t("E3 app 생략 → 지금 칸의 끝 · 남은 칸 · 다음 할 일 / 부분 이름(postgres)도 같은 앱", async () => {
+await t("E3 지금 칸의 끝 · 남은 칸 · 다음 할 일 / 대소문자만 다른 이름은 같은 앱 · 줄인 이름(postgres)은 409", async () => {
   resetConnectSteps();
   noteStepSent(stepKey("t1", "u1", SID), { label: "PostgreSQL", left: ["MySQL", "Google Cloud SQL"] });
   const { deps } = stepFake();
-  const r = await endConnectStep(user, { outcome: "skipped", why: "회사 안에서만 접속을 받는다" }, ctxOf(SID), deps);
+  const r = await endConnectStep(user, { app: "PostgreSQL", outcome: "skipped", why: "회사 안에서만 접속을 받는다" }, ctxOf(SID), deps);
   assert.deepEqual({ app: r.app, left: r.left, outcome: r.outcome }, { app: "PostgreSQL", left: ["MySQL", "Google Cloud SQL"], outcome: "skipped" });
   assert.match(r.next, /«MySQL»를 곧 맡깁니다/, "다음 앱을 알려 주지 않았다");
   assert.deepEqual(stepStateOf(stepKey("t1", "u1", SID)).ended && { o: stepStateOf(stepKey("t1", "u1", SID)).ended!.outcome, why: stepStateOf(stepKey("t1", "u1", SID)).ended!.why },
     { o: "skipped", why: "회사 안에서만 접속을 받는다" });
   resetConnectSteps();
   noteStepSent(stepKey("t1", "u1", SID), { label: "PostgreSQL", left: [] });
-  const d = await endConnectStep(user, { app: "postgres", outcome: "done" }, ctxOf(SID), deps);
+  assert.equal(await status(endConnectStep(user, { app: "postgres", outcome: "done" }, ctxOf(SID), deps)), 409, "줄인 이름을 받았다(정확한 이름으로 다시 부르게 한다)");
+  const d = await endConnectStep(user, { app: "postgresql", outcome: "done" }, ctxOf(SID), deps);
   assert.equal(d.app, "PostgreSQL");
   assert.equal(stepStateOf(stepKey("t1", "u1", SID)).ended?.outcome, "done");
   assert.match(stepEndNext({ label: "슬랙", left: [] }, "skipped"), /«슬랙»을 «건너뜀» 으로 두고 차례를 마칩니다/);
@@ -843,7 +853,7 @@ await t("E4 안쪽 실행(다른 AI) → 적지 않는다 · ignored", async () 
 
 await t("E5 칸 없는 세션 → 적되 «창은 따로 넘기지 않는다»", async () => {
   resetConnectSteps();
-  const r = await endConnectStep(user, { outcome: "skipped" }, ctxOf(SID), stepFake().deps);
+  const r = await endConnectStep(user, { app: "노션", outcome: "skipped" }, ctxOf(SID), stepFake().deps);
   assert.deepEqual({ app: r.app, left: r.left }, { app: null, left: [] });
   assert.match(r.next, /창은 따로 넘기지 않습니다/);
 });
@@ -866,6 +876,7 @@ await t("U2 ★ 칸 열림 · 물음 0 · 넘김 없음 → hold true + reason",
   assert.match(r.reason ?? "", /«PostgreSQL — 확인이 필요해요»/);
   assert.match(r.reason ?? "", /남은 앱\(MySQL\)/);
   assert.equal(log.asks, 1);
+  assert.equal(log.since[0], stepStateOf(stepKey("t1", "u1", SID)).step!.at - ASK_SINCE_SLACK_MS, "★ 앞 칸에서 걸어 둔 카드까지 이 칸의 물음으로 센다");
 });
 
 await t("U3 요청 카드가 열려 있다 · 넘김 대기 → hold false", async () => {
@@ -887,7 +898,7 @@ await t("U4 ★ 물음을 못 읽음 → hold false · unknown", async () => {
 await t("U5 끝 뒤 → ended · hold false · 물음을 묻지 않는다", async () => {
   resetConnectSteps();
   noteStepSent(stepKey("t1", "u1", SID), { label: "PostgreSQL", left: ["MySQL"] });
-  await endConnectStep(user, { outcome: "skipped", why: "막힘" }, ctxOf(SID), stepFake().deps);
+  await endConnectStep(user, { app: "PostgreSQL", outcome: "skipped", why: "막힘" }, ctxOf(SID), stepFake().deps);
   const { deps, log } = stepFake();
   const r = await connectTurn(user, { session_id: SID }, deps);
   assert.deepEqual({ hold: r.hold, why: r.why, outcome: r.ended?.outcome, label: r.ended?.label, why2: r.ended?.why },
@@ -925,6 +936,37 @@ await t("O2 새로 연 세션에 지금 칸", async () => {
   const r = await openConnectRun(user, { text: "x", step: { label: "MySQL", left: [] } }, deps);
   assert.ok(r.ai && r.created);
   assert.equal(stepStateOf(stepKey("t1", "u1", r.session_id)).step?.label, "MySQL", "★ 새로 연 세션에 칸을 적지 않았다");
+});
+
+//  (격리 리뷰 2026-12-17) 지난 칸이 남아 그 뒤의 턴을 붙들지 않는다 — 도우미 닫기 · 차례 없는 맡김에서 칸을 걷는다 · 앞 칸의 카드는 세지 않는다.
+await t("X9 ★ 도우미를 닫으면(닫음 · 이미 멈춤) 그 세션의 칸을 걷는다 · 닫지 못했으면 둔다", async () => {
+  for (const [ans, kept] of [[{ closed: true, id: SID }, false], [{ closed: false, id: SID, why: "gone" }, false], [{ closed: false, id: SID, why: "working" }, true]] as const) {
+    resetConnectSteps();
+    noteStepSent(stepKey("t1", "u1", SID), { label: "PostgreSQL", left: ["MySQL"] });
+    await closeConnectRun(user, { session_id: SID }, { close: async () => ans as unknown as MyHelperClose, tenant: () => "t1" });
+    assert.equal(!!stepStateOf(stepKey("t1", "u1", SID)).step, kept, `★ 닫기 답 ${JSON.stringify(ans)} 뒤 칸이 ${kept ? "사라졌다" : "남았다 — 같은 세션의 다음 턴을 지난 칸으로 붙든다"}`);
+  }
+});
+await t("O4 ★ 차례 없는 말을 맡기면(말 걸기 · [ChatGPT 로 연결]) 그 세션의 남은 칸을 걷는다", async () => {
+  resetConnectSteps();
+  noteStepSent(stepKey("t1", "u1", "box-u1-live"), { label: "PostgreSQL", left: ["MySQL"] });
+  const { deps } = fake({ alive: ["box-u1-live"] });
+  await openConnectRun(user, { text: "라이블리 liv-connect 스킬로 외부 앱 연결 도와줘.", session_id: "box-u1-live" }, deps);
+  assert.equal(stepStateOf(stepKey("t1", "u1", "box-u1-live")).step, null, "★ 차례 없는 말이 들어갔는데 지난 칸이 남았다 — 그 턴을 지난 칸으로 붙든다");
+  const t2 = await connectTurn(user, { session_id: "box-u1-live" }, stepFake().deps);
+  assert.equal(t2.hold, false);
+});
+await t("A1 ★ 앞 칸에서 건 카드는 세지 않는다 — 맡긴 때 · 여유(5초) 경계 · 시각을 못 읽은 줄은 센다", () => {
+  const since = Date.parse("2026-12-17T10:00:00.000Z");
+  const rows = [
+    { created_at: "2026-12-17T09:50:00.000Z" },   // 앞 칸의 카드 — 안 센다
+    { created_at: new Date(since).toISOString() },   // 경계 — 센다
+    { created_at: new Date(since - 1).toISOString() },   // 경계 1ms 앞 — 안 센다
+    { created_at: "2026-12-17T10:00:03.000Z" },   // 이 칸의 카드 — 센다
+    { created_at: "모름" },                          // 시각을 못 읽음 — 센다(모르면 붙들지 않는다)
+  ];
+  assert.equal(asksSince(rows, since), 3);
+  assert.equal(asksSince([], since), 0);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

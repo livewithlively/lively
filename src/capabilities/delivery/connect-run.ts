@@ -30,7 +30,7 @@ import { CONNECT_HELPER_LABEL } from "../../sessions/connect-helper.js";   // #5
 import { closeMyHelper, helperGate, noteHelperSent, type MyHelperClose } from "../../sessions/connect-helper-close.js";   // #5999 — 연결이 끝나면 닫는다
 //  (상민 2026-12-17) 창이 맡긴 칸 · 도우미가 알린 칸의 끝 · 턴 끝 판정 — 머리말은 sessions/connect-step.ts
 import {
-  cleanStep, connectHoldReason, connectTurnVerdict, noteStepEnded, noteStepSent, sameStepApp, stepKey, stepStateOf, STEP_WHY_MAX,
+  cleanStep, connectHoldReason, connectTurnVerdict, dropStep, noteStepEnded, noteStepSent, sameStepApp, stepKey, stepStateOf, STEP_WHY_MAX,
   type StepOutcome,
 } from "../../sessions/connect-step.js";
 import { handoffWaiting } from "../../sessions/handoff-wait.js";
@@ -253,7 +253,11 @@ export async function openConnectRun(
   //   차례 없는 연결(말 걸기 · [ChatGPT 로 연결])은 주지 않는다 — 그 세션의 턴은 붙들지 않는다.
   const step = cleanStep(input?.step);
   const key = `${d.tenant()}|${userId}`;
-  const sentStep = (sid: string): void => { if (step) noteStepSent(stepKey(d.tenant(), userId, sid), step); };
+  //   차례 없는 말이 들어간 세션은 그 칸에서 벗어났다 — 남은 칸을 걷는다(격리 리뷰 2026-12-17: 걷지 않으면 그 말을 하는 턴의 끝을 훅이 지난 칸으로 붙든다).
+  const sentStep = (sid: string): void => {
+    const k = stepKey(d.tenant(), userId, sid);
+    if (step) noteStepSent(k, step); else dropStep(k);
+  };
   return await opening.run(key, async () => {
     //  자리는 한 번만 정한다(노드 목록 한 번) — 기억한 세션을 가를 때 · 새로 열 때 같은 답을 쓴다.
     let placeP: Promise<ConnectPlace> | null = null;
@@ -411,6 +415,8 @@ export async function closeConnectRun(
   }
   const r = await d.close(userId, asked || null, `${d.tenant()}|${userId}`);
   if (r.why === "not-helper") throw new HttpError(403, "연결 도우미 세션이 아닙니다 — 이 문은 내 연결 도우미만 닫습니다");
+  //  (상민 2026-12-17) 닫힌 도우미의 «지금 칸» 은 걷는다 — 같은 세션이 다시 쓰여도(이어 하기) 지난 칸으로 턴을 붙들지 않게(격리 리뷰).
+  if ((r.closed || r.why === "gone") && r.id) dropStep(stepKey(d.tenant(), userId, r.id));
   if (r.closed) return { closed: true, session_id: r.id };
   if (r.why === "gone") return { closed: true, session_id: r.id, already: true };
   const why = String(r.why ?? "failed");
@@ -419,11 +425,20 @@ export async function closeConnectRun(
 
 // ── (상민 2026-12-17) 연결 한 칸의 끝 · 턴 끝 판정 — 머리말은 sessions/connect-step.ts ──────────────────────────────
 
+/** 지금 칸을 맡긴 때보다 이만큼 앞에 건 물음도 이 칸의 물음으로 친다 — DB 시각과 게이트웨이 시각의 어긋남 · 맡김이 적히는 사이의 틈. */
+export const ASK_SINCE_SLACK_MS = 5_000;
+/**
+ * (순수) sinceMs 뒤에 건 열린 물음만 센다 — 앞 칸에서 걸어 두고 답을 못 받은 카드가 이 칸의 턴을 «물음이 걸려 있다» 로 풀어 주지 않게(격리 리뷰).
+ *  시각을 못 읽은 줄은 센다(모르면 붙들지 않는 쪽으로 틀린다).
+ */
+export function asksSince(rows: ReadonlyArray<{ created_at: string }>, sinceMs: number): number {
+  return rows.filter((a) => { const t = Date.parse(a.created_at); return !Number.isFinite(t) || t >= sinceMs; }).length;
+}
 /** 칸의 끝 · 턴 판정의 의존(시험 seam) — 실제 구현은 아래 stepDeps. */
 export interface ConnectStepDeps {
   tenant: () => string;
-  /** 이 세션이 건 열린 물음(session_ask_*) 수 — 못 읽으면 던진다(부르는 쪽이 «모름» 으로 접는다). */
-  openAsks: (member: string, sessionId: string) => Promise<number>;
+  /** 이 세션이 sinceMs 뒤에 건 열린 물음(session_ask_*) 수 — 앞 칸에서 걸어 두고 답을 못 받은 카드는 세지 않는다. 못 읽으면 던진다(부르는 쪽이 «모름» 으로 접는다). */
+  openAsks: (member: string, sessionId: string, sinceMs: number) => Promise<number>;
   /** 이 세션이 로그인 넘김을 기다리는 중인가(handoff-wait.ts). */
   handoffWait: (sessionId: string) => boolean;
   /** 세션 안에서 띄운 다른 AI 의 호출인가(#6123 nested-caller) — 그 호출은 바깥 세션의 칸을 끝내지 않는다. */
@@ -479,13 +494,15 @@ export async function endConnectStep(
   if (!sid) throw new HttpError(400, "세션을 특정할 수 없습니다 — 가져오기 창이 맡긴 연결 도우미 세션 안에서 부르세요");
   const foreign = d.foreign ? await d.foreign(sid, ctx) : null;
   if (foreign) return { ok: true, outcome, app: null, left: [], next: foreign.note, ignored: true };
+  const app = typeof input?.app === "string" ? input.app.trim() : "";
+  //  앱 이름은 꼭 받는다 — 이름 없는 끝은 «어느 칸의 끝» 인지 가를 수 없다. 사람이 먼저 넘겨 창이 다음 칸을 맡긴 뒤에 늦게 온 끝이 다음 칸에 붙는다(격리 리뷰).
+  if (!app) throw new HttpError(400, "app 이 필요합니다 — 끝내는 앱의 이름을 가져오기 창의 지시에 적힌 그대로 주세요");
   const key = stepKey(d.tenant(), userId, sid);
   const { step } = stepStateOf(key);
-  const app = typeof input?.app === "string" ? input.app.trim() : "";
   //  지금 칸이 아닌 앱의 끝 — 사람이 그 칸을 이미 넘겨 창이 다음 칸을 맡긴 뒤다. 그 끝을 지금 칸에 적으면 창이 다음 칸까지 건너뛴다.
-  if (step && app && !sameStepApp(app, step.label)) {
-    throw new HttpError(409, `지금 가져오기 창의 차례는 «${step.label}» 입니다 — «${app}» 은(는) 지금 차례가 아닙니다(사람이 이미 넘겼을 수 있습니다). `
-      + `그 앱의 끝은 알리지 말고 «${step.label}» 지시를 이어서 하세요.`);
+  if (step && !sameStepApp(app, step.label)) {
+    throw new HttpError(409, `지금 가져오기 창의 차례는 «${step.label}» 입니다 — «${app}» 은(는) 그 이름과 다릅니다. `
+      + `${step.label} 을(를) 끝내는 것이면 app:"${step.label}" 로 다시 부르세요. 다른 앱(사람이 이미 넘긴 칸)의 끝이면 알리지 말고 «${step.label}» 지시를 이어서 하세요.`);
   }
   noteStepEnded(key, { outcome, why: typeof input?.why === "string" ? input.why.slice(0, STEP_WHY_MAX) : "" });
   return { ok: true, outcome, app: step?.label ?? null, left: step?.left ?? [], next: stepEndNext(step, outcome) };
@@ -521,7 +538,7 @@ export async function connectTurn(user: LivelyUser, input: { session_id?: unknow
   };
   let openAsks = 0, handoffWait = false;
   if (step && !ended) {
-    try { openAsks = await d.openAsks(userId, sid); }
+    try { openAsks = await d.openAsks(userId, sid, step.at - ASK_SINCE_SLACK_MS); }
     catch (err) {
       logger.warn({ err, member: userId, session: sid }, "가져오기 칸 — 열린 물음을 못 읽어 붙들지 않는다");
       return { ...out, hold: false, why: "unknown" };
@@ -588,7 +605,7 @@ const realDeps: ConnectRunDeps = {
 
 const stepDeps: ConnectStepDeps = {
   tenant: realDeps.tenant,
-  openAsks: async (member, sid) => (await (await import("../../asks/store.js")).listOpenAsks(member, sid)).length,
+  openAsks: async (member, sid, sinceMs) => asksSince(await (await import("../../asks/store.js")).listOpenAsks(member, sid), sinceMs),
   handoffWait: (sid) => handoffWaiting(realDeps.tenant(), sid),
   foreign: async (sid, ctx) => (await import("../nested-caller.js")).foreignSessionCaller(sid, ctx),
 };
@@ -601,11 +618,11 @@ const sessionConnectStep: Capability = {
     "가져오기 창이 맡긴 연결 한 칸(앱 하나)을 끝낸다 — 대화가 «라이블리 liv-connect… 스킬로 ○○ 연결해 줘» 로 시작한 연결 도우미에서 쓴다. " +
     "연결을 마쳤으면 outcome:\"done\", 사람이 멈추기 · 건너뛰기를 골랐거나 [못 해요]를 눌렀거나 막혀서 더 진행할 수 없으면 outcome:\"skipped\"(why 에 한 줄). " +
     "창이 이 신호로 그 칸을 «완료 · 건너뜀» 으로 두고 남은 다음 앱을 곧바로 맡긴다 — 부르지 않고 말로만 «멈췄어요» 하고 턴을 끝내면 창은 «확인이 필요해요» 에서 멈춘다. " +
-    "app 에는 지시에 적힌 앱 이름을 그대로 준다(지금 차례가 아니면 409 와 지금 차례를 돌려준다). 부른 뒤에는 사람에게 한 줄로 알리고 턴을 끝낸다. " +
-    "REST 등가: POST /api/ui/me/connect/step {app?, outcome, why?}.",
+    "app 에는 지시에 적힌 앱 이름을 그대로 준다(지금 차례와 이름이 다르면 409 와 지금 차례의 정확한 이름을 돌려준다). 부른 뒤에는 사람에게 한 줄로 알리고 턴을 끝낸다. " +
+    "REST 등가: POST /api/ui/me/connect/step {app, outcome, why?}.",
   scope: null,
   input: {
-    app: z.string().optional().describe("끝내는 앱 — 가져오기 창의 지시에 적힌 이름 그대로(예: PostgreSQL · 슬랙)"),
+    app: z.string().describe("끝내는 앱 — 가져오기 창의 지시에 적힌 이름 그대로(예: PostgreSQL · 슬랙). 지금 차례와 이름이 다르면 409 와 정확한 이름을 돌려준다"),
     outcome: z.enum(["done", "skipped"]).describe("done = 이 앱 연결을 마쳤다 · skipped = 이 앱은 건너뛴다(사람이 멈추기를 골랐다 · [못 해요] · 막혀서 더 못 한다)"),
     // ⚠ zod .max() 를 두지 않는다 — 길이는 핸들러가 자른다.
     why: z.string().optional().describe("건너뛰는 까닭 한 줄(예: 데이터베이스가 회사 안에서만 접속을 받는다)"),

@@ -90,12 +90,16 @@ export function dropStep(key: string): void { memo.delete(key); }
 /** 시험용 — 기억을 비운다. */
 export function resetConnectSteps(): void { memo.clear(); }
 
-/** (순수) 도우미가 알린 앱 이름이 지금 칸과 같은 앱인가 — 띄어쓰기 · 문장부호 · 대소문자를 걷고, 한쪽이 다른 쪽을 품으면 같다(«postgres» ⊂ «PostgreSQL»). */
+/**
+ * (순수) 알린 앱 이름이 지금 칸과 같은 앱인가 — 띄어쓰기 · 문장부호 · 대소문자만 걷고 **똑같아야** 같다.
+ *  한쪽이 다른 쪽을 품는 것으로 같다고 치지 않는다(격리 리뷰 2026-12-17): 창의 칸 닫기(closeStep)는 다음 칸을 맡기는 말보다 늦게 닿을 수 있어,
+ *  «PostgreSQL» 의 끝이 «Cloud SQL for PostgreSQL» 같은 다음 칸에 붙으면 창이 그 칸까지 건너뛴다. 도우미가 이름을 줄여 주면 409 와 정확한 이름을 받는다.
+ *  이름이 비었으면(다 걷혔다) 같지 않다.
+ */
 export function sameStepApp(said: string, label: string): boolean {
   const n = (s: string): string => s.toLowerCase().normalize("NFKC").replace(/[\s·・.,:;!?'"«»()\[\]{}\-_/]+/g, "");
   const a = n(said), b = n(label);
-  if (!a || !b) return true;   // 이름을 안 줬거나 다 걷혔으면 가르지 않는다 — 지금 칸의 끝으로 본다
-  return a === b || a.includes(b) || b.includes(a);
+  return !!a && a === b;
 }
 
 export type TurnKeepWhy = "no-step" | "ended" | "ask-open" | "handoff";

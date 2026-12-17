@@ -884,8 +884,9 @@ export function planStepInfo(plan: ReadonlyArray<PlanItem>, cur: PlanItem, gone:
   const after = at < 0 ? [] : plan.slice(at + 1);
   return { label: planStepName(cur), left: after.filter((i) => !gone(i.key)).map(planStepName) };
 }
-/** 건너뜀을 알린 도우미의 턴이 끝나기를 이만큼까지만 기다린다 — 바쁨 판정이 고장 나도 차례가 멈추지 않게. */
-export const STEP_END_WAIT_MS = 20_000;
+/** 건너뜀을 알린 도우미의 턴이 끝나기를 이만큼까지만 기다린다 — 바쁨 판정이 고장 나도 차례가 멈추지 않게. #6509 의 DECLINE_IDLE_MS 와 같은 크기
+ *  (도는 턴 한가운데 다음 지시를 넣는 일을 줄인다 — 넣어도 대기 줄이 받아 둔다). */
+export const STEP_END_WAIT_MS = 45_000;
 /**
  * (순수) 도우미가 알린 칸의 끝 → 창이 할 일. 판정 순서(사양 엣지 표 connect-hub-view.test H3~H8):
  *  · 끝이 없다 · 지금 칸이 없다 · 이미 처리한 끝이다 → null

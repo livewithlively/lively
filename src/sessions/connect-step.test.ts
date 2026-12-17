@@ -18,7 +18,7 @@
 //   M5  6시간 지난 칸은 잊는다(경계 직전은 남는다)
 //   M6  ★ 다음 지시(처음 설정의 정리 지시)가 들어가면 칸을 걷는다 — 창이 «연결됨» 으로 스스로 넘긴 마지막 칸이 정리 지시의 턴을 붙들지 않게
 //   C1  화면이 보낸 칸 다듬기 — 이름이 없으면 칸이 아니다 · 공백 정리 · 남은 칸은 글자만 · 상한
-//   S1  같은 앱인가 — 부분 이름 · 문장부호 · 대소문자 무시, 다른 앱은 다르다, 이름이 비면 가르지 않는다
+//   S1  ★ 같은 앱인가 — 띄어쓰기 · 문장부호 · 대소문자만 걷고 똑같아야 같다. 품는 이름(PostgreSQL ⊂ Cloud SQL for PostgreSQL)은 다른 앱 · 빈 이름은 다르다(격리 리뷰)
 //   R1  붙들 때의 말 — 칸 이름 · 남은 칸 · 세 갈래(요청 카드 · done · skipped)를 싣는다 / 남은 칸이 없을 때의 말
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -116,16 +116,17 @@ t("C1 화면이 보낸 칸 다듬기", () => {
   assert.equal(long.left.length, STEP_LEFT_MAX);
   assert.deepEqual(cleanStep({ label: "MySQL", left: "PostgreSQL" }), { label: "MySQL", left: [] }, "남은 칸이 배열이 아닌데 받았다");
 });
-t("S1 같은 앱인가", () => {
-  assert.equal(sameStepApp("postgres", "PostgreSQL"), true);
-  assert.equal(sameStepApp("PostgreSQL 데이터베이스", "PostgreSQL"), true);
-  assert.equal(sameStepApp("Amazon RDS", "Amazon RDS · Aurora"), true);
+t("S1 ★ 같은 앱인가 — 띄어쓰기 · 문장부호 · 대소문자만 걷고 똑같아야 같다(품는 이름은 다른 앱)", () => {
+  assert.equal(sameStepApp("postgresql", "PostgreSQL"), true);
   assert.equal(sameStepApp("amazon-rds·aurora", "Amazon RDS · Aurora"), true);
-  assert.equal(sameStepApp("깃허브", "깃허브"), true);
-  assert.equal(sameStepApp("MySQL", "PostgreSQL"), false, "★ 다른 앱인데 같다고 했다 — 사람이 넘긴 칸의 끝이 다음 칸에 붙는다");
-  assert.equal(sameStepApp("슬랙", "깃허브"), false);
-  assert.equal(sameStepApp("", "PostgreSQL"), true, "이름이 비면 가르지 않는다");
-  assert.equal(sameStepApp(" · ", "PostgreSQL"), true);
+  assert.equal(sameStepApp(" 깃허브 ", "깃허브"), true);
+  assert.equal(sameStepApp("PostgreSQL", "Cloud SQL for PostgreSQL"), false, "★ 앞 칸(PostgreSQL)의 늦은 끝이 이름을 품는 다음 칸에 붙는다 — 창이 그 칸까지 건너뛴다");
+  assert.equal(sameStepApp("Claude 자료 정리 승인", "Claude"), false, "★ 품는 이름을 같은 앱으로 쳤다");
+  assert.equal(sameStepApp("postgres", "PostgreSQL"), false, "줄인 이름은 409 로 정확한 이름을 받는다");
+  assert.equal(sameStepApp("Amazon RDS", "Amazon RDS · Aurora"), false);
+  assert.equal(sameStepApp("MySQL", "PostgreSQL"), false);
+  assert.equal(sameStepApp("", "PostgreSQL"), false, "빈 이름을 같은 앱으로 쳤다");
+  assert.equal(sameStepApp(" · ", "PostgreSQL"), false);
 });
 t("R1 붙들 때의 말 — 칸 이름 · 남은 칸 · 세 갈래", () => {
   const r = connectHoldReason({ label: "PostgreSQL", left: ["MySQL", "Google Cloud SQL"] });
