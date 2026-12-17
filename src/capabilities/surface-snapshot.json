@@ -5103,7 +5103,7 @@
   "rest": [
    "POST /api/ui/org/github/connect"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "ebb83a6e24e51e18"
  },
  {
   "name": "org_github_app_register",

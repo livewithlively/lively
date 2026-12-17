@@ -18,6 +18,8 @@ test("다른 설치로 전환하면 그 사람의 깃허브 수집과 예약만 
     if (sql.startsWith("SELECT")) return { rows: [{ installation: "12" }] };
     if (sql.startsWith("UPDATE org_collector")) {
       assert.match(sql, /preset_key='github' AND enabled AND config->>'token_source'=\$1/);
+      assert.ok(sql.includes("lower(coalesce(nullif(trim(config->>'host'), ''), 'github.com'))='github.com'"),
+        "같은 구성원의 사내 깃허브 수집기는 중지 대상이 아니다");
       assert.deepEqual(params, ["member:one", "one"]);
       return { rows: [{ id: "47" }] };
     }
