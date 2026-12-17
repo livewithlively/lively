@@ -1055,6 +1055,27 @@ async function PAGE_MAIN() {
     //  장면마다 다른 사람으로 연다 — 가져오기는 지난번에 읽은 칸을 먼저 그리는데(같은 사람일 때만), 그 칸으로 상세의 길이 정해지면
     //   이 장면이 바꿔 둔 앱 상태가 아니라 앞 장면의 것을 보게 된다.
     const openMore = async () => { for (let i = 0; i < 40 && !q("#cn-who"); i++) await sleep(25); const m = q("#cn-who"); if (m) m.open = true; await sleep(60); };
+    for (const app of ["outlook", "onedrive"]) for (const ai of ["Claude", "ChatGPT"]) {
+      const name = app === "outlook" ? "아웃룩" : "원드라이브";
+      const key = app + ai;
+      await step(key, async () => {
+        const D = mkDrive(); srv = base(); srv.codex = true; srv.claude = true;
+        const ms = { app, label: name, app_ready: false, recommended: app === "outlook" ? 1 : 0,
+          blocked_before: [], routes: [
+            ...(app === "outlook" ? [{ kind: "app", state: "preparing" }] : []),
+            { kind: "ai", state: "connect", ai_app: app, connection_only: true },
+            GPT("connect", { ai_app: app === "outlook" ? "outlookmail" : "sharepoint",
+              ai_connect_url: "https://chatgpt.com/apps/" + app + "/connector_x", connection_only: true })] };
+        srv.apps = srv.apps.filter(a => a.app !== app).concat(ms);
+        await mount("normal", { drive: D, userId: "u-" + key });
+        await press(tile("app:" + app), 250);
+        const box = q("#cn-routes");
+        const seen = { text: box?.textContent, links: Array.from(box?.querySelectorAll("a") || []).map(a => a.href), tools: !!q("#cn-tool") };
+        await press(btnOf(box, ai + "로 연결"), 400);
+        const result = { seen, starts: D.start.map(x => x.text) };
+        srv = base(); return result;
+      });
+    }
     await step("g1", async () => {
       const D = mkDrive(); withGoogle(google("connected", GPT("connect"))); srv.codex = true;   // ChatGPT 로그인이 있는 사람 — 없으면 로그인 차례가 먼저다(LG12)
       await mount("normal", { drive: D, pane: "google", userId: "u-g1" }); await openMore();
@@ -2540,6 +2561,18 @@ t("D1 ★ 상세는 한 페이지 — 목록 자리를 쓰고 [← 가져오기]
   assert.deepEqual({ drawer: r.b.drawer, hash: r.b.hash, start: r.start }, { drawer: false, hash: "#/connect", start: 0 });
 });
 t("D2 주소 #/connect/_git → 상세 페이지", () => assert.equal(got("d2").drawer, true));
+for (const app of ["outlook", "onedrive"]) for (const ai of ["Claude", "ChatGPT"]) {
+  t("마이크로소프트 연결 선택 " + app + " " + ai, () => {
+    const r = got(app + ai);
+    assert.match(r.seen.text, /Microsoft 365/);
+    assert.match(r.seen.text, app === "outlook" ? /Microsoft Outlook Email/ : /회사·학교/);
+    assert.equal(r.seen.tools, false);
+    assert.ok(r.seen.links.some(url => url.startsWith("https://claude.ai/")));
+    assert.ok(r.seen.links.includes("https://chatgpt.com/apps/" + app + "/connector_x"));
+    assert.equal(r.starts.length, 1);
+    assert.ok(r.starts[0].includes(ai + " 로 연결") && r.starts[0].includes(app === "outlook" ? "아웃룩" : "원드라이브"));
+  });
+}
 const GOOGLE_VIA = "라이블리 liv-connect 스킬로 구글을 ChatGPT 로 연결해 줘." + HOW;
 t("G1 ★ 구글 상세의 [ChatGPT 로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» · 상세가 닫히고 창이 선다 · 차례 칸은 없다", () => {
   const r = got("g1");

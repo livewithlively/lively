@@ -14,7 +14,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { CLAUDE_CONNECTORS_URL, scanErrorText } from '../lib/claude-connectors.js';
 import {
-  aiBrand, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView, withLoginFirst,
+  aiBrand, aiOffConfirm, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView, withLoginFirst,
   type ConnectAppIn, type RegistrationIn, type RouteIn, type RowBucket,
 } from '../lib/connect-routes-view.js';
 import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
@@ -151,7 +151,7 @@ export interface RoutesCtx {
    *  aiConnect 와 따로다: aiConnect 는 «이 앱을 연결» (도우미가 권하는 길을 고른다)이고, 이것은 사람이 고른 길을 말에 싣는다.
    *  이미 다른 길로 이어진 앱의 상세에도 온다(그 앱의 [연결] 은 맡길 것이 없어도 ChatGPT 길은 따로 이을 수 있다). 없으면 직접 여는 링크만 남는다.
    */
-  aiVia?: ((provider: 'chatgpt') => void) | null;
+  aiVia?: ((provider: 'claude' | 'chatgpt') => void) | null;
   /**
    * (#5999 · 2026-12-15) 그 AI 의 로그인이 라이블리에 없는 것이 확인됐으면 «로그인하고 이어서 연결» 을 시작하는 일, 아니면(있다 · 모른다) null.
    *  가져오기 화면이 건넨다 — 카드의 [로그인하기] 가 다른 창을 여는 대신 가져오기의 로그인 차례로 가고, 끝나면 그 연결로 이어진다.
@@ -278,7 +278,9 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
     //  (#5999) 맡길 길이 있고 아직 연결 전이면 «AI 가 대신 한다» 를 먼저 말한다 — 그때 사람이 읽을 것은 길의 절차가 아니라 자기 몫(로그인)이다.
     //  (#5999) ChatGPT 길은 제 말을 쓴다 — 그 칸의 단추는 [연결] 이 아니라 [ChatGPT 로 연결] 이고, 로그인할 곳도 그 앱이 아니라 ChatGPT 다.
     //  (#5999) 내가 꺼 둔 길 — 길의 절차 대신 «다시 켜면 어떻게 되나» 한 줄(켜는 단추가 바로 아래 선다).
-    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: memberOffRoute(r) ? MEMBER_OFF_BLURB : isChatgptRoute(r)
+    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: r.connection_only
+      ? (memberOffRoute(r) ? '라이블리에서 이 연결을 다시 사용할 수 있어요.' : routeBlurb(r, a.label, a.app))
+      : memberOffRoute(r) ? MEMBER_OFF_BLURB : isChatgptRoute(r)
       ? (ctx.aiVia && !r.needs && (r.state === 'connect' || r.state === 'reconnect') ? aiViaBlurb(r) : routeBlurb(r, a.label, a.app))
       : ctx.aiConnect && (r.state === 'connect' || r.state === 'set_scope' || (r.state === 'register' && !!a.registration))
         ? aiConnectBlurb(a.label, r.state) : routeBlurb(r, a.label, a.app) }),
@@ -370,6 +372,26 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
       body.appendChild(registrationManage(a, ctx));
       return null;
     }
+  } else if (r.connection_only && r.kind === 'ai') {
+    if (memberOffRoute(r)) { acts.appendChild(turnOnBtn(a, r, ctx.reload)); body.append(acts); return null; }
+    if (r.state === 'off') return null;
+    const provider = aiRouteProvider(r), ai = aiBrand(r);
+    if (r.needs) {
+      acts.appendChild(btn(`${ai} 로그인하기`, ctx.loginFirst?.(provider) ?? (() => openMeModal({ tab: 'aiacct' })), true));
+    } else if (r.state === 'connected') {
+      acts.appendChild(btn('라이블리에서 끄기', async () => {
+        if (await confirmDialog({ ...aiOffConfirm(a.label, [r]), danger: true }) && await setAiRoutes(a, [r], false)) ctx.reload();
+      }));
+    } else {
+      const label = `${ai}로 ${r.state === 'reconnect' ? '다시 ' : ''}연결`;
+      if (ctx.aiVia) acts.appendChild(btn(label, () => ctx.aiVia!(provider), true));
+      const url = provider === 'claude' ? CLAUDE_CONNECTORS_URL : httpsUrl(r.ai_connect_url);
+      if (url) acts.appendChild(el('a', { class: 'btn btn-sm ' + (ctx.aiVia ? 'btn-ghost' : 'btn-primary'),
+        href: url, target: '_blank', rel: 'noopener noreferrer', text: ctx.aiVia ? `${ai}에서 직접 열기 ↗` : label + ' ↗' }));
+    }
+    acts.appendChild(refreshBtn(ctx.reload, r.provider));
+    body.append(acts);
+    return null;
   } else if (isChatgptRoute(r)) {
     //  (#5999) ChatGPT 길 — 연결까지만. 모으는 곳 · 구성원 표(renderAppClaude)는 Claude 수집의 것이라 여기 세우지 않는다.
     if (memberOffRoute(r)) { body.append(el('div', { class: 'cn-rt-acts' }, turnOnBtn(a, r, ctx.reload))); return null; }

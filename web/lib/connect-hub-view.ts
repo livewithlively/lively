@@ -13,7 +13,7 @@ import { AI_BRAND } from './ai-logos.js';
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
 export type HubKind = 'ai' | 'app' | 'data';
 export type AppAiProvider = 'claude' | 'chatgpt';
-type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string }>>;
+type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; connectionOnly?: boolean }>>;
 export interface HubTile {
   /** 칸마다 하나 — `ai:claude` · `app:slack` · `code:github` · `db:postgres`. */
   key: string;
@@ -100,12 +100,12 @@ export function hubApps(status: readonly HubAppIn[] | null, mine: readonly MyApp
  *  무엇을 모을지만 남음(set_scope) · 연결은 됐고 수집은 관리자가 켬(ask_admin — 앱 길은 앱이 준비됐을 때만, 토큰 길은 늘).
  *  다시 로그인이 필요함(reconnect) · 연결 전 · 준비 중 · 못 읽음은 끝이 아니다.
  *  ⚠ 목록 묶음(bucket)으로 가르지 않는다 — set_scope 는 «확인 필요»(half)라 그것으로 가르면 연결을 마친 앱이 영영 «연결 중» 으로 남는다.
- *  ⚠ (#5999) **아직 모으지 못하는 길(ChatGPT)은 세지 않는다** — ChatGPT 에 지메일을 붙여 둔 것만으로 구글 칸이 «연결됨» 이 되면
+ *  ⚠ (#5999) **기존 수집 앱의 ChatGPT 연결은 세지 않는다**. 연결 전용 앱은 선택한 계정만 확인한다 — ChatGPT 에 지메일을 붙여 둔 것만으로 구글 칸이 «연결됨» 이 되면
  *   모이는 것이 없는데 칸은 끝났다고 말하고, 사람은 실제로 모으는 길(Claude 커넥터 · 라이블리 앱)을 잇지 않는다(routeCollects 한 잣대).
  */
-export function appLinked(a: { routes?: ReadonlyArray<{ kind: string; state: string; provider?: string }> | null; app_ready?: boolean | null; error?: string | null } | null | undefined): boolean {
+export function appLinked(a: { routes?: ReadonlyArray<{ kind: string; state: string; provider?: string; connection_only?: boolean }> | null; app_ready?: boolean | null; error?: string | null } | null | undefined): boolean {
   if (!a || a.error || !Array.isArray(a.routes)) return false;
-  return a.routes.some((r) => !!r && routeCollects(r)
+  return a.routes.some((r) => !!r && (r.connection_only || routeCollects(r))
     && (r.state === 'collecting' || r.state === 'connected' || r.state === 'set_scope'
     || (r.state === 'ask_admin' && (r.kind === 'token' || (r.kind === 'app' && a.app_ready !== false)))));
 }
@@ -380,7 +380,12 @@ export function connectSaySeat(brand: string): string {
  *  ★ 데이터베이스 줄도 고른다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네») —
  *   #5999 부터 데이터베이스도 연결 세션이 맡는다(차례 칸 kind 'db'). 아직 한 곳도 없는 줄(연결 전)만 — 이미 연결된 줄에 하나 더는 상세에서.
  */
-export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>): boolean {
+export function hasConnectorChoice(t: Pick<HubTile, 'aiRoutes'>): boolean {
+  return !!(t.aiRoutes?.claude?.connectionOnly || t.aiRoutes?.chatgpt?.connectionOnly);
+}
+
+export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked' | 'aiRoutes'>): boolean {
+  if (hasConnectorChoice(t)) return false;
   if (t.kind === 'data') return t.pane === PANE_DB && (t.tone === 'off' || t.tone === 'unknown');
   return t.kind === 'app' && !!t.pane && !t.linked && (t.tone === 'off' || t.tone === 'unknown' || t.tone === 'half');
 }
@@ -394,7 +399,7 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  *  via — (앱 칸) 상세에서 고른 AI 경로와 앱 줄. 한 앱의 두 경로를 별개의 작업으로 진행한다.
  *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; via?: { provider: AppAiProvider; tileKey: string } }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; via?: { provider: AppAiProvider; tileKey: string } }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -405,8 +410,9 @@ export const LOGIN_SUB = '로그인';
 export function loginItem(n: LoginNeed): PlanItem {
   return { key: 'login:' + n.ai, kind: 'login', label: n.label, icon: n.ai, ...(n.pc ? { pc: true } : {}) };
 }
-export function appViaItem(t: Pick<HubTile, 'key' | 'icon' | 'label'>, provider: AppAiProvider): PlanItem {
+export function appViaItem(t: Pick<HubTile, 'key' | 'icon' | 'label' | 'aiRoutes'>, provider: AppAiProvider): PlanItem {
   return { key: `${t.key}:${provider}`, kind: 'app', label: t.label, icon: t.icon,
+    ...(t.aiRoutes?.[provider]?.connectionOnly ? { connectionOnly: true } : {}),
     ai: provider === 'chatgpt' ? 'codex' : 'claude', via: { provider, tileKey: t.key } };
 }
 /** (#5999) 로그인 칸을 건너뛸 때 함께 건너뛸 칸 — 그 AI 로 이어야 하는 앱들(로그인 없이는 이을 수 없다). 다른 앱은 그대로 간다. */
@@ -443,9 +449,9 @@ export function dayWord(ends: string | null | undefined): string {
  * (#5999) 로그인 칸의 까닭 한 줄 — 비개발자의 말로. 까닭을 모르면(없음 · 모르는 값) 컴퓨터에 로그인돼 있는 사람에게는 «왜 또» 를, 아니면 무엇에 쓰는지만 말한다.
  *  label 은 Claude · ChatGPT — 둘 다 받침 없이 읽는다(가 · 를). ai 는 하네스 키 — 그 AI 로 아직 모으지 않으면(aiCollects) «모은다» 고 말하지 않는다.
  */
-export function loginReason(label: string, o: { why?: string | null; ends?: string | null; pc?: boolean; ai?: string | null } = {}): string {
+export function loginReason(label: string, o: { why?: string | null; ends?: string | null; pc?: boolean; ai?: string | null; connectionOnly?: boolean } = {}): string {
   const day = dayWord(o.ends);
-  if (!aiCollects(o.ai)) {
+  if (o.connectionOnly || !aiCollects(o.ai)) {
     switch (o.why) {
       case 'soon': return `${label} 로그인이 ${day ? day + '에' : '곧'} 끝나요. 지금 다시 로그인해 두면 끊기지 않고 쓸 수 있어요.`;
       case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}끝났어요. 다시 로그인하면 이어서 쓸 수 있어요.`;
@@ -634,7 +640,7 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
   const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
   if (it.via) {
     const state = t?.aiRoutes?.[it.via.provider]?.state;
-    return state === 'collecting' || (it.via.provider === 'chatgpt' && state === 'connected');
+    return state === 'collecting' || ((it.connectionOnly || it.via.provider === 'chatgpt') && state === 'connected');
   }
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
   if (!t) return false;
@@ -852,7 +858,7 @@ export function appOpenUrl(scheme: unknown, ws: string | null, keys: readonly st
 /** 연결 전 칸의 아랫줄 — 그 앱에서 무엇을 가져오나. 모르는 앱은 서버가 준 상태 말을 쓴다. */
 export const APP_WHAT: Readonly<Record<string, string>> = {
   slack: '채널 대화', notion: '페이지 · 데이터베이스', google: '드라이브 · 지메일 · 캘린더', linear: '이슈 · 프로젝트',
-  clickup: '태스크 · 문서', figma: '파일 코멘트', outlook: '메일 · 일정', zotero: '논문 · 주석',
+  clickup: '태스크 · 문서', figma: '파일 코멘트', outlook: '메일 · 일정', onedrive: '파일 · 폴더', zotero: '논문 · 주석',
   github: '저장소 · PR · 이슈', gitlab: '저장소 · MR',
 };
 
@@ -898,6 +904,9 @@ export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean; 
   if (t.tone === 'on') return { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
   if (t.linked) return t.tone === 'half' ? fix() : { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
   if (o.run) return { state: o.run === 'doing' ? 'doing' : o.run === 'turn' ? 'turn' : 'next', mark: null, sub: o.run, act: '' };
+  if (hasConnectorChoice(t) && t.tone !== 'soon' && t.tone !== 'err') {
+    return { state: 'add', mark: null, sub: '연결 방법 선택', act: '' };
+  }
   if (needsFix(t)) return fix();
   if (pickable(t)) return { state: o.picked ? 'sel' : 'pick', mark: 'check', sub: what || t.word, act: '' };
   if (t.kind === 'data' && t.pane && (t.tone === 'off' || t.tone === 'unknown')) return { state: 'add', mark: null, sub: t.pane === PANE_DB ? '읽기 전용 조회' : '저장소', act: '' };

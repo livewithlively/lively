@@ -67,12 +67,19 @@ try {
   const fresh = await read();
   chk("P2 ★ 구글에 ChatGPT 길 «connect» — 맨 뒤 · 지메일 · 화면 주소", JSON.stringify(fresh.gpt) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "connect", ai_app: "gmail", ai_connect_url: URL_GMAIL })
     && fresh.google.routes[fresh.google.routes.length - 1] === fresh.gpt, JSON.stringify(fresh.google.routes));
-  chk("P2 다른 앱에는 ChatGPT 길이 없다", fresh.r.apps.filter((a) => a.app !== "google").every((a) => !JSON.stringify(a.routes).includes("chatgpt")));
+  const withoutGpt = (a) => !["google", "outlook", "onedrive"].includes(a.app);
+  chk("P2 지원하지 않는 앱에는 ChatGPT 길이 없다", fresh.r.apps.filter(withoutGpt).every((a) => !JSON.stringify(a.routes).includes("chatgpt")));
+  for (const name of ["outlook", "onedrive"]) {
+    const app = fresh.r.apps.find((a) => a.app === name);
+    const ai = app?.routes?.filter(r => r.kind === "ai");
+    chk("P2 " + name + " 두 제공자 연결 전용", ai?.length === 2 && !ai[0].provider && ai[1].provider === "chatgpt"
+      && ai.every(r => r.connection_only && r.state === "connect"), JSON.stringify(ai));
+  }
 
   // ── P5 앞 길 · 권하는 길 · 다른 앱은 스위치와 무관하게 같다 ──
   chk("P5 구글의 앞 길은 그대로", JSON.stringify(fresh.google.routes.slice(0, -1)) === JSON.stringify(off.google.routes), `${JSON.stringify(fresh.google.routes)} vs ${JSON.stringify(off.google.routes)}`);
   chk("P5 구글의 권하는 길 · 막힌 길은 그대로", fresh.google.recommended === off.google.recommended && JSON.stringify(fresh.google.blocked_before) === JSON.stringify(off.google.blocked_before));
-  chk("P5 ★ 다른 앱의 응답은 글자까지 같다", JSON.stringify(fresh.r.apps.filter((a) => a.app !== "google")) === JSON.stringify(off.r.apps.filter((a) => a.app !== "google")));
+  chk("P5 ★ 다른 앱의 응답은 글자까지 같다", JSON.stringify(fresh.r.apps.filter(withoutGpt)) === JSON.stringify(off.r.apps.filter(withoutGpt)));
 
   // ── P3 Gmail connected → connected · Claude 기록은 ChatGPT 길을 바꾸지 않는다 ──
   await st.recordMemberAiConnectors({ memberId: ME, provider: "claude", origin: "probe", servers: [S("claude.ai Gmail", "connected")] });
