@@ -436,7 +436,7 @@ export function connectSaySeat(brand: string): string {
 // ── 고르기 · 차례(2026-12-09 원준 «처음 설정 2단계는 골라서 [다음] · 하나씩 차례로») ─────────────────────────────
 
 /**
- * 연결 전용 앱인가 — 아웃룩 · 원드라이브처럼 Claude · ChatGPT 계정에 연결해 두고 «연결 확인» 으로 끝나는 앱(서버 길의 connection_only).
+ * 연결 전용 앱인가 — 아웃룩 · 원드라이브 · 드롭박스처럼 Claude · ChatGPT 계정에 연결해 두고 «연결 확인» 으로 끝나는 앱(서버 길의 connection_only).
  *  이런 앱도 다른 앱과 똑같이 고른다(pickable 머리말의 규칙) — 이 판정은 «어느 AI 계정으로 이을까» 를 정할 때만 쓴다.
  */
 export function connectionOnlyApp(t: Pick<HubTile, 'aiRoutes'>): boolean {
@@ -1080,7 +1080,7 @@ export function appOpenUrl(scheme: unknown, ws: string | null, keys: readonly st
 /** 연결 전 칸의 아랫줄 — 그 앱에서 무엇을 가져오나. 모르는 앱은 서버가 준 상태 말을 쓴다. */
 export const APP_WHAT: Readonly<Record<string, string>> = {
   slack: '채널 대화', notion: '페이지 · 데이터베이스', google: '드라이브 · 지메일 · 캘린더', linear: '이슈 · 프로젝트',
-  clickup: '태스크 · 문서', figma: '파일 코멘트', outlook: '메일 · 일정', onedrive: '파일 · 폴더', zotero: '논문 · 주석',
+  clickup: '태스크 · 문서', figma: '파일 코멘트', outlook: '메일 · 일정', onedrive: '파일 · 폴더', dropbox: '파일 · 폴더', zotero: '논문 · 주석',
   github: '저장소 · PR · 이슈', gitlab: '저장소 · MR',
 };
 

@@ -172,9 +172,27 @@ function offStateText(r: RouteIn, label: string): string {
   return r.off_reason === 'unknown' ? '이 길의 설정을 지금 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.' : '이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않아요.';
 }
 
+/**
+ * 연결 전용 앱 가운데 Microsoft 가 아닌 것 — 길의 ai_app 키 → 두 AI 가 쓰는 이름과 길 설명(길 설명은 연결할 때 읽는 글이다).
+ *  (#6546) 드롭박스는 Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱으로 잇는다. 여기 없는 연결 전용 길은 Microsoft(아웃룩 · 원드라이브)의 말을 쓴다.
+ */
+const CONNECTION_ONLY_COPY: Readonly<Record<string, { name: string; claude: string; chatgpt: string }>> = {
+  dropbox: {
+    name: 'Dropbox',
+    claude: 'Claude 에 드롭박스를 연결해 두면 Claude 가 내 드롭박스 파일을 찾아 읽을 수 있어요.',
+    chatgpt: 'ChatGPT 의 Dropbox 앱으로 내 드롭박스 파일을 찾아 읽을 수 있어요.',
+  },
+};
+function connectionOnlyCopy(r: Pick<RouteIn, 'ai_app'>): { name: string; claude: string; chatgpt: string } | null {
+  const k = r.ai_app;
+  return k && Object.prototype.hasOwnProperty.call(CONNECTION_ONLY_COPY, k) ? CONNECTION_ONLY_COPY[k]! : null;
+}
+
 /** Claude 길이 모으는 커넥터의 이름 — 구글의 Claude 길은 «Gmail» 이다(드라이브가 아니다). */
 function aiName(r: RouteIn, label: string): string {
   if (r.connection_only) {
+    const own = connectionOnlyCopy(r);
+    if (own) return own.name;
     if (!isChatgptRoute(r)) return 'Microsoft 365';
     return r.ai_app === 'sharepoint' ? 'Microsoft SharePoint' : 'Microsoft Outlook Email';
   }
@@ -294,6 +312,8 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
       : `${label}의 공식 연결이에요. 내 계정으로 한 번 허용하면 내가 볼 수 있는 것을 모아요. 다른 구성원도 각자 연결하면 그 사람이 보는 것까지 모여요.`;
   }
   if (r.connection_only) {
+    const own = connectionOnlyCopy(r);
+    if (own) return isChatgptRoute(r) ? own.chatgpt : own.claude;
     if (!isChatgptRoute(r)) return '마이크로소프트 365에 한 번 연결하면 아웃룩과 원드라이브를 함께 쓸 수 있어요.';
     return r.ai_app === 'sharepoint'
       ? '셰어포인트 앱으로 회사·학교 계정의 원드라이브 파일을 찾아요. 개인 계정은 지원하지 않아요.'

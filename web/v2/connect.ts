@@ -432,16 +432,26 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
   };
 }
 
+/**
+ * AI 계정 연결만 있는 앱(라이블리 앱 길 · 수집기가 없다 — 서버 표 CONNECT_APPS 에서 라이블리 앱 길 없이 connectionOnly 인 앱) → 이름.
+ *  상세는 연결할 AI 계정 카드만 그린다. 이 앱들은 내 설정의 로그인 표(LOGIN_SERVICES)에 없어 아래 일반 상세로 가면 «그런 앱이 없어요» 로 떨어진다.
+ *  (#6546) 드롭박스는 원드라이브와 같은 갈래다.
+ */
+const AI_ONLY_APPS: Readonly<Record<string, string>> = { onedrive: '원드라이브', dropbox: '드롭박스' };
+const isAiOnlyApp = (key: string): boolean => Object.prototype.hasOwnProperty.call(AI_ONLY_APPS, key);
+
 //  이 앱에 대한 모든 것이 여기 있다 — 두 얼굴의 상태 · 범위 · 방식 · 해제.
 export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null; aiVia?: RoutesCtx['aiVia']; onChange?: () => void; loginFirst?: RoutesCtx['loginFirst']; focusCollection?: boolean } = {}): Promise<void> {
   //  먼저 읽고 나서 앱을 찾는다 — 이 키가 표에 없는 커넥터일 수 있고, 그건 서버 응답에만 있다.
   host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), skeleton('연결 상태를 불러오는 중')));
   const reload = () => { opts.onChange?.(); void renderConnectApp(host, key, opts); };
-  const microsoft = key === 'onedrive' || key === 'outlook';
-  const msStatus = microsoft ? await loadConnectStatus().catch(() => null) : null;
-  const ms = microsoft ? routesAppFor(msStatus, key, key === 'onedrive' ? '원드라이브' : '아웃룩') : null;
-  // AI 연결만 있는 앱에는 자체 앱의 금고, 수집, 증류 스위치가 없다.
-  if (ms && (key === 'onedrive' || ms.routes?.some(r => r.kind === 'app' && r.state === 'preparing'))) {
+  //  연결 전용 앱 — AI 계정 연결만 있는 앱(원드라이브 · 드롭박스)과, 라이블리 앱 길도 있는 아웃룩.
+  const aiOnly = isAiOnlyApp(key);
+  const connectionOnly = aiOnly || key === 'outlook';
+  const msStatus = connectionOnly ? await loadConnectStatus().catch(() => null) : null;
+  const ms = connectionOnly ? routesAppFor(msStatus, key, aiOnly ? AI_ONLY_APPS[key]! : '아웃룩') : null;
+  // AI 연결만 있는 앱에는 자체 앱의 금고, 수집, 증류 스위치가 없다. 아웃룩은 라이블리 앱 길이 준비 중일 때만 이 갈래다.
+  if (ms && (aiOnly || ms.routes?.some(r => r.kind === 'app' && r.state === 'preparing'))) {
     const parts = routeParts(ms, { reload, aiVia: opts.aiVia, loginFirst: opts.loginFirst, canManage: false,
       startAppConnect: null, openToken: null, toCollect: () => {} });
     const cards = [parts.claude?.node, parts.chatgpt?.node].filter((n): n is HTMLElement => !!n);
@@ -460,7 +470,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
 
   const st = stateOf(v, svc);
   //  (#4970) 연결 길은 서버가 정한다(못 읽어도 아래 칸은 그린다).
-  const connStatus = microsoft ? msStatus : await loadConnectStatus().catch(() => null);
+  const connStatus = connectionOnly ? msStatus : await loadConnectStatus().catch(() => null);
   //  길 목록에 원래 없는 앱(관리자가 등록한 앱 · 내려 둔 앱)은 길 칸을 세우지 않는다 — «못 읽음» 과 다르다(routesAppFor).
   const connApp = routesAppFor(connStatus, svc.key, svc.label);
   const oc = svc.oauth ? v.oauthMap.get(svc.oauth) : null;
@@ -745,7 +755,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     : () => { const c = collectSwitch(); if (c && !c.checked) c.click(); else toCollect(); };
   const parts = connApp ? routeParts(connApp, {
     startAppConnect, toCollect, openToken: svc.token ? registerToken : null, reload, canManage: isAdmin,
-    aiConnect: !microsoft && opts.ai ? () => opts.ai!.connect() : null,
+    aiConnect: !connectionOnly && opts.ai ? () => opts.ai!.connect() : null,
     aiVia: opts.aiVia ?? null,   // (#5999) ChatGPT 길의 [ChatGPT 로 연결] — 이미 이어진 앱의 상세에도 온다(opts.ai 와 따로)
     loginFirst: opts.loginFirst ?? null,
   }) : null;
@@ -762,9 +772,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
       el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '저장소 선택', onclick: pickRepos }))] : []),
     el('div', { class: 'cn-actlist' }, collect.row, scopeBox, distillHost, readRow)) as HTMLElement;
   const moreKids: HTMLElement[] = [];
-  if (!microsoft && parts?.claude) moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '내 Claude 계정으로 모으기' }), parts.claude.node));
+  if (!connectionOnly && parts?.claude) moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '내 Claude 계정으로 모으기' }), parts.claude.node));
   //  (#5999) ChatGPT 길 — «모으기» 라 하지 않는다(아직 연결까지만 된다 — 칸 안의 «준비 중» 한 줄이 말한다).
-  if (!microsoft && parts?.chatgpt) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-chatgpt' }, el('b', { class: 'cn-more-h', text: '내 ChatGPT 계정에 연결하기' }), parts.chatgpt.node));
+  if (!connectionOnly && parts?.chatgpt) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-chatgpt' }, el('b', { class: 'cn-more-h', text: '내 ChatGPT 계정에 연결하기' }), parts.chatgpt.node));
   moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '누가 보나요' }), whos));
   if (outbound) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-out' }, el('b', { class: 'cn-more-h', text: svc.key === 'notion' ? '우리 위키를 노션으로 내보내기' : '우리 프로젝트를 ClickUp으로 내보내기' }), outbound));
   if (bridgeBox) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-bridge' }, el('b', { class: 'cn-more-h', text: '슬랙에서 앱 부르기' }), bridgeBox));
@@ -795,7 +805,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     //  ══ (#5999 결정 4) 화면은 둘이다 — ① 연결(한 번) ② 켜고 끄기. 나머지는 «더 보기» 에 접는다 ══
     //   종전엔 «연결하는 길» · «연결 두 가지» · «가져올 자료 정하기» · «보는 사람» 넷이 늘 펼쳐져, 처음 온 사람이 무엇부터 할지 찾아야 했다.
     ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 돼요'), parts.connect)] : []),
-    ...(microsoft && parts?.claude ? [el('section', { class: 'cn-sect cn-rt' },
+    ...(connectionOnly && parts?.claude ? [el('section', { class: 'cn-sect cn-rt' },
       el('h2', { class: 'cn-more-h', text: 'AI 계정으로 연결' }),
       el('p', { class: 'cn-help', text: 'AI 계정에 연결해도 자동 수집은 시작되지 않아요.' }),
       parts.claude.node, parts.chatgpt?.node ?? null)] : []),

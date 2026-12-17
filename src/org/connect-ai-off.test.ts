@@ -26,7 +26,10 @@ t("O1 앱 키 대응 — 구글의 두 길은 gmail · 슬랙 · 노션은 Claud
   assert.equal(aiRouteAppOf("github", "claude"), null, "깃허브에는 ai 길이 없다");
   assert.equal(aiRouteAppOf("gmail", "claude"), null, "★ 단위의 앱 키(gmail)는 가져오기의 앱 키가 아니다 — 대응은 한 방향이다");
   assert.equal(aiRouteAppOf(" Google ", "claude"), "gmail", "앞뒤 공백 · 대소문자를 접는다");
-  assert.deepEqual(Object.keys(AI_ROUTE_APPS).sort(), ["google", "notion", "onedrive", "outlook", "slack"]);
+  assert.deepEqual(Object.keys(AI_ROUTE_APPS).sort(), ["dropbox", "google", "notion", "onedrive", "outlook", "slack"]);
+  //  (#6546) 드롭박스 — 두 제공자 모두 «dropbox» 다(Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱 — chatgpt-apps 표의 key).
+  assert.equal(aiRouteAppOf("dropbox", "claude"), "dropbox");
+  assert.equal(aiRouteAppOf("dropbox", "chatgpt"), "dropbox");
 });
 
 t("O2 저장된 줄 → 단위 쪽 쌍 — 모르는 제공자 · 길이 없는 앱 · 빈 줄은 버린다", () => {

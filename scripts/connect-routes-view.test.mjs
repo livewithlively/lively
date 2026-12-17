@@ -444,4 +444,48 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   }
 }
 
+// ── (#6546) 드롭박스 — 원드라이브와 같은 연결 전용 앱이지만 Microsoft 가 아니다. 두 AI 모두 «Dropbox» 라는 이름으로 잇는다 ──
+//  엣지 표
+//   DB1 ★ 길 설명 — Claude 길 «Claude 에 드롭박스를 연결해 두면 …» · ChatGPT 길 «ChatGPT 의 Dropbox 앱으로 …» (길 설명은 연결할 때 읽는 글)
+//   DB2 ★ 상세 상태 말 — 두 길 모두 Dropbox 라는 이름 · Claude 는 «커넥터» · ChatGPT 는 «앱»
+//   DB3 ★ 서버가 낼 수 있는 드롭박스 길 전부(dist decideRoutes)의 어느 말에도 Microsoft · 365 · SharePoint · 아웃룩 · 원드라이브가 없다 · 모은다고 하지 않는다 · 빈 값이 없다
+//   DB4 (대조) 아웃룩 · 원드라이브의 마이크로소프트 말은 그대로다
+{
+  const CL = (state, o = {}) => ({ kind: "ai", state, ai_app: "dropbox", connection_only: true, ...o });
+  const GPT = (state, o = {}) => ({ kind: "ai", provider: "chatgpt", state, ai_app: "dropbox", connection_only: true, ...o });
+  const A = { label: "드롭박스", app_ready: false };
+  // DB1
+  eq(V.routeBlurb(CL("connect"), "드롭박스", "dropbox"), "Claude 에 드롭박스를 연결해 두면 Claude 가 내 드롭박스 파일을 찾아 읽을 수 있어요.", "★ DB1 Claude 길 설명");
+  eq(V.routeBlurb(GPT("connect"), "드롭박스", "dropbox"), "ChatGPT 의 Dropbox 앱으로 내 드롭박스 파일을 찾아 읽을 수 있어요.", "★ DB1 ChatGPT 길 설명");
+  // DB2
+  eq([V.routeStateText(CL("connected"), A), V.routeStateText(CL("reconnect"), A), V.routeStateText(CL("connect"), A)],
+    ["Claude 에 Dropbox 커넥터가 연결돼 있어요.", "Claude 에서 Dropbox 커넥터에 다시 로그인해야 해요.", "Claude 에서 Dropbox 커넥터를 연결하면 여기서 보여요."], "★ DB2 Claude 길 상태 말");
+  eq([V.routeStateText(GPT("connected"), A), V.routeStateText(GPT("reconnect"), A), V.routeStateText(GPT("connect"), A)],
+    ["ChatGPT 에 Dropbox 앱이 연결돼 있어요.", "ChatGPT 에서 Dropbox 앱에 다시 로그인해야 해요.", "ChatGPT 에서 Dropbox 앱을 연결하면 여기서 보여요."], "★ DB2 ChatGPT 길 상태 말");
+  // DB3 — 서버의 판정이 낼 수 있는 드롭박스 길 전부
+  const said = [];
+  let n = 0;
+  for (const policy of ["allowed", "blocked", "unknown"]) for (const mine of [null, "connected", "needs-auth", "failed"]) for (const login of [null, false, true]) for (const memberOff of [undefined, true]) {
+    const d = R.decideRoutes({ connectionOnly: true, ai: { aiApp: "dropbox", policy, mine, login, ...(memberOff ? { memberOff } : {}) },
+      chatgpt: { aiApp: "dropbox", policy, mine, login, connectUrl: null, ...(memberOff ? { memberOff } : {}) } });
+    const app = { app: "dropbox", label: "드롭박스", app_ready: false, routes: d.routes, recommended: d.recommended, blocked_before: d.blocked_before };
+    const v = V.rowView(app);
+    said.push(v.word, v.button || "", v.blockedNote || "");
+    for (const r of d.routes) {
+      said.push(V.routeStateText(r, A), V.routeBlurb(r, "드롭박스", "dropbox"), V.routeSoonNote(r) || "", V.blockedWord(r, false) || "", V.routeName(r));
+      n++;
+    }
+  }
+  ok(n === 144, `DB3 서버가 낸 드롭박스 길 ${n}개`);
+  ok(said.every((w) => !/Microsoft|마이크로소프트|365|SharePoint|셰어포인트|아웃룩|원드라이브/.test(w)), `★ DB3 드롭박스 말에 마이크로소프트가 섞였다 — ${said.find((w) => /Microsoft|마이크로소프트|365|SharePoint|셰어포인트|아웃룩|원드라이브/.test(w))}`);
+  ok(said.every((w) => !/모을 수 있어요|모으는 중|모으고 있어요|모아요/.test(w)), `★ DB3 연결 전용 앱이 모은다고 말한다 — ${said.find((w) => /모을 수 있어요|모으는 중|모으고 있어요|모아요/.test(w))}`);
+  ok(said.every((w) => !/undefined|null/.test(w)), "DB3 말에 undefined · null 이 없다");
+  // DB4 (대조)
+  eq(V.routeBlurb(CL("connect", { ai_app: "onedrive" }), "원드라이브", "onedrive"), "마이크로소프트 365에 한 번 연결하면 아웃룩과 원드라이브를 함께 쓸 수 있어요.", "DB4 원드라이브 Claude 길 설명 그대로");
+  eq(V.routeBlurb(GPT("connect", { ai_app: "sharepoint" }), "원드라이브", "onedrive"), "셰어포인트 앱으로 회사·학교 계정의 원드라이브 파일을 찾아요. 개인 계정은 지원하지 않아요.", "DB4 셰어포인트 길 설명 그대로");
+  eq(V.routeBlurb(GPT("connect", { ai_app: "outlookmail" }), "아웃룩", "outlook"), "아웃룩 메일 앱에서 내 메일을 검색하고 읽을 수 있어요.", "DB4 아웃룩 메일 길 설명 그대로");
+  eq([V.routeStateText(CL("connected", { ai_app: "outlook" }), A), V.routeStateText(GPT("connected", { ai_app: "sharepoint" }), A)],
+    ["Claude 에 Microsoft 365 커넥터가 연결돼 있어요.", "ChatGPT 에 Microsoft SharePoint 앱이 연결돼 있어요."], "DB4 마이크로소프트 이름 그대로");
+}
+
 console.log(`connect-routes-view.test: ${pass} ok`);

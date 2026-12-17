@@ -61,6 +61,8 @@
 //      MS4 ★ 차례 — 정해진 계정의 길(열쇠는 줄의 열쇠 · 도우미에게 «아웃룩을 Claude 로» ) · 묻는 칸 · 그 앱들만 쓰는 로그인은 연결 확인용 ·
 //          모으는 앱이 같은 로그인을 쓰면 종전 로그인 · 연결 전용만이면 자료 정리 승인을 묻지 않는다
 //      MS5 묻는 말 · 단추 말 — 을/를 · 둘 다 연결이면 그 사실 · 어려운 말 0
+//  DB6546 (#6546) 드롭박스 칸 — 서버가 주는 꼴(Claude · ChatGPT 연결 전용 둘)을 화면과 같은 길로 세우면 체크칸 · 아랫줄 «파일 · 폴더» · 바로 연결 아님 ·
+//      Claude 만 연결이면 묻지 않고 Claude 칸 하나 · 자료 정리 승인 없음 · 고른 계정의 길이 연결되면 끝. RULE1 shapes 에도 드롭박스 꼴 두 줄.
 //  RULE1 ★ 규칙 — 연결 전인 앱 줄은 길이 어떻게 생겼든(서버 길 → 목록 줄 → 칸 → 얼굴을 화면과 같은 길로) 체크칸이고, 고르면 그 앱의 차례 칸이 선다.
 //      연결 전용 앱은 고를 것이 하나면 묻지 않는다. 새 앱 · 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 이 행이 빨갛게 떨어진다.
 import assert from "node:assert/strict";
@@ -1227,6 +1229,9 @@ t("RULE1 ★ 연결 전인 앱 줄은 길이 어떻게 생겼든 모두 함께 �
     ["onedrive", "연결 전용 · ChatGPT 를 내가 꺼 둠", [CL("connect", CO), GPT("off", { ...CO, off_reason: "member" })]],
     ["outlook", "연결 전용 · 로그인부터", [{ kind: "app", state: "preparing" }, CL("connect", { ...CO, needs: "claude_login" }), GPT("connect", { ...CO, needs: "chatgpt_login" })]],
     ["zz-new", "처음 보는 앱 · 연결 전용 Claude + ChatGPT", [CL("connect", CO), GPT("connect", CO)]],
+    //  (#6546) 드롭박스 — 서버 표가 내는 꼴은 원드라이브와 같다(라이블리 앱 길 없이 Claude · ChatGPT 연결 전용 둘). 앱 키가 바로 연결 판정에 들어가므로 그 키로도 지난다.
+    ["dropbox", "드롭박스 · 연결 전용 Claude + ChatGPT", [CL("connect", CO), GPT("connect", CO)]],
+    ["dropbox", "드롭박스 · 연결 전용 · Claude 를 관리자가 막음", [CL("off", { ...CO, off_reason: "blocked" }), GPT("connect", CO)]],
   ];
   const AIS = [["AI 없음", false, false], ["Claude 만", true, false], ["ChatGPT 만", false, true], ["둘 다", true, true]];
   let rows = 0;
@@ -1258,6 +1263,24 @@ t("RULE1 ★ 연결 전인 앱 줄은 길이 어떻게 생겼든 모두 함께 �
     }
   }
   assert.ok(rows >= 200, "시험한 줄이 너무 적다: " + rows);
+});
+//  (#6546) 드롭박스 — 원드라이브와 같은 연결 전용 칸이다. 서버가 주는 꼴(두 AI 길 · connection_only)을 화면과 같은 길(hubAppIn)로 세워 본다.
+t("DB6546 ★ 드롭박스 칸 — 체크칸 · 아랫줄 «파일 · 폴더» · 바로 연결이 아니다 · 연결 전용 · 선택한 계정의 길이 연결되면 끝", () => {
+  const v = need();
+  const routes = [{ kind: "ai", state: "connect", ai_app: "dropbox", connection_only: true }, { kind: "ai", provider: "chatgpt", state: "connect", ai_app: "dropbox", connection_only: true }];
+  const a = v.hubAppIn({ app: "dropbox", label: "드롭박스", app_ready: false, routes, recommended: 0, blocked_before: [] }, true);
+  const tile = v.hubTiles(IN({ ai: MSAI(true, false), apps: [a] })).apps.find((t) => t.pane === "dropbox");
+  assert.ok(tile, "드롭박스 칸이 없다");
+  const face = v.tileFace(tile, { run: null, picked: false });
+  assert.deepEqual({ mark: face.mark, sub: face.sub }, { mark: "check", sub: "파일 · 폴더" }, "★ 드롭박스 칸의 아랫줄이 가져오는 것(파일 · 폴더)이 아니다");
+  assert.equal(!!tile.direct, false, "드롭박스는 라이블리 앱 길이 없다 — 바로 연결이 아니다");
+  assert.equal(v.connectionOnlyApp(tile), true, "★ 연결 전용 앱이 아니다");
+  const plan = v.runPlan(null, [tile]);
+  assert.deepEqual(plan.map((it) => [it.key, it.via?.provider ?? null, !!it.askVia]), [["app:dropbox", "claude", false]], "★ Claude 만 연결된 사람 — 묻지 않고 Claude 로 잇는 칸 하나");
+  assert.equal(v.planWantsSeat(plan), false, "연결 전용 앱만 고른 차례에 자료 정리 승인을 얹었다");
+  const linked = { ...tile, aiRoutes: { claude: { state: "connected", connectionOnly: true }, chatgpt: { state: "connect", connectionOnly: true } } };
+  assert.equal(v.planItemDone(v.appViaItem(linked, "claude"), [linked], null), true, "Claude 길이 연결됐는데 끝나지 않는다");
+  assert.equal(v.planItemDone(v.appViaItem(linked, "chatgpt"), [linked], null), false, "고르지 않은 계정의 길로 끝냈다");
 });
 t("LN6 까닭 한 줄 — 까닭마다 다르고, 어려운 말이 없다", () => {
   const R = (o) => need().loginReason("Claude", o);
