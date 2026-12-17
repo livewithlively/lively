@@ -322,6 +322,7 @@ const CLI_SHIM_CMD = [
   "@echo off",
   "setlocal EnableDelayedExpansion",
   'set "LVH=%LIVELY_HOME%"',
+  'if defined LIVELY_MACHINE_HOME set "LVH=%LIVELY_MACHINE_HOME%"',
   'if "%LVH%"=="" set "LVH=%USERPROFILE%"',
   'set "LV=%LVH%\\.lively"',
   'set "N="',
