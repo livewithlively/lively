@@ -12,7 +12,8 @@ import { sessionOrBearer } from "../auth/http-auth.js";
 import type { BearerVerifier } from "../auth/bearer.js";
 import type { LivelyUser } from "../context.js";
 import { wrap, HttpError } from "../http/rest-util.js";
-import { authNodeTokenDetailed, createNode, deleteNode, getNode, listNodes, revokeNodeToken, rotateNodeToken, setNodeEnabled, setNodeName, setNodeShared, setNodeStopRule, loadRecentLinkEvents, type OrgNode } from "./store.js";
+import { isAwakeMode, type KeepAwakeStatus } from "./keep-awake.js";
+import { touchNode, authNodeTokenDetailed, createNode, deleteNode, getNode, listNodes, revokeNodeToken, rotateNodeToken, setNodeEnabled, setNodeName, setNodeShared, setNodeStopRule, loadRecentLinkEvents, type OrgNode } from "./store.js";
 import { effectiveNodeStopRule, mergeNodeStopRuleOverride, nodeStopRuleNote, parseNodeStopRuleOverride, type NodeStopRuleEffective, type NodeStopRuleOverride } from "../sessions/node-stop-rule-policy.js";   // #5043
 import { effectiveSessionReclaimPolicy, normalizeSessionReclaimPolicy, type SessionReclaimPolicy } from "../sessions/session-reclaim-policy.js";
 import { getRuntimeConfig } from "../org/store.js";
@@ -228,6 +229,22 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     if (n.owner_member !== idOf(u) && !isAdmin(u)) throw new HttpError(403, "본인 노드가 아닙니다");
     return n;
   };
+
+  // 공유를 받았거나 관리자인 것만으로 다른 사람의 배터리 사용 조건을 바꿀 수 없다.
+  app.post("/api/ui/nodes/:id/keep-awake", auth, wrap(async (req, res) => {
+    const n = await requireOwn(req);
+    if (!n.owner_member || n.owner_member !== idOf(userOf(req))) throw new HttpError(403, "직접 연결한 컴퓨터만 설정할 수 있습니다.");
+    const mode: unknown = req.body?.mode;
+    if (!isAwakeMode(mode)) throw new HttpError(400, "절전 방지 방식을 선택해 주세요.");
+    if (!n.enabled || !nodeOnline(n.id)) throw new HttpError(409, "컴퓨터를 연결한 뒤 다시 시도해 주세요.");
+    if ((n.platform !== "darwin" && n.platform !== "win32") || !nodeSupports(n.id, "setKeepAwake")) {
+      throw new HttpError(409, "이 컴퓨터의 연결 프로그램은 절전 설정을 지원하지 않습니다.");
+    }
+    const status = await nodeRpc<KeepAwakeStatus>(n.id, "setKeepAwake", { mode }).catch(() => null);
+    if (!status || status.mode !== mode) throw new HttpError(502, "컴퓨터에서 변경 결과를 확인하지 못했습니다. 설정을 다시 열어 확인해 주세요.");
+    await touchNode(n.id, { keepAwake: status });
+    res.json({ keep_awake: status });
+  }));
 
   // 토큰 회수(#2215) — **등록은 남기고 접속만 끊는다.** `lively logout` 이 부른다: 로그아웃했는데 그 PC 가
   //  옛 테넌트에 계속 붙어 있는 구멍을 막는 자리다. 회전(rotate)과 다르다 — 새 토큰을 주지 않는다.

@@ -6,7 +6,15 @@
 //     지워도 그 컴퓨터의 앱이 로그인돼 있으면 다시 켤 때 돌아와서 막는 효과가 없다.
 //   · 사용량(app.lvly.io/usage)을 설정 창으로 옮긴다. 판정은 계정 서버의 것 그대로(control/src/tenant-usage.ts).
 
+export type AwakeMode = 'ac' | 'always' | 'off';
+export function awakeSetting(raw: unknown): { mode: AwakeMode; failed: boolean } | null {
+  const s = raw as { mode?: unknown; active?: unknown } | null;
+  if (!s || (s.mode !== 'ac' && s.mode !== 'always' && s.mode !== 'off')) return null;
+  return { mode: s.mode, failed: s.mode !== 'off' && s.active !== true };
+}
+
 export interface MyComputer {
+  awake: ReturnType<typeof awakeSetting>;
   id: string; name: string; platform: string | null;
   /** false = 연결을 끊었다(서버가 막는다 — 다시 허용할 때까지 그 컴퓨터로 작업을 열 수 없다) */
   enabled: boolean;
@@ -26,7 +34,7 @@ export function readMyComputers(raw: unknown): MyComputer[] {
     const id = str(o.id);
     if (!id) continue;
     out.push({
-      id, name: str(o.name) ?? id, platform: str(o.platform),
+      id, name: str(o.name) ?? id, platform: str(o.platform), awake: awakeSetting(o.keep_awake),
       //  enabled 가 빠진 줄(구 서버)은 끊었다고 말하지 않는다 — 거짓 «연결 끊음» 이 더 나쁘다.
       enabled: o.enabled !== false, online: o.online === true, lastSeen: str(o.last_seen),
     });

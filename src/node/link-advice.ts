@@ -47,6 +47,7 @@ export function keepAwakeLine(keepAwake: KeepAwakeStatus | null | undefined, pla
     // ⚠ '모름'을 '안 걸림'으로 말하면 안 된다 — 구 번들이라 보고를 안 했을 뿐일 수 있다.
     return "이 노드의 에이전트가 잠자기 억제를 보고하지 않습니다(옛 버전일 수 있습니다 — 노드를 다시 시작하면 자동으로 갱신됩니다).";
   }
+  if (keepAwake.mode === "off") return "라이블리의 절전 방지를 껐습니다.";
   if (!keepAwake.active) {
     const why = keepAwake.reason === "unsupported-platform" ? "이 운영체제는 아직 자동 억제를 지원하지 않습니다"
       : keepAwake.reason === "tool-missing" ? "억제에 쓸 시스템 도구를 찾지 못했습니다"
@@ -55,6 +56,7 @@ export function keepAwakeLine(keepAwake: KeepAwakeStatus | null | undefined, pla
   }
   const gaps = (keepAwake.gaps ?? []).map((g) => gapNote(g, platform));
   const tail = gaps.length ? ` 다만 ${gaps.join(" ")}` : "";
+  if (keepAwake.mode === "always") return `배터리로 사용할 때도 자동 절전을 막도록 설정했습니다.${tail}`;
   return `라이블리가 전원 연결 상태에서 이 PC 가 자지 않도록 붙잡고 있습니다.${tail}`;
 }
 

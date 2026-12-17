@@ -1085,6 +1085,10 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     try { taskDoneHandler?.(c.node.id, m); } catch { /* 스케줄러 오류는 태스크 1건에 한정 */ }
     return;
   }
+  if (m.t === "keepAwake") {
+    void touchNode(c.node.id, { keepAwake: m.status }).catch(() => { /* 다음 hello 에서 재보고 */ });
+    return;
+  }
   //  #6097 — hello 뒤 능력이 바뀌었다(노드 kit 갱신으로 새 노드 작업을 알게 됨 등). hello 와 같은 규칙으로 받아 DB 미러까지 갱신한다 —
   //   스케줄러는 연결이 아니라 DB(org_node.agent_caps)를 읽는다. 없으면 kit 이 갱신돼도 재연결 전까지 «작업 모름» 으로 남는다.
   if (m.t === "capsUpdate") {
