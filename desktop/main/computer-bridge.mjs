@@ -356,3 +356,12 @@ export function updateCheckStatus({ enabled, ready, downloaded, failed }) {
   if (!enabled) return { status: "disabled" };
   return failed ? { status: "error" } : { status: "latest" };
 }
+
+// 등록 확인은 지금 보고 있는 연결에서만 한다. 기존 한 곳짜리 설치는 루트를 그대로 쓴다.
+export function nodeRegistrationParts(links, gateway) {
+  if (!links) return ["node-agent.env"];
+  const link = links.find(l => l.gateway === gateway && l.active);
+  if (!link) return null;
+  if (link.original) return ["node-agent.env"];
+  return /^[a-f0-9]{24}$/.test(link.id || "") ? ["workspace-links", link.id, ".lively", "node-agent.env"] : null;
+}

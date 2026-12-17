@@ -140,6 +140,7 @@ export const IPC_WEB = {
   COMPUTER_STATE: "lively-web:computer:state",
   COMPUTER_NODE_START: "lively-web:computer:node-start",
   COMPUTER_NODE_STOP: "lively-web:computer:node-stop",
+  COMPUTER_WORKSPACE: "lively-web:computer:workspace",
   COMPUTER_SET_AUTOLAUNCH: "lively-web:computer:set-autolaunch",
   COMPUTER_SETUP_APPLY: "lively-web:computer:setup-apply",
   COMPUTER_SETUP_SKIP: "lively-web:computer:setup-skip",
@@ -191,7 +192,7 @@ export const IPC_WEB = {
 export const RUN_KINDS = ["setup", "login", "logout", "install", "update", "node-start", "node-stop", "status", "doctor", "setup-cloud"];
 
 /** «이 컴퓨터 설정»(applySetup)만 부르는 작업(#5650) — 토큰을 env 로 받거나 도구를 까는 것이라 RUN_KINDS 와 **섞지 않는다**. */
-export const INTERNAL_KINDS = ["login-token", "install-multi", "work-root-add"];
+export const INTERNAL_KINDS = ["login-token", "install-multi", "work-root-add", "remember-workspace"];
 
 /**
  * 작업 종류 → CLI argv (순수). `--json-events` 는 runCli 가 붙인다.
@@ -299,6 +300,7 @@ export function argvFor(kind, opts, channel = CHANNEL) {
       if (!list.length) throw new Error("연결할 AI 도구를 하나 이상 고르세요.");
       return ["install", "--harness", list.join(","), "--only", "--yes"];
     }
+    case "remember-workspace": return ["on", "--remember", workRootPath(o.path)];
     case "work-root-add": return ["work-root", "add", workRootPath(o.path)];
     // 키트 갱신 — **앱 자신의 자동 업데이트와 다른 축**이다(그건 electron-updater 가 앱 바이너리를 바꾼다).
     case "update": return ["update"];

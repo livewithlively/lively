@@ -36,7 +36,7 @@ import crypto from "node:crypto";
 //  이 값이 게이트웨이 질의(`?harness=`)에 그대로 실리므로 여기서 기본값을 채우면 서버가 받는 값이 바뀐다.
 import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
-import { inScopeNow, startedOutside, clearStartedOutside, sessionOffToolText, sessionModeNow, readonlyToolText, readonlyUnknownToolText } from "./record-scope.mjs";
+import { workspaceCreds, inScopeNow, startedOutside, clearStartedOutside, sessionOffToolText, sessionModeNow, readonlyToolText, readonlyUnknownToolText } from "./record-scope.mjs";
 import { isInjectedPrompt } from "./prompt-origin.mjs";
 import { reportStopHold } from "./stop-hold.mjs";
 import { nestedRun, orgHookEnv } from "./nested-run.mjs";   // #6123 — 사람 세션 안의 비대화 실행은 조직 훅에 «사람의 작업 세션» 이 아니다
@@ -85,7 +85,7 @@ const hIdx = process.argv.indexOf("--harness");
 let HARNESS = ((hIdx > -1 ? process.argv[hIdx + 1] : "") || process.env.LIVELY_HARNESS || "").toLowerCase();
 
 const HOME = process.env.LIVELY_HOME || homedir();
-const LIVELY = join(HOME, ".lively");
+let LIVELY = join(HOME, ".lively");
 // 캐시 유효기간(grace)은 상수가 아니라 hooks-config.json 의 hook_grace_ms 에서 매번 읽는다(graceMs()) — 기본 무제한(#1008).
 const FETCH_MS = 3000;
 // SessionEnd 는 하네스가 이 훅을 AbortSignal.timeout(i) 로 끊는다 — Claude Code 2.1.215 실측:
@@ -118,7 +118,7 @@ const envMs = (name, dflt) => {
 // ② 훅 목록 재사용 시간(#5034). 러너는 툴 호출마다 돌아서 매번 묻으면 이벤트마다 왕복 1회(맥미니 실측 약 0.26초,
 //  CPU 116ms)가 붙는다. 0 이면 종전처럼 매번 묻는다.
 const LIST_TTL_MS = envMs("LIVELY_HOOK_LIST_TTL_MS", 60_000);
-const LIST_CACHE_DIR = join(LIVELY, "hook-list-cache");
+let LIST_CACHE_DIR = join(LIVELY, "hook-list-cache");
 const LIST_CACHE_KEEP_MS = 60 * 60 * 1000;   // 이보다 오래된 세션별 캐시 파일은 저장할 때 걷는다(끝난 세션의 흔적)
 // ③ 이벤트 시간 예산(#5034) = 하네스가 러너를 끊는 상한 − 여유(5초, 상한이 짧으면 그 1/3). 상한보다 앞서 끝내야 의미가
 //  있고, 상한보다 짧게 잡으면 원래 상한까지 돌던 훅을 일찍 자른다(SessionStart 의 project-pull 은 timeout_sec 120).
@@ -146,9 +146,9 @@ const pickCred = (envName, fileVal) => {
   return (SPAWNED ? (env || fileVal) : (fileVal || env)) || "";
 };
 //  #4135 — 세션 토큰 파일이 있으면 그것이 먼저다(게이트웨이가 이 세션 앞으로 나중에 실어 준 정본 — harness-registry sessionTokenFile 머리말).
-const TOKEN = sessionTokenFromFile("hook", HOME, (p) => readFileSync(p, "utf8")) || pickCred("LIVELY_TOKEN", readLocal("token"));
-const GW_PICKED = pickCred("LIVELY_GATEWAY_URL", readLocal("gateway-url")).replace(/\/$/, "");
-const GW = GW_PICKED || "http://localhost:8080";
+let TOKEN = sessionTokenFromFile("hook", HOME, (p) => readFileSync(p, "utf8")) || pickCred("LIVELY_TOKEN", readLocal("token"));
+let GW_PICKED = pickCred("LIVELY_GATEWAY_URL", readLocal("gateway-url")).replace(/\/$/, "");
+let GW = GW_PICKED || "http://localhost:8080";
 
 async function emitContext(text) {
   if (!text) return;
@@ -978,7 +978,16 @@ async function main() {
   //   ① 조직 훅(자식 프로세스)이 보는 env 에 모드를 싣는다 — 대화 업로드·첫 지시 프로젝트 같은 훅이 종전 판정(LIVELY_MODE) 그대로 비켜선다.
   //   ② 쓰는 라이블리 도구는 여기서 막는다 — MCP 프록시는 이 세션의 모드가 바뀐 줄 모른다(env 는 뜰 때 값이다).
   //  env 로 연 읽기전용은 건드리지 않는다(프록시가 헤더로 싣고 게이트웨이가 막는다 — 종전 경로).
-  if (sessionModeNow({ env: process.env, input, lively: LIVELY }).from === "mark") {
+  const mode = sessionModeNow({ env: process.env, input, lively: LIVELY });
+  if (scope.link) {
+    const creds = workspaceCreds(scope, "hook");
+    if (!creds.token) return;
+    LIVELY = scope.link.lively;
+    LIST_CACHE_DIR = join(LIVELY, "hook-list-cache");
+    GW = GW_PICKED = creds.gw;
+    TOKEN = creds.token;
+  }
+  if (mode.from === "mark") {
     process.env.LIVELY_MODE = "readonly";
     process.env.LIVELY_READONLY = "1";
     if (EVENT === "PreToolUse" && isGatewayTool(toolName)) {

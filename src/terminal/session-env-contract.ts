@@ -145,6 +145,12 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
       "LIVELY_OFF 는 incognito 가 훅까지 끄는 플래그.",
   },
   {
+    title: "PC 워크스페이스 연결",
+    names: ["LIVELY_MACHINE_HOME", "LIVELY_LINK_KEY"],
+    keep: "never",
+    why: "#6299 — PC 노드가 로컬 터미널에만 싣는 설치 경로와 연결 식별자다. 서버에서 다른 사용자로 실행할 때는 절대 넘기지 않는다.",
+  },
+  {
     title: "앱 세션",
     names: ["LIVELY_HOME", "LIVELY_APP_ID"],
     keep: "keep",

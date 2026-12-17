@@ -68,7 +68,14 @@ const normGw = (u) => String(u || "").trim().replace(/\/+$/, "").replace(/\/mcp$
 //  tmux 서버는 처음 뜬 시점 환경을 global 로 굳혀 물려주고 killEmptyTmuxServer 는 세션이 살아 있으면
 //  서버를 보존하므로, 세션이 끊이지 않는 박스에서 그 env 는 **영영 갱신되지 않는다** — 이 표면이 정확히
 //  env-우선의 피해자였다(2026-09-03: 이 MCP 의 repo_list·repo_worktree 가 세션 내내 401).
-const gateway = () => normGw(readLively("gateway-url") || process.env.LIVELY_GATEWAY_URL);
+const currentRoute = () => scopeMod?.workspaceRoute?.();
+const scopedCredentials = () => {
+  const route = currentRoute();
+  if (route) return scopeMod.workspaceCreds(route, "mcp");
+  return null;
+};
+const gateway = () => scopedCredentials()?.gw ?? normGw(
+  (process.env.LIVELY_SESSION_ID && process.env.LIVELY_GATEWAY_URL) || readLively("gateway-url") || process.env.LIVELY_GATEWAY_URL);
 // ★ 토큰도 **주소와 같은 축**이다 — 형제 프록시 lively-mcp-gateway.mjs 의 token() 과 글자 그대로 같은 3단
 //  규약을 쓴다(근거 전문은 거기 머리말). 한 쌍은 한 출처에서 읽는다:
 //   · LIVELY_MCP_TOKEN — 게이트웨이가 이 pane 을 띄우며 **그 세션 주인 앞으로 발급해 심은** 세션 스코프
@@ -93,7 +100,7 @@ const sessionFileToken = () => {
   try { const j = JSON.parse(readFileSync(join(LIVELY, "session-tokens", `${sid}.json`), "utf8")); return typeof j?.mcp === "string" ? j.mcp.trim() : ""; }
   catch { return ""; }
 };
-const token = () => (
+const token = () => scopedCredentials()?.token ?? (
   sessionFileToken()
   || (process.env.LIVELY_MCP_TOKEN || "").trim()
   || readLively("token")
@@ -508,6 +515,8 @@ const scopeKnowsFolder = (env = process.env) => {
   return !!String(env.LIVELY_SESSION_DIR || "").trim() || h === "claude" || h === "codex" || (h === "cursor" && !!String(env.CURSOR_PROJECT_DIR || "").trim());
 };
 function scopeInNow() {
+  if (currentRoute()) return scopeMod.inScopeNow({ lively: LIVELY }).inScope && !!scopedCredentials()?.token;
+  if (!scopeMod?.workspaceRoute && readLively("workspace-links/index.json")) return false;
   if (!scopeMod || !scopeKnowsFolder()) return true;
   try { return scopeMod.inScopeNow({ env: process.env, cwd: process.cwd(), lively: LIVELY }).inScope; }
   catch { return true; }

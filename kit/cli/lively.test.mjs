@@ -889,7 +889,7 @@ try {
       nu && nu.registered === true && nu.id === "e2e-node" && nu.running === true, `node=${JSON.stringify(nu)} err=${su.err.slice(-300)}`);
     const mine = lines(up).slice(before);
     check("㉓ #6252 — status 가 스스로 잼을 돌렸다(스텁 pgrep 이 status 동안 그 인자로 불렸다)",
-      mine.length >= 1 && mine.every((l) => /^-f node-agent\/agent\.mjs$/.test(l)), `status 동안 pgrep argv=${JSON.stringify(mine)} (로그인 때 ${before}번)`);
+      mine.length >= 1 && mine.every((l) => l.startsWith("-f " + up.home.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&") + "/") && l.includes("/node-agent/agent\\.mjs")), `status 동안 pgrep argv=${JSON.stringify(mine)} (로그인 때 ${before}번)`);
     const sd = await lively(down, ["status", "--json"]);
     const nd = nodeOf(sd.out);
     check("㉓ #6252 — status --json: 노드 에이전트가 없으면 running:false(«모름» 이 아니다 — 잰 결과다)",
