@@ -41,7 +41,7 @@ import { openMeModal } from './me-modal.js';
 import { icon } from './icons.js';
 import { requestOpenRoute } from './ctx-registry.js';   // #6237 — 중앙 로그인을 마치고 하던 화면(탭)으로 돌아간다
 import { watchShown, type ShownWatch } from '../lib/shown.js';   // #6324 — 다 마쳤다는 창은 가져오기가 보일 때만
-import { aiObj, LOGIN_AUTO, loginDoneCopy, showLoginDone, takeLoginPress, type CentralLogin, type ImportLoginTarget } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
+import { aiObj, backPlace, LOGIN_AUTO, loginDoneCopy, showLoginDone, takeLoginPress, type CentralLogin, type ImportLoginTarget } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
 import { AI_LOGIN_PHASE, type AiLoginPhaseDetail } from '../ai-login-panel.js';
 import { clearWelcomeDeferred, markWelcomeSeen, OB_DONE_KEY, onboardingDone } from './welcome-state.js';
 import { startSetupWatch } from './setup-watch.js';
@@ -1347,9 +1347,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const sameLoginFlow = (a: LoginFlowRequest | null, b: LoginFlowRequest): boolean =>
     !!a && a.ai === b.ai && a.app === b.app && a.back === b.back && a.why === b.why && a.ends === b.ends && a.addr === b.addr;
   // 새 세션을 열기 전에 넘어온 사람에게 로그인할 AI와 컴퓨터를 보여 주고, 마치면 쓰던 글로 돌려보낸다.
-  //  draft — (#6324) 새 세션의 [시키기] 에서 왔다(그 탭에 쓰던 글이 기다린다). 까닭(why) · 앱 · 끝나는 날이 붙은 로그인은 설정 · 알림에서 온 것이다.
-  const draftOf = (o: CentralLogin): boolean => !!o.back && !o.why && !o.app && !o.ends;
-  let login: (ImportLoginTarget & { opened: boolean; draft: boolean }) | null = initialLogin?.pc ? { ...initialLogin, opened: false, draft: draftOf(initialLogin) } : null;
+  //  돌아갈 곳의 이름은 주소로 정한다(backPlace — 홈이면 «홈 화면», 그 밖은 «원래 화면»).
+  let login: (ImportLoginTarget & { opened: boolean }) | null = initialLogin?.pc ? { ...initialLogin, opened: false } : null;
   /** (#6324) 돌아간다 — 이 가져오기 탭을 연 탭(쓰던 글)이 살아 있으면 그 탭으로. 그 탭이 닫혔을 때만 주소로 찾는다. */
   const returnBack = (back: string): void => { if (!opts.returnToSource?.()) requestOpenRoute(back, true); };
   const goBack = (): void => { if (login?.back) returnBack(login.back); };
@@ -1396,7 +1395,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const ai = aiObj(label);
     //  (#6324) 돌아가는 곳의 이름 — [시키기] 에서 왔으면 쓰던 글, 아니면 원래 화면.
     const back = login.back;
-    const backTo = login.draft ? '쓰던 글로' : '원래 화면으로';
+    const backTo = backPlace(back) + '으로';   // 홈 화면으로 · 원래 화면으로 — 마침 창과 같은 이름
     const after = back ? ` 마치면 ${backTo} 돌아가요.` : '';
     let head: string, sub: string;
     if (!pc) {
@@ -1421,8 +1420,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     aiCentral.replaceChildren(
       el('div', { class: 'cnh-central-m' }, el('b', { text: (done ? '✓ ' : '') + head }), ...(sub ? [el('span', { text: sub })] : [])),
       ...(pc && device?.online && !device.selected && !done ? [el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'pc', text: '해당 컴퓨터 보기', onclick: () => { void aiList?.focusPcLogin(pc, key); } })] : []),
-      ...(back && stuck ? [el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'back', text: login.draft ? '쓰던 글로 돌아가기' : '원래 화면으로', onclick: goBack })] : []));
-    if (done && back) askDone(['banner', key, pc ?? '', back].join('|'), loginDoneCopy(label, { pc: device?.name ?? null, draft: login.draft }), () => returnBack(back));
+      ...(back && stuck ? [el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'back', text: backTo + ' 돌아가기', onclick: goBack })] : []));
+    if (done && back) askDone(['banner', key, pc ?? '', back].join('|'), loginDoneCopy(label, { pc: device?.name ?? null, back }), () => returnBack(back));
     else if (!done && device !== undefined) {
       //  (#6324 격리 리뷰) 다시 «로그인 전» 이다(그 PC 가 로그아웃 · 꺼짐 · 만료) — 띠의 창은 다시 마칠 때 또 선다. 같은 로그인 탭을 다시 쓰면
       //   (openFromCurrent 가 같은 탭을 고른다) 지난번 표시가 남아 창도 단추도 없이 갇혔다. 기다리던 창도 걷는다(마쳤다는 말이 이제 틀리다).
@@ -1434,7 +1433,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (gone) return;
     if (target && !target.pc) { centralLogin(target); return; }
     if (!target || login?.ai !== target.ai || login.pc !== target.pc || login.back !== target.back) {
-      login = target ? { ...target, opened: false, draft: draftOf(target) } : null;
+      login = target ? { ...target, opened: false } : null;
     }
     if (target && groups) { select(PANE_AI); ensureAi(); }
     paintCentral();
@@ -1490,7 +1489,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     // 처음 설정, 앱 연결, 재로그인, 자료 정리 승인은 기존 단계별 창을 쓴다.
     const sessionLogin = !firstRun && o.ai === 'claude' && !!o.back && !o.why && !o.app && !o.ends && !t?.central;
     if (!t || !isLoginFlowAi(o.ai) || sessionLogin) {
-      login = { ai: o.ai, back: o.back, opened: false, draft: draftOf(o) };
+      login = { ai: o.ai, back: o.back, opened: false };
       select(PANE_AI);
       ensureAi();
       paintCentral();
@@ -1541,7 +1540,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (o.back) {
       const back = o.back;
       const label = groups?.ai.find((x) => x.icon === o.ai)?.label ?? AI_BRAND[o.ai] ?? o.ai;
-      askDone(['flow', o.ai, o.why ?? '', o.app ?? '', back].join('|'), loginDoneCopy(label, { draft: draftOf(o) }), () => { if (!gone && RUN.flow?.done) flowClose(false); returnBack(back); });
+      askDone(['flow', o.ai, o.why ?? '', o.app ?? '', back].join('|'), loginDoneCopy(label, { back }), () => { if (!gone && RUN.flow?.done) flowClose(false); returnBack(back); });
     }
   }
   /** 그 앱의 상세로 — 흐름의 주소를 상세의 주소로 바꿔치기한다(뒤로 가기가 로그인으로 돌아오지 않게). */

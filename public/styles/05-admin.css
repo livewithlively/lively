@@ -220,6 +220,9 @@
 .ov-confirm-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 /* (#6237) 중앙 컴퓨터 로그인 창 — 단추가 셋([취소] · [그 PC 에서 열기] · [중앙 컴퓨터에 로그인])이라 넓히고, 컴퓨터 이름이 길면 줄을 바꾼다. */
 .ov-box.ov-confirm.cl-box { max-width: 540px; }
+/* (#6324 원준 2026-12-18 «모달 가로 크기도 그거 맞춰서 적절히») 로그인 창 · 마침 창은 글 길이만큼 — 짧은 글에 넓은 빈 창을 띄우지 않는다.
+    긴 글(중앙 컴퓨터 안내)은 종전처럼 540 에서 접힌다. */
+.ov-box.ov-confirm.cl-box { width: fit-content; min-width: min(360px, 100%); }
 .cl-box .ov-confirm-acts { flex-wrap: wrap; }
 /* (#6543) «이 세션은 중앙 컴퓨터에서 열려요» — 내 컴퓨터가 없는 사람이 중앙에서 보낼 때(v2/central-notice.ts).
    카드 두 장(중앙 · 내 컴퓨터)을 나란히 두고 «다시 보지 않기» 와 단추는 아래 한 줄. 카드 안에 또 상자를 쌓지 않는다(원준 2026-08-24 «딸깍 한 팝업»). */

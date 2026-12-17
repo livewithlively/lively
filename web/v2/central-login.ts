@@ -111,7 +111,8 @@ export type CentralChoice = 'login' | 'alt' | null;
 export function centralLoginCopy(label: string, alt: string | null, pc?: string): { title: string; msg: string; line: string; login: string; alt: string | null } {
   if (pc) return {
     title: `${pc}에서 ${label} 로그인이 필요해요`,
-    msg: `가져오기에서 ${pc}의 ${label} 카드로 이동해요. 로그인을 마치면 쓰던 글로 돌아와요.`,
+    //  (원준 2026-12-18 «가져오기에서 … 카드로 이동해요 ~ 돌아와요 → ‹PC›에서 Claude에 로그인해주세요») 할 일 하나만 말한다.
+    msg: `${pc}에서 ${label}에 로그인해주세요.`,
     line: '쓰던 글은 이 자리에 그대로 남아 있어요.',
     login: '가져오기에서 로그인',
     alt: null,
@@ -162,13 +163,21 @@ export function askImportLogin(o: { label: string; alt?: string | null; pc?: str
 
 
 /**
- * (#6324 · 원준 2026-12-18 «로그인 마쳤으면 로그인 마쳤다는 팝업 띄우고 그거 확인 누르면 홈으로 자동으로 보내면 되지») 다 마쳤다는 창의 글(순수).
- *  pc — 그 컴퓨터 이름(없으면 중앙 컴퓨터) · draft — 새 세션의 [시키기] 에서 왔다(쓰던 글이 기다린다). 아니면(설정 · 알림에서 온 다시 로그인) 원래 화면이다.
+ * 로그인을 마치고 돌아갈 곳의 이름(순수) — 홈(#/)이면 «홈 화면», 그 밖(프로젝트 · 설정 · 알림에서 온 로그인)은 «원래 화면».
+ *  (원준 2026-12-18 «쓰던 글로 돌아갈게요. 글은 그대로 있으니 다시 보내 주세요 — 이런 말 쓰지 마라 · 홈 화면으로 돌아갑니다. 이렇게 바꿔»)
+ *  가는 곳을 말한다 — 글을 다시 보내라고 시키지 않는다. 띠 · 단추 · 창이 모두 이 이름을 쓴다.
  */
-export function loginDoneCopy(label: string, o: { pc?: string | null; draft: boolean }): { title: string; msg: string; ok: string } {
+export function backPlace(back: string | null | undefined): string {
+  return typeof back === 'string' && /^#?\/?(\?.*)?$/.test(back) ? '홈 화면' : '원래 화면';
+}
+/**
+ * (#6324 · 원준 2026-12-18 «로그인 마쳤으면 로그인 마쳤다는 팝업 띄우고 그거 확인 누르면 홈으로 자동으로 보내면 되지») 다 마쳤다는 창의 글(순수).
+ *  pc — 그 컴퓨터 이름(없으면 중앙 컴퓨터) · back — 돌아갈 주소(backPlace).
+ */
+export function loginDoneCopy(label: string, o: { pc?: string | null; back?: string | null }): { title: string; msg: string; ok: string } {
   return {
     title: o.pc ? `${o.pc}에서 ${label} 로그인을 마쳤어요` : `중앙 컴퓨터에 ${label} 로그인을 마쳤어요`,
-    msg: o.draft ? '쓰던 글로 돌아갈게요. 글은 그대로 있으니 다시 보내 주세요.' : '원래 화면으로 돌아갈게요.',
+    msg: `${backPlace(o.back)}으로 돌아갑니다.`,
     ok: '확인',
   };
 }
