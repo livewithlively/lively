@@ -722,29 +722,40 @@ async function PAGE_MAIN() {
   //  (상민 2026-12-17 «PostgreSQL 에서 여기서 멈출게요 눌렀는데 도우미가 끝나 버림 · 뒤에 앱 많이 남았는데») 도우미가 칸의 끝을 알리면(서버 me_connect_turn 의 ended)
   //   창이 그 칸을 건너뛰고 다음 칸을 곧바로 맡긴다 — 맡길 때 지금 칸 · 남은 칸을 싣고, 다른 칸의 끝 · 끝냄(done)으로는 건너뛰지 않는다.
   await step("step-end-skip", async () => {
-    const D = mkDrive();
-    const steps = [];
-    const start = D.api.start;
-    D.api.start = (text, o) => { steps.push(o && o.step ? JSON.parse(JSON.stringify(o.step)) : null); return start(text, o); };
-    srv = { ...base() };
-    await mount("normal", { drive: D });
-    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
-    const plan = () => qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state);
-    const first = { starts: D.start.length, step: steps[0] ?? null };
-    D.busy = false;   // 도우미의 턴이 끝났다(세션 목록이 쉬는 중)
-    const lab = steps[0] ? steps[0].label : "";
-    srv.turn = { step: steps[0], ended: { outcome: "skipped", label: "다른 앱", why: "", at: 11 }, hold: false, why: "ended" };
-    await sleep(HUB.NOTE_POLL_MS + 300);
-    const other = { starts: D.start.length, plan: plan() };
-    srv.turn = { step: steps[0], ended: { outcome: "done", label: lab, why: "", at: 12 }, hold: false, why: "ended" };
-    await sleep(HUB.NOTE_POLL_MS + 300);
-    const done = { starts: D.start.length, plan: plan() };
-    srv.turn = { step: steps[0], ended: { outcome: "skipped", label: lab, why: "접속이 막혔다", at: 13 }, hold: false, why: "ended" };
-    await sleep(HUB.NOTE_POLL_MS + 300);
-    const skipped = { starts: D.start.length, step: steps[1] ?? null, plan: plan(), text: D.start.length ? D.start.at(-1).text : "" };
-    const turnReads = (srv.turnQs || []).length, turnSid = (srv.turnQs || [])[0] ?? null;
-    srv = base();
-    return { first, other, done, skipped, turnReads, turnSid };
+    //  6초 주기(NOTE_POLL_MS)를 이 장면에서만 0.15초로 돌린다 — 주기 세 번을 실제로 기다리면 이 파일 하나가 CI 파일당 예산(45초)을 넘었다(50초).
+    //   고정 시간 대신 «창이 칸의 끝을 읽으러 온 횟수» 로 판정 시점을 잡는다. 이 장면이 만든 주기 타이머는 다음 장면의 mount(destroy → dropRun)가 걷는다.
+    const realSI = window.setInterval;
+    window.setInterval = (fn, ms, ...a) => realSI(fn, ms === HUB.NOTE_POLL_MS ? 150 : ms, ...a);
+    try {
+      const D = mkDrive();
+      const steps = [];
+      const start = D.api.start;
+      D.api.start = (text, o) => { steps.push(o && o.step ? JSON.parse(JSON.stringify(o.step)) : null); return start(text, o); };
+      srv = { ...base() };
+      await mount("normal", { drive: D });
+      await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+      const plan = () => qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state);
+      const reads = () => (srv.turnQs || []).length;
+      //  새 값을 준 뒤 창이 n 번 더 읽으러 올 때까지(상한 4초) — 읽기는 겹치지 않으니 n 번째 읽기가 오면 그 앞 읽기의 처리는 끝났다.
+      const readsAfter = async (n) => { const want = reads() + n; for (let i = 0; i < 160 && reads() < want; i++) await sleep(25); await sleep(200); };
+      const first = { starts: D.start.length, step: steps[0] ?? null };
+      D.busy = false;   // 도우미의 턴이 끝났다(세션 목록이 쉬는 중)
+      const lab = steps[0] ? steps[0].label : "";
+      srv.turn = { step: steps[0], ended: { outcome: "skipped", label: "다른 앱", why: "", at: 11 }, hold: false, why: "ended" };
+      await readsAfter(2);
+      const other = { starts: D.start.length, plan: plan() };
+      srv.turn = { step: steps[0], ended: { outcome: "done", label: lab, why: "", at: 12 }, hold: false, why: "ended" };
+      await readsAfter(2);
+      const done = { starts: D.start.length, plan: plan() };
+      srv.turn = { step: steps[0], ended: { outcome: "skipped", label: lab, why: "접속이 막혔다", at: 13 }, hold: false, why: "ended" };
+      const before = D.start.length;
+      for (let i = 0; i < 160 && D.start.length <= before; i++) await sleep(25);
+      await sleep(200);
+      const skipped = { starts: D.start.length, step: steps[1] ?? null, plan: plan(), text: D.start.length ? D.start.at(-1).text : "" };
+      const turnReads = reads(), turnSid = (srv.turnQs || [])[0] ?? null;
+      srv = base();
+      return { first, other, done, skipped, turnReads, turnSid };
+    } finally { window.setInterval = realSI; }
   });
   for (const fails of [false, true]) await step(fails ? "retry-navigation-failure" : "retry-navigation", async () => {
     const D = mkDrive();
