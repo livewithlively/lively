@@ -321,10 +321,14 @@ export const SAY_RESUME = '앞서 하던 연결을 이어서 하는 거야. 내�
  *  한 줄로 둔다(입력칸에서 줄바꿈이 먼저 보내질 수 있다). 맨 앞 낱말(SAY_SKIP_LEAD)로 connectSayFrom 이 걷어 낸다.
  */
 export const SAY_SKIP_LEAD = '사용자가 [건너뛰기]를 눌렀어';
+/** skipped — 건너뛴 일의 이름(«피그마 연결» · «Claude 자료 정리 승인» — 부르는 쪽이 칸의 종류로 짓는다). 비었으면 다음 말 그대로. */
 export function connectSaySkipped(skipped: readonly string[], next: string): string {
   const names = skipped.map((x) => String(x ?? '').trim()).filter(Boolean);
   if (!names.length) return next;
-  return `${SAY_SKIP_LEAD} — ${names.join(' · ')} 연결은 건너뛴다. 그 작업을 하던 중이면 거기서 멈추고, 이어서 이것만 해 줘: ${next}`;
+  const list = names.join(' · ');
+  const c = list.charCodeAt(list.length - 1);
+  const j = c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 !== 0 ? '은' : '는';
+  return `${SAY_SKIP_LEAD} — ${list}${j} 건너뛴다. 그 작업을 하던 중이면 거기서 멈추고, 이어서 이것만 해 줘: ${next}`;
 }
 /**
  * (#5999) 이 화면이 맡기지 않은 도우미의 마지막 지시에서 «맡긴 연결의 말» 을 되찾는다 — 가져오기가 맡기는 꼴일 때만. 이어 하기로 붙은 뒷말은 떼고

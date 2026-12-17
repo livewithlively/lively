@@ -2397,10 +2397,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  (#6505) 사람이 [건너뛰기] 로 넘긴 앱을 도우미가 아직 하던 중일 수 있다 — 아직 알리지 않았으면 이 말의 머리로 알린다(connectSaySkipped).
     //   이 칸은 맡긴 칸으로 적는다(말을 넣는 사이 건너뛰어도 다음 말이 알린다).
     const skipNow = RUN.plan.filter((x) => RUN.skipped.has(x.key) && RUN.handed.has(x.key) && !RUN.told.has(x.key) && !RUN.done.has(x.key));
+    //  넣기가 실패하면 맡긴 칸에서 다시 뺀다(도우미가 받지 못한 일을 «하던 중이면 멈춰» 라 하지 않게) — 앞서 이미 맡겼던 칸이면 그대로 둔다.
+    const handedBefore = RUN.handed.has(it.key);
     RUN.handed.add(it.key);
     try {
-      const r = await drive!.start(connectSaySkipped(skipNow.map((x) => x.label), planSay(it)), { fromWelcome: firstRun, sessionId: RUN.sessionId });
-      for (const x of skipNow) RUN.told.add(x.key);   // 말은 들어갔다 — 화면이 그사이 닫혔어도 다시 알리지 않는다
+      const r = await drive!.start(connectSaySkipped(skipNow.map((x) => (x.kind === 'seat' ? `${x.label} ${SEAT_SUB}` : `${x.label} 연결`)), planSay(it)), { fromWelcome: firstRun, sessionId: RUN.sessionId });
+      //  말이 도우미에게 들어갔으면 알린 것이다(화면이 그사이 닫혔어도 다시 알리지 않는다). AI 가 없다는 답이면 아무도 받지 않았다.
+      if (r.ai) { for (const x of skipNow) RUN.told.add(x.key); } else if (!handedBefore) RUN.handed.delete(it.key);
       if (gone) return;
       if (!r.ai) {
         booting = false;
@@ -2420,6 +2423,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       else if (fresh) { for (const x of RUN.plan) picked.delete(x.key); paint(); }
       else if ((moved || !stood) && sheet === 'open') ensureRun();   // 로그인 칸에서 화면을 새로 세웠으면 세션 화면이 아직 없다
     } catch (e: any) {
+      if (!handedBefore) RUN.handed.delete(it.key);   // (#6505) 도우미가 받지 못했다
       if (gone) return;
       booting = false;
       if (helperSeat(it) && curItem() === it) { approveDirectly(it); return; }
@@ -2467,7 +2471,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         //  (#5999) 건너뛴 칸을 다시 골랐다 · 끝난 로그인이 또 필요해졌다 — 자국을 걷고 맨 뒤에 새로 세운다.
         if (RUN.skipped.has(it.key) || (it.kind === 'login' && RUN.done.has(it.key) && RUN.approvalCheck?.item.key !== it.key)) {
           RUN.plan = RUN.plan.filter((x) => x.key !== it.key);
-          RUN.skipped.delete(it.key); RUN.done.delete(it.key);
+          RUN.skipped.delete(it.key); RUN.done.delete(it.key); RUN.handed.delete(it.key); RUN.told.delete(it.key);   // (#6505) 다시 건너뛰면 다시 알린다
           if (RUN.sent === it.key) RUN.sent = '';   // 빈 글 — «다시 맡겨야 한다» 이지 «첫 말» 이 아니다
         }
         const same = RUN.plan.find((x) => x.key === it.key);
@@ -2633,7 +2637,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const item = plan[plan.length - 1]!;
       if ((item.kind === 'db' || item.kind === 'git') && (RUN.done.has(item.key) || RUN.skipped.has(item.key))) {
         RUN.plan = RUN.plan.filter((x) => x.key !== item.key);
-        RUN.done.delete(item.key); RUN.skipped.delete(item.key);
+        RUN.done.delete(item.key); RUN.skipped.delete(item.key); RUN.handed.delete(item.key); RUN.told.delete(item.key);
         if (RUN.sent === item.key) RUN.sent = null;
       }
       enqueue(plan);

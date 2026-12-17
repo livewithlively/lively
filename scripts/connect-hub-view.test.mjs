@@ -1132,18 +1132,20 @@ t("SK1 ★ 건너뛴 칸이 연결되면 끝 — 앱 on · linked / 반쯤 됨�
   assert.equal(D({ ...db, from: "1곳 연결됨" }, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }]), false, "데이터 칸 수가 그대로인데 «완료» 라 한다");
 });
 //  건너뛴 다음 말의 머리 — 빈 목록이면 그대로 · 이름이 들고 다음 말이 그대로 뒤에 · 한 줄 · 되찾기(connectSayFrom)는 머리를 걷는다
-t("SK2 ★ 건너뛴 다음 말의 머리 — «사용자가 [건너뛰기]를 눌렀어» · 건너뛴 앱 · 다음 지시 그대로 / 빈 목록 · 빈 이름은 머리 없음 / 되찾기는 머리를 걷는다", () => {
+t("SK2 ★ 건너뛴 다음 말의 머리 — «사용자가 [건너뛰기]를 눌렀어» · 건너뛴 일 · 다음 지시 그대로 / 빈 목록 · 빈 이름은 머리 없음 / 조사 / 되찾기는 머리를 걷는다", () => {
   const next = need().connectSay("클릭업");
   for (const none of [[], [""], ["  "]]) assert.equal(need().connectSaySkipped(none, next), next, "건너뛴 게 없는데 머리를 붙였다 " + JSON.stringify(none));
-  const one = need().connectSaySkipped(["피그마"], next);
+  const one = need().connectSaySkipped(["피그마 연결"], next);
   assert.ok(one.startsWith("사용자가 [건너뛰기]를 눌렀어"), "★ 머리가 «사용자가 [건너뛰기]를 눌렀어» 로 시작하지 않는다: " + one);
   assert.ok(one.endsWith(next), "다음 지시가 그대로 뒤에 오지 않는다");
-  assert.ok(one.slice(0, one.length - next.length).includes("피그마"), "머리에 건너뛴 앱이 없다");
+  assert.ok(one.slice(0, one.length - next.length).includes("피그마 연결은 "), "머리에 건너뛴 일이 없다(또는 조사가 틀렸다): " + one);
   assert.ok(!one.includes("\n"), "여러 줄 — 입력칸에서 앞줄만 먼저 보내질 수 있다");
-  const two = need().connectSaySkipped(["슬랙", "피그마"], next);
-  assert.ok(two.includes("슬랙") && two.slice(0, two.length - next.length).includes("피그마"), "둘을 건너뛰었는데 하나만 말한다");
+  const two = need().connectSaySkipped(["슬랙 연결", "Claude 자료 정리 승인"], next);
+  const head2 = two.slice(0, two.length - next.length);
+  assert.ok(head2.includes("슬랙 연결") && head2.includes("Claude 자료 정리 승인은 "), "둘을 건너뛰었는데 하나만 말한다: " + head2);
+  assert.ok(need().connectSaySkipped(["노트"], next).includes("노트는 "), "받침 없는 이름에 «은» 을 붙였다");
   assert.equal(need().connectSayFrom(one), next, "★ 머리가 붙은 말에서 맡긴 말을 되찾지 못한다");
-  assert.equal(need().connectSayFrom(need().connectSaySkipped(["피그마"], need().connectSayVia("구글", "ChatGPT"))), need().connectSayVia("구글", "ChatGPT"));
+  assert.equal(need().connectSayFrom(need().connectSaySkipped(["피그마 연결"], need().connectSayVia("구글", "ChatGPT"))), need().connectSayVia("구글", "ChatGPT"));
   assert.equal(need().connectSayFrom("사용자가 [건너뛰기]를 눌렀어 — 피그마 연결은 건너뛴다."), null, "머리만 있는 말을 맡긴 말로 읽었다");
 });
 

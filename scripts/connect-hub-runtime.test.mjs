@@ -1180,6 +1180,42 @@ async function PAGE_MAIN() {
     const r = { now, rows: kRows(), starts: kStarts(D) };
     srv = base(); return r;
   });
+  //  E13 — 도우미에게 맡긴 자료 정리 승인 칸을 건너뛴다 → 다음 말의 머리는 «Claude 자료 정리 승인» 이라 부른다(«연결» 이 아니다)
+  await step("skp8", async () => {
+    const D = mkDrive(); srv = base(); srv.hl = { needed: true, harnesses: [] }; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); const m = modal(); if (m) await press(m.go, 300);
+    const first = { rows: kRows(), starts: kStarts(D) };
+    await press(q('.cnh-plan-i[data-key="seat:claude"] .cnh-plan-skip'), 400);
+    const r = { first, rows: kRows(), starts: kStarts(D) };
+    srv = base(); return r;
+  });
+  //  E14 — 건너뛰어 알린 앱(슬랙)을 다시 골라 맡겼다가 또 건너뛴다 → 다음 말에 다시 알린다
+  await step("skp9", async () => {
+    const D = mkDrive(); srv = base(); srv.apps = [...srv.apps, APP("figma", "피그마", "connect")]; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    await press(q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip'), 700);
+    const told = kStarts(D);
+    //  창을 접고 슬랙 · 피그마를 다시 골라 도는 차례 뒤에 붙인다
+    await press(q(".cnh-mini"), 100); await press(tile("app:slack")); await press(tile("app:figma")); await press(q(".cnh-sel-go"), 150); { const m2 = modal(); if (m2) await press(m2.go, 300); }
+    const repicked = kRows();
+    collecting("notion"); window.dispatchEvent(new Event("focus")); await sleep(500);
+    if (!vis(".cnh-plan-skip")) { await press(q(".cnh-qbar"), 150); }
+    const mid = { rows: kRows(), starts: kStarts(D) };
+    await press(q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip'), 400);
+    const r = { told, repicked, mid, rows: kRows(), starts: kStarts(D) };
+    srv = base(); return r;
+  });
+  //  E15 — 노션을 맡기다 실패했다(도우미가 받지 못함) → 그 노션을 건너뛰면 다음 말(피그마)엔 머리가 없다
+  await step("skp10", async () => {
+    const D = mkDrive(); srv = base(); srv.apps = [...srv.apps, APP("figma", "피그마", "connect")]; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(tile("app:figma")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    D.mode = "throw"; collecting("slack"); window.dispatchEvent(new Event("focus")); await sleep(500);
+    const failed = { rows: kRows(), starts: kStarts(D), toast: toasts() };
+    D.mode = "ok";
+    await press(q('.cnh-plan-i[data-key="app:notion"] .cnh-plan-skip'), 400);
+    const r = { failed, rows: kRows(), starts: kStarts(D) };
+    srv = base(); return r;
+  });
   //  E12 — 마지막 AI 칸(노션)을 건너뛴다 → 더 맡기는 말이 없다
   await step("skp7", async () => {
     const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
@@ -2909,6 +2945,33 @@ t("SP6 ★ 말을 넣는 중에 건너뛰면 곧바로 «건너뜀» · 넣기�
   assert.equal(r.starts.length, 2, "★ 넣기가 끝났는데 다음 앱을 맡기지 않았다(8초 틱을 기다린다)");
   skipHead(r.starts[1], "슬랙", NOTION);
   assert.deepEqual(r.rows, ["app:slack:skip", "app:notion:doing"]);
+});
+t("SP8 ★ 맡긴 자료 정리 승인 칸을 건너뛰면 다음 말이 «Claude 자료 정리 승인» 을 건너뛴다고 알린다(«연결» 이라 부르지 않는다) (#6505 격리 리뷰)", () => {
+  const r = got("skp8");
+  assert.equal(r.first.rows[0], "seat:claude:doing", "장면이 사양과 다르다 — 승인 칸이 맨 앞에 도우미 몫으로 서지 않았다: " + r.first.rows.join(","));
+  assert.deepEqual(r.first.starts, [APPROVE_CLAUDE]);
+  assert.equal(r.rows[0], "seat:claude:skip");
+  assert.equal(r.starts.length, 2, "승인을 건너뛰었는데 슬랙을 맡기지 않았다");
+  skipHead(r.starts[1], "Claude 자료 정리 승인", SLACK);
+  assert.ok(!r.starts[1].includes("Claude 연결"), "★ 승인 칸을 «Claude 연결» 이라 불렀다: " + r.starts[1].slice(0, 80));
+});
+t("SP9 ★ 건너뛰어 알린 앱을 다시 골라 또 건너뛰면 다음 말에 다시 알린다 (#6505 격리 리뷰)", () => {
+  const r = got("skp9");
+  assert.equal(r.told.length, 2); skipHead(r.told[1], "슬랙", NOTION);
+  assert.ok(r.repicked.includes("app:slack:wait") && r.repicked.includes("app:figma:wait"), "장면이 사양과 다르다 — 다시 고른 칸이 차례 뒤에 붙지 않았다: " + r.repicked.join(","));
+  assert.equal(r.mid.starts.length, 3, "노션이 끝났는데 다시 고른 슬랙을 맡기지 않았다: " + r.mid.rows.join(","));
+  assert.equal(r.mid.starts[2], SLACK, "다시 맡긴 슬랙 말에 머리가 붙었다(건너뛴 게 없다)");
+  assert.equal(r.starts.length, 4, "다시 건너뛴 뒤 피그마를 맡기지 않았다");
+  skipHead(r.starts[3], "슬랙", FIGMA);
+});
+t("SP10 맡기다 실패한 앱(도우미가 못 받음)을 건너뛰면 다음 말에 머리가 없다 (#6505 격리 리뷰)", () => {
+  const r = got("skp10");
+  assert.equal(r.failed.starts.length, 2, "장면이 사양과 다르다 — 노션을 맡기려 하지 않았다");
+  assert.ok(r.failed.toast.length > 0, "장면이 사양과 다르다 — 맡기기 실패를 알리지 않았다");
+  assert.match(r.failed.rows[1], /^app:notion:(doing|turn)$/);
+  assert.equal(r.rows[1], "app:notion:skip");
+  assert.equal(r.starts.length, 3);
+  assert.equal(r.starts[2], FIGMA, "★ 도우미가 받지 못한 앱을 «하던 중이면 멈춰» 라고 알렸다");
 });
 t("SP7 마지막 AI 칸을 건너뛰면 더 맡기는 말이 없다 (#6505)", () => {
   const r = got("skp7");
