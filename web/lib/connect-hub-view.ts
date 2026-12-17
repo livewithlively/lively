@@ -617,14 +617,20 @@ export function directSignedIn(app: string, url: string): boolean {
 /**
  * 브라우저 칸의 주소가 «허용을 마치고 돌아온 화면» 인가 — 매니지드 중계의 결과 표지(`?<앱>=ok` · `?<앱>_error=`)나 직결 콜백(`/oauth/callback`).
  *  돌아왔으면 가져오기 창이 상태를 곧바로 다시 읽는다(8초 틱을 기다리지 않는다). err — 실패 사유(없으면 '').
+ *  (#6498) callback — 이 워크스페이스의 콜백 주소(연결 상태의 prereq.callback_url). 다른 출처의 /oauth/callback 에 섰으면
+ *   이 워크스페이스는 허용 결과를 받지 못한다 — 1분을 기다리지 않고 바로 실패(elsewhere)로 돌려준다.
+ *   콜백 주소를 모르면(없음 · 깨진 값) 종전처럼 «돌아옴» 으로 본다 — 모르는 것으로 막지 않는다.
  */
-export function directReturned(url: string, relay: (search: string) => { ok: boolean; err: string } | null): { ok: boolean; err: string } | null {
+export function directReturned(url: string, relay: (search: string) => { ok: boolean; err: string } | null, callback?: string | null): { ok: boolean; err: string; elsewhere?: true } | null {
   let u: URL;
   try { u = new URL(url); } catch { return null; }
   const rr = relay(u.search);
   if (rr) return { ok: rr.ok, err: rr.err };
-  if (u.pathname.replace(/\/+$/, '').endsWith('/oauth/callback')) return { ok: true, err: '' };
-  return null;
+  if (!u.pathname.replace(/\/+$/, '').endsWith('/oauth/callback')) return null;
+  let own = '';
+  try { own = callback ? new URL(callback).origin : ''; } catch { own = ''; }
+  if (own && own !== 'null' && u.origin !== own) return { ok: false, err: '', elsewhere: true };
+  return { ok: true, err: '' };
 }
 
 /** 차례 칸에 넣을 말. */
