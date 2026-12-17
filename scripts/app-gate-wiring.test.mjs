@@ -160,15 +160,17 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
     "W8b ★ 처음 설정 주소도 같은 가져오기 화면을 부른다");
   const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
   //  (#6237) 칸만 바꾸는 이동은 그대로 select — 기기 또는 중앙 로그인 요청을 같은 화면에 반영한다.
-  ok(/if \(hub && hub\.alive\(\) && !take\) \{ hub\.select\(seg1 \|\| null\); hub\.showLogin\(login\); \}\s*\n\s*else \{\s*\n\s*hub\?\.destroy\(\);\s*\n\s*\(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\), take: take \? take\.split\(','\) : null,/.test(con)
+  ok(/if \(hub && hub\.alive\(\) && !take\) \{\s*hub\.select\(seg1 \|\| null\); hub\.showLogin\(login\);\s*if \(notice\) hub\.revealHelper\(notice\);\s*\}\s*\n\s*else \{\s*\n\s*hub\?\.destroy\(\);\s*\n\s*\(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\), take: take \? take\.split\(','\) : null,/.test(con)
     && /onFirstRun: \(\) => \{ if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \} \}/.test(con)
     && /const take = params\.get\('take'\);/.test(con) && /location\.replace\(location\.pathname \+ location\.search \+ to\)/.test(con),
     "W9 ★ [연결] 은 연결 화면(평상시 모드)이 그린다 — 칸만 바꾸는 이동은 화면을 새로 짜지 않는다");
-  ok(/const login = readCentralLogin\(params\);/.test(con) && /take: take \? take\.split\(','\) : null, login, returnToSource: \(\) => tabsApi\?\.returnToSource\(tab\) \?\? false, onDone:/.test(con),
+  ok(/const login = readCentralLogin\(params\);/.test(con) && /take: take \? take\.split\(','\) : null, noticeSid: take \? '' : notice, login, returnToSource: \(\) => tabsApi\?\.returnToSource\(tab\) \?\? false, onDone:/.test(con),
     "W9c (#6237) 중앙과 기기 로그인 자리 — 주소의 login · pc · back 을 읽어(꼴 검사는 central-login.ts) 새로 세우는 가져오기 화면에 넘긴다");
   ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");
   //  W9b — 연결을 세션에 맡기는 길(세션 화면 · AI 가 조작하는 브라우저)은 셸이 준다. 그 브라우저가 없는 화면(브라우저로 연 웹 · 한 화면 모드)에는 주지 않는다.
-  ok(/function hubDrive\(\): HubDrive \| null \{\s*\n\s*if \(SOLO \|\| EMBEDDED \|\| !hasBrowserSurface\(\)\) return null;/.test(MAIN), "W9b ★ AI 가 조작할 브라우저가 없는 화면에는 세션에 맡기는 길을 주지 않는다(그 화면의 [연결] 은 직접 연결 상세를 연다)");
+  ok(/function canShowHelperBrowser\(\): boolean \{ return !SOLO && !EMBEDDED && hasBrowserSurface\(\); \}/.test(MAIN)
+    && /function hubDrive\(\): HubDrive \| null \{\s*if \(!canShowHelperBrowser\(\)\) return null;/.test(MAIN),
+    "W9b ★ AI 가 조작할 브라우저가 없는 화면에는 세션에 맡기는 길을 주지 않는다(그 화면의 [연결] 은 직접 연결 상세를 연다)");
   ok(/onResumed: \(nid\) => moved\(nid\)/.test(MAIN), "W9b ★ 연결 화면 안의 세션 화면은 되살아나도 스스로 주소를 바꾸지 않는다(처음 설정이 끊기지 않게 — 새 id 를 연결 화면에 알린다)");
   ok(/if \(\(tab as any\)\.hub && [^\n]*!== 'connect'\) \{ \(\(tab as any\)\.hub as Hub\)\.destroy\(\); \(tab as any\)\.hub = null; \}/.test(MAIN), "W9 다른 화면으로 가면 연결 화면을 걷는다");
 }

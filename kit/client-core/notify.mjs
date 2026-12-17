@@ -49,7 +49,7 @@ export function sessionNotifyName(id, ...candidates) {
  * API 응답(`/api/ui/terminal/sessions`)에서 **판정에 필요한 값만** 뽑은 스냅샷.
  *  - 내 세션만 본다(`owned`) — 남의 세션 상태로 내 화면을 방해하지 않는다. 서버가 이미 사람 단위로 판정해 준다.
  *  - 셸 세션(harness=shell)은 제외 — AI 가 없으니 기다릴 사람도, 마칠 일도 없다(catalog.ts: exited 와 뜻이 다르다).
- * @returns {Map<string, {id:string,name:string,awaiting:boolean,working:boolean}>}
+ * @returns {Map<string, {id:string,name:string,awaiting:boolean,working:boolean,helper?:boolean}>}
  */
 export function snapshotSessions(sessions) {
   const out = new Map();
@@ -61,6 +61,7 @@ export function snapshotSessions(sessions) {
       name: sessionNotifyName(s.id, s.title, s.label) || "이름 없는 세션",
       awaiting: !!s.awaiting,
       working: !!s.working,
+      ...(s.helper === "connect" ? { helper: true } : {}),
     });
   }
   return out;
@@ -96,7 +97,8 @@ export function diffSessions(prev, next, prefs, ws = null) {
     }
     if (!was) continue;                                  // 새 세션인데 대기도 아니면 알릴 것이 없다
     // ② 완료 — 돌던 게 멎었다
-    if (was.working && !cur.working && !cur.awaiting) {
+    // 첫 목록에 도우미 표시가 늦거나 일시적으로 사라져도 작업 완료를 알리지 않는다.
+    if (!was.helper && !cur.helper && was.working && !cur.working && !cur.awaiting) {
       if (on[NOTIFY.DONE]) events.push({ kind: NOTIFY.DONE, id, name: cur.name, ws: where });
     }
   }

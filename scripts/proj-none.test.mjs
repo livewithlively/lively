@@ -72,7 +72,8 @@ const MAIN = code(read("web/v2/main.ts"));
 const LISTS_SESS = (/function listsSess\(s: Sess\): boolean \{\s*return ([^;]*);\s*\}/.exec(MAIN) || [])[1] || "";
 ok(/^!isSpentLoginSess\(s\.raw, s\.live && s\.alive\)(?: && [^;]*)?$/.test(LISTS_SESS)
   //  (#5999) 그 목록에서 연결 도우미 세션은 한 번 더 빼 숨은 목록(hidden)에 둔다 — 끝난 로그인 세션을 걷는 잣대(listsSess)는 그대로다.
-  && /const merged = mergeSessions\(lastLive, lastLogs\);\s*const listed = merged\.filter\(listsSess\);\s*const sessions = listed\.filter\(\(s\) => !isHelperSessRow\(s\.raw\)\);/.test(MAIN)
+  && /const merged = mergeSessions\(lastLive, lastLogs\);\s*const listed = merged\.filter\(listsSess\);/.test(MAIN)
+  && /const sessions = listed\.filter\(\(s\) => !isHelperSessRow\(s\.raw\)\);/.test(MAIN)
   && /data = \{ projects, sessions, hidden, lists,/.test(MAIN),
   "W1 ★ 셸이 세션 목록을 짤 때 끝난 로그인 세션을 걷는다(사이드바 · 세션 목록 · 카드 접힘이 전부 이 목록을 쓴다)");
 ok(/&& !isTrySessionRow\(s\)/.test(LISTS_SESS), "W1b #4632 같은 목록에서 앱빌더 시험 세션(«\"이름\" 앱 시험»)도 걷는다");
