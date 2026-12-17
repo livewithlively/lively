@@ -50,7 +50,7 @@ else
 fi
 
 phase "2/3 store 반영(멱등) + 유닛 갱신 + 게이트웨이 재시작"
-dc compose up -d --wait items-db    # compose/이미지 변경 멱등 반영(없으면 no-op)
+items_db_up    # compose/이미지 변경 멱등 반영(없으면 no-op)
 # 게이트웨이 유저 보존(#524 P4): update 는 기존 유저를 **안 바꾼다**(비격리 박스 강제 마이그레이션 방지). 현재 유닛의
 #  User 를 읽어 유지. LIVELY_SERVICE_USER 로 명시했을 때만 그 유저(예: lively)로 마이그레이션(생성·chown·재소유).
 if [ "$OS" = linux ]; then
