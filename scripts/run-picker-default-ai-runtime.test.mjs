@@ -188,7 +188,7 @@ async function PAGE_MAIN() {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (tabHidden ? "hidden" : "visible") });
     Object.defineProperty(document, "hidden", { configurable: true, get: () => tabHidden });
     const browserTab = async (on) => { tabHidden = !on; document.dispatchEvent(new Event("visibilitychange")); await sleep(on ? 300 : 100); };
-    //  V1 로그인 전인 공유 PC 를 고름 → 셸 탭이 가져오기로 바뀜(칸이 숨는다) → 그 PC 에 로그인 → [하던 화면으로](칸이 다시 보인다)
+    //  V1 로그인 전인 공유 PC 를 고름 → 셸 탭이 가져오기로 바뀜(칸이 숨는다) → 그 PC 에 로그인 → «로그인을 마쳤어요» 창의 [확인](칸이 다시 보인다)
     reset({ harness: "claude" }); acct = { mode: "ok", linked: ["claude"] }; nodes = [{ ...pc("mac", ["claude"], { claude: false }), shared: true }];
     m = mount(fresh());
     { await m.settle(); await sleep(60); await m.choose(".v2-run-node", "mac");
@@ -368,7 +368,7 @@ check(!!R.C7 && R.C7.out?.node === "mac" && R.C7.dialog === null && R.C7.opened.
 check(!!R.C8 && !R.C8.dialog && R.C8.opened.length === 0, "C8 다른 사람의 공유 기기는 내 로그인 대상으로 열지 않는다", R.C8);
 //  (#6324) 다시 보일 때 — 종전엔 칸에 손이 닿거나 [시키기] 를 눌러야 다시 읽어 «(로그인 필요)» 가 남았다.
 check(!!R.V1 && /mac \(공유\) \(로그인 필요\)$/.test(R.V1.before) && R.V1.away === R.V1.before && /mac \(공유\)$/.test(R.V1.after),
-  "V1 가져오기 탭에서 그 PC 에 로그인하고 [하던 화면으로] → 칸에 손대지 않아도 «(로그인 필요)» 가 걷힌다", R.V1);
+  "V1 가져오기 탭에서 그 PC 에 로그인하고 [확인] 으로 돌아오면 → 칸에 손대지 않아도 «(로그인 필요)» 가 걷힌다", R.V1);
 check(!!R.V2 && R.V2.before === "중앙 컴퓨터 (로그인 필요)" && R.V2.away === R.V2.before && R.V2.after === "중앙 컴퓨터",
   "V2 가져오기 탭에서 중앙 로그인하고 돌아옴 → «중앙 컴퓨터» (30초 기억을 건너뛰고 읽는다)", R.V2);
 check(!!R.V3 && /mac \(공유\) \(로그인 필요\)$/.test(R.V3.before) && R.V3.away === R.V3.before && /mac \(공유\)$/.test(R.V3.after),
