@@ -37,6 +37,7 @@ import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';  
 import { defaultRunAi, rememberedAi } from '../lib/run-default-ai.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { centralLoginsNow, connectedAi, connectedAiNow } from './ai-connected.js';
 import { askImportLogin, openImportLogin } from './central-login.js';
+import { centralNoticeGate } from './central-notice.js';   // #6543 — 중앙 컴퓨터에서 열릴 때 크레딧 · 앱 설치 안내
 import { AI_BRAND } from '../lib/ai-logos.js';
 // 잎 모듈로 옮긴 것들의 재수출 — 종전 import 경로(run-picker)를 그대로 쓰는 소비자를 깨지 않는다.
 export { defaultNodeId, nodeCanRunAi, runPrefs, saveRunPrefs, type RunNode, type RunPrefs } from './run-prefs.js';
@@ -456,6 +457,8 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       const to = ch.id ? (nodes.find((n) => n.id === ch.id)?.name || ch.id) : '중앙 컴퓨터';
       toast(`«${ch.fellBack.name}»${FELL_BACK[ch.fellBack.why]} «${to}» 에서 엽니다.`);
     }
+    //  (#6543) 중앙에서 열리는데 내 컴퓨터가 없다 — 크레딧 · 앱 설치 안내 창. [앱 받기] · 닫기면 보내지 않는다(쓰던 글은 남는다).
+    if (!ch.id && !(await centralNoticeGate('', nodes))) return null;
     const ai = harnessKey;
     if (!ch.id && needsLoginAt(nodes, '', wantFor(ai))) {
       //  창 — [중앙 컴퓨터에 로그인] 은 가져오기를 **새 탭**으로 연다(이 탭의 쓰던 글 · 고른 칸은 그대로). 돌아올 주소로 지금 탭을 싣는다.
