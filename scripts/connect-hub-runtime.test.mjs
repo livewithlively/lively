@@ -256,6 +256,12 @@ async function PAGE_MAIN() {
       srv.apps = [github];
       return J({ ok: true });
     }
+    if (srv.personalRepo) {
+      if (p === GC + "/options") return J({ key: "repos", unit: "저장소", host: "github.com", can_register: true,
+        can_collect: true, options: [{ id: "solo/diary", label: "solo/diary", hint: "비공개", default_branch: "work" }] });
+      if (p === "/api/ui/repos") return J({ repos: [], can_register: true, domainmapRepos: [] });
+      if (p === "/api/ui/domainmap/repo/create" && post) return J({ id: 17 });
+    }
     if (p === GC + "/options" && srv.githubCollection) return J({ key: "repos", unit: "저장소", emptyMeansAll: true,
       options: srv.noRepoOptions ? [] : [{ id: "acme/web", label: "acme/web" }, { id: "acme/docs", label: "acme/docs" }] });
     if (p === "/api/ui/repos") return J({ repos: srv.repos });
@@ -579,6 +585,35 @@ async function PAGE_MAIN() {
     srv = base();
     return { cardCopy, actionCopy, fromTile, fromNotice, writesBeforeEnable, canRetry, enabled, keptScopeOpen, focusedAfterEnable, headingAfterEnable, noticeRemains,
       starts: D2.start.length, browsers: D2.browser.length, changes: posts(GC).slice(before) };
+  });
+  await step("code-web-direct", async () => {
+    const rows = [];
+    for (const app of ["github", "gitlab"]) {
+      srv = { ...base(), apps: [APP(app, app, "connect")], repos: [] };
+      await mount("normal", {});
+      await press(tile("code:" + app));
+      const label = q(".cnh-sel-go").textContent;
+      const duplicate = vis(".cnh-sel-manual");
+      const before = opened.length;
+      await press(q(".cnh-sel-go"), 300);
+      rows.push({ label, duplicate, detail: vis(".cnh-page"), selection: vis(".cnh-selbar"), opened: opened.length - before });
+    }
+    srv = base();
+    return rows;
+  });
+  await step("github-personal-code-only", async () => {
+    const create = "/api/ui/domainmap/repo/create";
+    const before = posts(GC).length, added = posts(create).length;
+    srv = { ...base(), apps: [APP("github", "깃허브", "set_scope")], credentials: [{ kind: "github_pat", has_secret: true }],
+      githubCollection: { me_connected: true, enabled: false, scope: {} }, personalRepo: true };
+    const drive = mkDrive();
+    await mount("normal", { drive, admin: true });
+    await press(tile("code:github"), 300);
+    await press(q("#cn-tool .rc-entry button"), 250);
+    await press(document.querySelector('.rc-row input[aria-label="solo/diary 코드 작업"]'));
+    await press(document.querySelector(".rc-actions .btn-primary"), 400);
+    srv = base();
+    return { collection: posts(GC).slice(before), registered: posts(create).slice(added), logins: drive.browser.length };
   });
   await step("github-collection-scope-input", async () => {
     const baseApp = { ...base(), apps: [APP("github", "깃허브", "set_scope")], credentials: [{ kind: "github_pat", has_secret: true }], repos: [] };
@@ -2424,6 +2459,13 @@ t("등록된 코드 저장소가 있어도 꺼진 수집을 알리고 선택한 
   assert.deepEqual(r.changes, [{ enabled: true, scope: { repos: "acme/docs" } }, { enabled: true, scope: { repos: "acme/docs" } }]);
   assert.deepEqual([r.enabled, r.keptScopeOpen, r.focusedAfterEnable, r.noticeRemains], [true, true, true, false]);
   assert.equal(r.headingAfterEnable, "켜고 끄기");
+});
+t("웹에서 깃허브나 깃랩만 고르면 직접 연결 단추 하나로 웹 상세 화면을 연다", () => {
+  assert.deepEqual(got("code-web-direct"), Array(2).fill({ label: "직접 연결", duplicate: false, detail: true, selection: false, opened: 0 }));
+});
+t("연결된 개인 계정에서 코드 작업만 선택하면 다시 로그인하거나 수집을 켜지 않고 저장소를 등록한다", () => {
+  assert.deepEqual(got("github-personal-code-only"), { collection: [], logins: 0,
+    registered: [{ name: "diary", git_url: "https://github.com/solo/diary.git", default_branch: "work" }] });
 });
 t("목록에서 저장한 범위를 못 찾으면 입력란에 범위를 유지하고, 전체 범위는 명시해서 켠다", () => {
   const r = got("github-collection-scope-input");

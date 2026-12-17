@@ -14,6 +14,7 @@ import { uiStats } from "../items/store.js";
 import type { Capability } from "./types.js";
 import { DM_KINDS, HttpError } from "./rest-util.js";
 import { refreshSharedRepo, checkGitRemote } from "../project/project-provision.js";
+import { permits } from "../auth/permissions.js";
 import { discoverRepos } from "../org/repo-discover.js";
 import { listRepoBranches } from "../preview/preview-stage.js";
 
@@ -40,7 +41,7 @@ const repoList: Capability = {
   scope: "context",
   input: {},
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/repos"], parse: () => ({}) }] },
-  handler: async () => {
+  handler: async (_input, user) => {
     let domainmapRepos: unknown[] = [];
     let domainmapError: string | null = null;
     try {
@@ -56,7 +57,8 @@ const repoList: Capability = {
       if (typeof r === "string") names.add(r);
       else if (r && typeof (r as { name?: unknown }).name === "string") names.add((r as { name: string }).name);
     }
-    return { domainmapRepos, mappingRepos, repos: [...names].sort(), domainmapError };
+    return { domainmapRepos, mappingRepos, repos: [...names].sort(), domainmapError,
+      can_register: permits(user, "context", { perm: "code", level: "write" }) };
   },
 };
 
@@ -174,19 +176,32 @@ const repoDiscover: Capability = {
     "⚠ SSH 자격뿐인 호스트는 목록 조회가 원천적으로 불가능하다(SSH 키를 받는 REST API 가 없다) — 빈 목록 + 안내를 반환하니 " +
     "git 주소를 직접 입력하면 된다. 반환 {options:[{host,name,full_path,http_url,ssh_url,default_branch,private}],hosts,note}.",
   scope: "context",
-  input: { host: z.string().trim().max(253).optional().describe("특정 호스트만 조회(생략하면 자격이 있는 전 호스트)") },
+  input: {
+    host: z.string().trim().max(253).optional().describe("특정 호스트만 조회(생략하면 자격이 있는 전 호스트)"),
+    connected_app: z.enum(["github", "gitlab"]).optional().describe("연결한 내 계정의 저장소 선택 목록만 조회. host보다 우선한다."),
+  },
   expose: {
     mcp: true,
     rest: [{
       method: "POST",
       paths: ["/api/ui/repos/discover"],
       parse: (req) => {
+        const app = req.body?.connected_app;
+        if (app === "github" || app === "gitlab") return { connected_app: app };
         const h = (req.body ?? {}).host;
         return h ? { host: String(h).trim() } : {};
       },
     }],
   },
-  handler: async (input: { host?: string }, user) => discoverRepos(user?.userId ?? null, input.host ?? null),
+  handler: async (input: { host?: string; connected_app?: string }, user) => {
+    // 수집 설정을 읽지 못해도 코드 등록 권한이 있으면 본인의 저장소를 고를 수 있다.
+    if (user?.userId && (input.connected_app === "github" || input.connected_app === "gitlab")) {
+      const { collectScopeOptions } = await import("../org/collect-scope-options.js");
+      const list = await collectScopeOptions(input.connected_app, user.userId);
+      return { ...list, can_register: permits(user, "context", { perm: "code", level: "write" }), can_collect: false };
+    }
+    return discoverRepos(user?.userId ?? null, input.host ?? null);
+  },
 };
 
 // git 주소 연결 확인(#825) — 저장 전에 ls-remote 로 접근 가능 여부 + 실제 기본 브랜치를 확인한다.

@@ -1,6 +1,6 @@
 // 수집, 수집 단위 탐색, 범위 선택은 모두 같은 설치의 저장소만 본다.
 // /user/repos 는 사용자가 연결한 다른 조직의 저장소까지 반환할 수 있다.
-type GithubRepo = { full_name: string; private?: boolean };
+type GithubRepo = { full_name: string; private?: boolean; default_branch?: string };
 export async function installationRepos(id: string, token: string, fetchFn: typeof fetch = fetch): Promise<GithubRepo[]> {
   if (!/^[1-9][0-9]*$/.test(id)) throw new Error("깃허브 설치 번호를 확인해 주세요.");
   const rows: GithubRepo[] = [];

@@ -65,12 +65,12 @@ const orgGithubConnect: Capability = {
     "GitHub App 설치·인가를 시작한다 — 반환된 authorization_url 의 GitHub 화면에서 **어느 저장소를 줄지 고르고** [허용]하면 " +
     "① 내 계정 토큰(이슈·PR 도구가 쓴다) ② 설치 정보(그 저장소들을 clone 할 수 있는 근거)가 함께 저장된다. " +
     "매니지드에서는 계정을 승인한 뒤 가져올 개인 계정이나 조직을 고른다. 설치가 없다면 깃허브에서 앱을 설치한다.",
-  scope: "items", input: {},
-  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/github/connect"], parse: () => ({}) }] },
-  handler: async (_input, user) => {
+  scope: "items", input: { choose_repos: z.boolean().optional().describe("저장소를 선택할 때까지 자동 수집을 보류한다") },
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/github/connect"], parse: req => ({ choose_repos: req.body?.choose_repos === true }) }] },
+  handler: async (input: { choose_repos?: boolean }, user) => {
     if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
     try {
-      const c = await startGithubAppConsent(user.userId);
+      const c = await startGithubAppConsent(user.userId, input.choose_repos === true);
       return {
         ok: true, authorization_url: c.authorizationUrl,
         message: "깃허브에서 계정을 승인하고 가져올 개인 계정이나 조직을 선택해 주세요.",

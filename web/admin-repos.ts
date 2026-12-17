@@ -5,6 +5,7 @@
 import { api, busy, el, errorNote, state, toast, uiText } from './core.js';
 import { overlay, overlayBox, skeleton } from './ui-primitives.js';
 import { embeddedHost, psBlock, psInputStyle, sectionHead } from './admin-widgets.js';
+import { openRepoChoices } from './repository-picker.js';
 import { openGitCredentialManager } from './admin-credentials.js';
 
 // ── 레포(git) 관리 — repo 테이블(=실제 git 레포)을 등록·git 연결·폐기·삭제. ──
@@ -12,11 +13,11 @@ import { openGitCredentialManager } from './admin-credentials.js';
 //  repo 는 code_unit 이 매핑되는 실 git 레포다. 여기 설정한 git_url/default_branch 는 도메인맵 스캔(webhook)과
 //  '내 컴퓨터에서 작업' 클론이 함께 쓰는 단일 소스. 편집은 context 스코프(없으면 읽기 전용).
 async function reposPanel(detail, data) {
-  const canEdit = state.admin.canContext;
+  let canEdit = state.admin.canContext;
   const reload = () => reposPanel(detail, data);
   busy(detail, el('div', { class: 'card' }, skeleton('레포를 불러오는 중')));
   let repos;
-  try { const r = await api('/api/ui/repos'); repos = (r && r.domainmapRepos) || []; }
+  try { const r = await api('/api/ui/repos'); repos = (r && r.domainmapRepos) || []; canEdit = r?.can_register ?? canEdit; }
   catch (e) { detail.replaceChildren(el('div', { class: 'card' }, errorNote(e, '레포를 불러오지 못했습니다'))); return; }
 
   const rows = el('div', { class: 'wikicat-rows' });
@@ -52,11 +53,11 @@ async function reposPanel(detail, data) {
   //   제목을 갖고 있으므로 그 자리에서만 머리를 접는다(같은 목록·같은 저장경로 — 사본 없음).
   detail.replaceChildren(...[
     embeddedHost(detail) ? null : sectionHead('레포(git) · ' + repos.length + '개', '우리 코드 레포를 등록합니다. 여기 등록한 레포로 도메인맵을 만들고, 프로젝트에서 코드 작업을 할 때 내려받습니다.'),
-    canEdit ? null : el('p', { class: 'admin-sub', style: 'margin:-4px 0 12px' }, el('span', { class: 'pill', text: '읽기 전용' }), ' 편집은 context 권한 필요'),
+    canEdit ? null : el('p', { class: 'admin-sub', style: 'margin:-4px 0 12px' }, el('span', { class: 'pill', text: '읽기 전용' }), ' 저장소를 등록하려면 코드 쓰기 권한이 필요해요.'),
     //  ⚠ [게이트웨이 git 계정 관리]는 흡수된 자리(#2556 [코드 저장소])에서는 그리지 않는다 — 그 화면은 열쇠를
     //   [git 인증] 칸에 모아 두고 있어서, 여기서도 그리면 같은 열쇠 창을 여는 버튼이 한 화면에 둘이 된다.
     (canEdit || (state.admin.canEdit && !embeddedHost(detail))) ? el('div', { class: 'admin-actions', style: 'margin:0 0 14px' },
-      canEdit ? el('button', { class: 'btn btn-ghost btn-sm', text: '+ 레포 추가', onclick: () => openRepoForm(null, reload) }) : null,
+      canEdit ? el('button', { class: 'btn btn-ghost btn-sm', text: '+ 레포 추가', onclick: () => openRepoChoices(null, reload, () => openRepoForm(null, reload)) }) : null,
       (state.admin.canEdit && !embeddedHost(detail)) ? el('button', { class: 'btn btn-ghost btn-sm', text: '게이트웨이 git 계정 관리', onclick: () => openGitCredentialManager('gateway') }) : null) : null,
     el('div', { class: 'wikicat' }, el('div', { class: 'wikicat-group' }, rows)),
   ].filter(Boolean));
