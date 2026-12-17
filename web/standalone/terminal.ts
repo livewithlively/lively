@@ -944,7 +944,6 @@ export function __injectRefsForTest(refs: Record<string, any>): void {
   if ('explorerEl' in refs) explorerEl = refs.explorerEl;
   if ('mdockEl' in refs) mdockEl = refs.mdockEl;   // #5820 입력칸 접기 시험 — 글 상자가 켜진 폰 화면으로 둔다
   if ('echoWaitMs' in refs) ECHO_WAIT_MS = refs.echoWaitMs;
-  if ('uploadDoneMs' in refs) UPLOAD_DONE_MS = refs.uploadDoneMs;
   if ('termMeta' in refs) applyTermUi(refs.termMeta);
 }
 let curDir = '';
@@ -2092,7 +2091,8 @@ function showDropHint() {
 //   다 올라갈 때까지 아무 표시가 없었다. 올라가는지 몰라 같은 파일을 다시 놓았고, 두 업로드가 같은 이름으로 가서 경로가
 //   입력창에 두 번 들어갔다. 그래서:
 //   · 올리는 동안 사라지지 않는 칸(.upq) — 파일 이름·크기·퍼센트·[취소]. fetch 는 업로드 진행률을 주지 않아 XHR 로 보낸다
-//     (putWithProgress). 다 올리면 «다 올렸어요» 로 바꾸고 UPLOAD_DONE_MS 뒤 걷는다. 못 올리면 이유를 남기고 사람이 [닫기]로 걷는다.
+//     (putWithProgress). 다 올리면 그 자리에서 줄을 걷는다 — 경로가 입력창에 들어가는 것이 곧 완료 표시다(#6526, 원준 2026-12-17:
+//     다 올린 뒤 몇 초 남는 줄이 필요 없다). 못 올리면 이유를 남기고 사람이 [닫기]로 걷는다.
 //   · 같은 파일(이름·크기·수정 시각)이 올라가는 중이면 다시 올리지 않고 알린다 · 함께 올라가는 같은 이름은 번호를 달리 준다
 //     (판정은 upload-queue.ts — 순수, 시험이 직접 부른다).
 //   · 올리는 동안 창을 닫거나 새로고침하려 하면 브라우저가 묻는다(guardUploadUnload).
@@ -2100,9 +2100,8 @@ function showDropHint() {
 //   바로 위»다(화면 고정 자리면 바를 덮는다). 세션 그리드의 칸(iframe)에서도 그 칸 안에 선다.
 //  끊겨도 반쯤 쓴 파일은 남지 않는다 — 서버는 임시 파일에 받다가 다 받은 뒤에야 이름을 바꾼다(src/terminal/upload-file.ts).
 const upBook = new UploadBook();
-const upUi = new Map<number, { row: any; nameEl: any; pctEl: any; bar: any; fill: any; sub: any; btn: any; ctl: AbortController | null; hideT: any }>();
+const upUi = new Map<number, { row: any; nameEl: any; pctEl: any; bar: any; fill: any; sub: any; btn: any; ctl: AbortController | null }>();
 let upqEl: any = null;
-let UPLOAD_DONE_MS = 4000;   // 다 올린 줄을 걷는 시간 — 시험이 줄인다(__injectRefsForTest)
 
 function upqPanel() {
   const host = panesEl || document.body;
@@ -2123,7 +2122,7 @@ function paintUpload(job: UpJob) {
     btn.addEventListener('mousedown', (e) => e.preventDefault());
     btn.addEventListener('click', () => upButton(job));
     const row = el('div', { class: 'upq-row' }, el('div', { class: 'upq-head' }, nameEl, pctEl), bar, el('div', { class: 'upq-foot' }, sub, btn));
-    u = { row, nameEl, pctEl, bar, fill, sub, btn, ctl: null, hideT: null };
+    u = { row, nameEl, pctEl, bar, fill, sub, btn, ctl: null };
     upUi.set(job.id, u);
     upqPanel().append(row);
   }
@@ -2145,7 +2144,6 @@ function paintUpload(job: UpJob) {
 function dropUpRow(job: UpJob) {
   const u = upUi.get(job.id);
   if (!u) return;
-  if (u.hideT) clearTimeout(u.hideT);
   u.row.remove();
   upUi.delete(job.id);
   if (!upUi.size && upqEl) upqEl.remove();
@@ -2155,11 +2153,10 @@ function upButton(job: UpJob) {
   if (job.state === 'send') { const u = upUi.get(job.id); if (u && u.ctl) u.ctl.abort(); return; }   // 마무리는 sendUpload 의 catch 가 한다
   dropUpRow(job);   // 다 올렸다·못 올렸다 — 사람이 닫는다
 }
-function upDone(job: UpJob, note: string) {
-  job.state = 'done'; job.note = note || ''; job.loaded = job.size;
-  paintUpload(job);
-  const u = upUi.get(job.id);
-  if (u) u.hideT = setTimeout(() => dropUpRow(job), UPLOAD_DONE_MS);
+//  다 올렸다 — 줄을 남기지 않고 바로 걷는다(#6526). 경로가 입력창에 들어간 것이 완료 표시다.
+function upDone(job: UpJob) {
+  job.state = 'done'; job.loaded = job.size;
+  dropUpRow(job);
 }
 
 // 올리는 동안 창을 닫거나 새로고침하려 하면 브라우저가 한 번 묻는다(올리던 파일은 거기서 멈춘다). 도는 동안만 건다.
@@ -2299,12 +2296,11 @@ async function runDrop(job: UpJob, file) {
   // ★ #4229 — 폰(모바일 입력 바가 켜진 상태)에선 경로를 PTY 가 아니라 **입력 바의 글 상자**에 넣는다. 폰의 글은 그 상자에서
   //  완성해 [보내기]로 한 번에 나가므로, 경로만 터미널 줄에 먼저 꽂으면 사람이 쓰는 글과 경로가 두 자리로 갈린다(그리고
   //  터미널 줄은 폰에서 읽기 전용이라 고칠 수도 없다). 데스크톱·바를 끈 폰은 종전대로 sendInput.
-  const toDock = insertIntoComposer(' ' + quoted + ' ');
-  if (!toDock) sendInput(' ' + quoted + ' '); // 경로를 입력창에 삽입(앞뒤 공백)
-  // 알림은 파일명 기준으로 말한다(#1235) — 절대경로는 입력창에 이미 보이고, 사람이 자기가 넣은 걸 알아보는 단서는 이름이다.
+  if (!insertIntoComposer(' ' + quoted + ' ')) sendInput(' ' + quoted + ' '); // 경로를 입력창에 삽입(앞뒤 공백)
+  //  경로가 입력창에 들어간 것이 곧 완료 표시라 진행 줄은 바로 걷는다(#6526 — «다 올렸어요» 줄을 남기지 않는다).
   //  ⚠ 입력창 표시 자체를 파일명으로 바꿀 수는 없다: sendInput 은 PTY 로 바이트를 흘릴 뿐이고 그 줄을 그리는 건
   //   클로드 코드 TUI 라, 화면에 보이는 문자열이 곧 클로드가 받는 문자열이다(표시만 갈아끼울 층이 없다).
-  upDone(job, toDock ? '경로를 입력칸에 넣었어요. 설명을 적고 보내세요.' : '경로를 입력창에 넣었어요. 설명을 적고 Enter 를 누르세요.');
+  upDone(job);
   if (explorerLoaded) loadDir(curDir);
 }
 // keyFile — 같은 파일 판정에 쓸 원본(queueUpload 머리말).
@@ -4439,7 +4435,7 @@ async function uploadMany(files, dir) {
   for (const [job, f] of jobs) {
     if (job.state !== 'wait') continue;
     upBook.reserve(job, []);
-    if (await sendUpload(job, f, (dir ? dir + '/' : '') + job.name)) upDone(job, '');
+    if (await sendUpload(job, f, (dir ? dir + '/' : '') + job.name)) upDone(job);
   }
   loadDir(curDir);
 }
