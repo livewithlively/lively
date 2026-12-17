@@ -2366,18 +2366,18 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         let lastSaved = String(instance.state?.url || '');
         let timer = 0;
         const saveUrl = (url: string): void => {
-          if (!url || url === lastSaved) return;
+          if (url === lastSaved) return;
           lastSaved = url;
           window.clearTimeout(timer);
           timer = window.setTimeout(() => { void updateAppInstance(instance.id, { state: { url } }).catch(() => {}); }, 300);
         };
-        const root = browserSurface({
+        const browser = browserSurface({
           url: String(instance.state?.url || instance.app.system?.home || 'https://www.google.com/'),
           title: instance.title || instance.app.title,
           onUrl: saveUrl,
         });
-        tab.center.replaceChildren(root);
-        tab.appView = { destroy: () => { window.clearTimeout(timer); root.remove(); } };
+        tab.center.replaceChildren(browser.root);
+        tab.appView = { destroy: () => { window.clearTimeout(timer); browser.destroy(); } };
       } else if (instance.subject_kind === 'session' && instance.subject_ref) {
         // 현재 세션의 공개·공유 링크는 #/s/:id가 정본이다. 복원된 #/i route만 같은 탭 안에서 그 정본으로 넘긴다.
         goSession(instance.subject_ref, tab);
@@ -2548,7 +2548,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       } else if (a && a.kind === 'browser') {
         let url = a.home || '';
         if (segs[2]) { try { url = decodeURIComponent(segs[2]); } catch { url = segs[2]; } }
-        tab.center.replaceChildren(browserSurface({ url, title: a.title }));
+        const browser = browserSurface({ url, title: a.title });
+        tab.center.replaceChildren(browser.root);
+        tab.appView = browser;
         markActive('app:' + a.key);
       } else {
       const hash = a ? a.route + (rest ? '/' + rest : '') : segs.slice(1).join('/');
