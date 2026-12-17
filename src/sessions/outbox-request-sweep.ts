@@ -172,6 +172,12 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //  ⚠ 반드시 **테넌트 스코프**다 — 전역으로 달면 딱 한 테넌트만 앱을 받는다.
   { key: "builtin-app-seed", intervalMs: SIX_HOURS_MS,
     run: () => import("../apps/seed.js").then((m) => m.seedBuiltinApps()) },
+  // 쓰지 않는 수집기 빈 칸 정리(#6533) — CP 프로비저너가 새 워크스페이스마다 심는 «토큰 붙여넣기» 칸(슬랙 · 노션)은 가져오기 연결로 리브가 수집기를
+  //  만든 뒤에는 할 일이 없는데, 남으면 수집기 설정에 «직접 만듦 · 토큰을 넣어 주세요» 로 서서 가져오기 화면(«모으는 중»)과 말이 갈린다.
+  //  슬랙 켜기가 그 자리에서 치우고, 이 정비는 그 전에 연결한 워크스페이스와 노션의 남은 칸을 줍는다. 손대지 않은 칸만 지운다(org/collector-shells.ts).
+  //  지울 것이 없으면 조회 한 번이다. ⚠ 테넌트 스코프 — 수집기는 그 워크스페이스 것이다(RLS). 셀프호스트도 같은 정의로 돈다(housekeeping).
+  { key: "collector-shell-prune", intervalMs: SIX_HOURS_MS, housekeeping: true,
+    run: () => import("../org/collector-shells.js").then((m) => m.pruneUntouchedShells()) },
   // 묶음 보정(#1631, 2026-09-14) — 처음 설정을 끝냈는데 묶음이 0개로 남은 워크스페이스를 한 번 채운다(실측 lively-agent-2-6a84).
   //  워크스페이스마다 결론이 나면 그 프로세스에선 다시 안 본다(group-backfill.ts) — 주기는 그 한 번이 늦지 않을 정도면 된다.
   //  ⚠ 테넌트 스코프 — 묶음·카테고리·구성원 전부 그 워크스페이스 것이다.

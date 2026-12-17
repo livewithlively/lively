@@ -1029,6 +1029,9 @@ a.cxr-row .cxr-chev { transition: transform .25s cubic-bezier(.2,.8,.2,1); }
   background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-ink); font-size: 12.5px; font-weight: 600; align-self: flex-start; }
 .cxc-issue .cxc-ic { color: var(--warn-deep); }
 .cxc-issue .btn-text { padding: 0; font-size: 12.5px; }
+/* (#6533) 고칠 것이 아니라 알리는 줄 — 가져오기 연결이 맡아서 쓰지 않는 칸. 경고색을 쓰지 않는다. */
+.cxc-issue.is-quiet { background: var(--bg-note); border-color: var(--line-note); color: var(--ink-note); font-weight: 500; flex-wrap: wrap; }
+.cxc-issue.is-quiet .cxc-ic { color: var(--muted-head); }
 .cxc-acts { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; padding-top: 2px; }
 /* 스위치 — DS §6.4 규격(40×23). [외부 앱 연결]의 .cn-sw 와 같은 모양, 이 화면 파일에 국소로 둔다. */
 .cxc-sw { appearance: none; -webkit-appearance: none; width: 40px; height: 23px; margin: 0 4px 0 0; border: 0; border-radius: 999px;
