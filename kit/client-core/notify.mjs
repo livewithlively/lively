@@ -55,7 +55,7 @@ export function snapshotSessions(sessions) {
   const out = new Map();
   for (const s of Array.isArray(sessions) ? sessions : []) {
     if (!s || !s.id || !s.owned) continue;
-    if (s.harness === "shell") continue;
+    if (s.harness === "shell" || s.helper === "connect") continue;
     out.set(String(s.id), {
       id: String(s.id),
       name: sessionNotifyName(s.id, s.title, s.label) || "이름 없는 세션",

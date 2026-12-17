@@ -37,6 +37,7 @@ import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts, type ModelMe
 import { memberModelMenus } from "./member-model-menus.js";
 import { makeTurnNotifier } from "./turn-done-notify.js";   // #5964 — «작업 끝» 을 정말 끝났을 때만
 import { phaseNotifyName, type NotifySessionInfo } from "./session-notify-name.js";
+import { CONNECT_HELPER_MARK, helperIdsOf, isHelperLaunch, markHelperRows } from "../sessions/connect-helper.js";
 import { phaseEventKind, sessionNotifyName } from "../../kit/client-core/notify.mjs";
 import { pushSessionPhase } from "../push/dispatch.js";   // #6197 휴대폰 푸시 — 데스크톱 배너와 같은 사건
 import type { SessionPhaseChange } from "./phase.js";
@@ -955,7 +956,6 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  가져오기 창으로만 보인다(사람에게 도우미는 하나다). 조회 실패는 표시 없이 나간다(종전 화면 그대로).
     try {
       const { getLivProfile } = await import("../org/store.js");
-      const { helperIdsOf, markHelperRows } = await import("../sessions/connect-helper.js");
       const ids = helperIdsOf((await getLivProfile(idOf(userOf(req))))?.connect_helper);
       if (ids.length) markHelperRows(merged, new Set(ids), (s) => s.id);
     } catch (e) { logger.warn({ err: e }, "세션 목록 도우미 표시 실패 — 표시 없이 나간다(비치명)"); }
@@ -968,6 +968,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         const st = modes.get(s.id);
         if (st) {
           s.livelyMode = st.incognito ? "incognito" : st.read_only ? "readonly" : "normal";
+          if (st.owner === idOf(userOf(req)) && isHelperLaunch(st)) Object.assign(s, { helper: CONNECT_HELPER_MARK });
           if (!("task" in s && s.task)) s.kind = normalizeSessionKind(st.kind);
           if (st.owner === idOf(userOf(req)) && st.creation_origin) s.creationOrigin = st.creation_origin;
         }
@@ -2510,8 +2511,16 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   //  #5964 — 미는 사건은 «알림 축의 단계» 로 고른다(turn-done-notify 머리말): 백그라운드 작업이 남은 idle · 턴 끝을 막은 훅이 이어 가는
   //   idle 은 끝이 아니다 · 끝은 몇 초 가라앉힌 뒤 민다. 저장된 단계(사이드바·종료 규칙)는 그대로다. 중앙·노드 세션 둘 다 여기를 지난다.
   const turnNotify = makeTurnNotifier();
-  const notifyPhaseChange = async (id: string, owner: string, change: SessionPhaseChange, label: string | null, info: Omit<NotifySessionInfo, "label">): Promise<void> => {
+  const notifyPhaseChange = async (id: string, owner: string, change: SessionPhaseChange, label: string | null, info: Omit<NotifySessionInfo, "label">, state: SessionState | undefined): Promise<void> => {
     try {
+      // 도우미의 대기 요청은 가져오기에서 따로 보낸다. 일반 세션 배너와 휴대폰 푸시는 모두 생략한다.
+      // 상태 저장은 이미 마쳤다. 이름이 바뀐 도우미도 소유자의 기록으로 확인한다.
+      if (phaseEventKind(change.prev, change.phase)) {
+        if (isHelperLaunch(state)) return;
+        const { getLivProfile } = await import("../org/store.js");
+        const profile = await getLivProfile(owner).catch(() => null);
+        if (helperIdsOf(profile?.connect_helper).includes(id)) return;
+      }
       const account = accountRoutesActive() ? await notifyAccountOf(owner) : null;
       const name = phaseEventKind(change.prev, change.phase)
         ? await phaseNotifyName(id, owner, { label, ...info })
@@ -2566,7 +2575,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #5964 — «이어 간다» 는 알림 판정에만 쓴다. 저장된 단계(사이드바 · 종료 규칙)와 bg·예약은 건드리지 않는다 — 막힌 턴 끝의 idle 이
       //   그대로 남고, 이어 간 턴이 도구를 쓰면 busy 가, 끝나면 idle 이 종전대로 새긴다(리뷰 지적: hold 를 busy 로 새기면 bg·wake 를 잃는다).
       if (hold) {
-        turnNotify.report(id, turnOf(null), (c) => { void notifyPhaseChange(id, me, c, st.label, { dir: st.dir }); });
+        turnNotify.report(id, turnOf(null), (c) => { void notifyPhaseChange(id, me, c, st.label, { dir: st.dir }, st); });
         res.json({ ok: true });
         return;
       }
@@ -2580,7 +2589,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  "AI 를 여러 개 돌리다 끝나는 것마다 바로 받는다"가 여기서 성립한다. 구독자가 없으면 아무 일도 안 한다.
       //  이름은 desired 행의 라벨을 준다 — 종전엔 전이마다 tmux 로 @box_label 을 다시 읽었다(같은 계수 1.1/분).
       //  #5964 — 전이가 없어도 넘긴다: 백그라운드 작업이 다 끝난 idle(같은 idle 재보고)이 «끝» 이다. 무엇을 밀지는 turnNotify 가 정한다.
-      turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, st.label, { dir: st.dir }); });   // 응답을 막지 않는다 — 훅은 핫패스다
+      turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, st.label, { dir: st.dir }, st); });   // 응답을 막지 않는다 — 훅은 핫패스다
       //  #5790 — 턴이 끝났다(idle) → 이 세션이 프로젝트 폴더에 만든 결과물을 자료로. 중앙 세션은 공유 저장소에 직접 써서
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
       if (phase === "idle") void sweepSessionOutputs(st);
@@ -2597,7 +2606,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     if (ns.owner !== me) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
     const notifyInfo = { savedLabel: st?.label, title: ns.title, nodeId: ns.node.id };
     if (hold) {   // #5964 — 위 중앙 갈래와 같다(알림 판정에만 · 노드에 새기지 않는다)
-      turnNotify.report(id, turnOf(null), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo); });
+      turnNotify.report(id, turnOf(null), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
       res.json({ ok: true });
       return;
     }
@@ -2611,7 +2620,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // #1842 — 노드가 돌려준 전이를 그대로 민다. 구 노드는 change 를 안 보내므로 undefined → 폴링이 커버한다(무회귀).
       const change = relayedChange(relay);   // #5964 — 모양을 다시 본다(구 노드는 change 가 없다 → null)
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
-      if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo); });
+      if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
     }
     res.json({ ok: true });
   }));

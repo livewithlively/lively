@@ -34,6 +34,18 @@ test("내부 번호는 폴링이나 이전 서버의 실시간 알림에도 표�
 
 // ── P: 푸시 한 통 = 데스크톱 배너와 같은 사건 · 같은 문구 ─────────────────────────
 
+test("실시간 연결이 끊겨 목록을 비교할 때도 도우미의 대기와 완료는 일반 세션 알림에서 빠진다", () => {
+  const rows = (working, awaiting) => notify.snapshotSessions([
+    { id: "box-h", owned: true, helper: "connect", label: "새 이름", working, awaiting },
+    { id: "box-me", owned: true, label: "연결 도우미", working, awaiting },
+  ]);
+  const before = rows(true, false);
+  for (const waiting of [false, true]) {
+    const events = notify.diffSessions(before, rows(false, waiting), {});
+    assert.deepEqual(events.map(e => e.id), ["box-me"]);
+  }
+});
+
 test("P1(E1) 세션 완료 — 데스크톱 스트림 판정(streamEvent)이 고른 사건을 그대로 한 통으로 · 문구는 배너 함수 그대로", () => {
   const ev = session({});
   const a = pushAlertOf(ev);

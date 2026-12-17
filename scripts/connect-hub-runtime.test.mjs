@@ -1889,6 +1889,32 @@ async function PAGE_MAIN() {
       D.busy = false; await talkGo(D, uid); await sleep(QT + 1500);
     };
 
+    await step("helperNotice", async () => {
+      const D = mkDriveX(); srv = base();
+      const opts = { drive: D, userId: "u-helper-notice" };
+      await mount("normal", opts);
+      await pickGo(["slack", "notion"]); await press(q(".cnh-mini"), 100);
+      const sid = D.session[0];
+      D.live = { sessionId: sid, busy: false, handoff: true };
+      const snap = () => ({ sheet: vis(".cnh-sheet"), qbar: vis(".cnh-qbar"), browser: D.browser.at(-1), starts: D.start.length });
+      cur.revealHelper("old-helper"); await sleep(100);
+      const stale = snap();
+      cur.revealHelper(sid); await sleep(100);
+      const same = snap();
+      await press(q(".cnh-mini"), 100);
+      D.tell(); await sleep(200);
+      const collapsed = snap();
+      await mount("normal", { ...opts, keepRun: true });
+      const back = snap();
+      cur.revealHelper(sid); await sleep(100);
+      const returned = snap();
+      const B = mkDriveX(); B.live = { sessionId: "box-9", busy: false, handoff: true };
+      await mount("normal", { drive: B, userId: "u-helper-shut" });
+      B.handoff(true); await press(q(".cnh-mini"), 100);
+      cur.revealHelper("box-9"); await sleep(100);
+      const reopened = { ...rs(), starts: B.start.length };
+      srv = base(); return { sid, stale, same, collapsed, back, returned, reopened };
+    });
     await step("ra1", async () => {
       const D = mkDriveX(); D.live = { sessionId: "box-9", busy: true, handoff: false }; srv = base();
       await mount("normal", { drive: D, userId: "u-ra1" }); await sleep(300);
@@ -2804,6 +2830,14 @@ const STOOD = (sid) => ({ sheet: true, rest: false, go: false, x: false, term: s
 const RESTING = { sheet: true, rest: true, go: true, x: true, term: null, web: true };
 const NOWIN = { sheet: false, rest: false, go: false, x: false, term: null, web: false };
 const pick = (o) => ({ sheet: o.sheet, rest: o.rest, go: o.go, x: o.x, term: o.term, web: o.web });
+t("알림을 누르면 해당 도우미의 접힌 창을 펼친다. 돌아오거나 닫은 뒤에도 원래 브라우저를 쓰고 새 지시를 보내지 않는다", () => {
+  const r = got("helperNotice");
+  assert.ok(r.sid);
+  for (const s of [r.stale, r.collapsed, r.back]) assert.deepEqual([s.sheet, s.qbar], [false, true]);
+  for (const s of [r.same, r.returned]) assert.deepEqual(s, { sheet: true, qbar: false, browser: r.sid, starts: 1 });
+  assert.deepEqual([pick(r.reopened), r.reopened.starts], [STOOD("box-9"), 0]);
+});
+
 t("RA1 ★ 살아 있는 도우미가 일하는 중(이 화면이 시작하지 않았다) → 그 세션의 연결 창이 선다 · 맡기기 0 · 차례 칸 없음", () => {
   const r = got("ra1");
   assert.equal(r.asked, true, "시험 전제 — 화면이 셸에 도우미를 물어야 한다");

@@ -87,7 +87,7 @@ export interface HubDrive {
    *  busy — 일하는 중이거나 화면에 질문을 띄웠다(모르면 null) · handoff — 이 컴퓨터의 그 세션 브라우저 탭이 사람에게 넘어와 있다.
    *  가져오기를 여는 것만으로 도우미를 새로 띄우지 않는다 — 이미 떠서 일하거나 사람을 기다리는 것만 그 창을 세운다.
    */
-  helper?(): { sessionId: string; busy: boolean | null; handoff: boolean; closed?: boolean; prompt?: string } | null;
+  helper?(sessionId?: string): { sessionId: string; busy: boolean | null; handoff: boolean; closed?: boolean; prompt?: string } | null;
   /** (#5999) 도우미의 사정이 바뀌었을 수 있다(브라우저 넘김이 뜨거나 걷혔다) — 화면이 곧 다시 본다. 돌려준 함수로 끊는다. */
   watch?(fn: () => void): () => void;
   /**
@@ -187,6 +187,8 @@ export const HELPER_LOOK_MS = 3_000;
 /** (#5999) 방금 맡긴 세션의 «멈춤» 은 이만큼 믿지 않는다 — 새로 연 세션이 목록에 «떠 있다» 로 오르기까지의 틈. 떠 있는 것을 한 번 봤으면 곧바로 믿는다. */
 export const REST_GRACE_MS = 60_000;
 export interface Hub {
+  /** 알림에서 요청한 연결을 다시 보여 준다. 새 지시를 보내지 않는다. */
+  revealHelper(sessionId: string): void;
   /** 다른 것을 연다(주소가 바뀌었다) — 화면을 새로 짜지 않는다. null 이면 상세를 닫는다. */
   select(pane: string | null): void;
   alive(): boolean;
@@ -482,6 +484,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let aiPage = false;
   /** 가져오는 중 창 — open(크게) · mini(맨 위 한 줄) · 없음. help — 왼쪽에 세션 대화를 연다. */
   let sheet: 'open' | 'mini' | null = null;
+  let noticeSid = '';
   let help = false;
   /** (#6173) 첫 말을 맡기는 중 — 세션이 아직 없어도 창은 먼저 선다(윈도우 피드백 «창 뜨는 게 너무 오래 걸려 · 무조건 먼저 띄우고 로딩»). */
   let booting = false;
@@ -2594,19 +2597,36 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  화면이 닫은 세션. 사람이 닫은 창(RUN.shut)은 같은 사정으로는 다시 세우지 않는다 — 닫은 뒤 **새로 뜬 넘김**이 있을 때,
    *  또는 화면을 새로 세웠는데(fresh) 넘김이 떠 있을 때만 다시 세운다(사람이 눌러야 할 것이 있다).
    */
+  function revealHelper(sessionId: string): void {
+    if (gone || !drive || !sessionId) return;
+    noticeSid = sessionId;
+    if (groups) lookHelper(false);
+  }
   function lookHelper(fresh: boolean): void {
+    if (noticeSid && groups && !gone && drive) {
+      if (RUN.sessionId === noticeSid && (planLive() || RUN.talk)) {
+        noticeSid = '';
+        if (!curDirect() && !curHand()) openSheet();
+        return;
+      }
+      // 옛 알림이 진행 중인 다른 연결을 바꾸면 안 된다.
+      if (sheet || planLive() || RUN.talk) noticeSid = '';
+    }
     if (gone || !drive || !drive.helper || onb || !groups) return;
     if (sheet || booting || sending || RUN.resuming || modalOpen || starting.size > 0 || planLive()) return;
     let h: ReturnType<NonNullable<HubDrive['helper']>> = null;
-    try { h = drive.helper(); } catch (_) { h = null; }
+    try { h = drive.helper(noticeSid || undefined); } catch (_) { h = null; }
     const shut = RUN.shut;
     if (!h || !h.sessionId) return;
     const sid = h.sessionId;
     const hand = h.handoff === true;
+    const requested = noticeSid === sid;
+    if (noticeSid && !requested) { noticeSid = ''; return; }
+    noticeSid = '';
     if (shut && shut.sid === sid && !hand) shut.hand = false;   // 닫은 뒤 넘김이 걷혔다 — 다음 넘김은 새 넘김이다
     if (RUN.closed === sid) return;
     if (!hand && h.busy !== true) return;
-    if (shut && shut.sid === sid && (!hand || (shut.hand && !fresh))) return;
+    if (!requested && shut && shut.sid === sid && (!hand || (shut.hand && !fresh))) return;
     //  세운다 — 차례 없는 연결의 창으로(끝난 차례의 자국은 걷는다). 이 화면이 맡겨 두고 창만 닫았던 세션이면 그 연결 그대로다(맡긴 말을 안다).
     //   그 밖은 이 화면이 맡긴 말이 없다(이어 하기는 앱을 정하지 않은 말로 하고, 화면이 닫아 달라고 부르지 않는다).
     if (RUN.plan.length) resetPlan();
@@ -2811,7 +2831,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   void reloadTiles();
   return {
     select,
-    showLogin, centralLogin,
+    showLogin, centralLogin, revealHelper,
     alive: () => !gone && root.isConnected,
     firstRun: () => !gone && firstRun && !!groups,
     destroy(): void {

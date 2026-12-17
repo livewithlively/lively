@@ -65,7 +65,7 @@ test("★ 연결 도우미의 대기는 가져오기로 보낸다 — 다른 세
   const by = new Map(sent.map((x) => [x.dedupe_key, x]));
   const h = by.get("ai-session:awaiting:box-h");
   assert.ok(h, "도우미 대기 알림이 안 갔다");
-  assert.equal(h!.href, "#/connect", "★ 도우미 알림이 숨은 세션 화면으로 간다");
+  assert.equal(h!.href, "#/connect?helper=box-h", "★ 도우미 알림이 숨은 세션 화면으로 간다");
   assert.equal(h!.title, "연결 도우미가 기다려요");
   assert.deepEqual([h!.memberId, h!.kind], ["yoon", "session"]);
   assert.equal(by.get("ai-session:awaiting:box-n")?.href, "#/s/box-n", "이름이 다른 세션까지 가져오기로 보낸다");
@@ -86,9 +86,9 @@ test("★ 이름이 바뀐 연결 도우미도 도우미 id 로 알아봐 가져
     helperIds: async (owner) => { asked.push(owner); if (owner === "jang") throw new Error("기록 DB 오류"); return new Set(["box-r"]); },
   });
   const by = new Map(sent.map((x) => [x.dedupe_key, x]));
-  assert.equal(by.get("ai-session:awaiting:box-r")?.href, "#/connect", "★ 이름이 바뀐 도우미가 숨은 세션 화면으로 간다");
+  assert.equal(by.get("ai-session:awaiting:box-r")?.href, "#/connect?helper=box-r", "★ 이름이 바뀐 도우미가 숨은 세션 화면으로 간다");
   assert.equal(by.get("ai-session:awaiting:box-o")?.href, "#/s/box-o", "도우미가 아닌 세션까지 가져오기로 보낸다");
-  assert.equal(by.get("ai-session:awaiting:box-j")?.href, "#/connect", "기록을 못 읽었는데 이름으로도 못 알아봤다");
+  assert.equal(by.get("ai-session:awaiting:box-j")?.href, "#/connect?helper=box-j", "기록을 못 읽었는데 이름으로도 못 알아봤다");
   assert.deepEqual(asked.sort(), ["jang", "yoon"], "같은 사람의 기록을 세션마다 다시 읽었다");
 });
 
