@@ -5523,15 +5523,16 @@ export const CODE_COLOR = { light: '#A04F12', dark: '#E7A36B' };
  *   어두운 판 = 바탕과의 차(difference)로 바탕을 검정으로 → 채도 걷기 → 회색을 흰색까지 끌어올림(color-dodge · 검정은 검정)
  *    → 파랑을 곱함(multiply · 흰 글자 = 파랑) → 바탕색과 밝은 쪽(lighten · 검정 = 바탕). 더 짧은 길은 실측으로 버렸다:
  *    color 하나 = 흰 글자가 흰 채 · darken 하나 = 코드 색 글자가 초록 · multiply·color = 바탕에 남색 띠. */
-export function linkTint(bg: string): { dark: boolean; blue: string; layers: Array<[string, string]> } {
+export function linkTint(bg: string, linkColor?: string): { dark: boolean; blue: string; layers: Array<[string, string]> } {
   const dark = bgIsDark(bg);
+  const blue = linkColor || (dark ? LINK_BLUE.dark : LINK_BLUE.light);
   //  비침(바탕 알파 0 — 카드 뒤가 비친다): 겹이 섞일 바탕이 없어 겹 색이 그대로 칠해진다(리뷰 지적 — 링크마다 색 상자). 밑줄만.
   if (/^rgba\([^)]*,\s*0(?:\.0*)?\s*\)$/i.test(String(bg || '').trim()) || /^#[0-9a-f]{6}00$/i.test(String(bg || '').trim())) {
-    return { dark, blue: dark ? LINK_BLUE.dark : LINK_BLUE.light, layers: [] };
+    return { dark, blue, layers: [] };
   }
-  if (!dark) return { dark, blue: LINK_BLUE.light, layers: [['saturation', '#808080'], ['lighten', LINK_BLUE.light]] };
+  if (!dark) return { dark, blue, layers: [['saturation', '#808080'], ['lighten', blue]] };
   const hex = '#' + bgRgb(bg).map((x) => x.toString(16).padStart(2, '0')).join('');
-  return { dark, blue: LINK_BLUE.dark, layers: [['difference', hex], ['saturation', '#808080'], ['color-dodge', '#999999'], ['multiply', LINK_BLUE.dark], ['lighten', hex]] };
+  return { dark, blue, layers: [['difference', hex], ['saturation', '#808080'], ['color-dodge', '#999999'], ['multiply', blue], ['lighten', hex]] };
 }
 /** (순수 — 테스트 대상) 같은 행의 겹치는·맞닿는 조각을 하나로 — 글자로 찾은 URL 과 OSC 8 로 찾은 같은 URL 이 두 번 칠해지지 않게
  *  (겹이 두 번이면 어두운 판 5겹은 색이 틀어지고 반투명 밑줄은 진해진다 — 리뷰 지적). */
@@ -5547,7 +5548,9 @@ export function mergeSegs(segs: Array<{ row: number; c0: number; c1: number }>):
 }
 /** (순수 — 테스트 대상) 하네스의 코드 색(256색 105 · 153)을 파랑이 아닌 코드 색으로 바꾼 테마 사본. */
 export function withCodeColor<T extends { background?: string }>(th: T): T & { extendedAnsi: string[] } {
-  const c = bgIsDark(String(th.background || '')) ? CODE_COLOR.dark : CODE_COLOR.light;
+  const dark = bgIsDark(String(th.background || ''));
+  const cx = codexTheme(dark);
+  const c = Object.is(th, cx) ? cx.green : dark ? CODE_COLOR.dark : CODE_COLOR.light;
   const ext: string[] = [];
   ext[105 - 16] = c; ext[153 - 16] = c;
   return Object.assign({}, th, { extendedAnsi: ext });
@@ -5718,7 +5721,9 @@ function drawLinkUnderlines(): void {
     }
   }
   const segs = mergeSegs(found);
-  const tint = linkTint(String((term.options.theme && term.options.theme.background) || ''));
+  const bg = String(term.options.theme?.background || '');
+  const cx = codexTheme(bgIsDark(bg));
+  const tint = linkTint(bg, TERM_UI.harness === 'codex' && bg === cx.background ? cx.blue : undefined);
   while (linkUlEls.length > segs.length) { for (const d of linkUlEls.pop()!) { try { d.remove(); } catch (_) { /* noop */ } } }
   segs.forEach((g, i) => {
     if (!linkUlEls[i] || linkUlEls[i].length !== tint.layers.length + 1) {

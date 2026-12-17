@@ -5,7 +5,7 @@ import { el } from './core.js';
 type Activity = { name: string; detail?: string; is_error?: boolean };
 type Group = {
   summary: HTMLElement; body: HTMLElement;
-  calls: number; wrappers: number; last: string; fallback: string; failures: number;
+  calls: number; commands: number; wrappers: number; last: string; fallback: string; failures: number;
 };
 const groups = new WeakMap<HTMLElement, Group>();
 const calls = new WeakMap<HTMLElement, { group: Group; name: string; input: unknown; started: number; output?: string; failed?: boolean }>();
@@ -14,13 +14,14 @@ function plain(v: unknown): string {
   return typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v, null, 2);
 }
 
+const commandTools = new Set(['exec_command', 'shell', 'shell_command', 'Bash']);
+
 function title(name: string, input: unknown): string {
   const arg = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
   const cmd = arg.cmd ?? arg.command;
-  if (name === 'exec_command' || name === 'shell' || name === 'shell_command' || name === 'Bash') {
+  if (commandTools.has(name)) {
     return 'Ran ' + (Array.isArray(cmd) ? cmd.join(' ') : String(cmd || name));
   }
-  if (name === 'Agent' || name === 'spawn_agent') return 'Spawned ' + String(arg.description || arg.task_name || 'agent');
   if (name === 'AskUserQuestion') return 'Asked for input';
   if (name === 'wait' || name === 'wait_agent') return 'Waited' + (arg.cell_id ? ' · ' + arg.cell_id : '');
   if (name === 'apply_patch') return 'Applied patch';
@@ -40,9 +41,10 @@ function title(name: string, input: unknown): string {
 function summary(g: Group): void {
   const n = g.calls || g.wrappers;
   const task = (g.last || g.fallback).split('\n', 1)[0].trim();
-  g.summary.replaceChildren(n + (n === 1 ? ' tool call' : ' tool calls'));
+  const commandsOnly = g.commands === n;
+  g.summary.replaceChildren(commandsOnly ? 'Ran ' + n + (n === 1 ? ' command' : ' commands') : n + (n === 1 ? ' tool call' : ' tool calls'));
   if (g.failures) g.summary.append(el('span', { class: 'is-error', text: ' · 실패 ' + g.failures }));
-  if (task) g.summary.append(' · ' + task);
+  if (task && !commandsOnly) g.summary.append(' · ' + task);
 }
 
 // ANSI 색과 OSC 링크 제어 문자만 걷고 본문과 들여쓰기는 유지한다.
@@ -88,7 +90,7 @@ export function codexGroup(previous: HTMLElement | null, expanded: boolean): HTM
   const head = el('button', { type: 'button', class: 'cx-summary', title: '도구 내역 열기·닫기 (전체 Ctrl+T)' });
   const body = el('div', { class: 'cx-body' });
   const box = el('div', { class: 'cx-group' }, head, body);
-  groups.set(box, { summary: head, body, calls: 0, wrappers: 0, last: '', fallback: '', failures: 0 });
+  groups.set(box, { summary: head, body, calls: 0, commands: 0, wrappers: 0, last: '', fallback: '', failures: 0 });
   head.addEventListener('click', () => openCodexGroup(box, body.hidden));
   openCodexGroup(box, expanded);
   return box;
@@ -97,6 +99,7 @@ export function codexGroup(previous: HTMLElement | null, expanded: boolean): HTM
 export function codexActivity(box: HTMLElement, item: Activity): void {
   const g = groups.get(box)!;
   g.calls++;
+  if (commandTools.has(item.name)) g.commands++;
   if (item.is_error) g.failures++;
   g.last = item.name === 'exec_command' ? 'Ran ' + (item.detail || 'command') : 'Called ' + item.name;
   g.body.append(el('div', { class: 'cx-activity' + (item.is_error ? ' is-error' : ''), text: (item.is_error ? '✗ ' : '↳ ') + g.last }));
@@ -113,6 +116,7 @@ export function codexCall(box: HTMLElement, name: string, input: unknown): HTMLE
     g.fallback = title(name, input);
   } else {
     g.calls++;
+    if (commandTools.has(name)) g.commands++;
     g.last = title(name, input);
   }
   summary(g);
@@ -120,7 +124,24 @@ export function codexCall(box: HTMLElement, name: string, input: unknown): HTMLE
   return row;
 }
 
+// 에이전트는 명령 수에 섞지 않는다. 실제 경로는 시작 요청 다음에 오는 결과에서 알 수 있다.
+export function codexAgent(input: unknown, completed?: string): HTMLElement {
+  const arg = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const name = el('span', { class: 'cx-agent-name', text: '`' + (completed || arg.description || arg.task_name || 'agent') + '`' });
+  if (completed) return el('div', { class: 'cx-agent' }, el('b', { text: 'Completed' }), ' ', name);
+  return el('details', { class: 'cx-agent' }, el('summary', {}, el('b', { text: 'Starting' }), ' ', name), el('pre', { text: plain(input) }));
+}
+
 export function codexResult(row: HTMLElement, output: string, error: boolean): void {
+  if (row.classList.contains('cx-agent')) {
+    let path: unknown;
+    try { path = JSON.parse(output).task_name; } catch { /* 이전 판은 결과가 평문 */ }
+    if (typeof path === 'string' && path) row.querySelector('.cx-agent-name')!.textContent = '`' + path + '`';
+    row.querySelector('b')!.textContent = error ? 'Failed to start' : 'Started';
+    row.classList.toggle('is-error', error);
+    if (output) row.append(el('pre', { text: output.replace(terminalEscapes, '') }));
+    return;
+  }
   const call = calls.get(row);
   if (!call) return;
   // 첫 출력까지 내부 작업이 없으면 스크립트 자체가 한 건이다(백그라운드 실행 포함).
