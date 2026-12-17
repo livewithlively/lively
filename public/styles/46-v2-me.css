@@ -31,6 +31,16 @@
 .v2me-nav-b.on { background: var(--bg-punch); color: var(--ink); }
 .v2me-nav-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 .v2me-nav-b.on .v2me-nav-ic { color: var(--blue); }
+/*  하위 분류(#5577 [⋯] 설정 창 «화면») — 부모 글자보다 안쪽에서 시작하고 한 단계 작고 옅다. 장식선은 두지 않는다.
+    부모는 하위 분류를 보는 동안 굵게만(.pa), 펼침 표시는 오른쪽 끝의 작은 꺾쇠. */
+.v2me-nav-b.pa { color: var(--ink); }
+.v2me-nav-b.pa .v2me-nav-ic { color: var(--blue); }
+.v2me-nav-chev { margin-left: auto; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translate(-2px, -2px); opacity: .5; }
+.v2me-nav-subs { display: flex; flex-direction: column; gap: 1px; margin-bottom: 2px; }
+.v2me-nav-subs[hidden] { display: none; }
+.v2me-nav-sub { min-height: 30px; padding: 6px 10px 6px 46px; font-size: 12.5px; font-weight: 500; color: var(--muted-head); }
+.v2me-nav-sub.on { color: var(--ink); font-weight: 600; }
 .v2me-nav-sp { flex: 1; min-height: 12px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
 /* 로그아웃 = 목록 맨 아래(슬랙과 같은 자리). 떠나는 일이라 위 항목들과 선으로 가른다(선은 위 여백이 그린다). */
 .v2me-nav-out { color: var(--muted-head); }
@@ -116,6 +126,10 @@
   .v2me-nav { width: auto; flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
   .v2me-nav-b { width: auto; flex: none; white-space: nowrap; }
   .v2me-nav-sp { display: none; }
+  /* 하위 분류는 탭 줄 아래 한 줄로 눕는다(#5577). */
+  .v2me-nav-subs { flex-direction: row; flex-wrap: wrap; flex-basis: 100%; gap: 4px; margin: 0; }
+  .v2me-nav-sub { padding: 6px 10px; }
+  .v2me-nav-chev { display: none; }
   .v2me-cont { padding: 16px 16px 24px; }
   .v2me-ob-r { flex-direction: column; gap: 2px; }
   .v2me-ob-r dt { width: auto; }
