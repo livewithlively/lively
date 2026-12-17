@@ -47,7 +47,7 @@
 //  ⚠ 못 읽으면 잠그지 않는다 — 계정 서버가 잠깐 죽었다고 화면이 통째로 막히면 안 된다.
 import { api, el, state, sv, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
-import { desktopDownloader, desktopOs } from './connect-own-ai.js';
+import { desktopDownloader, desktopOs } from './desktop-download.js';
 import { bgUploadLeaveOnce } from './bg-upload.js';
 import {
   addInviteChips, afterGetStep, coverAtBoot, dlFace, dlFaceFor, dlFinal, dlWay, fmtBytes, gatePlan, gateProgress, gateTitle, installArt, installDone, installStepArt, installSteps, markWebChosen, nextGateStep,
@@ -114,14 +114,16 @@ export const AG_COPY = {
   openedCount: (s: number) => `${s}초 뒤에 이 탭을 닫아요`,
   openedCant: (mac: boolean) => `브라우저가 막았어요. ${mac ? '⌘W' : 'Ctrl+W'} 로 닫아 주세요.`,
   openedWeb: '브라우저에서 계속 사용',
+  /** (#6543) 중앙 컴퓨터 안내 창에서 연 문 — 받는 중 · 설치 안내에서 쓰던 화면으로 돌아가는 링크. */
+  noticeBack: '브라우저로 돌아가기',
 } as const;
 
-const inDesktopApp = (): boolean => { try { return !!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop; } catch (_) { return false; } };
+export const inDesktopApp = (): boolean => { try { return !!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop; } catch (_) { return false; } };
 const withTimeout = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
   Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
 
 /** 계정 체계를 쓰는 워크스페이스(매니지드)인가 — 아니면 문 상태를 묻지 않는다. */
-const managedWs = (): boolean => !!(state.me as { workspace?: { hub_url?: string | null } } | null)?.workspace?.hub_url;
+export const managedWs = (): boolean => !!(state.me as { workspace?: { hub_url?: string | null } } | null)?.workspace?.hub_url;
 const meId = (): string | number | null => (state.me as { userId?: string | number } | null)?.userId ?? null;
 const localStore = (): Storage | null => { try { return window.localStorage; } catch (_) { return null; } };
 
@@ -249,7 +251,7 @@ export interface AppGateOpts {
   onUnlock?: (why: 'web' | 'opened') => void;
   /** 이 탭을 그 주소로 보내는 법 — 기본은 location.href. */
   go?: (url: string) => void;
-  /** 받기를 시작하는 법 — 기본은 이 운영체제의 설치 파일 주소를 그 자리에서 연다(connect-own-ai.ts desktopDownloader). 시험이 바꾼다. */
+  /** 받기를 시작하는 법 — 기본은 이 운영체제의 설치 파일 주소를 그 자리에서 연다(desktop-download.ts desktopDownloader). 시험이 바꾼다. */
   download?: () => void;
   /** 중계 주소에서 받기를 시작하는 법 — 기본은 숨긴 프레임(이 화면이 떠나지 않는다). 시험이 바꾼다. */
   relay?: (url: string) => void;
@@ -266,6 +268,15 @@ export interface AppGateOpts {
   closeTickMs?: number;
   /** [라이블리 열기] 를 누른 뒤 앱이 열린 기색(이 창이 초점을 잃음)을 기다리는 시간(기본 3초) — 시험이 줄인다. */
   launchWaitMs?: number;
+  /**
+   * 어디서 연 문인가(#6543). boot(기본) = 부팅의 앱 문. notice = 중앙 컴퓨터 안내 창의 [앱 받기] —
+   *  ① 연 순간이 곧 [앱 받기] 를 누른 순간이다: 받기를 시작하고 그 다음 장면(받는 중 · 윈도우는 설치 안내)부터 선다(lib afterGetStep).
+   *     ⚠ 부르는 쪽은 사람이 누른 그 클릭 안에서 동기로 불러야 한다 — 제스처가 풀리면 받기가 막힌다.
+   *  ② 처음 설정의 자리를 서버에 남기지 않는다 — 온보딩을 이미 지난 사람의 진행을 덮지 않는다.
+   *  ③ 문 상태를 다시 묻지 않는다 — 앱을 이미 한 번 연 사람(done)이면 «앱에서 열렸습니다» 로 바뀌어 탭을 닫아 버린다.
+   *  ④ 받는 중 · 설치 안내에 «브라우저로 돌아가기» 링크를 둔다 — 쓰던 화면(보내려던 글)으로 돌아갈 길.
+   */
+  entry?: 'boot' | 'notice';
 }
 
 //  이 프레임은 모달이 사라져도 남는다 — 받고 있던 파일은 끝까지 받아야 한다.
@@ -336,6 +347,9 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   dropAppGateCover();
 
   let step: GateStep = o.plan.step;
+  /** (#6543) 중앙 컴퓨터 안내 창에서 열었다 — 자리를 남기지 않고 문 상태를 묻지 않는다(위 AppGateOpts.entry). */
+  const fromNotice = o.entry === 'notice';
+  const save = (s: GateStep, keepalive = false): void => { if (!fromNotice) void saveGate(s, up, keepalive); };
   /** 앱으로 들어온 것을 봤다 — 마지막 얼굴(앱에서 열렸습니다). 저장하는 자리가 아니다(문이 이미 닫혔다). */
   let opened = false;
   let pollT: ReturnType<typeof setTimeout> | null = null;
@@ -414,7 +428,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   /** «브라우저에서 사용» — 모달을 닫고 뒤 화면을 푼다. 이 탭 세션 동안은 다시 잠그지 않는다. 서버의 문 상태 · 자리는 그대로다. */
   const useWeb = (): void => { if (gone) return; markWebChosen(tabStore()); destroy(); o.onUnlock?.('web'); };
   //  걸음을 옮기면 «앱이 열렸나» 를 보던 것도 그만 본다(옮긴 뒤에 «열리지 않았나요» 가 뒤늦게 뜨지 않게) — 열렸다면 문 상태 읽기가 알아챈다.
-  const go = (next: GateStep): void => { tryOff?.(); trying = false; launchMiss = false; step = next; void saveGate(step, up); paint(); };
+  const go = (next: GateStep): void => { tryOff?.(); trying = false; launchMiss = false; step = next; save(step); paint(); };
 
   /**
    * 초대 — 한 줄 칸에 주소를 적고 Enter(또는 쉼표 · 띄어쓰기)를 누르면 칩 하나가 된다(#6173 2026-12-13 공동창업자
@@ -598,7 +612,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     again.onclick = () => { startDownload(); watch(); };
     watch();
     const left = el('section', { class: 'apg-dl', 'aria-label': '내려받기' }, ring.node, say) as HTMLElement;
-    return [head, left, el('div', { class: 'apg-acts' }, again, next) as HTMLElement];
+    return [head, left, el('div', { class: 'apg-acts' }, again, next) as HTMLElement, noticeBack()].filter(Boolean) as HTMLElement[];
   }
 
   /**
@@ -614,7 +628,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     bgUploadLeaveOnce();   // 앱 주소로 가는 이동은 탭을 떠나는 것이 아니다 — 올리는 중이어도 묻지 않는다
     if (!o.gate.launch_url) {
       step = 'handoff'; launchMiss = false;
-      void saveGate('handoff', up, true);   // 곧 이 화면을 떠난다 — 끝까지 가게 keepalive
+      save('handoff', true);   // 곧 이 화면을 떠난다 — 끝까지 가게 keepalive
       paint();
       goTo(url);
       return;
@@ -629,7 +643,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
       if (!trying) return;
       off(); trying = false;
       if (gone || opened) return;
-      if (seen) { step = 'handoff'; void saveGate('handoff', up); } else launchMiss = true;
+      if (seen) { step = 'handoff'; save('handoff'); } else launchMiss = true;
       paint();
     }
     tryOff = off;
@@ -704,6 +718,14 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   const doneMark = (): HTMLElement => el('div', { class: 'apg-done-mark', 'aria-hidden': 'true' },
     sv('svg', { viewBox: '0 0 24 24' }, sv('path', { d: 'M6.5 12.5l3.8 3.8 7.2-8' }))) as HTMLElement;
 
+  /** (#6543) 안내 창에서 연 문 — 쓰던 화면으로 돌아가는 한 줄. 부팅의 문이면 null(그 문은 받기 장면에 «브라우저에서 사용» 이 있다). */
+  //   첫 초점은 받지 않는다(data-no-autofocus) — 받는 중 · 설치 안내는 주 단추가 없어 이 링크가 첫 링크가 되는데,
+  //   거기 서면 Enter 한 번에 가이드가 닫힌다.
+  const noticeBack = (): HTMLElement | null => {
+    if (!fromNotice) return null;
+    const a = link(AG_COPY.noticeBack, 'web', useWeb); a.dataset.noAutofocus = '';
+    return line('apg-sub', a);
+  };
   /** 눌렀는데 앱이 열린 기색이 없었다 — 그 자리에 한 줄. 없으면 null. */
   const missLine = (): HTMLElement | null => (launchMiss ? el('p', { class: 'apg-note apg-miss', role: 'status', text: AG_COPY.launchMiss }) as HTMLElement : null);
 
@@ -726,7 +748,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const head = title(done ? AG_COPY.installDoneTitle : AG_COPY.installTitle);
     head.tabIndex = -1; head.dataset.focus = '';
     return [done ? doneMark() : null, head, art === 'dmg' ? dmgArt() : null, list,
-      el('div', { class: 'apg-acts' }, open) as HTMLElement, missLine(), line('apg-sub', AG_COPY.installLost, again)].filter(Boolean) as HTMLElement[];
+      el('div', { class: 'apg-acts' }, open) as HTMLElement, missLine(), line('apg-sub', AG_COPY.installLost, again), noticeBack()].filter(Boolean) as HTMLElement[];
   }
 
   /** 앱을 여는 중 — 슬랙의 그 화면 그대로: 브라우저가 띄운 묻는 창의 단추를 누르라고만 말하고, 안 될 때의 길을 작게 둔다. */
@@ -781,19 +803,21 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     //   설치 안내는 주 단추가 없다 — 초점을 받을 자리(제목)에 data-focus 를 단다.
     //   그것도 없으면(받는 중 — 두 단추가 다 보조다) 제목 — 초점이 갈 곳 없이 몸으로 빠지지 않게.
     //   초대는 주소 칸이 먼저다(#6173) — 적을 곳에 커서가 있어야 «어디에 쓰지» 를 묻지 않는다.
-    let target = (card.querySelector('[data-autofocus]') ?? card.querySelector('.btn-primary:not([disabled])') ?? card.querySelector('[data-focus]:not([disabled])') ?? card.querySelector('.apg-a:not([disabled])')) as HTMLElement | null;
+    let target = (card.querySelector('[data-autofocus]') ?? card.querySelector('.btn-primary:not([disabled])') ?? card.querySelector('[data-focus]:not([disabled])') ?? card.querySelector('.apg-a:not([disabled]):not([data-no-autofocus])')) as HTMLElement | null;
     if (!target) { target = card.querySelector<HTMLElement>('.apg-title'); if (target) { target.tabIndex = -1; target.dataset.focus = ''; } }
     target?.focus({ preventScroll: true });
   }
   //  받는 중인데 이 탭이 시작한 받기가 없다(다른 탭 · 새 창에서 이어 열었다) — 받은 양을 알 길이 없으니 설치 안내부터 선다.
   //   윈도우는 받는 중 장면이 없다(#6173 — 도우미는 누르는 순간 받아진다) — 옛 자리 · 새로고침이어도 설치 안내에 선다.
+  //  (#6543) 안내 창의 [앱 받기] — 연 순간이 곧 누른 순간이다(그 클릭 안에서 불렸다). 받기를 시작하고 그 다음 장면부터 선다.
+  if (fromNotice) { startDownload(); step = afterGetStep(way); }
   if (step === 'recv' && (!dl || afterGetStep(way) !== 'recv')) step = 'install';
   paint();
 
   //  앱으로 한 번 들어오면 계정 서버가 문을 닫는다 — 그걸 보고 «앱에서 열렸습니다» 로 바뀐다(브라우저를 새로 고치지 않아도).
   //   [라이블리 열기] 를 누른 뒤 2분 동안은 자주(2초) 묻는다 — 사람이 앱이 열리는 것을 보고 있는 동안이다.
   function schedulePoll(ms?: number): void {
-    if (gone || opened) return;
+    if (gone || opened || fromNotice) return;
     if (pollT) clearTimeout(pollT);
     pollT = setTimeout(() => {
       pollT = null;
@@ -810,4 +834,19 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   }
   schedulePoll();
   return { destroy };
+}
+
+/**
+ * (#6543) 중앙 컴퓨터 안내 창의 [앱 받기] — 앱 문을 «받기를 누른 바로 다음» 장면부터 연다(받기도 이 안에서 시작한다).
+ *  ⚠ 사람이 누른 클릭 안에서 **동기로** 불러야 한다(받기는 사용자 제스처 안에서만 열린다). gate 는 미리 읽어 둔 문 상태,
+ *   download 도 미리 만들어 둔 받기(desktop-download desktopDownloader — 누른 순간에 주소를 물으면 제스처가 풀린다).
+ *  부팅의 문과 같은 잠금(셸 뿌리 inert)을 쓴다. 문 상태가 없으면(셀프호스트 · 못 읽음) 열지 않고 null.
+ */
+export function openAppGateFromNotice(gate: AppGate, download?: () => void): { destroy(): void } | null {
+  if (gate.state == null) return null;
+  const root = document.getElementById('v2-root');
+  return startAppGate({
+    gate, plan: { mode: 'web-lock', step: 'get' }, entry: 'notice', ...(download ? { download } : {}),
+    shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
+  });
 }
