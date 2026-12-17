@@ -2197,7 +2197,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         el('p', { class: 'cnh-plan-end-s', text: codeDone.length ? '저장소별로 자료 수집과 코드 작업을 선택하세요.' : HUB_COPY.finS }),
         ...codeDone.map(i => el('button', { class: 'btn btn-primary cnh-plan-fin', type: 'button', text: i.label + ' 저장소 선택',
           onclick: () => openRepoChoices(i.key === 'code:github' ? 'github' : 'gitlab', () => { void reloadTiles(); }) })),
-        el('button', { class: 'btn btn-primary cnh-plan-fin', type: 'button', text: HUB_COPY.close, onclick: () => closeFinished() }),
+        //  (#6498) 저장소를 아직 안 골랐으면 [저장소 선택] 이 다음 할 일이다 — [닫기] 는 보조로 내린다(초록 단추 셋이 같은 무게로 서지 않게).
+        el('button', { class: (codeDone.length ? 'btn btn-ghost' : 'btn btn-primary') + ' cnh-plan-fin', type: 'button', text: HUB_COPY.close, onclick: () => closeFinished() }),
         //  (#5999) 로그인하러 온 사람에게 하던 화면이 있으면 그리로 갈 길도 준다.
         RUN.flow?.back ? el('button', { class: 'btn btn-ghost cnh-plan-fin', type: 'button', 'data-act': 'back', text: HUB_COPY.flowBack, onclick: () => { const to = RUN.flow!.back!; closeFinished(); requestOpenRoute(to, true); } }) : null)
       : null;
