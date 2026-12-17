@@ -65,7 +65,9 @@ test("기본 브라우저에는 보안 연결의 첫 주소만 보낸다", () =>
 });
 
 const windowsPreload = readFileSync(new URL("../preload/windows-passkey.cjs", import.meta.url), "utf8");
-function capabilityPage(platform, secure = true, protocol = "https:") {
+// 웹 칸의 문서 하나를 흉내 낸다 — 운영체제로 가는 길(원래 get · create)이 몇 번 · 무엇으로 불렸는지 센다.
+function passkeyPage(platform, { secure = true, protocol = "https:", source = windowsPreload } = {}) {
+  const os = [];
   const direct = () => "native";
   const key = {
     isConditionalMediationAvailable: async () => true,
@@ -75,20 +77,74 @@ function capabilityPage(platform, secure = true, protocol = "https:") {
     },
     isUserVerifyingPlatformAuthenticatorAvailable: direct,
   };
-  const pageWorld = vm.createContext({ window: { PublicKeyCredential: key }, navigator: { credentials: { get: direct, create: direct } } });
+  class CredentialsContainer {
+    get(options) { os.push({ self: this, options }); return "os-get"; }
+    create(options) { os.push({ self: this, options, create: true }); return "os-create"; }
+  }
+  const native = { get: CredentialsContainer.prototype.get, create: CredentialsContainer.prototype.create };
+  const credentials = new CredentialsContainer();
+  const pageWorld = vm.createContext({ window: { PublicKeyCredential: key, CredentialsContainer }, navigator: { credentials } });
   const contextBridge = { executeInMainWorld({ func }) { vm.runInContext(`(${func})()`, pageWorld); } };
-  vm.runInNewContext(windowsPreload, { process: { platform }, window: { isSecureContext: secure }, location: { protocol }, require: () => ({ contextBridge }) });
-  assert.equal(pageWorld.navigator.credentials.get, direct);
-  assert.equal(pageWorld.navigator.credentials.create, direct);
-  assert.equal(key.isUserVerifyingPlatformAuthenticatorAvailable, direct);
-  return key;
+  vm.runInNewContext(source, { process: { platform }, window: { isSecureContext: secure }, location: { protocol }, require: () => ({ contextBridge }) });
+  return { key, credentials, os, native, CredentialsContainer, direct };
 }
-test("윈도우에서만 자동 입력 지원을 끄고 직접 인증과 다른 기능은 유지한다", async () => {
-  const key = capabilityPage("win32");
-  assert.equal(await key.isConditionalMediationAvailable(), false);
-  assert.deepEqual({ ...await key.getClientCapabilities() }, { conditionalGet: false, conditionalCreate: true, hybridTransport: true });
-  for (const other of [capabilityPage("darwin"), capabilityPage("linux"), capabilityPage("win32", false), capabilityPage("win32", true, "file:")]) {
-    assert.equal(await other.isConditionalMediationAvailable(), true);
-    assert.equal((await other.getClientCapabilities()).conditionalGet, true);
+const settled = (promise, ms = 30) => Promise.race([
+  Promise.resolve(promise).then((v) => ({ value: v }), (e) => ({ error: e })),
+  new Promise((r) => setTimeout(() => r("pending"), ms)),
+]);
+const pk = { challenge: new Uint8Array(32), rpId: "example.org", allowCredentials: [] };
+
+// ── 엣지 표 (#6496 — 윈도우 웹 칸의 «Windows 보안 · 암호 키 선택» 자동 창) ─────────────────────
+//  1 win32 · 자동 완성 요청(conditional + publicKey) · signal 없음   → 운영체제 0회 · 약속은 대기
+//  2 win32 · 자동 완성 요청 · signal 이 나중에 취소                  → 운영체제 0회 · signal.reason 으로 거절
+//  3 win32 · 자동 완성 요청 · signal 이 이미 취소                    → 운영체제 0회 · 곧바로 signal.reason 으로 거절
+//  4 win32 · 직접 요청(mediation 없음 · optional · required)         → 운영체제 1회씩 · 같은 this · 같은 인자 · 반환값 그대로
+//  5 win32 · conditional 인데 publicKey 가 없다(암호 등)              → 운영체제로 그대로
+//  6 win32 · 등록(create) · 기능 조회 외 함수                         → 손대지 않는다
+//  7 win32 · 기능 조회                                                → 자동 완성 «없음» · 다른 능력은 그대로
+//  8 win32 · 바꾼 get 의 이름 · 인자 수 · toString                    → 이름 · 인자 수는 원래와 같고 toString 은 소스가 아닌 [native code]
+//  9 맥 · 리눅스 · 보안 연결이 아님 · https 가 아님                   → 아무것도 바꾸지 않는다(자동 완성 요청도 운영체제로)
+test("윈도우 웹 칸은 자동 완성용 패스키 요청을 운영체제에 넘기지 않는다 — 1·2·3", async () => {
+  const p = passkeyPage("win32");
+  assert.equal(await settled(p.credentials.get({ mediation: "conditional", publicKey: pk })), "pending", "1 signal 없는 자동 완성 요청이 끝나 버렸다");
+  const later = new AbortController();
+  const waiting = p.credentials.get({ mediation: "conditional", publicKey: pk, signal: later.signal });
+  assert.equal(await settled(waiting), "pending", "2 취소 전인데 끝났다");
+  later.abort();
+  const two = await settled(waiting);
+  assert.equal(two.error, later.signal.reason, "2 취소했는데 그 취소로 끝나지 않았다");
+  const before = new AbortController(); before.abort(new Error("이미 취소"));
+  const three = await settled(p.credentials.get({ mediation: "conditional", publicKey: pk, signal: before.signal }));
+  assert.equal(three.error, before.signal.reason, "3 이미 취소된 요청이 곧바로 거절되지 않았다");
+  assert.equal(p.os.length, 0, "★ 자동 완성 요청이 운영체제(윈도우 보안 창)까지 갔다");
+});
+test("직접 누른 패스키 요청과 다른 요청은 그대로 운영체제가 처리한다 — 4·5·6", () => {
+  const p = passkeyPage("win32");
+  const asked = [{ publicKey: pk }, { mediation: "optional", publicKey: pk }, { mediation: "required", publicKey: pk }, { mediation: "conditional", password: true }];
+  for (const options of asked) assert.equal(p.credentials.get(options), "os-get");
+  assert.deepEqual(p.os.map((c) => c.options), asked);
+  assert.ok(p.os.every((c) => c.self === p.credentials), "운영체제로 가는 요청의 this 가 바뀌었다");
+  assert.equal(p.credentials.create({ publicKey: pk }), "os-create");
+  assert.equal(p.CredentialsContainer.prototype.create, p.native.create);
+  assert.equal(p.key.isUserVerifyingPlatformAuthenticatorAvailable, p.direct);
+});
+test("윈도우에서 기능 조회는 자동 완성 없음으로 답하고 바꾼 함수는 원래 모양을 지킨다 — 7·8", async () => {
+  const p = passkeyPage("win32");
+  assert.equal(await p.key.isConditionalMediationAvailable(), false);
+  assert.deepEqual({ ...await p.key.getClientCapabilities() }, { conditionalGet: false, conditionalCreate: true, hybridTransport: true });
+  const get = p.CredentialsContainer.prototype.get;
+  assert.notEqual(get, p.native.get);
+  assert.deepEqual([get.name, get.length], [p.native.get.name, p.native.get.length]);
+  assert.equal(Function.prototype.toString.call(get), "function () { [native code] }", "바꾼 get 의 소스가 페이지에 보인다");
+  assert.equal(Function.prototype.toString.call(p.key.isConditionalMediationAvailable), "function () { [native code] }");
+});
+test("윈도우 보안 연결이 아니면 아무것도 바꾸지 않는다 — 9", async () => {
+  for (const [platform, opts] of [["darwin"], ["linux"], ["win32", { secure: false }], ["win32", { protocol: "file:" }]]) {
+    const p = passkeyPage(platform, opts);
+    assert.equal(await p.key.isConditionalMediationAvailable(), true, `${platform} 기능 조회를 바꿨다`);
+    assert.equal((await p.key.getClientCapabilities()).conditionalGet, true);
+    assert.equal(p.CredentialsContainer.prototype.get, p.native.get, `${platform} get 을 바꿨다`);
+    assert.equal(p.credentials.get({ mediation: "conditional", publicKey: pk }), "os-get");
+    assert.equal(p.os.length, 1);
   }
 });
