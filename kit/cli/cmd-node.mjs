@@ -243,10 +243,12 @@ export async function ensureWorkspacePsmux() {
   if (!res.ok) throw new Error("터미널 설치 파일을 받을 수 없습니다.");
   const bytes = Buffer.from(await res.arrayBuffer());
   if (sha256(bytes) !== workspaceMux.zip) throw new Error("터미널 설치 파일을 확인할 수 없습니다.");
-  const zip = join(WIN_MUX_DIR, "psmux-" + process.pid + ".zip");
+  // Windows 기본 tar.exe는 한글 경로를 물음표로 읽을 수 있다. cwd는 유니코드로 전달된다.
+  const file = "psmux-" + process.pid + ".zip";
+  const zip = join(WIN_MUX_DIR, file);
   writeFileSync(zip, bytes, { flag: "wx" });
   try {
-    const exe = execFileSync(tarBin(), ["-xOf", zip, MUX_EXE], { maxBuffer: 64 * 1024 * 1024 });
+    const exe = execFileSync(tarBin(), ["-xOf", file, MUX_EXE], { cwd: WIN_MUX_DIR, maxBuffer: 64 * 1024 * 1024 });
     if (sha256(exe) !== workspaceMux.exe) throw new Error("터미널 실행 파일을 확인할 수 없습니다.");
     writeFileSync(bin, exe);
     return bin;
@@ -414,7 +416,7 @@ export async function installPsmuxFromRelease() {
     mkdirSync(WIN_MUX_DIR, { recursive: true });
     const zip = join(WIN_MUX_DIR, "psmux.zip");
     writeFileSync(zip, Buffer.from(await res.arrayBuffer()));
-    execFileSync(tarBin(), ["-xf", zip, "-C", WIN_MUX_DIR], { stdio: "ignore" });
+    execFileSync(tarBin(), ["-xf", "psmux.zip"], { cwd: WIN_MUX_DIR, stdio: "ignore" });
     rmSync(zip, { force: true });
     // zip 이 하위 폴더를 만드는 배포도 있다 — 실행파일을 찾아 루트로 끌어올린다(후보 목록이 루트를 본다).
     if (!existsSync(join(WIN_MUX_DIR, MUX_EXE))) {
@@ -829,7 +831,7 @@ async function cmdNode(rest) {
   } : {};
   const quotePath = value => {
     // Node --env-file의 큰따옴표 안에서 Windows 경로의 역슬래시+n은 줄바꿈으로 변한다.
-    const quote = WIN && value.includes("'") ? String.fromCharCode(96) : "'";
+    const quote = WIN && value.includes("'") ? "`" : "'";
     if (/[\r\n]/.test(value) || value.includes(quote)) die("연결 경로에 사용할 수 없는 문자가 있습니다.", 2);
     return quote + value + quote;
   };
@@ -846,7 +848,10 @@ async function cmdNode(rest) {
   const tgz = join(NODE_AGENT_DIR, "bundle.tgz");
   writeFileSync(tgz, Buffer.from(await res.arrayBuffer()));
   // ⚠ tar 는 절대경로 우선(#1510 §6) — 훅·데몬처럼 PATH 가 빈약한 컨텍스트에서 System32\tar.exe 를 못 찾는 사고가 있었다.
-  try { execFileSync(tarBin(), ["-xzf", tgz, "-C", NODE_AGENT_DIR], { stdio: "ignore" }); }
+  try {
+    if (WIN) execFileSync(tarBin(), ["-xzf", "bundle.tgz"], { cwd: NODE_AGENT_DIR, stdio: "ignore" });
+    else execFileSync(tarBin(), ["-xzf", tgz, "-C", NODE_AGENT_DIR], { stdio: "ignore" });
+  }
   catch (e) { die(`번들 해제 실패 — ${e.message}`, 1); }
   rmSync(tgz, { force: true });
   const agentJs = join(NODE_AGENT_DIR, "agent.mjs");
@@ -961,11 +966,17 @@ WantedBy=default.target\n`);
     const xml = winTaskXml({ runnerCmd, userId: winUserId() });
     // ⚠ schtasks /XML 은 UTF-16(BOM 포함)을 기대한다. UTF-8 로 쓰면 한글 설명이 깨지고 파싱이 실패할 수 있다.
     writeFileSync(xmlPath, "\ufeff" + xml, "utf16le");
+    // 예약 작업 삭제만으로 이미 실행 중인 런처와 에이전트가 끝나지 않는다.
+    spawnSync("schtasks", ["/End", "/TN", WIN_TASK_NAME], { stdio: "ignore" });
     spawnSync("schtasks", ["/Delete", "/TN", WIN_TASK_NAME, "/F"], { stdio: "ignore" });   // 재등록 안전(멱등)
     // stdio:"pipe" — 실패했을 때 **schtasks 가 뭐라 했는지**가 폴백 여부 판단의 근거다(그냥 버리면 진단이 사라진다).
     // encoding 을 주지 않는다(Buffer 로 받는다) — 한국어 Windows 의 schtasks 는 cp949 를 뱉어 utf8 강제 디코드가 글자를 깨뜨린다.
     const r = spawnSync("schtasks", ["/Create", "/TN", WIN_TASK_NAME, "/XML", xmlPath], {});
     if (r.status === 0) {
+      // 시작프로그램에서 예약 작업으로 전환할 때도 이 연결에 해당하는 런처만 정리한다.
+      rmSync(join(winStartupDir(), WIN_STARTUP_VBS), { force: true });
+      winKillAgentProcs();
+
       const since = Date.now();                                                            // 기동 **전** 시각 — 이후의 연결만 우리 것으로 센다
       spawnSync("schtasks", ["/Run", "/TN", WIN_TASK_NAME], { stdio: "ignore" });          // 재로그인 기다리지 않고 지금 기동
       say(green(`✅ 노드 '${nodeId}' 상시화(작업 스케줄러) — 로그인마다 자동 연결·죽으면 1분 뒤 재기동`));

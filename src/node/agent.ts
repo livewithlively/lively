@@ -151,7 +151,7 @@ async function maybeSelfUpdate(latest: string | null | undefined): Promise<void>
     const tgz = Buffer.from(await res.arrayBuffer());
     const tmpDir = fs.mkdtempSync(path.join(path.dirname(self), ".update-"));
     try {
-      const tar = spawnSync("tar", ["-xzf", "-", "-C", tmpDir], { input: tgz });
+      const tar = spawnSync("tar", ["-xzf", "-"], { cwd: tmpDir, input: tgz });
       if (tar.status !== 0) { logger.warn({ status: tar.status }, "번들 해제 실패 — 교체하지 않는다"); return; }
       const got = path.join(tmpDir, path.basename(self));
       const ver = crypto.createHash("sha256").update(fs.readFileSync(got)).digest("hex").slice(0, 12);
