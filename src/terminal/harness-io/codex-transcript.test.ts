@@ -7,6 +7,18 @@ import type { ChatAssistantLine, ChatUserLine } from "./chat-line.js";
 const ri = (payload: unknown) => JSON.stringify({ type: "response_item", payload });
 const event = (payload: unknown) => JSON.stringify({ type: "event_msg", payload });
 const parse = (...rows: string[]) => parseCodex(rows.join("\n"), {}).lines;
+
+test("시작 줄이 없는 창도 실제 작업 시간과 작업 위치, 에이전트 완료를 보존한다", () => {
+  const agent = (kind: string) => event({ type: "item_completed", item: { type: "SubAgentActivity", agent_path: "/root/check", kind, message: "private" } });
+  const lines = parse(JSON.stringify({ type: "turn_context", payload: { cwd: "/work" } }), agent("started"),
+    ri({ type: "message", role: "assistant", content: [{ type: "output_text", text: "답" }] }),
+    event({ type: "task_complete", duration_ms: 3095847 }), agent("completed"));
+  assert.equal(lines.length, 3);
+  assert.equal((lines[0] as ChatAssistantLine).cwd, "/work");
+  assert.equal(lines[1].type === "system" && lines[1].durationMs, 3095847);
+  assert.deepEqual((lines[2] as ChatAssistantLine).message.content, [{ type: "tool_activity", name: "agent_completed", detail: "/root/check" }]);
+  assert.doesNotMatch(JSON.stringify(lines), /private/);
+});
 const result = (output: unknown) => (parse(ri({ type: "custom_tool_call_output", call_id: "a", output }))[0] as ChatUserLine).message.content[0];
 
 test("문자열 출력과 빈 응답을 구분한다", () => {

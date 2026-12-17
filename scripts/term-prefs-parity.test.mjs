@@ -80,7 +80,8 @@ test("모르는 테마 이름 — 둘 다 앱 따름 얼굴로 보인다", () =>
   assert.equal(String(w.background).toLowerCase(), String(t.background).toLowerCase());
 });
 
-test("코덱스는 세션 정보가 늦게 도착해도 두 화면에 같은 기본색을 쓴다", () => {
+test("코덱스 세션을 One Half로 열고 세션 정보가 늦게 도착해도 두 화면에 같은 기본색을 쓴다", async () => {
+  const { harnessSettingsArgv } = await import("../dist/terminal/catalog.js");
   const storage = globalThis.localStorage, root = document.documentElement;
   const term = { options: {} };
   const setHarness = (harness) => TERM.__injectRefsForTest({ term, termMeta: { harness, termUi: {} } });
@@ -92,12 +93,17 @@ test("코덱스는 세션 정보가 늦게 도착해도 두 화면에 같은 기
       const app = W.termFace("auto", dark);
       assert.deepEqual(pick(TERM.resolveTheme("auto")), pick(app));
       setHarness("codex");
+      const theme = dark ? "dark" : "light";
+      assert.deepEqual(harnessSettingsArgv("codex", { theme }), ["-c", "tui.theme=one-half-" + theme]);
       const face = W.termFace(TERM.prefs().theme, dark, true);
       assert.notEqual(face.foreground, app.foreground);
       assert.equal(face.dark, dark);
       assert.equal(term.options.minimumContrastRatio, 4.5);
       assert.equal(bg, face.background);
       assert.deepEqual(pick(term.options.theme), pick(face));
+      assert.equal(face.background, dark ? "#282C34" : "#FAFAFA");
+      assert.equal(term.options.theme.extendedAnsi[105 - 16], face.green);
+      assert.equal(TERM.linkTint(face.background, face.blue).blue, face.blue);
       assert.deepEqual(pick(TERM.resolveTheme("unknown")), pick(face));
       for (const key of ["light", "dark", "nord"]) {
         assert.deepEqual(pick(TERM.resolveTheme(key)), pick(W.termFace(key, dark, true)));

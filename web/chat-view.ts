@@ -20,7 +20,7 @@
 //  클래스 이름은 리브 시절의 `livc-*` 를 그대로 둔다(35-liv.css 가 이미 그 이름으로 그린다 — 접두어를 바꾸면 얻는 게 없다).
 import { el, renderInline, renderMarkdown, toast } from './core.js';
 import { toolGroupSummary } from './chat-tool-group.js';
-import { codexActivity, codexCall, codexGroup, codexResult, openCodexGroup } from './chat-codex.js';
+import { codexActivity, codexAgent, codexCall, codexGroup, codexResult, openCodexGroup } from './chat-codex.js';
 import { scanDiff, type DiffScan } from './chat-diff.js';
 import { CHAT_FONT_KEY, fontScale, parseFontStep } from './chat-font.js';
 import { bindCtx, registerCtx } from './v2/ctx-registry.js';   // #3784 대화 덩이 우클릭(답·질문·코드)
@@ -253,7 +253,7 @@ function settleCard(card: HTMLElement): void {
  *  (lib/markdown.ts)는 그 빈 줄 정보를 버려서 «문단 사이 빈 줄 · 목록 앞 붙음» 이 터미널과 어긋났다(2026-10-14 두 화면 실측).
  *  꾸밈(굵게·기울임·코드·링크)은 앱의 인라인 렌더러를 그대로 쓴다 — 링크·경로 열기 규칙이 한 벌로 남는다(textContent 기반, XSS 없음).
  */
-function tuiMarkdown(src: string, cols = 80): HTMLElement {
+function tuiMarkdown(src: string, cols = 80, codex = false): HTMLElement {
   const box = el('div', { class: 'md tui-md' });
   const lines = String(src || '').replace(/\r\n?/g, '\n').replace(/\s+$/, '').split('\n');
   const row = (cls: string, ...kids: unknown[]): HTMLElement => el('div', { class: 'tui-ml ' + cls }, ...kids);
@@ -303,7 +303,7 @@ function tuiMarkdown(src: string, cols = 80): HTMLElement {
     if (li) {
       //  글머리는 `-`(Claude Code 는 *·+ 도 - 로 찍는다) · 번호는 그대로. 줄이 넘치면 글머리 뒤에 맞춰 이어진다(걸친 들여쓰기).
       const ind = li[1].replace(/\t/g, '  ').length;
-      const mk = /\d/.test(li[2]) ? li[2] : '-';
+      const mk = /\d/.test(li[2]) ? li[2] : codex ? '•' : '-';
       const r = row('tui-li', el('span', { class: 'tui-li-m', text: mk + ' ' }), ...renderInline(li[3]));
       r.style.paddingLeft = cw(ind + mk.length + 1);
       r.style.textIndent = `calc(var(--tui-cw) * -${mk.length + 1})`;
@@ -753,11 +753,22 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   //   표는 칸 수에 따라 꼴(상자/세로)이 바뀐다 — 칸 수가 바뀌면(창 크기 · 숨었던 대화창이 드러남 — 숨은 동안엔 폭을 못 잰다) 그 글만
   //   다시 그린다(아래 ResizeObserver). Claude Code 도 창 크기가 바뀌면 표를 다시 그린다.
   const tableMds = new Map<HTMLElement, string>();
-  const renderBody = (s: string): HTMLElement => linkifyChat(renderBodyRaw(s), !!opts.pathSession);   // #5650 경로·지식 이름 링크
+  const renderBody = (s: string): HTMLElement => {
+    const md = linkifyChat(renderBodyRaw(s), !!opts.pathSession);
+    // 코덱스는 외부 링크의 이름 옆에 주소도 적는다. 자료·지식 링크와 인증 정보가 든 주소는 제외한다.
+    if (codex) md.querySelectorAll<HTMLAnchorElement>('a.md-link[href]:not([data-path],[data-kn])').forEach((a) => {
+      const href = a.getAttribute('href') || '';
+      if (!/^https?:\/\//i.test(href) || a.username || a.password || a.search || a.hash || a.textContent === href) return;
+      const url = a.cloneNode(false) as HTMLAnchorElement;
+      url.textContent = href;
+      a.after(' (', url, ')');
+    });
+    return md;
+  };
   const renderBodyRaw = (s: string): HTMLElement => {
     if (!tui) return renderMarkdown(s);
     const cols = textCols();
-    const md = tuiMarkdown(s, cols);
+    const md = tuiMarkdown(s, cols, codex);
     if (/^\s*\|.*\|\s*$/m.test(s)) { md.dataset.cols = String(cols); tableMds.set(md, s); }
     return md;
   };
@@ -965,6 +976,10 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     //   종전 링크 색(ANSI 파랑)은 라이트 판에서 거의 남색이라 링크로 안 읽혔고(원준 2026-11-25 «색이 애매»), 코드가 오히려 파랬다.
     root.style.setProperty('--tui-link', face.dark ? '#60A5FA' : '#2563EB');
     root.style.setProperty('--tui-code', face.dark ? '#E7A36B' : '#A04F12');
+    if (codex && 'brightBlack' in face) {
+      root.style.setProperty('--tui-link', face.blue);
+      root.style.setProperty('--tui-code', face.green);
+    }
     root.dataset.tuiScheme = face.dark ? 'dark' : 'light';
     root.dataset.tuiCaret = caretShape(termPrefs.cursorStyle);
     applyCell();
@@ -1028,11 +1043,10 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       for (const [md, src] of [...tableMds]) {
         if (!md.isConnected) { tableMds.delete(md); continue; }
         if (Number(md.dataset.cols) === cols) continue;
-        const next = linkifyChat(tuiMarkdown(src, cols), !!opts.pathSession);   // #5650 다시 그린 표에도 링크
-        next.dataset.cols = String(cols);
+        const next = renderBody(src);
         const host0 = md.parentElement;
         md.replaceWith(next);
-        tableMds.delete(md); tableMds.set(next, src);
+        tableMds.delete(md);
         if (host0) decorateCode(host0);
       }
     });
@@ -1386,7 +1400,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (codex) list.querySelectorAll('.cx-group').forEach((box: HTMLElement) => openCodexGroup(box, on));
     (list.querySelectorAll('.tui-tool') as NodeListOf<HTMLElement>).forEach((c) => { const r = tuiRes.get(c); if (r) paintTuiResult(c, r); });
     (list.querySelectorAll('.tui-group') as NodeListOf<HTMLElement>).forEach((g) => paintGroup(g));
-    (list.querySelectorAll('details.tui-think, details.tui-compact') as NodeListOf<HTMLDetailsElement>).forEach((d) => { d.open = on; });
+    (list.querySelectorAll('details.tui-think, details.tui-compact, details.cx-agent') as NodeListOf<HTMLDetailsElement>).forEach((d) => { d.open = on; });
     if (stick) toBottom();
   }
   /** 묶음 한 줄을 눌렀다 — 안의 도구 카드들을 펼치거나 접는다. */
@@ -1440,6 +1454,19 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       for (const b of content) {
         if (!b) continue;
         if (codex && isAssistant && (b.type === 'tool_use' || b.type === 'tool_activity')) {
+          if (b.type === 'tool_use' && (b.name === 'Agent' || b.name === 'spawn_agent')) {
+            const agent = codexAgent(b.input);
+            (agent as HTMLDetailsElement).open = root.classList.contains('tui-verbose');
+            if (b.id) r.cards.set(String(b.id), agent);
+            appendWork(t, agent);
+            continue;
+          }
+          if (b.type === 'tool_activity' && b.name === 'agent_completed' && b.detail) {
+            const agent = codexAgent(null, b.detail);
+            const done = t.work.querySelector(':scope > .tui-done');
+            if (done) done.before(agent); else appendWork(t, agent);
+            continue;
+          }
           const box = codexGroup(lastWorkEl(t), root.classList.contains('tui-verbose'));
           if (!box.parentElement) appendWork(t, box);
           if (b.type === 'tool_activity') codexActivity(box, b);
@@ -1555,10 +1582,12 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       t.work.querySelectorAll<HTMLElement>('.cx-call[data-st="run"]').forEach((row) => { row.dataset.st = 'idle'; });
       if (o?.interrupted && !t.work.querySelector('.tui-interrupted')) appendWork(t, el('div', { class: 'tui-interrupted', text: '■ Conversation interrupted' }));
       if (o?.turnEnd && o.durationMs && !t.work.querySelector('.tui-done')) {
-        const done = el('div', { class: 'tui-done', text: 'Worked for ' + fmtElapsed(o.durationMs) });
-        const answer = t.work.lastElementChild;
-        if (answer?.classList.contains('livc-said') && (answer as HTMLElement).dataset.phase !== 'commentary') answer.before(done);
-        else appendWork(t, done);
+        const at = new Date(o.turnEnd.ts || '');
+        const stamp = Number.isFinite(at.getTime())
+          ? ' • ' + at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+            + ' at ' + at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+          : '';
+        appendWork(t, el('div', { class: 'tui-done', text: 'Worked for ' + fmtElapsed(Math.floor(o.durationMs / 1000) * 1000) + stamp }));
       }
       if (o?.interrupted || o?.turnEnd) return;
     }

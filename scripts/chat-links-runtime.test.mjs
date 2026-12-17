@@ -40,8 +40,8 @@ t("D1 판정 사본 둘이 글자까지 같다(한쪽만 고치면 터미널과 
 const src = (f) => readFileSync(path.join(ROOT, f), "utf8");
 t("W1 대화창 — 답 글(renderBody)과 다시 그린 표 둘 다 linkifyChat 을 지난다", () => {
   const cv = src("web/chat-view.ts");
-  assert.match(cv, /const renderBody = \(s: string\): HTMLElement => linkifyChat\(renderBodyRaw\(s\), !!opts\.pathSession\);/);
-  assert.match(cv, /const next = linkifyChat\(tuiMarkdown\(src, cols\), !!opts\.pathSession\);/);
+  assert.match(cv, /const renderBody = \(s: string\): HTMLElement => \{\s*const md = linkifyChat\(renderBodyRaw\(s\), !!opts\.pathSession\);/);
+  assert.match(cv, /const next = renderBody\(src\);/);
 });
 t("W2 대화창 클릭 — 경로 링크는 곁칸에 kind 'path' 로 묻고, 기본 이동은 늘 막고, 곁칸이 없으면 자료 보기를 새 탭으로", () => {
   const cv = src("web/chat-view.ts");

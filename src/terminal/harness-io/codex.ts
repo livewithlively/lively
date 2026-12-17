@@ -181,6 +181,10 @@ function functionOutputText(out: unknown): { text: string; isError: boolean } {
 // exec-* 완료 항목의 제목만 보탠다. 일반 call_id의 중복, MCP 원문과 내부 메시지는 싣지 않는다.
 function completedActivity(item: unknown): ChatBlock | null {
   const i = asObj(item);
+  // 시작은 spawn_agent와 그 결과로 그린다. 완료 알림은 턴이 끝난 뒤에도 별도로 온다.
+  if (i?.type === "SubAgentActivity" && i.kind === "completed" && strOf(i.agent_path)) {
+    return { type: "tool_activity", name: "agent_completed", detail: headLine(maskCipher(strOf(i.agent_path))) };
+  }
   if (!i || !strOf(i.id).startsWith("exec-")) return null;
   const status = i.status === "failed" || (typeof i.exit_code === "number" && i.exit_code !== 0) ? { is_error: true } : {};
   if (i.type === "McpToolCall" && strOf(i.tool)) {
@@ -232,7 +236,8 @@ export function parseCodex(text: string, state: ParseState): { lines: ChatLine[]
       } else if (k === "task_complete") {
         const endMs = Date.parse(String(o.timestamp || ""));
         const startMs = typeof st.turnStartMs === "number" ? st.turnStartMs : 0;
-        const durationMs = Number.isFinite(endMs) && startMs && endMs >= startMs ? endMs - startMs : undefined;
+        const durationMs = typeof p.duration_ms === "number" && Number.isFinite(p.duration_ms) && p.duration_ms >= 0
+          ? p.duration_ms : Number.isFinite(endMs) && startMs && endMs >= startMs ? endMs - startMs : undefined;
         lines.push({ type: "system", subtype: "turn_duration", timestamp: ts, ...(durationMs !== undefined ? { durationMs } : {}) });
         delete st.turnStartMs;
       } else if (k === "thread_settings_applied") {
@@ -289,6 +294,7 @@ export function parseCodex(text: string, state: ParseState): { lines: ChatLine[]
     //   payload.effort). 0.157.1 은 thread_settings_applied 를 세션 시작에 안 적어서(실측 — 바꿀 때만 한 번), 이것을 안 읽으면
     //   «지금» 칸이 띄울 때 플래그로만 남았다. 이어 열기로 플래그가 바뀐 뒤에도 옛 thread_settings_applied 가 아니라 이 값이 이긴다.
     if (top === "turn_context") {
+      if (strOf(p.cwd)) st.cwd = strOf(p.cwd);
       const m = p.model, e = p.effort;
       if (typeof m === "string" && m) st.model = m;
       if (typeof e === "string" && e) st.effort = e;
