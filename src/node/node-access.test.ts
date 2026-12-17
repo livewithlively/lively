@@ -7,7 +7,7 @@
 // 축: 소유일치 × shared(true/false/undefined/null) × 리스. shared 는 **이번에 새로 도입한 플래그**라
 //  구 스키마 행에서 undefined/null 로 올 수 있다 — truthy 로 오독하면 전 노드가 개방되므로 그 두 칸을 따로 본다.
 import assert from "node:assert/strict";
-import { nodeHostProfile, nodeOpenTo, remoteDelegateAllowed, type NodeAccessFacts } from "./node-access.js";
+import { nodeHostProfile, nodeOpenTo, visibleCodexVersion, remoteDelegateAllowed, type NodeAccessFacts } from "./node-access.js";
 
 let pass = 0;
 const ok = (n: string) => { pass++; console.log(`ok  ${n}`); };
@@ -16,6 +16,15 @@ const ME = "bob";
 const OTHER = "alice";
 const node = (owner: NodeAccessFacts["owner_member"], shared?: boolean | null): NodeAccessFacts =>
   ({ owner_member: owner, shared });
+
+assert.equal(visibleCodexVersion(node(ME), ME, false, "0.178.0"), "0.178.0");
+assert.equal(visibleCodexVersion(node(OTHER), ME, true, "0.178.0"), "0.178.0");
+assert.equal(visibleCodexVersion(node(OTHER, true), ME, false, "0.178.0"), null);
+assert.equal(visibleCodexVersion(node(""), "", false, "0.178.0"), null);
+for (const raw of [undefined, null, {}, 178, "latest", "0.178.0-beta", "0.178.0 extra", "01.178.0"]) {
+  assert.equal(visibleCodexVersion(node(ME), ME, true, raw), null);
+}
+ok("코덱스 보고는 소유자·관리자에게 확인된 버전만 보여 준다");
 
 // ── A. 접근 판정(provision·노드 세션생성·노드 지정·목록 노출) = 소유 또는 공유 ──
 {

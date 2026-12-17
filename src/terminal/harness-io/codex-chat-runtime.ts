@@ -15,6 +15,7 @@
 //  · 무엇이든 잘못되면 **CodexChatUnavailable 을 던진다** — 호출자가 그걸 보고 종전 경로로 폴백한다.
 //    app-server 는 실험적이라(공식 문서) 폴백이 없으면 그 자체가 장애가 된다.
 import fs from "node:fs";
+import { nodeCodexBin } from "../node-codex-bin.js";
 import os from "node:os";
 import path from "node:path";
 import { CodexAppServer, type AppServerTransport, type ApprovalDecision, type ApprovalRequest } from "./codex-app-server.js";
@@ -327,7 +328,7 @@ async function connect(o: CodexChatOpts): Promise<AppServerTransport> {
     let fd: number | undefined;
     try {
       fd = fs.openSync(logPath, "a");
-      await spawnDetachedLocal({ port, cwd: o.cwd, logFd: fd, env: { ...process.env, ...sessionEnv(o.sessionId), ...privacyEnv } });
+      await spawnDetachedLocal({ bin: nodeCodexBin(), port, cwd: o.cwd, logFd: fd, env: { ...process.env, ...sessionEnv(o.sessionId), ...privacyEnv } });
     } catch (e) {
       throw new CodexChatUnavailable(`codex app-server 를 띄우지 못했습니다 — ${msg(e)}`, e);
     } finally {
