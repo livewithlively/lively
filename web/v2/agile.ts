@@ -357,7 +357,7 @@ async function itemDrawer(id: number, cycles: Cycle[], goals: J[]): Promise<HTML
       projects.length ? el('div', { class: 'aj-pl-rows' }, projects.map((p) => (p.hidden
         ? el('div', { class: 'aj-pl-row' }, el('span', { class: 'aj-pl-gi' }, icon('lock')), el('span', { class: 'aj-pl-rt' }, '볼 수 없는 프로젝트'))
         : el('div', { class: 'aj-pl-row' }, el('span', { class: 'aj-pl-gi' }, icon(p.level === 'project' ? 'proj' : 'task')),
-          el('a', { class: 'aj-pl-rt', href: `#/projects/${p.level === 'project' ? p.id : p.parent_id ?? p.id}` }, p.name, el('small', {}, [p.parent_name, VIA[p.linked_via] ?? '', p.status_category === 'done' ? '끝남' : ''].filter(Boolean).join(' · '))),
+          el('a', { class: 'aj-pl-rt', href: `#/projects2/${p.level === 'project' ? 'p' : 't'}/${p.id}` }, p.name, el('small', {}, [p.parent_name, VIA[p.linked_via] ?? '', p.status_category === 'done' ? '끝남' : ''].filter(Boolean).join(' · '))),
           el('button', { type: 'button', class: 'aj-more', 'aria-label': '이 실행을 떼기', title: '떼기', onclick: () => { void send(null, () => post(`/api/ui/record/plan/items/${id}/links`, { remove_project_ids: [p.id] }), '뗐어요'); } }, icon('x'))))))
         : empty('붙은 실행이 없어요. 세션 없이 하는 일이면 없는 것이 맞아요.'),
       search, found,

@@ -113,7 +113,7 @@ async function postCloseComment(p: ProjRow, taskExtId: string, note: CloseNote):
       recentActivity = a?.title?.trim() || null;
     }
     const base = await gatewayUrl().catch(() => null);
-    const deepLink = base && rootId ? `${base}/ui/#/projects/${rootId}` : null;
+    const deepLink = base && rootId ? `${base}/ui/#/projects2/p/${rootId}` : null;
     await createTaskComment(taskExtId, { comment_text: closeCommentText(note, { actorName, recentActivity, deepLink }), notify_all: false });
   } catch (e) {
     logger.warn({ err: e, entity: p.id }, "닫힘 근거 코멘트 실패(상태 푸시는 성공 — 코멘트만 누락)");

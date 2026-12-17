@@ -12,6 +12,20 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { OPEN_ROUTE, FIRST_PROMPT_MAX, openRouteMsg, openRouteFirstPrompt, classicHandoff } = await import(pathToFileURL(path.join(ROOT, "public/app/lib/open-route.js")).href);
 
+const { legacyProjectsHash } = await import(pathToFileURL(path.join(ROOT, "public/app/lib/classic-pages.js")).href);
+
+test("옛 프로젝트 링크는 상세 화면으로, 번호가 없거나 유효하지 않으면 보드로 이동한다", () => {
+  assert.equal(legacyProjectsHash(["projects", "6460"]), "#/projects2/p/6460");
+  for (const tail of [[], ["all"], ["123에서"], ["123", "other"]]) {
+    assert.equal(legacyProjectsHash(["projects", ...tail]), "#/projects2");
+  }
+
+  const classic = readFileSync(path.join(ROOT, "web/main.ts"), "utf8");
+  const shell = readFileSync(path.join(ROOT, "web/v2/apps.ts"), "utf8");
+  assert.match(classic, /location\.replace\(legacyProjectsHash\(segs\)\)/);
+  assert.match(shell, /if \(page === 'projects'\) return legacyProjectsHash\(segs\)/);
+});
+
 const KICK = "태스크 #9 진행해\n\n## 할 일\n- 본문";
 
 test("보내는 쪽 — 첫 지시가 있으면 싣고, 없거나 비었으면 종전 모양 그대로", () => {

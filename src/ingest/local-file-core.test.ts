@@ -58,7 +58,7 @@ t("채널 = 최상위 폴더 — 개인 폴더의 uploads/ 한 겹은 벗긴다,
 t("원본 링크(#1436 root+path) — 프로젝트는 shared 루트의 project/<id>/… 로", () => {
   assert.equal(localFileUrl({ kind: "personal", member: "yoon" }, "uploads/a b.md"), "#/f?root=personal&path=uploads%2Fa%20b.md");
   assert.equal(localFileUrl({ kind: "project", id: 1881 }, "docs/a.pdf", "project/1881"), "#/f?root=shared&path=project%2F1881%2Fdocs%2Fa.pdf");
-  assert.equal(localFileUrl({ kind: "project", id: 1881 }, "docs/a.pdf", null), "#/projects/1881");
+  assert.equal(localFileUrl({ kind: "project", id: 1881 }, "docs/a.pdf", null), "#/projects2/p/1881");
   assert.equal(localFileUrl({ kind: "shared" }, "팀/규정.docx"), "#/f?root=shared&path=%ED%8C%80%2F%EA%B7%9C%EC%A0%95.docx");
 });
 
