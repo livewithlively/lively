@@ -157,10 +157,6 @@ function sourceListFilter(f: SourceFilter): { where: string; params: unknown[] }
   const wh: string[] = [`s.lifecycle='active'`];
   if (f.kind) { params.push(f.kind); wh.push(`s.kind=$${params.length}`); }
   if (f.provenance) { params.push(f.provenance); wh.push(`s.provenance=$${params.length}`); }
-  //  q(#4530) — 낱말마다 «그대로 OR 끝 조사를 뗀 꼴» 이 제목·본문 어디든 들어 있으면 맞음, 낱말끼리 AND, «"구절"» 은 통째로.
-  //   종전엔 q 전체를 한 구절로 ILIKE 했고 `%`·`_` 를 글자로 바꾸지 않아 «%» 한 글자에 자료 1,190건이 전부 맞았다(실측 2026-10-01),
-  //   «배포 장애» 는 두 낱말이 붙어 있는 글만 맞았다. 목록·총계·나무가 이 한 자리를 같이 쓴다.
-  if (f.q) wh.push(sourceQueryWhere(f.q, params, "s"));
   //  '적어 둔 것'(전사록·회의록)은 커넥터가 아니라 사람·세션이 넣은 것이라 external_system 이 비어 있다.
   //   그 갈래도 나무의 한 가지이므로 예약어 하나로 고른다(빈 문자열은 필터 없음과 구분되지 않아 쓰지 않는다).
   if (f.system === "authored") wh.push(`s.external_system IS NULL`);
@@ -182,11 +178,27 @@ function sourceListFilter(f: SourceFilter): { where: string; params: unknown[] }
     const kn = f.fold ? `(${THREAD_KN})` : `EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id=s.id)`;
     wh.push(`${f.linked ? "" : "NOT "}${kn}`);
   }
+  //  q(#4530) — 낱말마다 «그대로 OR 끝 조사를 뗀 꼴» 이 제목·본문 어디든 들어 있으면 맞음, 낱말끼리 AND, «"구절"» 은 통째로.
+  //   종전엔 q 전체를 한 구절로 ILIKE 했고 `%`·`_` 를 글자로 바꾸지 않아 «%» 한 글자에 자료 1,190건이 전부 맞았다(실측 2026-10-01),
+  //   «배포 장애» 는 두 낱말이 붙어 있는 글만 맞았다. 목록·총계가 이 한 자리를 같이 쓴다.
+  //  ⚠ 반드시 맨 뒤에 둔다. 앱 역할은 행 수준 보안(FORCE RLS) 아래서 읽으므로 leakproof 가 아닌 조건(ILIKE·jsonb ->>)은
+  //   인덱스 조건이 되지 못하고 순차 스캔의 필터로만 돈다. 플래너는 비용이 같은 필터를 적힌 순서대로 평가하므로,
+  //   q 가 fields->>'container_name' 같은 jsonb 필터보다 앞에 있으면 테넌트 전 자료의 본문에 ILIKE 를 건다.
+  //   같은 이유로 pg_trgm·pg_bigm GIN 인덱스도 앱 역할에선 쓰이지 않는다. 순서는 source-store-filter-order.test 가 지킨다.
+  if (f.q) wh.push(sourceQueryWhere(f.q, params, "s"));
   return { where: wh.join(" AND "), params };
 }
 
 // 목록 — kind/provenance/q(title·body ILIKE) 필터. 최신 발생/수정순. 본문 미포함(얕게). #709 limit·offset 페이지네이션.
 export async function listSources(f: SourceFilter = {}, viewer?: Viewer): Promise<Record<string, unknown>[]> {
+  return (await listSourcesPage(f, viewer)).entries;
+}
+
+// 목록 + 총계(#709 total·has_more)를 자료를 **한 번만** 훑어 낸다. 목록과 countSources 를 따로 부르면 같은 술어로
+//  두 번 훑는데, 검색어가 있으면 그 술어가 본문 ILIKE 라 CPU 를 두 배로 쓴다. 맞는 행의 id·정렬 키만 hit 에 한 번 담고,
+//  페이지 행만 source 로 되짚어 무거운 열을 채운다 — 카테고리 집계·답글 수를 hit 전체에 계산하지 않으려는 모양이니
+//  hit 에 S_LIST_SEL 을 넣지 마라(source-store-filter-order.test 가 hit 에 jsonb_agg 가 없는지 본다).
+export async function listSourcesPage(f: SourceFilter = {}, viewer?: Viewer): Promise<{ entries: Record<string, unknown>[]; total: number }> {
   const { where, params } = sourceListFilter(f);
   const vis = await sourceVisWhere(viewer, params);   // 공개범위(#1291) — 페이지 파라미터 앞에 넣는다
   const limit = Math.min(Math.max(Number(f.limit) || 100, 1), 500);
@@ -203,10 +215,18 @@ export async function listSources(f: SourceFilter = {}, viewer?: Viewer): Promis
   //  검색어가 있으면 **제목에 모든 낱말이 든 것 먼저**(#4530) — 종전엔 시각 순뿐이라 본문에 낱말이 스친 최근 로그 파일
   //   (t25.log · t24.log …)이 «회의» 같은 질의의 맨 위를 채웠다. 그 안은 종전 시각 순.
   //  ⚠ 제목이 NULL 인 자료는 술어가 NULL 이 된다 — DESC 정렬에서 NULL 이 맨 앞으로 오므로 COALESCE 로 거짓으로 본다.
-  const titleHead = f.q ? `COALESCE((${sourceQueryWhere(f.q, params, "s", ["title"])}), false) DESC, ` : "";
-  return q(itemsPool,
-    `SELECT ${sel} FROM source s WHERE ${where} AND ${vis}
-     ORDER BY ${titleHead}COALESCE(s.occurred_at, s.updated_at) DESC LIMIT ${limP} OFFSET ${offP}`, params);
+  const titleHit = f.q ? `COALESCE((${sourceQueryWhere(f.q, params, "s", ["title"])}), false)` : "false";
+  const rows = await q(itemsPool,
+    `WITH hit AS MATERIALIZED (
+       SELECT s.id, ${titleHit} AS title_hit, COALESCE(s.occurred_at, s.updated_at) AS at
+         FROM source s WHERE ${where} AND ${vis}),
+     page AS (SELECT id, title_hit, at FROM hit ORDER BY title_hit DESC, at DESC, id DESC LIMIT ${limP} OFFSET ${offP})
+     SELECT ${sel}, (SELECT count(*) FROM hit)::int AS _total
+       FROM page p JOIN source s ON s.id = p.id
+      ORDER BY p.title_hit DESC, p.at DESC, p.id DESC`, params) as Array<Record<string, unknown> & { _total?: number }>;
+  if (!rows.length) return { entries: [], total: offset > 0 ? await countSources(f, viewer) : 0 };
+  const total = Number(rows[0]._total ?? 0);
+  return { entries: rows.map(({ _total, ...r }) => r), total };
 }
 
 // ── 프로젝트 자료 파일의 색인(#4629) — 앱 화면의 «전체 자료» 목록(apps/app-project-files.ts scope 'all')이 읽는다. ──

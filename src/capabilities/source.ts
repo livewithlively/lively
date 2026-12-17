@@ -5,7 +5,7 @@ import { z } from "zod";
 import { HttpError, clampPage } from "./rest-util.js";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
-import { listSources, countSources, getSource, upsertSource, deleteSource, listUndistilledSources, listSourceTree, listSourceUploaders, canSeeSource, listTrashedFileSources } from "../v6/source-store.js";
+import { listSourcesPage, getSource, upsertSource, deleteSource, listUndistilledSources, listSourceTree, listSourceUploaders, canSeeSource, listTrashedFileSources } from "../v6/source-store.js";
 import { SOURCE_GROUP_FILTERS } from "../v6/source-group.js";
 import { linkKnowledgeSource, unlinkKnowledgeSource } from "../v6/knowledge-store.js";
 import { canSeeKnowledge, type Viewer } from "../v6/visibility.js";
@@ -88,10 +88,7 @@ const sourceList: Capability = {
   handler: async (input: SourceListInput, _user: LivelyUser, ctx?: CapabilityCtx) => {
     const { limit, offset } = clampPage(input, 100, 500);
     const viewer = ctx?.viewer ?? null;   // 공개범위(#1291) — 목록·총계 같은 뷰어(has_more 정합)
-    const [entries, total] = await Promise.all([
-      listSources({ ...input, limit, offset }, viewer),
-      countSources(input, viewer),
-    ]);
+    const { entries, total } = await listSourcesPage({ ...input, limit, offset }, viewer);
     return { entries, total, limit, offset, has_more: offset + entries.length < total };
   },
 };
