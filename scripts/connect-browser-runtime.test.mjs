@@ -44,9 +44,14 @@ function check() {
     ok(mail.view.getAttribute("src") === "https://mail.example.org", "메일 주소 입력 후 이동");
     go(mail, "https://mail.example.org/inbox", "받은편지함");
     ok(active() === "받은편지함" && B.tabsOfSession(key).length === 1, "메일 탭은 도우미 세션 밖");
-    main.hiddenAt = Date.now() - B.SLEEP_AFTER_MS - 1000;
-    main.mode = "cold";
+    const normal = B.ensureTab("ordinary", original);
+    const release = B.dockTab(normal.key, document.createElement("div"), () => 1);
+    main.hiddenAt = normal.hiddenAt = Date.now() - B.SLEEP_AFTER_MS - 1000;
+    main.mode = normal.mode = "cold";
     window.sweepTimers.forEach(fn => fn());
+    ok(normal.asleep === original, "비교용 일반 탭은 절전 상태가 됨");
+    release();
+    B.destroyTab(normal.key);
     ok(!main.asleep && main.view === view && main.url === original, "다른 탭에 오래 있어도 원래 탭 유지");
     const approval = "https://login.example.org/confirm";
     window.onNewTab({ guest: 51, url: approval });
@@ -59,6 +64,9 @@ function check() {
     ok(!B.getTab(tab.key) && active() === "받은편지함", "닫으면 직전 탭");
     window.onNewTab({ guest: 51, url: approval, background: true });
     ok(active() === "받은편지함" && B.allTabs().length === 3, "뒤에서 열면 메일 계속 표시");
+    window.onNewTab({ guest: 51, url: approval });
+    q(".cnh-tabs-list .cnh-tab:last-child .cnh-tab-close").click();
+    ok(active() === "받은편지함", "중간에 다른 탭이 있어도 승인 링크를 연 탭으로 복귀");
     go(main, "https://login.example.org/done", "연결 완료");
     ok(urls.at(-1).endsWith("/done") && active() === "받은편지함", "원래 탭의 결과를 계속 수신");
     q(".cnh-tab-pick").click();

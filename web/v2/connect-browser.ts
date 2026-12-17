@@ -7,6 +7,7 @@ let extraSeq = 0;
 
 interface Entry {
   key: string;
+  opener?: string;
   part: Part;
   item: HTMLElement;
   button: HTMLButtonElement;
@@ -47,13 +48,14 @@ export function mountConnectBrowser(
     tab.item.remove();
     destroyTab(tab.key);
     if (active) {
-      const next = tabs[i - 1];
+      // 뒤에서 연 탭이 사이에 있어도 승인 링크를 눌렀던 메일로 돌아간다.
+      const next = tabs.find((t) => t.key === tab.opener) ?? tabs[i - 1];
       select(next);
       next.button.focus();
     }
   }
 
-  function add(key: string): Entry {
+  function add(key: string, opener?: string): Entry {
     const main = key === primary;
     const button = el('button', { class: 'cnh-tab-pick', type: 'button', text: main ? '연결 화면' : '새 탭',
       'aria-pressed': 'false', onclick: () => select(entry) }) as HTMLButtonElement;
@@ -69,7 +71,7 @@ export function mountConnectBrowser(
         x.setAttribute('aria-label', button.title + ' 닫기');
       },
     }, { keepAwake: true, temporary: !main || direct });
-    const entry = { key, part, item, button };
+    const entry = { key, part, item, button, opener };
     tabs.push(entry);
     part.root.hidden = !main;
     if (main) bar.prepend(item);
@@ -78,11 +80,11 @@ export function mountConnectBrowser(
     return entry;
   }
 
-  function openExtra(url = 'about:blank', background = false): void {
+  function openExtra(url = 'about:blank', background = false, from = tabs.find((t) => !t.part.root.hidden)): void {
     // 세션#번호는 도우미가 조작할 수 있다. 메일 탭은 세션 밖에 두고 주소도 저장하지 않는다.
     const key = 'connect-extra-' + (++extraSeq);
     ensureTab(key, url);
-    const tab = add(key);
+    const tab = add(key, from?.key);
     if (background) return;
     select(tab);
     if (url === 'about:blank') tab.part.root.querySelector<HTMLInputElement>('.pn-web-in')?.focus();
@@ -102,7 +104,7 @@ export function mountConnectBrowser(
       const anchor = getTab(ev.from)?.anchor;
       if (!from || !anchor || !from.part.root.contains(anchor)) return;
       ev.claimed = true;
-      openExtra(ev.url, ev.background || !!from.part.root.hidden);
+      openExtra(ev.url, ev.background || !!from.part.root.hidden, from);
     } else if (ev.type === 'tabs' || ((ev.type === 'handoff' || ev.type === 'nav') && ev.key === primary)) sync();
   });
   sync();
