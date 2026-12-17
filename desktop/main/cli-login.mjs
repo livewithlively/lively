@@ -20,8 +20,9 @@
 //   앱 주소(lively://open?code=…)는 누구나 만들어 보낼 수 있고, 앱이 로그아웃돼 있으면 그 링크가 묻지 않고 계정을 들인다.
 //   그 계정의 워크스페이스에 이 PC 의 CLI 를 말없이 로그인시키면, 이 PC 에서 터미널로 쓰는 AI 의 기록이 그곳으로 간다.
 //   그래서 입장 직후의 새 연결은 처음 설정(auto-tool — 앱에서 시작한 로그인이면 묻지 않고, 링크면 묻는다)이 맡고,
-//   [업데이트] · [켜기] 는 앱의 네이티브 확인 창을 받은 뒤에 한다. 이미 이 워크스페이스에 매인 PC 의 빠진 로그인을 되살리는 것은
-//   새 연결이 아니다(같은 워크스페이스 · 지금 앱에 로그인한 구성원) — 사람이 누른 동작([점검] 포함) 앞에서 한다.
+//   [업데이트] · [켜기] 는 그 주소를 적은 앱의 네이티브 확인 창을 받은 뒤에 한다(cliLoginTo).
+//   이미 이 워크스페이스에 매인 PC 의 빠진 로그인을 되살리는 것도 같다 — 노드를 등록한 사람과 지금 앱의 사람이 다를 수 있고, 토큰이 없으면
+//   가릴 길이 없다(격리 리뷰 2026-12-17). 확인 창이 없는 [점검] 은 로그인하지 않고 할 일만 말한다(cliLoginNote).
 
 import { normGateway } from "./device-login.mjs";
 
@@ -76,7 +77,10 @@ export function cliLoginPlan(o) {
 /**
  * 계획(cliLoginPlan)대로 CLI 로그인을 맞춘다 — 순서만 여기 있다. 실제 일은 부르는 쪽(main syncCliLogin)이 넣는다.
  *  · 맞출 것이 없거나(none) 어디에 맞출지 모르면(unknown) 아무것도 하지 않고 ok — 부른 동작이 그대로 돈다.
- *  · elsewhere 는 건드리지 않고 그 까닭을 답한다. 새로 잇는 로그인(fresh)은 consent(사람이 방금 이 동작을 확인했다)가 있을 때만 한다.
+ *  · elsewhere 는 건드리지 않고 그 까닭을 답한다.
+ *  · 로그인(새로 잇기 · 되살리기 모두)은 consent — 사람이 방금 그 주소가 적힌 네이티브 확인 창을 승인했다 — 가 있을 때만 한다.
+ *    되살리기도 묻는다(격리 리뷰 2026-12-17): 노드를 등록한 사람과 지금 앱에 로그인한 사람이 다를 수 있고, 토큰이 없으면 그걸 가릴 길이 없다.
+ *    그래서 확인 창이 없는 [점검] 은 로그인하지 않고 할 일만 말한다(cliLoginNote).
  *  · 지금도 그 워크스페이스를 보고 있을 때만 받고(grant), 받은 뒤에도 그대로일 때만 저장한다(save) — 묻는 사이 · 받는 사이 옮겼으면 걸지 않는다.
  *  ⚠ 토큰은 save 에만 간다 — 진행 글 · 답에 싣지 않는다.
  * @param {object} plan  cliLoginPlan 의 답
@@ -89,7 +93,7 @@ export async function runCliLoginSync(plan, { consent } = {}, d) {
   if (!plan || plan.do !== "login") {
     return plan && plan.do === "elsewhere" ? { ok: false, error: CLI_LOGIN_TEXT.elsewhere } : { ok: true, did: false };
   }
-  if (plan.fresh !== false && consent !== true) return { ok: false, error: CLI_LOGIN_TEXT.notLinked };
+  if (consent !== true) return { ok: false, error: cliLoginNote(plan) || CLI_LOGIN_TEXT.notLinked };
   const target = { mode: "account", gateway: plan.gateway, workspaceId: plan.workspaceId };
   const still = () => { try { return d.still(target) === true; } catch { return false; } };
   if (!still()) return { ok: false, error: CHANGED };
@@ -107,6 +111,24 @@ export async function runCliLoginSync(plan, { consent } = {}, d) {
 const CHANGED = "워크스페이스가 바뀌어 이 PC의 라이블리 도구를 연결하지 않았습니다. 다시 시도해 주세요.";
 
 /**
+ * 로그인을 맞추지 않는 동작([점검])이 사람에게 할 일을 말한다 — 계획이 «맞춰야 한다» 일 때만 글, 아니면 null.
+ *  새로 잇기(fresh)는 처음 설정 · [설정 시작] 이, 되살리기는 확인 창이 있는 [라이블리 도구 업데이트] 가 한다. 다른 곳에 매인 PC 는 그 까닭.
+ * @returns {string|null}
+ */
+export function cliLoginNote(plan) {
+  if (!plan || typeof plan !== "object") return null;
+  if (plan.do === "elsewhere") return CLI_LOGIN_TEXT.elsewhere;
+  if (plan.do !== "login") return null;
+  return plan.fresh === false ? CLI_LOGIN_TEXT.restore : CLI_LOGIN_TEXT.notLinked;
+}
+
+/** 확인 창에 «이 PC 의 라이블리 도구를 그곳에 연결합니다» 를 적을 주소 — 계획이 로그인일 때만(그 주소의 호스트). 아니면 null. */
+export function cliLoginTo(plan) {
+  if (!plan || plan.do !== "login" || typeof plan.gateway !== "string") return null;
+  try { return new URL(normGateway(plan.gateway)).host || null; } catch { return null; }
+}
+
+/**
  * 사람에게 보일 글 — 터미널 명령을 시키지 않는다(머리말). 한 표에 둔다: 앱이 로그인을 맞추지 못한 까닭(main syncCliLogin)과,
  *  그래도 CLI 가 «`lively login` 을 실행하세요» 라고 답했을 때 바꿔 보일 말(computer-bridge appWords)이 같은 사실을 같은 말로 하게.
  */
@@ -118,6 +140,8 @@ export const CLI_LOGIN_TEXT = Object.freeze({
   //  이 PC 에 살아 있는 연결이 없는데 확인 창이 없는 동작([점검])이 불렸다 — 연결은 처음 설정 · [설정 시작] 이 한다.
   //  CLI 의 «게이트웨이 주소를 모릅니다» 도 같은 사실이다.
   notLinked: "이 PC가 아직 이 워크스페이스에 연결되어 있지 않습니다. 「내 컴퓨터」에서 이 PC를 연결해 주세요.",
+  //  노드는 이 워크스페이스에 매였는데 CLI 로그인만 빠졌다 — 되살리는 것은 확인 창이 있는 [라이블리 도구 업데이트] 가 한다.
+  restore: "이 PC의 라이블리 도구 로그인이 빠져 있습니다. 「라이블리 도구 업데이트」를 누르면 앱의 로그인으로 다시 연결합니다.",
   //  점검 결과의 «고치는 법» 줄(→ lively login …) 대신.
   fix: "「내 컴퓨터」에서 이 PC를 연결해 주세요.",
   //  노드가 다른 워크스페이스에 매여 있고 CLI 로그인이 빠졌다 — 앱에서 로그아웃하면 그 연결이 풀리고(노드 해제), 다시 로그인하면 지금 워크스페이스에 잇는다.

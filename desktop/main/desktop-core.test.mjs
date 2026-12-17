@@ -4273,7 +4273,9 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     order(link, 'await ask("연결 해제"', 'return start("logout", {}, internal)', "이 연결을 해제하기 전에 확인해야 한다");
     order(link, 'await dialog.showOpenDialog(', 'start("remember-workspace"', "기억할 경로는 사람이 골라야 한다");
     const ns = handler("COMPUTER_NODE_START");
-    order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(presentGateway()) })))) return { ok: false };", 'const r = await start("node-start", {});', "노드를 확인 없이 켠다");
+    order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(presentGateway()), loginTo: cliLoginTo(plan) })))) return { ok: false };", 'const r = await start("node-start", {});', "노드를 확인 없이 켠다");
+    //  (#6535) 켜기 전의 CLI 로그인도 확인 뒤다 — 로그인할 판이면 확인 창에 그 주소가 적힌다(cli-login.test.mjs H3 · F3).
+    order(ns, "loginTo: cliLoginTo(plan)", "await syncCliLogin(plan, { consent: true })", "확인 전에 CLI 로그인을 바꾼다");
     //  켜기 · 끄기 뒤엔 그 상태가 될 때까지 다시 잰다 — 안 그러면 30초 폴링까지 화면이 옛 상태로 남는다(원준 2026-12-09)
     order(ns, 'const r = await start("node-start", {});', "if (r.ok) await settleNode(true);", "켠 뒤 다시 재지 않는다");
     order(handler("COMPUTER_NODE_STOP"), 'const r = await start("node-stop", {});', "if (r.ok) await settleNode(false);", "끈 뒤 다시 재지 않는다");

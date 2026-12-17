@@ -25,8 +25,11 @@
 //    B12 login 의 주소는 대상의 주소 그대로(앱의 대상 비교는 글자 그대로다 — sameLoginTarget)
 //   C. 순서(runCliLoginSync) — 받기 · 저장 호출 수
 //    C1 none · unknown · 계획 없음 → ok · 아무것도 안 부른다          C2 elsewhere → 그 까닭 · 안 부른다
-//    C3 ★ fresh 인데 확인 없음([점검]) → notLinked · 안 부른다       C4 fresh + 확인 → 받기 1 · 저장 1(받은 토큰 그대로)
-//    C5 restore 는 확인 없이도 한다                                     C6 처음부터 다른 워크스페이스 → 안 부른다
+//    C3 ★ 확인 없음 → 할 일(notLinked) · 안 부른다                     C4 fresh + 확인 → 받기 1 · 저장 1(받은 토큰 그대로)
+//    C5 ★ 되살리기(restore)도 확인 없으면 안 부른다(노드 주인 ≠ 앱의 사람일 수 있다 — 격리 리뷰) · 확인 있으면 한다
+//    C6 처음부터 다른 워크스페이스 → 안 부른다
+//    C12 [점검] 이 말할 것(cliLoginNote) — fresh · restore · elsewhere 마다 그 글, 그 밖은 없음
+//    C13 확인 창에 적을 주소(cliLoginTo) — 로그인 계획일 때만 그 호스트(포트 포함)
 //    C7 받는 사이 옮겼다 → 받기 1 · 저장 0                              C8 받기 실패 → 그 사유 · 저장 0 / 토큰 없는 답 → 실패
 //    C9 저장 실패 → 그 사유(없으면 기본 글)                              C10 진행 글에 토큰이 없다 · 진행 알림이 던져도 이어 간다
 //    C11 still 이 던지면 «옮겼다» 로 친다(걸지 않는다)
@@ -40,15 +43,17 @@
 //    E3 토큰 · 접속 열쇠 거부 → expired                     E4 게이트웨이 주소 없음 → notLinked
 //    E5 점검의 고치는 법 줄 → 들여쓰기 그대로 · fix        E6 여러 줄 가운데 그 줄만 · 대소문자 무관 · 빈 값
 //    E7 ★ kitUpdateReport(재현 문구) · progressOfError · setupResultOf 에 터미널 명령이 남지 않는다 · 토큰도 가린다
-//   F. 업데이트 확인 창(kitUpdateConfirmSpec)
+//    E8 다른 꼴로 `lively login` 을 말하는 줄(시작 안내 · 코드 만료 · 글머리표) · 이웃 줄은 그대로
+//   F. 확인 창(kitUpdateConfirmSpec · nodeStartConfirmSpec)
 //    F1 loginTo 없음 · 빈 글 · 글 아님 → 종전 글 그대로    F2 loginTo 있음 → 그 주소를 적는다 · 단추 · 기본 [취소] 그대로
-//   H. 배선(main.mjs 소스 계약) — 사양 H 행
+//    F3 ★ [켜기] 도 같다 — 로그인할 판이면 그 주소, 아니면 원준 지정 문구 그대로 · 화면이 준 옛 주소(target)는 싣지 않는다
+//   H. 배선(main.mjs 소스 계약) — 사양 H 행. [점검] 은 로그인하지 않는다 · 로그인 자리는 확인 창이 있는 둘뿐
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { pcLinkLive, cliLoginPlan, runCliLoginSync, CLI_LOGIN_TEXT } from "./cli-login.mjs";
-import { computerLinkView, appWords, kitUpdateReport, kitUpdateConfirmSpec, progressOfError, setupResultOf, doctorReport } from "./computer-bridge.mjs";
+import { pcLinkLive, cliLoginPlan, runCliLoginSync, cliLoginNote, cliLoginTo, CLI_LOGIN_TEXT } from "./cli-login.mjs";
+import { computerLinkView, appWords, kitUpdateReport, kitUpdateConfirmSpec, nodeStartConfirmSpec, progressOfError, setupResultOf, doctorReport } from "./computer-bridge.mjs";
 
 const NEW_WS = "https://ws-new.example.test";        // 새 계정으로 들어온 워크스페이스(시험값)
 const OLD_WS = "https://ws-old.example.test";        // 로그아웃 전에 매였던 곳 — gateway-url 에 남은 한 줄
@@ -156,13 +161,13 @@ test("C2 노드가 다른 곳에 매였으면 건드리지 않고 그 까닭을 
   assert.deepEqual(await runCliLoginSync({ do: "elsewhere", gateway: OLD_WS }, { consent: true }, r.d), { ok: false, error: CLI_LOGIN_TEXT.elsewhere });
   assert.deepEqual([r.n("grant"), r.n("save")], [0, 0]);
 });
-test("C3 ★ 새로 잇는 로그인은 확인을 받은 동작에서만 — [점검](확인 없음)은 하지 않는다", async () => {
+test("C3 ★ 로그인은 주소를 적은 확인 창을 받은 동작에서만 — 확인이 없으면 받지도 저장하지도 않고 할 일을 말한다", async () => {
   for (const o of [{ consent: false }, {}, { consent: "yes" }, undefined]) {
     const r = rig();
     assert.deepEqual(await runCliLoginSync(LOGIN_FRESH, o, r.d), { ok: false, error: CLI_LOGIN_TEXT.notLinked }, JSON.stringify(o));
     assert.deepEqual([r.n("grant"), r.n("save")], [0, 0], "확인 없이 새 워크스페이스의 토큰을 받았다");
   }
-  //  fresh 칸이 빠진 계획도 «새로 잇는 것» 으로 본다(모르면 확인을 요구한다).
+  //  fresh 칸이 빠진 계획도 확인을 요구한다(모르면 묻는다).
   const r = rig();
   const { fresh: _f, ...noFresh } = LOGIN_FRESH;
   assert.equal((await runCliLoginSync(noFresh, { consent: false }, r.d)).ok, false);
@@ -176,10 +181,27 @@ test("C4 확인을 받았으면 한 번 받고 한 번 저장한다 — 받은 �
     ["save", { gateway: NEW_WS, token: TOK, workspace: "새 워크스페이스" }],
   ]);
 });
-test("C5 이미 이 워크스페이스에 매인 PC 의 빠진 로그인은 확인 없이도 되살린다", async () => {
-  const r = rig();
-  assert.deepEqual(await runCliLoginSync(LOGIN_RESTORE, { consent: false }, r.d), { ok: true, did: true });
-  assert.deepEqual([r.n("grant"), r.n("save")], [1, 1]);
+test("C5 ★ 되살리기도 확인을 받아야 한다 — 노드를 등록한 사람과 지금 앱의 사람이 다를 수 있다(격리 리뷰)", async () => {
+  const no = rig();
+  assert.deepEqual(await runCliLoginSync(LOGIN_RESTORE, { consent: false }, no.d), { ok: false, error: CLI_LOGIN_TEXT.restore });
+  assert.deepEqual([no.n("grant"), no.n("save")], [0, 0], "확인 없이 빠진 로그인을 지금 앱의 사람으로 채웠다");
+  const yes = rig();
+  assert.deepEqual(await runCliLoginSync(LOGIN_RESTORE, { consent: true }, yes.d), { ok: true, did: true });
+  assert.deepEqual([yes.n("grant"), yes.n("save")], [1, 1]);
+});
+test("C12 [점검] 이 맞추지 않고 말할 것(cliLoginNote) — 새로 잇기 · 되살리기 · 다른 곳 · 그 밖은 없음", () => {
+  assert.equal(cliLoginNote(LOGIN_FRESH), CLI_LOGIN_TEXT.notLinked);
+  assert.equal(cliLoginNote(LOGIN_RESTORE), CLI_LOGIN_TEXT.restore);
+  assert.equal(cliLoginNote({ do: "elsewhere", gateway: OLD_WS }), CLI_LOGIN_TEXT.elsewhere);
+  for (const p of [{ do: "none", why: "logged-in" }, { do: "unknown" }, null, undefined, "login"]) assert.equal(cliLoginNote(p), null, JSON.stringify(p));
+});
+test("C13 확인 창에 적을 주소(cliLoginTo) — 로그인할 계획일 때만 그 호스트(포트 포함) · 그 밖은 없음", () => {
+  assert.equal(cliLoginTo(LOGIN_FRESH), "ws-new.example.test");
+  assert.equal(cliLoginTo(LOGIN_RESTORE), "ws-new.example.test");
+  assert.equal(cliLoginTo({ ...LOGIN_FRESH, gateway: "https://ws-new.example.test:8443/" }), "ws-new.example.test:8443");
+  for (const p of [{ do: "elsewhere", gateway: OLD_WS }, { do: "none" }, { do: "login", gateway: "주소 아님" }, { do: "login" }, null]) {
+    assert.equal(cliLoginTo(p), null, JSON.stringify(p));
+  }
 });
 test("C6 · C11 처음부터 다른 워크스페이스를 보고 있거나 판정이 던지면 아무것도 부르지 않는다", async () => {
   for (const still of [() => false, () => { throw new Error("cloudUrl 형식 오류"); }, () => "true"]) {
@@ -276,6 +298,15 @@ test("E5 점검의 고치는 법 줄은 들여쓰기를 두고 바뀐다", () =>
   assert.equal(appWords("    → lively login"), `    → ${CLI_LOGIN_TEXT.fix}`);
   assert.equal(appWords("    → lively login --gateway <url>"), `    → ${CLI_LOGIN_TEXT.fix}`);
 });
+test("E8 다른 꼴로 `lively login` 을 말하는 줄도 터미널 명령 없이 — 시작 안내 · 코드 만료(격리 리뷰)", () => {
+  assert.equal(appWords("로그인돼 있지 않습니다 — `lively login --cloud` 로 시작하세요."), CLI_LOGIN_TEXT.notSignedIn);
+  assert.equal(appWords("코드가 만료됐습니다 — `lively login` 을 다시 실행하세요."), CLI_LOGIN_TEXT.expired);
+  assert.equal(appWords("  · 비대화형 환경입니다 — `lively login --token <토큰>` 또는 LIVELY_TOKEN 환경변수를 쓰세요."), `  ${CLI_LOGIN_TEXT.notSignedIn}`,
+    "들여쓰기는 두고 그 줄(글머리표 포함)은 앱의 말로 바뀐다");
+  //  `lively login` 이 없는 이웃 줄(«기존 연결이 유지됩니다…»)은 건드리지 않는다.
+  const keep = "기존 연결이 유지됩니다. 데스크톱 앱에서 내 컴퓨터를 열고 이 PC를 추가로 연결해 주세요.";
+  assert.equal(appWords(`${keep}\n→ lively login`), `${keep}\n→ ${CLI_LOGIN_TEXT.fix}`);
+});
 test("E6 여러 줄이면 그 줄만 · 대소문자 무관 · 빈 값", () => {
   assert.equal(appWords("첫 줄\n로그인이 필요합니다 — 먼저 `lively login` 을 실행하세요.\n끝 줄"), `첫 줄\n${CLI_LOGIN_TEXT.notSignedIn}\n끝 줄`);
   assert.equal(appWords("Run `Lively Login` first"), CLI_LOGIN_TEXT.notSignedIn);
@@ -299,12 +330,21 @@ test("F1 새로 잇는 로그인이 없으면 종전 글 그대로", () => {
   for (const loginTo of [null, undefined, "", 42, {}]) assert.deepEqual(kitUpdateConfirmSpec({ kitVersion: "1.2.3", loginTo }), base, String(loginTo));
   assert.ok(!base.detail.includes("연결합니다"));
 });
-test("F2 새로 잇는 로그인이면 그 주소를 창에 적는다 — 단추 · 기본 [취소] 는 그대로", () => {
+test("F2 로그인할 판이면 그 주소를 창에 적는다 — 단추 · 기본 [취소] 는 그대로", () => {
   const base = kitUpdateConfirmSpec({ kitVersion: "1.2.3" });
   const s = kitUpdateConfirmSpec({ kitVersion: "1.2.3", loginTo: "ws-new.example.test" });
   assert.ok(s.detail.includes("ws-new.example.test"), "어디에 로그인하는지 적지 않았다");
   assert.deepEqual([s.buttons, s.defaultId, s.cancelId, s.message], [base.buttons, base.defaultId, base.cancelId, base.message]);
   assert.ok(!TERMINAL.test(s.detail));
+});
+test("F3 ★ [켜기] 확인 창도 — 로그인할 판이면 그 주소를 적고(격리 리뷰 막음 1건), 아니면 원준 지정 문구 그대로 · 화면이 준 target 은 싣지 않는다", () => {
+  const base = nodeStartConfirmSpec({ target: "ws-old.example.test" });
+  assert.deepEqual(nodeStartConfirmSpec(), base); assert.deepEqual(nodeStartConfirmSpec({}), base);
+  for (const loginTo of [null, undefined, "", 7]) assert.deepEqual(nodeStartConfirmSpec({ target: "ws-old.example.test", loginTo }), base, String(loginTo));
+  assert.ok(!base.detail.includes("ws-old.example.test"), "남아 있던 옛 주소(target)를 창에 적었다");
+  const s = nodeStartConfirmSpec({ target: "ws-old.example.test", loginTo: "ws-new.example.test" });
+  assert.ok(s.detail.includes("ws-new.example.test") && !s.detail.includes("ws-old.example.test"), s.detail);
+  assert.deepEqual([s.buttons, s.defaultId, s.cancelId, s.message], [base.buttons, base.defaultId, base.cancelId, base.message]);
 });
 
 // ── H. 배선(main.mjs) ─────────────────────────────────────────────────────
@@ -314,22 +354,25 @@ const order = (src, list, why) => {
   let at = -1;
   for (const s of list) { const i = src.indexOf(s, at + 1); assert.ok(i > at, `${why} — «${s}» 가 없거나 순서가 다르다`); at = i; }
 };
-test("H1 [업데이트] — 계획 → 확인(새 로그인일 때만 주소) → 로그인 맞춤(확인 받음) → 업데이트, 로그인 실패면 업데이트하지 않는다", () => {
+test("H1 [업데이트] — 계획 → 확인(로그인할 판이면 그 주소) → 그 계획대로 로그인(확인 받음) → 업데이트, 로그인 실패면 업데이트하지 않는다", () => {
   const ku = handler("COMPUTER_KIT_UPDATE");
-  order(ku, ["const plan = await cliLoginPlanNow();", 'const loginTo = plan.do === "login" && plan.fresh ? hostOf(plan.gateway) : null;',
+  order(ku, ["const plan = await cliLoginPlanNow();", "const loginTo = cliLoginTo(plan);",
     "if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion, loginTo })))) return { ok: false, cancelled: true",
     "const lg = await syncCliLogin(plan, { consent: true });", "if (!lg.ok) return kitUpdateReport(", 'const r = await start("update", {});'],
   "업데이트 앞에서 로그인을 맞추지 않거나 · 확인 전에 로그인한다");
 });
-test("H2 [점검] — 확인이 없는 동작이라 consent:false · 로그인을 못 맞춰도 점검은 돈다", () => {
+test("H2 ★ [점검] 은 이 PC 를 바꾸지 않는다 — 로그인을 맞추지 않고 할 일만 적는다 · 점검은 돈다", () => {
   const dr = handler("COMPUTER_DOCTOR");
-  order(dr, ["const lg = await syncCliLogin(await cliLoginPlanNow(), { consent: false });", 'doctorReport(await start("doctor", {}))'], "점검 앞에서 로그인을 맞추지 않는다");
-  assert.ok(!/consent: true/.test(dr), "확인 없는 점검이 새 워크스페이스에 로그인할 수 있다");
+  order(dr, ["const note = cliLoginNote(await cliLoginPlanNow());", 'doctorReport(await start("doctor", {}))'], "점검 결과에 CLI 로그인의 할 일을 적지 않는다");
+  assert.ok(!/syncCliLogin|consent:/.test(dr), "확인 창이 없는 점검이 CLI 로그인을 바꾼다");
 });
-test("H3 [켜기] — 확인 → 로그인 맞춤 → 노드 시작, 로그인 실패면 켜지 않는다", () => {
+test("H3 ★ [켜기] — 계획 → 확인(로그인할 판이면 그 주소) → 그 계획대로 로그인 → 노드 시작, 로그인 실패면 켜지 않는다", () => {
   const ns = handler("COMPUTER_NODE_START");
-  order(ns, ["await confirmOnApp(nodeStartConfirmSpec(", "const lg = await syncCliLogin(await cliLoginPlanNow(), { consent: true });",
-    "if (!lg.ok) return { ok: false, error: lg.error };", 'const r = await start("node-start", {});'], "켜기 앞에서 로그인을 맞추지 않거나 확인 전에 한다");
+  order(ns, ["const plan = await cliLoginPlanNow();", "await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(presentGateway()), loginTo: cliLoginTo(plan) }))",
+    "const lg = await syncCliLogin(plan, { consent: true });",
+    "if (!lg.ok) return { ok: false, error: lg.error };", 'const r = await start("node-start", {});'], "켜기 앞에서 로그인을 맞추지 않거나 · 확인 창에 주소를 적지 않거나 · 확인 전에 한다");
+  //  syncCliLogin 을 부르는 자리는 확인 창이 있는 둘뿐이다 — 다른 자리가 생기면 그 자리도 주소를 적은 확인 창 뒤여야 한다.
+  assert.equal(main.split("await syncCliLogin(").length - 1, 2, "CLI 로그인을 맞추는 자리가 [업데이트] · [켜기] 말고도 있다");
 });
 test("H4 화면 칸 · 처음 설정 · 설정 — 살아 있는 연결로만 «매인 곳» 을 본다", () => {
   const cs = main.slice(main.indexOf("const computerState = () => {"), main.indexOf("let computerSent ="));

@@ -281,9 +281,12 @@ export function kitUpdateConfirmSpec({ kitVersion, loginTo = null }) {
 /** nodeStart 전에 띄우는 확인 창 — 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다.
  *  끄는 쪽은 앱이 묻지 않는다(좁히는 동작) — 웹 설정 칸이 자기 확인 창을 띄운다(web/v2/me-computer.ts setNode).
  *  문구는 원준 2026-12-09 지정(워크스페이스 주소를 적지 않는다 — target 은 받기만 한다). */
-export function nodeStartConfirmSpec(_o = {}) {
+export function nodeStartConfirmSpec({ loginTo = null } = {}) {
+  //  (#6535) 켜기 전에 이 PC 의 라이블리 도구를 앱의 로그인으로 그 워크스페이스에 잇는 판이면 그 주소를 적는다 — 적지 않은 곳에 로그인하지 않는다
+  //   (격리 리뷰 2026-12-17: 로그아웃 뒤의 PC 에서 [켜기] 가 새 워크스페이스에 잇는데 창이 어디인지 말하지 않았다). 그 밖엔 원준 지정 문구 그대로.
+  const login = typeof loginTo === "string" && loginTo ? `\n\n켜기 전에 이 PC의 라이블리 도구를 앱의 로그인으로 ${loginTo.slice(0, 200)}에 연결합니다.` : "";
   return confirmSpec("켜기", "라이블리에서 이 PC를 사용할 수 있게 할까요?",
-    "켜 두어야 라이블리의 워크스페이스에서 이 PC를 사용할 수 있습니다.");
+    `켜 두어야 라이블리의 워크스페이스에서 이 PC를 사용할 수 있습니다.${login}`);
 }
 /**
  * 앱이 물어볼 수 없는 종류의 CLI 질문에 돌려줄 답 — 답하지 않으면 CLI 가 매달린다.

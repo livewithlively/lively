@@ -736,7 +736,7 @@ try {
     const hits0 = serving.installHits;
     const r = await lively(h, ["login", "--gateway", GW, "--use-env-token", "--json-events"], { env: { LIVELY_TOKEN: TOKEN } });
     const gwNow = readFileSync(join(lv, "gateway-url"), "utf8").trim();
-    const tokNow = readFileSync(join(lv, "token"), "utf8").trim();
+    const tokNow = existsSync(join(lv, "token")) ? readFileSync(join(lv, "token"), "utf8").trim() : "";   // 거절됐으면 없다 — 던지지 않고 FAIL 로 남긴다
     check("⑱-d #6535 — gateway-url 한 줄만 남은 PC 는 다른 워크스페이스로의 앱 로그인(--use-env-token)을 받는다",
       r.code === 0 && gwNow === GW && tokNow === TOKEN, `code=${r.code} gw=${gwNow} err=${r.err.slice(0, 200)}`);
     const up = await lively(h, ["update", "--json-events"]);

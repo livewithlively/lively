@@ -47,7 +47,7 @@ import {
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
 import { asklessFor, createAutoTool, firstRunRows } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
-import { pcLinkLive, cliLoginPlan, runCliLoginSync } from "./cli-login.mjs";   // #6535 이 PC 의 라이블리 도구 로그인은 앱의 로그인을 따른다(판단 · 순서는 거기)
+import { pcLinkLive, cliLoginPlan, runCliLoginSync, cliLoginNote, cliLoginTo } from "./cli-login.mjs";   // #6535 이 PC 의 라이블리 도구 로그인은 앱의 로그인을 따른다(판단 · 순서는 거기)
 import { AI_SURFACE_HEADER, surfaceMarkTarget, learnedHostOf, BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfaceTabRequest, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
@@ -2567,7 +2567,7 @@ async function cliLoginPlanNow() {
  * CLI 로그인을 앱의 로그인으로 맞춘다 — 계획(cliLoginPlanNow)대로. 계정 세션으로 그 워크스페이스의 토큰을 받아 `lively login --use-env-token` 으로 저장한다.
  *  순서(무엇을 · 확인이 있을 때만 · 대상이 그대로일 때만)는 cli-login.mjs runCliLoginSync 에 있고, 여기는 실제 일(받기 · 저장)을 넣는다.
  *  ⚠ 토큰은 메인 밖으로 나가지 않는다 — env 로만 CLI 에 넘기고, 화면 · 진행 알림 · 기록에 싣지 않는다(workspaceLogin 과 같다).
- *  consent — 사람이 방금 이 동작을 확인했나(네이티브 확인 창). 새로 잇는 로그인(fresh)은 확인을 받았을 때만 한다(cli-login.mjs 머리말 ★).
+ *  consent — 사람이 방금 그 주소(cliLoginTo)가 적힌 네이티브 확인 창을 승인했나. 로그인은 확인을 받았을 때만 한다(cli-login.mjs 머리말 ★).
  *  맞출 것이 없거나 어디에 맞출지 모르면 아무것도 하지 않고 ok 다 — 부른 동작이 그대로 돈다(그 동작의 실패 사유는 앱의 말로 바뀐다 — computer-bridge appWords).
  *  부르는 쪽이 «작업 중»(computerBusy)을 잡고 부른다.
  * @returns {Promise<{ok:true, did:boolean} | {ok:false, error:string}>}
@@ -3112,10 +3112,14 @@ onComputer(IPC_WEB.COMPUTER_WORKSPACE, async action => {
 });
 onComputer(IPC_WEB.COMPUTER_NODE_START, async () => {
   await computerRun("node-start", async () => {
+    //  #6535 노드는 이 PC 의 CLI 로그인으로 등록한다 — 로그인이 빠졌으면 앱의 로그인으로 먼저 넣는다(터미널 로그인을 시키지 않는다).
+    //   계획을 **묻기 전에** 세워, 로그인할 판이면 그 워크스페이스를 확인 창에 적는다(cliLoginTo) — 확인한 그 계획대로만 한다.
+    //   묻는 사이 사실(노드 · 여러 곳 목록 · 토큰)이 바뀌었으면? 워크스페이스가 바뀐 것은 still() 이 막고, 노드 · 목록이 생긴 판은
+    //   CLI 의 checkLoginTarget 이 다른 곳으로의 로그인을 거절한다(kit/cli lively.mjs) — 확인 뒤에 계획을 다시 세우지 않는 까닭이다.
+    const plan = await cliLoginPlanNow();
     // 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다 — 페이지의 스크립트가 조용히 켜지 못하게 사람에게 묻는다.
-    if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(presentGateway()) })))) return { ok: false };
-    //  #6535 노드는 이 PC 의 CLI 로그인으로 등록한다 — 로그인이 빠졌으면 방금 받은 확인으로 앱의 로그인을 먼저 넣는다(터미널 로그인을 시키지 않는다).
-    const lg = await syncCliLogin(await cliLoginPlanNow(), { consent: true });
+    if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(presentGateway()), loginTo: cliLoginTo(plan) })))) return { ok: false };
+    const lg = await syncCliLogin(plan, { consent: true });
     if (!lg.ok) return { ok: false, error: lg.error };
     const r = await start("node-start", {});
     if (r.ok) await settleNode(true);
@@ -3185,11 +3189,11 @@ onComputer(IPC_WEB.COMPUTER_DOCTOR, async () => {
   if (running || computerBusy) return { ok: false, text: COMPUTER_BUSY };
   computerBusy = "doctor"; pushComputerChange();
   try {
-    //  #6535 점검 앞에서 이 워크스페이스에 매인 PC 의 빠진 CLI 로그인을 앱의 로그인으로 되살린다. 새로 잇는 것은 하지 않는다(확인 창이 없는 동작이다) —
-    //   그때는 점검 결과 맨 위에 할 일을 적는다.
-    const lg = await syncCliLogin(await cliLoginPlanNow(), { consent: false });
+    //  #6535 점검은 이 PC 를 바꾸지 않는다 — 확인 창이 없는 동작이라 CLI 로그인을 맞추지 않는다(로그인은 주소를 적은 확인 창 뒤에만 — cli-login.mjs ★).
+    //   CLI 로그인이 빠졌으면 점검 결과 맨 위에 앱에서 할 일을 적는다(cliLoginNote). CLI 의 «lively login» 안내는 그 아래에서 앱의 말로 바뀐다(appWords).
+    const note = cliLoginNote(await cliLoginPlanNow());
     const rep = doctorReport(await start("doctor", {}));
-    return lg.ok ? rep : { ...rep, ok: false, text: `${lg.error}\n\n${rep.text}` };
+    return note ? { ...rep, ok: false, text: `${note}\n\n${rep.text}` } : rep;
   }
   finally { computerBusy = null; pushComputerChange(); }
 });
@@ -3199,9 +3203,9 @@ onComputer(IPC_WEB.COMPUTER_KIT_UPDATE, async () => {
   computerBusy = "kit-update"; pushComputerChange();
   try {
     //  #6535 키트는 CLI 의 로그인으로 받는다 — 로그인이 빠졌으면 앱의 로그인으로 먼저 맞춘다(종전엔 여기서 «먼저 `lively login` 을 실행하세요» 가 화면에 떴다).
-    //   새로 잇는 로그인이면 확인 창에 그 워크스페이스를 적고, 확인을 받은 뒤에만 한다(cli-login.mjs 머리말 ★).
+    //   로그인할 판이면 확인 창에 그 워크스페이스를 적고, 확인을 받은 뒤 그 계획대로만 한다(cli-login.mjs 머리말 ★ · 켜기와 같은 까닭으로 다시 세우지 않는다).
     const plan = await cliLoginPlanNow();
-    const loginTo = plan.do === "login" && plan.fresh ? hostOf(plan.gateway) : null;
+    const loginTo = cliLoginTo(plan);
     // ★ 깔린 키트(명령어 · 훅 · AI 도구 연결)를 바꾸는 일이다 — 사람에게 묻는다.
     if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion, loginTo })))) return { ok: false, cancelled: true, text: "취소했습니다." };
     const lg = await syncCliLogin(plan, { consent: true });

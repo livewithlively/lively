@@ -29,6 +29,7 @@
 //   G. (#6535) rearm — 로그아웃 뒤 다시 로그인한 사람에게 처음 설정을 다시 본다
 //    G1 답을 들은 뒤(설치 · [취소]) rearm → 다시 묻는다 · «나중에» 표시는 그대로 판정한다
 //    G2 도는 판 중의 rearm 은 그 판을 건드리지 않는다 · 한 번도 안 물은 판의 rearm 은 아무 일 없다
+//    G3 확인 창이 떠 있는 동안의 rearm — 그 창의 답(설치 · 취소)은 «답을 들었다» 로 남지 않는다
 //   E. (#6066) 앱에서 로그인한 판은 묻지 않는다
 //    E1 askless 참 → 확인 창 없이 잡기 → 깔기 → 놓기 · 다시 하지 않는다 · 판정이 막으면 깔지 않는다
 //    E2 askless 가 참이 아니거나 던진다 → 묻는다          E3 배선 — askless 는 asklessFor · 묻는 판엔 [취소] 가 있다
@@ -330,6 +331,19 @@ test("G2 도는 판 중의 rearm 은 그 판을 건드리지 않는다 — 한 �
   fresh.slot.rearm();
   assert.deepEqual([fresh.n("hold"), fresh.n("confirm")], [0, 0], "rearm 만으로 무언가를 했다");
   assert.deepEqual(await fresh.slot.kick(), { ran: true, ok: true });
+});
+test("G3 ★ 확인 창이 떠 있는 동안 rearm(로그아웃) → 그 창의 답은 «답을 들었다» 로 남지 않는다 — 다음 kick 에 다시 묻는다(격리 리뷰)", async () => {
+  for (const answer of [ANSWER_INSTALL, ANSWER_CANCEL]) {
+    const { s, slot, n } = rig();
+    const q = gate(); s.askGate = q.p; s.answer = answer;
+    const k = slot.kick(); await tick();
+    assert.equal(n("confirm"), 1);
+    slot.rearm();          // 창이 떠 있는 동안 로그아웃
+    q.open(); await k;
+    s.askGate = null; s.answer = ANSWER_INSTALL;
+    assert.deepEqual(await slot.kick(), { ran: true, ok: true }, `로그아웃 전에 뜬 창의 답(${answer})이 다음 로그인의 처음 설정을 막았다`);
+    assert.equal(n("confirm"), 2);
+  }
 });
 
 // ── C. 줄 목록 ────────────────────────────────────────────────────────────
