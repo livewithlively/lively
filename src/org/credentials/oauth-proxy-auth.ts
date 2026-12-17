@@ -9,6 +9,7 @@
 //      → 발급처는 auth_kind 프리셋에서 얻고, 갱신 결과는 **금고에 다시 쓴다**(다음 호출이 또 만료 토큰을 쓰지 않게).
 //
 //  설계 원칙: 정적 토큰 경로는 한 글자도 바뀌지 않는다. 묶음으로 해석되지 않으면 그대로 통과시킨다(무회귀).
+import crypto from "node:crypto";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { decodeTokenBlob, encodeTokenBlob, tokenMeta, CLIENT_SCOPE, gatewaySsrfFetch } from "./oauth-broker.js";
 import { listMemberSecretsPublic, memberOwner, updateGithubGrant, getMemberSecret, setMemberSecret, resolveMemberSecret, type MemberSecretResolved, type ResolveOpts } from "./member-secret-store.js";
@@ -18,6 +19,7 @@ import { resolveGoogleOAuthClient, googleVaultReader } from "./google-token-sour
 import { LINEAR_APP_KIND, LINEAR_TOKEN_URL } from "./linear-oauth.js";
 import { GITHUB_APP_KIND, GITHUB_TOKEN_URL } from "./github-app.js";
 import { MICROSOFT_KIND, MICROSOFT_TOKEN_URL, resolveMicrosoftOAuthClient } from "./microsoft-oauth.js";
+import { refreshUnderSlotLock, type SlotLockDeps } from "./oauth-refresh-lock.js";
 import { logger } from "../../log.js";
 
 /** 만료 여유(초) — 호출이 나가는 동안 만료돼 상류가 401 을 주는 것까지 막는다. */
@@ -131,6 +133,7 @@ export interface ProxyAuthDeps {
   loadClient?: (authKind: string) => Promise<OAuthClientInfo | null>;
   postRefresh?: (tokenUrl: string, form: URLSearchParams) => Promise<{ status: number; ok: boolean; text: string }>;
   persist?: (owner: string, kind: string, scopeKey: string, tokens: OAuthTokens, prevMeta?: Record<string, unknown>) => Promise<void>;
+  slotLock?: SlotLockDeps;
 }
 
 async function vaultClient(authKind: string): Promise<OAuthClientInfo | null> {
@@ -228,6 +231,32 @@ async function refreshBlob(
   return merged;
 }
 
+// 같은 갱신 토큰으로 갱신을 두 번 보내지 않는다. 갱신 토큰을 회전시키는 상류는 이미 쓴 갱신 토큰이 다시 오면 탈취로 보고 연결을
+//  통째로 회수한다(갱신 토큰 회전의 재사용 탐지). 도구를 병렬로 부르면 만료된 묶음 하나로 갱신이 동시에 나가고,
+//  갱신이 끝난 직후 옛 묶음을 읽은 호출도 같은 갱신 토큰을 들고 온다. 그래서 진행 중인 갱신을 나눠 쓰고, 성공한 결과는 잠시 기억한다.
+//  프로세스 사이(blue-green 두 색)는 oauth-refresh-lock.ts 의 칸 잠금이 묶는다.
+const REFRESH_REUSE_MS = 60_000;
+const refreshFlights = new Map<string, Promise<OAuthTokens>>();
+
+function refreshOnce(resolved: MemberSecretResolved, authKind: string, tokens: OAuthTokens, deps: ProxyAuthDeps): Promise<OAuthTokens> {
+  if (!tokens.refresh_token) return refreshBlob(resolved, authKind, tokens, deps);
+  const rt = crypto.createHash("sha256").update(tokens.refresh_token).digest("base64url");
+  const key = [resolved.owner, resolved.kind, resolved.scope_key, rt].join("\u0000");
+  const hit = refreshFlights.get(key);
+  if (hit) return hit;
+  const nowOf = deps.nowSec ?? (() => Math.floor(Date.now() / 1000));
+  const flight = refreshUnderSlotLock(resolved, tokens, (meta) => isTokenExpired(meta, nowOf()),
+    (latest, latestTokens) => refreshBlob(latest, authKind, latestTokens, deps), deps.slotLock).then(
+    (r) => { setTimeout(() => { if (refreshFlights.get(key) === flight) refreshFlights.delete(key); }, REFRESH_REUSE_MS).unref(); return r; },
+    (e) => { refreshFlights.delete(key); throw e; },
+  );
+  refreshFlights.set(key, flight);
+  return flight;
+}
+
+/** 시험 전용 — 갱신 묶음을 비운다. */
+export function resetRefreshFlightsForTest(): void { refreshFlights.clear(); }
+
 /**
  * 금고 해소 결과 → **헤더에 실제로 실을 값**. http_proxy 의 자격 해소 구간이 부른다.
  *  · 묶음이 아니면 그대로(정적 토큰 무회귀).
@@ -240,7 +269,7 @@ export async function resolveProxyBearer(
   const tokens = decodeTokenBlob(secret);
   if (!tokens) return secret; // 정적 토큰(또는 묶음으로 해석 불가) — 종전 동작 그대로
   const nowSec = (deps.nowSec ?? (() => Math.floor(Date.now() / 1000)))();
-  const fresh = isTokenExpired(resolved.meta, nowSec) ? await refreshBlob(resolved, authKind, tokens, deps) : tokens;
+  const fresh = isTokenExpired(resolved.meta, nowSec) ? await refreshOnce(resolved, authKind, tokens, deps) : tokens;
   const access = fresh.access_token;
   // 묶음으로 해석됐는데 access token 이 비어 있으면 빈 Bearer 가 나간다 — 상류는 401 로만 답하고 원인을 못 알려준다.
   if (typeof access !== "string" || !access) throw new Error(`'${authKind}' 자격에 access token 이 없습니다 — '내 자격'에서 다시 연결하세요.`);

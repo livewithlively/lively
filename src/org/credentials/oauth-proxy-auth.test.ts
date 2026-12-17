@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
   isTokenExpired, mergeRefreshedTokens, resolveProxyBearer, resolveOAuthMemberSecret,
-  oauthTokenUrlFor, EXPIRY_SKEW_SEC,
+  oauthTokenUrlFor, EXPIRY_SKEW_SEC, resetRefreshFlightsForTest,
   type ProxyAuthDeps, type OAuthClientInfo, type SecretResolver,
 } from "./oauth-proxy-auth.js";
 import type { MemberSecretResolved, ResolveOpts } from "./member-secret-store.js";
@@ -37,6 +37,7 @@ function spy(over: Partial<ProxyAuthDeps> = {}): ProxyAuthDeps & {
   persisted: Array<{ owner: string; kind: string; scopeKey: string; tokens: OAuthTokens }>;
   clientCalls: string[];
 } {
+  resetRefreshFlightsForTest(); // 시험마다 같은 갱신 토큰을 쓴다 — 앞 시험의 갱신 결과를 물려받지 않게
   const refreshCalls: Array<{ url: string; form: Record<string, string> }> = [];
   const persisted: Array<{ owner: string; kind: string; scopeKey: string; tokens: OAuthTokens }> = [];
   const clientCalls: string[] = [];
@@ -182,6 +183,42 @@ await ta("J8 만료가 아니면 갱신도 금고 쓰기도 하지 않는다", a
   assert.equal(await resolveProxyBearer(vault(secret, { expires_at: NOW + 3600 }), "google_drive_oauth", d), "ya29.LIVE");
   assert.equal(d.refreshCalls.length, 0, "멀쩡한 토큰으로 갱신 왕복을 돌았다");
   assert.equal(d.persisted.length, 0);
+});
+
+// 갱신 토큰을 회전시키고 같은 갱신 토큰이 두 번 오면 연결을 통째로 회수하는 상류에서 도구를 병렬로 부르면,
+//  만료된 묶음 하나로 갱신이 두 번 나가 연결이 끊긴다.
+await ta("J9 같은 갱신 토큰의 동시 갱신은 상류를 한 번만 부르고 결과를 나눠 쓴다", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((ok) => { release = ok; });
+  const d = spy({
+    postRefresh: async (url: string, form: URLSearchParams) => {
+      d.refreshCalls.push({ url, form: Object.fromEntries(form) });
+      await gate;
+      return { status: 200, ok: true, text: JSON.stringify({ access_token: "AT-2", refresh_token: "RT-2", expires_in: 3600 }) };
+    },
+  });
+  const secret = blob({ access_token: "AT-1", refresh_token: "RT-1" });
+  const a = resolveProxyBearer(vault(secret, { expires_at: NOW - 10 }), "google_drive_oauth", d);
+  const b = resolveProxyBearer(vault(secret, { expires_at: NOW - 10 }), "google_drive_oauth", d);
+  release();
+  assert.deepEqual(await Promise.all([a, b]), ["AT-2", "AT-2"]);
+  assert.equal(d.refreshCalls.length, 1, "같은 갱신 토큰으로 갱신을 두 번 보냈다 — 회전형 상류는 연결을 회수한다");
+  const late = await resolveProxyBearer(vault(secret, { expires_at: NOW - 10 }), "google_drive_oauth", d);
+  assert.equal(late, "AT-2", "갱신이 끝난 직후 옛 묶음을 읽은 호출이 이미 쓴 갱신 토큰을 다시 보냈다");
+  assert.equal(d.refreshCalls.length, 1);
+  const other = await resolveProxyBearer({ ...vault(secret, { expires_at: NOW - 10 }), owner: "member:other" }, "google_drive_oauth", d);
+  assert.equal(other, "AT-2");
+  assert.equal(d.refreshCalls.length, 2, "다른 구성원의 슬롯까지 한 갱신으로 묶었다");
+});
+
+await ta("J10 갱신이 실패하면 묶지 않는다 — 다음 호출이 다시 시도한다", async () => {
+  let n = 0;
+  const d = spy({
+    postRefresh: async () => (++n === 1 ? { status: 503, ok: false, text: "down" } : { status: 200, ok: true, text: JSON.stringify({ access_token: "AT-OK", expires_in: 3600 }) }),
+  });
+  const secret = blob({ access_token: "AT-1", refresh_token: "RT-fail" });
+  await assert.rejects(resolveProxyBearer(vault(secret, { expires_at: NOW - 10 }), "google_drive_oauth", d));
+  assert.equal(await resolveProxyBearer(vault(secret, { expires_at: NOW - 10 }), "google_drive_oauth", d), "AT-OK");
 });
 
 // ── K. 병합(무엇을 저장하나) ──
