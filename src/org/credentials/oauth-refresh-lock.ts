@@ -7,8 +7,7 @@
 //  잠금을 시한 안에 못 얻거나 DB 가 잠금을 거부해도 다시 읽기 판정은 그대로 한다 — 다시 읽은 칸이 여전히 만료일 때만 갱신한다.
 import type pg from "pg";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { itemsPool } from "../../db/client.js";
-import { currentTenant } from "../tenant-context.js";
+import { itemsPool, boundTenantId } from "../../db/client.js";
 import { decodeTokenBlob, GATEWAY_FETCH_TIMEOUT_MS } from "./oauth-broker.js";
 import { getMemberSecret, type MemberSecretResolved } from "./member-secret-store.js";
 import { logger } from "../../log.js";
@@ -31,7 +30,10 @@ export interface SlotLockDeps {
   waitMs?: number;
 }
 
-export function slotLockKey(slot: { owner: string; kind: string; scope_key: string }, tenantId: string | null | undefined = currentTenant()?.id): string {
+// 테넌트는 풀이 이 칸을 읽고 쓸 때 거는 값(boundTenantId)으로 정한다. currentTenant() 는 같은 칸을 프로세스마다 다른 키로 만든다 —
+//  매니지드 게이트웨이는 요청 문맥으로 돌지만 수집 자식은 문맥 없이 고정 바인딩(connectorChildEnv 의 LIVELY_TENANT_ID)으로 돌고,
+//  등록부의 primary 는 요청엔 문맥이 없고 정비엔 있다. 키가 갈리면 두 쪽이 서로를 기다리지 않고 같은 갱신 토큰을 각자 보낸다.
+export function slotLockKey(slot: { owner: string; kind: string; scope_key: string }, tenantId: string | null | undefined = boundTenantId()): string {
   return JSON.stringify(["oauth-refresh", tenantId ?? "-", slot.owner, slot.kind, slot.scope_key]); // NUL 구분자는 PG text 인자로 못 넘긴다(22021)
 }
 

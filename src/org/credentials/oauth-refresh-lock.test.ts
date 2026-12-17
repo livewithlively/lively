@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { refreshUnderSlotLock, slotLockKey, type SlotLockDeps } from "./oauth-refresh-lock.js";
 import type { MemberSecretResolved } from "./member-secret-store.js";
+import { clearTenantResolver, installTenantResolver } from "../../db/client.js";
+import { installTenantBinding } from "../../db/tenant-binding-boot.js";
+import { SINGLE_TENANT_ID } from "../../db/tenant-column.js";
+import { withTenant } from "../tenant-context.js";
 
 let pass = 0;
 const ta = async (name: string, fn: () => Promise<void>): Promise<void> => { await fn(); pass++; console.log(`ok  ${name}`); };
@@ -99,6 +103,29 @@ await ta("L9 잠금 키는 테넌트·owner·kind·scope 로 갈린다", async (
   assert.notEqual(base, slotLockKey({ ...stale, owner: "member:m2" }, "t1"));
   assert.notEqual(base, slotLockKey({ ...stale, kind: "google_oauth" }, "t1"));
   assert.notEqual(base, slotLockKey({ ...stale, scope_key: "" }, "t1"));
+});
+
+// 매니지드 게이트웨이는 요청 문맥으로 갱신하고, 같은 워크스페이스의 수집 자식은 문맥 없이 고정 바인딩으로 갱신한다
+//  (connectors/run-tracker.ts connectorChildEnv). 같은 칸인데 키가 갈리면 서로를 기다리지 않고 같은 갱신 토큰을 각자 보낸다.
+await ta("L10 같은 워크스페이스의 같은 칸은 어느 프로세스·문맥에서 갱신해도 잠금 키가 같고, 다른 워크스페이스와는 갈린다", async () => {
+  const [T, U] = ["11111111-2222-4333-8444-555555555555", "66666666-7777-4888-8999-aaaaaaaaaaaa"];
+  const inCtx = (id: string): string => withTenant({ id, slug: id.slice(0, 4) }, () => slotLockKey(stale));
+  try {
+    assert.equal(slotLockKey(stale), slotLockKey(stale, null), "자가호스팅 단일(바인딩 없음)의 키가 종전과 달라졌다");
+    installTenantBinding({ LIVELY_TENANT_BINDING: "rls" });                                    // 매니지드 게이트웨이(request)
+    const gatewayT = inCtx(T);
+    assert.notEqual(gatewayT, inCtx(U), "다른 워크스페이스의 같은 좌표 칸이 한 잠금을 나눠 쓴다");
+    installTenantResolver(() => T);                                                            // 수집 자식 — db/client.ts 고정 바인딩 자가 설치
+    const fixedT = slotLockKey(stale);
+    assert.equal(fixedT, gatewayT, "게이트웨이(요청 문맥)와 수집 자식(고정 바인딩)의 잠금 키가 갈렸다");
+    installTenantResolver(() => U);
+    assert.notEqual(slotLockKey(stale), fixedT, "고정 바인딩 둘이 다른 워크스페이스인데 한 잠금을 나눠 쓴다");
+    installTenantBinding({ LIVELY_TENANT_BINDING: "rls", LIVELY_TENANCY_MODE: "registry" });   // 등록부
+    assert.equal(slotLockKey(stale), inCtx(SINGLE_TENANT_ID), "등록부 primary 의 요청(문맥 없음)과 정비(primary 문맥)의 잠금 키가 갈렸다");
+    const registryT = inCtx(T);
+    installTenantResolver(() => T);
+    assert.equal(slotLockKey(stale), registryT, "등록부 비-primary 워크스페이스의 요청과 수집 자식의 잠금 키가 갈렸다");
+  } finally { clearTenantResolver(); }
 });
 
 console.log(`\n${pass} passed`);

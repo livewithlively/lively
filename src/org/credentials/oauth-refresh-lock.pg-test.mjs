@@ -9,6 +9,7 @@
 //  R1 두 프로세스가 같은 만료 묶음을 동시에 갱신해도 토큰 교환은 한 번이고 두 쪽 모두 새 토큰을 쓴다
 //  R2 칸 잠금을 시한 안에 못 얻으면 금고를 다시 읽어 ① 이미 회전된 칸이면 옛 갱신 토큰을 보내지 않고 ② 여전히 옛 칸이면 한 번 갱신한다
 //  R3 서로 다른 칸의 동시 갱신이 풀 크기보다 많아도 잠금이 풀 연결을 다 쥐지 않아 전부 저장되고 수초 안에 끝난다
+//  R4 매니지드 게이트웨이(요청 문맥)가 갱신 중인 칸을 같은 워크스페이스의 수집 자식(문맥 없는 고정 바인딩)은 기다렸다가 저장된 새 토큰을 쓴다
 if (!process.env.CONNECTOR_SECRET_KEY?.trim()) process.env.CONNECTOR_SECRET_KEY = "a11c".repeat(16);
 delete process.env.LIVELY_TENANT_HEADER_SECRET;
 
@@ -20,7 +21,9 @@ const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const J = JSON.stringify;
 const KIND = "pgtest_rotating_oauth";
 const OWNER_PREFIX = "member:pgtest-rlock-";
-const { itemsPool } = await import(`${D}/db/client.js`);
+const { itemsPool, clearTenantResolver } = await import(`${D}/db/client.js`);
+const { installTenantBinding } = await import(`${D}/db/tenant-binding-boot.js`);
+const { withTenant } = await import(`${D}/org/tenant-context.js`);
 const { setMemberSecret, getMemberSecret } = await import(`${D}/org/credentials/member-secret-store.js`);
 const { resolveProxyBearer } = await import(`${D}/org/credentials/oauth-proxy-auth.js`);
 const { slotLockKey } = await import(`${D}/org/credentials/oauth-refresh-lock.js`);
@@ -64,12 +67,12 @@ try {
 
   // R1 — 자식 프로세스 둘이 같은 만료 묶음을 읽은 뒤 한꺼번에 갱신한다. 프로세스 안 묶음(refreshOnce)으로는 못 막는 틈이다.
   await put("a", { access_token: "AT-1", refresh_token: "RT-1" }, 1);
-  const childSrc = `
+  const childSrc = (who) => `
     const D = ${J(D)};
     const client = await import(D + "/db/client.js");
     const { getMemberSecret } = await import(D + "/org/credentials/member-secret-store.js");
     const { resolveProxyBearer } = await import(D + "/org/credentials/oauth-proxy-auth.js");
-    const resolved = await getMemberSecret(${J(owner("a"))}, ${J(KIND)}, "");
+    const resolved = await getMemberSecret(${J(owner(who))}, ${J(KIND)}, "");
     process.stdout.write("READY\\n");
     await new Promise((ok) => process.stdin.once("data", ok));
     let out;
@@ -77,8 +80,8 @@ try {
     process.stdout.write("RESULT " + JSON.stringify(out) + "\\n");
     await client.itemsPool.end().catch(() => {});
     process.exit(0);`;
-  const runChild = () => {
-    const cp = spawn(process.execPath, ["--input-type=module", "-e", childSrc], { env: process.env, stdio: ["pipe", "pipe", "inherit"] });
+  const runChild = (who = "a", env = process.env) => {
+    const cp = spawn(process.execPath, ["--input-type=module", "-e", childSrc(who)], { env, stdio: ["pipe", "pipe", "inherit"] });
     let buf = "";
     const ready = new Promise((ok, no) => { cp.stdout.on("data", (c) => { buf += c; if (buf.includes("READY")) ok(); }); cp.on("exit", (code) => no(new Error(`자식 종료 ${code}: ${buf}`))); });
     const result = new Promise((ok) => cp.on("exit", () => { const m = /RESULT (.+)/.exec(buf); ok(m ? JSON.parse(m[1]) : { err: `결과 없음: ${buf.slice(-400)}` }); }));
@@ -116,6 +119,29 @@ try {
     chk("R2b 잠금 시한 초과 뒤 다시 읽은 칸이 여전히 옛 묶음이면 그때 한 번 갱신한다",
       !e2b && exchanges === 1 && afterB.refresh_token === "RT-B2-n", `${e2b?.message ?? ""} 교환 ${exchanges}회 ${J(afterB)}`);
   } finally { await holder.end().catch(() => {}); }
+
+  // R4 — 매니지드 게이트웨이는 요청 문맥으로, 같은 워크스페이스의 수집 자식은 문맥 없이 고정 바인딩(connectorChildEnv)으로 같은 칸을
+  //  갱신한다. 게이트웨이가 잠금을 쥐고 갱신을 보낸 사이 자식이 다른 키로 잠금을 얻으면 아직 저장 전인 옛 칸을 읽어 이미 쓴 갱신 토큰을 다시 보낸다.
+  const T4 = "11111111-2222-4333-8444-555555555555";
+  await put("g", { access_token: "AT-G", refresh_token: "RT-G" }, 1);
+  installTenantBinding({ LIVELY_TENANT_BINDING: "rls" });   // 게이트웨이(request)가 워크스페이스 T4 의 요청에서 짓는 키
+  const gatewayKey = withTenant({ id: T4, slug: "w" }, () => slotLockKey({ owner: owner("g"), kind: KIND, scope_key: "" }));
+  clearTenantResolver();
+  const gw = new pg.Client({ connectionString: process.env.ITEMS_DATABASE_URL }); await gw.connect();
+  try {
+    await gw.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [gatewayKey]);
+    usedRefresh.add("RT-G"); // 게이트웨이가 RT-G 로 갱신을 보냈다
+    const kid = runChild("g", { ...process.env, LIVELY_TENANT_BINDING: "rls", LIVELY_TENANT_ID: T4 });
+    await kid.ready;
+    exchanges = 0;
+    kid.cp.stdin.write("go\n");
+    await new Promise((ok) => setTimeout(ok, 500)); // 자식이 잠금 앞에 선 동안 게이트웨이는 아직 저장 전이다
+    await put("g", { access_token: "AT-G-new", refresh_token: "RT-G-n" }, Math.floor(Date.now() / 1000) + 3600);
+    await gw.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [gatewayKey]);
+    const r4 = await kid.result;
+    chk("R4 게이트웨이(요청 문맥)가 갱신 중인 칸을 같은 워크스페이스의 수집 자식(고정 바인딩)은 기다렸다가 저장된 새 토큰을 쓴다",
+      r4.bearer === "AT-G-new" && exchanges === 0, `교환 ${exchanges}회 ${J(r4)}`);
+  } finally { await gw.end().catch(() => {}); }
 
   // R3 — 칸 잠금은 풀 연결을 쥔 채 갱신 HTTP 를 기다린다. 서로 다른 칸 갱신이 풀 크기 이상 겹치면 잠금 보유자가 풀을 다 쥐고,
   //  그 안의 금고 읽기·저장이 풀을 기다려 멈춘다(회전된 갱신 토큰이 저장되지 않아 다음 갱신이 재사용 탐지에 걸린다).
