@@ -230,7 +230,7 @@ const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 //   행 수준 보안(tenant_isolation)이 걸린다. 그러면 leakproof 가 아닌 jsonb `->>` 가 든 키 비교를 보안 조건보다 먼저
 //   평가할 수 없어 표현식 인덱스를 못 쓰고, 상관 서브쿼리는 스레드마다 source 전체를 읽는다
 //   (2026-11-07 운영 앱 역할 실측: 스레드 195개 × 전체 스캔, 버퍼 읽기 448만, 21초 — 소유자 역할로 재면 0.8초라 안 보였다).
-//   조인이면 RLS 를 거친 source 를 한 번 훑어 해시로 맞춘다. 측정은 반드시 앱 역할(SET ROLE)로 한다.
+//   조인이면 RLS 를 거친 source 를 한 번 훑어 맞춘다. 측정은 반드시 앱 역할(SET ROLE)로 한다.
 //  스레드 키 = (채널, threadIdSql) — 양쪽이 **같은 표현식**이어야 같은 스레드로 맞물린다(한쪽만 폴백을 주면 전량 탈락).
 export function prefilterSql(d: DistillerRow, p: Params, threads: string): string | null {
   const th = prefilterThresholds(d.prefilter_level ?? 0, d.prefilter_rules as Record<string, unknown> | null);
@@ -243,7 +243,8 @@ export function prefilterSql(d: DistillerRow, p: Params, threads: string): strin
   if (th.min_decisive > 0) conds.push(`count(*) FILTER (WHERE x.body_md ~ ${p.add(kwRe)}) >= ${p.add(th.min_decisive)}`);
   if (!conds.length) return null;   // 레버 0 = 필터 끔
   const join = th.match === "any" ? " OR " : " AND ";
-  return `SELECT t._ch, t._tid FROM ${threads} t
+  //  threads 는 GROUP BY 산출이라 (_ch, _tid) 가 유일하지만, DISTINCT 로 그 전제를 여기서 닫는다 — 중복이면 count·sum 이 배수로 부푼다.
+  return `SELECT t._ch, t._tid FROM (SELECT DISTINCT _ch, _tid FROM ${threads}) t
       JOIN source x ON x.lifecycle='active'
         AND ${threadChannelSql("x")} = t._ch
         AND ${threadIdSql("x")} = t._tid
