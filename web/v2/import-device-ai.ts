@@ -303,7 +303,10 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       accounts = data.accounts || [];
       devices = readImportDevices(data.devices);
       localNodeId = undefined;
-      if (pc && !boundElsewhere(pc.gatewayUrl, location.origin) && (!pc.node.id || devices.some(d => d.id === pc.node.id && !d.memberProfile && d.mine !== false))) {
+      // Legacy servers omit devices. Once a list is available, a missing registered ID can mean revoked access.
+      const localAllowed = !pc?.node.id || !Array.isArray(data.devices) ||
+        devices.some(d => d.id === pc.node.id && !d.memberProfile && d.mine !== false);
+      if (pc && localAllowed && !boundElsewhere(pc.gatewayUrl, location.origin)) {
         localNodeId = pc.node.id || undefined;
         let local = devices.find((d) => d.id === localNodeId);
         if (!local) { local = { id: pc.node.id || '@this', name: '이 컴퓨터', online: true, local: true, central: false, harnesses: pc.tools.filter((t) => t.detected).map((t) => t.id), logins: null }; devices.unshift(local); }
