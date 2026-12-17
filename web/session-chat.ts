@@ -1912,6 +1912,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '열린 까닭' }), el('span', { class: 'm', text: mk }))) : null))(
         machineOpenedWhy({ task: taskMarkOf(target.raw?.task), kind: target.raw?.kind })),
       row('질문 목록', '', '열기', () => openIndex()),
+      //  원준 2026-12-18 — 링크 복사는 이 세션의 주소라 세션 정보에 둔다(종전엔 공유 탭).
+      row('링크 복사', '', '복사', async () => {
+        try { await navigator.clipboard.writeText(location.href); toast('링크를 복사했습니다.'); }
+        catch { window.prompt('이 링크를 복사하세요:', location.href); }
+      }),
     ] });
 
     // ── 화면 — 하위 분류 둘(터미널 · 글자와 색). 종전의 보기 · 화면 · 터미널 세 탭을 합쳤다(#5577). ──
@@ -1943,15 +1948,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       { key: 'view-look', label: '글자와 색', kids: lookKids },
     ] });
 
-    // ── 공유 — 다른 사람과 이 세션을 나눈다(사람 부르기 · 주소 보내기) ──
+    // ── 사람 — 이 세션에 사람을 부르고(초대) 초대받은 사람은 나간다. 원준 2026-12-18 이름 «공유» → «사람». ──
     const sh = shareSessOf(target);
-    secs.push({ key: 'ppl', label: '공유', icon: ['M12 12.2a4.1 4.1 0 1 0 0-8.2 4.1 4.1 0 0 0 0 8.2', 'M4.6 20.2a7.4 7.4 0 0 1 14.8 0'], kids: [
+    secs.push({ key: 'ppl', label: '사람', icon: ['M12 12.2a4.1 4.1 0 1 0 0-8.2 4.1 4.1 0 0 0 0 8.2', 'M4.6 20.2a7.4 7.4 0 0 1 14.8 0'], kids: [
       sh ? row(sh.owned ? '세션에 초대하기' : '함께 보는 사람', '', sh.owned ? '초대' : '보기',
         () => { const s2 = shareSessOf(target); if (s2) openSharePopover(facesEl, s2); }) : null,
-      row('링크 복사', '', '복사', async () => {
-        try { await navigator.clipboard.writeText(location.href); toast('링크를 복사했습니다.'); }
-        catch { window.prompt('이 링크를 복사하세요:', location.href); }
-      }),
       //  #3870 — 초대받은 사람만 나간다(만든 사람에겐 이 줄이 없다 · 서버도 거절한다).
       opts.canLeave?.(target)
         ? row('이 세션에서 나가기', '내 목록에서 빠집니다. 다시 보려면 만든 사람이 다시 초대해야 합니다.', '나가기',
@@ -1995,7 +1996,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       el('div', { class: 'v2me-pane v2set-pane', hidden: true }, ...kids.filter(Boolean) as HTMLElement[]);
     for (const sec of secs) {
       const subs = (sec.subs || []).filter((x) => x.kids.some(Boolean));
-      if (sec.subs && !subs.length) continue;
+      if (sec.subs ? !subs.length : !sec.kids.some(Boolean)) continue;   // 줄이 하나도 없는 탭은 세우지 않는다
       const many = subs.length > 1;
       const first = many ? subs[0].key : sec.key;
       const b = el('button', { class: 'v2me-nav-b' + (sec.danger ? ' v2me-nav-out' : ''), type: 'button', onclick: () => show(first) },

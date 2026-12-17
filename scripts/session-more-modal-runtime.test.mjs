@@ -2,7 +2,7 @@
 // 세션 [⋯] 설정 창 — 탭 넷 + «화면» 하위 분류 둘 (#5577, 원준 2026-12-18 장표 «세션 더보기 모달» 2안 채택, 런타임).
 //
 //  사양(장표 판 10 · 지식 ui-design-no-ai-tone-checklist):
-//   · 탭은 세션 정보 / 화면 / 공유 / 정리(맨 아래). 종전 여섯(이 세션 · 보기 · 화면 · 터미널 · 사람 · 정리)은 없다.
+//   · 탭은 세션 정보 / 화면 / 사람 / 정리(맨 아래). 종전 여섯(이 세션 · 보기 · 화면 · 터미널 · 사람 · 정리)은 없다.
 //   · «화면» 을 누르면 하위 분류 둘(터미널 · 글자와 색)이 펼쳐지고 첫 분류가 열린다. 다른 탭으로 가면 접힌다.
 //   · 줄은 이름(왼쪽) + 값·단추(오른쪽) 한 줄. 설명 줄은 정리 · 나가기에만. 비유 · 덧말 · 꺾쇠 · 줄표 없음.
 //   · 머리 = «#태스크번호 세션이름» + 아래 줄 프로젝트 이름. 세션 id 앞 8글자는 없다.
@@ -10,14 +10,14 @@
 //   · 내 세션이면 도는 중이어도 «세션 삭제» 가 서고, 누르면 «멈추고 휴지통으로» 확인창이 뜬다.
 //
 //  엣지 표:
-//   M1  탭 이름과 순서                           → 세션 정보 · 화면 · 공유 · 정리
-//   M2  창을 열면                                → 세션 정보 칸 · 줄 세션 이름 · 프로젝트 · 사용하는 AI · 사용하는 컴퓨터 · 질문 목록
+//   M1  탭 이름과 순서                           → 세션 정보 · 화면 · 사람 · 정리(2026-12-18 «공유» → «사람»)
+//   M2  창을 열면                                → 세션 정보 칸 · 줄 세션 이름 · 프로젝트 · 사용하는 AI · 사용하는 컴퓨터 · 질문 목록 · 링크 복사
 //   M3  세션 이름 · 프로젝트 줄                   → 값이 오른쪽에(설명 줄 아님) · 프로젝트 단추는 «바꾸기» 하나
 //   M4  머리                                     → «#6014 이름» · 아래 줄은 프로젝트 이름뿐(«#box-» 없음)
 //   M5  화면 누름(터미널 있음)                    → 하위 분류 [터미널, 글자와 색] 펼침 · «터미널» 칸 · 화면 복구 · 사용법 안내 · 새 창으로 열기
 //   M6  글자와 색 누름(tui)                       → 줄 순서 색상 테마 · 커서 모양 · 글꼴 · 글자 크기 · 마우스 휠 속도 · 트랙패드 민감도 · 숫자 칸 셋 다 − n +
 //   M7  − n + 경계                               → 휠 속도 12 에서 + 는 12 그대로 · 0.5 단위(트랙패드)
-//   M8  공유 누름                                → 하위 분류 접힘 · 링크 복사 줄(공유 대상이 없어도 탭이 선다)
+//   M8  사람 누름                                → 하위 분류 접힘 · 세션에 초대하기 줄(링크 복사는 세션 정보에)
 //   M9  정리 · 도는 내 세션                      → «세션 삭제» 줄 · 누르면 확인창 «멈추고 휴지통으로» · 취소하면 휴지통 요청 0
 //   M10 금지 표현                                → 창 전체 글에 읽기 전용 · 무엇으로 도나 · 목차 · 발자취 · 고르면 그 자리 · 꺾쇠 · 줄표 없음
 //   M11 줄 높이(설명 없는 줄)                     → 한 칸 안에서 모두 같다(±1px)
@@ -144,7 +144,7 @@ async function PAGE_MAIN() {
       if (wheelRow) { const plus = [...wheelRow.querySelectorAll("button")].find((b) => b.textContent === "+"); for (let i = 0; i < 20; i++) plus.click(); R.wheelMax = txt(wheelRow.querySelector(".v2set-stepv")); }
       if (padRow) { const before = Number(txt(padRow.querySelector(".v2set-stepv"))); [...padRow.querySelectorAll("button")].find((b) => b.textContent === "+").click(); R.padStep = Math.round((Number(txt(padRow.querySelector(".v2set-stepv"))) - before) * 100) / 100; }
     }
-    await clickTab("공유"); R.share = snap();
+    await clickTab("사람"); R.share = snap();
     await clickTab("정리"); R.tidy = snap();
     {
       const del = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "삭제");
@@ -213,9 +213,9 @@ const check = (ok, name, got) => { if (ok) { pass++; console.log("ok    " + name
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const f = R.first || {};
 check(R.opened === true, "W 창이 열렸다", R.opened);
-check(eq(f.tabs, ["세션 정보", "화면", "공유", "정리"]), "M1 탭은 세션 정보 · 화면 · 공유 · 정리", f.tabs);
-check(f.onTab === "세션 정보" && eq(f.rows, ["세션 이름", "프로젝트", "사용하는 AI", "사용하는 컴퓨터", "질문 목록"]),
-  "M2 창을 열면 세션 정보 칸 · 줄 세션 이름 · 프로젝트 · 사용하는 AI · 사용하는 컴퓨터 · 질문 목록", { on: f.onTab, rows: f.rows });
+check(eq(f.tabs, ["세션 정보", "화면", "사람", "정리"]), "M1 탭은 세션 정보 · 화면 · 사람 · 정리", f.tabs);
+check(f.onTab === "세션 정보" && eq(f.rows, ["세션 이름", "프로젝트", "사용하는 AI", "사용하는 컴퓨터", "질문 목록", "링크 복사"]),
+  "M2 창을 열면 세션 정보 칸 · 줄 세션 이름 · 프로젝트 · 사용하는 AI · 사용하는 컴퓨터 · 질문 목록 · 링크 복사", { on: f.onTab, rows: f.rows });
 check(f.vals && f.vals[0] === "모달 시험 세션" && f.vals[1] === "세션 화면 UI 버그 모음" && f.vals[3] === "중앙 컴퓨터"
   && f.descs && f.descs.slice(0, 5).every((d) => d === "") && f.btns && f.btns[1] === "바꾸기",
   "M3 세션 이름 · 프로젝트 · 컴퓨터는 값이 오른쪽에 · 설명 줄 없음 · 프로젝트 단추는 «바꾸기» 하나", { vals: f.vals, descs: f.descs, btns: f.btns });
@@ -230,7 +230,7 @@ check(eq(l.rows, ["색상 테마", "커서 모양", "글꼴", "글자 크기", "
   "M6 글자와 색 → 색상 테마 · 커서 모양 · 글꼴 · 글자 크기 · 마우스 휠 속도 · 트랙패드 민감도 · 숫자 칸 셋 다 − n +", { rows: l.rows, steps: l.steps, on: l.onSub });
 check(R.wheelMax === "12" && R.padStep === 0.5, "M7 휠 속도는 12 를 넘지 않는다 · 트랙패드 민감도는 0.5 씩", { wheelMax: R.wheelMax, padStep: R.padStep });
 const s = R.share || {};
-check(s.onTab === "공유" && eq(s.subs, []) && (s.rows || []).includes("링크 복사"), "M8 공유 → 하위 분류 접힘 · 링크 복사 줄", { on: s.onTab, subs: s.subs, rows: s.rows });
+check(s.onTab === "사람" && eq(s.subs, []) && eq(s.rows, ["세션에 초대하기"]), "M8 사람 → 하위 분류 접힘 · 세션에 초대하기 줄(링크 복사는 세션 정보로 옮겼다)", { on: s.onTab, subs: s.subs, rows: s.rows });
 const t = R.tidy || {};
 check((t.rows || []).includes("세션 삭제") && /멈추고 휴지통으로/.test(R.confirmText || "") && R.callsAfterCancel === 0,
   "M9 정리 · 도는 내 세션 → 세션 삭제 · 확인창 «멈추고 휴지통으로» · 취소하면 휴지통 요청 0", { rows: t.rows, confirm: R.confirmText, calls: R.callsAfterCancel });
@@ -240,7 +240,7 @@ const ALL = [f.all, v.all, l.all, s.all, t.all].join("\n");
 const banned = ["읽기 전용", "무엇으로 도나", "목차", "발자취", "고르면 그 자리", "«", "»", "—", "#box-"].filter((w) => ALL.includes(w));
 check(R.opened && banned.length === 0, "M10 금지 표현 없음(읽기 전용 · 무엇으로 도나 · 목차 · 발자취 · 고르면 그 자리 · 꺾쇠 · 줄표 · #box-)", banned);
 const flat = (hs) => hs && hs.length > 1 && Math.max(...hs) - Math.min(...hs) <= 1;
-check(flat(v.plainH) && flat(l.plainH) && flat(s.plainH), "M11 한 칸 안의 설명 없는 줄은 높이가 같다(±1px)", { view: v.plainH, look: l.plainH, share: s.plainH });
+check(flat(f.plainH) && flat(v.plainH) && flat(l.plainH), "M11 한 칸 안의 설명 없는 줄은 높이가 같다(±1px)", { first: f.plainH, view: v.plainH, look: l.plainH });
 check(R.runTops.length >= 2 && Math.max(...R.runTops) - Math.min(...R.runTops) <= 2 && typeof R.effortIn === "string" && R.effortIn !== "" && !R.effortIn.includes("추론강도"),
   "M12 사용하는 AI 칸은 한 줄 · 창 안의 추론강도 칸엔 이름표가 없다", { tops: R.runTops, effort: R.effortIn });
 check(R.closed && typeof R.effortHead === "string" && R.effortHead.startsWith("추론강도 · "), "M13 창을 닫으면 머리줄 추론강도 칸에 이름표가 돌아온다", { closed: R.closed, head: R.effortHead });
