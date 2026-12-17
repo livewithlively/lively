@@ -20,7 +20,7 @@ import { hasBrowserSurface } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
 import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
-import { type BTab, answerDialog, answerHandoff, dismissDialogs, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused, storedUrls } from './browser-tabs.js';
+import { type BTab, type DockOptions, answerDialog, answerHandoff, dismissDialogs, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused, storedUrls } from './browser-tabs.js';
 import { PANE_WEB_URL_KEY, paneSyncTouch, safeWebUrl } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버 — 웹 주소 · 뷰어 파일을 고치면 알린다
 import { dialogHeadText, dialogKeyAction } from './browser-host-kit.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
 import { filesPart } from './panes-files.js';
@@ -1007,7 +1007,8 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
 //  (칸 안의 webview 는 셸이 탭을 숨기는 순간 스크린샷이 영영 멈춘다 — browser-tabs 머리말의 실측).
 //  탭의 열쇠 = 이 칸의 저장 열쇠(slotKey) — 그래서 이 세션 AI 의 browser_* 툴이 여는 탭이 곧 이 칸이다.
 //  배율은 setZoomFactor 가 아니라 «배치 크기 ÷ 배율 + transform» 이다(층이 매 틀 scale() 을 읽는다).
-function liveWebPart(ctx: PartCtx): Part {
+type LiveWebCtx = Pick<PartCtx, 'slotKey' | 'paneRoot' | 'onSession' | 'onContent' | 'setTabTitle' | 'setTabFavicon'>;
+export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   const root = el('div', { class: 'pn-part pn-web pn-web-live' });
   const FIT_BASE = 1280;
   let key = ctx.slotKey();
@@ -1093,7 +1094,7 @@ function liveWebPart(ctx: PartCtx): Part {
   };
   const empty = el('div', { class: 'pn-web-empty' },
     el('p', { class: 'pn-web-empty-h', text: '주소를 넣으면 이 칸에서 열립니다.' }),
-    el('p', { class: 'pn-web-empty-p', text: '이 세션의 AI 도 이 탭을 같이 씁니다. 사이트에 로그인해 두면 AI 가 그 로그인으로 일해요.' }));
+    el('p', { class: 'pn-web-empty-p', text: options?.temporary ? '메일에서 인증을 마친 뒤 연결 화면 탭으로 돌아가세요.' : '이 세션의 AI 도 이 탭을 같이 씁니다. 사이트에 로그인해 두면 AI 가 그 로그인으로 일해요.' }));
   bindCtx(root, () => {
     const u = tab().url || input.value || '';
     return {
@@ -1166,7 +1167,7 @@ function liveWebPart(ctx: PartCtx): Part {
       key = ctx.slotKey();
       if (release) { release(); release = null; }
       const t = ensureTab(key);
-      release = dockTab(key, stage, () => curZ);
+      release = dockTab(key, stage, () => curZ, options);
       docked = t;
       //  알약·안내는 webview 위에 떠야 한다 — 칸 안 요소는 층의 webview 를 이길 수 없어(쌓임 맥락이 다르다) 겹침 판에 싣는다.
       t.overlay.append(zoom.el, empty, dlg);
