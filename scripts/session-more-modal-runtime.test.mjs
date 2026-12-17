@@ -25,6 +25,7 @@
 //   M13 창을 닫으면                              → 머리줄 추론강도 칸에 «추론강도 · » 이름표가 돌아온다
 //   M14 터미널 없는 세션의 화면(새 창 주소 있음)  → 하위 분류 [창, 글자와 색] · 창 칸엔 새 창으로 열기뿐
 //   M15 하위 분류에 든 줄이 한 분류뿐            → 펼치지 않고 화면 탭이 그 줄을 바로 보인다(빈 분류는 세우지 않는다)
+//   M17 줄 폭                                    → 줄과 구분선이 칸 오른쪽 여백까지 꽉 찬다(종전 560px 상한으로 오른쪽이 비었다)
 //   M16 삭제 확정 · 꺼진 컴퓨터                   → stop_live 로 한 번 요청 · 서버가 거절한 이유를 그대로 알린다
 //   W   (배선) 창이 열렸다 · 페이지 오류 없음
 //
@@ -94,6 +95,9 @@ async function PAGE_MAIN() {
       btns: rows.map((r) => txt(r.querySelector("button"))),
       plainH: rows.filter((r) => !r.querySelector(".m")).map((r) => Math.round(r.getBoundingClientRect().height)),
       steps: rows.map((r) => !!r.querySelector(".v2set-step")),
+      //  M17 — 줄의 오른쪽 끝과 칸(.v2me-cont) 안쪽 오른쪽 끝의 거리
+      rightGap: (() => { const c = p.querySelector(".v2me-cont"); if (!c || !rows.length) return null; const cr = c.getBoundingClientRect(); const pr = parseFloat(getComputedStyle(c).paddingRight) || 0;
+        return Math.round(cr.right - pr - rows[0].getBoundingClientRect().right); })(),
       name: txt(p.querySelector(".v2me-h-name")),
       sub: txt(p.querySelector(".v2me-h-sub")),
       all: p.textContent,
@@ -236,6 +240,8 @@ check(flat(v.plainH) && flat(l.plainH) && flat(s.plainH), "M11 한 칸 안의 �
 check(R.runTops.length >= 2 && Math.max(...R.runTops) - Math.min(...R.runTops) <= 2 && typeof R.effortIn === "string" && R.effortIn !== "" && !R.effortIn.includes("추론강도"),
   "M12 사용하는 AI 칸은 한 줄 · 창 안의 추론강도 칸엔 이름표가 없다", { tops: R.runTops, effort: R.effortIn });
 check(R.closed && typeof R.effortHead === "string" && R.effortHead.startsWith("추론강도 · "), "M13 창을 닫으면 머리줄 추론강도 칸에 이름표가 돌아온다", { closed: R.closed, head: R.effortHead });
+check([f.rightGap, v.rightGap, l.rightGap].every((g) => typeof g === "number" && Math.abs(g) <= 2),
+  "M17 줄과 구분선이 칸 오른쪽 여백까지 꽉 찬다(±2px)", { first: f.rightGap, view: v.rightGap, look: l.rightGap });
 const vb = R.viewB || {};
 check(R.openedB && eq(vb.subs, ["창", "글자와 색"]) && eq(vb.rows, ["새 창으로 열기"]), "M14 터미널 없는 세션 → 하위 분류 [창, 글자와 색] · 창 칸엔 새 창으로 열기뿐(화면 복구 없음)", { subs: vb.subs, rows: vb.rows });
 const vc = R.viewC || {};

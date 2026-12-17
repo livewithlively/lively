@@ -640,7 +640,9 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 .v2set .v2me-h { padding-left: 20px; }
 /*  #5577(원준 2026-12-18 장표 2안) — 하위 분류가 생겨 한 화면의 줄이 6개 남짓이라 창을 줄인다(프로필 창 620 → 480). */
 @media (min-width: 761px) { .v2me.v2set { height: min(480px, 100%); } }   /* 좁은 화면은 46-v2-me.css 대로 화면 전체 */
-.v2set-pane { display: flex; flex-direction: column; gap: 2px; max-width: 560px; }
+/*  #5577(원준 2026-12-18) — 줄과 구분선은 칸 오른쪽 여백까지 꽉 찬다. 종전 560px 상한은 프로필 창(긴 설명 줄)에서 물려받은 것이라
+    오른쪽이 비어 보였다. 프로필 창(.v2me-pane)의 상한은 그대로 둔다. */
+.v2me-pane.v2set-pane { display: flex; flex-direction: column; gap: 2px; max-width: none; }
 .v2set-row { display: flex; align-items: center; gap: 16px; padding: 12px 2px; min-height: 57px; box-sizing: border-box;
   border-bottom: 1px solid var(--line-row); }
 .v2set-row:last-child { border-bottom: 0; }
