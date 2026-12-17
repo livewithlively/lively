@@ -1398,6 +1398,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
 
   /* ── 아래 띠 ── */
+  const webCodeChoice = (list: HubTile[]): HubTile | null =>
+    !drive && list.length === 1 && (list[0].key === 'code:github' || list[0].key === 'code:gitlab') ? list[0] : null;
+  function openManual(t: HubTile): void {
+    picked.clear(); reserved = false; paintTiles(); paintSel(); openDetail(t, true);
+  }
   function paintSel(): void {
     const list = pickedTiles();
     //  (#6173) 창을 먼저 띄운 동안(booting)은 띠를 숨긴다 — 창 아래로 비쳐 보였다. 실패하면 고른 칸과 함께 돌아온다.
@@ -1408,14 +1413,16 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     selLogos.replaceChildren(...list.slice(0, 5).map((t) => tileIcon(t)));
     selNames.textContent = list.map((t) => t.label).join(' · ');
     const noAi = counts().ai < 1;
-    if (!drive) { selSub.textContent = HUB_COPY.selSubWeb; selGo.textContent = HUB_COPY.selApp; }
+    const code = webCodeChoice(list);
+    if (code) { selSub.textContent = '계정을 연결한 뒤 저장소를 고를 수 있어요.'; selGo.textContent = HUB_COPY.selManual; }
+    else if (!drive) { selSub.textContent = HUB_COPY.selSubWeb; selGo.textContent = HUB_COPY.selApp; }
     else if (noAi) { selSub.textContent = HUB_COPY.selSubReserve; selGo.textContent = `${list.length}${reserved ? HUB_COPY.selReserved : HUB_COPY.selReserve}`; }
     else { selSub.textContent = HUB_COPY.selSub; selGo.textContent = `${list.length}${HUB_COPY.selGo}`; }
     selGo.disabled = modalOpen || (!!drive && noAi && reserved);
     //  한 앱만 골랐을 때만 — 직접 연결은 한 번에 한 앱이다(코드 · 데이터 줄은 상세가 따로 있다).
     const one = list.length === 1 && list[0]!.kind === 'app' && !!list[0]!.pane ? list[0]! : null;
-    selManual.hidden = !one;
-    selManual.onclick = one ? () => { picked.clear(); reserved = false; paintTiles(); paintSel(); openDetail(one, true); } : null;
+    selManual.hidden = !one || !!code;
+    selManual.onclick = one && !code ? () => openManual(one) : null;
   }
   selOff.onclick = () => { picked.clear(); reserved = false; paintTiles(); paintSel(); };
   selGo.onclick = () => { if (tour === 'apps') tourNext(); void selGoNow(); };
@@ -2439,7 +2446,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (gone || !groups || modalOpen) return;
     const list = pickedTiles();
     if (!list.length) return;
-    if (!drive && list.length === 1 && ['code:github', 'code:gitlab'].includes(list[0].key)) { openDetail(list[0], true); return; }
+    const code = webCodeChoice(list);
+    if (code) { openManual(code); return; }
     if (!drive) { openInApp(list); return; }
     //  (#5999) AI 계정이 없어도 «바로 연결» 칸은 간다 — 허용 화면을 사람이 직접 누르는 칸이라 AI 가 필요 없다.
     //   AI 가 맡을 칸이 섞여 있으면 그 칸은 골라 둔 채로 남기고(예약) AI 계정을 연결하면 이어서 한다.
