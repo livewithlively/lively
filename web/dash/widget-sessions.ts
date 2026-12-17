@@ -111,7 +111,7 @@ async function sessKillSelected(ctx: SessCtx) {
   // 이미 꺼진(restorable) 세션은 끊을 작업이 없다 — 섞여 있으면 '종료'라는 말이 그 카드엔 안 맞으므로 알려준다.
   const dead = items.filter((s) => s.restorable).length;
   const lines = dead ? [dead + '개는 이미 꺼진 세션이라 휴지통으로 갑니다 — 휴지통에서 되돌릴 수 있어요.'] : [];
-  if (!await confirmSessionEnd({ title: ids.length + '개 세션을 종료할까요?', lines, sessions: items })) return;
+  if (!await confirmSessionEnd({ title: '세션 ' + ids.length + '개를 보관할까요?', lines, sessions: items })) return;   // #6549 — 이름은 «보관» 하나
   // #2636 — **노드 세션은 좌표(?node=)를 실어 보낸다.** 이 목록엔 노드 세션이 병합돼 오는데(터미널 세션 API),
   //  종전엔 id 만 보내 게이트웨이가 자기 tmux 로 생사를 판정했다 — 그 세션을 본 적 없는 tmux 라 언제나 「없다」가
   //  나와, 노드에 묻지도 않고 행만 지우고 «종료했어요» 로 끝났다(세션은 그 컴퓨터에 그대로 남는다).
@@ -169,9 +169,10 @@ function sessRenderBar(ctx: SessCtx) {
   const gridBtn: any = el('button', { class: 'dash-bulkbar-btn primary dash-bulkbar-push', type: 'button', title: '고른 세션 열기 — 각각 새 탭으로 또는 한 탭에 나란히', text: '열기' + (n ? ' (' + n + ')' : ''), onclick: () => sessOpenSelectedGrid(ctx) });
   gridBtn.disabled = n === 0;
   // #1582 '삭제' → '종료' — AI 세션 탭과 같은 이름. 세션은 지워 없애는 게 아니라 끝내는 것이고, 대화록·파일은 남는다.
+  //  #6549 — '종료' → '보관'(원준 2026-12-18 — 터미널을 내리는 동작의 이름은 «보관» 하나).
   const delBtn: any = el('button', { class: 'dash-bulkbar-btn danger', type: 'button',
-    title: '고른 세션을 끝냅니다 — 작업 폴더·파일은 그대로, 대화록은 세션 기록에 남습니다',
-    text: '종료' + (n ? ' (' + n + ')' : ''), onclick: () => sessKillSelected(ctx) });
+    title: '고른 세션을 보관합니다. 작업 폴더와 파일은 그대로 남습니다.',
+    text: '보관' + (n ? ' (' + n + ')' : ''), onclick: () => sessKillSelected(ctx) });
   delBtn.disabled = n === 0;
   // #1141 복원 — 고른 것 중 '복원 가능'한 세션 수만 센다(라이브 세션은 복원 대상이 아니다). 0개면 비활성.
   const nr = sessRestorableSelected(ctx).length;
@@ -190,7 +191,7 @@ function sessRenderBar(ctx: SessCtx) {
     apply: (next) => { ctx.selected.clear(); next.forEach((id) => ctx.selected.add(id)); ctx.draw(); },
   });
   bar.replaceChildren(
-    el('span', { class: 'dash-bulkbar-n', text: n ? (n + '개 선택') : '세션을 골라 열거나 복원·종료하세요' }),
+    el('span', { class: 'dash-bulkbar-n', text: n ? (n + '개 선택') : '세션을 고르면 열거나 복원하거나 보관할 수 있습니다.' }),
     ...(scope.length ? [pickBtn] : []),
     gridBtn,
     restoreBtn,
@@ -290,7 +291,7 @@ function sessDraw(ctx: SessCtx) {
     } else {
       openBtn.onclick = () => dashOpenSessionTab(s.id, s.label || '', (s.node && s.node.id) || ''); // #869 원격 노드면 node 파라미터 · #1098 이미 열린 탭이면 그 탭으로
     }
-    const moreBtn = el('button', { class: 'dash-scard-more', type: 'button', title: s.owned ? '세션 관리 (이름 수정·내 질문·종료)' : '세션 (내 질문)', 'aria-label': '세션 관리', text: '⋮' });
+    const moreBtn = el('button', { class: 'dash-scard-more', type: 'button', title: s.owned ? '세션 관리 (이름 수정·내 질문·보관)' : '세션 (내 질문)', 'aria-label': '세션 관리', text: '⋮' });
     moreBtn.onclick = () => openSessMenu(moreBtn, s, ctx.reloadSessions); // 이름 수정·종료는 소유자만 메뉴에 뜬다(서버도 403 재검증).
     const acts = el('div', { class: 'dash-scard-acts' }, openBtn, moreBtn);
     // 1행 볼드 제목 = 하고 있는 작업(s.title). 없으면 세션명.

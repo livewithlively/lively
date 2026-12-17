@@ -12,7 +12,7 @@ import { NO_PROJECT_NAME } from './proj-none.js';   // #4551 — 프로젝트에
 export type TrashTab = 'sess' | 'proj' | 'src' | 'know';
 
 export const TRASH_TABS: ReadonlyArray<{ key: TrashTab; label: string; unit: string; back: string }> = [
-  { key: 'sess', label: 'AI 세션', unit: '세션', back: '되돌리기' },
+  { key: 'sess', label: 'AI 세션', unit: '세션', back: '복원' },   // #6549 — 다른 탭과 같은 말(종전 '되돌리기')
   { key: 'proj', label: '프로젝트', unit: '프로젝트', back: '복원' },
   { key: 'src', label: '자료', unit: '자료', back: '복원' },
   { key: 'know', label: '지식', unit: '지식', back: '복원' },

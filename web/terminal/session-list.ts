@@ -251,7 +251,7 @@ function tsessRow(s, ctx) {
     const nm = s.label || '이름 없음';
     const ok = s.restorable
       ? await confirmSessionTrash({ title: '「' + nm + '」' + eulReul(nm) + ' 휴지통으로 보낼까요?' })
-      : await tsessConfirmEnd('‘' + nm + '’ 세션을 종료할까요?', [], [s]);
+      : await tsessConfirmEnd('「' + nm + '」 세션을 보관할까요?', [], [s]);   // #6549 — 터미널을 내리는 동작의 이름은 «보관» 하나
     if (!ok) return;
     try { const how = await retireSession(s); toast(how === 'trashed' ? '휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요' : await endedToast(1, [s])); reRender(); }
     catch (e) { toast('실패 — ' + e.message, true); }
@@ -274,7 +274,7 @@ function tsessRow(s, ctx) {
   const act = (title, kind, fn) => { const b = el('button', { class: 'pjv-row-act', type: 'button', title, 'aria-label': title }, tsessActIcon(kind)); b.onclick = (e) => { e.stopPropagation(); fn(b); }; acts.append(b); };
   act('이 세션의 질문 모아보기', 'q', () => openSessPrompts(s));
   if (s.owned && !s.restorable) act('이름·초대 수정', 'edit', () => openTermEdit(s, cfg, view));
-  if (s.owned) act(s.restorable ? '휴지통으로' : '세션 종료', 'x', () => doEnd());
+  if (s.owned) act(s.restorable ? '휴지통으로' : '세션 보관', 'x', () => doEnd());
 
   let check: any = null;
   if (sel && s.owned) {
@@ -330,7 +330,7 @@ function tsessRow(s, ctx) {
     menu.append(mk('질문 모아보기', () => openSessPrompts(s)));
     menu.append(mk('새 탭에서 열기', () => doOpen()));
     if (s.owned && !s.restorable) menu.append(mk('이름·초대 수정', () => openTermEdit(s, cfg, view)));
-    if (s.owned) menu.append(mk(s.restorable ? '휴지통으로' : '종료', () => doEnd(), true));
+    if (s.owned) menu.append(mk(s.restorable ? '휴지통으로' : '보관', () => doEnd(), true));
   };
   addCell.append(more);
 

@@ -165,7 +165,7 @@ function figSessionTask(): HTMLElement {
       el('div', { class: 'gd-st-cols' }, el('span', { text: '태스크' }), el('span', { text: '태스크 상태' }), el('span'), el('span', { text: '맡은 세션' })),
       stRow('메뉴 가격표 정리', '완료', 'is-done', '가격표 정리', 'is-done'),
       stRow('매장 안내문 작성', '진행 중', 'is-doing', '안내문 작성', 'is-doing'),
-      stRow('출시 공지 초안', '시작 전', 'is-todo', '아직 없음', 'is-none')));
+      stRow('출시 공지 초안', '할 일', 'is-todo', '아직 없음', 'is-none')));
 }
 
 // ── 7. 치운 것이 가는 곳 ─────────────────────────────────────────────────────
@@ -181,9 +181,9 @@ function figBins(): HTMLElement {
   return figure('bins', '위 글자는 치우는 동작이고, 아래 글자는 되돌리는 동작입니다. 휴지통에서 완전히 지우기 전까지는 되돌릴 수 있습니다.',
     el('div', { class: 'gd-bins' },
       binStep('home', '홈 목록'),
-      binLink('목록에서 치우기', '홈 목록으로'),
+      binLink('목록에서 숨기기', '보관 해제'),   // #6549 — × 의 이름 · 지난 세션의 [보관 해제]
       binStep('archive', '지난 세션'),
-      binLink('휴지통으로 보내기', '되돌리기'),
+      binLink('휴지통으로', '복원'),   // #6549 — 휴지통에 넣는 동작은 «휴지통으로» · 휴지통 AI 세션 탭의 [복원]
       binStep('trash', '휴지통'),
       binLink('완전 삭제', ''),
       binStep('x', '삭제됨', 'is-end')));

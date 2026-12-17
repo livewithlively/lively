@@ -113,7 +113,7 @@ ok(/countActiveLocalUnder\(root, rel\)/.test(routes) && /store\.move\(abs, heldA
 ok(routes.indexOf("store.move(abs, heldAbs)") < routes.indexOf("stampTrashedLocalPath(root, rel, stamp)"), "W11b 도장은 옮긴 **뒤에** — 옮기기가 실패하면 자료는 그대로 살아 있다");
 ok(/if \(ctx\?\.source === "mcp"\) throw new HttpError\(403, "프로젝트 완전 삭제는 사람\(웹\)만/.test(read("src/capabilities/projects-v6.ts")), "W12 프로젝트 완전 삭제는 사람만 — 지식·자료 삭제와 같은 잠금");
 const sa = read("web/session-actions.ts");
-ok(!/kept: \['작업 폴더의 파일·커밋은 그대로 남아요\.'\]/.test(sa) && /프로젝트 폴더\(안의 파일 포함\)까지 지워져요/.test(sa), "W13 ★프로젝트를 함께 지울 때 «작업 폴더는 남는다» 고 말하지 않는다 — 서버는 그 폴더를 지운다");
+ok(!/작업 폴더의 파일·커밋은 그대로 남아요/.test(sa) && /프로젝트는 태스크, 팀원, 연결과 프로젝트 폴더까지 삭제합니다\./.test(sa), "W13 ★프로젝트를 함께 지울 때 «작업 폴더는 남는다» 고 말하지 않는다 — 서버는 그 폴더를 지운다(#6549 문구)");
 
 //  ── 화면 실측(맥미니 헤드리스 크롬, 2026-09-20)에서 잡은 둘 ──
 const trashFn = bins.slice(bins.indexOf("export function renderTrash("), bins.indexOf("지난 세션 (#/archive)"));

@@ -38,6 +38,7 @@ const regenAgentsForList = async (listId: number | null) => {
 };
 // #2031 — 세션이 자기 프로젝트의 이름을 짓는다: 걸쇠(claimProjectName)와 이름 규칙(project-name)은 아래 capability 가 쓴다.
 import { projectNameFromAgent } from "../v6/project-name.js";
+import { STATUS_INPUTS } from "../v6/project-status.js";
 import { AUTO_CREATED_MARK, withoutFirstPromptQuote } from "../project/first-prompt-project.js";
 import { executionSessionProject } from "../v6/execution-session-store.js";
 import { sessionsOfTasks } from "../v6/session-task.js";
@@ -108,20 +109,16 @@ export async function checkProjectText(
     { human, before: { title: null, body: withoutFirstPromptQuote(cur.description ?? "") } }, loadFormat);
 }
 
-const STATUSES = ["active", "done"] as const;
-// 프로젝트도 태스크 리스트처럼 할 일/진행 중/완료로 그룹핑(웹 보드) — 상태 쓰기에서 todo|in_progress 도 허용.
-//  레거시·기본값 'active' 는 프론트가 '진행 중'으로 흡수(표시만). 스키마 CHECK 는 이미 4종 허용.
-const PROJECT_STATUSES = ["active", "done", "todo", "in_progress"] as const;
+// #6549 — 프로젝트·태스크 상태 값은 todo|in_progress|done 셋이다(v6/project-status.ts). 도구 입력은 옛 값 active 도
+//  in_progress 의 별칭으로 받는다(호환) — 저장은 project-store 가 in_progress 로 바꿔 쓴다. 종전엔 도구마다 값이 달랐다
+//  (project_list_v6 · task_set_status_v6 는 active|done 뿐이라 태스크를 «할 일» 로 되돌릴 수 없었다).
+const PROJECT_STATUSES = STATUS_INPUTS;
+const STATUS_INPUT_HINT = "todo(할 일) · in_progress(진행 중) · done(완료). 옛 값 active 는 in_progress 로 받는다.";
 const RELATIONS = ["required", "produced"] as const;
-// 태스크 전용 다단계 상태(프로젝트의 active|done 와 별개) — 리스트뷰 그룹핑 축. 우선순위 4단계(클릭업 동형).
+// 태스크 필드 패치(task_update_v6)의 상태 — 저장 값 셋 그대로(옛 별칭 active 는 받지 않는다). 우선순위 4단계(클릭업 동형).
 const TASK_STATUSES = ["todo", "in_progress", "done"] as const;
 const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 
-function parseStatus(v: unknown): string {
-  const s = String(v ?? "").trim();
-  if (!(STATUSES as readonly string[]).includes(s)) throw new HttpError(400, "status 는 active|done 중 하나여야 합니다");
-  return s;
-}
 function parseProjectStatus(v: unknown): string {
   const s = String(v ?? "").trim();
   if (!(PROJECT_STATUSES as readonly string[]).includes(s)) throw new HttpError(400, "status 는 todo|in_progress|done 중 하나여야 합니다");
@@ -201,7 +198,7 @@ function assertCategoryApplied(projectId: number, categoryId: number | null, r: 
 // 핸들러가 읽는 이름(REST 는 query 'category'→categoryId 매핑).
 const projectListV6Input = {
   categoryId: z.number().int().positive().optional(),
-  status: z.enum(STATUSES).optional(),
+  status: z.enum(PROJECT_STATUSES).optional().describe(`상태로 거른다. ${STATUS_INPUT_HINT} in_progress 로 거르면 옛 active 행도 함께 나온다.`),
   mine: z.boolean().optional(),
   // #1851 아카이브 — exclude(기본: 보관한 프로젝트 제외) · include(보관 포함 전체) · only(보관한 것만).
   archived: z.enum(["exclude", "include", "only"]).optional()
@@ -570,13 +567,13 @@ const parseReason = (b: Record<string, unknown>): string | undefined => {
   return r ? r.slice(0, 1000) : undefined;
 };
 
-// status = CHECK 유효 네이티브 투영(todo|in_progress|done|active). status_raw = 리스트 커스텀 상태 키(개방 어휘, null=해제).
-const projectSetStatusV6Input = { id: z.number().int().positive(), status: z.enum(PROJECT_STATUSES), status_raw: z.string().max(120).nullable().optional(), reason: closeReason };
+// status = 네이티브 투영(todo|in_progress|done — 옛 active 는 in_progress 로 저장, #6549). status_raw = 리스트 커스텀 상태 키(개방 어휘, null=해제).
+const projectSetStatusV6Input = { id: z.number().int().positive(), status: z.enum(PROJECT_STATUSES).describe(STATUS_INPUT_HINT), status_raw: z.string().max(120).nullable().optional(), reason: closeReason };
 type ProjectSetStatusV6Input = z.infer<z.ZodObject<typeof projectSetStatusV6Input>>;
 const projectSetStatusV6: Capability = {
   name: "project_set_status_v6",
   title: "프로젝트 상태 변경(v6)",
-  description: "프로젝트 상태를 할 일(todo)·진행 중(in_progress)·완료(done) 로 변경(레거시 active 도 허용). 완료 시 완료시각 기록. status_raw 로 리스트별 커스텀 상태명(개방 어휘)도 함께 저장(#475). 웹 전용.",
+  description: "프로젝트 상태를 할 일(todo)·진행 중(in_progress)·완료(done) 로 변경(옛 값 active 는 in_progress 로 저장). 완료 시 완료시각 기록. status_raw 로 리스트별 커스텀 상태명(개방 어휘)도 함께 저장(#475). 웹 전용.",
   scope: "memory",
   input: projectSetStatusV6Input,
   expose: {
@@ -1396,12 +1393,12 @@ const taskCreateV6: Capability = {
   },
 };
 
-const taskSetStatusV6Input = { id: z.number().int().positive(), status: z.enum(STATUSES), reason: closeReason };
+const taskSetStatusV6Input = { id: z.number().int().positive(), status: z.enum(PROJECT_STATUSES).describe(STATUS_INPUT_HINT), reason: closeReason };
 type TaskSetStatusV6Input = z.infer<z.ZodObject<typeof taskSetStatusV6Input>>;
 const taskSetStatusV6: Capability = {
   name: "task_set_status_v6",
   title: "작업 상태 변경(v6)",
-  description: "작업(task/subtask)을 진행중(active)↔완료(done)로 토글. 완료 시 완료시각 기록. 웹 전용.",
+  description: "작업(task/subtask) 상태를 할 일(todo)·진행 중(in_progress)·완료(done) 로 변경(옛 값 active 는 in_progress 로 저장). 완료 시 완료시각 기록. 웹 전용.",
   scope: "memory",
   input: taskSetStatusV6Input,
   expose: {
@@ -1409,7 +1406,7 @@ const taskSetStatusV6: Capability = {
     rest: [{ method: "POST", paths: ["/api/ui/v6/tasks/:id/status"],
       parse: (req) => {
         const b = (req.body ?? {}) as Record<string, unknown>;
-        return { id: parseId(req.params?.id), status: parseStatus(b.status), reason: parseReason(b) };
+        return { id: parseId(req.params?.id), status: parseProjectStatus(b.status), reason: parseReason(b) };
       } }],
   },
   handler: async (input: TaskSetStatusV6Input, user: LivelyUser, ctx?: CapabilityCtx) => {
@@ -1423,7 +1420,7 @@ const taskSetStatusV6: Capability = {
 };
 
 // ── 작업 필드 패치 — 상태(다단계)·우선순위·담당자·기간·이름·설명. 리스트뷰 인라인 편집의 단일 엔드포인트. ──
-//  패치 시맨틱: body 에 있는 키만 변경(부재=무변경, null/빈값=해제). status 전용 /tasks/:id/status(active|done,
+//  패치 시맨틱: body 에 있는 키만 변경(부재=무변경, null/빈값=해제). status 전용 /tasks/:id/status(todo|in_progress|done,
 //  MCP·미러용)와 병존 — 새 웹 UI 는 상태도 이 엔드포인트(todo|in_progress|done)로 보낸다. REST-only(mcp:false).
 const taskUpdateV6Input = {
   id: z.number().int().positive(),

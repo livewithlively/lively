@@ -108,13 +108,13 @@ ok(/chip\(ui\.mode === 'proj', '보관한 프로젝트'/.test(BINS) && /function
 //  #5568 — 발치 도크는 걷었다(지난 세션은 앱이 됐다). 입구 둘은 앱 표의 줄(앱 찾기 · 통합검색 · 최근 연 앱)과 옛 트리 발치 행이다.
 ok(!/dock\('archive'/.test(SIDE) && /key: 'archive', title: '지난 세션'/.test(read("web/v2/apps.ts")) && /row\('archive', '지난 세션'/.test(SIDE),
   "W4 두 입구(앱 표 · 트리 발치)가 같은 이름을 쓴다 — 사이드바 발치 도크는 없다");
-ok(!/아카이브 ▸ 치운 세션/.test(SIDE) && /\[지난 세션\] 화면에서 다시 열거나 되돌릴 수 있어요/.test(SIDE),
-  "W5 ★× 툴팁이 가리키는 곳이 「지난 세션」이다 — 이 신고의 본문");
+ok(!/아카이브 ▸ 치운 세션/.test(SIDE) && /const DISMISS_TIP = '목록에서 숨기기\. 세션은 계속 돌고, 지난 세션에서 다시 꺼낼 수 있습니다\.'/.test(SIDE),
+  "W5 ★× 툴팁이 가리키는 곳이 「지난 세션」이다 — 이 신고의 본문(#6549 이름 «목록에서 숨기기»)");
 ok(/if \(p === 'archive'\) return \{ title: '지난 세션'/.test(MAIN) && /renderPast\(/.test(MAIN)
   && !/renderArchive/.test(MAIN),
   "W6 주소(#/archive)는 그대로 두고 이름·내용만 바꾼다 — 열어 둔 탭이 빈 화면이 되지 않게");
-ok(/'홈 목록으로'/.test(BINS) && /restoreDismissedSessions\(ids\)/.test(BINS),
-  "W7 치운 세션을 홈 목록으로 되돌리는 길이 이 화면에 있다(#3857 이 만든 그 길)");
+ok(/'보관 해제'/.test(BINS) && /restoreDismissedSessions\(ids\)/.test(BINS),
+  "W7 치운 세션을 홈 목록으로 되돌리는 길이 이 화면에 있다(#3857 이 만든 그 길 · #6549 이름 [보관 해제])");
 ok(/ui\.group \? \[\] : \[el\('td', \{ class: 'c-in' \}/.test(BINS),
   "W8 프로젝트로 묶으면 프로젝트 열이 사라지고 묶음 머리줄이 그 몫을 한다");
 

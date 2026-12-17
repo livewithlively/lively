@@ -60,6 +60,7 @@ import { NOW_CARD, pinnedFirst, planNowCards, planSessAxis, splitHomePins } from
 import { migratePinKeys } from './pin-migrate.js';   // #2402 — 복원으로 id 가 바뀔 때 핀을 옮기는 규칙(순수·값검증)
 import { makeSplitter, readSplit, writeSplit } from './split.js';   // 경계 끌어 조정(#1719) — 나눔선 원형을 재사용한다
 import { completeSessionTask, confirmProjectArchive, confirmProjectTrash, confirmSessionTrash, confirmSessionTrashLive, sessionNames, sessionTrashOp, eulReul } from '../session-actions.js';   // #1851 휴지통·아카이브
+import { archiveNeedsStop, archiveSessionUrl, myLiveSessionsIn } from '../lib/sess-archive.js';   // #6549 — ✓ 완료 = 태스크 완료 + 보관 · 프로젝트 보관의 «도는 내 세션» 한 자
 import { trashBadgeN } from '../lib/trash-tabs.js';
 import { trashExtraCounts, watchTrashCounts } from './trash-counts.js';
 import { ctxMenu } from './panes-kit.js';
@@ -639,18 +640,21 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
     //   자리는 CSS 가 정한다(40-v2 .v2-app-inst--acts …) — 여기 적힌 차례(휴지통 · ✓)는 그리는 차례일 뿐이다.
     !acts || pinnedMenu ? null : el('button', { class: 'v2-app-inst-trash', type: 'button',
       'aria-label': `「${inst.title}」 휴지통으로`,
-      title: isLive(acts) ? '휴지통으로 보내기 — 켜져 있는 세션이라 멈추고 보냅니다(묻고 나서). 휴지통에서 되돌릴 수 있어요'
-        : '휴지통으로 보내기 — 목록에서 빠지고, 휴지통에서 되돌리거나 완전히 지울 수 있어요',
+      //  #6549 — 휴지통에 넣는 동작의 이름은 «휴지통으로» 하나다. 휴지통 «AI 세션» 탭의 단추는 [복원].
+      title: isLive(acts) ? '휴지통으로. 켜져 있는 세션이라 먼저 묻고, 멈춘 뒤 보냅니다. 휴지통에서 복원할 수 있습니다.'
+        : '휴지통으로. 목록에서 빠지고, 휴지통에서 복원하거나 완전히 지울 수 있습니다.',
       onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); void doTrash(acts); } },
       sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.trash }))),
     pinnedMenu ? null : acts ? el('button', { class: 'v2-app-inst-close v2-app-inst-close--done', type: 'button',
       'aria-label': `「${inst.title}」 완료`,
-      title: '완료 — 목록에서 내리고 태스크를 끝냅니다. 세션은 그대로 두고, 「지난 세션」 에서 다시 열 수 있어요',
+      //  #6549 — ✓ 완료 = 태스크 완료 + 세션 보관(원준 2026-12-18). 이름은 그대로 둔다.
+      title: '완료. 태스크를 끝내고 세션을 보관합니다. 지난 세션에서 다시 열 수 있습니다.',
       onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); doDone(acts); } },
       sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.check })))
     : !canClose ? null : el('button', { class: 'v2-app-inst-close' + (act && act.kind === 'trash' ? ' v2-app-inst-close--trash' : ''), type: 'button',
-      'aria-label': act ? act.label : `「${inst.title}」 목록에서 치우기`,
-      title: act ? act.title : inst.status ? '목록에서 치우기 — 하던 일은 계속되고, 상태가 바뀌면 다시 올라와요.' : '목록에서 치우기',
+      'aria-label': act ? act.label : `「${inst.title}」 목록에서 숨기기`,
+      //  #6549 — × 의 이름은 «목록에서 숨기기»(원준 2026-12-18). 멈추는 것은 «보관» 이라 이름이 겹치지 않게 한다.
+      title: act ? act.title : inst.status ? '목록에서 숨기기. 하던 일은 계속되고, 상태가 바뀌면 다시 올라옵니다.' : '목록에서 숨기기',
       onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); if (act) act.run(); else hooks.onCloseInstance?.(inst.id); } },
       act && act.kind === 'trash'
         ? sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' },
@@ -670,7 +674,7 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
           onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); void doTrash(acts); } },
           sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.trash })), el('span', { text: '휴지통으로' }))
           : el('button', { class: act?.kind === 'trash' ? 'danger' : '', type: 'button',
-              text: act ? act.label : '목록에서 치우기',
+              text: act ? act.label : '목록에서 숨기기',
               onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); if (act) act.run(); else hooks.onCloseInstance?.(inst.id); } }))) : null,
     //  ⚠ 한 줄 모드(#2033)에서는 둘째 줄을 **만들지 않는다** — 숨기기(display:none)로 두면 빈 그리드 행이 남아
     //   행 높이가 두 축에서 어긋난다. 소속은 머리글이, 시각·상태어는 툴팁이 말한다.
@@ -1803,9 +1807,9 @@ function sessAsInst(s: Sess, pastRow: boolean, group: string): SideInstance {
     close: !isMine(s) ? null
       : pastRow
         ? { kind: 'trash' as const, label: `「${t.main}」 휴지통으로`,
-            title: '휴지통으로 보내기 — 목록에서 빠지고, 휴지통에서 되돌리거나 완전히 지울 수 있어요',
+            title: '휴지통으로. 목록에서 빠지고, 휴지통에서 복원하거나 완전히 지울 수 있습니다.',
             run: () => { void doTrash(s); } }
-        : { kind: 'x' as const, label: `「${t.main}」 목록에서 치우기`,
+        : { kind: 'x' as const, label: `「${t.main}」 목록에서 숨기기`,
             title: DISMISS_TIP,
             run: () => { hooks.onCloseInstance?.('sess:' + s.id); } },
   };
@@ -3491,7 +3495,7 @@ function binRows(data: V2Data): HTMLElement[] {
       binPinBtn());
   return [
     //  숫자는 안 붙인다 — 지난 세션은 늘 수백 건이라(실측 213) 숫자가 «해야 할 일»로 읽힌다(#3778).
-    row('archive', '지난 세션', 0, '지난 세션 — 멈춘 세션과 목록에서 치운 세션. 프로젝트로 묶어 보고 그대로 이어서 열 수 있어요'),
+    row('archive', '지난 세션', 0, '지난 세션. 보관한 세션과 목록에서 숨긴 세션이 있습니다. 프로젝트로 묶어 보고 그대로 이어서 열 수 있습니다.'),
     row('trash', '휴지통', trashedN, '휴지통 — 버린 세션·프로젝트·자료·지식을 되돌리거나 완전히 지웁니다'),
   ];
 }
@@ -3536,7 +3540,7 @@ function projRow(r: Row, sess: Sess[], past: Sess[], activeKey: string, selected
   const pastHasFiltered = !!stateFilter && cold.some((s) => s.stateKey === stateFilter);
   const pastOpen = cold.length > 0 && (pastSet.has(pk) || (pastHasFiltered && !sess.length));
   const tipBits = p
-    ? [`#${p.id} · ${p.status_category === 'done' ? '완료' : p.status_category === 'unstarted' ? '시작 전' : '진행 중'}`, r.lastWork ? '마지막 작업 ' + when(r.lastWork) : '세션 없음', r.mine ? '내 프로젝트' : (p.created_by ? `${(people[p.created_by] && people[p.created_by].display_name) || p.created_by} 만듦` : '')]
+    ? [`#${p.id} · ${p.status_category === 'done' ? '완료' : p.status_category === 'unstarted' ? '할 일' : '진행 중'}`, r.lastWork ? '마지막 작업 ' + when(r.lastWork) : '세션 없음', r.mine ? '내 프로젝트' : (p.created_by ? `${(people[p.created_by] && people[p.created_by].display_name) || p.created_by} 만듦` : '')]
     : ['프로젝트에 붙지 않은 세션 — 이 세션들의 작업대를 엽니다'];
   // 이름은 언제나 같은 잉크색이다 — 완료·조용함은 태그·시각이 말한다(연회색 본문이 목록 절반이면 전체가 바래 보인다).
   const row = el('a', { class: 'v2-pj-row' + (isOn ? ' on' : ''), href, 'data-nav': pk, title: (p ? p.name + '\n' : '') + tipBits.filter(Boolean).join(' · ') + '\n프로젝트 화면을 엽니다' + (p ? '\n이름을 더블클릭하면 그 자리에서 고칠 수 있어요' : '') },
@@ -3772,10 +3776,11 @@ function beginRenameProject(pk: string, p: Proj): void {
 //  종전 이 자리는 «보관(지난 세션으로)» = DELETE …?reclaim=1 로 박스를 실제로 내렸다. 실행 축은 이제 정책만 다룬다
 //  (회수 idle 정책 · /exit) — 사람이 누르는 × 는 보임 축이고, 세션은 그대로 돈다. 치운 세션은 [지난 세션] 화면에서
 //  되돌리거나, 다시 열면 목록에 돌아온다. 실체는 셸(main.ts closeSideRow → dismissSessionRow)이 한다.
-const DISMISS_TIP = '목록에서 치우기 — 세션은 그대로 돌고, [지난 세션] 화면에서 다시 열거나 되돌릴 수 있어요';
+//  #6549 — 화면 이름은 «목록에서 숨기기»(원준 2026-12-18). 세션을 멈추는 «보관» 과 겹치지 않게 한다(코드 이름 치움은 둔다).
+const DISMISS_TIP = '목록에서 숨기기. 세션은 계속 돌고, 지난 세션에서 다시 꺼낼 수 있습니다.';
 function dismissBtn(s: Sess): HTMLElement {
   const btn = el('button', {
-    class: 'v2-ss-x', type: 'button', 'aria-label': s.label + ' 목록에서 치우기', title: DISMISS_TIP,
+    class: 'v2-ss-x', type: 'button', 'aria-label': s.label + ' 목록에서 숨기기', title: DISMISS_TIP,
   }, sv('svg', { viewBox: '0 0 24 24', class: 'v2-ss-x-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12M18 6L6 18' })));
   btn.addEventListener('click', (e: MouseEvent) => {
     e.preventDefault(); e.stopPropagation();
@@ -3789,7 +3794,7 @@ function dismissBtn(s: Sess): HTMLElement {
 function trashBtn(s: Sess): HTMLElement {
   const btn = el('button', {
     class: 'v2-ss-x v2-ss-trash', type: 'button', 'aria-label': s.label + ' 휴지통으로',
-    title: '휴지통으로 보내기 — 목록에서 빠지고, 휴지통에서 되돌리거나 완전히 지울 수 있어요',
+    title: '휴지통으로. 목록에서 빠지고, 휴지통에서 복원하거나 완전히 지울 수 있습니다.',
   }, sv('svg', { viewBox: '0 0 24 24', class: 'v2-ss-x-ic', 'aria-hidden': 'true' },
     sv('path', { d: ICONS.trash })));
   btn.addEventListener('click', (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); void doTrash(s); });
@@ -3798,15 +3803,24 @@ function trashBtn(s: Sess): HTMLElement {
 
 /**
  * 완료(#3870, 원준 2026-10-05 «완료돼서 지난 세션으로 보내는 그런 느낌이 드는 버튼» · «태스크도 완료 처리») — 줄의 ✓ 와 우클릭 메뉴.
- *  · 목록에서 내린다 — 종전 × 와 같은 길(hooks.onCloseInstance → 치움). 세션 · 박스는 건드리지 않는다(#3857).
- *  · 그 세션의 태스크를 끝낸다(세션 = 태스크 #4084). 태스크가 없는 세션(프로젝트 밖 · 이름 전)은 내리기만 한다.
- *  내리기는 누르는 즉시 보이고(낙관 반영), 태스크는 뒤에서 간다 — 못 끝냈으면 그 사실만 말한다(줄을 되세우지 않는다: 내린 것은 됐다).
+ *  #6549(원준 2026-12-18) — ✓ 완료 = **태스크 완료 + 세션 보관**. 이름은 그대로 둔다. 묻는 창은 없다.
+ *   종전엔 목록에서 내리고 태스크만 끝내 세션은 계속 돌았다. 보관은 셸의 [세션 보관]과 같은 일이다 — 멈추고(why=stop), 목록에서 빠진다.
+ *  · 목록에서 내린다 — × 와 같은 길(hooks.onCloseInstance → 치움). 누르는 즉시 보인다(낙관 반영).
+ *  · 도는 세션이면 멈춘다 — 보관 요청(DELETE …?reclaim=1). 좌표·대화는 남아 지난 세션에서 다시 연다. 멈춘 세션엔 보낼 것이 없다.
+ *  · 그 세션의 태스크를 끝낸다(세션 = 태스크 #4084). 태스크가 없는 세션(프로젝트 밖 · 이름 전)은 보관만 한다.
+ *  멈추기 · 태스크는 뒤에서 함께 간다 — 못 한 것만 말한다(줄을 되세우지 않는다: 내린 것은 됐다).
  */
 function doDone(s: Sess): void {
   hooks.onCloseInstance?.('sess:' + s.id);
-  void completeSessionTask(s.id).then(
-    (had) => { toast(had ? '완료했어요 — 태스크를 끝내고 목록에서 내렸어요' : '목록에서 내렸어요 — 「지난 세션」 에서 다시 열 수 있어요'); },
-    (e: any) => { toast('목록에서는 내렸지만 태스크를 완료 처리하지 못했어요 — ' + ((e && e.message) || '다시 시도해 주세요'), true); });
+  const stop: Promise<boolean> = archiveNeedsStop(s)
+    ? api(archiveSessionUrl({ id: s.id, node: s.node || null }), { method: 'DELETE' }).then(() => { hooks.onArchived?.(s.id); return true; })
+    : Promise.resolve(false);
+  void Promise.allSettled([stop, completeSessionTask(s.id)]).then(([st, tk]) => {
+    const why = (r: PromiseSettledResult<unknown>): string => (r.status === 'rejected' && r.reason && (r.reason as Error).message) || '알 수 없는 오류입니다.';
+    if (st.status === 'rejected') { toast('세션을 멈추지 못했습니다. ' + why(st), true); return; }
+    if (tk.status === 'rejected') { toast('세션은 보관했지만 태스크를 완료하지 못했습니다. ' + why(tk), true); return; }
+    toast(tk.value ? '태스크를 완료하고 세션을 보관했습니다.' : '세션을 보관했습니다. 지난 세션에서 다시 열 수 있습니다.');
+  });
 }
 
 async function doTrash(s: Sess): Promise<void> {
@@ -3849,8 +3863,9 @@ export function sessionCtxRows(s: Sess, o: { nameEl?: HTMLElement | null; projec
   //  #3857 — 사람이 고르는 동사는 보임 축뿐이다: 치움(어느 세션이든) · 휴지통(지난 세션). «지난 세션으로 보내기»(회수)는 걷었다.
   //  #3870(원준 2026-10-05) — 그 치움이 «완료» 가 됐다(목록에서 내리고 태스크를 끝낸다 — doDone). 휴지통은 도는 세션에도 연다:
   //   잘못 만든 세션을 완료를 거치지 않고 버릴 길이 있어야 한다(멈춘다는 것은 doTrash 가 묻는다).
-  if (mine && !isTrashedSess(s)) rows.push({ sep: true, label: '' }, { label: '완료 — 목록에서 내리기', icon: 'check', hint: '태스크도 완료', run: () => doDone(s) });
-  if (mine && !isTrashedSess(s)) rows.push({ label: live ? '멈추고 휴지통으로 보내기' : '휴지통으로 보내기', icon: 'trash', danger: true, run: () => void doTrash(s) });
+  //  #6549 — ✓ 완료 = 태스크 완료 + 세션 보관(doDone). 이름 «완료» 는 그대로 둔다.
+  if (mine && !isTrashedSess(s)) rows.push({ sep: true, label: '' }, { label: '완료', icon: 'check', hint: '태스크 완료와 세션 보관', run: () => doDone(s) });
+  if (mine && !isTrashedSess(s)) rows.push({ label: live ? '멈추고 휴지통으로' : '휴지통으로', icon: 'trash', danger: true, run: () => void doTrash(s) });
   void name;
   return rows;
 }
@@ -3858,7 +3873,7 @@ export function sessionCtxRows(s: Sess, o: { nameEl?: HTMLElement | null; projec
 export function projectCtxRows(p: Proj): CtxRow[] {
   const pk = 'p:' + p.id;
   const all = last ? last.data.sessions.filter((x) => Number(x.projectId) === p.id && !isTrashedSess(x)) : [];
-  const liveMine = all.filter((x) => isLive(x) && isMine(x)).length;
+  const liveMine = myLiveSessionsIn(all, p.id, isMine).length;   // #6549 — 정보 창 · setArchived 와 같은 자
   const archived = isArchivedProj(p);
   return [
     { label: '새 세션', icon: 'sessNew', run: () => hooks.onNewSession?.(p.id) },
@@ -3912,10 +3927,10 @@ async function setArchived(p: Proj, archived: boolean, myLiveN: number): Promise
   if (archived && !await confirmProjectArchive({ name: p.name, liveN: myLiveN })) return;
   try {
     if (archived && last) {
-      const mine = last.data.sessions.filter((s) => Number(s.projectId) === p.id && isLive(s) && isMine(s));
+      //  #6549 — 확인창의 수와 멈추는 대상을 프로젝트 정보 창(proj-settings.ts)과 같은 함수로 센다.
+      const mine = myLiveSessionsIn(last.data.sessions, p.id, isMine);
       for (const s of mine) {
-        const q = '?reclaim=1' + (s.node ? '&node=' + encodeURIComponent(s.node) : '');
-        try { await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id) + q, { method: 'DELETE' }); }
+        try { await api(archiveSessionUrl({ id: s.id, node: s.node || null }), { method: 'DELETE' }); }
         catch (e: any) { toast(`「${sessText(s, p.name).main}」을(를) 멈추지 못했어요 — ${(e && e.message) || e}`, true); }
       }
     }

@@ -202,7 +202,7 @@ function pjvKanbanBoard(projects, selList, ctx) {
       if (!dr || dr.from === d.key) return;
       try {
         const bodyJson = custom
-          ? { status: pjvNativeStatusOf(d.category), status_raw: d.key }
+          ? { status: pjvNativeStatusOf(d), status_raw: d.key }
           : { status: d.key };
         await api('/api/ui/v6/projects/' + dr.id + '/status', { method: 'POST', body: JSON.stringify(bodyJson) });
         pjvReloadKeepScroll(reload);
@@ -1551,7 +1551,7 @@ function pjvListColHead(fields, anchorId, reload, listId?) {
 // 프로젝트를 커스텀 상태로 변경 — 네이티브 status 투영 + status_raw(커스텀 키) 저장.
 async function pjvSetProjStatusCustom(id, def, reload) {
   try {
-    await api('/api/ui/v6/projects/' + id + '/status', { method: 'POST', body: JSON.stringify({ status: pjvNativeStatusOf(def.category), status_raw: def.key }) });
+    await api('/api/ui/v6/projects/' + id + '/status', { method: 'POST', body: JSON.stringify({ status: pjvNativeStatusOf(def), status_raw: def.key }) });
     toast('‘' + def.label + '’(으)로 옮겼습니다');
     pjvReloadKeepScroll(reload);
   } catch (e) { toast('실패 — ' + e.message, true); }

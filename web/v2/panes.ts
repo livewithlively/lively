@@ -2268,7 +2268,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (titleEdit.skip()) return;
     titleEdit.paid();
     const p = pj();
-    const st = p.status_category === 'done' ? { t: '끝남', c: 'done' } : p.status_category === 'unstarted' ? { t: '시작 전', c: 'todo' } : { t: '진행 중', c: 'run' };
+    const st = p.status_category === 'done' ? { t: '완료', c: 'done' } : p.status_category === 'unstarted' ? { t: '할 일', c: 'todo' } : { t: '진행 중', c: 'run' };
     //  ⚠ #5319 — [세션 복제] · [세션 옮기기] 는 문패에서 내려가 **세션 머리줄**(session-chat.ts forkBtn · moveBtn)에 선다
     //   (원준 2026-11-04 v2 확정안: 문패는 프로젝트를 말하고, 세션에 하는 일은 세션 머리줄이 쥔다). 술어 · 실행은 그대로(셸 main.ts mountSession).
     const sid = curSession();
@@ -2417,7 +2417,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
 
   function openSettings(): void {
     if (loose) return;
-    openProjSettings({ id, detail, onChanged: () => { void refreshDetail(); opts.onProjectChanged?.(); } });
+    //  #6549 — 셸의 세션 목록을 넘긴다: 보관 확인창이 도는 내 세션 수를 말하고 그 세션을 멈춘다(사이드바와 같은 자).
+    openProjSettings({ id, detail, sessions: () => opts.data().sessions, onChanged: () => { void refreshDetail(); opts.onProjectChanged?.(); } });
   }
 
   async function refreshDetail(): Promise<void> {

@@ -96,8 +96,8 @@ const tsessScopeOf = (s) => (Number(s.projectId) || 0) ? 'proj' : 'nonproj';
 //   그래도 섹션 이름을 '초대된 세션'이라 하지 않는 이유는 소유 축이 곧 권한선이기 때문이다 — 섹션은
 //   '내가 만든 것이냐'만 가른다(종료·복원 권한선과 일치). 개인/프로젝트 구분은 카드 배지가 한다(tsessCard).
 const TSESS_SECTIONS: Array<{ key: string; label: string; hint: string; match: (s) => boolean }> = [
-  { key: 'mine',   label: '내가 만든 세션', hint: '내가 만든 세션 — 종료·이어서 열기 같은 관리는 여기서만 됩니다(서버도 소유자만 허용)', match: (s) => !!s.owned },
-  { key: 'others', label: '남이 만든 세션', hint: '남이 만들어 나를 초대한 세션. 열어서 볼 수는 있지만 종료는 못 합니다', match: (s) => !s.owned },
+  { key: 'mine',   label: '내가 만든 세션', hint: '내가 만든 세션입니다. 보관과 이어서 열기 같은 관리는 내 세션에서만 됩니다.', match: (s) => !!s.owned },
+  { key: 'others', label: '남이 만든 세션', hint: '남이 만들어 나를 초대한 세션입니다. 열어서 볼 수는 있지만 보관은 못 합니다.', match: (s) => !s.owned },
 ];
 // 접어 둔 섹션(브라우저 영속). 값 = 접힌 섹션 key 배열.
 const TSESS_SECT_KEY = 'lively_term_sections_v1';
@@ -122,7 +122,7 @@ const TSESS_PERIOD_OPTS: Array<{ key: string; label: string; hint: string; match
   { key: 'all',   label: '전체 기간',  hint: '기간 제한 없음', match: () => true },
   { key: 'today', label: '오늘',       hint: '오늘(자정 이후)', match: (s, t) => t > 0 && t * 1000 >= startOfDayMs() },
   { key: 'week',  label: '최근 7일',   hint: '이번 주', match: (s, t) => t > 0 && (Date.now() / 1000 - t) < 7 * DAY },
-  { key: 'stale', label: '방치 7일+',  hint: '일주일 넘게 아무 작업이 없는 세션 — 정리(종료) 후보', match: (s, t) => t > 0 && (Date.now() / 1000 - t) >= 7 * DAY && !sessDead(s) },
+  { key: 'stale', label: '방치 7일+',  hint: '일주일 넘게 아무 작업이 없는 세션입니다. 보관할 후보입니다.', match: (s, t) => t > 0 && (Date.now() / 1000 - t) >= 7 * DAY && !sessDead(s) },
 ];
 // 하루 경계는 **달력상 오늘**(자정) 기준 — '오늘'인데 24시간 창이면 어젯밤 작업이 섞여 체감과 어긋난다.
 function startOfDayMs(d?: Date): number { const x = d ? new Date(d) : new Date(); x.setHours(0, 0, 0, 0); return x.getTime(); }

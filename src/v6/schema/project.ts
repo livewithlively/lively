@@ -198,4 +198,29 @@ export async function initV6ProjectCore(pool: Pool): Promise<void> {
     ALTER TABLE project ADD COLUMN IF NOT EXISTS fields JSONB;
     ALTER TABLE project ADD COLUMN IF NOT EXISTS raw JSONB;
   `);
+
+  // ── 5k) 옛 상태 값 active 이주(#6549, 원준 2026-12-18) — 저장 값을 todo|in_progress|done 셋으로 맞춘다. ──
+  //  active 는 «진행 중» 의 옛 이름이다(categoryOf 도 started). 새로 쓰는 길은 없다 — project-store 가 normalizeStatus 로 바꿔 쓴다.
+  //  · 라이블리 행(external_id 없음): active → in_progress. status_category(started)는 그대로다.
+  //  · 외부 미러 행(external_id 있음): status 는 투영일 뿐이고 정본은 status_raw · status_category 다(커넥터가 소스 상태에서 정한다).
+  //    옛 미러는 태스크를 카테고리와 상관없이 active 로 적재했다(위 5b 주석) — in_progress 로 일괄 바꾸면 저쪽이 «to do» 인 행이
+  //    진행 중이 된다. 그래서 커넥터와 같은 투영(mirror/clickup-fields.ts nativeStatusOf)으로 옮긴다. status_raw · status_category 는 그대로.
+  //  ⚠ 바깥으로 밀지 않는다: SQL 로 직접 바꾸므로 external_outbox 에 안 들어가고(ClickUp 푸시 없음) 감사 행도 남지 않는다
+  //   (완전 삭제가 감사 행으로 «세션이 끝난 뒤 고쳐짐» 을 가린다 — session-footprint-store). updated_at 도 그대로 둔다(최근 수정 순서).
+  //   미러 머지(mirror/mirror-project.ts)는 status 가 아니라 status_category 를 비교하고, 같으면 지금 status 를 그대로 두므로
+  //   다음 싱크가 active 를 되살리지 않는다.
+  //  멱등(WHERE status='active') — 다 옮긴 뒤의 부팅은 project_status_idx 로 0행을 보고 끝난다. 롤링 배포 중 옛 판이 쓴 active 는
+  //   다음 부팅이 옮기고, 그 사이에는 읽는 쪽이 active 를 in_progress 로 읽는다(v6/project-status.ts).
+  //  열 기본값도 in_progress 로 바꾼다(status 를 빼고 INSERT 하는 길이 생겨도 active 가 다시 생기지 않게). CHECK 는 active 를 계속
+  //   허용한다 — 배포가 도는 동안 옛 판이 active 를 써도 깨지지 않게.
+  await pool.query(`
+    ALTER TABLE project ALTER COLUMN status SET DEFAULT 'in_progress';
+    UPDATE project SET status = 'in_progress'
+      WHERE status = 'active' AND external_id IS NULL;
+    UPDATE project SET status = CASE
+        WHEN status_category IN ('done','canceled') THEN 'done'
+        WHEN status_category IN ('unstarted','backlog') THEN 'todo'
+        ELSE 'in_progress' END
+      WHERE status = 'active' AND external_id IS NOT NULL;
+  `);
 }

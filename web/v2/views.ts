@@ -138,7 +138,7 @@ function homePhoneRecents(data: V2Data, busy: number, waiting: number, now: numb
   return el('section', { class: 'v2-phone-home-recents', 'aria-label': '최근 세션' },
     el('div', { class: 'v2-phone-home-section-head' },
       el('h2', {}, el('a', { href: '#/app/terminal', 'aria-label': '최근 세션 전체 보기', text: '최근 세션' })),
-      el('div', { class: 'v2-phone-home-statuses' }, stat('작업 중', busy, 'busy'), stat('답 기다림', waiting, 'waiting'))),
+      el('div', { class: 'v2-phone-home-statuses' }, stat('작업 중', busy, 'busy'), stat('확인 필요', waiting, 'waiting'))),
     el('div', { class: 'v2-phone-home-session-list' }, ...recents.map((session) => {
       const project = projects.get(session.projectId ?? 0);
       return el('a', { class: 'v2-phone-home-session', href: '#/s/' + encodeURIComponent(session.id) },
@@ -400,7 +400,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
         el('span', { text: `${d.getMonth() + 1}월 ${d.getDate()}일 ${KO_DAY[d.getDay()]}요일` }),
         // 세션이 하나도 안 돌면 그 말 자체를 안 한다 — '도는 세션 없음'은 정보가 아니라 빈자리 채우기다.
         busy ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'st busy' }, dot('busy'), `작업 중 ${busy}`)] : null,
-        waiting ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'st wait' }, dot('waiting'), `답 기다림 ${waiting}`)] : null,
+        waiting ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'st wait' }, dot('waiting'), `확인 필요 ${waiting}`)] : null,
         //  #4180 — 「확인할 것」의 종(회의 2026-09-21: 레일에서 홈으로, 숫자만 보이다가 누르면 목록). 머리줄 오른쪽 끝 한 자리.
         el('span', { class: 'sp' }), notifyBell()),
       el('h1', { class: 'v2-h1', text: `${tod}${name ? ', ' + name + '님' : ''}.` }),

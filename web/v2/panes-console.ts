@@ -303,7 +303,8 @@ export function consolePart(ctx: PartCtx): Part {
     }
     if (priorOpen) { replaceKids(body, priorScreen()); return; }
     const name = (s && s.label && !/^box-/.test(String(s.label))) ? String(s.label) : '이름 없는 세션';
-    const state = !s ? '' : !s.alive ? '끝남' : s.stateKey === 'busy' ? '작업 중' : s.stateKey === 'waiting' ? '확인 필요' : s.stateKey === 'done' ? '작업 완료' : '쉬는 중';
+    //  #6549 — 세션 상태 표시어(web/session-status.ts SESS_STATES)와 같은 글자: 작업 완료 → 새 결과 · 쉬는 중 → 대기 중.
+    const state = !s ? '' : !s.alive ? '끝남' : s.stateKey === 'busy' ? '작업 중' : s.stateKey === 'waiting' ? '확인 필요' : s.stateKey === 'done' ? '새 결과' : '대기 중';
     const kids: Array<HTMLElement | null> = [];
     if (phase === 'start') {
       kids.push(headEl(name, [ctx.id ? `프로젝트 #${ctx.id}` : '프로젝트에 붙지 않음', asks.length ? '첫 답을 기다리는 중' : '첫 지시 전'].join(' · ')));

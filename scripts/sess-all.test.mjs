@@ -141,8 +141,8 @@ ok(/selectAllSess\(items, q\)/.test(all) && /ownerCounts\(items, q\)/.test(all),
 ok(/PAST_PERIODS\.map/.test(all) && /'data-pick': 'period'/.test(all) && /'data-pick': 'owner'/.test(all),
   "S14 ★날짜·사람 고르개가 있다 — 기간은 「지난 세션」과 같은 표(PAST_PERIODS)");
 ok(/owner: isMineSess\(s\) \? 'me'/.test(all), "S15 «나» 의 판정은 views.ts isMineSess 한 벌이다");
-ok(/hooks\.verdict\(it\.s\) === 'dismissed' \? el\('span', \{ class: 'v2-bin-tag', text: '치움'/.test(all) && /v && verdictStands\(v\)/.test(all),
-  "S16 치운 세션은 「치움」 꼬리표로 그대로 서고, 치우기는 홈에 서 있는 줄에만 — 홈 판정(verdictStands)으로 가른다");
+ok(/hooks\.verdict\(it\.s\) === 'dismissed' \? el\('span', \{ class: 'v2-bin-tag', text: '숨김'/.test(all) && /v && verdictStands\(v\)/.test(all),
+  "S16 치운 세션은 「숨김」 꼬리표(#6549 이름)로 그대로 서고, 치우기는 홈에 서 있는 줄에만 — 홈 판정(verdictStands)으로 가른다");
 ok(/hooks\.onOpen\(s\)/.test(all) && !/window\.open|openSessionWindow|terminalUrl/.test(all),
   "S17 줄을 누르면 셸의 문(hooks.onOpen)으로만 연다 — 새 터미널 창을 따로 열지 않는다");
 //  #5579 — 「AI가 연 세션」 칩: 줄마다 연 주체를 싣고, 칩이 그 축을 바꾸고, 수는 같은 잣대로 센다. 그 줄은 «왜 열렸나» 를 단다.

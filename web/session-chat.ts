@@ -1967,7 +1967,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       opts.onArchive && target.owned && target.live && !target.raw?.restorable
         ? row('세션 보관', '멈추고 지난 세션으로 옮깁니다. 앱 찾기의 지난 세션에서 다시 열 수 있습니다.', '보관', () => opts.onArchive!()) : null,
       //  도는 세션도 지운다 — 사이드바 우클릭과 같은 길(멈춘다는 것을 늘 묻고 stopLive 로 보낸다 · trashThis).
-      target.owned ? row('세션 삭제', '휴지통으로 옮깁니다. 휴지통에서 되돌릴 수 있습니다.', '삭제', () => void trashThis(), true) : null,
+      //  #6549 — 휴지통에 넣는 동작의 이름은 «휴지통으로» 하나다(종전 줄 이름 «세션 삭제» · 단추 «삭제»). 완전 삭제와 헷갈리지 않게 한다.
+      target.owned ? row('휴지통으로', '휴지통에서 복원할 수 있습니다. 실행 중인 세션은 멈추고 옮깁니다.', '휴지통으로', () => void trashThis(), true) : null,
     ];
     if (tidy.some(Boolean)) secs.push({ key: 'tidy', label: '정리', icon: [ICONS.trash], kids: tidy, danger: true });
 

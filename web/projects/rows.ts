@@ -188,7 +188,7 @@ function pjvRenderStatusGroups(main, shownProjects, selList, opts) {
     }
     if (gb.dir === -1) ordered.reverse();
     for (const { d, arr } of ordered) {
-      main.append(pjvProjGroup(d.label, pjvNativeStatusOf(d.category), sortArr(arr), reload, null, canDelete, takeCols(), fields, anchorId, meId, taskCtx, undefined, mineOnly, listIdForAdd, d));
+      main.append(pjvProjGroup(d.label, pjvNativeStatusOf(d, defs), sortArr(arr), reload, null, canDelete, takeCols(), fields, anchorId, meId, taskCtx, undefined, mineOnly, listIdForAdd, d));
     }
     return;
   }
@@ -656,7 +656,7 @@ function pjvProjGroup(label, statusKey, list, reload, select, canDelete, withCol
   fields = fields || [];
   sepTasks = sepTasks || [];
   // statusKey=null(#541 그룹바이 — 담당자/우선순위 등 비상태 그룹): 상태 점 없이 라벨만, 추가행 없음(noAdd 전제).
-  const meta = statusDef ? { key: pjvNativeStatusOf(statusDef.category), label: statusDef.label, ...pjvCatMeta(statusDef.category) }
+  const meta = statusDef ? { key: pjvNativeStatusOf(statusDef), label: statusDef.label, ...pjvCatMeta(statusDef.category) }
     : statusKey ? pjvProjStatusMeta(statusKey)
     : { key: 'in_progress', label, cls: '' };
   const cat = statusDef ? statusDef.category : (statusKey === 'done' ? 'done' : (statusKey === 'todo' ? 'todo' : 'active')); // 완료 여부 판정용
@@ -823,7 +823,7 @@ function pjvProjAddRow(statusKey, reload, body, countEl, fields, select, canDele
     input.value = '';
     draft.memberIds = []; draft.due_date = draft.priority = null;
     if (keepOpen) { paintDateCells(); cTeam.replaceChildren(pjvProjTeamControl([], (ids) => { draft.memberIds = ids; })); input.focus(); } else collapse();
-    const nativeStatus = statusDef ? pjvNativeStatusOf(statusDef.category) : (statusKey === 'todo' ? 'todo' : statusKey === 'done' ? 'done' : 'in_progress');
+    const nativeStatus = statusDef ? pjvNativeStatusOf(statusDef) : (statusKey === 'todo' ? 'todo' : statusKey === 'done' ? 'done' : 'in_progress');
     // 낙관적 행 — 아직 id 가 없어 클릭·인라인 편집은 막아 둔다(pending). 자리·글자는 실제 행과 같아 흐름이 끊기지 않는다.
     const dotEl = statusDef ? pjvCustomStatusDot(statusDef) : pjvStatusIconStd(pjvProjStatusMeta(statusKey).key);
     const pending = el('div', { class: 'pjv-trow pjv-proj-row pjv-proj-row-pending' },

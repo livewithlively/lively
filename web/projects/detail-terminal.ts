@@ -143,7 +143,10 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
     const acts: any[] = [];
     if (s.owned) acts.push(
       el('button', { class: 'btn btn-ghost btn-sm', text: '이름변경', onclick: () => openSessionRename(s, load) }),
-      el('button', { class: 'btn btn-ghost btn-sm', title: '이 세션을 끝냅니다 — 작업 폴더·파일은 그대로, 대화록은 세션 기록에 남습니다', text: '종료', onclick: () => removeSession(s, load) }));
+      //  #6549 — 한 단추가 두 일을 했는데 이름은 둘 다 [종료]였다: 도는 세션은 보관(터미널만 내림), 멈춘 세션은 휴지통으로(removeSession).
+      el('button', s.restorable
+        ? { class: 'btn btn-ghost btn-sm', title: '휴지통으로 보냅니다. 휴지통에서 복원할 수 있습니다.', text: '휴지통으로', onclick: () => removeSession(s, load) }
+        : { class: 'btn btn-ghost btn-sm', title: '세션을 보관합니다. 작업 폴더와 파일은 그대로 남습니다.', text: '보관', onclick: () => removeSession(s, load) }));
     acts.push(el('button', { class: 'btn btn-ghost btn-sm', text: 'ℹ 정보', onclick: () => openSessionInfo(s) }));  // 세션 메타 팝업(#480 요청2)
     // 노드 세션(#905 C4)은 &node= 로 입장해야 게이트웨이가 그 노드로 attach 를 릴레이한다.
     const openQ = sessionTermUrl(s.id, { label: s.label, node: s.node && s.node.id });
@@ -252,7 +255,7 @@ async function removeSession(s, reload) {
   const nm = s.label || s.id;
   const ok = s.restorable
     ? await confirmSessionTrash({ title: '「' + nm + '」' + eulReul(nm) + ' 휴지통으로 보낼까요?' })
-    : await confirmSessionEnd({ title: '‘' + nm + '’ 세션을 종료할까요?', sessions: [s] });
+    : await confirmSessionEnd({ title: '「' + nm + '」 세션을 보관할까요?', sessions: [s] });
   if (!ok) return;
   try {
     const how = await retireSession(s);

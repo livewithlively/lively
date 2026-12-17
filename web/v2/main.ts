@@ -81,6 +81,7 @@ import { openRouteFirstPrompt } from '../lib/open-route.js';
 import { WS_SWITCH_KEY, workspaceInfo } from './switcher.js';   // #2171 — 워크스페이스 전환 부팅에는 자동 진입하지 않는다 · #4054 배너 윗줄 이름
 import { maybePromptPcLink } from './pc-link-prompt.js';   // #6501 앱으로 들어왔는데 이 PC 가 여기에 연결돼 있지 않으면 한 번 묻는다
 import { confirmSessionArchive, watchSessionTrash, SESSION_LEFT_EVENT } from '../session-actions.js';
+import { archiveSessionUrl } from '../lib/sess-archive.js';   // #6549 — 보관 요청 주소 한 자리
 import { mountMobileChrome, type MobileChrome, MOBILE_MQ } from './mobile.js';
 import { drawRail, mountRail, railIsHidden, railShownSection, reloadRailPrefs, resetRailSection, setRailSection, toggleRail, type RailSection } from './rail.js';
 import { activeKeyOfRoute, sideOwnerOfRoute } from '../lib/side-owner.js';   // #4632 사이드바는 지금 화면의 앱 것 — 구역 · 앱 제 것 · 없음(그 자리까지 앱이 쓴다)
@@ -2731,7 +2732,7 @@ function sideRowFace(route: string, draft?: string): Omit<SideInstance, 'id' | '
   else if (page === 'connect') { icon = 'import'; meta = '가져오기'; }   // #6559 가져오기 그림 = import(앱 표 · 사이드바와 같은 그림)
   else if (page === 'passwords') { icon = 'lock'; meta = '사이트 로그인 · AI 가 값을 보지 않고 넣기'; }
   //  치워 둔 곳(#1851)은 클래식 지식 앱으로 접히므로(CLASSIC_PAGES) 여기서 먼저 가른다 — 아니면 '지식 트리…'가 붙는다.
-  else if (page === 'archive') { icon = 'archive'; meta = '멈춘 세션 · 치운 세션'; }
+  else if (page === 'archive') { icon = 'archive'; meta = '보관한 세션 · 숨긴 세션'; }   // #6549 — 동작 이름(보관 · 목록에서 숨기기)과 맞춘다
   else if (page === 'trash') { icon = 'trash'; meta = '버린 세션과 프로젝트'; }
   else if (page === 'liv') { icon = 'liv'; meta = '워크스페이스 담당자'; }
   //  설치한 앱(#/i/<id>) — 런치패드와 같은 그림(glass-icon instanceSideIcon: 웹 브라우저 = 지구본, 화면이 있으면 liv, 없으면 term).
@@ -2769,7 +2770,7 @@ const dismissBasis = new Map<string, string>();         // 행 키 → 치움 �
 const PRIORITY_ST: Record<string, { label: string; rank: number }> = {
   waiting: { label: '확인 필요', rank: 0 },   // 내 승인·선택을 기다린다
   error:   { label: '오류',      rank: 0 },   // #4783 — 비정상적으로 끝났다(꺼진 세션만) — 들여다봐야 한다
-  done:    { label: '작업 완료', rank: 1 },   // 끝났는데 아직 안 봤다 — 들어가 보면 사라진다
+  done:    { label: '새 결과',   rank: 1 },   // 끝났는데 아직 안 봤다 — 들어가 보면 사라진다(#6549 표시어 SESS_STATES 와 같게)
   busy:    { label: '작업 중',   rank: 2 },   // 지금 돌고 있다
 };
 //  묶음 이름(지금 볼 것 · 고정)과 층은 hold-rules.ts 한 자리에 있다(#3856) — 카드 자리 규칙(side.ts)이 같은 값을 읽는다.
@@ -3248,7 +3249,7 @@ async function dismissSessionRow(key: string): Promise<void> {
     const have = new Set(appInstances.map((x) => x.id));
     appInstances = [...appInstances, ...held.filter((x) => !have.has(x.id))];
     overlayDismissHolds();   // 같은 세션을 붙든 다른 치움이 남아 있으면 그건 그대로 둔다
-    toast('목록에서 치우지 못했어요 — ' + ((e && e.message) || '다시 시도해 주세요'), true);
+    toast('목록에서 숨기지 못했습니다. ' + ((e && e.message) || '알 수 없는 오류입니다.'), true);   // #6549 — × 의 이름은 «목록에서 숨기기»
     drawSide();
   }
   refreshSideNow();
@@ -3728,20 +3729,24 @@ function drawAsideSession(tab: ShellTab, s: Sess | null): TimelineHandle | null 
 //  ⚠ 바꾼 뒤 **좌측 사이드바·우패널·탭 제목이 곧바로 그 이름**이어야 한다 — 20초 폴링을 기다리게 하면 "안 바뀌었다"로 읽힌다.
 //   그래서 손에 든 목록을 먼저 고쳐 다시 그리고(낙관), 서버 목록은 뒤따라 당겨 사실로 덮는다.
 /** 세션 보관(#1719) — 터미널만 내리고 좌표·대화는 DB 에 남긴다(DELETE ?reclaim=1 = restorable).
- *  세션 탭 줄을 없애면서 입구가 [⋯ ▸ 이 세션 보관] 하나로 모였다. 확인창 정의는 session-actions.ts(#1582 규약). */
+ *  세션 탭 줄을 없애면서 입구가 [⋯ ▸ 정리 ▸ 세션 보관] 하나로 모였다. 확인창 정의는 session-actions.ts(#1582 규약).
+ *  #6549(원준 2026-12-18) — **보관하면 홈 목록에서도 빠진다.** 종전엔 멈춘 줄이 흐리게 남아 «지난 세션 n» 뒤로 접혔다.
+ *   빼는 길은 × 와 같은 치움 정본(dismissSessionRow — 그 세션의 창도 닫는다. 창이 열려 있으면 줄이 다시 선다)이다.
+ *   다시 열거나(인스턴스가 active 로 돌아온다) 지난 세션의 [보관 해제]를 누르면 목록으로 돌아온다(sess-visibility 판정 순서).
+ *   멈추기가 실패하면 목록에서 빼지 않는다 — 도는 세션이 안 보이게 되면 «멈췄다» 고 오해한다. */
 async function archiveSession(sessionId: string): Promise<void> {
   const s = findSess(sessionId);
   const name = s ? (sessText(s, projName(data, s.projectId)).main || sessionId) : sessionId;
   const working = !!s && (s.stateKey === 'busy' || s.stateKey === 'waiting');
   if (!await confirmSessionArchive({ title: `「${name}」 세션을 보관할까요?`, working })) return;
   try {
-    await api('/api/ui/terminal/sessions/' + encodeURIComponent(sessionId) + '?reclaim=1' + (s && s.node ? '&node=' + encodeURIComponent(s.node) : ''), { method: 'DELETE' });
-    toast('세션을 보관했어요 — [보관한 세션]에서 되살릴 수 있어요.');
-    await loadData();
-    drawSide(); tabsApi?.paint();
+    await api(archiveSessionUrl({ id: sessionId, node: s ? s.node : null }), { method: 'DELETE' });
   } catch (e: any) {
-    toast('보관하지 못했어요 — ' + (e && e.message ? e.message : e), true);
+    toast('보관하지 못했습니다. ' + (e && e.message ? e.message : e), true);
+    return;
   }
+  toast('세션을 보관했습니다. 지난 세션에서 다시 열 수 있습니다.');
+  await dismissSessionRow('sess:' + sessionId);   // 낙관 반영 · 서버 정본 · 되읽기(refreshSideNow)까지 이 함수가 한다
 }
 
 // ── 방금 고친 이름 고정(#1719 원준) ────────────────────────────────────────────

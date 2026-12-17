@@ -82,6 +82,7 @@ function pjvProjStatusKeys(p) {
   if (p.status_raw) out.add(String(p.status_raw));
   if (p.status) out.add(String(p.status));
   if (p.status === 'in_progress') out.add('active'); // 기본 스킴의 '진행 중' 키는 active
+  if (p.status === 'active') out.add('in_progress'); // #6549 옛 저장 값 active 는 진행 중(네이티브 버킷 필터에도 걸리게)
   return out;
 }
 

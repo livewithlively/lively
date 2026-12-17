@@ -571,7 +571,8 @@ function archivePart(ctx: PartCtx): Part {
       root.replaceChildren(el('div', { class: 'pn-empty' },
         pnIcon('box', 'pn-i big'),
         el('b', { text: '보관한 세션이 아직 없어요.' }),
-        el('p', { class: 'pn-fine', text: '세션 머리줄 [⋯ ▸ 이 세션 보관]으로 담깁니다 — 대화는 그대로 남고, 언제든 되살릴 수 있어요.' })));
+        //  #6549 — 보관의 입구는 세션 «…» 창의 정리 탭 [보관]이다(종전 문구의 «이 세션 보관» 줄은 없다). 사이드바 ✓ 완료도 보관한다.
+        el('p', { class: 'pn-fine', text: '세션 머리줄 ⋯ 의 정리 탭에서 보관하거나 사이드바의 ✓ 로 완료하면 여기 담깁니다. 대화는 그대로 남습니다.' })));
       return;
     }
     const rows = ss.map((s) => {
@@ -588,7 +589,7 @@ function archivePart(ctx: PartCtx): Part {
           title: '저장해 둔 설정 그대로 다시 열고, 대화를 이어 붙입니다.', onclick: () => void restore(s),
         })] : [el('a', { class: 'btn-text', href: '#/s/' + encodeURIComponent(s.id), text: '대화 보기' })]),
         el('button', {
-          class: 'pn-arow-x', type: 'button', title: '휴지통으로 보내기 — 휴지통에서 되돌리거나 완전히 지울 수 있어요', 'aria-label': `「${t}」 휴지통으로`,
+          class: 'pn-arow-x', type: 'button', title: '휴지통으로. 휴지통에서 복원하거나 완전히 지울 수 있습니다.', 'aria-label': `「${t}」 휴지통으로`,
           onclick: () => void purge(s, t),
         }, pnIcon('x', 'pn-i xs')));
     });

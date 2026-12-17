@@ -6,6 +6,7 @@
 import { api, el, sv, toast } from '../core.js';
 import { SESS_STATES, sessStateKey, sessRank as sessRankShared, sessIsDead } from '../session-status.js';
 import { dashPopover, dashSubMenu } from './chrome.js';
+import { nativeStatusOfDef } from '../lib/proj-status.js';   // #499 커스텀 상태 → 네이티브 투영(프로젝트 탭과 같은 순수 규칙)
 
 // ── 프로젝트 상태 아이콘(프로젝트 탭과 동일) — projects.ts 를 건드리지 않고 소형 동형 함수로 인라인(#619 재사용 원칙). ──
 // 리스트 커스텀 상태 정의 정규화 + Active 버킷 진행도(frac) — pjvListStatusDefs/pjvAssignFracs 동형.
@@ -142,7 +143,7 @@ function dashProjStatusControl(p, listById, redraw) {
           const isCur = d.key === (cur && cur.key);
           const item = el('button', { class: 'pjv-menu-item' + (isCur ? ' sel' : ''), type: 'button' },
             dashStatusIconSvg(d.category, d.color, (d as any).frac), el('span', { text: d.label }));
-          item.onclick = () => { close(); if (!isCur) dashSetProjStatus(p, { status: (d.category === 'done' || d.category === 'closed') ? 'done' : 'in_progress', status_raw: d.key }, redraw); };
+          item.onclick = () => { close(); if (!isCur) dashSetProjStatus(p, { status: nativeStatusOfDef(d, defs), status_raw: d.key }, redraw); };
           menu.append(item);
         }
       }

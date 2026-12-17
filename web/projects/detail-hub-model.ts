@@ -66,7 +66,7 @@ export interface TaskLike { id: number | string; name?: string; status?: string;
 export interface TaskGroupDef { key: string; label: string; status: 'todo' | 'in_progress' | 'done'; tasks: TaskLike[]; add: boolean }
 
 const isDone = (t: TaskLike): boolean => t.status === 'done';
-const isProg = (t: TaskLike): boolean => t.status === 'in_progress';
+const isProg = (t: TaskLike): boolean => t.status === 'in_progress' || t.status === 'active';   // #6549 옛 값 active = 진행 중
 export const assigneesOf = (t: TaskLike): string[] => Array.isArray(t.assignees) && t.assignees.length ? t.assignees.map(String) : (t.assignee ? [String(t.assignee)] : []);
 export const isMine = (t: TaskLike, meId: string): boolean => !!meId && assigneesOf(t).includes(meId);
 export const openTasks = (tasks: TaskLike[]): TaskLike[] => tasks.filter((t) => !isDone(t));

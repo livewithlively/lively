@@ -7,7 +7,7 @@
 //   · 줄은 이름(왼쪽) + 값·단추(오른쪽) 한 줄. 설명 줄은 정리 · 나가기에만. 비유 · 덧말 · 꺾쇠 · 줄표 없음.
 //   · 머리 = «#태스크번호 세션이름» + 아래 줄 프로젝트 이름. 세션 id 앞 8글자는 없다.
 //   · 사용하는 AI 세 칸은 한 줄, 창 안에서는 이름표 없이 값만(머리줄로 돌아가면 «추론강도 · » 이름표가 돌아온다).
-//   · 내 세션이면 도는 중이어도 «세션 삭제» 가 서고, 누르면 «멈추고 휴지통으로» 확인창이 뜬다.
+//   · 내 세션이면 도는 중이어도 «휴지통으로»(#6549 이름 · 종전 «세션 삭제») 가 서고, 누르면 «멈추고 휴지통으로» 확인창이 뜬다.
 //
 //  엣지 표:
 //   M1  탭 이름과 순서                           → 세션 정보 · 화면 · 사람 · 정리(2026-12-18 «공유» → «사람»)
@@ -18,7 +18,7 @@
 //   M6  글자와 색 누름(tui)                       → 줄 순서 색상 테마 · 커서 모양 · 글꼴 · 글자 크기 · 마우스 휠 속도 · 트랙패드 민감도 · 숫자 칸 셋 다 − n +
 //   M7  − n + 경계                               → 휠 속도 12 에서 + 는 12 그대로 · 0.5 단위(트랙패드)
 //   M8  사람 누름                                → 하위 분류 접힘 · 세션에 초대하기 줄(링크 복사는 세션 정보에)
-//   M9  정리 · 도는 내 세션                      → «세션 삭제» 줄 · 누르면 확인창 «멈추고 휴지통으로» · 취소하면 휴지통 요청 0
+//   M9  정리 · 도는 내 세션                      → «휴지통으로» 줄 · 누르면 확인창 «멈추고 휴지통으로» · 취소하면 휴지통 요청 0
 //   M10 금지 표현                                → 창 전체 글에 읽기 전용 · 무엇으로 도나 · 목차 · 발자취 · 고르면 그 자리 · 꺾쇠 · 줄표 없음
 //   M11 줄 높이(설명 없는 줄)                     → 한 칸 안에서 모두 같다(±1px)
 //   M12 사용하는 AI                              → 보이는 칸이 한 줄(같은 높이) · 추론강도 칸 글에 «추론강도» 이름표 없음
@@ -147,7 +147,7 @@ async function PAGE_MAIN() {
     await clickTab("사람"); R.share = snap();
     await clickTab("정리"); R.tidy = snap();
     {
-      const del = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "삭제");
+      const del = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "휴지통으로");
       if (del) {
         del.click(); await sleep(400);
         const dlg = [...document.querySelectorAll(".ov-box, [role=dialog], [role=alertdialog]")].filter((d) => !d.classList.contains("v2set")).pop();
@@ -157,7 +157,7 @@ async function PAGE_MAIN() {
         await sleep(300);
         R.callsAfterCancel = R.trashCalls;
         //  M16 — 다시 눌러 이번엔 확정 · 서버가 거절하면 그 이유를 말한다
-        const del2 = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "삭제");
+        const del2 = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "휴지통으로");
         if (del2) {
           del2.click(); await sleep(400);
           const dlg2 = [...document.querySelectorAll(".ov-box, [role=dialog], [role=alertdialog]")].filter((d) => !d.classList.contains("v2set")).pop();
@@ -232,8 +232,8 @@ check(R.wheelMax === "12" && R.padStep === 0.5, "M7 휠 속도는 12 를 넘지 
 const s = R.share || {};
 check(s.onTab === "사람" && eq(s.subs, []) && eq(s.rows, ["세션에 초대하기"]), "M8 사람 → 하위 분류 접힘 · 세션에 초대하기 줄(링크 복사는 세션 정보로 옮겼다)", { on: s.onTab, subs: s.subs, rows: s.rows });
 const t = R.tidy || {};
-check((t.rows || []).includes("세션 삭제") && /멈추고 휴지통으로/.test(R.confirmText || "") && R.callsAfterCancel === 0,
-  "M9 정리 · 도는 내 세션 → 세션 삭제 · 확인창 «멈추고 휴지통으로» · 취소하면 휴지통 요청 0", { rows: t.rows, confirm: R.confirmText, calls: R.callsAfterCancel });
+check((t.rows || []).includes("휴지통으로") && !(t.rows || []).includes("세션 삭제") && /멈추고 휴지통으로/.test(R.confirmText || "") && /하던 작업이 멈추고/.test(R.confirmText || "") && R.callsAfterCancel === 0,
+  "M9 정리 · 도는 내 세션 → 휴지통으로(#6549 이름) · 확인창 «멈추고 휴지통으로» 가 멈춘다고 말한다 · 취소하면 휴지통 요청 0", { rows: t.rows, confirm: R.confirmText, calls: R.callsAfterCancel });
 check(R.trashCalls === 1 && R.trashBody && R.trashBody.op === "trash" && R.trashBody.stop_live === true && /꺼져 있어 멈출 수 없습니다/.test(R.toastText || ""),
   "M16 확정하면 stop_live 로 한 번 보낸다 · 서버가 거절하면(꺼진 컴퓨터) 그 이유를 말한다", { calls: R.trashCalls, body: R.trashBody, toast: R.toastText });
 const ALL = [f.all, v.all, l.all, s.all, t.all].join("\n");

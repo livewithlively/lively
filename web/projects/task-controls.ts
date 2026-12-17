@@ -42,7 +42,7 @@ function pjvStatusControl(t, reload, projectId?) {
           const isCur = d.key === cur.key;
           const item = el('button', { class: 'pjv-menu-item' + (isCur ? ' sel' : ''), type: 'button' },
             pjvCustomStatusDot(d, 'sm'), el('span', { text: d.label }));
-          item.onclick = () => { close(); if (!isCur) pjvPatchTask(t.id, { status: pjvNativeStatusOf(d.category), status_raw: d.key }, reload); };
+          item.onclick = () => { close(); if (!isCur) pjvPatchTask(t.id, { status: pjvNativeStatusOf(d, defs), status_raw: d.key }, reload); };
           menu.append(item);
         }
       }
