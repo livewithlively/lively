@@ -98,7 +98,12 @@ async function run() {
   const rect = (n) => n.getBoundingClientRect();
   const local = selector.querySelector('.cnh-device');
   const left = (node) => { const range = document.createRange(); range.selectNodeContents(node); return rect(range).left; };
-  check('dot precedes the icon and the icon precedes the label', rect(local.querySelector('.cnh-device-dot')).right < rect(local.querySelector('.cnh-device-icon')).left && rect(local.querySelector('.cnh-device-icon')).right < rect(local.querySelector('b')).left);
+  //  (#6553) 두 줄 격자 — 1행: 아이콘 · 이름 / 2행: 켜짐 점(아이콘 바로 아래 가운데) · 연결 정보. 이름과 연결 정보는 같은 왼쪽 선.
+  const mid = (r) => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+  const [dotR, iconR, nameR, statusR] = ['.cnh-device-dot', '.cnh-device-icon', 'b', '.cnh-device-status'].map((s) => rect(local.querySelector(s)));
+  check('icon sits beside the name on the first line', iconR.right < nameR.left && Math.abs(mid(iconR).y - mid(nameR).y) < 2);
+  check('dot sits under the icon on the second line, level with the status', dotR.top >= iconR.bottom && Math.abs(mid(dotR).x - mid(iconR).x) < 1 && Math.abs(mid(dotR).y - mid(statusR).y) < 2);
+  check('name and status start on the same left edge', Math.abs(nameR.left - statusR.left) < 1);
   check('no empty logo gap before the status', Math.abs(left(local.querySelector('b')) - left(local.querySelector('.cnh-device-status').lastChild)) < 1);
   const tab = rect(selector.querySelector('.cnh-device')), more = rect(selector.querySelector('.cnh-device-more'));
   check('plus control matches the device card vertical position and height', Math.abs(tab.y - more.y) < 1 && Math.abs(tab.height - more.height) < 1);
