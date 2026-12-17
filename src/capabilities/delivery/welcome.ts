@@ -478,7 +478,7 @@ const SHARE_LABEL: Record<string, string> = {
  */
 export async function welcomeSnapshot(userId: string) {
   const { getMember, getLivProfile } = await import("../../org/store.js");
-  const { listSources, countSources } = await import("../../v6/source-store.js");
+  const { listSourcesPage } = await import("../../v6/source-store.js");
   const { listCategories } = await import("../../v6/category-store.js");
 
   // AI 가 이어져 있나 — **분석을 누르기 전에** 알아야 한다. 안 그러면 사람이 «읽어 주세요» 를 누르고
@@ -494,13 +494,12 @@ export async function welcomeSnapshot(userId: string) {
   const { memberLoggedInHarnessesAny } = await import("../../terminal/profiles.js");
   const { HEADLESS_KEYS } = await import("../../node/headless-harness.js");
 
-  const [member, liv, entries, total, cats, loggedIn] = await Promise.all([
+  const [member, liv, { entries, total }, cats, loggedIn] = await Promise.all([
     getMember(userId),
     getLivProfile(userId),
     //  ⚠ 뷰어는 **이 사람**이다(2026-09-12) — 종전엔 null(특권)이라 팀 워크스페이스에 갓 들어온 구성원에게도
     //   남이 올린 비공개 자료의 제목이 최대 200건 실려 나갔다.
-    listSources({ limit: SAMPLE_CAP, offset: 0 }, userId).catch(() => [] as Array<Record<string, unknown>>),
-    countSources({}, userId).catch(() => 0),
+    listSourcesPage({ limit: SAMPLE_CAP, offset: 0 }, userId).catch(() => ({ entries: [] as Array<Record<string, unknown>>, total: 0 })),
     listCategories(null).catch(() => [] as Array<Record<string, unknown>>),
     memberLoggedInHarnessesAny(userId).catch(() => [] as string[]),
   ]);
