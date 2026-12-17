@@ -79,6 +79,15 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
       ext ? el('button', { class: 'btn-text', type: 'button', text: '확장', title: '이 브라우저에 설치된 확장',
         onclick: (e: Event) => openExtensions(e.currentTarget as HTMLElement, ext) }) : null));
   const root = el('div', { class: 'v2-app v2-bs' }, strip);
+  const reveal = (): void => {
+    if (!active || !list.clientWidth) return;
+    const rect = active.item.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    if (rect.left < box.left) list.scrollLeft += rect.left - box.left;
+    else if (rect.right > box.right) list.scrollLeft += rect.right - box.right;
+  };
+  const resize = new ResizeObserver(reveal);
+  resize.observe(list);
 
   function select(tab: AppTab): void {
     if (active && active !== tab) {
@@ -88,7 +97,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     active = tab;
     tab.panel.hidden = false;
     tab.pick.setAttribute('aria-pressed', 'true');
-    tab.item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    reveal();
     opts.onUrl?.(tab.url);
   }
 
@@ -97,6 +106,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     if (i < 0) return;
     tabs.splice(i, 1);
     for (const child of tabs) if (child.opener === tab) child.opener = undefined;
+    resize.unobserve(tab.item);
     tab.release();
     tab.item.remove();
     tab.panel.remove();
@@ -134,7 +144,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     const view = live ? el('webview', { class: 'v2-bs-view', src: start || null }) : null;
     const externalLabel = live ? '기본 브라우저에서 열기' : '새 탭에서 열기';
     const out = el('a', { class: 'btn-text', target: '_blank', rel: 'noopener noreferrer',
-      title: externalLabel, 'aria-label': externalLabel, text: externalLabel + ' ↗' }) as HTMLAnchorElement;
+      title: externalLabel, 'aria-label': externalLabel }, el('span', { text: externalLabel + ' ' }), '↗') as HTMLAnchorElement;
     const button = (label: string, title: string, fn: () => void): HTMLButtonElement =>
       el('button', { class: 'v2-bs-btn', type: 'button', title, 'aria-label': title, text: label, onclick: fn });
     const back = button('‹', '뒤로', () => view.goBack());
@@ -221,6 +231,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     }
     tabs.push(tab);
     list.append(item);
+    resize.observe(item);
     root.append(panel);
     if (background) return;
     select(tab);
@@ -229,6 +240,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
 
   add(toUrl(opts.url) || 'https://www.google.com/');
   return { root, destroy() {
+    resize.disconnect();
     for (const tab of tabs) tab.release();
     active = undefined;
     tabs.length = 0;

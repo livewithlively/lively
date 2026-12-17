@@ -1386,9 +1386,9 @@ body[data-ui="v2"][data-route="liv"] { overflow: hidden; }
 .v2-bs .btn-text { font-size: 12.5px; white-space: nowrap; }
 @container (max-width: 480px) {
   .v2-bs-bar, .v2-bs-strip { gap: 4px; padding-inline: 6px; }
-  .v2-bs-bar a { font-size: 0; }
-  .v2-bs-bar a::after { content: '↗'; font-size: 16px; }
-  .v2-bs-tab { max-width: 128px; }
+  .v2-bs-bar a span { display: none; }
+  .v2-bs-bar a.btn-text { font-size: 16px; }
+  .v2-bs-tab { max-width: min(128px, 100%); }
 }
 .v2-bs-body { flex: 1; min-height: 0; display: flex; }
 /* webview 는 교체 요소라 flex 자식으로 두면 내재 크기로 버틴다 — 명시적으로 남는 자리를 채우게 한다. */

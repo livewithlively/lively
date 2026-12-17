@@ -14,6 +14,14 @@ const bundle = buildSync({
 const copy = ["01-base.css", "03-components.css", "40-v2.css"].map(f => path.join(root, "public/styles", f));
 
 function check() {
+  // 가상 시계에서는 화면 갱신 시점이 일정하지 않아 폭 변경 알림만 직접 보낸다. 크기와 스크롤은 실제 DOM에서 잰다.
+  let resized;
+  window.ResizeObserver = class {
+    constructor(fn) { resized = fn; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
   const checks = [];
   function ok(value, what) { if (!value) throw new Error(what); checks.push(what); }
   const saved = [], routes = [], outside = [];
@@ -72,7 +80,13 @@ function check() {
   B.destroyTab("side");
   for (const width of [300, 390, 768, 1440]) {
     app.root.style.width = width + "px";
+    resized();
     const strip = q(".v2-bs-strip"), bar = current().querySelector(".v2-bs-bar");
+    const link = bar.querySelector("a");
+    ok(link.innerText.trim() === (width <= 480 ? "↗" : "기본 브라우저에서 열기 ↗"), width + "px 외부 열기");
+    const box = q(".v2-bs-list").getBoundingClientRect();
+    const selected = q('[aria-pressed="true"]').getBoundingClientRect();
+    ok(selected.right <= box.right + 1 && selected.left >= box.left - 1, width + "px 선택 탭 노출");
     ok(strip.scrollWidth <= strip.clientWidth && bar.scrollWidth <= bar.clientWidth && q(".v2-bs-add").offsetWidth, width + "px 화면 폭");
   }
   q(".v2-bs-tab:last-child .v2-bs-close").click();
