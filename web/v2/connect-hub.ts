@@ -26,7 +26,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { aiRouteHarness, directConnect, rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, appOpenUrl, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directOpenUrl, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hasConnectorChoice, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directOpenUrl, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hasConnectorChoice, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, loginItem, loginNeed, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -128,7 +128,7 @@ export interface HubOpts {
 const PAGE_AI = '_ai_accounts';
 /** (#5999) «바로 연결» 칸이 지금 연 허용 화면 — key 칸 · url 주소 · back 허용을 마치고 돌아왔다(확인 중) · err 못 열었거나 허용이 실패했다. */
 /** at — 주소를 받은 때(돌아왔을 때 오래된 주소를 다시 쓰지 않는 근거 — connect-hub-view directStale). */
-interface DirectNow { key: string; url: string; back: boolean; err: string; backAt: number; at: number }
+interface DirectNow { external?: boolean; key: string; url: string; back: boolean; err: string; backAt: number; at: number }
 type LoginFlowRequest = CentralLogin & { addr?: boolean };
 interface ApprovalCheck { item: PlanItem; failed: boolean }
 /** talk — (#5999 · 2026-12-15) 차례 칸 없이 도우미에게 말만 맡긴 창이 열려 있다([AI에게 부탁하기] · 상세의 [ChatGPT 로 연결]). 차례(plan)가 없어
@@ -293,7 +293,7 @@ export const HUB_COPY = {
   nowWait: ' — 확인이 필요해요', nowWaitS: '아래 알리미를 확인해 주세요. 답할 게 있으면 맨 아래 AI에게 물어보기에서 말해 주세요.',
   nowMe: '에 로그인해 주세요', nowMeS: '오른쪽 브라우저에서 직접 로그인해 주세요. 나머지는 AI가 합니다.',
   //  Windows 의 브라우저는 로그인 화면에서 암호 키(패스키) 창을 먼저 띄우기도 한다 — 취소해도 된다는 것을 미리 말한다(원준 2026-12-11).
-  nowPasskey: 'Windows 보안의 암호 키 선택 창이 뜨면 [취소]를 누르고 이메일이나 다른 방법으로 로그인해 주세요.',
+  nowPasskey: '윈도우 보안 창에서 패스키를 저장한 기기를 선택하세요. USB 보안 키만 보이고 사용 중인 키가 없다면 [취소] 후 다른 로그인 방법을 선택하세요.',
   //  처음 연결은 몇 분 걸린다 — 멈춘 게 아니라는 것을 지난 시간으로 보인다(원준 2026-12-11 «슬랙 첫 연결이 생각보다 오래 걸려 답답»).
   nowFor: (m: number): string => `${m}분째 하고 있어요`,
   nowLong: '처음 연결은 몇 분 걸려요. 조금만 기다려 주세요. 이 창을 닫아도 계속돼요.',
@@ -1599,7 +1599,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 지금 칸의 허용 화면을 브라우저 칸에 세운다 — 같은 주소면 그대로 둔다. 허용을 마치고 돌아오면 상태를 곧바로 다시 읽는다. */
   const ensurePage = (): void => {
     const d = RUN.direct;
-    if (!d || !d.url || !drive || !drive.page) { dropPage(); return; }
+    if (!d || d.external || !d.url || !drive || !drive.page) { dropPage(); return; }
     if (stoodPage && stoodPage.url === d.url) return;
     dropPage();
     openDirect(d, directOpenUrl(d.key.slice(4), d.url));
@@ -1614,7 +1614,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         if (gone || webUrl === url) return;
         webUrl = url;
         const cur = RUN.direct;
-        if (!cur || cur.url !== d.url) return;
+        if (cur !== d || cur.external) return;
         //  (#6205) 로그인부터 연 칸 — 로그인 뒤 허용 화면이 아니라 슬랙 앱으로 갔으면 허용 주소로 다시 싣는다(한 번만).
         if (open !== d.url && directSignedIn(app, url)) {
           //  알림 안에서 그 칸을 부수지 않는다 — 한 박자 뒤에 같은 차례일 때만 바꿔 싣는다.
@@ -1974,6 +1974,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })
         : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })} ${HUB_COPY.loginNext}`]
       : dir ? (dnow && dnow.err ? [it.label + HUB_COPY.nowDirectErr, `${dnow.err} ${HUB_COPY.directSkipHint}`]
+        : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '기본 브라우저에서 로그인하고 허용하면 다음 단계로 넘어가요.']
         : dnow && dnow.back ? [it.label + HUB_COPY.nowDirectBack, HUB_COPY.nowDirectBackS]
           : dnow && dnow.url ? [it.label + HUB_COPY.nowDirect, HUB_COPY.nowDirectS] : [it.label + HUB_COPY.nowDirectOpen, HUB_COPY.nowDirectOpenS])
       : asking ? [it.label + HUB_COPY.nowAsk, HUB_COPY.nowAskS]
@@ -2006,10 +2007,20 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  AI 차례에는 움직이는 막대를 둔다 — 멈춘 건지 하는 중인지 사람이 알 수 있게(원준 2026-12-11). 얼마나 남았는지는 모르니 흐르는 막대다.
     const aiNow = !!it && !me;
     const manual = manualSeatButton();
+    const canSwitch = dnow && !dnow.back && !dnow.err && browserAuthorization(dnow.key.slice(4), dnow.url);
+    const switchBrowser = (): void => {
+      if (!dnow || gone || sending || RUN.direct !== dnow || dnow.back || dnow.err || curItem() !== it) return;
+      RUN.sent = null;
+      RUN.direct = null;
+      dropPage();
+      void advance(dnow.external ? undefined : dnow.key);
+    };
     nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, aiNow ? el('span', { class: 'cnh-live', 'aria-hidden': 'true' }) : null, me ? HUB_COPY.nowK : HUB_COPY.nowKAi),
       el('b', { class: 'cnh-now-t', text: t }), sub ? el('p', { class: 'cnh-now-s', text: sub }) : el('span'),
       //  (#5999) «바로 연결» 칸도 사람이 로그인하는 자리다 — 같은 안내를 보인다(운영 실측 2026-12-13: 윈도우에서 구글 비밀번호 뒤 [다음]이 한동안 안 넘어갔다).
-      it && !lg && (handoff || (dir && !!dnow && !!dnow.url && !dnow.back && !dnow.err)) && onWindows() ? el('p', { class: 'cnh-now-key' }, svgNode('cnh-now-key-i', M_ICON.key), el('span', { text: HUB_COPY.nowPasskey })) : el('span'),
+      it && !lg && (handoff || (dir && !!dnow && !!dnow.url && !dnow.external && !dnow.back && !dnow.err)) && onWindows() ? el('p', { class: 'cnh-now-key' }, svgNode('cnh-now-key-i', M_ICON.key), el('span', { text: HUB_COPY.nowPasskey })) : el('span'),
+      canSwitch ? el('button', { class: 'btn btn-sm cnh-now-retry cnh-switch-browser', type: 'button',
+        text: dnow.external ? '앱에서 다시 열기' : '기본 브라우저에서 로그인', onclick: switchBrowser }) : el('span'),
       //  (#5999) 바로 연결 칸이 막혔으면(주소를 못 받았다 · 허용이 실패했다) 다시 열어 볼 수 있다 — 같은 칸을 한 번 더 시작한다.
       dnow && dnow.err ? el('button', { class: 'btn btn-sm cnh-now-retry', type: 'button', text: HUB_COPY.directRetry,
         onclick: () => { if (gone || sending) return; RUN.sent = null; RUN.direct = null; dropPage(); void advance(); } }) : el('span'),
@@ -2042,6 +2053,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //  바로 연결 — 허용 화면을 여는 동안과, 허용을 마치고 돌아와 확인하는 동안만 덮는다(끝 화면 «라이블리 앱으로 돌아가세요» 를 보이지 않는다).
       const d = RUN.direct && RUN.direct.key === it.key ? RUN.direct : null;
       if (!d || (!d.url && !d.err)) say = HUB_COPY.coverOpen(it.label);
+      else if (d.external) say = '기본 브라우저에서 로그인을 마쳐 주세요.';
       else if (d.back) say = HUB_COPY.coverCheck(it.label);
     } else if (it && !handoff && !asks.length && it.kind === 'app') {
       const u = webUrl;
@@ -2178,7 +2190,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   };
 
   /** 차례를 한 걸음 민다 — 한 번에 하나만 맡긴다. 첫 말이 들어가면 덮는 창이 열린다. */
-  async function advance(): Promise<void> {
+  async function advance(externalKey?: string): Promise<void> {
     if (gone || !groups || sending || RUN.resuming) return;
     if (RUN.approvalCheck) { void checkApproval(); return; }
     syncDone();
@@ -2232,20 +2244,30 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  (#5999) «바로 연결» 칸 — AI 에 맡기지 않는다. 허용 화면 주소를 받아 브라우저 칸에 연다.
     const start = directStartOf(it);
     if (start) {
-      RUN.direct = { key: it.key, url: '', back: false, err: '', backAt: 0, at: 0 };
+      const attempt: DirectNow = { key: it.key, url: '', back: false, err: '', backAt: 0, at: 0 };
+      RUN.direct = attempt;
       for (const x of RUN.plan) picked.delete(x.key);
       //  새로 시작한 차례면 창을 편다. 돌아와서 같은 칸을 다시 여는 것이면(아래 복원) 접어 둔 채로 둔다.
       if (first) { reserved = picked.size > 0 && reserved; if (!sheet) sheet = 'open'; }
       paint();
       let again = false;
       //  기다리는 사이 사람이 이 칸을 건너뛰었다(다른 칸으로 넘어갔다) — 받은 답은 버리고 곧바로 다음 칸을 시작한다(8초 틱을 기다리지 않는다).
-      const stale = (): boolean => !RUN.direct || RUN.direct.key !== it.key;
+      const stale = (): boolean => RUN.direct !== attempt || curItem() !== it;
       try {
         const ans = directAnswer(await api(start.path, { method: 'POST', body: JSON.stringify(start.body ?? {}) }));
         if (gone || stale()) return;
         if (!ans) RUN.direct!.err = HUB_COPY.openFail;
         else if ('authorized' in ans) { RUN.direct!.back = true; RUN.direct!.backAt = Date.now(); again = true; }   // 이미 연결돼 있다 — 상태를 다시 읽으면 끝난 칸이 된다
-        else { RUN.direct!.url = ans.url; RUN.direct!.at = Date.now(); }
+        else {
+          attempt.url = ans.url;
+          attempt.at = Date.now();
+          // 직접 누른 앱만 새 승인 주소로 시작한다. 외부 창에서는 콜백을 볼 수 없어
+          // 기존 주기 조회에서 서버가 연결을 확인한 뒤에만 다음 앱으로 넘어간다.
+          if (externalKey === it.key && sheet === 'open' && browserAuthorization(start.app, ans.url)) {
+            window.open(ans.url, '_blank', 'noopener,noreferrer');
+            attempt.external = true;
+          }
+        }
       } catch (e: any) {
         if (gone) return;
         if (!stale()) RUN.direct!.err = String((e && e.message) || HUB_COPY.openFail).slice(0, 160);

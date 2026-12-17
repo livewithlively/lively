@@ -63,3 +63,32 @@ test("기본 브라우저에는 보안 연결의 첫 주소만 보낸다", () =>
   assert.equal(siteHome("https://example.org:8443/login/code?state=test#data"), "https://example.org:8443/");
   for (const u of ["https://name@example.org", "file:///tmp", "http://example.org", "javascript:void(0)", "invalid"]) assert.equal(siteHome(u), null);
 });
+
+const windowsPreload = readFileSync(new URL("../preload/windows-passkey.cjs", import.meta.url), "utf8");
+function capabilityPage(platform, secure = true, protocol = "https:") {
+  const direct = () => "native";
+  const key = {
+    isConditionalMediationAvailable: async () => true,
+    getClientCapabilities: async function () {
+      assert.equal(this, key);
+      return { conditionalGet: true, conditionalCreate: true, hybridTransport: true };
+    },
+    isUserVerifyingPlatformAuthenticatorAvailable: direct,
+  };
+  const pageWorld = vm.createContext({ window: { PublicKeyCredential: key }, navigator: { credentials: { get: direct, create: direct } } });
+  const contextBridge = { executeInMainWorld({ func }) { vm.runInContext(`(${func})()`, pageWorld); } };
+  vm.runInNewContext(windowsPreload, { process: { platform }, window: { isSecureContext: secure }, location: { protocol }, require: () => ({ contextBridge }) });
+  assert.equal(pageWorld.navigator.credentials.get, direct);
+  assert.equal(pageWorld.navigator.credentials.create, direct);
+  assert.equal(key.isUserVerifyingPlatformAuthenticatorAvailable, direct);
+  return key;
+}
+test("윈도우에서만 자동 입력 지원을 끄고 직접 인증과 다른 기능은 유지한다", async () => {
+  const key = capabilityPage("win32");
+  assert.equal(await key.isConditionalMediationAvailable(), false);
+  assert.deepEqual({ ...await key.getClientCapabilities() }, { conditionalGet: false, conditionalCreate: true, hybridTransport: true });
+  for (const other of [capabilityPage("darwin"), capabilityPage("linux"), capabilityPage("win32", false), capabilityPage("win32", true, "file:")]) {
+    assert.equal(await other.isConditionalMediationAvailable(), true);
+    assert.equal((await other.getClientCapabilities()).conditionalGet, true);
+  }
+});
