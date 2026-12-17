@@ -152,11 +152,15 @@ interface ApprovalCheck { item: PlanItem; failed: boolean }
 const RUN: { restErr?: string; resuming?: Set<() => void>; previousError?: string; sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string; turned: Set<string>; halfAt: Map<string, number>; direct: DirectNow | null; closed: string | null; talk: boolean;
   say: string | null; what: string; own: boolean; said: HelperNote | null; seen: string | null; from: string | null; shut: { sid: string; hand: boolean } | null;
   later: Set<string>; loginRun: string; manualSeat: string | null; flow: (LoginFlowRequest & { done?: boolean }) | null; relogged: Set<string>;
-  approvalCheck: ApprovalCheck | null; loginQueue: LoginFlowRequest[] } =
+  approvalCheck: ApprovalCheck | null; loginQueue: LoginFlowRequest[];
+  /** (#6498) 코드 저장소 칸 — 계정은 연결됐고 저장소를 고르기를 기다린다(codeWait) · 고르고 저장했다(codePicked) · [나중에 고르기](codeLater) · 고르는 창을 한 번 열었다(codeOpened). */
+  codeWait: Set<string>; codePicked: Set<string>; codeLater: Set<string>; codeOpened: Set<string> } =
   { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set(), halfAt: new Map(), direct: null, closed: null, talk: false,
     say: null, what: '', own: false, said: null, seen: null, from: null, shut: null, later: new Set(), loginRun: '', manualSeat: null, flow: null, relogged: new Set(),
-    approvalCheck: null, loginQueue: [] };
-const resetPlan = (): void => { RUN.restErr = ''; RUN.resuming = undefined; RUN.previousError = undefined; RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); RUN.halfAt.clear(); RUN.direct = null; RUN.manualSeat = null; RUN.approvalCheck = null; };
+    approvalCheck: null, loginQueue: [], codeWait: new Set(), codePicked: new Set(), codeLater: new Set(), codeOpened: new Set() };
+const resetPlan = (): void => { RUN.restErr = ''; RUN.resuming = undefined; RUN.previousError = undefined; RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); RUN.halfAt.clear(); RUN.direct = null; RUN.manualSeat = null; RUN.approvalCheck = null; RUN.codeWait.clear(); RUN.codePicked.clear(); RUN.codeLater.clear(); RUN.codeOpened.clear(); };
+/** (#6498) 코드 저장소 칸(깃허브 · 깃랩) — 계정 연결 뒤 이 자리에서 저장소를 고르게 멈추는 칸. */
+const isCodeKey = (k: string): boolean => k === 'code:github' || k === 'code:gitlab';
 /** «바로 연결» 칸의 브라우저 탭 열쇠 — 세션 id 꼴이 아니다(AI 의 브라우저 도구가 이 탭을 찾지 못한다). */
 export const DIRECT_TAB = 'connect-direct';
 /** 오래 걸린다고 말하기 시작하는 때 · 지난 시간을 다시 쓰는 간격. */
@@ -328,7 +332,12 @@ export const HUB_COPY = {
   nowDirect: '에 로그인하고 허용해 주세요', nowDirectS: '오른쪽 브라우저에서 로그인하고 [허용]을 누르면 연결돼요. 수집은 기본 범위로 켜져요(메일이거나 권한이 없으면 따로 켜야 할 수 있어요).',
   //  (#6494) 슬랙은 워크스페이스 주소를 묻지 않는다 — 계정으로 로그인하고 워크스페이스를 고른다(slackLoginSwap).
   nowDirectSlackS: '오른쪽 브라우저에서 슬랙 계정으로 로그인하고, 연결할 워크스페이스를 고른 뒤 [허용]을 누르면 연결돼요. 수집은 기본 범위로 켜져요.',
-  directLate: '허용을 확인하지 못했어요. 허용 화면에서 끝까지 진행했는지 봐 주세요.',
+  directLate: '허용 뒤 1분이 지나도 연결이 확인되지 않았어요. 오른쪽 브라우저에 오류가 보이면 [다시 열기]로 다시 시도해 주세요.',
+  //  (#6498) 허용 뒤 이 워크스페이스가 아닌 주소의 콜백에 섰다 — 결과가 이 워크스페이스에 오지 않는다. 1분을 기다리지 않고 바로 알린다.
+  directElsewhere: '허용은 마쳤는데 이 워크스페이스가 아닌 주소로 돌아와서 연결이 저장되지 않았어요.',
+  //  (#6498 · 2026-12-17 상민 «저장소 연결하기 버튼 떴는데 누를 수 있기 전에 다음 앱으로 넘어가») 코드 저장소 칸은 계정 연결 뒤 이 자리에서 저장소를 고른다.
+  codePickT: ' 계정을 연결했어요', codePickS: '저장소별로 자료 수집과 코드 작업을 고르면 다음으로 넘어가요.', codePickGo: '저장소 선택하기', codePickLater: '나중에 고르기',
+  coverCode: (l: string): string => `${l} 계정을 연결했어요`, coverCodeS: '왼쪽의 [저장소 선택하기]로 가져올 저장소를 골라 주세요.',
   nowDirectOpen: ' 여는 중', nowDirectOpenS: '허용 화면을 열고 있어요.',
   nowDirectBack: ' 연결 확인 중', nowDirectBackS: '허용을 확인하고 있어요. 잠시만요.',
   nowDirectErr: ' 연결을 열지 못했어요', directSkipHint: '[건너뛰기]로 다음 앱으로 넘어갈 수 있어요.',
@@ -404,6 +413,9 @@ function loadHl(): Promise<HlState | null> {
 }
 /** 지난번에 읽은 칸 — 가져오기를 다시 열면 이걸 먼저 그리고 새로 읽어 바꾼다(같은 워크스페이스 · 같은 사람만). */
 let HUB_LAST: { who: string; groups: HubGroups; hl: HlState | null } | null = null;
+/** (#6498) 이 워크스페이스의 콜백 주소(연결 상태 prereq.callback_url) — [허용] 뒤 남의 콜백에 선 것을 바로 가린다. 같은 워크스페이스 · 같은 사람일 때만 쓴다. */
+let HUB_CALLBACK: { who: string; url: string | null } | null = null;
+const hubCallback = (): string | null => (HUB_CALLBACK && HUB_CALLBACK.who === hubWho() ? HUB_CALLBACK.url : null);
 const hubWho = (): string => String(location.host) + ':' + String((state.me && (state.me as { userId?: unknown }).userId) || '');
 async function loadAll(browser = false): Promise<Loaded> {
   const [ai, status, mine, repos, dbs] = await Promise.all([
@@ -415,6 +427,7 @@ async function loadAll(browser = false): Promise<Loaded> {
       ? api('/api/ui/org/db-sources').then((r: any) => (Array.isArray(r?.sources) ? (r.sources as any[]).map((x) => ({ driver: String(x?.driver ?? ''), host: typeof x?.host === 'string' ? x.host : null })) : null)).catch(() => null)
       : Promise.resolve(null),
   ]);
+  if (status) HUB_CALLBACK = { who: hubWho(), url: status.prereq.callback_url ?? null };
   return {
     groups: hubTiles({
       //  (#6237) 내 컴퓨터에만 로그인한 AI 도 «연결됨» 이다(aiRowOn) — 세는 수 · 도우미에게 맡길 수 있나(connectWay 의 aiOn)가 이 값을 본다.
@@ -788,6 +801,15 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //  «바로 연결» 칸은 연결만 되면 끝이다 — 범위를 정해 줄 AI 가 없다(수집은 서버가 켜고, 안 켜졌으면 줄에 «범위 정하기» 가 남는다).
       //  (#5999) 이미 로그인돼 있던 사람의 다시 로그인 — «로그인됨» 은 처음부터 참이라 끝이 아니다. 이 흐름에서 새로 로그인했을 때만 끝이다.
       if (it.kind === 'login' && it.again ? !RUN.relogged.has(it.icon) : !planItemDone(it, tiles, hl, it.way === 'direct' || halfGraceOver(RUN.halfAt.get(it.key), Date.now()))) continue;
+      //  (#6498) 코드 저장소 칸은 계정 연결만으로 끝내지 않는다 — 종전엔 곧바로 다음 앱으로 넘어가 [저장소 선택하기]를 누를 틈이 없었다(2026-12-17 상민).
+      //   이 자리에서 저장소를 고르게 멈춘다. 고르고 저장했거나 [나중에 고르기]를 눌렀을 때만 끝이다(나중이면 끝 칸에 [저장소 선택]이 남는다).
+      if (isCodeKey(it.key) && !RUN.codePicked.has(it.key) && !RUN.codeLater.has(it.key)) {
+        if (RUN.direct && RUN.direct.key === it.key) RUN.direct = null;   // 중계의 결과 화면(그 안의 링크)을 걷고 이 창의 단추로 고르게 한다
+        RUN.codeWait.add(it.key);
+        codeArrived(it);
+        continue;
+      }
+      RUN.codeWait.delete(it.key);
       RUN.done.add(it.key);
       if (RUN.direct && RUN.direct.key === it.key) RUN.direct = null;
       if (it.kind === 'login') { loggedIn(it); break; }
@@ -872,6 +894,32 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** (#5999) 지금 칸이 «바로 연결» 인가 — 그 칸은 늘 사람 차례다(로그인 · 허용). */
   const curItem = (): PlanItem | null => RUN.approvalCheck?.item ?? RUN.plan.find((i) => !RUN.done.has(i.key) && !RUN.skipped.has(i.key)) ?? null;
   const curDirect = (): PlanItem | null => { const c = curItem(); return c && c.way === 'direct' ? c : null; };
+  /** (#6498) 지금 칸이 계정 연결을 마치고 저장소 고르기를 기다리나 — 사람 차례다. */
+  const codeWaiting = (): boolean => { const c = curItem(); return !!c && RUN.codeWait.has(c.key); };
+  /** (#6498) 저장소 고르는 창 — 저장하면 그 칸은 끝이고 다음 앱으로 간다. 그냥 닫으면 멈춘 채로 남는다(단추로 다시 연다). */
+  const pickCode = (it: PlanItem): void => {
+    if (gone) return;
+    RUN.codeOpened.add(it.key);
+    openRepoChoices(it.key === 'code:github' ? 'github' : 'gitlab', () => {
+      if (gone || !RUN.codeWait.has(it.key)) return;
+      RUN.codePicked.add(it.key);
+      void reloadTiles();
+    });
+  };
+  /** (#6498) [나중에 고르기] — 이 칸은 끝으로 치고 다음 앱으로 간다. 끝 칸에 [저장소 선택]을 남긴다. */
+  const laterCode = (it: PlanItem): void => {
+    if (gone || !RUN.codeWait.has(it.key)) return;
+    RUN.codeLater.add(it.key);
+    void advance();
+  };
+  /** (#6498) 계정 연결을 막 알아챘다 — 지금 칸이고 창이 펴져 있으면 고르는 창을 한 번 바로 연다(사람이 [저장소 선택하기]를 찾지 않게). */
+  const codeArrived = (it: PlanItem): void => {
+    queueMicrotask(() => {
+      if (gone || RUN.codeOpened.has(it.key) || curItem() !== it || sheet !== 'open' || !RUN.codeWait.has(it.key)) return;
+      pickCode(it);
+      paint();
+    });
+  };
   /** (#5999) 지금 칸이 AI 로그인인가 — 이 칸도 늘 사람 차례다. 세션도 브라우저도 없고 로그인 칸만 있다. */
   const curLogin = (): PlanItem | null => { const c = curItem(); return !RUN.approvalCheck && c?.kind === 'login' ? c : null; };
   // 데스크톱의 자료 정리 승인은 도우미가 브라우저를 준비한다. 웹과 직접 승인에서는 사람용 카드를 쓴다.
@@ -901,7 +949,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   };
   /** 그 세션의 AI 가 일하는 중인가(세션 목록) — 모르면 null. */
   const busyOf = (sid: string): boolean | null => { try { return drive && drive.busy ? drive.busy(sid) : null; } catch (_) { return null; } };
-  const board = () => runBoard(RUN.plan, { done: (k) => RUN.approvalCheck?.item.key !== k && RUN.done.has(k), skipped: (k) => RUN.skipped.has(k), sent: RUN.sent, handoff: handoff || asks.length > 0 || waitingNow() || !!curDirect() || !!curHand() });
+  const board = () => runBoard(RUN.plan, { done: (k) => RUN.approvalCheck?.item.key !== k && RUN.done.has(k), skipped: (k) => RUN.skipped.has(k), sent: RUN.sent, handoff: handoff || asks.length > 0 || waitingNow() || !!curDirect() || !!curHand() || codeWaiting() });
 
   /* ── 처음 설정 띠 ── */
   const wsName = (): string => {
@@ -1651,9 +1699,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           setTimeout(() => { if (!gone && RUN.direct === d && stoodPage?.url === d.url) { dropPage(); openDirect(d, d.url); } }, 0);
           return;
         }
-        const back = directReturned(url, relayReturnOf);
+        const back = directReturned(url, relayReturnOf, hubCallback());
         if (!back) return;
-        if (back.ok) { cur.back = true; cur.backAt = Date.now(); cur.err = ''; } else { cur.err = back.err || HUB_COPY.openFail; }
+        if (back.ok) { cur.back = true; cur.backAt = Date.now(); cur.err = ''; } else { cur.err = back.elsewhere ? HUB_COPY.directElsewhere : (back.err || HUB_COPY.openFail); }
         paintSheet(); paintQbar();
         if (back.ok) void reloadTiles();
       }, webTabs);
@@ -1964,7 +2012,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       && RUN.sent === step.key && (restNow() || (!!RUN.sessionId && busyOf(RUN.sessionId) === false && Date.now() - Math.max(RUN.sentAt, handEndAt) >= TALK_QUIET_MS));
     const manualSeatButton = () => it && canApproveDirectly(it) ? el('button', { class: 'btn btn-sm cnh-seat-manual', type: 'button', text: '직접 승인하기',
       onclick: () => { if (canApproveDirectly(it)) approveDirectly(it); } }) : null;
-    const me = handoff || asking || waiting || dir || rest || (check ? check.failed : lg);
+    const codeNow = !!it && RUN.codeWait.has(it.key);
+    const me = handoff || asking || waiting || dir || rest || codeNow || (check ? check.failed : lg);
     const fin = (b.finished && !talk) || flowDone;
     const flowAi = flowDone ? groups?.ai.find((x) => x.icon === RUN.flow!.ai) ?? null : null;
     sheetLogo.replaceChildren(...(it ? [planIcon(it, true)] : []));
@@ -2003,6 +2052,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       : lg && it.kind === 'seat' ? [HUB_COPY.seatT(it.label), seatReason(it.label)]
       : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })
         : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })} ${HUB_COPY.loginNext}`]
+      : codeNow ? [it.label + HUB_COPY.codePickT, HUB_COPY.codePickS]
       : dir ? (dnow && dnow.err ? [it.label + HUB_COPY.nowDirectErr, `${dnow.err} ${HUB_COPY.directSkipHint}`]
         : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '기본 브라우저에서 로그인하고 허용하면 다음 단계로 넘어가요.']
         : dnow && dnow.back ? [it.label + HUB_COPY.nowDirectBack, HUB_COPY.nowDirectBackS]
@@ -2047,6 +2097,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     };
     nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, aiNow ? el('span', { class: 'cnh-live', 'aria-hidden': 'true' }) : null, me ? HUB_COPY.nowK : HUB_COPY.nowKAi),
       el('b', { class: 'cnh-now-t', text: t }), sub ? el('p', { class: 'cnh-now-s', text: sub }) : el('span'),
+      codeNow ? el('div', { class: 'cnh-code-acts' },
+        el('button', { class: 'btn btn-primary btn-sm cnh-code-pick', type: 'button', text: HUB_COPY.codePickGo, onclick: () => pickCode(it!) }),
+        el('button', { class: 'btn btn-ghost btn-sm cnh-code-later', type: 'button', text: HUB_COPY.codePickLater, onclick: () => laterCode(it!) })) : el('span'),
       canSwitch ? el('button', { class: 'btn btn-sm cnh-now-retry cnh-switch-browser', type: 'button',
         text: dnow.external ? '앱에서 다시 열기' : '기본 브라우저에서 로그인', onclick: switchBrowser }) : el('span'),
       //  (#5999) 바로 연결 칸이 막혔으면(주소를 못 받았다 · 허용이 실패했다) 다시 열어 볼 수 있다 — 같은 칸을 한 번 더 시작한다.
@@ -2077,6 +2130,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     let say = '';
     //  (#5999) 쉬는 중에는 덮지 않는다 — 사람이 로그인하던 화면이 그대로 보여야 한다.
     if (restNow() || (waitingNow() && note?.subscriptionError)) { /* 열기가 멈췄으면 로딩 표시도 걷는다 */ }
+    else if (it && RUN.codeWait.has(it.key)) say = HUB_COPY.coverCode(it.label);
     else if (it && it.way === 'direct') {
       //  바로 연결 — 허용 화면을 여는 동안과, 허용을 마치고 돌아와 확인하는 동안만 덮는다(끝 화면 «라이블리 앱으로 돌아가세요» 를 보이지 않는다).
       const d = RUN.direct && RUN.direct.key === it.key ? RUN.direct : null;
@@ -2094,7 +2148,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     webFrame.dataset.cover = say ? 'true' : 'false';
     if (say) coverT.textContent = say;
     //  세션이 서기 전 — 브라우저가 아직 없다. «AI가 준비하고 있어요».
-    coverS.textContent = booting && !stood ? HUB_COPY.coverBoot : HUB_COPY.coverS;
+    coverS.textContent = booting && !stood ? HUB_COPY.coverBoot : it && RUN.codeWait.has(it.key) ? HUB_COPY.coverCodeS : HUB_COPY.coverS;
   }
   /** AI 차례가 얼마나 됐나 — 1분이 지나면 «N분째» 와 기다려 달라는 말. */
   function paintNowTime(): void {
@@ -2136,7 +2190,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  끝 칸 — 위에 한 번만. 체크 · 한 줄 · [닫기]. 닫으면 처음 설정이면 축하 창 → 홈(closeFinished).
     const endIc = el('span', { class: 'cnh-fin-ic', 'aria-hidden': 'true' }) as HTMLElement;
     endIc.innerHTML = CHECK_SVG;
-    const codeDone = RUN.plan.filter(i => (i.key === 'code:github' || i.key === 'code:gitlab') && RUN.done.has(i.key));
+    const codeDone = RUN.plan.filter(i => isCodeKey(i.key) && RUN.done.has(i.key) && RUN.codeLater.has(i.key));
     const end = b.finished
       ? el('div', { class: 'cnh-plan-end' }, endIc,
         el('p', { class: 'cnh-plan-end-t', text: codeDone.length ? '계정 연결을 마쳤어요' : allOk ? HUB_COPY.finT : HUB_COPY.finTPart }),
@@ -2165,7 +2219,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const next = b.steps.find((s) => s.state === 'wait')?.item ?? null;
     const rest = restNow();
     const lg = !!curHand();
-    const me = handoff || asks.length > 0 || waitingNow() || !!curDirect() || lg || rest;
+    const me = handoff || asks.length > 0 || waitingNow() || !!curDirect() || lg || rest || codeWaiting();
     qbar.dataset.who = me ? 'me' : 'ai';
     qbar.dataset.rest = rest ? 'true' : 'false';
     qbar.replaceChildren(

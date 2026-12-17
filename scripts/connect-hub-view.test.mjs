@@ -748,6 +748,43 @@ t("DR5 ★ 허용을 마치고 돌아왔나 — 중계 결과 표지(성공 · �
     assert.equal(f(u), null, `★ 아직 허용 전인 화면을 «돌아왔다» 로 읽는다: ${u}`);
   }
 });
+t("DR11 ★ 이 워크스페이스가 아닌 곳의 콜백 — 바로 실패(1분 기다리지 않는다) · 콜백 주소를 모르면 종전대로(#6498)", () => {
+  const relay = (search) => { const q = new URLSearchParams(search); if (q.get("github") === "ok") return { ok: true, err: "" }; if (q.get("github_error") != null) return { ok: false, err: q.get("github_error") }; return null; };
+  const own = "https://new-ws.app.lvly.io/oauth/callback";
+  const f = (u, cb = own) => need().directReturned(u, relay, cb);
+  //  B3 실제로 난 일 — 깃허브가 설치 뒤 다른 워크스페이스의 콜백으로 보냈다.
+  const other = "https://lively-46e3.app.lvly.io/oauth/callback?code=db010b8&installation_id=193996956&setup_action=install&state=a.b.c";
+  const bad = f(other);
+  assert.equal(bad?.ok, false, "★ 남의 워크스페이스 콜백을 «허용 마치고 돌아옴» 으로 읽어 1분을 기다린다");
+  assert.equal(bad?.elsewhere, true, "남의 콜백인데 그 까닭을 표시하지 않는다(문구를 가를 수 없다)");
+  //  B2 · B5 같은 출처는 종전처럼 돌아옴 — 호스트 대문자 · 기본 포트 표기 · 끝 슬래시는 같은 출처다
+  for (const u of ["https://new-ws.app.lvly.io/oauth/callback?code=a&state=b", "https://NEW-WS.app.lvly.io:443/oauth/callback/", "https://new-ws.app.lvly.io/oauth/callback"]) {
+    assert.deepEqual(f(u), { ok: true, err: "" }, `같은 출처를 남의 콜백으로 본다: ${u}`);
+  }
+  assert.deepEqual(f("https://gw.example/oauth/callback?code=a", "https://GW.example:443/"), { ok: true, err: "" }, "콜백 주소 쪽의 대문자 · 포트 표기");
+  //  B6 같은 호스트라도 스킴 · 포트가 다르면 다른 출처
+  for (const u of ["http://new-ws.app.lvly.io/oauth/callback?code=a", "https://new-ws.app.lvly.io:8443/oauth/callback?code=a"]) {
+    assert.equal(f(u)?.elsewhere, true, `다른 출처를 같은 출처로 본다: ${u}`);
+  }
+  //  B4 ★ 콜백 주소를 모르면(새로 들인 값이 없음 · 빈 값 · 깨진 값 · 출처 없는 주소) 막지 않는다 — 종전 동작
+  for (const cb of [undefined, null, "", "not a url", "about:blank"]) {
+    assert.deepEqual(need().directReturned(other, relay, cb), { ok: true, err: "" }, `콜백 주소를 모르는데 남의 콜백이라고 막는다: ${String(cb)}`);
+  }
+  assert.deepEqual(need().directReturned(other, relay), { ok: true, err: "" }, "콜백 주소를 넘기지 않는 옛 부름이 막힌다");
+  //  배선 — 화면은 연결 상태에서 읽은 이 워크스페이스의 콜백 주소를 넘기고, 남의 콜백이면 그 까닭의 문구를 쓴다
+  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(hub, /directReturned\(url, relayReturnOf, hubCallback\(\)\)/, "★ 화면이 콜백 주소를 넘기지 않는다(판정이 늘 종전대로 돈다)");
+  assert.match(hub, /prereq\.callback_url/, "화면이 연결 상태의 콜백 주소를 읽지 않는다");
+  assert.match(hub, /back\.elsewhere \? HUB_COPY\.directElsewhere/, "남의 콜백인데 일반 실패 문구를 쓴다");
+  assert.doesNotMatch(hub, /끝까지 진행했는지 봐 주세요/, "1분 시한 문구가 사용자 탓으로 읽힌다");
+  //  B1 중계 결과 표지는 출처와 상관없이 종전 그대로(성공 · 실패 사유)
+  assert.deepEqual(f("https://new-ws.app.lvly.io/ui/?github=ok#/connect/github"), { ok: true, err: "" });
+  assert.deepEqual(f("https://elsewhere.example/ui/?github_error=denied#/connect/github"), { ok: false, err: "denied" });
+  //  B7 허용 전 화면 · 비슷한 경로 · 빈 값은 판정 없음
+  for (const u of ["https://github.com/login/oauth/authorize?client_id=1", "https://lively-46e3.app.lvly.io/oauth/callback-x", "https://app.lvly.io/oauth/github/callback?code=a", "", "not a url"]) {
+    assert.equal(f(u), null, `아직 돌아오지 않은 화면에 판정을 내린다: ${u}`);
+  }
+});
 t("기본 브라우저에는 해당 앱의 승인 시작 주소만 보낸다", () => {
   const allow = need().browserAuthorization;
   const page = "https://linear.app/oauth/authorize";
