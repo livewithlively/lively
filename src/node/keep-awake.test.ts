@@ -217,13 +217,31 @@ t("K8 윈도우 · 출력 모양이 다르면 모름", () => {
   assert.equal(parseWinPowerCaps(""), null);
   assert.equal(parseWinPowerCaps("Add-Type : Cannot add type\r\n"), null);
 });
-t("K11 윈도우 감지 스크립트 — 인코딩 전달 · ASCII · 세 칸(덮개 2 · 배터리 30 · 단기 31)을 읽는다", () => {
+t("K11 윈도우 감지 스크립트 — 인코딩 전달 · ASCII · 네 칸(덮개 2 · 배터리 30 · 단기 31 · 최신 대기 20)을 읽는다", () => {
   const s = winPowerCapsScript();
   // eslint-disable-next-line no-control-regex
   assert.ok(!/[^\x00-\x7F]/.test(s), "비ASCII 문자가 섞이면 안 된다");
   assert.ok(s.includes("GetPwrCapabilities"));
   const idx = [...s.matchAll(/\$c\[(\d+)\]/g)].map((m) => Number(m[1]));
-  assert.deepEqual(idx, [2, 30, 31], "SYSTEM_POWER_CAPABILITIES 의 LidPresent · SystemBatteriesPresent · BatteriesAreShortTerm 자리");
+  assert.deepEqual(idx, [2, 30, 31, 20], "SYSTEM_POWER_CAPABILITIES 의 LidPresent · SystemBatteriesPresent · BatteriesAreShortTerm · AoAc 자리");
+});
+t("K22 ★ 윈도우 최신 대기(S0) — aoac=1 이면 쓴다 · 0 이면 안 쓴다 · 칸이 없으면(옛 출력) 모른다", () => {
+  assert.deepEqual(parseWinPowerCaps("lid=0 batteries=0 shortterm=0 aoac=1\r\n"), { ...DESKTOP, standby: true });
+  assert.deepEqual(parseWinPowerCaps("lid=1 batteries=1 shortterm=0 aoac=0\r\n"), { ...LAPTOP, standby: false });
+  const old = parseWinPowerCaps("lid=0 batteries=0 shortterm=0\r\n");
+  assert.ok(old && !("standby" in old), "모르는데 최신 대기 칸을 싣는다 — 화면이 «안 쓴다» 로 읽는다");
+  //  감지 스크립트가 실제로 내는 모양을 읽는다(스크립트와 읽기가 따로 놀지 않게)
+  const line = "lid=1 batteries=1 shortterm=0 aoac=1";
+  assert.ok(/'lid=' \+ \$c\[2\] \+ ' batteries=' \+ \$c\[30\] \+ ' shortterm=' \+ \$c\[31\] \+ ' aoac=' \+ \$c\[20\]/.test(winPowerCapsScript()), "출력 모양이 읽기와 어긋난다");
+  assert.deepEqual(parseWinPowerCaps(line), { ...LAPTOP, standby: true });
+});
+t("K23 ★ 최신 대기를 안 쓴다고 잰 윈도우 PC 만 그 구멍이 빠진다 — 쓰거나 모르면 남고, 맥은 상관없다", () => {
+  assert.deepEqual(keepAwakeGaps("win32", true, { ...DESKTOP, standby: false }), []);
+  assert.deepEqual(keepAwakeGaps("win32", false, { ...LAPTOP, standby: false }), ["battery"]);
+  assert.deepEqual(keepAwakeGaps("win32", true, { ...DESKTOP, standby: true }), ["modern-standby"]);
+  assert.deepEqual(keepAwakeGaps("win32", true, DESKTOP), ["modern-standby"], "모르는데 구멍을 뺀다");
+  assert.deepEqual(keepAwakeGaps("darwin", true, { ...DESKTOP, standby: true }), [], "맥에 윈도우 구멍을 단다");
+  assert.deepEqual(keepAwakeSpec("win32", 1, { exists: yes, hardware: { ...DESKTOP, standby: false } })?.gaps, []);
 });
 t("K12 ★ 새 변수 부재 — 하드웨어를 모르면 구멍이 종전과 같다", () => {
   for (const hw of [undefined, null]) {
