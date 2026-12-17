@@ -341,7 +341,9 @@ export async function pauseGithubCollectors(db: PoolClient, owner: string, insta
   if (installation && previous.rows[0]?.installation === installation) return [];
   const changed = await db.query(
     `UPDATE org_collector SET enabled=false, version=version+1, updated_at=now(), updated_by=$2
-      WHERE preset_key='github' AND enabled AND config->>'token_source'=$1 RETURNING id`, [owner, member]);
+      WHERE preset_key='github' AND enabled AND config->>'token_source'=$1
+        AND lower(coalesce(nullif(trim(config->>'host'), ''), 'github.com'))='github.com'
+      RETURNING id`, [owner, member]);
   const ids = changed.rows.map(r => Number(r.id));
   if (!ids.length) return [];
   await db.query("UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])",
