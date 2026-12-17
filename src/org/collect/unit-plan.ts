@@ -321,6 +321,9 @@ const QUOTA_PATTERNS: RegExp[] = [
   /limit\s+reached\s*[∙·•|-]\s*resets/i,
   /rate_limit_error/i,
   /\b429\b[\s\S]{0,80}?rate[\s_-]?limit/i,
+  //  Claude 2.1 판의 `-p` 결과 문장 — «You've hit your weekly limit · resets Dec 19, 6am (Asia/Seoul)»(#6514 실측 2026-12-14~17:
+  //   한도에 걸린 수집 실행 17판이 이 문구로 끝났는데 위 패턴에 안 맞아 «실행 오류» 로 셌다). 종류 낱말(weekly · session · Opus …)이 0~2개 낀다.
+  /\bhit\s+your\s+(?:[\w-]+\s+){0,2}limit\b/i,
 ];
 
 function quotaEvidence(stderr: string, summary: string): string | null {
