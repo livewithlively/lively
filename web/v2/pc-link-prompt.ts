@@ -42,8 +42,15 @@ function settledState(bridge: Bridge, deadline: number): Promise<ComputerState |
     if (finished) off();   // 구독하는 그 자리에서 답이 왔다 — 받은 뒤에 끊는다
   });
 }
-/** 지금 띄워도 되나 — 지나가는 자리가 아니고, 다른 창이 없고, 셸이 잠겨 있지 않다. */
-const free = (): boolean => linkPromptRouteOk(location.hash) && !document.querySelector(BUSY_SEL) && !document.querySelector('#v2-root[inert]');
+/**
+ * 지금 띄워도 되나 — 지나가는 자리가 아니고, **보이는** 다른 창이 없고, 셸이 잠겨 있지 않다.
+ *  ★ 보이는 것만 센다 — 곁칸 [웹] 은 페이지 대화상자 카드(aria-modal)를 숨긴 채 늘 문서에 둔다(v2/panes-parts.ts pn-web-dlg).
+ *   그걸 세면 [웹] 칸이 열려 있는 동안 영영 묻지 않는다. 숨은 요소(display:none 안)는 그림 상자가 0개다.
+ */
+const shown = (e: Element): boolean => e.getClientRects().length > 0;
+const free = (): boolean => linkPromptRouteOk(location.hash)
+  && !Array.from(document.querySelectorAll(BUSY_SEL)).some(shown)
+  && !document.querySelector('#v2-root[inert]');
 
 /**
  * 셸이 선 뒤 한 번 부른다. 끝난 사유를 돌려준다(시험이 그 값을 본다 — 화면은 쓰지 않는다).

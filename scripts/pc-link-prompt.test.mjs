@@ -40,6 +40,8 @@
 //   D9 업데이트 뒤에도 앱이 추가 연결을 모른다             → 연결 0회 · 미룬다(다음에 같은 업데이트를 또 권하지 않게)
 //   D9b 업데이트만으로 이미 연결됨                          → 연결 0회 · 연결됨으로 끝
 //   D10 다른 창(공유 안내 덮개)이 떠 있으면 기다렸다가 닫히면 띄운다 · 기다리는 동안 상태도 안 읽는다
+//   D10b ★ 숨은 창 요소(곁칸 [웹] 의 페이지 대화상자 카드 — hidden 안의 aria-modal)는 «떠 있는 창» 이 아니다 → 바로 띄운다
+//        보이는 aria-modal 은 떠 있는 창이다 → 기다린다
 //   D11 지나가는 주소(#/activate)에서는 기다렸다가 처음 설정(#/welcome)으로 오면 띄운다
 //   D12 한 번만 돈다 — 두 번째 부름은 상태도 안 읽는다(again 없이)
 //   D13 기다림 상한을 넘기면 포기 — 창 없음 · 상태 0
@@ -315,6 +317,18 @@ async function PAGE_MAIN() {
   R.d10 = { shownWhileCovered: !!dialog(), stateWhileCovered: count("state") };
   cover.remove(); const d10 = await waitDialog(); R.d10.shownAfter = !!d10; press("cancel"); R.d10.out = await p;
 
+  // D10b — 숨은 aria-modal(곁칸 [웹] 의 페이지 대화상자 카드와 같은 꼴)은 세지 않는다 · 보이는 것은 센다
+  fresh(); states = [base({ workspaceLink: "available", canLink: true })];
+  const webDlg = document.createElement("div"); webDlg.className = "pn-web-dlg"; webDlg.hidden = true;
+  const webCard = document.createElement("div"); webCard.className = "pn-web-dlg-card"; webCard.setAttribute("role", "alertdialog"); webCard.setAttribute("aria-modal", "true");
+  webDlg.appendChild(webCard); document.body.appendChild(webDlg);
+  p = run(); const d10b = await waitDialog(1500);
+  R.d10b = { shownWithHidden: !!d10b }; press("cancel"); R.d10b.out = await p;
+  fresh(); states = [base({ workspaceLink: "available", canLink: true })];
+  webDlg.hidden = false;
+  p = run(); await sleep(250); R.d10b.shownWithVisible = !!dialog(); R.d10b.stateWithVisible = count("state");
+  webDlg.remove(); const d10c = await waitDialog(); R.d10b.shownAfterRemove = !!d10c; press("cancel"); R.d10b.out2 = await p;
+
   // D11 — 지나가는 주소
   fresh(); states = [base({ workspaceLink: "available", canLink: true })]; location.hash = "#/activate";
   p = run(); await sleep(250);
@@ -437,6 +451,14 @@ t("D10 ★ 다른 창이 떠 있으면 닫힐 때까지 기다린다(그동안 �
   assert.equal(R.d10.stateWhileCovered, 0);
   assert.equal(R.d10.shownAfter, true);
   assert.equal(R.d10.out, "dismissed");
+});
+t("D10b ★ 숨은 창 요소(곁칸 [웹] 의 대화상자 카드)는 세지 않고 바로 묻는다 · 보이면 기다린다", () => {
+  assert.equal(R.d10b.shownWithHidden, true, "숨은 aria-modal 때문에 묻지 않았다 — [웹] 칸이 열려 있으면 영영 안 묻는다");
+  assert.equal(R.d10b.out, "dismissed");
+  assert.equal(R.d10b.shownWithVisible, false);
+  assert.equal(R.d10b.stateWithVisible, 0);
+  assert.equal(R.d10b.shownAfterRemove, true);
+  assert.equal(R.d10b.out2, "dismissed");
 });
 t("D11 ★ 지나가는 주소에서는 기다렸다가 처음 설정 화면으로 오면 띄운다", () => {
   assert.equal(R.d11.shownOnActivate, false);
