@@ -7,7 +7,7 @@ import { setImmediate as tick } from "node:timers/promises";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { memberAiEnv, memberHomes } from "./member-ai.js";
+import { bindVerifiedClaudeProfile, memberAiEnv, memberHomes } from "./member-ai.js";
 import { memberAiJobs, pcAiJobs, validPcAction, deviceAuthUrl } from "./pc-ai.js";
 
 const id = "a".repeat(32);
@@ -131,4 +131,67 @@ test("shared profile operations do not expose the owner's login or cross member 
     assert.equal((await status("a-b"))[ai], true);
     assert.equal((await status("a.b"))[ai], false);
   }
+});
+
+test("shared status and actions reuse only the verified personal Claude directory", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "member-ai-"));
+  const gateway = process.env.LIVELY_GATEWAY_URL;
+  t.after(() => {
+    if (gateway === undefined) delete process.env.LIVELY_GATEWAY_URL;
+    else process.env.LIVELY_GATEWAY_URL = gateway;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  process.env.LIVELY_GATEWAY_URL = "https://one.example";
+  const member = "a-b";
+  const fresh = memberHomes(member, root);
+  const legacy = path.join(root, member, "claude");
+  fs.mkdirSync(legacy, { recursive: true });
+  // A directory alone is ambiguous: "a.b" also used to map to "a-b".
+  assert.deepEqual(memberHomes(member, root), fresh);
+  assert.throws(() => bindVerifiedClaudeProfile("a.b", root));
+  bindVerifiedClaudeProfile(member, root);
+  assert.deepEqual(memberHomes(member, root), { ...fresh, claudeRoot: legacy });
+  assert.notEqual(memberHomes("a.b", root).claudeRoot, legacy);
+  process.env.LIVELY_GATEWAY_URL = "https://two.example";
+  assert.notEqual(memberHomes(member, root).claudeRoot, legacy);
+  assert.throws(() => bindVerifiedClaudeProfile(member, root), { code: "EEXIST" });
+  process.env.LIVELY_GATEWAY_URL = "https://one.example";
+
+  let connected = true;
+  const shared = memberAiJobs(() => ["claude"], async (_keys, env) =>
+    ({ logins: { claude: env.CLAUDE_CONFIG_DIR === legacy && connected } }),
+    async () => false, (_ai, action, env) => {
+      assert.equal(env!.CLAUDE_CONFIG_DIR, legacy);
+      assert.equal(env!.CODEX_HOME, fresh.codexHome);
+      connected = action === "login";
+      const f = fixture();
+      queueMicrotask(() => f.child.emit("close", 0));
+      return f.child as unknown as ChildProcessWithoutNullStreams;
+    }, root);
+  t.after(shared.discard);
+  const status = () => shared.handle({ member, action: "status" });
+  assert.deepEqual(await status(), { claude: true });
+  for (const action of ["logout", "login"]) {
+    const job = { member, ai: "claude", action, id: (action === "login" ? "a" : "b").repeat(32) };
+    assert.deepEqual(shared.handle(job), { state: "running" });
+    await tick();
+    assert.deepEqual(shared.handle({ ...job, action: "poll" }), { state: "done" });
+    assert.deepEqual(await status(), { claude: action === "login" });
+    assert.equal(memberHomes(member, root).claudeRoot, legacy);
+  }
+  // A newer profile wins even if empty or signed out.
+  fs.mkdirSync(fresh.claudeRoot, { recursive: true });
+  assert.deepEqual(memberHomes(member, root), fresh);
+
+  // A valid binding stops working when its parent is replaced with a link.
+  const other = memberHomes("alice", root);
+  const parent = path.join(root, "alice");
+  const target = path.join(root, "other");
+  fs.mkdirSync(path.join(parent, "claude"), { recursive: true });
+  bindVerifiedClaudeProfile("alice", root);
+  assert.equal(memberHomes("alice", root).claudeRoot, path.join(parent, "claude"));
+  fs.renameSync(parent, target);
+  fs.symlinkSync(target, parent, "junction");
+  assert.throws(() => bindVerifiedClaudeProfile("alice", root), /no eligible/);
+  assert.deepEqual(memberHomes("alice", root), other);
 });
