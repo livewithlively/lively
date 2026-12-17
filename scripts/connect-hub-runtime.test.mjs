@@ -2058,7 +2058,20 @@ async function PAGE_MAIN() {
     const done = { banner: banner(), popup: doneBox() };
     routes.length = 0;
     await doneOk();
-    return { wait, switched, restored, hidden, done, returns, routes: routes.slice(), after: doneBox() };
+    const first = { returns, routes: routes.slice(), after: doneBox() };
+    //  (#6324 격리 리뷰) 같은 로그인 탭을 다시 쓴다 — 그 PC 가 로그아웃됐다가 다시 로그인하면 창이 또 서고 또 돌려보낸다(갇히지 않는다).
+    srv.devices[0].logins.claude = false;
+    window.dispatchEvent(new Event("focus")); await sleep(300);
+    const relogout = { banner: banner(), popup: doneBox() };
+    srv.devices[0].logins.claude = true;
+    window.dispatchEvent(new Event("focus")); await sleep(300);
+    const second = doneBox();
+    await doneOk();
+    //  꺼진 컴퓨터 — 여기서 할 일이 없으니 돌아가는 단추가 있다.
+    srv.devices[0].logins.claude = false; srv.devices[0].online = false;
+    window.dispatchEvent(new Event("focus")); await sleep(300);
+    const off = banner();
+    return { wait, switched, restored, hidden, done, ...first, relogout, second, returns2: returns, off };
   });
   await step("pc5", async () => {
     srv = base(); srv.claude = false; srv.codex = false; srv.claudePc = true;
@@ -4533,6 +4546,10 @@ t("PC6 기기 로그인 안내는 현재 카드의 기기를 확인하고 원래
     popup: { title: "✓ Office에서 Claude 로그인을 마쳤어요", msg: "쓰던 글로 돌아갈게요. 글은 그대로 있으니 다시 보내 주세요.", n: 1 } });
   //  돌아가는 곳은 이 탭을 연 탭(쓰던 글)이다 — 주소로 찾지 않는다.
   assert.deepEqual([r.returns, r.routes, r.after], [1, [], null]);
+  assert.deepEqual(r.relogout, { banner: { state: "wait", head: "Office에서 Claude 로그인이 필요해요", back: false, backPrimary: false }, popup: null });
+  assert.equal(r.second && r.second.title, "✓ Office에서 Claude 로그인을 마쳤어요", "★ 같은 탭에서 두 번째로 마친 로그인에 창이 서지 않았다(갇힌다)");
+  assert.equal(r.returns2, 2);
+  assert.deepEqual(r.off, { state: "stuck", head: "Office에서 Claude 로그인이 필요해요", back: true, backPrimary: false });
 });
 t("PC6 ★ Claude · ChatGPT 가 아닌 AI 는 종전 띠 — 까닭 · 그 줄 아래 로그인 칸 → «마쳤어요» 창 · Esc 로 닫아도 돌아간다", () => {
   const r = got("pc6");

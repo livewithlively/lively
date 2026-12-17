@@ -1366,7 +1366,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const d = doneWait;
     if (!d || gone || !shownWatch?.shown()) return;
     doneWait = null; doneSeen = d.key;
-    void showLoginDone(d.copy).then(() => { if (!gone) d.go(); });
+    //  창이 떠 있는 사이 이 화면이 내려가도(뒤로 가기 · 탭 닫기) [확인] 은 돌려보낸다 — «돌아갈게요» 라고 말한 창이 아무 일도 안 하면 안 된다.
+    void showLoginDone(d.copy).then(() => d.go());
   }
   function askDone(key: string, copy: ReturnType<typeof loginDoneCopy>, go: () => void): void {
     if (gone || doneSeen === key) return;
@@ -1413,7 +1414,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     //  (#6324) 돌아가는 단추는 **여기서 할 수 있는 일이 없을 때만** 둔다(이 서버에 그 AI 가 없다 · 그 컴퓨터를 못 찾는다).
     //   로그인할 수 있는 동안 두면 — 돌아가 [시키기] 를 누르면 같은 안내로 다시 온다(원준 2026-12-18). 마치면 단추가 아니라 창이 돌려보낸다.
-    const stuck = !done && (pc ? device === null : !row && !!aiList);
+    //   꺼진 컴퓨터도 여기서는 할 수 있는 일이 없다 — 켜거나, 돌아가 다른 컴퓨터를 고른다.
+    const stuck = !done && (pc ? device === null || device?.online === false : !row && !!aiList);
     aiCentral.hidden = false;
     aiCentral.dataset.state = done ? 'done' : stuck ? 'stuck' : 'wait';
     aiCentral.replaceChildren(
@@ -1421,6 +1423,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       ...(pc && device?.online && !device.selected && !done ? [el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'pc', text: '해당 컴퓨터 보기', onclick: () => { void aiList?.focusPcLogin(pc, key); } })] : []),
       ...(back && stuck ? [el('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'back', text: login.draft ? '쓰던 글로 돌아가기' : '원래 화면으로', onclick: goBack })] : []));
     if (done && back) askDone(['banner', key, pc ?? '', back].join('|'), loginDoneCopy(label, { pc: device?.name ?? null, draft: login.draft }), () => returnBack(back));
+    else if (!done && device !== undefined) {
+      //  (#6324 격리 리뷰) 다시 «로그인 전» 이다(그 PC 가 로그아웃 · 꺼짐 · 만료) — 띠의 창은 다시 마칠 때 또 선다. 같은 로그인 탭을 다시 쓰면
+      //   (openFromCurrent 가 같은 탭을 고른다) 지난번 표시가 남아 창도 단추도 없이 갇혔다. 기다리던 창도 걷는다(마쳤다는 말이 이제 틀리다).
+      if (doneSeen.startsWith('banner|')) doneSeen = '';
+      if (doneWait?.key.startsWith('banner|')) doneWait = null;
+    }
   }
   function showLogin(target: ImportLoginTarget | null): void {
     if (gone) return;
@@ -1533,7 +1541,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (o.back) {
       const back = o.back;
       const label = groups?.ai.find((x) => x.icon === o.ai)?.label ?? AI_BRAND[o.ai] ?? o.ai;
-      askDone(['flow', o.ai, o.why ?? '', o.app ?? '', back].join('|'), loginDoneCopy(label, { draft: draftOf(o) }), () => { if (RUN.flow?.done) flowClose(false); returnBack(back); });
+      askDone(['flow', o.ai, o.why ?? '', o.app ?? '', back].join('|'), loginDoneCopy(label, { draft: draftOf(o) }), () => { if (!gone && RUN.flow?.done) flowClose(false); returnBack(back); });
     }
   }
   /** 그 앱의 상세로 — 흐름의 주소를 상세의 주소로 바꿔치기한다(뒤로 가기가 로그인으로 돌아오지 않게). */
