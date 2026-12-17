@@ -218,7 +218,7 @@ cat > "$LIVELY_DIR/bin/lively" <<'SHIM'
 #!/bin/sh
 # lively 런처 — lively CLI 를 적절한 Node 로 실행한다. (kit/cli/bootstrap.sh · user-install.mjs 가 생성)
 set -e
-LV="${LIVELY_HOME:-$HOME}/.lively"
+LV="${LIVELY_MACHINE_HOME:-${LIVELY_HOME:-$HOME}}/.lively"
 N="$LV/runtime/current/bin/node"
 [ -x "$N" ] || N="$(command -v node 2>/dev/null || true)"
 [ -n "$N" ] || { echo "lively: Node 를 찾을 수 없습니다. 다시 설치하세요:  curl -fsSL <게이트웨이>/cli | sh" >&2; exit 1; }

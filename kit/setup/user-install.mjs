@@ -310,7 +310,7 @@ const CLI_SHIM = [
   "#!/bin/sh",
   "# lively 런처 — lively CLI 를 적절한 Node 로 실행한다. (kit/cli/bootstrap.sh · user-install.mjs 가 생성)",
   "set -e",
-  'LV="${LIVELY_HOME:-$HOME}/.lively"',
+  'LV="${LIVELY_MACHINE_HOME:-${LIVELY_HOME:-$HOME}}/.lively"',
   'N="$LV/runtime/current/bin/node"',
   '[ -x "$N" ] || N="$(command -v node 2>/dev/null || true)"',
   '[ -n "$N" ] || { echo "lively: Node 를 찾을 수 없습니다. 다시 설치하세요:  curl -fsSL <게이트웨이>/cli | sh" >&2; exit 1; }',
@@ -754,7 +754,8 @@ function codexAutoApproveLines(includeLocal = true) {
 //   ⚠ LIVELY_TOKEN 은 넘기지 않는다 — pane 의 그 값은 훅 토큰(세션 최소권한)이라 MCP 가 집으면 권한이 틀린다(lively-mcp-local 머리말).
 //   ⚠ codex 의 공용 백그라운드 서버(app-server)가 띄운 MCP 는 세션의 자식이 아니라 이 길로도 세션 환경이 닿지 않는다 —
 //     그쪽은 남은 구멍이다(세션마다 도는 TUI 의 MCP 는 닿는다).
-const CODEX_MCP_ENV_VARS = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_MODE", "LIVELY_HOME", "LIVELY_APP_ID", "LIVELY_SESSION_KIND"];
+const CODEX_MCP_ENV_VARS = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_MODE", "LIVELY_HOME", "LIVELY_APP_ID", "LIVELY_SESSION_KIND",
+  "LIVELY_MACHINE_HOME", "LIVELY_LINK_KEY", "LIVELY_WORKSPACE", "LIVELY_GATEWAY_URL", "CODEX_THREAD_ID", "CODEX_SESSION_ID"];
 const codexEnvVarsLine = () => `env_vars = ${JSON.stringify(CODEX_MCP_ENV_VARS)}`;
 
 function codexLivelyServerLines(mcpUrl) {

@@ -3645,7 +3645,7 @@ t("CL5 ★ 배선 — 로그인 단추는 로그인만, 설치는 «이 컴퓨�
   assert.ok(at('start("login-token"') < at('start("install-multi"'), "로그인 전에 설치한다");
   assert.ok(at('start("install-multi"') < at('start("work-root-add"'), "작업 폴더 순서가 틀렸다");
   assert.ok(at('start("work-root-add"') < at('start("node-start"'), "노드를 먼저 세운다");
-  assert.match(ap, /env: \{ LIVELY_TOKEN: login\.token \}/, "토큰을 env 로 넘기지 않는다");
+  assert.match(ap, /env: \{\s*LIVELY_TOKEN: login\.token, LIVELY_LINK_NAME: login\.workspace \|\| "" \}/, "토큰을 env 로 넘기지 않는다");
   assert.ok(!/argv.*login\.token|login\.token.*argv/.test(ap), "토큰이 argv 로 샌다");
   assert.match(ap, /if \(!c\.ok\) \{ markRow\("cli", "fail"/, "명령어 확보 실패에서 멈추지 않는다");
   // 웹(원격 페이지)으로 가는 진행 줄엔 토큰이 없다 — 줄은 setupRows 의 글과 사유뿐이고, 토큰은 env 로만 간다.
@@ -3690,7 +3690,7 @@ t("CL7 ★ 부트스트랩 출처는 경로가 정한다 — 계정(클라우드
   const wl = main.slice(main.indexOf("async function workspaceLogin(target) {"), main.indexOf("async function applySetup("));
   assert.ok(wl.length > 300, "workspaceLogin 을 못 잘랐다");
   assert.match(fn, /const login = await workspaceLogin\(target\);/, "설치 흐름이 로그인 걸음의 답을 쓰지 않는다");
-  assert.match(wl, /return \{ ok: true, cloud: true, gateway: g\.gateway, token: g\.token \};/, "계정 경로를 클라우드로 표시하지 않는다");
+  assert.match(wl, /return \{ ok: true, cloud: true, gateway: g\.gateway, token: g\.token, workspace: g\.workspace \};/, "계정 경로를 클라우드로 표시하지 않는다");
   assert.match(wl, /return \{ ok: true, cloud: false, gateway: target\.gateway, token \};/, "회사 서버 경로가 그 서버 주소를 안 쓴다 [E5]");
   assert.ok(!/state\.gatewayUrl/.test(fn) && !/state\.gatewayUrl/.test(wl), "저장된 게이트웨이 주소를 본다 — 새 PC 엔 그 값이 null 이라 제자리다");
   // 확보 단계는 **한 벌**이어야 한다(두 벌이 되면 한쪽만 낡는다) — 부르는 자리도 설치 흐름 하나뿐이다.
@@ -4249,7 +4249,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.ok(main.indexOf("const fromGateway =") < main.indexOf("const onComputer ="), "판정이 선언되기 전에 등록한다");
     const PUSH = ["COMPUTER_CHANGE", "COMPUTER_PROGRESS"];
     const invoke = Object.keys(IPC_WEB).filter((k) => k.startsWith("COMPUTER_") && !PUSH.includes(k));
-    assert.equal(invoke.length, 16, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);   // #6355 — AI_PC_LOGOUT
+    assert.equal(invoke.length, 17, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);   // #6355 — AI_PC_LOGOUT
     for (const k of invoke) {
       assert.equal(main.split(`onComputer(IPC_WEB.${k},`).length - 1, 1, `${k} 가 onComputer 로 한 번 등록되지 않았다`);
       assert.ok(!new RegExp(`ipcMain\\.(handle|on|once|handleOnce)\\(IPC_WEB\\.${k}\\b`).test(main), `${k} 를 출처 확인 없이 등록했다`);
@@ -4262,6 +4262,10 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
     const handler = (k) => { const at = main.indexOf(`onComputer(IPC_WEB.${k},`); assert.ok(at > 0, k); return main.slice(at, main.indexOf("\n});", at) + 4); };
     const order = (src, a, b, why) => { const i = src.indexOf(a), j = src.indexOf(b); assert.ok(i >= 0 && j >= 0 && i < j, why); };
+    const link = handler("COMPUTER_WORKSPACE");
+    order(link, 'await ask("여기에도 연결"', 'await workspaceLogin(', "추가 연결 전 사람이 승인해야 한다");
+    order(link, 'await ask("연결 해제"', 'return start("logout", {}, internal)', "이 연결을 해제하기 전에 확인해야 한다");
+    order(link, 'await dialog.showOpenDialog(', 'start("remember-workspace"', "기억할 경로는 사람이 골라야 한다");
     const ns = handler("COMPUTER_NODE_START");
     order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(presentGateway()) })))) return { ok: false };", 'const r = await start("node-start", {});', "노드를 확인 없이 켠다");
     //  켜기 · 끄기 뒤엔 그 상태가 될 때까지 다시 잰다 — 안 그러면 30초 폴링까지 화면이 옛 상태로 남는다(원준 2026-12-09)
@@ -4286,13 +4290,13 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.equal(main.split('start("update"').length - 1, 2, "키트 업데이트를 부르는 자리가 확인된 설치 복구와 다리 말고도 있다");
     const setup = main.slice(main.indexOf("async function applySetup("), main.indexOf("async function computerSetupApply("));
     assert.ok(setup.includes('await start("update", {}, { internal: true })'), "설치 복구는 확인을 받은 설정 안에서만 실행한다");
-    //  노드 시작은 세 곳뿐이다 — 트레이(사람이 이 컴퓨터에서 직접 누른다) · 다리(확인 뒤) · 설치의 끝(설치 확인 창에 «웹에서 이 컴퓨터 쓰기 켜기» 로 적었다).
+    //  추가 연결도 별도 네이티브 확인을 거친다. 노드 시작은 네 곳뿐이다 — 트레이(사람이 이 컴퓨터에서 직접 누른다) · 다리(확인 뒤) · 설치의 끝(설치 확인 창에 «웹에서 이 컴퓨터 쓰기 켜기» 로 적었다).
     //  자리마다 그 줄을 품은 최상위 구문(0열에서 시작하는 주석 아닌 줄)을 찾아 이름을 댄다.
     const lines = main.split("\n");
     const owner = (lineNo) => { for (let j = lineNo; j >= 0; j--) if (/^\S/.test(lines[j]) && !/^(\/\/|\/\*|\*)/.test(lines[j])) return lines[j]; return ""; };
     const where = lines.flatMap((ln, i) => (ln.includes('start("node-start"') ? [owner(i)] : [])).map((h) =>
-      /^function onMenu\(/.test(h) ? "tray" : /^onComputer\(IPC_WEB\.COMPUTER_NODE_START,/.test(h) ? "bridge" : /^async function applySetup\(/.test(h) ? "setup" : h.slice(0, 60));
-    assert.deepEqual(where.sort(), ["bridge", "setup", "tray"], `노드를 켜는 자리가 셋(트레이 · 다리 · 설치의 끝)이 아니다: ${where}`);
+      /^function onMenu\(/.test(h) ? "tray" : /^onComputer\(IPC_WEB\.COMPUTER_NODE_START,/.test(h) ? "bridge" : /^async function applySetup\(/.test(h) ? "setup" : /^onComputer\(IPC_WEB\.COMPUTER_WORKSPACE,/.test(h) ? "workspace" : h.slice(0, 60));
+    assert.deepEqual(where.sort(), ["bridge", "setup", "tray", "workspace"], `노드를 켜는 자리가 넷(트레이 · 다리 · 설치의 끝 · 추가 연결)이 아니다: ${where}`);
     //  확인은 사람이 보고 있는 워크스페이스 창에 붙여서만 — 숨겼거나 내렸으면 묻지도 않고 거절한다(첫 단추만 «예»).
     const co = main.slice(main.indexOf("async function confirmOnApp("), main.indexOf("// ── 로그인(#5650"));
     assert.match(co, /if \(!appWinVisible\(\) \|\| appWin\.isMinimized\(\)\) return false;/, "아무도 안 보는 화면의 요청에 확인 창을 띄운다");

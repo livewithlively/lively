@@ -2541,16 +2541,14 @@ async function applySetup({ tools, target, rows: rows0, still }) {
   //  앱이 권한 설치(auto-tool)는 저장 직전에 «아직 그 워크스페이스를 보고 있나» 를 본다 — 명령어를 까는 몇 분 사이 옮겼으면 매지 않는다(확인 창에 적은 곳에만 맨다).
   if (still && !still()) { markRow("cli", "fail", { reason: "워크스페이스가 바뀌어 로그인 정보를 저장하지 않았습니다." }); return finish(); }
   // 로그인 정보를 이 PC 에 저장한다 — 토큰은 argv 가 아니라 env 로(ipc-contract login-token 주석).
-  const other = !!state.gatewayUrl && normGateway(state.gatewayUrl) !== normGateway(login.gateway);
-  if ((other || pcLinks()) && !rows.some(r => r.id === "node")) {
+  const links = pcLinks();
+  const bound = presentGateway();
+  if ((bound || links) && bound !== normGateway(login.gateway)) {
     markRow("cli", "fail", { reason: "먼저 내 컴퓨터에서 이 워크스페이스에 PC를 연결해 주세요." });
     return finish();
   }
-  if (other || pcLinks()) {
-    markRow("cli", "fail", { reason: "내 컴퓨터에서 이 PC를 여기에도 연결을 눌러 주세요." });
-    return finish();
-  }
-  const lr = await start("login-token", { gateway: login.gateway }, { internal: true, env: {
+  // 기존 연결의 도구 배선은 공용 설치본에서만 한다. 연결을 추가하는 동작은 별도 확인을 받는다.
+  const lr = links ? { ok: true } : await start("login-token", { gateway: login.gateway }, { internal: true, env: {
     LIVELY_TOKEN: login.token, LIVELY_LINK_NAME: login.workspace || "" } });
   if (!lr.ok) { markRow("cli", "fail", { reason: lr.error || "로그인 정보를 저장하지 못했습니다." }); return finish(); }
   markRow("cli", "done");
@@ -2606,7 +2604,7 @@ async function applySetup({ tools, target, rows: rows0, still }) {
     markRow("workroot", "run");
     try { mkdirSync(WORK_ROOT, { recursive: true }); } catch { /* CLI 가 사유를 말한다 */ }
     const wr = (state.cliCaps || []).includes("work-root-add")
-      ? await start("work-root-add", { path: WORK_ROOT }, { internal: true })
+      ? await start("work-root-add", { path: WORK_ROOT }, { internal: true, env: targetEnv(login.gateway) })
       : { ok: false, error: "이 라이블리 명령어 버전은 작업 폴더 등록을 지원하지 않습니다." };
     markRow("workroot", wr.ok ? "done" : "fail", wr.ok ? undefined : { reason: wr.error || "작업 폴더를 등록하지 못했습니다." });
   }
@@ -3002,8 +3000,18 @@ onComputer(IPC_WEB.COMPUTER_WORKSPACE, async action => {
         LIVELY_TOKEN: grant.token, LIVELY_LINK_ADD: "1", LIVELY_LINK_ACCOUNT: email, LIVELY_LINK_NAME: grant.workspace || "" } });
       if (!login.ok || !current()) return login.ok ? fail("워크스페이스가 바뀌었습니다.") : login;
       const result = await start("node-start", {}, internal);
-      if (result.ok) await settleNode(true);
-      return result;
+      if (!result.ok) {
+        // 새로 추가한 연결 한 곳만 해제한다. 원래 연결의 서비스와 인증에는 손대지 않는다.
+        const rollback = await start("logout", {}, internal);
+        return rollback.ok ? result : fail("노드를 시작하지 못했습니다. 내 컴퓨터에서 이 연결의 상태를 확인해 주세요.");
+      }
+      for (let i = 0; i < NODE_SETTLE_TRIES && current(); i++) {
+        if (!state.cliPath) break;
+        await refreshNodeStatus(state.cliPath);
+        if (normGateway(state.nodeGateway || "") === gateway && state.nodeConnected === true) return { ok: true };
+        await new Promise(resolve => setTimeout(resolve, NODE_SETTLE_GAP_MS));
+      }
+      return fail("이 PC를 등록했습니다. 서버 연결은 아직 확인되지 않았습니다. 내 컴퓨터에서 연결 상태를 확인해 주세요.");
     }
     if (presentGateway() !== gateway || !pcLinks()) return fail("워크스페이스 연결을 확인해 주세요.");
     if (action === "unlink") {

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   linkDir,
+  noteSingleSession,
   rememberWorkspace,
   saveWorkspaceLinks,
   workspaceRoute,
@@ -172,4 +173,26 @@ test('웹 세션은 로컬 폴더 선택과 무관하게 시작한 연결에 고
   assertTarget(route('web-id', { env }), b);
   assertTarget(route('local'), a);
   assertTarget(route('web-id', { dir: deep, env, start: false }), b);
+});
+
+test('허용을 취소한 뒤 원래 폴더의 세션을 재개해도 다른 곳에서 기록하지 않는다', t => {
+  const { root, shared, route } = setup(t);
+  assertTarget(route('revoked', { requested: b.id }), b);
+  writeScopeFile(linkDir(root, b.id), { scope: 'work_folders', work_roots: [] });
+  assert.equal(route('revoked', { start: false }).inScope, false);
+  assertTarget(route('after-revoke', { dir: shared }), a);
+});
+
+test('한 곳을 쓰던 때 확인한 세션은 다른 곳을 연결한 뒤에도 그대로 이어진다', t => {
+  const home = mkdtempSync(join(realpathSync(tmpdir()), 'workspace-existing-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, '.lively');
+  noteSingleSession(root, 'old-session', home, a.gateway);
+  saveWorkspaceLinks(root, account, [a, b]);
+  writeFileSync(join(root, 'gateway-url'), a.gateway);
+  writeFileSync(join(root, 'token'), 'dummy');
+  writeScopeFile(root, { scope: 'work_folders', work_roots: [home] });
+  rememberWorkspace(root, home, b.id);
+  assertTarget(workspaceRoute({ root, dir: home, sid: 'old-session', env: {} }), a);
+  assert.equal(workspaceRoute({ root, dir: home, sid: 'unknown-old', env: {} }).inScope, false);
 });

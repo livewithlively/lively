@@ -330,9 +330,9 @@ export function decideRecordScope({ env = process.env, dir = "", lively = lively
 export function inScopeNow({ env = process.env, input = null, cwd = process.cwd(), harness = "", lively = livelyDirOf(env) } = {}) {
   try {
     const dir = sessionDirOf({ env, input, cwd, harness });
-    const route = workspaceRoute({ env, input, dir, harness, start: input?.hook_event_name === "SessionStart" });
-    const sid = hookSessionId(input) || env.CLAUDE_CODE_SESSION_ID || env.CODEX_THREAD_ID;
-    if (route && (!route.inScope || sessionOff(sid, lively))) return { ...route, inScope: false, reason: "session_off" };
+    const route = workspaceRoute({ env, input, dir, harness });
+    const sid = hookSessionId(input) || localSid(env, harness);
+    if (route && (!route.inScope || sessionOff(sid, env.LIVELY_SESSION_ID ? lively : machineDir(env)) || envMode(env) === "incognito")) return { ...route, inScope: false, reason: "session_off" };
     if (route) return route;
     if (sessionOff(hookSessionId(input), lively)) return { inScope: false, reason: "session_off", dir };
     return decideRecordScope({ env, dir, lively });
@@ -748,6 +748,7 @@ export function sessionModeMark(sid, lively = livelyDirOf()) {
 export function sessionModeNow({ env = process.env, input = null, sid = "", lively = livelyDirOf(env) } = {}) {
   try {
     const e = envMode(env);
+    if (env.LIVELY_MACHINE_HOME && !env.LIVELY_SESSION_ID) lively = machineDir(env);
     if (e === "incognito") return { mode: e, from: "env" };
     const m = sessionModeMark(sid || hookSessionId(input), lively);
     if (m === "incognito") return { mode: m, from: "mark" };
@@ -855,11 +856,27 @@ function allowedHere(link, dir, home) {
   return settings.scope === "anywhere" ? !hit : hit;
 }
 
+function localSid(env, harness = "") {
+  const codex = env.CODEX_THREAD_ID || env.CODEX_SESSION_ID;
+  const claude = env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID;
+  return ((harness || env.LIVELY_HARNESS) === "codex" ? codex || claude : claude || codex) || "";
+}
+
+// 단일 연결 시절 이미 이 키트가 확인한 세션만 이관한다. 경로만으로 옛 대화의 소속을 추측하지 않는다.
+export function noteSingleSession(root, sid, dir, gateway) {
+  if (!gateway || !isSessionId(sid) || workspaceLinks(root)) return;
+  const file = choiceFile(root, "sessions", sid);
+  if (!existsSync(file)) localSave(file, { gateway, dir: folderKey(dir) });
+}
+export function blockSession(root, sid) {
+  if (isSessionId(sid)) localSave(choiceFile(root, "sessions", sid), { id: null });
+}
+
 // null = 기존 단일 설치. 그 밖에는 실패도 명시적 꺼짐이다. 처음 정한 대상은 세션 ID별로
 // 한 번만 저장한다. 미선택으로 시작한 대화를 나중에 다른 곳에 소급해서 올리지 않는다.
 export function workspaceRoute({ env = process.env, input = null, harness = "", cwd = process.cwd(),
   root = machineDir(env), dir = sessionDirOf({ env, input, cwd, harness }),
-  sid = hookSessionId(input) || env.CLAUDE_CODE_SESSION_ID || env.CODEX_THREAD_ID || "",
+  sid = hookSessionId(input) || localSid(env, harness),
   requested = env.LIVELY_WORKSPACE || "", start = false, preview = false } = {}) {
   const off = (reason, choices = [], link = null) => ({ inScope: false, reason, choices, link, dir });
   try {
@@ -877,6 +894,11 @@ export function workspaceRoute({ env = process.env, input = null, harness = "", 
     const file = isSessionId(sid) ? choiceFile(root, "sessions", String(sid)) : "";
     if (file && existsSync(file)) {
       const saved = JSON.parse(localRead(file));
+      if (saved.gateway && !saved.id) {
+        const original = links.find(l => l.original && l.gateway === saved.gateway);
+        if (!original) return off("unavailable");
+        saved.id = original.id;
+      }
       if (saved.id) {
         const link = links.find(l => l.id === saved.id);
         if (requested && workspaceByName(active, requested)?.id !== saved.id) return off("fixed", [], link);
@@ -888,6 +910,7 @@ export function workspaceRoute({ env = process.env, input = null, harness = "", 
     if (!file && !preview && !requested) return off("unknown_session", active);
     if (file && !start && !preview && !requested) return off("unselected", active);
     const pin = requested ? "" : remembered(root, dir);
+    if (pin === "off") return off("folder_off");
     const selected = requested ? workspaceByName(active, requested) : pin ? links.find(l => l.id === pin) : null;
     const permissions = active.map(l => ({ l, allowed: allowedHere(l, dir, dirname(root)) }));
     const choices = permissions.filter(p => p.allowed).map(p => p.l);
@@ -915,7 +938,7 @@ export function workspaceNotice(route, harness, mode = "normal") {
   if (route.inScope && mode !== "incognito")
     return "[라이블리] " + (mode === "readonly" ? "읽기전용 · «" + name + "» · 기록하지 않음" : "켜짐 · «" + name + "»에 기록") + " · " + hint;
   const labels = route.choices.map(l => "«" + l.name + "»").join("·");
-  const message = name ? "«" + name + "»" : route.reason === "unknown_settings" ? "연결 설정을 확인해 주세요"
+  const message = route.reason === "folder_off" ? "이 폴더에서 기록하지 않음" : name ? "«" + name + "»" : route.reason === "unknown_settings" ? "연결 설정을 확인해 주세요"
     : labels ? labels + " 중 선택" : "작업 폴더 설정을 확인해 주세요";
   return "[라이블리] 꺼짐 · " + message + " · " + hint + " on";
 }

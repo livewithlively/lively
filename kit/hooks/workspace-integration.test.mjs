@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "node:http";
-import { join } from "node:path";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { sandboxEnv } from "../testlib/os-sandbox.mjs";
-import { workspaceLinks, writeScopeFile, workspaceRoute, rememberWorkspace } from "./record-scope.mjs";
+import { workspaceLinks, writeScopeFile, workspaceRoute, rememberWorkspace, readScopeFile } from "./record-scope.mjs";
 
 test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 서버에서만 처리된다", { skip: process.platform === "win32" }, async t => {
   const home = mkdtempSync(join(tmpdir(), "workspace-pair-"));
@@ -15,13 +15,26 @@ test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 �
   mkdirSync(root); mkdirSync(dir);
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const requests = [];
+  const kit = fileURLToPath(new URL("..", import.meta.url));
+  const shim = join(root, "bin", "lively");
+  mkdirSync(dirname(shim));
+  const bootstrap = readFileSync(join(kit, "cli", "bootstrap.sh"), "utf8");
+  const shell = bootstrap.slice(bootstrap.indexOf("#!/bin/sh\n# lively 런처"));
+  assert.ok(shell.startsWith("#!/bin/sh"));
+  writeFileSync(shim, shell.split('exec "$N" "$LV/lib/lively.mjs" "$@"')[0] + 'exec "$N" "$LV/lib/lively.mjs" "$@"\n', { mode: 0o700 });
+  for (const [from, to] of [["cli","lib"], ["hooks","hooks"], ["setup","setup"]])
+    cpSync(join(kit, from), join(root, to), { recursive: true, filter: path => !path.endsWith(".test.mjs") });
+  let online = true;
   const listen = async name => {
     const server = createServer((req, res) => {
       requests.push({ name, path: req.url, authenticated: req.headers.authorization === "Bearer fake-" + name });
       req.resume();
       res.setHeader("content-type", "application/json");
       if (req.url === "/api/ui/me/profile") return res.end(JSON.stringify({ email: "member@example.test", id: "member" }));
-      if (req.url === "/api/ui/me/local-scope") return res.end(JSON.stringify({ scope: "work_folders", work_roots: [dir], exclude_roots: [], off_roots: [] }));
+      if (req.url.startsWith("/api/ui/me/local-scope?")) {
+        if (!online) { res.statusCode = 403; return res.end("{}"); }
+        return res.end(JSON.stringify({ preference: { scope: "work_folders", work_roots: [dir], exclude_roots: [], off_roots: [] } }));
+      }
       if (req.url === "/mcp") return res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools: [] } }));
       res.end("{}");
     });
@@ -31,21 +44,21 @@ test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 �
   };
   const a = await listen("a"), b = await listen("b");
   const run = async (file, args, env = {}, input = "") => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL(file, import.meta.url)), ...args], {
+    const child = spawn(file === shim ? shim : process.execPath, file === shim ? args : [fileURLToPath(new URL(file, import.meta.url)), ...args], {
       cwd: dir, env: { PATH: process.env.PATH, ...sandboxEnv({ home }), LIVELY_HOME: home, LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", ...env },
       timeout: 12000, stdio: "pipe",
     });
     let out = "";
     child.stdout.on("data", buf => { out += buf; });
     child.stderr.on("data", buf => { out += buf; });
-    if (file.endsWith("lively-mcp-gateway.mjs")) {
+    if (args[0] === "mcp") {
       child.stdout.once("data", () => child.stdin.end());
       child.stdin.write(input);
     } else child.stdin.end(input);
     const code = await new Promise(resolve => child.on("close", resolve));
     return { code, out };
   };
-  const cli = "../cli/lively.mjs";
+  const cli = shim;
   writeFileSync(join(root, "token"), "fake-a");
   writeFileSync(join(root, "gateway-url"), a);
   writeFileSync(join(root, "workspace-name"), "개인");
@@ -65,7 +78,7 @@ test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 �
   assert.equal(readFileSync(join(root, "gateway-url"), "utf8"), a);
   assert.equal(readFileSync(join(root, "token"), "utf8"), "fake-a");
   assert.equal(readFileSync(join(team.lively, "token"), "utf8"), "fake-b");
-  writeScopeFile(team.lively, { scope: "work_folders", work_roots: [dir] });
+  assert.deepEqual(readScopeFile(team.lively).work_roots, [dir]);
   const start = (sid, name = "") => run("./session-preload.mjs", ["--harness", "claude"], {
     LIVELY_WORKSPACE: name, CLAUDE_CODE_SESSION_ID: sid,
   }, JSON.stringify({ session_id: sid, cwd: dir, source: "startup", hook_event_name: "SessionStart" }));
@@ -84,13 +97,23 @@ test("두 연결의 로그인, 시작 훅, 도구 요청, 해제가 각각의 �
   assert.ok(requests.every(r => r.name === "a" && r.authenticated));
   rememberWorkspace(root, dir, links.find(l => l.gateway === a).id);
   requests.length = 0;
-  const call = sid => run("../cli/lively-mcp-gateway.mjs", [], { CLAUDE_CODE_SESSION_ID: sid },
+  const call = sid => run(shim, ["mcp"], { CLAUDE_CODE_SESSION_ID: sid, LIVELY_HOME: dirname(team.lively), LIVELY_MACHINE_HOME: home },
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) + "\n");
   await call("closed");
   assert.equal(requests.length, 0);
   await call("team-session");
   assert.ok(requests.some(r => r.name === "b" && r.path === "/mcp"));
   assert.ok(requests.every(r => r.name === "b" && r.authenticated));
+  assert.equal((await run(cli, ["off", "--session", "team-session"])).code, 0);
+  requests.length = 0;
+  await call("team-session");
+  assert.equal(requests.length, 0);
+  assert.equal((await run(cli, ["off", "--remember", dir])).code, 0);
+  assert.match((await start("folder-disabled")).out, /꺼짐/);
+  assert.equal(requests.length, 0);
+  online = false;
+  assert.match((await start("offline", "팀")).out, /꺼짐/);
+  assert.ok(requests.every(r => r.name === "b" && r.path.startsWith("/api/ui/me/local-scope")));
   assert.equal((await run(cli, ["logout", "--ws", "팀"])).code, 0);
   assert.equal(existsSync(join(team.lively, "token")), false);
   assert.equal(workspaceRoute({ root, dir, sid: "team-session", env: {} }).inScope, false);

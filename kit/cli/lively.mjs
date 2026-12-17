@@ -2010,13 +2010,17 @@ async function addWorkspace(opts) {
   if (!email || email !== String(process.env.LIVELY_LINK_ACCOUNT || "").trim().toLowerCase())
     die("앱 계정과 워크스페이스의 계정이 일치하는지 확인해 주세요.", 2);
   const account = linkHash(email);
-  const links = rs.workspaceLinks(root) || [];
+  let links = rs.workspaceLinks(root) || [];
   const old = normGw(readLively("gateway-url"));
   const make = (gateway, name, original) => {
     const id = linkHash(account + "\n" + gateway);
     return { id, name: name || new URL(gateway).hostname.split(".")[0], gateway, original, active: true,
       lively: original ? root : rs.linkDir(root, id) };
   };
+  const replaceAccount = links.length && !links.some(l => l.active) && links[0].account !== account;
+  if (replaceAccount) links = [];  // 새 계정에는 예전 홈·세션·폴더 선택을 넘기지 않는다.
+  if (!links.length && old && old !== gw && !readLively("token") && readLively("node-agent.env"))
+    die("기존 연결의 계정을 먼저 확인해 주세요.", 2);
   if (!links.length && old && old !== gw && readLively("token")) {
     const owner = await validateAndStore(old, readLively("token"), { store: false });
     if (String(owner.email || "").trim().toLowerCase() !== email)
@@ -2028,7 +2032,7 @@ async function addWorkspace(opts) {
   if (links.some(l => l.account && l.account !== account))
     die("이 컴퓨터에 다른 계정이 연결되어 있습니다. 먼저 로그아웃해 주세요.", 2);
   const name = String(process.env.LIVELY_LINK_NAME || "").replace(/[\r\n]/g, " ").slice(0, 120);
-  const link = links.find(l => l.gateway === gw) || make(gw, name, !links.length);
+  const link = links.find(l => l.gateway === gw) || make(gw, name, !links.length && !replaceAccount);
   if (!link.original && WIN) die("윈도우에서는 아직 두 워크스페이스의 터미널을 동시에 사용할 수 없습니다.", 2);
   if (!links.includes(link)) links.push(link);
   if (name) link.name = name;
@@ -2037,7 +2041,7 @@ async function addWorkspace(opts) {
   writeLively("gateway-url", gw);
   writeLively("token", tok);
   writeLively("workspace-name", link.name);
-  if (links.length > 1) {
+  if (links.length > 1 || !link.original) {
     rs.saveWorkspaceLinks(root, account, links);
     await rs.syncScopeSettings({ lively: LIVELY, gw, token: tok, send: fetch });
   } else await afterLogin(gw, tok);
@@ -2075,6 +2079,8 @@ async function selectWorkspace(cmd, ws, argv) {
   const rs = await loadRecordScope();
   const links = rs.workspaceLinks(root);
   const query = ws || target;
+  // MCP는 세션 시작 훅과 동시에 뜰 수 있다. 도구를 실제 요청할 때 프록시가 다시 판정한다.
+  if (cmd === "mcp" || cmd === "mcp-local") return;
   if (cmd === "workspace" && !query) {
     if (argv.includes("switch")) die("연결은 유지됩니다. 실행할 때 --ws 뒤에 워크스페이스 이름을 지정해 주세요.", 2);
     for (const l of links.filter(x => x.active)) say(l.name + " · " + l.gateway);
@@ -2092,8 +2098,9 @@ async function selectWorkspace(cmd, ws, argv) {
   if (["help","version","install","update","upgrade","login","setup","doctor","uninstall","remove"].includes(cmd)) return;
   if (cmd === "status" && !query && !shellSessionId() && !process.env.LIVELY_SESSION_ID) return;
   if (["on","off","readonly","mode"].includes(cmd)) {
+    if (!process.env.LIVELY_SESSION_ID) LIVELY = root;
     if (cmd === "on" && ["incognito","readonly"].includes(rs.envMode(process.env))) die("처음 열 때 정한 기록 모드는 바꿀 수 없습니다. 새 세션을 열어 주세요.", 2);
-    if (cmd === "on" && (query || argv.includes("--remember") || !switchSession(rs, switchArgs(argv.slice(argv.indexOf("on")+1))))) {
+    if (cmd === "on") {
       const opts = switchArgs(argv.slice(argv.indexOf("on")+1));
       const dir = opts.path ? resolve(opts.path) : sessionFolderOf(rs);
       const sid = switchSession(rs, opts);
@@ -2111,8 +2118,9 @@ async function selectWorkspace(cmd, ws, argv) {
     }
     if (cmd === "off" && argv.includes("--remember")) {
       const opts = switchArgs(argv.slice(argv.indexOf("off")+1));
-      rs.rememberWorkspace(root, opts.path ? resolve(opts.path) : sessionFolderOf(rs), null);
-      ok("이 폴더에 기억한 워크스페이스를 지웠습니다.");
+      if (opts.session) die("세션을 끄려면 --remember를 빼 주세요.", 2);
+      rs.rememberWorkspace(root, opts.path ? resolve(opts.path) : sessionFolderOf(rs), "off");
+      ok("이 폴더와 하위 폴더에서 새로 시작하는 세션은 기록하지 않습니다.");
       return true;
     }
     return;
@@ -3219,7 +3227,7 @@ async function cmdRun(rest0) {
   const onExit = (child) => child.on("exit", (code, sig) => process.exit(sig ? 1 : (code ?? 0)));
   // 프로젝트# → work.mjs (종전 동작 보존, 모드 env 만 추가)
   if (rest.length && /^\d+$/.test(rest[0])) {
-    const work = join(HOME, ".lively", "work.mjs");
+    const work = join(process.env.LIVELY_MACHINE_HOME || HOME, ".lively", "work.mjs");
     if (!existsSync(work)) die("work.mjs 가 없습니다 — `lively install` 로 키트를 설치하세요.");
     say(dim(`프로젝트 #${rest[0]} 열기`) + badge);
     onExit(spawn(process.execPath, [work, ...rest], { stdio: "inherit", env }));
@@ -3559,7 +3567,7 @@ async function cmdOff(rest) {
       + `  이 폴더(${here})와 그 아래를 앞으로 여는 세션까지 끄려면: lively off --remember`, 2);
   }
   if (rs.sessionOff(sid, LIVELY)) { say(green("이미 이 세션은 꺼 두었습니다.") + dim(`\n  다시 켜기: lively on --session ${sid}`)); return; }
-  const d = rs.decideRecordScope({ env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "" }, dir: here, lively: LIVELY });
+  const d = rs.workspaceRoute?.({ sid, dir: here }) || rs.decideRecordScope({ env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "" }, dir: here, lively: LIVELY });
   if (!d.inScope) { say(`이 폴더는 이미 라이블리가 꺼져 있습니다(${d.reason === "excluded" ? "제외 폴더" : "작업 폴더 밖"}) — 끌 것이 없습니다.`); return; }
   if (!rs.markSessionOff(sid, LIVELY)) die("이 세션을 끄지 못했습니다(표식 파일을 쓸 수 없습니다).", 1);
   rs.clearSessionReadonly?.(sid, LIVELY);   // 상태는 하나다 — 읽기전용으로 바꿔 둔 세션을 끄면 off 만 남는다
@@ -3626,7 +3634,7 @@ async function cmdReadonly(rest) {
   const wasOff = rs.sessionOff(sid, LIVELY);
   if (!wasOff) {
     const here = sessionFolderOf(rs);
-    const d = rs.decideRecordScope({ env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "" }, dir: here, lively: LIVELY });
+    const d = rs.workspaceRoute?.({ sid, dir: here }) || rs.decideRecordScope({ env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "" }, dir: here, lively: LIVELY });
     const spawned = !!String(process.env.LIVELY_SESSION_ID || "").trim() || String(process.env.LIVELY_RUN || "").trim() === "1";
     if (!d.inScope && !spawned) { say(`이 폴더는 라이블리가 꺼져 있습니다(${d.reason === "excluded" ? "제외 폴더" : "작업 폴더 밖"}) — 읽기전용으로 쓰려면 먼저 폴더를 켜야 합니다: lively on`); process.exit(2); }
   }
