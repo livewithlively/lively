@@ -254,16 +254,21 @@ t("★ C7 조작된 거대한 명령 줄(여는 인자 태그만 되풀이) — 
   const { CMD_LINE_MAX } = scan as unknown as { CMD_LINE_MAX?: number };
   assert.equal(CMD_LINE_MAX, 64 * 1024, "명령 줄 상한이 사양(64KB)과 다르다");
   const head = "<command-name>/x</command-name>";
-  const crafted = head + "<command-args>".repeat(Math.floor((60 * 1024 - head.length) / 14));   // 상한 안 · 닫는 태그 없음
+  const craftedOf = (bytes: number): string => head + "<command-args>".repeat(Math.floor((bytes - head.length) / 14));   // 닫는 태그 없음
+  const crafted = craftedOf(60 * 1024);
   assert.ok(crafted.length < 64 * 1024 && crafted.length > 50 * 1024, "재료 전제");
-  let t0 = performance.now();
   assert.equal(typedCommandOf(crafted), "/x", "닫는 태그가 없으면 인자 없음");
-  const ms = performance.now() - t0;
-  assert.ok(ms < 20, `상한 안의 조작 줄 해석이 ${ms.toFixed(1)}ms — 선형이 아니다(지연 정규식이면 수십 ms)`);
+  const bestMs = (text: string): number => {
+    let best = Infinity;
+    for (let i = 0; i < 7; i++) { const t0 = performance.now(); typedCommandOf(text); best = Math.min(best, performance.now() - t0); }
+    return best;
+  };
+  // 절대 시간으로 재면 느린 CI 러너에서 선형 해석도 기준을 넘는다 — 입력을 4배로 늘렸을 때의 배율로 본다(선형 약 4배 · 이차 약 16배).
+  const small = bestMs(craftedOf(15 * 1024)), large = bestMs(crafted);
+  assert.ok(large < Math.max(small, 0.05) * 8, `상한 안의 조작 줄 해석이 15KB ${small.toFixed(2)}ms → 60KB ${large.toFixed(2)}ms — 선형이 아니다`);
   const huge = head + "<command-args>".repeat(300_000);                                              // 약 4MB
-  t0 = performance.now();
   assert.equal(typedCommandOf(huge), null, "상한을 넘는 글은 명령 줄이 아니다");
-  assert.ok(performance.now() - t0 < 20, "상한을 넘는 글을 훑었다");
+  assert.ok(bestMs(huge) < large + 5, "상한을 넘는 글을 훑었다");
   assert.equal(typedCommandOf(`<command-name>/hello</command-name><command-args>${"사".repeat(70_000)}</command-args>`), null, "상한을 넘는 정상 꼴도 명령 줄로 보지 않는다");
 });
 
