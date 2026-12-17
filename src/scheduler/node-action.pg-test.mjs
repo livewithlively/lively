@@ -84,6 +84,15 @@ try {
   // ── Q1 · Q2 ────────────────────────────────────────────────────────────────
   const mk = (node) => createActionTask({ requester: OWNER, requesterSession: null, nodeId: node, action: "storage.evict", params: { v: 1, mode: "auto" } });
   const a1 = await mk("pc-owner");
+  // #6472 이미 남은 정리 터미널도 목록에서 제외한다. 같은 이름을 붙인 사람 세션은 남는다.
+  const { insertDiscoveredSessionState, listSessionStatesForDisplay, getSessionStates } = await import(`${D}/sessions/session-state.js`);
+  const ids = ["box-6472-machine", "box-6472-person"];
+  for (const [i, id] of ids.entries()) {
+    await insertDiscoveredSessionState({ id, owner: OWNER, harness: i ? "shell" : "action", label: "노드 작업 storage.evict #21099",
+      node_id: "pc-owner", root_key: null, subpath: null, dir: "/tmp", created: 1000, flags: {}, invites: [] });
+  }
+  const shown = (await listSessionStatesForDisplay()).map(s => s.id);
+  chk("S1 정리 이력은 보존하되 세션 목록에는 일반 셸만", (await getSessionStates(ids)).size === 2 && !shown.includes(ids[0]) && shown.includes(ids[1]), shown);
   const a2 = await mk("pc-owner");
   const b1 = await mk("mini-shared");
   chk("Q1 같은 노드 둘째 → null · 다른 노드 → 됨", !!a1 && a2 === null && !!b1, { a1: !!a1, a2, b1: !!b1 });

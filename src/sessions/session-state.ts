@@ -692,7 +692,7 @@ export function listSessionStatesForDisplay(): Promise<readonly DisplaySessionSt
     `SELECT id, owner, label, harness, dir, root_key, flags, auto_approve, invites, project_id, app_id,
             created, last_busy, claude_session_id, exited_at, exit_reason, node_id, discovered,
             stop_note, end_note, last_run_state
-       FROM org_session_state WHERE superseded_by IS NULL`
+       FROM org_session_state WHERE superseded_by IS NULL AND harness IS DISTINCT FROM 'action'`
   ).then(({ rows }) => rows.map(rowToState).sort((a, b) =>
     (b.last_busy ?? b.created ?? 0) - (a.last_busy ?? a.created ?? 0)
   )).finally(() => {
