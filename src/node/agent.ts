@@ -151,7 +151,7 @@ async function maybeSelfUpdate(latest: string | null | undefined): Promise<void>
     const tgz = Buffer.from(await res.arrayBuffer());
     const tmpDir = fs.mkdtempSync(path.join(path.dirname(self), ".update-"));
     try {
-      const tar = spawnSync("tar", ["-xzf", "-", "-C", tmpDir], { input: tgz });
+      const tar = spawnSync("tar", ["-xzf", "-"], { cwd: tmpDir, input: tgz });
       if (tar.status !== 0) { logger.warn({ status: tar.status }, "번들 해제 실패 — 교체하지 않는다"); return; }
       const got = path.join(tmpDir, path.basename(self));
       const ver = crypto.createHash("sha256").update(fs.readFileSync(got)).digest("hex").slice(0, 12);
@@ -159,7 +159,8 @@ async function maybeSelfUpdate(latest: string | null | undefined): Promise<void>
       //  #4931 — **tmux 세대를 모르는 번들로는 내려가지 않는다**(전용 세대에 세션이 살아 있을 때). 자가 갱신은 지문만 보므로 게이트웨이를
       //   되돌리면 노드도 따라 내려간다. 옛 번들은 기본 소켓만 봐서 전용 세대 세션을 «끝났다» 로 답하고, 화면은 그 세션을 자동 복원해
       //   같은 대화에 하네스가 둘 붙는다. 여기서 멈추면 노드는 지금 번들로 계속 돈다(낡았다는 사실은 agentVer 로 계속 보고된다).
-      if ((process.env.LIVELY_LINK_KEY && !fs.readFileSync(got, "utf8").includes("workspace-isolation-v1"))
+      if ((process.env.LIVELY_LINK_KEY && !fs.readFileSync(got, "utf8").includes(
+        process.platform === "win32" ? "workspace-isolation-win-v1" : "workspace-isolation-v1"))
         || !fs.readFileSync(got, "utf8").includes(MUX_GENERATIONS_MARK)
         && await muxDedicatedSessionsAlive({ timeoutMs: 5_000, env: process.env })) {
         logger.warn({ have: AGENT_VER, want: latest },
