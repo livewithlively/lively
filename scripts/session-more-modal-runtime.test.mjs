@@ -25,6 +25,7 @@
 //   M13 창을 닫으면                              → 머리줄 추론강도 칸에 «추론강도 · » 이름표가 돌아온다
 //   M14 터미널 없는 세션의 화면(새 창 주소 있음)  → 하위 분류 [창, 글자와 색] · 창 칸엔 새 창으로 열기뿐
 //   M15 하위 분류에 든 줄이 한 분류뿐            → 펼치지 않고 화면 탭이 그 줄을 바로 보인다(빈 분류는 세우지 않는다)
+//   M16 삭제 확정 · 꺼진 컴퓨터                   → stop_live 로 한 번 요청 · 서버가 거절한 이유를 그대로 알린다
 //   W   (배선) 창이 열렸다 · 페이지 오류 없음
 //
 //  fail-first: `SRC_ROOT=<옛 트리>` 로 옛 코드를 물린다. 크롬이 없으면 건너뛴다(종료코드 0).
@@ -57,7 +58,11 @@ async function PAGE_MAIN() {
   window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href);
     if (u.pathname === "/api/ui/terminal/config") return J(CONFIG);
-    if (/\/trash$|\/sessions\/trash|trash/.test(u.pathname) && init && init.method && init.method !== "GET") { R.trashCalls++; return J({ done: [], skipped: [] }); }
+    if (u.pathname === "/api/ui/terminal/session-trash") {
+      R.trashCalls++; R.trashBody = JSON.parse(String((init && init.body) || "{}"));
+      //  꺼진 컴퓨터라 멈출 수 없다 — 진짜 서버(session-trash-ops liveTrashRefusal)처럼 받지 않고 이유를 돌려준다.
+      return J({ done: [], skipped: [{ id: R.trashBody.ids && R.trashBody.ids[0], why: "그 컴퓨터가 꺼져 있어 멈출 수 없습니다" }] });
+    }
     if (/\/outbox$/.test(u.pathname)) return J({ items: [] });
     if (/\/transcript$/.test(u.pathname)) return J({ error: "대화 기록 파일을 찾지 못했습니다" }, 404);
     return J({ error: "no" }, 404);
@@ -142,6 +147,17 @@ async function PAGE_MAIN() {
         const cancel = dlg ? [...dlg.querySelectorAll("button")].find((b) => txt(b) === "취소") : null;
         if (cancel) cancel.click();
         await sleep(300);
+        R.callsAfterCancel = R.trashCalls;
+        //  M16 — 다시 눌러 이번엔 확정 · 서버가 거절하면 그 이유를 말한다
+        const del2 = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "삭제");
+        if (del2) {
+          del2.click(); await sleep(400);
+          const dlg2 = [...document.querySelectorAll(".ov-box, [role=dialog], [role=alertdialog]")].filter((d) => !d.classList.contains("v2set")).pop();
+          const ok = dlg2 ? [...dlg2.querySelectorAll("button")].find((b) => txt(b) === "멈추고 휴지통으로") : null;
+          if (ok) ok.click();
+          await sleep(600);
+          R.toastText = txt(document.getElementById("toasts"));
+        }
       }
     }
     //  M13 — 창을 닫으면 머리줄 칸에 이름표가 돌아온다
@@ -208,8 +224,10 @@ check(R.wheelMax === "12" && R.padStep === 0.5, "M7 휠 속도는 12 를 넘지 
 const s = R.share || {};
 check(s.onTab === "공유" && eq(s.subs, []) && (s.rows || []).includes("링크 복사"), "M8 공유 → 하위 분류 접힘 · 링크 복사 줄", { on: s.onTab, subs: s.subs, rows: s.rows });
 const t = R.tidy || {};
-check((t.rows || []).includes("세션 삭제") && /멈추고 휴지통으로/.test(R.confirmText || "") && R.trashCalls === 0,
-  "M9 정리 · 도는 내 세션 → 세션 삭제 · 확인창 «멈추고 휴지통으로» · 취소하면 휴지통 요청 0", { rows: t.rows, confirm: R.confirmText, calls: R.trashCalls });
+check((t.rows || []).includes("세션 삭제") && /멈추고 휴지통으로/.test(R.confirmText || "") && R.callsAfterCancel === 0,
+  "M9 정리 · 도는 내 세션 → 세션 삭제 · 확인창 «멈추고 휴지통으로» · 취소하면 휴지통 요청 0", { rows: t.rows, confirm: R.confirmText, calls: R.callsAfterCancel });
+check(R.trashCalls === 1 && R.trashBody && R.trashBody.op === "trash" && R.trashBody.stop_live === true && /꺼져 있어 멈출 수 없습니다/.test(R.toastText || ""),
+  "M16 확정하면 stop_live 로 한 번 보낸다 · 서버가 거절하면(꺼진 컴퓨터) 그 이유를 말한다", { calls: R.trashCalls, body: R.trashBody, toast: R.toastText });
 const ALL = [f.all, v.all, l.all, s.all, t.all].join("\n");
 const banned = ["읽기 전용", "무엇으로 도나", "목차", "발자취", "고르면 그 자리", "«", "»", "—", "#box-"].filter((w) => ALL.includes(w));
 check(R.opened && banned.length === 0, "M10 금지 표현 없음(읽기 전용 · 무엇으로 도나 · 목차 · 발자취 · 고르면 그 자리 · 꺾쇠 · 줄표 · #box-)", banned);
