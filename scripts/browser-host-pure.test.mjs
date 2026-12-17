@@ -152,9 +152,51 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
   ok(/toast\(HANDOFF_WAKE_FAIL\)/.test(op) && /전하지 못했어요/.test(HANDOFF_WAKE_FAIL) && !/[A-Za-z]{3,}/.test(HANDOFF_WAKE_FAIL.replace("AI", "")), "H17 못 넣으면 사람에게 한국어로 알린다");
   const tabsSrc = readFileSync(join(root, "web/v2/browser-tabs.ts"), "utf8");
   const ans = tabsSrc.slice(tabsSrc.indexOf("export function answerHandoff("), tabsSrc.indexOf("export function cancelHandoff("));
-  ok(/\{ done: true, byHuman: true \}/.test(ans) && /\{ done: false, declined: true, byHuman: true \}/.test(ans), "H18 ★ 사람이 누른 답에만 byHuman 이 붙는다(answerHandoff)");
+  ok(/\{ done: true, byHuman: true \}/.test(ans) && /\{ done: false, declined: true, byHuman: true, \.\.\.told \}/.test(ans), "H18 ★ 사람이 누른 답에만 byHuman 이 붙는다(answerHandoff — [못 해요] 는 까닭을 덧붙인다)");
   ok((tabsSrc.match(/byHuman: true/g) || []).length === 2, "H18 탭 닫힘 · 비움 경로는 byHuman 을 붙이지 않는다");
   ok(/if \(\(handoffWaiters\.get\(t\.key\) \?\? 0\) > 0\) return;/.test(op) && /handoffWaiters\.set\(t\.key, \(handoffWaiters\.get\(t\.key\) \?\? 0\) \+ 1\);/.test(op), "H12 기다리는 AI 가 있으면 깨우지 않는다(호출 수를 센다)");
+  // ── WY. [못 해요] 의 까닭(#6509 · 상민 2026-12-17 «못해요 누르니까 유저가 무슨 문제 겪는지 확인도 안 하고 그냥 끝내버리는 게 맞냐») ──
+  //  사양: [못 해요] 를 누른 사람이 무엇이 막혔는지 고른다(계정 없음 · 비밀번호 모름 · 화면 이상 · 다음에 · 직접 적기). 그 까닭이 AI 에게 간다 —
+  //   넘기기 결과(declined + reason · why · note)로도, 깨우는 말로도. AI 는 까닭에 맞는 다른 길을 먼저 찾고, «다음에» 면 묻지 않고 건너뛴다.
+  //   까닭이 없으면(옛 화면) AI 에게 «무엇이 막혔는지 먼저 물어보라» 고 한다 — 묻지도 않고 끝내지 않게.
+  //  엣지 표:
+  //   WY1 까닭 값 — 아는 다섯만 · 모르는 값/빈 값/숫자는 null
+  //   WY2 적은 말 — 앞뒤 공백 · 줄바꿈을 한 칸으로 · 겹화살괄호를 걷는다 · 300자에서 자른다
+  //   WY3 사람 말 — 다섯 까닭 · 직접 적은 말(있음/없음) · 까닭+말 · 까닭 없음
+  //   WY4 ★ 결과 칸 — [못 해요]+까닭 → declined·reason·why(+note) / 까닭 없음 · 모르는 까닭 → declined 만(종전 모양) / [완료] · 거절 아님 → 없음
+  //   WY5 ★ 깨우는 말 — 다음에 → 건너뛰기만(다른 방법을 찾으라 하지 않는다) / 그 밖 → 까닭 + 다른 방법 먼저 / 직접 적음 → 그 말 / 까닭 없음 → 먼저 묻기 / 한국어만
+  //   WY6 다시 부른 AI 에게 주는 답(replay)에도 까닭이 그대로 간다
+  //   WY7 ★ 배선(호스트) — 두 돌려주기 자리가 handoffDeclineFields 를 쓰고, 적어 두는 답과 전하지 못한 답에 까닭이 실린다
+  //   WY8 ★ 배선(탭) — 사람의 답에 까닭을 싣고(모르는 까닭은 버린다) 탭 사건에도 답을 싣는다
+  {
+    const kit = await import(join(root, "public/app/v2/browser-host-kit.js"));
+    const { handoffReasonOf, handoffNoteOf, handoffWhyText, handoffDeclineFields, HANDOFF_REASONS, HANDOFF_NOTE_MAX, HANDOFF_WHY_ASK } = kit;
+    eq(["no_account", "forgot", "broken", "later", "other"].map(handoffReasonOf), ["no_account", "forgot", "broken", "later", "other"], "WY1 아는 까닭은 그대로");
+    eq(["", "x", "LATER", null, undefined, 1, {}].map(handoffReasonOf), [null, null, null, null, null, null, null], "WY1 모르는 값은 null");
+    eq(handoffNoteOf("  회사 SSO 로만\n 들어가요  "), "회사 SSO 로만 들어가요", "WY2 공백 · 줄바꿈 정리");
+    eq(handoffNoteOf("«따옴» 말"), "따옴 말", "WY2 겹화살괄호를 걷는다(인용이 한 줄 안에서 끝나게)");
+    eq([handoffNoteOf("가".repeat(HANDOFF_NOTE_MAX + 50)).length, handoffNoteOf(null), handoffNoteOf(undefined)], [HANDOFF_NOTE_MAX, "", ""], "WY2 길이 · 빈 값");
+    eq(HANDOFF_REASONS.map((r) => r.id + ":" + r.label), ["no_account:계정이 없어요", "forgot:비밀번호를 몰라요", "broken:화면이 이상해요", "later:다음에 할게요"], "WY3 고르기 넷(화면 순서) — 직접 적기는 따로");
+    eq(HANDOFF_REASONS.map((r) => handoffWhyText(r.id)), ["계정이 없어요", "비밀번호를 몰라요", "화면이 이상해요", "다음에 할게요"], "WY3 까닭의 사람 말");
+    eq([handoffWhyText("other", "회사 SSO 로만 들어가요"), handoffWhyText("other", ""), handoffWhyText("forgot", "메일이 안 와요"), handoffWhyText(null), handoffWhyText(undefined, "말")],
+      ["직접 적음: «회사 SSO 로만 들어가요»", "직접 적음", "비밀번호를 몰라요 — «메일이 안 와요»", "", ""], "WY3 직접 적음 · 까닭+말 · 까닭 없음");
+    eq(handoffDeclineFields({ declined: true, reason: "forgot" }), { declined: true, reason: "forgot", why: "비밀번호를 몰라요" }, "WY4 ★ [못 해요]+까닭 → 까닭과 사람 말");
+    eq(handoffDeclineFields({ declined: true, reason: "other", note: " SSO 만 돼요 " }), { declined: true, reason: "other", why: "직접 적음: «SSO 만 돼요»", note: "SSO 만 돼요" }, "WY4 직접 적은 말은 note 로도");
+    eq([handoffDeclineFields({ declined: true }), handoffDeclineFields({ declined: true, reason: "nope" })], [{ declined: true }, { declined: true }], "WY4 까닭 없음 · 모르는 까닭 → 종전 모양");
+    eq([handoffDeclineFields({ done: true }), handoffDeclineFields({ declined: false, reason: "later" })], [{}, {}], "WY4 거절이 아니면 칸이 없다");
+    const wLater = handoffWakeText({ done: false, declined: true, reason: "later" });
+    ok(/\[못 해요\]를 눌렀어요/.test(wLater) && /다음에 할게요/.test(wLater) && /건너뛰어 주세요/.test(wLater) && !/다른 방법/.test(wLater), "WY5 ★ 다음에 → 묻지 않고 건너뛰기");
+    const wForgot = handoffWakeText({ done: false, declined: true, reason: "forgot" });
+    ok(/까닭: 비밀번호를 몰라요/.test(wForgot) && /다른 방법이 있으면 그 길로/.test(wForgot) && /건너뛰어 주세요/.test(wForgot), "WY5 ★ 까닭 → 그 까닭에 맞는 다른 길 먼저, 없을 때만 건너뛰기");
+    ok(/까닭: 직접 적음: «회사 SSO 로만 들어가요»/.test(handoffWakeText({ done: false, declined: true, reason: "other", note: "회사 SSO 로만 들어가요" })), "WY5 직접 적은 말이 깨우는 말에 실린다");
+    const wNone = handoffWakeText({ done: false, declined: true });
+    ok(/먼저 물어보고/.test(wNone) && !/까닭:/.test(wNone), "WY5 ★ 까닭이 없으면 무엇이 막혔는지 먼저 묻게 한다(묻지도 않고 끝내지 않는다)");
+    ok(!/[A-Za-z]{3,}/.test([wLater, wForgot, wNone, handoffWakeText({ done: false, declined: true, reason: "no_account" }), handoffWakeText({ done: false, declined: true, reason: "broken" }), HANDOFF_WHY_ASK].join(" ")), "WY5 깨우는 말 · 물음에 영어 낱말이 없다");
+    eq(handoffReplay({ message: "m", at: 1000, r: { done: false, declined: true, reason: "later" } }, "m", 2000), { done: false, declined: true, reason: "later" }, "WY6 다시 부른 AI 에게도 까닭이 간다");
+    ok((op.match(/\.\.\.handoffDeclineFields\(/g) || []).length === 2 && !/\.\.\.\(r\.declined \? \{ declined: true \} : \{\}\) \}/.test(op.slice(op.lastIndexOf("return {"))), "WY7 ★ 두 돌려주기 자리(다시 부름 · 기다림 끝)가 까닭 칸을 싣는다");
+    ok(/r: \{ done: r\.done, \.\.\.\(r\.declined \? \{ declined: true \} : \{\}\), \.\.\.\(r\.reason \? \{ reason: r\.reason \} : \{\}\), \.\.\.\(r\.note \? \{ note: r\.note \} : \{\}\) \}/.test(op), "WY7 적어 두는 답(깨우기 · 다시 부름)에 까닭과 말이 실린다");
+    ok(/const reason = done \? null : handoffReasonOf\(why\?\.reason\);/.test(ans) && /emit\(\{ type: 'handoff', key: t\.key, answer: \{ done, \.\.\.told \} \}\);/.test(ans), "WY8 ★ 탭 — 모르는 까닭은 버리고, 탭 사건에 답을 싣는다");
+  }
   // ── UH. 전하지 못한 넘김의 답을 가져오기 화면이 받는다(#5999 · 운영 2026-12-15 — 도우미가 닫힌 뒤 누른 [완료] 가 알림만 띄우고 멈췄다) ──
   //  사양: 사람이 누른 답을 그 세션에 넣지 못하면, 받을 곳(가져오기 화면)이 «받았다» 고 할 때는 알리지 않고 그 화면이 이어 간다.
   //   받을 곳이 없거나 · 받지 않거나 · 받다가 오류가 나면 종전대로 알린다(가져오기 밖의 일반 세션 화면은 그대로다).
@@ -195,7 +237,7 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
     seen.length = 0;
     eq([takeUnheardHandoff("box-1", { done: true }), seen.length], [false, 0], "UH6 끊은 받을 곳은 묻지 않는다");
     const fail = op.slice(op.indexOf(".catch((e) => {"), op.indexOf("}, HANDOFF_WAKE_MS);"));
-    ok(/if \(takeUnheardHandoff\(S, \{ done: ans\.r\.done \}\)\) return;/.test(fail) && fail.indexOf("takeUnheardHandoff(") < fail.indexOf("toast(HANDOFF_WAKE_FAIL)"),
+    ok(/if \(takeUnheardHandoff\(S, \{ done: ans\.r\.done, \.\.\.\(ans\.r\.reason \? \{ reason: ans\.r\.reason \} : \{\}\) \}\)\) return;/.test(fail) && fail.indexOf("takeUnheardHandoff(") < fail.indexOf("toast(HANDOFF_WAKE_FAIL)"),
       "UH7 ★ 못 넣었으면 받을 곳에 먼저 묻고, 받았으면 알림을 띄우지 않는다");
     ok((op.match(/toast\(HANDOFF_WAKE_FAIL\)/g) || []).length === 1, "UH7 받지 않았을 때의 알림은 그대로 한 자리다");
     const main = readFileSync(join(root, "web/v2/main.ts"), "utf8");

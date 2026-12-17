@@ -1,6 +1,6 @@
 // 가져오기 브라우저 — 연결 탭은 고정하고, 메일과 인증 링크는 같은 브라우저의 임시 탭에서 연다.
 import { el } from '../core.js';
-import { destroyTab, ensureTab, getTab, onTabEvent, tabsOfSession } from './browser-tabs.js';
+import { type HandoffReply, destroyTab, ensureTab, getTab, onTabEvent, sessionOfKey, tabsOfSession } from './browser-tabs.js';
 import { liveWebPart, type Part } from './panes-parts.js';
 
 let extraSeq = 0;
@@ -13,7 +13,8 @@ interface Entry {
   button: HTMLButtonElement;
 }
 
-type Source = { url: string } | { handoff: (on: boolean) => void };
+/** handoff — 넘김이 떴나(on) · 사람이 방금 답했으면 그 답(#6509 — [못 해요] 의 까닭을 가져오기 화면이 받아 차례를 잇는다). */
+type Source = { url: string } | { handoff: (on: boolean, answer?: HandoffReply) => void };
 
 export function mountConnectBrowser(
   host: HTMLElement, bar: HTMLElement, primary: string, source: Source, nav: (url: string) => void,
@@ -101,11 +102,11 @@ export function mountConnectBrowser(
 
   select(add(primary));
   // 메일을 보는 동안에도 연결 결과와 부탁은 고정 칸에 붙은 탭에서 계속 받는다.
-  function sync(): void {
+  function sync(answer?: HandoffReply): void {
     const request = requestedTab();
     const next = request?.key || primary;
     if (current !== next) { current = next; adopt?.(); }
-    if ('handoff' in source) source.handoff(!!request);
+    if ('handoff' in source) source.handoff(!!request, answer);
     nav(getTab(current)?.url || '');
   }
   const off = onTabEvent((ev) => {
@@ -115,7 +116,8 @@ export function mountConnectBrowser(
       if (!from || !anchor || !from.part.root.contains(anchor)) return;
       ev.claimed = true;
       openExtra(ev.url, ev.background || !!from.part.root.hidden, from);
-    } else if (ev.type === 'tabs' || ev.type === 'handoff') sync();
+    } else if (ev.type === 'handoff') sync(!direct && ev.answer && sessionOfKey(ev.key) === primary ? ev.answer : undefined);   // 이 도우미 세션의 탭에서 온 답만
+    else if (ev.type === 'tabs') sync();
     else if (ev.type === 'nav' && ev.key === current) nav(getTab(current)?.url || '');
   });
   sync();
