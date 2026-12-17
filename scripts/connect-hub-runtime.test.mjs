@@ -929,22 +929,67 @@ async function PAGE_MAIN() {
     const c = { plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), end: vis(".cnh-plan-end"), start: D.start.length, session: D.session.length };
     srv = base(); return { a, b, c };
   });
-  //  (#6205 원준 2026-12-14 «슬랙 아이디 · 비번 로그인 먼저 하기로 하지 않았냐») 바로 연결의 슬랙 — 허용 주소(slack.com)를 바로 열면
-  //   «워크스페이스의 Slack URL» 화면이 뜬다. 로그인 화면(+ 돌아갈 곳)을 먼저 열고, 슬랙 앱으로 빠지면 허용 주소로 다시 싣는다.
-  await step("s33", async () => {
+  //  (#6494 상민 2026-12-17 «워크스페이스 주소 아는 사람이 얼마나되겠니 · 슬랙 계정으로 로그인한 후 워크스페이스 선택하는 플로우로») 바로 연결의 슬랙 —
+  //   매니지드의 허용 주소는 계정 서버 중계(app.lvly.io/oauth/slack/start)다. 로그인 안 된 칸은 중계 → 허용 화면 → «워크스페이스의 Slack URL»
+  //   (workspace-signin?redir=/oauth?…)로 간다. 그 화면에 서면 같은 redir 을 단 이메일 로그인 화면으로 바꿔 싣고, 로그인 뒤 슬랙 앱으로
+  //   빠지면 허용 주소로 한 번 다시 싣는다. (#6205 는 slack.com 허용 주소일 때만 로그인 화면을 먼저 열어 매니지드에선 한 번도 걸리지 않았다.)
+  const SLACK_RELAY = "https://app.lvly.io/oauth/slack/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io";
+  const SLACK_REDIR = "/oauth?client_id=1.2&scope=channels%3Ahistory&state=r&granular_bot_scope=1&team=";
+  const SLACK_WSI = "https://slack.com/workspace-signin?redir=" + encodeURIComponent(SLACK_REDIR);
+  const SLACK_LOGIN = "https://slack.com/signin?redir=" + encodeURIComponent(SLACK_REDIR);
+  const slackDirect = async (url) => {
     const D = mkDriveP(); srv = base();
-    const AUTH = "https://slack.com/oauth/v2/authorize?client_id=1.2&state=s";
-    srv.authz = { slack: { ok: true, authorization_url: AUTH } };
+    srv.authz = { slack: { ok: true, authorization_url: url } };
     await mount("normal", { drive: D });
     await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
-    const a = { pages: D.page.map((x) => x.key + "|" + x.url), who: q(".cnh-now")?.dataset.who ?? null };
-    D.pnav("https://slack.com/signin#/signin"); await sleep(60);
-    const b = { pages: D.page.length, pDestroy: D.pDestroy };
-    D.pnav("https://app.slack.com/client/T01/C02"); await sleep(80);
-    const c = { pages: D.page.map((x) => x.url), pDestroy: D.pDestroy };
-    D.pnav("https://app.slack.com/client/T01/C03"); await sleep(60);
-    const d = { pages: D.page.length };
-    srv = base(); return { a, b, c, d, AUTH };
+    return D;
+  };
+  await step("s33", async () => {
+    const D = await slackDirect(SLACK_RELAY);
+    const a = { pages: D.page.map((x) => x.key + "|" + x.url), who: q(".cnh-now")?.dataset.who ?? null, sub: q(".cnh-now-s")?.textContent ?? null, calls: (srv.authzCalls || []).map((c) => c.app) };
+    D.pnav(SLACK_WSI); await sleep(60);                       // R2 슬랙이 주소 입력 화면으로 돌렸다
+    const b = { pages: D.page.map((x) => x.url), pDestroy: D.pDestroy };
+    D.pnav(SLACK_LOGIN + "#/signin"); await sleep(60);        // R3 로그인 화면 안에서 움직였다(이메일 · 확인 코드)
+    const c = { pages: D.page.length, pDestroy: D.pDestroy };
+    D.pnav("https://app.slack.com/client/T01/C02"); await sleep(80);   // R4 로그인 뒤 슬랙 앱으로 빠졌다
+    const d = { pages: D.page.map((x) => x.url), pDestroy: D.pDestroy };
+    D.pnav("https://app.slack.com/client/T01/C03"); await sleep(60);   // R5 허용 주소로 다시 연 칸
+    const e = { pages: D.page.length, pDestroy: D.pDestroy };
+    srv = base(); return { a, b, c, d, e };
+  });
+  await step("s33b", async () => {
+    //  R6 이미 로그인 — 중계 뒤 허용 화면이 바로 선다
+    let D = await slackDirect(SLACK_RELAY);
+    D.pnav("https://lvly.slack.com/oauth?client_id=1.2&state=r"); await sleep(60);
+    const signed = { pages: D.page.length, pDestroy: D.pDestroy };
+    //  R7 사람이 로그인 화면의 «워크스페이스 URL을 입력해 보세요» 를 골랐다(redir 없음)
+    D.pnav("https://slack.com/workspace-signin"); await sleep(60);
+    const chose = { pages: D.page.length, pDestroy: D.pDestroy };
+    //  R8 주소 입력 화면이 거듭 온다(슬랙이 로그인 화면을 다시 돌린다) — 상한(2)까지만
+    for (let i = 0; i < 5; i++) { D.pnav(SLACK_WSI + "&n=" + i); await sleep(50); }
+    const loop = { logins: D.page.filter((x) => x.url === SLACK_LOGIN).length, pages: D.page.length };
+    //  R8 경계 — [다시 열기] 로 새로 시작하면 다시 센다(새 시도의 첫 주소 입력 화면은 바꿔 싣는다)
+    srv = base(); D = await slackDirect(SLACK_RELAY);
+    D.pnav(SLACK_WSI); await sleep(60);
+    const fresh = { pages: D.page.map((x) => x.url) };
+    srv = base(); return { signed, chose, loop, fresh };
+  });
+  await step("s33c", async () => {
+    //  R9 직결(셀프호스트 — 허용 주소가 slack.com) — 그대로 열고, 주소 입력 화면이면 바꿔 싣는다
+    const AUTH = "https://slack.com/oauth/v2/authorize?client_id=1.2&state=s";
+    const D = await slackDirect(AUTH);
+    const first = D.page.map((x) => x.url);
+    D.pnav(SLACK_WSI); await sleep(60);
+    const swapped = D.page.map((x) => x.url);
+    //  R11 다른 앱(노션) 칸은 슬랙 주소 입력 화면을 봐도 바꿔 싣지 않는다
+    const N = mkDriveP(); srv = base();
+    srv.authz = { notion: { ok: true, authorization_url: "https://api.notion.com/v1/oauth/authorize?state=x" } };
+    await mount("normal", { drive: N });
+    await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); if (modal()) await press(modal().go, 400); else await sleep(400);
+    const nFirst = N.page.map((x) => x.url);
+    if (N.pnav) { N.pnav(SLACK_WSI); await sleep(60); }
+    const notion = { first: nFirst, pages: N.page.length, pDestroy: N.pDestroy, wired: !!N.pnav };
+    srv = base(); return { AUTH, first, swapped, notion };
   });
   await step("s12", async () => {
     const D = mkDriveP(); srv = base(); srv.claude = false; srv.apps = [...srv.apps, APP("figma", "피그마", "connect")];
@@ -2422,6 +2467,9 @@ const APPROVE_CODEX = "라이블리 liv-connect 스킬로 ChatGPT 자료 정리 
 const GOOGLE_CLAUDE = "라이블리 liv-connect-claude 스킬로 구글을 Claude 로 연결해 줘." + HOW;
 const NOTION_VIA = "라이블리 liv-connect 스킬로 노션을 ChatGPT 로 연결해 줘." + HOW;
 const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, NOTION = "라이블리 liv-connect 스킬로 노션 연결해 줘." + HOW;
+//  (#6494) S33~S33c 의 기대값 — 페이지 안 장면(PAGE_MAIN)과 같은 값을 여기서 따로 셈한다(장면이 돌려준 값을 그대로 믿지 않는다).
+const SLACK_RELAY = "https://app.lvly.io/oauth/slack/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io";
+const SLACK_LOGIN = "https://slack.com/signin?redir=" + encodeURIComponent("/oauth?client_id=1.2&scope=channels%3Ahistory&state=r&granular_bot_scope=1&team=");
 
 t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) · 띠 없음 · 겹화살괄호 · 옛 이름 없음", () => {
   const { s, text } = got("p1");
@@ -2718,14 +2766,31 @@ t("S10 ★ 알리미(지금 상태) — 마지막 말 하나를 보이고 · 말
   assert.doesNotMatch(r.shown.sheetText, /도우미/, `창에 «도우미» 가 남았다: ${r.shown.sheetText}`);
   assert.match(r.qbar || "", /슬랙 · 확인이 필요해요/, `접은 띠가 사람 차례를 안 말한다: ${r.qbar}`);
 });
-t("S33 ★ 바로 연결의 슬랙은 로그인 화면부터(돌아갈 곳 = 허용 주소) · 로그인 화면에서는 그대로 · 슬랙 앱으로 빠지면 허용 주소로 한 번 다시 싣는다", () => {
+//  (#6494) 엣지 표 R1~R11 — scratchpad 사양의 화면 동작 행. 단언은 가짜 브라우저 칸이 «무엇을 몇 번 열었나 · 몇 번 내렸나» 로 한다.
+t("S33 ★ 바로 연결의 슬랙(매니지드 중계) — 허용 주소를 그대로 열고, 슬랙이 «워크스페이스의 Slack URL» 로 돌리면 같은 redir 의 이메일 로그인 화면으로 바꿔 싣는다 · 로그인 화면 안에서는 그대로 · 로그인 뒤 슬랙 앱으로 빠지면 허용 주소로 한 번 다시 싣는다", () => {
   const r = got("s33");
-  assert.deepEqual(r.a.pages, ["connect-direct|https://slack.com/signin?redir=" + encodeURIComponent("/oauth/v2/authorize?client_id=1.2&state=s")], "★ 슬랙 허용 주소를 바로 열었다(«워크스페이스의 Slack URL» 화면이 뜬다)");
+  assert.deepEqual(r.a.calls, ["slack"], "배선 — 허용 주소를 받는 문을 부르지 않았다");
+  assert.deepEqual(r.a.pages, ["connect-direct|" + SLACK_RELAY], "R1 허용 주소(중계)를 그대로 열지 않았다");
   assert.equal(r.a.who, "me");
-  assert.deepEqual(r.b, { pages: 1, pDestroy: 0 }, "로그인 화면 안에서 움직였는데 칸을 다시 세웠다");
-  assert.deepEqual(r.c.pages, [r.a.pages[0].slice("connect-direct|".length), r.AUTH], "★ 로그인 뒤 슬랙 앱으로 빠졌는데 허용 화면으로 보내지 않았다");
-  assert.equal(r.c.pDestroy, 1);
-  assert.deepEqual(r.d, { pages: 2 }, "허용 주소로 연 칸에서 또 바꿔 싣는다(돌고 돈다)");
+  assert.match(r.a.sub || "", /슬랙 계정.*로그인.*워크스페이스를 고른/, `R10 왼쪽 안내가 새 흐름(계정 로그인 → 워크스페이스 고르기 → 허용)을 말하지 않는다: ${r.a.sub}`);
+  assert.deepEqual(r.b, { pages: [SLACK_RELAY, SLACK_LOGIN], pDestroy: 1 }, "★ R2 «워크스페이스의 Slack URL» 화면을 그대로 두었다 — 사람이 워크스페이스 주소를 넣어야 한다");
+  assert.deepEqual(r.c, { pages: 2, pDestroy: 1 }, "R3 로그인 화면 안에서 움직였는데 칸을 다시 세웠다");
+  assert.deepEqual(r.d, { pages: [SLACK_RELAY, SLACK_LOGIN, SLACK_RELAY], pDestroy: 2 }, "★ R4 로그인 뒤 슬랙 앱으로 빠졌는데 허용 화면으로 보내지 않았다");
+  assert.deepEqual(r.e, { pages: 3, pDestroy: 2 }, "R5 허용 주소로 다시 연 칸에서 또 바꿔 싣는다(돌고 돈다)");
+});
+t("S33b 슬랙 칸 — 이미 로그인(허용 화면이 바로 섬)은 그대로 · 사람이 고른 주소 입력(redir 없음)은 그대로 · 주소 입력이 거듭 와도 한 시도에 2번까지 · 새 시도는 다시 센다", () => {
+  const r = got("s33b");
+  assert.deepEqual(r.signed, { pages: 1, pDestroy: 0 }, "R6 이미 로그인해 허용 화면이 섰는데 칸을 다시 세웠다");
+  assert.deepEqual(r.chose, { pages: 1, pDestroy: 0 }, "R7 사람이 고른 주소 입력 화면을 로그인 화면으로 바꿨다");
+  assert.deepEqual(r.loop, { logins: 2, pages: 3 }, `★ R8 주소 입력 화면이 거듭 올 때 바꿔 싣는 횟수가 상한(2)이 아니다: ${JSON.stringify(r.loop)}`);
+  assert.deepEqual(r.fresh.pages, [SLACK_RELAY, SLACK_LOGIN], "R8 새로 시작한 시도인데 바꿔 싣지 않는다(앞 시도의 횟수를 이어 셌다)");
+});
+t("S33c 직결(slack.com 허용 주소)도 그대로 열고 주소 입력이면 바꿔 싣는다 · 다른 앱(노션) 칸은 슬랙 주소 입력 화면을 봐도 그대로", () => {
+  const r = got("s33c");
+  assert.deepEqual(r.first, [r.AUTH], "R9 직결 허용 주소를 그대로 열지 않았다(이미 로그인한 사람도 로그인 화면을 거친다)");
+  assert.deepEqual(r.swapped, [r.AUTH, SLACK_LOGIN], "★ R9 직결에서 «워크스페이스의 Slack URL» 화면을 바꿔 싣지 않았다");
+  assert.equal(r.notion.wired, true, "배선 — 노션 칸의 브라우저가 서지 않았다");
+  assert.deepEqual({ pages: r.notion.pages, pDestroy: r.notion.pDestroy }, { pages: 1, pDestroy: 0 }, "R11 노션 칸이 슬랙 로그인 화면으로 바꿔 실었다");
 });
 t("S31 ★ 창은 누르자마자 선다 — 세션이 서기 전엔 «슬랙 여는 중이에요 · AI가 준비하고 있어요» · 서면 브라우저 · 접으면 접힌 채 · 실패면 창을 걷는다", () => {
   const r = got("s31");
