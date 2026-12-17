@@ -1491,6 +1491,9 @@ function browserSurfaceSession() {
     surfaceSessionReady = true;
     // 웹 칸의 문서와 그 팝업에만 적용한다. 라이블리 본창은 별도 세션이다.
     s.registerPreloadScript({ type: "frame", filePath: join(HERE, "..", "preload", "proton-web.cjs") });
+    if (process.platform === "win32") {
+      s.registerPreloadScript({ type: "frame", filePath: join(HERE, "..", "preload", "windows-passkey.cjs") });
+    }
     s.on("select-webauthn-account", createPasskeyChooser((frame, starting) => {
       const wc = webContents.fromFrame(frame);
       return wc && wc.session === s && (!starting || wc.isFocused()) ? surfaceOwnerWindow(wc) : null;
