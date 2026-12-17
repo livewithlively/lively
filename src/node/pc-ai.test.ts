@@ -7,7 +7,7 @@ import { setImmediate as tick } from "node:timers/promises";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { bindVerifiedClaudeProfile, memberAiEnv, memberHomes } from "./member-ai.js";
+import { bindVerifiedClaudeProfile, memberAiEnv, memberHomes, MEMBER_CODEX_FILE_CONFIG } from "./member-ai.js";
 import { memberAiJobs, pcAiJobs, validPcAction, deviceAuthUrl } from "./pc-ai.js";
 import { fileIdentitySource } from "./ai-account-identity.js";
 import { codexAuthParserSource } from "../org/credentials/codex-auth.js";
@@ -21,11 +21,16 @@ test("shared PC identity uses the requested member profile and only returns the 
   const home = memberHomes("member-a", root).codexHome;
   fs.mkdirSync(home, { recursive: true });
   const file = path.join(home, "auth.json");
+  const config = path.join(home, "config.toml");
   const claims = Buffer.from(JSON.stringify({ email: "member-a@example.test" })).toString("base64url");
   const accountId = "ec9b8bc0-9057-4492-beb4-5f2069696f4e";
   fs.writeFileSync(file, JSON.stringify({ tokens: { access_token: "private-token", id_token: `a.${claims}.b`, account_id: accountId } }));
   const jobs = memberAiJobs(() => ["codex"], async () => ({ logins: {} }), async () => true, undefined, root);
   const get = (member: string) => jobs.handle({ action: "identity", ai: "codex", member });
+  assert.deepEqual(await get("member-a"), { identity: null }, "an auth file does not prove which store is active");
+  fs.writeFileSync(config, 'cli_auth_credentials_store = "keyring"\n');
+  assert.deepEqual(await get("member-a"), { identity: null }, "a stale auth file must not represent the keyring account");
+  fs.writeFileSync(config, MEMBER_CODEX_FILE_CONFIG + "\n");
   assert.deepEqual(await get("member-a"), { identity: "member-a@example.test" });
   assert.deepEqual(await get("member-b"), { identity: null });
 

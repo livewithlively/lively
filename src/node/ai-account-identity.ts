@@ -5,7 +5,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { parseCodexAuth } from "../org/credentials/codex-auth.js";
 import { CodexAppServer, stdioTransport } from "../terminal/harness-io/codex-app-server.js";
+import { nodeCodexBin } from "../terminal/node-codex-bin.js";
 import { LOGIN_PROBES } from "./harness-login.js";
+import { MEMBER_CODEX_FILE_CONFIG } from "./member-ai.js";
 
 export type IdentityProvider = "claude" | "codex";
 
@@ -62,8 +64,10 @@ const execFileAsync = promisify(execFile);
 
 async function personalCodexIdentity(env: NodeJS.ProcessEnv): Promise<string | null> {
   // Ask the CLI which credential store it is using, including a system keyring.
+  const bin = nodeCodexBin();
   const server = new CodexAppServer({
-    transport: stdioTransport({ env, cwd: os.homedir(), shell: process.platform === "win32" }), requestTimeoutMs: 3000,
+    transport: stdioTransport({ bin, env, cwd: os.homedir(), shell: process.platform === "win32" && !bin.toLowerCase().endsWith(".exe") }),
+    requestTimeoutMs: 3000,
   });
   try {
     await server.initialize();
@@ -78,6 +82,9 @@ export async function pcAccountIdentity(ai: IdentityProvider, env: NodeJS.Proces
       if (!memberProfile) return await personalCodexIdentity(env);
       const home = env.CODEX_HOME;
       if (!home || !fs.lstatSync(home).isDirectory()) return null;
+      // Shared profiles get an isolated file store at setup. An existing custom
+      // config may point at the keyring, so an auth.json alone is insufficient.
+      if (readJsonFile(path.join(home, "config.toml"), fs).trim() !== MEMBER_CODEX_FILE_CONFIG) return null;
       return fileAccountIdentity(ai, path.join(home, "auth.json"), fs);
     }
     const root = env.CLAUDE_CONFIG_DIR;
