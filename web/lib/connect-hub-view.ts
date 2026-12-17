@@ -384,8 +384,8 @@ export function hasConnectorChoice(t: Pick<HubTile, 'aiRoutes'>): boolean {
   return !!(t.aiRoutes?.claude?.connectionOnly || t.aiRoutes?.chatgpt?.connectionOnly);
 }
 
-export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked' | 'aiRoutes'>): boolean {
-  if (hasConnectorChoice(t)) return false;
+export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked' | 'aiRoutes' | 'direct'>): boolean {
+  if (hasConnectorChoice(t) && !t.direct) return false;
   if (t.kind === 'data') return t.pane === PANE_DB && (t.tone === 'off' || t.tone === 'unknown');
   return t.kind === 'app' && !!t.pane && !t.linked && (t.tone === 'off' || t.tone === 'unknown' || t.tone === 'half');
 }
@@ -904,7 +904,7 @@ export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean; 
   if (t.tone === 'on') return { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
   if (t.linked) return t.tone === 'half' ? fix() : { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
   if (o.run) return { state: o.run === 'doing' ? 'doing' : o.run === 'turn' ? 'turn' : 'next', mark: null, sub: o.run, act: '' };
-  if (hasConnectorChoice(t) && t.tone !== 'soon' && t.tone !== 'err') {
+  if (hasConnectorChoice(t) && !t.direct && t.tone !== 'soon' && t.tone !== 'err') {
     return { state: 'add', mark: null, sub: '연결 방법 선택', act: '' };
   }
   if (needsFix(t)) return fix();

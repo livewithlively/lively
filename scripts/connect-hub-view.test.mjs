@@ -998,6 +998,7 @@ t("MS1 연결 전용 앱은 선택한 제공자를 확인하면 끝난다", () =
   const tile = { key: "app:onedrive", kind: "app", icon: "onedrive", pane: "onedrive", label: "원드라이브", tone: "off",
     aiRoutes: { claude: { state: "connected", connectionOnly: true }, chatgpt: { state: "connect", connectionOnly: true } } };
   assert.equal(v.pickable(tile), false);
+  assert.equal(v.pickable({ ...tile, pane: "outlook", direct: true }), true);
   assert.equal(v.planItemDone(v.appViaItem(tile, "claude"), [tile], null), true);
   assert.equal(v.planItemDone(v.appViaItem(tile, "chatgpt"), [tile], null), false);
   assert.equal(v.appLinked({ routes: [{ kind: "ai", provider: "chatgpt", connection_only: true, state: "connected" }] }), true);
