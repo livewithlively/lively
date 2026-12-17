@@ -3738,7 +3738,7 @@ html.v2-pv-on { --v2-pv-h: calc(34px + env(safe-area-inset-top, 0px)); }
 .rc-actions .btn { flex: 1; }
 .rc-actions .rc-count + .btn { flex: 0 0 auto; }
 .rc-entry { padding: 16px 18px; }
-.rc-note, .rc-count, .rc-row small { display: block; margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
+.rc-note, .rc-count, .rc-row small { display: block; margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink-sub); }
 .rc-list { max-height: min(42vh, 400px); overflow: auto; border: 1px solid var(--line-row); border-radius: 10px; }
 .rc-list > .rc-note { padding: 12px; }
 .rc-row { display: grid; grid-template-columns: minmax(0,1fr) repeat(2,clamp(64px,15vw,88px)); align-items: center; gap: 3px; padding: 6px 4px 6px 12px; font-size: 14px; overflow-wrap: anywhere; }
