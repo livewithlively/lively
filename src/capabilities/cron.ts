@@ -14,6 +14,7 @@ import { getNode } from "../node/store.js";
 import { nodeHarnesses } from "../node/protocol.js";
 import { nodePinTarget, pinSaveVerdict, pinSaveRequester, pinHandleAllowed } from "../scheduler/node-pin.js";
 import { toPinNode } from "../scheduler/node-pin-store.js";
+import { automationOf, isSystemAction, schedulesFor, type AutomationView } from "../scheduler/system-automation.js";
 
 /** #6097 node_action 잡의 id 이름공간 — 노드 화면만 쓴다. */
 const NODE_ACTION_ID_PREFIX = "nodeact-";
@@ -43,21 +44,25 @@ function parseCronId(v: unknown): string {
 const cronList: Capability = {
   name: "cron_list",
   title: "스케줄 잡 목록",
-  description: "서버사이드 스케줄 잡(org_cron) 목록 — 액션·주기·enabled·마지막 실행 상태/요약·다음 실행. 트리거 표준화의 관리 표면. " +
+  description: "워크스페이스 자동화 목록. 시스템 일정과 그 실행 이력은 view=system으로 조회한다. " +
     "timezone = cron_expr 을 해석하는 벽시계 기준(조직 시간대).",
   scope: "memory",
-  input: {},
+  input: { view: z.enum(["workspace", "system", "all"]).optional().describe("기본은 워크스페이스 자동화. system은 시스템 일정, all은 전용 설정 화면용 전체 목록") },
   expose: {
     mcp: true,
-    rest: [{ method: "GET", paths: ["/api/ui/cron"], parse: () => ({}) }],
+    rest: [{ method: "GET", paths: ["/api/ui/cron"], parse: (req) => ({ view: req.query?.view }) }],
   },
   // timezone(#778): cron_expr 이 '서버 로컬 TZ' 가 아니라 조직 시간대로 해석된다는 걸 호출자(웹 폼·MCP)가 알아야
   //  '0 9 * * *' 를 UTC 로 오해하지 않는다. 폼이 이 값을 그대로 힌트로 띄운다.
-  handler: async () => ({
-    jobs: await listCronJobs(),
-    actions: CRON_ACTIONS,
-    timezone: await orgTimezone(),
-  }),
+  handler: async (input: { view?: AutomationView }) => {
+    const view = input?.view ?? "workspace";
+    const jobs = schedulesFor(await listCronJobs(), view);
+    // 기존에 직접 등록해 둔 동명 액션은 수정할 수 있게 하되 신규 목록에는 넣지 않는다.
+    const actions = CRON_ACTIONS.filter(a => view === "all" || jobs.some(j => j.action === a.key)
+      || (view === "workspace" && !isSystemAction(a.key)))
+      .map(a => ({ ...a, system: isSystemAction(a.key) }));
+    return { jobs, actions, timezone: await orgTimezone() };
+  },
 };
 
 //  시각형 1회성이 언제 도는지 — 이미 지난 날짜를 넣으면 다음 해를 조용히 기다리게 되니 저장 응답에서 보이게 한다(#5235).
@@ -82,6 +87,7 @@ const cronSet: Capability = {
   scope: "memory",
   input: {
     id: z.string(),
+    view: z.literal("workspace").optional().describe("워크스페이스 자동화 편집에서 시스템 설정과의 이름 충돌 방지"),
     action: z.string().optional(),
     label: z.string().max(200).optional(),
     params: z.record(z.unknown()).optional(),
@@ -99,7 +105,7 @@ const cronSet: Capability = {
     rest: [{ method: "POST", paths: ["/api/ui/cron"], parse: (req) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
       return {
-        id: b.id, action: b.action, label: b.label, params: b.params,
+        id: b.id, view: b.view, action: b.action, label: b.label, params: b.params,
         interval_sec: b.interval_sec != null ? Number(b.interval_sec) : undefined,
         cron_expr: b.cron_expr != null ? String(b.cron_expr) : undefined,
         run_once: typeof b.run_once === "boolean" ? b.run_once : undefined,
@@ -136,6 +142,14 @@ const cronSet: Capability = {
     const cronVal: string | null = input.cron_expr === "" ? null : (input.cron_expr ?? null);
 
     const existing = await getCronJobState(id);
+    if (input.view === "workspace" && ((existing && automationOf(existing).kind === "system") ||
+        (input.action && automationOf({ id, action: input.action, params: input.params }).kind === "system"))) {
+      throw new HttpError(409, "시스템이 사용하는 이름입니다. 다른 이름으로 등록하세요.");
+    }
+    if (existing && input.action && input.action !== existing.action &&
+        (automationOf(existing).kind === "system" || automationOf({ id, action: input.action }).kind === "system")) {
+      throw new HttpError(409, "시스템 자동화와 워크스페이스 자동화 사이에 작업을 옮길 수 없습니다. 새 이름으로 등록하세요.");
+    }
     //  #6097 — node_action(노드 작업)은 노드 화면만 깐다. 이 도구는 일반 구성원도 부르므로 여기서 받으면 남의 노드에 남의 이름으로
     //   삭제 작업을 걸 수 있다. 생성·수정 모두 — 기존 잡을 node_action 으로 바꾸는 길도 막는다(updateCronJob 은 action 을 바꾼다).
     //   `nodeact-` id 이름공간도 노드 화면 몫이다(결정적 id 를 남이 먼저 차지하면 켜기가 막히거나 엉뚱한 잡이 켜진다).

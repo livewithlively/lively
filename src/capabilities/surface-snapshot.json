@@ -4033,7 +4033,7 @@
   "rest": [
    "GET /api/ui/cron"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "d475fa44592a915b"
  },
  {
   "name": "cron_set",
@@ -4043,7 +4043,7 @@
   "rest": [
    "POST /api/ui/cron"
   ],
-  "input_hash": "848fdb990f675fbc"
+  "input_hash": "fa955b9ff73a49b8"
  },
  {
   "name": "cron_delete",
