@@ -3,13 +3,13 @@
 //  프로젝트는 v2/panes.ts(칸 셸 — main.ts mountProjectShell 이 그걸 마운트한다), 세션은 그 세션 자체(대화창 — 라이브 또는 중앙 기록)를 실는다. 리브 대화는 #/liv 와 칸 「리브」(panes-parts.ts)에 있다.
 //  클래식 모듈을 **복제하지 않는다** — 대화·세션 목록·프로젝트 상세는 이미 있는 것을 가져다 붙인다.
 import { el, personName, spin12, state, sv, toast } from '../core.js';
-import { composerAttach } from './compose-attach.js';
+import { composerAttach, type ComposerAttach } from './compose-attach.js';
 import { welcomeResumeRow } from './welcome-card.js';
 import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다(앱 웹뷰가 키보드를 올려 머리줄을 가린다)
 import { projMatches } from '../lib/proj-match.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
 import { composerMention } from './compose-mention.js';
-import { isCreatingQuickSession, openQuickSession, takeFirstPrompt, takeJustSpawned, takeUnsentDraft } from './quick-session.js';
+import { isCreatingQuickSession, openQuickSession, takeFirstPrompt, takeJustSpawned, takeUnsentDraft, type SpawnOpts } from './quick-session.js';
 import { createRunPicker } from './run-picker.js';
 import { mountSessionChat, type SessAppDoor, type SessionChatHandle, type SessionChatTarget } from '../session-chat.js';
 import type { TrailWidget } from '../session-trail.js';
@@ -171,6 +171,27 @@ function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolea
   return { el: wrap, disable(on) { button.disabled = on; if (on) expand(false); } };
 }
 
+/** 홈의 시키는 칸(#6565) — 홈 화면과 휴대폰 공유 시트(v2/share-sheet.ts)가 **같은 칸**을 쓴다. 두 벌로 두면 한쪽만 고쳐진다. */
+export interface LaunchComposer {
+  /** 「프로젝트」·「선행」 두 칸 — 시키는 칸 위에 선다. */
+  destWrap: HTMLElement;
+  /** 글 · 첨부 칩 · 실행 설정 · [＋] · 보내기가 든 카드. */
+  card: HTMLElement;
+  /** 첨부 — 공유 시트는 휴대폰이 넘겨준 파일을 여기 칩으로 얹는다. */
+  att: ComposerAttach;
+  /** 그린 뒤 한 번 — 글 칸 높이를 맞추고(손가락 기기가 아니면) 커서를 둔다. */
+  settle(): void;
+}
+export interface LaunchOpts {
+  dests?: HomeDest[];
+  /** 쓰다 만 지시(#2037) — 탭에 얹어 두는 초안. */
+  draft?: { text: string; onChange(v: string): void };
+  /** 글 칸의 첫 값 — 공유 시트가 받은 글 · 링크. 초안이 있으면 초안이 이긴다. */
+  text?: string;
+  /** 세션을 연다. 홈은 그 세션 화면으로 옮겨 가고(openQuickSession, 기본), 공유 시트는 만들기만 하고 창을 닫는다. */
+  open?: (text: string, opts: SpawnOpts) => Promise<boolean>;
+}
+
 export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: string; onChange(v: string): void }, dests?: HomeDest[]): void {
   const me = state.me || {};
   const name = personName(me);   // 이름 판정은 한 곳(#1813)
@@ -181,12 +202,52 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   const waiting = live.filter((s) => isMineSess(s) && s.stateKey === 'waiting').length;
   const h = new Date().getHours(); const tod = h < 12 ? '좋은 아침이에요' : h < 18 ? '좋은 오후예요' : '좋은 저녁이에요';
   const d = new Date(); const KO_DAY = ['일', '월', '화', '수', '목', '금', '토'];
+  const { destWrap, card, settle } = launchComposer(host, { dests, draft });
 
+  host.replaceChildren(
+    el('section', { class: 'v2-home v2-home-launch', 'data-ctx-surface': 'home' },
+      el('div', { class: 'v2-home-eyebrow' },
+        el('span', { text: `${d.getMonth() + 1}월 ${d.getDate()}일 ${KO_DAY[d.getDay()]}요일` }),
+        // 세션이 하나도 안 돌면 그 말 자체를 안 한다 — '도는 세션 없음'은 정보가 아니라 빈자리 채우기다.
+        busy ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'st busy' }, dot('busy'), `작업 중 ${busy}`)] : null,
+        waiting ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'st wait' }, dot('waiting'), `답 기다림 ${waiting}`)] : null,
+        //  #4180 — 「확인할 것」의 종(회의 2026-09-21: 레일에서 홈으로, 숫자만 보이다가 누르면 목록). 머리줄 오른쪽 끝 한 자리.
+        el('span', { class: 'sp' }), notifyBell()),
+      el('h1', { class: 'v2-h1', text: `${tod}${name ? ', ' + name + '님' : ''}.` }),
+      el('p', { class: 'v2-home-sub', text: '무엇을 할까요?' }),
+      //  «어디에 열까»는 «무엇을 시킬까» 보다 **먼저** 정해지는 질문이라 위에 선다. 다만 얇고 조용하게 —
+      //   주인공은 아래 질문 칸이고, 이 칸은 비워 둔 채 지나가도 되는 자리다.
+      destWrap,
+      card,
+      // 처음 설정을 **보여는 줬는데 안 끝낸** 사람에게만(#2171 — me.welcome_pending, 판정은 서버).
+      //  ★ 자동 진입을 평생 한 번으로 줄인 것의 짝이다. 끌고 가지 않는 대신 버리지도 않는다 —
+      //   길은 여기 남겨 두고, 갈지 말지는 사람이 정한다. 끝내면(onboarded_at) 이 줄은 사라진다.
+      welcomeResumeRow(),
+      homePhoneRecents(data, busy, waiting, d.getTime()),
+      // 시키는 칸 아래 한 줄 = **최근에 연 앱**(#1954). 전부 깔지 않는다 — 다 깔면 고르는 화면이 되어
+      //  '무엇이든 시키세요'라는 이 화면의 첫 문장과 다툰다. 전체는 [모든 앱]이 런치패드로 연다.
+      el('div', { class: 'v2-home-apps' },
+        el('div', { class: 'v2-home-apps-head' },
+          el('span', { class: 'v2-home-apps-k', text: '최근에 연 앱' }),
+          el('button', { class: 'v2-home-apps-all', type: 'button', onclick: () => openLaunchpad() },
+            el('span', { text: '모든 앱' }),
+            sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M9 6l6 6-6 6' })))),
+        el('div', { class: 'v2-home-apps-row', role: 'list' },
+          ...recentApps(6).map((a) => el('a', { class: 'v2-home-app', role: 'listitem', href: appHref(a), title: a.desc, 'data-ctx': 'app', 'data-app': a.key },
+            el('span', { class: 'v2-home-app-ico' }, appGlassIcon(a.icon)),
+            el('span', { class: 'v2-home-app-t', text: a.title })))))));
+  window.setTimeout(settle, 30);
+}
+
+/** 시키는 칸을 만든다(#6565 — renderHome 에서 떼어 냄). host 는 이 칸이 들어갈 자리(탭) — 실행 설정 칸의 수명을 그 자리에 묶는다. */
+export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer {
+  const { draft, dests } = o;
+  const open = o.open || openQuickSession;
   // ⚠ 종전 placeholder 는 «프로젝트 없이 열리고, 소속은 나중에 세션에서 정해요» 였는데 **사실과 반대**였다
   //  (8/25 이후 서버가 늘 프로젝트를 만든다). 이제 어디에 열리는지는 **위 칸이 말하므로** 여기선 말하지 않는다.
   const phone = matchMedia('(max-width: 640px)').matches;
   const ta = el('textarea', { class: 'v2-launch-in', rows: '2', placeholder: phone ? '무엇을 할까요?' : '무엇이든 시키세요\n@이름 을 적으면 그 사람을 이 세션에 초대해요', 'aria-label': '할 일' }) as HTMLTextAreaElement;
-  ta.value = draft?.text || '';   // 쓰다 만 지시를 되받는다(#2037)
+  ta.value = draft?.text || o.text || '';   // 쓰다 만 지시를 되받는다(#2037) · 공유 시트는 받은 글(#6565)
 
   // ── 여는 곳(#3778) — 질문 창 **위** 두 칸: 왼쪽 「프로젝트」, 오른쪽 「선행」 ───────────────
   //  ★ 고르기와 이름짓기를 **한 컨트롤**이 받는다. 둘을 다른 자리에 두면(드롭다운 + 별도 이름칸) 반드시
@@ -356,7 +417,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
       // 실행 위치를 다시 확인한다. 로그인을 취소하면 전송하지 않고 초안을 복원한다.
       const run = await runPicker.resolve();
       if (!run) return;
-      ok = await openQuickSession(text + mention.tail() + att.tail(), {
+      ok = await open(text + mention.tail() + att.tail(), {
         run,
         projectId: d.kind === 'proj' ? d.id : null,
         projectName: d.kind === 'new' ? d.name : '',
@@ -389,44 +450,15 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void submit(true); }
   });
 
-  host.replaceChildren(
-    el('section', { class: 'v2-home v2-home-launch', 'data-ctx-surface': 'home' },
-      el('div', { class: 'v2-home-eyebrow' },
-        el('span', { text: `${d.getMonth() + 1}월 ${d.getDate()}일 ${KO_DAY[d.getDay()]}요일` }),
-        // 세션이 하나도 안 돌면 그 말 자체를 안 한다 — '도는 세션 없음'은 정보가 아니라 빈자리 채우기다.
-        busy ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'st busy' }, dot('busy'), `작업 중 ${busy}`)] : null,
-        waiting ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'st wait' }, dot('waiting'), `답 기다림 ${waiting}`)] : null,
-        //  #4180 — 「확인할 것」의 종(회의 2026-09-21: 레일에서 홈으로, 숫자만 보이다가 누르면 목록). 머리줄 오른쪽 끝 한 자리.
-        el('span', { class: 'sp' }), notifyBell()),
-      el('h1', { class: 'v2-h1', text: `${tod}${name ? ', ' + name + '님' : ''}.` }),
-      el('p', { class: 'v2-home-sub', text: '무엇을 할까요?' }),
-      //  «어디에 열까»는 «무엇을 시킬까» 보다 **먼저** 정해지는 질문이라 위에 선다. 다만 얇고 조용하게 —
-      //   주인공은 아래 질문 칸이고, 이 칸은 비워 둔 채 지나가도 되는 자리다.
-      destWrap,
-      card,
-      // 처음 설정을 **보여는 줬는데 안 끝낸** 사람에게만(#2171 — me.welcome_pending, 판정은 서버).
-      //  ★ 자동 진입을 평생 한 번으로 줄인 것의 짝이다. 끌고 가지 않는 대신 버리지도 않는다 —
-      //   길은 여기 남겨 두고, 갈지 말지는 사람이 정한다. 끝내면(onboarded_at) 이 줄은 사라진다.
-      welcomeResumeRow(),
-      homePhoneRecents(data, busy, waiting, d.getTime()),
-      // 시키는 칸 아래 한 줄 = **최근에 연 앱**(#1954). 전부 깔지 않는다 — 다 깔면 고르는 화면이 되어
-      //  '무엇이든 시키세요'라는 이 화면의 첫 문장과 다툰다. 전체는 [모든 앱]이 런치패드로 연다.
-      el('div', { class: 'v2-home-apps' },
-        el('div', { class: 'v2-home-apps-head' },
-          el('span', { class: 'v2-home-apps-k', text: '최근에 연 앱' }),
-          el('button', { class: 'v2-home-apps-all', type: 'button', onclick: () => openLaunchpad() },
-            el('span', { text: '모든 앱' }),
-            sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M9 6l6 6-6 6' })))),
-        el('div', { class: 'v2-home-apps-row', role: 'list' },
-          ...recentApps(6).map((a) => el('a', { class: 'v2-home-app', role: 'listitem', href: appHref(a), title: a.desc, 'data-ctx': 'app', 'data-app': a.key },
-            el('span', { class: 'v2-home-app-ico' }, appGlassIcon(a.icon)),
-            el('span', { class: 'v2-home-app-t', text: a.title })))))));
-  window.setTimeout(() => {
-    grow();
-    if (!touchOnly()) ta.focus();
-    // 쓰다 만 글을 되받았으면 커서는 그 끝에 — 이어서 치면 된다.
-    if (ta.value) { try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) { /* noop */ } }
-  }, 30);
+  return {
+    destWrap, card, att,
+    settle() {
+      grow();
+      if (!touchOnly()) ta.focus();
+      // 쓰다 만 글을 되받았으면 커서는 그 끝에 — 이어서 치면 된다.
+      if (ta.value) { try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) { /* noop */ } }
+    },
+  };
 }
 
 // nowList(돌고 있어요 · 답을 기다려요 · 이어서 할 수 있어요)는 홈에서 걷었다(원준 2026-08-20).

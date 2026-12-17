@@ -45,7 +45,17 @@ export interface ComposerAttach {
   tail(): string;
   /** 전송 후 초기화(올리는 중이던 것은 취소). */
   clear(): void;
+  /**
+   * 바이트를 **밖에서** 올리는 파일 하나(#6565 휴대폰 공유 시트) — 공유받은 파일은 앱(iOS 공유 확장 · 안드로이드)이 쥐고 있어
+   *  이 문서가 File 로 받을 수 없다. 이름과 올릴 주소는 여기서 정하고(붙여넣기와 같은 규칙 — 칩 이름 겹침 피하기 · 프로젝트면 그 자료함),
+   *  io.start(주소) 로 올리기를 맡긴다. 진행 · 결과는 돌려받은 손잡이로 넣는다. 칩의 ✕ 는 io.cancel 을 부른다.
+   *  null — 받지 않았다(너무 큼 · 보내는 중).
+   */
+  external(f: { name: string; size: number; type?: string }, io: { start(url: string): void; cancel(): void }): ExternalUpload | null;
 }
+
+/** 밖에서 올리는 파일의 손잡이 — 진행률(0~100) · 끝(서버 PUT 응답) · 실패(사람에게 보일 까닭). */
+export interface ExternalUpload { progress(pct: number): void; done(j: any): void; fail(msg: string): void }
 
 /** projectId() > 0 이면 그 프로젝트 공유 폴더로, 아니면 내 개인 폴더로 올린다. onChanged 는 성공 뒤(자료 칸 갱신용). */
 export function composerAttach(opts: { projectId: () => number; onChanged?: () => void; dead?: () => boolean }): ComposerAttach {
@@ -137,5 +147,32 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
       return '\n\n첨부한 자료:\n' + done.map(line).join('\n');
     },
     clear() { for (const a of items) a.ctl?.abort(); items.length = 0; paint(); },
+    external(f, io) {
+      if (btn.inert) return null;
+      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} — 파일이 너무 커요(상한 1GB). 나눠서 올려주세요.`, true); return null; }
+      const nm = attachName({ name: f.name, type: f.type || '' }, items.map((a) => a.name));
+      const ctl = new AbortController();
+      ctl.signal.addEventListener('abort', () => io.cancel(), { once: true });
+      const a: Att = { name: nm, ref: '', abs: '', pct: 0, ctl };
+      items.push(a); paint();
+      io.start(urlFor(nm));
+      const live = (): boolean => items.indexOf(a) >= 0 && a.pct != null;
+      return {
+        progress(pct) { if (live()) { a.pct = Math.max(0, Math.min(100, pct)); paint(); } },
+        done(j) {
+          if (!live()) return;   // ✕ 로 이미 뺐다
+          a.pct = null; a.ctl = null;
+          a.abs = (j && j.path) || nm;
+          a.ref = (j && j.ref) || '';   // 좌표는 서버가 준 것만(#3787 — attachFiles 와 같은 규칙)
+          paint();
+          opts.onChanged?.();
+        },
+        fail(msg) {
+          const i = items.indexOf(a); if (i < 0) return;
+          items.splice(i, 1); paint();
+          toast(nm + ' 올리기 실패 — ' + msg, true);
+        },
+      };
+    },
   };
 }
