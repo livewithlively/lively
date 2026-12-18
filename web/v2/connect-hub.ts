@@ -29,7 +29,7 @@ import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js
 import {
   appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, slackLoginSwap, SLACK_LOGIN_SWAPS, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, connectionOnlyApp, hubAppIn, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay, planStepInfo, planStepName, stepEndMove,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, askViaButton, askViaWords, connectorItem, connectorPick, connectorProviders, planWantsSeat, PROVIDER_AI, loginItem, loginNeed, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
-  connectSaySkipped, skippedDone, splitAppRows, detailTile, codePaneHost,
+  connectSaySkipped, skippedDone, splitAppRows, detailTile, codePaneHost, deviceFace, DEVICE_CHECKS,
   PANE_AI, PANE_DB, PANE_GIT, type AppAiProvider, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
 import { loadConnectStatus } from './connect-routes.js';
@@ -37,6 +37,7 @@ import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from
 import { desktopDownloader, openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';
 import { aiRowOn, visibleAiRows, type AiAccountRow } from './onboarding-ai.js';
 import { mountDeviceAiList, type DeviceAiList } from './import-device-ai.js';
+import { clearNewDeviceGuide, hasNewDeviceGuide } from './new-device-guide.js';
 import { openMeModal } from './me-modal.js';
 import { icon } from './icons.js';
 import { requestOpenRoute } from './ctx-registry.js';   // #6237 — 중앙 로그인을 마치고 하던 화면(탭)으로 돌아간다
@@ -490,6 +491,10 @@ export const HUB_COPY = {
   laterT: '처음 설정을 여기서 끝낼까요?', laterL1: '아직 다 끝나지 않았어요. 지금 끝내면 이 화면에서 가이드의 도움을 받을 수 없어요.',
   laterL2: '다만 이 페이지의 설정은 나중에도 좌측 홈 버튼 하단에 가져오기 버튼에서 똑같이 할 수 있어요.', laterGo: '끝내기', laterBack: '계속하기',
   noAiTitle: 'AI 계정 없이 시작할까요?',
+  //  (#6583) 새 기기 안내 — 이미 가입한 계정이 새 컴퓨터에서 준비를 마치고 왔다. 띠의 제목 · 설명 · 체크는 deviceFace(lib/connect-hub-view.ts).
+  ndBand: '이 컴퓨터 준비', ndSpot: '이 컴퓨터에서 쓸 AI를 연결해 주세요',
+  ndLaterT: '이 컴퓨터 설정을 여기서 끝낼까요?', ndLaterL1: '이 컴퓨터의 AI가 아직 연결되지 않았어요.',
+  ndLaterL2: 'AI 연결과 파일 올리기는 나중에도 왼쪽 가져오기에서 똑같이 할 수 있어요.',
   noAiLines: ['AI 계정을 연결하지 않으면 올린 파일 정리와 자료 수집 뒤의 정리가 시작되지 않습니다.', '나중에 왼쪽 가져오기에서 언제든 연결할 수 있어요.'],
 } as const;
 
@@ -625,6 +630,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let groups: HubGroups | null = null;
   let hl: HlState | null = null;
   let firstRun = firstRunOf(onb);
+  /**
+   * (#6583) 새 기기 안내 — 준비 영상(setup-film.ts)이 «새 기기 안내 남음» 을 적어 두었다. 앱(drive)에서만 서고, 처음 설정 띠가 서면 그 띠가 먼저다.
+   *  셸 잠금(firstRun · onFirstRun)은 걸지 않는다 — 다른 곳으로 자유롭게 간다. [홈으로] · [끝내기] · 이 컴퓨터 AI 가 연결된 채 떠날 때 지운다.
+   */
+  let guide = !!drive && hasNewDeviceGuide();
+  const deviceGuide = (): boolean => guide && !firstRun;
   /** 열린 상세(앱 키 · _git · _db) — 오른쪽 칸. */
   let detail: string | null = null;
   let detailRow: string | null = null;
@@ -1178,8 +1189,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   };
   const eul = (w: string): string => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '을' : '를'; };
   function paintWelcome(): void {
-    welcome.hidden = !firstRun || !groups;
+    const dg = deviceGuide();
+    welcome.hidden = !(firstRun || dg) || !groups;
     if (welcome.hidden) return;
+    welcome.setAttribute('aria-label', dg ? HUB_COPY.ndBand : '처음 설정');
+    if (dg) { paintDeviceBand(); return; }
     const n = counts();
     const teamNames = groups!.apps.filter((t) => teamKeys.has(t.key)).map((t) => t.label);
     const f = welcomeFace({ ai: n.ai, files: n.files, apps: n.apps + n.data, team: teamNames.length > 0,
@@ -1205,6 +1219,21 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     wBtn.textContent = f.home ? HUB_COPY.home : HUB_COPY.later;
   }
 
+  /** (#6583) 새 기기 안내 띠 — 같은 자리 · 같은 모양. 이 컴퓨터 AI 는 기기 목록의 로컬 기기 로그인으로만 센다(중앙 로그인은 세지 않는다). */
+  function paintDeviceBand(): void {
+    const f = deviceFace({ ai: localAi() === true, files: filesDone() });
+    wT.textContent = f.title;
+    wS.textContent = f.sub;
+    wChecks.replaceChildren(...f.checks.map((c, i) => {
+      const i2 = el('i', { 'aria-hidden': 'true' }) as HTMLElement;
+      if (c === 'done') i2.innerHTML = CHECK_SVG; else i2.textContent = String(i + 1);
+      return el('span', { class: 'cnh-ck', 'data-state': c, 'data-tour': tour && TOUR.indexOf(tour) === i && root.classList.contains('cnh-spot') ? 'true' : null }, i2, DEVICE_CHECKS[i]!, i > 0 ? el('span', { class: 'cnh-ck-opt', text: HUB_COPY.wOpt }) : null);
+    }));
+    wBtn.className = 'btn cnh-w-btn ' + (f.home ? 'btn-primary' : 'btn-ghost');
+    wBtn.dataset.kind = f.home ? 'home' : 'later';
+    wBtn.textContent = f.home ? HUB_COPY.home : HUB_COPY.later;
+  }
+
   /* ── AI 칸 ── */
   function paintAiHead(): void {
     const any = !!groups && hubCounts(groups).ai > 0;
@@ -1220,7 +1249,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *    지난번에 올린 것이 있어도 이 걸음은 보인다(더 올릴 수 있게). 쓰던 앱은 [가져오기] 를 누르면 다음으로.
    *    [나중에] · [건너뛰기] 는 그 걸음만 넘긴다. */
   type Tour = 'ai' | 'files' | 'apps';
-  const TOUR: Tour[] = ['ai'];
+  //  (#6583) 새 기기 안내는 이 컴퓨터 AI → 파일 두 걸음이다(처음 설정은 종전대로 AI 하나).
+  const TOUR: Tour[] = deviceGuide() ? ['ai', 'files'] : ['ai'];
   const tourHost: Record<Tour, HTMLElement> = { ai: secAi, files: secFiles, apps: secApps };
   let tour: Tour | null | undefined;           // undefined = 아직 정하지 않았다(칸을 읽기 전)
   let aiBg = '';                               // 뒤에서 설치 중인 AI 이름
@@ -1229,7 +1259,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let aiRunLoginIdx: number | undefined;   // 밝힘을 걷은 뒤 새 로그인 차례(1/2 → 2/2)가 오면 다시 밝힐 수 있게
   const aiBusy = (): AiLoginPhaseDetail | null => (aiRun && (aiRun.phase === 'prep' || aiRun.phase === 'install' || aiRun.phase === 'login' || aiRun.phase === 'failed') ? aiRun : null);
   const filesDone = (): boolean => counts().files > 0 || bgUploadFiles().length > 0 || auto.length > 0;
-  const tourOver = (t: Tour): boolean => t === 'ai' ? counts().ai > 0 : t === 'files' ? false : counts().apps + counts().data > 0;
+  /** 이 컴퓨터(로컬 기기)의 AI 로그인 — 모르면 null(#6583). */
+  const localAi = (): boolean | null => aiList?.localOn() ?? null;
+  /** AI 걸음이 끝났나 — 새 기기 안내는 이 컴퓨터에서 로그인됐을 때만(중앙 로그인으로 넘어가지 않는다), 처음 설정은 종전대로 어디든 AI 하나. */
+  const aiOk = (): boolean => (deviceGuide() ? localAi() === true : counts().ai > 0);
+  const tourOn = (): boolean => (onb && firstRun) || deviceGuide();
+  const tourOver = (t: Tour): boolean => t === 'ai' ? aiOk() : t === 'files' ? false : counts().apps + counts().data > 0;
   function tourNext(): void {
     if (!tour) return;
     const at = TOUR.indexOf(tour);
@@ -1247,9 +1282,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     coach.style.top = `${Math.round(r.top - b.top - coach.offsetHeight - 12)}px`;
   }
   function paintSpot(): void {
-    if (tour === undefined && groups && onb && firstRun) tour = TOUR.find((t) => !tourOver(t)) ?? null;
-    if (tour === 'ai' && counts().ai > 0) { tourNext(); return; }
-    const on = !!tour && !!groups && onb && firstRun;
+    if (tour === undefined && groups && tourOn()) tour = TOUR.find((t) => !tourOver(t)) ?? null;
+    if (tour === 'ai' && aiOk()) { tourNext(); return; }
+    const on = !!tour && !!groups && tourOn();
     const more = on && tour === 'files' && filesDone();
     const appeared = more && filesNextRow.hidden;
     filesNextRow.hidden = !more;
@@ -1264,7 +1299,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const n = TOUR.indexOf(tour!) + 1;
     coachN.textContent = String(n);
     const run = tour === 'ai' ? aiBusy() : null;
-    coachT.textContent = tour === 'ai' ? (run && run.phase !== 'failed' ? HUB_COPY.spotBusy(run.brand) : HUB_COPY.spotT) : tour === 'files' ? (more ? HUB_COPY.tourFilesMore : HUB_COPY.tourFiles) : HUB_COPY.tourApps;
+    coachT.textContent = tour === 'ai' ? (run && run.phase !== 'failed' ? HUB_COPY.spotBusy(run.brand) : deviceGuide() ? HUB_COPY.ndSpot : HUB_COPY.spotT) : tour === 'files' ? (more ? HUB_COPY.tourFilesMore : HUB_COPY.tourFiles) : HUB_COPY.tourApps;
     const sub = tour === 'files' ? [aiBg ? aiBg + HUB_COPY.tourBg : '', folders ? HUB_COPY.tourFolder : ''].filter(Boolean).join(' · ')
       : tour === 'apps' ? [aiBg && counts().ai === 0 ? aiBg + HUB_COPY.tourBg : '', HUB_COPY.tourAppsS].filter(Boolean).join(' · ')
         : run ? (run.phase === 'install' ? HUB_COPY.spotInst(run.pct) : run.phase === 'login' ? HUB_COPY.spotLogin(run.index, run.total) : run.phase === 'failed' ? HUB_COPY.spotFail : HUB_COPY.spotPrep) : '';
@@ -1323,7 +1358,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     aiList = mountDeviceAiList(aiHost, deviceSelector, {
       esc, noneText: HUB_COPY.aiNone,
       alive: () => !gone && aiHost.isConnected,
-      onRows: () => { decorateAi(); paintCentral(); void reloadTiles(); },
+      //  (#6583) 기기 목록을 새로 읽었다 — 새 기기 안내 띠 · 말풍선을 곧바로 다시 그린다(이 컴퓨터 로그인이 막 됐을 수 있다 ·
+      //   reloadTiles 도 다시 그리지만 칸 상태를 한 번 더 읽은 뒤라 늦다). 고른 기기 탭이 바뀌는 것은 이 컴퓨터 로그인과 상관없다.
+      onRows: () => { decorateAi(); paintCentral(); paintGuide(); void reloadTiles(); },
       onEmpty: () => { paintCentral(); },
       onDeviceChange: paintCentral,
       onOpen: () => openAiPage(),
@@ -1344,6 +1381,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       },
     });
   };
+
+  function paintGuide(): void { if (deviceGuide() && groups && !gone) { paintWelcome(); paintSpot(); } }
 
   /** 주소로 온 로그인 — 상태를 새로 읽은 뒤에 연다(지난번에 읽은 칸으로 «이미 됐다» 고 말하지 않게). */
   const fromAddr = (o: CentralLogin): LoginFlowRequest => (takeLoginPress(o) ? { ...o } : { ...o, addr: true });
@@ -3421,6 +3460,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   //  (#6173) 브라우저에서 로그인하다 앱으로 돌아오면 — 로그인 칸이 아직 사람을 기다리면(대개 둘째 로그인) 그 칸을 밝힌다.
   //  (#6237) 중앙 로그인 자리면 AI 줄도 다시 읽는다 — 브라우저에서 로그인을 마치고 돌아온 사람의 띠가 곧바로 «마쳤어요» 로 바뀌게.
+  /** (#6583) 이 컴퓨터 AI 가 연결된 채 떠나면 새 기기 안내는 끝났다 — 화면을 내릴 때와 앱을 끄거나 새로고침할 때(pagehide · destroy 를 부르지 않는다) 같다. */
+  const guideLeave = (): void => { if (guide && aiList?.localOn() === true) clearNewDeviceGuide(); };
+  window.addEventListener('pagehide', guideLeave);
   const onFocus = (): void => { void reloadTiles(); if ((login || curLogin()) && aiList) void aiList.reload(); if (!lspotDismissed) spotLogin(); };
   window.addEventListener('focus', onFocus);
 
@@ -3458,7 +3500,27 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (!gone) paintWelcome();
     }
   }
-  wBtn.onclick = () => { void finish(wBtn.dataset.kind !== 'home'); };
+  wBtn.onclick = () => { if (deviceGuide()) void finishGuide(wBtn.dataset.kind !== 'home'); else void finish(wBtn.dataset.kind !== 'home'); };
+
+  /**
+   * (#6583) 새 기기 안내 끝내기 — [홈으로] 는 곧바로, [나중에 할게요] 는 확인 창([계속하기] 가 기본) 뒤에 표식을 지우고 홈으로 간다.
+   *  계정의 처음 설정과 무관하다 — markSetupDone · 처음 설정 마침 요청 · 축하 창 · 자료 정리 승인 · onDone 을 부르지 않는다.
+   */
+  let guideClosing = false;
+  async function finishGuide(later: boolean): Promise<void> {
+    if (guideClosing) return;
+    guideClosing = true;
+    try {
+      if (later) {
+        const ok = await confirmDialog({ title: HUB_COPY.ndLaterT, lines: [HUB_COPY.ndLaterL1, HUB_COPY.ndLaterL2], confirmText: HUB_COPY.laterGo, cancelText: HUB_COPY.laterBack, primary: 'cancel' });
+        if (!ok || gone) return;
+      }
+      guide = false; tour = null;
+      clearNewDeviceGuide();
+      paintWelcome(); paintSpot();
+      location.hash = '#/';
+    } finally { guideClosing = false; }
+  }
 
   /** 처음 설정을 마친 사람에게 한 번 — 축하 창. [닫기](또는 Esc · 바깥 누르기)를 누르면 돌아간다. */
   function celebrate(): Promise<void> {
@@ -3527,6 +3589,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       try { seatP?.stop(); } catch (_) { /* 비치명 */ }
       //  (#5999) 허용 화면 탭도 닫는다 — 남기면 주소(일회용 state 포함)가 탭 기억에 남는다. 돌아오면 새 화면이 같은 주소로 다시 세운다.
       dropPage();
+      //  (#6583) 이 컴퓨터 AI 가 연결된 채 떠나면 새 기기 안내는 끝났다. 아니면 남겨 다음에 가져오기를 열 때 다시 선다(목록을 닫기 전에 읽는다).
+      guideLeave(); window.removeEventListener('pagehide', guideLeave);
       aiList?.destroy(); folderDialog?.remove();
     },
   };

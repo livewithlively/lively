@@ -15,6 +15,11 @@ import { mountAiList, type AiAccountRow, type AiList, type AiListHooks } from '.
 export interface DeviceAiList extends AiList {
   pcStatus(node: string, ai: string): { name: string; online: boolean; loggedIn: boolean | null; selected: boolean } | null | undefined;
   focusPcLogin(node: string, ai: string): Promise<void>;
+  /**
+   * (#6583) 이 컴퓨터(기기 목록의 '@this')에서 Claude 나 ChatGPT(codex)가 로그인돼 있나 — 선택한 탭과 상관없다. 중앙 컴퓨터 로그인은 세지 않는다.
+   *  하나라도 로그인이면 true, 아는 것이 «아님» 뿐이면 false, 아직 모르면(첫 읽기 전 · 옛 앱 · 목록에 이 컴퓨터가 없다 · 로그인 보고가 없다) null.
+   */
+  localOn(): boolean | null;
   updateUsage(): void;
   destroy(): void;
 }
@@ -390,6 +395,13 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       const list = show(d.id);
       await list?.reload();
       if (alive() && selected === d.id) list?.focusAction?.(ai);
+    },
+    localOn() {
+      if (firstFacts) return null;
+      const d = devices.find((x) => x.local);
+      if (!d) return null;
+      const seen = (['claude', 'codex'] as const).map((key) => deviceLogin(d, key));
+      return seen.includes(true) ? true : seen.includes(false) ? false : null;
     },
     updateUsage() { drawer?.updateUsage(); },
     destroy() { stopped = true; for (const e of lists.values()) e.list.close?.(); drawer?.close(); resize.disconnect(); selector.removeEventListener('keydown', menuKeydown); closeMenu(); slider.destroy(); for (const entry of lists.values()) entry.observer.disconnect(); clearInterval(timer); unsub?.(); host.removeEventListener('keydown', keydown); },

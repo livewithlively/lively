@@ -1,8 +1,10 @@
 // The existing onboarding film also covers a returning account's unprepared computer.
 // Its footer has exactly the original three steps; AI installation stays in the import page.
-import { api } from '../core.js';
+import { api, state } from '../core.js';
 import { readComputerState, type ComputerState } from '../lib/computer-rules.js';
 import { openFilmNotice, openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
+import { markNewDeviceGuide } from './new-device-guide.js';
+import { onboardingDone } from './welcome-state.js';
 import { filmCloseGate, filmDue, needsSetupFilm, prepReady, prepText, prepView, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
 
 interface ComputerBridge {
@@ -19,7 +21,6 @@ interface Prep {
   initial: Promise<void>;
   view(): PrepView;
   needsSetup(): boolean;
-  aiMissing(): boolean;
   canReconnect(): boolean;
   verify(): Promise<boolean>;
   retry(): Promise<void>;
@@ -86,7 +87,6 @@ function watchPrep(): Prep {
   void read();
   return {
     initial, view, needsSetup: () => needsSetupFilm(state, location.origin),
-    aiMissing: () => !!state && !state.tools.some((t) => t.detected && t.installed),
     canReconnect,
     verify: async () => { if (readTask) await readTask; return await read() && view().kind === 'done'; },
     retry: async () => {
@@ -116,6 +116,18 @@ function paintPrep(node: HTMLElement, v: PrepView, asideText: string): void {
   const n = v.kind === 'run' ? v.n : v.kind === 'done' ? 4 : 0;
   bar.innerHTML = Array.from({ length: 3 }, (_, i) => `<i data-s="${i < n - 1 ? 'done' : i === n - 1 ? 'now' : 'todo'}"></i>`).join('');
 }
+/** 홈 꼴 주소 — 셸이 홈 탭을 켜며 '' 를 '#/' 로 바꾸므로(main.ts 탭 활성화) 셋 다 홈이다. */
+const HOME_ROUTES = ['', '#', '#/'];
+/**
+ * 처음 설정 중인 계정인가 — 그 계정은 가져오기의 처음 설정 띠가 같은 일을 한다. 처음 설정 주소에 있거나, 이 기기에서 끝낸 적이 없고
+ *  서버가 처음 온 사람(first_run) · 처음 설정이 남은 사람(welcome_pending)이라고 한다. 이 기기에서 끝냈으면 아니다(connect-hub.ts firstRunOf 와 같다).
+ */
+function firstRunAccount(): boolean {
+  if (location.hash === '#/welcome') return true;
+  if (onboardingDone()) return false;
+  const me = state.me as { first_run?: boolean; welcome_pending?: boolean } | null | undefined;
+  return !!me && (me.first_run === true || me.welcome_pending === true);
+}
 function markFilmSeen(): void {
   void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ welcome_film_seen: true }) }).catch(() => { /* May repeat the film next time. */ });
 }
@@ -125,7 +137,7 @@ function openWithPrep(prep: Prep, goToImport: boolean): boolean {
   foot.className = 'sf-prep'; foot.setAttribute('role', 'status'); foot.setAttribute('aria-live', 'polite');
   foot.innerHTML = '<span class="sf-prep-i" aria-hidden="true"></span><span class="sf-prep-b"><span class="sf-prep-t"></span><span class="sf-prep-s" hidden></span></span><span class="sf-prep-bar" aria-hidden="true"></span>';
   const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'sf-retry'; retry.hidden = true; foot.append(retry);
-  const openedAt = Date.now(), initialRoute = location.hash;
+  const openedAt = Date.now();
   let retrying = false, shutNotice: (() => void) | null = null;
   const gateNow = () => filmCloseGate(prep.view(), { waitedMs: Date.now() - openedAt });
   const paint = (): void => {
@@ -150,11 +162,15 @@ function openWithPrep(prep: Prep, goToImport: boolean): boolean {
     },
     onClose: () => {
       const completed = prep.view().kind === 'done';
-      const importNeeded = completed && goToImport && prep.aiMissing();
       release();
       if (!completed) return;
       markFilmSeen();
-      if (importNeeded && location.hash === initialRoute && ['', '#', '#/'].includes(initialRoute)) location.hash = '#/connect/ai';
+      if (!goToImport) return;
+      //  (#6583 · 원준 2026-12-18 «새 기기에서도 처음에 가져오기로 보내야») 새 컴퓨터 준비를 마치면 AI 도구가 이미 깔려 있어도 가져오기의 AI 칸으로 보낸다.
+      //   이 컴퓨터의 AI 로그인 · 파일 올리기 안내는 가져오기가 표식을 보고 세운다. 처음 설정 중인 계정은 처음 설정 띠가 그 자리라 표식을 적지 않는다.
+      //   보내는 것은 닫는 순간 주소가 홈일 때뿐이다(처음 설정 · 딥링크 세션은 그 자리에 둔다).
+      if (!firstRunAccount()) markNewDeviceGuide();
+      if (HOME_ROUTES.includes(location.hash)) location.hash = '#/connect/_ai';
     },
   });
   if (!opened) { release(); return false; }

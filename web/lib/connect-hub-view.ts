@@ -1241,3 +1241,18 @@ export function welcomeFace(n: { ai: number; files: number; apps: number; team: 
   const title: WelcomeTitle = !ai ? (n.team ? 'wTeam' : bf || ba ? 'wBusy' : 'wNew') : files && apps ? 'wAll' : n.back ? 'wBack' : 'wAi';
   return { title, checks: [ai ? 'done' : 'cur', files ? 'done' : ai || bf ? 'cur' : '', apps ? 'done' : ai || ba ? 'cur' : ''], home: ai };
 }
+
+/**
+ * 새 기기 안내 띠(#6583) — 이미 가입한 계정이 새 컴퓨터에서 준비를 마치고 가져오기로 왔다. 처음 설정 띠와 같은 자리 · 같은 모양이다.
+ *  체크 둘: 이 컴퓨터 AI 연결(이 컴퓨터에서 Claude 나 ChatGPT 가 로그인됐다 · 중앙 컴퓨터 로그인은 세지 않는다) · 파일 올리기(선택).
+ *  쓰던 앱 연결은 계정에 묶여 컴퓨터마다 다시 하지 않으므로 칸이 없다. 이 컴퓨터 AI 가 있으면 단추가 [홈으로](주), 없으면 [나중에 할게요].
+ */
+export const DEVICE_CHECKS: readonly string[] = ['이 컴퓨터 AI 연결', '파일 올리기'];
+export function deviceFace(n: { ai: boolean; files: boolean }): { title: string; sub: string; checks: Array<'done' | 'cur' | ''>; home: boolean } {
+  const face = !n.ai
+    ? { title: '이 컴퓨터에서 쓸 준비를 해 주세요', sub: '이 컴퓨터의 AI를 연결하고 필요한 파일을 올려 주세요. 쓰던 앱 연결은 컴퓨터마다 다시 하지 않아도 돼요.' }
+    : n.files
+      ? { title: '이 컴퓨터 준비가 끝났어요', sub: '필요하면 언제든 왼쪽 가져오기에서 다시 할 수 있어요.' }
+      : { title: '이 컴퓨터의 AI가 준비됐어요', sub: '파일을 올리면 그 자료까지 AI가 알아요. 지금 하지 않아도 돼요.' };
+  return { ...face, checks: [n.ai ? 'done' : 'cur', n.files ? 'done' : n.ai ? 'cur' : ''], home: n.ai };
+}

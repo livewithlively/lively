@@ -8,7 +8,9 @@ const root = process.env.SRC_ROOT || process.cwd();
 const chrome = findChrome();
 if (!chrome) { console.log('skip Chrome unavailable (set CHROME_BIN)'); process.exit(0); }
 const source = process.env.SETUP_FILM_SOURCE;
-const bundle = buildSync({ stdin: { contents: source ? readFileSync(source, 'utf8') : "export * from './web/v2/setup-film.ts';", resolveDir: source ? path.join(root, 'web/v2') : root, loader: 'ts' }, bundle: true, format: 'iife', globalName: 'SF', write: false }).outputFiles[0].text;
+//  (#6583) state 를 함께 묶는다 — 장면마다 계정(처음 설정 중인가)을 정한다. SETUP_FILM_SOURCE(변이 사본)도 같은 꼴로 묶는다.
+const film = (source ? readFileSync(source, 'utf8') : "export * from './setup-film.ts';") + "\nexport { state } from '../core.ts';";
+const bundle = buildSync({ stdin: { contents: film, resolveDir: path.join(root, 'web/v2'), loader: 'ts' }, bundle: true, format: 'iife', globalName: 'SF', write: false }).outputFiles[0].text;
 async function run() {
   const results = [], calls = [];
   const check = (name, pass) => { results.push({ name, pass: !!pass }); if (!pass) throw new Error(name); };
@@ -24,7 +26,13 @@ async function run() {
       const [n, t] = entry; now = t.at; if (t.every) t.at += t.every; else timers.delete(n); t.fn(); for (let i = 0; i < 20; i++) await Promise.resolve(); }
     now = until;
   };
-  const freshModule = () => (new Function(document.getElementById('source').textContent + '\n;return SF;'))();
+  //  (#6583) 장면의 계정 — 기본은 처음 설정을 마친 사람(새 컴퓨터에 앱을 깐 기존 계정).
+  let me = { first_run: false, welcome_pending: false };
+  const freshModule = () => { const m = (new Function(document.getElementById('source').textContent + '\n;return SF;'))(); m.state.me = me; return m; };
+  //  «새 기기 안내 남음» 표식 — 키 이름은 워크스페이스 접미사가 붙을 수 있어 이름의 앞부분으로 찾는다.
+  const guideKeys = () => Object.keys(localStorage).filter((k) => k.startsWith('lively_v2_new_device_guide'));
+  const guideMarked = () => guideKeys().length > 0;
+  const clearGuide = () => guideKeys().forEach((k) => localStorage.removeItem(k));
   const q = (s) => document.querySelector(s);
   const film = () => !!q('.wf-modal');
   const line = () => q('.sf-prep-t')?.textContent || '';
@@ -91,20 +99,53 @@ async function run() {
   await advance(29_999); q('.wf-close').click(); await sleep(); check('normal first installation still waits briefly', film()); dismiss();
   await advance(1); q('.wf-close').click(); await sleep();
   check('stalled 3/3 releases the workspace after 30 seconds without completing setup', !film() && !document.getElementById('v2-root').inert && b.changes.size === 0 && !calls.some((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST') && location.hash === '#/');
+  check('incomplete close leaves no new-device guide mark', !guideMarked());
   b = bridge(); window.livelyDesktop = { computer: b.api };
   await freshModule().maybeOpenSetupFilm();
   await finish(b);
   check('node readiness closes film without any Codex or Claude installed', !film() && aiCalls === 0);
-  check('returning new computer continues in existing import AI section', location.hash === '#/connect/ai');
+  check('returning new computer continues in the import AI section', location.hash === '#/connect/_ai');
+  check('returning account leaves the new-device guide mark', guideMarked());
   check('closing releases listeners, polling and workspace lock', b.changes.size === 0 && b.progress.size === 0 && !document.getElementById('v2-root').inert);
 
-  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/welcome'; profile = {};
+  //  (#6583) Claude 가 이미 깔린 새 컴퓨터 — 시작 주소는 '' 이고 셸이 홈 탭을 켜며 '#/' 로 바꾼다(main.ts 의 탭 활성화).
+  const withClaude = (v) => ({ ...v, tools: [{ id: 'claude', label: 'Claude Code', detected: true, installed: true }] });
+  clearGuide(); b = bridge(); b.value = withClaude(base()); window.livelyDesktop = { computer: b.api };
+  history.replaceState(null, '', location.pathname + location.search);
+  await freshModule().maybeOpenSetupFilm(); await sleep();
+  check('AI-installed new computer still opens the preparation film', film() && location.hash === '');
+  location.hash = '#/';
+  b.step('node', '완료'); b.emit(withClaude(ready())); await sleep(); dismiss(); q('.wf-close')?.click(); await sleep(); dismiss();
+  check('AI-installed new computer goes to the import AI section after the shell set home', !film() && location.hash === '#/connect/_ai');
+  check('AI-installed new computer leaves the new-device guide mark', guideMarked());
+
+  //  (#6583) 처음 설정 중인 계정이 홈에 있었으면 가져오기로 보내되 표식은 적지 않는다(처음 설정 띠가 그 자리다).
+  clearGuide(); me = { first_run: true, welcome_pending: true };
+  b = bridge(); b.value = withClaude(base()); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
+  await freshModule().maybeOpenSetupFilm(); await finish(b);
+  check('first-run account on home goes to import without the new-device mark', location.hash === '#/connect/_ai' && !guideMarked());
+  //  (#6583) 서버가 아직 처음 설정이 남았다고 해도 이 기기에서 끝냈으면(lively_ob_done) 가져오기의 처음 설정 띠가 서지 않는다 — 새 기기 표식을 적는다.
+  clearGuide(); localStorage.setItem('lively_ob_done', '1');
+  b = bridge(); b.value = withClaude(base()); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
+  await freshModule().maybeOpenSetupFilm(); await finish(b);
+  check('account finished on this device gets the new-device mark like the import page', location.hash === '#/connect/_ai' && guideMarked());
+  localStorage.removeItem('lively_ob_done');
+  me = { first_run: false, welcome_pending: false };
+
+  //  (#6583) 딥링크 세션 주소에서 정상 완료 — 주소는 그대로 두고, 표식은 적는다(다음에 가져오기를 열면 안내가 선다).
+  clearGuide(); b = bridge(); b.value = withClaude(base()); window.livelyDesktop = { computer: b.api }; location.hash = '#/s/deep-done';
+  await freshModule().maybeOpenSetupFilm(); await finish(b);
+  check('completed close on a deep link keeps the session route', !film() && location.hash === '#/s/deep-done');
+  check('completed close on a deep link still leaves the new-device mark', guideMarked());
+
+  clearGuide(); b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/welcome'; profile = {};
   await freshModule().maybeOpenSetupFilm(); b.step('node', '실패'); await sleep();
   check('failure stays in same video with status footer and retry', film() && q('.sf-prep').dataset.kind === 'fail' && !q('.sf-retry').hidden); dismiss();
   b.step('node', '완료'); b.emit({ ...ready(), node: { id: 'new-mac', running: false, connected: false } }); q('.sf-retry').click(); await sleep();
   check('reconnect failure keeps the film and uses nodeStart only', film() && nodeCalls === 1 && aiCalls === 0);
   b.failNode = false; q('.sf-retry').click(); await sleep(); await finish(b);
   check('new-account import onboarding route is preserved', !film() && location.hash === '#/welcome' && nodeCalls === 2);
+  check('welcome route leaves no new-device guide mark', !guideMarked());
 
   b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
   b.step('cli', '실패'); b.step('node', '실패'); b.emit(ready()); await sleep();
@@ -125,6 +166,7 @@ async function run() {
   const beforeFailure = posts();
   b.fail = true; await advance(2000); await sleep(); q('.wf-close').click(); await sleep();
   check('failed state query allows closing without recording completion', !film() && b.progress.size === 0 && posts() === beforeFailure);
+  check('failed close leaves no new-device guide mark', !guideMarked());
   profileFail = false;
   check('dismissing setup preserves an explicitly opened session', location.hash === '#/s/deep-link');
   b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
@@ -135,7 +177,7 @@ async function run() {
   b.step('cli', '실패'); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep();
   check('installation error allows immediate Escape without marking seen', !film() && posts() === beforeFailure && b.changes.size === 0);
 
-  b = bridge(); b.value = ready(); window.livelyDesktop = { computer: b.api }; profile = { welcome_film_seen_at: 'already-seen' };
+  clearGuide(); b = bridge(); b.value = ready(); window.livelyDesktop = { computer: b.api }; profile = { welcome_film_seen_at: 'already-seen' };
   const oldRoute = location.hash; await freshModule().maybeOpenSetupFilm(); check('prepared seen computer has no repeated film or route change', !film() && oldRoute === location.hash && b.changes.size === 0);
   profilePending = new Promise(() => {}); await freshModule().maybeOpenSetupFilm();
   check('unavailable profile cannot leave a prepared computer in a blank boot', !film() && b.changes.size === 0); profilePending = null;
@@ -143,6 +185,7 @@ async function run() {
   b.emit({ ...ready(), node: { id: 'new-mac', running: true, connected: false } });
   resolveProfile(new Response(JSON.stringify(profile), { headers: { 'content-type': 'application/json' } })); await opening;
   check('disconnect while reading film history never opens installation', !film() && !b.changes.size); profilePending = null; b.emit(ready());
+  check('prepared computer and reconnect paths leave no new-device guide mark', !guideMarked());
   profile = {}; await freshModule().maybeOpenSetupFilm(); check('unseen profile still receives the original welcome film', film() && !q('.sf-prep'));
   b.emit(base()); q('.wf-close').click(); await sleep();
   check('welcome film remains dismissible even if connection drops', !film() && !b.progress.size);
