@@ -37,6 +37,7 @@ import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';  
 import { defaultRunAi, rememberedAi } from '../lib/run-default-ai.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { centralLoginsNow, connectedAi, connectedAiNow } from './ai-connected.js';
 import { askImportLogin, openImportLogin } from './central-login.js';
+import { centralNoticeGate } from './central-notice.js';   // #6543 — 중앙 컴퓨터에서 열릴 때 크레딧 · 앱 설치 안내
 import { AI_BRAND } from '../lib/ai-logos.js';
 import { watchShown } from '../lib/shown.js';   // #6324 — 다시 보이면 로그인 상태를 다시 잰다
 // 잎 모듈로 옮긴 것들의 재수출 — 종전 import 경로(run-picker)를 그대로 쓰는 소비자를 깨지 않는다.
@@ -459,6 +460,8 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       const to = ch.id ? (nodes.find((n) => n.id === ch.id)?.name || ch.id) : '중앙 컴퓨터';
       toast(`«${ch.fellBack.name}»${FELL_BACK[ch.fellBack.why]} «${to}» 에서 엽니다.`);
     }
+    //  (#6543) 중앙에서 열리는데 내 컴퓨터가 없다 — 크레딧 · 앱 설치 안내 창. [앱 받기] · 닫기면 보내지 않는다(쓰던 글은 남는다).
+    if (!ch.id && !(await centralNoticeGate('', nodes))) return null;
     const ai = harnessKey;
     if (!ch.id && needsLoginAt(nodes, '', wantFor(ai))) {
       //  창 — [중앙 컴퓨터에 로그인] 은 가져오기를 **새 탭**으로 연다(이 탭의 쓰던 글 · 고른 칸은 그대로). 돌아올 주소로 지금 탭을 싣는다.
@@ -492,7 +495,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   }
 
   //  (#6324) 칸이 다시 보이면 «(로그인 필요)» 를 다시 잰다. 종전엔 칸에 손이 닿거나 [시키기] 를 눌러야 다시 읽어서, 가져오기에서 로그인을 마치고
-  //   [하던 화면으로] 돌아와도 실행 컴퓨터 칸에 «(로그인 필요)» 가 남아 있었다(#6326 화면 캡처 검토).
+  //   쓰던 글로 돌아와도(«로그인을 마쳤어요» 창의 [확인]) 실행 컴퓨터 칸에 «(로그인 필요)» 가 남아 있었다(#6326 화면 캡처 검토).
   //   셸 탭 전환(숨김 ↔ 보임)과 브라우저 탭 복귀를 한 자리(lib/shown.ts)에서 받는다. 노드는 5초 안에 읽었으면 그대로 쓰고,
   //   중앙 로그인은 칸이 «중앙 컴퓨터 (로그인 필요)» 라고 말하고 있을 때만 30초 기억을 건너뛰고 읽는다.
   //   떼어 냈다고 지켜보기를 놓지 않는다 — 프로젝트 칸은 세션을 보는 동안 이 칸을 떼어 두었다가 새 세션 자리로 돌아오면 다시 붙인다.

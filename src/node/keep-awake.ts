@@ -50,8 +50,10 @@ export function isAwakeMode(mode: unknown): mode is AwakeMode {
  *  UPS 는 배터리로 치지 않는다 — 정전 대비 장치이지 배터리로 들고 다니는 기기가 아니다.
  *  battery=false 의 뜻은 «내장 배터리를 찾지 못했다» 다 — 배터리를 뺀(죽은) 노트북 · 가상머신도 여기 든다.
  *  이 설정에는 그게 맞다(늘 전원으로 도니 «충전 중일 때만» 과 «항상» 이 같다).
+ *  standby — 윈도우만: 최신 대기(S0 저전원 유휴 · AoAc)를 쓰나. 이 방식의 PC 는 우리 억제가 통하지 않을 수 있어
+ *  그 PC 에만 조치(전원 연결 시 절전 «안 함»)를 안내한다. 맥 · 구 노드는 칸이 없다(모름).
  */
-export interface PowerHardware { battery: boolean; lid: boolean }
+export interface PowerHardware { battery: boolean; lid: boolean; standby?: boolean }
 
 export interface KeepAwakeStatus {
   mode?: AwakeMode; // 구 노드는 선택 기능이 없다
@@ -76,7 +78,8 @@ export function keepAwakeGaps(platform: NodeJS.Platform, includeBattery: boolean
   const battery = hw ? hw.battery : true;
   const onBattery: KeepAwakeGap[] = battery && !includeBattery ? ["battery"] : [];
   if (platform === "darwin") return [...(lid ? ["clamshell" as const] : []), ...onBattery];
-  if (platform === "win32") return ["modern-standby", ...onBattery];
+  //  최신 대기를 안 쓴다고 잰 PC 만 그 구멍을 뺀다(모르면 말한다 — 위 원칙과 같다).
+  if (platform === "win32") return [...(hw?.standby === false ? [] : ["modern-standby" as const]), ...onBattery];
   return [];
 }
 
@@ -101,9 +104,10 @@ export function parsePmsetBatt(out: string): PowerHardware | null {
 }
 
 /**
- * Windows — 운영체제 전원 기능(GetPwrCapabilities → SYSTEM_POWER_CAPABILITIES, winnt.h)에서 세 칸을 읽는다.
- *  구조체 앞부분은 1바이트 BOOLEAN 이 이어진다: LidPresent = 2, SystemBatteriesPresent = 30, BatteriesAreShortTerm = 31
- *  (BatteriesAreShortTerm = UPS 같은 단기 배터리). 권한 상승이 필요 없다. 본문은 ASCII 만(억제 스크립트와 같은 규율).
+ * Windows — 운영체제 전원 기능(GetPwrCapabilities → SYSTEM_POWER_CAPABILITIES, winnt.h)에서 네 칸을 읽는다.
+ *  구조체 앞부분은 1바이트 BOOLEAN 이 이어진다: LidPresent = 2, AoAc = 20, SystemBatteriesPresent = 30, BatteriesAreShortTerm = 31
+ *  (BatteriesAreShortTerm = UPS 같은 단기 배터리 · AoAc = 최신 대기 S0 — `powercfg /a` 의 «대기 모드 (S0 저 전원 유휴)» 와 같다).
+ *  권한 상승이 필요 없다. 본문은 ASCII 만(억제 스크립트와 같은 규율).
  */
 export function winPowerCapsScript(): string {
   const sig = '[DllImport("powrprof.dll")] public static extern bool GetPwrCapabilities([Out] byte[] caps);';
@@ -112,13 +116,14 @@ export function winPowerCapsScript(): string {
     `$api=Add-Type -MemberDefinition '${sig}' -Name PowerCaps -Namespace Lively -PassThru`,
     "$c=New-Object byte[] 128",
     "if(-not $api::GetPwrCapabilities($c)){throw 'GetPwrCapabilities failed'}",
-    "[Console]::WriteLine('lid=' + $c[2] + ' batteries=' + $c[30] + ' shortterm=' + $c[31])",
+    "[Console]::WriteLine('lid=' + $c[2] + ' batteries=' + $c[30] + ' shortterm=' + $c[31] + ' aoac=' + $c[20])",
   ].join("; ");
 }
 export function parseWinPowerCaps(out: string): PowerHardware | null {
-  const m = /lid=(\d+) batteries=(\d+) shortterm=(\d+)/.exec(out);
+  const m = /lid=(\d+) batteries=(\d+) shortterm=(\d+)(?: aoac=(\d+))?/.exec(out);
   if (!m) return null;
-  return { lid: m[1] !== "0", battery: m[2] !== "0" && m[3] === "0" };
+  //  aoac 가 없는 출력(예전 스크립트)은 최신 대기를 모른다 — 칸을 싣지 않는다.
+  return { lid: m[1] !== "0", battery: m[2] !== "0" && m[3] === "0", ...(m[4] !== undefined ? { standby: m[4] !== "0" } : {}) };
 }
 
 /** 명령 하나를 돌려 표준출력을 받는다(제한 시간 · 창 숨김). 실패는 던진다 — detectPowerHardware 가 «모름» 으로 바꾼다. */

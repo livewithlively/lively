@@ -338,7 +338,7 @@ export interface SideInstance {
   id: string;
   title: string;
   active: boolean;
-  icon: 'home' | 'chat' | 'inbox' | 'link' | 'archive' | 'trash' | 'liv' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'web' | 'sess' | 'term' | 'src' | 'tags' | 'app' | 'builder' | 'buildsess' | 'agent' | 'lock' | 'agile';
+  icon: 'home' | 'chat' | 'inbox' | 'link' | 'import' | 'archive' | 'trash' | 'liv' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'web' | 'sess' | 'term' | 'src' | 'tags' | 'app' | 'builder' | 'buildsess' | 'agent' | 'lock' | 'agile';
   state?: string;
   meta?: string;
   /** 소속 프로젝트 — 이름 하나만. 스페이스 › 리스트 계층은 좁은 줄에서 읽히지 않아 걷었다(#1954). self=이 화면이 그 프로젝트다. */
@@ -505,7 +505,7 @@ let outsideBound = false;
 const PIN_NEEDLE = 'M9 15l-4.5 4.5 M14.5 4l5.5 5.5';
 const PIN_BODY = 'M15 4.5l-4 4l-4 1.5l-1.5 1.5l7 7l1.5-1.5l1.5-4l4-4';
 
-type GlyphKind = 'liv' | 'folder' | 'folder-open' | 'chat' | 'ask' | 'home' | 'inbox' | 'link' | 'archive' | 'trash' | 'sess'
+type GlyphKind = 'liv' | 'folder' | 'folder-open' | 'chat' | 'ask' | 'home' | 'inbox' | 'link' | 'import' | 'archive' | 'trash' | 'sess'
   | 'proj' | 'projMini' | 'projNone' | 'projNew' | 'sessNew';
 function glyph(kind: GlyphKind, cls: string): SVGElement {
   //  #4233: 그림은 lib/icon-paths.ts 한 벌에서만 온다. 여기 있던 예비 표는 걷었다(표에 없으면 다른 모양이 나오던 길).
@@ -524,7 +524,7 @@ function instanceIcon(inst: SideInstance): SVGElement {
   if (inst.icon === 'home') return glyph('home', cls);
   if (inst.icon === 'chat') return glyph('chat', cls);
   if (inst.icon === 'inbox') return glyph('inbox', cls);
-  if (inst.icon === 'link') return glyph('link', cls);
+  if (inst.icon === 'link' || inst.icon === 'import') return glyph(inst.icon, cls);   // #6559 가져오기 = import
   if (inst.icon === 'archive' || inst.icon === 'trash') return glyph(inst.icon, cls);
   //  'app' = 무엇인지 모르는 앱 화면(라이블리 앱). 종전엔 프로젝트 그림(폴더)으로 접었는데, 프로젝트 그림이 과녁이 된 뒤로
   //   (#4233 원준 2026-10-04) 프로젝트가 아닌 줄이 프로젝트처럼 보였다. 「앱」 그림(사각 넷)으로 그린다.
@@ -2920,7 +2920,7 @@ function renderLegacy(): void {
     // 외부 앱 연결(#1719 원준) — "AI가 내 노션·슬랙을 쓸 수 있나"는 설정이 아니라 **능력**이다. 시키기 전에
     //  알아야 하고 안 되면 그 자리에서 켜야 해서, 관리탭 안쪽이 아니라 여기 상시 자리로 올렸다.
     el('a', { class: 'v2-nav' + (last.activeKey() === 'connect' ? ' on' : ''), href: '#/connect', 'data-nav': 'connect',
-      title: '가져오기 — 쓰던 AI 계정 · 내 파일 · 쓰던 앱을 라이블리로' }, glyph('link', 'v2-nav-ic'), el('span', { class: 'n', text: '가져오기' })),
+      title: '가져오기 — 쓰던 AI 계정 · 내 파일 · 쓰던 앱을 라이블리로' }, glyph('import', 'v2-nav-ic'), el('span', { class: 'n', text: '가져오기' })),
     ...(livOn ? [el('a', { class: 'v2-nav' + (last.activeKey() === 'liv' ? ' on' : ''), href: '#/liv', 'data-nav': 'liv',
       title: '리브 — 이 워크스페이스를 맡아 보는 담당자' }, el('span', { class: 'v2-nav-lm', text: 'L' }), el('span', { class: 'n', text: '리브' }))] : [])) as HTMLElement;
 

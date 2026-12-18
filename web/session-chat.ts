@@ -50,7 +50,7 @@ if (typeof window !== 'undefined' && !(window as unknown as { __lvComposeDraft?:
 import { CHAT_FONT_KEY, CHAT_FONT_LABELS, nextFontStep, parseFontStep } from './chat-font.js';
 import { toolLabel } from './session-tool-labels.js';
 // #1850 기록 완전 삭제 — 확인창·실행·토스트의 단일 정의(#1582 규약).
-import { confirmSessionTrash, eulReul, leaveInvitedSession, sessionNames, sessionTrashOp } from './session-actions.js';
+import { confirmSessionTrash, confirmSessionTrashLive, eulReul, leaveInvitedSession, sessionNames, sessionTrashOp } from './session-actions.js';
 import { AUTO_CHECK_LABEL, AUTO_CHECK_RE, CONTINUED_RE, INJECTED_RE, INTERRUPT_RE, isHiddenBrief, trailMsg, trailSay, type TrailWidget } from './session-trail.js';
 import { sessionHandoffContext } from './session-handoff-context.js';
 import { mountCodexLive, type CodexLive } from './session-codex-live.js';   // #2055 codex 실시간 층(승인·타이핑)
@@ -863,6 +863,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  optLabel = 드롭다운 선택지 문구(모델은 **값 그대로** — 홈 입력창과 같은 말이어야 하고, antigravity 처럼
   //   'claude-…'/'gemini-…' 로 제공자가 갈리는 목록은 접두어를 지우면 무엇인지 알 수 없다).
   //  showLabel = 관측값('지금 · …') 문구 — 하네스가 뱉는 긴 id 라 읽기 좋게 다듬는다.
+  let runInModal = false;   // 선택기를 설정 창에 데려와 있는 동안(openMore borrowRun) — 이름표 없이 그린다
   function paintAxis(a: Axis, box: HTMLSelectElement, span: HTMLElement, observed: string,
                      optLabel: (v: string) => string, showLabel: (v: string) => string): void {
     void observed;
@@ -884,7 +885,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //  이 문구는 '안 바꾸기' 뜻이고, 아는 게 없으면 '지난번'이 아니라 **AI 기본값**이라고 적는다(이미 도는 세션에
     //  '지난번 그대로'는 어느 시점을 가리키는지 알 수 없는 말이다).
     box.replaceChildren(
-      el('option', { value: '' }, hit ? '그대로 두기' : shown ? `지금 · ${shown}` : `${AXIS[a].ko} · AI 기본값`),
+      el('option', { value: '' }, hit ? '그대로 두기' : shown ? (runInModal ? shown : `지금 · ${shown}`) : (runInModal ? 'AI 기본값' : `${AXIS[a].ko} · AI 기본값`)),
       ...choices.map((c) => el('option', { value: c }, optLabel(c))));
     box.value = hit || (choices.includes(keep) ? keep : '');
     box.title = shown ? `지금 이 세션의 ${AXIS[a].ko} — ${shown}. 골라서 바꿉니다.`
@@ -904,16 +905,18 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (canHandoff) {
       const keep = selHarness.value || hcat?.key || '';
       selHarness.replaceChildren(...hcats.filter((h) => h.key !== 'shell').map((h) =>
-        el('option', { value: h.key }, `${providerLabel(h)} · ${h.label}`)));
+        el('option', { value: h.key }, runInModal ? `${providerLabel(h)} ${h.label}` : `${providerLabel(h)} · ${h.label}`)));
       selHarness.value = hcats.some((h) => h.key === keep) ? keep : (hcat?.key || '');
       selHarness.hidden = false; chipProv.hidden = true;
     } else {
-      selHarness.hidden = true; chip(chipProv, hcat ? `${providerLabel(hcat)} · ${hcat.label}` : '');
+      selHarness.hidden = true; chip(chipProv, hcat ? (runInModal ? `${providerLabel(hcat)} ${hcat.label}` : `${providerLabel(hcat)} · ${hcat.label}`) : '');
     }
     //  선택지 문구 — 모델은 읽을 수 있게 다듬고(긴 id 그대로면 칸이 …로 잘려 무엇인지 못 읽는다), 추론강도는
     //   고른 뒤에도 축 이름을 달고 다닌다('매우 높음' 만 남으면 무엇의 값인지 줄에서 안 읽힌다 — 원준 2026-08-25).
     paintAxis('model', selModel, chipModel, obsModel, prettyModel, prettyModel);
-    paintAxis('effort', selEffort, chipEffort, obsEffort, (v) => '추론강도 · ' + effortKo(v), effortKo);
+    //   #5577(원준 2026-12-18) — 설정 창 «사용하는 AI» 한 줄에서는 세 칸 모두 이름표 없이 값만 쓴다(한 칸만 이름표가 붙으면 꼴이 갈린다).
+    //    머리줄에서는 종전대로 축 이름을 단다(무엇의 값인지 줄에서 읽혀야 한다 — 위 2026-08-25).
+    paintAxis('effort', selEffort, chipEffort, obsEffort, (v) => (runInModal ? effortKo(v) : '추론강도 · ' + effortKo(v)), effortKo);
     paintRunHead();
   }
   //  알약 내용 — 왼쪽부터 '무엇이(하네스) · 어떤 모델로 · 어느 강도로'.
@@ -1744,9 +1747,18 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  완전 삭제는 휴지통 안에서만(#1851 의 사슬: 도는 세션 → 보관 → 휴지통 → 완전 삭제). 확인창·실행은 사이드바 휴지통 단추와 같은 정의.
   async function trashThis(): Promise<void> {
     const name = target.label || target.id;
-    if (!await confirmSessionTrash({ title: `「${name}」${eulReul(name)} 휴지통으로 보낼까요?` })) return;
+    //  #5577 — 도는 세션도 여기서 지운다. 사이드바 우클릭(side.ts doTrash)과 같은 길: 멈춘다는 것을 늘 묻고 stopLive 로 보낸다.
+    const live = !!(target.live && target.alive);
+    if (!await (live ? confirmSessionTrashLive({ title: `「${name}」${eulReul(name)} 멈추고 휴지통으로 보낼까요?` })
+      : confirmSessionTrash({ title: `「${name}」${eulReul(name)} 휴지통으로 보낼까요?` }))) return;
     try {
-      const r = await sessionTrashOp('trash', sessionNames({ id: target.id, logId: target.logId || null }));
+      let r = await sessionTrashOp('trash', sessionNames({ id: target.id, logId: target.logId || null }), live ? { stopLive: true } : {});
+      //  화면은 끝난 세션으로 알았는데 서버는 돈다고 한다(목록이 한 박자 늦다) — 사이드바와 같이 그 자리에서 멈출지 묻고 다시 보낸다.
+      //   꺼진 컴퓨터라 멈출 수 없는 세션은 서버가 받지 않고 이유를 돌려준다(session-trash-ops liveTrashRefusal) — 그 이유를 그대로 말한다.
+      if (!live && !r.done.length && r.skipped.some((x) => /돌고 있는/.test(x.why || ''))) {
+        if (!await confirmSessionTrashLive({ title: `「${name}」${eulReul(name)} 멈추고 휴지통으로 보낼까요?` })) return;
+        r = await sessionTrashOp('trash', sessionNames({ id: target.id, logId: target.logId || null }), { stopLive: true });
+      }
       if (!r.done.length) { toast(r.skipped[0]?.why || '휴지통으로 보내지 못했습니다.'); return; }
       toast('휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요');
       window.dispatchEvent(new CustomEvent('lively:session-purged', { detail: { id: target.id } }));   // 목록을 다시 받게 하는 같은 신호(v2/main.ts v2Refresh)
@@ -1783,9 +1795,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       window.dispatchEvent(new CustomEvent(TERM_PREFS_EVENT));
     };
     const p0 = read();
-    const ctl = (label: string, desc: string, control: HTMLElement): HTMLElement =>
-      el('div', { class: 'v2set-row' },
-        el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: label }), el('span', { class: 'm', text: desc })), control);
+    //  #5577(원준 2026-12-18 장표 2안) — 줄은 이름과 조작부뿐이다. 설명 줄을 달지 않는다(이름만으로 뜻이 서게).
+    const ctl = (label: string, control: HTMLElement): HTMLElement =>
+      el('div', { class: 'v2set-row' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: label })), control);
     const pick = (opts: Array<[string, string]>, cur: string, on: (v: string) => void, aria: string): HTMLSelectElement => {
       //  저장값이 목록 밖(옛 판이 쓰던 글꼴 등)이면 그 값도 한 칸으로 세운다 — 고른 적 없는 값으로 슬쩍 바꾸지 않는다.
       const all = opts.some(([v]) => v === cur) ? opts : [[cur, cur] as [string, string], ...opts];
@@ -1794,27 +1806,30 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       s.addEventListener('change', () => on(s.value));
       return s;
     };
-    const num = (v: number, min: number, max: number, step: number, aria: string, on: (n: number) => void): HTMLInputElement => {
-      const i = el('input', { class: 'v2set-num', type: 'number', min: String(min), max: String(max), step: String(step), value: String(v), 'aria-label': aria }) as HTMLInputElement;
-      i.addEventListener('change', () => { const n = Number(i.value); if (Number.isFinite(n)) { const c = Math.max(min, Math.min(max, n)); i.value = String(c); on(c); } });
-      return i;
+    //  숫자 칸은 셋 다 − n + 한 모양이다(글자 크기 · 휠 속도 · 트랙패드 민감도). 범위 밖으로는 안 간다.
+    const stepper = (v0: number, min: number, max: number, d: number, aria: string, on: (n: number) => void): HTMLElement => {
+      let v = v0;
+      const vEl = el('span', { class: 'v2set-stepv', text: String(v) });
+      const go = (k: number): void => {
+        const n = Math.round(Math.max(min, Math.min(max, v + k * d)) * 100) / 100;
+        if (n === v) return;
+        v = n; vEl.textContent = String(v); on(v);
+      };
+      return el('div', { class: 'v2set-step', role: 'group', 'aria-label': aria },
+        el('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-label': aria + ' 낮추기', text: '−', onclick: () => go(-1) }), vEl,
+        el('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-label': aria + ' 높이기', text: '+', onclick: () => go(1) }));
     };
-    const sizeV = el('span', { class: 'v2set-stepv', text: String(p0.fontSize) });
-    const step = (d: number): void => save((p) => { p.fontSize = Math.max(9, Math.min(30, Math.round(p.fontSize) + d)); sizeV.textContent = String(p.fontSize); });
-    const sizeCtl = el('div', { class: 'v2set-step' },
-      el('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-label': '글자 작게', text: '−', onclick: () => step(-1) }), sizeV,
-      el('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-label': '글자 크게', text: '+', onclick: () => step(1) }));
+    //  순서(원준 2026-12-18): 색상 테마 · 커서 모양 · 글꼴 · 글자 크기 · 마우스 휠 속도 · 트랙패드 민감도.
     return [
-      ctl('글꼴', '영문 글꼴이에요. 한글은 늘 D2Coding 으로 보여요.',
-        pick(TERM_FONTS.map((f) => [f.v, f.label] as [string, string]), p0.fontFamily, (v) => save((p) => { p.fontFamily = v; }), '글꼴')),
-      ctl('글자 크기', '터미널과 같은 크기로 보여요.', sizeCtl),
-      ctl('색', '«앱 테마 따름» 이면 앱의 밝기를 따라가요.',
-        pick(TERM_THEMES.map((t) => [t.key, codexStatus && t.key === 'auto' ? CODEX_AUTO_NAME : t.name] as [string, string]), p0.theme, (v) => save((p) => { p.theme = v; }), '색 테마')),
-      ctl('커서 모양', '입력칸의 커서예요. 터미널은 이 모양으로, 대화창은 브라우저가 그릴 수 있는 만큼 따라가요.',
+      ctl('색상 테마',
+        pick(TERM_THEMES.map((t) => [t.key, codexStatus && t.key === 'auto' ? CODEX_AUTO_NAME : t.name] as [string, string]), p0.theme, (v) => save((p) => { p.theme = v; }), '색상 테마')),
+      ctl('커서 모양',
         pick(TERM_CURSORS.map((c) => [c.v, c.label] as [string, string]), p0.cursorStyle, (v) => save((p) => { p.cursorStyle = v === 'block' || v === 'underline' ? v : 'bar'; }), '커서 모양')),
-      ctl('마우스 휠 속도', '휠 한 칸에 굴리는 줄 수예요(1~12).', num(p0.scrollSpeed, 1, 12, 1, '마우스 휠 속도', (n) => save((p) => { p.scrollSpeed = n; }))),
-      ctl('트랙패드 배수', '손가락 이동의 몇 배로 굴릴지예요(0.5~6, 1 이면 그대로).', num(p0.padGain, 0.5, 6, 0.5, '트랙패드 배수', (n) => save((p) => { p.padGain = n; }))),
-      el('p', { class: 'v2set-note', text: '웹 터미널과 같은 설정이에요 — 여기서 바꾸면 이 세션의 터미널 화면도 함께 바뀌어요. 이 브라우저에만 저장돼요.' }),
+      ctl('글꼴',
+        pick(TERM_FONTS.map((f) => [f.v, f.label] as [string, string]), p0.fontFamily, (v) => save((p) => { p.fontFamily = v; }), '글꼴')),
+      ctl('글자 크기', stepper(p0.fontSize, 9, 30, 1, '글자 크기', (n) => save((p) => { p.fontSize = n; }))),
+      ctl('마우스 휠 속도', stepper(p0.scrollSpeed, 1, 12, 1, '마우스 휠 속도', (n) => save((p) => { p.scrollSpeed = n; }))),
+      ctl('트랙패드 민감도', stepper(p0.padGain, 0.5, 6, 0.5, '트랙패드 민감도', (n) => save((p) => { p.padGain = n; }))),
     ];
   }
 
@@ -1834,10 +1849,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       const w = runTop.getBoundingClientRect().width;
       if (w > 0) runTop.style.minWidth = w + 'px';
       runHost.append(chipProv, selHarness, chipModel, selModel, chipEffort, selEffort);
+      runInModal = true; paintRun();
     };
     const returnRun = (): void => {
       runTop.append(chipProv, selHarness, chipModel, selModel, chipEffort, selEffort);
       runTop.style.minWidth = '';
+      if (runInModal) { runInModal = false; paintRun(); }
     };
     const close = (): void => {
       if (closed) return;
@@ -1858,111 +1875,99 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
 
     const ic = (d: string[]): SVGElement => sv('svg', { viewBox: '0 0 24 24', class: 'v2me-nav-ic', 'aria-hidden': 'true' },
       ...d.map((x) => sv('path', { d: x })));
-    //  한 줄 = 이름 + 설명 + (단추). 설명은 **지금 값**을 말한다 — 무엇이 켜져 있는지 감추지 않는다.
-    const row = (label: string, desc: string, act: string, onClick: () => void, danger?: boolean): HTMLElement =>
+    //  #5577(원준 2026-12-18, 장표 «세션 더보기 모달» 2안 채택) — 줄 하나 = 이름(왼쪽) + 값·단추(오른쪽) 한 줄.
+    //   설명 줄은 누르면 무슨 일이 생기는지 이름만으로 모를 때만 둔다(보관 · 삭제 · 나가기). 덧말·비유·꺾쇠·줄표를 쓰지 않는다.
+    //   점검표: 지식 ui-design-no-ai-tone-checklist.
+    const row = (label: string, desc: string, act: string, onClick: () => void, danger?: boolean, value?: string): HTMLElement =>
       el('div', { class: 'v2set-row' + (danger ? ' danger' : '') },
-        el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: label }), el('span', { class: 'm', text: desc })),
+        el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: label }), desc ? el('span', { class: 'm', text: desc }) : null),
+        value != null ? el('span', { class: 'v2set-v', text: value, title: value }) : null,
         el('button', { class: 'btn btn-sm' + (danger ? ' v2set-danger' : ' btn-ghost'), type: 'button', text: act,
           onclick: () => { if (!danger) close(); onClick(); } }));
-    const note = (t: string): HTMLElement => el('p', { class: 'v2set-note', text: t });
+    //  값만 있는 줄(바꿀 수 없는 사실) — 꼬리표를 달지 않는다.
+    const info = (label: string, value: string): HTMLElement =>
+      el('div', { class: 'v2set-row' },
+        el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: label })),
+        el('span', { class: 'v2set-v', text: value, title: value }));
 
-    const secs: Array<{ key: string; label: string; icon: string[]; kids: (HTMLElement | null)[]; danger?: boolean }> = [];
+    type Sub = { key: string; label: string; kids: (HTMLElement | null)[] };
+    const secs: Array<{ key: string; label: string; icon: string[]; kids: (HTMLElement | null)[]; subs?: Sub[]; danger?: boolean }> = [];
 
-    // ── 이 세션 — 이름·소속·주소, 그 아래 무엇으로 도나 ──
-    //  종전엔 [실행] 이 따로 한 칸이었다. 원준 2026-09-19: «실행 탭의 내용을 이 세션 탭 아래에 넣고 실행 탭 지워줘» —
-    //  모델·추론강도는 자주 바꾸는데 창을 열 때마다 칸을 한 번 더 눌러야 했다. 창을 열면 바로 보이는 첫 칸으로 옮긴다.
-    //  머리줄의 선택기를 데려오는 규칙(위 ★)은 그대로다 — 데려오는 시점만 [이 세션] 을 볼 때로 바뀌었다(아래 show).
-    secs.push({ key: 'sess', label: '이 세션', icon: ['M4 5.5h16v13H4z', 'M4 9.5h16'], kids: [
-      canRename() ? row('세션 이름', idLabel(titleText) ? '아직 이름이 없어요' : titleText, '바꾸기', () => startRename()) : null,
+    // ── 세션 정보 — 이 세션이 무엇인지 보고 바꾼다 ──
+    //  사용하는 AI 줄은 머리줄의 선택기를 데려온다(위 ★). 데려온 동안만 축 이름표 없이 그린다(paintRun · runInModal).
+    secs.push({ key: 'sess', label: '세션 정보', icon: ['M4 5.5h16v13H4z', 'M4 9.5h16'], kids: [
+      canRename() ? row('세션 이름', '', '바꾸기', () => startRename(), false, idLabel(titleText) ? '이름 없음' : titleText) : null,
       opts.onPickProject && (opts.canPickProject ? opts.canPickProject(target) : target.owned)
-        ? row('프로젝트', target.projectId ? (target.projectName || '이름 없는 프로젝트') : '아직 프로젝트에 붙어 있지 않아요',
-            target.projectId ? '바꾸기·떼기' : '연결', () => opts.onPickProject!(moreBtn))
+        ? row('프로젝트', '', target.projectId ? '바꾸기' : '연결', () => opts.onPickProject!(moreBtn), false,
+            target.projectId ? (target.projectName || '이름 없는 프로젝트') : '없음')
         : null,
-      row('링크 복사', '지금 보고 있는 이 화면의 주소', '복사', async () => {
+      //  세션 카드(#3870) 상태에서는 머리줄이 좁아 [자료] 단추를 숨긴다(45-v2-side-swap.css). 같은 입구를 여기 둔다.
+      opts.onOpenFiles && wrap.closest('.pn-body.cm') ? row(opts.filesLabel || '자료', '', '열기', () => opts.onOpenFiles!()) : null,
+      el('div', { class: 'v2set-row' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '사용하는 AI' })), runHost),
+      //  이 세션이 도는 컴퓨터 — 이 사실을 말하는 유일한 자리다(머리줄엔 싣지 않는다 · #5577). 그래서 모든 세션에 선다.
+      //   멤버 PC 세션은 그 컴퓨터 이름, 아니면 «중앙 컴퓨터»(web/v2/run-prefs.ts 의 실행 위치 이름 그대로).
+      info('사용하는 컴퓨터', computerLabel(target.node, (target.raw?.node as { name?: string } | null | undefined)?.name)),
+      //  #5579 — 세션 안의 AI(위탁)나 예약 작업이 연 세션에만 선다. 무엇을 맡겼는지는 서버가 주인에게만 싣는다(task-origin.ts).
+      ((mk) => (mk ? el('div', { class: 'v2set-row' },
+        el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '열린 까닭' }), el('span', { class: 'm', text: mk }))) : null))(
+        machineOpenedWhy({ task: taskMarkOf(target.raw?.task), kind: target.raw?.kind })),
+      row('질문 목록', '', '열기', () => openIndex()),
+      //  원준 2026-12-18 — 링크 복사는 이 세션의 주소라 세션 정보에 둔다(종전엔 공유 탭).
+      row('링크 복사', '', '복사', async () => {
         try { await navigator.clipboard.writeText(location.href); toast('링크를 복사했습니다.'); }
         catch { window.prompt('이 링크를 복사하세요:', location.href); }
       }),
-      //  세션 카드(#3870) 상태에서는 머리줄이 좁아 [자료] 단추를 숨긴다(45-v2-side-swap.css). 같은 입구를 여기 둔다.
-      opts.onOpenFiles && wrap.closest('.pn-body.cm')
-        ? row(opts.filesLabel || '자료', '이 세션의 자료를 사이드바에서 봅니다', '열기', () => opts.onOpenFiles!()) : null,
-      opts.openHref ? row(opts.solo ? '전체 화면으로 열기' : '새 창으로 열기',
-        opts.solo ? '사이드바까지 있는 라이블리 화면' : '이 세션만 담은 창(대화 + 발자취)', '열기 ↗',
-        () => { window.open(hrefNow(opts.openHref!), '_blank', 'noopener'); }) : null,
-      el('div', { class: 'v2set-row' },
-        el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '무엇으로 도나' }),
-          el('span', { class: 'm', text: 'AI · 모델 · 추론강도 — 고르면 그 자리에서 바뀝니다' })),
-        runHost),
-      //  «돌아가는 컴퓨터» — 이 사실을 말하는 **유일한 자리**다(머리줄엔 싣지 않는다 · #5577). 그래서 모든 세션에 선다.
-      //   멤버 PC 세션은 그 컴퓨터 이름, 아니면 «중앙 컴퓨터» — 좌표가 없는 세션과 세션 호스트(#4904 — 이 게이트웨이의 세션)가 그쪽이다.
-      //   «중앙 컴퓨터» 는 새 세션의 실행 위치 칸이 쓰는 이름 그대로다(web/v2/run-prefs.ts).
-      el('div', { class: 'v2set-row' },
-        el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '돌아가는 컴퓨터' }),
-          el('span', { class: 'm', text: computerLabel(target.node, (target.raw?.node as { name?: string } | null | undefined)?.name) })),
-        el('span', { class: 'v2set-ro', text: '읽기 전용' })),
-      //  #5579(원준 2026-11-17 «그 세션이 왜 열렸는지») — 세션 안의 AI(위탁)나 예약 작업이 연 세션에만 선다. 사람이 연 세션엔 없다.
-      //   무엇을 맡겼는지(지시 첫 줄)는 서버가 그 세션 주인에게만 싣는다(src/node/task-origin.ts applyTaskMarks).
-      ((mk) => (mk ? el('div', { class: 'v2set-row' },
-        el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '열린 까닭' }),
-          el('span', { class: 'm', text: mk })),
-        el('span', { class: 'v2set-ro', text: '읽기 전용' })) : null))(machineOpenedWhy({ task: taskMarkOf(target.raw?.task), kind: target.raw?.kind })),
-      note('칸이 좁아지면 머리줄의 칩이 물러납니다 — 그때도 여기서 바꿀 수 있어요.'),
     ] });
 
-    // ── 보기 — 이 화면을 어떻게 볼까 ──
-    secs.push({ key: 'view', label: '보기', icon: ['M4 5.5h16v10H4z', 'M9 19.5h6', 'M12 15.5v4'], kids: [
+    // ── 화면 — 하위 분류 둘(터미널 · 글자와 색). 종전의 보기 · 화면 · 터미널 세 탭을 합쳤다(#5577). ──
+    //  «환경 설정» 은 대화창이 터미널 모양(tui)일 때 «글자와 색» 과 같은 설정(같은 저장소)이라 그때는 세우지 않는다.
+    //   tui 가 아니면 «글자와 색» 엔 대화창 글자 크기뿐이고, 터미널 설정은 «터미널 설정» 단추로 연다.
+    const termKids: (HTMLElement | null)[] = [
       hasTerm() ? (mode === 'term'
-        ? row(chatFirst() ? '대화로 보기' : '대화로 보기 (베타)',
-            chatFirst() ? 'Codex 응답과 승인은 대화창에서도 확인할 수 있어요' : '터미널 대신 대화창으로 — 표시가 어긋나면 터미널로 돌아오세요',
-            '대화로', () => { modeChosen = true; setMode('chat'); })
-        : row('터미널로 보기',
-            chatFirst() ? '같은 작업 폴더의 셸을 엽니다 — 대화창의 응답과 승인도 계속 확인할 수 있어요' : '승인 대화상자·로그인처럼 터미널이 맞는 순간이 있어요',
-            '터미널로', () => { modeChosen = true; setMode('term'); })) : null,
-      row('목차', '이 세션에 보낸 질문 목록 — 누르면 그 자리로', '열기', () => openIndex()),
-      //  tui 대화창의 글자 크기는 웹 터미널 설정이 정한다(아래 [화면] 칸) — 대화창만의 배율을 따로 두면 두 보기가 다시 갈라진다(#4707).
-      look === 'tui' ? null : row('글자 크기', `지금 ${CHAT_FONT_LABELS[fontStep] ?? '보통'} — 이 세션에만 적용돼요`, '다음 크기', () => {
+        ? row(chatFirst() ? '대화로 보기' : '대화로 보기 (베타)', '', '대화로', () => { modeChosen = true; setMode('chat'); })
+        : row('터미널로 보기', '', '터미널로', () => { modeChosen = true; setMode('term'); })) : null,
+      isBox() && target.owned && target.live && String(target.raw?.harness || '') === 'codex'
+        ? row('대화를 터미널로 넘기기', '', '넘기기', () => void handoffToTerminal()) : null,
+      opts.openHref ? row(opts.solo ? '전체 화면으로 열기' : '새 창으로 열기', '', '열기 ↗',
+        () => { window.open(hrefNow(opts.openHref!), '_blank', 'noopener'); }) : null,
+      hasTerm() ? row('화면 복구', '', '복구', () => termAct('reconnect')) : null,
+      //  폰은 터미널 쪽 창이 폰 전용 시트다(#4229 후속) — 입력 줄 같은 폰 전용 칸이 거기 있어 늘 세운다.
+      hasTerm() && (phoneNow() || look !== 'tui') ? row('터미널 설정', '', '열기', () => termAct('settings')) : null,
+      hasTerm() ? row(phoneNow() ? '폰에서 쓰는 법' : '사용법 안내', '', '보기', () => termAct('help')) : null,
+    ];
+    //  tui 대화창의 글자 크기는 웹 터미널 설정이 정한다 — 대화창만의 배율을 따로 두면 두 보기가 다시 갈라진다(#4707).
+    const lookKids: (HTMLElement | null)[] = look === 'tui' ? termLookRows() : [
+      row('글자 크기', '', '다음 크기', () => {
         fontStep = nextFontStep(fontStep);
         view.setFontStep(fontStep);
         toast(`글자 크기: ${CHAT_FONT_LABELS[fontStep]}`);
-      }),
-      isBox() && target.owned && target.live && String(target.raw?.harness || '') === 'codex'
-        ? row('대화를 터미널로 넘기기', '대화창이 쥔 Codex 대화를 놓고, 터미널에서 Codex 를 이어 띄웁니다', '넘기기', () => void handoffToTerminal()) : null,
+      }, false, CHAT_FONT_LABELS[fontStep] ?? '보통'),
+    ];
+    secs.push({ key: 'view', label: '화면', icon: ['M4 5.5h16v10H4z', 'M9 19.5h6', 'M12 15.5v4'], kids: [], subs: [
+      { key: 'view-term', label: hasTerm() ? '터미널' : '창', kids: termKids },
+      { key: 'view-look', label: '글자와 색', kids: lookKids },
     ] });
 
-    // ── 화면(#4707) — 웹 터미널과 대화창이 **함께 쓰는** 글꼴·크기·색·커서·스크롤. tui 대화창일 때만 선다 ──
-    if (look === 'tui') secs.push({ key: 'look', label: '화면', icon: ['M4 6h16', 'M4 12h10', 'M4 18h13'], kids: termLookRows() });
-
-    // ── 터미널 ──
-    if (hasTerm()) secs.push({ key: 'term', label: '터미널', icon: ['M4 5.5h16v13H4z', 'M8 10l3 2.5-3 2.5', 'M13 15.5h4'], kids: [
-      row('화면 복구', (termStatusEl.textContent ? '지금 ' + termStatusEl.textContent + '. ' : '') + '화면이 깨지거나 어긋났을 때 다시 연결합니다', '복구', () => termAct('reconnect')),
-      //  폰은 터미널 쪽 창이 폰 전용 시트다(#4229 후속) — 이름과 설명을 그 시트에 맞춘다.
-      //  #4707 — 이 설정은 이제 대화창도 함께 쓴다(tui). 설명이 «이 터미널에만» 이면 거짓말이 된다.
-      phoneNow()
-        ? row('터미널 설정', look === 'tui' ? '글자 크기·글꼴·색·커서 모양 — 대화 화면도 같이 바뀌어요' : '글자 크기·글꼴·색·커서 모양', '열기', () => termAct('settings'))
-        : row('환경 설정', look === 'tui' ? '글꼴·크기·테마·커서·스크롤 속도 — 대화 화면에도 같이 적용돼요' : '글꼴·크기·테마·커서·스크롤 속도 — 이 터미널에만 적용돼요', '열기', () => termAct('settings')),
-      phoneNow()
-        ? row('폰에서 쓰는 법', '입력 줄·글쇠 줄·사진 올리기·번호로 고르기', '보기', () => termAct('help'))
-        : row('사용법 안내', '터미널·단축키 간단 사용법', '보기', () => termAct('help')),
-    ] });
-
-    // ── 사람 ──
+    // ── 사람 — 이 세션에 사람을 부르고(초대) 초대받은 사람은 나간다. 원준 2026-12-18 이름 «공유» → «사람». ──
     const sh = shareSessOf(target);
-    if (sh) secs.push({ key: 'ppl', label: '사람', icon: ['M12 12.2a4.1 4.1 0 1 0 0-8.2 4.1 4.1 0 0 0 0 8.2', 'M4.6 20.2a7.4 7.4 0 0 1 14.8 0'], kids: [
-      row('함께 보는 사람', sh.owned ? '이 세션을 볼 사람을 고릅니다 — 기본은 나만 봐요' : '이 세션을 누가 볼 수 있는지 봅니다',
-        sh.owned ? '고르기' : '보기', () => { const s2 = shareSessOf(target); if (s2) openSharePopover(facesEl, s2); }),
+    secs.push({ key: 'ppl', label: '사람', icon: ['M12 12.2a4.1 4.1 0 1 0 0-8.2 4.1 4.1 0 0 0 0 8.2', 'M4.6 20.2a7.4 7.4 0 0 1 14.8 0'], kids: [
+      sh ? row(sh.owned ? '세션에 초대하기' : '함께 보는 사람', '', sh.owned ? '초대' : '보기',
+        () => { const s2 = shareSessOf(target); if (s2) openSharePopover(facesEl, s2); }) : null,
       //  #3870 — 초대받은 사람만 나간다(만든 사람에겐 이 줄이 없다 · 서버도 거절한다).
       opts.canLeave?.(target)
-        ? row('이 세션에서 나가기', '내 목록에서 빠지고 더는 열 수 없어요 — 다시 보려면 만든 사람이 다시 초대해야 해요', '나가기',
+        ? row('이 세션에서 나가기', '내 목록에서 빠집니다. 다시 보려면 만든 사람이 다시 초대해야 합니다.', '나가기',
             () => { close(); void leaveInvitedSession({ id: target.id, label: target.label }); }, true)
         : null,
     ] });
 
-    // ── 정리 — 되돌릴 수 없는 것은 **맨 아래 따로**. 종전엔 [링크 복사] 바로 위 평범한 줄이었다. ──
+    // ── 정리 — 지우는 동작은 맨 아래 따로 ──
+    //  지난 세션의 앞으로 이름은 «보관된 세션»(원준 2026-12-18, #6550)이지만 화면 이름이 아직 «지난 세션»이라 그 이름을 쓴다.
+    //   지난 세션 화면은 사이드바가 아니라 앱 찾기에서 연다(#5568).
     const tidy: (HTMLElement | null)[] = [
       opts.onArchive && target.owned && target.live && !target.raw?.restorable
-        ? row('이 세션 보관', '터미널을 내려놓고 대화·설정은 남겨요 — [보관한 세션]에서 되살립니다', '보관', () => opts.onArchive!()) : null,
-      //  도는 세션엔 세우지 않는다 — 휴지통은 «지난 세션» 의 다음 칸이다(서버도 도는 세션의 trash 를 거부한다). 먼저 [이 세션 보관].
-      target.owned && !(target.live && target.alive)
-        ? row('휴지통으로 보내기', '목록에서 빠지고 휴지통으로 가요 — 휴지통에서 되돌릴 수 있고, 완전히 지우는 건 거기서만 해요', '휴지통으로', () => void trashThis(), true) : null,
+        ? row('세션 보관', '멈추고 지난 세션으로 옮깁니다. 앱 찾기의 지난 세션에서 다시 열 수 있습니다.', '보관', () => opts.onArchive!()) : null,
+      //  도는 세션도 지운다 — 사이드바 우클릭과 같은 길(멈춘다는 것을 늘 묻고 stopLive 로 보낸다 · trashThis).
+      target.owned ? row('세션 삭제', '휴지통으로 옮깁니다. 휴지통에서 되돌릴 수 있습니다.', '삭제', () => void trashThis(), true) : null,
     ];
     if (tidy.some(Boolean)) secs.push({ key: 'tidy', label: '정리', icon: [ICONS.trash], kids: tidy, danger: true });
 
@@ -1971,30 +1976,58 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const contEl = el('div', { class: 'v2me-cont' });
     const btns = new Map<string, HTMLElement>();
     const panes = new Map<string, HTMLElement>();
+    const parentOf = new Map<string, string>();      // 하위 분류 key → 그 탭 key
+    const subBoxes = new Map<string, HTMLElement>(); // 탭 key → 하위 분류 묶음
     const show = (k: string): void => {
-      btns.forEach((b, key) => { b.classList.toggle('on', key === k); b.setAttribute('aria-current', String(key === k)); });
+      const top = parentOf.get(k) || k;
+      btns.forEach((b, key) => {
+        const on = key === k;
+        b.classList.toggle('on', on); b.setAttribute('aria-current', String(on));
+        b.classList.toggle('pa', key === top && key !== k);   // 하위 분류를 보는 동안 그 탭은 굵게만
+      });
+      subBoxes.forEach((box, key) => { box.hidden = key !== top; });
       panes.forEach((pn, key) => { pn.hidden = key !== k; });
-      //  선택기는 [이 세션] 을 볼 때만 데려온다 — 다른 칸을 보는 동안 머리줄이 비어 있으면 뒤가 허전하다.
+      //  선택기는 [세션 정보] 를 볼 때만 데려온다 — 다른 칸을 보는 동안 머리줄이 비어 있으면 뒤가 허전하다.
       if (k === 'sess') borrowRun();
       else returnRun();
       contEl.scrollTop = 0;
     };
+    const paneOf = (kids: (HTMLElement | null)[]): HTMLElement =>
+      el('div', { class: 'v2me-pane v2set-pane', hidden: true }, ...kids.filter(Boolean) as HTMLElement[]);
     for (const sec of secs) {
-      const b = el('button', { class: 'v2me-nav-b' + (sec.danger ? ' v2me-nav-out' : ''), type: 'button', onclick: () => show(sec.key) },
-        ic(sec.icon), el('span', { text: sec.label }));
+      const subs = (sec.subs || []).filter((x) => x.kids.some(Boolean));
+      if (sec.subs ? !subs.length : !sec.kids.some(Boolean)) continue;   // 줄이 하나도 없는 탭은 세우지 않는다
+      const many = subs.length > 1;
+      const first = many ? subs[0].key : sec.key;
+      const b = el('button', { class: 'v2me-nav-b' + (sec.danger ? ' v2me-nav-out' : ''), type: 'button', onclick: () => show(first) },
+        ic(sec.icon), el('span', { text: sec.label }), many ? el('i', { class: 'v2me-nav-chev', 'aria-hidden': 'true' }) : null);
       btns.set(sec.key, b);
       if (sec.danger) navEl.append(el('div', { class: 'v2me-nav-sp' }));
       navEl.append(b);
-      const pane = el('div', { class: 'v2me-pane v2set-pane', hidden: true }, ...sec.kids.filter(Boolean) as HTMLElement[]);
-      panes.set(sec.key, pane);
-      contEl.append(pane);
+      if (many) {
+        const box = el('div', { class: 'v2me-nav-subs', hidden: true });
+        for (const sub of subs) {
+          const sb = el('button', { class: 'v2me-nav-b v2me-nav-sub', type: 'button', onclick: () => show(sub.key) }, el('span', { text: sub.label }));
+          btns.set(sub.key, sb);
+          parentOf.set(sub.key, sec.key);
+          box.append(sb);
+          const pane = paneOf(sub.kids); panes.set(sub.key, pane); contEl.append(pane);
+        }
+        subBoxes.set(sec.key, box);
+        navEl.append(box);
+      } else {
+        const pane = paneOf(subs.length ? subs[0].kids : sec.kids); panes.set(sec.key, pane); contEl.append(pane);
+      }
     }
+    //  머리: 제목 = 태스크 번호 + 세션 이름(머리줄과 같은 번호) · 아래 줄 = 프로젝트 이름.
+    //   종전 아래 줄의 «#세션 id 앞 8글자» 는 뺐다 — 같은 사람의 세션은 앞부분이 모두 같아(box-<사람>-) 구별에 쓸 수 없었다.
     const nm = face().main;   // 머리줄·사이드바와 같은 이름(#3870)
+    const no = Number(target.raw?.taskNo || 0);
     panel.append(
       el('header', { class: 'v2me-h' },
         el('div', { class: 'v2me-h-txt' },
-          el('div', { class: 'v2me-h-name', text: nm }),
-          el('div', { class: 'v2me-h-sub', text: [target.projectName || '', '#' + String(target.id).slice(0, 8)].filter(Boolean).join(' · ') })),
+          el('div', { class: 'v2me-h-name', text: (no > 0 ? '#' + no + ' ' : '') + nm }),
+          target.projectName ? el('div', { class: 'v2me-h-sub', text: target.projectName }) : null),
         el('button', { class: 'v2me-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: close },
           sv('svg', { viewBox: '0 0 24 24', class: 'v2me-x-ic', 'aria-hidden': 'true' },
             sv('path', { d: 'M6 6l12 12' }), sv('path', { d: 'M18 6 6 18' })))),

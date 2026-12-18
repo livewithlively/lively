@@ -1,6 +1,6 @@
 // #6237 — 중앙 컴퓨터 로그인 자리의 주소 · 창 글(web/v2/central-login.ts 순수부).
 //  새 세션이 중앙에서 열리려는데 중앙에 그 AI 로그인이 없으면, 창 → [중앙 컴퓨터에 로그인] → 새 탭의 가져오기(#/connect/_ai?login=&back=) →
-//  [하던 화면으로]. 주소가 틀리면 엉뚱한 탭으로 돌아가거나(가져오기 자신으로 맴돎) 로그인 칸이 안 펴진다.
+//  «로그인을 마쳤어요» 창의 [확인](#6324). 주소가 틀리면 엉뚱한 탭으로 돌아가거나(가져오기 자신으로 맴돎) 로그인 칸이 안 펴진다.
 // 실행: npm run build && node scripts/central-login.test.mjs
 import assert from "node:assert/strict";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,6 +13,8 @@ const eq = (got, want, name) => { assert.deepEqual(got, want, `${name} — got $
 globalThis.window = globalThis;
 globalThis.location = { href: "http://localhost/", hash: "", search: "", pathname: "/", origin: "http://localhost" };
 globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+const posted = [];
+globalThis.postMessage = (m) => { posted.push(m); };
 globalThis.document = { createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }), addEventListener() {}, documentElement: {}, body: {} };
 const C = await import(pathToFileURL(join(root, "public/app/v2/central-login.js")).href);
 
@@ -39,11 +41,32 @@ eq(read("login=claude&pc=%40central"), null, "X4c 잘못된 PC 주소가 중앙 
 eq(C.centralLoginCopy("Claude", null), {
   title: "중앙 컴퓨터에 Claude 로그인이 필요해요",
   msg: "이 세션은 중앙 컴퓨터에서 열려요. 중앙 컴퓨터에서 Claude를 쓰려면 Claude 계정을 한 번 연결해야 해요.",
-  line: "내 컴퓨터의 로그인은 그대로예요. 쓰던 글도 이 자리에 남겨 둘게요.",
+  line: "내 컴퓨터의 로그인은 그대로예요. 로그인을 마치면 쓰던 글로 돌아와요.",
   login: "중앙 컴퓨터에 로그인",
   alt: null,
 }, "X5 창 글 — 왜 · 무엇이 그대로인가 · 고를 것");
 eq(C.centralLoginCopy("ChatGPT", "mac").alt, "🖥 mac 에서 열기", "X5b 그 AI 가 로그인된 내 컴퓨터가 있으면 그 단추");
+//  (#6324) 로그인하러 가는 창은 «돌아오면 돼요»(사람이 돌아오는 길을 찾아야 하는 말) 대신 «마치면 돌아와요» 라고 말한다.
+eq(C.centralLoginCopy("Claude", null, "사무실 모니터 PC"), {
+  title: "사무실 모니터 PC에서 Claude 로그인이 필요해요",
+  msg: "사무실 모니터 PC에서 Claude에 로그인해주세요.",
+  line: "쓰던 글은 이 자리에 그대로 남아 있어요.",
+  login: "가져오기에서 로그인",
+  alt: null,
+}, "X5c 그 컴퓨터의 로그인 창 글");
+//  (#6324) 다 마쳤다는 창 — 가는 곳을 말한다(원준 2026-12-18 «홈 화면으로 돌아갑니다. 이렇게 바꿔»). 홈이면 «홈 화면», 그 밖은 «원래 화면».
+eq(C.loginDoneCopy("Claude", { pc: "사무실 모니터 PC", back: "#/" }), { title: "사무실 모니터 PC에서 Claude 로그인을 마쳤어요", msg: "홈 화면으로 돌아갑니다.", ok: "확인" }, "X7 그 컴퓨터 · 홈");
+eq(C.loginDoneCopy("ChatGPT", { back: "#/" }).title, "중앙 컴퓨터에 ChatGPT 로그인을 마쳤어요", "X7b 중앙");
+eq(C.loginDoneCopy("Claude", { back: "#/p/7" }).msg, "원래 화면으로 돌아갑니다.", "X7c 프로젝트 · 설정 · 알림에서 온 로그인은 원래 화면");
+for (const b of ["#/", "#", "", "/", "#/?from=x"]) eq(C.backPlace(b), "홈 화면", "X7d 홈 주소 " + JSON.stringify(b));
+for (const b of ["#/p/7", "#/connect", "#/system/ai", null, undefined]) eq(C.backPlace(b), "원래 화면", "X7e 홈 아닌 주소 " + JSON.stringify(b));
+for (const m of [C.loginDoneCopy("Claude", { back: "#/" }).msg, C.loginDoneCopy("Claude", { back: "#/p/7" }).msg]) eq(/보내 주세요|쓰던 글/.test(m), false, "X7f 마침 창은 다시 보내라고 시키지 않는다");
+//  (#6324) ★ [시키기] 가 여는 로그인 탭은 «지금 탭에서 열었다» 고 셸에 적는다 — 마치면 주소(첫 홈 탭)가 아니라 쓰던 글이 있는 그 탭으로 돌아온다.
+posted.length = 0;
+C.openImportLogin("claude", "#/");
+C.openImportLogin("claude", "#/", "desktop-h5vvtbv");
+C.openCentralLogin("claude", "#/p/7", { why: "again" });
+eq(posted.map((m) => [m.type, m.rememberSource === true]), [["lively:open-route", true], ["lively:open-route", true], ["lively:open-route", false]], "X8 ★ 시키기에서 연 로그인 탭만 돌아올 탭을 기억한다(중앙 · 그 컴퓨터 둘 다)");
 eq(["Claude", "ChatGPT", "Gemini", "Cursor", "Grok"].map(C.aiObj), ["Claude를", "ChatGPT를", "Gemini를", "Cursor를", "Grok을"], "X6 AI 이름 + 을/를 — 이름을 낱말로 읽는다(그록 → 을)");
 
 //  ── (#5999 · 2026-12-15) 필요할 때마다 같은 로그인 흐름 — 까닭 · 끝나는 날 · 이어서 연결할 앱 ──

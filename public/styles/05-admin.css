@@ -220,7 +220,49 @@
 .ov-confirm-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 /* (#6237) 중앙 컴퓨터 로그인 창 — 단추가 셋([취소] · [그 PC 에서 열기] · [중앙 컴퓨터에 로그인])이라 넓히고, 컴퓨터 이름이 길면 줄을 바꾼다. */
 .ov-box.ov-confirm.cl-box { max-width: 540px; }
+/* (#6324 원준 2026-12-18 «모달 가로 크기도 그거 맞춰서 적절히») 로그인 창 · 마침 창은 글 길이만큼 — 짧은 글에 넓은 빈 창을 띄우지 않는다.
+    긴 글(중앙 컴퓨터 안내)은 종전처럼 540 에서 접힌다. */
+.ov-box.ov-confirm.cl-box { width: fit-content; min-width: min(360px, 100%); }
 .cl-box .ov-confirm-acts { flex-wrap: wrap; }
+/* (#6543) «이 세션은 중앙 컴퓨터에서 열려요» — 내 컴퓨터가 없는 사람이 중앙에서 보낼 때(v2/central-notice.ts).
+   카드 두 장(중앙 · 내 컴퓨터)을 나란히 두고 «다시 보지 않기» 와 단추는 아래 한 줄. 카드 안에 또 상자를 쌓지 않는다(원준 2026-08-24 «딸깍 한 팝업»). */
+.ov-box.ov-confirm.cn-box { max-width: 580px; padding: 24px 24px 20px; }
+.cn-box .ov-head h3 { font-size: 19px; letter-spacing: -.3px; }
+.cn-lead { margin: 0; font-size: 14.5px; line-height: 1.65; color: var(--ink-sub); }
+.cn-lead b { color: var(--ink); font-weight: 700; }
+.cn-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+.cn-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 14px; background: var(--bg); }
+.cn-card.cn-rec { border: 1.5px solid color-mix(in srgb, var(--blue) 70%, var(--line)); background: color-mix(in srgb, var(--blue) 4%, var(--bg)); }
+.cn-top { display: flex; align-items: center; justify-content: space-between; }
+.cn-ico { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; background: var(--bg-tint); color: var(--ink-sub); }
+.cn-rec .cn-ico { background: color-mix(in srgb, var(--blue) 12%, var(--bg)); color: var(--blue); }
+.cn-ico svg { width: 22px; height: 22px; }
+.cn-tag { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--bg-tint); color: var(--ink-sub); }
+.cn-rec .cn-tag { background: var(--blue-fill); color: var(--on-blue-fill); }
+.cn-name { margin-top: 12px; font-size: 15.5px; font-weight: 750; color: var(--ink); letter-spacing: -.2px; }
+.cn-desc { margin-top: 3px; font-size: 13px; line-height: 1.5; color: var(--ink-sub); }
+.cn-fact { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 14px; font-weight: 700; }
+.cn-fact + .cn-fact { margin-top: 6px; }
+.cn-fact svg { width: 16px; height: 16px; flex: none; }
+.cn-cost { color: var(--warn-deep); }
+.cn-free { color: var(--mint-deep); }
+.cn-meta { margin-top: auto; padding-top: 12px; }
+.cn-meter-l { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.cn-meter-l b { color: var(--ink-sub); font-weight: 700; font-variant-numeric: tabular-nums; }
+.cn-bar { height: 5px; border-radius: 99px; background: var(--line); margin: 6px 0; overflow: hidden; }
+.cn-bar i { display: block; height: 100%; border-radius: inherit; background: var(--mint); }
+.cn-note { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.cn-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.cn-skip { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink-sub); cursor: pointer; user-select: none; }
+.cn-skip input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); }
+.cn-acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.cn-acts .btn { display: inline-flex; align-items: center; gap: 6px; }
+.cn-acts .btn svg { width: 15px; height: 15px; }
+@media (max-width: 560px) {
+  .cn-cmp { grid-template-columns: 1fr; }
+  .cn-acts { margin-left: 0; width: 100%; }
+  .cn-acts .btn { flex: 1 1 auto; justify-content: center; }
+}
 /* 세션 대화록(.sess-*)의 모양은 53-session-history.css 로 옮겼다(#4553 — 세션 이력 앱과 한 벌). */
 .admin-preview { background: var(--code-surface); color: var(--code-ink); border-radius: 11px; padding: 16px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 56vh; overflow: auto; margin: 6px 0 12px; }
 .admin-warn { font-size: 12.5px; font-weight: 600; color: var(--coral-text); background: var(--danger-bg-2); border: 1px solid var(--danger-line); border-radius: 9px; padding: 9px 12px; margin: 4px 0 10px; line-height: 1.5; }

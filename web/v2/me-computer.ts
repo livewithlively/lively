@@ -79,7 +79,8 @@ const iconBtn = (svg: string, label: string, onclick: (e: Event) => void, extra:
  */
 export function computerPane(pane: (title: string, hint: string, ...kids: unknown[]) => HTMLElement): { node: HTMLElement; init: () => void } {
   const body = el('div', { class: 'v2mc' }) as HTMLElement;
-  const node = pane('내 컴퓨터', '다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 설정하세요.', body);
+  //  섹션 설명은 이 섹션이 하는 일(원준 2026-12-18) — 잠자기 문장은 그 설정의 물음표 안으로 옮겼다.
+  const node = pane('내 컴퓨터', '라이블리에 연결한 컴퓨터를 관리합니다.', body);
   const bridge = computerBridge();
   let cur: ComputerState | null = null;
   let pcs: MyComputer[] | null = null;       // 내 컴퓨터 목록 — null = 아직 못 읽음
@@ -249,7 +250,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       const setting = awakeSetting(r?.keep_awake);
       if (!setting || setting.mode !== mode) throw new Error('잠자기 설정을 확인하지 못했습니다.');
       //  응답에 하드웨어가 빠졌으면(재는 중) 앞서 알던 값을 둔다 — 선택지가 노트북으로 되돌아가 출렁이지 않게.
-      if (setting.battery === null && p.awake) { setting.battery = p.awake.battery; setting.lid = p.awake.lid; }
+      if (setting.battery === null && p.awake) { setting.battery = p.awake.battery; setting.lid = p.awake.lid; setting.standby = p.awake.standby; }
       const item = pcs?.find((c) => c.id === p.id);
       if (item) item.awake = setting;
       if (setting.failed) toast('설정을 저장했지만 잠자기 방지를 시작하지 못했습니다. 다시 시도해 주세요.', true);
@@ -285,7 +286,14 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     }
 
     //  #6555 — 이름표 없이 선택지가 상태를 말한다(데스크톱: 잠자기 방지 / 잠자기 허용 · 노트북: 셋). 판정은 lib/my-computers.ts.
-    for (const text of awakeHelp(p.awake, p.platform)) tip.append(el('p', { text }));
+    //  물음표 설명 — 왜 · 선택지마다 한 줄(지금 설정 표시) · 그 기기만의 주의(원준 2026-12-18).
+    const h = awakeHelp(p.awake, p.platform);
+    tip.classList.add('v2mc-help');
+    tip.append(el('p', { class: 'v2mc-help-intro', text: h.intro }),
+      el('ul', { class: 'v2mc-help-opts' }, ...h.items.map((i) => el('li', { 'data-opt': i.value, ...(i.current ? { 'aria-current': 'true' } : {}) },
+        el('span', { class: 'v2mc-help-name' }, el('b', { text: i.title }), i.current ? el('span', { class: 'v2mc-help-now', text: '지금 설정' }) : null),
+        el('span', { class: 'v2mc-help-what', text: i.text })))));
+    if (h.notes.length) tip.append(el('div', { class: 'v2mc-help-notes' }, ...h.notes.map((text) => el('p', { text }))));
     const pending = changingPower.has(p.id);
     const { options, selected } = awakeOptions(p.awake);
     const sel = el('select', { 'aria-label': p.name + ' 잠자기 설정', 'data-awake': p.id },

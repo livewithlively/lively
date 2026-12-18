@@ -69,6 +69,10 @@
 .cnh-central-m b { color: inherit; font-weight: 800; }
 .cnh-central-m span { color: var(--ink-sub); line-height: 1.5; }
 .cnh-central[data-state="done"] { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink); }
+/* (#6324 원준 2026-12-18 «파란색이 나면 안 되고 뭔가 문제 있는 걸 뜻하는 걸 — 붉은색») 로그인이 필요한 동안(wait) · 여기서 할 수 없는 때(stuck) 는
+    알림(파랑) 이 아니라 문제(빨강) 다. 종전 --line-note 가 민트로 덮여 «파란 띠에 초록 테두리» 로 보였다. 마치면 done(초록). */
+.cnh-central[data-state="wait"], .cnh-central[data-state="stuck"] { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger-ink); }
+.cnh-central[data-state="wait"] .cnh-central-m span, .cnh-central[data-state="stuck"] .cnh-central-m span { color: var(--danger-ink); opacity: .82; }
 .cnh-central .btn { flex: none; }
 /* 가져오는 중을 접었을 때의 한 줄 */
 .cnh-qbar { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 14px; padding: 9px 12px; border: 1px solid var(--line-note); border-radius: 12px; background: var(--surface); box-shadow: 0 4px 14px color-mix(in srgb, var(--blue) 8%, transparent); color: var(--ink); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
@@ -762,3 +766,31 @@
 /* (#6509) 빨간 «내 차례» 칸 안의 [건너뛰고 다음으로] — 흰 테두리 단추(넘김 띠의 [못 해요] 와 같은 결). */
 .cnh-now[data-who="me"] .cnh-now-skip { border-color: rgba(255, 255, 255, .6); background: transparent; color: var(--on-fill); }
 .cnh-now[data-who="me"] .cnh-now-skip:hover { border-color: var(--on-fill); background: rgba(255, 255, 255, .12); color: var(--on-fill); }
+
+/* (#6559) 불러오는 동안의 뼈대(connect-hub.ts hubSkeleton) — 다 불러온 칸과 같은 틀 · 같은 크기로 선다(원준 2026-12-18 «폭이 안 맞아서 눈에서 티틱거려»).
+   틀(.cnh-duo · .cnh-gh · .cnh-tiles)은 진짜 칸의 것을 그대로 써서 폭 · 줄 수 · 좁은 창 규칙이 함께 간다.
+   높이는 진짜 칸의 실측값에 맞췄다 — AI 칸 330(머리 26 · 설명 20 · 기기 줄 68 · AI 칸 150) · 쓰던 앱 칸 84. */
+.cnh-sk-cap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.cnh-sk-panel { display: flex; flex-direction: column; min-width: 0; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+.cnh-sk { display: block; border-radius: 8px; background: linear-gradient(90deg, var(--bg-tint) 25%, var(--bg-tint-2) 37%, var(--bg-tint) 63%); background-size: 400% 100%; }
+.cnh-sk-ph { display: flex; align-items: center; height: 26px; margin-bottom: 4px; }
+.cnh-sk-pd { display: flex; align-items: center; height: 20px; margin-bottom: 14px; }
+.cnh-sk-h { width: 52px; height: 18px; border-radius: 6px; }
+.cnh-sk-l { width: min(62%, 300px); height: 12px; border-radius: 6px; }
+.cnh-sk-dev { flex: none; height: 68px; margin-bottom: 12px; border-radius: 14px; }
+.cnh-sk-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.cnh-sk-card { height: 150px; border-radius: 14px; }
+.cnh-sk-drop { flex: 1 1 auto; min-height: 166px; border-radius: 14px; }   /* 파일 칸의 올리기 줄(166) — 칸이 한 줄로 쌓이는 좁은 창에서도 진짜 파일 칸과 같은 높이 */
+.cnh-sk-sync { flex: none; height: 52px; margin-top: 12px; border-radius: 12px; }
+.cnh-sk-gal { margin-bottom: 26px; }
+.cnh-sk-gt { width: 120px; height: 22px; margin-block: 2px; border-radius: 6px; }   /* 자리 26 = 진짜 제목 줄 높이(좁은 창에서 찾기 칸이 아랫줄로 내려가도 같은 높이) */
+.cnh-sk-find { width: 230px; height: 32px; margin-left: auto; border-radius: 9px; }
+.cnh-sk-tile { min-height: 84px; border-radius: 16px; }
+@media (prefers-reduced-motion: no-preference) { .cnh-sk { animation: cnh-sk-shine 1.4s ease infinite; } }
+@keyframes cnh-sk-shine { from { background-position: 100% 50%; } to { background-position: 0 50%; } }
+@media (max-width: 860px) {
+  .cnh-duo > [data-sk="files"] { grid-row: 1; }
+  .cnh-duo > [data-sk="ai"] { grid-row: 2; }
+  .cnh-sk-find { width: 100%; margin-left: 0; }
+}
+@media (max-width: 600px) { .cnh-sk-cards { gap: 6px; } }
