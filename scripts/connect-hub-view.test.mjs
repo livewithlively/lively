@@ -1231,6 +1231,21 @@ t("K3 연결 전 칸의 아랫줄은 그 앱에서 가져오는 것 — 모르�
   assert.equal(need().tileFace(tile({ tone: "off", icon: "slack", pane: "slack", word: "연결 전" }), { run: null, picked: false }).sub, "채널 대화");
   assert.equal(need().tileFace(tile({ tone: "off", icon: "zzz", pane: "zzz", word: "연결 전" }), { run: null, picked: false }).sub, "연결 전");
 });
+t("K5 ★ 새 기기 안내 띠(#6583) — 이 컴퓨터 AI 가 없으면 [나중에 할게요] · 있으면 [홈으로] · 파일까지면 준비 끝 · 체크는 두 칸", () => {
+  const f = need().deviceFace;
+  assert.equal(typeof f, "function", "deviceFace 가 없다 — 새 기기 안내 띠의 문구를 정하는 곳이 없다");
+  const NEW = { title: "이 컴퓨터에서 쓸 준비를 해 주세요", sub: "이 컴퓨터의 AI를 연결하고 필요한 파일을 올려 주세요. 쓰던 앱 연결은 컴퓨터마다 다시 하지 않아도 돼요." };
+  const AI = { title: "이 컴퓨터의 AI가 준비됐어요", sub: "파일을 올리면 그 자료까지 AI가 알아요. 지금 하지 않아도 돼요." };
+  const ALL = { title: "이 컴퓨터 준비가 끝났어요", sub: "필요하면 언제든 왼쪽 가져오기에서 다시 할 수 있어요." };
+  assert.deepEqual(f({ ai: false, files: false }), { ...NEW, checks: ["cur", ""], home: false });
+  assert.deepEqual(f({ ai: true, files: false }), { ...AI, checks: ["done", "cur"], home: true });
+  assert.deepEqual(f({ ai: true, files: true }), { ...ALL, checks: ["done", "done"], home: true });
+  //  ★ 경계 — 파일만 올리고 AI 는 아직이면 준비 끝이 아니다(제목은 AI 미완료 · 단추는 [나중에 할게요]).
+  assert.deepEqual(f({ ai: false, files: true }), { ...NEW, checks: ["cur", "done"], home: false });
+  assert.deepEqual(need().DEVICE_CHECKS, ["이 컴퓨터 AI 연결", "파일 올리기"], "★ 쓰던 앱 칸이 끼었거나 이름이 다르다");
+  //  문구 규칙 — 대시 · 겹화살괄호 · 화살표 0, 설명은 어미로 끝난다.
+  for (const x of [NEW, AI, ALL]) { assert.ok(!/[—–→«»›]/.test(x.title + x.sub)); assert.ok(/[요다]\.$/.test(x.sub)); }
+});
 t("K4 ★ 처음 설정 띠 — AI 가 없으면 [나중에 할게요] · 있으면 [홈으로] · 다 됐으면 준비 끝 · 팀이 이어 둔 앱이 있으면 팀 환영", () => {
   assert.deepEqual(need().welcomeFace({ ai: 0, files: 0, apps: 0, team: false }), { title: "wNew", checks: ["cur", "", ""], home: false });
   assert.deepEqual(need().welcomeFace({ ai: 0, files: 0, apps: 2, team: true }), { title: "wTeam", checks: ["cur", "", "done"], home: false });
