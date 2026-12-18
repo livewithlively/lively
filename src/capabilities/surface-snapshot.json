@@ -6686,7 +6686,7 @@
   "rest": [
    "POST /api/ui/browser/capture-secret"
   ],
-  "input_hash": "c2c1db2aaa654b94"
+  "input_hash": "91a45ab2f63dc305"
  },
  {
   "name": "me_headless_login",
