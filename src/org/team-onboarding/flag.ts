@@ -16,7 +16,15 @@
 //  · 계정 서버 주소(허브 주소)는 런타임 설정 한 칸이라 관리자가 바꿀 수 있다(workspace_hub_url). 자기 서버를 가리키게 하고 «참» 을 답하게 하면
 //    표시를 스스로 켜는 셈이 된다. 그래서 이 값은 **게이트웨이 환경에 박힌 계정 서버 주소**(LIVELY_LOGIN_REDIRECT_URL — 배포가 넣는다 ·
 //    워크스페이스 안에서 못 바꾼다)와 같은 출처일 때만 묻는다. 다르면 묻지 않고 «표시 없음» 이다.
-//  · 참은 잠깐 기억한다(그 워크스페이스의 값은 바뀌지 않는다). 거짓도 잠깐만 — 못 물은 것은 기억하지 않는다.
+//  · 참은 잠깐 기억한다(그 워크스페이스의 값은 바뀌지 않는다). 거짓도 잠깐만.
+//
+// ── 다른 워크스페이스를 느리게 하지 않는다 ───────────────────────────────────────────────────
+//  이 판정은 세션의 도구 목록을 지을 때마다 불린다(온보딩 도구를 표시가 없는 워크스페이스의 목록에서 빼려고 — capabilities/team-onboarding).
+//   그래서 계정 서버가 느리거나 죽었을 때 모든 매니지드 워크스페이스의 세션 시작이 이 물음을 기다리면 안 된다:
+//  · 물음의 상한은 1.5초다(플랜 문 — capabilities/delivery/plan-gate — 과 같다).
+//  · 못 물었으면 몇 초 동안 «표시 없음» 으로 기억해 그동안 다시 두드리지 않는다. 그 몇 초 동안 온보딩 대상 워크스페이스의 도구는
+//    «대상이 아니다» 로 거절된다 — 닫힌 쪽으로 틀리는 것이고, 곧 다시 묻는다.
+//  · 같은 워크스페이스의 물음이 겹치면 한 번만 묻고 답을 나눠 쓴다.
 import { logger } from "../../log.js";
 import { pushRelayTarget, type PushRelayTarget } from "../../push/relay.js";
 
@@ -25,7 +33,9 @@ export const TEAM_ONBOARDING_PATH = "/api/tenant/plan";
 export const TEAM_ONBOARDING_FIELD = "team_onboarding";
 export const TEAM_ONBOARDING_ON_TTL_MS = 10 * 60_000;
 export const TEAM_ONBOARDING_OFF_TTL_MS = 30_000;
-export const TEAM_ONBOARDING_TIMEOUT_MS = 4_000;
+/** 못 물었을 때 다시 묻기까지 — 그동안은 «표시 없음» 이다. */
+export const TEAM_ONBOARDING_FAIL_TTL_MS = 5_000;
+export const TEAM_ONBOARDING_TIMEOUT_MS = 1_500;
 const CACHE_MAX = 2_000;
 
 /** (순수) 계정 서버의 답 → 표시. 칸이 정확히 true 일 때만 켜짐이다(글자 "true" · 1 · 객체는 꺼짐). */
@@ -65,8 +75,13 @@ export interface TeamOnboardingFlagDeps {
 
 export function createTeamOnboardingFlag(d: TeamOnboardingFlagDeps): { on: () => Promise<boolean>; reset: () => void } {
   const cache = new Map<string, { on: boolean; until: number }>();
+  const asking = new Map<string, Promise<boolean>>();
+  const remember = (slug: string, on: boolean, ttl: number): void => {
+    if (cache.size >= CACHE_MAX) cache.clear();
+    cache.set(slug, { on, until: d.now() + ttl });
+  };
   return {
-    reset: () => cache.clear(),
+    reset: () => { cache.clear(); asking.clear(); },
     async on(): Promise<boolean> {
       let t: PushRelayTarget | null;
       try { t = await d.target(); } catch { return false; }
@@ -75,16 +90,24 @@ export function createTeamOnboardingFlag(d: TeamOnboardingFlagDeps): { on: () =>
       if (!pin || pin !== t.base) return false;               // 박힌 주소가 없거나 허브 주소가 다른 곳을 가리킨다 — 묻지 않는다
       const hit = cache.get(t.slug);
       if (hit && d.now() < hit.until) return hit.on;
-      let on: boolean;
-      try { on = teamOnboardingOf(await d.ask(t)); }
-      catch (err) {
-        //  404 = 이 창구를 모르는 옛 계정 서버 — 경고 없이 꺼짐.
-        if ((err as { status?: number }).status !== 404) logger.warn({ err, slug: t.slug }, "팀 랜딩 온보딩: 계정 서버에 못 물었다 — 표시 없음으로 본다");
-        return false;
-      }
-      if (cache.size >= CACHE_MAX) cache.clear();
-      cache.set(t.slug, { on, until: d.now() + (on ? TEAM_ONBOARDING_ON_TTL_MS : TEAM_ONBOARDING_OFF_TTL_MS) });
-      return on;
+      const going = asking.get(t.slug);
+      if (going) return going;                                // 같은 워크스페이스의 물음이 이미 가 있다 — 그 답을 나눠 쓴다
+      const target = t;
+      const p = (async (): Promise<boolean> => {
+        try {
+          const on = teamOnboardingOf(await d.ask(target));
+          remember(target.slug, on, on ? TEAM_ONBOARDING_ON_TTL_MS : TEAM_ONBOARDING_OFF_TTL_MS);
+          return on;
+        } catch (err) {
+          //  404 = 이 창구를 모르는 옛 계정 서버 — 경고 없이 꺼짐(보통의 거짓처럼 기억한다).
+          const old = (err as { status?: number }).status === 404;
+          if (!old) logger.warn({ err, slug: target.slug }, "팀 랜딩 온보딩: 계정 서버에 못 물었다 — 잠깐 표시 없음으로 본다");
+          remember(target.slug, false, old ? TEAM_ONBOARDING_OFF_TTL_MS : TEAM_ONBOARDING_FAIL_TTL_MS);
+          return false;
+        } finally { asking.delete(target.slug); }
+      })();
+      asking.set(t.slug, p);
+      return p;
     },
   };
 }

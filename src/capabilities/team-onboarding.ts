@@ -174,7 +174,7 @@ export async function assertTeamOnboardingOpen(user: LivelyUser, d: Pick<TeamOnb
   if (user.appId || user.appServer) throw new HttpError(403, `앱의 자격으로는 ${what} 수 없습니다 — 관리자가 합니다`, { body: { code: "app_principal" } });
   if (user.toolCeiling != null) throw new HttpError(403, `에이전트의 작업에서는 ${what} 수 없습니다 — 관리자가 합니다`, { body: { code: "agent_job" } });
   //  표시를 먼저 본다 — 표시가 없는 워크스페이스에서는 누가 부르든 «여기에는 없는 기능» 이다.
-  if (!(await d.flagOn())) throw new HttpError(403, "이 워크스페이스는 팀 랜딩 온보딩 대상이 아닙니다 — 이 기능은 lvly.io/team 으로 가입해 만든 워크스페이스에서만 됩니다", { body: { code: "team_onboarding_off" } });
+  if (!(await d.flagOn())) throw new HttpError(403, "이 워크스페이스는 팀 랜딩 온보딩 대상이 아닙니다 — 이 기능은 lvly.io/team 으로 가입해 만든 워크스페이스에서만 됩니다(그런 워크스페이스인데 이 답이 오면 계정 서버에 잠깐 묻지 못한 것입니다 — 10초 뒤 다시 부르세요)", { body: { code: "team_onboarding_off" } });
   if (!isAdmin(user)) throw new HttpError(403, `이 워크스페이스의 관리자만 ${what} 수 있습니다`, { body: { code: "not_admin" } });
   const state = await d.readState();
   if (state.done_at) {

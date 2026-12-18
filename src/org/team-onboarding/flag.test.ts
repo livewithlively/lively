@@ -7,7 +7,8 @@
 //   F1 계정 서버가 team_onboarding:true 로 답할 때만 켜짐 — 글자 "true" · 1 · 칸 없음 · null · 배열은 꺼짐
 //   F2 셀프호스트(계정 서버로 갈 재료 없음) → 꺼짐 · 묻지 않는다 · 재료를 읽다 던져도 꺼짐
 //   F3 환경에 박힌 계정 서버 주소가 없거나 허브 주소와 다르면 → 꺼짐 · **그 주소에 묻지 않는다**(관리자가 허브 주소를 자기 서버로 바꿔 켜지 못한다)
-//   F4 계정 서버에 못 물음(오류 · 404) → 꺼짐 · 기억하지 않는다(다음에 다시 묻는다)
+//   F4 계정 서버에 못 물음(오류) → 꺼짐 · 몇 초만 기억한다(그동안 다시 두드리지 않는다 · 정확히 지나면 다시 묻는다) · 옛 계정 서버(404)는 보통의 거짓처럼
+//   F9 같은 워크스페이스의 물음이 겹치면 한 번만 묻는다 · 다른 워크스페이스의 물음과는 섞이지 않는다 · 물음의 상한이 플랜 문과 같다(세션 시작이 오래 기다리지 않는다)
 //   F5 답을 워크스페이스마다 따로 기억한다 — 켜진 워크스페이스의 답이 다른 워크스페이스에 새지 않는다
 //   F6 기억 시간의 경계 — 참은 길게 · 거짓은 짧게 · 정확히 끝나는 때부터 다시 묻는다
 //   F7 박힌 주소 읽기 — 출처만 · 주소 꼴이 아니면 null
@@ -17,8 +18,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   createTeamOnboardingFlag, pinnedCpOrigin, teamOnboardingOf, teamOnboardingOn, setTeamOnboardingFlagForTest,
-  TEAM_ONBOARDING_ON_TTL_MS, TEAM_ONBOARDING_OFF_TTL_MS, TEAM_ONBOARDING_PATH, TEAM_ONBOARDING_FIELD,
+  TEAM_ONBOARDING_ON_TTL_MS, TEAM_ONBOARDING_OFF_TTL_MS, TEAM_ONBOARDING_FAIL_TTL_MS, TEAM_ONBOARDING_TIMEOUT_MS, TEAM_ONBOARDING_PATH, TEAM_ONBOARDING_FIELD,
 } from "./flag.js";
+import { PLAN_TIMEOUT_MS } from "../../capabilities/delivery/plan-gate.js";
 
 const CP = "https://cp.example.invalid";
 function harness(o: { slug?: string; base?: string; pinned?: string | null; answer?: unknown } = {}) {
@@ -73,14 +75,44 @@ test("F3 박힌 계정 서버 주소와 허브 주소가 다르면 꺼짐 — �
   }
 });
 
-test("F4 못 물으면 꺼짐 — 기억하지 않는다", async () => {
+test("F4 못 물으면 꺼짐 — 몇 초만 기억하고 다시 묻는다", async () => {
   const h = harness({ answer: new Error("ECONNREFUSED") });
   assert.equal(await h.f.on(), false);
   h.setAnswer({ team_onboarding: true });
-  assert.equal(await h.f.on(), true, "F4 못 물은 것은 기억하지 않는다 — 바로 다시 묻는다");
+  assert.equal(await h.f.on(), false, "F4 못 물은 직후 — 다시 두드리지 않는다");
+  assert.equal(h.asked.length, 1, "★ F4 계정 서버가 죽었는데 부를 때마다 두드린다(세션 시작마다 기다린다)");
+  h.tick(TEAM_ONBOARDING_FAIL_TTL_MS - 1);
+  assert.equal(await h.f.on(), false); assert.equal(h.asked.length, 1);
+  h.tick(1);
+  assert.equal(await h.f.on(), true, "★ F4 정확히 그 몇 초가 지났는데 다시 묻지 않는다(대상 워크스페이스가 닫힌 채 남는다)");
   assert.equal(h.asked.length, 2);
+  assert.ok(TEAM_ONBOARDING_FAIL_TTL_MS < TEAM_ONBOARDING_OFF_TTL_MS, "F4 못 물은 것은 거짓보다 짧게 기억한다");
   const old = harness({ answer: Object.assign(new Error("404"), { status: 404 }) });
   assert.equal(await old.f.on(), false, "F4 이 창구를 모르는 옛 계정 서버");
+  old.setAnswer({ team_onboarding: true }); old.tick(TEAM_ONBOARDING_FAIL_TTL_MS);
+  assert.equal(await old.f.on(), false, "F4 옛 계정 서버의 답은 보통의 거짓처럼 기억한다"); assert.equal(old.asked.length, 1);
+});
+
+test("F9 겹친 물음은 한 번만 — 물음의 상한은 플랜 문과 같다", async () => {
+  let asks = 0; let release: (v: unknown) => void = () => {};
+  let slug = "acme";
+  const f = createTeamOnboardingFlag({
+    target: async () => ({ base: CP, secret: "s", slug }), pinned: () => CP, now: () => 0,
+    ask: () => { asks++; return new Promise((r) => { release = r; }); },
+  });
+  const a = f.on(), b = f.on(), c = f.on();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(asks, 1, "★ F9 같은 워크스페이스의 물음 셋이 계정 서버를 세 번 불렀다");
+  release({ team_onboarding: true });
+  assert.deepEqual(await Promise.all([a, b, c]), [true, true, true], "F9 한 답을 나눠 쓴다");
+  //  다른 워크스페이스의 물음은 따로 간다 — 앞 워크스페이스의 답을 받지 않는다.
+  slug = "other";
+  const o = f.on();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(asks, 2, "F9 다른 워크스페이스는 따로 묻는다");
+  release({});
+  assert.equal(await o, false, "★ F9 다른 워크스페이스가 앞 워크스페이스의 답을 받았다");
+  assert.ok(TEAM_ONBOARDING_TIMEOUT_MS <= PLAN_TIMEOUT_MS, "★ F9 물음의 상한이 플랜 문보다 길다(세션 시작이 더 오래 기다린다)");
 });
 
 test("F5 워크스페이스마다 따로 기억한다", async () => {
