@@ -428,7 +428,8 @@ async function PAGE_MAIN() {
     welcome: vis(".cnh-welcome") ? { t: q(".cnh-w-t").textContent, checks: qa(".cnh-ck").map((c) => c.dataset.state || ""), btn: q(".cnh-w-btn").textContent, kind: q(".cnh-w-btn").dataset.kind, primary: q(".cnh-w-btn").classList.contains("btn-primary") } : null,
     aiNeed: vis(".cnh-chip-need"), panels: qa(".cnh-panel").filter(vis).map((p) => p.dataset.sec),
     gals: qa(".cnh-gal").filter(vis).map((g) => [g.dataset.sec, g.querySelector("h2").textContent]),
-    data: vis(".cnh-data") ? q(".cnh-data .cnh-grp").textContent : null,
+    //  (#6539) 코드 저장소 · 데이터베이스는 묶음이 따로다 — 보이는 묶음의 이름표를 차례대로.
+    data: qa(".cnh-data").filter(vis).map((d) => d.querySelector(".cnh-grp").textContent),
     chips: qa(".cnh-fchip").filter(vis).map((c) => c.dataset.f),
     tiles: Object.fromEntries(qa(".cnh-tile").map((t) => [t.dataset.key, t.dataset.state + ":" + t.querySelector(".cnh-tile-s").textContent])),
     cols: (() => { const g = q('.cnh-gal[data-sec="apps"] .cnh-tiles'); return g ? getComputedStyle(g).gridTemplateColumns.trim().split(/\s+/).length : 0; })(),
@@ -1503,8 +1504,9 @@ async function PAGE_MAIN() {
   const face = (k) => { const n = tile(k); return n ? { state: n.dataset.state, role: n.getAttribute("role"), cbx: !!n.querySelector(".cnh-cbx") } : null; };
   await step("b1", async () => {
     const D = mkDrive(); await mount("normal", { drive: D, admin: true });
-    const a = { mysql: face("db:mysql"), postgres: face("db:postgres") };
-    await press(tile("db:mysql")); await press(tile("app:slack"));
+    //  (#6539) 회사 서버의 postgres 는 «다른 데이터베이스» 줄(연결됨), Neon 은 연결 전.
+    const a = { neon: face("db:neon"), other: face("db:other") };
+    await press(tile("db:neon")); await press(tile("app:slack"));
     const sel = snap().sel;
     await press(q(".cnh-sel-go"), 120);
     const m = modal(); if (m) await press(m.go, 300);
@@ -1512,12 +1514,12 @@ async function PAGE_MAIN() {
   });
   await step("b2", async () => {
     await mount("normal", { admin: true });
-    await press(tile("db:mysql")); opened.length = 0;
+    await press(tile("db:neon")); opened.length = 0;
     await press(q(".cnh-sel-go"), 200);
     return { opened: opened.slice() };
   });
   await step("b3", async () => {
-    const D = mkDrive(); await mount("normal", { drive: D, admin: true, take: ["db-mysql", "_db"] });
+    const D = mkDrive(); await mount("normal", { drive: D, admin: true, take: ["db-neon", "_db"] });
     await sleep(300);
     return { start: D.start.map((x) => x.text), modal: !!modal() };
   });
@@ -1734,6 +1736,21 @@ async function PAGE_MAIN() {
         claudeHead: Array.from(document.querySelectorAll(".cn-more-h")).map((h) => h.textContent) };
       await press(btnOf(part(), "ChatGPT 로 연결"), 400);
       const r = { seen, start: D.start.map((x) => x.text), drawer: vis(".cnh-page"), sheet: vis(".cnh-sheet"), hash: location.hash, steps: qa(".cnh-step").length };
+      srv = base(); return r;
+    });
+    await step("g1row", async () => {
+      //  (#6539) 구글은 세 줄이고 상세는 하나다 — 구글 캘린더 줄(모으지 않아 «연결됨»)을 눌러 연 상세에서 [ChatGPT 로 연결] 을 눌러도 지메일로 잇는다.
+      const D = mkDrive();
+      withGoogle({ app: "google", label: "구글", app_ready: true, recommended: 0, blocked_before: [],
+        routes: [{ kind: "app", state: "collecting" }, { kind: "ai", state: "connected", ai_app: "gmail" }, GPT("connect")] });
+      srv.codex = true;
+      await mount("normal", { drive: D, userId: "u-g1row" });
+      const cal = { state: tile("app:google-calendar")?.dataset.state ?? null };
+      await press(tile("app:google-calendar"), 300);
+      const hash = location.hash;
+      await openMore();
+      await press(btnOf(part(), "ChatGPT 로 연결"), 400);
+      const r = { cal, hash, start: D.start.map((x) => x.text) };
       srv = base(); return r;
     });
     await step("g6", async () => {
@@ -3401,7 +3418,7 @@ const got = (k) => { const v = R[k]; assert.ok(v, `${k} — 그 장면까지 못
 const HOW = " 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
 const APPROVE_CLAUDE = "라이블리 liv-connect 스킬로 Claude 자료 정리 승인을 해 줘." + HOW;
 const APPROVE_CODEX = "라이블리 liv-connect 스킬로 ChatGPT 자료 정리 승인을 해 줘." + HOW;
-const GOOGLE_CLAUDE = "라이블리 liv-connect-claude 스킬로 구글을 Claude 로 연결해 줘." + HOW;
+const GOOGLE_CLAUDE = "라이블리 liv-connect-claude 스킬로 지메일을 Claude 로 연결해 줘." + HOW;   // (#6539) 구글의 Claude 길은 지메일이다
 const NOTION_VIA = "라이블리 liv-connect 스킬로 노션을 ChatGPT 로 연결해 줘." + HOW;
 const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, NOTION = "라이블리 liv-connect 스킬로 노션 연결해 줘." + HOW;
 //  (#6494) S33~S33c 의 기대값 — 페이지 안 장면(PAGE_MAIN)과 같은 값을 여기서 따로 셈한다(장면이 돌려준 값을 그대로 믿지 않는다).
@@ -3411,8 +3428,8 @@ const SLACK_LOGIN = "https://slack.com/signin?redir=" + encodeURIComponent("/oau
 t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) · 띠 없음 · 겹화살괄호 · 옛 이름 없음", () => {
   const { s, text } = got("p1");
   assert.deepEqual({ title: s.title, adv: s.adv, welcome: s.welcome, panels: s.panels }, { title: "가져오기", adv: "#/context", welcome: null, panels: ["ai", "files"] });
-  //  #6065 시안 — 코드 · 데이터베이스는 따로 묶음이 아니라 같은 칸 안 작은 이름표 하나 아래에 선다
-  assert.deepEqual([s.gals.map((g) => g.join(":")), s.data, s.chips], [["apps:쓰던 앱"], "코드 저장소", ["all", "work", "code"]]);
+  //  #6065 시안 — 코드 저장소는 같은 칸 안 작은 이름표 아래에 선다 · (#6539) 관리자가 아니면 데이터베이스 묶음은 없다
+  assert.deepEqual([s.gals.map((g) => g.join(":")), s.data, s.chips], [["apps:쓰던 앱"], ["코드 저장소"], ["all", "work", "code"]]);
   assert.equal(s.cols, 4);
   assert.ok(!/[«»]/.test(text) && !/외부 앱 연결/.test(text), text.slice(0, 300));
   assert.equal(s.listShown, true);
@@ -3429,7 +3446,8 @@ t("P3 ★ AI 0 — [나중에 할게요](주 아님) · AI 칸 먼저 · 팀이 
   assert.equal(s.aiNeed, false); // Device management replaces the old first badge.
 });
 t("P4 ★ 평소 주소 · 처음 설정이 남은 사람 — 같은 띠가 선다", () => assert.deepEqual(got("p4").welcome, got("p2").welcome));
-t("P5 관리자 — 데이터베이스 칸도 같은 페이지에(이름표 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], ["코드 · 데이터베이스", ["all", "work", "code", "db"]]));
+//  (#6539 · 원준 2026-12-17) 코드 저장소와 데이터베이스는 묶음을 나눈다 — 끝의 «다른 …» 줄이 그 묶음의 나머지를 받는다. 범위(관리자만)는 이름표에서 한 번.
+t("P5 ★ 관리자 — 코드 저장소 · 데이터베이스가 따로 묶음(이름표 둘 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], [["코드 저장소", "데이터베이스 · 관리자만"], ["all", "work", "code", "db"]]));
 t("연결된 깃허브의 타일을 누르면 수집 설정이 열리고 도우미가 시작하지 않는다", () => {
   const r = got("github-collection-settings");
   assert.deepEqual(r.fromTile, { title: "GitHub", scopeOpen: true, optionCount: 2, focused: true, sheet: false, hasSwitch: false, starts: 0, browsers: 0 });
@@ -3951,22 +3969,24 @@ t("O6 ★ 정해 둔 폴더가 있어도 추가 안내로 파일을 잠그지 �
   const r = got("o6");
   assert.deepEqual([r.on, r.coach, r.next, r.filesInert], [false, null, null, false]);
 });
-const MYSQL = "라이블리 liv-connect-db 스킬로 MySQL 데이터베이스를 연결해 줘." + HOW;
+const NEON = "라이블리 liv-connect-db 스킬로 Neon 데이터베이스를 연결해 줘." + HOW;
 t("B1 ★ 연결 전 데이터베이스 칸에 체크칸 · 앱 칸과 함께 골라 맡긴다", () => {
   const r = got("b1");
-  assert.deepEqual(r.a, { mysql: { state: "pick", role: "checkbox", cbx: true }, postgres: { state: "ok", role: null, cbx: false } });
-  assert.equal(r.sel.n, "MySQL · 슬랙");
-  assert.deepEqual(r.start, [MYSQL]);
+  assert.deepEqual(r.a, { neon: { state: "pick", role: "checkbox", cbx: true }, other: { state: "ok", role: null, cbx: false } });
+  assert.equal(r.sel.n, "Neon · 슬랙");
+  assert.deepEqual(r.start, [NEON]);
 });
 t("B2 ★ 웹 — 데이터베이스 칸은 db-<종류> 열쇠로 앱에 넘긴다", () => {
-  assert.deepEqual(got("b2").opened, ["lively://open?ws=11111111-2222-3333-4444-555555555555&take=db-mysql"]);
+  assert.deepEqual(got("b2").opened, ["lively://open?ws=11111111-2222-3333-4444-555555555555&take=db-neon"]);
 });
 t("B3 ★ 앱 — 넘어온 db-<종류> 로 그 칸을 골라 곧바로 시작 · _db 는 버린다", () => {
-  assert.deepEqual(got("b3"), { start: [MYSQL], modal: false });
+  assert.deepEqual(got("b3"), { start: [NEON], modal: false });
 });
 t("D1 ★ 상세는 한 페이지 — 목록 자리를 쓰고 [← 가져오기] 로 돌아온다 · 연결된 AI 를 누르면 AI 계정 페이지", () => {
   const r = got("d1");
-  assert.deepEqual({ drawer: r.a.drawer, list: r.a.listShown, hash: r.a.hash }, { drawer: true, list: false, hash: "#/connect/" + r.okKey.split(":")[1] });
+  //  (#6539) 구글 세 줄은 상세 하나(google)를 함께 쓴다 — 고정값에서 «연결됨» 인 첫 줄이 구글 캘린더일 수 있다.
+  const detailOf = (k) => { const a = k.split(":")[1]; return a === "google-drive" || a === "google-calendar" ? "google" : a; };
+  assert.deepEqual({ drawer: r.a.drawer, list: r.a.listShown, hash: r.a.hash }, { drawer: true, list: false, hash: "#/connect/" + detailOf(r.okKey) });
   assert.equal(r.b.listShown, true, "돌아왔는데 목록이 안 보인다");
   assert.equal(r.hadAi, true, "연결된 AI 줄이 없다(시험 전제)");
   assert.deepEqual({ page: r.ai.drawer, list: r.ai.listShown, title: r.ai.pageT }, { page: true, list: false, title: "AI 계정" }, "★ 연결된 AI 칸을 눌러도 반응이 없다");
@@ -4086,7 +4106,13 @@ t("MS6531e 다시 로그인이 필요한 아웃룩(Claude 길) — 손볼 칸을
   assert.deepEqual(r.start, [MS_VIA("아웃룩", "Claude")]);
   assert.equal(r.page, false); assert.equal(r.asked, false);
 });
-const GOOGLE_VIA = "라이블리 liv-connect 스킬로 구글을 ChatGPT 로 연결해 줘." + HOW;
+//  (#6539) 구글은 지메일 · 구글 드라이브 · 구글 캘린더 세 줄이다. Claude · ChatGPT 길은 지메일만 잇는다(ai_app gmail) — 도우미에게도 «지메일» 로 말한다.
+const GOOGLE_VIA = "라이블리 liv-connect 스킬로 지메일을 ChatGPT 로 연결해 줘." + HOW;
+t("G1R ★ 구글 캘린더 줄로 연 구글 상세의 [ChatGPT 로 연결] 도 지메일로 잇는다(캘린더엔 AI 계정 길이 없다)", () => {
+  const r = got("g1row");
+  assert.deepEqual([r.cal.state, r.hash], ["ok", "#/connect/google"], "시험 전제 — 캘린더 줄이 «연결됨» 이고 누르면 구글 상세가 열린다");
+  assert.deepEqual(r.start, [GOOGLE_VIA], "★ 누른 줄(구글 캘린더)로 ChatGPT 연결을 맡겼다");
+});
 t("G1 ★ 구글 상세의 [ChatGPT 로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» · 상세가 닫히고 창이 선다 · 차례 칸은 없다", () => {
   const r = got("g1");
   assert.equal(r.seen.head, "내 ChatGPT 계정에 연결하기", "상세의 «더 보기» 에 ChatGPT 칸이 없다");
@@ -4484,7 +4510,7 @@ t("A2 웹 — 폴더째 올리기와 앱에서 폴더 정하기 줄이 보인다
 //  ── (#6237) 상민 2026-12-14 «AI 로그인은 PC 에 한 번 · 이미 로그인된 노드면 로그인 과정 없이 · 중앙을 고르면 안내 후 가져오기의 서버 로그인으로» ──
 t("accountPanel shows collection and distillation status and restarts central login without logout", () => {
   const result = got("accountPanel");
-  assert.match(result.usage, /구글/);
+  assert.match(result.usage, /지메일/);   // (#6539) 이 계정으로 모으는 구글 자료는 지메일이다(구글 줄이 세 줄로 나뉨)
   assert.match(result.usage, /별도 승인 완료/);
   assert.deepEqual(result.restarts, [true]);
   assert.equal(result.logouts, 0);
@@ -4580,7 +4606,8 @@ t("PC5L 노드 PC 직접 로그인은 작은 칸 · 명시적으로 중앙 흐�
 });
 
 //  ── (#5999 · 2026-12-15) AI 로그인 차례 ──
-const GOOGLE = "라이블리 liv-connect 스킬로 구글 연결해 줘." + HOW, CLICKUP = "라이블리 liv-connect 스킬로 클릭업 연결해 줘." + HOW;
+//  (#6539) 구글 줄은 지메일 · 구글 드라이브 · 구글 캘린더로 나뉘었고, 시험의 Claude 길 줄(ai_app gmail)은 지메일 줄이다.
+const GOOGLE = "라이블리 liv-connect 스킬로 지메일 연결해 줘." + HOW, CLICKUP = "라이블리 liv-connect 스킬로 클릭업 연결해 줘." + HOW;
 const LOGIN_PANE = { sheet: true, box: true, panels: ["ai:claude"], cards: 0, web: false, home: false, who: "me" };
 const lpick = (x) => ({ sheet: x.sheet, box: x.box, panels: x.panels, cards: x.cards, web: x.web, home: x.home, who: x.who });
 t("LG1 ★ 내 컴퓨터에만 로그인한 사람이 구글(Claude 길)을 고르면 — 로그인 차례가 먼저(까닭 · 그 AI 의 로그인 칸만) → 로그인되면 누르지 않아도 구글로", () => {

@@ -29,7 +29,7 @@ import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js
 import {
   appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, slackLoginSwap, SLACK_LOGIN_SWAPS, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, connectionOnlyApp, hubAppIn, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay, planStepInfo, planStepName, stepEndMove,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, askViaButton, askViaWords, connectorItem, connectorPick, connectorProviders, planWantsSeat, PROVIDER_AI, loginItem, loginNeed, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
-  connectSaySkipped, skippedDone,
+  connectSaySkipped, skippedDone, splitAppRows, detailTile, codePaneHost,
   PANE_AI, PANE_DB, PANE_GIT, type AppAiProvider, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
 import { loadConnectStatus } from './connect-routes.js';
@@ -364,7 +364,9 @@ export const HUB_COPY = {
   autoWebHint: '폴더 동기화는 Lively 앱에서 설정할 수 있어요.',
   cancel: '취소',
   //  쓰던 앱
-  sApps: '쓰던 앱', appsHint: '여러 개 골라 한 번에', sCode: '코드 저장소', sDb: '데이터베이스', sCodeDb: '코드 · 데이터베이스',
+  //  (#6539 · 원준 2026-12-17) 코드 저장소와 데이터베이스는 묶음을 나눈다 — 묶음마다 끝의 «다른 …» 줄이 그 묶음의 나머지를 받는다.
+  //   데이터베이스 묶음은 관리자에게만 보이므로 이름표에서 그 범위를 한 번 말한다.
+  sApps: '쓰던 앱', appsHint: '여러 개 골라 한 번에', sCode: '코드 저장소', sDb: '데이터베이스 · 관리자만',
   fAll: '전체', fWork: '협업 · 문서', fCode: '코드', fDb: '데이터베이스',
   find: '앱 찾기 — 없으면 AI에게', findNone: '목록에 없어요. AI에게 이름을 말하면 찾아서 가져와요.',
   teamTag: '팀',
@@ -574,7 +576,8 @@ async function loadAll(browser = false): Promise<Loaded> {
       ai: ai ? ai.map((a) => ({ key: a.key, label: AI_BRAND[a.key] || a.label, loggedIn: aiRowOn(a) ? true : a.loggedIn,
         //  (#5999) 중앙(라이블리)의 로그인은 따로 든다 — AI 계정 길의 앱은 그 로그인으로만 읽는다(loginNeed).
         central: a.loggedIn, pc: a.pc?.loggedIn === true })) : null,
-      apps: hubApps(status ? status.apps.map((a) => hubAppIn(a, browser)) : null, mine),
+      //  (#6539) 구글 한 줄은 지메일 · 구글 드라이브 · 구글 캘린더 세 줄로 나눠 선다(splitAppRows).
+      apps: hubApps(status ? status.apps.flatMap((a) => splitAppRows(a)).map((a) => hubAppIn(a, browser)) : null, mine),
       repos, dbs, canDb: hasScope('admin'),
     }),
   };
@@ -821,18 +824,20 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   findIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && query && !matchAny()) { e.preventDefault(); askFind(); } });
   const find = el('label', { class: 'cnh-find' }, svgNode('cnh-find-ic', M_ICON.search), findIn) as HTMLElement;
   const appGrid = el('div', { class: 'cnh-tiles' }) as HTMLElement;
-  const dataGrid = el('div', { class: 'cnh-tiles' }) as HTMLElement;
+  const codeGrid = el('div', { class: 'cnh-tiles' }) as HTMLElement;
+  const dbGrid = el('div', { class: 'cnh-tiles' }) as HTMLElement;
   const helpBtn = el('button', { class: 'btn btn-ghost btn-sm cnh-help', type: 'button', text: HUB_COPY.askAi }) as HTMLButtonElement;
   const findNone = el('p', { class: 'cnh-find-none' }, el('span', { class: 'cnh-find-q' }), el('span', { text: ' ' + HUB_COPY.findNone + ' ' }), helpBtn) as HTMLElement;
   findNone.hidden = true;
   const ownAi = el('div', { class: 'cnh-ownai' }) as HTMLElement;
   ownAi.hidden = true;
-  const dataLabel = el('div', { class: 'cnh-grp', text: HUB_COPY.sCodeDb }) as HTMLElement;
-  const secData = el('div', { class: 'cnh-data', 'data-sec': 'data' }, dataLabel, dataGrid) as HTMLElement;
+  //  (#6539) 코드 저장소 · 데이터베이스는 묶음이 따로다 — 이름표 하나에 두 묶음을 섞지 않는다.
+  const secCode = el('div', { class: 'cnh-data', 'data-sec': 'code' }, el('div', { class: 'cnh-grp', text: HUB_COPY.sCode }), codeGrid) as HTMLElement;
+  const secDb = el('div', { class: 'cnh-data', 'data-sec': 'db' }, el('div', { class: 'cnh-grp', text: HUB_COPY.sDb }), dbGrid) as HTMLElement;
   const secApps = el('section', { class: 'cnh-gal', 'data-sec': 'apps' },
     el('div', { class: 'cnh-gh' }, el('h2', { text: HUB_COPY.sApps }), el('span', { class: 'cnh-gh-s', text: HUB_COPY.appsHint }),
       el('div', { class: 'cnh-fchips', role: 'group', 'aria-label': '거르기' }, chips.all, chips.work, chips.code, chips.db), find),
-    appGrid, findNone, ownAi, secData) as HTMLElement;
+    appGrid, findNone, ownAi, secCode, secDb) as HTMLElement;
 
   //  처음 설정 — AI 칸만 밝히고 나머지는 흐린다(AI 가 없는 동안). 안내는 AI 칸 바로 위 말풍선 하나 · [나중에] 는 밝힘만 걷는다(이 화면에 남는다).
   const spotLater = el('button', { class: 'cnh-coach-later', type: 'button', text: HUB_COPY.spotLater }) as HTMLButtonElement;
@@ -1690,10 +1695,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     appGrid.replaceChildren(...(apps.length ? apps.map((t) => tileNode(t, faces[t.key], t.key === curKey))
       : showApps && !query && !groups.apps.length ? [el('p', { class: 'cnh-empty', text: HUB_COPY.noApps })] : []));
     appGrid.hidden = !appGrid.childElementCount;
-    dataGrid.replaceChildren(...code.map((t) => tileNode(t, faces[t.key], t.key === curKey)), ...db.map((t) => tileNode(t, faces[t.key], t.key === curKey)));   // 데이터베이스도 체크칸(2026-12-11)
-    secData.hidden = !code.length && !db.length;
-    dataLabel.textContent = groups.db.length ? HUB_COPY.sCodeDb : HUB_COPY.sCode;
-    secData.classList.toggle('cnh-data-top', appGrid.hidden);
+    codeGrid.replaceChildren(...code.map((t) => tileNode(t, faces[t.key], t.key === curKey)));
+    dbGrid.replaceChildren(...db.map((t) => tileNode(t, faces[t.key], t.key === curKey)));   // 데이터베이스도 체크칸(2026-12-11)
+    secCode.hidden = !code.length;
+    secDb.hidden = !db.length;
+    //  앱 칸이 비면 처음 보이는 묶음의 이름표를 위로 붙인다.
+    secCode.classList.toggle('cnh-data-top', appGrid.hidden && !secCode.hidden);
+    secDb.classList.toggle('cnh-data-top', appGrid.hidden && secCode.hidden && !secDb.hidden);
     const none = !!query && !apps.length && !code.length && !db.length;
     findNone.hidden = !none;
     if (none) findNone.querySelector<HTMLElement>('.cnh-find-q')!.textContent = query;
@@ -1782,8 +1790,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           onFlow: ({ ai, why }) => { void openFlow({ ai, back: null, ...(why ? { why } : {}) }); } }));
       return;
     }
-    const named = allTiles().find((t) => t.pane === want && t.key === detailRow) || null;
-    const first = named || allTiles().find((t) => t.pane === want) || null;
+    //  (#6539) 앱 상세는 주인 줄(app:<상세>)을 말한다 — 구글 드라이브 · 캘린더 줄로 열어도 AI 계정 길은 지메일 줄로 잇는다(detailTile).
+    const first = detailTile(allTiles(), want, detailRow);
+    const named = allTiles().some((t) => t.pane === want && t.key === detailRow);   // 줄을 눌러 열었나(주소로 열었으면 아니다)
     const collectionOff = first?.collectionOff === true;
     const linked = !!first && !collectionOff && !connectionOnlyApp(first) && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
     //  연결 전용 앱은 선택한 제공자의 연결만 확인한다. 그 외 앱의 [ChatGPT 로 연결] — 앱을 정하지 않은 일감처럼 도우미에게 말로 맡긴다(차례 칸으로 올리지 않는다). 차례 칸은 «그 앱이 연결됐나»
@@ -1839,7 +1848,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         void begin(!named && dk ? { ...now, label: DATA_GROUP_LABEL[dk] } : now);
       } } : null;
     box.dataset.way = ai ? 'ai' : 'manual';   // 어느 길로 연 상세인가 — AI 에게 맡김 · 사람이 직접(시험 · 진단이 읽는다)
-    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, {
+    //  (#6539) 코드 저장소 상세는 누른 줄의 곳만 보인다 — 깃허브 · 깃랩 줄이 앱 상태를 못 읽어 이 상세를 열면 그 곳의 저장소다.
+    //   주소(#/connect/_git)로 열었으면 «다른 Git 저장소» 다(그 주소의 이름이 그 줄이다).
+    const codeHost = codePaneHost(named ? detailRow : null);
+    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai, codeHost }) : renderConnectApp(box, want, {
       ai, aiVia, loginFirst, focusCollection: collectionOff, onChange,
     }));
   }
