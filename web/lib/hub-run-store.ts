@@ -101,7 +101,7 @@ export function packHubRun(r: HubRunLive, o: { who: string; view: HubRunView; no
 }
 
 /* ── 되살릴 때의 검사 — 이 기기의 저장소라도 옛 판 · 다른 판의 화면 · 손댄 값일 수 있다. 꼴이 하나라도 틀리면 통째로 버린다(반쪽 차례를 세우지 않는다). ── */
-const STEP_KINDS: ReadonlySet<string> = new Set(['login', 'seat', 'app', 'db', 'git']);
+const STEP_KINDS: ReadonlySet<string> = new Set(['login', 'seat', 'app', 'db', 'git', 'agent']);   // agent — (#6584) 팀 랜딩 온보딩의 «슬랙 AI 팀원» 칸
 const PROVIDERS: ReadonlySet<string> = new Set<AppAiProvider>(['claude', 'chatgpt']);
 const PLAN_MAX = 64;
 const KEY_MAX = 200;
