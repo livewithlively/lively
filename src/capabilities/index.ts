@@ -104,6 +104,7 @@ import { headlessLoginCapabilities } from "./headless-login.js";     // #5965 �
 import { transferCapabilities } from "./transfer.js";
 import { recordCapabilities } from "./record.js";   // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토
 import { recordSwitchCapabilities } from "./record-switch.js";   // #5827 에이전트 기록의 워크스페이스 스위치(관리자 · REST 만)
+import { teamOnboardingCapabilities } from "./team-onboarding.js";   // #6584 팀 랜딩 온보딩 도구(계정 서버의 표시가 켜진 워크스페이스의 관리자 · 한 번)
 import { agileSlackCapabilities } from "./agile-slack.js";   // #5918 「애자일」 스크럼 — 슬랙에서 가져오기(읽기만 · REST)
 import { recordRunCapabilities } from "./record-run.js";
 import { sessionAgentCapabilities } from "./session-agent.js";   // #5827 4단계 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기)   // #5827 에이전트 지금 깨우기(사람의 화면 · 책임자 · 관리자)
@@ -218,6 +219,7 @@ const all: Capability[] = [
   ...headlessLoginCapabilities,  // #5965 me_headless_login — 자료 정리 승인(사람 없이 도는 AI 작업의 자격). 화면 REST 와 같은 서비스(terminal/headless-login-service.ts).
   ...vaultCapabilities,   // #5918 암호 관리 — vault_list(이름 · 사이트 · 규칙만) · browser_fill_secret(값은 기기 안에서만 — 데스크톱 앱이 잠긴 값을 열어 친다)
   ...recordSwitchCapabilities, // #5827 에이전트 기록 켜기/끄기 — 워크스페이스 스위치(기본 꺼짐). scope=admin · REST 만(/api/ui/org/agent-record). 꺼진 워크스페이스에서는 아래 기록 능력이 404 다.
+  ...teamOnboardingCapabilities, // #6584 org_team_onboarding_run — 팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만: 에이전트 스위치 · 기본 팀 에이전트 · 슬랙 다리 · 첫 인사를 차례로. scope=admin · 표시가 없으면 거절(도구 목록에도 없다).
   ...sessionAgentCapabilities, // #5827 4단계 — 세션에 에이전트를 붙이면 그 세션의 기록은 그 에이전트로 · 맥락 글을 돌려준다(도구 권한은 사람의 것)
   ...recordRunCapabilities, // #5827 에이전트 지금 깨우기 — 사람이 화면에서(REST 만 · /api/ui/record/agents/:agent/run). 실행은 ai-runs 의 에이전트 갈래.
   ...recordCapabilities, // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 읽고 쓰는 도구(scope=memory). 세션용은 MCP+REST(/api/ui/record/*), 사람의 판정 · 확정 · 화면용 읽기는 REST 만. 정의 record-spec.ts · 구현 v6/record · 신원 record-identity.ts.

@@ -43,6 +43,12 @@ export interface RecordCtx {
   /** #5827 4단계 — 사람이 대화(세션)에서 이 에이전트로 일한다(그 사람). 기록은 에이전트의 이름으로 적히지만 결정권의 바로 확정 · 판정은 쓰지 않는다. */
   steered_by?: string | null;
   session_reads?: SessionRead[];
+  /**
+   * #6584 — 팀 랜딩 온보딩 도구(capabilities/team-onboarding)가 낸 호출이다. 그 도구가 만드는 **새 에이전트 하나**(agent_change 의 create)만
+   *  조직 설정 «관리자 세션의 바로 확정» 없이 확정한다. 그 밖의 변경(기존 에이전트 고치기 · 결정권 · 목적 …)에는 아무 뜻이 없다.
+   *  이 칸은 그 도구가 계정 서버의 표시 · 관리자 · 아직 끝나지 않음을 확인한 뒤에만 켠다 — 능력의 입력이나 세션에서는 켤 수 없다(recordCtxOf 는 이 칸을 채우지 않는다).
+   */
+  team_onboarding?: boolean;
   /** 자료 공개범위를 거르지 않는다 — 코어의 판정이 «거를 필요 없음» 일 때(공개범위 축이 꺼졌거나 긴급 열람 중 — v6/source-store resolveSourceViewer). */
   src_all?: boolean;
   now: string;
@@ -305,16 +311,20 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
     //  화면(web)에서 한다. (#6107) 조직 설정 «관리자 세션의 바로 확정» 이 켜진 워크스페이스에서는 관리자의 대화 세션(에이전트로 일하지 않는 세션)도 —
     //   사람이 세션에 시킨 변경을 판정함에서 한 번 더 누르지 않게(상민 2026-12-11 «사람이 일일히 판정이 의무인 건 너무 별로»). 에이전트의 실행은 이 갈래에 오지 않는다(via agent).
     const fromSession = c.surface !== "web";
+    //  (#6584) 팀 랜딩 온보딩 도구가 만드는 기본 팀 에이전트 — 새로 만드는 것 하나만 조직 설정 없이 확정한다(RecordCtx.team_onboarding 머리말).
+    const onboardingCreate = fromSession && c.team_onboarding === true && kind === "agent_change" && !!payload?.create && !target_id;
     if (fromSession) {
       const adminSession = c.surface === "mcp" && !!c.admin && !c.agent && !steered;
       if (!adminSession) fail("human_only", "바로 확정은 화면이나 관리자의 대화 세션에서 된다 — 이 세션은 해당하지 않는다. apply 없이 내면 변경안으로 남는다");
-      if (!(await recordSessionApplyEnabled())) {
+      if (!onboardingCreate && !(await recordSessionApplyEnabled())) {
         fail("human_only", "이 워크스페이스는 조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 바로 확정하지 못한다 — 관리자가 「에이전트 ▸ 판정함」 위에서 켤 수 있다. apply 없이 내면 변경안으로 남는다");
       }
     }
     if (c.admin || c.member === judge) {
-      const r = await review(q, c, cr, { action: "approve", by: String(c.member), note: fromSession ? "관리자가 대화 세션에서 바로 확정(조직 설정 «관리자 세션의 바로 확정»)" : "낸 사람이 바로 확정" });
-      return { change_request_id: cr.id, ...r, status: "applied", ...(fromSession ? { confirmed_via: "session" } : {}) };
+      const r = await review(q, c, cr, { action: "approve", by: String(c.member),
+        note: onboardingCreate ? "팀 랜딩 온보딩 도구가 기본 팀 에이전트를 바로 확정(관리자가 그 도구를 불렀다)"
+          : fromSession ? "관리자가 대화 세션에서 바로 확정(조직 설정 «관리자 세션의 바로 확정»)" : "낸 사람이 바로 확정" });
+      return { change_request_id: cr.id, ...r, status: "applied", ...(fromSession ? { confirmed_via: onboardingCreate ? "team_onboarding" : "session" } : {}) };
     }
     return { change_request_id: cr.id, status: "proposed", judge, note: "이 변경의 판정 주체가 아니어서 바로 확정하지 않고 판정을 기다린다" };
   }
