@@ -220,6 +220,26 @@ export function codeHostOf(url: string | null | undefined): string {
   return 'other';
 }
 /**
+ * (#6539 · 원준 2026-12-17 «우리 저장소도 다른 Git 저장소가 아니라 깃허브 아래로») 등록된 저장소 중 그 줄(host)에 서는 것만 —
+ *  첫 화면의 줄별 숫자(hubTiles)와 상세의 목록이 **같은 잣대(codeHostOf)** 로 나뉜다. 깃허브 주소의 저장소는 깃허브 상세에서,
+ *  깃랩은 깃랩 상세에서 보고, «다른 Git 저장소» 상세에는 그 밖의 서버와 주소가 아직 없는 저장소만 남는다.
+ *  host 가 없으면 나누지 않는다(관리탭의 옛 패널 — 전부). 목록을 못 받았으면(null) 빈 목록이다. 받은 차례는 그대로.
+ */
+export function reposAt<T extends { clone_url?: string | null }>(repos: readonly T[] | null | undefined, host?: string | null): T[] {
+  const all = Array.isArray(repos) ? repos.filter((r): r is T => !!r) : [];
+  return host ? all.filter((r) => codeHostOf(r.clone_url) === host) : all;
+}
+/** 코드 저장소 상세(#/connect/_git)를 연 줄 → 그 상세가 보일 곳. 깃허브 · 깃랩 줄이 앱 상태를 못 읽어 이 상세를 열면 그 곳의 저장소를, 그 밖은 «다른 Git 저장소» 다. */
+export function codePaneHost(row: string | null | undefined): string {
+  const id = typeof row === 'string' && row.startsWith('code:') ? row.slice(5) : '';
+  return CODE_APPS.has(id) ? id : 'other';
+}
+/** 코드 저장소 상세의 제목 — 곳마다(codePaneHost). */
+export function codePaneTitle(host: string): string {
+  const h = CODE_HOSTS.find((x) => x.id === host && x.id !== 'other');
+  return h ? `${h.label} 저장소` : '다른 Git 저장소';
+}
+/**
  * 데이터베이스 줄 — 지금 붙는 곳만 세운다(2026-12-08 원준 «포스트그레랑 MySQL 말고도 좀 더»).
  *  줄 하나는 **데이터베이스가 있는 곳**이다. 앞의 넷은 관리형 서비스이고, 끝의 «다른 데이터베이스» 가 직접 운영하는 서버와 목록에 없는 곳을 받는다.
  *  (#6539 · 원준 2026-12-17 «MySQL · PostgreSQL 은 DB 엔진이라 저기랑 층위가 다르다») 엔진(src/db/sources.ts driver = postgres | mysql)은

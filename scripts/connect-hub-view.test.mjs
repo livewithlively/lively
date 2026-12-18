@@ -162,6 +162,76 @@ t("G3 ★ 경계 — 주소의 호스트로 가른다(경로 · 비슷한 이름
   ];
   for (const [url, host] of want) assert.equal(h(url), host, String(url));
 });
+//  (#6539 · 원준 2026-12-17 «우리 저장소도 다른 Git 저장소가 아니라 깃허브 아래로») 저장소 상세는 저장소가 있는 곳마다 나뉜다.
+//   사양 — 깃허브 상세엔 깃허브 주소의 저장소만, 깃랩 상세엔 깃랩 것만, «다른 Git 저장소» 상세엔 그 밖의 서버와 주소가 아직 없는 저장소만.
+//   첫 화면의 줄별 숫자와 상세의 목록은 같은 잣대다. 곳을 안 주면(관리탭) 전부.
+const RS = [
+  { name: "lively", clone_url: "https://github.com/livewithlively/lively.git" },
+  { name: "infra", clone_url: "git@github.com:livewithlively/lively-infra.git" },
+  { name: "api", clone_url: "git@gitlab.com:acme/api.git" },
+  { name: "ops", clone_url: "https://git.acme.test/ops/infra.git" },
+  { name: "cloud", clone_url: "HTTPS://GITHUB.COM/livewithlively/lvly-cloud" },
+  { name: "self", clone_url: "ssh://git@gitlab.acme.test:2222/a/b.git" },
+  { name: "nogit", clone_url: null },
+  { name: "blank", clone_url: "" },
+  { name: "bare" },
+  { name: "look", clone_url: "https://notgithub.com/a/b" },
+];
+const at = (repos, host) => { const f = need().reposAt; assert.equal(typeof f, "function", "reposAt 가 없다 — 저장소 상세가 곳마다 나뉘지 않는다"); return f(repos, host); };
+const names = (xs) => xs.map((x) => x.name);
+t("RH1 ★ 깃허브 상세 — 깃허브 주소(https · ssh · 대문자)의 저장소만, 받은 차례 그대로", () => {
+  assert.deepEqual(names(at(RS, "github")), ["lively", "infra", "cloud"]);
+});
+t("RH2 깃랩 상세 — gitlab.com 과 직접 운영하는 깃랩 서버의 저장소만", () => {
+  assert.deepEqual(names(at(RS, "gitlab")), ["api", "self"]);
+});
+t("RH3 ★ 다른 Git 저장소 상세 — 그 밖의 서버 · 비슷한 이름의 남의 도메인 · 주소가 없거나 빈 저장소", () => {
+  assert.deepEqual(names(at(RS, "other")), ["ops", "nogit", "blank", "bare", "look"]);
+});
+t("RH4 곳을 안 주면(null · undefined · 빈 글) 나누지 않는다 — 관리탭의 옛 패널", () => {
+  for (const h of [null, undefined, ""]) assert.deepEqual(names(at(RS, h)), names(RS), String(h));
+});
+t("RH5 ★ 경계 — 목록이 비었거나 못 받았으면(null · undefined) 빈 목록, 목록 안의 빈 칸(null)은 건너뛴다", () => {
+  for (const h of ["github", "other", null]) {
+    assert.deepEqual(at([], h), [], String(h));
+    assert.deepEqual(at(null, h), [], String(h));
+    assert.deepEqual(at(undefined, h), [], String(h));
+  }
+  assert.deepEqual(names(at([null, RS[0], undefined, RS[3]], "github")), ["lively"]);
+  assert.deepEqual(names(at([null, RS[0], undefined, RS[3]], null)), ["lively", "ops"]);
+});
+t("RH6 ★ 세 곳으로 나누면 빠지거나 두 번 서는 저장소가 없다", () => {
+  const parts = ["github", "gitlab", "other"].flatMap((h) => names(at(RS, h)));
+  assert.deepEqual([...parts].sort(), names(RS).sort());
+});
+t("RH7 ★ 첫 화면의 줄별 숫자와 그 상세의 목록 수가 같다", () => {
+  const g = need().hubTiles(IN({ repos: RS.map((r) => r.clone_url ?? "") }));
+  for (const id of ["github", "gitlab", "other"]) {
+    const row = g.code.find((x) => x.key === "code:" + id);
+    assert.equal(row.word, `${at(RS, id).length}개 연결됨`, id);
+  }
+});
+t("RH8 ★ 저장소 상세를 연 줄 → 보일 곳. 깃허브 · 깃랩 줄만 그 곳이고 나머지는 다른 Git 저장소", () => {
+  const f = need().codePaneHost; assert.equal(typeof f, "function", "codePaneHost 가 없다");
+  const want = [["code:github", "github"], ["code:gitlab", "gitlab"], ["code:other", "other"], ["code:_", "other"],
+    ["app:github", "other"], ["code:githubx", "other"], ["code:", "other"], ["", "other"], [null, "other"], [undefined, "other"]];
+  for (const [row, host] of want) assert.equal(f(row), host, String(row));
+});
+t("RH9 저장소 상세의 제목 — 곳마다", () => {
+  const f = need().codePaneTitle; assert.equal(typeof f, "function", "codePaneTitle 이 없다");
+  assert.equal(f("github"), "깃허브 저장소"); assert.equal(f("gitlab"), "깃랩 저장소");
+  assert.equal(f("other"), "다른 Git 저장소"); assert.equal(f("bitbucket"), "다른 Git 저장소"); assert.equal(f(""), "다른 Git 저장소");
+});
+t("RH10 ★ 배선 — 저장소 패널이 곳으로 거르고, 깃허브 · 깃랩 상세와 다른 Git 저장소 상세가 곳을 넘기며, 연결 화면이 누른 줄의 곳을 건넨다", () => {
+  const repos = readFileSync(path.join(root, "web/admin-repos.ts"), "utf8");
+  const conn = readFileSync(path.join(root, "web/v2/connect.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(repos, /reposAt\(all, host\)/, "저장소 패널이 곳으로 거르지 않는다");
+  assert.match(conn, /reposPanel\(panel, data, \{ host: codeHost \}\)/, "저장소 상세가 곳을 넘기지 않는다");
+  assert.doesNotMatch(conn, /reposPanel\(panel, data\)/, "곳 없이 전부를 그리는 자리가 남았다");
+  assert.match(conn, /codeApp \? codeRepoSects\(codeApp\)/, "깃허브 · 깃랩 상세에 저장소 칸이 없다");
+  assert.match(hub, /renderConnectData\(box, want, \{ ai, codeHost \}\)/, "연결 화면이 누른 줄의 곳을 건네지 않는다");
+});
 const DB = (driver, host) => ({ driver, host });
 const DB_KEYS = ["db:rds", "db:supabase", "db:neon", "db:gcloud", "db:other"];
 const kind = (driver, host) => { const f = need().dbKindOf; assert.equal(typeof f, "function", "dbKindOf 가 없다 — 등록된 데이터베이스를 줄에 가르는 판정이 없다"); return f(driver, host); };

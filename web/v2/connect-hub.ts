@@ -29,7 +29,7 @@ import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js
 import {
   appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, slackLoginSwap, SLACK_LOGIN_SWAPS, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, connectionOnlyApp, hubAppIn, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay, planStepInfo, planStepName, stepEndMove,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, askViaButton, askViaWords, connectorItem, connectorPick, connectorProviders, planWantsSeat, PROVIDER_AI, loginItem, loginNeed, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
-  connectSaySkipped, skippedDone, splitAppRows, detailTile,
+  connectSaySkipped, skippedDone, splitAppRows, detailTile, codePaneHost,
   PANE_AI, PANE_DB, PANE_GIT, type AppAiProvider, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
 import { loadConnectStatus } from './connect-routes.js';
@@ -1848,7 +1848,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         void begin(!named && dk ? { ...now, label: DATA_GROUP_LABEL[dk] } : now);
       } } : null;
     box.dataset.way = ai ? 'ai' : 'manual';   // 어느 길로 연 상세인가 — AI 에게 맡김 · 사람이 직접(시험 · 진단이 읽는다)
-    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, {
+    //  (#6539) 코드 저장소 상세는 누른 줄의 곳만 보인다 — 깃허브 · 깃랩 줄이 앱 상태를 못 읽어 이 상세를 열면 그 곳의 저장소다.
+    //   주소(#/connect/_git)로 열었으면 «다른 Git 저장소» 다(그 주소의 이름이 그 줄이다).
+    const codeHost = codePaneHost(named ? detailRow : null);
+    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai, codeHost }) : renderConnectApp(box, want, {
       ai, aiVia, loginFirst, focusCollection: collectionOff, onChange,
     }));
   }
