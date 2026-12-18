@@ -104,8 +104,8 @@ const tokenRefSchema = z.union([
 const bridgeSetInput = {
   id: z.string().max(40).describe("다리 id(소문자 · 숫자 · - · 예 policy-ops). 있으면 고친다 — 생략한 칸은 그대로"),
   transport: z.enum(BRIDGE_TRANSPORTS).optional().describe("받는 방식 — slack_socket(슬랙 소켓 모드) · webhook(POST /hooks/bridge/<id>). 새로 만들 때 필수 · 바꾸지 못한다"),
-  app_id: z.string().max(32).optional().describe("받은 이벤트를 넘길 앱(설치된 앱 id). 새로 만들 때 필수"),
-  route: z.string().max(2048).optional().describe("앱 서버 라우트(경로 — 예 /api/events · 'POST /api/events' 도 받는다). 작업은 POST 로 이 라우트를 부른다. 새로 만들 때 필수"),
+  app_id: z.string().max(32).optional().describe("받은 이벤트를 넘길 앱(설치된 앱 id). 새로 만들 때 필수 — 에이전트만 받는 슬랙 다리(agent_only)는 비워도 된다"),
+  route: z.string().max(2048).optional().describe("앱 서버 라우트(경로 — 예 /api/events · 'POST /api/events' 도 받는다). 작업은 POST 로 이 라우트를 부른다. 새로 만들 때 필수 — 에이전트만 받는 슬랙 다리(agent_only)는 비워도 된다"),
   enabled: z.boolean().optional().describe("켜기(기본 true). 끄면 슬랙 연결을 내리고 웹훅은 404"),
   events: z.array(z.string().max(200)).max(BRIDGE_EVENTS_MAX).optional().describe(
     "넘길 종류. 슬랙(기본 message · app_mention · block_actions): \"*\" · event.type(reaction_added …) · payload.type(block_actions · view_submission …) · \"message\"(새 글) · \"message.<subtype>\" · \"message.*\" · \"slash_commands\". " +
@@ -115,7 +115,7 @@ const bridgeSetInput = {
   bot_ids: z.array(z.string().max(200)).max(BRIDGE_BOT_IDS_MAX).optional().describe("넘길 봇 — 슬랙 bot_id(B…) · 웹훅 actor 값. 비우면 bot_events 가 켜졌을 때 모든 봇"),
   run_as: z.string().max(64).nullable().optional().describe("구성원이 아닌 actor(슬랙 워크플로 · 봇, 웹훅의 바깥 사람 · 봇)를 돌릴 구성원 id. 그 작업은 자동화로 표시돼 AI 실행에 개인 구독은 못 쓰고 공용 시트나 워크스페이스 API 키를 쓴다. 기본 권한만 가진 전용 구성원을 쓴다. null 이면 지운다"),
   run_as_human: z.boolean().optional().describe("슬랙만 — run_as 로 도는 워크플로 글을 사람이 낸 질문으로 본다(자동화 표시를 달지 않는다). bot_ids 로 워크플로를 골랐을 때만 켤 수 있다"),
-  agent_only: z.boolean().optional().describe("슬랙만 — 에이전트만 받는다: agent_routes 에 맞지 않는 글은 앱 대상(app_id · route)으로 넘기지 않고 거른다. 앱이 슬랙을 더 받지 않을 때 켠다(#5827)"),
+  agent_only: z.boolean().optional().describe("슬랙만 — 에이전트만 받는다: agent_routes 에 맞지 않는 글은 앱 대상(app_id · route)으로 넘기지 않고 거른다. 앱이 슬랙을 더 받지 않을 때 켠다(#5827). 켠 다리는 app_id · route 없이도 저장된다 — 끄려면 둘을 함께 적는다"),
   note: z.string().max(500).nullable().optional().describe("메모"),
   app_token_ref: tokenRefSchema.optional().describe("슬랙 — 앱 수준 토큰(xapp- · connections:write)이 든 금고 칸 — \"kind:scope_key\" 또는 { kind, scope_key?, owner? }. owner 는 조직 금고(gateway, 기본) 또는 고치는 본인(member:<본인>)만"),
   bot_token_ref: tokenRefSchema.optional().describe("슬랙 — 봇 토큰(xoxb-)이 든 금고 칸. 봇 신원 · 안내 · 받음 표시가 이 토큰으로 나간다. 앱의 답은 이 칸을 묶은 앱 자격으로"),
@@ -172,7 +172,7 @@ async function checkSlackToken(ref: TokenRef, field: string, want: "app" | "bot"
 }
 
 /** 저장 — 공통 · 슬랙 이름 도구가 함께 쓴다. 검사(모양 → 앱 · 구성원 · 금고 칸의 실재) → 저장 → 곧바로 맞춤. warnings 는 저장은 됐지만 그대로면 동작하지 않을 것들. */
-async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promise<{ row: BridgeRow; created: boolean; warnings: string[] }> {
+export async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promise<{ row: BridgeRow; created: boolean; warnings: string[] }> {
   const id = typeof raw.id === "string" ? raw.id.trim().toLowerCase() : "";
   if (!BRIDGE_ID_RE.test(id)) throw new HttpError(400, "id 는 소문자 · 숫자 · - 1~40자입니다(소문자 · 숫자로 시작 — 예 policy-ops)");
   const prev = await store.getBridge(id);
@@ -209,14 +209,17 @@ async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promi
     catch (e) { if (["42P01", "42703"].includes((e as { code?: string })?.code ?? "")) throw new HttpError(503, "에이전트 경로 표가 아직 없습니다(배포 중) — 잠시 뒤 다시 저장해 주세요"); throw e; }
   }
 
-  const app = await getApp(b.app_id);
-  if (!app) throw new HttpError(400, `앱 없음: ${b.app_id} — 설치된 앱 id 를 적으세요(org_apps)`);
-  if (app.status !== "active" || !app.enabled) warnings.push(`앱 '${b.app_id}' 이 꺼져 있어 작업이 시작되지 않습니다`);
-  if (!serverDeclOf(app.manifest)) warnings.push(`앱 '${b.app_id}' 은 서버(web.server)를 선언하지 않았습니다 — 라우트를 받을 앱 서버가 있어야 작업이 돈다`);
-  if (!declares(app.manifest, "app_credential_call")) {
-    warnings.push(declares(app.manifest, "slack_bridge_call") && b.transport === "slack_socket"
-      ? `앱 '${b.app_id}' 은 slack_bridge_call 로 답합니다 — 낡은 이름이라 한 릴리스 뒤 없어집니다. permissions.tools 에 app_credential_call 을 선언하고 봇 토큰 칸으로 앱 자격을 만드세요(setup 6)`
-      : `앱 '${b.app_id}' 이 permissions.tools 에 app_credential_call 을 선언하지 않았습니다 — 그 서비스에 답하려면 선언하고 앱 자격(org_app_credential_set)을 만든다`);
+  //  #6584 — 에이전트만 받는 슬랙 다리는 넘길 앱 없이도 선다(plan.normalizeCommon 이 그 다리만 빈 app_id 를 받는다). 앱이 없으면 앱 검사를 건너뛴다.
+  if (b.app_id) {
+    const app = await getApp(b.app_id);
+    if (!app) throw new HttpError(400, `앱 없음: ${b.app_id} — 설치된 앱 id 를 적으세요(org_apps)`);
+    if (app.status !== "active" || !app.enabled) warnings.push(`앱 '${b.app_id}' 이 꺼져 있어 작업이 시작되지 않습니다`);
+    if (!serverDeclOf(app.manifest)) warnings.push(`앱 '${b.app_id}' 은 서버(web.server)를 선언하지 않았습니다 — 라우트를 받을 앱 서버가 있어야 작업이 돈다`);
+    if (!declares(app.manifest, "app_credential_call")) {
+      warnings.push(declares(app.manifest, "slack_bridge_call") && b.transport === "slack_socket"
+        ? `앱 '${b.app_id}' 은 slack_bridge_call 로 답합니다 — 낡은 이름이라 한 릴리스 뒤 없어집니다. permissions.tools 에 app_credential_call 을 선언하고 봇 토큰 칸으로 앱 자격을 만드세요(setup 6)`
+        : `앱 '${b.app_id}' 이 permissions.tools 에 app_credential_call 을 선언하지 않았습니다 — 그 서비스에 답하려면 선언하고 앱 자격(org_app_credential_set)을 만든다`);
+    }
   }
   if (b.run_as) {
     const m = await getMember(b.run_as);
@@ -224,7 +227,7 @@ async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promi
     //  구성원이 아닌 actor 의 이벤트 하나가 그 사람의 권한(앱 동의 안)으로 돈다 — 높은 권한을 가진 사람이면 알린다(공용 시트의 «기본 권한만 가진 전용 계정» 과 같은 판단).
     const high = (m.scopes ?? []).filter((x) => !["items", "context", "memory"].includes(x));
     if (high.length) warnings.push(`run_as 구성원 '${b.run_as}' 에 높은 권한(${high.join(" · ")})이 있습니다 — 구성원이 아닌 actor 의 이벤트 하나가 그 사람 이름으로 돕니다. 기본 권한(items · context · memory)만 가진 전용 구성원을 쓰세요`);
-    if (!(await getActiveGrant(b.app_id, m.id))) warnings.push(`run_as 구성원 '${b.run_as}' 이 앱 '${b.app_id}' 에 동의하지 않았습니다 — 그 사람이 앱을 한 번 열어 동의해야 run_as 작업이 시작됩니다`);
+    if (b.app_id && !(await getActiveGrant(b.app_id, m.id))) warnings.push(`run_as 구성원 '${b.run_as}' 이 앱 '${b.app_id}' 에 동의하지 않았습니다 — 그 사람이 앱을 한 번 열어 동의해야 run_as 작업이 시작됩니다`);
   }
   if (b.transport === "slack_socket") {
     if (b.run_as) {

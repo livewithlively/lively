@@ -254,11 +254,19 @@ export function normalizeCommon(input: Record<string, unknown>, prev: BridgeRow 
     }
     transport = input.transport;
   }
-  const appId = input.app_id === undefined ? prev?.app_id ?? "" : strOf(input.app_id);
-  if (!appId) throw bad("app_id(이 다리가 넘길 앱)가 필요합니다");
-  if (!APP_ID_RE.test(appId)) throw bad("app_id 형식이 아닙니다(앱 id — 소문자 · 숫자 · -)");
-  const route = input.route === undefined ? (prev?.route ?? "") : normalizeRoute(input.route);
-  if (!route) throw bad("route(받은 이벤트를 넘길 앱 서버 라우트 — 예 /api/slack/event)가 필요합니다");
+  //  #6584 — 에이전트만 받는 슬랙 다리(agent_only)는 넘길 앱이 없다: 에이전트 경로에 맞지 않는 글은 거르므로(core.forwardClaimed) app_id · route 를 쓰는 길에 닿지 않는다.
+  //   그래서 그 다리만 둘을 비워도 받는다(DB 칸에는 빈 글). agent_only 를 끄는 저장은 여기서 다시 둘을 요구한다 — 앱 없이 앱으로 넘기는 다리가 생기지 않게.
+  const agentOnly = transport === "slack_socket" && boolOf(input.agent_only, prev?.agent_only ?? false);
+  const appId = input.app_id === undefined || input.app_id === null ? prev?.app_id ?? "" : strOf(input.app_id);
+  if (!appId && !agentOnly) {
+    throw bad(prev?.agent_only
+      ? "app_id(이 다리가 넘길 앱)가 필요합니다 — 에이전트만 받기(agent_only)를 끄려면 넘길 앱과 route 를 함께 적으세요"
+      : "app_id(이 다리가 넘길 앱)가 필요합니다");
+  }
+  if (appId && !APP_ID_RE.test(appId)) throw bad("app_id 형식이 아닙니다(앱 id — 소문자 · 숫자 · -)");
+  const rawRoute = input.route === undefined || input.route === null ? undefined : strOf(input.route);
+  const route = rawRoute === undefined ? (prev?.route ?? "") : rawRoute === "" && agentOnly ? "" : normalizeRoute(rawRoute);
+  if (!route && !agentOnly) throw bad("route(받은 이벤트를 넘길 앱 서버 라우트 — 예 /api/slack/event)가 필요합니다");
   let runAs: string | null = prev?.run_as ?? null;
   if (input.run_as !== undefined) {
     const r = input.run_as === null ? "" : strOf(input.run_as).toLowerCase();
