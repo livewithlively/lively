@@ -124,6 +124,12 @@ async function run() {
   b = bridge(); b.value = withClaude(base()); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
   await freshModule().maybeOpenSetupFilm(); await finish(b);
   check('first-run account on home goes to import without the new-device mark', location.hash === '#/connect/_ai' && !guideMarked());
+  //  (#6583) 서버가 아직 처음 설정이 남았다고 해도 이 기기에서 끝냈으면(lively_ob_done) 가져오기의 처음 설정 띠가 서지 않는다 — 새 기기 표식을 적는다.
+  clearGuide(); localStorage.setItem('lively_ob_done', '1');
+  b = bridge(); b.value = withClaude(base()); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
+  await freshModule().maybeOpenSetupFilm(); await finish(b);
+  check('account finished on this device gets the new-device mark like the import page', location.hash === '#/connect/_ai' && guideMarked());
+  localStorage.removeItem('lively_ob_done');
   me = { first_run: false, welcome_pending: false };
 
   //  (#6583) 딥링크 세션 주소에서 정상 완료 — 주소는 그대로 두고, 표식은 적는다(다음에 가져오기를 열면 안내가 선다).

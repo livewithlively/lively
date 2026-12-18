@@ -118,11 +118,15 @@ function paintPrep(node: HTMLElement, v: PrepView, asideText: string): void {
 }
 /** 홈 꼴 주소 — 셸이 홈 탭을 켜며 '' 를 '#/' 로 바꾸므로(main.ts 탭 활성화) 셋 다 홈이다. */
 const HOME_ROUTES = ['', '#', '#/'];
-/** 처음 설정 중인 계정인가 — 그 계정은 가져오기의 처음 설정 띠가 같은 일을 한다(connect-hub.ts firstRunOf 와 같은 셈). */
+/**
+ * 처음 설정 중인 계정인가 — 그 계정은 가져오기의 처음 설정 띠가 같은 일을 한다. 처음 설정 주소에 있거나, 이 기기에서 끝낸 적이 없고
+ *  서버가 처음 온 사람(first_run) · 처음 설정이 남은 사람(welcome_pending)이라고 한다. 이 기기에서 끝냈으면 아니다(connect-hub.ts firstRunOf 와 같다).
+ */
 function firstRunAccount(): boolean {
   if (location.hash === '#/welcome') return true;
+  if (onboardingDone()) return false;
   const me = state.me as { first_run?: boolean; welcome_pending?: boolean } | null | undefined;
-  return !!me && (me.first_run === true || (me.welcome_pending === true && !onboardingDone()));
+  return !!me && (me.first_run === true || me.welcome_pending === true);
 }
 function markFilmSeen(): void {
   void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ welcome_film_seen: true }) }).catch(() => { /* May repeat the film next time. */ });

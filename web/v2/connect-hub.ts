@@ -1358,10 +1358,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     aiList = mountDeviceAiList(aiHost, deviceSelector, {
       esc, noneText: HUB_COPY.aiNone,
       alive: () => !gone && aiHost.isConnected,
-      //  (#6583) 기기 목록이 바뀌면 새 기기 안내 띠 · 말풍선도 다시 그린다(이 컴퓨터 로그인이 막 됐을 수 있다).
+      //  (#6583) 기기 목록을 새로 읽었다 — 새 기기 안내 띠 · 말풍선을 곧바로 다시 그린다(이 컴퓨터 로그인이 막 됐을 수 있다 ·
+      //   reloadTiles 도 다시 그리지만 칸 상태를 한 번 더 읽은 뒤라 늦다). 고른 기기 탭이 바뀌는 것은 이 컴퓨터 로그인과 상관없다.
       onRows: () => { decorateAi(); paintCentral(); paintGuide(); void reloadTiles(); },
       onEmpty: () => { paintCentral(); },
-      onDeviceChange: () => { paintCentral(); paintGuide(); },
+      onDeviceChange: paintCentral,
       onOpen: () => openAiPage(),
       changeCentral: (key) => { if (isLoginFlowAi(key)) void openFlow({ ai: key, why: 'again', back: null }); },
       usage: (key) => {
@@ -3459,6 +3460,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   //  (#6173) 브라우저에서 로그인하다 앱으로 돌아오면 — 로그인 칸이 아직 사람을 기다리면(대개 둘째 로그인) 그 칸을 밝힌다.
   //  (#6237) 중앙 로그인 자리면 AI 줄도 다시 읽는다 — 브라우저에서 로그인을 마치고 돌아온 사람의 띠가 곧바로 «마쳤어요» 로 바뀌게.
+  /** (#6583) 이 컴퓨터 AI 가 연결된 채 떠나면 새 기기 안내는 끝났다 — 화면을 내릴 때와 앱을 끄거나 새로고침할 때(pagehide · destroy 를 부르지 않는다) 같다. */
+  const guideLeave = (): void => { if (guide && aiList?.localOn() === true) clearNewDeviceGuide(); };
+  window.addEventListener('pagehide', guideLeave);
   const onFocus = (): void => { void reloadTiles(); if ((login || curLogin()) && aiList) void aiList.reload(); if (!lspotDismissed) spotLogin(); };
   window.addEventListener('focus', onFocus);
 
@@ -3586,7 +3590,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //  (#5999) 허용 화면 탭도 닫는다 — 남기면 주소(일회용 state 포함)가 탭 기억에 남는다. 돌아오면 새 화면이 같은 주소로 다시 세운다.
       dropPage();
       //  (#6583) 이 컴퓨터 AI 가 연결된 채 떠나면 새 기기 안내는 끝났다. 아니면 남겨 다음에 가져오기를 열 때 다시 선다(목록을 닫기 전에 읽는다).
-      if (guide && aiList?.localOn() === true) clearNewDeviceGuide();
+      guideLeave(); window.removeEventListener('pagehide', guideLeave);
       aiList?.destroy(); folderDialog?.remove();
     },
   };

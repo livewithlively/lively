@@ -13,7 +13,7 @@
 //   N5 ★ [나중에 할게요] — 확인 창([계속하기] 강조 · 기본 초점) · [계속하기] 면 그대로 · [끝내기] 면 표식을 지우고 '#/'
 //   N6 웹(drive 없음) — 표식이 있어도 띠가 서지 않는다
 //   N7 ★ 처음 설정 중인 계정 — 표식이 있어도 종전 3칸 띠 그대로(회귀 금지)
-//   N8 떠날 때 — 이 컴퓨터 AI 가 연결돼 있으면(Claude 로그인 · ChatGPT 는 깔렸지만 로그인 전) 표식을 지우고, 아니면 남긴다
+//   N8 떠날 때(화면을 내림 · 앱을 끄거나 새로고침 pagehide) — 이 컴퓨터 AI 가 연결돼 있으면(Claude 로그인 · ChatGPT 는 깔렸지만 로그인 전) 표식을 지우고, 아니면 남긴다
 //   N9 이 컴퓨터를 모른다(옛 앱 · 기기 목록에 없음) — 미완료로 보이되 띠와 단추는 선다
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -169,7 +169,13 @@ async function PAGE_MAIN() {
     const shown = band(); cur.destroy(); cur = null;
     const gone = marked();
     srv = base(); unmark(); mark(); await mount("normal"); cur.destroy(); cur = null;
-    return { shown, clearedWhenOn: !gone, keptWhenOff: marked() };
+    const keptWhenOff = marked();
+    //  앱을 끄거나 새로고침하면 destroy 없이 pagehide 만 온다 — 같은 규칙으로 지운다.
+    srv = base(); srv.local.claude = true; unmark(); mark(); await mount("normal");
+    window.dispatchEvent(new Event("pagehide"));
+    const clearedOnPagehide = !marked();
+    cur.destroy(); cur = null;   // 다음 장면이 적는 표식을 이 화면이 내려가며 지우지 않게
+    return { shown, clearedWhenOn: !gone, keptWhenOff, clearedOnPagehide };
   });
   await step("n9", async () => {
     srv = base(); srv.devices = []; unmark(); mark(); await mount("normal", { node: null });
@@ -256,7 +262,7 @@ t("N8 떠날 때 — 이 컴퓨터 AI 가 연결돼 있으면 표식을 지우�
   const r = got("n8");
   //  같은 페이지에서 앞 장면(N3)이 올린 파일이 남아 있어 제목은 «준비가 끝났어요» 일 수 있다 — 여기서는 이 컴퓨터 AI 칸만 본다.
   assert.deepEqual(r.shown && [r.shown.checks[0][1], r.shown.kind], ["done", "home"]);
-  assert.deepEqual([r.clearedWhenOn, r.keptWhenOff], [true, true]);
+  assert.deepEqual([r.clearedWhenOn, r.keptWhenOff, r.clearedOnPagehide], [true, true, true]);
 });
 t("N9 이 컴퓨터를 모른다 — 미완료로 보이되 띠와 단추는 선다", () => {
   const r = got("n9");
