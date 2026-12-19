@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>ime-probe</title>
+<body style="margin:0">
+<textarea id="human" style="position:absolute;left:10px;top:10px;width:400px;height:60px"></textarea>
+<button id="btn" style="position:absolute;left:430px;top:10px">b</button>
+<webview id="wv" data-bt-key="k1" src="__GUEST__" style="position:absolute;left:0;top:100px;width:800px;height:400px"></webview>
+<script type="module">
+//  실제 초점 지킴이(빌드된 web/v2/browser-focus-guard.ts)를 browser-host 와 같은 모양으로 건다.
+import { createFocusGuard, createScrollKeeper } from '/guard.js';
+const wv = document.getElementById('wv');
+window.__view = 'shown';
+const guard = createFocusGuard({ doc: document, now: () => performance.now(), later: (fn, ms) => { setTimeout(fn, ms); }, viewOf: (el) => (el === wv ? window.__view : null), scroll: createScrollKeeper(document) });
+guard.install();
+window.__log = [];
+for (const ty of ['focusin', 'focusout']) document.addEventListener(ty, (e) => __log.push([ty, e.target.id || e.target.tagName]), true);
+const send = (ev) => Promise.resolve(wv.sendInputEvent(ev)).catch(() => {});
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+/** AI 의 누르기 — browser-host 의 click 과 같은 순서(mouseMove → 지킴 안에서 mouseDown · mouseUp). guarded=false 면 지킴 없이. */
+window.__aiClick = async (x, y, guarded = true) => {
+  await send({ type: 'mouseMove', x, y });
+  const press = async () => { await send({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 }); await send({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 }); };
+  if (!guarded) { await press(); return -1; }
+  return (await guard.press(wv, press, nap)).waitedMs;
+};
+window.__aiTab = () => guard.holdFocus(wv, async () => { await send({ type: 'keyDown', keyCode: 'Tab' }); await send({ type: 'keyUp', keyCode: 'Tab' }); });
+window.__aiType = (text) => wv.insertText(text);
+window.__state = () => ({ active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : null, hasFocus: document.hasFocus(), human: document.getElementById('human').value, log: __log.splice(0) });
+</script>
+</body>
