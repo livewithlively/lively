@@ -6,8 +6,8 @@
 //  두면 terminal → node 가 생겨 순환이 된다. 그래서 라우팅은 node 계층이 진다 — '노드가 있으면 노드로'라는
 //  판단 자체가 node 의 관심사이기도 하다.
 import { nodeOfSession, nodeRpc } from "./registry.js";
-import { sendKeysToSession, sessionPastes } from "../terminal/send-keys.js";
-import { guardAfterSend } from "../terminal/session-first-prompt.js";
+import { sessionPastes } from "../terminal/send-keys.js";
+import { sendWhenInputReady } from "../terminal/session-first-prompt.js";
 
 /**
  * 세션 PTY 에 텍스트를 넣고 제출한다. **인가는 호출자 책임**이다 — 크론은 관리세션 해소로,
@@ -19,9 +19,13 @@ import { guardAfterSend } from "../terminal/session-first-prompt.js";
 export async function injectPrompt(sessionId: string, text: string, opts?: { harness?: string | null }): Promise<void> {
   const nodeId = nodeOfSession(sessionId);
   //  #4818 — 하네스를 알면 함께 싣는다: Claude Code 세션이면 노드가 붙여넣기로 싣는다(send-keys 규약 ⑤). 옛 노드는 이 칸을 무시하고 친다.
-  if (nodeId) { await nodeRpc(nodeId, "sendKeys", { id: sessionId, text, ...(opts?.harness ? { harness: opts.harness } : {}) }); return; }
+  if (nodeId) {
+    const r = await nodeRpc<{ held?: boolean }>(nodeId, "sendKeys", { id: sessionId, text, ...(opts?.harness ? { harness: opts.harness } : {}) });
+    //  #6591 — 그 컴퓨터가 입력창을 기다리며 들고 있다. 아직 들어간 것이 아니므로 흔적을 남긴다.
+    if (r?.held) console.warn(`[terminal] 지시를 노드가 들고 있다(${sessionId}) — 입력창이 뜨면 넣는다.`);
+    return;
+  }
   const paste = await sessionPastes(sessionId, opts?.harness);
-  await sendKeysToSession(sessionId, text, { paste });
-  //  #4852 — 넣은 뒤 입력칸을 지킨다(뒤에서 — 부른 쪽을 막지 않는다). 노드 쪽 sendKeys 와 같은 함수(session-ops).
-  void guardAfterSend(sessionId, text, paste);
+  //  #6591 — 입력창이 보일 때만 친다 · #4852 — 넣은 뒤 지킨다. 노드 쪽 sendKeys 와 같은 함수(session-ops).
+  await sendWhenInputReady(sessionId, text, paste);
 }
