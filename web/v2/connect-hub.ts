@@ -406,6 +406,13 @@ export const HUB_COPY = {
   teamAgentDone: '슬랙 AI 팀원이 준비됐어요',
   teamAgentNow: '슬랙 AI 팀원 만드는 중', teamAgentNowS: 'AI가 슬랙에서 답할 팀원을 만들고 있어요. 로그인과 [허용]처럼 직접 할 일이 생기면 알려 드릴게요.',
   teamAgentMe: '슬랙에서 직접 확인해 주세요',
+  //  (#6584 5판 · 원준 2026-12-21 «할 일이 너무 많아 보인다 · AI가 해 주는 티 · 퍼널 길지 않은 것처럼») 팀 랜딩 창 — 내가 할 일 둘 + 나머지는 AI.
+  teamSheet: 'AI 팀원 만들기', teamMine: '내가 할 일', teamBar: ['AI 계정', '슬랙', 'AI 팀원'],
+  teamRowAi: 'AI 계정 연결', teamRowSlack: '슬랙 로그인', teamRowSlackS: '워크스페이스 고르기', teamRowPre: '이미 연결돼 있어요',
+  teamAiIdle: '나머지는 AI가 해요', teamAiNow: 'AI가 슬랙 AI 팀원을 만드는 중', teamAiDone: '슬랙 AI 팀원이 준비됐어요', teamAiSkip: '슬랙 AI 팀원은 건너뛰었어요',
+  teamChips: ['슬랙 앱 만들기', '슬랙에 설치', '첫 인사'],
+  teamFinS: '고른 슬랙 채널에 AI 팀원이 첫 인사를 올렸어요.',
+  teamLoginS: '로그인하면 이 AI가 슬랙 연결과 AI 팀원 만들기를 이어서 해요.',
   loginNext: '로그인하면 바로 이어서 연결해요.', loginDone: (l: string): string => `${l}에 로그인했어요`,
   loginLater: '로그인하면 이어서 할 수 있어요', loginSkipped: (l: string): string => `${l}에 로그인하면 이어서 할 수 있어요`,
   //  가져오는 중(덮는 창)
@@ -515,6 +522,8 @@ const M_ICON = {
   //  폴더 동기화 — 폴더 외곽 + 오른쪽 아래 꽉 찬 원 배지(흰 순환 화살표). 폴더 안에 화살표를 넣으면 21px 에서 뭉개졌다(원준 2026-12-11).
   sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2"/><circle cx="17.5" cy="17" r="5.5" fill="currentColor" stroke="none"/><g stroke="#fff" stroke-width="1.6"><path d="M15 16.2a2.7 2.7 0 0 1 4.8-.9"/><path d="M20 13.9v1.6h-1.6"/><path d="M20 17.8a2.7 2.7 0 0 1-4.8.9"/><path d="M15 20.1v-1.6h1.6"/></g></svg>',
 } as const;
+//  (#6584 5판) 라이블리 표시 — 팀 랜딩 창의 머리와 «나머지는 AI가 해요» 칸.
+const TEAM_MARK = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="5" width="54" height="54" rx="15" fill="var(--d3-mint, #16C79A)"/><circle cx="32" cy="32" r="15.1" fill="none" stroke="#fff" stroke-width="7.8"/></svg>';
 const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>';
 const svgNode = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls, 'aria-hidden': 'true' }) as HTMLElement; n.innerHTML = svg; return n; };
 
@@ -2282,6 +2291,92 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       return el('li', { class: 'cnh-step', 'data-state': st, 'data-who': i === signIdx ? 'me' : 'ai', 'aria-current': i === cur ? 'step' : null }, dot, n) as HTMLElement;
     });
   }
+  /* ── (#6584 5판) 팀 랜딩 차례의 창 — 원준 2026-12-21 «오늘 할 일이라는 표현이 웃기고 · 할 일이 너무 많아 보인다 · AI가 해 주는 티를 내고 앞의 동그라미를 빼서 퍼널이 길지 않은 것처럼».
+   *  사람이 할 일(AI 계정 연결 · 슬랙 로그인)만 동그라미 줄로 센다. 슬랙 AI 팀원 칸은 «나머지는 AI가 해요» 칸의 칩으로만 선다. 머리는 세 칸 막대다. */
+  const teamRun = (): boolean => RUN.plan.some((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
+  const TEAM_KINDS: ReadonlyArray<(k: PlanItem['kind']) => boolean> = [(k) => k === 'login' || k === 'seat', (k) => k === 'app', (k) => k === 'agent'];
+  const overState = (s: StepState): boolean => s === 'done' || s === 'skip';
+  /** 세 칸 막대 — AI 계정 · 슬랙 · AI 팀원. 칸에 든 차례가 없으면(이미 로그인 · 이미 연결) 끝난 칸이다. 지금 칸은 그 칸의 걸음 중 지난 만큼 채운다. */
+  function teamBar(b: ReturnType<typeof board>): HTMLElement[] {
+    return HUB_COPY.teamBar.map((name, i) => {
+      const steps = b.steps.filter((s) => TEAM_KINDS[i](s.item.kind));
+      const now = steps.find((s) => s.item === b.cur) ?? null;
+      const st = now ? 'now' : steps.every((s) => overState(s.state)) ? (steps.length && steps.every((s) => s.state === 'skip') ? 'skip' : 'done') : 'todo';
+      let w = st === 'done' ? 100 : 0;
+      if (now) {
+        const sub = stepsOf(now.item);
+        const past = sub.filter((x) => x.dataset.state === 'done').length;
+        w = sub.length ? Math.round(((past + 0.5) / sub.length) * 100) : 50;
+      }
+      const bar = el('i', { 'aria-hidden': 'true' }) as HTMLElement;
+      bar.style.setProperty('--w', `${w}%`);
+      return el('li', { class: 'cnh-tb', 'data-state': st, 'aria-current': now ? 'step' : null }, el('span', { text: name }), bar) as HTMLElement;
+    });
+  }
+  /** 팀 랜딩 차례의 왼쪽 목록. 차례 칸(.cnh-plan-i)은 하나도 빠뜨리지 않는다 — 한 줄로 묶이는 둘째 로그인 칸은 같은 상태로 숨겨 둔다. */
+  function paintTeamPlan(b: ReturnType<typeof board>, end: HTMLElement | null): void {
+    const mark = (s: StepState): HTMLElement => {
+      const m = el('span', { class: 'cnh-tp-mk', 'aria-hidden': 'true' }) as HTMLElement;
+      if (s === 'done') m.innerHTML = CHECK_SVG;
+      return m;
+    };
+    const skipBtn = (it: PlanItem): HTMLElement => el('button', { class: 'cnh-plan-skip', type: 'button', text: HUB_COPY.skip, onclick: () => skipCur(it.key) }) as HTMLElement;
+    const row = (s: { item: PlanItem; state: StepState }, name: string, sub0: string, hide: boolean): HTMLElement => {
+      const now = s.state === 'doing' || s.state === 'turn';
+      //  건너뛴 칸은 종전 차례처럼 까닭을 남긴다(나중에 로그인 · [못 해요] 의 고른 까닭).
+      const sub = s.state === 'skip' && RUN.later.has(s.item.key) ? HUB_COPY.loginLater
+        : s.state === 'skip' && RUN.why.has(s.item.key) ? [HUB_COPY.declRow, RUN.why.get(s.item.key)].filter(Boolean).join(' · ') : sub0;
+      const steps = now ? stepsOf(s.item) : [];
+      return el('li', { class: 'cnh-plan-i cnh-tp', 'data-key': s.item.key, 'data-state': s.state, 'aria-current': now ? 'step' : null, hidden: hide ? true : null },
+        mark(s.state),
+        el('span', { class: 'cnh-plan-txt' }, el('span', { class: 'cnh-plan-nm', text: name }), el('span', { class: 'cnh-plan-sub', text: sub })),
+        el('span', { class: 'cnh-plan-st', text: STEP_WORD[s.state] }),
+        now ? skipBtn(s.item) : null,
+        steps.length ? el('ol', { class: 'cnh-tp-steps' }, ...steps) : null) as HTMLElement;
+    };
+    //  이미 한 일(로그인돼 있다 · 슬랙이 이어져 있다) — 차례 칸이 없다. 끝난 줄로만 보인다.
+    const pre = (name: string): HTMLElement => el('li', { class: 'cnh-tp cnh-tp-pre', 'data-state': 'done' }, mark('done'),
+      el('span', { class: 'cnh-plan-txt' }, el('span', { class: 'cnh-plan-nm', text: name }), el('span', { class: 'cnh-plan-sub', text: HUB_COPY.teamRowPre })),
+      el('span', { class: 'cnh-plan-st', text: STEP_WORD.done })) as HTMLElement;
+    const logins = b.steps.filter((s) => TEAM_KINDS[0](s.item.kind));
+    const apps = b.steps.filter((s) => TEAM_KINDS[1](s.item.kind));
+    const agent = b.steps.find((s) => TEAM_KINDS[2](s.item.kind)) ?? null;
+    const lead = logins.find((s) => s.state === 'doing' || s.state === 'turn') ?? logins.find((s) => s.state === 'done') ?? logins.find((s) => s.state === 'wait') ?? logins[0] ?? null;
+    const subOf = (it: PlanItem): string => it.kind === 'seat' ? `${it.label} ${HUB_COPY.seatChip}` : `${it.label} ${LOGIN_SUB}`;
+    const mine = [
+      ...(logins.length ? logins.map((s) => row(s, HUB_COPY.teamRowAi, subOf(s.item), s !== lead)) : [pre(HUB_COPY.teamRowAi)]),
+      ...(apps.length ? apps.map((s) => row(s, HUB_COPY.teamRowSlack, HUB_COPY.teamRowSlackS, false)) : [pre(HUB_COPY.teamRowSlack)]),
+    ];
+    const groupDone = (ss: typeof logins): boolean => !ss.length || (ss.every((s) => overState(s.state)) && ss.some((s) => s.state === 'done'));
+    const doneN = [logins, apps].filter(groupDone).length;
+    let box: HTMLElement | null = null;
+    if (agent) {
+      const ast = agent.state;
+      const aNow = ast === 'doing' || ast === 'turn';
+      const aiMark = el('span', { class: 'cnh-tai-mk', 'aria-hidden': 'true' }) as HTMLElement;
+      aiMark.innerHTML = TEAM_MARK;
+      const chips = HUB_COPY.teamChips.map((t, i) => {
+        const c = ast === 'done' ? 'done' : aNow && i === 0 ? 'now' : 'wait';
+        const chip = el('span', { class: 'cnh-tai-c', 'data-state': c }) as HTMLElement;
+        if (c === 'done') chip.innerHTML = CHECK_SVG;
+        chip.append(t);
+        return chip;
+      });
+      box = el('ol', { class: 'cnh-tai-list', 'aria-label': HUB_COPY.teamAiIdle },
+        el('li', { class: 'cnh-plan-i cnh-tai', 'data-key': agent.item.key, 'data-state': ast, 'aria-current': aNow ? 'step' : null },
+          el('div', { class: 'cnh-tai-h' }, aiMark,
+            el('b', { text: ast === 'done' ? HUB_COPY.teamAiDone : ast === 'skip' ? HUB_COPY.teamAiSkip : aNow ? HUB_COPY.teamAiNow : HUB_COPY.teamAiIdle }),
+            aNow ? skipBtn(agent.item) : null),
+          el('div', { class: 'cnh-tai-cs' }, ...chips))) as HTMLElement;
+    }
+    planHost.replaceChildren(...[
+      end,
+      el('div', { class: 'cnh-plan-h cnh-tp-h' }, el('p', { class: 'cnh-plan-t', text: HUB_COPY.teamMine }), el('span', { class: 'cnh-tp-n', text: `${doneN} / 2` })),
+      RUN.note && !b.finished ? el('p', { class: 'cnh-plan-note', role: 'status', text: RUN.note }) : null,
+      el('ol', { class: 'cnh-plan-list cnh-tp-list' }, ...mine),
+      box,
+    ].filter((x): x is HTMLElement => !!x));
+  }
   /** 이 화면에서 로그인 칸을 연 차례 — 사람이 닫거나 거절한 칸을 그릴 때마다 다시 열지 않는다(그때는 [다시 열기]). */
   let loginTried = '';
   /** 그 AI 의 로그인 칸이 펴져 있나(계정을 만드는 중 · 안내 줄이 떠 있는 것도 센다). */
@@ -2370,10 +2465,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const me = handoff || asking || waiting || dir || rest || codeNow || askNow || (check ? check.failed : lg);
     const fin = (b.finished && !talk) || flowDone;
     const flowAi = flowDone ? groups?.ai.find((x) => x.icon === RUN.flow!.ai) ?? null : null;
-    sheetLogo.replaceChildren(...(it ? [planIcon(it, true)] : []));
+    //  (#6584 5판) 팀 랜딩 차례 — 3판 디자인 토큰(.ds3) 위에 «AI 팀원 만들기» 로 그린다. 그 밖의 가져오기는 종전 그대로다.
+    const team = teamRun() && !flowDone;
+    sheetEl.dataset.team = team ? 'true' : 'false';
+    sheetEl.classList.toggle('ds3', team);
+    if (team) {
+      const mk = el('span', { class: 'svc-tile cnh-tmark', 'aria-hidden': 'true' }) as HTMLElement;
+      mk.innerHTML = TEAM_MARK;
+      sheetLogo.replaceChildren(mk);
+    } else sheetLogo.replaceChildren(...(it ? [planIcon(it, true)] : []));
     const loginFlowStep = RUN.flow && (it?.kind === 'login' || it?.kind === 'seat');
-    sheetName.textContent = flowDone ? (flowAi?.label ?? '') + HUB_COPY.flowName : it ? (loginFlowStep ? it.label + HUB_COPY.flowName : it.label) : noPlan ? HUB_COPY.nowHelp : HUB_COPY.finHead;
-    sheetSteps.replaceChildren(...stepsOf(it));
+    sheetName.textContent = team ? HUB_COPY.teamSheet : flowDone ? (flowAi?.label ?? '') + HUB_COPY.flowName : it ? (loginFlowStep ? it.label + HUB_COPY.flowName : it.label) : noPlan ? HUB_COPY.nowHelp : HUB_COPY.finHead;
+    sheetSteps.replaceChildren(...(team ? teamBar(b) : stepsOf(it)));
     sheetSteps.hidden = !sheetSteps.childElementCount;
     sheetEl.dataset.talk = talk ? 'true' : 'false';
     sheetEl.dataset.who = me ? 'me' : 'ai';
@@ -2412,6 +2515,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
               : [talkWhat, HUB_COPY.talkAiS])
       : askNow ? (() => { const w = askViaWords(it.label, askOn(it)); return [w.t, w.s]; })()
       : lg && it.kind === 'seat' ? [HUB_COPY.seatT(it.label), seatReason(it.label)]
+      : lg && it.kind === 'login' && teamRun() ? [it.label + HUB_COPY.nowMe, HUB_COPY.teamLoginS]
       : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })
         : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })} ${HUB_COPY.loginNext}`]
       : codeNow ? [it.label + HUB_COPY.codePickT, HUB_COPY.codePickS]
@@ -2566,10 +2670,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const endIc = el('span', { class: 'cnh-fin-ic', 'aria-hidden': 'true' }) as HTMLElement;
     endIc.innerHTML = CHECK_SVG;
     const codeDone = RUN.plan.filter(i => isCodeKey(i.key) && RUN.done.has(i.key) && RUN.codeLater.has(i.key));
+    //  (#6584) 팀 랜딩 차례가 슬랙 AI 팀원까지 끝났다 — 끝 칸은 그 말로 선다(첫 인사가 올라가야 서버가 끝남으로 답한다 · team-onboarding ④).
+    const teamOk = teamRun() && b.steps.some((s) => s.item.key === TEAM_AGENT_ITEM_KEY && s.state === 'done');
     const end = b.finished
       ? el('div', { class: 'cnh-plan-end' }, endIc,
-        el('p', { class: 'cnh-plan-end-t', text: codeDone.length ? '계정 연결을 마쳤어요' : allOk ? HUB_COPY.finT : HUB_COPY.finTPart }),
-        el('p', { class: 'cnh-plan-end-s', text: codeDone.length ? '저장소별로 자료 수집과 코드 작업을 선택하세요.' : HUB_COPY.finS }),
+        el('p', { class: 'cnh-plan-end-t', text: codeDone.length ? '계정 연결을 마쳤어요' : teamOk ? HUB_COPY.teamAiDone : allOk ? HUB_COPY.finT : HUB_COPY.finTPart }),
+        el('p', { class: 'cnh-plan-end-s', text: codeDone.length ? '저장소별로 자료 수집과 코드 작업을 선택하세요.' : teamOk ? HUB_COPY.teamFinS : HUB_COPY.finS }),
         ...codeDone.map(i => el('button', { class: 'btn btn-primary cnh-plan-fin', type: 'button', text: i.label + ' 저장소 선택',
           onclick: () => openRepoChoices(i.key === 'code:github' ? 'github' : 'gitlab', () => { void reloadTiles(); }) })),
         //  (#6498) 저장소를 아직 안 골랐으면 [저장소 선택] 이 다음 할 일이다 — [닫기] 는 보조로 내린다(초록 단추 셋이 같은 무게로 서지 않게).
@@ -2577,6 +2683,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         //  (#5999) 로그인하러 온 사람에게 하던 화면이 있으면 그리로 갈 길도 준다.
         RUN.flow?.back ? el('button', { class: 'btn btn-ghost cnh-plan-fin', type: 'button', 'data-act': 'back', text: HUB_COPY.flowBack, onclick: () => { const to = RUN.flow!.back!; closeFinished(); returnBack(to); } }) : null)
       : null;
+    if (teamRun()) { paintTeamPlan(b, end); return; }
     planHost.replaceChildren(...[
       end,
       el('div', { class: 'cnh-plan-h' }, el('p', { class: 'cnh-plan-t', text: RUN.plan.every((x) => x.kind === 'login' || x.kind === 'seat') ? HUB_COPY.flowList : HUB_COPY.planLabel })),
