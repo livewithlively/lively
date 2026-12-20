@@ -200,8 +200,10 @@ let pass = 0, fail = 0;
 //   DH 는 도우미가 일하는 창을 연 채 가상 시간을 오래 보내는 장면이라 가상 1초당 CI 시간이 다른 장면의 몇 배다(DH 12행 한 파일이 CI 27~45초) — 둘로 나눴다.
 //   하네스(가짜 서버 · 가짜 도우미 · 페이지)는 하나이고 몫마다 장면(step)과 행(t)만 고른다. 몫은 장면 열쇠 · 행 이름의 머리로 가른다(행 «RC4» ↔ 장면 «rc4»).
 //   ⚠ 새 장면 · 행은 머리가 같은 묶음의 몫으로 간다 — 새 머리는 기본 몫이다.
-const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : "main");
-const HUB_PART = ["decline", "decline-edge", "helper"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
+//   (#6324) 가져오기 AI 로그인의 겹침 표(OV · ov…)와 «로그인은 한 팝업에서» 장면(LN · ln…)은 login 몫(connect-hub-login-runtime.test.mjs)이다 —
+//   기본 몫에 두면 CI 44~49초로 예산을 넘었다(2026-12-20).
+const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : "main");
+const HUB_PART = ["decline", "decline-edge", "helper", "login"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
 const t = (name, fn) => {
   if (hubPartOf(String(name).split(/\s/)[0].toLowerCase()) !== HUB_PART) return;
   try { fn(); pass++; console.log(`ok  ${name}`); }
