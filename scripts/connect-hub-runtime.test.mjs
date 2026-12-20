@@ -2724,6 +2724,55 @@ async function PAGE_MAIN() {
       document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
       srv = base(); return { home };
     });
+    await step("ln6x", async () => {
+      //  ★ (격리 리뷰 3) 팝업이 서버 로그인(2/2)을 받는 중에 사람이 앱을 골라 [시키기] — 큰 창이 같은 로그인을 또 묻지 않는다.
+      //   차례는 예약해 두고 팝업을 편 채 알린다. 팝업이 끝나면 로그인 차례 없이 이어서 시작한다.
+      const D = mkDrive(); set({ claude: false, codex: false, hl: HL({ needed: false }) }); srv.devices = localDev(false); srv.loginState = SERVER_WAIT; const P = pcLogin(); const m = marks();
+      await mount("onboarding", { desk: P.desk, drive: D, userId: "u-ln6x" });
+      await press(aiCard("Claude").querySelector(".ob-ai-go"), 700);
+      await pcFinish(P); const held = chainView().chain;
+      document.getElementById("toasts").replaceChildren();
+      await press(tile("app:google")); await press(q(".cnh-sel-go"), 600);
+      const after = { ...chainView(), modal: modal()?.title ?? null, plan: plan(), started: texts(D).length, toast: toasts(), starts: since(m).starts.map((x) => x.harness) };
+      if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      srv.claude = true; srv.loginState = SERVER_DONE; await sleep(3500); await focus(1200);
+      const fin = { ...chainView(), modal: modal()?.title ?? null, plan: plan(), starts: since(m).starts.map((x) => x.harness) };
+      if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      srv = base(); return { held, after, fin };
+    });
+    await step("ln7f", async () => {
+      //  ★ (격리 리뷰 3) 이 PC 로그인이 실패한 칸 — 나중에 PC 줄이 «연결됨» 이 돼도 그 칸이 되살아나 서버 로그인을 시작하지 않는다(다시 시도를 누르지 않았다).
+      set({ claude: false, codex: false, hl: HL({ needed: true }) }); srv.devices = localDev(false); srv.loginState = SERVER_WAIT;
+      const R = { outs: [] };
+      const desk = { computer: {
+        state: async () => ({ tools: [{ id: "claude", detected: true, installed: true }, { id: "codex", detected: true, installed: true }], node: { id: "local-pc", connected: true }, gatewayUrl: location.origin }),
+        onChange: () => () => {}, aiLoginCancel: async () => {},
+        aiPcLogin: () => new Promise((z) => { R.outs.push(z); }),
+      } };
+      const m = marks();
+      await mount("onboarding", { desk, drive: mkDrive(), userId: "u-ln7f" });
+      await press(aiCard("Claude").querySelector(".ob-ai-go"), 700);
+      const had = R.outs.length;
+      R.outs[0]?.({ ok: false, reason: "failed", error: "로그인을 못 했어요" }); await sleep(600);
+      srv.devices = localDev(true); srv.claudePc = true; await focus(1500); await sleep(9500);
+      const r = { had, chains: qa(".aiacct-login").map((x) => x.dataset.chain || null).filter(Boolean), starts: since(m).starts.map((x) => x.harness) };
+      srv = base(); return r;
+    });
+    await step("ln8b", async () => {
+      //  ★ (격리 리뷰 3) LN8A 와 같되 ChatGPT 의 자료 정리 승인이 남았다 — 이 화면이 먼저 «연결됨» 을 봤어도 [홈으로] 가 승인 창을 따로 세우지 않고
+      //   팝업이 승인(2/2)을 잇게 한 뒤 그 팝업을 편다.
+      set({ claude: false, codex: false, hl: HL({ needed: false }, { needed: true }) }); srv.loginState = SERVER_WAIT;
+      await mount("onboarding", { drive: mkDrive(), userId: "u-ln8b" });
+      await press(aiCard("ChatGPT").querySelector(".ob-ai-go"), 600);
+      document.getElementById("toasts").replaceChildren(); document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
+      srv.codex = true; await focus(700);
+      const before = { chain: qa(".aiacct-login").map((x) => x.dataset.chain || null).filter(Boolean), poll: srv.loginState.step };
+      await press(q(".cnh-w-btn"), 1500);
+      const home = { modal: modal()?.title ?? null, ...chainView(), toast: toasts(), celeb: !!document.querySelector(".cnh-celeb"), before };
+      if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
+      srv = base(); return home;
+    });
     await step("ln8", async () => {
       //  ★ (격리 리뷰 2026-12-20) 목록이 칸보다 먼저 로그인을 본다 — 서버에 ChatGPT 자격이 생겼고 목록이 다시 읽었는데 칸의 폴링은 아직 «기다리는 중».
       //   종전엔 목록이 칸을 걷어 둘째 걸음(승인)을 잃고 [홈으로] 에서 승인 창이 따로 섰다.
@@ -5006,6 +5055,25 @@ t("LN8A [홈으로] 를 칸이 둘째 걸음을 묻는 사이에 눌러도 — �
   assert.ok(!r.home.toast.includes("한 걸음 남았어요"), "★ 남은 걸음이 없는데 남았다고 했다: " + JSON.stringify(r.home));
   assert.deepEqual([r.home.before.chain, r.home.before.poll], [[], "waiting"], "시험이 헛돈다 — 칸이 이미 끝을 봤다: " + JSON.stringify(r.home));
   assert.deepEqual([r.home.modal, r.home.celeb], [null, true], JSON.stringify(r.home));
+});
+t("LN6X ★ 팝업이 서버 로그인(2/2)을 받는 중에 [시키기] — 큰 창 · 로그인 차례 없이 예약하고 팝업을 편다. 팝업이 끝나면 로그인 차례 없이 시작한다", () => {
+  const r = got("ln6x");
+  assert.equal(r.held, "central", "시험이 헛돈다 — 팝업이 둘째 걸음에 있지 않다: " + JSON.stringify(r));
+  assert.deepEqual([r.after.modal, r.after.sheet, r.after.plan, r.after.started, r.after.chain, r.after.starts], [null, false, [], 0, "central", ["claude"]], "★ 팝업이 받는 로그인을 큰 창이 또 물었다: " + JSON.stringify(r.after));
+  assert.ok(r.after.toast.includes("로그인을 마치면 이어서 시작해요"), JSON.stringify(r.after));
+  assert.ok(r.fin.plan.some((x) => x.startsWith("app:google")) && !r.fin.plan.some((x) => x.startsWith("login:")), "팝업이 끝난 뒤 예약한 앱이 로그인 차례 없이 시작해야 한다: " + JSON.stringify(r.fin));
+  assert.deepEqual([r.fin.modal, r.fin.starts], [null, ["claude"]], JSON.stringify(r.fin));
+});
+t("LN7F ★ 이 PC 로그인이 실패한 칸 — 나중에 PC 줄이 «연결됨» 이 돼도 되살아나 서버 로그인을 시작하지 않는다", () => {
+  const r = got("ln7f");
+  assert.equal(r.had, 1, "시험이 헛돈다 — 앱 로그인이 불리지 않았다: " + JSON.stringify(r));
+  assert.deepEqual([r.chains, r.starts], [[], []], "★ 실패한 칸이 되살아났다: " + JSON.stringify(r));
+});
+t("LN8B ★ 이 화면이 먼저 ChatGPT «연결됨» 을 봤고 승인이 남았다 — [홈으로] 가 승인 창을 따로 세우지 않고 팝업이 승인(2/2)을 잇는다", () => {
+  const r = got("ln8b");
+  assert.deepEqual([r.before.chain, r.before.poll], [[], "waiting"], "시험이 헛돈다 — 칸이 이미 끝을 봤다: " + JSON.stringify(r));
+  assert.deepEqual([r.modal, r.chain, r.celeb], [null, "seat", false], "★ 승인을 큰 창에서 따로 물었다: " + JSON.stringify(r));
+  assert.ok(r.toast.includes("로그인이 한 걸음 남았어요"), JSON.stringify(r));
 });
 t("LN8 ★ 목록이 칸보다 먼저 로그인을 봐도 — 칸이 걷히지 않고 같은 팝업에서 승인(2/2) · [홈으로] 에 승인 창 없음", () => {
   const r = got("ln8");

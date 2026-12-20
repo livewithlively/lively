@@ -123,8 +123,8 @@ export interface AiList {
   focusAction?(key: string): void;
   /** (#6324) 그 AI 의 로그인 칸이 있으면(닫아 둔 것도) 다시 편다. */
   show?(key: string): void;
-  /** (#6324) 로그인을 받는 중이거나 둘째 걸음을 받는 칸이 있나 — 부른 쪽이 판정 전에 목록을 한 번 다시 읽게(칸이 끝을 먼저 보게) 한다. */
-  busy?(): boolean;
+  /** (#6324) 로그인을 받는 중이거나 둘째 걸음을 받는 칸의 AI(없으면 null) — 부른 쪽이 판정 전에 목록을 한 번 다시 읽게(칸이 끝을 먼저 보게) 하고, 그 칸을 편다. */
+  busy?(): string | null;
   /** 지금 그린 그 AI 의 줄 — 없으면 null. */
   row(key: string): AiAccountRow | null;
 }
@@ -472,7 +472,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   if (hooks.loadRows) void reload(); else void prepare();
   return { reload, openCentral, close: () => showPanel(''), row: (key: string) => items.get(key)?.a ?? null,
     show: (key: string) => { if (items.get(key)?.panel) showPanel(key); },
-    busy: () => [...items.values()].some((x) => !!x.panel?.holding?.()),
+    busy: () => [...items].find(([, x]) => !!x.panel?.holding?.())?.[0] ?? null,
     focusAction: (key) => items.get(key)?.act.querySelector<HTMLButtonElement>('.ob-ai-go:not([hidden]):not(:disabled)')?.focus(),
   };
 }
