@@ -337,6 +337,7 @@ export const HUB_COPY = {
   //  (#6324) 팝업이 로그인을 아직 받는 동안 [홈으로] — 따로 창을 띄우지 않고 그 팝업을 다시 편다.
   loginLeft: '로그인이 한 걸음 남았어요. 열린 칸에서 마저 하면 끝나요. 그냥 끝내려면 한 번 더 눌러 주세요.',
   loginThenGo: '열린 칸에서 로그인을 마치면 이어서 시작해요.',
+  loginNotYet: '로그인이 끝나지 않아 시작하지 않았어요. 다시 눌러 주세요.',
   //  처음 설정 — AI 칸만 밝히는 안내(2026-12-11 원준 «첫 온보딩 때는 AI 부분에만 스포트라이트 · 튜토리얼처럼 · AI 먼저 연결»)
   spotT: 'AI 계정부터 연결하세요', spotLater: '나중에',
   //  (#6173 윈도우 피드백) [연결]을 누른 뒤에도 AI 걸음에 머물며 설치 · 로그인을 보인다(종전엔 설치가 시작되면 곧바로 파일로 넘어갔다).
@@ -3099,7 +3100,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const seat = planLive() || noAi || tiles.some((t) => t.login) || !planWantsSeat(runPlan(null, tiles)) ? null : seatFor(groups.ai, hl, HEADLESS_INLINE);
     const plan = runPlan(seat, tiles);
     //  (#6324) 팝업이 받는 로그인을 큰 창이 또 묻지 않게 — 미루거나(사람이 누름) · 이어 세울 때 로그인이 안 됐으면 세우지 않는다.
-    if (o.resume && plan.some((i) => i.kind === 'login' || i.kind === 'seat')) return;
+    if (o.resume && plan.some((i) => i.kind === 'login' || i.kind === 'seat')) { toast(HUB_COPY.loginNotYet); return; }
     if (o.ask !== false && holdForLogin(plan, selSig(), null)) return;
     if (seat) seatTried = true;
     if (o.ask !== false) {
@@ -3171,8 +3172,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  로그인 · 승인이 없는 차례(바로 연결 · 이미 로그인한 AI 가 맡는 앱)는 미루지 않는다.
    */
   function holdForLogin(plan: readonly PlanItem[], sig: string, tile: HubTile | null): boolean {
-    if (!plan.some((i) => i.kind === 'login' || i.kind === 'seat') || !popupLogin()) return false;
-    if (held?.sig === sig) { held = null; return false; }
+    //  세우는 길이면 미뤄 둔 같은 것을 걷는다 — 남겨 두면 다음 팝업 로그인 때 «다시 누름» 으로 잘못 읽는다.
+    if (!plan.some((i) => i.kind === 'login' || i.kind === 'seat') || !popupLogin() || held?.sig === sig) { if (held?.sig === sig) held = null; return false; }
     const pending = loginPending();
     const key = pending?.closest<HTMLElement>('.ob-ai-item')?.dataset.ai ?? aiList?.busy?.() ?? null;
     if (!key) return false;
@@ -3241,7 +3242,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       }
       const plan = runPlan(null, [t]);   // 로그인이 먼저인 앱이면 [로그인, 앱]
       //  (#6324) 팝업이 받는 로그인을 큰 창이 또 묻지 않게(selGoNow 와 같다).
-      if (resume ? plan.some((i) => i.kind === 'login' || i.kind === 'seat') : holdForLogin(plan, 'tile:' + t.key, t)) return;
+      if (resume && plan.some((i) => i.kind === 'login' || i.kind === 'seat')) { toast(HUB_COPY.loginNotYet); return; }
+      if (!resume && holdForLogin(plan, 'tile:' + t.key, t)) return;
       const item = plan[plan.length - 1]!;
       if ((item.kind === 'db' || item.kind === 'git') && (RUN.done.has(item.key) || RUN.skipped.has(item.key))) {
         RUN.plan = RUN.plan.filter((x) => x.key !== item.key);
