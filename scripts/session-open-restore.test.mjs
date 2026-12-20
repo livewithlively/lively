@@ -93,7 +93,7 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   //  ⚠ 순서가 계약이다 — 되살리기 → **말 전달** → 라우팅. 옮겨 간 뒤에 보내면 이 컴포넌트는 destroy 된
   //   뒤라 실패해도 아무도 모른다. beforeRoute 훅이 그 순서를 강제한다.
   //  #4996 — 같은 id 로 되살린 화면(stayIfSame)은 옮겨 가지 않는다 — 그때도 말 전달이 먼저고(beforeRoute(nextId, true)) 그 뒤엔 라우팅이 없다.
-  ok(/if \(beforeRoute\) await beforeRoute\(nextId, false\);[\s\S]{0,200}?opts\.onResumed\(nextId\)/.test(chat)
+  ok(/if \(beforeRoute\) await beforeRoute\(nextId, false\);[\s\S]{0,400}?opts\.onResumed\(nextId\)/.test(chat)
     && /if \(hint\?\.stayIfSame && nextId === target\.id && !moved\) \{\s*\n\s*if \(beforeRoute\) await beforeRoute\(nextId, true\);\s*\n\s*return true;/.test(chat),
     "③-j 되살린 세션에 말을 넣는 일이 화면 이동보다 먼저다");
   ok(/rememberFirstPrompt\(newId, text\)/.test(chat) && /export function rememberFirstPrompt/.test(read("web/v2/quick-session.ts")),
@@ -336,7 +336,8 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
     "⑩-C2a resumeSession 이 옮겨 갔나(true/false)를 돌려준다 — 종전엔 실패를 삼켜 부른 쪽이 몰랐다");
   const revive = chat.slice(chat.indexOf("async function reviveWithPrompt("), chat.indexOf("async function resumeSession("));
   ok(/routed = await resumeSession\(/.test(revive) && /if \(routed \|\| destroyed\) return;/.test(revive)
-    && /view\.input\.value = text;/.test(revive.slice(revive.indexOf("if (routed || destroyed) return;"))),
+    && /\n    giveBack\(\[text, leftover\]/.test(revive.slice(revive.indexOf("if (routed || destroyed) return;")))
+    && /function giveBack\(text: string\): void \{\s*\n\s*view\.input\.value = /.test(chat),
     "⑩-C2b ★ 끝내 못 열면 말풍선을 마감하고 친 글을 입력칸에 돌려준다(«이어서 여는 중…» 에 멈추지 않는다)");
   // C3 — 복원은 됐는데 말 전달만 실패해도 옮겨 간다. 그 글은 옮겨 간 화면의 입력칸으로.
   //  훅 본문은 **resumeSession 호출이 끝나는 자리**(finally)까지로 자른다 — 첫 `});` 로 자르면 api 호출 줄에서 끊겨
@@ -352,8 +353,8 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
     "⑩-C3c ★ 그 글이 **보이는** 대화로 연다 — 터미널이 첫 화면이면 입력칸이 숨어 «입력칸에 넣어 두었어요» 가 거짓말이 된다");
   // C4 — 되살리는 중 또 보내면 복원을 하나 더 띄우지 않는다.
   const guardAt = revive.indexOf("if (reviving) {");
-  ok(guardAt > 0 && guardAt < revive.indexOf("addPending(text)") && /reviving = true;/.test(revive) && /finally \{ reviving = false; \}/.test(revive),
-    "⑩-C4 되살리는 중의 재전송은 두 번째 복원을 띄우지 않는다(친 글은 입력칸으로)");
+  ok(guardAt > 0 && guardAt < revive.indexOf("reviving = true;") && /reviveLater\.push\([^\n]*\n[^\n]*\n\s*return;/.test(revive.slice(guardAt)) && /reviving = true;/.test(revive) && /finally \{ reviving = false; \}/.test(revive),
+    "⑩-C4 되살리는 중의 재전송은 두 번째 복원을 띄우지 않는다(그 말은 줄을 서서 앞의 말 뒤에 간다 — #6591)");
 }
 {
   const src = read("src/terminal/routes.ts");

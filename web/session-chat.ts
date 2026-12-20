@@ -63,7 +63,7 @@ import { withRetry } from './lib/restore-retry.js';   // #3891 — 복원 요청
 import { echoedInTurns, promptHead, sameSaid, unconfirmedRow } from './lib/outbox-echo.js';   // #4819 — 기록이 이미 보여 준 말은 «미확인» 대기 말풍선으로 다시 올리지 않는다
 import { queuedSay, sayIdOf, sayOrderTs } from './lib/queued-say.js';   // #4850 — 일하는 중에 친 사람 말(끼워 넣기 줄)도 사람 말 줄처럼 그린다
 import { canForceRestore, RESTORE_FORCE_LABEL } from './lib/restore-force.js';   // #3870 — «force 로 풀리는 모름» 인지는 서버가 말한다
-import { stopNoteOf, stopNoteWhy, stopAnswerPrompt, stopFreeAnswerPrompt, loadComposeDraft, saveComposeDraft, stopDraftSeen, markStopDraftSeen, type StopNote } from './lib/stop-note.js';   // #4695 T5 — 끄기 전에 남긴 쪽지 · 세션별 쓰던 글
+import { stopNoteOf, stopNoteWhy, stopAnswerPrompt, stopFreeAnswerPrompt, loadComposeDraft, moveComposeDraft, saveComposeDraft, stopDraftSeen, markStopDraftSeen, type StopNote } from './lib/stop-note.js';   // #4695 T5 — 끄기 전에 남긴 쪽지 · 세션별 쓰던 글
 import { endedSessPhrase, endedInError, sessLikeOfFacts, type EndFactsMsg } from './session-end-copy.js';   // #4783 — 꺼진 세션을 누가 끝냈나로 부른다
 import { olderLoader, olderNext, olderRequest } from './lib/older-autoload.js';   // #3778 «위로 더» 는 단추가 아니라 스크롤이 부른다
 import { watchShown } from './lib/shown.js';   // #5398 — 이 화면이 지금 보이나(숨은 탭 · 셸이 숨긴 세션) — 다시 보이면 따라잡는다
@@ -3238,6 +3238,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //  겉부터 맞춘다 — 못 맞추면(false · 던짐) 이 화면은 **아무것도 바꾸지 않은 채** 종전 길로 간다(알림 + onResumed — 옮겨 간 화면이 첫 지시를 받는다).
     //   먼저 바꾸고 나서 못 맞추면 셸이 이 화면을 부수고 다시 그리는데, 그 화면은 방금 보낸 말을 모른다(격리 리뷰).
     try { if (opts.onRekeyed?.(oldId, newId, row) === false) return false; } catch { return false; }
+    moveComposeDraft(oldId, newId, view.input.value);   // #6591 — 쓰던 글도 새 id 로(저장 자리가 세션 id 다)
     const more = row && typeof row === 'object' ? row as Record<string, unknown> : {};
     //  노드 좌표는 **새 박스가 뜬 자리**다(복원 응답의 node — 그 컴퓨터면 {id,…}, 중앙이면 없음). 옛 행의 좌표를 물려 쓰면, 그 컴퓨터에 있던
     //   세션을 중앙에서 이은 판(또는 그 반대)에서 터미널이 엉뚱한 자리로 붙는다. 중앙 기록 좌표(logNode)는 옛 좌표를 굳혀 둔다 —
@@ -3307,12 +3308,43 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     pd.state.remove(); running = false;
     view.settle(pd.t); view.busy(false);
     view.error(pd.t, '보내지 못했어요 — 세션은 다시 열었는데 이 말은 전달하지 못했습니다. 친 글은 입력칸에 돌려 두었어요.');
-    if (!view.input.value) { view.input.value = text; view.input.dispatchEvent(new Event('input')); }
+    giveBack(text);
+  }
+  /** 못 간 글을 입력칸에 돌려준다 — 그사이 쓰던 글이 있으면 그 앞에 붙인다(종전엔 그때 못 간 글을 버렸다, #6591). */
+  function giveBack(text: string): void {
+    view.input.value = view.input.value.trim() ? `${text}\n${view.input.value}` : text;
+    view.input.dispatchEvent(new Event('input'));
+  }
+  /** #6591 되살리는 동안 이어서 보낸 말들 — 앞의 말이 들어간 뒤 순서대로 넣는다(deliverReviveLater). */
+  const reviveLater: Array<{ text: string; pd: Pending }> = [];
+  /** 줄 선 말을 되살아난 세션에 넣는다. 하나라도 못 넣으면 거기서 멈추고 **남은 글을 돌려준다**(순서를 뒤집지 않는다). */
+  async function deliverReviveLater(newId: string): Promise<string> {
+    while (reviveLater.length) {
+      const { text, pd } = reviveLater[0]!;
+      if (pd.cancelled) { reviveLater.shift(); continue; }   // 사람이 거둔 말(글은 이미 입력칸에 있다)
+      try {
+        const r = await api(`/api/ui/terminal/sessions/${encodeURIComponent(newId)}/prompt`, { method: 'POST', body: JSON.stringify({ text }) }) as { outbox_id?: number };
+        pd.posting = false; reviveLater.shift();
+        if (r?.outbox_id) pd.obId = Number(r.outbox_id);
+        if (pd.cancelled) { if (r?.outbox_id) await cancelLateRow(newId, Number(r.outbox_id)); } else pd.state.textContent = '전달 대기 중 — AI 입력창이 뜨면 들어갑니다';
+      } catch { return takeReviveLater(); }
+    }
+    return '';
+  }
+  /** 줄 선 말풍선을 걷고 그 글을 한 덩이로 돌려준다(없으면 빈 글). */
+  function takeReviveLater(): string {
+    const left = reviveLater.splice(0).filter((x) => !x.pd.cancelled);
+    for (const { pd } of left) { pd.posting = false; dropPending(pd); pd.state.remove(); view.settle(pd.t); view.error(pd.t, '보내지 못했어요 — 친 글은 입력칸에 돌려 두었어요.'); }
+    return left.map((x) => x.text).join('\n');
   }
   async function reviveWithPrompt(text: string, drawn?: Pending): Promise<void> {
     if (reviving) {
-      if (!view.input.value) { view.input.value = text; view.input.dispatchEvent(new Event('input')); }
-      toast('세션을 이어서 여는 중이에요 — 열리면 그 세션에서 보내 주세요.');
+      //  #6591 — 되돌려 보내지 않고 줄을 세운다. 종전엔 입력칸으로 튕기고 알림만 띄웠는데, 곧 화면이 터미널로 넘어가며 그 글이 가려졌다.
+      const later = drawn ?? addPending(text);
+      later.posting = true;
+      later.state.textContent = '세션을 다시 여는 중이에요 — 열리면 앞의 말에 이어 전달합니다.';
+      reviveLater.push({ text, pd: later });
+      view.scrollToBottom();
       return;
     }
     reviving = true;
@@ -3324,6 +3356,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     pd.state.textContent = '준비 중이에요 — AI 를 다시 띄워 이 말을 전달합니다(보통 5초 안팎 걸립니다).';
     view.scrollToBottom();
     let routed = false;
+    //  줄 선 말을 넣고, 못 넣은 글은 사람이 보는 입력칸으로 — 이 화면이 이어 가면 여기, 옮겨 가면 그 화면(kept = 이미 그리로 보낸 글).
+    const sendLater = async (newId: string, stay: boolean, kept: string): Promise<void> => {
+      const queued = reviveLater.length > 0;
+      const left = await deliverReviveLater(newId);
+      if (queued && stay && !destroyed) void syncOutbox();   // 방금 넣은 말풍선을 서버 큐 행에 잇는다
+      if (!left) return;
+      if (stay) { modeChosen = true; giveBack(left); } else rememberUnsentDraft(newId, [kept, left, kept ? '' : view.input.value].filter((x) => x.trim()).join('\n'));
+    };
     try {
       routed = await resumeSession(null, {
         canRestore: true,
@@ -3333,7 +3373,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         //  #4996 — 같은 id 로 되살아났으면 이 화면이 그대로 이어 간다(reviveInPlace) — 옮겨 갈 화면에 첫 지시를 맡기지 않는다.
         //  #5835 — 되살리는 사이에 사람이 이 말을 거뒀다(Esc) — 세션은 다시 떴지만 **이 말은 넣지 않는다.** 글은 이미 입력칸에 돌려줬다
         //   (옮겨 가는 판이면 옮겨 간 화면의 입력칸으로 — opts.draft).
-        if (pd.cancelled) { if (stay) reviveInPlace(null); else rememberUnsentDraft(newId, text); return; }
+        if (pd.cancelled) { if (stay) reviveInPlace(null); else rememberUnsentDraft(newId, text); await sendLater(newId, stay, stay ? '' : text); return; }
         if (stay) reviveInPlace(pd); else rememberFirstPrompt(newId, text);
         try {
           const r = await api(`/api/ui/terminal/sessions/${encodeURIComponent(newId)}/prompt`, { method: 'POST', body: JSON.stringify({ text }) }) as { outbox_id?: number };
@@ -3343,6 +3383,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
           if (pd.cancelled) {
             if (!stay) { takeFirstPrompt(newId); rememberUnsentDraft(newId, text); }
             if (r?.outbox_id) await cancelLateRow(newId, Number(r.outbox_id));
+            await sendLater(newId, stay, stay ? '' : text);
             return;
           }
           //  #4996 — 그 자리에서 이어 가는 화면은 이 말을 서버 큐 행에 잇고(대기·실패·다시 보내기 줄) 지켜볼 곳을 정해 읽기를 건다 —
@@ -3352,25 +3393,29 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
             if (src) schedule();
             void syncOutbox();
           }
+          await sendLater(newId, stay, '');
         } catch (e: any) {
           pd.posting = false;
-          if (pd.cancelled) { if (!stay) { takeFirstPrompt(newId); rememberUnsentDraft(newId, text); } return; }   // #5835 — 이미 거둔 말
-          if (stay) { undeliveredInPlace(pd, text); return; }
+          if (pd.cancelled) { if (!stay) { takeFirstPrompt(newId); rememberUnsentDraft(newId, text); } await sendLater(newId, stay, stay ? '' : text); return; }   // #5835 — 이미 거둔 말
+          const all = [text, takeReviveLater()].filter(Boolean).join('\n');   // 뒤의 말만 먼저 보내지 않는다(순서)
+          if (stay) { undeliveredInPlace(pd, all); return; }
           takeFirstPrompt(newId);              // 안 간 말을 간 것처럼 그리지 않는다
-          rememberUnsentDraft(newId, text);    // 옮겨 간 화면의 입력칸으로(opts.draft)
+          rememberUnsentDraft(newId, [all, view.input.value].filter((x) => x.trim()).join('\n'));   // 그사이 쓰던 글도 함께 · 옮겨 간 화면의 입력칸으로(opts.draft)
           toast(`세션은 이어서 열었는데 보낸 말은 전달하지 못했어요 — 입력칸에 다시 넣어 두었어요. ${e?.message || ''}`.trim());
         }
       });
     } finally { reviving = false; }
     pd.posting = false;
+    const leftover = takeReviveLater();   // #6591 — 못 열었으면(또는 전달이 끝난 틈에 줄을 섰으면) 줄 선 말도 함께 돌려준다
+    if (routed && leftover && !destroyed) giveBack(leftover);
     if (routed || destroyed) return;
-    if (pd.cancelled) return;   // #5835 — 사람이 이미 거둔 말이다(말풍선은 걷었고 글은 입력칸에 있다)
+    if (pd.cancelled) { if (leftover) giveBack(leftover); return; }   // #5835 — 사람이 이미 거둔 말이다(말풍선은 걷었고 글은 입력칸에 있다)
     //  못 열었다 — 사유는 resumeSession 이 토스트로 이미 말했다. 여기서는 **그 말이 안 갔다는 사실**을 제자리에 남긴다.
     dropPending(pd);
     pd.state.remove(); running = false;
     view.settle(pd.t); view.busy(false);
     view.error(pd.t, '보내지 못했어요 — 세션을 이어서 열지 못했습니다. 친 글은 입력칸에 돌려 두었어요.');
-    if (!view.input.value) { view.input.value = text; view.input.dispatchEvent(new Event('input')); }
+    giveBack([text, leftover].filter(Boolean).join('\n'));
   }
 
   /**
@@ -3474,6 +3519,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //  ⚠ 라우팅 **전에** 훅을 부른다(#2439) — 되살린 세션에 말을 넣는 일이 여기서 일어나야 한다. 옮겨 간 뒤에
       //   넣으면 이 컴포넌트는 이미 destroy 된 뒤라 실패해도 아무도 모른다.
       if (beforeRoute) await beforeRoute(nextId, false);
+      if (nextId !== target.id) moveComposeDraft(target.id, nextId, view.input.value);   // #6591 — 옮겨 간 화면이 쓰던 글을 이어받게
       // 라우팅은 호출자(탭)에게 — 전역 주소를 여기서 바꾸면 숨은 탭의 복원이 활성 탭을 끌고 간다(opts.onResumed 주석).
       if (opts.onResumed) opts.onResumed(nextId);
       else location.hash = '#/s/' + encodeURIComponent(nextId);

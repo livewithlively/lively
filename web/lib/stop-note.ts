@@ -122,6 +122,18 @@ export function saveComposeDraft(sessionId: string, text: string, now = Date.now
   } catch { /* 저장소가 막혔다 — 종전대로 메모리에만 남는다 */ }
 }
 
+/**
+ * 세션 id 가 바뀌었다(되살리기가 새 id 를 만들었다) — 쓰던 글을 새 id 로 옮긴다(#6591). 저장 자리가 세션 id 라 안 옮기면 새 화면이 못 찾는다.
+ *  `typed` — 지금 입력칸의 글(저장은 0.4초 늦으므로 이것이 먼저다). 새 id 에 이미 쓰던 글이 있으면 덮지 않는다.
+ */
+export function moveComposeDraft(oldId: string, newId: string, typed = '', now = Date.now(), s?: Store | null): void {
+  if (!oldId || !newId || oldId === newId) return;
+  const t = typed.trim() ? typed : loadComposeDraft(oldId, now, s);
+  if (!t.trim() || loadComposeDraft(newId, now, s)) return;
+  saveComposeDraft(newId, t, now, s);
+  saveComposeDraft(oldId, '', now, s);
+}
+
 /** 이 쪽지의 쓰다 만 글을 이미 입력칸에 돌려 둔 적이 있나 — 사람이 지운 뒤 다시 채우지 않으려고(쪽지는 끈 시각으로 갈린다). */
 export function stopDraftSeen(sessionId: string, at: number, s?: Store | null): boolean {
   const st = store(s);

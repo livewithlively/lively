@@ -75,8 +75,10 @@
 //       (#4940 격리 리뷰 실측: 터미널이 초점을 가져가 이어 치는 값이 하네스 입력칸으로 갔다)
 //   W41 #5809 넘길 때 입력칸에 쓰는 중이라 대화창에 붙들어 둔 판(W5) → 그 글을 보내면, 그 말이 들어간 뒤 터미널로(붙든 채 영영 남지 않는다)
 //       (상민님 2026-11-26: «프롬프트 보내고 하네스 띄우기 전에 하나 더 보내면 하네스가 떴는데도 터미널로 안 넘어간다»)
-//   W42 #5809 멈춘 세션에 말을 보내 되살리는 중에 한 번 더 보냈다 → 그 말은 입력칸으로 돌아온다(종전 그대로) → 하네스가 떠도 쓰는 중이라 대화창
-//       → 돌아온 글을 보내면 그 말이 들어간 뒤 터미널로
+//   W42 #6591 멈춘 세션에 말을 보내 되살리는 중에 한 번 더 보냈다 → 튕기지 않고 줄을 서서, 앞의 말 뒤에 서버로 간다(종전: 입력칸으로 튕기고
+//       알림만 — 곧 터미널로 넘어가며 그 글이 가려졌다) · 터미널로 한 번 넘어간다
+//   W42b 같은데 서버가 **새 세션 id** 를 만들었다(노드 세션) · 첫 말은 /compact → 둘 다 새 id 로 순서대로 · 쓰다 만 글은 입력칸과 새 id 의 기억에
+//   W42c 되살리기가 실패했다 → 두 말 다 입력칸으로 돌아온다(그사이 쓰던 글도 남는다)
 //   W43 #5809 붙들어 둔 판에서 사람이 [⋯ ▸ 보기] 로 터미널에 갔다가 대화로 돌아왔다 → 그 뒤에 보내도 대화창에 머문다(고른 화면이 이긴다)
 //   W44 #6165 꺼진 세션에 말을 보내 되살렸는데 서버가 **새 세션 id** 를 만들었다(그 컴퓨터의 세션 · 강제 복원) → 같은 화면이 그 id 를 이어받는다
 //        (옮겨 가지 않음 · 알림 없음 · onRekeyed 한 번 · 말은 새 id 로 · 액자도 새 id · 이전 대화와 보낸 말이 한 번씩 · 그 말이 들어간 뒤 터미널)
@@ -197,6 +199,7 @@ async function PAGE_MAIN() {
   const FETCHES = [];
   //  #6165 W44~W49 — 복원이 **새 세션 id** 를 만든다(그 컴퓨터의 세션 · 강제 복원). 응답 모양은 서버(routes.ts 복원)와 같다.
   const RESTORE = {
+    "box-w42b": { ok: true, resumed: "precise", session: { id: "box-w42bn", label: "세션", harness: "claude", chatMode: "tmux" } },
     "box-w44": { ok: true, resumed: "precise", session: { id: "box-w44n", label: "세션", harness: "claude", chatMode: "tmux", agentState: "idle" } },
     "box-w45": { ok: true, resumed: "fresh", session: { id: "box-w45n", label: "세션", harness: "claude", chatMode: "tmux" } },
     "box-w46": { ok: true, resumed: "precise", session: { id: "box-w46n", label: "세션", harness: "claude", chatMode: "tmux" } },
@@ -232,7 +235,8 @@ async function PAGE_MAIN() {
   const PROMPTED = {};                                                 // 세션별 «말을 큐에 넣었다»
   let VIEW_EVS = 0;                                                    // #4996 보는 것이 바뀌었다는 알림(셸이 곧바로 도장을 찍는다)
   window.addEventListener("lively:session-view", () => { VIEW_EVS++; });                                                  // 기록 읽기마다 { sid, start, end } — W23 주기 · W26 겹침
-  window.fetch = async (url) => {
+  const PROMPTS = {};                                                  // 세션별 받은 말(순서대로)
+  window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href);
     if (/\/transcript$/.test(u.pathname)) {
       //  진짜 서버처럼 창(from · 크기)을 머리에 싣는다 — 안 실으면 화면의 폴링이 «파일이 줄었다(교체)» 로 읽고 처음부터 다시 그린다(낙관 턴이 사라진다).
@@ -293,12 +297,15 @@ async function PAGE_MAIN() {
     if (/\/restore$/.test(u.pathname)) {                              // W21 — 느린 복원(같은 id 로 다시 띄웠다)
       const sid = decodeURIComponent((/\/sessions\/([^/]+)\/restore$/.exec(u.pathname) || [])[1] || "");
       await sleep(900);
+      if (sid === "box-w42c") return J({ error: "그 컴퓨터가 꺼져 있어요" }, 409);   // W42c — 되살리기 실패
       RESTORED[sid] = true;
       if (RESTORE[sid]) return J(RESTORE[sid]);                        // #6165 — 서버가 새 id 를 만든 복원(W44~W49)
       return J({ session: { id: sid } });
     }
     if (/\/prompt$/.test(u.pathname)) {                               // 큐에 넣었다 — 그 뒤부터 큐 행이 선다(W21)
-      PROMPTED[decodeURIComponent((/\/sessions\/([^/]+)\/prompt$/.exec(u.pathname) || [])[1] || "")] = true;
+      const psid = decodeURIComponent((/\/sessions\/([^/]+)\/prompt$/.exec(u.pathname) || [])[1] || "");
+      PROMPTED[psid] = true;
+      (PROMPTS[psid] ||= []).push(JSON.parse((init && init.body) || "{}").text);
       return J({ outbox_id: 7 });
     }
     return J({ error: "no" }, 404);
@@ -1054,31 +1061,26 @@ async function PAGE_MAIN() {
         R.w41.echoAfterSend = ECHO["box-w41"].at - sentAt;
         v.done();
       }
-      // W42 — 멈춘 세션 · 되살리는 중에 한 번 더 보냄(입력칸으로 돌아옴) → 하네스가 뜸 → 돌아온 글을 보냄
-      {
-        const v = mount("box-w42", "ink=300", {}, false);
+      // W42 · W42b · W42c — 되살리는 중에 한 번 더 보냄
+      for (const [k, first, id2] of [["w42", "되살리며 보낸 말 W42", "box-w42"], ["w42b", "/compact", "box-w42bn"], ["w42c", "되살리며 보낸 말 W42c", "box-w42c"]]) {
+        const id = "box-" + k, second = "뜨기 전에 한 번 더 " + k;
+        const v = mount(id, "ink=300", { onRekeyed: () => true }, false);
         await sleep(400);
         const inp = v.input();
-        inp.focus(); inp.value = "되살리며 보낸 말 W42"; inp.dispatchEvent(new Event("input"));
-        submit(inp);
-        echoAt("box-w42", 2200, "되살리며 보낸 말 W42");
+        const type = (t) => { inp.focus(); inp.value = t; inp.dispatchEvent(new Event("input")); };
+        const toast0 = document.getElementById("toasts").textContent.length;
+        type(first); submit(inp);
+        echoAt(id2, 2200, first);
         await sleep(300);                                               // 복원 요청(0.9초)이 도는 중
-        inp.focus(); inp.value = "뜨기 전에 한 번 더 W42"; inp.dispatchEvent(new Event("input"));
-        submit(inp);
-        await sleep(200);
-        R.w42 = { bounced: inp.value, toasts: document.getElementById("toasts").textContent };
-        await sleep(3400);                                              // 복원 → 숨겨 붙임 → 그림 → 첫 말이 들어감: 넘길 때 입력칸에 돌아온 글이 있다
-        R.w42.held = v.snap();
-        R.w42.heldValue = inp.value;
-        nextEcho("box-w42", 1200, "뜨기 전에 한 번 더 W42");
-        const sentAt = Date.now();
-        inp.focus();
-        submit(inp);
-        await sleep(3000);
-        R.w42.after = v.snap();
-        R.w42.termAfterSend = v.termAt() ? v.t0 + v.termAt() - sentAt : 0;
-        R.w42.echoAfterSend = ECHO["box-w42"].at - sentAt;
-        R.w42.n = v.count("뜨기 전에 한 번 더 W42");
+        type(second); submit(inp);
+        await sleep(100);
+        const r = R[k] = { inputAfter: inp.value, shown: v.count(second), toasts: document.getElementById("toasts").textContent.slice(toast0) };
+        if (k !== "w42") type("쓰다 만 글 " + k);
+        if (k === "w42b") inp.blur();
+        await sleep(3400);
+        r.sent = PROMPTS[id2] || []; r.sentOld = id === id2 ? [] : PROMPTS[id] || [];
+        r.after = v.snap(); r.input = inp.value; r.n = v.count(second);
+        r.draft = [localStorage.getItem("lv-compose:" + id), localStorage.getItem("lv-compose:" + id2)];
         v.done();
       }
       // W43 — 붙들어 둔 판에서 사람이 [보기] 로 터미널에 갔다가 대화로 돌아왔다 → 보내도 대화창
@@ -1360,12 +1362,17 @@ check((w29b.after || {}).term && w29b.termAt >= w29b.echoAt && w29b.termAt <= w2
     "W41 그 글을 보낸 직후엔 아직 대화창이다 — 보낸 말이 들어가기를 기다린다(말풍선이 보인다)", { sent: w41.sent, qn: w41.qn });
   check((w41.after || {}).term === true && w41.termAfterSend >= w41.echoAfterSend && w41.termAfterSend <= w41.echoAfterSend + 1500,
     "W41 ★ 붙들어 둔 판에서 보낸 말이 들어간 뒤 터미널로 넘어간다(종전: 영영 대화창)", { after: w41.after, termAfterSend: w41.termAfterSend, echoAfterSend: w41.echoAfterSend });
-  check(w42.bounced === "뜨기 전에 한 번 더 W42" && /이어서 여는 중/.test(w42.toasts || ""),
-    "W42 전제 — 되살리는 중에 한 번 더 보낸 말은 입력칸으로 돌아오고 안내가 뜬다", { bounced: w42.bounced, toasts: w42.toasts });
-  check((w42.held || {}).term === false && w42.heldValue === "뜨기 전에 한 번 더 W42",
-    "W42 전제 — 하네스가 뜨고 첫 말이 들어가도, 돌아온 글이 입력칸에 있어 대화창에 붙든다", { held: w42.held, value: w42.heldValue });
-  check((w42.after || {}).term === true && w42.termAfterSend >= w42.echoAfterSend && w42.termAfterSend <= w42.echoAfterSend + 1500 && w42.n >= 1,
-    "W42 ★ 돌아온 글을 보내면 그 말이 들어간 뒤 터미널로 넘어간다(종전: 하네스가 떴는데도 영영 대화창)", { after: w42.after, termAfterSend: w42.termAfterSend, echoAfterSend: w42.echoAfterSend, n: w42.n });
+  check(w42.inputAfter === "" && w42.shown === 1 && !/이어서 여는 중/.test(w42.toasts),
+    "W42 ★ 되살리는 중에 한 번 더 보낸 말이 튕기지 않는다(입력칸은 비고 말풍선으로 남는다)", w42);
+  check(JSON.stringify(w42.sent) === JSON.stringify(["되살리며 보낸 말 W42", "뜨기 전에 한 번 더 w42"]) && (w42.after || {}).term,
+    "W42 ★ 두 말이 보낸 순서대로 서버로 가고 터미널로 넘어간다", w42);
+  const w42b = R.w42b || {}, w42c = R.w42c || {};
+  check(JSON.stringify(w42b.sent) === JSON.stringify(["/compact", "뜨기 전에 한 번 더 w42b"]) && w42b.sentOld.length === 0,
+    "W42b ★ 새 세션 id 로 되살아나도 두 말이 순서대로 새 세션으로 간다", w42b);
+  check(w42b.input === "쓰다 만 글 w42b" && !w42b.draft[0] && /쓰다 만 글 w42b/.test(w42b.draft[1] || ""),
+    "W42b ★ 쓰다 만 글이 입력칸에 남고 기억도 새 id 로 옮겨진다", w42b);
+  check(w42c.sent && w42c.sent.length === 0 && w42c.input === "되살리며 보낸 말 W42c\n뜨기 전에 한 번 더 w42c\n쓰다 만 글 w42c" && (w42c.after || {}).chatShown,
+    "W42c ★ 되살리지 못하면 보낸 말도 쓰던 글도 전부 입력칸에 돌아온다", w42c);
   check(w43.toTerm && (w43.atTerm || {}).term === true && w43.toChat && (w43.atChat || {}).term === false && (w43.after || {}).term === false,
     "W43 붙들어 둔 판에서 사람이 [보기] 로 화면을 직접 골랐으면(터미널 → 대화) 그 뒤에 보내도 고른 대화창에 머문다", w43);
 }
