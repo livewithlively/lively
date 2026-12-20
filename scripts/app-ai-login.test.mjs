@@ -353,7 +353,8 @@ if (!chrome) {
         if (h === "codex") return J({ loggedIn: srv.codex, url: "https://auth.openai.com/codex/device", code: "GTMY-691A5", step: "open-url" });
         return J({ loggedIn: false, url: "https://claude.ai/oauth/authorize?code=true", needsPaste: true, step: "paste-code" });
       }
-      if (p === "/api/ui/me/headless") return J({ needed: srv.hlNeeded, harnesses: [{ key: "claude", label: "Claude Code", connected: false }, { key: "codex", label: "Codex", connected: false }] });
+      //  (#6324) codexSeat — 앱이 자료 정리용 로그인을 올렸다(서버가 그 자격을 저장했다) → 그 AI 는 승인됨.
+      if (p === "/api/ui/me/headless") return J({ needed: srv.hlNeeded, harnesses: [{ key: "claude", label: "Claude Code", connected: false }, { key: "codex", label: "Codex", connected: srv.codexSeat === true }] });
       if (p === "/api/ui/org/connect-status") return J({ prereq: { vault_ready: true, callback_url: null }, can_collect: true, gateway_url: null, apps: [] });
       if (p === "/api/ui/repos") return J({ repos: [] });
       if (p === "/api/ui/me/welcome") return J({ done: false, progress: null });
@@ -391,7 +392,7 @@ if (!chrome) {
       if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } } if (host) host.remove();
       if (HUB.resetHubRun) HUB.resetHubRun();
       document.getElementById("toasts").replaceChildren();
-      srv.codex = false; srv.starts = []; srv.claudePc = false; srv.codexPc = false;
+      srv.codex = false; srv.starts = []; srv.claudePc = false; srv.codexPc = false; srv.codexSeat = false;
       location.hash = "#/welcome"; await sleep(10);
       host = document.createElement("div"); document.getElementById("root").append(host);
       if (deviceHub) cur = HUB.renderConnectHub(host, { mode: "onboarding", pane: null, drive: null, onDone: () => {} });
@@ -424,6 +425,8 @@ if (!chrome) {
         reopen: shown(g && g.querySelector(".ob-gs-reopen")),
         wait: g && shown(g.querySelector(".ob-gs-wait:not(.ob-gs-twice)")) ? g.querySelector(".ob-gs-wait:not(.ob-gs-twice)").textContent.trim() : null,
         panel: !!g,
+        //  (#6324) 로그인 뒤 같은 칸에서 잇는 둘째 걸음의 머리 줄(마친 것 + 남은 것).
+        next: g && g.querySelector(".aiacct-next") ? g.querySelector(".aiacct-next").textContent.trim() : null,
         //  (#6173) 로그인 걸음(2번)의 검은 기다리는 말 — 둘째 로그인에서는 빨간 한 줄만 남아야 한다.
         loginWait: g && shown(g.querySelector('.ob-gs[data-step="2"] .ob-gs-wait:not(.ob-gs-twice)')) ? g.querySelector('.ob-gs[data-step="2"] .ob-gs-wait:not(.ob-gs-twice)').textContent.trim() : null,
         //  설치 막대(#6065) — 설치 도구의 걸음 글 · 글줄은 비추지 않고 막대 하나만
@@ -732,10 +735,18 @@ if (!chrome) {
     await step("pc2", async () => {
       await press(gpt(), ".ob-ai-go"); await sleep(200);
       const first = view(gpt());
-      answer({ ok: true }); await sleep(300);
+      answer({ ok: true }); await sleep(300);   // 앱이 자료 정리용을 올렸다 — 서버의 판정은 아직 그대로(늦게 안다)
       const second = view(gpt());
       pcAnswer({ ok: true, already: false }); await sleep(300);
       return { first, second, done: view(gpt()) };
+    });
+    //  PC2F — (#6324 격리 리뷰 2) PC2 인데 앱의 자료 정리용 올리기가 실패했다 → 이 PC 로그인 뒤 같은 칸에서 승인(2/2)을 잇는다(처음 설정 끝의 창이 다시 묻지 않게)
+    bridge({ withAiTool: true, withPc: true }); srv.appLogin = true; srv.hlNeeded = true; await mount();
+    await step("pc2f", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(200);
+      answer({ ok: false, reason: "upload", error: "저장 실패" }); await sleep(300);
+      pcAnswer({ ok: true, already: false }); await sleep(300);
+      return { done: view(gpt()) };
     });
     //  PC3 — ChatGPT · 이 서버가 넘겨받지 않는다 → 올리는 로그인 없이 이 PC 로그인만(중앙으로 밀려나지 않는다)
     bridge({ withAiTool: true, withPc: true }); srv.appLogin = false; srv.hlNeeded = true; await mount();
@@ -1056,13 +1067,16 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
   });
   //  ── #6237 이 PC 에 로그인하는 다리(aiPcLogin)가 있는 앱의 [연결] ──
   const PCC = { harness: "claude" }, PCX = { harness: "codex" };
-  await t("PC1 ★ 앱(aiPcLogin) · Claude [연결] — 이 PC 로그인 1번 · 도구 다리 · 서버 로그인 · 올리는 로그인 0번 · 끝나면 «이 컴퓨터에 연결됐어요» → 노드가 알려 «연결됨»", () => {
+  //  (#6324 2026-12-20 원준 «로그인 한 번에 그 팝업에서 다 되게 … 그 다음 아예 모달 띄워서 첫번째가 클로드 연결을 한 번 더») 처음 설정의 Claude 는
+  //   이 PC 로그인을 마치면 같은 칸에서 라이블리 서버 로그인(2/2)을 잇는다 — 종전엔 «이 컴퓨터에 연결됐어요» 로 끝나고 나중에 다른 창이 다시 물었다.
+  await t("PC1 ★ 앱(aiPcLogin) · Claude [연결] — 이 PC 로그인 1번 · 도구 다리 · 올리는 로그인 0번 · 끝나면 같은 칸에서 서버 로그인(2/2) → 노드가 알려 «연결됨»", () => {
     const d = ok("pc1");
     assert.deepEqual(d.asked.pcCalls, [PCC], `★ 이 PC 로그인을 부르지 않았다: ${JSON.stringify(d.asked.pcCalls)}`);
     assert.deepEqual([d.asked.toolCalls, d.asked.calls, d.asked.starts], [[], [], []], "★ 이 PC 로그인 말고 다른 길(도구 다리 · 올리는 로그인 · 서버 로그인)도 탔다");
     assert.deepEqual(d.asked.steps.slice(0, 1), ["이 컴퓨터에 설치"]);
     assert.equal(d.asked.codeLink, "중앙 컴퓨터에 로그인", "이 PC 로그인 칸의 다른 길이 «코드로 로그인» 이다");
-    assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
+    assert.equal(d.done.next, "✓ 이 컴퓨터에 로그인했어요라이블리 서버에도 한 번 로그인하면 끝나요. (2/2)", JSON.stringify(d.done));
+    assert.deepEqual([d.done.calls, d.done.starts], [[], ["claude"]], "★ 둘째 걸음이 이 PC 로그인을 서버로 올렸거나 서버 로그인을 시작하지 않았다");
     assert.equal(d.after.connected, true, "노드가 알린 뒤에도 줄이 «연결됨» 이 아니다(다시 읽지 않았다)");
   });
   await t("PC2 앱(aiPcLogin) · ChatGPT · 이 서버가 넘겨받음 · 자료 정리용 필요 — 올리는 로그인(자료 정리용) 1번 → 이 PC 로그인 1번(내 세션용을 올리지 않는다)", () => {
@@ -1072,11 +1086,18 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.ok(!d.done.calls.some((c) => c.purpose === "login"), "★ 내 세션용 로그인을 서버로 올렸다");
     assert.deepEqual(d.done.starts, []);
     assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
+    //  (#6324) 이 칸이 자료 정리용을 이미 올렸다 — 서버 판정이 아직 «필요» 여도 같은 승인을 둘째 걸음으로 다시 묻지 않는다.
+    assert.equal(d.done.next, null, `★ 방금 올린 자료 정리용을 또 물었다: ${JSON.stringify(d.done)}`);
+  });
+  await t("PC2F ★ 앱의 자료 정리용 올리기가 실패했다 — 이 PC 로그인 뒤 같은 칸에서 승인(2/2)을 잇는다(올리려 했다는 것만으로 «했다» 고 보지 않는다)", () => {
+    const d = ok("pc2f");
+    assert.equal(d.done.next, "✓ 로그인했어요자료 정리용으로 한 번만 더 허용하면 끝나요. (2/2)", JSON.stringify(d.done));
   });
   await t("PC3 ★ 앱(aiPcLogin) · ChatGPT · 이 서버가 넘겨받지 않음 — 올리는 로그인 없이 이 PC 로그인만 · 중앙(코드 로그인)으로 밀려나지 않는다", () => {
     const d = ok("pc3");
     assert.deepEqual([d.asked.calls, d.asked.pcCalls, d.asked.starts], [[], [PCX], []]);
-    assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
+    //  (#6324) 자료 정리용을 앱이 올리지 못하는 서버 — 그 승인은 같은 칸에서 둘째 걸음으로 받는다(처음 설정 끝의 창이 다시 묻지 않게).
+    assert.equal(d.done.next, "✓ 로그인했어요자료 정리용으로 한 번만 더 허용하면 끝나요. (2/2)", JSON.stringify(d.done));
     assert.deepEqual(d.done.starts, [], "중앙 로그인으로 밀려났다");
   });
   await t("PC4 [중앙 컴퓨터에 로그인] — PC 로그인을 멈추고 기기를 중앙으로 바꿔 서버 로그인만 시작한다", () => {

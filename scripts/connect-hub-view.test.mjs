@@ -788,6 +788,40 @@ t("ST3 ★ 로그인한 AI 가 화면에서 승인할 수 없는 것(제미나�
   assert.equal(need().seatFor([AIT("antigravity", "Gemini", "on"), AIT("claude", "Claude", "off")], { needed: true, ok: [], have: [] }, INL), null);
   assert.equal(need().seatFor([], { needed: true, ok: [], have: [] }, INL), null);
 });
+//  (#6324 2026-12-20 원준 «로그인 한 번에 그 팝업에서 다 되게 … 그 다음 아예 모달 띄워서 첫번째가 클로드 연결을 한 번 더») AI 카드의 팝업이 로그인 뒤 같은 칸에서 이을 것.
+const LN = (o) => { const f = need().loginNext; assert.equal(typeof f, "function", "loginNext 가 없다 — 로그인 뒤 같은 팝업에서 이을 것을 정하지 않는다");
+  return f({ ai: "claude", pc: true, central: false, hl: { needed: true, ok: [], have: [] }, inline: INL, wantsServer: false, ...o }); };
+t("LX1 ★ 이 PC 의 Claude 로그인 · 서버 로그인 없음 · 승인 필요(세션 로그인 빌려 씀) → 서버 로그인", () => { assert.equal(LN({}), "central"); });
+t("LX2 ★ 이 PC 의 Claude · 서버가 곧 쓴다(처음 설정 · 고른 앱) → 승인이 필요 없어도 서버 로그인", () => {
+  assert.equal(LN({ hl: { needed: false, ok: [], have: [] }, wantsServer: true }), "central");
+  assert.equal(LN({ hl: null, wantsServer: true }), "central");
+});
+t("LX3 이 PC 의 Claude · 서버가 쓸 일이 없다 · 모른다 → 잇지 않는다", () => {
+  assert.equal(LN({ hl: { needed: false, ok: [], have: [] } }), null);
+  assert.equal(LN({ hl: null }), null);
+  assert.equal(LN({ hl: { needed: true, ok: ["claude"], have: ["claude"] } }), null);
+});
+t("LX4 ★ 서버의 Claude 로그인이 이미 있거나 방금 했다 — 세션 로그인이 승인도 맡는다(판정이 늦어도 needed) → 잇지 않는다", () => {
+  assert.equal(LN({ central: true }), null);
+  assert.equal(LN({ pc: false }), null);
+  assert.equal(LN({ pc: false, wantsServer: true }), null);
+});
+t("LX5 ★ 세션 로그인을 빌려 쓰지 않는 워크스페이스(lease false) — 이 PC 로그인 뒤 · 서버 로그인 뒤 모두 승인을 잇는다(서버 로그인은 고른 앱이 쓸 때만)", () => {
+  const off = { needed: true, ok: [], have: [], lease: false };
+  assert.equal(LN({ hl: off }), "seat");
+  assert.equal(LN({ hl: off, wantsServer: true }), "central");
+  assert.equal(LN({ hl: off, pc: false }), "seat");
+  assert.equal(LN({ hl: off, central: true }), "seat");
+});
+t("LX6 ★ ChatGPT — 세션 로그인이 승인을 맡지 않는다 → 승인이 필요하면 seat · 아니면 null · 서버 로그인을 잇지 않는다", () => {
+  assert.equal(LN({ ai: "codex", pc: false }), "seat");
+  assert.equal(LN({ ai: "codex", pc: true, wantsServer: true }), "seat");
+  assert.equal(LN({ ai: "codex", pc: false, hl: { needed: true, ok: ["codex"], have: ["codex"] } }), null);
+});
+t("LX7 ★ 공용 계정의 서버 Claude 로그인은 남의 것까지 바꾼다 → 이어 열지 않는다 · 화면에서 승인할 수 없는 AI → null", () => {
+  assert.equal(LN({ shared: true, wantsServer: true }), null);
+  assert.equal(LN({ ai: "antigravity", pc: false }), null);
+});
 const SEATC = { harness: "codex", label: "ChatGPT" };
 const SFO = (o) => ({ plan: [], canDrive: true, tried: false, ...(o || {}) });
 const sf = (seat, o) => { const f = need().seatAtFinish; assert.equal(typeof f, "function", "seatAtFinish 가 없다 — 끝내기 전에 승인이 남았는지 보는 판정이 없다"); return f(seat, SFO(o)); };

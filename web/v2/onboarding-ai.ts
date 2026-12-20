@@ -17,7 +17,7 @@
 //    ai-login-panel 의 runApp · lib/app-ai-login.ts). 그 길에서는 자료 정리용 승인도 이 자리에서 이어 받는다(허용을 두 번 묻는다).
 //    웹 브라우저 · 구 앱 · 넘겨받지 않는 서버는 종전 그대로다.
 import { api } from '../core.js';
-import { aiLoginPanel, confirmSharedLogin, type AiLoginAccount, type AiLoginPanel } from '../ai-login-panel.js';
+import { aiLoginPanel, confirmSharedLogin, type AiLoginAccount, type AiLoginNext, type AiLoginPanel } from '../ai-login-panel.js';
 import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
 
 /** /api/ui/me/ai-accounts 의 한 줄 — 이 장면이 읽는 칸만. */
@@ -80,6 +80,11 @@ export interface AiListHooks {
    *  direct는 기기 목록의 [연결]이다. 없으면 명시적으로 청한 공통 흐름이다.
    */
   onLogin?(key: string, central: boolean, direct?: boolean): boolean;
+  /**
+   * (#6324) 그 AI 의 로그인을 마친 뒤 같은 칸에서 이어 받을 것(이 PC 로그인 뒤 서버 로그인 · 자료 정리 승인) — 부른 쪽이 서버에 물어 정한다.
+   *  없으면 로그인으로 끝난다. pc — 방금 마친 것이 이 PC 의 로그인 · peek — 시작할 때 미리 묻는다(«로그인은 두 번이에요»).
+   */
+  afterLogin?(key: string, o: { pc: boolean; peek?: boolean }): Promise<AiLoginNext>;
   esc(s: unknown): string;
   noneText: string;
 }
@@ -114,8 +119,12 @@ export interface AiList {
   /** (#6237) 그 AI 의 **중앙 컴퓨터** 로그인 칸을 편다(내 컴퓨터가 이미 연결돼 있어도). 펴지 못했으면(없는 AI · 이미 중앙 로그인) 거짓.
    *  resume(#5999) — 하던 로그인을 잇는다(화면을 새로 세웠다): 도는 로그인을 새로 띄우지 않아, 사람이 이미 연 주소 · 받은 코드가 그대로 산다.
    *  again — 이미 로그인돼 있어도 편다(곧 끝남 · 다시 로그인). onDone — 이 칸에서 로그인이 새로 됐다. */
-  openCentral(key: string, o?: { resume?: boolean; again?: boolean; onDone?: () => void }): boolean;
+  openCentral(key: string, o?: { resume?: boolean; again?: boolean; onDone?: () => void; chain?: boolean }): boolean;
   focusAction?(key: string): void;
+  /** (#6324) 그 AI 의 로그인 칸이 있으면(닫아 둔 것도) 다시 편다. */
+  show?(key: string): void;
+  /** (#6324) 로그인을 받는 중이거나 둘째 걸음을 받는 칸의 AI(없으면 null) — 부른 쪽이 판정 전에 목록을 한 번 다시 읽게(칸이 끝을 먼저 보게) 하고, 그 칸을 편다. */
+  busy?(): string | null;
   /** 지금 그린 그 AI 의 줄 — 없으면 null. */
   row(key: string): AiAccountRow | null;
 }
@@ -203,7 +212,8 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     asked.add(it.a.key);
     //  headless(#6015) — 앱의 브라우저 로그인으로 갈 때는 자료 정리용도 이 자리에서 이어 받는다(다음 단계의 AI 세션은 그 승인을 기기 코드로만 받을 수 있다).
     const refresh = (): Promise<void> => { asked.add(it.a.key); return reload(); };
-    it.panel = hooks.createPanel ? hooks.createPanel(it.a, refresh) : aiLoginPanel(it.a, refresh, { guide: true, headless: true });
+    const then = hooks.afterLogin ? (x: { pc: boolean; peek?: boolean }) => hooks.afterLogin!(it.a.key, x) : undefined;
+    it.panel = hooks.createPanel ? hooks.createPanel(it.a, refresh) : aiLoginPanel(it.a, refresh, { guide: true, headless: true, then });
     it.wrap.append(it.panel.panel);   // 칸은 이 줄에 한 번 붙이고 다시 옮기지 않는다(액자가 새로 뜨지 않게)
     go.hidden = true;
     it.panel.run(true);
@@ -278,6 +288,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   const make = (a: AiAccountRow): Item => {
     const wrap = document.createElement('div');
     wrap.className = 'ob-ai-item';
+    wrap.dataset.ai = a.key;
     const brand = AI_BRAND[a.key] || a.label;
     wrap.innerHTML = `<div class="ob-opt-card ob-ai-card">
         <span class="ob-oc-ic">${AI_LOGO[a.key] || ''}</span>
@@ -313,7 +324,11 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     it.card.classList.toggle('ob-on', on);
     it.card.classList.toggle('ob-ai-preparing', !!a.soon);
     //  칸을 걷는 때 — 중앙 로그인 칸은 중앙 로그인이 끝났을 때(내 컴퓨터는 이미 연결돼 있을 수 있다), 그 밖의 칸은 이 AI 가 연결됐을 때.
-    if (it.panel && (it.central ? a.loggedIn === true && !it.again : on)) {
+    //  (#6324) 로그인은 끝났지만 그 칸이 둘째 걸음(서버 로그인 · 자료 정리 승인)을 받는 중이면 걷지 않는다 — 끝나면 칸이 다시 읽게 한다.
+    //   칸이 끝을 알아채기 전에 목록이 먼저 봤으면 칸을 지금 마치게 한다(settle) — 둘째 걸음이 있으면 칸이 붙들고, 없으면 다음 읽기에서 걷힌다.
+    const loggedNow = it.central ? a.loggedIn === true && !it.again : on;
+    if (it.panel && loggedNow && it.panel.holding?.()) it.panel.settle?.();
+    if (it.panel && !it.panel.holding?.() && loggedNow) {
       it.panel.dispose?.(); it.panel.panel.remove(); it.panel = null; it.central = false; it.onDone = null; it.wrap.classList.remove('ob-ai-open', 'ob-ai-has');
       //  보던 안내가 끝났으면 아직 도는 다른 AI 의 안내를 편다.
       if (shown === it.a.key) { const next = [...items.values()].find((x) => x.panel); showPanel(next ? next.a.key : ''); }
@@ -329,7 +344,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
    * (#6237) 그 AI 의 중앙 컴퓨터 로그인 칸을 편다 — 새 세션이 중앙에서 열리려다 로그인이 없어 넘어온 사람(가져오기 ?login=) ·
    *  줄의 [중앙 컴퓨터에도 연결]. 내 컴퓨터가 이미 연결된 줄이라 [연결] 단추가 없어도 편다. 서버 개인 계정이 아직 없으면 그것부터 만든다.
    */
-  const openCentral = (key: string, o: { resume?: boolean; again?: boolean; onDone?: () => void } = {}): boolean => {
+  const openCentral = (key: string, o: { resume?: boolean; again?: boolean; onDone?: () => void; chain?: boolean } = {}): boolean => {
     const it = items.get(key);
     if (!it || it.a.disabled || (it.a.loggedIn === true && !o.again)) return false;
     it.onDone = o.onDone ?? null;
@@ -338,7 +353,9 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     if (!confirmSharedLogin(it.a)) return false;
     asked.add(key);
     it.central = true; it.again = o.again === true;
-    it.panel = aiLoginPanel(it.a, () => { asked.add(key); return reload(); }, { guide: true, central: true, onDone: () => { it.again = false; it.onDone?.(); } });
+    //  (#6324) 가져오기의 큰 창이 연 로그인(o.chain false)은 그 창의 차례가 승인을 잇는다 — 이 칸에서 잇지 않는다.
+    const then = o.chain === false || !hooks.afterLogin ? undefined : (x: { pc: boolean; peek?: boolean }) => hooks.afterLogin!(key, x);
+    it.panel = aiLoginPanel(it.a, () => { asked.add(key); return reload(); }, { guide: true, central: true, then, onDone: () => { it.again = false; it.onDone?.(); } });
     it.wrap.append(it.panel.panel);
     const go = it.act.querySelector<HTMLButtonElement>('.ob-ai-go');
     if (go) go.hidden = true;
@@ -454,6 +471,8 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   };
   if (hooks.loadRows) void reload(); else void prepare();
   return { reload, openCentral, close: () => showPanel(''), row: (key: string) => items.get(key)?.a ?? null,
+    show: (key: string) => { if (items.get(key)?.panel) showPanel(key); },
+    busy: () => [...items].find(([, x]) => !!x.panel?.holding?.())?.[0] ?? null,
     focusAction: (key) => items.get(key)?.act.querySelector<HTMLButtonElement>('.ob-ai-go:not([hidden]):not(:disabled)')?.focus(),
   };
 }
