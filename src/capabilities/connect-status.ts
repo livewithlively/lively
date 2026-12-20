@@ -468,7 +468,14 @@ const orgConnectStatus: Capability = {
         };
       }
     }));
-    return { variant, prereq: { vault_ready: secretsEnabled(), callback_url: callbackUrl }, can_collect: canCollect, gateway_url: base, apps };
+    //  (#6584) 팀 랜딩 온보딩 — 계정 서버의 표시가 켜진 워크스페이스에서만 이 칸이 실린다. 슬랙 연결 스킬의 «슬랙에서 답하는 AI 팀원» 절은
+    //   이 칸이 있을 때만 꺼낸다(칸이 없으면 그 절은 없는 것이다). 표시가 없으면 응답은 이 칸이 들어오기 전과 글자 하나 다르지 않다.
+    const { teamOnboardingView } = await import("./team-onboarding.js");
+    const teamOnboarding = await teamOnboardingView(user).catch(() => ({ on: false as const }));
+    return {
+      variant, prereq: { vault_ready: secretsEnabled(), callback_url: callbackUrl }, can_collect: canCollect, gateway_url: base, apps,
+      ...(teamOnboarding.on ? { team_onboarding: teamOnboarding } : {}),
+    };
   },
 };
 
