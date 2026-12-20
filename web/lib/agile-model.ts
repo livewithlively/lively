@@ -141,8 +141,8 @@ export function backlogMove(items: readonly PlanItem[], moveId: number, toKey: s
   if (!it || ![...PRIORITY_ORDER, BACKLOG_NONE].includes(toKey)) return [];
   const all = items.filter((x) => backlogKey(x) === toKey).sort(bySort);
   const rest = all.filter((x) => x.id !== moveId);
-  //  자기 자신 앞에 놓았으면 제자리다 — 지금 바로 뒤에 선 줄 앞으로 읽는다.
-  if (beforeId === moveId) beforeId = all[all.findIndex((x) => x.id === moveId) + 1]?.id ?? null;
+  //  자기 자신 앞에 놓았으면 제자리다 — 지금 바로 뒤에 선 줄 앞으로 읽는다(다른 묶음이면 그런 줄이 없으니 맨 끝).
+  if (beforeId === moveId) { const self = all.findIndex((x) => x.id === moveId); beforeId = self < 0 ? null : all[self + 1]?.id ?? null; }
   let at = beforeId == null ? rest.length : rest.findIndex((x) => x.id === beforeId);
   if (at < 0) at = rest.length;
   const order = [...rest.slice(0, at), it, ...rest.slice(at)];

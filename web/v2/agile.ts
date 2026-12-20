@@ -610,7 +610,8 @@ function swapKids(host: HTMLElement, kids: unknown[]): void {
 //  쌓기(백로그) → 계획 → 매일(스크럼) → 돌아보기(회고)의 첫 칸이다. 우선순위 묶음마다 판 하나 — 다른 묶음에 놓으면 우선순위가,
 //  같은 묶음 안에 놓으면 차례가 바뀐다(셈은 backlogMove). 손가락 화면 · 키보드는 서랍의 우선순위 고르기로 같은 일을 한다.
 //  거르기 · 고른 항목 · 넣을 주기는 이 화면을 보는 동안만 기억한다(주소에 싣지 않는다 — 글 찾기는 치는 대로 걸러야 한다).
-const bl: { owner: string; track: string; q: string; picked: Set<number>; target: number | null; drag: number | null } = { owner: '', track: '', q: '', picked: new Set(), target: null, drag: null };
+//  drag = 지금 끄는 항목, busy = 끌어다 놓은 고침을 보내는 중(그동안은 또 끌지 않는다 — 아직 안 바뀐 차례로 셈하지 않게).
+const bl: { owner: string; track: string; q: string; picked: Set<number>; target: number | null; drag: number | null; busy: boolean } = { owner: '', track: '', q: '', picked: new Set(), target: null, drag: null, busy: false };
 let blSeq = 0, lastBlSig = '';
 /** quiet = 조용히 다시 읽기 — 읽은 것이 지난번과 같으면 화면을 건드리지 않고, 못 읽어도 지금 화면을 그대로 둔다(renderPlan 과 같다). */
 async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet = false): Promise<void> {
@@ -652,10 +653,13 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
       } catch (e) { toast(n ? `${n}개만 넣었어요. ${errText(e)}` : errText(e), true); }
       redraw();
     };
+    let shownIds = new Set<number>();
     const paintStrip = (): void => {
       const n = bl.picked.size;
+      //  거르기에 가려진 채 골라져 있는 항목 — 넣기는 고른 것 전부에 걸리므로 띠에 적어 둔다.
+      const veiled = [...bl.picked].filter((id) => !shownIds.has(id)).length;
       strip.hidden = !n;
-      replaceKids(strip, n ? [el('b', {}, `${n}개 고름`),
+      replaceKids(strip, n ? [el('b', {}, `${n}개 고름`), veiled ? el('span', { class: 'aj-bl-say' }, `거르기에 가려진 ${veiled}개도 들어 있어요`) : null,
         target ? chipBtn(`«${target.title}» 에 넣기`, (e) => { void putIn(items.filter((x) => bl.picked.has(x.id)), e.currentTarget as HTMLButtonElement); }, 'aj-primary', 'plus')
           : el('span', { class: 'aj-bl-say' }, '넣을 열린 주기가 없어요'),
         chipBtn('고르기 풀기', () => { bl.picked.clear(); paintGroups(); })] : []);
@@ -663,7 +667,7 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
     const row = (x: PlanItem): HTMLElement => {
       const box = el('input', { type: 'checkbox', class: 'aj-bl-ck', 'aria-label': `${x.statement} 고르기`, ...(bl.picked.has(x.id) ? { checked: 'checked' } : {}) }) as HTMLInputElement;
       const r = el('div', { class: `aj-pl-row aj-bl-row aj-s-${x.status}${bl.picked.has(x.id) ? ' aj-bl-on' : ''}`, draggable: 'true', 'data-item': String(x.id),
-        ondragstart: (e: DragEvent) => { bl.drag = x.id; e.dataTransfer?.setData('text/plain', String(x.id)); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; r.classList.add('aj-bl-dragging'); },
+        ondragstart: (e: DragEvent) => { if (bl.busy) { e.preventDefault(); return; } bl.drag = x.id; e.dataTransfer?.setData('text/plain', String(x.id)); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; r.classList.add('aj-bl-dragging'); },
         ondragend: () => { bl.drag = null; r.classList.remove('aj-bl-dragging'); clearMarks(); } },
       box, el('span', { class: 'aj-bl-grip', title: '끌어서 차례나 우선순위를 바꿔요', 'aria-hidden': 'true' }, icon('grip')), dot(statusTone(x.status)),
       el('div', { class: 'aj-bl-body' }, el('a', { class: 'aj-pl-rt', href: href({ i: String(x.id) }), draggable: 'false' }, x.statement), itemMeta(x, true, true)),
@@ -696,10 +700,15 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
         const at = spot(e);
         clearMarks(); bl.drag = null;
         const changes = backlogMove(items, id, grp.key, at ? Number(at.dataset.item) : null);
-        if (!changes.length) return;
-        void send(null, async () => {
-          for (const c of changes) await post('/api/ui/record/plan/items', { id: c.id, ...(c.priority === null ? { clear: ['priority'] } : c.priority ? { priority: c.priority } : {}), ...(c.sort !== undefined ? { sort: c.sort } : {}) });
-        });
+        if (!changes.length || bl.busy) return;
+        bl.busy = true;
+        void (async () => {
+          try {
+            for (const c of changes) await post('/api/ui/record/plan/items', { id: c.id, ...(c.priority === null ? { clear: ['priority'] } : c.priority ? { priority: c.priority } : {}), ...(c.sort !== undefined ? { sort: c.sort } : {}) });
+          } catch (err) { toast(errText(err), true); }
+          //  되든 막히든 다시 읽어 화면을 서버에 맞춘다(여러 건을 보내다 막히면 서버는 일부만 바뀐 채다). 다 그린 뒤에야 다시 끌 수 있다.
+          try { if (cur?.host && cur.tab === 'backlog') await renderBacklog(cur.host, cur.params); } finally { bl.busy = false; }
+        })();
       });
       return sec;
     };
@@ -707,6 +716,7 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
     paintGroups = (): void => {
       const on = !!(bl.owner || bl.track || bl.q.trim());
       const shown = backlogFilter(items, bl);
+      shownIds = new Set(shown.map((x) => x.id));
       const drafts = readDrafts(groupsHost);
       replaceKids(groupsHost, on && !shown.length ? el('div', { class: 'aj-card aj-emptybox' }, el('p', {}, '거르기에 맞는 일이 없어요.')) : backlogGroups(shown).map(bucket));
       writeDrafts(groupsHost, drafts);
@@ -752,6 +762,7 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
   }
   if (params.get('i')) kids.push(await itemDrawer(Number(params.get('i')), cycles, g.goals ?? []));
   if (mine !== blSeq) return;
+  bl.drag = null;   // 다시 그리면 끌던 줄이 사라져 dragend 가 안 올 수 있다 — 남으면 다시 읽기가 멈춘다
   swapKids(host, kids);
 }
 /** 백로그를 서버에 묻지 않고 다시 그린다(거르기 풀기) — 지난번 읽은 것이 그대로면 다음 읽기가 화면을 건드리지 않으므로 서명을 비운다. */
@@ -764,7 +775,7 @@ let planPollOn = false;
 function planIdle(): HTMLElement | null {
   const host = cur?.host;
   if (!host || !host.isConnected || document.hidden || !host.getClientRects().length) return null;   // 다른 탭에 가려진 계획은 읽지 않는다
-  if (host.querySelector('.aj-pl-back, details[open]') || bl.drag != null) return null;
+  if (host.querySelector('.aj-pl-back, details[open]') || (cur?.tab === 'backlog' && bl.drag != null)) return null;
   const a = document.activeElement as HTMLElement | null;
   if (a && host.contains(a) && a.matches('textarea, input, select')) return null;
   return host;

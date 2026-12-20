@@ -253,6 +253,8 @@ if (M) {
     eq([M.backlogMove(three, 77, "normal", null), M.backlogMove(three, 1, "someday", null)], [[], []], "BM9 없는 항목 · 없는 묶음이면 아무것도 안 보낸다");
     const m10 = M.backlogMove(three, 1, "normal", 77);
     eq(after(three, m10, "normal"), [2, 3, 1], "BM10 놓은 자리의 줄을 못 찾으면(거르기 · 그사이 사라짐) 맨 끝");
+    const m11 = M.backlogMove(three, 2, "high", 2);
+    eq([m11, after(three, m11, "high")], [[{ id: 2, priority: "high", sort: 1 }], [9, 2]], "BM11 다른 묶음인데 놓을 자리가 자기 번호로 오면 그 묶음 맨 끝(맨 앞으로 끼어들지 않는다)");
   }
 }
 
@@ -404,6 +406,9 @@ if (M) {
     "BL6 백로그 화면은 plan_board {backlog:true} 를 읽고 셈을 모듈에서 가져다 쓰며 같은 항목 서랍을 연다");
   ok(/cycle_id: c\.id, \.\.\.\(x\.status === 'proposed' \? \{\} : \{ status: 'planned' \}\)/.test(rb) && /label: '계획에서 보기', run: \(\) => go\(`#\/agile\?c=\$\{c\.id\}`\)/.test(rb), "BL7 주기에 넣기 — 제안은 제안인 채, 나머지는 계획으로 · 알림에 [계획에서 보기]");
   ok(/c\.priority === null \? \{ clear: \['priority'\] \}/.test(rb) && /c\.sort !== undefined \? \{ sort: c\.sort \}/.test(rb), "BL8 끌어다 놓기는 셈이 돌려준 고침만 보낸다(우선순위 비우기 · sort)");
+  ok(/if \(!changes\.length \|\| bl\.busy\) return;/.test(rb) && /catch \(err\) \{ toast\(errText\(err\), true\); \}[\s\S]{0,260}await renderBacklog\(cur\.host, cur\.params\); \} finally \{ bl\.busy = false; \}/.test(rb) && /if \(bl\.busy\) \{ e\.preventDefault\(\); return; \}/.test(rb) && /bl\.drag = null;[^\n]*\n\s*swapKids\(host, kids\)/.test(rb),
+    "BL8 고침을 보내는 동안은 또 끌거나 놓지 않고, 막히면 다시 읽으며, 다시 그릴 때 끌기 상태를 지운다");
+  ok(/cur\?\.tab === 'backlog' && bl\.drag != null/.test(PL), "BL8 끌기 상태는 백로그 탭의 다시 읽기만 멈춘다(계획 탭은 그대로)");
   ok(/'aria-label': '백로그' \},\s*el\('h3', \{\}, '백로그'/.test(rp) && /href: '#\/agile\/backlog' \}, '백로그에서 보기'/.test(rp) && !/'후보'/.test(PL), "BL9 계획 탭의 «후보» 칸은 «백로그» · 머리에 [백로그에서 보기]");
   ok(/label: '백로그\(주기에 넣지 않음\)'/.test(PL) && /: '백로그'\), acts\)/.test(PL), "BL9 서랍의 주기 첫 칸과 부제도 «백로그»");
   //  스크럼 · 회고는 메뉴에 한 줄 더하기만 — 있던 항목과 그 차례는 그대로다.
