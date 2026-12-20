@@ -202,8 +202,9 @@ let pass = 0, fail = 0;
 //   ⚠ 새 장면 · 행은 머리가 같은 묶음의 몫으로 간다 — 새 머리는 기본 몫이다.
 //   (#6324) 가져오기 AI 로그인의 겹침 표(OV · ov…)와 «로그인은 한 팝업에서» 장면(LN · ln…)은 login 몫(connect-hub-login-runtime.test.mjs)이다 —
 //   기본 몫에 두면 CI 44~49초로 예산을 넘었다(2026-12-20).
-const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : "main");
-const HUB_PART = ["decline", "decline-edge", "helper", "login"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
+//   처음 설정의 로그인 차례(FL · fl…)와 로그인 칸(LG · lg…)은 flow 몫(connect-hub-flow-runtime.test.mjs)이다 — #6584 장면이 더해진 뒤 기본 몫이 CI 46초였다(2026-12-20).
+const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : "main");
+const HUB_PART = ["decline", "decline-edge", "helper", "login", "flow"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
 const t = (name, fn) => {
   if (hubPartOf(String(name).split(/\s/)[0].toLowerCase()) !== HUB_PART) return;
   try { fn(); pass++; console.log(`ok  ${name}`); }
