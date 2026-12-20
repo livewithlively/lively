@@ -2707,6 +2707,21 @@ async function PAGE_MAIN() {
       const b = snap();
       srv = base(); return { had, a, b };
     });
+    await step("ln8a", async () => {
+      //  (advisor 2026-12-20) 처음 설정 · 중앙 컴퓨터의 ChatGPT 로그인 · 승인은 필요 없다 · 목록이 아직 못 본 채 곧바로 [홈으로] —
+      //   칸이 둘째 걸음을 묻는 동안(ask) «한 걸음 남았어요» 라고 거짓으로 말하지 않고, 남은 것이 없으면 그대로 끝낸다.
+      set({ claude: false, codex: false, hl: HL({ needed: false }, { needed: false }) }); srv.loginState = SERVER_WAIT;
+      await mount("onboarding", { drive: mkDrive(), userId: "u-ln8a" });
+      await press(aiCard("ChatGPT").querySelector(".ob-ai-go"), 600);
+      document.getElementById("toasts").replaceChildren(); document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
+      srv.codex = true; await focus(700);   // 이 화면은 «연결됨» 을 봤다 — 기기 목록(8초마다)과 칸의 폴링(서버 로그인 «기다리는 중») 은 아직
+      const before = { chain: qa(".aiacct-login").map((x) => x.dataset.chain || null).filter(Boolean), poll: srv.loginState.step };
+      await press(q(".cnh-w-btn"), 1500);
+      const home = { modal: modal()?.title ?? null, toast: toasts(), celeb: !!document.querySelector(".cnh-celeb"), before };
+      if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
+      srv = base(); return { home };
+    });
     await step("ln8", async () => {
       //  ★ (격리 리뷰 2026-12-20) 목록이 칸보다 먼저 로그인을 본다 — 서버에 ChatGPT 자격이 생겼고 목록이 다시 읽었는데 칸의 폴링은 아직 «기다리는 중».
       //   종전엔 목록이 칸을 걷어 둘째 걸음(승인)을 잃고 [홈으로] 에서 승인 창이 따로 섰다.
@@ -4983,6 +4998,12 @@ t("LN7C ★ [중앙 컴퓨터에 로그인] 으로 옮겨 버린 PC 칸 — 나�
   assert.equal(r.had, true, "시험이 헛돈다 — [중앙 컴퓨터에 로그인] 이 없다");
   assert.deepEqual(r.b.starts, ["claude"], "★ 버린 칸이 서버 로그인을 또 시작했다(사람이 하던 로그인을 끊는다): " + JSON.stringify(r.b));
   assert.ok(!r.b.panels.some((x) => x.chain), "★ 버린 칸이 둘째 걸음으로 되살아났다: " + JSON.stringify(r.b.panels));
+});
+t("LN8A [홈으로] 를 칸이 둘째 걸음을 묻는 사이에 눌러도 — 남은 것이 없으면 «한 걸음 남았어요» 라고 하지 않고 끝낸다", () => {
+  const r = got("ln8a");
+  assert.ok(!r.home.toast.includes("한 걸음 남았어요"), "★ 남은 걸음이 없는데 남았다고 했다: " + JSON.stringify(r.home));
+  assert.deepEqual([r.home.before.chain, r.home.before.poll], [[], "waiting"], "시험이 헛돈다 — 칸이 이미 끝을 봤다: " + JSON.stringify(r.home));
+  assert.deepEqual([r.home.modal, r.home.celeb], [null, true], JSON.stringify(r.home));
 });
 t("LN8 ★ 목록이 칸보다 먼저 로그인을 봐도 — 칸이 걷히지 않고 같은 팝업에서 승인(2/2) · [홈으로] 에 승인 창 없음", () => {
   const r = got("ln8");

@@ -3156,6 +3156,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //   남았다고 알리고(닫아 둔 채 끝내려 했을 수 있다), 그래도 끝내면 그대로 끝낸다.
     //   목록이 아직 못 본 로그인이 있을 수 있다 — 받는 칸이 있으면 한 번 다시 읽어 그 칸이 끝을 먼저 보게 한다(settle).
     if (!loginPending() && aiList?.busy?.()) { await aiList.reload(); if (gone || !groups) return false; }
+    //   칸이 둘째 걸음을 묻는 중(ask)이면 그 답을 잠깐(3초까지) 기다린다 — 남은 것이 없을 수도 있다(그러면 «남았어요» 는 거짓이다).
+    for (let i = 0; i < 30 && aiHost.querySelector('.aiacct-login[data-chain="ask"]'); i++) { await new Promise((r) => setTimeout(r, 100)); if (gone || !groups) return false; }
     const pending = loginPending();
     if (pending) {
       if (pendingTold) return false;
