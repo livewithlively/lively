@@ -117,7 +117,9 @@ const mount = PANES.indexOf("syncSessViewers();    // #5577 첫 그림 전에");
 const firstPaint = PANES.indexOf("applyView();          // 첫 그림 전에");
 check(mount > 0 && firstPaint > mount && PANES.indexOf("paintAll();", mount) > firstPaint, "W3 ★ 마운트 첫 그림 전에 한 번 맞춘다 — 열자마자 빈 뷰어가 안 보인다");
 const ov = slice(PANES, "function openViewerAt(d: ViewerOpen | undefined): void {", "\n  }");
-check(/const memPath = !path \|\| d\?\.root \? '' : d\?\.sid \? String\(d\?\.alt \|\| ''\) : path;/.test(ov),
+//  #6629 — 경로 계산은 viewerKeysOf 로 나왔다(뷰어가 제 탭 안에서 옆 파일로 넘길 때도 같은 규칙을 쓴다).
+const vk = slice(PANES, "function viewerKeysOf(d: ViewerOpen | undefined): { memPath: string; liveKey: string } {", "\n  }");
+check(/const memPath = !path \|\| d\?\.root \? '' : d\?\.sid \? String\(d\?\.alt \|\| ''\) : path;/.test(vk) && /const \{ memPath, liveKey \} = viewerKeysOf\(d\);/.test(ov),
   "W4 ★ 세션 폴더의 파일은 그 프로젝트 사본(alt)으로 기억한다 — 다시 열어도 빈 탭이 아니다");
 check(/if \(memPath\) rememberViewerPath\(ctx\.memKey\(\), key, memPath\);[\s\S]{0,80}if \(!found\) addTab\(zone, key\)/.test(ov),
   "W4 기억을 적은 뒤에 탭을 만든다(갓 만든 뷰어가 빈 화면을 한 번 그리지 않게 — E30 과 같은 순서)");

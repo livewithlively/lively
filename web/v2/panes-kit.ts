@@ -78,6 +78,22 @@ export const FV_SIZE = 'lively_pn_files_iconsz';  // 아이콘 한 변(px) — �
 export const FV_SORT = 'lively_pn_files_sort';    // '<key>:<asc|desc>'
 export const FV_NOTE = 'lively_pn_files_note';    // '0' = 맨 위 안내를 접어 둠
 export type SortKey = 'name' | 'kind' | 'size' | 'date';
+/** 자료 칸의 정렬 순서 — 자료 목록(panes-files)과 뷰어의 파일 넘기기(#6629 panes-parts)가 **같은 순서**로 서게 한 자리에 둔다. */
+export function sortFileItems(list: FileItem[], key: SortKey, asc: boolean): FileItem[] {
+  const dir = asc ? 1 : -1;
+  return list.slice().sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;   // 폴더 먼저 — 파인더 기본과 같다
+    if (key === 'size') return (a.size - b.size) * dir || a.name.localeCompare(b.name, 'ko');
+    if (key === 'date') return (a.mtime - b.mtime) * dir || a.name.localeCompare(b.name, 'ko');
+    if (key === 'kind') { const ka = a.type === 'dir' ? '폴더' : kindOf(a.path).type; const kb = b.type === 'dir' ? '폴더' : kindOf(b.path).type; return (ka.localeCompare(kb, 'ko') || a.name.localeCompare(b.name, 'ko')) * dir; }
+    return a.name.localeCompare(b.name, 'ko') * dir;
+  });
+}
+/** 사람이 자료 칸에서 고른 정렬(기억한 값) — 없거나 모르는 값이면 최근 것 먼저. */
+export function fileSortPref(): { key: SortKey; asc: boolean } {
+  const [k, d] = lsGet(FV_SORT, 'date:desc').split(':');
+  return { key: SORT_LABEL[k as SortKey] ? (k as SortKey) : 'date', asc: d === 'asc' };
+}
 export const ICON_STEPS = [64, 84, 110, 148, 196];
 export const SORT_LABEL: Record<SortKey, string> = { name: '이름', kind: '종류', size: '크기', date: '날짜' };
 // ── 세션 이름의 임시 자리 ─────────────────────────────────────────────────────────────
@@ -206,6 +222,9 @@ export const VIEWER_EVT = 'pn-viewer-open';
 /** **배달** — 셸이 «어느 뷰어에 펼지» 정한 뒤 그 탭 앞으로 보내는 신호(#762). 요청(VIEWER_EVT)과 이름이
  *  달라야 한다: 같으면 셸이 자기 신호를 되받아 무한고리가 된다. 뷰어는 이 신호만 듣는다. */
 export const VIEWER_TO_EVT = 'pn-viewer-to';
+/** «이 뷰어 탭이 이제 이 파일을 편다» — 뷰어가 같은 폴더의 앞·뒤 파일로 넘어갔을 때(#6629) 셸에 알린다. 셸은 «어느 탭에 어느 파일» 짝을
+ *  고쳐 적는다 — 안 적으면 먼저 열었던 파일을 다시 눌렀을 때 넘겨 보던 탭을 갈아입힌다. detail = 배달 신호(VIEWER_TO_EVT)와 같은 꼴. */
+export const VIEWER_MOVED_EVT = 'pn-viewer-moved';
 /** "이 주소를 웹 칸에 실어라" — 칸이 아직 없으면 셸(panes.ts)이 듣고 칸부터 켠다. 세 웹 칸(iframe · 데스크톱 탭 · 웹 판 원격 화면)이 다 듣는다.
  *  ⚠ 이 신호는 **곁칸 한 벌 안에서만** 돈다(ctx.paneRoot). 문서 전체로 뿌리면 다른 세션 탭까지 물든다. */
 export const WEB_OPEN_EVT = 'pn:open-web';
