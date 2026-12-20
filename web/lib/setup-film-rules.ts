@@ -107,10 +107,18 @@ export function prepText(v: PrepView): string {
   }
 }
 
-/** 오래 걸린다는 안내를 보일 시점이다. 시간이 지나도 준비 완료를 대신하지 않는다. */
-export const PREP_GATE_MAX_MS = 30_000;
-/** 상태 조회 제한 시간이다. 넘으면 실패를 알리고 닫기를 허용한다. */
+//  잠금 시간(원준 2026-12-20 «강제하는 시간이 너무 짧아 … 오류가 없는데 오류 있어서 먼저 닫아야 할 것 같은 느낌» · «n분 단위로 훨씬 늘려야»).
+//   처음 설치는 Node.js 와 라이블리 명령어를 받느라 몇 분 걸린다. 30초에 «길어지고 있어요» 와 [다시 확인] 을 띄우면 멀쩡한 설치가 고장처럼 보였다.
+//   그래서 시간을 «연 뒤로» 재지 않고 «마지막으로 한 걸음 나아간 뒤로» 잰다 — 걸음이 넘어가는 동안은 잠그고, 한 걸음에 오래 머물 때만 푼다.
+//   다만 앱을 무기한 잠그지는 않는다(#6450) — 전체 상한을 따로 둔다.
+/** 한 걸음(1/3 · 2/3 · 3/3)에 이만큼 머물면 멈춘 것으로 보고 닫기를 연다. */
+export const PREP_STALL_MS = 5 * 60_000;
+/** 걸음이 계속 넘어가도 영상을 연 뒤 이만큼 지나면 닫기를 연다. */
+export const PREP_GATE_MAX_MS = 10 * 60_000;
+/** 상태 조회 한 번의 제한 시간이다. */
 export const PREP_CHECK_MAX_MS = 15_000;
+/** 설치 중에 상태 조회가 이만큼 내리 실패해야 실패를 알린다 — 앱이 설치로 바쁠 때 한 번 늦은 답을 고장으로 말하지 않는다. */
+export const PREP_READ_FAIL_MS = 60_000;
 
 export interface CloseGate {
   /** 영상을 닫을 수 있나. */
@@ -120,17 +128,23 @@ export interface CloseGate {
   /** 진행 줄의 둘째 줄 — 빈 글이면 말하지 않는다. */
   aside: string;
 }
+/** 설치가 돌고 있는 동안의 둘째 줄 — 몇 분 걸린다는 것을 먼저 말한다(빨리 안 끝나도 고장이 아니다). */
+export const PREP_WAIT_ASIDE = '처음 설치는 몇 분 걸려요. 끝나면 영상을 닫을 수 있어요.';
+/** 한 걸음에 오래 머물렀거나 전체 상한을 넘겼을 때 — 닫아도 설치는 멈추지 않는다(영상 창은 앱의 설치를 지켜보기만 한다). */
+export const PREP_LATE_ASIDE = '설치가 예상보다 오래 걸리고 있어요. 영상을 닫아도 설치는 멈추지 않아요.';
 /**
  * 설치 영상을 닫을 수 있나.
- *  · 정상적인 첫 설치 진행 중에만 잠시 막는다.
+ *  · 정상적인 첫 설치가 도는 동안 막는다 — 한 걸음에 PREP_STALL_MS 넘게 머물거나(stalledMs), 연 뒤 PREP_GATE_MAX_MS 가 지나면(waitedMs) 연다.
+ *  · stalledMs 를 모르면 waitedMs 로 잰다(연 뒤로 한 걸음도 안 나아간 것과 같다).
  */
-export function filmCloseGate(v: PrepView, o: { waitedMs?: number } = {}): CloseGate {
+export function filmCloseGate(v: PrepView, o: { waitedMs?: number; stalledMs?: number } = {}): CloseGate {
   const waited = Number.isFinite(o.waitedMs) ? (o.waitedMs as number) : 0;
+  const stalled = Number.isFinite(o.stalledMs) ? (o.stalledMs as number) : waited;
   switch (v.kind) {
     case 'run':
-      return waited >= PREP_GATE_MAX_MS
-        ? { enabled: true, kind: 'late', aside: '준비가 길어지고 있어요. 영상을 닫고 설정에서 연결을 확인할 수 있어요.' }
-        : { enabled: false, kind: 'wait', aside: '설치가 끝나면 영상을 닫을 수 있어요' };
+      return waited >= PREP_GATE_MAX_MS || stalled >= PREP_STALL_MS
+        ? { enabled: true, kind: 'late', aside: PREP_LATE_ASIDE }
+        : { enabled: false, kind: 'wait', aside: PREP_WAIT_ASIDE };
     case 'done': return { enabled: true, kind: 'ready', aside: '이제 영상을 닫고 시작할 수 있어요' };
     case 'fail': return { enabled: true, kind: 'failed', aside: PREP_RETRY_WHERE };
     default:
@@ -141,6 +155,17 @@ export function filmCloseGate(v: PrepView, o: { waitedMs?: number } = {}): Close
 /** 설치 중에 닫으려 할 때의 안내. */
 export const FILM_WAIT = {
   title: '아직 설치 중이에요',
-  body: '조금만 더 기다려 주세요. 설치가 끝나면 닫을 수 있어요.',
+  body: '처음 설치는 몇 분 걸려요. 설치가 끝나면 닫을 수 있어요.',
   ok: '확인',
 } as const;
+
+/**
+ * 상태 조회가 실패했을 때 실패로 말할까.
+ *  · 다리가 없다 → 곧바로(앱을 새로 받아야 한다).
+ *  · 설치가 도는 중이라고 마지막으로 읽었다 → 내리 실패한 시간이 PREP_READ_FAIL_MS 를 넘을 때만.
+ *  · 그 밖(설치가 끝났거나 아직 안 읽었다) → 곧바로 — 닫기 직전 확인(verify)은 지금 상태를 봐야 한다.
+ */
+export function readFailShown(o: { bridge: boolean; installing: boolean; failingMs: number }): boolean {
+  if (!o.bridge || !o.installing) return true;
+  return Number.isFinite(o.failingMs) && o.failingMs >= PREP_READ_FAIL_MS;
+}
