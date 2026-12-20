@@ -685,8 +685,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let skipWhileSending = false;
   let modalOpen = false;
   let seatTried = false;
-  let pendingTold = false;
-  let holdTold = false;      // (#6324) 차례를 세우려다 팝업의 로그인을 한 번 알렸다 — 다시 누르면 그대로 세운다   // (#6324) [홈으로] 가 팝업의 남은 걸음을 한 번 알렸다(seatTried 와 따로 — 승인 창 판정에 섞지 않는다)
+  let pendingTold = false;   // (#6324) [홈으로] 가 팝업의 남은 걸음을 한 번 알렸다(seatTried 와 따로 — 승인 창 판정에 섞지 않는다)
+  /**
+   * (#6324) 팝업이 로그인을 받는 동안 미뤄 둔 차례 — 무엇을 미뤘나(sig: 골라 둔 칸들 · 그 칸 하나)와 그 칸([연결] 로 미뤘으면).
+   *  같은 것을 다시 누르면 그대로 세운다(한 번만 알린다). 고른 것이 바뀌면 새로 미룬다. 팝업이 끝나면 reloadTiles 가 이어서 세운다(releaseHeld).
+   */
+  let held: { sig: string; tile: HubTile | null } | null = null;
   let pendingTake: string[] = takeKeys((opts.take ?? []).join(','));
   let auto: AutoFolder[] = [];
   /** 처음 읽을 때 이미 AI 가 있었나 — 처음 설정 띠의 «이어서 해 주세요». null 이면 아직 안 읽었다. */
@@ -3064,15 +3068,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
 
   /** 아래 띠의 단추 — 앱이면 차례를 시작(AI 가 없으면 예약), 웹이면 데스크톱 앱으로 넘긴다. */
-  async function selGoNow(o: { ask?: boolean } = {}): Promise<void> {
+  async function selGoNow(o: { ask?: boolean; resume?: boolean } = {}): Promise<void> {
     if (gone || !groups || modalOpen) return;
     const list = pickedTiles();
     if (!list.length) return;
     const code = webCodeChoice(list);
     if (code) { openManual(code); return; }
     if (!drive) { openInApp(list); return; }
-    if (o.ask !== false && await holdForLogin()) return;
-    if (gone || !groups || modalOpen) return;
+    if (o.ask !== false) { await settlePopup(); if (gone || !groups || modalOpen) return; }
     //  (#5999) AI 계정이 없어도 «바로 연결» 칸은 간다 — 허용 화면을 사람이 직접 누르는 칸이라 AI 가 필요 없다.
     //   AI 가 맡을 칸이 섞여 있으면 그 칸은 골라 둔 채로 남기고(예약) AI 계정을 연결하면 이어서 한다.
     const noAi = counts().ai < 1;
@@ -3095,6 +3098,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //   (#6531) 연결 전용 앱(아웃룩 · 원드라이브)만 고른 차례도 얹지 않는다 — 그 앱들은 연결 확인으로 끝나고 모으지 않는다(planWantsSeat).
     const seat = planLive() || noAi || tiles.some((t) => t.login) || !planWantsSeat(runPlan(null, tiles)) ? null : seatFor(groups.ai, hl, HEADLESS_INLINE);
     const plan = runPlan(seat, tiles);
+    //  (#6324) 팝업이 받는 로그인을 큰 창이 또 묻지 않게 — 미루거나(사람이 누름) · 이어 세울 때 로그인이 안 됐으면 세우지 않는다.
+    if (o.resume && plan.some((i) => i.kind === 'login' || i.kind === 'seat')) return;
+    if (o.ask !== false && holdForLogin(plan, selSig(), null)) return;
     if (seat) seatTried = true;
     if (o.ask !== false) {
       const ok = await planModal(plan, seat);
@@ -3151,24 +3157,38 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   async function settleAsk(): Promise<void> {
     for (let i = 0; i < 30 && aiHost.querySelector('.aiacct-login[data-chain="ask"]'); i++) { await new Promise((r) => setTimeout(r, 100)); if (gone) return; }
   }
+  /** (#6324) 팝업이 로그인을 받는 중인가(첫 로그인 · 둘째 걸음). */
+  const popupLogin = (): boolean => loginChaining() || !!aiList?.busy?.();
+  /** (#6324) 차례를 세우기 전에 — 받는 칸이 있으면 목록을 한 번 다시 읽어(그 칸이 끝을 먼저 보게) · 둘째 걸음을 정할 때까지 잠깐 기다린다. 받는 칸이 없으면 곧바로 끝난다. */
+  async function settlePopup(): Promise<void> {
+    if (!loginChaining() && aiList?.busy?.()) { await aiList.reload(); if (gone) return; }
+    await settleAsk();
+  }
   /**
-   * (#6324) 사람이 차례를 세우려는데([시키기] · 칸의 [연결]) AI 카드의 팝업이 로그인을 받는 중이다(첫 로그인 · 둘째 걸음) — 지금 세우면 큰 창이
-   *  같은 로그인(· 승인)을 또 묻는다. 고른 칸은 예약해 두고(reservedHeld — 팝업이 끝나면 reloadTiles 가 이어서 시작한다) 그 팝업을 편다.
-   *  한 번만 그렇게 한다 — 사람이 다시 누르면 그대로 세운다(팝업을 버렸을 수 있다). true — 지금은 세우지 않았다.
+   * (#6324) 사람이 차례를 세우려는데([시키기] · 칸의 [연결]) 그 차례가 로그인 · 승인을 묻고(큰 창의 로그인 · 승인 칸), AI 카드의 팝업이 지금
+   *  로그인을 받는 중이다 — 세우면 큰 창이 같은 로그인(· 승인)을 또 묻는다. 미뤄 두고(held) 그 팝업을 편 채 알린다. 팝업이 끝나면 이어서 세운다.
+   *  같은 것을 다시 누르면 그대로 세운다 — 사람이 팝업을 버렸을 수 있다. true — 지금은 세우지 않았다.
+   *  로그인 · 승인이 없는 차례(바로 연결 · 이미 로그인한 AI 가 맡는 앱)는 미루지 않는다.
    */
-  async function holdForLogin(): Promise<boolean> {
-    if (holdTold || (!loginChaining() && !aiList?.busy?.())) return false;
-    if (!loginChaining()) { await aiList!.reload(); if (gone || !groups) return true; }
-    await settleAsk(); if (gone || !groups) return true;
+  function holdForLogin(plan: readonly PlanItem[], sig: string, tile: HubTile | null): boolean {
+    if (!plan.some((i) => i.kind === 'login' || i.kind === 'seat') || !popupLogin()) return false;
+    if (held?.sig === sig) { held = null; return false; }
     const pending = loginPending();
     const key = pending?.closest<HTMLElement>('.ob-ai-item')?.dataset.ai ?? aiList?.busy?.() ?? null;
     if (!key) return false;
-    holdTold = true;
-    reserved = true; reservedHeld = true; paintSel();
+    held = { sig, tile };
     aiList?.show?.(key);
     (pending ?? aiHost.querySelector<HTMLElement>(`.ob-ai-item[data-ai="${key}"] .aiacct-login`))?.scrollIntoView?.({ block: 'nearest' });
     toast(HUB_COPY.loginThenGo);
     return true;
+  }
+  const selSig = (): string => 'sel:' + [...picked].sort().join(',');
+  /** (#6324) 팝업이 끝났다 — 미뤄 둔 차례를 이어서 세운다. 그 사이 고른 것이 바뀌었으면 버린다. 로그인이 안 됐으면(팝업을 버렸다 · 실패) 세우지 않는다(resume). */
+  function releaseHeld(): void {
+    if (!held || popupLogin()) return;
+    const h = held; held = null;
+    if (h.tile) { void begin(h.tile, null, HUB_COPY.whatHelp, true); return; }
+    if (h.sig === selSig() && picked.size) void selGoNow({ ask: false, resume: true });
   }
 
   /** 끝내기 전에 남은 자료 정리 승인(#6015). true — 지금은 끝내지 않는다. */
@@ -3208,16 +3228,20 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
 
   /** 칸 하나를 맡긴다(손볼 것 · 상세의 [연결]) · t 가 없으면 [AI에게 부탁하기](앱을 정하지 않은 일감). */
-  async function begin(t: HubTile | null, say: string | null = null, what: string = HUB_COPY.whatHelp): Promise<void> {
+  async function begin(t: HubTile | null, say: string | null = null, what: string = HUB_COPY.whatHelp, resume = false): Promise<void> {
     if (gone || !groups) return;
     if (t) { const asked = t; const now = allTiles().find((x) => x.key === asked.key); if (now) t = { ...now, label: asked.label }; }
     const way = connectWay(t || { kind: 'app' }, { aiOn: counts().ai, canDrive: !!drive });
     if (way === 'detail') { if (t) openDetail(t); return; }
     if (way === 'need-ai' && !(t && (t.login || t.askVia) && canLoginNow())) { needAi(); return; }
     if (t) {
-      if (await holdForLogin()) { picked.add(t.key); paintTiles(); paintSel(); return; }
-      if (gone || !groups) return;
+      if (!resume) {
+        const asked = t; await settlePopup(); if (gone || !groups) return;
+        const now = allTiles().find((x) => x.key === asked.key); if (now) t = { ...now, label: asked.label };
+      }
       const plan = runPlan(null, [t]);   // 로그인이 먼저인 앱이면 [로그인, 앱]
+      //  (#6324) 팝업이 받는 로그인을 큰 창이 또 묻지 않게(selGoNow 와 같다).
+      if (resume ? plan.some((i) => i.kind === 'login' || i.kind === 'seat') : holdForLogin(plan, 'tile:' + t.key, t)) return;
       const item = plan[plan.length - 1]!;
       if ((item.kind === 'db' || item.kind === 'git') && (RUN.done.has(item.key) || RUN.skipped.has(item.key))) {
         RUN.plan = RUN.plan.filter((x) => x.key !== item.key);
@@ -3487,9 +3511,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (reserved && picked.size && hubCounts(groups).ai >= 1 && (hadAi < 1 || reservedHeld)) {
         //  목록보다 이 화면이 먼저 «연결됨» 을 봤을 수 있다 — 받는 칸이 있으면 목록을 한 번 다시 읽어 그 칸이 끝을 먼저 보게 한다(settle).
         if (!loginChaining() && aiList?.busy?.()) { await aiList.reload(); if (gone) return; }
-        reservedHeld = loginChaining() || !!aiList?.busy?.();
-        if (!reservedHeld) { holdTold = false; void selGoNow({ ask: false }); }
+        reservedHeld = loginChaining();
+        if (!reservedHeld) { held = null; void selGoNow({ ask: false }); }
       }
+      releaseHeld();   // (#6324) 팝업이 끝났으면 미뤄 둔 차례를 이어서 세운다
       if (planLive()) void advance();
       //  (#6505) 차례가 끝난 뒤에도 건너뛴 칸이 연결되면(도우미가 마저 끝냈다) «완료» 로 고친다 — 다시 읽을 때마다(창으로 돌아옴 등).
       else if (RUN.plan.length && promoteSkipped(doneTiles())) { paintSheet(); paintQbar(); }

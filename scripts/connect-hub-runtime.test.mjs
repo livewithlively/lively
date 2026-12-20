@@ -2773,6 +2773,55 @@ async function PAGE_MAIN() {
       document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
       srv = base(); return home;
     });
+    //  (#6324 격리 리뷰 4) 미루기는 «그 차례가 로그인 · 승인을 물을 때» 만 — 고른 것이 바뀌면 다시 미루고 · 같은 것을 다시 누르면 세우고 · [연결] 도 잇는다.
+    const LSNAP = () => ({ ...chainView(), modal: modal()?.title ?? null, mtext: (document.querySelector(".ov-back:not(.closing) > .cnh-modal") || {}).innerText || null, plan: plan(), toast: toasts(),
+      selGo: (q(".cnh-sel-go") || {}).disabled ?? null, popups: qa(".aiacct-login").filter((x) => vis(x) && !x.closest(".cnh-sheet")).length });
+    await step("lnh1", async () => {
+      //  팝업이 서버 로그인(2/2)을 받는 중 — 지메일 [시키기] 를 미룬다 → 슬랙을 더 골라 [시키기] — 고른 것이 바뀌었으니 다시 미룬다(큰 창 없음) →
+      //   같은 것을 한 번 더 누르면 그대로 세운다(팝업을 버렸을 수 있다).
+      const D = mkDrive(); set({ claude: false, codex: false, hl: HL({ needed: false }) }); srv.devices = localDev(false); srv.loginState = SERVER_WAIT; const P = pcLogin();
+      await mount("onboarding", { desk: P.desk, drive: D, userId: "u-lnh1" });
+      await press(aiCard("Claude").querySelector(".ob-ai-go"), 700);
+      await pcFinish(P); const held = chainView().chain;
+      document.getElementById("toasts").replaceChildren();
+      await press(tile("app:google")); await press(q(".cnh-sel-go"), 600);
+      const s1 = LSNAP();
+      document.getElementById("toasts").replaceChildren();
+      await press(tile("app:slack")); await press(q(".cnh-sel-go"), 600);
+      const s2 = LSNAP();
+      document.getElementById("toasts").replaceChildren();
+      await press(q(".cnh-sel-go"), 600);
+      const s3 = LSNAP();
+      if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      srv = base(); return { held, s1, s2, s3 };
+    });
+    await step("lnh2", async () => {
+      //  AI 없이 되는 «바로 연결» 앱 — 팝업이 첫 로그인을 받는 중이어도 미루지 않는다(그 차례는 로그인을 묻지 않는다).
+      const D = mkDriveP(); set({ claude: false, codex: false, hl: HL({ needed: false }) }); srv.devices = localDev(false); srv.loginState = SERVER_WAIT; const P = pcLogin();
+      await mount("onboarding", { desk: P.desk, drive: D, userId: "u-lnh2" });
+      await press(aiCard("Claude").querySelector(".ob-ai-go"), 700);
+      document.getElementById("toasts").replaceChildren();
+      const busy = qa(".aiacct-login").length;
+      await press(tile("app:slack"), 200); await press(q(".cnh-sel-go"), 800);
+      const s1 = { ...LSNAP(), busy };
+      if (modal()) { document.querySelector(".cnh-m-go").click(); await sleep(1200); }
+      const s2 = { pages: D.page.length };
+      if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      srv = base(); return { s1, s2 };
+    });
+    await step("lnh3", async () => {
+      //  ChatGPT 가 이미 로그인돼 있고 Claude 팝업이 로그인을 받는 중 — 지메일 차례가 Claude 로그인을 묻는다 → 미룬다. 다시 누르면 세운다.
+      const D = mkDrive(); set({ claude: false, codex: true, hl: HL({ needed: false }) }); srv.devices = localDev(false); srv.loginState = SERVER_WAIT; const P = pcLogin();
+      await mount("onboarding", { desk: P.desk, drive: D, userId: "u-lnh3" });
+      await press(aiCard("Claude").querySelector(".ob-ai-go"), 700);
+      document.getElementById("toasts").replaceChildren();
+      await press(tile("app:google")); await press(q(".cnh-sel-go"), 800);
+      const s1 = LSNAP();
+      await press(q(".cnh-sel-go"), 800);
+      const s2 = LSNAP();
+      if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      srv = base(); return { s1, s2 };
+    });
     await step("ln8", async () => {
       //  ★ (격리 리뷰 2026-12-20) 목록이 칸보다 먼저 로그인을 본다 — 서버에 ChatGPT 자격이 생겼고 목록이 다시 읽었는데 칸의 폴링은 아직 «기다리는 중».
       //   종전엔 목록이 칸을 걷어 둘째 걸음(승인)을 잃고 [홈으로] 에서 승인 창이 따로 섰다.
@@ -5074,6 +5123,29 @@ t("LN8B ★ 이 화면이 먼저 ChatGPT «연결됨» 을 봤고 승인이 남�
   assert.deepEqual([r.before.chain, r.before.poll], [[], "waiting"], "시험이 헛돈다 — 칸이 이미 끝을 봤다: " + JSON.stringify(r));
   assert.deepEqual([r.modal, r.chain, r.celeb], [null, "seat", false], "★ 승인을 큰 창에서 따로 물었다: " + JSON.stringify(r));
   assert.ok(r.toast.includes("로그인이 한 걸음 남았어요"), JSON.stringify(r));
+});
+t("LNH1 ★ 미룬 뒤 고른 것을 바꿔 [시키기] — 다시 미룬다(큰 창 없음) · 같은 것을 한 번 더 누르면 그대로 세운다(막다른 길 없음)", () => {
+  const r = got("lnh1");
+  assert.equal(r.held, "central", "시험이 헛돈다: " + JSON.stringify(r));
+  for (const [k, x] of [["s1", r.s1], ["s2", r.s2]]) {
+    assert.deepEqual([x.modal, x.sheet, x.chain, x.popups], [null, false, "central", 1], `★ ${k}: 팝업이 받는 로그인을 큰 창이 또 물었다: ` + JSON.stringify(x));
+    assert.ok(x.toast.includes("로그인을 마치면 이어서 시작해요"), k + JSON.stringify(x));
+    assert.equal(x.selGo, false, k + ": [시키기] 가 막혔다(다시 누를 수 없다): " + JSON.stringify(x));
+  }
+  assert.ok(r.s3.modal, "같은 것을 다시 누르면 세워야 한다: " + JSON.stringify(r.s3));
+});
+t("LNH2 ★ AI 없이 되는 «바로 연결» 앱은 팝업이 로그인을 받는 중이어도 미루지 않는다(종전 그대로 — 허용 화면이 열린다)", () => {
+  const r = got("lnh2");
+  assert.equal(r.s1.busy, 1, "시험이 헛돈다 — 팝업이 없다: " + JSON.stringify(r));
+  assert.ok(/앱의 허용 화면이 바로 열려요/.test(r.s1.mtext || ""), JSON.stringify(r.s1));
+  assert.equal(r.s1.toast, "", JSON.stringify(r.s1));
+  assert.equal(r.s2.pages, 1, JSON.stringify(r));
+});
+t("LNH3 ★ ChatGPT 가 로그인돼 있어도 그 차례가 Claude 로그인을 묻고 Claude 팝업이 로그인 중이면 — 미루고, 다시 누르면 세운다", () => {
+  const r = got("lnh3");
+  assert.deepEqual([r.s1.modal, r.s1.sheet, r.s1.selGo], [null, false, false], JSON.stringify(r.s1));
+  assert.ok(r.s1.toast.includes("로그인을 마치면 이어서 시작해요"), JSON.stringify(r.s1));
+  assert.ok(r.s2.modal, "다시 누르면 세워야 한다: " + JSON.stringify(r.s2));
 });
 t("LN8 ★ 목록이 칸보다 먼저 로그인을 봐도 — 칸이 걷히지 않고 같은 팝업에서 승인(2/2) · [홈으로] 에 승인 창 없음", () => {
   const r = got("ln8");
