@@ -794,3 +794,14 @@
   .cnh-sk-find { width: 100%; margin-left: 0; }
 }
 @media (max-width: 600px) { .cnh-sk-cards { gap: 6px; } }
+/* (#6324 2026-12-20 원준 «코덱스랑 클코 로그인 눌렀는데 모달과 팝업이 겹쳐뜨는 경우 … 아직 남아있는 경로가 있잖아») 가져오기의 큰 창 안(.cnh-login)의 로그인은
+   그 창의 한 칸이다 — 기기 카드 위에 뜨는 팝업 꼴(떠 있는 칸 · 그림자 · 화살표 · ✕)을 쓰지 않는다. 목록은 같은 것을 페이지와 창이 옮겨 쓴다(placeLogin). */
+.cnh-ai.cnh-login > #cnhAiList, .cnh-ai.cnh-login .cnh-device-cards { height: auto; }
+.cnh-ai.cnh-login .cnh-device-cards .ob-ai-item > .aiacct-login,
+.cnh-ai.cnh-login .cnh-device-cards .ob-ai-item.ob-ai-open > .aiacct-login { position: static; z-index: auto; box-shadow: none; max-height: none; overflow: hidden; }
+.cnh-ai.cnh-login .cnh-device-cards::after, .cnh-ai.cnh-login .cnh-device-cards:has(.ob-ai-open)::after { content: none; }
+.cnh-login .cnh-ai-close { display: none; }
+/* (#6324) 로그인 뒤 같은 칸에서 잇는 둘째 걸음 — 첫 걸음을 마쳤다는 줄과 이 걸음이 마지막이라는 줄. 안에 붙는 승인 칸은 테두리를 겹치지 않는다. */
+.aiacct-next { display: grid; gap: 2px; margin: 12px 14px 4px; padding: 10px 12px; border-radius: 10px; background: var(--ok-bg); color: var(--ink); font-size: 13px; line-height: 1.45; }
+.aiacct-next b { color: var(--ok-ink); font-weight: 650; }
+.aiacct-login .aiacct-inner { margin: 0; border: 0; border-radius: 0; background: none; }

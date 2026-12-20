@@ -698,6 +698,35 @@ export function seatFor(ai: ReadonlyArray<Pick<HubTile, 'icon' | 'label' | 'tone
 }
 
 /**
+ * (#6324 2026-12-20 원준 «로그인 한 번에 그 팝업에서 다 되게 했는데 … 그 다음 아예 모달 띄워서 첫번째가 클로드 연결을 한 번 더») AI 카드의 로그인 칸에서
+ *  로그인을 마친 뒤 **같은 칸에서** 이어 받을 것 — 나중에 다른 창에서 다시 묻지 않으려고 지금 받는다. 서버가 이 사람에게 필요하다고 할 때만이다.
+ *  · 'central' — 이 PC 에만 로그인한 Claude 다. 라이블리 서버(중앙 컴퓨터)의 Claude 로그인이 없고, 서버가 그 AI 를 쓸 일이 있다
+ *    (자료 정리 승인이 필요한데 세션 로그인을 빌려 쓸 수 있다 · 처음 설정 · 고른 앱이 Claude 계정 길). 서버 로그인 하나가 자료 정리도 맡는다
+ *    (서버 headlessNeedOf «session_login»). PC 의 로그인은 서버로 옮기지 않는다 — 둘이 나눠 쓰면 갱신이 서로를 끊는다(#6237).
+ *  · 'seat' — 자료 정리 승인(사람 없이 도는 작업의 자격)만 남았다(ChatGPT · 세션 로그인을 빌려 쓰지 않는 워크스페이스의 Claude).
+ *  · null — 더 받을 것이 없다 · 모른다(hl null — 묻는 쪽으로 열지 않는다. 처음 설정 끝의 승인 창이 다시 잰다).
+ *  pc — 방금 마친 로그인이 이 PC 의 것인가. central — 서버의 그 AI 로그인이 있나. shared — 서버의 그 AI 계정이 공용인가(그 로그인은 남의 것까지 바꾼다 — 이어 열지 않는다).
+ */
+export function loginNext(o: {
+  ai: string; pc: boolean; central: boolean; shared?: boolean;
+  hl: (ApprovalStatus & { lease?: boolean }) | null;
+  inline: Readonly<Record<string, boolean | undefined>>;
+  /** 서버가 곧 그 AI 를 쓴다 — 처음 설정이거나 고른 앱이 그 AI 계정 길이다. */
+  wantsServer: boolean;
+}): 'central' | 'seat' | null {
+  if (o.inline[o.ai] !== true) return null;
+  const seat = !!o.hl && o.hl.needed === true && !o.hl.ok.includes(o.ai);
+  const lease = o.ai === 'claude' && o.hl?.lease !== false;
+  if (o.ai === 'claude' && o.pc && !o.central) {
+    if (o.shared) return null;
+    if (o.wantsServer || (seat && lease)) return 'central';
+  }
+  //  서버의 Claude 로그인이 자료 정리도 맡는다 — 방금 서버에 로그인했거나 이미 돼 있으면 따로 승인을 묻지 않는다(그 로그인이 판에 막 닿는 사이 hl 이 늦어도).
+  if (lease && (o.central || !o.pc)) return null;
+  return seat ? 'seat' : null;
+}
+
+/**
  * 처음 설정을 끝내려는 순간 — 먼저 받아 둘 자료 정리 승인이 남았나(#6015 · 2026-12-10 원준 «건너뛰기 누르니까 … 그냥 넘어가버림»).
  *  종전엔 앱을 골라 [다음] 을 누른 사람만 그 승인을 차례 맨 앞에서 받았다 — 고르지 않고 끝내면 승인을 묻지 않았다.
  *  · seat — seatFor 의 답(승인이 필요한데 아직 없는 AI). 없으면 그대로 끝낸다.

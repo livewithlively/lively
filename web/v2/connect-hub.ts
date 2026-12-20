@@ -28,7 +28,7 @@ import { rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
   appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, slackLoginSwap, SLACK_LOGIN_SWAPS, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, connectionOnlyApp, hubAppIn, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay, planStepInfo, planStepName, stepEndMove,
-  runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, askViaButton, askViaWords, connectorItem, connectorPick, connectorProviders, planWantsSeat, PROVIDER_AI, loginItem, loginNeed, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
+  runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, askViaButton, askViaWords, connectorItem, connectorPick, connectorProviders, planWantsSeat, PROVIDER_AI, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
   connectSaySkipped, skippedDone, splitAppRows, detailTile, codePaneHost,
   PANE_AI, PANE_DB, PANE_GIT, type AppAiProvider, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -42,7 +42,7 @@ import { icon } from './icons.js';
 import { requestOpenRoute } from './ctx-registry.js';   // #6237 — 중앙 로그인을 마치고 하던 화면(탭)으로 돌아간다
 import { watchShown, type ShownWatch } from '../lib/shown.js';   // #6324 — 다 마쳤다는 창은 가져오기가 보일 때만
 import { aiObj, backPlace, LOGIN_AUTO, loginDoneCopy, showLoginDone, takeLoginPress, type CentralLogin, type ImportLoginTarget } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
-import { AI_LOGIN_PHASE, type AiLoginPhaseDetail } from '../ai-login-panel.js';
+import { AI_LOGIN_PHASE, type AiLoginNext, type AiLoginPhaseDetail } from '../ai-login-panel.js';
 import { clearWelcomeDeferred, markWelcomeSeen, OB_DONE_KEY, onboardingDone } from './welcome-state.js';
 import { startSetupWatch } from './setup-watch.js';
 import { hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange } from './hub-upload.js';
@@ -522,7 +522,7 @@ function tileIcon(t: HubTile): HTMLElement {
 }
 
 /** ok — 더 받을 승인이 없는 AI(이미 있다 · 서버가 이 사람에게 필요 없다고 했다). have — 실제로 승인돼 있는 AI. */
-type HlState = { needed: boolean; ok: string[]; have: string[] };
+type HlState = { needed: boolean; ok: string[]; have: string[]; lease?: boolean };
 interface Loaded { groups: HubGroups }
 /** 자료 정리 자리(헤드리스) — 칸을 그리는 데는 필요 없다. 따로 읽어 늦게 채운다(실측 1초 남짓 · #6065 원준 2026-12-11 «가져오기 로딩이 미친듯이 오래»). */
 function loadHl(): Promise<HlState | null> {
@@ -533,6 +533,8 @@ function loadHl(): Promise<HlState | null> {
       needed: r.needed,
       ok: harnesses.filter((h) => h && ((h.connected && !h.failure) || h.needed === false)).map((h) => String(h.key)),
       have: harnesses.filter((h) => h && h.connected && !h.failure).map((h) => String(h.key)),
+      //  (#6324) 워크스페이스가 Claude 세션 로그인으로 자료 정리를 돌리게 했나 — 그러면 서버의 Claude 로그인 하나가 승인도 맡는다(서버 기본은 켬).
+      lease: r.session_login_allowed !== false,
     };
   }).catch(() => null);
 }
@@ -672,6 +674,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const picked = new Set<string>();
   /** AI 가 없을 때 [예약] 한 것 — AI 가 연결되면 이어서 시작한다. */
   let reserved = false;
+  /** (#6324) 예약해 둔 차례를 AI 카드 팝업의 둘째 걸음이 끝날 때까지 미뤄 두었다. */
+  let reservedHeld = false;
   let sending = false;
   /** (#6505) 마지막으로 [건너뛰기] 를 받은 때 · 도우미에게 말을 넣는 사이 건너뛰었나(넣기가 끝나면 곧바로 다음 칸을 맡긴다 — skipCur). */
   let skippedAt = 0;
@@ -1335,13 +1339,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           distill: !hl ? '확인 중' : hl.have.includes(key) ? '별도 승인 완료' : !hl.needed || hl.ok.includes(key) ? '별도 승인 불필요' : '승인 필요',
         };
       },
-      //  기기의 Claude [연결]은 줄 아래 로그인 칸만 연다. 처음 설정은 공통 흐름을 유지한다.
-      //  주소 · 알림 · 앱 연결에서 명시적으로 청한 전체 흐름은 openFlow로 따로 들어온다.
-      onLogin: (key, central, direct) => {
-        if (!central || (!firstRun && direct && key === 'claude') || !isLoginFlowAi(key)) return false;
-        void openFlow({ ai: key, back: null });
-        return true;
-      },
+      //  (#6324 2026-12-20 원준 «코덱스랑 클코 로그인 눌렀는데 모달과 팝업이 겹쳐뜨는 경우 지난번에 없애라고 했는데 아직 남아있는 경로가 있잖아»)
+      //   AI 카드의 [로그인] · [중앙 컴퓨터에 로그인] 은 어느 AI · 처음 설정이든 그 카드의 팝업 하나만 연다(큰 창을 띄우지 않는다 — onLogin 을 두지 않는다).
+      //   로그인 뒤 서버가 더 필요하다고 하는 것은 같은 팝업이 잇는다(afterLogin). 주소 · 알림 · 앱 연결에서 청한 흐름은 openFlow 로 따로 들어온다.
+      afterLogin: (key, o) => afterLogin(key, o),
     });
   };
 
@@ -2297,7 +2298,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const row = aiList.row(c.icon);
     if (!row || (row.loggedIn === true && !c.again)) return;   // 목록을 아직 못 그렸다 · 방금 로그인했다(다음 읽기가 칸을 넘긴다)
     loginTried = c.key;
-    aiList.openCentral(c.icon, { resume: RUN.loginRun === c.key, again: c.again === true,
+    aiList.openCentral(c.icon, { resume: RUN.loginRun === c.key, again: c.again === true, chain: false,   // 승인은 이 창의 차례가 잇는다(checkApproval)
       onDone: () => {
         if (gone || !RUN.plan.includes(c) || RUN.skipped.has(c.key)) return;
         if (RUN.flow?.ai === c.icon && RELOGIN_WHY.has(RUN.flow.why ?? '')) reloginMark(RUN.flow);
@@ -3117,10 +3118,36 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
 
   /** 끝내기 전에 남은 자료 정리 승인(#6015). true — 지금은 끝내지 않는다. */
+  /**
+   * (#6324 2026-12-20 원준 «가져오기에서 로그인 한 번에 그 팝업에서 다 되게 했는데 일부 경우 그 다음 아예 모달 띄워서 첫번째가 클로드 연결을 한 번 더»)
+   *  AI 카드의 팝업에서 로그인을 마쳤다 — 서버가 이 사람에게 더 필요하다고 하는 것을 같은 팝업이 잇게 정한다(lib/connect-hub-view loginNext).
+   *  상태는 지금 새로 읽는다(방금 한 로그인이 바꿨다). 못 읽으면 잇지 않는다(처음 설정 끝의 승인 창이 다시 잰다).
+   */
+  async function afterLogin(key: string, o: { pc: boolean; peek?: boolean }): Promise<AiLoginNext> {
+    if (gone || !isLoginFlowAi(key)) return null;
+    const h = await loadHl();
+    if (gone || !groups) return null;
+    if (h && !o.peek) hl = h;
+    const row = aiList?.row(key) ?? null;
+    const wantsServer = firstRun || pickedTiles().some((t) => t.login?.ai === key);
+    const next = loginNext({ ai: key, pc: o.pc, central: row?.loggedIn === true, shared: row?.scope === 'shared', hl: h, inline: HEADLESS_INLINE, wantsServer });
+    if (next !== 'seat') return next ? { kind: next } : null;
+    const label = groups.ai.find((x) => x.icon === key)?.label || AI_BRAND[key] || key;
+    return { kind: 'seat', make: (done) => headlessLoginPanel({ key, label }, () => { reloadHl(); done(); }, { plain: true }) };
+  }
+  /** (#6324) AI 카드의 팝업이 로그인 뒤 둘째 걸음(서버 로그인 · 자료 정리 승인)을 받고 있나 — 숨겨 둔 팝업도 센다. */
+  const loginChaining = (): boolean => !!aiHost.querySelector('.aiacct-login[data-chain]');
+
   async function seatFirst(): Promise<boolean> {
     if (!groups) return false;
     if (!hl) await hlWait;
     if (gone || !groups) return false;
+    //  (#6324) 끝내려는 지금 새로 읽는다 — 이 화면에서 방금 한 로그인(서버 Claude 로그인이면 승인도 맡는다)을 옛 상태로 다시 묻지 않게.
+    const fresh = await loadHl();
+    if (gone || !groups) return false;
+    if (fresh) hl = fresh;
+    //  AI 카드의 팝업이 그 둘째 걸음을 아직 받고 있다 — 따로 창을 띄워 같은 것을 다시 묻지 않는다(사람이 그 팝업을 닫아 두고 끝냈다).
+    if (loginChaining()) { seatTried = true; return false; }
     const seat = seatAtFinish(seatFor(groups.ai, hl, HEADLESS_INLINE), { plan: RUN.plan, canDrive: !!drive, tried: seatTried });
     if (!seat) return false;
     if (modalOpen) return true;
@@ -3405,7 +3432,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (!shown) firstShow();
       else { paintWelcome(); paintAttn(); paintAiHead(); paintFiles(); paintTiles(); paintSel(); paintSheet(); paintQbar(); decorateAi(); syncPoll(); }
       //  예약해 둔 칸 — AI 가 막 연결됐으면 이어서 시작한다.
-      if (reserved && hadAi < 1 && hubCounts(groups).ai >= 1 && picked.size) void selGoNow({ ask: false });
+      //   (#6324) AI 카드의 팝업이 로그인 뒤 둘째 걸음(서버 로그인 · 승인)을 받는 중이면 그 걸음이 끝날 때까지 기다린다 — 끝나기 전에 시작하면
+      //   그 차례가 같은 로그인을 큰 창에서 또 묻는다. 끝나면 팝업이 목록을 다시 읽게 해 여기로 다시 온다.
+      if (reserved && picked.size && hubCounts(groups).ai >= 1 && (hadAi < 1 || reservedHeld)) {
+        reservedHeld = loginChaining();
+        if (!reservedHeld) void selGoNow({ ask: false });
+      }
       if (planLive()) void advance();
       //  (#6505) 차례가 끝난 뒤에도 건너뛴 칸이 연결되면(도우미가 마저 끝냈다) «완료» 로 고친다 — 다시 읽을 때마다(창으로 돌아옴 등).
       else if (RUN.plan.length && promoteSkipped(doneTiles())) { paintSheet(); paintQbar(); }
