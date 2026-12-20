@@ -766,7 +766,7 @@ async function cmdNode(rest) {
   }
   if (!nodeTok) {
     say(dim(`· 노드 등록: ${nodeId}`));
-    const register = (id) => api("/api/ui/nodes", { method: "POST", body: { id, name: hostname() } });
+    const register = (id) => api("/api/ui/nodes", { method: "POST", body: { id, name: nodeDisplayName() } });
     const rotate = (id) => api(`/api/ui/nodes/${encodeURIComponent(id)}/rotate`, { method: "POST", body: {} });
     // 두 오류를 **다 보여준다** — 회전 실패만 보이면 '왜 등록이 먼저 실패했는지'가 사라져, 진짜 원인(권한·주소·테넌트)을 못 짚는다.
     const bothFailed = (e1, e2) => die(`노드 등록/회전 실패 — 등록: ${e1.message} · 회전: ${e2.message}`, 1);
@@ -1618,6 +1618,19 @@ function nodeStop(o = {}) {
     say(green(`✅ 노드 데몬 해제(${hadTask ? "작업 스케줄러" : hadVbs ? "시작프로그램" : "등록 없음 — 잔여 프로세스만 회수"})`));
   } else { die(`미지원 OS: ${process.platform}`, 1); }
   say(dim("   (노드 등록·번들은 남습니다 — 완전 제거는 웹/REST 로 노드 삭제)"));
+}
+/**
+ * (#6631) 처음 등록할 때의 노드 이름 — 사람이 아는 이름으로. 맥은 시스템 설정의 컴퓨터 이름(«라이블리의 Mac mini»)이다.
+ *  종전엔 os.hostname() 그대로라 맥에서 «laibeulliui-Macmini.local» 처럼 그 이름을 로마자로 바꾼 주소가 저장됐고,
+ *  가져오기의 로그인 칸 머리에 기기 id 처럼 보였다(원준 2026-12-20). 못 읽으면 종전 값이다. 이미 등록된 노드의 이름은 바꾸지 않는다.
+ */
+export function nodeDisplayName({ platform = process.platform, host = hostname(), computerName } = {}) {
+  let pretty = computerName;
+  if (pretty === undefined && platform === "darwin") {
+    try { pretty = execFileSync("scutil", ["--get", "ComputerName"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 }); } catch { pretty = ""; }
+  }
+  const name = String(pretty ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
+  return name || host;
 }
 // 호스트명 → 노드 id 슬러그(소문자·숫자·하이픈).
 function slugHost() {
