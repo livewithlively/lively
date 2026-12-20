@@ -3714,6 +3714,14 @@ async function PAGE_MAIN() {
    *  장면을 맨 끝에 둔다: tl1 이 AI 로그인 칸을 열어 로그인 시작을 부르는데, 앞 장면(pc1)이 «지금까지 로그인을 시작한 적 없다» 를 전체 셈으로 본다. */
   const TEAM_ON = { on: true, can_run: true, done: false, steps_done: [], tool: "org_team_onboarding_run" };
   const planNow = () => qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state);
+  //  (#6584 5판) 창의 모양 — 이름 · 머리 세 칸 · 내가 할 일(보이는 줄) · 셈 · AI 칸과 칩.
+  const teamFace = () => {
+    const sh = q(".cnh-sheet");
+    return { team: sh ? sh.dataset.team : null, ds3: sh ? sh.classList.contains("ds3") : null, name: q(".cnh-sh-name")?.textContent ?? null,
+      bar: qa(".cnh-tb").map((x) => x.dataset.state), mine: qa(".cnh-tp-list > li:not([hidden]) .cnh-plan-nm").map((x) => x.textContent),
+      n: q(".cnh-tp-n")?.textContent ?? null, ai: q(".cnh-tai")?.dataset.state ?? null, aiT: q(".cnh-tai-h b")?.textContent ?? null,
+      chips: qa(".cnh-tai-c").map((x) => x.dataset.state), end: q(".cnh-plan-end-t")?.textContent ?? null };
+  };
   //  tl0 — 표시 없음(대상 아님 · 옛 서버 · 관리자 아님 · 끝남): 처음 설정 화면이 p2 와 같고 차례가 서지 않는다.
   await step("tl0", async () => {
     const out = {};
@@ -3742,7 +3750,7 @@ async function PAGE_MAIN() {
   await step("tl1", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON;
     await mount("onboarding", { drive: D, admin: true }); await sleep(300);
-    const r = { plan: planNow(), sheet: !!snap().sheet, starts: D.start.length, nowT: snap().sheet ? snap().sheet.nowT : null };
+    const r = { plan: planNow(), sheet: !!snap().sheet, starts: D.start.length, nowT: snap().sheet ? snap().sheet.nowT : null, face: teamFace() };
     srv = base();
     return r;
   });
@@ -3750,7 +3758,7 @@ async function PAGE_MAIN() {
   await step("tl2", async () => {
     const D = mkDrive(); srv = base(); srv.team = TEAM_ON;
     await mount("onboarding", { drive: D, admin: true }); await sleep(400);
-    const r = { plan: planNow(), start: D.start.map((x) => x.text) };
+    const r = { plan: planNow(), start: D.start.map((x) => x.text), face: teamFace() };
     srv = base();
     return r;
   });
@@ -3764,7 +3772,7 @@ async function PAGE_MAIN() {
       D.api.start = (text, o) => { steps.push(o && o.step ? JSON.parse(JSON.stringify(o.step)) : null); return start(text, o); };
       srv = base(); srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a)); srv.team = TEAM_ON;
       await mount("onboarding", { drive: D, admin: true }); await sleep(400);
-      const first = { plan: planNow(), start: D.start.map((x) => x.text), step: steps[0] ?? null, nowT: snap().sheet ? snap().sheet.nowT : null };
+      const first = { plan: planNow(), start: D.start.map((x) => x.text), step: steps[0] ?? null, nowT: snap().sheet ? snap().sheet.nowT : null, face: teamFace() };
       const reads = () => (srv.turnQs || []).length;
       const readsAfter = async (n) => { const want = reads() + n; for (let i = 0; i < 160 && reads() < want; i++) await sleep(25); await sleep(250); };
       D.busy = false;
@@ -3779,10 +3787,20 @@ async function PAGE_MAIN() {
       for (let i = 0; i < 200 && !planNow().some((x) => x === "agent:slack:done"); i++) { await sleep(25); }
       for (let i = 0; i < 20 && !seenToast; i++) { seenToast = toasts(); if (!seenToast) await sleep(25); }
       await sleep(200);
-      const done = { plan: planNow(), toasts: seenToast, starts: D.start.length };
+      const done = { plan: planNow(), toasts: seenToast, starts: D.start.length, face: teamFace() };
       srv = base();
       return { first, notYet, done };
     } finally { window.setInterval = realSI; }
+  });
+  //  tl4 — (#6584 5판) 평소 가져오기의 차례(슬랙 · 노션)는 종전 모양 그대로다: 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸이 없다.
+  await step("tl4", async () => {
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion"));
+    await press(q(".cnh-sel-go"), 120);
+    await press(modal().go, 260);
+    const r = { face: teamFace(), steps: qa(".cnh-steps > .cnh-step").length, head: q(".cnh-plan-t")?.textContent ?? null };
+    srv = base();
+    return r;
   });
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -3855,11 +3873,16 @@ t("TL1 ★ 표시 켬 · AI 로그인 없음 — AI 로그인 → 슬랙 → 슬
   assert.equal(r.sheet, true, "창이 열리지 않았다");
   assert.equal(r.starts, 0, "★ AI 로그인 전에 도우미에게 일을 맡겼다");
   assert.match(r.nowT, /로그인해 주세요/);
+  //  (#6584 5판 · 원준 2026-12-21 «할 일이 너무 많아 보인다») 사람 몫은 두 줄(AI 계정 연결 · 슬랙 로그인) — 로그인 칸 둘은 한 줄로 서고, AI 팀원은 AI 칸의 칩이다.
+  assert.deepEqual(r.face, { team: "true", ds3: true, name: "AI 팀원 만들기", bar: ["now", "todo", "todo"], mine: ["AI 계정 연결", "슬랙 로그인"], n: "0 / 2",
+    ai: "wait", aiT: "나머지는 AI가 해요", chips: ["wait", "wait", "wait"], end: null });
 });
 t("TL2 표시 켬 · AI 로그인됨 — 슬랙 → 슬랙 AI 팀원 · 첫 말은 슬랙 연결", () => {
   const r = got("tl2");
   assert.deepEqual(r.plan, ["app:slack:doing", "agent:slack:wait"]);
   assert.deepEqual(r.start, [SLACK], "★ 슬랙 연결보다 AI 팀원을 먼저 맡겼다");
+  //  로그인이 이미 돼 있으면 그 줄은 끝난 줄로만 선다(차례 칸 없음) — 셈은 1 / 2 에서 시작한다.
+  assert.deepEqual([r.face.bar, r.face.mine, r.face.n, r.face.ai], [["done", "now", "todo"], ["AI 계정 연결", "슬랙 로그인"], "1 / 2", "wait"]);
 });
 t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차를 맡기고, 서버가 끝남으로 답할 때만 칸이 끝난다", () => {
   const r = got("tl3");
@@ -3871,6 +3894,15 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   assert.deepEqual(r.done.plan, ["agent:slack:done"], "★ 서버가 끝남으로 답했는데 칸이 끝나지 않았다");
   assert.match(r.done.toasts, /슬랙 AI 팀원이 준비됐어요/);
   assert.equal(r.done.starts, 1, "끝난 뒤 같은 일을 또 맡겼다");
+  assert.deepEqual([r.first.face.bar, r.first.face.n, r.first.face.ai, r.first.face.aiT, r.first.face.chips], [["done", "done", "now"], "2 / 2", "doing", "AI가 슬랙 AI 팀원을 만드는 중", ["now", "wait", "wait"]]);
+  assert.deepEqual([r.done.face.bar, r.done.face.ai, r.done.face.chips, r.done.face.end], [["done", "done", "done"], "done", ["done", "done", "done"], "슬랙 AI 팀원이 준비됐어요"]);
+});
+t("TL4 ★ 평소 가져오기의 차례는 종전 모양 — 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸 없음", () => {
+  const r = got("tl4");
+  assert.deepEqual({ team: r.face.team, ds3: r.face.ds3, bar: r.face.bar, ai: r.face.ai, n: r.face.n }, { team: "false", ds3: false, bar: [], ai: null, n: null });
+  assert.notEqual(r.face.name, "AI 팀원 만들기");
+  assert.ok(r.steps > 0, "종전 걸음(열기 · 로그인 …)이 머리에 없다");
+  assert.equal(r.head, "이번에 가져오는 것");
 });
 //  (#6539 · 원준 2026-12-17) 코드 저장소와 데이터베이스는 묶음을 나눈다 — 끝의 «다른 …» 줄이 그 묶음의 나머지를 받는다. 범위(관리자만)는 이름표에서 한 번.
 t("P5 ★ 관리자 — 코드 저장소 · 데이터베이스가 따로 묶음(이름표 둘 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], [["코드 저장소", "데이터베이스 · 관리자만"], ["all", "work", "code", "db"]]));

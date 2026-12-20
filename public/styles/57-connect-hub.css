@@ -805,3 +805,101 @@
 .aiacct-next { display: grid; gap: 2px; margin: 12px 14px 4px; padding: 10px 12px; border-radius: 10px; background: var(--ok-bg); color: var(--ink); font-size: 13px; line-height: 1.45; }
 .aiacct-next b { color: var(--ok-ink); font-weight: 650; }
 .aiacct-login .aiacct-inner { margin: 0; border: 0; border-radius: 0; background: none; }
+
+/* ── (#6584 5판) 팀 랜딩 창 — «AI 팀원 만들기». 3판 토큰(.ds3) 위에서만 그린다. 내 차례 = 호박 · AI 가 하는 중 = 잉크 + 민트 · 끝남 = 파랑.
+   원준 2026-12-21 «오늘 할 일이라는 표현이 웃기고 · 할 일이 너무 많아 보인다 · AI가 해 주는 티를 내고 앞의 동그라미를 빼서 퍼널이 길지 않은 것처럼». */
+.cnh-sheet[data-team="true"] { --turn: var(--d3-amber); --turn-rgb: 227, 138, 0; --turn-ink: var(--d3-amber-ink); background: var(--d3-canvas); color: var(--d3-ink); }
+.cnh-sheet[data-team="true"] .cnh-sh-h { gap: 18px; padding: 14px 22px; border-bottom: 0; background: var(--d3-canvas); }
+.cnh-sheet[data-team="true"] .cnh-sh-name { font-size: 15.5px; font-weight: 700; letter-spacing: -.01em; }
+.cnh-sheet[data-team="true"] .cnh-sh-logo .cnh-tmark { width: 30px; height: 30px; padding: 0; background: none; }
+.cnh-sheet[data-team="true"] .cnh-sh-logo .cnh-tmark svg { width: 30px; height: 30px; }
+/* 머리 — 세 칸 막대 */
+.cnh-sheet[data-team="true"] .cnh-steps { flex: 1; max-width: 520px; margin: 0 auto; gap: 6px; }
+.cnh-tb { flex: 1; display: flex; flex-direction: column; gap: 7px; min-width: 0; font-size: 12px; font-weight: 600; color: var(--d3-ink-4); text-align: center; white-space: nowrap; }
+.cnh-tb i { position: relative; display: block; height: 4px; border-radius: 2px; background: var(--d3-fill); overflow: hidden; }
+.cnh-tb i::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: var(--w, 0%); border-radius: 2px; background: var(--d3-mint); transition: width .4s ease; }
+.cnh-tb[data-state="done"] { color: var(--d3-ink-3); }
+.cnh-tb[data-state="now"] { color: var(--d3-ink); }
+.cnh-tb[data-state="skip"] i::before { width: 100%; background: var(--d3-ink-4); }
+/* 왼쪽 */
+.cnh-sheet[data-team="true"][data-fin="true"] .cnh-sh-b { background: var(--d3-canvas); }
+.cnh-sheet[data-team="true"]:not([data-fin="true"]) .cnh-sh-left { gap: 12px; padding: 4px 0 18px 18px; border-right: 0; background: var(--d3-canvas); }
+.cnh-sheet[data-team="true"] .cnh-web-frame { margin: 4px 18px 18px 16px; border-color: var(--d3-line); border-radius: var(--d3-r4); box-shadow: var(--d3-shadow-2); }
+@media (min-width: 861px) { .cnh-sheet[data-team="true"]:not([data-fin="true"]) .cnh-sh-b { grid-template-columns: 360px minmax(0, 1fr); } }
+/* 머리 세 칸은 좁은 창에서도 남긴다(종전 걸음은 1100px 아래에서 숨는다) — 휴대폰 폭에서만 걷는다. 좁으면 왼쪽은 위 · 브라우저는 아래 한 단이다. */
+@media (max-width: 1100px) { .cnh-sheet[data-team="true"] .cnh-steps { display: flex; } }
+@media (max-width: 860px) {
+  .cnh-sheet[data-team="true"]:not([data-fin="true"]) .cnh-sh-left { padding: 4px 14px 12px; border-bottom: 0; }
+  .cnh-sheet[data-team="true"] .cnh-web-frame { margin: 4px 14px 14px; }
+}
+@media (max-width: 640px) { .cnh-sheet[data-team="true"] .cnh-steps { display: none; } }
+/* 지금 카드 — 내 차례는 호박 바탕, AI 가 하는 중은 잉크 + 민트 */
+.cnh-sheet[data-team="true"] .cnh-now { padding: 18px 20px; border: 0; border-radius: var(--d3-r4); box-shadow: none; }
+.cnh-sheet[data-team="true"] .cnh-now-h { font-size: 13px; font-weight: 700; letter-spacing: 0; }
+.cnh-sheet[data-team="true"] .cnh-now-t { margin: 8px 0 6px; font-size: 19px; font-weight: 700; letter-spacing: -.02em; text-wrap: balance; }
+.cnh-sheet[data-team="true"] .cnh-now-s { font-size: 14px; line-height: 1.6; }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="me"] { background: var(--d3-amber-tint); color: var(--d3-ink); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="me"] .cnh-now-h { padding: 0; background: none; color: var(--d3-amber-ink); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="me"] .cnh-now-t { color: var(--d3-ink); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="me"] .cnh-now-s { color: var(--d3-ink-2); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] { background: radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--d3-mint) 26%, transparent) 0%, transparent 55%), var(--d3-primary); color: var(--d3-on-primary); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] .cnh-now-h { color: var(--d3-mint); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] .cnh-now-t { color: var(--d3-on-primary); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] .cnh-now-s, .cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] .cnh-now-time { color: color-mix(in srgb, var(--d3-on-primary) 68%, transparent); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] .cnh-now-time b { color: var(--d3-on-primary); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] .cnh-live { background: var(--d3-mint); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] .cnh-flow { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--d3-on-primary) 14%, transparent); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] .cnh-flow::before { background: var(--d3-mint); }
+.cnh-sheet[data-team="true"] .cnh-note { border: 0; border-radius: var(--d3-r4); background: var(--d3-surface); box-shadow: var(--d3-shadow-1); }
+/* 내가 할 일 */
+.cnh-sheet[data-team="true"] .cnh-plan { padding: 8px; border-radius: var(--d3-r4); background: var(--d3-surface); box-shadow: var(--d3-shadow-1); }
+.cnh-tp-h { display: flex; align-items: center; justify-content: space-between; height: 32px; margin: 0; padding: 0 10px; }
+.cnh-sheet[data-team="true"] .cnh-plan-t { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--d3-ink-3); }
+.cnh-tp-n { font-size: 13px; font-weight: 600; color: var(--d3-ink-3); font-variant-numeric: tabular-nums; }
+.cnh-tp-list { gap: 2px; }
+.cnh-tp { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 42px; padding: 6px 10px; border: 0; border-radius: var(--d3-r3); font-size: 14.5px; }
+.cnh-tp[hidden] { display: none; }
+.cnh-tp .cnh-plan-nm { font-weight: 600; }
+.cnh-tp .cnh-plan-sub { font-size: 12px; color: var(--d3-ink-4); }
+.cnh-tp .cnh-plan-st { font-size: 12px; font-weight: 500; color: var(--d3-ink-4); }
+.cnh-tp-mk { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--d3-line-2); color: #fff; }
+.cnh-tp-mk svg { width: 12px; height: 12px; }
+.cnh-tp[data-state="done"] .cnh-tp-mk { background: var(--d3-blue); box-shadow: none; }
+.cnh-tp[data-state="done"] .cnh-plan-nm { color: var(--d3-ink-2); font-weight: 500; }
+.cnh-tp[data-state="turn"], .cnh-tp[data-state="doing"] { border: 0; background: var(--d3-sunken); }
+.cnh-tp[data-state="turn"] .cnh-tp-mk { background: var(--d3-amber); box-shadow: none; }
+.cnh-tp[data-state="turn"] .cnh-tp-mk::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
+.cnh-tp[data-state="turn"] .cnh-plan-st { color: var(--d3-amber-ink); font-weight: 600; }
+.cnh-tp[data-state="doing"] .cnh-tp-mk { box-shadow: none; border: 2.5px solid var(--d3-mint-tint); border-top-color: var(--d3-mint); animation: cnh-spin .8s linear infinite; }
+.cnh-tp[data-state="doing"] .cnh-plan-st { color: var(--d3-ink-2); font-weight: 600; }
+.cnh-tp[data-state="wait"] .cnh-plan-nm, .cnh-tp[data-state="skip"] .cnh-plan-nm { color: var(--d3-ink-3); }
+.cnh-tp-steps { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; padding: 0 0 0 30px; list-style: none; }
+.cnh-tp-steps .cnh-step { font-size: 13px; font-weight: 500; color: var(--d3-ink-3); }
+.cnh-tp-steps .cnh-step + .cnh-step::before { display: none; }
+.cnh-tp-steps .cnh-step i { width: 16px; height: 16px; font-size: 10px; font-weight: 700; }
+.cnh-tp-steps .cnh-step i svg { width: 9px; height: 9px; }
+.cnh-tp-steps .cnh-step[data-state="done"] i { border-color: var(--d3-blue); background: var(--d3-blue); }
+.cnh-tp-steps .cnh-step[data-state="done"] { color: var(--d3-ink-2); }
+.cnh-tp-steps .cnh-step[data-state="me"] { color: var(--d3-ink); font-weight: 600; }
+.cnh-tp-steps .cnh-step[data-state="me"] i { border-color: var(--d3-amber); background: var(--d3-amber); box-shadow: none; }
+.cnh-tp-steps .cnh-step[data-state="ai"] { color: var(--d3-ink); font-weight: 600; }
+.cnh-tp-steps .cnh-step[data-state="ai"] i { border-color: var(--d3-mint); background: var(--d3-mint); }
+.cnh-tp-steps .cnh-step[data-state="todo"], .cnh-tp-steps .cnh-step[data-state="todo"] i { color: var(--d3-ink-4); border-color: var(--d3-line-2); }
+.cnh-sheet[data-team="true"] .cnh-plan-end { margin: 0 0 6px; padding: 26px 16px 18px; border: 0; border-bottom: 1px solid var(--d3-line); border-radius: 0; background: none; }
+.cnh-sheet[data-team="true"] .cnh-fin-ic { background: var(--d3-mint); }
+.cnh-sheet[data-team="true"] .cnh-plan-end-t { font-weight: 700; }
+/* 나머지는 AI가 해요 — 동그라미 없이 칩으로만 */
+.cnh-tai-list { margin: 10px 2px 2px; padding: 0; list-style: none; }
+.cnh-tai.cnh-plan-i { display: block; padding: 12px; border: 0; border-radius: var(--d3-r3); background: var(--d3-sunken); }
+.cnh-tai[data-state="doing"], .cnh-tai[data-state="turn"] { background: color-mix(in srgb, var(--d3-mint) 9%, var(--d3-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--d3-mint) 38%, transparent); }
+.cnh-tai-h { display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: var(--d3-ink-2); }
+.cnh-tai-h b { flex: 1; min-width: 0; font-weight: 600; }
+.cnh-tai[data-state="doing"] .cnh-tai-h, .cnh-tai[data-state="turn"] .cnh-tai-h { color: var(--d3-ink); }
+.cnh-tai-mk, .cnh-tai-mk svg { display: block; flex: none; width: 22px; height: 22px; }
+.cnh-tai-cs { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+.cnh-tai-c { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--d3-surface); box-shadow: inset 0 0 0 1px var(--d3-line); font-size: 12px; font-weight: 600; color: var(--d3-ink-4); }
+.cnh-tai-c svg { width: 11px; height: 11px; color: var(--d3-blue); }
+.cnh-tai-c[data-state="done"] { color: var(--d3-ink-2); }
+.cnh-tai-c[data-state="now"] { background: var(--d3-mint-tint); box-shadow: none; color: var(--d3-ink); }
+.cnh-tai-c[data-state="now"]::before { content: ''; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--d3-mint) 30%, transparent); border-top-color: var(--d3-mint); animation: cnh-spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .cnh-tp[data-state="doing"] .cnh-tp-mk, .cnh-tai-c[data-state="now"]::before { animation: none; } }
