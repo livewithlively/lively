@@ -7,6 +7,9 @@
 //  S: 셸 배선 — 앱 표 · 빌트인 패키지 · 렌더러 목록 · 셸 대장 · 라우터 · 사이드바 · 스위치 · CSS 링크 · 화면이 부르는 주소가 서버 정의에 있나.
 //  ⚠ 단언을 하나씩 끝까지 센다(첫 실패에서 멈추지 않는다). 변이(빌드 산출물의 셈을 일부러 망가뜨린 판)로 빨간불을 먼저 봤다 —
 //   월요일 셈 · 월요일의 직전 영업일 · 사람별 차례 · 맨 앞 세부 항목 · 넘길 후보의 끝낸 줄 · 세부 항목을 센 비율 · 렌더러 목록에서 뺀 판.
+//   #6639(우선순위 알약 · 백로그): 보통 알약 시험(Q0 · Q4)은 고치기 전 코드에서 빨간불을 먼저 봤고, 새 셈은 변이 13개로 봤다 —
+//   보통 알약을 뺀 판 · 높음 색조 · 묶음 안 차례 · 모르는 우선순위 · 함께 하는 쪽 거르기 · 낱말 하나만 맞는 글 찾기 · 높음을 안 센 수 ·
+//   닫힌 주기를 넣을 주기로 · 오늘을 품은 주기를 안 보는 판 · 거리가 같을 때 지난 주기 · 번호를 안 보는 차례 견주기 · 우선순위를 안 바꾸는 놓기 · 뒤를 안 미는 놓기.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -31,7 +34,8 @@ if (M) {
   const exported = [...SRC.matchAll(/^export (?:async )?(?:function|const) ([A-Za-z_0-9]+)/gm)].map((m) => m[1]);
   ok(exported.length >= 20 && exported.every((n) => n in M), "W0 소스가 내보내는 이름이 빌드 산출물에 전부 있다(낡은 빌드가 아니다)", exported.filter((n) => !(n in M)));
   const used = ["boardGroups", "peopleGroups", "goalGroups", "progressText", "cycleProgress", "prevBusinessDay", "weekDays", "mondayOf", "addDays", "statusTone", "sessionPromptFor", "slackScrumRows",
-    "itemOfLine", "linesOfItems", "simText", "bizBetween", "parseLines", "scrumParts", "scrumSlackText", "scrumSlackHtml", "retroSlackText", "retroSlackHtml", "KPT_SECS", "SIM", "C_SIM", "reopenPlan", "nextCycleOf"];
+    "itemOfLine", "linesOfItems", "simText", "bizBetween", "parseLines", "scrumParts", "scrumSlackText", "scrumSlackHtml", "retroSlackText", "retroSlackHtml", "KPT_SECS", "SIM", "C_SIM", "reopenPlan", "nextCycleOf",
+    "priorityPill", "backlogGroups", "backlogFilter", "backlogOwners", "backlogCounts", "backlogMove", "openCycles", "pickTargetCycle"];
   const imp = [...UI.matchAll(/import \{([\s\S]*?)\} from '\.\.\/lib\/agile-model\.js'/g)].map((m) => m[1]).join(",");
   ok(used.every((n) => new RegExp(`\\b${n}\\b`).test(imp)), "W0 화면이 셈을 모듈에서 가져온다", used.filter((n) => !new RegExp(`\\b${n}\\b`).test(imp)));
   const copies = [...used, "coreText", "cleanSlack", "itemGroups", "listText", "listHtml", "escHtml", "cleanLines"];
@@ -174,6 +178,82 @@ if (M) {
   eq(M.retroSlackText(kpt), "• Keep — 계속 유지할 것\n    ◦ 가\n        ▪ 세부\n• Problem — 아쉬웠거나 막혔던 것\n• Try — 다음번에 시도할 액션\n    ◦ 나", "K3 회고 글 — 팀 템플릿 꼴(칸 제목 아래 한 단 · 세부는 두 단)");
   eq(M.parseLines(M.retroSlackText(kpt)).map((x) => [x.head, x.l]), [["keep", 0], [null, 1], [null, 1], ["problem", 0], ["try", 0], [null, 1]], "K4 복사한 회고 글을 다시 붙여 넣으면 칸 제목과 단을 그대로 알아본다");
   ok(M.retroSlackHtml(kpt).includes("<li><b>Problem — 아쉬웠거나 막혔던 것</b></li>") && M.retroSlackHtml(kpt).includes("<ul><li>가<ul><li>세부</li></ul></li></ul>"), "K5 회고 서식 글 — 빈 칸은 제목만 · 세부는 안쪽 목록", M.retroSlackHtml(kpt));
+  // ───────── #6639 우선순위 알약 · 백로그 (사양 엣지 표 — 한 행 = 단언 하나 이상) ─────────
+  //  새 셈이 빌드 산출물에 없으면(고치기 전 코드) 여기서 빨간불이 나고 아래 값 단언은 건너뛴다.
+  const NEW = ["priorityPill", "backlogGroups", "backlogFilter", "backlogOwners", "backlogCounts", "backlogMove", "openCycles", "pickTargetCycle"];
+  ok(NEW.every((n) => typeof M[n] === "function"), "Q0 우선순위 알약 · 백로그의 셈이 모듈에 있다", NEW.filter((n) => typeof M[n] !== "function"));
+  if (NEW.every((n) => typeof M[n] === "function")) {
+    // Q — 우선순위 알약(12/18 회의 «보통은 왜 라벨이 안 붙어»)
+    eq(["urgent", "high", "normal", "low"].map((p) => M.priorityPill(p)), [{ label: "긴급", tone: "bad" }, { label: "높음", tone: "watch" }, { label: "보통", tone: "" }, { label: "낮음", tone: "" }],
+      "Q1 우선순위가 있으면 넷 다 알약 — 긴급 bad · 높음 watch · 보통 · 낮음은 색 없이");
+    eq([M.priorityPill(null), M.priorityPill(undefined), M.priorityPill("")], [null, null, null], "Q2 우선순위를 정하지 않은 항목은 알약이 없다");
+    eq(M.priorityPill("p0"), { label: "p0", tone: "" }, "Q3 모르는 우선순위는 적힌 글 그대로 · 색 없이");
+
+    const bi = (id, priority, extra = {}) => item(id, "planned", { cycle_id: null, priority, sort: 0, ...extra });
+    // BG — 우선순위 묶음
+    const bgs = M.backlogGroups([bi(1, "low"), bi(2, null), bi(3, "urgent"), bi(4, "normal", { sort: 5 }), bi(5, "normal", { sort: 1 }), bi(6, "high"), bi(7, "normal", { sort: 1 }), bi(8, "p0"), bi(9, undefined)]);
+    eq(bgs.map((g) => [g.key, g.items.map((x) => x.id)]), [["urgent", [3]], ["high", [6]], ["normal", [5, 7, 4]], ["low", [1]], ["none", [2, 8, 9]]],
+      "BG1 묶음 다섯이 긴급 · 높음 · 보통 · 낮음 · 정하지 않음 차례로 · 묶음 안은 sort 다음 번호순 · 모르는 우선순위는 정하지 않음으로");
+    eq(M.backlogGroups([]).map((g) => [g.key, g.items.length]), [["urgent", 0], ["high", 0], ["normal", 0], ["low", 0], ["none", 0]], "BG2 항목이 없어도 묶음 다섯이 빈 채로 선다(끌어다 놓을 자리)");
+    eq(bgs.map((g) => [g.label, g.priority, g.tone]), [["긴급", "urgent", "bad"], ["높음", "high", "watch"], ["보통", "normal", ""], ["낮음", "low", ""], ["정하지 않음", null, ""]], "BG3 묶음 머리의 글 · 우선순위 · 색조는 보드의 알약과 같다");
+
+    // BF — 거르기
+    const goal = { id: 7, statement: "매출 올리기" }, hid = { id: 8, statement: "비밀 목적", hidden: true };
+    const fs = [bi(1, "high", { owner: A, statement: "Slack 팀 에이전트 MVP" }), bi(2, "normal", { owner: B, with: [A], track: "fundamental", statement: "비용 구조 정하기", detail_md: "고객 계정 연결" }),
+      bi(3, null, { statement: "SNS 계정 만들기", goal }), bi(4, "low", { owner: R, statement: "온보딩 채팅창", goal: hid })];
+    const ids = (f) => M.backlogFilter(fs, f).map((x) => x.id);
+    eq([ids({}), ids({ owner: "", track: "", q: "  " })], [[1, 2, 3, 4], [1, 2, 3, 4]], "BF1 거르기가 비어 있으면 전부 · 차례 그대로");
+    eq([ids({ owner: "m-a" }), ids({ owner: "m-b" }), ids({ owner: "agent:raon" })], [[1, 2], [2], [4]], "BF2 맡은 쪽으로 거르면 함께 하는 항목도 든다(서버 plan_board {owner} 와 같다)");
+    eq(ids({ owner: M.NO_OWNER }), [3], "BF3 «맡은 쪽 없음» 은 맡은 쪽이 빈 항목만");
+    eq([ids({ track: "fundamental" }), ids({ track: "sprint" })], [[2], [1, 3, 4]], "BF4 구분으로 거른다");
+    eq([ids({ q: "SLACK mvp" }), ids({ q: "에이전트 비용" }), ids({ q: "고객" }), ids({ q: "매출" }), ids({ q: "비밀" })], [[1], [], [2], [3], []],
+      "BF5 글 찾기 — 낱말이 모두 들어야 하고 대소문자를 가리지 않으며 자세한 내용 · 목적도 본다(볼 수 없는 목적은 안 본다)");
+    eq(ids({ owner: "m-a", track: "fundamental", q: "비용" }), [2], "BF6 거르기 셋은 함께 걸린다");
+    eq(M.backlogOwners(fs).map((o) => o.id), ["m-a", "m-b", "agent:raon"], "BF7 거를 사람 — 맡은 쪽과 함께 하는 쪽을 한 번씩, 이름순");
+
+    // BC — 한눈에 판
+    eq(M.backlogCounts([bi(1, "urgent"), bi(2, "high", { owner: A }), bi(3, "high", { owner: A, status: "proposed" }), bi(4, "normal", { owner: B }), bi(5, null), bi(6, null, { owner: B, status: "proposed" })]),
+      { total: 6, hot: 3, unprioritized: 2, proposed: 2, unowned: 2 }, "BC1 한눈에 판의 수 — 전체 · 긴급과 높음 · 우선순위를 안 정한 일 · 받을 제안 · 맡은 쪽 없는 일");
+    eq(M.backlogCounts([]), { total: 0, hot: 0, unprioritized: 0, proposed: 0, unowned: 0 }, "BC2 백로그가 비면 전부 0");
+
+    // BT — 넣을 주기
+    const cy = (id, a, b, status) => ({ id, title: `주기 ${id}`, period: [a, b], status });
+    const cs = [cy(4, "2026-12-28", "2027-01-03", "planned"), cy(3, "2026-12-21", "2026-12-27", "active"), cy(2, "2026-12-14", "2026-12-20", "closed"), cy(1, "2026-12-07", "2026-12-13", "active")];
+    eq(M.openCycles(cs).map((c) => c.id), [1, 3, 4], "BT1 넣을 수 있는 주기는 열린 것(계획 중 · 진행 중)만 · 이른 것부터");
+    eq(M.pickTargetCycle(cs, "2026-12-23")?.id, 3, "BT2 오늘을 품은 주기가 열려 있으면 그것");
+    eq([M.pickTargetCycle(cs, "2026-12-27")?.id, M.pickTargetCycle(cs, "2026-12-21")?.id], [3, 3], "BT2 주기의 첫날 · 끝날도 그 주기가 품는다");
+    eq(M.pickTargetCycle([cy(2, "2026-12-14", "2026-12-20", "closed"), cy(5, "2026-12-28", "2027-01-03", "planned"), cy(1, "2026-12-01", "2026-12-06", "active")], "2026-12-18")?.id, 5,
+      "BT3 오늘을 품은 주기가 닫혔으면 가장 가까운 열린 주기(10일 뒤 < 12일 앞)");
+    eq(M.pickTargetCycle([cy(5, "2026-12-28", "2027-01-03", "planned"), cy(1, "2026-12-07", "2026-12-13", "active")], "2026-12-16")?.id, 1, "BT4 지난 열린 주기가 더 가까우면 그것(3일 앞 < 12일 뒤)");
+    eq(M.pickTargetCycle([cy(1, "2026-12-07", "2026-12-13", "active"), cy(5, "2026-12-19", "2026-12-25", "planned")], "2026-12-16")?.id, 5, "BT5 거리가 같으면 올 주기");
+    eq([M.pickTargetCycle([cy(2, "2026-12-14", "2026-12-20", "closed")], "2026-12-16"), M.pickTargetCycle([], "2026-12-16")], [null, null], "BT6 열린 주기가 없으면 없음(새 주기 만들기 단추 자리)");
+    eq(M.pickTargetCycle([cy(8, "2026-12-14", "2026-12-27", "planned"), cy(9, "2026-12-15", "2026-12-21", "active")], "2026-12-16")?.id, 9, "BT7 오늘을 품은 열린 주기가 둘이면 진행 중인 것(더 길게 남은 계획 중 주기가 아니라)");
+
+    // BM — 끌어다 놓은 뒤 보낼 고침(바뀐 항목만)
+    const three = [bi(1, "normal"), bi(2, "normal"), bi(3, "normal"), bi(9, "high")];
+    //  고침을 적용하면 묶음의 차례가 바란 대로 되나 — 서버와 같은 차례(sort, id)로 다시 세운다.
+    const after = (list, ch, key) => M.backlogGroups(list.map((x) => { const c = ch.find((y) => y.id === x.id); return c ? { ...x, ...(c.sort !== undefined ? { sort: c.sort } : {}), ...(c.priority !== undefined ? { priority: c.priority } : {}) } : x; }))
+      .find((g) => g.key === key).items.map((x) => x.id);
+    const m1 = M.backlogMove(three, 3, "normal", 1);
+    eq([m1, after(three, m1, "normal")], [[{ id: 3, sort: -1 }], [3, 1, 2]], "BM1 같은 묶음 맨 앞으로 — 옮긴 항목 하나만 고친다");
+    const m2 = M.backlogMove(three, 1, "normal", null);
+    eq([m2, after(three, m2, "normal")], [[{ id: 1, sort: 1 }], [2, 3, 1]], "BM2 같은 묶음 맨 끝으로 — 옮긴 항목 하나만");
+    const m3 = M.backlogMove(three, 1, "normal", 3);
+    eq([m3, after(three, m3, "normal")], [[{ id: 1, sort: 1 }, { id: 3, sort: 1 }], [2, 1, 3]], "BM3 사이에 빈 차례가 없으면 뒤 항목을 밀고, 민 것까지만 보낸다");
+    eq([M.backlogMove(three, 2, "normal", 3), M.backlogMove(three, 2, "normal", 2), M.backlogMove(three, 3, "normal", null)], [[], [], []], "BM4 제자리에 놓으면 보낼 것이 없다(바로 뒤 줄 앞 · 자기 자리 · 이미 맨 끝)");
+    const m5 = M.backlogMove(three, 2, "high", null);
+    eq([m5, after(three, m5, "high"), after(three, m5, "normal")], [[{ id: 2, priority: "high", sort: 1 }], [9, 2], [1, 3]], "BM5 다른 묶음에 놓으면 우선순위가 바뀌고 그 묶음 맨 끝에 선다");
+    const m6 = M.backlogMove(three, 9, "none", null);
+    eq([m6, after(three, m6, "none")], [[{ id: 9, priority: null }], [9]], "BM6 정하지 않음 묶음에 놓으면 우선순위를 비운다(차례는 그대로면 안 보낸다)");
+    const m7 = M.backlogMove(three, 9, "normal", 2);
+    eq([m7.map((c) => c.id), m7[0].priority, after(three, m7, "normal")], [[9, 2, 3], "normal", [1, 9, 2, 3]], "BM7 다른 묶음의 줄 사이에 놓으면 우선순위와 차례가 함께 바뀐다");
+    const gap = [bi(1, "low", { sort: 10 }), bi(2, "low", { sort: 20 }), bi(3, "low", { sort: 30 })];
+    const m8 = M.backlogMove(gap, 3, "low", 2);
+    eq([m8.length, after(gap, m8, "low")], [1, [1, 3, 2]], "BM8 사이에 빈 차례가 있으면 옮긴 항목 하나만 고친다");
+    eq([M.backlogMove(three, 77, "normal", null), M.backlogMove(three, 1, "someday", null)], [[], []], "BM9 없는 항목 · 없는 묶음이면 아무것도 안 보낸다");
+    const m10 = M.backlogMove(three, 1, "normal", 77);
+    eq(after(three, m10, "normal"), [2, 3, 1], "BM10 놓은 자리의 줄을 못 찾으면(거르기 · 그사이 사라짐) 맨 끝");
+  }
 }
 
 // ───────────────────────── S. 셸 배선 ─────────────────────────
@@ -305,6 +385,39 @@ if (M) {
   const rt = fnOf(SR, "renderRetroTeam"), re = fnOf(SR, "buildRetroEditor");
   ok(/class: 'wk rk', style: '--n:3'/.test(rt) && /class: 'wk-p'/.test(rt) && /class: 'card wkc'/.test(rt), "R5 팀 회고는 스크럼 팀 보기와 같은 판 — 칸 머리 줄 · 사람 띠 · 세 칸", rt.slice(0, 120));
   ok(/class: 'c-grid c3'/.test(re) && /class: 'step'/.test(re), "R6 내 회고는 «오늘 스크럼» 판과 같은 칸 — 세 칸을 가로로, 칸 머리는 동그라미 글자", re.slice(0, 120));
+  // ───────── #6639 백로그 탭 · 보통 라벨 — 배선 ─────────
+  const meta = fnOf(PL, "itemMeta");
+  ok(/priorityPill\(x\.priority\)/.test(meta) && !/priority !== 'normal'/.test(PL), "Q4 항목 곁말의 우선순위 알약은 셈(priorityPill)대로 — 보통을 빼지 않는다", meta.match(/[^\n]*priority[^\n]*/)?.[0]);
+  ok(/VAR TABS[^\n]*\[\{ key: 'backlog', id: 'Backlog', label: '백로그' \}, \{ key: 'plan'[^\n]*\{ key: 'scrum'[^\n]*\{ key: 'retro'/i.test(SR), "BL1 탭 차례: 백로그 · 계획 · 스크럼 · 회고", SR.match(/var TABS[^\n]*/)?.[0]);
+  ok(/function navTab\(t: string\): void \{ location\.hash = '#\/agile' \+ \(t === 'plan' \? '' : '\/' \+ t\); \}/.test(SR), "BL1 #/agile 의 기본 화면은 계획 · 백로그는 #/agile/backlog");
+  const app = fnOf(PL, "renderAgileApp"), show = fnOf(SR, "showAgile");
+  ok(/seg1 === 'backlog' \? 'backlog'/.test(app) && /renderBacklog: async \(host, p\) =>/.test(app), "BL2 들머리가 backlog 탭을 고르고 백로그 그리기를 틀에 넘긴다", app.match(/const tab[^\n]*/)?.[0]);
+  ok(/if \(tab === 'backlog'\) \{ await hooks\.renderBacklog\(\$\('#aj-backlogView'\), params\);/.test(show) && /if \(tab === 'plan'\) \{ await hooks\.renderPlan\(\$\('#aj-planView'\), params\);/.test(show),
+    "BL2 틀이 backlog 일 때 백로그 칸에, plan 일 때 계획 칸에 그린다", show.slice(-400));
+  ok(/\$\('#aj-backlogView'\)\.hidden = !backlog;/.test(ra) && /\$\('#aj-retroView'\)\.hidden = scrum \|\| own \|\| !S\.loaded;/.test(ra) && /if \(own \|\| !S\.loaded\)/.test(ra), "BL3 백로그 칸은 백로그 탭에서만 보이고 스크럼 · 회고 칸은 그때 숨는다", ra.slice(0, 200));
+  ok(/setInterval\(function \(\) \{ if \(!doc\.hidden && live\(\) && \(S\.tab === 'scrum' \|\| S\.tab === 'retro'\) && !Menu\.isOpen\(\)\) refresh\(\); \}, 20000\)/.test(SR), "BL4 틀의 20초 다시 읽기는 스크럼 · 회고일 때만(계획 · 백로그는 agile.ts 가 읽는다)");
+  ok(/cur\.tab === 'backlog' \? renderBacklog\(cur\.host, cur\.params\) : renderPlan\(cur\.host, cur\.params\)/.test(PL) && /cur\.tab === 'backlog' \? renderBacklog\(host, cur\.params, true\) : renderPlan\(host, cur\.params, true\)/.test(PL),
+    "BL5 쓰기 뒤 다시 그리기 · 20초 조용히 다시 읽기는 지금 보는 탭(계획 또는 백로그)을 그린다");
+  const rb = fnOf(PL, "renderBacklog");
+  ok(/swapKids\(host, kids\)/.test(rp) && /swapKids\(host, kids\)/.test(rb) && /\.aj-pl-drawer/.test(fnOf(PL, "swapKids")), "BL5 계획 · 백로그가 같은 바꿔 끼우기(적다 만 글 · 서랍 스크롤 · 초점)를 쓴다");
+  ok(/\/api\/ui\/record\/plan\?backlog=true/.test(rb) && /backlogGroups\(/.test(rb) && /backlogFilter\(/.test(rb) && /backlogCounts\(/.test(rb) && /pickTargetCycle\(/.test(rb) && /backlogMove\(/.test(rb) && /itemDrawer\(/.test(rb),
+    "BL6 백로그 화면은 plan_board {backlog:true} 를 읽고 셈을 모듈에서 가져다 쓰며 같은 항목 서랍을 연다");
+  ok(/cycle_id: c\.id, \.\.\.\(x\.status === 'proposed' \? \{\} : \{ status: 'planned' \}\)/.test(rb) && /label: '계획에서 보기', run: \(\) => go\(`#\/agile\?c=\$\{c\.id\}`\)/.test(rb), "BL7 주기에 넣기 — 제안은 제안인 채, 나머지는 계획으로 · 알림에 [계획에서 보기]");
+  ok(/c\.priority === null \? \{ clear: \['priority'\] \}/.test(rb) && /c\.sort !== undefined \? \{ sort: c\.sort \}/.test(rb), "BL8 끌어다 놓기는 셈이 돌려준 고침만 보낸다(우선순위 비우기 · sort)");
+  ok(/'aria-label': '백로그' \},\s*el\('h3', \{\}, '백로그'/.test(rp) && /href: '#\/agile\/backlog' \}, '백로그에서 보기'/.test(rp) && !/'후보'/.test(PL), "BL9 계획 탭의 «후보» 칸은 «백로그» · 머리에 [백로그에서 보기]");
+  ok(/label: '백로그\(주기에 넣지 않음\)'/.test(PL) && /: '백로그'\), acts\)/.test(PL), "BL9 서랍의 주기 첫 칸과 부제도 «백로그»");
+  //  스크럼 · 회고는 메뉴에 한 줄 더하기만 — 있던 항목과 그 차례는 그대로다.
+  const labels = (src) => [...src.matchAll(/label: ([^,]+?), (?:kbd|danger|disabled|run)/g)].map((m) => m[1].trim());
+  eq(labels(fnOf(SR, "itemMenu")), ["it.d ? '끝냄 취소' : '끝냄 표시'", "'오늘 할 일로 넘기기'", "'내 오늘 할 일에 넣기'", "'글 복사'", "'백로그에 올리기'", "write ? '이 날 스크럼 고치기' : '내 스크럼에서 고치기'", "'이 줄 지우기'"],
+    "BL10 스크럼 줄 메뉴 — 있던 항목과 차례는 그대로, «글 복사» 뒤에 «백로그에 올리기» 한 줄");
+  eq(labels(fnOf(SR, "retroItemMenu")), ["it.d ? '지킴 취소' : '지켰음 표시'", "'이번 회고 Try로 이어 가기'", "'이번 회고 Problem에 옮겨 적기'", "'글 복사'", "'백로그에 올리기'"],
+    "BL10 회고 줄 메뉴 — 있던 항목과 차례는 그대로, 끝에 «백로그에 올리기» 한 줄");
+  ok(/if \(sec === 'problem' \|\| sec === 'tries'\) out\.push\(\{ label: '백로그에 올리기'/.test(fnOf(SR, "retroItemMenu")), "BL10 회고는 Problem · Try 줄에만");
+  const up = fnOf(SR, "raiseToBacklog");
+  ok(/post\('\/api\/ui\/record\/plan\/items', \{ statement: [^}]*owner: \{ member: S\.me\.id \}, detail_md: /.test(up) && !/cycle_id/.test(up) && /toast\('백로그에 올렸어요', '백로그에서 보기', function \(\) \{ navTab\('backlog'\); \}\)/.test(up),
+    "BL11 «백로그에 올리기» 는 주기 없는 계획 항목을 누른 사람 몫으로 적고 알림에 [백로그에서 보기]", up.slice(0, 240));
+  const blCss = read("public/styles/41-agile.css");
+  ok(/\.aj-page #aj-backlogView \{/.test(blCss) && /\.aj-bl-pickbar/.test(blCss) && /\.aj-bl-row/.test(blCss), "BL12 백로그의 새 부품은 aj-bl-* 이름으로 41-agile.css 에 있다");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

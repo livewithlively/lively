@@ -62,6 +62,116 @@ export function goalGroups(items: readonly PlanItem[]): Array<Group<PlanItem> & 
   const rank = (k: string): number => (k === '' ? 2 : k === 'hidden' ? 1 : 0);
   return [...by.values()].sort((a, b) => rank(a.key) - rank(b.key) || Number(a.key) - Number(b.key));
 }
+// ── 우선순위 알약 · 백로그(#6639) ──────────────────────────────────────────────────────────────────
+/** 우선순위의 차례 — 급한 것부터. */
+export const PRIORITY_ORDER: readonly string[] = ['urgent', 'high', 'normal', 'low'];
+/** 우선순위 알약의 글과 색조 — 긴급 bad · 높음 watch · 보통 · 낮음은 색 없이. 우선순위를 정하지 않은 항목은 알약이 없다(null).
+ *  예전에는 화면이 «보통» 만 빼고 그려서 보통인 항목과 안 정한 항목이 똑같아 보였다(12/18 회의 «보통은 왜 라벨이 안 붙어»). */
+export function priorityPill(priority: string | null | undefined): { label: string; tone: string } | null {
+  if (!priority) return null;
+  return { label: PRIORITY_LABEL[priority] ?? priority, tone: priority === 'urgent' ? 'bad' : priority === 'high' ? 'watch' : '' };
+}
+/** 백로그의 «정하지 않음» 묶음. */
+export const BACKLOG_NONE = 'none';
+/** 거르기의 «맡은 쪽 없음». */
+export const NO_OWNER = '(none)';
+export interface BacklogGroup extends Group<PlanItem> { priority: string | null; tone: string }
+/** 서버가 주는 차례(sort 다음 번호). */
+const bySort = (a: Pick<PlanItem, 'id' | 'sort'>, b: Pick<PlanItem, 'id' | 'sort'>): number => a.sort - b.sort || a.id - b.id;
+const backlogKey = (x: Pick<PlanItem, 'priority'>): string => (x.priority && PRIORITY_ORDER.includes(x.priority) ? x.priority : BACKLOG_NONE);
+/** 백로그 — 우선순위 묶음마다(긴급 · 높음 · 보통 · 낮음 · 정하지 않음). 빈 묶음도 남긴다(끌어다 놓을 자리). 묶음 안은 서버와 같은 차례. */
+export function backlogGroups(items: readonly PlanItem[]): BacklogGroup[] {
+  return [...PRIORITY_ORDER, BACKLOG_NONE].map((key) => {
+    const priority = key === BACKLOG_NONE ? null : key;
+    return { key, label: priority ? PRIORITY_LABEL[priority] : '정하지 않음', priority, tone: priorityPill(priority)?.tone ?? '', items: items.filter((x) => backlogKey(x) === key).sort(bySort) };
+  });
+}
+export interface BacklogFilter { owner?: string | null; track?: string | null; q?: string | null }
+/** 백로그 거르기 — 맡은 쪽(함께 하는 쪽이어도 든다 · NO_OWNER 는 맡은 쪽이 빈 항목) · 구분 · 글 찾기(낱말이 모두 들어야 한다). 빈 칸은 거르지 않는다. */
+export function backlogFilter(items: readonly PlanItem[], f: BacklogFilter): PlanItem[] {
+  const words = String(f.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((x) => {
+    if (f.owner === NO_OWNER) { if (x.owner) return false; }
+    else if (f.owner && x.owner?.id !== f.owner && !(x.with ?? []).some((w) => w.id === f.owner)) return false;
+    if (f.track && x.track !== f.track) return false;
+    if (!words.length) return true;
+    const hay = [x.statement, x.detail_md ?? '', x.goal && !x.goal.hidden ? x.goal.statement ?? '' : ''].join('\n').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+/** 거를 사람 — 백로그에 맡은 쪽이나 함께 하는 쪽으로 나오는 사람을 한 번씩, 이름순. */
+export function backlogOwners(items: readonly PlanItem[]): Owner[] {
+  const by = new Map<string, Owner>();
+  for (const x of items) for (const o of [x.owner, ...(x.with ?? [])]) if (o && !by.has(o.id)) by.set(o.id, o);
+  return [...by.values()].sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+}
+/** 백로그 한눈에 — 거르기와 상관없이 백로그 전체를 센다. */
+export function backlogCounts(items: readonly PlanItem[]): { total: number; hot: number; unprioritized: number; proposed: number; unowned: number } {
+  const n = (f: (x: PlanItem) => boolean): number => items.filter(f).length;
+  return { total: items.length, hot: n((x) => x.priority === 'urgent' || x.priority === 'high'), unprioritized: n((x) => backlogKey(x) === BACKLOG_NONE),
+    proposed: n((x) => x.status === 'proposed'), unowned: n((x) => !x.owner) };
+}
+/** 항목을 넣을 수 있는 주기 — 열린 것(계획 중 · 진행 중)만, 이른 것부터. */
+export function openCycles(cycles: ReadonlyArray<Cycle>): Cycle[] {
+  return cycles.filter((c) => c.status === 'planned' || c.status === 'active').sort((a, b) => (a.period[0] < b.period[0] ? -1 : a.period[0] > b.period[0] ? 1 : a.id - b.id));
+}
+/** 백로그에서 «넣을 주기» 의 기본 — 오늘을 품은 열린 주기(둘이면 진행 중인 것), 없으면 가장 가까운 열린 주기(거리가 같으면 올 주기). 열린 주기가 없으면 null. */
+export function pickTargetCycle(cycles: ReadonlyArray<Cycle>, today: string): Cycle | null {
+  const open = openCycles(cycles);
+  const holds = open.filter((c) => c.period[0] <= today && today <= c.period[1]);
+  if (holds.length) return holds.find((c) => c.status === 'active') ?? holds[0];
+  let best: Cycle | null = null, gap = Infinity;
+  for (const c of open) {
+    const ahead = c.period[0] > today;
+    const g = ahead ? utc(c.period[0]) - utc(today) : utc(today) - utc(c.period[1]);
+    if (g < gap || (g === gap && ahead)) { best = c; gap = g; }
+  }
+  return best;
+}
+/** 끌어다 놓은 뒤 보낼 고침 한 줄 — priority 는 바뀔 때만(null = 비우기), sort 는 바뀔 때만. */
+export interface BacklogChange { id: number; priority?: string | null; sort?: number }
+/**
+ * 백로그에서 항목을 끌어다 놓은 뒤 보낼 고침 — 바뀐 항목만 돌려준다(옮긴 항목이 맨 앞).
+ *  toKey = 놓은 묶음(우선순위 또는 BACKLOG_NONE), beforeId = 그 줄 앞에 놓는다(null = 묶음 맨 끝 · 못 찾으면 맨 끝).
+ *  다른 묶음에 놓으면 우선순위가 바뀌고, 같은 묶음 안이면 차례만 바뀐다. 차례는 서버가 (sort, 번호)로 세우므로
+ *  옮긴 항목의 sort 하나로 그 자리에 설 수 있으면 그것만 고치고, 앞뒤 사이에 빈 차례가 없으면 뒤 항목을 필요한 데까지 민다.
+ */
+export function backlogMove(items: readonly PlanItem[], moveId: number, toKey: string, beforeId: number | null): BacklogChange[] {
+  const it = items.find((x) => x.id === moveId);
+  if (!it || ![...PRIORITY_ORDER, BACKLOG_NONE].includes(toKey)) return [];
+  const all = items.filter((x) => backlogKey(x) === toKey).sort(bySort);
+  const rest = all.filter((x) => x.id !== moveId);
+  //  자기 자신 앞에 놓았으면 제자리다 — 지금 바로 뒤에 선 줄 앞으로 읽는다.
+  if (beforeId === moveId) beforeId = all[all.findIndex((x) => x.id === moveId) + 1]?.id ?? null;
+  let at = beforeId == null ? rest.length : rest.findIndex((x) => x.id === beforeId);
+  if (at < 0) at = rest.length;
+  const order = [...rest.slice(0, at), it, ...rest.slice(at)];
+  const sorts = new Map<number, number>();
+  type At = [sort: number, id: number];
+  const lt = (a: At, b: At): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+  const p = order[at - 1], n = order[at + 1];
+  const fits = (s: number): boolean => (!p || lt([p.sort, p.id], [s, it.id])) && (!n || lt([s, it.id], [n.sort, n.id]));
+  const one = [it.sort, ...(p ? [p.sort, p.sort + 1] : []), ...(n ? [n.sort, n.sort - 1] : [])].find(fits);
+  if (one !== undefined) sorts.set(it.id, one);
+  else {
+    let prev: At | null = null;
+    for (const x of order) {
+      let v = x.sort;
+      if (prev && (x === it || !lt(prev, [v, x.id]))) v = x.id > prev[1] ? prev[0] : prev[0] + 1;
+      sorts.set(x.id, v);
+      prev = [v, x.id];
+    }
+  }
+  const out: BacklogChange[] = [];
+  for (const x of [it, ...rest]) {
+    const c: BacklogChange = { id: x.id };
+    if (x === it && backlogKey(it) !== toKey) c.priority = toKey === BACKLOG_NONE ? null : toKey;
+    const s = sorts.get(x.id);
+    if (s !== undefined && s !== x.sort) c.sort = s;
+    if (c.priority !== undefined || c.sort !== undefined) out.push(c);
+  }
+  return out;
+}
 /** 붙은 실행 한 줄 — «실행 3개 · 2개 끝» · 없으면 «실행 없음». 세션 없이 하는 일은 없는 것이 정상이라 경고로 쓰지 않는다. */
 export function progressText(x: Pick<PlanItem, 'progress'>): string {
   const { linked, done } = x.progress;

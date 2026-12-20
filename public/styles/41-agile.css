@@ -826,6 +826,72 @@
   .aj-page .aj-pl-df { padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px)); }
 }
 
+/* ══ 백로그(#6639) — 아직 주기에 넣지 않은 일. 계획과 같은 판 · 줄 · 알약 · 단추, 우선순위 묶음마다 판 하나 ══ */
+.aj-page #aj-backlogView { display: flex; flex-direction: column; gap: 18px; }
+.aj-page #aj-backlogView > .aj-bar { margin-bottom: 4px; }
+.aj-page .aj-scard h3 .aj-bl-more { margin-left: auto; }
+.aj-page .aj-bl-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.aj-page .aj-bl-track { display: inline-flex; }
+.aj-page .aj-pl-in.aj-bl-sel { width: auto; max-width: 100%; min-height: 36px; padding: 5px 10px; font-size: 14px; font-weight: 600; }
+.aj-page .aj-pl-in.aj-bl-q { width: 220px; min-height: 36px; padding: 5px 12px; font-size: 14px; }
+.aj-page .aj-bl-unf[hidden] { display: none; }
+.aj-page .aj-bl-target { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.aj-page .aj-bl-target .aj-pl-fl { white-space: nowrap; }
+/*  묶음 — 사람별 보기의 판(옅은 머리 띠 아래 줄 목록)과 같은 종이. 빈 묶음은 머리와 한 줄 더하기만 남는다. */
+.aj-page .aj-bl-groups { display: flex; flex-direction: column; gap: 12px; }
+.aj-page .aj-bl-group { overflow: clip; transition: box-shadow .12s; }
+.aj-page .aj-bl-group.aj-over { box-shadow: 0 0 0 2px var(--mint); }
+.aj-page .aj-bl-gh { padding: 10px 20px; gap: 6px 10px; }
+.aj-page .aj-bl-drophint { margin-left: auto; font-size: 12.5px; color: var(--faint); }
+.aj-page .aj-bl-rows { padding: 6px 12px 0; }
+.aj-page .aj-bl-row { align-items: flex-start; padding: 9px 8px; }
+.aj-page .aj-bl-row:hover { background: var(--hover); }
+.aj-page .aj-bl-row.aj-bl-on { background: var(--mint-bg); }
+.aj-page .aj-bl-row.aj-bl-dragging { opacity: .45; }
+.aj-page .aj-bl-row.aj-bl-before { box-shadow: inset 0 2px 0 var(--mint); }
+.aj-page .aj-bl-row.aj-bl-after { box-shadow: inset 0 -2px 0 var(--mint); }
+.aj-page .aj-bl-ck { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--mint); cursor: pointer; }
+.aj-page .aj-bl-grip { flex: none; display: inline-grid; place-items: center; width: 16px; height: 22px; color: var(--faint); cursor: grab; }
+.aj-page .aj-bl-grip svg { width: 16px; height: 16px; }
+.aj-page .aj-bl-row > .aj-pl-dot { margin-top: 7px; }
+.aj-page .aj-bl-body { flex: 1; min-width: 0; }
+.aj-page .aj-bl-body > .aj-pl-rt { display: block; line-height: 1.5; }
+.aj-page .aj-bl-body > .aj-pl-rt:hover { text-decoration: underline; }
+.aj-page .aj-bl-body > .aj-pl-meta { margin-top: 5px; }
+.aj-page .aj-bl-body > .aj-pl-meta:empty { display: none; }
+.aj-page .aj-bl-put { flex: none; align-self: center; }
+.aj-page .aj-bl-add { padding: 4px 12px 10px; }
+.aj-page .aj-bl-add .aj-pl-addrow, .aj-page .aj-bl-add .aj-pl-addrow:focus-within { border-color: transparent; }
+.aj-page .aj-bl-none .aj-bl-add { padding-top: 2px; padding-bottom: 4px; }
+/*  고른 항목의 띠 — 목록을 내려 보는 동안에도 아래에 붙어 있다. */
+.aj-page .aj-bl-pickbar { position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 12px 16px 12px 20px; border: 1px solid var(--line); border-radius: var(--r3); background: var(--card); box-shadow: var(--pop); }
+.aj-page .aj-bl-pickbar[hidden] { display: none; }
+.aj-page .aj-bl-pickbar b { font-size: 14.5px; font-weight: 800; margin-right: 4px; white-space: nowrap; }
+.aj-page .aj-bl-say { font-size: 13.5px; color: var(--muted); }
+.aj-page .aj-bl-empty .aj-pl-addrow { width: min(560px, 100%); text-align: left; }
+@container aj (max-width: 640px) {
+  .aj-page .aj-bl-filters { width: 100%; }
+  .aj-page .aj-pl-in.aj-bl-sel { flex: 1 1 140px; }
+  .aj-page .aj-bl-track { width: 100%; }
+  .aj-page .aj-pl-in.aj-bl-q { flex: 1 1 100%; width: 100%; }
+  .aj-page .aj-bl-bar .aj-tools { width: 100%; margin-left: 0; }
+  .aj-page .aj-bl-target { width: 100%; }
+  .aj-page .aj-bl-target .aj-bl-sel { flex: 1; min-width: 0; }
+  .aj-page .aj-bl-gh { padding: 10px 14px; }
+  .aj-page .aj-bl-drophint { display: none; }
+  .aj-page .aj-bl-rows { padding: 4px 6px 0; }
+  .aj-page .aj-bl-row { flex-wrap: wrap; }
+  .aj-page .aj-bl-body { flex-basis: calc(100% - 80px); }
+  .aj-page .aj-bl-put { margin-left: 34px; }
+  .aj-page .aj-bl-add { padding: 2px 6px 8px; }
+  .aj-page .aj-bl-pickbar { bottom: 10px; padding: 10px 12px 10px 14px; }
+}
+/*  손가락 화면에서는 끌지 않는다(서랍의 우선순위 고르기로 옮긴다) — 손잡이를 감춘다. */
+@media (pointer: coarse) {
+  .aj-page .aj-bl-grip { display: none; }
+  .aj-page .aj-bl-ck { width: 20px; height: 20px; margin-top: 1px; }
+}
+
 /* 스크럼 · 슬랙에서 가져오기 카드(원준 2026-12-09) — 팀 보기 위에 한 장. 빈 날만 채운다 */
 .aj-page .aj-slk { margin: 0 0 16px; }
 .aj-page .aj-slk-row { display: flex; align-items: center; gap: 10px; margin: 8px 0 10px; }
