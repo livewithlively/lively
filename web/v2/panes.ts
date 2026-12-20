@@ -42,7 +42,7 @@ import { listSessionApps } from './app-session.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { appGlassIcon, installedAppFace } from './glass-icon.js';
 import { appColor } from '../lib/pane-dock.js';                              // #4443 앱마다 한 색 — 탭과 독이 같은 앱으로 읽히게
-import { FILES_TO_EVT, KDOC_EVT, VIEWER_EVT, VIEWER_TO_EVT, ctxMenu, filesPending, kdocOf, knTitle, noteViewerTabs, pnIconName, rememberKdoc, rememberViewerPath, rememberedViewerPath, slotStoreKey, viewerTabsOf } from './panes-kit.js';
+import { FILES_TO_EVT, KDOC_EVT, VIEWER_EVT, VIEWER_MOVED_EVT, VIEWER_TO_EVT, ctxMenu, filesPending, kdocOf, knTitle, noteViewerTabs, pnIconName, rememberKdoc, rememberViewerPath, rememberedViewerPath, slotStoreKey, viewerTabsOf } from './panes-kit.js';
 import { bindCtx, bindCtxSurface } from './ctx-registry.js';   // #3784 곁칸 빈 자리 우클릭
 import { type CtxRow } from './ctx-menu.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
@@ -1310,7 +1310,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     for (const z of ['side', 'main', 'bottom'] as Zone[]) for (const k of lay[z]) if (tabBase(k) === 'editor') out.push({ zone: z, key: k });
     return out;
   }
-  function openViewerAt(d: ViewerOpen | undefined): void {
+  /** 그 파일을 무엇으로 찾나 — 기억할 경로(memPath) 또는 이 화면이 사는 동안만의 짝(liveKey). */
+  function viewerKeysOf(d: ViewerOpen | undefined): { memPath: string; liveKey: string } {
     const path = String(d?.path || '');
     //  기억할 경로 = 이 곁칸이 **프로젝트 자료로 다시 펼 수 있는 것**(#5577). 세션 폴더의 파일은 그 프로젝트 사본(alt)이 있으면 그 경로로 —
     //   종전엔 세션 파일을 아예 기억하지 않아, 새로고침 · 세션 갈아타기 뒤 그 탭이 빈 «뷰어» 로 남았고 같은 파일도 누를 때마다 새 탭이었다.
@@ -1318,6 +1319,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //   그 탭은 이 화면이 사는 동안 liveViewers 로 찾고, 다시 열면 걷힌다(syncSessViewers — 빈 탭으로 남지 않는다).
     const memPath = !path || d?.root ? '' : d?.sid ? String(d?.alt || '') : path;
     const liveKey = path && !memPath ? (d?.root ? 'f:' + d.root : 'sess:' + String(d?.sid || '')) + ':' + path : '';
+    return { memPath, liveKey };
+  }
+  function openViewerAt(d: ViewerOpen | undefined): void {
+    const path = String(d?.path || '');
+    const { memPath, liveKey } = viewerKeysOf(d);
     const found = liveKey ? viewerTabs().find((t) => t.key === liveViewers.get(liveKey)) ?? null
       : memPath ? viewerTabs().find((t) => rememberedViewerPath(ctx.memKey(), t.key) === memPath) ?? null : null;
     //  새 탭은 **이미 뷰어가 사는 칸**에 나란히 세운다(뷰어가 하나도 없으면 곁칸) — 단 아래 칸에는 새로 세우지 않는다
@@ -1409,6 +1415,17 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   }
   const onOpenViewer = (e: Event): void => openViewerAt((e as CustomEvent).detail as ViewerOpen | undefined);
   wrap.addEventListener(VIEWER_EVT, onOpenViewer);
+  //  #6629 뷰어가 제 탭 안에서 옆 파일로 넘어갔다 — 그 탭의 짝을 새 파일로 고쳐 적는다.
+  const onViewerMoved = (e: Event): void => {
+    const d = (e as CustomEvent).detail as (ViewerOpen & { slot?: string }) | null;
+    const key = viewerTabs().find((t) => t.key === d?.slot)?.key;
+    if (!d || !key) return;
+    const { memPath, liveKey } = viewerKeysOf(d);
+    forgetLiveViewer(key);
+    if (liveKey) liveViewers.set(liveKey, key);
+    if (rememberedViewerPath(ctx.memKey(), key) !== memPath) rememberViewerPath(ctx.memKey(), key, memPath);
+  };
+  wrap.addEventListener(VIEWER_MOVED_EVT, onViewerMoved);
   // 터미널 iframe 이 미리보기 링크를 넘겨 온다 — 새 탭 대신 웹 칸에 싣는다(원준 2026-08-21).
 
   //  ⚠ 출처를 반드시 확인한다(남의 프레임이 우리 칸을 마음대로 열지 못하게). 받았으면 답을 보내
@@ -2725,6 +2742,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       offRemoteReveal?.();   // #5317 — 다른 창의 브라우저 호스트 표시 사건
       wrap.removeEventListener(SHOW_SESSAPP_EVT, onShowSessApp);
       wrap.removeEventListener(VIEWER_EVT, onOpenViewer);
+      wrap.removeEventListener(VIEWER_MOVED_EVT, onViewerMoved);
       wrap.removeEventListener(KDOC_EVT, onKdoc);
       window.removeEventListener('message', onMsg);
       dead = true;
