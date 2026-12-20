@@ -3,7 +3,7 @@
 import { api } from '../core.js';
 import { readComputerState, type ComputerState } from '../lib/computer-rules.js';
 import { openFilmNotice, openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
-import { filmCloseGate, filmDue, needsSetupFilm, prepReady, prepText, prepView, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
+import { filmCloseGate, filmDue, needsSetupFilm, prepReady, prepText, prepView, readFailShown, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, PREP_STALL_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
 
 interface ComputerBridge {
   state(): Promise<unknown>;
@@ -30,6 +30,9 @@ function watchPrep(): Prep {
   const bridge = bridgeOf();
   const rows: Record<string, RowStatus> = {};
   let state: ComputerState | null = null, readError = false, stopped = false, version = 0;
+  //  설치 중에 상태 조회가 내리 실패하기 시작한 때 — 한 번 늦은 답으로 «마치지 못했어요» 를 띄우지 않는다(readFailShown).
+  let failingSince: number | null = null;
+  const installing = (): boolean => state?.busy === 'tool-install' || Object.values(rows).includes('run');
   let readTask: Promise<boolean> | null = null;
   let initialDone = (): void => {};
   const initial = new Promise<void>((r) => { initialDone = r; });
@@ -37,7 +40,7 @@ function watchPrep(): Prep {
   const emit = (): void => { if (!stopped) subs.forEach((f) => { try { f(); } catch { /* A detached view must not invalidate a valid snapshot. */ } }); };
   const accept = (raw: unknown): boolean => {
     if (stopped) return false;
-    state = readComputerState(raw); readError = !state;
+    state = readComputerState(raw); readError = !state; if (state) failingSince = null;
     // A later successful snapshot supersedes failed CLI/node progress. Workroot failures
     // need their own successful progress event because the snapshot cannot attest to that step.
     if (prepReady(state, location.origin)) { delete rows.cli; delete rows.node; }
@@ -55,7 +58,11 @@ function watchPrep(): Prep {
         if (generation !== version) return false;
         return accept(raw);
       } catch {
-        if (!stopped && generation === version) { state = null; readError = true; emit(); }
+        if (!stopped && generation === version) {
+          failingSince ??= Date.now();
+          if (readFailShown({ bridge: !!bridge, installing: installing(), failingMs: Date.now() - failingSince })) { state = null; readError = true; }
+          emit();
+        }
         return false;
       } finally { clearTimeout(timer); initialDone(); }
     })().finally(() => { readTask = null; });
@@ -127,17 +134,33 @@ function openWithPrep(prep: Prep, goToImport: boolean): boolean {
   const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'sf-retry'; retry.hidden = true; foot.append(retry);
   const openedAt = Date.now(), initialRoute = location.hash;
   let retrying = false, shutNotice: (() => void) | null = null;
-  const gateNow = () => filmCloseGate(prep.view(), { waitedMs: Date.now() - openedAt });
+  //  마지막으로 한 걸음 나아간 때 — 잠금은 이것으로 잰다(filmCloseGate stalledMs). 걸음이 바뀌거나 실패 · 완료로 바뀌면 다시 잰다.
+  //  한 번 «닫을 수 있어요» 라고 했으면 다음 걸음으로 넘어가도 다시 잠그지 않는다(말을 거두면 고장으로 보인다).
+  let movedAt = openedAt, lastStep = '', released = false;
+  const stepOf = (v: PrepView): string => v.kind + (v.kind === 'run' ? ':' + v.n : '');
+  const gateNow = () => {
+    const v = prep.view(), key = stepOf(v), now = Date.now();
+    if (key !== lastStep) { lastStep = key; movedAt = now; }
+    const gate = filmCloseGate(v, { waitedMs: now - openedAt, stalledMs: released ? PREP_STALL_MS : now - movedAt });
+    if (gate.kind === 'late') released = true;
+    return gate;
+  };
+  //  다음에 잠금이 풀릴 수 있는 때에 다시 그린다 — 한 걸음의 상한 · 전체 상한 중 먼저 오는 것.
+  let gateTimer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (): void => {
+    clearTimeout(gateTimer);
+    const due = Math.min(movedAt + PREP_STALL_MS, openedAt + PREP_GATE_MAX_MS) - Date.now();
+    if (due > 0) gateTimer = setTimeout(paint, due + 5);
+  };
   const paint = (): void => {
-    const gate = gateNow(); paintPrep(foot, prep.view(), gate.aside);
+    const gate = gateNow(); paintPrep(foot, prep.view(), gate.aside); arm();
     retry.hidden = gate.kind !== 'failed' && gate.kind !== 'late' && !prep.canReconnect();
     retry.textContent = prep.canReconnect() ? '다시 연결' : '다시 확인'; retry.disabled = retrying;
     if (gate.enabled && shutNotice) { shutNotice(); shutNotice = null; }
   };
   retry.onclick = async () => { if (retrying) return; retrying = true; paint(); try { await prep.retry(); } finally { retrying = false; paint(); } };
-  const timer = setTimeout(paint, PREP_GATE_MAX_MS);
   const off = prep.subscribe(paint);
-  const release = (): void => { clearTimeout(timer); off(); prep.stop(); };
+  const release = (): void => { clearTimeout(gateTimer); off(); prep.stop(); };
   const opened = openWelcomeFilm(WELCOME_FILM, {
     first: true, foot,
     canClose: () => {
