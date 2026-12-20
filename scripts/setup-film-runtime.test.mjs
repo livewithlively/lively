@@ -42,7 +42,7 @@ async function run() {
     const b = { value: base(), changes: new Set(), progress: new Set(), next: null, fail: false, failNode: true };
     b.emit = (s) => { b.value = s; b.changes.forEach((f) => f(s)); };
     b.step = (step, status) => b.progress.forEach((f) => f({ step, text: `${step} — ${status}` }));
-    b.api = { state: async () => { if (b.next) { const n = b.next; b.next = null; return n; } if (b.fail) throw new Error('offline'); return b.value; },
+    b.api = { state: async () => { if (b.next) { const n = b.next; b.next = null; return n; } if (b.hang) return new Promise(() => {}); if (b.fail) throw new Error('offline'); return b.value; },
       onChange: (f) => { b.changes.add(f); return () => b.changes.delete(f); }, onProgress: (f) => { b.progress.add(f); return () => b.progress.delete(f); },
       nodeStart: async () => { nodeCalls++; if (b.failNode) return { ok: false }; b.emit(ready()); return { ok: true }; },
       setupApply: async () => { aiCalls++; throw new Error('must stay in import'); }, aiTool: async () => { aiCalls++; throw new Error('must stay in import'); } };
@@ -88,9 +88,26 @@ async function run() {
   b.step('workroot', '완료'); b.step('node', '진행 중'); check('existing footer advances to 3/3 node connection', line().includes('3/3'));
   b.step('node', '완료'); b.emit({ ...ready(), node: { id: 'new-mac', running: true, connected: false } });
   q('.wf-close').click(); await sleep(); check('a completed progress event cannot replace actual node connection', film()); dismiss();
-  await advance(29_999); q('.wf-close').click(); await sleep(); check('normal first installation still waits briefly', film()); dismiss();
-  await advance(1); q('.wf-close').click(); await sleep();
-  check('stalled 3/3 releases the workspace after 30 seconds without completing setup', !film() && !document.getElementById('v2-root').inert && b.changes.size === 0 && !calls.some((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST') && location.hash === '#/');
+  await advance(30_000); q('.wf-close').click(); await sleep();
+  check('★ a healthy first installation is not released after 30 seconds', film() && /몇 분 걸려요/.test(q('.sf-prep-s')?.textContent || '') && q('.sf-prep').dataset.kind === 'run'); dismiss();
+  await advance(5 * 60_000 - 30_000 - 10); q('.wf-close').click(); await sleep(); check('one step may take almost five minutes while the film stays locked', film()); dismiss();
+  await advance(20); await sleep();
+  check('after five minutes on one step the footer says it is slow, not broken', /닫아도 설치는 멈추지 않아요/.test(q('.sf-prep-s')?.textContent || '') && !/실패|마치지 못/.test(q('.sf-prep')?.textContent || ''));
+  q('.wf-close').click(); await sleep();
+  check('stalled 3/3 releases the workspace after five minutes without completing setup', !film() && !document.getElementById('v2-root').inert && b.changes.size === 0 && !calls.some((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST') && location.hash === '#/');
+  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/s/progressing';
+  await freshModule().maybeOpenSetupFilm(); b.step('cli', '진행 중');
+  await advance(4 * 60_000); b.step('cli', '완료'); b.step('workroot', '진행 중');
+  await advance(4 * 60_000); q('.wf-close').click(); await sleep();
+  check('★ steps that keep advancing stay locked past five minutes', film() && line().includes('2/3')); dismiss();
+  b.step('workroot', '완료'); b.step('node', '진행 중'); await advance(2 * 60_000); await sleep();
+  check('after ten minutes in all the film releases even while steps advance (#6450)', !q('.sf-retry').hidden);
+  b.step('node', '완료'); b.step('node', '진행 중'); q('.wf-close').click(); await sleep();
+  check('a later step does not take back a release already shown', !film() && location.hash === '#/s/progressing'); dismiss();
+  b = bridge(); window.livelyDesktop = { computer: b.api };
+  await freshModule().maybeOpenSetupFilm(); b.step('cli', '진행 중'); await advance(5 * 60_000 + 10); await sleep();
+  b.step('cli', '완료'); b.step('workroot', '진행 중'); q('.wf-close').click(); await sleep();
+  check('★ a stall release stays open when the next step starts', !film()); dismiss(); location.hash = '#/';
   b = bridge(); window.livelyDesktop = { computer: b.api };
   await freshModule().maybeOpenSetupFilm();
   await finish(b);
@@ -124,11 +141,18 @@ async function run() {
   const posts = () => calls.filter((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST').length;
   const beforeFailure = posts();
   b.fail = true; await advance(2000); await sleep(); q('.wf-close').click(); await sleep();
+  check('★ one failed state query during installation is not shown as a failure', film() && q('.sf-prep').dataset.kind === 'run' && !/마치지 못/.test(q('.sf-prep').textContent || '')); dismiss();
+  await advance(60_000); await sleep();
+  check('state queries failing for a minute are reported', q('.sf-prep').dataset.kind === 'fail');
+  q('.wf-close').click(); await sleep();
   check('failed state query allows closing without recording completion', !film() && b.progress.size === 0 && posts() === beforeFailure);
   profileFail = false;
   check('dismissing setup preserves an explicitly opened session', location.hash === '#/s/deep-link');
   b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
   b.next = new Promise(() => {}); await advance(17_000); await sleep();
+  q('.wf-modal').click(); await sleep();
+  check('★ one slow state answer during installation keeps the film locked', film() && q('.sf-prep').dataset.kind === 'run'); dismiss();
+  b.hang = true; await advance(60_000 + 15_000 + 2_000); await sleep();
   q('.wf-modal').click(); await sleep();
   check('unresponsive state query lets the user dismiss without marking seen', !film() && posts() === beforeFailure && !b.changes.size);
   b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
