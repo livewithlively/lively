@@ -20,6 +20,8 @@
 //  F12 폴더 목록을 못 받으면 넘기기만 안 서고 파일은 그대로 열린다
 //  F13 맨 위 폴더(폴더 이름 없음) · 파일이 정확히 둘 → «1 / 2» 에서 넘어간다
 //  F14 키워서 옆으로 구를 수 있으면 화살표로 안 넘긴다
+//  I1 ★ 막 열면 알약이 보인다 / I2 ★ 가만히 두면 걷힌다(보이지 않는다) / I3 ★ 그 칸 안에서 마우스를 움직이면 다시 선다
+//  I4 칸 밖의 움직임으로는 다시 서지 않는다 / I5 걷힌 채 키로 넘기면 다시 선다 / I6 알약에 손을 얹고 있으면 걷지 않는다
 //  W  페이지 오류 0 · 장면이 던지지 않았다
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -150,6 +152,24 @@ async function PAGE_MAIN() {
     await key("ArrowRight"); R.f14 = st();
 
     await start();
+    await open({ path: "shots/a.txt" });
+    const foot = () => ED()?.querySelector(".pn-ed-foot");
+    const vis = () => { const f = foot(); if (!f) return null; const z = f.querySelector(".pn-zoom:not(.pn-flip)");
+      return { idle: f.classList.contains("pn-idle"), op: Number(getComputedStyle(z).opacity) }; };
+    const mv = (t) => t.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, composed: true }));
+    //  가상 시간에선 CSS 전환이 끝나지 않는다 — 걷힘(투명도)만 재려고 전환을 끈다.
+    const noAnim = document.createElement("style"); noAnim.textContent = ".pn-zoom{transition:none!important}"; document.head.append(noAnim);
+    R.i1 = vis();
+    await sleep(2600); R.i2 = vis();
+    mv(ED().querySelector(".pn-ed-stage")); await sleep(400); R.i3 = vis();
+    await sleep(2600); mv(document.body); await sleep(400); R.i4 = vis();
+    await key("ArrowRight"); R.i5 = vis();
+    const fz = foot()?.querySelector(".pn-zoom:not(.pn-flip)");
+    const realMatches = Element.prototype.matches;
+    if (fz) foot().matches = function (q) { return q === ":hover" ? true : realMatches.call(this, q); };
+    await sleep(2600); R.i6 = vis();
+
+    await start();
     await open({ path: "r1.txt" }); R.f13a = st();
     await next(); R.f13b = st();
     await start();
@@ -191,6 +211,12 @@ check(is(R.f11, { lbl: "3 / 4", next: true }), "F11 보는 동안 생긴 파일�
 check(is(R.f12, { on: false, body: "내용 shots/a.txt" }), "F12 목록을 못 받으면 넘기기만 안 선다", R.f12);
 check(is(R.f13a, { lbl: "1 / 2" }) && is(R.f13b, { lbl: "2 / 2", next: false, body: "내용 r2.txt" }), "F13 맨 위 폴더 · 파일이 정확히 둘", [R.f13a, R.f13b]);
 check(is(R.f14, { lbl: "3 / 4" }), "F14 옆으로 구를 수 있으면 화살표로 안 넘긴다", R.f14);
+check(is(R.i1, { idle: false, op: 1 }), "I1 ★ 막 열면 알약이 보인다", R.i1);
+check(is(R.i2, { idle: true, op: 0 }), "I2 ★ 가만히 두면 걷힌다", R.i2);
+check(is(R.i3, { idle: false, op: 1 }), "I3 ★ 칸 안에서 움직이면 다시 선다", R.i3);
+check(is(R.i4, { idle: true, op: 0 }), "I4 칸 밖의 움직임으로는 안 선다", R.i4);
+check(!!R.i5 && R.i5.idle === false, "I5 걷힌 채 키로 넘기면 다시 선다", R.i5);
+check(!!R.i6 && R.i6.idle === false, "I6 알약에 손을 얹고 있으면 걷지 않는다", R.i6);
 check(!R.err && !R.fatal && !(R.pageErrors || []).length, "W 페이지 오류 0 · 장면이 안 던졌다", { err: R.err, fatal: R.fatal, pageErrors: R.pageErrors });
 
 console.log(`\n${pass} ok · ${fail} 실패`);
