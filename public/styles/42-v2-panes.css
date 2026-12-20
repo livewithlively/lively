@@ -1273,3 +1273,10 @@ input.pn-ffind { flex: 0 1 200px; min-width: 96px; height: 28px; padding: 0 9px;
 .pn-door-side:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .pn-door-side .pn-i { width: 18px; height: 18px; }
 .pn-door-side:not(.on) { color: var(--ink-sub); }
+/* #6629 B1 자료 칸 안내는 한 줄 — 넘치면 말줄임(온전한 말은 툴팁). */
+.pn-files .pn-fnote { align-items: center; padding: 5px 6px 5px 10px; }
+.pn-files .pn-fnote p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pn-files .pn-fnote svg { margin-top: 0; }
+/* #6629 C2 곁칸 뷰어의 표(CSV · TSV) — 공용 표 렌더러를 칸에 맞춘다. */
+.pn-ed-table { height: 100%; overflow: auto; }
+.pn-ed-table .fp-table { font-size: 13px; }

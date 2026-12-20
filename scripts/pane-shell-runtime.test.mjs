@@ -451,7 +451,10 @@ async function PAGE_MAIN() {
     const openedFiles = $$('#app .pn-files').find(n=>!n.hidden);
     openedFiles.querySelector('[data-fp="docs"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await sleep(100);
     $('#app .pn-wrap').dispatchEvent(new CustomEvent('pn-viewer-open', {detail:{path:'docs/inner.txt'}})); await sleep(200);
-    const back = $('#app [aria-label="보던 자료 목록으로 돌아가기"]');
+    //  #6629 좁은 곁칸은 [자료 목록] 아이콘 대신 왼쪽에 붙은 «가장 최근 자료 탭»(pn-stick)이 같은 일을 한다 — 둘 중 보이는 것을 누른다.
+    const backBtn = $('#app [aria-label="보던 자료 목록으로 돌아가기"]');
+    const stick = $('#app .pn-pane[data-zone="side"] .pn-tabwrap.pn-stick .pn-tab');
+    const back = shown(backBtn) ? backBtn : stick;
     const before = tabNames('side').length;
     R.listBackPresent = shown(back);
     back?.click(); await sleep(100);
@@ -755,7 +758,7 @@ async function PAGE_MAIN() {
         rowW: ts.clientWidth, slides: ts.scrollWidth > ts.clientWidth + 1, more: shown($(".pn-tab-more", p)), tabs };
     };
     await setup(2, 720, 0); tw.R1 = row();
-    await setup(8, 720, 7); tw.R2 = row();
+    await setup(8, 720, 7); refitTabs(); await sleep(30); tw.R2 = row();   // #6629 줄 오른쪽 단추가 선 뒤 다시 잰다(실제 브라우저는 ResizeObserver)
     $('#app .pn-body').style.setProperty('--pn-side-w', '1200px'); refitTabs(); tw.Rwide = row();
     $('#app .pn-body').style.setProperty('--pn-side-w', '340px'); refitTabs();
     const closeDense = $('#app .pn-tabwrap[data-tab="editor#8"] .pn-tab-x');

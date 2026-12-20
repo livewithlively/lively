@@ -488,3 +488,5 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
 /* 끝 흐림은 16px 만 — 40px 이면 맨 끝의 켜진 탭 이름 · × 까지 흐려졌다. */
 .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.fade-r, .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.fade-l.fade-r {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); }
+/* 좁은 곁칸 — [자료 목록] 아이콘은 걷는다. 왼쪽에 붙은 자료 탭(가장 최근에 본 자료 탭 · panes.ts pn-stick)이 같은 일을 하고, 그 폭은 지금 보는 파일 이름에 돌려준다. */
+@container pnsidebar (max-width: 519px) { .pn-sub-acts .pn-web-btn.ic.pn-sub-back { display: none; } }

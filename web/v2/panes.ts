@@ -838,7 +838,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  #6629 밀집 줄에서 켜진 탭은 이름 폭 — 왼쪽에 붙은 앱 탭(pn-stick) 옆에 통째로 보여야 한다. 아주 좁으면 그 남은 폭까지 줄인다(이름은 가운데 말줄임).
     if (sub && plan.iconOnly && met.squareSize) {
       const left = Math.floor(p.tabs.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - met.squareSize - (parseFloat(cs.columnGap) || 0));
-      plan = { ...plan, widths: plan.widths.map((w, i) => (tabsIn[i].active && w > met.squareSize! ? Math.max(met.squareSize!, Math.min(w, left)) : w)) };
+      //   이름이 길면 activeMax(216)까지 넓힌다 — 지금 보는 파일 이름이 «세…캡처» 로 줄던 것(원준 2026-12-20 «png 제목이 제대로 안 뜬다»).
+      const natural = (i: number): number => Math.min(Math.max(met.squareSize!, Math.ceil(tabsIn[i].natural)), met.activeMax);
+      plan = { ...plan, widths: plan.widths.map((w, i) => (tabsIn[i].active && w > met.squareSize! ? Math.max(met.squareSize!, Math.min(Math.max(w, natural(i)), left)) : w)) };
     }
     wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; w.style.height = plan.iconOnly ? (met.squareSize ?? plan.widths[i]) + 'px' : ''; });   // #6629 켜진 탭은 이름 폭이라 높이는 정사각 한 변
     p.bar.classList.toggle('icon-tabs', !!plan.iconOnly);
@@ -2172,12 +2174,10 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     for (const [k, w] of tabNodes(pane)) w.classList.toggle('pn-sub-off', top && !inSub(k));
     //  #6629 A4 — 파일 탭이 넘쳐 줄이 옆으로 밀려도 그 앱의 첫 탭(자료 · 지식 …)은 왼쪽에 붙어 남는다(원준 2026-12-20 «자료 탭이 사라진다»).
     //   종전엔 줄이 밀리면 «자료» 가 왼쪽 밖으로 나가(실측 -21 … -253px) 돌아갈 길이 독 줄의 [자료 목록] 뿐이었다.
-    let stuck = false;
-    for (const [k, w] of tabNodes(pane)) {
-      const stick = top && !stuck && inSub(k) && !isFileTab(k);
-      w.classList.toggle('pn-stick', stick);
-      if (stick) stuck = true;
-    }
+    //   붙는 탭은 그 앱의 탭 가운데 **가장 최근에 본 것**(자료 · 자료 2 …) — 누르면 보던 폴더로 돌아간다(좁은 곁칸에선 [자료 목록] 단추 대신).
+    const appTabs = tabNodes(pane).filter(([k]) => top && inSub(k) && !isFileTab(k) && !isKdocTab(k)).map(([k]) => k);
+    const stickKey = recent.side.find((k) => appTabs.includes(k)) ?? appTabs[0] ?? null;
+    for (const [k, w] of tabNodes(pane)) w.classList.toggle('pn-stick', k === stickKey);
     const newType = actApp ? newTabPart(actApp, !loose) : null;
     //  #6629 A1 — [자료 목록] 은 독 줄이 아니라 이 줄 오른쪽에 아이콘으로 선다. 독 줄에 두니 곁칸이 좁으면(340) 단추가 독 타일 위에
     //   겹쳐 지식 타일 반쪽 · 타임라인 타일을 가렸다(실측: 단추 1326–1390 · 타일 1338–1382).

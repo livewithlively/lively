@@ -48,7 +48,10 @@ async function PAGE_MAIN() {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const FS = new Map([["r1.txt", "file"], ["r2.txt", "file"], ["shots", "dir"], ["shots/a.txt", "file"], ["shots/b.txt", "file"], ["shots/c.txt", "file"],
-    ["shots/sub", "dir"], ["shots/yarn.lock", "file"], ["one", "dir"], ["one/only.txt", "file"]]);
+    ["shots/sub", "dir"], ["shots/yarn.lock", "file"], ["one", "dir"], ["one/only.txt", "file"],
+    ["data", "dir"], ["data/t.csv", "file"], ["data/c.json", "file"], ["data/bad.json", "file"]]);
+  //  #6629 C2 — 표 · JSON 은 제 내용으로(나머지는 «내용 <경로>»)
+  const BODY = { "data/t.csv": "월,매출\n1월,100\n2월,120", "data/c.json": '{"x":1,"y":[1,2]}', "data/bad.json": '{"x":1,' };
   const SESS = ["s1.txt", "s2.txt", "s3.txt"];
   let listDown = false;
   const up = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
@@ -63,7 +66,7 @@ async function PAGE_MAIN() {
     const mm = /\/projects\/(\d+)(\/.*)?$/.exec(u.pathname);
     if (mm && mm[2] === "/files") return listDown ? J({ error: "down" }, 500)
       : J({ items: [...FS.keys()].filter((p) => up(p) === q).map((p, i) => ({ name: p.split("/").pop(), type: FS.get(p), size: 5, mtime: 1000 + i })) });
-    if (mm && mm[2] === "/file") return FS.get(q) === "file" ? T("내용 " + q) : J({ error: "no" }, 404);
+    if (mm && mm[2] === "/file") return FS.get(q) === "file" ? T(BODY[q] ?? ("내용 " + q)) : J({ error: "no" }, 404);
     if (mm && !mm[2]) return J({ project: { id: Number(mm[1]), name: "P", status_category: "started" } });
     return J({ error: "no" }, 404);
   };
@@ -169,6 +172,14 @@ async function PAGE_MAIN() {
     if (fz) foot().matches = function (q) { return q === ":hover" ? true : realMatches.call(this, q); };
     await sleep(2600); R.i6 = vis();
 
+    //  #6629 C2 — CSV 는 표로 · JSON 은 들여 써서 · 깨진 JSON 은 원문 그대로
+    await start();
+    await open({ path: "data/t.csv" });
+    { const t = ED()?.querySelector(".pn-ed-stage table.fp-table");
+      R.c1 = t ? { th: [...t.querySelectorAll("thead th")].map((n) => n.textContent), td: [...t.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((n) => n.textContent)) } : { pre: ED()?.querySelector(".pn-ed-pre")?.textContent ?? null }; }
+    await open({ path: "data/c.json" }); R.c2 = ED()?.querySelector(".pn-ed-pre")?.textContent ?? null;
+    await open({ path: "data/bad.json" }); R.c3 = ED()?.querySelector(".pn-ed-pre")?.textContent ?? null;
+
     await start();
     await open({ path: "r1.txt" }); R.f13a = st();
     await next(); R.f13b = st();
@@ -217,6 +228,9 @@ check(is(R.i3, { idle: false, op: 1 }), "I3 ★ 칸 안에서 움직이면 다�
 check(is(R.i4, { idle: true, op: 0 }), "I4 칸 밖의 움직임으로는 안 선다", R.i4);
 check(!!R.i5 && R.i5.idle === false, "I5 걷힌 채 키로 넘기면 다시 선다", R.i5);
 check(!!R.i6 && R.i6.idle === false, "I6 알약에 손을 얹고 있으면 걷지 않는다", R.i6);
+check(!!R.c1 && J(R.c1.th) === J(["#", "월", "매출"]) && J(R.c1.td) === J([["1", "1월", "100"], ["2", "2월", "120"]]), "C1 CSV 는 표로 — 머리줄 · 줄 번호 · 칸(#6629 C2, 종전엔 글자 그대로)", R.c1);
+check(R.c2 === '{\n  "x": 1,\n  "y": [\n    1,\n    2\n  ]\n}', "C2 한 줄 JSON 은 들여 써서 보인다", R.c2);
+check(R.c3 === '{"x":1,', "C3 깨진 JSON 은 원문 그대로(보기가 내용을 바꾸지 않는다)", R.c3);
 check(!R.err && !R.fatal && !(R.pageErrors || []).length, "W 페이지 오류 0 · 장면이 안 던졌다", { err: R.err, fatal: R.fatal, pageErrors: R.pageErrors });
 
 console.log(`\n${pass} ok · ${fail} 실패`);
