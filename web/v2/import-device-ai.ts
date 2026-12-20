@@ -382,7 +382,16 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
   void reload();
   return { reload, row: (key) => accounts.find((a) => a.key === key) || null,
     close: () => lists.get(selected)?.list.close?.(),
-    show: (key: string) => lists.get(selected)?.list.show?.(key),
+    //  (#6324) 남은 걸음을 받는 칸이 있는 기기 칸으로 옮겨 그 칸을 편다(다른 기기를 보고 있을 수 있다).
+    show: (key: string) => {
+      for (const [id, entry] of lists) {
+        if (!entry.host.querySelector(`.ob-ai-item[data-ai="${key}"] > .aiacct-login[data-chain]`)) continue;
+        if (id !== selected) show(id);
+        entry.list.show?.(key); return;
+      }
+      lists.get(selected)?.list.show?.(key);
+    },
+    busy: () => [...lists.values()].some((e) => !!e.list.busy?.()),
     openCentral,
     pcStatus(node, ai) {
       if (firstFacts) return undefined;

@@ -684,6 +684,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let skipWhileSending = false;
   let modalOpen = false;
   let seatTried = false;
+  let pendingTold = false;   // (#6324) [홈으로] 가 팝업의 남은 걸음을 한 번 알렸다(seatTried 와 따로 — 승인 창 판정에 섞지 않는다)
   let pendingTake: string[] = takeKeys((opts.take ?? []).join(','));
   let auto: AutoFolder[] = [];
   /** 처음 읽을 때 이미 AI 가 있었나 — 처음 설정 띠의 «이어서 해 주세요». null 이면 아직 안 읽었다. */
@@ -3153,10 +3154,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (fresh) hl = fresh;
     //  AI 카드의 팝업이 그 로그인 · 둘째 걸음을 아직 받고 있다 — 따로 창을 띄워 같은 것을 다시 묻지 않는다. 한 번은 그 팝업을 다시 펴
     //   남았다고 알리고(닫아 둔 채 끝내려 했을 수 있다), 그래도 끝내면 그대로 끝낸다.
+    //   목록이 아직 못 본 로그인이 있을 수 있다 — 받는 칸이 있으면 한 번 다시 읽어 그 칸이 끝을 먼저 보게 한다(settle).
+    if (!loginPending() && aiList?.busy?.()) { await aiList.reload(); if (gone || !groups) return false; }
     const pending = loginPending();
     if (pending) {
-      if (seatTried) return false;
-      seatTried = true;
+      if (pendingTold) return false;
+      pendingTold = true;
       const key = pending.closest<HTMLElement>('.ob-ai-item')?.dataset.ai;
       if (key) aiList?.show?.(key);
       pending.scrollIntoView?.({ block: 'nearest' });
@@ -3450,6 +3453,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //   (#6324) AI 카드의 팝업이 로그인 뒤 둘째 걸음(서버 로그인 · 승인)을 받는 중이면 그 걸음이 끝날 때까지 기다린다 — 끝나기 전에 시작하면
       //   그 차례가 같은 로그인을 큰 창에서 또 묻는다. 끝나면 팝업이 목록을 다시 읽게 해 여기로 다시 온다.
       if (reserved && picked.size && hubCounts(groups).ai >= 1 && (hadAi < 1 || reservedHeld)) {
+        //  목록보다 이 화면이 먼저 «연결됨» 을 봤을 수 있다 — 받는 칸이 있으면 목록을 한 번 다시 읽어 그 칸이 끝을 먼저 보게 한다(settle).
+        if (!loginChaining() && aiList?.busy?.()) { await aiList.reload(); if (gone) return; }
         reservedHeld = loginChaining();
         if (!reservedHeld) void selGoNow({ ask: false });
       }

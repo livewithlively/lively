@@ -740,6 +740,14 @@ if (!chrome) {
       pcAnswer({ ok: true, already: false }); await sleep(300);
       return { first, second, done: view(gpt()) };
     });
+    //  PC2F — (#6324 격리 리뷰 2) PC2 인데 앱의 자료 정리용 올리기가 실패했다 → 이 PC 로그인 뒤 같은 칸에서 승인(2/2)을 잇는다(처음 설정 끝의 창이 다시 묻지 않게)
+    bridge({ withAiTool: true, withPc: true }); srv.appLogin = true; srv.hlNeeded = true; await mount();
+    await step("pc2f", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(200);
+      answer({ ok: false, reason: "upload", error: "저장 실패" }); await sleep(300);
+      pcAnswer({ ok: true, already: false }); await sleep(300);
+      return { done: view(gpt()) };
+    });
     //  PC3 — ChatGPT · 이 서버가 넘겨받지 않는다 → 올리는 로그인 없이 이 PC 로그인만(중앙으로 밀려나지 않는다)
     bridge({ withAiTool: true, withPc: true }); srv.appLogin = false; srv.hlNeeded = true; await mount();
     await step("pc3", async () => {
@@ -1080,6 +1088,10 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
     //  (#6324) 이 칸이 자료 정리용을 이미 올렸다 — 서버 판정이 아직 «필요» 여도 같은 승인을 둘째 걸음으로 다시 묻지 않는다.
     assert.equal(d.done.next, null, `★ 방금 올린 자료 정리용을 또 물었다: ${JSON.stringify(d.done)}`);
+  });
+  await t("PC2F ★ 앱의 자료 정리용 올리기가 실패했다 — 이 PC 로그인 뒤 같은 칸에서 승인(2/2)을 잇는다(올리려 했다는 것만으로 «했다» 고 보지 않는다)", () => {
+    const d = ok("pc2f");
+    assert.equal(d.done.next, "✓ 로그인했어요자료 정리용으로 한 번만 더 허용하면 끝나요. (2/2)", JSON.stringify(d.done));
   });
   await t("PC3 ★ 앱(aiPcLogin) · ChatGPT · 이 서버가 넘겨받지 않음 — 올리는 로그인 없이 이 PC 로그인만 · 중앙(코드 로그인)으로 밀려나지 않는다", () => {
     const d = ok("pc3");
