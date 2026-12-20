@@ -856,6 +856,9 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-ed-foot { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 3; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; pointer-events: none; }
 .pn-ed-foot > .pn-zoom { position: static; flex: none; pointer-events: auto; }
 .pn-ed-foot > .pn-zoom:not(.pn-flip) { margin-left: auto; }
+/* #6629 안 쓸 때 걷힌다(fadeWhenIdle) — 가리던 글·그림이 드러난다. 그 자리에 손을 얹으면 다시 선다. */
+.pn-zoom, .pn-ed-foot > .pn-zoom { transition: opacity .25s ease; }
+.pn-zoom.pn-idle:not(:hover):not(:focus-within), .pn-ed-foot.pn-idle > .pn-zoom:not(:hover):not(:focus-within) { opacity: 0; }
 .pn-flip .pn-zoom-b { width: 34px; }
 .pn-flip .pn-zoom-b .pn-i { width: 17px; height: 17px; stroke-width: 2.2; }
 .pn-flip-lbl { min-width: 44px; padding: 0 2px; text-align: center; font-size: 11.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }

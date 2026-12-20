@@ -644,14 +644,38 @@ type ZoomOpts = {
   /** 맞춤의 **하한**. 웹 칸은 0.25 아래로 내려가면 글자를 못 읽어 거기서 멈추지만(대신 가로로 구른다),
    *  그림·PDF 는 '칸에 담기는 것'이 목적이라 하한이 곧 넘침이 된다 — 뷰어는 훨씬 낮게 준다. */
   minFit?: number;
+  /** 안 쓸 때 걷기(fadeWhenIdle)를 알약 스스로 한다 — 뷰어는 넘기기 알약과 한 줄째 걷으므로 false. */
+  fade?: boolean;
 };
 type Zoom = { el: HTMLElement; apply: () => void; isFit: () => boolean; destroy: () => void };
+//  #6629 떠 있는 알약(배율 · 파일 넘기기)은 **안 쓸 때 걷힌다** — «맞춤 27%» 알약이 글·그림의 중요한 데를 가린다(원준 2026-12-20).
+//   그 칸 안에서 마우스를 움직이거나 굴리거나 키를 누르면 다시 서고, 가만히 두면 IDLE_MS 뒤 사라진다.
+//   알약 위에 손을 얹었거나 단추에 초점이 있으면 걷지 않는다. 사라진 자리에 손을 가져가도 다시 선다(CSS :hover).
+//   ⚠ 액자(웹 · PDF · html) 안의 움직임은 바깥 문서로 오지 않는다 — 그래서 들어가기 전 마지막 움직임에서 시계가 돌아 걷힌다.
+const IDLE_MS = 1800;
+export function fadeWhenIdle(target: HTMLElement): { wake: () => void; destroy: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const area = (): Element | null => target.closest('.pn-part') || target.parentElement;
+  const busy = (): boolean => target.matches(':hover') || target.matches(':focus-within');
+  const sleep = (): void => { timer = null; if (busy()) { arm(); return; } target.classList.add('pn-idle'); };
+  const arm = (): void => { if (timer) clearTimeout(timer); timer = setTimeout(sleep, IDLE_MS); };
+  const wake = (): void => { target.classList.remove('pn-idle'); arm(); };
+  const onAct = (e: Event): void => { const a = area(); if (a && e.target instanceof Node && a.contains(e.target)) wake(); };
+  const evs = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'focusin'] as const;
+  for (const ev of evs) document.addEventListener(ev, onAct, { capture: true, passive: true });
+  arm();
+  return {
+    wake,
+    destroy: () => { if (timer) clearTimeout(timer); for (const ev of evs) document.removeEventListener(ev, onAct, { capture: true }); },
+  };
+}
 function makeZoom(o: ZoomOpts): Zoom {
   const zooms = new Map<string, number | null>();      // null = 맞춤(칸 폭에 맞춰 자동)
   const less = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '축소', title: '축소합니다 (⌘−)', text: '−' }) as HTMLButtonElement;
   const more = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '확대', title: '확대합니다 (⌘+)', text: '+' }) as HTMLButtonElement;
   const lbl = el('button', { class: 'pn-zoom-lbl', type: 'button' }) as HTMLButtonElement;
   const box = el('div', { class: 'pn-zoom', role: 'group', 'aria-label': '배율' }, less, lbl, more);
+  const idle = o.fade === false ? null : fadeWhenIdle(box);
   /** 맞춤 배율 — 칸 폭 ÷ 제 크기. 1 을 넘겨 키우지는 않는다(원래보다 크게 만들면 되레 답답하다). */
   const fitZ = (): number => {
     const b = o.baseW();
@@ -718,6 +742,7 @@ function makeZoom(o: ZoomOpts): Zoom {
     isFit,
     destroy: () => {
       ro?.disconnect();
+      idle?.destroy();
       document.removeEventListener('pointerdown', mark, true);
       document.removeEventListener('focusin', mark, true);
       window.removeEventListener('keydown', onKey, true);
@@ -1312,6 +1337,7 @@ function viewerPart(ctx: PartCtx): Part {
   let shown: Shown | null = null;
   const zoom = makeZoom({
     stage,
+    fade: false,
     keyOf: () => ctx.slotKey(),
     baseW: () => (shown ? shown.baseW() : 0),
     minFit: 0.05,   // 아주 큰 그림도 일단 칸에 담기게 — 자세히 볼 사람은 [+] 로 키운다
@@ -1340,7 +1366,9 @@ function viewerPart(ctx: PartCtx): Part {
   const nextBtn = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '다음 파일', onclick: () => step(1) }, pnIcon('chevR', 'pn-i sm')) as HTMLButtonElement;
   const flipLbl = el('span', { class: 'pn-flip-lbl' });
   const flip = el('div', { class: 'pn-zoom pn-flip', role: 'group', 'aria-label': '같은 폴더의 파일 넘기기', hidden: true }, prevBtn, flipLbl, nextBtn);
-  body.append(el('div', { class: 'pn-ed-foot' }, flip, zoom.el));
+  const foot = el('div', { class: 'pn-ed-foot' }, flip, zoom.el);
+  body.append(foot);
+  const footIdle = fadeWhenIdle(foot);
   //  다른 파일이 서면 맨 위부터 — 넘기는 동안 앞 그림을 잠깐 남겨 두므로(open) 굴린 자리도 따라 남는다.
   let drawnAt = '';
   const fromTop = (): void => { const at = srcKey() + '|' + path; if (at !== drawnAt) { drawnAt = at; stage.scrollTo(0, 0); } };
@@ -1524,6 +1552,7 @@ function viewerPart(ctx: PartCtx): Part {
     const i = sibs.indexOf(path);
     const to = i < 0 ? undefined : sibs[i + d];
     if (!to || ed) return;
+    footIdle.wake();      // 키로 넘겨도 지금 몇 번째인지 잠깐 보인다
     if (src) src = { ...src, alt: src.alt ? inDir(dirOf(src.alt), base(to)) : null };
     void open(to, false, false, true);
     ctx.paneRoot().dispatchEvent(new CustomEvent(VIEWER_MOVED_EVT, { detail: { id: ctx.id, slot: ctx.slot, path: to,
@@ -1944,7 +1973,7 @@ function viewerPart(ctx: PartCtx): Part {
     //  파일 자체는 여기서 안 본다(#4135) — 전체 목록을 안 그리고, 살아 있는 미리보기는 위 HEAD 감시(1.5초)가 맡는다. 종전엔 여기서
     //  매니페스트를 받아 목록을 통째로 다시 그렸고(미리보기 전부 다시 받음), 그 요청이 서버의 AGENTS.md 재작성을 또 불렀다.
     tick: () => { if (path && !ed && visible()) void loadSibs(); },
-    destroy: () => { offSess(); offContent?.(); document.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('keydown', onFlipKey); zoom.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
+    destroy: () => { offSess(); offContent?.(); document.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('keydown', onFlipKey); zoom.destroy(); footIdle.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
   };
 }
 
