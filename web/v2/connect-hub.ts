@@ -27,7 +27,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, slackLoginSwap, SLACK_LOGIN_SWAPS, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, connectionOnlyApp, hubAppIn, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay, planStepInfo, planStepName, stepEndMove,
+  appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, slackLoginSwap, SLACK_LOGIN_SWAPS, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, connectionOnlyApp, hubAppIn, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay, planStepInfo, planStepName, stepEndMove, teamLandingPlan, teamLandingSkips, TEAM_AGENT_ITEM_KEY,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, askViaButton, askViaWords, connectorItem, connectorPick, connectorProviders, planWantsSeat, PROVIDER_AI, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
   connectSaySkipped, skippedDone, splitAppRows, detailTile, codePaneHost,
   PANE_AI, PANE_DB, PANE_GIT, type AppAiProvider, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
@@ -401,6 +401,11 @@ export const HUB_COPY = {
   seatT: (l: string): string => `${l} 자료 정리를 허용해 주세요`,
   seatLater: (l: string): string => `${l} 자료 정리는 나중에 허용해도 돼요`,
   flowName: ' 로그인', flowList: '이번에 할 일', flowDone: '다 됐어요', flowDoneS: (l: string): string => `${l} 로그인이 준비돼 있어요. 더 할 일이 없어요.`, flowBack: '원래 화면으로',
+  //  (#6584) 팀 랜딩 온보딩 — AI 로그인이 하나도 없어 «슬랙 AI 팀원» 칸을 세울 수 없을 때 · 그 칸이 끝났을 때.
+  teamNoAi: 'Claude 나 ChatGPT 구독으로 로그인해야 슬랙 AI 팀원을 만들 수 있어요. 로그인한 뒤 가져오기에서 슬랙을 다시 고르면 이어서 해요.',
+  teamAgentDone: '슬랙 AI 팀원이 준비됐어요',
+  teamAgentNow: '슬랙 AI 팀원 만드는 중', teamAgentNowS: 'AI가 슬랙에서 답할 팀원을 만들고 있어요. 로그인과 [허용]처럼 직접 할 일이 생기면 알려 드릴게요.',
+  teamAgentMe: '슬랙에서 직접 확인해 주세요',
   loginNext: '로그인하면 바로 이어서 연결해요.', loginDone: (l: string): string => `${l}에 로그인했어요`,
   loginLater: '로그인하면 이어서 할 수 있어요', loginSkipped: (l: string): string => `${l}에 로그인하면 이어서 할 수 있어요`,
   //  가져오는 중(덮는 창)
@@ -2062,6 +2067,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         seenMs: seen ? Date.now() - seen.first : 0, handled: !!seen?.done });
       if (!move || move === 'wait' || !seen) return;
       seen.done = true;
+      //  (#6584) 팀 랜딩 온보딩의 AI 팀원 칸은 줄(칸 목록)로 끝을 잴 수 없다 — 서버의 온보딩 상태를 읽어 끝낸다(teamAgentCheck).
+      if (move === 'recheck' && it.key === TEAM_AGENT_ITEM_KEY) { void teamAgentCheck(it); return; }
       if (move === 'recheck') { void reloadTiles(); return; }
       RUN.skipped.add(it.key);
       RUN.told.add(it.key);   // 도우미가 스스로 건너뛰었다 — 다음 말에 «사용자가 [건너뛰기]를 눌렀어» 머리를 붙이지 않는다(#6505 connectSaySkipped)
@@ -2413,11 +2420,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         : dnow && dnow.back ? [it.label + HUB_COPY.nowDirectBack, HUB_COPY.nowDirectBackS]
           : dnow && dnow.url ? [it.label + HUB_COPY.nowDirect, it.key === 'app:slack' ? HUB_COPY.nowDirectSlackS : HUB_COPY.nowDirectS] : [it.label + HUB_COPY.nowDirectOpen, HUB_COPY.nowDirectOpenS])
       : asking ? [it.label + HUB_COPY.nowAsk, HUB_COPY.nowAskS]
-        : handoff ? [it.label + HUB_COPY.nowMe, HUB_COPY.nowMeS]
+        : handoff ? [it.kind === 'agent' ? HUB_COPY.teamAgentMe : it.label + HUB_COPY.nowMe, HUB_COPY.nowMeS]
           : rejected ? [it.label + ' 연결이 멈췄어요', retry ? '클로드 구독을 사용할 수 없어요. 코덱스로 다시 시도할 수 있어요.' : '클로드 계정과 구독 상태를 확인해 주세요.']
           : dec ? (dec.reason === 'later' ? [it.label + HUB_COPY.declSkip, HUB_COPY.declSkipS] : [it.label + HUB_COPY.declHelp, HUB_COPY.declHelpS(dec.why)])
           : waiting ? [it.label + HUB_COPY.nowWait, HUB_COPY.nowWaitS]
             : it.kind === 'seat' ? [it.label + ' 자료 정리 승인 준비 중', '도우미가 승인 화면을 열고 있어요. 직접 확인할 차례가 되면 알려 드릴게요.']
+            : it.kind === 'agent' ? [HUB_COPY.teamAgentNow, HUB_COPY.teamAgentNowS]
             : it.connectionOnly ? [it.label + ' 연결 중', '도우미가 선택한 계정의 연결을 확인하고 있어요.']
               : [it.label + HUB_COPY.nowAi, HUB_COPY.nowAiS];
     if (rest) {
@@ -2648,6 +2656,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (gone || !groups || sending || RUN.resuming) return;
     if (RUN.approvalCheck) { void checkApproval(); return; }
     syncDone();
+    syncTeamLanding();
     syncAskVia();
     if (RUN.approvalCheck) { paint(); void checkApproval(); return; }
     const b = board();
@@ -3450,6 +3459,46 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   };
   helpBtn.onclick = () => { askFind(); };
 
+  /* ── (#6584) 팀 랜딩 온보딩 — lvly.io/team 으로 가입한 워크스페이스의 처음 설정 ── */
+  /**
+   * 그 차례에서 AI 로그인은 하나면 된다 — 하나가 끝나면 남은 로그인 칸을 건너뛰고, 전부 건너뛰었으면(구독이 없다) AI 팀원 칸을 건너뛰고 까닭을 알린다.
+   *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 하지 않는다 — 판정은 lib/connect-hub-view teamLandingSkips.
+   */
+  function syncTeamLanding(): void {
+    const r = teamLandingSkips(RUN.plan, RUN.done, RUN.skipped);
+    if (!r.skip.length) return;
+    for (const k of r.skip) RUN.skipped.add(k);
+    if (r.blocked) toast(HUB_COPY.teamNoAi);
+  }
+  /**
+   * 처음 설정으로 열린 가져오기 창에서 한 번 — 서버가 «이 워크스페이스는 팀 랜딩 온보딩 대상이고 이 사람이 돌 수 있다» 고 답하면
+   *  «AI 로그인 → 슬랙 연결 → 슬랙 AI 팀원» 차례를 세운다. 그 밖(대상 아님 · 관리자 아님 · 끝남 · 못 읽음 · 옛 서버)에는 아무 일도 없다 — 화면은 종전 그대로다.
+   *  도우미에게 맡길 길이 있는 데스크톱 앱에서만이다(웹에는 맡길 도우미가 없다). 이미 도는 차례가 있으면(되살린 차례 · 웹에서 넘어온 칸) 끼어들지 않는다.
+   */
+  let teamLandingAsked = false;
+  async function teamLandingStart(): Promise<void> {
+    if (teamLandingAsked || gone || !drive || !onb || !firstRun || planLive()) return;
+    teamLandingAsked = true;
+    let view: unknown = null;
+    try { view = await api('/api/ui/me/team-onboarding'); } catch (_) { return; }   // 옛 서버(404) · 잠깐 끊김 — 종전 화면 그대로
+    if (gone || !groups || planLive() || modalOpen) return;
+    const slack = groups.apps.find((t) => t.key === 'app:slack') ?? null;
+    const ai = groups.ai.map((t) => (aiList?.row(t.icon)?.loggedIn === true ? { ...t, central: true } : t));
+    const plan = teamLandingPlan(view, ai, slack, { directOk: !!drive.page });
+    if (!plan.length) return;
+    enqueue(plan);
+  }
+  /** AI 팀원 칸 — 도우미가 끝을 알렸다. 서버의 온보딩 상태가 끝남이면 그 칸을 끝내고, 아니면 그대로 둔다(사람이 [건너뛰기] 로 넘길 수 있다). */
+  async function teamAgentCheck(it: PlanItem): Promise<void> {
+    let view: any = null;
+    try { view = await api('/api/ui/me/team-onboarding'); } catch (_) { return; }
+    if (gone || curItem() !== it || RUN.done.has(it.key) || RUN.skipped.has(it.key)) return;
+    if (!view || view.on !== true || view.done !== true) return;
+    RUN.done.add(it.key);
+    toast(HUB_COPY.teamAgentDone);
+    void advance();
+  }
+
   /** 처음 그릴 때 한 번 — 연 주소의 칸 · 팀이 이어 둔 앱 · 웹에서 넘어온 칸. */
   let shown = false;
   function firstShow(): void {
@@ -3475,6 +3524,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       paintTiles(); paintSel();
       if (picked.size) void selGoNow({ ask: false });
     }
+    //  (#6584) 팀 랜딩 온보딩 대상이면 처음 설정의 차례를 스스로 세운다 — 대상이 아니면 아무 일도 없다(teamLandingStart 머리말).
+    if (onb && firstRun && drive && !picked.size) void teamLandingStart();
   }
   /** 자료 정리 자리 — 늦게 와도 된다. 차례를 정할 때(selGoNow · seatFirst)만 기다린다. */
   let hlWait: Promise<HlState | null> = Promise.resolve(null);

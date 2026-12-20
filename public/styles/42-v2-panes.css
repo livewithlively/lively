@@ -851,6 +851,14 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-zoom-lbl:hover { background: var(--bg-punch); }
 /* 맞춤일 때만 파랗다 — '지금 칸을 따라가는 중'이라는 뜻이고, 사람이 배율을 정하면 잉크로 돌아온다. */
 .pn-zoom.is-fit .pn-zoom-lbl { color: var(--blue); }
+/* 뷰어 아래 줄(#6629) — 왼쪽은 같은 폴더의 파일 넘기기, 오른쪽은 배율. 좁으면 두 줄로 꺾인다.
+   줄 자체는 누름을 안 받는다(밑의 글·그림을 가리지 않게) — 알약만 받는다. */
+.pn-ed-foot { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 3; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; pointer-events: none; }
+.pn-ed-foot > .pn-zoom { position: static; flex: none; pointer-events: auto; }
+.pn-ed-foot > .pn-zoom:not(.pn-flip) { margin-left: auto; }
+.pn-flip .pn-zoom-b { width: 34px; }
+.pn-flip .pn-zoom-b .pn-i { width: 17px; height: 17px; stroke-width: 2.2; }
+.pn-flip-lbl { min-width: 44px; padding: 0 2px; text-align: center; font-size: 11.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 데스크톱 앱(#1829)에서는 이 칸이 <webview> 다 — 교체 요소라 내재 크기로 버티므로 flex 자식임을 명시한다. */
 webview.pn-webframe { display: flex; }
 

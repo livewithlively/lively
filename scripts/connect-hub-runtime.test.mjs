@@ -364,6 +364,8 @@ async function PAGE_MAIN() {
     //  연결 세션이 건 물음(session_ask_choice) — 가져오는 중 창이 브라우저 아래에 그린다.
     if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
+    //  (#6584) 팀 랜딩 온보딩 상태 — srv.team 이 답을 정한다(없으면 대상 아님 · "404" 면 이 창구를 모르는 옛 서버).
+    if (p === "/api/ui/me/team-onboarding") return srv.team === "404" ? J({ error: "없는 주소" }, 404) : J(srv.team || { on: false });
     //  느린 서버 — 처음 설정 진행 · 자료 정리 자리가 오래 걸린다(실측 3초 · 1초). 풀어 줄 때까지 답하지 않는다.
     if (srv.hang && (p === "/api/ui/me/headless" || (p === W && !post))) await srv.hang;
     if (p === "/api/ui/me/headless") return srv.hlFail ? J({ error: "x" }, 500) : J(srv.hl);
@@ -3707,6 +3709,80 @@ async function PAGE_MAIN() {
     R.dhq = ["할까요?", "할까요? ", "할까요?»", "할까요?)", "보낼까요？", "건너뛰었어요.", "다음에 다시 연결할 수 있어요", "어디서 막혔나요? 알려 주세요.", "", null].map((x) => HUB.askedInWords ? HUB.askedInWords(x) : "없음");
   }
 
+  /* ── (#6584) 팀 랜딩 온보딩 — 표시가 켜진 워크스페이스의 처음 설정만 «AI 로그인 → 슬랙 → 슬랙 AI 팀원» 차례로 열린다 ──
+   *  장면을 맨 끝에 둔다: tl1 이 AI 로그인 칸을 열어 로그인 시작을 부르는데, 앞 장면(pc1)이 «지금까지 로그인을 시작한 적 없다» 를 전체 셈으로 본다. */
+  const TEAM_ON = { on: true, can_run: true, done: false, steps_done: [], tool: "org_team_onboarding_run" };
+  const planNow = () => qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state);
+  //  tl0 — 표시 없음(대상 아님 · 옛 서버 · 관리자 아님 · 끝남): 처음 설정 화면이 p2 와 같고 차례가 서지 않는다.
+  await step("tl0", async () => {
+    const out = {};
+    for (const [k, team] of [["off", { on: false }], ["old", "404"], ["member", { ...TEAM_ON, can_run: false }], ["done", { ...TEAM_ON, done: true, can_run: false }], ["junk", { on: "true", can_run: 1 }]]) {
+      const D = mkDrive(); srv = base(); srv.team = team;
+      const before = gets("/api/ui/me/team-onboarding");
+      await mount("onboarding", { drive: D }); await sleep(200);
+      out[k] = { s: snap(), starts: D.start.length, asked: gets("/api/ui/me/team-onboarding") - before, toasts: toasts() };
+    }
+    srv = base();
+    return out;
+  });
+  //  tl0n — 표시가 켜져 있어도 처음 설정이 아니면(평소 가져오기) · 맡길 도우미가 없으면(웹) 묻지도 서지도 않는다.
+  await step("tl0n", async () => {
+    srv = base(); srv.team = TEAM_ON;
+    const b1 = gets("/api/ui/me/team-onboarding");
+    await mount("normal", { drive: mkDrive(), admin: true }); await sleep(200);
+    const normal = { sheet: snap().sheet, asked: gets("/api/ui/me/team-onboarding") - b1 };
+    const b2 = gets("/api/ui/me/team-onboarding");
+    await mount("onboarding", { admin: true }); await sleep(200);
+    const web = { sheet: snap().sheet, asked: gets("/api/ui/me/team-onboarding") - b2 };
+    srv = base();
+    return { normal, web };
+  });
+  //  tl1 — 표시 켬 · 라이블리에 로그인된 AI 가 없다: AI 로그인(둘 중 하나) → 슬랙 → 슬랙 AI 팀원. 로그인 칸은 도우미에게 맡기지 않는다.
+  await step("tl1", async () => {
+    const D = mkDrive(); srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON;
+    await mount("onboarding", { drive: D, admin: true }); await sleep(300);
+    const r = { plan: planNow(), sheet: !!snap().sheet, starts: D.start.length, nowT: snap().sheet ? snap().sheet.nowT : null };
+    srv = base();
+    return r;
+  });
+  //  tl2 — 표시 켬 · AI 로그인됨 · 슬랙 연결 전: 슬랙 → 슬랙 AI 팀원(로그인 칸 없음). 첫 말은 슬랙 연결이다.
+  await step("tl2", async () => {
+    const D = mkDrive(); srv = base(); srv.team = TEAM_ON;
+    await mount("onboarding", { drive: D, admin: true }); await sleep(400);
+    const r = { plan: planNow(), start: D.start.map((x) => x.text) };
+    srv = base();
+    return r;
+  });
+  //  tl3 — 표시 켬 · AI 로그인됨 · 슬랙은 이미 모으는 중: 슬랙 AI 팀원 칸만. 도우미가 끝을 알리고 서버가 «끝남» 이면 그 칸이 끝난다 — 아니면 그대로다.
+  await step("tl3", async () => {
+    const realSI = window.setInterval;
+    window.setInterval = (fn, ms, ...a) => realSI(fn, ms === HUB.NOTE_POLL_MS ? 150 : ms, ...a);
+    try {
+      const D = mkDrive(); const steps = [];
+      const start = D.api.start;
+      D.api.start = (text, o) => { steps.push(o && o.step ? JSON.parse(JSON.stringify(o.step)) : null); return start(text, o); };
+      srv = base(); srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a)); srv.team = TEAM_ON;
+      await mount("onboarding", { drive: D, admin: true }); await sleep(400);
+      const first = { plan: planNow(), start: D.start.map((x) => x.text), step: steps[0] ?? null, nowT: snap().sheet ? snap().sheet.nowT : null };
+      const reads = () => (srv.turnQs || []).length;
+      const readsAfter = async (n) => { const want = reads() + n; for (let i = 0; i < 160 && reads() < want; i++) await sleep(25); await sleep(250); };
+      D.busy = false;
+      //  도우미는 끝났다고 알렸는데 서버의 온보딩은 아직 끝나지 않았다(인사 걸음이 남음) — 칸은 그대로다.
+      srv.turn = { step: steps[0], ended: { outcome: "done", label: steps[0] ? steps[0].label : "", why: "", at: 21 }, hold: false, why: "ended" };
+      await readsAfter(2);
+      const notYet = { plan: planNow() };
+      //  서버가 끝남으로 답한다 — 새 끝 신호에서 칸이 끝난다.
+      srv.team = { ...TEAM_ON, done: true, can_run: false };
+      srv.turn = { step: steps[0], ended: { outcome: "done", label: steps[0] ? steps[0].label : "", why: "", at: 22 }, hold: false, why: "ended" };
+      let seenToast = "";
+      for (let i = 0; i < 200 && !planNow().some((x) => x === "agent:slack:done"); i++) { await sleep(25); }
+      for (let i = 0; i < 20 && !seenToast; i++) { seenToast = toasts(); if (!seenToast) await sleep(25); }
+      await sleep(200);
+      const done = { plan: planNow(), toasts: seenToast, starts: D.start.length };
+      srv = base();
+      return { first, notYet, done };
+    } finally { window.setInterval = realSI; }
+  });
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
@@ -3754,6 +3830,47 @@ t("P3 ★ AI 0 — [나중에 할게요](주 아님) · AI 칸 먼저 · 팀이 
   assert.equal(s.aiNeed, false); // Device management replaces the old first badge.
 });
 t("P4 ★ 평소 주소 · 처음 설정이 남은 사람 — 같은 띠가 선다", () => assert.deepEqual(got("p4").welcome, got("p2").welcome));
+// ── (#6584) 팀 랜딩 온보딩 ──
+const TEAMMATE = "라이블리 liv-connect-slack 스킬의 «슬랙에서 답하는 AI 팀원» 절차대로 슬랙 AI 팀원을 만들어 줘." + HOW + " 끝나면 session_connect_step 의 app 에 «슬랙 AI 팀원» 을 적어 알려 줘.";
+t("TL0 ★ 표시 없음 — 처음 설정 화면과 차례가 종전 그대로다(대상 아님 · 옛 서버 · 관리자 아님 · 끝남 · 모르는 꼴)", () => {
+  const r = got("tl0"), base = got("p2");
+  for (const k of ["off", "old", "member", "done", "junk"]) {
+    assert.deepEqual({ ...r[k].s, welcome: null, hash: null }, { ...base, welcome: null, hash: null }, `★ ${k} — 표시가 없는데 처음 설정 화면이 달라졌다`);
+    assert.equal(r[k].s.sheet, null, `★ ${k} — 차례가 스스로 섰다`);
+    assert.equal(r[k].starts, 0, `★ ${k} — 도우미에게 일을 맡겼다`);
+    assert.equal(r[k].asked, 1, `${k} — 온보딩 상태를 한 번 물었다(배선)`);
+    assert.equal(r[k].toasts, "", `${k} — 알림이 떴다`);
+  }
+});
+t("TL0n 처음 설정이 아니면 · 맡길 도우미가 없으면(웹) 묻지도 서지도 않는다", () => {
+  const r = got("tl0n");
+  assert.deepEqual(r.normal, { sheet: null, asked: 0 }, "★ 평소 가져오기에서 팀 랜딩 차례가 섰다");
+  assert.deepEqual(r.web, { sheet: null, asked: 0 }, "★ 웹에서 팀 랜딩 차례가 섰다");
+});
+t("TL1 ★ 표시 켬 · AI 로그인 없음 — AI 로그인 → 슬랙 → 슬랙 AI 팀원 차례로 창이 열린다", () => {
+  const r = got("tl1");
+  assert.deepEqual(r.plan.map((x) => x.split(":").slice(0, 2).join(":")), ["login:claude", "login:codex", "app:slack", "agent:slack"], "★ 차례가 AI 로그인 → 슬랙 → AI 팀원이 아니다");
+  assert.equal(r.plan[0], "login:claude:turn", "로그인 칸은 사람 차례다"); assert.deepEqual(r.plan.slice(1).map((x) => x.split(":")[2]), ["wait", "wait", "wait"]);
+  assert.equal(r.sheet, true, "창이 열리지 않았다");
+  assert.equal(r.starts, 0, "★ AI 로그인 전에 도우미에게 일을 맡겼다");
+  assert.match(r.nowT, /로그인해 주세요/);
+});
+t("TL2 표시 켬 · AI 로그인됨 — 슬랙 → 슬랙 AI 팀원 · 첫 말은 슬랙 연결", () => {
+  const r = got("tl2");
+  assert.deepEqual(r.plan, ["app:slack:doing", "agent:slack:wait"]);
+  assert.deepEqual(r.start, [SLACK], "★ 슬랙 연결보다 AI 팀원을 먼저 맡겼다");
+});
+t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차를 맡기고, 서버가 끝남으로 답할 때만 칸이 끝난다", () => {
+  const r = got("tl3");
+  assert.deepEqual(r.first.plan, ["agent:slack:doing"]);
+  assert.deepEqual(r.first.start, [TEAMMATE], "★ AI 팀원 칸의 지시문");
+  assert.equal(r.first.step.label, "슬랙 AI 팀원", "칸 이름 — 도우미가 session_connect_step 에 적는 이름과 같다");
+  assert.equal(r.first.nowT, "슬랙 AI 팀원 만드는 중");
+  assert.deepEqual(r.notYet.plan, ["agent:slack:doing"], "★ 서버의 온보딩이 끝나지 않았는데 칸을 끝냈다");
+  assert.deepEqual(r.done.plan, ["agent:slack:done"], "★ 서버가 끝남으로 답했는데 칸이 끝나지 않았다");
+  assert.match(r.done.toasts, /슬랙 AI 팀원이 준비됐어요/);
+  assert.equal(r.done.starts, 1, "끝난 뒤 같은 일을 또 맡겼다");
+});
 //  (#6539 · 원준 2026-12-17) 코드 저장소와 데이터베이스는 묶음을 나눈다 — 끝의 «다른 …» 줄이 그 묶음의 나머지를 받는다. 범위(관리자만)는 이름표에서 한 번.
 t("P5 ★ 관리자 — 코드 저장소 · 데이터베이스가 따로 묶음(이름표 둘 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], [["코드 저장소", "데이터베이스 · 관리자만"], ["all", "work", "code", "db"]]));
 t("연결된 깃허브의 타일을 누르면 수집 설정이 열리고 도우미가 시작하지 않는다", () => {

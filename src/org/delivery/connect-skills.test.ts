@@ -854,4 +854,72 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok("S16 드롭박스 연결 스킬 — 카탈로그 · 길 고르기 · 확인 · 계정 선택은 사람에게 · 관리자가 막으면 멈춤 · 마이크로소프트 말 없음 · 길 스킬과 입구에 드롭박스");
 }
 
+// ── S17 (#6584 · 대표 결정 2026-12-18) 슬랙에서 답하는 AI 팀원 — 팀 랜딩 온보딩에서만 ──
+//  사양 엣지 표
+//   S17a ★ 절이 슬랙 스킬에 있고, 맨 앞에서 «연결 상태에 team_onboarding 칸이 있을 때만» 이라고 가른다 — 칸이 없으면 따르지도 꺼내지도 않는다
+//   S17b ★ 걸음의 차례 — 앱 만들기 화면 → 워크스페이스는 사람 → [Create] 는 AI → 앱 수준 토큰 저장 → 설치 [허용] 은 사람 → 봇 토큰 저장 →
+//        바깥 사람 안내와 동의 → 채널 고르기와 초대(이름을 대고 확인) → 온보딩 도구 → 다리 연결 확인 → «불러 보세요»
+//   S17c ★ 토큰은 browser_capture_secret 으로만 — 값을 읽으라거나 대화 · org_credential_set 으로 넣으라는 말이 없다
+//   S17d 동의 없이 도구를 부르지 않는다(동의 걸음이 도구 걸음 앞 · 거절이면 건너뜀) · 사람이 할 수 없는 때(끝남 · 관리자 아님 · 브라우저 없음)의 끝
+//   S17e 실패하면 같은 입력으로 다시 · 인사가 올라갔는지 모르면 기다렸다 한 번 더 · 답할 실행 계정이 없으면 사실대로 알리고 끝낸다
+//   S17f ★ 온보딩 도구와 슬랙 다리 토큰 칸은 이 절에만 나온다 — 다른 연결 스킬 · 공통 규칙 · 입구 스킬은 말하지 않는다
+{
+  const slack = fs.readFileSync(path.join(SRC_DIR, "slack.md"), "utf8");
+  const at = slack.indexOf("\n## 슬랙에서 답하는 AI 팀원");
+  assert.ok(at > 0, "★ S17a 슬랙 스킬에 «슬랙에서 답하는 AI 팀원» 절이 없다");
+  const sec = slack.slice(at);
+  assert.ok(sec.length > 1500 && !/\n## /.test(sec.slice(4)), "S17a 절이 슬랙 스킬의 마지막 절이다(절을 통째로 읽었다 — 배선)");
+  assert.ok(slack.indexOf("### 확인") < at && slack.indexOf("### 모을 채널") < at, "S17a 수집 절차(모을 채널 · 확인) 뒤에 온다");
+  const head = sec.split("\n").filter((l) => l.trim())[1]!;
+  assert.match(head, /^\*\*이 절은 `org_connect_status` 응답 맨 위에 `team_onboarding` 칸이 있을 때만 있다\.\*\*/, "★ S17a 절의 첫 문장이 표시로 가르지 않는다");
+  assert.match(head, /그 칸이 없으면 이 절은 없는 것이다 — 따르지 않고, 사람에게 꺼내지도 권하지도 않는다/, "★ S17a 표시가 없을 때 꺼내지 말라는 말이 없다");
+  //  절 밖(앞의 수집 절차)에서는 이 절을 가리키지 않는다 — 표시가 없는 워크스페이스에서 «이어서 AI 팀원도 만들까요» 가 나오지 않게.
+  assert.doesNotMatch(slack.slice(0, at), /AI 팀원|team_onboarding|Lively Bridge/, "★ S17a 절 밖에서 AI 팀원을 꺼낸다");
+
+  const order = [
+    "`slack.create_url`", "워크스페이스는 사람이 고른다", "[Create] 는 당신이 누른다", 'browser_capture_secret { target:"slack_bridge_app" }',
+    "설치의 [허용] 은 사람이 누른다", 'browser_capture_secret { target:"slack_bridge_bot" }', "바깥 사람 요청을 알리고 동의를 한 번 받는다",
+    "채널을 고르고 봇을 초대한다", "`org_team_onboarding_run {", "`status.connected`", "슬랙에서 @Lively Bridge 로 불러 보세요",
+  ];
+  let last = -1;
+  for (const mark of order) {
+    const i = sec.indexOf(mark);
+    assert.ok(i >= 0, `★ S17b 걸음이 없다: ${mark}`);
+    assert.ok(i > last, `★ S17b 걸음의 차례가 어긋났다: ${mark}`);
+    last = i;
+  }
+  assert.match(sec, /2\. \*\*워크스페이스는 사람이 고른다\.\*\*[^\n]*`browser_handoff`/, "S17b 워크스페이스 고르기는 넘긴다");
+  assert.match(sec, /5\. \*\*설치의 \[허용\] 은 사람이 누른다\.\*\*[^\n]*`browser_handoff`/, "S17b 설치 허용은 넘긴다");
+  assert.match(sec, /3\. \*\*\[Create\] 는 당신이 누른다\.\*\*[^\n]*`browser_act`/, "S17b [Create] 는 AI 가 누른다");
+  assert.match(sec, /`connections:write`/, "S17b 앱 수준 토큰의 권한");
+  assert.match(sec, /채널 이름을 대고 한 번 확인받은 뒤[^\n]*`\/invite @Lively Bridge`/, "★ S17b 초대 전에 채널 이름을 대고 확인받지 않는다");
+
+  assert.match(sec, /토큰 값은 읽지 않고, 대화 · 진행 메모 · 도구 입력 어디에도 쓰지 않는다\. 저장은 `browser_capture_secret` 만 쓴다/, "★ S17c 토큰을 싣지 말라는 말이 없다");
+  assert.match(sec, /토큰이 화면에 나오면 `browser_read` · `browser_text` · 스크린샷을 부르지 않고 곧바로 `browser_capture_secret/, "S17c 토큰이 나온 화면을 읽지 않는다");
+  assert.doesNotMatch(sec, /org_credential_set|me_credential_set|session_ask_secret|붙여 넣|복사해/, "★ S17c 토큰을 다른 길(붙여 넣기 · 자격 도구)로 넣게 한다");
+  assert.doesNotMatch(sec, /xapp-[A-Za-z0-9]|xoxb-[A-Za-z0-9]/, "S17c 토큰 모양의 예시가 없다");
+
+  const consent = sec.indexOf("바깥 사람 요청을 알리고 동의를 한 번 받는다"), tool = sec.indexOf("`org_team_onboarding_run {");
+  assert.ok(sec.slice(consent, tool).includes("`session_ask_choice`") && sec.slice(consent, tool).includes("동의 없이 다음 걸음으로 가지 않는다"), "★ S17d 동의를 카드로 받지 않거나, 동의 없이 넘어갈 수 있다");
+  assert.match(sec.slice(consent, tool), /가입하지 않은 같은 슬랙의 사람[^\n]*회사 자료가 그 사람에게 닿을 수 있어요/, "S17d 안내가 무엇이 닿는지 말한다");
+  assert.match(sec.slice(consent, tool), /`later` 면 `outcome:"skipped"` 로 끝낸다/);
+  assert.match(sec, /external_ack:true/);
+  assert.ok(sec.indexOf("external_ack:true") > consent, "★ S17d 동의 걸음 앞에서 동의했다고 적는다");
+  assert.match(sec, /`team_onboarding\.done` 이 true 면 이미 끝났다/); assert.match(sec, /`team_onboarding\.can_run` 이 false 면 이 사람은 할 수 없다/);
+  assert.match(sec, /`browser_status` 의 `connected` 가 false 면 이 절은 할 수 없다/);
+  assert.equal((sec.match(/session_connect_step \{ app:"슬랙 AI 팀원"/g) ?? []).length >= 3, true, "S17d 칸의 끝은 그 칸 이름으로 알린다");
+
+  assert.match(sec, /\*\*같은 입력으로 다시\*\* 부른다 — 끝난 걸음은 건너뛰고 이어 간다/, "S17e 실패하면 다시 부른다");
+  assert.match(sec, /`unknown` 이면 2분 뒤 한 번 더 부른다/, "S17e 인사가 올라갔는지 모를 때");
+  assert.match(sec, /«워크스페이스 API 키» 때문에 실패하면 당신이 풀 수 없다\. 사실대로 알린다/, "S17e 답할 실행 계정이 없을 때");
+
+  for (const [key, text] of Object.entries(CONNECT_SKILL_SOURCES)) {
+    if (key === "slack") continue;
+    assert.doesNotMatch(text, /org_team_onboarding_run|slack_bridge_app|slack_bridge_bot|team_onboarding/, `★ S17f '${key}' 가 팀 랜딩 온보딩의 도구 · 칸을 말한다`);
+  }
+  assert.ok(registry.get("org_team_onboarding_run") && registry.get("org_bridges") && registry.get("session_ask_choice"), "S17f 절이 부르는 도구가 등록부에 있다");
+  assert.ok(CAPTURE_TARGET_NAMES.includes("slack_bridge_app") && CAPTURE_TARGET_NAMES.includes("slack_bridge_bot"), "S17f 절이 말하는 저장 칸이 있다");
+  ok("S17 슬랙에서 답하는 AI 팀원 — 표시가 있을 때만 · 걸음의 차례 · 토큰은 저장 도구로만 · 동의 뒤에만 · 실패하면 다시 · 이 절 밖에서는 말하지 않는다");
+}
+
 console.log(`\n${pass} passed`);

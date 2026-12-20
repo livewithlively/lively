@@ -604,7 +604,7 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  *   고르면 그 자리가 [그 계정의 로그인(필요하면), 그 계정의 길(connectorItem)] 로 바뀐다. 도우미에게 맡기지 않는 사람 차례다.
  *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; via?: { provider: AppAiProvider; tileKey: string } }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git' | 'agent'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; via?: { provider: AppAiProvider; tileKey: string } }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -909,8 +909,66 @@ export function directReturned(url: string, relay: (search: string) => { ok: boo
   return { ok: true, err: '' };
 }
 
+// ── (#6584) 팀 랜딩 온보딩 — lvly.io/team 으로 가입한 워크스페이스의 처음 설정 차례 ─────────────────────────────────
+//  그 워크스페이스에서만(서버의 GET /api/ui/me/team-onboarding 이 on:true · can_run:true 로 답할 때만) 가져오기 창이 처음 열릴 때
+//   «AI 로그인 → 슬랙 연결 → 슬랙에서 답하는 AI 팀원» 차례를 스스로 세운다. 그 밖의 워크스페이스에서는 아래 함수가 빈 차례를 돌려주고
+//   화면은 종전 그대로다(runPlan · 고르기 · 안내를 건드리지 않는다 — 시험이 종전 차례를 그대로 못박는다).
+/** 팀 랜딩 온보딩의 마지막 칸 — 슬랙에서 답하는 AI 팀원(연결 스킬 liv-connect-slack 의 그 절). */
+export const TEAM_AGENT_ITEM_KEY = 'agent:slack';
+export const TEAM_AGENT_ITEM_LABEL = '슬랙 AI 팀원';
+/** 그 칸을 도우미에게 맡기는 말 — 칸의 끝은 session_connect_step 의 app 으로 이 이름(TEAM_AGENT_ITEM_LABEL)을 알린다. */
+export function connectSayTeammate(): string {
+  return `라이블리 liv-connect-slack 스킬의 «슬랙에서 답하는 AI 팀원» 절차대로 ${TEAM_AGENT_ITEM_LABEL}을 만들어 줘. ${SAY_HOW} 끝나면 session_connect_step 의 app 에 «${TEAM_AGENT_ITEM_LABEL}» 을 적어 알려 줘.`;
+}
+/** (순수) 서버의 온보딩 상태가 «이 사람이 지금 그 차례를 돌 수 있다» 인가 — on · can_run 이 정확히 true 이고 끝나지 않았을 때만. 모르는 꼴은 거짓. */
+export function teamLandingOn(v: unknown): boolean {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return o.on === true && o.can_run === true && o.done !== true;
+}
+/**
+ * (순수) 팀 랜딩 온보딩의 차례 — AI 로그인(라이블리에 로그인된 AI 가 하나도 없을 때 · Claude 와 ChatGPT 둘 다 세운다: 하나만 하면 된다) →
+ *  슬랙 연결(아직 이어지지 않았을 때 · 바로 연결할 수 있으면 그 길) → 슬랙 AI 팀원. 대상이 아니면 빈 차례.
+ *  ai — 연결 화면의 AI 줄(central = 라이블리에 로그인됨) · slack — 슬랙 줄(없으면 그 칸을 세우지 않는다) · directOk — 셸이 세션 없는 브라우저 칸을 줄 수 있나.
+ */
+export function teamLandingPlan(view: unknown,
+  ai: ReadonlyArray<Pick<HubTile, 'icon' | 'label'> & Partial<Pick<HubTile, 'central'>>>,
+  slack: (Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'direct' | 'linked' | 'tone'>>) | null,
+  o: { directOk: boolean }): PlanItem[] {
+  if (!teamLandingOn(view)) return [];
+  const plan: PlanItem[] = [];
+  if (!ai.some((a) => a.central === true)) {
+    for (const k of ['claude', 'codex']) {
+      const a = ai.find((x) => x.icon === k);
+      if (a) plan.push(loginItem({ ai: a.icon, label: a.label, pc: false }));
+    }
+  }
+  if (slack && !slack.linked && slack.tone !== 'on') {
+    plan.push(slack.direct && o.directOk ? { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon, way: 'direct' }
+      : { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon });
+  }
+  plan.push({ key: TEAM_AGENT_ITEM_KEY, kind: 'agent', label: TEAM_AGENT_ITEM_LABEL, icon: 'slack' });
+  return plan;
+}
+/**
+ * (순수) 팀 랜딩 차례에서 로그인 칸에 따라 덩달아 건너뛸 칸 — AI 로그인은 하나면 된다:
+ *  · 로그인 칸 하나가 끝났으면 남은 로그인 칸은 건너뛴다(다른 AI 에 또 로그인하라고 하지 않는다).
+ *  · 로그인 칸이 전부 건너뛰어졌으면(구독이 없다) AI 팀원 칸도 건너뛴다 — AI 없이 그 칸을 맡길 수 없다. 이때 blocked 가 참이다.
+ *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 건너뛰지 않는다.
+ */
+export function teamLandingSkips(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>, done: ReadonlySet<string>, skipped: ReadonlySet<string>): { skip: string[]; blocked: boolean } {
+  const agent = plan.find((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
+  const logins = plan.filter((x) => x.kind === 'login');
+  if (!agent || !logins.length) return { skip: [], blocked: false };
+  const open = (k: string): boolean => !done.has(k) && !skipped.has(k);
+  if (logins.some((l) => done.has(l.key))) return { skip: logins.filter((l) => open(l.key)).map((l) => l.key), blocked: false };
+  if (logins.every((l) => skipped.has(l.key)) && open(agent.key)) return { skip: [agent.key], blocked: true };
+  return { skip: [], blocked: false };
+}
+
 /** 차례 칸에 넣을 말. */
 export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'> & Partial<Pick<PlanItem, 'key'>>): string {
+  if (it.kind === 'agent') return connectSayTeammate();
   if (it.kind === 'seat') return connectSaySeat(it.label);
   if (it.via) return connectSayVia(it.label, it.via.provider);
   if (it.key === 'code:github' || it.key === 'code:gitlab') {
@@ -931,6 +989,8 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'> & Partial<P
 export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   if (it.kind === 'login') return tiles.find((x) => x.key === 'ai:' + it.icon)?.central === true;
+  //  (#6584) AI 팀원 칸은 줄(칸 목록)로 끝을 재지 않는다 — 도우미가 끝을 알리면 창이 서버의 온보딩 상태(done)를 읽어 끝낸다(connect-hub readStep).
+  if (it.kind === 'agent') return false;
   const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
   if (it.via) {
     const state = t?.aiRoutes?.[it.via.provider]?.state;

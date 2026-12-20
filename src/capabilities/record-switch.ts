@@ -11,6 +11,26 @@ import { logger } from "../log.js";
 
 const actorOf = (u: LivelyUser): string => u?.userId || u?.email || "unknown";
 
+/**
+ * 스위치를 바꾸고, 켰으면 「에이전트」 앱의 빌트인 패키지를 지금 깐다(부팅의 시딩은 꺼진 워크스페이스를 건너뛰었다). 못 깔아도 스위치는 켜진 채다 —
+ *  화면은 앱 행 없이도 서고(web/v2/main.ts), 다음 부팅의 시딩이 다시 깐다. 누가 바꿀 수 있는가는 부르는 쪽이 본다:
+ *  org_agent_record_set(관리자 · REST) · 팀 랜딩 온보딩 도구(#6584 — 계정 서버의 표시가 켜진 워크스페이스의 관리자).
+ */
+export async function switchAgentRecord(enabled: boolean, actor: string, source: string, meta: { tokenHashPrefix?: string | null; ip?: string | null }): Promise<{ enabled: boolean; changed: boolean; app: "installed" | "unchanged" | "failed" | null }> {
+  const out = await setAgentRecordEnabled(enabled, actor, source, meta);
+  let app: "installed" | "unchanged" | "failed" | null = null;
+  if (out.enabled) {
+    try {
+      const { seedBuiltinApps } = await import("../apps/seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
+      const r = await seedBuiltinApps(undefined, undefined, { only: [AGENT_RECORD_APP_ID, AGILE_APP_ID] });   // 「애자일」(#5975)도 같은 스위치 아래 선다
+      //  건너뛴 것(skipped)에는 «이미 깔려 있다» 와 «이번에 깔지 못했다(스위치를 다시 읽지 못함)» 가 섞여 있다 — 앱 행이 실제로 있는지로 가른다.
+      const { getApp } = await import("../org/store/apps.js");
+      app = r.seeded.includes(AGENT_RECORD_APP_ID) || r.updated.includes(AGENT_RECORD_APP_ID) ? "installed" : (await getApp(AGENT_RECORD_APP_ID)) ? "unchanged" : "failed";
+    } catch (err) { logger.warn({ err }, "에이전트 앱 패키지 설치 실패(스위치는 켜졌다 — 다음 부팅의 시딩이 다시 깐다)"); app = "failed"; }
+  }
+  return { ...out, app };
+}
+
 const agentRecordSet: Capability = {
   name: "org_agent_record_set",
   title: "에이전트 기록 켜기/끄기",
@@ -24,20 +44,7 @@ const agentRecordSet: Capability = {
   handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
     if (user?.appId) throw new HttpError(403, "앱의 자격으로는 에이전트 기록을 켜거나 끌 수 없습니다 — 관리자가 바꿉니다");
     if (typeof input?.enabled !== "boolean") throw new HttpError(400, "enabled 는 true · false 형식이어야 합니다");
-    const out = await setAgentRecordEnabled(input.enabled, actorOf(user), ctx?.source ?? "web", { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
-    //  켰으면 「에이전트」 앱의 빌트인 패키지를 지금 깐다(부팅의 시딩은 꺼진 워크스페이스를 건너뛰었다). 못 깔아도 스위치는 켜진 채다 —
-    //   화면은 앱 행 없이도 서고(web/v2/main.ts), 다음 부팅의 시딩이 다시 깐다.
-    let app: "installed" | "unchanged" | "failed" | null = null;
-    if (out.enabled) {
-      try {
-        const { seedBuiltinApps } = await import("../apps/seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
-        const r = await seedBuiltinApps(undefined, undefined, { only: [AGENT_RECORD_APP_ID, AGILE_APP_ID] });   // 「애자일」(#5975)도 같은 스위치 아래 선다
-        //  건너뛴 것(skipped)에는 «이미 깔려 있다» 와 «이번에 깔지 못했다(스위치를 다시 읽지 못함)» 가 섞여 있다 — 앱 행이 실제로 있는지로 가른다.
-        const { getApp } = await import("../org/store/apps.js");
-        app = r.seeded.includes(AGENT_RECORD_APP_ID) || r.updated.includes(AGENT_RECORD_APP_ID) ? "installed" : (await getApp(AGENT_RECORD_APP_ID)) ? "unchanged" : "failed";
-      } catch (err) { logger.warn({ err }, "에이전트 앱 패키지 설치 실패(스위치는 켜졌다 — 다음 부팅의 시딩이 다시 깐다)"); app = "failed"; }
-    }
-    return { ...out, app };
+    return switchAgentRecord(input.enabled, actorOf(user), ctx?.source ?? "web", { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
   },
 };
 
