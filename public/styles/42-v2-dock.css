@@ -451,3 +451,40 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
   .pn-wrap .pn-pane > .pn-tabbar.icon-tabs .pn-tabwrap.on .pn-tab-x,
   .pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab-x { opacity: 1; }
 }
+
+
+/* ── #6629 곁칸 탭 줄 다듬기(원준 2026-12-20 «곁칸 너무 불편해 · 사소한 디테일이 너무 많다») ──
+   A3 아이콘만 남는 밀집 줄에서도 켜진 탭은 아이콘 · 이름 · × (lib/pane-tabs planTabs — 켜진 탭 폭 activeMin). */
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab { gap: 8px; padding: 0 30px 0 8px; justify-content: flex-start; }
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab-t { display: block; }
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab-x { left: auto; right: 4px; top: 50%; margin-top: -11px; width: 22px; height: 22px;
+  border-radius: 6px; opacity: 1; pointer-events: auto; background: none; box-shadow: none; }
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab-x .pn-i { width: 14px; height: 14px; }
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab-x:hover { background: var(--bg-punch); }
+/* A6 다른 탭의 × — 12px 모서리 점이라 맞히기 어려웠다. 18px · 모서리에서 살짝 안으로 · 바탕을 깔아 아이콘과 겹쳐도 읽힌다. */
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap:not(.on) .pn-tab-x { right: -3px; top: -3px; width: 18px; height: 18px;
+  background: var(--bg); color: var(--ink-sub); box-shadow: 0 0 0 1px var(--line); }
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap:not(.on) .pn-tab-x .pn-i { width: 11px; height: 11px; stroke-width: 2.4; }
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap:not(.on) .pn-tab-x:hover { color: var(--ink); background: var(--bg-punch); }
+/* A2 파일 탭 아이콘 칩 — 종류 색(--ac, panes-kit fileFace)을 옅게 깔아 그림 · 영상 · PDF · 표가 한눈에 갈린다. */
+.pn-pane.dock-top.dock-sub .pn-tabwrap[data-tab^="editor"] .pn-tab-lead { color: var(--ac); background: color-mix(in srgb, var(--ac) 14%, transparent); }
+/* A4 그 앱의 첫 탭(자료 · 지식)은 줄이 밀려도 왼쪽에 붙어 남는다(panes.ts pn-stick). */
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs > .pn-tabwrap.pn-stick { position: sticky; left: 0; z-index: 2; background: var(--bg); box-shadow: 6px 0 6px -4px var(--bg); }
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs > .pn-tabwrap.pn-stick:hover { background: var(--bg-punch); }
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.fade-l { -webkit-mask-image: none; mask-image: none; }
+/* A7 [n ▾] 는 줄이 넘칠 때만 — 다 보이면 같은 것을 두 번 말하지 않는다. */
+.pn-pane.dock-top.dock-sub > .pn-tabbar:not(.has-more) > .pn-sub-acts .pn-tab-more.pn-sub-list { display: none; }
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.fade-l.fade-r {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+/* 좁은 곁칸(머리 줄 520 미만) — 줄 오른쪽 단추가 파일 줄 폭의 절반을 먹었다(340 에서 탭 자리 131px · 켜진 탭 이름이 잘림).
+   [＋ 새 탭] 은 ＋ 하나로 · [n ▾] 는 여백을 줄여 탭에 폭을 돌려준다. 이름은 툴팁 · 읽어 주는 이름이 그대로 말한다. */
+@container pnsidebar (max-width: 519px) {
+  .pn-sub-acts .pn-blank-new { width: 34px; padding: 0; justify-content: center; gap: 0; }
+  .pn-sub-acts .pn-blank-new > span { display: none; }
+  .pn-pane.dock-top .pn-sub-acts .pn-tab-more.pn-sub-list { padding: 0 4px 0 7px; }
+}
+/* 붙은 «자료» 탭 왼쪽 — 줄 안 여백(8)만큼 비는 틈으로 밀려난 탭 조각이 비쳤다(실측). 바탕 조각으로 덮는다. */
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs > .pn-tabwrap.pn-stick::before { content: ""; position: absolute; right: 100%; top: -8px; bottom: -8px; width: 12px; background: var(--bg); pointer-events: none; }
+/* 끝 흐림은 16px 만 — 40px 이면 맨 끝의 켜진 탭 이름 · × 까지 흐려졌다. */
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.fade-r, .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.fade-l.fade-r {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); }

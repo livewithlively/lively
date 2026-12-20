@@ -46,6 +46,21 @@ const isImg = (n: string): boolean => /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.tes
 //  ⚠ 여기서 'file' 은 **썸네일이 없다**는 뜻이지 «미리보기가 없다»가 아니다 — 뷰어(panes-parts)는
 //   file 도 공용 렌더러(lib/file-preview)로 보내 압축 목록·16진까지 그린다. 두 뜻을 섞지 말 것.
 const TEXTY = /\.(md|markdown|txt|log|csv|tsv|json|jsonl|ya?ml|toml|ini|conf|env|sql|sh|bash|zsh|ps1|py|rb|go|rs|java|kt|swift|c|h|cpp|cc|hpp|cs|php|pl|lua|r|ts|tsx|js|jsx|mjs|cjs|css|scss|less|xml|svg|gitignore|dockerfile|makefile)$/i;
+/** #6629 파일 탭의 얼굴(아이콘 · 색) — 종류마다 다르게. 원준 2026-12-20 «이미지든 비디오든 다 탭에 똑같은 것도 맘에 안 든다».
+ *  탭 줄이 아이콘만 남아도(#6229 밀집) 그림 · 영상 · PDF · 시안 · 표 · 코드가 갈린다. 자료 칸의 종류 이름(kindOf().type)과 같은 갈래.
+ *  모르는 이름(아직 파일이 서기 전의 «뷰어»)은 문서 얼굴 — 이름이 서면 한 번 바뀐다. */
+export function fileFace(name: string): { icon: string; color: string } {
+  const n = String(name || '');
+  if (isImg(n)) return { icon: 'img', color: 'ctx' };
+  if (/\.(mp4|webm|mov|m4v|ogv|mkv|avi)$/i.test(n)) return { icon: 'play', color: 'learn' };
+  if (/\.(mp3|wav|m4a|aac|flac|ogg|oga|opus)$/i.test(n)) return { icon: 'play', color: 'bell' };
+  if (/\.pdf$/i.test(n)) return { icon: 'doc', color: 'deck' };
+  if (/\.html?$/i.test(n)) return { icon: 'window', color: 'web' };
+  if (/\.(csv|tsv|xlsx|xlsm|xls|ods|numbers)$/i.test(n)) return { icon: 'grid', color: 'agile' };
+  if (/\.(pptx|pptm|ppt|key|odp)$/i.test(n)) return { icon: 'deck', color: 'deck' };
+  if (/\.(json|jsonl|ya?ml|toml|js|mjs|cjs|ts|tsx|jsx|py|rb|go|rs|java|kt|swift|c|h|cpp|cs|php|sh|sql|css|scss|xml)$/i.test(n)) return { icon: 'code', color: 'proj' };
+  return { icon: 'doc', color: 'tags' };
+}
 export function kindOf(p: string): { kind: string; type: string } {
   if (isImg(p)) return { kind: 'img', type: '그림' };
   if (/\.pdf$/i.test(p)) return { kind: 'pdf', type: 'PDF' };

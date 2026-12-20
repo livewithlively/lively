@@ -392,7 +392,10 @@ export function planTabs(tabs: readonly TabIn[], avail: number, m: Metrics = TAB
   const ai = tabs.findIndex((t) => t.active && !t.pinned);
   if (ai >= 0 && sum(out) > avail) out[ai] = Math.max(Math.min(w[ai], m.activeMin), Math.floor(avail - (sum(out) - out[ai])));
   if (m.squareSize && tabs.length > 1 && (!m.nameOnly || sum(out) > avail + 0.5)) {
-    const widths = tabs.map(() => m.squareSize!);
+    //  #6629(원준 2026-12-20 «켜진 탭도 이름이 없다») — 독 아래 파일 줄(nameOnly)은 아이콘만 남겨도 **켜진 탭은 이름을 지킨다**(activeMin 까지).
+    //   지금 보는 파일이 무엇인지는 탭이 말해야 한다(뷰어엔 이름 줄이 따로 없다 — 이 줄이 그 자리다). 다른 탭은 종류 아이콘(panes-kit fileFace)으로 가른다.
+    //   옛 곁칸 줄(TAB_METRICS)은 종전대로 켜진 탭도 정사각.
+    const widths = tabs.map((t, i) => (m.nameOnly && t.active && !t.pinned ? Math.max(m.squareSize!, Math.min(w[i], m.activeMin)) : m.squareSize!));
     return { mode: 'icons', widths, overflow: sum(widths) > avail + 0.5, iconOnly: true };
   }
   return { mode: 'icons', widths: out, overflow: sum(out) > avail + 0.5 };

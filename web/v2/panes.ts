@@ -42,7 +42,7 @@ import { listSessionApps } from './app-session.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { appGlassIcon, installedAppFace } from './glass-icon.js';
 import { appColor } from '../lib/pane-dock.js';                              // #4443 앱마다 한 색 — 탭과 독이 같은 앱으로 읽히게
-import { FILES_TO_EVT, KDOC_EVT, VIEWER_EVT, VIEWER_MOVED_EVT, VIEWER_TO_EVT, ctxMenu, filesPending, kdocOf, knTitle, noteViewerTabs, pnIconName, rememberKdoc, rememberViewerPath, rememberedViewerPath, slotStoreKey, viewerTabsOf } from './panes-kit.js';
+import { FILES_TO_EVT, KDOC_EVT, fileFace, kindOf, VIEWER_EVT, VIEWER_MOVED_EVT, VIEWER_TO_EVT, ctxMenu, filesPending, kdocOf, knTitle, noteViewerTabs, pnIconName, rememberKdoc, rememberViewerPath, rememberedViewerPath, slotStoreKey, viewerTabsOf } from './panes-kit.js';
 import { bindCtx, bindCtxSurface } from './ctx-registry.js';   // #3784 곁칸 빈 자리 우클릭
 import { type CtxRow } from './ctx-menu.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
@@ -781,8 +781,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (!on) return;
     const r = on.getBoundingClientRect();
     const b = p.tabs.getBoundingClientRect();
+    //  #6629 왼쪽에 붙은 앱 탭(pn-stick) 밑으로 켜진 탭이 숨지 않게 — 그 폭만큼 왼쪽 경계를 민다.
+    const st = on.classList.contains('pn-stick') ? null : p.tabs.querySelector('.pn-tabwrap.pn-stick') as HTMLElement | null;
+    const lead = st ? st.getBoundingClientRect().width : 0;
     if (r.right > b.right - 8) p.tabs.scrollLeft += r.right - b.right + 8;     // 줄 안 여백(4)까지 — 끝 탭이면 끝까지 민다
-    else if (r.left < b.left + 8) p.tabs.scrollLeft -= b.left - r.left + 8;
+    else if (r.left < b.left + 8 + lead) p.tabs.scrollLeft -= b.left + lead - r.left + 8;
     edgeFade(p.tabs);
   }
   /** #5319 옆으로 미는 줄(머리 줄 독 · 독 아래 탭 줄)의 잘린 쪽 끝을 흐린다 — 반쯤 잘린 이름표가 «깨진 것» 이 아니라 «더 있다» 로 읽히게. */
@@ -832,7 +835,12 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     }
     //  아주 좁은 곁칸(240 안팎)에선 탭 하나도 줄보다 넓다 — 줄 폭에서 멈추고 이름은 가운데를 줄인다(아이콘 · × 가 잘려 나가지 않게).
     if (sub) { const cap = Math.max(met.icon, Math.floor(room(p.tabs.clientWidth))); plan = { ...plan, widths: plan.widths.map((w) => Math.min(w, cap)) }; }
-    wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; w.style.height = plan.iconOnly ? plan.widths[i] + 'px' : ''; });
+    //  #6629 밀집 줄에서 켜진 탭은 이름 폭 — 왼쪽에 붙은 앱 탭(pn-stick) 옆에 통째로 보여야 한다. 아주 좁으면 그 남은 폭까지 줄인다(이름은 가운데 말줄임).
+    if (sub && plan.iconOnly && met.squareSize) {
+      const left = Math.floor(p.tabs.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - met.squareSize - (parseFloat(cs.columnGap) || 0));
+      plan = { ...plan, widths: plan.widths.map((w, i) => (tabsIn[i].active && w > met.squareSize! ? Math.max(met.squareSize!, Math.min(w, left)) : w)) };
+    }
+    wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; w.style.height = plan.iconOnly ? (met.squareSize ?? plan.widths[i]) + 'px' : ''; });   // #6629 켜진 탭은 이름 폭이라 높이는 정사각 한 변
     p.bar.classList.toggle('icon-tabs', !!plan.iconOnly);
     //  #5577 독 아래 줄은 늘 접힌다(nameOnly) — 켜진 탭만 아이콘을 지키고 나머지는 이름만(lib/pane-tabs SUB_TAB_METRICS 머리말 · CSS 42-v2-dock «이름만 남은 탭»).
     p.bar.classList.toggle('compact', plan.mode === 'icons');
@@ -895,7 +903,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       const newlyOn = w.classList.contains('on') && k !== p.frozenAct;
       const square = p.bar.classList.contains('icon-tabs');
       w.style.width = px != null && (!newlyOn || square) ? px + 'px' : '';
-      w.style.height = square && px != null ? px + 'px' : '';
+      w.style.height = square && px != null ? (p.root.classList.contains('dock-sub') ? SUB_TAB_METRICS : TAB_METRICS).squareSize + 'px' : '';
     }
     fitTitles(p);
     syncMore(p);
@@ -1613,9 +1621,15 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       //   바로 커서 밑에 온다(크롬). 켜지더라도 그 폭을 지킨다(frozenAct). 줄에서 손을 떼면 풀려 제 폭으로 돌아간다(thaw).
       if (pane.root.classList.contains('dock-sub') && pane.frozen) {
         const ws = wrapsOf(pane);
-        const nx = ws[ws.findIndex((w) => w.dataset.tab === key) + 1]?.dataset.tab;
+        const at = ws.findIndex((w) => w.dataset.tab === key);
+        const nx = ws[at + 1]?.dataset.tab;
         const px = pane.frozen.get(key);
         if (nx && px != null) { pane.frozen.set(nx, px); if (pane.frozenAct === key) pane.frozenAct = nx; }
+        //  #6629 맨 끝의 켜진 탭을 닫으면 왼쪽 탭이 켜진다 — 밀집 줄(아이콘만)에선 그 탭도 이름 폭을 물려받아 이름 · × 가 선다(아니면 얼린 34 그대로 이름이 없었다).
+        else if (!nx && px != null && pane.act === key && ws[at - 1]?.dataset.tab && pane.bar.classList.contains('icon-tabs')) {
+          const pv = ws[at - 1].dataset.tab!;
+          if (isFileTab(pv) || isKdocTab(pv)) { pane.frozen.set(pv, px); pane.frozenAct = pv; }   // 왼쪽에 붙은 앱 탭(자료)은 정사각 그대로
+        }
       }
     }
     removeTab(zone, key);
@@ -1784,7 +1798,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const d = partDef(tabBase(key) as PartType);
     //  #5319 파일(뷰어) 탭은 아이콘 하나 — 종류마다 모양(눈 · 네모 · 재생…)을 바꾸면 같은 줄이 어수선하고, 파일 이름이 서기 전엔
     //   눈(뷰어)이었다가 이름이 서면 바뀌어 같은 탭이 모양을 갈아입었다. 종류는 이름의 확장자가 이미 말한다.
-    return tabBase(key) === 'editor' ? 'doc' : d.icon;
+    //  #6629 그 판정을 뒤집는다 — 탭이 아이콘만 남는 줄(#6229)에선 확장자가 안 보여 그림 · 영상 · PDF 가 모두 같은 분홍 문서였다(원준 2026-12-20).
+    //   종류는 탭 이름(펴 둔 파일)의 확장자로 가른다(panes-kit fileFace). 이름이 서기 전엔 문서 얼굴이다.
+    return tabBase(key) === 'editor' ? fileFace(tabName(key)).icon : d.icon;
   }
   /** 탭 아이콘 자리의 그림 주소 — 붙은 앱 얼굴이 먼저, 그다음 부품이 단 그림(파비콘). 받지 못한 그림이면 없다(종류 아이콘). */
   function tabFav(key: TabKey): string {
@@ -1811,7 +1827,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   /** 띠의 아이콘 자리를 가리는 열쇠 — 그림이면 «fav:주소», 아니면 아이콘 이름. 같으면 다시 그리지 않는다. */
   const leadKey = (key: TabKey): string => { const f = tabFav(key); return f ? 'fav:' + f : tabIcon(key); };
   /** 탭의 색 토큰 이름(--gi-c-<이름>) — 탭이 단 얼굴이 있으면 그 앱의 색, 없으면 종류의 색(lib/pane-dock appColor). */
-  const tabColor = (key: TabKey): string => tabFaces.get(key) || appColor(tabBase(key));
+  const tabColor = (key: TabKey): string => tabFaces.get(key) || (tabBase(key) === 'editor' ? fileFace(tabName(key)).color : appColor(tabBase(key)));
   /** 탭 툴팁 — 이름이 줄어 있거나 아이콘만 남았을 때 여기서 온전한 이름을 읽는다. */
   function tabTip(key: TabKey): string {
     const d = partDef(tabBase(key) as PartType);
@@ -1934,7 +1950,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
           return el('div', { class: 'pn-pop-line' + (act === t ? ' on' : '') },
             el('button', { class: 'pn-pop-row', type: 'button', title: nm, onclick: () => { close(); activate(zone, t); } },
               leadArt(t, 13),
-              el('span', { class: 'n' }, el('b', { text: nm }), el('span', { class: 'pn-fine', text: isDefaultApp(t) ? '기본 앱 — 늘 열려 있어요' : pinned ? '고정한 탭' : nm === d.name ? d.hint : d.name }))),
+              el('span', { class: 'n' }, el('b', { text: nm }), el('span', { class: 'pn-fine', text: isDefaultApp(t) ? '기본 앱 — 늘 열려 있어요' : pinned ? '고정한 탭' : isFileTab(t) && nm !== d.name ? kindOf(nm).type || '파일' : nm === d.name ? d.hint : d.name }))),   // #6629 파일은 «뷰어» 대신 종류(그림 · 영상 · PDF …)
             pinned ? null : el('button', {
               class: 'pn-pop-x', type: 'button', title: `${nm} 탭 닫기`, 'aria-label': `${nm} 닫기`,
               onclick: () => { removeTab(zone, t); if (zoneTabs(zone).some((k) => tabBase(k) !== 'sessions' && (!only || only(k)))) fill(); else close(); },
@@ -2154,20 +2170,31 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     pane.root.classList.toggle('dock-sub', sub);
     pane.root.classList.toggle('pn-blank-on', !!blank);
     for (const [k, w] of tabNodes(pane)) w.classList.toggle('pn-sub-off', top && !inSub(k));
+    //  #6629 A4 — 파일 탭이 넘쳐 줄이 옆으로 밀려도 그 앱의 첫 탭(자료 · 지식 …)은 왼쪽에 붙어 남는다(원준 2026-12-20 «자료 탭이 사라진다»).
+    //   종전엔 줄이 밀리면 «자료» 가 왼쪽 밖으로 나가(실측 -21 … -253px) 돌아갈 길이 독 줄의 [자료 목록] 뿐이었다.
+    let stuck = false;
+    for (const [k, w] of tabNodes(pane)) {
+      const stick = top && !stuck && inSub(k) && !isFileTab(k);
+      w.classList.toggle('pn-stick', stick);
+      if (stick) stuck = true;
+    }
     const newType = actApp ? newTabPart(actApp, !loose) : null;
+    //  #6629 A1 — [자료 목록] 은 독 줄이 아니라 이 줄 오른쪽에 아이콘으로 선다. 독 줄에 두니 곁칸이 좁으면(340) 단추가 독 타일 위에
+    //   겹쳐 지식 타일 반쪽 · 타임라인 타일을 가렸다(실측: 단추 1326–1390 · 타일 1338–1382).
+    const listBack = zone === 'side' && top && !loose && act && isFileTab(act) ? el('button', { class: 'pn-web-btn ic pn-sub-back', type: 'button',
+      'aria-label': '보던 자료 목록으로 돌아가기', title: '자료 목록으로 — 파일은 닫지 않고 보던 폴더로 돌아갑니다', onclick: () => {
+        const key = recent.side.find((k) => tabBase(k) === 'files' && zoneTabs('side').includes(k));
+        if (key) bringUp('side', key); else showPart('files');
+      } }, pnIcon('folderup', 'pn-i')) as HTMLElement : null;
     if (zone === 'side') subList.replaceChildren(...[
-      sub && !blank && list.filter(inSub).length >= 2 ? moreBtn(zone, inSub) : null,
+      listBack,
+      sub && !blank && list.filter(inSub).length >= 2 ? moreBtn(zone, (k) => inSub(k) && !isDefaultApp(k)) : null,   // #6629 A7 닫을 수 없는 «기본 앱» 줄은 목록에 넣지 않는다
       sub && newType ? blankNewBtn(newType) : null,
     ].filter(Boolean) as HTMLElement[]);
     if (top) {
       sideHide = null;
       //  [열린 탭 ∨] 은 세우지 않는다 — 독 아래 탭 줄이 줄을 바꿔 하나하나를 다 보인다(같은 것을 두 번 말하지 않게 · 독 줄 폭도 아낀다).
       pane.tail.replaceChildren(...[
-        !loose && act && isFileTab(act) ? el('button', { class: 'pn-web-btn', type: 'button', text: '자료 목록',
-          'aria-label': '보던 자료 목록으로 돌아가기', title: '파일을 닫지 않고 보던 폴더로 돌아갑니다', onclick: () => {
-            const key = recent.side.find((k) => tabBase(k) === 'files' && zoneTabs('side').includes(k));
-            if (key) bringUp('side', key); else showPart('files');
-          } }) : null,
         sessionOnly ? null : addBtn(zone),
       ].filter(Boolean) as HTMLElement[]);
       pane.bar.hidden = false;

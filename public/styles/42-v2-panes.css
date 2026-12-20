@@ -956,6 +956,8 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 .pn-ed-stage > .pn-ed-pre, .pn-ed-stage > .pn-md { flex: none; overflow: visible; }
 .pn-ed-name { flex: 1; min-width: 0; font-size: 12.5px; }
 .pn-ed-pv { width: 100%; height: 100%; border: 0; background: var(--surface); }
+/* #6629 C3 시안(HTML)은 제 바탕을 안 칠하면 흰 종이다(브라우저 기본) — 어두운 곁칸 바탕이 비치면 깨진 시안으로 읽혔다. */
+.pn-ed-pv.full { background: #fff; }
 /* 그림·영상 — 크기는 **가로만** 정한다(세로는 따라온다). 종전 object-fit: contain 은 칸의 세로에 걸려
    가로를 넓혀도 그대로였다(원준 2026-09-04 신고). 칸보다 좁으면 가운데에 선다. */
 .pn-ed-img { display: block; margin: 0 auto; max-width: none; background: var(--gray-bg); }
