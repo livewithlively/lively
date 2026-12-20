@@ -121,6 +121,8 @@ export interface AiList {
    *  again — 이미 로그인돼 있어도 편다(곧 끝남 · 다시 로그인). onDone — 이 칸에서 로그인이 새로 됐다. */
   openCentral(key: string, o?: { resume?: boolean; again?: boolean; onDone?: () => void; chain?: boolean }): boolean;
   focusAction?(key: string): void;
+  /** (#6324) 그 AI 의 로그인 칸이 있으면(닫아 둔 것도) 다시 편다. */
+  show?(key: string): void;
   /** 지금 그린 그 AI 의 줄 — 없으면 null. */
   row(key: string): AiAccountRow | null;
 }
@@ -284,6 +286,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   const make = (a: AiAccountRow): Item => {
     const wrap = document.createElement('div');
     wrap.className = 'ob-ai-item';
+    wrap.dataset.ai = a.key;
     const brand = AI_BRAND[a.key] || a.label;
     wrap.innerHTML = `<div class="ob-opt-card ob-ai-card">
         <span class="ob-oc-ic">${AI_LOGO[a.key] || ''}</span>
@@ -320,7 +323,10 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     it.card.classList.toggle('ob-ai-preparing', !!a.soon);
     //  칸을 걷는 때 — 중앙 로그인 칸은 중앙 로그인이 끝났을 때(내 컴퓨터는 이미 연결돼 있을 수 있다), 그 밖의 칸은 이 AI 가 연결됐을 때.
     //  (#6324) 로그인은 끝났지만 그 칸이 둘째 걸음(서버 로그인 · 자료 정리 승인)을 받는 중이면 걷지 않는다 — 끝나면 칸이 다시 읽게 한다.
-    if (it.panel && !it.panel.holding?.() && (it.central ? a.loggedIn === true && !it.again : on)) {
+    //   칸이 끝을 알아채기 전에 목록이 먼저 봤으면 칸을 지금 마치게 한다(settle) — 둘째 걸음이 있으면 칸이 붙들고, 없으면 다음 읽기에서 걷힌다.
+    const loggedNow = it.central ? a.loggedIn === true && !it.again : on;
+    if (it.panel && loggedNow && it.panel.holding?.()) it.panel.settle?.();
+    if (it.panel && !it.panel.holding?.() && loggedNow) {
       it.panel.dispose?.(); it.panel.panel.remove(); it.panel = null; it.central = false; it.onDone = null; it.wrap.classList.remove('ob-ai-open', 'ob-ai-has');
       //  보던 안내가 끝났으면 아직 도는 다른 AI 의 안내를 편다.
       if (shown === it.a.key) { const next = [...items.values()].find((x) => x.panel); showPanel(next ? next.a.key : ''); }
@@ -463,6 +469,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   };
   if (hooks.loadRows) void reload(); else void prepare();
   return { reload, openCentral, close: () => showPanel(''), row: (key: string) => items.get(key)?.a ?? null,
+    show: (key: string) => { if (items.get(key)?.panel) showPanel(key); },
     focusAction: (key) => items.get(key)?.act.querySelector<HTMLButtonElement>('.ob-ai-go:not([hidden]):not(:disabled)')?.focus(),
   };
 }

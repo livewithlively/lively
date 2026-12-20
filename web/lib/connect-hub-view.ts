@@ -704,7 +704,7 @@ export function seatFor(ai: ReadonlyArray<Pick<HubTile, 'icon' | 'label' | 'tone
  *    (자료 정리 승인이 필요한데 세션 로그인을 빌려 쓸 수 있다 · 처음 설정 · 고른 앱이 Claude 계정 길). 서버 로그인 하나가 자료 정리도 맡는다
  *    (서버 headlessNeedOf «session_login»). PC 의 로그인은 서버로 옮기지 않는다 — 둘이 나눠 쓰면 갱신이 서로를 끊는다(#6237).
  *  · 'seat' — 자료 정리 승인(사람 없이 도는 작업의 자격)만 남았다(ChatGPT · 세션 로그인을 빌려 쓰지 않는 워크스페이스의 Claude).
- *  · null — 더 받을 것이 없다 · 모른다(hl null — 묻는 쪽으로 열지 않는다. 처음 설정 끝의 승인 창이 다시 잰다).
+ *  · null — 더 받을 것이 없다 · 모른다(hl null 이면 승인은 열지 않는다 — 처음 설정 끝의 승인 창이 다시 잰다. 서버가 곧 쓰는(wantsServer) 서버 로그인은 연다).
  *  pc — 방금 마친 로그인이 이 PC 의 것인가. central — 서버의 그 AI 로그인이 있나. shared — 서버의 그 AI 계정이 공용인가(그 로그인은 남의 것까지 바꾼다 — 이어 열지 않는다).
  */
 export function loginNext(o: {

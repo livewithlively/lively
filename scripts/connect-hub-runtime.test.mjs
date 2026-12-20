@@ -2547,7 +2547,7 @@ async function PAGE_MAIN() {
       const panels = qa(".aiacct-login").filter((p) => vis(p));
       const inSheet = panels.filter((p) => !!p.closest(".cnh-sheet"));
       return {
-        sheet: vis(".cnh-sheet"), popup: panels.length - inSheet.length,
+        sheet: vis(".cnh-sheet"), popup: panels.length - inSheet.length, inSheet: inSheet.length,
         floating: inSheet.filter((p) => getComputedStyle(p).position === "absolute").length,
         arrow: qa(".cnh-sheet .cnh-device-cards").some((c) => vis(c) && getComputedStyle(c, "::after").content !== "none"),
         close: qa(".cnh-sheet .cnh-ai-close").some((b) => vis(b)),
@@ -2611,6 +2611,7 @@ async function PAGE_MAIN() {
       srv.claude = true; srv.loginState = SERVER_DONE; await sleep(3500); await focus(900); const c = chainView();
       await press(q(".cnh-w-btn"), 300); const home = { modal: modal()?.title ?? null };
       if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());   // 축하 창은 문서에 붙는다 — 다음 장면에 남기지 않는다
       srv = base(); return { b, c, home };
     });
     await step("ln3", async () => {
@@ -2657,9 +2658,39 @@ async function PAGE_MAIN() {
       await press(aiCard("Claude").querySelector(".ob-ai-go"), 700);
       await pcFinish(P); const b = chainView();
       await press(q("#cnhAiList .cnh-ai-close"), 200); const closed = chainView();
-      await press(q(".cnh-w-btn"), 300); const home = { modal: modal()?.title ?? null };
+      document.getElementById("toasts").replaceChildren(); document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
+      await press(q(".cnh-w-btn"), 300); const home = { modal: modal()?.title ?? null, shown: chainView().chain, toast: toasts(), hash: location.hash, celeb: !!document.querySelector(".cnh-celeb") };
       if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
-      srv = base(); return { b: b.chain, closed: { held: closed.held, shown: closed.chain }, home };
+      await press(q(".cnh-w-btn"), 600); const home2 = { modal: modal()?.title ?? null, celeb: !!document.querySelector(".cnh-celeb") };
+      if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      document.querySelector(".cnh-celeb .cnh-celeb-go")?.click(); await sleep(900); home2.hash = location.hash;
+      document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
+      srv = base(); return { b: b.chain, closed: { held: closed.held, shown: closed.chain }, home, home2 };
+    });
+    await step("ln8", async () => {
+      //  ★ (격리 리뷰 2026-12-20) 목록이 칸보다 먼저 로그인을 본다 — 서버에 ChatGPT 자격이 생겼고 목록이 다시 읽었는데 칸의 폴링은 아직 «기다리는 중».
+      //   종전엔 목록이 칸을 걷어 둘째 걸음(승인)을 잃고 [홈으로] 에서 승인 창이 따로 섰다.
+      set({ claude: false, codex: false, hl: HL({ needed: false }, { needed: true }) }); srv.loginState = SERVER_WAIT; const h0 = hstarts().length;
+      await mount("onboarding", { drive: mkDrive(), userId: "u-ln8" });
+      await press(aiCard("ChatGPT").querySelector(".ob-ai-go"), 600);
+      srv.codex = true; await sleep(9000);   // 기기 목록은 8초마다 다시 읽는다 — 칸의 폴링(서버 로그인 상태)은 그대로 «기다리는 중»
+      const b = { ...chainView(), seat: hstarts().slice(h0).map((x) => x.harness), poll: srv.loginState.step };
+      document.getElementById("toasts").replaceChildren();
+      await press(q(".cnh-w-btn"), 300); const home = { modal: modal()?.title ?? null, shown: chainView().chain };
+      if (modal()) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+      srv = base(); return { b, home };
+    });
+    await step("ln9", async () => {
+      //  ★ 세션 로그인을 빌려 쓰지 않는 워크스페이스(session_login_allowed false) · 처음 설정 · 이 PC 에 Claude 로그인 →
+      //   서버 로그인(2/3) → 승인(3/3) 을 같은 팝업에서 잇는다. 시작할 때 «세 번» 을 알린다.
+      set({ claude: false, codex: false, hl: { ...HL({ needed: true }), session_login_allowed: false } }); srv.devices = localDev(false); srv.loginState = SERVER_WAIT; const P = pcLogin(); const h0 = hstarts().length;
+      await mount("onboarding", { desk: P.desk, drive: mkDrive(), userId: "u-ln9" });
+      await press(aiCard("Claude").querySelector(".ob-ai-go"), 700);
+      const p0 = qa(".aiacct-login").find((x) => vis(x) && !x.closest(".cnh-sheet")); const a = { ahead: p0?.querySelector(".aiacct-ahead")?.textContent || null };
+      await pcFinish(P); const b = chainView();
+      srv.claude = true; srv.loginState = SERVER_DONE; await sleep(3500); await focus(900);
+      const c = { ...chainView(), seat: hstarts().slice(h0).map((x) => x.harness) };
+      srv = base(); return { a, b, c };
     });
   }
 
@@ -4838,15 +4869,18 @@ t("LG12 ★ 상세의 «로그인부터» 카드 — 다른 창 없이 로그인
 });
 //  (#6324 2026-12-20 원준 «코덱스랑 클코 로그인 눌렀는데 모달과 팝업이 겹쳐뜨는 경우 지난번에 없애라고 했는데 아직 남아있는 경로가 있잖아»)
 //   AI 카드 · 그 칸의 링크로 연 로그인은 큰 창 없이 팝업 하나 — Claude 만이 아니다(ChatGPT · 처음 설정 · [중앙 컴퓨터에 로그인]).
-const POPUP_ONLY = { sheet: false, popup: 1, floating: 0, arrow: false, close: false };
+const POPUP_ONLY = { sheet: false, popup: 1, inSheet: 0, floating: 0, arrow: false, close: false };
 for (const k of ["ovgpt", "ovfirstclaude", "ovfirstgpt", "ovpccentral"]) {
   t(`OV1 ★ ${k} — AI 카드에서 연 로그인은 큰 창 없이 팝업 하나`, () => { assert.deepEqual(got(k), POPUP_ONLY, JSON.stringify(got(k))); });
 }
 //   큰 창이 서는 로그인(주소 · 다시 로그인 · 자료 정리 · 앱 차례)은 그 창의 한 칸이다 — 창 안에 떠 있는 팝업 · 화살표 · ✕ 가 없다.
-const IN_SHEET = { sheet: true, popup: 0, floating: 0, arrow: false, close: false };
-for (const k of ["ovagain", "ovsoon", "ovflow", "ovdistill", "ovapp"]) {
+//   inSheet — 창 안에 로그인 칸이 실제로 서 있다(칸이 아예 안 그려져도 통과하지 않게).
+const IN_SHEET = { sheet: true, popup: 0, inSheet: 1, floating: 0, arrow: false, close: false };
+for (const k of ["ovagain", "ovsoon", "ovflow", "ovapp"]) {
   t(`OV2 ★ ${k} — 큰 창 안의 로그인은 창의 한 칸(떠 있는 팝업 없음)`, () => { assert.deepEqual(got(k), IN_SHEET, JSON.stringify(got(k))); });
 }
+//   자료 정리 승인 창은 기기 카드가 아닌 승인 칸을 그린다 — 종전에도 겹치지 않았다(이 수정이 그 길을 깨지 않았는지만 본다).
+t("OV3 ovdistill — 자료 정리 승인 창(기기 카드가 아닌 승인 칸)에도 떠 있는 로그인 칸 · 화살표 · ✕ 가 없다(종전 그대로)", () => { assert.deepEqual(got("ovdistill"), { ...IN_SHEET, inSheet: 0 }, JSON.stringify(got("ovdistill"))); });
 //  (#6324) LN — 로그인 뒤 서버가 더 필요하다는 것은 같은 팝업이 잇는다(원준 2026-12-20 «왜 일을 여러번하게하는거야 그것도 사용자 앞에서 미숙해보이게»).
 const NEXT_CENTRAL = "✓ 이 컴퓨터에 로그인했어요라이블리 서버에도 한 번 로그인하면 끝나요. (2/2)", NEXT_SEAT = "✓ 로그인했어요자료 정리용으로 한 번만 더 허용하면 끝나요. (2/2)";
 t("LN1 ★ 이 PC 의 Claude 로그인 뒤 서버가 필요하면 — 시작할 때 «두 번» 을 알리고 · 같은 팝업에서 서버 로그인(2/2) · 끝나면 더 묻지 않는다(큰 창 0)", () => {
@@ -4882,11 +4916,26 @@ t("LN6 ★ 예약해 둔 Claude 길 앱 — 팝업이 서버 로그인을 받는
   assert.ok(!r.after.plan.some((x) => x.startsWith("login:")), "★ 팝업에서 받은 로그인을 차례가 또 묻는다: " + JSON.stringify(r.after));
   assert.ok(r.after.plan.some((x) => x.startsWith("app:google")), JSON.stringify(r.after));
 });
-t("LN7 둘째 걸음을 팝업에 둔 채 닫고 [홈으로] — 같은 것을 따로 창으로 다시 묻지 않는다", () => {
+t("LN7 둘째 걸음을 팝업에 둔 채 닫고 [홈으로] — 따로 창으로 다시 묻지 않고 그 팝업을 다시 펴 남았다고 알린다 · 한 번 더 누르면 그냥 끝낸다", () => {
   const r = got("ln7");
   assert.equal(r.b, "central");
   assert.deepEqual(r.closed, { held: true, shown: null }, JSON.stringify(r));
-  assert.deepEqual(r.home, { modal: null });
+  assert.deepEqual([r.home.modal, r.home.shown], [null, "central"], "★ 닫아 둔 둘째 걸음을 알리지 않고 끝냈거나 창으로 다시 물었다: " + JSON.stringify(r.home));
+  assert.ok(r.home.toast.includes("로그인이 한 걸음 남았어요"), JSON.stringify(r.home));
+  assert.deepEqual([r.home.hash !== "#/", r.home.celeb], [true, false], "첫 [홈으로] 에 끝내 버렸다: " + JSON.stringify(r.home));
+  assert.deepEqual(r.home2, { modal: null, celeb: true, hash: "#/" }, "★ 두 번째 [홈으로] 가 끝내지 않았거나 승인 창을 띄웠다: " + JSON.stringify(r.home2));
+});
+t("LN8 ★ 목록이 칸보다 먼저 로그인을 봐도 — 칸이 걷히지 않고 같은 팝업에서 승인(2/2) · [홈으로] 에 승인 창 없음", () => {
+  const r = got("ln8");
+  assert.equal(r.b.poll, "waiting", "시험이 헛돈다 — 칸의 폴링이 끝을 봤다");
+  assert.deepEqual([r.b.sheet, r.b.chain, r.b.head, r.b.seat], [false, "seat", NEXT_SEAT, ["codex"]], "★ 목록이 칸을 걷어 둘째 걸음을 잃었다: " + JSON.stringify(r.b));
+  assert.deepEqual(r.home, { modal: null, shown: "seat" }, JSON.stringify(r.home));
+});
+t("LN9 ★ 세션 로그인을 빌려 쓰지 않는 워크스페이스 — 이 PC 로그인 → 서버 로그인(2/3) → 승인(3/3) 을 같은 팝업에서 · 시작할 때 «세 번»", () => {
+  const r = got("ln9");
+  assert.equal(r.a.ahead, "로그인은 세 번이에요. 이 컴퓨터 로그인을 마치면 라이블리 서버 로그인과 자료 정리용 허용을 이 칸에서 이어서 열어 드려요.", JSON.stringify(r.a));
+  assert.deepEqual([r.b.chain, r.b.head], ["central", "✓ 이 컴퓨터에 로그인했어요라이블리 서버에도 한 번 로그인해 주세요. (2/3)"], JSON.stringify(r.b));
+  assert.deepEqual([r.c.sheet, r.c.chain, r.c.head, r.c.seat], [false, "seat", "✓ 라이블리 서버에 로그인했어요자료 정리용으로 한 번만 더 허용하면 끝나요. (3/3)", ["claude"]], "★ 서버 로그인 뒤 남은 승인을 잇지 않았다: " + JSON.stringify(r.c));
 });
 t("LG13 ★ 처음 설정 — AI 가 없으면 종전대로 예약 · AI 칸이 먼저 → 컴퓨터에 로그인하면 이어서 시작하되 로그인 차례가 앞선다 · 처음 설정은 끝나지 않는다", () => {
   const r = got("lg13");

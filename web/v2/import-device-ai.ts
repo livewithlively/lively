@@ -382,6 +382,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
   void reload();
   return { reload, row: (key) => accounts.find((a) => a.key === key) || null,
     close: () => lists.get(selected)?.list.close?.(),
+    show: (key: string) => lists.get(selected)?.list.show?.(key),
     openCentral,
     pcStatus(node, ai) {
       if (firstFacts) return undefined;

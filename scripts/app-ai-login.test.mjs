@@ -735,7 +735,7 @@ if (!chrome) {
     await step("pc2", async () => {
       await press(gpt(), ".ob-ai-go"); await sleep(200);
       const first = view(gpt());
-      srv.codexSeat = true; answer({ ok: true }); await sleep(300);   // 앱이 자료 정리용을 올렸다 — 서버가 저장했다
+      answer({ ok: true }); await sleep(300);   // 앱이 자료 정리용을 올렸다 — 서버의 판정은 아직 그대로(늦게 안다)
       const second = view(gpt());
       pcAnswer({ ok: true, already: false }); await sleep(300);
       return { first, second, done: view(gpt()) };
@@ -1078,6 +1078,8 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.ok(!d.done.calls.some((c) => c.purpose === "login"), "★ 내 세션용 로그인을 서버로 올렸다");
     assert.deepEqual(d.done.starts, []);
     assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
+    //  (#6324) 이 칸이 자료 정리용을 이미 올렸다 — 서버 판정이 아직 «필요» 여도 같은 승인을 둘째 걸음으로 다시 묻지 않는다.
+    assert.equal(d.done.next, null, `★ 방금 올린 자료 정리용을 또 물었다: ${JSON.stringify(d.done)}`);
   });
   await t("PC3 ★ 앱(aiPcLogin) · ChatGPT · 이 서버가 넘겨받지 않음 — 올리는 로그인 없이 이 PC 로그인만 · 중앙(코드 로그인)으로 밀려나지 않는다", () => {
     const d = ok("pc3");

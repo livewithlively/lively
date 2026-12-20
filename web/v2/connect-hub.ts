@@ -334,6 +334,8 @@ export const HUB_COPY = {
   //  AI 칸
   sAi: 'AI',
   aiPd: '기기를 고르면 그 기기의 AI 연결 상태를 볼 수 있어요.',
+  //  (#6324) 팝업이 로그인을 아직 받는 동안 [홈으로] — 따로 창을 띄우지 않고 그 팝업을 다시 편다.
+  loginLeft: '로그인이 한 걸음 남았어요. 열린 칸에서 마저 하면 끝나요. 그냥 끝내려면 한 번 더 눌러 주세요.',
   //  처음 설정 — AI 칸만 밝히는 안내(2026-12-11 원준 «첫 온보딩 때는 AI 부분에만 스포트라이트 · 튜토리얼처럼 · AI 먼저 연결»)
   spotT: 'AI 계정부터 연결하세요', spotLater: '나중에',
   //  (#6173 윈도우 피드백) [연결]을 누른 뒤에도 AI 걸음에 머물며 설치 · 로그인을 보인다(종전엔 설치가 시작되면 곧바로 파일로 넘어갔다).
@@ -3117,7 +3119,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     });
   }
 
-  /** 끝내기 전에 남은 자료 정리 승인(#6015). true — 지금은 끝내지 않는다. */
   /**
    * (#6324 2026-12-20 원준 «가져오기에서 로그인 한 번에 그 팝업에서 다 되게 했는데 일부 경우 그 다음 아예 모달 띄워서 첫번째가 클로드 연결을 한 번 더»)
    *  AI 카드의 팝업에서 로그인을 마쳤다 — 서버가 이 사람에게 더 필요하다고 하는 것을 같은 팝업이 잇게 정한다(lib/connect-hub-view loginNext).
@@ -3131,13 +3132,17 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const row = aiList?.row(key) ?? null;
     const wantsServer = firstRun || pickedTiles().some((t) => t.login?.ai === key);
     const next = loginNext({ ai: key, pc: o.pc, central: row?.loggedIn === true, shared: row?.scope === 'shared', hl: h, inline: HEADLESS_INLINE, wantsServer });
-    if (next !== 'seat') return next ? { kind: next } : null;
+    //  세션 로그인을 빌려 쓰지 않는 워크스페이스 — 서버 로그인 뒤에도 승인이 남는다(세 걸음). 시작할 때부터 «세 번» 이라고 말한다.
+    if (next === 'central') return { kind: 'central', more: loginNext({ ai: key, pc: false, central: true, hl: h, inline: HEADLESS_INLINE, wantsServer }) === 'seat' };
+    if (next !== 'seat') return null;
     const label = groups.ai.find((x) => x.icon === key)?.label || AI_BRAND[key] || key;
     return { kind: 'seat', make: (done) => headlessLoginPanel({ key, label }, () => { reloadHl(); done(); }, { plain: true }) };
   }
-  /** (#6324) AI 카드의 팝업이 로그인 뒤 둘째 걸음(서버 로그인 · 자료 정리 승인)을 받고 있나 — 숨겨 둔 팝업도 센다. */
-  const loginChaining = (): boolean => !!aiHost.querySelector('.aiacct-login[data-chain]');
+  /** (#6324) AI 카드의 팝업이 로그인(과 그 뒤 둘째 걸음 — 서버 로그인 · 자료 정리 승인)을 아직 받고 있나 — 숨겨 둔 팝업도 센다. */
+  const loginPending = (): HTMLElement | null => aiHost.querySelector<HTMLElement>('.aiacct-login[data-chain]');   // 첫 로그인을 마친 뒤부터(ask · central · seat)
+  const loginChaining = (): boolean => !!loginPending();
 
+  /** 끝내기 전에 남은 자료 정리 승인(#6015). true — 지금은 끝내지 않는다. */
   async function seatFirst(): Promise<boolean> {
     if (!groups) return false;
     if (!hl) await hlWait;
@@ -3146,8 +3151,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const fresh = await loadHl();
     if (gone || !groups) return false;
     if (fresh) hl = fresh;
-    //  AI 카드의 팝업이 그 둘째 걸음을 아직 받고 있다 — 따로 창을 띄워 같은 것을 다시 묻지 않는다(사람이 그 팝업을 닫아 두고 끝냈다).
-    if (loginChaining()) { seatTried = true; return false; }
+    //  AI 카드의 팝업이 그 로그인 · 둘째 걸음을 아직 받고 있다 — 따로 창을 띄워 같은 것을 다시 묻지 않는다. 한 번은 그 팝업을 다시 펴
+    //   남았다고 알리고(닫아 둔 채 끝내려 했을 수 있다), 그래도 끝내면 그대로 끝낸다.
+    const pending = loginPending();
+    if (pending) {
+      if (seatTried) return false;
+      seatTried = true;
+      const key = pending.closest<HTMLElement>('.ob-ai-item')?.dataset.ai;
+      if (key) aiList?.show?.(key);
+      pending.scrollIntoView?.({ block: 'nearest' });
+      toast(HUB_COPY.loginLeft);
+      return true;
+    }
     const seat = seatAtFinish(seatFor(groups.ai, hl, HEADLESS_INLINE), { plan: RUN.plan, canDrive: !!drive, tried: seatTried });
     if (!seat) return false;
     if (modalOpen) return true;
