@@ -36,7 +36,7 @@ import { join, dirname, basename, relative, isAbsolute } from "node:path";
 //  따로 하드코딩돼 어긋날 수 있었다(어긋나면 관측·로컬토글에서 그 종류가 통째로 안 보인다).
 //  ⚠ 이 import 가 성립하려면 harness-registry.mjs 가 이 파일과 **같은 디렉터리**로 설치돼야 한다
 //   (설치 시 ~/.lively/hooks/ 로 평평하게 복사되므로) → user-install 의 HOOK_SCRIPTS 에 등재돼 있다.
-import { resolveHarness, harness, placementFor, assetDirsFor, assetDirNames, isForeignGrokInvocation, isForeignCursorInvocation, claudeConfigDir, sessionTokenFromFile } from "./harness-registry.mjs";
+import { resolveHarness, harness, placementFor, assetDirsFor, assetDirNames, isForeignGrokInvocation, isForeignCursorInvocation, claudeConfigDir, codexHomeDir, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
 import { workspaceRoute, inScopeNow } from "./record-scope.mjs";
 
@@ -63,7 +63,8 @@ const HOME = process.env.LIVELY_HOME || homedir();
 const LIVELY = join(HOME, ".lively");
 // CLAUDE_CONFIG_DIR(프로필 격리) — 단 LIVELY_HOME 샌드박스 밖의 값은 무시(harness-registry.claudeConfigDir 계약, 2026-08-19 실측 참조).
 const CLAUDE_DIR = claudeConfigDir(HOME);
-const CODEX_DIR = join(HOME, ".codex");
+// CODEX_HOME(여럿이 쓰는 컴퓨터의 구성원별 자리 #6355) — 그 세션의 codex 가 읽는 폴더에 받는다(harness-registry.codexHomeDir 계약, #6053).
+const CODEX_DIR = codexHomeDir(HOME);
 const FETCH_MS = 3000;
 const HARD_MS = 4000;
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
