@@ -2,7 +2,7 @@
 //  «대상 구성원» 이 구성원만 다루는 것과 달리 팀 · 에이전트까지 고르고, 본인이 바꿀 수 있는 기본값과 바꿀 수 없는 금지 · 필수를 가른다.
 //  저장 단추와 따로 바로 적용된다 — 본문을 고치는 일과 누가 받는지를 정하는 일은 서로 다른 일이다.
 import { api, el, toast, uiText } from './core.js';
-import { RULE_HINT, RULE_LABEL, SUBJECT_LABEL, TOOL_RULE_HINT } from './lib/agents-access.js';
+import { RULE_LABEL, SUBJECT_LABEL, ruleHint } from './lib/agents-access.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Rule = { asset_kind: string; asset_id: string; subject_kind: string; subject_id: string; rule: string; note?: string | null };
@@ -21,7 +21,7 @@ export function harnessRulesField(kind: string, id: string, isNew = false): HTML
   //  도구를 켜는 배정은 에이전트에게만 한다. 사람에게는 막는 것만 된다(서버도 같은 규칙).
   const rule = sel('어떻게', kind === 'tool' ? [['forbid', RULE_LABEL.forbid], ['on', '켬(에이전트만)']] : ['on', 'off', 'require', 'forbid'].map((r) => [r, RULE_LABEL[r]] as [string, string]));
   const hint = el('p', { class: 'tm-hint' }) as HTMLElement;
-  const paintHint = (): void => { hint.replaceChildren(...uiText((kind === 'tool' ? TOOL_RULE_HINT : RULE_HINT)[rule.value] ?? '')); };
+  const paintHint = (): void => { hint.replaceChildren(...uiText(ruleHint(kind, rule.value))); };
   rule.addEventListener('change', paintHint); paintHint();
   const save = async (r: Rule, value: string | null): Promise<void> => {
     const out: any = await api('/api/ui/org/harness-rules', { method: 'POST', body: JSON.stringify({ asset_kind: kind, asset_id: id, subject_kind: r.subject_kind, subject_id: r.subject_id, rule: value }) });
@@ -31,7 +31,7 @@ export function harnessRulesField(kind: string, id: string, isNew = false): HTML
     list.replaceChildren(...(rules.length ? rules.map((r) => {
       const del = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '지우기', 'aria-label': `${whoIs(r)} 배정 지우기` }) as HTMLButtonElement;
       del.addEventListener('click', async () => { del.disabled = true; try { await save(r, null); toast('배정을 지웠습니다'); } catch (e: any) { del.disabled = false; toast(e?.message || '실패', true); } });
-      return el('div', { class: 'hr-row' }, el('b', { text: whoIs(r) }), el('span', { class: 'pill' + (r.rule === 'forbid' ? ' pill-warn' : ''), text: RULE_LABEL[r.rule] ?? r.rule, title: (kind === 'tool' ? TOOL_RULE_HINT : RULE_HINT)[r.rule] ?? '' }), r.note ? el('span', { class: 'admin-hint', text: r.note }) : null, del);
+      return el('div', { class: 'hr-row' }, el('b', { text: whoIs(r) }), el('span', { class: 'pill' + (r.rule === 'forbid' ? ' pill-warn' : ''), text: RULE_LABEL[r.rule] ?? r.rule, title: ruleHint(kind, r.rule) }), r.note ? el('span', { class: 'admin-hint', text: r.note }) : null, del);
     }) : [el('p', { class: 'tm-hint', style: 'margin:0' }, ...uiText(kind === 'tool' ? '따로 배정한 것이 없습니다. 권한이 되는 사람은 모두 쓰고, 에이전트는 손발 설정대로 씁니다.' : kind === 'opening' ? '따로 배정한 것이 없습니다.' : '따로 배정한 것이 없습니다. 위의 대상 설정대로 갑니다.'))]));
   };
   const add = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '배정하기' }) as HTMLButtonElement;

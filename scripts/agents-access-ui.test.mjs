@@ -67,6 +67,8 @@ eq(M.assetGroups([{ kind: "skill", label: "나", on: false }, { kind: "skill", l
   [["skill", 1, ["하", "가", "나"]], ["hook", 1, ["훅"]]], "R2 받는 것 먼저 · 이름 차례 · 빈 종류와 모르는 종류는 없다");
 ok(M.AGENT_RULE_CHOICES[0].value === "" && ["forbid", "require", "on", "off"].every((r) => M.RULE_LABEL[r] && M.RULE_HINT[r]), "R1 «기본값» 은 규칙을 지우는 것이다 · 규칙마다 이름과 설명이 있다");
 
+ok(["forbid", "require", "on", "off"].every((r) => M.ruleHint("opening", r) && !/본인/.test(M.ruleHint("opening", r))) && /본인이 끌 수 있습니다/.test(M.ruleHint("skill", "on")) && /화면에서 직접/.test(M.ruleHint("tool", "forbid")) && M.ruleHint("tool", "off") === "", "R3 배정 설명 — 시작 문구에는 본인이 켜고 끄는 자리가 없다 · 도구는 뜻이 다르다");
+
 // ── 배선 ──
 const UI = code(read("web/v2/agents-access.ts")), APP = code(read("web/v2/agents.ts")), ADMIN = code(read("web/admin-harness-rules.ts"));
 const norm = (p) => p.replace(/\$\{[^}]*\}/g, ":x").replace(/:[a-z_]+/g, ":x").replace(/\?.*$/, "");

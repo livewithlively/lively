@@ -660,4 +660,5 @@ a.wikicat-owner:hover { text-decoration: underline; }
 .hr-row > b { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hr-row > .btn { margin-left: auto; flex: none; }
 .hr-add { display: flex; gap: 8px; flex-wrap: wrap; }
-.hr-add > select { min-width: 180px; }
+.hr-add > select { flex: 1 1 180px; width: auto; min-width: 0; }
+.hr-add > .btn { flex: none; }
