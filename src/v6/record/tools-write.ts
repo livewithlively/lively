@@ -9,7 +9,7 @@ import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, a
   gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, steeredBy, insWithOptional,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { limitsToolsValid } from "./denied-tools.js";
-import { nextChoice, runChoiceOf, type RunChoice } from "./run-setup.js";
+import { choiceDiff, nextChoice, runChoiceOf, type RunChoice } from "./run-setup.js";
 import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
@@ -207,12 +207,13 @@ export function registerWrites(def: Def): void {
       }
     }
     //  #6666 — 어떤 모델로 · 얼마나 깊이 · 어느 컴퓨터에서 도나. 컴퓨터를 바꾸면 그 컴퓨터의 셸을 쓰게 되므로 관리자가 판정한다(service.judgeOf).
-    let runSetup: RunChoice | undefined;
+    let runSetup: Partial<RunChoice> | undefined;
     if (['model', 'effort', 'node'].some((k) => i[k] !== undefined) || (cur?.run_setup && i.sponsor_member !== undefined)) {
       const { listNodes } = await import('../../node/store.js');
       const r = nextChoice(runChoiceOf(cur?.run_setup), i, { sponsor: String(i.sponsor_member ?? cur?.sponsor_member ?? ''), nodes: await listNodes() });
       bad.push(...r.errors);
-      if (JSON.stringify(r.choice) !== JSON.stringify(runChoiceOf(cur?.run_setup))) runSetup = r.choice;
+      const diff = choiceDiff(runChoiceOf(cur?.run_setup), r.choice);
+      if (Object.keys(diff).length) runSetup = diff;
     }
     if (bad.length) fail('invalid', `에이전트 설정을 받지 못했다 — ${bad.join(' · ')}`);
     if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);

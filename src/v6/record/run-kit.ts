@@ -1,8 +1,9 @@
 // 컴퓨터를 쓰는 실행에 더 까는 것(#6666) — 그 신원에 배정된 서브에이전트 · 커맨드 · 훅을 파일과 하네스 설정으로 옮긴다. 순수하다(무엇이 배정됐는지는 run-assets 가 정한다).
-//  사람의 컴퓨터에서는 러너 하나(kit/hooks/run-custom.mjs)가 훅을 받아 돌리지만, 실행의 설정 폴더는 구간마다 새로 만들고 지우므로 훅을 파일로 두고 하네스가 바로 부른다. 본문과 붙는 자리는 같다.
+//  사람의 컴퓨터에서는 러너 하나(kit/hooks/run-custom.mjs)가 게이트웨이에서 훅을 받아 돌린다. 실행에는 훅을 파일로 깔고, 하네스가 얇은 실행기(run-hook-call)를 거쳐 부른다. 본문 · 붙는 자리 · 받는 입력이 같다.
 //  머리글에서 넘기는 것은 이름 · 설명 · (서브에이전트의) 도구뿐이다. 모델 · 권한 방식 · 훅 · 서버 연결은 넘기지 않는다 — 무엇으로 돌고 무엇을 쓸 수 있는지는 정책이 정한다.
 import type { RunKit } from "../../agent-runtime/contract.js";
 import type { RunAsset } from "./run-assets.js";
+import { HOOK_CALL_FILE, HOOK_CALL_SOURCE, hookCommand } from "./run-hook-call.js";
 
 /** 파일 이름으로 쓸 수 있는 id 만 — 저장소의 id 규칙과 같다. 어긋나면 싣지 않는다(폴더를 벗어나는 이름을 만들지 못하게). */
 const FILE_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
@@ -17,7 +18,7 @@ export function subagentTools(v: unknown): string | null {
   const xs = (Array.isArray(v) ? v.map(String) : typeof v === "string" ? v.split(",") : []).map((x) => x.trim());
   return xs.includes("*") ? "" : xs.filter((x) => /^[A-Za-z][A-Za-z0-9_*-]{0,127}$/.test(x)).join(", ") || null;
 }
-/** 훅의 시간(초) — 사람의 러너(kit/hooks/run-custom.mjs)와 같은 자다. 짧게 자르면 막으려던 훅이 답하기 전에 끊긴다. */
+/** 훅의 시간(초) — 사람의 러너와 같은 자다. 짧게 자르면 막으려던 훅이 답하기 전에 끊긴다. 끊는 것은 얇은 실행기이고, 하네스의 상한은 그보다 조금 뒤다. */
 const hookSeconds = (v: number): number => Math.min(Math.max(Math.round(v) || 10, 1), 120);
 /** 도구 이름을 가르는 글 — 사람의 러너는 «이름 어디에든 들어 있으면» 이고 하네스는 «이름 전체» 다. 같은 도구에 붙게 앞뒤를 연다. 깨진 글이면 null(넓히지 않고 싣지 않는다). */
 function matcherOf(m: string | null): string | null {
@@ -38,8 +39,10 @@ export function kitOf(assets: readonly RunAsset[]): RunKit {
       const h = a.source.hook, matcher = matcherOf(h.matcher);
       if (matcher === null) continue;
       files.push({ path: `hooks/${a.id}.mjs`, text: h.source_code });
-      (hooks[h.event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: `node "$CLAUDE_CONFIG_DIR/hooks/${a.id}.mjs"`, timeout: hookSeconds(h.timeout_sec) }] });
+      (hooks[h.event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: hookCommand(a.id, hookSeconds(h.timeout_sec)), timeout: hookSeconds(h.timeout_sec) + 5 }] });
     }
   }
-  return { files, hooks: Object.keys(hooks).length ? hooks : null };
+  if (!Object.keys(hooks).length) return { files, hooks: null };
+  files.push({ path: `hooks/${HOOK_CALL_FILE}`, text: HOOK_CALL_SOURCE });
+  return { files, hooks };
 }

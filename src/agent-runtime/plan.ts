@@ -77,7 +77,7 @@ export function approvalAnswerText(title: string, result: ApprovalChoice | "alre
   const t = oneLine(title);
   //  본인에게 확인받은 일(ApprovalAsk.confirm) — 눌렀다고 저절로 되지 않는다. 확인은 그 입력 하나에 묶여 있어, 똑같이 다시 불러야 된다.
   if (confirm && result === "deny") return `본인에게 확인받은 것: ${t}\n결과: 본인이 취소했다. 아무것도 바뀌지 않았다. 다시 청하지 않고, 하지 않았다고 알린다.`;
-  if (confirm && result !== "already") return `본인에게 확인받은 것: ${t}\n결과: 본인이 확인 단추를 눌렀다. 아직 아무것도 하지 않았다. 같은 도구를 앞과 똑같은 입력으로 한 번 더 부르면 그때 된다.`;
+  if (confirm && result !== "already") return `본인에게 확인받은 것: ${t}\n결과: 본인이 확인 단추를 눌렀다. 같은 도구를 앞과 똑같은 입력으로 한 번 더 불러야 그때 된다. 다른 말을 먼저 쓰지 말고 바로 부른 뒤, 된 것을 알린다.`;
   if (result === "deny") return `승인을 청한 것: ${t}\n결과: 거절됐다. 같은 것을 다시 청하지 않는다. 지금 가진 권한으로 할 수 있는 데까지 하고, 못 한 것은 무엇인지 알린다.`;
   if (result === "already") return `승인을 청한 것: ${t}\n결과: 이미 판정이 끝났다. 필요한 도구를 다시 불러 되는지 확인한다.`;
   return `승인을 청한 것: ${t}\n결과: 허용됐다(${result === "once" ? "이번 실행에서만" : result === "conversation" ? "이 대화에서" : "계속"}). 이어서 한다.`;

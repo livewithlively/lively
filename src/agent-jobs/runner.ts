@@ -185,7 +185,7 @@ if (process.env.${JOB_DIR_ENV}) {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lvly-job-"));
 fs.chmodSync(dir, 0o700);
 // 작업 폴더 — 자리표면 이 작업만의 빈 폴더다. 에이전트의 폴더를 붙이지 못한 자리(그 폴더를 모르는 옛 브로커)면 폴더가 없다 — 그때도 빈 폴더에서 돈다.
-if (J.cwd === "${WORK_DIR_PLACEHOLDER}" || (J.computer && !fs.existsSync(J.cwd))) { J.cwd = path.join(dir, "work"); fs.mkdirSync(J.cwd, { mode: 0o700 }); if (J.computer && J.computer.browser) J.computer.browser.keep = false; }
+if (J.cwd === "${WORK_DIR_PLACEHOLDER}" || (J.computer && !fs.existsSync(J.cwd))) { J.cwd = path.join(dir, "work"); fs.mkdirSync(J.cwd, { mode: 0o700 }); }
 const promptPath = path.join(dir, "prompt.txt");
 fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
 // 에이전트의 브라우저(#6667) — 이 컴퓨터에 브라우저와 도구(playwright-mcp)가 있을 때만 붙인다. 사람의 브라우저가 아니라 그 에이전트의 것이다(keep 이면 로그인이 작업 폴더에 남는다).
@@ -209,6 +209,7 @@ let sysPath = null;
 if (J.system) { sysPath = path.join(dir, "system.md"); fs.writeFileSync(sysPath, J.system, { mode: 0o600 }); }
 const argv = J.argv.map((a) => (a === "${MCP_CONFIG_PLACEHOLDER}" ? mcpPath : a === "${SYSTEM_PROMPT_PLACEHOLDER}" ? sysPath : a === "${PLUGIN_DIR_PLACEHOLDER}" ? path.join(dir, "kit") : a)).filter((a) => a !== null);
 const env = Object.assign({}, process.env, J.env || {});
+if (J.computer) env.LVLY_NODE = process.execPath; // 배정된 훅을 이 판과 같은 node 로 부른다(run-hook-call) — PATH 에 node 가 없는 컴퓨터에서 막는 훅이 소리 없이 꺼지지 않게
 // 모델 계정의 토큰은 env 로 물려주지 않는다 — 하네스가 띄우는 셸은 같은 사용자라 프로세스 목록 · /proc 로 하네스의 env 를 읽을 수 있다. 하네스에게만 닿는 파일 번호로 한 번 넘긴다.
 //  실측(2026-12-22, claude 2.1.353): 모델 서버에는 그 토큰으로 가고, 셸의 env · ps 에는 보이지 않는다.
 const TOKEN_FD = 4;

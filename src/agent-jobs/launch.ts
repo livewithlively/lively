@@ -109,8 +109,19 @@ export function homelessEnsureMismatch(requested: boolean, made: Record<string, 
   return requested && made.homeless !== true ? `브로커가 홈 없는 작업 컨테이너를 모른다(${String(made.container ?? "?")})` : null;
 }
 
-/** (순수) 에이전트의 폴더(/work/agents)를 모르는 옛 브로커의 거절인가(#6667 — lvly-cloud sessionbroker 의 두 문장). */
-export const oldBrokerFolder = (e: unknown): boolean => /작업 폴더는 앱 폴더\(|테넌트 볼륨이 아닌 경로/.test(String((e as Error)?.message ?? e));
+/** (순수) 에이전트의 폴더(/work/agents)를 모르는 옛 브로커의 거절인가(#6667 — lvly-cloud sessionbroker 의 두 문장). 그 폴더를 아는 브로커의 거절(«앱 폴더(…)나 에이전트의 폴더(…)여야 한다» · 확보 실패)은 아니다. */
+export const oldBrokerFolder = (e: unknown): boolean => /작업 폴더는 앱 폴더\([^)]*\)여야 한다|테넌트 볼륨이 아닌 경로/.test(String((e as Error)?.message ?? e));
+/**
+ * 작업 컨테이너를 확보한다 — 에이전트의 폴더를 모르는 옛 브로커면 앱 폴더로 한 번 더 부탁한다(노드 브로커가 새 판으로 바뀌는 동안에도 일은 되게).
+ *  그때 판은 그 폴더가 없는 것을 보고 이 구간만의 빈 폴더에서 돈다(runner). 그 밖의 거절은 그대로 실패다. 돌려주는 cwd 는 실제로 붙은 자리다.
+ */
+export async function ensureJobSeat<T>(job: { id: number; cwd: string; app_id: string | null }, ensure: (cwd: string) => Promise<T>): Promise<{ made: T; cwd: string }> {
+  try { return { made: await ensure(job.cwd), cwd: job.cwd }; } catch (e) {
+    if (!agentOfFolder(job.cwd) || !job.app_id || !oldBrokerFolder(e)) throw e;
+    logger.warn({ job: job.id, folder: job.cwd }, "[agent-job] 이 노드의 브로커가 에이전트의 폴더를 모른다 — 이번 구간은 빈 폴더에서 돈다(만든 파일이 남지 않는다)");
+    const cwd = appFolderCwd(job.app_id); return { made: await ensure(cwd), cwd };
+  }
+}
 
 /** 실패 문장에서 비밀을 가린다 — tmux 실행 실패는 명령줄을 통째로 싣는다(execFile 의 «Command failed: …»). */
 export function redactSecret(msg: string, secret: string): string {
@@ -161,14 +172,7 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
     try { await memberMkdir(osUser, job.cwd); }
     catch (e) { throw stepFailure("workdir", `${job.cwd} — ${(e as Error)?.message ?? e}`); }
   }
-  let made: { container: string; created: boolean } & Record<string, unknown>, cwd = job.cwd;
-  const ensure = (at: string): Promise<{ container: string; created: boolean } & Record<string, unknown>> => ensureSessionContainerViaRelay(sessionEnsureArgv(slug), jobEnsureRequest({ ...job, cwd: at }, { osUser, memMb, memRequestMb }));
-  try {
-    //  #6667 — 에이전트의 폴더를 모르는 옛 브로커면 앱 폴더로 띄운다. 판이 그 폴더가 없는 것을 보고 이 구간만의 빈 폴더에서 돈다(runner) — 노드 브로커가 새 판으로 바뀌는 동안에도 일은 된다.
-    made = await ensure(cwd).catch((e) => { if (!agentOfFolder(cwd) || !oldBrokerFolder(e)) throw e; cwd = appFolderCwd(job.app_id!); return ensure(cwd); });
-  } catch (e) {
-    throw stepFailure("ensure", e);
-  }
+  const { made, cwd } = await ensureJobSeat(job, (at) => ensureSessionContainerViaRelay(sessionEnsureArgv(slug), jobEnsureRequest({ ...job, cwd: at }, { osUser, memMb, memRequestMb }))).catch((e) => { throw stepFailure("ensure", e); });
   //  어느 자리(컨테이너)에 앉았나 — 브로커 저널(철거 줄은 컨테이너 이름만 싣는다)과 이 작업을 잇는 유일한 단서다.
   logger.info({ job: job.id, session: sid, container: made.container, created: made.created, homeless, sharedSeat: o.sharedSeat === true, appServerOwn: o.appServerOwn === true }, "[agent-job] 작업 컨테이너 확보");
   //  #4891 — 홈 없이 만들었다는 브로커의 답이 없으면(이 칸을 모르는 옛 브로커 — 멤버 홈 자리를 붙였다) 그 컨테이너에 판을 띄우지 않는다.

@@ -87,5 +87,5 @@ test("배선 — 세션은 폴더 · 토큰 · 기록 앞에서, 작업은 컨�
   }
   const l = read("agent-jobs/launch.ts");
   const j = l.indexOf("await assertCloudCompute()");
-  assert.ok(j > 0 && j < l.indexOf("made = await ensureSessionContainerViaRelay("));
+  assert.ok(j > 0 && j < l.indexOf("await ensureJobSeat(job, (at) => ensureSessionContainerViaRelay(sessionEnsureArgv(slug)"));
 });

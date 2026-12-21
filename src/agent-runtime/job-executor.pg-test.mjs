@@ -4,6 +4,7 @@
 // 진짜인 것: 대화 코어 · 작업 표와 그 흐름(접수 → 자리 → 첫 말 → 박동 → 결과 → 감시) · 계정 판정과 저장 · 연결부(job-bridge). 가짜인 것: 컨테이너를 띄우는 자리와 그 안의 판 — 시험이 콜백을 대신 부른다.
 //  J 띄우기와 자격 · L 도는 중 · R 결과와 이어 가기 · A 계정 · X 멈춤 · V 남이 못 본다.
 import zlib from "node:zlib";
+process.env.CONNECTOR_SECRET_KEY ||= "66".repeat(32);   // git 자격(H11)을 저장할 때 쓰는 열쇠 — 이 프로세스에서만
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -274,9 +275,9 @@ const T = {
   async "X2 아직 판이 서지 않은 일은 곧바로 멈춘다"() { const w = world(); const r = await w.say("해 줘"); await w.send("cancel", {}); const e = w.last(r.runId); return [e.kind === "cancelled" && (await w.jobsOf(r.runId))[0].status === "canceled", e]; },
 
   async "V1 작업 목록 · 보기로 남의 대화가 열리지 않는다 — 관리자도 상태까지만"() {
-    const w = world(); const r = await w.say("비밀 지시 999"); const p = await w.boot(r.runId); await w.result(p, "비밀 답 888"); const id = p.id;
+    const w = world(); const r = await w.say("비밀 지시"); const p = await w.boot(r.runId); await w.result(p, "비밀 답"); const id = p.id;
     const mine = await errOf(svc.getAgentJobFor(id, { userId: "u1", scopes: ["items"] }, w.jobs)); const admin = await svc.getAgentJobFor(id, { userId: "boss", scopes: ["admin"] }, w.jobs); const list = await svc.listAgentJobsFor({}, { userId: "boss", scopes: ["admin"] }, w.jobs);
-    return [mine?.status === 404 && admin.status === "done" && !J(admin).includes("999") && !J(admin).includes("888") && !J(list).includes("888"), { mine: mine?.status, admin }];
+    return [mine?.status === 404 && admin.status === "done" && !J(admin).includes("비밀 지시") && !J(admin).includes("비밀 답") && !J(list).includes("비밀 답"), { mine: mine?.status, admin }];
   },
 };
 const only = process.argv[2];

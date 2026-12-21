@@ -805,6 +805,9 @@
   .v2-appui { width: 100%; height: 100%; max-width: none; border: 0; border-radius: 0; box-shadow: none;
     padding-bottom: env(safe-area-inset-bottom, 0px); box-sizing: border-box; }
   .v2-appui-h { padding-top: calc(8px + env(safe-area-inset-top, 0px)); padding-bottom: 8px; }
+  /* #6669 머리줄을 접어도 상태 표시줄 자리(안전 영역)는 비운다 — 머리줄이 지던 여백을 덮개가 진다(그 밖의 화면에선 0) */
+  .v2-appui--headless { padding-top: env(safe-area-inset-top, 0px); }
+  .v2-appui--headless > .v2-appui-h { top: env(safe-area-inset-top, 0px); padding-top: 8px; }
 }
 /* 움직임 줄이기 — 곁칸 서랍 · [나] 판도 전환 없이 서고 사라진다(안 12). 끌기와 닫힘 판정은 그대로.
    (40-v2.css 의 같은 블록은 이 파일의 규칙보다 앞에 실려 같은 특이도에서 지므로 여기 둔다.) */

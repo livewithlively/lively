@@ -47,8 +47,24 @@ export function nextChoice(now: RunChoice, i: { model?: unknown; effort?: unknow
   if (i.node === undefined && choice.node && !usable(choice.node)) errors.push(`지금 정한 컴퓨터 '${choice.node}' 는 이 책임자가 쓸 수 있는 것이 아니다 — node 를 다시 정한다(빈 글이면 워크스페이스의 실행 자리)`);
   return { choice, errors };
 }
-/** 사람이 읽는 말 — 변경안과 화면이 함께 쓴다. */
-export const choiceText = (raw: unknown): string => { const c = runChoiceOf(raw); return `모델 ${c.model ?? "기본"} · 생각 깊이 ${c.effort ?? "기본"} · ${c.node ? `컴퓨터 ${c.node}` : "워크스페이스의 실행 자리"}`; };
+const CHOICES = ["model", "effort", "node"] as const;
+const given = (change: unknown): Record<string, unknown> => (change && typeof change === "object" && !Array.isArray(change) ? change as Record<string, unknown> : {});
+/** 바뀐 칸만 — 변경안에는 이것만 담는다. */
+export const choiceDiff = (now: RunChoice, next: RunChoice): Partial<RunChoice> => Object.fromEntries(CHOICES.filter((k) => now[k] !== next[k]).map((k) => [k, next[k]]));
+/** 지금 설정에 바뀐 칸만 얹는다 — 확정을 기다리는 사이 다른 칸이 바뀌었어도, 늦게 확정된 변경안이 그것을 되돌리지 않는다. */
+export function withChoice(now: unknown, change: unknown): RunChoice {
+  const out = runChoiceOf(now), next = runChoiceOf(change), g = given(change);
+  for (const k of CHOICES) if (k in g) out[k] = next[k];
+  return out;
+}
+const EFFORT_WORD: Readonly<Record<string, string>> = { low: "얕게", medium: "보통", high: "깊게", xhigh: "더 깊게", max: "가장 깊게" };
+/** 판정하는 사람이 읽는 말 — 바뀌는 칸만 적는다. known 이 거짓이면(판정이 끝나 앞의 값을 모른다) 바뀐 뒤 값만. 바뀌는 것이 없으면 null. */
+export function choiceChange(before: unknown, change: unknown, known: boolean, nodeName: (id: string) => string): string | null {
+  const a = runChoiceOf(before), b = withChoice(before, change), g = given(change);
+  const word: Record<(typeof CHOICES)[number], (c: RunChoice) => string> = { model: (c) => c.model ?? "계정의 기본 모델", effort: (c) => (c.effort ? EFFORT_WORD[c.effort] ?? c.effort : "계정의 기본값"), node: (c) => (c.node ? nodeName(c.node) : "워크스페이스의 실행 자리") };
+  const label = { model: "모델", effort: "생각 깊이", node: "도는 컴퓨터" };
+  return CHOICES.filter((k) => k in g && (!known || a[k] !== b[k])).map((k) => `${label[k]} ${known ? `${word[k](a)} → ` : ""}${word[k](b)}`).join(" · ") || null;
+}
 
 export interface SetupInput {
   agentKey: string;
@@ -64,8 +80,9 @@ export interface SetupInput {
 }
 export function setupOf(i: SetupInput): RunSetup {
   const builtin = !i.audience.hasExternal && (i.byMember || isOwnWork(i.requester, i.agentKey));
-  //  에이전트의 홈은 그 에이전트의 다음 실행이 셸로 읽는다(파일 · 대화 기록). 그래서 모두가 보는 채널의 일과 그 에이전트의 업무만 제 홈에서 돌고,
-  //   1:1 · 그룹 대화 · 비공개 채널 · 한 사람만 볼 자료를 가진 실행은 그 대화만의 홈에서 돈다 — 거기서 만든 파일을 다른 자리의 사람이 꺼내 보지 못하게. 같은 대화의 다음 말은 이어서 쓴다.
+  //  에이전트의 작업 폴더(own)는 그 에이전트의 다음 실행이 셸로 읽는다. 그래서 모두가 보는 채널의 일과 그 에이전트의 업무만 거기서 돌고,
+  //   1:1 · 그룹 대화 · 비공개 채널 · 한 사람만 볼 자료를 가진 실행은 그 대화만의 폴더(conversation)에서 돈다 — 거기서 만든 파일을 다른 자리의 사람이 꺼내 보지 못하게. 같은 대화의 다음 말은 이어서 쓴다.
+  //   남는 것은 이 폴더뿐이다. 홈과 하네스의 설정은 구간마다 새로 만든다(#6667) — 앞 실행이 남긴 설정이 다음 사람의 실행을 바꾸지 못하게.
   const open = i.audience.scope === "channel" || unplaced(i.audience);
   const home = !builtin ? "fresh" : i.identity === "agent" && open && !i.holdsPrivate ? "own" : "conversation";
   return { ...PLAIN_SETUP, builtin, home, ...i.choice };

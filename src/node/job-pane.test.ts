@@ -61,11 +61,11 @@ await t("P1b 중계는 다른 주소로 가는 말을 잇지 않는다", async (
   }
   await stopJobPane("job-7-0a1b2c3d", w.d); assert.ok(await until(() => !alive(pid))); w.close();
 });
-await t("P2 대화만의 폴더는 대화마다 다르고, 사흘 쉰 것만 지운다", async () => {
-  const w = await world(), root = path.join(agentsRoot(w.home), ".conversations"), old = Date.now() / 1000 - 73 * 3600, young = Date.now() / 1000 - 71 * 3600; fs.mkdirSync(root, { recursive: true });
+await t("P2 대화만의 폴더는 대화마다 다르고, 두 주를 쉰 것만 지운다 · 지우기를 기다리지 않고 판을 띄운다", async () => {
+  const w = await world(), root = path.join(agentsRoot(w.home), ".conversations"), old = Date.now() / 1000 - (14 * 24 + 1) * 3600, young = Date.now() / 1000 - (14 * 24 - 1) * 3600; fs.mkdirSync(root, { recursive: true });
   for (const [n, at] of [["liv-c1", old], ["liv-c2", young], ["사람이 둔 폴더", old], ["ci-keeper-c5", old]] as const) { fs.mkdirSync(path.join(root, n)); fs.writeFileSync(path.join(root, n, "f"), "x"); fs.utimesSync(path.join(root, n), at, at); }
   fs.symlinkSync(w.home, path.join(root, "liv-c9")); const own = path.join(agentsRoot(w.home), "liv"); fs.mkdirSync(own); fs.utimesSync(own, old, old);
-  const r = await spawnJobPane(w.input({ conversation: "c5" }), w.d); assert.equal(r.dir, path.join(root, "ci-keeper-c5")); assert.deepEqual(fs.readdirSync(root).sort(), ["ci-keeper-c5", "liv-c2", "liv-c9", "사람이 둔 폴더"].sort()); assert.ok(fs.existsSync(path.join(root, "ci-keeper-c5", "f")), "이어 쓰는 폴더의 파일이 사라졌다"); assert.ok(fs.existsSync(own)); assert.ok(await until(() => w.results.length === 1)); w.close();
+  const r = await spawnJobPane(w.input({ conversation: "c5" }), w.d); assert.equal(r.dir, path.join(root, "ci-keeper-c5")); assert.ok(await until(() => !fs.existsSync(path.join(root, "liv-c1")))); assert.deepEqual(fs.readdirSync(root).sort(), ["ci-keeper-c5", "liv-c2", "liv-c9", "사람이 둔 폴더"].sort()); assert.ok(fs.existsSync(path.join(root, "ci-keeper-c5", "f")), "이어 쓰는 폴더의 파일이 사라졌다"); assert.ok(fs.existsSync(own)); assert.ok(await until(() => w.results.length === 1)); w.close();
 });
 await t("P3 꼴이 틀린 부탁은 거절하고 아무것도 만들지 않는다", async () => {
   const w = await world();
