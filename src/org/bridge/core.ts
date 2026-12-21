@@ -78,6 +78,8 @@ export interface BridgeTransportHooks<M = unknown> {
   threadContext?(r: Receiver, item: WorkItem<M>, place: import("./agent-plan.js").AgentPlace, agentKey: string): Promise<import("./agent-plan.js").ThreadLine[]>;
   /** #5827 2단계 — 그 자리가 비공개 채널 · DM 인가(모르면 true — 닫힌 쪽). */
   placePrivate?(r: Receiver, place: import("./agent-plan.js").AgentPlace): Promise<boolean>;
+  /** #6667 구성원으로 잇지 못한 사람이 우리 조직 밖인가(손님 계정 · 다른 회사 사람) — 확인하지 못하면 null. 받을지는 실행 코어의 정책이 정한다. */
+  senderOutside?(r: Receiver, externalId: string): Promise<{ outside: boolean; name: string | null } | null>;
   /** #5827 2단계 — 에이전트의 답을 그 스레드에 보낸다(다리의 봇). 보낸 글의 ts 를 돌려준다. 실패하면 던진다. */
   postReply?(r: Receiver, channel: string, threadTs: string | null, text: string): Promise<string | null>;
 }

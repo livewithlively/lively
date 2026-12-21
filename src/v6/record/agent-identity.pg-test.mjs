@@ -17,8 +17,8 @@
 //   T2 사람 구성원 토큰에 상한 — 발급 거절 · 앱이 지워진 상한 토큰 행은 검증 거절
 //   T3 상한 밖 도구는 403 · 안 도구는 통과
 //   T4 상한 토큰으로 기록 도구(깨어날 때 받는 글) — 살아 있는 작업이면 c.agent = 그 에이전트(앱 동의 없이) · 작업이 없으면 거절
-//   R1 앱이 부름 · 부를 수 있는 앱이 아님 → 403 not_requester_app
-//   R2 앱이 부름 · 사람이 관계 밖 → 403 not_requester
+//   R1 앱이 부름 · 부를 수 있는 앱이 아님 → 받지 않는다
+//   R2 앱이 부름 · 사람이 관계 밖 → 받지 않는다
 //   R3 팀으로 준 관계 · 그 팀원 → 받음(신원 = 에이전트 구성원) · 책임자는 늘 받음
 //   S1 요청 관계에 팀이 있으면 팀 편집이 권한 편집이다(anyTeamGrant)
 //   Q1 기록(목적 · 믿음)을 팀 대상으로 열어도 팀 편집이 권한 편집이다(R4 F5) · 팀 인원 · 워크스페이스 인원은 사람만 센다(R4 F6)
@@ -39,7 +39,7 @@
 //   F2 에이전트 실행은 이어받지 않는다(resume_run_id → 409 resume_not_resumable)
 //   F3 책임자는 에이전트 실행을 본다(요청자가 에이전트 구성원이어도) · 다른 사람은 404
 //   F10 이름 맵 — agents=1 이면 에이전트 구성원(kind agent) · 기본은 사람만
-//   W1 롤 창 — member_id 칸이 없으면 종전 판정(not_this_app) · 만들기는 선다
+//   W1 롤 창 — member_id 칸이 없으면 신원 없이 돌리지 않고 잠시 뒤 다시 하게 한다 · 만들기는 선다
 //   W2 롤 창 — requesters 칸이 없으면 만들기가 그 칸 없이 선다
 import "../../../scripts/test-apps-root.mjs";
 import "../../../scripts/test-tmux-isolation.mjs";
@@ -78,7 +78,15 @@ const { registerWebUi } = await import(`${D}/web.js`);
 const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
 const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
 const { setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
-const { planAgentRun } = await import(`${D}/v6/record/agent-run.js`);
+const { workBrief } = await import(`${D}/v6/record/work-brief.js`), { resolvePolicy } = await import(`${D}/v6/record/policy.js`), { currentWorkspaceId } = await import(`${D}/agent-runtime/ports.js`);
+let runSeq = 0;
+/** 그 에이전트가 이 부탁을 받나 — 실행 신원 또는 까닭. 부탁을 안 주면 그 에이전트 자신의 정해 둔 업무다. */
+const runAs = async (key, by = null) => {
+  const requester = by ? { actor: { system: "lively", externalId: by.who, kind: "person", memberId: by.who, standing: "member", assurance: "matched" }, trigger: "app_call", createdBy: null, appId: by.app } : { actor: { system: "lively", externalId: `agent:${key}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null };
+  const r = await resolvePolicy({ workspaceId: currentWorkspaceId(), conversationId: null, runId: `pgt-${++runSeq}`, requester, agentKey: key, audience: { scope: "group", placeKey: by ? `lively:app:${by.app}` : `lively:work:${key}`, memberId: null, hasExternal: false }, mode: by ? "shared" : "autonomous" });
+  return r.ok ? { memberId: r.policy.identity.memberId } : { refused: r.code, message: r.message };
+};
+const briefText = async (key) => (await workBrief({ agentKey: key, routine: null, trigger: "schedule", wokenBy: null })).brief;
 const { ensureAgentMember } = await import(`${D}/v6/record/agent-member.js`);
 const { anyTeamGrant } = await import(`${D}/v6/team-store.js`);
 const { setVisAxes } = await import(`${D}/v6/visibility-axes.js`);
@@ -128,7 +136,7 @@ try {
   await define({ key: "id-c", name: "에이전트 다" });
   await sql(`UPDATE agent SET member_id = NULL WHERE key = 'id-c'`);
   await sql(`DELETE FROM org_member WHERE id = 'agent-id-c'`);
-  const c1 = await planAgentRun("id-c", { trigger: "now" }), c2 = await planAgentRun("id-c", { trigger: "now" });
+  const c1 = await runAs("id-c"), c2 = await runAs("id-c");
   chk("I3 구성원 없는 옛 에이전트를 실행하면 구성원이 생긴다 · 두 번째는 같은 구성원(멱등)",
     c1.memberId === "agent-id-c" && c2.memberId === "agent-id-c" && (await linkOf("id-c")) === "agent-id-c" && (await memberRow("agent-id-c"))?.kind === "agent", { c1: c1.memberId, c2: c2.memberId });
 
@@ -148,7 +156,7 @@ try {
 
   // ── N5 이어진 구성원이 없어짐 · 관리자 역할을 받아 있음 ──
   await sql(`DELETE FROM org_member WHERE id = 'agent-id-c'`);
-  const n5 = await attempt(() => planAgentRun("id-c", { trigger: "now" }));
+  const n5 = await attempt(() => runAs("id-c"));
   const n5m = await memberRow("agent-id-c");
   await sql(`UPDATE org_member SET role = 'admin' WHERE id = 'agent-id-c'`);
   const n5r = await attempt(() => define({ key: "id-c", name: "에이전트 다(새 이름)" }));
@@ -217,14 +225,11 @@ try {
   chk("Q1 기록을 팀 대상으로 열어도 팀 권한(R4 F5) · 팀 인원 · 워크스페이스 인원은 사람만 센다(R4 F6)",
     q1Before === false && q1With === true && txRow?.member_count === 1 && wsN === 1 && wsMap.get(WS) === 1, { q1Before, q1With, count: txRow?.member_count, wsN, ws: [...wsMap] });
   const r = {
-    app: await attempt(() => planAgentRun("id-r", { appId: "other-app", trigger: "app", requester: MATE })),
-    person: await attempt(() => planAgentRun("id-r", { appId: "agent-record", trigger: "app", requester: OTHER })),
-    mate: await attempt(() => planAgentRun("id-r", { appId: "agent-record", trigger: "app", requester: MATE })),
-    sponsor: await attempt(() => planAgentRun("id-r", { appId: "agent-record", trigger: "app", requester: SPONSOR })),
+    app: await runAs("id-r", { app: "other-app", who: MATE }), person: await runAs("id-r", { app: "agent-record", who: OTHER }), mate: await runAs("id-r", { app: "agent-record", who: MATE }), sponsor: await runAs("id-r", { app: "agent-record", who: SPONSOR }),
   };
-  chk("R1 부를 수 있는 앱이 아니면 403 not_requester_app", r.app.status === 403 && r.app.code === "not_requester_app", r.app);
-  chk("R2 사람이 관계 밖이면 403 not_requester", r.person.status === 403 && r.person.code === "not_requester", r.person);
-  chk("R3 팀으로 준 관계의 팀원 · 책임자는 받는다 — 실행 신원은 에이전트 구성원", r.mate.out?.memberId === "agent-id-r" && r.sponsor.out?.memberId === "agent-id-r", { mate: r.mate, sponsor: r.sponsor.threw });
+  chk("R1 부를 수 있는 앱이 아니면 받지 않는다", r.app.refused === "not_allowed" && /부를 수 있는 앱이 아닙니다/.test(r.app.message), r.app);
+  chk("R2 사람이 관계 밖이면 받지 않는다", r.person.refused === "not_allowed" && /맡길 수 있는 사람이 아닙니다/.test(r.person.message), r.person);
+  chk("R3 팀으로 준 관계의 팀원 · 책임자는 받는다 — 실행 신원은 에이전트 구성원", r.mate.memberId === "agent-id-r" && r.sponsor.memberId === "agent-id-r", { mate: r.mate, sponsor: r.sponsor });
   const s2 = {
     other: await attempt(() => record.call("feedback_add", { surface: "web", member: OTHER }, { agent: "id-r", body_md: "이렇게 해" })),
     mate: await attempt(() => record.call("feedback_add", { surface: "web", member: MATE }, { agent: "id-r", body_md: "보고를 짧게" })),
@@ -234,11 +239,11 @@ try {
 
   // ── N7 관계를 좁힌 뒤 실행 ──
   await define({ key: "id-r", requesters: [{ kind: "member", id: OTHER }, { kind: "app", id: "agent-record" }] });
-  const n7 = await planAgentRun("id-r", { trigger: "now" });
+  const n7 = await briefText("id-r");
   await define({ key: "id-r", requesters: [{ kind: "team", id: tx }, { kind: "app", id: "agent-record" }] });
-  const n7b = await planAgentRun("id-r", { trigger: "now" });
+  const n7b = await briefText("id-r");
   chk("N7 관계를 좁힌 뒤 — 관계 밖이 된 사람의 미전달 피드백은 싣지 않는다 · 책임자 것은 싣는다 · 다시 넓히면 실린다",
-    !n7.instructions.includes("보고를 짧게") && n7.instructions.includes("숫자 먼저") && n7.feedbackIds.length === 1 && n7b.instructions.includes("보고를 짧게") && n7b.feedbackIds.length === 2,
+    !n7.text.includes("보고를 짧게") && n7.text.includes("숫자 먼저") && n7.feedbackIds.length === 1 && n7b.text.includes("보고를 짧게") && n7b.feedbackIds.length === 2,
     { ids: n7.feedbackIds, again: n7b.feedbackIds });
 
   // ── S9 ──
@@ -429,14 +434,12 @@ try {
   await sql(`ALTER TABLE agent RENAME COLUMN member_id TO member_id_gone`);
   record.resetRecordColTypes();
   const w1 = {
-    wrongApp: await attempt(() => planAgentRun("id-w1", { appId: "other-app", trigger: "app", requester: OTHER })),
-    rightApp: await attempt(() => planAgentRun("id-w1", { appId: "w1-app", trigger: "app", requester: OTHER })),
+    run: await runAs("id-w1"),
     create: await attempt(() => define({ key: "id-w1b", name: "칸 없음 둘" })),
   };
   await sql(`ALTER TABLE agent RENAME COLUMN member_id_gone TO member_id`);
   record.resetRecordColTypes();
-  chk("W1 member_id 칸이 없으면 종전 판정(그 앱만 · not_this_app · 관계 검사 없음) · 신원 없음(null) · 만들기는 선다",
-    w1.wrongApp.status === 403 && w1.wrongApp.code === "not_this_app" && !w1.rightApp.threw && w1.rightApp.out.memberId === null && !w1.create.threw, w1);
+  chk("W1 배포 중 member_id 칸이 없으면 신원 없이 돌리지 않는다(잠시 뒤 다시 — 정기 업무는 같은 차례를 다시 부른다) · 만들기는 선다", w1.run.refused === "policy_unavailable" && !w1.create.threw, w1);
 } catch (e) {
   fail++;
   console.error("FAIL 예외 —", e?.stack || e);

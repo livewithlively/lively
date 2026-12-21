@@ -7,6 +7,7 @@
 //   T3  실행 도중 한 사람의 자료를 허락받음 → 다시 물으면 그 대화만의 홈으로 바뀌고 판도 바뀐다 · 거두어도 읽은 뒤면 돌아가지 않는다
 //   T4  에이전트 설정의 모델 · 생각 깊이 · 컴퓨터 → 그대로 실린다 · 다른 에이전트에는 섞이지 않는다
 //   T5  정해 둔 업무(그 에이전트 자신) → 켬 · 제 홈 / 다른 에이전트의 이름을 댄 업무 → 끔
+//   T7  관리자가 만든 경로의 신호 — 봇을 못 박지 않았으면 끔(손발은 그대로) · 못 박은 봇의 글은 에이전트 자신의 일이라 켬
 //   T6  칸이 아직 없는 DB(롤 창) → 기본값으로 돈다
 //   C1  설정 화면 — 모델 · 생각 깊이 · 컴퓨터와 고를 수 있는 컴퓨터를 준다(남의 컴퓨터는 이름도 없다)
 //   C2  책임자가 모델만 바꾼다 → 바로 된다 · 컴퓨터를 바꾼다 → 관리자의 판정을 기다린다 · 확정하면 다음 실행부터 그 컴퓨터다 · 기다리는 사이 바꾼 모델은 되돌아가지 않는다
@@ -44,6 +45,19 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const t5 = await open({ conv: "t5", agent: "closed", requester: work("closed"), audience: place, mode: "autonomous" }), t5b = await open({ conv: "t5b", agent: "closed", requester: work("liv"), audience: place, mode: "autonomous" });
   chk("★ T5 정해 둔 업무는 제 홈에서 컴퓨터를 쓴다 · 다른 에이전트의 이름을 댄 업무에는 켜지 않는다", t5.r.ok && t5.r.policy.setup.builtin && t5.r.policy.setup.home === "own" && (!t5b.r.ok || t5b.r.policy.setup.builtin === false), [t5.r.ok ? t5.r.policy.setup : t5.r, t5b.r.ok ? t5b.r.policy.setup : t5b.r]);
 
+  //  ★ 만든 사람(관리자)을 적어도 그 사람이 맡긴 일이 되지 않는다 — 그렇게 읽던 때에는 아무 봇의 글이나 셸을 켜고 기본 에이전트의 도구를 37개에서 160개로 늘렸다(2026-12-22 실측).
+  const bot = { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: "boss", appId: null }, like = (on) => inW(W1, () => record.call("agent_define", { surface: "web", member: "boss", admin: true }, { key: "liv", like_member: on, reason: "시험", apply: true }));
+  const t7 = await open({ conv: "t7", agent: "closed", requester: bot, mode: "autonomous" }), t7own = await open({ conv: "t7o", agent: "closed", requester: { ...work("closed"), trigger: "event" }, mode: "autonomous" }); await like(true);
+  const t7liv = await open({ conv: "t7l", agent: "liv", requester: bot, mode: "autonomous" }), t7ask = await open({ conv: "t7a", agent: "liv" }); await like(false); const MAKE = "project_create_v6", at = (r) => (r.r.ok ? [r.r.policy.setup.builtin, r.r.policy.setup.home, r.r.policy.tools.includes(MAKE)] : r.r);
+  //  관리자가 아닌 사람이 만든 것으로 적힌 경로 — 강등된 관리자다. 요청할 수 있는 사람이면 살고, 좁혀 둔 에이전트에서는 멈춘다.
+  const by = async (createdBy, agent, conv) => (await open({ conv, agent, requester: { ...bot, createdBy }, mode: "autonomous" })).r.ok, demoted = [await by("u2", "liv", "t7d1"), await by("u2", "closed", "t7d2"), await by("u1", "closed", "t7d3")];
+  chk("T7 강등된 관리자의 경로는 요청할 수 있는 사람의 것일 때만 산다", eq(demoted, [true, false, true]), demoted);
+  //  떠난 관리자 — 관리 권한이 적힌 채 비활성이 된 사람이다.
+  const { upsertMember } = await import(new URL("../../../dist/org/store/members.js", import.meta.url).href), ex = (state) => inW(W1, () => upsertMember({ id: "exboss", display_name: "떠날 관리자", state, scopes: ["items", "context", "memory", "admin", "runtime"] }, "pgt"));
+  await ex("active"); const before = [await by("exboss", "closed", "t7e1"), await by("exboss", "liv", "t7e2")]; await ex("inactive"); const left = [await by("exboss", "closed", "t7e3"), await by("exboss", "liv", "t7e4")];
+  chk("★ T7 관리자가 떠나면 그 사람이 만든 경로는 어느 에이전트에서도 멈춘다", eq(before, [true, true]) && eq(left, [false, false]), [before, left]);
+  chk("★ T7 못 박지 않은 봇의 신호는 컴퓨터도 구성원의 도구도 열지 않는다 — 경로를 만든 관리자를 적어도 같다 · 못 박은 봇의 글(에이전트 자신의 일)은 컴퓨터를 켠다", eq(at(t7), [false, "fresh", false]) && /이 자리에 없고/.test(t7.r.policy.instructions) && eq(at(t7liv), [false, "fresh", false]) && eq(at(t7own), [true, "own", false]) && eq(at(t7ask), [true, "own", true]), [at(t7), at(t7liv), at(t7own), at(t7ask)]);
+
   // ══════════ 설정 — 모델 · 생각 깊이 · 컴퓨터 ══════════
   await sql(W1, `UPDATE agent SET run_setup = NULL WHERE key = 'closed'`);
   for (const [id, name, owner, shared, on] of [["mac-sp", "책임자의 맥", "sp", false, true], ["team-mac", "함께 쓰는 맥", "boss", true, true], ["mac-u2", "두리의 맥", "u2", false, true], ["mac-off", "꺼 둔 맥", "sp", false, false]]) await sql(W1, `INSERT INTO org_node(id, name, kind, owner_member, shared, enabled) VALUES ($1, $2, 'member', $3, $4, $5)`, [id, name, owner, shared, on]);
@@ -64,7 +78,7 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   // ══════════ 최근 실행 ══════════
   const conv = async (key, scope) => Number((await sql(W1, `INSERT INTO org_agent_conversation(system, installation_id, conversation_key, agent_key, audience) VALUES ('slack', 'i1', $1, 'closed', $2::jsonb) RETURNING id`, [key, JSON.stringify({ scope, placeKey: key, memberId: null, hasExternal: false })]))[0].id);
   const run = async (o) => sql(W1, `INSERT INTO org_agent_run(conversation_id, state, requester, requester_key, requester_member, mode, audience, asked_agent, agent, prompt, result_text, error_message, work, created_at, ended_at) VALUES ($1, $2, '{}'::jsonb, 'k', $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11::jsonb, now() - ($12 || ' minutes')::interval, now())`,
-    [o.conv, o.state, o.by ?? "u1", o.mode ?? "shared", JSON.stringify({ scope: o.scope, placeKey: "p", memberId: null, hasExternal: false }), o.key ?? "closed", JSON.stringify({ key: o.key ?? "closed", name: "x" }), o.prompt ?? "연봉이 얼마인지 알려 줘", o.result ?? null, o.error ?? null, o.work ? JSON.stringify(o.work) : null, String(o.ago)]);
+    [o.conv, o.state, o.by ?? "u1", o.mode ?? "shared", JSON.stringify({ scope: o.scope, placeKey: o.work ? "lively:work:closed" : "p", memberId: null, hasExternal: false }), o.key ?? "closed", JSON.stringify({ key: o.key ?? "closed", name: "x" }), o.prompt ?? "연봉이 얼마인지 알려 줘", o.result ?? null, o.error ?? null, o.work ? JSON.stringify(o.work) : null, String(o.ago)]);
   const cDm = await conv("dm1", "person"), cCh = await conv("ch1", "channel"), cW = await conv("w1", "group");
   await run({ conv: cDm, state: "done", scope: "person", mode: "personal", result: "연봉은 비밀입니다", ago: 5 }); await run({ conv: cCh, state: "failed", scope: "channel", error: "채널에서 물은 것이 실패한 까닭", ago: 4 }); await run({ conv: cW, state: "done", scope: "group", mode: "autonomous", work: { agentKey: "closed", routine: "daily", title: "매일 점검" }, result: "점검 결과 이상 없음", ago: 3 }); await run({ conv: cW, state: "failed", scope: "group", mode: "autonomous", work: { agentKey: "closed", routine: "daily", title: "저녁 점검" }, error: "고객 명단을 읽다 멈췄다", ago: 6 }); await run({ conv: cCh, state: "waiting", scope: "channel", ago: 2 }); await run({ conv: cCh, state: "done", scope: "channel", key: "liv", ago: 1 });
   await sql(W1, `INSERT INTO org_app_ai_run(app_id, label, status, source, record_agent, requester, requester_kind, kind, account_kind, executor, prompt, created_at) VALUES ('agent-record', '옛 길의 실행', 'done', 'schedule', 'closed', 'boss', 'member', 'agent', 'api_key', 'job', 'p', now() - interval '210 seconds')`).catch(async (e) => { chk("준비 — 옛 길의 실행 행", false, String(e?.message ?? e)); });

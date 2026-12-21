@@ -166,7 +166,7 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
     emit();
   });
   const appBox = apps && apps.length
-    ? el('div', {}, el('small', { class: 'ag-mute' }, '부를 수 있는 앱 — 그 앱이 자기 로직(일정 · 받은 글)으로 이 에이전트를 부를 수 있어요'),
+    ? el('div', {}, el('small', { class: 'ag-mute' }, '부를 수 있는 앱 — 그 앱이 자기 로직(일정 · 받은 글)으로 이 에이전트를 부를 수 있어요. 구성원이 앱에서 시킨 일이면 에이전트가 자기 컴퓨터의 셸과 파일도 쓰고, 앱이 스스로 부른 일이면 라이블리 도구만 써요'),
       el('div', { class: 'ag-tools' }, apps.map((a) => box('app', String(a.id), a.title || a.id))))
     : null;
   //  바깥 사람(#5827 2단계) — 관리자가 슬랙 다리에서 «바깥 사람 요청» 경로를 켰을 때만 쓰인다(두 열쇠). id 가 없는 칸이라 box 의 id 비교 대신 kind 로 본다.

@@ -12,6 +12,8 @@
 //   M3 autonomous — 정기 · 이벤트 계기(그 사람의 DM 이라도)
 //   C1 맥락 — 같은 자리만 넘긴다. DM → 채널 · 채널 → DM · 다른 채널 · 다른 사람의 DM 은 아니다
 //   C2 맥락 — 바깥 사람이 새로 들어온 자리로는 넘기지 않는다. 그 반대는 된다
+//   W1 맡긴 일 — 받는다: 네 계기 · 답할 대화가 있는 일 · 부르는 쪽이 답을 전하는 일(how 1,000자까지)
+//   W2 맡긴 일 — 거른다: 판 · 모르는 계기(message) · 봇이 깨움 · 앱 id 가 계기와 어긋남 · 긴 글 · 앞 글 줄 수 · 대화와 전하기를 함께 · 전할 곳 없음 · 긴 how · 볼 사람이 어긋남
 //   E1 사건 — 같은 번호 · 뒤바뀐 번호는 한 번만 · 건너뛴 번호는 적용
 //   E2 사건 — 끝난 뒤의 부분 답 · 두 번째 끝은 버린다(먼저 온 끝이 남는다)
 //   E3 사건 — 부분 답이 빠지면 gap 을 세우고, completed 의 전체 글로 메운다
@@ -19,7 +21,7 @@
 //   E5 사건 — 다른 실행의 것은 적용하지 않는다
 import assert from "node:assert/strict";
 import {
-  applyEvent, emptyRunView, inboundError, isTerminalKind, mayCarryContext, runModeOf, sameAudience, CONTEXT_LINES_MAX, CONTRACT_VERSION, KEY_MAX, TEXT_MAX,
+  applyEvent, emptyRunView, inboundError, workError, isTerminalKind, mayCarryContext, runModeOf, sameAudience, CONTEXT_LINES_MAX, CONTRACT_VERSION, KEY_MAX, TEXT_MAX,
   type ActorRef, type Audience, type ContextLine, type OutboundEvent, type OutboundPayloads, type OutboundKind, type Requester, type RunView,
 } from "./contract.js";
 import { D1, KEY_D1, T1, U1, U1_MATCHED, U2, U3_COLLEAGUE, U4_EXTERNAL, W1, inbound } from "./examples.js";
@@ -122,6 +124,24 @@ t("C2 바깥 사람이 새로 들어온 자리로는 앞 맥락을 넘기지 않
 const ev = <K extends OutboundKind>(seq: number, kind: K, payload: OutboundPayloads[K], runId = "r1"): OutboundEvent =>
   ({ v: CONTRACT_VERSION, workspaceId: W1, conversationId: "c1", runId, seq, kind, payload, at: "2026-12-21T00:00:00.000Z" }) as OutboundEvent;
 const run = (events: OutboundEvent[], from: RunView = emptyRunView("r1")): RunView => events.reduce((v, e) => applyEvent(v, e).view, from);
+
+const BOT: ActorRef = { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" };
+const work = (o: Record<string, unknown> = {}): Record<string, unknown> => ({ v: CONTRACT_VERSION, workspaceId: W1, eventId: "w1", agentKey: "raon", routine: null, requester: req(U1, "manual"), text: "정리해 줘", reply: null, ...o });
+const PLACE_AT = { system: "slack", installationId: "i1", conversationKey: "slack:C1:1.0", audience: T1 }, HANDED = { audience: T1, how: "네 답은 이 앱이 받아 쓴다." };
+t("W1 맡긴 일 — 네 계기, 답할 대화가 있는 일, 부르는 쪽이 답을 전하는 일을 받는다", () => {
+  const byApp = { ...req(U1, "app_call"), appId: "crm" };
+  for (const o of [{}, { text: "" }, { routine: "daily", requester: req(BOT, "schedule") }, { requester: req(BOT, "event"), reply: PLACE_AT }, { requester: byApp }, { requester: byApp, handed: HANDED }, { handed: null }, { handed: { ...HANDED, how: "가".repeat(1000) } }, { text: "가".repeat(TEXT_MAX) }, { context: Array.from({ length: CONTEXT_LINES_MAX }, () => ({ who: "가", standing: "member", text: "글" })) }])
+    assert.equal(workError(work(o)), null, JSON.stringify(o).slice(0, 120));
+});
+t("W2 맡긴 일 — 어긋난 것은 까닭과 함께 거른다", () => {
+  const bad: Array<[Record<string, unknown> | null, RegExp]> = [
+    [null, /객체/], [work({ v: 999 }), /규약 판/], [work({ agentKey: " " }), /agentKey/], [work({ eventId: "가".repeat(KEY_MAX + 1) }), /eventId/], [work({ routine: "" }), /routine/], [work({ text: undefined }), /text/], [work({ text: "가".repeat(TEXT_MAX + 1) }), /너무 깁니다/],
+    [work({ context: Array.from({ length: CONTEXT_LINES_MAX + 1 }, () => ({})) }), /줄까지/], [work({ requester: null }), /requester 가 없습니다/], [work({ requester: req(U1, "message") }), /trigger/], [work({ requester: req(BOT, "manual") }), /깨우기는 사람이/],
+    [work({ requester: req(U1, "app_call") }), /appId/], [work({ requester: { ...req(U1, "manual"), appId: "crm" } }), /appId/], [work({ handed: HANDED, reply: PLACE_AT }), /reply 가 없을 때만/], [work({ handed: "앱이 받는다" }), /reply 가 없을 때만/],
+    [work({ handed: { ...HANDED, how: " " } }), /어디로 가는지/], [work({ handed: { ...HANDED, how: "가".repeat(1001) } }), /어디로 가는지/], [work({ handed: { how: HANDED.how } }), /./], [work({ handed: { ...HANDED, audience: { ...T1, memberId: "u1" } } }), /./], [work({ reply: { ...PLACE_AT, conversationKey: "" } }), /conversationKey/], [work({ reply: "slack" }), /reply 는/],
+  ];
+  for (const [w, why] of bad) assert.match(workError(w) ?? "", why, JSON.stringify(w)?.slice(0, 160));
+});
 
 t("E1 같은 번호 · 뒤바뀐 번호는 한 번만 적용한다", () => {
   const v = run([ev(1, "accepted", { ahead: 0, agent: null, sourceEventId: "E1", requester: U1 }), ev(2, "text_delta", { offset: 0, text: "안녕" })]);

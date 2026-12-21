@@ -10,11 +10,11 @@ const err = async (p: Promise<unknown>): Promise<{ status: number; code: unknown
 type Rows = Record<string, any>;
 const conv = (o: Rows = {}): RunInfo => fromConversation({ id: "r3", state: "running", stopping: false, title: "보고서", agent: "리브", requester: "u1", where: "메신저 대화", startedAt: "2026-12-21T01:00:00.000Z", endedAt: null, note: null, ...o });
 /** 가짜 아래 기능 — 부른 것을 적고, 정한 답을 준다. 답이 함수면 부른다(오류를 낼 때). */
-function world(o: { replies?: Rows; sessions?: Rows[]; conversations?: RunInfo[]; ofRuns?: number[]; agent?: string | null } = {}) {
+function world(o: { replies?: Rows; sessions?: Rows[]; conversations?: RunInfo[]; ofRuns?: number[]; coreRuns?: Record<number, string>; agent?: string | null } = {}) {
   const calls: Array<[string, Rows]> = [], did: string[] = [];
   const d: RunsDeps = {
     async call(name, input) { calls.push([name, input]); const r = o.replies?.[name]; return typeof r === "function" ? r(input) : r ?? { runs: [], jobs: [], tasks: [] }; },
-    jobsOfRuns: async () => new Set(o.ofRuns ?? []),
+    jobsOfRuns: async () => new Set(o.ofRuns ?? []), coreRunsOf: async (ids) => ids.flatMap((n) => (o.coreRuns?.[n] ? [o.coreRuns[n]!] : [])),
     conversation: { list: async () => o.conversations ?? [], get: async (id) => (o.conversations ?? []).find((c) => c.ref === `conversation:${id}`) ?? null, cancel: async (id) => { did.push(`멈춤 ${id}`); } },
     session: { list: async () => o.sessions ?? [], say: async (id, text) => { did.push(`말 ${id} ${text}`); }, interrupt: async (id) => { did.push(`끊기 ${id}`); } },
     defaultAgent: async () => (o.agent === undefined ? "liv" : o.agent),
@@ -51,6 +51,12 @@ await t("L1·L3·L4 열린 것만 — 시작 전이 앞, 그다음 새것부터 
   const r = await listRuns({ open: true, limit: 20 }, mixed().d); assert.deepEqual(r.runs.map((x) => x.ref), ["node:7", "session:box-a-2", "ai:6", "conversation:r3", "job:9"]); assert.equal(r.runs[0]!.title, "빌드");
   const all = await listRuns({ open: false, limit: 20 }, mixed().d); assert.ok(all.runs.some((x) => x.ref === "ai:5") && all.runs.some((x) => x.ref === "session:box-a-1") && !all.runs.some((x) => x.ref === "job:8"));
   assert.equal((await listRuns({ open: false, limit: 2 }, mixed().d)).runs.length, 2);
+});
+await t("L1b 앱이 부른 에이전트는 앱의 번호로 한 번만 보인다 — 그 번호가 가리키는 대화 실행은 빠지고, 다른 대화와 아직 붙지 않은 번호는 그대로다", async () => {
+  const w = () => world({ replies: { app_ai_runs: { runs: [{ id: 20, status: "running", executor: "agent", label: "앱이 맡김" }, { id: 21, status: "queued", executor: "agent", label: "막 맡김" }, { id: 22, status: "running", executor: "job", label: "보통 실행" }] } }, coreRuns: { 20: "r3", 22: "r4" }, conversations: [conv(), conv({ id: "r4" }), conv({ id: "r5" })] });
+  const refs = (r: { runs: RunInfo[] }): string[] => r.runs.map((x) => x.ref).sort();
+  const all = await listRuns({ open: true, limit: 20 }, w().d); assert.deepEqual(refs(all), ["ai:20", "ai:21", "ai:22", "conversation:r4", "conversation:r5"]); assert.equal(all.runs.find((x) => x.ref === "ai:20")!.where, "에이전트");
+  assert.deepEqual(refs(await listRuns({ open: true, limit: 20, source: "conversation" }, w().d)), ["conversation:r3", "conversation:r4", "conversation:r5"], "대화만 볼 때는 앱의 번호가 없으니 그대로 보인다");
 });
 await t("L2 볼 수 없는 길은 까닭과 함께 알리고 나머지는 보인다 — 고장은 숨기지 않는다", async () => {
   const r = await listRuns({ open: true, limit: 20 }, mixed().d); assert.deepEqual(r.unavailable, { app_job: "권한 없음" });

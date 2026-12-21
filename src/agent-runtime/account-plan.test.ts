@@ -43,7 +43,7 @@ t("개인 계정의 정기 업무 — 주인이 만든 것이고 그 쓰임을 �
   assert.equal(code({ requester: timer("u1") }), "ready");
   assert.equal(code({ requester: timer("u1"), uses: ["own_requests"] }), "use_not_allowed");
   assert.equal(code({ requester: timer("u2") }), "use_not_allowed"); assert.equal(code({ requester: timer(null) }), "use_not_allowed");
-  assert.equal(useOf("u1", { ...timer("u1"), trigger: "event" }), "own_schedules");
+  assert.equal(useOf("u1", { ...timer("u1"), trigger: "event" }), null, "★ 바깥 봇의 글이 경로를 만든 사람의 개인 계정으로 돌았다"); assert.equal(code({ requester: { ...timer("u1"), trigger: "event" } }), "use_not_allowed");
 });
 t("개인 계정 — 주인이 나갔으면 no_account · 로그인 없음 · 방금 만료 · 확인 못 함을 가른다", () => {
   assert.equal(code({ ownerActive: false }), "no_account"); assert.equal(code({ ownerActive: null }), "unknown");
