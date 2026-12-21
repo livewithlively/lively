@@ -1,7 +1,7 @@
 // 작업 컨테이너를 띄우고 걷는 자리(launch.ts)의 순수한 부분 — 브로커 tmux 인자 계약 · 비밀 가리기 · 걷기의 마지막 자리 (#4490).
 //  행 번호(L·K)는 지식 agent-job-container-research-4490 의 엣지 표다. tmux 실행은 바꿔 끼운 실행기로 본다(부른 argv · 던진 것).
 import assert from "node:assert/strict";
-import { jobTmuxArgv, redactSecret, killJobContainer, stepFailure, launchJobContainer, jobEnsureRequest, homelessEnsureMismatch, JobLaunchError, type LaunchStep , oldBrokerFolder } from "./launch.js";
+import { jobTmuxArgv, redactSecret, killJobContainer, stepFailure, launchJobContainer, jobEnsureRequest, homelessEnsureMismatch, JobLaunchError, type LaunchStep , ensureJobSeat } from "./launch.js";
 import { readFileSync } from "node:fs";
 import { HOMELESS_OS_USER } from "./plan.js";
 import { BOOT_SOURCE, JOB_BOOT_ENV, JOB_ID_ENV } from "./runner.js";
@@ -154,7 +154,7 @@ await t("H4 띄우기 배선 — 판정은 OS 계정 · 확보 앞 · 확보 뒤
   const seq = [
     "const homelessWhy = homelessJobRefusal(job, o.agent ?? null);",
     "const user = homeless ? null : await accountUser(seat);",
-    "made = await ensure(cwd)",
+    "await ensureJobSeat(job, (at) => ensureSessionContainerViaRelay(",
     "const skew = homelessEnsureMismatch(homeless, made);",
     "if (skew) throw stepFailure(\"ensure\", skew);",
     "await prepareMemberHome(user, { osUser, sessionId: sid });",
@@ -167,9 +167,19 @@ await t("H4 띄우기 배선 — 판정은 OS 계정 · 확보 앞 · 확보 뒤
   //  #5081 — 공용 시트 작업은 시트 홈에 키트 · git 자격을 심지 않는다(그 홈은 구성원 누구의 지시든 닿는 자리).
   //  #1639 — 앱 서버의 본인 구독 작업도 같다(앱 서버 코드가 시킨 일이 그 사람의 토큰 · git 자격을 새로 심지 않게).
   assert.match(body, /if \(user && !o\.sharedSeat && !o\.appServerOwn\) \{\n\s*const \{ prepareMemberHome \} = await import\(/, "멤버 홈 준비는 사람 자리 · 공용 시트 · 앱 서버의 본인 구독 작업이 아닐 때만");
-  //  #6667 — 에이전트의 폴더를 모르는 옛 브로커면 앱 폴더로 한 번 더 부탁한다. 그 밖의 거절은 그대로 실패다. 판의 작업 폴더는 실제로 붙은 자리다.
-  assert.match(body, /if \(!agentOfFolder\(cwd\) \|\| !oldBrokerFolder\(e\)\) throw e; cwd = appFolderCwd\(job\.app_id!\); return ensure\(cwd\);/); assert.match(body, /jobTmuxArgv\(\{ sessionId: sid, jobId: job\.id, bootSecret, cwd, tz:/);
-  assert.deepEqual(["홈 없는 컨테이너의 작업 폴더는 앱 폴더(/work/apps/<앱>)여야 한다: /work/agents/liv", "테넌트 볼륨이 아닌 경로입니다: /work/agents/liv", "이 노드에 자리가 없다", "작업 폴더를 열 수 없습니다"].map((m) => oldBrokerFolder(new Error(m))), [true, true, false, false]);
+  assert.match(body, /jobTmuxArgv\(\{ sessionId: sid, jobId: job\.id, bootSecret, cwd, tz:/, "판의 작업 폴더는 실제로 붙은 자리다");
+});
+
+await t("#6667 에이전트의 폴더를 모르는 옛 브로커면 앱 폴더로 한 번 더 부탁한다 — 그 밖의 거절은 한 번에 실패이고, 다른 작업은 다시 부탁하지 않는다", async () => {
+  const run = async (job: { cwd: string; app_id: string | null }, answers: Array<string | null>): Promise<{ asked: string[]; at?: string; err?: string }> => {
+    const asked: string[] = []; try { const r = await ensureJobSeat({ id: 1, ...job }, async (cwd) => { asked.push(cwd); const no = answers.shift(); if (no) throw new Error(no); return { container: "c" }; }); return { asked, at: r.cwd }; } catch (e) { return { asked, err: (e as Error).message }; }
+  };
+  const OWN = { cwd: "/work/agents/liv@c3", app_id: "agent-record" }, APP = "/work/apps/agent-record", OLD1 = "홈 없는 컨테이너의 작업 폴더는 앱 폴더(/work/apps/<앱>)여야 한다: /work/agents/liv@c3", OLD2 = "테넌트 볼륨이 아닌 경로입니다: /work/agents/liv@c3";
+  assert.deepEqual(await run(OWN, [null]), { asked: [OWN.cwd], at: OWN.cwd });
+  for (const old of [OLD1, OLD2]) assert.deepEqual(await run(OWN, [old, null]), { asked: [OWN.cwd, APP], at: APP }, old);
+  //  그 폴더를 아는 브로커의 거절 · 자리 부족 · 확보 실패를 빈 폴더로 삼키지 않는다 — 에이전트의 파일이 소리 없이 사라진 것처럼 보인다.
+  for (const no of ["홈 없는 컨테이너의 작업 폴더는 앱 폴더(/work/apps/<앱>)나 에이전트의 폴더(/work/agents/<이름>)여야 한다: /work/agents/Liv", "이 노드에 자리가 없다", "작업 폴더를 열 수 없습니다"]) assert.deepEqual(await run(OWN, [no, null]), { asked: [OWN.cwd], err: no });
+  assert.deepEqual(await run({ cwd: "/work/shared/project/12", app_id: null }, [OLD2, null]), { asked: ["/work/shared/project/12"], err: OLD2 }); assert.deepEqual(await run(OWN, [OLD1, "둘째도 안 된다"]), { asked: [OWN.cwd, APP], err: "둘째도 안 된다" });
 });
 
 await t("SW1 공용 시트 배선(#5081 · live.ts) — 띄울 때 표시를 넘기고 · 배차 직전 · 감시 재판정은 공용 시트면 그 판정으로 · 그 판정(service.assertSharedSeatJob)에 진짜 출처를 잇는다", () => {

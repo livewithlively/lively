@@ -19,10 +19,10 @@ export interface JobPaneInput {
 const SESSION_RE = /^job-([1-9][0-9]{0,15})-[0-9a-f]{8}$/, KEY_RE = /^[a-z][a-z0-9-]{1,39}$/, CONV_RE = /^c[1-9][0-9]{0,14}$/;
 /** 바깥 주소는 https 만 — 비밀이 평문으로 나가지 않게. 이 컴퓨터 안의 게이트웨이(개발 · 셀프호스트)만 http 다. */
 const GATEWAY_RE = /^(https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?|http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?)$/i;
-const IDLE_MS = 72 * 3600_000;
+const IDLE_MS = 14 * 24 * 3600_000;
 
 export const agentsRoot = (home: string = os.homedir()): string => path.join(home, "workspace", "agents");
-/** 그 에이전트의 작업 폴더 — 사람이 함께 볼 수 있는 자리다. 대화만의 폴더는 며칠 쉬면 지운다. */
+/** 그 에이전트의 작업 폴더 — 사람이 함께 볼 수 있는 자리다. 대화만의 폴더는 두 주를 쉬면 지운다(대화 기록을 보관하는 기본 기간과 같다). */
 export const jobDirOf = (agentKey: string, conversation: string | null, root: string = agentsRoot()): string =>
   (conversation ? path.join(root, ".conversations", `${agentKey}-${conversation}`) : path.join(root, agentKey));
 
@@ -57,7 +57,7 @@ export async function spawnJobPane(i: JobPaneInput, d: JobPaneDeps = live()): Pr
   if (!i.boot) throw new Error("부트 비밀이 없습니다");
   const root = agentsRoot(d.home), dir = jobDirOf(i.agentKey, conversation, root), run = path.join(d.home, ".lively", "agent-jobs");
   await fs.mkdir(dir, { recursive: true }); await fs.mkdir(run, { recursive: true, mode: 0o700 });
-  if (conversation) { const t = new Date(d.now()); await fs.utimes(dir, t, t); await pruneIdle(path.dirname(dir), d.now()); }
+  if (conversation) { const t = new Date(d.now()); await fs.utimes(dir, t, t); void pruneIdle(path.dirname(dir), d.now()); }
   const program = path.join(run, "pane.cjs"), conf = path.join(run, `${i.sessionId}.json`);
   await fs.writeFile(program, JOB_PANE_SOURCE, { mode: 0o600 });
   await fs.writeFile(conf, JSON.stringify({ jobId: i.jobId, boot: i.boot, gateway, dir, workspace: i.workspace ?? null, source: BOOT_SOURCE }), { mode: 0o600 });
@@ -77,12 +77,15 @@ export async function stopJobPane(sessionId: string, d: Pick<JobPaneDeps, "tmux"
   return { ok: true };
 }
 
-/** 며칠 쉰 «그 대화만의 폴더» 를 지운다 — 마지막으로 쓴 때는 폴더의 시각이다(띄울 때마다 새로 적으므로 지금 쓰는 것은 걸리지 않는다). */
-async function pruneIdle(root: string, now: number): Promise<void> {
+/**
+ * 오래 쉰 «그 대화만의 폴더» 를 지운다 — 마지막으로 쓴 때는 폴더의 시각이다(띄울 때마다 새로 적으므로 지금 쓰는 것은 걸리지 않는다).
+ *  판 띄우기를 기다리게 하지 않는다(큰 폴더는 오래 걸린다). 여기는 그 사람의 컴퓨터이고 노드 · 에이전트 · 사람이 같은 계정이라, 서버의 브로커처럼 권한의 경계를 지킬 일은 없다.
+ */
+export async function pruneIdle(root: string, now: number): Promise<void> {
   for (const n of await fs.readdir(root).catch(() => [] as string[])) {
     const p = path.join(root, n);
     if (!/^[a-z][a-z0-9-]*-c[1-9][0-9]*$/.test(n)) continue;
     const s = await fs.lstat(p).catch(() => null);
-    if (s?.isDirectory() && now - s.mtimeMs > IDLE_MS) await fs.rm(p, { recursive: true, force: true }).catch(() => undefined);
+    if (s?.isDirectory() && now - s.mtimeMs > IDLE_MS) await fs.rm(p, { recursive: true, force: true }).catch((e) => console.warn(`[node] 쉰 대화의 폴더를 지우지 못했다: ${p}: ${(e as Error)?.message ?? e}`));
   }
 }

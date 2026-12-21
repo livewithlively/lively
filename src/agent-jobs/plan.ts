@@ -128,7 +128,7 @@ export function jobAppTokenOpts(job: { homeless: boolean }, ttlSec: number, appS
 }
 
 /**
- * (순수) #6667 에이전트의 작업 폴더 — 자기 폴더는 `/work/agents/<key>`, 그 대화만의 폴더는 `/work/agents/<key>@c<대화 번호>`(며칠 쉬면 브로커가 지운다).
+ * (순수) #6667 에이전트의 작업 폴더 — 자기 폴더는 `/work/agents/<key>`, 그 대화만의 폴더는 `/work/agents/<key>@c<대화 번호>`(오래 쉬면 브로커가 지운다 — lvly-cloud agentfolders).
  *  남는 것은 이 폴더뿐이고 홈은 구간마다 새로 만든다: 홈에는 셸 설정 · 실행 파일(~/.local/bin 은 PATH 의 맨 앞이다) · 하네스 설정이 있어, 앞 실행이 거기 심은 것이 다음 실행의
  *  모델 토큰과 도구를 가로챌 수 있다. git 자격도 디스크에 두지 않고 띄울 때마다 넘긴다.
  *  key 에는 `@` 가 없다(agent.key 의 꼴) — 대화 폴더처럼 생긴 이름의 에이전트로 남의 폴더를 얻지 못한다.
