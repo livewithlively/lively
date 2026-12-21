@@ -8,7 +8,7 @@ import { logger } from "../log.js";
 import { installationExists, openInstallation, type Installation } from "./installation.js";
 import { parseConversationKey, placeKeyOf } from "./keys.js";
 import * as store from "./store.js";
-import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, literal, PRIVATE_UNSENT, resourceText, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
+import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, literal, PRIVATE_UNSENT, REASON_STAYS, resourceText, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
 import { ANSWER_END, answerEnds, noMarks, type Finale } from "./view.js";
 
 type EventOf<K extends OutboundEvent["kind"]> = Extract<OutboundEvent, { kind: K }>;
@@ -34,6 +34,17 @@ async function reachOf(inst: Installation, r: store.RunRow, v: Audience): Promis
   //  볼 수 있는 그 사람에게만. 맡긴 사람이 바로 그 사람이면 그대로, 아니면 확인된 신원으로 찾는다. 못 찾으면 어디에도 올리지 않는다.
   if (v.scope !== "person" || !v.memberId) return { here: false, to: null };
   return { here: false, to: requester?.memberId === v.memberId ? r.requester : await inst.externalOf(v.memberId) };
+}
+
+/**
+ * 승인을 이 자리에서 물어도 되나 — 아니면 승인할 분마다 1:1 로 따로 묻는다.
+ *  1:1 은 부탁한 사람만 보는 자리다: 본인이 답할 일이면 그 스레드에서 묻고(다른 관리자까지 부르지 않는다), 남이 답할 일이면 그 분께 보내야 한다.
+ *  여럿이 보는 자리에서는 본인에게만 물을 일(alone)과, 승인할 분이 거기 없어 보지 못할 일을 따로 묻는다.
+ */
+async function askHere(inst: Installation, r: store.RunRow, answerers: string[], alone: boolean): Promise<boolean> {
+  const mine = r.requester !== null && answerers.includes(r.requester);
+  if (r.scope === "person") return mine || !answerers.length;
+  return !alone && (mine || !answerers.length || await inst.adapter.anyoneIn(r.channel, answerers));
 }
 
 /** 끝난 실행에 보일 것. */
@@ -88,6 +99,12 @@ export async function takeEvent(t: DeliveryTarget, e: OutboundEvent): Promise<st
   //  개인 자료를 읽은 실행의 물음에는 그 내용이 실릴 수 있다 — 볼 수 있는 그 사람에게만 묻는다.
   const ask = e.kind === "choice_required" ? await reachOf(inst, before, e.payload.visibleTo) : { here: true as const };
   if (!ask.here) answerers = answerers.filter((x) => x === ask.to);
+  //  이미 받은 사건이 다시 왔으면 누가 있는지 또 찾지 않는다(아래에서 버린다).
+  const here = e.kind !== "approval_required" || !applyEvent(before.view, e).applied || await askHere(inst, before, answerers, e.payload.delivery === "private");
+  const mine = before.requester !== null && answerers.includes(before.requester);
+  if (!here && mine) answerers = [before.requester!];   // 따로 물을 때 부탁한 본인이 답할 수 있으면 본인에게만
+  //  그 대화를 보지 못하는 분께 묻는다 — 까닭 · 대상에 대화의 내용이 실려 나가지 않게 한다. 공개 채널은 누구나 볼 수 있어 그대로 싣는다.
+  const stranger = !here && !mine && before.scope !== "channel";
   return withTx(async (db) => {
     const r = await store.lockRun(db, e.runId);
     if (!r) return null;
@@ -102,8 +119,8 @@ export async function takeEvent(t: DeliveryTarget, e: OutboundEvent): Promise<st
       const p: typeof e.payload & ConfirmCard = e.payload;
       await store.addPrompt(db, r, {
         kind: "approval", waitId: p.waitId, approvalId: p.approvalId,
-        body: { text: [`**${literal(p.title)}**`, p.detail?.trim() ? literal(p.detail) : ""].filter(Boolean).join("\n\n"), ...(p.confirm ? { confirm: true as const } : {}), fields: [{ name: "까닭", value: p.reason }, { name: "대상", value: resourceText(p.resource) }, { name: "결과를 보는 사람", value: p.audienceText }].filter((f) => f.value.trim()) },
-        options: p.choices.map((c) => ({ id: c, label: p.labels?.[c]?.trim() || APPROVAL_LABEL[c] })), multiple: false, allowText: false, answerers, private: p.delivery === "private", expiresAt: p.answerBy,
+        body: { text: [`**${literal(p.title)}**`, p.detail?.trim() ? literal(p.detail) : ""].filter(Boolean).join("\n\n"), ...(p.confirm ? { confirm: true as const } : {}), fields: (stranger ? [{ name: "까닭", value: REASON_STAYS }] : [{ name: "까닭", value: p.reason }, { name: "대상", value: resourceText(p.resource) }, { name: "결과를 보는 사람", value: p.audienceText }]).filter((f) => f.value.trim()) },
+        options: p.choices.map((c) => ({ id: c, label: p.labels?.[c]?.trim() || APPROVAL_LABEL[c] })), multiple: false, allowText: false, answerers, private: !here, expiresAt: p.answerBy,
       });
     } else if (r.view.waiting && !a.view.waiting) await store.closePrompts(db, r.runId);
     const was = r.view.ends ?? [], ends = e.kind === "text_delta" ? answerEnds(r.view.text, was, e.payload) : was;

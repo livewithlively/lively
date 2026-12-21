@@ -133,8 +133,8 @@ export async function factsOf(c: Conv): Promise<ConversationFacts> {
   ]);
   const v = conv[0];
   const open: OpenRun[] = runs.map((x) => ({ runId: String(x.run_id), requesterExt: str(x.requester) ?? "", threadTs: str(x.thread), stage: String(x.stage) as ProgressStage }));
-  //  본인에게만 물은 것(private)은 대화의 글로 답할 수 없다 — 물은 자리의 단추로만 받는다.
-  const prompts: OpenPrompt[] = asks.map(promptOf).filter((p) => !p.private).map((p) => ({
+  //  따로 물은 것(private)은 대화의 글로 답할 수 없다 — 물은 자리의 단추로만 받는다(away).
+  const prompts: OpenPrompt[] = asks.map(promptOf).map((p) => ({ ...(p.private ? { away: true as const } : {}),
     token: p.token, runId: p.runId, kind: p.kind, threadTs: p.thread, options: p.options, multiple: p.multiple, allowText: p.allowText, answerers: p.answerers, pressOnly: p.body?.confirm === true,
   }));
   return { known: !!v, open, prompts, last: v?.last_requester && ms(v.last_ended_at) !== null ? { requesterExt: String(v.last_requester), endedAt: ms(v.last_ended_at)! } : null };

@@ -122,7 +122,7 @@ await flowTest("mr", async ({ chk, slack, rt, bridges, jobs, owner, T1, T2, W1, 
     chk("W1 끈 뒤 새 글은 종전 경로(앱)로 간다 — 실행 코어에는 가지 않는다", evs.length === 0 && rt.of(T1).length === seen && out !== "" && !out.startsWith("run:") && !out.startsWith("conversation"), out);
     await rt.emit(T1, id, "completed", done("끄기 전에 맡긴 일의 답")); await until(() => slack.texts("C1", root).includes("끄기 전에 맡긴 일의 답")); chk("W1 끄기 전에 맡긴 일의 답은 마저 보인다", slack.texts("C1", root).includes("끄기 전에 맡긴 일의 답"));
     await conv({ ...legacy, bot_events: true }); await event({ type: "message", subtype: "bot_message", channel: "C1", channel_type: "channel", bot_id: "BWF", ts: slack.newTs(), text: "리마인더" }, { id: "EvSignal" }); await reply("U0000001", "아무도 부르지 않은 글", slack.newTs(), { id: "EvPlain" }); await quiet();
-    const o2 = await owner(`SELECT event_key, outcome FROM org_slack_bridge_event WHERE event_key IN ('e:EvSignal','e:EvPlain') ORDER BY 1`); chk("W2 켠 다리에서도 봇 글 · 부르지 않은 새 글은 종전 경로로", rt.of(T1).length === seen && o2.length === 2 && o2.every((x) => x.outcome && !x.outcome.startsWith("run:")), o2);
+    let o2 = []; await until(async () => (o2 = await owner(`SELECT event_key, outcome FROM org_slack_bridge_event WHERE event_key IN ('e:EvSignal','e:EvPlain') ORDER BY 1`)).length === 2 && o2.every((x) => x.outcome)); chk("W2 켠 다리에서도 봇 글 · 부르지 않은 새 글은 종전 경로로", rt.of(T1).length === seen && o2.length === 2 && o2.every((x) => x.outcome && !x.outcome.startsWith("run:")), o2);
     await conv({}); }
   // ── SK 소켓 모드 ──
   { const APP = ["xapp", "1", "A5SOCK", "1"].join("-"), SB = ["xoxb", "5", "sock"].join("-"); slack.apps = { [APP]: "A5SOCK" }; slack.bots[SB] = { user_id: "USOCK", bot_id: "BSOCK", team_id: "T5" }; slack.channels.C5 = { is_private: false };

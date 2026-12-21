@@ -283,6 +283,22 @@ export class SlackMessenger implements MessengerAdapter {
   }
   addressKind(address: string): "person" | "place" | null { return /^[UW][A-Z0-9]{2,30}$/.test(address) ? "person" : /^[CG][A-Z0-9]{2,30}$/.test(address) ? "place" : null; }
 
+  /** 자리에 있는 사람을 모두 훑지 않는다 — 다섯 쪽(5천 명) 안에서 못 찾으면 없는 것으로 친다(그 분께 따로 가는 편이 못 보는 것보다 낫다). */
+  async anyoneIn(channel: string, externalIds: readonly string[]): Promise<boolean> {
+    const want = new Set(externalIds);
+    try {
+      for (let cursor = "", page = 0; page < 5; page++) {
+        const r = await this.call("conversations.members", { channel, limit: 1000, ...(cursor ? { cursor } : {}) }, { json: false });
+        if (Array.isArray(r.members) && r.members.some((x) => want.has(String(x)))) return true;
+        cursor = String(objOf(r.response_metadata).next_cursor ?? "");
+        if (!cursor) return false;
+      }
+    } catch (e) {
+      //  잠깐 막힌 것을 «없다» 로 정하지 않는다 — 실행 코어가 그 사건을 다시 준다. 권한이 없어 볼 수 없는 것이면 없는 것으로 친다.
+      if (e instanceof MessengerError && (e.kind === "retry" || e.kind === "unknown")) throw e;
+    }
+    return false;
+  }
   async placeOf(channel: string): Promise<{ scope: "person" | "group" | "channel"; external: boolean }> {
     const k = `${this.o.install}|${channel}`, hit = places.get(k, this.o.now());
     if (hit) return hit;
