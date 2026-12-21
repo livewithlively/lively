@@ -30,7 +30,9 @@ export function accountRefError(a: unknown): string | null {
 
 /** 이 요청이 주인에게 어떤 쓰임인가. 주인이 직접 시킨 것도 주인이 만든 정기 업무도 아니면 null — 그 계정을 쓸 수 없다. */
 export function useOf(owner: string, r: Requester): AccountUse | null {
-  if (r.trigger === "schedule" || r.trigger === "event") return r.createdBy === owner ? "own_schedules" : null;
+  if (r.trigger === "schedule") return r.createdBy === owner ? "own_schedules" : null;
+  //  신호 — createdBy 는 경로를 만든 사람이지 글을 쓴 사람이 아니다. 주인이 허락한 것은 «내가 만든 정기 업무» 이고 남의 봇 글이 아니라서, 그 계정으로 돌리지 않는다(#6666 — 도구 · 컴퓨터와 같은 자다).
+  if (r.trigger === "event") return null;
   //  앱 · 다른 에이전트가 주인의 이름으로 부른 것은 주인이 직접 시킨 일이 아니다.
   if (r.trigger === "app_call") return null;
   return r.actor.kind === "person" && r.actor.assurance === "proven" && r.actor.memberId === owner ? "own_requests" : null;
