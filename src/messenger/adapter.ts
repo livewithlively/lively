@@ -81,12 +81,12 @@ export interface MessengerAdapter {
 /**
  * 메신저가 받지 않은 까닭 — 어떻게 이어 갈지로 가른다.
  *  unsupported — 그 기능이 없다(권한 · 요금제 · 앱 설정). feature 를 끄고 대체 표시로 다시 한다. here 면 이 자리에서만 안 된다(설치 전체를 끄지 않는다).
- *  retry — 잠깐 막혔다(속도 · 고장). afterMs 뒤에 다시 한다. 메신저가 분명히 받지 않은 것이라 다시 보내도 둘이 되지 않는다.
+ *  retry — 잠깐 막혔다(속도 · 고장 · 토큰을 가는 중). afterMs 뒤에 다시 한다. 메신저가 분명히 받지 않은 것이라 다시 보내도 둘이 되지 않는다.
  *  unknown — 답을 받지 못했다(시간 초과 · 끊김). 올라갔을 수도 있다. 새 글이면 찾아본 뒤 다시 한다.
  *  closed — 이어 쓰던 글이 이미 닫혔다(메신저의 시간 상한 · 사람이 중단).
  *  streaming — 아직 이어 쓰는 중인 글이라 고칠 수 없다(닫고 나서 고친다).
  *  gone — 그 글이 없다. 고치거나 지울 것이 없다.
- *  refused — 다시 보내도 같다(채널 없음 · 봇이 빠짐 · 토큰 만료).
+ *  refused — 다시 보내도 같다(채널 없음 · 봇이 빠짐).
  */
 export type MessengerErrorKind = "unsupported" | "retry" | "unknown" | "closed" | "streaming" | "gone" | "refused";
 export class MessengerError extends Error {

@@ -26,7 +26,7 @@ const RETRY: ReadonlySet<string> = new Set(["ratelimited", "rate_limited", "serv
 const UNKNOWN: ReadonlySet<string> = new Set(["internal_error", "fatal_error"]);
 /** 그 기능이 이 설치에 없다. */
 const NO_FEATURE: ReadonlySet<string> = new Set(["feature_disabled", "missing_scope", "unknown_method", "not_allowed_token_type", "method_deprecated", "deprecated_endpoint", "enterprise_is_restricted"]);
-/** 토큰 · 설치가 끝났다 — 어떤 대체로도 되지 않는다. */
+/** 토큰이 지금 듣지 않는다 — 어떤 대체로도 되지 않는다. 관리자가 토큰을 갈거나 다시 설치하면 풀리므로 잠깐 막힌 것으로 보고 간격을 두고 다시 한다. */
 const DEAD: ReadonlySet<string> = new Set(["invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "access_denied"]);
 const CLOSED: ReadonlySet<string> = new Set(["message_not_in_streaming_state", "stopped_by_user"]);
 
@@ -96,12 +96,12 @@ export class SlackMessenger implements MessengerAdapter {
     catch (e) { throw new MessengerError("unknown", String((e as Error)?.message ?? e).slice(0, 200)); }
     if (slackOk(r)) return r.body ?? {};
     const code = slackError(r), text = `${method}: ${code}`;
-    if (r.status === 429 || RETRY.has(code)) throw new MessengerError("retry", text, { code, afterMs: r.retryAfterS ? Math.min(r.retryAfterS, 300) * 1000 : undefined });
+    if (r.status === 429 || RETRY.has(code) || DEAD.has(code)) throw new MessengerError("retry", text, { code, afterMs: r.retryAfterS ? Math.min(r.retryAfterS, 300) * 1000 : undefined });
     if (r.truncated || r.status >= 500 || UNKNOWN.has(code)) throw new MessengerError("unknown", text, { code });
     if (CLOSED.has(code)) throw new MessengerError("closed", text, { code });
     if (code === "streaming_state_conflict") throw new MessengerError("streaming", text, { code });
     if (code === "message_not_found") throw new MessengerError("gone", text, { code });
-    if (o.feature && !DEAD.has(code)) throw new MessengerError("unsupported", text, { code, feature: o.feature, ...(NO_FEATURE.has(code) ? {} : { here: true }) });
+    if (o.feature) throw new MessengerError("unsupported", text, { code, feature: o.feature, ...(NO_FEATURE.has(code) ? {} : { here: true }) });
     throw new MessengerError("refused", text, { code });
   }
 

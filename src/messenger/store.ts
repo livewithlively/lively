@@ -138,13 +138,13 @@ export async function factsOf(c: Conv): Promise<ConversationFacts> {
 export interface RunRow extends Conv {
   runId: string; channel: string; thread: string | null; sourceTs: string | null; scope: "person" | "group" | "channel"; outside: boolean;
   requester: string | null; title: string | null; ahead: number; stopToken: string;
-  view: RunView; finale: Finale | null; shown: Shown; capsOff: string[]; rev: number; attempts: number; error: string | null; createdAt: number; endedAt: number | null; settled: boolean;
+  view: RunView; finale: Finale | null; shown: Shown; capsOff: string[]; rev: number; attempts: number; error: string | null; nextAt: number; createdAt: number; endedAt: number | null; settled: boolean;
 }
 const runOf = (x: Row): RunRow => ({
   install: String(x.installation_id), key: String(x.conversation_key), runId: String(x.run_id), channel: String(x.channel), thread: str(x.thread), sourceTs: str(x.source_ts),
   scope: String(x.scope) as RunRow["scope"], outside: x.outside === true, requester: str(x.requester), title: str(x.title), ahead: Number(x.ahead), stopToken: String(x.stop_token),
   view: x.view as RunView, finale: (x.finale as Finale | null) ?? null, shown: { ...emptyShown(), ...(x.shown as Shown) }, capsOff: (x.caps_off as string[]) ?? [],
-  rev: Number(x.rev), attempts: Number(x.attempts), error: str(x.error), createdAt: ms(x.created_at) ?? 0, endedAt: ms(x.ended_at), settled: x.settled_at !== null,
+  rev: Number(x.rev), attempts: Number(x.attempts), error: str(x.error), nextAt: ms(x.next_at) ?? 0, createdAt: ms(x.created_at) ?? 0, endedAt: ms(x.ended_at), settled: x.settled_at !== null,
 });
 export interface NewRun extends Conv { runId: string; channel: string; thread: string | null; sourceTs: string | null; scope: RunRow["scope"]; outside: boolean; requester: string | null; title: string | null }
 
@@ -167,11 +167,13 @@ export async function runByStopToken(install: string, token: string): Promise<Ru
   const x = (await rows(`SELECT * FROM ${T_RUN} WHERE installation_id = $1 AND stop_token = $2`, [install, token]))[0];
   return x ? runOf(x) : null;
 }
-/** 사건을 적용한 모습을 적고 다시 그리게 한다. 끝났으면 대화에 마지막으로 끝난 때를 남긴다. */
+/** 다시 그리게 한다 — 막혀서 쉬는 중(attempts)이면 그때까지 기다린다. */
+const WAKE = `rev = rev + 1, next_at = CASE WHEN attempts > 0 THEN GREATEST(next_at, now()) ELSE now() END`;
+/** 사건을 적용한 모습을 적고 다시 그리게 한다(막혀서 쉬는 중이면 그때까지 기다린다). 끝났으면 대화에 마지막으로 끝난 때를 남긴다. */
 export async function saveView(db: pg.PoolClient, r: RunRow, view: RunView, o: { finale?: Finale | null; ahead?: number } = {}): Promise<void> {
   const ended = view.ended !== null && r.endedAt === null;
   await db.query(
-    `UPDATE ${T_RUN} SET view = $2::jsonb, stage = $3, finale = COALESCE($4::jsonb, finale), ahead = COALESCE($5, ahead), rev = rev + 1, next_at = now(), updated_at = now(),
+    `UPDATE ${T_RUN} SET view = $2::jsonb, stage = $3, finale = COALESCE($4::jsonb, finale), ahead = COALESCE($5, ahead), ${WAKE}, updated_at = now(),
             ended_at = CASE WHEN $6 THEN now() ELSE ended_at END WHERE run_id = $1`,
     [r.runId, JSON.stringify(view), view.stage, o.finale ? JSON.stringify(o.finale) : null, o.ahead ?? null, ended]);
   if (ended) await db.query(`UPDATE ${T_CONV} SET last_ended_at = now(), last_requester = COALESCE($3, last_requester), updated_at = now() WHERE installation_id = $1 AND conversation_key = $2`, [r.install, r.key, r.requester]);
@@ -307,11 +309,11 @@ export async function closePrompts(db: pg.PoolClient, runId: string): Promise<vo
 export async function expirePrompts(): Promise<string[]> {
   return (await rows(
     `WITH late AS (UPDATE ${T_ASK} SET state = 'closed', closed_at = now(), drawn = false WHERE state IN ('new','open') AND expires_at <= now() RETURNING run_id)
-     UPDATE ${T_RUN} SET rev = rev + 1, next_at = now(), settled_at = NULL WHERE run_id IN (SELECT run_id FROM late) RETURNING run_id`)).map((x) => String(x.run_id));
+     UPDATE ${T_RUN} SET ${WAKE}, settled_at = NULL WHERE run_id IN (SELECT run_id FROM late) RETURNING run_id`)).map((x) => String(x.run_id));
 }
 /** 다시 그리게 한다. 이미 다 보인 실행이면(끝난 뒤 물음 글만 고칠 일) 다시 연다. */
 async function wakeRun(db: pg.PoolClient, runId: string): Promise<void> {
-  await db.query(`UPDATE ${T_RUN} SET rev = rev + 1, next_at = now(), settled_at = NULL WHERE run_id = $1`, [runId]);
+  await db.query(`UPDATE ${T_RUN} SET ${WAKE}, settled_at = NULL WHERE run_id = $1`, [runId]);
 }
 
 /** 정비가 볼 것이 있나 — 대부분의 워크스페이스는 없다(30초마다 조회 하나로 끝낸다). */

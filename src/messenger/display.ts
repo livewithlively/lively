@@ -6,7 +6,7 @@ import { MessengerError, type Controls, type OutMessage, type OutPlace } from ".
 import type { Installation } from "./installation.js";
 import * as store from "./store.js";
 import { ASKED_APPROVAL, ASKED_PRIVATELY, NOBODY_TO_ASK, TAKEN_BACK } from "./texts.js";
-import { applied, found, marked, plan, unsureAt, type Caps, type Pending, type Shown, type Step } from "./view.js";
+import { applied, closedElsewhere, found, marked, plan, stillOpen, unheard, type Caps, type Pending, type Shown, type Step } from "./view.js";
 
 const LEASE_S = 90;
 /** 이만큼 잇달아 안 되면 다리 상태에 남긴다. */
@@ -28,6 +28,8 @@ export async function draw(runId: string, d: DrawDeps): Promise<number | null> {
   for (let n = 0; n < 1000; n++) {
     const r = await store.leaseRun(runId, d.me, LEASE_S);
     if (!r) return null;
+    //  막혀서 쉬는 중이다 — 새 사건이 왔어도 메신저가 말한 때(또는 늘려 온 간격)까지는 부르지 않는다.
+    if (r.attempts > 0 && r.nextAt > d.now()) { await store.releaseRun(runId, d.me, r.nextAt); return r.nextAt; }
     let until: Next;
     try { until = await once(r, d); }
     catch (e) {
@@ -198,7 +200,7 @@ async function failed(inst: Installation, r: store.RunRow, ahead: Shown, step: S
     return (await store.settleRun({ ...r, shown }, d.me, why(e))) ? "stop" : null;
   };
   const skip = async (): Promise<Next> => { await save({ shown: applied(cleared, r.view, r.finale, step, now), error: why(e) }); return null; };
-  const streaming = (step.do === "part_add" || step.do === "part_close") && !!before.parts[step.index]?.stream;
+  const streaming = (step.do === "part_add" || step.do === "part_close") && before.parts[step.index]?.stream ? step : null;
   //  곁들인 표시는 잠깐 막혔다고 답을 붙잡지 않는다. 끝난 뒤의 마무리(표시 풀기 · 진행 글 걷기)만 다시 해 본다.
   if (cosmetic(step, r) && (r.view.ended ? e.kind === "unsupported" || (r.attempts >= 5 && (e.kind === "retry" || e.kind === "unknown")) : e.kind === "retry" || e.kind === "unknown")) return skip();
   switch (e.kind) {
@@ -212,17 +214,10 @@ async function failed(inst: Installation, r: store.RunRow, ahead: Shown, step: S
     case "retry": return later(cleared, e.o.afterMs);
     case "unknown":
       //  새 글이면 «올리는 중» 을 남긴다 — 다음에 찾아본 뒤 다시 한다. 이어 쓰기는 됐는지 알 수 없어 된 것으로 치고, 끝에 전문으로 고쳐 쓴다.
-      if (streaming) {
-        const as: Step = step.do === "part_close" ? { ...step, final: false } : step;
-        await save({ shown: unsureAt(applied(cleared, r.view, r.finale, as, now), (step as { index: number }).index), error: why(e) });
-        return null;
-      }
+      if (streaming) { await save({ shown: unheard(cleared, r.view, r.finale, streaming, now), error: why(e) }); return null; }
       return later(ahead.pending ? ahead : cleared);
-    //  메신저가 이미 닫은 글이다(시간 상한 · 사람의 중단) — 보인 데까지만 닫힌 글로 두고, 남은 글은 다음 글이나 고쳐 쓰기로 잇는다.
-    //   그때 처리 중 표시가 어떻게 됐는지는 알 수 없다(시간 상한이면 풀리고, 사람이 중단했으면 그대로다) — «걸려 있을 수 있다» 로 적는다: 도는 중이면 곧바로 다시 걸고, 끝나면 푼다.
-    case "closed": await save({ shown: { ...setPart({ open: false }), session: { status: "processing", at: 0 } } }); return null;
-    //  닫힌 줄 알았는데 아직 이어 쓰는 중이다 — 다시 닫는다.
-    case "streaming": return later(setPart({ open: true, stream: true, final: false }), 1_000);
+    case "closed": if (!("index" in step)) return close(cleared); await save({ shown: closedElsewhere(cleared, step.index) }); return null;
+    case "streaming": return "index" in step ? later(stillOpen(cleared, step.index), 1_000) : close(cleared);
     case "gone":
       //  사람이 그 글을 지웠다 — 다시 올리지 않는다.
       if (step.do === "note_edit" || step.do === "note_remove" || step.do === "end_note") { await save({ shown: { ...cleared, note: null } }); return null; }

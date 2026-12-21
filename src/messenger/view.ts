@@ -258,8 +258,9 @@ function endStep(i: PlanInput, f: Finale): Step {
     }
     if (!s.ended) return { do: "end_post", text: f.notice };
   } else {
-    const l = lastPart(s);
-    if (l?.p.open && l.p.stream) return { do: "part_close", index: l.index, to: l.p.to, add: "", status: i.othersOpen ? "processing" : "active", final: false };
+    //  이어 쓰던 글을 모두 닫는다 — 닫으라는 말이 닿지 않아 앞의 글이 열려 있을 수도 있다.
+    const open = s.parts.findIndex((p) => p.open && p.stream);
+    if (open >= 0) return { do: "part_close", index: open, to: s.parts[open]!.to, add: "", status: i.othersOpen ? "processing" : "active", final: false };
     //  같은 조각이 두 번 붙었을 수 있는 글 — 보인 데까지로 고쳐 쓴다.
     const torn = s.parts.findIndex((p) => p.unsure);
     if (torn >= 0) { const p = s.parts[torn]!; return { do: "part_edit", index: torn, from: p.from, to: p.to, text: partText(s.text, p.from, p.to) }; }
@@ -317,6 +318,22 @@ export function pendingOf(step: Step, now: number): Pending | null {
 
 /** 그 글에 무엇이 들어갔는지 모른다 — 끝에 전문으로 고쳐 쓴다. */
 export const unsureAt = (s: Shown, index: number): Shown => ({ ...s, parts: s.parts.map((p, n) => (n === index ? { ...p, unsure: true, final: false } : p)) });
+const partAt = (s: Shown, index: number, o: Partial<Part>): Shown => ({ ...s, parts: s.parts.map((p, n) => (n === index ? { ...p, ...o } : p)) });
+/** 처리 중 표시가 어떻게 됐는지 모른다 — «걸려 있을 수 있다» 로 적는다: 도는 중이면 곧바로 다시 걸고, 끝나면 푼다. */
+const MAYBE_ON: NonNullable<Shown["session"]> = { status: "processing", at: 0 };
+/** (순수) 이어 쓰기의 답을 듣지 못했다 — 됐는지 알 수 없어 된 것으로 치되 모르는 글로 적는다(끝에 전문으로 고쳐 쓴다). 닫기였으면 함께 바꾸려던 표시도 모른다. */
+export function unheard(s: Shown, view: RunView, finale: Finale | null, step: Extract<Step, { do: "part_add" | "part_close" }>, now: number): Shown {
+  const next = unsureAt(applied(s, view, finale, step, now), step.index);
+  return step.do === "part_close" ? { ...next, session: MAYBE_ON } : next;
+}
+/**
+ * (순수) 메신저가 이미 닫은 글이라고 답했다(시간 상한 · 사람의 중단) — 보인 데까지만 닫힌 글로 두고, 남은 글은 다음 글이나 고쳐 쓰기로 잇는다.
+ *  그때 처리 중 표시가 어떻게 됐는지도 모른다(시간 상한이면 풀리고, 사람이 중단했으면 그대로다).
+ */
+export const closedElsewhere = (s: Shown, index: number): Shown => ({ ...partAt(s, index, { open: false }), session: MAYBE_ON });
+/** (순수) 닫힌 줄 알았는데 아직 이어 쓰는 중이라고 답했다 — 다시 닫는다. */
+export const stillOpen = (s: Shown, index: number): Shown => partAt(s, index, { open: true, stream: true, final: false });
+
 /**
  * (순수) 메신저를 부르기 전에 적어 둘 모습 — 부른 뒤 적기 전에 죽어도 같은 글을 두 번 올리거나 같은 조각을 두 번 붙인 채 끝나지 않게. 적을 것이 없으면 받은 그대로.
  *  새 글은 «올리는 중»(다음에 찾아본다), 이어 쓰기는 «모르는 글»(끝에 전문으로 고쳐 쓴다)로 적는다. 고쳐 쓰기 · 지우기는 다시 해도 같아 적지 않는다.
@@ -346,7 +363,8 @@ export function applied(shown: Shown, view: RunView, finale: Finale | null, step
       break;
     case "part_add": setPart(step.index, { to: step.to, sentAt: now }); s.text = source.slice(0, step.to); break;
     case "part_close":
-      setPart(step.index, { open: false, to: step.to, sentAt: now, final: step.final });
+      //  무엇이 들어갔는지 모르는 글은 닫혔어도 맞춘 글이 아니다 — 전문으로 고쳐 쓴 뒤에 맞춘 글이 된다.
+      setPart(step.index, { open: false, to: step.to, sentAt: now, final: step.final && !s.parts[step.index]!.unsure });
       if (step.add && !s.rewrite) s.text = source.slice(0, step.to);
       s.session = { status: step.status, at: now };
       break;

@@ -60,7 +60,7 @@ export function sendInputOf(raw: Record<string, unknown>): SendInput {
 export async function send(ctx: AppCallContext, raw: Record<string, unknown>): Promise<{ output: unknown }> {
   const i = sendInputOf(raw);
   const inst = await installFor(i.via ?? null);
-  const to = await recipientOf(inst, i.to);
+  const to = await recipientOf(inst, i.to).catch((e) => { throw e instanceof MessengerError ? fail(502, "messenger_refused", `받는 곳을 메신저에서 찾지 못했습니다: ${e.o.code ?? e.message}`) : e; });
   //  찾을 것은 모두 먼저 찾는다 — 적은 뒤에 여기서 막히면 보내지도 않은 글이 «보냈는지 모른다» 로 남는다.
   const [app, requester] = await Promise.all([getApp(ctx.callerAppId).catch(() => null), getMember(ctx.requesterMemberId)]);
   const people = (await Promise.all((i.call ?? []).map((k) => recipientOf(inst, k).catch(() => null)))).filter((x): x is Recipient => x?.kind === "person").map((x) => x.address);

@@ -44,7 +44,7 @@ await flowTest("mt", async ({ chk, slack, rt, engine, port, bridges, owner, T1, 
     chk("R6 이어 쓴 뒤 적기 전에 죽어도 끝에 남는 답은 전문 하나", died && J(slack.texts("C1", root)) === J([whole]) && !slack.visible("C1", root)[0].streaming, [died, slack.texts("C1", root)]); }
 
   // ── R7 오래 멈춘 메신저 · R9 우리 쪽 고장 ──
-  { const { root, id } = await ask("슬랙이 오래 멈춤"); await quiet(); await owner(`UPDATE org_messenger_run SET attempts = 40 WHERE run_id = $1`, [id]); slack.fault("chat.postMessage", "down", 1); await rt.emit(T1, id, "completed", done("몇 시간 뒤에라도 오는 답"));
+  { const { root, id } = await ask("슬랙이 오래 멈춤"); await quiet(); await owner(`UPDATE org_messenger_run SET attempts = 40, next_at = now() WHERE run_id = $1`, [id]); slack.fault("chat.postMessage", "down", 1); await rt.emit(T1, id, "completed", done("몇 시간 뒤에라도 오는 답"));
     await until(async () => Number((await rowOf(id)).attempts) === 41, 5000); await quiet(); const w = await rowOf(id); chk("R7 마흔 번 넘게 안 됐어도 닫지 않고 뜸하게 다시 한다", w.settled_at === null && new Date(w.next_at) - Date.now() > 5 * 60_000 && slack.texts("C1", root).length === 0, [w.settled_at, w.next_at]);
     await due(id); await until(() => slack.texts("C1", root).length === 1); await quiet(); chk("R7 메신저가 돌아오면 답 하나", J(slack.texts("C1", root)) === J(["몇 시간 뒤에라도 오는 답"]), slack.texts("C1", root)); }
   { const { root, id } = await ask("토큰이 사라짐"); await quiet(); const secret = (v) => inT(async () => { if (v) await setMemberSecret(GATEWAY_OWNER, "slack_bridge_bot", "w1-liv", { secret: v, meta: {} }, "pgt"); else await deleteMemberSecret(GATEWAY_OWNER, "slack_bridge_bot", "w1-liv"); clearSlackInstallations(); });
