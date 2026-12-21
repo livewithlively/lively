@@ -554,15 +554,32 @@ export function openAppBig(appId: string, opts?: { page?: string; title?: string
   void openAppUi(appId, opts);
 }
 
+//  #6669 제 머리줄과 «본문만» 모드가 있는 앱 — 크게 보기(덮개 · #/full 탭)에서도 바깥 머리줄(이름 · 새 탭에서 열기 · 닫기)을 접어 달라는 말
+//   (lively.ui.chrome)을 받는다. 그 밖의 앱은 종전대로 받을 쪽이 없다(capabilities.chrome = false · ui/chrome 은 {ok:false}).
+//   호스트 메뉴 · 화면 가득(menu · expand)은 어느 앱에도 이 자리에 없다.
+const HEADLESS_OK = new Set(['deck-edit']);
+const HEADLESS_CLASS = 'v2-appui--headless';
+
 export async function openAppUi(appId: string, opts?: { page?: string; title?: string; sessionId?: string; full?: boolean; onClose?: () => void }): Promise<boolean> {
   try {
-    const f = await mountAppUiFrame(appId, opts);
+    //  접은 머리줄은 자리를 차지하지 않고(본문이 화면을 다 쓴다) 위쪽 가장자리에 마우스를 대거나 키보드 초점이 들 때만 본문 위에 뜬다
+    //   (40-v2.css .v2-appui--headless) — 앱이 멈추거나 되돌려 달라는 말을 못 해도 닫기에 닿는다. 새 문서(처음 · 다시 불러옴)가 인사하면
+    //   잠깐 기다렸다가 그 문서가 다시 청하지 않으면 되돌린다(세션의 앱 칸과 같은 규칙 — session-app-pane.ts onChrome).
+    //   box 는 이 덮개의 것이다 — 닫힌 뒤 늦게 온 타이머는 떼어 낸 요소만 만진다(새 덮개는 늘 머리줄이 선 채로 선다).
+    let box: HTMLElement | null = null, headT = 0;
+    const onChrome = (c: { head: boolean; init?: boolean }): void => {
+      if (headT) { window.clearTimeout(headT); headT = 0; }
+      if (!box) return;
+      const b = box;
+      if (c.init) { if (b.classList.contains(HEADLESS_CLASS)) headT = window.setTimeout(() => { headT = 0; b.classList.remove(HEADLESS_CLASS); }, 700); return; }
+      b.classList.toggle(HEADLESS_CLASS, !c.head);
+    };
+    const f = await mountAppUiFrame(appId, HEADLESS_OK.has(appId) ? { ...opts, onChrome } : opts);
     //  앞의 덮개는 조용히 걷는다 — 그 덮개의 닫기 뒷일(onClose: 창 닫기·되돌아가기)을 새 덮개를 여는 자리에서 돌리지 않는다(#4480).
     dismissAppUi();
     openFrame = f;
     onCloseFn = opts?.onClose || null;
-    uiEl = el('div', { class: 'v2-appui-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': (opts?.title || appId) + ' 앱' },
-      el('div', { class: 'v2-appui' },
+    box = el('div', { class: 'v2-appui' },
         el('div', { class: 'v2-appui-h' },
           el('b', { class: 'v2-appui-t', text: opts?.title || appId }),
           el('span', { class: 'v2-appui-badge', text: '앱 UI' }),
@@ -573,7 +590,8 @@ export async function openAppUi(appId: string, opts?: { page?: string; title?: s
           //  «(Esc)» 안내는 걷었다(2026-10-16 상민님) — 앱 화면을 한 번 누르면 Esc 는 앱 문서로 가서 셸이 못 받는다. 키(uiKey)는 셸에 초점이
           //   있을 때만 먹으니 남기되 늘 되는 것처럼 적지 않는다.
           el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => closeAppUi() }, el('span', { text: '닫기' }))),
-        f.root));
+        f.root) as HTMLElement;
+    uiEl = el('div', { class: 'v2-appui-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': (opts?.title || appId) + ' 앱' }, box);
     document.body.append(uiEl as HTMLElement);
     document.addEventListener('keydown', uiKey);
     //  #4480 초점을 덮개로 옮긴다 — 세션 터미널(iframe)에 초점이 있던 채 열면(터미널 안의 셸 링크로 연 크게 보기) 키가 덮개 뒤에 숨은
