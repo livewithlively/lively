@@ -859,7 +859,7 @@ CREATE TABLE IF NOT EXISTS agent_feedback (
   author_member text NOT NULL,                        -- 남긴 사람(구성원 id) — 에이전트는 남기지 못한다
   body_md       text NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
-  delivered_run bigint,                               -- 처음 실린 실행(org_app_ai_run.id — 외래키 없이 값만)
+  delivered_run bigint,                               -- 처음 실린 실행(org_agent_run.id · 2026-12-22 전의 것은 org_app_ai_run.id — 외래키 없이 값만)
   delivered_at  timestamptz
 )`,
   `CREATE INDEX IF NOT EXISTS agent_feedback_agent_idx ON agent_feedback (agent_id, id DESC)`,

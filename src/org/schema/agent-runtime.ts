@@ -75,6 +75,9 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       ended_at TIMESTAMPTZ,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
+  //  work — 대화의 말이 아니라 맡긴 일(정기 업무 · 깨우기 · 신호 · 앱의 부탁)이면 그 할 일 { agentKey, routine, title, text, timeoutMin }. 대화의 말이면 비어 있다. prompt 는 그 일에 덧붙은 말이다.
+  await pool.query(`ALTER TABLE org_agent_run ADD COLUMN IF NOT EXISTS work JSONB`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_work_idx ON org_agent_run((work->>'agentKey'), id DESC) WHERE work IS NOT NULL`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_conv_idx ON org_agent_run(conversation_id, id)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_open_idx ON org_agent_run(conversation_id, state) WHERE ended_at IS NULL`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_requester_idx ON org_agent_run(requester_member, id DESC) WHERE requester_member IS NOT NULL`);

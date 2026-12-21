@@ -3,7 +3,7 @@
 import {
   CONTRACT_VERSION,
   type ActorRef, type ApprovalAsk, type ApprovalChoice, type Audience, type AuthorizeInput, type AuthorizeResult, type DecideResult, type DeliveryTarget, type InboundKind, type InboundPayloads,
-  type InboundRequest, type MessengerPort, type OutboundEvent, type PolicyInput, type PolicyPort, type PolicyResult, type RunSkill,
+  type InboundRequest, type MessengerPort, type OutboundEvent, type PolicyInput, type PolicyPort, type PolicyResult, type RunSetup, type RunSkill, type WorkBrief, type WorkBriefResult, type WorkRequest, type WorkTrigger,
 } from "./contract.js";
 import type { SegmentExecutor, SegmentLook, SegmentOutcome, SegmentStart, SegmentStartError } from "./executor.js";
 
@@ -41,6 +41,17 @@ export function inbound<K extends InboundKind>(kind: K, payload: InboundPayloads
   } as InboundRequest;
 }
 
+/** 정기 업무를 맡기는 쪽 — 그 에이전트 자신의 정해 둔 업무다. */
+export const CLOCK: ActorRef = { system: "lively", externalId: "schedule", kind: "automation", memberId: null, standing: "unknown", assurance: "none", displayName: "정해 둔 때" };
+/** 일 하나 — 안 준 칸은 «리브의 매일 업무 daily 가 정해 둔 때에 깨어났다» 다. */
+export function work(o: Partial<WorkRequest> & { eventId: string; trigger?: WorkTrigger; actor?: ActorRef; createdBy?: string | null; appId?: string | null }): WorkRequest {
+  const { trigger, actor, createdBy, appId, ...rest } = o;
+  return {
+    v: CONTRACT_VERSION, workspaceId: W1, agentKey: LIV.key, routine: "daily", text: "", reply: null,
+    requester: { actor: actor ?? CLOCK, trigger: trigger ?? "schedule", createdBy: createdBy ?? null, appId: appId ?? null }, ...rest,
+  };
+}
+
 export const LIV = { key: "liv", name: "리브", memberId: "agent-liv", sponsor: "u1" } as const;
 
 /** 고정 정책 — 자리에 따라 신원만 갈린다. 시험이 바꿔 가며 거절 · 판 바뀜 · 승인을 만든다. */
@@ -48,6 +59,11 @@ export class FixedPolicy implements PolicyPort {
   readonly seen: PolicyInput[] = [];
   version = "v1";
   tools: string[] = ["knowledge_search", "knowledge_get"];
+  /** 실행 환경 — 없으면 정책이 적지 않은 것(PLAIN_SETUP)이다. */
+  setup: RunSetup | null = null;
+  /** 정해 둔 업무 — key → 할 일. 여기 없는 업무는 거절한다. */
+  readonly routines = new Map<string, WorkBrief>([["daily", { title: "하루 점검", text: "오늘 것을 점검한다.", timeoutMin: 20, feedbackIds: [7] }]]);
+  readonly taken: Array<{ runId: string; brief: WorkBrief }> = [];
   /** 있으면 모든 resolvePolicy 가 이 답을 준다(정책 철회 · 판정 실패). */
   refuse: Extract<PolicyResult, { ok: false }> | null = null;
   /** capability → 답. 없으면 상한(tools) 안이면 허용, 밖이면 거절. */
@@ -67,9 +83,16 @@ export class FixedPolicy implements PolicyPort {
     const personal = input.mode === "personal" && !!input.requester.actor.memberId;
     return { ok: true, policy: {
       agent: { ...LIV }, identity: personal ? { kind: "member", memberId: input.requester.actor.memberId! } : { kind: "agent", memberId: LIV.memberId },
-      version: `${this.version}:${personal ? input.requester.actor.memberId : "agent"}`, instructions: "맡은 일을 한다.", assets: [], tools: [...this.tools], output: input.audience,
+      version: `${this.version}:${personal ? input.requester.actor.memberId : "agent"}`, instructions: "맡은 일을 한다.", assets: [], tools: [...this.tools], output: input.audience, ...(this.setup ? { setup: this.setup } : {}),
     } };
   }
+  async workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null }): Promise<WorkBriefResult> {
+    if (this.refuse) return this.refuse;
+    if (i.routine === null) return { ok: true, brief: { title: i.trigger === "manual" ? "지금 깨움" : "요청", text: i.trigger === "manual" ? "밀린 것부터 본다." : "", timeoutMin: null, feedbackIds: [] } };
+    const brief = this.routines.get(i.routine);
+    return brief ? { ok: true, brief } : { ok: false, code: "bad_input", message: `'${i.routine}' 업무가 없습니다` };
+  }
+  async workTaken(runId: string, brief: WorkBrief): Promise<void> { this.taken.push({ runId, brief }); }
   async outputNow(runId: string): Promise<Audience | null> { return this.narrowed.get(runId) ?? this.seen.filter((x) => x.runId === runId).at(-1)?.audience ?? null; }
   async authorize(input: AuthorizeInput): Promise<AuthorizeResult> {
     return this.rules.get(input.capability) ?? (this.tools.includes(input.capability) ? { effect: "allow" } : { effect: "deny", code: "not_in_ceiling", message: "이 실행이 쓸 수 있는 도구가 아닙니다" });
