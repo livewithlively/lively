@@ -43,7 +43,7 @@ const T = {
   async "C9 허락 · 거두기는 주인만"() { const w = make(); await w.a.port.choose(AG, me("u2"), "boss", { expectedVersion: 0 }); const a = await errOf(w.a.port.consent(AG, "boss", ["own_requests"])); const v = await w.a.port.consent(AG, "u2", ["own_requests", "own_schedules"]); const b = await errOf(w.a.port.revoke(AG, "boss")); return [a?.status === 403 && b?.status === 403 && v.consent.uses.length === 2, { a: a?.status, b: b?.status, v }]; },
   async "C10 거두면 곧바로 못 쓰고, 도는 실행을 다시 본다"() {
     const w = make(); await w.a.port.choose(AG, me("u1"), "u1", { expectedVersion: 0, uses: ["own_requests"] }); const before = await w.a.stopReason(AG, me("u1")); const v = await w.a.port.revoke(AG, "u1"); const after = await w.a.stopReason(AG, me("u1"));
-    return [before === null && !v.consent.granted && v.consent.at === null && w.rechecks === 1 && !!after && (await w.a.judge({ agentKey: AG, requester: said(U1) })).availability.code === "consent_required", { v, before, after }];
+    return [before === null && !v.consent.granted && v.consent.at === null && w.rechecks === 2 && !!after && (await w.a.judge({ agentKey: AG, requester: said(U1) })).availability.code === "consent_required", { v, before, after }];
   },
   async "C11 활동하지 않는 사람 · 공용으로 켜지지 않은 구독 · 틀린 꼴은 지정하지 못한다"() { const w = make(); const rs = []; for (const a of [me("gone"), { kind: "service_seat", provider: "anthropic", memberId: "u1" }, { kind: "member", provider: "anthropic" }, { kind: "member", provider: "x", memberId: "u1" }]) rs.push((await errOf(w.a.port.choose(AG, a, "boss", { expectedVersion: 0 })))?.status); return [rs.every((s) => s === 400) && !(await w.a.port.view(AG)).chosen, rs]; },
   async "C12 허락할 쓰임이 비었거나 모르는 값이면 받지 않는다"() { const w = make(); await w.a.port.choose(AG, me("u2"), "boss", { expectedVersion: 0 }); const rs = []; for (const u of [[], ["others"], "own_requests", null]) rs.push((await errOf(w.a.port.consent(AG, "u2", u)))?.status); return [rs.every((s) => s === 400), rs]; },
@@ -55,6 +55,10 @@ const T = {
   async "C15 고를 것 — 공용 키 · 켜진 공용 구독 · 내 계정, 지금 지정이 그 밖이면 그것도"() {
     const w = make(); await w.a.port.choose(AG, me("u2"), "boss", { expectedVersion: 0 }); const c = await w.a.port.choices(AG, "u1"); const kinds = c.map((x) => `${x.account.kind}:${x.account.memberId ?? ""}:${x.needsConsent}:${x.availability.code}`);
     return [J(kinds) === J(["workspace_key::false:ready", "service_seat:__acct_seat:false:ready", "member:u1:true:consent_required", "member:u2:true:consent_required"]), kinds];
+  },
+  async "C16 다른 계정으로 바꾸면 도는 실행을 곧바로 다시 본다 — 같은 계정이면 그대로 둔다"() {
+    const w = make(); await w.a.port.choose(AG, KEY, "boss", { expectedVersion: 0 }); const same = w.rechecks; await w.a.port.choose(AG, me("u1"), "u1", { expectedVersion: 1, uses: ["own_requests"] }); const moved = w.rechecks; await w.a.port.choose(AG, me("u1"), "u1", { expectedVersion: 2, uses: ["own_requests", "own_schedules"] });
+    return [same === 0 && moved === 1 && w.rechecks === 1, { same, moved, after: w.rechecks }];
   },
   async "K1 공용 키가 틀려 실패하면 잠시 막고, 그 뒤에 키를 바꾸면 곧바로 풀린다 · 앞서 등록한 키는 그대로 막힌다"() {
     const w = make({ now: Date.UTC(2026, 11, 21, 9) }); const q = { agentKey: AG, requester: said(U2) }; const code = async () => (await w.a.judge(q)).availability.code;

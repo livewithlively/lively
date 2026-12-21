@@ -274,6 +274,11 @@ const T = {
   },
   async "S6 다시 해도 안 될 실패면 곧바로 끝낸다"() { const w = world(); w.exec.failStart.push(new SegmentStartError("이 배포에서는 띄울 수 없어요", false, "executor_off")); const r = await w.say("해 줘"); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.code === "executor_off" && e.payload.retryable === false && w.delayed.length === 0, e]; },
   async "S7 두 프로세스가 함께 띄워도 하나만 돈다"() { const w = world(); const v = world(w); const r = await w.say("해 줘", { hold: true }); w.quick.length = 0; const c = Number(r.conversationId.slice(1)); await Promise.all([w.rt.startNext(c), v.rt.startNext(c), w.rt.startNext(c)]); return [w.exec.started.length === 1, w.exec.started.length]; },
+  async "S9 띄우는 사이 구간이 끝났으면 늦게 뜬 것을 거둔다 — 다른 쪽이 이미 적은 같은 작업은 거두지 않는다"() {
+    const go = async (sql) => { const w = world(); const start = w.exec.start.bind(w.exec); w.exec.start = async (s) => { const r = await start(s); await itemsPool.query(sql, [Number(s.runId.slice(1)), r.ref].slice(0, sql.includes("$2") ? 2 : 1)); return r; }; await w.say("해 줘"); return w.exec; };
+    const late = await go(`UPDATE org_agent_run_segment SET state='ended', outcome='{"status":"cancelled","reason":null}', ended_at=now() WHERE run_id=$1`); const twin = await go(`UPDATE org_agent_run_segment SET state='running', exec_ref=$2, lease_until=NULL WHERE run_id=$1`);
+    return [late.started.length === 1 && late.abandoned.length === 1 && late.abandoned[0] === late.started[0].key && twin.started.length === 1 && twin.abandoned.length === 0, { late: late.abandoned, twin: twin.abandoned }];
+  },
   async "S8 도구가 줄면 앞 기록을 잇지 않고, 보이지 않은 글도 싣지 않는다"() {
     const s = await running(); const { waitId } = await s.w.rt.askChoice(s.id, ASK); await s.w.done(s.id, "비공개 자료에서 읽은 숫자 777"); s.w.policy.tools = ["knowledge_get"]; await s.w.send("choice", { waitId, optionIds: ["a"] }); const seg = s.w.exec.of(s.id)[1];
     return [seg.resumeRef === null && seg.prompt.includes("합계 내 줘") && seg.prompt.includes("가안") && !seg.prompt.includes("777"), seg.prompt];

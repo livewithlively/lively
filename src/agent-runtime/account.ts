@@ -25,7 +25,7 @@ export interface AccountDeps {
   defaultAgent(): Promise<string | null>;
   nameOf(memberId: string): Promise<string>;
   audit(c: Db, agentKey: string, op: string, before: unknown, after: unknown, actor: string): Promise<void>;
-  /** 허락이 거둬졌다 — 도는 실행을 곧바로 다시 본다. */
+  /** 허락이 거둬졌거나 계정이 바뀌었다 — 도는 실행을 곧바로 다시 본다. */
   recheck(): void;
   now(): number;
 }
@@ -137,12 +137,16 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       if (account.kind === "member" && !(await d.activeHuman(account.memberId))) throw new HttpError(400, "이 워크스페이스에서 활동 중인 사람의 계정만 지정할 수 있습니다", { body: { code: "not_active" } });
       if (account.kind === "service_seat" && !(await d.seatOn(account.memberId))) throw new HttpError(400, "공용 구독으로 켜진 계정이 아닙니다", { body: { code: "not_a_seat" } });
       const clean: AccountRef = account.kind === "workspace_key" ? { kind: account.kind, provider: account.provider } : { kind: account.kind, provider: account.provider, memberId: account.memberId };
-      return change(agentKey, "choose", actor, (cur) => {
+      let moved = false;
+      const v = await change(agentKey, "choose", actor, (cur) => {
         if ((cur?.version ?? 0) !== o.expectedVersion) throw stale();
         const same = sameAccount(cur?.account ?? null, clean);
         if (same && !uses.length) return null;
+        moved = !sameAccount(cur?.account ?? DEFAULT_ACCOUNT, clean);
         return { account: clean, uses };
       });
+      if (moved) d.recheck();   // 앞 계정으로 도는 실행을 멈춘다
+      return v;
     },
     async consent(agentKey, owner, uses) {
       const xs = usesOf(uses);

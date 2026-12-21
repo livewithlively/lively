@@ -10,7 +10,8 @@ const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { SINGLE_TENANT_ID } = await import(`${DIST}/db/tenant-column.js`);
 const { createRuntime } = await import(`${DIST}/agent-runtime/runtime.js`);
 const { createAccounts } = await import(`${DIST}/agent-runtime/account.js`);
-const { jobExecutor, outcomeOfJob } = await import(`${DIST}/agent-runtime/job-executor.js`);
+const { jobExecutor, outcomeOfJob, failureText } = await import(`${DIST}/agent-runtime/job-executor.js`);
+const { troubleOf } = await import(`${DIST}/agent-runtime/account-plan.js`);
 const bridge = await import(`${DIST}/agent-runtime/job-bridge.js`);
 const rtStore = await import(`${DIST}/agent-runtime/store.js`);
 const ports = await import(`${DIST}/agent-runtime/ports.js`);
@@ -143,8 +144,13 @@ const T = {
     const w = world(); await w.member(); w.login.delete("u1"); const r = await w.say("해 줘"); const e = w.last(r.runId); w.login.add("u1"); const b = await w.say("다시"); w.login.delete("u1"); const x = await errOf(w.boot(b.runId)); await w.drain(); const f = w.last(b.runId);
     return [e.payload.code === "login_required" && x?.status === 410 && f.kind === "failed" && f.payload.code === "login_required", { e, x: x?.message, f }];
   },
+  async "A10 모델이 쓴 답의 글로는 계정을 막지 않는다 — 하네스가 오류로 끝냈을 때의 글만 본다"() {
+    const why = (result, error) => troubleOf(failureText({ error, result }), Date.now())?.kind ?? null; const said = "문서의 «Invalid API key» 와 credit balance is too low 를 고쳤습니다", stop = "실행 시간 상한을 넘겨 멈췄습니다";
+    const r = [why({ text: said, is_error: false }, stop), why({ text: said }, stop), why(null, stop), why({ text: "Credit balance is too low", is_error: true }, "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다"), why({ text: "Not logged in · Please run /login", is_error: true }, null)];
+    return [J(r) === J([null, null, null, "limit", "login"]), r];
+  },
   async "A9 로그인 때문에 못 돌았다 — 공용 키면 키를, 구독이면 로그인을 말한다"() {
-    const of = (account_kind) => outcomeOfJob({ status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", result: { text: "Not logged in · Please run /login" }, ended_at: new Date().toISOString(), account_kind }); const k = of("api_key"), m = of("subscription");
+    const of = (account_kind) => outcomeOfJob({ status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", result: { text: "Not logged in · Please run /login", is_error: true }, ended_at: new Date().toISOString(), account_kind }); const k = of("api_key"), m = of("subscription");
     return [k.code === "login_required" && m.code === "login_required" && /API 키/.test(k.message) && !/로그인/.test(k.message) && /로그인/.test(m.message) && !/login|Claude/.test(k.message + m.message), { k, m }];
   },
   async "A8 있다던 로그인을 막상 못 빌리면 띄우지 않고, 갱신하는 중이면 잠시 뒤 다시 한다"() {

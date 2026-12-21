@@ -28,7 +28,10 @@ export const accountOfJob = (j: Pick<AgentJobRow, "account_kind" | "account_memb
   j.account_kind === "api_key" || !j.account_member ? { kind: "workspace_key", provider: "anthropic" } : { kind: sharedSeat ? "service_seat" : "member", provider: "anthropic", memberId: j.account_member };
 
 /** 실패 글(작업 행의 오류 + 하네스의 마지막 말). */
-export const failureText = (j: Pick<AgentJobRow, "error" | "result">): string => [String((j.result as { text?: unknown } | null)?.text ?? ""), j.error ?? ""].filter(Boolean).join("\n");
+export const failureText = (j: Pick<AgentJobRow, "error" | "result">): string => {
+  const r = j.result as { text?: unknown; is_error?: unknown } | null;
+  return [r?.is_error === true ? String(r.text ?? "") : "", j.error ?? ""].filter(Boolean).join("\n");
+};
 
 /** 끝난 작업 → 구간의 끝. 문장은 맡긴 사람에게 보인다 — 하네스 · 컨테이너의 말은 싣지 않는다. */
 export function outcomeOfJob(j: Pick<AgentJobRow, "status" | "error" | "result" | "ended_at" | "account_kind">): SegmentOutcome {

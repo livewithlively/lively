@@ -104,13 +104,16 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       const { getMember } = await import("../org/store/members.js");
       //  #5827 1단계 — 에이전트가 박힌 작업이고 그 에이전트에 구성원이 이어져 있으면 그 구성원으로 돈다(작업 토큰 — mintMcpToken). 앱 동의는 보지 않는다
       //   (에이전트는 요청자의 앱 동의가 아니라 자기 손발로 좁혀진다). 구성원이 활성인가만 본다 — 멈춤 · 물러남이면 구성원이 꺼져 있다(agent-member.stateOf).
+      //  #6667 에이전트의 작업이면 실행 계정부터 본다 — 지정이 바뀌었거나 주인이 허락을 거뒀으면 멈춘다(구성원이 아직 이어지지 않은 에이전트도).
+      const agentKey = await store.agentJobRecordAgent(job.id);
+      if (agentKey) {
+        const [{ assertAccountStillAllowed }, { agentAccounts }] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]);
+        await assertAccountStillAllowed(job, agentKey, await agentAccounts());
+      }
       const agentMember = await agentJobMember(job);
       if (agentMember) {
         const am = await getMember(agentMember);
         if (!am || am.state !== "active") throw new HttpError(409, `에이전트 구성원(${agentMember})이 활성이 아닙니다 — 에이전트가 멈췄거나 물러났습니다`);
-        //  #6667 실행 계정의 지정이 바뀌었거나 주인이 허락을 거뒀으면 멈춘다.
-        const [{ assertAccountStillAllowed }, { agentAccounts }] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]);
-        await assertAccountStillAllowed(job, (await store.agentJobRecordAgent(job.id))!, await agentAccounts());
         return;
       }
       const seat = jobSeatMember(job);
