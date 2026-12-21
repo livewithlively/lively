@@ -844,6 +844,12 @@ export interface CreateInput {
   //  «그 대화를 도는 세션» 으로 찾아져야 다시 부른 복원이 새로 만들지 않고 이리로 잇는다(routes.ts restore · restore-adopt.ts).
   //  resume(argv)과 따로 둔다: picker 로 뜨는 복원도 매핑은 승계한다(routes.ts carryConvMapping 과 같은 값).
   carryConv?: { convId: string; transcriptPath?: string | null };
+  // #6053 — **복원 전용**: 이어받는(resume) codex 대화의 기록 파일 경로(그 세션 행의 transcript_path — 훅이 보고한 값).
+  //  여럿이 쓰는 컴퓨터가 세션을 구성원별 CODEX_HOME 으로 띄우게 된 뒤(#6355), 그 전에 만든 대화의 기록은 그 컴퓨터의 기본
+  //  codex 홈(~/.codex)에 남아 `codex resume <id>` 가 못 찾았다. 노드가 이 경로를 근거로 그 기록을 구성원 홈에 **복사**해 둔다
+  //  (createSession · session-fork-copy.adoptHostCodexRollout). 값은 복원 라우트만 싣는다 — 그 세션 행의 주인을 확인한 자리다.
+  //  사람의 요청 본문(sessionInputFromBody)에서는 읽지 않는다: 대화 id 만으로 남의 기록을 제 홈으로 가져오는 길이 되면 안 된다.
+  resumeRollout?: string;
   // #1516 — 로그인 전용 세션: 이 하네스의 **로그인 명령**을 셸에서 돌린다(하네스 TUI 를 띄우지 않는다).
   //  자격이 만료된 상태에서 그 하네스로 세션을 열면 즉사해 로그인 자체가 불가능하기 때문(harnessLoginArgv 주석).
   //  harness 는 'shell' 로 보낸다 — 이 세션은 AI 세션이 아니라 로그인 절차용이다.
@@ -1032,17 +1038,35 @@ export const STOP_RULE_HARNESSES: ReadonlySet<string> = new Set(["claude", "code
 //  `${harnessKey}` 로 폴백했는데, 그 폴백은 **key 를 실행 명령으로 안내**한다 — antigravity 는 bin 이 `agy` 라
 //  "antigravity 를 입력하면 다시 시작합니다"가 되어 **없는 명령**을 시킨다(command not found → 사용자는 두 번 막힌다).
 //  라벨 뒤 조사(이/가)도 라벨마다 갈리므로 문장을 `<라벨> — <서술>` 로 두어 하네스가 늘어도 한국어가 안 깨지게 한다.
-export function harnessFailNotice(harnessKey: string): string {
+//
+// ⚠ 이어 열기로 띄운 판(opts.resumed)은 원인이 하나 더 있다 (#6053, 2026-12-21 원준님 실측): 그 대화의 기록이 **이 세션이 읽는
+//  설정 폴더에 없으면** codex 는 «No saved session found with ID …» 로 곧바로 끝난다(종료코드 1). 종전 안내는 그 자리에서도
+//  «로그인이 만료됐을 때 가장 흔합니다» 라고만 해서, 사람이 멀쩡한 로그인을 지우고 다시 했다(그래도 옛 대화는 안 열린다).
+//  셸은 종료코드만 알고 원인을 모르므로 둘을 **구분하는 법**을 먼저 적는다 — 위 영문 메시지가 어느 쪽인지 사람이 읽는다.
+//  하네스 종료 규칙 런처(LAUNCH_STOP_SH)는 그 경우 ② 가 새 대화로 다시 띄우므로 이 갈래가 필요 없다(그쪽엔 싣지 않는다).
+export function harnessFailNotice(harnessKey: string, opts: { resumed?: boolean } = {}): string {
   const line = "─".repeat(60);
   const h = HARNESSES.find((x) => x.key === harnessKey);
   const label = h?.label || harnessKey;
   const bin = h?.bin || harnessKey;   // 모르는 하네스·실행 파일이 빈 하네스면 key 로 폴백(빈 명령 줄을 안내하지 않는다)
+  const resumed = opts.resumed
+    ? [
+      "위 메시지가 «No saved session found» 처럼 대화를 찾지 못했다는 내용이면 로그인 문제가 아닙니다 —",
+      "이어서 열 대화의 기록이 이 컴퓨터에 없는 것입니다. 아래를 입력하면 새 대화로 시작합니다:",
+      "",
+      `    ${bin}`,
+      "",
+    ]
+    : [];
   const body = h?.loginCmd
     ? [
       // 자격 만료가 주원인이고 셸 한 줄로 복구되는 하네스(codex) — 재시작보다 로그인이 먼저다.
       `${label} — 시작하지 못하고 종료됐습니다. 위 영문 메시지가 원인입니다.`,
       "",
-      "로그인이 만료됐을 때 가장 흔합니다. 아래 한 줄을 복사해 붙여넣고 Enter 를 누르세요:",
+      ...resumed,
+      resumed.length
+        ? "그 밖에는 로그인이 만료됐을 때가 가장 흔합니다. 아래 한 줄을 복사해 붙여넣고 Enter 를 누르세요:"
+        : "로그인이 만료됐을 때 가장 흔합니다. 아래 한 줄을 복사해 붙여넣고 Enter 를 누르세요:",
       "",
       `    ${h.loginCmd}`,
       "",
@@ -1168,7 +1192,9 @@ export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: s
     const nres = Number.isInteger(opts.resumeArgc) && (opts.resumeArgc as number) > 0 ? String(opts.resumeArgc) : "0";
     return ["sh", "-c", withProbe(LAUNCH_STOP_SH, probe), "lively-launch", harnessFailNotice(harnessKey), harnessNotFoundNotice(harnessKey), nres, ...argv];
   }
-  return ["sh", "-c", withProbe(LAUNCH_SH, probe), "lively-launch", harnessFailNotice(harnessKey), harnessNotFoundNotice(harnessKey), ...argv];
+  //  #6053 — 이어 열기로 띄운 판이면 «대화를 못 찾음» 과 «로그인 만료» 를 구분하는 안내를 준다(harnessFailNotice 머리말).
+  const resumed = Number.isInteger(opts.resumeArgc) && (opts.resumeArgc as number) > 0;
+  return ["sh", "-c", withProbe(LAUNCH_SH, probe), "lively-launch", harnessFailNotice(harnessKey, { resumed }), harnessNotFoundNotice(harnessKey), ...argv];
 }
 
 // 로그인 전용 세션(#1516) — 관리탭 [연결된 AI 계정]의 [로그인]이 여는 세션.

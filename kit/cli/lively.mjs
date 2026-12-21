@@ -183,7 +183,17 @@ function claudeConfigDir(home, env = process.env) {
   return (c === r || c.startsWith(r + "/")) ? ccd : join(home, ".claude");
 }
 const CLAUDE_DIR = claudeConfigDir(HOME);
-const CODEX_CFG = join(HOME, ".codex", "config.toml");
+// codex 설정 디렉터리 — CODEX_HOME(여럿이 쓰는 컴퓨터의 구성원별 자리 #6355) > <HOME>/.codex. 규칙은 위 claudeConfigDir 와 같다
+//  (정본 harness-registry.codexHomeDir, #6053 — 설치기가 배선을 심는 자리와 «배선됐나» 를 보는 자리가 같아야 한다).
+function codexHomeDir(home, env = process.env) {
+  const ch = String(env.CODEX_HOME || "").trim();
+  if (!ch) return join(home, ".codex");
+  if (!env.LIVELY_HOME) return ch;
+  const norm = (p) => { const s = String(p || "").replace(/[\\/]+/g, "/").replace(/\/+$/, ""); return process.platform === "win32" ? s.toLowerCase() : s; };
+  const c = norm(ch), r = norm(env.LIVELY_HOME);
+  return (c === r || c.startsWith(r + "/")) ? ch : join(home, ".codex");
+}
+const CODEX_CFG = join(codexHomeDir(HOME), "config.toml");
 // opencode 는 XDG 규약 — `~/.opencode` 가 아니다. `XDG_CONFIG_HOME || homedir()/.config` + 앱이름이고
 //  이 계산은 플랫폼 무관이다(#1519 실측). 설치기·제거기와 같은 계산이어야 진단이 실제 배선을 본다.
 const OPENCODE_DIR = join(process.env.LIVELY_HOME ? join(HOME, ".config") : (process.env.XDG_CONFIG_HOME || join(HOME, ".config")), "opencode"); // LIVELY_HOME 격리 우선(설치기와 동일)
@@ -686,6 +696,9 @@ function detectHarnesses() {
     if (s.includes(".lively/hooks/") || s.includes(".lively\\hooks\\")) out.add("claude");
   } catch { /* */ }
   try { if (readFileSync(CODEX_CFG, "utf8").includes("lively-managed")) out.add("codex"); } catch { /* */ }
+  //  CODEX_HOME(구성원별 자리)을 겨냥해 처음 배선할 때 그 자리는 아직 비어 있다 — 이 컴퓨터의 기본 홈에 배선이 있으면 codex 는 «있는» 것이다
+  //   (없다고 보면 PATH 가 빈약한 자식에서 codex 를 새로 깔려고 든다, #6053).
+  try { if (readFileSync(join(HOME, ".codex", "config.toml"), "utf8").includes("lively-managed")) out.add("codex"); } catch { /* */ }
   // opencode: 배선의 신호는 **어댑터 파일**이다(설정 파일은 opencode 가 빈 것도 만들어서 신호가 약하다).
   if (has("opencode")) out.add("opencode");
   try { if (existsSync(OPENCODE_PLUGIN)) out.add("opencode"); } catch { /* */ }

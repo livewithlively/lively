@@ -62,7 +62,17 @@ function claudeConfigDir(home, env = process.env) {
   return (c === r || c.startsWith(r + "/")) ? ccd : join(home, ".claude");
 }
 const CLAUDE_DIR = claudeConfigDir(HOME);
-const CODEX_DIR = join(HOME, ".codex");
+// codex 설정 디렉터리 — CODEX_HOME(여럿이 쓰는 컴퓨터의 구성원별 자리 #6355) > <HOME>/.codex. 규칙은 위 claudeConfigDir 와 같다
+//  (정본 harness-registry.codexHomeDir, #6053 — 그 세션의 codex 가 읽는 폴더의 배선을 본다).
+function codexHomeDir(home, env = process.env) {
+  const ch = String(env.CODEX_HOME || "").trim();
+  if (!ch) return join(home, ".codex");
+  if (!env.LIVELY_HOME) return ch;
+  const norm = (p) => { const s = String(p || "").replace(/[\\/]+/g, "/").replace(/\/+$/, ""); return process.platform === "win32" ? s.toLowerCase() : s; };
+  const c = norm(ch), r = norm(env.LIVELY_HOME);
+  return (c === r || c.startsWith(r + "/")) ? ch : join(home, ".codex");
+}
+const CODEX_DIR = codexHomeDir(HOME);
 
 const LOCK = join(LIVELY, "update.lock");
 const STATE = join(LIVELY, "update-state.json");

@@ -281,6 +281,44 @@ export async function ensureCodexRollout(
   return { file, created, found: !created };
 }
 
+// ── 구성원별 CODEX_HOME 으로 옮기기 전의 대화 이어받기 (#6053) ───────────────────────────────
+//  여럿이 쓰는 컴퓨터는 세션을 구성원별 CODEX_HOME 으로 띄운다(#6355 — node/member-ai.ts). 그 전에 만든 대화의 기록은 그 컴퓨터의
+//   기본 codex 홈(`~/.codex/sessions/…`)에 남아 있어서, 복원이 `codex resume <id>` 를 구성원 홈에서 띄우면 «No saved session found» 로
+//   끝났다(2026-12-21 원준님 실측 — 12/10 에 만든 세션을 다시 열자 셸만 남았다). 그래서 복원이 띄우기 전에 그 기록을 구성원 홈에 **복사**한다.
+//  · 옮기지 않는다 — 기본 홈의 원본은 그대로 둔다(그 컴퓨터에서 직접 codex 를 켜는 사람이 계속 읽는다 · 되돌릴 수 있다).
+//  · 구성원 홈에 그 대화가 이미 있으면 건드리지 않는다(ensureCodexRollout 과 같은 규율 — 같은 id 의 rollout 이 둘이면 안 된다).
+//  · 날짜 칸은 원본 그대로 둔다(codex 는 대화 id 로 찾는다 — 위 #6302 머리말).
+//  · 부르는 자리는 복원뿐이다(CreateInput.resumeRollout 머리말 — 그 대화가 그 사람 세션의 것임을 게이트웨이가 확인한 자리).
+
+/**
+ * 구성원 codex 홈에 그 대화가 없으면 이 컴퓨터 기본 codex 홈의 기록을 복사해 둔다. 돌려주는 값:
+ *  `present` 구성원 홈에 이미 있다 · `adopted` 방금 복사했다 · `none` 기본 홈에도 없다(가져올 것이 없다).
+ *  reported = 훅이 보고한 경로(있으면 그 파일만 본다 — 이 대화의 이름이고 기본 홈 안일 때). 없거나 맞지 않으면 기본 홈에서 대화 id 로 찾는다.
+ *  읽기 · 쓰기 실패는 던진다 — 부르는 쪽이 삼키고 종전대로 띄운다(못 가져와도 세션은 뜬다).
+ */
+export async function adoptHostCodexRollout(o: { hostCodexHome: string; codexHome: string; convId: string; reported?: string | null }): Promise<"present" | "adopted" | "none"> {
+  if (!o.convId || !o.codexHome || !o.hostCodexHome || path.resolve(o.codexHome) === path.resolve(o.hostCodexHome)) return "none";
+  if (await findCodexRolloutAt({ osUser: null, codexHome: o.codexHome }, o.convId)) return "present";
+  const hostRoot = path.join(o.hostCodexHome, "sessions");
+  const inHost = (p: string): string | null => {
+    const rel = path.relative(hostRoot, path.resolve(p));
+    return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : null;
+  };
+  const reported = String(o.reported || "");
+  let file = reported && codexRolloutConvId(path.basename(reported)) === o.convId && inHost(reported) ? reported : null;
+  if (file && !(await fsp.lstat(file).then((s) => s.isFile(), () => false))) file = null;
+  file ??= await findCodexRolloutLocal(hostRoot, o.convId);
+  const rel = file ? inHost(file) : null;
+  if (!file || !rel) return "none";
+  const opened = await openLocalForkSource(file, [hostRoot]);   // 일반 파일 · 기본 홈 안(링크로 밖을 가리키면 거절)
+  try {
+    const src = await wholeLines(opened.src);
+    if (!src.size) return "none";                               // 빈 기록은 이어 열 대화가 없다
+    const created = await writeForkCopy(src, { osUser: null, file: path.join(o.codexHome, "sessions", rel) }, { preserveExisting: true });
+    return created ? "adopted" : "present";                     // 그 사이 그 자리에 생겼으면 그쪽을 둔다
+  } finally { await opened.close().catch(() => undefined); }
+}
+
 // ── 다른 컴퓨터에서 받기(forkStage op, #5925 후속) ─────────────────────────────────────────
 
 /** 노드로 보내는 덩어리 — base64 로 약 683KB, 게이트웨이↔노드 웹소켓 maxPayload(1MB) 아래(terminal-files NODE_FS_CHUNK 와 같은 이유). */
