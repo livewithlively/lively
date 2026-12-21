@@ -137,20 +137,26 @@ async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
 
 /** 실행 코어(#6667)의 상태를 화면이 아는 말로 — 사람의 답을 기다리는 것은 도는 중과 가른다. */
 const RUN_STATE: Readonly<Record<string, string>> = { queued: "queued", starting: "running", running: "running", resuming: "running", waiting: "waiting", done: "done", failed: "failed", cancelled: "canceled" };
+//  쓴 토큰과 비용 — 그 실행의 구간마다 돈 작업의 결과에서 더한다(이어 돌면 구간이 여럿이다). 작업 기록이 없거나(보관 기간이 지남 · 아직 안 띄움) 값이 수가 아니면 비운다.
+const spentSum = (path: string): string => `sum(CASE WHEN jsonb_typeof(j.result #> '${path}') = 'number' THEN (j.result #>> '${path}')::numeric END)`;
+const SPENT = `SELECT ${spentSum("{usage,input_tokens}")} AS tokens_in, ${spentSum("{usage,output_tokens}")} AS tokens_out, ${spentSum("{cost_usd}")} AS cost_usd FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment = s.id WHERE s.run_id = r.id`;
 /**
  * 실행 코어로 돈 기록 — 대화와 맡긴 일(정기 업무 · 깨우기 · 신호)이 한 표(org_agent_run)에 있다. 표나 칸이 아직 없는 DB(롤 창)면 빈 목록이다.
  *  ★ 대화는 그 사람의 것이다 — 무엇을 물었고 뭐라고 답했는지, 왜 실패했는지는 싣지 않는다(어디서 돈 대화였고 어떻게 끝났는지까지만). 맡긴 일의 결과와 실패한 까닭은 그 에이전트를 책임지는 사람과 관리자가 본다.
+ *  쓴 토큰과 비용은 맡긴 일이면 화면을 보는 누구에게나 보이고(옛 길과 같다), 대화면 책임자와 관리자에게만 보인다.
  */
 async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: string | null; admin?: boolean }): Promise<Row[]> {
   try {
     await q.all(`SAVEPOINT core_runs_of_agent`);
     const rows = await q.all(
-      `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.audience->>'placeKey' LIKE 'lively:work:%' AS own_place, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text FROM org_agent_run r
-        WHERE COALESCE(r.agent->>'key', r.asked_agent, r.work->>'agentKey') = $1 ORDER BY r.id DESC LIMIT $2`, [agent.key, limit]);
+      `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.audience->>'placeKey' LIKE 'lively:work:%' AS own_place, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text, u.*
+         FROM (SELECT * FROM org_agent_run WHERE COALESCE(agent->>'key', asked_agent, work->>'agentKey') = $1 ORDER BY id DESC LIMIT $2) r LEFT JOIN LATERAL (${SPENT}) u ON true ORDER BY r.id DESC`, [agent.key, limit]);
     await q.all(`RELEASE SAVEPOINT core_runs_of_agent`);
     const responsible = viewer.admin === true || (!!viewer.member && viewer.member === String(agent.sponsor_member));
+    const spent = (r: Row): { tokens: number | null; cost_usd: number | null } => (r.work || responsible
+      ? { tokens: r.tokens_in == null && r.tokens_out == null ? null : Number(r.tokens_in ?? 0) + Number(r.tokens_out ?? 0), cost_usd: r.cost_usd == null ? null : Number(r.cost_usd) } : { tokens: null, cost_usd: null });
     return rows.map((r) => ({ id: Number(r.id), ref: `conversation:r${r.id}`, label: r.work ? String(r.work.title ?? "맡긴 일") : r.scope === "person" ? "1:1 대화" : "채널 대화", status: RUN_STATE[String(r.state)] ?? "running", source: r.work ? "work" : "conversation", routine: r.work?.routine ?? null, at: r.created_at, ended_at: r.ended_at,
-      error: r.work && responsible && r.error_message ? String(r.error_message).slice(0, 300) : null, tokens: null, cost_usd: null, ...(r.work && r.own_place === true && responsible && r.result_text ? { result: String(r.result_text) } : {}) }));
+      error: r.work && responsible && r.error_message ? String(r.error_message).slice(0, 300) : null, ...spent(r), ...(r.work && r.own_place === true && responsible && r.result_text ? { result: String(r.result_text) } : {}) }));
   } catch (e) {
     if (!["42703", "42P01"].includes((e as { code?: string })?.code ?? "")) throw e;
     await q.all(`ROLLBACK TO SAVEPOINT core_runs_of_agent`);
