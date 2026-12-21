@@ -78,18 +78,18 @@ eq([
   "모두가 받는 것이라 기본 에이전트도 받아요", "몇 사람만 받는 것이라 싣지 않아요", "배정하지 않아 받지 않아요"], "R1 까닭 — 직접 적은 규칙과 넓게 적은 규칙을 가른다");
 eq(M.assetGroups([{ kind: "skill", label: "나", on: false }, { kind: "skill", label: "가", on: false }, { kind: "skill", label: "하", on: true }, { kind: "hook", label: "훅", on: true }, { kind: "이상함", label: "x", on: true }]).map((g) => [g.kind, g.on, g.rows.map((r) => r.label)]),
   [["skill", 1, ["하", "가", "나"]], ["hook", 1, ["훅"]]], "R2 받는 것 먼저 · 이름 차례 · 빈 종류와 모르는 종류는 없다");
-eq(["kind", "paired_hook", "person_only", "other_harness", "empty", "모르는 까닭"].map((not_carried) => M.assetWhy({ rule: "require", own_rule: "require", on: true, not_carried })),
-  ["배정했지만 에이전트의 실행에서는 아직 돌지 않아요", "함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요", "사람만 부르는 스킬이라 싣지 않아요", "다른 AI 도구 전용이라 싣지 않아요", "본문이 비어 있어 싣지 않아요", "실행에 싣지 않아요"], "R4 배정했지만 실리지 않는 까닭 — «배정했어요» 로만 끝내지 않는다");
-ok(M.assetWhy({ rule: "forbid", own_rule: "forbid", on: false, not_carried: "kind" }) === "이 에이전트에게 금지했어요", "R4 받지 않는 것은 배정의 까닭을 말한다");
-eq(M.assetGroups([{ kind: "hook", label: "가 통제", on: true, not_carried: "kind" }, { kind: "hook", label: "나", on: false, not_carried: "kind" }, { kind: "skill", label: "다", on: true, not_carried: "paired_hook" }, { kind: "skill", label: "라", on: true, not_carried: null }]).map((g) => [g.kind, g.on, g.idle, g.rows.map((r) => r.label)]),
+eq(["session_hook", "paired_hook", "person_only", "other_harness", "empty", "unread_tools", "모르는 까닭"].map((not_carried) => M.assetWhy({ rule: "require", own_rule: "require", on: true, not_carried })),
+  ["사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요", "함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요", "사람만 부르는 것이라 싣지 않아요", "다른 AI 도구 전용이라 싣지 않아요", "본문이 비어 있어 싣지 않아요", "적어 둔 도구를 읽지 못해 싣지 않아요. 도구 이름만 적으면 실려요", "실행에 싣지 않아요"], "R4 배정했지만 실리지 않는 까닭 — «배정했어요» 로만 끝내지 않는다");
+ok(M.assetWhy({ rule: "forbid", own_rule: "forbid", on: false, not_carried: "session_hook" }) === "이 에이전트에게 금지했어요", "R4 받지 않는 것은 배정의 까닭을 말한다");
+eq(M.assetGroups([{ kind: "hook", label: "가 통제", on: true, not_carried: "session_hook" }, { kind: "hook", label: "나", on: false, not_carried: "session_hook" }, { kind: "skill", label: "다", on: true, not_carried: "paired_hook" }, { kind: "skill", label: "라", on: true, not_carried: null }]).map((g) => [g.kind, g.on, g.idle, g.rows.map((r) => r.label)]),
   [["skill", 1, 1, ["라", "다"]], ["hook", 0, 1, ["가 통제", "나"]]], "R4 «받음» 은 실행에 정말 실리는 것만 센다");
-ok(["all:", "agents:", "agent:liv"].every((s) => /실행에서는 아직 돌지 않습니다/.test(M.ruleHint("hook", "require", s))) && ["people:", "team:3", "member:u1", ""].every((s) => !/실행에서는/.test(M.ruleHint("hook", "require", s)))
-  && !/실행에서는/.test(M.ruleHint("skill", "require", "agent:liv")) && !/실행에서는/.test(M.ruleHint("tool", "forbid", "agent:liv")) && !/실행에서는/.test(M.ruleHint("hook", "off", "agent:liv")), "R5 훅 · 서브에이전트 · 커맨드를 에이전트에게 배정할 때만 «아직 돌지 않는다» 고 알린다");
+ok(["all:", "agents:", "agent:liv"].every((s) => /구성원이 부탁한 일과 정해 둔 업무에서만/.test(M.ruleHint("hook", "require", s))) && ["people:", "team:3", "member:u1", ""].every((s) => !/정해 둔 업무/.test(M.ruleHint("hook", "require", s)))
+  && !/정해 둔 업무/.test(M.ruleHint("skill", "require", "agent:liv")) && !/정해 둔 업무/.test(M.ruleHint("tool", "forbid", "agent:liv")) && !/정해 둔 업무/.test(M.ruleHint("hook", "off", "agent:liv")), "R5 훅 · 서브에이전트 · 커맨드를 에이전트에게 배정할 때만 어느 실행에서 도는지 알린다");
 ok(M.AGENT_RULE_CHOICES[0].value === "" && ["forbid", "require", "on", "off"].every((r) => M.RULE_LABEL[r] && M.RULE_HINT[r]), "R1 «기본값» 은 규칙을 지우는 것이다 · 규칙마다 이름과 설명이 있다");
 
 ok(["forbid", "require", "on", "off"].every((r) => M.ruleHint("opening", r) && !/본인/.test(M.ruleHint("opening", r))) && /본인이 끌 수 있습니다/.test(M.ruleHint("skill", "on")) && /화면에서 직접/.test(M.ruleHint("tool", "forbid")) && M.ruleHint("tool", "off") === "", "R3 배정 설명 — 시작 문구에는 본인이 켜고 끄는 자리가 없다 · 도구는 뜻이 다르다");
 
-ok(/기본 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ruleHint("skill", "off", "people:")) && /기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다/.test(M.ruleHint("tool", "forbid", "people:")) && !/기본 에이전트/.test(M.ruleHint("hook", "on", "people:")) && M.ruleHint("tool", "off", "people:") === "", "R6 사람 전체의 배정은 기본 에이전트도 따른다고 알린다 · 에이전트의 실행에서 돌지 않는 것에는 붙이지 않는다");
+ok(/기본 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ruleHint("skill", "off", "people:")) && /기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다/.test(M.ruleHint("tool", "forbid", "people:")) && /기본 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ruleHint("hook", "on", "people:")) && M.ruleHint("tool", "off", "people:") === "", "R6 사람 전체의 배정은 기본 에이전트도 따른다고 알린다 — 훅 · 서브에이전트 · 커맨드도");
 
 // ── 구성원과 같은 기본 도구 ──
 eq(M.memberToolGroups({ own: ["project_list_v6", "knowledge_get", "zz"], shared: [{ name: "ext__a__b", title: "a: b" }] }, [{ name: "project_list_v6", title: "프로젝트 목록(v6)", group: "프로젝트 · 태스크" }, { name: "knowledge_get", title: "지식 상세", group: "지식" }]),

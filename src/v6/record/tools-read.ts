@@ -7,6 +7,7 @@
 //  · *_get · *_find · record_resolve
 //  공개범위: 목적 · 믿음은 자리의 공개범위로, 근거 줄은 가리키는 자료의 공개범위로 거른다(보는 사람 = ctx.member, 관리자는 거르지 않는다).
 // =====================================================================
+import { nodeUsable, runChoiceOf } from "./run-setup.js";
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256, steeredBy,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
 import { runsOfAgent, feedbackOf, routineStatusOf, readOr, agentToolChoices } from "./agent-run.js";
@@ -275,10 +276,13 @@ async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean }
       const members = await byIds('change_member_names', `SELECT id, display_name AS label FROM org_member WHERE id = ANY($1)`, [...ids('sponsor_member'), ...reqIds('member')]);
       const apps = await byIds('change_app_names', `SELECT id, title AS label FROM org_app WHERE id = ANY($1)`, [...ids('app_id'), ...reqIds('app')]);
       const teams = await byIds('change_team_names', `SELECT id::text AS id, name AS label FROM team WHERE id::text = ANY($1)`, reqIds('team'));
+      //  도는 컴퓨터(#6666) — 판정하는 사람이 누구의 컴퓨터인지 알게 이름과 주인을 함께 적는다.
+      const nodes = await byIds('change_node_names', `SELECT n.id, '«' || n.name || '»(' || CASE WHEN n.shared THEN '함께 쓰는 컴퓨터' ELSE COALESCE(m.display_name, n.owner_member) || '의 컴퓨터' END || ')' AS label FROM org_node n LEFT JOIN org_member m ON m.id = n.owner_member WHERE n.id = ANY($1)`,
+        [before?.run_setup, next.run_setup].map((x) => runChoiceOf(x).node).filter((x): x is string => x !== null));
       detail = p;
       effect = agentChangeEffect(p, before, { member: (id) => members.get(id) || id,
         app: (id) => { const t = apps.get(id); return t && t !== id ? `«${t}»(${id})` : id; },
-        team: (id) => teams.get(id) || id });
+        team: (id) => teams.get(id) || id, node: (id) => nodes.get(id) || id });
       //  #5827 1단계 — 요청 관계가 바뀌는 변경안을 판정할 때 노출 경고를 함께 보인다(대표 결정 2026-12-02 — 만들기 · 고치기 때 경고).
       //   한 장 보기(change_get)에서만 · 책임자 · 관리자에게만 센다 — 사람마다 세어 무겁고, 제한 자료의 수 · 분류 이름이 실린다.
       //   #5827 2단계 — 쓰기 범위(바깥 앱 채널)가 바뀌는 변경안도 센다(그 채널의 사람이 에이전트의 글을 받는다 — 격리 리뷰 2단계 R1 F6). 판정 주체는 관리자다.
@@ -759,6 +763,8 @@ export function registerReads(def: Def): void {
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
       requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),
       tool_choices: await agentToolChoices(),
+      //  #6666 — 모델 · 생각 깊이 · 도는 컴퓨터와 고를 수 있는 컴퓨터(함께 쓰는 것 · 책임자의 것).
+      run: { ...runChoiceOf(a.run_setup), nodes: (await (await import('../../node/store.js')).listNodes()).filter((n) => nodeUsable(n, String(a.sponsor_member))).map((n) => ({ id: n.id, name: n.name, shared: n.shared, last_seen: n.last_seen })) },
       identity: memberId ? await identitySummary(memberId) : null,
       //  #5827 2단계 — 바깥 앱: 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다) · 쓰기 범위(관리자가 판정) · 고를 수 있는 슬랙 다리.
       writes: Array.isArray(a.writes) ? a.writes : [],
@@ -771,6 +777,6 @@ export function registerReads(def: Def): void {
     const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));
     return { agent: { key: a.key, name: a.name, default: await isDefaultAgent(q, a.id), stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
       goals, waiting, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
-      spec, runs: await runsOfAgent(q, a, 20), feedback: await feedbackOf(q, Number(a.id), 30), viewer_may_request: viewerMayRequest };
+      spec, runs: await runsOfAgent(q, a, 20, { member: c.member, admin: c.admin }), feedback: await feedbackOf(q, Number(a.id), 30), viewer_may_request: viewerMayRequest };
   });
 }

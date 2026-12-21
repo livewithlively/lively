@@ -97,6 +97,12 @@ export function agentRuntime(): Promise<Runtime> {
       policy: policyPort, messenger: messengerFor,
       executor: jobExecutor({
         jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID,
+        nodeCheck: async (id, o) => {
+          const why = await jobsLive.nodeRefusalNow(id, o);
+          if (why) return { why, transient: false };
+          const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
+          return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${(await getNode(id))?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
+        },
         leaseState: async (m) => ((await cred.sandboxLeaseFor({ requester: m, harness: "claude" })) ? "ready" : (await cred.sessionLeasePending(m)) ? "pending" : "none"),
       }),
       account: (q) => accounts.judge(q),

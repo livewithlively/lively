@@ -4,6 +4,7 @@
 //  이었다고 새 길이 켜지는 것은 아니다. 켜고 끄는 것은 다리마다의 «대화 방식» 이고(org_bridge_set), 끄면 그 다리는 종전 경로로 돈다.
 import { agentAccounts, agentRuntime, connectDefaultAgent } from "./live.js";
 import { registerAppFunction, registerMessenger, registerPolicy } from "./ports.js";
+import { LIVELY } from "./runtime.js";
 
 export async function connectAgentRuntime(): Promise<void> {
   const [{ agentPolicyPort }, { onAccessDecided }, { connectAgentExecution }, { readDefaultAgent }, messenger, accounts, runtime] = await Promise.all([
@@ -20,6 +21,8 @@ export async function connectAgentRuntime(): Promise<void> {
   connectDefaultAgent(async () => (await readDefaultAgent())?.key ?? null);
   connectAgentExecution({ accounts: accounts.port, availability: async (q) => (await accounts.judge(q)).availability });
   for (const m of messenger.messengerPorts) registerMessenger(m);
+  //  답할 메신저가 없는 일(정기 업무 · 깨우기)의 사건은 실행 기록이 곧 결과다 — 내보낼 곳이 없으니 받은 것으로 친다.
+  registerMessenger({ system: LIVELY, deliver: async () => {} });
   for (const f of messenger.messengerFunctions) registerAppFunction(f);
   messenger.connectRuntime(runtime);
 }

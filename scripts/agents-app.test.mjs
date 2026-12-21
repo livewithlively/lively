@@ -349,6 +349,9 @@ if (M) {
   eq(M.specPatch(base, { ...base, tools: ["a", "b"], instructions_md: "  ", routines: [R({ cron: "0  9 * * 1-5" })] }), {}, "D4 같으면 빈 것 — 도구 차례 · 빈 글 · cron 의 겹빈칸은 바뀐 것이 아니다");
   eq(M.specPatch(base, { ...base, routines: [R({ enabled: false })] }), { routines: [R({ enabled: false })] }, "D4 리듬은 한 줄만 달라도 통째로");
   eq(M.specPatch({ ...base, tools: null }, { ...base, tools: [] }), { tools: [] }, "D4 도구를 처음 고르면(null → []) 바뀐 것");
+  const pc = { ...base, model: "", effort: "high", node: "mac-1" };
+  eq([M.specPatch(pc, { ...pc }), M.specPatch(pc, { ...pc, model: "claude-opus-5-5" }), M.specPatch(pc, { ...pc, node: "", effort: "" })], [{}, { model: "claude-opus-5-5" }, { effort: "", node: "" }], "D4 모델 · 생각 깊이 · 컴퓨터 — 바뀐 칸만 보내고, 기본값으로 되돌리는 것은 빈 글이다");
+  eq([M.withNow(M.RUN_MODELS, "claude-old-1").at(-1), M.withNow(M.RUN_MODELS, "claude-opus-5-5").length, M.withNow([], "", "x")], [{ value: "claude-old-1", label: "claude-old-1" }, M.RUN_MODELS.length, []], "D4 목록에 없는 지금 값도 한 줄로 보인다 — 저장할 때 말없이 기본값으로 바뀌지 않게");
   eq(M.specPatch(base, { ...base, name: " 가격 담당 ", stage: "paused" }), { name: "가격 담당", stage: "paused" }, "D4 바뀐 칸만 · 글은 앞뒤 빈칸을 뗀다");
   eq(["running", "queued", "failed", "done", "canceled"].map(M.runTone), ["live", "live", "bad", "off", "off"], "D5 실행 상태의 색");
   eq([M.RUN_STATUS.running, M.RUN_STATUS.done, M.RUN_STATUS.failed], ["도는 중", "끝남", "실패"], "D5 실행 상태의 말");

@@ -99,13 +99,14 @@ await t("R3b 문턱보다 한 글자 짧은 말은 보이지 않고 답에도 �
   assert.deepEqual(seen(r), []); assert.deepEqual(r.result.answers, ["답입니다."]);
 });
 await t("R4 물음 · 승인이 열린 턴의 끝 글은 박동에도 답에도 없다 — 다음 턴의 답만 남는다", async () => {
-  for (const tool of [ASK, WAIT]) {
+  //  셋째는 확인을 먼저 받는 도구다(지우기 등) — 도구의 이름을 여기 적어 두지 않아도 알아본다.
+  for (const tool of [ASK, WAIT, { name: "mcp__lively__some_new_delete", answer: { code: "confirm_first", effect: "approval_required", approval_id: "8" } }]) {
     const r = await run([[{ say: ["여쭐게요."], tool }, { say: words("기다립니다", 260) }], [{ say: ["거절되어 여기까지입니다."] }]], { more: (_n, b) => (b.steps ?? []).length > 0 });
     assert.ok(seen(r).every((x) => !x.includes("기다립니다")), tool.name); assert.deepEqual(r.result.answers, ["거절되어 여기까지입니다."], tool.name);
   }
 });
 await t("R5 물음 도구를 불렀지만 열리지 않았으면(이미 허용 · 거절 · 오류) 그 턴의 글은 답이다", async () => {
-  for (const tool of [{ name: WAIT.name, answer: { effect: "allow" } }, { name: WAIT.name, answer: { effect: "deny", note: "approval_required 아님" } }, { name: ASK.name, answer: { asked: true }, error: true }]) {
+  for (const tool of [{ name: WAIT.name, answer: { effect: "allow" } }, { name: WAIT.name, answer: { effect: "deny", note: "approval_required 아님" } }, { name: ASK.name, answer: { asked: true }, error: true }, { name: "mcp__lively__knowledge_get", answer: { body_md: "문서에 approval_required 라고 적혀 있다" } }, { name: "Bash", answer: { code: "confirm_first" } }]) {
     const r = await run([[{ say: ["볼게요."], tool }, { say: ["그대로 답합니다."] }]]);
     assert.deepEqual(r.result.answers, ["그대로 답합니다."], JSON.stringify(tool));
   }

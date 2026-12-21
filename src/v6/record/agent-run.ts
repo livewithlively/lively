@@ -253,11 +253,11 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise
 }
 
 /**
- * 그 에이전트의 실행 기록(최근 것부터) — 실행 행(org_app_ai_run)의 record_agent 로 찾는다.
+ * 옛 길(앱 AI 실행)로 돈 기록 — 실행 행(org_app_ai_run)의 record_agent 로 찾는다.
  *  record_agent 가 생기기 전의 실행(옛 실행)은 그 앱에 에이전트가 하나뿐일 때만 그 앱의 실행으로 센다(여럿이면 누구의 실행인지 모른다).
  *  칸이 아직 없는 DB(롤 창 — 42703)는 옛 실행만 본다.
  */
-export async function runsOfAgent(q: Q, agent: Row, limit = 20): Promise<Row[]> {
+async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
   const cols = `r.id, r.label, r.status, r.source, r.job_name, r.created_at, r.started_at, r.ended_at, r.error, r.input_tokens, r.output_tokens,
                 r.result->>'cost_usd' AS cost_usd, r.result->>'num_turns' AS turns`;
   const soleAgent = agent.app_id
@@ -282,6 +282,34 @@ export async function runsOfAgent(q: Q, agent: Row, limit = 20): Promise<Row[]> 
     tokens: r.input_tokens == null && r.output_tokens == null ? null : Number(r.input_tokens ?? 0) + Number(r.output_tokens ?? 0),
     cost_usd: r.cost_usd == null || r.cost_usd === "" ? null : Number(r.cost_usd),
   }));
+}
+
+/** 실행 코어(#6667)의 상태를 화면이 아는 말로 — 사람의 답을 기다리는 것은 도는 중과 가른다. */
+const RUN_STATE: Readonly<Record<string, string>> = { queued: "queued", starting: "running", running: "running", resuming: "running", waiting: "waiting", done: "done", failed: "failed", cancelled: "canceled" };
+/**
+ * 실행 코어로 돈 기록 — 대화와 맡긴 일(정기 업무 · 깨우기 · 신호)이 한 표(org_agent_run)에 있다. 표나 칸이 아직 없는 DB(롤 창)면 빈 목록이다.
+ *  ★ 대화는 그 사람의 것이다 — 무엇을 물었고 뭐라고 답했는지, 왜 실패했는지는 싣지 않는다(어디서 돈 대화였고 어떻게 끝났는지까지만). 맡긴 일의 결과와 실패한 까닭은 그 에이전트를 책임지는 사람과 관리자가 본다.
+ */
+async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: string | null; admin?: boolean }): Promise<Row[]> {
+  try {
+    await q.all(`SAVEPOINT core_runs_of_agent`);
+    const rows = await q.all(
+      `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text FROM org_agent_run r
+        WHERE COALESCE(r.agent->>'key', r.asked_agent, r.work->>'agentKey') = $1 ORDER BY r.id DESC LIMIT $2`, [agent.key, limit]);
+    await q.all(`RELEASE SAVEPOINT core_runs_of_agent`);
+    const responsible = viewer.admin === true || (!!viewer.member && viewer.member === String(agent.sponsor_member));
+    return rows.map((r) => ({ id: Number(r.id), ref: `conversation:r${r.id}`, label: r.work ? String(r.work.title ?? "맡긴 일") : r.scope === "person" ? "1:1 대화" : "채널 대화", status: RUN_STATE[String(r.state)] ?? "running", source: r.work ? "work" : "conversation", routine: r.work?.routine ?? null, at: r.created_at, ended_at: r.ended_at,
+      error: r.work && responsible && r.error_message ? String(r.error_message).slice(0, 300) : null, tokens: null, cost_usd: null, ...(r.work && responsible && r.result_text ? { result: String(r.result_text) } : {}) }));
+  } catch (e) {
+    if (!["42703", "42P01"].includes((e as { code?: string })?.code ?? "")) throw e;
+    await q.all(`ROLLBACK TO SAVEPOINT core_runs_of_agent`);
+    return [];
+  }
+}
+/** 그 에이전트의 실행 기록(최근 것부터) — 옛 길과 실행 코어의 것을 때로 섞는다. */
+export async function runsOfAgent(q: Q, agent: Row, limit = 20, viewer: { member?: string | null; admin?: boolean } = {}): Promise<Row[]> {
+  const all = [...await coreRunsOf(q, agent, limit, viewer), ...await oldRunsOf(q, agent, limit)];
+  return all.sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, limit);
 }
 
 /**

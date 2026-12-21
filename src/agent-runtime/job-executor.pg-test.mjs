@@ -4,6 +4,7 @@
 // 진짜인 것: 대화 코어 · 작업 표와 그 흐름(접수 → 자리 → 첫 말 → 박동 → 결과 → 감시) · 계정 판정과 저장 · 연결부(job-bridge). 가짜인 것: 컨테이너를 띄우는 자리와 그 안의 판 — 시험이 콜백을 대신 부른다.
 //  J 띄우기와 자격 · L 도는 중 · R 결과와 이어 가기 · A 계정 · X 멈춤 · V 남이 못 본다.
 import zlib from "node:zlib";
+process.env.CONNECTOR_SECRET_KEY ||= "66".repeat(32);   // git 자격(H11)을 저장할 때 쓰는 열쇠 — 이 프로세스에서만
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -18,6 +19,8 @@ const ports = await import(`${DIST}/agent-runtime/ports.js`);
 const store = await import(`${DIST}/agent-jobs/store.js`);
 const svc = await import(`${DIST}/agent-jobs/service.js`);
 const { hashProxyToken } = await import(`${DIST}/ai-runs/live.js`);
+const { nodePaneView } = await import(`${DIST}/agent-jobs/launch-node.js`);
+const { CONFIG_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER, WORK_DIR_PLACEHOLDER } = await import(`${DIST}/agent-jobs/runner.js`);
 const { usedTools } = await import(`${DIST}/agent-jobs/plan.js`);
 const { DEFAULT_AGENT_JOB_POLICY } = await import(`${DIST}/org/policies/agent-job-policy.js`);
 const X = await import(`${DIST}/agent-runtime/examples.js`);
@@ -28,20 +31,22 @@ const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } el
 const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
 const rows = async (sql, p = []) => (await itemsPool.query(sql, p)).rows;
 const clean = async () => {
-  const c = `SELECT id FROM org_agent_conversation WHERE installation_id LIKE 'pgj-%'`, r = `SELECT id FROM org_agent_run WHERE conversation_id IN (${c})`;
+  const c = `SELECT id FROM org_agent_conversation WHERE installation_id LIKE 'pgj-%' OR installation_id='lively-work'`, r = `SELECT id FROM org_agent_run WHERE conversation_id IN (${c})`;
   await itemsPool.query(`DELETE FROM org_agent_job WHERE run_segment IS NOT NULL`);
   await itemsPool.query(`DELETE FROM org_agent_event WHERE conversation_id IN (${c})`);
   for (const t of ["org_agent_wait", "org_agent_run_input", "org_agent_run_segment"]) await itemsPool.query(`DELETE FROM ${t} WHERE run_id IN (${r})`);
   await itemsPool.query(`DELETE FROM org_agent_run WHERE conversation_id IN (${c})`);
-  await itemsPool.query(`DELETE FROM org_agent_conversation WHERE installation_id LIKE 'pgj-%'`); await itemsPool.query(`DELETE FROM org_agent_inbound WHERE installation_id LIKE 'pgj-%'`);
+  await itemsPool.query(`DELETE FROM org_agent_conversation WHERE installation_id LIKE 'pgj-%' OR installation_id='lively-work'`); await itemsPool.query(`DELETE FROM org_agent_inbound WHERE installation_id LIKE 'pgj-%' OR installation_id='lively-work'`);
   await itemsPool.query(`DELETE FROM org_agent_account WHERE agent_key='liv'`); await itemsPool.query(`DELETE FROM org_model_account_state`);
 };
 const LEASE = "sk-ant-oat01-" + "secretlease".repeat(3), SID = "0a1b2c3d-0000-4000-8000-00000000000";
 const LIMIT = "You've hit your limit · resets 11pm (Asia/Seoul)", STEP = { id: "t1", name: "mcp__lively__knowledge_save", input: "{}", started_at: new Date().toISOString(), ended_at: null, is_error: false };
 const ASK = { question: "어느 쪽?", options: [{ id: "a", label: "가안" }, { id: "b", label: "나안" }], multiple: false, allowText: false };
+const SETUP = { builtin: true, home: "own", model: null, effort: null, node: null, timeoutMin: null };
+const KIT = { files: [{ path: "agents/reviewer.md", text: "검토자" }, { path: "hooks/guard.mjs", text: "process.exit(0)" }], hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node \"$CLAUDE_CONFIG_DIR/hooks/guard.mjs\"" }] }] } };
 let n = 0, ev = 0;
 function world(o = {}) {
-  const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], quick: [], delayed: [], revoked: [], login: new Set(["u1", "u2"]), key: true, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
+  const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], nodeAsked: [], quick: [], delayed: [], revoked: [], login: new Set(["u1", "u2"]), key: true, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
   const later = (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); };
   w.accounts = createAccounts({ surface: async () => true, workspaceKey: async () => ({ has: w.key, since: null }), dailyLimitUntil: async () => null, activeHuman: async () => true, seatOn: async (m) => (w.shared ?? []).includes(m), seats: async () => [], shared: async () => w.shared ?? [], loggedIn: async (m) => w.login.has(m),
     manages: async () => true, defaultAgent: async () => "liv", nameOf: async (m) => m, audit: async () => {}, recheck: () => later(() => svc.sweepAgentJobs(w.jobs), 0), now: () => w.now ?? Date.now() });
@@ -51,12 +56,13 @@ function world(o = {}) {
     listeningSince: () => 0, jobScopeCeiling: async () => null, callerCeiling: async () => null, jobDeniedTools: async () => [], jobEffort: (j) => store.agentJobEffort(j.id), jobMcpOnly: (j) => store.agentJobMcpOnly(j.id),
     jobToolAllowlist: (j) => store.agentJobToolAllowlist(j.id), jobSystem: (j) => store.agentJobAppInstructions(j.id), jobRecordAgent: (j) => store.agentJobRecordAgent(j.id),
     mintMcpToken: async (job) => { const c = await bridge.segmentOfJob(job.id); return c ? bridge.mintConversationToken(c.runId, 60) : null; },
-    jobEnv: async (job, at) => (job.homeless && job.account_kind === "subscription" ? bridge.leasedEnv(job.account_member, async (m) => (w.login.has(m) ? LEASE : null)) : bridge.conversationProxyEnv((await bridge.segmentOfJob(job.id)).segmentId, at)),
+    agentFolders: w.agentFolders,
+    jobEnv: async (job, at) => (job.account_kind === "subscription" ? bridge.leasedEnv(job.account_member, async (m) => (w.login.has(m) ? LEASE : null)) : bridge.conversationProxyEnv((await bridge.segmentOfJob(job.id)).segmentId, at)),
     onJobEnded: async (job) => w.rt.segmentEnded(String(job.id)), onJobResult: async (job) => bridge.jobReported(job, w.rt, w.accounts),
-    conversation: { is: async (id) => (await store.agentJobRunSegment(id)) !== null, skills: bridge.conversationSkills, tick: (id, t) => bridge.tickConversation(id, t, w.rt) },
+    conversation: { is: async (id) => (await store.agentJobRunSegment(id)) !== null, kit: bridge.conversationKit, tick: (id, t) => bridge.tickConversation(id, t, w.rt) },
     revokeToken: async (h) => { w.revoked.push(h); }, assertProjectCwd: async () => {}, assertAppUsable: async () => {}, later, workspaceSlug: () => null, hex8: () => "0a1b2c3d", now: () => w.now ?? Date.now(),
   };
-  w.exec = jobExecutor({ jobs: async () => w.jobs, jobOfSegment: store.agentJobOfSegment, appId: "agent-record", leaseState: async (m) => w.lease ?? (w.login.has(m) ? "ready" : "none") });
+  w.exec = jobExecutor({ jobs: async () => w.jobs, jobOfSegment: store.agentJobOfSegment, appId: "agent-record", nodeCheck: async (id, o) => { w.nodeAsked.push([id, o.sponsor, o.account.kind]); return w.nodes?.[id] ?? null; }, leaseState: async (m) => w.lease ?? (w.login.has(m) ? "ready" : "none") });
   w.rt = createRuntime({ policy: ports.policyPort, messenger: () => w.messenger, executor: w.exec, account: (q) => w.accounts.judge(q), isManager: async () => false, later, now: () => w.now ?? Date.now() });
   ports.registerPolicy(w.policy);
   w.drain = async () => { while (w.quick.length) await w.quick.shift()(); };
@@ -90,13 +96,80 @@ const T = {
     return [w.policy.minted.length === 1 && w.policy.minted[0].runId === r.runId && auth === `Bearer ${w.policy.minted[0].token}` && p.live === true && p.argv.includes("--replay-user-messages") && p.argv.includes("--append-system-prompt-file") && p.system === "맡은 일을 한다.", { minted: w.policy.minted, argv: p.argv }];
   },
   async "J3b 그 실행의 신원에 배정된 스킬이 판에 실린다 — 이름과 설명만 머리글로 · 스킬 도구만 켠다 · 없으면 내장 도구는 모두 꺼진 그대로"() {
-    const w = world(); w.policy.skills = [{ id: "refund", description: "환불 요청을\n  확인하는 \"절차\"", body: "기준 번호는 5588 이다." }]; const p = await w.boot((await w.say("해 줘")).runId); const md = p.skills?.[0]?.md ?? "", tools = p.argv[p.argv.indexOf("--tools") + 1];
+    const w = world(); w.policy.skills = [{ id: "refund", description: "환불 요청을\n  확인하는 \"절차\"", body: "기준 번호는 5588 이다." }]; const p = await w.boot((await w.say("해 줘")).runId); const md = p.files?.[0]?.text ?? "", tools = p.argv[p.argv.indexOf("--tools") + 1];
     const v = world(); const none = await v.boot((await v.say("해 줘")).runId);
     //  설명은 모든 요청에 실린다 — 많으면 고르게 줄이고, 몇 개 없으면 길어도 600자까지 둔다. 본문은 자르지 않는다.
-    const many = bridge.skillFiles(Array.from({ length: 48 }, (_, i) => ({ id: `s${i}`, description: `${i}번 `.padEnd(1500, "가"), body: "본".repeat(9000) }))), desc = (m) => JSON.parse(/^description: (.*)$/m.exec(m.md)[1]), one = bridge.skillFiles([{ id: "x", description: "나".repeat(1500), body: "b" }]);
-    const cut = many.map(desc), trimmed = cut.reduce((n, d) => n + d.length, 0) <= bridge.SKILL_LISTING_CHARS && cut.every((d, i) => d.startsWith(`${i}번 `) && d.endsWith("…") && d.length > 100) && many.every((m) => m.md.includes("본".repeat(9000))) && desc(one[0]).length === 600 && bridge.skillFiles([]).length === 0;
-    return [p.skills.length === 1 && p.skills[0].id === "refund" && md.startsWith('---\nname: "refund"\ndescription: "환불 요청을 확인하는 \\"절차\\""\n---\n') && md.includes("기준 번호는 5588") && /셸 · 파일 · 웹 도구가 없다/.test(md) && tools === "Skill" && none.skills === undefined && none.argv[none.argv.indexOf("--tools") + 1] === "" && trimmed, { md, tools, none: none.argv, cut: cut.slice(0, 2), sum: cut.reduce((n, d) => n + d.length, 0) }];
+    const many = bridge.skillFiles(Array.from({ length: 48 }, (_, i) => ({ id: `s${i}`, description: `${i}번 `.padEnd(1500, "가"), body: "본".repeat(9000) }))), desc = (m) => JSON.parse(/^description: (.*)$/m.exec(m.text)[1]), one = bridge.skillFiles([{ id: "x", description: "나".repeat(1500), body: "b" }]);
+    const cut = many.map(desc), trimmed = cut.reduce((n, d) => n + d.length, 0) <= bridge.SKILL_LISTING_CHARS && cut.every((d, i) => d.startsWith(`${i}번 `) && d.endsWith("…") && d.length > 100) && many.every((m) => m.text.includes("본".repeat(9000))) && desc(one[0]).length === 600 && bridge.skillFiles([]).length === 0;
+    return [p.files.length === 1 && p.files[0].path === "skills/refund/SKILL.md" && md.startsWith('---\nname: "refund"\ndescription: "환불 요청을 확인하는 \\"절차\\""\n---\n') && md.includes("기준 번호는 5588") && /셸 · 파일 · 웹 도구가 없다/.test(md) && tools === "Skill" && none.files === undefined && none.argv[none.argv.indexOf("--tools") + 1] === "" && trimmed, { md, tools, none: none.argv, cut: cut.slice(0, 2), sum: cut.reduce((n, d) => n + d.length, 0) }];
   },
+  // ── H 컴퓨터를 쓰는 실행 — 에이전트의 자기 홈 · 내장 도구 ──
+  async "H1 자기 폴더에서 도는 에이전트 — 남는 것은 그 폴더뿐이고 내장 도구를 모두 연다. 홈은 새로 만들고, 계정 주인의 홈은 붙지 않는다"() {
+    const w = world({ agentFolders: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("정리해 줘"); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId);
+    return [j.homeless === true && j.cwd === "/work/agents/liv" && j.mcp_only === false && j.account_kind === "subscription" && j.account_member === "u1" && p.cwd === "/work/agents/liv" && !p.argv.includes("--tools") && p.argv.includes("--disallowedTools") && p.argv[p.argv.indexOf("--setting-sources") + 1] === ""
+      && p.computer.browser.keep === true && p.env.CLAUDE_CODE_OAUTH_TOKEN === LEASE && p.env.CLAUDE_CONFIG_DIR === CONFIG_DIR_PLACEHOLDER && !J(p).includes("box_u1"), { j, cwd: p.cwd, computer: p.computer, argv: p.argv }];
+  },
+  async "H2 이 구간만의 빈 폴더에서 도는 실행 — 내장 도구는 열되, 다른 작업과 나눠 쓰는 앱 폴더에서 돌지 않는다"() {
+    const w = world({ agentFolders: true }); w.policy.setup = { ...SETUP, home: "fresh" }; const r = await w.say("내 메모 봐 줘"); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId);
+    return [j.homeless === true && j.cwd === "/work/apps/agent-record" && j.mcp_only === false && p.cwd === WORK_DIR_PLACEHOLDER && !p.argv.includes("--tools"), { j, cwd: p.cwd, computer: p.computer }];
+  },
+  async "H3 에이전트의 폴더를 붙일 수 없는 배포면 빈 폴더에서 같은 도구로 돈다"() { const w = world({ agentFolders: false }); w.policy.setup = SETUP; const r = await w.say("해 줘"); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId); return [j.cwd === "/work/apps/agent-record" && p.cwd === WORK_DIR_PLACEHOLDER && !!p.computer, j]; },
+  async "H4 내장 도구를 열지 않은 실행에는 폴더도 브라우저도 훅도 git 자격도 가지 않는다"() {
+    const w = world({ agentFolders: true }); w.policy.setup = { ...SETUP, builtin: false }; w.policy.runKit = async () => KIT; w.policy.skills = [{ id: "refund", description: "환불", body: "본문" }]; const r = await w.say("해 줘", { actorRef: X.U4_EXTERNAL }); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId);
+    return [j.homeless === true && j.mcp_only === true && !p.computer && !p.home && p.cwd === "/work/apps/agent-record" && p.argv[p.argv.indexOf("--tools") + 1] === "Skill" && J(p.files.map((f) => f.path)) === J(["skills/refund/SKILL.md"]) && /도구가 없다/.test(p.files[0].text) && !J(p.argv).includes("guard.mjs"), { files: p.files, argv: p.argv }];
+  },
+  async "H5 배정된 서브에이전트 · 커맨드 · 훅은 컴퓨터를 쓰는 실행에 깔리고, 스킬에는 «도구가 없다» 를 적지 않는다"() {
+    const w = world({ agentFolders: true }); w.policy.setup = SETUP; w.policy.runKit = async (id) => { w.kitFor = id; return KIT; }; w.policy.skills = [{ id: "refund", description: "환불", body: "본문" }]; const r = await w.say("해 줘"); const p = await w.boot(r.runId); const set = JSON.parse(p.argv[p.argv.indexOf("--settings") + 1]);
+    return [w.kitFor === r.runId && J(p.files.map((f) => f.path)) === J(["skills/refund/SKILL.md", "agents/reviewer.md", "hooks/guard.mjs"]) && !/도구가 없다/.test(p.files[0].text) && J(set) === J({ disableAllHooks: false, hooks: KIT.hooks }), { files: p.files, set }];
+  },
+  async "H6 모델 · 생각 깊이는 에이전트 설정 그대로. 모르는 값이면 기본값으로 바꾸지 않고 끝낸다"() {
+    const w = world(); w.policy.setup = { ...SETUP, model: "opus", effort: "high" }; const r = await w.say("해 줘"); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId); const bad = []; for (const x of [{ model: "--evil", effort: null }, { model: null, effort: "넘치게" }]) { const v = world(); v.policy.setup = { ...SETUP, ...x }; const q = await v.say("해 줘"); bad.push([v.last(q.runId).kind, v.last(q.runId).payload.code, (await v.jobsOf(q.runId)).length]); }
+    return [j.model === "opus" && j.effort === "high" && p.argv[p.argv.indexOf("--model") + 1] === "opus" && p.argv[p.argv.indexOf("--effort") + 1] === "high" && bad.every((b) => b[0] === "failed" && b[1] === "start_failed" && b[2] === 0), { j, bad }];
+  },
+  async "H7 제한 시간은 정한 대로, 워크스페이스의 상한을 넘지 않는다 · 없으면 기본값"() {
+    const secs = []; for (const m of [null, 25, 9999]) { const w = world(); w.policy.setup = { ...SETUP, timeoutMin: m }; const r = await w.say("해 줘"); secs.push((await w.jobsOf(r.runId))[0].timeout_sec); } return [J(secs) === J([15 * 60, 25 * 60, 60 * 60]), secs];
+  },
+  async "H8 도중에 개인 자료를 허락받아 빈 폴더로 바뀌어도 대화는 이어진다"() {
+    const w = world({ agentFolders: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); const kept = await w.upload(p); await w.result(p, "물었습니다"); w.policy.setup = { ...SETUP, home: "fresh" };
+    await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId); return [kept.stored === true && js.length === 2 && js[0].cwd === "/work/agents/liv" && js[1].cwd === "/work/apps/agent-record" && q.transcript?.conv === `${SID}1` && q.cwd === WORK_DIR_PLACEHOLDER && q.argv.includes("--resume"), { kept, js: js.map((x) => [x.cwd, x.resume_job_id]), cwd: q.cwd }];
+  },
+  async "H10 그 대화만의 폴더 — 같은 대화의 다음 일은 같은 폴더를, 다른 대화는 다른 폴더를 쓴다. 에이전트의 자기 폴더와도 다르다"() {
+    const w = world({ agentFolders: true }); w.policy.setup = { ...SETUP, home: "conversation" }; const a = await w.say("코드 받아 고쳐 줘"); const p = await w.boot(a.runId); await w.result(p, "고쳤어요"); const b = await w.say("PR 올려 줘"), c = await w.say("다른 일", { conversationKey: X.KEY_T2 });
+    const at = async (r) => (await w.jobsOf(r.runId))[0].cwd, [x, y, z] = [await at(a), await at(b), await at(c)]; return [x === `/work/agents/liv@${a.conversationId}` && y === x && z === `/work/agents/liv@${c.conversationId}` && z !== x && p.cwd === x, { x, y, z, cwd: p.cwd }];
+  },
+  async "H11 그 에이전트에 등록된 git 자격이 새 홈에 실린다 — 노드에는 보내지 않고, 자격이 없으면 이름과 신뢰만"() {
+    await itemsPool.query(`INSERT INTO agent(key, name, sponsor_member, created_by, member_id) VALUES ('liv','리브','u1','test','agent-liv') ON CONFLICT DO NOTHING`); await itemsPool.query(`INSERT INTO org_member(id, display_name, kind, state) VALUES ('agent-liv','리브 "하나"','agent','active') ON CONFLICT DO NOTHING`); const git = await import(`${DIST}/org/credentials/git-credential-store.js`);
+    try {
+      const w = world({ agentFolders: true }); w.policy.setup = SETUP; const bare = await w.boot((await w.say("해 줘")).runId); await git.setHttpsCredential(git.memberOwner("agent-liv"), "github.com", { username: null, token: "ghp_agent/1", label: null }, "test"); await git.setHttpsCredential(git.memberOwner("u1"), "github.com", { username: null, token: "ghp_sponsor", label: null }, "test");
+      const v = world({ agentFolders: true, nodes: { mac: null } }); v.policy.setup = SETUP; ports.registerPolicy(v.policy); const p = await v.boot((await v.say("해 줘")).runId); v.policy.setup = { ...SETUP, node: "mac" }; const q = await v.boot((await v.say("해 줘", { conversationKey: X.KEY_T2, actorRef: U2 })).runId); const at = (x, f) => x.home?.find((h) => h.path === f)?.text ?? null;
+      return [bare.home.length === 1 && /directory = \*/.test(at(bare, ".gitconfig")) && !/credential/.test(at(bare, ".gitconfig")) && /name = "리브 \\"하나\\""/.test(at(bare, ".gitconfig")) && at(p, ".lively/git-credentials") === "https://x-access-token:ghp_agent%2F1@github.com\n" && /store --file=\{\{HOME\}\}\/\.lively\/git-credentials/.test(at(p, ".gitconfig")) && !J(p).includes("ghp_sponsor") && q.home === undefined, { bare: bare.home, p: p.home, q: q.home }];
+    } finally { for (const m of ["agent-liv", "u1"]) await git.deleteGitCredential?.(git.memberOwner(m), "github.com", "test").catch(() => {}); await itemsPool.query(`DELETE FROM agent WHERE key='liv'`); await itemsPool.query(`DELETE FROM org_member WHERE id='agent-liv'`); }
+  },
+  async "H12 배포 중 — 컴퓨터를 적는 칸이 아직 없어도 자기 폴더에서 도는 일은 그대로고, 정한 컴퓨터가 있으면 다른 곳에서 돌리지 않고 기다린다"() {
+    const w = world({ agentFolders: true }), v = world({ agentFolders: true, nodes: { mac: null } }); w.policy.setup = SETUP; let r, j, q; await itemsPool.query(`ALTER TABLE org_agent_job RENAME COLUMN node_id TO node_id_not_yet`);
+    try { ports.registerPolicy(w.policy); r = await w.say("해 줘"); [j] = await w.jobsOf(r.runId); const p = await w.boot(r.runId); await w.result(p, "했어요"); ports.registerPolicy(v.policy); v.policy.setup = { ...SETUP, node: "mac" }; q = await v.say("해 줘"); } finally { await itemsPool.query(`ALTER TABLE org_agent_job RENAME COLUMN node_id_not_yet TO node_id`); }
+    const none = (await v.jobsOf(q.runId)).length; await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [q.runId.slice(1)]); await v.rt.sweep(); await v.drain(); const [late] = await v.jobsOf(q.runId);
+    return [j.cwd === "/work/agents/liv" && w.last(r.runId).payload.text === "했어요" && none === 0 && late?.node_id === "mac", { j, last: w.last(r.runId), none, late }];
+  },
+  async "N1 에이전트에 정한 컴퓨터에서 돈다 — 그 컴퓨터의 폴더 · 바깥 주소로 뜨고, 같은 규칙으로 잰다"() {
+    const w = world({ agentFolders: true, nodes: { mac: null } }); w.policy.setup = { ...SETUP, node: "mac", model: "opus" }; const r = await w.say("CI 봐 줘"); const [j] = await w.jobsOf(r.runId); w.jobs.paneView = async () => nodePaneView({ gatewayUrl: async () => "https://acme.example.com/" }); const p = await w.boot(r.runId);
+    return [j.node_id === "mac" && j.cwd === "/work/agents/liv" && p.cwd === JOB_DIR_PLACEHOLDER && p.computer.browser.keep === true && p.mcp.mcpServers.lively.url === "https://acme.example.com/mcp" && J(w.nodeAsked[0]) === J(["mac", "u1", "workspace_key"]), { j, asked: w.nodeAsked, cwd: p.cwd }];
+  },
+  async "N2 쓸 수 없는 컴퓨터면 까닭을 말하고 끝낸다 — 다른 곳에서 돌리지 않는다"() { const w = world({ agentFolders: true, nodes: { mac: { why: "그 컴퓨터는 못 써요", transient: false } } }); w.policy.setup = { ...SETUP, node: "mac" }; const r = await w.say("해 줘"); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.message === "그 컴퓨터는 못 써요" && (await w.jobsOf(r.runId)).length === 0, e]; },
+  async "N3 꺼져 있으면 사람이 맡긴 일은 곧 알리고, 정해 둔 업무는 더 기다렸다 켜지면 돈다"() {
+    const off = { why: "컴퓨터가 꺼져 있어요", transient: true }, tries = async (w, id) => { let n = 0; for (; n < 30; n++) { await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [id.slice(1)]); await w.rt.sweep(); await w.drain(); if ((await rows(`SELECT ended_at FROM org_agent_run WHERE id=$1`, [id.slice(1)]))[0].ended_at) break; } return n; };
+    const w = world({ agentFolders: true, nodes: { mac: off } }); w.policy.setup = { ...SETUP, node: "mac" }; const a = await w.say("해 줘"), quick = await tries(w, a.runId), e = w.last(a.runId);
+    const v = world({ agentFolders: true, nodes: { mac: off } }); v.policy.setup = { ...SETUP, node: "mac" }; const b = await v.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `jn${++ev}` })); await v.drain(); for (let i = 0; i < 8; i++) { await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [b.runId.slice(1)]); await v.rt.sweep(); await v.drain(); }
+    const waiting = (await v.jobsOf(b.runId)).length === 0 && !(await rows(`SELECT ended_at FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].ended_at; v.nodes.mac = null; await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [b.runId.slice(1)]); await v.rt.sweep(); await v.drain();
+    return [quick < 6 && e.kind === "failed" && e.payload.message === off.why && waiting && (await v.jobsOf(b.runId)).length === 1, { quick, e, waiting }];
+  },
+  async "N4 라이블리 도구만 쓰는 실행은 컴퓨터를 정해 두었어도 이 배포의 자리에서 돈다"() { const w = world({ agentFolders: true, nodes: { mac: { why: "x", transient: false } } }); w.policy.setup = { ...SETUP, builtin: false, node: "mac" }; const r = await w.say("해 줘"); const [j] = await w.jobsOf(r.runId); return [j.node_id === null && j.homeless === true && w.nodeAsked.length === 0, j]; },
+  async "H8b 자기 폴더에서 도는 일도 되물은 뒤 앞 대화를 잇는다 — 기록은 폴더가 아니라 게이트웨이에서 돌려받는다"() {
+    const w = world({ agentFolders: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId);
+    return [js.length === 2 && js.every((j) => j.cwd === "/work/agents/liv" && j.account_kind === "subscription") && q.transcript?.conv === `${SID}1` && q.argv.includes("--resume"), { t: q.transcript?.conv, js: js.map((x) => [x.cwd, x.resume_job_id]) }];
+  },
+  async "H9 이름은 업무의 이름으로 — 작업 목록에서 무슨 일인지 보인다"() { const w = world(); const r = await w.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `jw${++ev}` })); await w.drain(); const [j] = await w.jobsOf(r.runId); return [j.label === "리브 · 하루 점검" && j.requester === "lively:agent:liv" && j.timeout_sec === 20 * 60, j]; },
+
   async "J4 같은 구간을 겹쳐 띄워도 작업은 하나"() {
     const w = world(); const r = await w.say("해 줘"); const seg = (await rows(`SELECT id FROM org_agent_run_segment WHERE run_id=$1`, [Number(r.runId.slice(1))]))[0].id; await itemsPool.query(`DELETE FROM org_agent_job WHERE run_segment=$1`, [seg]);
     const s = { key: `s${seg}`, runId: r.runId, prompt: "x", policy: (await w.policy.resolvePolicy({ mode: "shared", requester: { actor: U1 }, audience: X.T1 })).policy, account: { kind: "workspace_key", provider: "anthropic" }, requester: { actor: U1 }, mode: "shared", audience: X.T1, resumeRef: null };
@@ -202,9 +275,9 @@ const T = {
   async "X2 아직 판이 서지 않은 일은 곧바로 멈춘다"() { const w = world(); const r = await w.say("해 줘"); await w.send("cancel", {}); const e = w.last(r.runId); return [e.kind === "cancelled" && (await w.jobsOf(r.runId))[0].status === "canceled", e]; },
 
   async "V1 작업 목록 · 보기로 남의 대화가 열리지 않는다 — 관리자도 상태까지만"() {
-    const w = world(); const r = await w.say("비밀 지시 999"); const p = await w.boot(r.runId); await w.result(p, "비밀 답 888"); const id = p.id;
+    const w = world(); const r = await w.say("비밀 지시"); const p = await w.boot(r.runId); await w.result(p, "비밀 답"); const id = p.id;
     const mine = await errOf(svc.getAgentJobFor(id, { userId: "u1", scopes: ["items"] }, w.jobs)); const admin = await svc.getAgentJobFor(id, { userId: "boss", scopes: ["admin"] }, w.jobs); const list = await svc.listAgentJobsFor({}, { userId: "boss", scopes: ["admin"] }, w.jobs);
-    return [mine?.status === 404 && admin.status === "done" && !J(admin).includes("999") && !J(admin).includes("888") && !J(list).includes("888"), { mine: mine?.status, admin }];
+    return [mine?.status === 404 && admin.status === "done" && !J(admin).includes("비밀 지시") && !J(admin).includes("비밀 답") && !J(list).includes("비밀 답"), { mine: mine?.status, admin }];
   },
 };
 const only = process.argv[2];

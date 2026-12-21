@@ -154,7 +154,8 @@ async function gateway(o: {
       if (req.url === "/api/agent-jobs/1/tick") {
         seen.ticks.push(JSON.parse(body || "{}"));
         seen.tickAt.push(Date.now());
-        return json(200, { cancel: o.cancelAfterTicks !== undefined && seen.ticks.length >= o.cancelAfterTicks });
+        //  가짜 하네스가 뜬 것(기록 파일)을 보고 중단한다 — 바쁜 컴퓨터에서는 뜨기도 전에 끊겨, 재려던 것(뜬 뒤의 중단)을 재지 못한다.
+        return json(200, { cancel: o.cancelAfterTicks !== undefined && seen.ticks.length >= o.cancelAfterTicks && fs.existsSync(o.record) });
       }
       if (req.url === "/api/agent-jobs/1/transcript") {
         seen.transcripts.push({ at: Date.now(), auth: req.headers.authorization, type: req.headers["content-type"], conv: req.headers["x-lvly-conversation"], body: raw });
@@ -178,11 +179,11 @@ async function gateway(o: {
 }
 
 /** 진짜 부트를 진짜 노드로 — 포트만 가짜 게이트웨이로 바꾼다(한 군데 — 배선 단언). */
-function runBoot(port: number): Promise<number | null> {
+function runBoot(port: number, env: Record<string, string> = {}): Promise<number | null> {
   const src = BOOT_SOURCE.replace(/port:8080/, `port:${port}`);
   assert.notEqual(src, BOOT_SOURCE, "부트의 포트 자리를 못 찾았다(시험 배선)");
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, ["-e", src], { cwd: tmp, env: { ...process.env, [JOB_ID_ENV]: "1", [JOB_BOOT_ENV]: "BOOT-SECRET" }, stdio: ["ignore", "ignore", "pipe"] });
+    const p = spawn(process.execPath, ["-e", src], { cwd: tmp, env: { ...process.env, ...env, [JOB_ID_ENV]: "1", [JOB_BOOT_ENV]: "BOOT-SECRET" }, stdio: ["ignore", "ignore", "pipe"] });
     let err = "";
     p.stderr.on("data", (d) => { err += d; });
     const kill = setTimeout(() => { p.kill("SIGKILL"); }, 30_000);
@@ -451,12 +452,12 @@ await t("스킬 K1(#6667) claudeJobArgv — 스킬이 깔린 작업은 내장 �
 });
 
 await t("스킬 K2(#6667) 판 — 받은 스킬을 이 작업만의 설정 폴더에 깔고 끝나면 지운다 · 폴더 밖을 가리키는 이름은 버린다 · 사람의 설정 폴더에는 쓰지 않는다", async () => {
-  const skills = [{ id: "refund-check", md: "---\nname: refund-check\n---\n환불" }, { id: "../evil", md: "x" }, { id: "..", md: "x" }, { id: "a/b", md: "x" }, { id: "", md: "x" }];
+  const text = "---\nname: refund-check\n---\n환불", files = [{ path: "skills/refund-check/SKILL.md", text }, ...["../evil", "skills/../../evil", "/etc/evil", "skills//x", "a b/c", ""].map((p) => ({ path: p, text: "x" }))];
   const go = async (name: string, envExtra: Record<string, string>): Promise<{ cfg: string; skills: unknown }> => {
-    const record = path.join(tmp, `${name}.json`), g = await gateway({ mode: "ok", timeoutMs: 20_000, record, envExtra, bootExtra: { skills } });
+    const record = path.join(tmp, `${name}.json`), g = await gateway({ mode: "ok", timeoutMs: 20_000, record, envExtra, bootExtra: { files } });
     try { assert.equal(await runBoot(g.port), 0); assert.equal(g.seen.results.length, 1); return JSON.parse(fs.readFileSync(record, "utf8")); } finally { await g.close(); }
   };
-  const own = await go("k2a", { CLAUDE_CONFIG_DIR: CONFIG_DIR_PLACEHOLDER }); assert.deepEqual(own.skills, { "refund-check": skills[0]!.md }); assert.ok(!fs.existsSync(own.cfg));
+  const own = await go("k2a", { CLAUDE_CONFIG_DIR: CONFIG_DIR_PLACEHOLDER }); assert.deepEqual(own.skills, { "refund-check": text }); assert.ok(!fs.existsSync(own.cfg)); assert.ok(!fs.existsSync(path.join(path.dirname(path.dirname(own.cfg)), "evil")));
   const home = path.join(tmp, "home-claude"); fs.mkdirSync(home, { recursive: true });
   const person = await go("k2b", { CLAUDE_CONFIG_DIR: home }); assert.equal(person.skills, null); assert.deepEqual(fs.readdirSync(home), []);
 });

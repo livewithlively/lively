@@ -432,6 +432,13 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       trackedTasks.set(taskId, { taskId, sessionId: r.sessionId, taskDir: r.taskDir, harness: "action" });
       return r;
     }
+    //  #6667 에이전트의 작업 — 게이트웨이가 «이 컴퓨터에서» 라고 정한 실행. 판이 스스로 게이트웨이에 말하므로 여기서 지켜보지 않는다.
+    case "runJob": {
+      const { spawnJobPane } = await import("./job-pane.js");
+      return spawnJobPane({ jobId: Number(args.jobId), sessionId: String(args.sessionId ?? ""), boot: String(args.boot ?? ""), gatewayUrl: String(args.gatewayUrl || GW_URL), workspace: typeof args.workspace === "string" ? args.workspace : null,
+        agentKey: String(args.agentKey ?? ""), conversation: typeof args.conversation === "string" ? args.conversation : null });
+    }
+    case "stopJob": { const { stopJobPane } = await import("./job-pane.js"); return stopJobPane(String(args.sessionId ?? "")); }
     case "actionArtifact": return { content: await readActionArtifact(String(args.action ?? ""), Number(args.taskId), String(args.name ?? "")) };
     // 프로젝트 레포 provision(#905 C4) — clone 은 RPC 15s 를 넘기므로 **백그라운드로 시작만 하고 즉답**한다.
     //  게이트웨이가 provisionStatus 로 폴링해 완료를 기다린다. 게이트웨이가 레지스트리 git_url·자격을 spec.inject 로

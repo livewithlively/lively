@@ -6,6 +6,8 @@ export interface SegmentStart {
   key: string;
   /** 바깥 번호("r12") — 정책 모듈과 토큰이 쓰는 값. */
   runId: string;
+  /** 대화의 바깥 번호("c12") — 그 대화만의 홈을 이어 쓴다. */
+  conversationId: string;
   prompt: string;
   policy: RunPolicy;
   /** 이 구간이 모델에 로그인할 계정 — 공용 구독이면 그중 고른 하나다. */
@@ -15,6 +17,10 @@ export interface SegmentStart {
   audience: Audience;
   /** 앞 구간의 대화 기록을 이으면 그 구간의 번호. */
   resumeRef: string | null;
+  /** 제한 시간(분) — 그 업무에 정한 것, 없으면 실행 환경의 것. null 이면 실행기의 기본값. */
+  timeoutMin: number | null;
+  /** 실행 목록에 보일 이름. */
+  title: string | null;
 }
 
 export type SegmentOutcome =
@@ -33,7 +39,8 @@ export type SegmentLook = { state: "running" } | { state: "ended"; outcome: Segm
 
 /** 띄우기 실패. retry 면 잠시 뒤 다시 해 볼 만하다(자리가 없음 · DB 가 잠깐 막힘). seat = 로그인을 빌리지 못한 구독. */
 export class SegmentStartError extends Error {
-  constructor(message: string, readonly retry: boolean, readonly code = "start_failed", readonly seat: string | null = null) { super(message); }
+  /** attempts = 이 까닭이면 몇 번까지 다시 해 보나(없으면 START_ATTEMPTS_MAX). 기다릴 사람이 없는 정해 둔 업무는 컴퓨터가 잠깐 끊긴 것을 더 오래 기다린다. */
+  constructor(message: string, readonly retry: boolean, readonly code = "start_failed", readonly seat: string | null = null, readonly attempts: number | null = null) { super(message); }
 }
 
 export interface SegmentExecutor {
