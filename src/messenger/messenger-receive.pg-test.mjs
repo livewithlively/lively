@@ -45,6 +45,9 @@ await flowTest("mr", async ({ chk, slack, rt, bridges, jobs, owner, T1, T2, W1, 
     const before = rt.requests.length; await mention("U0000001", "다른 팀", { team: "T2" }); await quiet(); chk("H4 다른 팀의 이벤트는 거른다", rt.requests.length === before);
     await mention("U0000001", "같은 팀의 다른 앱", { app: "A2" }); await quiet(); chk("H4 같은 팀이라도 다른 앱의 이벤트는 거른다", rt.requests.length === before);
     await event({ type: "message", channel: "D0000001", channel_type: "im", user: "UBOT", bot_id: "BBOT", ts: slack.newTs(), text: "내가 쓴 답" }); await quiet(); chk("H6 봇 자신의 글은 대화가 되지 않는다", rt.requests.length === before);
+    //  봇 표시 없이 봇 자신의 사람 번호로만 온 글 · 봇 글도 받기로 한 다리 — 그래도 제 글에 답하는 고리가 생기지 않는다.
+    await conv({ bot_events: true }); const mine = { type: "message", channel: "D0000001", channel_type: "im", user: "UBOT", text: "내가 쓴 답" }; await event({ ...mine, ts: slack.newTs() }); await event({ ...mine, bot_id: "BBOT", ts: slack.newTs() }); await quiet(); await conv({});
+    chk("H6 봇 글을 받는 다리에서도 제 글은 대화도 앱 일도 되지 않는다", rt.requests.length === before && jobs.length === 0, [rt.requests.length - before, jobs.length]);
   }
   { const n = rt.of(T1).length, ts = slack.newTs(), id = "EvDb";
     await owner(`ALTER TABLE org_messenger_inbox RENAME TO org_messenger_inbox_x`);
