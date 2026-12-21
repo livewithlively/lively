@@ -207,6 +207,8 @@ export const membersCapabilities: Capability[] = [
         initialPassword = generateInitialPassword();
         await setMemberPassword(id, initialPassword, { mustChange: true, actor: actorOf(user) });
       }
+      //  #6666 관리자가 생기면 기본 에이전트 «리브» 를 세운다(책임자가 관리자여야 해서 그 전에는 못 세운다) — 매니지드 · 셀프호스트의 새 워크스페이스는 첫 관리자가 이 길로 들어온다.
+      if (member.kind === "human" && member.state === "active" && member.scopes?.includes("admin")) await (await import("../../v6/record/default-agent.js")).standDefaultAgent();
       return { member, initialPassword };
     }, {
       id: z.string().optional().describe("멤버 id(불변 내부키) — 생략 시 이메일 로컬파트에서 자동 생성"),

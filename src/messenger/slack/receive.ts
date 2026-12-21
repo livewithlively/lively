@@ -109,7 +109,7 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
     if (byBot && route?.match.from_bot !== true) return { took: false };   // 봇 글은 봇 글 경로로만 — 채널의 아무 알림이나 에이전트를 깨우지 않게
     if (byBot && inTalk) return { took: true, conv: null, why: "idle" };
     if (!signal.called && !route && !inTalk) return { took: false };
-    if (byBot || route?.routine) task = { routine: route!.routine };
+    if (byBot || route?.routine) task = { routine: route!.routine, ...(byBot && route!.match.bots?.length ? { own: true as const } : {}) };
     if (route && !signal.called) { byRoute = !byBot; signal = { ...signal, called: true }; }   // 경로가 고른 글은 부른 글과 같다
     agentKey = route?.agent_key ?? null;
     outside = route?.external === true;

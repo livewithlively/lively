@@ -86,6 +86,8 @@ export interface TextPayload {
   attachments?: AttachmentRef[];
   /** 사람이 이 에이전트를 직접 골랐으면 그 key. 없으면 대화에 정해 둔 에이전트, 그것도 없으면 워크스페이스 기본 에이전트. */
   agentKey?: string | null;
+  /** 이번 요청에 지정한 담당자다. 대화의 기본 경로를 바꾸지 않는다. */
+  assignedAgent?: string;
   /** 이 대화의 앞 글 가운데 B 가 아직 모르는 것(메신저에서 읽어 온 것 · 오래된 것부터). 지시가 아니라 자료로 다룬다. */
   context?: ContextLine[];
 }
@@ -219,7 +221,7 @@ export interface OutboundPayloads {
     choices: ApprovalChoice[]; approvers: ActorRef[]; answerBy: string | null;
     /** private 면 승인자에게만 보이게 묻는다. 대화에는 «승인을 기다린다» 까지만 보인다. */
     delivery: "thread" | "private";
-  };
+  } & AskWords;
   /**
    * text 는 언제나 답 전체다. answers 는 답이 둘 이상일 때 그것을 차례대로 나눈 것이다(도는 중에 말을 보태면 답이 하나 더 생긴다 · 빈 줄로 이으면 text). visibleTo 는 이 답을 볼 수 있는 범위다 — 보통 대화의 자리와 같고, 개인 자료를 읽은 실행이면 더 좁다.
    *  대화의 자리보다 좁으면 그 사람에게만 보내고, 원래 자리에는 «본인에게 보냈다» 까지만 보인다.
@@ -266,19 +268,20 @@ export interface PolicyInput {
 
 /**
  * 실행이 쓰는 컴퓨터(상민 2026-12-22 — 등록 에이전트도 사람의 대화 세션과 똑같이, 그 에이전트의 신원과 권한 안에서 셸 · 파일 · 코드 · 웹 · 브라우저를 쓴다).
- *  여기서 열리는 것은 그 에이전트의 홈과 자격뿐이다. 책임자나 비용을 내는 사람의 홈 · 로그인 · 자격은 따라오지 않는다.
- *  비밀: 모델 계정의 토큰은 env · 파일이 아니라 하네스에게만 닿는 길로 넘긴다(셸에서 보이지 않는다). 실행 토큰은 셸이 읽을 수 있다 — 상한은 서버가 부를 때마다 다시 잰다.
- *   git 은 그 에이전트 구성원에게 등록된 자격만 들어온다. 그 밖의 비밀은 이 환경에 두지 않는다.
+ *  **남는 것은 작업 폴더뿐이다.** 홈과 하네스의 설정 폴더는 구간마다 새로 만든다 — 셸 설정 · 실행 파일 · 하네스 설정이 다음 실행으로 넘어가면, 앞 실행이 심은 것이 다음 실행의 모델 토큰과 도구를 가로챌 수 있다.
+ *   그래서 깐 프로그램과 홈의 설정은 남지 않는다. 다음에도 쓸 것은 작업 폴더에 둔다. 책임자나 비용을 내는 사람의 홈 · 로그인 · 자격은 따라오지 않는다.
+ *  비밀: 모델 계정의 토큰은 env · 파일이 아니라 하네스에게만 닿는 길로 넘기고, 하네스는 설정 파일을 하나도 읽지 않는다(셸이 모델 요청의 주소를 바꿀 수 없다). 실행 토큰은 셸이 읽을 수 있다 — 상한은 서버가 부를 때마다 다시 잰다.
+ *   git 은 그 에이전트 구성원에게 등록된 자격만, 새 홈에 구간마다 넘긴다. 그 밖의 비밀은 이 환경에 두지 않는다.
  *  구간마다 다시 정한다(resolvePolicy) — 도중에 허락을 받아 home 이 바뀌면 다음 구간부터 바뀌고, 대화는 그대로 이어진다.
  */
 export interface RunSetup {
   /** 내장 도구(셸 · 파일 · 코드 · 웹 · 브라우저). false 면 라이블리 도구만 쓴다 — 구성원으로 확인되지 않은 사람의 부탁이다. */
   builtin: boolean;
   /**
-   * own = 그 에이전트의 자기 홈. 파일이 남아 다음 실행이 본다 · fresh = 이 구간만의 빈 홈. 끝나면 사라진다.
-   *  한 사람만 볼 자료가 실릴 수 있는 실행(본인 권한으로 도는 1:1 · 개인 자료를 허락받은 실행)은 fresh 다. 그때 만든 파일을 다음 사람의 실행이 읽지 않게.
+   * 어느 작업 폴더에서 도나. own = 그 에이전트의 자기 폴더. 파일이 남아 다음 실행이 본다 · conversation = 그 대화만의 폴더. 같은 대화의 다음 구간이 이어 쓰고, 며칠 쉬면 지운다 · fresh = 이 구간만의 빈 폴더. 끝나면 사라진다.
+   *  한 사람만 볼 자료가 실릴 수 있는 실행(1:1 대화 · 개인 자료를 허락받은 실행)은 own 이 아니다. 그때 만든 파일을 다음 사람의 실행이 읽지 않게.
    */
-  home: "own" | "fresh";
+  home: "own" | "conversation" | "fresh";
   /** 모델 · 생각 깊이(에이전트 설정). null 이면 계정의 기본값. */
   model: string | null;
   effort: string | null;
@@ -325,8 +328,17 @@ export type PolicyResult = { ok: true; policy: RunPolicy } | { ok: false; code: 
 
 /** reason = 에이전트가 적은 «왜 필요한가». 승인 화면에 그대로 나간다. */
 export interface AuthorizeInput { runId: string; actorRef: ActorRef; capability: string; resource: string; audience: Audience; reason?: string }
+/**
+ * 묻는 카드의 모양(모두 없어도 되는 칸이다) — 일 하나를 «지우기 · 취소» 처럼 그 일의 말로 확인받을 때 쓴다. 없거나 모르면 종전의 모양으로 묻는다: 고른 값(choice)은 같다.
+ *  detail   제목 아래 덧붙이는 한두 문장(ASK_DETAIL_MAX 자까지). 자료와 사람의 이름이 섞이므로 그리는 쪽이 글자를 풀어 쓴다.
+ *  labels   단추 글자(ASK_LABEL_MAX 자까지).
+ *  confirm  되돌리기 어려운 일 하나를 본인에게 확인받는 카드다 — 단추로만 답을 받는다(단추 글자를 대화에 쓴 것은 답이 아니다). 하는 쪽 단추가 조심할 쪽이다.
+ */
+export interface AskWords { detail?: string; labels?: Partial<Record<ApprovalChoice, string>>; confirm?: true }
+export const ASK_DETAIL_MAX = 400;
+export const ASK_LABEL_MAX = 20;
 /** 사람에게 물어야 할 승인 하나. */
-export interface ApprovalAsk {
+export interface ApprovalAsk extends AskWords {
   approvalId: string;
   title: string; reason: string; resource: string; audienceText: string;
   choices: ApprovalChoice[]; approvers: ActorRef[]; expiresAt: string;
@@ -366,10 +378,10 @@ export interface PolicyPort {
   runKit?(runId: string): Promise<RunKit>;
   /**
    * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
-   *  아무것도 바꾸지 않는다. 실행이 접수되면 workTaken 으로 알린다.
+   *  아무것도 바꾸지 않는다. 그 할 일로 실행이 뜨면 workTaken 으로 알린다.
    */
   workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null }): Promise<WorkBriefResult>;
-  /** 그 할 일로 실행이 생겼다 — 실은 피드백을 «전했다» 로 적는다. */
+  /** 그 할 일이 실제로 떴다 — 실은 피드백을 «전했다» 로 적는다. 띄우지 못한 일의 피드백은 다음 실행에 다시 실린다. 같은 일에 여러 번 불러도 같다. */
   workTaken(runId: string, brief: WorkBrief): Promise<void>;
   /** 실행이 끝났다 — «이번만» 허용과 실행 토큰을 곧바로 끊는다. 여러 번 불러도 같다. */
   closeRun(runId: string, why: string): Promise<void>;
@@ -529,6 +541,7 @@ function payloadError(kind: InboundKind, p: unknown): string | null {
     const files = p.attachments === undefined ? [] : p.attachments;
     if (!Array.isArray(files)) return "payload.attachments 는 배열입니다";
     if (typeof p.text !== "string" || (!p.text.trim() && files.length === 0)) return "payload.text 가 비었습니다";
+    for (const k of ["assignedAgent", "agentKey"]) if (p[k] != null) { const e = keyError(k, p[k]); if (e) return e; }
     if (p.text.length > TEXT_MAX) return `payload.text 가 너무 깁니다(${TEXT_MAX.toLocaleString()}자 이하)`;
     if (p.context !== undefined && (!Array.isArray(p.context) || p.context.length > CONTEXT_LINES_MAX)) return `payload.context 는 ${CONTEXT_LINES_MAX}줄까지입니다`;
     return null;

@@ -105,7 +105,7 @@ test("[G7] only 에 적힌 앱이 꺼져 있으면 only 여도 깔지 않는다"
 
 test("[G8] 실제 판정 — 스위치에 묶인 빌트인은 agent-record · agile · passwords 셋이다(다른 실제 빌트인은 DB 없이 참)", async () => {
   const ids = readdirSync(builtinAppsRoot(), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
-  const gated = [AGENT_RECORD_APP_ID, AGILE_APP_ID, VAULT_APP_ID];   // agile(#5975)은 에이전트 기록과 같은 스위치다
+  const gated = [AGENT_RECORD_APP_ID, AGILE_APP_ID, VAULT_APP_ID];   // agile(#5975)은 제 스위치가 따로 있다
   assert.ok(gated.every((g) => ids.includes(g)) && ids.length >= 10, ids.join(","));
   //  묶이지 않은 앱은 DB 를 읽지 않고 참이다 — 이 시험에는 DB 가 없으므로, 묶인 앱이 하나 더 생기면 여기서 연결 오류로 드러난다.
   for (const id of ids.filter((x) => !gated.includes(x))) assert.equal(await builtinAppOn(id), true, id);

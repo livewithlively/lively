@@ -190,15 +190,17 @@ try {
   chk("H7 판 — 자산을 고치면 실리는 판이 바뀐다", v.version === String((await getOrgHarnessAsset("hr-all")).version) && await (async () => { await skill("hr-all", { body: "고친 본문" }); return (await runAssetsOf(O, null)).find((a) => a.id === "hr-all").version !== v.version; })());
 
   // ── H7b 파일로 까는 실행 ──
-  const TRAPS = { "hr-risky": "paired_hook", "hr-person": "person_only", "hr-person2": "person_only", "hr-codex": "other_harness", "hr-blank": "empty" };
+  const TRAPS = { "hr-person": "person_only", "hr-person2": "person_only", "hr-codex": "other_harness", "hr-blank": "empty" };
   await skill("hr-person", { frontmatter: { "disable-model-invocation": true } }); await skill("hr-person2", { frontmatter: { "disable-model-invocation": "true" } }); await skill("hr-codex", { harness: "codex" });
   await skill("hr-blank"); await sql(`UPDATE org_harness_asset SET body = '  ' WHERE id = 'hr-blank'`);
-  for (const id of Object.keys(TRAPS)) await set("skill", id, "agent", "ops", "on");
+  for (const id of [...Object.keys(TRAPS), "hr-risky"]) await set("skill", id, "agent", "ops", "on");
   await set("hook", "hr-guard", "agent", "ops", "require");
-  const files = (await runSkillsOf(O, null)).map((x) => x.id).filter((id) => /^hr-/.test(id)).sort(), shown = Object.fromEntries((await agentAssets(O)).assets.filter((a) => /^hr-/.test(a.id)).map((a) => [a.id, a]));
-  chk("★ H7b 깔리는 스킬 — 짝훅 · 사람만 부르는 것 · 다른 하네스 · 빈 본문은 배정해도 빠진다", J(files) === J(["hr-all", "hr-owned"]), files);
-  chk("★ H7b 설정 화면 — 배정했지만 실리지 않는 것은 까닭을 함께 준다 · 훅은 «필수» 여도 실행에 실리지 않는다고 말한다", Object.entries(TRAPS).every(([id, why]) => shown[id]?.on === true && shown[id].not_carried === why)
-    && shown["hr-all"].on === true && shown["hr-all"].not_carried === null && shown["hr-guard"].on === true && shown["hr-guard"].not_carried === "kind" && shown["hr-tone"].not_carried === null, shown);
+  const skillIds = async (computer) => (await runSkillsOf(O, null, computer)).map((x) => x.id).filter((id) => /^hr-/.test(id)).sort(), files = await skillIds(false), withPc = await skillIds(true), shown = Object.fromEntries((await agentAssets(O)).assets.filter((a) => /^hr-/.test(a.id)).map((a) => [a.id, a]));
+  chk("★ H7b 깔리는 스킬 — 사람만 부르는 것 · 다른 하네스 · 빈 본문은 배정해도 빠진다 · 짝훅이 있는 것은 훅이 도는(컴퓨터를 쓰는) 실행에만 깔린다", J(files) === J(["hr-all", "hr-owned"]) && J(withPc) === J(["hr-all", "hr-owned", "hr-risky"]), [files, withPc]);
+  await set("hook", "hr-guard", "agent", "ops", null); const alone = (await agentAssets(O)).assets.find((a) => a.id === "hr-risky"), gone = await skillIds(true); await set("hook", "hr-guard", "agent", "ops", "require");
+  chk("★ H7b 짝훅을 받지 않는 에이전트에는 그 스킬이 어느 실행에도 깔리지 않고, 화면이 까닭을 말한다", alone.on === true && alone.not_carried === "paired_hook" && !gone.includes("hr-risky"), [alone, gone]);
+  chk("★ H7b 설정 화면 — 배정했지만 실리지 않는 것은 까닭을 함께 준다 · 실리는 훅과 그 훅이 지키는 스킬에는 까닭이 없다", Object.entries(TRAPS).every(([id, why]) => shown[id]?.on === true && shown[id].not_carried === why)
+    && shown["hr-all"].on === true && shown["hr-all"].not_carried === null && shown["hr-guard"].on === true && shown["hr-guard"].not_carried === null && shown["hr-risky"].on === true && shown["hr-risky"].not_carried === null && shown["hr-tone"].not_carried === null, shown);
   const named = await agentMemorySkillsMd("ops", BOSS, { where: "run", installed: new Set(files) }), none = await agentMemorySkillsMd("ops", BOSS, { where: "run", installed: new Set() });
   chk("★ H7b 지시에는 어느 것이 이 에이전트의 스킬인지만 적는다 — 본문은 파일이 싣는다 · 깔리지 않은 것은 이름도 적지 않는다", /hr-all/.test(named) && /hr-owned/.test(named) && !/본문 hr-/.test(named) && !Object.keys(TRAPS).some((id) => named.includes(id)) && !/스킬/.test(none), [named, none]);
   const { agentPolicyPort: P } = await import(`${D}/v6/record/policy.js`), { currentWorkspaceId } = await import(`${D}/agent-runtime/ports.js`), X = await import(`${D}/agent-runtime/examples.js`);
@@ -207,7 +209,7 @@ try {
   const p1 = await resolve("hr-r1"), sk1 = p1.ok ? (await P.runSkills("hr-r1")).map((x) => x.id).filter((id) => /^hr-/.test(id)).sort() : null;
   await skill("hr-all", { body: "본문 hr-all 고침" });
   const p2 = await resolve("hr-r2");
-  chk("★ H7b 실행 정책 — 본문을 두 번 싣지 않는다 · 깔 스킬과 지시의 이름이 같다 · 본문만 고쳐도 판이 바뀐다", p1.ok && p2.ok && /스킬 도구로 먼저 연다: [^\n]*hr-all/.test(p1.policy.instructions) && !/본문 hr-/.test(p1.policy.instructions) && J(sk1) === J(files)
+  chk("★ H7b 실행 정책 — 본문을 두 번 싣지 않는다 · 깔 스킬과 지시의 이름이 같다 · 본문만 고쳐도 판이 바뀐다", p1.ok && p2.ok && /스킬 도구로 먼저 연다: [^\n]*hr-all/.test(p1.policy.instructions) && !/본문 hr-/.test(p1.policy.instructions) && J(sk1) === J(withPc)
     && p1.policy.instructions === p2.policy.instructions && p1.policy.version !== p2.policy.version, [p1, sk1]);
   for (const id of Object.keys(TRAPS)) await set("skill", id, "agent", "ops", null);
   await set("hook", "hr-guard", "agent", "ops", null);

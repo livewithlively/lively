@@ -46,7 +46,7 @@ export interface AppDef {
   hidden?: boolean;
   /** 워크스페이스 스위치(#5827) — 그 스위치가 켜진 워크스페이스에서만 선다(lib/state featureOn — 내 정보의 그 이름 칸이 true 일 때).
    *  꺼진 워크스페이스에서는 앱 찾기 · 최근 · 고정 · 통합검색 어디에도 서지 않는다. 주소로 들어오면 그 화면이 «켜져 있지 않다» 고 말한다. */
-  needs?: 'agent_record' | 'vault';
+  needs?: 'agent_record' | 'agile' | 'vault';
   /** 화면에 안 보이는 검색어(#4233). 이름을 바꾼 앱이 옛 이름으로도 찾히게 한다(lib/app-match.ts). */
   aka?: readonly string[];
   /** 앱 찾기에서 서는 묶음(#4554). 없으면 'base'(기본 앱) — 아래 PAD_GROUPS. */
@@ -81,7 +81,7 @@ export const APPS: AppDef[] = [
   { key: 'agents', title: '에이전트', desc: '목표를 맡은 에이전트 · 무엇을 정했고 무엇이 나왔나 · 판정함', route: 'agents', tab: null, icon: 'agent', kind: 'native', needs: 'agent_record', aka: ['에이전트 기록', '판정함', '목표', 'KPI'] },
   //  애자일(#5975, 상민 2026-12-07 «목표와 계획은 코어에, 실행은 프로젝트 · 태스크에»). 주기의 계획 항목 · 스크럼 · 회고. 셸이 직접 그리는 native 앱(web/v2/agile.ts).
   //   목표가 에이전트 기록에 있어 같은 스위치 아래 선다(needs).
-  { key: 'agile', title: '애자일', desc: '이번 주기에 끝내기로 한 일 · 날마다의 스크럼 · 주기 끝의 회고', route: 'agile', tab: null, icon: 'agile', kind: 'native', needs: 'agent_record', aka: ['스크럼', '회고', '스프린트', '계획', 'OKR', '주간 계획'] },
+  { key: 'agile', title: '애자일', desc: '이번 주기에 끝내기로 한 일 · 날마다의 스크럼 · 주기 끝의 회고', route: 'agile', tab: null, icon: 'agile', kind: 'native', needs: 'agile', aka: ['스크럼', '회고', '스프린트', '계획', 'OKR', '주간 계획'] },
   { key: 'taxonomy', title: '분류체계', desc: '분류와 묶음 · 분류마다 붙은 지식과 프로젝트 · 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native' },
   //  #4233(원준 2026-09-27). 이름을 「맥락 관리」에서 바꿨다. 옛 이름은 검색어(aka)로만 남아 앱 찾기 · 통합검색이 옛 이름으로도 찾는다.
   { key: 'context', title: CTX_APP_NAME, desc: '여러 원천에서 맥락이 수집되고 증류되는 것을 실시간으로 보고 설정해요', route: 'context', tab: 'context', icon: 'ctx', aka: CTX_OLD_NAMES },

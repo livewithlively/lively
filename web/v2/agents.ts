@@ -18,6 +18,7 @@ import { icon } from './icons.js';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
 import { josa } from '../lib/agents-access.js';
 import { handsTile } from './agents-hands.js';
+import { runTile } from './agents-run.js';
 import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './agents-access.js';
 import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, CRON_PRESETS, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
@@ -346,7 +347,9 @@ function newAgentDrawer(onClose: () => void): HTMLElement {
 // ── 실행 · 피드백 · 깨우기 ─────────────────────────────────────────────────────────────────────────
 const runRow = (r: J): HTMLElement => el('div', { class: 'ag-li' }, dot(runTone(r.status)),
   el('span', {}, el('strong', {}, r.label ?? '실행'), el('small', { class: r.status === 'failed' ? 'bad' : '' },
-    [RUN_STATUS[r.status] ?? r.status, whenLabel(r.at), runCost(r), r.status === 'failed' ? r.error : null].filter(Boolean).join(' · '))));
+    [RUN_STATUS[r.status] ?? r.status, whenLabel(r.at), runCost(r), r.status === 'failed' ? r.error : null].filter(Boolean).join(' · ')),
+    //  맡긴 일의 결과 — 책임자와 관리자에게만 서버가 싣는다. 대화의 내용은 오지 않는다.
+    r.result ? el('details', { class: 'ag-run-r' }, el('summary', {}, '결과 보기'), el('p', {}, String(r.result))) : null));
 
 /** 피드백 — 누구나 남긴다. 다음 실행의 지시에 실리고, 실리면 «전달됨». */
 function feedbackTile(o: J, redraw: () => void): HTMLElement {
@@ -570,7 +573,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     ...(typeof r.timeout_min === 'number' ? { timeout_min: r.timeout_min } : {}) }));
   //  요청 관계 — 정하기 전(옛 에이전트)이면 서버가 «모두 + 돌리던 앱» 으로 펼쳐 준다. 그것을 «전» 으로 두어, 고치지 않으면 보내지 않는다.
   const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, ...(typeof spec.like_member === 'boolean' ? { like_member: spec.like_member } : {}), routines: routinesOf(spec.routines),
-    stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
+    ...(spec.run ? { model: spec.run.model ?? '', effort: spec.run.effort ?? '', node: spec.run.node ?? '' } : {}), stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
   const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], routines: routinesOf(spec.routines), requesters: [...(before.requesters ?? [])],
     writes: (before.writes ?? []).map((w) => ({ bridge: w.bridge, places: [...w.places] })) };
   const status: Record<string, J> = Object.fromEntries((spec.routines ?? []).map((r: J) => [r.key, r.status ?? null]));
@@ -632,7 +635,8 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   return el('div', { class: 'ag-set' },
     tile('', head('역할', 'person', ''),
       el('div', { class: 'ag-f-row' }, lab('이름', name), lab('책임자', sponsor), lab('단계', stage)),
-      lab('맡은 일', charter)),
+      //  기본 에이전트의 역할은 사람의 세션에도 실린다(서버 org/delivery/publish.defaultAgentRole) — 고치기 전에 알 수 있게 적는다.
+      lab('맡은 일', charter, a.default ? '구성원의 AI 세션이 시작될 때도 실려요. 관리 화면의 공통 문구에 페르소나를 적어 두었으면 그 글이 대신 쓰여요. 이름과 맡은 일을 바꾸면 관리자가 확정해요.' : undefined)),
     tile('', head('요청할 수 있는 사람', 'people', ''), reqPicker, exp.node),
     tile('', head('일하는 방식', 'note', ''), lab('', instr, '실행할 때마다 지시에 실려요. 사람이 남긴 피드백은 따로 덧붙어요.')),
     handsTile(spec, now, dirty),
@@ -640,6 +644,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     grantsTile(o),
     personalUseTile(o),
     accountTile(o, members),
+    runTile(spec, now, dirty),
     assetsTile(o),
     outsideTile(o, now, () => { dirty(); exp.recount(now.requesters ?? null, now.writes ?? null); }),
     chatTile(o),
@@ -934,8 +939,8 @@ export async function renderAgentsApp(center: HTMLElement, segs: string[], param
   const stage = el('div', { class: 'ag-wrap' }) as HTMLElement;
   //  에이전트 기록이 꺼진 워크스페이스(기본) — 기록을 부르지 않는다(주소가 없다 · 404). 주소로 들어온 사람에게 왜 비어 있는지만 말한다.
   if (!featureOn('agent_record')) {
-    replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '이 워크스페이스에는 에이전트 앱이 켜져 있지 않아요'),
-      el('p', {}, '에이전트 기록은 워크스페이스마다 관리자가 켜야 쓸 수 있어요.'), el('a', { class: 'ag-btn', href: '#/' }, '홈으로')));
+    replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '이 워크스페이스는 에이전트를 꺼 두었어요'),
+      el('p', {}, '관리자가 다시 켜면 쓸 수 있어요. 앞서 남긴 기록은 그대로 있어요.'), el('a', { class: 'ag-btn', href: '#/' }, '홈으로')));
     replaceKids(page, stage);
     return;
   }

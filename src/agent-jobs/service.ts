@@ -38,7 +38,7 @@ import { isAppScreenSource } from "../apps/app-screen-sources.js";
 import {
   LABEL_MAX, PROMPT_MAX, RESULT_TEXT_MAX, STDERR_TAIL_MAX, STEP_INPUT_MAX, STEPS_MAX, TAIL_MAX, TICK_MS, LIVE_TICK_MS, appFolderCwd, bootFailureError, convIdOf, finalOutcome, isEnded,
   jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
-  ASK_MARKS, DRAFT_GAP_MS, DRAFT_MAX, DRAFT_MIN, PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep,
+  ASK_MARKS, DRAFT_GAP_MS, DRAFT_MAX, DRAFT_MIN, PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep, agentOfFolder,
 } from "./plan.js";
 import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, WORK_DIR_PLACEHOLDER, claudeJobArgv, type Effort, type RunnerJob } from "./runner.js";
 import { BROKER_GATEWAY, type PaneView } from "./surface.js";
@@ -112,8 +112,8 @@ export interface AgentJobDeps {
    *  없거나 false 면 종전대로(구독 작업의 대화는 홈에 남는다).
    */
   subscriptionTranscripts?: boolean;
-  /** #6667 이 배포가 에이전트의 자기 홈을 붙일 수 있나(매니지드) — 아니면 에이전트의 실행은 늘 빈 홈에서 돈다. 생략 = 못 한다. */
-  agentHomes?: boolean;
+  /** #6667 이 배포가 에이전트의 작업 폴더(plan.agentFolder)를 붙일 수 있나(매니지드) — 아니면 에이전트의 실행은 늘 이 구간만의 빈 폴더에서 돈다. 생략 = 못 한다. */
+  agentFolders?: boolean;
   /** #6667 이 배포가 사람 홈 없는 작업을 띄울 수 있나 — 박스 위 실행면(host)은 못 한다(launch-host). 에이전트의 실행은 늘 홈 없이 돌아 실행 가능 판정이 이것을 본다. 생략 = 된다. */
   homeless?: boolean;
   /** #6667 판의 마지막 보고를 받았다 — 걷기(REAP_DELAY)를 기다리지 않고 곧바로 알린다. 실행 계정의 막힘을 적고, 대화 실행이면 답을 내보낸다. */
@@ -122,7 +122,7 @@ export interface AgentJobDeps {
   conversation?: {
     is(jobId: number): Promise<boolean>;
     /** 그 실행의 신원에 배정된 것 — 판이 빈 설정 폴더에 깐다. browser 는 컴퓨터를 쓰는 실행에만(내장 도구를 연 작업). */
-    kit(jobId: number): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { profile: string | null } | null }>;
+    kit(jobId: number): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"] }>;
     /** 읽은 말의 번호 · 지금 부르는 도구 · 지금까지 쓴 답(부분 답 — 없으면 []) → 더 넣을 말(take 가 false 면 읽은 것만 적는다). */
     tick(jobId: number, t: { read: number[]; tool: string | null; take: boolean; draft?: string[] }): Promise<Array<{ id: number; text: string }>>;
   };
@@ -497,7 +497,7 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
     throw new HttpError(410, "작업을 시작하지 못했습니다");
   }
   const slug = d.workspaceSlug();
-  //  #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 연다. 홈 없는 자리면 앱 폴더(다른 작업과 나눠 쓴다)가 아니라 이 작업만의 빈 폴더에서 돈다.
+  //  #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 연다. 그 에이전트의 폴더에서 도는 것이 아니면 앱 폴더(다른 작업과 나눠 쓴다)가 아니라 이 작업만의 빈 폴더에서 돈다.
   const computer = live && !mcpOnly && !booted.bare, ownTranscript = bundledTranscript(booted.account_kind, d, booted.homeless || live);
   //  단발(bare)은 MCP 도 싣지 않는다 — 도구 없이 글만.
   const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: `${view.gateway}/mcp`,
@@ -506,8 +506,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
     argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
-    prompt: booted.prompt, ...(live ? { live: true, draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}), mcp, env, cwd: computer && booted.homeless ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
-    ...(computer ? { computer: kit.browser ? { browser: kit.browser } : {} } : {}),
+    prompt: booted.prompt, ...(live ? { live: true, draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
+    ...(computer ? { computer: kit.browser ? { browser: kit.browser } : {}, ...(kit.home?.length ? { home: kit.home } : {}) } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
     //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·
     //   관리자가 보관을 껐으면 안 올린다) · 이어받는 작업이면 앞 기록을 되돌려 놓는다(풀기 상한은 둘 다).

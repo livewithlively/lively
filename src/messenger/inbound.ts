@@ -98,7 +98,14 @@ async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst:
   }
   if (!s.text.trim() && !s.attachments.length && s.place.root === null) { await say(SAY_SOMETHING); return done("empty"); }
   const where = await whereOf(inst, s.place, actor);
-  const base = { text: (s.text.trim() || (s.attachments.length ? "" : READ_THREAD)).slice(0, TEXT_MAX), ...(s.attachments.length ? { attachments: s.attachments } : {}) };
+  // 관리자가 정한 다리 경로가 우선이다. 사람 멘션을 표시 이름으로 바꾸기 전의 원문만 해석한다.
+  const raw = row.inbound.signal;
+  const pick = inst.assign && raw.kind === "post" && !row.inbound.agentKey && !where.outside && actor.standing === "member" && actor.memberId
+    ? await inst.assign(raw.text, s.place.root && !followRun ? { install: row.install, key: row.key, thread: s.place.root, sender: s.sender.externalId, member: actor.memberId } : null)
+    : null;
+  if (pick && "problem" in pick) { await say(pick.problem); await store.forgetUnstarted(row); return done("assignment_question"); }
+  const text = pick ? await inst.adapter.readable(pick.text) : s.text;
+  const base = { ...(pick ? { assignedAgent: pick.key } : {}), text: (text.trim() || (s.attachments.length ? "" : READ_THREAD)).slice(0, TEXT_MAX), ...(s.attachments.length ? { attachments: s.attachments } : {}) };
   if (followRun) {
     const res = await rt.receive(request(row, actor, where.audience, "followup", base, { target: followRun }));
     //  그사이 끝났다 — 새 요청으로 잇는다(번호를 달리해 «이미 받음» 으로 버려지지 않게).
@@ -150,6 +157,8 @@ async function bindRun(row: store.InboxRow, s: Post, where: Where, who: string |
 const STARTING_TRIES = 20;
 /** 봇 글 신호 · 정기 업무는 그 에이전트 자신의 일이다(contract.WorkRequest «맡긴 쪽 적기»). */
 const itself = (agentKey: string): ActorRef => ({ system: "lively", externalId: `agent:${agentKey}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
+/** 경로에 못 박지 않은 봇의 글 — 그 봇이 맡긴 일이다. 정책이 에이전트 자신의 일보다 좁게 연다. */
+const theBot = (system: string, externalId: string): ActorRef => ({ system, externalId, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
 
 /**
  * 업무를 깨우는 글(리마인더 봇의 «스크럼» · 사람의 «스크럼 다시»)을 그 에이전트의 업무로 시작한다 — 할 일은 에이전트 설정에 있고, 이 글은 덧붙이는 말이다.
@@ -166,7 +175,7 @@ async function startTask(row: store.InboxRow, s: Post, agentKey: string, task: s
   const context = s.place.root !== null && s.place.ts ? (await pastLines(inst, s.place)).slice(-CONTEXT_LINES_MAX) : [];
   const res = await rt.startWork({
     v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), eventId: row.eventKey, agentKey, routine: task.routine,
-    requester: { actor: person ?? itself(agentKey), trigger: person ? "manual" : "event", createdBy: null, appId: null },
+    requester: { actor: person ?? (task.own ? itself(agentKey) : theBot(inst.adapter.system, s.sender.externalId)), trigger: person ? "manual" : "event", createdBy: null, appId: null },
     text: s.text.trim().slice(0, TEXT_MAX), ...(context.length ? { context } : {}), ...(s.attachments.length ? { attachments: s.attachments } : {}),
     reply: { system: inst.adapter.system, installationId: row.install, conversationKey: row.key, audience: where.audience },
   });

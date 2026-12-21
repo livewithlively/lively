@@ -672,8 +672,7 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  #5827 record_agent — 이 작업이 어느 에이전트의 실행인가(실행 행 org_app_ai_run.record_agent 와 같은 값). 판이 뜰 때 금지 도구를 그 에이전트 기준으로 빼고
   //   (v6/record/denied-tools.deniedToolsOfJob), 작업 토큰이 기록 도구를 부르면 그 에이전트로 적는다(capabilities/record-identity). 없으면 종전(앱 기준).
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS record_agent TEXT`);
-  //  #6667 home_member — 자기 홈에서 도는 에이전트의 구성원(자리 = 그 에이전트의 OS 계정 · 홈). node_id — 도는 컴퓨터(노드). 둘 다 없으면 종전 자리.
-  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS home_member TEXT`);
+  //  #6667 node_id — 도는 컴퓨터(노드). 없으면 이 배포의 실행 자리.
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS node_id TEXT`);
   //  #5101 transcript — API 키 작업의 하네스 대화 기록(gzip). API 키 작업은 이 작업만의 빈 설정 폴더에서 돌고 그 폴더는 끝나면 지워져, 그 대화를
   //   이어받는 작업(형식 재시도 · 앱의 이어받기)이 읽을 기록이 남지 않는다 — 판이 끝에 올리고 이어받는 작업의 첫 말이 돌려받는다(agent-jobs/plan.TRANSCRIPT_GZ_MAX).

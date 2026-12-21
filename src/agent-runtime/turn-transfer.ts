@@ -18,6 +18,8 @@ export interface Candidate {
 export interface Checkpoint {
   id:string; attempt:string; transcript:string; files:string; approvals:string; tools:string;
   inputSeq:number; unknownWrites:number; runningJobs:number; conflicted:boolean;
+  // 중앙 장부는 실제 자료를 검증한 판만 받는다. 대화·답변·도구 인수·파일 경로는 저장하지 않는다.
+  seal?:{v:1; session:string; bytes:number; project:number|null; scope:string; inputs:string; waiting:number[]};
 }
 export interface Seat { id:string; attempt:string; expiresAt:number; place:Location }
 export interface Transfer {
@@ -50,7 +52,7 @@ export interface TransferHost {
   // 같은 예약의 반납은 멱등이다. 반납이 확정된 예약으로 늦게 들어오는 기동은 거절한다.
   release(seat:Seat):Promise<void>;
   // 턴이 끝나지 않았거나 중앙 저장이 끝나지 않았으면 null. 짧은 인수인계 문구는 허용하지 않는다.
-  checkpoint(from:Attempt):Promise<Checkpoint|null>;
+  checkpoint(from:Attempt,move:Transfer):Promise<Checkpoint|null>;
   stop(from:Attempt):Promise<"gone"|"still"|"unknown">;
   // 시작은 같은 번호로 여러 번 호출해도 한 번이다. 취소된 시도와 만료 예약은 실행기에서도 차단한다.
   start(move:Transfer,checkpoint:Checkpoint):Promise<"running"|"unknown"|"refused">;
@@ -165,7 +167,7 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
         if (state==="cancelled" || !(await permitted(m))) {
           return abort();
         }
-        const checkpoint=await host.checkpoint(m.from);
+        const checkpoint=await host.checkpoint(m.from,m);
         if (!safeCheckpoint(m.from,checkpoint)) return "waiting-checkpoint";
         const latest=await host.current(m.from);
         if (latest==="unknown") return "waiting";

@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
-import { agentRecordEnabled } from "../v6/record/enabled.js";
+import { agileEnabled } from "../v6/record/enabled.js";
 import { orgTimezone } from "../org/timezone.js";
 import { getTool } from "../org/store/tools.js";
 import { runHttpProxyTool } from "../mcp/dynamic-tools.js";
@@ -75,10 +75,10 @@ const scrumSlackRead: Capability = {
   scope: "memory",
   mutates: false,
   input: slackReadInput,
-  gate: async () => { if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } }); },
+  gate: async () => { if (!(await agileEnabled())) throw new HttpError(404, "이 워크스페이스에서는 애자일 앱을 쓰지 않습니다", { body: { code: "not_enabled" } }); },
   expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/record/scrum/slack"], parse: (req) => ({ channel: req.query.channel, from: req.query.from, to: req.query.to }) }] },
   handler: async (input: SlackReadInput, user: LivelyUser) => {
-    if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
+    if (!(await agileEnabled())) throw new HttpError(404, "이 워크스페이스에서는 애자일 앱을 쓰지 않습니다", { body: { code: "not_enabled" } });
     const channel = typeof input?.channel === "string" ? input.channel.trim() : "";
     if (!channel) {
       const b = await slack("slack_search_channels", { types: "public_channel,private_channel", limit: 1000 }, user);

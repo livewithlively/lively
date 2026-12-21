@@ -91,12 +91,18 @@ export async function stopAgentRuntime(ms = 1_200): Promise<void> {
 }
 export function agentRuntime(): Promise<Runtime> {
   return (runtimeOnce ??= (async () => {
-    const [accounts, jobsLive, jobStore, cred, { AGENT_RECORD_APP_ID }, bridge] = await Promise.all([
-      agentAccounts(), import("../agent-jobs/live.js"), import("../agent-jobs/store.js"), import("../node/sandbox-credentials.js"), import("../v6/record/enabled.js"), import("./job-bridge.js")]);
+    const [accounts, jobsLive, jobStore, cred, { AGENT_RECORD_APP_ID }] = await Promise.all([
+      agentAccounts(), import("../agent-jobs/live.js"), import("../agent-jobs/store.js"), import("../node/sandbox-credentials.js"), import("../v6/record/enabled.js")]);
     return createRuntime({
       policy: policyPort, messenger: messengerFor,
       executor: jobExecutor({
-        jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID, workDirOf: bridge.agentWorkDir,
+        jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID,
+        nodeCheck: async (id, o) => {
+          const why = await jobsLive.nodeRefusalNow(id, o);
+          if (why) return { why, transient: false };
+          const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
+          return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${(await getNode(id))?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
+        },
         leaseState: async (m) => ((await cred.sandboxLeaseFor({ requester: m, harness: "claude" })) ? "ready" : (await cred.sessionLeasePending(m)) ? "pending" : "none"),
       }),
       account: (q) => accounts.judge(q),

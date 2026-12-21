@@ -8,7 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { BOOT_SOURCE, RUNNER_SOURCE, MCP_CONFIG_PLACEHOLDER, CONFIG_DIR_PLACEHOLDER, SYSTEM_PROMPT_PLACEHOLDER, WORK_DIR_PLACEHOLDER, JOB_BOOT_ENV, JOB_ID_ENV, JOB_PORT_ENV, JOB_WS_ENV, TMUX_ARG_MAX, RUNNER_GATEWAY, EFFORT_LEVELS, claudeJobArgv } from "./runner.js";
+import { BOOT_SOURCE, RUNNER_SOURCE, MCP_CONFIG_PLACEHOLDER, CONFIG_DIR_PLACEHOLDER, SYSTEM_PROMPT_PLACEHOLDER, WORK_DIR_PLACEHOLDER, JOB_BOOT_ENV, JOB_ID_ENV, JOB_PORT_ENV, JOB_WS_ENV, TMUX_ARG_MAX, RUNNER_GATEWAY, EFFORT_LEVELS, claudeJobArgv, PLUGIN_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER, JOB_DIR_ENV } from "./runner.js";
 import { parseSteps } from "./plan.js";
 
 let pass = 0;
@@ -154,7 +154,8 @@ async function gateway(o: {
       if (req.url === "/api/agent-jobs/1/tick") {
         seen.ticks.push(JSON.parse(body || "{}"));
         seen.tickAt.push(Date.now());
-        return json(200, { cancel: o.cancelAfterTicks !== undefined && seen.ticks.length >= o.cancelAfterTicks });
+        //  가짜 하네스가 뜬 것(기록 파일)을 보고 중단한다 — 바쁜 컴퓨터에서는 뜨기도 전에 끊겨, 재려던 것(뜬 뒤의 중단)을 재지 못한다.
+        return json(200, { cancel: o.cancelAfterTicks !== undefined && seen.ticks.length >= o.cancelAfterTicks && fs.existsSync(o.record) });
       }
       if (req.url === "/api/agent-jobs/1/transcript") {
         seen.transcripts.push({ at: Date.now(), auth: req.headers.authorization, type: req.headers["content-type"], conv: req.headers["x-lvly-conversation"], body: raw });
@@ -467,13 +468,13 @@ const FAKE2 = path.join(tmp, "fake-computer.cjs");
 fs.writeFileSync(FAKE2, `
 const fs = require("fs"), path = require("path"), cp = require("child_process");
 const walk = (d, r = "") => !fs.existsSync(d) ? [] : fs.readdirSync(d).flatMap((n) => { const p = path.join(d, n), q = r ? r + "/" + n : n; return fs.statSync(p).isDirectory() ? walk(p, q) : [q]; });
-const fd = process.env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR, cfg = process.env.CLAUDE_CONFIG_DIR, mi = process.argv.indexOf("--mcp-config");
+const fd = process.env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR, cfg = process.env.CLAUDE_CONFIG_DIR, mi = process.argv.indexOf("--mcp-config"), pi = process.argv.indexOf("--plugin-dir");
 const keep = (o) => { const c = cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", ...o }); c.unref(); return c.pid; };
 //  셸 도구처럼 새 묶음으로 띄운 셸이 끝난 뒤에도 남는 것(부모가 1번이 된다).
 const shell = cp.spawnSync("/bin/sh", ["-c", '"$0" -e "setInterval(() => {}, 1000)" > /dev/null 2>&1 & echo $!', process.execPath], { encoding: "utf8" }), left = keep({}), away = keep({ detached: true }), orphan = Number(shell.stdout);
 fs.writeFileSync(path.join(process.cwd(), "made-by-agent.txt"), "x");
 fs.writeFileSync(process.env.FAKE_RECORD, JSON.stringify({ token: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null, fd: fd ?? null, viaFd: fd ? fs.readFileSync(Number(fd), "utf8") : null, all: JSON.stringify(process.env).includes("SEAT-TOKEN"), childEnv: cp.execFileSync(process.execPath, ["-e", "console.log(JSON.stringify(process.env))"], { encoding: "utf8" }).includes("SEAT-TOKEN"),
-  cwd: process.cwd(), cfg, files: cfg ? walk(cfg) : [], mcp: mi > 0 ? JSON.parse(fs.readFileSync(process.argv[mi + 1], "utf8")).mcpServers : null, left: [left, away, orphan], me: process.pid }));
+  cwd: process.cwd(), cfg, files: cfg ? walk(cfg) : [], plugin: pi > 0 ? walk(process.argv[pi + 1]) : [], pluginDir: pi > 0 ? process.argv[pi + 1] : "/없음", home: String(process.env.HOME).includes("lvly-job-test-") ? walk(process.env.HOME) : [], mcp: mi > 0 ? JSON.parse(fs.readFileSync(process.argv[mi + 1], "utf8")).mcpServers : null, left: [left, away, orphan], me: process.pid }));
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 out({ type: "system", subtype: "init", session_id: "0a1b2c3d-0000-4000-8000-000000000001", model: "fake-model" });
 if (process.env.FAKE_MODE === "hang") setInterval(() => {}, 1000);
@@ -488,15 +489,17 @@ async function computerRun(name: string, o: { mode?: "ok" | "hang"; env?: Record
   try { assert.equal(await runBoot(g.port, o.boot), 0); assert.equal(g.seen.results.length, 1); return { rec: JSON.parse(fs.readFileSync(record, "utf8")), result: g.seen.results[0]! }; } finally { await g.close(); }
 }
 
-await t("컴퓨터 C1 claudeJobArgv — 내장 도구를 줄이지 않고, 사람이 앞에 있는 세션의 도구만 뺀다 · 제 폴더의 지시와 설정을 읽는다 · 배정된 훅만 돈다", () => {
+await t("컴퓨터 C1 claudeJobArgv — 내장 도구를 줄이지 않고, 사람이 앞에 있는 세션의 도구만 뺀다 · 하네스가 설정 파일을 하나도 읽지 않는다 · 배정된 훅만 돌고, 도는 중에 끄지 못한다", () => {
   const a = claudeJobArgv({ mcp: true, system: true, live: true, skills: true, search: true, computer: { hooks: null } });
-  assert.equal(count(a, "--tools"), 0); assert.equal(count(a, "--setting-sources"), 0);
+  //  ★ 셸이 있는 실행은 설정 파일을 고칠 수 있다 — 앞 실행이 남긴 것이든 도는 중에 적은 것이든, 하나라도 읽으면 모델 요청의 주소가 바뀌어 계정의 토큰이 나간다(claudeJobArgv 머리말의 실측).
+  assert.equal(count(a, "--tools"), 0); for (const x of [a, claudeJobArgv({ mcp: true, computer: { hooks: null } })]) { assert.equal(count(x, "--setting-sources"), 1); assert.equal(x[x.indexOf("--setting-sources") + 1], ""); }
+  assert.equal(a[a.indexOf("--plugin-dir") + 1], PLUGIN_DIR_PLACEHOLDER, "배정된 것은 플러그인 폴더로 준다"); assert.equal(count(claudeJobArgv({ mcp: true, computer: { hooks: null } }), "--plugin-dir"), 0, "배정된 것이 없으면 싣지 않는다"); assert.equal(count(claudeJobArgv({ mcp: true, mcpOnly: true, skills: true }), "--plugin-dir"), 0, "라이블리 도구만 쓰는 작업은 종전 그대로");
   const no = a[a.indexOf("--disallowedTools") + 1]!.split(",");
   for (const x of ["AskUserQuestion", "ExitPlanMode", "ScheduleWakeup", "SendMessage", "RemoteTrigger"]) assert.ok(no.includes(x), x);
   for (const x of ["Bash", "Read", "Edit", "Write", "WebFetch", "WebSearch", "Agent", "Skill"]) assert.ok(!no.includes(x), x);
   assert.deepEqual(JSON.parse(a[a.indexOf("--settings") + 1]!), { disableAllHooks: true }, "배정된 훅이 없으면 어떤 훅도 돌지 않는다");
   const hooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node \"$CLAUDE_CONFIG_DIR/hooks/a.mjs\"" }] }] };
-  const h = claudeJobArgv({ mcp: true, computer: { hooks } }); assert.deepEqual(JSON.parse(h[h.indexOf("--settings") + 1]!), { hooks });
+  const h = claudeJobArgv({ mcp: true, computer: { hooks } }); assert.deepEqual(JSON.parse(h[h.indexOf("--settings") + 1]!), { disableAllHooks: false, hooks });
   assert.ok(h.includes("--strict-mcp-config"), "그 컴퓨터에 등록된 다른 MCP 를 물려받지 않는다");
 });
 
@@ -517,9 +520,11 @@ await t("컴퓨터 C4 에이전트가 켜 둔 프로그램은 일이 끝날 때�
   const mine = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", env: { ...process.env, LVLY_JOB_MARK: "남의 것" } }); await computerRun("c4c"); assert.ok(alive(mine.pid!), "이 작업의 것이 아닌 프로그램을 끊었다"); mine.kill("SIGKILL");
 });
 
-await t("컴퓨터 C5 배정된 서브에이전트 · 커맨드 · 훅 파일이 이 작업만의 설정 폴더에 깔린다", async () => {
-  const { rec } = await computerRun("c5", { extra: { files: [{ path: "agents/reviewer.md", text: "a" }, { path: "commands/daily.md", text: "b" }, { path: "hooks/guard.mjs", text: "c" }, { path: "../../evil", text: "x" }] } });
-  assert.deepEqual(rec.files.sort(), ["agents/reviewer.md", "commands/daily.md", "hooks/guard.mjs"]);
+await t("컴퓨터 C5 배정된 스킬 · 서브에이전트 · 커맨드는 이 작업만의 플러그인 폴더에, 훅 파일은 설정 폴더에 깔린다", async () => {
+  const files = [{ path: "skills/refund/SKILL.md", text: "s" }, { path: "agents/reviewer.md", text: "a" }, { path: "commands/daily.md", text: "b" }, { path: "hooks/guard.mjs", text: "c" }, { path: "../../evil", text: "x" }];
+  const { rec } = await computerRun("c5", { extra: { files, argv: [process.execPath, FAKE2, "--mcp-config", MCP_CONFIG_PLACEHOLDER, "--plugin-dir", PLUGIN_DIR_PLACEHOLDER] } });
+  assert.deepEqual(rec.files, ["hooks/guard.mjs"], "훅의 명령은 설정 폴더의 파일을 가리킨다"); assert.deepEqual(rec.plugin.sort(), [".claude-plugin/plugin.json", "agents/reviewer.md", "commands/daily.md", "skills/refund/SKILL.md"]); assert.ok(!fs.existsSync(rec.pluginDir));
+  const { rec: none } = await computerRun("c5b"); assert.deepEqual([none.files, none.plugin], [[], []]);
 });
 
 await t("컴퓨터 C6 앞 구간과 작업 폴더가 다르면 대화 기록을 지금 폴더의 이름으로 되돌려 놓는다 · 컴퓨터를 쓰지 않는 작업은 종전 이름 그대로", async () => {
@@ -531,15 +536,27 @@ await t("컴퓨터 C6 앞 구간과 작업 폴더가 다르면 대화 기록을 
   for (const p of old.left as number[]) try { process.kill(p, "SIGKILL"); } catch { /* 이미 끝났다 */ }   // 컴퓨터를 쓰지 않는 작업은 남은 것을 거두지 않는다(종전 그대로) — 시험이 치운다
 });
 
-await t("컴퓨터 C7 브라우저 — 이 컴퓨터에 있을 때만 붙고, 로그인은 그 에이전트의 자리에 남는다 · 그 자리를 다른 작업이 쓰는 중이면 빈 자리로 연다 · 없으면 없이 돈다", async () => {
-  const bin = path.join(tmp, "bin"), exe = path.join(tmp, "chromium"), profile = path.join(tmp, "profile"); fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(profile, { recursive: true }); for (const f of [path.join(bin, "playwright-mcp"), exe]) fs.writeFileSync(f, "#!/bin/sh\n", { mode: 0o755 });
-  const on = { boot: { PATH: bin, LVLY_BROWSER: exe }, extra: { computer: { browser: { profile } } } }, dirOf = (r: Record<string, any>): string => r.mcp.browser.args[r.mcp.browser.args.indexOf("--user-data-dir") + 1];
-  const { rec } = await computerRun("c7", on); assert.equal(rec.mcp.browser.command, path.join(bin, "playwright-mcp")); assert.equal(dirOf(rec), profile); assert.ok(rec.mcp.browser.args.includes(exe) && rec.mcp.browser.args.includes("--headless")); assert.equal(rec.mcp.lively.url, "x", "라이블리 도구는 그대로");
+await t("컴퓨터 C7 브라우저 — 이 컴퓨터에 있을 때만 붙고, 로그인은 그 에이전트의 폴더에 남는다 · 그 자리를 다른 작업이 쓰는 중이면 빈 자리로 연다 · 없으면 없이 돈다", async () => {
+  const bin = path.join(tmp, "bin"), exe = path.join(tmp, "chromium"), folder = path.join(tmp, "agents-liv"), profile = path.join(folder, ".lively", "browser"); fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(profile, { recursive: true }); for (const f of [path.join(bin, "playwright-mcp"), exe]) fs.writeFileSync(f, "#!/bin/sh\n", { mode: 0o755 });
+  const on = { boot: { PATH: bin, LVLY_BROWSER: exe }, extra: { cwd: folder, computer: { browser: { keep: true } } } }, dirOf = (r: Record<string, any>): string => r.mcp.browser.args[r.mcp.browser.args.indexOf("--user-data-dir") + 1];
+  const { rec } = await computerRun("c7", on); assert.equal(rec.mcp.browser.command, path.join(bin, "playwright-mcp")); assert.equal(dirOf(rec), profile); assert.ok(rec.mcp.browser.args.includes(exe) && rec.mcp.browser.args.includes("--headless")); assert.equal(rec.mcp.lively.url, "x", "라이블리 도구는 그대로"); assert.equal(rec.cwd, fs.realpathSync(folder)); assert.ok(fs.existsSync(path.join(folder, "made-by-agent.txt")), "에이전트의 폴더에 만든 파일은 남는다");
   fs.symlinkSync("host-1234", path.join(profile, "SingletonLock")); const { rec: busy } = await computerRun("c7b", on); assert.notEqual(dirOf(busy), profile); assert.ok(!fs.existsSync(path.dirname(dirOf(busy))));
-  const { rec: fresh } = await computerRun("c7c", { ...on, extra: { computer: { browser: { profile: null } } } }); assert.notEqual(dirOf(fresh), profile);
+  const { rec: fresh } = await computerRun("c7c", { ...on, extra: { computer: { browser: { keep: true } } } }); assert.notEqual(dirOf(fresh), profile, "이 작업만의 빈 폴더에서 도는 실행"); assert.ok(!fs.existsSync(dirOf(fresh)));
   const { rec: off } = await computerRun("c7d", { extra: { computer: {} }, boot: on.boot }); assert.equal(off.mcp.browser, undefined, "정책이 열지 않은 실행");
   assert.ok(await gone(...rec.left, ...busy.left, ...off.left), "PATH 가 좁은 작업에서 켜 둔 프로그램이 남았다");
   const empty = path.join(tmp, "empty"); fs.mkdirSync(empty, { recursive: true }); const { rec: none } = await computerRun("c7e", { ...on, boot: { PATH: empty, LVLY_BROWSER: exe } }); assert.equal(none.mcp.browser, undefined, "도구가 없는 컴퓨터"); assert.equal(none.mcp.lively.url, "x");
+});
+
+await t("컴퓨터 C8 새 홈에 git 자격을 두고, 사람의 컴퓨터(노드)나 컴퓨터를 쓰지 않는 작업에서는 홈을 건드리지 않는다", async () => {
+  const home = [{ path: ".gitconfig", text: "[credential]\n\thelper = store --file={{HOME}}/.lively/git-credentials\n" }, { path: ".lively/git-credentials", text: "https://x:TOKEN@github.com\n" }, { path: ".ssh/id.pub", text: "공개", mode: 0o644 }, { path: "../밖", text: "x" }, { path: "/etc/x", text: "x" }];
+  const fresh = (n: string): string => { const d = path.join(tmp, n); fs.mkdirSync(d); return d; }, mode = (p: string): number => fs.statSync(p).mode & 0o777;
+  const a = fresh("h1"); const { rec } = await computerRun("c8", { extra: { home }, boot: { HOME: a } }); assert.deepEqual(rec.home.sort(), [".gitconfig", ".lively/git-credentials", ".ssh/id.pub"]); assert.ok(fs.readFileSync(path.join(a, ".gitconfig"), "utf8").includes(`store --file=${a}/.lively/git-credentials`)); assert.deepEqual([mode(path.join(a, ".lively/git-credentials")), mode(path.join(a, ".ssh/id.pub")), mode(path.join(a, ".ssh"))], [0o600, 0o644, 0o700]);
+  const b = fresh("h2"), dir = fresh("node-dir"); const { rec: node } = await computerRun("c8b", { extra: { home, cwd: JOB_DIR_PLACEHOLDER }, boot: { HOME: b, [JOB_DIR_ENV]: dir } }); assert.deepEqual(fs.readdirSync(b), [], "사람의 홈에 썼다"); assert.equal(node.cwd, fs.realpathSync(dir));
+  const c = fresh("h3"); const { rec: plain } = await computerRun("c8c", { extra: { home, computer: undefined, cwd: fresh("plain") }, boot: { HOME: c } }); assert.deepEqual(plain.home, []); for (const p of plain.left as number[]) try { process.kill(p, "SIGKILL"); } catch { /* 이미 끝났다 */ }
+});
+
+await t("컴퓨터 C9 에이전트의 폴더가 붙지 않은 자리(그 폴더를 모르는 옛 브로커)면 이 작업만의 빈 폴더에서 돈다", async () => {
+  const { rec, result } = await computerRun("c9", { extra: { cwd: "/work/agents/liv-not-here", computer: { browser: { keep: true } } } }); assert.equal(path.basename(rec.cwd), "work"); assert.ok(!fs.existsSync(rec.cwd)); assert.equal(result.result.text, "끝");
 });
 
 await t("mcp_only S18 claudeJobArgv — 단발(bare)은 종전처럼 도구 끔 + MCP 없음 · «MCP 만» 이 겹쳐도 `--tools` 는 한 번(그 밖은 단발 인자 그대로 · S23 설정 출처 말고)", () => {

@@ -28,6 +28,8 @@ export const PER_DAY_OUTSIDE = 50;
 export const CHOICE_WAIT_MS = 24 * 60 * 60_000;
 /** 띄우기를 다시 해 보는 횟수와 간격(일시 실패만). */
 export const START_ATTEMPTS_MAX = 5;
+/** 정해 둔 업무가 도는 컴퓨터가 끊겨 있을 때 — 약 10분. 배포 · 네트워크가 잠깐 끊긴 것으로 그날의 일을 거르지 않게. */
+export const NODE_WAIT_ATTEMPTS = 14;
 export const startBackoffMs = (attempt: number): number => Math.min(60_000, 3_000 * 2 ** Math.max(0, attempt - 1));
 /** 사건 다시 보내기 — 2초부터 두 배씩 5분까지. */
 export const deliveryBackoffMs = (attempt: number): number => Math.min(5 * 60_000, 2_000 * 2 ** Math.max(0, Math.min(attempt, 12) - 1));
@@ -71,8 +73,11 @@ export function choiceAnswerText(a: ChoiceAsk, p: ChoicePayload): string {
   const text = (p.text ?? "").trim();
   return [`네가 물은 것: ${oneLine(a.question)}`, picked.length ? `고른 답: ${picked.map(oneLine).join(", ")}` : "", text ? `적은 답:\n${quote(text)}` : ""].filter(Boolean).join("\n");
 }
-export function approvalAnswerText(title: string, result: ApprovalChoice | "already"): string {
+export function approvalAnswerText(title: string, result: ApprovalChoice | "already", confirm = false): string {
   const t = oneLine(title);
+  //  본인에게 확인받은 일(ApprovalAsk.confirm) — 눌렀다고 저절로 되지 않는다. 확인은 그 입력 하나에 묶여 있어, 똑같이 다시 불러야 된다.
+  if (confirm && result === "deny") return `본인에게 확인받은 것: ${t}\n결과: 본인이 취소했다. 아무것도 바뀌지 않았다. 다시 청하지 않고, 하지 않았다고 알린다.`;
+  if (confirm && result !== "already") return `본인에게 확인받은 것: ${t}\n결과: 본인이 확인 단추를 눌렀다. 아직 아무것도 하지 않았다. 같은 도구를 앞과 똑같은 입력으로 한 번 더 부르면 그때 된다.`;
   if (result === "deny") return `승인을 청한 것: ${t}\n결과: 거절됐다. 같은 것을 다시 청하지 않는다. 지금 가진 권한으로 할 수 있는 데까지 하고, 못 한 것은 무엇인지 알린다.`;
   if (result === "already") return `승인을 청한 것: ${t}\n결과: 이미 판정이 끝났다. 필요한 도구를 다시 불러 되는지 확인한다.`;
   return `승인을 청한 것: ${t}\n결과: 허용됐다(${result === "once" ? "이번 실행에서만" : result === "conversation" ? "이 대화에서" : "계속"}). 이어서 한다.`;

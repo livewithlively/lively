@@ -1,7 +1,7 @@
 // 작업 컨테이너를 띄우고 걷는 자리(launch.ts)의 순수한 부분 — 브로커 tmux 인자 계약 · 비밀 가리기 · 걷기의 마지막 자리 (#4490).
 //  행 번호(L·K)는 지식 agent-job-container-research-4490 의 엣지 표다. tmux 실행은 바꿔 끼운 실행기로 본다(부른 argv · 던진 것).
 import assert from "node:assert/strict";
-import { jobTmuxArgv, redactSecret, killJobContainer, stepFailure, launchJobContainer, jobEnsureRequest, homelessEnsureMismatch, JobLaunchError, type LaunchStep } from "./launch.js";
+import { jobTmuxArgv, redactSecret, killJobContainer, stepFailure, launchJobContainer, jobEnsureRequest, homelessEnsureMismatch, JobLaunchError, type LaunchStep , oldBrokerFolder } from "./launch.js";
 import { readFileSync } from "node:fs";
 import { HOMELESS_OS_USER } from "./plan.js";
 import { BOOT_SOURCE, JOB_BOOT_ENV, JOB_ID_ENV } from "./runner.js";
@@ -152,9 +152,9 @@ await t("H4 띄우기 배선 — 판정은 OS 계정 · 확보 앞 · 확보 뒤
   assert.ok(body.length > 500, "본문을 못 잘랐다(관측 장치 확인)");
   const at = (needle: string): number => { const i = body.indexOf(needle); assert.ok(i > 0, `못 찾았다: ${needle}`); return i; };
   const seq = [
-    "const homelessWhy = homelessJobRefusal(job, o.agent === true);",
+    "const homelessWhy = homelessJobRefusal(job, o.agent ?? null);",
     "const user = homeless ? null : await accountUser(seat);",
-    "made = await ensureSessionContainerViaRelay(sessionEnsureArgv(slug), jobEnsureRequest(job, { osUser, memMb, memRequestMb }));",
+    "made = await ensure(cwd)",
     "const skew = homelessEnsureMismatch(homeless, made);",
     "if (skew) throw stepFailure(\"ensure\", skew);",
     "await prepareMemberHome(user, { osUser, sessionId: sid });",
@@ -167,13 +167,18 @@ await t("H4 띄우기 배선 — 판정은 OS 계정 · 확보 앞 · 확보 뒤
   //  #5081 — 공용 시트 작업은 시트 홈에 키트 · git 자격을 심지 않는다(그 홈은 구성원 누구의 지시든 닿는 자리).
   //  #1639 — 앱 서버의 본인 구독 작업도 같다(앱 서버 코드가 시킨 일이 그 사람의 토큰 · git 자격을 새로 심지 않게).
   assert.match(body, /if \(user && !o\.sharedSeat && !o\.appServerOwn\) \{\n\s*const \{ prepareMemberHome \} = await import\(/, "멤버 홈 준비는 사람 자리 · 공용 시트 · 앱 서버의 본인 구독 작업이 아닐 때만");
+  //  #6667 — 에이전트의 폴더를 모르는 옛 브로커면 앱 폴더로 한 번 더 부탁한다. 그 밖의 거절은 그대로 실패다. 판의 작업 폴더는 실제로 붙은 자리다.
+  assert.match(body, /if \(!agentOfFolder\(cwd\) \|\| !oldBrokerFolder\(e\)\) throw e; cwd = appFolderCwd\(job\.app_id!\); return ensure\(cwd\);/); assert.match(body, /jobTmuxArgv\(\{ sessionId: sid, jobId: job\.id, bootSecret, cwd, tz:/);
+  assert.deepEqual(["홈 없는 컨테이너의 작업 폴더는 앱 폴더(/work/apps/<앱>)여야 한다: /work/agents/liv", "테넌트 볼륨이 아닌 경로입니다: /work/agents/liv", "이 노드에 자리가 없다", "작업 폴더를 열 수 없습니다"].map((m) => oldBrokerFolder(new Error(m))), [true, true, false, false]);
 });
 
 await t("SW1 공용 시트 배선(#5081 · live.ts) — 띄울 때 표시를 넘기고 · 배차 직전 · 감시 재판정은 공용 시트면 그 판정으로 · 그 판정(service.assertSharedSeatJob)에 진짜 출처를 잇는다", () => {
   //  판정 자체는 plan.test G1 · service.test SS3 가 잰다 — 여기서는 «부르는 자리» 와 «사실의 출처» 가 그대로인지만 본다
   //   (배선이 빠지면 공용 시트 작업이 시트 계정의 동의로 돌거나 시트 홈에 키트가 심긴다).
   const live = readFileSync(new URL("../../src/agent-jobs/live.ts", import.meta.url), "utf8");
-  assert.match(live, /launch: async \(job, boot\) => surface\.launch\(job, boot, \{ sharedSeat: await sharedSeatJob\(job\), appServerOwn: await appServerOwnJob\(job\), agent: \(await store\.agentJobRecordAgent\(job\.id\)\) !== null \}\),/);
+  assert.match(live, /return surface\.launch\(job, boot, \{ sharedSeat: await sharedSeatJob\(job\), appServerOwn: await appServerOwnJob\(job\), agent \}\);/);
+  //  #6667 — 컴퓨터를 정한 작업은 그 노드로만 간다. 띄우기 · 걷기 · 판이 볼 자리가 같은 칸(node_id)을 본다.
+  assert.match(live, /launch: async \(job, boot\) => \{\n\s*const nodeId = await store\.agentJobNode\(job\.id\), agent = await store\.agentJobRecordAgent\(job\.id\);\n\s*if \(nodeId\) return [^\n]*launchNodeJob\(/); assert.match(live, /return nodeId \? [^\n]*killNodeJob\([^\n]* : surface\.kill\(sid\);/); assert.match(live, /paneView: async \(job\) => \(\(await store\.agentJobNode\(job\.id\)\) \? [^\n]*nodePaneView\([^\n]* : surface\.paneView\(job\)\)/);
   //  #5082 실행면 — 두 갈래 모두 표시를 넘긴다(매니지드 launch.ts · 박스 위 launch-host.ts)
   const surf = readFileSync(new URL("../../src/agent-jobs/surface.ts", import.meta.url), "utf8");
   assert.match(surf, /launch: \(job, boot, o\) => launch\.launchJobContainer\(job, boot, o\),/);

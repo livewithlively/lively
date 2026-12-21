@@ -3,6 +3,8 @@
 //   설정이 기록에 있으면 바꾸는 즉시 다음 실행부터 먹고, 바뀐 이력은 변경안으로 남고, 권한(도구)을 넓히는 것은 사람이 판정한다.
 //  DB 를 읽는 쪽(어느 에이전트 · 어느 리듬 · 아직 전하지 않은 피드백)은 agent-run.ts, 받는 자리는 tools-write.ts agent_define.
 
+import { choiceText } from "./run-setup.js";
+
 /** 리듬 한 줄 — 정기 실행 하나. cron 은 조직 시간대(기본 Asia/Seoul)의 벽시계 5칸(분 시 일 월 요일). */
 /** cron 이 빈 글이면 정해 둔 때가 없는 리듬이다 — 바깥 앱 신호(다리의 에이전트 경로) · 지금 깨우기로만 돈다(#5827 2단계 — 슬랙 리마인더가 깨우는 스크럼). */
 export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; /** 한 번 실행의 시간 상한(분 · 없으면 정책 기본) */ timeout_min?: number }
@@ -13,6 +15,8 @@ export const ROUTINE_TASK_MAX = 4000;
 export const ROUTINE_TITLE_MAX = 60;
 export const AGENT_TOOLS_MAX = 60;
 export const INSTRUCTIONS_MAX = 12000;
+/** 맡은 역할의 상한 — 실행 지시의 맨 앞에 실리고, 기본 에이전트의 것은 구성원 모두의 세션 첫머리에도 실린다(#6666). */
+export const CHARTER_MAX = 4000;
 export const FEEDBACK_MAX = 4000;
 /** 실행 지시의 상한 — 앱 AI 실행의 system 상한(ai-runs/plan SYSTEM_MAX)과 같다. 넘으면 피드백부터 덜 싣는다. */
 export const RUN_INSTRUCTIONS_MAX = 20000;
@@ -364,6 +368,7 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "일하는 방식" : "일하는 방식 비움"); break;
       case "tools": { const x = toolsChange(b.tools, patch.tools, known); if (x) parts.push(x); break; }
       case "like_member": parts.push(patch.like_member ? "구성원과 같은 기본 도구를 함께 쓴다" : "구성원과 같은 기본 도구를 쓰지 않는다(손발에서 고른 것만)"); break;
+      case "run_setup": parts.push(arrow(k, choiceText)); break;
       case "routines": { const x = routinesChange(b.routines, patch.routines, known); if (x) parts.push(x); break; }
       case "requesters": { const x = requestersChange(b.requesters, patch.requesters, known, names); if (x) parts.push(x); break; }
       case "writes": { const x = writesChange(b.writes, patch.writes, known); if (x) parts.push(x); break; }

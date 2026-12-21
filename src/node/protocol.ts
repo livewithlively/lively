@@ -203,7 +203,9 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //  runAction(#6097) = 노드 작업(등록 작업 — 첫 작업 저장소 정리)을 tmux 판으로 띄운다. 무엇을 할 줄 아는지는 caps 의 `action:<key>@<v>` 로
 //   따로 선언한다(kit 이 그 작업을 아는지 확인한 뒤에만). actionArtifact = 그 판이 노드에 남긴 상세(plan · evicted · report)를 읽는다.
 //   둘 다 선언하지 않은 옛 번들 노드엔 보내지 않는다 — 게이트웨이는 그 노드에 노드 작업을 배정하지 않는다.
-const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "pcAi", "pcAiMember", "setKeepAwake"] as const;
+//  runJob(#6667) = 에이전트의 작업을 이 컴퓨터에서 돌리는 판을 띄운다(node/job-pane — 작업 컨테이너와 같은 판). stopJob = 그 판을 끊는다. 선언하지 않은 옛 번들엔 보내지 않는다 —
+//   게이트웨이가 «그 컴퓨터의 라이블리가 옛 판» 이라고 말하고 다른 곳에서 돌리지 않는다.
+const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;

@@ -25,8 +25,10 @@ export async function pinFolder(folder, write=false) {
   if (!s.isDirectory()) throw Error("not-folder");
   return {path,write,identity:[s.dev,s.ino,s.birthtimeNs].join("/")};
 }
-export async function verifyFolders(mounts) {
+export async function verifyFolders(mounts, privateRoot) {
   for (const m of mounts) {
+    // LIVELY_HOME을 프로젝트 아래로 옮긴 경우 상위 폴더를 선택해도 앱의 파일을 공유하지 않는다.
+    if (privateRoot && (inside(m.path,privateRoot) || inside(privateRoot,m.path))) throw Error("private-folder");
     if ((await pinFolder(m.path,m.write)).identity!==m.identity) throw Error("changed-folder");
     if (mounts.some(other=>other!==m && inside(m.path,other.path))) throw Error("overlapping-folders");
   }

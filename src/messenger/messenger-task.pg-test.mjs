@@ -5,7 +5,7 @@
 //   K1 봇 글 신호 → 그 에이전트 자신의 업무로 한 번 · 진행과 답은 그 글의 스레드에(이어 쓰기 없이)   K2 같은 신호가 또 와도 한 번   K3 고르지 않은 봇 · 말이 다른 글 · 답글은 깨우지 않는다
 //   K4 «다시 해 줘» — 사람이 깨운 일: 그 사람이 맡긴 것 · 멘션과 글 이벤트가 함께 와도 한 번   K5 이미 도는 중 — 신호면 스레드에 건너뛴 까닭을 남긴다(앞의 것이 멈춰 있으면 날마다 빠지는데 아무도 모르게 되지 않게)   K6 받지 못한 신호는 스레드에 고정 문장으로 · 사람에게는 본인에게만
 //   K7 신호의 스레드에 사람이 이어 부르면 같은 대화의 새 요청   K8 부르지 않은 글도 글 경로에 맞으면 그 에이전트가 받는다 · 하던 대화의 답글은 경로로 새지 않는다
-//   K12 봇 글이 우리 봇을 부르면 이벤트가 둘 온다 — 어느 것이 먼저 와도 한 번   K13 잠깐 준비 중이면 다시 넘긴다   K14 우리 봇의 글 · 하던 대화 안의 봇 글은 깨우지 않는다   K15 사건이 접수 답보다 먼저 와도 자리를 찾는다
+//   K12 봇 글이 우리 봇을 부르면 이벤트가 둘 온다 — 어느 것이 먼저 와도 한 번   K13 잠깐 준비 중이면 다시 넘긴다   K14 우리 봇의 글 · 하던 대화 안의 봇 글은 깨우지 않는다   K15 사건이 접수 답보다 먼저 와도 자리를 찾는다   K16 에이전트 자신의 신원은 관리자가 경로에 못 박은 봇의 글에만 준다
 //   K9 연결되지 않은 사람은 업무를 깨우지 못한다 · 부르지 않은 글이면 안내도 하지 않는다   K10 스레드 안에서 깨우면 앞 글을 자료로 넘긴다   K11 부르다 실패가 이어지면 신호의 스레드에 남긴다
 import { flowTest, J, sleep, until } from "./test-world.mjs";
 
@@ -47,6 +47,9 @@ await flowTest("mk", async ({ chk, slack, rt, jobs, owner, T1, W1, connectRuntim
     chk("K13 잠깐 준비 중이라 받지 못했으면 다시 넘긴다 — 못 했다는 말을 남기지 않는다", said === 0 && rt.works.length === n + 2 && rt.works.at(-1).eventId === rt.works.at(-2).eventId && !slack.texts("C1", ts).some((x) => x.includes("시작하지 못했어요")), [said, rt.works.length - n, slack.texts("C1", ts)]); await rt.emit(T1, `r${rt.n[W1]}`, "completed", done("끝")).catch(() => undefined); await quiet(); rt.nextWork.length = 0; }
 
   { await route([...RAON.slice(0, 3), ["raon", { on: "message", from_bot: true, text_has: "스크럼" }, "scrum"]]); const n = rt.works.length, root = slack.newTs(), m = rt.of(T1).length; await bot({ bot_id: "BBOT", text: "스크럼을 정리했습니다" }, { id: "EvO1" }); await mention("U0000001", "안녕", { ts: root }); await waitReq(m + 1); await bot({ thread_ts: root, bot_id: "BOTHER", text: "스크럼 알림" }, { id: "EvO2" }); await quiet(); await sleep(200); const old = await owner(`SELECT outcome FROM org_slack_bridge_event WHERE event_key IN ('e:EvO1','e:EvO2') AND (outcome LIKE 'failed:%' OR outcome LIKE 'forwarded:%')`);
+    { const m = rt.works.length, ts = slack.newTs(); await bot({ ts, bot_id: "BOTHER", text: "스크럼 알림입니다" }, { id: "EvO3" }); await works(m + 1); const w = rt.works.at(-1);
+      chk("K16 봇을 못 박지 않은 경로의 봇 글은 그 봇이 맡긴 일이다 — 에이전트 자신의 신원을 주지 않는다", rt.works.length === m + 1 && w.requester.actor.system === "slack" && w.requester.actor.externalId === "BOTHER" && w.requester.actor.kind === "automation" && w.requester.actor.memberId === null && w.requester.actor.standing === "unknown" && w.requester.actor.assurance === "none" && w.requester.trigger === "event", w?.requester);
+      const id = `r${rt.n[W1]}`; await rt.emit(T1, id, "completed", done("봐 뒀습니다")).catch(() => undefined); await until(() => slack.texts("C1", ts).includes("봐 뒀습니다")); await quiet(); const r = (await owner(`SELECT requester FROM org_messenger_run WHERE run_id = $1 AND tenant_id = $2`, [id, W1]))[0]; chk("K16 그 봇을 맡긴 사람으로 적지 않는다", r?.requester === null, r); rt.works.splice(m, 1); }
     chk("K14 우리 봇의 글과 하던 대화 안의 봇 글은 깨우지 않는다 — 종전 에이전트 경로로도 가지 않는다", rt.works.length === n && old.length === 0, [rt.works.slice(n), old]); await rt.emit(T1, `r${rt.n[W1]}`, "completed", done("안녕하세요")).catch(() => undefined); await quiet(); await route(RAON); }
 
   { const n = rt.works.length, ts = slack.newTs(); rt.nextWork.push(async (req, k) => { const out = rt.open({ ...req, installationId: req.reply.installationId, conversationKey: req.reply.conversationKey }, k); await rt.emit(T1, out.runId, "accepted", { ahead: 0, agent: null, sourceEventId: req.eventId, requester: req.requester.actor }); await rt.emit(T1, out.runId, "completed", done("번개 스크럼")); return out; });

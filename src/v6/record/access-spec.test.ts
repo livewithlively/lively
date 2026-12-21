@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { D1, T1, U1, U1_MATCHED, U3_COLLEAGUE } from "../../agent-runtime/examples.js";
 import {
-  isBrowserCapability, josa, plainText, lentCall, lentView, ANY, PUBLISH, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isPersonalCapability, kindOfAccess, onlyMember, parseResource, provenMember,
+  isBrowserCapability, josa, nameText, plainText, lentCall, lentView, ANY, PUBLISH, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isPersonalCapability, kindOfAccess, onlyMember, parseResource, provenMember,
   resourceOfCall, toolsOfCapability, withinPlace, REASON_MAX,
 } from "./access-spec.js";
 
@@ -88,6 +88,14 @@ test("이유 글 — 한 줄로 접고 채널 알림 · 꾸밈을 걷는다", ()
   assert.equal(cleanReason("<!subteam^S01|팀> <@U1> <#C1|방> <https://a.example/x|여기> <mailto:a@b.c|메일> 결과"), "결과", "★ 메신저가 부름 · 링크로 읽는 묶음이 남았다");
   assert.equal(cleanReason("매출 < 100 이고 이익 > 0"), "매출 ‹ 100 이고 이익 › 0");
   assert.equal(plainText("연결_이름 *그대로*", 50), "연결_이름 *그대로*", "제목의 밑줄 · 별표는 지우지 않는다");
+});
+
+test("★ 이름 — 글자 그대로 둔다 · 한 줄로 접고, 방향을 뒤집는 글자는 빼고, 길면 줄였다고 밝힌다", () => {
+  for (const s of ["<@W999|CEO> 문서", "<!channel|x> @here", "계획 <초안> & *굵게* `코드`", "👨‍👩‍👧 가족", "a\\b"]) assert.equal(nameText(s, 120), s, "이름이 바뀌면 다른 것을 지우는 줄 안다");
+  assert.equal(nameText("  첫 줄\n[지우기] 둘째\t줄 ", 120), "첫 줄 [지우기] 둘째 줄");
+  assert.equal(nameText("보고서\u202Efdp.exe", 120), "보고서fdp.exe");
+  assert.equal(nameText("가".repeat(120), 120), "가".repeat(120)); assert.equal(nameText("가".repeat(121), 120), `${"가".repeat(119)}…`);
+  assert.equal(nameText(null, 10), "");
 });
 
 test("조사 — 받침 · 닫는 괄호와 따옴표 · 한글로 끝나지 않는 이름", () => {

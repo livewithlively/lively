@@ -9,7 +9,7 @@ import { slackCall, slackError, slackOk, type SlackApiDeps, type SlackResult } f
 import type { BotIdentity } from "../../org/bridge/slack/plan.js";
 import { MessengerError, type MessengerAdapter, type OutMessage, type OutPlace, type PastLine, type PersonFacts } from "../adapter.js";
 import type { Caps, SessionStatus } from "../view.js";
-import { messageArgs } from "./blocks.js";
+import { messageArgs, profileBlocks } from "./blocks.js";
 import { firmPart, fromSlackText, mentionedIds, quiet, solidBold } from "./text.js";
 
 /** 한 글에 담는 글자 — 슬랙 상한 12,000 에서 코드 묶음을 닫고 여는 몫을 뺐다. */
@@ -67,6 +67,7 @@ export interface SlackAdapterInit {
   install: string;
   token: string;
   bot: BotIdentity;
+  customize?: boolean;
   api: SlackApiDeps;
   now(): number;
   /** 새로 꺼진 기능을 알린다(다리 상태) */
@@ -78,7 +79,19 @@ export class SlackMessenger implements MessengerAdapter {
   readonly partMax = SLACK_PART_MAX;
   /** 표식(metadata)을 받지 않는 설치면 끈다 */
   private marks = true;
-  constructor(private readonly o: SlackAdapterInit) {}
+  private customize: boolean;
+  constructor(private readonly o: SlackAdapterInit) { this.customize = !!o.customize; }
+
+  // 워크스페이스에서 실제로 허용한 경우만 발신자를 바꾼다. 응답 불명·시간 초과에는 재전송하지 않는다.
+  private async asAgent<T>(send: (customize: boolean) => Promise<T>): Promise<T> {
+    const enabled = this.customize;
+    try { return await send(enabled); }
+    catch (e) {
+      if (!enabled || !(e instanceof MessengerError) || !["missing_scope", "invalid_icon_url", "invalid_username"].includes(e.o.code ?? "")) throw e;
+      this.customize = false;
+      return send(false);
+    }
+  }
 
   caps(): Caps {
     const now = this.o.now(), on = (f: keyof Caps): boolean => slackCaps.usable(this.o.install, f, now);
@@ -106,23 +119,31 @@ export class SlackMessenger implements MessengerAdapter {
   }
 
   async session(at: OutPlace, status: SessionStatus, o: { title?: string; initiator?: string | null }): Promise<void> {
-    const b = await this.call("agents.sessions.setStatus", {
+    const profile = status === "active" ? undefined : at.profile;
+    const b = await this.asAgent(enabled => this.call("agents.sessions.setStatus", {
+      ...(enabled ? { username: profile?.name ?? null, icon_url: profile?.image ?? null } : {}),
       channel_id: at.channel, thread_ts: at.thread, status,
       ...(o.title ? { title: o.title.slice(0, 200) } : {}), ...(o.initiator ? { initiator_user_id: o.initiator } : {}),
-    }, { feature: "session" });
+    }, { feature: "session" }));
     const warned = [sOf(b.warning), ...(Array.isArray(objOf(b.response_metadata).warnings) ? objOf(b.response_metadata).warnings as unknown[] : [])].join(" ");
     if (warned.includes("missing_agent_session_stopped_event_subscription")) this.disable("stop", "슬랙 앱이 agent_session_stopped 이벤트를 구독하지 않아 슬랙의 중단 단추가 보이지 않습니다");
   }
 
   private async send(at: OutPlace, m: OutMessage): Promise<{ channel: string; ref: string }> {
-    const args = { channel: at.channel, ...(at.thread ? { thread_ts: at.thread } : {}), ...messageArgs(m, m.rich === true), unfurl_links: false, unfurl_media: false };
+    const profile = at.profile ?? m.profile;
+    const post = (metadata: object) => this.asAgent(enabled => this.call("chat.postMessage", {
+      channel: at.channel, ...(at.thread ? { thread_ts: at.thread } : {}),
+      ...messageArgs({ ...m, profile: enabled ? undefined : profile }, m.rich === true),
+      ...(enabled && profile ? { username: profile.name, icon_url: profile.image } : {}),
+      unfurl_links: false, unfurl_media: false, ...metadata,
+    }));
     const mark = m.mark && this.marks ? { metadata: { event_type: META_TYPE, event_payload: { id: m.mark } } } : {};
     let b: Record<string, unknown>;
-    try { b = await this.call("chat.postMessage", { ...args, ...mark }); }
+    try { b = await post(mark); }
     catch (e) {
       if (!(e instanceof MessengerError) || !/metadata/.test(e.o.code ?? "") || !("metadata" in mark)) throw e;
       this.marks = false;
-      b = await this.call("chat.postMessage", args);
+      b = await post({});
     }
     const ref = sOf(b.ts);
     if (!ref) throw new MessengerError("unknown", "chat.postMessage: 올린 글의 자리를 받지 못했습니다");
@@ -144,22 +165,36 @@ export class SlackMessenger implements MessengerAdapter {
     }
     return null;
   }
-  async edit(at: OutPlace, ref: string, m: OutMessage): Promise<void> { await this.call("chat.update", { channel: at.channel, ts: ref, ...messageArgs(m, m.rich === true) }); }
+  async edit(at: OutPlace, ref: string, m: OutMessage): Promise<void> { await this.call("chat.update", { channel: at.channel, ts: ref, ...messageArgs({ ...m, profile: this.customize ? undefined : at.profile ?? m.profile }, m.rich === true) }); }
   async remove(at: OutPlace, ref: string): Promise<void> { await this.call("chat.delete", { channel: at.channel, ts: ref }); }
 
   async streamStart(at: OutPlace, text: string, recipient: string | null): Promise<string> {
-    const b = await this.call("chat.startStream", {
-      channel: at.channel, thread_ts: at.thread, markdown_text: quiet(text),
+    const b = await this.asAgent(enabled => this.call("chat.startStream", {
+      ...(enabled && at.profile ? { username: at.profile.name, icon_url: at.profile.image } : {}),
+      channel: at.channel, thread_ts: at.thread,
+      ...(!enabled && at.profile ? { chunks: [{ type: "blocks", blocks: profileBlocks(at.profile) }, { type: "markdown_text", text: quiet(text) }] } : { markdown_text: quiet(text) }),
       ...(recipient ? { recipient_user_id: recipient, ...(this.o.bot.team_id ? { recipient_team_id: this.o.bot.team_id } : {}) } : {}),
-    }, { feature: "stream" });
+    }, { feature: "stream" }));
     const ref = sOf(b.ts);
     if (!ref) throw new MessengerError("unknown", "chat.startStream: 올린 글의 자리를 받지 못했습니다");
     return ref;
   }
-  async streamAppend(at: OutPlace, ref: string, text: string): Promise<void> { await this.call("chat.appendStream", { channel: at.channel, ts: ref, markdown_text: quiet(text) }); }
-  async streamStop(at: OutPlace, ref: string, text: string, status: SessionStatus): Promise<void> {
-    await this.call("chat.stopStream", { channel: at.channel, ts: ref, ...(text ? { markdown_text: quiet(text) } : {}), session_status: status });
+  // 시작할 때 쓴 형식으로 끝까지 이어야 한다. 재시작 도중 사진이나 프로필이 바뀐 경우에도
+  // 슬랙이 형식 불일치로 쓰기를 거절했을 때만 다른 형식으로 한 번 더 보낸다.
+  private async continueStream(at: OutPlace, ref: string, text: string, status?: SessionStatus): Promise<void> {
+    const send = (blocks: boolean) => this.call(status ? "chat.stopStream" : "chat.appendStream", {
+      channel: at.channel, ts: ref, ...(status ? { session_status: status } : {}),
+      ...(!text ? {} : blocks ? { chunks: [{ type: "markdown_text", text: quiet(text) }] } : { markdown_text: quiet(text) }),
+    });
+    const blocks = !!at.profile && !this.customize;
+    try { await send(blocks); }
+    catch (e) {
+      if (!text || !(e instanceof MessengerError) || e.o.code !== "streaming_mode_mismatch") throw e;
+      await send(!blocks);
+    }
   }
+  async streamAppend(at: OutPlace, ref: string, text: string): Promise<void> { await this.continueStream(at, ref, text); }
+  async streamStop(at: OutPlace, ref: string, text: string, status: SessionStatus): Promise<void> { await this.continueStream(at, ref, text, status); }
 
   async whisper(at: OutPlace, externalId: string, text: string): Promise<void> {
     //  1:1 자리는 본래 그 사람만 본다. 채널이면 그 사람에게만 보이는 글로 — 답글이 하나도 없는 글 아래에는 보이지 않으므로 그때 at.thread 는 비워 온다.
@@ -185,7 +220,7 @@ export class SlackMessenger implements MessengerAdapter {
     const marked = mine.find((m) => objOf(objOf(m.metadata).event_payload).id === q.mark);
     if (marked) return sOf(marked.ts);
     const head = bare(q.head);
-    const same = head.length >= 4 ? mine.find((m) => !objOf(m.metadata).event_type && Number(m.ts) * 1000 >= from && bare(sOf(m.text) ?? "").startsWith(head.slice(0, 40))) : undefined;
+    const same = head.length >= 4 ? mine.find((m) => !objOf(m.metadata).event_type && Number(m.ts) * 1000 >= from && [head, ...(at.profile ? [bare(at.profile.name + " 에이전트" + q.head)] : [])].some(h => bare(sOf(m.text) ?? "").startsWith(h.slice(0, 40)))) : undefined;
     return same ? sOf(same.ts) : null;
   }
 

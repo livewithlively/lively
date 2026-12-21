@@ -7,8 +7,8 @@
 import { api, el, hasScope, replaceKids, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import {
-  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, CHOICE_DONE, CHOICE_LABEL, NOT_IN_RUNS_NOTE, USE_LABEL,
-  accountKey, accountLabel, accountOptions, assetGroups, assetWhy, availabilityLine, carried, choicesOf, consentLine, deadlineText, grantLine, optionNote,
+  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, WITH_COMPUTER_NOTE, USE_LABEL,
+  accountKey, accountLabel, accountOptions, assetGroups, assetWhy, availabilityLine, carried, choiceDone, choiceLabel, choicesOf, consentLine, deadlineText, grantLine, optionNote,
 } from '../lib/agents-access.js';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
 
@@ -25,13 +25,13 @@ export const loadAccess = (agent?: string): Promise<{ pending: J[]; grants: J[] 
 /** 권한 요청 하나 — 무엇을 · 왜 · 답을 누가 보나. 가장 좁은 답이 앞에 선다. */
 export function accessCard(x: J, redraw: () => void): HTMLElement {
   const buttons = choicesOf(x).map((c, i) => {
-    const b = el('button', { class: `ag-btn${i === 0 && c !== 'deny' ? ' primary' : ''}`, type: 'button' }, CHOICE_LABEL[c]) as HTMLButtonElement;
+    const b = el('button', { class: `ag-btn${i === 0 && c !== 'deny' ? ' primary' : ''}`, type: 'button' }, choiceLabel(x, c)) as HTMLButtonElement;
     b.addEventListener('click', async () => {
       if (b.disabled) return;
       for (const other of buttons) other.disabled = true;
       try {
         await post('/api/ui/record/access/decide', { approval_id: x.approvalId, choice: c });
-        toast(CHOICE_DONE[c]);
+        toast(choiceDone(x, c));
         redraw();
       } catch (e) {
         //  그사이 다른 화면이나 메신저에서 정했거나 기한이 지났으면 다시 읽어 맞춘다.
@@ -43,10 +43,10 @@ export function accessCard(x: J, redraw: () => void): HTMLElement {
     return b;
   });
   return el('article', { class: 'ag-judge ag-access' },
-    cardHead(ACCESS_KIND_LABEL[x.kind] ?? '권한 요청', `${x.agent?.name ?? ''} · ${x.requester ?? ''} 님의 부탁`, x.askedAt),
+    cardHead(x.confirm ? '본인 확인' : ACCESS_KIND_LABEL[x.kind] ?? '권한 요청', `${x.agent?.name ?? ''} · ${x.requester ?? ''} 님의 부탁`, x.askedAt),
     el('h3', {}, x.title),
-    x.reason ? el('p', {}, `이유 — ${x.reason}`) : null,
-    el('p', { class: 'ag-mute' }, `${x.audienceText}. ${deadlineText(x.expiresAt, Date.now())}`),
+    x.detail ? el('p', {}, x.detail) : x.reason ? el('p', {}, `이유 — ${x.reason}`) : null,
+    el('p', { class: 'ag-mute' }, [x.audienceText, deadlineText(x.expiresAt, Date.now())].filter(Boolean).join('. ')),
     x.choices?.includes('always') ? el('p', { class: 'ag-mute' }, '계속 허용을 고르면 이 에이전트의 손발 설정에 더해져요.') : null,
     el('div', { class: 'ag-judge-f' }, buttons));
 }
@@ -204,5 +204,5 @@ export function assetsTile(o: J): HTMLElement {
   };
   void draw();
   return tile('', head('받는 것', 'layers', ''),
-    el('p', { class: 'ag-mute' }, '이 에이전트의 실행에 실리는 시작 문구와 스킬이에요. 같은 것을 여러 에이전트에 배정해도 원본은 하나라서, 원본을 고치면 모두 바뀌어요.'), el('p', { class: 'ag-mute' }, NOT_IN_RUNS_NOTE), slot);
+    el('p', { class: 'ag-mute' }, '이 에이전트의 실행에 실리는 시작 문구 · 스킬 · 훅이에요. 같은 것을 여러 에이전트에 배정해도 원본은 하나라서, 원본을 고치면 모두 바뀌어요.'), el('p', { class: 'ag-mute' }, WITH_COMPUTER_NOTE), slot);
 }

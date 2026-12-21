@@ -580,7 +580,10 @@ const T = {
     const SET = { builtin: true, home: "own", model: null, effort: null, node: null, timeoutMin: 33 }; const w = world(); const none = await w.work({ routine: null }); w.policy.setup = SET; const env = await w.work({ routine: null }), own = await w.work(), talk = await w.say("해 줘");
     const t = (r) => w.exec.of(r.runId)[0].timeoutMin; return [t(none) === null && t(env) === 33 && t(own) === 20 && t(talk) === 33 && w.exec.of(talk.runId)[0].title === null, [t(none), t(env), t(own), t(talk)]];
   },
-  async "J17 접수된 일만 «맡았다» 로 적는다"() { const w = world(); const a = await w.work({ eventId: "t1" }); await w.work({ eventId: "t1" }); await w.work({ eventId: "t2" }); await w.work({ routine: "nope" }); return [w.policy.taken.length === 1 && w.policy.taken[0].runId === a.runId && w.policy.taken[0].brief.feedbackIds[0] === 7, w.policy.taken]; },
+  async "J17 뜬 일만 «전했다» 로 적는다 — 접수만 되고 뜨지 못한 일 · 되풀이 · 이어 가는 구간에는 적지 않는다"() {
+    const w = world(); w.exec.failStart.push(new SegmentStartError("자리가 없다", false)); const no = await w.work({ eventId: "t0" }), before = w.policy.taken.length; const a = await w.work({ eventId: "t1", trigger: "manual", actor: U1, reply: w.at() }); await w.work({ eventId: "t1", trigger: "manual", actor: U1, reply: w.at() }); await w.work({ routine: "nope" });
+    const { waitId } = await w.rt.askChoice(a.runId, ASK); await w.done(a.runId, "물었다"); await w.send("choice", { waitId, optionIds: ["a"] }); return [no.status === "accepted" && before === 0 && w.exec.of(a.runId).length === 2 && w.policy.taken.length === 1 && w.policy.taken[0].runId === a.runId && w.policy.taken[0].brief.feedbackIds[0] === 7, { no, before, taken: w.policy.taken, segs: w.exec.of(a.runId).length }];
+  },
   async "J18 신호가 답한 스레드에 사람이 이어 쓰면 그 사람이 맡긴 새 일이고, 앞 답을 안다"() {
     const w = world(); const a = await w.work({ trigger: "event", reply: w.at() }); await w.done(a.runId, "세 명이 왔다"); const b = await w.say("누가 왔어?", { actorRef: U2 }); const run = await w.run(b.runId), p = w.exec.of(b.runId)[0].prompt;
     return [b.status === "accepted" && b.conversationId === a.conversationId && run.requester.actor.memberId === "u2" && run.work === null && run.mode === "shared" && /하루 점검/.test(p) && /세 명이 왔다/.test(p) && /요청:/.test(p), { b, p }];
@@ -590,6 +593,7 @@ const T = {
     const v = world(); const c = await v.send("message", { text: "안녕", agentKey: "liv" }); await v.done(c.runId, "네"); const d = await v.work({ agentKey: "raon", trigger: "manual", actor: U1, reply: v.at() }); await v.done(d.runId, "했다"); const e = await v.say("고마워");
     const of = async (x, r) => (await x.run(r.runId)).asked_agent; return [(await of(w, b)) === "raon" && (await of(v, d)) === "raon" && (await of(v, e)) === "liv", [await of(w, b), await of(v, d), await of(v, e)]];
   },
+  async "J22 앞이 같은 긴 번호 둘은 서로 다른 일이다"() { const w = world(), long = "x".repeat(295); const a = await w.work({ eventId: `${long}1`, routine: null }), b = await w.work({ eventId: `${long}2`, routine: null }); return [a.status === "accepted" && b.status === "accepted" && a.conversationId !== b.conversationId, { a, b }]; },
   async "J19 정해 둔 업무는 책임자가 내용까지, 사람이 맡긴 대화는 책임자에게 상태까지만 보인다"() {
     await itemsPool.query(`DELETE FROM agent WHERE key='liv'`); await itemsPool.query(`INSERT INTO agent(key, name, sponsor_member, created_by) VALUES ('liv', '리브', 'u1', 'test')`);
     try {
@@ -600,6 +604,13 @@ const T = {
   async "J20 밀린 일이 많은 대화에는 더 쌓지 않고 받은 표시도 남기지 않는다"() {
     const w = world(); for (let i = 0; i < MAX_OPEN_PER_CONVERSATION; i++) await w.say(`일 ${i}`); const no = await w.work({ trigger: "event", reply: w.at(), eventId: "late" }); const left = (await rows(`SELECT count(*)::int AS n FROM org_agent_inbound WHERE installation_id=$1 AND event_id='late'`, [w.inst]))[0].n;
     return [no.status === "refused" && no.code === "limit" && left === 0, { no, left }];
+  },
+
+  // ── V 배포 중 — 새 게이트웨이가 떴고 이관은 아직이다 ──
+  async "V1 새 칸이 없어도 대화는 그대로 받고 답한다 · 맡긴 일은 «준비 중» 으로 거절하고 이관 뒤 같은 번호로 시작한다"() {
+    const w = world(); await itemsPool.query(`ALTER TABLE org_agent_run RENAME COLUMN work TO work_not_yet`); let a, b, no, see;
+    try { a = await w.say("안녕"); await w.done(a.runId, "네"); b = await w.say("앞서 뭐랬지", { conversationKey: KEY_T1 }); await w.done(b.runId, "네라고 했어요"); no = await w.work({ eventId: "during" }); see = (await store.seenRuns("u1", { admin: true, open: false, limit: 5 })).length; } finally { await itemsPool.query(`ALTER TABLE org_agent_run RENAME COLUMN work_not_yet TO work`); }
+    const later = await w.work({ eventId: "during" }); return [w.last(a.runId).payload.text === "네" && w.last(b.runId).payload.text === "네라고 했어요" && /안녕/.test(w.exec.of(b.runId)[0].prompt) && see === 2 && no.status === "refused" && no.code === "policy_unavailable" && later.status === "accepted", { a, b, no, see, later }];
   },
 
   // ── E 비었을 때 ──

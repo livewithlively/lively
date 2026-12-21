@@ -65,12 +65,23 @@ async function agentJobMember(job: { id: number }): Promise<string | null> {
   return memberOfAgentKey(await agentJobRecordAgent(job.id));
 }
 
-/** #6667 이 작업이 붙일 에이전트의 홈 — 그 작업에 박힌 에이전트의 구성원과 같을 때만이다. 다르면 띄우지 않는다(다른 에이전트 · 사람의 홈). */
-async function agentHomeOf(job: { id: number }): Promise<string | null> {
-  const { agentJobPlace } = await import("./store.js");
-  const { homeMember } = await agentJobPlace(job.id);
-  if (homeMember && homeMember !== (await agentJobMember(job))) throw new HttpError(409, `이 작업의 홈(${homeMember})이 그 에이전트의 것이 아닙니다`);
-  return homeMember;
+/** 노드에 판을 띄우고 걷는 길 — 노드와의 연결은 이 게이트웨이 프로세스가 쥐고 있다(node/registry). */
+async function nodeLaunchDeps(): Promise<import("./launch-node.js").NodeLaunchDeps> {
+  const [{ nodeRpc }, { gatewayUrl }, { tenantSlug }] = await Promise.all([import("../node/registry.js"), import("../gateway-url.js"), import("../terminal/catalog.js")]);
+  return {
+    rpc: (n, op, args) => nodeRpc(n, op, args), gatewayUrl, workspace: () => tenantSlug(),
+    refusal: async (job, nodeId, agentKey) => {
+      const [{ itemsPool }, { accountOfJob }] = await Promise.all([import("../db/client.js"), import("../agent-runtime/job-executor.js")]);
+      const a = (await itemsPool.query(`SELECT sponsor_member FROM agent WHERE key=$1`, [agentKey])).rows[0] as { sponsor_member?: string } | undefined;
+      return nodeRefusalNow(nodeId, { sponsor: a?.sponsor_member ?? null, account: accountOfJob(job, await sharedSeatJob(job)) });
+    },
+  };
+}
+/** 이 에이전트의 일을 그 컴퓨터에서 돌려도 되나(launch-node.nodeRunRefusal 에 지금의 사실을 잇는다) — 접수할 때(agent-runtime)와 띄우기 직전이 같은 판정을 쓴다. */
+export async function nodeRefusalNow(nodeId: string, o: { sponsor: string | null; account: { kind: string; memberId?: string | null } }): Promise<string | null> {
+  const [{ getNode }, { nodeRunRefusal }, { getMember }, { effectiveScopes }] = await Promise.all([import("../node/store.js"), import("./launch-node.js"), import("../org/store/members.js"), import("../auth/permissions.js")]);
+  const n = (await getNode(nodeId)) ?? null, owner = n?.owner_member ? await getMember(n.owner_member) : null;
+  return nodeRunRefusal(n, { ...o, ownerIsAdmin: !!owner && owner.state === "active" && effectiveScopes(owner).includes("admin") });
 }
 
 const LISTENING_SINCE = Date.now() - Math.round(process.uptime() * 1000);
@@ -99,12 +110,20 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     policy: () => pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow())),
     available: () => surface.available(),
     homeless: surface.kind !== "host",
-    agentHomes: surface.kind === "broker",
+    agentFolders: surface.kind === "broker",
     unavailableMessage: () => surface.unavailableMessage(),
     //  #5081 — 공용 시트 작업이면 실행면이 시트 홈에 키트 · git 자격을 심지 않는다(매니지드 launch.ts · 박스 위 launch-host.ts 둘 다). #1639 앱 서버의 본인 구독 작업도 같다.
-    launch: async (job, boot) => surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent: (await store.agentJobRecordAgent(job.id)) !== null, home: await agentHomeOf(job) }),
-    kill: (sid) => surface.kill(sid),
-    paneView: (job) => surface.paneView(job),
+    //  #6667 — 에이전트 설정이 «이 컴퓨터에서» 라고 정한 작업은 그 노드에 띄운다(launch-node). 그 밖은 이 배포의 실행면이다.
+    launch: async (job, boot) => {
+      const nodeId = await store.agentJobNode(job.id), agent = await store.agentJobRecordAgent(job.id);
+      if (nodeId) return (await import("./launch-node.js")).launchNodeJob(job, boot, { nodeId, agentKey: agent ?? "" }, await nodeLaunchDeps());
+      return surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent });
+    },
+    kill: async (sid) => {
+      const nodeId = await store.agentJobNode(Number(/^job-([0-9]+)-/.exec(sid)?.[1] ?? NaN));
+      return nodeId ? (await import("./launch-node.js")).killNodeJob(sid, nodeId, await nodeLaunchDeps()) : surface.kill(sid);
+    },
+    paneView: async (job) => ((await store.agentJobNode(job.id)) ? (await import("./launch-node.js")).nodePaneView(await nodeLaunchDeps()) : surface.paneView(job)),
     //  #5082 — 구독 작업의 기록 자리를 작업마다 덮는 실행면(도커)이면 그 대화를 묶음으로 잇는다(surface.subscriptionTranscripts).
     subscriptionTranscripts: surface.subscriptionTranscripts,
     assertJobAllowed: async (job) => {

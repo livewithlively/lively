@@ -6782,7 +6782,7 @@
   "rest": [
    "POST /api/ui/org/agent-record"
   ],
-  "input_hash": "0ff11b0c2d67585c"
+  "input_hash": "e9db00b0d970c079"
  },
  {
   "name": "org_record_session_apply_set",
@@ -7232,7 +7232,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "cf32145f13812ed3"
+  "input_hash": "c86f4899c4e0bca9"
  },
  {
   "name": "feedback_add",

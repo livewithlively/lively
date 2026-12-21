@@ -16,6 +16,10 @@ export const CHOICE_LABEL: Readonly<Record<Choice, string>> = { once: '이번만
 export const CHOICE_DONE: Readonly<Record<Choice, string>> = {
   once: '이번 일에만 허용했어요', conversation: '이 대화에서 허용했어요', always: '계속 허용했어요. 에이전트의 설정이 바뀌었어요', deny: '거절했어요',
 };
+/** 단추 글자 — 서버가 그 일의 말로 준 것이 있으면 그것(«지우기» · «취소»), 없으면 늘 쓰는 말이다. */
+export const choiceLabel = (x: J, c: Choice): string => String(x?.labels?.[c] || CHOICE_LABEL[c]);
+/** 누른 뒤의 말 — 본인 확인은 아직 한 것이 아니다. 에이전트가 이어서 한다. */
+export const choiceDone = (x: J, c: Choice): string => (x?.confirm ? (c === 'deny' ? '취소했어요. 아무것도 바뀌지 않았어요' : '확인했어요. 에이전트가 이어서 해요') : CHOICE_DONE[c]);
 export const ACCESS_KIND_LABEL: Readonly<Record<string, string>> = { tool: '도구 쓰기', act: '내 이름으로 쓰기', data: '자료 읽기', personal: '내 계정 쓰기', external_write: '바깥에 글쓰기', publish: '답 공개' };
 const ORDER: readonly Choice[] = ['once', 'conversation', 'always', 'deny'];
 /** 누를 수 있는 답 — 서버가 준 것만, 좁은 것부터. 거절은 맨 끝이다. */
@@ -77,7 +81,8 @@ export function accountOptions(view: J, choices: J[], nameOf: (id: string) => st
 export const MEMBER_TOOLS_TEXT = {
   what: '새로 들어온 구성원의 AI가 기본으로 쓰는 도구를 똑같이 써요. 워크스페이스에 새 도구가 켜지거나 바깥 앱이 연결되면 함께 따라와요.',
   who: '구성원이 맡긴 일에만 쓰고, 맡긴 사람의 권한이 더 좁으면 그만큼만 써요.',
-  not: '사람이 확인하고 해야 하는 일은 빠져 있어요. 지우기, 누가 보는지와 구성원 바꾸기, 수집과 정기 작업 같은 워크스페이스 설정 바꾸기, 바깥 앱에 쓰기, 본인 계정이나 브라우저가 필요한 일이에요.',
+  ask: '지우기, 되살리기, 누가 보는지 바꾸기는 부탁한 사람과의 1:1 대화에서만 해요. 그때마다 본인이 확인 단추를 눌러야 하고, 채널에서는 하지 않아요.',
+  not: '완전히 지우기, 구성원 바꾸기, 수집과 정기 작업 같은 워크스페이스 설정 바꾸기, 바깥 앱에 쓰기, 본인 계정이나 브라우저가 필요한 일은 하지 않아요.',
   one: '하나만 빼려면 관리의 «AI 도구»에서 그 도구를 이 에이전트에게 금지로 배정해요.',
 } as const;
 /** 도구의 이름 — 판 번호를 뗀다. */
@@ -107,19 +112,19 @@ const OPENING_RULE_HINT: Readonly<Record<string, string>> = {
   forbid: '싣지 않습니다. 다른 배정보다 앞섭니다.', require: '항상 싣습니다. 금지만 이보다 앞섭니다.',
   on: '싣습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.', off: '싣지 않습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.',
 };
-/** 에이전트의 실행에서 돌지 않는 종류 — 배정은 남지만 막아 주지도 거들지도 않는다. 막는 배정(금지)에는 해당이 없다. */
-const NOT_IN_RUNS = new Set(['hook', 'subagent', 'command']);
-export const NOT_IN_RUNS_NOTE = '훅 · 서브에이전트 · 커맨드는 아직 에이전트의 실행에서 돌지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
-/** 고른 배정의 뜻. 에이전트에게 가는 훅 · 서브에이전트 · 커맨드면 지금은 돌지 않는다고 덧붙인다. */
+/** 컴퓨터를 쓰는 실행에서만 도는 종류 — 가입하지 않은 사람의 부탁 · 다른 조직 사람이 보는 자리에는 컴퓨터가 없다(서버 v6/record/run-setup). 막는 배정(금지)에는 해당이 없다. */
+const WITH_COMPUTER = new Set(['hook', 'subagent', 'command']);
+export const WITH_COMPUTER_NOTE = '훅 · 서브에이전트 · 커맨드는 구성원이 부탁한 일과 정해 둔 업무에서 돌아요. 다른 조직 사람이 보는 자리나 가입하지 않은 사람의 부탁에서는 돌지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
+/** 고른 배정의 뜻. 에이전트에게 가는 훅 · 서브에이전트 · 커맨드면 어느 실행에서 도는지 덧붙인다. */
 export function ruleHint(kind: string, rule: string, subject = ''): string {
   const hint = (kind === 'tool' ? TOOL_RULE_HINT : kind === 'opening' ? OPENING_RULE_HINT : RULE_HINT)[rule] ?? '';
   const toAgents = /^(all|agents|agent)(:|$)/.test(subject);
-  if (/^people(:|$)/.test(subject) && hint && !NOT_IN_RUNS.has(kind)) return `${hint} ${kind === 'tool' ? '기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '기본 에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
-  return toAgents && NOT_IN_RUNS.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 다만 에이전트의 실행에서는 아직 돌지 않습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
+  if (/^people(:|$)/.test(subject) && hint) return `${hint} ${kind === 'tool' ? '기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '기본 에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
+  return toAgents && WITH_COMPUTER.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 에이전트는 구성원이 부탁한 일과 정해 둔 업무에서만 이것을 싣습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
 }
 const NOT_CARRIED: Readonly<Record<string, string>> = {
-  kind: '배정했지만 에이전트의 실행에서는 아직 돌지 않아요', paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 스킬이라 싣지 않아요',
-  other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요',
+  paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 것이라 싣지 않아요', session_hook: '사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요',
+  other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요', unread_tools: '적어 둔 도구를 읽지 못해 싣지 않아요. 도구 이름만 적으면 실려요',
 };
 /** 실행에 정말 실리나 — 배정(on)만으로는 모른다. */
 export const carried = (r: J): boolean => r?.on === true && !r.not_carried;
