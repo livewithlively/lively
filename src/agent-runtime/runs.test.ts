@@ -85,9 +85,10 @@ await t("Y1 말 보태기 — 세션에 넣은 것은 «전했다» 까지 · �
   assert.equal((await err(sayToRun("session:box-a-9", "x", w.d))).status, 404); assert.equal(w.did.length, 1);
 });
 await t("T1 에이전트 깨우기 — 고르지 않으면 기본 에이전트, 없으면 시작하지 않는다 · 할 일은 받지 않는다", async () => {
-  const made = { agent_run_now: { run: { id: 5, status: "queued", label: "리브 · 지금 깨움" }, agent: "liv", routine: null } }; const a = world({ replies: made }), r = await startRun({ to: "agent" }, a.d);
-  assert.deepEqual([r.ref, r.state, r.kind, r.title], ["ai:5", "queued", "agent", "리브 · 지금 깨움"]); assert.deepEqual(a.calls, [["agent_run_now", { agent: "liv" }]]);
-  const b = world({ replies: made }); await startRun({ to: "agent:raon" }, b.d); assert.deepEqual(b.calls[0]![1], { agent: "raon" });
+  const made = { agent_run_now: { run: { id: "r3", ref: "conversation:r3", status: "queued", label: "리브 · 지금 깨움" }, agent: "liv", routine: null } }, conversations = [conv({ state: "queued", title: "리브 · 지금 깨움" })];
+  const a = world({ replies: made, conversations }), r = await startRun({ to: "agent" }, a.d);
+  assert.deepEqual([r.ref, r.state, r.kind, r.title], ["conversation:r3", "queued", "agent", "리브 · 지금 깨움"]); assert.deepEqual(a.calls, [["agent_run_now", { agent: "liv" }]]);
+  const b = world({ replies: made, conversations }); await startRun({ to: "agent:raon" }, b.d); assert.deepEqual(b.calls[0]![1], { agent: "raon" });
   const c = world({ agent: null }); assert.equal((await err(startRun({ to: "agent" }, c.d))).status, 409); assert.equal((await err(startRun({ to: "agent:raon", prompt: "정리" }, c.d))).status, 400); assert.equal(c.calls.length, 0);
   assert.equal((await err(startRun({ to: "node" }, c.d))).status, 400); assert.equal((await err(startRun({ to: "session:box-a-1" }, c.d))).status, 400);
 });
@@ -97,6 +98,8 @@ await t("T2 노드에 맡기기 — 자리가 없으면 거절, 줄을 섰으면
 });
 await t("T3 정기 업무 — 낳은 실행을 돌려주고, 글을 넣은 것은 «전했다», 시작하지 못한 것은 까닭", async () => {
   const go = (reply: Rows, more: Rows = {}) => startRun({ to: "schedule:agent:raon:daily", ...more }, world({ replies: { cron_run_now: reply, app_ai_run_get: { id: 5, status: "running" }, delegate_status: { task: { id: 7, status: "running" } } } }).d);
+  //  에이전트의 정기 업무는 대화 실행을 낳고, 그 밖의 것은 종전 번호다.
+  assert.equal((await startRun({ to: "schedule:agent:liv:daily" }, world({ conversations: [conv()], replies: { cron_run_now: { status: "ok", summary: { run: "conversation:r3" } } } }).d)).ref, "conversation:r3");
   assert.equal((await go({ status: "ok", summary: { run: 5 } })).ref, "ai:5"); assert.equal((await go({ status: "ok", summary: { task_id: 7 } })).ref, "node:7");
   const sent = await go({ status: "ok", summary: { injected: true, tmux: "box-m-1" } }); assert.deepEqual([sent.ref, sent.state], ["session:box-m-1", "delivered"]); assert.equal((await go({ status: "ok", summary: { synced: 3 } })).state, "done");
   for (const r of [{ status: "error", summary: { error: "세션 없음" } }, { status: "ok", summary: { skipped: "앞 실행이 돈다", task_id: 7 } }, { status: "skipped", summary: "꺼져 있다" }]) { const e = await err(go(r)); assert.equal(e.status, 409); assert.match(e.message, /세션 없음|앞 실행이 돈다|꺼져 있다/); }
