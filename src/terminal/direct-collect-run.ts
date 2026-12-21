@@ -27,8 +27,8 @@ const GRACE_MS = 240_000;
 const reading = new Map<string, Promise<CollectRunView>>();
 const hasGmail = (plan: CollectPlan): boolean => jobApps(plan).includes("gmail");
 
-/** 개인 메일 자료에 «나만» 범위를 적용할 수 있어야 읽는다. */
-const permitsChatgptMail = async (): Promise<boolean> => await chatgptCollectEnabled({ requireKnown: true }) && await axisOn("source", { fresh: true });
+/** ChatGPT 계정으로 읽는 메일함 · 대화에 «나만» · «볼 수 있는 사람만» 범위를 적용할 수 있어야 읽는다. */
+const permitsChatgpt = async (): Promise<boolean> => await chatgptCollectEnabled({ requireKnown: true }) && await axisOn("source", { fresh: true });
 
 /** 자격이나 원문을 건드리기 전에 실행의 주인·계획을 기록한다. */
 export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null): Promise<number> {
@@ -37,7 +37,7 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
   if (member?.kind !== "human" || member.state !== "active") throw new HttpError(403, "활성 구성원의 중앙 계정으로만 수집할 수 있습니다");
   if (!await directCollectOwnerAvailable(user)) throw new HttpError(503, "수집에 사용할 구성원 실행 홈을 확인하지 못했습니다");
   if (hasGmail(plan) && !member.email) throw new HttpError(409, "라이블리 계정의 메일함 주소를 확인하지 못했습니다");
-  if (plan.provider === "chatgpt" && !await permitsChatgptMail().catch(() => false)) throw new HttpError(409, "지메일 수집에는 자료 공개범위가 필요합니다");
+  if (plan.provider === "chatgpt" && !await permitsChatgpt().catch(() => false)) throw new HttpError(409, "ChatGPT 계정으로 모으려면 이 워크스페이스에 자료 공개범위가 켜져 있어야 합니다");
   const recorded: log.DirectRunPlan = { ...plan, execution: "direct" };
   const job = directJob({ plan: recorded, mailbox: member.email, timeoutSec });
   const provider = planProviderOf(recorded)!;
@@ -174,7 +174,7 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
   const policy = await memberAiConnectorsPolicy();
   if (policy === "unknown") return view(runId, r, "running", savedExit);
   const plannedProvider = planProviderOf(r.plan);
-  const permits = plannedProvider === "chatgpt" && policy === "allowed" ? await permitsChatgptMail().catch(() => null) : true;
+  const permits = plannedProvider === "chatgpt" && policy === "allowed" ? await permitsChatgpt().catch(() => null) : true;
   if (permits === null) return view(runId, r, "running", savedExit);
   const routes = plannedProvider && policy === "allowed" && permits
     ? await aiCollectionAllowed(member, plannedProvider, jobApps(r.plan)).catch(() => null) : false;
@@ -202,7 +202,7 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
   const ownPlan = toIngestPlan(claim.mode, claim.plan);
   const provider = planProviderOf(ownPlan);
   const current = result?.captures.summary ? await memberAiConnectorsPolicy() : "blocked";
-  const stillPermits = provider === "chatgpt" && current === "allowed" ? await permitsChatgptMail().catch(() => null) : true;
+  const stillPermits = provider === "chatgpt" && current === "allowed" ? await permitsChatgpt().catch(() => null) : true;
   if (current === "unknown" || stillPermits === null) return view(runId, r, "running", exit, result?.summary, { state: "running" });
   try {
     if (ownPlan && result?.captures.summary && provider

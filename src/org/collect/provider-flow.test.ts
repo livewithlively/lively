@@ -335,7 +335,9 @@ await t("P5 실행 기록에서 읽기 — 행 없음 · 계획 없음(점검) �
 
 await t("P6 저장 단계는 다른 제공자의 판을 넣지 않고 실패로 닫는다 — 저장을 한 줄도 부르지 않는다", async () => {
   const n = writes.length;
-  for (const plan of [toIngestPlan("collect", planWithProvider(OLD_PLAN, "chatgpt"))!, toIngestPlan("listing", { mode: "listing", app: "slack", provider: "chatgpt" })!]) {
+  //  (#6533) 슬랙은 ChatGPT 로도 모은다 — 풀 줄 모르는 앱의 예는 노션이다.
+  const notionPlan = { ...OLD_PLAN, units: [{ id: 2, app: "notion", instance: "", ref: "11111111-1111-1111-1111-111111111111", kind: "page", connector: "Notion", since: null }] };
+  for (const plan of [toIngestPlan("collect", planWithProvider(notionPlan, "chatgpt"))!, toIngestPlan("listing", { mode: "listing", app: "notion", provider: "chatgpt" })!]) {
     //  가짜 저장은 저장 단계의 문장을 모른다 — 넣으려 들면 던지고, 그 문장이 error 에 실려 아래 단언이 깨진다.
     const r = await ingestRun({ member: "m1", plan, files: [], runId: "cr-p6" });
     assert.deepEqual([r.state, r.error, r.mode], ["failed", INGEST_PROVIDER_UNSUPPORTED, plan.mode]);
@@ -349,7 +351,7 @@ await t("P7 수집 실행은 출시 스위치와 지원하는 종류·앱을 자
   chatgptEnabled = true;
   try {
     await assert.rejects(startCollectRun(user, { mode: "probe", provider: "chatgpt" }), (e: { status?: number; message?: string }) => e.status === 400 && /목록이나 수집/.test(String(e.message)));
-    await assert.rejects(startCollectRun(user, { mode: "listing", app: "slack", provider: "chatgpt" }), (e: { status?: number }) => e.status === 400);
+    await assert.rejects(startCollectRun(user, { mode: "listing", app: "notion", provider: "chatgpt" }), (e: { status?: number }) => e.status === 400);
     const prior = process.env.LIVELY_SESSION_ENSURE;
     process.env.LIVELY_SESSION_ENSURE = "qa-hosted-fixture";
     try {

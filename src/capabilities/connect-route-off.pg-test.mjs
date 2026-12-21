@@ -264,8 +264,8 @@ try {
   await setSwitch(true);
   await setRoute(A, { app: "google", provider: "chatgpt", enabled: false });
   const gptOn = await setRoute(A, { app: "google", provider: "chatgpt", enabled: true });
-  chk("R15 ★ ChatGPT 길을 다시 켠 경고는 모으도록 켠 지메일을 맡을 때 이어서 모은다고 말한다", gptOn.changed === true
-    && /모으도록 켠 지메일을 이 계정이 맡으면 이어서 모아요/.test(gptOn.warning ?? ""), JSON.stringify(gptOn));
+  chk("R15 ★ ChatGPT 길을 다시 켠 경고는 모으도록 켠 곳을 맡을 때 이어서 모은다고 말한다", gptOn.changed === true
+    && /모으도록 켠 곳을 이 계정이 맡으면 이어서 모아요/.test(gptOn.warning ?? ""), JSON.stringify(gptOn));
   await setSwitch(null);
 
   // ── R14 문 ──

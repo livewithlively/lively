@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { LivelyUser } from "../context.js";
-import { borrowDirectCollectLogin, type DirectCollectLoginDeps } from "./direct-collect-login.js";
+import { borrowDirectCollectLogin, codexSeatRefreshScript, type DirectCollectLoginDeps } from "./direct-collect-login.js";
 
 const now = 2_000_000_000_000;
 const required = 60_000;
@@ -242,7 +242,7 @@ test("로컬 원본 홈에서만 코덱스 공식 요청으로 갱신하고 겹�
   });
 });
 
-test("관리형·이미 수집 가능한 자격·외부 관리 토큰에서는 코덱스 갱신을 시작하지 않는다", async () => {
+test("갱신 통로가 없는 관리형·이미 수집 가능한 자격·외부 관리 토큰에서는 코덱스 갱신을 시작하지 않는다", async () => {
   const id = "seat-codex-no-rpc";
   await setup(id, async (seat, d) => {
     await fakeCodex(seat.home);
@@ -284,6 +284,53 @@ test("멤버 실행이 다른 홈으로 연결되면 자격 갱신을 시작하�
     await assert.rejects(fs.stat(codexTrace(seat.home)), { code: "ENOENT" });
   });
 });
+
+// ── (#6533) 매니지드의 ChatGPT 로그인 갱신 ───────────────────────────────────────────
+//  LG1 곧 끝나는 로그인 — 그 사람 자리의 갱신을 한 번 부르고, 다시 읽은 새 접근 토큰만 넘긴다(중계의 읽기로)      LG2 넉넉하면(경계: 정확히 필요한 만큼은 모자람) 부르지 않는다
+//  LG3 갱신해도 그대로 · 갱신이 던짐 · 계정이 바뀜 → 매니지드의 말로 «다시 로그인»      LG4 진짜 셸 — 코덱스가 파일을 갱신하고, 출력에는 토큰도 계정도 없다 · 코덱스가 없는 자리
+const NEW_ACCESS = jwt((now + 3 * required) / 1000);
+const managedDeps = (deps: DirectCollectLoginDeps, refresh: NonNullable<DirectCollectLoginDeps["refreshCodexSeat"]>): DirectCollectLoginDeps => ({
+  ...deps, readSeat: deps.read, read: async () => { assert.fail("매니지드에서 게이트웨이 호스트로 읽었다"); }, refreshCodexSeat: refresh,
+});
+test("LG1·LG2 매니지드 — 곧 끝나는 ChatGPT 로그인은 그 사람 자리에서 갱신한 뒤 다시 읽는다 · 넉넉하면 부르지 않는다", () => setup("seat-gpt-renew", async (seat, deps) => {
+  const seen: unknown[][] = [];
+  const d = managedDeps(deps, async (user, osUser, home, minimumExpiry) => { seen.push([user.userId, osUser, home, minimumExpiry]); await codexFile(seat.home, now + 3 * required); });
+  await codexFile(seat.home, now + required);
+  const auth = JSON.parse((await borrowDirectCollectLogin(userOf("seat-gpt-renew"), seat, "chatgpt", required, d)).toString("utf8"));
+  assert.deepEqual(seen, [["seat-gpt-renew", seat.osUser, seat.home, now + required]]);
+  assert.deepEqual([auth.tokens.access_token === NEW_ACCESS, auth.tokens.refresh_token, JSON.stringify(auth).includes(privateField)], [true, "", false]);
+  await codexFile(seat.home, now + required + 1000);
+  (await borrowDirectCollectLogin(userOf("seat-gpt-renew"), seat, "chatgpt", required, d)).fill(0);
+  assert.equal(seen.length, 1, "넉넉한 로그인은 갱신하지 않는다");
+}));
+test("LG3 갱신이 안 되면 매니지드의 말로 다시 로그인을 안내한다 — 다른 계정으로 바뀐 로그인도 쓰지 않는다", () => setup("seat-gpt-stuck", async (seat, deps) => {
+  const other = async (): Promise<void> => {
+    await codexFile(seat.home, now + 3 * required);
+    const file = path.join(seat.home, ".codex", "auth.json"), raw = JSON.parse(await fs.readFile(file, "utf8"));
+    await fs.writeFile(file, JSON.stringify({ ...raw, tokens: { ...raw.tokens, account_id: "another-account" } }), { mode: 0o600 });
+  };
+  for (const [name, refresh] of [["그대로", async () => undefined], ["던짐", async () => { throw new Error(privateField); }], ["다른 계정", other]] as const) {
+    await codexFile(seat.home, now + required / 2);
+    await assert.rejects(borrowDirectCollectLogin(userOf("seat-gpt-stuck"), seat, "chatgpt", required, managedDeps(deps, refresh)),
+      (e: { status?: number; message?: string }) => e.status === 409 && /\[가져오기\]의 AI 계정에서 ChatGPT에 다시 로그인/.test(String(e.message)) && !/컴퓨터/.test(String(e.message)) && !String(e.message).includes(privateField), name);
+  }
+}));
+test("LG4 갱신 셸 — 코덱스가 로그인 파일을 갱신하고 출력에는 자격이 없다 · 코덱스가 없는 자리는 아무것도 하지 않는다", () => setup("seat-gpt-shell", async (seat) => {
+  const run = (PATH: string) => new Promise<{ out: string; code: number | null }>((resolve) => {
+    const c = spawn("sh", ["-c", codexSeatRefreshScript(seat.home, now + required, 5000)], { env: { HOME: "/synthetic-wrong-home", PATH, OPENAI_API_KEY: privateField, CODEX_HOME: "/synthetic-wrong-home" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = ""; c.stdout.on("data", (x) => { out += x; }); c.stderr.on("data", (x) => { out += x; }); c.on("close", (code) => resolve({ out, code }));
+  });
+  await codexFile(seat.home, now + required / 2);
+  await fakeCodex(seat.home);
+  const base = `${path.dirname(process.execPath)}:/usr/bin:/bin`;
+  const r = await run(`${path.join(seat.home, "fixture-bin")}:${base}`);
+  const after = JSON.parse(await fs.readFile(path.join(seat.home, ".codex", "auth.json"), "utf8"));
+  assert.deepEqual([r.out, r.code, after.tokens.access_token === NEW_ACCESS], ["@@exit 0\n", 0, true]);
+  assert.equal(await fs.readFile(codexTrace(seat.home), "utf8"), "initialize\ninitialized\naccount/read\n");
+  await fs.rm(path.join(seat.home, "fixture-bin", "codex"));
+  const bare = path.join(seat.home, "bare-bin"); await fs.mkdir(bare); await fs.symlink(process.execPath, path.join(bare, "node"));
+  assert.equal((await run(`${bare}:/usr/bin:/bin`)).out, "@@nocli\n");
+}));
 
 // ── (#6533) 매니지드의 로그인 읽기는 구성원 중계로 ──────────────────────────────────────
 //  LM1 매니지드 자리 — readSeat 로 읽는다(게이트웨이 호스트의 구성원 OS 계정 실행 read 는 부르지 않는다) · 접근 토큰만 넘긴다

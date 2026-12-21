@@ -203,6 +203,10 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
         return [];
       });
       addAssignments("chatgpt", directDue);
+      //  (#6533) 확인 대기만 있는 구성원의 ChatGPT 판도 띄운다 — 슬랙이 열리면서 ChatGPT 로만 본 비공개 대화가 생긴다(지메일에는 확인 읽기가 없다).
+      const directProofs = await proofDueMembers(500, "chatgpt").catch(() => []);
+      for (const p of directProofs) addDue(p.member, "chatgpt", p.units, p.oldest_ms);
+      res.proof_members += directProofs.length;
     }
     res.due_members = groups.size;
     if (!groups.size) return res;

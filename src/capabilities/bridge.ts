@@ -97,6 +97,7 @@ const SETUP_SLACK_HTTP = [
   "3) 다리 만들기 — org_bridge_set { id, transport: \"slack_http\", agent_only: true, bot_token_ref: \"slack_bridge_bot:<id>\", signing_secret_ref: \"slack_signing:<id>\" }.",
   "4) 응답의 request_url 을 슬랙 앱의 Event Subscriptions 와 Interactivity 양쪽 Request URL 에 적는다(공개 주소가 있는 배포만).",
   "5) 대화 켜기 — org_bridge_set { id, conversation: { enabled: true } }. 끄면 곧바로 종전 경로로 돌아간다.",
+  "6) 봇 이름 — 부를 때 쓰는 이름은 처음에 영문이고, 앱 설정의 App Home 에서 바꾸고 다시 설치해도 그대로다. 슬랙의 앱 관리(https://<워크스페이스>.slack.com/apps/<슬랙 앱 id>) ▸ 구성 ▸ 봇 사용자 ▸ 편집에서 바꾼다(한글 가능 · 관리자).",
 ];
 const SETUP_WEBHOOK = [
   "1) 검증 비밀을 금고에 넣기 — 그 서비스가 주는 토큰 · 서명 비밀(채널톡: 웹훅 설정의 토큰 · 깃허브: Webhook secret) → org_credential_set { kind: \"bridge_webhook\", scope_key: \"<다리 id>\", secret }.",

@@ -37,7 +37,7 @@ const answer = (id, r) => { const o = r && r.fail ? (codex ? { jsonrpc: "2.0", i
   : codex ? { jsonrpc: "2.0", id, result: result(r) } : { type: "control_response", response: { subtype: "success", request_id: id, response: result(r) } }; return o; };
 function call(id, tool, args) {
   n++; log({ call: tool, args });
-  const list = F.tools && F.tools[tool.replace(/^mcp__claude_ai_\w+?__/, "").replace(/^gmail\./, "")];
+  const list = F.tools && F.tools[tool.replace(/^mcp__claude_ai_\w+?__/, "").replace(/^(gmail|slack)\./, "")];
   const r = Array.isArray(list) ? list[Math.min(list.length, (waiting.get(tool) || 0) + 1) - 1] : list;
   waiting.set(tool, (waiting.get(tool) || 0) + 1);
   if (F.dieAt === n) process.exit(3);
@@ -63,7 +63,7 @@ function on(m) {
     if (m.method === "thread/start") return ok({ thread: { id: "th-1" } });
     if (m.method === "app/installed") return ok({ apps: F.apps || [{ id: "connector_2128aebfecb84f64a069897515042a44", runtimeName: "Gmail", enabled: true, callable: true }] });
     if (m.method === "mcpServerStatus/list") return ok({ data: [{ name: "codex_apps", tools: Object.fromEntries((F.listed || ["get_profile", "search_emails", "read_email", "send_email!"]).map((x) => [(x.includes(".") ? "" : "gmail.") + x.replace("!", ""),
-      { annotations: { readOnlyHint: !x.endsWith("!") }, ...(x.startsWith("no_meta") ? {} : { _meta: { connector_id: x.startsWith("other.") ? "connector_other" : "connector_2128aebfecb84f64a069897515042a44", connector_name: "Gmail" } }) }])) }] });
+      { annotations: { readOnlyHint: !x.endsWith("!") }, ...(x.startsWith("no_meta") ? {} : { _meta: { connector_id: (F.owners || {})[x.split(".")[0]] || (x.startsWith("other.") ? "connector_other" : "connector_2128aebfecb84f64a069897515042a44"), connector_name: "Gmail" } }) }])) }] });
     if (m.method === "mcpServer/tool/call") { log({ thread: m.params.threadId, server: m.params.server }); return call(m.id, m.params.tool, m.params.arguments); }
     return;
   }

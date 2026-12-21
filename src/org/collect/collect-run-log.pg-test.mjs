@@ -59,6 +59,15 @@ try {
       JSON.stringify({ p: r.policy, raw }));
   }
   {
+    //  (#6533) 수집 방식 — 지표 응답이 지금 값을 준다 · 바꾸면 그 값 · 크기와 함께 보내면 400(그대로) · 되돌린다
+    const now = async () => (await stats.handler({ days: 1, recent: 0 }, ADMIN)).runner;
+    const before = await now();
+    const mixed = await statusOf(() => setSize({ runner: "model", max_mb: 1024 }));
+    const r = await setSize({ runner: "model" });
+    chk("R3 수집 방식 — 처음은 model · 지표 응답에 실린다 · 크기와 함께 보내면 400", before?.value === "model" && typeof before?.can_direct === "boolean" && mixed === 400
+      && r.runner === "model" && (await now()).value === "model", JSON.stringify({ before, mixed, r }));
+  }
+  {
     const s1 = await statusOf(() => setSize({ request_mb: 2000 }));
     const raw = await rawPolicy("collect_session_policy");
     chk("P9 예약 > 상한 저장 → 400 · DB 그대로", s1 === 400 && raw?.max_mb === 1536 && raw?.request_mb === 640, `${s1} ${JSON.stringify(raw)}`);

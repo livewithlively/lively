@@ -184,6 +184,7 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
 //  X2 ★ ChatGPT 길(provider chatgpt)의 말은 ChatGPT 이름으로 — 어느 상태에도 «Claude» · 실행 프로그램 이름(Codex)이 없다
 //  X3 ★ 아직 모으지 못하는 길 — 연결됨이면 «모으기는 준비 중 · 수집은 아직 시작되지 않아요», 연결 전이면 «연결은 지금 해 둘 수 있어요» · 꺼진 길 · 모을 수 있는 길은 줄이 없다
 //  X4 ChatGPT 길이 목록 줄에 서더라도(지금 서버는 권하지 않는다) «모을 수 있어요» · «모으는 중» 이라 하지 않는다
+//  X4b (#6533) 모을 수 있는 앱(지메일 · 슬랙)은 무엇을 모으는지 그 앱의 말로 — 슬랙 줄에 «지메일» 이 나오지 않는다
 //  X5 ChatGPT 앱 확인의 사유 · 건너뜀 → 사람 말(내부 코드가 새지 않는다)
 //  X6 계약 — 서버가 낼 수 있는 ChatGPT 길 전부(dist chatgptRoute)에 말이 있다 · 상세의 길 순서에서 «다른 길» 로 선다
 {
@@ -240,6 +241,20 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   ok(said.every((w) => !/모을 수 있어요|모으는 중|모으고 있어요|모아요/.test(w)), `★ X4 ChatGPT 길이 모은다고 말한다 — ${said.find((w) => /모을 수 있어요|모으는 중|모으고 있어요|모아요/.test(w))}`);
   ok(said.every((w) => !/undefined|null/.test(w)), "X2 말에 undefined · null 이 없다");
   ok(/모으기는 준비 중/.test(row(gpt("connected")).word) && /모으기는 준비 중/.test(row(gpt("connect")).word), "★ X4 목록 줄에 서더라도 «모으기는 준비 중» 을 붙인다");
+
+  // X4b
+  const SL = { label: "슬랙", app_ready: true };
+  const reads = (app, state) => ({ kind: "ai", provider: "chatgpt", state, ai_app: app, ai_collect: true });
+  const slackRow = (r) => V.rowView({ app: "slack", label: "슬랙", app_ready: true, routes: [{ kind: "app", state: "connect" }, r], recommended: 1, blocked_before: [] });
+  eq([row(reads("gmail", "collecting")).word, slackRow(reads("slack", "collecting")).word], ["ChatGPT 로 지메일 모으는 중", "ChatGPT 로 슬랙 모으는 중"], "★ X4b 목록 — 모으는 중");
+  eq([V.routeStateText(reads("gmail", "collecting"), A), V.routeStateText(reads("slack", "collecting"), SL)], ["ChatGPT 계정으로 지메일 수집을 켰어요.", "ChatGPT 계정으로 슬랙 수집을 켰어요."], "★ X4b 상세 — 모으는 중");
+  eq(V.routeBlurb(reads("gmail", "connected"), "구글", "google"), "내 ChatGPT 계정에 연결한 지메일에서 내 메일함을 모아요.", "X4b 길 설명 — 지메일");
+  eq(V.routeBlurb(reads("slack", "connected"), "슬랙", "slack"), "내 ChatGPT 계정에 연결한 슬랙에서 내가 볼 수 있는 대화 가운데 고른 곳을 모아요.", "★ X4b 길 설명 — 슬랙");
+  eq([V.chatgptWhat(reads("slack", "connected"), "슬랙"), V.chatgptWhat(reads("gmail", "connected"), "구글"), V.chatgptWhat({ ai_app: "constructor" }, "모르는 앱")], ["슬랙", "지메일", "모르는 앱"], "X4b 이름");
+  eq([V.routeCollects(reads("slack", "connected")), V.routeSoonNote(reads("slack", "connected"))], [true, null], "X4b 모을 수 있는 길에는 «준비 중» 이 없다");
+  //  계약 — 서버가 ChatGPT 로 모을 줄 아는 앱마다 화면의 말이 있다(앱을 더하고 말을 빠뜨리면 여기서 깨진다)
+  const { COLLECT_APPS } = await import(new URL("../dist/org/collect/collect-plan.js", import.meta.url).href);
+  for (const k of Object.keys(COLLECT_APPS.chatgpt)) ok(V.chatgptWhat({ ai_app: k }) !== "", `★ X4b ChatGPT 로 모으는 앱 «${k}» 에 화면의 말이 없다`);
 
   // X5
   eq(V.chatgptScanErrorText("not-logged-in"), "ChatGPT 에 로그인돼 있지 않아요 — AI 계정에서 ChatGPT 로그인을 해 주세요.", "X5 로그인 없음");
