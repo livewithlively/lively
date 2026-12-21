@@ -633,6 +633,10 @@ export async function onResult(id: number, presented: string, body: unknown, d: 
   //  #6667 마지막 박동 뒤에 읽은 말 — 끝내기 전에 적는다. 안 적힌 말은 «못 읽은 것» 으로 다음 구간이 다시 싣는다.
   const read = d.conversation ? readIdsOf((body as { read?: unknown } | null)?.read) : [];
   if (read.length) await d.conversation!.tick(id, { read, tool: null, take: false }).catch((e) => logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 읽은 말을 적지 못했다 — 다음 구간이 한 번 더 싣는다"));
+  if (d.conversation && out.status === "done") {
+    const { transferAtBoundary } = await import("../agent-runtime/transfer-control.js");
+    if (await transferAtBoundary({ job:id })) return { ok:true, status:"transferring" };
+  }
   const ended = await d.store.finishAgentJob(id, {
     status: out.status, error: out.error, result, exitCode: rep.exit_code, conversationId: rep.conversation_id, tail: rep.tail, from: ["running"],
   });
