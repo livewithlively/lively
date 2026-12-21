@@ -178,7 +178,7 @@ async function itemViews(q: Q, c: RecordCtx, rows: Row[], faces: Faces): Promise
           linked_by: l.linked_by, linked_via: l.linked_via, note: l.note })),
       progress: { linked: mine.length, done: mine.filter((l: V) => l.status_category === 'done').length },
       scrum: scrum.get(Number(r.id)) ?? { lines: 0, done: 0 },
-      closed_at: r.closed_at, close_note: r.close_note, created_by: r.created_by, updated_at: r.updated_at,
+      closed_at: r.closed_at, close_note: r.close_note, created_by: r.created_by, created_at: r.created_at, updated_at: r.updated_at,
     });
   }
   return out;
