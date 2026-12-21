@@ -13,9 +13,10 @@ import type { AiAccountSettings, ResumeLink } from "./plan.js";
 import { STEPS_MAX } from "../agent-jobs/plan.js";
 import type { Viewer } from "../apps/visibility.js";
 import { EFFORT_LEVELS, type Effort } from "../agent-jobs/runner.js";
-import type { Requester } from "../agent-runtime/contract.js";
-import type { Judged } from "../agent-runtime/account.js";
-import { CONFIG_DIR_PLACEHOLDER, PROXY_BASE_IN_CONTAINER, agentJobOfRun, bootEnvForJob, callerUnattended, cancelRunFor, composeSystem, getRunFor, listRunsFor, publicRun, submitRun, syncRun, targetsFor, type AiRunDeps, type AgentRunPrep, type SubmitJobInput } from "./service.js";
+import type { WorkRequest, WorkResult } from "../agent-runtime/contract.js";
+import type { WorkLook } from "../agent-runtime/work.js";
+import { onAgentRunEnded } from "./agent-handle.js";
+import { CONFIG_DIR_PLACEHOLDER, PROXY_BASE_IN_CONTAINER, agentJobOfRun, bootEnvForJob, callerUnattended, cancelRunFor, composeSystem, getRunFor, listRunsFor, publicRun, submitRun, syncRun, targetsFor, type AiRunDeps, type SubmitJobInput } from "./service.js";
 
 let pass = 0;
 const ok = (n: string) => { pass++; console.log(`ok  ${n}`); };
@@ -33,7 +34,9 @@ interface World {
    * #5081 구성원 표(가짜) — 없는 이름은 활성 · 기본 권한뿐(앱 서버 id 는 늘 아님). 작업마다 · 실행마다 공용 시트 표시.
    *  실행 표시는 행 모양(COLS)에 없고 따로 읽는다(store.RUN_SHARED_SEAT_COL) — 가짜도 행 밖 지도로 둔다.
    */
-  members: Record<string, { active: boolean; elevated: boolean }>; jobShared: Map<number, boolean>; runShared: Map<number, boolean>; spentSeats: Map<number, string[]>;
+  members: Record<string, { active: boolean; elevated: boolean }>; jobShared: Map<number, boolean>; runShared: Map<number, boolean>;
+  /** 손잡이 → 대화 실행(#6667 agent_run). */
+  agentRuns: Map<number, number>;
   /**
    * #5101 이어받기 줄(가짜) — 실행 행 밖 지도(store.RUN_RESUME_COLS 도 COLS 밖이다). jobTranscripts = 게이트웨이가 대화 기록을 보관한 작업 id
    *  (API 키 작업의 이어받기 판정 · live.resumeTargetOf 와 같은 뜻). resumeCols42703 = 롤 창(칸이 아직 없다).
@@ -60,7 +63,7 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
   let seq = 0, jseq = 100;
   const w: World = {
     runs: new Map(), calls: [], jobs: new Map(), submitted: [], llm: [], canceled: [], settings: {}, sessions: {}, key: "sk-ws", policy: { ...DEFAULT_AI_RUN_POLICY },
-    llmReply: () => okText("답"), usedToday: 0, inflightCount: 0, members: {}, jobShared: new Map(), runShared: new Map(), spentSeats: new Map(),
+    llmReply: () => okText("답"), usedToday: 0, inflightCount: 0, members: {}, jobShared: new Map(), runShared: new Map(), agentRuns: new Map(),
     ownTokensToday: 0, unattended: false, unattendedAsks: 0,
     resumeLinks: new Map(), jobTranscripts: new Set(), runEfforts: new Map(), jobEfforts: new Map(), jobSteps: new Map(), consentGap: null, consentAsks: [], ...o,
   };
@@ -98,16 +101,13 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
       async setAiRunJob(id, jobId) { w.runs.get(id)!.job_id = jobId; },
       async setAiRunProxyToken(id, h) { w.runs.get(id)!.proxy_token_hash = h; },
       async markAiRunRunning(id) { const r = w.runs.get(id)!; if (r.status === "queued") { r.status = "running"; r.started_at = new Date(); } },
-      //  SQL(store.claimSeatSwitch · switchAiRunSeat)과 같은 뜻 — 실 Postgres 는 store.pg-test.
-      async claimSeatSwitch(id, jobId, seat) {
-        const r = w.runs.get(id)!, had = w.spentSeats.get(id) ?? [];
-        if (r.job_id !== jobId || ended(r.status) || had.includes(seat)) return null;
-        w.spentSeats.set(id, [...had, seat]); r.updated_at = new Date(); return [...had, seat];
-      },
-      async switchAiRunSeat(id, from, to, seat) { const r = w.runs.get(id)!; if (r.job_id !== from || ended(r.status)) return false; r.job_id = to; r.account_member = seat; return true; },
+      //  SQL(store.setAiRunAgentRun …)과 같은 뜻 — 실 Postgres 는 store.pg-test.
+      async aiRunAgentRun(id) { return w.agentRuns.get(id) ?? null; },
+      async aiRunOfAgentRun(ref) { const id = [...w.agentRuns].find(([, r]) => r === ref)?.[0]; return id === undefined ? null : { ...w.runs.get(id)! }; },
+      async setAiRunAgentRun(id, ref, from) { const r = w.runs.get(id)!; if (ended(r.status) || (w.agentRuns.get(id) ?? null) !== from) return false; w.agentRuns.set(id, ref); if (from !== null) r.retries++; return true; },
       async retryAiRun(id, jobId) { const r = w.runs.get(id)!; if (ended(r.status)) return false; r.job_id = jobId; r.retries++; return true; },
       async finishAiRun(id, f) { const r = w.runs.get(id)!; if (ended(r.status)) return null; Object.assign(r, { status: f.status, result: f.result, error: f.error, ended_at: new Date(), input_tokens: f.inputTokens ?? r.input_tokens, output_tokens: f.outputTokens ?? r.output_tokens, retries: f.retries ?? r.retries }); return { ...r }; },
-      async openJobRuns() { return [...w.runs.values()].filter((r) => !ended(r.status) && r.executor === "job"); },
+      async openJobRuns() { return [...w.runs.values()].filter((r) => !ended(r.status) && r.executor !== "proxy"); },
       async staleProxyRuns() { return []; },
       async openRunCountOf(req) { return [...w.runs.values()].filter((r) => r.requester === req && !ended(r.status)).length; },
       //  SQL(store.listAiRuns)과 같은 뜻 — 내 실행 = 보낸 것 + 공용 시트가 아닌 내 구독으로 도는 것(#5081 · 실 Postgres 는 store.pg-test T13).
@@ -137,6 +137,7 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
       if ((j as { account_kind?: string }).account_kind === "api_key" && !w.jobTranscripts.has(id)) return { ...base, resumable: false, why: "API 키 작업의 대화 기록이 없습니다" };
       return { ...base, resumable: true, why: null };
     },
+    agentWork: { start: async () => { throw new Error("에이전트에게 맡기지 않는 시험"); }, look: async () => null, again: async () => { throw new Error("다시 맡기지 않는 시험"); }, stop: async () => undefined, steps: async () => [] },
     cancelJob: async (id) => { w.canceled.push(id); },
     singleShot: async (_k, i) => { w.llm.push(i); return w.llmReply(i, w.llm.length); },
     newProxyToken: () => ({ token: "lvai_tok", hash: "hash-of-tok" }),
@@ -387,13 +388,13 @@ const schema = { type: "object", required: ["n"], properties: { n: { type: "inte
 // ── S5c 작업 접수 → 작업 행(#4891) — 홈 없는 표시를 그대로 옮긴다(빠지면 앱 서버의 에이전트 작업이 사람 홈에서 돈다) ──
 {
   const base = { requester: "alice", accountKind: "api_key" as const, accountMember: null, appId: "crm", projectId: null, model: "m", label: "l",
-    prompt: "p", timeoutMin: 5, bare: false, resumeJobId: 7, appInstructions: null, mcpOnly: false, toolAllowlist: null, effort: null, recordAgent: null };
+    prompt: "p", timeoutMin: 5, bare: false, resumeJobId: 7, appInstructions: null, mcpOnly: false, toolAllowlist: null, effort: null };
   const o = { cwd: "/work/apps/crm", resumeConversation: "conv-1", timeoutSec: 300 };
   const homeless = agentJobOfRun({ ...base, homeless: true, sharedSeat: false, appServerOwn: false }, o);
   assert.deepEqual(homeless, {
     requester: "alice", accountKind: "api_key", accountMember: null, appId: "crm", projectId: null, cwd: "/work/apps/crm", harness: "claude",
     model: "m", label: "l", prompt: "p", resumeConversation: "conv-1", resumeJobId: 7, timeoutSec: 300, bare: false, homeless: true, sharedSeat: false, appServerOwn: false,
-    appInstructions: null, mcpOnly: false, toolAllowlist: null, effort: null, recordAgent: null,
+    appInstructions: null, mcpOnly: false, toolAllowlist: null, effort: null,
   });
   //  #5082 — 앱 판 지시도 그대로 옮긴다(빠지면 그 작업은 지시 · 잠금 없이 작업 폴더의 CLAUDE.md 를 읽는다).
   assert.equal(agentJobOfRun({ ...base, homeless: false, sharedSeat: false, appServerOwn: false, appInstructions: "판 지시" }, o).appInstructions, "판 지시");
@@ -402,9 +403,7 @@ const schema = { type: "object", required: ["n"], properties: { n: { type: "inte
   assert.equal(agentJobOfRun({ ...base, accountKind: "subscription", accountMember: "seat", homeless: false, sharedSeat: true, appServerOwn: false }, o).sharedSeat, true);
   assert.equal(agentJobOfRun({ ...base, accountKind: "subscription", accountMember: "alice", homeless: false, sharedSeat: false, appServerOwn: true }, o).appServerOwn, true, "#1639 앱 서버의 본인 구독 표시가 작업 행으로 간다");
   assert.equal(agentJobOfRun({ ...base, homeless: false, sharedSeat: false, appServerOwn: false }, o).sharedSeat, false);
-  //  #5827 — 에이전트도 그대로 옮긴다(빠지면 판이 뜰 때 금지 도구가 앱 기준으로 빠지고 작업 토큰의 기록 신원이 갈린다).
-  assert.equal(agentJobOfRun({ ...base, homeless: true, sharedSeat: false, appServerOwn: false, recordAgent: "raon" }, o).recordAgent, "raon");
-  ok("S5c 작업 접수 → 작업 행이 홈 없는 표시 · 공용 시트 표시 · 에이전트를 그대로 옮긴다");
+  ok("S5c 작업 접수 → 작업 행이 홈 없는 표시 · 공용 시트 표시를 그대로 옮긴다");
 }
 
 // ── S26 공용 시트(#5081) — 엣지 표 B2~B17(지식 app-service-seat-asbuilt-5081 §9): 켜진 시트는 구성원 누구나 · 앱 서버 사람 대리도 · 시트 홈 · 앱 폴더만 ──
@@ -1658,7 +1657,7 @@ const SUB = (): Partial<World> => ({ ...ROOMY(), settings: { default: { kind: "s
 
 {
   const base = { requester: "alice", accountKind: "api_key" as const, accountMember: null, appId: "crm", projectId: null, model: "m", label: "l",
-    prompt: "p", timeoutMin: 5, bare: false, resumeJobId: 7, appInstructions: null, homeless: false, sharedSeat: false, appServerOwn: false, toolAllowlist: null, effort: null, recordAgent: null };
+    prompt: "p", timeoutMin: 5, bare: false, resumeJobId: 7, appInstructions: null, homeless: false, sharedSeat: false, appServerOwn: false, toolAllowlist: null, effort: null };
   const o = { cwd: "/work/apps/crm", resumeConversation: "conv-1", timeoutSec: 300 };
   assert.equal(agentJobOfRun({ ...base, mcpOnly: true }, o).mcpOnly, true, "빠지면 «MCP 만» 작업이 내장 도구를 연 채 돈다");
   assert.equal(agentJobOfRun({ ...base, mcpOnly: false }, o).mcpOnly, false);
@@ -1921,7 +1920,7 @@ async function resumedTools(prev: string[] | null, now: string[] | null, o: { jo
 
 {
   const base = { requester: "alice", accountKind: "api_key" as const, accountMember: null, appId: "crm", projectId: null, model: "m", label: "l",
-    prompt: "p", timeoutMin: 5, bare: false, resumeJobId: 7, appInstructions: null, homeless: false, sharedSeat: false, appServerOwn: false, mcpOnly: false, effort: null, recordAgent: null };
+    prompt: "p", timeoutMin: 5, bare: false, resumeJobId: 7, appInstructions: null, homeless: false, sharedSeat: false, appServerOwn: false, mcpOnly: false, effort: null };
   const o = { cwd: "/work/apps/crm", resumeConversation: "conv-1", timeoutSec: 300 };
   assert.deepEqual(agentJobOfRun({ ...base, toolAllowlist: ["store_sql", "knowledge_search"] }, o).toolAllowlist, ["store_sql", "knowledge_search"], "빠지면 목록을 둔 작업이 앱 동의 전체를 쥔다");
   assert.deepEqual(agentJobOfRun({ ...base, toolAllowlist: [] }, o).toolAllowlist, [], "빈 목록은 빈 목록");
@@ -2167,7 +2166,7 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
 
 {
   const base = { requester: "alice", accountKind: "subscription" as const, accountMember: "alice", appId: "crm", projectId: null, model: null, label: "l",
-    prompt: "p", timeoutMin: 5, bare: false, resumeJobId: null, appInstructions: null, homeless: false, sharedSeat: false, appServerOwn: false, mcpOnly: false, toolAllowlist: null, recordAgent: null };
+    prompt: "p", timeoutMin: 5, bare: false, resumeJobId: null, appInstructions: null, homeless: false, sharedSeat: false, appServerOwn: false, mcpOnly: false, toolAllowlist: null };
   const o = { cwd: "/work/apps/crm", resumeConversation: null, timeoutSec: 300 };
   for (const effort of [...EFFORT_LEVELS, null]) assert.equal(agentJobOfRun({ ...base, effort }, o).effort, effort, `빠지면 그 작업이 기본 깊이로 돈다 — ${effort}`);
   ok("effort E9 작업 접수 입력 → 작업 행 변환이 깊이를 그대로 옮긴다(null 은 null)");
@@ -2240,221 +2239,89 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
   ok("A6 consentGap 은 필수 의존성(빠지면 타입 검사)");
 }
 
-// ── #5827 에이전트 실행(agent_key) — 지시 · 손발 · 리듬은 에이전트의 설정(코어)에서 · 부르는 자리는 셋뿐 · 사람 홈 없는 자리 · API 키 · MCP 만(사양 표 R1~R10) ──
+// ── 앱이 이름으로 부른 등록 에이전트(agent_key · #6667) — 번호 · 보기 · 취소는 앱의 실행 그대로, 일은 대화 실행 코어에. 사양 표 H1~H13 · E2(태스크 #6667 «손잡이») ──
+//  코어(접수 · 누가 맡길 수 있나 · 띄우기)는 가짜다 — 진짜로 이어지는 것은 agent-runtime/agent-handle.pg-test 가 본다.
 {
-  const BASE = ["agent_brief", "decision_record"];
-  const prepOf = (o: Partial<AgentRunPrep> = {}): AgentRunPrep => ({ key: "raon", instructions: "너는 «라온»이다. ## 일하는 방식 ...", tools: ["knowledge_get"], base: BASE,
-    routine: null, feedbackIds: [3, 7], label: "라온 · 지금 깨움", hasInstructions: true, ...o });
-  //  agentRun(가짜) — 물은 것을 적고 prep 을 돌려준다. started — 접수 뒤 부른 것(실린 피드백 · 실행 번호).
-  const agentWorld = (prep: AgentRunPrep | Error = prepOf(), o: Partial<World> = {}) => {
-    const x = world(o);
-    const asked: Array<{ key: string; appId: string; routine: string | null; trigger: string; wokenBy?: string | null }> = [];
-    const started: Array<{ ids: number[]; run: number }> = [];
-    const inserted: NewAiRun[] = [];
-    const ins = x.d.store.insertAiRun.bind(x.d.store);
-    x.d.store.insertAiRun = async (n: NewAiRun) => { inserted.push(n); return ins(n); };
-    x.d.agentRun = async (key, a) => { asked.push({ key, ...a }); if (prep instanceof Error) throw prep; return { ...prep, key }; };
-    x.d.agentRunStarted = async (p, run) => { started.push({ ids: p.feedbackIds, run }); };
-    return { ...x, asked, started, inserted };
+  const LOOK: WorkLook = { state: "running", text: null, error: null, model: null, usage: null, costUsd: null, durationMs: null };
+  const agentWorld = (o: { start?: WorkResult | Error; again?: WorkResult } & Partial<World> = {}) => {
+    const { start, again, ...rest } = o, x = world(rest), asked: Array<Omit<WorkRequest, "v" | "workspaceId">> = [], more: Array<{ of: number; eventId: string; text: string; context: string }> = [], stopped: number[] = [], look = new Map<number, WorkLook>(); let n = 70;
+    x.d.agentWork = {
+      start: async (w) => { asked.push(w); if (start instanceof Error) throw start; if (start) return start; look.set(++n, { ...LOOK, state: "queued" }); return { status: "accepted", conversationId: "c1", runId: `r${n}`, ahead: 0 }; },
+      look: async (id) => look.get(id) ?? null, stop: async (id) => { stopped.push(id); look.set(id, { ...LOOK, state: "canceled", error: "멈췄어요." }); }, steps: async (id) => [{ id: `s-${id}` }],
+      again: async (of, a) => { more.push({ of, eventId: a.eventId, text: a.text, context: a.context.map((l) => l.text).join() }); if (again) return again; const seen = more.filter((m) => m.eventId === a.eventId).length; if (seen === 1) look.set(++n, { ...LOOK }); return seen === 1 ? { status: "accepted", conversationId: "c2", runId: `r${n}`, ahead: 0 } : { status: "duplicate", conversationId: "c2", runId: `r${n}` }; },
+    };
+    const end = async (ref: number, l: Partial<WorkLook>): Promise<void> => { look.set(ref, { ...LOOK, state: "done", ...l }); await onAgentRunEnded(`r${ref}`, x.d); };
+    return { ...x, asked, more, stopped, look, end };
   };
+  const ALICE = appUser("alice", "agents"), CALL = { agent_key: "raon", prompt: "오늘 매출을 요약해 줘" };
 
-  // R1 그 에이전트를 돌리는 앱의 토큰 → 에이전트 작업 · API 키 · 사람 홈 없음 · MCP 만 · 상한 = 기본 ∪ 손발 · 지시 = 에이전트 설정 · 에이전트가 행 둘에 박힌다
+  // H1 · H13 맡긴 쪽 · 볼 사람 · 말이 사실대로 간다. 끝나면 같은 번호로 답이 온다
   {
-    const x = agentWorld();
-    const r = await submitRun({ agent_key: "raon", prompt: "슬랙에서 온 물음에 답한다" }, appUser("alice", "agents"), { source: "app-server" }, x.d);
-    assert.deepEqual(x.asked, [{ key: "raon", appId: "agents", routine: null, trigger: "app", wokenBy: null, requester: "alice" }], "앱 토큰이면 부른 자리 app · 그 앱 id · 앱이 실어 보낸 사람(요청 관계 판정 — #5827 1단계)으로 묻는다");
-    assert.equal(r.kind, "agent"); assert.equal(r.executor, "job"); assert.deepEqual(r.account, { kind: "api_key" });
-    const j = x.w.submitted[0]!;
-    assert.equal(j.homeless, true, "에이전트는 사람 홈 없는 자리");
-    assert.equal(j.mcpOnly, true, "에이전트는 라이블리 MCP 만");
-    assert.deepEqual(j.toolAllowlist, ["agent_brief", "decision_record", "knowledge_get"], "상한 = 기본 기록 도구 ∪ 손발");
-    assert.equal(j.appInstructions, prepOf().instructions, "지시 = 에이전트 설정에서 지은 글");
-    assert.equal(j.recordAgent, "raon", "작업 행에 에이전트");
-    assert.equal(x.inserted[0]!.recordAgent, "raon", "실행 행에 에이전트");
-    assert.equal(x.inserted[0]!.label, "라온 · 지금 깨움", "이름표는 에이전트 · 리듬");
-    assert.deepEqual(x.started, [{ ids: [3, 7], run: r.id as number }], "접수 뒤 실린 피드백에 실행 번호");
-    ok("R1 앱 토큰의 에이전트 실행 — 작업 · API 키 · 홈 없음 · MCP 만 · 기본 ∪ 손발 · 설정의 지시 · 에이전트가 실행 행 · 작업 행에");
+    const x = agentWorld(), r = await submitRun({ ...CALL, routine: "scrum", system: "짧게", label: "매출" }, ALICE, { source: "app-server" }, x.d), id = Number(r.id), a = x.asked[0]!;
+    assert.deepEqual([r.status, r.executor, r.account, r.kind, r.label, r.job], ["queued", "agent", { kind: "agent" }, "agent", "매출", "scrum"]);
+    assert.deepEqual([a.agentKey, a.routine, a.eventId, a.reply, a.requester.trigger, a.requester.appId, a.requester.actor.memberId, a.requester.actor.standing], ["raon", "scrum", `app-run:${id}`, null, "app_call", "agents", "alice", "member"]);
+    assert.equal(a.requester.actor.assurance, "matched", "앱이 실어 보낸 사람이다 — 본인으로 증명된 것으로 적으면 개인 권한이 열린다"); assert.match(a.text, /짧게[\s\S]*오늘 매출을 요약해 줘/);
+    assert.deepEqual([a.handed!.audience.hasExternal, a.handed!.audience.memberId], [false, null]); assert.match(a.handed!.how, /앱 «.+»/); assert.equal(x.w.submitted.length, 0, "옛 길의 작업이 생기지 않는다");
+    await x.end(71, { text: "매출은 3억이다", model: "claude-opus-5-5", usage: { input_tokens: 10, output_tokens: 5 }, costUsd: 0.1, durationMs: 900 });
+    const g = await getRunFor(id, ALICE, x.d), res = g.result as Record<string, unknown>; assert.deepEqual([g.status, res.text, res.model, res.duration_ms, g.usage, g.steps], ["done", "매출은 3억이다", "claude-opus-5-5", 900, { input_tokens: 10, output_tokens: 5 }, [{ id: "s-71" }]]);
+    const server = agentWorld(); await submitRun(CALL, { ...ALICE, appServer: true } as LivelyUser, {}, server.d); assert.equal(server.asked[0]!.handed!.audience.hasExternal, true, "앱 서버가 답을 누구에게 보일지 모른다 — 닫힌 쪽");
+    ok("H1 · H13 앱이 부른 에이전트 — 맡긴 쪽 · 볼 사람이 사실대로 가고, 끝나면 같은 번호로 답이 온다");
   }
-  // R1b 리듬 — 작업 이름은 리듬 key · 사람이 화면에서 «지금 깨우기»(agentTrigger now) · 리듬(schedule)
+  // H2 기다리기 — 끝나면 곧 결과, 안 끝나면 지금 상태
   {
-    const x = agentWorld(prepOf({ routine: "scrum", label: "라온 · 아침 스크럼" }));
-    await submitRun({ app_id: "agents", agent_key: "raon", routine: "scrum", prompt: "리듬" }, member("bob"), { source: "schedule", agentTrigger: "schedule" }, x.d);
-    assert.equal(x.asked[0]!.routine, "scrum"); assert.equal(x.asked[0]!.trigger, "schedule");
-    assert.equal(x.inserted[0]!.jobName, "scrum", "작업 이름 = 리듬 key(«앞 실행이 아직 도나» · 실행 기록이 이 칸을 본다)");
-    const y = agentWorld();
-    await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "지금" }, member("bob"), { source: "web", agentTrigger: "now" }, y.d);
-    assert.equal(y.asked[0]!.trigger, "now"); assert.equal(y.asked[0]!.appId, "agent-record");
-    const z = agentWorld();
-    await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "지금" }, member("bob"), { source: "web", agentTrigger: "now", wokenBy: "carol" }, z.d);
-    assert.equal(z.asked[0]!.wokenBy, "carol", "깨운 사람을 실행 짓기에 넘긴다(이름표)");
-    assert.equal(y.w.submitted[0]!.homeless, true, "사람이 깨워도 사람 홈 없는 자리");
-    ok("R1b 리듬 · 지금 깨우기 — 부른 자리를 실어 묻고, 리듬의 작업 이름은 리듬 key");
+    const x = agentWorld(), start = x.d.agentWork.start; x.d.agentWork.start = async (w) => { const r = await start(w); setTimeout(() => x.look.set(71, { ...LOOK, state: "done", text: "다 했다" }), 30); return r; };
+    const r = await submitRun({ ...CALL, wait: 5 }, ALICE, {}, x.d); assert.deepEqual([r.status, (r.result as { text: string }).text], ["done", "다 했다"]);
+    const y = agentWorld(), s2 = y.d.agentWork.start; y.d.agentWork.start = async (w) => { const r2 = await s2(w); y.look.set(71, { ...LOOK }); return r2; }; assert.equal((await submitRun({ ...CALL, wait: 1 }, ALICE, {}, y.d)).status, "running");
+    ok("H2 기다리면 끝난 결과를, 안 끝나면 지금 상태를 준다");
   }
-  // R3 부를 수 없는 자리 — 사람 · 세션의 AI 가 이 주소로 곧장 보낸 에이전트 실행은 거절(묻지도 않는다)
+  // H3 · E2 코어가 받지 않으면 사람이 읽는 까닭과 맞는 번호로 거절하고, 손잡이는 닫힌다
   {
-    const x = agentWorld();
-    await fails(submitRun({ app_id: "agents", agent_key: "raon", prompt: "p" }, member("bob"), { source: "web" }, x.d), 403, /에이전트 실행/, "agent_run_not_here");
-    assert.equal(x.asked.length, 0, "부를 수 없는 자리면 에이전트 설정을 읽지도 않는다");
-    assert.equal(x.w.submitted.length, 0);
-    ok("R3 사람 · 세션이 곧장 보낸 에이전트 실행은 403 agent_run_not_here");
-  }
-  // R3b 에이전트 실행은 이어받지 않고 프로젝트 폴더에서 돌지 않는다 · agentRun 배선이 없는 게이트웨이는 501
-  {
-    const x = agentWorld();
-    await fails(submitRun({ agent_key: "raon", prompt: "p", resume_run_id: 1 }, appUser("alice", "agents"), {}, x.d), 400, /이어받지 않습니다/);
-    await fails(submitRun({ agent_key: "raon", prompt: "p", project_id: 3 }, appUser("alice", "agents"), {}, x.d), 400, /앱 폴더에서만/);
-    const y = world();
-    await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, y.d), 501);
-    ok("R3b 이어받기 · 프로젝트 폴더는 400 · 배선 없으면 501");
-  }
-  // R4 에이전트 설정이 거절하면(멈춤 · 다른 앱 · 없는 리듬 · 스위치 꺼짐) 그 상태 그대로 돌려주고 아무것도 넣지 않는다
-  {
-    const x = agentWorld(new HttpError(403, "에이전트 'raon' 는 앱 'agents' 가 돌립니다", { body: { code: "not_this_app" } }));
-    await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "crm"), {}, x.d), 403, /돌립니다/, "not_this_app");
-    assert.equal(x.inserted.length, 0); assert.equal(x.w.submitted.length, 0);
-    ok("R4 설정의 거절은 그대로 — 실행 행도 작업도 없다");
-  }
-  // R6 워크스페이스 API 키가 없으면 409 — 에이전트는 사람의 구독으로 돌지 않는다(구독이 기본 실행 계정이어도)
-  {
-    const x = agentWorld(prepOf(), { key: null, settings: { default: { kind: "subscription", member: "alice" } } });
-    await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, x.d), 409, /API 키/);
-    const y = agentWorld(prepOf(), { settings: { default: { kind: "subscription", member: "alice" } } });
-    const r = await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, y.d);
-    assert.deepEqual(r.account, { kind: "api_key" }, "구독이 기본이어도 에이전트는 API 키");
-    ok("R6 에이전트는 워크스페이스 API 키로만");
-  }
-  // R6b #6667 에이전트에 지정한 실행 계정 — 그 계정으로 · 여전히 사람 홈 없이 · 쓸 수 없으면 까닭을 말하고 멈춘다(API 키가 있어도 넘어가지 않는다)
-  {
-    const READY = { available: true, code: "ready" as const, message: "", fix: null, until: null };
-    const mine = { kind: "member" as const, provider: "anthropic" as const, memberId: "carol" };
-    const x = agentWorld();
-    const q: Array<{ agentKey: string; requester: Requester }> = [];
-    x.d.agentAccount = async (i) => { q.push({ agentKey: i.agentKey, requester: i.requester! }); return { account: mine, use: mine, availability: READY }; };
-    const r = await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "지금" }, member("bob"), { source: "web", agentTrigger: "now", wokenBy: "carol" }, x.d);
-    assert.deepEqual(r.account, { kind: "subscription", member: "carol" });
-    const j = x.w.submitted[0]!;
-    assert.deepEqual([j.accountKind, j.accountMember, j.homeless, j.mcpOnly, j.sharedSeat, j.appServerOwn], ["subscription", "carol", true, true, false, false], "개인 계정이어도 그 사람의 홈 없이 · 라이블리 도구만");
-    assert.equal(j.requester, "bob", "보낸 사람은 그대로 — 계정 주인으로 바꾸지 않는다");
-    assert.deepEqual([q[0]!.agentKey, q[0]!.requester.trigger, q[0]!.requester.actor.memberId, q[0]!.requester.actor.assurance], ["raon", "manual", "carol", "proven"], "깨운 사람으로 묻는다");
-    const seat = agentWorld();
-    seat.d.agentAccount = async () => ({ account: { ...mine, kind: "service_seat" }, use: { ...mine, kind: "service_seat" }, availability: READY });
-    await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, seat.d);
-    assert.equal(seat.w.submitted[0]!.sharedSeat, true, "공용 구독으로 돈 실행은 구독 주인의 것이 아니다"); assert.equal(seat.inserted[0]!.sharedSeat, true);
-    const no = agentWorld();
-    no.d.agentAccount = async () => ({ account: mine, use: mine, availability: { available: false, code: "limit_reached", message: "사용 한도가 찼어요.", fix: { who: "admin", text: "다른 계정을 지정합니다" }, until: null } });
-    await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, no.d), 409, /사용 한도가 찼어요\. 다른 계정을 지정합니다/, "account_unavailable");
-    assert.equal(no.inserted.length + no.w.submitted.length, 0, "실행 행도 작업도 없다 — API 키가 있어도 그리로 넘어가지 않는다");
-    const off = agentWorld();
-    off.d.agentAccount = async () => ({ account: { kind: "workspace_key", provider: "anthropic" }, use: { kind: "workspace_key", provider: "anthropic" }, availability: { available: false, code: "executor_off", message: "자리가 없어요", fix: null, until: null } });
-    off.d.submitJob = async () => { throw new HttpError(501, "이 배포에서는 에이전트 작업을 띄울 수 없습니다"); };
-    await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, off.d), 501, /띄울 수 없습니다/);
-    const key = agentWorld(prepOf(), { key: null });
-    key.d.agentAccount = async () => ({ account: mine, use: mine, availability: READY });
-    assert.deepEqual((await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, key.d)).account, { kind: "subscription", member: "carol" }, "지정한 계정이 있으면 API 키가 없어도 돈다");
-    ok("R6b 지정한 계정으로 돌고, 쓸 수 없으면 멈춘다 — 홈 없음 · 도구 상한 · 보낸 사람은 그대로");
-  }
-  // R6d #6667 공용 구독이 막히면 다음 구독으로 같은 실행을 잇는다(F8) — 구독마다 한 번 · 도구를 썼으면 대화를 이을 수 있을 때만 · 다른 계정으로는 넘어가지 않는다
-  {
-    const READY = { available: true, code: "ready" as const, message: "", fix: null, until: null }, SHARED = { kind: "shared" as const, provider: "anthropic" as const };
-    const seat = (m: string) => ({ kind: "service_seat" as const, provider: "anthropic" as const, memberId: m });
-    const LIMIT = "You've hit your limit · resets 11pm (Asia/Seoul)", asked: string[][] = [];
-    const go = async (o: { seats?: string[]; account?: Judged["account"]; error?: string; started?: boolean; steps?: unknown[] | null; conv?: string | null; status?: string } = {}) => {
-      const x = agentWorld(), seats = o.seats ?? ["s1", "s2"];
-      x.d.agentAccount = async (i) => { const use = seats.find((s) => !(i.not ?? []).includes(s)); asked.push([...(i.not ?? [])]);
-        return use ? { account: o.account ?? SHARED, use: seat(use), availability: READY } : { account: SHARED, use: null, availability: { ...READY, available: false, code: "limit_reached", message: "공용 구독의 사용 한도가 모두 찼어요." } }; };
-      x.d.jobRecordAgent = async () => "raon"; x.d.jobMcpOnly = async () => true; x.d.jobSteps = async () => (o.steps === undefined ? [] : o.steps); x.d.resumeTarget = async (id) => ({ projectId: null, model: null, conversation: "c", resumable: !!o.conv || id !== x.w.submitted.length + 100, why: null });
-      const r = await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "아침 정리" }, member("agent-raon"), { agentTrigger: "schedule", scheduledBy: "carol" }, x.d), id = Number(r.id);
-      const end = async (): Promise<AiRunRow> => { const run = x.w.runs.get(id)!; Object.assign(x.w.jobs.get(run.job_id!)!, { status: o.status ?? "failed", error: o.error ?? LIMIT, exit_code: o.started === false ? null : 1, result: o.started === false ? null : { text: o.error ?? LIMIT, is_error: true }, started_at: new Date(), ended_at: new Date(), conversation_id: o.conv ?? null, prompt: x.w.submitted.at(-1)!.prompt === "아침 정리" ? "아침 정리 원문" : x.w.submitted.at(-1)!.prompt, resume_job_id: x.w.submitted.at(-1)!.resumeJobId });
-        return (await syncRun({ ...run }, x.d))!; };
-      return { x, id, end, run: () => x.w.runs.get(id)! };
-    };
-    const a = await go(), one = await a.end(), j = a.x.w.submitted[1]!;
-    assert.deepEqual([one.status, one.account_member, one.job_id, j.accountMember, j.sharedSeat, j.homeless, j.mcpOnly, j.recordAgent, j.prompt, j.resumeJobId], ["queued", "s2", 102, "s2", true, true, true, "raon", "아침 정리 원문", null], "한 일이 없으면 처음 지시 그대로");
-    const two = await a.end(); assert.deepEqual([two.status, a.x.w.submitted.length, asked.at(-1)], ["failed", 2, ["s1", "s2"]], "둘 다 막히면 한 번 실패한다"); assert.match(String(two.error), /모두 찼어요.*limit/);
-    const b = await go({ steps: [{ id: "1" }], conv: "c-1" }); await b.end(); assert.deepEqual([b.x.w.submitted[1]!.resumeJobId, b.x.w.submitted[1]!.prompt], [101, "이어서 한다."], "도구를 썼으면 그 대화를 잇는다");
-    //  A 가 도구를 쓴 뒤 막히고, 그 대화를 잇던 B 가 곧바로 막히면 — C 는 B 가 받은 그대로(A 의 대화)를 잇는다. 빈손으로 «이어서 한다» 만 받지 않는다(격리 리뷰).
-    const abc = { seats: ["s1", "s2", "s3"], steps: [{ id: "1" }] as unknown[], conv: "c-1" as string | null }, g = await go(abc); await g.end(); abc.steps = []; abc.conv = null; const c3 = await g.end(), j3 = g.x.w.submitted[2]!;
-    assert.deepEqual([c3.account_member, j3.resumeJobId, j3.prompt, g.x.w.submitted.length], ["s3", 101, "이어서 한다.", 3], "셋째 구독도 첫 구독의 대화를 잇는다");
-    for (const [why, o] of [["도구를 썼는데 대화가 없다", { steps: [{ id: "1" }] }], ["단계를 모른다", { steps: null }], ["계정 탓이 아니다", { error: "일을 마치지 못했다" }], ["멈춘 것이다", { status: "canceled" }], ["공용 구독이 아니다", { account: seat("s1") }]] as const) {
-      const c = await go({ ...o } as Parameters<typeof go>[0]), r = await c.end(); assert.deepEqual([c.x.w.submitted.length, r.status], [1, o && "status" in o ? "canceled" : "failed"], why);
+    for (const [got, status, code] of [[{ status: "refused", code: "policy_denied", message: "«라온»은 지금 멈춰 있습니다" }, 409, "policy_denied"], [{ status: "refused", code: "bad_input", message: "그런 업무가 없습니다" }, 400, "bad_input"], [{ status: "refused", code: "account_unavailable", message: "공용 구독의 한도가 찼어요." }, 409, "account_unavailable"],
+      [{ status: "refused", code: "limit", message: "한 시간에 20번까지" }, 429, "limit"], [{ status: "refused", code: "policy_unavailable", message: "준비하고 있습니다" }, 503, "policy_unavailable"], [{ status: "refused", code: "off", message: "켜져 있지 않습니다" }, 404, "off"], [{ status: "busy", runId: "r9" }, 409, "busy"]] as Array<[WorkResult, number, string]>) {
+      const x = agentWorld({ start: got }); await fails(submitRun(CALL, ALICE, {}, x.d), status, new RegExp("message" in got ? got.message.slice(0, 6) : "앞 실행"), code); const row = x.w.runs.get(1)!; assert.deepEqual([row.status, row.error !== null], ["failed", true], `${code}: 떠도는 손잡이가 남았다`);
     }
-    const boot = await go({ started: false, steps: null, error: "AI 연결 필요 — 지정한 계정의 Claude 로그인을 빌리지 못했습니다" }); await boot.end(); assert.equal(boot.x.w.submitted.length, 2, "판이 끝을 알린 적이 없으면 뜨지 못한 것이라 한 일도 없다");
-    const race = await go(), run = { ...race.run() }; Object.assign(race.x.w.jobs.get(101)!, { status: "failed", error: LIMIT, exit_code: 1, result: null, started_at: new Date(), ended_at: new Date(), prompt: "x" });
-    const both = await Promise.all([syncRun({ ...run }, race.x.d), syncRun({ ...run }, race.x.d)]); assert.equal(race.x.w.submitted.length, 2, "여럿이 함께 봐도 한 번만 잇는다"); assert.ok(both.every((r) => r && r.status !== "failed"), "쥔 쪽이 잇는 동안 다른 쪽이 실패로 끝내지 않는다");
-    const stop = await go(), submit = stop.x.d.submitJob; stop.x.d.submitJob = async (j2, u) => { const m = await submit(j2, u); stop.run().status = "canceled"; return m; }; await stop.end(); assert.deepEqual(stop.x.w.canceled, [102], "그 사이 취소됐으면 새로 띄운 작업을 거둔다");
-    const full = await go(); full.x.d.submitJob = async () => { throw new HttpError(429, "대기열이 찼습니다"); }; assert.equal((await full.end()).status, "failed", "다음 작업을 못 보내면 원래 실패로 끝난다"); assert.match(String(full.run().error), /limit/);
-    ok("R6d 공용 구독이 막히면 다음 구독으로 같은 실행을 잇는다 — 구독마다 한 번 · 되풀이하지 않고 · 다른 계정으로는 안 넘어간다");
+    const boom = agentWorld({ start: new Error("DB 끊김") }); await assert.rejects(submitRun(CALL, ALICE, {}, boom.d), /DB 끊김/); assert.equal(boom.w.runs.get(1)!.status, "failed");
+    for (const c of ["42703", "23514"]) { const x = agentWorld(); x.d.store.insertAiRun = async () => { throw Object.assign(new Error("새 칸이 없다"), { code: c }); }; await fails(submitRun(CALL, ALICE, {}, x.d), 503, /배포 중/); assert.equal(x.asked.length, 0); }
+    ok("H3 · E2 코어의 거절은 까닭과 함께 돌아오고 손잡이가 닫힌다 · 배포 중이면 503");
   }
-  // R6c #6667 누가 맡겼나 — 정기는 만든 사람 · 앱은 app_call · 다리의 사람은 이메일로 이은 것(matched) · 봇 신호는 사람이 아니다
+  // H4 맡길 수 없는 사람 · 부를 수 없는 앱 — 코어가 띄우지 않고 끝낸 까닭이 그 번호에 남는다
   {
-    const seen: Requester[] = [];
-    const go = async (u: LivelyUser, ctx: Parameters<typeof submitRun>[2]): Promise<Requester> => {
-      const x = agentWorld(); x.d.agentAccount = async (i) => { seen.push(i.requester!); return { account: { kind: "workspace_key", provider: "anthropic" }, use: { kind: "workspace_key", provider: "anthropic" }, availability: { available: true, code: "ready", message: "", fix: null, until: null } }; };
-      await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "p" }, u, ctx, x.d); return seen.at(-1)!;
-    };
-    const s = await go(member("agent-raon"), { agentTrigger: "schedule", scheduledBy: "carol" });
-    assert.deepEqual([s.trigger, s.createdBy, s.actor.kind, s.actor.memberId], ["schedule", "carol", "automation", null]);
-    assert.equal((await go(appUser("carol", "agents"), {})).trigger, "app_call");
-    const b = await go(member("carol"), { agentTrigger: "bridge", bridge: { external: false, private: false, signal: false } });
-    assert.deepEqual([b.trigger, b.actor.memberId, b.actor.assurance], ["message", "carol", "matched"]);
-    const ext = await go(member("agent-raon"), { agentTrigger: "bridge", bridge: { external: true, private: false, signal: false } });
-    assert.deepEqual([ext.actor.standing, ext.actor.memberId], ["external", null]);
-    const sig = await go(member("agent-raon"), { agentTrigger: "bridge", bridge: { external: false, private: false, signal: true } });
-    assert.deepEqual([sig.trigger, sig.createdBy, sig.actor.kind], ["event", null, "automation"]);
-    ok("R6c 맡긴 쪽을 사실대로 묻는다 — 짐작이 섞이면 개인 계정을 못 쓰는 쪽으로");
+    const x = agentWorld(), id = Number((await submitRun(CALL, ALICE, {}, x.d)).id); await x.end(71, { state: "failed", error: "이 앱은 이 에이전트를 부를 수 있는 앱이 아닙니다" }); const g = await getRunFor(id, ALICE, x.d); assert.deepEqual([g.status, g.error, g.result], ["failed", "이 앱은 이 에이전트를 부를 수 있는 앱이 아닙니다", null]); ok("H4 맡길 수 없으면 까닭이 그 번호에 남는다");
   }
-  // R7 손발을 정하지 않은 에이전트(null) — 그 앱 작업의 선언(ai.tools) ∪ 기본 · 선언도 없으면 좁히지 않음(null) · 손발 [] 는 기본만
+  // H5 앱이 아닌 자리 · H6 에이전트의 설정이 정하는 것을 함께 보냄 — 말없이 버리지 않는다
   {
-    const x = agentWorld(prepOf({ tools: null }));
-    x.d.toolAllowlist = async () => ["slack_bridge_call"];
-    await submitRun({ agent_key: "raon", job: "summarize", prompt: "p" }, appUser("alice", "agents"), {}, x.d);
-    assert.deepEqual(x.w.submitted[0]!.toolAllowlist, ["agent_brief", "decision_record", "slack_bridge_call"]);
-    const y = agentWorld(prepOf({ tools: null }));
-    await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, y.d);
-    assert.deepEqual(y.w.submitted[0]!.toolAllowlist, BASE, "선언도 손발도 없으면 기록 도구만(비워 둔 것이 가장 좁다 — 앱 동의 전체로 넓어지지 않는다)");
-    const z = agentWorld(prepOf({ tools: [] }));
-    z.d.toolAllowlist = async () => ["slack_bridge_call"];
-    await submitRun({ agent_key: "raon", job: "summarize", prompt: "p" }, appUser("alice", "agents"), {}, z.d);
-    assert.deepEqual(z.w.submitted[0]!.toolAllowlist, BASE, "손발 [] 는 기본 기록 도구만(앱 선언으로 넓히지 않는다)");
-    ok("R7 손발 null → 앱 선언 ∪ 기본 · 둘 다 없으면 기록 도구만 · [] 는 기본만");
+    const x = agentWorld(); await fails(submitRun({ ...CALL, app_id: "agents" }, member("bob"), { source: "web" }, x.d), 403, /앱에서만/, "agent_run_not_here");
+    for (const [extra, re] of [[{ resume_run_id: 1 }, /이어받지 않습니다/], [{ project_id: 3 }, /제 작업 폴더/], [{ files: ["a.md"] }, /제 작업 폴더/], [{ cwd: "/x" }, /제 작업 폴더/], [{ model: "opus" }, /설정/], [{ effort: "high" }, /설정/], [{ timeout_min: 5 }, /설정/], [{ job: "summarize" }, /설정/], [{ prompt: " " }, /비었습니다/], [{ schema: 3 }, /./]] as Array<[Record<string, unknown>, RegExp]>) await fails(submitRun({ ...CALL, ...extra }, ALICE, {}, x.d), 400, re);
+    assert.equal(x.asked.length + x.w.runs.size, 0, "거절한 요청이 행이나 일을 남겼다"); await submitRun({ ...CALL, files: [], project_id: null, model: "" }, ALICE, {}, x.d); assert.equal(x.asked.length, 1, "빈 칸은 안 보낸 것이다");
+    const many = agentWorld({ policy: { ...DEFAULT_AI_RUN_POLICY, max_running_per_member: 1 } }); await submitRun(CALL, ALICE, {}, many.d); await fails(submitRun(CALL, ALICE, {}, many.d), 429, /이미 1개/);
+    ok("H5 · H6 앱에서만 받고, 에이전트의 설정이 정하는 것을 함께 보내면 까닭을 말하고 거절한다");
   }
-  // R8 일하는 방식을 아직 적지 않은 에이전트(옮기기 전)만 그 앱 작업의 지시를 뒤에 붙인다
+  // H7 · H8 결과 형식
   {
-    const x = agentWorld(prepOf({ hasInstructions: false, instructions: "너는 «라온»이다." }));
-    x.d.instructions = async () => "앱이 정한 지시";
-    await submitRun({ agent_key: "raon", job: "summarize", prompt: "p" }, appUser("alice", "agents"), {}, x.d);
-    assert.match(x.w.submitted[0]!.appInstructions ?? "", /^너는 «라온»이다\.[\s\S]*## 앱이 정한 작업 지시\n앱이 정한 지시$/);
-    const y = agentWorld(prepOf({ hasInstructions: true, instructions: "설정의 지시" }));
-    y.d.instructions = async () => "앱이 정한 지시";
-    await submitRun({ agent_key: "raon", job: "summarize", prompt: "p" }, appUser("alice", "agents"), {}, y.d);
-    assert.equal(y.w.submitted[0]!.appInstructions, "설정의 지시", "설정에 일하는 방식이 있으면 앱 지시를 붙이지 않는다");
-    ok("R8 앱 지시는 일하는 방식을 적기 전에만 뒤에 붙는다");
+    const x = agentWorld(), id = Number((await submitRun({ ...CALL, schema }, ALICE, {}, x.d)).id); assert.match(x.asked[0]!.text, /JSON/); await x.end(71, { text: JSON.stringify({ title: "제목", n: 1 }) });
+    const g = await getRunFor(id, ALICE, x.d); if (g.status === "done") assert.ok((g.result as { json?: unknown }).json); else throw new Error(`시험의 형식이 어긋났다: ${g.error}`);
+    const y = agentWorld(), id2 = Number((await submitRun({ ...CALL, schema }, ALICE, {}, y.d)).id); await Promise.all([y.end(71, { text: "글로 답했다" }), y.end(71, { text: "글로 답했다" })]);
+    assert.deepEqual([y.more[0]!.of, y.more[0]!.context, y.w.agentRuns.get(id2), y.w.runs.get(id2)!.retries, y.w.runs.get(id2)!.status], [71, "글로 답했다", 72, 1, "queued"], "앞 답과 까닭을 실어 한 번 다시 맡긴다"); assert.equal(new Set(y.more.map((m) => m.eventId)).size, 1, "함께 봐도 같은 번호로 맡긴다");
+    await y.end(72, { text: "또 글이다" }); const f = await getRunFor(id2, ALICE, y.d); assert.deepEqual([f.status, (f.result as { text: string }).text], ["failed", "또 글이다"]); assert.match(String(f.error), /형식에 맞지 않습니다/); assert.equal(new Set(y.more.map((m) => m.of)).size, 1, "두 번은 다시 묻지 않는다");
+    const no = agentWorld({ again: { status: "refused", code: "limit", message: "x" } }), id3 = Number((await submitRun({ ...CALL, schema }, ALICE, {}, no.d)).id); await no.end(71, { text: "글" }); assert.equal((await getRunFor(id3, ALICE, no.d)).status, "failed", "다시 맡기지 못하면 원문을 붙여 실패한다");
+    ok("H7 · H8 형식이 맞으면 json, 어긋나면 앞 답을 실어 한 번만 다시");
   }
-  // R9 형식 재시도 — 원래 작업 행의 에이전트를 그대로 싣는다(빠지면 재시도 턴의 금지 도구 · 기록 신원이 앱 기준으로 갈린다)
+  // H9 · H10 취소
   {
-    const x = agentWorld();
-    x.d.jobRecordAgent = async (id) => (id === 101 ? "raon" : null);
-    await submitRun({ agent_key: "raon", prompt: "p", schema }, appUser("alice", "agents"), {}, x.d);
-    const j1 = x.w.jobs.get(101)!; j1.status = "done"; j1.conversation_id = "conv-1"; j1.result = { text: "형식 밖 글" };
-    x.w.jobTranscripts.add(101);
-    const mid = (await syncRun(x.w.runs.get(1)!, x.d))!;
-    assert.equal(mid.retries, 1, "재시도가 나갔다(관측 장치 확인)");
-    assert.equal(x.w.submitted[1]!.recordAgent, "raon", "재시도 작업에도 에이전트");
-    ok("R9 형식 재시도도 원래 작업의 에이전트를 싣는다");
+    const x = agentWorld(), id = Number((await submitRun(CALL, ALICE, {}, x.d)).id); await fails(cancelRunFor(id, appUser("mallory", "agents"), x.d), 404); assert.deepEqual([(await cancelRunFor(id, ALICE, x.d)).status, x.stopped], ["canceled", [71]]); await x.end(71, { text: "늦은 답" }); assert.equal(x.w.runs.get(id)!.status, "canceled", "늦은 답이 취소를 덮었다");
+    const slow = agentWorld(), id2 = Number((await submitRun(CALL, ALICE, {}, slow.d)).id); slow.d.agentWork.stop = async () => { slow.look.set(71, { ...LOOK }); }; assert.equal((await cancelRunFor(id2, ALICE, slow.d)).status, "running", "도는 일은 멈춘 뒤에 끝난다"); await slow.end(71, { state: "canceled" }); assert.equal(slow.w.runs.get(id2)!.status, "canceled");
+    const mid = agentWorld(), id3 = Number((await submitRun({ ...CALL, schema }, ALICE, {}, mid.d)).id), again = mid.d.agentWork.again; mid.d.agentWork.again = async (of, a) => { const r = await again(of, a); mid.w.runs.get(id3)!.status = "canceled"; return r; }; await mid.end(71, { text: "글" }); assert.deepEqual(mid.stopped, [72], "그 사이 취소됐으면 방금 다시 맡긴 것을 거둔다");
+    ok("H9 · H10 맡긴 사람이 취소하면 코어의 일이 멈추고, 늦은 답이 취소를 덮지 않는다");
   }
-  // R10 롤 창 — 실행 행에 에이전트 칸이 아직 없으면(42703) 503(누구의 실행인지 적지 않은 채 돌리지 않는다)
+  // H11 번호를 못 적은 채 게이트웨이가 꺼졌다 · 실행 기록이 사라졌다 — 정비가 닫는다
   {
-    const x = agentWorld();
-    x.d.store.insertAiRun = async () => { throw Object.assign(new Error('column "record_agent" of relation "org_app_ai_run" does not exist'), { code: "42703" }); };
-    await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, x.d), 503, /에이전트 실행을/);
-    ok("R10 롤 창의 에이전트 실행은 503");
+    const x = agentWorld(), id = Number((await submitRun(CALL, ALICE, {}, x.d)).id); x.w.agentRuns.delete(id); assert.equal((await syncRun({ ...x.w.runs.get(id)! }, x.d))!.status, "queued", "방금 접수한 것은 기다린다");
+    const old = { ...x.w.runs.get(id)!, created_at: new Date(Date.now() - 6 * 60_000) }; assert.equal((await syncRun(old, x.d))!.status, "failed"); const y = agentWorld(), id2 = Number((await submitRun(CALL, ALICE, {}, y.d)).id); y.look.delete(71); assert.equal((await syncRun({ ...y.w.runs.get(id2)! }, y.d))!.status, "failed");
+    ok("H11 일이 붙지 못한 손잡이는 5분 뒤 닫힌다");
   }
-  // R11 agent_key 없는 실행은 종전 그대로(에이전트 설정을 읽지 않고 · 작업 행에 에이전트 없음)
+  // 남의 실행 · 책임자 — 에이전트에게 맡긴 실행의 내용은 맡긴 사람의 것이다(책임자는 「에이전트」 화면의 최근 실행에서 상태를 본다)
   {
-    const x = agentWorld();
-    await submitRun({ prompt: "요약", files: ["a.md"] }, appUser("alice", "crm"), {}, x.d);
-    assert.equal(x.asked.length, 0); assert.equal(x.w.submitted[0]!.recordAgent, null); assert.equal(x.inserted[0]!.recordAgent ?? null, null);
-    ok("R11 agent_key 없는 실행은 종전 그대로");
+    const x = agentWorld(); x.d.runAgentSponsor = async () => "boss"; const id = Number((await submitRun(CALL, ALICE, {}, x.d)).id); await x.end(71, { text: "비밀 답" }); await fails(getRunFor(id, member("boss"), x.d), 404); ok("책임자라도 앱에서 맡긴 일의 내용은 이 길로 보지 못한다");
   }
 }
 

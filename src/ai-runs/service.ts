@@ -419,7 +419,7 @@ async function submitAgentRun(input: SubmitInput, agentKey: string, user: Lively
   if (!app) throw new HttpError(404, `앱 없음: ${appId}`);
   const given = (ks: ReadonlyArray<keyof SubmitInput>): string => ks.filter((k) => input[k] !== undefined && input[k] !== null && input[k] !== "" && !(Array.isArray(input[k]) && !(input[k] as unknown[]).length)).join(" · ");
   if (given(["resume_run_id"])) throw new HttpError(400, "에이전트 실행은 이어받지 않습니다 — 새 실행으로 보내세요(앞 실행의 결과는 에이전트 기록에 남아 다음 실행이 읽는다)");
-  const set = given(["model", "effort", "timeout_min"]), placed = given(["project_id", "cwd", "files"]);
+  const set = given(["job", "model", "effort", "timeout_min"]), placed = given(["project_id", "cwd", "files"]);
   if (set) throw new HttpError(400, `${set} 은(는) 그 에이전트의 설정(「에이전트」 화면)이 정합니다 — 빼고 보내세요`);
   if (placed) throw new HttpError(400, `에이전트는 제 작업 폴더에서 돕니다 — ${placed} 을(를) 빼고, 볼 내용은 prompt 에 싣거나 지식 · 자료의 이름을 적으세요`);
   const { prompt, system, schema, label } = askedText(input), routine = typeof input.routine === "string" && input.routine.trim() ? input.routine.trim() : null, p = await d.policy();

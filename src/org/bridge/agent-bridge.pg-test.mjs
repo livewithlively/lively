@@ -1,7 +1,7 @@
 // 다리 → 에이전트(#5827 2단계 · 대표 결정 2026-12-02) — 실제 Postgres 필요(run-tests --pg 가 자동 수집).
 //    npm run build && ITEMS_DATABASE_URL=... node src/org/bridge/agent-bridge.pg-test.mjs
 //  소켓 · 이벤트 판정은 slack-bridge.pg-test 가 잰다. 여기는 «판정을 지난 글» 부터 — 가짜 받는 쪽(갈고리)과 가짜 슬랙(Web API)으로 잰다.
-//  실행 접수는 진짜 submitRun · planAgentRun(관계 판정)이고, 작업 컨테이너 띄우기(submitJob)만 바꿔 끼운다(setAgentBridgeDepsForTest).
+//  실행은 진짜 대화 실행 코어와 정책(누가 맡길 수 있나)이 돌고(#6667 ai-runs/agent-handle), 작업 컨테이너를 띄우는 자리만 가짜다(setJobSurfaceForTest).
 //
 //  이게 틀리면: 관계 밖 사람 · 꺼진 구성원이 슬랙에서 에이전트를 시키거나, 책임자가 받지 않은 바깥 사람의 글이 들어오거나, 리마인더 신호가 «바깥 사람» 으로 다뤄지거나,
 //   같은 스레드 질문이 겹쳐 돌거나 한 사람이 실행을 쏟아내거나, 답이 두 번 가거나 안 가거나 잠깐 막혀 영영 잃거나, 멈춘 에이전트의 답이 나가거나,
@@ -10,17 +10,18 @@
 //  사양 엣지 표(행 = 확인 하나 이상)
 //   G1 다리 설정 — 에이전트 경로를 받아 적는다 · 보기에 실린다 · 바깥 사람 · 봇 고르기 없음 · 채널 없음 경고 · 없는 에이전트 · 없는 리듬은 400 · [] 면 지운다
 //   G1r 롤 창 — 경로 표가 없으면 503 · 다리 칸도 바뀌지 않는다
-//   G2 구성원 — 접수(요청자 = 그 사람 · 출처 slack-bridge · 앞 글을 인용으로 · 스레드 갈고리에 에이전트 key) · 답할 자리(보낸 사람 · 공개 · 신호 아님)
+//   G2 구성원 — 접수(맡긴 쪽 = 그 사람 · 앞 글은 자료로 · 볼 사람 = 그 채널 · 부를 태그 · 스레드 갈고리에 에이전트 key) · 답할 자리(보낸 사람 · 공개 · 신호 아님)
+//   G2d 끝난 답이 그 스레드에 올라간다(코어의 끝 → 실행 번호 → 답 보내기) · 물으려 하면 물을 사람이 없다는 답을 받는다
 //   G2b 같은 스레드 · 같은 에이전트의 앞 질문이 도는 중 → 거름 · 안내 · 새 실행 없음
-//   G3 관계 밖 구성원 → not_requester 로 거름 · 안내 · 실행 없음
+//   G3 관계 밖 구성원 → 에이전트가 돌지 않고, 까닭이 그 스레드에 남는다
 //   G4 못 맞춘 사람 · 봇(신호 경로가 아님) → 거름 · 실행 없음
 //   G4b 맞춘 구성원이 꺼져 있음(덧길로 찾음) → 구성원으로 받지 않는다(거름)
-//   G5 바깥 사람 경로 — 책임자가 «바깥 사람» 을 넣지 않았으면 거름(not_requester_external) · 넣으면 요청자 = 에이전트 구성원 · 비공개(DM)
+//   G5 가입하지 않은 사람의 경로 — 책임자가 «바깥 사람» 을 넣지 않았으면 돌지 않는다 · 넣으면 같은 슬랙의 사람만 받는다(다른 회사 사람 · 확인 못 한 사람은 받지 않는다) · 컴퓨터는 켜지지 않는다
 //   G6 멈춘 에이전트 → 거름 · 안내 · 스레드를 읽지 않는다
 //   G7 경로의 에이전트가 없음(설정 고장) → 실패로 세고 다리 상태의 마지막 오류에 남긴다(거름이 아니다)
 //   G7b 실행 접수의 설정 고장(없는 리듬 — 관계 · 단계 거절이 아님) → 실패로 센다 · 다리 상태에 오류
 //   G2c 접수 뒤 답할 자리를 적지 못함 → «넘김» 으로 남기고(실행은 돈다 · 실패 안내 없음) 다리 상태에 오류
-//   S1 봇 글 신호 — 요청자 = 에이전트 구성원 · 리듬 · 신호 표시 · 바깥 사람이 아니다
+//   S1 못 박은 봇의 신호 — 맡긴 쪽 = 그 에이전트 자신 · 리듬 · 신호 표시   S1b 봇을 정하지 않은 경로의 봇 글 — 맡긴 쪽 = 그 봇(모르는 쪽) · 컴퓨터는 켜지지 않는다
 //   S3 같은 리듬의 앞 실행이 도는 중 → 거름(겹쳐 돌지 않는다)
 //   L1 한 사람의 한 시간 상한 → 거름 · 안내
 //   R1 답 — 끝난 실행은 결과 글(채널 알림은 끈다 · 보낸 ts 를 적는다) · 실패는 한 줄 · 도는 실행은 아직 · 한 번만
@@ -74,7 +75,7 @@ const { setMemberSecret, GATEWAY_OWNER } = await import(`${D}/org/credentials/me
 const { setSlackApiForTest } = await import(`${D}/org/bridge/slack/api.js`);
 const store = await import(`${D}/org/bridge/store.js`);
 const { newReceiver, setReceiver, deleteReceiver, enqueue } = await import(`${D}/org/bridge/core.js`);
-const { agentRoutesOf, forwardToAgent, sweepAllReplies, stopAgentReplySweeper, setAgentBridgeDepsForTest } = await import(`${D}/org/bridge/agent.js`);
+const { agentRoutesOf, forwardToAgent, sweepAllReplies, stopAgentReplySweeper } = await import(`${D}/org/bridge/agent.js`);
 const { runAgentRoutine } = await import(`${D}/scheduler/actions/agent-routine.js`);
 const { liveAiRunDeps } = await import(`${D}/ai-runs/live.js`);
 const { bridgeCapabilities } = await import(`${D}/capabilities/bridge.js`);
@@ -135,10 +136,16 @@ try {
   await define({ key: "ab-ext", name: "바깥 창구" });
   const admin = { userId: OWNER, email: "", scopes: ["items", "context", "memory", "admin", "runtime"], projects: ["*"] };
   const cap = (n) => bridgeCapabilities.find((c) => c.name === n);
-  //  작업 컨테이너 띄우기만 바꿔 끼운다 — 실행 행 · 관계 판정 · 지시 짓기는 진짜다.
-  let fakeJob = 7000;
-  const jobs = [];
-  setAgentBridgeDepsForTest((d) => ({ ...d, submitJob: async (j) => { jobs.push(j); return { id: ++fakeJob }; } }));
+  //  작업 컨테이너를 띄우는 자리만 가짜다 — 접수 · 정책 · 계정 · 작업 행은 진짜로 돈다.
+  (await import(`${D}/agent-jobs/surface.js`)).setJobSurfaceForTest({ kind: "docker", subscriptionTranscripts: true, available: async () => true, unavailableMessage: () => "", launch: async () => ({ container: "x" }), kill: async () => {}, paneView: async (j) => ({ cwd: j.cwd, gateway: "http://127.0.0.1", workspace: null }) });
+  await (await import(`${D}/agent-runtime/connect.js`)).connectAgentRuntime();
+  const rt = await (await import(`${D}/agent-runtime/live.js`)).agentRuntime(), jobStore = await import(`${D}/agent-jobs/store.js`);
+  const settled = async (f) => { for (let k = 0; k < 120; k++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } return null; };
+  /** 이 실행 번호가 가리키는 코어의 실행과 그 작업. */
+  const core = async (id) => (await sql(`SELECT r.*, j.id AS job, j.timeout_sec, j.mcp_only, j.cwd, j.prompt AS said, j.record_agent AS job_agent FROM org_app_ai_run a JOIN org_agent_run r ON r.id = a.agent_run LEFT JOIN org_agent_run_segment s ON s.run_id = r.id LEFT JOIN org_agent_job j ON j.run_segment = s.id WHERE a.id = $1 ORDER BY j.id DESC NULLS LAST LIMIT 1`, [id]))[0] ?? null;
+  const launched = (id) => settled(async () => { const c = await core(id); return c && (c.job || c.ended_at) ? c : null; });
+  /** 판이 끝났다고 알린 것처럼 — 결과를 적고 코어에 알린다. */
+  const finish = async (id, text) => { const c = await launched(id); if (!c?.job) return c; await jobStore.finishAgentJob(Number(c.job), { status: "done", error: null, result: { text }, from: ["queued", "starting", "running"] }); await rt.segmentEnded(String(c.job)); return settled(async () => { const r = (await sql(`SELECT status FROM org_app_ai_run WHERE id=$1`, [id]))[0]; return r && !["queued", "running"].includes(r.status) ? core(id) : null; }); };
 
   // ── G1 다리 설정 ──
   const baseBridge = { id: "ab", transport: "slack_socket", app_id: "agent-record", route: "/bridge", enabled: false, app_token_ref: "slack_bridge_app:ab", bot_token_ref: "slack_bridge_bot:ab" };
@@ -176,8 +183,9 @@ try {
     transport: "slack_socket", jobSource: "slack-bridge", identitySystem: () => "slack", jobBody: () => ({}), jobLabel: () => "x",
     notice: async (_r, _i, text) => { notices.push(text); }, forwarded: async () => {},
     findMember: async (_r, item) => (item.verdict.actor.external_id === "U_GONE" ? { member: "ab-gone", via: "oauth" } : { error: "구성원 매핑 없음", notice: null }),
-    threadContext: async (_r, _i, _p, agentKey) => { threadReads++; threadAgent = agentKey; return [{ kind: "member", who: "이", text: "스레드의 앞 글" }]; },
+    threadContext: async (_r, _i, _p, agentKey) => { threadReads++; threadAgent = agentKey; return [{ kind: "member", who: "이", text: "스레드의 앞 글", id: "U0LEEMEMBER" }]; },
     placePrivate: async (_r, p) => p.channel.startsWith("D") || p.channel === "C0PRIV001",
+    senderOutside: async (_r, u) => (u === "U_NOBODY" ? { outside: false, name: "이웃 팀원" } : u === "U_OUTSIDE" ? { outside: true, name: "다른 회사 사람" } : null),
     postReply: async (_r, channel, thread, text) => {
       //  보내는 순간의 답할 자리 행 — 임대(next_try_at)가 앞에 있고 replied_at 은 아직 비어 있어야 한다(R4).
       const l = (await sql(`SELECT replied_at IS NULL AS open, next_try_at > now() AS leased FROM org_bridge_agent_run WHERE channel = $1 AND thread_ts = $2 ORDER BY run_id DESC LIMIT 1`, [channel, thread]).catch(() => []))[0];
@@ -190,7 +198,7 @@ try {
   setReceiver(receiver);
   const [rMention, rSignal, rDm] = await agentRoutesOf("ab");
   let n = 0;
-  const place = (o = {}) => ({ on: "mention", channel: "C0ROUTE01", ts: `40.${++n}`, thread_ts: "39.9", in_thread: true, text: "오늘 할 일?", from_bot: false, top_level: false, sender: "U_MATE", ...o });
+  const place = (o = {}) => ({ on: "mention", channel: "C0ROUTE01", ts: `40.${++n}`, thread_ts: "39.9", in_thread: true, text: "오늘 할 일?", from_bot: false, top_level: false, sender: "U_MATE", external: false, ...o });
   const fwd = async (route, actor, p = place(), explicit = true) => {
     const key = `e:${++n}`;
     await store.claimBridgeEvent("ab", key, "events_api");
@@ -206,41 +214,44 @@ try {
   // ── G2 구성원 ──
   const g2 = await fwd(rMention, member("U_MATE"), place({ thread_ts: "50.1" }));
   const runs2 = await runRows();
-  const row2 = runs2.length ? await tRun(runs2[0].id) : null;
-  chk("G2 관계 안 구성원 — 접수(요청자 = 그 사람 · 출처 slack-bridge · 앞 글을 인용으로 · 스레드 갈고리에 에이전트 key) · 답할 자리(보낸 사람 · 공개 · 신호 아님)",
-    /^forwarded:agent:ab-main:run:/.test(g2 ?? "") && runs2.length === 1 && runs2[0].requester === MATE && runs2[0].record_agent === "ab-main" && runs2[0].source === "slack-bridge"
-      && /\[구성원\] 이:\n> 스레드의 앞 글/.test(runs2[0].prompt) && /슬랙에서 온 일의 주의/.test(jobs[0]?.appInstructions ?? "")
+  const row2 = runs2.length ? await tRun(runs2[0].id) : null, c2 = runs2.length ? await launched(runs2[0].id) : null;
+  chk("G2 관계 안 구성원 — 맡긴 쪽 = 그 사람 · 볼 사람 = 그 채널 · 앞 글은 자료로 · 말은 부탁으로 · 부를 태그 · 스레드 갈고리에 에이전트 key",
+    /^forwarded:agent:ab-main:run:/.test(g2 ?? "") && runs2.length === 1 && runs2[0].requester === MATE && runs2[0].record_agent === "ab-main" && runs2[0].source === "slack-bridge" && runs2[0].prompt === "오늘 할 일?"
+      && c2?.requester.trigger === "manual" && c2.requester.actor.memberId === MATE && c2.requester.actor.system === "slack" && c2.requester.actor.assurance === "matched" && c2.asked_agent === "ab-main" && c2.job_agent === "ab-main"
+      && c2.audience.scope === "channel" && c2.audience.placeKey === "slack:channel:C0ROUTE01" && c2.audience.hasExternal === false && c2.mode === "shared"
+      && /부탁한 말:\n> 오늘 할 일\?/.test(c2.said) && /이\(라이블리 구성원\):\n> 스레드의 앞 글/.test(c2.said) && /슬랙 스레드에 그대로 올라간다/.test(c2.said) && c2.said.includes("<@U0LEEMEMBER>") && !/책임자가 본다/.test(c2.said)
       && threadAgent === "ab-main" && row2?.sender === "U_MATE" && row2?.private === false && row2?.signal === false && row2?.external === false && row2?.route_seq === 1,
-    { g2, runs2: runs2.map((r) => ({ ...r, prompt: r.prompt.slice(0, 200) })), row2, job: String(jobs[0]?.appInstructions ?? "(없음)").slice(0, 300) });
+    { g2, runs2, row2, c2 });
   const before2b = notices.length;
   const g2b = await fwd(rMention, member("U_MATE"), place({ thread_ts: "50.1" }));
   chk("G2b 같은 스레드 · 같은 에이전트의 앞 질문이 도는 중 → 거름 · 안내 · 새 실행 없음",
     /^filtered:.*앞 질문/.test(g2b ?? "") && notices.slice(before2b).some((t) => /답하는 중이에요/.test(t)) && (await runRows()).length === 1, { g2b });
+  const ask2 = await attempt(() => rt.askChoice(`r${c2?.id}`, { question: "어느 쪽?", options: [{ id: "a", label: "가" }, { id: "b", label: "나" }] }));
+  await finish(runs2[0].id, "오늘은 회고예요"); await sweepAllReplies();
+  chk("G2d 끝난 답이 그 스레드에 올라간다 · 물으려 하면 물을 사람이 없다는 답을 받는다(영영 기다리지 않는다)", posts.some((x) => x.thread === "50.1" && x.text === "오늘은 회고예요") && (await tRun(runs2[0].id)).replied_at !== null && ask2.threw && /물어볼 사람이 없습니다/.test(ask2.msg), { posts, ask2 });
 
   // ── G3 · G4 · G4b ──
-  const before3 = notices.length;
-  const g3 = await fwd(rMention, member("U_OTHER"));
-  chk("G3 관계 밖 구성원 — not_requester 로 거름 · 안내 · 실행 없음",
-    /^filtered:.*not_requester/.test(g3 ?? "") && notices.slice(before3).some((t) => /일을 맡길 수 있는 사람이 아니에요/.test(t)) && (await runRows()).length === 1, { g3 });
+  const g3 = await fwd(rMention, member("U_OTHER"), place({ thread_ts: "51.1" })), runs3 = await runRows(), c3 = runs3.length === 2 ? await launched(runs3[1].id) : null;
+  await settled(async () => (await runRows())[1]?.status === "failed"); await sweepAllReplies();
+  chk("G3 관계 밖 구성원 — 에이전트가 돌지 않고, 까닭이 그 스레드에 남는다", /^forwarded:/.test(g3 ?? "") && c3?.state === "failed" && c3.error_code === "not_allowed" && !c3.job && posts.some((x) => x.thread === "51.1" && /일을 맡길 수 있는 사람이 아닙니다/.test(x.text)), { g3, c3, posts });
   const g4 = await fwd(rMention, member("U_NOBODY"));
   const g4bot = await fwd(rMention, { kind: "bot", external_id: "B1", type: null });
-  chk("G4 구성원으로 못 맞춘 사람 · 봇(신호 경로가 아님) — 거름 · 실행 없음", /^filtered:/.test(g4 ?? "") && /^filtered:.*봇 글 경로/.test(g4bot ?? "") && (await runRows()).length === 1, { g4, g4bot });
+  chk("G4 구성원으로 못 맞춘 사람 · 봇(신호 경로가 아님) — 거름 · 실행 없음", /^filtered:/.test(g4 ?? "") && /^filtered:.*봇 글 경로/.test(g4bot ?? "") && (await runRows()).length === 2, { g4, g4bot });
   const g4b = await fwd(rMention, member("U_GONE"));
-  chk("G4b 덧길로 찾은 구성원이 꺼져 있음 → 구성원으로 받지 않는다(거름 · 실행 없음)", /^filtered:.*활성 상태가 아닙니다/.test(g4b ?? "") && (await runRows()).length === 1, { g4b });
+  chk("G4b 덧길로 찾은 구성원이 꺼져 있음 → 구성원으로 받지 않는다(거름 · 실행 없음)", /^filtered:.*활성 상태가 아닙니다/.test(g4b ?? "") && (await runRows()).length === 2, { g4b });
 
   // ── G5 바깥 사람 ──
-  const before5 = notices.length;
-  const g5no = await fwd(rDm, member("U_NOBODY"), place({ on: "dm", channel: "D0DMDMDM1", thread_ts: "60.1", in_thread: false }));
+  const dmOf = (thread_ts, sender, o = {}) => place({ on: "dm", channel: "D0DMDMDM1", thread_ts, in_thread: false, sender, ...o }), after = async (n0) => { const r = (await runRows())[n0]; return r ? { row: r, c: await launched(r.id), t: await tRun(r.id) } : null; };
+  await fwd(rDm, member("U_NOBODY"), dmOf("60.1", "U_NOBODY")); const no5 = await after(2);
   await define({ key: "ab-ext", requesters: [{ kind: "all" }, { kind: "external" }] });
-  const g5 = await fwd(rDm, member("U_NOBODY"), place({ on: "dm", channel: "D0DMDMDM1", thread_ts: "60.2", in_thread: false }));
-  const runs5 = await runRows();
+  await fwd(rDm, member("U_NOBODY"), dmOf("60.2", "U_NOBODY")); const yes5 = await after(3);
+  await fwd(rDm, member("U_OUTSIDE"), dmOf("60.21", "U_OUTSIDE")); const other5 = await after(4);
+  await fwd(rDm, member("U_WHO"), dmOf("60.22", "U_WHO")); const unknown5 = await after(5);
   const extMember = (await sql(`SELECT member_id FROM agent WHERE key = 'ab-ext'`))[0]?.member_id;
-  const row5 = runs5.length === 2 ? await tRun(runs5[1].id) : null;
-  chk("G5 바깥 사람 경로 — 책임자가 «바깥 사람» 을 넣지 않았으면 거름(not_requester_external · 안내) · 넣으면 요청자 = 에이전트 구성원 · 비공개(DM) · 바깥 사람 표시",
-    /^filtered:.*not_requester_external/.test(g5no ?? "") && notices.slice(before5).some((t) => /구성원이 아닌 분의 요청을 받지 않아요/.test(t))
-      && runs5.length === 2 && !!extMember && runs5[1].requester === extMember && runs5[1].record_agent === "ab-ext" && /구성원이 아닌 사람/.test(runs5[1].prompt)
-      && row5?.external === true && row5?.private === true,
-    { g5no, g5, last: runs5[1] && { ...runs5[1], prompt: runs5[1].prompt.slice(0, 120) }, row5 });
+  chk("G5 가입하지 않은 사람 — 책임자가 받기로 하기 전에는 돌지 않고, 받기로 하면 같은 슬랙의 사람만 받는다 · 컴퓨터는 켜지지 않는다 · 비공개(DM)",
+    no5?.c?.error_code === "not_allowed" && !no5.c.job && yes5?.c?.requester.actor.standing === "colleague" && !!yes5.c.job && yes5.c.mcp_only === true && yes5.row.requester === extMember && yes5.c.audience.scope === "person" && yes5.t?.external === true && yes5.t.private === true
+      && other5?.c?.requester.actor.standing === "external" && !other5.c.job && unknown5?.c?.requester.actor.standing === "unknown" && !unknown5.c.job, { no5, yes5, other5, unknown5 });
+  await finish(yes5.row.id, "네"); const base5 = (await runRows()).length;
 
   // ── G6 멈춘 에이전트 ──
   await define({ key: "ab-ext", stage: "paused" });
@@ -248,7 +259,7 @@ try {
   const g6 = await fwd(rDm, member("U_MATE"), place({ on: "dm", channel: "D0DMDMDM1", thread_ts: "60.3" }));
   await define({ key: "ab-ext", stage: "working" });
   chk("G6 멈춘 에이전트 — 거름 · 안내 · 스레드를 읽지 않는다(슬랙을 부르지 않는다)",
-    /^filtered:.*멈춤/.test(g6 ?? "") && notices.slice(before6).some((t) => /멈춰 있어요/.test(t)) && (await runRows()).length === 2 && threadReads === reads6, { g6 });
+    /^filtered:.*멈춤/.test(g6 ?? "") && notices.slice(before6).some((t) => /멈춰 있어요/.test(t)) && (await runRows()).length === base5 && threadReads === reads6, { g6 });
 
   // ── G7 · G2c ──
   const g7 = await fwd({ ...rMention, agent_key: "ab-none" }, member("U_MATE"), place({ thread_ts: "65.1" }));
@@ -257,7 +268,7 @@ try {
   receiver.status.last_error = null;
   const g7b = await fwd({ ...rMention, routine: "nope" }, member("U_MATE"), place({ thread_ts: "65.2" }));
   chk("G7b 실행 접수의 설정 고장(없는 리듬 — 관계 · 단계 거절이 아님) → 실패로 센다 · 다리 상태에 오류",
-    /^failed:.*not_found/.test(g7b ?? "") && /nope/.test(receiver.status.last_error ?? ""), { g7b, last_error: receiver.status.last_error });
+    /^failed:.*bad_input/.test(g7b ?? "") && /nope/.test(receiver.status.last_error ?? ""), { g7b, last_error: receiver.status.last_error });
   await sql(`ALTER TABLE org_bridge_agent_run ADD CONSTRAINT pgt_break CHECK (thread_ts IS DISTINCT FROM '66.6')`);
   const before2c = notices.length, runs2c0 = (await runRows()).length;
   const g2c = await fwd(rMention, member("U_MATE"), place({ thread_ts: "66.6" }));
@@ -265,7 +276,7 @@ try {
   chk("G2c 접수 뒤 답할 자리를 적지 못함 → «넘김» 으로 남기고(실행은 돈다 · 실패 안내 없음) 다리 상태에 오류",
     /^forwarded:agent:ab-main/.test(g2c ?? "") && (await runRows()).length === runs2c0 + 1 && notices.length === before2c && /답할 자리를 적지 못했습니다/.test(receiver.status.last_error ?? ""),
     { g2c, last_error: receiver.status.last_error });
-  await sql(`UPDATE org_app_ai_run SET status = 'canceled' WHERE status IN ('queued','running') AND record_agent = 'ab-main' AND label NOT LIKE '%신호%'`);
+  await finish((await runRows()).at(-1).id, "했다");
 
   // ── S1 · S3 봇 글 신호 ──
   const sig = (ts) => place({ on: "message", from_bot: true, top_level: true, in_thread: false, thread_ts: ts, sender: "B0REMIND1", text: "", match_text: "스크럼 시간입니다" });
@@ -276,22 +287,28 @@ try {
   const rowS = runsS.length === runsS0 + 1 ? await tRun(lastS.id) : null;
   const crons = (await sql(`SELECT id FROM org_cron WHERE id LIKE 'agent:ab-main:%' ORDER BY id`)).map((x) => x.id);
   chk("S0 정해 둔 때 없는 리듬(cron 빈 글)은 정기 작업 행이 없다 · 정해 둔 리듬은 있다", crons.length === 1 && /daily/.test(crons[0]), crons);
-  chk("S1' 리듬의 시간 상한(timeout_min 40)이 작업에 실린다", jobs[jobs.length - 1]?.timeoutMin === 40, jobs[jobs.length - 1]?.timeoutMin);
-  chk("S1 봇 글 신호 — 요청자 = 에이전트 구성원 · 리듬 scrum · 신호 표시 · 바깥 사람이 아니다",
-    /^forwarded:agent:ab-main/.test(s1 ?? "") && runsS.length === runsS0 + 1 && lastS.requester === mainMember && lastS.job_name === "scrum" && /봇\(B0REMIND1\)/.test(lastS.prompt)
-      && /신호/.test(lastS.label) && rowS?.signal === true && rowS?.external === false,
-    { s1, last: lastS && { ...lastS, prompt: lastS.prompt.slice(0, 160) }, rowS });
+  const cS = await launched(lastS.id);
+  chk("S1' 리듬의 시간 상한(timeout_min 40)이 작업에 실린다", cS?.timeout_sec === 2400, cS?.timeout_sec);
+  chk("S1 못 박은 봇의 신호 — 맡긴 쪽 = 그 에이전트 자신 · 리듬 scrum · 신호 표시 · 바깥 사람이 아니다 · 글은 자료로",
+    /^forwarded:agent:ab-main/.test(s1 ?? "") && runsS.length === runsS0 + 1 && lastS.requester === mainMember && lastS.job_name === "scrum" && cS?.requester.actor.externalId === "agent:ab-main" && cS.requester.trigger === "event" && cS.mode === "autonomous" && cS.work.routine === "scrum" && /어제 한 일을 정리한다/.test(cS.said)
+      && /신호/.test(lastS.label) && rowS?.signal === true && rowS?.external === false, { s1, lastS, cS, rowS });
   const postsBefore3 = posts.length;
   const s3 = await fwd(rSignal, { kind: "bot", external_id: "B0REMIND1", type: null }, sig("70.2"), false);
   chk("S3' 신호가 거절되면(앞 실행이 도는 중) 그 스레드에 한 줄을 단다", posts.slice(postsBefore3).some((p) => p.thread === "70.2" && /이번 신호를 받지 못했어요/.test(p.text)), posts.slice(postsBefore3));
-  chk("S3 같은 리듬의 앞 실행이 도는 중 → 거름(겹쳐 돌지 않는다)", /^filtered:.*리듬 'scrum' 의 앞 실행/.test(s3 ?? "") && (await runRows()).length === runsS0 + 1, { s3 });
+  chk("S3 같은 리듬의 앞 실행이 도는 중 → 거름(겹쳐 돌지 않는다)", /^filtered:.*busy.*앞 실행/.test(s3 ?? "") && (await runRows()).filter((x) => x.status !== "failed").length === (await runRows()).filter((x) => x.status !== "failed" && x.id <= lastS.id).length, { s3 });
+  await finish(lastS.id, "정리했다");
+  //  S1b — 봇을 정하지 않은 경로: 누가 쓴 글인지 모른다. 그 봇의 이름으로 넘기고, 셸은 켜지지 않는다.
+  const loose = { seq: 2, agent_key: "ab-main", match: { on: "message", from_bot: true }, routine: null, external: false, enabled: true }, nB = (await runRows()).length;
+  const s1b = await fwd(loose, { kind: "bot", external_id: "B0ANYBOT1", type: null }, { ...sig("70.3"), sender: "B0ANYBOT1", text: "아무 봇의 글" }, false), cB = await launched((await runRows())[nB]?.id);
+  chk("S1b 봇을 정하지 않은 경로의 봇 글 — 맡긴 쪽 = 그 봇 · 경로를 만든 사람의 업무로 본다 · 컴퓨터는 켜지지 않는다", /^forwarded:/.test(s1b ?? "") && cB?.requester.actor.externalId === "B0ANYBOT1" && cB.requester.actor.standing === "unknown" && cB.requester.createdBy === OWNER && (!cB.job || cB.mcp_only === true), { s1b, cB });
+  await finish((await runRows())[nB].id, "네");
   //  S4 — 옛 판이 맞춘 정기 행(빈 cron 을 10분 간격으로)이 남아도 돌리지 않고 끈다
   await sql(`INSERT INTO org_cron(id, label, action, params, interval_sec, cron_expr, enabled, note, created_by, updated_by, last_run_at)
              VALUES ('agent:ab-main:scrum', '가온 · 스크럼', 'agent_routine', '{"agent_key":"ab-main","routine":"scrum"}'::jsonb, 600, '', true, 'x', 'pgt', 'pgt', now())`);
-  const s4 = await runAgentRoutine({ agent_key: "ab-main", routine: "scrum" }, { id: "agent:ab-main:scrum", action: "agent_routine", interval_sec: 600 });
+  const nS4 = (await runRows()).length, s4 = await runAgentRoutine({ agent_key: "ab-main", routine: "scrum" }, { id: "agent:ab-main:scrum", action: "agent_routine", interval_sec: 600 });
   const s4row = (await sql(`SELECT enabled FROM org_cron WHERE id = 'agent:ab-main:scrum'`))[0];
   await sql(`DELETE FROM org_cron WHERE id = 'agent:ab-main:scrum'`);
-  chk("S4 정해 둔 때 없는 리듬의 정기 행(옛 판이 맞춘 것)은 돌리지 않고 끈다", s4.status === "skipped" && /정해 둔 때가 없는/.test(String(s4.summary)) && s4row?.enabled === false && (await runRows()).length === runsS0 + 1, { s4, s4row });
+  chk("S4 정해 둔 때 없는 리듬의 정기 행(옛 판이 맞춘 것)은 돌리지 않고 끈다", s4.status === "skipped" && /정해 둔 때가 없는/.test(String(s4.summary)) && s4row?.enabled === false && (await runRows()).length === nS4, { s4, s4row });
   //  S5 — 신호가 설정 고장(경로의 에이전트가 없다)으로 실패해도 그 스레드에 한 줄
   const postsBefore5 = posts.length;
   const ghostRoute = { seq: 99, agent_key: "ab-ghost", match: { on: "message", from_bot: true, bots: ["B0REMIND1"] }, routine: null, external: false, enabled: true };
@@ -301,10 +318,10 @@ try {
   // ── L1 한 사람의 한 시간 상한 ──
   const mateRuns = Number((await sql(`SELECT count(*)::int AS n FROM org_bridge_agent_run WHERE sender = 'U_MATE'`))[0].n);
   for (let k = 0; k < 20 - mateRuns; k++) await sql(`INSERT INTO org_bridge_agent_run(run_id, bridge_id, agent_key, channel, thread_ts, sender) VALUES ($1, 'ab', 'ab-main', 'C0ROUTE01', $2, 'U_MATE')`, [900001 + k, `80.${k}`]);
-  const beforeL = notices.length;
+  const beforeL = notices.length, nL = (await runRows()).length;
   const l1 = await fwd(rMention, member("U_MATE"), place({ thread_ts: "81.1" }));
   chk("L1 한 사람의 한 시간 상한(20) → 거름 · 안내 · 실행 없음",
-    /^filtered:.*한 시간 상한/.test(l1 ?? "") && notices.slice(beforeL).some((t) => /한 시간에 20번/.test(t)) && (await runRows()).length === runsS0 + 1, { l1 });
+    /^filtered:.*한 시간 상한/.test(l1 ?? "") && notices.slice(beforeL).some((t) => /한 시간에 20번/.test(t)) && (await runRows()).length === nL, { l1 });
   await sql(`DELETE FROM org_bridge_agent_run WHERE run_id >= 900001`);
   //  이 아래 답 보내기는 손으로 넣은 실행으로 잰다 — 앞에서 접수한 실행(도는 중)은 닫는다.
   await sql(`UPDATE org_app_ai_run SET status = 'canceled' WHERE status IN ('queued','running')`);
@@ -467,7 +484,7 @@ try {
   fail++;
   console.error("FAIL 예외 —", e?.stack || e);
 } finally {
-  setAgentBridgeDepsForTest(null);
+  (await import(`${D}/agent-jobs/surface.js`)).setJobSurfaceForTest(null);
   stopAgentReplySweeper();
   if (receiver) deleteReceiver(receiver);
   await new Promise((r) => slack.close(() => r()));

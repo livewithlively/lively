@@ -58,7 +58,8 @@ export async function askAgent(a: AgentAsk, d: AgentHandleDeps): Promise<AiRunRo
   if (Number.isSafeInteger(ref)) {
     await d.store.setAiRunAgentRun(row.id, ref, null);
     logger.info({ run: row.id, app: a.appId, agent: a.agentKey, conversationRun: ref, trigger: a.who.trigger }, "[ai-run] 에이전트에게 맡겼다");
-    return row;
+    //  번호를 적기 전에 이미 끝났을 수 있다(그때의 알림은 손잡이를 못 찾아 버려졌다) — 한 번 맞춰 본다.
+    return (await syncAgentRun((await d.store.getAiRun(row.id)) ?? row, d).catch(() => null)) ?? row;
   }
   const no = got.status === "refused" ? { status: STATUS[got.code], code: got.code as string, message: got.message }
     : got.status === "busy" ? { status: 409, code: "busy", message: `그 업무의 앞 실행(${got.runId})이 아직 끝나지 않았습니다. 끝난 뒤 다시 보내세요` } : { status: 500, code: "unknown", message: "에이전트에게 맡기지 못했습니다" };
