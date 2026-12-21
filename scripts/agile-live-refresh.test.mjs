@@ -1,0 +1,230 @@
+// #6578: the agile screen must keep showing the server's scrum and must not lose what was typed.
+//  Bundles renderAgileApp (agile.ts + agile-sr.ts) with a fake api and runs each scenario in headless Chrome.
+//  SRC_ROOT can point at the old worktree to prove the test fails before the fix.
+//  All scrum text here is made up.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { build } from 'esbuild';
+import { BREATHE_URL, dumpDom, findChrome, readOut } from './headless-chrome.mjs';
+
+const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, '..');
+const chrome = findChrome();
+if (!chrome) { console.log('SKIP: Chrome unavailable; agile live refresh regression not run'); process.exit(0); }
+
+const STUBS = {
+  core: (api) => `export const api=(...a)=>window[${JSON.stringify(api)}](...a), loadPeopleAvatars=async()=>{},
+    personDisplayName=()=>'검토자', personFace=()=>document.createElement('span'), state={me:{userId:'reviewer'}},
+    toast=(m)=>{(window.toasts||(window.toasts=[])).push(String(m))}, featureOn=()=>true, currentWorkspace=()=>'', wsKey=(b)=>b,
+    sv=()=>document.createElementNS('http://www.w3.org/2000/svg','svg');
+    export { el, replaceKids } from './lib/dom.js';`,
+  avatar: 'export const onPeopleChanged=()=>{}, peopleFaces=async()=>[];',
+  icons: "export const icon=()=>document.createElement('i');",
+  qs: 'export const spawnSession=async()=>null;',
+  np: 'export const pickRunNode=async()=>null;',
+  rp: 'export const runPrefs=()=>({});',
+  ai: 'export const runAi=()=>null;',
+};
+const MAP = { '../core.js': 'core', '../lib/avatar.js': 'avatar', './icons.js': 'icons', './quick-session.js': 'qs', './node-pick.js': 'np', './run-prefs.js': 'rp', './ai-connected.js': 'ai' };
+async function bundle(apiName, globalName) {
+  const out = await build({
+    stdin: { contents: "export { renderAgileApp } from './web/v2/agile.ts'", resolveDir: root },
+    bundle: true, format: 'iife', globalName, write: false,
+    plugins: [{ name: 'fixture', setup(b) {
+      b.onResolve({ filter: /^\.\.?\/(core|lib\/avatar|icons|quick-session|node-pick|run-prefs|ai-connected)\.js$/ }, (a) => MAP[a.path] && /web[\\/]v2$/.test(a.resolveDir) || (a.path === '../core.js' && /web[\\/](v2|lib)$/.test(a.resolveDir))
+        ? { path: MAP[a.path], namespace: 'fixture' } : undefined);
+      b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: p }) => ({ contents: p === 'core' ? STUBS.core(apiName) : STUBS[p], resolveDir: path.join(root, 'web') }));
+    } }],
+  });
+  return out.outputFiles[0].text;
+}
+const css = readFileSync(path.join(root, 'public/styles/41-agile.css'), 'utf8');
+const bundles = { A: await bundle('fixtureApi', 'AgileA'), B: await bundle('fixtureApi2', 'AgileB') };
+
+// ── page side (stringified) ──
+function setup() {
+  localStorage.clear();
+  const FIXED = new Date(2026, 11, 16, 10, 0, 0).getTime(), RealDate = Date;   // a Wednesday (see agile-review-editor-runtime)
+  window.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [FIXED])); } static now() { return FIXED; } };
+  const key = (d) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+  const day = new Date(), today = key(day); day.setDate(day.getDate() - 1); const previous = key(day);
+  const owner = { id: 'reviewer', kind: 'member', name: '검토자' };
+  const fx = window.fx = { today, calls: [], ops: {}, hook: null, nextId: 100,
+    srv: { [previous]: [{ id: 1, body: '어제 한 일' }], [today]: [{ id: 2, body: '화면 검토' }, { id: 3, body: '앱 확인' }] } };
+  const entries = () => Object.keys(fx.srv).map((d) => ({ owner, day: d, plan: fx.srv[d].map((l) => ({ id: l.id, body: l.body, depth: 0, done: false })), extra: [] }));
+  const serve = (url, opts) => {
+    const m = String(opts && opts.method || 'GET'), u = url.split('?')[0], body = opts && opts.body ? JSON.parse(opts.body) : null;
+    if (m === 'POST' && u.endsWith('/record/scrum')) {
+      if (body.op_key && fx.ops[body.op_key]) return JSON.parse(JSON.stringify(fx.ops[body.op_key]));   // like record_op: replay, do not write again
+      const prev = fx.srv[body.day] || [];
+      if (body.plan) fx.srv[body.day] = body.plan.map((l) => ({ id: l.id != null && prev.some((p) => p.id === l.id) ? l.id : fx.nextId++, body: l.body }));
+      const res = { line_ids: { plan: (fx.srv[body.day] || []).map((l) => l.id) } };
+      if (body.op_key) fx.ops[body.op_key] = res;
+      return res;
+    }
+    if (u.endsWith('/record/scrum')) return { me: 'reviewer', entries: entries() };
+    if (u.endsWith('/record/retro')) return { cycles: [], authors: [] };
+    if (u.endsWith('/record/plan')) return { cycle: null, cycles: [], items: [], backlog: [], summary: {} };
+    if (u.endsWith('/record/goals')) return { goals: [] };
+    return {};
+  };
+  const make = (name) => async (url, opts) => {
+    const c = { api: name, url, method: String(opts && opts.method || 'GET'), body: opts && opts.body ? JSON.parse(opts.body) : null };
+    fx.calls.push(c);
+    if (fx.hook) { const r = fx.hook(c); if (r !== undefined) return r; }
+    return serve(url, opts);
+  };
+  window.fixtureApi = make('A'); window.fixtureApi2 = make('B');
+  window.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  window.until = async (fn, ms) => { for (let t = 0; t < ms; t += 100) { if (fn()) return true; await sleep(100); } return !!fn(); };
+  window.texts = (root) => [...root.querySelectorAll('.aj-today textarea')].map((t) => t.value);
+  window.posts = () => fx.calls.filter((c) => c.method === 'POST' && c.url.split('?')[0].endsWith('/record/scrum'));
+  window.scrumGets = () => fx.calls.filter((c) => c.method === 'GET' && c.url.split('?')[0].endsWith('/record/scrum')).length;
+  window.pane = (id) => { const c = document.createElement('div'); c.id = id; c.className = 'pane'; document.body.prepend(c); return c; };
+  window.open = (A, c, tab, q) => A.renderAgileApp(c, ['agile', tab], new URLSearchParams(q || ''));
+  window.type = (root, i, value) => {
+    const ta = root.querySelectorAll('.aj-today textarea')[i];
+    ta.focus({ preventScroll: true }); ta.value = value; ta.setSelectionRange(value.length, value.length);
+    ta.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
+    return ta;
+  };
+  window.stored = (needle) => Object.keys(localStorage).some((k) => String(localStorage.getItem(k)).includes(needle));
+}
+async function pageFocus(breathe) {
+  for (let i = 0; !document.hasFocus(); i++) { if (i === 200) throw new Error('headless page never gained focus'); await fetch(breathe); }
+}
+const NEVER = () => new Promise(() => {});
+
+const SCENARIOS = {
+  // A: one save that never answers must not freeze the day's later saves nor the refresh, and its retry must be the same write.
+  async 'A stuck save'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    let stuck = 1;
+    fx.hook = (call) => (call.method === 'POST' && stuck-- > 0 ? NEVER() : undefined);
+    type(c, 0, '화면 검토 끝');
+    await until(() => posts().length >= 1, 3000);
+    await sleep(60000);
+    const p = posts();
+    ok(p.length >= 2, 'stuck save was never retried: posts=' + p.length);
+    if (p.length >= 2) {
+      ok(!!p[0].body.op_key && p[1].body.op_key === p[0].body.op_key, 'retry after a stuck save did not reuse the op_key: ' + JSON.stringify(p.map((x) => x.body.op_key)));
+      ok(JSON.stringify({ ...p[1].body, op_key: 0 }) === JSON.stringify({ ...p[0].body, op_key: 0 }), 'retry after a stuck save changed the body');
+    }
+    document.activeElement.blur();
+    fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });
+    ok(await until(() => texts(c).includes('다른 곳에서 적은 줄'), 45000), 'visible scrum never showed the server change after a stuck save: ' + JSON.stringify(texts(c)));
+    const n = posts().length;
+    type(c, 1, '앱 확인 끝');
+    await until(() => posts().length > n, 5000);
+    const last = posts()[posts().length - 1];
+    ok(posts().length > n && JSON.stringify(last.body).includes('앱 확인 끝'), 'next save of the same day never went out after a stuck save');
+    if (posts().length > n) ok(last.body.op_key && last.body.op_key !== p[0].body.op_key, 'a new save reused the old op_key');
+    ok(fx.srv[fx.today].filter((l) => l.body === '화면 검토 끝').length === 1, 'line written twice: ' + JSON.stringify(fx.srv[fx.today]));
+  },
+  // A (read): one read that never answers must not stop later reads.
+  async 'A stuck read'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    let stuck = 1;
+    fx.hook = (call) => (call.method === 'GET' && call.url.includes('/record/scrum') && stuck-- > 0 ? NEVER() : undefined);
+    fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });
+    ok(await until(() => texts(c).includes('다른 곳에서 적은 줄'), 60000), 'a stuck read stopped later refreshes: ' + JSON.stringify(texts(c)));
+  },
+  // B: refresh failures after the first load must be visible (not after a single failure), with a reload button.
+  async 'B silent refresh failure'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    fx.hook = (call) => (call.method === 'GET' ? Promise.reject(new Error('network down')) : undefined);
+    const banner = () => c.querySelector('#aj-banner');
+    await sleep(21000);
+    ok(banner().hidden, 'stale notice shown after a single failure');
+    await sleep(60000);
+    ok(!banner().hidden && /최신|불러오지/.test(banner().textContent), 'no stale notice after repeated refresh failures: ' + JSON.stringify(banner().textContent) + ' hidden=' + banner().hidden);
+    const btn = banner().querySelector('button');
+    ok(!!btn, 'stale notice has no reload button');
+    fx.hook = null; fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });
+    if (btn) { btn.click(); ok(await until(() => banner().hidden && texts(c).includes('다른 곳에서 적은 줄'), 5000), 'reload button did not reload'); }
+  },
+  async 'B silent plan refresh failure'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'plan', '');
+    await sleep(500);
+    fx.hook = (call) => (call.method === 'GET' && call.url.includes('/record/plan') ? Promise.reject(new Error('network down')) : undefined);
+    await sleep(21000);
+    const shown = () => [...c.querySelectorAll('#aj-banner, .aj-pl-stale')].find((b) => !b.hidden && /최신|불러오지/.test(b.textContent));
+    ok(!shown(), 'plan stale notice shown after a single failure');
+    await sleep(60000);
+    ok(!!shown(), 'no stale notice on the plan tab after repeated refresh failures');
+  },
+  // C: two agile windows — coming back to the first one must keep it refreshing (and stop duplicate ids from mattering).
+  async 'C second window'(ok) {
+    const c1 = pane('c1'), c2 = pane('c2');
+    await open(AgileA, c1, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c1).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    c1.hidden = true;
+    await open(AgileA, c2, 'plan', ''); await sleep(500);
+    c2.hidden = true; c1.hidden = false;   // the shell re-activates the first window without rendering it again
+    await sleep(300);
+    fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });
+    ok(await until(() => texts(c1).includes('다른 곳에서 적은 줄'), 45000), 'visible first window never refreshed: ' + JSON.stringify(texts(c1)));
+  },
+  // D: re-showing the window, or opening the same tab again, refreshes right away (not on the next 20s tick).
+  async 'D reshow refresh'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    await sleep(5000);
+    c.hidden = true; await sleep(300);
+    fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });
+    c.hidden = false;
+    ok(await until(() => texts(c).includes('다른 곳에서 적은 줄'), 2000), 're-shown window did not refresh right away');
+    await sleep(3000);
+    fx.srv[fx.today].push({ id: 51, body: '또 다른 곳의 줄' });
+    await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    ok(await until(() => texts(c).includes('또 다른 곳의 줄'), 2000), 'opening the same tab again did not refresh');
+  },
+  // E: unsaved text stays on the device until the server confirms it, and comes back (and is saved) after a restart.
+  async 'E unsaved text survives restart'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    fx.hook = (call) => (call.api === 'A' && call.method === 'POST' ? Promise.reject(new Error('offline')) : undefined);
+    type(c, 0, '기기에 남을 글');
+    await sleep(1500);
+    ok(stored('기기에 남을 글'), 'unsaved text is not kept on the device');
+    // restart: the first app is gone, a fresh module instance opens the same screen
+    document.activeElement.blur(); c.remove(); fx.hook = (call) => (call.api === 'A' ? NEVER() : undefined);
+    const c2 = pane('c2'); await open(AgileB, c2, 'scrum', 'd=' + fx.today);
+    ok(await until(() => fx.srv[fx.today].some((l) => l.body === '기기에 남을 글'), 5000), 'unsaved text was not saved after restart: ' + JSON.stringify(fx.srv[fx.today]));
+    await sleep(1500);
+    ok(!stored('기기에 남을 글'), 'device copy not cleared after the server confirmed it');
+  },
+  async 'E restart after the server changed'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    fx.hook = (call) => (call.api === 'A' && call.method === 'POST' ? Promise.reject(new Error('offline')) : undefined);
+    type(c, 0, '기기에 남을 글');
+    await sleep(1500);
+    document.activeElement.blur(); c.remove(); fx.hook = (call) => (call.api === 'A' ? NEVER() : undefined);
+    fx.srv[fx.today].push({ id: 60, body: '다른 곳에서 적은 줄' });   // written elsewhere while the app was closed
+    const c2 = pane('c2'); await open(AgileB, c2, 'scrum', 'd=' + fx.today);
+    await until(() => fx.srv[fx.today].some((l) => l.body === '기기에 남을 글'), 5000);
+    const bodies = fx.srv[fx.today].map((l) => l.body);
+    ok(bodies.includes('기기에 남을 글') && bodies.includes('다른 곳에서 적은 줄'), 'restored draft and server change were not both kept: ' + JSON.stringify(bodies));
+  },
+};
+
+const only = process.env.ONLY;
+let failed = 0;
+for (const [name, fn] of Object.entries(SCENARIOS)) {
+  if (only && !name.startsWith(only)) continue;
+  const html = `<style>html,body{margin:0}.pane{width:420px;height:600px}${css}</style><pre id="out">PENDING</pre><script>
+    (${setup})();${bundles.A}\n${bundles.B}
+    const NEVER=${NEVER};
+    const run=async()=>{const failures=[];const ok=(v,m)=>{if(!v)failures.push(m)};await (${fn.toString().replace(/^async '[^']*'/, 'async function')})(ok);return {failures,dupMain:document.querySelectorAll('#aj-main').length};};
+    (${pageFocus})(${JSON.stringify(BREATHE_URL)}).then(run).then(r=>{document.querySelector('#out').textContent=JSON.stringify(r);document.body.append('ENDRESULT')},e=>{document.querySelector('#out').textContent=JSON.stringify({error:String(e&&e.stack||e)});document.body.append('ENDRESULT')});</script>`;
+  const dom = await dumpDom(chrome, { html, marker: 'ENDRESULT', prefix: 'agile-live-', virtualTimeBudget: 400000, timeoutMs: 120000 });
+  const parsed = readOut(dom);
+  let result; try { result = parsed.text || JSON.parse(parsed.out); } catch (e) { result = { error: 'unreadable: ' + String(parsed.out).slice(0, 300) }; }
+  const bad = !result || result.error || (result.failures && result.failures.length);
+  if (bad) { failed++; console.log(`FAIL ${name}: ${JSON.stringify(result)}`); } else console.log(`PASS ${name}${result.dupMain > 1 ? ` (#aj-main x${result.dupMain})` : ''}`);
+}
+assert.equal(failed, 0, `${failed} agile live refresh scenario(s) failed`);
