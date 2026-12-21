@@ -60,7 +60,7 @@ export interface MessengerAdapter {
   streamStop(at: OutPlace, ref: string, text: string, status: SessionStatus): Promise<void>;
   /** 그 사람에게만 보이는 안내(1:1 자리면 보통 글). */
   whisper(at: OutPlace, externalId: string, text: string): Promise<void>;
-  /** 그 사람들 가운데 이 자리에 있는 이가 있나 — 모르면 false. */
+  /** 그 사람들 가운데 이 자리에 있는 이가 있나 — 볼 권한이 없으면 false, 잠깐 막힌 것이면 던진다. */
   anyoneIn(channel: string, externalIds: readonly string[]): Promise<boolean>;
   /** 그 사람과의 1:1 자리에 올린다. */
   direct(externalId: string, m: OutMessage): Promise<{ channel: string; ref: string }>;

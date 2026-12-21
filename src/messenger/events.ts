@@ -99,9 +99,12 @@ export async function takeEvent(t: DeliveryTarget, e: OutboundEvent): Promise<st
   //  개인 자료를 읽은 실행의 물음에는 그 내용이 실릴 수 있다 — 볼 수 있는 그 사람에게만 묻는다.
   const ask = e.kind === "choice_required" ? await reachOf(inst, before, e.payload.visibleTo) : { here: true as const };
   if (!ask.here) answerers = answerers.filter((x) => x === ask.to);
-  const here = e.kind !== "approval_required" || await askHere(inst, before, answerers, e.payload.delivery === "private");
+  //  이미 받은 사건이 다시 왔으면 누가 있는지 또 찾지 않는다(아래에서 버린다).
+  const here = e.kind !== "approval_required" || !applyEvent(before.view, e).applied || await askHere(inst, before, answerers, e.payload.delivery === "private");
+  const mine = before.requester !== null && answerers.includes(before.requester);
+  if (!here && mine) answerers = [before.requester!];   // 따로 물을 때 부탁한 본인이 답할 수 있으면 본인에게만
   //  그 대화를 보지 못하는 분께 묻는다 — 까닭 · 대상에 대화의 내용이 실려 나가지 않게 한다. 공개 채널은 누구나 볼 수 있어 그대로 싣는다.
-  const stranger = !here && before.scope !== "channel" && !(before.requester !== null && answerers.includes(before.requester));
+  const stranger = !here && !mine && before.scope !== "channel";
   return withTx(async (db) => {
     const r = await store.lockRun(db, e.runId);
     if (!r) return null;

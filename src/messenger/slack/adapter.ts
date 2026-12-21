@@ -293,7 +293,10 @@ export class SlackMessenger implements MessengerAdapter {
         cursor = String(objOf(r.response_metadata).next_cursor ?? "");
         if (!cursor) return false;
       }
-    } catch { /* 모른다 */ }
+    } catch (e) {
+      //  잠깐 막힌 것을 «없다» 로 정하지 않는다 — 실행 코어가 그 사건을 다시 준다. 권한이 없어 볼 수 없는 것이면 없는 것으로 친다.
+      if (e instanceof MessengerError && (e.kind === "retry" || e.kind === "unknown")) throw e;
+    }
     return false;
   }
   async placeOf(channel: string): Promise<{ scope: "person" | "group" | "channel"; external: boolean }> {
