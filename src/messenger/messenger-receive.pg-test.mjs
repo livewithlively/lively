@@ -4,12 +4,13 @@
 //   대화 방식을 꺼도 종전 경로(라온)가 돌아오지 않는다.
 //  표
 //   H1 서명 · 중계 — 틀리면 401(적지 않음) · 맞으면 곧바로 200   H2 같은 이벤트를 세 번 보내도 요청 하나   H3 한 글이 두 이벤트로 와도 하나   H4 다른 팀 · 앱의 이벤트는 거름
+//   H7 부른 글이 글 이벤트로만 와도(다리에 멘션이 없어도) 멘션 경로의 에이전트로 받는다   H8 어느 스레드인지 없는 중단 신호로는 멈추지 않는다   H9 남이 틀린 요청을 몰아쳐도 계정 서버가 넘긴 것은 들어온다
 //   H5 적지 못하면 503 이고 다시 보내면 받는다(잃지 않는다)   H6 봇 자신의 글은 대화가 되지 않는다(고리)
 //   K1 DM 하나 = 대화 하나 · 채널은 꼭대기 글마다   K2 다른 설치 · 다른 워크스페이스는 대화도 요청도 섞이지 않는다
 //   N1 연결되지 않은 사람은 시작하지 않고 안내 · 켜면 신원 없이 넘긴다 · 이메일만 맞으면 matched   N2 손님 계정은 켜도 넘기지 않는다
 //   AC1 같은 스레드에서 말하는 사람이 바뀌어도 · 글 · 단추 값에 계정을 적어도 요청에 계정이 실리지 않는다   AC2 계정 때문에 안 되면 누구의 계정인지 말하지 않는다
 //   W1 대화 방식을 끄면 종전 경로 — 같은 이벤트를 다시 처리하지 않는다 · 새 글은 앱으로   W2 켜도 봇 글 신호 · 부르지 않은 새 글은 종전대로   W3 실행 코어가 없으면 종전대로
-//   SK1 소켓 모드로 받아도 같은 길 — 잇달아 온 글의 차례를 지키고, 같은 이벤트는 하나   SK2 봇 글 신호 · 앱의 단추는 종전 경로로   SK3 끄면 곧바로 종전 경로
+//   SK1 소켓 모드로 받아도 같은 길 — 잇달아 온 글의 차례를 지키고, 같은 이벤트는 하나   SK2 봇 글 신호 · 앱의 단추는 종전 경로로   SK3 끄면 곧바로 종전 경로   SK4 표가 잠깐 막혀도 소켓의 글을 잃지 않는다(차례도 지킨다)
 //   U1 앱을 지우면 다리가 꺼진다
 import { flowTest, J, until } from "./test-world.mjs";
 
@@ -28,7 +29,7 @@ await flowTest("mr", async ({ chk, slack, rt, bridges, jobs, owner, T1, T2, W1, 
     chk("H1 요청 주소 확인 — 받은 값을 돌려준다", r.status === 200 && (await r.json()).challenge === "abc123");
     const body = J({ type: "event_callback", team_id: "T1", api_app_id: "A1", event_id: "EvRelay", event: { type: "app_mention", channel: "C9", user: "U0000001", ts: "9.1", text: "<@UBOT> 중계" } }), ts = Math.floor(Date.now() / 1000);
     const relay = (o, ws = "w1") => fetch(`${URL0}/relayed`, { method: "POST", body, headers: { "content-type": "application/json", "x-test-ws": ws, ...o } }).then((x) => x.status);
-    const codes = [await relay(signed(body, SIGN)), await relay({ "x-lively-slack-relay": signRelay("relay-shared-secret", { workspaceId: W2, bridgeId: "relayed", ts }, Buffer.from(body)) }), await relay({ "x-lively-slack-relay": signRelay("relay-shared-secret", { workspaceId: W1, bridgeId: "relayed", ts }, Buffer.from(body)) })];
+    const codes = [await relay(signed(body, SIGN)), await relay({ "x-lvly-tenant-slack-relay": signRelay("relay-shared-secret", { workspaceId: W2, bridgeId: "relayed", ts }, Buffer.from(body)) }), await relay({ "x-lvly-tenant-slack-relay": signRelay("relay-shared-secret", { workspaceId: W1, bridgeId: "relayed", ts }, Buffer.from(body)) })];
     await waitReq(1);
     chk("H1 중계 다리 — 슬랙 서명만으로 · 다른 워크스페이스의 중계 서명으로는 못 들어가고, 맞는 중계 서명이면 받는다", J(codes) === "[401,401,200]" && last().installationId === "relayed", codes);
   }
@@ -42,6 +43,7 @@ await flowTest("mr", async ({ chk, slack, rt, bridges, jobs, owner, T1, T2, W1, 
     const r = last(); chk("H2 요청의 모양 — 설치 · 대화 · 사람 · 자리 · 글(부른 표시는 뺀다)", r.kind === "message" && r.installationId === "liv" && r.conversationKey === `slack:thread:C1:${ts}` && r.eventId === "e:EvSame"
       && r.actorRef.memberId === "u1" && r.actorRef.assurance === "proven" && r.audience.scope === "channel" && r.audience.placeKey === "slack:channel:C1" && r.audience.hasExternal === false && r.payload.text === "주간 보고 정리해 줘", r);
     const before = rt.requests.length; await mention("U0000001", "다른 팀", { team: "T2" }); await quiet(); chk("H4 다른 팀의 이벤트는 거른다", rt.requests.length === before);
+    await mention("U0000001", "같은 팀의 다른 앱", { app: "A2" }); await quiet(); chk("H4 같은 팀이라도 다른 앱의 이벤트는 거른다", rt.requests.length === before);
     await event({ type: "message", channel: "D0000001", channel_type: "im", user: "UBOT", bot_id: "BBOT", ts: slack.newTs(), text: "내가 쓴 답" }); await quiet(); chk("H6 봇 자신의 글은 대화가 되지 않는다", rt.requests.length === before);
   }
   { const n = rt.of(T1).length, ts = slack.newTs(), id = "EvDb";
@@ -51,6 +53,19 @@ await flowTest("mr", async ({ chk, slack, rt, bridges, jobs, owner, T1, T2, W1, 
     const b = await mention("U0000001", "적지 못한 글", { id, ts }); await waitReq(n + 1);
     chk("H5 적지 못했으면 503 — 슬랙이 다시 보내면 받는다(열쇠만 남아 버려지지 않는다)", a.status === 503 && b.status === 200 && rt.of(T1).length === n + 1, [a.status, b.status]);
   }
+
+  //  멘션 이벤트를 고르지 않은 다리 — 부른 글은 글 이벤트로 온다.
+  { const n = rt.of(T1).length, ts = slack.newTs(), said = { channel: "C1", user: "U0000001", ts, text: "<@UBOT> 글 이벤트로 부름" }; await conv({ events: ["message"] });
+    await owner(`INSERT INTO org_bridge_agent_route(tenant_id, bridge_id, seq, agent_key, match) VALUES ($1, 'liv', 1, 'pgt-mention', '{"on":"mention"}'::jsonb)`, [W1]);
+    await event({ type: "message", channel_type: "channel", ...said }); await waitReq(n + 1); await event({ type: "app_mention", ...said }); await quiet();
+    chk("H7 부른 글이 글 이벤트로 먼저 와도 요청 하나 · 멘션 경로의 에이전트", rt.of(T1).length === n + 1 && last().payload.text === "글 이벤트로 부름" && last().payload.agentKey === "pgt-mention" && jobs.length === 0, [rt.of(T1).length - n, last().payload]);
+    await owner(`DELETE FROM org_bridge_agent_route WHERE bridge_id = 'liv' AND tenant_id = $1`, [W1]); await conv({}); }
+  { const n = rt.of(T1).length; await event({ type: "agent_session_stopped", channel: "C1", user: "U0000001", streaming_message_ts: [] }); await quiet(); chk("H8 어느 스레드인지 말하지 않은 중단 신호 — 아무것도 멈추지 않는다", rt.of(T1).length === n); }
+  { const { setWebhookTenantRateForTest } = await import(new URL("../../dist/org/bridge/webhook/transport.js", import.meta.url).href); setWebhookTenantRateForTest(3); const n = rt.of(T1).length, post = (id, body, h) => fetch(`${URL0}/${id}`, { method: "POST", body, headers: { "content-type": "application/json", "x-test-ws": "w1", ...h } }).then((x) => x.status);
+    const junk = []; for (let i = 0; i < 5; i++) junk.push(await post("liv", "{}", signed("{}", "wrong")));
+    const body = J({ type: "event_callback", team_id: "T1", api_app_id: "A1", event_id: "EvFlood", event: { type: "app_mention", channel: "C9", user: "U0000001", ts: "9.2", text: "<@UBOT> 몰아치는 사이에 온 글" } }), sig = signRelay("relay-shared-secret", { workspaceId: W1, bridgeId: "relayed", ts: Math.floor(Date.now() / 1000) }, Buffer.from(body));
+    const ok = await post("relayed", body, { "x-lvly-tenant-slack-relay": sig }), forged = []; for (let i = 0; i < 3; i++) forged.push(await post("relayed", body, { "x-lvly-tenant-slack-relay": sig.replace(/.$/, (c) => (c === "0" ? "1" : "0")) })); await waitReq(n + 1); setWebhookTenantRateForTest(null);
+    chk("H9 틀린 요청이 상한을 채워도 계정 서버가 넘긴 이벤트는 받고 · 서명이 틀리면 그래도 401", J(junk) === "[401,401,401,429,429]" && ok === 200 && forged.every((c) => c === 401) && last().payload.text === "몰아치는 사이에 온 글", [junk, ok, forged]); }
 
   // ── K 대화 가르기 ──
   { const n = rt.of(T1).length, root = slack.newTs(), r1 = slack.newTs(), r2 = slack.newTs();
@@ -119,6 +134,8 @@ await flowTest("mr", async ({ chk, slack, rt, bridges, jobs, owner, T1, T2, W1, 
     const id = `r${rt.n[W1]}`; await rt.emit(T1, id, "completed", done("소켓 다리의 답", { scope: "channel", placeKey: "slack:channel:C5", memberId: null, hasExternal: false })); await until(() => slack.texts("C5", root).includes("소켓 다리의 답")); chk("SK1 답도 그 다리의 봇으로 스레드에", slack.calls.filter((c) => J(c.body).includes("소켓 다리의 답")).every((c) => c.token === SB) && slack.texts("C5", root).length === 1, slack.texts("C5", root));
     push({ type: "message", subtype: "bot_message", channel: "C5", channel_type: "channel", bot_id: "BWF", ts: slack.newTs(), text: "리마인더" }, "EvSig"); slack.push("A5SOCK", { type: "block_actions", trigger_id: "trApp", team: { id: "T5" }, user: { id: "U0000001" }, channel: { id: "C5" }, container: { message_ts: "1.1" }, actions: [{ action_id: "approve", value: "x" }] }, "interactive");
     await until(async () => (await owner(`SELECT outcome FROM org_slack_bridge_event WHERE bridge_id='sock' AND event_key IN ('e:EvSig','i:trApp') AND outcome IS NOT NULL`)).length === 2); const o = await owner(`SELECT outcome FROM org_slack_bridge_event WHERE bridge_id='sock' AND event_key IN ('e:EvSig','i:trApp')`); chk("SK2 봇 글 신호와 앱의 단추는 종전 경로로 간다", rt.of(T1).length === n + 4 && o.every((x) => String(x.outcome).startsWith("filtered:")), o);
-    await save({ conversation: { ...ON, enabled: false } }); push({ type: "app_mention", channel: "C5", user: "U0000001", ts: slack.newTs(), text: "<@USOCK> 끈 뒤" }, "EvOff"); await until(async () => (await owner(`SELECT 1 FROM org_slack_bridge_event WHERE event_key='e:EvOff' AND outcome IS NOT NULL`)).length === 1); chk("SK3 끄면 다시 붙지 않고 곧바로 종전 경로", rt.of(T1).length === n + 4 && slack.sockets.length === 1, (await owner(`SELECT outcome FROM org_slack_bridge_event WHERE event_key='e:EvOff'`))[0]); }
+    { const m = rt.of(T1).length, r2 = slack.newTs(); await owner(`ALTER TABLE org_messenger_inbox RENAME TO org_messenger_inbox_x`); push({ type: "app_mention", channel: "C5", user: "U0000001", ts: r2, text: "<@USOCK> 표가 막힌 사이" }, "EvBlocked"); push({ type: "message", channel: "C5", channel_type: "channel", user: "U0000001", ts: slack.newTs(), thread_ts: r2, text: "바로 뒤의 말" }, "EvBlocked2");
+      await new Promise((ok) => setTimeout(ok, 300)); await owner(`ALTER TABLE org_messenger_inbox_x RENAME TO org_messenger_inbox`); await waitReq(m + 2); chk("SK4 표가 잠깐 막혀도 소켓으로 온 글을 잃지 않고 차례도 지킨다", J(rt.of(T1).slice(m).map((r) => [r.kind, r.payload.text])) === J([["message", "표가 막힌 사이"], ["followup", "바로 뒤의 말"]]), rt.of(T1).slice(m).map((r) => [r.kind, r.payload.text])); }
+    const k0 = rt.of(T1).length; await save({ conversation: { ...ON, enabled: false } }); push({ type: "app_mention", channel: "C5", user: "U0000001", ts: slack.newTs(), text: "<@USOCK> 끈 뒤" }, "EvOff"); await until(async () => (await owner(`SELECT 1 FROM org_slack_bridge_event WHERE event_key='e:EvOff' AND outcome IS NOT NULL`)).length === 1); chk("SK3 끄면 다시 붙지 않고 곧바로 종전 경로", rt.of(T1).length === k0 && slack.sockets.length === 1, (await owner(`SELECT outcome FROM org_slack_bridge_event WHERE event_key='e:EvOff'`))[0]); }
   { await event({ type: "app_uninstalled" }, { bridge: "liv2" }); await quiet(); const b = await withTenant(T1, () => bridges.getBridge("liv2")); const w2 = await withTenant(T2, () => bridges.getBridge("liv")); chk("U1 슬랙에서 앱을 지우면 그 다리만 꺼진다", b.enabled === false && w2.enabled === true); }
 });

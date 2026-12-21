@@ -48,7 +48,7 @@ export async function initMessenger(pool: pg.Pool): Promise<void> {
   await pool.query(`CREATE INDEX IF NOT EXISTS org_messenger_inbox_at_idx ON org_messenger_inbox(created_at);`);
   //  실행 하나를 보이는 자리와 지금까지 보인 것. view = 실행 코어의 사건을 모은 모습 · finale = 끝에 보일 것 · shown = 메신저에 이미 보인 것(messenger/view.ts).
   //   rev = 다시 그릴 일이 생길 때마다 커지는 수 — 그리던 프로세스가 자리를 놓을 때 견줘, 그사이 온 사건을 놓치지 않는다.
-  //   lease_* = 이 실행을 메신저에 그리는 프로세스 하나 · next_at = 다음에 깨울 때 · settled_at = 끝까지 보였다.
+  //   lease_* = 이 실행을 메신저에 그리는 프로세스 하나 · next_at = 다음에 깨울 때 · checked_at = 놓친 사건을 마지막으로 물은 때 · settled_at = 끝까지 보였다.
   //   scope · outside = 답을 볼 사람들의 범위(답의 visibleTo 가 이보다 좁으면 본인에게만 보낸다).
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_messenger_run(
@@ -74,6 +74,7 @@ export async function initMessenger(pool: pg.Pool): Promise<void> {
       attempts INT NOT NULL DEFAULT 0,
       error TEXT,
       next_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      checked_at TIMESTAMPTZ,
       lease_until TIMESTAMPTZ,
       lease_by TEXT,
       ended_at TIMESTAMPTZ,
@@ -87,7 +88,7 @@ export async function initMessenger(pool: pg.Pool): Promise<void> {
   await pool.query(`CREATE INDEX IF NOT EXISTS org_messenger_run_stop_idx ON org_messenger_run(stop_token);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_messenger_run_at_idx ON org_messenger_run(created_at);`);
   //  사람에게 건 물음(선택 · 승인) 하나. 단추에는 token 만 실린다 — 무엇을 고르나(options) · 누가 답할 수 있나(answerers) · 언제까지는 여기에만 있다.
-  //   posts = 올린 글들의 자리(승인은 승인자마다 하나) · state: new(아직 안 올림) → open(답을 기다림) → sending(답을 넘기는 중) → answered · closed.
+  //   posts = 올린 글들의 자리(승인은 승인자마다 하나) · tried_at = 올리려 한 때(있으면 다시 올리기 전에 먼저 찾아본다) · state: new(아직 안 올림) → open(답을 기다림) → sending(답을 넘기는 중) → answered · closed.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_messenger_prompt(
       id BIGSERIAL PRIMARY KEY,
@@ -110,6 +111,7 @@ export async function initMessenger(pool: pg.Pool): Promise<void> {
       answer TEXT,
       answered_by TEXT,
       expires_at TIMESTAMPTZ,
+      tried_at TIMESTAMPTZ,
       drawn BOOLEAN NOT NULL DEFAULT false,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       closed_at TIMESTAMPTZ,

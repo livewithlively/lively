@@ -61,13 +61,14 @@ export async function send(ctx: AppCallContext, raw: Record<string, unknown>): P
   const i = sendInputOf(raw);
   const inst = await installFor(i.via ?? null);
   const to = await recipientOf(inst, i.to);
+  //  찾을 것은 모두 먼저 찾는다 — 적은 뒤에 여기서 막히면 보내지도 않은 글이 «보냈는지 모른다» 로 남는다.
+  const [app, requester] = await Promise.all([getApp(ctx.callerAppId).catch(() => null), getMember(ctx.requesterMemberId)]);
+  const people = (await Promise.all((i.call ?? []).map((k) => recipientOf(inst, k).catch(() => null)))).filter((x): x is Recipient => x?.kind === "person").map((x) => x.address);
   const before = await store.claimSend({ callId: ctx.callId, app: ctx.callerAppId, requester: ctx.requesterMemberId, install: inst.id, recipient: i.to });
   if (before?.state === "sent") return { output: before.output };
   if (before?.state === "failed") throw fail(502, "messenger_refused", before.error ?? "메신저가 받지 않았습니다");
   if (before) throw fail(409, "unconfirmed", "앞서 보내다 결과를 확인하지 못했습니다 — 같은 글이 두 번 가지 않게 다시 보내지 않습니다");
 
-  const [app, requester] = await Promise.all([getApp(ctx.callerAppId).catch(() => null), getMember(ctx.requesterMemberId)]);
-  const people = (await Promise.all((i.call ?? []).map((k) => recipientOf(inst, k).catch(() => null)))).filter((x): x is Recipient => x?.kind === "person").map((x) => x.address);
   const m: OutMessage = {
     text: `${i.text}\n\n_${requester?.display_name || ctx.requesterMemberId}님 요청으로 «${app?.title || ctx.callerAppId}» 앱이 보냈습니다_`,
     ...(people.length && to.kind === "place" ? { call: { label: "받는 분", people }, rich: true } : {}),

@@ -153,7 +153,7 @@ async function took(row: store.InboxRow, s: Post, res: ReceiveResult, actor: Act
     //  답을 받기 전에 죽었다가 다시 처리하는 중이다 — 실행이 있으면 자리만 잇는다.
     case "duplicate": if (res.runId) await bind(res.runId, res.conversationId); return done("duplicate", res.runId);
     case "recorded": return done(`recorded:${res.runId}`, res.runId);
-    case "stale": await say(res.message || PAST_ITEM); return done("stale");
+    case "stale": await say(PAST_ITEM); return done("stale");
     case "refused":
       if (res.code === "bad_input" || res.code === "wrong_workspace" || res.code === "off" || res.code === "policy_unavailable") inst.problem(`요청을 넘기지 못했습니다(${res.code}): ${res.message}`);
       await say(refusalText(res.code, res.message));

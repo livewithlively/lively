@@ -12,15 +12,12 @@ import { shortError, type BridgeRow } from "../plan.js";
 import * as store from "../store.js";
 import { claimKeys, countReceived, enqueue, filtered, queueHasRoom, receiverOf, rejected, scheduleFlush, setError, type Receiver, type WorkItem } from "../core.js";
 import { ensureSlackHttp, slackIdentityOf, type SlackBridgeDeps } from "./transport.js";
-import { installationEnded, readSlackBody, RELAY_HEADER, sameInstallation, verifyRelay, verifySlackSignature } from "./http-plan.js";
+import { installationEnded, readSlackBody, RELAY_HEADER, relaySecret, sameInstallation, verifyRelay, verifySlackSignature } from "./http-plan.js";
 import { envelopeVerdict, toInbound } from "./plan.js";
 
 export interface SlackHttpOut { status: number; body: Record<string, unknown> | string | null; /** 확인하지 못한 요청인가 — 입구의 실패 상한에 센다 */ unverified?: boolean }
 const OK: SlackHttpOut = { status: 200, body: null };
 const later: SlackHttpOut = { status: 503, body: { error: "일시적으로 받을 수 없습니다" } };
-
-/** 중계 서명의 열쇠 — 계정 서버와 게이트웨이가 함께 아는 비밀(워크스페이스 머리를 확인하는 그 값에서 쓰임을 갈라 만든다 — http-plan). */
-const relaySecret = (): string | null => process.env.LIVELY_TENANT_HEADER_SECRET?.trim() || null;
 
 export async function acceptSlackHttp(row: BridgeRow, inp: { rawBody: Buffer; headers: Record<string, string | undefined> }, deps: SlackBridgeDeps): Promise<SlackHttpOut> {
   const app = row.slack_app;

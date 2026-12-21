@@ -7,11 +7,13 @@
 //   V8 중단은 확인된 뒤에만 «중단했다»   V9 실패   V10 좁은 답은 채널에서 걷고 본인에게만   V11 줄 선 일   V12 같은 스레드에 다른 일이 돌면 표시를 풀지 않는다
 //   V13 금방 끝난 일에는 진행 글을 올리지 않는다   V14 45분마다 표시를 다시 건다   V15 올렸는지 모르는 글은 먼저 찾아본다
 //   V16 다 보인 실행은 물음 글만 고친다   V17 아무렇게나 섞어도(기능 꺼짐 · 결과 모름 · 조각 빠짐) 끝에 남는 글은 전문과 같다
+//   V18 메신저를 부른 뒤 적기 전에(또는 부르기 직전에) 죽기를 되풀이해도 — 글이 겹치거나 빠지지 않고 · 좁은 답은 채널에 남지 않고 · 중단한 글에 같은 조각이 둘이 아니다
+//   V19 부분 답변을 올리던 사이에 끝났으면 전문으로 고쳐 쓴다   V20 보낼 사람을 못 찾은 좁은 답도 앞부분을 걷는다   V21 글을 고칠 수 없는 자리는 끝에 한 번만 올린다
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEvent, emptyRunView, type OutboundEvent, type OutboundPayloads, type RunView } from "../agent-runtime/contract.js";
 import {
-  applied, cutAt, emptyShown, fenceAt, found, layoutOf, NOTE_CANCELLING, NOTE_CHECKING, NOTE_QUEUED, partText, pendingOf, plan, SESSION_REFRESH_MS, STREAM_MAX_AGE_MS,
+  applied, cutAt, emptyShown, fenceAt, found, layoutOf, marked, NOTE_CANCELLING, NOTE_CHECKING, NOTE_QUEUED, partText, pendingOf, plan, SESSION_REFRESH_MS, STREAM_MAX_AGE_MS,
   type Caps, type Finale, type PlanInput, type SessionStatus, type Shown, type Step,
 } from "./view.js";
 import { D1 } from "../agent-runtime/examples.js";
@@ -26,9 +28,11 @@ class Sim {
   caps: Caps; partMax: number;
   now = 1_000_000;
   readonly createdAt = 1_000_000;
-  ahead = 0; others = false; prompts = false;
-  /** 채널에 보이는 글 */
-  msgs: Array<{ ref: string; text: string; open: boolean; stop: boolean; note: boolean }> = [];
+  ahead = 0; others = false; prompts = false; frozen = false;
+  /** 채널에 보이는 글. mark = 다시 찾을 표식(이어 쓰는 글에는 실을 수 없다) */
+  msgs: Array<{ ref: string; text: string; open: boolean; stop: boolean; note: boolean; mark?: string }> = [];
+  /** 이 걸음에서 죽나 — before: 부르기 직전 · after: 부른 뒤 적기 전 */
+  dies: ((s: Step) => "before" | "after" | null) | null = null;
   dms: string[] = [];
   session: SessionStatus | null = null;
   readonly log: string[] = [];
@@ -43,7 +47,7 @@ class Sim {
   delta(text: string, offset = this.view.text.length): void { this.event("text_delta", { offset, text }); }
   complete(text: string): void { this.event("completed", { text, files: [], visibleTo: D1 }, { kind: "answer", text }); }
   step(): Step {
-    return plan({ view: this.view, shown: this.shown, caps: this.caps, finale: this.finale, createdAt: this.createdAt, ahead: this.ahead, othersOpen: this.others, promptsWaiting: this.prompts, now: this.now, partMax: this.partMax } satisfies PlanInput);
+    return plan({ view: this.view, shown: this.shown, caps: this.caps, finale: this.finale, createdAt: this.createdAt, ahead: this.ahead, othersOpen: this.others, promptsWaiting: this.prompts, now: this.now, partMax: this.partMax, frozen: this.frozen } satisfies PlanInput);
   }
   private msg(ref: string): (typeof this.msgs)[number] { const m = this.msgs.find((x) => x.ref === ref); assert.ok(m, `없는 글 ${ref}`); return m; }
   /** 할 일 하나를 가짜 메신저에 한다. */
@@ -52,34 +56,51 @@ class Sim {
     const add = (text: string, o: Partial<(typeof this.msgs)[number]> = {}): string => { const ref = `m${++this.n}`; this.msgs.push({ ref, text, open: false, stop: false, note: false, ...o }); return ref; };
     switch (s.do) {
       case "session": this.session = s.status; return null;
-      case "note_post": return add(s.text, { stop: s.stop, note: true });
+      case "find": {
+        const p = s.pending, known = [...this.shown.parts.map((x) => x.ref), this.shown.note?.ref];
+        if (p.what === "private") return this.dms.some((t, i) => i === this.dms.length - 1 && t.startsWith(p.head)) ? "dm" : null;
+        return this.msgs.find((m) => !known.includes(m.ref) && (p.stream ? !m.mark && m.text.startsWith(p.head) : m.mark === `${p.what}|${p.from}`))?.ref ?? null;
+      }
+      case "note_post": return add(s.text, { stop: s.stop, note: true, mark: "note|0" });
       case "note_edit": { const m = this.msg(this.shown.note!.ref); m.text = s.text; m.stop = s.stop; return null; }
       case "end_note": { const m = this.msg(this.shown.note!.ref); m.text = s.text; m.stop = false; m.note = false; return null; }
       case "note_remove": this.msgs = this.msgs.filter((m) => m.ref !== this.shown.note!.ref); return null;
-      case "part_post": if (s.stream) this.session = "processing"; return add(s.text, { open: s.stream });
+      case "part_post": if (s.stream) this.session = "processing"; return add(s.text, { open: s.stream, ...(s.stream ? {} : { mark: `part|${s.from}` }) });
       case "part_add": { const p = this.shown.parts[s.index]!, m = this.msg(p.ref); if (p.stream) { assert.ok(m.open, "닫힌 글에 이어 썼다"); m.text += s.add; } else m.text = s.whole; return null; }
       case "part_close": { const m = this.msg(this.shown.parts[s.index]!.ref); assert.ok(m.open, "닫힌 글을 다시 닫았다"); m.text += s.add; m.open = false; this.session = s.status; return null; }
       case "part_edit": { const m = this.msg(this.shown.parts[s.index]!.ref); assert.ok(!m.open, "이어 쓰는 글을 고쳤다"); m.text = s.text; return null; }
       case "part_remove": this.msgs = this.msgs.filter((m) => m.ref !== this.shown.parts[s.index]!.ref); return null;
       case "private_post": this.dms.push(s.text); return "dm";
-      case "end_post": return add(s.text);
+      case "end_post": return add(s.text, { mark: "end|0" });
       case "prompts": this.prompts = false; add("물음"); return null;
       default: return null;
     }
+  }
+  private advance(s: Step): void {
+    const before = this.shown, death = this.dies?.(s) ?? null;
+    this.shown = marked(before, s, this.now);
+    if (death === "before") return;
+    //  죽은 쪽이 이미 닫은 글이다 — 메신저가 «닫혔다» 고 답한다(display.failed 의 closed 와 같은 처리).
+    if ((s.do === "part_add" || s.do === "part_close") && before.parts[s.index]!.stream && !this.msg(before.parts[s.index]!.ref).open) {
+      this.shown = { ...before, parts: before.parts.map((p, n) => (n === s.index ? { ...p, open: false } : p)), session: { status: "processing", at: 0 } };
+      return;
+    }
+    const ref = this.act(s);
+    if (death === "after") return;
+    this.shown = s.do === "find" ? found(before, this.view, this.finale, ref, this.now) : applied(before, this.view, this.finale, s, this.now, ref);
   }
   /** 지금 할 수 있는 것을 다 한다 — 돌려주는 것은 «언제 깨울까» 또는 끝. */
   pump(): Step {
     for (let i = 0; i < 300; i++) {
       const s = this.step();
       if (s.do === "wait" || s.do === "settled") return s;
-      const fresh = pendingOf(s, this.now);
-      if (fresh) this.shown = { ...this.shown, pending: fresh };
-      const ref = this.act(s);
-      this.shown = applied(this.shown, this.view, this.finale, s, this.now, ref);
+      this.advance(s);
     }
     throw new Error(`끝나지 않는다: ${this.log.slice(-12).join(" ")}`);
   }
   tick(ms: number): Step { this.now += ms; return this.pump(); }
+  /** 한 번 죽을 때까지만 — 그 뒤는 다시 뜬 쪽이 잇는다. */
+  pumpOnce(): void { let dead = false; const was = this.dies; this.dies = (x) => { const d = was?.(x) ?? null; if (d) dead = true; return d; }; for (let i = 0; i < 50 && !dead; i++) { const x = this.step(); if (x.do === "wait" || x.do === "settled") break; this.advance(x); } this.dies = was; }
   answer(): string { return this.msgs.filter((m) => !m.note).map((m) => m.text).join(""); }
 }
 const words = (n: number, tag = "말"): string => Array.from({ length: n }, (_, i) => `${tag}${i}`).join(" ");
@@ -271,4 +292,41 @@ test("V17 아무렇게나 섞어도 끝에 남는 글은 전문과 같다", () =
     assert.equal(s.msgs.some((m) => m.open || m.note || m.stop), false, `${round}: 열린 글 · 진행 글 · 단추가 남았다`);
     if (s.session) assert.equal(s.session, "active", `${round}`);
   }
+});
+
+test("V18 부른 뒤 적기 전에 죽기를 되풀이해도 글이 겹치거나 빠지지 않는다", () => {
+  let x = 6668;
+  const rnd = (n: number): number => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) % n; };
+  let deaths = 0;
+  for (let round = 0; round < 600; round++) {
+    const s = new Sim({ session: rnd(2) === 0, stop: rnd(2) === 0, stream: rnd(4) > 0 }, 40 + rnd(80));
+    s.dies = (step) => { if (step.do === "prompts" || rnd(6) > 0) return null; deaths++; return rnd(3) === 0 ? "before" : "after"; };
+    const whole = words(5 + rnd(60), "낱"), end = rnd(4);
+    for (let at = 0; at < whole.length && rnd(25) > 0;) { const len = 1 + rnd(30); s.delta(whole.slice(at, at + len), at); at += len; s.tick(rnd(6_000)); }
+    const said = s.view.text;
+    if (end === 0) s.event("completed", { text: whole, files: [], visibleTo: D1 }, { kind: "private", to: "U1", text: whole, notice: "본인에게 보냈어요." });
+    else if (end === 1) s.event("cancelled", { by: "requester", message: "" }, { kind: "notice", text: "작업을 중단했어요.", keep: true });
+    else s.complete(whole);
+    assert.equal(s.pump().do, "settled", `${round}`);
+    const left = s.msgs.map((m) => m.text), log = `${round}번째(${end}): ${s.log.join(" ")}`;
+    if (end === 0) { assert.deepEqual(left, ["본인에게 보냈어요."], log); assert.equal(s.dms.join(""), whole, log); }
+    else if (end === 1) { assert.equal(left.filter((t) => t === "작업을 중단했어요.").length, 1, log); assert.ok(said.startsWith(left.filter((t) => t !== "작업을 중단했어요.").join("")), log); }
+    else assert.equal(left.join(""), whole, log);
+    assert.equal(s.msgs.some((m) => m.open || m.note || m.stop), false, log);
+    if (s.session) assert.equal(s.session, "active", log);
+  }
+  assert.ok(deaths > 1_000, `${deaths}번 죽었다`);
+});
+
+test("V19 · V20 · V21 부분 답변이 남은 채 끝나는 자리", () => {
+  const s = new Sim({ ...FULL, stream: false }, 1000); s.pump(); s.delta("먼저 이렇게 답하려고 했습니다."); s.dies = (x) => (x.do === "part_post" ? "after" : null); s.pumpOnce();
+  s.dies = null; s.complete("다시 보니 답은 이렇습니다."); assert.equal(s.pump().do, "settled");
+  assert.deepEqual(s.msgs.map((m) => m.text), ["다시 보니 답은 이렇습니다."], "V19 올리던 부분 답변이 전문으로 굳지 않는다");
+
+  const u = new Sim(FULL, 1000); u.delta(words(10)); u.pump(); u.event("completed", { text: "연봉 표", files: [], visibleTo: D1 }, { kind: "private", to: null, text: "", notice: "올리지 않았어요." }); u.pump();
+  assert.deepEqual([u.msgs.map((m) => m.text), u.dms], [["올리지 않았어요."], []], "V20");
+
+  const f = new Sim(NONE, 1000); f.frozen = true; f.delta(words(10)); f.pump(); f.tick(5_000); assert.deepEqual(f.msgs.map((m) => m.note), [true], "V21 진행 글만 있다");
+  f.complete(words(12)); f.pump(); assert.deepEqual(f.msgs.map((m) => m.text), [words(12)], "V21");
+  assert.equal(cutAt("😀😀", 0, 1), 2, "한 글자도 못 담는 폭에서 제자리를 돌지 않는다");
 });

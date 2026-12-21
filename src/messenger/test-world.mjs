@@ -89,7 +89,7 @@ export async function flowTest(name, body) {
   const signed = (raw, secret, ts = Math.floor(Date.now() / 1000)) => ({ "x-slack-request-timestamp": String(ts), "x-slack-signature": `v0=${crypto.createHmac("sha256", secret).update(`v0:${ts}:${raw}`).digest("hex")}` });
   /** 슬랙이 보낸 것처럼 — 이벤트(JSON) */
   const event = async (ev, o = {}) => {
-    const raw = J({ type: "event_callback", team_id: o.team ?? "T1", api_app_id: "A1", event_id: o.id ?? `Ev${++evN}`, event: ev });
+    const raw = J({ type: "event_callback", team_id: o.team ?? "T1", api_app_id: o.app ?? "A1", event_id: o.id ?? `Ev${++evN}`, event: ev });
     const at = Date.now();
     const r = await fetch(`${URL0}/${o.bridge ?? "liv"}`, { method: "POST", body: raw, headers: { "content-type": "application/json", "x-test-ws": o.ws ?? "w1", ...(o.headers ?? signed(raw, o.secret ?? (o.ws === "w2" ? SIGN_W2 : SIGN))) } });
     return { status: r.status, text: await r.text(), ms: Date.now() - at };

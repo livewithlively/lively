@@ -33,8 +33,8 @@ export interface Part {
   /** 전문으로 맞춘 글 */
   final: boolean;
 }
-/** 올렸는지 모르는 글 — 다시 올리기 전에 먼저 찾아본다. */
-export interface Pending { what: "note" | "part" | "end" | "private"; at: number; /** 글의 앞머리 — 찾을 때 견준다 */ head: string; from: number; to: number; stream: boolean }
+/** 올렸는지 모르는 글 — 다시 올리기 전에 먼저 찾아본다. final 은 전문의 조각인가(부분 답변이면 false). */
+export interface Pending { what: "note" | "part" | "end" | "private"; at: number; /** 글의 앞머리 — 찾을 때 견준다 */ head: string; from: number; to: number; stream: boolean; final: boolean }
 export interface Shown {
   session: { status: SessionStatus; at: number } | null;
   note: { ref: string; text: string; stop: boolean; at: number } | null;
@@ -71,6 +71,8 @@ export interface PlanInput {
   createdAt: number; ahead: number; othersOpen: boolean;
   /** 아직 그리지 않은 물음이 있나(물음은 답 글을 닫은 뒤에 그린다) */
   promptsWaiting: boolean;
+  /** 올린 글을 고칠 수 없는 자리다 — 부분 답변을 고쳐 쓰며 보이지 않고, 끝에 새 글로만 올린다 */
+  frozen?: boolean;
   /** 물음을 본인에게만 보냈으면 이 자리에 보일 말(내용은 싣지 않는다) — 여기서는 왜 멈췄는지 보이지 않으므로 늘 알린다 */
   askedPrivately?: string | null;
   now: number;
@@ -106,6 +108,9 @@ export const NOTE_GAP_MS = 3_000;
 export const NOTE_AFTER_MS = 5_000;
 /** 처음 몇 글자가 온 뒤 답 글을 열기까지 — 한두 글자짜리 글이 먼저 뜨지 않게. */
 export const FIRST_PART_MIN = 12;
+/** 이어 쓰는 글은 표식을 싣지 못해 앞머리로만 다시 찾는다 — 기호뿐인 앞머리로는 열지 않는다. */
+const HEAD_LETTERS_MIN = 6;
+const letters = (s: string): number => s.replace(/[^\p{L}\p{N}]+/gu, "").length;
 /** 이어 쓰는 글 하나를 열어 두는 시간 — 슬랙은 10분에 스스로 닫는다(chat.startStream «Stream timeout»). 그 전에 우리가 닫고 다음 글로 넘긴다. */
 export const STREAM_MAX_AGE_MS = 9 * 60_000;
 /** 처리 중 표시를 다시 거는 간격 — 슬랙은 한 시간 뒤 스스로 푼다(agent sessions «Session timeouts»). */
@@ -128,7 +133,8 @@ export function cutAt(text: string, from: number, max: number): number {
     if (at >= from + Math.floor(max / 2)) return at + sep.length;
   }
   const c = text.charCodeAt(end - 1);
-  return c >= 0xd800 && c <= 0xdbff ? end - 1 : end;
+  if (c < 0xd800 || c > 0xdbff) return end;
+  return end - 1 > from ? end - 1 : end + 1;   // 한 글자도 못 담는 폭이면 넘치더라도 그 글자까지 — 제자리에서 돌지 않게
 }
 /** 전문을 글 여럿으로. 빈 글이면 빈 목록. */
 export function layoutOf(text: string, max: number, start = 0): Array<{ from: number; to: number }> {
@@ -194,9 +200,12 @@ function liveText(i: PlanInput, waits: number[], closing: boolean): Step | null 
     return { do: "part_add", index: open.index, to, add: v.text.slice(from, to), whole: partText(v.text, open.p.from, to) };
   }
   if (rest <= 0) return null;
-  if (!closing && rest < FIRST_PART_MIN && !v.text.slice(from).includes("\n")) return null;   // 다음 조각이나 끝이 이어서 연다
-  const to = cutAt(v.text, from, i.partMax);
   const stream = i.caps.stream && !closing;
+  if (i.frozen && !stream) return null;
+  const next = v.text.slice(from);
+  //  다음 조각이나 끝이 이어서 연다.
+  if (!closing && ((rest < FIRST_PART_MIN && !next.includes("\n")) || (stream && letters(next) < HEAD_LETTERS_MIN))) return null;
+  const to = cutAt(v.text, from, i.partMax);
   return { do: "part_post", from, to, text: stream ? openerFor(v.text, from) + v.text.slice(from, to) : partText(v.text, from, to), stream, final: false };
 }
 
@@ -251,6 +260,9 @@ function endStep(i: PlanInput, f: Finale): Step {
   } else {
     const l = lastPart(s);
     if (l?.p.open && l.p.stream) return { do: "part_close", index: l.index, to: l.p.to, add: "", status: i.othersOpen ? "processing" : "active", final: false };
+    //  같은 조각이 두 번 붙었을 수 있는 글 — 보인 데까지로 고쳐 쓴다.
+    const torn = s.parts.findIndex((p) => p.unsure);
+    if (torn >= 0) { const p = s.parts[torn]!; return { do: "part_edit", index: torn, from: p.from, to: p.to, text: partText(s.text, p.from, p.to) }; }
     if (!s.ended) return f.keep && s.note ? { do: "end_note", text: f.text } : { do: "end_post", text: f.text };
   }
   if (s.note) return { do: "note_remove" };
@@ -295,12 +307,24 @@ const HEAD_MAX = 200;
 /** 새 글을 올리는 일인가 — 올리기 전에 pending 으로 적어 둔다(올렸는지 모르는 채 끊겨도 두 번 올리지 않게). */
 export function pendingOf(step: Step, now: number): Pending | null {
   switch (step.do) {
-    case "note_post": return { what: "note", at: now, head: step.text.slice(0, HEAD_MAX), from: 0, to: 0, stream: false };
-    case "part_post": return { what: "part", at: now, head: step.text.slice(0, HEAD_MAX), from: step.from, to: step.to, stream: step.stream };
-    case "end_post": return { what: "end", at: now, head: step.text.slice(0, HEAD_MAX), from: 0, to: 0, stream: false };
-    case "private_post": return { what: "private", at: now, head: step.text.slice(0, HEAD_MAX), from: step.from, to: step.upto, stream: false };
+    case "note_post": return { what: "note", at: now, head: step.text.slice(0, HEAD_MAX), from: 0, to: 0, stream: false, final: false };
+    case "part_post": return { what: "part", at: now, head: step.text.slice(0, HEAD_MAX), from: step.from, to: step.to, stream: step.stream, final: step.final };
+    case "end_post": return { what: "end", at: now, head: step.text.slice(0, HEAD_MAX), from: 0, to: 0, stream: false, final: true };
+    case "private_post": return { what: "private", at: now, head: step.text.slice(0, HEAD_MAX), from: step.from, to: step.upto, stream: false, final: true };
     default: return null;
   }
+}
+
+/** 그 글에 무엇이 들어갔는지 모른다 — 끝에 전문으로 고쳐 쓴다. */
+export const unsureAt = (s: Shown, index: number): Shown => ({ ...s, parts: s.parts.map((p, n) => (n === index ? { ...p, unsure: true, final: false } : p)) });
+/**
+ * (순수) 메신저를 부르기 전에 적어 둘 모습 — 부른 뒤 적기 전에 죽어도 같은 글을 두 번 올리거나 같은 조각을 두 번 붙인 채 끝나지 않게. 적을 것이 없으면 받은 그대로.
+ *  새 글은 «올리는 중»(다음에 찾아본다), 이어 쓰기는 «모르는 글»(끝에 전문으로 고쳐 쓴다)로 적는다. 고쳐 쓰기 · 지우기는 다시 해도 같아 적지 않는다.
+ */
+export function marked(shown: Shown, step: Step, now: number): Shown {
+  const fresh = pendingOf(step, now);
+  if (fresh) return { ...shown, pending: fresh };
+  return (step.do === "part_add" || step.do === "part_close") && step.add && shown.parts[step.index]?.stream ? unsureAt(shown, step.index) : shown;
 }
 
 /** (순수) 한 일을 적는다. ref 는 새로 올린 글의 자리. 순서 · 뜻은 plan 이 고른 그대로다. */
@@ -348,7 +372,10 @@ export function found(shown: Shown, view: RunView, finale: Finale | null, ref: s
     case "note": return { ...shown, pending: null, note: { ref, text: p.head, stop: false, at: now } };
     case "end": return { ...shown, pending: null, ended: true };
     case "private": return { ...shown, pending: null, privateTo: p.to };
-    //  새 글은 «있거나 없거나» 둘 중 하나다 — 있으면 처음 보낸 글이 다 들어 있다.
-    case "part": return applied(shown, view, finale, { do: "part_post", from: p.from, to: p.to, text: p.head, stream: p.stream, final: !p.stream && !!view.ended }, now, ref);
+    //  새 글은 «있거나 없거나» 둘 중 하나다 — 있으면 처음 보낸 글이 다 들어 있다. 부분 답변을 올리던 사이에 끝났으면 전문과 같은지 알 수 없어 고쳐 쓴다.
+    case "part": {
+      const s = applied(shown, view, finale, { do: "part_post", from: p.from, to: p.to, text: p.head, stream: p.stream, final: p.final }, now, ref);
+      return view.ended && !p.final ? unsureAt(s, s.parts.length - 1) : s;
+    }
   }
 }

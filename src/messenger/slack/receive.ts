@@ -24,10 +24,13 @@ export const conversationOn = (b: Pick<BridgeRow, "conversation">): boolean => b
 /**
  * (순수) 대화에 필요한 이벤트까지 넣어 다시 판정한다 — 다리에 적힌 events 는 바꾸지 않는다(종전 경로는 적힌 그대로 거른다).
  *  우리 단추는 채널 거르기(places)를 보지 않는다: 승인은 본인과의 1:1 자리에서도 누른다.
+ *  부른 글은 message 와 app_mention 두 이벤트로 온다. 어느 쪽이 먼저 와도, 하나만 와도 받는다(같은 글의 열쇠가 둘째를 막는다) — 그래서 글 이벤트에는 «app_mention 이 맡는다» 를 적용하지 않는다.
  */
 export function conversationVerdict(env: SocketEnvelope, bridge: BridgeRow, bot: BotIdentity): EnvelopeVerdict {
   const ours = env.type === "interactive" && String(objOf((objOf(env.payload).actions as unknown[] | undefined)?.[0]).action_id ?? "").startsWith(ACTION_PREFIX);
-  return envelopeVerdict(env, { ...bridge, events: [...new Set([...bridge.events, ...NEEDED])], places: ours ? [] : bridge.places }, bot);
+  const post = objOf(objOf(env.payload).event).type === "message";
+  const events = [...new Set([...bridge.events.filter((e) => e !== "*"), ...NEEDED])].filter((e) => !post || e !== "app_mention");
+  return envelopeVerdict(env, { ...bridge, events, places: ours ? [] : bridge.places }, bot);
 }
 
 /** (순수) 슬랙 이벤트 → 메신저 공통 꼴. 대화의 일이 아니면 null, 우리 것이지만 할 일이 없으면 "idle". */
@@ -41,6 +44,7 @@ export function slackSignal(env: SocketEnvelope, v: EnvelopeVerdict, bot: BotIde
   const ev = objOf(objOf(env.payload).event);
   const sender = { externalId: v.slack_user };
   if (v.type === "agent_session_stopped") {
+    if (!dm && !sOf(ev.thread_ts)) return "idle";   // 어느 스레드의 중단인지 말하지 않았다 — 짐작해서 멈추지 않는다
     const refs = Array.isArray(ev.streaming_message_ts) ? ev.streaming_message_ts.filter((x): x is string => typeof x === "string") : [];
     return { kind: "stop", place: { channel: v.channel, scope: dm ? "person" : null, ts: null, root: sOf(ev.thread_ts), external: null }, sender, stoppedStreams: refs };
   }
@@ -81,7 +85,8 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
   let agentKey: string | null = null, outside = false;
   if (signal.kind === "post") {
     const at = slackAgentPlace(env, v)!;
-    const route = signal.called ? matchAgentRoute(await agentRoutesOf(bridge.id), at) : null;
+    //  부른 글이 글 이벤트로 먼저 왔어도 경로는 «멘션» 으로 찾는다.
+    const route = signal.called ? matchAgentRoute(await agentRoutesOf(bridge.id), at.on === "message" ? { ...at, on: "mention" } : at) : null;
     if (route?.routine) return { took: false };   // 리듬을 깨우는 말 — 대화가 아니라 정해 둔 일이다
     if (!signal.called && !(await store.conversationExists({ install: bridge.id, key }))) return { took: false };
     agentKey = route?.agent_key ?? null;

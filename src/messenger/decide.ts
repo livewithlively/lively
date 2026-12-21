@@ -125,7 +125,9 @@ export function decidePost(s: Extract<Signal, { kind: "post" }>, f: Conversation
   }
   const p = promptFor(s, f);
   if (p) {
-    const picked = parsePick(s.text, p.options, p.multiple);
+    //  승인은 단추에 적힌 글자를 그대로 쓴 것만 받는다 — «1» 같은 짧은 말이 뜻하지 않게 허락이 되지 않게.
+    const said = p.options.findIndex((o) => plain(o.label) === plain(s.text));
+    const picked = p.kind === "approval" ? (said >= 0 ? [said] : null) : parsePick(s.text, p.options, p.multiple);
     const a = picked ? answerOf(p, picked) : p.kind === "choice" && p.allowText ? answerOf(p, [], s.text) : null;
     if (a) return a;
   }

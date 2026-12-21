@@ -32,7 +32,7 @@ import { botAuthTest, openSocketUrl, slackCall, slackError, slackOk, type SlackA
 import { clearSlackPersonCaches, memberBySlackEmail, memberBySlackLogin, type SlackPersonCtx } from "./person.js";
 import { SlackSocket, type SocketState } from "./socket.js";
 import { drain } from "../../../messenger/engine.js";
-import { conversationOn, receiveSlack } from "../../../messenger/slack/receive.js";
+import { conversationOn, receiveSlack, type Received } from "../../../messenger/slack/receive.js";
 import { slackBotOf } from "../../../messenger/slack/installation.js";
 
 /** 슬랙 받는 코드의 바깥(시험이 바꿔 끼운다) — 공통 코어의 바깥 위에 슬랙 Web API · 소켓 주소 검사 · ws 구현 · 다시 붙기 전 기다림. */
@@ -169,12 +169,23 @@ function onEnvelope(r: Receiver, env: SocketEnvelope): void {
   if (!conversationOn(r.bridge)) { forwardEnvelope(r, env); return; }
   const s = slackOf(r);
   s.tail = s.tail.then(() => inTenant(r, async () => {
-    const got = await receiveSlack(r.bridge, s.bot, env);
+    const got = await receiveKept(r, s, env);
     if (!got.took) { forwardEnvelope(r, env); return; }
     if (got.conv) { r.status.forwarded = (r.status.forwarded ?? 0) + 1; drain(got.conv); }
     else if (got.why === "duplicate") r.status.duplicates = (r.status.duplicates ?? 0) + 1;
     scheduleFlush(r);
   })).catch((e) => { failed(r, `받은 이벤트를 적지 못했습니다: ${shortError(e)}`); });
+}
+/** 소켓은 이미 «받았다» 고 답했다 — 적지 못한 것을 슬랙이 다시 보내 주지 않는다. 표가 잠깐 막힌 것이면 몇 번 더 적어 본다(그동안 뒤의 글은 차례를 기다린다). */
+const KEEP_RETRY_MS = [500, 2_000, 8_000];
+async function receiveKept(r: Receiver, s: SlackExt, env: SocketEnvelope): Promise<Received> {
+  for (let n = 0; ; n++) {
+    try { return await receiveSlack(r.bridge, s.bot, env); }
+    catch (e) {
+      if (n >= KEEP_RETRY_MS.length || r.retired) throw e;
+      await new Promise<void>((ok) => { setTimeout(ok, KEEP_RETRY_MS[n]!); });
+    }
+  }
 }
 /** 종전 경로 — 거르고, 넘기면 처리 줄에 넣는다(열쇠는 줄에서 쥔다). */
 function forwardEnvelope(r: Receiver, env: SocketEnvelope): void {

@@ -1,14 +1,14 @@
 // 실행 코어의 사건을 받는다(#6668) — 사건은 표의 모습만 바꾼다. 메신저를 부르지 않으므로 메신저가 느려도 실행 코어를 붙잡지 않는다(보이는 일은 display.ts).
-//  던지면 실행 코어가 다시 보낸다(적지 못한 것만 던진다 — 다시 보내도 같을 일은 기록만 남기고 받은 것으로 둔다).
+//  던지면 실행 코어가 다시 보낸다(적지 못한 것과 다리가 꺼져 있는 동안의 것만 던진다 — 다시 보내도 같을 일은 기록만 남기고 받은 것으로 둔다).
 //  같은 사건이 두 번 와도, 끝난 뒤에 늦게 와도 모습은 한 번만 바뀐다(contract.applyEvent).
 import { applyEvent, type ActorRef, type Audience, type DeliveryTarget, type OutboundEvent } from "../agent-runtime/contract.js";
 import { currentWorkspaceId } from "../agent-runtime/ports.js";
 import { withTx } from "../db/client.js";
 import { logger } from "../log.js";
-import { openInstallation, type Installation } from "./installation.js";
+import { installationExists, openInstallation, type Installation } from "./installation.js";
 import { parseConversationKey, placeKeyOf } from "./keys.js";
 import * as store from "./store.js";
-import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, PRIVATE_UNSENT, SENT_PRIVATELY } from "./texts.js";
+import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, PRIVATE_UNSENT, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
 import type { Finale } from "./view.js";
 
 type EventOf<K extends OutboundEvent["kind"]> = Extract<OutboundEvent, { kind: K }>;
@@ -38,14 +38,15 @@ async function reachOf(inst: Installation, r: store.RunRow, v: Audience): Promis
 
 /** 끝난 실행에 보일 것. */
 async function finaleOf(inst: Installation, r: store.RunRow, e: OutboundEvent): Promise<Finale | null> {
-  if (e.kind === "cancelled") return { kind: "notice", text: e.payload.by === "system" && e.payload.message.trim() ? e.payload.message : CANCELLED, keep: true };
-  if (e.kind === "failed") return { kind: "notice", text: failureText(e.payload.code, e.payload.message, e.payload.retryable), keep: true };
+  if (e.kind === "cancelled") return { kind: "notice", text: e.payload.by === "system" ? STOPPED_BY_SYSTEM : CANCELLED, keep: true };
+  if (e.kind === "failed") return { kind: "notice", text: failureText(e.payload.code, e.payload.message, e.payload.retryable, r.scope === "person"), keep: true };
   if (e.kind !== "completed") return null;
   const files = e.payload.files.map((f) => f.name).filter(Boolean);
   const text = [e.payload.text.trim() ? e.payload.text : EMPTY_ANSWER, files.length ? `파일: ${files.join(", ")} (라이블리에서 볼 수 있어요)` : ""].filter(Boolean).join("\n\n");
   const reach = await reachOf(inst, r, e.payload.visibleTo);
   if (reach.here) return { kind: "answer", text };
-  return reach.to ? { kind: "private", to: reach.to, text, notice: SENT_PRIVATELY } : { kind: "notice", text: PRIVATE_UNSENT, keep: false };
+  //  보낼 사람을 못 찾았어도 «좁은 답» 이다 — 먼저 보인 부분 답변이 있으면 걷는다. 글은 적지 않는다.
+  return reach.to ? { kind: "private", to: reach.to, text, notice: SENT_PRIVATELY } : { kind: "private", to: null, text: "", notice: PRIVATE_UNSENT };
 }
 
 /** 모르는 실행의 첫 사건 — 그 실행을 낳은 글의 자리를 찾는다. 글이 아니라 다른 계기로 생긴 실행이면 대화의 자리에 보인다. */
@@ -69,7 +70,11 @@ export async function takeEvent(t: DeliveryTarget, e: OutboundEvent): Promise<st
   if (t.workspaceId !== currentWorkspaceId() || e.workspaceId !== t.workspaceId) return drop(e, "다른 워크스페이스의 사건");
   if (!parseConversationKey(t.conversationKey)) return drop(e, "모르는 대화 자리");
   const inst = await openInstallation(t.installationId);
-  if (!inst) return null;   // 지웠거나 꺼진 설치 — 보일 자리가 없다. 다시 보내지 않게 받은 것으로 둔다
+  if (!inst) {
+    //  꺼져 있을 뿐이면 던진다 — 실행 코어가 다시 보내고, 다시 켜면 이어서 보인다. 지운 설치면 보일 자리가 없어 받은 것으로 둔다.
+    if (await installationExists(t.installationId)) throw new Error("다리가 꺼져 있어 사건을 적지 못했습니다");
+    return null;
+  }
   if (!(await store.getRun(e.runId))) await store.ensureRun(await placeOfRun(inst, t, e));
   const before = await store.getRun(e.runId);
   if (!before || before.install !== t.installationId || before.key !== t.conversationKey) return drop(e, "다른 대화의 실행");

@@ -14,10 +14,13 @@ export class FakeSlack {
     this.channels = {};        // channel → conversations.info 의 channel
     this.bots = {};            // token → { user_id, bot_id, team_id, features }
     this.faults = [];          // { method, mode, left }
+    this.after = [];           // { method, fn } — 그 메서드를 한 번 처리한 뒤, 답하기 전에 부른다
     this.seq = 100;
   }
   /** 다음 n 번의 그 메서드를 망가뜨린다 — limited: 429 · lost: 하고도 답하지 않음 · down: 하지 않고 답하지 않음 · error:<이름> */
   fault(method, mode, left = 1) { this.faults.push({ method, mode, left }); }
+  /** 다음 한 번 그 메서드를 처리한 뒤(답하기 전에) fn 을 부른다 — «메신저는 했는데 부른 쪽이 죽었다» 를 만든다. */
+  then(method, fn) { this.after.push({ method, fn }); }
   /** 슬랙처럼 지금 시각(초).차례. skew 는 우리 시계와의 어긋남(초) */
   newTs() { return `${Math.floor(Date.now() / 1000) + (this.skew ?? 0)}.${String(++this.seq).padStart(6, "0")}`; }
   visible(channel, thread) { return this.msgs.filter((m) => !m.deleted && m.channel === channel && (thread === undefined || m.thread === thread) && m.bot_id); }
@@ -29,7 +32,7 @@ export class FakeSlack {
     this.server = http.createServer((req, res) => {
       let raw = "";
       req.on("data", (c) => { raw += c; });
-      req.on("end", () => {
+      req.on("end", async () => {
         const method = (req.url ?? "").replace(/^\/api\//, "");
         const token = String(req.headers.authorization ?? "").replace(/^Bearer /, "");
         let body = {};
@@ -44,6 +47,8 @@ export class FakeSlack {
           if (f.mode.startsWith("error:")) return send(200, { ok: false, error: f.mode.slice(6) });
         }
         const out = this.answer(method, token, body);
+        const h = this.after.findIndex((x) => x.method === method);
+        if (h >= 0) await this.after.splice(h, 1)[0].fn(body, out);
         if (f?.mode === "lost") return undefined;
         return send(200, out);
       });
@@ -75,6 +80,10 @@ export class FakeSlack {
     switch (method) {
       case "auth.test": return { ok: true, user_id: bot.user_id, bot_id: bot.bot_id, team_id: bot.team_id, team: "시험 팀" };
       case "users.info": return this.people[b.user] ? { ok: true, user: { id: b.user, team_id: bot.team_id, ...this.people[b.user] } } : { ok: false, error: "user_not_found" };
+      case "conversations.list": {
+        const ims = [...new Set(this.msgs.filter((m) => m.channel.startsWith("D")).map((m) => m.channel))].map((id) => ({ id, is_im: true, user: `U${id.slice(1)}` }));
+        return { ok: true, channels: b.types === "im" ? ims : [], response_metadata: { next_cursor: "" } };
+      }
       case "conversations.info": return this.channels[b.channel] ? { ok: true, channel: { id: b.channel, ...this.channels[b.channel] } } : { ok: false, error: "channel_not_found" };
       case "conversations.replies": case "conversations.history": {
         const list = this.msgs.filter((m) => m.channel === b.channel && !m.deleted && (method.endsWith("history") ? !m.thread : m.thread === b.ts || m.ts === b.ts)

@@ -26,14 +26,23 @@ export const verifySlackSignature = (signingSecret: string | null, req: { rawBod
   verifyWebhook({ ...SLACK_V0, secret_ref: { owner: "", kind: "", scope_key: "" } }, signingSecret, { ...req, query: {} });
 
 // ── 중계 서명(계정 서버 → 게이트웨이) ─────────────────────────────────────────────────────────────
-export const RELAY_HEADER = "x-lively-slack-relay";
+/** 이름이 x-lvly-tenant 로 시작하는 까닭: 매니지드의 공개 라우터가 바깥 요청에서 그 이름들을 모두 뗀다(lvly-cloud router.ts) — 게이트웨이에 닿은 이 머리는 계정 서버가 붙인 것이다. */
+export const RELAY_HEADER = "x-lvly-tenant-slack-relay";
 const RELAY_TOLERANCE_S = 300;
+/** 중계 서명의 비밀 — 계정 서버와 게이트웨이가 함께 아는 값(워크스페이스 머리를 확인하는 그 비밀). 없는 배포에서는 중계를 받지 않는다. */
+export const relaySecret = (): string | null => process.env.LIVELY_TENANT_HEADER_SECRET?.trim() || null;
 /** 공유 비밀을 그대로 서명 열쇠로 쓰지 않는다 — 같은 비밀을 쓰는 다른 확인(워크스페이스 머리)과 섞이지 않게 쓰임 이름으로 한 번 갈라 쓴다. */
 const relayKey = (secret: string): Buffer => crypto.createHmac("sha256", secret).update("lively-slack-relay/v1").digest();
 const relayMac = (secret: string, o: { workspaceId: string; bridgeId: string; ts: number }, rawBody: Buffer): string =>
   crypto.createHmac("sha256", relayKey(secret)).update(`v1:${o.ts}:${o.workspaceId}:${o.bridgeId}:`).update(rawBody).digest("hex");
-/** 계정 서버가 싣는 머리 값 — lvly-cloud control/src/slackevents.ts 가 같은 꼴로 만든다(두 쪽 시험이 같은 예시 값을 맞춘다). */
+/** 계정 서버가 싣는 머리 값 — lvly-cloud control/src/slackagent.ts 가 같은 꼴로 만든다(두 쪽 시험이 같은 예시 값을 맞춘다). */
 export const signRelay = (secret: string, o: { workspaceId: string; bridgeId: string; ts: number }, rawBody: Buffer): string => `t=${o.ts},v1=${relayMac(secret, o, rawBody)}`;
+
+/**
+ * 계정 서버가 넘긴 요청인가(본문을 읽기 전의 어림) — 무인증 입구의 실패 상한에서 뺀다: 남이 틀린 요청을 몰아쳐 그 상한을 채워도 진짜 이벤트는 들어온다.
+ *  확인이 아니다 — 본문을 읽은 뒤 verifyRelay 로 똑같이 확인한다. 머리를 떼 주는 라우터가 없는 배포(비밀이 없다)에서는 늘 false 다.
+ */
+export const looksRelayed = (secret: string | null, headers: Headers): boolean => !!secret && /^t=\d{1,12},v1=[0-9a-f]{64}$/.test((headers[RELAY_HEADER] ?? "").trim());
 
 export function verifyRelay(secret: string | null, o: { workspaceId: string; bridgeId: string; header: string | undefined; nowSec: number }, rawBody: Buffer): Verdict {
   if (!secret) return { ok: false, reason: "중계 비밀이 없는 배포입니다 — 이 다리는 라이블리 매니지드에서만 받습니다" };

@@ -131,6 +131,19 @@ export class SlackMessenger implements MessengerAdapter {
   async post(at: OutPlace, m: OutMessage): Promise<string> { return (await this.send(at, m)).ref; }
   /** 사람 id 를 channel 로 보내면 그 사람과의 1:1 자리에 올라간다(chat.postMessage «Post to a direct message channel»). 자리를 여는 권한이 따로 필요 없다. */
   async direct(externalId: string, m: OutMessage): Promise<{ channel: string; ref: string }> { return this.send({ channel: externalId, thread: null }, m); }
+  async directPlace(externalId: string): Promise<string | null> {
+    let cursor = "";
+    for (let page = 0; page < 10; page++) {
+      let b: Record<string, unknown>;
+      try { b = await this.call("conversations.list", { types: "im", limit: 1000, ...(cursor ? { cursor } : {}) }, { json: false }); }
+      catch (e) { if (e instanceof MessengerError && e.kind === "refused") return null; throw e; }
+      const hit = (Array.isArray(b.channels) ? b.channels : []).map(objOf).find((c) => c.user === externalId);
+      if (hit) return sOf(hit.id);
+      cursor = sOf(objOf(b.response_metadata).next_cursor) ?? "";
+      if (!cursor) return null;
+    }
+    return null;
+  }
   async edit(at: OutPlace, ref: string, m: OutMessage): Promise<void> { await this.call("chat.update", { channel: at.channel, ts: ref, ...messageArgs(m, m.rich === true) }); }
   async remove(at: OutPlace, ref: string): Promise<void> { await this.call("chat.delete", { channel: at.channel, ts: ref }); }
 

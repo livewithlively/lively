@@ -103,6 +103,11 @@ test("P4 승인 — 하나만 · 아는 값만", () => {
   assert.equal(answerOf(p, [2]), null, "승인에 없는 값은 넘기지 않는다");
   assert.equal(answerOf(p, [9]), null);
   assert.equal(answerOf(ask(), [0, 1]), null, "하나만 고르는 물음");
+  //  글로 하는 승인은 단추에 적힌 글자 그대로만 — 번호나 짧은 말이 뜻하지 않게 허락이 되지 않게.
+  const f = facts({ open: [run({ stage: "waiting" })], prompts: [ask({ kind: "approval", options: [{ id: "once", label: "이번만 허용" }, { id: "deny", label: "거절" }] })] });
+  for (const t of ["1", "1번", "2", "응", "허용"]) assert.deepEqual(decidePost(post({ root: "100.1", text: t }), f, ON, NOW), { do: "followup", runId: "r1" }, t);
+  assert.deepEqual(decidePost(post({ root: "100.1", text: "이번만 허용" }), f, ON, NOW), { do: "approval", token: "tok", choice: "once" });
+  assert.deepEqual(decidePost(post({ root: "100.1", text: "거절" }), f, ON, NOW), { do: "approval", token: "tok", choice: "deny" });
 });
 
 test("P5 걸린 물음이 둘이면 꼭대기 글의 번호를 짐작해 답으로 넘기지 않는다", () => {

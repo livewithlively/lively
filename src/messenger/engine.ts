@@ -4,7 +4,7 @@
 import crypto from "node:crypto";
 import os from "node:os";
 import { logger } from "../log.js";
-import type { DeliveryTarget, MessengerPort, OutboundEvent } from "../agent-runtime/contract.js";
+import type { DeliveryTarget, MessengerPort, OutboundEvent, RuntimePort } from "../agent-runtime/contract.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import { shortError } from "../org/bridge/plan.js";
 import { backoffMs, draw } from "./display.js";
@@ -16,7 +16,8 @@ import * as store from "./store.js";
 
 const ME = `${os.hostname()}:${process.pid}:${crypto.randomBytes(4).toString("hex")}`;
 const LEASE_S = 90;
-const TRIES_MAX = 6;
+/** 받은 일 하나를 다시 해 보는 횟수 — 약 2분. 그동안 같은 대화의 뒷일은 기다린다(차례를 지킨다). */
+const TRIES_MAX = 8;
 let clock: () => number = () => Date.now();
 /** 시험 전용 — 시계를 바꾼다(null 이면 되돌린다). */
 export function setMessengerClockForTest(f: (() => number) | null): void { clock = f ?? (() => Date.now()); }
@@ -65,8 +66,9 @@ export function kick(runId: string): void {
       const at = await draw(runId, { me: ME, now: clock, open: openInstallation });
       if (at !== null) wakeAt(key, at, () => kick(runId));
     } catch (e) {
+      //  자리를 잡지도 놓지도 못했다(표에 닿지 못한다) — 까닭이 다른 고장은 draw 가 간격을 적고 돌아온다.
       logger.warn({ run: runId, err: shortError(e) }, "[messenger] 그리지 못했다 — 잠시 뒤 다시");
-      wakeAt(key, clock() + 5_000, () => kick(runId));
+      wakeAt(key, clock() + 30_000, () => kick(runId));
     }
   });
 }
@@ -134,15 +136,20 @@ export async function sweepMessenger(): Promise<void> {
   if (!(await store.hasOpenWork())) return;
   for (const c of await store.openInboxes(100)) drain(c);
   for (const id of await store.expirePrompts()) kick(id);
-  //  한동안 사건이 없는 실행 — 놓친 사건이 있으면 채운다(보내는 쪽이 포기했거나 우리가 받다 죽었다).
   const rt = runtimePort();
-  if (rt) {
-    for (const r of await store.quietRuns(120, 20)) {
-      const missed = await rt.eventsSince(r.runId, r.lastSeq).catch(() => []);
-      for (const e of missed) await takeEvent({ workspaceId: e.workspaceId, installationId: r.install, conversationKey: r.key }, e);
-    }
-  }
+  if (rt) single(here("catch-up"), () => catchUp(rt));   // 실행 코어와 메신저에 묻는 일이다 — 다리 맞추기를 붙잡지 않게 뒤에서 한다
   for (const id of await store.dueRuns(200)) kick(id);
+}
+/** 한동안 사건이 없는 실행 — 놓친 사건이 있으면 채운다(보내는 쪽이 포기했거나 우리가 받다 죽었다). */
+async function catchUp(rt: RuntimePort): Promise<void> {
+  for (const r of await store.quietRuns(20)) {
+    try {
+      for (const e of await rt.eventsSince(r.runId, r.lastSeq)) {
+        const id = await takeEvent({ workspaceId: e.workspaceId, installationId: r.install, conversationKey: r.key }, e);
+        if (id) kick(id);
+      }
+    } catch (e) { logger.warn({ run: r.runId, err: shortError(e) }, "[messenger] 놓친 사건을 채우지 못했다 — 다음 정비에"); }
+  }
 }
 
 /** 시험 전용 — 뒷일이 모두 끝날 때까지 기다린다(타이머로 미룬 것은 빼고). */

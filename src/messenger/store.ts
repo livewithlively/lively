@@ -114,7 +114,7 @@ export async function aheadLines(c: Conv): Promise<{ lines: ContextLine[]; start
 export async function conversationTook(c: Conv, runtimeId: string, requester: string): Promise<void> {
   await itemsPool.query(`UPDATE ${T_CONV} SET runtime_id = $3, last_requester = $4, ahead_lines = '[]'::jsonb, updated_at = now() WHERE installation_id = $1 AND conversation_key = $2`, [c.install, c.key, runtimeId, requester]);
 }
-/** 시작하지 못한 대화의 행을 걷는다 — 남겨 두면 그 스레드의 글을 앱으로 넘기던 종전 경로가 막힌다. */
+/** 시작하지 못한 대화의 앞 글을 지운다. */
 export async function forgetUnstarted(c: Conv): Promise<void> {
   await itemsPool.query(`UPDATE ${T_CONV} SET ahead_lines = '[]'::jsonb WHERE installation_id = $1 AND conversation_key = $2 AND runtime_id IS NULL`, [c.install, c.key]);
 }
@@ -138,13 +138,13 @@ export async function factsOf(c: Conv): Promise<ConversationFacts> {
 export interface RunRow extends Conv {
   runId: string; channel: string; thread: string | null; sourceTs: string | null; scope: "person" | "group" | "channel"; outside: boolean;
   requester: string | null; title: string | null; ahead: number; stopToken: string;
-  view: RunView; finale: Finale | null; shown: Shown; capsOff: string[]; rev: number; attempts: number; createdAt: number; endedAt: number | null; settled: boolean;
+  view: RunView; finale: Finale | null; shown: Shown; capsOff: string[]; rev: number; attempts: number; error: string | null; createdAt: number; endedAt: number | null; settled: boolean;
 }
 const runOf = (x: Row): RunRow => ({
   install: String(x.installation_id), key: String(x.conversation_key), runId: String(x.run_id), channel: String(x.channel), thread: str(x.thread), sourceTs: str(x.source_ts),
   scope: String(x.scope) as RunRow["scope"], outside: x.outside === true, requester: str(x.requester), title: str(x.title), ahead: Number(x.ahead), stopToken: String(x.stop_token),
   view: x.view as RunView, finale: (x.finale as Finale | null) ?? null, shown: { ...emptyShown(), ...(x.shown as Shown) }, capsOff: (x.caps_off as string[]) ?? [],
-  rev: Number(x.rev), attempts: Number(x.attempts), createdAt: ms(x.created_at) ?? 0, endedAt: ms(x.ended_at), settled: x.settled_at !== null,
+  rev: Number(x.rev), attempts: Number(x.attempts), error: str(x.error), createdAt: ms(x.created_at) ?? 0, endedAt: ms(x.ended_at), settled: x.settled_at !== null,
 });
 export interface NewRun extends Conv { runId: string; channel: string; thread: string | null; sourceTs: string | null; scope: RunRow["scope"]; outside: boolean; requester: string | null; title: string | null }
 
@@ -222,9 +222,17 @@ export async function othersOpen(r: RunRow): Promise<boolean> {
 export async function dueRuns(limit: number): Promise<string[]> {
   return (await rows(`SELECT run_id FROM ${T_RUN} WHERE settled_at IS NULL AND next_at <= now() AND (lease_until IS NULL OR lease_until < now()) ORDER BY next_at LIMIT $1`, [limit])).map((x) => String(x.run_id));
 }
-/** 한동안 사건이 없는 열린 실행 — 놓친 사건을 실행 코어에 묻는다. */
-export async function quietRuns(sec: number, limit: number): Promise<Array<{ runId: string; lastSeq: number; install: string; key: string }>> {
-  return (await rows(`SELECT run_id, installation_id, conversation_key, (view->>'lastSeq')::int AS seq FROM ${T_RUN} WHERE ended_at IS NULL AND settled_at IS NULL AND updated_at < now() - make_interval(secs => $1::int) ORDER BY updated_at LIMIT $2`, [sec, limit]))
+/**
+ * 한동안 사건이 없는 열린 실행 — 놓친 사건을 실행 코어에 묻는다. 물은 때를 적어 돌아가며 보고, 오래 조용한 것일수록 뜸하게 본다(조용한 지 두 시간이면 12분마다 · 길어도 30분마다):
+ *  답을 기다리느라 며칠씩 조용한 실행이 많아도 방금 놓친 실행의 차례가 밀리지 않게.
+ */
+export async function quietRuns(limit: number): Promise<Array<{ runId: string; lastSeq: number; install: string; key: string }>> {
+  return (await rows(
+    `UPDATE ${T_RUN} SET checked_at = now() WHERE id IN (
+       SELECT id FROM ${T_RUN} WHERE ended_at IS NULL AND settled_at IS NULL AND updated_at < now() - interval '2 minutes'
+          AND (checked_at IS NULL OR checked_at < updated_at OR checked_at < now() - LEAST(interval '30 minutes', GREATEST(interval '2 minutes', (now() - updated_at) / 10)))
+        ORDER BY GREATEST(updated_at, checked_at) LIMIT $1 FOR UPDATE SKIP LOCKED)
+     RETURNING run_id, installation_id, conversation_key, (view->>'lastSeq')::int AS seq`, [limit]))
     .map((x) => ({ runId: String(x.run_id), lastSeq: Number(x.seq ?? 0), install: String(x.installation_id), key: String(x.conversation_key) }));
 }
 
@@ -235,12 +243,15 @@ export interface PromptRow extends Conv {
   id: number; token: string; runId: string; kind: "choice" | "approval"; waitId: string; approvalId: string | null; body: PromptBody | null;
   options: Array<{ id: string; label: string; description?: string }>; multiple: boolean; allowText: boolean; answerers: string[]; private: boolean; thread: string | null;
   posts: PromptPost[]; state: "new" | "open" | "sending" | "answered" | "closed"; answer: string | null; answeredBy: string | null; expiresAt: number | null; drawn: boolean;
+  /** 올리려 한 적이 있다 — 있으면 다시 올리기 전에 먼저 찾아본다 */
+  tried: boolean; createdAt: number;
 }
 const promptOf = (x: Row): PromptRow => ({
   install: String(x.installation_id), key: String(x.conversation_key), id: Number(x.id), token: String(x.token), runId: String(x.run_id), kind: x.kind === "approval" ? "approval" : "choice",
   waitId: String(x.wait_id), approvalId: str(x.approval_id), body: (x.body as PromptBody | null) ?? null, options: (x.options as PromptRow["options"]) ?? [],
   multiple: x.multiple === true, allowText: x.allow_text === true, answerers: (x.answerers as string[]) ?? [], private: x.private === true, thread: str(x.thread),
   posts: (x.posts as PromptPost[]) ?? [], state: String(x.state) as PromptRow["state"], answer: str(x.answer), answeredBy: str(x.answered_by), expiresAt: ms(x.expires_at), drawn: x.drawn === true,
+  tried: x.tried_at !== null, createdAt: ms(x.created_at) ?? 0,
 });
 export async function addPrompt(db: pg.PoolClient, r: RunRow, p: {
   kind: "choice" | "approval"; waitId: string; approvalId: string | null; body: PromptBody; options: PromptRow["options"]; multiple: boolean; allowText: boolean;
@@ -264,6 +275,8 @@ export async function privateAsk(runId: string): Promise<"choice" | "approval" |
 export async function undrawnPrompts(runId: string): Promise<PromptRow[]> {
   return (await rows(`SELECT * FROM ${T_ASK} WHERE run_id = $1 AND NOT drawn ORDER BY id`, [runId])).map(promptOf);
 }
+/** 올리기 전에 적는다 — 올린 뒤 적기 전에 죽어도 다음에 찾아보게. */
+export async function promptTrying(id: number): Promise<void> { await itemsPool.query(`UPDATE ${T_ASK} SET tried_at = now() WHERE id = $1`, [id]); }
 export async function promptPosted(id: number, posts: PromptPost[], done: boolean): Promise<void> {
   await itemsPool.query(`UPDATE ${T_ASK} SET posts = $2::jsonb, drawn = CASE WHEN state IN ('new','open','sending') THEN $3 ELSE false END, state = CASE WHEN state = 'new' AND $3 THEN 'open' ELSE state END WHERE id = $1`, [id, JSON.stringify(posts), done]);
 }
@@ -290,11 +303,11 @@ export async function closePrompt(p: PromptRow, answer: { text: string; by: stri
 export async function closePrompts(db: pg.PoolClient, runId: string): Promise<void> {
   await db.query(`UPDATE ${T_ASK} SET state = 'closed', closed_at = now(), drawn = false WHERE run_id = $1 AND state IN ('new','open')`, [runId]);
 }
+/** 기한이 지난 물음을 닫고 그 실행을 다시 그리게 한다 — 한 문장이라 사이에서 끊기지 않는다. */
 export async function expirePrompts(): Promise<string[]> {
-  const out = await rows(`UPDATE ${T_ASK} SET state = 'closed', closed_at = now(), drawn = false WHERE state IN ('new','open') AND expires_at <= now() RETURNING run_id`);
-  const ids = [...new Set(out.map((x) => String(x.run_id)))];
-  for (const id of ids) await withTx((db) => wakeRun(db, id));
-  return ids;
+  return (await rows(
+    `WITH late AS (UPDATE ${T_ASK} SET state = 'closed', closed_at = now(), drawn = false WHERE state IN ('new','open') AND expires_at <= now() RETURNING run_id)
+     UPDATE ${T_RUN} SET rev = rev + 1, next_at = now(), settled_at = NULL WHERE run_id IN (SELECT run_id FROM late) RETURNING run_id`)).map((x) => String(x.run_id));
 }
 /** 다시 그리게 한다. 이미 다 보인 실행이면(끝난 뒤 물음 글만 고칠 일) 다시 연다. */
 async function wakeRun(db: pg.PoolClient, runId: string): Promise<void> {
@@ -307,8 +320,14 @@ export async function hasOpenWork(): Promise<boolean> {
 }
 
 // ── 정비 ────────────────────────────────────────────────────────────────────────────────────
-/** 보존 — 받은 일 7일 · 실행 · 물음 · 발송 30일 · 대화 180일 · 계정 연결 1일. */
+/** 보존 — 받은 일 · 부르지 않은 앞 글 7일 · 실행 · 물음 · 발송 30일 · 대화의 자리 180일 · 계정 연결 1일. */
 export async function pruneMessenger(): Promise<void> {
+  //  실행 코어가 끝을 알려 주지 못한 실행 — 두 주 동안 아무 일이 없으면 닫고 글을 지운다(물음의 기한은 이보다 짧다).
+  await itemsPool.query(
+    `UPDATE ${T_RUN} SET ended_at = COALESCE(ended_at, now()), settled_at = now(), lease_until = NULL, lease_by = NULL, title = NULL, finale = NULL, error = '오래 소식이 없어 닫았습니다',
+            view = view || '{"text":"","note":""}'::jsonb, shown = shown || '{"text":"","pending":null,"layout":null,"done":true}'::jsonb
+      WHERE settled_at IS NULL AND updated_at < now() - interval '14 days'`);
+  await itemsPool.query(`UPDATE ${T_CONV} SET ahead_lines = '[]'::jsonb WHERE ahead_lines <> '[]'::jsonb AND updated_at < now() - interval '7 days'`);
   await itemsPool.query(`DELETE FROM ${T_IN} WHERE created_at < now() - interval '7 days'`);
   await itemsPool.query(`DELETE FROM ${T_ASK} WHERE created_at < now() - interval '30 days'`);
   await itemsPool.query(`DELETE FROM ${T_RUN} WHERE created_at < now() - interval '30 days' AND (settled_at IS NOT NULL OR ended_at IS NOT NULL)`);
