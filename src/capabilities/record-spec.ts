@@ -683,7 +683,7 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
       note_md: str("메모(막힌 것 · 논의할 것)"),
       check: objs("[{id, done}] — 끝냄 표시만 바꿀 줄"),
       clear: strs("비울 칸 이름 — note_md"),
-      base_updated_at: str("보던 판 — scrum_get 으로 읽은 그날의 updated_at(아직 없던 날이면 ''). 주면 그 사이 그날이 바뀌었을 때 쓰지 않고 stale(409)로 답한다 — 다시 읽어 합친 뒤 적는다. 생략 = 확인 없이 적는다"),
+      base_updated_at: str("보던 판 — scrum_get 으로 읽은 그날의 updated_at(아직 없던 날이면 'none'). 주면 그 사이 그날이 바뀌었을 때 쓰지 않고 stale(409)로 답한다 — 다시 읽어 합친 뒤 적는다. 생략 = 확인 없이 적는다"),
       op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),
     },
   },

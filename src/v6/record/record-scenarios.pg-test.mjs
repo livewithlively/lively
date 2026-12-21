@@ -296,12 +296,12 @@ try {
     const seen = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
     const fresh = await h.call(who.sales(T("2027-05-04", 10)), "scrum_write", { day: "2027-05-04", plan: [...seen.plan.map((l) => ({ id: l.id, body: l.body })), { body: "다른 창에서 더한 줄" }], base_updated_at: iso(seen.updated_at) });
     const stale = await h.blocked(who.sales(T("2027-05-04", 11)), "scrum_write", { day: "2027-05-04", plan: [{ id: seen.plan[0].id, body: "옛 화면에서 고친 줄" }], base_updated_at: iso(seen.updated_at) }, "stale", "P6 옛 판을 보고 통째로 맞춘다");
-    await h.blocked(who.sales(T("2027-05-04", 11)), "scrum_write", { day: "2027-05-04", note_md: "옛 판", base_updated_at: "" }, "stale", "P6 없던 날이라 믿고 적는데 그날이 이미 있다");
+    await h.blocked(who.sales(T("2027-05-04", 11)), "scrum_write", { day: "2027-05-04", note_md: "옛 판", base_updated_at: "none" }, "stale", "P6 없던 날이라 믿고 적는데 그날이 이미 있다");
     const after = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
     const nextOk = await h.call(who.sales(T("2027-05-04", 12)), "scrum_write", { day: "2027-05-04", plan: after.plan.map((l) => ({ id: l.id, body: l.body })), base_updated_at: iso(after.updated_at) });
-    const newDay = await h.call(who.sales(T("2027-05-07", 9)), "scrum_write", { day: "2027-05-07", plan: [{ body: "새 날의 첫 줄" }], base_updated_at: "" });
+    const newDay = await h.call(who.sales(T("2027-05-07", 9)), "scrum_write", { day: "2027-05-07", plan: [{ body: "새 날의 첫 줄" }], base_updated_at: "none" });
     await h.blocked(who.sales(T("2027-05-04", 12)), "scrum_write", { day: "2027-05-04", plan: [{ body: "틀린 판" }], base_updated_at: "어제쯤" }, "incomplete", "P6 판이 시각이 아니다");
-    chk("P6 보던 판이 같으면 쓰고 새 판(updated_at)을 돌려준다 · 다르면 쓰지 않는다(그 사이 더한 줄이 남는다) · 없던 날은 '' 로 처음 쓴다",
+    chk("P6 보던 판이 같으면 쓰고 새 판(updated_at)을 돌려준다 · 다르면 쓰지 않는다(그 사이 더한 줄이 남는다) · 없던 날은 'none' 으로 처음 쓴다",
       iso(fresh.updated_at) === iso(after.updated_at) && iso(fresh.updated_at) !== iso(seen.updated_at) && stale.status === 409 && stale.extra?.updated_at === iso(after.updated_at)
       && after.plan.some((l) => l.body === "다른 창에서 더한 줄") && !after.plan.some((l) => l.body === "옛 화면에서 고친 줄") && after.note_md !== "옛 판"
       && iso(nextOk.updated_at) !== iso(after.updated_at) && newDay.plan === 1, { fresh: fresh.updated_at, seen: seen.updated_at, after: after.updated_at, stale: stale.extra, plan: after.plan.map((l) => l.body) });

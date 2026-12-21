@@ -213,16 +213,18 @@ function doFlush(key?: any, keepalive?: boolean) {
     //  다만 보던 글은 합칠 때의 내 글(mine)로 옮긴다 — 그 글은 이미 서버에 있으니, 같은 칸에서 계속 쓰면 그것을 고친 것이지 남이 더한 줄이 아니다.
     //  보던 글을 그대로 두면 쓰다 만 글이 «보던 글에 없던 줄» 로 남아 고칠 때마다 한 줄씩 쌓였다.
     if (!p.merged && res && res.updated_at) { syncPt[key] = { ver: String(res.updated_at), fields: Object.assign({}, syncPt[key] && syncPt[key].fields, p.fields) }; delete mergeSaid[key]; }
-    else if (p.merged && p.mine && syncPt[key]) syncPt[key] = { ver: syncPt[key].ver, fields: Object.assign({}, syncPt[key].fields, p.mine) };
+    //  합쳐 보낸 것 — 칸은 여전히 옛 판 위에 있지만 칸의 글은 보낸 그대로(mine)다. 다음 저장의 보던 글을 그것으로 옮겨야 칸에서 고친 줄이 옛 줄과 둘로 남지 않는다.
+    if (p.merged) syncPt[key] = { ver: p.syncVer, fields: Object.assign({}, syncPt[key] && syncPt[key].fields, p.mine) };
+    if (!pend[key] && !later[key]) { restoredDrafts[key] = 1; delete staleN[key]; }   // 확인된 글 — 기기에 남은 옛 것을 되살리지 않는다
     var nx = later[key]; delete later[key];
-    if (nx) { pend[key] = { table: nx.table, match: nx.match, fields: Object.assign({}, pend[key] && pend[key].fields, nx.fields) }; flush(key); }
+    if (nx) { pend[key] = { table: nx.table, match: nx.match, fields: Object.assign({}, nx.fields, pend[key] && pend[key].fields) }; flush(key); }   // pend 가 later 보다 새것이다
     savedBase(key, p.fields);
     keepDrafts();
     setSaveState();
   }, function (err) {
+    if (err && err.status === 409 && err.body && err.body.code === 'stale') return mergeStale(key, p);   // 다시 읽어 합칠 때까지 flying 에 둔다(그 사이 refresh 가 칸 · 보던 판을 옮기지 않게)
     delete flying[key]; flyingN--; failN++;
     var now = pend[key];
-    if (err && err.status === 409 && err.body && err.body.code === 'stale') return mergeStale(key, p);
     if (err && err.status === 400 && err.body && err.body.code === 'unknown_input' && p.ver !== undefined) {
       //  보던 판을 모르는 옛 서버 — 확인 없이(종전처럼) 곧바로 다시 보낸다. 입력 검사에서 막혀 아무것도 쓰이지 않았다.
       noBaseCheck = true; failN = Math.max(0, failN - 1);
@@ -233,7 +235,7 @@ function doFlush(key?: any, keepalive?: boolean) {
     if (unsure(err)) {
       //  닿았는지 모른다 — 같은 몸통 · 같은 열쇠로 먼저 다시. 그 사이 고친 것은 뒤로(later).
       if (now) later[key] = { table: now.table, match: now.match, fields: Object.assign({}, later[key] && later[key].fields, now.fields) };
-      pend[key] = { table: p.table, match: p.match, fields: p.fields, op: p.op, ver: p.ver, merged: p.merged, mine: p.mine, exact: true };
+      pend[key] = { table: p.table, match: p.match, fields: p.fields, op: p.op, ver: p.ver, merged: p.merged, mine: p.mine, syncVer: p.syncVer, exact: true };
     } else {
       //  서버가 거절했다(쓰지 않았다) — 그 사이 고친 것과 합쳐 새 열쇠로 다시. 합쳐 보낸 것이면 합치기 전의 내 글로(다음 저장이 다시 합친다 — 합친 글에 든 남의 줄을 내 줄로 여기지 않게).
       pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, now && now.fields) };
@@ -295,7 +297,7 @@ function mergeText(f: string, server: any, mine: any): any {
 //  plan · extra 는 통째로 맞추기라, 옛 화면에서 한 글자만 고쳐도 그 사이 다른 곳(세션 · 다른 창)에서 더한 줄이 지워졌다.
 //  판이 다르면 서버는 쓰지 않고 stale 로 답하고, 화면은 그날을 다시 읽어 세 갈래로 합친 뒤(보던 글 · 내 글 · 서버 글) 다시 보낸다.
 //  syncPt[key] = 칸의 글이 서 있는 판과 그때의 글. 다시 읽기는 그 칸을 쓰고 있지 않고 보낼 것도 없을 때만 옮긴다(쓰는 칸은 다시 읽은 글로 바뀌지 않는다).
-var syncPt: any = {}, lastWs: Array<[string, string]> = [], noBaseCheck = false, mergeSaid: any = {};
+var syncPt: any = {}, lastWs: Array<[string, string]> = [], noBaseCheck = false, mergeSaid: any = {}, staleN: any = {};
 function editingDay(day: string): boolean {
   var a = doc.activeElement;
   return !!(compose && compose.el && a && compose.el.contains(a) && (compose.day === day || compose.pd === day));
@@ -304,7 +306,7 @@ function verFor(key: string, p: any): string | undefined {
   if (p.table !== 'scrums' || noBaseCheck) return undefined;
   if (syncPt[key]) return syncPt[key].ver;
   var d = p.match.day;   // 읽은 범위 안인데 줄이 없던 날 = 아직 없던 날('')
-  return lastWs.some(function (w) { return d >= w[0] && d <= w[1]; }) ? '' : undefined;
+  return lastWs.some(function (w) { return d >= w[0] && d <= w[1]; }) ? 'none' : undefined;   // 'none' = 아직 없던 날(REST 는 빈 글자를 버린다)
 }
 function noteSyncPts(): void {
   if (!S.me) return;
@@ -312,7 +314,7 @@ function noteSyncPts(): void {
     if (String(r.member) !== String(S.me.id)) return;
     var key = keyFor('scrums', { member: r.member, day: r.day });
     if (pend[key] || later[key] || flying[key] || editingDay(r.day)) return;
-    syncPt[key] = { ver: r.ver || '', fields: { plan: r.plan, extra: r.extra, note: r.note } };
+    syncPt[key] = { ver: r.ver || 'none', fields: { plan: r.plan, extra: r.extra, note: r.note } };
     delete mergeSaid[key];
   });
 }
@@ -345,20 +347,25 @@ function merge3(f: string, base: any, mine: any, server: any): any {
 /** stale — 그날을 다시 읽어 합치고 곧바로 다시 보낸다. 칸이 아직 그 글을 모르므로 보던 판은 그대로 둔다(다음 저장도 다시 합친다). */
 function mergeStale(key: string, p: any): Promise<void> {
   var d = p.match.day;
+  var base = (syncPt[key] && syncPt[key].fields) || {}, syncVer = p.merged ? p.syncVer : p.ver;   // 보낼 때의 보던 판 — 읽는 사이 refresh 가 옮겨도 이것으로 합친다
   return api(`/api/ui/record/scrum?from=${d}&to=${d}&owner=me`).then(function (res: any) {
+    delete flying[key]; flyingN--;
     var e = ((res && res.entries) || []).filter(function (x: any) { return x && x.day === d; })[0] || null;
     var srv: any = { plan: e ? itemsJson(e.plan) : '[]', extra: e ? itemsJson(e.extra) : '[]', note: (e && e.note_md) || '' };
     var nx = later[key]; delete later[key];
     //  내 글 = 칸의 글(합쳐 보낸 것이 다시 stale 이면 합치기 전의 내 글 — 합친 글에 든 남의 줄을 내 줄로 여기지 않게)
-    var mine = Object.assign({}, p.mine || p.fields, nx && nx.fields, pend[key] && pend[key].fields), base = (syncPt[key] && syncPt[key].fields) || {}, out: any = {};
+    var mine = Object.assign({}, p.merged ? p.mine : p.fields, nx && nx.fields, pend[key] && pend[key].fields), out: any = {};
     Object.keys(mine).forEach(function (f) { out[f] = merge3(f, base[f], mine[f], srv[f]); });
-    if (!syncPt[key]) syncPt[key] = { ver: p.ver, fields: {} };   // 없던 날로 보고 보냈다 — 합쳐 저장한 뒤에도 이 판으로 다시 합치게
-    pend[key] = { table: p.table, match: p.match, fields: out, ver: (e && e.updated_at) ? String(e.updated_at) : '', merged: true, mine: mine };
+    pend[key] = { table: p.table, match: p.match, fields: out, ver: (e && e.updated_at) ? String(e.updated_at) : 'none', merged: true, mine: mine, syncVer: syncVer };
     applyLocal(p.table, p.match, out);
     keepDrafts();
     if (!mergeSaid[key]) { mergeSaid[key] = 1; toast('다른 곳에서 바뀐 글과 합쳐 저장합니다.'); }
-    flush(key);
+    //  거듭 stale 이면(서로 어긋난 채 도는 것) 늦춰 가며 다시 — 요청이 쏟아지지 않게
+    staleN[key] = (staleN[key] || 0) + 1;
+    if (staleN[key] <= 3) flush(key);
+    else { clearTimeout(flushT[key]); flushT[key] = setTimeout(function () { flush(key); }, Math.min(30000, 2000 * Math.pow(2, Math.min(staleN[key] - 3, 4)))); setSaveState({}); }
   }, function (err: any) {
+    delete flying[key]; flyingN--; failN++;
     var now = pend[key];
     pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, now && now.fields) };   // 다시 읽지 못했다 — 내 글로 두고 다시(위와 같은 까닭)
     setSaveState(err);

@@ -7296,7 +7296,7 @@
   "rest": [
    "POST /api/ui/record/scrum"
   ],
-  "input_hash": "8a9b8e0e9cfe9f19"
+  "input_hash": "d270d9139a752cad"
  },
  {
   "name": "retro_write",

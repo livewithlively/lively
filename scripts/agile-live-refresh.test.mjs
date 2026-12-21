@@ -60,7 +60,8 @@ function setup() {
     if (m === 'POST' && u.endsWith('/record/scrum')) {
       if (body.op_key && fx.ops[body.op_key]) return JSON.parse(JSON.stringify(fx.ops[body.op_key]));   // like record_op: replay, do not write again
       if (fx.oldServer && body.base_updated_at !== undefined) { const e = new Error('모르는 입력: base_updated_at'); e.status = 400; e.body = { code: 'unknown_input' }; return Promise.reject(e); }
-      if (body.base_updated_at !== undefined && body.base_updated_at !== ver(body.day)) {   // like scrum_write base_updated_at (#6578 F)
+      if (body.base_updated_at === '') delete body.base_updated_at;   // like REST restParse: an empty string is «not given»
+      if (body.base_updated_at !== undefined && (body.base_updated_at === 'none' ? '' : body.base_updated_at) !== ver(body.day)) {   // like scrum_write base_updated_at (#6578 F)
         fx.stale++; const e = new Error('stale'); e.status = 409; e.body = { code: 'stale', updated_at: ver(body.day) || null }; return Promise.reject(e);
       }
       const prev = fx.srv[body.day] || [];
@@ -81,6 +82,7 @@ function setup() {
     if (fx.hook) { const r = fx.hook(c); if (r !== undefined) return r; }
     return serve(url, opts);
   };
+  fx.serve = serve;
   window.fixtureApi = make('A'); window.fixtureApi2 = make('B');
   window.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   window.until = async (fn, ms) => { for (let t = 0; t < ms; t += 100) { if (fn()) return true; await sleep(100); } return !!fn(); };
@@ -245,6 +247,9 @@ const SCENARIOS = {
     ok(bodies().includes('다른 곳에서 적은 줄') && bodies().includes('화면 검토 끝') && !bodies().includes('화면 검토'), 'old screen overwrote a line added elsewhere: ' + JSON.stringify(bodies()));
     ok(document.activeElement === ta && ta.value === '화면 검토 끝' && ta.selectionStart === ta.value.length, 'merge moved focus or cursor of the line being written');
     ok(JSON.stringify(fx.srv[fx.today].map((l) => l.body).slice(0, 2)) === JSON.stringify(['화면 검토 끝', '앱 확인']), 'merge moved the edited line out of place: ' + JSON.stringify(fx.srv[fx.today]));
+    type(c, 0, '화면 검토 끝나면 확인'); await sleep(3000);   // keep typing in the merged line: no second copy
+    ok(bodies().filter((b) => b.startsWith('화면 검토')).length === 1 && bodies().includes('화면 검토 끝나면 확인'), 'typing on after a merge left a duplicate line: ' + JSON.stringify(bodies()));
+    type(c, 0, '화면 검토 끝'); await sleep(3000);
     type(c, 1, '앱 확인 끝');   // the focused editor still does not show the merged line; its next save must not drop it
     await sleep(3000);
     ok(bodies().includes('다른 곳에서 적은 줄') && bodies().includes('앱 확인 끝') && !bodies().includes('앱 확인'), 'next save from the still-focused editor dropped the merged line: ' + JSON.stringify(bodies()));
@@ -331,6 +336,30 @@ const SCENARIOS = {
     const b = fx.srv[fx.today].map((l) => l.body);
     ok(rejected === 1, 'merged save was never sent');
     ok(b.includes('화면 검토 끝') && !b.includes('다른 곳에서 적은 줄'), 'line deleted elsewhere came back after a rejected merged save: ' + JSON.stringify(b));
+  },
+  // F on a day that had no entry when the screen read it (REST drops an empty base, so the client must send a real marker).
+  async 'F stale new day'(ok) {
+    delete fx.srv[fx.today];
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    await sleep(800);
+    const ta = c.querySelector('.aj-today textarea'); if (!ta) throw new Error('no editor for an empty day');
+    fx.srv[fx.today] = [{ id: 70, body: '세션이 먼저 적은 줄' }];
+    type(c, 0, '화면에서 적은 줄'); await sleep(3000);
+    const bodies = (fx.srv[fx.today] || []).map((l) => l.body);
+    ok(bodies.includes('세션이 먼저 적은 줄') && bodies.includes('화면에서 적은 줄'), 'first save of an empty day wiped what was written elsewhere: ' + JSON.stringify(bodies));
+  },
+  // A newer edit typed while the same-key retry is in flight is not overwritten by the older one.
+  async 'A newer edit during retry'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    let n = 0;
+    fx.hook = (call) => { if (call.method !== 'POST') return undefined; n++; if (n === 1) return Promise.reject(new Error('offline')); if (n === 2) return sleep(1500).then(() => fx.serve(call.url, { method: 'POST', body: JSON.stringify(call.body) })); return undefined; };
+    type(c, 0, '첫째 고침'); await sleep(1000);
+    type(c, 0, '둘째 고침'); await sleep(700);   // goes to later while the retry waits
+    await until(() => posts().length >= 2, 10000);
+    type(c, 0, '셋째 고침'); await sleep(8000);   // typed while the retry is in flight
+    const bodies = fx.srv[fx.today].map((l) => l.body);
+    ok(bodies.includes('셋째 고침') && !bodies.includes('둘째 고침'), 'newest edit lost after a retry: ' + JSON.stringify(bodies));
   },
   // F against a server that does not know base_updated_at yet: saves still go through (as before).
   async 'F old server'(ok) {
