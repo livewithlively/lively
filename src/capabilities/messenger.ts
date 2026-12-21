@@ -4,7 +4,8 @@ import { z } from "zod";
 import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
 import type { LivelyUser } from "../context.js";
-import { BRIDGE_ID_RE } from "../org/bridge/plan.js";
+import { BRIDGE_ID_RE, isSlackTransport } from "../org/bridge/plan.js";
+import { listBridges } from "../org/bridge/store.js";
 import { openInstallation } from "../messenger/installation.js";
 import { linkAccount } from "../messenger/link.js";
 import * as store from "../messenger/store.js";
@@ -39,8 +40,9 @@ const complete: Capability = {
 const bridgeOf = async (raw: unknown): Promise<NonNullable<Awaited<ReturnType<typeof openInstallation>>>> => {
   const id = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   const inst = BRIDGE_ID_RE.test(id) ? await openInstallation(id) : null;
-  if (!inst) throw new HttpError(404, `켜진 슬랙 다리가 없습니다: ${id || "(빈 값)"}`);
-  return inst;
+  if (inst) return inst;
+  const on = (await listBridges()).filter((b) => b.enabled && isSlackTransport(b.transport)).map((b) => b.id).join(" · ") || "없음";
+  throw new HttpError(id ? 404 : 400, `${id ? `켜진 슬랙 다리가 아닙니다: ${id}` : "bridge 에 슬랙 다리의 id 를 적으세요"}(켜진 슬랙 다리: ${on})`);
 };
 const contacts: Capability = {
   name: "org_messenger_contacts", title: "메신저 주소록",

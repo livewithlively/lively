@@ -8,8 +8,8 @@ import { logger } from "../log.js";
 import { installationExists, openInstallation, type Installation } from "./installation.js";
 import { parseConversationKey, placeKeyOf } from "./keys.js";
 import * as store from "./store.js";
-import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, PRIVATE_UNSENT, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
-import type { Finale } from "./view.js";
+import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, PRIVATE_UNSENT, resourceText, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
+import { ANSWER_END, answerEnds, noMarks, type Finale } from "./view.js";
 
 type EventOf<K extends OutboundEvent["kind"]> = Extract<OutboundEvent, { kind: K }>;
 
@@ -42,7 +42,9 @@ async function finaleOf(inst: Installation, r: store.RunRow, e: OutboundEvent): 
   if (e.kind === "failed") return { kind: "notice", text: failureText(e.payload.code, e.payload.message, e.payload.retryable, r.scope === "person"), keep: true };
   if (e.kind !== "completed") return null;
   const files = e.payload.files.map((f) => f.name).filter(Boolean);
-  const text = [e.payload.text.trim() ? e.payload.text : EMPTY_ANSWER, files.length ? `파일: ${files.join(", ")} (라이블리에서 볼 수 있어요)` : ""].filter(Boolean).join("\n\n");
+  //  도는 중에 말을 보태 답이 여럿이면 답마다 글을 따로 올린다.
+  const answers = ((e.payload as { answers?: string[] }).answers ?? []).map(noMarks).filter((x) => x.trim());
+  const text = [answers.length > 1 ? answers.join(ANSWER_END) : e.payload.text.trim() ? noMarks(e.payload.text) : EMPTY_ANSWER, files.length ? `파일: ${files.join(", ")} (라이블리에서 볼 수 있어요)` : ""].filter(Boolean).join("\n\n");
   const reach = await reachOf(inst, r, e.payload.visibleTo);
   if (reach.here) return { kind: "answer", text };
   //  보낼 사람을 못 찾았어도 «좁은 답» 이다 — 먼저 보인 부분 답변이 있으면 걷는다. 글은 적지 않는다.
@@ -97,11 +99,12 @@ export async function takeEvent(t: DeliveryTarget, e: OutboundEvent): Promise<st
       const p = e.payload;
       await store.addPrompt(db, r, {
         kind: "approval", waitId: p.waitId, approvalId: p.approvalId,
-        body: { text: `**${p.title}**`, fields: [{ name: "까닭", value: p.reason }, { name: "대상", value: p.resource }, { name: "결과를 보는 사람", value: p.audienceText }].filter((f) => f.value.trim()) },
+        body: { text: `**${p.title}**`, fields: [{ name: "까닭", value: p.reason }, { name: "대상", value: resourceText(p.resource) }, { name: "결과를 보는 사람", value: p.audienceText }].filter((f) => f.value.trim()) },
         options: p.choices.map((c) => ({ id: c, label: APPROVAL_LABEL[c] })), multiple: false, allowText: false, answerers, private: p.delivery === "private", expiresAt: p.answerBy,
       });
     } else if (r.view.waiting && !a.view.waiting) await store.closePrompts(db, r.runId);
-    await store.saveView(db, r, a.view, { finale, ...(e.kind === "accepted" ? { ahead: e.payload.ahead } : {}) });
+    const was = r.view.ends ?? [], ends = e.kind === "text_delta" ? answerEnds(r.view.text, was, e.payload) : was;
+    await store.saveView(db, r, ends.length ? { ...a.view, ends } : a.view, { finale, ...(e.kind === "accepted" ? { ahead: e.payload.ahead } : {}) });
     return r.runId;
   });
 }

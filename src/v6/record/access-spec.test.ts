@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { D1, T1, U1, U1_MATCHED, U3_COLLEAGUE } from "../../agent-runtime/examples.js";
 import {
-  josa, plainText, lentCall, lentView, ANY, PUBLISH, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isPersonalCapability, kindOfAccess, onlyMember, parseResource, provenMember,
+  isBrowserCapability, josa, plainText, lentCall, lentView, ANY, PUBLISH, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isPersonalCapability, kindOfAccess, onlyMember, parseResource, provenMember,
   resourceOfCall, toolsOfCapability, withinPlace, REASON_MAX,
 } from "./access-spec.js";
 
@@ -29,25 +29,22 @@ test("부른 도구와 입력에서 여는 자료를 읽는다 — 읽지 못하
 test("종류 — 관리 도구 · 비밀번호 · 권한 바꾸기는 이 길로 열리지 않는다", () => {
   assert.equal(kindOfAccess("knowledge_get", "knowledge:x", known), "data");
   assert.equal(kindOfAccess("knowledge_save", ANY, known), "tool");
-  assert.equal(kindOfAccess("browser", ANY, known), "personal");
   assert.equal(kindOfAccess("google_gmail_search", ANY, known), "personal");
   assert.equal(kindOfAccess("bridge_post", "bridge:team/C0TEAM0001", known), "external_write");
   assert.equal(kindOfAccess(PUBLISH, ANY, known), "publish");
-  for (const c of ["org_member_upsert", "org_credential_set", "me_credential_set", "agent_define", "change_review", "access_request", "conversation_ask", "browser_fill_secret", "browser_capture_secret", "browser_eval", "browser_upload",
+  for (const c of ["org_member_upsert", "org_credential_set", "me_credential_set", "agent_define", "change_review", "access_request", "conversation_ask", "browser", "browser_navigate", "browser_fill_secret", "browser_capture_secret", "browser_eval", "browser_upload",
     "slack_send_message", "slack_schedule_message", "github_create_issue", "github_comment_issue", "google_drive_delete", "cron_set", "delegate_run", ""]) {
     assert.equal(kindOfAccess(c, ANY, known), null, `★ ${c} 가 승인으로 열린다`);
   }
   assert.equal(kindOfAccess("knowledge_get", "source:3", known), null, "도구와 대상의 종류가 어긋나면 안 된다");
   assert.equal(kindOfAccess("knowledge_save", "knowledge:x", known), null, "쓰는 도구에 남의 열람권을 빌려 쓰지 않는다");
-  assert.equal(kindOfAccess("browser", "knowledge:x", known), null);
+  assert.equal(kindOfAccess("google_gmail_search", "knowledge:x", known), null);
   assert.equal(kindOfAccess("bridge_post", "bridge:team/../../x", known), null);
 });
 
-test("브라우저 허용이 여는 도구에 비밀번호 · 임의 코드 · 파일 올리기가 없다", () => {
-  const xs = toolsOfCapability("browser");
-  assert.ok(xs.includes("browser_navigate") && xs.includes("browser_read"));
-  assert.equal(xs.some((t) => /secret|eval|upload|handoff/.test(t)), false, xs.join());
-  assert.deepEqual(toolsOfCapability("knowledge_get"), ["knowledge_get"]);
+test("허용 하나는 도구 하나만 연다 · 본인 계정으로는 읽는 것만", () => {
+  assert.deepEqual(toolsOfCapability("knowledge_get"), ["knowledge_get"]); assert.deepEqual(toolsOfCapability("google_gmail_search"), ["google_gmail_search"]);
+  assert.equal(isBrowserCapability("browser") && isBrowserCapability("browser_fill"), true); assert.equal(isBrowserCapability("knowledge_get"), false);
   assert.equal(isPersonalCapability("slack_read_channel"), true); assert.equal(isPersonalCapability("slack_send_message"), false);
 });
 
