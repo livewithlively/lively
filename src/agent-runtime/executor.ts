@@ -1,0 +1,44 @@
+// 실행기 — 구간 하나를 실제로 돌리는 쪽의 형식(#6667). 코어는 이 형식만 알고, 작업 컨테이너 · 가짜 실행기가 구현한다.
+import type { AccountRef, Audience, Requester, RunMode, RunPolicy } from "./contract.js";
+
+export interface SegmentStart {
+  /** 이 구간의 열쇠. 같은 열쇠로 두 번 불러도 하나만 돈다. */
+  key: string;
+  /** 바깥 번호("r12") — 정책 모듈과 토큰이 쓰는 값. */
+  runId: string;
+  prompt: string;
+  policy: RunPolicy;
+  account: AccountRef;
+  requester: Requester;
+  mode: RunMode;
+  audience: Audience;
+  /** 앞 구간의 대화 기록을 이으면 그 구간의 번호. */
+  resumeRef: string | null;
+}
+
+export type SegmentOutcome =
+  | { status: "done"; text: string }
+  | { status: "failed"; code: string; message: string }
+  /** 실행기가 멈췄다. reason 이 있으면 사람이 누른 중단이 아니라 다른 까닭(권한이 거둬짐 등)이다. */
+  | { status: "cancelled"; reason: string | null };
+
+/** ended 뒤에는 바뀌지 않는다 · gone = 그런 작업을 모른다(지워졌거나 노드가 사라졌다). */
+export type SegmentLook = { state: "running" } | { state: "ended"; outcome: SegmentOutcome } | { state: "gone" };
+
+/** 띄우기 실패. retry 면 잠시 뒤 다시 해 볼 만하다(자리가 없음 · DB 가 잠깐 막힘). */
+export class SegmentStartError extends Error {
+  constructor(message: string, readonly retry: boolean, readonly code = "start_failed") { super(message); }
+}
+
+export interface SegmentExecutor {
+  readonly name: string;
+  /** liveInput = 도는 중에 말을 더할 수 있다 · resume = 앞 구간의 대화 기록을 이을 수 있다. */
+  readonly can: { liveInput: boolean; resume: boolean };
+  /** 같은 열쇠로 다시 부르면 이미 띄운 것의 번호를 준다(두 번 띄우지 않는다). */
+  start(s: SegmentStart): Promise<{ ref: string }>;
+  look(ref: string): Promise<SegmentLook>;
+  /** 멈추라고 한다. 멈췄다는 뜻이 아니다 — 멈춘 것은 look 이 ended 를 줄 때다. */
+  cancel(ref: string, why: string): Promise<void>;
+  /** 번호를 받아 적지 못한 채 접은 구간 — 이 열쇠로 띄운 것이 있으면 멈춘다. */
+  abandon(key: string): Promise<void>;
+}
