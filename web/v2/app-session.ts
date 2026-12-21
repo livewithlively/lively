@@ -272,7 +272,8 @@ function appConsent(app: SessionApp, aiRunText?: string): Promise<boolean> {
             el('span', { class: 'v2-consent-chip', text: '이 앱에서 내가 단추를 누르면 그 내용이 이 앱을 붙인 AI 세션에 메시지로 들어가요. 앱이 혼자 보내지는 않아요(분당 20건까지).' }))) : null,
         // 다른 앱의 기능(#6667) — '앱이 내 이름으로 다른 앱에 무엇을 시키나'. 기능마다 동의가 따로라(앱이 나중에 더하면 다시 묻는다) 하나씩 보여 준다.
         app.appCalls.length ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '다른 앱의 기능' }),
-          el('div', { class: 'v2-consent-chips' }, ...toolChips(app.appCalls.map((n) => 'app_call__' + n.replace(/-/g, '_').replace('.', '__')), ''))) : null,
+          el('div', { class: 'v2-consent-chips' }, ...app.appCalls.map((n) =>
+            el('span', { class: 'v2-consent-chip', text: n + ' — ' + toolExplain('app_call__' + n.replace(/-/g, '_').replace('.', '__')) })))) : null,
         // 에이전트 작업(#4490) — '앱이 내 Claude 구독으로 사람 없는 작업을 돌리나'. 도구 칩 하나로는 무게가 안 보인다: 작업은 나로서(내 구독 · 내 홈의
         //  로그인·파일) 돌고, 받는 길은 이 앱 화면에서 내가 보낸 것뿐이다(앱 서버 · 자동화 · 작업 안에서는 거절 — agent-jobs/service.ts).
         app.tools.includes('agent_job_run') ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '에이전트 작업' }),
