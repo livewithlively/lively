@@ -41,8 +41,22 @@ const getOpt = (n) => { const i = args.indexOf(n); return i !== -1 ? args[i + 1]
 //  ※ install/uninstall 대칭: 라운드트립 테스트 시 양쪽에 같은 LIVELY_HOME 을 지정해야 한쪽만 라이브에 닿는 footgun 을 막는다.
 const HOME = process.env.LIVELY_HOME || homedir();
 const LIVELY = join(HOME, ".lively");
-const CODEX = join(HOME, ".codex");
+// codex 설정 디렉터리 — CODEX_HOME 있으면 그 폴더(여럿이 쓰는 컴퓨터의 구성원별 자리 #6355), 없으면 <HOME>/.codex(기본, 무변경). (#6053)
+//  codex 는 CODEX_HOME 이 있으면 그 폴더만 읽으므로(로그인 · 대화 · MCP · 훅) 배선도 거기에 심어야 그 세션에 라이블리가 붙는다.
+//  규칙은 아래 claudeConfigDir 와 같다(LIVELY_HOME 샌드박스가 켜져 있으면 그 안의 값만 존중 — 정본 harness-registry.codexHomeDir).
+function codexHomeDir(home, env = process.env) {
+  const ch = String(env.CODEX_HOME || "").trim();
+  if (!ch) return join(home, ".codex");
+  if (!env.LIVELY_HOME) return ch;
+  const norm = (p) => { const s = String(p || "").replace(/[\\/]+/g, "/").replace(/\/+$/, ""); return process.platform === "win32" ? s.toLowerCase() : s; };
+  const c = norm(ch), r = norm(env.LIVELY_HOME);
+  return (c === r || c.startsWith(r + "/")) ? ch : join(home, ".codex");
+}
+const CODEX = codexHomeDir(HOME);
 const CODEX_HOOKS = join(CODEX, "hooks.json");
+// 백업 자리 — 기본 홈(<HOME>/.codex)은 종전대로 ~/.lively/backups(제거기가 거기서 되돌린다). 구성원별 홈이면 **그 홈 안**에 둔다:
+//  이름이 같은 백업(config.toml.codex.bak · codex-AGENTS.md.bak)을 한 자리에 쓰면 구성원 홈의 파일이 이 컴퓨터 원래 설정의 백업을 덮는다.
+const CODEX_BACKUPS = CODEX === join(HOME, ".codex") ? join(HOME, ".lively", "backups") : join(CODEX, ".lively-backups");
 // settings.json 위치: CLAUDE_CONFIG_DIR 있으면 그 dir(프로필별 계정 격리 — 멀티프로필 #346), 없으면 <HOME>/.claude(기본, 무변경).
 //  ~/.lively(컨텍스트·훅·토큰)는 HOME 기준 유지 = 프로필 간 공유(훅 command 는 런타임 $HOME/.lively 참조).
 //  계정별로 달라지는 건 settings(훅·권한)·MCP(.claude.json)·자격증명(.credentials.json)뿐 — 전부 CLAUDE_CONFIG_DIR 안.
@@ -1040,7 +1054,7 @@ function migrateLegacyCodexHooksJson() {
   }
   if (!removed) return;
 
-  const backupDir = join(LIVELY, "backups"); mkdirSync(backupDir, { recursive: true });
+  const backupDir = CODEX_BACKUPS; mkdirSync(backupDir, { recursive: true });
   try {
     const orig = join(backupDir, "hooks.json.codex.orig");
     if (!existsSync(orig)) copyFileSync(CODEX_HOOKS, orig);
@@ -1069,7 +1083,7 @@ function installCodex(ctx, mcpUrl) {
     let existingAgents = "";
     if (existsSync(apath)) {
       try { existingAgents = readFileSync(apath, "utf8"); } catch { existingAgents = ""; }
-      const backupDir = join(LIVELY, "backups"); mkdirSync(backupDir, { recursive: true });
+      const backupDir = CODEX_BACKUPS; mkdirSync(backupDir, { recursive: true });
       try {
         const orig = join(backupDir, "codex-AGENTS.md.orig");
         if (!existsSync(orig)) copyFileSync(apath, orig); // 최초 원본 1회 영구 보존
@@ -1086,7 +1100,7 @@ function installCodex(ctx, mcpUrl) {
   const cfgPath = join(CODEX, "config.toml");
   let raw = "";
   if (existsSync(cfgPath)) {
-    const backupDir = join(LIVELY, "backups"); mkdirSync(backupDir, { recursive: true });
+    const backupDir = CODEX_BACKUPS; mkdirSync(backupDir, { recursive: true });
     try {
       const orig = join(backupDir, "config.toml.codex.orig");
       if (!existsSync(orig)) copyFileSync(cfgPath, orig);

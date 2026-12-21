@@ -109,6 +109,19 @@ export function claudeConfigDir(HOME, env = process.env) {
   return ccd;
 }
 
+// codex 설정 디렉터리(config.toml · AGENTS.md · skills 자리) — CODEX_HOME > <HOME>/.codex. (#6053)
+//  codex 는 CODEX_HOME 이 있으면 **그 폴더만** 읽는다(로그인 · 대화 · MCP · 훅 전부). 여럿이 쓰는 컴퓨터에서 라이블리는 세션에
+//  구성원별 CODEX_HOME 을 준다(#6355 — src/node/member-ai.ts). 종전엔 설치기 · 자산 받기가 늘 <HOME>/.codex 에만 써서, 그 세션의
+//  codex 는 라이블리 MCP · 훅 · 조직 스킬 없이 떴다(2026-12-21 실측 — «No MCP servers configured yet»). claude 의 CLAUDE_CONFIG_DIR 과
+//  같은 구멍이고(#4135) 규칙도 같다: LIVELY_HOME(샌드박스)이 켜져 있으면 **그 안에 있을 때만** 존중한다.
+//  ⚠ 설치기(user-install) · self-update · CLI(lively.mjs)도 **같은 계산**이어야 한다(각자 인라인 — claudeConfigDir 머리말과 같은 까닭).
+export function codexHomeDir(HOME, env = process.env) {
+  const ch = String(env.CODEX_HOME || "").trim();
+  if (!ch) return j(HOME, ".codex");
+  if (env.LIVELY_HOME && !isInsideDir(ch, env.LIVELY_HOME)) return j(HOME, ".codex");
+  return ch;
+}
+
 // ── 표 ────────────────────────────────────────────────────────────────────
 // claude 가 사람 없이 도는 진입점(CLAUDE_CODE_ENTRYPOINT) — 표의 claude.headless 가 쓴다(#4219).
 const HEADLESS_ENTRYPOINTS = new Set(["sdk-cli", "sdk-ts", "sdk-py", "claude-code-github-action", "mcp"]);
@@ -228,7 +241,8 @@ export const HARNESS = {
       posix: { cmd: "curl -fsSL https://chatgpt.com/codex/install.sh | sh", shell: "sh", env: { CODEX_NON_INTERACTIVE: "1" }, binDir: (HOME) => j(HOME, ".local", "bin"), wiresPath: true, integrity: "sha256" },
       win: { cmd: "irm https://chatgpt.com/codex/install.ps1 | iex", shell: "powershell", env: { CODEX_NON_INTERACTIVE: "1" }, binDir: (HOME, env = process.env) => j(env.LOCALAPPDATA || j(HOME, "AppData", "Local"), "Programs", "OpenAI", "Codex", "bin"), wiresPath: true, integrity: "sha256" },
     },
-    home: (HOME) => j(HOME, ".codex"),
+    // CODEX_HOME = 여럿이 쓰는 컴퓨터의 구성원별 자리(#6355). 없으면 <HOME>/.codex. LIVELY_HOME 샌드박스 밖의 값은 무시(codexHomeDir 참조).
+    home: (HOME, env = process.env) => codexHomeDir(HOME, env),
     configFile: (home) => j(home, "config.toml"),
     configFormat: "toml",
     wiring: "sentinel-block",

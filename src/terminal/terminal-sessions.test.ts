@@ -552,6 +552,28 @@ const ok2 = (cond: boolean, name: string): void => { if (!cond) { console.error(
     ok2(cmdLines(n).includes("shell") && !/^ {4}\s*$/m.test(n),
       "E11k 실행 파일이 빈 하네스는 빈 명령 줄 대신 그 이름으로 안내한다");
   }
+  // E20 (#6053, 2026-12-21 원준님 실측) — **이어 열기로 띄운 판**이 곧바로 죽는 원인은 둘이다: 로그인 만료, 그리고 «그 대화의 기록이
+  //  이 세션이 읽는 폴더에 없음»(codex: No saved session found). 종전 안내는 후자에도 «로그인이 만료됐을 때 가장 흔합니다» 라고만 해서
+  //  사람이 멀쩡한 로그인을 지우고 다시 했다. 이어 열기였으면 둘을 구분하는 법과 «새 대화로 시작» 명령을 **먼저** 준다.
+  {
+    const plain = harnessFailNotice("codex");
+    const resumed = harnessFailNotice("codex", { resumed: true });
+    ok2(cmdLines(plain).length === 1 && cmdLines(plain)[0]!.includes("codex login --device-auth") && !/No saved session found/.test(plain),
+      "E20a 이어 열기가 아니면 종전 안내 그대로 — 명령은 로그인 한 줄뿐");
+    ok2(harnessFailNotice("codex", { resumed: false }) === plain, "E20b resumed:false 는 인자 없는 호출과 같다");
+    ok2(/No saved session found/.test(resumed), "E20c 이어 열기였으면 «대화를 못 찾음» 을 알아볼 영문 문구를 짚는다");
+    ok2(cmdLines(resumed)[0] === "codex", "E20d 이어 열기였으면 새 대화로 시작하는 명령(codex)이 먼저다");
+    ok2(cmdLines(resumed).some((c) => c.includes("codex login --device-auth")), "E20e 로그인 한 줄도 그대로 남는다(로그인 만료일 수도 있다)");
+    ok2(!/\n\n\n/.test(resumed), "E20f 안내에 빈 줄이 겹치지 않는다");
+    // 런처에 실리는 안내 — 이어 열기 인자 수(resumeArgc)가 있을 때만 구분 안내다. 인자 자리는 ["sh","-c",<런처>,"lively-launch",<안내>,…].
+    const at = (opts?: { stopRule?: boolean; resumeArgc?: number }): string => harnessLaunchArgv("codex", ["sh", "-c", "exit 1"], "linux", opts)[4]!;
+    ok2(at({ resumeArgc: 2 }) === resumed, "E20g 이어 열기로 띄운 판의 런처는 구분 안내를 싣는다");
+    ok2(at({ resumeArgc: 0 }) === plain && at({}) === plain && at() === plain, "E20h 이어 열기가 아니면(0 · 없음) 종전 안내");
+    ok2(at({ stopRule: true, resumeArgc: 2 }) === plain, "E20i 하네스 종료 규칙 런처는 종전 안내 — 그 런처는 대화를 못 찾으면 새 대화로 다시 띄운다");
+    // 실제로 죽였을 때 화면에 나오는 것
+    const out = runLaunch(harnessLaunchArgv("codex", ["sh", "-c", "exit 1"], undefined, { resumeArgc: 2 }));
+    ok2(out.includes(resumed), "E20j 이어 열기 판이 죽으면 구분 안내가 화면에 그대로 나온다");
+  }
 
   // E13 (#1695) — 웹 세션 카탈로그: **배선이 끝난 하네스로 세션을 만들 수 있는가.**
   //  #1519(opencode)·#1689(antigravity) 로 훅·MCP·자산은 다 붙었는데 이 표에만 없어서, 웹에서는 그 하네스로

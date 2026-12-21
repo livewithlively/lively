@@ -64,7 +64,8 @@ import { sessionMetaCmds, sessionWindowCmds, metaHealCmds, needsMetaHeal, makeMe
 import { ownerId, resolveRootPath, ensureMemberOsUser, profileConfigDir, mintSessionHookToken, mintSessionMcpToken, retireSessionTokens } from "./profiles.js";
 import { ensureMemberKitSeeded } from "./member-kit-seed.js";
 import { memberHomes, prepareMemberHomes } from "../node/member-ai.js";
-import { ensureProfileKitWired } from "./profile-kit-seed.js";   // #4135 — 프로필 dir 은 mkdir 만으론 빈 껍데기다
+import { ensureProfileKitWired, ensureCodexHomeKitWired } from "./profile-kit-seed.js";   // #4135 · #6053 — 설정 dir 은 mkdir 만으론 빈 껍데기다
+import { adoptHostCodexRollout } from "./session-fork-copy.js";   // #6053 — 구성원 홈으로 옮기기 전의 codex 대화
 import { logger } from "../log.js";
 import { canSeeSession } from "./write-cap.js";
 import { loadDesiredMap, loadDesiredOne, resolveDesired, resolveSessionDir } from "../sessions/session-desired.js";
@@ -1065,6 +1066,21 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //   주입하면 빈 프로필이 돼 MCP·훅·로그인이 전부 사라진다). 판정은 게이트웨이가 했다(CreateInput 주석).
     if (sharedHomes) {
       prepareMemberHomes(sharedHomes);
+      if (harness.key === "codex") {
+        // 빈 CODEX_HOME 방지(#6053) — prepareMemberHomes 는 설정 한 줄만 만든다. codex 는 CODEX_HOME 이 있으면 그 폴더만 읽으므로
+        //  그 구성원의 codex 세션이 라이블리 MCP · 훅 · 조직 지침 없이 떴다(profile-kit-seed 머리말). claude 쪽 아래 줄과 같은 일이다.
+        //  codex 세션에서만 한다 — 처음 한 번은 설치기가 도는 몇 초가 들고, 다른 하네스의 세션은 이 폴더를 읽지 않는다.
+        //  best-effort — 못 심어도 세션은 종전대로 뜬다. 아래 훅 신뢰(ensureCodexHooksTrusted)보다 앞이어야 한다.
+        await ensureCodexHomeKitWired(sharedHomes.codexHome);
+        // 구성원 홈으로 옮기기 전의 대화(#6053) — 복원이 이어받는 대화의 기록이 이 컴퓨터 기본 codex 홈에만 있으면 구성원 홈에 복사한다
+        //  (session-fork-copy.adoptHostCodexRollout 머리말). 못 가져와도 세션은 뜬다 — 그때는 런처가 «대화를 찾지 못함» 을 안내한다.
+        if (input.resume && input.resumeRollout !== undefined && !input.fork) {
+          const hostCodexHome = path.join(process.env.HOME || os.homedir(), ".codex");
+          await adoptHostCodexRollout({ hostCodexHome, codexHome: sharedHomes.codexHome, convId: input.resume, reported: input.resumeRollout })
+            .then((r) => { if (r !== "present") logger.info({ id, convId: input.resume, result: r }, "codex 이어 열기: 기본 홈의 대화 기록을 구성원 홈으로 가져오기(#6053)"); })
+            .catch((e) => logger.warn({ id, convId: input.resume, err: (e as Error)?.message || String(e) }, "codex 이어 열기: 기본 홈의 대화 기록을 가져오지 못했다 — 그대로 띄운다(#6053)"));
+        }
+      }
       args.push("-e", "CODEX_HOME=" + sharedHomes.codexHome);
       // Mask provider credentials inherited from a long-running host tmux server.
       args.push("-e", "ANTHROPIC_API_KEY=", "-e", "ANTHROPIC_AUTH_TOKEN=", "-e", "CLAUDE_CODE_OAUTH_TOKEN=",
