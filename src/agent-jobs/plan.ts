@@ -346,14 +346,17 @@ export const AUTH_FAIL_RE = /(not logged in|please run \/login|invalid api key|a
  * (순수) 판의 마지막 보고 → 작업 상태·오류 문장.
  *  · 판이 끊었으면 그 사유(시간 초과 · 취소).
  *  · 하네스가 result 이벤트를 냈고 오류가 아니면 done — 종료코드가 0 이 아니어도 답이 있으면 답을 믿는다(하네스는 답을 내고 1 로 끝날 때가 있다).
- *  · 그 밖은 failed — 자격 문제로 보이면 «AI 연결 필요», 아니면 종료코드와 stderr 꼬리.
+ *  · 그 밖은 failed — 자격 문제로 보이면 «AI 연결 필요»(무엇을 고쳐야 하는지는 실행 계정의 종류로 가른다 — #6667), 아니면 종료코드와 stderr 꼬리.
  */
-export function finalOutcome(r: RunnerReport): { status: "done" | "failed" | "timeout" | "canceled"; error: string | null } {
+export function finalOutcome(r: RunnerReport, accountKind: "subscription" | "api_key"): { status: "done" | "failed" | "timeout" | "canceled"; error: string | null } {
   if (r.stopped === "canceled") return { status: "canceled", error: "취소했습니다" };
   if (r.stopped === "timeout") return { status: "timeout", error: "실행 시간 상한을 넘겨 멈췄습니다" };
   if (r.result && !r.result.is_error && typeof r.result.text === "string") return { status: "done", error: null };
   const blob = `${r.result?.text ?? ""}\n${r.stderr_tail ?? ""}`;
-  if (AUTH_FAIL_RE.test(blob)) return { status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다" };
+  if (AUTH_FAIL_RE.test(blob)) {
+    if (accountKind !== "api_key") return { status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다" };
+    return { status: "failed", error: /credit balance is too low/i.test(blob) ? "AI 연결 필요 — 워크스페이스 API 키의 크레딧이 모자랍니다" : "AI 연결 필요 — 워크스페이스 API 키가 맞지 않습니다. 관리자가 새 키를 등록해야 합니다" };
+  }
   if (r.result?.is_error) return { status: "failed", error: `하네스가 오류로 끝났습니다(${r.result.subtype ?? "error"}): ${(r.result.text ?? "").slice(0, 300)}` };
   const tail = (r.stderr_tail ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 400);
   return { status: "failed", error: `하네스가 답 없이 끝났습니다(종료코드 ${r.exit_code ?? "?"}${r.signal ? ` · ${r.signal}` : ""})${tail ? `: ${tail}` : ""}` };

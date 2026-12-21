@@ -411,7 +411,11 @@ export async function dispatchAgentJobs(d: AgentJobDeps): Promise<number> {
 async function authed(id: number, presented: string, which: "boot" | "fail" | "secret", d: Pick<AgentJobDeps, "store">): Promise<AgentJobAuthRow> {
   const row = await d.store.getAgentJobAuth(id);
   const hash = row ? (which === "boot" ? row.boot_hash : which === "fail" ? row.fail_hash : row.secret_hash) : null;
-  if (!row || !d.store.secretMatches(hash, presented)) throw new HttpError(401, "작업 비밀이 맞지 않습니다");
+  if (!row || !d.store.secretMatches(hash, presented)) {
+    //  띄우는 중인 작업의 첫 말을 거절했으면 남긴다(#6667) — 4xx 는 공통 래퍼가 남기지 않아, 시작하지 못한 작업의 까닭이 어디에도 없었다.
+    if (row?.status === "starting" && which !== "secret") logger.warn({ job: id, said: which, secret: hash ? "mismatch" : "gone" }, "[agent-job] 띄우는 중인 작업의 첫 말을 거절했다");
+    throw new HttpError(401, "작업 비밀이 맞지 않습니다");
+  }
   if (isEnded(row.status)) throw new HttpError(410, "끝난 작업입니다");
   return row;
 }
@@ -608,9 +612,9 @@ async function saveSteps(id: number, steps: AgentJobStep[] | null | undefined, d
 
 /** 판의 마지막 보고 — 상태·답을 적고, 조금 뒤 걷고, 다음 대기 작업을 띄운다. */
 export async function onResult(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ ok: true; status: string }> {
-  await authed(id, presented, "secret", d);
+  const auth = await authed(id, presented, "secret", d);
   const rep = parseRunnerReport(body);
-  const out = finalOutcome(rep);
+  const out = finalOutcome(rep, auth.account_kind);
   const result = rep.result ? {
     text: rep.result.text, is_error: rep.result.is_error, subtype: rep.result.subtype, num_turns: rep.result.num_turns,
     duration_ms: rep.result.duration_ms, cost_usd: rep.result.cost_usd, usage: rep.result.usage, model: rep.model,
