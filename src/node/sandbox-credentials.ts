@@ -12,6 +12,7 @@
 //  — 치우면 폴더가 사라진다.
 import path from "node:path";
 import { CODEX_AUTH_KIND, codexReturnVerdict } from "../org/credentials/codex-auth.js";
+import { isSharedSubscriptionId } from "../ai-runs/plan.js";
 import { sandboxCoordsOfDir } from "./sandbox-task.js";
 
 /** 샌드박스 판이 빌리는 자격 — 하네스 → (멤버 비밀 종류, 게이트웨이 안에서만 쓰는 env 이름). */
@@ -83,11 +84,13 @@ export async function sandboxCredPresent(
   },
 ): Promise<boolean> {
   if (await sandboxLeaseFor(t, lookup, stateOf, async () => null)) return true;
-  if (t.harness !== "claude") return false;
+  if (t.harness !== "claude" || isSharedSubscriptionId(t.requester)) return false;
   if ((await stateOf(t.requester).catch(() => null)) !== "active") return false;
   return sessionPresent(t.requester).catch(() => false);
 }
 async function defaultStateOf(id: string): Promise<string | null> {
+  //  #6667 공용 구독 — 구성원이 아니라 관리자가 등록한 로그인이다. 목록에 있는 동안만 빌려 준다.
+  if (isSharedSubscriptionId(id)) return (await (await import("../agent-runtime/shared-subscriptions.js")).sharedSubscriptionIds()).includes(id) ? "active" : null;
   const { getMember } = await import("../org/store/members.js");
   return (await getMember(id))?.state ?? null;
 }
@@ -113,7 +116,7 @@ export async function sandboxLeaseFor(
   const sec = await lookup(memberOwnerOf(t.requester), spec.kind, "").catch(() => null);
   const v = typeof sec?.secret === "string" ? sec.secret.trim() : "";
   if (v) return { [spec.env]: v };
-  if (t.harness !== "claude") return undefined;
+  if (t.harness !== "claude" || isSharedSubscriptionId(t.requester)) return undefined;   // 공용 구독에는 사람의 세션 로그인이 없다
   const tok = String((await sessionLease(t.requester).catch(() => null)) ?? "").trim();
   return tok ? { [spec.env]: tok } : undefined;
 }

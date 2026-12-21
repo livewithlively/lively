@@ -3,7 +3,7 @@
 //
 // 왜 이 계층인가: 한 번만 받기 · 차례 · 끝은 한 번 · 띄우기는 하나 — 이 약속은 전부 행 잠금과 유니크 제약이 지킨다. 가짜 저장소로는 재지 못한다.
 //  신원(A) · 메신저(C) · 실행기는 공용 예시(examples.ts)의 모의다. 타이머는 돌리지 않고 모아 두었다가 시험이 직접 돌린다(프로세스가 죽은 것도 «모아 둔 것을 버린다» 로 만든다).
-//  엣지 표: R 받기 · F 추가 지시 · Q 선택 · A 승인 · X 중단 · S 띄우기와 이어 가기 · D 내보내기 · P 부분 답과 답 나누기 · K 재시작 복구 · E 비었을 때.
+//  엣지 표: R 받기 · F 추가 지시 · Q 선택 · A 승인 · X 중단 · S 띄우기와 이어 가기 · D 내보내기 · P 부분 답과 답 나누기 · Y 공용 구독 · K 재시작 복구 · E 비었을 때.
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -39,7 +39,7 @@ function world(share = null) {
     account: share?.account ?? { account: KEY, availability: READY }, now: null, quick: [], delayed: [], asked: [],
   };
   w.rt = createRuntime({
-    policy: () => w.policy, messenger: (s) => (s === "slack" ? w.messenger : null), executor: w.exec, account: async (q) => { w.asked.push(q); return w.account; },
+    policy: () => w.policy, messenger: (s) => (s === "slack" ? w.messenger : null), executor: w.exec, account: async (q) => { w.asked.push(q); const a = typeof w.account === "function" ? w.account(q) : w.account; return { use: a.account, ...a }; },
     isManager: async (_db, m) => m === "boss", later: (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); }, now: () => w.now ?? Date.now(),
   });
   w.drain = async () => { while (w.quick.length) await w.quick.shift()(); };
@@ -60,6 +60,12 @@ function world(share = null) {
   w.runs = () => rows(`SELECT r.* FROM org_agent_run r JOIN org_agent_conversation c ON c.id=r.conversation_id WHERE c.installation_id=$1 ORDER BY r.id`, [w.inst]);
   return w;
 }
+const seat = (memberId) => ({ kind: "service_seat", provider: "anthropic", memberId }), SHARED = { kind: "shared", provider: "anthropic" };
+/** 공용 구독으로 도는 에이전트 — 앞에서부터, 이 실행에서 막힌 것은 빼고 준다(account.pickShared 와 같은 뜻). */
+const pool = (...ids) => (q) => { const m = ids.find((x) => !(q.not ?? []).includes(x)); return m ? { account: SHARED, use: seat(m), availability: READY } : { account: SHARED, use: null, availability: { ...READY, available: false, code: "limit_reached", message: "모두 찼어요" } }; };
+const blocked = (m, o = {}) => ({ status: "failed", code: "limit_reached", message: "한도가 찼어요", seat: m, touched: false, ...o });
+const segs = (id) => rows(`SELECT id FROM org_agent_run_segment WHERE run_id=$1`, [Number(id.slice(1))]), resumed = (w, id) => w.messenger.sent.some((s) => s.event.runId === id && s.event.payload?.stage === "resuming");
+const seats = (w, id) => w.exec.of(id).map((s) => s.account.memberId);
 const ASK = { question: "어느 쪽으로 할까요?", options: [{ id: "a", label: "가안" }, { id: "b", label: "나안" }], multiple: false, allowText: false };
 const approval = (id, over = {}) => ({ approvalId: id, title: "매출 표 읽기", reason: "합계를 내려고", resource: "db:sales", audienceText: "이 스레드", choices: ["once", "deny"], approvers: [U1], expiresAt: new Date(Date.now() + 3600_000).toISOString(), delivery: "thread", ...over });
 /** 조각들을 자리대로 잇는다 — 겹치거나 비면 null. */
@@ -67,7 +73,7 @@ const joined = (d) => d.reduce((t, x) => (t !== null && x.offset === t.length ? 
 const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
 
 /** 실행을 하나 띄운 채로 돌려준다. */
-const running = async (o = {}) => { const w = world(o.share); const r = await w.say(o.text ?? "합계 내 줘", o); return { w, id: r.runId, conv: Number(r.conversationId.slice(1)) }; };
+const running = async (o = {}) => { const w = world(o.share); if (o.pool) w.account = pool(...o.pool); if (o.account) w.account = o.account; const r = await w.say(o.text ?? "합계 내 줘", o); return { w, id: r.runId, conv: Number(r.conversationId.slice(1)) }; };
 /** 질문하고 멈춘 실행. */
 const waiting = async (ask = ASK, o = {}) => { const s = await running(o); const { waitId } = await s.w.rt.askChoice(s.id, ask); await s.w.done(s.id, "물었습니다"); return { ...s, waitId }; };
 const awaiting = async (over = {}, o = {}) => { const s = await running(o); const a = approval(`ap-${s.w.inst}`, over); const { waitId } = await s.w.rt.askApproval(s.id, a); await s.w.done(s.id, "청했습니다"); return { ...s, waitId, approvalId: a.approvalId }; };
@@ -309,6 +315,50 @@ const T = {
     const w = world(); const r = await w.say("해 줘", { hold: true }); const real = w.exec.start.bind(w.exec); w.exec.start = async (s) => { const x = await real(s); await w.send("cancel", {}, { hold: true }); return x; };
     await w.drain(); const told = w.exec.cancelled.includes(w.ref(r.runId)); await w.end(r.runId, { status: "cancelled", reason: null });
     return [told && w.last(r.runId).kind === "cancelled", { told, k: w.kinds(r.runId) }];
+  },
+
+  // ── Y 공용 구독 — 하나가 막히면 다음 것으로 ──
+  async "Y1 도구를 쓴 뒤 막히면 그 기록을 다음 구독으로 잇는다 — 사람에게는 실패가 아니라 진행이고 답은 한 번이다"() {
+    const { w, id } = await running({ pool: ["s1", "s2"] }); await w.end(id, blocked("s1", { touched: true })); const s = w.exec.of(id), mid = w.kinds(id); await w.done(id, "다 했습니다");
+    return [J(seats(w, id)) === J(["s1", "s2"]) && s[1].resumeRef === s[0].ref && s[1].prompt === "이어서 한다." && !mid.includes("failed") && w.kinds(id).filter((k) => ["completed", "failed"].includes(k)).join() === "completed" && w.last(id).payload.text === "다 했습니다", { s: s.map((x) => [x.account, x.resumeRef, x.prompt.slice(0, 40)]), k: w.kinds(id) }];
+  },
+  async "Y2 도구를 쓰기 전에 막히면 처음부터 다시 한다 — 그 구간이 받아 간 말도 다시 싣는다"() {
+    const { w, id } = await running({ pool: ["s1", "s2"] }); await w.send("followup", { text: "세금은 빼고" }, { targetRunId: id }); const got = await w.rt.segmentTick(w.ref(id), {}); await w.rt.segmentTick(w.ref(id), { read: got.inputs.map((x) => x.id) });
+    await w.end(id, blocked("s1", { code: "login_required", answers: ["버릴 답"] })); const s = w.exec.of(id); await w.done(id, "새 답", ["새 답"]);
+    return [got.inputs.length === 1 && J(seats(w, id)) === J(["s1", "s2"]) && s[1].resumeRef === null && s[1].prompt.includes("합계 내 줘") && s[1].prompt.includes("세금은 빼고") && w.last(id).payload.text === "새 답", { s: s.map((x) => [x.resumeRef, x.prompt]), l: w.last(id) }];
+  },
+  async "Y3 도구를 쓴 뒤 막혔는데 기록이 남지 않았으면 다시 하지 않는다 — 이미 한 일을 되풀이하지 않게"() {
+    const { w, id } = await running({ pool: ["s1", "s2"] }); w.exec.keepsTranscript = false; await w.end(id, blocked("s1", { touched: true })); const e = w.last(id);
+    const b = await running({ pool: ["s1", "s2"] }); b.w.exec.keepsTranscript = false; await b.w.end(b.id, blocked("s1", { touched: undefined }));
+    const quiet = async (x, r) => (await segs(r)).length === 1 && !resumed(x, r);   // 이어 가겠다고 했다가 실패하지도 않는다
+    return [w.exec.of(id).length === 1 && e.kind === "failed" && e.payload.code === "limit_reached" && b.w.exec.of(b.id).length === 1 && b.w.last(b.id).kind === "failed" && (await quiet(w, id)) && (await quiet(b.w, b.id)), { e, b: b.w.last(b.id) }];
+  },
+  async "Y4 구독마다 한 번씩만 — 모두 막히면 실패 한 번으로 끝난다"() {
+    const { w, id } = await running({ pool: ["s1", "s2", "s3"] }); await w.end(id, blocked("s1")); await w.end(id, blocked("s2")); await w.end(id, blocked("s3")); const e = w.last(id);
+    return [J(seats(w, id)) === J(["s1", "s2", "s3"]) && e.kind === "failed" && e.payload.message === "모두 찼어요" && w.kinds(id).filter((k) => k === "failed").length === 1 && (await segs(id)).length === 3, { s: seats(w, id), e }];
+  },
+  async "Y5 공용 구독이 아니면 넘어가지 않는다 — 계정이 막힌 채 끝난다"() { const { w, id } = await running({ account: { account: seat("s1"), availability: READY } }); await w.end(id, blocked("s1")); return [w.exec.of(id).length === 1 && w.last(id).kind === "failed", w.last(id)]; },
+  async "Y6 멈추라고 한 뒤에 막혔으면 이어 가지 않는다"() { const { w, id } = await running({ pool: ["s1", "s2"] }); await w.send("cancel", {}); await w.end(id, blocked("s1")); return [w.exec.of(id).length === 1 && w.last(id).kind === "cancelled", w.last(id)]; },
+  async "Y7 구독 탓이 아닌 실패는 그대로 실패다"() { const { w, id } = await running({ pool: ["s1", "s2"] }); await w.end(id, { status: "failed", code: "job_failed", message: "못 했어요" }); return [w.exec.of(id).length === 1 && w.last(id).kind === "failed", w.last(id)]; },
+  async "Y8 띄우는 자리에서 로그인을 빌리지 못해도 다음 구독으로 띄운다"() {
+    const w = world(); w.account = pool("s1", "s2"); w.exec.failStart.push(new SegmentStartError("로그인이 만료됐어요", false, "login_required", "s1")); const r = await w.say("해 줘"); await w.done(r.runId, "됐습니다");
+    return [J(seats(w, r.runId)) === J(["s2"]) && !w.kinds(r.runId).includes("failed") && w.last(r.runId).kind === "completed", { s: seats(w, r.runId), k: w.kinds(r.runId) }];
+  },
+  async "Y9 막히기 전에 다 쓴 답은 이어 간 답 앞에 온다"() { const { w, id } = await running({ pool: ["s1", "s2"] }); await w.end(id, blocked("s1", { touched: true, answers: ["앞 답"] })); await w.done(id, "뒤 답", ["뒤 답"]); const p = w.last(id).payload; return [p.text === "앞 답\n\n뒤 답" && J(p.answers) === J(["앞 답", "뒤 답"]), p]; },
+  async "Y10 사람에게 물은 뒤에 막히면 기다리고, 답이 오면 다음 구독으로 잇는다"() {
+    const { w, id } = await running({ pool: ["s1", "s2"] }); const { waitId } = await w.rt.askChoice(id, ASK); await w.end(id, blocked("s1", { touched: true })); const n = w.exec.of(id).length, st0 = (await w.run(id)).state; await w.send("choice", { waitId, optionIds: ["a"] });
+    return [n === 1 && st0 === "waiting" && J(seats(w, id)) === J(["s1", "s2"]) && w.exec.of(id)[1].prompt.includes("가안"), { n, st0, s: seats(w, id) }];
+  },
+  async "Y11 이어 가는 사이 도구가 줄었으면 처음부터 다시 하지 않고 멈춘다"() {
+    const { w, id } = await running({ pool: ["s1", "s2"] }); w.policy.tools = ["knowledge_get"]; await w.end(id, blocked("s1", { touched: true })); return [w.exec.of(id).length === 1 && w.last(id).kind === "failed", { s: seats(w, id), l: w.last(id) }];
+  },
+  async "Y12 막힌 구독은 물음에 답을 받아 이어 갈 때도 다시 고르지 않는다"() {
+    const { w, id } = await running({ pool: ["s1", "s2"] }); await w.end(id, blocked("s1")); const { waitId } = await w.rt.askChoice(id, ASK); await w.done(id, "물었습니다", []); await w.send("choice", { waitId, optionIds: ["b"] }); await w.done(id, "끝", ["끝"]);
+    return [J(seats(w, id)) === J(["s1", "s2", "s2"]) && w.last(id).payload.text === "끝", { s: seats(w, id), l: w.last(id) }];
+  },
+  async "Y13 답을 받아 이어 가던 구간이 한 일 없이 막히면, 그 답을 들고 앞 기록에서 다시 잇는다"() {
+    const { w, id } = await running({ pool: ["s1", "s2"] }); const { waitId } = await w.rt.askChoice(id, ASK); await w.done(id, "물었습니다", []); await w.send("choice", { waitId, optionIds: ["a"] }); await w.end(id, blocked("s1")); const s = w.exec.of(id);
+    return [J(seats(w, id)) === J(["s1", "s1", "s2"]) && s[2].resumeRef === s[0].ref && s[2].prompt.includes("가안") && !s[2].prompt.includes("합계 내 줘"), s.map((x) => [x.resumeRef, x.prompt.slice(0, 80)])];
   },
 
   // ── D 내보내기 ──

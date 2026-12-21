@@ -40,11 +40,12 @@ export function grantLine(g: J, now: number): string {
 
 // ── 실행 계정 ───────────────────────────────────────────────────────────────────────────────────
 export const USE_LABEL: Readonly<Record<string, string>> = { own_requests: '내가 직접 부탁한 일', own_schedules: '내가 만든 정기 업무' };
-export const accountKey = (a: J): string => (a?.kind === 'workspace_key' ? `workspace_key:${a.provider}` : a?.kind ? `${a.kind}:${a.provider}:${a.memberId}` : '');
+export const accountKey = (a: J): string => (a?.kind === 'workspace_key' || a?.kind === 'shared' ? `${a.kind}:${a.provider}` : a?.kind ? `${a.kind}:${a.provider}:${a.memberId}` : '');
 /** 계정의 이름 — 서버가 준 이름(choices 의 label)이 있으면 그것, 없으면 종류로 짓는다. */
 export function accountLabel(a: J, nameOf: (id: string) => string, me = ''): string {
   if (a?.kind === 'member') return me && String(a.memberId) === me ? '내 개인 계정' : `${nameOf(String(a.memberId))} 님의 개인 계정`;
-  if (a?.kind === 'service_seat') return '공용 구독';
+  if (a?.kind === 'shared') return '공용 구독';
+  if (a?.kind === 'service_seat') return `${nameOf(String(a.memberId))} 님의 구독(공용으로 지정)`;
   return a?.provider === 'openai' ? '워크스페이스 API 키(OpenAI)' : '워크스페이스 API 키';
 }
 /** 지금 쓸 수 있나 — 색과 글. 확인하지 못한 것을 «쓸 수 없음» 이라 말하지 않는다. */

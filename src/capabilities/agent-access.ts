@@ -168,16 +168,16 @@ const usesOf = (v: unknown): AccountUse[] => {
 const providerOf = (v: unknown): "anthropic" | "openai" => (v === "openai" ? "openai" : "anthropic");
 function accountOf(v: unknown): AccountRef {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
-  if (o.kind === "workspace_key") return { kind: "workspace_key", provider: providerOf(o.provider) };
+  if (o.kind === "workspace_key" || o.kind === "shared") return { kind: o.kind, provider: providerOf(o.provider) };
   if ((o.kind === "service_seat" || o.kind === "member") && str(o.memberId)) return { kind: o.kind, provider: providerOf(o.provider), memberId: str(o.memberId) };
-  throw new HttpError(400, "account 는 { kind: 'workspace_key' } · { kind: 'service_seat' | 'member', memberId } 형식이어야 합니다");
+  throw new HttpError(400, "account 는 { kind: 'workspace_key' | 'shared' } · { kind: 'service_seat' | 'member', memberId } 형식이어야 합니다");
 }
 const port = (): NonNullable<ReturnType<typeof agentAccounts>> => {
   const p = agentAccounts();
   if (!p) throw new HttpError(409, "이 판에서는 실행 계정을 고를 수 없습니다. 에이전트는 워크스페이스 API 키로 돕니다", { body: { code: "not_connected" } });
   return p;
 };
-const ownerOf = (v: AgentAccountView): string | null => (v.account.kind === "workspace_key" ? null : v.account.memberId);
+const ownerOf = (v: AgentAccountView): string | null => ("memberId" in v.account ? v.account.memberId : null);
 
 const account: Capability = {
   name: "agent_account",
@@ -200,10 +200,10 @@ const account: Capability = {
 const accountSet: Capability = {
   name: "agent_account_set",
   title: "에이전트의 실행 계정 고르기",
-  description: "이 에이전트를 돌릴 모델 계정을 책임자 · 관리자가 고른다. 남의 개인 계정은 주인이 허락해야 돈다. 쓸 수 없는 계정이면 멈추고 알린다 — 다른 계정으로 넘어가지 않는다. 사람이 화면에서만 한다.",
+  description: "이 에이전트를 돌릴 모델 계정을 책임자 · 관리자가 고른다. 남의 개인 계정은 주인이 허락해야 돈다. 쓸 수 없는 계정이면 멈추고 알린다 — 다른 계정으로 넘어가지 않는다. 공용 구독(shared)은 관리자가 등록한 구독들을 순서대로 쓰고, 막히면 그 안에서만 다음 것으로 넘어간다. 사람이 화면에서만 한다.",
   scope: "memory", mutates: true,
   input: {
-    agent: z.string().max(40).optional().describe("에이전트 key"), account: z.object({}).passthrough().optional().describe("{kind:'workspace_key'} | {kind:'service_seat'|'member', memberId} · provider"),
+    agent: z.string().max(40).optional().describe("에이전트 key"), account: z.object({}).passthrough().optional().describe("{kind:'workspace_key'|'shared'} | {kind:'service_seat'|'member', memberId} · provider"),
     expected_version: z.number().int().optional().describe("보던 판"), uses: z.array(z.string()).optional().describe("본인 계정을 고를 때 함께 허락하는 쓰임 — own_requests · own_schedules"),
   },
   expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/record/agents/:agent/account"], parse: body }] },

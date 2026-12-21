@@ -357,8 +357,10 @@ export interface AgentJobStep {
 /**
  * 로그인이 안 된(자격이 없는) 하네스가 남기는 말 — 사람에게 «AI 연결 필요» 로 바꿔 말한다(설계 §12 ④ «파일 존재 ≠ 유효»).
  *  ⚠ 맨 `/login` 은 넣지 않는다 — 작업이 고치던 파일 경로(`src/pages/login.tsx`)가 오류문에 실리면 «AI 연결 필요» 로 잘못 읽힌다(격리 리뷰 실측).
+ *  문구는 Claude Code 2.1.353 이 실제로 쓰는 것과 제공사가 주는 본문에서 모았다(#6667 — 틀린 토큰은 «Failed to authenticate. API Error: 401 OAuth access token is invalid.»
+ *   이라 종전 목록에 걸리지 않았고, 그래서 다음 공용 구독으로 넘어가지 않았다. 매니지드 QA 실측 2026-12-21).
  */
-export const AUTH_FAIL_RE = /(not logged in|please run \/login|invalid api key|authentication_error|oauth token (has )?expired|credit balance is too low)/i;
+export const AUTH_FAIL_RE = /(not logged in|\brun \/login(?![\w./-])|login (?:expired|reached its time limit)|invalid api key|authentication_error|failed to authenticate|oauth (?:access )?token (?:is invalid|revoked|expired|has (?:expired|been revoked))|organization has been disabled|credit balance is too low)/i;
 
 /**
  * (순수) 판의 마지막 보고 → 작업 상태·오류 문장.
@@ -379,6 +381,12 @@ export function finalOutcome(r: RunnerReport, accountKind: "subscription" | "api
   const tail = (r.stderr_tail ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 400);
   return { status: "failed", error: `하네스가 답 없이 끝났습니다(종료코드 ${r.exit_code ?? "?"}${r.signal ? ` · ${r.signal}` : ""})${tail ? `: ${tail}` : ""}` };
 }
+
+/**
+ * (순수) 끝난 작업이 라이블리 도구를 썼나(#6667 — 구독이 막힌 일을 다른 구독으로 처음부터 다시 해도 되나). steps = 적힌 단계(agentJobSteps).
+ *  판이 끝을 알린 적이 없으면 뜨지 못한 것이라 안 썼고, 끝을 알렸는데 단계가 없으면(옛 판 · 못 적음) 썼다고 본다 — 한 일을 되풀이하지 않는 쪽이다.
+ */
+export const usedTools = (j: { exit_code: number | null; result: unknown }, steps: readonly unknown[] | null): boolean => (steps ? steps.length > 0 : j.exit_code !== null || j.result !== null);
 
 /** (순수) 판이 보낸 답들을 고른다(#6667 · 끝 보고의 answers 와 박동의 draft) — 빈 것은 버리고, 개수와 모두 더한 글자를 막는다. */
 export function parseAnswers(v: unknown): string[] {

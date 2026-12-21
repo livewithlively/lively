@@ -1,15 +1,15 @@
 // 에이전트의 실행 계정 — 순수 판정 시험(#6667). 엣지 표의 행마다 하나: 계정 종류 × 허락 × 요청자 × 로그인 · 한도.
 import assert from "node:assert/strict";
-import type { AccountRef, AccountUse, Requester } from "./contract.js";
+import type { AccountRef, AccountUse, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
 import { U1, U1_MATCHED, U2, U3_COLLEAGUE, U4_EXTERNAL } from "./examples.js";
-import { accountKey, accountRefError, DEFAULT_ACCOUNT, judgeAccount, LOGIN_RETRY_MS, stopReason, troubleOf, useOf, type AccountFacts } from "./account-plan.js";
+import { accountKey, accountRefError, DEFAULT_ACCOUNT, judgeAccount, LOGIN_RETRY_MS, sameAccount, SHARED_ACCOUNT, sharedRefusal, stopReason, troubleOf, useOf, type AccountFacts } from "./account-plan.js";
 
 let n = 0;
 const t = (name: string, fn: () => void): void => { try { fn(); n++; console.log(`ok  ${name}`); } catch (e) { console.error(`FAIL ${name}\n${(e as Error).message}`); process.exitCode = 1; } };
 
 const NOW = Date.UTC(2026, 11, 21, 9);
-const MINE: AccountRef = { kind: "member", provider: "anthropic", memberId: "u1" };
-const SEAT: AccountRef = { kind: "service_seat", provider: "anthropic", memberId: "u9" };
+const MINE: RunAccountRef = { kind: "member", provider: "anthropic", memberId: "u1" };
+const SEAT: RunAccountRef = { kind: "service_seat", provider: "anthropic", memberId: "u9" };
 const said = (actor = U1): Requester => ({ actor, trigger: "message", createdBy: null, appId: null });
 const timer = (createdBy: string | null): Requester => ({ actor: { system: "lively", externalId: "cron", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy, appId: null });
 const ALL: AccountUse[] = ["own_requests", "own_schedules"];
@@ -62,7 +62,7 @@ t("공용 구독 — 두 동의가 있어야 하고, 구성원의 요청과 자�
 });
 t("띄울 자리가 없는 배포 · Claude 가 아닌 계정은 계정 사실과 무관하게 막는다", () => {
   for (const account of [DEFAULT_ACCOUNT, MINE, SEAT]) assert.equal(code({ account, surface: false }), "executor_off");
-  for (const account of [{ ...DEFAULT_ACCOUNT, provider: "openai" }, { ...MINE, provider: "openai" }] as AccountRef[]) assert.equal(code({ account }), "unsupported");
+  for (const account of [{ ...DEFAULT_ACCOUNT, provider: "openai" }, { ...MINE, provider: "openai" }] as RunAccountRef[]) assert.equal(code({ account }), "unsupported");
   assert.equal(code({ surface: null }), "unknown");
 });
 t("쓸 수 있다는 답은 ready 하나뿐이고, 어떤 문장에도 계정 주인의 id 가 없다", () => {
@@ -75,17 +75,34 @@ t("쓸 수 있다는 답은 ready 하나뿐이고, 어떤 문장에도 계정 �
   }
 });
 t("도는 실행 — 지정이 바뀌거나 허락이 사라지면 멈춘다 · 공용 키로 도는 것은 두고 본다", () => {
-  const ok = { account: MINE, uses: ALL, ownerActive: true, seatOn: true };
+  const ok = { account: MINE as AccountRef, uses: ALL, ownerActive: true, seatOn: true, inShared: false };
   assert.equal(stopReason(MINE, ok), null);
   assert.ok(stopReason(MINE, { ...ok, uses: [] })); assert.ok(stopReason(MINE, { ...ok, ownerActive: false })); assert.ok(stopReason(MINE, { ...ok, account: DEFAULT_ACCOUNT })); assert.ok(stopReason(MINE, { ...ok, account: { ...MINE, memberId: "u2" } }));
   assert.equal(stopReason(SEAT, { ...ok, account: SEAT, uses: [] }), null); assert.ok(stopReason(SEAT, { ...ok, account: SEAT, seatOn: false }));
   assert.equal(stopReason(DEFAULT_ACCOUNT, { ...ok, uses: [], ownerActive: false, seatOn: false }), null);
 });
+t("공용 구독 — 목록에 있는 동안만 돈다 · 지정이 공용 구독이 아니게 되면 멈춘다", () => {
+  const now = { account: SHARED_ACCOUNT, uses: [] as AccountUse[], ownerActive: true, seatOn: true, inShared: true };
+  assert.equal(stopReason(SEAT, now), null); assert.match(stopReason(SEAT, { ...now, inShared: false })!, /공용 구독이 빠져/); assert.ok(stopReason(SEAT, { ...now, account: DEFAULT_ACCOUNT })); assert.ok(stopReason(MINE, now));
+  assert.equal(accountRefError(SHARED_ACCOUNT), null); assert.ok(accountRefError({ ...SHARED_ACCOUNT, memberId: "u1" })); assert.ok(sameAccount(SHARED_ACCOUNT, { kind: "shared", provider: "anthropic" })); assert.ok(!sameAccount(SHARED_ACCOUNT, SEAT));
+});
+t("공용 구독이 하나도 안 될 때의 까닭 — 목록이 빔 · 모두 한도(가장 이른 때) · 모두 로그인 · 섞임 · 확인 못 함 · 구독마다 다르지 않은 까닭", () => {
+  const v = (o: Partial<AccountFacts>): ExecutionAvailability => judgeAccount(facts({ account: SEAT, uses: [], ...o }));
+  const lim = (ms: number) => v({ limitedUntil: NOW + ms }), out = v({ login: false }), unk = v({ login: null }), got = (...xs: ExecutionAvailability[]) => { const r = sharedRefusal(xs); assert.equal(r.available, false); return [r.code, r.until]; };
+  assert.deepEqual(got(), ["no_account", null]); assert.equal(sharedRefusal([]).fix?.who, "admin");
+  assert.deepEqual(got(lim(9000), lim(5000)), ["limit_reached", new Date(NOW + 5000).toISOString()]); assert.deepEqual(got(out, out), ["login_required", null]);
+  assert.deepEqual(got(out, lim(5000)), ["limit_reached", new Date(NOW + 5000).toISOString()]); assert.equal(sharedRefusal([out, lim(5000)]).fix?.who, "admin"); assert.equal(sharedRefusal([lim(1), lim(2)]).fix, null);
+  for (const xs of [[lim(5000), unk], [v({})], [lim(5000), v({})]]) assert.equal(got(...xs)[0], "unknown");
+  assert.equal(got(lim(5000), v({ requester: said(U4_EXTERNAL) }))[0], "use_not_allowed"); assert.equal(got(v({ surface: false }), v({ surface: false }))[0], "executor_off");
+});
 t("실패 글 — 한도 · 크레딧 · 로그인을 읽고, 그 밖의 실패는 계정 탓으로 돌리지 않는다", () => {
   assert.deepEqual(troubleOf("하네스가 오류로 끝났습니다(error): You've hit your weekly limit · resets 9pm (UTC)", NOW), { kind: "limit", until: Date.UTC(2026, 11, 21, 21) });
   assert.equal(troubleOf("Credit balance is too low", NOW)?.kind, "limit"); assert.ok((troubleOf("Credit balance is too low", NOW) as { until: number }).until > NOW);
-  for (const x of ["AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", "Not logged in · Please run /login", "OAuth token has expired"]) assert.equal(troubleOf(x, NOW)?.kind, "login", x);
-  for (const x of [null, "", "실행 시간 상한을 넘겨 멈췄습니다", "src/pages/login.tsx 를 읽지 못했다", "rate limit 문서를 정리했다"]) assert.equal(troubleOf(x, NOW), null, String(x));
+  //  Claude Code 2.1.353 과 제공사가 실제로 주는 글(2026-12-21).
+  for (const x of ["AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", "Not logged in · Please run /login", "OAuth token has expired", "하네스가 오류로 끝났습니다(success): Failed to authenticate. API Error: 401 OAuth access token is invalid.",
+    "Failed to authenticate: OAuth token revoked. Log in again.", "Login expired · Run /login to sign in again", "Login reached its time limit · Please run /login", "This organization has been disabled. If you think this is a mistake, contact your admin or Claude support."]) assert.equal(troubleOf(x, NOW)?.kind, "login", x);
+  for (const [x, at] of [["You've hit your 5-hour limit · resets 11pm (UTC)", Date.UTC(2026, 11, 21, 23)], ["You've hit your org's monthly usage limit", NOW + 3600_000], ["You're out of extra usage · resets 11pm (UTC)", Date.UTC(2026, 11, 21, 23)], ["Your org is out of usage · contact your admin", NOW + 3600_000], ["You're out of usage credits. Run /usage-credits to keep using Opus", NOW + 3600_000]] as const) assert.deepEqual(troubleOf(x, NOW), { kind: "limit", until: at }, x);
+  for (const x of [null, "", "실행 시간 상한을 넘겨 멈췄습니다", "src/pages/login.tsx 를 읽지 못했다", "run /login.tsx 가 없다", "rate limit 문서를 정리했다", "API Error: 529 Overloaded"]) assert.equal(troubleOf(x, NOW), null, String(x));
 });
 t("계정 적기 — 꼴이 틀리면 까닭 · 종류와 제공사까지 다르면 다른 계정", () => {
   assert.equal(accountRefError(DEFAULT_ACCOUNT), null); assert.equal(accountRefError(MINE), null);

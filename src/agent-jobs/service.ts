@@ -604,9 +604,10 @@ export async function onTick(id: number, presented: string, body: unknown, d: Ag
   return inputs.length ? { ...r, inputs } : r;
 }
 
-/** 판이 보낸 도구 호출 단계를 적는다 — 곁기록이라 못 적어도 박동 · 결과 보고를 막지 않는다(결과 보고가 실패하면 답이 사라진다). 안 보냈거나(옛 판) 비었으면 그대로 둔다. */
-async function saveSteps(id: number, steps: AgentJobStep[] | null | undefined, d: AgentJobDeps): Promise<void> {
-  if (!steps?.length) return;
+/** 판이 보낸 도구 호출 단계를 적는다 — 곁기록이라 못 적어도 박동 · 결과 보고를 막지 않는다(결과 보고가 실패하면 답이 사라진다). 안 보냈거나(옛 판) 비었으면 그대로 둔다.
+ *  마지막 보고(final)의 빈 단계는 적는다 — «도구를 하나도 안 썼다» 와 «모른다» 를 가른다(구독이 막힌 일을 처음부터 다시 해도 되나 — plan.usedTools). */
+async function saveSteps(id: number, steps: AgentJobStep[] | null | undefined, d: AgentJobDeps, final = false): Promise<void> {
+  if (!steps || (!steps.length && !final)) return;
   await d.store.setAgentJobSteps(id, steps).catch((e) => logger.warn({ err: e, job: id }, "[agent-job] 도구 호출 단계를 적지 못했다"));
 }
 
@@ -620,7 +621,7 @@ export async function onResult(id: number, presented: string, body: unknown, d: 
     duration_ms: rep.result.duration_ms, cost_usd: rep.result.cost_usd, usage: rep.result.usage, model: rep.model,
     truncated: (rep.result.text?.length ?? 0) >= RESULT_TEXT_MAX,
   } : null;
-  await saveSteps(id, rep.steps, d);   // 끝내기 전에 — 끝난 작업으로 보인 뒤에는 단계가 바뀌지 않는다(적기는 도는 작업에만)
+  await saveSteps(id, rep.steps, d, true);   // 끝내기 전에 — 끝난 작업으로 보인 뒤에는 단계가 바뀌지 않는다(적기는 도는 작업에만)
   //  #6667 마지막 박동 뒤에 읽은 말 — 끝내기 전에 적는다. 안 적힌 말은 «못 읽은 것» 으로 다음 구간이 다시 싣는다.
   const read = d.conversation ? readIdsOf((body as { read?: unknown } | null)?.read) : [];
   if (read.length) await d.conversation!.tick(id, { read, tool: null, take: false }).catch((e) => logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 읽은 말을 적지 못했다 — 다음 구간이 한 번 더 싣는다"));

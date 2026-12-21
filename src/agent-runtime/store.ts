@@ -263,6 +263,11 @@ export async function markRead(c: Db, runId: number, segmentId: number, ids: rea
   if (ids.length) await c.query(`UPDATE org_agent_run_input SET read_at=now(), sent_segment=$3, sent_at=COALESCE(sent_at, now()) WHERE run_id=$1 AND id = ANY($2::bigint[]) AND read_at IS NULL`, [runId, ids as number[], segmentId]);
 }
 
+/** 이 구간이 받아 간 말을 못 읽은 것으로 돌려놓는다 — 한 일 없이 끝난 구간을 없던 것으로 치고 다시 할 때. */
+export async function unreadInputs(c: Tx, runId: number, segmentId: number): Promise<void> {
+  await c.query(`UPDATE org_agent_run_input SET read_at=NULL, sent_segment=NULL, sent_at=NULL WHERE run_id=$1 AND sent_segment=$2`, [runId, segmentId]);
+}
+
 // ── 기다리는 항목 ──────────────────────────────────────────────────────────────────────────
 const waitOf = (r: Record<string, unknown> | undefined): WaitRow | null => num(r, ["id", "run_id"]) as unknown as WaitRow | null;
 const WAIT_COLS = `id, run_id, kind, state, ask, approval_id, answer_by`;

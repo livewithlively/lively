@@ -8,6 +8,7 @@
 //   I7 중단 — 토큰이 먼저 죽고, 판이 멎은 뒤에 «중단했어요», 늦은 답은 나가지 않는다 · 라이블리의 실행 목록에서도 멈춘다     I8 끝난 뒤의 토큰은 죽는다
 //   I4b 메신저가 아니라 웹의 판정함에서 허락해도 기다리던 일이 이어진다     I12 실행 계정 — 설정 화면 · 메신저 · 실제 실행이 같은 판정. 쓸 수 없으면 시작하지 않고, 되돌리면 다시 돈다
 //   I9 다른 앱의 보내기 — 동의가 없으면 거절, 있으면 한 번만     I10 대화 방식을 끄면 종전 경로     I11 두 워크스페이스가 섞이지 않는다
+//   I15 공용 구독 — 등록 · 지정 · 도는 중에 막히면 다음 것으로
 //   I14 부분 답 — 도는 중에 본인만 볼 자료를 읽으면 그 순간부터 채널에 보이지 않는다
 //   I13 신원에 배정된 스킬이 판에 실린다 — 채널은 리브의 것만, 허락한 개인 대화는 본인의 것까지 · 금지 · 짝훅 · 다른 하네스 · 사람만 부르는 스킬은 빠진다
 import http from "node:http";
@@ -56,7 +57,8 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
   const pane = async (t = T1) => {
     await until(() => launched.length > seen, 10_000); const l = launched[seen++]; if (!l) throw new Error("판이 뜨지 않았다");
     const deps = await liveAgentJobDeps(), p = await inT(() => svc.onBoot(l.id, l.boot.secret ?? l.boot, deps), t), token = p.mcp.mcpServers.lively.headers.Authorization.slice(7);
-    return { ...p, id: l.id, token, call: (m, path, body) => rest(token, m, path, body), tick: (b = {}) => inT(() => svc.onTick(l.id, p.secret, { live: true, read: [], ...b }, deps), t),
+    const fail = (text) => inT(() => svc.onResult(l.id, p.secret, { exit_code: 1, stopped: null, conversation_id: null, result: { text, is_error: true, subtype: "success" }, stderr_tail: "", tail: "", read: [], steps: [] }, deps), t);
+    return { ...p, id: l.id, token, fail, call: (m, path, body) => rest(token, m, path, body), tick: (b = {}) => inT(() => svc.onTick(l.id, p.secret, { live: true, read: [], ...b }, deps), t),
       end: (text, o = {}) => inT(() => svc.onResult(l.id, p.secret, { exit_code: 0, stopped: o.stopped ?? null, conversation_id: `00000000-0000-4000-8000-${String(l.id).padStart(12, "0")}`, result: text === null ? null : { text, is_error: false, subtype: "success" }, stderr_tail: "", tail: "", read: o.read ?? [] }, deps), t) };
   };
   const shown = async (ch, root, text) => { await until(() => slack.texts(ch, root).some((x) => x.includes(text)), 9000); await quiet(); return slack.texts(ch, root); };
@@ -91,6 +93,17 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
     const screen = (await view()).availability, first = await inT(() => executionAvailability(null)), run = await inT(async () => (await agentRuntime()).availability({ agentKey: null, requester: null })); const n = launched.length, root = slack.newTs(); await mention("U0000001", "계정이 막힌 때의 부탁", { ts: root }); await until(() => slack.texts("C1", root).some((x) => /실행 계정/.test(x)), 9000); await quiet(); const said = slack.texts("C1", root);
     await web("agent_account_set", { agent: liv.key, account: { kind: "workspace_key" }, expected_version: await version() }, person("boss", ["admin", "memory"])); const root2 = slack.newTs(); await mention("U0000001", "계정을 되돌린 뒤의 부탁", { ts: root2 }); const p = await pane(); await p.end("다시 됩니다."); await shown("C1", root2, "다시 됩니다");
     chk("I12 실행 계정 — 설정 화면 · 첫 인사 검사 · 실행 코어가 같은 까닭을 말하고, 메신저는 시작하지 않으며, 계정 주인의 이름이 새지 않는다", base.code === "ready" && screen.code === "consent_required" && first.code === "consent_required" && run.code === "consent_required" && launched.length === n + 1 && said.some((x) => /실행 계정/.test(x)) && !J(said).includes("유두리") && p.env.ANTHROPIC_BASE_URL?.includes("/api/llm/anthropic") && slack.texts("C1", root2).some((x) => x.includes("다시 됩니다")), { base: base.code, screen: screen.code, first: first.code, run: run.code, said, launched: launched.length - n }); }
+
+  // ── I15 공용 구독 — 화면에서 등록 · 지정하고, 도는 중에 막히면 다음 구독으로 ──
+  { const admin = person("boss", ["admin", "memory"]), id = (n) => `shared-claude-0000000${n}`, tok = (n) => `sk-ant-oat01-${String(n).repeat(90)}`, version = async () => (await web("agent_account", { agent: liv.key }, admin)).view.version;
+    const early = await errOf(web("agent_account_set", { agent: liv.key, account: { kind: "shared" }, expected_version: await version() }, admin)); for (const n of [1, 2]) await web("shared_subscription_token", { id: id(n), token: tok(n) }, admin); const before = await web("shared_subscriptions", {}, admin);
+    const chosen = (await web("agent_account_set", { agent: liv.key, account: { kind: "shared" }, expected_version: await version() }, admin)).view, listed = await web("shared_subscriptions", {}, admin), root = slack.newTs(); await mention("U0000001", "구독으로 도는 부탁", { ts: root });
+    const p = await pane(), doc = await p.call("GET", "/api/ui/knowledge?limit=1"); await p.fail("You've hit your limit · resets 11pm (Asia/Seoul)"); const p2 = await pane(); await p2.end("다음 구독으로 답합니다."); const out = await shown("C1", root, "다음 구독으로 답"), after = await web("shared_subscriptions", {}, admin);
+    const root2 = slack.newTs(); await mention("U0000001", "그다음 부탁", { ts: root2 }); const p3 = await pane(); await p3.end("곧바로 다음 구독입니다."); await shown("C1", root2, "곧바로 다음 구독");
+    await web("agent_account_set", { agent: liv.key, account: { kind: "workspace_key" }, expected_version: await version() }, admin); for (const n of [1, 2]) await web("shared_subscription_remove", { id: id(n) }, admin); await inT(() => itemsPool.query(`DELETE FROM org_model_account_state`));
+    chk("I15 공용 구독 — 등록 전에는 지정하지 못하고, 지정하면 앞의 것으로 돌다 막히면 다음 것으로 잇고, 그다음 일은 처음부터 다음 것이다", early?.status === 400 && before.basic?.key === liv.key && before.agents.length === 0 && chosen.account.kind === "shared" && J(listed.agents.map((a) => a.key)) === J([liv.key]) && listed.basic === null
+      && p.env.CLAUDE_CODE_OAUTH_TOKEN === tok(1) && p2.env.CLAUDE_CODE_OAUTH_TOKEN === tok(2) && p3.env.CLAUDE_CODE_OAUTH_TOKEN === tok(2) && p2.prompt.includes("구독으로 도는 부탁") && out.filter((x) => x.includes("다음 구독으로 답")).length === 1 && !out.some((x) => /한도/.test(x)) && J(after.items.map((x) => x.state)) === J(["limit", "ok"]),
+      { early, before, chosen, listed, env: [p, p2, p3].map((x) => x.env.CLAUDE_CODE_OAUTH_TOKEN?.slice(12, 16)), out, after, doc: doc.s }); }
 
   // ── I5 · I6 되묻기 · 보탠 말 ──
   { const root = slack.newTs(); await mention("U0000001", "회의실 잡아 줘", { ts: root }); const p = await pane();

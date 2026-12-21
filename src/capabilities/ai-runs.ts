@@ -136,7 +136,9 @@ async function accountSnapshot(): Promise<Record<string, unknown>> {
     const state = seatState(seat, f);
     return { member, on: state === "on", state, admin_approved: seat.admin ?? null, member_consented: seat.member ?? null };
   }));
-  return { settings, api_key_registered: !!key, effective_default: settings.default ?? (key ? { kind: "api_key" } : null), seats };
+  //  공용 구독(#6667)의 이름에는 계정이 적혀 있을 수 있다 — 여기는 구성원 누구나 보는 자리라 뺀다(관리자는 shared_subscriptions 로 본다).
+  const { shared_subscriptions: _shared, ...shown } = settings;
+  return { settings: shown, api_key_registered: !!key, effective_default: settings.default ?? (key ? { kind: "api_key" } : null), seats };
 }
 
 const appAiAccount: Capability = {

@@ -18,9 +18,10 @@ const ports = await import(`${DIST}/agent-runtime/ports.js`);
 const store = await import(`${DIST}/agent-jobs/store.js`);
 const svc = await import(`${DIST}/agent-jobs/service.js`);
 const { hashProxyToken } = await import(`${DIST}/ai-runs/live.js`);
+const { usedTools } = await import(`${DIST}/agent-jobs/plan.js`);
 const { DEFAULT_AGENT_JOB_POLICY } = await import(`${DIST}/org/policies/agent-job-policy.js`);
 const X = await import(`${DIST}/agent-runtime/examples.js`);
-const { U1, U2, D1, KEY_D1 } = X;
+const { U1, U2, D1, KEY_D1, KEY_T2 } = X;
 const J = JSON.stringify;
 let pass = 0, fail = 0;
 const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : J(why)}`); } };
@@ -36,12 +37,13 @@ const clean = async () => {
   await itemsPool.query(`DELETE FROM org_agent_account WHERE agent_key='liv'`); await itemsPool.query(`DELETE FROM org_model_account_state`);
 };
 const LEASE = "sk-ant-oat01-" + "secretlease".repeat(3), SID = "0a1b2c3d-0000-4000-8000-00000000000";
+const LIMIT = "You've hit your limit · resets 11pm (Asia/Seoul)", STEP = { id: "t1", name: "mcp__lively__knowledge_save", input: "{}", started_at: new Date().toISOString(), ended_at: null, is_error: false };
 const ASK = { question: "어느 쪽?", options: [{ id: "a", label: "가안" }, { id: "b", label: "나안" }], multiple: false, allowText: false };
 let n = 0, ev = 0;
 function world(o = {}) {
   const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], quick: [], delayed: [], revoked: [], login: new Set(["u1", "u2"]), key: true, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
   const later = (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); };
-  w.accounts = createAccounts({ surface: async () => true, workspaceKey: async () => ({ has: w.key, since: null }), dailyLimitUntil: async () => null, activeHuman: async () => true, seatOn: async () => false, seats: async () => [], loggedIn: async (m) => w.login.has(m),
+  w.accounts = createAccounts({ surface: async () => true, workspaceKey: async () => ({ has: w.key, since: null }), dailyLimitUntil: async () => null, activeHuman: async () => true, seatOn: async (m) => (w.shared ?? []).includes(m), seats: async () => [], shared: async () => w.shared ?? [], loggedIn: async (m) => w.login.has(m),
     manages: async () => true, defaultAgent: async () => "liv", nameOf: async (m) => m, audit: async () => {}, recheck: () => later(() => svc.sweepAgentJobs(w.jobs), 0), now: () => w.now ?? Date.now() });
   w.jobs = {
     store, policy: async () => ({ ...DEFAULT_AGENT_JOB_POLICY, ...w.limits }), available: async () => w.available, launch: async (job, boot) => { w.launched.push({ id: job.id, boot }); return { container: "fake" }; }, kill: async () => {},
@@ -65,8 +67,10 @@ function world(o = {}) {
   /** 판이 섰다 — 첫 말을 하고 받은 것을 돌려준다. */
   w.boot = async (runId) => { const job = (await w.jobsOf(runId)).at(-1); const l = w.launched.find((x) => x.id === Number(job.id)); return { id: Number(job.id), ...(await svc.onBoot(Number(job.id), l.boot.secret ?? l.boot, w.jobs)) }; };
   w.tick = async (p, body = {}) => { const r = await svc.onTick(p.id, p.secret, { live: true, read: [], ...body }, w.jobs); await w.drain(); return r; };
-  w.result = async (p, text, o = {}) => { const r = await svc.onResult(p.id, p.secret, { exit_code: 0, stopped: o.stopped ?? null, conversation_id: o.conv ?? `${SID}1`, result: text === null ? null : { text, is_error: o.error === true, subtype: o.error ? "error" : "success" }, stderr_tail: "", tail: "", read: o.read ?? [] }, w.jobs); await w.drain(); return r; };
+  w.result = async (p, text, o = {}) => { const r = await svc.onResult(p.id, p.secret, { exit_code: 0, stopped: o.stopped ?? null, conversation_id: o.conv ?? `${SID}1`, result: text === null ? null : { text, is_error: o.error === true, subtype: o.error ? "error" : "success" }, stderr_tail: "", tail: "", read: o.read ?? [], ...(o.steps ? { steps: o.steps } : {}) }, w.jobs); await w.drain(); return r; };
   w.upload = (p, conv = `${SID}1`) => svc.onTranscript(p.id, p.secret, zlib.gzipSync(Buffer.from("{}")), conv, w.jobs);
+  /** 공용 구독으로 도는 리브. */
+  w.pool = async (...ids) => { w.shared = ids; for (const id of ids) w.login.add(id); await w.accounts.port.choose("liv", { kind: "shared", provider: "anthropic" }, "u1", { expectedVersion: (await w.accounts.port.view("liv")).version }); };
   w.member = async (m = "u1", uses = ["own_requests"]) => { await w.accounts.port.choose("liv", { kind: "member", provider: "anthropic", memberId: m }, m, { expectedVersion: (await w.accounts.port.view("liv")).version, uses }); };
   return w;
 }
@@ -165,6 +169,29 @@ const T = {
     const w = world(); await w.member(); w.lease = "none"; const r = await w.say("해 줘"); const e = w.last(r.runId); w.lease = "pending"; const b = await w.say("다시"); const n0 = (await w.jobsOf(b.runId)).length; const st = (await rows(`SELECT state FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].state;
     w.lease = "ready"; await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [b.runId.slice(1)]); await w.rt.sweep(); await w.drain();
     return [e.payload.code === "login_required" && (await w.jobsOf(r.runId)).length === 0 && n0 === 0 && st === "starting" && (await w.jobsOf(b.runId)).length === 1, { e, n0, st }];
+  },
+  // ── Y 공용 구독 ──
+  async "Y1 한도가 차면 그 구독에 적고, 도구를 안 썼으면 다음 구독의 새 작업으로 처음부터 다시 한다 — 그다음 일은 처음부터 다음 구독이다"() {
+    const w = world(); await w.pool("s1", "s2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.result(p, LIMIT, { error: true, steps: [] }); const p2 = await w.boot(r.runId); await w.result(p2, "됐습니다"); const js = await w.jobsOf(r.runId), e = w.last(r.runId); const n = await w.say("또 해 줘", { conversationKey: KEY_T2 });
+    return [J(js.map((j) => [j.account_member, j.shared_seat, j.resume_job_id])) === J([["s1", true, null], ["s2", true, null]]) && p2.env.CLAUDE_CODE_OAUTH_TOKEN === LEASE && p2.prompt.includes("해 줘") && e.kind === "completed" && e.payload.text === "됐습니다" && (await w.jobsOf(n.runId))[0].account_member === "s2", { js: js.map((j) => [j.account_member, j.shared_seat, j.resume_job_id, j.error]), e }];
+  },
+  async "Y2 도구를 쓴 뒤 막히면 올려 둔 기록으로 다음 구독의 작업이 잇고, 기록이 없으면 실패로 끝낸다"() {
+    const go = async (keep) => { const w = world(); await w.pool("s1", "s2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); if (keep) await w.upload(p); await w.result(p, LIMIT, { error: true, steps: [STEP] }); return { w, r, js: await w.jobsOf(r.runId) }; };
+    const a = await go(true), b = await go(false), p2 = await a.w.boot(a.r.runId);
+    return [a.js.length === 2 && a.js[1].account_member === "s2" && Number(a.js[1].resume_job_id) === Number(a.js[0].id) && p2.prompt === "이어서 한다." && b.js.length === 1 && b.w.last(b.r.runId).kind === "failed" && b.w.last(b.r.runId).payload.code === "limit_reached", { a: a.js.map((j) => [j.account_member, j.resume_job_id]), b: b.w.last(b.r.runId) }];
+  },
+  async "Y3 판이 뜨는 자리에서 토큰을 빌리지 못해도 다음 구독으로 한다"() {
+    const w = world(); await w.pool("s1", "s2"); w.lease = "ready"; w.login.delete("s1"); w.accounts.judge = ((j) => async (q) => { w.login.add("s1"); try { return await j(q); } finally { w.login.delete("s1"); } })(w.accounts.judge);
+    const r = await w.say("해 줘"); const [j] = await w.jobsOf(r.runId), l = w.launched.at(-1); await errOf(svc.onBoot(Number(j.id), l.boot.secret ?? l.boot, w.jobs)); await w.drain(); const js = await w.jobsOf(r.runId);
+    return [js.length === 2 && js[1].account_member === "s2" && !w.last(r.runId)?.kind?.includes("failed"), js.map((x) => [x.account_member, x.status, x.error])];
+  },
+  async "Y4 목록에서 빠지면 그 구독으로 도는 일을 멈추고 까닭을 알린다"() {
+    const w = world(); await w.pool("s1", "s2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); w.shared = ["s2"]; await svc.sweepAgentJobs(w.jobs); const t = await w.tick(p); await w.result(p, null, { stopped: "canceled" }); const e = w.last(r.runId);
+    return [t.cancel === true && e.kind === "cancelled" && /공용 구독이 빠져/.test(e.payload.message), { t, e }];
+  },
+  async "Y5 도구를 썼나 — 단계가 비었으면 안 썼고, 끝을 알렸는데 단계를 모르면 썼다고 본다"() {
+    const f = (o, s) => usedTools({ exit_code: 1, result: {}, ...o }, s); const got = [f({}, []), f({}, [STEP]), f({}, null), f({ exit_code: null, result: null }, null), f({ exit_code: null }, null), f({ result: null }, null)];
+    return [J(got) === J([false, true, true, false, true, true]), got];
   },
   async "A7 본인 DM 은 본인 신원으로 돌지만, 비용은 지정한 계정이 낸다"() { const w = world(); const r = await w.say("내 일정", { conversationKey: KEY_D1, audience: D1 }); const x = (await rows(`SELECT identity, account, mode FROM org_agent_run WHERE id=$1`, [r.runId.slice(1)]))[0]; return [x.mode === "personal" && x.identity.kind === "member" && x.identity.memberId === "u1" && x.account.kind === "workspace_key", x]; },
 

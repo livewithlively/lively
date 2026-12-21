@@ -15,7 +15,10 @@ import { showAiLogout } from '../lib/ai-account-view.js';
 import { myServiceSeatNotice } from '../lib/ai-service-seat.js';
 import { boundElsewhere, readComputerState, type ComputerState } from '../lib/computer-rules.js';
 import { CENTRAL_DEVICE, deviceLogin, readImportDevices, type ImportDevice } from '../lib/import-devices.js';
-import { limitText, otherAi, PANE_AIS, workTabParts, type PaneAi, type TeamAccount, type WorkAccounts } from '../lib/ai-account-pane-view.js';
+import {
+  limitText, movedIds, newSharedId, otherAi, PANE_AIS, SHARED_BASE, SHARED_CAUTION, sharedInUse, sharedName, workTabParts,
+  type PaneAi, type SharedAccounts, type SharedSubscription, type TeamAccount, type WorkAccounts,
+} from '../lib/ai-account-pane-view.js';
 import { computerBridge } from './me-computer.js';
 import { runOnDevice } from './device-ai-panel.js';
 import type { AiAccountRow } from './onboarding-ai.js';
@@ -53,6 +56,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   let sessionsErr: unknown = null, workErr: unknown = null, loaded = false;
   let open: Open | null = null, menu = '', busy = false;
   let seat: HTMLElement | null = null;
+  let shared: SharedAccounts | null = null, sharedErr: unknown = null;
   const mails = new Map<string, string | null>();
   const alive = (): boolean => host.isConnected;
   const closeOpen = (): void => { open?.stop(); open = null; };
@@ -84,6 +88,8 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     work = await api('/api/ui/me/headless?detail=1') as WorkAccounts;
     const me = String((state.me as { userId?: string } | null)?.userId || '');
     seat = await myServiceSeatNotice(me, () => { void reload(); }).catch(() => null);
+    shared = null; sharedErr = null;
+    if (work.is_admin) await api(SHARED_BASE).then((r) => { shared = r as SharedAccounts; }, (e) => { sharedErr = (e as { status?: number })?.status === 403 ? null : e; });
   }
   async function reload(focus = ''): Promise<void> {
     mails.clear();
@@ -124,8 +130,11 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     }, danger ? 'btn-danger' : 'btn-primary');
     openAs(id, el('div', { class: 'v2ac-sub' }, el('b', { text: title }), note ? el('p', { text: note }) : null, el('div', { class: 'v2ac-end' }, cancel(focus), go)));
   }
-  /** 로그인 한 줄 — Claude 는 받아 온 코드를 넣고, ChatGPT 는 보여 준 코드를 브라우저에 넣는다. start 가 절차를 돌리고 이 칸의 자리를 채운다. */
-  function flow(id: string, focus: string, key: PaneAi, start: (v: InlineLoginView) => { paste(code: string): Promise<void>; stop(): void }, other?: () => void): void {
+  /**
+   * 로그인 한 줄 — Claude 는 받아 온 코드를 넣고, ChatGPT 는 보여 준 코드를 브라우저에 넣는다. start 가 절차를 돌리고 이 칸의 자리를 채운다.
+   *  leave = 이 칸을 떠날 때(취소) 더 할 일 — 없으면 멈추기만 한다. done = 끝났을 때 다시 읽기 대신 할 일.
+   */
+  function flow(id: string, focus: string, key: PaneAi, start: (v: InlineLoginView) => { paste(code: string): Promise<void>; stop(): void; leave?(): void }, other?: () => void, done?: () => void): void {
     const page = el('a', { class: 'btn btn-ghost btn-sm', target: '_blank', rel: 'noopener noreferrer', text: '로그인 페이지 열기', 'aria-disabled': 'true' }) as HTMLAnchorElement;
     const say = el('p', { class: 'v2ac-say', role: 'status' });
     const retry = btn('다시 시도', () => run());
@@ -151,13 +160,13 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
         url: (u) => { page.href = u; page.removeAttribute('aria-disabled'); if (key === 'claude') put.disabled = false; },
         code: (c) => { shown.textContent = c; copy.disabled = false; },
         needsPaste: () => { put.disabled = false; },
-        done: () => { closeOpen(); toast(AI_BRAND[key] + '에 로그인했습니다.'); void reload(focus); },
+        done: () => { closeOpen(); toast(AI_BRAND[key] + '에 로그인했습니다.'); if (done) done(); else void reload(focus); },
         failed: (m) => { put.disabled = false; put.textContent = '연결'; fail(m); },
         stalled: () => { say.textContent = '로그인 페이지를 준비하고 있습니다.'; },
       });
     }
     const line = key === 'claude' ? [page, code, put] : [shown, copy, page];
-    openAs(id, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, ...line, cancel(focus)), el('div', { class: 'v2ac-fl' }, say, retry, another)), () => handle?.stop());
+    openAs(id, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, ...line, cancel(focus)), el('div', { class: 'v2ac-fl' }, say, retry, another)), () => (handle?.leave ? handle.leave() : handle?.stop()));
     run();
   }
 
@@ -322,9 +331,63 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const rows = [mainTeam ? line(mainTeam, act, 'team') : row('', '정하지 않음', null, null, [act], 'team'), ...w.team.filter((t) => t.partial).map((t) => line(t, null, ''))];
     return el('section', { class: 'v2ac-sec' + (off ? ' off' : '') }, el('h4', {}, '팀 워크스페이스 관리', off ? el('span', { class: 'v2ac-only', text: '관리자만' }) : null), el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows)), seat);
   }
+  // ── 공용 구독(#6667) — 에이전트가 함께 쓰는 Claude 구독. 위에서부터 쓰고, 막히면 다음 것을 쓴다. 관리자에게만 보인다. ──
+  const sharedPost = (path: string, body: unknown): Promise<unknown> => api(SHARED_BASE + path, { method: 'POST', body: JSON.stringify(body) });
+  function sharedLogin(id: string, box: string, focus: string, added: boolean): void {
+    //  새로 더한 것은 이름을 붙이는 칸으로 잇는다 — 어느 계정으로 로그인했는지는 서버가 알 수 없다.
+    const after = (): void => { void reload(focus).then(() => { const i = shared?.items.findIndex((x) => x.id === id) ?? -1; if (added && i >= 0) sharedRename(shared!.items[i]!, i); }); };
+    let tries = 0;
+    flow(box, focus, 'claude', (v) => {
+      const h = startInlineAiLogin('claude', { ...v, manual: () => sharedToken(id, box, focus, after) }, { restart: tries++ > 0, purpose: 'headless', to: { base: SHARED_BASE + '/login', extra: { id } }, alive });
+      return { paste: h.paste, stop: h.stop, leave: () => h.settle?.() };   // 취소하면 서버의 로그인도 멈춘다 — 새로 더하던 것이면 흔적이 남지 않는다
+    }, undefined, after);
+  }
+  /** 로그인을 대신 돌릴 자리가 없는 서버 — 토큰을 직접 받는다. */
+  function sharedToken(id: string, box: string, focus: string, after: () => void): void {
+    const token = el('input', { class: 'input', type: 'password', placeholder: 'sk-ant-oat01-…', 'aria-label': 'claude setup-token 이 준 토큰', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
+    const put = btn('연결', () => {
+      if (!token.value.trim()) { token.focus(); return; }
+      put.disabled = true;
+      sharedPost('/token', { id, token: token.value.trim() }).then(() => { closeOpen(); toast('Claude에 로그인했습니다.'); after(); }, (e) => { put.disabled = false; toast(errText(e), true); });
+    }, 'btn-primary');
+    openAs(box, el('div', { class: 'v2ac-sub' }, el('p', {}, '터미널에서 ', el('code', { text: 'claude setup-token' }), '을 실행해 나온 토큰을 넣어 주세요.'), el('div', { class: 'v2ac-fl' }, token, put, cancel(focus))));
+  }
+  function sharedRename(x: SharedSubscription, i: number): void {
+    const id = 's:' + x.id, focus = 'menu:' + id;
+    const name = el('input', { class: 'input', type: 'text', maxlength: '60', placeholder: '예: 운영팀 Max', 'aria-label': sharedName(x, i) + '의 이름', autocomplete: 'off', value: x.name ?? '' }) as HTMLInputElement;
+    const save = btn('이름 저장', () => { save.disabled = true; sharedPost('/rename', { id: x.id, name: name.value }).then(() => { closeOpen(); return reload(focus); }, (e) => { save.disabled = false; toast(errText(e), true); }); }, 'btn-primary');
+    name.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save.click(); } };
+    openAs(id, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, name, save, cancel(focus))));
+  }
+  function sharedSection(s: SharedAccounts | null): HTMLElement | null {
+    if (sharedErr) return el('section', { class: 'v2ac-sec' }, el('h4', { text: '공용 구독' }), errorNote(sharedErr, '공용 구독을 불러오지 못했습니다'));
+    if (!s) return null;
+    const using = sharedInUse(s), move = (i: number, by: -1 | 1, focus: string): void => { void sharedPost('/order', { ids: movedIds(s.items, i, by) }).then(() => reload(focus), (e) => { toast(errText(e), true); void reload(focus); }); };
+    const rows = s.items.map((x, i) => {
+      const id = 's:' + x.id, focus = 'menu:' + id, name = sharedName(x, i), login = (): void => sharedLogin(x.id, id, focus, false);
+      const st = x.state === 'limit' ? status('bad', limitText(x.until)) : x.state === 'expired' ? status('bad', '로그인 만료') : i === using ? status('on', '사용 중') : null;
+      const items: Item[] = [];
+      if (i > 0) items.push(['순서 올리기', () => move(i, -1, focus)]);
+      if (i < s.items.length - 1) items.push(['순서 내리기', () => move(i, 1, focus)]);
+      items.push(['이름 바꾸기', () => sharedRename(x, i)]);
+      if (x.state !== 'expired') items.push(['계정 바꾸기', login]);
+      items.push(['연결 끊기', () => ask(id, focus, `${name} 연결을 끊을까요?`, s.agents.length ? '이 구독으로 하던 일이 멈춥니다.' : '', '연결 끊기', () => sharedPost('/remove', { id: x.id })), 'red']);
+      return row('claude', name, el('span', { class: 'v2ac-ml', text: `${i + 1}순위` }), st, [x.state === 'expired' ? btn('다시 연결', login) : null, manage(id, name, items)], id);
+    });
+    //  맨 아랫줄 — 이 구독으로 도는 에이전트와 [구독 추가]. 하나도 없으면 연결해 둬도 쓰이지 않으니, 기본 에이전트는 여기서 바로 바꾼다.
+    const box = 's:new', on = open?.id === box, b = s.basic;
+    const use = b && s.items.length ? btn(`${b.name}에 쓰기`, () => {
+      use!.disabled = true;
+      api(`/api/ui/record/agents/${encodeURIComponent(b.key)}/account`, { method: 'POST', body: JSON.stringify({ account: { kind: 'shared', provider: 'anthropic' }, expected_version: b.version }) })
+        .then(() => { toast(`${b.name}의 실행 계정을 공용 구독으로 바꿨습니다.`); return reload(box); }, (e) => { toast(errText(e), true); return reload('s:use'); });
+    }, 'btn-ghost', 's:use') : null;
+    const said = !s.items.length ? '연결된 구독 없음' : s.agents.length ? `쓰는 에이전트: ${s.agents.map((a) => a.name).join(' · ')}` : '쓰는 에이전트 없음';
+    const foot = el('li', {}, el('div', { class: 'v2ac-ft' }, el('b', { text: said }), ...(on ? [] : [use, btn(s.items.length ? '구독 추가' : '구독 연결', () => sharedLogin(newSharedId(), box, box, true), 'btn-ghost', box)])), on ? open!.node : null);
+    return el('section', { class: 'v2ac-sec' }, el('h4', { text: '공용 구독' }), el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, foot)), el('p', { class: 'v2ac-note', text: SHARED_CAUTION }));
+  }
   function workView(): HTMLElement {
     if (workErr || !work) return errorNote(workErr, 'AI 계정을 불러오지 못했습니다');
-    return el('div', {}, teamSection(work), mineSection(work));
+    return el('div', {}, teamSection(work), sharedSection(shared), mineSection(work));
   }
 
   // ── 그리기 ────────────────────────────────────────────────────────────────

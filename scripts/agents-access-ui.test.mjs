@@ -43,8 +43,8 @@ eq(M.availabilityLine({ available: false, code: "no_account", message: "키가 �
 const unknown = M.availabilityLine({ available: false, code: "unknown", message: "확인하지 못했습니다", fix: null });
 ok(unknown.tone === "watch" && /확인하지 못했어요/.test(unknown.head), "A1 확인하지 못한 것을 «쓸 수 없음» 이라 말하지 않는다", unknown);
 ok(M.availabilityLine(undefined).tone === "watch" && M.availabilityLine(null).lines.length === 0, "A1 응답이 없어도 던지지 않는다");
-const KEY = { kind: "workspace_key", provider: "anthropic" }, SEAT = { kind: "service_seat", provider: "anthropic", memberId: "svc" }, ANA = { kind: "member", provider: "anthropic", memberId: "u1" };
-eq([M.accountLabel(KEY, nameOf), M.accountLabel(SEAT, nameOf), M.accountLabel(ANA, nameOf), M.accountLabel({ ...KEY, provider: "openai" }, nameOf)], ["워크스페이스 API 키", "공용 구독", "유하나 님의 개인 계정", "워크스페이스 API 키(OpenAI)"], "A2 계정의 이름");
+const SHARED = { kind: "shared", provider: "anthropic" }, KEY = { kind: "workspace_key", provider: "anthropic" }, SEAT = { kind: "service_seat", provider: "anthropic", memberId: "svc" }, ANA = { kind: "member", provider: "anthropic", memberId: "u1" };
+eq([M.accountLabel(KEY, nameOf), M.accountLabel(SEAT, nameOf), M.accountLabel(ANA, nameOf), M.accountLabel({ ...KEY, provider: "openai" }, nameOf), M.accountLabel(SHARED, nameOf)], ["워크스페이스 API 키", `${nameOf("svc")} 님의 구독(공용으로 지정)`, "유하나 님의 개인 계정", "워크스페이스 API 키(OpenAI)", "공용 구독"], "A2 계정의 이름");
 eq(M.consentLine({ account: KEY, consent: { required: false } }, "u1", nameOf), null, "A3 공용 키는 허락이 없다");
 const wait = { account: ANA, consent: { required: true, granted: false, uses: [] } }, given = { account: ANA, consent: { required: true, granted: true, uses: ["own_requests", "own_schedules"] } };
 const mineWait = M.consentLine(wait, "u1", nameOf), otherWait = M.consentLine(wait, "u2", nameOf), mineOk = M.consentLine(given, "u1", nameOf), otherOk = M.consentLine(given, "u2", nameOf);
@@ -54,7 +54,7 @@ const choices = [{ account: KEY, label: "공용 키", needsConsent: false, avail
 eq(M.accountOptions({ account: KEY, consent: {} }, choices, nameOf).map((x) => [x.label, x.available]), [["공용 키", true]], "A4 지금 계정이 목록에 있으면 그대로");
 eq(M.accountOptions(wait, choices, nameOf).map((x) => [x.key, x.label, x.needsConsent]), [["member:anthropic:u1", "유하나 님의 개인 계정", true], ["workspace_key:anthropic", "공용 키", false]], "A4 지금 계정이 목록에 없으면 맨 앞에 더한다");
 eq(M.accountOptions(null, null, nameOf), [], "A4 빈 응답");
-ok(new Set([KEY, SEAT, ANA, { ...ANA, memberId: "u2" }, { ...KEY, provider: "openai" }].map(M.accountKey)).size === 5, "A4 다른 계정은 열쇠가 다르다");
+ok(new Set([KEY, SHARED, SEAT, ANA, { ...ANA, memberId: "u2" }, { ...KEY, provider: "openai" }].map(M.accountKey)).size === 6, "A4 다른 계정은 열쇠가 다르다");
 
 eq([M.accountLabel(ANA, nameOf, "u1"), M.accountLabel(ANA, nameOf, "u2"), M.accountLabel(KEY, nameOf, "u1")], ["내 개인 계정", "유하나 님의 개인 계정", "워크스페이스 API 키"], "A2 내 계정이면 내 것이라고 말한다");
 eq([{ key: "a", available: false, needsConsent: false }, { key: "b", available: true, needsConsent: false }, { key: "b", available: false, needsConsent: true }, { key: "b", available: false, needsConsent: false }].map((x) => M.optionNote(x, "a")),
