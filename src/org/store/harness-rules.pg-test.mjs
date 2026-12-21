@@ -219,7 +219,11 @@ try {
   await set("opening", "hr-tone", "agent", "ops", null);
   const bare = await plan("ops"), livPlan = await plan(liv.key);
   chk("★ H7c 배정하지 않은 에이전트 — 모두에게 가는 시작 문구가 있어도 지시에 실리지 않고 도구도 늘지 않는다 · 기본 에이전트만 배정 없이 받는다",
-    !OPENING.test(bare.instructions) && !/HR_TONE_BODY/.test(bare.instructions) && J(bare.assignedTools) === "[]" && /HR_TONE_BODY/.test(livPlan.instructions) && J(livPlan.assignedTools) === "[]", [bare.instructions.slice(-300), livPlan.assignedTools]);
+    !OPENING.test(bare.instructions) && !/HR_TONE_BODY/.test(bare.instructions) && J(bare.assignedTools) === "[]" && /HR_TONE_BODY/.test(livPlan.instructions), [bare.instructions.slice(-300), livPlan.assignedTools]);
+  //  기본 에이전트는 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다 — 정해 둔 업무는 다, 구성원이 깨우면 그 사람만큼, 구성원이 아닌 사람이 부르면 없다.
+  const FOLLOWS = ["project_list_v6", "task_create_v6", "knowledge_save", "org_members"], livBy = (o) => planAgentRun(liv.key, { now: new Date("2026-12-21T00:00:00Z"), ...o });
+  const byTime = await livBy({ trigger: "schedule" }), byAna = await livBy({ trigger: "now", wokenBy: ANA }), bySlack = await livBy({ trigger: "bridge", requester: null, bridge: { external: true, bridge: "b", channel: "C1", text: "x" } }).catch((e) => ({ assignedTools: [], err: String(e?.message ?? e) }));
+  chk("★ H7d 정기 업무 · 지금 깨우기도 같다 — 기본 에이전트만 구성원과 같은 기본 도구를 받는다 · 구성원이 아닌 사람이 부른 일에는 없다", [livPlan, byTime, byAna].every((p) => FOLLOWS.every((t) => p.assignedTools.includes(t)) && !p.assignedTools.some((t) => /(_delete|_purge|_trash)(_v6)?$|^(bridge_post|cron_set)$/.test(t))) && J(bySlack.assignedTools) === "[]", [livPlan.assignedTools.length, byTime.assignedTools.length, byAna.assignedTools.length, bySlack]);
   //  종전 식(역할 · 할 일 + 기억 · 스킬)을 따로 지어 한 글자씩 견준다.
   const { composeRunInstructions } = await import(`${D}/v6/record/agent-spec.js`), row = (await sql(`SELECT * FROM agent WHERE key = 'ops'`))[0];
   const was = composeRunInstructions({ agent: { key: "ops", name: row.name, stage: row.stage, charter_md: row.charter_md, instructions_md: row.instructions_md }, sponsorName: BOSS, routine: null, trigger: "now", nowText: "2026-12-21 09:00", feedback: [] }).text;
@@ -230,15 +234,25 @@ try {
   const given = await plan("ops"), other2 = await plan(liv.key), wired = await (await liveAiRunDeps()).agentRun("ops", { appId: "agent-record", routine: null, trigger: "now" });
   const role = bare.instructions.split("\n\n## 이 에이전트의 스킬")[0];
   chk("★ H7c 배정하면 정기 업무 · 지금 깨우기에도 실린다 — 시작 문구는 역할과 할 일 뒤에, 도구는 상한에. 다른 에이전트에는 섞이지 않는다", given.instructions.startsWith(role) && /HR_TONE_BODY/.test(given.instructions) && J(given.assignedTools) === J(["project_list_v6"])
-    && wired.base.includes("project_list_v6") && wired.base.includes("decision_record") && J(other2.assignedTools) === "[]", [given.assignedTools, given.instructions.slice(-400), wired.base?.length]);
+    && wired.base.includes("project_list_v6") && wired.base.includes("decision_record") && J([...other2.assignedTools].sort()) === J([...livPlan.assignedTools].sort()), [given.assignedTools, given.instructions.slice(-400), wired.base?.length]);
   await sql(`DELETE FROM org_harness_rule WHERE asset_id IN ('org_member_upsert','project_delete_v6','run_say','no_such_tool')`);
   await set("opening", "hr-tone", "agents", "", "forbid"); await set("tool", "project_list_v6", "agents", "", "forbid");
   const barred = await plan("ops");
   chk("★ H7c 넓게 건 금지가 좁은 «필수» 보다 앞선다", !/HR_TONE_BODY/.test(barred.instructions) && J(barred.assignedTools) === "[]" && role === barred.instructions.split("\n\n## 이 에이전트의 스킬")[0], barred.assignedTools);
+  chk("★ H7d 에이전트 전체에 건 금지는 구성원과 같은 기본 도구보다도 앞선다", !(await plan(liv.key)).assignedTools.includes("project_list_v6") && (await plan(liv.key)).assignedTools.includes("task_create_v6"));
   await sql(`ALTER TABLE org_harness_rule RENAME COLUMN rule TO rule_x`);
   const broken = await attempt(() => plan("ops"));
   await sql(`ALTER TABLE org_harness_rule RENAME COLUMN rule_x TO rule`);
   chk("★ H7c 배정을 읽지 못해도 정기 업무는 돈다 — 배정 없이, 도구는 줄어드는 쪽으로", !broken.threw && broken.out.instructions.startsWith(role) && J(broken.out.assignedTools) === "[]", broken);
+
+  //  기본 에이전트는 사람에게 기본으로 적용되는 것을 따른다 — 워크스페이스에 나중에 더해진 것도 그대로 따라온다.
+  await set("opening", "hr-tone", "agents", "", null); await set("tool", "project_list_v6", "agents", "", null);
+  const LIVE = { key: liv.key, isDefault: true }, got = async (who) => (await runAssetsOf(who, null)).map((a) => a.id);
+  await skill("hr-new", {}); const fresh7 = await got(LIVE), other7 = await got({ key: "ops", isDefault: false });
+  await set("skill", "hr-new", "people", "", "off"); const quiet7 = await got(LIVE), row7 = (await agentAssets(LIVE)).assets.find((a) => a.id === "hr-new");
+  await set("skill", "hr-new", "agent", liv.key, "on"); const own7 = await got(LIVE); await set("skill", "hr-new", "agent", liv.key, null); await set("skill", "hr-new", "people", "", null);
+  chk("★ H7e 사람 모두에게 새로 켜진 스킬은 기본 에이전트에게도 저절로 실리고 · 사람 전체에게 끄면 함께 꺼지고 · 따로 적으면 그것이 이긴다 · 다른 에이전트는 그대로", fresh7.includes("hr-new") && !other7.includes("hr-new") && !quiet7.includes("hr-new") && row7?.on === false && row7?.rule === "off" && row7?.own_rule === null && own7.includes("hr-new"), [fresh7.includes("hr-new"), other7.includes("hr-new"), quiet7.includes("hr-new"), row7, own7.includes("hr-new")]);
+  await sql(`DELETE FROM org_harness_asset WHERE id = 'hr-new'`);
 
   // ── H8 ──
   for (const x of await listHarnessRules()) await set(x.asset_kind, x.asset_id, x.subject_kind, x.subject_id, null);

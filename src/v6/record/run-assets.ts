@@ -38,7 +38,7 @@ async function candidates(member: string | null): Promise<Candidate[]> {
 
 /** 이 실행에 실릴 자산 — 차례는 종류 · 저장된 차례 그대로. member 를 주면(본인과의 1:1) 그 사람의 것을 합친다. */
 export async function runAssetsOf(agent: { key: string; isDefault: boolean }, member: string | null): Promise<RunAsset[]> {
-  const [list, forAgent, forMember] = await Promise.all([candidates(member), rulesFor({ agent: agent.key }, KINDS), member ? rulesFor({ member }, KINDS) : Promise.resolve(new Map<string, HarnessRule>())]);
+  const [list, forAgent, forMember] = await Promise.all([candidates(member), rulesFor({ agent: agent.key, likePeople: agent.isDefault }, KINDS), member ? rulesFor({ member }, KINDS) : Promise.resolve(new Map<string, HarnessRule>())]);
   const seen = new Set<string>();
   const out: RunAsset[] = [];
   const needsHook = new Map<string, string>();
@@ -73,7 +73,7 @@ export interface AgentAssetRow { kind: Candidate["kind"]; id: string; label: str
  *  rule 은 지금 먹는 규칙, own_rule 은 이 에이전트에게 직접 적은 규칙이다 — 둘이 다르면 «모두 · 에이전트 전체» 에 적은 규칙이 정한 것이다.
  */
 export async function agentAssets(agent: { key: string; isDefault: boolean }): Promise<{ assets: AgentAssetRow[]; tools: { on: string[]; forbid: string[] } }> {
-  const [list, rules, direct, tools] = await Promise.all([candidates(null), rulesFor({ agent: agent.key }, KINDS), listHarnessRules({ subject: { kind: "agent", id: agent.key } }), toolRulesOf({ agent: agent.key })]);
+  const [list, rules, direct, tools] = await Promise.all([candidates(null), rulesFor({ agent: agent.key, likePeople: agent.isDefault }, KINDS), listHarnessRules({ subject: { kind: "agent", id: agent.key } }), toolRulesOf({ agent: agent.key })]);
   const own = new Map(direct.map((r) => [ruleKey(r.asset_kind, r.asset_id), r.rule]));
   const assets = list.filter((c) => c.enabled && (c.owner === null || c.owner === agent.key)).map((c): AgentAssetRow => {
     const k = ruleKey(c.kind, c.id), rule = rules.get(k) ?? null;

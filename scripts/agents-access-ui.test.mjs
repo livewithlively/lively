@@ -84,6 +84,15 @@ ok(M.AGENT_RULE_CHOICES[0].value === "" && ["forbid", "require", "on", "off"].ev
 
 ok(["forbid", "require", "on", "off"].every((r) => M.ruleHint("opening", r) && !/본인/.test(M.ruleHint("opening", r))) && /본인이 끌 수 있습니다/.test(M.ruleHint("skill", "on")) && /화면에서 직접/.test(M.ruleHint("tool", "forbid")) && M.ruleHint("tool", "off") === "", "R3 배정 설명 — 시작 문구에는 본인이 켜고 끄는 자리가 없다 · 도구는 뜻이 다르다");
 
+ok(/기본 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ruleHint("skill", "off", "people:")) && /기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다/.test(M.ruleHint("tool", "forbid", "people:")) && !/기본 에이전트/.test(M.ruleHint("hook", "on", "people:")) && M.ruleHint("tool", "off", "people:") === "", "R6 사람 전체의 배정은 기본 에이전트도 따른다고 알린다 · 에이전트의 실행에서 돌지 않는 것에는 붙이지 않는다");
+
+// ── 구성원과 같은 기본 도구 ──
+eq(M.memberToolGroups({ own: ["project_list_v6", "knowledge_get", "zz"], shared: [{ name: "ext__a__b", title: "a: b" }] }, [{ name: "project_list_v6", title: "프로젝트 목록(v6)", group: "프로젝트 · 태스크" }, { name: "knowledge_get", title: "지식 상세", group: "지식" }]),
+  [{ group: "프로젝트 · 태스크", names: ["프로젝트 목록"] }, { group: "지식", names: ["지식 상세"] }, { group: "그 밖", names: ["zz"] }, { group: "연결된 바깥 앱", names: ["a: b"] }], "M1 함께 쓰는 도구를 묶음마다 사람이 읽는 이름으로");
+eq(M.memberToolGroups({ own: [], shared: [] }, []), [], "M1 없으면 빈 목록");
+const HANDS = code(read("web/v2/agents-hands.ts"));
+ok(/now\.like_member = b\.checked/.test(HANDS) && /like && has\.has\(r\.c\.name\)/.test(HANDS) && /handsTile\(spec, now, dirty\)/.test(code(read("web/v2/agents.ts"))), "M2 켜고 끄면 저장할 것이 되고, 이미 든 도구는 고르기에서 숨긴다");
+
 // ── 배선 ──
 const UI = code(read("web/v2/agents-access.ts")), APP = code(read("web/v2/agents.ts")), ADMIN = code(read("web/admin-harness-rules.ts"));
 const norm = (p) => p.replace(/\$\{[^}]*\}/g, ":x").replace(/:[a-z_]+/g, ":x").replace(/\?.*$/, "");

@@ -19,6 +19,7 @@ export const conversationAskCapabilities: Capability[] = [{
   description: "부탁한 사람만 정할 수 있는 갈림길에서 하나를 묻는다(되돌리기 어려운 일 · 결과가 크게 달라지는 선택). 스스로 정할 수 있거나 찾아보면 알 수 있는 것은 묻지 않는다. "
     + "한 번에 하나만 묻는다. 묻고 나면 그 턴을 마친다 — 답은 같은 일의 다음 말로 온다(하루 안에 답이 없으면 그 일은 멈춘다).",
   scope: "memory", mutates: true,
+  meta: { "anthropic/alwaysLoad": true },   // 도구가 많아 이름만 싣는 실행에서도 처음부터 보인다(#6666)
   input,
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/agent-runs/ask"], parse: parseBody(input) }] },
   handler: async (i: Record<string, unknown>, user: LivelyUser) => {

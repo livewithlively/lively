@@ -407,6 +407,10 @@ await t("claudeJobArgv — 훅 끔 · 멤버 MCP 안 실음 · MCP 자리표 · 
     assert.ok(!n.includes("--append-system-prompt-file") && !n.includes("--setting-sources"), JSON.stringify(o));
   }
   assert.ok(!a.includes("--setting-sources"), "지시가 없으면 종전 그대로(작업 폴더 설정을 읽는다)");
+  //  #6666 도구 찾기 — 내장 도구를 끈 작업에서만 뜻이 있다. 셸 · 파일 도구를 함께 열면 «라이블리 MCP 만» 이 깨진다.
+  const tools = (o: Partial<Parameters<typeof claudeJobArgv>[0]>): string | null => { const x = claudeJobArgv({ mcp: true, ...o }), i = x.indexOf("--tools"); return i < 0 ? null : x[i + 1]; };
+  assert.deepEqual([tools({ mcpOnly: true, search: true }), tools({ mcpOnly: true, skills: true, search: true }), tools({ mcpOnly: true, skills: true }), tools({ mcpOnly: true }), tools({ bare: true, search: true, skills: true }), tools({ search: true })],
+    ["ToolSearch", "Skill,ToolSearch", "Skill", "", "", null]);
 });
 
 // ── 앱 AI 작업의 «라이블리 MCP 만»(매니페스트 ai.mcp_only) — 하네스 인자(사양 S17~S20 · S23) ──

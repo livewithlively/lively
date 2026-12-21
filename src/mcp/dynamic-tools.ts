@@ -12,11 +12,13 @@ import { markExternalTool } from "../org/policies/tool-log.js";
 import { googleToolAuthHint } from "../org/credentials/google-oauth.js";
 import { microsoftToolAuthHint } from "../org/credentials/microsoft-oauth.js";
 import { resolveProxyBearer, resolveOAuthMemberSecret } from "../org/credentials/oauth-proxy-auth.js";
+import { GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
 import { channelSystemOf, channelPreCheck, channelPostFilter } from "../org/channels/channel-enforce.js";
 import { appOfToolName, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
 import { resolveUser, requireNeed, type LivelyUser } from "../context.js";
 import { needForExternalTool } from "../capabilities/permission-map.js";
 import { requireMcpTool } from "../apps/principal.js";
+import type { Need } from "../auth/permissions.js";
 import { isScope } from "../auth/scopes.js";
 import { logger } from "../log.js";
 import { assertSafeJsonSchema, jsonSchemaToZodShape } from "./json-schema.js";
@@ -284,6 +286,26 @@ export async function personalToolFor(name: string, memberId: string): Promise<{
   if (!(await memberToolsAllowed(memberId, appOfToolName(tool.name)))) return "not_connected";
   const secret = await resolveOAuthMemberSecret(memberId, tool.auth_kind, { scopeKey: tool.auth_scope_key ?? "", allowFallback: false });
   return secret?.secret ? { title: tool.title || tool.name } : "not_connected";
+}
+
+/** need 는 조회 한 번이 요구하는 권한이다(needForExternalTool). */
+export interface SharedTool { name: string; title: string; scope: string; need: Need }
+/**
+ * 제 계정을 잇지 않은 일반 구성원도 읽을 수 있는 바깥 앱의 도구(#6666) — 자격이 필요 없거나 워크스페이스의 공용 자격이 있는 것. 조회(L0)만이다. only 를 주면 그 이름만 본다.
+ *  as 가 사람이면 그 사람의 계정으로 나가는 것은 뺀다 — 본인 계정은 본인이 허락한 실행에서만 쓴다. 에이전트면 그 에이전트에게 따로 등록한 자격도 친다.
+ */
+export async function sharedAppTools(as: { kind: "member" | "agent"; memberId: string }, only?: string): Promise<SharedTool[]> {
+  const usable = new Map<string, boolean>(), out: SharedTool[] = [];
+  for (const t of await listEnabledProxyTools()) {
+    if ((only && t.name !== only) || !t.url || t.level !== "L0" || !t.scope || !isScope(t.scope) || !CALLABLE_SCOPES.has(t.scope)) continue;
+    const slot = `${t.auth_kind ?? ""} ${t.auth_scope_key ?? ""}`;
+    if (!usable.has(slot)) {
+      const s = t.auth_kind ? await resolveOAuthMemberSecret(as.memberId, t.auth_kind, { scopeKey: t.auth_scope_key ?? "", allowFallback: true }) : null;
+      usable.set(slot, !t.auth_kind || (!!s?.secret && (as.kind === "agent" || s.owner === GATEWAY_OWNER)));
+    }
+    if (usable.get(slot)) out.push({ name: t.name, title: t.title || t.name, scope: t.scope, need: needForExternalTool(t.scope, "L0") });
+  }
+  return out;
 }
 
 // 요청별 buildServer 후 호출 — enabled http_proxy 툴을 server 에 등록. fail-open: 실패해도 게이트웨이는 동작.

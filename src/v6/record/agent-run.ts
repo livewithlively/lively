@@ -9,6 +9,7 @@ import { HttpError } from "../../http-error.js";
 import { logger } from "../../log.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, externalMayRequest, RUN_INSTRUCTIONS_MAX, type Routine } from "./agent-spec.js";
+import type { Asker } from "./member-tools.js";
 import { toolMeta, type Q, type Row } from "./service.js";
 import { toolCandidates } from "../../mcp/mcp-surface.js";
 
@@ -122,7 +123,9 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   });
   //  #6666 배정된 시작 문구 · 도구. 배정하지 않았으면 지시도 도구도 종전 그대로다 — 기본 에이전트만 «모두에게 가는 문구» 를 배정 없이 받는다.
   //   구성원이 아직 없는 롤 창이면 싣지 않는다.
-  const { openings, assignedTools } = memberId ? await assignedTo(key, Number(a.id), RUN_INSTRUCTIONS_MAX - composed.text.length - 2) : NOTHING_ASSIGNED;
+  const asker: Asker = o.trigger === "schedule" || o.bridge?.signal || (o.trigger === "now" && !o.wokenBy) ? "itself"
+    : o.trigger === "now" ? { member: o.wokenBy! } : o.requester && !o.bridge?.external ? { member: o.requester } : "outside";
+  const { openings, assignedTools } = memberId ? await assignedTo(key, Number(a.id), RUN_INSTRUCTIONS_MAX - composed.text.length - 2, { asker, memberId }) : NOTHING_ASSIGNED;
   const text = openings ? `${composed.text}\n\n${openings}` : composed.text, feedbackIds = composed.feedbackIds;
   //  #5827 4단계 — 그 에이전트의 기억(주인 라벨 지식 — 에이전트 구성원이 볼 수 있는 것) · 스킬(주인 라벨 하네스 자산)을 지시 끝에 싣는다.
   //   구성원이 아직 없는 롤 창이면 싣지 않는다(누구의 눈으로 거를지 모른다).
@@ -139,15 +142,17 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
 
 const NOTHING_ASSIGNED: { openings: string; assignedTools: string[] } = { openings: "", assignedTools: [] };
 /** 이 에이전트에게 배정된 시작 문구의 절과 도구. 읽지 못하면 배정 없이 돈다 — 문구는 막는 장치가 아니고 도구는 줄어드는 쪽이라, 이것 때문에 정기 업무가 멈추지 않게 한다. */
-async function assignedTo(key: string, agentId: number, room: number): Promise<{ openings: string; assignedTools: string[] }> {
+async function assignedTo(key: string, agentId: number, room: number, by: { asker: Asker; memberId: string }): Promise<{ openings: string; assignedTools: string[] }> {
   try {
-    const [{ readDefaultAgent }, { runAssetsOf }, { openingsSection }, { toolRulesOf }] = await Promise.all([
-      import("./default-agent.js"), import("./run-assets.js"), import("./run-instructions.js"), import("../../org/store/harness-rules.js")]);
-    const isDefault = (await readDefaultAgent())?.id === agentId;
-    const [assets, rules] = await Promise.all([runAssetsOf({ key, isDefault }, null), toolRulesOf({ agent: key })]);
+    const [{ readDefaultAgent }, { runAssetsOf }, { openingsSection }, { toolRulesOf }, { memberTools }] = await Promise.all([
+      import("./default-agent.js"), import("./run-assets.js"), import("./run-instructions.js"), import("../../org/store/harness-rules.js"), import("./member-tools.js")]);
+    const base = await readDefaultAgent(), isDefault = base?.id === agentId;
+    const [assets, rules, byDefault] = await Promise.all([runAssetsOf({ key, isDefault }, null), toolRulesOf({ agent: key }),
+      isDefault && base?.likeMember ? memberTools({ asker: by.asker, as: { kind: "agent", memberId: by.memberId } }) : null]);
+    const off = new Set([...rules.off, ...rules.forbid]), follows = byDefault ? [...byDefault.own, ...byDefault.shared].filter((t) => !off.has(t)) : [];
     //  배정한 뒤에 고를 수 없게 된 도구(관리 도구가 됨 · 사라짐)는 싣지 않는다.
     const can = rules.on.length ? await agentToolNames() : new Set<string>();
-    return { openings: openingsSection(assets.filter((x) => x.kind === "opening"), room), assignedTools: rules.on.filter((t) => can.has(t)) };
+    return { openings: openingsSection(assets.filter((x) => x.kind === "opening"), room), assignedTools: [...new Set([...rules.on.filter((t) => can.has(t)), ...follows])] };
   } catch (e) {
     logger.warn({ agent: key, err: (e as Error)?.message ?? String(e) }, "[agent-run] 배정을 읽지 못했다 — 배정 없이 돈다");
     return NOTHING_ASSIGNED;
@@ -294,7 +299,8 @@ const APP_CONTEXT_TOOL_SET: ReadonlySet<string> = new Set(["app_notify", "app_cr
 /** 손발 후보의 묶음 — 화면이 묶어 보인다. */
 export function toolGroupOf(name: string): string {
   const pre: Array<[RegExp, string]> = [[/^knowledge_|^category_/, "지식"], [/^source_/, "자료"], [/^(project|task|board)_/, "프로젝트 · 태스크"],
-    [/^activity_/, "활동"], [/^repo_/, "코드 저장소"], [/^db_/, "데이터"], [/^nas_|^file_/, "파일 · 공유 폴더"], [/^team_|^whoami$/, "사람 · 팀"], [/^bridge_/, "바깥 앱"]];
+    [/^activity_/, "활동"], [/^repo_/, "코드 저장소"], [/^db_/, "데이터"], [/^nas_|^file_/, "파일 · 공유 폴더"], [/^team_|^whoami$/, "사람 · 팀"], [/^bridge_/, "바깥 앱"],
+    [WORKSPACE_READ_RE, "워크스페이스 설정 보기"]];
   return pre.find(([re]) => re.test(name))?.[1] ?? "그 밖";
 }
 
@@ -306,6 +312,7 @@ export function toolGroupOf(name: string): string {
  *   app_ai_run · delegate_* · broker_run) · 세션(session_*) · 앱 만들기 · 앱 문맥(app_* · store_* — 4단계) · 바깥 전송 · 바깥 읽기(browser_* · link_preview ·
  *   슬랙 · 깃허브 … — 2단계에서 앱마다 범위와 함께) · 관리(org_*).
  *  묶음 안에서도 막는다: 지우기 · 비우기 · 되살리기(사람의 일) · 공개범위 · 구성원 바꾸기(누가 보는지를 바꾼다) · 저장소 만들기 · 이름 바꾸기 · 카테고리 고치기(조직의 틀).
+ *  읽기만 연다(#6666): 워크스페이스가 어떻게 돌아가는지 — 수집 · 증류 · 정기 작업 · 하네스 · 사람 목록. 일반 구성원이면 누구나 보는 것이다. 바꾸는 것은 위와 같이 막는다.
  */
 const AGENT_TOOL_FAMILIES: readonly string[] = ["knowledge_", "source_", "project_", "task_", "board_", "activity_", "repo_", "team_", "file_", "nas_", "category_"];
 //  bridge_post — 바깥 앱에 쓰기(#5827 2단계). 손발로 골라도 그 에이전트의 쓰기 범위(agent.writes) 밖에는 쓰지 못한다.
@@ -317,8 +324,14 @@ const AGENT_TOOL_DENY: readonly RegExp[] = [
   /^category_(create|update|edge_set|group_upsert|set_repos)$/,
   /^nas_manage$/, /^shared_folder_acl_set$/,
 ];
-export function agentToolAllowed(name: string): boolean {
+const WORKSPACE_READ_RE = /^(org|cron|collect|feed_target)_|^(shared_folder_acl_get|deleted_list)$/;
+//  부르는 사람 자신의 연결 · 실행을 보거나, 사람이 누를 링크 · 화면을 돌려주는 것 — 에이전트에게는 뜻이 없다.
+const WORKSPACE_READ_SKIP: ReadonlySet<string> = new Set(["org_app_ui", "org_slack_app_manifest", "org_outlook_admin_consent", "org_connect_registration", "org_collect_scope_options", "org_github_connect_status",
+  "org_liv_answers", "org_mcp_server_presets", "org_http_tool_presets", "org_asset_prefs", "collect_claude_run_get"]);
+/** reads 는 읽기만 하는 도구인가(mcp-surface 의 mutates === false). 모르면 넘기지 않는다 — 워크스페이스 설정 묶음은 읽기로 확인된 것만 연다. */
+export function agentToolAllowed(name: string, reads = false): boolean {
   if (isAppContextTool(name)) return false;
+  if (WORKSPACE_READ_RE.test(name)) return reads && !WORKSPACE_READ_SKIP.has(name);
   if (!(AGENT_TOOL_SINGLES.has(name) || AGENT_TOOL_FAMILIES.some((p) => name.startsWith(p)))) return false;
   return !AGENT_TOOL_DENY.some((re) => re.test(name));
 }
@@ -332,8 +345,8 @@ export async function agentToolChoices(base: readonly string[] = []): Promise<Ar
   const out: Array<{ name: string; title: string; description: string; group: string }> = [];
   for (const c of toolCandidates()) {
     //  기록 도구(늘 켜짐)는 기록 서비스의 등록(toolMeta)으로 뺀다 — base 를 주면 그것도 뺀다(실행 접수는 능력 층의 이름 목록을 준다).
-    if (baseSet.has(c.name) || toolMeta(c.name) || !agentToolAllowed(c.name)) continue;
-    if (c.scope === "admin" || c.scope === "runtime") continue;
+    if (baseSet.has(c.name) || toolMeta(c.name) || !agentToolAllowed(c.name, c.mutates === false)) continue;
+    if (c.scope === "admin" || c.scope === "runtime" || c.need?.perm === "admin" || c.need?.perm === "secrets") continue;
     out.push({ name: c.name, title: c.title, description: String(c.description ?? "").split("\n")[0].slice(0, 160), group: toolGroupOf(c.name) });
   }
   return out.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));

@@ -17,12 +17,13 @@ import { confirmDialog } from '../ui-primitives.js';
 import { icon } from './icons.js';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
 import { josa } from '../lib/agents-access.js';
+import { handsTile } from './agents-hands.js';
 import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './agents-access.js';
 import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, CRON_PRESETS, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
   attainment, beliefRows, changeDays, changeTitle, cronLabel, dayLabel as day, decisionOpen, decisionTone, defChangeAt, fmtVal, goalTree, guardrailOk, guardsOf, leadPrediction,
   measureCaption, mineFor, newAgentKey, nextRoutineKey, outcomeText, predictionText, primaryOf, rowOutcome, runCost, runTone, sparkPath, sparkY, specPatch, stageTone, turnLabel, whenLabel,
-  type Measure, type Prediction, type Routine, type SpecLike, exposureLines, requestersNorm, toolNeedsGrant,
+  type Measure, type Prediction, type Routine, type SpecLike, exposureLines, requestersNorm,
   type Requester, type ExposureLike,
 } from '../lib/agents-model.js';
 
@@ -568,7 +569,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const routinesOf = (rs: J[]): Routine[] => (rs ?? []).map((r) => ({ key: r.key, title: r.title, cron: r.cron, task_md: r.task_md, enabled: r.enabled !== false,
     ...(typeof r.timeout_min === 'number' ? { timeout_min: r.timeout_min } : {}) }));
   //  요청 관계 — 정하기 전(옛 에이전트)이면 서버가 «모두 + 돌리던 앱» 으로 펼쳐 준다. 그것을 «전» 으로 두어, 고치지 않으면 보내지 않는다.
-  const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, routines: routinesOf(spec.routines),
+  const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, ...(typeof spec.like_member === 'boolean' ? { like_member: spec.like_member } : {}), routines: routinesOf(spec.routines),
     stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
   const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], routines: routinesOf(spec.routines), requesters: [...(before.requesters ?? [])],
     writes: (before.writes ?? []).map((w) => ({ bridge: w.bridge, places: [...w.places] })) };
@@ -593,36 +594,6 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const instr = el('textarea', { class: 'ag-why', rows: '6', 'aria-label': '일하는 방식',
     placeholder: '예) 결정하기 전에 지난 결과를 먼저 본다. 실험은 한 번에 하나. 보고는 세 줄로, 숫자부터.' }, spec.instructions_md ?? '') as HTMLTextAreaElement;
   instr.addEventListener('input', () => { now.instructions_md = instr.value; dirty(); });
-
-  // 손발 — 게이트웨이 도구 가운데 고른다(기록 도구는 늘 켜져 있다 · #5827 1단계). 묶음별로 보이고 찾을 수 있다.
-  const choices: J[] = spec.tool_choices ?? [];
-  const extra = (spec.tools ?? []).filter((t: string) => !choices.some((c) => c.name === t)).map((t: string) => ({ name: t, title: t, description: '지금은 고를 수 없는 도구예요', group: '고를 수 없음', off: true }));
-  const toolFind = el('input', { class: 'ag-in', placeholder: '도구 찾기 — 이름 · 설명', 'aria-label': '도구 찾기' }) as HTMLInputElement;
-  const toolRows = [...choices, ...extra].map((c: J) => {
-    const box = el('input', { type: 'checkbox', 'aria-label': c.title || c.name }) as HTMLInputElement;
-    box.checked = Array.isArray(now.tools) && now.tools.includes(c.name);
-    box.addEventListener('change', () => {
-      const cur = new Set(now.tools ?? []);
-      if (box.checked) cur.add(c.name); else cur.delete(c.name);
-      now.tools = [...cur];
-      dirty();
-    });
-    //  이름만 보인다 — 도구 설명은 AI 를 위한 글이라 사람이 읽기 어렵다. 설명은 마우스를 올리면 본다.
-    const label = String(c.title || c.name).replace(/\s*\(v\d+\)$/, '');
-    //  #5827 1단계 — 데이터 조회 도구는 에이전트 신원에 데이터소스 권한이 있어야 돈다(관리자가 «권한» 에서 준다 · 격리 리뷰 R4 F7).
-    const needsGrant = toolNeedsGrant(String(c.name), spec.identity);
-    const node = el('label', { class: `ag-tool${c.off ? ' off' : ''}`, title: c.off ? '지금은 고를 수 없는 도구예요' : String(c.description ?? '').replace(/\*\*/g, '') }, box,
-      el('span', {}, el('strong', {}, label), needsGrant ? el('small', { class: 'ag-mute' }, needsGrant) : null));
-    return { c, node };
-  });
-  const groups = [...new Set(toolRows.map((r) => String(r.c.group ?? '그 밖')))];
-  const toolBox = el('div', { class: 'ag-tool-groups' }, groups.map((g) => el('div', { class: 'ag-tool-g', 'data-group': g },
-    el('small', { class: 'ag-mute' }, g), el('div', { class: 'ag-tools' }, toolRows.filter((r) => String(r.c.group ?? '그 밖') === g).map((r) => r.node))))) as HTMLElement;
-  toolFind.addEventListener('input', () => {
-    const qv = toolFind.value.trim().toLowerCase();
-    for (const r of toolRows) r.node.hidden = !!qv && !`${r.c.name} ${r.c.title ?? ''} ${r.c.description ?? ''}`.toLowerCase().includes(qv);
-    for (const g of Array.from(toolBox.querySelectorAll('.ag-tool-g'))) (g as HTMLElement).hidden = !Array.from(g.querySelectorAll('.ag-tool')).some((x) => !(x as HTMLElement).hidden);
-  });
 
   // 요청할 수 있는 사람 · 노출 경고
   const exp = exposureBox(a.key);
@@ -664,11 +635,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
       lab('맡은 일', charter)),
     tile('', head('요청할 수 있는 사람', 'people', ''), reqPicker, exp.node),
     tile('', head('일하는 방식', 'note', ''), lab('', instr, '실행할 때마다 지시에 실려요. 사람이 남긴 피드백은 따로 덧붙어요.')),
-    tile('', head('손발', 'sliders', '', spec.tools == null ? '아직 고르지 않음' : `${(now.tools ?? []).length}개`),
-      el('p', { class: 'ag-mute' }, spec.tools == null
-        ? '아직 고르지 않았어요 — 지금은 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 앱이 부를 때는 그 앱이 작업마다 정해 둔 도구도 써요.'
-        : '고른 도구와 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 넓히는 것은 책임자가 판정해요. 쓸 수 있는지는 아래 «권한» 이 정해요.'),
-      choices.length || extra.length ? el('div', {}, toolFind, toolBox) : empty('고를 수 있는 도구가 없어요.')),
+    handsTile(spec, now, dirty),
     identityTile(o, teams, redraw),
     grantsTile(o),
     personalUseTile(o),

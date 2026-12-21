@@ -6,6 +6,8 @@
 //  - defaultExposed = 코드 기본값(capability.expose.mcp; db 직접등록은 항상 true).
 //  - 최종 노출 = org_tool(kind='builtin') 행이 있으면 그 enabled, 없으면 defaultExposed.
 //  - 즉 운영자가 웹에서 미노출(false)을 켜거나(true) 노출을 끌 수 있다(양방향).
+import type { Need } from "../auth/permissions.js";
+
 export interface ToolCandidate {
   name: string;
   title: string;
@@ -16,6 +18,7 @@ export interface ToolCandidate {
   alwaysLoadDefault?: boolean; // 코드 기본 주입모드(cap.meta 의 anthropic/alwaysLoad). 운영자 override(org_tool.always_load)가 최종 결정. 웹 토글의 '기본' 표시용(#187).
   autoApproveDefault?: boolean; // 행이 없을 때의 자동승인 기본값(builtinAutoApproveDefault). 웹 토글의 초기값 — 저장하면 이 값이 행에 실린다.
   mutates?: boolean;       // 라이블리에 무엇을 적거나 바꾸는가(읽기 전용 세션이 쓰는 판정 그대로). 비어 있으면 모르는 것이라 적는 것으로 본다 — #6666 본인 이름으로 쓰는 도구를 가른다.
+  need?: Need | null;      // 그 능력이 요구하는 권한(영역 × 보기 · 고치기). null = 로그인만 — #6666 «일반 구성원에게 기본으로 되는 도구» 를 센다.
   scope?: string | null;   // 그 능력이 요구하는 scope(capability 만 · db 는 없음) — #5827 에이전트 손발 후보가 관리자 · 실행 환경 도구를 빼는 데 쓴다(스토어 계층이 능력 등록부를 부르지 않게).
 }
 
