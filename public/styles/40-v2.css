@@ -2468,6 +2468,15 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-appui-badge { font-size: 9.5px; font-weight: 800; letter-spacing: .02em; color: var(--blue); background: var(--bg-tint); border: 1px solid var(--line-net-2); border-radius: 999px; padding: 1px 7px; }
 .v2-appui-spacer { flex: 1; }
 .v2-appui-frame { flex: 1; width: 100%; border: 0; background: var(--surface); }
+/* #6669 본문만 — 앱이 바깥 머리줄을 접어 달라고 했다(lively.ui.chrome {head:false} · app-ui.ts openAppUi). 머리줄은 자리를 내놓아 본문이 화면을 다 쓰고,
+   위쪽 가장자리에 투명한 4px 만 남는다. 거기 마우스를 대거나 키보드 초점이 들 때만 본문 위로 내려온다(앱이 멈춰도 닫기에 닿는다) — 고정 여백은 없다.
+   손가락(hover 없음)은 4px 을 못 짚어 10px 을 남긴다. */
+.v2-appui--headless { position: relative; overflow: hidden; }
+.v2-appui--headless > .v2-appui-h { position: absolute; top: 0; left: 0; right: 0; z-index: 1; background: var(--bg); box-shadow: 0 6px 18px rgba(var(--shadow-ink), .12);
+  opacity: 0; transform: translateY(calc(4px - 100%)); transition: transform .14s ease, opacity .14s ease; }
+.v2-appui--headless > .v2-appui-h:is(:hover, :focus-within) { opacity: 1; transform: none; transition-delay: .15s; }
+@media (hover: none) { .v2-appui--headless > .v2-appui-h { transform: translateY(calc(10px - 100%)); } }
+@media (prefers-reduced-motion: reduce) { .v2-appui--headless > .v2-appui-h { transition: none; } }
 
 /* ── 타임라인 서랍(#1719 바탕화면 방향 1차) ─────────────────────────────────
    맥 문법(알림 센터): 홈(바탕화면)의 타임라인은 상주 열이 아니라 '불러오는 것' — 우상단 버튼으로
