@@ -31,7 +31,7 @@ export async function startSlackAgentInstall(memberId: string): Promise<{ author
   const base = relay();
   if (!base) throw new HttpError(409, "이 배포에는 라이블리의 슬랙 앱이 없습니다 — 슬랙 앱을 직접 만들어 다리로 이으세요(org_bridges 의 setup.slack_http · slack_socket)");
   if (!runtimePort()) throw new HttpError(409, "대화를 실행할 기능이 아직 연결되지 않아 설치할 수 없습니다");
-  //  k 에 이 워크스페이스를 묶는다 — 서명 열쇠는 한 게이트웨이의 모든 워크스페이스가 같이 쓴다. 묶지 않으면 남이 제 요청의 돌아갈 주소만 바꿔 자기 슬랙을 이 워크스페이스에 붙인다.
+  //  k 에 이 워크스페이스를 묶는다 — 설치는 시작한 워크스페이스에서만 마칠 수 있다.
   const state = signState({ m: memberId, s: PURPOSE, k: currentWorkspaceId(), n: crypto.randomBytes(16).toString("base64url") });
   return { authorization_url: relayStartUrl(base, state, (await getOrgProfile()).gateway_url ?? "") };
 }
