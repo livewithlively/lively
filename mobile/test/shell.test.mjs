@@ -264,6 +264,12 @@ test("S16 iOS 로그아웃은 공유 창 몫을 지우고, 시작 화면은 넘�
   assert.equal(shareCalls(start, "save").length, 0);
 });
 
+test("S17 iOS 워크스페이스 — 중앙 컴퓨터 안내의 «다시 보지 않기» 도 넘긴다(공유 창의 저장소는 매번 비어 있어 안 넘기면 보낼 때마다 다시 묻는다) [표 11]", async () => {
+  const local = { "lively-central-notice-skip:m-1": "1", "lively-central-notice": "nope", "xlively-central-notice-skip:m-1": "nope" };
+  const s = await runShell({ href: WS, local, answers: DENY });
+  assert.deepEqual(plain(shareCalls(s, "save")[0][1].prefs), { "lively-central-notice-skip:m-1": "1" });
+});
+
 test("S10 계정 서버가 로그인 실패 화면을 주면 시작 화면으로 «다시 시도» 를 띄운다", async () => {
   const s = await runShell({ href: "https://app.lvly.io/app/v1/mobile-session", meta: true });
   assert.deepEqual(s.nav, [["replace", "capacitor://localhost/?login_failed=1"]]);

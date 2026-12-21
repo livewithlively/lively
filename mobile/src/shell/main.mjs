@@ -70,7 +70,8 @@ const platform = () => Capacitor.getPlatform();               // "ios" | "androi
 //   · 워크스페이스 주소와 로그인 쿠키 — 네이티브가 웹뷰 쿠키 상자에서 직접 읽어 키체인(앱 그룹)에 둔다. 이 스크립트는 쿠키 값을 만지지 않는다.
 //   · 실행 설정(어느 컴퓨터 · 어느 AI — web/v2/run-prefs.ts 의 기억) — 공유 창의 시키는 칸이 홈과 같은 기본값으로 서게.
 //  안드로이드 공유 창(ShareActivity)은 같은 앱 프로세스의 웹뷰라 쿠키 · 저장소를 그대로 쓴다 — 옮길 것이 없다.
-const SHARE_PREFS = /^lively_term_create_prefs(::|$)/;
+//   · 중앙 컴퓨터 안내의 «다시 보지 않기»(web/lib/central-notice-rules.ts) — 공유 창의 저장소는 매번 비어 있어, 안 옮기면 보낼 때마다 다시 묻는다.
+const SHARE_PREFS = /^(lively_term_create_prefs(::|$)|lively-central-notice-skip:)/;
 
 function sharePrefs() {
   const out = {};

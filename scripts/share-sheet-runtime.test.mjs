@@ -117,15 +117,47 @@ async function exercise(GB) {
   return r;
 }
 
-const html = `<!doctype html><meta charset="utf-8"><div id="toasts"></div><pre id="out"></pre>
+// W15 — 중앙 컴퓨터에 그 AI 로그인이 없는 사람: 공유 창에는 가져오기 화면을 열어 줄 셸이 없다. [중앙 컴퓨터에 로그인] 이 말없이 끝나면 안 된다.
+async function needLogin() {
+  const sessions = [], ios = [];
+  const json = (data) => new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
+  window.fetch = async (url, init) => {
+    const route = new URL(url, location.href).pathname;
+    if (route.endsWith("/terminal/config")) return json({ harnesses: [{ key: "claude", label: "Claude", flags: [] }], nodes: [], members: [] });
+    if (route.endsWith("/me/ai-accounts")) return json({ accounts: [{ key: "claude", loggedIn: false, installed: true }] });
+    if (route.endsWith("/v6/projects")) return json({ projects: [] });
+    if (route.endsWith("/sessions") && init?.method === "POST") { sessions.push(init.body); return json({ session: { id: "s1" } }); }
+    return json({});
+  };
+  const tick = (ms = 60) => new Promise(resolve => setTimeout(resolve, ms));
+  window.webkit = { messageHandlers: { livelyShare: { postMessage: m => ios.push(m.op) } } };
+  window.__livelyShare = { text: "", files: [] };
+  const root = document.createElement("div"); document.body.append(root); Share.renderShareSheet(root);
+  await tick(200);
+  const input = root.querySelector(".v2-launch-in");
+  input.value = "쓰던 글"; input.dispatchEvent(new Event("input"));
+  root.querySelector(".v2-launch-send").click();
+  await tick(600);
+  const login = document.querySelector("[data-act=login]");
+  const asked = !!login;
+  if (login) login.click();
+  await tick(200);
+  return { asked, toast: document.getElementById("toasts").textContent, text: input.value, alive: input.isConnected, hash: location.hash, sessions: sessions.length, ops: ios };
+}
+
+const page = (fn, arg = "") => `<!doctype html><meta charset="utf-8"><div id="toasts"></div><pre id="out"></pre>
 <script>${bundle.replace(/<\/script/gi, "<\\/script")}</script>
-<script>(${exercise})(${GB}).catch(e => ({ error: String(e.stack || e) })).then(r => {
+<script>(${fn})(${arg}).catch(e => ({ error: String(e.stack || e) })).then(r => {
   document.getElementById("out").textContent = JSON.stringify(r) + "ENDRESULT";
 });</script>`;
-const out = readOut(await dumpDom(chrome, { html, serve: true, prefix: "share-sheet-" }));
-assert.ok(out.text, out.out || "공유 창 결과 없음");
-const r = JSON.parse(out.text);
-assert.ok(!r.error, r.error);
+const run = async (fn, arg) => {
+  const out = readOut(await dumpDom(chrome, { html: page(fn, arg), serve: true, prefix: "share-sheet-" }));
+  assert.ok(out.text, out.out || "공유 창 결과 없음");
+  const got = JSON.parse(out.text);
+  assert.ok(!got.error, got.error);
+  return got;
+};
+const [r, nl] = await Promise.all([run(exercise, GB), run(needLogin)]);
 
 // W2
 assert.equal(r.text, "https://example.com/x");
@@ -170,4 +202,10 @@ assert.equal(r.android.ops[0].id, "d1");
 assert.match(r.browser.page, /보냈어요/);
 assert.equal(r.browser.sessions, 2);
 assert.match(r.browser.href || "", /#\/s\/s2$/);
+// W15
+assert.equal(nl.asked, true, "로그인이 필요하다는 창이 떴다(배선)");
+assert.match(nl.toast, /라이블리 앱을 열어/, "공유 창에서 못 하는 일은 앱에서 하라고 말한다: " + nl.toast);
+assert.equal(nl.text, "쓰던 글"); assert.equal(nl.alive, true, "쓰던 칸이 그대로 있다");
+assert.equal(nl.hash, ""); assert.equal(nl.sessions, 0);
+assert.ok(!nl.ops.includes("sent") && !nl.ops.includes("close"), "보내지도 닫지도 않는다: " + nl.ops);
 console.log("ok  공유 창 — 받은 것 싣기 · 앱에 올리기 맡기기 · 진행 · 실패 · 취소 · 보내기 · 안드로이드 · 브라우저");

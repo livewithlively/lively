@@ -13,7 +13,8 @@
 //              · { op: 'close' } 그만둔다.
 //  파일 바이트는 **앱이** 올린다 — 공유받은 파일은 앱 쪽 임시 폴더에 있고, 큰 동영상을 웹뷰로 옮기면 공유 창의 메모리 상한을 넘는다.
 //  어디로 · 어떤 이름으로 올릴지는 첨부 모듈이 정한다(compose-attach external) — 홈 첨부와 같은 규칙 한 곳.
-import { api, el } from '../core.js';
+import { api, el, toast } from '../core.js';
+import { OPEN_ROUTE } from '../lib/open-route.js';
 import { launchComposer, type HomeDest, type Proj } from './views.js';
 import { projectOrder } from './side.js';
 import { spawnSession } from './quick-session.js';
@@ -90,6 +91,19 @@ function wireUploads(att: ComposerAttach, files: ShareFile[]): void {
   }
 }
 
+/**
+ * 다른 화면을 열어 달라는 부탁(ctx-registry requestOpenRoute)을 받는다 — 셸이 없는 이 한 장에서는 받는 곳이 없어 말없이 사라졌다.
+ *  지금 오는 것은 보내기 직전 «중앙 컴퓨터에 로그인이 필요해요» 창의 [중앙 컴퓨터에 로그인] 이다. 쓰던 글 · 첨부는 그대로 두고 앱에서 하라고 말한다.
+ */
+function wireOpenRoute(): void {
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window || ev.origin !== location.origin) return;
+    const m = ev.data as { type?: unknown; href?: unknown } | null;
+    if (!m || m.type !== OPEN_ROUTE || typeof m.href !== 'string') return;
+    toast(m.href.startsWith('#/connect') ? '로그인은 라이블리 앱에서 할 수 있어요. 라이블리 앱을 열어 로그인한 뒤 다시 공유해 주세요.' : '그 화면은 라이블리 앱을 열어 봐 주세요.', true);
+  });
+}
+
 const CHECK_SVG = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 
 /** 결과 한 장 — 보냈다 · 로그인이 풀렸다. 앱 안이면 앱이 곧 창을 닫는다. */
@@ -142,6 +156,7 @@ export function renderShareSheet(root: HTMLElement): void {
     comp.destWrap,
     comp.card));
   wireUploads(comp.att, p.files);
+  wireOpenRoute();
   void loadDests().then((rows) => { dests.push(...rows); });
   window.setTimeout(comp.settle, 30);
 }
