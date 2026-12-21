@@ -399,7 +399,7 @@ export interface PreviewHost {
   path?: string;
   /** 화면별 추가 클래스(기존 크기 규칙 보존). 키: img·pdf·html·md·code·table·audio·video·msg */
   cls?: Record<string, string>;
-  /** PDF 뷰어 파라미터(예 '#navpanes=0&toolbar=1&view=FitH'). 기본 '#toolbar=1&view=FitH'. */
+  /** 내장 PDF 도구 모음은 임시 주소를 파일명으로 쓰므로 원래 이름을 아는 바깥쪽 내려받기만 둔다. */
   pdfHash?: string;
   /** 주면 md·텍스트를 **편집·저장**할 수 있다(없으면 읽기 전용). */
   save?: (text: string) => Promise<void>;
@@ -497,7 +497,7 @@ async function buildFilePreview(host: PreviewHost): Promise<PreviewOut> {
     const r = await readable(host.fetchView, 'PDF'); if (failed(r)) return r.fail;
     const frame = el('iframe', { class: 'fp-pdf' + (cls.pdf ? ' ' + cls.pdf : ''), title: name });
     frame.src = URL.createObjectURL(new Blob([await r.blob()], { type: 'application/pdf' }))
-      + (host.pdfHash || '#toolbar=1&view=FitH');
+      + (host.pdfHash || '#toolbar=0&view=FitH');
     return { body: frame, tools: [], wide: true };
   }
 
@@ -591,7 +591,7 @@ async function buildFilePreview(host: PreviewHost): Promise<PreviewOut> {
             const u = URL.createObjectURL(new Blob([b as BlobPart], { type: isPdf ? 'application/pdf' : sniffImageMime(b) }));
             urls.push(u);
             return isPdf
-              ? { body: el('iframe', { class: 'fp-pdf' + (cls.pdf ? ' ' + cls.pdf : ''), title: name, src: u + (host.pdfHash || '#toolbar=1&view=FitH') }), tools: [], wide: true }
+              ? { body: el('iframe', { class: 'fp-pdf' + (cls.pdf ? ' ' + cls.pdf : ''), title: name, src: u + (host.pdfHash || '#toolbar=0&view=FitH') }), tools: [], wide: true }
               : { body: el('img', { class: 'fp-img' + (cls.img ? ' ' + cls.img : ''), alt: name, src: u }), tools: [], wide: false };
           }
         }
