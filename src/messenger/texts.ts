@@ -59,6 +59,18 @@ export const NOBODY_TO_ASK = "답할 분을 이 메신저에서 찾지 못했어
 export const ASKED_APPROVAL = "담당자에게 따로 승인을 요청했어요. 답이 오면 이어서 할게요.";
 /** 승인할 사람이 부탁한 본인일 때 — 어디를 보면 되는지 말한다. */
 export const ASKED_YOUR_APPROVAL = "허락이 필요한 일이라 1:1 대화로 여쭤봤어요. 거기서 골라 주시면 이어서 할게요.";
+/** 이미 도는 업무를 사람이 또 깨웠다. */
+export const TASK_BUSY = "이 일은 이미 하고 있어요. 끝나면 결과가 올라와요.";
+/** 같은 업무의 앞 실행이 아직 돈다 — 신호의 스레드에 남긴다. */
+export const TASK_SKIPPED = "앞서 시작한 같은 일이 아직 끝나지 않아 이번에는 건너뛰었어요.";
+/** 봇 글 신호로 시작하려던 업무를 받지 못했다 — 부른 사람이 없으므로 그 글의 스레드에 남긴다(조용히 사라지지 않게). 누구나 보는 자리라 고정 문장만 쓴다. */
+export function taskMissed(code: string): string {
+  const account = accountText(code);
+  const why = account !== null && account !== SORRY ? account
+    : code === "limit" ? "지금 받을 수 있는 일의 수를 넘었어요. 나중에 다시 시켜 주세요."
+    : SAID_TO_REQUESTER.has(code) || code === "bad_input" ? "라이블리의 에이전트 설정을 확인해 주세요." : "잠시 뒤 다시 시켜 주세요.";
+  return `이번 일을 시작하지 못했어요. ${why}`;
+}
 /** 본인 확인 카드(지우기 · 공개범위 바꾸기)에 단추 대신 글로 답했을 때. */
 export const PRESS_ONLY = "이 확인은 글로 받지 않아요. 카드의 단추를 눌러 주세요.";
 /** 본인에게 따로 물은 것에 이 자리의 글로 답했을 때 — 어디를 누르면 되는지 말한다. */
