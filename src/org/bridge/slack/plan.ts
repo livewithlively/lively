@@ -11,9 +11,10 @@
 //   코어가 계속 거르는 것은 «앱이 받으면 안 되는 것» 뿐이다: 고른 채널 밖, 이 봇 자신의 글 · 동작(답이 다시 이벤트로 돌아오는 고리), 다른 워크스페이스
 //   (Slack Connect) 사람, 고르지 않았으면 봇 · 워크플로 글(돌릴 사람 · run_as 가 없다), 누가 했는지 모르는 이벤트(돌릴 사람이 없다), 바로 답을 돌려줘야 하는 상호작용.
 import {
-  BRIDGE_BOT_IDS_MAX, BRIDGE_EVENTS_MAX, BRIDGE_PLACES_MAX, bad, boolOf, foreignPersonalRef, listOf, parseTokenRef, strOf,
+  BRIDGE_BOT_IDS_MAX, BRIDGE_EVENTS_MAX, BRIDGE_PLACES_MAX, bad, boolOf, foreignPersonalRef, listOf, parseTokenRef, sameRef, strOf,
   type BridgeInput, type BridgeRow, type CommonInput, type InboundVerdict, type TokenRef,
 } from "../plan.js";
+import { DEFAULT_SETTINGS, type ConversationSettings } from "../../../messenger/decide.js";
 
 // ── 고를 수 있는 것 ────────────────────────────────────────────────────────────────────────
 //  events 칸의 꼴(종류 목록은 없다 — 슬랙이 보내는 것이면 무엇이든):
@@ -65,33 +66,53 @@ export const isAppLevelToken = (t: string): boolean => /^xapp-/.test(t);
 export const isBotToken = (t: string): boolean => /^(xoxb-|xoxe\.xoxb-)/.test(t);
 
 // ── 슬랙 다리 칸 검사(관리자 입력) ─────────────────────────────────────────────────────────
+/** 대화 방식 칸 — 칸 단위로 덮는다(생략한 칸은 기존 값 · 기본은 꺼짐). */
+export function normalizeConversation(raw: unknown, prev: ConversationSettings): ConversationSettings {
+  if (raw === undefined) return prev;
+  if (raw === null) return { ...DEFAULT_SETTINGS };
+  const o = objOf(raw);
+  if (!o) throw bad("conversation 은 객체입니다 — { enabled, colleagues?, thread_replies? }");
+  for (const k of ["enabled", "colleagues"] as const) if (o[k] !== undefined && typeof o[k] !== "boolean") throw bad(`conversation.${k} 는 참 · 거짓입니다`);
+  const replies = o.thread_replies === undefined ? prev.thread_replies : o.thread_replies;
+  if (replies !== "requester" && replies !== "mention") throw bad("conversation.thread_replies 는 requester(맡긴 사람이 이어 쓴 답글은 부르지 않아도 받는다) · mention(부른 글만) 중 하나입니다");
+  return { enabled: boolOf(o.enabled, prev.enabled), colleagues: boolOf(o.colleagues, prev.colleagues), thread_replies: replies };
+}
+
 /**
- * 슬랙 소켓 모드 다리의 칸 — 공통 칸(../plan normalizeCommon) 위에 금고 칸 둘(앱 수준 토큰 · 봇 토큰) · 이벤트 꼴 · 채널 id · 봇 id · 받음 표시.
- *  웹훅 칸(verify · shape)은 받지 않는다. 생략한 칸은 기존 줄(prev)의 값, 없으면 기본값. 어긋나면 400(HttpError).
- *  토큰 칸 이름은 app_token_ref · bot_token_ref(예전 입력 app_token · bot_token 도 받는다).
+ * 슬랙 다리의 칸 — 공통 칸(../plan normalizeCommon) 위에 금고 칸 · 이벤트 꼴 · 채널 id · 봇 id · 받음 표시 · 대화 방식.
+ *  소켓 모드는 앱 수준 토큰 · 봇 토큰, HTTP 는 봇 토큰 · 서명 비밀을 쓴다. 웹훅 칸(verify · shape)은 받지 않는다.
+ *  생략한 칸은 기존 줄(prev)의 값, 없으면 기본값. 어긋나면 400(HttpError). 토큰 칸 이름은 app_token_ref · bot_token_ref(예전 입력 app_token · bot_token 도 받는다).
  */
 export function normalizeSlackInput(input: Record<string, unknown>, prev: BridgeRow | null, actor: string, c: CommonInput): BridgeInput {
+  const http = c.transport === "slack_http";
   for (const k of ["verify", "shape"] as const) {
-    if (input[k] !== undefined && input[k] !== null) throw bad(`${k} 는 웹훅 다리의 칸입니다 — 슬랙 소켓 모드 다리는 app_token_ref · bot_token_ref 로 받습니다`);
+    if (input[k] !== undefined && input[k] !== null) throw bad(`${k} 는 웹훅 다리의 칸입니다 — ${http ? "슬랙 HTTP 다리는 bot_token_ref · signing_secret_ref" : "슬랙 소켓 모드 다리는 app_token_ref · bot_token_ref"} 로 받습니다`);
   }
   const rawApp = input.app_token_ref !== undefined ? input.app_token_ref : input.app_token;
   const rawBot = input.bot_token_ref !== undefined ? input.bot_token_ref : input.bot_token;
-  const appRef: TokenRef | null | undefined = rawApp === undefined ? prev?.app_token_ref : parseTokenRef(rawApp, "app_token_ref", actor);
-  if (!appRef) throw bad("app_token_ref(앱 수준 토큰 xapp- 이 든 금고 칸 — 소켓 모드 연결용)가 필요합니다");
+  if (http && rawApp !== undefined && rawApp !== null) throw bad("app_token_ref 는 소켓 모드 다리의 칸입니다 — 슬랙 HTTP 다리는 슬랙이 보내므로 앱 수준 토큰이 필요 없습니다");
+  if (!http && input.signing_secret_ref !== undefined && input.signing_secret_ref !== null) throw bad("signing_secret_ref 는 슬랙 HTTP 다리(slack_http)의 칸입니다");
+  const appRef: TokenRef | null | undefined = http ? null : rawApp === undefined ? prev?.app_token_ref : parseTokenRef(rawApp, "app_token_ref", actor);
+  if (!appRef && !http) throw bad("app_token_ref(앱 수준 토큰 xapp- 이 든 금고 칸 — 소켓 모드 연결용)가 필요합니다");
   const botRef: TokenRef | null | undefined = rawBot === undefined ? prev?.bot_token_ref : parseTokenRef(rawBot, "bot_token_ref", actor);
   if (!botRef) throw bad("bot_token_ref(봇 토큰 xoxb- 이 든 금고 칸 — 봇 신원 · 안내 · 받음 표시용)가 필요합니다");
+  const relayed = http && prev?.slack_app?.mode === "relay";
+  const signRef = !http ? null : input.signing_secret_ref === undefined ? prev?.slack_app?.signing_secret_ref ?? null : input.signing_secret_ref === null ? null : parseTokenRef(input.signing_secret_ref, "signing_secret_ref", actor);
+  if (relayed && signRef) throw bad("라이블리의 슬랙 앱으로 설치한 다리입니다 — 서명은 라이블리가 확인하므로 signing_secret_ref 를 두지 않습니다");
+  if (http && !relayed && !signRef) throw bad("signing_secret_ref(슬랙 앱 ▸ Basic Information ▸ Signing Secret 이 든 금고 칸)가 필요합니다 — 서명을 확인하지 않으면 누구나 슬랙인 척 보낼 수 있습니다");
   //  이어 쓴 참조(생략한 고치기)가 다른 관리자의 개인 칸이면 다리의 앱(app_id)은 바꾸지 못한다 — 바꾸면 그 사람의 토큰을 내가 고른 앱이 쓴다.
   //   끄기 · 채널 · 메모 같은 고치기는 된다(새로 적은 참조는 parseTokenRef 가 이미 본다).
   if (prev && c.app_id !== prev.app_id) {
-    for (const [ref, field] of [[appRef, "app_token_ref"], [botRef, "bot_token_ref"]] as const) {
-      if (foreignPersonalRef(ref, actor)) {
+    for (const [ref, field] of [[appRef, "app_token_ref"], [botRef, "bot_token_ref"], [signRef, "signing_secret_ref"]] as const) {
+      if (ref && foreignPersonalRef(ref, actor)) {
         throw bad(`이 다리의 ${field} 는 다른 사람의 개인 금고 칸(${ref.owner})을 가리킵니다 — app_id 를 바꾸려면 ${field} 를 조직 금고나 본인 칸으로 다시 적으세요`);
       }
     }
   }
-  if (appRef.owner === botRef.owner && appRef.kind === botRef.kind && appRef.scope_key === botRef.scope_key) {
+  if (appRef && sameRef(appRef, botRef)) {
     throw bad("app_token_ref 와 bot_token_ref 가 같은 금고 칸을 가리킵니다 — 앱 수준 토큰(xapp-)과 봇 토큰(xoxb-)은 다른 칸에 넣습니다");
   }
+  if (signRef && sameRef(signRef, botRef)) throw bad("signing_secret_ref 와 bot_token_ref 가 같은 금고 칸을 가리킵니다 — 서명 비밀과 봇 토큰은 다른 칸에 넣습니다");
 
   const events = listOf(input.events, "events") ?? prev?.events ?? [...DEFAULT_BRIDGE_EVENTS];
   if (!events.length) throw bad(`events 가 비었습니다 — 넘길 종류를 하나 이상 고르세요(예 ${BRIDGE_EVENT_EXAMPLES.join(" · ")})`);
@@ -132,8 +153,12 @@ export function normalizeSlackInput(input: Record<string, unknown>, prev: Bridge
   }
   //  #5827 2단계 — 에이전트만 받는 다리(경로에 맞지 않는 글은 앱으로 넘기지 않는다).
   const agentOnly = boolOf(input.agent_only, prev?.agent_only ?? false);
+  const app = prev?.slack_app ?? null;
   return {
-    ...c, app_token_ref: appRef, bot_token_ref: botRef, webhook: null,
+    ...c, app_token_ref: appRef ?? null, bot_token_ref: botRef, webhook: null,
+    //  앱 · 팀 · 봇 id 는 저장하는 쪽(능력 · 설치)이 슬랙에 물어 채운다 — 관리자가 적지 않는다.
+    slack_app: http ? { mode: app?.mode ?? "direct", app_id: app?.app_id ?? null, team_id: app?.team_id ?? null, bot_user_id: app?.bot_user_id ?? null, bot_id: app?.bot_id ?? null, signing_secret_ref: signRef } : null,
+    conversation: normalizeConversation(input.conversation, prev?.conversation ?? DEFAULT_SETTINGS),
     events, places, bot_ids: botIds, run_as_human: runAsHuman, agent_only: agentOnly, react,
   };
 }

@@ -15,23 +15,25 @@ import type WebSocket from "ws";
 import { itemsPool } from "../../../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../../../db/tenant-column.js";
 import { logger } from "../../../log.js";
-import { getMember } from "../../store/members.js";
-import { getMemberSecret } from "../../credentials/member-secret-store.js";
 import type { TenantContext } from "../../tenant-context.js";
 import * as store from "../store.js";
 import { refLabel, shortError, SLACK_BRIDGE_JOB_SOURCE, type BridgeRow } from "../plan.js";
 import type { AgentPlace, ThreadLine } from "../agent-plan.js";
 import { ChannelTypeMemory, pickThreadLines, slackAgentPlace } from "./plan.js";
 import {
-  countReceived, deleteReceiver, enqueue, filtered, newReceiver, receiverKey, receiversOfTenant, retire, scheduleFlush, setError, setReceiver, allReceivers,
+  countReceived, deleteReceiver, enqueue, failed, filtered, inTenant, newReceiver, receiverKey, receiverOf, receiversOfTenant, retire, scheduleFlush, setError, setReceiver, allReceivers,
   type BridgeTransportHooks, type CoreDeps, type Receiver, type WorkItem,
 } from "../core.js";
 import {
   bridgeJobBody, bridgeJobLabel, envelopeVerdict, isAppLevelToken, isBotToken, toInbound,
   type BotIdentity, type BridgeActor, type EnvelopeVerdict, type SocketEnvelope,
 } from "./plan.js";
-import { botAuthTest, openSocketUrl, slackCall, slackError, slackOk, slackUserFacts, type SlackApiDeps } from "./api.js";
+import { botAuthTest, openSocketUrl, slackCall, slackError, slackOk, type SlackApiDeps } from "./api.js";
+import { clearSlackPersonCaches, memberBySlackEmail, memberBySlackLogin, type SlackPersonCtx } from "./person.js";
 import { SlackSocket, type SocketState } from "./socket.js";
+import { drain } from "../../../messenger/engine.js";
+import { conversationOn, receiveSlack } from "../../../messenger/slack/receive.js";
+import { slackBotOf } from "../../../messenger/slack/installation.js";
 
 /** 슬랙 받는 코드의 바깥(시험이 바꿔 끼운다) — 공통 코어의 바깥 위에 슬랙 Web API · 소켓 주소 검사 · ws 구현 · 다시 붙기 전 기다림. */
 export interface SlackDeps {
@@ -47,17 +49,22 @@ export type SlackBridgeDeps = CoreDeps & SlackDeps;
 interface SlackExt {
   /** 토큰 참조 + 토큰 값 지문 — 바뀌면(금고에서 토큰을 갈았거나 다른 칸을 가리키면) 다시 붙는다. */
   fingerprint: string;
-  socket: SlackSocket;
+  /** 소켓 모드만 — HTTP 로 받는 다리는 null */
+  socket: SlackSocket | null;
   bot: BotIdentity & { team: string | null };
   /** 봇 토큰 — 메모리에만(봇 신원 · 안내 · 받음 표시 · users.info). 응답 · 로그 · 상태에 싣지 않는다. */
   botToken: string;
   /** 같은 슬랙 앱을 다른 다리가 쥐고 있어 스스로 내린 시각 — 5분 뒤 맞추기가 다시 붙여 본다(그 다리가 내려갔을 수 있다). */
   halted: number | null;
-  deps: SlackBridgeDeps;
+  deps: SlackDeps;
+  /** 대화 방식(#6668) — 받은 것을 온 차례대로 적기 위한 줄. 적기만 하므로 짧다. */
+  tail: Promise<void>;
 }
 interface SlackMeta { env: SocketEnvelope; v: EnvelopeVerdict }
 const slackOf = (r: Receiver): SlackExt => r.ext as SlackExt;
 const isSlackReceiver = (r: Receiver): boolean => r.bridge.transport === "slack_socket" && !!r.ext;
+/** 연결을 내린다(HTTP 로 받는 다리는 내릴 연결이 없다). */
+const stopSocket = (s: SlackExt): void => { s.socket?.stop(); };
 
 const sha = (s: string): string => crypto.createHash("sha256").update(s).digest("hex");
 const nowIso = (d: CoreDeps): string => new Date(d.now()).toISOString();
@@ -155,10 +162,22 @@ async function slackPost(r: Receiver, channel: string, threadTs: string | null, 
 }
 
 // ── 받은 envelope ────────────────────────────────────────────────────────────────────────
-/** 받은 envelope(ack 는 소켓이 이미 보냈다) — 거르고, 넘기면 처리 줄에 넣는다(열쇠는 줄에서 쥔다). */
+/** 받은 envelope(ack 는 소켓이 이미 보냈다). 대화 방식을 켠 다리는 대화의 일인지 먼저 보고(#6668), 아니면 종전 경로로 간다. */
 function onEnvelope(r: Receiver, env: SocketEnvelope): void {
   countReceived(r);
   rememberChannelType(r, env);
+  if (!conversationOn(r.bridge)) { forwardEnvelope(r, env); return; }
+  const s = slackOf(r);
+  s.tail = s.tail.then(() => inTenant(r, async () => {
+    const got = await receiveSlack(r.bridge, s.bot, env);
+    if (!got.took) { forwardEnvelope(r, env); return; }
+    if (got.conv) { r.status.forwarded = (r.status.forwarded ?? 0) + 1; drain(got.conv); }
+    else if (got.why === "duplicate") r.status.duplicates = (r.status.duplicates ?? 0) + 1;
+    scheduleFlush(r);
+  })).catch((e) => { failed(r, `받은 이벤트를 적지 못했습니다: ${shortError(e)}`); });
+}
+/** 종전 경로 — 거르고, 넘기면 처리 줄에 넣는다(열쇠는 줄에서 쥔다). */
+function forwardEnvelope(r: Receiver, env: SocketEnvelope): void {
   const v = envelopeVerdict(env, r.bridge, slackOf(r).bot);
   if (!v.forward) { filtered(r, v.reason ?? "거름"); return; }
   const item: WorkItem<SlackMeta> = { verdict: toInbound(v), kind: v.kind, meta: { env, v }, receivedAt: r.deps.now(), claimed: false };
@@ -166,69 +185,14 @@ function onEnvelope(r: Receiver, env: SocketEnvelope): void {
 }
 
 // ── 사람 덧길(신원 표 다음) ─────────────────────────────────────────────────────────────────
-/** 슬랙 사람 → 구성원 이메일 매핑의 짧은 기억(같은 사람의 글이 몰려도 users.info 를 매번 부르지 않게). */
-const userFactsCache = new Map<string, { at: number; email: string | null; bad: string | null }>();
-const USER_CACHE_MS = 10 * 60_000;
-
 async function findSlackMember(r: Receiver, item: WorkItem<SlackMeta>): Promise<{ member: string; via: string } | { error: string; notice: string | null }> {
   const s = slackOf(r);
   const su = item.verdict.actor.external_id!;
-  const explicit = item.verdict.explicit;
-  //  ② [Slack 연결] 한 계정 — 금고 slack_oauth 칸. ⚠ 그 칸의 meta 는 구성원이 me_credential_set 으로 마음대로 적을 수 있다(격리 리뷰 막을 것 1) —
-  //   meta 의 slack_user_id 는 «후보» 일 뿐이다. 그 칸의 토큰으로 슬랙에 물어(auth.test) 정말 이 사람 · 이 워크스페이스의 토큰일 때만 믿는다.
-  const so = await itemsPool.query(
-    `SELECT DISTINCT owner FROM member_secret WHERE kind = 'slack_oauth' AND scope_key = '' AND meta->>'slack_user_id' = $1 AND owner LIKE 'member:%' ORDER BY owner LIMIT 10`, [su]);
-  const proven: string[] = [];
-  for (const row of so.rows as Array<{ owner: string }>) {
-    if (await slackLoginProves(r, row.owner, su)) proven.push(row.owner.slice("member:".length));
-  }
-  if (proven.length === 1) {
-    const m = await getMember(proven[0]!);
-    if (m && m.state === "active") return { member: proven[0]!, via: "slack_login" };
-  }
-  //  ③ 슬랙 이메일 = 구성원 이메일(하나일 때만).
-  const ck = `${r.key}|${su}`;
-  let facts = userFactsCache.get(ck);
-  if (!facts || r.deps.now() - facts.at > USER_CACHE_MS) {
-    try {
-      const f = await slackUserFacts(s.botToken, su, s.deps.api);
-      const badWhy = f.deleted ? "슬랙에서 비활성화된 사람" : f.is_bot ? "봇 계정" : f.email_confirmed === false ? "슬랙 이메일이 확인되지 않은 사람" : null;
-      facts = { at: r.deps.now(), email: f.email, bad: badWhy };
-    } catch (e) {
-      return { error: `슬랙 사람 정보를 읽지 못했습니다: ${shortError(e)}`, notice: explicit ? LINK_HINT : null };
-    }
-    if (userFactsCache.size > 5000) userFactsCache.clear();
-    userFactsCache.set(ck, facts);
-  }
-  if (facts.bad) return { error: facts.bad, notice: null };
-  if (!facts.email) return { error: "구성원 매핑 없음(슬랙 이메일을 읽지 못함 — 봇에 users:read.email 이 있나)", notice: explicit ? LINK_HINT : null };
-  const em = await itemsPool.query(
-    `SELECT id FROM org_member WHERE lower(email) = $1 AND email <> '' AND state = 'active' AND kind = 'human' AND tenant_id = ${TENANT_DEFAULT_EXPR} LIMIT 2`, [facts.email]);
-  if (em.rows.length === 1) return { member: String((em.rows[0] as { id: string }).id), via: "email" };
-  return { error: em.rows.length > 1 ? "같은 이메일의 구성원이 둘 이상" : "구성원 매핑 없음", notice: explicit ? LINK_HINT : null };
-}
-
-/** [Slack 연결] 칸이 정말 그 슬랙 사람의 것인가 — 칸의 토큰으로 auth.test(같은 사람 · 같은 워크스페이스). 10분 기억(맞음 · 아님 모두). 못 물으면 아님. */
-const loginProofCache = new Map<string, { at: number; ok: boolean }>();
-async function slackLoginProves(r: Receiver, owner: string, su: string): Promise<boolean> {
-  const s = slackOf(r);
-  const k = `${r.key}|${owner}|${su}`;
-  const hit = loginProofCache.get(k);
-  if (hit && r.deps.now() - hit.at < USER_CACHE_MS) return hit.ok;
-  let ok = false;
-  try {
-    const sec = await getMemberSecret(owner, "slack_oauth", "");
-    let token: string | null = null;
-    if (sec?.secret) { try { const t = JSON.parse(sec.secret) as { access_token?: unknown }; token = typeof t.access_token === "string" ? t.access_token : null; } catch { token = sec.secret.startsWith("xox") ? sec.secret : null; } }
-    if (token) {
-      const a = await slackCall(token, "auth.test", {}, { json: false }, s.deps.api);
-      const b = a.body ?? {};
-      ok = slackOk(a) && b.user_id === su && (!s.bot.team_id || b.team_id === s.bot.team_id);
-    }
-  } catch { ok = false; }
-  if (loginProofCache.size > 5000) loginProofCache.clear();
-  loginProofCache.set(k, { at: r.deps.now(), ok });
-  return ok;
+  const ctx: SlackPersonCtx = { key: r.key, api: s.deps.api, botToken: s.botToken, teamId: s.bot.team_id, now: r.deps.now };
+  const login = await memberBySlackLogin(ctx, su);
+  if (login) return { member: login, via: "slack_login" };
+  const m = await memberBySlackEmail(ctx, su);
+  return "member" in m ? { member: m.member, via: "email" } : { error: m.error, notice: item.verdict.explicit && !m.quiet ? LINK_HINT : null };
 }
 
 // ── 슬랙에 남기기(안내 · 반응) ─────────────────────────────────────────────────────────────
@@ -273,7 +237,7 @@ function onSocketState(r: Receiver, state: SocketState, detail?: { error?: strin
     if (appId) {
       for (const o of receiversOfTenant(r.tenantKey)) {
         if (o !== r && isSlackReceiver(o) && o.status.slack?.app_id === appId && o.status.connected) {
-          s.socket.stop();
+          stopSocket(s);
           s.halted = r.deps.now();
           r.status.state = "error";
           r.status.connected = false;
@@ -298,14 +262,14 @@ function onSocketState(r: Receiver, state: SocketState, detail?: { error?: strin
  */
 export function stopSlackReceiver(r: Receiver, drop = true): void {
   retire(r, drop);
-  if (isSlackReceiver(r)) { try { slackOf(r).socket.stop(); } catch { /* 이미 내림 */ } }
+  if (isSlackReceiver(r)) { try { stopSocket(slackOf(r)); } catch { /* 이미 내림 */ } }
 }
 
 function startSlackReceiver(row: BridgeRow, appToken: string, botToken: string, fp: string, deps: SlackBridgeDeps): Receiver {
   const r = newReceiver(row, slackHooks as BridgeTransportHooks<never>, deps);
   //  #5827 2단계 — 에이전트 실행의 답을 보내는 훑기(멱등 · 프로세스를 붙잡지 않는다).
   void import("../agent.js").then((m) => m.ensureAgentReplySweeper()).catch(() => {});
-  const s: SlackExt = { fingerprint: fp, socket: null as unknown as SlackSocket, bot: { user_id: null, bot_id: null, team_id: null, team: null }, botToken, halted: null, deps };
+  const s: SlackExt = { fingerprint: fp, socket: null, bot: { user_id: null, bot_id: null, team_id: null, team: null }, botToken, halted: null, deps, tail: Promise.resolve() };
   r.ext = s;
   //  봇 신원 — 봇 자신의 글을 거르는 데 꼭 필요하다(모르면 앱의 답이 다시 이벤트로 돌아와 끝없는 고리가 된다). 못 읽으면 붙지 않고 다음 연결 시도에 다시 읽는다.
   const auth = async (): Promise<void> => {
@@ -327,12 +291,35 @@ function startSlackReceiver(row: BridgeRow, appToken: string, botToken: string, 
   return r;
 }
 
+// ── HTTP 로 받는 슬랙 다리(#6668) ────────────────────────────────────────────────────────────────
+/** 받는 길만 다르다 — 신원 · 답 · 안내 · 받음 표시는 소켓 모드와 같은 갈고리다. */
+export const slackHttpHooks: BridgeTransportHooks<SlackMeta> = { ...slackHooks, transport: "slack_http" };
+
+/** 이 다리의 받는 쪽 — 없으면 만들고, 봇 토큰이 바뀌었으면 새로 읽는다. 첫 요청과 맞추기(다시 뜬 뒤 남은 답을 보내려고)가 부른다. */
+export async function ensureSlackHttp(row: BridgeRow, deps: SlackBridgeDeps): Promise<Receiver> {
+  const token = row.bot_token_ref ? await deps.readSecret(row.bot_token_ref) : null;
+  if (!token || !isBotToken(token)) throw new Error("봇 토큰이 금고에 없습니다");
+  let r = receiverOf(row.id);
+  if (!r || r.retired || r.bridge.transport !== "slack_http") r = newReceiver(row, slackHttpHooks as BridgeTransportHooks<never>, deps, null, "listening");
+  r.bridge = row;
+  if ((r.ext as SlackExt | null)?.botToken !== token) {
+    const bot = await slackBotOf(row, token);
+    r.ext = { fingerprint: "", socket: null, bot: { ...bot, team: null }, botToken: token, halted: null, deps, tail: Promise.resolve() } satisfies SlackExt;
+    r.status.slack = { ...(r.status.slack ?? {}), app_id: row.slack_app?.app_id ?? null, team_id: bot.team_id, bot_user_id: bot.user_id, bot_id: bot.bot_id };
+    void import("../agent.js").then((m) => m.ensureAgentReplySweeper()).catch(() => {});
+  }
+  setReceiver(r);
+  return r;
+}
+/** 받는 쪽이 쥔 봇 신원 — 봇 자신의 글을 거르는 데 쓴다. */
+export const slackIdentityOf = (r: Receiver): BotIdentity => slackOf(r).bot;
+
 export interface SlackReconcileOut { active: number; started: number; stopped: number; restarted: number; errors: number }
 
 /** 연결을 못 만든 다리의 마지막 오류(같은 오류를 30초마다 다시 적지 않게). */
 const lastSetupError = new Map<string, string>();
 
-async function setupError(r: BridgeRow, tk: string, deps: CoreDeps, msg: string, out: SlackReconcileOut): Promise<void> {
+export async function setupError(r: BridgeRow, tk: string, deps: CoreDeps, msg: string, out: SlackReconcileOut): Promise<void> {
   out.errors++;
   const key = receiverKey(tk, r.id);
   if (lastSetupError.get(key) === msg && r.status?.last_error === msg) return;
@@ -394,8 +381,7 @@ export async function reconcileSlackRows(rows: BridgeRow[], tenant: TenantContex
 /** 시험 · 내리기 — 슬랙 쪽 기억을 비운다(연결은 manager.stopAllBridges 가 내린다). */
 export function clearSlackCaches(): void {
   lastSetupError.clear();
-  userFactsCache.clear();
-  loginProofCache.clear();
+  clearSlackPersonCaches();
   noticeSeen.clear();
 }
 

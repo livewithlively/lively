@@ -25,6 +25,7 @@ import {
   claimKeys, countReceived, enqueue, failed, filtered, newReceiver, queueHasRoom, receiverOf, rejected, setError, setReceiver,
   type BridgeTransportHooks, type CoreDeps, type Receiver, type WorkItem,
 } from "../core.js";
+import type { SlackDeps } from "../slack/transport.js";
 import {
   MinuteCounter, parseWebhookBody, safeHeadersOf, verifyWebhook, webhookJobBody, webhookJobLabel, webhookVerdict, type WebhookActor, type WebhookVerdict,
 } from "./plan.js";
@@ -88,7 +89,7 @@ export interface WebhookIn {
   headers: Record<string, string | undefined>;
   query: Record<string, string | undefined>;
 }
-export interface WebhookOut { status: number; body: Record<string, unknown> }
+export interface WebhookOut { status: number; body: Record<string, unknown> | string | null }
 
 const notFound = (): WebhookOut => ({ status: 404, body: { error: "not found" } });
 const unauthorized = (): WebhookOut => ({ status: 401, body: { error: "검증에 실패했습니다" } });
@@ -97,7 +98,7 @@ const unavailable = (): WebhookOut => ({ status: 503, body: { error: "일시적�
 const JOB_BODY_SLACK = 512;
 
 /** 요청 하나를 받는다 — 답(상태 · 본문)을 돌려준다. 던지지 않는다(우리 쪽 오류는 503). */
-export async function acceptWebhook(inp: WebhookIn, deps: CoreDeps): Promise<WebhookOut> {
+export async function acceptWebhook(inp: WebhookIn, deps: CoreDeps & SlackDeps): Promise<WebhookOut> {
   const id = inp.id.trim();
   if (!BRIDGE_ID_RE.test(id)) { countFailure(deps.now()); return notFound(); }
   let row: BridgeRow | null;
@@ -107,6 +108,11 @@ export async function acceptWebhook(inp: WebhookIn, deps: CoreDeps): Promise<Web
     //  DB 오류 글은 무인증 호출자에게 돌려주지 않는다 — 기록에만.
     logger.warn({ bridge: id, err: shortError(e) }, "[bridge:webhook] 다리를 읽지 못했다 — 503");
     return unavailable();
+  }
+  if (row?.enabled && row.transport === "slack_http") {
+    const out = await (await import("../slack/http.js")).acceptSlackHttp(row, inp, deps);
+    if (out.unverified) countFailure(deps.now());
+    return { status: out.status, body: out.body };
   }
   //  없는 · 꺼진 · 웹훅이 아닌 다리는 똑같이 404 — 그중 무엇인지는 알려 주지 않는다. 워크스페이스 실패 몫에 센다.
   if (!row || !row.enabled || row.transport !== "webhook" || !row.webhook) { countFailure(deps.now()); return notFound(); }

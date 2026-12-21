@@ -1,0 +1,349 @@
+// 실행 하나를 메신저에 어떻게 보일까(#6668) — 순수. «지금 모습(view)» 과 «보인 것(shown)» 을 견줘 다음에 할 일 하나를 고른다.
+//
+// ── 왜 «사건마다 한 번 보내기» 가 아닌가 ─────────────────────────────────────────────────────────────
+//  메신저는 느려지고 · 막고(속도 제한) · 기능이 없고 · 게이트웨이는 보내다 죽는다. 사건마다 곧장 부르면 그때마다 답이 빠지거나 둘이 된다.
+//  그래서 사건은 모습만 바꾸고(contract.applyEvent), 보이는 일은 늘 «모자란 만큼» 만 한다. 막혔다 풀리면 그사이 것이 한 번에 나가고,
+//  죽었다 살아나면 남은 것부터 잇는다. 같은 자리를 두 번 채우지 않게 올린 글의 자리(ref)와 어디까지 보였나를 함께 적는다.
+//
+// ── 답 글(part) ─────────────────────────────────────────────────────────────────────────────
+//  답 전체를 앞에서부터 나눈 글들이다. part 하나는 답의 [from, to) 를 보인다. 메신저가 한 글에 담는 양 · 열어 둘 수 있는 시간이 정해져 있어 나눈다.
+//  끝나면 완성된 전문(completed.text)으로 맞춘다 — 부분 답변이 전문의 앞머리면 이어 붙이고, 아니면 이미 올린 글을 고쳐 쓴다. 그래서 중간 조각을
+//   놓쳤거나 두 번 붙었어도 마지막에 남는 글은 전문과 같다.
+import type { RunView } from "../agent-runtime/contract.js";
+
+/** 메신저가 지금 해 주는 것. 막히면 꺼지고(대체 표시로 돈다) 한참 뒤 다시 해 본다. */
+export interface Caps {
+  /** 처리 중 표시(슬랙 에이전트 세션) */
+  session: boolean;
+  /** 메신저가 그려 주는 중단 단추 */
+  stop: boolean;
+  /** 글을 이어 쓰는 표시(슬랙 스트리밍) */
+  stream: boolean;
+}
+export type SessionStatus = "processing" | "suspended" | "active";
+
+export interface Part {
+  ref: string; from: number; to: number;
+  /** 아직 이어 쓸 수 있는 글인가 */
+  open: boolean;
+  stream: boolean;
+  startedAt: number; sentAt: number;
+  /** 보낸 결과를 모르는 조각이 섞였다 — 끝날 때 전문으로 고쳐 쓴다 */
+  unsure: boolean;
+  /** 전문으로 맞춘 글 */
+  final: boolean;
+}
+/** 올렸는지 모르는 글 — 다시 올리기 전에 먼저 찾아본다. */
+export interface Pending { what: "note" | "part" | "end" | "private"; at: number; /** 글의 앞머리 — 찾을 때 견준다 */ head: string; from: number; to: number; stream: boolean }
+export interface Shown {
+  session: { status: SessionStatus; at: number } | null;
+  note: { ref: string; text: string; stop: boolean; at: number } | null;
+  parts: Part[];
+  /** 지금까지 보인 답 글(앞에서부터) */
+  text: string;
+  pending: Pending | null;
+  /** 끝 배치 — 전문을 어떻게 나눠 보일지. 끝난 뒤 한 번 정한다 */
+  layout: Array<{ from: number; to: number }> | null;
+  rewrite: boolean;
+  /** 본인에게만 보낸 답 — 보낸 글자 수 */
+  privateTo: number;
+  /** 끝 글(중단 · 실패 · «본인에게 보냈다»)까지 보였나 */
+  ended: boolean;
+  /** 끝까지 보였다 — 뒤에 물음 글만 고치러 다시 열려도 답은 건드리지 않는다 */
+  done: boolean;
+}
+export const emptyShown = (): Shown => ({ session: null, note: null, parts: [], text: "", pending: null, layout: null, rewrite: false, privateTo: 0, ended: false, done: false });
+
+/** 끝난 실행에 보일 것. */
+export type Finale =
+  | { kind: "answer"; text: string }
+  /** 대화의 자리보다 좁은 답 — to 에게만 보내고 원래 자리에는 notice 만. to 가 null 이면 보낼 자리를 찾지 못했다 */
+  | { kind: "private"; to: string | null; text: string; notice: string }
+  /** 중단 · 실패. keep 이면 진행 글을 그 자리에서 바꿔 쓴다(새 글을 더하지 않는다) */
+  | { kind: "notice"; text: string; keep: boolean };
+
+export interface PlanInput {
+  view: RunView;
+  shown: Shown;
+  caps: Caps;
+  finale: Finale | null;
+  /** 접수한 때 · 먼저 끝나야 할 일이 있나 · 같은 스레드에 다른 열린 일이 있나 */
+  createdAt: number; ahead: number; othersOpen: boolean;
+  /** 아직 그리지 않은 물음이 있나(물음은 답 글을 닫은 뒤에 그린다) */
+  promptsWaiting: boolean;
+  now: number;
+  partMax: number;
+}
+export type Step =
+  | { do: "find"; pending: Pending }
+  | { do: "session"; status: SessionStatus }
+  | { do: "note_post"; text: string; stop: boolean }
+  | { do: "note_edit"; text: string; stop: boolean }
+  | { do: "note_remove" }
+  | { do: "part_post"; from: number; to: number; text: string; stream: boolean; final: boolean }
+  /** 이어 쓰기 — add 는 새로 붙일 글, whole 은 이 글 전체(이어 쓰기가 없는 메신저는 전체를 고쳐 쓴다) */
+  | { do: "part_add"; index: number; to: number; add: string; whole: string }
+  | { do: "part_close"; index: number; to: number; add: string; status: SessionStatus; final: boolean }
+  | { do: "part_edit"; index: number; from: number; to: number; text: string }
+  | { do: "part_remove"; index: number }
+  /** 보이는 것은 그대로 두고 적어 둔 것만 바꾼다 — 닫기(더 이어 쓰지 않는다) · 맞춤(전문과 이미 같다) */
+  | { do: "part_seal"; index: number }
+  | { do: "part_settle"; index: number }
+  | { do: "layout"; layout: Array<{ from: number; to: number }>; rewrite: boolean }
+  | { do: "prompts" }
+  | { do: "private_post"; to: string; from: number; upto: number; text: string }
+  | { do: "end_post"; text: string }
+  | { do: "end_note"; text: string }
+  | { do: "wait"; until: number }
+  | { do: "settled" };
+
+export const APPEND_GAP_MS = 1_200;
+export const EDIT_GAP_MS = 3_000;
+export const NOTE_GAP_MS = 3_000;
+/** 처리 중 표시가 있는 메신저에서 진행 글을 따로 올리기까지 — 금방 끝나는 일에는 올리지 않는다. */
+export const NOTE_AFTER_MS = 5_000;
+/** 처음 몇 글자가 온 뒤 답 글을 열기까지 — 한두 글자짜리 글이 먼저 뜨지 않게. */
+export const FIRST_PART_MIN = 24;
+/** 이어 쓰는 글 하나를 열어 두는 시간 — 슬랙은 10분에 스스로 닫는다(chat.startStream «Stream timeout»). 그 전에 우리가 닫고 다음 글로 넘긴다. */
+export const STREAM_MAX_AGE_MS = 9 * 60_000;
+/** 처리 중 표시를 다시 거는 간격 — 슬랙은 한 시간 뒤 스스로 푼다(agent sessions «Session timeouts»). */
+export const SESSION_REFRESH_MS = 45 * 60_000;
+
+export const NOTE_CHECKING = "요청을 확인하고 있어요.";
+export const NOTE_QUEUED = "앞에 맡은 일을 마치면 시작할게요.";
+export const NOTE_WAITING = "답을 기다리고 있어요.";
+export const NOTE_CANCELLING = "중단하고 있어요.";
+
+const oneLine = (s: string, n: number): string => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+
+// ── 나누기 ──────────────────────────────────────────────────────────────────────────────────
+/** from 부터 max 글자 안에서 끊을 자리 — 문단 · 줄 · 빈칸 순서로 뒤쪽 절반에서 찾고, 없으면 그대로 자른다(글자 하나를 반으로 가르지 않는다). */
+export function cutAt(text: string, from: number, max: number): number {
+  if (text.length - from <= max) return text.length;
+  const end = from + max;
+  for (const sep of ["\n\n", "\n", " "]) {
+    const at = text.lastIndexOf(sep, end - sep.length);
+    if (at >= from + Math.floor(max / 2)) return at + sep.length;
+  }
+  const c = text.charCodeAt(end - 1);
+  return c >= 0xd800 && c <= 0xdbff ? end - 1 : end;
+}
+/** 전문을 글 여럿으로. 빈 글이면 빈 목록. */
+export function layoutOf(text: string, max: number, start = 0): Array<{ from: number; to: number }> {
+  const out: Array<{ from: number; to: number }> = [];
+  for (let from = start; from < text.length;) { const to = cutAt(text, from, max); out.push({ from, to }); from = to; }
+  return out;
+}
+/** 그 자리가 코드 묶음(```) 안이면 여는 줄, 아니면 null. */
+export function fenceAt(text: string, pos: number): string | null {
+  let open: string | null = null;
+  for (const m of text.slice(0, pos).matchAll(/^[ \t]*(`{3,}|~{3,})([^\n`]*)$/gm)) {
+    if (open === null) open = `${m[1]}${m[2]!.trim()}`;
+    else if (m[1]![0] === open[0] && m[2]!.trim() === "") open = null;
+  }
+  return open;
+}
+const openerFor = (text: string, from: number): string => { const f = fenceAt(text, from); return f ? `${f}\n` : ""; };
+const closerFor = (text: string, to: number): string => { const f = fenceAt(text, to); return f ? `${text[to - 1] === "\n" ? "" : "\n"}${/^[`~]+/.exec(f)![0]}` : ""; };
+/** 답의 [from, to) 를 글 하나로 — 코드 묶음 가운데서 나뉘면 앞 글은 닫고 뒤 글은 다시 연다. */
+export const partText = (text: string, from: number, to: number): string => `${openerFor(text, from)}${text.slice(from, to)}${closerFor(text, to)}`;
+
+// ── 진행 글 ─────────────────────────────────────────────────────────────────────────────────
+/** 진행 글에 쓸 말과 중단 단추. 지금 보일 까닭이 없으면 null. */
+export function noteFor(i: Pick<PlanInput, "view" | "caps" | "createdAt" | "ahead" | "now" | "shown">): { text: string; stop: boolean; from: number } | null {
+  const { view: v, caps } = i;
+  const stop = !caps.stop && v.stage !== "cancelling";
+  const always = !caps.session || !caps.stop;
+  if (v.stage === "cancelling") return { text: NOTE_CANCELLING, stop: false, from: 0 };
+  if (v.stage === "waiting") return always ? { text: NOTE_WAITING, stop, from: 0 } : null;
+  if (v.stage === "queued" && i.ahead > 0) return { text: NOTE_QUEUED, stop, from: 0 };
+  const said = v.stage === "queued" ? "" : oneLine(v.note, 200);
+  if (always) return { text: said || NOTE_CHECKING, stop, from: 0 };
+  return said && i.shown.parts.length === 0 ? { text: said, stop: false, from: i.createdAt + NOTE_AFTER_MS } : null;
+}
+
+// ── 다음 할 일 ───────────────────────────────────────────────────────────────────────────────
+const lastPart = (s: Shown): { p: Part; index: number } | null => (s.parts.length ? { p: s.parts[s.parts.length - 1]!, index: s.parts.length - 1 } : null);
+
+function liveText(i: PlanInput, waits: number[], closing: boolean): Step | null {
+  const { view: v, shown: s, now } = i;
+  //  앞에서 보인 글과 어긋난 부분 답변은 이어 붙이지 않는다 — 끝날 때 전문으로 맞춘다.
+  if (!v.text.startsWith(s.text)) return null;
+  const from = s.text.length, rest = v.text.length - from;
+  const l = lastPart(s);
+  const open = l && l.p.open ? l : null;
+  if (open) {
+    const room = i.partMax - (open.p.to - open.p.from);
+    const ready = open.p.sentAt + (open.p.stream ? APPEND_GAP_MS : EDIT_GAP_MS);
+    if (!open.p.stream) {
+      //  고쳐 쓰는 글 — 닫을 때 부를 것이 없다. 남은 글을 마저 싣고 닫은 것으로 적기만 한다.
+      if (rest > 0 && room > 0 && !closing && now < ready) { waits.push(ready); return null; }
+      if (rest > 0 && room > 0) { const to = cutAt(v.text, from, room); return { do: "part_add", index: open.index, to, add: v.text.slice(from, to), whole: partText(v.text, open.p.from, to) }; }
+      return closing || room <= 0 ? { do: "part_seal", index: open.index } : null;
+    }
+    const old = now - open.p.startedAt >= STREAM_MAX_AGE_MS;
+    if (closing || old || room <= 0) {
+      const to = rest > 0 && !old && room > 0 ? cutAt(v.text, from, room) : from;
+      return { do: "part_close", index: open.index, to, add: v.text.slice(from, to) + closerFor(v.text, to), status: closing ? "suspended" : "processing", final: false };
+    }
+    if (rest <= 0) { waits.push(open.p.startedAt + STREAM_MAX_AGE_MS); return null; }
+    if (now < ready) { waits.push(ready); return null; }
+    const to = cutAt(v.text, from, room);
+    return { do: "part_add", index: open.index, to, add: v.text.slice(from, to), whole: partText(v.text, open.p.from, to) };
+  }
+  if (rest <= 0) return null;
+  if (!closing && rest < FIRST_PART_MIN && !v.text.slice(from).includes("\n")) return null;   // 다음 조각이나 끝이 이어서 연다
+  const to = cutAt(v.text, from, i.partMax);
+  const stream = i.caps.stream && !closing;
+  return { do: "part_post", from, to, text: stream ? openerFor(v.text, from) + v.text.slice(from, to) : partText(v.text, from, to), stream, final: false };
+}
+
+function finalText(i: PlanInput, text: string): Step | null {
+  const s = i.shown;
+  const status: SessionStatus = i.othersOpen ? "processing" : "active";
+  if (!s.layout) {
+    //  이어 붙일 수 있으면 이미 올린 글의 범위를 그대로 두고 마지막 열린 글부터 늘린다. 아니면 처음부터 다시 나눠 고쳐 쓴다.
+    const clean = text.startsWith(s.text) && s.parts.every((p) => !p.unsure);
+    if (!clean) return { do: "layout", layout: layoutOf(text, i.partMax), rewrite: true };
+    const l = lastPart(s);
+    const kept = s.parts.map((p) => ({ from: p.from, to: p.to }));
+    if (l?.p.open) kept[l.index] = { from: l.p.from, to: Math.max(l.p.to, cutAt(text, l.p.from, i.partMax)) };
+    const next = kept.length ? kept[kept.length - 1]!.to : 0;
+    return { do: "layout", layout: [...kept, ...layoutOf(text, i.partMax, next)], rewrite: false };
+  }
+  for (let n = 0; n < s.layout.length; n++) {
+    const want = s.layout[n]!, p = s.parts[n];
+    if (!p) return { do: "part_post", from: want.from, to: want.to, text: partText(text, want.from, want.to), stream: false, final: true };
+    if (p.final) continue;
+    if (p.open && p.stream) {
+      return s.rewrite
+        ? { do: "part_close", index: n, to: p.to, add: "", status, final: false }
+        : { do: "part_close", index: n, to: want.to, add: text.slice(p.to, want.to) + closerFor(text, want.to), status, final: true };
+    }
+    if (!s.rewrite && !p.unsure && p.from === want.from && p.to === want.to) return { do: "part_settle", index: n };
+    return { do: "part_edit", index: n, from: want.from, to: want.to, text: partText(text, want.from, want.to) };
+  }
+  return s.parts.length > s.layout.length ? dropLast(s, status) : null;
+}
+
+/** 마지막 답 글을 걷는다 — 이어 쓰던 글이면 닫고 나서. */
+function dropLast(s: Shown, status: SessionStatus): Step {
+  const index = s.parts.length - 1, p = s.parts[index]!;
+  return p.open && p.stream ? { do: "part_close", index, to: p.to, add: "", status, final: false } : { do: "part_remove", index };
+}
+
+function endStep(i: PlanInput, f: Finale): Step {
+  const s = i.shown;
+  if (i.promptsWaiting) return { do: "prompts" };
+  if (f.kind === "answer") {
+    const t = finalText(i, f.text);
+    if (t) return t;
+  } else if (f.kind === "private") {
+    //  좁은 답 — 먼저 보인 부분 답변이 있으면 모두 걷는다.
+    if (s.parts.length) return dropLast(s, i.othersOpen ? "processing" : "active");
+    if (f.to !== null && s.privateTo < f.text.length) {
+      const upto = cutAt(f.text, s.privateTo, i.partMax);
+      return { do: "private_post", to: f.to, from: s.privateTo, upto, text: partText(f.text, s.privateTo, upto) };
+    }
+    if (!s.ended) return { do: "end_post", text: f.notice };
+  } else {
+    const l = lastPart(s);
+    if (l?.p.open && l.p.stream) return { do: "part_close", index: l.index, to: l.p.to, add: "", status: i.othersOpen ? "processing" : "active", final: false };
+    if (!s.ended) return f.keep && s.note ? { do: "end_note", text: f.text } : { do: "end_post", text: f.text };
+  }
+  if (s.note) return { do: "note_remove" };
+  if (i.caps.session && !i.othersOpen && s.session && s.session.status !== "active") return { do: "session", status: "active" };
+  return { do: "settled" };
+}
+
+/** (순수) 다음에 할 일 하나. 지금 할 것이 없으면 wait(깨울 때) 또는 settled(끝까지 보였다). */
+export function plan(i: PlanInput): Step {
+  const { view: v, shown: s, caps, now } = i;
+  if (s.done) return i.promptsWaiting ? { do: "prompts" } : { do: "settled" };
+  if (s.pending) return { do: "find", pending: s.pending };
+  if (v.ended) return endStep(i, i.finale ?? { kind: "notice", text: "", keep: true });
+  const waits: number[] = [now + SESSION_REFRESH_MS];
+  const waiting = v.stage === "waiting";
+  //  물음은 답 글을 닫은 뒤에 — 그래야 물음이 글 아래에 온다.
+  const t = liveText(i, waits, waiting);
+  if (waiting && t) return t;
+  if (i.promptsWaiting) return { do: "prompts" };
+  if (caps.session) {
+    const want: SessionStatus = waiting ? "suspended" : "processing";
+    if (!s.session || s.session.status !== want || now - s.session.at >= SESSION_REFRESH_MS) return { do: "session", status: want };
+    waits.push(s.session.at + SESSION_REFRESH_MS);
+  }
+  const n = noteFor(i);
+  if (n && now >= n.from) {
+    if (!s.note) return { do: "note_post", text: n.text, stop: n.stop };
+    if (s.note.text !== n.text || s.note.stop !== n.stop) {
+      if (now >= s.note.at + NOTE_GAP_MS || v.stage === "cancelling") return { do: "note_edit", text: n.text, stop: n.stop };
+      waits.push(s.note.at + NOTE_GAP_MS);
+    }
+  } else if (n) waits.push(n.from);
+  else if (s.note) return { do: "note_remove" };
+  if (t) return t;
+  return { do: "wait", until: Math.min(...waits) };
+}
+
+/** 찾을 때 견줄 앞머리의 길이. */
+const HEAD_MAX = 200;
+// ── 한 일 적기 ───────────────────────────────────────────────────────────────────────────────
+/** 새 글을 올리는 일인가 — 올리기 전에 pending 으로 적어 둔다(올렸는지 모르는 채 끊겨도 두 번 올리지 않게). */
+export function pendingOf(step: Step, now: number): Pending | null {
+  switch (step.do) {
+    case "note_post": return { what: "note", at: now, head: step.text.slice(0, HEAD_MAX), from: 0, to: 0, stream: false };
+    case "part_post": return { what: "part", at: now, head: step.text.slice(0, HEAD_MAX), from: step.from, to: step.to, stream: step.stream };
+    case "end_post": return { what: "end", at: now, head: step.text.slice(0, HEAD_MAX), from: 0, to: 0, stream: false };
+    case "private_post": return { what: "private", at: now, head: step.text.slice(0, HEAD_MAX), from: step.from, to: step.upto, stream: false };
+    default: return null;
+  }
+}
+
+/** (순수) 한 일을 적는다. ref 는 새로 올린 글의 자리. 순서 · 뜻은 plan 이 고른 그대로다. */
+export function applied(shown: Shown, view: RunView, finale: Finale | null, step: Step, now: number, ref: string | null = null): Shown {
+  const s: Shown = { ...shown, parts: shown.parts.map((p) => ({ ...p })) };
+  const source = view.ended && finale?.kind === "answer" ? finale.text : view.text;
+  const setPart = (n: number, o: Partial<Part>): void => { s.parts[n] = { ...s.parts[n]!, ...o }; };
+  switch (step.do) {
+    case "session": s.session = { status: step.status, at: now }; break;
+    case "note_post": s.pending = null; s.note = { ref: ref!, text: step.text, stop: step.stop, at: now }; break;
+    case "note_edit": s.note = { ...s.note!, text: step.text, stop: step.stop, at: now }; break;
+    case "note_remove": s.note = null; break;
+    case "part_post":
+      s.pending = null;
+      s.parts.push({ ref: ref!, from: step.from, to: step.to, open: step.stream || (!step.final && !view.ended), stream: step.stream, startedAt: now, sentAt: now, unsure: false, final: step.final });
+      if (!s.rewrite) s.text = source.slice(0, step.to);
+      break;
+    case "part_add": setPart(step.index, { to: step.to, sentAt: now }); s.text = source.slice(0, step.to); break;
+    case "part_close":
+      setPart(step.index, { open: false, to: step.to, sentAt: now, final: step.final });
+      if (step.add && !s.rewrite) s.text = source.slice(0, step.to);
+      if (s.session) s.session = { status: step.status, at: now };
+      break;
+    case "part_edit": setPart(step.index, { from: step.from, to: step.to, open: false, unsure: false, final: true, sentAt: now }); break;
+    case "part_remove": s.parts.splice(step.index, 1); if (!s.parts.length && !s.layout) s.text = ""; break;
+    case "part_seal": setPart(step.index, { open: false }); break;
+    case "part_settle": setPart(step.index, { open: false, final: true }); break;
+    case "layout": s.layout = step.layout; s.rewrite = step.rewrite; break;
+    case "private_post": s.pending = null; s.privateTo = step.upto; break;
+    case "end_post": s.pending = null; s.ended = true; break;
+    case "end_note": s.note = null; s.ended = true; break;
+    default: break;
+  }
+  return s;
+}
+
+/** (순수) 찾아본 결과를 적는다 — 있으면 올린 것으로, 없으면 다시 올리게 비운다. */
+export function found(shown: Shown, view: RunView, finale: Finale | null, ref: string | null, now: number): Shown {
+  const p = shown.pending;
+  if (!p) return shown;
+  if (!ref) return { ...shown, pending: null };
+  switch (p.what) {
+    case "note": return { ...shown, pending: null, note: { ref, text: p.head, stop: false, at: now } };
+    case "end": return { ...shown, pending: null, ended: true };
+    case "private": return { ...shown, pending: null, privateTo: p.to };
+    //  새 글은 «있거나 없거나» 둘 중 하나다 — 있으면 처음 보낸 글이 다 들어 있다.
+    case "part": return applied(shown, view, finale, { do: "part_post", from: p.from, to: p.to, text: p.head, stream: p.stream, final: !p.stream && !!view.ended }, now, ref);
+  }
+}

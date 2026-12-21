@@ -31,7 +31,7 @@ export function bridgeWebhookRouter(): express.Router {
       for (const [k, v] of Object.entries(req.query ?? {})) query[k] = firstOf(v);
       try {
         const out = await acceptWebhook({ id: String(req.params.id ?? ""), rawBody: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), headers, query }, liveBridgeDeps());
-        res.status(out.status).json(out.body);
+        if (out.body === null) res.status(out.status).end(); else res.status(out.status).json(out.body);
       } catch (e) {
         logger.error({ bridge: req.params.id, err: shortError(e) }, "[bridge:webhook] 받기 실패");
         res.status(503).json({ error: "일시적으로 받을 수 없습니다 — 다시 보내 주세요" });

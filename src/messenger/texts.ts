@@ -1,0 +1,41 @@
+// 메신저에 보이는 문장(#6668) — 한 곳에. 실행 계정에 관한 실패는 실행 코어의 문장을 쓰지 않고 여기 고정 문장만 쓴다:
+//  대화에는 다른 사람이 있을 수 있어, 누구의 계정인지 · 어떤 로그인인지가 새지 않아야 한다(상민 2026-12-21).
+import type { ApprovalChoice, RefusalCode } from "../agent-runtime/contract.js";
+
+export const SORRY = "요청을 처리하지 못했어요. 잠시 뒤 다시 말씀해 주세요.";
+export const RUN_ENDED = "이미 끝난 작업이에요.";
+export const PAST_ITEM = "지난 항목이에요. 필요하면 새로 요청해 주세요.";
+export const ALREADY_ANSWERED = "이미 답한 항목이에요.";
+export const NOT_YOURS = "이 항목에 답할 수 있는 분이 아니에요.";
+export const PICK_FIRST = "하나 이상 골라 주세요.";
+export const SAY_SOMETHING = "무엇을 도와드릴까요? 할 일을 적어 주세요.";
+export const CANCELLED = "작업을 중단했어요.";
+export const EMPTY_ANSWER = "작업을 마쳤지만 남긴 답이 없어요.";
+export const SENT_PRIVATELY = "이 답은 요청하신 분만 볼 수 있어 본인에게 따로 보냈어요.";
+export const PRIVATE_UNSENT = "이 답은 이 대화에 보일 수 없는 내용이라 올리지 않았어요. 라이블리에서 확인해 주세요.";
+export const READ_THREAD = "(이 스레드에서 불렀다. 덧붙인 말은 없다.)";
+export const notLinked = (how: string): string => `라이블리 계정을 확인하지 못해 요청을 시작하지 않았어요. ${how}`;
+
+const ACCOUNT_DOWN = "지금 AI 실행 계정을 쓸 수 없어 작업을 하지 못했어요. 관리자에게 알려 주세요.";
+const ACCOUNT_LIMIT = "AI 실행 계정의 사용 한도가 찼어요. 잠시 뒤 다시 요청하거나 관리자에게 알려 주세요.";
+const NO_EXECUTOR = "지금 작업을 실행할 수 없는 상태예요. 관리자에게 알려 주세요.";
+const ACCOUNT_TEXT: Readonly<Record<string, string>> = {
+  account_unavailable: ACCOUNT_DOWN, no_account: ACCOUNT_DOWN, consent_required: ACCOUNT_DOWN, use_not_allowed: ACCOUNT_DOWN, login_required: ACCOUNT_DOWN,
+  unsupported: ACCOUNT_DOWN, limit_reached: ACCOUNT_LIMIT, executor_off: NO_EXECUTOR, unknown: SORRY,
+};
+/** 실행 계정에 관한 까닭이면 보일 문장, 아니면 null. */
+export const accountText = (code: string): string | null => ACCOUNT_TEXT[code] ?? null;
+
+/** 받지 않은 요청에 보일 문장. 우리 쪽 고장(형식 · 워크스페이스)은 까닭을 보이지 않는다. */
+export function refusalText(code: RefusalCode, message: string): string {
+  return accountText(code) ?? (code === "bad_input" || code === "wrong_workspace" || !message.trim() ? SORRY : message);
+}
+/** 실패한 실행에 보일 문장. */
+export function failureText(code: string, message: string, retryable: boolean): string {
+  const account = accountText(code);
+  if (account) return account;
+  return [message.trim() || "작업을 마치지 못했어요.", retryable ? "다시 요청하시면 이어서 해 볼게요." : ""].filter(Boolean).join(" ");
+}
+
+export const APPROVAL_LABEL: Readonly<Record<ApprovalChoice, string>> = { once: "이번만 허용", conversation: "이 대화에서 허용", always: "계속 허용", deny: "거절" };
+export const waitingFor = (names: string[]): string => names.length ? `승인을 기다리고 있어요: ${names.join(", ")}` : "승인할 분을 이 메신저에서 찾지 못했어요. 라이블리에서 승인해 주세요.";

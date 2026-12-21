@@ -15,6 +15,7 @@ import {
   BRIDGE_BOT_IDS_MAX, BRIDGE_EVENTS_MAX, BRIDGE_PLACES_MAX, bad, foreignPersonalRef, parseTokenRef, strOf,
   type BridgeInput, type BridgeRow, type CommonInput, type InboundActor, type InboundVerdict, type TokenRef, type WebhookConfig, type WebhookShape, type WebhookVerify,
 } from "../plan.js";
+import { DEFAULT_SETTINGS } from "../../../messenger/decide.js";
 
 export const WEBHOOK_VERIFY_KINDS = ["token_query", "token_header", "hmac_sha256"] as const;
 /** 본문 상한 — 웹훅 페이로드는 보통 수 KB. 1MB 면 넉넉하고 남용 반경은 닫는다(수집기 웹훅과 같다). */
@@ -165,6 +166,9 @@ export function normalizeWebhookInput(input: Record<string, unknown>, prev: Brid
   for (const k of ["app_token_ref", "bot_token_ref", "app_token", "bot_token", "react"] as const) {
     if (input[k] !== undefined && input[k] !== null) throw bad(`${k} 는 슬랙 소켓 모드 다리의 칸입니다 — 웹훅 다리는 verify · shape 로 받습니다`);
   }
+  for (const k of ["conversation", "signing_secret_ref"] as const) {
+    if (input[k] !== undefined && input[k] !== null) throw bad(`${k} 는 슬랙 다리의 칸입니다`);
+  }
   if (input.run_as_human === true || input.run_as_human === "true") throw bad("run_as_human 은 슬랙 다리에만 씁니다 — 웹훅 다리의 run_as 작업은 자동화로 돈다(공용 시트 · 워크스페이스 API 키)");
   const verify = normalizeVerify(input.verify, prev?.webhook?.verify ?? null, actor);
   //  이어 쓴 검증 비밀(이번 입력에 secret_ref 가 없다)이 다른 관리자의 개인 칸이면 다리의 앱은 바꾸지 못한다(슬랙 토큰 칸과 같은 까닭).
@@ -181,7 +185,7 @@ export function normalizeWebhookInput(input: Record<string, unknown>, prev: Brid
   const botIds = valuesOf(input.bot_ids, "bot_ids", BRIDGE_BOT_IDS_MAX) ?? prev?.bot_ids ?? [];
   if (botIds.length && !shape.actor) throw bad("bot_ids 로 봇을 고르려면 shape.actor(그 봇의 id 경로)가 필요합니다");
   return {
-    ...c, app_token_ref: null, bot_token_ref: null, webhook: { verify, shape },
+    ...c, app_token_ref: null, bot_token_ref: null, webhook: { verify, shape }, slack_app: null, conversation: { ...DEFAULT_SETTINGS },
     events, places, bot_ids: botIds, run_as_human: false, agent_only: false, react: null,
   };
 }

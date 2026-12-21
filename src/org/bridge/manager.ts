@@ -7,9 +7,9 @@ import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
 import { getMemberSecret } from "../credentials/member-secret-store.js";
 import * as store from "./store.js";
-import { shortError, type BridgeRow, type BridgeStatus, type TokenRef } from "./plan.js";
+import { isSlackTransport, shortError, type BridgeRow, type BridgeStatus, type TokenRef } from "./plan.js";
 import { allReceivers, deleteReceiver, receiverOf, receiversOfTenant, retire, tenantKeyOf, type CoreDeps } from "./core.js";
-import { clearSlackCaches, reconcileSlackRows, stopSlackReceiver, type SlackBridgeDeps, type SlackDeps } from "./slack/transport.js";
+import { clearSlackCaches, ensureSlackHttp, reconcileSlackRows, setupError, stopSlackReceiver, type SlackBridgeDeps, type SlackDeps } from "./slack/transport.js";
 import { liveSlackApi } from "./slack/api.js";
 import { isSlackSocketUrl } from "./slack/plan.js";
 
@@ -41,6 +41,7 @@ export interface ReconcileResult { active: number; started: number; stopped: num
 
 const inflight = new Map<string, Promise<ReconcileResult>>();
 const lastPrune = new Map<string, number>();
+
 const nowIso = (d: CoreDeps): string => new Date(d.now()).toISOString();
 
 /**
@@ -85,10 +86,21 @@ async function reconcileOnce(deps: BridgeDeps): Promise<ReconcileResult> {
   const slackRows = [...enabled.values()].filter((r) => r.transport === "slack_socket");
   await reconcileSlackRows(slackRows, tenant, tk, deps as SlackBridgeDeps, out);
   for (const row of enabled.values()) {
-    if (row.transport !== "webhook") continue;
+    if (row.transport === "slack_socket") continue;
+    if (row.transport === "slack_http") {
+      //  슬랙이 보내는 다리 — 붙을 연결은 없지만 받는 쪽을 세워 둔다(다시 뜬 뒤 남은 답을 보낸다).
+      await ensureSlackHttp(row, deps).then(() => { out.active++; }, async (e) => { await setupError(row, tk, deps, shortError(e), out); });
+      continue;
+    }
     const r = receiverOf(row.id);
     if (r) r.bridge = row;     // 거르기 · 모양 · run_as 는 그 자리에서 바꾼다(검증 비밀은 요청마다 금고에서 읽는다)
     out.active++;
+  }
+
+  //  #6668 메신저 대화 — 멈춘 받은 일 · 그리다 만 답을 잇는다. 대화 표가 아직 없으면(롤 창) 다음 맞추기.
+  //   대화 방식을 껐어도 본다: 끄기 전에 맡은 일의 답은 마저 보인다.
+  if (rows.some((x) => isSlackTransport(x.transport))) {
+    await import("../../messenger/engine.js").then((m) => m.sweepMessenger()).catch((e) => { if ((e as { code?: string })?.code !== "42P01") logger.warn({ err: shortError(e) }, "[bridge] 메신저 대화 정비 실패(비치명)"); });
   }
 
   //  보존 정리 — 워크스페이스마다 한 시간에 한 번.
@@ -98,6 +110,7 @@ async function reconcileOnce(deps: BridgeDeps): Promise<ReconcileResult> {
     await store.pruneBridgeRecords().catch((e) => logger.warn({ err: shortError(e) }, "[bridge] 보존 정리 실패(비치명)"));
     //  #5827 2단계 — 에이전트 답할 자리도 30일(격리 리뷰 2단계 R1 F12).
     await import("./agent.js").then((m) => m.pruneAgentRuns(30)).catch((e) => logger.warn({ err: shortError(e) }, "[bridge] 에이전트 답할 자리 정리 실패(비치명)"));
+    await import("../../messenger/store.js").then((m) => m.pruneMessenger()).catch((e) => { if ((e as { code?: string })?.code !== "42P01") logger.warn({ err: shortError(e) }, "[bridge] 메신저 대화 정리 실패(비치명)"); });
   }
   return out;
 }

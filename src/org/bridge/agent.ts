@@ -10,8 +10,8 @@ import { getMember } from "../store/members.js";
 import { grantsField, effectiveScopes } from "../../auth/permissions.js";
 import type { LivelyUser } from "../../context.js";
 import * as store from "./store.js";
-import { shortError } from "./plan.js";
-import { allReceivers, failed, inTenant, resolveActor, setError, type Receiver, type WorkItem } from "./core.js";
+import { isSlackTransport, shortError } from "./plan.js";
+import { allReceivers, failed, inTenant, memberGate, resolveActor, setError, type Receiver, type WorkItem } from "./core.js";
 import {
   normalizeAgentRoutes, matchAgentRoute, splitReply, bridgePrompt, quietBroadcasts, retryableReplyError, replyBackoffMs,
   SENDER_PER_HOUR, ROUTE_PER_DAY, EXTERNAL_ROUTE_PER_DAY, REPLY_MAX_ATTEMPTS, REPLY_EXPIRE_HOURS, type AgentRoute, type AgentPlace,
@@ -92,19 +92,6 @@ function refusalNotice(code: string | undefined, status: number | undefined, age
   if (code === "bad_state") return `«${agentName}» 는 지금 멈춰 있어요.`;
   if (status === 429) return `지금 «${agentName}» 가 일을 받지 못해요 — ${fallback}`;
   return `«${agentName}» 에게 넘기지 못했어요 — ${fallback}`;
-}
-
-/**
- * 맞춘 구성원이 요청자가 될 수 있나 — 다리의 앱 갈래(runnable)와 같은 관문: 활성 · 이 워크스페이스에 들어올 수 있음 · 사람(에이전트 구성원이 아님).
- *  registry 다중 워크스페이스에서 슬랙 연결 증명 덧길은 박스 전역 행으로 떨어질 수 있다(격리 리뷰 2단계 R1 F1). 못 지나면 까닭 — 부르는 쪽은 «구성원 아님» 으로 다룬다.
- */
-async function memberGate(memberId: string): Promise<string | null> {
-  const m = await getMember(memberId);
-  if (!m || m.state !== "active") return `구성원 '${memberId}' 이 활성 상태가 아닙니다`;
-  if (m.kind === "agent") return `'${memberId}' 는 에이전트 구성원입니다`;
-  const { workspaceAccessAllowed } = await import("../tenancy/gate.js");
-  if (!(await workspaceAccessAllowed(m.id))) return `구성원 '${memberId}' 이 이 워크스페이스에 들어올 수 없습니다`;
-  return null;
 }
 
 /** 상한 · 겹침 — 걸리면 까닭과 부른 사람에게 보일 안내. 같은 스레드 · 같은 에이전트의 앞 질문이 아직이면 기다리게 한다(답의 차례 · 맥락 — R1 F8). */
@@ -336,7 +323,7 @@ export async function pruneAgentRuns(days = 30): Promise<number> {
 export async function slackChannelPeople(bridgeId: string, channels: readonly string[]): Promise<{ members: string[]; outside: number; error: string | null; capped: boolean }> {
   const [{ readSecretOf }, { slackCall, slackOk, slackError, liveSlackApi }] = await Promise.all([import("./manager.js"), import("./slack/api.js")]);
   const row = await store.getBridge(bridgeId);
-  if (!row || row.transport !== "slack_socket" || !row.bot_token_ref) return { members: [], outside: 0, error: `슬랙 다리 '${bridgeId}' 가 없다`, capped: false };
+  if (!row || !isSlackTransport(row.transport) || !row.bot_token_ref) return { members: [], outside: 0, error: `슬랙 다리 '${bridgeId}' 가 없다`, capped: false };
   const token = await readSecretOf(row.bot_token_ref).catch(() => null);
   if (!token) return { members: [], outside: 0, error: `다리 '${bridgeId}' 의 봇 토큰이 없다`, capped: false };
   const users = new Set<string>();
