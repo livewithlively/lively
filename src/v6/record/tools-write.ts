@@ -5,7 +5,7 @@
 //  · 빠진 것은 한 번에 전부 알려 준다(오류 문구에 목록을 싣는다 — 코어의 MCP 어댑터는 오류의 body 를 싣지 않는다).
 //  · 서버가 채우는 것: 누가(구성원 · 에이전트) · 어느 세션 · 그때의 판 번호 · 쓴 결정권과 층 · 그때의 계산법 · 믿음의 그때 판 · 본 지식.
 // =====================================================================
-import { fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, openVersion, rightFor, maxRelease,
+import { DEFAULT_KEEPS, fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, openVersion, rightFor, maxRelease,
   gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, steeredBy, insWithOptional,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { limitsToolsValid } from "./denied-tools.js";
@@ -15,6 +15,7 @@ import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
 import { agentToolNames } from "./agent-run.js";
+import { isDefaultAgent } from "./default-agent.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -203,6 +204,7 @@ export function registerWrites(def: Def): void {
       }
     }
     if (bad.length) fail('invalid', `에이전트 설정을 받지 못했다 — ${bad.join(' · ')}`);
+    if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);
     const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
       ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),
       ...(writes !== undefined ? { writes } : {}) };

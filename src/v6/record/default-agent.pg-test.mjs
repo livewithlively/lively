@@ -1,0 +1,223 @@
+// 기본 에이전트 «리브»(#6666) — 실제 Postgres 필요(run-tests --pg 가 자동 수집).
+//    npm run build && ITEMS_DATABASE_URL=... node src/v6/record/default-agent.pg-test.mjs
+//  이게 틀리면: 한 워크스페이스에 기본 에이전트가 둘 생겨 같은 글에 둘이 답하거나, 사람이 만든 에이전트가 기본으로 바뀌어 그 역할 · 권한 · 기록이 섞이거나,
+//   이름을 바꾼 것만으로 기본이 바뀌거나, 스위치를 끈 워크스페이스에 에이전트가 생긴다.
+//
+//  사양 엣지 표(행 = 확인 하나 이상)
+//   D0  스위치가 꺼짐 → 아무것도 만들지 않는다 · 정비도 같다
+//   D1  켜졌는데 책임질 관리자가 없음 → 만들지 않는다(no_sponsor) · 관리자가 생기면 다음 부름이 만든다
+//   D2  첫 부름 → 에이전트 하나(이름 리브 · 책임자는 관리자 · 요청은 구성원 모두) · 변경안과 판이 남는다 · 에이전트 구성원이 생긴다 · 바깥 사람 · 바깥 쓰기 · 다리는 켜지 않는다
+//   D3  되풀이 5번 → 그대로 하나
+//   D4  아직 없는 워크스페이스에 동시에 24번 → 에이전트 · 표시 · 변경안 · 구성원이 하나씩
+//   D5  사람이 key 'liv' 를 쓰고 있음 → 그 에이전트는 한 글자도 바뀌지 않고 기본은 다른 key 로 생긴다
+//   D6  이름이 같은 «리브» · 리듬과 쓰기 범위가 있는 운영 에이전트가 있음 → 둘 다 그대로
+//   D7  팀 온보딩이 만든 에이전트 → 새로 만들지 않고 그것이 기본이 된다 · 손발 · 요청 관계 · 신원 그대로
+//   D8  key 가 team-agent 이지만 사람이 화면에서 만든 것 → 기본으로 쓰지 않는다 · 그대로 둔다
+//   D9  기본 에이전트의 이름을 바꿔도 기본이다 · 같은 이름을 새로 만들어도 기본이 아니다 · 목록에서 맨 앞 · default 표시는 하나
+//   D10 물러나게 하기 → 낼 때 409 · 앞서 낸 변경안을 나중에 확정해도 409 · 멈춤은 된다 · 멈춰도 새로 만들지 않는다
+//   D11 표가 아직 없는 롤 창 → 만들지 않고(not_installed) 고아 에이전트도 남지 않는다 · 표가 서면 만든다
+//   D12 만들다 실패(표시를 적는 줄이 깨짐) → 에이전트 · 변경안도 남지 않는다
+//   D13 스위치를 켜는 창구 → 켠 관리자가 책임자인 기본 에이전트가 선다 · 정비를 또 돌려도 하나
+//   D14 세션에 붙인 에이전트가 없으면 session_agent 가 기본 에이전트를 말한다 · 그래도 default:true
+import "../../../scripts/test-apps-root.mjs";
+import "../../../scripts/test-tmux-isolation.mjs";
+import pg from "pg";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const BASE = process.env.ITEMS_DATABASE_URL;
+if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
+const DB = "lively_pgt_default_agent_6666";
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "pgt-6666-da-"));
+process.env.TERMINAL_ROOT_PERSONAL = path.join(TMP, "personal");
+process.env.TERMINAL_ROOT_SHARED = path.join(TMP, "shared");
+const dsnFor = (db) => { const u = new URL(BASE); u.pathname = "/" + db; return u.toString(); };
+const su = new pg.Client({ connectionString: BASE }); await su.connect();
+await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+await su.query(`CREATE DATABASE ${DB}`);
+process.env.ITEMS_DATABASE_URL = dsnFor(DB);
+for (const k of ["LIVELY_APP_DDL_DATABASE_URL", "LIVELY_OWNER_DATABASE_URL", "LIVELY_APP_DB_ROLE", "LIVELY_APP_TABLE_FUSE", "EMBEDDINGS_PROVIDER", "MCP_SESSIONED"]) delete process.env[k];
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
+const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
+await initAllSchemas({ quiet: true });
+const { itemsPool } = await import(`${D}/db/client.js`);
+const { upsertMember } = await import(`${D}/org/store/members.js`);
+const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
+const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
+const { setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
+const { setBuiltinAppsRootForTest } = await import(`${D}/apps/builtin-root.js`);
+const { switchAgentRecord } = await import(`${D}/capabilities/record-switch.js`);
+const { sessionAgentCapabilities } = await import(`${D}/capabilities/session-agent.js`);
+const { ensureDefaultAgent, readDefaultAgent, sweepDefaultAgent, DEFAULT_AGENT_REVIEWER } = await import(`${D}/v6/record/default-agent.js`);
+const { ensureAgentMember } = await import(`${D}/v6/record/agent-member.js`);
+const record = await import(`${D}/v6/record/index.js`);
+setToolCandidates(buildToolCandidates());
+
+let pass = 0, fail = 0;
+process.on("unhandledRejection", (e) => { console.error(`FAIL 처리되지 않은 거절 — ${e?.message ?? e}`); process.exit(1); });
+const chk = (n, c, why) => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : JSON.stringify(why ?? "")}`); } };
+const attempt = async (fn) => { try { return { out: await fn() }; } catch (e) { return { threw: true, status: e?.status, code: e?.code ?? e?.body?.code, msg: String(e?.message ?? e) }; } };
+const sql = async (text, params = []) => (await itemsPool.query(text, params)).rows;
+const one = async (text, params = []) => (await sql(text, params))[0];
+const n = async (text, params = []) => Number((await one(text, params)).n);
+const counts = async () => ({
+  agents: await n(`SELECT count(*)::int AS n FROM agent`), pointers: await n(`SELECT count(*)::int AS n FROM agent_default`),
+  changes: await n(`SELECT count(*)::int AS n FROM change_request`), releases: await n(`SELECT count(*)::int AS n FROM state_release`),
+  members: await n(`SELECT count(*)::int AS n FROM org_member WHERE kind = 'agent'`),
+});
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** 기록을 비운다 — 시험마다 «아직 기본 에이전트가 없는 워크스페이스» 에서 시작한다. */
+const wipe = async () => {
+  await sql(`TRUNCATE agent_default, agent_access_grant, agent_access_request, agent_run_policy, agent_personal_use, state_release, change_request, agent CASCADE`);
+  await sql(`DELETE FROM org_member WHERE kind = 'agent'`);
+};
+const ADMIN = "da-admin", MATE = "da-mate";
+const scopes = ["items", "context", "memory"];
+const web = { surface: "web", member: ADMIN, admin: true };
+const define = (o) => record.call("agent_define", web, { sponsor_member: ADMIN, charter_md: "맡은 일", reason: "시험", apply: true, ...o });
+const row = (key) => one(`SELECT * FROM agent WHERE key = $1`, [key]);
+
+try {
+  await upsertMember({ id: MATE, display_name: "팀원", state: "active", identities: [{ system: "lvly_account", external_id: MATE }], scopes }, "pgt");
+  const FIX = fs.mkdtempSync(path.join(os.tmpdir(), "pgt-6666-builtin-"));
+  for (const app of ["agent-record", "agile"]) fs.cpSync(path.join(REPO, "apps", "builtin", app), path.join(FIX, app), { recursive: true });
+  setBuiltinAppsRootForTest(FIX);
+
+  // ── D0 ──
+  const d0 = await ensureDefaultAgent();
+  const d0s = await sweepDefaultAgent();
+  chk("D0 스위치가 꺼짐 — 만들지 않는다(정비도)", d0.agent === null && d0.why === "off" && d0s.why === "off" && same(await counts(), { agents: 0, pointers: 0, changes: 0, releases: 0, members: 0 }), { d0, d0s });
+
+  // ── D1 ──
+  await setAgentRecordEnabled(true, "pgt", "pgt");
+  const d1 = await ensureDefaultAgent({ sponsor: MATE });
+  chk("D1 관리자가 없음 — 만들지 않는다(관리자가 아닌 사람을 책임자로 세우지 않는다)", d1.agent === null && d1.why === "no_sponsor" && (await counts()).agents === 0 && (await counts()).changes === 0, d1);
+  await upsertMember({ id: ADMIN, display_name: "관리자", state: "active", identities: [{ system: "lvly_account", external_id: ADMIN }], scopes: [...scopes, "admin", "runtime"] }, "pgt");
+
+  // ── D2 ──
+  const d2 = await ensureDefaultAgent();
+  const liv = await row(d2.agent?.key);
+  const cr = await one(`SELECT * FROM change_request ORDER BY id DESC LIMIT 1`);
+  chk("D2 첫 부름 — 이름 리브 · 책임자는 관리자 · 일하는 중 · 요청은 구성원 모두 · 손발은 지식 읽기",
+    d2.done === "created" && liv?.name === "리브" && liv.sponsor_member === ADMIN && liv.stage === "working" && same(liv.requesters, [{ kind: "all" }])
+      && same(liv.tools, ["knowledge_search", "knowledge_get", "knowledge_grep"]), liv);
+  chk("D2 켜지 않는 것 — 바깥 사람 요청 · 바깥 쓰기 · 리듬 · 메신저 다리", !liv.requesters.some((r) => r.kind === "external") && !(liv.writes ?? []).length && !(liv.routines ?? []).length
+    && (await n(`SELECT count(*)::int AS n FROM org_slack_bridge`)) === 0 && (await n(`SELECT count(*)::int AS n FROM org_cron WHERE id LIKE 'agent:%'`)) === 0);
+  chk("D2 기록 — 변경안이 확정되고 판이 하나 오른다 · 누가 정했는지 남는다", cr?.kind === "agent_change" && cr.status === "applied" && cr.proposed_by === "system" && cr.reviewed_by === DEFAULT_AGENT_REVIEWER
+    && Number(cr.target_id) === Number(liv.id) && (await counts()).releases === 1, cr);
+  const member = await one(`SELECT id, kind, state, display_name, scopes, to_jsonb(m)->>'role' AS role FROM org_member m WHERE id = $1`, [liv.member_id]);
+  chk("D2 에이전트 구성원 — 사람도 관리자도 아닌 자기 신원", member?.kind === "agent" && member.state === "active" && member.display_name === "리브" && !member.scopes.includes("admin") && member.role !== "admin", member);
+
+  // ── D3 ──
+  const before3 = await counts();
+  for (let i = 0; i < 5; i++) await ensureDefaultAgent();
+  chk("D3 되풀이 — 그대로 하나", same(await counts(), before3) && (await readDefaultAgent()).key === liv.key, await counts());
+
+  // ── D4 ──
+  await wipe();
+  const many = await Promise.all(Array.from({ length: 24 }, () => attempt(() => ensureDefaultAgent())));
+  const c4 = await counts();
+  chk("D4 동시에 24번 — 에이전트 · 표시 · 변경안 · 판 · 구성원이 하나씩", same(c4, { agents: 1, pointers: 1, changes: 1, releases: 1, members: 1 }), c4);
+  chk("D4 모두 같은 에이전트를 받는다 · 만든 것은 한 번", !many.some((r) => r.threw) && new Set(many.map((r) => r.out.agent.id)).size === 1 && many.filter((r) => r.out.done === "created").length === 1, many.filter((r) => r.threw).slice(0, 2));
+
+  // ── D5 · D6 ──
+  await wipe();
+  await define({ key: "liv", name: "우리 리브", instructions_md: "내가 정한 방식", tools: ["knowledge_get"], requesters: [{ kind: "member", id: MATE }] });
+  await define({ key: "helper", name: "리브" });
+  await define({ key: "ops-daily", name: "운영 담당", stage: "working", instructions_md: "매일 숫자를 잰다", routines: [{ key: "daily", title: "매일 측정", cron: "0 9 * * 1-5", task_md: "잰다" }], tools: ["project_list_v6"] });
+  await record.call("feedback_add", { surface: "web", member: ADMIN }, { agent: "ops-daily", body_md: "계속 이렇게" });
+  const snap = async () => ({ agents: await sql(`SELECT * FROM agent WHERE key IN ('liv','helper','ops-daily') ORDER BY id`), members: await sql(`SELECT id, kind, display_name, state, scopes, version FROM org_member WHERE id IN (SELECT member_id FROM agent WHERE key IN ('liv','helper','ops-daily')) ORDER BY id`),
+    crons: await sql(`SELECT id, cron_expr, enabled, params, version FROM org_cron WHERE id LIKE 'agent:%' ORDER BY id`), feedback: await sql(`SELECT * FROM agent_feedback ORDER BY id`) });
+  const before5 = await snap();
+  const d5 = await ensureDefaultAgent();
+  chk("D5 사람이 쓰는 key — 기본은 다른 key 로 생긴다", d5.done === "created" && d5.agent.key === "liv-default" && d5.agent.name === "리브", d5);
+  chk("★ D5 · D6 사람이 만든 에이전트(같은 key 후보 · 같은 이름 · 리듬이 있는 운영 에이전트)는 정의 · 신원 · 리듬 · 피드백이 그대로다", same(await snap(), before5), { before: before5.agents.length });
+
+  // ── D7 ──
+  await wipe();
+  await record.call("agent_define", { surface: "mcp", member: ADMIN, admin: true, team_onboarding: true }, { key: "team-agent", name: "리브", sponsor_member: ADMIN, charter_md: "팀에 답한다", tools: ["knowledge_search"],
+    requesters: [{ kind: "all" }, { kind: "external" }], reason: "온보딩", apply: true });
+  await ensureAgentMember(await row("team-agent"));
+  const before7 = { a: await row("team-agent"), c: await counts() };
+  const d7 = await ensureDefaultAgent();
+  chk("D7 팀 온보딩이 만든 에이전트 — 새로 만들지 않고 기본이 된다", d7.done === "adopted" && d7.agent.key === "team-agent" && d7.agent.source === "onboarding", d7);
+  chk("D7 그 에이전트의 손발 · 요청 관계 · 신원 · 기록은 그대로", same(await row("team-agent"), before7.a) && same(await counts(), { ...before7.c, pointers: 1 }), await counts());
+
+  // ── D8 ──
+  await wipe();
+  await define({ key: "team-agent", name: "리브" });
+  const before8 = await row("team-agent");
+  const d8 = await ensureDefaultAgent();
+  chk("★ D8 key 와 이름이 같아도 사람이 만든 것이면 기본으로 쓰지 않는다", d8.done === "created" && d8.agent.key === "liv" && same(await row("team-agent"), before8), d8);
+
+  // ── D9 ──
+  await define({ key: "liv", name: "하루" });
+  await define({ key: "liv-2", name: "리브" });
+  const d9 = await ensureDefaultAgent();
+  chk("D9 이름을 바꿔도 기본이다 · 같은 이름을 새로 만들어도 기본이 아니다", d9.done === "kept" && d9.agent.key === "liv" && d9.agent.name === "하루", d9);
+  const list = (await record.call("agent_list", web, {})).agents;
+  chk("D9 목록 — 기본이 맨 앞 · 표시는 하나", list[0].key === "liv" && list[0].default === true && list.filter((a) => a.default).length === 1 && list.length === 3, list.map((a) => [a.key, a.default]));
+  chk("D9 한눈에 보기도 기본인지 말한다", (await record.call("agent_overview", web, { agent: "liv" })).agent.default === true && (await record.call("agent_overview", web, { agent: "liv-2" })).agent.default === false);
+
+  // ── D10 ──
+  const bye = await attempt(() => define({ key: "liv", stage: "retired" }));
+  chk("D10 물러나게 하기 — 거절", bye.threw && bye.status === 409 && (await row("liv")).stage === "working", bye);
+  const other = await define({ key: "liv-2", stage: "retired" });
+  chk("D10 다른 에이전트는 종전대로 물러난다", other.status === "applied" && (await row("liv-2")).stage === "retired", other);
+  const old = await one(`INSERT INTO change_request(kind, target_kind, target_id, payload, reason, proposed_by, proposed_via, agent_id) VALUES ('agent_change', 'agent', $1, $2, '앞서 냄', $3, 'human', $1) RETURNING id`,
+    [(await row("liv")).id, JSON.stringify({ agent_id: Number((await row("liv")).id), patch: { stage: "retired" } }), MATE]);
+  const late = await attempt(() => record.call("change_review", web, { id: Number(old.id), action: "approve" }));
+  chk("D10 앞서 낸 변경안을 나중에 확정해도 거절", late.threw && late.status === 409 && (await row("liv")).stage === "working", late);
+  await define({ key: "liv", stage: "paused" });
+  const paused = await ensureDefaultAgent();
+  chk("D10 멈춤은 된다 · 멈춰도 새로 만들지 않는다", (await row("liv")).stage === "paused" && paused.done === "kept" && paused.agent.stage === "paused" && (await counts()).pointers === 1, paused);
+
+  // ── D11 · D12 ──
+  await wipe();
+  await sql(`ALTER TABLE agent_default RENAME TO agent_default_hidden`);
+  const d11 = await attempt(() => ensureDefaultAgent());
+  chk("D11 표가 아직 없음 — 만들지 않고 고아도 남기지 않는다", !d11.threw && d11.out.agent === null && d11.out.why === "not_installed" && (await n(`SELECT count(*)::int AS n FROM agent`)) === 0 && (await n(`SELECT count(*)::int AS n FROM change_request`)) === 0, d11);
+  const listNoTable = await attempt(() => record.call("agent_list", web, {}));
+  chk("D11 표가 아직 없어도 목록은 읽힌다", !listNoTable.threw && Array.isArray(listNoTable.out.agents), listNoTable);
+  await sql(`ALTER TABLE agent_default_hidden RENAME TO agent_default`);
+  await sql(`ALTER TABLE agent_default ADD CONSTRAINT pgt_broken CHECK (set_by <> 'system')`);
+  const d12 = await attempt(() => ensureDefaultAgent());
+  chk("D12 만들다 실패 — 에이전트 · 변경안 · 구성원이 남지 않는다", d12.threw && same(await counts(), { agents: 0, pointers: 0, changes: 0, releases: 0, members: 0 }), { d12, c: await counts() });
+  await sql(`ALTER TABLE agent_default DROP CONSTRAINT pgt_broken`);
+  chk("D12 고치면 만든다", (await ensureDefaultAgent()).done === "created");
+
+  // ── D13 ──
+  await wipe();
+  await setAgentRecordEnabled(false, "pgt", "pgt");
+  const LATER = "da-later";
+  await upsertMember({ id: LATER, display_name: "나중 관리자", state: "active", identities: [{ system: "lvly_account", external_id: LATER }], scopes: [...scopes, "admin"] }, "pgt");
+  await switchAgentRecord(true, LATER, "pgt", {});
+  const d13 = await readDefaultAgent();
+  await sweepDefaultAgent();
+  chk("D13 스위치를 켜는 창구 — 켠 관리자가 책임자인 기본 에이전트가 선다 · 정비를 또 돌려도 하나", d13?.sponsor === LATER && same(await counts(), { agents: 1, pointers: 1, changes: 1, releases: 1, members: 1 }), { d13, c: await counts() });
+  await wipe();
+  await setAgentRecordEnabled(false, "pgt", "pgt");
+  await switchAgentRecord(true, LATER, "pgt", {}, { withoutDefaultAgent: true });
+  chk("D13 온보딩이 켜는 길 — 여기서는 세우지 않는다(다음 걸음이 만든다)", (await counts()).agents === 0);
+
+  // ── D14 ──
+  await ensureDefaultAgent();
+  const es = await import(`${D}/v6/execution-session-store.js`);
+  const sid = "claude-da-0001";
+  await es.claimExecutionSession(sid, MATE, "claude");
+  const view = await attempt(() => sessionAgentCapabilities.find((c) => c.name === "session_agent").handler({}, { userId: MATE, email: "", scopes, projects: ["*"] }, { source: "mcp", session: sid }));
+  chk("D14 붙인 에이전트가 없으면 기본 에이전트를 말한다", !view.threw && view.out.default === true && view.out.agent?.name === "리브" && view.out.agent.key === (await readDefaultAgent()).key, view);
+} catch (e) {
+  fail++;
+  console.error("FAIL 예외 —", e?.stack || e);
+} finally {
+  await itemsPool.end().catch(() => {});
+  await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`).catch(() => {});
+  await su.end().catch(() => {});
+}
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
