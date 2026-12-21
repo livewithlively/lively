@@ -765,14 +765,14 @@ async function PAGE_MAIN() {
     closeDense?.dispatchEvent(new MouseEvent('click', {bubbles:true,detail:1})); await sleep(60); tw.Rclosed = row();
     await clk(tabBtn('side', '지식')); tw.RappChanged = row();
     await setup(7, 340, 6); refitTabs(); await sleep(30); tw.R3 = row(true);
-    //  #6629 TW3b 탭 넷(자료 + 파일 셋) · 곁칸 380 — 켜진 탭이 이름 폭을 다 먹어 셋째 파일이 줄 밖으로 밀리지 않는다(켜진 탭이 136 까지 양보)
-    await setup(3, 380, 0); refitTabs(); await sleep(30); tw.R3b = row(true);   // #6629 줄 오른쪽 단추가 선 뒤 다시 잰다(실제 브라우저는 ResizeObserver 가 부른다)
+    //  #6629 TW3b 탭 넷(자료 + 파일 셋) · 곁칸 380 — 넘치면 줄이 옆으로 밀리되 모두 이름이 있고 켜진 탭은 통째로 보인다
+    await setup(3, 380, 0); refitTabs(); await sleep(30); tw.R3b = row();   // #6629 줄 오른쪽 단추가 선 뒤 다시 잰다(실제 브라우저는 ResizeObserver 가 부른다)
     //  #6629 TW6 «누르니까 파비콘같은거만 나오고 … 삐걱거려» — 파일 탭 ↔ 자료 탭을 오가도 다른 탭이 접히고 펴지기를 오가지 않는다
     tw.R6 = [];
     for (const px of [320, 340, 360, 380, 400, 420, 600]) {
       await setup(2, px, 0); refitTabs(); await sleep(30); const onFile = row();
       $('#app .pn-tabwrap[data-tab="files"] .pn-tab').click(); await sleep(60); refitTabs(); await sleep(30); const onFiles = row();
-      tw.R6.push([px, onFile.iconOnly, onFiles.iconOnly, onFiles.tabs.find((t) => t.on)?.k]);
+      tw.R6.push([px, onFile, onFiles].map((r) => (typeof r === 'number' ? r : { on: r.tabs.find((t) => t.on), icon: r.iconOnly, tabs: r.tabs, rowW: r.rowW })));
     }
     //  #6629 TW7 옛 줄 폭을 쥔 밑줄 층(--mk-w)이 남아 있어도 다 들어간 줄을 «넘쳤다» 로 세지 않는다
     await setup(2, 600, 0); refitTabs(); await sleep(30);
@@ -978,8 +978,10 @@ const tw = R.tw || {};
 const files = (x) => (x && x.tabs ? x.tabs.filter((t) => /^editor/.test(t.k)) : []);
 const T1 = tw.R1, f1 = files(T1);
 check(!!T1 && T1.sub && T1.side >= 700 && f1.length === 2 && !T1.slides, "TW0 (배선) 곁칸 720 · 독 아래 줄에 파일 탭 둘이 섰고 한 줄에 다 들어간다", T1 && { side: T1.side, sub: T1.sub, n: f1.length, slides: T1.slides });
-check((tw.R6 || []).length === 7 && tw.R6.every(([, a, b, k]) => a === b && k === "files") && tw.R6[0][1] === true && tw.R6[6][1] === false, "TW6 파일 탭 ↔ 자료 탭을 오가도 접힘이 같다(320 은 둘 다 접고 600 은 둘 다 편다)", tw.R6);
+check((tw.R6 || []).length === 7 && tw.R6.every(([, a, b]) => !a.icon && !b.icon && b.on?.k === "files" && [...a.tabs, ...b.tabs].every((t) => t.lead && (t.text || "").length >= 2)), "TW6 파일 탭 ↔ 자료 탭을 오가도, 아무리 좁아도(320) 모든 탭에 아이콘과 이름이 있다", tw.R6);
+check((tw.R6 || []).length === 7 && tw.R6.every(([, a]) => a.on?.k === "editor" && a.on.inRow), "TW6c 좁아도(320) 켜진 파일 탭은 통째로 줄 안에 보인다", (tw.R6 || []).map(([px, a]) => [px, a.rowW, a.tabs.map((t) => [t.k, t.w, t.inRow])]));
 check(tw.R7pre === true && tw.R7 === false, "TW7 옮겨 가던 밑줄의 옛 폭 때문에 [n ▾] 가 서지 않는다", [tw.R7pre, tw.R7]);
+check((tw.R6 || []).length === 7 && tw.R6.every(([, a, b]) => b.on?.over === false && a.tabs.find((t) => t.k === "files")?.over === false), "TW6b 줄이 좁아도 켜진 «자료» 는 잘리지 않는다(운영 420px 실측 «자»)", tw.R6);
 const on1 = (T1 ? T1.tabs : []).find((t) => t.on), off1 = (T1 ? T1.tabs : []).filter((t) => !t.on);
 check(!!T1 && T1.compact && !!on1 && on1.lead && !!on1.text && on1.w <= 216 && off1.length === 2 && off1.every((t) => t.lead && !!t.text && t.over === false && t.w >= 84 && t.w <= 176)
   && f1.every((t) => /…/.test(t.text || "") && t.over === false),
@@ -987,20 +989,20 @@ check(!!T1 && T1.compact && !!on1 && on1.lead && !!on1.text && on1.w <= 216 && o
   T1 && { compact: T1.compact, on: on1, off: off1.map((t) => [t.k, t.w, t.lead, t.text, t.over]) });
 check(f1.length === 2 && f1.every((t, i) => t.tip.includes(["세션복제_띄울컴퓨터_지금라이브.png", "세션복제_띄울컴퓨터_고친판.png"][i])), "TW1b 줄어든 이름의 온전한 이름은 툴팁에", f1.map((t) => t.tip));
 const T2 = tw.R2, f2 = files(T2), on2 = f2.find((t) => t.on), off2 = (T2 ? T2.tabs : []).filter((t) => !t.on);
-const sq = (t) => t.w === 34 && t.h === 34 && t.lead && t.text === null;
-const named = (t) => t.w > 34 && t.h === 34 && t.lead && !!t.text;   // #6629 켜진 탭은 아이콘 · 이름
-check(!!T2 && T2.iconOnly && f2.length === 8 && T2.tabs.every(t => t.on ? named(t) : sq(t)) && T2.tabs.some(t => t.on) && T2.more === T2.slides,
-  "TW2 파일 여덟 — 다른 탭은 34×34 아이콘, 켜진 탭은 아이콘 · 이름(#6629) · [n ▾] 는 줄이 넘칠 때만(A7)", T2);
+const off = (t) => t.w >= 84 && t.w <= 96 && t.lead && (t.text || '').length >= 2;   // #6629 붐벼도 아이콘 · 이름
+const named = (t) => t.w >= 84 && t.lead && !!t.text;   // #6629 켜진 탭은 아이콘 · 이름
+check(!!T2 && !T2.iconOnly && T2.slides && f2.length === 8 && T2.tabs.every(t => t.on ? named(t) : off(t)) && T2.tabs.some(t => t.on) && T2.more === T2.slides,
+  "TW2 파일 여덟 — 아이콘으로 접지 않고 이름을 지킨 채 옆으로 미끄러진다(#6629) · [n ▾] 는 줄이 넘칠 때만(A7)", T2);
 check(!T2?.hoverNone || T2.activeCloseOpacity === '1', "TW8 터치 환경에서는 활성 아이콘 탭의 닫기를 표시한다", {hoverNone:T2?.hoverNone,opacity:T2?.activeCloseOpacity});
 const live = off2.find((t) => t.k === "editor"), fixed = off2.find((t) => t.k === "editor#2");
 check(!!live && !!fixed && live.tip !== fixed.tip && live.tip.includes('지금라이브') && fixed.tip.includes('고친판'), "TW4 아이콘 탭의 전체 이름은 서로 다른 툴팁으로 유지", live && fixed && [live.tip, fixed.tip]);
 check(tw.Rwide && !tw.Rwide.iconOnly && tw.Rwide.tabs.every(t=>!!t.text), "TW5 넓히면 같은 탭들의 이름 표시가 복원된다", tw.Rwide);
 check(tw.RappChanged && !tw.RappChanged.iconOnly && tw.RappChanged.tabs.length===1 && tw.RappChanged.tabs[0].text, "TW7 닫기 직후 다른 앱으로 이동하면 그 앱의 이름 표시로 복원", tw.RappChanged);
-check(tw.Rclosed && tw.Rclosed.iconOnly && tw.Rclosed.tabs.every(t => t.on ? named(t) : sq(t)), "TW6 밀집 탭을 연달아 닫을 때도 다른 탭은 정사각 · 켜진 탭은 이름 그대로", tw.Rclosed);
+check(tw.Rclosed && !tw.Rclosed.iconOnly && tw.Rclosed.tabs.every(t => t.on ? named(t) : off(t)), "TW6 밀집 탭을 연달아 닫을 때도 모든 탭이 이름을 지킨다", tw.Rclosed);
 { const T = tw.R3b, ed = T ? T.tabs.filter((t) => /^(files|editor)/.test(t.k)) : [], on = ed.find((t) => t.on);
-  check(!!T && ed.length === 4 && ed.every((t) => t.inRow) && !!on && on.w >= 136 && !!on.text, "TW3b 좁은 곁칸(380)의 탭 넷 — 다른 탭이 줄 밖으로 밀리지 않고 켜진 탭은 이름(136 이상)을 지킨다(#6629 원준 2026-12-21 «반응형은 안 봐?»)", T); }
+  check(!!T && ed.length === 4 && ed.every((t) => !!t.text) && !!on && on.inRow && on.w >= 107 && !!on.text, "TW3b 좁은 곁칸(380)의 탭 넷 — 모두 이름이 있고 켜진 탭은 통째로 보인다(#6629 원준 2026-12-21 «반응형은 안 봐?»)", T); }
 const T3 = tw.R3, in3 = T3 ? T3.tabs.filter((t) => t.inRow) : [];
-check(!!T3 && T3.side === 340 && in3.length >= 2 && in3.some((t) => t.on) && in3.some((t) => t.k === "files") && T3.tabs.every(t => t.on ? named(t) : sq(t)), "TW3 신고 그 자리(곁칸 340 · 자료 + 파일 일곱) — 줄 안에 «자료»(왼쪽에 붙음 · #6629 A4)와 켜진 탭이 함께 온전히 보인다", T3 && { side: T3.side, inRow: in3.map((t) => [t.k, t.w]), all: T3.tabs.map((t) => [t.k, t.w]) });
+check(!!T3 && T3.side === 340 && in3.length >= 2 && in3.some((t) => t.on) && in3.some((t) => t.k === "files") && T3.tabs.every(t => t.on ? named(t) : off(t)), "TW3 신고 그 자리(곁칸 340 · 자료 + 파일 일곱) — 줄 안에 «자료»(왼쪽에 붙음 · #6629 A4)와 켜진 탭이 함께 온전히 보인다", T3 && { side: T3.side, inRow: in3.map((t) => [t.k, t.w]), all: T3.tabs.map((t) => [t.k, t.w]) });
 {
   //  RK — #6165 세션 이름표 바꾸기(rekeySession)
   const Js = (v) => JSON.stringify(v);
