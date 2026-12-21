@@ -513,8 +513,8 @@ const T = {
     await w.rt.close(0); void w.rt.close(60_000); await w.done(id, "답"); return [idle === 0 && !w.kinds(id).includes("completed"), { idle, kinds: w.kinds(id) }];
   },
   async "W13 번호가 같은 다른 워크스페이스의 대화를 같은 것으로 보지 않는다"() {
-    const { w, conv } = await running(); await lease(conv, 60); w.delayed.length = 0; const T1 = { id: "00000000-0000-4000-8000-0000000000a1", slug: "a1" }, T2 = { id: "00000000-0000-4000-8000-0000000000a2", slug: "a2" };
-    for (const t of [T1, T2, T1]) await withTenant(t, () => w.rt.flush(conv)); return [w.delayed.length === 2, w.delayed.length];
+    const { w, id, conv } = await running(); await lease(conv, 60); await w.done(id, "답"); w.delayed.length = 0; const v = world(w), T1 = { id: "00000000-0000-4000-8000-0000000000a1", slug: "a1" }, T2 = { id: "00000000-0000-4000-8000-0000000000a2", slug: "a2" };
+    for (const t of [T1, T2, T1]) await withTenant(t, () => v.rt.flush(conv)); return [v.delayed.length === 2, v.delayed.length];
   },
 
   // ── E 비었을 때 ──
