@@ -45,7 +45,7 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
 
   await inT(async () => {
     const add = (id, o = {}) => itemsPool.query(`INSERT INTO org_harness_asset(id, kind, harness, description, body, frontmatter, target_members, paired_hook_id) VALUES ($1,'skill',$2,$3,'본문 ' || $1,$4::jsonb,$5::jsonb,$6)`, [id, o.harness ?? "all", `${id} 설명`, J(o.fm ?? {}), o.to ? J(o.to) : null, o.hook ?? null]);
-    await add("sk-common"); await add("sk-mine", { to: ["u1"] }); await add("sk-codex", { harness: "codex" }); await add("sk-hook", { hook: "no-such-hook" }); await add("sk-human", { fm: { "disable-model-invocation": true } }); await add("sk-barred");
+    await add("sk-common"); await add("sk-mine", { to: ["u1"] }); await add("sk-codex", { harness: "codex" }); await itemsPool.query(`INSERT INTO org_hook(id, event) VALUES ('pgt-hook','PreToolUse')`); await add("sk-hook", { hook: "pgt-hook" }); await add("sk-human", { fm: { "disable-model-invocation": true } }); await add("sk-barred");
     await (await at("org/store/harness-rules.js")).setHarnessRule({ kind: "skill", id: "sk-barred", subject: { kind: "agent", id: liv.key } }, "forbid", null, { actor: "pgt" });
   });
   const skillsOf = (p) => (p.skills ?? []).map((s) => s.id).filter((x) => x.startsWith("sk-")).sort().join();
