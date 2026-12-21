@@ -419,6 +419,13 @@ export const HUB_COPY = {
   teamPickH: '어느 AI 계정으로 일할까요?', teamPickP: '고르면 평소 쓰는 브라우저에 로그인 창이 열려요. 이미 로그인돼 있으면 허용만 누르면 돼요.',
   teamPickBtn: '연결', teamPickPlan: { claude: 'Pro, Max, Team 구독', codex: 'Plus, Pro, Team 구독' } as Record<string, string>,
   teamPickBack: '다른 AI 계정 고르기', teamRowAiPick: '쓸 계정 고르기',
+  //  (#6584 5판 03) 첫 카드 — 무엇이 생기는지 한 장면으로 보이고, 내가 할 일이 둘뿐임을 먼저 말한다. [시작하기] 를 눌러야 AI 계정 고르기가 선다.
+  teamIntroT: '우리 팀 슬랙에 리브가 들어와요', teamIntroS: ['내가 할 일은 두 가지예요.', '나머지는 리브가 하고, 로그인할 때만 불러 드릴게요.'],
+  teamIntroMe: '내가', teamIntroCards: [['AI 계정 연결', '평소 브라우저에서 허용'], ['슬랙 로그인', '워크스페이스 고르기']] as ReadonlyArray<readonly [string, string]>,
+  teamIntroGo: '시작하기',
+  teamIntroPills: ['Claude나 ChatGPT로 생각해요', '슬랙 대화를 읽고 기억해요', '중앙 컴퓨터에서 일해요'],
+  teamIntroCh: '제품기획', teamIntroWho: '김민지', teamIntroAsk: '지난주에 정한 출시 일정 정리해 줘', teamIntroName: '리브',
+  teamIntroAns: '세 가지예요. 베타는 1월 8일, 가격은 지난주 회의에서 정한 대로, 안내 메일은 다음 주에 보내요.', teamIntroSrc: '슬랙 대화 3',
   teamBrowserTag: '평소 쓰는 브라우저에서', teamBrowserHost: { claude: 'claude.ai', codex: 'auth.openai.com' } as Record<string, string>,
   teamBrowserT: (l: string, code: boolean): string => code ? `${l} 계정으로 로그인하고 코드를 입력해요` : `${l} 계정으로 로그인하고 허용을 눌러요`,
   teamBrowserNo: '취소', teamBrowserOk: '허용',
@@ -972,6 +979,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** (#6584 5판) 팀 랜딩 차례의 AI 계정 고르기 — 로그인 칸이 서기 전의 자리(Claude · ChatGPT 중 하나). */
   const teamPickBox = el('div', { class: 'cnh-tpick', hidden: true }) as HTMLElement;
   loginBox.after(teamPickBox);
+  /** (#6584 5판 03) 팀 랜딩 차례의 첫 카드 — 고르기보다 먼저 한 번 선다. [시작하기] 를 누르면 걷히고 이 기기에서는 다시 서지 않는다. */
+  const teamIntroBox = el('div', { class: 'cnh-tintro', hidden: true }) as HTMLElement;
+  teamPickBox.after(teamIntroBox);
+  const TEAM_INTRO_STORE = 'lively_team_intro';
+  let teamIntroSeen = ((): boolean => { try { return localStorage.getItem(TEAM_INTRO_STORE) === hubWho(); } catch (_) { return false; } })();
   /**
    * 사람이 이 창에서 AI 계정을 골랐다 — 고르기 전에는 로그인 칸을 열지 않는다. [다른 AI 계정 고르기] 가 되돌린다.
    *  이 값은 «고른 뒤 로그인 칸이 서기까지» 만 잇는다. 그 밖은 저장되는 차례(RUN)에서 읽는다(teamPickNow) — 화면을 새로 세워도 · 새로고침해도 같다:
@@ -2355,6 +2367,36 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     paint();
   }
   /** 고르기 칸 — 로그인 칸마다 카드 하나. */
+  /** 지금 첫 카드를 보일 차례인가 — 고르기가 설 자리(아무것도 시작하지 않았다)이고 아직 [시작하기] 를 누르지 않았다. */
+  const teamIntroNow = (): boolean => !teamIntroSeen && teamPickNow();
+  function teamIntroGo(): void {
+    teamIntroSeen = true;
+    try { localStorage.setItem(TEAM_INTRO_STORE, hubWho()); } catch (_) { /* 저장 차단 — 이번 화면에서만 기억한다 */ }
+    if (!gone) paint();
+  }
+  function paintTeamIntro(on: boolean): void {
+    teamIntroBox.hidden = !on;
+    if (!on) { teamIntroBox.replaceChildren(); return; }
+    if (teamIntroBox.childElementCount) return;   // 같은 그림 — 다시 그리지 않는다(누르려던 단추가 바뀌지 않게)
+    const C = HUB_COPY;
+    const mark = (): HTMLElement => { const m = el('span', { class: 'svc-tile cnh-tmark', 'aria-hidden': 'true' }) as HTMLElement; m.innerHTML = TEAM_MARK; return m; };
+    const art = el('div', { class: 'cnh-tintro-art', 'aria-hidden': 'true' },
+      el('div', { class: 'cnh-tintro-pills' }, ...C.teamIntroPills.map((t) => el('span', { class: 'cnh-tintro-pill', text: t }))),
+      el('div', { class: 'cnh-tintro-sl' },
+        el('p', { class: 'cnh-tintro-ch' }, el('b', { text: '# ' + C.teamIntroCh })),
+        el('div', { class: 'cnh-tintro-msg' }, el('span', { class: 'cnh-tintro-av', text: C.teamIntroWho.slice(0, 1) }),
+          el('p', {}, el('b', { text: C.teamIntroWho }), el('span', {}, el('em', { text: '@' + C.teamIntroName }), ' ' + C.teamIntroAsk))),
+        el('div', { class: 'cnh-tintro-msg' }, mark(),
+          el('p', {}, el('b', { text: C.teamIntroName }), el('span', { text: C.teamIntroAns }), el('i', { class: 'cnh-tintro-src', text: C.teamIntroSrc })))));
+    teamIntroBox.replaceChildren(
+      art,
+      el('h3', { class: 'cnh-tintro-h', text: C.teamIntroT }),
+      el('p', { class: 'cnh-tintro-p' }, ...C.teamIntroS.map((t) => el('span', { text: t }))),
+      el('ol', { class: 'cnh-tintro-cs' }, ...C.teamIntroCards.map(([t, sub], i) => el('li', { class: 'cnh-tintro-c' },
+        el('span', { class: 'cnh-tintro-n' }, el('i', { text: String(i + 1) }), C.teamIntroMe), el('b', { text: t }), el('span', { class: 'cnh-tintro-sub', text: sub })))),
+      el('p', { class: 'cnh-tintro-ai' }, mark(), el('b', { text: C.teamAiIdle }), el('span', { text: C.teamChips.join(', ') })),
+      el('button', { class: 'cnh-tintro-go', type: 'button', onclick: teamIntroGo, text: C.teamIntroGo }));
+  }
   function paintTeamPick(on: boolean): void {
     teamPickBox.hidden = !on;
     if (!on) { teamPickBox.replaceChildren(); return; }
@@ -2569,7 +2611,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const team = teamRun() && !flowDone;
     sheetEl.dataset.team = team ? 'true' : 'false';
     sheetEl.classList.toggle('ds3', team);
-    const pick = team && teamPickNow();
+    const intro = team && teamIntroNow();
+    sheetEl.dataset.intro = intro ? 'true' : 'false';
+    paintTeamIntro(intro);
+    const pick = team && !intro && teamPickNow();
     sheetEl.dataset.pick = pick ? 'true' : 'false';
     paintTeamPick(pick);
     paintTeamLoginHead(team && !pick && lg && it?.kind === 'login' ? it : null);
