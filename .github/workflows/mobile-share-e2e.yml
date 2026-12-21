@@ -81,7 +81,7 @@ jobs:
             const same = rs.filter((r) => r.version.split(".")[0] === major);
             const pick = (same.length ? same : rs).sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).pop();
             if (!pick) { console.error("iOS 런타임이 없다"); process.exit(1); }
-            console.error(`SDK ${process.env.SDK} · 런타임 ${pick.version}`); console.log(pick.identifier);')"
+            console.error("SDK " + process.env.SDK + " / iOS " + pick.version); console.log(pick.identifier);')"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           UDID="$(xcrun simctl create share-e2e 'iPhone 16 Pro' "$RT")"
           echo "UDID=$UDID" >> "$GITHUB_ENV"

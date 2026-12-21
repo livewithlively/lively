@@ -193,11 +193,21 @@ final class ShareFlowTests: XCTestCase {
         dump("b4-typed", photos)
         send.tap()
         let done = text(photos, contains: "보냈어요")
-        var noticed = false
-        waitFor(90, "보냈어요") {
-            //  내 컴퓨터가 없는 계정에는 보내기 직전 «중앙 컴퓨터에서 열려요» 안내가 뜬다.
-            if !noticed, let b = hittable(photos, ["중앙 컴퓨터로 시작"]) { shot("b5-central-notice"); noticed = true; b.tap(); return false }
-            return done.exists
+        let login = photos.buttons["중앙 컴퓨터에 로그인"].firstMatch
+        waitForAnswer("보냈어요 또는 AI 로그인 안내", noticeShot: "b5-central-notice") { done.exists || login.exists }
+        if login.exists {
+            //  시험 계정에는 AI 로그인이 없다 — 안내가 뜨고, 단추를 누르면 앱에서 하라고 말하고, 쓰던 글과 첨부는 남는다.
+            pause(0.6)
+            shot("b5-login-needed")
+            login.tap()
+            waitFor(10, "앱에서 로그인하라는 말") { text(photos, contains: "라이블리 앱을 열어").exists }
+            shot("b5-login-told")
+            dump("b5-login-told", photos)
+            XCTAssertTrue(((input.value as? String) ?? "").contains("공유 시험"), "쓰던 글이 사라졌다")
+            //  로그인 여부를 서버가 알 수 없는 AI 로 바꾸면 그대로 보낸다(세션이 열리고 첫 지시가 실리는 데까지가 이 시험의 몫이다).
+            pickAi("Antigravity")
+            send.tap()
+            waitForAnswer("보냈어요", noticeShot: "") { done.exists }
         }
         shot("b6-sent")
         waitFor(15, "공유 창이 닫힘") { !done.exists && !title.exists }
@@ -212,6 +222,33 @@ final class ShareFlowTests: XCTestCase {
         shot("b9-app-session-listed")
     }
 
+    /// 보내기를 누른 뒤의 답을 기다린다 — 내 컴퓨터가 없는 계정에 뜨는 «중앙 컴퓨터에서 열려요» 안내는 넘긴다.
+    private func waitForAnswer(_ what: String, noticeShot: String, _ check: () -> Bool) {
+        waitFor(90, what) {
+            if let b = hittable(photos, ["중앙 컴퓨터로 시작"]) {
+                if !noticeShot.isEmpty { pause(0.6); shot(noticeShot) }
+                b.tap(); pause(1); return false
+            }
+            return check()
+        }
+    }
+
+    /// 작은 홈의 «실행 설정» 을 펴고 AI 를 고른다.
+    private func pickAi(_ name: String) {
+        photos.swipeUp()
+        let toggle = photos.buttons["실행 설정"].firstMatch
+        waitFor(10, "실행 설정") { toggle.exists && toggle.isHittable }
+        toggle.tap()
+        let box = photos.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '어느 회사 모델로'")).firstMatch
+        waitFor(10, "AI 고르기 칸") { box.exists && box.isHittable }
+        shot("b5-run-settings")
+        box.tap()
+        let item = photos.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND (elementType == %lu OR elementType == %lu)", name, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.menuItem.rawValue)).firstMatch
+        waitFor(10, "\(name) 선택지") { item.exists && item.isHittable }
+        shot("b5-run-choices")
+        item.tap()
+        pause(1)
+    }
     // ── 4. 사파리 주소 → 글 칸 ─────────────────────────────────────────────────
 
     func test4_safariLinkFillsTheText() throws {
