@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { D1, T1, U1, U4_EXTERNAL } from "./examples.js";
 import type { ContextLine, Requester } from "./contract.js";
 import {
-  choiceAnswerError, choiceAnswerText, choiceAskError, cleanName, composePrompt, composeResume, deliveryBackoffMs, deliveryExpireMs, doingText, inId, isRetryable, outId, outputOf, pastLines, sameAccount,
+  choiceAnswerError, choiceAnswerText, choiceAskError, cleanName, composePrompt, composeResume, deliveryBackoffMs, deliveryExpireMs, doingText, inId, isRetryable, outId, outputOf, pastLines,
   samePolicy, startBackoffMs, type ChoiceAsk, type PastRun,
 } from "./plan.js";
+import { sameAccount } from "./account-plan.js";
 
 let n = 0;
 const t = (name: string, fn: () => void): void => { try { fn(); n++; console.log(`ok  ${name}`); } catch (e) { console.error(`FAIL ${name}\n${(e as Error).message}`); process.exitCode = 1; } };

@@ -3,6 +3,7 @@ import {
   mayCarryContext, sameAudience,
   type AccountRef, type ApprovalChoice, type AttachmentRef, type Audience, type ChoiceOption, type ChoicePayload, type ContextLine, type OutboundKind, type Requester, type RunMode, type RunPolicy,
 } from "./contract.js";
+import { sameAccount } from "./account-plan.js";
 
 // ── 번호 — 바깥에는 앞 글자가 붙은 글로 나간다(contract.ts 머리말) ──
 type Prefix = "r" | "c" | "w";
@@ -82,8 +83,6 @@ export function samePolicy(prev: ResumeFacts, next: ResumeFacts): boolean {
     && !!prev.identity && !!next.identity && prev.identity.kind === next.identity.kind && prev.identity.memberId === next.identity.memberId
     && sameAccount(prev.account, next.account);
 }
-export const accountKey = (a: AccountRef): string => a.kind === "workspace_key" ? `workspace:${a.provider}` : `${a.kind}:${a.memberId}:${a.provider}`;
-export const sameAccount = (a: AccountRef | null, b: AccountRef | null): boolean => !!a && !!b && accountKey(a) === accountKey(b);
 
 // ── 답의 범위 ──
 /**

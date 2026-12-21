@@ -11,11 +11,12 @@ import {
   type AccountRef, type ActorRef, type ApprovalAsk, type ApprovalChoice, type ApprovalPayload, type ChoicePayload, type DeliveryTarget, type ExecutionAvailability, type InboundRequest, type MessengerPort,
   type OutboundEvent, type OutboundPayloads, type PolicyInput, type PolicyPort, type ProgressStage, type ReceiveResult, type RefusalCode, type Requester, type RuntimePort, type TextPayload,
 } from "./contract.js";
+import { sameAccount } from "./account-plan.js";
 import { SegmentStartError, type SegmentExecutor, type SegmentOutcome } from "./executor.js";
 import { closedPolicy, currentWorkspaceId } from "./ports.js";
 import {
   approvalAnswerText, choiceAnswerError, choiceAnswerText, choiceAskError, composePrompt, composeResume, deliveryBackoffMs, deliveryExpireMs, inId, isRetryable, joinAnswers, outId, outputOf, pastLines,
-  sameAccount, samePolicy, startBackoffMs, CHOICE_WAIT_MS, MAX_OPEN_PER_CONVERSATION, PER_HOUR_MEMBER, PER_HOUR_OTHER, START_ATTEMPTS_MAX, type ChoiceAsk,
+  samePolicy, startBackoffMs, CHOICE_WAIT_MS, MAX_OPEN_PER_CONVERSATION, PER_HOUR_MEMBER, PER_HOUR_OTHER, START_ATTEMPTS_MAX, type ChoiceAsk,
 } from "./plan.js";
 import * as st from "./store.js";
 import type { ConversationRow, RunRow, SegmentRow, Tx } from "./store.js";
