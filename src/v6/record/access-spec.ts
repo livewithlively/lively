@@ -8,24 +8,25 @@
 //
 //  누가 정하나
 //   tool            손발 하나 더              → 그 에이전트의 판정자(결정권 «권한» 의 승인 주체, 없으면 책임자)
+//   act             본인과의 1:1 에서 그 사람 이름으로 적기 · 바꾸기 → 요청한 본인(«내 권한으로 읽게 하기» 는 읽는 것만의 동의다)
 //   data            요청한 사람이 볼 수 있는 자료 하나 → 요청한 본인
 //   personal        요청한 사람의 계정 · 브라우저     → 요청한 본인
 //   publish         그 자료로 만든 답을 이 자리에     → 자료를 빌려준 본인
 //   external_write  바깥 앱의 새 자리에 쓰기         → 관리자
 import type { ActorRef, ApprovalChoice, Audience } from "../../agent-runtime/contract.js";
 
-export type AccessKind = "tool" | "data" | "personal" | "external_write" | "publish";
+export type AccessKind = "tool" | "act" | "data" | "personal" | "external_write" | "publish";
 /** 대상을 따로 가리지 않는다. */
 export const ANY = "*";
 /** 개인 자료로 만든 답을 이 자리에 보이기 — 도구가 아니라 답 자체에 대한 허용이다. */
 export const PUBLISH = "publish";
-/** 에이전트가 권한을 청하는 도구. 실행 토큰의 상한에 늘 든다. */
 /** 받침에 맞는 조사 — 닫는 괄호 · 따옴표는 건너뛰고 본다. 한글로 끝나지 않으면 어느 쪽인지 알 수 없어 둘 다 적는다(«을(를)»). */
 export function josa(word: string, withFinal: string, without: string): string {
   const last = word.replace(/[\s)\]}»›"'’”.,·…]+$/u, "").slice(-1), code = last ? last.charCodeAt(0) - 0xac00 : -1;
   return code < 0 || code > 11171 ? `${withFinal}(${without})` : code % 28 ? withFinal : without;
 }
 
+/** 에이전트가 권한을 청하는 도구. 실행 토큰의 상한에 늘 든다. */
 export const ACCESS_TOOL = "access_request";
 /** 도는 에이전트가 사람에게 고르기를 묻는 도구(agent-runtime 이 만든다). 권한을 넓히지 않아 상한에 늘 든다. */
 export const CHOICE_TOOL = "conversation_ask";
@@ -94,7 +95,7 @@ export function kindOfAccess(capability: string, resource: string, known: (tool:
 }
 
 /** 빌려주는 허용인가 — 요청한 본인만 정하고, 본인 확인이 끝난 구성원이어야 한다. */
-export const isLent = (kind: AccessKind): boolean => kind === "data" || kind === "personal" || kind === "publish";
+export const isLent = (kind: AccessKind): boolean => kind === "act" || kind === "data" || kind === "personal" || kind === "publish";
 
 /**
  * 보여 줄 수 있는 선택지. 정식 변경 절차가 없는 것(남의 열람권 · 계정)은 «계속» 이 없다 — 영구 토큰이나 영구 열람권은 이 길로 주지 않는다.
@@ -131,7 +132,38 @@ export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => 
 export const provenMember = (a: ActorRef): string | null =>
   a.kind === "person" && a.standing === "member" && a.assurance === "proven" && a.memberId ? a.memberId : null;
 
-/** 이유 글을 한 줄로 — 사람이 보는 승인 화면에 그대로 나간다. 줄바꿈으로 다른 버튼 · 안내인 척하지 못하게 접고, 채널 알림을 걷는다. */
-export function cleanReason(raw: unknown): string {
-  return String(raw ?? "").replace(/<!(channel|here|everyone)[^>]*>|@(channel|here|everyone)\b/gi, "").replace(/[`*_~]/g, "").replace(/\s+/g, " ").trim().slice(0, REASON_MAX);
+/**
+ * 승인 화면에 나갈 한 줄 — 에이전트가 적었거나 남이 지은 제목이다. 줄바꿈으로 다른 버튼 · 안내인 척하지 못하게 접고, 메신저가 부름 · 이름 붙인 링크로 읽는 꺾쇠 묶음과
+ *  채널 알림을 걷는다. 남는 꺾쇠는 닮은 글자로 바꾼다(뜻은 그대로 읽힌다).
+ */
+export function plainText(raw: unknown, max: number): string {
+  return String(raw ?? "").replace(/<(?:[@#!]|https?:|mailto:|tel:)[^<>]*>/gi, " ").replace(/@(channel|here|everyone)\b/gi, "").replace(/</g, "‹").replace(/>/g, "›").replace(/\s+/g, " ").trim().slice(0, max);
+}
+/** 이유 글을 한 줄로 — 굵게 · 코드 같은 꾸밈도 걷는다. */
+export const cleanReason = (raw: unknown): string => plainText(String(raw ?? "").replace(/[`*_~]/g, ""), REASON_MAX);
+/** 다른 사람에게 묻는 이유를 싣지 않을 때의 글 — 그 실행이 그 사람만 보는 것을 들고 있으면, 이유 글에 그 내용이 실려 나갈 수 있다. */
+export const REASON_WITHHELD = "그 사람만 보는 내용이 섞일 수 있어 이유를 싣지 않았습니다. 필요하면 부탁한 분에게 물어봐 주세요";
+
+// ── 빌려준 자료 하나 ────────────────────────────────────────────────────────────────────────
+//  빌려준 것은 그 자료 하나다. 응답에 딸려 오는 이웃(연결된 글 · 출처 · 하위 글 · 필요 지식 · 세션 …)은 빌려준 사람의 권한으로 걸러진 것이라, 그대로 주면 에이전트가 못 보는
+//   다른 자료의 이름까지 나간다. 그래서 «남길 칸» 만 적는다 — 새 칸이 생기면 빠지는 쪽이다. true 는 통째로, 목록이면 그 안의 그 칸만.
+const WORK = ["id", "level", "name", "description", "status", "status_category", "priority", "assignee", "start_date", "due_date", "created_at", "updated_at", "completed_at", "field_values"];
+const LENT_VIEW: Readonly<Record<string, Readonly<Record<string, true | readonly string[]>>>> = {
+  knowledge_get: { knowledge: ["name", "title", "body_md", "type", "summary", "lifecycle", "as_of", "occurred_at", "external_system", "external_url", "created_at", "updated_at", "version", "visibility", "fields"], body_range: true },
+  source_get: { source: ["id", "name", "title", "kind", "body_md", "body", "summary", "author", "external_system", "external_url", "occurred_at", "created_at", "updated_at", "lifecycle"], body_range: true },
+  project_get_v6: { project: [...WORK, "tasks", "tags", "fields", "time"] },
+  task_detail_v6: { task: WORK, tags: true, time: true, checklists: true, feed: true, fields: true, field_values: true },
+};
+/** 본인이 빌려준 자료를 연 호출인가 — 부른 주체와 쓴 주체가 다르거나, 허용 하나로만 사는 좁은 토큰이다. */
+export const lentCall = (caller: { run?: { run: string; grant?: string } } | null | undefined, used: unknown): boolean => !!caller?.run && (used !== caller || !!caller.run.grant);
+export function lentView(tool: string, out: unknown): unknown {
+  const keep = LENT_VIEW[tool];
+  if (!keep || !out || typeof out !== "object") return out;
+  const o = out as Record<string, unknown>, shown: Record<string, unknown> = {};
+  for (const [k, spec] of Object.entries(keep)) {
+    if (!(k in o)) continue;
+    const v = o[k];
+    shown[k] = spec === true || !v || typeof v !== "object" ? v : Object.fromEntries(spec.filter((f) => f in (v as object)).map((f) => [f, (v as Record<string, unknown>)[f]]));
+  }
+  return shown;
 }

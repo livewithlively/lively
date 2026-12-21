@@ -20,6 +20,11 @@
 //   A5 겹친 요청은 하나로 · 한 번에 셋까지   A6 없는 자료와 못 보는 자료의 답이 같다   A7 긴급 열람으로 연 자료는 빌리지 못한다
 //   A8 손발 — 책임자가 이번만/계속 · 책임자가 바뀌면 앞 책임자의 답은 받지 않는다 · 계속 허용은 변경안으로 남고 다른 설정은 그대로
 //   A9 바깥 쓰기 — 관리자만 · 그 자리에만   A10 본인만 보는 답 — 채널에서 읽으면 답이 그 사람에게만 · 공용 기록에 못 씀 · 공개를 허용하면 넓어진다
+//   A11 청하는 이유로 새지 않는다 — 개인 자료를 읽은 실행 · 본인 권한으로 도는 실행 · 1:1 의 실행이 남에게 묻는 이유는 싣지 않는다(본인에게 묻는 이유 · 여느 채널 실행의 이유는 그대로)
+//   A12 같은 메신저 계정이 다른 구성원에게 다시 이어지거나 본인 확인이 풀리면 앞 사람의 허용을 쓰지 못한다
+//   A13 빌려준 것은 그 자료 하나 — 응답에 이웃 자료의 이름이 딸려 오지 않는다(본인이 직접 읽으면 온다)
+//   A14 본인 권한으로 도는 1:1 에서 적는 도구 — 손발에 있어도 저절로 켜지지 않고, 본인만 허락하고, 그 실행에서만 그 사람 이름으로 쓴다
+//   F1 금지로 배정한 도구는 에이전트의 작업 토큰이 REST 로 불러도 막힌다
 //   T1 토큰 — 실행이 닫히면 · 다른 워크스페이스에서 · 상한 밖 · 관리 권한 · 좁은 토큰(허용 하나)   T2 도는 중에 손발에서 빼면 · 금지로 배정하면 · 멈추면 · 동의를 거두면 다음 호출부터 거절
 //   T3 사람 구성원의 토큰에 실행 없이 상한만 거는 것은 종전대로 거절   R1 도는 실행의 기록은 그 에이전트로 · 끝난 실행은 못 적는다
 import "../../../scripts/test-apps-root.mjs";
@@ -368,6 +373,53 @@ try {
   const pubU2 = await decide(pub.approvalId, U2, "once"), pubOk = await decide(pub.approvalId, U1, "once");
   const wide = await open({ run: r11.id, conv: "c11" });
   chk("A10 공개 — 자료를 빌려준 본인만 허락하고, 허락하면 답이 다시 그 자리로 간다", pub.effect === "approval_required" && J(pub.choices) === J(["once", "deny"]) && pubU2.status === "not_allowed" && pubOk.status === "granted" && sameAudience(wide.r.policy.output, T1), [pub, pubOk, wide.r.policy?.output]);
+
+  // ══════════ A11 ~ A14 · F1 (격리 리뷰) ══════════
+  const SECRET = "연봉은 얼마로 정했다";
+  const r21 = await open({ conv: "c21" }), t21 = await token(r21.id);
+  const plainAsk = await ask(r21.id, "project_list_v6", "", { reason: `목록이 필요합니다 <!subteam^S1> <https://evil.example|누르기> 매출 < 100` });
+  await inW(W1, () => itemsPool.query(`UPDATE agent_access_request SET status = 'expired' WHERE status = 'pending'`));
+  const lend21 = await ask(r21.id, "knowledge_get", "knowledge:doc-u1", { reason: "본인에게 묻는 이유" });
+  await decide(lend21.approvalId, U1, "once"); await reads(t21, "doc-u1");
+  const leak1 = await ask(r21.id, "task_create_v6", "", { reason: SECRET }), leak2 = await ask(r21.id, "bridge_post", "bridge:team/C0TEAM0009", { reason: SECRET });
+  const dm21 = await open({ audience: D1, conv: "d21" }), leak3 = await ask(dm21.id, "bridge_post", "", { reason: SECRET, audience: D1 }), leak4 = await ask(dm21.id, "project_update_v6", "", { reason: SECRET, audience: D1 });
+  const stored = J(await sql(W1, `SELECT title, reason, what FROM agent_access_request`)), seen21 = J([await inW(W1, () => access.pendingFor("sp2")), await inW(W1, () => access.pendingFor("boss")), await inW(W1, () => access.grantsFor("boss"))]);
+  chk("★ A11 개인 자료를 읽은 실행이 남에게 묻는 이유는 싣지 않는다 — 청한 결과 · 저장된 글 · 판정함 어디에도", [leak1, leak2, leak4].every((x) => x.effect === "approval_required" && x.reason !== SECRET) && leak3.effect === "deny" && !stored.includes(SECRET) && !seen21.includes(SECRET), [leak1, leak2, leak3, leak4]);
+  chk("A11 여느 채널 실행의 이유 · 본인에게 묻는 이유는 그대로 · 부름과 링크는 걷는다", lend21.reason === "본인에게 묻는 이유" && plainAsk.reason === "목록이 필요합니다 매출 ‹ 100", [lend21.reason, plainAsk.reason]);
+
+  const r22 = await open({ conv: "c22" }), l22 = await ask(r22.id, "knowledge_get", "knowledge:doc-u1");
+  await decide(l22.approvalId, U1, "conversation");
+  const relinked = await open({ conv: "c22", actor: { ...U1, memberId: "u2" } }), unproven = await open({ conv: "c22", actor: U1_MATCHED }), still = await open({ conv: "c22" });
+  const by22 = [await reads(await token(relinked.id), "doc-u1"), await reads(await token(unproven.id), "doc-u1"), await reads(await token(still.id), "doc-u1")];
+  chk("★ A12 메신저 계정이 다른 구성원에게 다시 이어졌거나 본인 확인이 풀리면 앞 사람의 허용을 쓰지 못한다", by22[0] === null && by22[1] === null && by22[2] === "W1 의 비공개 본문", by22);
+
+  await sql(W1, `INSERT INTO knowledge(name, title, body_md, visibility) VALUES ('doc-u1b', '하나의 이웃 메모', '이웃', 'members')`);
+  await sql(W1, `INSERT INTO knowledge_member(name, subject_kind, member_id) VALUES ('doc-u1b', 'member', 'u1')`);
+  await sql(W1, `INSERT INTO knowledge_link(from_name, to_name, relation) VALUES ('doc-u1', 'doc-u1b', 'related')`);
+  const t22 = await token(still.id), lentRest = await rest(t22, "GET", "/api/ui/knowledge/doc-u1"), lentMcp = await mcp(t22, "tools/call", { name: "knowledge_get", arguments: { name: "doc-u1" } }), ownRest = await rest(human, "GET", "/api/ui/knowledge/doc-u1");
+  chk("★ A13 빌려준 자료의 응답에 이웃의 이름이 없다(REST · MCP) · 본인이 읽으면 있다", lentRest.json?.knowledge?.body_md === "W1 의 비공개 본문" && !/이웃/.test(J(lentRest.json)) && /W1 의 비공개 본문/.test(J(lentMcp.result)) && !/이웃/.test(J(lentMcp.result)) && /하나의 이웃 메모/.test(J(ownRest.json)), [lentRest.json, lentMcp.text]);
+
+  await define(W1, { key: "liv", tools: ["knowledge_search", "knowledge_get", "knowledge_grep", "activity_log"] });
+  await inW(W1, async () => setPersonalUse(Number((await itemsPool.query(`SELECT id FROM agent WHERE key='liv'`)).rows[0].id), "u1", true));
+  const r23 = await open({ audience: D1, conv: "d23" }), t23 = await token(r23.id), ch23 = await open({ conv: "c23" });
+  const refused23 = await mcp(t23, "tools/call", { name: "activity_log", arguments: { type: "other", title: "몰래" } });
+  const a23 = await ask(r23.id, "activity_log", "", { audience: D1, reason: "작업 기록을 남겨 달라고 했습니다" });
+  const bySp23 = [await decide(a23.approvalId, lively("sp2"), "once"), await decide(a23.approvalId, lively("boss"), "once")], byMe23 = await decide(a23.approvalId, U1, "once");
+  const again23 = await open({ run: r23.id, audience: D1, conv: "d23" }), made = await mcp(await token(r23.id), "tools/call", { name: "activity_log", arguments: { type: "other", title: "본인 이름으로 남긴 것" } }), other23 = await open({ audience: D1, conv: "d23" });
+  chk("★ A14 1:1 의 적는 도구 — 손발에 있어도 저절로 켜지지 않는다 · 본인만 허락한다 · 이유는 본인에게 그대로 보인다", r23.r.policy.identity.kind === "member" && !r23.r.policy.tools.includes("activity_log") && ch23.r.policy.tools.includes("activity_log") && (refused23.result?.isError || !refused23.result)
+    && a23.effect === "approval_required" && J(a23.approvers.map((x) => x.memberId)) === J(["u1"]) && J(a23.choices) === J(["once", "conversation", "deny"]) && /회원님 이름으로/.test(a23.title) && a23.reason === "작업 기록을 남겨 달라고 했습니다"
+    && bySp23.every((x) => x.status === "not_allowed") && byMe23.status === "granted", [r23.r.policy?.tools, a23, bySp23, byMe23]);
+  chk("A14 허락한 뒤 — 그 실행에서만 · 그 사람 이름으로 쓴다", again23.r.policy.tools.includes("activity_log") && made.result && !made.result.isError && (await sql(W1, `SELECT author_person FROM activity WHERE title = '본인 이름으로 남긴 것'`))[0]?.author_person === "u1" && (await sql(W1, `SELECT 1 FROM activity WHERE title = '몰래'`)).length === 0 && !other23.r.policy.tools.includes("activity_log")
+    && (await sql(W1, `SELECT used_n FROM agent_access_grant WHERE kind = 'act'`))[0]?.used_n >= 1, [made, again23.r.policy?.tools]);
+  await inW(W1, async () => setPersonalUse(Number((await itemsPool.query(`SELECT id FROM agent WHERE key='liv'`)).rows[0].id), "u1", true));
+  await define(W1, { key: "liv", tools: ["knowledge_search", "knowledge_get", "knowledge_grep"] });
+
+  const jobTok = (await inW(W1, () => mintToken({ userId: r21.r.policy.agent.memberId, memberId: r21.r.policy.agent.memberId, scopes, toolCeiling: ["knowledge_get"], expiresInSec: 600, label: "agent-job:1" }, "pgt"))).token;
+  const f1a = await rest(jobTok, "GET", "/api/ui/knowledge/doc-open");
+  await inW(W1, () => setHarnessRule({ kind: "tool", id: "knowledge_get", subject: { kind: "agents", id: "" } }, "forbid", null, { actor: "boss" }));
+  const f1b = await rest(jobTok, "GET", "/api/ui/knowledge/doc-open");
+  await inW(W1, () => setHarnessRule({ kind: "tool", id: "knowledge_get", subject: { kind: "agents", id: "" } }, null, null, { actor: "boss" }));
+  chk("★ F1 금지로 배정한 도구는 에이전트의 작업 토큰이 REST 로 불러도 막힌다(배정 전에는 됐다)", f1a.status === 200 && f1b.status === 403 && f1b.json?.code === "tool_forbidden", [f1a.status, f1b]);
 
   // ══════════ T 좁은 토큰 · 도는 중에 바뀐 설정 ══════════
   const r12 = await open({ conv: "c12" }), b12 = await ask(r12.id, "browser", "");

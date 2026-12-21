@@ -9,6 +9,7 @@ import express from "express";
 import { runSchedulerTickOnce } from "./scheduler/engine.js";
 import { seedDefaultContent } from "./org/delivery/seed-content.js";
 import { requireAppTool } from "./apps/principal.js";
+import { lentCall, lentView } from "./v6/record/access-spec.js";
 import { appRegrantError } from "./apps/app-consent-gap.js";   // #1644 — 앱 주체의 scope 가 예전 범위 동의라 막힌 것이면 «다시 동의»
 import { pruneCallLog } from "./org/policies/call-log-prune.js";
 import { getRuntimeConfig } from "./org/store/runtime-config.js";
@@ -457,7 +458,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
       // /api/ui 응답은 전부 비공개(토큰 발급 평문 포함) — 프록시/브라우저 캐시 금지.
       res.setHeader("Cache-Control", "no-store");
       //  #5100 앱 맥락 범위 — 앱 토큰(앱 서버 · 앱 작업이 부르는 REST)이면 그 앱의 읽기 범위 안에서 돌린다. 앱 토큰이 아니면 그대로.
-      res.json(await runWithAppReadScope(user, () => cap.handler(input, user, {
+      const out = await runWithAppReadScope(user, () => cap.handler(input, user, {
         source: "web",
         actor: caller.userId || caller.email,
         // 세션(#852) — REST(스크립트)도 x-lively-session 을 실으면 MCP 와 같은 규칙으로 기록된다(형식 검증 + 소비처 canAttach).
@@ -470,7 +471,9 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
         incognito, // #1007+ — me 가 mode 반환
         viewer: viewerOf(user), // #1291 — 열람 신원. MCP 어댑터와 같은 규칙(v2: admin 도 특권이 아니다 — 우회는 긴급열람으로만).
         client: clientFromHeaders(req.headers), // 웹 화면 표식 — 서술 형식의 사람 판정(데스크톱 앱 · 토큰 로그인 웹은 쿠키가 아니라 토큰으로 온다)
-      })));
+      }));
+      //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다(MCP 어댑터와 같다).
+      res.json(lentCall(caller, user) ? lentView(cap.name, out) : out);
     });
     for (const path of mount.paths) {
       if (mount.method === "GET") app.get(path, ...mwCap(cap), handler);

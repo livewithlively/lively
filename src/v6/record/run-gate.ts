@@ -57,7 +57,7 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
   if (user.userId !== run.identity.memberId) return refuse("identity_changed", "이 실행의 신원이 바뀌었습니다. 새 토큰으로 이어야 합니다");
   if (run.identity.kind === "member" && !(await hasPersonalUse(run.agentId, user.userId))) return refuse("consent_revoked", "본인이 이 에이전트의 개인 권한 사용을 거뒀습니다");
 
-  const { tools, resourceOnly } = await ceilingOf(agent, run);
+  const { tools, resourceOnly, needsMe } = await ceilingOf(agent, run);
   const resource = resourceOfCall(tool, facts.args);
   if (resource && run.identity.kind === "agent" && tools.has(tool)) {
     const own = !resourceOnly.has(tool) && (await resourceSeenBy(resource, run.identity.memberId)).ok;
@@ -68,9 +68,12 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
       if (g && lender && (await resourceSeenBy(resource, lender.userId)).ok) { await usedLent(g, run); return lender; }
     }
   }
-  if (!tools.has(tool) || resourceOnly.has(tool)) return refuse("not_in_ceiling", `이 실행은 '${tool}' 도구를 쓸 수 없습니다. 꼭 필요하면 ${ACCESS_TOOL} 로 무엇이 왜 필요한지 밝혀 청합니다`);
+  if (!tools.has(tool) || resourceOnly.has(tool)) return refuse("not_in_ceiling", needsMe.has(tool) ? `'${tool}' 은(는) 본인 이름으로 적거나 바꾸는 도구라 본인의 허락이 먼저입니다. ${ACCESS_TOOL} 로 청합니다`
+    : `이 실행은 '${tool}' 도구를 쓸 수 없습니다. 꼭 필요하면 ${ACCESS_TOOL} 로 무엇이 왜 필요한지 밝혀 청합니다`);
   if (run.privateOwner && run.identity.kind === "agent" && facts.writes !== false && !ALWAYS_TOOLS.includes(tool)) {
     return refuse("private_read", "이 실행은 개인 자료를 읽었습니다. 그 내용이 공용 기록으로 새지 않도록 라이블리에 적거나 바깥에 쓰는 도구는 막혀 있습니다. 답으로만 전하세요");
   }
+  //  본인 이름으로 쓰는 허용을 썼다고 적는다 — 본인이 목록에서 몇 번 쓰였는지 본다.
+  if (run.identity.kind === "member" && facts.writes !== false && !ALWAYS_TOOLS.includes(tool)) { const g = await findGrant(run, tool, ANY); if (g?.kind === "act") await markGrantUsed(g.id); }
   return user;
 }

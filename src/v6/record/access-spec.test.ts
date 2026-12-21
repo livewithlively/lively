@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { D1, T1, U1, U1_MATCHED, U3_COLLEAGUE } from "../../agent-runtime/examples.js";
 import {
-  josa, ANY, PUBLISH, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isPersonalCapability, kindOfAccess, onlyMember, parseResource, provenMember,
+  josa, plainText, lentCall, lentView, ANY, PUBLISH, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isPersonalCapability, kindOfAccess, onlyMember, parseResource, provenMember,
   resourceOfCall, toolsOfCapability, withinPlace, REASON_MAX,
 } from "./access-spec.js";
 
@@ -58,6 +58,7 @@ test("선택지 — 빌려주는 허용에는 «계속» 이 없고, 바깥 사�
   assert.deepEqual(choicesOf("data", all), ["once", "conversation", "deny"], "★ 남의 열람권에 «계속 허용» 이 붙었다");
   assert.deepEqual(choicesOf("personal", all), ["once", "conversation", "deny"]);
   assert.deepEqual(choicesOf("publish", all), ["once", "deny"]);
+  assert.deepEqual(choicesOf("act", all), ["once", "conversation", "deny"], "★ 본인 이름으로 쓰기에 «계속 허용» 이 붙었다");
   assert.deepEqual(choicesOf("data", { ...all, external: true }), ["once", "deny"]);
   assert.deepEqual(choicesOf("tool", { ...all, external: true }), ["once", "conversation", "always", "deny"], "손발은 답을 누가 보는지와 상관없다");
   assert.deepEqual(choicesOf("tool", { conversation: false, external: false, standing: false }), ["once", "deny"]);
@@ -87,10 +88,25 @@ test("이유 글 — 한 줄로 접고 채널 알림 · 꾸밈을 걷는다", ()
   assert.equal(cleanReason("  보고서에\n\n필요합니다 <!channel> @here *꼭* "), "보고서에 필요합니다 꼭");
   assert.equal(cleanReason("가".repeat(2000)).length, REASON_MAX);
   assert.equal(cleanReason(undefined), "");
+  assert.equal(cleanReason("<!subteam^S01|팀> <@U1> <#C1|방> <https://a.example/x|여기> <mailto:a@b.c|메일> 결과"), "결과", "★ 메신저가 부름 · 링크로 읽는 묶음이 남았다");
+  assert.equal(cleanReason("매출 < 100 이고 이익 > 0"), "매출 ‹ 100 이고 이익 › 0");
+  assert.equal(plainText("연결_이름 *그대로*", 50), "연결_이름 *그대로*", "제목의 밑줄 · 별표는 지우지 않는다");
 });
 
 test("조사 — 받침 · 닫는 괄호와 따옴표 · 한글로 끝나지 않는 이름", () => {
   const cases: Array<[string, string]> = [["리브", "가"], ["라온", "이"], ["전환 담당", "이"], ["지식 «4분기 매출 계획(초안)»", "이"], ["지식 «메모»", "가"], ["Liv", "이(가)"], ["판 3", "이(가)"], ["", "이(가)"], ["»)", "이(가)"]];
   for (const [w, want] of cases) assert.equal(josa(w, "이", "가"), want, `«${w}»`);
   assert.equal(josa("프로젝트 «개편»", "을", "를"), "을");
+});
+
+test("빌려준 자료 하나 — 남길 칸만 남는다 · 새로 생긴 칸은 빠진다 · 다른 도구의 답은 그대로", () => {
+  const out = { knowledge: { name: "a", title: "가", body_md: "본문", links: { outgoing: [{ title: "이웃" }] }, sources: [{ title: "출처" }], children: [{ title: "하위" }], ancestors: [{ title: "위" }], parent_name: "위" , brand_new: "이웃" }, contradicts_warning: "이웃과 모순", review_hint: "이웃", body_range: { total: 3 } };
+  assert.deepEqual(lentView("knowledge_get", out), { knowledge: { name: "a", title: "가", body_md: "본문" }, body_range: { total: 3 } });
+  assert.deepEqual(lentView("project_get_v6", { project: { id: 1, name: "개편", tasks: [{ id: 2 }], knowledge: [{ title: "이웃" }], edges: [1], repos: ["r"] }, access: { mode: "x" } }), { project: { id: 1, name: "개편", tasks: [{ id: 2 }] } });
+  assert.deepEqual(lentView("task_detail_v6", { task: { id: 2, name: "일", sessions: [{ title: "세션" }], subtasks: [] }, links: [{ title: "이웃" }], feed: [{ body: "댓글" }], members: [{ id: "u" }] }), { task: { id: 2, name: "일" }, feed: [{ body: "댓글" }] });
+  assert.deepEqual(lentView("source_get", { source: { id: 3, title: "자료", body_md: "본문", knowledge: [{ title: "이웃" }], parent: { title: "위" }, replies: [1] } }), { source: { id: 3, title: "자료", body_md: "본문" } });
+  assert.deepEqual(lentView("browser_read", { text: "글" }), { text: "글" });
+  for (const x of [null, undefined, "글", 3]) assert.equal(lentView("knowledge_get", x), x);
+  const me = { run: { run: "r1" } }, narrow = { run: { run: "r1", grant: "3" } };
+  assert.deepEqual([lentCall(me, me), lentCall(me, { ...me }), lentCall(narrow, narrow), lentCall({}, {}), lentCall(null, {})], [false, true, true, false, false]);
 });

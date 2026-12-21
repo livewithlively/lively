@@ -26,7 +26,8 @@ function placeSection(o: RunInstructionsInput): string {
   const who = oneLine(o.requesterName, 40) || "요청한 사람";
   const lines: string[] = [];
   if (o.mode === "autonomous") lines.push("- 사람이 지켜보고 있지 않은 업무다. 물어야 할 것이 있으면 추측으로 진행하지 말고 question_raise 로 남긴다.");
-  else if (o.identity === "member") lines.push(`- 본인 확인이 끝난 ${who} 님과의 1:1 대화다. 도구는 ${who} 님의 권한으로 읽는다. 답은 ${who} 님만 본다.`);
+  else if (o.identity === "member") lines.push(`- 본인 확인이 끝난 ${who} 님과의 1:1 대화다. 도구는 ${who} 님의 권한으로 읽는다. 답은 ${who} 님만 본다.`,
+    `- 라이블리에 무엇을 적거나 바꾸면 ${who} 님 이름으로 남는다. 부탁받은 일에 필요하면 ${ACCESS_TOOL} 로 그 도구를 청해 허락을 받은 뒤에 한다.`);
   else if (o.audience.scope === "person") lines.push(`- ${who} 님과의 1:1 대화다. 도구는 네 권한으로 읽는다. ${who} 님만 볼 수 있는 자료는 청해서 허락받은 것만 읽는다.`);
   else lines.push("- 여럿이 함께 보는 자리다. 도구는 네 권한으로 읽는다. 여기 있는 사람의 개인 자료 · 계정은 본인이 허락한 것만 쓴다.");
   const s = o.requester.actor.standing;

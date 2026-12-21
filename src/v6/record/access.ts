@@ -14,7 +14,7 @@ import { effectiveScopes } from "../../auth/permissions.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import type { ActorRef, ApprovalAsk, ApprovalChoice, Audience, AuthorizeInput, AuthorizeResult, DecideResult } from "../../agent-runtime/contract.js";
 import {
-  josa, ANY, PENDING_MAX, PUBLISH, GRANT_TTL_MS, REQUEST_TTL_MS, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isLent, isOnlyMember, kindOfAccess, onlyMember,
+  josa, plainText, REASON_WITHHELD, ANY, PENDING_MAX, PUBLISH, GRANT_TTL_MS, REQUEST_TTL_MS, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isLent, isOnlyMember, kindOfAccess, onlyMember,
   parseResource, provenMember, toolsOfCapability, withinPlace, type AccessKind,
 } from "./access-spec.js";
 import { mayWrite, normalizeWrites } from "./agent-spec.js";
@@ -36,11 +36,12 @@ const grantOf = (r: Row): Grant => ({
 const approvalId = (id: unknown): string => `a${String(id)}`;
 const rowIdOf = (approval: string): number | null => { const m = /^a([1-9]\d{0,14})$/.exec(String(approval)); return m ? Number(m[1]) : null; };
 
-type RunScope = Pick<RunRow, "runId" | "conversationId" | "agentId" | "requesterKey">;
+type RunScope = Pick<RunRow, "runId" | "conversationId" | "agentId" | "requesterKey" | "requesterMember">;
 //  살아 있는 허용 — 만료 · 철회를 표에서 그때그때 읽는다. 다른 요청자 · 다른 대화 · 다른 실행의 것은 이 조건에서 걸러진다.
+//   빌려준 것이면 빌려준 사람이 지금의 요청자여야 한다 — 같은 메신저 계정이 다른 구성원에게 다시 이어졌거나 본인 확인이 풀렸으면 앞 사람의 열람권을 쓰지 못한다.
 const LIVE_SQL = `ended_at IS NULL AND expires_at > now() AND agent_id = $1 AND requester_key = $2
-  AND ((lifetime = 'once' AND run_id = $3) OR (lifetime = 'conversation' AND conversation_id = $4))`;
-const scopeArgs = (r: RunScope): unknown[] => [r.agentId, r.requesterKey, r.runId, r.conversationId];
+  AND ((lifetime = 'once' AND run_id = $3) OR (lifetime = 'conversation' AND conversation_id = $4)) AND (lender IS NULL OR lender = $5)`;
+const scopeArgs = (r: RunScope): unknown[] => [r.agentId, r.requesterKey, r.runId, r.conversationId, r.requesterMember];
 
 /** 이 실행에 지금 살아 있는 허용 전부. */
 export async function liveGrants(run: RunScope): Promise<Grant[]> {
@@ -49,17 +50,17 @@ export async function liveGrants(run: RunScope): Promise<Grant[]> {
 /** 번호로 — 이 실행의 것이고 지금 살아 있을 때만. */
 export async function liveGrantById(id: string, run: RunScope): Promise<Grant | null> {
   if (!/^[1-9]\d{0,14}$/.test(id)) return null;
-  const r = (await itemsPool.query(`SELECT ${G_COLS} FROM agent_access_grant WHERE ${LIVE_SQL} AND id = $5`, [...scopeArgs(run), id])).rows[0] as Row | undefined;
+  const r = (await itemsPool.query(`SELECT ${G_COLS} FROM agent_access_grant WHERE ${LIVE_SQL} AND id = $6`, [...scopeArgs(run), id])).rows[0] as Row | undefined;
   return r ? grantOf(r) : null;
 }
 /**
  * 이 실행이 그 도구로 그 대상을 여는 허용 — 답을 볼 사람이 «이 자리» 이거나 «본인만» 인 것 가운데, 이 자리의 것을 먼저 쓴다(본인만의 허용을 쓰면 답이 그 사람에게만 간다).
  */
-export async function findGrant(run: RunScope & Pick<RunRow, "audience" | "requesterMember">, capability: string, resource: string): Promise<Grant | null> {
+export async function findGrant(run: RunScope & Pick<RunRow, "audience">, capability: string, resource: string): Promise<Grant | null> {
   const place = audienceKey(run.audience);
   const own = run.requesterMember ? audienceKey(onlyMember(run.requesterMember)) : place;
   const r = (await itemsPool.query(
-    `SELECT ${G_COLS} FROM agent_access_grant WHERE ${LIVE_SQL} AND capability = $5 AND resource = $6 AND audience_key = ANY($7) ORDER BY (audience_key = $8) DESC, id DESC LIMIT 1`,
+    `SELECT ${G_COLS} FROM agent_access_grant WHERE ${LIVE_SQL} AND capability = $6 AND resource = $7 AND audience_key = ANY($8) ORDER BY (audience_key = $9) DESC, id DESC LIMIT 1`,
     [...scopeArgs(run), capability, resource, [place, own], place])).rows[0] as Row | undefined;
   return r ? grantOf(r) : null;
 }
@@ -67,12 +68,15 @@ export async function findGrant(run: RunScope & Pick<RunRow, "audience" | "reque
 export async function hasWriteGrant(runId: string, bridge: string, channel: string): Promise<boolean> {
   const run = await loadRun(runId);
   if (!run || run.closed) return false;
-  const r = (await itemsPool.query(`SELECT 1 FROM agent_access_grant WHERE ${LIVE_SQL} AND kind = 'external_write' AND resource = $5 LIMIT 1`, [...scopeArgs(run), `bridge:${bridge}/${channel}`])).rows[0];
+  const r = (await itemsPool.query(`SELECT 1 FROM agent_access_grant WHERE ${LIVE_SQL} AND kind = 'external_write' AND resource = $6 LIMIT 1`, [...scopeArgs(run), `bridge:${bridge}/${channel}`])).rows[0];
   return !!r;
 }
 export async function markGrantUsed(id: string): Promise<void> {
   await itemsPool.query(`UPDATE agent_access_grant SET used_at = now(), used_n = used_n + 1 WHERE id = $1`, [id]);
 }
+
+/** 승인 화면에 나가는 이름 — 남이 지은 제목이라 부름 · 링크로 읽히는 것을 걷는다. */
+const named = (s: unknown): string => plainText(s, 120);
 
 // ── 자료 ───────────────────────────────────────────────────────────────────────────────────
 /** 그 자료가 있고 이 구성원에게 보이나. 이름표는 보이는 사람에게만 준다. */
@@ -83,14 +87,14 @@ export async function resourceSeenBy(resource: string, memberId: string): Promis
   const [{ canSeeKnowledge, canSeeProjectRow }, { canSeeSource }] = await Promise.all([import("../visibility.js"), import("../source-store.js")]);
   if (r.type === "knowledge") {
     const k = (await itemsPool.query(`SELECT title, name FROM knowledge WHERE name = $1`, [r.id])).rows[0] as { title: string | null; name: string } | undefined;
-    return k && (await canSeeKnowledge(r.id, memberId)) ? { ok: true, label: `지식 «${k.title || k.name}»` } : none;
+    return k && (await canSeeKnowledge(r.id, memberId)) ? { ok: true, label: `지식 «${named(k.title || k.name)}»` } : none;
   }
   if (r.type === "source") {
     const s = (await itemsPool.query(`SELECT title, name FROM source WHERE id = $1`, [Number(r.id)])).rows[0] as { title: string | null; name: string | null } | undefined;
-    return s && (await canSeeSource(Number(r.id), memberId)) ? { ok: true, label: `자료 «${s.title || s.name || r.id}»` } : none;
+    return s && (await canSeeSource(Number(r.id), memberId)) ? { ok: true, label: `자료 «${named(s.title || s.name || r.id)}»` } : none;
   }
   const p = (await itemsPool.query(`SELECT name, level FROM project WHERE id = $1`, [Number(r.id)])).rows[0] as { name: string; level: string | null } | undefined;
-  return p && (await canSeeProjectRow(Number(r.id), memberId)) ? { ok: true, label: `${p.level === "project" || !p.level ? "프로젝트" : "태스크"} «${p.name}»` } : none;
+  return p && (await canSeeProjectRow(Number(r.id), memberId)) ? { ok: true, label: `${p.level === "project" || !p.level ? "프로젝트" : "태스크"} «${named(p.name)}»` } : none;
 }
 /** 긴급 열람 중인 사람의 열람권은 빌리지 않는다 — 잠깐 연 문으로 읽은 것이 에이전트의 답으로 나가지 않게. */
 async function openedByEmergency(memberId: string): Promise<boolean> {
@@ -143,9 +147,15 @@ async function weigh(run: RunRow, agent: Row, capability: string, resource: stri
   }
   const ceiling = await ceilingOf(agent, run);
   if (toolsOfCapability(capability).some((t) => ceiling.forbidden.has(t))) return deny("forbidden", "이 워크스페이스가 이 에이전트에게 금지한 일입니다");
-  const name = String(agent.name), by = `«${name}»${josa(name, "이", "가")}`, me = run.requesterMember;
+  const name = named(agent.name), by = `«${name}»${josa(name, "이", "가")}`, me = run.requesterMember;
   if (kind === "tool") {
     if (ceiling.tools.has(capability) && !ceiling.resourceOnly.has(capability)) return { effect: "allow" };
+    //  에이전트의 손발에는 있지만 본인 이름으로 쓰는 일이라 본인에게 묻는다 — «내 권한으로 읽게 하기» 는 읽는 것만의 동의다.
+    if (ceiling.needsMe.has(capability)) {
+      if (!me) return deny("identity_not_proven", PROVE_FIRST);
+      const tool = await toolTitle(capability);
+      return { kind: "act", label: `${by} 회원님 이름으로 ${tool} 도구를 쓰려고 합니다`, what: `본인 이름으로 ${tool} 도구 쓰기`, approver: me, standing: false, lender: me };
+    }
     const judge = await toolJudge(agent);
     if (!judge) return deny("forbidden", "이 에이전트의 손발은 바꿀 수 없게 정해져 있습니다");
     //  손발을 아직 정하지 않은 옛 에이전트는 목록을 처음 적는 것이 종전 앱 작업의 도구를 지운다 — «계속» 은 설정 화면에서만 한다.
@@ -221,8 +231,11 @@ export async function authorize(i: AuthorizeInput): Promise<AuthorizeResult> {
   const w = await weigh(run, agent, capability, resource);
   if ("effect" in w) return w;
   if (await findGrant({ ...run, audience: i.audience }, capability, resource)) return { effect: "allow" };
-  const reason = cleanReason(i.reason);
-  if (!reason) return deny("reason_required", "왜 필요한지 한 문장으로 적어야 청할 수 있습니다");
+  const said = cleanReason(i.reason);
+  if (!said) return deny("reason_required", "왜 필요한지 한 문장으로 적어야 청할 수 있습니다");
+  //  다른 사람(책임자 · 관리자)에게 묻는 이유에 개인 자료의 내용이 실려 나가지 않게 한다 — 답을 본인에게만 보내도 이유 글이 채널과 판정함에 올라가면 새는 것은 같다.
+  const holdsPrivate = run.privateOwner !== null || run.identity.kind === "member" || run.audience.scope === "person";
+  const reason = holdsPrivate && !isLent(w.kind) ? REASON_WITHHELD : said;
   const aKey = audienceKey(i.audience);
   const refused = (await itemsPool.query(
     `SELECT 1 FROM agent_access_request WHERE status = 'denied' AND agent_id = $1 AND requester_key = $2 AND capability = $3 AND resource = $4 AND audience_key = $5

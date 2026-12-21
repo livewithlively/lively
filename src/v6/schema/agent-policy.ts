@@ -76,7 +76,7 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       expires_at TIMESTAMPTZ NOT NULL);
     ${ensureCheck("agent_access_request", {
-      agent_access_request_kind_chk: "kind IN ('tool','data','personal','external_write','publish')",
+      agent_access_request_kind_chk: "kind IN ('tool','act','data','personal','external_write','publish')",
       agent_access_request_status_chk: "status IN ('pending','granted','denied','expired')",
       agent_access_request_choice_chk: "choice IS NULL OR choice IN ('once','conversation','always','deny')",
       agent_access_request_decided_chk: "status NOT IN ('granted','denied') OR (decided_by IS NOT NULL AND decided_at IS NOT NULL AND choice IS NOT NULL)",

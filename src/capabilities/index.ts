@@ -9,6 +9,7 @@ import { capMutates, capNeed, capAllowed, capDenialText } from "./cap-permission
 import { viewerOf } from "./principal.js";
 import { assertRequestEnumParity } from "../http/rest-util.js";
 import { requireMcpTool, appMcpHidden } from "../apps/principal.js";
+import { lentCall, lentView } from "../v6/record/access-spec.js";
 import { assertAppContextSafeTool } from "../apps/app-context.js";   // #5100 앱 맥락 범위 — 범위를 못 지키는 도구
 import { agentFromExtra, sessionFromExtra, readOnlyFromExtra, nestedFromExtra } from "../org/auth/agent-identity.js";
 import { requireSessionWriter } from "../sessions/session-identity-guard.js";   // #4135 — 남의 세션에서 다른 사람 로그인으로 쓰는 것을 멈춘다
@@ -338,7 +339,9 @@ export function registerMcpCapabilities(
         if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(u.userId, session);
         //  #6123 — 그 세션 안에서 띄운 안쪽 실행의 호출인가(x-lively-nested). 세션 도구가 바깥 세션에 적용하지 않는다(nested-caller.ts).
         const nested = nestedFromExtra(extra) || undefined;
-        const out = await cap.handler(args, u, { source: "mcp", actor: caller.userId, agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
+        const raw = await cap.handler(args, u, { source: "mcp", actor: caller.userId, agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
+        //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다 — 딸려 오는 이웃의 이름은 빌려준 것이 아니다.
+        const out = lentCall(caller, u) ? lentView(cap.name, raw) : raw;
         // #4993 — 그림(스크린샷)이 든 결과는 조각으로 낸다. 훅이 없거나 null 이면 종전대로 JSON 글 한 덩어리.
         const parts = cap.mcpContent ? cap.mcpContent(out) : null;
         return parts && parts.length ? { content: parts } : json(out);
@@ -385,12 +388,12 @@ export function buildToolCandidates(): ToolCandidate[] {
       defaultExposed: cap.expose.mcp, kind: "capability", inputSchema: toInputSchema(cap.input),
       alwaysLoadDefault: cap.meta?.["anthropic/alwaysLoad"] === true,
       autoApproveDefault: builtinAutoApproveDefault(cap.name),
-      scope: cap.scope ?? null,
+      scope: cap.scope ?? null, mutates: isReadOnlyBlocked(cap),
     });
   }
   for (const d of DB_TOOLS) out.push({
     name: d.name, title: d.title, description: d.description,
-    defaultExposed: true, kind: "db", inputSchema: d.inputSchema, alwaysLoadDefault: false, autoApproveDefault: builtinAutoApproveDefault(d.name),
+    defaultExposed: true, kind: "db", inputSchema: d.inputSchema, alwaysLoadDefault: false, mutates: false,   // DB 조회 3종 — 읽기 전용 트랜잭션이다 autoApproveDefault: builtinAutoApproveDefault(d.name),
   });
   return out;
 }

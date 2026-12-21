@@ -9,7 +9,7 @@ export const CHOICE_LABEL: Readonly<Record<Choice, string>> = { once: '이번만
 export const CHOICE_DONE: Readonly<Record<Choice, string>> = {
   once: '이번 일에만 허용했어요', conversation: '이 대화에서 허용했어요', always: '계속 허용했어요. 에이전트의 설정이 바뀌었어요', deny: '거절했어요',
 };
-export const ACCESS_KIND_LABEL: Readonly<Record<string, string>> = { tool: '도구 쓰기', data: '자료 읽기', personal: '내 계정 쓰기', external_write: '바깥에 글쓰기', publish: '답 공개' };
+export const ACCESS_KIND_LABEL: Readonly<Record<string, string>> = { tool: '도구 쓰기', act: '내 이름으로 쓰기', data: '자료 읽기', personal: '내 계정 쓰기', external_write: '바깥에 글쓰기', publish: '답 공개' };
 const ORDER: readonly Choice[] = ['once', 'conversation', 'always', 'deny'];
 /** 누를 수 있는 답 — 서버가 준 것만, 좁은 것부터. 거절은 맨 끝이다. */
 export const choicesOf = (x: J): Choice[] => ORDER.filter((c) => Array.isArray(x?.choices) && x.choices.includes(c));

@@ -145,18 +145,25 @@ export async function requireAppTool(user: LivelyUser, toolName: string, facts: 
   }
   //  실행 토큰 — 구울 때의 상한(위)을 지났어도 지금 다시 본다: 실행이 열려 있나 · 허용이 살아 있나 · 그 사이 손발에서 빠졌나(v6/record/run-gate).
   if (user.run) return (await import("../v6/record/run-gate.js")).requireRunTool(user, toolName, facts);
+  //  에이전트의 작업 토큰은 MCP 로 막힌 도구를 REST 로도 부르지 못한다. 사람의 토큰은 여기서 막지 않는다(화면 · 스크립트는 그 사람이 하는 일이다 — 아래 requireMcpTool).
+  if (user.toolCeiling != null && !user.appId) await refuseForbidden(user, toolName);
   return user;
+}
+
+/** 워크스페이스가 이 사람 · 이 에이전트에게 금지로 배정한 도구인가(#6666 org_harness_rule). */
+async function refuseForbidden(user: LivelyUser, toolName: string): Promise<void> {
+  const { forbiddenToolsFor } = await import("../org/store/harness-rules.js");
+  if ((await forbiddenToolsFor(user)).includes(toolName)) throw new HttpError(403, `워크스페이스가 '${toolName}' 도구를 쓰지 않기로 정했습니다 — 관리자가 에이전트 자산의 배정에서 바꿉니다`, { body: { code: "tool_forbidden" } });
 }
 
 /**
  * AI 가 MCP 로 부르는 도구의 문 — 앱 · 실행의 판정(위)에 더해, 워크스페이스가 이 사람 · 이 에이전트에게 금지로 배정한 도구를 막는다(#6666 org_harness_rule).
- *  도구 목록에서도 빠지지만(boot/mcp-transport) 그것은 보이는 것이고 경계는 여기다. REST(사람의 화면 · 스크립트)에는 걸지 않는다.
+ *  도구 목록에서도 빠지지만(boot/mcp-transport) 그것은 보이는 것이고 경계는 여기다. 사람이 REST(화면 · 스크립트)로 하는 일에는 걸지 않는다.
  */
 export async function requireMcpTool(user: LivelyUser, toolName: string, facts: { args?: unknown; writes?: boolean } = {}): Promise<LivelyUser> {
   requireAppToolMcp(user, toolName);
   const as = await requireAppTool(user, toolName, facts);
-  const { forbiddenToolsFor } = await import("../org/store/harness-rules.js");
-  if ((await forbiddenToolsFor(user)).includes(toolName)) throw new HttpError(403, `워크스페이스가 '${toolName}' 도구를 쓰지 않기로 정했습니다 — 관리자가 에이전트 자산의 배정에서 바꿉니다`, { body: { code: "tool_forbidden" } });
+  if (user.toolCeiling == null) await refuseForbidden(user, toolName);   // 상한이 실린 토큰은 위에서 이미 봤다
   return as;
 }
 
