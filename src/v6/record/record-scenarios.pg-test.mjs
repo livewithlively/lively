@@ -305,6 +305,14 @@ try {
       iso(fresh.updated_at) === iso(after.updated_at) && iso(fresh.updated_at) !== iso(seen.updated_at) && stale.status === 409 && stale.extra?.updated_at === iso(after.updated_at)
       && after.plan.some((l) => l.body === "다른 창에서 더한 줄") && !after.plan.some((l) => l.body === "옛 화면에서 고친 줄") && after.note_md !== "옛 판"
       && iso(nextOk.updated_at) !== iso(after.updated_at) && newDay.plan === 1, { fresh: fresh.updated_at, seen: seen.updated_at, after: after.updated_at, stale: stale.extra, plan: after.plan.map((l) => l.body) });
+    //  끝냄 표시만 바꾼 것(check)도 그날의 판을 올린다 — 옛 판을 보고 통째로 맞추는 저장이 그 표시를 되돌리지 않는다
+    const cur = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
+    const open1 = cur.plan.find((l) => !l.done);
+    if (open1) await h.call(who.sales(T("2027-05-04", 13)), "scrum_write", { check: [{ id: open1.id, done: true }] });
+    if (open1) await h.blocked(who.sales(T("2027-05-04", 14)), "scrum_write", { day: "2027-05-04", plan: cur.plan.map((l) => ({ id: l.id, body: l.body, done: !!l.done })), base_updated_at: iso(cur.updated_at) }, "stale", "P6 옛 판을 보고 끝냄 표시를 되돌린다");
+    const cur2 = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
+    chk("P6 끝냄 표시만 바꿔도 판이 오른다 · 옛 판의 저장은 그 표시를 되돌리지 않는다",
+      !!open1 && cur2.plan.find((l) => l.id === open1.id)?.done === true && iso(cur2.updated_at) !== iso(cur.updated_at), { open1, before: cur.updated_at, after: cur2.updated_at, plan: cur2.plan });
     //  같은 사람이 같은 날을 동시에 처음 쓴다(탭 둘 · 화면과 세션) — 둘 다 되고 그날은 하나다
     const both = await Promise.allSettled([call("scrum_write", who.sales(T("2027-05-05")), { day: "2027-05-05", plan: [{ body: "동시에 쓴 첫째" }] }), call("scrum_write", who.sales(T("2027-05-05")), { day: "2027-05-05", plan: [{ body: "동시에 쓴 둘째" }] })]);
     const dayRows = (await itemsPool.query(`SELECT count(*)::int AS n FROM scrum_entry WHERE owner='m-sales' AND day='2027-05-05'`)).rows[0];

@@ -235,8 +235,8 @@ function doFlush(key?: any, keepalive?: boolean) {
       if (now) later[key] = { table: now.table, match: now.match, fields: Object.assign({}, later[key] && later[key].fields, now.fields) };
       pend[key] = { table: p.table, match: p.match, fields: p.fields, op: p.op, ver: p.ver, merged: p.merged, mine: p.mine, exact: true };
     } else {
-      //  서버가 거절했다(쓰지 않았다) — 그 사이 고친 것과 합쳐 새 열쇠로 다시.
-      pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.fields, now && now.fields) };
+      //  서버가 거절했다(쓰지 않았다) — 그 사이 고친 것과 합쳐 새 열쇠로 다시. 합쳐 보낸 것이면 합치기 전의 내 글로(다음 저장이 다시 합친다 — 합친 글에 든 남의 줄을 내 줄로 여기지 않게).
+      pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, now && now.fields) };
     }
     keepDrafts();
     setSaveState(err);
@@ -360,7 +360,7 @@ function mergeStale(key: string, p: any): Promise<void> {
     flush(key);
   }, function (err: any) {
     var now = pend[key];
-    pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.fields, now && now.fields) };
+    pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, now && now.fields) };   // 다시 읽지 못했다 — 내 글로 두고 다시(위와 같은 까닭)
     setSaveState(err);
     clearTimeout(flushT[key]);
     flushT[key] = setTimeout(function () { flush(key); }, Math.min(30000, 2000 * Math.pow(2, Math.min(failN, 4))));

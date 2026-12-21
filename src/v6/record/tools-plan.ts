@@ -586,7 +586,8 @@ export function registerPlan(def: Def): void {
       if (l.done !== x.done) {
         await q.upd('scrum_line', { id: l.id }, { done: x.done, done_at: x.done ? c.now : null });
         //  옮겨 온 하루를 주인이 고쳤다 — 이제 주인의 것이다(옮겨 적기의 replace 가 이 표시를 덮지 않게 옮겨 온 표를 뗀다).
-        if (l.imported_from) await q.upd('scrum_entry', { id: l.entry_id }, { imported_from: null, imported_by: null, updated_at: c.now });
+        //  끝냄 표시만 바꿔도 그날의 판(updated_at)을 올린다(#6578) — 옛 판을 보고 통째로 맞추는 저장이 이 표시를 되돌리지 않고 stale 이 되게.
+        await q.upd('scrum_entry', { id: l.entry_id }, l.imported_from ? { imported_from: null, imported_by: null, updated_at: c.now } : { updated_at: c.now });
         checked.push(Number(l.id));
       }
     }

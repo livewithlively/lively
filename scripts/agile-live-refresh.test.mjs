@@ -315,6 +315,23 @@ const SCENARIOS = {
     ok(fx.srv[fx.today][0] && fx.srv[fx.today][0].id === 2, 'edited line lost its place or id: ' + JSON.stringify(fx.srv[fx.today]));
     ok(JSON.stringify(texts(c)) === JSON.stringify(b), 'editor does not show the server lines after leaving it: ' + JSON.stringify({ editor: texts(c), server: b }));
   },
+  // F: a merged save that the server rejects is retried from my own text, not from the merged one — a line deleted elsewhere meanwhile stays deleted.
+  async 'F rejected merged save'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    let rejected = 0;
+    fx.hook = (call) => {
+      if (rejected || call.method !== 'POST' || !call.body || !(call.body.plan || []).some((l) => l.body === '다른 곳에서 적은 줄')) return undefined;
+      rejected = 1;
+      fx.srv[fx.today] = fx.srv[fx.today].filter((l) => l.id !== 50);   // deleted elsewhere meanwhile
+      const e = new Error('거절'); e.status = 400; e.body = { code: 'invalid' }; return Promise.reject(e);
+    };
+    fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });
+    type(c, 0, '화면 검토 끝'); await sleep(20000);
+    const b = fx.srv[fx.today].map((l) => l.body);
+    ok(rejected === 1, 'merged save was never sent');
+    ok(b.includes('화면 검토 끝') && !b.includes('다른 곳에서 적은 줄'), 'line deleted elsewhere came back after a rejected merged save: ' + JSON.stringify(b));
+  },
   // F against a server that does not know base_updated_at yet: saves still go through (as before).
   async 'F old server'(ok) {
     fx.oldServer = true;
