@@ -20,6 +20,12 @@ export const ANY = "*";
 /** 개인 자료로 만든 답을 이 자리에 보이기 — 도구가 아니라 답 자체에 대한 허용이다. */
 export const PUBLISH = "publish";
 /** 에이전트가 권한을 청하는 도구. 실행 토큰의 상한에 늘 든다. */
+/** 받침에 맞는 조사 — 닫는 괄호 · 따옴표는 건너뛰고 본다. 한글로 끝나지 않으면 어느 쪽인지 알 수 없어 둘 다 적는다(«을(를)»). */
+export function josa(word: string, withFinal: string, without: string): string {
+  const last = word.replace(/[\s)\]}»›"'’”.,·…]+$/u, "").slice(-1), code = last ? last.charCodeAt(0) - 0xac00 : -1;
+  return code < 0 || code > 11171 ? `${withFinal}(${without})` : code % 28 ? withFinal : without;
+}
+
 export const ACCESS_TOOL = "access_request";
 /** 도는 에이전트가 사람에게 고르기를 묻는 도구(agent-runtime 이 만든다). 권한을 넓히지 않아 상한에 늘 든다. */
 export const CHOICE_TOOL = "conversation_ask";

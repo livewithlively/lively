@@ -26,8 +26,8 @@ export async function executionAvailability(agentKey: string | null): Promise<Ex
     if (connected) return await connected.availability({ agentKey, requester: null });
     const { workspaceApiKey } = await import("../../ai-runs/live.js");
     if (await workspaceApiKey()) return { available: true, code: "ready", message: "워크스페이스 API 키로 돕니다", fix: null, until: null };
-    return { available: false, code: "no_account", message: "이 에이전트는 워크스페이스 API 키로 도는데 지금은 등록된 키가 없습니다",
-      fix: { who: "admin", text: "관리자가 키를 등록합니다(org_credential_set { kind: \"anthropic_api_key\" } 또는 관리 화면의 서비스 로그인)" }, until: null };
+    return { available: false, code: "no_account", message: "워크스페이스 공용 API 키로 도는데 지금은 등록된 키가 없습니다",
+      fix: { who: "admin", text: "관리자가 관리 화면의 서비스 로그인에 키를 등록하면 돕니다" }, until: null };
   } catch {
     return { available: false, code: "unknown", message: "에이전트를 돌릴 계정이 준비됐는지 확인하지 못했습니다", fix: null, until: null };
   }

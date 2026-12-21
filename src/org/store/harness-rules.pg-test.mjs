@@ -170,6 +170,15 @@ try {
   chk("★ H7 충돌 — 사람에게 금지된 것 · 에이전트에게 금지된 것 모두 1:1 에 실리지 않는다", !dm2.includes("skill:hr-twin-a") && !dm2.includes("skill:hr-all") && dm2.includes("skill:hr-twin-b"), dm2);
   chk("H7 같은 자산을 베끼지 않고 다른 에이전트에도 배정한다", J(ops2.sort()) === J(["opening:hr-tone", "skill:hr-all", "skill:hr-owned"]), ops2);
   const v = (await runAssetsOf(O, null)).find((a) => a.id === "hr-all");
+  //  글로 실리는 스킬 — 대화 세션의 맥락 글과 실행 지시가 함께 쓴다.
+  const { agentMemorySkillsMd, agentSkillOf } = await import(`${D}/v6/record/session-agent.js`);
+  const md = await agentMemorySkillsMd("ops", BOSS, { where: "run" }), livMd = await agentMemorySkillsMd(liv.key, BOSS, { where: "run" });
+  await set("skill", "hr-risky", "agent", "ops", "on"); await set("skill", "hr-owned", "agent", "ops", "forbid");
+  const md2 = await agentMemorySkillsMd("ops", BOSS, { where: "run" });
+  const read1 = [await agentSkillOf("ops", "hr-all"), await agentSkillOf("ops", "hr-owned"), await agentSkillOf("ops", "hr-twin-a"), await agentSkillOf("ops", "hr-risky")].map((x) => x?.id ?? null);
+  await set("skill", "hr-risky", "agent", "ops", null); await set("skill", "hr-owned", "agent", "ops", null);
+  chk("★ H7 배정한 스킬의 절차가 지시에 실린다 · 금지하면 주인이어도 빠진다 · 짝훅이 있는 스킬은 글로 싣지 않는다 · 모두에게 가는 스킬은 글로 싣지 않는다",
+    /본문 hr-all/.test(md) && /본문 hr-owned/.test(md) && !/본문 hr-twin-a/.test(md) && /본문 hr-all/.test(md2) && !/hr-owned/.test(md2) && !/hr-risky/.test(md2) && !/본문 hr-/.test(livMd) && J(read1) === J(["hr-all", null, null, null]), [md, md2, read1]);
   chk("H7 판 — 자산을 고치면 실리는 판이 바뀐다", v.version === String((await getOrgHarnessAsset("hr-all")).version) && await (async () => { await skill("hr-all", { body: "고친 본문" }); return (await runAssetsOf(O, null)).find((a) => a.id === "hr-all").version !== v.version; })());
 
   // ── H8 ──

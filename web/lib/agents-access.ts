@@ -21,6 +21,11 @@ export function leftText(until: string | null | undefined, now: number): string 
   const min = Math.floor(ms / 60_000);
   return min >= 60 ? `${Math.floor(min / 60)}시간 남음` : `${min}분 남음`;
 }
+/** 정할 수 있는 기한 — 지나면 요청이 저절로 끝난다. */
+export function deadlineText(until: string | null | undefined, now: number): string {
+  const left = leftText(until, now);
+  return left.endsWith('남음') ? `${left.replace(/ 남음$/, '')} 안에 정하지 않으면 요청이 끝나요.` : '곧 요청이 끝나요.';
+}
 /** 허용 한 줄의 작은 글 — 어디까지 · 언제까지 · 몇 번 썼나 · 누구의 부탁인가. */
 export function grantLine(g: J, now: number): string {
   return [g?.lifetime === 'once' ? '이번 일에만' : '이 대화에서', leftText(g?.expiresAt, now), Number(g?.used) > 0 ? `${Number(g.used)}번 씀` : '아직 쓰지 않음', g?.requester ? `${g.requester} 님의 부탁` : null].filter(Boolean).join(' · ');

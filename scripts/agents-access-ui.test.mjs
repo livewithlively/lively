@@ -33,6 +33,7 @@ eq([M.choicesOf({ choices: ["forever", "once"] }), M.choicesOf({}), M.choicesOf(
 ok(["once", "conversation", "always", "deny"].every((c) => M.CHOICE_LABEL[c] && M.CHOICE_DONE[c]), "C1 답마다 단추 글과 끝난 뒤의 글이 있다");
 eq([M.leftText(after(24 * 60), NOW), M.leftText(after(61), NOW), M.leftText(after(59), NOW), M.leftText(after(2), NOW)], ["24시간 남음", "1시간 남음", "59분 남음", "2분 남음"], "L1 시간 · 분");
 eq([M.leftText(after(1), NOW), M.leftText(after(0), NOW), M.leftText(after(-5), NOW), M.leftText("", NOW), M.leftText(null, NOW), M.leftText("엉뚱", NOW)], Array(6).fill("곧 끝나요"), "L1 1분 이하 · 지남 · 빈 값 · 못 읽는 값");
+eq([M.deadlineText(after(23 * 60 + 59), NOW), M.deadlineText(after(5), NOW), M.deadlineText(after(0), NOW), M.deadlineText(null, NOW)], ["23시간 안에 정하지 않으면 요청이 끝나요.", "5분 안에 정하지 않으면 요청이 끝나요.", "곧 요청이 끝나요.", "곧 요청이 끝나요."], "L1 정할 수 있는 기한");
 eq(M.grantLine({ lifetime: "once", expiresAt: after(90), used: 0, requester: "유하나" }, NOW), "이번 일에만 · 1시간 남음 · 아직 쓰지 않음 · 유하나 님의 부탁", "G1 이번 일");
 eq(M.grantLine({ lifetime: "conversation", expiresAt: after(30), used: 3 }, NOW), "이 대화에서 · 30분 남음 · 3번 씀", "G1 대화 · 부탁한 사람 없음");
 

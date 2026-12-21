@@ -314,6 +314,7 @@ select.ag-in { padding-right: 28px; }
 }
 
 /* ── 권한 요청 · 허용 · 실행 계정 · 받는 것(#6666) ── */
+.ag-tool > input.ag-sw { width: 34px; height: 20px; }
 .ag-access .ag-judge-f { flex-wrap: wrap; }
 .ag-li.ag-grant, .ag-li.ag-asset { align-items: center; }
 .ag-li.ag-grant > span, .ag-li.ag-asset > span { flex: 1; }

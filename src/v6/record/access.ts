@@ -14,7 +14,7 @@ import { effectiveScopes } from "../../auth/permissions.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import type { ActorRef, ApprovalAsk, ApprovalChoice, Audience, AuthorizeInput, AuthorizeResult, DecideResult } from "../../agent-runtime/contract.js";
 import {
-  ANY, PENDING_MAX, PUBLISH, GRANT_TTL_MS, REQUEST_TTL_MS, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isLent, isOnlyMember, kindOfAccess, onlyMember,
+  josa, ANY, PENDING_MAX, PUBLISH, GRANT_TTL_MS, REQUEST_TTL_MS, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isLent, isOnlyMember, kindOfAccess, onlyMember,
   parseResource, provenMember, toolsOfCapability, withinPlace, type AccessKind,
 } from "./access-spec.js";
 import { mayWrite, normalizeWrites } from "./agent-spec.js";
@@ -132,7 +132,7 @@ const deny = (code: string, message: string): AuthorizeResult => ({ effect: "den
 const NOT_FOUND = "그 자료를 찾지 못했습니다";
 const PROVE_FIRST = "본인 확인이 된 구성원만 자기 자료 · 계정을 쓰게 할 수 있습니다. 라이블리에 이 메신저 계정을 연결한 뒤 다시 부탁해 주세요";
 
-interface Weighed { kind: AccessKind; label: string; approver: string; standing: boolean; lender: string | null }
+interface Weighed { kind: AccessKind; /** 정할 사람에게 보이는 한 문장 */ label: string; /** 허용한 뒤의 목록에 쓰는 이름 */ what: string; approver: string; standing: boolean; lender: string | null }
 /** 청한 것을 잰다 — 이미 되면 allow, 안 되는 것이면 deny, 사람이 정할 것이면 누가 정하는지. authorize 와 decide(누른 순간의 재확인)가 함께 쓴다. */
 async function weigh(run: RunRow, agent: Row, capability: string, resource: string): Promise<AuthorizeResult | Weighed> {
   const can = await grantableTools();
@@ -140,18 +140,20 @@ async function weigh(run: RunRow, agent: Row, capability: string, resource: stri
   if (!kind) return deny("not_delegable", `'${capability}' 은(는) 이 길로 청할 수 없습니다. 관리 설정 · 비밀번호 · 보내기는 사람이 직접 합니다`);
   const ceiling = await ceilingOf(agent, run);
   if (toolsOfCapability(capability).some((t) => ceiling.forbidden.has(t))) return deny("forbidden", "이 워크스페이스가 이 에이전트에게 금지한 일입니다");
-  const name = String(agent.name), me = run.requesterMember;
+  const name = String(agent.name), by = `«${name}»${josa(name, "이", "가")}`, me = run.requesterMember;
   if (kind === "tool") {
     if (ceiling.tools.has(capability) && !ceiling.resourceOnly.has(capability)) return { effect: "allow" };
     const judge = await toolJudge(agent);
     if (!judge) return deny("forbidden", "이 에이전트의 손발은 바꿀 수 없게 정해져 있습니다");
     //  손발을 아직 정하지 않은 옛 에이전트는 목록을 처음 적는 것이 종전 앱 작업의 도구를 지운다 — «계속» 은 설정 화면에서만 한다.
-    return { kind, label: `«${name}» 이(가) ${await toolTitle(capability)} 도구를 쓰려고 합니다`, approver: judge, standing: Array.isArray(agent.tools), lender: null };
+    const tool = await toolTitle(capability);
+    return { kind, label: `${by} ${tool} 도구를 쓰려고 합니다`, what: `${tool} 도구 쓰기`, approver: judge, standing: Array.isArray(agent.tools), lender: null };
   }
   if (kind === "external_write") {
     const r = parseResource(resource)!, [bridge, channel] = r.id.split("/");
     if (mayWrite(agent.writes, bridge, channel) && ceiling.tools.has("bridge_post")) return { effect: "allow" };
-    return { kind, label: `«${name}» 이(가) 바깥 앱의 새 자리(${bridge} · ${channel})에 글을 쓰려고 합니다`, approver: "role:admin", standing: ceiling.tools.has("bridge_post"), lender: null };
+    const place = await placeName(bridge, channel);
+    return { kind, label: `${by} ${place}에 글을 쓰려고 합니다`, what: `${place}에 글쓰기`, approver: "role:admin", standing: ceiling.tools.has("bridge_post"), lender: null };
   }
   //  여기부터는 요청한 본인의 열람권 · 계정을 빌리는 일이다.
   if (kind === "data") {
@@ -159,20 +161,38 @@ async function weigh(run: RunRow, agent: Row, capability: string, resource: stri
     if (!me) return deny("identity_not_proven", PROVE_FIRST);
     const mine = await resourceSeenBy(resource, me);
     if (!mine.ok || (await openedByEmergency(me))) return deny("not_found", NOT_FOUND);
-    return { kind, label: `«${name}» 이(가) 회원님이 볼 수 있는 ${mine.label} 을(를) 읽으려고 합니다`, approver: me, standing: false, lender: me };
+    return { kind, label: `${by} 회원님이 볼 수 있는 ${mine.label}${josa(mine.label, "을", "를")} 읽으려고 합니다`, what: `${mine.label} 읽기`, approver: me, standing: false, lender: me };
   }
   if (!me) return deny("identity_not_proven", PROVE_FIRST);
   if (kind === "personal") {
-    return { kind, label: capability === "browser" ? `«${name}» 이(가) 회원님의 브라우저로 일하려고 합니다` : `«${name}» 이(가) 회원님의 연결된 계정으로 ${await toolTitle(capability)} 을(를) 하려고 합니다`, approver: me, standing: false, lender: me };
+    const tool = capability === "browser" ? "" : await toolTitle(capability);
+    return { kind, label: tool ? `${by} 회원님의 연결된 계정으로 ${tool} 도구를 쓰려고 합니다` : `${by} 회원님의 브라우저로 일하려고 합니다`, what: tool ? `본인 계정으로 ${tool} 도구 쓰기` : "본인 브라우저로 일하기", approver: me, standing: false, lender: me };
   }
   if (!run.privateOwner || audienceKey(run.output) === audienceKey(run.audience)) return { effect: "allow" };   // 좁혀 둔 답이 없다 — 공개를 따로 정할 것이 없다
   if (run.privateOwner !== me) return deny("forbidden", "이 답에 쓴 자료를 빌려준 사람만 공개를 정할 수 있습니다");
-  return { kind, label: `«${name}» 이(가) 회원님의 자료로 만든 답을 이 자리에 올리려고 합니다`, approver: me, standing: false, lender: me };
+  return { kind, label: `${by} 회원님의 자료로 만든 답을 이 자리에 올리려고 합니다`, what: "본인 자료로 만든 답을 그 자리에 올리기", approver: me, standing: false, lender: me };
 }
 async function toolTitle(name: string): Promise<string> {
   const { toolCandidates } = await import("../../mcp/mcp-surface.js");
   const t = toolCandidates().find((c) => c.name === name);
-  return t?.title ? `«${t.title}»(${name})` : `'${name}'`;
+  return `«${String(t?.title || name).replace(/\s*\(v\d+\)$/, "")}»`;
+}
+/**
+ * 바깥 자리의 이름 — 정하는 사람이 번호만 보고 정하지 않게 공개 채널이면 이름을 보인다. 비공개 채널이면 번호만 보인다(청한 자리에 비공개 채널의 이름이 새지 않게).
+ *  이름을 읽지 못하거나 오래 걸리면 번호로 묻는다 — 이름은 거들 뿐이고, 허용이 걸리는 것은 번호다.
+ */
+async function placeName(bridge: string, channel: string): Promise<string> {
+  try {
+    const [{ getBridge }, { readSecretOf }, { slackCall, slackOk, liveSlackApi }] = await Promise.all([import("../../org/bridge/store.js"), import("../../org/bridge/manager.js"), import("../../org/bridge/slack/api.js")]);
+    const row = await getBridge(bridge);
+    const token = row?.transport === "slack_socket" && row.bot_token_ref ? await readSecretOf(row.bot_token_ref) : null;
+    if (token) {
+      const res = await slackCall(token, "conversations.info", { channel }, { json: false }, { ...liveSlackApi(), timeoutMs: 2500 });
+      const c = res.body?.channel as { name?: unknown; is_private?: unknown; is_channel?: unknown } | undefined;
+      if (slackOk(res) && c?.is_channel === true && c.is_private !== true && typeof c.name === "string") return `슬랙 채널 «#${c.name}»`;
+    }
+  } catch { /* 번호로 묻는다 */ }
+  return `다리 «${bridge}» 의 채널 ${channel}`;
 }
 
 const R_COLS = `id, run_id, conversation_id, agent_id, requester, requester_key, kind, capability, resource, audience, audience_key, title, reason, approver, choices, status, choice, decided_by, decided_at, created_at, expires_at`;
@@ -215,10 +235,10 @@ export async function authorize(i: AuthorizeInput): Promise<AuthorizeResult> {
     const waiting = Number((await tx.query(`SELECT count(*)::int AS n FROM agent_access_request WHERE run_id = $1 AND status = 'pending'`, [run.runId])).rows[0].n);
     if (waiting >= PENDING_MAX) return null;
     return (await tx.query(
-      `INSERT INTO agent_access_request(run_id, conversation_id, agent_id, requester, requester_key, kind, capability, resource, audience, audience_key, title, reason, approver, choices, expires_at)
-         VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14::jsonb, now() + ($15::int * interval '1 second')) RETURNING ${R_COLS}`,
+      `INSERT INTO agent_access_request(run_id, conversation_id, agent_id, requester, requester_key, kind, capability, resource, audience, audience_key, title, reason, approver, choices, expires_at, what)
+         VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14::jsonb, now() + ($15::int * interval '1 second'), $16) RETURNING ${R_COLS}`,
       [run.runId, run.conversationId, run.agentId, JSON.stringify(run.requester.actor), run.requesterKey, w.kind, capability, resource, JSON.stringify(i.audience), aKey, w.label, reason, w.approver,
-        JSON.stringify(choices), Math.floor(REQUEST_TTL_MS / 1000)])).rows[0] as Row;
+        JSON.stringify(choices), Math.floor(REQUEST_TTL_MS / 1000), w.what])).rows[0] as Row;
   });
   if (!ask) return deny("too_many", `한 번에 ${PENDING_MAX}개까지만 물을 수 있습니다. 앞서 물은 것의 답을 먼저 기다리세요`);
   return { effect: "approval_required", ...(await askOf(ask)) };
@@ -371,14 +391,14 @@ export async function grantsFor(memberId: string, agentKey: string | null = null
   const who = await activePerson(memberId);
   if (!who) return [];
   const rows = (await itemsPool.query(
-    `SELECT g.*, r.title, r.reason, r.requester, a.key AS agent_key, a.name AS agent_name FROM agent_access_grant g JOIN agent_access_request r ON r.id = g.request_id JOIN agent a ON a.id = g.agent_id
+    `SELECT g.*, r.what, r.reason, r.requester, a.key AS agent_key, a.name AS agent_name FROM agent_access_grant g JOIN agent_access_request r ON r.id = g.request_id JOIN agent a ON a.id = g.agent_id
       WHERE g.ended_at IS NULL AND g.expires_at > now() AND ($1::boolean OR g.lender = $2 OR g.granted_by = $2 OR a.sponsor_member = $2) AND ($3::text IS NULL OR a.key = $3) ORDER BY g.id DESC LIMIT 200`,
     [who.admin, who.id, agentKey])).rows as Row[];
   return rows.map((g) => {
     const requester = g.requester as ActorRef, mine = g.lender === who.id || g.granted_by === who.id || provenMember(requester) === who.id;
     //  남이 빌려준 자료의 이름은 책임자 · 관리자에게도 싣지 않는다 — 거둘 수 있을 만큼(누가 · 언제 · 어떤 종류)만 안다.
     const hide = isLent(g.kind as AccessKind) && !mine;
-    return { id: String(g.id), agent: { key: g.agent_key, name: g.agent_name }, title: hide ? "본인이 빌려준 자료 · 계정" : g.title, reason: hide ? "" : g.reason, kind: g.kind, lifetime: g.lifetime,
+    return { id: String(g.id), agent: { key: g.agent_key, name: g.agent_name }, title: hide ? "본인이 빌려준 자료 · 계정" : g.what, reason: hide ? "" : g.reason, kind: g.kind, lifetime: g.lifetime,
       audienceText: audienceText(g.audience as Audience, provenMember(requester)), requester: requester.displayName || requester.memberId || requester.externalId, lender: g.lender ?? null, grantedBy: g.granted_by,
       grantedAt: iso(g.granted_at), expiresAt: iso(g.expires_at), usedAt: g.used_at ? iso(g.used_at) : null, used: Number(g.used_n) };
   });

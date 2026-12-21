@@ -64,6 +64,7 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       audience JSONB NOT NULL,
       audience_key TEXT NOT NULL,
       title TEXT NOT NULL,
+      what TEXT NOT NULL,                    -- 청한 것의 이름 — 허용한 뒤의 목록에 쓴다(«지식 «…» 읽기»)
       reason TEXT NOT NULL,
       approver TEXT NOT NULL,                -- 구성원 id 또는 'role:admin' — 누른 순간의 자격은 판정할 때 다시 본다
       choices JSONB NOT NULL,

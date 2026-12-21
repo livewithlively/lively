@@ -8,7 +8,7 @@ import { api, el, hasScope, replaceKids, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import {
   ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, CHOICE_DONE, CHOICE_LABEL, USE_LABEL,
-  accountKey, accountLabel, accountOptions, assetGroups, assetWhy, availabilityLine, choicesOf, consentLine, grantLine, leftText,
+  accountKey, accountLabel, accountOptions, assetGroups, assetWhy, availabilityLine, choicesOf, consentLine, deadlineText, grantLine,
 } from '../lib/agents-access.js';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
 
@@ -46,7 +46,7 @@ export function accessCard(x: J, redraw: () => void): HTMLElement {
     cardHead(ACCESS_KIND_LABEL[x.kind] ?? '권한 요청', `${x.agent?.name ?? ''} · ${x.requester ?? ''} 님의 부탁`, x.askedAt),
     el('h3', {}, x.title),
     x.reason ? el('p', {}, `이유 — ${x.reason}`) : null,
-    el('p', { class: 'ag-mute' }, `${x.audienceText}. ${leftText(x.expiresAt, Date.now())}이고, 그때까지 정하지 않으면 요청이 끝나요.`),
+    el('p', { class: 'ag-mute' }, `${x.audienceText}. ${deadlineText(x.expiresAt, Date.now())}`),
     x.choices?.includes('always') ? el('p', { class: 'ag-mute' }, '계속 허용을 고르면 이 에이전트의 손발 설정에 더해져요.') : null,
     el('div', { class: 'ag-judge-f' }, buttons));
 }
@@ -87,13 +87,15 @@ export function accountTile(o: J, people: J[], redraw: () => void): HTMLElement 
     let d: J;
     try { d = await api(agentPath(key, 'account')); }
     catch (e) { replaceKids(slot, el('p', { class: 'ag-mute' }, errText(e))); return; }
-    const av = availabilityLine(d.availability);
-    const status = el('div', { class: 'ag-li ag-acct-s' }, dot(av.tone), el('span', {}, el('strong', {}, av.head), av.lines.map((l) => el('small', {}, l))));
+    const av = availabilityLine(d.availability), consent = consentLine(d.view, meId(), who);
+    //  주인의 허락을 기다리는 중이면 까닭은 아래 허락 줄이 말한다 — 같은 말을 두 번 하지 않는다.
+    const lines = consent && !consent.ok ? [] : av.lines;
+    const status = el('div', { class: 'ag-li ag-acct-s' }, dot(av.tone), el('span', {}, el('strong', {}, av.head), lines.map((l) => el('small', {}, l))));
     if (!d.view) {
       replaceKids(slot, status, el('p', { class: 'ag-mute' }, d.connected === false ? '지금은 워크스페이스 공용 API 키로만 돌아요.' : '어떤 계정으로 도는지는 책임자와 관리자가 봐요.'));
       return;
     }
-    const view = d.view, consent = consentLine(view, meId(), who);
+    const view = d.view;
     const current = el('p', {}, '지금 계정 — ', el('b', {}, accountLabel(view.account, who)), view.chosen ? null : ' (기본값)');
     replaceKids(slot, current, status, consent ? el('div', { class: 'ag-li' }, dot(consent.ok ? 'live' : 'watch'), el('span', {}, el('strong', {}, consent.text))) : null,
       consent?.mine ? ownerBox(view, consent.ok) : null, d.can_choose ? chooser(d) : null);

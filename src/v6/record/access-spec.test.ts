@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { D1, T1, U1, U1_MATCHED, U3_COLLEAGUE } from "../../agent-runtime/examples.js";
 import {
-  ANY, PUBLISH, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isPersonalCapability, kindOfAccess, onlyMember, parseResource, provenMember,
+  josa, ANY, PUBLISH, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isPersonalCapability, kindOfAccess, onlyMember, parseResource, provenMember,
   resourceOfCall, toolsOfCapability, withinPlace, REASON_MAX,
 } from "./access-spec.js";
 
@@ -87,4 +87,10 @@ test("이유 글 — 한 줄로 접고 채널 알림 · 꾸밈을 걷는다", ()
   assert.equal(cleanReason("  보고서에\n\n필요합니다 <!channel> @here *꼭* "), "보고서에 필요합니다 꼭");
   assert.equal(cleanReason("가".repeat(2000)).length, REASON_MAX);
   assert.equal(cleanReason(undefined), "");
+});
+
+test("조사 — 받침 · 닫는 괄호와 따옴표 · 한글로 끝나지 않는 이름", () => {
+  const cases: Array<[string, string]> = [["리브", "가"], ["라온", "이"], ["전환 담당", "이"], ["지식 «4분기 매출 계획(초안)»", "이"], ["지식 «메모»", "가"], ["Liv", "이(가)"], ["판 3", "이(가)"], ["", "이(가)"], ["»)", "이(가)"]];
+  for (const [w, want] of cases) assert.equal(josa(w, "이", "가"), want, `«${w}»`);
+  assert.equal(josa("프로젝트 «개편»", "을", "를"), "을");
 });
