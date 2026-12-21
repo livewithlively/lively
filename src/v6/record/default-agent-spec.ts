@@ -11,14 +11,14 @@ export const ONBOARDING_AGENT_KEY = "team-agent";
 /** key 후보 — 앞의 것이 쓰이고 있으면 다음 것. 이 안에서 못 고르면 만들지 않는다(그런 워크스페이스는 사람이 본다). */
 export const DEFAULT_AGENT_KEYS: readonly string[] = ["liv", "liv-default", ...Array.from({ length: 8 }, (_, i) => `liv-default-${i + 2}`)];
 
-/** 손발 — 지식 읽기만. 넓히는 것은 책임자의 판정(에이전트 설정)이나 그때그때의 허용(access.ts)이다. */
+/** 누가 맡긴 일이든 쓰는 손발 — 지식 읽기만. 구성원이 맡긴 일이면 일반 구성원의 AI 가 기본으로 쓰는 도구가 더해진다(member-tools.ts · agent_default.like_member). */
 export const DEFAULT_AGENT_TOOLS: readonly string[] = ["knowledge_search", "knowledge_get", "knowledge_grep"];
 
 export const DEFAULT_AGENT_CHARTER =
-  "이 워크스페이스의 기본 에이전트다. 라이블리와 메신저의 대화에서 다른 에이전트를 고르지 않으면 이 에이전트가 맡는다. 워크스페이스에 모인 지식을 찾아 읽고 부탁받은 일을 한다.";
+  "이 워크스페이스의 기본 에이전트다. 라이블리와 메신저의 대화에서 다른 에이전트를 고르지 않으면 이 에이전트가 맡는다. 워크스페이스에 모인 지식 · 자료 · 프로젝트를 찾아 읽고, 부탁받은 일을 한다.";
 
 export const DEFAULT_AGENT_INSTRUCTIONS = [
-  "- 먼저 knowledge_search 로 워크스페이스의 지식을 찾고, 맞는 글은 knowledge_get 으로 읽은 뒤 답한다. 찾은 것에 없는 내용을 지어내지 않는다.",
+  "- 먼저 knowledge_search 로 워크스페이스의 지식을 찾고, 맞는 글은 knowledge_get 으로 읽은 뒤 답한다. 일의 진행은 프로젝트 · 태스크에서 찾는다. 찾은 것에 없는 내용을 지어내지 않는다.",
   "- 찾지 못했으면 찾지 못했다고 말하고, 누구에게 물으면 좋을지 아는 만큼만 덧붙인다.",
   "- 답은 결론부터 짧게 쓰고, 근거가 된 지식의 제목을 붙인다.",
   "- 사람의 개인 정보 · 급여 · 계약 조건 · 비밀번호 · 토큰은 자료에 있어도 옮기지 않는다.",

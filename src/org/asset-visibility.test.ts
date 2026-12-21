@@ -84,6 +84,18 @@ const ANA = { member: "ana", teams: ["7"] }, LIV = { agent: "liv" };
   ok("배정: 금지 > 필수 > 더 좁게 적은 기본값");
 }
 {
+  //  기본 에이전트 — 사람에게 기본으로 적용되는 것을 따른다. 이게 틀리면 워크스페이스가 사람 모두에게 새로 켠 것을 리브만 못 받거나, 사람에게만 막은 것이 리브에게도 풀 수 없게 막힌다.
+  const LIKE = { agent: "liv", likePeople: true };
+  assert.equal(resolveRule([r("people", "on")], LIKE), "on"); assert.equal(resolveRule([r("people", "off")], LIKE), "off");
+  assert.equal(resolveRule([r("people", "require")], LIKE), "on", "사람에게 필수여도 에이전트에게는 기본 켬이다"); assert.equal(resolveRule([r("people", "forbid")], LIKE), "off", "사람에게 금지여도 에이전트에게는 기본 끔이다");
+  assert.equal(resolveRule([r("all", "on"), r("people", "off")], LIKE), "off", "모두에게 켜고 사람에게 끈 것은 사람의 기본이 끔이다"); assert.equal(resolveRule([r("all", "off"), r("people", "on")], LIKE), "on");
+  assert.equal(resolveRule([r("people", "on"), r("agents", "off")], LIKE), "off", "★ 에이전트에게 따로 적은 것이 이긴다"); assert.equal(resolveRule([r("people", "forbid"), r("agent", "on", "liv")], LIKE), "on", "★ 사람만 막고 이 에이전트에게는 맡길 수 있다");
+  assert.equal(resolveRule([r("people", "on"), r("all", "forbid")], LIKE), "forbid"); assert.equal(resolveRule([r("people", "off"), r("agents", "require")], LIKE), "require");
+  assert.equal(resolveRule([r("team", "on", "7"), r("member", "on", "ana")], LIKE), null, "★ 한 팀 · 한 사람에게 켠 것은 사람의 기본이 아니다"); assert.equal(resolveRule([r("all", "on")], LIKE), "on"); assert.equal(resolveRule([], LIKE), null);
+  assert.equal(resolveRule([r("people", "off")], { agent: "raon" }), null, "★ 다른 에이전트는 사람의 규칙을 따르지 않는다");
+  ok("배정: 기본 에이전트는 사람 전체의 기본값을 따르고, 따로 적으면 그것이 이긴다");
+}
+{
   const v = (rule: HarnessRule | null, override: boolean | null, target: string[] | null = null, enabled = true) => effectiveVisible({ enabled, targetMembers: target, memberId: "ana", override, rule });
   assert.equal(v("forbid", true), false, "★ 본인이 금지를 풀었다"); assert.equal(v("require", false), true, "★ 본인이 필수를 껐다");
   assert.equal(v("on", false), false, "기본 켬은 본인이 끌 수 있다"); assert.equal(v("off", true), true, "기본 끔은 본인이 켤 수 있다");

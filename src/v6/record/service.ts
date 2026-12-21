@@ -412,6 +412,7 @@ async function narrowBeliefVisibility(q: Q, beliefId: unknown, candidateId: unkn
 const quote = (text: unknown, max = 60): string => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return `«${t.length > max ? `${t.slice(0, max)}…` : t}»`; };
 export const TIER_KO: Readonly<Record<string, string>> = { forbidden: "금지", pre_approval: "사전 승인", post_review: "사후 검증", sole: "단독 결정" };
 const CLOSED_KO: Readonly<Record<string, string>> = { superseded: "새 판으로 바뀜", refuted: "틀린 것으로 판정", stale: "낡음" };
+const SETTING_KO: Readonly<Record<string, string>> = { instructions_md: "일하는 방식", tools: "손발", like_member: "손발", routines: "리듬" };
 export const STAGE_KO: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 const GOAL_END_KO: Readonly<Record<string, string>> = { closed: "닫음", dropped: "버림", carried_over: "다음 기간으로 넘김" };
 /** 목적의 지표를 고칠 때 바꿀 수 있는 칸 — 도구 정의(measures_change)가 약속한 것만. 그 밖의 칸(goal_id · metric_id · status …)은 변경안에 실려도 쓰지 않는다. */
@@ -599,12 +600,14 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       } else {
         const before = (await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id])) ?? fail("not_found", `에이전트 ${p.agent_id} 없음`);
         if (p.patch?.stage === "retired" && (await (await import("./default-agent.js")).isDefaultAgent(q, before.id))) fail("bad_state", DEFAULT_KEEPS);
-        await setBefore(pick(before, Object.keys(p.patch)));
+        const likeMember = typeof p.patch?.like_member === "boolean" ? { like_member: p.patch.like_member } : null;
+        await setBefore({ ...pick(before, Object.keys(p.patch)), ...(likeMember ? pick(await q.one(`SELECT like_member FROM agent_default WHERE id = 1 AND agent_id = $1`, [before.id]), ["like_member"]) : {}) });
+        if (likeMember) await q.all(`UPDATE agent_default SET like_member = $1 WHERE id = 1 AND agent_id = $2`, [likeMember.like_member, before.id]);
         a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), updated_at: now });
         const what = Object.keys(p.patch);
         msg = p.patch.stage ? `단계: ${STAGE_KO[before.stage]} → ${STAGE_KO[p.patch.stage]}`
-          : what.some((k) => ["instructions_md", "tools", "routines"].includes(k))
-            ? `설정을 고침 — ${what.filter((k) => ["instructions_md", "tools", "routines"].includes(k)).map((k) => ({ instructions_md: "일하는 방식", tools: "손발", routines: "리듬" } as Row)[k]).join(" · ")}`
+          : what.some((k) => SETTING_KO[k])
+            ? `설정을 고침 — ${[...new Set(what.map((k) => SETTING_KO[k]).filter(Boolean))].join(" · ")}`
             : p.patch.app_id ? "에이전트에 앱을 이음" : "에이전트의 역할 · 책임자를 고침";
       }
       //  #5827 4단계 — 붙은 대화 세션에 다시 싣는다(단계 · 요청 관계 · 역할이 바뀌면 그 세션의 글도 · 일할 수 있는지도 바뀐다 · 격리 리뷰 4단계 R2 N3).

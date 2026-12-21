@@ -26,7 +26,7 @@ const at = (value) => ({ at: "2027-01-01", value });
 let M = null, loadErr = "";
 try { M = await import(pathToFileURL(join(root, "public/app/lib/agents-model.js")).href); } catch (e) { loadErr = String(e && e.message); }
 ok(!!M, "W0 셈이 잎 모듈(lib/agents-model.ts)에 있고 빌드 산출물로 불린다", loadErr);
-const SRC = read("web/lib/agents-model.ts"), UI = code(read("web/v2/agents.ts"));
+const SRC = read("web/lib/agents-model.ts"), UI = code(read("web/v2/agents.ts") + read("web/v2/agents-hands.ts"));
 if (M) {
   //  소스가 내보내는 이름이 빌드 산출물에 전부 있다 — 빌드가 소스보다 낡았으면(새 이름이 빠지면) 여기서 빨간불.
   const exported = [...SRC.matchAll(/^export (?:async )?(?:function|const) ([A-Za-z_0-9]+)/gm)].map((m) => m[1]);

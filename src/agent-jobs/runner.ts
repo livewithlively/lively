@@ -459,11 +459,15 @@ export const isEffort = (v: unknown): v is Effort => typeof v === "string" && (E
  *     apiKeyHelper 를 심으면 이 작업도 그 명령을 돌린다. «MCP 만» 은 이 작업의 AI 를 막는 것이지, 같은 계정의 다른 작업이 남긴 설정까지 막지는 않는다.
  *  · #6667 skills(대화 실행의 신원에 배정된 스킬이 깔렸다) — 내장 도구 가운데 스킬 도구 하나만 켠다(`--tools Skill`). 스킬 본문의 셸 끼워넣기(!`…`)와 하네스에 딸려 온 스킬(설정 고치기 · 코드 리뷰 … — 여기서는 못 쓰는데 요청마다 6천 자가 실린다)은 끈다.
  *    실측(2026-12-21, claude 2.1.353): 설명이 요청에 실리고, 부르면 본문이 오고, 그 자리의 셸 명령은 돌지 않는다.
+ *  · #6666 search(라이블리 도구가 많은 작업 — TOOL_SEARCH_MIN) — 도구 찾기(ToolSearch)를 함께 켠다. 하네스가 도구의 정의를 이름만 싣고, 쓸 때 불러온다(alwaysLoad 를 단 도구는 처음부터 실린다).
+ *    실측(2026-12-21, claude 2.1.353 · 도구 153개): 요청에 실리는 도구 정의가 13만 6천 자에서 8천 자로 준다. 기본 주소로 부르든 우리 프록시로 부르든 같다. 작업이 닿는 도구는 그대로다. 내장 도구를 끄지 않은 작업은 하네스가 기본으로 켜 두므로 따로 켜지 않는다.
  *  · effort(앱 AI 실행이 준 생각 깊이 — `--effort <level>`)는 준 작업에만 싣는다. 안 주면 인자가 없다(하네스 · 실행 계정의 기본 그대로).
  *    같은 에이전트를 깊이만 바꿔 재 보는 앱(정책 질의응답의 high · xhigh · max 비교)이 이 인자로 잰다 — 빠지면 모든 판이 기본 깊이로 돌아 비교가 거짓이 된다.
  *    단발(bare)도 싣는다 — 구독 단발도 작업 컨테이너의 하네스로 돈다. 값은 EFFORT_LEVELS 중 하나만(모델 이름과 같은 까닭 — 접수가 이미 거르지만 여기서 한 번 더).
  */
-export function claudeJobArgv(o: { model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean; skills?: boolean }): string[] {
+/** 라이블리 도구가 이만큼 넘게 열린 작업은 도구 찾기를 켠다 — 그 아래는 정의를 다 싣는 종전 그대로다. */
+export const TOOL_SEARCH_MIN = 100;
+export function claudeJobArgv(o: { model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean }): string[] {
   if (o.model && !MODEL_RE.test(o.model)) throw new Error(`모델 이름 형식 밖: ${JSON.stringify(o.model)}`);
   if (o.effort && !isEffort(o.effort)) throw new Error(`effort 값 형식 밖: ${JSON.stringify(o.effort)} — ${EFFORT_LEVELS.join(" · ")} 중 하나`);
   return [
@@ -472,7 +476,7 @@ export function claudeJobArgv(o: { model?: string | null; effort?: string | null
     "--strict-mcp-config",
     //  #4488 단발 — 도구 없이 글만(`--tools ""` = 내장 도구 전부 끔 · 실측 2026-10-16 claude 2.1.301: init 이벤트 tools []). 파일 · 셸에 닿지 않는다.
     //  MCP 만 쓰는 작업도 같은 인자다 — 단발과 달리 아래 --mcp-config 는 남는다.
-    ...(o.bare || o.mcpOnly ? ["--tools", o.skills && !o.bare ? "Skill" : ""] : []),
+    ...(o.bare || o.mcpOnly ? ["--tools", o.bare ? "" : [...(o.skills ? ["Skill"] : []), ...(o.search ? ["ToolSearch"] : [])].join(",")] : []),
     ...(o.mcp ? ["--mcp-config", MCP_CONFIG_PLACEHOLDER] : []),
     ...(o.system ? ["--append-system-prompt-file", SYSTEM_PROMPT_PLACEHOLDER] : []),
     ...(o.system || o.mcpOnly ? ["--setting-sources", "user"] : []),
