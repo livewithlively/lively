@@ -10,6 +10,7 @@
 //  끝나면 완성된 전문(completed.text)으로 맞춘다 — 부분 답변이 전문의 앞머리면 이어 붙이고, 아니면 이미 올린 글을 고쳐 쓴다. 그래서 중간 조각을
 //   놓쳤거나 두 번 붙었어도 마지막에 남는 글은 전문과 같다.
 import type { RunView } from "../agent-runtime/contract.js";
+import type { MessengerErrorKind } from "./adapter.js";
 
 /** 메신저가 지금 해 주는 것. 막히면 꺼지고(대체 표시로 돈다) 한참 뒤 다시 해 본다. */
 export interface Caps {
@@ -39,6 +40,8 @@ export interface Shown {
   session: { status: SessionStatus; at: number } | null;
   note: { ref: string; text: string; stop: boolean; at: number } | null;
   parts: Part[];
+  /** 고칠 수 없어 두고 새로 올린 글들 — 좁은 답으로 끝나면 이것도 걷는다 */
+  strays: string[];
   /** 지금까지 보인 답 글(앞에서부터) */
   text: string;
   pending: Pending | null;
@@ -52,7 +55,7 @@ export interface Shown {
   /** 끝까지 보였다 — 뒤에 물음 글만 고치러 다시 열려도 답은 건드리지 않는다 */
   done: boolean;
 }
-export const emptyShown = (): Shown => ({ session: null, note: null, parts: [], text: "", pending: null, layout: null, rewrite: false, privateTo: 0, ended: false, done: false });
+export const emptyShown = (): Shown => ({ session: null, note: null, parts: [], strays: [], text: "", pending: null, layout: null, rewrite: false, privateTo: 0, ended: false, done: false });
 
 /** 끝난 실행에 보일 것. */
 export type Finale =
@@ -90,6 +93,7 @@ export type Step =
   | { do: "part_close"; index: number; to: number; add: string; status: SessionStatus; final: boolean }
   | { do: "part_edit"; index: number; from: number; to: number; text: string }
   | { do: "part_remove"; index: number }
+  | { do: "stray_remove"; ref: string }
   /** 보이는 것은 그대로 두고 적어 둔 것만 바꾼다 — 닫기(더 이어 쓰지 않는다) · 맞춤(전문과 이미 같다) */
   | { do: "part_seal"; index: number }
   | { do: "part_settle"; index: number }
@@ -252,6 +256,7 @@ function endStep(i: PlanInput, f: Finale): Step {
   } else if (f.kind === "private") {
     //  좁은 답 — 먼저 보인 부분 답변이 있으면 모두 걷는다.
     if (s.parts.length) return dropLast(s, i.othersOpen ? "processing" : "active");
+    if (s.strays.length) return { do: "stray_remove", ref: s.strays[0]! };
     if (f.to !== null && s.privateTo < f.text.length) {
       const upto = cutAt(f.text, s.privateTo, i.partMax);
       return { do: "private_post", to: f.to, from: s.privateTo, upto, text: partText(f.text, s.privateTo, upto) };
@@ -334,6 +339,53 @@ export const closedElsewhere = (s: Shown, index: number): Shown => ({ ...partAt(
 /** (순수) 닫힌 줄 알았는데 아직 이어 쓰는 중이라고 답했다 — 다시 닫는다. */
 export const stillOpen = (s: Shown, index: number): Shown => partAt(s, index, { open: true, stream: true, final: false });
 
+/** 올린 글을 고칠 수 없는 자리 — caps_off 에 적는 이름(PlanInput.frozen). */
+export const NO_EDIT = "edit";
+export interface FailureInput { step: Step; before: Shown; /** 부르기 전에 적어 둔 모습(marked) */ ahead: Shown; view: RunView; finale: Finale | null; kind: MessengerErrorKind; feature?: keyof Caps; code?: string; now: number }
+export interface AfterFailure {
+  shown: Shown;
+  /** now — 곧바로 다음 걸음 · later — 간격을 두고 다시(afterMs 가 있으면 그만큼) · close — 더 할 수 있는 것이 없다 */
+  next: "now" | "later" | "close";
+  afterMs?: number;
+  /** 이 실행에서 끌 기능 */
+  off?: keyof Caps | typeof NO_EDIT;
+  /** 좁은 답의 앞부분을 대화에서 걷지 못했다 — 관리자에게 알린다 */
+  leftBehind?: true;
+}
+/** (순수) 메신저가 받지 않았다 — 무엇을 적고 어떻게 이어 가나. 받지 않은 것이 분명하면 «부르기 전» 의 표시를 거둔 before 에서 잇는다. */
+export function afterFailure(i: FailureInput): AfterFailure {
+  const { step, before, view, finale, kind, now } = i;
+  const cleared: Shown = { ...before, pending: step.do === "find" ? before.pending : null };
+  const skip = (): AfterFailure => ({ shown: applied(cleared, view, finale, step, now), next: "now" });
+  const index = "index" in step ? step.index : null;
+  const streaming = (step.do === "part_add" || step.do === "part_close") && before.parts[step.index]?.stream ? step : null;
+  //  보이는 것이 조금 덜할 뿐 답에는 영향이 없는 일 — 도는 동안에는 잠깐 막혔다고 답을 붙잡지 않는다. 끝난 뒤의 마무리(표시 풀기 · 진행 글 걷기)는 답을 다 보인 다음이라 될 때까지 다시 한다:
+  //   그만두면 «확인하고 있어요» 와 [중단] 단추가 영영 남는다. 좁은 답을 걷는 일도 여기 들지 않는다.
+  const cosmetic = step.do === "note_edit" || step.do === "note_remove" || step.do === "session" || (step.do === "part_remove" && finale?.kind !== "private");
+  if (cosmetic && (view.ended ? kind === "unsupported" : kind === "retry" || kind === "unknown")) return { ...skip(), ...(kind === "unsupported" && i.feature ? { off: i.feature } : {}) };
+  switch (kind) {
+    case "unsupported": return i.feature ? { shown: cleared, next: "now", off: i.feature } : { shown: cleared, next: "close" };
+    case "retry": return { shown: cleared, next: "later" };
+    //  새 글이면 «올리는 중» 을 남긴다 — 다음에 찾아본 뒤 다시 한다.
+    case "unknown": return streaming ? { shown: unheard(cleared, view, finale, streaming, now), next: "now" } : { shown: i.ahead.pending ? i.ahead : cleared, next: "later" };
+    case "closed": return index === null ? { shown: cleared, next: "close" } : { shown: closedElsewhere(cleared, index), next: "now" };
+    case "streaming": return index === null ? { shown: cleared, next: "close" } : { shown: stillOpen(cleared, index), next: "later", afterMs: 1_000 };
+    case "gone":
+      //  사람이 그 글을 지웠다 — 다시 올리지 않는다.
+      if (step.do === "note_edit" || step.do === "note_remove" || step.do === "end_note") return { shown: { ...cleared, note: null }, next: "now" };
+      if (step.do === "part_remove" || step.do === "stray_remove") return skip();
+      return index === null ? { shown: cleared, next: "close" } : { shown: partAt(cleared, index, { open: false, unsure: false, final: true }), next: "now" };
+    case "refused":
+      if (cosmetic) return skip();
+      if (step.do === "part_remove" || step.do === "stray_remove") return { ...skip(), leftBehind: true };
+      //  이어 쓰기를 더 받지 않는다 — 그 글은 거기서 닫고 이 실행은 대체 표시로 돈다.
+      if (streaming) return { shown: partAt(cleared, streaming.index, { open: false, unsure: true }), next: "now", off: "stream" };
+      //  올린 글을 고칠 수 없다(메신저의 고치기 제한) — 앞 글은 두고 답 전체를 새로 올린다. 답이 빠지는 것보다 겹치는 편이 낫다.
+      if ((step.do === "part_edit" || step.do === "part_add") && i.code !== "channel_not_found") return { shown: { ...cleared, parts: [], strays: [...before.strays, ...before.parts.map((p) => p.ref)], text: "", layout: null, rewrite: false }, next: "now", off: NO_EDIT };
+      return { shown: cleared, next: "close" };
+  }
+}
+
 /**
  * (순수) 메신저를 부르기 전에 적어 둘 모습 — 부른 뒤 적기 전에 죽어도 같은 글을 두 번 올리거나 같은 조각을 두 번 붙인 채 끝나지 않게. 적을 것이 없으면 받은 그대로.
  *  새 글은 «올리는 중»(다음에 찾아본다), 이어 쓰기는 «모르는 글»(끝에 전문으로 고쳐 쓴다)로 적는다. 고쳐 쓰기 · 지우기는 다시 해도 같아 적지 않는다.
@@ -370,6 +422,7 @@ export function applied(shown: Shown, view: RunView, finale: Finale | null, step
       break;
     case "part_edit": setPart(step.index, { from: step.from, to: step.to, open: false, unsure: false, final: true, sentAt: now }); break;
     case "part_remove": s.parts.splice(step.index, 1); if (!s.parts.length && !s.layout) s.text = ""; break;
+    case "stray_remove": s.strays = s.strays.filter((x) => x !== step.ref); break;
     case "part_seal": setPart(step.index, { open: false }); break;
     case "part_settle": setPart(step.index, { open: false, final: true }); break;
     case "layout": s.layout = step.layout; s.rewrite = step.rewrite; break;

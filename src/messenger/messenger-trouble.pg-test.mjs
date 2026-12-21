@@ -6,6 +6,7 @@
 //   R4 실행 코어의 사건이 receive 의 답보다 먼저 와도 자리를 찾는다   R5 놓친 사건을 정비가 채운다 — 오래 조용한 실행이 스무 개 넘게 앞에 있어도
 //   R6 이어 쓴 뒤 적기 전에 죽어도 같은 조각이 둘이 되지 않는다   R7 메신저가 오래 멈춰도 끝난 답을 버리지 않는다   R8 다리를 껐다 켜도 답이 온다
 //   R9 우리 쪽 고장(금고에 토큰이 없다)은 간격을 늘려 다시 한다   R10 올린 뒤 적기 전에 죽은 물음 · 본인에게만 보낸 답도 하나   R11 지울 수 없는 자리에서도 좁은 답의 앞부분이 남지 않는다
+//   R12 한 번 막혔다 풀린 실행도 다음 사건을 곧바로 보인다
 import { flowTest, J, sleep, until } from "./test-world.mjs";
 
 await flowTest("mt", async ({ chk, slack, rt, engine, port, bridges, owner, T1, W1, U1, BOT, connectRuntime, sweepMessenger, withTenant, dm, waitReq, quiet, done, ask, choice, press }) => {
@@ -76,6 +77,11 @@ await flowTest("mt", async ({ chk, slack, rt, engine, port, bridges, owner, T1, 
     const n = rt.of(T1).length; await press("U0000001", qs[0], slack.buttons(qs[0])[0]); await waitReq(n + 1); chk("R10 찾아 이은 물음의 단추가 듣는다", rt.of(T1).length === n + 1 && rt.of(T1).at(-1).kind === "choice"); await rt.emit(T1, id, "completed", done("골라 준 대로 했습니다.")); await quiet(); }
   { const { root, id } = await ask("본인에게만 보낼 답"), dms = () => slack.texts("D0000001").filter((x) => x.includes("연봉 표입니다")).length; await quiet(); slack.fault("chat.postMessage", "lost", 1); await rt.emit(T1, id, "completed", done("연봉 표입니다.", MINE));
     await until(() => slack.texts("C1", root).some((x) => x.includes("본인에게 따로")), 12_000); await quiet(); chk("R10 본인에게만 보낸 답 — 올렸는지 못 들었어도 1:1 자리에서 찾아보고 하나", dms() === 1 && !slack.texts("C1", root).join("").includes("연봉"), [dms(), slack.texts("C1", root)]); }
+
+  // ── R12 막혔다 풀린 뒤 ──
+  { const { root, id } = await ask("막혔다 풀린 뒤"); slack.fault("chat.startStream", "lost", 1); await rt.emit(T1, id, "text_delta", { offset: 0, text: "첫 결과를 적고 있습니다. " }); await until(() => slack.visible("C1", root).length === 1); await until(async () => Number((await rowOf(id)).attempts) === 0 && (await rowOf(id)).lease_by === null && (await rowOf(id)).shown.parts?.length === 1, 8000); await quiet();
+    const w = await rowOf(id), t = Date.now(); await rt.emit(T1, id, "completed", done("첫 결과를 적고 있습니다. 끝났습니다.")); await until(() => slack.texts("C1", root).join("").endsWith("끝났습니다."), 5000); const ms = Date.now() - t; await quiet();
+    chk("R12 한 번 막혔다 풀린 실행도 다음 사건을 곧바로 보인다(쉬는 때까지 미루지 않는다)", new Date(w.next_at) - t > 60_000 && ms < 3000 && J(slack.texts("C1", root)) === J(["첫 결과를 적고 있습니다. 끝났습니다."]), [ms, w.attempts, w.next_at, slack.texts("C1", root)]); }
 
   // ── R11 지울 수 없는 자리 ──
   { const { root, id } = await ask("좁은 답"); await rt.emit(T1, id, "text_delta", { offset: 0, text: "이번 달 연봉 표를 정리했습니다. " }); await until(() => slack.texts("C1", root).join("").includes("연봉")); await quiet();

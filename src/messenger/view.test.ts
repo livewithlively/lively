@@ -7,15 +7,16 @@
 //   V8 중단은 확인된 뒤에만 «중단했다»   V9 실패   V10 좁은 답은 채널에서 걷고 본인에게만   V11 줄 선 일   V12 같은 스레드에 다른 일이 돌면 표시를 풀지 않는다
 //   V13 금방 끝난 일에는 진행 글을 올리지 않는다   V14 45분마다 표시를 다시 건다   V15 올렸는지 모르는 글은 먼저 찾아본다
 //   V16 다 보인 실행은 물음 글만 고친다   V17 아무렇게나 섞어도(기능 꺼짐 · 결과 모름 · 조각 빠짐) 끝에 남는 글은 전문과 같다
-//   V18 메신저를 부른 뒤 적기 전에(또는 부르기 직전에) 죽기와, 답을 못 듣기(했거나 · 하지 않았거나)를 되풀이해도 — 글이 겹치거나 빠지지 않고 · 좁은 답은 채널에 남지 않고 · 중단한 글에 같은 조각이 둘이 아니다
+//   V18 메신저를 부른 뒤 적기 전에(또는 부르기 직전에) 죽기와, 메신저가 받지 않기(답을 못 들음 · 속도 제한 · 기능 없음 · 거절)를 되풀이해도 — 글이 겹치거나 빠지지 않고 · 좁은 답은 채널에 남지 않고 · 중단한 글에 같은 조각이 둘이 아니다
 //   V19 부분 답변을 올리던 사이에 끝났으면 전문으로 고쳐 쓴다   V20 보낼 사람을 못 찾은 좁은 답도 앞부분을 걷는다   V21 글을 고칠 수 없는 자리는 끝에 한 번만 올린다
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEvent, emptyRunView, type OutboundEvent, type OutboundPayloads, type RunView } from "../agent-runtime/contract.js";
 import {
-  applied, closedElsewhere, cutAt, emptyShown, fenceAt, found, layoutOf, marked, NOTE_CANCELLING, NOTE_CHECKING, NOTE_QUEUED, partText, pendingOf, plan, SESSION_REFRESH_MS, stillOpen, STREAM_MAX_AGE_MS, unheard,
+  afterFailure, applied, cutAt, emptyShown, fenceAt, found, layoutOf, marked, NO_EDIT, NOTE_CANCELLING, NOTE_CHECKING, NOTE_QUEUED, partText, pendingOf, plan, SESSION_REFRESH_MS, STREAM_MAX_AGE_MS,
   type Caps, type Finale, type PlanInput, type SessionStatus, type Shown, type Step,
 } from "./view.js";
+import type { MessengerErrorKind } from "./adapter.js";
 import { D1 } from "../agent-runtime/examples.js";
 
 const FULL: Caps = { session: true, stop: true, stream: true };
@@ -57,7 +58,7 @@ class Sim {
     switch (s.do) {
       case "session": this.session = s.status; return null;
       case "find": {
-        const p = s.pending, known = [...this.shown.parts.map((x) => x.ref), this.shown.note?.ref];
+        const p = s.pending, known = [...this.shown.parts.map((x) => x.ref), ...this.shown.strays, this.shown.note?.ref];
         if (p.what === "private") return this.dms.some((t, i) => i === this.dms.length - 1 && t.startsWith(p.head)) ? "dm" : null;
         return this.msgs.find((m) => !known.includes(m.ref) && (p.stream ? !m.mark && m.text.startsWith(p.head) : m.mark === `${p.what}|${p.from}`))?.ref ?? null;
       }
@@ -70,27 +71,37 @@ class Sim {
       case "part_close": { const m = this.msg(this.shown.parts[s.index]!.ref); assert.ok(m.open, "닫힌 글을 다시 닫았다"); m.text += s.add; m.open = false; this.session = s.status; return null; }
       case "part_edit": { const m = this.msg(this.shown.parts[s.index]!.ref); assert.ok(!m.open, "이어 쓰는 글을 고쳤다"); m.text = s.text; return null; }
       case "part_remove": this.msgs = this.msgs.filter((m) => m.ref !== this.shown.parts[s.index]!.ref); return null;
+      case "stray_remove": this.msgs = this.msgs.filter((m) => m.ref !== s.ref); return null;
       case "private_post": this.dms.push(s.text); return "dm";
       case "end_post": return add(s.text, { mark: "end|0" });
       case "prompts": this.prompts = false; add("물음"); return null;
       default: return null;
     }
   }
-  /** 메신저의 답을 못 들은 걸음인가 — lost: 했는데 답을 잃음 · down: 하지 않음. display.failed 의 unknown 과 같은 처리를 한다. */
-  fails: ((s: Step) => "lost" | "down" | null) | null = null;
+  /** 메신저가 이 걸음을 받지 않나 — lost 면 하고도 답을 잃은 것이다. 받지 않은 뒤의 일은 실제 판정(afterFailure)이 고른다. */
+  fails: ((s: Step) => { kind: MessengerErrorKind; lost?: boolean; feature?: keyof Caps } | null) | null = null;
+  closed = false;
   private advance(s: Step): void {
-    const before = this.shown, death = this.dies?.(s) ?? null, fail = death ? null : this.fails?.(s) ?? null;
-    this.shown = marked(before, s, this.now);
+    const before = this.shown, ahead = marked(before, s, this.now), death = this.dies?.(s) ?? null;
+    this.shown = ahead;
     if (death === "before") return;
-    const streamed = (s.do === "part_add" || s.do === "part_close") && before.parts[s.index]!.stream ? s : null;
-    if (fail !== "down") {
-      //  메신저가 바로 거절하는 두 가지 — 이미 닫힌 글에 이어 쓰기 · 아직 이어 쓰는 글 고치기.
-      if (streamed && !this.msg(before.parts[streamed.index]!.ref).open) { this.log.push(`${s.do}!closed`); this.shown = closedElsewhere(before, streamed.index); return; }
-      if (s.do === "part_edit" && this.msg(before.parts[s.index]!.ref).open) { this.log.push(`${s.do}!open`); this.shown = stillOpen(before, s.index); return; }
+    const fail = death ? null : this.fails?.(s) ?? null;
+    let kind = fail?.kind ?? null, ref: string | null = null;
+    if (!fail || fail.lost) {
+      //  메신저가 스스로 거절하는 두 가지 — 이미 닫힌 글에 이어 쓰기 · 아직 이어 쓰는 글 고치기.
+      if ((s.do === "part_add" || s.do === "part_close") && before.parts[s.index]!.stream && !this.msg(before.parts[s.index]!.ref).open) kind = "closed";
+      else if (s.do === "part_edit" && this.msg(before.parts[s.index]!.ref).open) kind = "streaming";
+      else ref = this.act(s);
     }
-    const ref = fail === "down" ? null : this.act(s);
     if (death === "after") return;
-    if (fail) { this.shown = streamed ? unheard(before, this.view, this.finale, streamed, this.now) : this.shown.pending && s.do !== "find" ? this.shown : before; return; }
+    if (kind) {
+      this.log.push(`!${kind}`);
+      const f = afterFailure({ step: s, before, ahead, view: this.view, finale: this.finale, kind, feature: fail?.feature, now: this.now });
+      this.shown = f.shown;
+      if (f.off === NO_EDIT) this.frozen = true; else if (f.off) this.caps = { ...this.caps, [f.off]: false, ...(f.off === "session" ? { stop: false } : {}) };
+      if (f.next === "close") this.closed = true;
+      return;
+    }
     this.shown = s.do === "find" ? found(before, this.view, this.finale, ref, this.now) : applied(before, this.view, this.finale, s, this.now, ref);
   }
   /** 지금 할 수 있는 것을 다 한다 — 돌려주는 것은 «언제 깨울까» 또는 끝. */
@@ -298,14 +309,24 @@ test("V17 아무렇게나 섞어도 끝에 남는 글은 전문과 같다", () =
   }
 });
 
-test("V18 죽기와 답을 못 듣기를 되풀이해도 글이 겹치거나 빠지지 않는다", () => {
-  let x = 6668;
+test("V18 죽기 · 답을 못 듣기 · 속도 제한 · 기능 없음 · 거절을 되풀이해도 글이 겹치거나 빠지지 않는다", () => {
+  let x = Number(process.env.VIEW_SEED ?? 6668);
   const rnd = (n: number): number => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) % n; };
-  let deaths = 0, lost = 0;
-  for (let round = 0; round < 1_500; round++) {
-    const s = new Sim({ session: rnd(2) === 0, stop: rnd(2) === 0, stream: rnd(4) > 0 }, 40 + rnd(80));
-    s.dies = (step) => { if (step.do === "prompts" || rnd(6) > 0) return null; deaths++; return rnd(3) === 0 ? "before" : "after"; };
-    s.fails = (step) => { if (step.do === "prompts" || rnd(5) > 0) return null; lost++; return rnd(2) === 0 ? "lost" : "down"; };
+  const seen: Record<string, number> = {};
+  const count = (k: string): void => { seen[k] = (seen[k] ?? 0) + 1; };
+  for (let round = 0; round < Number(process.env.VIEW_ROUNDS ?? 1_500); round++) {
+    const s = new Sim({ session: rnd(2) === 0, stop: rnd(2) === 0, stream: rnd(4) > 0 }, 40 + rnd(80)), rough = rnd(2) === 0;
+    s.dies = (step) => { if (step.do === "prompts" || rnd(6) > 0) return null; count("죽음"); return rnd(3) === 0 ? "before" : "after"; };
+    s.fails = (step) => {
+      if (step.do === "prompts" || rnd(5) > 0) return null;
+      const streaming = (step.do === "part_add" || step.do === "part_close") && s.shown.parts[step.index]!.stream, pick = rnd(8);
+      if (pick === 0) { count("속도 제한"); return { kind: "retry" }; }
+      if (pick === 1 && step.do === "session") { count("표시 없음"); return { kind: "unsupported", feature: "session" }; }
+      if (pick === 1 && step.do === "part_post" && step.stream) { count("이어 쓰기 없음"); return { kind: "unsupported", feature: "stream" }; }
+      if (pick === 1 && streaming) { count("이어 쓰기 거절"); return { kind: "refused" }; }
+      if (pick === 1 && rough && (step.do === "part_edit" || step.do === "part_add")) { count("고치기 거절"); return { kind: "refused" }; }
+      count("못 들음"); return { kind: "unknown", lost: rnd(2) === 0 };
+    };
     const whole = words(5 + rnd(60), "낱"), end = rnd(4);
     for (let at = 0; at < whole.length && rnd(25) > 0;) { const len = 1 + rnd(30); s.delta(whole.slice(at, at + len), at); at += len; s.tick(rnd(6_000)); }
     const said = s.view.text;
@@ -314,13 +335,16 @@ test("V18 죽기와 답을 못 듣기를 되풀이해도 글이 겹치거나 빠
     else s.complete(whole);
     assert.equal(s.pump().do, "settled", `${round}`);
     const left = s.msgs.map((m) => m.text), log = `${round}번째(${end}): ${s.log.join(" ")}`;
+    assert.equal(s.closed, false, `포기했다 ${log}`);
     if (end === 0) { assert.deepEqual(left, ["본인에게 보냈어요."], log); assert.equal(s.dms.join(""), whole, log); }
-    else if (end === 1) { assert.equal(left.filter((t) => t === "작업을 중단했어요.").length, 1, log); assert.ok(said.startsWith(left.filter((t) => t !== "작업을 중단했어요.").join("")), log); }
+    else if (end === 1) { assert.equal(left.filter((t) => t === "작업을 중단했어요.").length, 1, log); if (!s.frozen) assert.ok(said.startsWith(left.filter((t) => t !== "작업을 중단했어요.").join("")), log); }
+    //  고칠 수 없는 자리는 앞의 글을 두고 전문을 새로 올린다 — 새로 올린 글들이 전문이다.
+    else if (s.frozen) assert.equal(s.shown.parts.map((p) => s.msgs.find((m) => m.ref === p.ref)!.text).join(""), whole, log);
     else assert.equal(left.join(""), whole, log);
-    assert.equal(s.msgs.some((m) => m.open || m.note || m.stop), false, log);
-    if (s.session) assert.equal(s.session, "active", log);
+    assert.equal(s.msgs.some((m) => m.note || m.stop || (m.open && !s.shown.strays.includes(m.ref))), false, log);
+    if (s.session && s.caps.session) assert.equal(s.session, "active", log);
   }
-  assert.ok(deaths > 2_000 && lost > 2_000, `${deaths}번 죽고 ${lost}번 답을 못 들었다`);
+  for (const k of ["죽음", "못 들음", "속도 제한", "표시 없음", "이어 쓰기 없음", "이어 쓰기 거절", "고치기 거절"]) assert.ok((seen[k] ?? 0) > 20, `${k} 를 거의 겪지 않았다(${seen[k] ?? 0})`);
 });
 
 test("V19 · V20 · V21 부분 답변이 남은 채 끝나는 자리", () => {

@@ -6,7 +6,7 @@ import { MessengerError, type Controls, type OutMessage, type OutPlace } from ".
 import type { Installation } from "./installation.js";
 import * as store from "./store.js";
 import { ASKED_APPROVAL, ASKED_PRIVATELY, NOBODY_TO_ASK, TAKEN_BACK } from "./texts.js";
-import { applied, closedElsewhere, found, marked, plan, stillOpen, unheard, type Caps, type Pending, type Shown, type Step } from "./view.js";
+import { afterFailure, applied, found, marked, NO_EDIT, plan, type Caps, type Pending, type Shown, type Step } from "./view.js";
 
 const LEASE_S = 90;
 /** 이만큼 잇달아 안 되면 다리 상태에 남긴다. */
@@ -67,10 +67,11 @@ async function once(r: store.RunRow, d: DrawDeps): Promise<Next> {
     view: r.view, shown: r.shown, caps, finale: r.finale, createdAt: r.createdAt, ahead: r.ahead, othersOpen: await store.othersOpen(r), promptsWaiting: asks.length > 0, now: d.now(), partMax: inst.adapter.partMax,
   });
   if (step.do === "settled") return settle(null);
-  return step.do === "wait" ? step.until : perform(inst, r, step, asks, d);
+  if (step.do !== "wait") return perform(inst, r, step, asks, d);
+  //  지금 할 것이 없다 = 막혔던 것이 풀렸다. 횟수를 되돌려야 다음 사건을 곧바로 보인다(attempts 가 남아 있으면 «쉬는 중» 으로 읽는다).
+  if (r.attempts > 0 && !(await store.saveDrawn(r.runId, d.me, { attempts: 0, error: null }))) return "stop";
+  return step.until;
 }
-/** 이 실행의 자리에서는 올린 글을 고칠 수 없다(caps_off 에 적는다). */
-const NO_EDIT = "edit";
 
 type Next = number | null | "stop";
 
@@ -97,7 +98,9 @@ async function run(inst: Installation, r: store.RunRow, step: Step, asks: store.
   const mark = fresh ? markOf(r, fresh.what, fresh.from) : undefined;
   const stop = (on: boolean): { controls?: Controls } => (on ? { controls: { kind: "stop", token: r.stopToken } } : {});
   const part = (n: number): string => r.shown.parts[n]!.ref;
-  const known = [...r.shown.parts.map((p) => p.ref), ...(r.shown.note ? [r.shown.note.ref] : [])];
+  const known = [...r.shown.parts.map((p) => p.ref), ...r.shown.strays, ...(r.shown.note ? [r.shown.note.ref] : [])];
+  //  지울 수 없는 자리면 내용을 비운다 — 보이면 안 되는 답의 일부나 옛 조각이 남지 않게.
+  const takeBack = (ref: string): Promise<void> => a.remove(at, ref).catch((e) => { if (!(e instanceof MessengerError) || e.kind !== "refused") throw e; return a.edit(at, ref, { text: TAKEN_BACK }); });
   switch (step.do) {
     case "find": {
       const q = { mark: markOf(r, step.pending.what, step.pending.from), head: step.pending.head, since: step.pending.at };
@@ -115,12 +118,8 @@ async function run(inst: Installation, r: store.RunRow, step: Step, asks: store.
       return null;
     case "part_close": await a.streamStop(at, part(step.index), step.add, step.status); return null;
     case "part_edit": await a.edit(at, part(step.index), { text: step.text }); return null;
-    case "part_remove": {
-      //  지울 수 없는 자리면 내용을 비운다 — 보이면 안 되는 답의 일부나 옛 조각이 남지 않게.
-      const ref = part(step.index);
-      await a.remove(at, ref).catch((e) => { if (!(e instanceof MessengerError) || e.kind !== "refused") throw e; return a.edit(at, ref, { text: TAKEN_BACK }); });
-      return null;
-    }
+    case "part_remove": await takeBack(part(step.index)); return null;
+    case "stray_remove": await takeBack(step.ref); return null;
     case "private_post": await a.direct(step.to, { text: step.text, mark }); return null;
     case "end_post": return a.post(at, { text: step.text, mark });
     case "prompts": for (const p of asks) await drawPrompt(inst, r, p, d); return null;
@@ -175,66 +174,24 @@ async function drawPrompt(inst: Installation, r: store.RunRow, p: store.PromptRo
 }
 
 // ── 막혔을 때 ────────────────────────────────────────────────────────────────────────────────
-/** 보이는 것이 조금 덜할 뿐 답에는 영향이 없는 일 — 안 되면 한 것으로 치고 넘어간다. 좁은 답을 걷는 일은 여기 들지 않는다: 걷힐 때까지 다시 한다. */
-const cosmetic = (step: Step, r: store.RunRow): boolean => step.do === "note_edit" || step.do === "note_remove" || step.do === "session" || (step.do === "part_remove" && r.finale?.kind !== "private");
-
-/** ahead = 부르기 전에 적어 둔 모습(올리는 중 · 모르는 글). 메신저가 받지 않은 것이 분명하면 그 표시를 거둔 r.shown 에서 잇는다. */
+/** 받지 않은 까닭에 따라 적고 이어 간다 — 무엇을 할지는 view.afterFailure 가 고른다. */
 async function failed(inst: Installation, r: store.RunRow, ahead: Shown, step: Step, e: MessengerError, d: DrawDeps, save: (p: store.DrawnPatch) => Promise<boolean>): Promise<Next> {
-  const now = d.now(), before = r.shown;
-  const cleared: Shown = { ...before, pending: step.do === "find" ? before.pending : null };
-  const setPart = (o: Partial<Shown["parts"][number]>): Shown => ({ ...cleared, parts: cleared.parts.map((p, n) => ("index" in step && n === step.index ? { ...p, ...o } : p)) });
-  const later = async (shown: Shown, afterMs?: number): Promise<Next> => {
-    const attempts = r.attempts + 1;
+  const f = afterFailure({ step, before: r.shown, ahead, view: r.view, finale: r.finale, kind: e.kind, feature: e.o.feature, code: e.o.code, now: d.now() });
+  const patch: store.DrawnPatch = { shown: f.shown, error: why(e), ...(f.off ? { capsOff: [...new Set([...r.capsOff, f.off])] } : {}) };
+  if (e.kind === "unsupported" && e.o.feature && !e.o.here) inst.adapter.disable(e.o.feature, why(e));
+  if (f.leftBehind) inst.problem(`본인에게만 보일 답의 앞부분을 대화에서 걷지 못했습니다(실행 ${r.runId}) — 메신저에서 직접 지워 주세요: ${why(e)}`);
+  if (f.next === "now") return (await save(patch)) ? null : "stop";
+  const attempts = r.attempts + 1;
+  //  끝난 답은 메신저가 몇 시간 멈춰도 버리지 않는다(GIVE_UP_MS 까지). 도는 일의 표시는 잠시 접고 다음 사건을 기다린다.
+  if (f.next === "later" && (attempts < TRIES_MAX || e.kind === "retry" || (r.view.ended && e.kind === "unknown"))) {
     if (attempts === TRIES_MAX) inst.problem(`메신저가 받지 않아 대화에 보이지 못하고 있습니다(실행 ${r.runId} · 다시 해 보는 중): ${why(e)}`);
-    //  끝난 답은 메신저가 몇 시간 멈춰도 버리지 않는다(GIVE_UP_MS 까지). 도는 일의 표시는 잠시 접고 다음 사건을 기다린다.
-    if (attempts >= TRIES_MAX && e.kind !== "retry" && !(r.view.ended && e.kind === "unknown")) return close(shown);
-    await save({ shown, attempts, error: why(e) });
-    return now + (afterMs ?? backoffMs(attempts));
-  };
-  const close = async (shown: Shown): Promise<Next> => {
-    inst.problem(`대화에 답을 보이지 못했습니다(실행 ${r.runId}): ${why(e)}`);
-    logger.warn({ install: r.install, run: r.runId, step: step.do, err: why(e) }, "[messenger] 답을 보이지 못했다");
-    //  아직 도는 실행이면 닫지 않고 끝을 기다린다 — 진행 표시가 안 되는 것일 뿐, 답은 올릴 수 있을지 모른다.
-    if (!r.view.ended) { await save({ shown, attempts: 0, error: why(e) }); return now + 60_000; }
-    await save({ shown, error: why(e) });
-    return (await store.settleRun({ ...r, shown }, d.me, why(e))) ? "stop" : null;
-  };
-  const skip = async (): Promise<Next> => { await save({ shown: applied(cleared, r.view, r.finale, step, now), error: why(e) }); return null; };
-  const streaming = (step.do === "part_add" || step.do === "part_close") && before.parts[step.index]?.stream ? step : null;
-  //  곁들인 표시는 잠깐 막혔다고 답을 붙잡지 않는다. 끝난 뒤의 마무리(표시 풀기 · 진행 글 걷기)만 다시 해 본다.
-  if (cosmetic(step, r) && (r.view.ended ? e.kind === "unsupported" || (r.attempts >= 5 && (e.kind === "retry" || e.kind === "unknown")) : e.kind === "retry" || e.kind === "unknown")) return skip();
-  switch (e.kind) {
-    case "unsupported": {
-      const f = e.o.feature;
-      if (!f) return close(cleared);
-      if (!e.o.here) inst.adapter.disable(f, why(e));
-      await save({ shown: cleared, capsOff: [...new Set([...r.capsOff, f])], error: why(e) });
-      return null;
-    }
-    case "retry": return later(cleared, e.o.afterMs);
-    case "unknown":
-      //  새 글이면 «올리는 중» 을 남긴다 — 다음에 찾아본 뒤 다시 한다. 이어 쓰기는 됐는지 알 수 없어 된 것으로 치고, 끝에 전문으로 고쳐 쓴다.
-      if (streaming) { await save({ shown: unheard(cleared, r.view, r.finale, streaming, now), error: why(e) }); return null; }
-      return later(ahead.pending ? ahead : cleared);
-    case "closed": if (!("index" in step)) return close(cleared); await save({ shown: closedElsewhere(cleared, step.index) }); return null;
-    case "streaming": return "index" in step ? later(stillOpen(cleared, step.index), 1_000) : close(cleared);
-    case "gone":
-      //  사람이 그 글을 지웠다 — 다시 올리지 않는다.
-      if (step.do === "note_edit" || step.do === "note_remove" || step.do === "end_note") { await save({ shown: { ...cleared, note: null } }); return null; }
-      if (step.do === "part_remove") return skip();
-      if ("index" in step) { await save({ shown: setPart({ open: false, unsure: false, final: true }) }); return null; }
-      return close(cleared);
-    case "refused":
-      if (cosmetic(step, r)) return skip();
-      //  걷지도 비우지도 못했다 — 더 할 수 있는 것이 없다. 관리자가 알 수 있게 남긴다.
-      if (step.do === "part_remove") { inst.problem(`본인에게만 보일 답의 앞부분을 대화에서 걷지 못했습니다(실행 ${r.runId}) — 슬랙에서 직접 지워 주세요: ${why(e)}`); return skip(); }
-      //  이어 쓰기를 더 받지 않는다 — 그 글은 거기서 닫고 이 실행은 대체 표시로 돈다.
-      if (streaming) { await save({ shown: setPart({ open: false, unsure: true }), capsOff: [...new Set([...r.capsOff, "stream"])], error: why(e) }); return null; }
-      //  올린 글을 고칠 수 없다(메신저의 고치기 제한) — 앞 글은 두고 답 전체를 새로 올린다. 답이 빠지는 것보다 겹치는 편이 낫다.
-      if ((step.do === "part_edit" || step.do === "part_add") && e.o.code !== "channel_not_found") {
-        await save({ shown: { ...cleared, parts: [], text: "", layout: null, rewrite: false }, capsOff: [...new Set([...r.capsOff, NO_EDIT])], error: why(e) });
-        return null;
-      }
-      return close(cleared);
+    await save({ ...patch, attempts });
+    return d.now() + (f.afterMs ?? e.o.afterMs ?? backoffMs(attempts));
   }
+  inst.problem(`대화에 답을 보이지 못했습니다(실행 ${r.runId}): ${why(e)}`);
+  logger.warn({ install: r.install, run: r.runId, step: step.do, err: why(e) }, "[messenger] 답을 보이지 못했다");
+  //  아직 도는 실행이면 닫지 않고 끝을 기다린다 — 진행 표시가 안 되는 것일 뿐, 답은 올릴 수 있을지 모른다.
+  if (!r.view.ended) { await save({ ...patch, attempts: 0 }); return d.now() + 60_000; }
+  await save(patch);
+  return (await store.settleRun({ ...r, shown: f.shown }, d.me, why(e))) ? "stop" : null;
 }

@@ -81,12 +81,14 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
   const signal = slackSignal(env, v, bot);
   if (signal === "idle") return { took: true, conv: null, why: "idle" };
   if (!signal || !v.key) return { took: false };
-  let key = conversationKeyOf(placeOfKey(signal.place));
+  let key: string;
+  try { key = conversationKeyOf(placeOfKey(signal.place)); } catch { return { took: false }; }   // 자리의 꼴이 우리가 아는 것이 아니다 — 여기서 던지는 것은 표에 닿지 못한 것뿐이게 한다
   let agentKey: string | null = null, outside = false;
   if (signal.kind === "post") {
     const at = slackAgentPlace(env, v)!;
-    //  부른 글이 글 이벤트로 먼저 왔어도 경로는 «멘션» 으로 찾는다.
-    const route = signal.called ? matchAgentRoute(await agentRoutesOf(bridge.id), at.on === "message" ? { ...at, on: "mention" } : at) : null;
+    //  부른 글이 글 이벤트로 먼저 왔어도 «멘션» 경로로 찾는다. 없으면 글 경로도 본다 — 멘션 이벤트를 고르지 않은 다리의 리듬은 글 경로에 걸려 있다.
+    const routes = signal.called ? await agentRoutesOf(bridge.id) : [];
+    const route = matchAgentRoute(routes, at.on === "message" ? { ...at, on: "mention" } : at) ?? (at.on === "message" ? matchAgentRoute(routes, at) : null);
     if (route?.routine) return { took: false };   // 리듬을 깨우는 말 — 대화가 아니라 정해 둔 일이다
     if (!signal.called && !(await store.conversationExists({ install: bridge.id, key }))) return { took: false };
     agentKey = route?.agent_key ?? null;
