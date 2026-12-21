@@ -104,17 +104,17 @@ const T = {
   // ── H 컴퓨터를 쓰는 실행 — 에이전트의 자기 홈 · 내장 도구 ──
   async "H1 자기 홈에서 도는 에이전트 — 홈 · 작업 폴더는 그 에이전트의 것이고 내장 도구를 모두 연다. 계정 주인의 홈은 붙지 않는다"() {
     const w = world({ agentHomes: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("정리해 줘"); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId);
-    return [j.homeless === false && j.home_member === "agent-liv" && j.cwd === "/home/box_agent-liv/box" && j.mcp_only === false && j.account_kind === "subscription" && j.account_member === "u1" && p.cwd === "/home/box_agent-liv/box" && !p.argv.includes("--tools") && p.argv.includes("--disallowedTools")
-      && p.computer.browser.profile === "/home/box_agent-liv/.lively/browser" && p.env.CLAUDE_CODE_OAUTH_TOKEN === LEASE && p.env.CLAUDE_CONFIG_DIR === CONFIG_DIR_PLACEHOLDER && !J(p).includes("box_u1"), { j, cwd: p.cwd, computer: p.computer, argv: p.argv }];
+    return [j.homeless === false && j.agent_home === "box_agent--liv" && j.cwd === "/home/box_agent--liv/box" && j.mcp_only === false && j.account_kind === "subscription" && j.account_member === "u1" && p.cwd === "/home/box_agent--liv/box" && !p.argv.includes("--tools") && p.argv.includes("--disallowedTools")
+      && p.computer.browser.profile === "/home/box_agent--liv/.lively/browser" && p.env.CLAUDE_CODE_OAUTH_TOKEN === LEASE && p.env.CLAUDE_CONFIG_DIR === CONFIG_DIR_PLACEHOLDER && !J(p).includes("box_u1"), { j, cwd: p.cwd, computer: p.computer, argv: p.argv }];
   },
   async "H2 빈 홈에서 도는 실행 — 내장 도구는 열되, 앱 폴더가 아니라 이 작업만의 빈 폴더에서 돌고 브라우저 로그인도 남기지 않는다"() {
     const w = world({ agentHomes: true }); w.policy.setup = { ...SETUP, home: "fresh" }; const r = await w.say("내 메모 봐 줘"); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId);
-    return [j.homeless === true && j.home_member === null && j.mcp_only === false && p.cwd === WORK_DIR_PLACEHOLDER && p.computer.browser.profile === null && !p.argv.includes("--tools"), { j, cwd: p.cwd, computer: p.computer }];
+    return [j.homeless === true && j.agent_home === null && j.mcp_only === false && p.cwd === WORK_DIR_PLACEHOLDER && p.computer.browser.profile === null && !p.argv.includes("--tools"), { j, cwd: p.cwd, computer: p.computer }];
   },
-  async "H3 에이전트의 홈을 붙일 수 없는 배포면 빈 홈에서 같은 도구로 돈다"() { const w = world({ agentHomes: false }); w.policy.setup = SETUP; const r = await w.say("해 줘"); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId); return [j.homeless === true && j.home_member === null && p.cwd === WORK_DIR_PLACEHOLDER && !!p.computer, j]; },
+  async "H3 에이전트의 홈을 붙일 수 없는 배포면 빈 홈에서 같은 도구로 돈다"() { const w = world({ agentHomes: false }); w.policy.setup = SETUP; const r = await w.say("해 줘"); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId); return [j.homeless === true && j.agent_home === null && p.cwd === WORK_DIR_PLACEHOLDER && !!p.computer, j]; },
   async "H4 내장 도구를 열지 않은 실행에는 홈도 브라우저도 훅도 가지 않는다"() {
     const w = world({ agentHomes: true }); w.policy.setup = { ...SETUP, builtin: false }; w.policy.runKit = async () => KIT; w.policy.skills = [{ id: "refund", description: "환불", body: "본문" }]; const r = await w.say("해 줘", { actorRef: X.U4_EXTERNAL }); const [j] = await w.jobsOf(r.runId), p = await w.boot(r.runId);
-    return [j.homeless === true && j.home_member === null && j.mcp_only === true && !p.computer && p.cwd === "/work/apps/agent-record" && p.argv[p.argv.indexOf("--tools") + 1] === "Skill" && J(p.files.map((f) => f.path)) === J(["skills/refund/SKILL.md"]) && /도구가 없다/.test(p.files[0].text) && !J(p.argv).includes("guard.mjs"), { files: p.files, argv: p.argv }];
+    return [j.homeless === true && j.agent_home === null && j.mcp_only === true && !p.computer && p.cwd === "/work/apps/agent-record" && p.argv[p.argv.indexOf("--tools") + 1] === "Skill" && J(p.files.map((f) => f.path)) === J(["skills/refund/SKILL.md"]) && /도구가 없다/.test(p.files[0].text) && !J(p.argv).includes("guard.mjs"), { files: p.files, argv: p.argv }];
   },
   async "H5 배정된 서브에이전트 · 커맨드 · 훅은 컴퓨터를 쓰는 실행에 깔리고, 스킬에는 «도구가 없다» 를 적지 않는다"() {
     const w = world({ agentHomes: true }); w.policy.setup = SETUP; w.policy.runKit = async (id) => { w.kitFor = id; return KIT; }; w.policy.skills = [{ id: "refund", description: "환불", body: "본문" }]; const r = await w.say("해 줘"); const p = await w.boot(r.runId); const set = JSON.parse(p.argv[p.argv.indexOf("--settings") + 1]);
@@ -129,7 +129,17 @@ const T = {
   },
   async "H8 도중에 개인 자료를 허락받아 빈 홈으로 바뀌어도 대화는 이어진다"() {
     const w = world({ agentHomes: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); const kept = await w.upload(p); await w.result(p, "물었습니다"); w.policy.setup = { ...SETUP, home: "fresh" };
-    await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId); return [kept.stored === true && js.length === 2 && js[0].homeless === false && js[1].homeless === true && js[1].home_member === null && q.transcript?.conv === `${SID}1` && q.cwd === WORK_DIR_PLACEHOLDER && q.argv.includes("--resume"), { kept, js: js.map((x) => [x.homeless, x.home_member, x.resume_job_id]), cwd: q.cwd }];
+    await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId); return [kept.stored === true && js.length === 2 && js[0].homeless === false && js[1].homeless === true && js[1].agent_home === null && q.transcript?.conv === `${SID}1` && q.cwd === WORK_DIR_PLACEHOLDER && q.argv.includes("--resume"), { kept, js: js.map((x) => [x.homeless, x.agent_home, x.resume_job_id]), cwd: q.cwd }];
+  },
+  async "H10 그 대화만의 홈 — 같은 대화의 다음 일은 같은 홈을, 다른 대화는 다른 홈을 쓴다. 에이전트의 자기 홈과도 다르다"() {
+    const w = world({ agentHomes: true }); w.policy.setup = { ...SETUP, home: "conversation" }; const a = await w.say("코드 받아 고쳐 줘"); const p = await w.boot(a.runId); await w.result(p, "고쳤어요"); const b = await w.say("PR 올려 줘"), c = await w.say("다른 일", { conversationKey: X.KEY_T2 });
+    const h = async (r) => (await w.jobsOf(r.runId))[0].agent_home, [x, y, z] = [await h(a), await h(b), await h(c)]; return [x === `box_agent${a.conversationId}--liv` && y === x && z === `box_agent${c.conversationId}--liv` && z !== x && p.cwd === `/home/${x}/box`, { x, y, z, cwd: p.cwd }];
+  },
+  async "H11 사흘 쉰 대화의 홈만 비운다 — 도는 일이 있거나 자기 홈이면 두고, 못 비우면 다음에 다시 한다"() {
+    const w = world({ agentHomes: true }); w.policy.setup = { ...SETUP, home: "conversation" }; const cleared = []; w.jobs.clearHome = async (h) => { if (w.failClear) throw new Error("닿지 못했다"); cleared.push(h); }; const conv = async (key) => { const r = await w.say("해 줘", { conversationKey: key }); const p = await w.boot(r.runId); await w.result(p, "끝"); return (await w.jobsOf(r.runId))[0]; };
+    const old = await conv("a"), fresh = await conv("b"), busy = await conv("c"); w.policy.setup = SETUP; const own = await conv("d"); w.policy.setup = { ...SETUP, home: "conversation" }; const again = await w.say("이어서", { conversationKey: "c" }); await itemsPool.query(`UPDATE org_agent_job SET updated_at = now() - interval '73 hours' WHERE id = ANY($1)`, [[old.id, busy.id, own.id]]);
+    await itemsPool.query(`UPDATE org_agent_job SET updated_at = now() - interval '71 hours' WHERE id=$1`, [fresh.id]); w.failClear = true; const no = await svc.pruneAgentJobRecords(w.jobs); w.failClear = false; const kept = (await rows(`SELECT agent_home FROM org_agent_job WHERE id=$1`, [old.id]))[0].agent_home; const did = await svc.pruneAgentJobRecords(w.jobs), twice = await svc.pruneAgentJobRecords(w.jobs);
+    return [again.status === "accepted" && no.homes === 0 && did.homes === 1 && twice.homes === 0 && kept === old.agent_home && J(cleared) === J([old.agent_home]) && own.agent_home === "box_agent--liv", { cleared, old: old.agent_home, kept, busy: busy.agent_home }];
   },
   async "H9 이름은 업무의 이름으로 — 작업 목록에서 무슨 일인지 보인다"() { const w = world(); const r = await w.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `jw${++ev}` })); await w.drain(); const [j] = await w.jobsOf(r.runId); return [j.label === "리브 · 하루 점검" && j.requester === "lively:agent:liv" && j.timeout_sec === 20 * 60, j]; },
 
