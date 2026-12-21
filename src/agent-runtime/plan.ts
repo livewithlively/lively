@@ -164,7 +164,25 @@ export function composePrompt(i: ComposeInput): string {
 export const composeResume = (inputs: readonly PromptInput[]): string => inputsText(inputs) || "이어서 한다.";
 
 /** 앞 구간이 이미 답을 다 쓴 뒤에 이어서 보낸 말이 처리됐으면, 앞 답도 함께 보낸다(사람은 앞 답을 아직 못 봤다). */
-export const joinAnswers = (parts: readonly string[]): string => parts.map((p) => p.trim()).filter(Boolean).join("\n\n");
+const GAP = "\n\n";
+export const trimAnswers = (parts: readonly string[]): string[] => parts.map((p) => p.trim()).filter(Boolean);
+export const joinAnswers = (parts: readonly string[]): string => trimAnswers(parts).join(GAP);
+/**
+ * (순수) 지금까지의 답(차례대로)에서 아직 안 낸 조각들. last = 이 실행에서 마지막으로 낸 조각. 앞에 낸 글과 어긋나면 더 내지 않는다 — 끝의 전문이 고친다.
+ *  조각을 모두 이으면 joinAnswers 와 같다. 판은 앞에서부터 통째로 보내므로, 같은 것이 두 번 오거나 짧은 것이 늦게 와도 낼 것이 없을 뿐이다.
+ */
+export function draftPieces(parts: readonly string[], last: { offset: number; text: string } | null): Array<{ offset: number; text: string; part?: number }> {
+  const shown = last ? last.offset + last.text.length : 0, whole = parts.join(GAP);
+  if (whole.length <= shown || (last && whole.slice(last.offset, shown) !== last.text)) return [];
+  const out: Array<{ offset: number; text: string; part?: number }> = [];
+  let from = 0;
+  for (const [i, p] of parts.entries()) {
+    const piece = (i ? GAP : "") + p, to = from + piece.length, at = Math.max(from, shown);
+    if (to > shown) out.push({ offset: at, text: piece.slice(at - from), ...(i ? { part: i } : {}) });
+    from = to;
+  }
+  return out;
+}
 
 // ── 진행 문구 ──
 const DOING: ReadonlyArray<readonly [RegExp, string]> = [

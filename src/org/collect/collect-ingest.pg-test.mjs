@@ -6,7 +6,7 @@
 //  «같은 좌표는 한 행(두 번 넣어도 새 행 없음)» · «요청 안 한 채널의 글은 안 들어간다» · «안 읽은 단위는 위치를 안 옮긴다» ·
 //  «원문이 잘렸거나 저장이 실패한 판은 위치를 안 옮긴다» · «담당이 아니면 위치를 못 옮긴다» · «한 실행은 그 주인이 한 번만 처리».
 //  풀기·위치 셈(순수)은 collect-plan.test.ts · connector-parse.test.ts. 여기는 run-ingest(ingestRun)를 실제 표에 대고 부른 뒤
-//  **행을 되읽어** 판정한다(사양 I1~I7 · J2 — I7 은 #4744 옛 스레드의 새 답글). 원문은 커넥터 결과의 모양(맥 실측)만 옮긴 합성 글이다.
+//  **행을 되읽어** 판정한다(사양 I1~I7 · J2 — I7 은 #4744 옛 스레드의 새 답글 · CG1~CG5 는 #5999 ChatGPT 에 연결한 지메일). 원문은 커넥터 결과의 모양(맥 실측)만 옮긴 합성 글이다.
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const store = await import(`${DIST}/org/collect/unit-store.js`);
@@ -18,6 +18,7 @@ const { planCollectUnits } = await import(`${DIST}/terminal/collect-run.js`);
 const log = await import(`${DIST}/org/collect/run-log.js`);
 const { collectRunCapabilities } = await import(`${DIST}/capabilities/collect-run.js`);
 const { invalidateSourceVisRules } = await import(`${DIST}/v6/source-vis-policy.js`);
+const { setMemberAiRoute } = await import(`${DIST}/org/store/connect-pref.js`);
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -175,6 +176,34 @@ try {
       p?.complete === false && p?.cursor_moved === false && p?.window_shrunk === true && p?.inserted === 1 && a2.cursor?.ts === SINCE
         && a2.cursor?.span === 7 * 86400 / 2 && res.partial === true && res.incomplete === 1,
       JSON.stringify({ p, cursor: a2.cursor, partial: res.partial }));
+  }
+  {
+    const before = await unitBy(CH2);
+    const base = planned(u2);
+    const narrowed = { ...base, until: String(Number(SINCE) + 86_400) };
+    const result = await ingestRun({ member: A, plan: { ...plan, units: [narrowed] }, now: NOW + 1_000, files: [{
+      tool_name: "mcp__claude_ai_Slack__slack_read_channel",
+      tool_input: { channel_id: CH2, oldest: SINCE, latest: narrowed.until }, failed: true, error: "output-limit",
+    }] });
+    const after = await unitBy(CH2), unit = result.per_unit?.[0];
+    chk("I2ea 첫 원문이 너무 크면 실패로 남겨 위치·마지막 읽기는 유지하고 구간을 반으로 줄인다",
+      result.state === "failed" && result.partial === true && result.incomplete === 1 && result.stored === 0
+        && unit?.reads === 0 && unit?.window_shrunk === true && unit?.cursor_moved === false
+        && after.cursor?.ts === SINCE && after.cursor?.span === 43_200
+        && after.read_at?.getTime() === before.read_at?.getTime() && after.last_item_at?.getTime() === before.last_item_at?.getTime(),
+      JSON.stringify({ unit, cursor: after.cursor, readAt: after.read_at }));
+  }
+  {
+    const before = await unitBy(CH2);
+    const u = planned(u2);
+    const result = await ingestRun({ member: A, plan: { ...plan, units: [u] }, direct: true, now: NOW + 2_000, files: [
+      file("Slack", "slack_read_channel", { unknown: "깨진 결과" }, { channel_id: CH2, oldest: u.since, latest: u.until }),
+    ] });
+    const after = await unitBy(CH2);
+    chk("I2eb 형식을 모르는 주 응답은 직접 수집 성공이나 읽은 시각으로 기록되지 않는다",
+      result.state === "failed" && result.stored === 0 && result.per_unit?.[0]?.complete === false
+        && after.read_at?.getTime() === before.read_at?.getTime() && after.last_item_at?.getTime() === before.last_item_at?.getTime(),
+      JSON.stringify({ result, readAt: after.read_at }));
   }
   {
     //  저장이 하나라도 실패한 판 · 원문이 잘린 판은 위치·구간·«마지막 글 시각» 을 아예 건드리지 않는다(수집기에서 넘어온 단위는 마지막 글
@@ -568,6 +597,75 @@ try {
     chk("I4f 점검 실행(종류 없음)은 저장 차례가 안 잡힌다", (await log.claimIngest(probe, A)) === null);
     const plans = (await itemsPool.query(`SELECT plan::text AS p FROM collect_run WHERE member_id=$1 AND plan IS NOT NULL`, [A])).rows.map((r) => r.p);
     chk("I4g 실행 기록의 계획에 단위 이름이 없다(비공개 채널·DM 이름은 collect_unit 에만)", plans.length > 0 && plans.every((p) => !p.includes("#c1") && !/"name"/.test(p)), plans[0]);
+  }
+
+  // ── CG ChatGPT 에 연결한 지메일(#5999) — 같은 메일함 단위를 두 제공자로 ──
+  {
+    const row = (await itemsPool.query(`SELECT collect_chatgpt_enabled AS v FROM org_runtime_config WHERE id=1`)).rows[0];
+    const setSwitch = (v) => itemsPool.query(`UPDATE org_runtime_config SET collect_chatgpt_enabled = $1 WHERE id=1`, [v]);
+    if (!row) await itemsPool.query(`INSERT INTO org_runtime_config(id) VALUES(1) ON CONFLICT DO NOTHING`);
+    const gpt = (tool, structured, input = {}) => ({ tool_name: `mcp__codex_apps__gmail.${tool}`, tool_input: input, tool_response: JSON.stringify(structured) });
+    const X1 = "18c1a9000000c001", X2 = "18c1a9000000c002", SINCE_G = "1790900000", UNTIL_G = "1790986400", QUERY = `after:${SINCE_G} before:${UNTIL_G}`;
+    const mail = (id, body) => gpt("read_email", { id, thread_id: X1, label_ids: [], snippet: "요약", internal_date: "1790984976000", payload: { mime_type: "multipart/alternative", filename: "",
+      headers: [{ name: "From", value: "Kim <kim@cipg.test>" }, { name: "Subject", value: "견적" }, { name: "Date", value: "Thu, 2 Oct 2026 23:49:36 +0000" }], body: { content: null }, parts: [{ mime_type: "text/plain", filename: "", body: { content: body, attachment_id: null }, parts: null }] } }, { message_id: id });
+    const listPlan = { mode: "listing", app: "gmail", provider: "chatgpt" };
+    const boxFile = (email) => gpt("get_profile", { email });
+    const all = async (id) => (await itemsPool.query(`SELECT id, title, body_md, parent_external_id, occurred_at, external_url, fields, updated_at FROM source WHERE external_system='gmail' AND external_id=$1`, [id])).rows;
+    await itemsPool.query(`DELETE FROM collect_unit WHERE app='gmail' AND lower(ref)=$1`, [BOX_A]);
+    try {
+      await setSwitch(true);
+      const wrong = await ingestRun({ member: A, plan: listPlan, files: [boxFile("stranger@cipg.test")] });
+      const listed = await ingestRun({ member: A, plan: listPlan, files: [boxFile(BOX_A)] });
+      const g = await unitBy(BOX_A, "gmail", "default");
+      const via = g ? (await itemsPool.query(`SELECT seen_via, verified_at FROM collect_unit_member WHERE unit_id=$1 AND member_id=$2`, [g.id, A])).rows[0] : null;
+      chk("CG1 목록 — 메일함 단위가 서고 «ChatGPT 로 봤다» 로 적힌다 · 남의 메일함은 받지 않는다",
+        wrong.refused === 1 && wrong.created === 0 && listed.state === "done" && listed.created === 1 && g?.kind === "mailbox" && JSON.stringify(via?.seen_via) === '["chatgpt"]' && via?.verified_at != null,
+        JSON.stringify({ wrong, listed, via }));
+      await activate(g.id);
+      const gu = { id: g.id, app: "gmail", instance: "default", ref: BOX_A, kind: "mailbox", connector: "Gmail", since: SINCE_G, until: UNTIL_G };
+      const plan2 = { mode: "collect", units: [gu], planned_at: PLANNED, provider: "chatgpt" };
+      const files2 = [boxFile(BOX_A), gpt("search_emails", { emails: [{ id: X1, thread_id: X1 }, { id: X2, thread_id: X1 }], next_page_token: null }, { query: QUERY, max_results: 50 }), mail(X1, "첫 메일"), mail(X2, "답장")];
+      const asClaude = await ingestRun({ member: A, plan: { ...plan2, provider: undefined }, files: files2, now: NOW });
+      const r = await ingestRun({ member: A, plan: toIngestPlan("collect", plan2), files: files2, now: NOW });
+      const after = await unitBy(BOX_A, "gmail", "default");
+      const p = r.per_unit?.[0];
+      chk("CG2 수집 — 담당(A · ChatGPT)의 판이라 위치 · 다음 확인 시각이 적힌다 · 두 통 저장 · 답장의 스레드",
+        r.state === "done" && p?.complete === true && p?.inserted === 2 && p?.cursor_moved === true && after.cursor?.after === Number(UNTIL_G) && p?.next != null && after.next_at != null && r.partial === false
+          && (await all(X2))[0]?.parent_external_id === X1, JSON.stringify({ p, cursor: after.cursor, next: after.next_at }));
+      chk("CG2b 같은 원문을 Claude 판이라고 넘기면 하나도 풀지 않는다(제공자가 섞이지 않는다)", asClaude.state === "failed" && asClaude.captures === 0, JSON.stringify({ ...asClaude, per_unit: undefined }));
+      const disabledMail = "18c1a9000000c003";
+      await setMemberAiRoute(A, "google", "chatgpt", false);
+      try {
+        const pending = [boxFile(BOX_A), gpt("search_emails", { emails: [{ id: disabledMail }] }, { query: QUERY }), mail(disabledMail, "해제 전에 받은 시험 원문")];
+        const skipped = await ingestRun({ member: A, plan: plan2, direct: true, files: pending, now: NOW + 1_000 });
+        const atWrite = await store.storeUnitItems(g.id, [{ provenance: { system: "gmail", external_id: disabledMail },
+          title: "시험 메일", body: "실제 저장 경계 시험" }], { member: A, directProvider: "chatgpt" });
+        chk("CG2c 가져오기에서 챗지피티 수집을 끈 뒤에는 대기 결과와 늦은 저장 모두 자료를 만들지 않는다",
+          skipped.state === "failed" && skipped.captures === 0 && atWrite.refused === 1 && (await all(disabledMail)).length === 0,
+          JSON.stringify({ skipped, atWrite }));
+      } finally {
+        await setMemberAiRoute(A, "google", "chatgpt", true);
+      }
+      //  같은 메일이 Claude 길로 들어온다 — 같은 좌표 · 같은 본문이라 새 행도, «내용이 바뀐 시각» 도 없다.
+      const before = (await all(X1))[0];
+      const c = await ingestRun({ member: A, plan: { mode: "collect", units: [gu], planned_at: PLANNED }, now: NOW + 1000, files: [
+        file("Gmail", "search_threads", { threads: [{ id: X1, messages: [GM(X1, X1), GM(X2, X1)] }] }, { query: QUERY, pageSize: 50 }),
+        file("Gmail", "get_thread", { id: X1, messages: [GM(X1, X1, { plaintextBody: "첫 메일" }), GM(X2, X1, { plaintextBody: "답장" })] }, { threadId: X1 })] });
+      const rows = await all(X1), now2 = rows[0];
+      const same = ["id", "title", "body_md", "parent_external_id", "external_url"].every((k) => before[k] === now2?.[k]) && +before.occurred_at === +now2.occurred_at && +before.updated_at === +now2.updated_at;
+      const diff = Object.keys({ ...before.fields, ...now2.fields }).filter((k) => JSON.stringify(before.fields[k]) !== JSON.stringify(now2.fields[k]));
+      chk("CG3 같은 메일이 두 길로 들어와도 한 행 · 제목 · 본문 · 시각 · 내용이 바뀐 시각이 그대로 · 다른 칸은 via 하나", rows.length === 1 && c.per_unit?.[0]?.inserted === 0 && same && JSON.stringify(diff) === '["via"]',
+        JSON.stringify({ n: rows.length, ins: c.per_unit?.[0], same, diff }));
+      //  담당은 (구성원, 제공자) 쌍이다 — 이 단위는 ChatGPT 로만 봤으니 Claude 판은 위치를 못 옮긴다(제공자를 안 넘기면 반대가 된다).
+      chk("CG4 같은 사람의 Claude 판은 이 단위의 담당이 아니다 — 위치를 못 옮긴다", c.per_unit?.[0]?.cursor_moved === false && c.per_unit?.[0]?.reason === "not_assignee", JSON.stringify(c.per_unit?.[0]));
+      const noBox = await ingestRun({ member: A, plan: plan2, files: files2.slice(1), now: NOW });
+      const slack = await ingestRun({ member: A, plan: { mode: "collect", units: [planned(u1)], planned_at: PLANNED, provider: "chatgpt" }, files: [chFile(CH1, [["1787195499.000200", "ChatGPT 슬랙"]])], now: NOW });
+      chk("CG5 메일함 주소 원문이 없으면 아무것도 안 넣는다 · ChatGPT 의 다른 앱은 종전처럼 닫는다", noBox.state === "failed" && noBox.captures === 0
+        && slack.error === "provider-not-supported" && (await sources("slack", TEAM, `${CH1}:1787195499`)).length === 0, JSON.stringify({ noBox: { ...noBox, per_unit: undefined }, slack }));
+    } finally {
+      await setSwitch(row?.v ?? null);
+      if (!row) await itemsPool.query(`DELETE FROM org_runtime_config WHERE id=1`);
+    }
   }
 
   // ── J2 실행 종류 — 띄우기 전에 거절 ──

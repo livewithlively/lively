@@ -11,6 +11,7 @@ const UNAVAILABLE = "에이전트의 권한을 확인하는 기능이 준비되�
 /** 꽂기 전의 판정 — 전부 막는다. 정책 없이 도는 실행이 생기지 않게. */
 export const closedPolicy: PolicyPort = {
   resolvePolicy: async () => ({ ok: false, code: "policy_unavailable", message: UNAVAILABLE }),
+  outputNow: async () => null,
   authorize: async () => ({ effect: "deny", code: "policy_unavailable", message: UNAVAILABLE }),
   decide: async () => ({ status: "not_allowed", message: UNAVAILABLE }),
   mintRunToken: async () => { throw new Error(UNAVAILABLE); },

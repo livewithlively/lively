@@ -16,6 +16,7 @@
 import type { Connector, RawItem, BackfillOpts } from "./types.js";
 import { resolveConnectorConfig } from "./config.js";
 import { googleAccessToken } from "./google-auth.js";
+import { stripHtml } from "./gmail-html.js";
 
 // ── 상수 ───────────────────────────────────────────────────────────────────
 const API_BASE = "https://gmail.googleapis.com/gmail/v1";
@@ -70,25 +71,6 @@ function decodeBase64Url(data: string): string {
   const b64 = data.replace(/-/g, "+").replace(/_/g, "/");
   const pad = b64.length % 4 === 0 ? 0 : 4 - (b64.length % 4);
   return Buffer.from(b64 + "=".repeat(pad), "base64").toString("utf-8");
-}
-
-// text/html 폴백용 최소 태그 스트립(text/plain 이 없을 때만). 완전한 HTML 파싱은 목표 아님 — 본문 텍스트 근사.
-function stripHtml(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 // payload 트리를 DFS 로 걸어 첫 mimeType 파트의 base64url data 를 찾는다(깊이 제한).

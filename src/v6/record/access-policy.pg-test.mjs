@@ -179,7 +179,7 @@ try {
   chk("P1 도구 — 손발 · 기록 도구 · 청하는 도구가 있고 관리 도구는 없다", ["knowledge_get", "decision_record", "access_request"].every((t) => pol1.tools.includes(t)) && !pol1.tools.some((t) => /^org_|^me_|secret|^cron_|^browser_/.test(t)), pol1.tools);
   const again = await open({ run: p1.id });
   chk("P1 다시 물어도 같은 판 · 같은 답", again.r.ok && again.r.policy.version === pol1.version && J(again.r.policy.tools) === J(pol1.tools), [pol1.version, again.r.policy?.version]);
-  chk("P1 지시 — 이름 · 역할 · 자리의 주의 · 권한을 청하는 법이 실리고 시각은 없다", /«리브»/.test(pol1.instructions) && /여럿이 함께 보는 자리/.test(pol1.instructions) && /access_request/.test(pol1.instructions) && !/\d{4}-\d{2}-\d{2}/.test(pol1.instructions), pol1.instructions.slice(0, 500));
+  chk("P1 지시 — 이름 · 역할 · 자리의 주의 · 권한을 청하는 법이 실리고 시각은 없다", /«리브»/.test(pol1.instructions) && /여럿이 함께 보는 자리/.test(pol1.instructions) && /access_request/.test(pol1.instructions) && /코드를 고치거나 배포하는 일은 하지 못한다/.test(pol1.instructions) && /이름을 모르면 하려는 일을 적어/.test(pol1.instructions) && !/\d{4}-\d{2}-\d{2}/.test(pol1.instructions), pol1.instructions.slice(0, 500));
   const p2 = await open({ agent: "closed" }), p2none = await open({ agent: "nobody" });
   chk("P2 고른 에이전트가 우선한다 · 없는 에이전트를 기본으로 바꿔 답하지 않는다", p2.r.ok && p2.r.policy.agent.key === "closed" && !p2none.r.ok && p2none.r.code === "policy_denied", [p2.r.policy?.agent, p2none.r]);
   await define(W1, { key: "closed", stage: "paused" });
@@ -323,7 +323,7 @@ try {
   await sql(W1, `DELETE FROM vis_break_glass`); (await import(`${D}/v6/visibility.js`)).invalidateBreakGlass();
   chk("★ A7 긴급 열람으로 잠깐 열린 자료는 빌려주지 못한다", emergency.effect === "deny" && emergency.code === "not_found", emergency);
   const bad = await Promise.all([["org_member_upsert", ""], ["browser_fill_secret", ""], ["slack_send_message", ""], ["agent_define_all", ""], ["knowledge_get", "source:1"]].map(([c, r]) => ask(r7.id, c, r)));
-  chk("A 청할 수 없는 것 — 관리 · 비밀번호 · 보내기 · 어긋난 대상", bad.every((x) => x.effect === "deny" && x.code === "not_delegable"), bad);
+  chk("A 청할 수 없는 것 — 관리 · 비밀번호 · 보내기 · 어긋난 대상", bad.every((x, i) => x.effect === "deny" && x.code === (i === 1 ? "not_in_runs" : "not_delegable")), bad);
   const elsewhere = await ask(r7.id, "knowledge_get", "knowledge:doc-u1", { audience: { ...T1, placeKey: "slack:channel:C0000009" } }), noReason = await ask(r7.id, "knowledge_get", "knowledge:doc-u1", { reason: "  " });
   chk("A 다른 채널에 보이게 청하기 · 이유 없는 청하기 — 거절", elsewhere.code === "audience" && noReason.code === "reason_required", [elsewhere, noReason]);
 
@@ -422,13 +422,63 @@ try {
   chk("★ F1 금지로 배정한 도구는 에이전트의 작업 토큰이 REST 로 불러도 막힌다(배정 전에는 됐다)", f1a.status === 200 && f1b.status === 403 && f1b.json?.code === "tool_forbidden", [f1a.status, f1b]);
 
   // ══════════ T 좁은 토큰 · 도는 중에 바뀐 설정 ══════════
-  const r12 = await open({ conv: "c12" }), b12 = await ask(r12.id, "browser", "");
+  // ══════════ A15 이름으로 청하기 — 에이전트는 자기에게 없는 도구의 이름을 모른다 ══════════
+  const want = async (tok, args) => JSON.parse((await mcp(tok, "tools/call", { name: "access_request", arguments: args })).result?.content?.[0]?.text ?? "null");
+  const r31 = await open({ conv: "c31" }), t31 = await token(r31.id), asked31 = async () => Number((await sql(W1, `SELECT count(*)::int AS n FROM agent_access_request WHERE run_id = $1`, [r31.id]))[0].n);
+  const vague = await want(t31, { capability: "프로젝트 조회", reason: "태스크 수를 세려고 합니다" }), all31 = await want(t31, {}), narrow31 = await want(t31, { capability: "project_list_v6", resource: "project:1", reason: "읽으려고" });
+  chk("★ A15 이름을 모르면 — 아무에게도 묻지 않고 맞는 이름을 돌려준다", vague.effect === "ask_again" && vague.tools.some((t) => t.name === "project_get_v6") && vague.tools.length <= 8 && all31.effect === "ask_again" && all31.tools.length > 50
+    && narrow31.effect === "ask_again" && narrow31.tools.some((t) => t.name === "project_get_v6") && (await asked31()) === 0, [vague, all31.tools?.length, narrow31]);
+  const near31 = await want(t31, { capability: "knowledge_get_v6", resource: "doc-u1", reason: "요약에 필요합니다" });
+  chk("★ A15 이름과 대상이 조금 달라도 그 도구로 청한다 — 물음은 본인에게", near31.effect === "approval_required" && J((await sql(W1, `SELECT capability, resource, approver FROM agent_access_request WHERE run_id = $1`, [r31.id]))[0]) === J({ capability: "knowledge_get", resource: "knowledge:doc-u1", approver: "u1" }), near31);
+  const held31 = await want(t31, { capability: "agent_brief", reason: "읽으려고" }), admin31 = await want(t31, { capability: "org_member_upsert", reason: "바꾸려고" }), br31 = await want(t31, { capability: "browser", reason: "사이트를 보려고" });
+  chk("A15 이미 가진 도구는 바로 · 관리 도구는 거절 · 브라우저는 여기서 못 쓴다고 답한다(허락 카드를 띄우지 않는다)", held31.effect === "allow" && admin31.code === "not_delegable" && br31.code === "not_in_runs" && (await asked31()) === 1, [held31, admin31, br31]);
+
+  // ══════════ A16 본인이 연결한 앱을 그 사람의 계정으로 ══════════
+  await sql(W1, `INSERT INTO org_tool(name, kind, enabled, title, description, scope, method, url, level, auth_kind) VALUES ('github_list_issues', 'http_proxy', true, '이슈 목록', '내 저장소의 이슈', 'items', 'GET', 'https://unreachable.invalid/issues', 'L0', 'github_token')`);
+  const { setMemberSecret, memberOwner } = await import(`${D}/org/credentials/member-secret-store.js`), { runHttpProxyTool } = await import(`${D}/mcp/dynamic-tools.js`), { listEnabledProxyTools } = await import(`${D}/org/store/tools.js`);
+  const r32 = await open({ conv: "c32" }), t32 = await token(r32.id), listed = async (tok) => ((await mcp(tok, "tools/list", {})).result?.tools ?? []).map((t) => t.name);
+  const unlinked = await ask(r32.id, "github_list_issues", ""), absent = await ask(r32.id, "gitlab_search", "");
+  chk("★ A16 연결하지 않은 앱 · 켜져 있지 않은 도구 — 허락해도 못 쓸 것은 묻지 않는다", unlinked.effect === "deny" && unlinked.code === "not_connected" && absent.effect === "deny" && absent.code === "not_found", [unlinked, absent]);
+  const { GATEWAY_OWNER, deleteMemberSecret } = await import(`${D}/org/credentials/member-secret-store.js`);
+  await inW(W1, () => setMemberSecret(GATEWAY_OWNER, "github_token", "", { secret: "not-a-real-credential-shared" }, "boss"));
+  const shared32 = await ask(r32.id, "github_list_issues", "");
+  await inW(W1, () => deleteMemberSecret(GATEWAY_OWNER, "github_token", ""));
+  chk("★ A16 회사 공용 자격은 «연결됨» 이 아니다 — 자기 계정을 빌려준다고 알고 허락하게 하지 않는다", shared32.effect === "deny" && shared32.code === "not_connected", shared32);
+  const link32 = () => inW(W1, () => setMemberSecret(memberOwner("u1"), "github_token", "", { secret: "not-a-real-credential-u1" }, "u1"));
+  await link32();
+  const a32 = await ask(r32.id, "github_list_issues", ""), other32 = [await decide(a32.approvalId, U2, "once"), await decide(a32.approvalId, lively("sp"), "once"), await decide(a32.approvalId, lively("boss"), "once")], ok32 = await decide(a32.approvalId, U1, "conversation");
+  chk("★ A16 물음은 본인에게만 · «계속» 이 없다 · 책임자도 관리자도 대신 정하지 못한다", a32.effect === "approval_required" && J(a32.approvers.map((x) => x.memberId)) === J(["u1"]) && J(a32.choices) === J(["once", "conversation", "deny"]) && /«이슈 목록»/.test(a32.title) && other32.every((x) => x.status === "not_allowed") && ok32.status === "granted", [a32, other32, ok32]);
+  const g32 = await token(r32.id), before32 = await listed(t32), after32 = await listed(g32), sent = (await mcp(g32, "tools/call", { name: "github_list_issues", arguments: {} })).result?.content?.[0]?.text ?? "";
+  const tool32 = (await inW(W1, () => listEnabledProxyTools())).find((t) => t.name === "github_list_issues"), bare32 = await attempt(() => inW(W1, () => runHttpProxyTool(tool32, {}, r32.r.policy.identity.memberId)));
+  chk("★ A16 허락한 뒤에는 정말 쓸 수 있다 — 빌려준 사람의 자격으로 나간다(에이전트 자신에게는 자격이 없다)", !before32.includes("github_list_issues") && after32.includes("github_list_issues") && /자격 없음/.test(bare32.msg ?? "") && sent.length > 0 && !/자격 없음|쓸 수 없습니다|권한/.test(sent), [sent, bare32.msg]);
+  const rec32 = await mcp(g32, "tools/call", { name: "question_raise", arguments: { question: "이 이슈는 누가 맡나", reason: "unknown" } }), u2in = await open({ actor: U2, conv: "c32" }), again32 = await open({ conv: "c32" });
+  chk("★ A16 빌린 계정으로 읽은 실행은 공용 기록에 적지 못한다 · 같은 스레드의 다른 사람에게는 열리지 않고, 본인의 다음 부탁에는 열린다", rec32.result?.isError === true && /개인 자료를 읽었습니다/.test(rec32.result.content[0].text) && !u2in.r.policy.tools.includes("github_list_issues") && again32.r.policy.tools.includes("github_list_issues"), [rec32.result, u2in.r.policy?.tools?.length]);
+  await sql(W1, `UPDATE org_tool SET level = 'L1' WHERE name = 'github_list_issues'`);
+  const wrote = await mcp(g32, "tools/call", { name: "github_list_issues", arguments: {} });
+  await sql(W1, `UPDATE org_tool SET level = NULL WHERE name = 'github_list_issues'`);
+  const blank = await mcp(g32, "tools/call", { name: "github_list_issues", arguments: {} }), blankAsk = await ask((await open({ conv: "c33" })).id, "github_list_issues", "");
+  await sql(W1, `UPDATE org_tool SET level = 'L0' WHERE name = 'github_list_issues'`);
+  chk("★ A16 등급이 비어 있는 도구는 쓰는 도구로 본다 — 부르지도 청하지도 못한다", blank.result?.isError === true && /읽기만/.test(blank.result.content[0].text) && blankAsk.code === "not_found", [blank.result, blankAsk]);
+  await inW(W1, () => deleteMemberSecret(memberOwner("u1"), "github_token", ""));
+  const cut32 = await mcp(g32, "tools/call", { name: "github_list_issues", arguments: {} });
+  await link32();
+  chk("★ A16 허락한 뒤에 연결을 끊으면 다음 호출부터 막힌다", cut32.result?.isError === true && /연결을 끊었거나/.test(cut32.result.content[0].text), cut32.result);
+  const gid32 = (await inW(W1, () => access.grantsFor("u1"))).find((g) => g.kind === "personal").id; await inW(W1, () => access.revokeGrant(gid32, "u1"));
+  const gone32 = await mcp(g32, "tools/call", { name: "github_list_issues", arguments: {} });
+  chk("★ A16 읽는 도구가 아니게 되면 막힌다 · 거두면 같은 토큰의 다음 호출부터 막힌다", wrote.result?.isError === true && /읽기만/.test(wrote.result.content[0].text) && gone32.result?.isError === true && /쓸 수 없습니다|끝났거나/.test(gone32.result.content[0].text), [wrote.result, gone32.result]);
+
+  // ══════════ T 이어서 ══════════
+  const r12 = await open({ conv: "c12" }), b12 = await ask(r12.id, "github_list_issues", "");
   await decide(b12.approvalId, U1, "once");
   const g12 = (await inW(W1, () => access.grantsFor("u1"))).find((g) => g.kind === "personal");
   const main12 = await token(r12.id), narrow = await token(r12.id, { grantId: g12.id });
   const nid = await inW(W1, () => verifyDbToken(narrow)), mid = await inW(W1, () => verifyDbToken(main12));
-  chk("T1 좁은 토큰 — 빌려준 본인의 신원 · 브라우저 도구만(비밀번호 · 코드 실행 없음) · 관리 권한 없음", nid.userId === "u1" && nid.toolCeiling.includes("browser_navigate") && !nid.toolCeiling.some((t) => /secret|eval|upload|^knowledge|^org_/.test(t)) && !nid.scopes.some((s) => s === "admin" || s === "runtime") && nid.run.grant === g12.id, nid);
-  chk("★ T1 본 토큰에는 개인 브라우저가 열리지 않는다", mid.userId === r12.r.policy.identity.memberId && !mid.toolCeiling.some((t) => t.startsWith("browser_")), mid.toolCeiling);
+  chk("T1 좁은 토큰 — 빌려준 본인의 신원 · 그 도구 하나만 · 관리 권한 없음", nid.userId === "u1" && J(nid.toolCeiling) === J(["github_list_issues"]) && !nid.scopes.some((s) => s === "admin" || s === "runtime") && nid.run.grant === g12.id, nid);
+  chk("★ T1 본 토큰은 계정을 빌려도 에이전트의 신원 그대로다", mid.userId === r12.r.policy.identity.memberId && mid.userId !== "u1" && mid.toolCeiling.includes("github_list_issues"), mid.toolCeiling);
+  await sql(W1, `UPDATE org_tool SET level = 'L1' WHERE name = 'github_list_issues'`);
+  const nWrote = await mcp(narrow, "tools/call", { name: "github_list_issues", arguments: {} });
+  await sql(W1, `UPDATE org_tool SET level = 'L0' WHERE name = 'github_list_issues'`);
+  chk("★ T1 좁은 토큰도 읽기만 한다", nWrote.result?.isError === true && /읽기만/.test(nWrote.result.content[0].text), nWrote.result);
   chk("T1 좁은 토큰으로 다른 일은 못 한다", (await rest(narrow, "GET", "/api/ui/knowledge/doc-u1")).status === 403);
   await inW(W1, () => access.revokeGrant(g12.id, "u1"));
   chk("★ T1 허용을 거두면 좁은 토큰이 바로 죽는다 · 거둔 허용으로 다시 굽지 못한다 · 본 토큰은 산다", (await inW(W1, () => verifyDbToken(narrow))) === null && (await attempt(() => token(r12.id, { grantId: g12.id }))).threw && (await reads(main12, "doc-open")) !== null);
@@ -475,7 +525,7 @@ try {
   inW(W1, () => P.onApprovalRequested(async (id, a) => { heard.push([id, a.approvalId]); }));
   const viaTool = await mcp(recTok, "tools/call", { name: "access_request", arguments: { capability: "knowledge_get", resource: "knowledge:doc-u1", reason: "정리에 필요합니다" } });
   const shown = JSON.parse(viaTool.result?.content?.[0]?.text ?? "{}");
-  chk("R1 에이전트가 도구로 청하면 실행 코어가 듣고, 에이전트에게는 기다리라고 답한다", shown.effect === "approval_required" && heard.length === 1 && heard[0][0] === rec.id && heard[0][1] === shown.approval_id && /여기서 멈춘다/.test(shown.note), [viaTool.text, heard]);
+  chk("R1 에이전트가 도구로 청하면 실행 코어가 듣고, 에이전트에게는 기다리라고 답한다", shown.effect === "approval_required" && heard.length === 1 && heard[0][0] === rec.id && heard[0][1] === shown.approval_id && /여기서 이 턴을 마친다/.test(shown.note), [viaTool.text, heard]);
   const decided = [];
   access.onAccessDecided(async (id, a, out) => { decided.push([id, a, out.status]); });
   const inbox = await inW(W1, () => access.pendingFor("u1")), inboxU2 = await inW(W1, () => access.pendingFor("u2"));

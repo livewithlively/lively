@@ -1,6 +1,5 @@
-// 대화용 슬랙 앱(#6668) — 매니페스트 · 봇 권한만 받는 설치. 순수(금고 · DB 를 모른다).
-//  개인 자료를 읽는 슬랙 연결(slack-oauth.ts — 유저 토큰 · 수집)과 앱도 동의도 따로다: 슬랙에서 리브와 대화하려고 개인 자료 권한을 함께 주지 않아도 된다.
-import { SLACK_AUTHORIZE_URL } from "./slack-oauth.js";
+// 대화만 설치할 때는 봇 권한만 받는다. 관리자가 통합 설치를 선택한 경우에만 자료 권한도 확인한다.
+import { parseSlackAccessResponse, SLACK_AUTHORIZE_URL, SLACK_BOT_SCOPES, SLACK_USER_SCOPES, type SlackInstall } from "./slack-oauth.js";
 
 /** 봇 권한 — 대화에 쓰는 것만. 채널 글은 봇이 든 채널의 것만 온다. */
 export const SLACK_AGENT_BOT_SCOPES = [
@@ -61,3 +60,15 @@ export function parseSlackAgentInstall(j: unknown): SlackAgentInstall {
 }
 /** 받지 못한 권한 — 있으면 대체 표시로 돌거나 일부가 되지 않는다. */
 export const missingAgentScopes = (granted: readonly string[]): string[] => SLACK_AGENT_BOT_SCOPES.filter((s) => !granted.includes(s));
+
+/** 같은 동의 응답으로 양쪽 권한을 확인한 뒤에만 저장을 시작한다. */
+export function parseUnifiedSlackInstall(access: unknown): { agent: SlackAgentInstall; data: SlackInstall } {
+  const agent = parseSlackAgentInstall(access), data = parseSlackAccessResponse(access);
+  const user = new Set(data.user.scope.split(","));
+  if (!agent.installer || !data.bot || data.team?.id !== agent.team.id || data.user.token_type !== "user"
+    || !SLACK_USER_SCOPES.every(s => user.has(s))
+    || ![...SLACK_BOT_SCOPES, "chat:write", "app_mentions:read", "im:history"].every(s => agent.scopes.includes(s))) {
+    throw new Error("슬랙 자료 연결과 대화에 필요한 권한을 모두 허용해 주세요.");
+  }
+  return { agent, data };
+}

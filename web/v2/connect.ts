@@ -23,7 +23,7 @@ import { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from 
 import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';   // #1968 — 노션 고르기 안내·모은 페이지 수(처음 설정과 한 벌)
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
 import { loadConnectStatus, routesAppFor, routeParts, setAiRoutes, type RoutesCtx } from './connect-routes.js';
-import { aiOffConfirm, disconnectPlan, memberOffRoute, routeLinked, rowView } from '../lib/connect-routes-view.js';
+import { aiOffConfirm, disconnectPlan, isChatgptRoute, memberOffRoute, routeCollects, routeLinked, rowView } from '../lib/connect-routes-view.js';
 import { codePaneTitle } from '../lib/connect-hub-view.js';
 import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
@@ -797,8 +797,12 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     el('div', { class: 'cn-actlist' }, collect.row, scopeBox, distillHost, readRow)) as HTMLElement;
   const moreKids: HTMLElement[] = [];
   if (!connectionOnly && parts?.claude) moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '내 Claude 계정으로 모으기' }), parts.claude.node));
-  //  (#5999) ChatGPT 길 — «모으기» 라 하지 않는다(아직 연결까지만 된다 — 칸 안의 «준비 중» 한 줄이 말한다).
-  if (!connectionOnly && parts?.chatgpt) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-chatgpt' }, el('b', { class: 'cn-more-h', text: '내 ChatGPT 계정에 연결하기' }), parts.chatgpt.node));
+  //  (#5999) ChatGPT 길 — 모으는 길이 열린 앱(지메일)만 «모으기» 라 하고, 나머지는 «연결하기» 다(칸 안의 «준비 중» 한 줄이 말한다).
+  if (!connectionOnly && parts?.chatgpt) {
+    const available = connApp?.routes?.some((r) => isChatgptRoute(r) && routeCollects(r));
+    moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-chatgpt' },
+      el('b', { class: 'cn-more-h', text: available ? '내 ChatGPT 계정으로 지메일 모으기' : '내 ChatGPT 계정에 연결하기' }), parts.chatgpt.node));
+  }
   moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '누가 보나요' }), whos));
   if (outbound) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-out' }, el('b', { class: 'cn-more-h', text: svc.key === 'notion' ? '우리 위키를 노션으로 내보내기' : '우리 프로젝트를 ClickUp으로 내보내기' }), outbound));
   if (bridgeBox) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-bridge' }, el('b', { class: 'cn-more-h', text: '슬랙에서 앱 부르기' }), bridgeBox));
@@ -807,7 +811,12 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   const more = el('details', { class: 'cn-rt-more cn-more', id: 'cn-who' }, el('summary', { text: '더 보기' }), ...moreKids) as HTMLDetailsElement;
   //  접힌 칸은 펼 때 불러온다 — Claude 길의 구성원·모으는 곳 조회를 아무도 안 보는 칸 때문에 매번 부르지 않게.
   let moreLoaded = false;
-  more.addEventListener('toggle', () => { if (more.open && !moreLoaded) { moreLoaded = true; parts?.claude?.load?.(); } });
+  more.addEventListener('toggle', () => {
+    if (!more.open || moreLoaded) return;
+    moreLoaded = true;
+    parts?.claude?.load?.();
+    parts?.chatgpt?.load?.();
+  });
   //  (#5999) 내가 꺼 둔 길이 있으면 «더 보기» 를 펴 둔다 — 그 사실과 [다시 켜기] 가 접힌 칸 안에 숨으면, 끈 사람이 왜 안 모이는지 찾지 못한다.
   if (connApp && Array.isArray(connApp.routes) && connApp.routes.some((r) => memberOffRoute(r))) more.open = true;
 

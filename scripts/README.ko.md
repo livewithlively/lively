@@ -53,6 +53,7 @@
 ## 주요 스크립트
 - `run-tests.mjs` — 유닛 체인 러너(위 ①·②). 병렬·끝까지 실행 + `--build` — 옵션은 위 [실행 정책](#러너-실행-정책-1431--끝까지--병렬)
 - `build-node-agent.mjs` — 워커 노드 에이전트 esbuild 번들
+- `build-collect-runner.mjs` — 모델 없이 커넥터를 읽는 수집 러너 esbuild 번들(`dist/collect-runner.mjs`)
 - `restart-gateway.sh` — 라이브 박스 게이트웨이 빌드·재기동(빌드 성공 시에만 재시작)
 - `restage.sh` — `stage` 브랜치 재조립(main 을 새 바닥으로 깔고 얹혀 있던 브랜치 재머지). **손으로 `reset --hard` 하지 말 것** — PR 없는 브랜치·stage 직접 커밋이 조용히 사라진다. 이 스크립트는 그걸 검사해 막고, 백업 태그를 남긴다
 - `check-css-drops.mjs` — CSS 셀렉터 유실 가드(#317)

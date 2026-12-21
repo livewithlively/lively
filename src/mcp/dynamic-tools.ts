@@ -274,6 +274,18 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
   return { status: res.status, body: cleanBody, truncated: res.truncated, ok };
 }
 
+/**
+ * 이 사람이 연결한 계정으로 지금 읽을 수 있는 앱 도구인가 — 도는 에이전트가 계정을 빌려 달라고 묻기 전과, 빌린 계정으로 부를 때마다 본다(#6666).
+ *  등급이 조회(L0)로 적힌 것만이다(비어 있으면 쓰는 도구로 본다). 회사 공용 자격은 «연결됨» 으로 치지 않는다 — 그 사람은 자기 계정을 빌려준다고 알고 허락한다.
+ */
+export async function personalToolFor(name: string, memberId: string): Promise<{ title: string } | "absent" | "not_connected"> {
+  const tool = (await listEnabledProxyTools()).find((t) => t.name === name && t.level === "L0");
+  if (!tool?.url || !tool.auth_kind) return "absent";
+  if (!(await memberToolsAllowed(memberId, appOfToolName(tool.name)))) return "not_connected";
+  const secret = await resolveOAuthMemberSecret(memberId, tool.auth_kind, { scopeKey: tool.auth_scope_key ?? "", allowFallback: false });
+  return secret?.secret ? { title: tool.title || tool.name } : "not_connected";
+}
+
 // 요청별 buildServer 후 호출 — enabled http_proxy 툴을 server 에 등록. fail-open: 실패해도 게이트웨이는 동작.
 export async function registerDynamicTools(server: McpServer): Promise<void> {
   let tools: OrgTool[];
@@ -302,10 +314,13 @@ export async function registerDynamicTools(server: McpServer): Promise<void> {
       },
       async (args: Record<string, unknown>, extra: unknown) => {
         const u: LivelyUser = resolveUser(extra);
-        requireNeed(u, needForExternalTool(callScope, tool.level), callScope);   // #5799 — 외부 앱 권한(조회 등급은 보기로 충분)
-        await requireMcpTool(u, tool.name, { args, writes: tool.level !== "L0" }); // #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과)
+        const need = (who: LivelyUser): void => requireNeed(who, needForExternalTool(callScope, tool.level), callScope);   // #5799 — 외부 앱 권한(조회 등급은 보기로 충분)
+        if (!u.run) need(u);
+        //  #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과). #6666: 도는 에이전트가 계정을 빌렸으면 빌려준 사람이 돌아온다 — 권한도 자격도 그 사람의 것으로 본다.
+        const as = await requireMcpTool(u, tool.name, { args, writes: tool.level !== "L0" });
+        if (u.run) need(as);
         try {
-          const r = await runHttpProxyTool(tool, args ?? {}, u.userId); // P1: 요청자 신원으로 vault 자격 해소
+          const r = await runHttpProxyTool(tool, args ?? {}, as.userId); // P1: 요청자 신원으로 vault 자격 해소
           return {
             content: [{ type: "text" as const, text: JSON.stringify({ status: r.status, ok: r.ok, truncated: r.truncated, body: r.body }, null, 2) }],
             isError: !r.ok,

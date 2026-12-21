@@ -4,14 +4,12 @@
 //   URL 템플릿 · 인증 · 페이지네이션 · 목록 경로 · 필드 매핑 · 증분 커서.
 //  결과는 여느 커넥터와 똑같은 RawItem 스트림이라, 하류(적재·증류·분류)는 이게 범용인지 모른다.
 //
-//  ⚠ SSRF 방어: 이 드라이버는 **관리자가 준 URL 로 게이트웨이가 직접 나간다**. 게이트웨이는 사내망 안에 있고
-//   클라우드에선 메타데이터 엔드포인트(169.254.169.254)에 닿는다 — 즉 URL 하나로 자격증명을 긁어올 수 있는
-//   자리다. admin scope 라 해도 실수·오타 한 번의 반경이 너무 크므로 기본 차단선을 둔다(assertPublicUrl).
-//   사내 API 를 일부러 붙이는 게 목적인 기능이라 **차단은 옵트아웃 가능**하되, 끄는 것이 명시적이어야 한다.
+//  ⚠ 이 드라이버는 **사람이 적은 주소로 서버가 직접 나간다** — 요청은 url-guard.collectorFetch 로만 보낸다.
+//   기본은 내부 주소를 막고, 자가호스팅에서 사내 API 를 붙일 때만 설정으로 연다(까닭은 url-guard.ts 머리말).
 import type { BackfillOpts, Connector, RawItem } from "../types.js";
 import { mapToRawItem, extractAll, type FieldMap } from "./mapping.js";
 import { runCustomParser } from "./parser-sandbox.js";
-import { assertUrlAllowed } from "./url-guard.js";
+import { collectorFetch } from "./url-guard.js";
 import { logger } from "../../log.js";
 
 /** 한 번의 backfill 이 돌 수 있는 상한 — 설정 실수로 무한 페이지를 도는 것을 막는 백스톱. */
@@ -59,10 +57,7 @@ export interface HttpDriverConfig {
   incremental?: boolean;
   /** 상대 URL 절대화 베이스. */
   baseUrl?: string;
-  /**
-   * 사설/링크로컬 대역 접근 허용(기본 false=차단). 사내 API 를 붙이려면 켜야 하고,
-   * 켠다는 것은 'SSRF 차단선을 내가 책임지고 연다'는 뜻이다(화면에 그렇게 쓴다).
-   */
+  /** 사설 · 내부 주소 접근 허용(기본 false = 차단). 자가호스팅에서만 듣는다 — 매니지드에서는 켜져 있어도 막는다(url-guard.ts). */
   allowPrivateNetwork?: boolean;
   /**
    * 커스텀 파서(선택) — 목록을 뽑은 **뒤**, 매핑 **전**에 끼어들어 항목 배열을 다시 만든다.
@@ -121,8 +116,8 @@ export function makeHttpConnector(
       }
     }
 
-    const checked = await assertUrlAllowed(finalUrl, cfg.allowPrivateNetwork === true);
-    const method = cfg.method ?? "GET";
+    //  설정(driver_config)은 저장할 때 모양을 보지 않는다 — 약속한 두 메서드로 여기서 좁힌다.
+    const method = String(cfg.method ?? "GET").toUpperCase() === "POST" ? "POST" : "GET";
     const body = method === "POST" && cfg.body
       ? fill(cfg.body, { cursor, page, offset, limit: pageSize }, settings, false)
       : undefined;
@@ -131,7 +126,7 @@ export function makeHttpConnector(
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), REQUEST_TIMEOUT_MS);
     try {
-      const res = await fetch(checked.toString(), { method, headers, body, signal: ctl.signal, redirect: "follow" });
+      const res = await collectorFetch(finalUrl, { method, headers, body, signal: ctl.signal }, cfg);
       const text = await res.text();
       let json: unknown = null;
       try { json = text ? JSON.parse(text) : null; } catch { /* JSON 아님 — 파서/매핑이 text 를 볼 수 있게 둔다 */ }

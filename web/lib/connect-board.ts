@@ -237,7 +237,7 @@ export function widens(from: Visibility, to: Visibility): boolean {
 export function assigneeText(u: UnitIn, nameOf: (id: string) => string): string {
   const a = u.assignee ?? null;
   if (a?.kind === 'collector' || u.assignee_kind === 'collector') return '라이블리 수집기';
-  if (a?.kind === 'member' && a.member_id) return `${nameOf(a.member_id)}님 Claude`;
+  if (a?.kind === 'member' && a.member_id) return `${nameOf(a.member_id)}님 ${a.provider === 'chatgpt' ? 'ChatGPT' : 'Claude'}`;
   if (u.assignee_kind === 'member') return '구성원 Claude';
   return u.state === 'active' ? '모을 사람 없음' : '—';
 }

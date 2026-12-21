@@ -13,7 +13,7 @@ import { AI_BRAND } from './ai-logos.js';
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
 export type HubKind = 'ai' | 'app' | 'data';
 export type AppAiProvider = 'claude' | 'chatgpt';
-type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; connectionOnly?: boolean }>>;
+type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean }>>;
 export interface HubTile {
   /** 칸마다 하나 — `ai:claude` · `app:slack` · `code:github` · `db:postgres`. */
   key: string;
@@ -95,7 +95,7 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
   for (const r of a.routes ?? []) {
     if (a.error || !r || r.kind !== 'ai') continue;
     const pv = r.provider as string | undefined;
-    if (pv === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
+    if (pv === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, canRead: r.ai_collect === true, connectionOnly: r.connection_only };
     else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
   }
   const face = GOOGLE_PARTS.find((p) => p.app === a.app);
@@ -172,12 +172,13 @@ export function hubApps(status: readonly HubAppIn[] | null, mine: readonly MyApp
  *  무엇을 모을지만 남음(set_scope) · 연결은 됐고 수집은 관리자가 켬(ask_admin — 앱 길은 앱이 준비됐을 때만, 토큰 길은 늘).
  *  다시 로그인이 필요함(reconnect) · 연결 전 · 준비 중 · 못 읽음은 끝이 아니다.
  *  ⚠ 목록 묶음(bucket)으로 가르지 않는다 — set_scope 는 «확인 필요»(half)라 그것으로 가르면 연결을 마친 앱이 영영 «연결 중» 으로 남는다.
- *  ⚠ (#5999) **기존 수집 앱의 ChatGPT 연결은 세지 않는다**. 연결 전용 앱은 선택한 계정만 확인한다 — ChatGPT 에 지메일을 붙여 둔 것만으로 구글 칸이 «연결됨» 이 되면
+ *  ChatGPT에 앱을 붙인 상태만으로는 끝나지 않는다. 수집 담당이 된 경우를 센다. 연결 전용 앱(아웃룩 · 원드라이브)은 선택한 계정의 연결만 확인한다.
+ *  ⚠ (#5999) 모으지 못하는 ChatGPT 연결은 세지 않는다 — ChatGPT 에 앱을 붙여 둔 것만으로 칸이 «연결됨» 이 되면
  *   모이는 것이 없는데 칸은 끝났다고 말하고, 사람은 실제로 모으는 길(Claude 커넥터 · 라이블리 앱)을 잇지 않는다(routeCollects 한 잣대).
  */
-export function appLinked(a: { routes?: ReadonlyArray<{ kind: string; state: string; provider?: string; connection_only?: boolean }> | null; app_ready?: boolean | null; error?: string | null } | null | undefined): boolean {
+export function appLinked(a: { routes?: ReadonlyArray<{ kind: string; state: string; provider?: string; ai_collect?: boolean; connection_only?: boolean }> | null; app_ready?: boolean | null; error?: string | null } | null | undefined): boolean {
   if (!a || a.error || !Array.isArray(a.routes)) return false;
-  return a.routes.some((r) => !!r && (r.connection_only || routeCollects(r))
+  return a.routes.some((r) => !!r && (r.connection_only || (routeCollects(r) && (r.provider !== 'chatgpt' || r.state === 'collecting')))
     && (r.state === 'collecting' || r.state === 'connected' || r.state === 'set_scope'
     || (r.state === 'ask_admin' && (r.kind === 'token' || (r.kind === 'app' && a.app_ready !== false)))));
 }
@@ -604,7 +605,7 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  *   고르면 그 자리가 [그 계정의 로그인(필요하면), 그 계정의 길(connectorItem)] 로 바뀐다. 도우미에게 맡기지 않는 사람 차례다.
  *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git' | 'agent'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; via?: { provider: AppAiProvider; tileKey: string } }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git' | 'agent'; label: string; icon: string; from?: string; way?: 'direct'; unifiedSlack?: true; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; via?: { provider: AppAiProvider; tileKey: string } }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -843,8 +844,9 @@ export function browserAuthorization(app: string, address: string): boolean {
 }
 
 /** 차례 칸 열쇠(`app:slack`) → 그 앱의 문. 바로 연결 칸이 아니거나 문이 없으면 null. */
-export function directStartOf(it: Pick<PlanItem, 'key' | 'way'>): { app: string; path: string; body?: Record<string, unknown> } | null {
+export function directStartOf(it: Pick<PlanItem, 'key' | 'way' | 'unifiedSlack'>): { app: string; path: string; body?: Record<string, unknown> } | null {
   if (it.way !== 'direct') return null;
+  if (it.key === 'app:slack' && it.unifiedSlack) return { app: 'slack', path: '/api/ui/org/messenger/install', body: { with_data: true } };
   if (it.key === 'code:github') return { app: 'github', path: '/api/ui/org/github/connect', body: { choose_repos: true } };
   if (!it.key.startsWith('app:')) return null;
   const app = it.key.slice(4);
@@ -944,7 +946,8 @@ export function teamLandingPlan(view: unknown,
     }
   }
   if (slack && !slack.linked && slack.tone !== 'on') {
-    plan.push(slack.direct && o.directOk ? { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon, way: 'direct' }
+    const unified = (view as { slack_app?: { unified?: boolean } }).slack_app?.unified === true;
+    plan.push(slack.direct && o.directOk ? { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon, way: 'direct', ...(unified ? { unifiedSlack: true } : {}) }
       : { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon });
   }
   plan.push({ key: TEAM_AGENT_ITEM_KEY, kind: 'agent', label: TEAM_AGENT_ITEM_LABEL, icon: 'slack' });
@@ -993,8 +996,9 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
   if (it.kind === 'agent') return false;
   const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
   if (it.via) {
-    const state = t?.aiRoutes?.[it.via.provider]?.state;
-    return state === 'collecting' || ((it.connectionOnly || it.via.provider === 'chatgpt') && state === 'connected');
+    const route = t?.aiRoutes?.[it.via.provider];
+    return route?.state === 'collecting'
+      || ((it.connectionOnly || (it.via.provider === 'chatgpt' && !route?.canRead)) && route?.state === 'connected');
   }
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
   if (!t) return false;

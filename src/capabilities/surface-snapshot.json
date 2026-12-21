@@ -4363,7 +4363,7 @@
   "rest": [
    "POST /api/ui/collect/claude-runs"
   ],
-  "input_hash": "bdeaf820fcf3a11f"
+  "input_hash": "9dfd29efeb3b6cde"
  },
  {
   "name": "collect_claude_run_get",
@@ -4393,7 +4393,7 @@
   "rest": [
    "POST /api/ui/collect/session-policy"
   ],
-  "input_hash": "f020a566b9d44618"
+  "input_hash": "28d4295d9085920e"
  },
  {
   "name": "collect_units",
@@ -7516,7 +7516,7 @@
   "rest": [
    "POST /api/ui/org/messenger/install"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "24622fd6c6d2f587"
  },
  {
   "name": "org_messenger_install_complete",
@@ -7526,7 +7526,7 @@
   "rest": [
    "POST /api/ui/org/messenger/install-complete"
   ],
-  "input_hash": "64cd3ec5b4f53846"
+  "input_hash": "48e25bcb4759dc5a"
  },
  {
   "name": "org_messenger_contacts",
@@ -7566,7 +7566,7 @@
   "rest": [
    "POST /api/ui/record/access/request"
   ],
-  "input_hash": "706fe0fbc5f28d2d"
+  "input_hash": "62d79d233d458d76"
  },
  {
   "name": "agent_access",

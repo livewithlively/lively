@@ -7,6 +7,9 @@
 ## 자료 정리 승인
 
 사람이 자리에 없을 때 자료를 정리하는 AI 의 승인이다. Claude 면 `harness:"claude"`, ChatGPT 면 `harness:"codex"` — 이름이 없으면 claude. 아래 «1. 지금 상태를 한 번에 본다» 부터는 하지 않는다.
+
+**ChatGPT 자료 정리 승인**은 별도로 진행한다. `me_headless_login { action:"state", harness:"codex" }`에서 저장이 확인됐거나 `needed:false`면 끝낸다. 승인이 필요하면 같은 하네스로 `action:"start"`를 호출하고, 서버가 준 주소를 연다. 서버가 준 일회용 코드는 발급처의 기기 연결 화면에만 입력한다. 로그인과 마지막 [허용]은 사람에게 넘긴다. 같은 하네스의 `state`에서 `stored:true`인지 확인한다. 브라우저가 없다면 사람에게 직접 진행할 주소와 코드만 보여 준다. 아래 번호 절차는 Claude일 때 진행한다.
+
 1. `me_headless_login { action:"state", harness:"claude" }`. `stored` 가 true 이고 `failure` 가 없으면 «자료 정리 승인은 이미 돼 있어요.» 한 줄로 끝낸다.
    - `needed` 가 false 면 **이 사람에게 승인을 받지 않는다** — 자료 정리가 이 사람의 Claude 로그인으로 돌거나, 워크스페이스 실행 계정으로 돌아서 이 사람의 승인이 쓰이지 않는다. `need_reason` 이 `session_login` 이면 «자료 정리는 이미 해 둔 Claude 로그인으로 돌아요 — 따로 승인할 것이 없어요.», `runner_covers` 면 «자료 정리는 워크스페이스 실행 계정으로 돌아요 — 따로 승인할 것이 없어요.», `runner_not_ready` 면 «자료 정리는 워크스페이스 실행 계정으로 도는데 그 계정의 승인이 아직 없어요 — 그분이나 관리자가 [내 설정 ▸ AI 계정]에서 승인하면 돼요.» 한 줄로 끝낸다. 아래 걸음은 하지 않는다.
 2. `browser_status` 를 부른다. `connected` 가 false 면 7로 간다.
@@ -30,7 +33,7 @@
 - 길마다 `state` 가 있다: `collecting` 모으는 중(단 `stalled:true` 면 자동 수집이 연속 실패로 멈췄다 — 앱의 `stalled_collectors[].note` 가 이유) · `set_scope` 연결됨(모을 범위만 남음) · `connected` 연결됨 · `connect` 지금 연결할 수 있음 · `register` 앱 등록부터(이 사람이 할 수 있음) · `reconnect` 다시 로그인 · `ask_admin` 관리자가 먼저(`app_ready=false` 면 앱 등록 · 아니면 수집 켜기) · `preparing` 라이블리가 준비 중 · `off` 안 씀(`off_reason` 이 `blocked` 면 관리자 설정 · `unknown` 이면 설정을 지금 못 읽었다 · `member` 면 이 사람이 가져오기에서 직접 꺼 둔 길이다 — 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 `me_connect_route_set { app, provider?, enabled:true }` 로 켠다 — 켜면 도구가 `warning` 을 돌려준다. 그 말대로 «꺼 두셨던 길을 다시 켰어요» 라고 사람에게 반드시 알린다).
 - `recommended` 가 그 앱에서 **이 사람이 지금 할 수 있는 가장 좋은 길**이고, `blocked_before` 는 그보다 앞에 있는데 막힌 길이다(관리자가 먼저 · 라이블리 준비 중).
 - `ai` 길에 `needs:"claude_login"` 이 있으면 서버에서 이 사람의 Claude 로그인이 확인되지 않은 것이다 — 그 길은 «Claude 로그인부터»다.
-- `ai` 길에 `provider:"chatgpt"` 가 있으면 Claude 커넥터가 아니라 **이 사람의 ChatGPT 계정에 앱을 연결해 두는 길**이다(그 길을 쓰는 워크스페이스의 일부 앱에만 온다 · 구글에서는 `recommended` 가 가리키지 않는다). 연결까지만 되고 그 길로 모으기는 준비 중이다 — «모을 수 있다» 고 말하지 않는다. 요청에 «ChatGPT 로 연결» 이 있으면 그 앱의 스킬로 넘기고, 그 스킬의 «길 고르기» 가 `liv-connect-chatgpt` 로 넘긴다. `needs:"chatgpt_login"` 이면 «ChatGPT 로그인부터»다.
+- `ai` 길에 `provider:"chatgpt"` 가 있으면 Claude 커넥터가 아니라 **이 사람의 ChatGPT 계정에 연결해 둔 앱의 길**이다(그 길을 쓰는 워크스페이스의 일부 앱에만 온다). 지메일은 `ai_collect:true` 일 때 서버가 그 계정으로 수집하고, 실제 수집을 맡은 길만 권하는 길의 후보가 된다. `ai_collect` 가 없는 길은 연결까지만 된다 — «모을 수 있다» 고 말하지 않는다. 요청에 «ChatGPT 로 연결» 이 있으면 그 앱의 스킬로 넘기고, 그 스킬의 «길 고르기» 가 `liv-connect-chatgpt` 로 넘긴다. `needs:"chatgpt_login"` 이면 «ChatGPT 로그인부터»다.
 - 아웃룩·원드라이브·드롭박스의 `connection_only:true` 길은 지정한 제공자의 연결만 확인하고 끝낸다. 수집이나 자료 정리 승인은 시작하지 않는다.
 - 그 밖의 칸: `skill`(넘길 스킬) · `connect_url`(그 앱의 라이블리 화면 절대 주소) · `note`(그 앱에만 있는 사정) · `registration`(앱 등록 안내 — 앱 등록이 필요할 때만) · (응답 맨 위의) `can_collect`(이 사람이 수집을 켜고 범위를 정할 수 있나 — 앱마다가 아니라 한 값). `error` 가 있는 앱은 상태를 못 읽은 것이다(`routes` 가 null) — 그 앱 스킬에서 다시 확인한다.
 - 배포 방식(`variant`)으로 안내를 가르지 않는다 — 길의 상태가 이미 그것을 반영한다.

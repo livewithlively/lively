@@ -333,7 +333,7 @@ async function PAGE_MAIN() {
     if (p === "/api/ui/org/db-sources") return J({ sources: srv.dbs, envSources: [] });
     //  (#5999) 바로 연결 — 허용 화면 주소를 주는 문(앱마다). srv.authz[앱] = 답(없으면 그 앱의 주소) · srv.authzCalls = 부른 기록.
     {
-      const AUTHZ = { "/api/ui/org/github/connect": "github", "/api/ui/me/oauth/connect": "slack", "/api/ui/org/notion/collect/connect": "notion", "/api/ui/org/linear/collect/connect": "linear", "/api/ui/org/google/collect/connect": "google", "/api/ui/org/outlook/connect": "outlook" };
+      const AUTHZ = { "/api/ui/org/messenger/install": "slack", "/api/ui/org/github/connect": "github", "/api/ui/me/oauth/connect": "slack", "/api/ui/org/notion/collect/connect": "notion", "/api/ui/org/linear/collect/connect": "linear", "/api/ui/org/google/collect/connect": "google", "/api/ui/org/outlook/connect": "outlook" };
       if (post && AUTHZ[p]) {
         const app = p === "/api/ui/me/oauth/connect" && JSON.parse(init.body || "{}").server === "microsoft" ? "outlook" : AUTHZ[p];
         (srv.authzCalls = srv.authzCalls || []).push({ app, body: (() => { try { return JSON.parse(String((init && init.body) || "{}")); } catch (_) { return null; } })() });
@@ -3815,6 +3815,17 @@ async function PAGE_MAIN() {
     srv = base();
     return r;
   });
+  await step("tl2unified", async () => {
+    const D = mkDriveP(); srv = base(); srv.team = { ...TEAM_ON, slack_app: { unified: true } };
+    srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY.replace("slack/start", "slack-agent/start") } };
+    const at = calls.length;
+    await mount("onboarding", { drive: D, admin: true }); await sleep(400);
+    const before = (srv.authzCalls || []).length;
+    const consent = q(".cnh-slack-add")?.innerText || "";
+    await press(q(".cnh-slack-add button"), 400);
+    const requests = calls.slice(at).filter(c => c.post && ["/api/ui/me/oauth/connect", "/api/ui/org/messenger/install"].includes(c.p)).map(c => [c.p, JSON.parse(c.body)]);
+    srv = base(); return { before, consent, requests, pages: D.page.length };
+  });
   await step("tl2app", async () => {
     const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
     srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY } };
@@ -4005,6 +4016,11 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   assert.deepEqual([r.first.face.bar, r.first.face.n, r.first.face.ai, r.first.face.aiT, r.first.face.chips], [["done", "done", "now"], "2 / 2", "doing", "리브가 슬랙에 들어오는 중", ["now", "wait", "wait"]]);
   assert.deepEqual([r.done.face.bar, r.done.face.ai, r.done.face.chips, r.done.face.end], [["done", "done", "done"], null, [], r.done.face.end]);
   assert.match(r.done.face.end, /^리브가 .+에 입사했어요$/);
+});
+t("TL2UNIFIED 관리자가 앱 추가를 눌러야 자료와 대화를 한 번에 신청한다", () => {
+  const r = got("tl2unified");
+  assert.deepEqual(r.requests, [["/api/ui/org/messenger/install", { with_data: true }]]);
+  assert.equal(r.before, 0); assert.equal(r.pages, 1); assert.match(r.consent, /함께/);
 });
 t("TL2APP 자료 앱 허용은 한 번만 요청하고 실제 연결된 뒤에만 리브 설치를 시작한다", () => {
   const r = got("tl2app");

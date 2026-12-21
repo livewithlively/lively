@@ -28,7 +28,7 @@ import { isAdmin } from "./principal.js";
 import { logger } from "../log.js";
 import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
 import { isInstalledLiv, managedSlack } from "../org/team-onboarding/slack.js";
-import { agentBridgeId } from "../messenger/slack/install.js";
+import { agentBridgeId, slackUnified } from "../messenger/slack/install.js";
 import {
   readTeamOnboarding, patchTeamOnboarding, markTeamOnboardingStep, claimGreeting, releaseGreeting, setGreetingTs,
   TEAM_ONBOARDING_STEPS, type TeamOnboardingState, type TeamOnboardingStep,
@@ -454,7 +454,7 @@ export type TeamOnboardingView = { on: false } | {
   agent: { key: string; name: string };
   bridge: { id: string | null; token_targets: readonly string[] };
   /** 슬랙에 만들 앱 — 이름이 팀원의 이름이다. create_url 은 이름 · 권한 · 소켓 모드가 채워진 만들기 화면(매니페스트가 슬랙 규칙에 어긋나면 null). */
-  slack_app: { name: string; create_url: string | null; installed?: boolean; install_tool?: string | null; team_name?: string | null };
+  slack_app: { name: string; create_url: string | null; unified?: boolean; installed?: boolean; install_tool?: string | null; team_name?: string | null };
   greeting: { channel: string; posted: boolean } | null;
   external_notice: string;
 };
@@ -476,7 +476,8 @@ export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardin
     tool: TEAM_ONBOARDING_TOOL,
     agent: { key: st.agent_key ?? TEAM_AGENT_KEY, name: TEAM_AGENT_NAME },
     bridge: { id: liv ? liv.id : st.bridge_id ?? TEAM_BRIDGE_ID, token_targets: liv ? [] : ["slack_bridge_app", "slack_bridge_bot"] },
-    slack_app: liv ? { name: TEAM_SLACK_APP_NAME, create_url: null, installed: !!liv.bridge, team_name: liv.teamName,
+    slack_app: liv ? { name: slackUnified() ? "Lively" : TEAM_SLACK_APP_NAME, create_url: null,
+      ...(slackUnified() && liv.canInstall ? { unified: true } : {}), installed: !!liv.bridge, team_name: liv.teamName,
       install_tool: liv.canInstall ? "org_messenger_install" : null } : teamSlackApp(),
     greeting: st.greeting ? { channel: st.greeting.channel, posted: !!st.greeting.ts } : null,
     external_notice: EXTERNAL_NOTICE,

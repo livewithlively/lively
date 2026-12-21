@@ -54,6 +54,8 @@ export class FixedPolicy implements PolicyPort {
   readonly rules = new Map<string, AuthorizeResult>();
   readonly decided = new Map<string, ApprovalChoice>();
   approvers: string[] = [U1.externalId];
+  /** 개인 자료를 읽어 좁아진 범위(실행마다). 없으면 처음 부른 자리 그대로다. */
+  readonly narrowed = new Map<string, Audience>();
   /** 구운 토큰 · 닫은 실행 — 시험이 «끝나면 끊겼나» 를 본다. */
   readonly minted: Array<{ runId: string; token: string; tokenHash: string; grantId: string | null }> = [];
   readonly closed: string[] = [];
@@ -68,6 +70,7 @@ export class FixedPolicy implements PolicyPort {
       version: `${this.version}:${personal ? input.requester.actor.memberId : "agent"}`, instructions: "맡은 일을 한다.", assets: [], tools: [...this.tools], output: input.audience,
     } };
   }
+  async outputNow(runId: string): Promise<Audience | null> { return this.narrowed.get(runId) ?? this.seen.filter((x) => x.runId === runId).at(-1)?.audience ?? null; }
   async authorize(input: AuthorizeInput): Promise<AuthorizeResult> {
     return this.rules.get(input.capability) ?? (this.tools.includes(input.capability) ? { effect: "allow" } : { effect: "deny", code: "not_in_ceiling", message: "이 실행이 쓸 수 있는 도구가 아닙니다" });
   }
