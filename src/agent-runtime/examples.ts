@@ -5,6 +5,7 @@ import {
   type ActorRef, type ApprovalAsk, type ApprovalChoice, type Audience, type AuthorizeInput, type AuthorizeResult, type DecideResult, type DeliveryTarget, type InboundKind, type InboundPayloads,
   type InboundRequest, type MessengerPort, type OutboundEvent, type PolicyInput, type PolicyPort, type PolicyResult,
 } from "./contract.js";
+import type { SegmentExecutor, SegmentLook, SegmentOutcome, SegmentStart, SegmentStartError } from "./executor.js";
 
 export const W1 = "00000000-0000-4000-8000-0000000000a1";
 export const W2 = "00000000-0000-4000-8000-0000000000a2";
@@ -99,4 +100,35 @@ export class MemoryMessenger implements MessengerPort {
   }
   /** 그 실행의 사건 종류를 차례대로. */
   kinds(runId: string): string[] { return this.sent.filter((s) => s.event.runId === runId).map((s) => s.event.kind); }
+}
+
+/** 띄운 것을 모아 두는 실행기. 끝은 시험이 정한다(finish). 같은 열쇠는 한 번만 띄운다. */
+export class FakeExecutor implements SegmentExecutor {
+  readonly name = "fake";
+  can = { liveInput: true, resume: true };
+  readonly started: Array<SegmentStart & { ref: string }> = [];
+  readonly cancelled: string[] = [];
+  readonly abandoned: string[] = [];
+  /** 있으면 다음 띄우기가 차례대로 이 오류로 실패한다. "after" 는 띄운 뒤에 답을 잃은 것(번호를 못 받음)이다. */
+  readonly failStart: Array<SegmentStartError | "after"> = [];
+  private readonly state = new Map<string, SegmentLook>();
+  async start(s: SegmentStart): Promise<{ ref: string }> {
+    const had = this.started.find((x) => x.key === s.key);
+    if (had) return { ref: had.ref };
+    const err = this.failStart.shift();
+    if (err && err !== "after") throw err;
+    const ref = `f-${s.key}`;
+    this.started.push({ ...s, ref });
+    this.state.set(ref, { state: "running" });
+    if (err === "after") throw new Error("띄운 뒤 연결이 끊겼다");
+    return { ref };
+  }
+  async look(ref: string): Promise<SegmentLook> { return this.state.get(ref) ?? { state: "gone" }; }
+  async cancel(ref: string): Promise<void> { this.cancelled.push(ref); }
+  async abandon(key: string): Promise<void> { this.abandoned.push(key); }
+  end(ref: string, outcome: SegmentOutcome): void { this.state.set(ref, { state: "ended", outcome }); }
+  /** 노드가 사라졌다 — 그 작업을 아무도 모른다. */
+  lose(ref: string): void { this.state.delete(ref); }
+  /** 그 실행이 띄운 것(차례대로). */
+  of(runId: string): Array<SegmentStart & { ref: string }> { return this.started.filter((x) => x.runId === runId); }
 }
