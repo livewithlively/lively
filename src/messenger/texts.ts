@@ -22,6 +22,7 @@ const NO_EXECUTOR = "지금 작업을 실행할 수 없는 상태예요. 관리�
 const ACCOUNT_TEXT: Readonly<Record<string, string>> = {
   account_unavailable: ACCOUNT_DOWN, no_account: ACCOUNT_DOWN, consent_required: ACCOUNT_DOWN, use_not_allowed: ACCOUNT_DOWN, login_required: ACCOUNT_DOWN,
   unsupported: ACCOUNT_DOWN, limit_reached: ACCOUNT_LIMIT, executor_off: NO_EXECUTOR, unknown: SORRY,
+  account_changed: "AI 실행 계정 설정이 바뀌어 작업을 멈췄어요. 다시 요청해 주세요.",
 };
 /** 실행 계정에 관한 까닭이면 보일 문장, 아니면 null. */
 export const accountText = (code: string): string | null => ACCOUNT_TEXT[code] ?? null;
@@ -38,4 +39,6 @@ export function failureText(code: string, message: string, retryable: boolean): 
 }
 
 export const APPROVAL_LABEL: Readonly<Record<ApprovalChoice, string>> = { once: "이번만 허용", conversation: "이 대화에서 허용", always: "계속 허용", deny: "거절" };
-export const waitingFor = (names: string[]): string => names.length ? `승인을 기다리고 있어요: ${names.join(", ")}` : "승인할 분을 이 메신저에서 찾지 못했어요. 라이블리에서 승인해 주세요.";
+export const NOBODY_TO_ASK = "답할 분을 이 메신저에서 찾지 못했어요. 라이블리에서 답해 주세요.";
+export const ASKED_APPROVAL = "담당자에게 따로 승인을 요청했어요. 답이 오면 이어서 할게요.";
+export const ASKED_PRIVATELY = "이 질문은 요청하신 분만 볼 수 있어 본인에게 따로 여쭤봤어요.";

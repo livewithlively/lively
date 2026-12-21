@@ -71,6 +71,8 @@ export interface PlanInput {
   createdAt: number; ahead: number; othersOpen: boolean;
   /** 아직 그리지 않은 물음이 있나(물음은 답 글을 닫은 뒤에 그린다) */
   promptsWaiting: boolean;
+  /** 물음을 본인에게만 보냈으면 이 자리에 보일 말(내용은 싣지 않는다) — 여기서는 왜 멈췄는지 보이지 않으므로 늘 알린다 */
+  askedPrivately?: string | null;
   now: number;
   partMax: number;
 }
@@ -103,7 +105,7 @@ export const NOTE_GAP_MS = 3_000;
 /** 처리 중 표시가 있는 메신저에서 진행 글을 따로 올리기까지 — 금방 끝나는 일에는 올리지 않는다. */
 export const NOTE_AFTER_MS = 5_000;
 /** 처음 몇 글자가 온 뒤 답 글을 열기까지 — 한두 글자짜리 글이 먼저 뜨지 않게. */
-export const FIRST_PART_MIN = 24;
+export const FIRST_PART_MIN = 12;
 /** 이어 쓰는 글 하나를 열어 두는 시간 — 슬랙은 10분에 스스로 닫는다(chat.startStream «Stream timeout»). 그 전에 우리가 닫고 다음 글로 넘긴다. */
 export const STREAM_MAX_AGE_MS = 9 * 60_000;
 /** 처리 중 표시를 다시 거는 간격 — 슬랙은 한 시간 뒤 스스로 푼다(agent sessions «Session timeouts»). */
@@ -150,12 +152,12 @@ export const partText = (text: string, from: number, to: number): string => `${o
 
 // ── 진행 글 ─────────────────────────────────────────────────────────────────────────────────
 /** 진행 글에 쓸 말과 중단 단추. 지금 보일 까닭이 없으면 null. */
-export function noteFor(i: Pick<PlanInput, "view" | "caps" | "createdAt" | "ahead" | "now" | "shown">): { text: string; stop: boolean; from: number } | null {
+export function noteFor(i: Pick<PlanInput, "view" | "caps" | "createdAt" | "ahead" | "now" | "shown" | "askedPrivately">): { text: string; stop: boolean; from: number } | null {
   const { view: v, caps } = i;
   const stop = !caps.stop && v.stage !== "cancelling";
   const always = !caps.session || !caps.stop;
   if (v.stage === "cancelling") return { text: NOTE_CANCELLING, stop: false, from: 0 };
-  if (v.stage === "waiting") return always ? { text: NOTE_WAITING, stop, from: 0 } : null;
+  if (v.stage === "waiting") return i.askedPrivately ? { text: i.askedPrivately, stop, from: 0 } : always ? { text: NOTE_WAITING, stop, from: 0 } : null;
   if (v.stage === "queued" && i.ahead > 0) return { text: NOTE_QUEUED, stop, from: 0 };
   const said = v.stage === "queued" ? "" : oneLine(v.note, 200);
   if (always) return { text: said || NOTE_CHECKING, stop, from: 0 };
@@ -252,7 +254,8 @@ function endStep(i: PlanInput, f: Finale): Step {
     if (!s.ended) return f.keep && s.note ? { do: "end_note", text: f.text } : { do: "end_post", text: f.text };
   }
   if (s.note) return { do: "note_remove" };
-  if (i.caps.session && !i.othersOpen && s.session && s.session.status !== "active") return { do: "session", status: "active" };
+  //  걸어 둔 표시는 그사이 기능이 꺼졌어도 풀어 본다 — 끝난 일이 «처리 중» 으로 남지 않게.
+  if (!i.othersOpen && s.session && s.session.status !== "active") return { do: "session", status: "active" };
   return { do: "settled" };
 }
 
@@ -314,12 +317,14 @@ export function applied(shown: Shown, view: RunView, finale: Finale | null, step
       s.pending = null;
       s.parts.push({ ref: ref!, from: step.from, to: step.to, open: step.stream || (!step.final && !view.ended), stream: step.stream, startedAt: now, sentAt: now, unsure: false, final: step.final });
       if (!s.rewrite) s.text = source.slice(0, step.to);
+      //  이어 쓰기를 시작하면 메신저가 처리 중 표시도 함께 건다 — 끝에 풀어야 할 것으로 적어 둔다.
+      if (step.stream) s.session = { status: "processing", at: now };
       break;
     case "part_add": setPart(step.index, { to: step.to, sentAt: now }); s.text = source.slice(0, step.to); break;
     case "part_close":
       setPart(step.index, { open: false, to: step.to, sentAt: now, final: step.final });
       if (step.add && !s.rewrite) s.text = source.slice(0, step.to);
-      if (s.session) s.session = { status: step.status, at: now };
+      s.session = { status: step.status, at: now };
       break;
     case "part_edit": setPart(step.index, { from: step.from, to: step.to, open: false, unsure: false, final: true, sentAt: now }); break;
     case "part_remove": s.parts.splice(step.index, 1); if (!s.parts.length && !s.layout) s.text = ""; break;

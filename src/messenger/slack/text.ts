@@ -2,7 +2,7 @@
 
 /** 글이 부른 사람 · 봇의 id(차례대로, 겹치지 않게). */
 export function mentionedIds(text: string): string[] {
-  return [...new Set([...String(text ?? "").matchAll(/<@([UWB][A-Z0-9]{2,30})(?:\|[^>]*)?>/g)].map((m) => m[1]!))];
+  return [...new Set([...String(text ?? "").matchAll(/<@([UWB][A-Z0-9]{1,30})(?:\|[^>]*)?>/g)].map((m) => m[1]!))];
 }
 
 /**
@@ -16,8 +16,8 @@ export function fromSlackText(text: string, o: { botUserId: string | null; names
     s = s.replace(new RegExp(`^(?:\\s*${me}[\\s,:]*)+`), "").replace(new RegExp(`(?:\\s*${me})+\\s*$`), "");
   }
   return s
-    .replace(/<@([UWB][A-Z0-9]{2,30})(?:\|([^>]*))?>/g, (_m, id: string, label?: string) => `@${o.names.get(id) ?? (label || "슬랙 사용자")}`)
-    .replace(/<#[CG][A-Z0-9]{2,30}(?:\|([^>]*))?>/g, (_m, label?: string) => (label ? `#${label}` : "#채널"))
+    .replace(/<@([UWB][A-Z0-9]{1,30})(?:\|([^>]*))?>/g, (_m, id: string, label?: string) => `@${o.names.get(id) ?? (label || "슬랙 사용자")}`)
+    .replace(/<#[CG][A-Z0-9]{1,30}(?:\|([^>]*))?>/g, (_m, label?: string) => (label ? `#${label}` : "#채널"))
     .replace(/<!(channel|here|everyone)(?:\|[^>]*)?>/g, "@$1")
     .replace(/<!subteam\^[A-Z0-9]+(?:\|@?([^>]*))?>/g, (_m, label?: string) => (label ? `@${label}` : "@그룹"))
     .replace(/<!date\^[^>|]*\|([^>]*)>/g, "$1")
@@ -34,7 +34,7 @@ export function quiet(text: string): string {
   return String(text ?? "")
     .replace(/<!(channel|here|everyone)(?:\|[^>]*)?>/gi, (_m, w: string) => `@${w.toLowerCase()}`)
     .replace(/<!subteam\^[A-Z0-9]+(?:\|@?([^>]*))?>/gi, (_m, label?: string) => (label ? `@${label}` : "@그룹"))
-    .replace(/<@([UWB][A-Z0-9]{2,30})(?:\|([^>]*))?>/g, (_m, _id: string, label?: string) => (label ? `@${label}` : "@사용자"));
+    .replace(/<@([UWB][A-Z0-9]{1,30})(?:\|([^>]*))?>/g, (_m, _id: string, label?: string) => (label ? `@${label}` : "@사용자"));
 }
 
 /** 블록의 mrkdwn 칸에 넣을 글 — 슬랙이 뜻을 붙이는 세 글자를 바꾼다. */

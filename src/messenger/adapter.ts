@@ -59,8 +59,8 @@ export interface MessengerAdapter {
   whisper(at: OutPlace, externalId: string, text: string): Promise<void>;
   /** 그 사람과의 1:1 자리에 올린다. */
   direct(externalId: string, m: OutMessage): Promise<{ channel: string; ref: string }>;
-  /** since 뒤에 이 봇이 올린 글 가운데 표식이 같은 것(표식을 못 싣는 글은 앞머리로). 없으면 null. */
-  find(at: OutPlace, q: { mark: string; head: string; since: number }): Promise<string | null>;
+  /** since 무렵부터 이 봇이 올린 글 가운데 표식이 같은 것(표식을 못 싣는 글은 앞머리로). known 은 이미 자리를 아는 글이라 뺀다. 없으면 null. */
+  find(at: OutPlace, q: { mark: string; head: string; since: number; known: string[] }): Promise<string | null>;
   /** 받았다는 표시(반응). 못 달아도 일은 그대로라 던지지 않는다. */
   ack(at: OutPlace, ref: string): Promise<void>;
   /** 메신저 서식을 푼 글 — 이 봇을 부른 표시는 떼고, 남을 부른 것은 이름으로. */

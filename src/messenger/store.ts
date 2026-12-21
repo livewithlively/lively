@@ -255,6 +255,11 @@ export async function promptByToken(install: string, token: string): Promise<Pro
   const x = (await rows(`SELECT * FROM ${T_ASK} WHERE installation_id = $1 AND token = $2`, [install, token]))[0];
   return x ? promptOf(x) : null;
 }
+/** 본인에게만 물은 것이 걸려 있나 — 있으면 그 종류. */
+export async function privateAsk(runId: string): Promise<"choice" | "approval" | null> {
+  const x = (await rows(`SELECT kind FROM ${T_ASK} WHERE run_id = $1 AND private AND closed_at IS NULL AND answerers <> '{}' ORDER BY id DESC LIMIT 1`, [runId]))[0];
+  return x ? (x.kind === "approval" ? "approval" : "choice") : null;
+}
 /** 아직 그리지 않은 물음 — 새 것은 올리고, 답했거나 닫힌 것은 올린 글을 고친다. */
 export async function undrawnPrompts(runId: string): Promise<PromptRow[]> {
   return (await rows(`SELECT * FROM ${T_ASK} WHERE run_id = $1 AND NOT drawn ORDER BY id`, [runId])).map(promptOf);

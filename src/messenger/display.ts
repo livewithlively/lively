@@ -5,7 +5,7 @@ import { logger } from "../log.js";
 import { MessengerError, type Controls, type OutMessage, type OutPlace } from "./adapter.js";
 import type { Installation } from "./installation.js";
 import * as store from "./store.js";
-import { waitingFor } from "./texts.js";
+import { ASKED_APPROVAL, ASKED_PRIVATELY, NOBODY_TO_ASK } from "./texts.js";
 import { applied, found, pendingOf, plan, type Caps, type Pending, type Shown, type Step } from "./view.js";
 
 const LEASE_S = 45;
@@ -36,7 +36,9 @@ export async function draw(runId: string, d: DrawDeps): Promise<number | null> {
     const own = inst.adapter.caps(), off = new Set(r.capsOff);
     const caps: Caps = { session: own.session && !off.has("session"), stop: own.stop && !off.has("session") && !off.has("stop"), stream: own.stream && !off.has("stream") };
     const now = d.now();
+    const priv = r.view.stage === "waiting" ? await store.privateAsk(runId) : null;
     const step = plan({
+      askedPrivately: priv === "approval" ? ASKED_APPROVAL : priv === "choice" ? ASKED_PRIVATELY : null,
       view: r.view, shown: r.shown, caps, finale: r.finale, createdAt: r.createdAt, ahead: r.ahead, othersOpen: await store.othersOpen(r), promptsWaiting: asks.length > 0, now, partMax: inst.adapter.partMax,
     });
     if (step.do === "settled") { if (await store.settleRun(r, d.me, null)) return null; continue; }
@@ -75,8 +77,9 @@ async function run(inst: Installation, r: store.RunRow, step: Step, asks: store.
   const mark = fresh ? markOf(r, fresh.what, fresh.from) : undefined;
   const stop = (on: boolean): { controls?: Controls } => (on ? { controls: { kind: "stop", token: r.stopToken } } : {});
   const part = (n: number): string => r.shown.parts[n]!.ref;
+  const known = [...r.shown.parts.map((p) => p.ref), ...(r.shown.note ? [r.shown.note.ref] : [])];
   switch (step.do) {
-    case "find": return step.pending.what === "private" ? null : a.find(at, { mark: markOf(r, step.pending.what, step.pending.from), head: step.pending.head, since: step.pending.at });
+    case "find": return step.pending.what === "private" ? null : a.find(at, { mark: markOf(r, step.pending.what, step.pending.from), head: step.pending.head, since: step.pending.at, known });
     case "session": await a.session(at, step.status, r.shown.session ? {} : { ...(r.title ? { title: r.title } : {}), initiator: r.requester }); return null;
     case "note_post": return a.post(at, { text: step.text, ...stop(step.stop), mark, rich: true });
     case "note_edit": await a.edit(at, r.shown.note!.ref, { text: step.text, ...stop(step.stop), rich: true }); return null;
@@ -118,18 +121,18 @@ async function drawPrompt(inst: Installation, r: store.RunRow, p: store.PromptRo
   };
   const posts = [...p.posts];
   if (p.private) {
-    //  본인에게만 묻는다 — 대화에는 «승인을 기다린다» 까지만 보인다(진행 글).
+    //  본인에게만 묻는다 — 대화에는 «따로 물었다» 까지만 보인다(진행 글 · view.askedPrivately).
     for (const who of p.answerers.slice(posts.length)) {
       const x = await a.direct(who, { ...m, mark: markOf(r, `ask:${p.id}:${who}`, 0) });
       posts.push({ channel: x.channel, ref: x.ref });
       await store.promptPosted(p.id, posts, false);
     }
-    if (!p.answerers.length) posts.push({ channel: r.channel, ref: await a.post(at, { text: waitingFor([]), rich: true }) });
+    if (!p.answerers.length) posts.push({ channel: r.channel, ref: await a.post(at, { text: NOBODY_TO_ASK, rich: true }) });
   } else if (!posts.length) {
     const mark = markOf(r, `ask:${p.id}`, 0);
     //  앞서 올리다 끊겼으면 먼저 찾아본다 — 같은 물음이 둘 뜨지 않게.
-    const old = r.attempts > 0 || r.shown.session !== null ? await a.find(at, { mark, head: "", since: r.createdAt }).catch(() => null) : null;
-    posts.push({ channel: r.channel, ref: old ?? await a.post(at, { ...m, mark, ...(controls ? {} : { text: `${m.text}\n\n${waitingFor([])}` }) }) });
+    const old = r.attempts > 0 || r.shown.session !== null ? await a.find(at, { mark, head: "", since: r.createdAt, known: [] }).catch(() => null) : null;
+    posts.push({ channel: r.channel, ref: old ?? await a.post(at, { ...m, mark, ...(controls ? {} : { text: `${m.text}\n\n${NOBODY_TO_ASK}` }) }) });
   }
   await store.promptPosted(p.id, posts, true);
 }
@@ -159,7 +162,7 @@ async function failed(inst: Installation, r: store.RunRow, before: Shown, step: 
   const skip = async (): Promise<Next> => { await save({ shown: applied(cleared, r.view, r.finale, step, now), error: why(e) }); return null; };
   const streaming = (step.do === "part_add" || step.do === "part_close") && !!before.parts[step.index]?.stream;
   //  곁들인 표시는 잠깐 막혔다고 답을 붙잡지 않는다. 끝난 뒤의 마무리(표시 풀기 · 진행 글 걷기)만 다시 해 본다.
-  if (COSMETIC.has(step.do) && (e.kind === "retry" || e.kind === "unknown") && (!r.view.ended || r.attempts >= 5)) return skip();
+  if (COSMETIC.has(step.do) && (r.view.ended ? e.kind === "unsupported" || (r.attempts >= 5 && (e.kind === "retry" || e.kind === "unknown")) : e.kind === "retry" || e.kind === "unknown")) return skip();
   switch (e.kind) {
     case "unsupported": {
       const f = e.o.feature;
@@ -178,7 +181,8 @@ async function failed(inst: Installation, r: store.RunRow, before: Shown, step: 
       }
       return later(pendingOf(step, now) ? before : cleared);
     //  메신저가 이미 닫은 글이다(시간 상한 · 사람의 중단) — 보인 데까지만 닫힌 글로 두고, 남은 글은 다음 글이나 고쳐 쓰기로 잇는다.
-    case "closed": await save({ shown: setPart({ open: false }) }); return null;
+    //   그때 처리 중 표시가 어떻게 됐는지는 알 수 없다(시간 상한이면 풀리고, 사람이 중단했으면 그대로다) — 도는 중이면 다시 걸고, 끝났으면 푼다.
+    case "closed": await save({ shown: { ...setPart({ open: false }), session: r.view.ended ? { status: "processing", at: now } : null } }); return null;
     //  닫힌 줄 알았는데 아직 이어 쓰는 중이다 — 다시 닫는다.
     case "streaming": return later(setPart({ open: true, stream: true, final: false }), 1_000);
     case "gone":

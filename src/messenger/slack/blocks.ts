@@ -49,7 +49,7 @@ export function bodyText(m: OutMessage): string {
 export function messageArgs(m: OutMessage, rich: boolean): Record<string, unknown> {
   const text = bodyText(m).slice(0, 11_900);
   if (!rich && !m.controls) return { markdown_text: text };
-  const people = (m.call?.people ?? []).filter((id) => /^[UW][A-Z0-9]{2,30}$/.test(id)).slice(0, 10);
+  const people = (m.call?.people ?? []).filter((id) => /^[UW][A-Z0-9]{1,30}$/.test(id)).slice(0, 10);
   return {
     text: cut(text, 2000),
     blocks: [

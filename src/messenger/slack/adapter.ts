@@ -17,6 +17,8 @@ export const SLACK_PART_MAX = 11_000;
 const CAP_OFF_MS = 60 * 60_000;
 const FACTS_MS = 10 * 60_000;
 const META_TYPE = "lively_message";
+/** 우리 시계와 슬랙 시계가 어긋날 수 있는 폭 — 좁게 잡으면 방금 올린 글을 못 찾아 같은 답이 둘이 된다. */
+const CLOCK_SLACK_MS = 2 * 60_000;
 
 /** 다시 보내도 되는 막힘 — 슬랙이 받지 않았다고 분명히 말한 것. */
 const RETRY: ReadonlySet<string> = new Set(["ratelimited", "rate_limited", "service_unavailable", "request_timeout", "team_added_to_org", "messaging_processing_failed"]);
@@ -155,8 +157,9 @@ export class SlackMessenger implements MessengerAdapter {
     await this.call("reactions.add", { channel: at.channel, timestamp: ref, name: "eyes" }).catch(() => undefined);
   }
 
-  async find(at: OutPlace, q: { mark: string; head: string; since: number }): Promise<string | null> {
-    const range = { channel: at.channel, oldest: tsOf(q.since - 5_000), inclusive: true, limit: 100, include_all_metadata: true };
+  async find(at: OutPlace, q: { mark: string; head: string; since: number; known: string[] }): Promise<string | null> {
+    const from = q.since - CLOCK_SLACK_MS;
+    const range = { channel: at.channel, oldest: tsOf(from), inclusive: true, limit: 100, include_all_metadata: true };
     let b: Record<string, unknown>;
     try { b = await this.call(at.thread ? "conversations.replies" : "conversations.history", at.thread ? { ...range, ts: at.thread } : range, { json: false }); }
     catch (e) {
@@ -165,11 +168,11 @@ export class SlackMessenger implements MessengerAdapter {
       throw e;
     }
     const mine = (Array.isArray(b.messages) ? b.messages : []).map(objOf)
-      .filter((m) => (this.o.bot.bot_id && m.bot_id === this.o.bot.bot_id) || (this.o.bot.user_id && m.user === this.o.bot.user_id));
+      .filter((m) => !q.known.includes(String(m.ts)) && ((this.o.bot.bot_id && m.bot_id === this.o.bot.bot_id) || (this.o.bot.user_id && m.user === this.o.bot.user_id)));
     const marked = mine.find((m) => objOf(objOf(m.metadata).event_payload).id === q.mark);
     if (marked) return sOf(marked.ts);
     const head = bare(q.head);
-    const same = head.length >= 4 ? mine.find((m) => !objOf(m.metadata).event_type && Number(m.ts) * 1000 >= q.since - 5_000 && bare(sOf(m.text) ?? "").startsWith(head.slice(0, 40))) : undefined;
+    const same = head.length >= 4 ? mine.find((m) => !objOf(m.metadata).event_type && Number(m.ts) * 1000 >= from && bare(sOf(m.text) ?? "").startsWith(head.slice(0, 40))) : undefined;
     return same ? sOf(same.ts) : null;
   }
 
