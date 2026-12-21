@@ -51,14 +51,20 @@ function setup() {
   const owner = { id: 'reviewer', kind: 'member', name: '검토자' };
   const fx = window.fx = { today, calls: [], ops: {}, hook: null, nextId: 100,
     srv: { [previous]: [{ id: 1, body: '어제 한 일' }], [today]: [{ id: 2, body: '화면 검토' }, { id: 3, body: '앱 확인' }] } };
-  const entries = () => Object.keys(fx.srv).map((d) => ({ owner, day: d, plan: fx.srv[d].map((l) => ({ id: l.id, body: l.body, depth: 0, done: false })), extra: [] }));
+  //  the day's version (stands in for scrum_entry.updated_at): changes whenever the day's lines change, whoever wrote them
+  const ver = (d) => { if (!fx.srv[d]) return ''; let h = 0; for (const ch of JSON.stringify(fx.srv[d])) h = (h * 31 + ch.charCodeAt(0)) | 0; return 'v' + (h >>> 0).toString(36); };
+  fx.stale = 0;
+  const entries = () => Object.keys(fx.srv).map((d) => ({ owner, day: d, updated_at: ver(d), plan: fx.srv[d].map((l) => ({ id: l.id, body: l.body, depth: 0, done: false })), extra: [] }));
   const serve = (url, opts) => {
     const m = String(opts && opts.method || 'GET'), u = url.split('?')[0], body = opts && opts.body ? JSON.parse(opts.body) : null;
     if (m === 'POST' && u.endsWith('/record/scrum')) {
       if (body.op_key && fx.ops[body.op_key]) return JSON.parse(JSON.stringify(fx.ops[body.op_key]));   // like record_op: replay, do not write again
+      if (body.base_updated_at !== undefined && body.base_updated_at !== ver(body.day)) {   // like scrum_write base_updated_at (#6578 F)
+        fx.stale++; const e = new Error('stale'); e.status = 409; e.body = { code: 'stale', updated_at: ver(body.day) || null }; return Promise.reject(e);
+      }
       const prev = fx.srv[body.day] || [];
       if (body.plan) fx.srv[body.day] = body.plan.map((l) => ({ id: l.id != null && prev.some((p) => p.id === l.id) ? l.id : fx.nextId++, body: l.body }));
-      const res = { line_ids: { plan: (fx.srv[body.day] || []).map((l) => l.id) } };
+      const res = { line_ids: { plan: (fx.srv[body.day] || []).map((l) => l.id) }, updated_at: ver(body.day) };
       if (body.op_key) fx.ops[body.op_key] = res;
       return res;
     }
@@ -209,6 +215,28 @@ const SCENARIOS = {
     await until(() => fx.srv[fx.today].some((l) => l.body === '기기에 남을 글'), 5000);
     const bodies = fx.srv[fx.today].map((l) => l.body);
     ok(bodies.includes('기기에 남을 글') && bodies.includes('다른 곳에서 적은 줄'), 'restored draft and server change were not both kept: ' + JSON.stringify(bodies));
+  },
+  // F: an old screen must not wipe lines added elsewhere in the meantime — even while its editor stays focused.
+  async 'F stale screen'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    const ta = type(c, 0, '화면 검토 끝');
+    fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });   // written elsewhere before this save goes out
+    await sleep(3000);
+    const bodies = () => fx.srv[fx.today].map((l) => l.body);
+    ok(bodies().includes('다른 곳에서 적은 줄') && bodies().includes('화면 검토 끝') && !bodies().includes('화면 검토'), 'old screen overwrote a line added elsewhere: ' + JSON.stringify(bodies()));
+    ok(document.activeElement === ta && ta.value === '화면 검토 끝' && ta.selectionStart === ta.value.length, 'merge moved focus or cursor of the line being written');
+    ok(JSON.stringify(fx.srv[fx.today].map((l) => l.body).slice(0, 2)) === JSON.stringify(['화면 검토 끝', '앱 확인']), 'merge moved the edited line out of place: ' + JSON.stringify(fx.srv[fx.today]));
+    type(c, 1, '앱 확인 끝');   // the focused editor still does not show the merged line; its next save must not drop it
+    await sleep(3000);
+    ok(bodies().includes('다른 곳에서 적은 줄') && bodies().includes('앱 확인 끝') && !bodies().includes('앱 확인'), 'next save from the still-focused editor dropped the merged line: ' + JSON.stringify(bodies()));
+    ok(fx.stale >= 1, 'server conflict check was never used');
+    document.activeElement.blur();
+    await sleep(25000);
+    const n = posts().length;
+    ok(texts(c).includes('다른 곳에서 적은 줄'), 'editor did not show the merged line after leaving it: ' + JSON.stringify(texts(c)));
+    type(c, texts(c).indexOf('화면 검토 끝'), '화면 검토 완료'); await sleep(3000);
+    ok(bodies().includes('다른 곳에서 적은 줄') && bodies().includes('화면 검토 완료') && posts().length === n + 1, 'save after the editor caught up should go through once: ' + JSON.stringify({ bodies: bodies(), posts: posts().length - n }));
   },
 };
 

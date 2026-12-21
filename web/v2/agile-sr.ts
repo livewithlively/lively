@@ -204,10 +204,13 @@ function flushAll(keepalive?: boolean) { Object.keys(pend).forEach(function (k) 
 function doFlush(key?: any, keepalive?: boolean) {
   var p = pend[key]; if (!p) return Promise.resolve();
   if (!p.op) p.op = newOpKey();
+  if (p.ver === undefined) p.ver = verFor(key, p);
   delete pend[key]; flying[key] = p; flyingN++;
   setSaveState();
-  return upsert(p.table, p.match, p.fields, p.op, keepalive).then(function () {
+  return upsert(p.table, p.match, p.fields, p.op, keepalive, p.ver).then(function (res: any) {
     delete flying[key]; flyingN--; writeEpoch++; failN = 0;
+    //  보던 판을 옮긴다 — 보낸 글은 칸에서 온 것이라 칸은 이제 이 판 위에 있다. 합쳐 보낸 것(merged)은 칸이 그 글을 아직 모르므로 옮기지 않는다.
+    if (!p.merged && res && res.updated_at) syncPt[key] = { ver: String(res.updated_at), fields: Object.assign({}, syncPt[key] && syncPt[key].fields, p.fields) };
     var nx = later[key]; delete later[key];
     if (nx) { pend[key] = { table: nx.table, match: nx.match, fields: Object.assign({}, pend[key] && pend[key].fields, nx.fields) }; flush(key); }
     savedBase(key, p.fields);
@@ -216,10 +219,11 @@ function doFlush(key?: any, keepalive?: boolean) {
   }, function (err) {
     delete flying[key]; flyingN--; failN++;
     var now = pend[key];
+    if (err && err.status === 409 && err.body && err.body.code === 'stale') return mergeStale(key, p);
     if (unsure(err)) {
       //  닿았는지 모른다 — 같은 몸통 · 같은 열쇠로 먼저 다시. 그 사이 고친 것은 뒤로(later).
       if (now) later[key] = { table: now.table, match: now.match, fields: Object.assign({}, later[key] && later[key].fields, now.fields) };
-      pend[key] = { table: p.table, match: p.match, fields: p.fields, op: p.op, exact: true };
+      pend[key] = { table: p.table, match: p.match, fields: p.fields, op: p.op, ver: p.ver, merged: p.merged, exact: true };
     } else {
       //  서버가 거절했다(쓰지 않았다) — 그 사이 고친 것과 합쳐 새 열쇠로 다시.
       pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.fields, now && now.fields) };
@@ -277,6 +281,70 @@ function mergeText(f: string, server: any, mine: any): any {
   parseItems(mine).forEach(function (x) { if (!have[x.t.trim()]) { have[x.t.trim()] = 1; srv.push({ t: x.t, l: x.l, d: x.d, c: x.c, pi: x.pi, cf: null, id: null, k: uid() }); } });
   return dumpItems(srv);
 }
+// ───────── 보던 판(#6578 F) — 스크럼 저장에 «이 칸이 보고 있던 그날의 판(updated_at)» 을 싣는다(base_updated_at).
+//  plan · extra 는 통째로 맞추기라, 옛 화면에서 한 글자만 고쳐도 그 사이 다른 곳(세션 · 다른 창)에서 더한 줄이 지워졌다.
+//  판이 다르면 서버는 쓰지 않고 stale 로 답하고, 화면은 그날을 다시 읽어 세 갈래로 합친 뒤(보던 글 · 내 글 · 서버 글) 다시 보낸다.
+//  syncPt[key] = 칸의 글이 서 있는 판과 그때의 글. 다시 읽기는 그 칸을 쓰고 있지 않고 보낼 것도 없을 때만 옮긴다(쓰는 칸은 다시 읽은 글로 바뀌지 않는다).
+var syncPt: any = {}, lastWs: Array<[string, string]> = [];
+function editingDay(day: string): boolean {
+  var a = doc.activeElement;
+  return !!(compose && compose.el && a && compose.el.contains(a) && (compose.day === day || compose.pd === day));
+}
+function verFor(key: string, p: any): string | undefined {
+  if (p.table !== 'scrums') return undefined;
+  if (syncPt[key]) return syncPt[key].ver;
+  var d = p.match.day;   // 읽은 범위 안인데 줄이 없던 날 = 아직 없던 날('')
+  return lastWs.some(function (w) { return d >= w[0] && d <= w[1]; }) ? '' : undefined;
+}
+function noteSyncPts(): void {
+  if (!S.me) return;
+  S.scrums.forEach(function (r: any) {
+    if (String(r.member) !== String(S.me.id)) return;
+    var key = keyFor('scrums', { member: r.member, day: r.day });
+    if (pend[key] || later[key] || flying[key] || editingDay(r.day)) return;
+    syncPt[key] = { ver: r.ver || '', fields: { plan: r.plan, extra: r.extra, note: r.note } };
+  });
+}
+/** 세 갈래 합치기 — 서버 글을 바탕으로, 보던 글에 있었는데 내가 지운 줄은 빼고, 내가 더한 줄은 붙인다(base 가 없으면 서버 줄 + 서버에 없는 내 줄). */
+function merge3(f: string, base: any, mine: any, server: any): any {
+  if (f === 'note') { var b0 = String(base || '').trim(), m0 = String(mine || '').trim(), s0 = String(server || '').trim(); return m0 === b0 ? s0 : s0 === b0 ? m0 : mergeText(f, s0, m0); }
+  var inBase: any = {}, inMine: any = {}, inSrv: any = {};
+  parseItems(base).forEach(function (x) { inBase[x.t.trim()] = 1; });
+  var my = parseItems(mine); my.forEach(function (x) { inMine[x.t.trim()] = 1; });
+  var gone: any = {};   // 내가 지우거나 고친 서버 줄의 번호 — 고친 줄은 그 번호를 이어받아 제자리에서 고친다
+  var out = parseItems(server).filter(function (x) { inSrv[x.t.trim()] = 1; var drop = !!(inBase[x.t.trim()] && !inMine[x.t.trim()]); if (drop && x.id) gone[x.id] = 1; return !drop; });
+  my.forEach(function (x, i) {
+    var t = x.t.trim(); if (inSrv[t] || inBase[t]) return;
+    inSrv[t] = 1;
+    var at = 0;   // 내 글에서 바로 앞에 있던 줄 뒤에 둔다(고친 줄이 맨 끝으로 가지 않게)
+    for (var j = i - 1; j >= 0; j--) { var pt = my[j].t.trim(), ix = out.findIndex(function (o) { return o.t.trim() === pt; }); if (ix >= 0) { at = ix + 1; break; } }
+    var reuse = x.id && gone[x.id] ? x.id : null; if (reuse) delete gone[reuse];
+    out.splice(at, 0, { t: x.t, l: x.l, d: x.d, c: x.c, pi: x.pi, cf: x.cf, id: reuse, k: reuse ? x.k : uid() });
+  });
+  return dumpItems(out);
+}
+/** stale — 그날을 다시 읽어 합치고 곧바로 다시 보낸다. 칸이 아직 그 글을 모르므로 보던 판은 그대로 둔다(다음 저장도 다시 합친다). */
+function mergeStale(key: string, p: any): Promise<void> {
+  var d = p.match.day;
+  return api(`/api/ui/record/scrum?from=${d}&to=${d}&owner=me`).then(function (res: any) {
+    var e = ((res && res.entries) || []).filter(function (x: any) { return x && x.day === d; })[0] || null;
+    var srv: any = { plan: e ? itemsJson(e.plan) : '[]', extra: e ? itemsJson(e.extra) : '[]', note: (e && e.note_md) || '' };
+    var nx = later[key]; delete later[key];
+    var mine = Object.assign({}, p.fields, nx && nx.fields, pend[key] && pend[key].fields), base = (syncPt[key] && syncPt[key].fields) || {}, out: any = {};
+    Object.keys(mine).forEach(function (f) { out[f] = merge3(f, base[f], mine[f], srv[f]); });
+    pend[key] = { table: p.table, match: p.match, fields: out, ver: (e && e.updated_at) ? String(e.updated_at) : '', merged: true };
+    applyLocal(p.table, p.match, out);
+    keepDrafts();
+    toast('다른 곳에서 바뀐 글과 합쳐 저장합니다.');
+    flush(key);
+  }, function (err: any) {
+    var now = pend[key];
+    pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.fields, now && now.fields) };
+    setSaveState(err);
+    clearTimeout(flushT[key]);
+    flushT[key] = setTimeout(function () { flush(key); }, Math.min(30000, 2000 * Math.pow(2, Math.min(failN, 4))));
+  });
+}
 /** 읽은 범위 안의 저장하지 못한 글을 되살린다 — refresh 가 서버 글을 받은 뒤 부른다. */
 function restoreDrafts(ws: Array<[string, string]>): void {
   if (!S.me || !S.me.id) return;
@@ -294,7 +362,7 @@ function restoreDrafts(ws: Array<[string, string]>): void {
       if (sameText(f, r[f], d.fields[f])) return;
       var base = d.base && f in d.base ? d.base[f] : undefined;
       if (base !== undefined && sameText(f, r[f], base)) out[f] = d.fields[f];
-      else { out[f] = mergeText(f, r[f], d.fields[f]); conflict = true; }
+      else { out[f] = merge3(f, base, d.fields[f], r[f]); conflict = true; }
       n++;
     });
     if (!n) return;
@@ -1752,7 +1820,7 @@ function relabel(table: string, match: any, keys: string[]): void {
   var r = findRow(table, match); if (!r) return;
   keys.forEach(function (k) { if (r[k] != null) r[k] = dumpItems(parseItems(r[k])); });
 }
-function upsert(table: string, match: any, fields: any, op?: string, keepalive?: boolean): Promise<void> {
+function upsert(table: string, match: any, fields: any, op?: string, keepalive?: boolean, ver?: string): Promise<any> {
   if (table === 'scrums') {
     var body: any = { day: match.day };
     if (fields.plan !== undefined) body.plan = linesOfItems(parseItems(fields.plan));
@@ -1760,11 +1828,14 @@ function upsert(table: string, match: any, fields: any, op?: string, keepalive?:
     if (fields.note !== undefined) { var v = String(fields.note || '').trim(); if (v) body.note_md = v; else body.clear = ['note_md']; }
     if (body.plan === undefined && body.extra === undefined && body.note_md === undefined && !body.clear) return Promise.resolve();
     if (op) body.op_key = op;
+    if (ver !== undefined) body.base_updated_at = ver;   // 보던 판(#6578 F)
     return post('/api/ui/record/scrum', body, { keepalive: keepalive }).then(function (res) {
       var ids = (res && res.line_ids) || {};
       adopt(fields.plan, ids.plan); adopt(fields.extra, ids.extra);
       relabel(table, match, ['plan', 'extra']);
       var r = findRow(table, match); if (r && !r.written_at && body.plan && body.plan.length) r.written_at = new Date().toISOString();
+      if (r && res && res.updated_at) r.ver = String(res.updated_at);
+      return res;
     });
   }
   var cid = Number(String(match.week).slice(1));
@@ -1815,7 +1886,7 @@ function takeScrums(res: any[]): any[] {
       noteOwner(e.owner);
       var key = e.owner.id + '|' + e.day; if (seen[key]) return; seen[key] = 1;
       [].concat(e.plan || [], e.extra || []).forEach(function (l: any) { if (l && l.plan_item_id && l.plan_item_statement) S.itemNames[l.plan_item_id] = l.plan_item_statement; });
-      rows.push({ id: e.id, member: String(e.owner.id), day: e.day, plan: itemsJson(e.plan), extra: itemsJson(e.extra), note: e.note_md || '', written_at: e.written_at || null, imported_from: e.imported_from || null });
+      rows.push({ id: e.id, member: String(e.owner.id), day: e.day, plan: itemsJson(e.plan), extra: itemsJson(e.extra), note: e.note_md || '', written_at: e.written_at || null, imported_from: e.imported_from || null, ver: e.updated_at ? String(e.updated_at) : '' });
     });
   });
   return rows;
@@ -1863,6 +1934,7 @@ function refresh(): Promise<void> {
     Object.keys(pend).forEach(function (k) { var p = pend[k]; applyLocal(p.table, p.match, p.fields); });
     Object.keys(flying).forEach(function (k) { var p = flying[k]; applyLocal(p.table, p.match, p.fields); });
     Object.keys(later).forEach(function (k) { var p = later[k]; applyLocal(p.table, p.match, p.fields); });
+    lastWs = ws; noteSyncPts();
     // 지난번에 저장하지 못하고 기기에 남은 글(#6578)
     restoreDrafts(ws);
     readFailN = 0;
