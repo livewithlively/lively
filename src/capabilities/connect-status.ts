@@ -13,6 +13,7 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { canManageWorkspace, isAdmin } from "./principal.js";
 import { gatewayUrl } from "../gateway-url.js";
+import { logger } from "../log.js";
 import { connectVariant } from "../org/delivery/connect-skills.js";
 import { decideConnectNext, type ConnectNext } from "../org/connect-next.js";
 import { slackCollectState } from "./slack-connect.js";
@@ -33,6 +34,7 @@ import { registrationEditable } from "../org/connect-unregister.js";
 import { chatgptCollectEnabled, memberAiConnectorsPolicy, listMemberAiConnectors, type AiConnectorStatus } from "../org/store/member-ai-connectors.js";
 import { connectorOfApp } from "../org/collect/connector-names.js";
 import { chatgptLoginOf, chatgptWorkAppOfKey } from "../org/collect/chatgpt-apps.js";
+import { collectsApp } from "../org/collect/collect-plan.js";
 import { listMemberSecretsPublic, memberOwner } from "../org/credentials/member-secret-store.js";
 import { GITHUB_TOKEN_KIND, isGithubAppToken, pickGithubSlot } from "../org/credentials/github-token-source.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
@@ -63,8 +65,8 @@ interface AppSpec {
    *  app = 라이블리 앱(OAuth 앱 · 공식 API) · aiApp = 구성원 Claude 커넥터로 모으는 앱 키(수집은 슬랙·지메일·노션만 — web/lib/claude-connectors CLAUDE_COLLECT_APP_KEYS)
    *  · token = 개인 토큰·API 키.
    *  · chatgptApp = (#5999) 구성원 ChatGPT 계정에 연결해 둔 앱으로 잇는 길의 앱 키 — **ChatGPT 길을 여는 앱 표가 이 칸이다.**
-   *    구글(gmail), 아웃룩, 원드라이브, 드롭박스에 제공한다: 슬랙 · 노션은 라이블리 앱 길이 기본이라 ChatGPT 길을 더해도 얻는 것이 없고(상민 2026-12-14),
-   *    구글은 라이블리 앱이 준비 중인 워크스페이스에서 AI 계정 길이 유일한 길이다. 출시 스위치가 켜진 워크스페이스에서만 길이 나간다.
+   *    슬랙(2026-12-21 상민), 구글(gmail), 아웃룩, 원드라이브, 드롭박스에 제공한다. 까닭은 org/connect-ai-off.ts 의 표에 있다. 출시 스위치가 켜진
+   *    워크스페이스에서만 길이 나간다.
    *  ★ aiApp · chatgptApp 은 여기 손으로 적지 않는다 — org/connect-ai-off.ts 의 AI_ROUTE_APPS 에서 온다(aiRoutes). 구성원이 끈 길을
    *    수집 단위에 맞추는 쪽(담당 판정 · 수집 실행)이 같은 표를 읽는다: 두 벌이면 화면은 «꺼 둠» 인데 그 사람 메일함은 계속 모인다.
    */
@@ -215,7 +217,7 @@ export interface ConnectAppStatus {
   note: string | null;
   /**
    * (#4970) 이 앱의 길 — 우선순위 순서(app → ai → token, 있는 것만). 화면·스킬은 이것만 읽는다. 조회 실패면 null.
-   *  (#5999) ChatGPT 길(ai · provider chatgpt)은 켜진 워크스페이스의 그 앱에만, 맨 뒤에 온다. 두 제공자가 연결 전용인 앱에서는 추천 대상이 된다.
+   *  (#5999) ChatGPT 길(ai · provider chatgpt)은 켜진 워크스페이스의 해당 앱에 맨 뒤에 온다. 실제로 모으는 경로이거나, 두 제공자가 연결 전용인 앱이면 권하는 대상이 된다.
    */
   routes: ConnectRoute[] | null;
   /** 권하는 길(routes 의 자리) · 그보다 앞의 막힌 길들(관리자에게 요청 · 라이블리 준비 중 · 꺼짐). */
@@ -327,7 +329,7 @@ export function routeFactsOf(
      * (#5999) ChatGPT 길의 사실 — **출시 스위치가 켜진 워크스페이스에서만** 넘긴다. 없으면(null · 생략) 어느 앱에도 ChatGPT 길을 내지 않는다.
      *  mine = 내 chatgpt 기록의 이름별 상태(못 읽었으면 null) · login = 마지막 확인 기준 ChatGPT 로그인(chatgptLoginOf).
      */
-    chatgpt?: { mine: ReadonlyMap<string, AiConnectorStatus> | null; login?: boolean | null } | null;
+    chatgpt?: { mine: ReadonlyMap<string, AiConnectorStatus> | null; login?: boolean | null; canRead?: boolean; assigned?: ReadonlySet<string> } | null;
     /**
      * (#5999 · 2026-12-14) 이 사람이 **이 앱에서** 꺼 둔 «AI 계정으로 모으기» — 제공자마다(MemberOff: true = 껐다 · "unknown" = 설정을 못 읽었다).
      *  생략이면 끈 것이 없다(종전). 부르는 쪽이 앱마다 넘긴다(핸들러 — memberAiOffByApp).
@@ -364,6 +366,8 @@ export function routeFactsOf(
     f.chatgpt = {
       aiApp: spec.routes.chatgptApp, policy: ctx.aiPolicy, mine: chatgptStatusOf(ctx.chatgpt.mine, spec.routes.chatgptApp),
       login: ctx.chatgpt.login ?? null, connectUrl: chatgptWorkAppOfKey(spec.routes.chatgptApp)?.installUrl ?? null,
+      //  모을 줄 아는 앱(지메일 · 슬랙)에만 — 연결 확인까지만 하는 앱(아웃룩 · 원드라이브 · 드롭박스)에 «수집 가능» 을 싣지 않는다.
+      canRead: ctx.chatgpt.canRead === true && collectsApp("chatgpt", spec.routes.chatgptApp), collecting: ctx.chatgpt.assigned?.has(spec.routes.chatgptApp) === true,
       ...(ctx.memberOff?.chatgpt ? { memberOff: ctx.memberOff.chatgpt } : {}),
     };
   }
@@ -379,8 +383,8 @@ const orgConnectStatus: Capability = {
     "routes[](연결할 수 있는 길, 우선순위 순: kind app=라이블리 앱 · ai=구성원 Claude 커넥터(ai_app) · token=개인 토큰 — " +
     "구성원 토큰 길(app·token)은 둘 다 되는 앱이어도 이 사람이 쓸 길 하나만 온다 / " +
     "state collecting·set_scope·connected·connect·register·reconnect·ask_admin·preparing·off / needs=claude_login 이면 Claude 로그인부터 / " +
-    "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 오고, 맨 뒤에 온다. connection_only=true 이면 두 AI 모두 연결 확인까지만 하고 수집을 시작하지 않는다. " +
-    "이 길은 연결까지만 된다(ChatGPT 로 모으기는 준비 중 — collecting 이 되지 않는다) · needs=chatgpt_login 이면 ChatGPT 로그인부터 · ai_connect_url = ChatGPT 웹에서 그 앱을 붙이는 화면 주소(있을 때만) / " +
+    "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 맨 뒤에 싣고, 수집을 맡고 있을 때만 권하는 길 계산에 넣는다. connection_only=true 이면 두 AI 모두 연결 확인까지만 하고 수집을 시작하지 않는다. " +
+    "ai_collect=true 면 이 계정에 연결한 앱으로 수집 가능하고, collecting 이면 지금 그 계정이 담당한다 · needs=chatgpt_login 이면 ChatGPT 로그인부터 · ai_connect_url = ChatGPT 웹에서 그 앱을 붙이는 화면 주소(있을 때만) / " +
     "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다)·" +
     "member(이 사람이 가져오기에서 이 길을 꺼 두었다 — 그 사람의 AI 계정으로 이 앱을 모으지 않는다. 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 me_connect_route_set — 켜면 응답의 warning 대로 다시 켰다고 알린다) / " +
     "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다)) · " +
@@ -416,11 +420,18 @@ const orgConnectStatus: Capability = {
     //  (#5999) ChatGPT 길 — 출시 스위치가 켜진 워크스페이스에서만 연다(못 읽으면 꺼짐 — chatgptCollectEnabled 가 fail-closed).
     //   꺼져 있으면 chatgpt 기록을 읽지도 않는다(«꺼진 동안은 없는 것» — member_ai_connectors 와 같은 규칙). 기록을 못 읽으면
     //   상태 · 로그인을 모르는 채로 «연결» 을 권한다(Claude 길의 R14 와 같다 — 스킬의 첫 걸음이 새로 확인한다).
-    const chatgpt = (await chatgptCollectEnabled())
+    const chatgptAccount = (await chatgptCollectEnabled())
       ? await listMemberAiConnectors({ memberId: user.userId, provider: "chatgpt" }).then((ms) => ms[0] ?? null)
         .then((me) => ({ mine: aiStatusByName(me?.connectors ?? []), login: chatgptLoginOf(me?.scan) }))
         .catch(() => ({ mine: null, login: null }))
       : null;
+    const canReadChatgpt = chatgptAccount && aiPolicy === "allowed"
+      && await import("../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable())
+      && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source", { fresh: true })).catch(() => false);
+    const assignedChatgpt = canReadChatgpt && user.userId
+      ? await import("../org/collect/unit-store.js").then((m) => m.listAssignedUnits(user.userId!, { provider: "chatgpt" })).catch(() => [])
+      : [];
+    const chatgpt = chatgptAccount ? { ...chatgptAccount, canRead: !!canReadChatgpt, assigned: new Set(assignedChatgpt.map((u) => u.app)) } : null;
     //  (#5040) 자동 수집 멈춤 — 수집기 목록을 한 번 읽어 앱마다 가른다. 못 읽으면 멈춤 표시 없이 종전대로(fail-open).
     const collectors = await listCollectors().catch(() => [] as CollectorView[]);
     //  (#5999 결정 6) 워크스페이스가 정한 길 — 못 읽으면 정하지 않은 것으로(자동).
@@ -546,16 +557,21 @@ type MeRouteSetInput = z.infer<z.ZodObject<typeof meRouteSetInput>>;
  *  ⚠ 사실만 말한다(격리 리뷰 2026-12-15) — AI 는 이 글을 사람에게 그대로 전한다.
  *   · 모으는 것의 이름: 구글의 `ai` 길은 지메일만 모은다 → «구글(Gmail)». 앱과 모으는 것이 같으면 앱 이름만.
  *   · 모으는 길(AI_ROUTE_COLLECTS)이어도 «다시 모은다» 고 단정하지 않는다 — 켠 뒤의 길은 연결 전 · 다시 로그인일 수도 있다.
- *   · 아직 모으지 못하는 길(ChatGPT)은 «수집이 시작되지 않는다» 고 말한다(화면 · chatgpt 스킬의 말과 같다).
+ *   · ChatGPT 의 지메일 · 슬랙은 워크스페이스에서 읽을 수 있고 본인이 켠 단위(메일함 · 대화)를 그 계정이 맡아야 모은다.
  * @param connector 그 길이 모으는 것의 이름(커넥터 이름 표) — 앱 이름과 같은 것이면 null.
  */
-export function memberRouteReenabledWarning(label: string, provider: "claude" | "chatgpt", connector: string | null = null, connectionOnly = false): string {
+export function memberRouteReenabledWarning(label: string, provider: "claude" | "chatgpt", connector: string | null = null,
+  canCollect = AI_ROUTE_COLLECTS[provider], connectionOnly = false): string {
   const ai = provider === "chatgpt" ? "ChatGPT" : "Claude";
   const what = connector ? `${label}(${connector})` : label;
   const head = `이 길은 이 사람이 가져오기에서 직접 꺼 두었던 길이다. 방금 다시 켜졌다`;
   const tell = `이 사실을 사람에게 반드시 알려라(알리지 않고 다음 일로 넘어가지 않는다)`;
   const undo = `원하지 않으시면 가져오기에서 다시 끌 수 있어요.`;
-  return AI_ROUTE_COLLECTS[provider] && !connectionOnly
+  if (provider === "chatgpt" && canCollect && !connectionOnly) {
+    return `${head}. ${tell}: «꺼 두셨던 ${what}의 ${ai} 계정 연결을 다시 켰어요. ` +
+      `${ai} 계정에 연결돼 있고 모으도록 켠 곳을 이 계정이 맡으면 이어서 모아요. ${undo}»`;
+  }
+  return canCollect && !connectionOnly
     ? `${head} — 이 사람의 ${ai} 계정에 ${what} 연결이 살아 있으면 그 계정으로 다시 모은다(연결 전 · 다시 로그인이 필요한 상태면 그것부터다 — org_connect_status 로 본다). ` +
       `${tell}: «꺼 두셨던 ${what}의 ${ai} 계정 연결을 다시 켰어요. ${ai} 에 연결돼 있으면 그 계정으로 다시 모아요. ${undo}»`
     : `${head} — 다만 ${ai} 계정으로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않는다(연결만 해 둘 수 있다). ` +
@@ -593,7 +609,16 @@ const meConnectRouteSet: Capability = {
     //   꺼 둔 길을 다시 켠 호출에는 경고를 싣는다. 부른 쪽이 사람 화면인지 AI 인지 가르지 않는다 — 화면은 이 칸을 읽지 않고(제 말로 알린다),
     //   AI 는 어느 문(MCP · REST)으로 부르든 받는다. 이미 켜져 있던 길(changed:false)과 끄는 호출에는 싣지 않는다.
     const unitApp = aiRouteAppOf(app, provider) ?? app;
-    const warning = input.enabled && changed ? memberRouteReenabledWarning(spec.label, provider, unitApp === app || spec.routes.connectionOnly ? null : connectorOfApp(unitApp), spec.routes.connectionOnly) : null;
+    if (!input.enabled && changed) {
+      void import("../terminal/direct-collect-run.js").then((m) => m.stopDirectRunsForRoute(user, provider, unitApp))
+        .catch(() => logger.warn({ app, provider }, "[connect] 꺼 둔 앱의 실행은 다음 상태 확인에서 중단합니다"));
+    }
+    const warn = input.enabled && changed;
+    const connectionOnly = !!spec.routes.connectionOnly;
+    const canCollect = provider === "claude" || (warn && collectsApp("chatgpt", unitApp) && await memberAiConnectorsPolicy() === "allowed"
+      && await import("../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable())
+      && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source", { fresh: true })).catch(() => false));
+    const warning = warn ? memberRouteReenabledWarning(spec.label, provider, unitApp === app || connectionOnly ? null : connectorOfApp(unitApp), canCollect, connectionOnly) : null;
     return { ok: true, app, provider, enabled: input.enabled, changed, ...(warning ? { warning } : {}) };
   },
 };

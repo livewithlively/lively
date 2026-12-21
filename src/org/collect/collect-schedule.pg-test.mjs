@@ -16,7 +16,9 @@ const sched = await import(`${DIST}/org/collect/collect-schedule.js`);
 const { noteUnitRead, leaseUnits, releaseRunLeases } = await import(`${DIST}/org/collect/unit-schedule.js`);
 const { collectRunCapabilities } = await import(`${DIST}/capabilities/collect-run.js`);
 const { ingestRun } = await import(`${DIST}/org/collect/run-ingest.js`);
+const { claimIngest, finishIngest, getDirectRun, markDirectRunReaped, recordRunEnd, reserveCollectRun } = await import(`${DIST}/org/collect/run-log.js`);
 const { NOW_MARGIN_SEC } = await import(`${DIST}/org/collect/collect-plan.js`);
+const { setMemberAiRoute } = await import(`${DIST}/org/store/connect-pref.js`);
 const { withTenant } = await import(`${DIST}/org/tenant-context.js`);
 const { initV6CollectTrigger } = await import(`${DIST}/v6/schema/collect-trigger.js`);
 
@@ -31,6 +33,8 @@ const TEAM = "T_CISCHED";
 const CH = (n) => `C0CISCH${String(n).padStart(3, "0")}`;
 const GDRIVE_REF = "1AbCdEfGhIjKlMn";   // 수집 실행이 못 읽는 앱의 단위(R9a)
 const NOTION_REF = "abcdef01-2345-6789-abcd-ef01c15c0001";
+const mail = (member) => `${member}@cisched.test`;
+const INVALID_MAIL_REF = "__ci_sched_invalid_mail__";
 //  지금(분 단위로 내림) — 주기를 «최근 14일» 표본으로 재고, updateUnit 은 서버 시계로 다시 맞추므로 고정 날짜를 쓰면 시험이 날짜가 지나며 깨진다.
 const NOW = Math.floor(Date.now() / 60_000) * 60_000;
 const NOW_SEC = NOW / 1000;
@@ -40,36 +44,45 @@ const iso = (ms) => new Date(ms).toISOString();
 const unitBy = async (ref, app = "slack") => (await itemsPool.query(`SELECT * FROM collect_unit WHERE app=$1 AND ref=$2`, [app, ref])).rows[0];
 async function makeUnit(ref, member, o = {}) {
   const app = o.app ?? "slack";
-  await store.recordUnitListing({ member, app, connector: app === "notion" ? "Notion" : "Slack", instance: app === "notion" ? "" : TEAM,
-    items: [{ ref, kind: app === "notion" ? "page" : "channel", name: `#${ref}` }], verified: true });
+  const connector = { notion: "Notion", gmail: "Gmail" }[app] ?? "Slack";
+  const kind = { notion: "page", gmail: "mailbox" }[app] ?? "channel";
+  await store.recordUnitListing({ member, app, connector, instance: app === "notion" || app === "gmail" ? "" : TEAM, provider: o.provider,
+    items: [{ ref, kind, name: `#${ref}` }], verified: true });
   const u = await unitBy(ref, app);
   await itemsPool.query(`UPDATE collect_unit SET state=$2 WHERE id=$1`, [u.id, o.state ?? "active"]);
   if (o.set) await itemsPool.query(`UPDATE collect_unit SET ${o.set} WHERE id=$1`, [u.id]);
   return unitBy(ref, app);
 }
 async function addMembers() {
-  for (const m of MEMBERS) await itemsPool.query(`INSERT INTO org_member(id, email, display_name) VALUES($1,$2,$1) ON CONFLICT DO NOTHING`, [m, `${m}@cisched.test`]);
+  for (const m of MEMBERS) await itemsPool.query(`INSERT INTO org_member(id, email, display_name) VALUES($1,$2,$1) ON CONFLICT DO NOTHING`, [m, mail(m)]);
 }
 async function cleanup() {
-  await itemsPool.query(`DELETE FROM collect_unit WHERE (app = 'slack' AND (instance=$1 OR ref LIKE 'C0CISCH%')) OR (app = 'gdrive' AND ref = $2) OR (app = 'notion' AND ref = $3)`, [TEAM, GDRIVE_REF, NOTION_REF]);
+  await itemsPool.query(`DELETE FROM collect_unit WHERE (app = 'slack' AND (instance=$1 OR ref LIKE 'C0CISCH%')) OR (app = 'gdrive' AND ref = $2)
+    OR (app = 'notion' AND ref = $3) OR (app = 'gmail' AND ref = ANY($4::text[]))`, [TEAM, GDRIVE_REF, NOTION_REF, [...MEMBERS.map(mail), INVALID_MAIL_REF]]);
   await itemsPool.query(`DELETE FROM source WHERE (external_system='slack' AND external_instance=$1) OR (external_system='notion' AND external_id=$2)`, [TEAM, NOTION_REF]);
   await itemsPool.query(`DELETE FROM collect_assignee_state WHERE member_id = ANY($1::text[])`, [MEMBERS]);
   await itemsPool.query(`DELETE FROM collect_run WHERE member_id = ANY($1::text[])`, [MEMBERS]);
+  await itemsPool.query(`DELETE FROM member_connect_pref WHERE member_id = ANY($1::text[])`, [MEMBERS]);
   await itemsPool.query(`DELETE FROM org_member WHERE id = ANY($1::text[])`, [MEMBERS]);
 }
 /** 틱의 갈아 끼우는 자리 — 누구를 띄웠나 · 무엇을 읽었나만 적는다. policy 는 값 하나 또는 차례로 줄 값들. */
 function deps(o = {}) {
-  const started = [], read = [];
+  const started = [], read = [], attempts = [];
   const policies = Array.isArray(o.policy) ? [...o.policy] : null;
   return {
-    started, read,
+    started, read, attempts,
     d: {
       force: true, now: () => o.now ?? NOW, running: () => new Set(o.running ?? []),
       policy: async () => (policies ? (policies.length > 1 ? policies.shift() : policies[0]) : (o.policy ?? "allowed")),
       maxConcurrent: o.max ?? 2, dailyMax: o.dailyMax, callDeadlineMs: o.deadlineMs,
-      start: async (m) => {
-        if (o.hang?.includes(m)) return new Promise(() => {});   // 중계가 멈춘 띄우기 — 끝나지 않는다
-        if (o.startErr?.[m]) throw o.startErr[m]; started.push(m); return { runId: `cr-test-${m}` };
+      start: async (m, provider = "claude") => {
+        const route = `${m}:${provider}`;
+        attempts.push(route);
+        if (o.hang?.includes(route) || o.hang?.includes(m)) return new Promise(() => {});   // 중계가 멈춘 띄우기 — 끝나지 않는다
+        const error = o.startErr?.[route] ?? o.startErr?.[m];
+        if (error) throw error;
+        started.push(m);
+        return { runId: `cr-test-${m}` };
       },
       read: async (m, id) => { if (o.readErr?.[id]) throw o.readErr[id]; read.push(`${m}:${id}`); return {}; },
     },
@@ -284,6 +297,14 @@ try {
     //  띄우기 실패 — 409(그새 다른 판)는 실패가 아니다 · 503(세션 컨테이너 부족 — 정책은 허용)은 그 사람만 물러서고 뒤 사람은 띄운다.
     await itemsPool.query(`DELETE FROM collect_run WHERE member_id = ANY($1::text[])`, [MEMBERS]);
     sched._resetCollectScheduleForTest();
+    t = deps({ max: 1, startErr: { [B]: httpErr(503, "구성원 전용 실행 홈이 없습니다") } });
+    r = await sched.collectScheduleTick(t.d);
+    chk("R9f' 자리가 하나일 때 전용 홈이 없는 사람 다음 후보가 같은 틱에 바로 실행한다",
+      JSON.stringify(t.started) === JSON.stringify([C]) && r.failed[0]?.member === B, JSON.stringify({ attempted: t.attempts, r }));
+    t = deps({ max: 1 });
+    await sched.collectScheduleTick(t.d);
+    chk("R9f'' 전용 홈이 없는 경로는 다음 틱에서 물러선다", JSON.stringify(t.started) === JSON.stringify([C]), JSON.stringify(t.attempts));
+    sched._resetCollectScheduleForTest();
     t = deps({ max: 5, startErr: { [B]: httpErr(409, "이미 도는"), [C]: httpErr(503, "세션 컨테이너를 확보하지 못해") } });
     r = await sched.collectScheduleTick(t.d);
     chk("R9f 409 는 실패로 안 센다 · 503(정책 허용)은 그 사람만 실패로 적고 뒤 사람(A)은 띄운다(한 사람이 줄을 막지 않는다)",
@@ -311,7 +332,8 @@ try {
     sched._resetCollectScheduleForTest();
     t = deps({ policy: "blocked" });
     r = await sched.collectScheduleTick(t.d);
-    chk("R9i 구성원 Claude 커넥터를 막은 워크스페이스는 아무것도 안 한다", r.skipped === "policy" && t.started.length === 0 && t.read.length === 0, JSON.stringify(r));
+    chk("R9i 구성원 AI 커넥터를 막은 워크스페이스는 새 실행을 띄우거나 모델 실행을 읽지 않는다",
+      r.skipped === "policy" && t.started.length === 0 && t.read.length === 0, JSON.stringify(r));
     t = deps({ policy: "unknown" });
     chk("R9i' 정책을 못 읽으면 막음", (await sched.collectScheduleTick(t.d)).skipped === "policy");
     process.env.LIVELY_COLLECT_SCHEDULE = "off";
@@ -493,6 +515,254 @@ try {
       both.every((x) => x.status === "rejected" && x.reason?.status === 409) && msgs[0] !== msgs[1]
         && after[0].status === "rejected" && after[0].reason?.status === 409 && msgs.includes(after[0].reason?.message),
       JSON.stringify({ msgs, after: after[0].reason?.message }));
+  }
+
+  // ── R13 제공자별 주기 실행 ──
+  {
+    await cleanup(); await addMembers();
+    await isolate();
+    sched._resetCollectScheduleForTest();
+    const { rows: [config] } = await itemsPool.query(`SELECT collect_chatgpt_enabled FROM org_runtime_config WHERE id=1`);
+    const setSwitch = (v) => itemsPool.query(`UPDATE org_runtime_config SET collect_chatgpt_enabled=$1 WHERE id=1`, [v]);
+    const claude = `${A}:claude`, chatgpt = `${A}:chatgpt`;
+    const tick = async (o) => {
+      const t = deps(o);
+      return { ...await sched.collectScheduleTick(t.d), attempts: t.attempts };
+    };
+    try {
+      const slack = await makeUnit(CH(60), A);
+      const gmail = await makeUnit(mail(A), A, { app: "gmail", provider: "chatgpt" });
+      const invalid = await makeUnit(mail(B), B, { app: "gmail", provider: "chatgpt" });
+      await makeUnit(NOTION_REF, C, { app: "notion", provider: "chatgpt" });   // ChatGPT 로 모을 줄 모르는 앱
+      await itemsPool.query(`UPDATE collect_unit SET ref=$2 WHERE id=$1`, [invalid.id, INVALID_MAIL_REF]);
+      await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [slack.id, new Date(NOW)]);
+      await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [gmail.id, new Date(NOW - 60_000)]);
+
+      await setSwitch(false);
+      let r = await tick();
+      chk("R13a 스위치가 꺼져 있으면 클로드 주기만 실행한다",
+        r.due_units === 1 && r.attempts.join() === claude && r.started.length === 1, JSON.stringify(r));
+
+      await setSwitch(true);
+      r = await tick();
+      chk("R13b 모을 줄 아는 앱의 유효한 단위만 추가하고 같은 구성원의 두 경로 중 더 오래 기다린 쪽 하나만 실행한다",
+        r.due_units === 2 && r.due_members === 1 && r.attempts.join() === chatgpt && r.started.length === 1, JSON.stringify(r));
+      r = await tick({ running: [A] });
+      chk("R13c 이미 도는 구성원은 두 제공자 모두 시작하지 않는다",
+        r.due_units === 2 && r.attempts.length === 0 && r.running === 1, JSON.stringify(r));
+      await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [slack.id, new Date(NOW - 120_000)]);
+      r = await tick();
+      chk("R13d 클로드 쪽이 더 오래 기다렸으면 클로드를 먼저 띄운다",
+        r.due_units === 2 && r.attempts.join() === claude && r.started.length === 1, JSON.stringify(r));
+      await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [slack.id, new Date(NOW)]);
+
+      r = await tick({ max: 1, startErr: { [chatgpt]: httpErr(503, "직접 실행 자리 부족") } });
+      const retry = await tick({ max: 1 });
+      chk("R13e 시작에 실패한 제공자만 물러서고 같은 구성원의 정상 경로는 이번 틱과 다음 틱에 실행할 수 있다",
+        r.attempts.join() === [chatgpt, claude].join() && r.failed.length === 1 && r.started.length === 1
+          && retry.attempts.join() === claude && retry.started.length === 1, JSON.stringify({ r, retry }));
+      sched._resetCollectScheduleForTest();
+      r = await tick({ max: 1, hang: [chatgpt], deadlineMs: 20 });
+      const afterDeadline = await tick({ max: 1 });
+      chk("R13e' 시작 응답이 마감까지 안 오면 다른 경로는 다음 틱에 실행 여부를 확인한 뒤 시작한다",
+        r.attempts.join() === chatgpt && r.started.length === 0 && r.failed.length === 1
+          && afterDeadline.attempts.join() === claude && afterDeadline.started.length === 1, JSON.stringify({ r, afterDeadline }));
+
+      for (const provider of ["claude", "chatgpt"]) {
+        sched._resetCollectScheduleForTest();
+        await runRow(`cr-route-failed-${provider}`, A, { outcome: "ok", ended: new Date(NOW - 1000), ingest: { state: "failed" },
+          plan: provider === "chatgpt" ? { provider } : null });
+        r = await tick();
+        chk(`R13f 저장에 실패한 ${provider} 판의 이력은 그 제공자만 쉬게 한다`,
+          r.attempts.join() === (provider === "claude" ? chatgpt : claude) && r.started.length === 1, JSON.stringify(r));
+        await itemsPool.query(`DELETE FROM collect_run WHERE run_id=$1`, [`cr-route-failed-${provider}`]);
+      }
+
+      for (const provider of ["claude", "chatgpt"]) {
+        await runRow(`cr-route-budget-${provider}`, A, { outcome: "ok", ended: new Date(NOW - H * 1000), ingest: { state: "done" },
+          plan: { trigger: "schedule", ...(provider === "chatgpt" ? { provider } : {}) } });
+      }
+      r = await tick({ dailyMax: 2 });
+      chk("R13g 두 경로의 주기 실행이 합쳐서 하루 상한에 닿으면 같은 구성원의 두 경로를 늦춘다",
+        r.due_units === 2 && r.capped === 1 && r.attempts.length === 0, JSON.stringify(r));
+
+      const beforeOff = await tick();
+      await setMemberAiRoute(A, "google", "chatgpt", false);
+      r = await tick();
+      chk("R13h 구성원이 지메일 수집을 끈 제공자만 빠지고 클로드 주기는 이어진다",
+        beforeOff.attempts.join() === chatgpt && r.due_units === 1 && r.attempts.join() === claude && r.started.length === 1,
+        JSON.stringify({ beforeOff, after: r }));
+
+      //  (#6533) 슬랙 — ChatGPT 로 본 대화의 때가 되면 ChatGPT 판을 띄운다. 끄면(가져오기) 빠진다.
+      sched._resetCollectScheduleForTest();
+      const viaGpt = await makeUnit(CH(62), C, { provider: "chatgpt" });
+      await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [viaGpt.id, new Date(NOW - 60_000)]);
+      const slackOn = await tick();
+      await setMemberAiRoute(C, "slack", "chatgpt", false);
+      const slackOff = await tick();
+      chk("R13i ChatGPT 로 본 슬랙 대화도 그 제공자의 판으로 띄운다 · 본인이 그 길을 끄면 빠진다",
+        slackOn.attempts.includes(`${C}:chatgpt`) && !slackOff.attempts.some((x) => x.startsWith(`${C}:`)), JSON.stringify({ slackOn, slackOff }));
+
+      //  확인 대기만 있는 사람(ChatGPT 로만 본 비공개 대화) — 맡은 단위가 없어도 ChatGPT 판을 띄운다.
+      sched._resetCollectScheduleForTest();
+      const { requestProof } = await import(`${DIST}/org/collect/unit-proof.js`);
+      const priv = await makeUnit(CH(63), A, { state: "candidate" });
+      await itemsPool.query(`UPDATE collect_unit SET kind='private_channel', visibility='viewers' WHERE id=$1`, [priv.id]);
+      await store.storeUnitItems(priv.id, [{ type: "message", provenance: { category: "messenger", system: "slack", instance: TEAM, external_id: `${CH(63)}:1787300100.000100` },
+        title: "이미 모인 글", body: "이미 모인 글", fields: { ts: "1787300100.000100" } }], { member: A });
+      await store.recordUnitListing({ member: B, app: "slack", connector: "Slack", instance: TEAM, provider: "chatgpt", items: [{ ref: CH(63), kind: "private_channel", name: "#p" }], verified: false });
+      await requestProof(B, [priv.id]);
+      const proofOn = await tick();
+      await setSwitch(false);
+      const proofOff = await tick();
+      chk("R13j ★ 확인 대기만 있는 구성원도 그 대화를 본 제공자(ChatGPT)의 판으로 띄운다 · 스위치가 꺼지면 띄우지 않는다",
+        proofOn.attempts.includes(`${B}:chatgpt`) && !proofOn.attempts.includes(`${B}:claude`) && proofOn.proof_members >= 1 && !proofOff.attempts.some((x) => x.startsWith(`${B}:`)),
+        JSON.stringify({ proofOn, proofOff }));
+    } finally {
+      await setSwitch(config.collect_chatgpt_enabled);
+    }
+  }
+
+  // ── R14 직접 실행의 결과 복구와 회수 ──
+  {
+    await cleanup(); await addMembers();
+    sched._resetCollectScheduleForTest();
+    const plan = { mode: "collect", provider: "chatgpt", execution: "direct" };
+    const deadline = new Date(Date.now() + H * 1000);
+    const earlier = new Date(NOW - 30 * 60_000);
+    const ready = "cr-direct-ready", cleanupOnly = "cr-direct-cleanup", active = "cr-direct-active", busy = "cr-direct-busy";
+    await runRow(ready, A, { plan, deadline });
+    await runRow(cleanupOnly, B, { plan, outcome: "ok", ingest: { state: "done", stored: 4 } });
+    await runRow(active, C, { plan, deadline });
+    await runRow(busy, D_, { plan, outcome: "ok", started: earlier, ended: earlier });
+    const calls = [];
+    const read = async (member, id) => {
+      calls.push(id);
+      if (id === active) return { state: "running", ingest: null };
+      if (id === busy) {
+        // 목록을 읽은 뒤 다른 호출이 먼저 저장 차례를 잡았다.
+        await claimIngest(id, member);
+        return { state: "done", ingest: { state: "running" } };
+      }
+      if (id === ready && await claimIngest(id, member)) await finishIngest(id, { state: "done", stored: 1 });
+      await markDirectRunReaped(id, member);
+      return { state: "done", ingest: { state: "done" } };
+    };
+    const rows = async () => Object.fromEntries((await itemsPool.query(
+      `SELECT run_id, ingest, plan->>'reaped' AS reaped FROM collect_run WHERE run_id = ANY($1::text[])`,
+      [[ready, cleanupOnly, active, busy]])).rows.map((row) => [row.run_id, row]));
+    const t = deps({ max: 0 });
+    const first = await sched.collectScheduleTick({ ...t.d, read });
+    const saved = await rows();
+    chk("R14a 마감 전 직접 실행의 결과를 저장하고, 저장만 끝난 실행은 회수만 이어 간다",
+      calls.includes(ready) && calls.includes(cleanupOnly) && saved[ready]?.ingest?.stored === 1 && saved[ready]?.reaped === "true"
+        && saved[cleanupOnly]?.ingest?.stored === 4 && saved[cleanupOnly]?.reaped === "true", JSON.stringify({ calls, saved }));
+    chk("R14b 진행 중이거나 다른 호출이 저장 중이면 완료로 세거나 회수하지 않는다",
+      calls.includes(active) && calls.includes(busy) && first.swept === 2 && saved[active]?.ingest === null
+        && saved[busy]?.ingest?.state === "running" && saved[active]?.reaped === null && saved[busy]?.reaped === null, JSON.stringify({ first, calls, saved }));
+    calls.length = 0;
+    await makeUnit(CH(62), D_);
+    const second = await sched.collectScheduleTick({ ...deps({ max: 10 }).d, read });
+    chk("R14c 회수한 실행은 다시 읽지 않고 방금 저장을 맡은 구성원의 다른 제공자도 기다린다",
+      calls.join() === active && second.swept === 0 && second.due_members === 1 && second.started.length === 0, JSON.stringify({ calls, second }));
+  }
+
+  // ── R15 한 번에 읽는 상한보다 회수 대기가 많을 때 ──
+  {
+    await cleanup(); await addMembers();
+    sched._resetCollectScheduleForTest();
+    const plan = { mode: "collect", provider: "chatgpt", execution: "direct" };
+    for (let i = 0; i < sched.SWEEP_PER_TICK; i++) {
+      await runRow(`cr-direct-unreadable-${i}`, A, { plan, started: new Date(NOW - H * 1000 + i) });
+    }
+    const ready = "cr-direct-later";
+    await runRow(ready, B, { plan, deadline: new Date(Date.now() + H * 1000) });
+    const calls = [];
+    const read = async (member, id) => {
+      calls.push(id);
+      if (id !== ready) throw httpErr(404, "이번에 상태를 읽지 못했습니다");
+      if (await claimIngest(id, member)) await finishIngest(id, { state: "done" });
+      await markDirectRunReaped(id, member);
+      return { state: "done", ingest: { state: "done" } };
+    };
+    const t = deps({ max: 0 });
+    await sched.collectScheduleTick({ ...t.d, read });
+    const firstCount = calls.length;
+    const next = await sched.collectScheduleTick({ ...t.d, read });
+    const { rows: [done] } = await itemsPool.query(`SELECT plan->>'reaped' AS reaped FROM collect_run WHERE run_id=$1`, [ready]);
+    chk("R15 앞의 직접 실행이 계속 읽히지 않아도 뒤의 실행을 다음 틱에 회수한다",
+      firstCount === sched.SWEEP_PER_TICK && next.swept === 1 && done?.reaped === "true", JSON.stringify({ calls, next, done }));
+  }
+
+  // ── R16 게이트웨이가 둘이어도 동일 구성원의 시작·저장은 한 호출만 맡는다 ──
+  {
+    await cleanup(); await addMembers();
+    const started = new Date(), deadline = new Date(Date.now() + 60_000);
+    const mode = "listing";
+    const modelPlan = { mode, app: "gmail" };
+    const directPlan = { ...modelPlan, provider: "chatgpt", execution: "direct" };
+    const reserve = (runId, member, model, plan) =>
+      reserveCollectRun({ runId, member, mode, plan, apps: ["Gmail"], model, started, deadline });
+    const directRace = "cr-race-direct", modelRace = "cr-race-model";
+    const won = await Promise.all([reserve(directRace, A, "direct", directPlan), reserve(modelRace, A, "haiku", modelPlan)]);
+    const { rows } = await itemsPool.query(`SELECT run_id, model, plan->>'execution' AS execution FROM collect_run WHERE member_id=$1`, [A]);
+    chk("R16a 같은 구성원의 직접 실행과 모델 실행을 동시에 요청하면 한쪽만 예약한다",
+      won.filter(Boolean).length === 1 && rows.length === 1
+        && rows[0].run_id === (won[0] ? directRace : modelRace) && rows[0].model === (won[0] ? "direct" : "haiku")
+        && rows[0].execution === (won[0] ? "direct" : null), JSON.stringify({ won, rows }));
+
+    const id = "cr-direct-owned";
+    const reserved = await reserve(id, B, "direct", directPlan);
+    const foreign = await getDirectRun(id, A);
+    await markDirectRunReaped(id, A);
+    const owned = await getDirectRun(id, B);
+    chk("R16b 직접 실행은 소유 구성원이 조회하고 다른 구성원은 회수 표식을 붙일 수 없다",
+      reserved && foreign === null && owned?.plan.execution === "direct" && !owned.plan.reaped);
+
+    await recordRunEnd({ runId: id, member: B, startedAt: started, by: "runner", exit: { code: 0 }, summary: { result: { error: false } } });
+    const ended = await getDirectRun(id, B);
+    const retry = "cr-model-after-direct";
+    const blocked = await reserve(retry, B, "haiku", modelPlan);
+    chk("R16c 실행 종료가 기록돼도 저장 전이면 같은 구성원의 새 예약을 거절한다",
+      ended?.outcome === "ok" && ended.ended_at != null && ended.ingest === null && blocked === false,
+      JSON.stringify({ outcome: ended?.outcome, ingest: ended?.ingest, blocked }));
+
+    const claims = await Promise.all([claimIngest(id, B), claimIngest(id, B), claimIngest(id, A)]);
+    chk("R16d 저장 차례는 소유 구성원의 한 호출만 잡을 수 있다", claims.filter(Boolean).length === 1 && claims[2] === null);
+    await finishIngest(id, { state: "done" });
+    const next = await reserve(retry, B, "haiku", modelPlan);
+    chk("R16e 저장 종료가 기록되면 같은 구성원의 새 예약을 허용한다", next === true);
+  }
+
+  // ── R17 차단된 워크스페이스의 기존 직접 실행 회수 ──
+  {
+    await cleanup(); await addMembers();
+    await makeUnit(CH(63), C);
+    for (let i = 0; i < sched.SWEEP_PER_TICK; i++) {
+      await runRow(`cr-policy-model-${i}`, A, { outcome: "ok", started: new Date(NOW - H * 1000 + i) });
+    }
+    for (const policy of ["blocked", "unknown", "lookup-error"]) {
+      sched._resetCollectScheduleForTest();
+      const direct = `cr-policy-direct-${policy}`;
+      await runRow(direct, B, { plan: { mode: "collect", provider: "chatgpt", execution: "direct" }, deadline: new Date(Date.now() + H * 1000) });
+      const t = deps({ policy });
+      const read = async (member, id) => {
+        t.read.push(`${member}:${id}`);
+        if (id !== direct) return null;
+        // 상태 읽기는 정책이 막은 실행의 원문을 저장하지 않고 실행 파일의 회수만 완료한다.
+        const ingest = { state: "failed" };
+        await finishIngest(id, ingest);
+        await markDirectRunReaped(id, member);
+        return { state: "done", ingest };
+      };
+      const readPolicy = policy === "lookup-error" ? async () => { throw new Error("정책 조회 실패"); } : t.d.policy;
+      const result = await sched.collectScheduleTick({ ...t.d, policy: readPolicy, read });
+      const row = await getDirectRun(direct, B);
+      chk(`R17 ${policy} 정책에서는 미회수 직접 실행만 확인하고 새 수집을 띄우지 않는다`,
+        result.skipped === "policy" && result.swept === 1 && result.due_units === 0 && t.attempts.length === 0
+          && t.read.join() === `${B}:${direct}` && row?.ingest?.state === "failed" && row?.plan.reaped === true,
+        JSON.stringify({ result, attempted: t.attempts, read: t.read, ingest: row?.ingest, reaped: row?.plan.reaped }));
+    }
   }
 
   // ── S1 칸을 처음 만들 때 — 이미 주기가 적힌 단위는 고정으로 남는다 ──

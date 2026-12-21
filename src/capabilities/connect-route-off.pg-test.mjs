@@ -242,7 +242,7 @@ try {
   const gptOff = await setRoute(A, { app: "google", provider: "chatgpt", enabled: false });
   const g = await read(A);
   chk("R13 ★ ChatGPT 길만 따로 끈다 — Claude 길은 «연결됨» 그대로 · 내 메일함도 그대로 내가 맡는다",
-    gptOff.changed === true && JSON.stringify(g.ai("google", "chatgpt")) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "off", ai_app: "gmail", off_reason: "member" })
+    gptOff.changed === true && JSON.stringify(g.ai("google", "chatgpt")) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "off", ai_app: "gmail", ai_collect: true, off_reason: "member" })
       && g.ai("google")?.state === "connected" && (await assigned(A)).includes(`gmail:${mail(A)}`), JSON.stringify(g.by.google.routes));
   await setRoute(A, { app: "google", enabled: false });
   chk("R13 둘 다 끄면 칸에 둘 다", JSON.stringify([...((await prefRow(A, "google"))?.ai_off ?? [])].sort()) === '["chatgpt","claude"]', JSON.stringify(await prefRow(A, "google")));
@@ -264,7 +264,8 @@ try {
   await setSwitch(true);
   await setRoute(A, { app: "google", provider: "chatgpt", enabled: false });
   const gptOn = await setRoute(A, { app: "google", provider: "chatgpt", enabled: true });
-  chk("R15 ★ ChatGPT 길을 다시 켠 경고는 «수집이 시작되지 않는다» 고 말한다", gptOn.changed === true && /지금은 수집이 시작되지 않아요/.test(gptOn.warning ?? "") && !/다시 모(은다|아요)/.test(gptOn.warning ?? ""), JSON.stringify(gptOn));
+  chk("R15 ★ ChatGPT 길을 다시 켠 경고는 모으도록 켠 곳을 맡을 때 이어서 모은다고 말한다", gptOn.changed === true
+    && /모으도록 켠 곳을 이 계정이 맡으면 이어서 모아요/.test(gptOn.warning ?? ""), JSON.stringify(gptOn));
   await setSwitch(null);
 
   // ── R14 문 ──

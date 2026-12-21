@@ -21,7 +21,7 @@ export type RouteState =
  * off_reason — 꺼진 길의 까닭. blocked = 관리자가 끔 · unknown = 설정을 못 읽음 · member = (#5999 · 2026-12-14) **내가** 꺼 둠(다시 켤 수 있다).
  */
 export interface RouteIn {
-  kind: RouteKind; state: RouteState; ai_app?: string; connection_only?: boolean; provider?: 'chatgpt'; needs?: 'claude_login' | 'chatgpt_login';
+  kind: RouteKind; state: RouteState; ai_app?: string; connection_only?: boolean; provider?: 'chatgpt'; ai_collect?: true; needs?: 'claude_login' | 'chatgpt_login';
   off_reason?: 'blocked' | 'unknown' | 'member'; stalled?: true; ai_connect_url?: string;
 }
 
@@ -78,12 +78,10 @@ export function routeName(r: Pick<RouteIn, 'kind' | 'provider'>): string {
   return isChatgptRoute(r) ? `${aiBrand(r)} 앱` : ROUTE_NAME[r.kind];
 }
 /**
- * (#5999) 이 길로 **지금 자료를 모을 수 있나.** ChatGPT 길은 아직 아니다 — ChatGPT 에 연결해 둔 앱을 읽어 오는 실행이 없다(연결까지만).
- *  화면이 «연결됨» 을 «모으는 중» 처럼 말하지 않게 하는 잣대 하나다: 칸의 «준비 중» 한 줄(routeSoonNote) · 가져오기 칸의 «연결을 마쳤나»
- *  (connect-hub-view appLinked)가 같은 값을 본다. 모으는 실행이 놓이는 판에서 이 함수 하나를 고친다.
+ * 서버가 ChatGPT 앱의 자료를 읽고 저장할 수 있다고 확인했는가.
  */
-export function routeCollects(r: { kind: string; provider?: string | null; connection_only?: boolean }): boolean {
-  return !r.connection_only && !isChatgptRoute(r);
+export function routeCollects(r: { kind: string; provider?: string | null; ai_collect?: boolean; connection_only?: boolean }): boolean {
+  return !r.connection_only && (!isChatgptRoute(r) || r.ai_collect === true);
 }
 /** (#5999) 아직 모으지 못하는 길의 한 줄 — 연결은 지금 해 둘 수 있다는 것과, 해 두어도 수집이 시작되지 않는다는 것. 모을 수 있는 길 · 꺼진 길은 null. */
 export function routeSoonNote(r: RouteIn): string | null {
@@ -284,11 +282,21 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
   }
 }
 
+/** (#6533) ChatGPT 계정으로 모으는 것 — 사람에게 보이는 이름(구글의 길이 모으는 것은 지메일이다)과 무엇을 모으는지. 서버 COLLECT_APPS.chatgpt 의 앱과 같다. */
+const CHATGPT_WHAT: Readonly<Record<string, { name: string; blurb: string }>> = {
+  gmail: { name: '지메일', blurb: '지메일에서 내 메일함을 모아요.' },
+  slack: { name: '슬랙', blurb: '슬랙에서 내가 볼 수 있는 대화 가운데 고른 곳을 모아요.' },
+};
+export function chatgptWhat(r: Pick<RouteIn, 'ai_app'>, label = ''): string {
+  return (r.ai_app && Object.prototype.hasOwnProperty.call(CHATGPT_WHAT, r.ai_app) ? CHATGPT_WHAT[r.ai_app]!.name : '') || label;
+}
+
 /** (#5999) ChatGPT 길의 목록 한 줄 — Claude 길과 같은 자리의 말을 ChatGPT 이름으로. 모으지 못하는 동안에는 «모으기는 준비 중» 을 붙인다. */
 function connectionRowView(r: RouteIn): Omit<RowView, 'blockedNote'> {
   const ai = aiBrand(r);
   const soon = r.connection_only || routeCollects(r) ? '' : ' — 모으기는 준비 중이에요';
   switch (r.state) {
+    case 'collecting': return { word: [`${ai} 로`, chatgptWhat(r), '모으는 중'].filter(Boolean).join(' '), button: null, bucket: 'on' };
     case 'connected': return { word: `${ai} 로 연결됨${soon}`, button: null, bucket: 'on' };
     case 'reconnect': return { word: `${ai} — 다시 로그인이 필요해요`, button: '다시 연결', bucket: 'half' };
     case 'off': return r.off_reason === 'member' ? { word: '내가 꺼 둔 길이에요', button: '다시 켜기', bucket: 'soon' } : offRow(r);
@@ -320,7 +328,9 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
       ? '셰어포인트 앱으로 회사·학교 계정의 원드라이브 파일을 찾아요. 개인 계정은 지원하지 않아요.'
       : '아웃룩 메일 앱에서 내 메일을 검색하고 읽을 수 있어요.';
   }
-  if (isChatgptRoute(r)) return `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.`;
+  if (isChatgptRoute(r)) return routeCollects(r)
+    ? `내 ${aiBrand(r)} 계정에 연결한 ${CHATGPT_WHAT[r.ai_app ?? '']?.blurb ?? `${aiName(r, label)}에서 자료를 모아요.`}`
+    : `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.`;
   if (r.kind === 'ai') return `내가 Claude 에 연결해 둔 ${aiName(r, label)} 커넥터로 모아요. 내가 볼 수 있는 것만 모아요.`;
   return `${label}에서 만든 토큰으로 연결해요. 그 토큰이 볼 수 있는 것을 모아요.`;
 }
@@ -371,10 +381,11 @@ export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_
   }
 }
 
-/** (#5999) ChatGPT 길 칸의 상태 한 마디 — 연결 사실만 말한다(«모으기는 준비 중» 은 routeSoonNote 가 따로 한 줄). */
+/** (#5999) ChatGPT 길 칸의 연결과 수집 상태. */
 function chatgptStateText(r: RouteIn, label: string): string {
   const ai = aiBrand(r), app = aiName(r, label);
   switch (r.state) {
+    case 'collecting': return `${ai} 계정으로 ${chatgptWhat(r, label)} 수집을 켰어요.`;
     case 'connected': return `${ai} 에 ${app} 앱이 연결돼 있어요.`;
     case 'reconnect': return `${ai} 에서 ${app} 앱에 다시 로그인해야 해요.`;
     case 'off': return offStateText(r, label);

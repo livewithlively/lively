@@ -19,7 +19,7 @@
 //   P4 모르는 값은 claude 로 접지 않고 거절한다(빈 글자 · 대소문자 다른 값 · 숫자 · 모르는 이름 · 깨진 계획)
 //   P5 실행 기록에서 읽기 — 행 없음 · 계획 없음 → claude · 읽기 실패 → null
 //   P6 저장 단계는 다른 제공자의 판을 넣지 않고 실패로 닫는다(저장을 한 줄도 부르지 않는다)
-//   P7 수집 실행 띄우기 — chatgpt · 모르는 값은 400(자리 · 폴더를 만들기 전)
+//   P7 수집 실행 띄우기 — ChatGPT 출시 스위치, 지원하는 실행과 앱만 허용(자리 · 폴더를 만들기 전) · 매니지드에서도 문을 연다(#6533)
 //   ── K 건강 칸의 키 ──
 //   K1 claude 키는 종전 키(connectorKey) 그대로        K2 chatgpt 는 «chatgpt:<앱>» · 로그인 전체는 «chatgpt:*»
 //   K3 parseHealthKey 가 둘을 되돌린다 — 앱 이름 안의 «:» 도      K4 제공자 앞머리로 시작하는 Claude 이름은 ChatGPT 줄과 겹치지 않는다
@@ -58,6 +58,7 @@ const writes: Array<[string, unknown[]]> = [];
 const runPlans = new Map<string, { member: string; plan: unknown }>();
 let unitRows: Array<Record<string, unknown>> = [];
 let runReadFails = false;
+let chatgptEnabled = false;
 const frozen = (p: unknown[]): unknown[] => JSON.parse(JSON.stringify(p)) as unknown[];
 const hOf = (member: unknown, connector: unknown): HRow | undefined => health.find((h) => h.member_id === member && h.connector === connector);
 
@@ -126,6 +127,7 @@ async function fakeQuery(sqlIn: unknown, p: unknown[] = []): Promise<{ rows: Arr
     return done([{ provider: v === undefined || v === null ? null : typeof v === "string" ? v : JSON.stringify(v) }]);
   }
   if (sql === "SELECT allow_member_ai_connectors FROM org_runtime_config WHERE id=1") return done([{ allow_member_ai_connectors: true }]);
+  if (sql === "SELECT collect_chatgpt_enabled FROM org_runtime_config WHERE id=1") return done([{ collect_chatgpt_enabled: chatgptEnabled }]);
   // ── member_ai_connector(_scan) ──
   if (sql.startsWith("SELECT scanned_at FROM member_ai_connector_scan")) return done();
   if (sql.startsWith("INSERT INTO member_ai_connector_scan(")) { writes.push(["aiconn.scan", frozen(p)]); return done(); }
@@ -333,7 +335,9 @@ await t("P5 실행 기록에서 읽기 — 행 없음 · 계획 없음(점검) �
 
 await t("P6 저장 단계는 다른 제공자의 판을 넣지 않고 실패로 닫는다 — 저장을 한 줄도 부르지 않는다", async () => {
   const n = writes.length;
-  for (const plan of [toIngestPlan("collect", planWithProvider(OLD_PLAN, "chatgpt"))!, toIngestPlan("listing", { mode: "listing", app: "slack", provider: "chatgpt" })!]) {
+  //  (#6533) 슬랙은 ChatGPT 로도 모은다 — 풀 줄 모르는 앱의 예는 노션이다.
+  const notionPlan = { ...OLD_PLAN, units: [{ id: 2, app: "notion", instance: "", ref: "11111111-1111-1111-1111-111111111111", kind: "page", connector: "Notion", since: null }] };
+  for (const plan of [toIngestPlan("collect", planWithProvider(notionPlan, "chatgpt"))!, toIngestPlan("listing", { mode: "listing", app: "notion", provider: "chatgpt" })!]) {
     //  가짜 저장은 저장 단계의 문장을 모른다 — 넣으려 들면 던지고, 그 문장이 error 에 실려 아래 단언이 깨진다.
     const r = await ingestRun({ member: "m1", plan, files: [], runId: "cr-p6" });
     assert.deepEqual([r.state, r.error, r.mode], ["failed", INGEST_PROVIDER_UNSUPPORTED, plan.mode]);
@@ -341,9 +345,25 @@ await t("P6 저장 단계는 다른 제공자의 판을 넣지 않고 실패로 
   assert.deepEqual(since(n), []);
 });
 
-await t("P7 수집 실행 띄우기 — chatgpt · 모르는 값은 400 으로 거절한다(자리 · 폴더를 만들기 전)", async () => {
+await t("P7 수집 실행은 출시 스위치와 지원하는 종류·앱을 자리 잡기 전에 확인한다", async () => {
   const user = { userId: "m1", email: "", scopes: ["memory"], projects: [] } as unknown as Parameters<typeof startCollectRun>[0];
-  await assert.rejects(startCollectRun(user, { mode: "probe", provider: "chatgpt" }), (e: { status?: number; message?: string }) => e.status === 400 && /아직 띄울 수 없습니다/.test(String(e.message)));
+  await assert.rejects(startCollectRun(user, { mode: "listing", app: "gmail", provider: "chatgpt" }), (e: { status?: number }) => e.status === 404);
+  chatgptEnabled = true;
+  try {
+    await assert.rejects(startCollectRun(user, { mode: "probe", provider: "chatgpt" }), (e: { status?: number; message?: string }) => e.status === 400 && /목록이나 수집/.test(String(e.message)));
+    await assert.rejects(startCollectRun(user, { mode: "listing", app: "notion", provider: "chatgpt" }), (e: { status?: number }) => e.status === 400);
+    const prior = process.env.LIVELY_SESSION_ENSURE;
+    process.env.LIVELY_SESSION_ENSURE = "qa-hosted-fixture";
+    try {
+      //  (#6533) 사양이 바뀌었다 — 종전엔 매니지드에서 403(«매니지드 직접 수집에는 …»)으로 거절했다(윤상민 2026-12-17 «매니지드에서 되게해»).
+      //   이제 실행 자리 판정에서 막지 않고 구성원 확인(가짜 저장이 모르는 members 조회)까지 간다.
+      await assert.rejects(startCollectRun(user, { mode: "listing", app: "gmail", provider: "chatgpt" }),
+        (e: { status?: number; message?: string }) => e.status !== 403 && /가짜 저장이 모르는 문장: SELECT id, kind/.test(String(e.message)));
+    } finally {
+      if (prior === undefined) delete process.env.LIVELY_SESSION_ENSURE;
+      else process.env.LIVELY_SESSION_ENSURE = prior;
+    }
+  } finally { chatgptEnabled = false; }
   await assert.rejects(startCollectRun(user, { mode: "probe", provider: "gemini" as never }), (e: { status?: number; message?: string }) => e.status === 400 && /claude · chatgpt/.test(String(e.message)));
 });
 

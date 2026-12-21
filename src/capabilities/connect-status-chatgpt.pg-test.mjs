@@ -41,12 +41,18 @@ const read = async (id = ME) => {
 };
 const setSwitch = (v) => itemsPool.query(`UPDATE org_runtime_config SET collect_chatgpt_enabled=$1 WHERE id=1`, [v]);
 const S = (name, status) => ({ name, status });
+const { recordUnitListing } = await import(`${DIST}/org/collect/unit-store.js`);
+const { invalidateVisAxes, setVisAxes } = await import(`${DIST}/v6/visibility-axes.js`);
 
-const ORIGINAL = (await itemsPool.query(`SELECT collect_chatgpt_enabled FROM org_runtime_config WHERE id=1`)).rows[0]?.collect_chatgpt_enabled ?? null;
+const ORIGINAL = (await itemsPool.query(`SELECT collect_chatgpt_enabled, visibility_axes FROM org_runtime_config WHERE id=1`)).rows[0] ?? {};
 async function cleanup() {
   await itemsPool.query(`DELETE FROM member_ai_connector WHERE left(member_id, $2) = $1`, [P, P.length]);
   await itemsPool.query(`DELETE FROM member_ai_connector_scan WHERE left(member_id, $2) = $1`, [P, P.length]);
-  await setSwitch(ORIGINAL);
+  await itemsPool.query(`DELETE FROM collect_unit WHERE app='gmail' AND ref=$1`, [user(GPT_ONLY).email]);
+  await itemsPool.query(`DELETE FROM org_member WHERE id=$1`, [GPT_ONLY]);
+  await setSwitch(ORIGINAL.collect_chatgpt_enabled ?? null);
+  await itemsPool.query(`UPDATE org_runtime_config SET visibility_axes=$1::jsonb WHERE id=1`, [JSON.stringify(ORIGINAL.visibility_axes ?? {})]);
+  invalidateVisAxes();
 }
 
 try {
@@ -65,16 +71,25 @@ try {
 
   // ── P2 스위치 true · 기록 없음 ──
   await setSwitch(true);
+  await setVisAxes({ source: true });
   const fresh = await read();
-  chk("P2 ★ 구글에 ChatGPT 길 «connect» — 맨 뒤 · 지메일 · 화면 주소", JSON.stringify(fresh.gpt) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "connect", ai_app: "gmail", ai_connect_url: URL_GMAIL })
+  chk("P2 ★ 구글에 ChatGPT 길 «connect» — 맨 뒤 · 지메일 수집 가능 · 화면 주소", JSON.stringify(fresh.gpt) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "connect", ai_app: "gmail", ai_collect: true, ai_connect_url: URL_GMAIL })
     && fresh.google.routes[fresh.google.routes.length - 1] === fresh.gpt, JSON.stringify(fresh.google.routes));
-  const withoutGpt = (a) => !["google", "outlook", "onedrive", "dropbox"].includes(a.app);
+  const withoutGpt = (a) => !["google", "slack", "outlook", "onedrive", "dropbox"].includes(a.app);
   chk("P2 지원하지 않는 앱에는 ChatGPT 길이 없다", fresh.r.apps.filter(withoutGpt).every((a) => !JSON.stringify(a.routes).includes("chatgpt")));
   for (const name of ["outlook", "onedrive", "dropbox"]) {
     const app = fresh.r.apps.find((a) => a.app === name);
     const ai = app?.routes?.filter(r => r.kind === "ai");
     chk("P2 " + name + " 두 제공자 연결 전용", ai?.length === 2 && !ai[0].provider && ai[1].provider === "chatgpt"
-      && ai.every(r => r.connection_only && r.state === "connect"), JSON.stringify(ai));
+      && ai.every(r => r.connection_only && r.state === "connect" && r.ai_collect === undefined), JSON.stringify(ai));
+  }
+  //  (#6533) 슬랙 — 맨 뒤에 ChatGPT 길이 서고 모을 수 있다고 한다. 앞 길 · 권하는 길은 스위치가 꺼졌을 때와 같다.
+  {
+    const slack = fresh.by.slack, was = off.by.slack, gpt = slack.routes.at(-1);
+    chk("P2 ★ 슬랙에 ChatGPT 길 «connect» — 맨 뒤 · 수집 가능 · 화면 주소", JSON.stringify(gpt) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "connect", ai_app: "slack", ai_collect: true,
+      ai_connect_url: chatgptWorkAppOfKey("slack").installUrl }), JSON.stringify(slack.routes));
+    chk("P5 슬랙의 앞 길 · 권하는 길은 그대로", JSON.stringify(slack.routes.slice(0, -1)) === JSON.stringify(was.routes) && slack.recommended === was.recommended
+      && JSON.stringify(slack.blocked_before) === JSON.stringify(was.blocked_before), `${JSON.stringify(slack)} vs ${JSON.stringify(was)}`);
   }
   //  (#6546) 드롭박스의 ChatGPT 설치 주소는 잰 적이 없다 — 길에 주소를 싣지 않는다(스킬이 ChatGPT 의 앱 메뉴에서 이름으로 찾는다).
   {
@@ -116,6 +131,33 @@ try {
   chk("P8 ★ ChatGPT 에만 연결돼도 권하는 길은 스위치가 꺼졌을 때와 같다 — ChatGPT 길을 권하지 않는다",
     only.google.recommended === off.google.recommended && only.google.routes[only.google.recommended].provider === undefined,
     JSON.stringify({ rec: only.google.recommended, off: off.google.recommended, routes: only.google.routes }));
+
+  // ── P9 읽을 수 있는 본인 메일함이 있고 직접 켜 둔 경우 ──
+  const mailbox = user(GPT_ONLY).email;
+  await itemsPool.query(`INSERT INTO org_member(id,email,display_name) VALUES($1,$2,$1)`, [GPT_ONLY, mailbox]);
+  await recordUnitListing({ member: GPT_ONLY, app: "gmail", connector: "Gmail", instance: "", provider: "chatgpt",
+    items: [{ ref: mailbox, kind: "mailbox", name: "시험 메일함" }], verified: true });
+  await itemsPool.query(`UPDATE collect_unit SET state='active' WHERE app='gmail' AND ref=$1`, [mailbox]);
+  const active = await read(GPT_ONLY);
+  chk("P9 ChatGPT 계정이 맡은 지메일은 수집 중으로 권한다", active.gpt?.state === "collecting" && active.google.routes[active.google.recommended] === active.gpt,
+    JSON.stringify(active.google.routes));
+  const priorEnsure = process.env.LIVELY_SESSION_ENSURE;
+  process.env.LIVELY_SESSION_ENSURE = "qa-hosted-fixture";
+  try {
+    const hosted = await read(GPT_ONLY);
+    //  (#6533) 사양이 바뀌었다 — 종전엔 «매니지드에서는 연결 상태만 표시하고 신규 수집은 열지 않는다» 였다(윤상민 2026-12-17 «매니지드에서 되게해»).
+    chk("P10 매니지드에서도 ChatGPT 지메일 수집을 연다 — 맡은 지메일은 수집 중 · 권하는 길",
+      hosted.gpt?.state === "collecting" && hosted.gpt.ai_collect === true && hosted.google.routes[hosted.google.recommended] === hosted.gpt,
+      JSON.stringify(hosted.gpt));
+  } finally {
+    if (priorEnsure === undefined) delete process.env.LIVELY_SESSION_ENSURE;
+    else process.env.LIVELY_SESSION_ENSURE = priorEnsure;
+  }
+  await setVisAxes({ source: false });
+  const unprotected = await read(GPT_ONLY);
+  chk("P9 자료 공개범위를 사용할 수 없으면 연결 상태까지만 보인다", unprotected.gpt?.state === "connected" && unprotected.gpt.ai_collect === undefined,
+    JSON.stringify(unprotected.gpt));
+  await setVisAxes({ source: true });
 
   // ── P7 남의 기록 ──
   const other = await read(OTHER);

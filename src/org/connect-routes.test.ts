@@ -223,6 +223,21 @@ t("C3 기록 → 상태: connected · reconnect(needs-auth · failed) · connect
   }
 });
 
+t("C3b ChatGPT 수집 가능 상태와 담당 상태는 각각 확인한다", () => {
+  const mine = gpt({ mine: "connected", canRead: true });
+  const decide = (chatgpt: Gpt) => decideRoutes({ app: app({ ready: false, heldBy: "lively" }), ai: gmailAi(null), chatgpt });
+  const ready = decide(mine);
+  assert.equal(ready.routes.at(-1)?.ai_collect, true);
+  assert.equal(ready.routes.at(-1)?.state, "connected");
+  assert.equal(ready.routes[ready.recommended]?.provider, undefined);
+  const active = decide({ ...mine, collecting: true });
+  assert.equal(active.routes[active.recommended]?.provider, "chatgpt");
+  assert.equal(active.routes[active.recommended]?.state, "collecting");
+  assert.equal(chatgptRoute({ ...mine, canRead: false, collecting: true }).state, "connected");
+  assert.equal(chatgptRoute({ ...mine, collecting: true, memberOff: true }).state, "off");
+  assert.equal(chatgptRoute({ ...mine, collecting: true, mine: "needs-auth" }).state, "reconnect");
+});
+
 t("C4 ★ ChatGPT 길은 권하는 길을 바꾸지 않는다 — 앞 길들 · recommended · blocked_before · 숨긴 길이 chatgpt 사실과 무관하게 같다(전 조합)", () => {
   const B = [true, false];
   let n = 0;

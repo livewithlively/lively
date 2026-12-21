@@ -166,6 +166,13 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     if (u.indexOf('/api/ui/me/connect/route') >= 0) return window.__routeFail ? json({ error: '잠시 저장하지 못했어요' }, 500) : json({ ok: true, changed: true });
     if (u.indexOf('/api/ui/me/ai-connectors/refresh') >= 0) return json(window.__refresh || { ok: true, probed: true, record: { scan: { ok: true, error: null }, connectors: [] } });
     if (u.indexOf('/api/ui/member-ai-connectors') >= 0) return json({ policy: { state: 'allowed' }, members: [{ member_id: 'me', scan: { ok: true, error: null }, connectors: [{ app: 'Slack', status: 'connected' }] }] });
+    if (u === '/api/ui/collect/units?app=gmail&mine=1') return json({ visibility_enforced: true, units: [
+      { id: 2, app: 'gmail', kind: 'mailbox', name: '내 지메일', route: 'member_ai', state: 'active', visibility: 'me', access: 'full', assignee: { kind: 'member', member_id: 'me', provider: 'chatgpt' } },
+      { id: 3, app: 'gmail', kind: 'mailbox', name: '다른 경로 메일함', route: 'member_ai', state: 'active', visibility: 'me', access: 'full', assignee: { kind: 'member', member_id: 'me', provider: 'claude' } },
+    ] });
+    if (u === '/api/ui/collect/units?app=slack&mine=1') return json({ visibility_enforced: true, units: [
+      { id: 21, app: 'slack', kind: 'channel', name: '내 슬랙 채널', route: 'member_ai', state: 'active', visibility: 'all', access: 'full', assignee: { kind: 'member', member_id: 'me', provider: 'chatgpt' }, candidates: [] },
+      { id: 22, app: 'slack', kind: 'channel', name: '수집기가 맡은 채널', route: 'lively_collector', state: 'active', visibility: 'all', access: 'full', assignee: { kind: 'collector', collector_id: 1 }, candidates: [] }] });
     if (u.indexOf('/api/ui/collect/units') >= 0) return json({ hidden: 0, visibility_enforced: true, units: [{ id: 1, app: 'slack', kind: 'channel', name: 'general', route: 'member_ai', state: 'active', visibility: 'all', access: 'full', candidates: [] }] });
     if (u.indexOf('/api/ui/org/members') >= 0) return json({ members: [{ id: 'me', display_name: '나', is_person: true, state: 'active' }] });
     if (u.indexOf('/api/ui/org/collectors') >= 0) return json({ collectors: [] });
@@ -279,7 +286,27 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
       const cb = byText(pc.claude.node, '다시 확인'); if (cb) cb.click();
       const call2 = await until(() => refreshCalls()[n2]);
       await until(() => reloadsOf('gpt') > r2);
-      R.h = { ...faces, none: none.chatgpt === null && !!none.claude, only: only.claude === null && !!only.chatgpt, via, claudeN,
+      const ready = CR.routeParts(mk(G('connected', { ai_collect: true })), hctx).chatgpt;
+      const collecting = CR.routeParts(mk(G('collecting', { ai_collect: true })), hctx).chatgpt;
+      box.append(ready.node, collecting.node);
+      const beforeStart = via.length;
+      byText(ready.node, '지메일 모으기 시작')?.click();
+      const startOk = via.length === beforeStart + 1 && via.at(-1) === 'chatgpt';
+      collecting.load?.();
+      await until(() => collecting.node.textContent.includes('내 지메일'), 8);
+      const scope = collecting.node.textContent;
+      //  (#6533) 슬랙 — 같은 칸이 슬랙의 말로 선다
+      const S = (state) => ({ kind: 'ai', provider: 'chatgpt', state, ai_app: 'slack', ai_connect_url: 'https://chatgpt.com/apps/slack/asdk_x', ai_collect: true });
+      const mkS = (r) => ({ app: 'slack', label: '슬랙', app_ready: true, routes: [{ kind: 'app', state: 'connect' }, { kind: 'ai', state: 'connect', ai_app: 'slack' }, r], recommended: 0, blocked_before: [], can_register: false });
+      const sReady = CR.routeParts(mkS(S('connected')), hctx).chatgpt, sOn = CR.routeParts(mkS(S('collecting')), hctx).chatgpt;
+      box.append(sReady.node, sOn.node);
+      const beforeSlack = via.length;
+      byText(sReady.node, '슬랙 모으기 시작')?.click();
+      sOn.load?.();
+      await until(() => sOn.node.textContent.includes('내 슬랙 채널'), 8);
+      const slack = { start: via.length === beforeSlack + 1 && via.at(-1) === 'chatgpt', text: sReady.node.textContent + ' | ' + sOn.node.textContent };
+      R.h = { ...faces, none: none.chatgpt === null && !!none.claude, only: only.claude === null && !!only.chatgpt, via: via.slice(0, beforeStart), claudeN,
+        start: startOk, scope, slack,
         refreshBody: call ? call.body : null, claudeRefreshBody: call2 ? call2.body : null, skipToast, errToast, url: URL_G };
       box.remove();
     }
@@ -596,6 +623,9 @@ check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어�
   R.h7_claude = f("claude").head === "Claude 커넥터" && f("claude").st === "Claude 에 Gmail 커넥터가 연결돼 있어요." && same(f("claude").btns, ["다시 확인"]) && f("claude").soon === null
     && f("claude").who === true && ["connect", "reconnect", "login", "linked", "web"].every((k) => f(k).who === false) && h.noNull === true;
   R.h8_parts = h.none === true && h.only === true;
+  R.h10_collect = h.start === true && /내 지메일/.test(h.scope || '') && !/다른 경로 메일함/.test(h.scope || '');
+  const sl = h.slack || {};
+  R.h11_slack = sl.start === true && /모으는 대화/.test(sl.text || '') && /내 슬랙 채널/.test(sl.text || '') && !/수집기가 맡은 채널|지메일|메일함/.test(sl.text || '');
 }
 {
   const k = R.k || {};
@@ -626,6 +656,8 @@ check("h5_url", `H5 주소가 없거나 https 가 아니면 링크를 세우지 
 check("h6_refresh", `H6 ★ ChatGPT 칸의 [다시 확인] 은 {provider:"chatgpt"} · 건너뜀 · 사유를 사람 말로 / Claude 칸은 빈 본문 그대로 — ${JSON.stringify([R.h && R.h.refreshBody, R.h && R.h.claudeRefreshBody, R.h && R.h.skipToast, R.h && R.h.errToast])}`);
 check("h7_claude", `H7 ★ Claude 칸은 종전 그대로 · ChatGPT 칸에 Claude 의 구성원 표가 서지 않는다 · «null» 없음 — ${JSON.stringify(R.h && R.h.claude)}`);
 check("h8_parts", "H8 ChatGPT 길이 없으면 그 자리가 비고 · Claude 길이 없는 앱에서 ChatGPT 길이 Claude 자리에 서지 않는다");
+check("h10_collect", "H10 지메일 수집 시작을 ChatGPT로 맡기고 이 연결이 맡은 메일함만 보여 준다");
+check("h11_slack", `H11 ★ (#6533) 슬랙 칸은 슬랙의 말로 — [슬랙 모으기 시작] · 이 연결이 맡은 대화만 · 메일함 말이 없다 — ${JSON.stringify(R.h && R.h.slack)}`);
 check("c2_loaded", "C2 (배선) 권하는 Claude 길이 구성원·모으는 곳을 실제로 그렸다");
 check("c2_no_null", "★C2 다 그린 뒤에도 «null» 이 없다(숨은 곳 0)");
 check("c3_lazy", "C3 접힌 «다른 길» 의 Claude 칸은 펼 때 불러온다");
