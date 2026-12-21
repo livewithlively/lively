@@ -6779,6 +6779,56 @@
   "input_hash": "6c9f16e97bc4049d"
  },
  {
+  "name": "run_list",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/runs"
+  ],
+  "input_hash": "0608c12fc3a17a53"
+ },
+ {
+  "name": "run_get",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/runs/:ref"
+  ],
+  "input_hash": "9cd92df56d2c033a"
+ },
+ {
+  "name": "run_start",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/runs"
+  ],
+  "input_hash": "d307d7651c50e7e0"
+ },
+ {
+  "name": "run_say",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/runs/:ref/say"
+  ],
+  "input_hash": "328144ce834a85b7"
+ },
+ {
+  "name": "run_cancel",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/runs/:ref/cancel"
+  ],
+  "input_hash": "9cd92df56d2c033a"
+ },
+ {
   "name": "app_call",
   "scope": null,
   "mcp": true,

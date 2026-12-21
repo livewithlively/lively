@@ -107,6 +107,7 @@ import { recordSwitchCapabilities } from "./record-switch.js";   // #5827 에이
 import { teamOnboardingCapabilities } from "./team-onboarding.js";   // #6584 팀 랜딩 온보딩 도구(계정 서버의 표시가 켜진 워크스페이스의 관리자 · 한 번)
 import { agileSlackCapabilities } from "./agile-slack.js";   // #5918 「애자일」 스크럼 — 슬랙에서 가져오기(읽기만 · REST)
 import { recordRunCapabilities } from "./record-run.js";
+import { runsCapabilities } from "./runs.js";   // #6667 어느 길로 맡겼든 실행을 같은 말로 보고 멈춘다(run_list · run_get · run_start · run_say · run_cancel)
 import { appCallCapabilities } from "./app-call.js";   // #6667 앱이 다른 앱의 공개 기능을 부른다(app_call · app_call_get) · 무엇이 열려 있나(app_functions)
 import { conversationAskCapabilities } from "./conversation-ask.js";   // #6667 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만)
 import { sessionAgentCapabilities } from "./session-agent.js";   // #5827 4단계 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기)   // #5827 에이전트 지금 깨우기(사람의 화면 · 책임자 · 관리자)
@@ -222,6 +223,7 @@ const all: Capability[] = [
   ...vaultCapabilities,   // #5918 암호 관리 — vault_list(이름 · 사이트 · 규칙만) · browser_fill_secret(값은 기기 안에서만 — 데스크톱 앱이 잠긴 값을 열어 친다)
   ...recordSwitchCapabilities, // #5827 에이전트 기록 켜기/끄기 — 워크스페이스 스위치(기본 꺼짐). scope=admin · REST 만(/api/ui/org/agent-record). 꺼진 워크스페이스에서는 아래 기록 능력이 404 다.
   ...teamOnboardingCapabilities, // #6584 org_team_onboarding_run — 팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만: 에이전트 스위치 · 기본 팀 에이전트 · 슬랙 다리 · 첫 인사를 차례로. scope=admin · 표시가 없으면 거절(도구 목록에도 없다).
+  ...runsCapabilities, // #6667 run_list · run_get · run_start · run_say · run_cancel — 길마다 있던 기능을 그 사람의 자격으로 부른다
   ...appCallCapabilities, // #6667 app_call · app_call_get(앱의 자격만) · app_functions
   ...conversationAskCapabilities, // #6667 conversation_ask — 실행 토큰만 · 사람의 세션 목록에는 싣지 않는다(boot/mcp-transport)
   ...sessionAgentCapabilities, // #5827 4단계 — 세션에 에이전트를 붙이면 그 세션의 기록은 그 에이전트로 · 맥락 글을 돌려준다(도구 권한은 사람의 것)

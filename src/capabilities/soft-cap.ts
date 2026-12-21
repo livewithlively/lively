@@ -51,6 +51,10 @@ export const SOFT_CAPS: Readonly<Record<string, Readonly<Record<string, SoftCapS
   agent_job_run: {
     label: { limit: 120, policy: "clamp", effect: "작업 이름이 상한을 넘어 앞부분만 남기고 잘라 적었습니다(작업은 그대로 보냈습니다)." },
   },
+  //  #6667 — 일 맡기기(prompt 최대 10만 자)의 이름표. 같은 규칙.
+  run_start: {
+    label: { limit: 120, policy: "clamp", effect: "실행 이름이 상한을 넘어 앞부분만 남기고 잘라 적었습니다(일은 그대로 맡겼습니다)." },
+  },
   //  #4488 — 앱 AI 실행(prompt 최대 10만 자)의 이름표. 작업 컨테이너와 같은 규칙.
   app_ai_run: {
     label: { limit: 120, policy: "clamp", effect: "실행 이름이 상한을 넘어 앞부분만 남기고 잘라 적었습니다(실행은 그대로 보냈습니다)." },
@@ -117,6 +121,8 @@ export const HARD_CAP_OK: Readonly<Record<string, readonly string[]>> = {
   agent_job_run: ["model"],                                               // #4490 모델 이름 — 잘린 이름으로 돌면 엉뚱한 모델이거나 하네스가 즉사한다
   app_ai_run: ["model", "job", "agent_key", "routine"],                   // #4488 모델 이름 · 작업 이름(설정 칸의 열쇠) — 잘리면 다른 모델 · 다른 작업의 실행 계정을 가리킨다
                                                                           //  #5827 에이전트 key · 리듬 key — 잘리면 다른 에이전트 · 다른 리듬으로 돈다
+  run_start: ["to"],                                                      // #6667 맡길 곳 · 실행 번호 — 잘리면 다른 노드 · 다른 세션 · 다른 실행을 가리킨다
+  run_say: ["ref"],
   browser_act: ["ref", "keys", "tab", "computer"],                        // #4993 요소 ref(e12) · 키 조합(cmd+a) · 탭 번호 — 잘리면 다른 요소·다른 키·없는 탭을 누른다
                                                                           //  #6211 컴퓨터 이름 — 잘리면 다른 컴퓨터(다른 브라우저 · 다른 로그인)에서 누른다
   browser_eval: ["tab", "computer"],                                      // #4993 탭 번호 — 잘리면 다른 탭에서 코드가 돈다 · #6211 컴퓨터 이름 — 잘리면 다른 컴퓨터에서 돈다

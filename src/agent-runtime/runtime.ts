@@ -4,10 +4,11 @@
 //   ② 끝은 한 번이다. 중단을 받은 실행은 그 뒤에 온 완료를 답으로 내지 않는다.
 //   ③ 받은 것 · 띄운 것 · 전한 것을 완료로 말하지 않는다. 멈춤도 실행기가 멈췄다고 할 때 말한다.
 //  타이머(later)는 빠르게 하려는 것이고, 프로세스가 죽어도 sweep 이 같은 일을 이어 한다.
+import { randomUUID } from "node:crypto";
 import { itemsPool, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import {
-  inboundError, runModeOf,
+  CONTRACT_VERSION, inboundError, runModeOf,
   type AccountRef, type ActorRef, type ApprovalAsk, type ApprovalChoice, type ApprovalPayload, type ChoicePayload, type DeliveryTarget, type ExecutionAvailability, type InboundRequest, type MessengerPort,
   type OutboundEvent, type OutboundPayloads, type PolicyInput, type PolicyPort, type ProgressStage, type ReceiveResult, type RefusalCode, type Requester, type RuntimePort, type TextPayload,
 } from "./contract.js";
@@ -48,6 +49,8 @@ const NOT_READY = "아직 준비 중이에요. 잠시 뒤 다시 보내 주세�
 const STOPPED = "멈췄어요.";
 
 export interface Runtime extends RuntimePort {
+  /** 라이블리 안에서 사람이 멈춘다 — 그 대화로 들어온 중단과 같은 길을 탄다(맡긴 사람 · 책임자만). memberId 는 서버가 확인한 사람이다. */
+  cancelFor(runId: string, memberId: string): Promise<ReceiveResult>;
   /** 이 대화에서 다음 실행을 띄운다(도는 것이 있으면 아무것도 하지 않는다). */
   startNext(conversationId: number): Promise<void>;
   /** 못 보낸 사건을 차례대로 내보낸다. 보낸 수. */
@@ -203,8 +206,9 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const stop: number[] = [];
     let hit: RunRow | null = null;
     for (const run of open) {
-      const mine = run.requester_key === st.actorKey(req.actorRef);
-      const m = req.actorRef;
+      const m = req.actorRef, asked = run.requester.actor;
+      //  본인으로 증명된 같은 구성원이면 다른 자리(라이블리의 실행 목록)에서 눌러도 맡긴 사람이다.
+      const mine = run.requester_key === st.actorKey(m) || (m.assurance === "proven" && asked.assurance === "proven" && !!m.memberId && m.memberId === asked.memberId);
       const manager = !mine && m.assurance === "proven" && !!m.memberId && (await d.isManager(c, m.memberId, run.agent?.key ?? run.asked_agent));
       if (!mine && !manager) continue;
       hit ??= run;
@@ -553,6 +557,14 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       return run ? { runId: outId("r", run.id), requester: run.requester.actor, stage: stageOf(run) } : null;
     },
     availability: async (q) => (await d.account(q)).availability,
+    async cancelFor(runId, memberId) {
+      const id = inId("r", runId), run = id === null ? null : await st.getRun(itemsPool, id), conv = run && (await st.getConversation(run.conversation_id));
+      if (!conv) return refused("no_such_run", "그 번호의 일이 없어요");
+      return receive({
+        v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), installationId: conv.installation_id, conversationKey: conv.conversation_key, eventId: `lively:${randomUUID()}`, audience: conv.audience,
+        actorRef: { system: "lively", externalId: memberId, kind: "person", memberId, standing: "member", assurance: "proven" }, kind: "cancel", payload: {}, targetRunId: runId,
+      });
+    },
   };
 }
 
