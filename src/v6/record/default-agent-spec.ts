@@ -5,6 +5,8 @@
 //  · 여기서 켜지 않는 것: 메신저 연결 · 구성원이 아닌 사람의 요청 · 바깥 앱에 쓰기. 그 셋은 각자의 판정을 거친다.
 
 export const DEFAULT_AGENT_NAME = "리브";
+/** 팀 온보딩이 만드는 에이전트의 key(org/team-onboarding/plan 이 가져다 쓴다). 이 key 라는 것만으로 온보딩이 만들었다고 보지 않는다 — default-agent.ts 가 생성 기록을 확인한다. */
+export const ONBOARDING_AGENT_KEY = "team-agent";
 
 /** key 후보 — 앞의 것이 쓰이고 있으면 다음 것. 이 안에서 못 고르면 만들지 않는다(그런 워크스페이스는 사람이 본다). */
 export const DEFAULT_AGENT_KEYS: readonly string[] = ["liv", "liv-default", ...Array.from({ length: 8 }, (_, i) => `liv-default-${i + 2}`)];

@@ -15,7 +15,7 @@ import { registryModeActive } from "../../org/tenancy/state.js";
 import { listWorkspaceMembers, PRIMARY_TENANT_ID } from "../../org/tenancy/registry.js";
 import { currentTenant } from "../../org/tenant-context.js";
 import { agentRecordEnabled } from "./enabled.js";
-import { DEFAULT_AGENT_KEYS, defaultAgentCreate } from "./default-agent-spec.js";
+import { DEFAULT_AGENT_KEYS, ONBOARDING_AGENT_KEY, defaultAgentCreate } from "./default-agent-spec.js";
 import { callInternal, fail, review, ONBOARDING_CREATE_NOTE, type Q, type RecordCtx, type Row } from "./service.js";
 
 export interface DefaultAgent { id: number; key: string; name: string; stage: string; sponsor: string; source: "created" | "onboarding" }
@@ -24,8 +24,6 @@ export type EnsureDefaultAgent =
   /** off = 에이전트 기록이 꺼졌다 · not_installed = 표가 아직 없는 롤 창 · no_sponsor = 책임질 관리자가 아직 없다(다음 정비가 다시 본다) */
   | { agent: null; why: "off" | "not_installed" | "no_sponsor" };
 
-/** 팀 온보딩이 만드는 에이전트의 key(org/team-onboarding/plan TEAM_AGENT_KEY 와 같은 값 — 그 모듈이 이 값을 가져다 쓴다). */
-export const ONBOARDING_AGENT_KEY = "team-agent";
 /** 기본 에이전트의 변경안을 확정한 쪽으로 남는 이름 — 사람도 에이전트도 아니다. */
 export const DEFAULT_AGENT_REVIEWER = "policy:default-agent";
 

@@ -3,11 +3,13 @@
 //
 //  기본값을 코드에 두는 까닭(대표 결정 2026-12-18): 이 온보딩이 만드는 에이전트는 하나뿐이고 입력으로 정의를 받지 않는다 —
 //   도구를 부르는 세션의 AI 가 손발 · 요청 관계 · 일하는 방식을 넓혀 적을 수 없게. 바꾸고 싶으면 온보딩 뒤에 사람이 「에이전트」 화면에서 고친다(판정을 받는다).
+//  #6666 — 여기서 만든 에이전트가 그 워크스페이스의 기본 에이전트가 된다. 이미 기본 에이전트가 있으면 새로 만들지 않고 그 에이전트를 쓴다(v6/record/default-agent.ts).
+import { DEFAULT_AGENT_NAME, ONBOARDING_AGENT_KEY } from "../../v6/record/default-agent-spec.js";
 
 /** 이 온보딩이 만드는 에이전트의 key — 하나뿐이다. */
-export const TEAM_AGENT_KEY = "team-agent";
+export const TEAM_AGENT_KEY = ONBOARDING_AGENT_KEY;
 /** 팀원의 이름 — 화면 · 슬랙 · 첫 인사가 모두 이 이름으로 부른다(원준 2026-12-21 «AI 팀원이 아니라 사람 팀원인 것처럼 · 슬랙에 리브가 들어왔어요»). */
-export const TEAM_AGENT_NAME = "리브";
+export const TEAM_AGENT_NAME = DEFAULT_AGENT_NAME;
 /** 이 온보딩이 슬랙에 만드는 앱의 이름과 봇 이름 — 슬랙에서 사람들이 보는 이름이 팀원의 이름과 같게. 봇 이름은 슬랙이 영문 소문자만 받는다. */
 export const TEAM_SLACK_APP_NAME = TEAM_AGENT_NAME;
 export const TEAM_SLACK_BOT_NAME = "liv";
@@ -50,16 +52,16 @@ export function teamAgentDefinition(sponsor: string): Record<string, unknown> {
   };
 }
 
-/** 슬랙 다리의 모양 — 소켓 모드 · 에이전트만 받음(넘길 앱 없음) · 멘션과 DM 경로 · 바깥 사람 요청 켬. */
-export function teamBridgeInput(): Record<string, unknown> {
+/** 슬랙 다리의 모양 — 소켓 모드 · 에이전트만 받음(넘길 앱 없음) · 멘션과 DM 경로 · 바깥 사람 요청 켬. agentKey 는 이 워크스페이스의 기본 에이전트다. */
+export function teamBridgeInput(agentKey: string = TEAM_AGENT_KEY): Record<string, unknown> {
   return {
     id: TEAM_BRIDGE_ID, transport: "slack_socket", agent_only: true, enabled: true,
     app_token_ref: `${TEAM_BRIDGE_APP_KIND}:${TEAM_BRIDGE_ID}`, bot_token_ref: `${TEAM_BRIDGE_BOT_KIND}:${TEAM_BRIDGE_ID}`,
     react: "eyes",
     note: "팀 랜딩 온보딩이 만든 다리 — 슬랙에서 기본 팀 에이전트를 부른다",
     agent_routes: [
-      { agent: TEAM_AGENT_KEY, match: { on: "mention" }, external: true },
-      { agent: TEAM_AGENT_KEY, match: { on: "dm" }, external: true },
+      { agent: agentKey, match: { on: "mention" }, external: true },
+      { agent: agentKey, match: { on: "dm" }, external: true },
     ],
   };
 }
@@ -100,11 +102,17 @@ export function greetingExamples(raw: unknown): { ok: true; examples: string[]; 
   return { ok: true, examples: out, custom: true };
 }
 
+//  첫 인사의 머리말 — 올릴 때와 «이미 올라갔나» 를 알아볼 때가 같은 값을 본다. 앞의 판이 올린 인사도 알아보게 옛 머리말을 함께 둔다(지우면 그 채널에 인사가 두 번 올라간다).
+const GREETING_HEAD = "안녕하세요, 오늘부터 함께 일하게 된 AI 팀원";
+const GREETING_HEADS: readonly string[] = [GREETING_HEAD, "안녕하세요, 이 팀의 AI 팀원"];
+/** (순수) 이 글이 온보딩의 첫 인사인가. */
+export const isGreeting = (text: unknown): boolean => typeof text === "string" && GREETING_HEADS.some((h) => text.startsWith(h));
+
 /** (순수) 첫 인사 글(슬랙 mrkdwn) — 자기소개 한 줄 · 부르는 법 · 시켜 볼 일 세 가지. botUserId 가 슬랙 사용자 꼴이면 멘션으로 싣는다. */
 export function greetingText(o: { agentName: string; botUserId: string | null; examples: readonly string[] }): string {
   const tag = o.botUserId && SLACK_USER_RE.test(o.botUserId) ? `<@${o.botUserId}> ` : "";
   return [
-    `안녕하세요, 오늘부터 함께 일하게 된 AI 팀원 ${o.agentName}예요. 라이블리에 모인 팀 자료를 읽고 답해요.`,
+    `${GREETING_HEAD} ${o.agentName}예요. 라이블리에 모인 팀 자료를 읽고 답해요.`,
     `채널에서 ${tag}멘션으로 부르거나 DM 을 보내 주세요. 이런 일을 시켜 보세요.`,
     ...o.examples.map((e) => `• ${e}`),
   ].join("\n");
