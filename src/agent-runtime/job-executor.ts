@@ -1,11 +1,11 @@
 // 작업 컨테이너 실행기(#6667) — 대화 실행의 구간 하나를 작업(agent-jobs) 하나로 돌린다.
-//  · 자리는 정책이 정한 실행 환경(RunSetup)을 따른다: 컴퓨터를 쓰는 실행(builtin)은 그 에이전트의 자기 홈이나 이 구간만의 빈 홈에서 셸 · 파일 · 코드 · 웹 · 브라우저를 쓰고,
-//    아니면 빈 홈에서 라이블리 도구만 쓴다. 어느 쪽이든 설정 폴더는 비어 있고, 계정 주인의 홈 · 파일 · 라이블리 권한은 붙지 않는다(접근 토큰만 빌린다).
+//  · 자리는 정책이 정한 실행 환경(RunSetup)을 따른다: 컴퓨터를 쓰는 실행(builtin)은 그 에이전트의 폴더 · 그 대화만의 폴더 · 이 구간만의 빈 폴더 가운데 하나에서 셸 · 파일 · 코드 · 웹 · 브라우저를 쓰고,
+//    아니면 라이블리 도구만 쓴다. 어느 쪽이든 홈과 설정 폴더는 구간마다 새로 만들고, 계정 주인의 홈 · 파일 · 라이블리 권한은 붙지 않는다(접근 토큰만 빌린다).
 //  · 작업의 보낸 사람(requester)은 메신저 신원 글(«slack:U…»)이다 — 구성원 id 가 아니라 아무도 작업 목록에서 남의 지시 · 답을 열지 못하고, 동시 상한은 맡긴 사람마다 센다.
 //  · 한 구간은 작업 하나다. 띄우다 죽어 다시 불러도 구간 번호로 같은 작업을 찾는다(org_agent_job.run_segment 유니크).
 import { HttpError } from "../http-error.js";
-import { agentHomeName, isEnded, appFolderCwd, timeoutSecOf, usedTools, LABEL_MAX } from "../agent-jobs/plan.js";
-import { isEffort, JOB_DIR_PLACEHOLDER, MODEL_RE, type Effort } from "../agent-jobs/runner.js";
+import { agentFolder, isEnded, appFolderCwd, timeoutSecOf, usedTools, LABEL_MAX } from "../agent-jobs/plan.js";
+import { isEffort, MODEL_RE, type Effort } from "../agent-jobs/runner.js";
 import { enqueueAgentJob, stopAgentJob, type AgentJobDeps } from "../agent-jobs/service.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { NODE_OFF, NODE_OLD } from "../agent-jobs/launch-node.js";
@@ -23,8 +23,6 @@ export interface JobExecutorDeps {
   leaseState(memberId: string): Promise<"ready" | "pending" | "none">;
   /** 작업을 돌릴 앱 폴더(「에이전트」 앱) — 빈 홈에서 도는 작업의 자리다. */
   appId: string;
-  /** 그 홈 안의 작업 폴더. */
-  workDirOf(home: string): string;
   /** 에이전트 설정이 고른 컴퓨터(노드)에서 이 구간을 돌릴 수 있나 — 띄울 때마다 다시 본다. why = 못 돌릴 까닭(transient 면 곧 될 수 있다). */
   nodeCheck(nodeId: string, o: { sponsor: string | null; account: RunAccountRef }): Promise<{ why: string; transient: boolean } | null>;
 }
@@ -91,16 +89,15 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       //  다른 컴퓨터에서 도는 것은 셸을 쓰는 실행뿐이다 — 라이블리 도구만 쓰는 실행은 어디서 돌아도 같아 이 배포의 자리에서 돈다.
       const node = setup.builtin ? setup.node : null, no = node ? await d.nodeCheck(node, { sponsor: s.policy.agent.sponsor, account: s.account }) : null;
       if (no) throw new SegmentStartError(no.why, no.transient, "executor_off", null, s.requester.trigger === "schedule" ? NODE_WAIT_ATTEMPTS : null);
-      const home = setup.builtin && setup.home !== "fresh" && (node || jobs.agentHomes === true) ? agentHomeName(s.policy.agent.key, setup.home === "conversation" ? s.conversationId : null) : null;
+      //  남는 것은 작업 폴더뿐이고 홈은 구간마다 새로 만든다(plan.agentFolder). 붙일 수 없는 배포면 이 구간만의 빈 폴더에서 돈다.
+      const folder = setup.builtin && setup.home !== "fresh" && (node || jobs.agentFolders === true) ? agentFolder(s.policy.agent.key, setup.home === "conversation" ? s.conversationId : null) : null;
       try {
-        const put = (home: string | null): Promise<AgentJobRow> => enqueueAgentJob({
-          requester: actorKey(s.requester.actor), accountKind: own ? "subscription" : "api_key", accountMember: own, appId: d.appId, projectId: null, cwd: home ? (node ? JOB_DIR_PLACEHOLDER : d.workDirOf(home)) : appFolderCwd(d.appId), harness: "claude",
+        const row = await enqueueAgentJob({
+          requester: actorKey(s.requester.actor), accountKind: own ? "subscription" : "api_key", accountMember: own, appId: d.appId, projectId: null, cwd: folder ?? appFolderCwd(d.appId), harness: "claude",
           model: use.model, label: (s.title ?? `대화 실행 ${s.runId}`).slice(0, LABEL_MAX), prompt: s.prompt, resumeConversation: prev?.conversation_id ?? null, resumeJobId: prev?.id ?? null, timeoutSec: timeoutSecOf(s.timeoutMin, p),
-          homeless: !home, agentHome: home, nodeId: node, sharedSeat: s.account.kind === "service_seat", appServerOwn: false, appInstructions: s.policy.instructions, mcpOnly: !setup.builtin, toolAllowlist: s.policy.tools, effort: use.effort,
+          homeless: true, nodeId: node, sharedSeat: s.account.kind === "service_seat", appServerOwn: false, appInstructions: s.policy.instructions, mcpOnly: !setup.builtin, toolAllowlist: s.policy.tools, effort: use.effort,
           recordAgent: s.policy.agent.key, runSegment: segment,
         }, p, jobs);
-        //  이관 전(새 게이트웨이가 먼저 뜬 몇 분)에는 홈 칸이 없다 — 그동안은 이 구간만의 빈 홈에서 돈다. 정한 컴퓨터가 있으면 다른 곳에서 돌리지 않고 기다린다.
-        const row = await put(home).catch((e) => { if (home && !node && (e as { code?: string })?.code === "42703") return put(null); throw e; });
         return { ref: String(row.id) };
       } catch (e) {
         //  같은 구간을 다른 쪽이 먼저 띄웠다 — 그 작업을 쓴다.

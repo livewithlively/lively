@@ -362,10 +362,10 @@ t("BF2 시작 실패 문장 — 본체 · 응답이 닿지 않은 부트(도는 
 
 t("HL1b 에이전트의 작업(#6667)만 구독으로도 홈 없이 돈다 — 계정 주인이 있어야 하고, 앱 폴더 · 프로젝트 조건은 그대로다", () => {
   const sub = { homeless: true, account_kind: "subscription", account_member: "alice", app_id: "agent-record", project_id: null, cwd: "/work/apps/agent-record" };
-  assert.equal(homelessJobRefusal(sub, true), null);
-  assert.match(homelessJobRefusal(sub) ?? "", /API 키 실행만/); assert.match(homelessJobRefusal(sub, false) ?? "", /API 키 실행만/);
-  assert.match(homelessJobRefusal({ ...sub, account_member: null }, true) ?? "", /API 키 실행만/);
-  assert.match(homelessJobRefusal({ ...sub, project_id: 3 }, true) ?? "", /프로젝트 폴더/); assert.match(homelessJobRefusal({ ...sub, cwd: "/work/apps/other" }, true) ?? "", /그 앱 폴더/);
+  assert.equal(homelessJobRefusal(sub, "liv"), null);
+  assert.match(homelessJobRefusal(sub) ?? "", /API 키 실행만/); assert.match(homelessJobRefusal(sub, null) ?? "", /API 키 실행만/);
+  assert.match(homelessJobRefusal({ ...sub, account_member: null }, "liv") ?? "", /API 키 실행만/);
+  assert.match(homelessJobRefusal({ ...sub, project_id: 3 }, "liv") ?? "", /프로젝트 폴더/); assert.match(homelessJobRefusal({ ...sub, cwd: "/work/apps/other" }, "liv") ?? "", /그 앱 폴더/);
 });
 
 t("HL1 홈 없는 작업의 조건(#4891) — API 키 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더 / 홈 없는 작업이 아니면 판정에 안 걸린다", () => {
@@ -402,19 +402,18 @@ t("HL3 작업 AI 의 앱 토큰 — 홈 없는 작업이면 앱 서버 급 주�
 
 console.log(`# ${pass} pass`);
 
-// ── #6667 에이전트의 홈 이름 ──
+// ── #6667 에이전트의 폴더 이름 ──
 {
-  const { agentHomeName, agentOfHome } = await import("./plan.js"), { memberSlug, osUsername } = await import("../terminal/terminal-isolation.js");
-  const SAFE_AT_BROKER = /^[a-z0-9][a-z0-9_-]{0,62}$/;   // lvly-cloud sessionbroker.SAFE — `box_` 뒤에 맞춘다
-  assert.equal(agentHomeName("liv"), "box_agent--liv"); assert.equal(agentHomeName("liv", "c12"), "box_agentc12--liv");
-  //  긴 key 둘이 앞 글자가 같아도 다른 홈이다 — 사람의 이름 규칙(24자에서 자름)을 쓰면 하나가 된다.
-  const [a, b] = ["marketing-research-weekly-a", "marketing-research-weekly-b"]; assert.equal(memberSlug(`agent-${a}`), memberSlug(`agent-${b}`), "전제: 사람의 규칙으로는 겹친다"); assert.notEqual(agentHomeName(a), agentHomeName(b));
-  //  사람의 홈과 겹치지 않는다 — 사람이 에이전트처럼 생긴 id 를 가져도.
-  for (const id of ["agent--liv", "agent-liv", "agentc12--liv", "Agent  Liv"]) assert.equal(agentOfHome(osUsername(memberSlug(id))), null, id);
-  //  대화만의 홈처럼 생긴 key 로 남의 대화 홈을 얻지 못한다.
-  assert.notEqual(agentHomeName("liv--c12"), agentHomeName("liv", "c12")); assert.deepEqual(agentOfHome(agentHomeName("liv--c12")), { agentKey: "liv--c12", conversation: null });
-  const longest = agentHomeName("a".repeat(40), "c999999999999999"); assert.ok(SAFE_AT_BROKER.test(longest.slice(4)), longest); assert.deepEqual(agentOfHome(longest), { agentKey: "a".repeat(40), conversation: "c999999999999999" });
-  for (const [k, c] of [["", null], ["Liv", null], ["../x", null], ["a", null], ["liv", ""], ["liv", "12"], ["liv", "c0"], ["liv", "c1/../2"], ["liv\n", null]] as const) assert.throws(() => agentHomeName(k, c), `${k} ${c}`);
-  for (const h of ["box_sangmin-yoon", "box_lvly_job", "box_agent--", "box_agentc--liv", "xbox_agent--liv", "box_agent--liv/.."]) assert.equal(agentOfHome(h), null, h);
-  console.log("ok  #6667 에이전트의 홈 이름 — 사람 · 다른 에이전트 · 다른 대화와 겹치지 않는다");
+  const { agentFolder, agentOfFolder, homelessJobRefusal } = await import("./plan.js");
+  const SAFE_AT_BROKER = /^\/work\/agents\/[a-z][a-z0-9-]{1,39}(@c[1-9][0-9]{0,14})?$/;   // lvly-cloud sessionbroker 의 AGENT_FOLDER_RE 와 같은 꼴
+  assert.equal(agentFolder("liv"), "/work/agents/liv"); assert.equal(agentFolder("liv", "c12"), "/work/agents/liv@c12");
+  const longest = agentFolder("a".repeat(40), "c999999999999999"); for (const f of [agentFolder("liv"), agentFolder("liv", "c12"), longest]) assert.ok(SAFE_AT_BROKER.test(f), f);
+  assert.deepEqual([agentOfFolder("/work/agents/liv"), agentOfFolder("/work/agents/liv@c12"), agentOfFolder(longest)], [{ agentKey: "liv", conversation: null }, { agentKey: "liv", conversation: "c12" }, { agentKey: "a".repeat(40), conversation: "c999999999999999" }]);
+  for (const [k, c] of [["", null], ["Liv", null], ["../x", null], ["a", null], ["liv@c12", null], ["liv", ""], ["liv", "12"], ["liv", "c0"], ["liv", "c1/../2"], ["liv\n", null]] as const) if (c !== "") assert.throws(() => agentFolder(k, c), `${k} ${c}`);
+  for (const f of ["/work/agents", "/work/agents/", "/work/agents/liv/x", "/work/agents/liv/..", "/work/agents/../apps/x", "/work/apps/liv", "/home/box_liv/box", "/work/agents/liv@c12\n", "/work/agents/Liv", "/work/agents/liv@12"]) assert.equal(agentOfFolder(f), null, f);
+  const job = (cwd: string, o: Record<string, unknown> = {}) => ({ homeless: true, account_kind: "subscription", account_member: "u1", app_id: "agent-record", project_id: null, cwd, ...o });
+  assert.equal(homelessJobRefusal(job("/work/agents/liv"), "liv"), null); assert.equal(homelessJobRefusal(job("/work/agents/liv@c3"), "liv"), null); assert.equal(homelessJobRefusal(job("/work/apps/agent-record"), "liv"), null);
+  assert.match(homelessJobRefusal(job("/work/agents/raon"), "liv")!, /그 에이전트의 것이 아닙니다/); assert.match(homelessJobRefusal(job("/work/agents/liv", { account_kind: "api_key" }), null)!, /그 에이전트의 것이 아닙니다/, "에이전트의 작업이 아니면 에이전트의 폴더를 받지 못한다");
+  for (const cwd of ["/work/agents/liv/../raon", "/work/shared/project/1", "/home/box_u1/box"]) assert.ok(homelessJobRefusal(job(cwd), "liv"), cwd);
+  console.log("ok  #6667 에이전트의 폴더 — 이름은 겹치지 않고, 제 것이 아니면 돌지 않는다");
 }

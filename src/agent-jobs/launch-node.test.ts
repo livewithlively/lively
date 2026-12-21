@@ -7,13 +7,13 @@ import type { AgentJobRow } from "./store.js";
 
 let pass = 0;
 const t = async (name: string, fn: () => Promise<void> | void): Promise<void> => { try { await fn(); } catch (e) { console.log(`not ok  ${name}`); throw e; } pass++; console.log(`ok  ${name}`); };
-const job = (o: Partial<AgentJobRow> = {}): AgentJobRow => ({ id: 7, session_id: "job-7-0a1b2c3d", label: "CI 지킴이 · 아침", ...o }) as AgentJobRow;
+const job = (o: Partial<AgentJobRow> = {}): AgentJobRow => ({ id: 7, session_id: "job-7-0a1b2c3d", label: "CI 지킴이 · 아침", cwd: "/work/agents/ci-keeper", ...o }) as AgentJobRow;
 const deps = (fail?: string, refuse: string | null = null) => { const calls: Array<[string, string, Record<string, unknown>]> = []; return { calls, d: { rpc: async (n: string, op: "runJob" | "stopJob", a: Record<string, unknown>) => { calls.push([n, op, a]); if (fail) throw new Error(fail); return {}; }, gatewayUrl: async () => "https://acme.example.com" as string | null, workspace: () => "acme", refusal: async () => refuse } }; };
-const O = { nodeId: "mac", agentKey: "ci-keeper", home: "box_agent--ci-keeper" };
+const O = { nodeId: "mac", agentKey: "ci-keeper" };
 const err = async (p: Promise<unknown>): Promise<JobLaunchError> => { try { await p; } catch (e) { return e as JobLaunchError; } throw new Error("던지지 않았다"); };
 
 await t("L1 그 노드에 한 번 부탁한다 — 판이 알아야 할 것만 싣는다", async () => {
-  const w = deps(); await launchNodeJob(job(), "SECRET", O, w.d); await launchNodeJob(job(), "SECRET", { ...O, home: "box_agentc12--ci-keeper" }, w.d); await launchNodeJob(job(), "SECRET", { ...O, home: null }, w.d);
+  const w = deps(); await launchNodeJob(job(), "SECRET", O, w.d); await launchNodeJob(job({ cwd: "/work/agents/ci-keeper@c12" }), "SECRET", O, w.d); await launchNodeJob(job({ cwd: "/work/apps/agent-record" }), "SECRET", O, w.d);
   assert.deepEqual(w.calls[0], ["mac", "runJob", { jobId: 7, sessionId: "job-7-0a1b2c3d", boot: "SECRET", gatewayUrl: "https://acme.example.com", workspace: "acme", agentKey: "ci-keeper", conversation: null, label: "CI 지킴이 · 아침" }]);
   assert.deepEqual(w.calls.slice(1).map((c) => c[2].conversation), ["c12", null]);
 });
@@ -22,8 +22,8 @@ await t("L2 꺼져 있거나 끊기면 다시 해 볼 일, 옛 판이면 다시 
   const old = await err(launchNodeJob(job(), "SECRET", O, deps("node-unsupported-op:runJob").d)); assert.deepEqual([old.message, old.transient], [NODE_OLD, false]);
   const odd = await err(launchNodeJob(job(), "SECRET", O, deps("spawn failed: SECRET at x").d)); assert.equal(odd.transient, true); assert.ok(!odd.message.includes("SECRET"));
 });
-await t("L3 남의 홈 · 세션 번호가 없는 작업 · 바깥 주소를 모르는 배포면 노드에 말하지 않는다", async () => {
-  const w = deps(); for (const o of [{ ...O, home: "box_agent--liv" }, { ...O, home: "box_sangmin" }]) assert.equal((await err(launchNodeJob(job(), "S", o, w.d))).transient, false);
+await t("L3 남의 폴더 · 세션 번호가 없는 작업 · 바깥 주소를 모르는 배포면 노드에 말하지 않는다", async () => {
+  const w = deps(); for (const cwd of ["/work/agents/liv", "/work/agents/liv@c12"]) assert.equal((await err(launchNodeJob(job({ cwd }), "S", O, w.d))).transient, false);
   await err(launchNodeJob(job({ session_id: null }), "S", O, w.d)); await err(launchNodeJob(job({ session_id: "box-a-1" }), "S", O, w.d)); await err(launchNodeJob(job(), "S", O, { ...w.d, gatewayUrl: async () => null })); assert.equal(w.calls.length, 0);
 });
 await t("L3b 접수 뒤에 쓸 수 없게 된 컴퓨터면 비밀을 보내기 전에 멈춘다", async () => { const w = deps(undefined, "이 컴퓨터를 쓸 수 없어요"); const e = await err(launchNodeJob(job(), "SECRET", O, w.d)); assert.deepEqual([e.message, e.transient, w.calls.length], ["이 컴퓨터를 쓸 수 없어요", false, 0]); });

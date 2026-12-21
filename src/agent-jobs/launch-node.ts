@@ -4,7 +4,7 @@
 import type { AgentJobRow } from "./store.js";
 import type { PaneView } from "./surface.js";
 import { JobLaunchError } from "./launch.js";
-import { JOB_SESSION_ID_RE, agentOfHome } from "./plan.js";
+import { JOB_SESSION_ID_RE, agentOfFolder } from "./plan.js";
 import { JOB_DIR_PLACEHOLDER } from "./runner.js";
 import { nodeOpenTo, type NodeAccessFacts } from "../node/node-access.js";
 
@@ -18,16 +18,17 @@ export interface NodeLaunchDeps {
 export const NODE_OFF = "이 에이전트가 도는 컴퓨터가 연결돼 있지 않습니다";
 export const NODE_OLD = "이 에이전트가 도는 컴퓨터의 라이블리가 옛 판입니다 — 그 컴퓨터에서 lively update 를 해 주세요";
 
-export async function launchNodeJob(job: AgentJobRow, bootSecret: string, o: { nodeId: string; agentKey: string; home: string | null }, d: NodeLaunchDeps): Promise<{ container: string }> {
+export async function launchNodeJob(job: AgentJobRow, bootSecret: string, o: { nodeId: string; agentKey: string }, d: NodeLaunchDeps): Promise<{ container: string }> {
   const sid = job.session_id;
   if (!sid || !JOB_SESSION_ID_RE.test(sid)) throw new JobLaunchError("세션 id 가 없는 작업입니다");
-  const home = o.home ? agentOfHome(o.home) : null;
-  if (o.home && home?.agentKey !== o.agentKey) throw new JobLaunchError("이 작업의 홈이 그 에이전트의 것이 아닙니다");
+  //  작업 폴더의 이름만 읽는다 — 그 컴퓨터의 어디인지는 노드가 정한다. 이 구간만의 빈 폴더에서 도는 작업이면 앱 폴더가 적혀 있다(folder = null).
+  const folder = agentOfFolder(job.cwd);
+  if (folder && folder.agentKey !== o.agentKey) throw new JobLaunchError("이 작업의 폴더가 그 에이전트의 것이 아닙니다");
   const no = await d.refusal(job, o.nodeId, o.agentKey);
   if (no) throw new JobLaunchError(no);
   const gatewayUrl = await d.gatewayUrl();
   if (!gatewayUrl) throw new JobLaunchError("게이트웨이의 바깥 주소를 몰라 그 컴퓨터에서 띄울 수 없습니다 — 관리 화면의 워크스페이스 주소를 정해 주세요");
-  try { await d.rpc(o.nodeId, "runJob", { jobId: job.id, sessionId: sid, boot: bootSecret, gatewayUrl, workspace: d.workspace(), agentKey: o.agentKey, conversation: home?.conversation ?? null, label: job.label }); }
+  try { await d.rpc(o.nodeId, "runJob", { jobId: job.id, sessionId: sid, boot: bootSecret, gatewayUrl, workspace: d.workspace(), agentKey: o.agentKey, conversation: folder?.conversation ?? null, label: job.label }); }
   catch (e) {
     const why = String((e as Error)?.message ?? e).split(bootSecret).join("***").slice(0, 300);
     if (/^node-unsupported-op:/.test(why)) throw new JobLaunchError(NODE_OLD);
