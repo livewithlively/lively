@@ -527,6 +527,13 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(end, /`visibility_enforced:true`이고[^\n]*`whoami`의 이메일과 `ref`가 일치/);
   assert.match(end, /`collect_unit_update \{ id, state:"active", visibility:"me" \}`/);
   assert.match(end, /`collect_claude_run \{ provider:"chatgpt", mode:"collect", app:"gmail" \}`/);
+  //  (#6533) 슬랙 — 라이블리 앱이 이미 모으면 겹쳐 모으지 않는다 · 목록 · 공개범위는 서버 제안대로 · 첫 수집
+  const slackPart = end.slice(end.indexOf("- **슬랙**"), end.indexOf("- 확인되지 않았으면"));
+  assert.match(slackPart, /라이블리 앱 길이 `collecting` 이면 같은 대화를 두 길로 모으지 않는다/, "★ S14b 슬랙을 두 길로 겹쳐 모은다");
+  assert.match(slackPart, /`collect_claude_run \{ provider:"chatgpt", mode:"listing", app:"slack" \}`/);
+  assert.match(slackPart, /`collect_claude_run \{ provider:"chatgpt", mode:"collect", app:"slack" \}`/);
+  assert.match(slackPart, /공개 채널 = 모두 · 비공개 채널 = 볼 수 있는 사람만 · DM = 나만/, "★ S14b 비공개 대화의 공개범위 안내가 없다");
+  assert.match(slackPart, /`active` 이거나 `excluded` 인 곳, 라이블리 수집기가 맡은 곳은 그대로 둔다/);
   const rule = sec("## 원칙", "## 1. ");
   assert.match(rule, /라이블리 수집 실행으로만 읽는다/);
 
@@ -566,8 +573,12 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(pick, /`provider:"chatgpt"` 면[^\n]*요청에 «ChatGPT 로 연결» 이 있거나[^\n]*`liv-connect-chatgpt` 스킬로 넘긴다/, "★ S14f 구글 스킬의 «길 고르기» 가 ChatGPT 길로 넘기지 않는다");
   assert.match(pick, /`ai_collect:true`가 있으면 지메일 수집도 지원한다/, "S14f 구글 스킬이 수집 가능 조건을 놓쳤다");
   assert.match(pick, /`ai` → `liv-connect-claude` 스킬로 넘긴다/, "S14f 대조 — Claude 길 줄이 사라졌다");
+  const slackSkill = fs.readFileSync(path.join(SRC_DIR, "slack.md"), "utf8");
+  const slackPick = slackSkill.slice(slackSkill.indexOf("## 길 고르기"), slackSkill.indexOf("## 라이블리 앱"));
+  assert.match(slackPick, /`provider:"chatgpt"` 면[^\n]*요청에 «ChatGPT 로 연결» 이 있거나[^\n]*`liv-connect-chatgpt` 스킬로 넘긴다/, "★ S14f 슬랙 스킬의 «길 고르기» 가 ChatGPT 길로 넘기지 않는다");
+  assert.match(slackPick, /사람이 고른 길이 없으면 서버의 `recommended` 를 따른다/, "S14f 슬랙 스킬이 ChatGPT 길을 먼저 권할 수 있다");
   const router = fs.readFileSync(path.join(SRC_DIR, "_router.md"), "utf8");
-  assert.match(router, /`ai` 길에 `provider:"chatgpt"` 가 있으면[^\n]*`ai_collect:true`[^\n]*`liv-connect-chatgpt`/, "S14f 입구 스킬이 provider chatgpt 를 모른다");
+  assert.match(router, /`ai` 길에 `provider:"chatgpt"` 가 있으면[^\n]*지메일과 슬랙은 `ai_collect:true`[^\n]*`liv-connect-chatgpt`/, "S14f 입구 스킬이 provider chatgpt 를 모른다");
   const claude = fs.readFileSync(path.join(SRC_DIR, "claude-connector.md"), "utf8");
   //  Claude 스킬은 ChatGPT 길을 다루지 않는다 — 그 말이 나오는 곳은 «그 길은 내 것이 아니다» 라고 제 길을 한정하는 0절의 한 줄뿐이다(격리 리뷰).
   const gptLines = claude.split("\n").filter((l) => /chatgpt|ChatGPT/.test(l));
@@ -843,7 +854,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.equal(claude.split("\n").filter((l) => /chatgpt|ChatGPT/.test(l)).length, 1, "S16d Claude 스킬은 ChatGPT 를 한 줄에서만 말한다(S14f)");
   const gpt = fs.readFileSync(path.join(SRC_DIR, "chatgpt-connector.md"), "utf8");
   const lead = gpt.split("\n").find((l) => l.startsWith("이 사람의 **ChatGPT 계정에 앱(")) ?? "";
-  assert.match(lead, /앱\(지메일, 아웃룩 메일, 회사·학교 원드라이브, 드롭박스\)/, "★ S16d ChatGPT 스킬 첫 문단의 앱 목록에 드롭박스가 없다");
+  assert.match(lead, /앱\(지메일, 슬랙, 아웃룩 메일, 회사·학교 원드라이브, 드롭박스\)/, "★ S16d ChatGPT 스킬 첫 문단의 앱 목록에 드롭박스가 없다");
   const gzero = gpt.slice(gpt.indexOf("## 0. 길 상태"), gpt.indexOf("## 원칙"));
   const gDrop = gzero.split("\n").find((l) => /드롭박스/.test(l)) ?? "";
   assert.match(gDrop, /드롭박스는 Dropbox\(`dropbox`\)로 확인한다/, "★ S16d ChatGPT 스킬 0절에 드롭박스가 없다");

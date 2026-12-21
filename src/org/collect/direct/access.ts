@@ -4,7 +4,7 @@
 //   ① 아래 표에 있는 (제공자, 앱, 도구) — 쓰기 도구 이름은 표에 없다   ② 그 도구가 통로에서 «읽기» 로 표시돼 있다.
 //  둘 중 하나라도 아니면 통로에 닿지 않고 실패(blocked · tool-missing)로 적는다.
 import type { Capture, CaptureFile } from "../connector-parse.js";
-import { readCapture } from "../connector-parse.js";
+import { readCapture, SLACK_READ_TOOLS } from "../connector-parse.js";
 import { readChatgptCapture } from "../chatgpt-parse.js";
 import type { CollectProvider } from "../run-provider.js";
 import { captureToolName, STOPS_APP, STOPS_RUN, type CallResult, type ChannelApp, type FailCode, type HarnessChannel } from "./channel.js";
@@ -12,11 +12,14 @@ import { captureToolName, STOPS_APP, STOPS_RUN, type CallResult, type ChannelApp
 /** 부를 수 있는 도구 — 앱을 더할 때 읽기 도구만 적는다. 이름은 정확히 같아야 한다. */
 export const DIRECT_TOOLS: Readonly<Record<CollectProvider, Readonly<Record<string, readonly string[]>>>> = {
   claude: {
-    slack: ["slack_list_user_channels", "slack_read_channel", "slack_read_thread", "slack_search_public", "slack_search_public_and_private"],
+    slack: SLACK_READ_TOOLS,
     gmail: ["search_threads", "get_thread"],
     notion: ["notion-list-pages", "notion-list-shared-pages", "notion-list-private-pages", "notion-list-recent-pages", "notion-fetch"],
   },
-  chatgpt: { gmail: ["get_profile", "search_emails", "read_email"] },
+  chatgpt: {
+    gmail: ["get_profile", "search_emails", "read_email"],
+    slack: SLACK_READ_TOOLS,
+  },
 };
 
 /** 호출 하나의 상한 · 한도에 걸렸을 때 다시 하기 전에 쉬는 시간(이 수만큼만 다시 한다). */

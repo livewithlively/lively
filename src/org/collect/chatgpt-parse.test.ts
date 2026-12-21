@@ -8,6 +8,7 @@
 //   P5 메일함 — 주소 원문이 없거나 둘이 다르면 메일을 하나도 안 돌려준다 · 남의 주소면 그 단위에 안 들어간다
 //   P6 이름 — Claude 원문 · 다른 앱 · 비슷한 도구(batch_read_email)는 받지 않는다 · Claude 풀이도 ChatGPT 원문을 받지 않는다
 //   P7 실패한 호출은 오류 글로 남는다      P8 NUL 이 든 본문은 걷는다
+//   P9 (#6533) 슬랙 — 글 속 JSON · 구조로 온 JSON 둘 다 같은 원문이 된다 · 메일함을 확인하지 못한 판에서도 돌려준다 · 읽기 다섯 밖의 도구는 받지 않는다
 import assert from "node:assert/strict";
 import { chatgptMailBody, readChatgptCapture, readChatgptCaptures } from "./chatgpt-parse.js";
 import { harvestUnits, gmailQuery, type PlannedUnit } from "./collect-plan.js";
@@ -85,5 +86,18 @@ t("P7 실패한 호출 — 오류 글이 남고 결과로 세지 않는다", () 
   assert.deepEqual([c.error, c.json], ["404", null]);
 });
 t("P8 NUL 이 든 본문", () => assert.equal(itemOf([profile(), file("read_email", mail({ parts: [part("text/plain", "가\u0000나")] }))]).body, "가나"));
+t("P9 슬랙 원문 — 두 꼴이 같은 결과 · 메일함과 상관없이 돌려준다 · 표 밖 도구는 받지 않는다 · 실패는 오류로", () => {
+  const slack = (tool: string, response: unknown, input: R = { channel_id: "C0AAAAAAA1" }): CaptureFile => ({ tool_name: `mcp__codex_apps__slack.${tool}`, tool_input: input, tool_response: response });
+  const page = { messages: "Channel: #g (C0AAAAAAA1)\n", pagination_info: "There are no more messages available.\n" };
+  const asText = readChatgptCapture(slack("slack_read_channel", [{ type: "text", text: JSON.stringify(page) }]))!;
+  const asJson = readChatgptCapture(slack("slack_read_channel", JSON.stringify(page)))!;
+  assert.deepEqual(asText, asJson);
+  assert.deepEqual([asJson.connector, asJson.tool, asJson.provider, asJson.input, asJson.json], ["Slack", "slack_read_channel", "chatgpt", { channel_id: "C0AAAAAAA1" }, page]);
+  const mailFile = file("read_email", mail({ parts: [part("text/plain", "글")] }));
+  assert.deepEqual(readChatgptCaptures([mailFile, slack("slack_read_channel", JSON.stringify(page))]).map((c) => c.tool), ["slack_read_channel"], "주소를 모르는 메일만 버린다");
+  for (const tool of ["slack_send_message", "slack_list_user_conversations", "slack_read_file", "get_profile", "constructor"]) assert.equal(readChatgptCapture(slack(tool, "{}")), null, tool);
+  const gone = readChatgptCapture({ ...slack("slack_read_thread", null), failed: true, error: "thread_not_found" })!;
+  assert.deepEqual([gone.connector, gone.tool, gone.error], ["Slack", "slack_read_thread", "thread_not_found"]);
+});
 
 console.log(`\nchatgpt-parse: ${pass} passed`);

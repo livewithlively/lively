@@ -659,9 +659,31 @@ try {
       //  담당은 (구성원, 제공자) 쌍이다 — 이 단위는 ChatGPT 로만 봤으니 Claude 판은 위치를 못 옮긴다(제공자를 안 넘기면 반대가 된다).
       chk("CG4 같은 사람의 Claude 판은 이 단위의 담당이 아니다 — 위치를 못 옮긴다", c.per_unit?.[0]?.cursor_moved === false && c.per_unit?.[0]?.reason === "not_assignee", JSON.stringify(c.per_unit?.[0]));
       const noBox = await ingestRun({ member: A, plan: plan2, files: files2.slice(1), now: NOW });
-      const slack = await ingestRun({ member: A, plan: { mode: "collect", units: [planned(u1)], planned_at: PLANNED, provider: "chatgpt" }, files: [chFile(CH1, [["1787195499.000200", "ChatGPT 슬랙"]])], now: NOW });
-      chk("CG5 메일함 주소 원문이 없으면 아무것도 안 넣는다 · ChatGPT 의 다른 앱은 종전처럼 닫는다", noBox.state === "failed" && noBox.captures === 0
-        && slack.error === "provider-not-supported" && (await sources("slack", TEAM, `${CH1}:1787195499`)).length === 0, JSON.stringify({ noBox: { ...noBox, per_unit: undefined }, slack }));
+      const notion = await ingestRun({ member: A, plan: { mode: "listing", app: "notion", provider: "chatgpt" }, files: [], now: NOW });
+      const mixed = await ingestRun({ member: A, plan: { mode: "collect", units: [planned(u1)], planned_at: PLANNED, provider: "chatgpt" }, files: [chFile(CH1, [["1787195499.000200", "Claude 원문"]])], now: NOW });
+      chk("CG5 메일함 주소 원문이 없으면 아무것도 안 넣는다 · ChatGPT 로 모을 줄 모르는 앱(노션)은 닫는다 · ChatGPT 슬랙 판에 섞인 Claude 원문은 풀지 않는다", noBox.state === "failed" && noBox.captures === 0
+        && notion.error === "provider-not-supported" && mixed.captures === 0 && (await sources("slack", TEAM, `${CH1}:1787195499`)).length === 0, JSON.stringify({ noBox: { ...noBox, per_unit: undefined }, notion, mixed }));
+
+      // ── CG6 (#6533) ChatGPT 에 연결한 슬랙 — Claude 와 같은 저장 단계로 ──
+      const asGpt = (f) => ({ ...f, tool_name: f.tool_name.replace("mcp__claude_ai_Slack__", "mcp__codex_apps__slack.") });
+      const CHG = "C0CIPG0009", W = { oldest: SINCE, limit: 100 };
+      const slackList = await ingestRun({ member: A, plan: { mode: "listing", app: "slack", provider: "chatgpt" }, files: [asGpt(listFile([[CH1, "c1", "Public Channel"], [CHG, "gpt", "Public Channel"]]))], now: NOW });
+      const ug = await unitBy(CHG), seenG = ug ? (await itemsPool.query(`SELECT seen_via, verified_at FROM collect_unit_member WHERE unit_id=$1 AND member_id=$2`, [ug.id, A])).rows[0] : null;
+      chk("CG6 목록 — 이미 아는 팀으로 단위가 서고 «ChatGPT 로 봤다» 로 적힌다", slackList.state === "done" && slackList.instance === TEAM && ug?.state === "candidate" && ug?.connector === "Slack"
+        && JSON.stringify(seenG?.seen_via) === '["chatgpt"]' && seenG?.verified_at != null, JSON.stringify({ slackList, seenG }));
+      await activate(ug.id);
+      const G1 = "1787300100.000100", G2 = "1787300200.000200", gFiles = [chFile(CHG, [[G1, "부모", "> Thread: 1 reply (latest: z)"]], { channel_id: CHG, ...W }), thFile(CHG, G1, [G2])];
+      const planG = { mode: "collect", units: [planned(ug)], planned_at: PLANNED };
+      const viaGpt = await ingestRun({ member: A, plan: { ...planG, provider: "chatgpt" }, files: gFiles.map(asGpt), now: NOW });
+      const rowsG = async () => (await itemsPool.query(`SELECT id, external_id, parent_external_id, body_md, fields FROM source WHERE external_system='slack' AND external_instance=$1 AND external_id LIKE $2 ORDER BY external_id`, [TEAM, `${CHG}:%`])).rows;
+      const g1 = await rowsG();
+      chk("CG6b 수집 — 담당(A · ChatGPT)의 판이라 위치가 적힌다 · 부모와 답글이 저장된다 · 답글 표시 줄은 본문이 아니다 · 온 길은 ChatGPT",
+        viaGpt.per_unit?.[0]?.complete === true && viaGpt.per_unit?.[0]?.cursor_moved === true && g1.length === 2 && g1[0].body_md === "부모" && g1[1].parent_external_id === `${CHG}:${G1}`
+          && g1.every((x) => x.fields.via === "chatgpt_connector"), JSON.stringify({ u: viaGpt.per_unit?.[0], g1 }));
+      const viaClaude = await ingestRun({ member: A, plan: planG, files: gFiles, now: NOW + 1000 });
+      const g2 = await rowsG();
+      chk("CG6c 같은 글이 Claude 길로도 들어와도 새 행이 없다 — 좌표 · 본문 · 스레드가 같다", viaClaude.per_unit?.[0]?.inserted === 0
+        && JSON.stringify(g2.map(({ fields: _f, ...x }) => x)) === JSON.stringify(g1.map(({ fields: _f, ...x }) => x)), JSON.stringify({ u: viaClaude.per_unit?.[0], g2 }));
     } finally {
       await setSwitch(row?.v ?? null);
       if (!row) await itemsPool.query(`DELETE FROM org_runtime_config WHERE id=1`);
