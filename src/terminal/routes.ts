@@ -2589,6 +2589,10 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   //  #5964 — 미는 사건은 «알림 축의 단계» 로 고른다(turn-done-notify 머리말): 백그라운드 작업이 남은 idle · 턴 끝을 막은 훅이 이어 가는
   //   idle 은 끝이 아니다 · 끝은 몇 초 가라앉힌 뒤 민다. 저장된 단계(사이드바·종료 규칙)는 그대로다. 중앙·노드 세션 둘 다 여기를 지난다.
   const turnNotify = makeTurnNotifier();
+  async function onTransferBoundary(id:string) {
+    try { await (await import("../agent-runtime/transfer-control.js")).transferAtBoundary({session:id}); }
+    catch { logger.warn({ id }, "세션 이동을 확인하지 못해 보류했습니다"); }
+  }
   const notifyPhaseChange = async (id: string, owner: string, change: SessionPhaseChange, label: string | null, info: Omit<NotifySessionInfo, "label">, state: SessionState | undefined): Promise<void> => {
     try {
       // 브라우저 조작이 아닌 승인 요청은 대기 알림이 유일할 수 있다. 완료 배너와 완료 푸시만 거른다.
@@ -2672,6 +2676,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #5790 — 턴이 끝났다(idle) → 이 세션이 프로젝트 폴더에 만든 결과물을 자료로. 중앙 세션은 공유 저장소에 직접 써서
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
       if (phase === "idle") void sweepSessionOutputs(st);
+      if (phase === "idle" && bg === 0 && sched?.wake === 0 && sched.cron === 0) void onTransferBoundary(id);
       res.json({ ok: true });
       return;
     }
@@ -2699,6 +2704,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // #1842 — 노드가 돌려준 전이를 그대로 민다. 구 노드는 change 를 안 보내므로 undefined → 폴링이 커버한다(무회귀).
       const change = relayedChange(relay);   // #5964 — 모양을 다시 본다(구 노드는 change 가 없다 → null)
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
+      if (relay !== null && phase === "idle" && bg === 0 && sched?.wake === 0 && sched.cron === 0) void onTransferBoundary(id);
       if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
     }
     res.json({ ok: true });
