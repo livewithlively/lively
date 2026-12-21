@@ -2,6 +2,7 @@
 //
 //  원칙: **고정한 단위가 그대로 움직인다.** 세션을 고정하면 그 세션 한 줄이, 프로젝트를 고정하면 그 카드가 통째로 올라간다.
 //   · 고정한 세션은 「고정」 층의 세션 카드에 한 번만 선다. 소속 프로젝트 카드에서는 빠진다(카드는 나머지를 든다).
+//     프로젝트별 축에서는 그 세션들이 「고정」 층 안에서 프로젝트마다 조각 카드로 묶인다(#6650 — 아래 planPinCards).
 //   · 고정한 프로젝트 안의 세션을 또 고정하면, 그 세션은 **프로젝트 카드 안 맨 위**에 선다(세션 카드에 다시 세우지 않는다).
 //     한 세션이 두 자리에 서지 않게 — 카드는 겹치지 않는다(카드 안에 카드는 없다).
 //   · 두 축이 같은 「고정」 층을 쓴다. 세션별 축에서도 고정한 프로젝트는 카드로 선다(종전엔 세션별 축에서 프로젝트
@@ -119,6 +120,8 @@ export interface ProjCardPlan<T> {
   liv: boolean;
   /** 「지금 볼 것」 조각인가. */
   now: boolean;
+  /** 「고정」 조각인가(#6650) — 고정한 세션만 든 카드. 그 프로젝트의 나머지 줄은 제 카드에 남는다(planPinCards). */
+  pin: boolean;
   /** 이 카드가 그 프로젝트의 「지난 세션」 접힘을 드나 — **한 프로젝트에 한 장만** 참이다. 나머지 카드가 있으면 그 카드가,
    *  조각 카드만 섰으면(줄이 전부 「지금 볼 것」) 조각 카드가 든다 — 둘 다 들면 같은 세션이 두 번 서고, 아무도 안 들면 어디에도 없다. */
   fold: boolean;
@@ -137,9 +140,48 @@ export function planNowCards<T extends PinRowLike>(rows: readonly T[] | null | u
     const now = r.group === nowGroup && !inPinnedProject(r, isProjPinned);
     const key = now ? NOW_CARD + pkey : pkey;
     let c = byKey.get(key);
-    if (!c) { c = { key, pkey, id, liv, now, fold: true, rows: [] }; byKey.set(key, c); cards.push(c); }
+    if (!c) { c = { key, pkey, id, liv, now, pin: false, fold: true, rows: [] }; byKey.set(key, c); cards.push(c); }
     c.rows.push(r);
   }
   for (const c of cards) c.fold = !(c.now && byKey.has(c.pkey));
   return cards;
+}
+
+// ── 프로젝트별 축: 「고정」 란의 세션도 **프로젝트마다 묶는다** (#6650, 원준 2026-12-21) ─────────────
+//
+//  신고: "프로젝트로 묶기 누르면 지금 고정되어 있는 세션들은 안 묶이더라. 고정 란에 있는 애들 한해서 프로젝트 단위로
+//   묶어서 보여줄 수 있게 해."
+//
+//  ★ 종전 — 프로젝트별 축에서도 고정한 세션은 머리 없는 세션 카드 한 장에 나란히 섰다(#4233). 그 아래 층은 전부 프로젝트
+//   머리 아래 묶여 있는데 「고정」 란만 세션별 축의 모양이라, 묶기를 켜도 맨 위 한 층은 풀린 채였다.
+//  ⇒ 고정한 세션을 프로젝트마다 **조각 카드**로 묶는다(「지금 볼 것」 조각 카드와 같은 처방 — planNowCards 머리말).
+//   · «고정 란에 있는 애들 한해서» — 조각 카드에는 **고정한 줄만** 든다. 그 프로젝트의 나머지 줄은 제 날짜 카드에 그대로
+//     남고, 「지난 세션」 접힘도 이 카드가 들지 않는다(fold 는 늘 거짓 — 「고정」 란이 그 프로젝트의 명부가 되지 않게).
+//   · 프로젝트가 없는 줄 · 프로젝트 **자신의 화면** 줄은 묶을 머리가 없다(카드 안에는 그 프로젝트의 화면이 서지 않는다 —
+//     #3870 lib/sess-fold projCardRows). 그 줄들은 종전처럼 머리 없는 세션 카드(loose)에 선다 — 사람이 꽂은 줄을 걷지 않는다.
+//   · 고정한 프로젝트 안의 고정 세션은 여기 오지 않는다(splitHomePins 가 그 카드 안에 남긴다 — 고정한 단위가 그대로 움직인다).
+//  ⚠ 순서를 짓지 않는다 — 카드는 처음 나온 순서, 카드 안 줄은 들어온 순서.
+
+/** 「고정」 조각 카드의 키 머리 — 같은 프로젝트의 나머지 카드('p:<id>') · 「지금 볼 것」 조각('now:p:<id>')과 접힘이 섞이지 않게. */
+export const PIN_CARD = 'pin:';
+
+/**
+ * 「고정」 세션 줄(splitHomePins 의 pinnedRows)을 프로젝트마다 조각 카드로 묶는다.
+ *  · cards — 프로젝트마다 한 장(`pin:p:<id>`). 처음 나온 순서.
+ *  · loose — 묶을 프로젝트 머리가 없는 줄(프로젝트 없음 · 자기 화면). 머리 없는 세션 카드에 선다. 순서는 들어온 그대로.
+ *  selfRow 는 «이 줄이 그 프로젝트 자신의 화면인가»(부르는 쪽이 sess-fold 의 잣대로 준다 — planSessAxis 와 같다).
+ */
+export function planPinCards<T extends PinRowLike>(rows: readonly T[] | null | undefined, selfRow: (r: T) => boolean): { loose: T[]; cards: ProjCardPlan<T>[] } {
+  const loose: T[] = [];
+  const cards: ProjCardPlan<T>[] = [];
+  const byKey = new Map<string, ProjCardPlan<T>>();
+  for (const r of rows || []) {
+    const id = Number(r.project && r.project.id) || 0;
+    if (!id || selfRow(r)) { loose.push(r); continue; }
+    const pkey = 'p:' + id;
+    let c = byKey.get(pkey);
+    if (!c) { c = { key: PIN_CARD + pkey, pkey, id, liv: false, now: false, pin: true, fold: false, rows: [] }; byKey.set(pkey, c); cards.push(c); }
+    c.rows.push(r);
+  }
+  return { loose, cards };
 }
