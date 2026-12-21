@@ -903,3 +903,61 @@
 .cnh-tai-c[data-state="now"] { background: var(--d3-mint-tint); box-shadow: none; color: var(--d3-ink); }
 .cnh-tai-c[data-state="now"]::before { content: ''; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--d3-mint) 30%, transparent); border-top-color: var(--d3-mint); animation: cnh-spin .8s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .cnh-tp[data-state="doing"] .cnh-tp-mk, .cnh-tai-c[data-state="now"]::before { animation: none; } }
+
+/* ── (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 팀 랜딩 차례의 첫 칸(원준 2026-12-21 «클로드 코덱스 고르는 창도 없고 · 정보 입력하는 창도 웹 브라우저 같지 않다»).
+   고르기(.cnh-tpick)는 로그인 칸이 서기 전의 자리이고, 로그인 칸 위에는 평소 쓰는 브라우저의 창 그림(.cnh-tbw)이 선다. 그림은 누르는 것이 아니다. */
+.cnh-tpick[hidden], .cnh-tlh[hidden] { display: none; }
+.cnh .cnh-sheet[data-team="true"][data-pick="true"] > .cnh-sh-b:has(> .cnh-login[hidden]) { grid-template-columns: 360px minmax(0, 1fr); }
+.cnh .cnh-sheet[data-team="true"] > .cnh-sh-b:has(> .cnh-login:not([hidden])) { grid-template-columns: 360px minmax(0, 1fr); }
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-tpick, .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login { margin: 4px 18px 18px 16px; border: 1px solid var(--d3-line); border-radius: var(--d3-r4); background: var(--d3-surface); box-shadow: var(--d3-shadow-2); }
+.cnh-tpick { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 28px; overflow-y: auto; text-align: center; }
+.cnh-tpick, .cnh-tlh { word-break: keep-all; }
+.cnh-tpick-h { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.02em; color: var(--d3-ink); }
+.cnh-tpick-p { max-width: 470px; margin: 12px 0 28px; font-size: 14.5px; line-height: 1.65; color: var(--d3-ink-3); text-wrap: balance; }
+.cnh-tpick-cs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; width: 100%; max-width: 560px; }
+.cnh-tpick-c { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 20px; border: 1.5px solid var(--d3-line); border-radius: var(--d3-r4); background: var(--d3-surface); color: var(--d3-ink); font: inherit; text-align: left; cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
+.cnh-tpick-c:hover, .cnh-tpick-c:focus-visible { border-color: var(--d3-ink); box-shadow: var(--d3-shadow-2); outline: none; }
+.cnh-tpick-top { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-bottom: 18px; }
+.cnh-tpick-top .cnh-ai-tile { width: 46px; height: 46px; border-radius: 12px; background: var(--d3-fill); }
+.cnh-tpick-go { padding: 6px 13px; border-radius: 8px; background: var(--d3-fill); font-size: 13px; font-weight: 600; color: var(--d3-ink-2); transition: background .15s ease, color .15s ease; }
+.cnh-tpick-c:hover .cnh-tpick-go, .cnh-tpick-c:focus-visible .cnh-tpick-go { background: var(--d3-primary); color: var(--d3-on-primary); }
+.cnh-tpick-nm { font-size: 19px; font-weight: 700; letter-spacing: -.01em; }
+.cnh-tpick-pl { font-size: 13.5px; color: var(--d3-ink-3); }
+/* 로그인 칸 — 창 그림이 위, 로그인 걸음이 아래 */
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]) { display: flex; flex-direction: column; align-items: center; padding: 22px 28px; }
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login > * { width: 100%; max-width: 560px; }
+.cnh-tlh { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0 auto 18px; text-align: center; }
+.cnh-tlh-tag { display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border-radius: 999px; background: var(--d3-amber-tint); color: var(--d3-amber-ink); font-size: 12.5px; font-weight: 700; }
+.cnh-tlh-tag i { width: 8px; height: 8px; border-radius: 50%; background: var(--d3-amber); }
+.cnh-tbw { width: 100%; max-width: 480px; border: 1px solid var(--d3-line); border-radius: 12px; background: var(--d3-surface); box-shadow: var(--d3-shadow-2); overflow: hidden; text-align: left; }
+.cnh-tbw-bar { display: flex; align-items: flex-end; gap: 7px; height: 38px; padding: 0 12px; background: var(--d3-fill); }
+.cnh-tbw-bar > i { align-self: center; width: 10px; height: 10px; border-radius: 50%; background: var(--d3-line-2); }
+.cnh-tbw-tab { display: inline-flex; align-items: center; gap: 7px; height: 30px; margin-left: 10px; padding: 0 14px; border-radius: 9px 9px 0 0; background: var(--d3-surface); font-size: 12.5px; font-weight: 600; color: var(--d3-ink); }
+.cnh-tbw-tab .cnh-ai-tile { width: 16px; height: 16px; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.cnh-tbw-addr { display: flex; align-items: center; gap: 7px; height: 30px; margin: 8px 12px; padding: 0 12px; border-radius: 999px; background: var(--d3-fill); font-size: 12.5px; color: var(--d3-ink-2); }
+.cnh-tbw-addr b { font-weight: 500; }
+.cnh-tbw-lock { display: inline-grid; place-items: center; }
+.cnh-tbw-lock svg { width: 13px; height: 13px; }
+.cnh-tbw-body { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 20px 18px; border-top: 1px solid var(--d3-line); background: var(--d3-canvas); }
+.cnh-tbw-body > .cnh-ai-tile { width: 38px; height: 38px; padding: 0; background: none; box-shadow: none; }
+.cnh-tbw-t { font-size: 15px; font-weight: 700; color: var(--d3-ink); }
+.cnh-tbw-code { display: flex; align-items: center; gap: 5px; }
+.cnh-tbw-code i { width: 22px; height: 28px; border: 1px solid var(--d3-line-2); border-radius: 6px; background: var(--d3-surface); }
+.cnh-tbw-code b { width: 8px; height: 1.5px; background: var(--d3-line-2); }
+.cnh-tbw-btns { display: flex; gap: 8px; }
+.cnh-tbw-btns i { min-width: 92px; padding: 8px 0; border: 1px solid var(--d3-line-2); border-radius: 8px; background: var(--d3-surface); font-size: 13px; font-style: normal; font-weight: 600; text-align: center; color: var(--d3-ink-2); }
+.cnh-tbw-btns .cnh-tbw-ok { border-color: var(--d3-primary); background: var(--d3-primary); color: var(--d3-on-primary); }
+.cnh-tlh-s { margin: 4px 0 0; font-size: 14px; line-height: 1.6; color: var(--d3-ink-2); text-wrap: balance; }
+.cnh-tlh-safe { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--d3-ink-4); }
+.cnh-tlh-back[hidden] { display: none; }
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login > .cnh-tlh-back { order: 9; width: auto; margin-top: 16px; }
+.cnh-tlh-back { padding: 2px 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--d3-ink-3); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.cnh-tlh-back:hover { color: var(--d3-ink); }
+@media (max-width: 860px) {
+  .cnh .cnh-sheet[data-team="true"][data-pick="true"] > .cnh-sh-b:has(> .cnh-login[hidden]), .cnh .cnh-sheet[data-team="true"] > .cnh-sh-b:has(> .cnh-login:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-tpick, .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login { margin: 4px 14px 14px; }
+  .cnh-tpick { padding: 28px 18px; }
+}
+/* 그 창 안의 로그인 걸음 — 초록 테두리 대신 옅은 선 · 개발자용 터미널 길은 걷는다(이 차례는 터미널을 모르는 사람의 것이다). */
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login .aiacct-login { border-color: var(--d3-line); box-shadow: none; }
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login .aiacct-dev { display: none; }
