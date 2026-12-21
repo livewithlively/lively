@@ -7,7 +7,7 @@
 //
 // 엣지 표(스크래치패드 spec-run-stall.md):
 //  T1 걸음 3 을 받아 둔 기록 — 새로 열어도 「자료 표 만드는 중」   T2 걸음이 없는 옛 기록 — 「시작하는 중」(종전 그대로)
-//  T3 세션이 돈다 — 40초가 지나도 멈췄다 하지 않는다   T4 턴이 끝남(idle) — 29초엔 아직 · 31초엔 막대 · 가운데 판이 멈춤으로
+//  T3 세션이 돈다 — 40초가 지나도 멈췄다 하지 않는다   T4 턴이 끝남(idle) — 29초엔 아직 · 30초 조회 뒤엔 막대 · 가운데 판이 멈춤으로
 //  T5 「이어서 만들기」 — 이어서 하라는 글(걸음 표식 · app_save) 1건 · 멈춤 표시를 걷는다 · 60초 동안 다시 말하지 않는다
 //  T6 컴퓨터가 꺼짐 — 컴퓨터 이름 · 단추 잠김   T7 세션이 꺼짐(줄 없음) — 되살리기 뒤 글   T8 확인을 기다림 — 「AI 세션 보기」
 //  T9 지어낸 줄(observed:false) — 멈췄다 하지 않는다   T10 상태를 못 읽음 — 멈췄다 하지 않는다
@@ -40,7 +40,7 @@ const CARD = { name: "회의록", who: "회의에 들어가는 사람", items: "
 //   가상 시간이 기다려 주지 않는다 — 부하 걸린 러너에서 본문 읽기가 실시간으로 늦으면 그 사이 가상 시계가 화면의 다른 타이머(2.5초 ·
 //   4초)를 타고 몇 초씩 앞질러, 10초마다 도는 세션 조회가 고정 대기(32초) 안에 네 번을 못 채웠다(CI run 49000147427 T7 — 본문 읽기를
 //   일부러 늦추면 T7 이 33.5초 동안 조회 1번으로 같은 문구로 빨갛다). 진짜 본문 읽기는 세어 0 인지 본다(W2).
-const FETCH = `<script>window.__prompts = []; window.__calls = []; window.__row = { agentState: "busy", working: true }; window.__nativeBody = 0;
+const FETCH = `<script>window.__prompts = []; window.__calls = []; window.__row = { agentState: "busy", working: true }; window.__nativeBody = 0; window.__gen = 0; window.__polled = 0; window.__onPoll = () => {};
 ["json", "text"].forEach((k) => { const f = Response.prototype[k]; Response.prototype[k] = function () { window.__nativeBody++; return f.call(this); }; });
 window.fetch = async (u, init) => {
   const url = String(u && u.url ? u.url : u), method = (init && init.method) || "GET";
@@ -53,8 +53,10 @@ window.fetch = async (u, init) => {
   if (p.startsWith("/api/ui/notify/stream")) return new Response(new ReadableStream({ start() {} }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
   if (p.startsWith("/api/ui/terminal/sessions?only=")) {
     window.__calls.push("row");
-    if (window.__row === "fail") return j({ error: "x" }, 500);
-    return j({ sessions: window.__row ? [Object.assign({ id: "box-s1" }, window.__row)] : [] });
+    const r = window.__row === "fail" ? j({ error: "x" }, 500) : j({ sessions: window.__row ? [Object.assign({ id: "box-s1" }, window.__row)] : [] });
+    const g = window.__gen, read = r.json;
+    r.json = () => read().finally(() => { if (g === window.__gen) { window.__polled++; window.__onPoll(); } });
+    return r;
   }
   if (/^\\/api\\/ui\\/apps\\/mn(\\?|$)/.test(p)) return j({ app: { id: "mn", title: "", empty: true, visibility: "me" } });
   //  T14 — ④ 에 와 있는 앱(아이콘 있음)
@@ -79,11 +81,20 @@ async function PAGE_MAIN() {
   const view = () => ({ now: txt($(".v2-studio-now-t")), btns: $$(".v2-studio-now button").map((b) => [txt(b), b.disabled]), wait: txt($(".v2-studio-wait b")), spin: !!$(".v2-studio-wait .v2-studio-spin"),
     steps: $$(".v2-studio-steps span").map((n) => (n.classList.contains("done") ? "done" : n.classList.contains("on") ? "on" : "todo")) });
   const mount = async (rec, row) => {
-    St.closeAppStudio(); window.__row = row; window.__prompts.length = 0; window.__calls.length = 0;
+    St.closeAppStudio(); window.__row = row; window.__prompts.length = 0; window.__calls.length = 0; window.__gen++; window.__polled = 0;
     localStorage.setItem("lively_v2_app_studio", JSON.stringify([rec]));
     St.openAppStudio({ sid: rec.sid }, { host, onClose: () => {}, onSee: () => {} });
     await sleep(1500);
   };
+  //  ⚠ 멈춤은 n 번째 세션 조회(열고 0 · 10 · 20 · 30초 …)에서 정해진다 — 고정 초(32초)로 읽으면 조회가 조금만 늦게 서도 네 번째 조회 전에 읽어
+  //   «만들고 있어요» 로 빨갛다(CI T8 · T12). 그래서 «멈췄다» 는 그 조회를 화면이 받아 처리한 뒤에 읽는다(polled). «아직 아니다» 는 고정 초로 잰다 —
+  //   조회가 늦으면 멈춤도 늦게 말할 뿐이라 그 단언은 흔들리지 않는다.
+  const polled = (n) => new Promise((done) => {
+    const cap = setTimeout(go, n * 10000 + 60000);
+    function go() { clearTimeout(cap); window.__onPoll = () => {}; setTimeout(() => done(window.__polled), 1); }
+    window.__onPoll = () => { if (window.__polled >= n) go(); };
+    window.__onPoll();
+  });
   const press = async (re) => { const b = $$(".v2-studio-now button").find((n) => re.test(n.textContent)); if (b && !b.disabled) b.click(); await sleep(800); return !!b; };
 
   window.__step = "T1";
@@ -93,14 +104,13 @@ async function PAGE_MAIN() {
   await mount({ ...base }, { agentState: "busy", working: true });
   R.t2 = view();
   window.__step = "T3";
-  await sleep(40000);
+  await polled(5);
   R.t3 = { ...view(), rows: window.__calls.filter((c) => c === "row").length };
   window.__step = "T4";
   await mount({ ...base, step: 3 }, { agentState: "idle" });
   await sleep(28000);   // 첫 조회(열고 바로) 뒤 ~29.5초
   R.t4 = { early: view() };
-  await sleep(1500 + 1500);   // ~31초
-  R.t4.late = view();
+  R.t4.late = { polls: await polled(4), ...view() };
   window.__step = "T5";
   R.t5 = { pressed: await press(/이어서 만들기/) };
   R.t5.prompts = window.__prompts.slice(); R.t5.calls = window.__calls.filter((c) => c !== "row"); R.t5.after = view();
@@ -109,40 +119,34 @@ async function PAGE_MAIN() {
   R.t5.rec = (JSON.parse(localStorage.getItem("lively_v2_app_studio") || "[]")[0] || {}).step;
   window.__step = "T6";
   await mount({ ...base }, { agentState: "offline", node: { id: "lvlyui-macbookair", name: "LVLYui-MacBookAir.local", online: false } });
-  await sleep(32000);
-  R.t6 = view();
+  R.t6 = { polls: await polled(4), ...view() };
   window.__step = "T7";
   await mount({ ...base }, undefined);
-  await sleep(32000);
-  R.t7 = { v: view(), pressed: await press(/이어서 만들기/) };
+  R.t7 = { polls: await polled(4) }; R.t7.v = view(); R.t7.pressed = await press(/이어서 만들기/);
   R.t7.calls = window.__calls.filter((c) => c !== "row");
   window.__step = "T8";
   await mount({ ...base }, { agentState: "waiting", awaiting: true });
-  await sleep(32000);
-  R.t8 = view();
+  R.t8 = { polls: await polled(4), ...view() };
   window.__step = "T9";
   await mount({ ...base }, { agentState: "offline", observed: false });
-  await sleep(32000);
+  await polled(4);
   R.t9 = { ...view(), rows: window.__calls.filter((c) => c === "row").length };
   window.__step = "T10";
   await mount({ ...base }, "fail");
-  await sleep(32000);
+  await polled(4);
   R.t10 = { ...view(), rows: window.__calls.filter((c) => c === "row").length };
   window.__step = "T11";
   //  막 연 만들기(세션이 뜨는 중) — 턴이 안 돌아도 2분 동안은 멈췄다 하지 않는다 · 그 뒤엔 말한다
   await mount({ ...base, at: Date.now() }, { agentState: "idle" });
   await sleep(110000);
   R.t11 = { early: view() };
-  await sleep(80000);   // 2분 뒤부터 30초 이어지면(열고 ~170초)
-  R.t11.late = view();
+  R.t11.late = { polls: await polled(20), ...view() };   // 2분 뒤 첫 조회(120초)부터 30초 → 150초 조회에서 말한다 · 190초 조회 뒤에 읽는다
   window.__step = "T12";
   //  멈춤이 뜬 뒤 다른 길로 새 일을 맡겼다(기획 카드 고쳐 달라기) — 지난 멈춤이 곧바로 걷힌다
   await mount({ ...base, stage: "plan", card: null }, { agentState: "idle" });
-  await sleep(32000);
-  R.t12 = { before: view() };
+  R.t12 = { polls: await polled(4) }; R.t12.before = view();
   window.__row = { agentState: "busy", working: true };
-  await sleep(10500);
-  R.t12.cleared = view();
+  R.t12.polls2 = await polled(5); R.t12.cleared = view();
   window.__step = "T14";
   //  ④ 「AI에게 그려 달라기」 를 꺼진 세션으로 보냈다 — 아이콘 칸이 까닭과 「다시 부탁하기」 를 말한다 · 위 줄의 「완료 · 다음 단계로」 는 그대로
   //   · 누르면 세션을 되살리고 **처음 글 그대로**([[아이콘]]) 다시 보낸다(«이어서» 글이 아니다 — 꺼진 세션은 그 글을 받은 적이 없다)
@@ -150,7 +154,7 @@ async function PAGE_MAIN() {
   { const ob = [...host.querySelectorAll("button")].find((b) => /^아이콘 바꾸기$/.test(b.textContent)); if (ob) ob.click(); await sleep(300);
     const ab = [...host.querySelectorAll("button")].find((b) => /AI에게 그려 달라기/.test(b.textContent)); if (ab) ab.click(); await sleep(800);
     R.t14 = { early: txt($(".v2-studio-ico-wait")) };
-    await sleep(115000);   // 말이 닿는 틈 60초 + 멈춤 30초 + 10초마다 묻기
+    R.t14.polls = await polled(11);   // 말이 닿는 틈 60초 + 멈춤 30초 + 10초마다 묻기(첫 조회는 열고 10초)
     const rb = [...host.querySelectorAll(".v2-studio-ico-wait button")].find((b) => /다시 부탁하기/.test(b.textContent));
     R.t14.late = txt($(".v2-studio-ico-wait")); R.t14.resume = !!rb; R.t14.now = view();
     window.__calls.length = 0; const p0 = window.__prompts.length;
