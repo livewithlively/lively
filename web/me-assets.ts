@@ -204,6 +204,11 @@ async function myAssetsSection(detail) {
     //   **기본값과 같은 값으로 되돌리면 개인 설정을 지운다**(clear). 그래서 '되돌리기' 버튼도 필요 없다.
     const onOffSeg = (targetKind: string, it: any) => {
       // #4970 — 잠긴 연결 스킬은 스위치가 없다(끌 수 없다). 상태만 말한다.
+      //  #6666 — 워크스페이스가 금지 · 필수로 배정한 것도 본인이 바꿀 수 없다. 스위치 대신 누가 정했는지를 말한다.
+      if (it.policy) return el('div', { class: 'hrow-act' },
+        el('div', { class: 'sw-labels' },
+          el('span', { class: 'sw-state' + (it.policy === 'require' ? ' on' : ''), text: it.policy === 'require' ? '항상 켜짐' : '꺼짐' }),
+          el('span', { class: 'sw-note' }, ...uiText(it.policy === 'require' ? '워크스페이스가 필수로 정함' : '워크스페이스가 금지함'))));
       if (it.locked) return el('div', { class: 'hrow-act' },
         el('div', { class: 'sw-labels' },
           el('span', { class: 'sw-state on', text: '항상 켜짐' }),

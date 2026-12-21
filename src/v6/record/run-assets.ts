@@ -6,7 +6,7 @@ import { agentVisible, combineVisible, effectiveVisible, type HarnessRule } from
 import { listOrgHarnessAssets, listAssetPrefs } from "../../org/store/harness-assets.js";
 import { listOrgHooks } from "../../org/store/hooks.js";
 import { listSections } from "../../org/store/sections.js";
-import { ruleKey, rulesFor, type RuleAssetKind } from "../../org/store/harness-rules.js";
+import { listHarnessRules, ruleKey, rulesFor, toolRulesOf, type RuleAssetKind } from "../../org/store/harness-rules.js";
 import type { PolicyAsset } from "../../agent-runtime/contract.js";
 
 const KINDS: readonly RuleAssetKind[] = ["opening", "skill", "subagent", "command", "hook"];
@@ -47,4 +47,20 @@ export async function runAssetsOf(agent: { key: string; isDefault: boolean }, me
   }
   //  짝훅(위험 통제)이 함께 실리지 않는 스킬은 뺀다 — 통제 없이 절차만 실리지 않게.
   return out.filter((a) => { const h = needsHook.get(ruleKey(a.kind, a.id)); return !h || seen.has(ruleKey("hook", h)); });
+}
+
+export interface AgentAssetRow { kind: Candidate["kind"]; id: string; label: string; description: string; on: boolean; rule: HarnessRule | null; own_rule: HarnessRule | null; own: boolean; some_members: boolean }
+/**
+ * 설정 화면이 보이는 «이 에이전트가 받는 것» — 받을 수 있는 자산 전부와 지금 받는지. 본문은 싣지 않는다. 다른 에이전트의 것 · 모두에게 꺼 둔 것은 빠진다.
+ *  rule 은 지금 먹는 규칙, own_rule 은 이 에이전트에게 직접 적은 규칙이다 — 둘이 다르면 «모두 · 에이전트 전체» 에 적은 규칙이 정한 것이다.
+ */
+export async function agentAssets(agent: { key: string; isDefault: boolean }): Promise<{ assets: AgentAssetRow[]; tools: { on: string[]; forbid: string[] } }> {
+  const [list, rules, direct, tools] = await Promise.all([candidates(null), rulesFor({ agent: agent.key }, KINDS), listHarnessRules({ subject: { kind: "agent", id: agent.key } }), toolRulesOf({ agent: agent.key })]);
+  const own = new Map(direct.map((r) => [ruleKey(r.asset_kind, r.asset_id), r.rule]));
+  const assets = list.filter((c) => c.enabled && (c.owner === null || c.owner === agent.key)).map((c): AgentAssetRow => {
+    const k = ruleKey(c.kind, c.id), rule = rules.get(k) ?? null;
+    return { kind: c.kind, id: c.id, label: c.label, description: c.description, rule, own_rule: own.get(k) ?? null, own: c.owner !== null, some_members: !!c.targetMembers?.length,
+      on: agentVisible({ enabled: c.enabled, targetMembers: c.targetMembers, owner: c.owner, agent: agent.key, isDefault: agent.isDefault, rule }) };
+  });
+  return { assets, tools };
 }

@@ -16,6 +16,8 @@ import { decideFromInbox, grantsFor, pendingFor, revokeGrant } from "../v6/recor
 import { requestAccess } from "../v6/record/policy.js";
 import { agentAccounts, executionAvailability } from "../v6/record/agent-account.js";
 import { hasPersonalUse, setPersonalUse } from "../v6/record/run-store.js";
+import { agentAssets } from "../v6/record/run-assets.js";
+import { readDefaultAgent } from "../v6/record/default-agent.js";
 import type { AccountRef, AccountUse, AgentAccountView, ApprovalChoice } from "../agent-runtime/contract.js";
 
 async function requireOn(): Promise<void> {
@@ -142,6 +144,21 @@ const personalUseSet: Capability = {
   },
 };
 
+const assets: Capability = {
+  name: "agent_assets",
+  title: "에이전트가 받는 자산",
+  description: "이 에이전트의 세션 · 실행에 실리는 시작 문구 · 스킬 · 서브에이전트 · 커맨드 · 훅과, 받을 수 있지만 지금은 꺼진 것을 돌려준다(본문은 빼고). 배정은 org_harness_rule_set 으로 바꾼다.",
+  scope: "memory", mutates: false,
+  input: { agent: z.string().max(40).optional().describe("에이전트 key") },
+  expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/record/agents/:agent/assets"], parse: (req) => ({ agent: req.params?.agent }) }] },
+  handler: async (input: { agent?: unknown }, user: LivelyUser) => {
+    await requireOn();
+    requirePerson(user);
+    const a = await agentRow(str(input.agent));
+    return { agent: a.key, ...(await agentAssets({ key: a.key, isDefault: (await readDefaultAgent())?.id === a.id })) };
+  },
+};
+
 // ── 실행 계정 ──────────────────────────────────────────────────────────────────────────────
 const USES: ReadonlySet<string> = new Set(["own_requests", "own_schedules"]);
 const usesOf = (v: unknown): AccountUse[] => {
@@ -231,7 +248,7 @@ const accountRevoke: Capability = {
   },
 };
 
-export const agentAccessCapabilities: Capability[] = [accessRequest, accessView, accessDecide, accessRevoke, personalUse, personalUseSet, account, accountSet, accountConsent, accountRevoke];
+export const agentAccessCapabilities: Capability[] = [accessRequest, accessView, accessDecide, accessRevoke, personalUse, personalUseSet, assets, account, accountSet, accountConsent, accountRevoke];
 
 //  에이전트 기록이 꺼진 워크스페이스의 도구 목록에는 없다(기록 도구와 같은 문).
 addToolGate([ACCESS_TOOL], agentRecordEnabled);

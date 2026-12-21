@@ -652,3 +652,12 @@ a.wikicat-owner:hover { text-decoration: underline; }
 .liv-sum .liv-ic { width: 16px; height: 16px; padding: 2px; border-radius: 99px; background: var(--liv-fill); color: var(--on-mint-fill); flex: none; }
 .liv-sum b { font-weight: 800; }
 @media (max-width: 640px) { .liv-sum { margin-left: 0; } }   /* 좁은 화면에서는 다음 줄로 접히므로 왼쪽을 제목에 맞춘다 */
+
+/* 팀 · 에이전트별 배정(#6666 · admin-harness-rules.ts) */
+.hr-box { display: flex; flex-direction: column; gap: 10px; }
+.hr-list { display: flex; flex-direction: column; gap: 6px; }
+.hr-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hr-row > b { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hr-row > .btn { margin-left: auto; flex: none; }
+.hr-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.hr-add > select { min-width: 180px; }
