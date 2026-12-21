@@ -41,7 +41,7 @@ async function exercise(breatheUrl) {
     return json({});
   };
   const tick = () => new Promise(resolve => setTimeout(resolve, 50));
-  //  고정 대기(tick)로 되돌리지 마라 — 가상 시계는 앞 단계가 끝나기를 기다려 주지 않아, CI 에서 tick 뒤에도 로그인 확인 창이 아직 없었다.
+  //  상태를 기다리는 자리를 고정 대기(tick)로 되돌리지 마라 — 가상 시계는 앞 단계가 끝나기를 기다려 주지 않아, CI 에서 tick 뒤에도 로그인 확인 창이 아직 없었다.
   //   다음 단계가 기대는 상태를 조건으로 기다리고, 기다릴 때마다 실시간 요청을 끼워 가상 시계를 붙잡는다(headless-chrome BREATHE_URL).
   const until = async (what, ok) => {
     for (let i = 0; i < 200; i++) {
