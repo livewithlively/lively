@@ -911,9 +911,10 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2-home-cards .v2-pg--rail .v2-app-inst--has-menu .v2-app-inst-pin:not(.on) { grid-column: -3; }
 .v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu:is(:hover, :focus-within) .v2-app-inst-pin,
 .v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu:has(.v2-app-inst-more[open]) .v2-app-inst-pin { display: inline-grid; }
-/* 남의 세션 줄(한 줄 구조)의 얼굴은 상태점 칸 **앞**에 제 칸을 연다 — 두 칸은 끝에서 세므로 그대로다. */
+/* 남의 세션 줄(한 줄 구조)의 얼굴은 상태점 칸 **앞**에 제 칸을 연다 — 두 칸은 끝에서 세므로 그대로다.
+   얼굴은 손을 얹어도 · 지금 연 줄이어도 그대로 선다(40-v2 는 압정이 얼굴 위에 겹치던 시절이라 숨겼다 — 여기선 칸이 따로다). */
 .v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu:has(> .v2-app-inst-face1) { grid-template-columns: minmax(0, 1fr) auto 22px 22px; }
-.v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu .v2-app-inst-face1 { grid-column: -4; margin-left: 0; }
+.v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu .v2-app-inst-face1 { grid-column: -4; margin-left: 0; visibility: visible; }
 /* 오른쪽 여백 8px 고정 — 카드 머리의 점 · 압정이 이 값으로 같은 세로선을 잡는다(아래 머리 규칙). 터치 화면의 32px(50-mobile)는
    절대위치 × 몫이었는데, 이 줄은 단추가 전부 칸 안이라 필요 없다. */
 .v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu { padding-right: 8px; }
@@ -959,6 +960,8 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
   .v2-home-cards .v2-pg--rail .v2-app-inst--has-menu .v2-app-inst-pin.on { grid-column: -3; }
   .v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu .v2-app-inst-more { display: block; }
   .v2-home-cards .v2-pg--rail .v2-app-inst--has-menu:has(.v2-app-inst-pin.on) .v2-app-inst-st { visibility: hidden; }
+  /*  지금 연 줄(.on)은 위 «점을 도로 세운다» 규칙(.on:not(:hover):not(:focus-within))이 더 세다 — 그 줄도 압정이 점 칸이라 점이 압정 위에 겹친다. 한 단 더 세게 누른다. */
+  .v2-home-cards .v2-pg--rail .v2-app-inst--has-menu.on:has(.v2-app-inst-pin.on):not(:hover):not(:focus-within) .v2-app-inst-st { visibility: hidden; }
   .v2-home-cards .v2-pg--rail .v2-app-inst--pinmenu:not(:focus-within) .v2-app-inst-pin:not(.on) { display: none; }
 }
 /* 손가락 태블릿 — 머리 압정의 누르는 면은 종전처럼 28px(51-tablet). 가운데는 같은 세로선에 둔다(13+11 = 10+14 · 39+11 = 36+14). */
