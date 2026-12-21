@@ -7516,7 +7516,7 @@
   "rest": [
    "POST /api/ui/org/messenger/install"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "24622fd6c6d2f587"
  },
  {
   "name": "org_messenger_install_complete",
@@ -7526,7 +7526,7 @@
   "rest": [
    "POST /api/ui/org/messenger/install-complete"
   ],
-  "input_hash": "64cd3ec5b4f53846"
+  "input_hash": "48e25bcb4759dc5a"
  },
  {
   "name": "org_messenger_contacts",
