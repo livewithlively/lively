@@ -123,8 +123,9 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   });
   //  #6666 배정된 시작 문구 · 도구. 배정하지 않았으면 지시도 도구도 종전 그대로다 — 기본 에이전트만 «모두에게 가는 문구» 를 배정 없이 받는다.
   //   구성원이 아직 없는 롤 창이면 싣지 않는다.
-  const asker: Asker = o.trigger === "schedule" || o.bridge?.signal || (o.trigger === "now" && !o.wokenBy) ? "itself"
-    : o.trigger === "now" ? { member: o.wokenBy! } : o.requester && !o.bridge?.external ? { member: o.requester } : "outside";
+  //   맡긴 쪽 — 정해 둔 업무는 에이전트 자신의 것이다(만든 변경안을 책임자가 판정했다). 봇 글이 깨운 신호는 누가 썼는지 모르므로 구성원이 맡긴 일로 보지 않는다.
+  const asker: Asker = o.trigger === "schedule" || (o.trigger === "now" && !o.wokenBy) ? "itself"
+    : o.trigger === "now" ? { member: o.wokenBy! } : o.requester && !o.bridge?.external && !o.bridge?.signal ? { member: o.requester } : "outside";
   const { openings, assignedTools } = memberId ? await assignedTo(key, Number(a.id), RUN_INSTRUCTIONS_MAX - composed.text.length - 2, { asker, memberId }) : NOTHING_ASSIGNED;
   const text = openings ? `${composed.text}\n\n${openings}` : composed.text, feedbackIds = composed.feedbackIds;
   //  #5827 4단계 — 그 에이전트의 기억(주인 라벨 지식 — 에이전트 구성원이 볼 수 있는 것) · 스킬(주인 라벨 하네스 자산)을 지시 끝에 싣는다.
@@ -327,7 +328,9 @@ const AGENT_TOOL_DENY: readonly RegExp[] = [
 const WORKSPACE_READ_RE = /^(org|cron|collect|feed_target)_|^(shared_folder_acl_get|deleted_list)$/;
 //  부르는 사람 자신의 연결 · 실행을 보거나, 사람이 누를 링크 · 화면을 돌려주는 것 — 에이전트에게는 뜻이 없다.
 const WORKSPACE_READ_SKIP: ReadonlySet<string> = new Set(["org_app_ui", "org_slack_app_manifest", "org_outlook_admin_consent", "org_connect_registration", "org_collect_scope_options", "org_github_connect_status",
-  "org_liv_answers", "org_mcp_server_presets", "org_http_tool_presets", "org_asset_prefs", "collect_claude_run_get"]);
+  "org_liv_answers", "org_mcp_server_presets", "org_http_tool_presets", "org_asset_prefs", "collect_claude_run_get", "collect_unit_find", "org_app_activity", "org_classifier_list",
+  //   상태와 목록이 아니라 담긴 내용이 나온다(실행 로그 · 자료 표본 · 채널 이름 · 사람의 외부 계정) — 에이전트의 답은 그 채널에 있는 사람이 모두 본다.
+  "org_connector_run_log", "org_auto_run_detail", "org_distiller_preview", "org_distiller_category_preview", "org_source_channels", "org_manager_findings", "org_connector_members"]);
 /** reads 는 읽기만 하는 도구인가(mcp-surface 의 mutates === false). 모르면 넘기지 않는다 — 워크스페이스 설정 묶음은 읽기로 확인된 것만 연다. */
 export function agentToolAllowed(name: string, reads = false): boolean {
   if (isAppContextTool(name)) return false;

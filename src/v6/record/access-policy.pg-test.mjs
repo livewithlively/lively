@@ -545,7 +545,7 @@ try {
   const EVERYDAY = ["project_list_v6", "project_get_v6", "project_create_v6", "task_create_v6", "task_set_status_v6", "knowledge_save", "source_list", "team_list", "org_members", "cron_list", "org_pipeline_overview"];
   const PERSON_ONLY = /^(me_|session_|browser_|vault_|app_|store_|run_|delegate_|broker_|agent_job_|preview_env_|workspace_|bridge_|notify_|slack_)|(_delete|_purge|_trash|_restore|_remove|_upsert)(_v6)?$|^(cron_set|cron_run_now|category_create|category_update|nas_manage|project_set_(members|access)_v6|org_[a-z_]+_set)$/;
   const rl1 = await open({ ws: W2, conv: "l1", run: "l1" });
-  chk("★ L1 켬이 기본이다 — 아무것도 하지 않은 워크스페이스의 리브가 프로젝트 · 태스크 · 지식 쓰기 · 자료 · 사람 목록 · 설정 보기까지 가진다", EVERYDAY.every((t) => rl1.r.policy.tools.includes(t)), EVERYDAY.filter((t) => !rl1.r.policy?.tools?.includes(t)));
+  chk("★ L1 켬이 기본이다 — 아무것도 하지 않은 워크스페이스의 리브가 프로젝트 · 태스크 · 지식 쓰기 · 자료 · 사람 목록 · 설정 보기까지 가진다", EVERYDAY.every((t) => rl1.r.policy.tools.includes(t)) && !["file_url", "knowledge_set_wiki", "knowledge_set_lifecycle", "project_archive_v6"].some((t) => rl1.r.policy.tools.includes(t)), EVERYDAY.filter((t) => !rl1.r.policy?.tools?.includes(t)));
   chk("★ L1 지우기 · 누가 보는지 · 설정 바꾸기 · 본인의 것 · 바깥에 쓰기 · 다른 실행 띄우기는 없다", !rl1.r.policy.tools.some((t) => PERSON_ONLY.test(t)), rl1.r.policy.tools.filter((t) => PERSON_ONLY.test(t)));
   await inW(W1, () => upsertMember({ id: "newbie", display_name: "새 사람" }, "pgt")); await inW(W1, () => upsertMember({ id: "visitor", display_name: "손님", role: "guest" }, "pgt"));
   await own.query(`UPDATE org_member SET role = 'guest', grants = '{}'::jsonb WHERE id = 'visitor'`);   // 이 시험은 구성원 표가 워크스페이스 공용이라 저장 함수가 역할 칸을 못 찾는다
@@ -558,6 +558,8 @@ try {
   const listedP = await callIt(tl2, "project_list_v6", {}), madeP = await callIt(tl2, "project_create_v6", { name: "리브가 만든 것", list_id: area.id }), pid = Number(madeP.json?.project?.id), madeT = await callIt(tl2, "task_create_v6", { projectId: pid, name: "할 일 하나" });
   (await import(`${D}/v6/visibility.js`)).invalidateVisibilityCache();
   const seen2 = await inW(W1, async () => [(await access.resourceSeenBy(`project:${pid}`, "u1")).ok, (await access.resourceSeenBy(`project:${pid}`, "u2")).ok]), by2 = (await sql(W1, `SELECT created_by FROM project WHERE id = $1`, [pid]))[0]?.created_by;
+  const askArchive = await ask(rl2.id, "project_archive_v6", "");
+  chk("★ L1 저절로 주지 않는 것은 책임자에게 청할 수 있다", askArchive.effect === "approval_required" && J(askArchive.approvers.map((x) => x.memberId)) !== J(["u1"]), askArchive);
   chk("★ L2 허락 없이 정말 된다 — 목록을 보고, 프로젝트와 태스크를 제 이름으로 만든다", listedP.ok && madeP.ok && madeT.ok && by2 === rl2.r.policy.agent.memberId, [listedP.ok, madeP.ok, madeT.text.slice(0, 300), by2]);
   chk("★ L2 에이전트가 만든 프로젝트는 맡긴 사람도 · 다른 구성원도 본다(#5827 — 에이전트가 한 일은 모두 본다)", J(seen2) === J([true, true]), seen2);
   const savedK = await callIt(tl2, "knowledge_save", { name: "liv-saved", title: "리브가 적은 것", body_md: "본문입니다", category: "ltest", type: "reference" });
@@ -596,6 +598,7 @@ try {
   await sql(W1, `INSERT INTO org_mcp_server(name, transport, url, enabled, mode, scope, level, tools_snapshot, auth_mode, auth_kind) VALUES
     ('wiki', 'http', 'https://unreachable.invalid/mcp', true, 'proxy', 'items', 'L1', '[{"name":"search_pages"},{"name":"create_page"},{"name":"frobnicate"}]', NULL, NULL),
     ('mine', 'http', 'https://unreachable.invalid/mcp', true, 'proxy', 'items', 'L1', '[{"name":"list_things"}]', 'oauth', 'wiki_oauth'), ('off', 'http', 'https://unreachable.invalid/mcp', false, 'proxy', 'items', 'L1', '[{"name":"list_off"}]', NULL, NULL)`);
+  await inW(W1, () => setMemberSecret(GW, "wiki_oauth", "", { secret: "not-a-real-credential-oauth" }, "boss"));   // 공용 칸에 자격이 있어도 사람마다 로그인하는 서버는 부를 때 그 칸을 쓰지 않는다
   const rl8 = await open({ conv: "l8" }), tl8 = await token(rl8.id), ext8 = rl8.r.policy.tools.filter((t) => t.startsWith("ext__")), call8 = await callIt(tl8, "ext__wiki__search_pages", {});
   chk("★ L8 외부 도구 서버도 같다 — 켜진 서버의 읽는 도구만 · 사람마다 로그인하는 서버는 빼고", J(ext8) === J(["ext__wiki__search_pages"]) && /프록시 호출 실패/.test(call8.text), [ext8, call8.text]);
   await sql(W1, `DELETE FROM org_mcp_server WHERE name IN ('wiki','mine','off')`);

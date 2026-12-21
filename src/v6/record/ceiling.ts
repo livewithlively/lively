@@ -47,6 +47,7 @@ export interface Ceiling {
 
 /** 기본 에이전트가 사람의 기본으로 갖는 것 — 다른 에이전트 · 꺼 둔 워크스페이스면 없다. */
 async function defaultsOf(agent: Row, run: Pick<RunRow, "requester" | "identity">, only?: string): Promise<MemberTools> {
+  if (only && Array.isArray(agent.tools) && (agent.tools as string[]).includes(only)) return { own: new Set(), shared: new Set() };   // 손발에 이미 있다 — 더 셀 것이 없다
   const d = await readDefaultAgent();
   return d?.likeMember && d.id === Number(agent.id) ? memberTools({ asker: askerOf(run.requester), as: run.identity, only }) : { own: new Set(), shared: new Set() };
 }
