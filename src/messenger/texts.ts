@@ -67,7 +67,7 @@ export const TASK_SKIPPED = "앞서 시작한 같은 일이 아직 끝나지 않
 export function taskMissed(code: string): string {
   const account = accountText(code);
   const why = account !== null && account !== SORRY ? account
-    : code === "limit" ? "이 자리에 밀린 일이 많아요. 끝난 뒤 다시 시켜 주세요."
+    : code === "limit" ? "지금 받을 수 있는 일의 수를 넘었어요. 나중에 다시 시켜 주세요."
     : SAID_TO_REQUESTER.has(code) || code === "bad_input" ? "라이블리의 에이전트 설정을 확인해 주세요." : "잠시 뒤 다시 시켜 주세요.";
   return `이번 일을 시작하지 못했어요. ${why}`;
 }

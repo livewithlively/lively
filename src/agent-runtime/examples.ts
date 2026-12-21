@@ -42,7 +42,7 @@ export function inbound<K extends InboundKind>(kind: K, payload: InboundPayloads
 }
 
 /** 정기 업무를 맡기는 쪽 — 그 에이전트 자신의 정해 둔 업무다. */
-export const CLOCK: ActorRef = { system: "lively", externalId: "schedule", kind: "automation", memberId: null, standing: "unknown", assurance: "none", displayName: "정해 둔 때" };
+export const CLOCK: ActorRef = { system: "lively", externalId: "agent:liv", kind: "automation", memberId: null, standing: "unknown", assurance: "none", displayName: "정해 둔 때" };
 /** 일 하나 — 안 준 칸은 «리브의 매일 업무 daily 가 정해 둔 때에 깨어났다» 다. */
 export function work(o: Partial<WorkRequest> & { eventId: string; trigger?: WorkTrigger; actor?: ActorRef; createdBy?: string | null; appId?: string | null }): WorkRequest {
   const { trigger, actor, createdBy, appId, ...rest } = o;

@@ -65,6 +65,15 @@ export async function forgetInbound(id: number, db: Db = itemsPool): Promise<voi
 export async function newRunsLastHour(c: Tx, key: string): Promise<number> {
   return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run WHERE requester_key=$1 AND created_at > now() - interval '1 hour'`, [key]))?.n ?? 0);
 }
+/** 지난 하루에 신호(봇 글)로 깨운 그 에이전트의 일. */
+export async function signalsLastDay(c: Tx, agentKey: string): Promise<number> {
+  return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run WHERE work->>'agentKey'=$1 AND requester->>'trigger'='event' AND created_at > now() - interval '1 day'`, [agentKey]))?.n ?? 0);
+}
+/** 지난 하루에 그 연결에서 구성원으로 확인되지 않은 사람들이 맡긴 일(모두 합해서). */
+export async function outsideLastDay(c: Tx, installationId: string): Promise<number> {
+  return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run r JOIN org_agent_conversation v ON v.id=r.conversation_id
+    WHERE v.installation_id=$1 AND r.requester->'actor'->>'standing' IN ('external','unknown') AND r.requester->'actor'->>'kind'='person' AND r.created_at > now() - interval '1 day'`, [installationId]))?.n ?? 0);
+}
 
 // ── 대화 ──────────────────────────────────────────────────────────────────────────────────
 /** 대화를 찾거나 만들고 그 행을 잠근다. 이 잠금이 그 대화의 모든 상태 바꾸기를 한 줄로 세운다. */

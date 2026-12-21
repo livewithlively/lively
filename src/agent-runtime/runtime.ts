@@ -19,7 +19,7 @@ import { SegmentStartError, type SegmentExecutor, type SegmentOutcome } from "./
 import { closedPolicy, currentWorkspaceId } from "./ports.js";
 import {
   approvalAnswerText, choiceAnswerError, choiceAnswerText, choiceAskError, clipContext, composePrompt, composeResume, deliveryBackoffMs, deliveryExpireMs, draftPieces, inId, isRetryable, joinAnswers,
-  mayCarryTranscript, outId, outputOf, pastLines, startBackoffMs, trimAnswers, CHOICE_WAIT_MS, MAX_OPEN_PER_CONVERSATION, PER_HOUR_MEMBER, PER_HOUR_OTHER, START_ATTEMPTS_MAX, type ChoiceAsk,
+  mayCarryTranscript, outId, outputOf, pastLines, startBackoffMs, trimAnswers, CHOICE_WAIT_MS, MAX_OPEN_PER_CONVERSATION, PER_DAY_OUTSIDE, PER_DAY_SIGNAL, PER_HOUR_MEMBER, PER_HOUR_OTHER, START_ATTEMPTS_MAX, type ChoiceAsk,
 } from "./plan.js";
 import * as st from "./store.js";
 import type { ConversationRow, RunRow, SegmentRow, Tx } from "./store.js";
@@ -57,7 +57,8 @@ const spentSeats = (segments: readonly SegmentRow[]): string[] => segments.flatM
 const untouched = (s: SegmentRow): boolean => s.outcome?.status === "failed" && !!s.outcome.seat && s.outcome.touched === false;
 const NOT_READY = "아직 준비 중이에요. 잠시 뒤 다시 보내 주세요.";
 /** 답할 메신저의 자리가 없는 일(정기 업무 · 깨우기)이 도는 자리 — 사건은 실행 기록에만 남는다(live 가 받아 주는 쪽을 꽂는다). */
-const LIVELY = "lively", WORK_INSTALLATION = "lively-work";
+export const LIVELY = "lively";
+const WORK_INSTALLATION = "lively-work";
 const workAudience = (agentKey: string): Audience => ({ scope: "group", placeKey: `lively:work:${agentKey}`.slice(0, KEY_MAX), memberId: null, hasExternal: false });
 const unplaced = (run: Pick<RunRow, "work" | "audience">): boolean => !!run.work && run.audience.placeKey.startsWith("lively:work:");
 const STOPPED = "멈췄어요.";
@@ -171,7 +172,12 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         if (inbound === null) return null;
         const busy = routine === null ? null : await st.openWork(c, agentKey, routine);
         if (busy !== null) { await st.forgetInbound(inbound, c); return { busy }; }
+        const over = trigger === "manual" && requester.actor.kind === "person" ? await overAsked(c, requester.actor, at.installationId)
+          : trigger === "event" && (await st.signalsLastDay(c, agentKey)) >= PER_DAY_SIGNAL ? `이 에이전트가 오늘 신호로 깨어난 횟수가 상한(${PER_DAY_SIGNAL}번)에 닿았어요. 내일 다시 받아요.` : null;
+        if (over) { await st.forgetInbound(inbound, c); return { over }; }
         const conv = await st.openConversation(c, { ...at, kind: "work" });
+        //  이 스레드에 부르지 않고 이어 쓴 글도 이 에이전트가 받는다. 이미 다른 에이전트와 나누던 대화면 그대로 둔다 — 이 일만 이 에이전트가 하고, 대화의 상대는 바뀌지 않는다.
+        if (req.reply && !conv.agent_key) await st.pinAgent(c, conv.id, agentKey);
         const open = await st.openRuns(c, conv.id);
         if (open.length >= MAX_OPEN_PER_CONVERSATION) { await st.forgetInbound(inbound, c); return { full: open.length }; }
         const run = await st.insertRun(c, {
@@ -186,6 +192,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       });
       if (!done) return await duplicateOf(from);
       if ("busy" in done) return { status: "busy", runId: outId("r", done.busy!) };
+      if ("over" in done) return refused("limit", done.over!);
       if ("full" in done) return refused("limit", `이 대화에 아직 끝나지 않은 일이 ${done.full}개 있어요. 끝난 뒤 다시 보내 주세요.`);
       soon(() => d.policy().workTaken(outId("r", done.run), b.brief));
       push(done.conv);
@@ -203,11 +210,19 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     return cancel(c, conv, req);
   }
 
+  /** 이 사람이 더 맡길 수 없으면 그 까닭 — 한 사람의 한 시간 몫, 구성원이 아닌 사람들의 하루 몫(그 연결 전체). */
+  async function overAsked(c: Tx, who: ActorRef, installationId: string): Promise<string | null> {
+    const cap = who.standing === "member" ? PER_HOUR_MEMBER : PER_HOUR_OTHER;
+    if ((await st.newRunsLastHour(c, st.actorKey(who))) >= cap) return `한 시간에 ${cap}번까지 맡길 수 있어요. 잠시 뒤 다시 보내 주세요.`;
+    const outside = who.kind === "person" && (who.standing === "external" || who.standing === "unknown");
+    return outside && (await st.outsideLastDay(c, installationId)) >= PER_DAY_OUTSIDE ? "오늘은 더 받을 수 없어요. 내일 다시 보내 주세요." : null;
+  }
+
   async function newRun(c: Tx, conv: ConversationRow, req: InboundRequest, p: TextPayload): Promise<Handled> {
     const open = await st.openRuns(c, conv.id);
     if (open.length >= MAX_OPEN_PER_CONVERSATION) return { runId: null, result: refused("limit", `이 대화에 아직 끝나지 않은 일이 ${open.length}개 있어요. 끝난 뒤 다시 보내 주세요.`) };
-    const cap = req.actorRef.standing === "member" ? PER_HOUR_MEMBER : PER_HOUR_OTHER;
-    if ((await st.newRunsLastHour(c, st.actorKey(req.actorRef))) >= cap) return { runId: null, result: refused("limit", `한 시간에 ${cap}번까지 맡길 수 있어요. 잠시 뒤 다시 보내 주세요.`) };
+    const over = await overAsked(c, req.actorRef, conv.installation_id);
+    if (over) return { runId: null, result: refused("limit", over) };
     const requester: Requester = { actor: req.actorRef, trigger: "message", createdBy: null, appId: null };
     const asked = p.agentKey?.trim() || conv.agent_key;
     if (p.agentKey?.trim()) await st.pinAgent(c, conv.id, p.agentKey.trim());
@@ -696,6 +711,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     };
     try {
       await st.reopenStuckDecisions();
+      await import("./transfer-control.js").then(m => m.recoverTransfers()).catch(() => logger.warn("이동 복구를 다음 정비로 미룹니다"));
       await each("질문 기한", await st.overdueWaits(), expire);
       await each("구간", await st.openSegments(), (s) => (s.state === "starting" ? relaunch(s.id) : reconcile(s)));
       await each("줄", await st.stalledConversations(), startNext);

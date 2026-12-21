@@ -92,9 +92,9 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.once(sig, () => {
     logger.info({ sig }, "shutdown — attach PTY·앱 worker 정리 후 종료");
     try { killAttachedPtys(); } catch { /* noop */ }
-    //  대화 실행(#6667)과 메신저 대화(#6668)는 하던 걸음을 마치고 차지를 놓는다 — 쥔 채 꺼지면 다음 게이트웨이가 그 답을 1분 넘게 잇지 못한다.
-    void Promise.allSettled([shutdownGatewayWorkers(), shutdownAttachWorkers(), stopMessenger(),
-      import("./agent-runtime/live.js").then((m) => m.stopAgentRuntime()),
+    void Promise.allSettled([shutdownGatewayWorkers(), shutdownAttachWorkers(),
+      stopMessenger(),   // 메신저 대화(#6668) — 답을 보이던 걸음을 마치고 자리를 놓는다. 쥔 채 꺼지면 다음 게이트웨이가 그 답을 1분 넘게 잇지 못한다.
+      import("./agent-runtime/live.js").then((m) => m.stopAgentRuntime()),   // 대화 실행(#6667) — 하던 띄우기 · 보내기를 마치고 차지를 놓는다
     ]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 1_500).unref();
   });
