@@ -21,6 +21,9 @@ export const MAX_OPEN_PER_CONVERSATION = 10;
 /** 한 사람이 한 시간에 새로 맡길 수 있는 일. 구성원이 아닌 사람은 더 낮다. */
 export const PER_HOUR_MEMBER = 60;
 export const PER_HOUR_OTHER = 20;
+/** 하루에 받는 수 — 신호(봇 글)로 깨우는 것은 에이전트마다, 구성원이 아닌 사람의 부탁은 연결마다. 신호가 되풀이되거나 바깥에서 몰려와도 에이전트의 하루 몫을 다 쓰지 못하게. */
+export const PER_DAY_SIGNAL = 300;
+export const PER_DAY_OUTSIDE = 50;
 /** 선택을 기다리는 시간. 승인은 신원 모듈이 준 기한을 쓴다. */
 export const CHOICE_WAIT_MS = 24 * 60 * 60_000;
 /** 띄우기를 다시 해 보는 횟수와 간격(일시 실패만). */

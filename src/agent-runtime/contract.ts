@@ -310,6 +310,11 @@ export interface RunPolicy {
 
 /** 그 실행의 신원에 배정된 스킬 하나. B 가 실행 환경에 파일로 깔고, 모델은 설명을 보고 필요할 때 본문을 읽는다. */
 export interface RunSkill { id: string; description: string; body: string }
+/**
+ * 컴퓨터를 쓰는 실행(setup.builtin)에 더 까는 것 — 그 신원에 배정된 서브에이전트 · 커맨드 · 훅.
+ *  files 의 path 는 이 구간만의 빈 설정 폴더 기준이다(agents/<id>.md · commands/<id>.md · hooks/<이름>). hooks 는 하네스 설정의 hooks 칸 그대로이고, 명령은 "$CLAUDE_CONFIG_DIR/hooks/…" 로 적는다.
+ */
+export interface RunKit { files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null }
 
 /** 정해 둔 업무(리듬) · 깨우기의 할 일 — 실행에 넣을 첫 말(이번에 처음 전하는 피드백 포함). */
 export interface WorkBrief { title: string; text: string; timeoutMin: number | null; feedbackIds: number[] }
@@ -357,6 +362,8 @@ export interface PolicyPort {
   mintRunToken(input: { runId: string; ttlSec: number; grantId?: string }): Promise<{ token: string; tokenHash: string }>;
   /** 그 실행의 신원에 배정된 스킬 — 판이 뜰 때마다 다시 묻는다. 금지된 것과 이 환경에서 통제할 수 없는 것은 오지 않는다. */
   runSkills(runId: string): Promise<RunSkill[]>;
+  /** 서브에이전트 · 커맨드 · 훅 — 컴퓨터를 쓰는 실행의 판이 뜰 때마다 묻는다. 없으면 깔지 않는다. */
+  runKit?(runId: string): Promise<RunKit>;
   /**
    * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
    *  아무것도 바꾸지 않는다. 실행이 접수되면 workTaken 으로 알린다.
