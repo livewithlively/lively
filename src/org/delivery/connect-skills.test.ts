@@ -878,7 +878,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 
   const order = [
     "`team_onboarding.slack_app.create_url`", "워크스페이스는 사람이 고른다", "[Create] 는 당신이 누른다", 'browser_capture_secret { target:"slack_bridge_app" }',
-    "설치의 [허용] 은 사람이 누른다", 'browser_capture_secret { target:"slack_bridge_bot" }', "바깥 사람 요청을 알리고 동의를 한 번 받는다",
+    "설치의 [허용] 도 당신이 누른다", 'browser_capture_secret { target:"slack_bridge_bot" }', "바깥 사람 요청을 알리고 동의를 한 번 받는다",
     "채널을 고르고 봇을 초대한다", "`org_team_onboarding_run {", "`status.connected`", "@리브 로 불러 보세요. 가입하지 않은 팀원도",
   ];
   let last = -1;
@@ -889,7 +889,16 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
     last = i;
   }
   assert.match(sec, /2\. \*\*워크스페이스는 사람이 고른다\.\*\*[^\n]*`browser_handoff`/, "S17b 워크스페이스 고르기는 넘긴다");
-  assert.match(sec, /5\. \*\*설치의 \[허용\] 은 사람이 누른다\.\*\*[^\n]*`browser_handoff`/, "S17b 설치 허용은 넘긴다");
+  //  (#6584 5판 08 · 원준 2026-12-21) 설치의 [허용] 은 AI 가 누른다 — 어디에 설치할지는 2에서 사람이 골랐다. 누르기 전에 앱 이름과 워크스페이스를 읽어 확인하고,
+  //   다른 워크스페이스가 골라져 있거나 · 앱 이름이 다르거나 · 관리자 승인이 필요하면 누르지 않는다.
+  assert.match(sec, /2\. \*\*워크스페이스는 사람이 고른다\.\*\*[^\n]*`browser_handoff`[^\n]*설치하는 것까지 제가 이어서 할게요/, "★ S17b 워크스페이스를 고를 때 «설치는 이어서 한다» 를 알리지 않는다");
+  const install = sec.slice(sec.indexOf("5. **설치의 [허용] 도 당신이 누른다.**"), sec.indexOf("6. **봇 토큰을 저장한다.**"));
+  assert.match(install, /`browser_read` 로 읽어 두 가지를 확인한다: 설치하는 앱의 이름이 «리브» 이고, 설치되는 워크스페이스가 2에서 사람이 고른 그 워크스페이스다/, "★ S17b 누르기 전에 앱 이름 · 워크스페이스를 확인하지 않는다");
+  assert.match(install, /\[허용\]\(Allow\)을 `browser_act` 로 누른다/, "S17b 설치 허용을 AI 가 누르지 않는다");
+  assert.match(install, /다른 곳이 골라져 있으면 누르지 않는다 — `browser_handoff` 로 넘긴다/, "★ S17b 다른 워크스페이스여도 누른다");
+  assert.match(install, /앱 이름이 «리브» 가 아니거나[^\n]*누르지 않고[^\n]*`browser_handoff`/, "★ S17b 다른 앱이어도 누른다");
+  assert.match(install, /그 밖의 권한\(관리자 · 삭제\)이 보이면 누르지 않고 넘긴다/, "★ S17b 절차에 없는 권한이어도 누른다");
+  assert.match(install, /«관리자 승인이 필요합니다» 가 나오면[^\n]*`outcome:"skipped"`[^\n]*승인 요청을 당신이 보내지 않는다/, "★ S17b 관리자 승인 요청을 AI 가 보낸다");
   assert.match(sec, /3\. \*\*\[Create\] 는 당신이 누른다\.\*\*[^\n]*`browser_act`/, "S17b [Create] 는 AI 가 누른다");
   assert.match(sec, /`connections:write`/, "S17b 앱 수준 토큰의 권한");
   assert.match(sec, /채널 이름을 대고 한 번 확인받은 뒤[^\n]*`\/invite @리브`/, "★ S17b 초대 전에 채널 이름을 대고 확인받지 않는다");
