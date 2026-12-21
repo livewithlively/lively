@@ -4943,7 +4943,7 @@
   "rest": [
    "POST /api/ui/org/bridge"
   ],
-  "input_hash": "82234e0d6e06899e"
+  "input_hash": "f454a233584edfbf"
  },
  {
   "name": "org_bridge_remove",
@@ -7387,5 +7387,55 @@
    "POST /api/ui/record/scrum/slack/publish/resolve"
   ],
   "input_hash": "6e7bd7bbd1219668"
+ },
+ {
+  "name": "org_messenger_install",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/messenger/install"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_messenger_install_complete",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/messenger/install-complete"
+  ],
+  "input_hash": "64cd3ec5b4f53846"
+ },
+ {
+  "name": "org_messenger_contacts",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/messenger/contacts"
+  ],
+  "input_hash": "016af9841b6cfe22"
+ },
+ {
+  "name": "org_messenger_contact_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/messenger/contact"
+  ],
+  "input_hash": "defc5b235392be79"
+ },
+ {
+  "name": "me_messenger_link",
+  "scope": null,
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/messenger-link"
+  ],
+  "input_hash": "ef07103ab10bd8f2"
  }
 ]

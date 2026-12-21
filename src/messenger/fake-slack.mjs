@@ -1,6 +1,7 @@
 // 시험 전용 — 가짜 슬랙 Web API(#6668). 글 · 이어 쓰기 · 처리 중 표시 · 본인에게만 보이는 글을 기억해 «사람 눈에 무엇이 남았나» 를 잰다.
 //  문서에 적힌 규칙만 흉내 낸다(이어 쓰는 글은 고칠 수 없다 · 닫힌 글에는 이어 쓸 수 없다 …). 진짜 슬랙에서 확인한 것이 아니다.
 import http from "node:http";
+import { WebSocketServer } from "ws";
 
 export class FakeSlack {
   constructor() {
@@ -47,12 +48,25 @@ export class FakeSlack {
         return send(200, out);
       });
     });
+    //  소켓 모드 — apps.connections.open 이 준 주소로 게이트웨이가 붙는다.
+    this.sockets = [];
+    this.wss = new WebSocketServer({ server: this.server });
+    this.wss.on("connection", (ws, req) => {
+      const c = { ws, app: new URL(req.url, "http://x").searchParams.get("app_id"), acks: [] };
+      this.sockets.push(c);
+      ws.on("message", (m) => { const j = JSON.parse(String(m)); if (j.envelope_id) c.acks.push(j.envelope_id); });
+      ws.on("close", () => { this.sockets = this.sockets.filter((x) => x !== c); });
+      ws.send(JSON.stringify({ type: "hello", num_connections: 1, connection_info: { app_id: c.app } }));
+    });
     await new Promise((ok) => this.server.listen(0, "127.0.0.1", ok));
     this.base = `http://127.0.0.1:${this.server.address().port}/api`;
   }
-  async stop() { this.server.closeAllConnections?.(); await new Promise((ok) => this.server.close(ok)); }
+  /** 소켓으로 이벤트 하나를 보낸다(슬랙이 보내는 꼴). */
+  push(app, payload, type = "events_api") { const id = `env-${++this.seq}`; this.sockets.find((x) => x.app === app).ws.send(JSON.stringify({ envelope_id: id, type, payload, accepts_response_payload: false })); return id; }
+  async stop() { for (const c of this.sockets) c.ws.terminate(); this.wss.close(); this.server.closeAllConnections?.(); await new Promise((ok) => this.server.close(ok)); }
 
   answer(method, token, b) {
+    if (method === "apps.connections.open") return this.apps?.[token] ? { ok: true, url: `ws://127.0.0.1:${this.server.address().port}/?app_id=${this.apps[token]}` } : { ok: false, error: "invalid_auth" };
     const bot = this.bots[token];
     if (!bot) return { ok: false, error: "invalid_auth" };
     const find = (ts = b.ts) => this.msgs.find((m) => m.channel === b.channel && m.ts === ts && !m.deleted);

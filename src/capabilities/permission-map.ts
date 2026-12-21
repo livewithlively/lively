@@ -152,7 +152,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "vis_axis_list", "vis_axis_set", "project_access_set", "project_access_existing",
     "project_access_existing_close", "org_app_job_set", "managed_session_list", "managed_session_set", "managed_session_delete",
     "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "org_context_job_session_login_set", "org_connect_route_set", "stack_profile_set",
-    "stack_profile_delete", "tool_usage_stats", "org_slack_bridges", "org_slack_bridge_set", "org_slack_bridge_remove", "org_bridges", "org_bridge_set", "org_bridge_remove", "org_app_grant_set",
+    "stack_profile_delete", "tool_usage_stats", "org_slack_bridges", "org_slack_bridge_set", "org_slack_bridge_remove", "org_bridges", "org_bridge_set", "org_bridge_remove", "org_messenger_install", "org_messenger_contacts", "org_messenger_contact_set", "org_app_grant_set",
     "org_app_credentials", "org_app_credential_set", "org_app_credential_remove",   // 앱 자격 — 금고 칸을 한 앱의 서버에 빌려준다
     "org_app_install", "app_edit_policy_set", "app_owner_set", "org_app_remove", "app_data_snapshots", "app_data_restore", "app_archives",
     "app_archive_clear", "app_folder_archives", "app_folder_archive_clear", "app_folder_restore", "app_folder_orphans_archive", "app_sql_stats",
@@ -164,7 +164,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   secrets: [
     "org_tokens", "org_token_mint", "org_session_mint", "org_git_credential_get", "org_git_credential_set", "org_git_credential_delete",
     "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set",
-    "org_credential_delete", "org_slack_oauth_complete", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
+    "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
     "org_outlook_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
   ],
   // 커스텀 훅 · AI 도구 정의 · 하네스 자산
