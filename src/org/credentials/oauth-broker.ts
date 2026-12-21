@@ -315,12 +315,19 @@ async function fireAppConnected(app: ConnectedApp, memberId: string, chooseRepos
 }
 
 // 설치 결과 → 금고. 유저 토큰 → 그 사람의 금고(A/B 어댑터가 읽는 슬롯). 봇 토큰 → 조직 슬롯(수집기 봇 모드가 읽는다, team_id 로 구분).
-async function saveSlackInstall(p: StatePayload, authKind: string, install: SlackInstall, actor?: string): Promise<void> {
+async function saveSlackInstall(p: Pick<StatePayload, "m" | "k">, authKind: string, install: SlackInstall, actor?: string): Promise<void> {
   const slots = slackInstallToSlots(install);
   await setMemberSecret(memberOwner(p.m), authKind, p.k, { secret: slots.user.secret, meta: slots.user.meta }, actor ?? "oauth");
   if (slots.bot) await setMemberSecret(GATEWAY_OWNER, SLACK_BOT_KIND, slots.bot.scopeKey, { secret: slots.bot.secret, meta: slots.bot.meta }, actor ?? "oauth");
   await fireAppConnected("slack", p.m);   // 직결 콜백 · 중계 완료 둘 다 이 함수로 온다(갱신 경로 없음)
 }
+/** 통합 설치의 개인 자료는 기존 슬랙 연결과 같은 저장 위치와 연결 알림을 사용한다. */
+export async function prepareSlackDataInstall(member: string): Promise<(install: SlackInstall) => Promise<void>> {
+  const srv = await loadProxyServer("slack");
+  if (!isSlackOAuthKind(srv.authKind)) throw new Error("슬랙 자료 연결 설정을 확인해 주세요.");
+  return install => saveSlackInstall({ m: member, k: srv.scopeKey }, srv.authKind, install, member);
+}
+
 async function finishSlackConsent(p: StatePayload, srv: { authKind: string }, code: string, redirectUrl: string, actor?: string): Promise<void> {
   const client = await loadOAuthClient(srv.authKind);
   if (!client?.client_id || !client.client_secret) throw new Error("Slack 앱 client 가 없어 토큰을 교환할 수 없습니다(연결 도중 설정이 지워졌습니다).");

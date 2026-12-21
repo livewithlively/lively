@@ -73,6 +73,7 @@
 - `browser_status` 의 `connected` 가 false 면 이 절은 할 수 없다(슬랙 앱 화면을 당신이 조작해야 한다) — «데스크톱 앱의 가져오기에서 이어서 할 수 있어요» 한 줄로 알리고 `outcome:"skipped"` 로 끝낸다.
 - 이 절은 공통 규칙 «외부 앱에 쓰지 않는다» 의 예외다. 사람이 동의한 뒤에 슬랙에 앱을 만들고, 고른 채널에 봇을 초대하고, 첫 인사 한 번을 올린다. 그 밖의 글은 쓰지 않는다.
 - 토큰 값은 읽지 않고, 대화 · 진행 메모 · 도구 입력 어디에도 쓰지 않는다. 저장은 `browser_capture_secret` 만 쓴다(공통 «브라우저로 대신 한다» 6).
+- **통합 설치** — `team_onboarding.slack_app.unified`가 true이고 사람이 자료와 대화를 함께 연결하기로 했으면 위 «연결» 1의 `me_oauth_connect` 대신 `org_messenger_install { with_data:true }`를 한 번 부른다. 두 권한을 함께 요청한다고 알린다. 워크스페이스 선택과 허용은 사람이 한다. 이미 설치됐으면 다시 요청하지 않는다. 자료 연결을 건너뛰면 `with_data`를 보내지 않는다.
 - **이 절이 있는 워크스페이스에서는 위 «모을 채널» 을 당신이 정하지 않고 사람에게 먼저 묻는다.** `session_ask_choice { key:"team_slack_channels", multi:true, allow_other:true }` 로 묻는다: «리브가 읽을 슬랙 채널을 골라 주세요». 첫 선택지는 `all` «공개 채널 모두»(hint «비공개 채널과 DM은 읽지 않아요»)이고, 이어서 공개 채널을 8개까지 싣는다(id 는 `c1` · `c2` 처럼, label 은 `#채널이름`, hint 는 그 채널의 성격 한 줄). 알림 봇만 오가는 채널과 오래 조용한 채널은 싣지 않는다. `all` 을 골랐으면 `channels` 를 비우고, 채널을 골랐으면 그 이름들만 넣는다.
 
 **리브 설치 방법을 먼저 확인한다. 한 가지 방법만 쓴다.**
@@ -92,10 +93,10 @@
    - «관리자 승인이 필요합니다» 가 나오면 화면 글을 그대로 전하고 `outcome:"skipped"` 로 끝낸다(승인 요청을 당신이 보내지 않는다).
 6. **봇 토큰을 저장한다.** 설치가 끝나면 «OAuth & Permissions» 화면에 «Bot User OAuth Token» 이 생긴다. 그 화면에서 `browser_capture_secret { target:"slack_bridge_bot" }` 를 부른다. `saved:true` 를 확인하면 `browser_navigate { url:"about:blank" }` 로 토큰 화면을 벗어난다.
 7. **바깥 사람 요청을 알리고 동의를 한 번 받는다.** `team_onboarding.external_notice` 의 뜻을 쉬운 말로 전하고 `session_ask_choice` 로 묻는다: «리브는 라이블리에 가입하지 않은 같은 슬랙의 사람(게스트 포함)이 불러도 답해요. 그래서 리브가 읽을 수 있는 회사 자료가 그 사람에게 닿을 수 있어요. 이대로 진행할까요?» 선택지는 «동의하고 계속» `agree` · «지금은 하지 않을게요» `later`. `later` 면 `outcome:"skipped"` 로 끝낸다. 동의 없이 다음 걸음으로 가지 않는다.
-8. **채널을 고르고 봇을 초대한다.** 첫 인사를 올릴 채널을 `session_ask_choice` 로 묻는다(선택지는 위 «모을 채널» 에서 본 공개 채널 이름 2~4개 · `allow_other:true`). 고른 채널을 슬랙 웹(`https://app.slack.com`)에서 열어 주소의 채널 id(`C…` · `G…`)를 읽는다. 채널에 초대 기록이 남는 일이라 «#채널이름 에 리브를 초대할게요» 라고 채널 이름을 대고 한 번 확인받은 뒤, 그 채널의 입력칸에 `/invite @리브` 를 넣어 초대한다.
+8. **채널을 고르고 봇을 초대한다.** 첫 인사를 올릴 채널을 `session_ask_choice` 로 묻는다(선택지는 위 «모을 채널» 에서 본 공개 채널 이름 2~4개 · `allow_other:true`). 고른 채널을 슬랙 웹(`https://app.slack.com`)에서 열어 주소의 채널 id(`C…` · `G…`)를 읽는다. 채널에 초대 기록이 남는 일이라 «#채널이름 에 리브를 초대할게요» 라고 채널 이름을 대고 한 번 확인받은 뒤, 슬랙에서 앱 이름(`team_onboarding.slack_app.name`)과 설치한 앱이 일치하는지 확인하고 그 앱을 초대한다. 공용 앱은 `/invite @Lively`, 직접 만든 앱은 `/invite @리브`를 입력한다.
 9. **시켜 볼 일 세 줄을 준비한다.** 모은 자료가 있으면(`source_list { system:"slack", limit:20 }`) 그 팀이 실제로 이야기하는 주제에 맞춰 «이런 일을 시켜 보세요» 세 줄을 쓴다(한 줄씩 · 120자까지 · 사람 이름과 고객사 이름은 넣지 않는다). 모은 자료가 없으면 준비하지 않는다 — 기본 예시가 쓰인다.
 10. **온보딩 도구를 부른다.** `org_team_onboarding_run { channel:"<채널 id>", external_ack:true, examples:[세 줄] }`(예시가 없으면 `examples` 를 뺀다). 결과의 `steps` 에 걸음마다 한 일과 실패 이유가 온다.
     - `failed` 가 있으면 그 `reason` 대로 푼 뒤 **같은 입력으로 다시** 부른다 — 끝난 걸음은 건너뛰고 이어 간다. 개별 앱의 토큰 칸이 비었다고 하면 4 · 6을, 봇이 채널에 없다고 하면 8을 다시 한다.
     - 인사 걸음이 «워크스페이스 API 키» 때문에 실패하면 당신이 풀 수 없다. 사실대로 알린다: «리브가 슬랙에 들어왔어요. 다만 리브가 답하려면 워크스페이스 AI 키가 필요해서, 키를 등록한 뒤에 첫 인사를 올릴 수 있어요.» 그리고 `outcome:"skipped"` 로 끝낸다(why 에 그 까닭).
     - `unknown` 이면 2분 뒤 한 번 더 부른다 — 인사가 두 번 올라가지 않게 도구가 채널을 확인한다.
-11. **확인하고 알린다.** `done:true` 면 `org_bridges` 에서 id 가 결과의 `bridge.id`와 같은 다리의 `status.connected` 가 true 인지 본다(아직이면 30초 뒤 한 번 더). 슬랙 웹의 그 채널에 인사 글이 보이는지 `browser_read` 로 확인한다. 확인되면 `session_connect_step { app:"슬랙 AI 팀원", outcome:"done" }` 을 부르고 한 줄로 알린다: «슬랙에 리브가 들어왔어요. @리브 로 불러 보세요. 가입하지 않은 팀원도 부를 수 있어요.» 다리가 연결되지 않으면 `status.last_error` 를 쉬운 말로 전한다.
+11. **확인하고 알린다.** `done:true` 면 `org_bridges` 에서 id 가 결과의 `bridge.id`와 같은 다리의 `status.connected` 가 true 인지 본다(아직이면 30초 뒤 한 번 더). 슬랙 웹의 그 채널에 인사 글이 보이는지 `browser_read` 로 확인한다. 확인되면 `session_connect_step { app:"슬랙 AI 팀원", outcome:"done" }` 을 부르고 한 줄로 알린다. 공용 앱이라면 실제 슬랙에 표시된 이름으로 «슬랙에서 @Lively를 불러 리브와 대화해 보세요.»라고 한다. 직접 만든 리브라면 «슬랙에 리브가 들어왔어요. @리브 로 불러 보세요. 가입하지 않은 팀원도 부를 수 있어요.» 다리가 연결되지 않으면 `status.last_error` 를 쉬운 말로 전한다.

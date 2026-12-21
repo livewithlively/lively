@@ -30,49 +30,57 @@ export function credentialHeaderNames(sensitive?: string[]): Set<string> {
   return s;
 }
 
-// private/loopback/link-local/CGNAT/메타데이터/멀티캐스트 대역 차단. v4-mapped/6to4/Teredo IPv6 는 내부 v4 로 재검증.
+/**
+ * IPv6 글자를 16비트 여덟 칸으로 편다(순수). 표기(압축 · 전개 · 대소문자 · 점 표기 꼬리)가 달라도 같은 주소면 같은 값이다.
+ *  영역 표지(%eth0)는 주소가 아니라서 뗀다. IPv6 가 아니면 null.
+ */
+export function ipv6Groups(ip: string): number[] | null {
+  let s = String(ip ?? "").split("%")[0].toLowerCase();
+  if (net.isIP(s) !== 6) return null;
+  const tail = /^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (tail) {
+    const [a, b, c, d] = tail.slice(2).map(Number);
+    s = `${tail[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, rest] = s.split("::");
+  const left = head ? head.split(":") : [];
+  const right = rest ? rest.split(":") : [];
+  const gap = rest === undefined ? [] : new Array<string>(8 - left.length - right.length).fill("0");
+  const g = [...left, ...gap, ...right].map((x) => parseInt(x, 16));
+  return g.length === 8 ? g : null;
+}
+
+/** IPv6 판정 — 글자가 아니라 칸의 값으로 본다. */
+function isBlockedV6(addr: string): boolean {
+  const g = ipv6Groups(addr);
+  if (!g) return true;
+  const zeros = (from: number, to: number): boolean => g.slice(from, to).every((x) => x === 0);
+  //  IPv4 를 그대로 품은 두 꼴은 안의 IPv4 로 판정한다 — 매핑(::ffff:0:0/96) · NAT64(64:ff9b::/96).
+  const mapped = zeros(0, 5) && g[5] === 0xffff;
+  const nat64 = g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6);
+  if (mapped || nat64) return isBlockedIp(`${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}`);
+  //  그 밖에는 공인 유니캐스트(2000::/3)만 연다 — 루프백 · 미지정 · ULA · 링크로컬 · 사이트로컬 · 멀티캐스트 · 옛 IPv4 호환은 모두 이 밖이다.
+  //   막을 것을 하나씩 적으면 빠뜨린 것이 열린다. 열 것을 적으면 빠뜨린 것이 막힌다.
+  if ((g[0] & 0xe000) !== 0x2000) return true;
+  return g[0] === 0x2002 || (g[0] === 0x2001 && g[1] === 0);   // 6to4 · Teredo — IPv4 를 감싸 나르는 터널이라 통째로 막는다
+}
+
+/**
+ * 이 IP 로는 나가지 않는다 — 사설 · 루프백 · 링크로컬 · CGNAT · 메타데이터 · 멀티캐스트. IP 가 아니면(이름 · 빈 값) 막는다.
+ *  ⚠ 남이 준 주소로 나가는 기능은 이 함수로 판정한다(요청까지 필요하면 public-fetch.ts). 기능마다 판정을 따로 두면 한쪽만 낡는다(#6677).
+ */
 export function isBlockedIp(ip: string): boolean {
-  const addr = (ip || "").replace(/^\[|\]$/g, ""); // IPv6 리터럴 대괄호 제거
+  const addr = String(ip ?? "").replace(/^\[|\]$/g, "").split("%")[0]; // IPv6 리터럴 대괄호 · 영역 표지 제거
   const fam = net.isIP(addr);
-  if (fam === 4) {
-    const o = addr.split(".").map(Number);
-    if (o.length !== 4 || o.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
-    if (o[0] === 0 || o[0] === 10 || o[0] === 127) return true;
-    if (o[0] === 169 && o[1] === 254) return true;                 // link-local + 169.254.169.254 메타데이터
-    if (o[0] === 172 && o[1] >= 16 && o[1] <= 31) return true;
-    if (o[0] === 192 && o[1] === 168) return true;
-    if (o[0] === 100 && o[1] >= 64 && o[1] <= 127) return true;    // CGNAT
-    if (o[0] >= 224) return true;                                   // multicast/reserved
-    return false;
-  }
-  if (fam === 6) {
-    const x = addr.toLowerCase();
-    if (x === "::1" || x === "::") return true;
-    if (x.startsWith("fc") || x.startsWith("fd")) return true;      // fc00::/7 ULA
-    if (/^fe[89ab]/.test(x)) return true;                           // fe80::/10 link-local
-    if (x.startsWith("ff")) return true;                            // ff00::/8 multicast
-    if (x.startsWith("2002:")) return true;                         // 6to4(임베드 v4 → 보수적 전체 차단)
-    if (/^2001:0{1,4}:/.test(x) || x === "2001::" || x.startsWith("2001::")) return true; // Teredo 2001:0000::/32
-    if (x.startsWith("64:ff9b")) return true;                       // NAT64
-    // 임베드 v4(점표기, 압축/전개 무관: …:127.0.0.1) → 내부 v4 검증
-    const dotted = x.match(/(?:^|:)((?:\d{1,3}\.){3}\d{1,3})$/);
-    if (dotted) return net.isIP(dotted[1]) === 4 ? isBlockedIp(dotted[1]) : true;
-    // v4-mapped 16진 형(…:ffff:7f00:1) → 마지막 32비트 디코드 검증, 불명확하면 보수적 차단
-    if (x.includes(":ffff:")) {
-      const seg = x.split(":").filter(Boolean);
-      const i = seg.lastIndexOf("ffff");
-      if (i >= 0 && seg.length - i === 3) {
-        const hi = parseInt(seg[i + 1], 16), lo = parseInt(seg[i + 2], 16);
-        if (Number.isFinite(hi) && Number.isFinite(lo)) {
-          const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
-          if (net.isIP(v4) === 4) return isBlockedIp(v4);
-        }
-      }
-      return true;
-    }
-    return false;
-  }
-  return true; // IP 가 아니면 차단(우리는 검증된 IP 로만 connect)
+  if (fam === 6) return isBlockedV6(addr);
+  if (fam !== 4) return true;
+  const [a, b] = addr.split(".").map(Number);
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;                 // link-local + 169.254.169.254 메타데이터
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;       // CGNAT
+  return a >= 224;                                          // multicast/reserved
 }
 
 // 호스트명을 resolve 해 공인 IP 1개만 골라 connect 대상으로 고정한다(rebinding 차단).

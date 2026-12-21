@@ -2681,6 +2681,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const dir = !!it && it.way === 'direct';
     const dnow = dir && RUN.direct && RUN.direct.key === it!.key ? RUN.direct : null;
     slackAdd.hidden = !dnow?.awaitingAdd;
+    if (!slackAdd.hidden) {
+      slackAdd.querySelector<HTMLElement>('[data-slack-next="unified"]')!.hidden = !it?.unifiedSlack;
+      slackAdd.querySelector<HTMLElement>('[data-slack-next="separate"]')!.hidden = !!it?.unifiedSlack;
+    }
     //  (#5999 · 2026-12-15) 도우미가 쉬고 있다 — 대화(끊긴 터미널) 대신 «쉬고 있어요» 칸이 선다. 사람 차례다([이어서 하기]).
     const rest = !dir && restNow();
     //  (#5999) AI 로그인 칸 — 세션도 브라우저도 없다. 오른쪽에는 그 AI 의 로그인 칸만 선다.

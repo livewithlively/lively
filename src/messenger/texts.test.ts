@@ -1,10 +1,11 @@
 // 메신저에 보이는 까닭(#6668) — 순수. 이게 틀리면: 채널에 있는 모두에게 누구의 계정 · 어떤 자료의 권한인지가 새거나, 까닭을 몰라 사람이 다시 시도할 수 없다.
 //  표
 //   T1 실행 계정에 관한 까닭은 어디서나 고정 문장   T2 모르는 까닭 · 작업 쪽 실패는 받은 문장을 옮기지 않는다   T3 신원의 까닭 — 요청한 사람에게만 그대로 · 채널에는 고정 문장
+//   T6 승인 대상은 사람이 읽는 말로
 //   T4 받지 않은 요청 — 우리 쪽 고장은 까닭을 말하지 않는다   T5 규약의 실행 계정 까닭이 빠짐없이 들어 있다
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountText, failureText, refusalText, SORRY } from "./texts.js";
+import { accountText, failureText, refusalText, resourceText, SORRY } from "./texts.js";
 
 const LEAK = "유하나(hana@corp.example)의 «재무» 자료 토큰이 만료됐습니다";
 const ACCOUNT = ["no_account", "consent_required", "use_not_allowed", "login_required", "limit_reached", "executor_off", "unsupported", "unknown"] as const;
@@ -15,6 +16,10 @@ test("T1 · T5 실행 계정의 까닭은 고정 문장이다", () => {
     for (const alone of [true, false]) assert.equal(failureText(c, LEAK, true, alone).includes("유하나"), false, c);
   }
   assert.equal(refusalText("account_unavailable", LEAK).includes("유하나"), false);
+});
+
+test("T6 승인 대상 — 규약의 표기를 그대로 보이지 않는다", () => {
+  assert.deepEqual(["project:6647", "source:12", "knowledge:연봉 표", "bridge:liv/C0AAAAAA", "*", "", "연봉 표 2026", "http://a.b/c"].map(resourceText), ["프로젝트 #6647", "자료 #12", "지식 연봉 표", "", "", "", "연봉 표 2026", "http://a.b/c"]);
 });
 
 test("T2 모르는 까닭 · 작업 쪽 실패는 받은 문장을 옮기지 않는다", () => {

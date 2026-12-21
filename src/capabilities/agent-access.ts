@@ -44,12 +44,13 @@ const accessRequest: Capability = {
   name: ACCESS_TOOL,
   title: "모자란 권한 청하기",
   description: "도는 에이전트가 부탁받은 일에 꼭 필요한데 지금 권한으로는 안 되는 것 하나를 청한다. 먼저 지금 가진 도구와 권한으로 할 방법을 찾고, 편하거나 빠르다는 이유로는 부르지 않는다. "
-    + "capability 는 도구 이름(예 knowledge_get · source_get · project_update_v6) · 'browser'(부탁한 사람의 브라우저) · 'publish'(그 사람의 자료로 만든 답을 이 자리에 보이기). "
+    + "capability 는 도구 이름(예 project_get_v6 프로젝트 하나와 그 태스크 · project_list_v6 프로젝트 목록 · task_detail_v6 · source_get) · google_calendar_events 처럼 부탁한 사람이 연결한 앱을 그 사람의 계정으로 읽는 도구 · 'publish'(그 사람의 자료로 만든 답을 이 자리에 보이기). "
+    + "이름을 모르면 하려는 일을 한두 낱말로 적는다(예 «프로젝트 조회») — effect 가 ask_again 이면 아무에게도 묻지 않은 것이니, 함께 온 이름 가운데 맞는 것으로 다시 청한다. "
     + "resource 는 자료 하나(knowledge:<이름> · source:<번호> · project:<번호>)나 바깥 자리(bridge:<다리>/<채널>) — 도구 자체를 청하면 비운다. 누가 정할지는 서버가 고른다. "
     + "결과의 effect 가 allow 면 바로 하고, deny 면 다시 묻지 말고 다른 방법을 찾고, approval_required 면 지금까지 된 것과 무엇을 기다리는지를 답으로 남기고 멈춘다(허락되면 이어진다).",
   scope: "memory",
   input: {
-    capability: z.string().max(80).optional().describe("청하는 도구 이름 · 'browser' · 'publish'"),
+    capability: z.string().max(80).optional().describe("청하는 도구 이름 · 'publish' · 이름을 모르면 하려는 일(예 «프로젝트 조회») · 비우면 청할 수 있는 도구 전부를 돌려준다"),
     resource: z.string().max(220).optional().describe("자료나 자리 하나. 도구 자체를 청하면 비운다"),
     reason: z.string().max(REASON_MAX).optional().describe("왜 필요한가 한 문장 — 정하는 사람에게 그대로 보인다"),
     show_to: z.enum(["here", "requester"]).optional().describe("답을 누가 보나 — here(이 자리 · 기본) · requester(부탁한 본인만)"),
@@ -58,9 +59,7 @@ const accessRequest: Capability = {
   handler: async (input: { capability?: unknown; resource?: unknown; reason?: unknown; show_to?: unknown }, user: LivelyUser) => {
     await requireOn();
     if (!user.run || user.run.grant) throw new HttpError(403, "도는 에이전트의 실행에서만 부릅니다", { body: { code: "run_only" } });
-    const capability = str(input.capability);
-    if (!capability) throw new HttpError(400, "capability 에 무엇이 필요한지 적습니다");
-    const out = await requestAccess(user.run.run, { capability, resource: str(input.resource), reason: str(input.reason), showTo: input.show_to === "requester" ? "requester" : "here" });
+    const out = await requestAccess(user.run.run, { capability: str(input.capability), resource: str(input.resource), reason: str(input.reason), showTo: input.show_to === "requester" ? "requester" : "here" });
     if (out.effect !== "approval_required") return out;
     return { effect: out.effect, approval_id: out.approvalId, asked: out.title, seen_by: out.audienceText, decided_by: out.approvers.map((a) => a.displayName || a.memberId), expires_at: out.expiresAt,
       note: "사람의 답을 기다린다. 지금까지 된 것과 무엇을 기다리는지를 답으로 남기고 여기서 멈춘다 — 같은 것을 다시 청하지 않는다" };

@@ -34,6 +34,8 @@ export interface Ceiling {
   tools: Set<string>;
   /** 그 가운데 자료 하나를 여는 허용으로만 열린 것 — 그 자료가 아니면 못 쓴다. */
   resourceOnly: Set<string>;
+  /** 요청한 본인의 계정을 빌려서만 쓰는 것 — 부를 때 그 사람으로 바꿔 부른다. */
+  lentOnly: Set<string>;
   /** 어떤 허용으로도 열리지 않는 것(금지). */
   forbidden: Set<string>;
   /** 본인 권한으로 도는 1:1 에서 본인이 허락해야 쓰는 것 — 손발에는 있지만 그 사람 이름으로 적거나 바꾸는 도구다. */
@@ -64,6 +66,7 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
     ...hands.filter((t) => !held(t)),
     ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : [])]);
   const resourceOnly = new Set(grants.filter((g) => g.kind === "data").map((g) => g.capability).filter((t) => !base.has(t)));
+  const lentOnly = new Set(grants.filter((g) => g.kind === "personal").map((g) => g.capability).filter((t) => !base.has(t)));
   const keep = (xs: Iterable<string>): Set<string> => new Set([...xs].filter((t) => !forbidden.has(t)));
-  return { tools: keep([...base, ...resourceOnly]), resourceOnly: keep(resourceOnly), forbidden, needsMe: keep(hands.filter((t) => held(t) && !base.has(t))) };
+  return { tools: keep([...base, ...resourceOnly, ...lentOnly]), resourceOnly: keep(resourceOnly), lentOnly: keep(lentOnly), forbidden, needsMe: keep(hands.filter((t) => held(t) && !base.has(t))) };
 }

@@ -228,6 +228,27 @@ function withManagedSlack() {
   return x;
 }
 
+test("M0 통합 설치는 관리자의 새 연결에서만 제안한다", async () => {
+  const { d } = withManagedSlack();
+  const before = { relay: process.env.SLACK_AGENT_RELAY_URL, unified: process.env.SLACK_UNIFIED_APP };
+  try {
+    process.env.SLACK_AGENT_RELAY_URL = "https://cp.example/oauth/slack-agent/start";
+    process.env.SLACK_UNIFIED_APP = "1";
+    const v = await teamOnboardingView(ADMIN, d);
+    assert.ok(v.on && v.slack_app.unified && v.slack_app.name === "Lively");
+    const m = await teamOnboardingView(MEMBER, d);
+    assert.ok(!m.on || !m.slack_app.unified);
+    delete process.env.SLACK_UNIFIED_APP;
+    const off = await teamOnboardingView(ADMIN, d);
+    assert.ok(off.on && !off.slack_app.unified);
+  } finally {
+    if (before.relay === undefined) delete process.env.SLACK_AGENT_RELAY_URL;
+    else process.env.SLACK_AGENT_RELAY_URL = before.relay;
+    if (before.unified === undefined) delete process.env.SLACK_UNIFIED_APP;
+    else process.env.SLACK_UNIFIED_APP = before.unified;
+  }
+});
+
 test("M1 대화용 앱 설치 대기 중에는 새 봇을 만들거나 첫 인사를 올리지 않는다", async () => {
   const { w, d, run } = withManagedSlack();
   const v = await teamOnboardingView(ADMIN, d);

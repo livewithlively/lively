@@ -55,7 +55,8 @@ export function teamSlackCard(onAdd: () => void): HTMLElement {
     el('div', { class: 'cnh-tnotice-c' },
       el('b', { class: 'cnh-tnotice-t', text: title }),
       el('p', { class: 'cnh-tnotice-s', text: '팀이 나눈 대화를 라이블리로 가져와요. 슬랙에서 워크스페이스와 요청 권한을 확인하고 허용해 주세요.' }),
-      el('p', { class: 'cnh-tnotice-s', text: '다음 단계에서 같은 워크스페이스에 대화용 리브를 초대해요.' }),
+      el('p', { class: 'cnh-tnotice-s', 'data-slack-next': 'separate', text: '다음 단계에서 같은 워크스페이스에 대화용 리브를 초대해요.' }),
+      el('p', { class: 'cnh-tnotice-s', 'data-slack-next': 'unified', hidden: true, text: '자료 가져오기와 리브 대화 권한을 함께 요청해요. 허용한 뒤 리브와 대화할 채널을 고를 수 있어요.' }),
       el('button', { class: 'cnh-tnotice-ok', type: 'button', text: 'Lively 앱 추가', onclick: onAdd }))) as HTMLElement;
 }
 
