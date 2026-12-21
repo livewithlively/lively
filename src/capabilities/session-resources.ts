@@ -71,7 +71,7 @@ export async function relayResources(argv: string[], sessionId: string, request:
 
 export const sessionResourceCapabilities: Capability[] = [{
   name: "session_resources", title: "현재 실행의 자원 조회와 조절",
-  description: "현재 실행의 CPU 상한, 메모리 사용량·예약량·상한을 inspect로 조회한다. 필요한 경우에만 version과 목표값으로 resize하고 마치면 release한다. stale이면 다시 조회한다. restart-required는 메모리를 안전하게 줄일 수 없어 다음 기동까지 보류했다는 뜻이다. reconcile-required나 통신 오류가 나면 변경을 반복하지 말고 먼저 조회한다.",
+  description: "현재 실행의 CPU 상한·누적 사용 시간과 메모리 사용량·예약량·상한을 inspect로 조회한다. 필요한 경우에만 version과 목표값으로 resize하고 마치면 release한다. stale이면 다시 조회한다. restart-required는 현재 메모리 상한을 유지했다는 뜻이다. 다음 기동 시 기본 정책을 적용하며 축소 요청은 저장하지 않는다. reconcile-required나 통신 오류가 나면 변경을 반복하지 말고 먼저 조회한다.",
   scope:"memory", mutates:true, input, expose:{mcp:true, rest:false},
   handler: async (request: Request, user: LivelyUser, ctx?: CapabilityCtx) => {
     const id = await resourceOwner(user,ctx);
