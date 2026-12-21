@@ -10,6 +10,7 @@
 import type { BackfillOpts, Connector, RawItem } from "../types.js";
 import { asIso } from "./mapping.js";
 import { runCustomParser } from "./parser-sandbox.js";
+import { collectorFetch } from "./url-guard.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -109,16 +110,16 @@ export function makeRssConnector(
       const url = String(cfg.url ?? "").replace(/\{config\.([a-zA-Z0-9_]+)\}/g,
         (_m, k: string) => encodeURIComponent(settings[k] ?? ""));
       if (!url) throw new Error("피드 URL 이 비어 있습니다");
-      // SSRF 차단선은 HTTP 드라이버와 같은 판정을 쓴다(사내 피드는 명시적 옵트인).
-      const { assertRssUrlAllowed } = await import("./url-guard.js");
-      const checked = await assertRssUrlAllowed(url, cfg.allowPrivateNetwork === true);
 
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), REQUEST_TIMEOUT_MS);
       let xml: string;
       try {
-        const res = await fetch(checked, { signal: ctl.signal, redirect: "follow", headers: { Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" } });
-        if (!res.ok) throw new Error(`HTTP ${res.status} — 피드를 읽지 못했습니다`);
+        const res = await collectorFetch(url, { signal: ctl.signal, headers: { Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" } }, cfg);
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => { /* 이미 닫힌 본문 */ });   // 안 읽을 본문을 두면 연결이 남는다
+          throw new Error(`HTTP ${res.status} — 피드를 읽지 못했습니다`);
+        }
         xml = await res.text();
       } finally { clearTimeout(timer); }
 

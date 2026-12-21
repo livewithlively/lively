@@ -28,6 +28,8 @@ const DRIVER_WHAT: Record<string, string> = {
   clone: '기본 제공(슬랙·노션 등)을 복제해 이름·기본값만 바꾼 템플릿입니다. 수집 방식 자체는 같습니다.',
 };
 
+const PUBLIC_ONLY = ' 인터넷에서 열리는 주소만 가져올 수 있습니다. 회사 안에서만 열리는 주소는 가져올 수 없습니다.';
+
 export async function collectorPresetEditor(detail: HTMLElement, _data?: unknown): Promise<void> {
   busy(detail, head(), el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오는 중…' })));
   let d: any;
@@ -41,6 +43,7 @@ export async function collectorPresetEditor(detail: HTMLElement, _data?: unknown
   //  누르면 403 이 났다(수집기·검토 정책 화면은 이미 canEdit 로 막고 있었다 — 여기만 빠져 있었다).
   //  "누를 수 없는 버튼은 안내가 아니라 미끼다".
   const canEdit = !!d.canEdit;
+  const privateNet = d.private_network !== false;   // 매니지드는 false — 사내망 주소를 열 수 없으므로 체크박스를 그리지 않는다(#6677)
   const presets: any[] = d.presets || [];
   const custom = presets.filter((p) => !p.builtin);
   const builtin = presets.filter((p) => p.builtin);
@@ -65,10 +68,10 @@ export async function collectorPresetEditor(detail: HTMLElement, _data?: unknown
 
   for (const p of custom) {
     const used = collectors.filter((c) => c.preset_key === p.key).length;
-    body.append(editingKey === p.key && canEdit ? presetForm(p, builtin, reload) : presetSummary(p, used, reload, canEdit));
+    body.append(editingKey === p.key && canEdit ? presetForm(p, builtin, reload, privateNet) : presetSummary(p, used, reload, canEdit));
   }
 
-  if (creating && canEdit) body.append(presetForm(null, builtin, reload));
+  if (creating && canEdit) body.append(presetForm(null, builtin, reload, privateNet));
   else if (canEdit) {
     const add = el('button', { class: 'btn btn-primary', text: '+ 수집 방식 만들기' });
     add.addEventListener('click', () => { creating = true; editingKey = null; reload(); });
@@ -115,7 +118,7 @@ function presetSummary(p: any, used: number, reload: () => void, canEdit = true)
   return card;
 }
 
-function presetForm(p: any | null, builtin: any[], reload: () => void) {
+function presetForm(p: any | null, builtin: any[], reload: () => void, privateNet: boolean) {
   const isNew = !p;
   const card = el('div', { class: 'card ctx-editor' });
   const S = 'width:100%;padding:7px 9px;font:inherit;box-sizing:border-box';
@@ -124,6 +127,7 @@ function presetForm(p: any | null, builtin: any[], reload: () => void) {
     hint ? el('p', { class: 'admin-hint ctx-field-hint', text: hint }) : null, ctrl);
   const cfg = (p?.driverConfig ?? {}) as any;
   const map = (cfg.map ?? {}) as any;
+  const publicOnly = privateNet ? '' : PUBLIC_ONLY;
 
   const driverSel = el('select', { style: S, ...(isNew ? {} : { disabled: true }) }) as HTMLSelectElement;
   for (const [k, l] of Object.entries(DRIVER_LABEL)) driverSel.append(el('option', { value: k, text: l }));
@@ -161,7 +165,7 @@ function presetForm(p: any | null, builtin: any[], reload: () => void) {
     placeholder: '$.paging.next' }) as HTMLInputElement;
   const itemsIn = el('input', { type: 'text', style: S, value: cfg.itemsPath ?? '', placeholder: '$.data.items — 비우면 응답 자체가 목록' }) as HTMLInputElement;
   const privChk = el('input', { type: 'checkbox' }) as HTMLInputElement;
-  privChk.checked = cfg.allowPrivateNetwork === true;
+  privChk.checked = privateNet && cfg.allowPrivateNetwork === true;
   const incChk = el('input', { type: 'checkbox' }) as HTMLInputElement;
   incChk.checked = cfg.incremental === true;
 
@@ -184,7 +188,7 @@ function presetForm(p: any | null, builtin: any[], reload: () => void) {
       i));
   }
   const httpBox = el('div', {},
-    F('호출 주소', '{page}·{offset}·{cursor} 와 설정값 {config.키} 를 넣을 수 있습니다.', urlIn),
+    F('호출 주소', '{page}·{offset}·{cursor} 와 설정값 {config.키} 를 넣을 수 있습니다.' + publicOnly, urlIn),
     F('인증 방식', '토큰 값 자체는 여기 적지 않습니다 — 수집기마다 따로 넣습니다(계정이 다를 수 있으니까).', authKindSel),
     F('헤더·파라미터 이름', 'header·query 방식일 때만. 비우면 Authorization / access_token.', authNameIn),
     F('여러 쪽 가져오기', '', pagKindSel),
@@ -194,16 +198,16 @@ function presetForm(p: any | null, builtin: any[], reload: () => void) {
       ' 바뀐 것만 가져오기 — 주소에 {cursor} 를 넣으면 마지막으로 가져온 시각이 들어갑니다(예: ?since={cursor}).'),
     el('p', { class: 'admin-hint ctx-field-hint' },
       ...uiText('끄면 매번 전체를 다시 읽습니다. 같은 항목은 덮어써지므로 중복은 안 생기지만, 항목이 많으면 낭비입니다. 켜려면 위 짝짓기에서 수정 시각(또는 작성 시각)도 채워야 합니다 — 그 값으로 어디까지 읽었는지 기억합니다.')),
-    el('label', { class: 'admin-check' }, privChk,
-      ' 사내망 주소 허용 — ⚠ 기본은 사설·내부 주소를 막습니다(실수로 내부 시스템을 긁지 않게). 사내 API 를 붙일 때만 켜세요.'));
+    privateNet ? el('label', { class: 'admin-check' }, privChk,
+      ' 사내망 주소 허용 — ⚠ 기본은 사설·내부 주소를 막습니다(실수로 내부 시스템을 긁지 않게). 사내 API 를 붙일 때만 켜세요.') : null);
 
   // ── RSS ──
   const rssUrlIn = el('input', { type: 'text', style: S, value: cfg.url ?? '', placeholder: 'https://blog.example.com/feed.xml' }) as HTMLInputElement;
   const rssPrivChk = el('input', { type: 'checkbox' }) as HTMLInputElement;
-  rssPrivChk.checked = cfg.allowPrivateNetwork === true;
+  rssPrivChk.checked = privateNet && cfg.allowPrivateNetwork === true;
   const rssBox = el('div', {},
-    F('피드 주소', 'RSS 2.0 · Atom 둘 다 됩니다. 제목·본문·작성자·시각은 자동으로 알아냅니다.', rssUrlIn),
-    el('label', { class: 'admin-check' }, rssPrivChk, ' 사내망 주소 허용 — 사내 피드일 때만 켜세요.'));
+    F('피드 주소', 'RSS 2.0 · Atom 둘 다 됩니다. 제목·본문·작성자·시각은 자동으로 알아냅니다.' + publicOnly, rssUrlIn),
+    privateNet ? el('label', { class: 'admin-check' }, rssPrivChk, ' 사내망 주소 허용 — 사내 피드일 때만 켜세요.') : null);
 
   // ── webhook ──
   const sigKindSel = el('select', { style: S }) as HTMLSelectElement;
@@ -237,6 +241,7 @@ function presetForm(p: any | null, builtin: any[], reload: () => void) {
       ...uiText('응답을 우리 항목으로 바꾸는 코드를 직접 씁니다. 한 응답에 종류가 섞여 있어 갈라야 하거나, 본문이 조각나 있어 합쳐야 할 때 씁니다. parse(input) 함수를 정의하면 그 반환값이 항목 목록이 됩니다.')),
     el('p', { class: 'ctx-danger-note' },
       ...uiText('⚠ 이 코드는 서버에서 실행됩니다. 파일·다른 프로그램 접근은 막혀 있고 10초 안에 끝나야 하지만, 네트워크는 막지 못합니다 — 받은 데이터를 밖으로 보낼 수 있다는 뜻입니다. 신뢰하는 코드만 넣으세요.')),
+    ...(privateNet ? [] : [el('p', { class: 'admin-hint', text: '이 코드는 미리보기에서는 실행되지 않습니다. 저장한 뒤 수집을 한 번 실행해 결과를 확인하세요.' })]),
     parserIn);
 
   const boxes: Record<string, HTMLElement> = { http: httpBox, rss: rssBox, webhook: webhookBox, clone: cloneBox };

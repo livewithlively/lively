@@ -13,20 +13,28 @@
 //    · 하드 타임아웃(무한루프 차단) · 출력 크기 캡 · 환경변수 미상속(시크릿·토큰이 자식에 안 감)
 //
 //  ⚠ **막지 못하는 것: 네트워크.** Node 권한 모델에는 네트워크 게이트가 없다(fs·child_process·worker·
-//   addon·inspector 만 gate 한다). 즉 파서 스크립트는 마음만 먹으면 받은 데이터를 밖으로 보낼 수 있다.
-//   이걸 감수하는 근거: 파서를 쓸 수 있는 사람은 **admin scope 보유자**뿐이고(capabilities restOnly),
-//   이 조직은 이미 같은 급의 권한을 여러 곳에 준다 — org_hook(커스텀 훅)은 아예 **구성원 컴퓨터에서**
-//   임의 코드를 돌리고, org_tool 은 사내 API 를 호출한다. 파서는 그보다 좁다(격리 프로세스·fs 차단·무환경변수).
-//   그래도 '관리자가 쓴 코드가 도는 자리'라는 사실은 화면에 명시해야 한다(UI 경고 문구 — T6).
+//   addon·inspector 만 gate 한다). 그래서 **어디서 돌리느냐**로 가른다(parserRunsHere):
+//    · 자가호스팅 — 종전대로 돈다. 코드를 쓰는 사람도 서버도 같은 회사 것이고, 그 권한은 org_hook(구성원 컴퓨터에서
+//      임의 코드) · org_tool(사내 API 호출)과 같은 급이다.
+//    · 매니지드 — 수집 판(run-unit.ts) 안에서만 돈다. 판은 내부 주소로 나가는 길을 네트워크에서 막는다. 게이트웨이는
+//      여러 워크스페이스가 함께 쓰는 라이블리 서버라, 거기서는 고객이 쓴 코드를 돌리지 않는다(미리보기가 이 자리다).
+//   어느 쪽이든 받은 데이터를 인터넷으로 보낼 수는 있다 — 화면에 그렇게 적는다.
 //
 //  ⚠ 두 번째 한계: 권한 모델은 Node 20 에서 `--experimental-permission`, 22+ 에서 `--permission` 이다.
 //   플래그가 안 먹는 런타임이면 **파서를 아예 실행하지 않는다**(경계 없이 도는 것보다 기능을 끄는 편이 옳다).
 import { spawn } from "node:child_process";
 import { logger } from "../../log.js";
+import { managedMode } from "../../org/tenancy/state.js";
+import { GATEWAY_JOB_PROFILE } from "../run-unit.js";
 
 /** 파서 1회 실행 한도 — 무한루프·폭주 출력 백스톱. */
 const PARSER_TIMEOUT_MS = 10_000;
 const PARSER_OUTPUT_CAP = 8 * 1024 * 1024; // 8MB — 한 배치 변환 결과로 충분하고, 메모리 폭주는 막는다
+
+/** 지금 이 프로세스가 변환 코드를 돌려도 되는 자리인가(순수). 판 표지(LVLY_TASK_PROFILE)는 판을 띄운 쪽이 적고, 고객 설정으로는 못 바꾼다. */
+export function parserRunsHere(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !managedMode(env) || env.LVLY_TASK_PROFILE === GATEWAY_JOB_PROFILE;
+}
 
 /** 권한 플래그 판정 1회 캐시 — 매 실행마다 node -e 를 띄우지 않게. */
 let _permFlag: Promise<string | null> | null = null;
@@ -69,6 +77,9 @@ export interface ParserRunResult {
  *  스크립트가 못 보는 것: require·import·process.env·파일·자식 프로세스(권한 모델 + 미주입).
  */
 export async function runCustomParser(script: string, input: unknown): Promise<ParserRunResult> {
+  if (!parserRunsHere()) {
+    return { ok: false, items: [], error: "이 코드는 격리된 수집 작업에서만 실행합니다. 미리보기로는 확인할 수 없으니 수집을 한 번 실행해 주세요." };
+  }
   const flag = await permissionFlag();
   if (!flag) {
     // 경계를 세울 수 없으면 실행하지 않는다 — '그냥 돌리기'는 선택지가 아니다.
