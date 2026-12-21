@@ -300,7 +300,7 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
   //  #5577(원준 2026-12-11 «제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → 12-12 «여전히 너무 긴데» → «다른 탭은 늘 이름만») — 종전
   //   «아이콘으로 접지 않고 이름 일곱 자쯤(190)에서 멈춘 뒤 미끄러진다» 를 걷었다: 이 줄은 늘 접힌다 — 켜진 탭만 아이콘 · 이름(216 까지), 다른 탭은
   //   아이콘을 빼고 이름만(84). 값은 pane-tabs SW0 · NO1–NO7, 화면은 pane-shell-runtime TW.
-  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 \};/.test(TABS_LIB)
+  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 112, minLabel: 112, max: 112, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 \};/.test(TABS_LIB)
     && /const met = sub \? SUB_TAB_METRICS : TAB_METRICS;/.test(PANES_TS)
     && !/if \(sub && plan\.mode === 'icons'\)/.test(PANES_TS)
     && /p\.bar\.classList\.toggle\('compact', plan\.mode === 'icons'\);/.test(PANES_TS)

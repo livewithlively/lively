@@ -759,12 +759,14 @@ async function PAGE_MAIN() {
     };
     await setup(2, 720, 0); tw.R1 = row();
     await setup(8, 720, 7); refitTabs(); await sleep(30); tw.R2 = row();   // #6629 줄 오른쪽 단추가 선 뒤 다시 잰다(실제 브라우저는 ResizeObserver)
-    $('#app .pn-body').style.setProperty('--pn-side-w', '1200px'); refitTabs(); tw.Rwide = row();
+    $('#app .pn-body').style.setProperty('--pn-side-w', '1400px'); refitTabs(); tw.Rwide = row();   // #6629 다른 탭 112(아이콘 · 이름) — 여덟 탭이 이름째 들어가는 폭
     $('#app .pn-body').style.setProperty('--pn-side-w', '340px'); refitTabs();
     const closeDense = $('#app .pn-tabwrap[data-tab="editor#8"] .pn-tab-x');
     closeDense?.dispatchEvent(new MouseEvent('click', {bubbles:true,detail:1})); await sleep(60); tw.Rclosed = row();
     await clk(tabBtn('side', '지식')); tw.RappChanged = row();
-    await setup(7, 340, 6); refitTabs(); await sleep(30); tw.R3 = row(true);   // #6629 줄 오른쪽 단추가 선 뒤 다시 잰다(실제 브라우저는 ResizeObserver 가 부른다)
+    await setup(7, 340, 6); refitTabs(); await sleep(30); tw.R3 = row(true);
+    //  #6629 TW3b 탭 넷(자료 + 파일 셋) · 곁칸 380 — 켜진 탭이 이름 폭을 다 먹어 셋째 파일이 줄 밖으로 밀리지 않는다(켜진 탭이 136 까지 양보)
+    await setup(3, 380, 0); refitTabs(); await sleep(30); tw.R3b = row(true);   // #6629 줄 오른쪽 단추가 선 뒤 다시 잰다(실제 브라우저는 ResizeObserver 가 부른다)
   } catch (e) { R.errTW = String(e && e.stack || e); }
 
   // ── RK — #6165 보고 있는 세션이 **같은 화면 그대로** 새 id 가 된다(되살리기가 새 박스를 만들었고 세션 화면이 그 자리에서 이어 간다) ──
@@ -820,7 +822,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <style>html,body{margin:0}</style><div id="toasts"></div><pre id="out">PENDING</pre>
 <script type="text/plain" id="pfsrc">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
-const dom = await dumpDom(chrome, { html: PAGE, copy: CSS, prefix: "pane-shell-", virtualTimeBudget: 120000, args: ["--window-size=1600,900"] });
+const dom = await dumpDom(chrome, { html: PAGE, copy: CSS, prefix: "pane-shell-", virtualTimeBudget: 120000, args: ["--window-size=1800,900"] });   // #6629 TW5 — 곁칸 1400 이 상한(격자 − 366)에 안 깎이게
 const res = readOut(dom);
 if (res.text === null) { console.error(`FAIL  페이지가 결과를 안 냈다(out=${JSON.stringify(res.out)})\n` + dom.slice(0, 1500)); process.exit(1); }
 const R = JSON.parse(res.text);
@@ -967,9 +969,9 @@ const files = (x) => (x && x.tabs ? x.tabs.filter((t) => /^editor/.test(t.k)) : 
 const T1 = tw.R1, f1 = files(T1);
 check(!!T1 && T1.sub && T1.side >= 700 && f1.length === 2 && !T1.slides, "TW0 (배선) 곁칸 720 · 독 아래 줄에 파일 탭 둘이 섰고 한 줄에 다 들어간다", T1 && { side: T1.side, sub: T1.sub, n: f1.length, slides: T1.slides });
 const on1 = (T1 ? T1.tabs : []).find((t) => t.on), off1 = (T1 ? T1.tabs : []).filter((t) => !t.on);
-check(!!T1 && T1.compact && !!on1 && on1.lead && !!on1.text && on1.w <= 216 && off1.length === 2 && off1.every((t) => !t.lead && !!t.text && t.over === false && t.w === 84)
+check(!!T1 && T1.compact && !!on1 && on1.lead && !!on1.text && on1.w <= 216 && off1.length === 2 && off1.every((t) => t.lead && !!t.text && t.over === false && t.w === 112)
   && f1.every((t) => /…/.test(t.text || "") && t.over === false),
-  "TW1 자리가 넉넉해도(곁칸 720 · 탭 셋) 다른 탭은 아이콘 없이 이름만 84 — 켜진 탭만 아이콘 · 이름(216 까지) · 긴 이름은 줄어 탭 안에(12-12 «여전히 너무 긴데»)",
+  "TW1 자리가 넉넉해도(곁칸 720 · 탭 셋) 다른 탭은 작은 아이콘 · 이름 112(#6629 «자료탭 이따위로») — 켜진 탭만 아이콘 · 이름(216 까지) · 긴 이름은 줄어 탭 안에(12-12 «여전히 너무 긴데»)",
   T1 && { compact: T1.compact, on: on1, off: off1.map((t) => [t.k, t.w, t.lead, t.text, t.over]) });
 check(f1.length === 2 && f1.every((t, i) => t.tip.includes(["세션복제_띄울컴퓨터_지금라이브.png", "세션복제_띄울컴퓨터_고친판.png"][i])), "TW1b 줄어든 이름의 온전한 이름은 툴팁에", f1.map((t) => t.tip));
 const T2 = tw.R2, f2 = files(T2), on2 = f2.find((t) => t.on), off2 = (T2 ? T2.tabs : []).filter((t) => !t.on);
@@ -983,6 +985,8 @@ check(!!live && !!fixed && live.tip !== fixed.tip && live.tip.includes('지금�
 check(tw.Rwide && !tw.Rwide.iconOnly && tw.Rwide.tabs.every(t=>!!t.text), "TW5 넓히면 같은 탭들의 이름 표시가 복원된다", tw.Rwide);
 check(tw.RappChanged && !tw.RappChanged.iconOnly && tw.RappChanged.tabs.length===1 && tw.RappChanged.tabs[0].text, "TW7 닫기 직후 다른 앱으로 이동하면 그 앱의 이름 표시로 복원", tw.RappChanged);
 check(tw.Rclosed && tw.Rclosed.iconOnly && tw.Rclosed.tabs.every(t => t.on ? named(t) : sq(t)), "TW6 밀집 탭을 연달아 닫을 때도 다른 탭은 정사각 · 켜진 탭은 이름 그대로", tw.Rclosed);
+{ const T = tw.R3b, ed = T ? T.tabs.filter((t) => /^(files|editor)/.test(t.k)) : [], on = ed.find((t) => t.on);
+  check(!!T && ed.length === 4 && ed.every((t) => t.inRow) && !!on && on.w >= 136 && !!on.text, "TW3b 좁은 곁칸(380)의 탭 넷 — 다른 탭이 줄 밖으로 밀리지 않고 켜진 탭은 이름(136 이상)을 지킨다(#6629 원준 2026-12-21 «반응형은 안 봐?»)", T); }
 const T3 = tw.R3, in3 = T3 ? T3.tabs.filter((t) => t.inRow) : [];
 check(!!T3 && T3.side === 340 && in3.length >= 2 && in3.some((t) => t.on) && in3.some((t) => t.k === "files") && T3.tabs.every(t => t.on ? named(t) : sq(t)), "TW3 신고 그 자리(곁칸 340 · 자료 + 파일 일곱) — 줄 안에 «자료»(왼쪽에 붙음 · #6629 A4)와 켜진 탭이 함께 온전히 보인다", T3 && { side: T3.side, inRow: in3.map((t) => [t.k, t.w]), all: T3.tabs.map((t) => [t.k, t.w]) });
 {

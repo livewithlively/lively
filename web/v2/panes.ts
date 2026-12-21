@@ -840,14 +840,17 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       const left = Math.floor(p.tabs.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - met.squareSize - (parseFloat(cs.columnGap) || 0));
       //   이름이 길면 activeMax(216)까지 넓힌다 — 지금 보는 파일 이름이 «세…캡처» 로 줄던 것(원준 2026-12-20 «png 제목이 제대로 안 뜬다»).
       const natural = (i: number): number => Math.min(Math.max(met.squareSize!, Math.ceil(tabsIn[i].natural)), met.activeMax);
-      plan = { ...plan, widths: plan.widths.map((w, i) => (tabsIn[i].active && w > met.squareSize! ? Math.max(met.squareSize!, Math.min(Math.max(w, natural(i)), left)) : w)) };
+      //   다만 다른 탭이 줄 밖으로 밀리면 안 된다 — 다른 탭(정사각)이 다 보이는 폭까지 양보하되 activeMin(136) 밑으로는 안 줄인다(그 너머는 스크롤).
+      const gap = parseFloat(cs.columnGap) || 0;
+      const fitAll = left - (tabsIn.length - 1) * (met.squareSize! + gap) + met.squareSize! + gap;
+      plan = { ...plan, widths: plan.widths.map((w, i) => (tabsIn[i].active && w > met.squareSize! ? Math.max(met.squareSize!, Math.min(Math.max(w, Math.min(natural(i), Math.max(fitAll, met.activeMin))), left)) : w)) };
     }
     wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; w.style.height = plan.iconOnly ? (met.squareSize ?? plan.widths[i]) + 'px' : ''; });   // #6629 켜진 탭은 이름 폭이라 높이는 정사각 한 변
     p.bar.classList.toggle('icon-tabs', !!plan.iconOnly);
     //  #5577 독 아래 줄은 늘 접힌다(nameOnly) — 켜진 탭만 아이콘을 지키고 나머지는 이름만(lib/pane-tabs SUB_TAB_METRICS 머리말 · CSS 42-v2-dock «이름만 남은 탭»).
     p.bar.classList.toggle('compact', plan.mode === 'icons');
     fitTitles(p);
-    if (sub) revealSubOn(p);
+    if (sub) { revealSubOn(p); requestAnimationFrame(() => revealSubOn(p)); }   // #6629 줄 오른쪽 단추가 접힘(compact · icon-tabs)에 따라 서고 빠지면 줄 폭이 한 번 더 바뀐다 — 그 뒤에 한 번 더 켜진 탭을 보인다(좁은 곁칸에서 켜진 탭이 오른쪽에 잘리던 것)
     syncMore(p);        // 접고도 남는 넘침만 '더 있다'(그늘)로 말한다
   }
   //  파일 이름은 **가운데**를 줄인다(파인더 문법) — 끝을 줄이면 「붙여넣은 그림 20260930-….png」 여럿이 모두 「붙여넣은 그…」

@@ -194,7 +194,8 @@ export const TAB_METRICS: Metrics = { icon: 34, minLabel: 64, max: 184, activeMa
  *     선택할수가 없음») — 구별하는 것은 이름이다. 그래서 «icon» 치수가 이 줄에선 «이름만 남은 탭» 의 폭이다(셸 CSS 42-v2-dock).
  *   · 켜진 탭만 아이콘 · 이름 · × — 216 까지. 줄이 넘치면 136 까지만 양보하고 그 너머는 옆으로 미끄러진다(끝 흐림 · [n ▾] 목록).
  *   · 온전한 이름은 마우스를 올리면(툴팁) 본다. minLabel · max 는 nameOnly 라 쓰이지 않는다(icon 과 같게 둔다). */
-export const SUB_TAB_METRICS: Metrics = { icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 };
+//  #6629 원준 2026-12-21 «자료탭 이따위로» — 다른 탭도 작은 아이콘 + 이름(112). 아이콘을 빼면 «자료» 가 맨 글자로 읽혀 탭 같지 않았다.
+export const SUB_TAB_METRICS: Metrics = { icon: 112, minLabel: 112, max: 112, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 };
 /** 앱을 여는 것과 별개로, 현재 앱 안에서 새로 고를 수 있는 탭의 종류. */
 export function newTabPart(app: string, hasProject: boolean): 'files' | 'knowledge' | 'web' | 'sessfiles' | null {
   if (app === 'files') return hasProject ? 'files' : 'sessfiles';

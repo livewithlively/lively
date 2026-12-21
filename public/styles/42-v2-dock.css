@@ -490,3 +490,9 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); }
 /* 좁은 곁칸 — [자료 목록] 아이콘은 걷는다. 왼쪽에 붙은 자료 탭(가장 최근에 본 자료 탭 · panes.ts pn-stick)이 같은 일을 하고, 그 폭은 지금 보는 파일 이름에 돌려준다. */
 @container pnsidebar (max-width: 519px) { .pn-sub-acts .pn-web-btn.ic.pn-sub-back { display: none; } }
+/* #6629 원준 2026-12-21 «자료탭 이따위로 나오는데» — 이름만 남은 탭(compact)도 작은 아이콘을 지킨다. 아이콘을 빼면 «자료» 가 맨 글자로
+   읽혀 탭 같지 않았고, 종류별 아이콘(panes-kit fileFace)이 생긴 뒤로는 아이콘이 곧 «무슨 파일인지». 폭은 SUB_TAB_METRICS.icon(112). */
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact .pn-tabwrap:not(.on) .pn-tab { gap: 6px; padding: 0 8px; justify-content: flex-start; }
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact:not(.icon-tabs) .pn-tabwrap:not(.on) .pn-tab-lead { display: inline-flex; visibility: visible; width: 22px; height: 22px; border-radius: 7px; }
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact:not(.icon-tabs) .pn-tabwrap:not(.on) .pn-tab-lead .pn-i.sm { width: 15px; height: 15px; }
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact:not(.icon-tabs) .pn-tabwrap:not(.on) .pn-tab-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
