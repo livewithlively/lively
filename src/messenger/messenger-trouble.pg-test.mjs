@@ -60,7 +60,7 @@ await flowTest("mt", async ({ chk, slack, rt, engine, port, bridges, owner, T1, 
       await rt.emit(T1, id, "completed", done("꺼지기 전에 보인 앞부분입니다. 뒤는 다음 쪽이 보입니다.")); await quiet(); const off = slack.texts("C1", root).join("");
       chk("R14 부른 결과를 모르는 걸음의 자리는 그대로 두고, 결과를 적은 뒤에 놓는다 · 꺼진 쪽은 새로 그리지 않는다", mid.lease_until !== null && w.lease_until === null && new Date(w.next_at) <= new Date() && !off.includes("다음 쪽"), [mid.lease_until, w.lease_until, w.next_at, off]);
     } finally { answer(); engine.resumeMessengerForTest(); } await sweep(); await until(() => slack.texts("C1", root).join("").includes("다음 쪽"), 6000); await quiet();
-    chk("R14 꺼지는 중에 온 사건까지 다음 프로세스가 이어서 마친다 — 겹치지 않게", J(slack.texts("C1", root)) === J(["꺼지기 전에 보인 앞부분입니다. 뒤는 다음 쪽이 보입니다."]), slack.texts("C1", root)); }
+    chk("R14 꺼지는 중에 온 사건까지 다음 프로세스의 첫 정비가 이어서 마친다 — 겹치지 않게", J(slack.texts("C1", root)) === J(["꺼지기 전에 보인 앞부분입니다. 뒤는 다음 쪽이 보입니다."]), slack.texts("C1", root)); }
 
   // ── R6 이어 쓴 뒤 적기 전에 죽음 ──
   { const { root, id } = await ask("이어 쓰다 죽음"), whole = "첫 문장을 보였습니다. 둘째 문장도 보였습니다. 셋째로 끝냅니다.";
