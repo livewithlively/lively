@@ -35,6 +35,8 @@ function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
       return cap.handler(input, as, ctx);
     },
     jobsOfRuns: async (ids) => new Set((await q(itemsPool, `SELECT j.id FROM org_agent_job j WHERE j.id = ANY($1::bigint[]) AND (j.run_segment IS NOT NULL OR EXISTS (SELECT 1 FROM org_app_ai_run r WHERE r.job_id = j.id))`, [ids])).map((r) => Number(r.id))),
+    //  to_jsonb — agent_run 칸이 아직 없는 배포 중에도 읽힌다.
+    coreRunsOf: async (ids) => (await q(itemsPool, `SELECT to_jsonb(r)->>'agent_run' AS id FROM org_app_ai_run r WHERE r.id = ANY($1::bigint[])`, [ids])).filter((r) => r.id).map((r) => outId("r", Number(r.id))),
     conversation: {
       list: conversation,
       get: async (id) => { const n = inId("r", id); return n === null ? null : (await conversation({ open: false, limit: 1, id: n }))[0] ?? null; },

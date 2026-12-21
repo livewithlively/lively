@@ -263,6 +263,14 @@ try {
   let roll19; try { roll19 = [await st.aiRunAgentRun(runA.id), await st.aiRunOfAgentRun(R19 + 7), (await st.getAiRun(runA.id))?.id, (await st.listAiRuns({ appId: APP, requester: `${REQ}b`, status: null, limit: 5 })).length > 0, await st.setAiRunAgentRun(runA.id, R19 + 6, R19 + 7).catch((e) => e.code)]; } finally { await itemsPool.query(`ALTER TABLE org_app_ai_run RENAME COLUMN agent_run_gone TO agent_run`); }
   chk("T20d 칸이 아직 없는 롤 창 — 읽기는 null 로 돌고(보기 · 목록은 그대로) 잇기만 42703(접수가 503 «배포 중» 으로 바꾼다)", JSON.stringify(roll19) === JSON.stringify([null, null, runA.id, true, "42703"]), JSON.stringify(roll19));
 
+  //  부른 앱의 하루 상한 — 프록시를 지난 호출(키)과 손잡이에 남은 토큰(구독)을 실행마다 큰 쪽 하나로 센다. 다른 앱 · 어제 · 보통 실행은 섞이지 않는다.
+  const spent = async (o = {}) => { const h = await st.insertAiRun(base({ appId: o.app ?? `${APP}-tok`, executor: "agent", status: "queued", kind: "agent" })), ref = R19 + 100 + h.id; await st.setAiRunAgentRun(h.id, ref, null);
+    if (o.calls) for (const n of o.calls) await st.insertLlmCall({ appId: "agent-record", runId: null, caller: "run_token", member: null, model: "m", path: "/v1/messages", stream: false, status: 200, inputTokens: n, outputTokens: 1, cacheReadTokens: 10, cacheWriteTokens: 0, durationMs: 1, error: null, agentRun: ref });
+    if (o.left) await st.finishAiRun(h.id, { status: "done", result: {}, error: null, inputTokens: o.left, outputTokens: 5 }); if (o.old) await itemsPool.query(`UPDATE org_app_ai_run SET created_at = now() - interval '2 days' WHERE id = $1`, [h.id]); return h.id; };
+  const none20 = await st.agentTokensToday(`${APP}-tok`); await spent({ calls: [100, 200], left: 50 }); await spent({ left: 1000 }); await spent({ calls: [7], app: `${APP}-other` }); await spent({ left: 9999, old: true }); await st.insertAiRun(base({ appId: `${APP}-tok`, executor: "job", status: "queued" }));
+  chk("T20e 앱이 부른 에이전트가 오늘 쓴 토큰 — 실행마다 큰 쪽 하나 · 다른 앱과 어제 것은 빠진다", none20 === 0 && (await st.agentTokensToday(`${APP}-tok`)) === (100 + 1 + 10 + 200 + 1 + 10) + 1005 && (await st.agentTokensToday(`${APP}-other`)) === 18, JSON.stringify([none20, await st.agentTokensToday(`${APP}-tok`), await st.agentTokensToday(`${APP}-other`)]));
+  await itemsPool.query(`DELETE FROM org_app_ai_run WHERE app_id LIKE $1`, [`${APP}-%`]);
+
   // ── T17 이어받기 줄(#5101) — 이어받은 실행만 넷을 적는다 · 따로 읽는다(COLS 밖) · 한 질문(root)의 이어받기를 갈래까지 센다 ──
   const q0 = await st.insertAiRun(base({ prompt: "처음 질문" }));
   const q1 = await st.insertAiRun(base({ prompt: "근거가 틀렸다", resume: { of: q0.id, root: q0.id, depth: 1, reason: "인용 불일치" } }));

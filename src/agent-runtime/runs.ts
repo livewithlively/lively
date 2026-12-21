@@ -52,7 +52,7 @@ const base = (source: RunSource, r: Row, o: { kind: RunKind; title: string; wher
 
 // ── 길마다의 꼴 → 같은 꼴 ──
 export const fromAi = (r: Row): RunInfo => base("ai", r, {
-  kind: r.kind === "single" ? "one_shot" : "agent", title: r.label || line(r.prompt ?? r.prompt_preview) || `AI 실행 #${r.id}`, where: r.executor === "job" ? "작업 컨테이너" : "모델 호출",
+  kind: r.kind === "single" ? "one_shot" : "agent", title: r.label || line(r.prompt ?? r.prompt_preview) || `AI 실행 #${r.id}`, where: r.executor === "job" ? "작업 컨테이너" : r.executor === "agent" ? "에이전트" : "모델 호출",
   result: r.result === undefined ? undefined : r.result?.json ?? r.result?.text ?? null,
 });
 export const fromJob = (r: Row): RunInfo => base("job", r, { kind: "agent", title: r.label || line(r.prompt) || `작업 #${r.id}`, where: "작업 컨테이너", result: r.result === undefined ? undefined : r.result?.text ?? null });
@@ -85,6 +85,8 @@ export interface RunsDeps {
   call(capability: string, input: Record<string, unknown>): Promise<any>;
   /** 작업 컨테이너의 작업 가운데 ai · conversation 이 띄운 것 — 그쪽에서 이미 보인다. */
   jobsOfRuns(ids: number[]): Promise<Set<number>>;
+  /** 앱이 부른 에이전트의 번호(ai)가 가리키는 대화 실행(«r71» 꼴) — 같은 일이라 한 번만 보인다. */
+  coreRunsOf(ids: number[]): Promise<string[]>;
   conversation: { list(o: { open: boolean; limit: number }): Promise<RunInfo[]>; get(id: string): Promise<RunInfo | null>; cancel(id: string): Promise<void> };
   session: { list(): Promise<Row[]>; say(id: string, text: string): Promise<void>; interrupt(id: string): Promise<void> };
   defaultAgent(): Promise<string | null>;
@@ -113,10 +115,11 @@ export async function getRun(ref: string, d: RunsDeps): Promise<RunInfo> {
 
 /** open 이면 끝나지 않은 것만(쉬는 세션은 뺀다). 권한이 없거나 꺼진 길은 빼고, 어느 길을 못 읽었는지 함께 준다 — «없다» 와 «못 봤다» 를 가른다. */
 export async function listRuns(o: { source?: RunSource; open: boolean; limit: number }, d: RunsDeps): Promise<{ runs: RunInfo[]; unavailable: Partial<Record<RunSource, string>> }> {
-  const limit = Math.min(Math.max(Math.trunc(o.limit) || 20, 1), 100);
+  const limit = Math.min(Math.max(Math.trunc(o.limit) || 20, 1), 100), twice = new Set<string>();
   const read: Record<RunSource, () => Promise<RunInfo[]>> = {
     conversation: () => d.conversation.list({ open: o.open, limit }),
-    ai: async () => ((await d.call("app_ai_runs", { limit })).runs as Row[]).map(fromAi),
+    //  앱이 부른 에이전트는 앱의 번호로 보인다 — 맡긴 사람이 결과를 보는 자리가 그쪽이다.
+    ai: async () => { const rs = (await d.call("app_ai_runs", { limit })).runs as Row[], asked = rs.filter((r) => r.executor === "agent").map((r) => Number(r.id)); if (asked.length) for (const id of await d.coreRunsOf(asked)) twice.add(`conversation:${id}`); return rs.map(fromAi); },
     job: async () => { const js = (await d.call("agent_job_list", { limit })).jobs as Row[]; const own = await d.jobsOfRuns(js.map((j) => Number(j.id))); return js.filter((j) => !own.has(Number(j.id))).map(fromJob); },
     node: async () => ((await d.call("delegate_list", { limit })).tasks as Row[]).map((t) => fromTask(t)),
     app_job: async () => ((await d.call("app_jobs", { limit })).jobs as Row[]).map(fromAppJob),
@@ -124,7 +127,7 @@ export async function listRuns(o: { source?: RunSource; open: boolean; limit: nu
   };
   const unavailable: Partial<Record<RunSource, string>> = {};
   const got = await Promise.all((o.source ? [o.source] : SOURCES).map(async (s) => { try { return await read[s](); } catch (e) { if (!(e instanceof HttpError)) throw e; unavailable[s] = e.message; return []; } }));
-  const runs = got.flat().filter((r) => !o.open || (!ENDED.has(r.state) && r.state !== "idle"));
+  const runs = got.flat().filter((r) => !twice.has(r.ref)).filter((r) => !o.open || (!ENDED.has(r.state) && r.state !== "idle"));
   runs.sort((a, b) => (b.started_at ?? "9").localeCompare(a.started_at ?? "9"));   // 아직 시작하지 않은 것이 맨 앞
   return { runs: runs.slice(0, limit), unavailable };
 }

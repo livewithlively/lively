@@ -10,6 +10,7 @@ import { logger } from "../../log.js";
 import { getMember } from "../store/members.js";
 import type { ActorRef, Audience, ContextLine } from "../../agent-runtime/contract.js";
 import { agentItself } from "../../agent-runtime/work.js";
+import { cleanName } from "../../agent-runtime/plan.js";
 import { placeKeyOf } from "../../messenger/keys.js";
 import * as store from "./store.js";
 import { isSlackTransport, shortError } from "./plan.js";
@@ -180,7 +181,7 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
   const dm = place.on === "dm", scope: Audience["scope"] = dm ? "person" : priv ? "group" : "channel";
   const audience: Audience = { scope, placeKey: placeKeyOf("slack", scope, place.channel), memberId: dm ? requester : null, hasExternal: place.external ?? true };
   const tags = [...(kind !== "bot" && place.sender ? [{ who: actor.displayName ?? sender, id: place.sender }] : []), ...thread.flatMap((l) => (l.id ? [{ who: l.who, id: l.id }] : []))].filter((x, n, all) => SLACK_USER.test(x.id) && all.findIndex((y) => y.id === x.id) === n).slice(0, 12);
-  const how = `네 답은 이 슬랙 스레드에 그대로 올라간다. 슬랙 mrkdwn 으로 쓴다.${tags.length ? ` 사람을 부를 때 쓸 태그: ${tags.map((x) => `${x.who.replace(/[<>\n]/g, "").slice(0, 40)} <@${x.id}>`).join(" · ")}.` : ""}`;
+  const how = `네 답은 이 슬랙 스레드에 그대로 올라간다. 슬랙 mrkdwn 으로 쓴다.${tags.length ? ` 사람을 부를 때 쓸 태그: ${tags.map((x) => `${cleanName(x.who)} <@${x.id}>`).join(" · ")}.` : ""}`;
   let runId: number;
   try {
     const [{ askAgent }, { liveAiRunDeps }, { AGENT_RECORD_APP_ID }] = await Promise.all([import("../../ai-runs/agent-handle.js"), import("../../ai-runs/live.js"), import("../../v6/record/enabled.js")]);

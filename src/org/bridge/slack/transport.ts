@@ -155,11 +155,12 @@ async function slackPlacePrivate(r: Receiver, place: AgentPlace): Promise<boolea
   return priv;
 }
 
-/** 그 사람이 우리 슬랙의 사람인가(메신저와 같은 자) — 못 읽으면 null. */
+/** 그 사람이 우리 슬랙의 사람인가(메신저와 같은 자) — 못 읽었거나 어느 팀 사람인지 견줄 수 없으면 null(모르는 쪽으로 본다). */
 async function slackSender(r: Receiver, externalId: string): Promise<{ outside: boolean; name: string | null } | null> {
   const s = slackOf(r), res = await slackCall(s.botToken, "users.info", { user: externalId }, { json: false }, s.deps.api).catch(() => null);
   if (!res || !slackOk(res)) return null;
   const u = (res.body?.user ?? {}) as Record<string, unknown>, p = (u.profile ?? {}) as Record<string, unknown>;
+  if (!s.bot.team_id || typeof u.team_id !== "string" || !u.team_id) return null;
   return { outside: slackOutsider(u, s.bot.team_id), name: [p.display_name, p.real_name, u.name].find((x): x is string => typeof x === "string" && !!x.trim()) ?? null };
 }
 

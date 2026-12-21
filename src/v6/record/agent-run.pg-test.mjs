@@ -254,10 +254,12 @@ try {
   await record.call("agent_define", web, { key: "ar-lone", name: "외톨이", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
   await itemsPool.query(`UPDATE agent SET app_id = 'ar-lone-app' WHERE key = 'ar-lone'`);   // 1단계 전의 자료(앱에 묶인 에이전트)
   await ins("ar-lone-app", null, "옛 실행(하나인 앱)");
+  //  앱이 부른 일의 손잡이(#6667) — 실제 실행이 코어에 있으면 여기서 빠지고, 코어가 받지 않은 것만 이름표 없이 남는다(부탁한 사람의 말이 화면에 새지 않게).
+  await itemsPool.query(`INSERT INTO org_app_ai_run(status, app_id, requester, requester_kind, kind, account_kind, executor, prompt, label, record_agent, agent_run) VALUES ('done','crm',$1,'member','agent','api_key','agent','p','비밀 부탁 하나','ar-m1',990001), ('failed','crm',$1,'member','agent','api_key','agent','p','비밀 부탁 둘','ar-m1',990002), ('queued','crm',$1,'member','agent','api_key','agent','p','비밀 부탁 셋','ar-m1',NULL), ('failed','crm',$1,'member','agent','api_key','agent','p','비밀 부탁 넷','ar-m1',NULL)`, [OTHER]);
   const runsOf = async (key) => (await record.call("agent_overview", { surface: "web", member: SPONSOR }, { agent: key })).runs.map((r) => r.label);
   const h1 = { m1: await runsOf("ar-m1"), lone: await runsOf("ar-lone"), solo: await runsOf("ar-solo") };
-  chk("H1 실행 기록 — 박힌 에이전트의 실행만 · 옛 실행은 그 앱의 에이전트가 하나뿐일 때만",
-    JSON.stringify(h1.m1) === '["m1 의 실행"]' && JSON.stringify(h1.lone) === '["옛 실행(하나인 앱)"]' && JSON.stringify(h1.solo) === '["아침 확인","지금 깨움","아침 확인"]', h1);
+  chk("H1 실행 기록 — 박힌 에이전트의 실행만 · 옛 실행은 그 앱의 에이전트가 하나뿐일 때만 · 앱이 부른 일은 두 번 나오지 않고, 받지 못한 것만 이름표 없이 남는다",
+    JSON.stringify(h1.m1) === '["받지 못한 부탁","m1 의 실행"]' && JSON.stringify(h1.lone) === '["옛 실행(하나인 앱)"]' && JSON.stringify(h1.solo) === '["아침 확인","지금 깨움","아침 확인"]', h1);
   const list = await record.call("agent_list", { surface: "web", member: SPONSOR }, {});
   const soloRow = list.agents.find((a) => a.key === "ar-solo");
   chk("H1 목록에 마지막 실행 · 리듬 수", soloRow?.last_run?.label === "아침 확인" && soloRow.last_run.status === "done" && soloRow.routines === 1, soloRow);

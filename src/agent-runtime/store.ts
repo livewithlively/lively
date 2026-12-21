@@ -121,13 +121,13 @@ export async function openWork(c: Tx, agentKey: string, routine: string): Promis
 }
 export async function getRun(db: Db, id: number): Promise<RunRow | null> { return runOf(await one(db, `SELECT ${RUN_COLS} FROM org_agent_run WHERE id=$1`, [id])); }
 /**
- * 이 사람이 라이블리에서 볼 수 있는 대화 실행(새것부터). mine = 내용까지 본다: 본인으로 증명된 요청자(이메일만 맞은 사람(matched)의 것은 세지 않는다)이거나, 사람이 맡긴 말이 아닌 업무(autonomous)의 책임자다.
+ * 이 사람이 라이블리에서 볼 수 있는 대화 실행(새것부터). mine = 내용까지 본다: 본인으로 증명된 요청자(이메일만 맞은 사람(matched)의 것은 세지 않는다)이거나, 답할 자리가 없는 업무(정기 업무 · 깨우기 — 답이 실행 기록에만 남는다)의 책임자다. 비공개 채널에 올라간 신호의 답처럼 볼 사람이 따로 있는 것은 책임자에게도 상태까지다.
  *  책임지는 에이전트가 사람과 나눈 대화, 그리고 관리자에게는 상태까지만 보인다(내용은 부르는 쪽이 mine 으로 가른다).
  */
 export async function seenRuns(memberId: string, o: { admin: boolean; open: boolean; limit: number; id?: number }): Promise<Array<RunRow & { mine: boolean }>> {
   return (await q(itemsPool,
     `SELECT * FROM (SELECT ${RUN_COLS}, COALESCE(requester_member=$1 AND requester->'actor'->>'assurance'='proven', false)
-          OR (mode='autonomous' AND COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1)) AS mine FROM org_agent_run) r
+          OR (mode='autonomous' AND audience->>'placeKey' LIKE 'lively:work:%' AND COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1)) AS mine FROM org_agent_run) r
       WHERE (mine OR $2::boolean OR COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1))
         AND ($3::boolean IS FALSE OR ended_at IS NULL) AND ($4::bigint IS NULL OR id=$4) ORDER BY id DESC LIMIT $5`,
     [memberId, o.admin, o.open, o.id ?? null, o.limit]).catch((e) => { if (notMigrated(e)) return []; throw e; })).map((r) => runOf(r) as RunRow & { mine: boolean });

@@ -111,7 +111,7 @@ export interface AiRunDeps extends Omit<AgentHandleDeps, "store" | "agentWork"> 
   /** #6667 등록 에이전트에게 맡기는 일 — 대화 실행 코어(agent-runtime)의 접수 · 보기 · 멈춤 · 단계. */
   agentWork: AgentHandleDeps["agentWork"] & { steps(runId: number): Promise<unknown[]> };
   store: Pick<Store, "insertAiRun" | "getAiRun" | "getAiRunByToken" | "getAiRunByJob" | "setAiRunJob" | "setAiRunProxyToken" | "markAiRunRunning" | "retryAiRun"
-    | "finishAiRun" | "openJobRuns" | "staleProxyRuns" | "openRunCountOf" | "listAiRuns" | "appConversations" | "insertLlmCall" | "tokensUsedTodayByApp" | "appServerOwnTokensToday" | "aiRunSharedSeat"
+    | "finishAiRun" | "openJobRuns" | "staleProxyRuns" | "openRunCountOf" | "listAiRuns" | "appConversations" | "insertLlmCall" | "tokensUsedTodayByApp" | "appServerOwnTokensToday" | "agentTokensToday" | "aiRunSharedSeat"
     | "aiRunResumeLink" | "resumeCountOfRoot" | "insertResumedAiRun" | "aiRunEffort" | "aiRunAgentRun" | "aiRunOfAgentRun" | "setAiRunAgentRun">;
   /** #5101 이어받을 작업(앞 실행의 작업 행)의 사실 — 작업 행이 없으면(보존 정리로 지워짐) null. */
   resumeTarget(jobId: number): Promise<ResumeTarget | null>;
@@ -407,6 +407,8 @@ function askedText(input: SubmitInput): { prompt: string; system: string | null;
   return { prompt, system, schema, label: rawLabel ? rawLabel.slice(0, LABEL_MAX) : null };
 }
 
+const dailyFull = (p: AiRunPolicy): HttpError => new HttpError(429, `이 앱의 오늘 토큰 상한(${p.daily_tokens_per_app.toLocaleString()})을 다 썼습니다 — 내일 다시, 또는 관리자가 상한을 올립니다(app_ai_limits_set)`);
+
 /**
  * 앱이 이름으로 부른 등록 에이전트(agent_key) — 번호 · 보기 · 취소만 여기의 것이고 일은 대화 실행 코어에 맡긴다(agent-handle). 그 에이전트의 다른 일과 같은 지시 · 도구 · 계정 · 폴더로 돈다.
  *  앱의 토큰으로 온 것만 받는다 — 사람은 「에이전트」 화면이나 메신저에서 맡긴다. 이 앱이 그 에이전트를 부를 수 있는지 · 이 사람이 맡길 수 있는지는 코어의 정책이 본다.
@@ -425,6 +427,7 @@ async function submitAgentRun(input: SubmitInput, agentKey: string, user: Lively
   const { prompt, system, schema, label } = askedText(input), routine = typeof input.routine === "string" && input.routine.trim() ? input.routine.trim() : null, p = await d.policy();
   if (!d.rate.take(`${d.tenant()}\0${appId}`, d.now())) throw new HttpError(429, `이 앱이 AI 실행을 너무 자주 보내고 있습니다(분당 ${p.app_per_minute}회) — 요청을 모아 한 번에 보내세요`);
   if ((await d.store.openRunCountOf(who.member)) >= p.max_running_per_member) throw new HttpError(429, `${who.member}님의 AI 실행이 이미 ${p.max_running_per_member}개 돌고 있습니다 — 끝난 뒤 다시 보내세요`);
+  if (overDailyBudget(await d.store.tokensUsedTodayByApp(appId) + await d.store.agentTokensToday(appId), p.daily_tokens_per_app)) throw dailyFull(p);
   const title = String(app.title || appId).slice(0, 60);
   const row = await askAgent({
     appId, requester: who.member, requesterKind: who.kind, source: ctx.source ?? null, label, agentKey, routine, text: prompt, system, schema,
@@ -547,7 +550,7 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   //  구독 작업은 프록시를 지나지 않아 tokensUsedTodayByApp 이 못 센다 — 앱 서버의 본인 구독 실행은 실행 행에 남은 토큰을 더한다(앱이 뒤에서 쓰는 구독의 끝).
   const dailyLimited = account.kind === "api_key" || appServerOwn;
   if (dailyLimited && overDailyBudget(await d.store.tokensUsedTodayByApp(appId) + (appServerOwn ? await d.store.appServerOwnTokensToday(appId) : 0), p.daily_tokens_per_app)) {
-    throw new HttpError(429, `이 앱의 오늘 토큰 상한(${p.daily_tokens_per_app.toLocaleString()})을 다 썼습니다 — 내일 다시, 또는 관리자가 상한을 올립니다(app_ai_limits_set)`);
+    throw dailyFull(p);
   }
   if (executor === "proxy" && d.inflight.count(tenant) >= p.max_inflight) {
     throw new HttpError(429, `이 워크스페이스의 AI 호출이 동시에 ${p.max_inflight}개 돌고 있습니다 — 잠시 뒤 다시 보내세요`);

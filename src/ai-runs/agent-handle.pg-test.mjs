@@ -7,7 +7,9 @@
 //   H4 책임자가 넣지 않은 앱 · 맡길 수 없는 사람 — 그 번호가 까닭과 함께 실패로 끝나고 작업은 뜨지 않는다   H5 앱이 아닌 자리 — 403 · 행 없음
 //   H8 결과 형식이 어긋나면 앞 답을 실어 한 번만 다시(같은 번호 · 새 실행) · 맞으면 json   H9 취소 — 부탁한 사람 · 관리자만 · 도는 일이 멈춘다 · 늦은 답이 덮지 않는다
 //   H11 접수 직후 게이트웨이가 꺼져 번호를 못 적은 손잡이는 정비가 닫는다 · 갓 만든 것은 두고 본다   H13 컴퓨터 — 앱 화면의 구성원이 부탁하면 켜지고 그 일만의 폴더, 앱 서버가 부탁하면 꺼진다
-//   S1 책임자는 남이 앱에서 맡긴 일의 내용을 보지 못한다 · 관리자는 상태만
+//   S1 책임자는 남이 앱에서 맡긴 일의 내용을 보지 못한다(「에이전트」 화면의 최근 실행에서도) · 관리자는 상태만
+import "../../scripts/test-apps-root.mjs";
+import "../../scripts/test-tmux-isolation.mjs";
 import pg from "pg";
 import fs from "node:fs";
 import os from "node:os";
@@ -117,6 +119,8 @@ try {
 
   // ── S1 누가 내용을 보나 ──
   const s1 = { sponsor: await attempt(() => getRunFor(h1.id, person(SPONSOR), live)), other: await attempt(() => getRunFor(h1.id, inApp(OTHER), live)), admin: await attempt(() => getRunFor(h1.id, admin, live)) };
+  const screens = [], own = { sponsor: { surface: "web", member: SPONSOR }, admin: web }; for (const who of Object.values(own)) screens.push((await record.call("agent_overview", who, { agent: "ah-main" })).runs);
+  chk("S1b 「에이전트」 화면의 최근 실행 — 책임자 · 관리자에게도 앱에서 맡긴 일은 한 줄씩 상태만 보인다(답 · 부탁한 말이 없다)", screens.every((rs) => rs.length >= 8 && rs.filter((r) => r.ref === `conversation:r${c1.id}`).length === 1 && !rs.some((r) => r.id === h1.id && !r.ref) && !/12건|합계|이번 주 숫자/.test(JSON.stringify(rs)) && rs.some((r) => /부를 수 있는 앱이 아닙니다/.test(r.error ?? ""))), screens.map((rs) => rs.map((r) => [r.id, r.ref, r.label, r.status, r.result, r.error])));
   chk("S1 책임자 · 남은 앱에서 맡긴 일의 내용을 보지 못한다(404) · 관리자는 상태만 본다", s1.sponsor.status === 404 && s1.other.status === 404 && s1.admin.out?.status === "done" && s1.admin.out.result === undefined && !/12건/.test(JSON.stringify(s1.admin.out)), s1);
 } catch (e) { fail++; console.error("FAIL 예외 —", e?.stack || e); }
 finally {

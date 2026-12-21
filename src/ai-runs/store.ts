@@ -4,6 +4,7 @@ import type pg from "pg";
 import { itemsPool, withTx } from "../db/client.js";
 import type { AiAccountSettings, AiRunStatus, Executor, ResumeLink, RunKind } from "./plan.js";
 import type { Effort } from "../agent-jobs/runner.js";
+import { AGENT_RECORD_APP_ID } from "../v6/record/enabled.js";
 
 export interface AiRunRow {
   id: number;
@@ -372,6 +373,23 @@ export async function appServerOwnTokensToday(appId: string): Promise<number> {
       WHERE app_id=$1 AND requester_kind='app_server' AND account_kind='subscription' AND account_member=requester AND NOT shared_seat
         AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, [appId]);
   return Number(r.rows[0]?.n ?? 0);
+}
+
+/**
+ * 오늘(UTC) 이 앱이 부른 등록 에이전트가 쓴 토큰(#6667) — 모델 호출은 「에이전트」 앱의 몫으로 적힌다. 부른 앱의 하루 상한에도 들게 손잡이가 가리키는 실행의 호출을 더한다.
+ *  구독으로 돈 실행은 프록시를 지나지 않아 손잡이에 남은 입력 + 출력으로 센다(끝난 것만). 다시 맡긴 실행은 마지막 것만 센다.
+ */
+export async function agentTokensToday(appId: string): Promise<number> {
+  const today = `date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`;
+  try {
+    const r = await itemsPool.query(
+      `SELECT COALESCE(sum(GREATEST(COALESCE(r.input_tokens, 0)::bigint + COALESCE(r.output_tokens, 0)::bigint, COALESCE(c.n, 0))), 0)::bigint AS n
+         FROM org_app_ai_run r
+         LEFT JOIN (SELECT agent_run, sum(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens)::bigint AS n FROM org_app_llm_call
+                     WHERE app_id=$2 AND agent_run IS NOT NULL AND created_at >= ${today} GROUP BY agent_run) c ON c.agent_run = r.agent_run
+        WHERE r.app_id=$1 AND r.executor='agent' AND r.created_at >= ${today}`, [appId, AGENT_RECORD_APP_ID]);
+    return Number(r.rows[0]?.n ?? 0);
+  } catch (e) { if (isUndefinedColumn(e)) return 0; throw e; }   // 배포 중 — 칸이 없으면 손잡이도 없다
 }
 
 // ── 워크스페이스 설정 칸(org_runtime_config.app_ai_policy · app_ai_account) — 관리 도구만 쓴다(agent_job_policy 와 같은 꼴). 읽기 실패는 던진다. ──

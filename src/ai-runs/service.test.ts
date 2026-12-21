@@ -29,7 +29,7 @@ interface World {
   settings: AiAccountSettings; key: string | null; policy: AiRunPolicy; llmReply: (i: SingleShotInput, n: number) => SingleShotOutput; submitThrows?: HttpError;
   usedToday: number; inflightCount: number;
   /** #1639 오늘 앱 서버의 본인 구독 실행이 쓴 토큰(가짜) · 이 앱 서버 호출의 사람 신원이 사람이 보지 않는 자리에서 왔나 · 그것을 몇 번 물었나 · 못 읽음. */
-  ownTokensToday: number; unattended: boolean; unattendedAsks: number; unattendedThrows?: boolean;
+  ownTokensToday: number; agentTokensToday: number; unattended: boolean; unattendedAsks: number; unattendedThrows?: boolean;
   /**
    * #5081 구성원 표(가짜) — 없는 이름은 활성 · 기본 권한뿐(앱 서버 id 는 늘 아님). 작업마다 · 실행마다 공용 시트 표시.
    *  실행 표시는 행 모양(COLS)에 없고 따로 읽는다(store.RUN_SHARED_SEAT_COL) — 가짜도 행 밖 지도로 둔다.
@@ -64,7 +64,7 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
   const w: World = {
     runs: new Map(), calls: [], jobs: new Map(), submitted: [], llm: [], canceled: [], settings: {}, sessions: {}, key: "sk-ws", policy: { ...DEFAULT_AI_RUN_POLICY },
     llmReply: () => okText("답"), usedToday: 0, inflightCount: 0, members: {}, jobShared: new Map(), runShared: new Map(), agentRuns: new Map(),
-    ownTokensToday: 0, unattended: false, unattendedAsks: 0,
+    ownTokensToday: 0, agentTokensToday: 0, unattended: false, unattendedAsks: 0,
     resumeLinks: new Map(), jobTranscripts: new Set(), runEfforts: new Map(), jobEfforts: new Map(), jobSteps: new Map(), consentGap: null, consentAsks: [], ...o,
   };
   const ended = (s: string): boolean => s === "done" || s === "failed" || s === "canceled";
@@ -120,6 +120,7 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
       async insertLlmCall(c) { w.calls.push(c); },
       async tokensUsedTodayByApp() { return w.usedToday; },
       async appServerOwnTokensToday() { return w.ownTokensToday; },
+      async agentTokensToday() { return w.agentTokensToday; },
     },
     policy: async () => w.policy,
     accountSettings: async () => w.settings,
@@ -2297,6 +2298,9 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     for (const [extra, re] of [[{ resume_run_id: 1 }, /이어받지 않습니다/], [{ project_id: 3 }, /제 작업 폴더/], [{ files: ["a.md"] }, /제 작업 폴더/], [{ cwd: "/x" }, /제 작업 폴더/], [{ model: "opus" }, /설정/], [{ effort: "high" }, /설정/], [{ timeout_min: 5 }, /설정/], [{ job: "summarize" }, /설정/], [{ prompt: " " }, /비었습니다/], [{ schema: 3 }, /./]] as Array<[Record<string, unknown>, RegExp]>) await fails(submitRun({ ...CALL, ...extra }, ALICE, {}, x.d), 400, re);
     assert.equal(x.asked.length + x.w.runs.size, 0, "거절한 요청이 행이나 일을 남겼다"); await submitRun({ ...CALL, files: [], project_id: null, model: "" }, ALICE, {}, x.d); assert.equal(x.asked.length, 1, "빈 칸은 안 보낸 것이다");
     const many = agentWorld({ policy: { ...DEFAULT_AI_RUN_POLICY, max_running_per_member: 1 } }); await submitRun(CALL, ALICE, {}, many.d); await fails(submitRun(CALL, ALICE, {}, many.d), 429, /이미 1개/);
+    //  앱의 하루 상한 — 앱이 스스로 부른 것과 앱이 부른 에이전트가 쓴 것을 더해서 본다. 꽉 차면 아무것도 생기지 않는다.
+    const cap = { ...DEFAULT_AI_RUN_POLICY, daily_tokens_per_app: 1000 }, full = agentWorld({ policy: cap, usedToday: 600, agentTokensToday: 400 }), f = await submitRun(CALL, ALICE, {}, full.d).then(() => null, (e: unknown) => e as { status: number; message: string }); assert.deepEqual([f?.status, full.asked.length, full.w.runs.size], [429, 0, 0]); assert.match(f!.message, /오늘 토큰 상한\(1,000\)/);
+    assert.equal((await submitRun(CALL, ALICE, {}, agentWorld({ policy: cap, usedToday: 600, agentTokensToday: 399 }).d)).status, "queued"); assert.equal((await submitRun(CALL, ALICE, {}, agentWorld({ policy: { ...cap, daily_tokens_per_app: 0 }, agentTokensToday: 9_999_999 }).d)).status, "queued", "0 은 끔이다");
     ok("H5 · H6 앱에서만 받고, 에이전트의 설정이 정하는 것을 함께 보내면 까닭을 말하고 거절한다");
   }
   // H7 · H8 결과 형식
@@ -2314,7 +2318,15 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     const x = agentWorld(), id = Number((await submitRun(CALL, ALICE, {}, x.d)).id); await fails(cancelRunFor(id, appUser("mallory", "agents"), x.d), 404); assert.deepEqual([(await cancelRunFor(id, ALICE, x.d)).status, x.stopped], ["canceled", [71]]); await x.end(71, { text: "늦은 답" }); assert.equal(x.w.runs.get(id)!.status, "canceled", "늦은 답이 취소를 덮었다");
     const slow = agentWorld(), id2 = Number((await submitRun(CALL, ALICE, {}, slow.d)).id); slow.d.agentWork.stop = async () => { slow.look.set(71, { ...LOOK }); }; assert.equal((await cancelRunFor(id2, ALICE, slow.d)).status, "running", "도는 일은 멈춘 뒤에 끝난다"); await slow.end(71, { state: "canceled" }); assert.equal(slow.w.runs.get(id2)!.status, "canceled");
     const mid = agentWorld(), id3 = Number((await submitRun({ ...CALL, schema }, ALICE, {}, mid.d)).id), again = mid.d.agentWork.again; mid.d.agentWork.again = async (of, a) => { const r = await again(of, a); mid.w.runs.get(id3)!.status = "canceled"; return r; }; await mid.end(71, { text: "글" }); assert.deepEqual(mid.stopped, [72], "그 사이 취소됐으면 방금 다시 맡긴 것을 거둔다");
-    ok("H9 · H10 맡긴 사람이 취소하면 코어의 일이 멈추고, 늦은 답이 취소를 덮지 않는다");
+    //  취소가 «형식에 맞게 다시» 와 겹친다 — ① 멈추는 사이 다른 프로세스가 새 일로 갈아 끼웠다: 새 일도 멈춘다 ② 어긋난 답이 막 끝나 있었다: 다시 맡기지 않는다 ③ 닫는 사이 갈아 끼워졌다: 그것도 멈춘다
+    const swap = agentWorld(), id4 = Number((await submitRun({ ...CALL, schema }, ALICE, {}, swap.d)).id); swap.d.agentWork.stop = async (n) => { swap.stopped.push(n); if (n === 71) { swap.look.set(71, { ...LOOK, state: "done", text: "글" }); swap.look.set(72, { ...LOOK }); swap.w.agentRuns.set(id4, 72); swap.w.runs.get(id4)!.retries = 1; } else swap.look.set(n, { ...LOOK, state: "canceled" }); };
+    assert.deepEqual([(await cancelRunFor(id4, ALICE, swap.d)).status, swap.stopped, swap.more.length], ["canceled", [71, 72], 0], "갈아 끼운 일이 멈추지 않았다");
+    const bad = agentWorld(), id5 = Number((await submitRun({ ...CALL, schema }, ALICE, {}, bad.d)).id); bad.d.agentWork.stop = async (n) => { bad.stopped.push(n); bad.look.set(n, { ...LOOK, state: "done", text: "글" }); }; assert.deepEqual([(await cancelRunFor(id5, ALICE, bad.d)).status, bad.more.length, bad.w.agentRuns.get(id5)], ["canceled", 0, 71], "취소했는데 다시 맡겼다");
+    const late = agentWorld(), id6 = Number((await submitRun({ ...CALL, schema }, ALICE, {}, late.d)).id), look = late.d.agentWork.look; late.d.agentWork.stop = async (n) => { late.stopped.push(n); late.look.set(n, { ...LOOK, state: "done", text: "글" }); }; late.d.agentWork.look = async (n) => { const r = await look(n); if (n === 71) { late.w.agentRuns.set(id6, 72); late.look.set(72, { ...LOOK }); } return r; };
+    await cancelRunFor(id6, ALICE, late.d); assert.deepEqual([late.w.runs.get(id6)!.status, late.stopped], ["canceled", [71, 72]], "가리키는 번호 없이 도는 일이 남았다");
+    //  맡기는 사이에 취소됐다 — 번호를 적지 못했으니 방금 맡긴 일을 거둔다
+    const early = agentWorld(), s4 = early.d.agentWork.start; early.d.agentWork.start = async (w) => { const r = await s4(w); for (const x of early.w.runs.values()) x.status = "canceled"; return r; }; assert.deepEqual([(await submitRun(CALL, ALICE, {}, early.d)).status, early.stopped, early.w.agentRuns.size], ["canceled", [71], 0]);
+    ok("H9 · H10 맡긴 사람이 취소하면 코어의 일이 멈추고, 늦은 답이 취소를 덮지 않는다 · 다시 맡기는 것과 겹쳐도 도는 일이 남지 않는다");
   }
   // H11 번호를 못 적은 채 게이트웨이가 꺼졌다 · 실행 기록이 사라졌다 — 정비가 닫는다
   {

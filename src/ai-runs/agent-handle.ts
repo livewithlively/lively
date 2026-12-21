@@ -56,7 +56,11 @@ export async function askAgent(a: AgentAsk, d: AgentHandleDeps): Promise<AiRunRo
   }
   const ref = "runId" in got && got.runId && (got.status === "accepted" || got.status === "duplicate") ? numOf(got.runId) : NaN;
   if (Number.isSafeInteger(ref)) {
-    await d.store.setAiRunAgentRun(row.id, ref, null);
+    if (!(await d.store.setAiRunAgentRun(row.id, ref, null))) {
+      //  맡기는 사이에 취소됐거나 닫혔다 — 가리키는 번호 없이 도는 일이 남지 않게 방금 맡긴 것을 거둔다.
+      await d.agentWork.stop(ref).catch((e) => logger.warn({ run: row.id, conversationRun: ref, err: (e as Error)?.message }, "[ai-run] 취소된 부탁의 일을 멈추지 못했다"));
+      return (await d.store.getAiRun(row.id)) ?? row;
+    }
     logger.info({ run: row.id, app: a.appId, agent: a.agentKey, conversationRun: ref, trigger: a.who.trigger }, "[ai-run] 에이전트에게 맡겼다");
     //  번호를 적기 전에 이미 끝났을 수 있다(그때의 알림은 손잡이를 못 찾아 버려졌다) — 한 번 맞춰 본다.
     return (await syncAgentRun((await d.store.getAiRun(row.id)) ?? row, d).catch(() => null)) ?? row;
@@ -67,8 +71,8 @@ export async function askAgent(a: AgentAsk, d: AgentHandleDeps): Promise<AiRunRo
   throw new HttpError(no.status, no.message, { body: { code: no.code, run_id: row.id } });
 }
 
-/** 손잡이를 실제 실행에 맞춘다 — 몇 번 불러도 같다(끝내기는 조건부 쓰기). 결과 형식이 어긋나면 앞 답과 까닭을 실어 한 번만 다시 맡긴다. */
-export async function syncAgentRun(run: AiRunRow, d: AgentHandleDeps): Promise<AiRunRow | null> {
+/** 손잡이를 실제 실행에 맞춘다 — 몇 번 불러도 같다(끝내기는 조건부 쓰기). 결과 형식이 어긋나면 앞 답과 까닭을 실어 한 번만 다시 맡긴다(cancelled — 취소하는 중이면 다시 맡기지 않고 취소로 닫는다). */
+export async function syncAgentRun(run: AiRunRow, d: AgentHandleDeps, o: { cancelled?: boolean } = {}): Promise<AiRunRow | null> {
   if (isEndedRun(run.status)) return run;
   const ref = await d.store.aiRunAgentRun(run.id), fail = (error: string, result: Record<string, unknown> | null = null): Promise<AiRunRow | null> => d.store.finishAiRun(run.id, { status: "failed", result, error });
   if (ref === null) return d.now() - +new Date(run.created_at) > ORPHAN_MS ? fail("에이전트에게 맡기지 못했습니다. 다시 보내세요") : run;
@@ -81,6 +85,7 @@ export async function syncAgentRun(run: AiRunRow, d: AgentHandleDeps): Promise<A
   if (now.state !== "done") return d.store.finishAiRun(run.id, { status: now.state, result: text ? result : null, error: now.error ?? (now.state === "canceled" ? "취소했습니다" : "에이전트가 끝내지 못했습니다"), ...tokens });
   const judged = judgeOutput(text, run.schema);
   if (judged.ok) return d.store.finishAiRun(run.id, { status: "done", result: { ...result, ...(judged.json !== undefined ? { json: judged.json } : {}) }, error: null, ...tokens });
+  if (o.cancelled) return d.store.finishAiRun(run.id, { status: "canceled", result, error: "취소했습니다", ...tokens });
   if (run.schema && run.retries === 0) {
     const again = await d.agentWork.again(ref, { eventId: `app-run:${run.id}:again`, text: retryInstruction(judged.errors, run.schema), context: [{ who: "앞 답", standing: "self", text }] }).catch((e) => { logger.warn({ run: run.id, err: (e as Error)?.message }, "[ai-run] 형식에 맞게 다시 맡기지 못했다"); return null; });
     const next = again && "runId" in again && again.runId ? numOf(again.runId) : NaN;
@@ -96,10 +101,17 @@ export async function onAgentRunEnded(runId: string, d: AgentHandleDeps): Promis
   catch (e) { logger.warn({ conversationRun: runId, err: (e as Error)?.message }, "[ai-run] 에이전트의 끝을 반영하지 못했다(정비가 다시 본다)"); }
 }
 
-/** 취소 — 누가 취소할 수 있는지는 부르는 쪽(service.cancelRunFor)이 봤다. 도는 일은 멈춘 뒤에 끝난다. */
+/**
+ * 취소 — 누가 취소할 수 있는지는 부르는 쪽(service.cancelRunFor)이 봤다. 도는 일은 멈춘 뒤에 끝난다.
+ *  «형식에 맞게 다시» 와 겹칠 수 있다(다른 프로세스가 앞 일의 끝을 보고 새 일을 맡긴다) — 가리키는 번호가 그 사이 바뀌었으면 그것도 멈춘다.
+ */
 export async function cancelAgentRun(run: AiRunRow, d: AgentHandleDeps): Promise<AiRunRow | null> {
-  const ref = await d.store.aiRunAgentRun(run.id);
-  if (ref === null) return d.store.finishAiRun(run.id, { status: "canceled", result: null, error: "취소했습니다" });
-  await d.agentWork.stop(ref);
-  return syncAgentRun((await d.store.getAiRun(run.id)) ?? run, d);
+  const stopped = new Set<number>();
+  const stopAll = async (): Promise<boolean> => {
+    for (;;) { const ref = await d.store.aiRunAgentRun(run.id); if (ref === null) return false; if (stopped.has(ref)) return true; stopped.add(ref); await d.agentWork.stop(ref); }
+  };
+  if (!(await stopAll())) return d.store.finishAiRun(run.id, { status: "canceled", result: null, error: "취소했습니다" });
+  const after = await syncAgentRun((await d.store.getAiRun(run.id)) ?? run, d, { cancelled: true });
+  await stopAll();
+  return after;
 }

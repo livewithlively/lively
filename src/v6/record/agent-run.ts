@@ -105,7 +105,10 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise
  *  칸이 아직 없는 DB(롤 창 — 42703)는 옛 실행만 본다.
  */
 async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
-  const cols = `r.id, r.label, r.status, r.source, r.job_name, r.created_at, r.started_at, r.ended_at, r.error, r.input_tokens, r.output_tokens,
+  //  대화 실행 코어로 돈 일의 손잡이(executor 'agent' · #6667)는 뺀다 — 실제 실행이 coreRunsOf 에 있다. 코어가 받지 않아 실행이 없는 것만 남긴다(왜 돌지 않았는지 볼 자리가 여기뿐이다).
+  //   to_jsonb — agent_run 칸이 아직 없는 롤 창에서도 읽힌다.
+  const own = `(r.executor <> 'agent' OR (r.status = 'failed' AND to_jsonb(r)->>'agent_run' IS NULL))`;
+  const cols = `r.id, r.executor, r.label, r.status, r.source, r.job_name, r.created_at, r.started_at, r.ended_at, r.error, r.input_tokens, r.output_tokens,
                 r.result->>'cost_usd' AS cost_usd, r.result->>'num_turns' AS turns`;
   const soleAgent = agent.app_id
     ? Number((await q.one(`SELECT count(*)::int AS n FROM agent WHERE app_id = $1 AND stage <> 'retired'`, [agent.app_id]))?.n ?? 0) === 1
@@ -115,7 +118,7 @@ async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
     await q.all(`SAVEPOINT runs_of_agent`);
     rows = await q.all(
       `SELECT ${cols} FROM org_app_ai_run r
-        WHERE r.record_agent = $1 OR ($2::text IS NOT NULL AND r.app_id = $2 AND r.record_agent IS NULL AND $3::boolean)
+        WHERE ${own} AND (r.record_agent = $1 OR ($2::text IS NOT NULL AND r.app_id = $2 AND r.record_agent IS NULL AND $3::boolean))
         ORDER BY r.id DESC LIMIT $4`, [agent.key, agent.app_id ?? null, soleAgent, limit]);
     await q.all(`RELEASE SAVEPOINT runs_of_agent`);
   } catch (e) {
@@ -124,7 +127,8 @@ async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
     rows = soleAgent ? await q.all(`SELECT ${cols} FROM org_app_ai_run r WHERE r.app_id = $1 ORDER BY r.id DESC LIMIT $2`, [agent.app_id, limit]) : [];
   }
   return rows.map((r) => ({
-    id: Number(r.id), label: r.label, status: r.status, source: r.source, routine: r.job_name, at: r.created_at, ended_at: r.ended_at,
+    //  손잡이의 이름표는 부탁한 사람의 말일 수 있다 — 에이전트 화면에는 싣지 않는다.
+    id: Number(r.id), label: r.executor === "agent" ? "받지 못한 부탁" : r.label, status: r.status, source: r.source, routine: r.job_name, at: r.created_at, ended_at: r.ended_at,
     error: r.error ? String(r.error).slice(0, 300) : null,
     tokens: r.input_tokens == null && r.output_tokens == null ? null : Number(r.input_tokens ?? 0) + Number(r.output_tokens ?? 0),
     cost_usd: r.cost_usd == null || r.cost_usd === "" ? null : Number(r.cost_usd),
@@ -141,12 +145,12 @@ async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: st
   try {
     await q.all(`SAVEPOINT core_runs_of_agent`);
     const rows = await q.all(
-      `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text FROM org_agent_run r
+      `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.audience->>'placeKey' LIKE 'lively:work:%' AS own_place, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text FROM org_agent_run r
         WHERE COALESCE(r.agent->>'key', r.asked_agent, r.work->>'agentKey') = $1 ORDER BY r.id DESC LIMIT $2`, [agent.key, limit]);
     await q.all(`RELEASE SAVEPOINT core_runs_of_agent`);
     const responsible = viewer.admin === true || (!!viewer.member && viewer.member === String(agent.sponsor_member));
     return rows.map((r) => ({ id: Number(r.id), ref: `conversation:r${r.id}`, label: r.work ? String(r.work.title ?? "맡긴 일") : r.scope === "person" ? "1:1 대화" : "채널 대화", status: RUN_STATE[String(r.state)] ?? "running", source: r.work ? "work" : "conversation", routine: r.work?.routine ?? null, at: r.created_at, ended_at: r.ended_at,
-      error: r.work && responsible && r.error_message ? String(r.error_message).slice(0, 300) : null, tokens: null, cost_usd: null, ...(r.work && responsible && r.result_text ? { result: String(r.result_text) } : {}) }));
+      error: r.work && responsible && r.error_message ? String(r.error_message).slice(0, 300) : null, tokens: null, cost_usd: null, ...(r.work && r.own_place === true && responsible && r.result_text ? { result: String(r.result_text) } : {}) }));
   } catch (e) {
     if (!["42703", "42P01"].includes((e as { code?: string })?.code ?? "")) throw e;
     await q.all(`ROLLBACK TO SAVEPOINT core_runs_of_agent`);
