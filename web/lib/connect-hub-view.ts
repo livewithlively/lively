@@ -604,7 +604,7 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  *   고르면 그 자리가 [그 계정의 로그인(필요하면), 그 계정의 길(connectorItem)] 로 바뀐다. 도우미에게 맡기지 않는 사람 차례다.
  *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git' | 'agent'; label: string; icon: string; from?: string; way?: 'direct'; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; via?: { provider: AppAiProvider; tileKey: string } }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git' | 'agent'; label: string; icon: string; from?: string; way?: 'direct'; unifiedSlack?: true; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; via?: { provider: AppAiProvider; tileKey: string } }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -843,8 +843,9 @@ export function browserAuthorization(app: string, address: string): boolean {
 }
 
 /** 차례 칸 열쇠(`app:slack`) → 그 앱의 문. 바로 연결 칸이 아니거나 문이 없으면 null. */
-export function directStartOf(it: Pick<PlanItem, 'key' | 'way'>): { app: string; path: string; body?: Record<string, unknown> } | null {
+export function directStartOf(it: Pick<PlanItem, 'key' | 'way' | 'unifiedSlack'>): { app: string; path: string; body?: Record<string, unknown> } | null {
   if (it.way !== 'direct') return null;
+  if (it.key === 'app:slack' && it.unifiedSlack) return { app: 'slack', path: '/api/ui/org/messenger/install', body: { with_data: true } };
   if (it.key === 'code:github') return { app: 'github', path: '/api/ui/org/github/connect', body: { choose_repos: true } };
   if (!it.key.startsWith('app:')) return null;
   const app = it.key.slice(4);
@@ -944,7 +945,8 @@ export function teamLandingPlan(view: unknown,
     }
   }
   if (slack && !slack.linked && slack.tone !== 'on') {
-    plan.push(slack.direct && o.directOk ? { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon, way: 'direct' }
+    const unified = (view as { slack_app?: { unified?: boolean } }).slack_app?.unified === true;
+    plan.push(slack.direct && o.directOk ? { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon, way: 'direct', ...(unified ? { unifiedSlack: true } : {}) }
       : { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon });
   }
   plan.push({ key: TEAM_AGENT_ITEM_KEY, kind: 'agent', label: TEAM_AGENT_ITEM_LABEL, icon: 'slack' });

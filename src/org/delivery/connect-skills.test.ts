@@ -876,6 +876,8 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   //  절 밖(앞의 수집 절차)에서는 이 절을 가리키지 않는다 — 표시가 없는 워크스페이스에서 «이어서 AI 팀원도 만들까요» 가 나오지 않게.
   assert.doesNotMatch(slack.slice(0, at), /AI 팀원|team_onboarding|Lively Bridge|리브/, "★ S17a 절 밖에서 AI 팀원을 꺼낸다");
 
+  assert.match(sec, /team_onboarding\.slack_app\.unified[^\n]*with_data:true/, "통합 설치의 두 권한을 함께 요청하는 조건이 없다");
+  assert.match(sec, /채널 이름을 대고 한 번 확인받은 뒤[^\n]*`\/invite @Lively`/, "공용 앱 초대 확인이 없다");
   const order = [
     "`team_onboarding.slack_app.create_url`", "워크스페이스는 사람이 고른다", "[Create] 는 당신이 누른다", 'browser_capture_secret { target:"slack_bridge_app" }',
     "설치의 [허용] 도 당신이 누른다", 'browser_capture_secret { target:"slack_bridge_bot" }', "바깥 사람 요청을 알리고 동의를 한 번 받는다",

@@ -39,6 +39,31 @@ await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1
   const NEW = ["xoxb", "9", "installed"].join("-"); slack.bots[NEW] = { user_id: "UNEW", bot_id: "BNEW", team_id: "T77AB" };
   const access = (o = {}) => ({ ok: true, access_token: NEW, bot_user_id: "UNEW", app_id: "A77AB", scope: "assistant:write,chat:write", team: { id: "T77AB", name: "새 팀" }, authed_user: { id: "U0000001" }, ...o });
   const state = (o = {}) => inT(async () => signState({ m: "u1", s: "slack-agent", k: W1, n: "x", ...o }));
+  { const opts = { with_data: true };
+    const off = await err(cap("org_messenger_install", opts, admin));
+    chk("U4 통합 설정이 없으면 자료 동의를 시작하지 않는다", off?.status === 409);
+    const { upsertMcpServer } = await import(`${D}/org/store/mcp-servers.js`);
+    const { SLACK_USER_SCOPES, SLACK_BOT_SCOPES } = await import(`${D}/org/credentials/slack-oauth.js`);
+    const { SLACK_AGENT_BOT_SCOPES } = await import(`${D}/org/credentials/slack-agent-app.js`);
+    const { memberOwner } = await import(`${D}/org/credentials/member-secret-store.js`);
+    await inT(() => upsertMcpServer({ name: "slack", transport: "http", mode: "proxy", url: "https://mcp.slack.com/mcp", auth_mode: "oauth", auth_kind: "slack_oauth" }, "u1"));
+    process.env.SLACK_UNIFIED_APP = "1";
+    const url = new URL((await cap("org_messenger_install", opts, admin)).authorization_url);
+    const combined = { state: url.searchParams.get("state"), access: access({ scope: [...SLACK_AGENT_BOT_SCOPES, ...SLACK_BOT_SCOPES].join(","),
+      authed_user: { id: "U0000001", scope: SLACK_USER_SCOPES.join(","), access_token: "test-user", token_type: "user" } }) };
+    const finish = i => cap("org_messenger_install_complete", i, admin);
+    chk("U4 서명한 설치 목적은 양방향으로 바꿀 수 없다", url.searchParams.get("with_data") === "1"
+      && (await err(finish(combined)))?.status === 400 && (await err(finish({ ...combined, ...opts, state: await state() })))?.status === 400);
+    const missing = await err(finish({ ...combined, ...opts, access: access() }));
+    chk("U4 개인 동의가 없으면 다리도 세우지 않는다", missing?.status === 400 && !await inT(() => bridges.getBridge("liv-t77ab")));
+    const r = await finish({ ...combined, ...opts });
+    const has = (who, kind, key) => inT(async () => !!(await getMemberSecret(who, kind, key))?.secret);
+    chk("U4 자료와 대화는 같은 팀에 연결하고 채널 선택 전 인사를 보내지 않는다", !r.greeted && r.team_id === "T77AB"
+      && await has(memberOwner("u1"), "slack_oauth", "") && await has(GATEWAY_OWNER, "slack_bot", "T77AB")
+      && await has(GATEWAY_OWNER, "slack_bridge_bot", "liv-t77ab") && (await inT(() => bridges.getBridge("liv-t77ab")))?.conversation.enabled);
+    await cap("org_bridge_remove", { id: "liv-t77ab" }, admin);
+    delete process.env.SLACK_UNIFIED_APP;
+  }
   { const start = await cap("org_messenger_install", {}, admin), u = new URL(start.authorization_url);
     chk("I1 설치 주소 — 계정 서버의 시작점 · 서명한 state · 이 워크스페이스의 주소", u.origin === "https://cp.example" && u.searchParams.get("state").includes(".") && u.searchParams.get("gw") !== null, start);
     const bad = [await err(cap("org_messenger_install_complete", { state: "x.y", access: access() }, admin)), await err(cap("org_messenger_install_complete", { state: await state({ s: "slack" }), access: access() }, admin)), await err(cap("org_messenger_install_complete", { state: await state(), access: access({ ok: false, error: "invalid_code" }) }, admin)), await err(cap("org_messenger_install_complete", { state: await state(), access: access({ team: { id: "T88XX" } }) }, admin))];

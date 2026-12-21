@@ -20,19 +20,19 @@ const body = (req: { body?: unknown }): Record<string, unknown> => (req.body ?? 
 const install: Capability = {
   name: "org_messenger_install", title: "슬랙에 리브 설치하기",
   description: "라이블리의 슬랙 앱(리브와 대화하는 앱)을 슬랙 워크스페이스에 설치하는 주소를 준다(admin). 사람이 그 주소를 열어 슬랙에서 허용하면 다리가 만들어지고 대화가 켜진다. "
-    + "봇 권한만 받는다 — 개인 자료를 읽는 [Slack 연결] 과는 다른 앱 · 다른 동의다. 라이블리의 슬랙 앱이 없는 배포(직접 설치한 서버)에서는 org_bridges 의 setup 대로 자기 슬랙 앱을 만들어 잇는다.",
-  scope: "admin", input: {},
-  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/messenger/install"], parse: () => ({}) }] },
-  handler: async (_i: unknown, user: LivelyUser) => ({ ...(await startSlackAgentInstall(personOnly(user))), how: "이 주소를 브라우저로 열어 설치할 슬랙 워크스페이스를 고르고 허용하세요. 10분 안에 마쳐야 합니다." }),
+    + "기본은 대화에 필요한 봇 권한만 받는다. 팀 온보딩에서 자료 수집도 함께 허용할 때만 with_data를 true로 준다. 라이블리의 슬랙 앱이 없는 배포(직접 설치한 서버)에서는 org_bridges 의 setup 대로 자기 슬랙 앱을 만들어 잇는다.",
+  scope: "admin", input: { with_data: z.boolean().optional() },
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/messenger/install"], parse: (req) => ({ with_data: body(req).with_data }) }] },
+  handler: async (i: { with_data?: boolean }, user: LivelyUser) => ({ ...(await startSlackAgentInstall(personOnly(user), i.with_data === true)), how: "이 주소를 브라우저로 열어 설치할 슬랙 워크스페이스를 고르고 허용하세요. 10분 안에 마쳐야 합니다." }),
 };
 const complete: Capability = {
   name: "org_messenger_install_complete", title: "슬랙 앱 설치 마치기(계정 서버 전용)",
   description: "라이블리 계정 서버가 슬랙과 교환한 oauth.v2.access 응답을 이 게이트웨이의 서명 state 와 함께 넣는다. 봇 토큰을 이 워크스페이스의 금고에 넣고 다리를 만든다. 응답에 토큰은 없다. 사람이 직접 부를 일은 없다.",
-  scope: "admin", input: { state: z.string().max(4000), access: z.record(z.unknown()) },
-  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/messenger/install-complete"], parse: (req) => ({ state: body(req).state, access: body(req).access }) }] },
-  handler: async (i: { state?: unknown; access?: unknown }) => {
+  scope: "admin", input: { state: z.string().max(4000), access: z.record(z.unknown()), with_data: z.boolean().optional() },
+  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/messenger/install-complete"], parse: (req) => ({ state: body(req).state, access: body(req).access, with_data: body(req).with_data }) }] },
+  handler: async (i: { state?: unknown; access?: unknown; with_data?: boolean }) => {
     if (typeof i.state !== "string" || !i.access || typeof i.access !== "object") throw new HttpError(400, "state · access 가 필요합니다");
-    return completeSlackAgentInstall(i.state, i.access);
+    return completeSlackAgentInstall(i.state, i.access, i.with_data === true);
   },
 };
 
