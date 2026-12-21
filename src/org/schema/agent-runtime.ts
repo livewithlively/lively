@@ -106,6 +106,17 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_segment_ref_idx ON org_agent_run_segment(exec_ref) WHERE exec_ref IS NOT NULL`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_segment_open_idx ON org_agent_run_segment(id) WHERE state <> 'ended'`);
 
+  //  tools — 그 구간이 받은 도구 상한. 이어 갈 때 하나라도 줄었으면 앞 기록을 잇지 않는다.
+  //  proxy_token_hash — 공용 API 키로 도는 구간의 LLM 프록시 토큰(ai-runs/routes). 구간이 닫히면 쓸 수 없다.
+  await pool.query(`ALTER TABLE org_agent_run_segment ADD COLUMN IF NOT EXISTS tools JSONB`);
+  await pool.query(`ALTER TABLE org_agent_run_segment ADD COLUMN IF NOT EXISTS proxy_token_hash TEXT`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_segment_proxy_idx ON org_agent_run_segment(proxy_token_hash) WHERE proxy_token_hash IS NOT NULL`);
+  // ── 작업 컨테이너의 작업 ↔ 구간 — 한 구간은 작업 하나만 띄운다(띄우다 죽어 다시 해도 같은 행을 찾는다). 작업 행의 COLS 에 넣지 않고 따로 읽는다(롤 창 — agent-jobs/store).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS run_segment BIGINT`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS org_agent_job_segment_idx ON org_agent_job(run_segment) WHERE run_segment IS NOT NULL`);
+  // ── 프록시를 지난 모델 호출이 어느 대화 실행의 것인가(앱 AI 실행이면 run_id 가 그 자리다).
+  await pool.query(`ALTER TABLE org_app_llm_call ADD COLUMN IF NOT EXISTS agent_run BIGINT`);
+
   // ── 실행에 더 들어갈 말 — 추가 지시 · 고른 답 · 승인 결과. read_at 은 모델이 실제로 읽은 때다(보낸 것과 읽은 것을 가른다).
   //  구간이 끝날 때 안 읽힌 것이 남아 있으면 같은 실행의 새 구간이 싣는다.
   await pool.query(`

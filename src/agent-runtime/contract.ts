@@ -165,6 +165,8 @@ export interface OutboundPayloads {
     waitId: string; question: string; options: ChoiceOption[]; multiple: boolean; allowText: boolean;
     /** 답할 수 있는 사람(system + externalId 로 맞춘다). 보통 요청자 한 사람이다. B 도 받을 때 다시 본다. */
     answerers: ActorRef[]; answerBy: string | null;
+    /** 이 물음을 볼 수 있는 범위 — completed.visibleTo 와 같다(개인 자료를 읽은 실행이 되물으면 질문에 그 내용이 실릴 수 있다). */
+    visibleTo: Audience;
   };
   approval_required: {
     waitId: string; approvalId: string;

@@ -351,6 +351,14 @@ t("BF2 시작 실패 문장 — 본체 · 응답이 닿지 않은 부트(도는 
   assert.ok(bootFailureError(f({ status: 502, message: "x".repeat(300) }), "starting").length <= 600);
 });
 
+t("HL1b 에이전트의 작업(#6667)만 구독으로도 홈 없이 돈다 — 계정 주인이 있어야 하고, 앱 폴더 · 프로젝트 조건은 그대로다", () => {
+  const sub = { homeless: true, account_kind: "subscription", account_member: "alice", app_id: "agent-record", project_id: null, cwd: "/work/apps/agent-record" };
+  assert.equal(homelessJobRefusal(sub, true), null);
+  assert.match(homelessJobRefusal(sub) ?? "", /API 키 실행만/); assert.match(homelessJobRefusal(sub, false) ?? "", /API 키 실행만/);
+  assert.match(homelessJobRefusal({ ...sub, account_member: null }, true) ?? "", /API 키 실행만/);
+  assert.match(homelessJobRefusal({ ...sub, project_id: 3 }, true) ?? "", /프로젝트 폴더/); assert.match(homelessJobRefusal({ ...sub, cwd: "/work/apps/other" }, true) ?? "", /그 앱 폴더/);
+});
+
 t("HL1 홈 없는 작업의 조건(#4891) — API 키 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더 / 홈 없는 작업이 아니면 판정에 안 걸린다", () => {
   type J = { homeless?: boolean; account_kind: string; app_id: string | null; project_id: number | null; cwd: string };
   const ok: J = { homeless: true, account_kind: "api_key", app_id: "crm", project_id: null, cwd: "/work/apps/crm" };

@@ -1,0 +1,97 @@
+// 대화 · 실행의 살아 있는 의존(#6667) — DB · 작업 컨테이너 · 계정 자격 · 구성원 표를 코어에 잇는다. 코어(runtime.ts · account.ts)는 이 묶음을 모른다.
+import { itemsPool, one, type Db } from "../db/client.js";
+import { logger } from "../log.js";
+import { effectiveScopes } from "../auth/permissions.js";
+import { createAccounts, type AgentAccounts } from "./account.js";
+import type { Requester } from "./contract.js";
+import { jobExecutor } from "./job-executor.js";
+import { currentWorkspaceId, messengerFor, policyPort } from "./ports.js";
+import { createRuntime, type Runtime } from "./runtime.js";
+
+/** 지금 워크스페이스 문맥을 이어 뒤에서 돈다. 던지면 적어 두고, 정비가 다시 본다. */
+export async function later(fn: () => Promise<unknown>, ms: number): Promise<void> {
+  const { currentTenant, withTenant } = await import("../org/tenant-context.js");
+  const t = currentTenant();
+  const run = (): void => { void Promise.resolve().then(() => (t ? withTenant(t, fn) : fn())).catch((e) => logger.warn({ err: (e as Error)?.message ?? String(e) }, "[agent-runtime] 뒤로 미룬 일 실패 — 정비가 다시 본다")); };
+  if (ms <= 0) setImmediate(run); else setTimeout(run, ms).unref?.();
+}
+
+/** 그 에이전트의 책임자이거나 관리자인가. 에이전트가 없으면 null. */
+async function manages(db: Db, memberId: string, agentKey: string | null): Promise<boolean | null> {
+  const { getMember } = await import("../org/store/members.js");
+  const a = agentKey ? await one(db, `SELECT sponsor_member FROM agent WHERE key=$1`, [agentKey]) : null;
+  if (agentKey && !a) return null;
+  if (a?.sponsor_member === memberId) return true;
+  const m = await getMember(memberId);
+  return !!m && m.state === "active" && m.kind === "human" && effectiveScopes(m).includes("admin");
+}
+
+/** 로그인 확인은 비싸다(그 사람의 세션 자리에서 파일을 읽는다) — 60초 기억한다. 못 읽은 것은 기억하지 않는다. */
+const LOGIN_TTL_MS = 60_000;
+const logins = new Map<string, { at: number; v: boolean }>();
+async function loggedIn(memberId: string): Promise<boolean> {
+  const k = `${currentWorkspaceId()}|${memberId}`, hit = logins.get(k);
+  if (hit && Date.now() - hit.at < LOGIN_TTL_MS) return hit.v;
+  const v = await (await import("../node/sandbox-credentials.js")).sandboxCredPresent({ requester: memberId, harness: "claude" });
+  logins.set(k, { at: Date.now(), v });
+  return v;
+}
+
+let accountsOnce: Promise<AgentAccounts> | null = null;
+export function agentAccounts(): Promise<AgentAccounts> {
+  return (accountsOnce ??= (async () => {
+    const [ai, plan, aiStore, surface, members] = await Promise.all([
+      import("../ai-runs/live.js"), import("../ai-runs/plan.js"), import("../ai-runs/store.js"), import("../agent-jobs/surface.js"), import("../org/store/members.js")]);
+    const { AGENT_RECORD_APP_ID } = await import("../v6/record/enabled.js");
+    const settings = async (): Promise<ReturnType<typeof plan.parseAccountSettings>> => plan.parseAccountSettings(await aiStore.aiAccountRow());
+    const seatOn = async (m: string): Promise<boolean> => plan.seatShared({ consented: plan.serviceSeatConsented(await settings(), m), ...(await ai.memberFactsOf(m)) });
+    return createAccounts({
+      //  사람 홈 없이 띄울 수 있는 실행면만 — 박스 위(host)는 홈 없는 작업을 거절한다(launch-host).
+      surface: async () => { const s = await surface.jobSurface(); return (s.kind === "broker" || s.kind === "docker") && (await s.available()); },
+      workspaceKey: async () => !!(await ai.workspaceApiKey()),
+      dailyLimitUntil: async () => {
+        const p = await (await ai.liveAiRunDeps()).policy();
+        if (!plan.overDailyBudget(await aiStore.tokensUsedTodayByApp(AGENT_RECORD_APP_ID), p.daily_tokens_per_app)) return null;
+        const d = new Date();
+        return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+      },
+      activeHuman: async (m) => (await ai.memberFactsOf(m)).active,
+      seatOn,
+      seats: async () => { const out: string[] = []; for (const m of Object.keys((await settings()).service_seats ?? {})) if (await seatOn(m)) out.push(m); return out; },
+      loggedIn,
+      manages: (m, k) => manages(itemsPool, m, k),
+      defaultAgent: async () => (await defaultAgentKey()),
+      nameOf: async (id) => { const m = await members.getMember(id); return m ? String((m.use_nickname && m.nickname) || m.display_name || m.id) : id; },
+      audit: async (c, key, op, before, after, actor) => {
+        const { audit } = await import("../org/store/audit.js");
+        await audit("agent_account", key, op, before, after, actor, "agent-runtime", c as never);
+      },
+      //  허락이 거둬졌다 — 감시(30초)를 기다리지 않고 도는 작업을 곧바로 다시 본다.
+      recheck: () => { void later(async () => { const [{ sweepAgentJobs }, { liveAgentJobDeps }] = await Promise.all([import("../agent-jobs/service.js"), import("../agent-jobs/live.js")]); await sweepAgentJobs(await liveAgentJobDeps()); }, 0); },
+      now: () => Date.now(),
+    });
+  })().catch((e) => { accountsOnce = null; throw e; }));
+}
+
+/** 워크스페이스의 기본 에이전트 — 신원 모듈이 정한다(connect.ts 가 꽂는다). 꽂기 전에는 없다. */
+let defaultAgent: (() => Promise<string | null>) | null = null;
+export function connectDefaultAgent(fn: (() => Promise<string | null>) | null): void { defaultAgent = fn; }
+const defaultAgentKey = async (): Promise<string | null> => (defaultAgent ? defaultAgent() : null);
+
+let runtimeOnce: Promise<Runtime> | null = null;
+export function agentRuntime(): Promise<Runtime> {
+  return (runtimeOnce ??= (async () => {
+    const [accounts, jobsLive, jobStore, cred, { AGENT_RECORD_APP_ID }] = await Promise.all([
+      agentAccounts(), import("../agent-jobs/live.js"), import("../agent-jobs/store.js"), import("../node/sandbox-credentials.js"), import("../v6/record/enabled.js")]);
+    return createRuntime({
+      policy: policyPort, messenger: messengerFor,
+      executor: jobExecutor({
+        jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID,
+        leaseState: async (m) => ((await cred.sandboxLeaseFor({ requester: m, harness: "claude" })) ? "ready" : (await cred.sessionLeasePending(m)) ? "pending" : "none"),
+      }),
+      account: (q: { agentKey: string | null; requester: Requester | null }) => accounts.judge(q),
+      isManager: async (db, m, k) => (await manages(db, m, k)) === true,
+      later: (fn, ms) => { void later(fn, ms); }, now: () => Date.now(),
+    });
+  })().catch((e) => { runtimeOnce = null; throw e; }));
+}

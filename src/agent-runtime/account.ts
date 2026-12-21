@@ -10,6 +10,8 @@ export interface AccountDeps {
   /** 사람 홈 없이 에이전트를 띄울 자리가 있는 배포인가. */
   surface(): Promise<boolean>;
   workspaceKey(): Promise<boolean>;
+  /** 공용 키로 에이전트가 오늘 쓸 수 있는 양을 다 썼으면 풀리는 때(ms). 아니면 null. */
+  dailyLimitUntil(): Promise<number | null>;
   /** 이 워크스페이스의 활성 사람 구성원인가. */
   activeHuman(memberId: string): Promise<boolean>;
   /** 공용 구독으로 쓸 수 있는 계정인가(관리자 승인 · 본인 동의 · 활성 · 기본 권한). */
@@ -61,10 +63,11 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
 
   async function availabilityOf(account: AccountRef, uses: readonly AccountUse[], requester: Requester | null): Promise<ExecutionAvailability> {
     const who = account.kind === "workspace_key" ? null : account.memberId;
-    const [surface, key, ownerActive, seatOn, login, block] = await Promise.all([
-      unknown(d.surface()), who ? null : unknown(d.workspaceKey()), account.kind === "member" ? unknown(d.activeHuman(who!)) : null,
+    const [surface, daily, key, ownerActive, seatOn, login, block] = await Promise.all([
+      unknown(d.surface()), who ? null : d.dailyLimitUntil(), who ? null : unknown(d.workspaceKey()), account.kind === "member" ? unknown(d.activeHuman(who!)) : null,
       account.kind === "service_seat" ? unknown(d.seatOn(who!)) : null, who ? unknown(d.loggedIn(who)) : null, blockOf(account)]);
-    return judgeAccount({ account, uses, requester, surface, key, ownerActive, seatOn, login, ...block, now: d.now() });
+    const limitedUntil = daily === null ? block.limitedUntil : Math.max(daily, block.limitedUntil ?? 0);
+    return judgeAccount({ account, uses, requester, surface, key, ownerActive, seatOn, login, loginFailedAt: block.loginFailedAt, limitedUntil, now: d.now() });
   }
   async function judge(x: { agentKey: string | null; requester: Requester | null }): Promise<{ account: AccountRef; availability: ExecutionAvailability }> {
     const agentKey = x.agentKey ?? (await d.defaultAgent());

@@ -4,7 +4,7 @@ import { D1, T1, U1, U4_EXTERNAL } from "./examples.js";
 import type { ContextLine, Requester } from "./contract.js";
 import {
   choiceAnswerError, choiceAnswerText, choiceAskError, cleanName, composePrompt, composeResume, deliveryBackoffMs, deliveryExpireMs, doingText, inId, isRetryable, outId, outputOf, pastLines,
-  samePolicy, startBackoffMs, type ChoiceAsk, type PastRun,
+  clipContext, mayCarryTranscript, startBackoffMs, type ChoiceAsk, type PastRun,
 } from "./plan.js";
 import { sameAccount } from "./account-plan.js";
 
@@ -36,15 +36,15 @@ t("답 — 없는 보기 · 하나만인데 둘 · 아무것도 안 고름은 �
   assert.ok(s.includes("나") && !s.includes("고른 답: 가") && s.includes("> # 제목"));
 });
 
-t("앞 기록 — 판 · 신원 · 계정이 모두 같을 때만 잇는다", () => {
-  const f = { policyVersion: "v1", identity: { kind: "agent" as const, memberId: "liv" }, account: { kind: "workspace_key" as const, provider: "anthropic" as const } };
-  assert.equal(samePolicy(f, f), true);
-  assert.equal(samePolicy({ ...f, policyVersion: null }, { ...f, policyVersion: null }), false);
-  assert.equal(samePolicy(f, { ...f, policyVersion: "v2" }), false);
-  assert.equal(samePolicy(f, { ...f, identity: { kind: "member", memberId: "liv" } }), false);
-  assert.equal(samePolicy(f, { ...f, identity: { kind: "agent", memberId: "other" } }), false);
-  assert.equal(samePolicy(f, { ...f, account: { kind: "workspace_key", provider: "openai" } }), false);
-  assert.equal(samePolicy({ ...f, account: null }, f), false);
+t("앞 기록 — 신원 · 계정이 같고 도구가 줄지 않았을 때만 잇는다(승인으로 늘어난 것은 잇는다)", () => {
+  const f = { tools: ["a", "b"], identity: { kind: "agent" as const, memberId: "liv" }, account: { kind: "workspace_key" as const, provider: "anthropic" as const } };
+  assert.equal(mayCarryTranscript(f, f), true); assert.equal(mayCarryTranscript(f, { ...f, tools: ["c", "b", "a"] }), true); assert.equal(mayCarryTranscript({ ...f, tools: [] }, f), true);
+  assert.equal(mayCarryTranscript(f, { ...f, tools: ["a"] }), false); assert.equal(mayCarryTranscript(f, { ...f, tools: ["a", "c", "d"] }), false);
+  assert.equal(mayCarryTranscript({ ...f, tools: null }, f), false); assert.equal(mayCarryTranscript(f, { ...f, tools: null }), false);
+  assert.equal(mayCarryTranscript(f, { ...f, identity: { kind: "member", memberId: "liv" } }), false);
+  assert.equal(mayCarryTranscript(f, { ...f, identity: { kind: "agent", memberId: "other" } }), false);
+  assert.equal(mayCarryTranscript(f, { ...f, account: { kind: "workspace_key", provider: "openai" } }), false);
+  assert.equal(mayCarryTranscript({ ...f, account: null }, f), false);
   assert.equal(sameAccount({ kind: "member", provider: "anthropic", memberId: "u1" }, { kind: "service_seat", provider: "anthropic", memberId: "u1" }), false);
 });
 
@@ -73,6 +73,12 @@ t("앞에서 오간 말 — 보인 답만, 같은 자리만, 최근 열두 개, 
   assert.equal(kept.length, 24); assert.equal(kept[0]!.text, "요청3"); assert.equal(kept.at(-1)!.text, "답14");
   const big = pastLines([past({ prompt: "옛", answer: "가".repeat(20_000) }), past({ prompt: "새", answer: "나".repeat(20_000) })], T1);
   assert.equal(big.length, 2); assert.equal(big[0]!.text, "새");
+});
+
+t("메신저가 준 앞 글 — 최근 것부터 예산만큼, 차례는 그대로", () => {
+  const l = (text: string): ContextLine => ({ who: "유하나", standing: "member", text });
+  assert.deepEqual(clipContext([l("가나"), l("다라"), l("마바")], 4).map((x) => x.text), ["다라", "마바"]);
+  assert.deepEqual(clipContext([l("가나다라마")], 4), []); assert.deepEqual(clipContext([], 4), []);
 });
 
 const req = (actor = U1): Requester => ({ actor, trigger: "message", createdBy: null, appId: null });

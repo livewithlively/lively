@@ -18,7 +18,7 @@ const said = (actor) => ({ actor, trigger: "message", createdBy: null, appId: nu
 const make = (o = {}) => {
   const w = { audits: [], rechecks: 0, now: Date.now(), key: true, active: new Set(["u1", "u2", "__acct_a"]), seats: new Set(["__acct_seat"]), login: new Set(["u1", "u2", "__acct_a", "__acct_seat"]), failAudit: false, ...o };
   w.a = createAccounts({
-    surface: async () => true, workspaceKey: async () => w.key, activeHuman: async (m) => w.active.has(m), seatOn: async (m) => w.seats.has(m), seats: async () => [...w.seats], loggedIn: async (m) => w.login.has(m),
+    surface: async () => true, dailyLimitUntil: async () => w.daily ?? null, workspaceKey: async () => w.key, activeHuman: async (m) => w.active.has(m), seatOn: async (m) => w.seats.has(m), seats: async () => [...w.seats], loggedIn: async (m) => w.login.has(m),
     manages: async (m, k) => (k.startsWith(AG) ? m === "boss" || m === "u1" : null), defaultAgent: async () => AG, nameOf: async (m) => `이름-${m}`,
     audit: async (c, k, op, before, after, actor) => { if (w.slowAudit) await new Promise((r) => setTimeout(r, w.slowAudit)); if (w.failAudit) throw new Error("감사 실패"); w.audits.push({ k, op, before, after, actor }); }, recheck: () => { w.rechecks++; }, now: () => w.now,
   });
@@ -66,6 +66,7 @@ const T = {
     await w.a.note(A, { ok: false, text: "실행 시간 상한을 넘겨 멈췄습니다" }); const a = await n(); await w.a.note(A, { ok: false, text: "OAuth token has expired" }); const b = await n(); await w.a.note(A, { ok: false, text: "You've hit your weekly limit" }); const c = await n(); await w.a.note(A, { ok: true, text: null });
     return [a === 0 && b === 1 && c === 1 && (await n()) === 0, [a, b, c]];
   },
+  async "L4 공용 키로 오늘 쓸 양을 다 썼으면 풀리는 때까지 막힌다"() { const w = make({ now: 1000 }); w.daily = 5000; const a = await w.a.judge({ agentKey: AG, requester: said(U2) }); w.now = 5000; const b = await w.a.judge({ agentKey: AG, requester: said(U2) }); return [a.availability.code === "limit_reached" && a.availability.until === new Date(5000).toISOString() && b.availability.code === "ready", [a, b]]; },
   async "L3 agentKey 를 안 주면 기본 에이전트의 계정을 본다"() { const w = make(); await w.a.port.choose(AG, me("u2"), "boss", { expectedVersion: 0 }); const j = await w.a.judge({ agentKey: null, requester: null }); return [sameAcc(j.account, me("u2")), j]; },
 };
 const only = process.argv[2];

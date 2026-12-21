@@ -36,6 +36,8 @@ import type { AiRunPolicy } from "../org/policies/ai-run-policy.js";
 import type { AgentJobRow, NewAgentJob } from "../agent-jobs/store.js";
 import { EFFORT_LEVELS, RUNNER_GATEWAY_URL, isEffort, type Effort } from "../agent-jobs/runner.js";
 import { STEPS_MAX } from "../agent-jobs/plan.js";
+import type { AccountRef, ExecutionAvailability, Requester } from "../agent-runtime/contract.js";
+import { requesterOfAgentRun } from "../agent-runtime/account-plan.js";
 import { RateWindow } from "../apps/app-chat-send.js";
 import { CONSENT_REQUIRED } from "../apps/app-consent.js";
 import { describeGrantGap, type GrantGap } from "../apps/grant.js";
@@ -160,6 +162,11 @@ export interface AiRunDeps {
    *  base 는 늘 켜지는 기록 도구(capabilities/record-spec 의 세션 도구). 없으면(시험 · 옛 배선) agent_key 실행을 받지 않는다.
    */
   agentRun?(key: string, o: { appId: string; routine: string | null; trigger: AgentTrigger; wokenBy?: string | null; requester?: string | null; bridge?: { external: boolean; private: boolean; signal: boolean } }): Promise<AgentRunPrep>;
+  /**
+   * #6667 그 에이전트에 지정한 실행 계정과, 이 요청에 지금 쓸 수 있나(agent-runtime/account — 설정 화면 · 메신저 안내와 같은 판정). 쓸 수 없으면 접수를 거절한다.
+   *  다른 계정으로 바꾸지 않는다. 없으면(시험 · 옛 배선) 워크스페이스 API 키로만 돈다.
+   */
+  agentAccount?(q: { agentKey: string; requester: Requester }): Promise<{ account: AccountRef; availability: ExecutionAvailability }>;
   /** #5827 1단계 — 실행에 박힌 에이전트(org_app_ai_run.record_agent · 없으면 null). 에이전트의 실행은 이어받지 않는다. 생략 = 박힌 에이전트 없음. */
   runRecordAgent?(runId: number): Promise<string | null>;
   /** #5827 1단계 — 실행에 박힌 에이전트의 책임자(없으면 null). 책임자도 그 실행을 본다(리듬 실행의 요청자는 에이전트 구성원이다 · 격리 리뷰 R1 F3). */
@@ -417,7 +424,7 @@ async function resumeChainOf(parent: AiRunRow, d: Pick<AiRunDeps, "store">): Pro
  *  → 상한(429) → (이어받는 단발) 앞 대화(409) → 앱 판 지시(404 · 409 — #5082) → 행(이어받기 상한 409 · 롤 창 503) → 띄움(대기열 429 · 501 · 롤 창 503).
  *  `wait` 초를 주면 끝날 때까지(상한 WAIT_MAX_SEC) 기다렸다 답한다 — 단발은 보통 몇 초라 앱이 한 번에 받는다.
  */
-export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { source?: string; session?: string; agentTrigger?: "now" | "schedule" | "bridge"; wokenBy?: string; bridge?: { external: boolean; private: boolean; signal: boolean } }, d: AiRunDeps): Promise<Record<string, unknown>> {
+export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { source?: string; session?: string; agentTrigger?: "now" | "schedule" | "bridge"; wokenBy?: string; /** 그 정기 업무를 지금 모양으로 만든 사람(#6667 실행 계정 판정). */ scheduledBy?: string | null; bridge?: { external: boolean; private: boolean; signal: boolean } }, d: AiRunDeps): Promise<Record<string, unknown>> {
   const who = requesterOf(user);
   //  작업 AI 자신의 토큰은 거절 — 작업이 작업을 낳으면 사람 없이 끝없이 돈다(agent-jobs/service.assertMaySubmit 과 같은 규칙 · 격리 리뷰).
   if (user.tokenHashPrefix && (await d.isJobToken(user.tokenHashPrefix))) throw new HttpError(403, "작업 안에서는 새 AI 실행을 보낼 수 없습니다");
@@ -490,12 +497,22 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   // 실행 계정 — 작업별 > 앱별 > 워크스페이스 기본값 > (있으면) API 키. 이어받기는 앞 실행의 계정 그대로(대화가 그 자리에 있다) — 아래 판정은 지금 다시 탄다.
   const [settings, key] = await Promise.all([d.accountSettings(), d.apiKey()]);
   let account: AiAccount;
+  let agentSeat = false;   // #6667 에이전트에 지정한 것이 공용 구독인가 — 그 실행은 구독 주인의 것이 아니다(isOwnRun)
   if (resume) {
     account = resume.parent.account_kind === "subscription" ? { kind: "subscription", member: resume.parent.account_member ?? "" } : { kind: "api_key" };
   } else if (agentPrep) {
-    //  #5827 에이전트는 워크스페이스 API 키로 돈다 — 사람의 구독 · 홈을 빌리지 않는다(사람이 보지 않는 자리에서 그 사람 이름으로 돌지 않게).
-    if (!key) throw new HttpError(409, "에이전트는 워크스페이스 API 키로 돕니다 — 관리자가 키를 등록해야 합니다(org_credential_set kind=anthropic_api_key)", { body: { code: ACCOUNT_UNAVAILABLE } });
-    account = { kind: "api_key" };
+    //  #6667 에이전트는 책임자 · 관리자가 그 에이전트에 지정한 계정으로 돈다(지정이 없으면 워크스페이스 API 키). 지정한 계정을 쓸 수 없으면 까닭을 말하고 멈춘다 —
+    //   다른 계정으로 넘어가지 않는다. 계정은 비용을 내는 자리일 뿐이다: 어느 계정이든 그 사람의 홈 · 라이블리 권한 없이 에이전트의 신원으로 돈다(아래 homeless).
+    const a = d.agentAccount ? await d.agentAccount({ agentKey: agentPrep.key, requester: requesterOfAgentRun({
+      trigger: user.appId ? "app" : ctx.agentTrigger ?? "now", member: ctx.wokenBy ?? who.member, appId, createdBy: ctx.scheduledBy ?? null, external: ctx.bridge?.external, signal: ctx.bridge?.signal,
+    }) }) : null;
+    if (a && !a.availability.available) {
+      throw new HttpError(409, [a.availability.message, a.availability.fix?.text].filter(Boolean).join(" "), { body: { code: ACCOUNT_UNAVAILABLE, reason: a.availability.code } });
+    }
+    agentSeat = a?.account.kind === "service_seat";
+    if (a && a.account.kind !== "workspace_key") account = { kind: "subscription", member: a.account.memberId };
+    else if (!key) throw new HttpError(409, "에이전트는 워크스페이스 API 키로 돕니다 — 관리자가 키를 등록해야 합니다(org_credential_set kind=anthropic_api_key)", { body: { code: ACCOUNT_UNAVAILABLE } });
+    else account = { kind: "api_key" };
   } else {
     const picked = resolveAccount(settings, appId, jobName, !!key);
     if (!picked) {
@@ -505,13 +522,14 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
     account = picked.account;
   }
   //  #5081 공용 시트 — 지정(두 동의)이 있으면 시트 계정과 보낸 사람의 사실을 모은다. 켜져 있으면(plan.seatShared) 본인 · 초대 조건 대신 «활성 구성원» 을 본다.
-  const seat = await seatTermsOf(settings, account, who, d);
-  const sharedSeat = account.kind === "subscription" && !!seat && seatShared(seat.facts);
+  //  #6667 에이전트의 계정은 위에서 이미 판정했다 — 앱 AI 실행의 구독 규칙(본인 · 초대 · 앱 서버)은 앱이 고른 계정의 것이다.
+  const seat = agentPrep ? null : await seatTermsOf(settings, account, who, d);
+  const sharedSeat = agentPrep ? agentSeat : account.kind === "subscription" && !!seat && seatShared(seat.facts);
   //  #1639 앱 서버가 보낸 본인 요청 — 사람이 보지 않는 자리에서 온 신원이면 아래에서 거절된다. 공용 시트가 켜진 구독이면 이 갈래가 아니다(시트 홈 · 시트 상한 · #5081 그대로).
-  const appServerOwn = !sharedSeat && isAppServerOwn({ requester: who.member, requester_kind: who.kind, account_kind: account.kind, account_member: account.kind === "subscription" ? account.member : null });
+  const appServerOwn = !agentPrep && !sharedSeat && isAppServerOwn({ requester: who.member, requester_kind: who.kind, account_kind: account.kind, account_member: account.kind === "subscription" ? account.member : null });
   const unattended = appServerOwn && (await d.appServerUnattended(user));
-  const automation = account.kind === "subscription" && (await requesterAutomation(user, who, d));
-  const refusal = subscriptionRefusal(account, { ...who, unattended, automation }, await sessionTieOf(ctx, who, account, d), seat);
+  const automation = !agentPrep && account.kind === "subscription" && (await requesterAutomation(user, who, d));
+  const refusal = agentPrep ? null : subscriptionRefusal(account, { ...who, unattended, automation }, await sessionTieOf(ctx, who, account, d), seat);
   if (refusal) throw new HttpError(403, refusal, { body: { code: ACCOUNT_UNAVAILABLE } });
   if (account.kind === "api_key" && !key) throw new HttpError(409, "이 앱의 실행 계정은 워크스페이스 API 키인데 등록된 키가 없습니다", { body: { code: ACCOUNT_UNAVAILABLE } });
   const executor = executorFor(kind, account);
@@ -541,7 +559,7 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   //   #1639 예외 — 앱 서버가 보낸 본인 요청도 그 사람의 홈(Claude 로그인)에서 돈다. 실행 계정에 구독을 거는 것은 그 사람 본인이다(plan.accountSetRefusal).
   //  #5827 에이전트 실행은 누가 불렀든(앱 · 사람 · 리듬) 사람 홈 없는 자리에서 돈다 — 사람의 파일 · 자격 · 세션 길이 그 에이전트에게 열리지 않게.
   const homeless = executor === "job" && (agentPrep != null || (who.kind === "app_server" && !sharedSeat && !appServerOwn));
-  if (homeless && account.kind !== "api_key") throw new HttpError(403, "앱 서버가 보낸 에이전트 작업은 워크스페이스 API 키로만 돕니다", { body: { code: ACCOUNT_UNAVAILABLE } });
+  if (homeless && !agentPrep && account.kind !== "api_key") throw new HttpError(403, "앱 서버가 보낸 에이전트 작업은 워크스페이스 API 키로만 돕니다", { body: { code: ACCOUNT_UNAVAILABLE } });
   //  이어받기는 앞 실행의 작업 폴더를 그대로 쓴다 — 사람이 프로젝트 폴더에서 돌린 대화를 앱 서버가 · 공용 시트로 잇지 못한다(그 자리는 앱 폴더뿐이다).
   const projectGap = resume ? "이 실행은 프로젝트 폴더에서 돌았습니다 — 이 자리(앱 서버 · 공용 시트)에서는 그 대화를 이어받을 수 없습니다(앱 폴더 실행만)" : null;
   if (homeless && projectId != null) throw new HttpError(400, projectGap ?? "앱 서버가 보낸 에이전트 작업은 앱 폴더에서만 돕니다 — project_id 를 빼세요");
@@ -907,10 +925,14 @@ export async function bootEnvForJob(
   if (!run) throw new HttpError(409, "API 키 작업에 붙은 실행 행이 없습니다");
   const t = d.newProxyToken();
   await d.store.setAiRunProxyToken(run.id, t.hash);
+  return proxyEnv(t.token, at);
+}
+/** (순수) 하네스가 워크스페이스 API 키 대신 우리 프록시를 보게 하는 env — 프록시 주소 · 그 실행 한정 토큰 · 빈 설정 폴더. */
+export function proxyEnv(token: string, at: { gateway: string; workspace: string | null }): Record<string, string> {
   return {
     ANTHROPIC_BASE_URL: proxyBaseAt(at.gateway),
     ...(at.workspace ? { ANTHROPIC_CUSTOM_HEADERS: `x-lively-workspace: ${at.workspace}` } : {}),
-    ANTHROPIC_AUTH_TOKEN: t.token,
+    ANTHROPIC_AUTH_TOKEN: token,
     ANTHROPIC_API_KEY: "",
     CLAUDE_CONFIG_DIR: CONFIG_DIR_PLACEHOLDER,
     DISABLE_TELEMETRY: "1",

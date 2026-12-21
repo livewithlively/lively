@@ -120,7 +120,7 @@ const T = {
     return [f.how === "live" && f.runId === id && t1.inputs.length === 1 && t1.inputs[0].text.includes("작년 것도") && t2.inputs.length === 0 && before === 1 && after === 0 && w.exec.of(id).length === 1 && w.last(id).payload.text === "작년까지 더한 답", { f, t1, t2, before, after }];
   },
   async "F3 도는 중에 전할 수 없는 실행기면 다음 일로 이어 간다"() {
-    const { w, id } = await running(); w.exec.can = { liveInput: false, resume: true }; const f = await w.send("followup", { text: "작년 것도" }); await w.done(id, "앞 답"); const s = w.exec.of(f.runId);
+    const { w, id } = await running(); w.exec.can = { liveInput: false }; const f = await w.send("followup", { text: "작년 것도" }); await w.done(id, "앞 답"); const s = w.exec.of(f.runId);
     return [f.status === "delivered" && f.how === "next" && f.runId !== id && s.length === 1 && s[0].prompt.includes("작년 것도") && s[0].prompt.includes("앞 답"), f];
   },
   async "F4 보낸 말을 못 읽고 끝났으면 같은 일의 새 구간이 싣고, 앞에 다 쓴 답도 함께 보낸다"() {
@@ -183,6 +183,17 @@ const T = {
     const { w, id } = await running(); const a = await errOf(w.rt.askChoice(id, { ...ASK, options: [ASK.options[0]] })); const b = await errOf(w.rt.askChoice(id, { ...ASK, options: [ASK.options[0], ASK.options[0]] })); await w.rt.askChoice(id, ASK); const c = await errOf(w.rt.askChoice(id, ASK));
     const d = await errOf(w.rt.askChoice("r999999999", ASK));
     return [[a, b, c, d].every((e) => e instanceof AskError), [a, b, c, d].map((e) => e?.message)];
+  },
+
+  async "Q10 개인 자료를 읽은 실행의 물음은 본인에게만 — 정책이 거절하면 묻지 않는다"() {
+    const a = await running(); const real = a.w.policy.resolvePolicy.bind(a.w.policy); a.w.policy.resolvePolicy = async (i) => { const p = await real(i); p.policy.output = D1; return p; }; await a.w.rt.askChoice(a.id, ASK); await a.w.drain();
+    const b = await running(); b.w.policy.refuse = { ok: false, code: "policy_denied", message: "권한이 거둬졌어요" }; const e = await errOf(b.w.rt.askChoice(b.id, ASK)); await b.w.drain();
+    const c = await running(); await c.w.rt.askChoice(c.id, ASK); await c.w.drain();
+    return [a.w.last(a.id).payload.visibleTo.memberId === "u1" && a.w.last(a.id).payload.visibleTo.scope === "person" && e instanceof AskError && !b.w.kinds(b.id).includes("choice_required") && c.w.last(c.id).payload.visibleTo.scope === "channel", [a.w.last(a.id), e?.message]];
+  },
+  async "Q11 본인 DM 에서 누른 답도 원래 대화의 것으로 받고, 대화의 자리는 바뀌지 않는다"() {
+    const { w, id, conv, waitId } = await waiting(); const r = await w.send("choice", { waitId, optionIds: ["a"] }, { audience: D1 }); const a = (await rows(`SELECT audience FROM org_agent_conversation WHERE id=$1`, [conv]))[0].audience;
+    return [r.status === "recorded" && r.runId === id && a.scope === "channel", { r, a }];
   },
 
   // ── A 승인 ──
@@ -263,11 +274,15 @@ const T = {
   },
   async "S6 다시 해도 안 될 실패면 곧바로 끝낸다"() { const w = world(); w.exec.failStart.push(new SegmentStartError("이 배포에서는 띄울 수 없어요", false, "executor_off")); const r = await w.say("해 줘"); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.code === "executor_off" && e.payload.retryable === false && w.delayed.length === 0, e]; },
   async "S7 두 프로세스가 함께 띄워도 하나만 돈다"() { const w = world(); const v = world(w); const r = await w.say("해 줘", { hold: true }); w.quick.length = 0; const c = Number(r.conversationId.slice(1)); await Promise.all([w.rt.startNext(c), v.rt.startNext(c), w.rt.startNext(c)]); return [w.exec.started.length === 1, w.exec.started.length]; },
-  async "S8 정책 판이 바뀌면 앞 기록을 잇지 않고, 보이지 않은 글도 싣지 않는다"() {
-    const s = await running(); const { waitId } = await s.w.rt.askChoice(s.id, ASK); await s.w.done(s.id, "비공개 자료에서 읽은 숫자 777"); s.w.policy.version = "v2"; await s.w.send("choice", { waitId, optionIds: ["a"] }); const seg = s.w.exec.of(s.id)[1];
-    return [seg.resumeRef === null && seg.prompt.includes("합계 내 줘") && seg.prompt.includes("가안") && !seg.prompt.includes("777") && seg.policy.version.startsWith("v2"), seg.prompt];
+  async "S8 도구가 줄면 앞 기록을 잇지 않고, 보이지 않은 글도 싣지 않는다"() {
+    const s = await running(); const { waitId } = await s.w.rt.askChoice(s.id, ASK); await s.w.done(s.id, "비공개 자료에서 읽은 숫자 777"); s.w.policy.tools = ["knowledge_get"]; await s.w.send("choice", { waitId, optionIds: ["a"] }); const seg = s.w.exec.of(s.id)[1];
+    return [seg.resumeRef === null && seg.prompt.includes("합계 내 줘") && seg.prompt.includes("가안") && !seg.prompt.includes("777"), seg.prompt];
   },
-  async "S9 정책은 그대로인데 앞 기록을 못 잇는 실행기면, 제가 쓴 글을 자료로 싣는다"() { const { w, id, waitId } = await waiting(); w.exec.can = { liveInput: true, resume: false }; await w.send("choice", { waitId, optionIds: ["a"] }); const seg = w.exec.of(id)[1]; return [seg.resumeRef === null && seg.prompt.includes("물었습니다") && seg.prompt.includes("합계 내 줘"), seg.prompt]; },
+  async "S8b 승인으로 도구가 늘면 판이 바뀌어도 앞 기록을 잇는다"() {
+    const { w, id, waitId, approvalId } = await awaiting(); w.policy.tools = [...w.policy.tools, "db_query"]; w.policy.version = "v2"; await w.send("approval", { waitId, approvalId, choice: "once" }); const s = w.exec.of(id);
+    return [s.length === 2 && s[1].resumeRef === s[0].ref && s[1].policy.tools.includes("db_query"), s[1]?.resumeRef];
+  },
+  async "S9 정책은 그대로인데 앞 기록을 못 잇는 실행기면, 제가 쓴 글을 자료로 싣는다"() { const { w, id, waitId } = await waiting(); w.exec.keepsTranscript = false; await w.send("choice", { waitId, optionIds: ["a"] }); const seg = w.exec.of(id)[1]; return [seg.resumeRef === null && seg.prompt.includes("물었습니다") && seg.prompt.includes("합계 내 줘"), seg.prompt]; },
   async "S10 DM 은 본인 신원으로, 채널은 에이전트 신원으로 — DM 에서 나온 말은 채널로 가지 않는다"() {
     const w = world(); const a = await w.say("내 연봉 정리해 줘", { conversationKey: KEY_D1, audience: D1 }); await w.done(a.runId, "연봉 숫자 555"); const b = await w.say("이어서 해 줘"); const [x, y] = [w.exec.of(a.runId)[0], w.exec.of(b.runId)[0]];
     return [x.mode === "personal" && x.policy.identity.kind === "member" && x.policy.identity.memberId === "u1" && y.mode === "shared" && y.policy.identity.kind === "agent" && !y.prompt.includes("연봉") && !y.prompt.includes("555"), { x: x.policy.identity, y: y.policy.identity, p: y.prompt }];

@@ -19,6 +19,8 @@ export const RESULT_TEXT_MAX = 200_000;
 export const STDERR_TAIL_MAX = 8_000;
 /** 판의 박동 간격 — silent_sec(기본 90초)의 1/18. 진행 꼬리도 이 간격으로 올라온다. */
 export const TICK_MS = 5_000;
+/** #6667 도는 중에 말을 더 받는 작업(대화 실행)의 박동 간격 — 사람이 보낸 말이 이 안에 전해진다. */
+export const LIVE_TICK_MS = 3_000;
 /** 라벨 상한(문자). */
 export const LABEL_MAX = 120;
 /**
@@ -108,10 +110,11 @@ export function jobAppTokenOpts(job: { homeless: boolean }, ttlSec: number, appS
 /**
  * (순수) 홈 없는 작업이 될 수 있나(#4891) — API 키 실행 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더. 어기면 사유, 맞으면 null.
  *  구독은 그 사람의 로그인(홈)으로만 돌고, 프로젝트 폴더는 사람 경계(공개범위)라 홈 없는 자리에 붙이지 않는다. 홈 없는 작업이 아니면 null.
+ *  예외 하나(#6667): 에이전트의 작업(agent)은 그 에이전트에 지정한 구독으로도 홈 없이 돈다 — 그 사람의 홈은 붙이지 않고 접근 토큰만 판의 env 로 빌린다(agent-runtime/job-bridge.leasedEnv).
  */
-export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; app_id: string | null; project_id: number | null; cwd: string }): string | null {
+export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; account_member?: string | null; app_id: string | null; project_id: number | null; cwd: string }, agent = false): string | null {
   if (job.homeless !== true) return null;
-  if (job.account_kind !== "api_key") return "홈 없는 작업은 API 키 실행만 됩니다";
+  if (job.account_kind !== "api_key" && !(agent && job.account_kind === "subscription" && job.account_member)) return "홈 없는 작업은 API 키 실행만 됩니다";
   if (!job.app_id || !APP_ID_RE.test(job.app_id)) return "홈 없는 작업은 앱 작업만 됩니다";
   if (job.project_id != null) return "홈 없는 작업은 프로젝트 폴더에서 돌 수 없습니다(앱 폴더에서만)";
   if (job.cwd !== appFolderCwd(job.app_id)) return "홈 없는 작업의 작업 폴더는 그 앱 폴더여야 합니다";

@@ -32,6 +32,21 @@ export function useOf(owner: string, r: Requester): AccountUse | null {
   return r.actor.kind === "person" && r.actor.assurance === "proven" && r.actor.memberId === owner ? "own_requests" : null;
 }
 
+/**
+ * 등록 에이전트의 실행(지금 깨우기 · 정기 · 앱 · 다리)을 맡긴 쪽 — 접수하는 쪽이 아는 사실만으로 짓는다. 짐작이 섞이는 자리는 개인 계정을 쓰지 못하는 쪽으로 적는다:
+ *  다리의 사람은 메신저 계정이 이메일로 이어진 것이라 matched, 앱이 부른 것은 app_call 이다.
+ */
+export function requesterOfAgentRun(o: { trigger: "now" | "schedule" | "bridge" | "app"; member: string | null; appId: string | null; createdBy: string | null; external?: boolean; signal?: boolean }): Requester {
+  const person = (standing: "member" | "external", assurance: "proven" | "matched" | "none", system: string): Requester["actor"] =>
+    ({ system, externalId: o.member ?? "unknown", kind: "person", memberId: standing === "member" ? o.member : null, standing, assurance });
+  const machine: Requester["actor"] = { system: "lively", externalId: "schedule", kind: "automation", memberId: null, standing: "unknown", assurance: "none" };
+  if (o.trigger === "schedule") return { actor: machine, trigger: "schedule", createdBy: o.createdBy, appId: null };
+  if (o.trigger === "bridge" && o.signal) return { actor: { ...machine, externalId: "signal" }, trigger: "event", createdBy: null, appId: null };
+  if (o.trigger === "bridge") return { actor: o.external || !o.member ? person("external", "none", "bridge") : person("member", "matched", "bridge"), trigger: "message", createdBy: null, appId: null };
+  const actor = o.member ? person("member", "proven", "lively") : person("external", "none", "lively");
+  return o.trigger === "app" ? { actor, trigger: "app_call", createdBy: null, appId: o.appId } : { actor, trigger: "manual", createdBy: null, appId: null };
+}
+
 /** 로그인이 만료돼 실패한 뒤 다시 해 볼 때까지 — 다시 로그인했는지 알 길이 없어 잠시만 막는다. */
 export const LOGIN_RETRY_MS = 10 * 60_000;
 

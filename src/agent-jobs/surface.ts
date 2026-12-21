@@ -60,7 +60,11 @@ export interface PaneView { cwd: string; gateway: string; workspace: string | nu
  *  sharedSeat = 공용 시트로 도는 작업(그 홈은 구성원 누구의 지시든 닿는 자리라 사람 세션용 준비를 하지 않는다 — launch.ts · launch-host.ts).
  *  appServerOwn = #1639 앱 서버가 보낸 본인 구독 작업(앱 서버 코드가 시킨 일이 그 사람의 라이블리 토큰 · git 자격을 홈에 새로 심지 않게 — 같은 두 자리).
  */
-export interface JobLaunchOpts { sharedSeat: boolean; appServerOwn: boolean }
+export interface JobLaunchOpts {
+  sharedSeat: boolean; appServerOwn: boolean;
+  /** #6667 등록 에이전트 · 대화 실행의 작업인가(작업 행의 record_agent) — 지정한 구독으로 사람 홈 없이 돌 수 있다(plan.homelessJobRefusal). 생략 = 아니다. */
+  agent?: boolean;
+}
 
 export interface JobSurface {
   readonly kind: JobSurfaceKind;

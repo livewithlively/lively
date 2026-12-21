@@ -141,6 +141,11 @@ export interface NewAgentJob {
    *  작업의 세션 토큰이 이 범위를 넘지 않는다(live.mintMcpToken). 칸(SCOPE_CEILING_COL)은 값이 있을 때만 적는다(롤 창 — 머리말).
    */
   scopeCeiling?: string[] | null;
+  /**
+   * #6667 대화 실행의 구간(org_agent_run_segment.id) — 이 작업이 그 구간을 돌린다. 한 구간은 작업 하나만이다(유니크 — 같은 구간을 또 넣으면 23505).
+   *  토큰 · 돌려도 되나 · 하네스 env · 끝 알림을 대화 실행 쪽이 정한다(agent-runtime/job-bridge). 없으면 종전 작업이다.
+   */
+  runSegment?: number | null;
 }
 
 /**
@@ -177,8 +182,9 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
     const agentRef = recordAgent != null ? param(recordAgent) : null;
     const ceiling = Array.isArray(j.scopeCeiling) ? j.scopeCeiling.map(String) : null;   // #5806 SCOPE_CEILING_COL 머리말(롤 창)
     const ceilingRef = ceiling != null ? param(ceiling) : null;
-    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}`;
-    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}`;
+    const segmentRef = j.runSegment != null ? param(j.runSegment) : null;   // #6667 RUN_SEGMENT_COL 머리말(롤 창)
+    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}${segmentRef ? `, ${RUN_SEGMENT_COL}` : ""}`;
+    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}${segmentRef ? `, ${segmentRef}` : ""}`;
     const rows = await q(c,
       `INSERT INTO org_agent_job(requester, account_kind, account_member, app_id, project_id, cwd, harness, model, label, prompt,
                                  resume_conversation, resume_job_id, timeout_sec, bare, homeless${extraCols})
@@ -248,6 +254,27 @@ export async function agentJobRecordAgent(id: number): Promise<string | null> {
     if ((e as { code?: string })?.code === "42703") return null;   // undefined_column — 마이그레이션 전(머리말)
     throw e;
   }
+}
+
+/**
+ * #6667 이 작업이 돌리는 대화 실행의 구간(org_agent_job.run_segment)도 COLS 에 넣지 않고 따로 읽는다 — SHARED_SEAT_COL 과 같은 까닭(롤 창).
+ *  칸이 아직 없으면(42703) null 이다 — 칸이 없으면 그 칸을 단 행도 없다.
+ */
+export const RUN_SEGMENT_COL = "run_segment";
+export async function agentJobRunSegment(id: number): Promise<number | null> {
+  if (!Number.isSafeInteger(id) || id < 1) return null;
+  try {
+    const v = (await q(itemsPool, `SELECT ${RUN_SEGMENT_COL} AS s FROM org_agent_job WHERE id=$1`, [id]))[0]?.s;
+    return v == null ? null : Number(v);
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42703") return null;
+    throw e;
+  }
+}
+/** 그 구간을 돌리는 작업(없으면 null). */
+export async function agentJobOfSegment(segmentId: number): Promise<number | null> {
+  const v = (await q(itemsPool, `SELECT id FROM org_agent_job WHERE ${RUN_SEGMENT_COL}=$1`, [segmentId]))[0]?.id;
+  return v == null ? null : Number(v);
 }
 
 export const TOOL_ALLOWLIST_COL = "tool_allowlist";
@@ -347,10 +374,10 @@ export async function agentJobMcpOnly(id: number): Promise<boolean> {
 const undefinedColumn = (e: unknown): boolean => (e as { code?: string })?.code === "42703";
 export async function setAgentJobTranscript(id: number, conv: string, gz: Buffer, rawBytes: number, o: { subscription?: boolean } = {}): Promise<boolean> {
   try {
-    //  구독 작업은 o.subscription(#5082 도커 실행면 — 대화가 홈에 남지 않는다)일 때만 적는다.
+    //  구독 작업은 o.subscription(#5082 도커 실행면 — 대화가 홈에 남지 않는다)이거나 홈 없는 작업(#6667 — 빈 설정 폴더에서 돈다)일 때만 적는다.
     const r = await q(itemsPool,
       `UPDATE org_agent_job SET transcript=$2, transcript_conv=$3, transcript_bytes=$4, updated_at=now()
-        WHERE id=$1 AND status='running' AND (account_kind='api_key' OR (account_kind='subscription' AND $5::boolean)) AND transcript IS NULL RETURNING id`, [id, gz, conv, rawBytes, o.subscription === true]);
+        WHERE id=$1 AND status='running' AND (account_kind='api_key' OR (account_kind='subscription' AND ($5::boolean OR homeless))) AND transcript IS NULL RETURNING id`, [id, gz, conv, rawBytes, o.subscription === true]);
     return r.length > 0;
   } catch (e) {
     if (undefinedColumn(e)) return false;   // 마이그레이션 전(머리말)
@@ -484,14 +511,14 @@ export async function getAgentJob(id: number): Promise<AgentJobRow | null> {
 
 /** 판 콜백의 대조에 필요한 것만 — 비밀이 맞는지 모르는 요청에 프롬프트·결과(행당 수백 KB)를 읽지 않는다. */
 /** account_kind — #5101 대화 기록 보고(API 키 작업만 받는다)를 본문을 읽기 전에 거른다(오래된 칸이라 롤 창에도 있다). */
-export interface AgentJobAuthRow { id: number; status: AgentJobStatus; boot_hash: string | null; fail_hash: string | null; secret_hash: string | null; account_kind: "subscription" | "api_key" }
+export interface AgentJobAuthRow { id: number; status: AgentJobStatus; boot_hash: string | null; fail_hash: string | null; secret_hash: string | null; account_kind: "subscription" | "api_key"; homeless?: boolean }
 export async function getAgentJobAuth(id: number): Promise<AgentJobAuthRow | null> {
   if (!Number.isSafeInteger(id) || id < 1) return null;
-  const r = (await q(itemsPool, `SELECT id, status, boot_hash, fail_hash, secret_hash, account_kind FROM org_agent_job WHERE id=$1`, [id]))[0];
+  const r = (await q(itemsPool, `SELECT id, status, boot_hash, fail_hash, secret_hash, account_kind, homeless FROM org_agent_job WHERE id=$1`, [id]))[0];
   return r ? {
     id: Number(r.id), status: r.status as AgentJobStatus, boot_hash: (r.boot_hash as string | null) ?? null,
     fail_hash: (r.fail_hash as string | null) ?? null, secret_hash: (r.secret_hash as string | null) ?? null,
-    account_kind: r.account_kind === "api_key" ? "api_key" : "subscription",
+    account_kind: r.account_kind === "api_key" ? "api_key" : "subscription", homeless: r.homeless === true,
   } : null;
 }
 
