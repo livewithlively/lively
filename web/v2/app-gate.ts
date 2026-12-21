@@ -92,6 +92,14 @@ export const AG_COPY = {
   inviteFailed: (failed: readonly string[]) => '보내지 못했어요: ' + failed.join(' · '),
   getGo: '앱 받기', getGoOther: '앱 받는 곳 열기',
   getTail: '를 눌러 데스크톱 앱을 설치합니다.',
+  //  (#6584 원준 2026-12-21 «디자인팀 시작 저게 뭐야 · 쓸데없는 말 말고 앱을 왜 받아야 하는지 이해시키는 장면») 받기 얼굴의 제목과 까닭 세 가지.
+  getWhyT: '앱을 받으면 리브가 설정을 대신 해 드려요',
+  getWhyS: (ws: string): string => (ws ? `${ws} 워크스페이스가 만들어졌어요. 남은 설정은 데스크톱 앱에서 이어 가요.` : '워크스페이스가 만들어졌어요. 남은 설정은 데스크톱 앱에서 이어 가요.'),
+  getWhy: [
+    ['hand', '리브가 화면을 직접 움직여요', '슬랙 연결과 설정을 앱 안의 브라우저에서 리브가 대신 눌러요. 웹 브라우저에서는 할 수 없는 일이에요.'],
+    ['lock', '로그인은 내가 직접 해요', '슬랙과 AI 계정 로그인은 앱 안에서 내가 직접 해요. 비밀번호는 라이블리도 리브도 볼 수 없어요.'],
+    ['clock', '무료 시간을 아껴요', '내 컴퓨터의 앱에서 여는 작업은 매주 주어지는 중앙 컴퓨터 무료 시간에 들어가지 않아요.'],
+  ] as ReadonlyArray<readonly [string, string, string]>,
   getNoDevice: 'Mac 또는 Windows 컴퓨터에서 이 주소를 열어 앱을 설치합니다.',
   getHave: '이미 설치했나요? ', getOpen: '앱 열기', getCant: '설치할 수 없나요? ', getWeb: '브라우저에서 사용',
   recvTitle: '앱을 내려받는 중',
@@ -549,7 +557,13 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const alt = canLaunch()
       ? line('apg-sub', AG_COPY.getHave, link(AG_COPY.getOpen, 'open', () => launch()), ' · ', web)
       : line('apg-sub', AG_COPY.getCant, web);
-    return [tile(), title(gateTitle(o.gate.workspace?.name)), say, el('div', { class: 'apg-acts' }, get) as HTMLElement, alt, missLine()].filter(Boolean) as HTMLElement[];
+    //  (#6584) 워크스페이스 이름 타일 + «○○ 시작» 대신 리브 얼굴과 앱을 받아야 하는 까닭 세 가지를 보인다. 받을 수 없는 기기에서는 종전 한 줄(getNoDevice)을 그대로 둔다.
+    const ws = String(o.gate.workspace?.name ?? '').trim();
+    const face = el('img', { class: 'apg-liv', src: 'media/liv-mascot.webp', alt: '', width: '96', height: '96', draggable: 'false' }) as HTMLImageElement;
+    face.onerror = () => { face.replaceWith(tile()); };
+    const why = el('ul', { class: 'apg-why' }, ...AG_COPY.getWhy.map(([ic, t, d]) =>
+      el('li', {}, el('i', { class: 'apg-why-ic', 'data-ic': ic, 'aria-hidden': 'true' }), el('span', {}, el('b', { text: t }), el('em', { text: d }))))) as HTMLElement;
+    return [face, title(AG_COPY.getWhyT), line('apg-body', AG_COPY.getWhyS(ws)), can ? why : say, el('div', { class: 'apg-acts' }, get) as HTMLElement, alt, missLine()].filter(Boolean) as HTMLElement[];
   }
 
   /* ── 받는 중 ── */
