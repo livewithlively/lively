@@ -117,9 +117,9 @@ test("E1 확인을 청한 것은 오류가 아니라 답이다 — 다른 거절
   assert.equal(confirmAsked(new Error("x")), null); assert.equal(confirmAsked(null), null);
 });
 
-test("★ E1 본인이 누른 뒤 모델이 받는 말 — 아직 하지 않았고 똑같은 입력으로 다시 부르라고 한다 · 취소면 하지 않았다고 알리게 한다", () => {
+test("★ E1 본인이 누른 뒤 모델이 받는 말 — 똑같은 입력으로 다시 불러야 된다고 하고, 말보다 먼저 부르게 한다(누른 사람에게 «아직 하지 않았다» 가 먼저 보이지 않게) · 취소면 하지 않았다고 알리게 한다", () => {
   const t = "지식 «버릴 글»을 지울까요?", yes = approvalAnswerText(t, "once", true), no = approvalAnswerText(t, "deny", true);
-  assert.match(yes, /버릴 글/); assert.match(yes, /아직 아무것도 하지 않았다/); assert.match(yes, /똑같은 입력으로 한 번 더/); assert.doesNotMatch(yes, /이번 실행에서만/);
+  assert.match(yes, /버릴 글/); assert.match(yes, /똑같은 입력으로 한 번 더 불러야 그때 된다/); assert.match(yes, /다른 말을 먼저 쓰지 말고 바로 부른/); assert.doesNotMatch(yes, /아직/); assert.doesNotMatch(yes, /이번 실행에서만/);
   assert.match(no, /취소했다/); assert.match(no, /다시 청하지 않/); assert.doesNotMatch(no, /거절/);
   assert.equal(approvalAnswerText(t, "already", true), approvalAnswerText(t, "already"), "이미 끝난 판정은 종전대로 다시 불러 확인한다");
   assert.match(approvalAnswerText("도구를 쓰려고 합니다", "once"), /허용됐다\(이번 실행에서만\)/, "보통 승인의 글은 그대로다");
