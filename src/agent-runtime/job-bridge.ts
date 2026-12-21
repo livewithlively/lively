@@ -3,7 +3,7 @@
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { agentJobMcpOnly, agentJobPlace, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
 import path from "node:path";
-import { CONFIG_DIR_PLACEHOLDER } from "../agent-jobs/runner.js";
+import { CONFIG_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER } from "../agent-jobs/runner.js";
 import { MEMBER_HOME_BASE } from "../terminal/profiles.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
@@ -71,8 +71,8 @@ export async function conversationKit(jobId: number): Promise<{ files: Array<{ p
   if (!s) return { files: [], hooks: null, browser: null };
   const p = policyPort(), computer = !(await agentJobMcpOnly(jobId)), skills = skillFiles(await p.runSkills(s.runId), computer);
   if (!computer) return { files: skills, hooks: null, browser: null };
-  const more = (await p.runKit?.(s.runId)) ?? { files: [], hooks: null }, { agentHome } = await agentJobPlace(jobId);
-  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { profile: agentHome ? path.join(MEMBER_HOME_BASE, agentHome, BROWSER_PROFILE) : null } };
+  const more = (await p.runKit?.(s.runId)) ?? { files: [], hooks: null }, { agentHome, nodeId } = await agentJobPlace(jobId);
+  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { profile: !agentHome ? null : nodeId ? `${JOB_DIR_PLACEHOLDER}/${BROWSER_PROFILE}` : path.join(MEMBER_HOME_BASE, agentHome, BROWSER_PROFILE) } };
 }
 /** 공용 키로 도는 구간의 프록시 토큰을 새로 달고 그 env 를 준다. */
 export async function conversationProxyEnv(segmentId: number, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>> {

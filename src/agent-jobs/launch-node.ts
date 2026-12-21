@@ -1,0 +1,54 @@
+// 에이전트의 작업을 노드(사람이 연결한 컴퓨터)에 띄우고 걷는 자리(#6667) — 에이전트 설정이 «이 컴퓨터에서» 라고 정했을 때만 온다.
+//  판 · 첫 말 · 박동 · 결과는 작업 컨테이너와 같다(service.ts). 다른 것은 판을 세우는 곳뿐이다: 노드 에이전트에게 띄우라고 하고(node/job-pane), 판은 게이트웨이의 바깥 주소로 말한다.
+//  그 컴퓨터가 꺼져 있으면 멈추고 알린다 — 다른 곳에서 돌리지 않는다.
+import type { AgentJobRow } from "./store.js";
+import type { PaneView } from "./surface.js";
+import { JobLaunchError } from "./launch.js";
+import { JOB_SESSION_ID_RE, agentOfHome } from "./plan.js";
+import { JOB_DIR_PLACEHOLDER } from "./runner.js";
+import { nodeOpenTo, type NodeAccessFacts } from "../node/node-access.js";
+
+export interface NodeLaunchDeps {
+  rpc(nodeId: string, op: "runJob" | "stopJob", args: Record<string, unknown>): Promise<unknown>;
+  gatewayUrl(): Promise<string | null>;
+  workspace(): string | null;
+}
+export const NODE_OFF = "이 에이전트가 도는 컴퓨터가 연결돼 있지 않습니다";
+export const NODE_OLD = "이 에이전트가 도는 컴퓨터의 라이블리가 옛 판입니다 — 그 컴퓨터에서 lively update 를 해 주세요";
+
+export async function launchNodeJob(job: AgentJobRow, bootSecret: string, o: { nodeId: string; agentKey: string; home: string | null }, d: NodeLaunchDeps): Promise<{ container: string }> {
+  const sid = job.session_id;
+  if (!sid || !JOB_SESSION_ID_RE.test(sid)) throw new JobLaunchError("세션 id 가 없는 작업입니다");
+  const home = o.home ? agentOfHome(o.home) : null;
+  if (o.home && home?.agentKey !== o.agentKey) throw new JobLaunchError("이 작업의 홈이 그 에이전트의 것이 아닙니다");
+  const gatewayUrl = await d.gatewayUrl();
+  if (!gatewayUrl) throw new JobLaunchError("게이트웨이의 바깥 주소를 몰라 그 컴퓨터에서 띄울 수 없습니다 — 관리 화면의 워크스페이스 주소를 정해 주세요");
+  try { await d.rpc(o.nodeId, "runJob", { jobId: job.id, sessionId: sid, boot: bootSecret, gatewayUrl, workspace: d.workspace(), agentKey: o.agentKey, conversation: home?.conversation ?? null, label: job.label }); }
+  catch (e) {
+    const why = String((e as Error)?.message ?? e).split(bootSecret).join("***").slice(0, 300);
+    if (/^node-unsupported-op:/.test(why)) throw new JobLaunchError(NODE_OLD);
+    //  꺼져 있음 · 연결이 잠깐 끊김(배포 · 네트워크)은 가르지 못한다 — 몇 번 더 해 보고, 그래도 안 되면 이 까닭으로 끝난다.
+    throw new JobLaunchError(/node-offline/.test(why) ? NODE_OFF : `그 컴퓨터에서 판을 띄우지 못했습니다 — ${why}`, true);
+  }
+  return { container: `${o.nodeId}:${sid}` };
+}
+export const killNodeJob = async (sessionId: string, nodeId: string, d: Pick<NodeLaunchDeps, "rpc">): Promise<void> => { await d.rpc(nodeId, "stopJob", { sessionId }); };
+export async function nodePaneView(d: Pick<NodeLaunchDeps, "gatewayUrl">): Promise<PaneView> {
+  const gateway = await d.gatewayUrl();
+  if (!gateway) throw new Error("게이트웨이의 바깥 주소를 모릅니다");
+  return { cwd: JOB_DIR_PLACEHOLDER, gateway: gateway.replace(/\/+$/, ""), workspace: null };
+}
+
+/**
+ * (순수) 이 에이전트의 이 구간을 그 컴퓨터에서 돌려도 되나 — 안 되면 까닭.
+ *  · 컴퓨터는 그 에이전트의 책임자가 주인이거나 함께 쓰는 노드여야 한다(남의 컴퓨터에서 셸을 돌리지 않는다).
+ *  · 모델 계정의 토큰은 그 컴퓨터의 주인이 볼 수 있다 — 개인 계정은 그 주인의 컴퓨터로만, 공용 구독은 주인이 관리자인 컴퓨터로만 보낸다. 공용 키는 중계를 지나 키가 나가지 않는다.
+ */
+export function nodeRunRefusal(node: (NodeAccessFacts & { name?: string | null }) | null, o: { sponsor: string | null; account: { kind: string; memberId?: string | null }; ownerIsAdmin: boolean }): string | null {
+  if (!node) return "이 에이전트에 정해 둔 컴퓨터가 없어졌어요. 에이전트 설정에서 다시 골라 주세요.";
+  if (!nodeOpenTo(node, o.sponsor ?? "")) return "이 에이전트의 책임자가 쓸 수 있는 컴퓨터가 아니에요. 에이전트 설정에서 다시 골라 주세요.";
+  if (o.account.kind === "workspace_key") return null;
+  if (o.account.kind === "member" && o.account.memberId !== node.owner_member) return "개인 계정으로 도는 에이전트는 그 계정 주인의 컴퓨터에서만 돌 수 있어요.";
+  if (o.account.kind !== "member" && !o.ownerIsAdmin) return "공용 구독은 관리자의 컴퓨터에서만 쓸 수 있어요.";
+  return null;
+}

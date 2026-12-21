@@ -97,6 +97,14 @@ export function agentRuntime(): Promise<Runtime> {
       policy: policyPort, messenger: messengerFor,
       executor: jobExecutor({
         jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID, workDirOf: bridge.agentWorkDir,
+        nodeCheck: async (id, o) => {
+          const [{ getNode }, { nodeOnline }, { nodeRunRefusal }, { getMember }, { effectiveScopes }] = await Promise.all([
+            import("../node/store.js"), import("../node/registry.js"), import("../agent-jobs/launch-node.js"), import("../org/store/members.js"), import("../auth/permissions.js")]);
+          const n = (await getNode(id)) ?? null, owner = n?.owner_member ? await getMember(n.owner_member) : null;
+          const why = nodeRunRefusal(n, { sponsor: o.sponsor, account: o.account, ownerIsAdmin: !!owner && owner.state === "active" && effectiveScopes(owner).includes("admin") });
+          if (why) return { why, transient: false };
+          return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${n!.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
+        },
         leaseState: async (m) => ((await cred.sandboxLeaseFor({ requester: m, harness: "claude" })) ? "ready" : (await cred.sessionLeasePending(m)) ? "pending" : "none"),
       }),
       account: (q) => accounts.judge(q),

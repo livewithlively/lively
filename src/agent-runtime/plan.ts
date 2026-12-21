@@ -28,6 +28,8 @@ export const PER_DAY_OUTSIDE = 50;
 export const CHOICE_WAIT_MS = 24 * 60 * 60_000;
 /** 띄우기를 다시 해 보는 횟수와 간격(일시 실패만). */
 export const START_ATTEMPTS_MAX = 5;
+/** 정해 둔 업무가 도는 컴퓨터가 끊겨 있을 때 — 약 10분. 배포 · 네트워크가 잠깐 끊긴 것으로 그날의 일을 거르지 않게. */
+export const NODE_WAIT_ATTEMPTS = 14;
 export const startBackoffMs = (attempt: number): number => Math.min(60_000, 3_000 * 2 ** Math.max(0, attempt - 1));
 /** 사건 다시 보내기 — 2초부터 두 배씩 5분까지. */
 export const deliveryBackoffMs = (attempt: number): number => Math.min(5 * 60_000, 2_000 * 2 ** Math.max(0, Math.min(attempt, 12) - 1));
