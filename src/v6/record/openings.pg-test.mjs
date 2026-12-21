@@ -21,7 +21,7 @@ import { policyWorld } from "./test-world.mjs";
 await policyWorld("openings", async ({ D1, T1, U1, W1, chk, define, inW, itemsPool, open, record, setAgentRecordEnabled, setPersonalUse, sql }) => {
   const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
   const { previewMemberContext, hasPersona } = await import(`${D}/org/delivery/publish.js`), { updateSection } = await import(`${D}/org/store/sections.js`), { updateRuntimeConfig } = await import(`${D}/org/store/runtime-config.js`);
-  const { planAgentRun } = await import(`${D}/v6/record/agent-run.js`), { DEFAULT_AGENT_CHARTER, DEFAULT_AGENT_INSTRUCTIONS } = await import(`${D}/v6/record/default-agent-spec.js`), { invalidateWritingFormatCache } = await import(`${D}/org/store/runtime-config.js`);
+  const { DEFAULT_AGENT_CHARTER, DEFAULT_AGENT_INSTRUCTIONS } = await import(`${D}/v6/record/default-agent-spec.js`), { invalidateWritingFormatCache } = await import(`${D}/org/store/runtime-config.js`);
   const write = (key, body) => inW(W1, () => updateSection(key, body, "boss", "pgt")), person = (id = "u1") => inW(W1, () => previewMemberContext("회사", id)), times = (t, s) => t.split(s).length - 1;
   const chan = async () => (await open({ conv: `o${Math.random()}` })).r.policy, dm = async () => (await open({ conv: `d${Math.random()}`, audience: D1 })).r.policy;
   await inW(W1, async () => setPersonalUse(Number((await itemsPool.query(`SELECT id FROM agent WHERE key = 'liv'`)).rows[0].id), "u1", true));   // u1 의 1:1 은 본인 권한으로 돈다
@@ -51,8 +51,8 @@ await policyWorld("openings", async ({ D1, T1, U1, W1, chk, define, inW, itemsPo
   chk("★ P6 지식이 늘어도 정책의 판은 그대로고, 문구를 고치면 바뀐다", before === same && moved !== same, [before, same, moved]);
 
   const long = `## 긴 규칙\n${"규칙을 지킨다. ".repeat(1100)}`; await write("team-rules", long);
-  const plan = await inW(W1, () => planAgentRun("liv", { trigger: "now", wokenBy: "u1" })), c7 = await chan();
-  chk("★ P7 7,000자가 넘는 문구도 빠지지 않는다 — 대화 · 옛 길 둘 다 · 옛 길은 지시 전체가 20,000자 안이다", long.length > 7000 && c7.instructions.includes(long.trim()) && plan.instructions.includes(long.trim()) && plan.instructions.length <= 20_000 && plan.instructions.includes("- sales — 영업"), [long.length, plan.instructions.length, c7.instructions.includes(long.trim())]);
+  const c7 = await chan();
+  chk("★ P7 7,000자가 넘는 문구도 빠지지 않는다", long.length > 7000 && c7.instructions.includes(long.trim()), [long.length, c7.instructions.includes(long.trim())]);
   await sql(W1, `DELETE FROM knowledge WHERE name = 'team-rules'`);
   await inW(W1, () => updateRuntimeConfig({ inject_ontology_guide: false, writing_format: { enabled: false } }, "boss", "pgt")); invalidateWritingFormatCache?.();
   const c4 = await chan();

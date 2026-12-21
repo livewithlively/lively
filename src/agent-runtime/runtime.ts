@@ -62,12 +62,15 @@ const WORK_INSTALLATION = "lively-work";
 /** 일마다 제 대화다 — 번호가 길면 줄여 적되, 앞이 같은 두 번호가 한 대화로 합쳐지지 않게 한다. */
 const workKey = (agentKey: string, eventId: string): string => { const k = `work:${agentKey}:${eventId}`; return k.length <= KEY_MAX ? k : `work:${agentKey}:${createHash("sha256").update(eventId).digest("hex")}`; };
 const workAudience = (agentKey: string): Audience => ({ scope: "group", placeKey: `lively:work:${agentKey}`.slice(0, KEY_MAX), memberId: null, hasExternal: false });
-const unplaced = (run: Pick<RunRow, "work" | "audience">): boolean => !!run.work && run.audience.placeKey.startsWith("lively:work:");
+/** 되물을 자리가 없는 일인가 — 답할 대화가 없거나, 답을 부르는 쪽이 직접 전한다(WorkRequest.handed). */
+const unplaced = (run: Pick<RunRow, "work" | "audience">): boolean => !!run.work && (!!run.work.handed || run.audience.placeKey.startsWith("lively:work:"));
 const STOPPED = "멈췄어요.";
 
 export interface Runtime extends RuntimePort {
   /** 라이블리 안에서 사람이 멈춘다 — 그 대화로 들어온 중단과 같은 길을 탄다(맡긴 사람 · 책임자만). memberId 는 서버가 확인한 사람이다. */
   cancelFor(runId: string, memberId: string): Promise<ReceiveResult>;
+  /** 부르는 쪽이 멈출 수 있는 사람인지 이미 본 일(앱 AI 실행의 취소)을 맡긴 쪽의 이름으로 멈춘다. */
+  stopWork(runId: string): Promise<ReceiveResult>;
   /** 이 대화에서 다음 실행을 띄운다(도는 것이 있으면 아무것도 하지 않는다). */
   startNext(conversationId: number): Promise<void>;
   /** 못 보낸 사건을 차례대로 내보낸다. 보낸 수. */
@@ -162,11 +165,11 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (req.workspaceId !== currentWorkspaceId()) return refused("wrong_workspace", "다른 워크스페이스의 요청입니다");
     if (d.policy() === closedPolicy) return refused("policy_unavailable", NOT_READY);
     const { requester, agentKey, routine } = req, trigger = requester.trigger as WorkTrigger;
-    const b = await d.policy().workBrief({ agentKey, routine, trigger, wokenBy: trigger === "manual" ? requester.actor.memberId : null });
+    const b = await d.policy().workBrief({ agentKey, routine, trigger, wokenBy: trigger === "manual" ? requester.actor.memberId : null, asked: req.text.trim() !== "" });
     if (!b.ok) return refused(b.code, b.message);
     const { availability: can } = await d.account({ agentKey, requester });
     if (!can.available) return refused("account_unavailable", [can.message, can.fix?.text].filter(Boolean).join(" "));
-    const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: workKey(agentKey, req.eventId), audience: workAudience(agentKey) };
+    const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: workKey(agentKey, req.eventId), audience: req.handed?.audience ?? workAudience(agentKey) };
     const from = { installationId: at.installationId, eventId: req.eventId };
     try {
       const done = await st.withTx(async (c) => {
@@ -183,8 +186,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         const open = await st.openRuns(c, conv.id);
         if (open.length >= MAX_OPEN_PER_CONVERSATION) { await st.forgetInbound(inbound, c); return { full: open.length }; }
         const run = await st.insertRun(c, {
-          conversationId: conv.id, sourceEvent: req.eventId, requester, mode: req.reply ? runModeOf(requester, at.audience) : "autonomous", audience: at.audience, askedAgent: agentKey, prompt: req.text,
-          attachments: req.attachments ?? [], context: req.context ?? [], work: { agentKey, routine, title: b.brief.title, text: b.brief.text, timeoutMin: b.brief.timeoutMin, feedbackIds: b.brief.feedbackIds },
+          conversationId: conv.id, sourceEvent: req.eventId, requester, mode: req.reply || req.handed ? runModeOf(requester, at.audience) : "autonomous", audience: at.audience, askedAgent: agentKey, prompt: req.text,
+          attachments: req.attachments ?? [], context: req.context ?? [], work: { agentKey, routine, title: b.brief.title, text: b.brief.text, timeoutMin: b.brief.timeoutMin, feedbackIds: b.brief.feedbackIds, ...(req.handed ? { handed: req.handed.how.trim() } : {}) },
         });
         const ahead = open.filter((r) => r.state !== "waiting").length;
         await st.emit(c, run, "accepted", { ahead, agent: null, sourceEventId: req.eventId, requester: requester.actor });
@@ -300,6 +303,15 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     await st.emit(c, run, "progress", { stage: "resuming", text: "이어서 하고 있어요" });
   }
 
+  /** 라이블리 안에서 누른 중단 — 그 대화로 들어온 중단과 같은 길을 탄다. who = 누구의 이름으로. */
+  async function cancelHere(runId: string, who: (run: RunRow) => ActorRef): Promise<ReceiveResult> {
+    const id = inId("r", runId), run = id === null ? null : await st.getRun(itemsPool, id), conv = run && (await st.getConversation(run.conversation_id));
+    if (!run || !conv) return refused("no_such_run", "그 번호의 일이 없어요");
+    return receive({
+      v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), installationId: conv.installation_id, conversationKey: conv.conversation_key, eventId: `lively:${randomUUID()}`, audience: conv.audience,
+      actorRef: who(run), kind: "cancel", payload: {}, targetRunId: runId,
+    });
+  }
   async function cancel(c: Tx, conv: ConversationRow, req: Extract<InboundRequest, { kind: "cancel" }>): Promise<Handled> {
     const runs = req.targetRunId ? [await target(c, conv, req.targetRunId)].filter((r): r is RunRow => !!r) : await st.openRuns(c, conv.id);
     if (req.targetRunId && !runs.length) return { runId: null, result: refused("no_such_run", "이 대화의 일이 아니에요") };
@@ -739,14 +751,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       return run ? { runId: outId("r", run.id), requester: run.requester.actor, stage: stageOf(run) } : null;
     },
     availability: async (q) => (await d.account(q)).availability,
-    async cancelFor(runId, memberId) {
-      const id = inId("r", runId), run = id === null ? null : await st.getRun(itemsPool, id), conv = run && (await st.getConversation(run.conversation_id));
-      if (!conv) return refused("no_such_run", "그 번호의 일이 없어요");
-      return receive({
-        v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), installationId: conv.installation_id, conversationKey: conv.conversation_key, eventId: `lively:${randomUUID()}`, audience: conv.audience,
-        actorRef: { system: "lively", externalId: memberId, kind: "person", memberId, standing: "member", assurance: "proven" }, kind: "cancel", payload: {}, targetRunId: runId,
-      });
-    },
+    cancelFor: (runId, memberId) => cancelHere(runId, () => ({ system: "lively", externalId: memberId, kind: "person", memberId, standing: "member", assurance: "proven" })),
+    stopWork: (runId) => cancelHere(runId, (run) => run.requester.actor),
   };
 }
 

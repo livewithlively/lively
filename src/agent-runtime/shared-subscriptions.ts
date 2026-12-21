@@ -3,7 +3,7 @@
 //  · 로그인은 구성원의 «자동 실행 업무» 연결과 같은 길이다(`claude setup-token` 을 판에서 대신 돌린다 — terminal/login-job). 판이 없는 배포는 관리자가 그 토큰을 직접 넣는다.
 //  · 목록(순서 · 이름)은 워크스페이스 설정 한 칸(app_ai_account.shared_subscriptions)이다. 토큰이 저장된 것만 목록에 있다 — 로그인을 마치지 않으면 흔적이 없고,
 //    마친 뒤 화면이 닫혀 목록에 못 적었으면 다음에 목록을 열 때 맨 뒤에 적는다.
-//  어떤 것을 쓸지는 account.pickShared, 도는 중에 막히면 runtime.nextSeat(대화) · ai-runs/service.moveSharedSeat(정기)가 정한다.
+//  어떤 것을 쓸지는 account.pickShared, 도는 중에 막히면 runtime.nextSeat 이 정한다.
 import { HttpError } from "../http-error.js";
 import { isSharedSubscriptionId, parseAccountSettings, SHARED_SUBSCRIPTION_NAME_MAX, SHARED_SUBSCRIPTIONS_MAX, type SharedSubscription } from "../ai-runs/plan.js";
 import type { RunAccountRef } from "./contract.js";

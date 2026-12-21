@@ -196,7 +196,8 @@ export function runKindOf(input: { files?: unknown; project_id?: unknown; cwd?: 
   return "single";
 }
 
-export type Executor = "proxy" | "job";
+/** proxy = LLM 프록시로 한 번 · job = 작업 컨테이너 · agent = 등록 에이전트에게 맡김(실제 일은 대화 실행 코어 — agent-handle). */
+export type Executor = "proxy" | "job" | "agent";
 /** (순수) 실행 자리 표(§3-E) — 단발 + API 키만 프록시. */
 export function executorFor(kind: RunKind, account: AiAccount): Executor {
   return kind === "single" && account.kind === "api_key" ? "proxy" : "job";

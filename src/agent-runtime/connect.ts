@@ -5,6 +5,7 @@
 import { agentAccounts, agentRuntime, connectDefaultAgent } from "./live.js";
 import { registerAppFunction, registerMessenger, registerPolicy } from "./ports.js";
 import { LIVELY } from "./runtime.js";
+import { isTerminalKind } from "./contract.js";
 
 export async function connectAgentRuntime(): Promise<void> {
   const [{ agentPolicyPort }, { onAccessDecided }, { connectAgentExecution }, { readDefaultAgent }, messenger, accounts, runtime] = await Promise.all([
@@ -21,8 +22,12 @@ export async function connectAgentRuntime(): Promise<void> {
   connectDefaultAgent(async () => (await readDefaultAgent())?.key ?? null);
   connectAgentExecution({ accounts: accounts.port, availability: async (q) => (await accounts.judge(q)).availability });
   for (const m of messenger.messengerPorts) registerMessenger(m);
-  //  답할 메신저가 없는 일(정기 업무 · 깨우기)의 사건은 실행 기록이 곧 결과다 — 내보낼 곳이 없으니 받은 것으로 친다.
-  registerMessenger({ system: LIVELY, deliver: async () => {} });
+  //  답할 메신저가 없는 일(정기 업무 · 깨우기)의 사건은 실행 기록이 곧 결과다 — 내보낼 곳이 없으니 받은 것으로 친다. 앱이나 옛 다리가 맡긴 일이면 그쪽의 번호에 끝을 반영한다(손잡이가 없는 일이면 아무것도 하지 않는다).
+  registerMessenger({ system: LIVELY, deliver: async (_to, e) => {
+    if (!isTerminalKind(e.kind)) return;
+    const [{ onAgentRunEnded }, { liveAiRunDeps }] = await Promise.all([import("../ai-runs/agent-handle.js"), import("../ai-runs/live.js")]);
+    await onAgentRunEnded(e.runId, await liveAiRunDeps());
+  } });
   for (const f of messenger.messengerFunctions) registerAppFunction(f);
   messenger.connectRuntime(runtime);
 }

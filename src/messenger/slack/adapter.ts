@@ -30,6 +30,12 @@ const NO_FEATURE: ReadonlySet<string> = new Set(["feature_disabled", "missing_sc
 const DEAD: ReadonlySet<string> = new Set(["invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "access_denied"]);
 const CLOSED: ReadonlySet<string> = new Set(["message_not_in_streaming_state", "stopped_by_user"]);
 
+/** (순수) users.info 의 사람이 우리 조직 밖인가 — 손님 계정 · 다른 회사 사람. 큰 조직(Enterprise)은 집 팀이 달라도 우리 팀에 든 사람일 수 있어 든 팀 목록까지 본다. */
+export function slackOutsider(user: unknown, us: string | null | undefined): boolean {
+  const u = objOf(user), teams = objOf(u.enterprise_user).teams, home = sOf(u.team_id);
+  return u.is_restricted === true || u.is_ultra_restricted === true || u.is_stranger === true || (!!us && !!home && home !== us && !(Array.isArray(teams) && teams.includes(us)));
+}
+
 /** 설치마다 꺼 둔 기능 — 한 시간 뒤 다시 해 본다(관리자가 권한을 더했을 수 있다). */
 export class CapMemory {
   private readonly m = new Map<string, { until: number; why: string }>();
@@ -266,13 +272,12 @@ export class SlackMessenger implements MessengerAdapter {
     const u = objOf((await this.call("users.info", { user: externalId }, { json: false })).user);
     const p = objOf(u.profile);
     const email = sOf(p.email);
-    const teams = objOf(u.enterprise_user).teams, home = sOf(u.team_id), us = this.o.bot.team_id;
+    const us = this.o.bot.team_id;
     const facts: PersonFacts = {
       name: sOf(p.display_name) ?? sOf(p.real_name) ?? sOf(u.real_name) ?? sOf(u.name),
       email: email?.includes("@") ? email.trim().toLowerCase() : null, emailConfirmed: u.is_email_confirmed !== false,
       active: u.deleted !== true, bot: u.is_bot === true || u.is_app_user === true,
-      //  손님 계정 · 다른 회사 사람. 큰 조직(Enterprise)은 집 팀이 달라도 우리 팀에 든 사람일 수 있어 든 팀 목록까지 본다.
-      outside: u.is_restricted === true || u.is_ultra_restricted === true || u.is_stranger === true || (!!us && !!home && home !== us && !(Array.isArray(teams) && teams.includes(us))),
+      outside: slackOutsider(u, us),
     };
     people.set(k, facts, this.o.now());
     return facts;
