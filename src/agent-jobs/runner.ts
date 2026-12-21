@@ -542,14 +542,19 @@ export const COMPUTER_DENIED: readonly string[] = ["AskUserQuestion", "EnterPlan
   "EnterWorktree", "ExitWorktree", "ReportFindings", "SendToProject", "SendToProjectContext"];
 export function claudeJobArgv(o: {
   model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean;
-  /** #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 연다. 작업 폴더와 설정 폴더가 그 에이전트의 것이라 둘의 지시 · 설정을 그대로 읽고, 배정된 훅(hooks — settings 의 hooks 칸)을 돌린다. */
+  /**
+   * #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 열고, 배정된 훅(hooks — settings 의 hooks 칸)을 돌린다.
+   *  #6666 설정은 구간마다 새로 짓는 설정 폴더에서만 읽는다(`--setting-sources user`). 작업 폴더는 다음 실행도 보는 홈이라, 앞 실행이 남긴 `.claude/settings*.json` 을 읽으면 다음 사람의 실행이 그대로 바뀐다.
+   *   실측(2026-12-22, claude 2.1.353 · 가짜 모델 서버): 홈의 설정으로 배정된 훅이 꺼지고(disableAllHooks), 제 훅이 더 돌고, 모델 요청의 주소(env.ANTHROPIC_BASE_URL)까지 바뀌어 대화와 계정의 자격이 다른 곳으로 갔다. 홈의 스킬도 실렸다.
+   *   훅 끔은 배정된 훅과 함께 «끄지 않음» 을 적어 도는 중에도 막는다(그 구간의 설정 폴더에 적은 것까지 이긴다).
+   */
   computer?: { hooks?: Record<string, unknown> | null } | null;
 }): string[] {
   if (o.model && !MODEL_RE.test(o.model)) throw new Error(`모델 이름 형식 밖: ${JSON.stringify(o.model)}`);
   if (o.effort && !isEffort(o.effort)) throw new Error(`effort 값 형식 밖: ${JSON.stringify(o.effort)} — ${EFFORT_LEVELS.join(" · ")} 중 하나`);
   return [
     "claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
-    "--settings", JSON.stringify(o.computer ? (o.computer.hooks ? { hooks: o.computer.hooks } : { disableAllHooks: true })
+    "--settings", JSON.stringify(o.computer ? (o.computer.hooks ? { disableAllHooks: false, hooks: o.computer.hooks } : { disableAllHooks: true })
       : { disableAllHooks: true, ...(o.skills ? { disableSkillShellExecution: true, disableBundledSkills: true } : {}) }),
     "--strict-mcp-config",
     //  #4488 단발 — 도구 없이 글만(`--tools ""` = 내장 도구 전부 끔 · 실측 2026-10-16 claude 2.1.301: init 이벤트 tools []). 파일 · 셸에 닿지 않는다.
@@ -557,7 +562,7 @@ export function claudeJobArgv(o: {
     ...(o.computer ? ["--disallowedTools", COMPUTER_DENIED.join(",")] : o.bare || o.mcpOnly ? ["--tools", o.bare ? "" : [...(o.skills ? ["Skill"] : []), ...(o.search ? ["ToolSearch"] : [])].join(",")] : []),
     ...(o.mcp ? ["--mcp-config", MCP_CONFIG_PLACEHOLDER] : []),
     ...(o.system ? ["--append-system-prompt-file", SYSTEM_PROMPT_PLACEHOLDER] : []),
-    ...(!o.computer && (o.system || o.mcpOnly) ? ["--setting-sources", "user"] : []),
+    ...(o.computer || o.system || o.mcpOnly ? ["--setting-sources", "user"] : []),
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.resume ? ["--resume", o.resume, "--fork-session"] : []),

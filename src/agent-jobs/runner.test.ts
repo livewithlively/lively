@@ -154,7 +154,8 @@ async function gateway(o: {
       if (req.url === "/api/agent-jobs/1/tick") {
         seen.ticks.push(JSON.parse(body || "{}"));
         seen.tickAt.push(Date.now());
-        return json(200, { cancel: o.cancelAfterTicks !== undefined && seen.ticks.length >= o.cancelAfterTicks });
+        //  가짜 하네스가 뜬 것(기록 파일)을 보고 중단한다 — 바쁜 컴퓨터에서는 뜨기도 전에 끊겨, 재려던 것(뜬 뒤의 중단)을 재지 못한다.
+        return json(200, { cancel: o.cancelAfterTicks !== undefined && seen.ticks.length >= o.cancelAfterTicks && fs.existsSync(o.record) });
       }
       if (req.url === "/api/agent-jobs/1/transcript") {
         seen.transcripts.push({ at: Date.now(), auth: req.headers.authorization, type: req.headers["content-type"], conv: req.headers["x-lvly-conversation"], body: raw });
@@ -488,15 +489,16 @@ async function computerRun(name: string, o: { mode?: "ok" | "hang"; env?: Record
   try { assert.equal(await runBoot(g.port, o.boot), 0); assert.equal(g.seen.results.length, 1); return { rec: JSON.parse(fs.readFileSync(record, "utf8")), result: g.seen.results[0]! }; } finally { await g.close(); }
 }
 
-await t("컴퓨터 C1 claudeJobArgv — 내장 도구를 줄이지 않고, 사람이 앞에 있는 세션의 도구만 뺀다 · 제 폴더의 지시와 설정을 읽는다 · 배정된 훅만 돈다", () => {
+await t("컴퓨터 C1 claudeJobArgv — 내장 도구를 줄이지 않고, 사람이 앞에 있는 세션의 도구만 뺀다 · 홈에 남은 설정은 읽지 않는다 · 배정된 훅만 돌고, 도는 중에 끄지 못한다", () => {
   const a = claudeJobArgv({ mcp: true, system: true, live: true, skills: true, search: true, computer: { hooks: null } });
-  assert.equal(count(a, "--tools"), 0); assert.equal(count(a, "--setting-sources"), 0);
+  //  ★ 홈은 다음 실행도 본다 — 앞 실행이 남긴 .claude 설정이 다음 사람의 실행에서 훅을 끄거나 모델 요청의 주소를 바꾸지 못하게, 새로 지은 설정 폴더만 읽는다.
+  assert.equal(count(a, "--tools"), 0); for (const x of [a, claudeJobArgv({ mcp: true, computer: { hooks: null } })]) { assert.equal(count(x, "--setting-sources"), 1); assert.equal(x[x.indexOf("--setting-sources") + 1], "user"); }
   const no = a[a.indexOf("--disallowedTools") + 1]!.split(",");
   for (const x of ["AskUserQuestion", "ExitPlanMode", "ScheduleWakeup", "SendMessage", "RemoteTrigger"]) assert.ok(no.includes(x), x);
   for (const x of ["Bash", "Read", "Edit", "Write", "WebFetch", "WebSearch", "Agent", "Skill"]) assert.ok(!no.includes(x), x);
   assert.deepEqual(JSON.parse(a[a.indexOf("--settings") + 1]!), { disableAllHooks: true }, "배정된 훅이 없으면 어떤 훅도 돌지 않는다");
   const hooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node \"$CLAUDE_CONFIG_DIR/hooks/a.mjs\"" }] }] };
-  const h = claudeJobArgv({ mcp: true, computer: { hooks } }); assert.deepEqual(JSON.parse(h[h.indexOf("--settings") + 1]!), { hooks });
+  const h = claudeJobArgv({ mcp: true, computer: { hooks } }); assert.deepEqual(JSON.parse(h[h.indexOf("--settings") + 1]!), { disableAllHooks: false, hooks });
   assert.ok(h.includes("--strict-mcp-config"), "그 컴퓨터에 등록된 다른 MCP 를 물려받지 않는다");
 });
 

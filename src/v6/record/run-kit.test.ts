@@ -4,13 +4,14 @@
 //  사양 엣지 표(행 = 확인 하나 이상)
 //   K1  도구에 붙는 훅 → 본문 파일 하나 · 하네스 설정에 그 자리 · 도구 이름을 «들어 있으면» 으로 가른다(사람의 러너와 같다) · 매처가 없으면 모든 도구
 //   K2  깨진 매처 → 싣지 않는다(모든 도구에 붙이지 않는다)
-//   K3  시간 — 저장된 초 · 0 이나 음수면 기본 · 60초를 넘지 않는다
+//   K3  시간 — 사람의 러너와 같은 자(1~120초 · 0 이나 음수면 기본)
 //   K4  서브에이전트 · 커맨드 → 이름 · 설명 · 도구만 머리글에 · 모델 · 권한 방식 · 훅은 넘기지 않는다 · 줄바꿈이 든 설명이 머리글을 깨지 않는다
+//   K7  서브에이전트에 적은 도구를 하나도 읽지 못했다(괄호가 든 이름뿐 · 빈 목록) → 싣지 않는다. 그대로 실으면 모든 도구를 갖는다 · 적지 않았거나 * 면 본 실행과 같다
 //   K5  실리지 않는 것(까닭이 있는 것) · 스킬 · 시작 문구 · 파일 이름이 될 수 없는 id → 파일이 없다
 //   K6  실을 훅이 없으면 설정은 null
 import assert from "node:assert/strict";
 import test from "node:test";
-import { kitOf } from "./run-kit.js";
+import { kitOf, subagentTools } from "./run-kit.js";
 import type { RunAsset } from "./run-assets.js";
 
 const hook = (id: string, o: Record<string, unknown> = {}, more: Partial<RunAsset> = {}): RunAsset => ({ kind: "hook", id, version: "1", label: id, body: "", description: "", notCarried: null, source: { hook: { id, harness: "all", event: "PreToolUse", matcher: "Bash", source_code: `// ${id}`, timeout_sec: 15, ...o } as never }, ...more });
@@ -29,7 +30,13 @@ test("★ K1 도구에 붙는 훅 — 사람의 러너와 같은 도구에 붙�
   assert.equal(entries([hook("star", { matcher: ".*" })])[0]!.matcher, undefined);
 });
 test("★ K2 깨진 매처는 싣지 않는다", () => { assert.deepEqual(kitOf([hook("broken", { matcher: "Bash(" })]), { files: [], hooks: null }); });
-test("K3 시간의 경계", () => { assert.deepEqual([15, 0, -3, 60, 61, 900, 1.4].map((timeout_sec) => entries([hook("t", { timeout_sec })])[0]!.hooks[0]!.timeout), [15, 10, 1, 60, 60, 60, 1]); });
+test("K3 시간의 경계 — 사람의 러너와 같다", () => { assert.deepEqual([15, 0, -3, 61, 120, 121, 900, 1.4].map((timeout_sec) => entries([hook("t", { timeout_sec })])[0]!.hooks[0]!.timeout), [15, 10, 1, 61, 120, 120, 120, 1]); });
+test("★ K7 적어 둔 도구를 읽지 못한 서브에이전트는 모든 도구를 갖게 되지 않는다", () => {
+  const files = (tools: unknown): string[] => kitOf([asset("subagent", "narrow", { frontmatter: { tools } })]).files.map((f) => f.text.split("\n---\n")[0]!.split("\n").at(-1)!);
+  for (const tools of ["Bash(git status:*)", ["Bash(rm:*)", "Bash(ls)"], "", "  ", [], null, 3, {}]) { assert.deepEqual(files(tools), [], JSON.stringify(tools)); assert.equal(subagentTools(tools), null, JSON.stringify(tools)); }
+  assert.deepEqual(files("Read, Bash(git:*)"), ['tools: "Read"'], "읽은 것만 — 좁아질 뿐 넓어지지 않는다");
+  for (const tools of [undefined, "*", ["*"], "Read, *"]) assert.deepEqual(files(tools), ['description: "언제 쓰나"'], JSON.stringify(tools) ?? "적지 않음");
+});
 test("★ K4 서브에이전트 · 커맨드의 머리글 — 이름 · 설명 · 도구뿐이다", () => {
   const k = kitOf([asset("subagent", "code-reviewer", { description: "코드를\n---\nmodel: opus\n검토한다", frontmatter: { tools: "Read, Grep, Bash(rm:*), mcp__lively__knowledge_get", model: "opus", permissionMode: "bypassPermissions", hooks: { Stop: [] } } }), asset("subagent", "free"), asset("command", "greet", { frontmatter: { "argument-hint": "[이름]", "allowed-tools": "Bash", model: "opus" } })]);
   const [r, f, c] = k.files.map((x) => x.text);

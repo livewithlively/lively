@@ -8,16 +8,18 @@ import { listOrgHooks, type OrgHook } from "../../org/store/hooks.js";
 import { listSections } from "../../org/store/sections.js";
 import { listHarnessRules, ruleKey, rulesFor, toolRulesOf, type RuleAssetKind } from "../../org/store/harness-rules.js";
 import type { PolicyAsset, RunSkill } from "../../agent-runtime/contract.js";
+import { subagentTools } from "./run-kit.js";
 
 const KINDS: readonly RuleAssetKind[] = ["opening", "skill", "subagent", "command", "hook"];
 /**
  * 배정받았어도 실행에 실리지 않는 까닭. 설정 화면이 이것을 그대로 말한다 — 통제하려고 훅을 배정해 두고 막힌다고 믿는 일이 없게.
  *  paired_hook 함께 돌아야 하는 훅(위험 통제)이 실리지 않는 스킬 — 통제 없이 절차만 실리지 않게 · person_only 사람만 부르게 한 것 · other_harness 다른 AI 도구 전용 · empty 본문 없음 ·
+ *  unread_tools 서브에이전트에 도구를 적었는데 읽을 이름이 하나도 없다 — 그대로 실으면 모든 도구를 갖는다 ·
  *  session_hook 세션의 시작 · 끝 · 사람의 말에 붙는 훅 — 사람의 작업 세션을 보고 쓴 것이라(이름 짓기 · 기록 재촉) 그 에이전트에게 따로 배정한 것만 싣는다
  */
-export type NotCarried = "paired_hook" | "person_only" | "other_harness" | "empty" | "session_hook";
+export type NotCarried = "paired_hook" | "person_only" | "other_harness" | "empty" | "unread_tools" | "session_hook";
 const assetNotCarried = (a: OrgHarnessAsset): NotCarried | null => (!a.body.trim() ? "empty" : !["all", "claude"].includes(a.harness) ? "other_harness"
-  : a.kind !== "subagent" && String(a.frontmatter?.["disable-model-invocation"]) === "true" ? "person_only" : null);
+  : a.kind === "subagent" ? (subagentTools(a.frontmatter?.tools) === null ? "unread_tools" : null) : String(a.frontmatter?.["disable-model-invocation"]) === "true" ? "person_only" : null);
 /** 도구를 부를 때 붙는 훅 — 컴퓨터를 쓰는 실행에서 사람의 세션과 같이 막고 살핀다. */
 const TOOL_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
 const hookNotCarried = (h: OrgHook, direct: boolean): NotCarried | null => (!h.source_code.trim() ? "empty" : !["all", "claude"].includes(h.harness) ? "other_harness" : !TOOL_EVENTS.has(h.event) && !direct ? "session_hook" : null);

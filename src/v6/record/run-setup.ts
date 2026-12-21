@@ -54,7 +54,7 @@ export interface SetupInput {
   agentKey: string;
   requester: Requester;
   audience: Audience;
-  /** 구성원으로 확인된 부탁인가 — 지금도 활성인 사람인지까지 부르는 쪽이 본다. */
+  /** 구성원의 부탁인가 — 지금도 활성인 사람인지까지 부르는 쪽이 본다. 이메일로만 이어진 사람도 든다: 도구와 같은 자(member-tools.askerOf)이고, 쓰는 것은 에이전트의 권한이라 그 사람의 것은 빌리지 않는다. */
   byMember: boolean;
   /** 어느 신원으로 도나. */
   identity: "member" | "agent";
