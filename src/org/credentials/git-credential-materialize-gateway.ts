@@ -77,10 +77,10 @@ export async function materializeMemberGit(at: ExecAt, memberId: string, opts: {
 
 /**
  * 에이전트의 새 홈에 둘 git 파일(#6667) — 그 에이전트 구성원에게 등록된 자격. 디스크에 남기지 않는다: 판이 구간마다 새 홈에 쓰고, 컨테이너와 함께 사라진다.
- *  {{HOME}} 은 판이 홈의 경로로 바꾼다. 이름은 커밋에 적힐 그 에이전트의 이름이다(메일이 없으면 받는 사람이 없는 주소).
+ *  {{HOME}} 은 판이 홈의 경로로 바꾼다. 이름은 커밋에 적힐 그 에이전트의 이름이다(메일이 없으면 받는 사람이 없는 주소). withKeys 가 false 면 이름과 신뢰만 — 자격을 넘기지 않는 일(앱의 부탁)이다.
  */
-export async function gitHomeFiles(memberId: string): Promise<Array<{ path: string; text: string; mode?: number }>> {
-  const owner = memberOwner(memberId), pubs = await listGitCredentialsPublic(owner), m = await getMember(memberId);
+export async function gitHomeFiles(memberId: string, withKeys = true): Promise<Array<{ path: string; text: string; mode?: number }>> {
+  const owner = memberOwner(memberId), pubs = withKeys ? await listGitCredentialsPublic(owner) : [], m = await getMember(memberId);
   const secrets = (await Promise.all(pubs.map((p) => getGitSecret(owner, p.host)))).filter((s): s is NonNullable<typeof s> => !!s);
   const ssh = secrets.filter((s) => s.kind === "ssh" && s.ssh_private_key), https = secrets.filter((s) => s.kind === "https" && s.https_token);
   const quote = (v: string): string => `"${v.replace(/[\r\n]/g, " ").replace(/["\\]/g, "\\$&")}"`;

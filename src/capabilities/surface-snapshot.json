@@ -7665,6 +7665,36 @@
   "input_hash": "b086afcfefe8abe9"
  },
  {
+  "name": "agent_git_credentials",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/git-credential"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_git_credential_set",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/git-credential"
+  ],
+  "input_hash": "020c5ecf71a45d3a"
+ },
+ {
+  "name": "agent_git_credential_delete",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/git-credential/delete"
+  ],
+  "input_hash": "dbccba381c7399f3"
+ },
+ {
   "name": "access_request",
   "scope": "memory",
   "mcp": true,

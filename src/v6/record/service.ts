@@ -634,6 +634,11 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         const { syncRoutineCrons } = await import("./agent-run.js");
         await syncRoutineCrons(q, await q.one(`SELECT * FROM agent WHERE id=$1`, [a.id]), String(cr.proposed_by));
       }
+      //  물러나면 그 에이전트의 코드 저장소 자격을 지운다(#6667) — 쓰지 않는 토큰 · 키가 남지 않게. 단계가 바뀌는 것과 한 트랜잭션이다. 다시 일하게 해도 돌아오지 않는다.
+      if (p.patch?.stage === "retired" && a.member_id) {
+        const gone = await q.all(`DELETE FROM git_credential WHERE owner = $1 RETURNING host, kind`, [`member:${a.member_id}`]);
+        for (const g of gone) c.after.push(async () => (await import("../../org/store/audit.js")).audit("agent_git_credential", `${a.key}/${g.host}`, "delete", { host: g.host, kind: g.kind }, null, c.member ?? undefined, "agent-record"));
+      }
       //  에이전트 구성원(#5827 1단계) — 커밋 뒤에 만든다 · 이름 · 단계가 바뀌면 맞춘다. 기록 트랜잭션은 기록 표만 알고, 구성원 저장은 따로 커밋해서
       //   트랜잭션 안에서 만들면 되돌려질 때 고아 구성원이 남는다(격리 리뷰 R1 F1). 실패해도 반영은 그대로다 — 첫 실행 · 보기가 다시 보장한다.
       if (p.create || (p.patch && ("name" in p.patch || "stage" in p.patch))) {

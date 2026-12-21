@@ -19,6 +19,7 @@ import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, 
 import { josa } from '../lib/agents-access.js';
 import { handsTile } from './agents-hands.js';
 import { runTile } from './agents-run.js';
+import { gitTile } from './agents-git.js';
 import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './agents-access.js';
 import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, CRON_PRESETS, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
@@ -645,6 +646,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     personalUseTile(o),
     accountTile(o, members),
     runTile(spec, now, dirty),
+    gitTile(String(a.key), spec.run),
     assetsTile(o),
     outsideTile(o, now, () => { dirty(); exp.recount(now.requesters ?? null, now.writes ?? null); }),
     chatTile(o),
