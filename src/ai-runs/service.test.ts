@@ -2240,7 +2240,7 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
 }
 
 // ── 앱이 이름으로 부른 등록 에이전트(agent_key · #6667) — 번호 · 보기 · 취소는 앱의 실행 그대로, 일은 대화 실행 코어에. 사양 표 H1~H13 · E2(태스크 #6667 «손잡이») ──
-//  코어(접수 · 누가 맡길 수 있나 · 띄우기)는 가짜다 — 진짜로 이어지는 것은 agent-runtime/agent-handle.pg-test 가 본다.
+//  코어(접수 · 누가 맡길 수 있나 · 띄우기)는 가짜다 — 진짜로 이어지는 것은 ai-runs/agent-handle.pg-test 가 본다.
 {
   const LOOK: WorkLook = { state: "running", text: null, error: null, model: null, usage: null, costUsd: null, durationMs: null };
   const agentWorld = (o: { start?: WorkResult | Error; again?: WorkResult } & Partial<World> = {}) => {
@@ -2272,7 +2272,10 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     const x = agentWorld(), start = x.d.agentWork.start; x.d.agentWork.start = async (w) => { const r = await start(w); setTimeout(() => x.look.set(71, { ...LOOK, state: "done", text: "다 했다" }), 30); return r; };
     const r = await submitRun({ ...CALL, wait: 5 }, ALICE, {}, x.d); assert.deepEqual([r.status, (r.result as { text: string }).text], ["done", "다 했다"]);
     const y = agentWorld(), s2 = y.d.agentWork.start; y.d.agentWork.start = async (w) => { const r2 = await s2(w); y.look.set(71, { ...LOOK }); return r2; }; assert.equal((await submitRun({ ...CALL, wait: 1 }, ALICE, {}, y.d)).status, "running");
-    ok("H2 기다리면 끝난 결과를, 안 끝나면 지금 상태를 준다");
+    //  접수가 번호를 적기 전에 끝난 일 — 그때의 끝 알림은 손잡이를 못 찾아 버려졌다. 접수가 스스로 한 번 맞춘다.
+    const z = agentWorld(), s3 = z.d.agentWork.start; z.d.agentWork.start = async (w) => { const r3 = await s3(w); await z.end(71, { text: "벌써 끝났다" }); return r3; };
+    const quick = await submitRun(CALL, ALICE, {}, z.d); assert.deepEqual([quick.status, (quick.result as { text: string } | null)?.text], ["done", "벌써 끝났다"]);
+    ok("H2 기다리면 끝난 결과를, 안 끝나면 지금 상태를 준다 · 번호를 적기 전에 끝난 일도 놓치지 않는다");
   }
   // H3 · E2 코어가 받지 않으면 사람이 읽는 까닭과 맞는 번호로 거절하고, 손잡이는 닫힌다
   {
@@ -2317,7 +2320,9 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
   {
     const x = agentWorld(), id = Number((await submitRun(CALL, ALICE, {}, x.d)).id); x.w.agentRuns.delete(id); assert.equal((await syncRun({ ...x.w.runs.get(id)! }, x.d))!.status, "queued", "방금 접수한 것은 기다린다");
     const old = { ...x.w.runs.get(id)!, created_at: new Date(Date.now() - 6 * 60_000) }; assert.equal((await syncRun(old, x.d))!.status, "failed"); const y = agentWorld(), id2 = Number((await submitRun(CALL, ALICE, {}, y.d)).id); y.look.delete(71); assert.equal((await syncRun({ ...y.w.runs.get(id2)! }, y.d))!.status, "failed");
-    ok("H11 일이 붙지 못한 손잡이는 5분 뒤 닫힌다");
+    const down = agentWorld(); await submitRun(CALL, ALICE, {}, down.d); (down.d as { store: unknown }).store = { ...down.d.store, aiRunOfAgentRun: async () => { throw new Error("DB 가 잠깐 끊김"); } };
+    await onAgentRunEnded("r71", down.d);   // 던지면 코어의 끝 사건이 막힌다 — 정비가 다시 본다
+    ok("H11 일이 붙지 못한 손잡이는 5분 뒤 닫힌다 · 끝 알림을 반영하지 못해도 코어를 막지 않는다");
   }
   // 남의 실행 · 책임자 — 에이전트에게 맡긴 실행의 내용은 맡긴 사람의 것이다(책임자는 「에이전트」 화면의 최근 실행에서 상태를 본다)
   {

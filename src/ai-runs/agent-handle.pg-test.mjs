@@ -91,7 +91,7 @@ try {
 
   // ── H8 결과 형식 ──
   const schema = { type: "object", required: ["total"], properties: { total: { type: "number" } } }, h8 = await send({ agent_key: "ah-main", prompt: "합계를 다오", schema }, inApp(MATE)), first8 = await finish(h8.id, "합계는 열둘입니다"), again8 = await launched(h8.id, first8.id);
-  chk("H8 형식이 어긋나면 앞 답과 까닭을 실어 다시 맡긴다 — 같은 번호 · 새 실행 · 맡긴 쪽은 그대로", again8 && again8.id !== first8.id && /합계는 열둘입니다/.test(again8.said) && again8.requester.actor.memberId === MATE && again8.requester.trigger === "app_call" && (await rowOf(h8.id)).status !== "failed", again8 && again8.said.slice(-500));
+  chk("H8 형식이 어긋나면 앞 답과 까닭을 실어 다시 맡긴다 — 같은 번호 · 새 실행 · 맡긴 쪽은 그대로", again8 && again8.id !== first8.id && /합계는 열둘입니다/.test(again8.said) && again8.requester.actor.memberId === MATE && again8.requester.trigger === "app_call" && again8.audience.placeKey === "lively:app:crm" && /이 부탁을 한 앱 «고객 관리» 이 받아 쓴다/.test(again8.said) && (await rowOf(h8.id)).status !== "failed", again8 && again8.said.slice(-500));
   await finish(h8.id, '{"total": 12}', first8.id); const r8 = await ended(h8.id);
   chk("H8b 다시 한 답이 맞으면 json 이 실린다", r8.status === "done" && r8.result?.json?.total === 12 && r8.retries === 1, r8);
   const bad8 = await send({ agent_key: "ah-main", prompt: "합계를 또", schema }, inApp(MATE)), f8 = await finish(bad8.id, "모르겠다"); await finish(bad8.id, "여전히 모르겠다", f8.id); const rb8 = await ended(bad8.id);

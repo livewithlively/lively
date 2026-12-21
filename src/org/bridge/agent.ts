@@ -106,8 +106,11 @@ async function limitOf(r: Receiver, agentKey: string, agentName: string, place: 
 
 const SLACK_USER = /^[UW][A-Z0-9]{4,20}$/;
 const THREAD_STANDING: Readonly<Record<ThreadLine["kind"], ContextLine["standing"]>> = { member: "member", self: "self", agent: "agent", outside: "unknown", bot: "bot" };
-/** 그 경로를 만든 사람 — 봇을 정하지 않은 신호는 그 사람이 만든 업무로 본다(그 사람이 떠났거나 더는 맡길 수 없으면 코어가 받지 않는다). */
-const routeMaker = async (bridgeId: string, seq: number): Promise<string | null> =>
+/**
+ * 그 경로를 만든 관리자 — 봇을 정하지 않은 신호로 이 에이전트를 깨워도 된다고 허락한 사람이다(떠났거나 더는 관리자가 아니면 코어가 받지 않는다).
+ *  글을 쓴 사람이 아니다: 그 사람의 도구 · 컴퓨터 · 계정은 이 일에 쓰이지 않는다(v6/record/member-tools.askerOf).
+ */
+export const routeMaker = async (bridgeId: string, seq: number): Promise<string | null> =>
   ((await itemsPool.query(`SELECT created_by FROM ${T_ROUTE} WHERE bridge_id = $1 AND seq = $2`, [bridgeId, seq])).rows[0]?.created_by as string | null | undefined) ?? null;
 
 /**

@@ -231,9 +231,9 @@ try {
   chk("G2d 끝난 답이 그 스레드에 올라간다 · 물으려 하면 물을 사람이 없다는 답을 받는다(영영 기다리지 않는다)", posts.some((x) => x.thread === "50.1" && x.text === "오늘은 회고예요") && (await tRun(runs2[0].id)).replied_at !== null && ask2.threw && /물어볼 사람이 없습니다/.test(ask2.msg), { posts, ask2 });
 
   // ── G3 · G4 · G4b ──
-  const g3 = await fwd(rMention, member("U_OTHER"), place({ thread_ts: "51.1" })), runs3 = await runRows(), c3 = runs3.length === 2 ? await launched(runs3[1].id) : null;
+  const g3 = await fwd(rMention, member("U_OTHER"), place({ thread_ts: "51.1", external: undefined })), runs3 = await runRows(), c3 = runs3.length === 2 ? await launched(runs3[1].id) : null;
   await settled(async () => (await runRows())[1]?.status === "failed"); await sweepAllReplies();
-  chk("G3 관계 밖 구성원 — 에이전트가 돌지 않고, 까닭이 그 스레드에 남는다", /^forwarded:/.test(g3 ?? "") && c3?.state === "failed" && c3.error_code === "not_allowed" && !c3.job && posts.some((x) => x.thread === "51.1" && /일을 맡길 수 있는 사람이 아닙니다/.test(x.text)), { g3, c3, posts });
+  chk("G3 관계 밖 구성원 — 에이전트가 돌지 않고, 까닭이 그 스레드에 남는다 · 다른 회사 사람이 보는 자리인지 모르면 보는 자리로 친다", /^forwarded:/.test(g3 ?? "") && c3?.state === "failed" && c3.error_code === "not_allowed" && !c3.job && c3.audience.hasExternal === true && posts.some((x) => x.thread === "51.1" && /일을 맡길 수 있는 사람이 아닙니다/.test(x.text)), { g3, c3, posts });
   const g4 = await fwd(rMention, member("U_NOBODY"));
   const g4bot = await fwd(rMention, { kind: "bot", external_id: "B1", type: null });
   chk("G4 구성원으로 못 맞춘 사람 · 봇(신호 경로가 아님) — 거름 · 실행 없음", /^filtered:/.test(g4 ?? "") && /^filtered:.*봇 글 경로/.test(g4bot ?? "") && (await runRows()).length === 2, { g4, g4bot });
@@ -251,7 +251,11 @@ try {
   chk("G5 가입하지 않은 사람 — 책임자가 받기로 하기 전에는 돌지 않고, 받기로 하면 같은 슬랙의 사람만 받는다 · 컴퓨터는 켜지지 않는다 · 비공개(DM)",
     no5?.c?.error_code === "not_allowed" && !no5.c.job && yes5?.c?.requester.actor.standing === "colleague" && !!yes5.c.job && yes5.c.mcp_only === true && yes5.row.requester === extMember && yes5.c.audience.scope === "person" && yes5.t?.external === true && yes5.t.private === true
       && other5?.c?.requester.actor.standing === "external" && !other5.c.job && unknown5?.c?.requester.actor.standing === "unknown" && !unknown5.c.job, { no5, yes5, other5, unknown5 });
-  await finish(yes5.row.id, "네"); const base5 = (await runRows()).length;
+  await fwd(rDm, member("U_MATE"), dmOf("60.23", "U_MATE")); const dm5 = await after(6);
+  await fwd(rMention, member("U_MATE"), place({ channel: "C0PRIV001", thread_ts: "60.24" })); const priv5 = await after(7);
+  chk("G5b 볼 사람 — 구성원의 DM 은 그 사람만, 비공개 채널은 그 자리의 몇 사람으로 적힌다(책임자에게 내용이 보이지 않는다)", dm5?.c?.audience.scope === "person" && dm5.c.audience.memberId === MATE && dm5.c.audience.placeKey === "slack:dm:D0DMDMDM1" && dm5.t?.private === true
+    && priv5?.c?.audience.scope === "group" && priv5.c.audience.memberId === null && priv5.c.audience.placeKey === "slack:channel:C0PRIV001" && priv5.t?.private === true, { dm5, priv5 });
+  await finish(dm5.row.id, "네"); await finish(priv5.row.id, "네"); await finish(yes5.row.id, "네"); const base5 = (await runRows()).length;
 
   // ── G6 멈춘 에이전트 ──
   await define({ key: "ab-ext", stage: "paused" });
@@ -295,12 +299,12 @@ try {
   const postsBefore3 = posts.length;
   const s3 = await fwd(rSignal, { kind: "bot", external_id: "B0REMIND1", type: null }, sig("70.2"), false);
   chk("S3' 신호가 거절되면(앞 실행이 도는 중) 그 스레드에 한 줄을 단다", posts.slice(postsBefore3).some((p) => p.thread === "70.2" && /이번 신호를 받지 못했어요/.test(p.text)), posts.slice(postsBefore3));
-  chk("S3 같은 리듬의 앞 실행이 도는 중 → 거름(겹쳐 돌지 않는다)", /^filtered:.*busy.*앞 실행/.test(s3 ?? "") && (await runRows()).filter((x) => x.status !== "failed").length === (await runRows()).filter((x) => x.status !== "failed" && x.id <= lastS.id).length, { s3 });
+  chk("S3 같은 리듬의 앞 실행이 도는 중 → 거름(겹쳐 돌지 않는다)", /^filtered:.*busy.*앞 실행/.test(s3 ?? "") && (await runRows()).filter((x) => x.status !== "failed").length === (await runRows()).filter((x) => x.status !== "failed" && Number(x.id) <= Number(lastS.id)).length, { s3 });
   await finish(lastS.id, "정리했다");
   //  S1b — 봇을 정하지 않은 경로: 누가 쓴 글인지 모른다. 그 봇의 이름으로 넘기고, 셸은 켜지지 않는다.
   const loose = { seq: 2, agent_key: "ab-main", match: { on: "message", from_bot: true }, routine: null, external: false, enabled: true }, nB = (await runRows()).length;
   const s1b = await fwd(loose, { kind: "bot", external_id: "B0ANYBOT1", type: null }, { ...sig("70.3"), sender: "B0ANYBOT1", text: "아무 봇의 글" }, false), cB = await launched((await runRows())[nB]?.id);
-  chk("S1b 봇을 정하지 않은 경로의 봇 글 — 맡긴 쪽 = 그 봇 · 경로를 만든 사람의 업무로 본다 · 컴퓨터는 켜지지 않는다", /^forwarded:/.test(s1b ?? "") && cB?.requester.actor.externalId === "B0ANYBOT1" && cB.requester.actor.standing === "unknown" && cB.requester.createdBy === OWNER && !!cB.job && cB.mcp_only === true, { s1b, cB });
+  chk("S1b 봇을 정하지 않은 경로의 봇 글 — 맡긴 쪽 = 그 봇 · 경로를 만든 관리자는 깨워도 된다고 허락한 사람일 뿐이다 · 컴퓨터는 켜지지 않는다", /^forwarded:/.test(s1b ?? "") && cB?.requester.actor.externalId === "B0ANYBOT1" && cB.requester.actor.standing === "unknown" && cB.requester.createdBy === OWNER && !!cB.job && cB.mcp_only === true, { s1b, cB });
   await finish((await runRows())[nB].id, "네");
   //  S4 — 옛 판이 맞춘 정기 행(빈 cron 을 10분 간격으로)이 남아도 돌리지 않고 끈다
   await sql(`INSERT INTO org_cron(id, label, action, params, interval_sec, cron_expr, enabled, note, created_by, updated_by, last_run_at)
