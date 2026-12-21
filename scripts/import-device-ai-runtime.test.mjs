@@ -126,9 +126,14 @@ async function run() {
     action().click();await sleep(100);
     if(!document.querySelector('.ov-confirm')?.textContent.includes('Third'))throw Error('shared profile consent');
     confirm().click();await sleep(100);
-    const form=item(provider).querySelector('.cnh-pc-actions');
-    if(provider==='claude'){form.querySelector('input').value='fixture';form.querySelector('button').click();}
-    else if(!form.textContent.includes('DEMO-ONLY'))throw Error('device code');
+    const form=item(provider).querySelector('.cnh-remote-login');
+    //  #6631 — 다른 컴퓨터 로그인 칸도 이 컴퓨터의 칸과 같은 번호 걸음 · 같은 입력칸 · 같은 단추다(옛 칸은 맨 입력칸 · 글자 단추였다).
+    (r.look||=[]).push({provider,guide:form.classList.contains('ob-guide'),steps:form.querySelectorAll('.ob-guide-steps > .ob-gs').length,
+      title:form.querySelector('.cnh-remote-title')?.textContent,input:form.querySelector('input')?.className||null,
+      buttons:[...form.querySelectorAll('.ob-guide-steps .btn')].map(b=>b.textContent),open:!form.querySelector('.ob-gs-open')?.hidden,
+      foot:form.querySelector('.aiacct-foot .ob-linkbtn')?.textContent});
+    if(provider==='claude'){form.querySelector('.ob-gs-in').value='fixture';form.querySelector('.ob-gs-put').click();}
+    else if(!form.querySelector('.aiacct-code')?.textContent.includes('DEMO-ONLY'))throw Error('device code');
     await sleep(1600);
     r.phases.push(action().textContent);
     action().click();await sleep(40);
@@ -169,6 +174,10 @@ const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:
 const r=JSON.parse(result.text); console.log(JSON.stringify(r));
 assert.deepEqual(r.errors,[]);
 assert.deepEqual(r.phases,['설치','로그인','계정 관리','로그인','설치','로그인','계정 관리','로그인']);
+assert.deepEqual(r.look,[
+  {provider:'claude',guide:true,steps:3,title:'Third에서 Claude 로그인하기',input:'input ob-gs-in',buttons:['브라우저 열기 ↗','붙여넣기','넣기'],open:true,foot:'다시 시도'},
+  {provider:'codex',guide:true,steps:3,title:'Third에서 ChatGPT 로그인하기',input:null,buttons:['브라우저 열기 ↗','복사'],open:true,foot:'다시 시도'}],
+  'L1 다른 컴퓨터 로그인 칸 = 이 컴퓨터 칸과 같은 번호 걸음 · 입력칸 · 단추');
 assert.deepEqual(r.actions,['claude','codex'].flatMap(k=>['install','login',k==='claude'?'submit':'poll','logout'].map(a=>['third',k,a])));assert.deepEqual(r.pcAction,{selected:'@this',focus:'설치',missing:'준비 중',localCalls:0});assert.equal(r.firstSwitchCards,5);assert.deepEqual(r.slider,{moved:true,retargeted:true,canceled:true,selected:'third',keyboard:{selected:'@this',focussed:true,aligned:true,animations:0},keptFocus:true});assert.equal(r.initial.tabs,4);assert.equal(r.initial.cards,5);assert.equal(r.initial.which,'@this');
 assert.ok(r.cards.every(c=>c.h===150&&c.y===r.cards[0].y));
 assert.equal(r.localCalls,1);assert.ok(r.closed&&r.same&&r.closeRestored);assert.equal(r.reopenCalls,1);assert.ok(r.registrationPreserved);

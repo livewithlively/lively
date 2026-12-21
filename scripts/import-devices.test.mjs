@@ -33,4 +33,12 @@ assert.equal(computerKind(false, 'Jang MacBook Pro jang-macbook-pro'), 'desktop'
 assert.equal(computerKind(null, '옛 MacBook Air old-mba'), 'laptop', 'C3 못 쟀으면 이름 — macbook');
 assert.equal(computerKind(undefined, '회의실 노트북 pc-1'), 'laptop', 'C3 못 쟀으면 이름 — 노트북');
 assert.equal(computerKind(undefined, '원준 PC desktop-h5vvtbv'), 'desktop', 'C4 못 쟀고 이름에도 없으면 데스크톱');
-console.log('import-devices: 20 device selection, probe and computer-kind assertions passed');
+//  #6631 화면 이름 — 주소 꼴로 저장된 이름(맥 기본 네트워크 이름)은 기기 종류 이름으로. 사람이 지은 이름은 그대로.
+const names = (rows) => readImportDevices(rows.map(([id, name]) => ({ id, name }))).map((d) => d.name);
+assert.deepEqual(names([['laibeulliui-macmini', 'laibeulliui-Macmini.local']]), ['Mac mini'], 'N1 맥미니 주소 꼴 → Mac mini');
+assert.deepEqual(names([['verui-macbookpro', 'verui-MacBookPro.local'], ['x-mba', 'x-MacBook-Air.local'], ['y', 'y-iMac.local']]), ['MacBook Pro', 'MacBook Air', 'iMac'], 'N2 맥 기기 종류');
+assert.deepEqual(names([['verui-macbookpro', '장원준의 MacBookPro'], ['desktop-h5vvtbv', '사무실 모니터 PC'], ['m', 'Studio Mac mini']]), ['장원준의 MacBookPro', '사무실 모니터 PC', 'Studio Mac mini'], 'N3 사람이 지은 이름은 그대로');
+assert.deepEqual(names([['desktop-7q2', 'DESKTOP-7Q2.local'], ['123', '123'], ['srv', 'build-box']]), ['DESKTOP-7Q2', '123', 'build-box'], 'N4 종류를 모르면 꼬리만 떼고 · 꼬리 없는 이름은 그대로');
+assert.deepEqual(names([['a-macmini', 'a-Macmini.local'], ['b-macmini', 'b-Macmini.local']]), ['Mac mini (a-Macmini)', 'Mac mini (b-Macmini)'], 'N5 같은 종류 둘이면 주소로 가른다');
+assert.deepEqual(names([['a-macmini', 'a-Macmini.local'], ['m', 'Mac mini']]), ['Mac mini (a-Macmini)', 'Mac mini'], 'N6 사람이 지은 같은 이름이 있으면 지은 쪽은 그대로');
+console.log('import-devices: 26 device selection, probe, computer-kind and display-name assertions passed');
