@@ -6779,6 +6779,14 @@
   "input_hash": "6c9f16e97bc4049d"
  },
  {
+  "name": "conversation_ask",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [],
+  "input_hash": "8ebdfed51f66cb1a"
+ },
+ {
   "name": "session_agent_attach",
   "scope": "memory",
   "mcp": true,

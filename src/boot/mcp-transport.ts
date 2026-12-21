@@ -13,6 +13,7 @@ import type { LivelyUser } from "../context.js";
 import { sessionedEnabled, newSessionId, getSession, putSession, dropSession } from "../mcp-sessions.js";
 import { logger } from "../log.js";
 import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
+import { RUN_ONLY_TOOLS } from "../agent-runtime/contract.js";
 import { distillAlwaysLoad, distillToolCeiling, mergeCeilings } from "../org/distill/distill-tools.js";   // #6114 증류 판은 증류 도구만(#6110 후속 — 상시 로드)
 
 // 모든 MCP 요청은 bearer 인증 필수 → req.auth 가 핸들러의 extra.authInfo 로 전달됨.
@@ -24,6 +25,8 @@ async function buildRegisteredServer(req: express.Request): Promise<McpServer> {
   //  #5827 워크스페이스 스위치에 묶인 도구(에이전트 기록 — 기본 꺼짐)는 스위치가 꺼진 워크스페이스에서 싣지 않는다. 스위치를 읽지 못해도 싣지 않는다(gatedOffToolNames 는 던지지 않는다).
   //   여기는 보이는 것이고 경계는 핸들러다(capabilities/record.ts requireAgentRecord) — sessioned 모드는 initialize 때의 값으로 굽는다.
   overrides = withToolsOff(overrides, await gatedOffToolNames());
+  //  #6667 도는 에이전트(실행 토큰)에게만 뜻이 있는 도구는 사람의 세션 도구 목록에 싣지 않는다. 경계는 핸들러다(실행 토큰이 아니면 거절).
+  if (!(req as unknown as { auth?: { extra?: { run?: unknown } } }).auth?.extra?.run) overrides = withToolsOff(overrides, new Set(RUN_ONLY_TOOLS));
   let alwaysLoad: Map<string, boolean> | undefined;
   try { alwaysLoad = await listBuiltinAlwaysLoad(); } catch { alwaysLoad = undefined; }
   const harness = agentFromHeaders(req.headers); // 하네스 신원(x-lively-harness>UA) — _meta 하네스별(#187)
