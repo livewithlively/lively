@@ -23,6 +23,14 @@ export function harnessRulesField(kind: string, id: string, isNew = false): HTML
   const hint = el('p', { class: 'tm-hint' }) as HTMLElement;
   const paintHint = (): void => { hint.replaceChildren(...uiText(ruleHint(kind, rule.value))); };
   rule.addEventListener('change', paintHint); paintHint();
+  //  도구에서 사람 쪽을 고르면 «켬» 을 고를 수 없게 한다 — 서버가 거절할 것을 누르게 두지 않는다.
+  if (kind === 'tool') {
+    subject.addEventListener('change', () => {
+      const onOpt = Array.from(rule.options).find((x) => x.value === 'on')!;
+      onOpt.disabled = !!subject.value && !/^agents?:/.test(subject.value);
+      if (onOpt.disabled && rule.value === 'on') { rule.value = 'forbid'; paintHint(); }
+    });
+  }
   const save = async (r: Rule, value: string | null): Promise<void> => {
     const out: any = await api('/api/ui/org/harness-rules', { method: 'POST', body: JSON.stringify({ asset_kind: kind, asset_id: id, subject_kind: r.subject_kind, subject_id: r.subject_id, rule: value }) });
     paint(out?.rules ?? []);

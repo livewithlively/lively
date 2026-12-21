@@ -60,10 +60,14 @@ export function grantList(grants: J[], redraw: () => void, showAgent: boolean): 
       el('span', {}, el('strong', {}, g.title), el('small', {}, [showAgent ? g.agent?.name : null, grantLine(g, Date.now())].filter(Boolean).join(' · ')), el('small', {}, g.audienceText)), b);
   }));
 }
-export function grantsTile(o: J, redraw: () => void): HTMLElement {
+export function grantsTile(o: J): HTMLElement {
   const slot = el('div', {}, el('p', { class: 'ag-mute' }, '읽는 중이에요.')) as HTMLElement;
-  void loadAccess(String(o.agent.key)).then(({ grants }) => replaceKids(slot, grants.length ? grantList(grants, redraw, false)
-    : empty('지금 열려 있는 허용이 없어요. 권한이 모자라면 에이전트가 정할 수 있는 사람에게 물어요.')));
+  //  이 칸만 다시 그린다 — 화면을 통째로 그리면 같은 탭에서 고치던 설정이 저장 전에 사라진다(아래 실행 계정도 같다).
+  const draw = async (): Promise<void> => {
+    const { grants } = await loadAccess(String(o.agent.key));
+    replaceKids(slot, grants.length ? grantList(grants, () => void draw(), false) : empty('지금 열려 있는 허용이 없어요. 권한이 모자라면 에이전트가 정할 수 있는 사람에게 물어요.'));
+  };
+  void draw();
   return tile('', head('잠시 열어 준 권한', 'lock', ''),
     el('p', { class: 'ag-mute' }, '이번 일이나 한 대화에만 허용한 것이에요. 기한이 지나면 저절로 끝나고, 거두면 다음 도구 호출부터 막혀요.'), slot);
 }
@@ -80,7 +84,7 @@ function usesPicker(cur: string[]): { node: HTMLElement; get: () => string[] } {
 }
 const OTHER = 'other-member';
 
-export function accountTile(o: J, people: J[], redraw: () => void): HTMLElement {
+export function accountTile(o: J, people: J[]): HTMLElement {
   const key = String(o.agent.key);
   const slot = el('div', { class: 'ag-acct' }, el('p', { class: 'ag-mute' }, '읽는 중이에요.')) as HTMLElement;
   const draw = async (): Promise<void> => {
@@ -142,7 +146,7 @@ export function accountTile(o: J, people: J[], redraw: () => void): HTMLElement 
       const mine = a.kind === 'member' && a.memberId === meId();
       if (mine && !uses.get().length) { toast('어디에 쓰게 할지 하나 이상 골라 주세요', true); return; }
       void send(save, agentPath(key, 'account'), { account: a, expected_version: d.view.version, ...(mine ? { uses: uses.get() } : {}) },
-        a.kind === 'member' && !mine ? '바꿨어요. 계정 주인이 허락하면 돌기 시작해요' : '바꿨어요', () => { void draw(); redraw(); });
+        a.kind === 'member' && !mine ? '바꿨어요. 계정 주인이 허락하면 돌기 시작해요' : '바꿨어요', () => void draw());
     });
     paint();
     return el('div', { class: 'ag-acct-c' }, el('div', { class: 'ag-f-row' }, lab('바꿀 계정', pick), lab('', person)), usesBox, note, el('div', { class: 'ag-judge-f' }, save));

@@ -150,12 +150,13 @@ export const meSelfCapabilities: Capability[] = [
       if (targetKind === "harness_asset" && isLockedSkill(refId)) throw new HttpError(409, lockedSkillMessage(refId));
       const exists = targetKind === "org_hook" ? await getOrgHook(refId) : await getOrgHarnessAsset(refId);
       if (!exists || exists.enabled === false) throw new HttpError(404, "대상 스킬/훅이 없거나 비활성입니다");
+      const wc = { actor: actorOf(user), source: "web-self" };
+      //  기본값으로 되돌리기는 잠긴 뒤에도 된다 — 듣지 않는 옛 값을 지우는 일이고, 남겨 두면 규칙이 풀릴 때 되살아난다.
+      if (input.clear === true) { await clearAssetPref(targetKind, refId, userId, wc); return { ok: true, cleared: true }; }
       //  #6666 — 워크스페이스가 금지 · 필수로 배정한 것은 본인이 바꾸지 못한다(적어 두어도 듣지 않는 값을 남기지 않게 여기서 말한다).
       const ruleKind = targetKind === "org_hook" ? "hook" as const : (exists as { kind: "skill" | "subagent" | "command" }).kind;
       const rule = (await rulesFor({ member: userId }, [ruleKind])).get(ruleKey(ruleKind, refId)) ?? null;
       if (ruleLocked(rule)) throw new HttpError(409, rule === "forbid" ? "워크스페이스가 쓰지 않기로 정한 항목이라 켤 수 없습니다" : "워크스페이스가 모두 쓰기로 정한 항목이라 끌 수 없습니다", { body: { code: "policy_locked", policy: rule } });
-      const wc = { actor: actorOf(user), source: "web-self" };
-      if (input.clear === true) { await clearAssetPref(targetKind, refId, userId, wc); return { ok: true, cleared: true }; }
       const pref = await setAssetPref(targetKind, refId, userId, Boolean(input.state), wc);
       return { pref };
     }),

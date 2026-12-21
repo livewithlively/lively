@@ -6,6 +6,7 @@
 //   개인 자료로 만든 답이 채널에 올라가거나, 관리자와 이야기한다는 이유로 에이전트가 관리자 권한을 갖는다.
 //
 //  사양 엣지 표(행 = 확인 하나 이상)
+//   B1 두 워크스페이스에서 섞어 동시에 불러도 기본 에이전트가 워크스페이스마다 하나
 //   P1 따로 고르지 않은 채널 요청 → 기본 에이전트 · 에이전트 신원 · 답은 그 자리 · 같은 설정이면 같은 판   P2 고른 에이전트 · 없는 것 · 멈춘 것
 //   P7 본인 권한으로 도는 1:1 — 여럿이 보는 곳에 적는 도구(에이전트의 기록 · 바깥 채널)가 없다 · 손발에 있어도 · 관리자에게 청해도 열리지 않는다
 //   P3 1:1 대화 — 동의 없음(에이전트 신원) · 동의함(그 사람 신원) · 이메일만 맞음(개인으로 못 부름) · 여럿이 보는 자리를 개인이라 주장(거절)
@@ -106,11 +107,16 @@ try {
     await inW(W1, () => upsertMember({ id, display_name: name, state: id === "gone" ? "inactive" : "active", identities: [{ system: "lvly_account", external_id: id }], scopes: [...scopes, ...(more ?? [])] }, "pgt"));
   }
   for (const ws of [W1, W2]) {
-    await inW(ws, async () => { await setAgentRecordEnabled(true, "pgt", "pgt"); await ensureDefaultAgent({ sponsor: "boss" }); });
+    await inW(ws, async () => { await setAgentRecordEnabled(true, "pgt", "pgt"); });
     await sql(ws, `INSERT INTO knowledge(name, title, body_md, visibility) VALUES ('doc-open', '모두의 글', '열린 본문', 'open'), ('doc-u1', '하나의 메모', $1, 'members'), ('doc-boss', '관리자 메모', '관리자만', 'members'), ('doc-u2', '두리의 메모', '두리만', 'members')`,
       [ws === W1 ? "W1 의 비공개 본문" : "W2 의 비공개 본문"]);
     await sql(ws, `INSERT INTO knowledge_member(name, subject_kind, member_id) VALUES ('doc-u1', 'member', 'u1'), ('doc-boss', 'member', 'boss'), ('doc-u2', 'member', 'u2')`);
   }
+  const both24 = await Promise.all(Array.from({ length: 24 }, (_, i) => inW(i % 2 ? W1 : W2, () => ensureDefaultAgent({ sponsor: "boss" }))));
+  const perWs = (await own.query(`SELECT d.tenant_id::text AS ws, count(*)::int AS pointers, min(d.agent_id) AS agent, (SELECT count(*)::int FROM agent a WHERE a.tenant_id = d.tenant_id) AS agents,
+    (SELECT count(*)::int FROM change_request c WHERE c.tenant_id = d.tenant_id) AS changes, (SELECT a.tenant_id = d.tenant_id FROM agent a WHERE a.id = min(d.agent_id)) AS own FROM agent_default d GROUP BY d.tenant_id ORDER BY 1`)).rows;
+  chk("★ B1 한 게이트웨이의 두 워크스페이스에서 섞어 24번 — 워크스페이스마다 기본 에이전트가 하나씩이고 서로 다르다", perWs.length === 2 && perWs.every((r) => r.pointers === 1 && r.agents === 1 && r.changes === 1 && r.own === true) && perWs[0].agent !== perWs[1].agent
+    && both24.filter((x) => x.done === "created").length === 2 && both24.every((x, i) => String(x.agent.id) === String(perWs.find((r) => r.ws === (i % 2 ? W1 : W2)).agent)), perWs);
   const web = { surface: "web", member: "boss", admin: true };
   const define = (ws, o) => inW(ws, () => record.call("agent_define", web, { reason: "시험", apply: true, ...o }));
   await define(W1, { key: "liv", sponsor_member: "sp" });

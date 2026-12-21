@@ -112,6 +112,10 @@ try {
   const pref = (who, id, state) => attempt(() => cap("me_asset_pref_set").handler({ target_kind: "harness_asset", ref_id: id, state }, as(who), {}));
   const h2 = [await pref(ANA, "hr-all", true), await pref(ANA, "hr-twin-b", false), await pref(ANA, "hr-twin-a", true)];
   chk("H2 금지 · 필수는 본인이 못 바꾸고(409) 기본 끔은 켤 수 있다", h2[0].status === 409 && h2[1].status === 409 && !h2[2].threw && (await mine(ANA)).includes("hr-twin-a"), h2);
+  const undo = await attempt(() => cap("me_asset_pref_set").handler({ target_kind: "harness_asset", ref_id: "hr-twin-b", clear: true }, as(ANA), {}));
+  const left = (await sql(`SELECT count(*)::int AS n FROM org_asset_pref WHERE ref_id = 'hr-twin-b' AND member_id = $1`, [ANA]))[0].n;
+  await setAssetPref("harness_asset", "hr-twin-b", ANA, false);
+  chk("H2 잠긴 뒤에도 옛 선택을 지울 수 있다", !undo.threw && left === 0, [undo, left]);
   const view = (await cap("me_assets_get").handler({}, as(ANA), {})).skills;
   chk("H2 내 화면 — 못 바꾸는 것은 잠김과 까닭을 말한다", view.find((s) => s.id === "hr-all").locked === true && view.find((s) => s.id === "hr-all").policy === "forbid" && view.find((s) => s.id === "hr-twin-b").policy === "require" && !view.find((s) => s.id === "hr-twin-a").locked);
 
@@ -169,6 +173,10 @@ try {
   const dm2 = await ids(L, ANA), ops2 = await ids(O, null);
   chk("★ H7 충돌 — 사람에게 금지된 것 · 에이전트에게 금지된 것 모두 1:1 에 실리지 않는다", !dm2.includes("skill:hr-twin-a") && !dm2.includes("skill:hr-all") && dm2.includes("skill:hr-twin-b"), dm2);
   chk("H7 같은 자산을 베끼지 않고 다른 에이전트에도 배정한다", J(ops2.sort()) === J(["opening:hr-tone", "skill:hr-all", "skill:hr-owned"]), ops2);
+  await set("skill", "hr-owned", "all", "", "on");
+  const leaked = await ids(L, null);
+  await set("skill", "hr-owned", "all", "", null);
+  chk("★ H7 다른 에이전트의 스킬은 «모두» 에 켠 배정으로도 실리지 않는다", !leaked.includes("skill:hr-owned"), leaked);
   const v = (await runAssetsOf(O, null)).find((a) => a.id === "hr-all");
   //  글로 실리는 스킬 — 대화 세션의 맥락 글과 실행 지시가 함께 쓴다.
   const { agentMemorySkillsMd, agentSkillOf } = await import(`${D}/v6/record/session-agent.js`);

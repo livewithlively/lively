@@ -1,6 +1,7 @@
 // org_harness_rule — 하네스 자산을 어느 신원에게 어떻게 배정하는가(#6666). 뜻과 우선순위는 org/asset-visibility.ts 가 정한다(여기는 읽고 쓰기만).
 //  표가 아직 없는 롤 창(새 게이트웨이가 마이그레이션보다 먼저 뜬다)에는 «규칙 없음» 이다 — 그때는 규칙을 적을 길도 없었으므로 종전 배포 그대로가 맞다.
 import { itemsPool } from "../../db/client.js";
+import { currentTenant } from "../tenant-context.js";
 import { audit, type WriteCtx } from "./audit.js";
 import { resolveRule, type AssetRule, type HarnessIdentity, type HarnessRule, type RuleSubject } from "../asset-visibility.js";
 
@@ -32,6 +33,7 @@ export async function setHarnessRule(key: { kind: RuleAssetKind; id: string; sub
        ON CONFLICT (tenant_id, asset_kind, asset_id, subject_kind, subject_id) DO UPDATE SET rule = EXCLUDED.rule, note = EXCLUDED.note, set_by = EXCLUDED.set_by, set_at = now()`,
       [key.kind, key.id, key.subject.kind, key.subject.id, rule, note, ctx.actor ?? null]);
   }
+  noToolRules.delete(here());
   const after = rule === null ? null : (await listHarnessRules({ kind: key.kind, id: key.id, subject: key.subject }))[0] ?? null;
   await audit("org_harness_rule", `${key.kind}:${key.id}:${key.subject.kind}:${key.subject.id}`, before ? (rule === null ? "delete" : "update") : "insert", before, after, ctx.actor, ctx.source, ctx);
   return true;
@@ -53,12 +55,13 @@ export async function teamsByMember(): Promise<Map<string, string[]>> {
 }
 
 export const ruleKey = (kind: string, id: string): string => `${kind}\0${id}`;
-/** 이 신원에게 정해진 규칙 — 열쇠는 ruleKey(종류, id). 규칙이 하나도 없으면 팀도 읽지 않는다. */
-export async function rulesFor(who: { member: string | null } | { agent: string }, kinds: readonly RuleAssetKind[]): Promise<Map<string, HarnessRule>> {
+async function ruleRows(kinds: readonly RuleAssetKind[]): Promise<HarnessRuleRow[]> {
+  try { return (await itemsPool.query(`SELECT ${COLS} FROM org_harness_rule WHERE asset_kind = ANY($1)`, [[...kinds]])).rows as HarnessRuleRow[]; }
+  catch (e) { if (absent(e)) return []; throw e; }
+}
+type Who = { member: string | null } | { agent: string };
+async function resolveFor(rows: readonly HarnessRuleRow[], who: Who): Promise<Map<string, HarnessRule>> {
   const out = new Map<string, HarnessRule>();
-  let rows: HarnessRuleRow[];
-  try { rows = (await itemsPool.query(`SELECT ${COLS} FROM org_harness_rule WHERE asset_kind = ANY($1)`, [[...kinds]])).rows as HarnessRuleRow[]; }
-  catch (e) { if (absent(e)) return out; throw e; }
   if (!rows.length) return out;
   //  누구인지 모르는 호출(익명)은 «모두» · «사람 전체» 의 규칙만 받는다.
   const identity: HarnessIdentity = "agent" in who ? { agent: who.agent } : { member: who.member ?? "", teams: who.member && rows.some((r) => r.subject_kind === "team") ? await teamsOf(who.member) : [] };
@@ -67,6 +70,14 @@ export async function rulesFor(who: { member: string | null } | { agent: string 
   for (const [k, xs] of byAsset) { const rule = resolveRule(xs, identity); if (rule) out.set(k, rule); }
   return out;
 }
+/** 이 신원에게 정해진 규칙 — 열쇠는 ruleKey(종류, id). 규칙이 하나도 없으면 팀도 읽지 않는다. */
+export async function rulesFor(who: Who, kinds: readonly RuleAssetKind[]): Promise<Map<string, HarnessRule>> { return resolveFor(await ruleRows(kinds), who); }
+
+//  도구 규칙이 하나도 없다는 것만 잠깐 기억한다 — 아래 물음은 사람의 모든 도구 호출에 실리는데 규칙을 쓰지 않는 워크스페이스가 대부분이다. 규칙이 하나라도 있으면 기억하지 않아
+//   바꾼 것이 바로 듣는다. 규칙을 적은 게이트웨이는 그 자리에서 지우고, 다른 게이트웨이는 첫 규칙이 이 시간만큼 늦게 듣는다. (에이전트의 실행은 이 길을 타지 않는다 — v6/record/ceiling)
+const NO_TOOL_RULES_MS = 3_000;
+const noToolRules = new Map<string, number>();
+const here = (): string => currentTenant()?.id ?? "";
 
 /**
  * 이 요청의 주체가 AI 도구로 부를 수 없게 금지된 도구 이름 — 세션의 도구 목록에서 빼고(boot/mcp-transport) 부를 때도 막는다(capabilities/index).
@@ -74,21 +85,26 @@ export async function rulesFor(who: { member: string | null } | { agent: string 
  *  앱 토큰은 앱 동의가 정한다. 실행 토큰(user.run)은 실행 정책이 같은 규칙을 이미 센다(v6/record/ceiling).
  */
 export async function forbiddenToolsFor(user: { userId?: string; appId?: string; toolCeiling?: readonly string[]; run?: unknown } | null | undefined): Promise<string[]> {
-  if (!user?.userId || user.appId || user.run) return [];
+  if (!user?.userId || user.appId || user.run || (noToolRules.get(here()) ?? 0) > Date.now()) return [];
+  const rows = await ruleRows(["tool"]);
+  if (!rows.length) { noToolRules.set(here(), Date.now() + NO_TOOL_RULES_MS); return []; }
+  let who: Who = { member: user.userId };
   if (user.toolCeiling != null) {
     const { agentOfMember } = await import("../../v6/record/agent-member.js");
     const a = await agentOfMember(user.userId);
-    return a ? (await toolRulesOf({ agent: a.key })).forbid : [];
+    if (!a) return [];
+    who = { agent: a.key };
   }
-  return (await toolRulesOf({ member: user.userId })).forbid;
+  return split(await resolveFor(rows, who)).forbid;
 }
 
-/** 도구 배정 — 켠 것(필수 · 기본 켬)과 금지한 것. */
-export async function toolRulesOf(who: { member: string } | { agent: string }): Promise<{ on: string[]; forbid: string[] }> {
+const split = (rules: ReadonlyMap<string, HarnessRule>): { on: string[]; forbid: string[] } => {
   const on: string[] = [], forbid: string[] = [];
-  for (const [k, rule] of await rulesFor(who, ["tool"])) {
+  for (const [k, rule] of rules) {
     const name = k.slice(k.indexOf("\0") + 1);
     if (rule === "forbid") forbid.push(name); else if (rule !== "off") on.push(name);
   }
   return { on, forbid };
-}
+};
+/** 도구 배정 — 켠 것(필수 · 기본 켬)과 금지한 것. */
+export async function toolRulesOf(who: { member: string } | { agent: string }): Promise<{ on: string[]; forbid: string[] }> { return split(await rulesFor(who, ["tool"])); }

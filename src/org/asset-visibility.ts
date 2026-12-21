@@ -74,9 +74,11 @@ export const ruleLocked = (rule: HarnessRule | null | undefined): boolean => rul
  */
 export function agentVisible(opts: { enabled: boolean; targetMembers: string[] | null | undefined; owner: string | null; agent: string; isDefault: boolean; rule: HarnessRule | null }): boolean {
   if (!opts.enabled || opts.rule === "forbid") return false;
+  //  다른 에이전트가 주인인 자산은 «모두 · 에이전트 전체» 에 켠 배정으로도 실리지 않는다 — 그 에이전트만의 절차다.
+  if (opts.owner !== null && opts.owner !== opts.agent) return false;
   if (opts.rule === "require" || opts.rule === "on") return true;
   if (opts.rule === "off") return false;
-  return opts.owner !== null ? opts.owner === opts.agent : opts.isDefault && (!opts.targetMembers || opts.targetMembers.length === 0);
+  return opts.owner !== null || opts.isDefault && (!opts.targetMembers || opts.targetMembers.length === 0);
 }
 
 /** 사람과 에이전트가 함께 일하는 1:1 대화 — 둘 중 하나라도 금지면 없고, 아니면 어느 쪽이든 켜져 있으면 있다. 같은 자산은 한 번만 실린다(부르는 쪽이 id 로 센다). */

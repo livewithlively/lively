@@ -98,6 +98,7 @@ const ANA = { member: "ana", teams: ["7"] }, LIV = { agent: "liv" };
   assert.equal(a({}), true, "기본 에이전트는 조직 하네스 그대로"); assert.equal(a({ isDefault: false }), false, "★ 다른 에이전트에 조직 자산이 저절로 실렸다(종전엔 없었다)");
   assert.equal(a({ targetMembers: ["ana"] }), false, "★ 몇 사람만 받는 자산이 여럿이 쓰는 에이전트에 실렸다");
   assert.equal(a({ owner: "liv", isDefault: false }), true); assert.equal(a({ owner: "other" }), false, "★ 남의 에이전트의 자산이 실렸다");
+  for (const rule of ["on", "require"] as const) assert.equal(a({ owner: "other", rule }), false, "★ 넓게 켠 배정으로 남의 에이전트의 자산이 실렸다");
   assert.equal(a({ isDefault: false, rule: "on" }), true); assert.equal(a({ rule: "off" }), false); assert.equal(a({ owner: "liv", rule: "forbid" }), false); assert.equal(a({ enabled: false, rule: "require" }), false);
   ok("에이전트에 실리나: 주인 · 기본 에이전트 · 배정");
 }

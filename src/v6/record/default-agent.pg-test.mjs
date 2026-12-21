@@ -19,6 +19,7 @@
 //   D12 만들다 실패(표시를 적는 줄이 깨짐) → 에이전트 · 변경안도 남지 않는다
 //   D13 스위치를 켜는 창구 → 켠 관리자가 책임자인 기본 에이전트가 선다 · 정비를 또 돌려도 하나
 //   D14 세션에 붙인 에이전트가 없으면 session_agent 가 기본 에이전트를 말한다 · 그래도 default:true
+//   D16 사람이 온보딩의 확정 문구를 판정 메모로 적음 → 거절 · 그 에이전트는 기본이 되지 않는다
 //   D15 셀프호스트의 둘째 워크스페이스 → 들어오지 않은 박스 관리자가 아니라 그 워크스페이스의 소유자(부른 사람이 구성원이면 그 사람)가 책임자다 · 아무도 없으면 만들지 않는다
 import "../../../scripts/test-apps-root.mjs";
 import "../../../scripts/test-tmux-isolation.mjs";
@@ -212,6 +213,15 @@ try {
   await es.claimExecutionSession(sid, MATE, "claude");
   const view = await attempt(() => sessionAgentCapabilities.find((c) => c.name === "session_agent").handler({}, { userId: MATE, email: "", scopes, projects: ["*"] }, { source: "mcp", session: sid }));
   chk("D14 붙인 에이전트가 없으면 기본 에이전트를 말한다", !view.threw && view.out.default === true && view.out.agent?.name === "리브" && view.out.agent.key === (await readDefaultAgent()).key, view);
+
+  // ── D16 온보딩의 생성 증거를 사람이 만들 수 없다 ──
+  await wipe();
+  const { ONBOARDING_CREATE_NOTE } = await import(`${D}/v6/record/service.js`);
+  const pend = await record.call("agent_define", { surface: "web", member: MATE }, { key: "team-agent", name: "사람이 만든 것", sponsor_member: ADMIN, charter_md: "일", reason: "시험" });
+  const forged = await attempt(() => record.call("change_review", web, { id: pend.change_request_id, action: "approve", note: ONBOARDING_CREATE_NOTE }));
+  await record.call("change_review", web, { id: pend.change_request_id, action: "approve", note: "좋습니다" });
+  const d16 = await ensureDefaultAgent();
+  chk("★ D16 사람의 판정 메모로는 온보딩의 문구를 적지 못한다 — 사람이 만든 team-agent 는 기본이 되지 않는다", forged.threw === true && d16.done === "created" && d16.agent.key !== "team-agent", { forged, d16 });
 
   // ── D15 셀프호스트의 둘째 워크스페이스 — 구성원 표는 박스 전체의 것이다. 그 워크스페이스에 들어오지 않은 박스 관리자를 책임자로 세우지 않는다 ──
   const { withTenant } = await import(`${D}/org/tenant-context.js`);
