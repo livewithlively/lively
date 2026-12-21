@@ -5,6 +5,8 @@ import type { Audience, Requester, RunMode } from "../../agent-runtime/contract.
 import { ACCESS_TOOL } from "./access-spec.js";
 import { STAGE_SHORT, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 
+/** how = 자리가 모자라 싣지 못했을 때 대신 보는 길. 없으면 워크스페이스가 적은 글이라 그 이름의 지식으로 읽는다. */
+export interface Opening { id: string; body: string; how?: string }
 export interface RunInstructionsInput {
   agent: { key: string; name: string; stage: string; charter_md: string | null; instructions_md: string | null };
   sponsorName: string;
@@ -14,7 +16,7 @@ export interface RunInstructionsInput {
   requesterName: string;
   audience: Audience;
   /** 워크스페이스가 적은 시작 문구(차례대로 · 자리표시를 채운 글). */
-  openings: ReadonlyArray<{ id: string; body: string }>;
+  openings: ReadonlyArray<Opening>;
   /** 역할 · 일하는 방식을 누군가 이 에이전트에게 정했나(default-agent.chosenTexts). 생략하면 둘 다 정한 것으로 본다. */
   chosen?: { charter: boolean; instructions: boolean };
   /** 그 에이전트의 기억 · 스킬 절(session-agent.agentMemorySkillsMd). */
@@ -26,9 +28,13 @@ export interface RunInstructionsInput {
 }
 /**
  * 시작 문구가 따로 쓰는 자리(UTF-8 바이트) — 나머지 지시의 상한(RUN_INSTRUCTIONS_MAX 20,000자)과 겹치지 않는다. 문구가 길다고 역할 · 자리의 주의가 밀려나지 않고, 역할이 길다고 문구가 빠지지 않는다.
- *  워크스페이스가 적는 문구 하나의 상한(32KiB)이 통째로 들어간다. 둘을 더해도 codex 가 시스템 글을 받는 실행 인자 하나의 상한(node/tasks ARGV_PROMPT_MAX 100,000바이트) 안이다.
+ *  워크스페이스가 적는 문구 하나의 상한(32KiB)이 통째로 들어간다.
  */
 export const OPENINGS_MAX_BYTES = 36_000;
+/** 지시 전체 — codex 는 시스템 글을 실행 인자 하나로 받고 넘으면 접수에서 던진다(node/tasks ARGV_PROMPT_MAX 100,000바이트). 그 안에 들게 시작 문구가 남은 자리까지만 쓴다. */
+export const INSTRUCTIONS_MAX_BYTES = 99_000;
+/** 실행 인자에 실릴 때의 크기 — 줄바꿈 · 따옴표 · 역슬래시는 두 글자로 풀려 들어간다(node/tasks tomlBasicString). */
+const argBytes = (s: string): number => Buffer.byteLength(s) + (s.match(/[\n\r\t"\\]/g)?.length ?? 0);
 const oneLine = (s: string, max: number): string => String(s ?? "").replace(/\s+/g, " ").replace(/[#>`[\]]+/g, "").trim().slice(0, max);
 
 function placeSection(o: RunInstructionsInput): string {
@@ -84,21 +90,22 @@ const abilitySection = (o: Pick<RunInstructionsInput, "confirms" | "likeMember">
  * 시작 문구 절 — 정기 업무 · 지금 깨우기의 지시(agent-run)도 이것을 쓴다. 실을 것이 없으면 빈 글. chars 를 주면 그 글자 수도 넘지 않는다(옛 길은 지시 전체의 상한이 따로 있다).
  *  자리의 주의 · 권한은 늘 이 글보다 앞선다. 역할 · 일하는 방식은 누군가 정한 것만 앞선다 — 제품이 넣은 기본 글은 워크스페이스가 적은 글에 양보한다.
  */
-export function openingsSection(openings: ReadonlyArray<{ id: string; body: string }>, o: { chars?: number; chosen?: { charter: boolean; instructions: boolean } } = {}): string {
+export function openingsSection(openings: ReadonlyArray<Opening>, o: { chars?: number; bytes?: number; chosen?: { charter: boolean; instructions: boolean } } = {}): string {
   const chosen = o.chosen ?? { charter: true, instructions: true };
   const above = [...(chosen.charter ? ["역할"] : []), ...(chosen.instructions ? ["일하는 방식"] : []), "자리의 주의", "할 수 있는 일", "권한"].join(" · ");
   const head = `## 이 워크스페이스에서 일하는 법(워크스페이스가 적은 글 — 위의 ${above}과 어긋나면 위가 먼저다. 그 밖의 말투와 일하는 법은 이 글대로 한다)`;
-  let bytes = OPENINGS_MAX_BYTES, chars = (o.chars ?? Infinity) - head.length - 1;
-  const shown: string[] = [], left: string[] = [];
+  let bytes = Math.min(OPENINGS_MAX_BYTES, o.bytes ?? Infinity) - argBytes(head) - 2, chars = (o.chars ?? Infinity) - head.length - 1;
+  const shown: string[] = [], left: Opening[] = [];
   for (const x of openings) {
     const body = x.body.trim();
     if (!body) continue;
-    const text = `### ${oneLine(x.id, 80)}\n${body}`, size = Buffer.byteLength(text) + 2;
+    const text = `### ${oneLine(x.id, 80)}\n${body}`, size = argBytes(text) + 4;
     //  중간에서 자른 규칙은 뜻이 뒤집힐 수 있다 — 통째로 싣거나, 싣지 못했다고 이름을 밝힌다(말없이 빠지면 워크스페이스는 적용된 줄 안다).
-    if (size > bytes || text.length + 2 > chars) { left.push(oneLine(x.id, 80)); continue; }
+    if (size > bytes || text.length + 2 > chars) { left.push(x); continue; }
     shown.push(text); bytes -= size; chars -= text.length + 2;
   }
-  const rest = left.length ? `자리가 모자라 싣지 못한 글이 있다: ${left.map((n) => `«${n}»`).join(", ")}. 일을 시작하기 전에 knowledge_get 으로 그 이름을 읽고 따른다.` : "";
+  const read = left.filter((x) => !x.how).map((x) => `«${oneLine(x.id, 80)}»`).join(", "), look = left.filter((x) => x.how).map((x) => `«${oneLine(x.id, 80)}» — ${x.how}`).join(" · ");
+  const rest = left.length ? ["자리가 모자라 싣지 못한 글이 있다.", ...(read ? [`일을 시작하기 전에 knowledge_get 으로 이 이름을 읽고 따른다: ${read}.`] : []), ...(look ? [`${look}.`] : [])].join(" ") : "";
   if (rest && rest.length + 2 <= chars) shown.push(rest);
   return shown.length ? `${head}\n${shown.join("\n\n")}` : "";
 }
@@ -119,6 +126,7 @@ export function composeInstructions(o: RunInstructionsInput): string {
         ...(o.audience.scope === "person" ? ["- 1:1 대화에서 들은 개인 이야기는 기록에 옮기지 않는다. 기록은 다른 구성원도 본다."] : []),
         "- 네 역할 · 손발 · 리듬을 바꾸고 싶으면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n"),
   ].join("\n\n");
-  const openings = openingsSection(o.openings, { chosen: o.chosen }), extra = (o.extra ?? "").trim();
-  return [head, ...(openings ? [openings] : []), ...(extra && head.length + extra.length + 2 <= RUN_INSTRUCTIONS_MAX ? [extra] : [])].join("\n\n");
+  const more = (o.extra ?? "").trim(), extra = more && head.length + more.length + 2 <= RUN_INSTRUCTIONS_MAX ? more : "";
+  const openings = openingsSection(o.openings, { chosen: o.chosen, bytes: INSTRUCTIONS_MAX_BYTES - argBytes(head) - argBytes(extra) - 8 });
+  return [head, openings, extra].filter(Boolean).join("\n\n");
 }
