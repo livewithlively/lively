@@ -49,21 +49,22 @@ function setup() {
   const key = (d) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
   const day = new Date(), today = key(day); day.setDate(day.getDate() - 1); const previous = key(day);
   const owner = { id: 'reviewer', kind: 'member', name: '검토자' };
-  const fx = window.fx = { today, calls: [], ops: {}, hook: null, nextId: 100,
+  const fx = window.fx = { today, previous, calls: [], ops: {}, hook: null, nextId: 100,
     srv: { [previous]: [{ id: 1, body: '어제 한 일' }], [today]: [{ id: 2, body: '화면 검토' }, { id: 3, body: '앱 확인' }] } };
   //  the day's version (stands in for scrum_entry.updated_at): changes whenever the day's lines change, whoever wrote them
   const ver = (d) => { if (!fx.srv[d]) return ''; let h = 0; for (const ch of JSON.stringify(fx.srv[d])) h = (h * 31 + ch.charCodeAt(0)) | 0; return 'v' + (h >>> 0).toString(36); };
   fx.stale = 0;
-  const entries = () => Object.keys(fx.srv).map((d) => ({ owner, day: d, updated_at: ver(d), plan: fx.srv[d].map((l) => ({ id: l.id, body: l.body, depth: 0, done: false })), extra: [] }));
+  const entries = () => Object.keys(fx.srv).map((d) => ({ owner, day: d, updated_at: ver(d), plan: fx.srv[d].map((l) => ({ id: l.id, body: l.body, depth: 0, done: !!l.done })), extra: [] }));
   const serve = (url, opts) => {
     const m = String(opts && opts.method || 'GET'), u = url.split('?')[0], body = opts && opts.body ? JSON.parse(opts.body) : null;
     if (m === 'POST' && u.endsWith('/record/scrum')) {
       if (body.op_key && fx.ops[body.op_key]) return JSON.parse(JSON.stringify(fx.ops[body.op_key]));   // like record_op: replay, do not write again
+      if (fx.oldServer && body.base_updated_at !== undefined) { const e = new Error('모르는 입력: base_updated_at'); e.status = 400; e.body = { code: 'unknown_input' }; return Promise.reject(e); }
       if (body.base_updated_at !== undefined && body.base_updated_at !== ver(body.day)) {   // like scrum_write base_updated_at (#6578 F)
         fx.stale++; const e = new Error('stale'); e.status = 409; e.body = { code: 'stale', updated_at: ver(body.day) || null }; return Promise.reject(e);
       }
       const prev = fx.srv[body.day] || [];
-      if (body.plan) fx.srv[body.day] = body.plan.map((l) => ({ id: l.id != null && prev.some((p) => p.id === l.id) ? l.id : fx.nextId++, body: l.body }));
+      if (body.plan) fx.srv[body.day] = body.plan.map((l) => ({ id: l.id != null && prev.some((p) => p.id === l.id) ? l.id : fx.nextId++, body: l.body, ...(l.done ? { done: true } : {}) }));
       const res = { line_ids: { plan: (fx.srv[body.day] || []).map((l) => l.id) }, updated_at: ver(body.day) };
       if (body.op_key) fx.ops[body.op_key] = res;
       return res;
@@ -152,6 +153,14 @@ const SCENARIOS = {
     fx.hook = null; fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });
     if (btn) { btn.click(); ok(await until(() => banner().hidden && texts(c).includes('다른 곳에서 적은 줄'), 5000), 'reload button did not reload'); }
   },
+  async 'B all reads hang'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    fx.hook = (call) => (call.method === 'GET' ? NEVER() : undefined);
+    await sleep(90000);
+    const b = c.querySelector('#aj-banner');
+    ok(!b.hidden && /최신|불러오지/.test(b.textContent), 'no stale notice while every read hangs');
+  },
   async 'B silent plan refresh failure'(ok) {
     const c = pane('c1'); await open(AgileA, c, 'plan', '');
     await sleep(500);
@@ -231,12 +240,38 @@ const SCENARIOS = {
     await sleep(3000);
     ok(bodies().includes('다른 곳에서 적은 줄') && bodies().includes('앱 확인 끝') && !bodies().includes('앱 확인'), 'next save from the still-focused editor dropped the merged line: ' + JSON.stringify(bodies()));
     ok(fx.stale >= 1, 'server conflict check was never used');
+    ok((window.toasts || []).filter((m) => m.includes('합쳐')).length === 1, 'merge notice should be shown once per day: ' + JSON.stringify(window.toasts));
     document.activeElement.blur();
     await sleep(25000);
     const n = posts().length;
     ok(texts(c).includes('다른 곳에서 적은 줄'), 'editor did not show the merged line after leaving it: ' + JSON.stringify(texts(c)));
     type(c, texts(c).indexOf('화면 검토 끝'), '화면 검토 완료'); await sleep(3000);
     ok(bodies().includes('다른 곳에서 적은 줄') && bodies().includes('화면 검토 완료') && posts().length === n + 1, 'save after the editor caught up should go through once: ' + JSON.stringify({ bodies: bodies(), posts: posts().length - n }));
+  },
+  // F: a done mark set while another place wrote the day is not lost in the merge.
+  async 'F stale screen keeps done marks'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    fx.srv[fx.previous].push({ id: 51, body: '다른 곳에서 어제에 더한 줄' });
+    const cb = c.querySelector('.aj-review .aj-cb');
+    if (!cb) throw new Error('no done control on the previous day');
+    cb.click();
+    await sleep(3000);
+    const line = fx.srv[fx.previous].find((l) => l.body === '어제 한 일');
+    ok(fx.stale >= 1 && !!line && line.done === true, 'done mark lost in the merge: ' + JSON.stringify(fx.srv[fx.previous]));
+    ok(fx.srv[fx.previous].some((l) => l.body === '다른 곳에서 어제에 더한 줄'), 'merged save dropped the line added elsewhere: ' + JSON.stringify(fx.srv[fx.previous]));
+  },
+  // F against a server that does not know base_updated_at yet: saves still go through (as before).
+  async 'F old server'(ok) {
+    fx.oldServer = true;
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    type(c, 0, '화면 검토 끝'); await sleep(3000);
+    ok(fx.srv[fx.today].some((l) => l.body === '화면 검토 끝'), 'save never landed on an old server: ' + JSON.stringify(fx.srv[fx.today]));
+    const n = posts().length; await sleep(20000);
+    ok(posts().length === n, 'saves kept repeating on an old server: ' + (posts().length - n));
+    type(c, 1, '앱 확인 끝'); await sleep(3000);
+    ok(fx.srv[fx.today].some((l) => l.body === '앱 확인 끝') && !posts()[posts().length - 1].body.base_updated_at, 'later saves should skip the check on an old server');
   },
 };
 

@@ -210,7 +210,7 @@ function doFlush(key?: any, keepalive?: boolean) {
   return upsert(p.table, p.match, p.fields, p.op, keepalive, p.ver).then(function (res: any) {
     delete flying[key]; flyingN--; writeEpoch++; failN = 0;
     //  보던 판을 옮긴다 — 보낸 글은 칸에서 온 것이라 칸은 이제 이 판 위에 있다. 합쳐 보낸 것(merged)은 칸이 그 글을 아직 모르므로 옮기지 않는다.
-    if (!p.merged && res && res.updated_at) syncPt[key] = { ver: String(res.updated_at), fields: Object.assign({}, syncPt[key] && syncPt[key].fields, p.fields) };
+    if (!p.merged && res && res.updated_at) { syncPt[key] = { ver: String(res.updated_at), fields: Object.assign({}, syncPt[key] && syncPt[key].fields, p.fields) }; delete mergeSaid[key]; }
     var nx = later[key]; delete later[key];
     if (nx) { pend[key] = { table: nx.table, match: nx.match, fields: Object.assign({}, pend[key] && pend[key].fields, nx.fields) }; flush(key); }
     savedBase(key, p.fields);
@@ -220,6 +220,13 @@ function doFlush(key?: any, keepalive?: boolean) {
     delete flying[key]; flyingN--; failN++;
     var now = pend[key];
     if (err && err.status === 409 && err.body && err.body.code === 'stale') return mergeStale(key, p);
+    if (err && err.status === 400 && err.body && err.body.code === 'unknown_input' && p.ver !== undefined) {
+      //  보던 판을 모르는 옛 서버 — 확인 없이(종전처럼) 곧바로 다시 보낸다. 입력 검사에서 막혀 아무것도 쓰이지 않았다.
+      noBaseCheck = true; failN = Math.max(0, failN - 1);
+      pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.fields, now && now.fields) };
+      flush(key);
+      return;
+    }
     if (unsure(err)) {
       //  닿았는지 모른다 — 같은 몸통 · 같은 열쇠로 먼저 다시. 그 사이 고친 것은 뒤로(later).
       if (now) later[key] = { table: now.table, match: now.match, fields: Object.assign({}, later[key] && later[key].fields, now.fields) };
@@ -285,13 +292,13 @@ function mergeText(f: string, server: any, mine: any): any {
 //  plan · extra 는 통째로 맞추기라, 옛 화면에서 한 글자만 고쳐도 그 사이 다른 곳(세션 · 다른 창)에서 더한 줄이 지워졌다.
 //  판이 다르면 서버는 쓰지 않고 stale 로 답하고, 화면은 그날을 다시 읽어 세 갈래로 합친 뒤(보던 글 · 내 글 · 서버 글) 다시 보낸다.
 //  syncPt[key] = 칸의 글이 서 있는 판과 그때의 글. 다시 읽기는 그 칸을 쓰고 있지 않고 보낼 것도 없을 때만 옮긴다(쓰는 칸은 다시 읽은 글로 바뀌지 않는다).
-var syncPt: any = {}, lastWs: Array<[string, string]> = [];
+var syncPt: any = {}, lastWs: Array<[string, string]> = [], noBaseCheck = false, mergeSaid: any = {};
 function editingDay(day: string): boolean {
   var a = doc.activeElement;
   return !!(compose && compose.el && a && compose.el.contains(a) && (compose.day === day || compose.pd === day));
 }
 function verFor(key: string, p: any): string | undefined {
-  if (p.table !== 'scrums') return undefined;
+  if (p.table !== 'scrums' || noBaseCheck) return undefined;
   if (syncPt[key]) return syncPt[key].ver;
   var d = p.match.day;   // 읽은 범위 안인데 줄이 없던 날 = 아직 없던 날('')
   return lastWs.some(function (w) { return d >= w[0] && d <= w[1]; }) ? '' : undefined;
@@ -303,16 +310,25 @@ function noteSyncPts(): void {
     var key = keyFor('scrums', { member: r.member, day: r.day });
     if (pend[key] || later[key] || flying[key] || editingDay(r.day)) return;
     syncPt[key] = { ver: r.ver || '', fields: { plan: r.plan, extra: r.extra, note: r.note } };
+    delete mergeSaid[key];
   });
 }
 /** 세 갈래 합치기 — 서버 글을 바탕으로, 보던 글에 있었는데 내가 지운 줄은 빼고, 내가 더한 줄은 붙인다(base 가 없으면 서버 줄 + 서버에 없는 내 줄). */
 function merge3(f: string, base: any, mine: any, server: any): any {
   if (f === 'note') { var b0 = String(base || '').trim(), m0 = String(mine || '').trim(), s0 = String(server || '').trim(); return m0 === b0 ? s0 : s0 === b0 ? m0 : mergeText(f, s0, m0); }
   var inBase: any = {}, inMine: any = {}, inSrv: any = {};
-  parseItems(base).forEach(function (x) { inBase[x.t.trim()] = 1; });
-  var my = parseItems(mine); my.forEach(function (x) { inMine[x.t.trim()] = 1; });
+  var attrs = function (x: any) { return JSON.stringify([x.l ? 1 : 0, !!x.d, x.c || null, x.pi || null]); };
+  parseItems(base).forEach(function (x) { inBase[x.t.trim()] = x; });
+  var my = parseItems(mine); my.forEach(function (x) { inMine[x.t.trim()] = x; });
   var gone: any = {};   // 내가 지우거나 고친 서버 줄의 번호 — 고친 줄은 그 번호를 이어받아 제자리에서 고친다
-  var out = parseItems(server).filter(function (x) { inSrv[x.t.trim()] = 1; var drop = !!(inBase[x.t.trim()] && !inMine[x.t.trim()]); if (drop && x.id) gone[x.id] = 1; return !drop; });
+  var out = parseItems(server).filter(function (x) {
+    var t = x.t.trim(), b = inBase[t], m = inMine[t];
+    inSrv[t] = 1;
+    if (b && !m) { if (x.id) gone[x.id] = 1; return false; }
+    //  같은 줄의 끝냄 · 들여쓰기 · 이어진 항목 — 서버가 보던 그대로면 내가 바꾼 것을 따른다
+    if (b && m && attrs(x) === attrs(b)) { x.l = m.l; x.d = m.d; x.c = m.c; x.pi = m.pi; }
+    return true;
+  });
   my.forEach(function (x, i) {
     var t = x.t.trim(); if (inSrv[t] || inBase[t]) return;
     inSrv[t] = 1;
@@ -335,7 +351,7 @@ function mergeStale(key: string, p: any): Promise<void> {
     pend[key] = { table: p.table, match: p.match, fields: out, ver: (e && e.updated_at) ? String(e.updated_at) : '', merged: true };
     applyLocal(p.table, p.match, out);
     keepDrafts();
-    toast('다른 곳에서 바뀐 글과 합쳐 저장합니다.');
+    if (!mergeSaid[key]) { mergeSaid[key] = 1; toast('다른 곳에서 바뀐 글과 합쳐 저장합니다.'); }
     flush(key);
   }, function (err: any) {
     var now = pend[key];
