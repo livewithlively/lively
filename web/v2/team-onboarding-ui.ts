@@ -48,6 +48,17 @@ export const TEAM_UI_COPY = {
   creditGo: '시작하기',
 };
 
+/** 자료를 가져오는 앱과 슬랙에서 답하는 리브는 별개다. 설치 의사를 확인한 뒤에만 슬랙 동의 화면을 연다. */
+export function teamSlackCard(onAdd: () => void): HTMLElement {
+  const title = '슬랙에 Lively 앱을 추가해 주세요';
+  return el('div', { class: 'cnh-tnotice cnh-slack-add', role: 'group', 'aria-label': title, hidden: true },
+    el('div', { class: 'cnh-tnotice-c' },
+      el('b', { class: 'cnh-tnotice-t', text: title }),
+      el('p', { class: 'cnh-tnotice-s', text: '팀이 나눈 대화를 라이블리로 가져와요. 슬랙에서 워크스페이스와 요청 권한을 확인하고 허용해 주세요.' }),
+      el('p', { class: 'cnh-tnotice-s', text: '다음 단계에서 같은 워크스페이스에 대화용 리브를 초대해요.' }),
+      el('button', { class: 'cnh-tnotice-ok', type: 'button', text: 'Lively 앱 추가', onclick: onAdd }))) as HTMLElement;
+}
+
 /** 오른쪽 브라우저 창 한가운데의 작은 안내 — AI 가 화면을 조작하기 시작할 때 한 번. */
 export function teamNoticeCard(onOk: () => void): HTMLElement {
   const C = TEAM_UI_COPY;

@@ -3815,6 +3815,37 @@ async function PAGE_MAIN() {
     srv = base();
     return r;
   });
+  await step("tl2app", async () => {
+    const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
+    srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY } };
+    await mount("onboarding", { drive: D, admin: true }); await sleep(400);
+    const before = { card: vis(".cnh-slack-add"), calls: (srv.authzCalls || []).length, pages: D.page.length, starts: D.start.length };
+    if (before.card) await press(q(".cnh-slack-add button"), 400);
+    const open = { card: vis(".cnh-slack-add"), pages: D.page.map(x => x.url), calls: (srv.authzCalls || []).map(x => x.app) };
+    D.pnav("https://lively.example.invalid/ui/?slack=ok#/connect/slack"); await sleep(400);
+    const unverified = D.start.length;
+    collecting("slack"); await sleep(9200);
+    const after = { calls: (srv.authzCalls || []).length, start: D.start.map(x => x.text), plan: planNow() };
+    srv = base(); return { before, open, unverified, after };
+  });
+  await step("tl2cancel", async () => {
+    const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
+    srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY } };
+    await mount("onboarding", { drive: D, admin: true }); await sleep(400);
+    if (vis(".cnh-slack-add")) await press(q(".cnh-slack-add button"), 400);
+    D.pnav("https://lively.example.invalid/ui/?slack_error=access_denied#/connect/slack"); await sleep(200);
+    const rejected = [D.start.length, vis(".cnh-now-retry")];
+    if (rejected[1]) await press(q(".cnh-now-retry"), 300);
+    const retry = [D.page.length, D.start.length, vis(".cnh-slack-add")];
+    srv = base(); return { rejected, retry };
+  });
+  await step("tl2skip", async () => {
+    const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
+    await mount("onboarding", { drive: D, admin: true }); await sleep(400);
+    await press(q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip'), 500);
+    const out = [D.page.length, (srv.authzCalls || []).length, D.start.length, vis(".cnh-slack-add")];
+    srv = base(); return out;
+  });
   //  tl3 — 표시 켬 · AI 로그인됨 · 슬랙은 이미 모으는 중: 슬랙 AI 팀원 칸만. 도우미가 끝을 알리고 서버가 «끝남» 이면 그 칸이 끝난다 — 아니면 그대로다.
   await step("tl3", async () => {
     const realSI = window.setInterval;
@@ -3946,8 +3977,8 @@ t("TL1 ★ 표시 켬 · AI 로그인 없음 — AI 로그인 → 슬랙 → 슬
   //  (#6584 5판 · 원준 2026-12-21 «클로드 코덱스 고르는 창도 없고») 로그인 칸보다 먼저 AI 계정을 고른다 — 고르기 전에는 로그인 칸이 서지 않는다.
   assert.match(r.nowT, /AI 계정을 골라 주세요/, "★ 첫 칸이 AI 계정 고르기가 아니다");
   assert.deepEqual(r.pick, { on: true, cards: ["claude", "codex"], login: false, tab: null, code: false, back: false, skip: false, sub: "쓸 계정 고르기", sheetPick: "true" });
-  //  (#6584 5판 · 원준 2026-12-21 «할 일이 너무 많아 보인다») 사람 몫은 두 줄(AI 계정 연결 · 슬랙 로그인) — 로그인 칸 둘은 한 줄로 서고, AI 팀원은 AI 칸의 칩이다.
-  assert.deepEqual(r.face, { team: "true", ds3: true, name: "슬랙에 리브 초대하기", bar: ["now", "todo", "todo"], mine: ["AI 계정 연결", "슬랙 로그인"], n: "0 / 2",
+  //  (#6584 5판 · 원준 2026-12-21 «할 일이 너무 많아 보인다») 사람 몫은 두 줄(AI 계정 연결 · Lively 앱 추가) — 로그인 칸 둘은 한 줄로 서고, AI 팀원은 AI 칸의 칩이다.
+  assert.deepEqual(r.face, { team: "true", ds3: true, name: "슬랙에 리브 초대하기", bar: ["now", "todo", "todo"], mine: ["AI 계정 연결", "Lively 앱 추가"], n: "0 / 2",
     ai: "wait", aiT: "나머지는 리브가 해요", chips: ["wait", "wait", "wait"], end: null });
 });
 t("TL2 표시 켬 · AI 로그인됨 — 슬랙 → 슬랙 AI 팀원 · 첫 말은 슬랙 연결", () => {
@@ -3955,7 +3986,7 @@ t("TL2 표시 켬 · AI 로그인됨 — 슬랙 → 슬랙 AI 팀원 · 첫 말�
   assert.deepEqual(r.plan, ["app:slack:doing", "agent:slack:wait"]);
   assert.deepEqual(r.start, [SLACK], "★ 슬랙 연결보다 AI 팀원을 먼저 맡겼다");
   //  로그인이 이미 돼 있으면 그 줄은 끝난 줄로만 선다(차례 칸 없음) — 셈은 1 / 2 에서 시작한다.
-  assert.deepEqual([r.face.bar, r.face.mine, r.face.n, r.face.ai], [["done", "now", "todo"], ["AI 계정 연결", "슬랙 로그인"], "1 / 2", "wait"]);
+  assert.deepEqual([r.face.bar, r.face.mine, r.face.n, r.face.ai], [["done", "now", "todo"], ["AI 계정 연결", "Lively 앱 추가"], "1 / 2", "wait"]);
 });
 t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차를 맡기고, 서버가 끝남으로 답할 때만 칸이 끝난다", () => {
   const r = got("tl3");
@@ -3974,6 +4005,19 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   assert.deepEqual([r.first.face.bar, r.first.face.n, r.first.face.ai, r.first.face.aiT, r.first.face.chips], [["done", "done", "now"], "2 / 2", "doing", "리브가 슬랙에 들어오는 중", ["now", "wait", "wait"]]);
   assert.deepEqual([r.done.face.bar, r.done.face.ai, r.done.face.chips, r.done.face.end], [["done", "done", "done"], null, [], r.done.face.end]);
   assert.match(r.done.face.end, /^리브가 .+에 입사했어요$/);
+});
+t("TL2APP 자료 앱 허용은 한 번만 요청하고 실제 연결된 뒤에만 리브 설치를 시작한다", () => {
+  const r = got("tl2app");
+  assert.deepEqual(r.before, { card: true, calls: 0, pages: 0, starts: 0 });
+  assert.deepEqual(r.open, { card: false, pages: [SLACK_RELAY], calls: ["slack"] });
+  assert.equal(r.unverified, 0);
+  assert.deepEqual(r.after, { calls: 1, start: [TEAMMATE], plan: ["app:slack:done", "agent:slack:doing"] });
+});
+t("TL2CANCEL 슬랙을 거절하면 리브를 시작하지 않고 다시 열 수 있다", () => {
+  assert.deepEqual(got("tl2cancel"), { rejected: [0, true], retry: [2, 0, false] });
+});
+t("TL2SKIP 자료 연결을 건너뛰면 개인 권한 요청 없이 리브 초대로 넘어간다", () => {
+  assert.deepEqual(got("tl2skip"), [0, 0, 1, false]);
 });
 //  ── (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 엣지 표 ──
 //   TL1i  첫 카드(5판 03)가 고르기보다 먼저 선다 — 내가 할 일 둘 · 왼쪽 칸 없음 · 로그인 요청 0
@@ -4027,7 +4071,7 @@ t("TL1i ★ 첫 카드가 먼저 선다 — 내가 할 일 둘 · [시작하기]
   const r = got("tl1").intro;
   assert.deepEqual({ on: r.on, sheetIntro: r.sheetIntro, left: r.left, pick: r.pick, login: r.login }, { on: true, sheetIntro: "true", left: false, pick: false, login: false }, "★ 첫 카드가 서지 않았거나 다른 칸과 함께 섰다");
   assert.equal(r.h, "우리 팀 슬랙에 리브가 들어와요");
-  assert.deepEqual(r.cards, ["AI 계정 연결", "슬랙 로그인"], "★ 내가 할 일이 둘이 아니다");
+  assert.deepEqual(r.cards, ["AI 계정 연결", "Lively 앱 추가"], "★ 내가 할 일이 둘이 아니다");
   assert.equal(r.go, "시작하기");
   assert.equal(r.plan, 4, "차례는 이미 서 있다(걷히면 곧바로 고르기)"); assert.equal(r.logins, 0, "★ [시작하기] 전에 로그인을 시작했다");
 });

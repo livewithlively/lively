@@ -57,7 +57,7 @@ import { KIND_LABEL, unitDisplayName, type UnitIn } from '../lib/connect-board.j
 import { listAsks, refreshAsks, watchAsks, type Ask } from '../asks/api.js';
 import { syncAskCards } from '../asks/registry.js';
 import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan } from '../lib/team-progress.js';
-import { livFace, teamEndFlow, teamNoticeCard, TEAM_UI_COPY } from './team-onboarding-ui.js';
+import { livFace, teamEndFlow, teamNoticeCard, teamSlackCard, TEAM_UI_COPY } from './team-onboarding-ui.js';
 import '../asks/kinds.js';   // 요청 카드 종류 등록(고르기 · 값 넣기 · 파일)
 import { relayReturnOf } from '../lib/relay-return.js';
 import { deviceStore } from './shell-prefs.js';
@@ -145,7 +145,7 @@ const PAGE_AI = '_ai_accounts';
 /** (#5999) «바로 연결» 칸이 지금 연 허용 화면 — key 칸 · url 주소 · back 허용을 마치고 돌아왔다(확인 중) · err 못 열었거나 허용이 실패했다. */
 /** at — 주소를 받은 때(돌아왔을 때 오래된 주소를 다시 쓰지 않는 근거 — connect-hub-view directStale). */
 /** swaps — (#6494) 슬랙 주소 입력 화면을 로그인 화면으로 바꿔 실은 횟수(없으면 0 · SLACK_LOGIN_SWAPS 까지). */
-interface DirectNow { external?: boolean; key: string; url: string; back: boolean; err: string; backAt: number; at: number; swaps?: number }
+interface DirectNow { external?: boolean; awaitingAdd?: boolean; key: string; url: string; back: boolean; err: string; backAt: number; at: number; swaps?: number }
 type LoginFlowRequest = CentralLogin & { addr?: boolean };
 interface ApprovalCheck { item: PlanItem; failed: boolean }
 /** (#6509) 사람이 넘김에 낸 답 — 셸의 브라우저가 준다(connect-browser). [못 해요] 면 고른 까닭과 적은 말이 함께 온다. */
@@ -410,10 +410,10 @@ export const HUB_COPY = {
   teamAgentMe: '슬랙에서 직접 확인해 주세요',
   //  (원준 2026-12-21 «AI 팀원이 아니라 그냥 사람 팀원인 것처럼 · 슬랙에 리브가 들어왔어요») 화면 말은 사람 팀원 «리브» 로 쓴다. 칸 이름(TEAM_AGENT_ITEM_LABEL)은 도우미와의 약속이라 그대로다.
   //  (#6584 5판 · 원준 2026-12-21 «할 일이 너무 많아 보인다 · AI가 해 주는 티 · 퍼널 길지 않은 것처럼») 팀 랜딩 창 — 내가 할 일 둘 + 나머지는 AI.
-  teamSheet: '슬랙에 리브 초대하기', teamMine: '내가 할 일', teamBar: ['AI 계정', '슬랙', '리브'],
-  teamRowAi: 'AI 계정 연결', teamRowSlack: '슬랙 로그인', teamRowSlackS: '워크스페이스 고르기', teamRowPre: '이미 연결돼 있어요',
+  teamSheet: '슬랙에 리브 초대하기', teamMine: '내가 할 일', teamBar: ['AI 계정', '슬랙 앱 추가', '리브 초대'],
+  teamRowAi: 'AI 계정 연결', teamRowSlack: 'Lively 앱 추가', teamRowSlackS: '슬랙 자료 연결', teamRowPre: '이미 연결돼 있어요',
   teamAiIdle: '나머지는 리브가 해요', teamAiNow: '리브가 슬랙에 들어오는 중', teamAiDone: '슬랙에 리브가 들어왔어요', teamAiSkip: '리브 초대는 건너뛰었어요',
-  teamChips: ['슬랙 앱 만들기', '슬랙에 들어가기', '첫 인사'],
+  teamChips: ['리브 설치', '채널 초대', '첫 인사'],
   teamFinS: '고른 슬랙 채널에 리브가 첫 인사를 올렸어요.',
   teamLoginS: '로그인하면 리브가 슬랙 연결부터 첫 인사까지 이어서 해요.',
   //  (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 팀 랜딩 차례의 첫 칸.
@@ -422,8 +422,8 @@ export const HUB_COPY = {
   teamPickBtn: '연결', teamPickPlan: { claude: 'Pro, Max, Team 구독', codex: 'Plus, Pro, Team 구독' } as Record<string, string>,
   teamPickBack: '다른 AI 계정 고르기', teamRowAiPick: '쓸 계정 고르기',
   //  (#6584 5판 03) 첫 카드 — 무엇이 생기는지 한 장면으로 보이고, 내가 할 일이 둘뿐임을 먼저 말한다. [시작하기] 를 눌러야 AI 계정 고르기가 선다.
-  teamIntroT: '우리 팀 슬랙에 리브가 들어와요', teamIntroS: ['내가 할 일은 두 가지예요.', '나머지는 리브가 하고, 로그인할 때만 불러 드릴게요.'],
-  teamIntroMe: '내가', teamIntroCards: [['AI 계정 연결', '평소 브라우저에서 허용'], ['슬랙 로그인', '워크스페이스 고르기']] as ReadonlyArray<readonly [string, string]>,
+  teamIntroT: '우리 팀 슬랙에 리브가 들어와요', teamIntroS: ['AI 계정을 연결하고 슬랙에 Lively 앱을 추가해요.', '그다음 리브가 인사할 채널을 골라 주세요.'],
+  teamIntroMe: '내가', teamIntroCards: [['AI 계정 연결', '평소 브라우저에서 허용'], ['Lively 앱 추가', '슬랙 자료 연결']] as ReadonlyArray<readonly [string, string]>,
   teamIntroGo: '시작하기',
   teamIntroPills: ['Claude나 ChatGPT로 생각해요', '슬랙 대화를 읽고 기억해요', '중앙 컴퓨터에서 일해요'],
   teamIntroCh: '제품기획', teamIntroWho: '김민지', teamIntroAsk: '지난주에 정한 출시 일정 정리해 줘', teamIntroName: '리브',
@@ -1011,6 +1011,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   });
   teamNotice.hidden = true;
   webFrame.append(teamNotice);
+  const slackAdd = teamSlackCard(() => {
+    if (gone || sending || !RUN.direct?.awaitingAdd || curDirect()?.key !== 'app:slack' || !teamRun()) return;
+    RUN.direct = null;
+    RUN.sent = null;
+    void advance(undefined, true);
+  });
+  webFrame.append(slackAdd);
   /** (#6584) 어디까지 왔나 — 머리의 «전체 n%» 와 지금 할 일 칸의 막대. 값은 lib/team-progress(바닥 + 지난 시간만큼의 흐름 · 내려가지 않는다). */
   const teamPctEl = el('span', { class: 'cnh-tpct', hidden: true, role: 'status' }) as HTMLElement;
   miniBtn.before(teamPctEl);
@@ -2673,6 +2680,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  (#5999) 바로 연결 칸 — 세션이 없다. 대화 · 도우미의 말 · [AI에게 물어보기] 는 없고, 사람이 브라우저에서 로그인 · 허용만 한다.
     const dir = !!it && it.way === 'direct';
     const dnow = dir && RUN.direct && RUN.direct.key === it!.key ? RUN.direct : null;
+    slackAdd.hidden = !dnow?.awaitingAdd;
     //  (#5999 · 2026-12-15) 도우미가 쉬고 있다 — 대화(끊긴 터미널) 대신 «쉬고 있어요» 칸이 선다. 사람 차례다([이어서 하기]).
     const rest = !dir && restNow();
     //  (#5999) AI 로그인 칸 — 세션도 브라우저도 없다. 오른쪽에는 그 AI 의 로그인 칸만 선다.
@@ -2770,6 +2778,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })
         : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })} ${HUB_COPY.loginNext}`]
       : codeNow ? [it.label + HUB_COPY.codePickT, HUB_COPY.codePickS]
+      : dnow?.awaitingAdd ? ['슬랙 자료를 연결해 주세요', '앱을 추가하면 슬랙에서 나눈 대화를 리브가 참고할 수 있어요.']
       : dir ? (dnow && dnow.err ? [it.label + HUB_COPY.nowDirectErr, `${dnow.err} ${HUB_COPY.directSkipHint}`]
         : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '기본 브라우저에서 로그인하고 허용하면 다음 단계로 넘어가요.']
         : dnow && dnow.back ? [it.label + HUB_COPY.nowDirectBack, HUB_COPY.nowDirectBackS]
@@ -2827,7 +2836,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         text: dnow.external ? '앱에서 다시 열기' : '기본 브라우저에서 로그인', onclick: switchBrowser }) : el('span'),
       //  (#5999) 바로 연결 칸이 막혔으면(주소를 못 받았다 · 허용이 실패했다) 다시 열어 볼 수 있다 — 같은 칸을 한 번 더 시작한다.
       dnow && dnow.err ? el('button', { class: 'btn btn-sm cnh-now-retry', type: 'button', text: HUB_COPY.directRetry,
-        onclick: () => { if (gone || sending) return; RUN.sent = null; RUN.direct = null; dropPage(); void advance(); } }) : el('span'),
+        onclick: () => { if (gone || sending || RUN.direct !== dnow) return; RUN.sent = null; RUN.direct = null; dropPage(); void advance(undefined, true); } }) : el('span'),
       //  로그인 칸이 서지 않았다(공용 계정 물음에 아니오 · 다른 로그인이 막 끝남) — 막다른 화면이 되지 않게 다시 열 단추를 둔다.
       lg && it!.kind === 'login' && loginTried === it!.key && !loginShown() && (it!.again ? !RUN.relogged.has(it!.icon) : aiList?.row(it!.icon)?.loggedIn !== true) ? el('button', { class: 'btn btn-sm cnh-now-retry', type: 'button', text: HUB_COPY.directRetry,
         onclick: () => { loginTried = ''; RUN.loginRun = ''; paintSheet(); } }) : el('span'),
@@ -2862,7 +2871,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     else if (it && it.way === 'direct') {
       //  바로 연결 — 허용 화면을 여는 동안과, 허용을 마치고 돌아와 확인하는 동안만 덮는다(끝 화면 «라이블리 앱으로 돌아가세요» 를 보이지 않는다).
       const d = RUN.direct && RUN.direct.key === it.key ? RUN.direct : null;
-      if (!d || (!d.url && !d.err)) say = HUB_COPY.coverOpen(it.label);
+      if (!d || (!d.url && !d.err && !d.awaitingAdd)) say = HUB_COPY.coverOpen(it.label);
       else if (d.external) say = '기본 브라우저에서 로그인을 마쳐 주세요.';
       else if (d.back) say = HUB_COPY.coverCheck(it.label);
     } else if (it && !handoff && !asks.length && declinedNow() && !waitingNow()) {
@@ -3019,7 +3028,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   };
 
   /** 차례를 한 걸음 민다 — 한 번에 하나만 맡긴다. 첫 말이 들어가면 덮는 창이 열린다. */
-  async function advance(externalKey?: string): Promise<void> {
+  async function advance(externalKey?: string, addSlack = false): Promise<void> {
     if (gone || !groups || sending || RUN.resuming) return;
     if (RUN.approvalCheck) { void checkApproval(); return; }
     syncDone();
@@ -3104,6 +3113,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       for (const x of RUN.plan) picked.delete(x.key);
       //  새로 시작한 차례면 창을 편다. 돌아와서 같은 칸을 다시 여는 것이면(아래 복원) 접어 둔 채로 둔다.
       if (first) { reserved = picked.size > 0 && reserved; if (!sheet) sheet = 'open'; }
+      // 팀 가입의 자료 연결만 해당한다. 일반 가져오기와 이미 연 승인 화면의 재시도는 그대로 둔다.
+      if (it.key === 'app:slack' && teamRun() && !addSlack && !externalKey) {
+        attempt.awaitingAdd = true;
+        sending = false;
+        paint();
+        return;
+      }
       paint();
       let again = false;
       //  기다리는 사이 사람이 이 칸을 건너뛰었다(다른 칸으로 넘어갔다) — 받은 답은 버리고 곧바로 다음 칸을 시작한다(8초 틱을 기다리지 않는다).

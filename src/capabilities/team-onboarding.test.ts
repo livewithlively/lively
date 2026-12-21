@@ -99,6 +99,7 @@ function world(o: Partial<{
       if (w.defineStatus === "applied") w.agent = { key: String(def.key), name: String(def.name), stage: "learning", external: true };
       return { status: w.defineStatus, ...(w.defineStatus === "applied" ? {} : { note: "판정을 기다린다" }) };
     },
+    managedSlack: async () => null,
     getBridge: async () => w.bridge,
     bridgeRoutes: async () => w.routes,
     saveBridge: async (raw, user) => {
@@ -221,6 +222,86 @@ test("G5 다른 입력을 받지 않는다 — 에이전트 정의 · 다리 모
 });
 
 // ── 걸음 ──
+function withManagedSlack() {
+  const x = world();
+  x.d.managedSlack = async () => ({ teamId: "T12345", teamName: "테스트팀", ready: true });
+  return x;
+}
+
+test("M1 대화용 앱 설치 대기 중에는 새 봇을 만들거나 첫 인사를 올리지 않는다", async () => {
+  const { w, d, run } = withManagedSlack();
+  const v = await teamOnboardingView(ADMIN, d);
+  assert.ok(v.on && !v.slack_app.create_url && v.slack_app.install_tool === "org_messenger_install");
+  assert.deepEqual(v.bridge.token_targets, []);
+  await rejects(run(), 409);
+  assert.deepEqual([w.calls.save.length, w.calls.post, w.calls.switch], [0, 0, 0]);
+});
+
+function relayBridge(): BridgeRow {
+  return { id: "liv-t12345", enabled: true, transport: "slack_http", agent_only: true, app_id: "",
+    slack_app: { mode: "relay", team_id: "T12345", app_id: "A12345", bot_user_id: "U12345", bot_id: "B12345", signing_secret_ref: null },
+    bot_token_ref: { owner: "gateway", kind: "slack_bridge_bot", scope_key: "liv-t12345" },
+    conversation: { enabled: true, colleagues: true, thread_replies: "requester" } } as BridgeRow;
+}
+
+test("M2 같은 팀의 대화용 앱이 있으면 기존 봇 하나로 고른 채널에 인사한다", async () => {
+  const { w, d, run } = withManagedSlack();
+  w.bridge = relayBridge();
+  const v = await teamOnboardingView(ADMIN, d);
+  assert.ok(v.on && v.slack_app.installed && !v.slack_app.create_url && !v.slack_app.install_tool);
+  const r = await run();
+  assert.ok(r.done);
+  assert.deepEqual([r.bridge?.id, w.state.bridge_id, w.calls.save, w.calls.post], ["liv-t12345", "liv-t12345", [], 1]);
+  await rejects(run(), 409);
+  assert.equal(w.calls.post, 1);
+});
+
+test("M3 팀 불일치·꺼진 대화·실행 불가·다른 봇은 별도 설치로 우회하지 않는다", async () => {
+  for (const condition of ["team", "off", "runtime", "id", "secret", "disabled", "direct"]) {
+    const { w, d, run } = withManagedSlack();
+    w.bridge = relayBridge();
+    if (condition === "team") w.bridge.slack_app!.team_id = "T99999";
+    if (condition === "off") w.bridge.conversation.enabled = false;
+    if (condition === "runtime") d.managedSlack = async () => ({ teamId: "T12345", teamName: null, ready: false });
+    if (condition === "id") w.bridge.id = "other";
+    if (condition === "secret") w.bridge.bot_token_ref!.scope_key = "other";
+    if (condition === "disabled") w.bridge.enabled = false;
+    if (condition === "direct") w.bridge.slack_app!.mode = "direct";
+    await rejects(run(), 409);
+    assert.deepEqual([w.calls.save.length, w.calls.post, w.calls.switch], [0, 0, 0], condition);
+  }
+});
+
+test("M4 진행 중인 개별 봇 설치를 다른 앱으로 바꾸지 않는다", async () => {
+  const { w, d, run } = withManagedSlack();
+  w.state.bridge_id = TEAM_BRIDGE_ID;
+  const v = await teamOnboardingView(ADMIN, d);
+  assert.ok(v.on && v.slack_app.create_url);
+  const r = await run();
+  assert.equal(r.bridge?.id, TEAM_BRIDGE_ID);
+});
+
+test("M5 동의한 뒤에만 새 대화 앱의 동료 요청을 켜고 기존 대화 설정을 지킨다", async () => {
+  const { w, d, run } = withManagedSlack();
+  w.bridge = { ...relayBridge(), conversation: { enabled: true, colleagues: false, thread_replies: "mention" } };
+  d.saveBridge = async (raw) => {
+    w.calls.save.push(raw);
+    return { row: { ...w.bridge!, conversation: raw.conversation as BridgeRow["conversation"] }, created: false, warnings: [] };
+  };
+  await rejects(run(ADMIN, { ...OK_INPUT, external_ack: false }), 400);
+  assert.deepEqual(w.calls.save, []);
+  const r = await run();
+  assert.ok(r.done);
+  assert.deepEqual(w.calls.save, [{ id: "liv-t12345", conversation: { enabled: true, colleagues: true, thread_replies: "mention" } }]);
+});
+
+test("M6 기존 연결이 꺼져 있으면 재설치로 임의로 켜지 않는다", async () => {
+  const { w, d } = withManagedSlack();
+  w.bridge = { ...relayBridge(), enabled: false };
+  const v = await teamOnboardingView(ADMIN, d);
+  assert.ok(v.on && !v.slack_app.installed && !v.slack_app.install_tool && !v.slack_app.create_url);
+});
+
 test("R1 처음 부름 — 넷이 차례로 · 인사 한 번 · 끝 표시 · 감사 한 줄", async () => {
   const { w, run } = world();
   const out = await run();

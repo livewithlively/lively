@@ -27,6 +27,8 @@ import { HttpError } from "./rest-util.js";
 import { isAdmin } from "./principal.js";
 import { logger } from "../log.js";
 import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
+import { isInstalledLiv, managedSlack } from "../org/team-onboarding/slack.js";
+import { agentBridgeId } from "../messenger/slack/install.js";
 import {
   readTeamOnboarding, patchTeamOnboarding, markTeamOnboardingStep, claimGreeting, releaseGreeting, setGreetingTs,
   TEAM_ONBOARDING_STEPS, type TeamOnboardingState, type TeamOnboardingStep,
@@ -53,6 +55,7 @@ export interface OnboardingAgent { key: string; name: string; stage: string; ext
 
 /** 바깥(계정 서버 · DB · 기록 서비스 · 다리 · 슬랙)을 갈아 끼우는 자리 — 시험이 가짜를 넣는다. */
 export interface TeamOnboardingDeps {
+  managedSlack: typeof managedSlack;
   flagOn: () => Promise<boolean>;
   readState: () => Promise<TeamOnboardingState>;
   patchState: typeof patchTeamOnboarding;
@@ -99,6 +102,7 @@ async function agentView(key: string): Promise<OnboardingAgent | null> {
 }
 
 const LIVE: TeamOnboardingDeps = {
+  managedSlack,
   flagOn: teamOnboardingOn,
   readState: readTeamOnboarding,
   patchState: patchTeamOnboarding,
@@ -220,14 +224,26 @@ export async function assertTeamOnboardingOpen(user: LivelyUser, d: Pick<TeamOnb
   return state;
 }
 
+/** 설치할 팀은 서버에서 정한다. 시작한 다리가 바뀌면 다른 팀에 인사를 보내지 않는다. */
+async function livInstall(d: Pick<TeamOnboardingDeps, "managedSlack" | "getBridge">, st: TeamOnboardingState, member: string) {
+  if (st.bridge_id === TEAM_BRIDGE_ID) return null;
+  const target = await d.managedSlack(member);
+  if (!target && !st.bridge_id) return null;
+  const team = target?.teamId ?? null;
+  const id = team ? agentBridgeId(team) : null;
+  const ready = !!target?.ready && (!st.bridge_id || st.bridge_id === id);
+  const bridge = ready && id ? await d.getBridge(id) : null;
+  return { id, ready, canInstall: ready && !bridge, teamName: target?.teamName ?? null, bridge: isInstalledLiv(bridge, team) ? bridge : null };
+}
+
 export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capability {
   return {
     name: TEAM_ONBOARDING_TOOL,
     title: "팀 랜딩 온보딩 — 슬랙에서 답하는 AI 팀원 세우기",
     description:
-      "팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만 되는 온보딩 도구다(관리자 · 한 번). 슬랙 다리 토큰 둘을 저장한 뒤 부르면 차례로 한다: "
+      "팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만 되는 온보딩 도구다(관리자 · 한 번). 리브 앱을 설치하거나 개별 앱의 토큰 둘을 저장한 뒤 부른다. "
       + "① 에이전트 스위치를 켠다 ② 워크스페이스의 기본 에이전트(«리브» · 지식 읽기)가 구성원 전체와 바깥 사람의 요청을 받게 한다 — 없으면 만들어 바로 확정한다 "
-      + "③ 슬랙 다리(소켓 모드 · 에이전트만 받음 · 멘션과 DM · 바깥 사람 요청 켬)를 만든다 ④ 고른 채널에 그 에이전트의 첫 인사를 한 번 올린다. "
+      + "③ 설치한 리브를 사용하거나 개별 앱을 연결한다 ④ 고른 채널에 그 에이전트의 첫 인사를 한 번 올린다. "
       + "결과의 steps 에 걸음마다 한 일(done · skipped)과 실패 이유(failed · unknown)가 온다. 중간에 실패하면 원인을 푼 뒤 같은 입력으로 다시 부른다 — 끝난 걸음은 건너뛰고 이어 간다. "
       + "done:true 면 끝났고 다시 부를 수 없다. 에이전트의 정의 · 다리의 모양은 입력으로 받지 않는다. 그 밖의 워크스페이스에서는 거절한다. 절차는 liv-connect-slack 스킬의 «슬랙에서 답하는 AI 팀원».",
     scope: "admin",
@@ -244,6 +260,9 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
       }
       const ex = greetingExamples(input?.examples);
       if (!ex.ok) throw new HttpError(400, ex.error);
+      const liv = await livInstall(d, state, user.userId);
+      if (liv && !liv.ready) throw new HttpError(409, "리브가 대화할 워크스페이스와 실행 상태를 확인해 주세요.");
+      if (liv && !liv.bridge) throw new HttpError(409, "자료를 연결한 슬랙 워크스페이스에 리브 앱을 설치하고 대화를 켜 주세요.");
 
       const actor = actorOf(user), source = ctx?.source ?? "web";
       const meta = { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null };
@@ -334,25 +353,38 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
       // ③ 슬랙 다리
       let bridge: BridgeRow | null = null;
       try {
-        bridge = await d.getBridge(TEAM_BRIDGE_ID);
-        //  같은 id 의 다른 다리(앱으로 넘기는 다리 · 웹훅)가 이미 있으면 덮지 않는다 — 이 온보딩이 만든 다리만 다시 맞춘다.
-        if (bridge && state.bridge_id !== TEAM_BRIDGE_ID && (bridge.transport !== "slack_socket" || bridge.app_id)) {
-          steps.push({ step: "bridge", status: "failed", reason: `id 가 '${TEAM_BRIDGE_ID}' 인 다른 다리가 이미 있습니다 — 그 다리의 id 를 바꾸거나 지운 뒤 다시 부르세요(org_bridges)` });
-          pendingFrom(3); return finish();
-        }
-        if (bridgeReady(bridge, bridge ? await d.bridgeRoutes(TEAM_BRIDGE_ID) : [], agent.key)) {
+        if (liv?.bridge) {
+          // 외부 요청에 대한 관리자의 동의를 받은 뒤에만 기존 대화 설정 한 항목을 변경한다.
+          bridge = liv.bridge;
+          const changed = !bridge.conversation.colleagues;
+          if (changed) {
+            bridge = (await d.saveBridge({ id: bridge.id, conversation: { ...bridge.conversation, colleagues: true } }, user)).row;
+          }
           if (!state.steps.bridge) await d.markStep("bridge", at());
-          if (!state.bridge_id) await d.patchState({ bridge_id: TEAM_BRIDGE_ID });
-          steps.push({ step: "bridge", status: "skipped", detail: `슬랙 다리 '${TEAM_BRIDGE_ID}' 가 이미 서 있습니다` });
+          if (!state.bridge_id) await d.patchState({ bridge_id: bridge.id });
+          steps.push({ step: "bridge", status: changed ? "done" : "skipped", detail: "슬랙에 설치된 리브를 그대로 사용합니다." });
         } else {
-          const saved = await d.saveBridge(teamBridgeInput(agent.key), user);
-          bridge = saved.row;
-          await d.markStep("bridge", at());
-          await d.patchState({ bridge_id: TEAM_BRIDGE_ID });
-          steps.push({ step: "bridge", status: "done", detail: `슬랙 다리 '${TEAM_BRIDGE_ID}' 를 ${saved.created ? "만들었습니다" : "다시 맞췄습니다"} — 소켓 모드 · 에이전트만 받음 · 멘션과 DM · 바깥 사람 요청 켬`,
-            ...(saved.warnings.length ? { warnings: saved.warnings } : {}) });
+          bridge = await d.getBridge(TEAM_BRIDGE_ID);
+          //  같은 id 의 다른 다리(앱으로 넘기는 다리 · 웹훅)가 이미 있으면 덮지 않는다 — 이 온보딩이 만든 다리만 다시 맞춘다.
+          if (bridge && state.bridge_id !== TEAM_BRIDGE_ID && (bridge.transport !== "slack_socket" || bridge.app_id)) {
+            steps.push({ step: "bridge", status: "failed", reason: `id 가 '${TEAM_BRIDGE_ID}' 인 다른 다리가 이미 있습니다 — 그 다리의 id 를 바꾸거나 지운 뒤 다시 부르세요(org_bridges)` });
+            pendingFrom(3); return finish();
+          }
+          if (bridgeReady(bridge, bridge ? await d.bridgeRoutes(TEAM_BRIDGE_ID) : [], agent.key)) {
+            if (!state.steps.bridge) await d.markStep("bridge", at());
+            if (!state.bridge_id) await d.patchState({ bridge_id: TEAM_BRIDGE_ID });
+            steps.push({ step: "bridge", status: "skipped", detail: `슬랙 다리 '${TEAM_BRIDGE_ID}' 가 이미 서 있습니다` });
+          } else {
+            const saved = await d.saveBridge(teamBridgeInput(agent.key), user);
+            bridge = saved.row;
+            await d.markStep("bridge", at());
+            await d.patchState({ bridge_id: TEAM_BRIDGE_ID });
+            steps.push({ step: "bridge", status: "done", detail: `슬랙 다리 '${TEAM_BRIDGE_ID}' 를 ${saved.created ? "만들었습니다" : "다시 맞췄습니다"} — 소켓 모드 · 에이전트만 받음 · 멘션과 DM · 바깥 사람 요청 켬`,
+              ...(saved.warnings.length ? { warnings: saved.warnings } : {}) });
+          }
         }
-        botConnected = await d.bridgeConnected(TEAM_BRIDGE_ID).catch(() => null);
+        if (!bridge) throw new Error("리브 연결을 확인해 주세요.");
+        botConnected = await d.bridgeConnected(bridge.id).catch(() => null);
       } catch (e) {
         const msg = why(e);
         steps.push({ step: "bridge", status: "failed", reason: /금고 칸/.test(msg)
@@ -366,8 +398,8 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
         if (state.greeting?.ts) { steps.push({ step: "greeting", status: "skipped", detail: `첫 인사는 이미 올라갔습니다(채널 ${state.greeting.channel})` }); return finish(); }
         const blocked = await d.cannotAnswer(agent.key);
         if (blocked) { steps.push({ step: "greeting", status: "failed", reason: blocked }); return finish(); }
-        const token = bridge?.bot_token_ref ? await d.readSecret(bridge.bot_token_ref) : null;
-        if (!token) { steps.push({ step: "greeting", status: "failed", reason: `다리 '${TEAM_BRIDGE_ID}' 의 봇 토큰 칸이 비었습니다 — browser_capture_secret { target: "slack_bridge_bot" } 로 다시 저장하세요` }); return finish(); }
+        const token = bridge.bot_token_ref ? await d.readSecret(bridge.bot_token_ref) : null;
+        if (!token) { steps.push({ step: "greeting", status: "failed", reason: liv ? "슬랙에 리브 앱을 다시 설치해 주세요." : `다리 '${TEAM_BRIDGE_ID}' 의 봇 토큰 칸이 비었습니다 — browser_capture_secret { target: "slack_bridge_bot" } 로 다시 저장하세요` }); return finish(); }
         const botId = await d.botUserId(token).catch(() => null);
         if (state.greeting) {
           //  앞선 호출이 자리를 잡고 끝을 확인하지 못했다 — 채널을 읽어 올라갔는지 본다.
@@ -395,7 +427,7 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
           steps.push({ step: "greeting", status: "unknown", reason: `슬랙의 답을 받지 못해 인사가 올라갔는지 모릅니다(${why(e)}) — 다시 부르면 채널을 확인해 이어 갑니다` });
           return finish();
         }
-        await d.logCall({ bridge_id: TEAM_BRIDGE_ID, member: actor, channel, ts: res.ts, ok: res.ok, error: res.error }).catch(() => {});
+        await d.logCall({ bridge_id: bridge.id, member: actor, channel, ts: res.ts, ok: res.ok, error: res.error }).catch(() => {});
         if (!res.ok) {
           await d.releaseGreeting();
           steps.push({ step: "greeting", status: "failed", reason: greetingRefusal(res.error ?? "ok:false", channel) });
@@ -420,9 +452,9 @@ export type TeamOnboardingView = { on: false } | {
   steps_done: TeamOnboardingStep[];
   tool: string;
   agent: { key: string; name: string };
-  bridge: { id: string; token_targets: readonly string[] };
+  bridge: { id: string | null; token_targets: readonly string[] };
   /** 슬랙에 만들 앱 — 이름이 팀원의 이름이다. create_url 은 이름 · 권한 · 소켓 모드가 채워진 만들기 화면(매니페스트가 슬랙 규칙에 어긋나면 null). */
-  slack_app: { name: string; create_url: string | null };
+  slack_app: { name: string; create_url: string | null; installed?: boolean; install_tool?: string | null; team_name?: string | null };
   greeting: { channel: string; posted: boolean } | null;
   external_notice: string;
 };
@@ -433,17 +465,19 @@ export function teamSlackApp(): { name: string; create_url: string | null } {
   return { name: TEAM_SLACK_APP_NAME, create_url: slackManifestProblems(manifest).length ? null : slackAppCreateUrl(manifest) };
 }
 
-export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardingDeps, "flagOn" | "readState"> = LIVE): Promise<TeamOnboardingView> {
+export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardingDeps, "flagOn" | "readState" | "managedSlack" | "getBridge"> = LIVE): Promise<TeamOnboardingView> {
   if (!user?.userId || user.appId || user.appServer || user.toolCeiling != null) return { on: false };
   if (!(await d.flagOn().catch(() => false))) return { on: false };
   const st = await d.readState();
+  const liv = isAdmin(user) && !st.done_at ? await livInstall(d, st, user.userId) : null;
   return {
     on: true, can_run: isAdmin(user) && !st.done_at, done: !!st.done_at, done_at: st.done_at,
     steps_done: TEAM_ONBOARDING_STEPS.filter((k) => !!st.steps[k]),
     tool: TEAM_ONBOARDING_TOOL,
     agent: { key: st.agent_key ?? TEAM_AGENT_KEY, name: TEAM_AGENT_NAME },
-    bridge: { id: TEAM_BRIDGE_ID, token_targets: ["slack_bridge_app", "slack_bridge_bot"] },
-    slack_app: teamSlackApp(),
+    bridge: { id: liv ? liv.id : st.bridge_id ?? TEAM_BRIDGE_ID, token_targets: liv ? [] : ["slack_bridge_app", "slack_bridge_bot"] },
+    slack_app: liv ? { name: TEAM_SLACK_APP_NAME, create_url: null, installed: !!liv.bridge, team_name: liv.teamName,
+      install_tool: liv.canInstall ? "org_messenger_install" : null } : teamSlackApp(),
     greeting: st.greeting ? { channel: st.greeting.channel, posted: !!st.greeting.ts } : null,
     external_notice: EXTERNAL_NOTICE,
   };
