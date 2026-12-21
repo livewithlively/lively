@@ -215,8 +215,8 @@ export async function saveDrawn(runId: string, by: string, p: DrawnPatch): Promi
   return (r.rowCount ?? 0) > 0;
 }
 /** 자리를 놓고 다음에 깨울 때를 적는다. 돌려주는 수(rev)가 그리기 시작할 때와 다르면 그사이 새 일이 왔다 — 곧바로 다시 그린다. */
-export async function releaseRun(runId: string, by: string, nextAt: number): Promise<number | null> {
-  const x = (await rows(`UPDATE ${T_RUN} SET lease_until = NULL, lease_by = NULL, next_at = to_timestamp($3::double precision / 1000) WHERE run_id = $1 AND lease_by = $2 RETURNING rev`, [runId, by, nextAt]))[0];
+export async function releaseRun(runId: string, by: string, nextAt: number | null): Promise<number | null> {
+  const x = (await rows(`UPDATE ${T_RUN} SET lease_until = NULL, lease_by = NULL, next_at = COALESCE(to_timestamp($3::double precision / 1000), next_at) WHERE run_id = $1 AND lease_by = $2 RETURNING rev`, [runId, by, nextAt]))[0];
   return x ? Number(x.rev) : null;
 }
 /** 끝까지 보였다(또는 더 보일 수 없다) — 글은 지우고 올린 글의 자리만 남긴다(답의 정본은 실행 코어에 있다). 그사이 새 일이 왔으면 닫지 않는다(false). */

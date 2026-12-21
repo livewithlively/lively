@@ -7,7 +7,7 @@ import { logger } from "../log.js";
 import type { DeliveryTarget, MessengerPort, OutboundEvent, RuntimePort } from "../agent-runtime/contract.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import { shortError } from "../org/bridge/plan.js";
-import { backoffMs, draw, HELD_SLACK_MS } from "./display.js";
+import { backoffMs, draw, heldRetryMs } from "./display.js";
 import { takeEvent } from "./events.js";
 import { giveUp, handleSignal, NotYet } from "./inbound.js";
 import { openInstallation } from "./installation.js";
@@ -36,10 +36,9 @@ let stopping = false;
 /**
  * 프로세스가 꺼진다(배포 교대) — 하던 일을 마치고 자리를 놓는다. 쥔 채 꺼지면 다음 프로세스가 자리가 풀릴 때까지(LEASE_S) 답을 보이지 못한다.
  *  앞의 2/3 동안은 끝까지 마치게 두고, 그 뒤에는 다음 걸음 앞에서 놓는다. ms 안에 메신저의 답이 오지 않은 걸음의 자리는 그대로 둔다 — 했는지 모르는 일을 다음 쪽이 곧바로 또 하지 않게.
+ *  남은 일은 다음 프로세스가 그 워크스페이스의 첫 소식(실행기의 틱 · 메신저의 이벤트 · 요청에 얹힌 정비)에서 잇는다. 소식이 없으면 관리 서버의 5분 틱이 마지막 그물이다.
  */
 export async function stopMessenger(ms = 1_200): Promise<void> {
-  for (const x of timers.values()) clearTimeout(x.t);
-  timers.clear();
   const end = Date.now() + ms, settle = async (until: number): Promise<void> => {
     while (running.size && Date.now() < until) {
       let t: NodeJS.Timeout | undefined;
@@ -49,6 +48,8 @@ export async function stopMessenger(ms = 1_200): Promise<void> {
   };
   await settle(end - ms / 3);
   stopping = true;
+  for (const x of timers.values()) clearTimeout(x.t);
+  timers.clear();
   await settle(end);
 }
 /** 시험 전용 — 꺼지는 중을 되돌린다(다음 프로세스를 흉내 낸다). */
@@ -110,9 +111,9 @@ async function drainOnce(c: store.Conv): Promise<number | null> {
   for (;;) {
     if (stopping) return null;
     if (!(await store.leaseConversation(c, ME, LEASE_S))) {
-      //  다른 프로세스가 처리한다 — 그쪽이 놓으며 남은 것을 다시 본다. 쥔 채 꺼졌으면 볼 쪽이 없으므로 풀리는 때에 다시 온다.
+      //  다른 프로세스가 처리한다 — 그쪽이 놓으며 남은 것을 다시 본다. 꺼지는 중이거나 꺼졌으면 볼 쪽이 없으므로 다시 온다.
       const left = await store.conversationHeldFor(c);
-      return left === null ? null : clock() + left + HELD_SLACK_MS;
+      return left === null ? null : clock() + heldRetryMs(left);
     }
     let wait: number | null = null;
     try {
