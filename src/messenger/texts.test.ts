@@ -2,10 +2,11 @@
 //  표
 //   T1 실행 계정에 관한 까닭은 어디서나 고정 문장   T2 모르는 까닭 · 작업 쪽 실패는 받은 문장을 옮기지 않는다   T3 신원의 까닭 — 요청한 사람에게만 그대로 · 채널에는 고정 문장
 //   T6 승인 대상은 사람이 읽는 말로
+//   T7 카드 제목의 이름은 글자 그대로 — 꾸밈으로 읽히지 않는다
 //   T4 받지 않은 요청 — 우리 쪽 고장은 까닭을 말하지 않는다   T5 규약의 실행 계정 까닭이 빠짐없이 들어 있다
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountText, failureText, refusalText, resourceText, SORRY } from "./texts.js";
+import { accountText, failureText, literal, refusalText, resourceText, SORRY } from "./texts.js";
 
 const LEAK = "유하나(hana@corp.example)의 «재무» 자료 토큰이 만료됐습니다";
 const ACCOUNT = ["no_account", "consent_required", "use_not_allowed", "login_required", "limit_reached", "executor_off", "unsupported", "unknown"] as const;
@@ -20,6 +21,15 @@ test("T1 · T5 실행 계정의 까닭은 고정 문장이다", () => {
 
 test("T6 승인 대상 — 규약의 표기를 그대로 보이지 않는다", () => {
   assert.deepEqual(["project:6647", "source:12", "knowledge:연봉 표", "bridge:liv/C0AAAAAA", "*", "", "연봉 표 2026", "http://a.b/c"].map(resourceText), ["프로젝트 #6647", "자료 #12", "지식 연봉 표", "", "", "", "연봉 표 2026", "http://a.b/c"]);
+});
+
+//  오른쪽 꼴이 슬랙에서 왼쪽 글자 그대로 보이는 것을 Block Kit Builder 로 확인했다(2026-12-22). ⁑ 는 끼워 넣은 보이지 않는 글자다.
+test("T7 글자 그대로 보일 이름", () => {
+  for (const [name, want] of [
+    ["a_b*c*d", "a_b\\*c\\*d"], ["_머리_ 와 __둘__", "\\_머리\\_ 와 \\_\\_둘\\_\\_"], ["`코드` ~~취소~~", "\\`코드\\` \\~\\~취소\\~\\~"], ["[글](http://a.b)", "\\[글\\](http://a.b)"],
+    ["R&D &amp; &#42;", "R&D \\&amp; \\&#42;"], ["1 < 2 > 0", "1 \\< 2 \\> 0"], ["C:\\폴더", "C:\\\\폴더"], ["https://a.b/c_d?x=1&y=2", "https://a.b/c_d?x=1&y=2"],
+    ["두\n줄  이름", "두 줄 이름"], ["> 인용", "⁑\\> 인용"], ["# 제목", "⁑# 제목"], ["- 목록", "⁑- 목록"], ["1. 번호", "⁑1. 번호"], ["2026 회고 (초안)", "2026 회고 (초안)"], ["", ""],
+  ] as const) assert.equal(literal(name).replaceAll("\u2060", "⁑"), want, name);
 });
 
 test("T2 모르는 까닭 · 작업 쪽 실패는 받은 문장을 옮기지 않는다", () => {

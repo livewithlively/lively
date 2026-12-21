@@ -59,6 +59,14 @@ export const NOBODY_TO_ASK = "답할 분을 이 메신저에서 찾지 못했어
 export const ASKED_APPROVAL = "담당자에게 따로 승인을 요청했어요. 답이 오면 이어서 할게요.";
 /** 승인할 사람이 부탁한 본인일 때 — 어디를 보면 되는지 말한다. */
 export const ASKED_YOUR_APPROVAL = "허락이 필요한 일이라 1:1 대화로 여쭤봤어요. 거기서 골라 주시면 이어서 할게요.";
+/** 본인 확인 카드(지우기 · 공개범위 바꾸기)에 단추 대신 글로 답했을 때. */
+export const PRESS_ONLY = "이 확인은 글로 받지 않아요. 카드의 단추를 눌러 주세요.";
+/**
+ * 글자 그대로 보일 말(자료 · 사람 이름이 든 제목) — 마크다운이 꾸밈으로 읽을 글자를 풀고 줄바꿈은 빈칸으로 바꾼다. 지울 것의 이름이 다르게 보이면 안 된다.
+ *  낱말 가운데의 _ 는 꾸밈이 아니므로 둔다(주소가 깨지지 않게). 줄 처음의 > # - 1. 은 앞에 보이지 않는 글자를 두어 푼다.
+ */
+export const literal = (s: string): string => String(s ?? "").replace(/\s+/g, " ").trim()
+  .replace(/[\\`*~[\]<>]|&(?=#?\w+;)|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&").replace(/^(?=\\?[>#+-]|\d+[.)])/, "\u2060");
 /** 승인 카드에서 부탁한 글로 가는 줄. */
 export const WHERE_ASKED = "부탁한 글";
 const KIND_OF: Readonly<Record<string, string>> = { project: "프로젝트 #", source: "자료 #", knowledge: "지식 " };

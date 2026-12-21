@@ -6,12 +6,13 @@
 //   F3 추가 지시 — 부르지 않은 답글도 도는 일에   F4 그사이 끝났으면 새 요청으로   F5 불리기 전 스레드의 앞 글 · 남의 답글은 자료로
 //   C1 선택 — 맡긴 사람만 · 한 번만 · 남은 누름은 지난 항목   C2 승인 — 본인 DM 으로만 묻고, 대화에는 내용이 없다 · 남의 누름은 거절 · 기한 지난 것은 거절   C3 번호 답
 //   C4 승인할 사람이 부탁한 본인 — 어디를 볼지 말하고, 카드에는 부탁한 글로 가는 줄   B1 굵은 글씨 뒤에 조사가 붙은 답
+//   C5 본인 확인 카드(지우기) — 제 단추 글자 · 이름은 글자 그대로 · 단추로만 받는다
 //   A1 답이 여럿이면(도는 중에 말을 보탰다) 답마다 글이 따로 — 조각으로 오든 한꺼번에 오든
 //   S3 글로 멈추거나 말을 보탠 뒤의 끝 글은 그 글 아래에   S1 중단 — 확인 전에는 «중단하고 있어요» · 두 번 눌러도 하나 · 끝난 뒤에는 «없어요»   S2 멈출 자격이 없으면 일은 계속되고 답이 온다
 //   V1 좁은 답은 본인에게만   V2 개인 자료가 실린 질문도 본인에게만 · 답은 원래 대화로
 import { flowTest, J, sleep, until } from "./test-world.mjs";
 
-await flowTest("ms", async ({ chk, slack, rt, owner, T1, W1, U1, U2, BOT, connectRuntime, sweepMessenger, clearSlackMessengerCaches, withTenant, event, mention, reply, press, last, waitReq, quiet, done, ask, choice }) => {
+await flowTest("ms", async ({ chk, slack, rt, owner, T1, W1, U1, U2, BOT, connectRuntime, sweepMessenger, clearSlackMessengerCaches, withTenant, event, mention, reply, dm, press, last, waitReq, quiet, done, ask, choice }) => {
   connectRuntime(rt);
   // ── F 진행과 답 ──
   { const n = rt.of(T1).length, root = slack.newTs(); await mention("U0000001", "회의록 정리", { ts: root }); await waitReq(n + 1);
@@ -97,6 +98,15 @@ await flowTest("ms", async ({ chk, slack, rt, owner, T1, W1, U1, U2, BOT, connec
     slack.bots[BOT].features = { link: "message_not_found" }; const b = await ask("하나 더 봐 줘"); await rt.emit(T1, b.id, "approval_required", appr({ title: "프로젝트 «둘째»를 읽으려고 합니다", resource: "*" })); await until(() => slack.visible("D0000001").some((m) => m.text.includes("«둘째»"))); await quiet();
     const c2 = slack.visible("D0000001").find((m) => m.text.includes("«둘째»")); chk("C4 주소를 못 얻어도 카드는 간다 · 가릴 것 없는 대상은 줄을 두지 않는다", slack.buttons(c2).length === 2 && !c2.text.includes("부탁한 글") && !c2.text.includes("**대상**"), c2.text);
     slack.bots[BOT].features = {}; await rt.emit(T1, b.id, "completed", done("끝")); await quiet(); }
+
+  { const root = slack.newTs(), n = rt.of(T1).length; await dm("U0000001", "분기 회고 지워 줘", { ts: root }); await waitReq(n + 1); const id = `r${rt.n[W1]}`, at = () => slack.visible("D0000001", root);
+    await rt.emit(T1, id, "approval_required", { waitId: "w1", approvalId: "ap-del", title: "지식 «분기*회고* _초안_»를 지울까요?", reason: "", resource: "*", audienceText: "", choices: ["once", "deny"], approvers: [U1], answerBy: null, delivery: "thread", labels: { once: "지우기", deny: "취소" }, detail: "휴지통에서 되살릴 수 있어요.", confirm: true });
+    await until(() => at().some((m) => slack.buttons(m).length === 2)); await quiet(); const card = at().find((m) => slack.buttons(m).length === 2), b = slack.buttons(card);
+    chk("C5 확인 카드 — 이름은 글자 그대로 · 제목 아래 한 줄 · 빈 칸은 줄이 없다 · 지우기가 빨강", card.text === "**지식 «분기\\*회고\\* \\_초안\\_»를 지울까요?\u2060**\n\n휴지통에서 되살릴 수 있어요." && J(b.map((x) => [x.text.text, x.style])) === J([["지우기", "danger"], ["취소", null]]), [card.text, b.map((x) => [x.text.text, x.style])]);
+    const before = slack.calls.length; await dm("U0000001", "지우기", { root }); await quiet(); await sleep(100); const told = J(slack.calls.slice(before)).includes("카드의 단추를 눌러 주세요");
+    chk("C5 «지우기» 라고 쓴 글은 허락이 아니다 — 단추를 누르라고 말한다", rt.of(T1).length === n + 1 && told, [rt.of(T1).length, n + 1, told]);
+    await press("U0000001", card, b[0]); await waitReq(n + 2); chk("C5 단추를 누르면 허락이 간다", last().kind === "approval" && J(last().payload) === J({ waitId: "w1", approvalId: "ap-del", choice: "once" }), last());
+    await until(() => at().some((m) => m.text.includes("답: **지우기**"))); await rt.emit(T1, id, "completed", done("지웠어요.", { scope: "person", placeKey: "member:u1", memberId: "u1", hasExternal: false })); await until(() => slack.texts("D0000001", root).includes("지웠어요.")); await quiet(); }
 
   // ── B 굵은 글씨 ──
   { const { root, id } = await ask("누구세요"); const text = "저는 기본 에이전트 **리브(Liv)**이고, 정확도는 **30%**로 봅니다. 파일은 **`a.ts`**를 고칩니다.";
