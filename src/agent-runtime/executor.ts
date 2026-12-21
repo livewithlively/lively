@@ -17,7 +17,8 @@ export interface SegmentStart {
 }
 
 export type SegmentOutcome =
-  | { status: "done"; text: string }
+  /** answers = 턴마다 남긴 답(차례대로). 사람에게 물은 턴의 끝 글은 들어 있지 않다. 답을 나눠 주지 않는 실행기면 없다 — 그때는 text 가 답 하나다. */
+  | { status: "done"; text: string; answers?: string[] }
   | { status: "failed"; code: string; message: string }
   /** 실행기가 멈췄다. reason 이 있으면 사람이 누른 중단이 아니라 다른 까닭(권한이 거둬짐 등)이다. */
   | { status: "cancelled"; reason: string | null };

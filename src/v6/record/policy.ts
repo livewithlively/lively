@@ -16,7 +16,7 @@ import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
 import { listEnabledProxyTools } from "../../org/store/tools.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
-import { runModeOf, type ApprovalAsk, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunSkill } from "../../agent-runtime/contract.js";
+import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
@@ -218,4 +218,10 @@ export async function runSkills(runId: string): Promise<RunSkill[]> {
   return runSkillsOf({ key: String(agent.key), isDefault: (await readDefaultAgent())?.id === Number(agent.id) }, run.identity.kind === "member" ? run.identity.memberId : null);
 }
 
-export const agentPolicyPort: PolicyPort = { resolvePolicy, authorize, decide, mintRunToken, runSkills, closeRun, onApprovalRequested };
+/** 지금 답을 볼 수 있는 범위 — 도구가 개인 자료를 읽는 순간 좁아진 값(run-gate usedLent)을 그대로 읽는다. 기억해 두지 않는다. */
+export async function outputNow(runId: string): Promise<Audience | null> {
+  const run = await loadRun(runId);
+  return run && !run.closed ? run.output : null;
+}
+
+export const agentPolicyPort: PolicyPort = { resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, closeRun, onApprovalRequested };

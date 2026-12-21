@@ -21,6 +21,24 @@ export const STDERR_TAIL_MAX = 8_000;
 export const TICK_MS = 5_000;
 /** #6667 도는 중에 말을 더 받는 작업(대화 실행)의 박동 간격 — 사람이 보낸 말이 이 안에 전해진다. */
 export const LIVE_TICK_MS = 3_000;
+/**
+ * #6667 부분 답 — 대화 실행의 판은 하네스가 쓰는 글을 이 간격으로 싣는다. 글이 DRAFT_MIN 자 쌓인 뒤부터다: 도구를 부르기 전에 쓰는 «찾아볼게요» 같은 짧은 말은 답이 아니다.
+ *  한 번 실은 글은 사람이 봤을 수 있으므로 그 턴의 답에 남는다.
+ */
+export const DRAFT_GAP_MS = 1_000;
+export const DRAFT_MIN = 150;
+/** 답이 이보다 길어지면 부분 답을 더 싣지 않는다(박동마다 앞에서부터 싣기 때문이다) — 나머지는 끝난 뒤의 전문이 채운다. */
+export const DRAFT_MAX = 40_000;
+/** 한 작업이 남기는 답의 개수 상한 — 턴마다 하나다. */
+export const ANSWERS_MAX = 50;
+/**
+ * 사람에게 묻는 도구와, 그 답에서 «물음이 정말 열렸다» 를 읽는 정규식. 물음이 열린 턴의 끝 글(«답을 기다립니다» 따위)은 답이 아니다 — 물음 글이 이미 말한다.
+ *  도구를 불렀어도 열리지 않았으면(오류 · 이미 허용 · 거절) 그 턴의 글은 답이다. 도구가 돌려주는 칸은 capabilities/conversation-ask · agent-access 가 정한다(runner-answers.test 가 견준다).
+ */
+export const ASK_MARKS: Readonly<Record<string, string>> = Object.freeze({
+  mcp__lively__conversation_ask: String.raw`"asked"\s*:\s*true`,
+  mcp__lively__access_request: String.raw`"effect"\s*:\s*"approval_required"`,
+});
 /** 라벨 상한(문자). */
 export const LABEL_MAX = 120;
 /**
@@ -314,7 +332,7 @@ export interface RunnerReport {
   conversation_id: string | null;
   model: string | null;
   /** 하네스의 마지막 result 이벤트에서 고른 칸(없으면 null — 하네스가 답 없이 끝났다). */
-  result: { text: string | null; is_error: boolean; subtype: string | null; num_turns: number | null; duration_ms: number | null; cost_usd: number | null; usage: Record<string, unknown> | null } | null;
+  result: { text: string | null; answers?: string[]; is_error: boolean; subtype: string | null; num_turns: number | null; duration_ms: number | null; cost_usd: number | null; usage: Record<string, unknown> | null } | null;
   stderr_tail: string;
   tail: string;
   /** #5101 판이 대화 기록을 되돌리거나 올리지 못한 까닭(stderr_tail 과 따로 — 실패 글이 쓰는 끝 세 줄을 차지하지 않게). 없으면 null. */
@@ -362,6 +380,17 @@ export function finalOutcome(r: RunnerReport, accountKind: "subscription" | "api
   return { status: "failed", error: `하네스가 답 없이 끝났습니다(종료코드 ${r.exit_code ?? "?"}${r.signal ? ` · ${r.signal}` : ""})${tail ? `: ${tail}` : ""}` };
 }
 
+/** (순수) 판이 보낸 답들을 고른다(#6667 · 끝 보고의 answers 와 박동의 draft) — 빈 것은 버리고, 개수와 모두 더한 글자를 막는다. */
+export function parseAnswers(v: unknown): string[] {
+  const out: string[] = [];
+  let left = RESULT_TEXT_MAX;
+  for (const x of Array.isArray(v) ? v.slice(0, ANSWERS_MAX) : []) {
+    const t = typeof x === "string" ? wellFormed(noNul(x)).trim().slice(0, left) : "";
+    if (t) { out.push(t); left -= t.length; }
+  }
+  return out;
+}
+
 /** (순수) 보고 본문을 모양대로 고른다 — 판이 보낸 것은 컨테이너 안(작업 AI 가 닿는 자리)에서 왔으므로 칸마다 거르고 자른다. */
 export function parseRunnerReport(body: unknown): RunnerReport {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
@@ -377,6 +406,7 @@ export function parseRunnerReport(body: unknown): RunnerReport {
     model: str(b.model, 120),
     result: res ? {
       text: str(res.text, RESULT_TEXT_MAX),
+      ...(Array.isArray(res.answers) ? { answers: parseAnswers(res.answers) } : {}),
       is_error: res.is_error === true,
       subtype: str(res.subtype, 60),
       num_turns: num(res.num_turns),

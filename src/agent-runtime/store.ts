@@ -159,6 +159,15 @@ export async function emit<K extends Exclude<OutboundKind, EndKind>>(c: Tx, run:
   const r = await one(c, `UPDATE org_agent_run SET last_seq=last_seq+1, updated_at=now() WHERE id=$1 AND ended_at IS NULL RETURNING last_seq`, [run.id]);
   if (r) await putEvent(c, run.conversation_id, run.id, Number(r.last_seq), kind, payload);
 }
+/** 도는 실행의 행을 잠근다 — 부분 답을 두 박동이 함께 내지 않게. 끝났거나 멈추는 중이면 false. */
+export async function lockRunning(c: Tx, runId: number): Promise<boolean> {
+  return !!(await one(c, `SELECT id FROM org_agent_run WHERE id=$1 AND ended_at IS NULL AND cancel_requested_at IS NULL FOR UPDATE`, [runId]));
+}
+/** 이 실행에서 마지막으로 낸 부분 답의 조각. */
+export async function lastDelta(c: Tx, runId: number): Promise<{ offset: number; text: string } | null> {
+  const r = await one(c, `SELECT payload FROM org_agent_event WHERE run_id=$1 AND kind='text_delta' ORDER BY seq DESC LIMIT 1`, [runId]);
+  return r ? r.payload as { offset: number; text: string } : null;
+}
 const eventOf = (workspaceId: string, r: Record<string, unknown>): OutboundEvent => ({
   v: CONTRACT_VERSION, workspaceId, conversationId: outId("c", Number(r.conversation_id)), runId: outId("r", Number(r.run_id)), seq: Number(r.seq), kind: r.kind, payload: r.payload,
   at: new Date(r.at as string).toISOString(),

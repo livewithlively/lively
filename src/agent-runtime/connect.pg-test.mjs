@@ -8,6 +8,7 @@
 //   I7 중단 — 토큰이 먼저 죽고, 판이 멎은 뒤에 «중단했어요», 늦은 답은 나가지 않는다 · 라이블리의 실행 목록에서도 멈춘다     I8 끝난 뒤의 토큰은 죽는다
 //   I4b 메신저가 아니라 웹의 판정함에서 허락해도 기다리던 일이 이어진다     I12 실행 계정 — 설정 화면 · 메신저 · 실제 실행이 같은 판정. 쓸 수 없으면 시작하지 않고, 되돌리면 다시 돈다
 //   I9 다른 앱의 보내기 — 동의가 없으면 거절, 있으면 한 번만     I10 대화 방식을 끄면 종전 경로     I11 두 워크스페이스가 섞이지 않는다
+//   I14 부분 답 — 도는 중에 본인만 볼 자료를 읽으면 그 순간부터 채널에 보이지 않는다
 //   I13 신원에 배정된 스킬이 판에 실린다 — 채널은 리브의 것만, 허락한 개인 대화는 본인의 것까지 · 금지 · 짝훅 · 다른 하네스 · 사람만 부르는 스킬은 빠진다
 import http from "node:http";
 import express from "express";
@@ -113,6 +114,14 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
     const on = await inT(() => registry.get("agent_personal_use_set").handler({ on: true, agent: liv.key }, { userId: "u1", email: "", scopes: ["memory", "context", "items"], projects: ["*"], tokenSource: "session" }, { source: "web" })).catch((e) => ({ err: e.message, status: e.status }));
     await dm("U0000001", "이제 다시 읽어 줘"); const p2 = await pane(), own = skillsOf(p2); const me = await who(p2), doc = await p2.call("GET", "/api/ui/knowledge/doc-u1"); await p2.end("메모에는 4711 이 있어요"); await until(() => slack.texts("D0000001").some((x) => x.includes("4711 이 있어요")), 9000); await quiet();
     skillSeen = { shy, own }; chk("I2 개인 대화 — 허락 전에는 에이전트로, 본인이 허락하면 본인의 권한으로 돌고 답은 그 대화에만", before === `agent-${liv.key}` && me === "u1" && doc.j?.knowledge?.body_md?.includes("4711") && slack.texts("D0000001").some((x) => x.includes("4711 이 있어요")) && !slack.msgs.some((m) => m.channel === "C1" && String(m.text).includes("4711")), { before, on, me, doc: doc.s, dm: slack.texts("D0000001") }); }
+
+  // ── I14 부분 답 — 도는 중에 본인만 볼 자료를 읽으면 ──
+  { await inT(() => itemsPool.query(`UPDATE agent_access_grant SET ended_at=now() WHERE ended_at IS NULL`)); const root = slack.newTs(); await mention("U0000001", "메모까지 보고 정리해 줘", { ts: root }); const p = await pane();
+    const ask = await p.call("POST", "/api/ui/record/access/request", { capability: "knowledge_get", resource: "knowledge:doc-u1", reason: "정리에 필요합니다", show_to: "requester" }); await p.end("기다림"); const c = await card("D0000001", undefined, "이번만"); if (c) await press("U0000001", c.m, c.b); const p2 = await pane();
+    await p2.tick({ draft: ["누구나 봐도 되는 앞부분입니다."] }); const early = await shown("C1", root, "앞부분입니다");
+    const doc = await p2.call("GET", "/api/ui/knowledge/doc-u1"); await p2.tick({ draft: ["누구나 봐도 되는 앞부분입니다. 메모에는 4711 이 있고"] }); await quiet(); const mid = slack.texts("C1", root);
+    await p2.end("누구나 봐도 되는 앞부분입니다. 메모에는 4711 이 있습니다."); await until(() => slack.texts("D0000001").some((x) => x.includes("4711 이 있습니다")), 9000); await quiet(); const end = slack.texts("C1", root), out = (await owner(`SELECT payload->>'text' AS t FROM org_agent_event WHERE kind='text_delta' ORDER BY id`)).map((x) => x.t);   // 메신저는 좁은 답으로 끝나면 앞부분을 걷는다 — 화면이 아니라 나간 사건을 본다
+    chk("I14 부분 답 — 읽기 전의 글은 채널에 보이고, 본인만 볼 자료를 읽는 순간부터는 멈추며, 답은 본인에게만 간다", early.some((x) => x.includes("앞부분입니다")) && doc.j?.knowledge?.body_md?.includes("4711") && out.length === 1 && !J([mid, end, out]).includes("4711") && slack.texts("D0000001").some((x) => x.includes("4711 이 있습니다")), { ask: ask.j, early, doc: doc.s, out, mid, end, dm: slack.texts("D0000001").slice(-3) }); }
 
   chk("I13 신원에 배정된 스킬이 판에 실린다 — 채널과 허락 전 1:1 은 리브의 것만, 허락한 1:1 은 본인의 것까지", chan === "sk-common" && skillSeen.shy === "sk-common" && skillSeen.own === "sk-common,sk-mine", { chan, ...skillSeen });
 
