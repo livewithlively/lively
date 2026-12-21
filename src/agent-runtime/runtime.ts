@@ -226,8 +226,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const over = await overAsked(c, req.actorRef, conv.installation_id);
     if (over) return { runId: null, result: refused("limit", over) };
     const requester: Requester = { actor: req.actorRef, trigger: "message", createdBy: null, appId: null };
-    const asked = p.agentKey?.trim() || conv.agent_key;
-    if (p.agentKey?.trim()) await st.pinAgent(c, conv.id, p.agentKey.trim());
+    const asked = p.assignedAgent || p.agentKey?.trim() || conv.agent_key;
+    if (!p.assignedAgent && p.agentKey?.trim()) await st.pinAgent(c, conv.id, p.agentKey.trim());
     const run = await st.insertRun(c, {
       conversationId: conv.id, sourceEvent: req.eventId, requester, mode: runModeOf(requester, req.audience), audience: req.audience, askedAgent: asked, prompt: p.text,
       attachments: p.attachments ?? [], context: p.context ?? [],
@@ -249,13 +249,15 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const run = await target(c, conv, req.targetRunId);
     //  끝났거나 · 멈추는 중이거나 · 남의 실행이면 이 사람의 새 일이다. 남의 실행의 권한 · 승인 상태를 바꾸지 않는다.
     if (!run || run.ended_at || run.cancel_requested_at || run.requester_key !== st.actorKey(req.actorRef)) return newRun(c, conv, req, req.payload);
+    // 담당자가 바뀌면 실행 신원과 권한을 새로 확인한다. 기존 작업에 다른 담당자의 요청을 주입하지 않는다.
+    if (req.payload.assignedAgent && req.payload.assignedAgent !== (run.agent?.key ?? run.asked_agent)) return newRun(c, conv, req, req.payload);
     const ids = { conversationId: outId("c", conv.id), runId: outId("r", run.id) };
     //  버튼 대신 말로 답했다 — 보기에 맞는지 따지지 않고 그 말을 그대로 전한다. 승인은 말로 대신하지 못한다(누가 무엇을 허용했는지 남아야 한다).
     const w = run.state === "waiting" && req.payload.text.trim() ? await st.openWait(c, run.id) : null;
     if (w?.kind === "choice" && w.state === "open") return recordChoice(c, conv, run, w, { waitId: outId("w", w.id), optionIds: [], text: withFiles(req.payload) }, req.actorRef);
     const busy = run.state === "running" || run.state === "starting";
     if (busy && !d.executor.can.liveInput) {
-      const next = await newRun(c, conv, req, req.payload);
+      const next = await newRun(c, conv, req, { ...req.payload, assignedAgent: req.payload.assignedAgent ?? run.agent?.key ?? run.asked_agent ?? undefined });
       return next.result.status === "accepted" ? { ...next, result: { status: "delivered", conversationId: ids.conversationId, runId: next.result.runId, how: "next" } } : next;
     }
     await st.addInput(c, run.id, "followup", withFiles(req.payload), req.payload.attachments ?? []);
@@ -458,7 +460,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const inputs = await st.inputsOf(itemsPool, run.id, resume);
     const prompt = resume ? composeResume(inputs) : composePrompt({
       requester: run.requester, audience: run.audience, mode: run.mode, text: run.prompt, attachments: run.attachments, nowText: kst(d.now()),
-      past: [...clipContext(run.context), ...pastLines(await st.pastRuns(run.conversation_id, run.id), run.audience), ...own],
+      past: [...clipContext(run.context), ...pastLines(await st.pastRuns(run.conversation_id, run.id, pr.policy.agent.key), run.audience), ...own],
       inputs: inputs.map((x) => ({ kind: x.kind, text: x.text })), work: run.work ? { ...run.work, placed: !unplaced(run) } : null,
     });
     const { ref } = await d.executor.start({

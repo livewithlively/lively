@@ -83,6 +83,8 @@ export async function flowTest(name, body) {
   const app = express();
   app.use((req, _res, next) => { const t = { w1: T1, w2: T2 }[String(req.headers["x-test-ws"])]; if (t) withTenant(t, () => next()); else next(); });
   app.use("/hooks/bridge", bridgeWebhookRouter());
+  const { photoRoute, agentPhoto } = await import(`${D}/messenger/slack/profile.js`);
+  app.get(photoRoute, agentPhoto);
   server = http.createServer(app); await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
   const URL0 = `http://127.0.0.1:${server.address().port}/hooks/bridge`;
   let evN = 0;

@@ -86,6 +86,8 @@ export interface TextPayload {
   attachments?: AttachmentRef[];
   /** 사람이 이 에이전트를 직접 골랐으면 그 key. 없으면 대화에 정해 둔 에이전트, 그것도 없으면 워크스페이스 기본 에이전트. */
   agentKey?: string | null;
+  /** 이번 요청에 지정한 담당자다. 대화의 기본 경로를 바꾸지 않는다. */
+  assignedAgent?: string;
   /** 이 대화의 앞 글 가운데 B 가 아직 모르는 것(메신저에서 읽어 온 것 · 오래된 것부터). 지시가 아니라 자료로 다룬다. */
   context?: ContextLine[];
 }
@@ -538,6 +540,7 @@ function payloadError(kind: InboundKind, p: unknown): string | null {
     const files = p.attachments === undefined ? [] : p.attachments;
     if (!Array.isArray(files)) return "payload.attachments 는 배열입니다";
     if (typeof p.text !== "string" || (!p.text.trim() && files.length === 0)) return "payload.text 가 비었습니다";
+    for (const k of ["assignedAgent", "agentKey"]) if (p[k] != null) { const e = keyError(k, p[k]); if (e) return e; }
     if (p.text.length > TEXT_MAX) return `payload.text 가 너무 깁니다(${TEXT_MAX.toLocaleString()}자 이하)`;
     if (p.context !== undefined && (!Array.isArray(p.context) || p.context.length > CONTEXT_LINES_MAX)) return `payload.context 는 ${CONTEXT_LINES_MAX}줄까지입니다`;
     return null;

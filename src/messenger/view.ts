@@ -37,7 +37,7 @@ export interface Part {
 /** 올렸는지 모르는 글 — 다시 올리기 전에 먼저 찾아본다. final 은 전문의 조각인가(부분 답변이면 false). */
 export interface Pending { what: "note" | "part" | "end" | "private"; at: number; /** 글의 앞머리 — 찾을 때 견준다 */ head: string; from: number; to: number; stream: boolean; final: boolean }
 export interface Shown {
-  session: { status: SessionStatus; at: number } | null;
+  session: { status: SessionStatus; at: number; agentName?: string } | null;
   /** 진행 글. at 은 마지막으로 고친 때, born 은 올린 때 — 고쳐도 자리는 올린 때 그대로다 */
   note: { ref: string; text: string; stop: boolean; at: number; born?: number } | null;
   parts: Part[];

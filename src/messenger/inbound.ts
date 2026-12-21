@@ -97,7 +97,14 @@ async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst:
   }
   if (!s.text.trim() && !s.attachments.length && s.place.root === null) { await say(SAY_SOMETHING); return done("empty"); }
   const where = await whereOf(inst, s.place, actor);
-  const base = { text: (s.text.trim() || (s.attachments.length ? "" : READ_THREAD)).slice(0, TEXT_MAX), ...(s.attachments.length ? { attachments: s.attachments } : {}) };
+  // 관리자가 정한 다리 경로가 우선이다. 사람 멘션을 표시 이름으로 바꾸기 전의 원문만 해석한다.
+  const raw = row.inbound.signal;
+  const pick = inst.assign && raw.kind === "post" && !row.inbound.agentKey && !where.outside && actor.standing === "member" && actor.memberId
+    ? await inst.assign(raw.text, s.place.root && !followRun ? { install: row.install, key: row.key, thread: s.place.root, sender: s.sender.externalId, member: actor.memberId } : null)
+    : null;
+  if (pick && "problem" in pick) { await say(pick.problem); await store.forgetUnstarted(row); return done("assignment_question"); }
+  const text = pick ? await inst.adapter.readable(pick.text) : s.text;
+  const base = { ...(pick ? { assignedAgent: pick.key } : {}), text: (text.trim() || (s.attachments.length ? "" : READ_THREAD)).slice(0, TEXT_MAX), ...(s.attachments.length ? { attachments: s.attachments } : {}) };
   if (followRun) {
     const res = await rt.receive(request(row, actor, where.audience, "followup", base, { target: followRun }));
     //  그사이 끝났다 — 새 요청으로 잇는다(번호를 달리해 «이미 받음» 으로 버려지지 않게).

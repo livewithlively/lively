@@ -2,6 +2,7 @@
 // 외부 호출 중에는 DB 연결을 잡고 있지 않는다. 프로세스가 중간에 죽어도 이미 점유한 동작은 다시 보내지 않는다.
 import { isDeepStrictEqual } from "node:util";
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
+import { confirmTurnCheckpoint } from "./transfer-checkpoint.js";
 import { currentWorkspaceId } from "./ports.js";
 import { inId } from "./plan.js";
 import { lockConversation, type Tx } from "./store.js";
@@ -160,6 +161,7 @@ export function transferJournal(): TransferJournal {
       if (next.stage==="fenced") {
         if (!safeCheckpoint(a,next.checkpoint) || !await activeSource(c,a,true)) return false;
         if (await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND done_at IS NULL LIMIT 1",[a.run])) return false;
+        if (!await confirmTurnCheckpoint(c,prev,next.checkpoint)) return false;
         if (await one(c,"SELECT 1 WHERE clock_timestamp() >= to_timestamp($1::double precision/1000)",[prev.seat.expiresAt])) return false;
         await revokeAttempt(c,a);
       }
