@@ -45,7 +45,7 @@ const join = (xs: ReadonlyArray<string | false | null | undefined>): string => x
 const eul = (label: string): string => `${label}${josa(label, "을", "를")}`;
 
 /** 그 자료가 이 사람에게 보이면 이름표(«지식 «…»» · «프로젝트 «…»»), 아니면 null. */
-async function seen(resource: string, as: LivelyUser): Promise<string | null> {
+async function seen(resource: string, as: Pick<LivelyUser, "userId">): Promise<string | null> {
   const r = await (await import("./access.js")).resourceSeenBy(resource, as.userId);
   return r.ok ? r.label : null;
 }
@@ -214,7 +214,7 @@ async function sharedFolderCard(a: Args, as: LivelyUser): Promise<ConfirmCard | 
 
 // ── 옮기기 — 잠긴 자리를 드나들면 누가 보는지가 바뀐다 ──
 interface Move { to: "list_id" | "folder_id" | "parent_id"; /** 지금 어디 있나 */ from: (id: number) => Promise<{ at: number | null } | null>; /** 그 자리에서 볼 사람을 정하는 잠금들 */ locks: (at: number | null) => Promise<string[]>;
-  /** 옮길 것의 이름표(보이지 않으면 null) */ label: (id: number, as: LivelyUser) => Promise<string | null>; /** 그 자리의 이름표(보이지 않으면 null) */ place: (at: number, viewer: string) => Promise<string | null> }
+  /** 옮길 것의 이름표(보이지 않으면 null) */ label: (id: number, viewer: string) => Promise<string | null>; /** 그 자리의 이름표(보이지 않으면 null) */ place: (at: number, viewer: string) => Promise<string | null> }
 async function folderLocks(id: number | null): Promise<string[]> {
   if (id === null) return [];
   return ((await itemsPool.query(
@@ -229,12 +229,12 @@ const at = (r: Record<string, unknown> | undefined, k: string): { at: number | n
 const folderName = async (id: number, viewer: string): Promise<string | null> => { const { listProjectFolders } = await import("../folder-store.js"), f = (await listProjectFolders(viewer)).find((x) => Number(x.id) === id); return f ? `폴더 «${plainText(f.name, 120)}»` : null; };
 const listName = async (id: number, viewer: string): Promise<string | null> => (await listSeen(id, viewer))?.name ?? null;
 const MOVES: Readonly<Record<string, Move>> = {
-  project_set_list_v6: { to: "list_id", from: async (id) => at(await row(`SELECT list_id FROM project WHERE id = $1 AND level = 'project'`, [id]), "list_id"), locks: listLocks, label: (id, as) => seen(`project:${id}`, as), place: listName },
-  project_list_set_folder_v6: { to: "folder_id", from: async (id) => at(await row(`SELECT folder_id FROM project_list WHERE id = $1`, [id]), "folder_id"), locks: folderLocks, label: (id, as) => listName(id, as.userId), place: folderName },
-  project_folder_update_v6: { to: "parent_id", from: async (id) => at(await row(`SELECT parent_id FROM project_folder WHERE id = $1`, [id]), "parent_id"), locks: folderLocks, label: (id, as) => folderName(id, as.userId), place: folderName },
+  project_set_list_v6: { to: "list_id", from: async (id) => at(await row(`SELECT list_id FROM project WHERE id = $1 AND level = 'project'`, [id]), "list_id"), locks: listLocks, label: (id, viewer) => seen(`project:${id}`, { userId: viewer }), place: listName },
+  project_list_set_folder_v6: { to: "folder_id", from: async (id) => at(await row(`SELECT folder_id FROM project_list WHERE id = $1`, [id]), "folder_id"), locks: folderLocks, label: listName, place: folderName },
+  project_folder_update_v6: { to: "parent_id", from: async (id) => at(await row(`SELECT parent_id FROM project_folder WHERE id = $1`, [id]), "parent_id"), locks: folderLocks, label: folderName, place: folderName },
 };
 async function moveCard(m: Move, id: number, to: number | null, as: LivelyUser): Promise<ConfirmCard | string> {
-  const label = await m.label(id, as), place = to === null ? "맨 바깥" : await m.place(to, as.userId);
+  const label = await m.label(id, as.userId), place = to === null ? "맨 바깥" : await m.place(to, as.userId);
   if (!label || !place) return NOT_FOUND;
   const locked = (await m.locks(to)).length > 0;
   return { title: `${eul(label)} 옮길까요?`, what: `${label} 옮기기`,
@@ -284,13 +284,13 @@ export function confirmOf(tool: string, args: unknown): ConfirmNeed | string | n
 }
 /**
  * 옮기는 일이 누가 보는지를 바꾸나 — 잠긴 자리(정한 사람만 보는 리스트 · 폴더)에서 나오거나 들어가면 확인을 받을 일이다. 열린 자리끼리 · 같은 잠금 안에서 옮기는 것은 보통의 정리라 null.
- *  viewer 가 볼 수 없는 자리로 옮기려는 것도 null 이다 — 그 도구의 처리기가 «없음» 으로 답한다(잠긴 자리가 있다는 것을 여기서 말하지 않는다).
+ *  viewer 가 볼 수 없는 것을 옮기거나 볼 수 없는 자리로 옮기려는 것도 null 이다 — 그 도구의 처리기가 «없음» 으로 답한다(잠긴 것이 있다는 것을 여기서 말하지 않는다).
  */
 export async function moveNeeds(tool: string, args: unknown, viewer: string): Promise<ConfirmNeed | string | null> {
   const m = MOVES[tool], a = tidy(args);
   if (!m || a[m.to] === undefined || !(await axisOn("project"))) return null;
   const from = await m.from(num(a.id)), to = a[m.to] === null ? null : num(a[m.to]);
-  if (!from || (to !== null && !(await m.place(to, viewer)))) return null;
+  if (!from || !(await m.label(num(a.id), viewer)) || (to !== null && !(await m.place(to, viewer)))) return null;
   if (J(await m.locks(from.at)) === J(await m.locks(to))) return null;
   return needOf(tool, { act: () => "share", keys: ["id", m.to], card: (_a, as) => moveCard(m, num(a.id), to, as) }, a, "share");
 }
