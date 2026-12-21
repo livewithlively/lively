@@ -501,6 +501,8 @@ if (M) {
   ok(/'쌓은 사람'\)/.test(dr) && /`\$\{mmdd\(stackedOn\)\} 에 쌓음`/.test(dr) && /'맡을 사람은 주기에 넣은 뒤 계획 탭에서 정해요\.'/.test(dr) && /stackerOf\(x\.created_by,/.test(dr), "BL21 «쌓은 사람» 칸: 얼굴 · 이름 · «MM/DD 에 쌓음» · 도움말");
   ok(/const acts = inBacklog && live \? el\('div', \{ class: 'aj-pl-acts' \}, putBtn, status\('dropped', '버리기', 'aj-quiet'\)\) : el\('div', \{ class: 'aj-pl-acts' \},\s*x\.status === 'proposed' \? status\('planned', '계획으로 받기', 'aj-primary'\)/.test(dr) && /chipBtn\(`«\$\{into\.target\.title\}» 에 넣기`/.test(dr),
     "BL22 백로그 항목 서랍의 아래 단추는 [«주기» 에 넣기] [버리기] 둘 · 주기에 든 항목은 그대로");
+  ok(/if \(mine !== blSeq\) return;\n\s*lastBlSig = sig;/.test(rb) && (rb.match(/lastBlSig = sig;/g) || []).length === 1, "BL25 읽은 서명은 그린 판만 남긴다(뒤 판에 밀려 못 그린 판이 남기면 조용한 다시 읽기가 건너뛴다)");
+  ok(/if \(tab !== 'backlog'\) \{ blWatch\?\.disconnect\(\); blWatch = null; \}/.test(app) && /blWatch\?\.disconnect\(\);\s*blWatch = null;\s*if \(onResize\)/.test(rb), "BL26 폭 지켜보기(ResizeObserver)는 다시 그릴 때와 백로그를 떠날 때 놓는다");
   const srv = read("src/v6/record/tools-plan.ts");
   ok(/created_by: r\.created_by, created_at: r\.created_at, updated_at: r\.updated_at,/.test(fnOf(srv, "itemViews")), "BL23 서버의 계획 항목 응답이 created_by 곁에 created_at 을 싣는다");
   ok(!/—/.test([...PL.slice(PL.indexOf("async function renderBacklog")).matchAll(/'[^'\n]*'|`[^`\n]*`/g)].map((m) => m[0]).join("\n")), "BL24 백로그 화면의 문구에 줄표(—)를 쓰지 않는다");

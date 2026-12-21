@@ -139,7 +139,8 @@ export function backlogUseLanes(cols: number, width: number, containerWidth: num
 }
 /** 쌓아 둔 지 이 날수를 넘으면 «2주 넘음» 이다. */
 export const BACKLOG_OLD_DAYS = 14;
-/** 쌓은 날(created_at)의 달력 날짜 — 보는 사람의 시간대로. 못 읽으면 null. */
+/** 쌓은 날(created_at)의 달력 날짜 — 보는 사람의 시간대로. 못 읽으면 null.
+ *  서버는 시간대가 붙은 시각(ISO · 끝에 Z)을 준다. 시간대 없는 시각 글은 브라우저가 이곳 시각으로 읽는다. */
 export function stackedDay(createdAt: string | null | undefined): string | null {
   if (!createdAt) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(createdAt)) return createdAt;

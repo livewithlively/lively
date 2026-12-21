@@ -662,7 +662,6 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
   }
   const sig = JSON.stringify([params.toString(), b.as_of, b.cycles, b.backlog, (g.goals ?? []).map((x: J) => [x.id, x.statement]), people.map((p) => [p.id, p.name, p.kind ?? ''])]);
   if (quiet && (mine !== blSeq || sig === lastBlSig)) return;
-  lastBlSig = sig;
   const cycles: Cycle[] = b.cycles ?? [], items: PlanItem[] = b.backlog ?? [], today: string = b.as_of;
   for (const id of [...bl.picked]) if (!items.some((x) => x.id === id)) bl.picked.delete(id);   // 그사이 주기에 들어갔거나 닫힌 항목
   const open = openCycles(cycles);
@@ -824,6 +823,8 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
   }
   if (params.get('i')) kids.push(await itemDrawer(Number(params.get('i')), cycles, g.goals ?? [], { target, today }));
   if (mine !== blSeq) return;
+  //  그린 것만 기억한다. 읽기만 하고 그리지 못한 판(뒤 판에 밀린 판)의 서명을 남기면, 같은 것을 읽은 조용한 판이 «이미 그렸다» 고 건너뛰어 화면이 낡은 채 남는다.
+  lastBlSig = sig;
   bl.drag = null;   // 다시 그리면 끌던 카드가 사라져 dragend 가 안 올 수 있다. 남으면 다시 읽기가 멈춘다
   swapKids(host, kids.filter((k) => k != null));
   //  폭이 바뀌어 칸 ↔ 사람별 줄이 갈리면 다시 그린다(창 크기 · 곁칸 여닫기). 붙은 뒤에 한 번 더 잰다(처음 그릴 때는 앞 화면의 폭이었다).
@@ -870,6 +871,7 @@ export async function renderAgileApp(center: HTMLElement, segs: string[], params
   const seg1 = segs[1] ? decodeURIComponent(segs[1]) : '';
   const tab: Tab = seg1 === 'scrum' ? 'scrum' : seg1 === 'retro' ? 'retro' : seg1 === 'backlog' ? 'backlog' : 'plan';
   cur = { center, segs, params, host: null, tab };
+  if (tab !== 'backlog') { blWatch?.disconnect(); blWatch = null; }   // 백로그를 떠나면 폭 지켜보기를 놓는다
   startPlanPoll();
   await showAgile(center, tab, params, {
     renderPlan: async (host, p) => { if (cur) cur.host = host; await renderPlan(host, p); },
