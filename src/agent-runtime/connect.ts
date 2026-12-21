@@ -12,11 +12,10 @@ export async function connectAgentRuntime(): Promise<void> {
   registerPolicy(agentPolicyPort);
   //  도는 에이전트가 모자란 권한을 청했다 → 그 실행을 기다리게 하고 정할 사람에게 묻는다.
   agentPolicyPort.onApprovalRequested(async (runId, ask) => { await runtime.askApproval(runId, ask); });
-  //  메신저가 아니라 웹의 판정함에서 정했다 → 기다리던 실행을 잇는다.
+  //  메신저가 아니라 웹의 판정함에서 정했다 → 기다리던 실행을 잇는다. 기한이 지난 것은 알려 오지 않는다 — 실행 코어의 정비가 그 물음을 닫는다.
   onAccessDecided(async (_runId, approvalId, r) => {
     if (r.status === "granted") await runtime.approvalDecided(approvalId, r.choice);
     else if (r.status === "denied") await runtime.approvalDecided(approvalId, "deny");
-    else if (r.status === "expired") await runtime.approvalDecided(approvalId, "expired");
   });
   connectDefaultAgent(async () => (await readDefaultAgent())?.key ?? null);
   connectAgentExecution({ accounts: accounts.port, availability: async (q) => (await accounts.judge(q)).availability });
