@@ -7,6 +7,7 @@ import {
   notifyHeadlessCredentialProblem, HEADLESS_NOTICE_COOLDOWN_MS, HEADLESS_NOTICE_HREF, HEADLESS_NOTICE_APP,
   isActiveAdminMember, memberIsAdminNow, headlessAdminFor, claimRunnerFromScreen, hasHeadlessCredential, headlessCredentialRow,
   headlessAdminBasis, adminFromBasis, HEADLESS_ADMIN_BASES, headlessNeedOf, sessionFailingOf, SESSION_FAIL_WINDOW_MS,
+  replaceRunnerFromScreen, aiUseOf, CONTEXT_JOB_ACTIONS,
   type StoreDeps, type ClaimDeps,
 } from "./headless-connect.js";
 
@@ -333,7 +334,7 @@ await t("★ 배선 M1·M5·M10·M12 — 헤드리스 경로 셋이 판정 한 �
   //  (#5965) 저장 · 상태 본문은 화면 경로와 AI 도구(me_headless_login)가 함께 쓰는 서비스로 옮겼다 — 경로 묶음 + 서비스가 한 벌.
   const block = r.slice(from, to) + "\n" + code(src("../../terminal/headless-login-service.ts"));
   assert.ok(block.includes("headlessLoginState(") && block.includes("headlessStatusOf("), "경로가 서비스 한 벌을 부른다");
-  assert.equal((block.match(/await headlessAdminFor\((u|user|userOf\(req\)), me\)/g) || []).length, 3, "저장 · 상태 · 정하기 세 자리 모두 한 벌");
+  assert.equal((block.match(/await headlessAdminFor\((u|user|userOf\(req\)), me\)/g) || []).length, 4, "저장 · 상태 · 자세한 상태(#6657) · 정하기 네 자리 모두 한 벌");
   assert.ok(!/isAdmin\(|\.scopes\b|memberIsAdminNow\(/.test(block), "헤드리스 경로가 판정을 따로 만들지 않는다(토큰 권한·구성원 조회 직접 사용 금지)");
   assert.match(block, /secret: got\.captured, actor: me, isAdmin: await headlessAdminFor\((?:u|user), me\)/, "M1 저장");
   assert.match(block, /headlessStatusFor\(\{ memberId: me, isAdmin: await headlessAdminFor\((?:u|userOf\(req\)), me\) \}\)/, "M5 상태");
@@ -343,6 +344,11 @@ await t("★ 배선 M1·M5·M10·M12 — 헤드리스 경로 셋이 판정 한 �
   assert.match(claim, /claimRunnerFromScreen\(\{ memberId: me, actor: me, isAdmin: await headlessAdminFor\(userOf\(req\), me\) \}\)/);
   assert.ok(!/req\.(body|query|params)/.test(claim), "M10 요청에서 멤버를 읽지 않는다 — 대상은 인증된 본인");
   assert.match(claim, /throw new HttpError\(out\.status, out\.error\)/, "거절은 그 상태코드로");
+  //  #6657 — 정해진 팀 계정 바꾸기도 대상은 본인뿐이고, 권한은 «로그인에 든 관리 권한» 만이다(구성원 역할만으로는 안 된다).
+  const at2 = block.indexOf('app.post("/api/ui/me/headless/runner/replace"');
+  const swap = block.slice(at2, block.indexOf("}));", at2));
+  assert.match(swap, /replaceRunnerFromScreen\(\{ memberId: me, actor: me, basis: headlessAdminBasis\(userOf\(req\)\) \}\)/);
+  assert.ok(!/req\.(body|query|params)|headlessAdminFor/.test(swap));
   assert.match(block, /logger\.info\(\{ member: me, harness: h, stored: r\.ok, runner: r\.ok \? r\.runner : null \}/, "M12");
   const hc = code(src("./headless-connect.ts"));
   assert.match(hc, /fillContextJobRunnerIfUnset\(memberId, actor, "headless-claim"\)/, "정하기의 감사 출처는 자동 채우기와 가른다");
@@ -453,6 +459,38 @@ await t("Q18 «지금도 실패 중» — 가장 최근 자격 실패가 하루 
   assert.equal(sessionFailingOf({ at: at(SESSION_FAIL_WINDOW_MS / 3_600_000 + 1) }, null, NOW), false, "하루 넘은 실패는 지난 일");
   assert.equal(sessionFailingOf(null, null, NOW), false);
   assert.equal(sessionFailingOf({ at: "garbage" }, null, NOW), false);
+});
+
+// ── #6657 — 팀 계정 바꾸기 · 한 AI 의 상태 ──
+await t("★ T1 팀 계정 바꾸기 — 관리 권한이 든 로그인만 · 자격이 있어야 · 거절이면 아무것도 쓰지 않는다", async () => {
+  const calls: string[] = [];
+  const deps = (has: boolean) => ({ hasCredential: async () => has, setRunner: async (id: string) => { calls.push("set:" + id); }, clearJobs: async () => { calls.push("clear"); return 2; } });
+  for (const basis of ["none", "member"] as const) {
+    const r = await replaceRunnerFromScreen({ memberId: "kim", actor: "kim", basis }, deps(true));
+    assert.equal(r.ok, false); assert.equal((r as { status: number }).status, 403, basis);
+  }
+  assert.equal(((await replaceRunnerFromScreen({ memberId: "kim", actor: "kim", basis: "token" }, deps(false))) as { status: number }).status, 409);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await replaceRunnerFromScreen({ memberId: "kim", actor: "kim", basis: "token" }, deps(true)), { ok: true, runner: "replaced", jobs: 2 });
+  assert.deepEqual(calls, ["set:kim", "clear"]);
+});
+await t("T2 비우는 예약은 실제로 있는 액션이고, 일반 에이전트 예약은 아니다", async () => {
+  const { CRON_ACTION_ALLOWLIST } = await import("../schema/sessions-infra.js");
+  for (const a of CONTEXT_JOB_ACTIONS) assert.ok((CRON_ACTION_ALLOWLIST as readonly string[]).includes(a), a);
+  assert.ok(!CONTEXT_JOB_ACTIONS.includes("agent_headless"));
+});
+await t("T3 한 AI 의 상태 — 없음 · 쓸 수 있음 · 한도(읽은 시각만) · 인증 실패", () => {
+  const base = { connected: true, viaLogin: false, failure: null, okAt: null, limit: null };
+  const at = "2026-12-20T00:00:00.000Z", later = "2026-12-20T01:00:00.000Z";
+  assert.deepEqual(aiUseOf({ ...base, connected: false }), { state: "none", until: null, via_login: false });
+  assert.deepEqual(aiUseOf(base), { state: "ok", until: null, via_login: false });
+  assert.deepEqual(aiUseOf({ ...base, connected: false, viaLogin: true }), { state: "ok", until: null, via_login: true });
+  assert.equal(aiUseOf({ ...base, viaLogin: true }).via_login, false, "따로 연결한 자격이 먼저다");
+  assert.equal(aiUseOf({ ...base, limit: { until: at, exact: true } }).until, at);
+  assert.deepEqual(aiUseOf({ ...base, limit: { until: at, exact: false } }), { state: "limit", until: null, via_login: false });
+  assert.equal(aiUseOf({ ...base, failure: { at } }).state, "expired");
+  assert.equal(aiUseOf({ ...base, failure: { at }, okAt: later }).state, "ok", "그 뒤에 성공했으면 지난 일");
+  assert.equal(aiUseOf({ ...base, failure: { at: later }, okAt: at }).state, "expired");
 });
 
 console.log(`\n${pass} passed`);

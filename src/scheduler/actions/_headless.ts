@@ -1,6 +1,7 @@
 // 액션 공용 헬퍼(R16) — 세션 주입(tmux)·헤드리스 위탁 접수. 세션판(*_inject)·헤드리스판(*_headless) 액션들이 공유한다.
 //  scheduler/index.ts(구 827줄)에서 원문 이동 — 엔진(engine.ts) 소속이 아니라 액션 구현의 공용부다.
 import { itemsPool, q } from "../../db/client.js";
+import { isHeadlessLoginHarness } from "../../terminal/headless-login-flow.js";
 
 // 관리세션 id → 현재 살아있는 tmux 세션 id 로 해소(keep-alive 보장 — 죽었으면 재생성). 세션 주입 잡 공용.
 //  managed 조회 성공이면 ensure 로 tmux 보장, 실패(=관리세션 아님)면 raw tmux session id 로 폴백(후방호환).
@@ -106,7 +107,7 @@ export function headlessHarness(params: Record<string, unknown>, cfg?: { harness
 
 // #1058/#1061 헤드리스 위탁 접수 — 세션 주입 대신 위탁(delegate) 파이프라인에 태스크를 넣어 **매 실행 새 헤드리스 one-shot**
 //  (`claude -p` · `codex exec` … — 빈 컨텍스트)으로 수행한다. agent_headless·map_unmapped_headless·classify_knowledge_headless 공용.
-//  실행 하네스(#1884): 명시(o.harness) > 의뢰자가 로그인한 하네스(claude 우선) > claude. 종전엔 org_task.harness 를 안 써
+//  실행 하네스(#1884): 명시(o.harness) > 의뢰자가 로그인한 하네스(그 사람이 고른 기본 AI → claude) > claude. 종전엔 org_task.harness 를 안 써
 //   DB 기본 'claude' 고정이었고, codex 로만 로그인한 의뢰자의 잡이 전부 자격 없는 claude -p 로 떠서 무출력 stall 로 죽었다.
 //  러너(node/tasks.ts)·결과수집·노드분산(중앙 내장 노드 포함)은 위탁 시스템을 그대로 재사용.
 //  왜 헤드리스: 상시세션은 컨텍스트 관성(옛 should 로 판단 — classify-knowledge-stale-session-inertia)이 있어 should 갱신
@@ -146,28 +147,27 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   //  #4052 후속 — 샌드박스 판으로 갈 맥락 잡(매니지드)은 **로그인 프로브를 부르지 않는다**. 그 판은 저장된 헤드리스 자격으로 돌고,
   //   프로브는 사람 없는 새 워크스페이스에도 로그인 세션을 띄워 테넌트를 못 재우게 했다(resolveSandboxHarness 머리말).
   //   판정은 배정(task-scheduler)과 같은 두 술어다 — 여기서 갈리면 프로브 없이 고른 하네스가 tmux 판으로 가거나 그 반대가 된다.
-  const sandboxed = isContextJob({ exec_profile: o.execProfile ?? null }) && sandboxAvailable();
+  const context = isContextJob({ exec_profile: o.execProfile ?? null });
+  const sandboxed = context && sandboxAvailable();
   let harness: string;
   try {
     harness = sandboxed
       ? await resolveSandboxHarness(o.requester, o.harness ?? null)
-      : await resolveHeadlessHarness(o.requester, o.harness ?? null);
+      : await resolveHeadlessHarness(o.requester, o.harness ?? null, context);
   } catch (e) { return { status: "error", summary: { error: (e as Error)?.message ?? String(e), requester: o.requester, ...extra } }; }
 
   // 한도 소진 쉬기(#5160) — 이 계정(의뢰자×하네스)의 마지막 배치가 사용 한도로 죽었으면 풀릴 때까지 내지 않는다.
   //  종전엔 2~3초 만에 죽을 배치를 매 주기 다시 내서 하루 413건이 실패로 쌓였다(왜 다른 장치가 못 잡는지는 quota-hold.ts 머리말).
   //  skip 은 ok 로 돌려준다 — error 면 크론 브레이커가 잡을 꺼 버려 풀린 뒤에도 사람이 다시 켜야 한다. task_id 를 싣지 않는다
   //   (acceptedTaskId 가 skipped 를 접수로 보지 않으니 «봤음» 표식도 안 남고, 자료는 인박스에 그대로 남아 풀린 뒤 처리된다).
+  //  연결된 다른 AI 로 넘어갈 수 있으면 위에서 이미 넘어갔다(#6657) — 여기 걸리는 것은 넘어갈 곳이 없거나 AI 를 명시한 일이다.
   try {
-    const { activeQuotaHold } = await import("./quota-hold.js");
-    const last = await q(itemsPool,
-      `SELECT status, concat_ws(E'\\n', result->>'summary', error) AS text, finished_at FROM org_task
-        WHERE requester=$1 AND harness=$2 AND status IN ('done','failed') AND finished_at > now() - interval '8 days'
-        ORDER BY finished_at DESC LIMIT 1`, [o.requester, harness]);
-    const row = last[0] as { status: string; text: string | null; finished_at: Date | null } | undefined;
-    const until = activeQuotaHold(row ? { status: row.status, text: row.text, finishedAt: row.finished_at } : null, Date.now());
-    if (until != null) {
-      return { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: new Date(until).toISOString(), requester: o.requester, harness, ...extra } };
+    if (isHeadlessLoginHarness(harness)) {
+      const { readLimits } = await import("../../org/credentials/headless-choice.js");
+      const { limit, hold } = (await readLimits(o.requester, context))[harness];
+      if (hold && limit) {
+        return { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: limit.until, requester: o.requester, harness, ...extra } };
+      }
     }
   } catch (e) {
     //  조회 실패 — 종전처럼 낸다(쉬기는 비용 절감일 뿐, 막히면 안 된다). 단 조용히 꺼지면 하루 수백 건 실패가 말없이 돌아오므로 남긴다.
