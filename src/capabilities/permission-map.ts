@@ -85,6 +85,9 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "bridge_post", "bridge_places",
     //  #5827 4단계 — 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기 — 핸들러가 사람의 세션 · 요청 관계를 본다).
     "session_agent_attach", "session_agent_detach", "session_agent",
+    //  #6666 — 에이전트의 권한 요청(도는 실행만) · 판정과 거두기(사람 — 누가 정할 수 있는지는 요청마다 핸들러가 본다) · 내 권한 쓰게 하기(본인) · 실행 계정(책임자 · 관리자 · 계정 주인).
+    "access_request", "agent_access", "agent_access_decide", "agent_access_revoke", "agent_personal_use", "agent_personal_use_set", "agent_assets",
+    "agent_account", "agent_account_set", "agent_account_consent", "agent_account_revoke",
     //  #6667 — 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만 — 핸들러가 본다).
     "conversation_ask",
   ],
@@ -174,6 +177,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_hooks", "org_hook_upsert", "org_hook_remove", "org_tools", "org_tool_upsert", "org_http_tool_presets", "org_http_tool_preset_apply",
     "org_tool_remove", "org_harness_assets", "org_harness_asset_upsert", "org_harness_asset_remove", "org_harness_asset_adopt",
     "org_harness_asset_risk_policy_set", "org_asset_prefs", "org_asset_pref_set", "org_asset_members", "org_asset_prefs_clear",
+    "org_harness_rules", "org_harness_rule_set",   // #6666 신원별 배정(시작 문구의 배정은 핸들러가 관리자만 받는다)
   ],
 };
 

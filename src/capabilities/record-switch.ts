@@ -16,7 +16,9 @@ const actorOf = (u: LivelyUser): string => u?.userId || u?.email || "unknown";
  *  화면은 앱 행 없이도 서고(web/v2/main.ts), 다음 부팅의 시딩이 다시 깐다. 누가 바꿀 수 있는가는 부르는 쪽이 본다:
  *  org_agent_record_set(관리자 · REST) · 팀 랜딩 온보딩 도구(#6584 — 계정 서버의 표시가 켜진 워크스페이스의 관리자).
  */
-export async function switchAgentRecord(enabled: boolean, actor: string, source: string, meta: { tokenHashPrefix?: string | null; ip?: string | null }): Promise<{ enabled: boolean; changed: boolean; app: "installed" | "unchanged" | "failed" | null }> {
+export async function switchAgentRecord(enabled: boolean, actor: string, source: string, meta: { tokenHashPrefix?: string | null; ip?: string | null },
+  //  기본 에이전트를 지금 세우지 않는다 — 팀 온보딩은 바로 다음 걸음에서 자기 설정(바깥 사람 요청)으로 그 에이전트를 만든다. 다른 곳은 비워 둔다.
+  o: { withoutDefaultAgent?: boolean } = {}): Promise<{ enabled: boolean; changed: boolean; app: "installed" | "unchanged" | "failed" | null }> {
   const out = await setAgentRecordEnabled(enabled, actor, source, meta);
   let app: "installed" | "unchanged" | "failed" | null = null;
   if (out.enabled) {
@@ -27,6 +29,11 @@ export async function switchAgentRecord(enabled: boolean, actor: string, source:
       const { getApp } = await import("../org/store/apps.js");
       app = r.seeded.includes(AGENT_RECORD_APP_ID) || r.updated.includes(AGENT_RECORD_APP_ID) ? "installed" : (await getApp(AGENT_RECORD_APP_ID)) ? "unchanged" : "failed";
     } catch (err) { logger.warn({ err }, "에이전트 앱 패키지 설치 실패(스위치는 켜졌다 — 다음 부팅의 시딩이 다시 깐다)"); app = "failed"; }
+  }
+  //  (#6666) 켠 워크스페이스에는 기본 에이전트가 하나 있다. 지금 세우지 못해도 스위치는 켜진 채다 — 정비(sessions/outbox-request-sweep «default-agent»)가 다시 세운다.
+  if (out.enabled && !o.withoutDefaultAgent) {
+    const { ensureDefaultAgent } = await import("../v6/record/default-agent.js");
+    await ensureDefaultAgent({ sponsor: actor }).catch((err: unknown) => logger.warn({ err: String(err) }, "기본 에이전트를 세우지 못했다(스위치는 켜졌다 — 정비가 다시 세운다)"));
   }
   return { ...out, app };
 }

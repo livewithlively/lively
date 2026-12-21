@@ -2018,6 +2018,26 @@
   "input_hash": "acff347746cf97ed"
  },
  {
+  "name": "org_harness_rules",
+  "scope": "runtime",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/harness-rules"
+  ],
+  "input_hash": "4241650d45ae8d7f"
+ },
+ {
+  "name": "org_harness_rule_set",
+  "scope": "runtime",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/harness-rules"
+  ],
+  "input_hash": "a339cf262a5da1f5"
+ },
+ {
   "name": "org_db_sources",
   "scope": "admin",
   "mcp": true,
@@ -6796,7 +6816,7 @@
   "rest": [
    "POST /api/ui/agent-runs/ask"
   ],
-  "input_hash": "8ebdfed51f66cb1a"
+  "input_hash": "afec623137d6eaee"
  },
  {
   "name": "session_agent_attach",
@@ -7407,5 +7427,115 @@
    "POST /api/ui/record/scrum/slack/publish/resolve"
   ],
   "input_hash": "6e7bd7bbd1219668"
+ },
+ {
+  "name": "access_request",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/access/request"
+  ],
+  "input_hash": "706fe0fbc5f28d2d"
+ },
+ {
+  "name": "agent_access",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/access"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_access_decide",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/access/decide"
+  ],
+  "input_hash": "3379fb2947e95aca"
+ },
+ {
+  "name": "agent_access_revoke",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/access/revoke"
+  ],
+  "input_hash": "18412b1624ebf8e2"
+ },
+ {
+  "name": "agent_personal_use",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/personal-use"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_personal_use_set",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/personal-use"
+  ],
+  "input_hash": "ff8589fe640e29b8"
+ },
+ {
+  "name": "agent_assets",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/assets"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_account",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/account"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_account_set",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/account"
+  ],
+  "input_hash": "38509ca001dd2192"
+ },
+ {
+  "name": "agent_account_consent",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/account/consent"
+  ],
+  "input_hash": "9c54351ec2cea291"
+ },
+ {
+  "name": "agent_account_revoke",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/account/revoke"
+  ],
+  "input_hash": "3572489fdc698e1a"
  }
 ]

@@ -8,7 +8,7 @@ import { CONVERSATION_ASK_TOOL } from "../agent-runtime/contract.js";
 
 const input = {
   question: z.string().max(2000).describe("사람에게 그대로 보이는 물음 한 가지. 고르는 데 필요한 것(각 안의 차이 · 기준)을 물음과 보기 설명에 다 적는다 — 이 턴에 쓴 다른 글은 사람에게 가지 않는다"),
-  options: z.array(z.object({ label: z.string().max(200).describe("보기 이름(버튼에 뜬다)"), description: z.string().max(500).optional().describe("이 보기가 무엇인지 한 문장") })).max(25).describe("보기 2~25개. 사람은 보기 대신 글로 답할 수도 있다"),
+  options: z.array(z.object({ label: z.string().max(200).describe("보기 이름(버튼에 뜬다)"), description: z.string().max(500).optional().describe("이 보기가 무엇인지 한 문장") })).min(2).max(25).describe("보기 2~25개. 사람은 보기 대신 글로 답할 수도 있다"),
   multiple: z.boolean().optional().describe("여러 개를 고를 수 있나(기본 아니요)"),
 };
 
@@ -21,7 +21,7 @@ export const conversationAskCapabilities: Capability[] = [{
   input,
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/agent-runs/ask"], parse: (req) => ({ ...((req.body ?? {}) as Record<string, unknown>) }) }] },
   handler: async (i: Record<string, unknown>, user: LivelyUser) => {
-    const run = (user as { run?: { run: string; grant?: string } }).run;
+    const run = user.run;
     if (!run || run.grant) throw new HttpError(403, "도는 에이전트의 실행에서만 부릅니다. 사람의 세션에서는 session_ask_choice 를 씁니다", { body: { code: "run_only" } });
     const { question, options, multiple } = z.object(input).parse(i);
     const [{ agentRuntime }, { AskError }] = await Promise.all([import("../agent-runtime/live.js"), import("../agent-runtime/runtime.js")]);

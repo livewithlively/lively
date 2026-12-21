@@ -38,6 +38,7 @@ import { hooksCapabilities } from "./delivery/hooks.js";
 import { toolsCapabilities } from "./delivery/tools.js";
 import { canaryCapabilities } from "./delivery/canary.js";
 import { harnessAssetsCapabilities } from "./delivery/harness-assets.js";
+import { harnessRulesCapabilities } from "./delivery/harness-rules.js";   // #6666 신원별 배정
 import { dbSourcesCapabilities } from "./delivery/db-sources.js";
 import { auditCapabilities } from "./delivery/audit.js";
 import { workspaceLinkCapabilities } from "./delivery/workspace-link.js"; // #1750 — 연결한 팀 워크스페이스 + 개인→팀 승격
@@ -83,6 +84,7 @@ export const deliveryCapabilities: Capability[] = [
   ...toolsCapabilities,
   ...canaryCapabilities, // #1657: 상류 회귀 자동탐지(카나리) — 프로브 정의·현황·실행
   ...harnessAssetsCapabilities,
+  ...harnessRulesCapabilities,
   ...dbSourcesCapabilities,
   ...auditCapabilities,
   ...workspaceLinkCapabilities, // #1750 — 연결한 워크스페이스 목록·등록·해제 + 승격(요청 큐·승인) — 맨 끝(표면 순서 보존)
