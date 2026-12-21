@@ -144,22 +144,22 @@ eq(p.widths, [96, 96, 216], "NO4c 경계 — 다른 탭이 정확히 96 까지 �
 const crowd = [T(300), T(300), T(300), T(300), T(216, true)];
 p = L.planTabs(crowd, 4 * 96 + 216, SM);
 eq([p.widths, p.overflow], [[96, 96, 96, 96, 216], false], "NO5 경계 — 다른 탭 96 × 4 + 켜진 탭 216 에 딱 들어간다");
-p = L.planTabs(crowd, 4 * 84 + 216 - 1, SM);
-eq([p.widths, p.overflow], [[84, 84, 84, 84, 215], false], "NO5b 더 모자라면 다른 탭은 84 에서 멈추고 켜진 탭이 양보(215)");
+p = L.planTabs(crowd, 4 * 96 + 216 - 1, SM);
+eq([p.widths, p.overflow], [[96, 96, 96, 96, 215], false], "NO5b 더 모자라면 다른 탭은 96 에서 멈추고 켜진 탭이 양보(215)");
 p = L.planTabs([T(250, true), ...Array(7).fill(0).map(() => T(300))], 238, SM);
-eq([p.mode, p.widths[0], p.widths.slice(1).every((w) => w === 34), p.overflow, p.iconOnly], ["icons", 136, true, true, true], "NO6 좁은 곁칸의 여덟 탭 — 다른 탭은 34px 아이콘, 켜진 탭은 이름이 읽히는 136(#6629 원준 2026-12-20 «켜진 탭도 이름이 없다»), 넘치면 스크롤");
+eq([p.mode, p.widths, p.overflow, !!p.iconOnly], ["icons", [136, 96, 96, 96, 96, 96, 96, 96], true, false], "NO6 좁은 곁칸의 여덟 탭 — 아이콘만 남기지 않는다(#6629 원준 2026-12-21 «누르니까 파비콘같은거만 나오고»). 이름이 읽히는 96 에서 멈추고 줄이 미끄러진다");
 p = L.planTabs([T(300, true), T(300)], 1000);
 eq([p.mode, p.widths], ["full", [220, 184]], "NO7 옛 곁칸 줄(TAB_METRICS · nameOnly 없음)은 넉넉하면 그대로 편다");
 
 // #6229: 조밀한 아이콘의 경계, 넓혔을 때 복원, 새 탭 대상.
-p = L.planTabs(crowd, 4 * 84 + 136, SM);
-check(!p.iconOnly, "SQ1 최소 이름 폭에 정확히 들어가면 이름 유지");
-p = L.planTabs(crowd, 4 * 84 + 136 - 1, SM);
-check(p.iconOnly && p.widths.slice(0, -1).every(w => w === 34) && p.widths.at(-1) === 136, "SQ2 1px 모자라면 다른 탭은 정사각 아이콘 · 켜진 탭은 이름(136) 그대로(#6629)");
-p = L.planTabs([T(300), T(300), T(300)], 50, SM);
-check(p.iconOnly && p.widths.every(w => w === 34), "SQ2b 켜진 탭이 없으면(다른 앱이 켜짐) 모두 34 아이콘");
+p = L.planTabs(crowd, 4 * 96 + 136, SM);
+eq([p.widths, p.overflow], [[96, 96, 96, 96, 136], false], "SQ1 경계 — 다른 탭 96 × 4 + 켜진 탭 136 에 딱 들어간다");
+p = L.planTabs(crowd, 4 * 96 + 136 - 1, SM);
+eq([p.widths, p.overflow, !!p.iconOnly], [[96, 96, 96, 96, 136], true, false], "SQ2 1px 모자라면 폭은 그대로 두고 줄이 미끄러진다 — 아이콘으로 접지 않는다(#6629)");
+p = L.planTabs([T(300), T(60), T(300)], 50, SM);
+eq([p.widths, p.overflow, !!p.iconOnly], [[96, 84, 96], true, false], "SQ2b 켜진 탭이 없어도(다른 앱이 켜짐) 이름을 지킨다 · 짧은 이름은 84");
 p = L.planTabs([T(90, true), ...Array(6).fill(0).map(() => T(300))], 100, SM);
-check(p.iconOnly && p.widths[0] === 90, "SQ2c 켜진 탭 이름이 짧으면 제 이름 폭(90)까지만 — 136 으로 부풀리지 않는다");
+check(!p.iconOnly && p.widths[0] === 90, "SQ2c 켜진 탭 이름이 짧으면 제 이름 폭(90)까지만 — 136 으로 부풀리지 않는다");
 p = L.planTabs([T(300, true), T(300)], 60, L.TAB_METRICS);
 check(p.iconOnly && p.widths.every(w => w === 34), "SQ2d 옛 곁칸 줄(TAB_METRICS)은 종전대로 켜진 탭도 34");
 p = L.planTabs(crowd, 1000, SM);
