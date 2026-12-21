@@ -75,13 +75,21 @@ try {
   const fresh = await read();
   chk("P2 ★ 구글에 ChatGPT 길 «connect» — 맨 뒤 · 지메일 수집 가능 · 화면 주소", JSON.stringify(fresh.gpt) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "connect", ai_app: "gmail", ai_collect: true, ai_connect_url: URL_GMAIL })
     && fresh.google.routes[fresh.google.routes.length - 1] === fresh.gpt, JSON.stringify(fresh.google.routes));
-  const withoutGpt = (a) => !["google", "outlook", "onedrive", "dropbox"].includes(a.app);
+  const withoutGpt = (a) => !["google", "slack", "outlook", "onedrive", "dropbox"].includes(a.app);
   chk("P2 지원하지 않는 앱에는 ChatGPT 길이 없다", fresh.r.apps.filter(withoutGpt).every((a) => !JSON.stringify(a.routes).includes("chatgpt")));
   for (const name of ["outlook", "onedrive", "dropbox"]) {
     const app = fresh.r.apps.find((a) => a.app === name);
     const ai = app?.routes?.filter(r => r.kind === "ai");
     chk("P2 " + name + " 두 제공자 연결 전용", ai?.length === 2 && !ai[0].provider && ai[1].provider === "chatgpt"
-      && ai.every(r => r.connection_only && r.state === "connect"), JSON.stringify(ai));
+      && ai.every(r => r.connection_only && r.state === "connect" && r.ai_collect === undefined), JSON.stringify(ai));
+  }
+  //  (#6533) 슬랙 — 맨 뒤에 ChatGPT 길이 서고 모을 수 있다고 한다. 앞 길 · 권하는 길은 스위치가 꺼졌을 때와 같다.
+  {
+    const slack = fresh.by.slack, was = off.by.slack, gpt = slack.routes.at(-1);
+    chk("P2 ★ 슬랙에 ChatGPT 길 «connect» — 맨 뒤 · 수집 가능 · 화면 주소", JSON.stringify(gpt) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "connect", ai_app: "slack", ai_collect: true,
+      ai_connect_url: chatgptWorkAppOfKey("slack").installUrl }), JSON.stringify(slack.routes));
+    chk("P5 슬랙의 앞 길 · 권하는 길은 그대로", JSON.stringify(slack.routes.slice(0, -1)) === JSON.stringify(was.routes) && slack.recommended === was.recommended
+      && JSON.stringify(slack.blocked_before) === JSON.stringify(was.blocked_before), `${JSON.stringify(slack)} vs ${JSON.stringify(was)}`);
   }
   //  (#6546) 드롭박스의 ChatGPT 설치 주소는 잰 적이 없다 — 길에 주소를 싣지 않는다(스킬이 ChatGPT 의 앱 메뉴에서 이름으로 찾는다).
   {

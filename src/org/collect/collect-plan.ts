@@ -37,12 +37,12 @@ export type CollectMode = "probe" | "listing" | "collect";
 export const CLAUDE_COLLECT_APPS: Readonly<Record<string, string>> = { slack: "Slack", gmail: "Gmail", notion: "Notion" };
 
 /**
- * (#5999) 제공자마다 모을 줄 아는 앱 — 앱 키 → 그 제공자에서의 앱 이름(커넥터 기록 · 단위의 connector 칸과 같은 글자). ChatGPT 는 지메일만이다
- *  (결과 모양을 잰 앱만 — chatgpt-parse). 앱을 더하려면 여기 한 줄과 그 앱의 풀이 · 읽는 순서(direct/read-order)가 함께 있어야 한다.
+ * (#5999) 제공자마다 모을 줄 아는 앱 — 앱 키 → 그 제공자에서의 앱 이름(커넥터 기록 · 단위의 connector 칸과 같은 글자). ChatGPT 는 지메일과
+ *  슬랙이다(#6533 — 슬랙은 Claude 커넥터와 도구 이름이 같다. 결과의 모양이 다르면 «못 푼 결과» 로 남고 읽은 위치를 옮기지 않는다 — chatgpt-parse). 앱을 더하려면 여기 한 줄과 그 앱의 풀이 · 읽는 순서(direct/read-order)가 함께 있어야 한다.
  */
 export const COLLECT_APPS: Readonly<Record<CollectProvider, Readonly<Record<string, string>>>> = {
   claude: CLAUDE_COLLECT_APPS,
-  chatgpt: { gmail: "Gmail" },
+  chatgpt: { gmail: "Gmail", slack: "Slack" },
 };
 
 /** 그 제공자가 모을 줄 아는 앱인가(앱 키는 바깥 값일 수 있다 — «constructor» 같은 글자를 표의 것으로 읽지 않는다). */
@@ -642,6 +642,9 @@ export function searchInPlan(input: Record<string, unknown>, u: Pick<PlannedUnit
   return true;
 }
 
+/** (#5999) 이 원문이 어느 길로 왔나 — Claude 면 칸을 비운다(자료의 기본값이 claude_connector 다). */
+const viaOf = (c: Pick<Capture, "provider">): { via?: string } => (c.provider ? { via: `${c.provider}_connector` } : {});
+
 /** 수집 실행의 원문 → 단위별 자료와 위치. 요청하지 않은 그릇(채널·메일함·페이지)의 항목은 버린다(stray). */
 export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUnit[], opts: HarvestOpts = {}):
   { byUnit: Map<number, UnitHarvest>; stray: number; linked: LinkedRead[]; linkStray: number } {
@@ -719,7 +722,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       good(u, c);
       const inWindow = sameNum(c.input.oldest, u.since) && sameNum(c.input.latest, u.until ?? null);
       h.primaryRead ||= inWindow && r.channel?.id === u.ref;
-      for (const m of r.messages) put(u, slackItem(m, { instance: u.instance, channel: u.ref, channelName: r.channel?.name }), 1);
+      for (const m of r.messages) put(u, slackItem(m, { instance: u.instance, channel: u.ref, channelName: r.channel?.name, ...viaOf(c) }), 1);
       push(chanPages, u.id, {
         inCursor: str(c.input.cursor), outCursor: r.cursor, end: r.end, msgs: r.messages,
         inWindow,
@@ -737,14 +740,14 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       const parentTs = r.parent?.ts ?? asked;
       if (!shaped || !parentTs) { bad(u, c); continue; }
       good(u, c);
-      if (r.parent) put(u, slackItem({ ...r.parent, reply_count: r.parent.reply_count ?? (r.replies.length || null) }, { instance: u.instance, channel: u.ref }), 1);
+      if (r.parent) put(u, slackItem({ ...r.parent, reply_count: r.parent.reply_count ?? (r.replies.length || null) }, { instance: u.instance, channel: u.ref, ...viaOf(c) }), 1);
       //  답글은 부모보다 뒤 · 계획 시각(+5분)보다 앞이어야 한다 — 본문이 «--- Reply» 머리를 흉내 낸 가짜 답글을 거른다.
       //   #4744 답글은 채널 읽기의 같은 글보다 이긴다(rank 2) — «채널에도 보내기» 한 답글은 채널 읽기에도 부모 표시 없이 나와, 먼저 본 쪽이
       //   남으면 부모 연결을 잃는다(맥 실측 2026-10-19: 1787467757.012329).
       for (const m of r.replies) {
         const t = Number(m.ts);
         if (!(t > Number(parentTs)) || (plannedAt != null && t > plannedAt + 300)) continue;
-        put(u, slackItem(m, { instance: u.instance, channel: u.ref, threadParentTs: parentTs }), 2);
+        put(u, slackItem(m, { instance: u.instance, channel: u.ref, threadParentTs: parentTs, ...viaOf(c) }), 2);
       }
       push(threadPages, u.id, { ts: parentTs, inCursor: str(c.input.cursor), outCursor: r.cursor, end: r.end });
     } else if (c.tool === SLACK_SEARCH_TOOL.public || c.tool === SLACK_SEARCH_TOOL.private) {
@@ -791,7 +794,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
         if (!fetchedMsgs.has(u.id)) fetchedMsgs.set(u.id, new Set());
         for (const m of msgs) {
           fetchedMsgs.get(u.id)!.add(m.id);
-          put(u, gmailItem(m, { instance: u.instance || "default", mailbox: u.ref, ...(c.provider ? { via: `${c.provider}_connector` } : {}) }), m.full ? 2 : 1);
+          put(u, gmailItem(m, { instance: u.instance || "default", mailbox: u.ref, ...viaOf(c) }), m.full ? 2 : 1);
         }
       }
     } else if (c.tool === "notion-fetch") {
@@ -971,11 +974,11 @@ function harvestLinkedReads(caps: readonly Capture[], units: readonly PlannedUni
       if (!shaped) continue;
       r.ok = true;
       const parentTs = target.thread;
-      if (th.parent) add(slackItem({ ...th.parent, reply_count: th.parent.reply_count ?? (th.replies.length || null) }, { instance: r.instance, channel: target.channel }));
+      if (th.parent) add(slackItem({ ...th.parent, reply_count: th.parent.reply_count ?? (th.replies.length || null) }, { instance: r.instance, channel: target.channel, ...viaOf(c) }));
       for (const msg of th.replies) {
         const t = Number(msg.ts);
         if (!(t > Number(parentTs)) || (plannedAt != null && t > plannedAt + 300)) continue;
-        add(slackItem(msg, { instance: r.instance, channel: target.channel, threadParentTs: parentTs }));
+        add(slackItem(msg, { instance: r.instance, channel: target.channel, threadParentTs: parentTs, ...viaOf(c) }));
       }
     }
   }

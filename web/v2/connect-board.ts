@@ -117,22 +117,25 @@ export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { 
   await paint();
 }
 
-export async function renderChatgptMailUnits(host: HTMLElement, onChanged: () => void): Promise<void> {
+/** 내 ChatGPT 계정이 지금 맡아 모으는 곳 — 지메일은 메일함, 슬랙은 대화(채널 · DM). 앱마다 말만 다르다. */
+const CHATGPT_UNIT_WORD = { gmail: '메일함', slack: '대화' } as const;
+export async function renderChatgptUnits(host: HTMLElement, app: keyof typeof CHATGPT_UNIT_WORD, onChanged: () => void): Promise<void> {
   const me = String(state.me?.userId ?? '');
+  const what = CHATGPT_UNIT_WORD[app], obj = app === 'gmail' ? '메일함이' : '대화가';
   const paint = async (): Promise<void> => {
     try {
-      const res = await api('/api/ui/collect/units?app=gmail&mine=1');
-      const units = ((res?.units ?? []) as UnitIn[]).filter((u) => u.access === 'full' && u.kind === 'mailbox' && u.assignee?.provider === 'chatgpt');
-      host.replaceChildren(el('div', { class: 'cn-rt-sub' }, el('b', { text: '모으는 메일함' }),
+      const res = await api(`/api/ui/collect/units?app=${app}&mine=1`);
+      const units = ((res?.units ?? []) as UnitIn[]).filter((u) => u.access === 'full' && (app !== 'gmail' || u.kind === 'mailbox') && u.assignee?.provider === 'chatgpt');
+      host.replaceChildren(el('div', { class: 'cn-rt-sub' }, el('b', { text: `모으는 ${what}` }),
         units.length && res.visibility_enforced === true
           ? el('div', { class: 'cn-bd-unitlist' }, ...units.map((u) => unitNode(u, { me, isAdmin: hasScope('admin') }, (id) => id, paint, onChanged)))
-          : el('p', { class: 'cn-bd-note', text: '현재 이 계정으로 모으는 메일함이 없어요.' })));
+          : el('p', { class: 'cn-bd-note', text: `현재 이 계정으로 모으는 ${obj} 없어요.` })));
     } catch {
-      host.replaceChildren(el('p', { class: 'cn-bd-note', text: '메일함 설정을 불러오지 못했어요.' }),
+      host.replaceChildren(el('p', { class: 'cn-bd-note', text: `${what} 설정을 불러오지 못했어요.` }),
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '다시 불러오기', onclick: () => void paint() }));
     }
   };
-  host.replaceChildren(el('p', { class: 'cn-bd-note', text: '메일함 설정을 불러오는 중이에요…' }));
+  host.replaceChildren(el('p', { class: 'cn-bd-note', text: `${what} 설정을 불러오는 중이에요…` }));
   await paint();
 }
 

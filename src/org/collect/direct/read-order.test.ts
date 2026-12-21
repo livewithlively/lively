@@ -24,6 +24,9 @@
 //   M6 목록 실행도 같다      M7 ChatGPT — 주소 도구가 첫 호출 · 다르거나 없으면 검색 0건
 //   ── C ChatGPT 지메일 ──
 //   C1 주소 → 검색 쪽 → 메일마다 → 다 읽음 · 위치 · 본문      C2 쪽 정확히 10 · 11      C3 빈 검색 → 다 읽음      C4 메일 하나 실패 → 못 다 읽음      C5 목록
+//   ── D ChatGPT 슬랙(#6533) ──
+//   D1 Claude 와 같은 호출 · 같은 자료(온 길만 다르다) · 메일함 주소는 묻지 않는다      D2 비공개 대화 — 비공개 검색 · 확인 읽기 한 번      D3 목록 — 모든 종류 · 쪽 끝까지 → «전부»
+//   D4 한 판의 지메일이 남의 메일함이어도 슬랙은 다 읽는다      D5 모양이 다른 결과 → 못 푼 결과 · 위치 그대로      D6 한도에 걸리면 쉬었다 다시
 //   ── S 관문 ──
 //   S1 표에 없는 도구 · 쓰기 도구(읽기 표시가 있어도) → 통로 0건      S2 읽기 표시 없음 → 0건      S3 없는 앱 · 이름 장난(constructor) → 0건
 //   S4 표에 쓰기 낱말이 없다(종전 관문의 낱말 판정)      S5 읽는 순서가 부른 것은 전부 표 안
@@ -117,7 +120,7 @@ const END = "There are no more messages available.\n";
 const MORE = (c: string): string => `There are more messages available. To view the next page, use cursor: \`${c}\`\n`;
 const channelPage = (ref: string, msgs: Array<[ts: string, body: string, replies?: number]>, next?: string) => ({
   messages: [`Channel: #general (${ref})`, "", ...msgs.flatMap(([ts, body, n]) => ["=== Message from Kim <kim@example.com> (U0AAAAAAA1) at x ===", `Message TS: ${ts}`, body,
-    ...(n ? [`Thread: ${n} replies (latest: z)`] : []), ""])].join("\n"), pagination_info: next ? MORE(next) : END,
+    ...(n ? [`> Thread: ${n} replies (latest: z)`] : []), ""])].join("\n"), pagination_info: next ? MORE(next) : END,
 });
 const threadPage = (parent: string, replies: string[], next?: string) => ({
   messages: ["=== THREAD PARENT MESSAGE ===", "From: Kim <kim@example.com> (U0AAAAAAA1)", "Time: x", `Message TS: ${parent}`, "부모", "", "=== THREAD REPLIES (n) ===", "",
@@ -457,6 +460,56 @@ await t("C5 목록 — 주소 도구 하나로 메일함 하나", async () => {
   assert.deepEqual([r.calls.length, l.units, l.calls, l.complete], [1, [{ ref: BOX, name: BOX, kind: "mailbox" }], 1, false]);
 });
 
+// ═══ D ═══
+const cs = (script: Script, units: PlannedUnit[] = [SLACK], mailbox: string | null = null) => play("chatgpt", script, { plan: { ...collect(units), provider: "chatgpt" }, mailbox });
+await t("D1 ChatGPT 슬랙 — Claude 와 같은 도구 · 인자 · 차례 · 같은 자료 · 다 읽음 · 위치 = 구간 끝 · 메일함 주소는 묻지 않는다", async () => {
+  const script: Script = {
+    slack_read_channel: (a) => (a.cursor ? channelPage(CH, [[P1, "부모", 1]]) : channelPage(CH, [[P2, "새 글"]], "c1")),
+    slack_search_public: () => searchPage(CH, [[R1, OLD]]),
+    slack_read_thread: (a) => (a.message_ts === P1 ? threadPage(P1, ["1787194200.111111"]) : threadPage(OLD, [R1])),
+  };
+  const a = await play("claude", script, { plan: collect([SLACK]) }), b = await cs(script);
+  assert.deepEqual(a.tools, ["slack_read_channel", "slack_read_channel", "slack_search_public", "slack_read_thread", "slack_read_thread"], "배선 — 채널 · 검색 · 스레드를 모두 불렀다");
+  assert.deepEqual(b.calls, a.calls);
+  const items = (r: typeof a, via: string) => r.unit(1).items.map((i) => { assert.equal(i.fields?.via, via); return { ...i, fields: { ...i.fields, via: null } }; });
+  assert.deepEqual(items(b, "chatgpt_connector"), items(a, "claude_connector"));
+  assert.deepEqual([b.unit(1).items.length, b.unit(1).complete, b.unit(1).why, b.unit(1).nextCursor, b.unit(1).oldThreads, b.h!.stray], [5, true, null, { ts: UNTIL }, { found: 1, read: 1 }, 0]);
+  assert.ok(b.files.every((f) => String(f.tool_name).startsWith("mcp__codex_apps__slack.slack_")), "원문은 Codex 의 이름으로 남는다");
+});
+await t("D2 비공개 대화 — 비공개 검색으로 · 확인 읽기는 한 번만", async () => {
+  const priv: PlannedUnit = { ...SLACK, kind: "private_channel", search: "private" };
+  const r = await cs({ slack_read_channel: () => channelPage(CH, []), slack_search_public_and_private: () => searchPage(CH, []) }, [priv]);
+  assert.deepEqual([r.tools, r.unit(1).complete], [["slack_read_channel", "slack_search_public_and_private"], true]);
+  const proof = await cs({ slack_read_channel: () => channelPage(CH, [[P1, "부모", 3]], "c1") }, [{ ...PLAIN, kind: "private_channel", proof: true }]);
+  assert.deepEqual(proof.calls, instructed(unitInstruction({ ...PLAIN, kind: "private_channel", proof: true })!));
+});
+await t("D3 목록 — 모든 종류를 쪽 끝까지 → «전부» · 첫 목록을 못 풀면 «전부» 가 아니다", async () => {
+  const row = (id: string, type = "Public Channel"): string => `### #${id.toLowerCase()}\n- **ID:** ${id}\n- **Type:** ${type}\n`;
+  const listing = (script: Script) => play("chatgpt", script, { plan: { mode: "listing", app: "slack", provider: "chatgpt" }, mailbox: null });
+  const r = await listing({ slack_list_user_channels: (a) => (a.cursor ? { result: row("D0BBBBBBB2", "Direct Message") } : { result: `${row("C0AAAAAAA1")}\nUse cursor: "n1"` }) });
+  const [first] = instructed(listingPrompt("slack"));
+  assert.deepEqual(r.calls, [first, [first[0], { ...first[1], cursor: "n1" }]]);
+  const l = harvestListing(r.caps, "slack");
+  assert.deepEqual([l.units.map((u) => [u.ref, u.kind]), l.complete, l.unparsed], [[["C0AAAAAAA1", "channel"], ["D0BBBBBBB2", "dm"]], true, 0]);
+  const odd = await listing({ slack_list_user_channels: () => ({ channels: [{ id: "C0AAAAAAA1" }] }) });
+  assert.deepEqual([odd.appCodes, harvestListing(odd.caps, "slack").complete], [{ slack: "other" }, false]);
+});
+await t("D4 한 판에 지메일과 슬랙 — 메일함이 남의 것이면 지메일만 멈추고 슬랙은 다 읽는다", async () => {
+  const r = await cs({ get_profile: () => ({ email: "other@example.com" }), slack_read_channel: () => channelPage(CH, [[P1, "글"]]) }, [GMAIL, PLAIN], BOX);
+  assert.deepEqual([r.tools, r.appCodes, r.unit(2).reads, r.unit(1).complete, r.unit(1).items.length], [["get_profile", "slack_read_channel"], { gmail: "mailbox" }, 0, true, 1]);
+});
+await t("D5 결과의 모양이 다르면(다른 구현) 못 푼 결과로 남고 읽은 위치를 옮기지 않는다", async () => {
+  const r = await cs({ slack_read_channel: () => ({ messages: [{ ts: P1, text: "글" }], has_more: false }) }, [PLAIN]);
+  const h = r.unit(1);
+  assert.deepEqual([h.reads, h.primaryRead, h.items.length, h.complete, h.unparsed], [1, false, 0, false, 1]);
+  assert.notDeepEqual(h.nextCursor, { ts: UNTIL }, "구간 끝까지 읽은 것으로 적지 않는다");
+});
+await t("D6 한도 — 실측한 문구(ratelimited)를 한도로 알아보고 쉬었다 다시 읽는다", async () => {
+  const LIMITED = 'Error POSTing to endpoint: {"ok":false,"error":"ratelimited"}';
+  const r = await cs({ slack_read_channel: (_a, n) => (n === 1 ? { __err: LIMITED } : channelPage(CH, [[P1, "글"]])) }, [PLAIN]);
+  assert.deepEqual([r.slept, r.stats.retried, r.stop, r.unit(1).complete], [[5_000], 1, null, true]);
+});
+
 // ═══ S ═══
 const gateOf = (apps: Map<string, ChannelApp>, provider: CollectProvider = "claude") => {
   const hit: string[] = [];
@@ -464,7 +517,8 @@ const gateOf = (apps: Map<string, ChannelApp>, provider: CollectProvider = "clau
 };
 await t("S1 표에 없는 도구 · 쓰기 도구는 통로가 «읽기» 라고 해도 닿지 않는다(호출 0건)", async () => {
   for (const [provider, app, tool] of [["claude", "slack", "slack_send_message"], ["claude", "slack", "slack_search_channels"], ["claude", "notion", "notion-update-page"], ["claude", "gmail", "send_message"],
-    ["claude", "gmail", "get_profile"], ["chatgpt", "gmail", "send_email"], ["chatgpt", "gmail", "batch_read_email"], ["chatgpt", "gmail", "read_email_thread"], ["chatgpt", "slack", "slack_read_channel"]] as const) {
+    ["claude", "gmail", "get_profile"], ["chatgpt", "gmail", "send_email"], ["chatgpt", "gmail", "batch_read_email"], ["chatgpt", "gmail", "read_email_thread"], ["chatgpt", "slack", "slack_send_message"],
+    ["chatgpt", "slack", "slack_list_user_conversations"], ["chatgpt", "slack", "slack_list_workspaces"], ["chatgpt", "notion", "notion-fetch"]] as const) {
     const { hit, gate } = gateOf(new Map([[app, { status: "connected", tools: new Set([tool]), readTools: new Set([tool]) }]]), provider);
     const r = await gate.call(app, tool, {});
     assert.deepEqual([hit, r.ok, r.code, gate.stats.calls], [[], false, "blocked", 0], `${provider}/${tool}`);

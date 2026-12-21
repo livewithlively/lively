@@ -43,12 +43,14 @@ await t("J1 일감 — 만들어 읽으면 같다 · 시간 상한의 경계 · 
   assert.deepEqual([j.mailbox, j.timeoutSec], [BOX, 900]);
   const sec = (timeoutSec?: number | null) => directJob({ plan: planOf([SLACK]), timeoutSec }).timeoutSec;
   assert.deepEqual([sec(), sec(null), sec(0), sec(NaN), sec(29), sec(30), sec(3600), sec(3601)], [600, 600, 600, 600, 30, 30, 3600, 3600]);
-  for (const [label, plan, mailbox] of [["메일함 없음", planOf([GMAIL]), null], ["메일함이 주소가 아님", planOf([GMAIL]), "나"], ["빈 단위", planOf([]), BOX], ["ChatGPT 슬랙", planOf([SLACK], "chatgpt"), BOX], ["모르는 앱", { mode: "listing", app: "jira" }, BOX],
+  for (const [label, plan, mailbox] of [["메일함 없음", planOf([GMAIL]), null], ["메일함이 주소가 아님", planOf([GMAIL]), "나"], ["빈 단위", planOf([]), BOX], ["ChatGPT 노션", planOf([{ ...SLACK, app: "notion", ref: "abcdef01-2345-6789-abcd-ef0123456789", kind: "page", connector: "Notion" }], "chatgpt"), BOX], ["모르는 앱", { mode: "listing", app: "jira" }, BOX],
     ["앱 없음", { mode: "listing" }, BOX], ["모르는 제공자", { ...planOf([SLACK]), provider: "gemini" }, BOX], ["단위 주소가 이상함", planOf([{ ...SLACK, ref: "x y" }]), BOX], ["점검 판", { mode: "probe" }, BOX]] as Array<[string, CollectPlan, string | null]>) {
     assert.throws(() => directJob({ plan, mailbox }), label);
     assert.throws(() => readDirectJob(JSON.stringify({ v: 1, plan, mailbox, timeoutSec: 60 })), label);
   }
   for (const bad of ["", "{", "null", "[]", "{}", JSON.stringify({ ...j, v: 2 })]) assert.throws(() => readDirectJob(bad), bad);
+  //  (#6533) ChatGPT 의 슬랙 판은 메일함 주소가 없어도 된다.
+  assert.equal(directJob({ plan: planOf([SLACK], "chatgpt"), mailbox: null }).plan.provider, "chatgpt");
 });
 const CLAUDE_LOGIN = { accessToken: TOKEN, refreshToken: REFRESH, expiresAt: 4102444800000, scopes: ["user:inference"], subscriptionType: "max", rateLimitTier: "x" };
 const GPT_LOGIN = { auth_mode: "chatgpt", OPENAI_API_KEY: "sk-DECOYkey", tokens: { id_token: GPTID, access_token: GPT, refresh_token: GPTREF, account_id: "acc" }, last_refresh: "2020-01-01T00:00:00Z" };
@@ -122,6 +124,20 @@ await t("M2 묶은 프로그램 · ChatGPT 지메일 — 주소 · 검색 · 본
   const h = harvestUnits(readChatgptCaptures(r.read.files), [GMAIL], { plannedAt: 1792144800 }).byUnit.get(2)!;
   assert.deepEqual([h.complete, h.items[0].body], [true, "메일 본문"]);
   assert.deepEqual([JSON.parse(r.start!.login).tokens.access_token, JSON.parse(r.start!.login).tokens.refresh_token], [GPT, ""]);
+});
+await t("M2b 묶은 프로그램 · ChatGPT 슬랙(#6533) — 슬랙 앱의 id 로 도구를 찾아 읽고 «다 읽음» 이 된다 · 같은 이름을 쓰는 남의 앱에는 닿지 않는다", async () => {
+  const SLACK_APP = "asdk_app_69a1d78e929881919bba0dbda1f6436d";
+  const run = (o: Record<string, unknown>) => runBundle({ kind: "codex", job: directJob({ plan: planOf([SLACK], "chatgpt") }), login: GPT_LOGIN,
+    fake: { apps: [{ id: SLACK_APP, runtimeName: "Slack", enabled: true, callable: true }], owners: { slack: SLACK_APP }, listed: ["slack.slack_read_channel", "slack.slack_read_thread", "slack.slack_send_message!"], tools: { slack_read_channel: slackPage }, ...o } });
+  const r = await run({});
+  assert.deepEqual([r.code, r.err, ...short(r.read.summary)], [0, "", "chatgpt", true, null, 1, 1]);
+  assert.deepEqual(r.calls.map((c) => [c.call, c.args]), [["slack.slack_read_channel", { channel_id: CH, oldest: SLACK.since, latest: SLACK.until, limit: 100 }]]);
+  const h = harvestUnits(readChatgptCaptures(r.read.files), [SLACK], { plannedAt: 1792144800 }).byUnit.get(1)!;
+  assert.deepEqual([h.complete, h.nextCursor, h.items[0].body, h.items[0].fields?.via], [true, { ts: SLACK.until }, "한글 본문", "chatgpt_connector"]);
+  const other = await run({ owners: { slack: "connector_other" } });
+  assert.deepEqual([other.calls.length, ...short(other.read.summary)], [0, "chatgpt", false, "tool-missing", 0, 1]);
+  const off = await run({ apps: [] });
+  assert.deepEqual([off.calls.length, off.read.summary?.done, off.read.summary?.code], [0, false, "app-missing"]);
 });
 await t("M3 하네스가 둘째 호출에서 죽으면 요약에 사유가 남고 앞의 원문은 남는다", async () => {
   const r = await runBundle({ kind: "claude", job: directJob({ plan: planOf([SLACK, { ...SLACK, id: 3, ref: "C0BBBBBBB2" }]) }), login: CLAUDE_LOGIN, fake: { ...CLAUDE_FAKE, dieAt: 2 } });

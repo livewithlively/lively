@@ -14,7 +14,7 @@
 //   H14 지메일 펼침은 메시지 단위 · 빈 검색 {} 는 제 모양   H15 부모는 결과가 먼저   H16 바닥 구간에서 못 다 읽으면 «멈춤»
 //   H16b 첫 응답이 상한을 넘으면 원문 없이 그 단위의 구간만 줄인다. 다른 단위와 다른 구간은 손대지 않는다.
 //   K1 한 판에 실을 단위 — 아는 앱·모양 맞는 ref·정한 앱만 · 오래 안 읽은 것부터(같으면 id) · 상한 · 커넥터 이름 고정
-//   K3 (#5999) 제공자마다 실을 수 있는 앱 — ChatGPT 판은 지메일만(슬랙 · 노션 단위 · 확인 읽기는 안 실린다) · 생략하면 종전(Claude)
+//   K3 (#5999 · #6533) 제공자마다 실을 수 있는 앱 — ChatGPT 판은 지메일 · 슬랙(슬랙은 확인 읽기도) · 노션은 안 실린다 · 생략하면 종전(Claude)
 //   Q1 확인 창(G13) — 가장 새 글 5개를 덮는 구간 · 저장된 ts 없음·모르는 앱·모양 밖 ref 는 없음   Q2 확인 지시는 한 번만 작게(쪽·스레드 없음)
 //   Q3 확인 판정(슬랙) — 계획한 창 안 · 같은 좌표·같은 본문(가린 뒤) · 창 밖·빈 본문은 증거 아님   Q3b 노션 — 꾸밈 줄 뺀 서로 다른 줄 3개 이상 · 절반(경계 통과) · 짧으면 증명 불가
 //   Q4 확인 단위 고르기 — 맡은 단위와 겹치면 빼고 · 정한 앱 · 한 판 max 개
@@ -381,16 +381,19 @@ t("K1 한 판에 실을 단위 — 아는 앱·모양 맞는 ref·정한 앱만 
   assert.equal(pickUnitsForRun([A(1, { connector: "엉뚱한 이름" } as never)], { now: NOW })[0].connector, "Slack", "저장된 커넥터 칸을 믿지 않는다");
 });
 
-t("K3 ChatGPT 판은 지메일 단위만 싣는다 · 확인 읽기(슬랙 · 노션)도 없다 · 제공자를 생략하면 Claude 와 같다 · 물려받은 이름은 앱이 아니다", () => {
+t("K3 ChatGPT 판은 지메일 · 슬랙 단위를 싣는다 · 확인 읽기는 슬랙만(노션은 없다) · 제공자를 생략하면 Claude 와 같다 · 물려받은 이름은 앱이 아니다", () => {
   const A = (id: number, app: string, ref: string): AssignedLike => ({ id, app, instance: "", ref, kind: "x", read_at: null, cursor: null, last_item_at: null, from_collector: false });
   const all = [A(1, "slack", "C0AAAAAAA1"), A(2, "gmail", "me@example.com"), A(3, "notion", NOTION.ref), A(4, "constructor", "x")];
   const ids = (provider?: "claude" | "chatgpt") => pickUnitsForRun(all, { now: NOW, ...(provider ? { provider } : {}) }).map((u) => [u.id, u.connector]);
-  assert.deepEqual([ids("chatgpt"), ids("claude")], [[[2, "Gmail"]], [[1, "Slack"], [2, "Gmail"], [3, "Notion"]]]);
+  assert.deepEqual([ids("chatgpt"), ids("claude")], [[[1, "Slack"], [2, "Gmail"]], [[1, "Slack"], [2, "Gmail"], [3, "Notion"]]]);
   assert.deepEqual(ids(), ids("claude"));
   const proof = [{ unit_id: 9, app: "notion", instance: "", ref: NOTION.ref, kind: "page", newest_ts: [] }];
   assert.deepEqual([planProofUnits(proof, [], { provider: "chatgpt" }).length, planProofUnits(proof, []).length], [0, 1]);
-  assert.deepEqual([planAppsOk("chatgpt", { mode: "collect", units: [GMAIL] }), planAppsOk("chatgpt", { mode: "collect", units: [GMAIL, SLACK] }), planAppsOk("claude", { mode: "collect", units: [GMAIL, SLACK] }),
-    planAppsOk("chatgpt", { mode: "listing", app: "gmail" }), planAppsOk("chatgpt", { mode: "listing", app: "slack" }), planAppsOk("claude", { mode: "listing" })], [true, false, true, true, false, false]);
+  const slackProof = [{ unit_id: 8, app: "slack", instance: "T0", ref: "C0AAAAAAA1", kind: "private_channel", newest_ts: ["1787193938.792269"] }];
+  assert.deepEqual(planProofUnits(slackProof, [], { provider: "chatgpt" }), planProofUnits(slackProof, []));
+  assert.deepEqual([planAppsOk("chatgpt", { mode: "collect", units: [GMAIL] }), planAppsOk("chatgpt", { mode: "collect", units: [GMAIL, SLACK] }), planAppsOk("chatgpt", { mode: "collect", units: [SLACK, NOTION] }), planAppsOk("claude", { mode: "collect", units: [GMAIL, SLACK] }),
+    planAppsOk("chatgpt", { mode: "listing", app: "gmail" }), planAppsOk("chatgpt", { mode: "listing", app: "slack" }), planAppsOk("chatgpt", { mode: "listing", app: "notion" }), planAppsOk("claude", { mode: "listing" })],
+    [true, true, false, true, true, true, false, false]);
 });
 t("Q1 확인 창 — 가장 새로 저장된 글 5개를 덮는 작은 구간(첫 ts − 1초 ~ 마지막 ts + 1초) · ts 가 없으면·모르는 앱·모양 밖 ref 는 확인 단위가 없다", () => {
   const base = { id: 7, app: "slack", instance: "T0", ref: "C0AAAAAAA1", kind: "private_channel" };

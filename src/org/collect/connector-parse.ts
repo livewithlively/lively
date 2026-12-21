@@ -102,6 +102,12 @@ export function firstLineTitle(body: string, max = 80): string | undefined {
 
 // ── 슬랙 ─────────────────────────────────────────────────────────────────────
 
+/**
+ * 수집이 부르는 슬랙 읽기 도구 — 두 제공자가 같은 이름을 쓴다. Claude 의 Slack 커넥터(맥 실측 2026-10-16)와 ChatGPT 의 Slack 앱(앱 디렉터리
+ *  `app/read` 실측 2026-12-21 — 다섯 다 있고 «읽기» 표시가 있다). 직접 부르는 관문(direct/access)과 ChatGPT 원문 풀이(chatgpt-parse)가 이 표를 함께 쓴다.
+ */
+export const SLACK_READ_TOOLS = ["slack_list_user_channels", "slack_read_channel", "slack_read_thread", "slack_search_public", "slack_search_public_and_private"] as const;
+
 const SLACK_TS = /^\d{9,11}\.\d{1,6}$/;
 
 /** «Public Channel» 같은 표기 → 단위 종류(unit-plan UNIT_KINDS). */
@@ -153,17 +159,23 @@ function slackAuthor(s: string): { user_id: string | null; user_name: string | n
   return { user_id: m[3], user_name: m[1].trim() || null, email: m[2] ? m[2].toLowerCase() : null };
 }
 
-/** 메시지 몸통(«Message TS:» 다음 줄부터) — 꼬리의 메타 줄(답글 수 · 반응 · 파일)을 떼어 낸다. 본문 중간의 같은 낱말은 남는다. */
+/**
+ * 메시지 몸통(«Message TS:» 다음 줄부터) — 꼬리의 메타 줄(답글 수 · 반응 · 파일)을 떼어 낸다. 본문 중간의 같은 낱말은 남는다.
+ *  꼬리 줄의 꼴이 둘이다: `Thread: 3 replies (latest: …)`(실측 2026-10-16) · 앞에 «> » 가 붙은 `> Thread: 3 replies (latest: …)`(실측 2026-12-21).
+ *  한 글의 꼬리는 한 꼴이다 — 맨 끝 줄의 꼴과 다른 줄은 사람이 쓴 본문으로 남긴다.
+ */
 function slackBody(lines: string[]): { body: string; reply_count: number | null } {
   const rest = [...lines];
   let replies: number | null = null;
+  let quoted: boolean | null = null;
   while (rest.length) {
     const last = rest[rest.length - 1].trim();
     if (last === "") { rest.pop(); continue; }
-    const t = /^Thread:\s*(\d+)\s+repl(?:y|ies)\b/.exec(last);
-    if (t) { replies = Number(t[1]); rest.pop(); continue; }
-    if (/^(Reactions|Files):\s/.test(last)) { rest.pop(); continue; }
-    break;
+    const m = /^(> ?)?(?:Thread:\s*(\d+)\s+repl(?:y|ies)\b|(?:Reactions|Files):\s)/.exec(last);
+    if (!m || (quoted ?? !!m[1]) !== !!m[1]) break;
+    quoted = !!m[1];
+    if (m[2]) replies = Number(m[2]);
+    rest.pop();
   }
   while (rest.length && rest[0].trim() === "") rest.shift();
   return { body: rest.join("\n"), reply_count: replies };
@@ -317,7 +329,7 @@ export function slackTsIso(ts: string): string | undefined {
 }
 
 /** 메시지 → RawItem(connectors/slack.ts toRawItem 과 같은 좌표·칸). threadParentTs 가 있고 자기 ts 와 다르면 답글. */
-export function slackItem(m: SlackMsg, ctx: { instance: string; channel: string; channelName?: string | null; threadParentTs?: string | null }): RawItem {
+export function slackItem(m: SlackMsg, ctx: { instance: string; channel: string; channelName?: string | null; threadParentTs?: string | null; via?: string }): RawItem {
   const parent = ctx.threadParentTs && ctx.threadParentTs !== m.ts ? ctx.threadParentTs : null;
   return {
     type: "message",
@@ -336,7 +348,7 @@ export function slackItem(m: SlackMsg, ctx: { instance: string; channel: string;
       ts: m.ts,
       thread_ts: parent ?? (m.reply_count ? m.ts : undefined),
       reply_count: m.reply_count ?? undefined,
-      via: "claude_connector",
+      via: ctx.via ?? "claude_connector",
     },
   };
 }

@@ -13,13 +13,13 @@ import { api, el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { CLAUDE_CONNECTORS_URL, scanErrorText } from '../lib/claude-connectors.js';
-import {
+import { chatgptWhat,
   aiBrand, aiOffConfirm, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeCollects, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView, withLoginFirst,
   type ConnectAppIn, type RegistrationIn, type RouteIn, type RowBucket,
 } from '../lib/connect-routes-view.js';
 import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
 import { openMeModal } from './me-modal.js';
-import { renderAppClaude, renderChatgptMailUnits } from './connect-board.js';
+import { renderAppClaude, renderChatgptUnits } from './connect-board.js';
 
 export interface ConnectAppStatus extends ConnectAppIn {
   can_register: boolean;
@@ -389,7 +389,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     body.append(acts);
     return null;
   } else if (isChatgptRoute(r)) {
-    // ChatGPT에 연결해 둔 지메일은 [모으기 시작]을 눌러 도우미가 범위와 첫 수집을 확인한다.
+    // ChatGPT에 연결해 둔 지메일 · 슬랙은 [모으기 시작]을 눌러 도우미가 범위와 첫 수집을 확인한다.
     if (memberOffRoute(r)) { body.append(el('div', { class: 'cn-rt-acts' }, turnOnBtn(a, r, ctx.reload))); return null; }
     if (r.state === 'off') return null;
     const ai = aiBrand(r);
@@ -410,8 +410,9 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
         }
       }
       if (r.state === 'connected' && routeCollects(r)) {
-        if (ctx.aiVia) acts.appendChild(btn('지메일 모으기 시작', () => ctx.aiVia!('chatgpt'), true));
-        else body.append(el('p', { class: 'cn-rt-bl', text: '데스크톱 앱의 가져오기에서 지메일 수집을 켤 수 있어요.' }));
+        const what = chatgptWhat(r, a.label);
+        if (ctx.aiVia) acts.appendChild(btn(`${what} 모으기 시작`, () => ctx.aiVia!('chatgpt'), true));
+        else body.append(el('p', { class: 'cn-rt-bl', text: `데스크톱 앱의 가져오기에서 ${what} 수집을 켤 수 있어요.` }));
       }
       acts.appendChild(refreshBtn(ctx.reload, 'chatgpt'));
     }
@@ -419,7 +420,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     if (r.state === 'collecting') {
       const units = el('div');
       body.append(units);
-      return () => { void renderChatgptMailUnits(units, ctx.reload); };
+      return () => { void renderChatgptUnits(units, r.ai_app === 'slack' ? 'slack' : 'gmail', ctx.reload); };
     }
     return null;
   } else if (r.kind === 'ai') {

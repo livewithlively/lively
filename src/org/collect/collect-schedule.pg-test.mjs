@@ -533,7 +533,7 @@ try {
       const slack = await makeUnit(CH(60), A);
       const gmail = await makeUnit(mail(A), A, { app: "gmail", provider: "chatgpt" });
       const invalid = await makeUnit(mail(B), B, { app: "gmail", provider: "chatgpt" });
-      await makeUnit(CH(61), C, { provider: "chatgpt" });
+      await makeUnit(NOTION_REF, C, { app: "notion", provider: "chatgpt" });   // ChatGPT 로 모을 줄 모르는 앱
       await itemsPool.query(`UPDATE collect_unit SET ref=$2 WHERE id=$1`, [invalid.id, INVALID_MAIL_REF]);
       await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [slack.id, new Date(NOW)]);
       await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [gmail.id, new Date(NOW - 60_000)]);
@@ -545,7 +545,7 @@ try {
 
       await setSwitch(true);
       r = await tick();
-      chk("R13b 유효한 지메일만 추가하고 같은 구성원의 두 경로 중 더 오래 기다린 쪽 하나만 실행한다",
+      chk("R13b 모을 줄 아는 앱의 유효한 단위만 추가하고 같은 구성원의 두 경로 중 더 오래 기다린 쪽 하나만 실행한다",
         r.due_units === 2 && r.due_members === 1 && r.attempts.join() === chatgpt && r.started.length === 1, JSON.stringify(r));
       r = await tick({ running: [A] });
       chk("R13c 이미 도는 구성원은 두 제공자 모두 시작하지 않는다",
@@ -592,6 +592,32 @@ try {
       chk("R13h 구성원이 지메일 수집을 끈 제공자만 빠지고 클로드 주기는 이어진다",
         beforeOff.attempts.join() === chatgpt && r.due_units === 1 && r.attempts.join() === claude && r.started.length === 1,
         JSON.stringify({ beforeOff, after: r }));
+
+      //  (#6533) 슬랙 — ChatGPT 로 본 대화의 때가 되면 ChatGPT 판을 띄운다. 끄면(가져오기) 빠진다.
+      sched._resetCollectScheduleForTest();
+      const viaGpt = await makeUnit(CH(62), C, { provider: "chatgpt" });
+      await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [viaGpt.id, new Date(NOW - 60_000)]);
+      const slackOn = await tick();
+      await setMemberAiRoute(C, "slack", "chatgpt", false);
+      const slackOff = await tick();
+      chk("R13i ChatGPT 로 본 슬랙 대화도 그 제공자의 판으로 띄운다 · 본인이 그 길을 끄면 빠진다",
+        slackOn.attempts.includes(`${C}:chatgpt`) && !slackOff.attempts.some((x) => x.startsWith(`${C}:`)), JSON.stringify({ slackOn, slackOff }));
+
+      //  확인 대기만 있는 사람(ChatGPT 로만 본 비공개 대화) — 맡은 단위가 없어도 ChatGPT 판을 띄운다.
+      sched._resetCollectScheduleForTest();
+      const { requestProof } = await import(`${DIST}/org/collect/unit-proof.js`);
+      const priv = await makeUnit(CH(63), A, { state: "candidate" });
+      await itemsPool.query(`UPDATE collect_unit SET kind='private_channel', visibility='viewers' WHERE id=$1`, [priv.id]);
+      await store.storeUnitItems(priv.id, [{ type: "message", provenance: { category: "messenger", system: "slack", instance: TEAM, external_id: `${CH(63)}:1787300100.000100` },
+        title: "이미 모인 글", body: "이미 모인 글", fields: { ts: "1787300100.000100" } }], { member: A });
+      await store.recordUnitListing({ member: B, app: "slack", connector: "Slack", instance: TEAM, provider: "chatgpt", items: [{ ref: CH(63), kind: "private_channel", name: "#p" }], verified: false });
+      await requestProof(B, [priv.id]);
+      const proofOn = await tick();
+      await setSwitch(false);
+      const proofOff = await tick();
+      chk("R13j ★ 확인 대기만 있는 구성원도 그 대화를 본 제공자(ChatGPT)의 판으로 띄운다 · 스위치가 꺼지면 띄우지 않는다",
+        proofOn.attempts.includes(`${B}:chatgpt`) && !proofOn.attempts.includes(`${B}:claude`) && proofOn.proof_members >= 1 && !proofOff.attempts.some((x) => x.startsWith(`${B}:`)),
+        JSON.stringify({ proofOn, proofOff }));
     } finally {
       await setSwitch(config.collect_chatgpt_enabled);
     }

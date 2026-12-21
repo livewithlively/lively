@@ -133,8 +133,8 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
   //  길은 출시 스위치가 켜진 워크스페이스에만 나가지만 스킬은 모두에게 간다(잠긴 스킬은 스위치를 모른다) — 길이 없으면 본문 0절이 그렇게 말하고 돌아간다.
   {
     id: "liv-connect-chatgpt", source: "chatgpt-connector", label: "ChatGPT 에 앱 연결하기",
-    summary: "내 ChatGPT 계정으로 지메일을 연결하고 모읍니다.",
-    description: "구성원의 ChatGPT 계정에 지메일을 연결한다. 서버가 수집을 허용하면 같은 계정으로 모을 메일함을 확인하고 처음 수집을 시작한다. 트리거 «ChatGPT 로 연결해 줘» / «ChatGPT 에 지메일 연결».",
+    summary: "내 ChatGPT 계정으로 지메일 · 슬랙을 연결하고 모읍니다.",
+    description: "구성원의 ChatGPT 계정에 지메일이나 슬랙을 연결한다. 서버가 수집을 허용하면 같은 계정으로 모을 메일함 · 대화를 확인하고 처음 수집을 시작한다. 트리거 «ChatGPT 로 연결해 줘» / «ChatGPT 에 지메일 연결» / «ChatGPT 에 슬랙 연결».",
   },
 ];
 

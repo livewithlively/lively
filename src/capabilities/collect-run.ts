@@ -20,7 +20,7 @@ import {
 } from "../sessions/session-memory-policy.js";
 
 const startInput = {
-  provider: z.enum(["claude", "chatgpt"]).optional().describe("어느 중앙 AI 계정에 연결된 앱을 읽을지 선택한다. 생략하면 Claude. ChatGPT는 지메일 목록·수집을 직접 호출한다"),
+  provider: z.enum(["claude", "chatgpt"]).optional().describe("어느 중앙 AI 계정에 연결된 앱을 읽을지 선택한다. 생략하면 Claude. ChatGPT는 지메일·슬랙의 목록·수집을 모델 없이 직접 호출한다"),
   mode: z.enum(["probe", "listing", "collect"]).optional().describe(
     "실행 종류 — probe(기본, 점검: 앱마다 읽기 도구를 작게 한 번) · listing(그 사람 커넥터로 볼 수 있는 대화·페이지·메일함 목록을 훑어 " +
     "수집 단위 표에 «볼 수 있는 구성원» 으로 올린다 — 새 단위는 후보) · collect(그 사람이 지금 담당인 수집 중 단위를 읽어 자료로 넣고 읽은 위치를 옮긴다). " +
@@ -48,8 +48,8 @@ const collectRunStart: Capability = {
   name: "collect_claude_run",
   title: "수집 실행 띄우기(내 AI 계정)",
   description:
-    "내 중앙 AI 계정에 연결한 앱을 읽는 수집 실행을 한 판 띄운다. provider를 생략하면 Claude(Slack·Notion·Gmail), chatgpt면 Gmail이다. " +
-    "로컬 직접 수집은 ChatGPT 지메일과 워크스페이스에서 직접 읽기를 고른 Claude에서 허용된 읽기 도구를 부른다. Claude의 기존 실행도 읽기만 허용한다. " +
+    "내 중앙 AI 계정에 연결한 앱을 읽는 수집 실행을 한 판 띄운다. provider를 생략하면 Claude(Slack·Notion·Gmail), chatgpt면 Gmail·Slack이다. " +
+    "모델 없이 부르는 직접 수집은 ChatGPT(지메일·슬랙)와 워크스페이스에서 직접 읽기를 고른 Claude에서 허용된 읽기 도구를 부른다. Claude의 기존 실행도 읽기만 허용한다. " +
     "바로 run_id 를 돌려준다 — 상태는 collect_claude_run_get. 한 사람에 한 번에 하나. " +
     "mode listing(app 필수)은 볼 수 있는 대화·페이지·메일함 목록을 수집 단위 표에 올리고, mode collect 는 지금 담당인 단위를 읽어 자료로 넣는다. " +
     "이미 자료가 모인 비공개 단위(공개범위가 «모두» 가 아닌 단위 · 메일함 제외)는 목록만으로 열리지 않고 «확인 대기» 로 남는다 — 다음 mode collect " +
@@ -155,7 +155,7 @@ const collectRunStatsCap: Capability = {
   description:
     "Claude 커넥터 수집 실행(collect_claude_run)의 지표 — 기간 안 실행 수 · 실패율 · 실패 사유별 건수 · 최고 메모리(중앙값·상위 25%·상위 5%·최대) · " +
     "상한의 90% 를 넘은 실행 · 메모리 탓일 수 있는 실패(강제 종료·끝 신호 없이 사라짐) · 걸린 시간 · 비용 · 날짜별 추이 · 최근 실행 목록, " +
-    "그리고 지금 수집 세션 크기(상한·예약)와 그 출처 · 표본 10회 이상이면 크기 추천. 크기는 collect_session_policy_set 으로 바꾼다. " +
+    "그리고 지금 수집 세션 크기(상한·예약)와 그 출처 · 표본 10회 이상이면 크기 추천 · Claude 수집 방식(runner.value = model · direct). 크기와 방식은 collect_session_policy_set 으로 바꾼다. " +
     "원문·결과 문장은 싣지 않는다. 관리자만. REST 등가: GET /api/ui/collect/claude-run-stats?days=&tz=&recent=.",
   scope: "admin",
   input: statsInput,
@@ -176,13 +176,16 @@ const collectRunStatsCap: Capability = {
     const tz = tzOf(input.tz);
     const until = new Date();
     const since = new Date(until.getTime() - days * 86400_000);
-    const [{ stats, recent, truncated }, policy] = await Promise.all([
+    const [{ stats, recent, truncated }, policy, runner] = await Promise.all([
       collectRunStats({ since, until, tz, recent: input.recent ?? 50 }),
       getCollectSessionPolicyView(),
+      getClaudeCollectRunner(),
     ]);
     return {
       window: { since: since.toISOString(), until: until.toISOString(), days, tz },
       policy: { ...policy, defaults: DEFAULT_COLLECT_SESSION_POLICY, bounds: POLICY_BOUNDS },
+      //  (#6533) Claude 로 모으는 방법(화면의 «수집 방식» 칸) · 이 서버에 직접 부르기를 돌릴 자리가 있나.
+      runner: { value: runner, can_direct: directCollectionAvailable() },
       stats, recent, truncated,
     };
   },

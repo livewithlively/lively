@@ -34,6 +34,7 @@ import { registrationEditable } from "../org/connect-unregister.js";
 import { chatgptCollectEnabled, memberAiConnectorsPolicy, listMemberAiConnectors, type AiConnectorStatus } from "../org/store/member-ai-connectors.js";
 import { connectorOfApp } from "../org/collect/connector-names.js";
 import { chatgptLoginOf, chatgptWorkAppOfKey } from "../org/collect/chatgpt-apps.js";
+import { collectsApp } from "../org/collect/collect-plan.js";
 import { listMemberSecretsPublic, memberOwner } from "../org/credentials/member-secret-store.js";
 import { GITHUB_TOKEN_KIND, isGithubAppToken, pickGithubSlot } from "../org/credentials/github-token-source.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
@@ -64,8 +65,8 @@ interface AppSpec {
    *  app = 라이블리 앱(OAuth 앱 · 공식 API) · aiApp = 구성원 Claude 커넥터로 모으는 앱 키(수집은 슬랙·지메일·노션만 — web/lib/claude-connectors CLAUDE_COLLECT_APP_KEYS)
    *  · token = 개인 토큰·API 키.
    *  · chatgptApp = (#5999) 구성원 ChatGPT 계정에 연결해 둔 앱으로 잇는 길의 앱 키 — **ChatGPT 길을 여는 앱 표가 이 칸이다.**
-   *    구글(gmail), 아웃룩, 원드라이브, 드롭박스에 제공한다: 슬랙 · 노션은 라이블리 앱 길이 기본이라 ChatGPT 길을 더해도 얻는 것이 없고(상민 2026-12-14),
-   *    구글은 라이블리 앱이 준비 중인 워크스페이스에서 AI 계정 길이 유일한 길이다. 출시 스위치가 켜진 워크스페이스에서만 길이 나간다.
+   *    슬랙(2026-12-21 상민), 구글(gmail), 아웃룩, 원드라이브, 드롭박스에 제공한다. 까닭은 org/connect-ai-off.ts 의 표에 있다. 출시 스위치가 켜진
+   *    워크스페이스에서만 길이 나간다.
    *  ★ aiApp · chatgptApp 은 여기 손으로 적지 않는다 — org/connect-ai-off.ts 의 AI_ROUTE_APPS 에서 온다(aiRoutes). 구성원이 끈 길을
    *    수집 단위에 맞추는 쪽(담당 판정 · 수집 실행)이 같은 표를 읽는다: 두 벌이면 화면은 «꺼 둠» 인데 그 사람 메일함은 계속 모인다.
    */
@@ -365,7 +366,8 @@ export function routeFactsOf(
     f.chatgpt = {
       aiApp: spec.routes.chatgptApp, policy: ctx.aiPolicy, mine: chatgptStatusOf(ctx.chatgpt.mine, spec.routes.chatgptApp),
       login: ctx.chatgpt.login ?? null, connectUrl: chatgptWorkAppOfKey(spec.routes.chatgptApp)?.installUrl ?? null,
-      canRead: ctx.chatgpt.canRead === true, collecting: ctx.chatgpt.assigned?.has(spec.routes.chatgptApp) === true,
+      //  모을 줄 아는 앱(지메일 · 슬랙)에만 — 연결 확인까지만 하는 앱(아웃룩 · 원드라이브 · 드롭박스)에 «수집 가능» 을 싣지 않는다.
+      canRead: ctx.chatgpt.canRead === true && collectsApp("chatgpt", spec.routes.chatgptApp), collecting: ctx.chatgpt.assigned?.has(spec.routes.chatgptApp) === true,
       ...(ctx.memberOff?.chatgpt ? { memberOff: ctx.memberOff.chatgpt } : {}),
     };
   }
@@ -555,7 +557,7 @@ type MeRouteSetInput = z.infer<z.ZodObject<typeof meRouteSetInput>>;
  *  ⚠ 사실만 말한다(격리 리뷰 2026-12-15) — AI 는 이 글을 사람에게 그대로 전한다.
  *   · 모으는 것의 이름: 구글의 `ai` 길은 지메일만 모은다 → «구글(Gmail)». 앱과 모으는 것이 같으면 앱 이름만.
  *   · 모으는 길(AI_ROUTE_COLLECTS)이어도 «다시 모은다» 고 단정하지 않는다 — 켠 뒤의 길은 연결 전 · 다시 로그인일 수도 있다.
- *   · ChatGPT 지메일은 워크스페이스에서 읽을 수 있고 본인이 켠 단위를 그 계정이 맡아야 모은다.
+ *   · ChatGPT 의 지메일 · 슬랙은 워크스페이스에서 읽을 수 있고 본인이 켠 단위(메일함 · 대화)를 그 계정이 맡아야 모은다.
  * @param connector 그 길이 모으는 것의 이름(커넥터 이름 표) — 앱 이름과 같은 것이면 null.
  */
 export function memberRouteReenabledWarning(label: string, provider: "claude" | "chatgpt", connector: string | null = null,
@@ -567,7 +569,7 @@ export function memberRouteReenabledWarning(label: string, provider: "claude" | 
   const undo = `원하지 않으시면 가져오기에서 다시 끌 수 있어요.`;
   if (provider === "chatgpt" && canCollect && !connectionOnly) {
     return `${head}. ${tell}: «꺼 두셨던 ${what}의 ${ai} 계정 연결을 다시 켰어요. ` +
-      `${ai} 계정에 연결돼 있고 모으도록 켠 지메일을 이 계정이 맡으면 이어서 모아요. ${undo}»`;
+      `${ai} 계정에 연결돼 있고 모으도록 켠 곳을 이 계정이 맡으면 이어서 모아요. ${undo}»`;
   }
   return canCollect && !connectionOnly
     ? `${head} — 이 사람의 ${ai} 계정에 ${what} 연결이 살아 있으면 그 계정으로 다시 모은다(연결 전 · 다시 로그인이 필요한 상태면 그것부터다 — org_connect_status 로 본다). ` +
@@ -613,7 +615,7 @@ const meConnectRouteSet: Capability = {
     }
     const warn = input.enabled && changed;
     const connectionOnly = !!spec.routes.connectionOnly;
-    const canCollect = provider === "claude" || (warn && await memberAiConnectorsPolicy() === "allowed"
+    const canCollect = provider === "claude" || (warn && collectsApp("chatgpt", unitApp) && await memberAiConnectorsPolicy() === "allowed"
       && await import("../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable())
       && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source", { fresh: true })).catch(() => false));
     const warning = warn ? memberRouteReenabledWarning(spec.label, provider, unitApp === app || connectionOnly ? null : connectorOfApp(unitApp), canCollect, connectionOnly) : null;
