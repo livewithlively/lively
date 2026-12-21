@@ -18,7 +18,7 @@ import {
   parseResource, provenMember, toolsOfCapability, withinPlace, type AccessKind,
 } from "./access-spec.js";
 import { mayWrite, normalizeWrites } from "./agent-spec.js";
-import { ceilingOf, grantableTools } from "./ceiling.js";
+import { ceilingOf, grantableTools, OUTSIDE_WRITE } from "./ceiling.js";
 import { agentById, loadRun, setOutput, type RunRow } from "./run-store.js";
 import type { Row } from "./service.js";
 
@@ -138,6 +138,9 @@ async function weigh(run: RunRow, agent: Row, capability: string, resource: stri
   const can = await grantableTools();
   const kind = kindOfAccess(capability, resource, (t) => can.has(t));
   if (!kind) return deny("not_delegable", `'${capability}' 은(는) 이 길로 청할 수 없습니다. 관리 설정 · 비밀번호 · 보내기는 사람이 직접 합니다`);
+  if (run.identity.kind === "member" && (kind === "external_write" || capability === OUTSIDE_WRITE)) {
+    return deny("personal_run", "본인 권한으로 도는 1:1 대화에서는 바깥 채널에 글을 쓰지 않습니다. 보낼 글을 답으로 드리면 본인이 올리거나, 그 채널에서 다시 부탁할 수 있습니다");
+  }
   const ceiling = await ceilingOf(agent, run);
   if (toolsOfCapability(capability).some((t) => ceiling.forbidden.has(t))) return deny("forbidden", "이 워크스페이스가 이 에이전트에게 금지한 일입니다");
   const name = String(agent.name), by = `«${name}»${josa(name, "이", "가")}`, me = run.requesterMember;

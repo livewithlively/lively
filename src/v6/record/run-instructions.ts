@@ -56,8 +56,12 @@ export function composeInstructions(o: RunInstructionsInput): string {
     ...(o.agent.instructions_md?.trim() ? [`## 일하는 방식\n${o.agent.instructions_md.trim()}`] : []),
     placeSection(o),
     ACCESS_SECTION,
-    ["## 남기기", "- 무엇을 하기로 정했으면 decision_record, 잰 값은 metric_point_record, 사람에게 물을 것은 question_raise 로 적는다.",
-      "- 네 역할 · 손발 · 리듬을 바꾸고 싶으면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n"),
+    //  본인 권한으로 도는 대화에는 기록 도구가 없다(ceiling) — 없는 도구를 쓰라고 하지 않는다.
+    o.identity === "member"
+      ? "## 남기기\n- 이 대화에서 읽은 것은 이 사람만 보는 자료일 수 있다. 네 기록(결정 · 질문 · 지표)에는 적지 않고 답으로만 전한다."
+      : ["## 남기기", "- 무엇을 하기로 정했으면 decision_record, 잰 값은 metric_point_record, 사람에게 물을 것은 question_raise 로 적는다.",
+        ...(o.audience.scope === "person" ? ["- 1:1 대화에서 들은 개인 이야기는 기록에 옮기지 않는다. 기록은 다른 구성원도 본다."] : []),
+        "- 네 역할 · 손발 · 리듬을 바꾸고 싶으면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n"),
   ].join("\n\n");
   const parts = [head];
   let left = Math.min(OPENINGS_MAX, Math.max(0, RUN_INSTRUCTIONS_MAX - head.length - 200));

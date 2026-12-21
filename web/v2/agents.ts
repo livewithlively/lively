@@ -734,9 +734,10 @@ function beliefDrawer(b: J, onClose: () => void): HTMLElement {
 }
 
 async function renderAgent(host: HTMLElement, key: string, params: URLSearchParams): Promise<void> {
-  const [o, inbox] = await Promise.all([api(`/api/ui/record/agents/${encodeURIComponent(key)}`), api('/api/ui/record/inbox').catch(() => ({ to_judge: [], others: [] }))]);
+  const [o, inbox, access] = await Promise.all([api(`/api/ui/record/agents/${encodeURIComponent(key)}`), api('/api/ui/record/inbox').catch(() => ({ to_judge: [], others: [] })), loadAccess(key)]);
   const a = o.agent;
-  const mine: J[] = mineFor(inbox, a.key);
+  //  권한 요청이 앞이다 — 에이전트가 그 답을 기다리며 멈춰 있다.
+  const mine: J[] = [...access.pending.map((x) => ({ kind: 'access', title: x.title })), ...mineFor(inbox, a.key)];
   const tab = TABS.some((t) => t.key === params.get('tab')) ? String(params.get('tab')) : 'overview';
   const base = `#/agents/${encodeURIComponent(key)}`;
   const tabTo = (t: string): void => go(`${base}${t === 'overview' ? '' : `?tab=${t}`}`);

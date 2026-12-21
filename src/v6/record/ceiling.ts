@@ -3,7 +3,8 @@
 //   늘 켜진 것      기록 도구(에이전트가 자기 일을 적는다 — 판정을 거친다) · 사람에게 묻는 도구(권한 청하기 · 고르기)
 //   그 에이전트의 손발  관리자 · 책임자가 정한 것(agent.tools) 가운데 지금도 고를 수 있는 것
 //   배정된 도구     워크스페이스가 그 신원에게 «필수» · «기본 켬» 으로 배정한 것(org_harness_rule)
-//   본인과의 1:1    그 사람의 자료를 읽는 도구(그 사람의 권한으로 읽는다)
+//   본인과의 1:1    그 사람의 자료를 읽는 도구(그 사람의 권한으로 읽는다). 대신 여럿이 보는 곳에 적는 도구는 뺀다 — 에이전트의 기록에 적는 것 · 바깥 채널에 쓰는 것.
+//                그 사람만 보는 자료를 읽는 실행이라, 적는 순간 다른 사람에게 보인다. 라이블리에 적는 것은 그 에이전트의 손발에 있는 도구로만 한다
 //   허용받은 것     이 실행 · 이 대화에 살아 있는 허용
 //   뺀다          금지된 결정 유형에 묶인 도구 · 워크스페이스가 금지한 도구 — 다른 모든 것보다 앞선다
 import { agentToolNames } from "./agent-run.js";
@@ -17,6 +18,9 @@ export const PERSONAL_READ_TOOLS: readonly string[] = [
   "knowledge_search", "knowledge_get", "knowledge_grep", "knowledge_list", "category_list", "category_get", "source_list", "source_get", "source_tree",
   "project_list_v6", "project_get_v6", "project_search", "project_grep", "task_detail_v6", "project_comments_v6", "activity_list", "team_list", "team_get", "whoami",
 ];
+
+/** 바깥 앱의 채널에 글을 쓰는 도구 — 본인 권한으로 도는 1:1 실행에는 어떤 허용으로도 열리지 않는다(허용은 관리자가 하는데, 새는 것은 그 사람의 자료다). */
+export const OUTSIDE_WRITE = "bridge_post";
 
 /** 손발로 고를 수 있는 도구 이름 — 에이전트 설정이 받는 목록과 같다(관리 · 비밀번호 · 앱 문맥 도구는 없다). */
 export async function grantableTools(): Promise<Set<string>> {
@@ -34,14 +38,15 @@ export interface Ceiling {
 }
 
 export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "conversationId" | "agentId" | "requesterKey" | "identity" | "requesterMember">): Promise<Ceiling> {
-  const [{ RECORD_MCP_TOOL_NAMES }, { toolRulesOf }, { liveGrants }] = await Promise.all([
+  const [{ RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS }, { toolRulesOf }, { liveGrants }] = await Promise.all([
     import("../../capabilities/record-spec.js"), import("../../org/store/harness-rules.js"), import("./access.js")]);
   const personal = run.identity.kind === "member";
   const [can, denied, agentRules, personRules, grants] = await Promise.all([
     grantableTools(), forbiddenToolsOfAgent(String(agent.key)), toolRulesOf({ agent: String(agent.key) }),
     personal ? toolRulesOf({ member: run.identity.memberId }) : Promise.resolve({ on: [] as string[], forbid: [] as string[] }), liveGrants(run)]);
-  const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid]);
-  const base = new Set<string>([...RECORD_MCP_TOOL_NAMES, ...ALWAYS_TOOLS,
+  const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid, ...(personal ? [OUTSIDE_WRITE] : [])]);
+  const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name));
+  const base = new Set<string>([...RECORD_MCP_TOOL_NAMES.filter((t) => !personal || reads.has(t)), ...ALWAYS_TOOLS,
     ...(Array.isArray(agent.tools) ? (agent.tools as string[]) : []).filter((t) => can.has(t)),
     ...[...agentRules.on, ...personRules.on].filter((t) => can.has(t)),
     ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : []),

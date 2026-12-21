@@ -7,6 +7,7 @@
 //
 //  사양 엣지 표(행 = 확인 하나 이상)
 //   P1 따로 고르지 않은 채널 요청 → 기본 에이전트 · 에이전트 신원 · 답은 그 자리 · 같은 설정이면 같은 판   P2 고른 에이전트 · 없는 것 · 멈춘 것
+//   P7 본인 권한으로 도는 1:1 — 여럿이 보는 곳에 적는 도구(에이전트의 기록 · 바깥 채널)가 없다 · 손발에 있어도 · 관리자에게 청해도 열리지 않는다
 //   P3 1:1 대화 — 동의 없음(에이전트 신원) · 동의함(그 사람 신원) · 이메일만 맞음(개인으로 못 부름) · 여럿이 보는 자리를 개인이라 주장(거절)
 //   P4 남의 워크스페이스 · 남의 실행 번호 · 대화가 다름 · 닫힌 실행 · 꺼진 워크스페이스 → 돌지 않는다
 //   P5 맡길 수 있는 사람 — 관계 밖 · 떠난 사람 · 가입 전 동료 · 다른 조직 · 부를 수 없는 앱 · 만든 사람이 떠난 정기 업무
@@ -180,6 +181,14 @@ try {
   await inW(W1, async () => setPersonalUse(Number((await itemsPool.query(`SELECT id FROM agent WHERE key='liv'`)).rows[0].id), "u1", true));
   const p3c = await open({ audience: D1, conv: "d1" });
   chk("P3 1:1 · 동의함 — 그 사람 신원 · 그 사람이 읽는 도구가 더해진다 · 쓰는 도구는 손발에 있는 것만", p3c.r.ok && J(p3c.r.policy.identity) === J({ kind: "member", memberId: "u1" }) && p3c.r.policy.tools.includes("source_get") && !p3c.r.policy.tools.includes("knowledge_save"), p3c.r.policy?.tools);
+  await define(W1, { key: "liv", tools: ["knowledge_search", "knowledge_get", "knowledge_grep", "bridge_post"] });
+  const p7 = await open({ audience: D1, conv: "d7" }), p7ch = await open({ conv: "c70" }), p7tok = await token(p7.id);
+  const p7ask = await inW(W1, () => P.authorize({ runId: p7.id, actorRef: U1, capability: "bridge_post", resource: "bridge:team/C0TEAM0001", audience: D1, reason: "올려 달라고 했습니다" }));
+  const p7rec = await rest(p7tok, "POST", "/api/ui/record/questions", { question: "비공개 본문의 내용", reason: "x" });
+  await define(W1, { key: "liv", tools: ["knowledge_search", "knowledge_get", "knowledge_grep"] });
+  chk("★ P7 본인 권한으로 도는 1:1 — 에이전트의 기록 · 바깥 채널에 적는 도구가 없다(읽는 도구는 있다) · 청해도 열리지 않는다 · 채널의 실행에는 있다",
+    p7.r.policy.identity.kind === "member" && p7.r.policy.tools.includes("decision_get") && !["decision_record", "question_raise", "belief_propose", "agent_define", "bridge_post"].some((t) => p7.r.policy.tools.includes(t))
+    && p7ask.effect === "deny" && p7ask.code === "personal_run" && p7rec.status === 403 && ["decision_record", "bridge_post"].every((t) => p7ch.r.policy.tools.includes(t)) && /답으로만 전한다/.test(p7.r.policy.instructions) && !/decision_record/.test(p7.r.policy.instructions), [p7rec, p7ch.r.policy?.tools?.filter((t) => /decision_rec|bridge/.test(t)), p7.r.policy.instructions.slice(-420)]);
   const p3ch = await open();
   chk("★ P3 동의했어도 채널에서는 에이전트 신원이다", p3ch.r.ok && p3ch.r.policy.identity.kind === "agent", p3ch.r.policy?.identity);
   const p3m = await open({ actor: U1_MATCHED, audience: D1, conv: "d1", mode: "personal" }), p3ms = await open({ actor: U1_MATCHED, audience: D1, conv: "d1", mode: "shared" });

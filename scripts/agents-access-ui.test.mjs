@@ -84,6 +84,7 @@ ok(calls.size >= 11 && [...calls].every((c) => routes.has(c)), "W 화면이 부�
 const need = ["GET /api/ui/record/access", "POST /api/ui/record/access/decide", "POST /api/ui/record/access/revoke", ...["account", "personal-use", "assets"].map((x) => `GET /api/ui/record/agents/:x/${x}`), ...["account", "account/consent", "account/revoke", "personal-use"].map((x) => `POST /api/ui/record/agents/:x/${x}`), "GET /api/ui/org/harness-rules", "POST /api/ui/org/harness-rules"];
 ok(need.every((c) => calls.has(c)), "W 보기 · 판정 · 거두기 · 계정 · 동의 · 배정을 모두 부른다", need.filter((c) => !calls.has(c)));
 ok(/access\.pending\.map\(\(x\) => accessCard\(x, redraw\)\)/.test(APP) && /grantList\(access\.grants, redraw, true\)/.test(APP) && /\+ access\.pending\.length/.test(APP), "W 판정함에 요청과 허용이 서고 · 목록의 숫자가 요청까지 센다");
+ok(/access\.pending\.map\(\(x\) => \(\{ kind: 'access', title: x\.title \}\)\), \.\.\.mineFor/.test(APP) && /access: '권한 요청'/.test(read("web/lib/agents-model.ts")), "W 에이전트 화면의 «내 차례» 가 권한 요청을 센다");
 ok(["grantsTile(o, redraw)", "personalUseTile(o)", "accountTile(o, members, redraw)", "assetsTile(o)"].every((x) => APP.includes(x)), "W 설정에 네 칸이 선다");
 ok(/a\.default \? \[\] : \['retired'\]/.test(APP) && !/지시 · 스킬 · 훅은 조직 하네스 그대로예요/.test(APP), "W 기본 에이전트는 진짜 카드로 보이고 · 물러나게 하는 단계를 고를 수 없다");
 ok(!/account_owner|sponsor_member/.test(UI), "W 계정 칸이 책임자를 바꾸지 않는다");
