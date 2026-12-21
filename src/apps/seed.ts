@@ -55,9 +55,12 @@ const realSeedDeps: SeedDeps = { getApp, installLoadedApp, setAppBuiltinVersion,
 // 은퇴한 빌트인 앱(#4554) — 패키지를 제품에서 뺀 앱. 패키지 폴더를 지우는 것만으로는 이미 설치된 워크스페이스에 그대로 남는다
 //  (시더는 있는 폴더만 돌고, 제거 verb 는 builtin 을 막는다). 그래서 뺀 앱은 여기 적고 시더가 회수한다.
 //   · hello(「안녕 앱」) — 앱이 어떻게 도는지 보여 주던 예시 앱(원준 2026-10-04 "안녕앱은 그냥 지워버려줘").
+//   · inbox(「확인할 것」, #6578) — 앱이라는 개념으로 있을 이유가 없다. 화면(#/inbox)은 홈의 종이 여는 OS 표면으로 남는다(web/v2/shell-surfaces.ts).
+//     알림은 앱이 아니라 알림 표(org_app_notification)에 산다 — 외래키가 없고 회수 코어(remove-run.ts)가 건드리지 않아 이력은 그대로다
+//     (seed-retire-inbox.pg-test.mjs). 워크스페이스가 꺼 둔(enabled false) 행도 같은 판정으로 회수된다(켜짐은 판정에 들어가지 않는다).
 //  ⚠ «폴더에 없는 builtin 은 전부 회수» 로 일반화하지 않는다 — 폴더가 통째로 빠진 배포(seed-shipped.test.ts 가 막는 사고)에서
 //   빌트인 앱 전부를 지우게 된다. 지울 앱은 이름으로 적는다.
-export const RETIRED_BUILTIN_APPS: readonly string[] = ["hello"];
+export const RETIRED_BUILTIN_APPS: readonly string[] = ["hello", "inbox"];
 
 /**
  * 은퇴한 빌트인 앱을 회수할지 — 순수 판정.

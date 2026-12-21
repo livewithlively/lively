@@ -1991,14 +1991,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       markActive('inbox');
       renderInbox(tab.center, data);
       tab.aside.replaceChildren();
-      // #1891 — inbox 는 앱이다(builtin, project=global, single). 주소는 #/inbox 를 정본으로 두고
-      //  인스턴스는 **뒤에서** 멱등 확보한다(세션의 #/s/ 와 같은 규칙, v2.2 §7).
-      //  ⚠ 실패해도 화면은 그대로 산다 — 인스턴스는 정체성·귀속을 주는 것이지 화면을 그리는 조건이 아니다.
-      void ensureSingletonAppInstance('inbox', '확인할 것')
-        .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
-        .catch(() => { /* 앱이 아직 안 깔린 게이트웨이 — 무회귀 */ });
+      //  #6578 — 「확인할 것」은 앱이 아니다(종이 여는 페이지 · shell-surfaces.ts). 앱 인스턴스를 확보하지 않는다 — 기본 앱 패키지가 빠졌고 시더가 회수한다.
     } else if (page === 'sources') {
-      // #2423 자료 앱 — builtin(project=global·single). 주소가 정본이고 인스턴스는 뒤에서 멱등 확보(inbox 와 같은 규칙).
+      // #2423 자료 앱 — builtin(project=global·single). 주소가 정본이고 인스턴스는 뒤에서 멱등 확보(세션의 #/s/ 와 같은 규칙, v2.2 §7).
       //  `#/sources` = 목록(선택은 query 로 담아 채널 하나를 링크로 줄 수 있다), `#/sources/<id>` = 자료 하나.
       markActive('sources');
       noteAppUse('sources');   // ② 최근 연 앱에 선다 — 자료의 문은 런치패드 하나이고, 독 고정은 거기서 사람이 한다(#2423)
@@ -2361,7 +2356,20 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       //  이미 떠 있던 앱 화면에도 새 값을 민다(다시 띄우지 않은 프레임은 인사 때 받은 옛 state 만 안다 — 알림을 눌렀는데 그 글로 안 가던 것).
       if (Object.keys(state).length) pushAppState(a.id, state);
     } else if (page === 'i' && segs[1]) {
-      const instance = await getAppInstance(decodeURIComponent(segs[1]));
+      let instance: AppInstanceRecord;
+      try { instance = await getAppInstance(decodeURIComponent(segs[1])); }
+      catch (e: any) {
+        if (seq !== tab.seq) return;
+        //  #6578 — 서버에 없는 인스턴스(지운 앱 · 회수한 기본 앱의 것 — 「확인할 것」(inbox)은 앱에서 빠져 그 인스턴스도 지워졌다)를 가리키는
+        //   옛 주소 · 저장된 탭은 오류 화면 대신 홈으로 조용히 넘긴다(replace — 뒤로 가기에 빈 칸을 남기지 않는다). 그 밖의 실패는 종전대로 보인다.
+        if (!e || e.status !== 404) throw e;
+        const to = '#/';
+        tab.route = to;
+        if (tabsApi?.current() === tab && location.hash !== to) { suppressHash++; location.replace(location.pathname + location.search + to); }
+        tabsApi?.routed(tab);
+        void renderRoute(tab);
+        return;
+      }
       if (seq !== tab.seq) return;
       setTabAppInstance(tab, instance.id, instance.app_id);
       //  #4769 설치한 앱도 최근 줄에 선다(원준 2026-10-17 «팀 채널 여러 번 눌렀는데 안 뜸») — 기록은 `i:<앱 id>`, 목록에 올려 레일이 그린다.
@@ -2943,7 +2951,7 @@ function pinnedAt(key: string, group: string, at: number): number {
  *  묶음: 사람이 볼 일 있는 것(작업 중·확인 필요·완료 미확인)이 맨 위, 나머지는 마지막 작업 날짜별로.
  */
 /** 정본 주소를 갖는 단일 인스턴스 빌트인 — 좌측 목록에서 인스턴스 행과 창 행이 한 줄로 접힌다(#2423). */
-const CANON_ROUTE_APP: Record<string, string> = { inbox: '#/inbox', sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents', agile: '#/agile' };
+const CANON_ROUTE_APP: Record<string, string> = { sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents', agile: '#/agile' };
 
 /**
  * ③(열린 창)이 세우려는 화면을 **서버가 아직 아는가** (#2460).

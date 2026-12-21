@@ -49,6 +49,9 @@ export const APP_INSTANCE_MULTIPLICITIES = ["single", "multiple"] as const;
 
 // OS가 직접 그리는 builtin 전용 renderer. 매니페스트에는 기록되지만, 소비자는 source.kind='builtin' 일 때만 신뢰한다.
 //  외부 앱이 같은 문자열을 선언해도 generic opaque iframe 경로를 벗어나지 못한다.
+//  inbox — 「확인할 것」은 #6578 에 앱에서 뺐지만(패키지 없음 · 시더가 회수) 이름은 남긴다. 저장된 매니페스트를 다시 읽는 자리
+//   (capabilities/app-instances.ts 인스턴스 목록 · worker-service 등)가 이 enum 으로 검증하는데, 아직 회수되지 않은 행(다음 시딩 전 ·
+//   배포가 겹치는 동안 옛 판이 다시 심은 행)을 읽다가 400 으로 던지면 그 목록이 통째로 실패한다. 빌트인만 신뢰하는 이름이라 남겨도 열리는 길은 없다.
 export const APP_SYSTEM_RENDERERS = ["session", "browser", "classic", "inbox", "sources", "taxonomy", "learn", "builder", "connect", "archive", "trash", "agents", "passwords", "agile"] as const;   // builder = 앱빌더(#4632) · connect · archive · trash = 외부 앱 연결 · 지난 세션 · 휴지통(#5568) · passwords = 암호 관리(#5918) · agile = 애자일(#5975)
 /** #1891 — 알림 권한이 함의하는 능력 이름. 이 이름이 바뀌면 파생도 같이 바뀌어야 한다. */
 export const NOTIFY_TOOL = "app_notify";
