@@ -10,7 +10,7 @@
 //   tool            손발 하나 더              → 그 에이전트의 판정자(결정권 «권한» 의 승인 주체, 없으면 책임자)
 //   act             본인과의 1:1 에서 그 사람 이름으로 적기 · 바꾸기 → 요청한 본인(«내 권한으로 읽게 하기» 는 읽는 것만의 동의다)
 //   data            요청한 사람이 볼 수 있는 자료 하나 → 요청한 본인
-//   personal        요청한 사람의 계정 · 브라우저     → 요청한 본인
+//   personal        요청한 사람이 연결한 앱을 그 사람의 계정으로 읽기 → 요청한 본인
 //   publish         그 자료로 만든 답을 이 자리에     → 자료를 빌려준 본인
 //   external_write  바깥 앱의 새 자리에 쓰기         → 관리자
 import type { ActorRef, ApprovalChoice, Audience } from "../../agent-runtime/contract.js";
@@ -69,15 +69,17 @@ export function resourceOfCall(tool: string, args: unknown): string | null {
   return parseResource(r) ? r : null;
 }
 export const opensResource = (tool: string): ResourceType | null => OPENS[tool]?.type ?? null;
+/** 그 종류의 자료 하나를 여는 도구들. */
+export const openersOf = (type: ResourceType): string[] => Object.keys(OPENS).filter((t) => OPENS[t]!.type === type);
 
 // ── 개인 계정 · 브라우저 ───────────────────────────────────────────────────────────────────
-/** 그 사람의 브라우저로 일하기 — 한 번의 허용이 여는 도구들. 비밀번호를 다루는 도구(…_secret) · 파일 올리기 · 임의 코드 실행은 넣지 않는다. */
-const BROWSER_TOOLS: readonly string[] = ["browser_status", "browser_tabs", "browser_navigate", "browser_read", "browser_text", "browser_screenshot", "browser_act", "browser_fill", "browser_dialog"];
+/** 사람의 브라우저 — 그 사람이 라이블리에서 열어 둔 작업 세션이 있어야 움직인다. 세션 없이 도는 실행에는 허락해도 쓸 곳이 없어 청할 수 없다. */
+export const isBrowserCapability = (capability: string): boolean => capability === "browser" || capability.startsWith("browser_");
 /** 그 사람이 자기 계정으로 연결한 외부 앱의 도구 — 읽는 것만. 쓰기 · 보내기는 그 사람이 직접 한다. */
 const PERSONAL_READ_RE = /^(google_(calendar_(events|list)|drive_(doc_export|file_meta|file_read|search)|gmail_(labels|message|search|thread))|slack_(read|search|list)_[a-z_]+|github_(get|list|search)_[a-z_]+|gitlab_(get|list|read|search)(_[a-z_]+)?|figma_(get|list)_[a-z_]+|zotero_(get|list|search)_[a-z_]+)$/;
-export const isPersonalCapability = (capability: string): boolean => capability === "browser" || PERSONAL_READ_RE.test(capability);
+export const isPersonalCapability = (capability: string): boolean => PERSONAL_READ_RE.test(capability);
 /** 허용 하나가 여는 도구 이름. */
-export const toolsOfCapability = (capability: string): readonly string[] => (capability === "browser" ? BROWSER_TOOLS : [capability]);
+export const toolsOfCapability = (capability: string): readonly string[] => [capability];
 
 // ── 판정 ───────────────────────────────────────────────────────────────────────────────────
 /**

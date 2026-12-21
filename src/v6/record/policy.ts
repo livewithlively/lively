@@ -14,11 +14,13 @@ import { createHash } from "node:crypto";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
+import { listEnabledProxyTools } from "../../org/store/tools.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
-import { ACCESS_TOOL, actorKey, josa, plainText, provenMember, toolsOfCapability } from "./access-spec.js";
+import { resolveAsk, type ToolName } from "./ask-names.js";
+import { ACCESS_TOOL, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability } from "./access-spec.js";
 import { authorize, decide, endRunAccess, liveGrantById } from "./access.js";
 import { appMayCall, effectiveRequesters, externalMayRequest, personMayRequest, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { AgentIdentityNotReady, ensureAgentMember } from "./agent-member.js";
@@ -181,12 +183,24 @@ export function onApprovalRequested(fn: AskListener): void { askListener = fn; }
  * 도는 에이전트가 도구(access_request)로 권한을 청했다 — 실행 코어에 알려 그 실행을 대기로 돌리게 한다. 요청자 · 자리는 실행에 적힌 것이다(에이전트가 적지 못한다).
  *  답을 본인만 보게 할지(show_to 'requester')는 에이전트가 고를 수 있다 — 더 좁은 쪽이다.
  */
-export async function requestAccess(runId: string, i: { capability: string; resource?: string; reason: string; showTo?: "here" | "requester" }): Promise<Awaited<ReturnType<typeof authorize>>> {
+/** 무엇을 청하는지 정해지지 않았다 — 아무에게도 묻지 않았고, 맞는 이름으로 다시 청하면 된다. */
+export interface AskAgain { effect: "ask_again"; message: string; tools: ToolName[] }
+export async function requestAccess(runId: string, i: { capability: string; resource?: string; reason: string; showTo?: "here" | "requester" }): Promise<Awaited<ReturnType<typeof authorize>> | AskAgain> {
   const run = await loadRun(runId);
   if (!run || run.closed) return { effect: "deny", code: "no_such_run", message: "이미 끝난 실행입니다" };
   const { onlyMember } = await import("./access-spec.js");
   const audience = i.showTo === "requester" && run.requesterMember ? onlyMember(run.requesterMember) : run.audience;
-  const input: AuthorizeInput = { runId, actorRef: run.requester.actor, capability: i.capability, resource: i.resource ?? "", audience, reason: i.reason };
+  const agent = await agentById(run.agentId);
+  if (!agent) return { effect: "deny", code: "agent_stopped", message: "이 에이전트는 지금 멈춰 있습니다" };
+  const [{ agentToolChoices }, { toolCandidates }, { forbidden }] = await Promise.all([import("./agent-run.js"), import("../../mcp/mcp-surface.js"), ceilingOf(agent, run)]);
+  const real = new Map(toolCandidates().map((t) => [t.name, t])), line = (s: unknown): string => String(s ?? "").split("\n")[0].slice(0, 160);
+  //  손발로 가질 수 있는 도구와, 부탁한 사람이 연결한 앱을 읽는 도구(그 사람이 허락해야 한다 — 빌려줄 수 없는 사람에게는 보이지 않는다). 금지된 것은 뺀다.
+  const can = [...(await agentToolChoices()).map((t) => ({ name: t.name, title: t.title, about: t.description, reads: real.get(t.name)?.mutates === false })),
+    ...(run.requesterMember ? await listEnabledProxyTools() : []).filter((t) => t.level === "L0" && isPersonalCapability(t.name)).map((t) => ({ name: t.name, title: t.title || t.name, about: line(t.description), reads: true })),
+  ].filter((t) => !forbidden.has(t.name));
+  const fit = resolveAsk(i.capability, i.resource ?? "", can, (t) => real.has(t));
+  if (!fit.ok) return { effect: "ask_again", message: fit.message, tools: fit.tools };
+  const input: AuthorizeInput = { runId, actorRef: run.requester.actor, capability: fit.capability, resource: fit.resource, audience, reason: i.reason };
   const out = await authorize(input);
   if (out.effect === "approval_required") {
     const { effect: _e, ...ask } = out;
