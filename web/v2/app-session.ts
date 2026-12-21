@@ -50,6 +50,7 @@ export interface SessionApp {
   source: { kind?: string };
   notifications: boolean;   // #1891 — 이 앱이 알림을 보낼 수 있나(동의 창이 제 줄로 보여 준다)
   chatSend: boolean;        // #4594 — 이 앱 화면이 붙은 세션에 글을 바로 보낼 수 있나(동의 창이 제 줄로 보여 준다)
+  appCalls: string[];   // #6667 — 이 앱이 부를 다른 앱의 기능("messenger.send" …)
   workspaceFiles: string[];   // #4629 — 볼 수 있는 모든 프로젝트의 자료에서 읽을 수 있는 확장자(프로젝트 자료와 다른 동의 줄)
   projectFiles: string[];   // #4592 — 이 앱 화면이 붙은 세션의 프로젝트 자료에서 읽을 수 있는 확장자(동의 창이 제 줄로 보여 준다)
   appFolder: boolean;       // #4673 — 이 앱이 제 앱 폴더(apps/<앱>/)에 파일을 올리고 받나(동의 창이 제 줄로 보여 준다)
@@ -90,6 +91,7 @@ export async function fetchSessionApps(): Promise<SessionApp[]> {
           ...appStateOf(a),
           notifications: perm.notifications === true,     // #1891 — 동의 창이 제 줄로 보여 준다
           chatSend: perm.chat_send === true,               // #4594 — 같은 자리에 제 줄로
+          appCalls: Array.isArray(perm.app_calls) ? perm.app_calls.map(String) : [],   // #6667
           workspaceFiles: Array.isArray(perm.workspace_files) ? perm.workspace_files.map(String) : [],   // #4629
           projectFiles: Array.isArray(perm.project_files) ? perm.project_files.map(String) : [],   // #4592
           appFolder: perm.app_folder === true,   // #4673
@@ -135,7 +137,7 @@ export function ensureAppGrant(appId: string, title?: string): Promise<boolean> 
   if (cur) return cur;
   const run = (async (): Promise<boolean> => {
     const app = (await listSessionApps()).find((a) => a.id === appId)
-      || { id: appId, title: title || appId, version: '', scopes: [], tools: [], pages: [], server: false, tables: [], sites: [], net: [], notifications: false, chatSend: false, projectFiles: [], workspaceFiles: [], appFolder: false,
+      || { id: appId, title: title || appId, version: '', scopes: [], tools: [], pages: [], server: false, tables: [], sites: [], net: [], notifications: false, chatSend: false, appCalls: [], projectFiles: [], workspaceFiles: [], appFolder: false,
         editMode: 'all' as const, editMembers: [], canEdit: false, installedBy: '', installedAt: 0, studio: null, ...appStateOf(null),
         instances: { project: 'optional' as const, multiplicity: 'multiple' as const }, system: null, source: {}, icon: null };
     const aiRun = app.tools.includes('app_ai_run') ? await aiRunLine(appId) : undefined;
@@ -258,7 +260,7 @@ function appConsent(app: SessionApp, aiRunText?: string): Promise<boolean> {
         el('h3', { class: 'v2-consent-t', text: '「' + app.title + '」을(를) 내 자격으로 실행할까요?' }),
         el('p', { class: 'v2-consent-sub', text: '이 앱이 여는 세션은 아래 권한만 내 이름으로 씁니다. 언제든 설정에서 철회할 수 있어요.' }),
         el('div', { class: 'v2-consent-grp' }, el('b', { text: '권한' }), el('div', { class: 'v2-consent-chips' }, ...chips(app.scopes, '추가 권한 없음'))),
-        el('div', { class: 'v2-consent-grp' }, el('b', { text: '도구' }), el('div', { class: 'v2-consent-chips' }, ...toolChips(app.tools, '도구 없음'))),
+        el('div', { class: 'v2-consent-grp' }, el('b', { text: '도구' }), el('div', { class: 'v2-consent-chips' }, ...toolChips(app.tools.filter((t) => !t.startsWith('app_call__')), '도구 없음'))),
         // 알림(#1891) — 다른 권한과 **성격이 다르다**: 나머지는 '앱이 내 데이터에 무엇을 하나'인데
         //  이건 '앱이 나를 언제 부르나'다. 그래서 도구 칩에 섞지 않고 제 줄로 세운다(선언했을 때만).
         app.notifications ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '알림' }),
@@ -268,6 +270,9 @@ function appConsent(app: SessionApp, aiRunText?: string): Promise<boolean> {
         app.chatSend ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '세션에 글 보내기' }),
           el('div', { class: 'v2-consent-chips' },
             el('span', { class: 'v2-consent-chip', text: '이 앱에서 내가 단추를 누르면 그 내용이 이 앱을 붙인 AI 세션에 메시지로 들어가요. 앱이 혼자 보내지는 않아요(분당 20건까지).' }))) : null,
+        // 다른 앱의 기능(#6667) — '앱이 내 이름으로 다른 앱에 무엇을 시키나'. 기능마다 동의가 따로라(앱이 나중에 더하면 다시 묻는다) 하나씩 보여 준다.
+        app.appCalls.length ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '다른 앱의 기능' }),
+          el('div', { class: 'v2-consent-chips' }, ...toolChips(app.appCalls.map((n) => 'app_call__' + n.replace(/-/g, '_').replace('.', '__')), ''))) : null,
         // 에이전트 작업(#4490) — '앱이 내 Claude 구독으로 사람 없는 작업을 돌리나'. 도구 칩 하나로는 무게가 안 보인다: 작업은 나로서(내 구독 · 내 홈의
         //  로그인·파일) 돌고, 받는 길은 이 앱 화면에서 내가 보낸 것뿐이다(앱 서버 · 자동화 · 작업 안에서는 거절 — agent-jobs/service.ts).
         app.tools.includes('agent_job_run') ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '에이전트 작업' }),

@@ -11,7 +11,7 @@ const targets = new Map([
   ["agent-job-sweep", "org_agent_job WHERE status IN ('queued','starting','running') OR reaped = false"],
   ["ai-run-sweep", "org_app_ai_run WHERE status IN ('queued','running')"],
   ["agent-run-sweep", "org_agent_run r WHERE r.ended_at IS NULL OR NOT r.policy_closed OR EXISTS (SELECT 1 FROM org_agent_event e WHERE e.run_id = r.id AND e.delivered_at IS NULL AND NOT e.dropped)"],
-  ["agent-run-prune", "org_agent_inbound"],
+  ["agent-run-prune", "(SELECT 1 FROM org_agent_inbound UNION ALL SELECT 1 FROM org_app_function_call) old"],
   ["app-job-sweep", "org_app_job WHERE status IN ('queued','dispatched','running')"],
   ["login-job-reap", "org_login_job WHERE status IN ('starting','running') OR reaped = false"],
   ["app-job-prune", "org_app_job WHERE ended_at IS NOT NULL"],

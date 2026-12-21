@@ -5,6 +5,7 @@ import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { CONVERSATION_ASK_TOOL } from "../agent-runtime/contract.js";
+import { parseBody } from "./parse-body.js";
 
 const input = {
   question: z.string().max(2000).describe("사람에게 그대로 보이는 물음 한 가지. 고르는 데 필요한 것(각 안의 차이 · 기준)을 물음과 보기 설명에 다 적는다 — 이 턴에 쓴 다른 글은 사람에게 가지 않는다"),
@@ -19,11 +20,11 @@ export const conversationAskCapabilities: Capability[] = [{
     + "한 번에 하나만 묻는다. 묻고 나면 그 턴을 마친다 — 답은 같은 일의 다음 말로 온다(하루 안에 답이 없으면 그 일은 멈춘다).",
   scope: "memory", mutates: true,
   input,
-  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/agent-runs/ask"], parse: (req) => ({ ...((req.body ?? {}) as Record<string, unknown>) }) }] },
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/agent-runs/ask"], parse: parseBody(input) }] },
   handler: async (i: Record<string, unknown>, user: LivelyUser) => {
     const run = (user as { run?: { run: string; grant?: string } }).run;
     if (!run || run.grant) throw new HttpError(403, "도는 에이전트의 실행에서만 부릅니다. 사람의 세션에서는 session_ask_choice 를 씁니다", { body: { code: "run_only" } });
-    const { question, options, multiple } = z.object(input).parse(i);
+    const { question, options, multiple } = i as z.infer<z.ZodObject<typeof input>>;
     const [{ agentRuntime }, { AskError }] = await Promise.all([import("../agent-runtime/live.js"), import("../agent-runtime/runtime.js")]);
     try {
       await (await agentRuntime()).askChoice(run.run, { question, options: options.map((o, n) => ({ id: `o${n + 1}`, label: o.label, ...(o.description ? { description: o.description } : {}) })), multiple: multiple === true, allowText: true });

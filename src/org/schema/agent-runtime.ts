@@ -172,6 +172,27 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_event_pending_idx ON org_agent_event(conversation_id, id) WHERE delivered_at IS NULL AND NOT dropped`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_event_at_idx ON org_agent_event(at)`);
 
+  // ── 앱 → 앱 호출 — (부른 앱, 요청 번호) 하나에 행 하나. 입력의 내용은 남기지 않고 지문만 적는다(같은 번호로 다른 것을 부르는지 본다).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_app_function_call(
+      id BIGSERIAL PRIMARY KEY,
+      caller_app TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      target_app TEXT NOT NULL,
+      capability TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      input_hash TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'running',
+      output JSONB,
+      error JSONB,
+      attempts INT NOT NULL DEFAULT 1,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      ended_at TIMESTAMPTZ,
+      UNIQUE (caller_app, request_id));
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_app_function_call_recent_idx ON org_app_function_call(caller_app, created_at DESC)`);
+
   // ── 에이전트의 실행 계정(상민 2026-12-21) — 어느 계정으로 모델을 돌리나. 행이 없으면 워크스페이스 공용 API 키다.
   //  consent_uses 는 개인 계정 주인이 직접 허락한 쓰임이다(own_requests · own_schedules). 계정을 바꾸면 허락도 비운다.
   await pool.query(`

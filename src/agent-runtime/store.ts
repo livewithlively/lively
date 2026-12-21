@@ -296,10 +296,11 @@ export async function unclosedPolicies(limit = 100): Promise<number[]> {
   return (await q(itemsPool, `SELECT id FROM org_agent_run WHERE ended_at IS NOT NULL AND NOT policy_closed ORDER BY id LIMIT $1`, [limit])).map((r) => Number(r.id));
 }
 export async function markPolicyClosed(runId: number): Promise<void> { await itemsPool.query(`UPDATE org_agent_run SET policy_closed=true WHERE id=$1 AND ended_at IS NOT NULL`, [runId]); }
-/** 보낸 사건 · 받은 이벤트 열쇠는 30일. 실행과 답은 대화의 기록이라 남긴다. */
+/** 보낸 사건 · 받은 이벤트 열쇠 · 앱 사이의 부름은 30일. 실행과 답은 대화의 기록이라 남긴다. */
 export async function pruneRuntime(days = 30): Promise<number> {
   if (!(await one(itemsPool, `SELECT to_regclass('org_agent_event') AS t`))?.t) return 0;   // 이관 전
   const a = (await itemsPool.query(`DELETE FROM org_agent_event WHERE at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
   const b = (await itemsPool.query(`DELETE FROM org_agent_inbound WHERE received_at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
-  return a + b;
+  const c = (await itemsPool.query(`DELETE FROM org_app_function_call WHERE created_at < now() - make_interval(days => $1)`, [days]).catch((e) => { if (notMigrated(e)) return { rowCount: 0 }; throw e; })).rowCount ?? 0;
+  return a + b + c;
 }

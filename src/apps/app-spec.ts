@@ -38,6 +38,7 @@ const PERM_LABEL: Record<string, string> = {
   app_folder: "앱 폴더에 파일 올리고 받기",
   project_files: "세션 프로젝트 자료 읽기",
   workspace_files: "모든 프로젝트 자료 읽기",
+  app_calls: "다른 앱의 기능 부르기",
 };
 //  같은 주소 API 의 첫 마디 → 쉬운 이름(app-front-api.ts — store · tools · prefs · ai · me · people).
 const LIVELY_LABEL: Record<string, string> = {
