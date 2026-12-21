@@ -6799,6 +6799,16 @@
   "input_hash": "6c9f16e97bc4049d"
  },
  {
+  "name": "me_team_onboarding_survey",
+  "scope": null,
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/team-onboarding/survey"
+  ],
+  "input_hash": "71e7ede6ba6d5af4"
+ },
+ {
   "name": "session_agent_attach",
   "scope": "memory",
   "mcp": true,

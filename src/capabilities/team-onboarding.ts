@@ -467,7 +467,40 @@ const meTeamOnboarding: Capability = {
   },
 };
 
-export const teamOnboardingCapabilities: Capability[] = [makeTeamOnboardingCapability(), meTeamOnboarding];
+/** 유입 설문의 선택지 — 화면(web/v2/team-onboarding-ui.ts TEAM_UI_COPY.surveyOpts)과 한 벌이다. */
+export const TEAM_SURVEY_KEY = "team_heard_from";
+export const TEAM_SURVEY_QUESTION = "리브를 어디서 알게 되셨나요?";
+export const TEAM_SURVEY_CHOICES = ["friend", "linkedin", "x", "threads", "youtube", "instagram", "search", "ai", "community", "newsletter", "event", "other"] as const;
+
+/** 설문 답을 쌓는 이음매(시험이 바꿔 끼운다) — 구성원 답 집계(org_liv_answers)에 `by:"self"` 로 쌓는다. 같은 key 는 최신 하나로 갈린다. */
+export const teamSurveyDeps = {
+  append: async (userId: string, choice: string): Promise<void> => {
+    const { appendLivAnswer } = await import("../org/store.js");
+    await appendLivAnswer(userId, { at: new Date().toISOString(), key: TEAM_SURVEY_KEY, question: TEAM_SURVEY_QUESTION, choices: [choice], by: "self" });
+  },
+};
+
+/**
+ * 유입 설문(#6584, 원준 2026-12-21 «우리도 유입 설문 넣어줘 · 빅터랑 비슷한 위치에») — 온보딩 끝 화면에서 사람이 직접 하나를 누른다.
+ *  화면만 부른다(도구 목록에 싣지 않는다 — AI 가 대신 답하는 창구가 아니다). 선택지는 닫힌 목록이다.
+ */
+const meTeamOnboardingSurvey: Capability = {
+  name: "me_team_onboarding_survey",
+  title: "팀 랜딩 온보딩 유입 설문",
+  description: "온보딩 끝 화면의 «어디서 알게 되셨나요» 에 사람이 고른 답 하나를 남긴다. 화면이 부른다.",
+  scope: null,
+  input: { choice: z.string().describe("선택지 id") },
+  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/me/team-onboarding/survey"], parse: (req) => ({ choice: (req.body as { choice?: unknown } | undefined)?.choice }) }] },
+  handler: async (input: Record<string, unknown>, user: LivelyUser) => {
+    if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    const choice = String(input.choice ?? "").trim();
+    if (!(TEAM_SURVEY_CHOICES as readonly string[]).includes(choice)) throw new HttpError(400, "모르는 선택지입니다");
+    await teamSurveyDeps.append(user.userId, choice);
+    return { ok: true, choice };
+  },
+};
+
+export const teamOnboardingCapabilities: Capability[] = [makeTeamOnboardingCapability(), meTeamOnboarding, meTeamOnboardingSurvey];
 
 //  세션의 도구 목록에는 표시가 켜진 워크스페이스에서만 싣는다(보이는 것 — 경계는 핸들러의 문이다). 그 밖의 워크스페이스의 도구 목록은 이 도구가 들어오기 전과 같다.
 addToolGate([TEAM_ONBOARDING_TOOL], teamOnboardingOn);

@@ -56,6 +56,8 @@ import { setRailImportBadge } from './rail.js';
 import { KIND_LABEL, unitDisplayName, type UnitIn } from '../lib/connect-board.js';
 import { listAsks, refreshAsks, watchAsks, type Ask } from '../asks/api.js';
 import { syncAskCards } from '../asks/registry.js';
+import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan } from '../lib/team-progress.js';
+import { livFace, teamEndFlow, teamNoticeCard, TEAM_UI_COPY } from './team-onboarding-ui.js';
 import '../asks/kinds.js';   // 요청 카드 종류 등록(고르기 · 값 넣기 · 파일)
 import { relayReturnOf } from '../lib/relay-return.js';
 import { deviceStore } from './shell-prefs.js';
@@ -433,6 +435,8 @@ export const HUB_COPY = {
     code: (): string => '아래 코드를 브라우저에 입력하고 허용하면 여기서 저절로 이어져요.',
     browser: (): string => '브라우저에서 허용하면 여기서 저절로 이어져요.' } as Record<string, (l: string) => string>,
   teamBrowserSafe: (l: string): string => `비밀번호는 ${l}에만 가요. 라이블리도 리브도 볼 수 없어요.`,
+  teamAskNowT: '리브가 물어보는 것을 골라 주세요', teamAskNowS: '오른쪽 창에서 골라 주세요. 고르면 리브가 이어서 해요.',
+  teamAskT: '리브가 물어봐요', teamAskSafe: ['고른 것은 언제든 바꿀 수 있어요.', '비공개 채널은 리브를 초대하기 전까지 그대로 비공개예요.'],
   loginNext: '로그인하면 바로 이어서 연결해요.', loginDone: (l: string): string => `${l}에 로그인했어요`,
   loginLater: '로그인하면 이어서 할 수 있어요', loginSkipped: (l: string): string => `${l}에 로그인하면 이어서 할 수 있어요`,
   //  가져오는 중(덮는 창)
@@ -543,7 +547,8 @@ const M_ICON = {
   sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2"/><circle cx="17.5" cy="17" r="5.5" fill="currentColor" stroke="none"/><g stroke="#fff" stroke-width="1.6"><path d="M15 16.2a2.7 2.7 0 0 1 4.8-.9"/><path d="M20 13.9v1.6h-1.6"/><path d="M20 17.8a2.7 2.7 0 0 1-4.8.9"/><path d="M15 20.1v-1.6h1.6"/></g></svg>',
 } as const;
 //  (#6584 5판) 라이블리 표시 — 팀 랜딩 창의 머리와 «나머지는 AI가 해요» 칸.
-const TEAM_MARK = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="5" width="54" height="54" rx="15" fill="var(--d3-mint, #16C79A)"/><circle cx="32" cy="32" r="15.1" fill="none" stroke="#fff" stroke-width="7.8"/></svg>';
+/** 리브 칸의 서버 걸음을 다시 읽는 간격. */
+const TEAM_SRV_MS = 6_000;
 const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>';
 const svgNode = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls, 'aria-hidden': 'true' }) as HTMLElement; n.innerHTML = svg; return n; };
 
@@ -961,7 +966,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //  AI 가 묻는 것 — 브라우저 바로 아래. 대화창을 열지 않고 여기서 답한다.
   const askList = el('div', { class: 'cnh-ask-list liv-askdock' }) as HTMLElement;
   const askDock = el('section', { class: 'cnh-ask', hidden: true, 'aria-label': HUB_COPY.askHead },
-    el('p', { class: 'cnh-ask-h' }, el('span', { class: 'cnh-q-dot', 'aria-hidden': 'true' }), HUB_COPY.askHead), askList) as HTMLElement;
+    el('p', { class: 'cnh-ask-h' }, el('span', { class: 'cnh-q-dot', 'aria-hidden': 'true' }), HUB_COPY.askHead),
+    //  (#6584) 팀 랜딩 차례에서는 물음이 브라우저 창 한가운데의 창으로 선다 — 그 창의 머리(리브 얼굴 · 안심 두 줄). 그 밖의 가져오기에서는 보이지 않는다(CSS).
+    el('div', { class: 'cnh-ask-team' }, livFace('cnh-liv-lg'), el('b', { text: HUB_COPY.teamAskT }),
+      el('ul', {}, ...HUB_COPY.teamAskSafe.map((t) => el('li', { text: t })))),
+    askList) as HTMLElement;
   const webFrame = el('div', { class: 'cnh-web-frame' }, el('div', { class: 'cnh-web-bar' }, webTabs, webTag), webHost, webCover, askDock, el('div', { class: 'cnh-web-glow', 'aria-hidden': 'true' })) as HTMLElement;
   const sheetEl = el('div', { class: 'cnh-sheet', role: 'dialog', 'aria-modal': 'false', 'aria-label': HUB_COPY.qbar },
     el('div', { class: 'cnh-sh-h' }, el('span', { class: 'cnh-sh-ttl' }, sheetLogo, sheetName), sheetSteps, el('div', { class: 'cnh-sh-r' }, miniBtn)),
@@ -992,6 +1001,35 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let teamPicked = false;
   const teamBackBtn = el('button', { class: 'cnh-tlh-back', type: 'button', hidden: true, text: HUB_COPY.teamPickBack, onclick: () => teamRepick() }) as HTMLElement;
   loginBox.append(teamBackBtn);
+  /** (#6584) 리브가 화면을 움직이기 시작할 때 한 번 서는 안내 — 오른쪽 브라우저 창 한가운데. [알겠어요] 를 누르면 이 기기에서는 다시 서지 않는다. 일은 멈추지 않는다. */
+  const TEAM_NOTICE_STORE = 'lively_team_ainotice';
+  let teamNoticeSeen = ((): boolean => { try { return localStorage.getItem(TEAM_NOTICE_STORE) === hubWho(); } catch (_) { return false; } })();
+  const teamNotice: HTMLElement = teamNoticeCard(() => {
+    teamNoticeSeen = true;
+    try { localStorage.setItem(TEAM_NOTICE_STORE, hubWho()); } catch (_) { /* 비치명 */ }
+    teamNotice.hidden = true;
+  });
+  teamNotice.hidden = true;
+  webFrame.append(teamNotice);
+  /** (#6584) 어디까지 왔나 — 머리의 «전체 n%» 와 지금 할 일 칸의 막대. 값은 lib/team-progress(바닥 + 지난 시간만큼의 흐름 · 내려가지 않는다). */
+  const teamPctEl = el('span', { class: 'cnh-tpct', hidden: true, role: 'status' }) as HTMLElement;
+  miniBtn.before(teamPctEl);
+  const teamProgBar = el('i', { 'aria-hidden': 'true' }) as HTMLElement;
+  const teamProgNum = el('b') as HTMLElement;
+  const teamProg = el('div', { class: 'cnh-tprog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': TEAM_UI_COPY.pct }, el('span', {}, teamProgBar), teamProgNum) as HTMLElement;
+  let teamPct = 0;
+  let teamPctKey = '';
+  let teamPctAt = 0;
+  let teamPctLast = 0;
+  let teamPctCreeps = false;
+  let teamPctTick: number | undefined;
+  //  리브 칸의 박자 — 사람에게 넘겼다가 돌려받은 횟수 + 답을 받은 물음 수(lib/team-progress teamAgentProgress).
+  let teamBeats = 0;
+  let teamBeatHand = false;
+  let teamBeatAsks = 0;
+  let teamSrv: { steps: string[]; greet: boolean } = { steps: [], greet: false };
+  let teamSrvAt = 0;
+  let teamEnd: ReturnType<typeof teamEndFlow> | null = null;
   const aiHome = aiHost.parentElement as HTMLElement;
   const sheetScrim = el('div', { class: 'cnh-scrim cnh-sheet-scrim' }) as HTMLElement;
   sheetEl.hidden = true; sheetScrim.hidden = true;
@@ -2379,7 +2417,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!on) { teamIntroBox.replaceChildren(); return; }
     if (teamIntroBox.childElementCount) return;   // 같은 그림 — 다시 그리지 않는다(누르려던 단추가 바뀌지 않게)
     const C = HUB_COPY;
-    const mark = (): HTMLElement => { const m = el('span', { class: 'svc-tile cnh-tmark', 'aria-hidden': 'true' }) as HTMLElement; m.innerHTML = TEAM_MARK; return m; };
+    const mark = (): HTMLElement => livFace('cnh-tmark');
     const art = el('div', { class: 'cnh-tintro-art', 'aria-hidden': 'true' },
       el('div', { class: 'cnh-tintro-pills' }, ...C.teamIntroPills.map((t) => el('span', { class: 'cnh-tintro-pill', text: t }))),
       el('div', { class: 'cnh-tintro-sl' },
@@ -2437,21 +2475,77 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const TEAM_KINDS: ReadonlyArray<(k: PlanItem['kind']) => boolean> = [(k) => k === 'login' || k === 'seat', (k) => k === 'app', (k) => k === 'agent'];
   const overState = (s: StepState): boolean => s === 'done' || s === 'skip';
   /** 세 칸 막대 — AI 계정 · 슬랙 · AI 팀원. 칸에 든 차례가 없으면(이미 로그인 · 이미 연결) 끝난 칸이다. 지금 칸은 그 칸의 걸음 중 지난 만큼 채운다. */
-  function teamBar(b: ReturnType<typeof board>): HTMLElement[] {
+  function teamCols(b: ReturnType<typeof board>): Array<{ name: string; st: 'now' | 'done' | 'skip' | 'todo'; ratio: number; stepOf: number }> {
     return HUB_COPY.teamBar.map((name, i) => {
       const steps = b.steps.filter((s) => TEAM_KINDS[i](s.item.kind));
       const now = steps.find((s) => s.item === b.cur) ?? null;
-      const st = now ? 'now' : steps.every((s) => overState(s.state)) ? (steps.length && steps.every((s) => s.state === 'skip') ? 'skip' : 'done') : 'todo';
-      let w = st === 'done' ? 100 : 0;
-      if (now) {
+      const st = now ? 'now' as const : steps.every((s) => overState(s.state)) ? (steps.length && steps.every((s) => s.state === 'skip') ? 'skip' as const : 'done' as const) : 'todo' as const;
+      let ratio = st === 'done' || st === 'skip' ? 1 : 0;
+      let stepOf = 1;
+      if (now && i === 2) { ratio = teamAgentProgress(teamSrv.steps, teamSrv.greet, teamBeats).ratio; stepOf = 0.18; }
+      else if (now) {
         const sub = stepsOf(now.item);
         const past = sub.filter((x) => x.dataset.state === 'done').length;
-        w = sub.length ? Math.round(((past + 0.5) / sub.length) * 100) : 50;
+        ratio = sub.length ? past / sub.length : 0;
+        stepOf = sub.length ? 1 / sub.length : 1;
       }
+      return { name, st, ratio, stepOf };
+    });
+  }
+  function teamBar(b: ReturnType<typeof board>): HTMLElement[] {
+    return teamCols(b).map((c) => {
+      const w = c.st === 'done' ? 100 : c.st === 'now' ? Math.min(96, Math.round((c.ratio + c.stepOf * 0.5) * 100)) : 0;
       const bar = el('i', { 'aria-hidden': 'true' }) as HTMLElement;
       bar.style.setProperty('--w', `${w}%`);
-      return el('li', { class: 'cnh-tb', 'data-state': st, 'aria-current': now ? 'step' : null }, el('span', { text: name }), bar) as HTMLElement;
+      return el('li', { class: 'cnh-tb', 'data-state': c.st, 'aria-current': c.st === 'now' ? 'step' : null }, el('span', { text: c.name }), bar) as HTMLElement;
     });
+  }
+  /**
+   * (#6584) 전체 퍼센트를 그린다 — 머리의 «전체 n%» 와 지금 할 일 칸의 막대. AI 차례에는 1초마다 다시 불려 지난 시간만큼 오른다(멈춰 보이지 않게).
+   *  사람 차례에는 흐르지 않는다(기다리는 동안 저절로 오르면 거짓이다) — 그동안의 시간은 흐름에서 뺀다.
+   */
+  function paintTeamPct(b: ReturnType<typeof board>, on: boolean): void {
+    teamPctEl.hidden = !on;
+    if (!on) {
+      if (teamPctTick) { clearInterval(teamPctTick); teamPctTick = undefined; }
+      if (!teamRun()) { teamPct = 0; teamPctKey = ''; teamPctAt = 0; teamPctLast = 0; }
+      return;
+    }
+    const cols = teamCols(b);
+    const nowI = cols.findIndex((c) => c.st === 'now');
+    const span = teamPercentSpan(cols.map((c) => c.ratio), nowI < 0 ? null : nowI, nowI < 0 ? 0 : cols[nowI].stepOf);
+    const t = Date.now();
+    const key = `${nowI}:${Math.round(span.floor * 10)}`;
+    if (key !== teamPctKey) { teamPctKey = key; teamPctAt = t; }
+    else if (!teamPctCreeps && teamPctLast) teamPctAt += t - teamPctLast;
+    teamPctLast = t;
+    //  처음부터 3% — 0% 는 «아무것도 안 됐다» 로 읽힌다(첫 카드와 계정 고르기를 지나왔다).
+    teamPct = Math.max(3, teamPercentShown(teamPct, teamPctCreeps ? teamPercentCreep(span, t - teamPctAt) : span.floor, false));
+    teamPctEl.replaceChildren(TEAM_UI_COPY.pct + ' ', el('b', { text: `${teamPct}%` }));
+    teamProgBar.style.setProperty('--p', `${teamPct}%`);
+    teamProgNum.textContent = `${teamPct}%`;
+    teamProg.setAttribute('aria-valuenow', String(teamPct));
+    teamProg.dataset.live = teamPctCreeps ? 'true' : 'false';
+    if (!teamPctTick) teamPctTick = window.setInterval(teamPctBeat, 1000);
+  }
+  function teamPctBeat(): void {
+    if (gone || sheet !== 'open' || !teamRun()) { if (teamPctTick) { clearInterval(teamPctTick); teamPctTick = undefined; } return; }
+    const b = board();
+    if (b.finished) { clearInterval(teamPctTick); teamPctTick = undefined; return; }
+    paintTeamPct(b, true);
+    //  리브 칸 — 서버의 온보딩 걸음을 가끔 읽어 칩과 막대에 싣는다(도구가 도는 끝 무렵에 선다). 못 읽으면 그대로 둔다.
+    const it = b.cur;
+    if (it && it.key === TEAM_AGENT_ITEM_KEY && Date.now() - teamSrvAt >= TEAM_SRV_MS) {
+      teamSrvAt = Date.now();
+      void api('/api/ui/me/team-onboarding').then((v: any) => {
+        if (gone || !v || v.on !== true) return;
+        const steps = Array.isArray(v.steps_done) ? v.steps_done.map(String) : [];
+        const greet = !!(v.greeting && v.greeting.posted);
+        if (steps.join() === teamSrv.steps.join() && greet === teamSrv.greet) return;
+        teamSrv = { steps, greet };
+        if (sheet === 'open') paintSheet();
+      }).catch(() => { /* 비치명 */ });
+    }
   }
   /** 팀 랜딩 차례의 왼쪽 목록. 차례 칸(.cnh-plan-i)은 하나도 빠뜨리지 않는다 — 한 줄로 묶이는 둘째 로그인 칸은 같은 상태로 숨겨 둔다. */
   function paintTeamPlan(b: ReturnType<typeof board>, end: HTMLElement | null): void {
@@ -2494,10 +2588,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (agent) {
       const ast = agent.state;
       const aNow = ast === 'doing' || ast === 'turn';
-      const aiMark = el('span', { class: 'cnh-tai-mk', 'aria-hidden': 'true' }) as HTMLElement;
-      aiMark.innerHTML = TEAM_MARK;
+      const aiMark = livFace('cnh-tai-mk');
+      const ap = teamAgentProgress(teamSrv.steps, teamSrv.greet, teamBeats);
       const chips = HUB_COPY.teamChips.map((t, i) => {
-        const c = ast === 'done' ? 'done' : aNow && i === 0 ? 'now' : 'wait';
+        const c = ast === 'done' || (aNow && i < ap.chip) ? 'done' : aNow && i === ap.chip ? 'now' : 'wait';
         const chip = el('span', { class: 'cnh-tai-c', 'data-state': c }) as HTMLElement;
         if (c === 'done') chip.innerHTML = CHECK_SVG;
         chip.append(t);
@@ -2618,11 +2712,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     sheetEl.dataset.pick = pick ? 'true' : 'false';
     paintTeamPick(pick);
     paintTeamLoginHead(team && !pick && lg && it?.kind === 'login' ? it : null);
-    if (team) {
-      const mk = el('span', { class: 'svc-tile cnh-tmark', 'aria-hidden': 'true' }) as HTMLElement;
-      mk.innerHTML = TEAM_MARK;
-      sheetLogo.replaceChildren(mk);
-    } else sheetLogo.replaceChildren(...(it ? [planIcon(it, true)] : []));
+    if (team) { if (!sheetLogo.querySelector('.cnh-tmark')) sheetLogo.replaceChildren(livFace('cnh-tmark')); }
+    else sheetLogo.replaceChildren(...(it ? [planIcon(it, true)] : []));
+    //  (#6584) 리브 칸의 박자 — 넘김이 끝났다 · 물음에 답했다. 그 칸이 지금 칸일 때만 센다.
+    if (team && it?.key === TEAM_AGENT_ITEM_KEY) {
+      if (teamBeatHand && !handoff) teamBeats += 1;
+      if (asks.length < teamBeatAsks) teamBeats += teamBeatAsks - asks.length;
+      teamBeatHand = handoff; teamBeatAsks = asks.length;
+    } else { teamBeatHand = false; teamBeatAsks = 0; if (!team) { teamBeats = 0; teamSrv = { steps: [], greet: false }; teamSrvAt = 0; } }
+    //  리브가 화면을 움직이기 시작한다 — 처음 한 번 알린다(슬랙 연결 · 리브 칸의 AI 차례). 사람 차례 · 덮는 판(여는 중)에는 세우지 않는다.
+    teamNotice.hidden = !(team && !fin && !talk && !me && !teamNoticeSeen && !!it && (it.kind === 'app' || it.kind === 'agent') && !booting);
+    teamPctCreeps = team && !fin && !me && !!it;
+    paintTeamPct(b, team && !fin);
     const loginFlowStep = RUN.flow && (it?.kind === 'login' || it?.kind === 'seat');
     sheetName.textContent = team ? HUB_COPY.teamSheet : flowDone ? (flowAi?.label ?? '') + HUB_COPY.flowName : it ? (loginFlowStep ? it.label + HUB_COPY.flowName : it.label) : noPlan ? HUB_COPY.nowHelp : HUB_COPY.finHead;
     sheetSteps.replaceChildren(...(team ? teamBar(b) : stepsOf(it)));
@@ -2673,7 +2774,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '기본 브라우저에서 로그인하고 허용하면 다음 단계로 넘어가요.']
         : dnow && dnow.back ? [it.label + HUB_COPY.nowDirectBack, HUB_COPY.nowDirectBackS]
           : dnow && dnow.url ? [it.label + HUB_COPY.nowDirect, it.key === 'app:slack' ? HUB_COPY.nowDirectSlackS : HUB_COPY.nowDirectS] : [it.label + HUB_COPY.nowDirectOpen, HUB_COPY.nowDirectOpenS])
-      : asking ? [it.label + HUB_COPY.nowAsk, HUB_COPY.nowAskS]
+      : asking ? (team ? [HUB_COPY.teamAskNowT, HUB_COPY.teamAskNowS] : [it.label + HUB_COPY.nowAsk, HUB_COPY.nowAskS])
         : handoff ? [it.kind === 'agent' ? HUB_COPY.teamAgentMe : it.label + HUB_COPY.nowMe, HUB_COPY.nowMeS]
           : rejected ? [it.label + ' 연결이 멈췄어요', retry ? '클로드 구독을 사용할 수 없어요. 코덱스로 다시 시도할 수 있어요.' : '클로드 계정과 구독 상태를 확인해 주세요.']
           : dec ? (dec.reason === 'later' ? [it.label + HUB_COPY.declSkip, HUB_COPY.declSkipS] : [it.label + HUB_COPY.declHelp, HUB_COPY.declHelpS(dec.why)])
@@ -2742,6 +2843,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       ...(retry && RUN.restErr ? [el('p', { class: 'cnh-now-s', role: 'alert', text: RUN.restErr })] : []),
       aiNow ? el('div', { class: 'cnh-flow', role: 'progressbar', 'aria-label': HUB_COPY.nowKAi }) : el('span'),
       aiNow && it ? nowTime : el('span'));
+    if (team && it) nowHost.append(teamProg);
     paintNowTime();
     if (aiNow && it && !nowTick) nowTick = window.setInterval(paintNowTime, NOW_TICK_MS);
     if (!(aiNow && it) && nowTick) { clearInterval(nowTick); nowTick = undefined; }
@@ -2833,6 +2935,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         //  (#5999) 로그인하러 온 사람에게 하던 화면이 있으면 그리로 갈 길도 준다.
         RUN.flow?.back ? el('button', { class: 'btn btn-ghost cnh-plan-fin', type: 'button', 'data-act': 'back', text: HUB_COPY.flowBack, onclick: () => { const to = RUN.flow!.back!; closeFinished(); returnBack(to); } }) : null)
       : null;
+    if (!teamRun()) teamEnd = null;
+    //  (#6584) 팀 랜딩 차례가 리브의 첫 인사까지 끝났다 — 한 일의 목록 대신 사원증 → 유입 설문 → 무료 제공량 세 장을 차례로 보인다(team-onboarding-ui).
+    if (teamOk && b.finished) {
+      if (!teamEnd) teamEnd = teamEndFlow({ ws: wsName(), close: () => closeFinished(),
+        survey: (id) => { void api('/api/ui/me/team-onboarding/survey', { method: 'POST', body: JSON.stringify({ choice: id }) }).catch(() => null); } });
+      if (planHost.firstElementChild !== teamEnd.node || planHost.childElementCount !== 1) planHost.replaceChildren(teamEnd.node);
+      return;
+    }
     if (teamRun()) { paintTeamPlan(b, end); return; }
     planHost.replaceChildren(...[
       end,
@@ -3936,6 +4046,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       offUpload(); offFiles(); offFolders?.(); window.removeEventListener('resize', placeCoach); unspotLogin();
       if (poll) { window.clearInterval(poll); poll = 0; }
       if (nowTick) { window.clearInterval(nowTick); nowTick = undefined; }
+      if (teamPctTick) { window.clearInterval(teamPctTick); teamPctTick = undefined; }
       if (closeTimer) { window.clearTimeout(closeTimer); closeTimer = 0; }
       if (quietTimer) { window.clearTimeout(quietTimer); quietTimer = 0; }
       if (lookTimer) window.clearInterval(lookTimer);
