@@ -342,13 +342,16 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const { ref } = await d.executor.start({
       key: segmentKey(seg), runId: outId("r", run.id), prompt, policy: pr.policy, account: acc.account, requester: run.requester, mode: run.mode, audience: run.audience, resumeRef: resume ? prev!.exec_ref : null,
     });
-    await st.withTx(async (c) => {
+    const late = await st.withTx(async (c) => {
       await st.lockConversation(c, run.conversation_id);
-      if (!(await st.segmentStarted(c, seg.id, ref, pr.policy, resume ? prev!.exec_ref : null))) return;
+      if (!(await st.segmentStarted(c, seg.id, ref, pr.policy, resume ? prev!.exec_ref : null))) return (await st.getSegment(c, seg.id))?.state === "ended";
       await st.bindRun(c, run.id, pr.policy, acc.account);
       await st.markRead(c, run.id, seg.id, inputs.map((x) => x.id));
       await st.setRunState(c, run.id, "running");
+      return false;
     });
+    //  띄우는 사이 구간이 끝났다(임대가 지나 다른 쪽이 끝냈다) — 번호가 적히지 않아 아무도 이 작업을 찾지 못한다. 지금 거둔다.
+    if (late) return d.executor.abandon(segmentKey(seg));
     //  적기 전에 이미 끝났거나 중단을 받았을 수 있다(그때의 알림은 번호를 못 찾아 버려졌다) — 한 번 맞춰 본다.
     await segmentEnded(ref);
   }
