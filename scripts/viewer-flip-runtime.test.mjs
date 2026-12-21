@@ -22,6 +22,8 @@
 //  F14 키워서 옆으로 구를 수 있으면 화살표로 안 넘긴다
 //  I1 ★ 막 열면 알약이 보인다 / I2 ★ 가만히 두면 걷힌다(보이지 않는다) / I3 ★ 그 칸 안에서 마우스를 움직이면 다시 선다
 //  I4 칸 밖의 움직임으로는 다시 서지 않는다 / I5 걷힌 채 키로 넘기면 다시 선다 / I6 알약에 손을 얹고 있으면 걷지 않는다
+//  P1 ★ 파일을 열어 두면 옆 파일을 미리 받는다 / P2 ★ 서버가 느려도(700ms) 미리 받은 파일은 넘기자마자 선다 · 넘길 때 폴더 목록을 다시 묻지 않는다
+//  P3 옆 파일이 그 사이 바뀌면(목록의 판이 달라지면) 옛 내용을 펴지 않는다 / P4 미리 받기가 실패해도 넘기면 다시 받아 연다 / P5 큰 폴더라도 둘레 넷만 받는다
 //  W  페이지 오류 0 · 장면이 던지지 않았다
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -54,18 +56,22 @@ async function PAGE_MAIN() {
   const BODY = { "data/t.csv": "월,매출\n1월,100\n2월,120", "data/c.json": '{"x":1,"y":[1,2]}', "data/bad.json": '{"x":1,' };
   const SESS = ["s1.txt", "s2.txt", "s3.txt"];
   let listDown = false;
+  const LOG = []; let slow = 0; let failOnce = ''; const VER = {};
   const up = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
   const J = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { "content-type": "application/json" } });
   const T = (t) => new Response(t, { status: 200, headers: { "content-type": "text/plain", "x-file-mtime": "1000", "x-file-size": String(t.length) } });
   window.fetch = async (url) => {
     const u = new URL(url, "http://x/");
     const q = u.searchParams.get("path") || "";
+    if (/\/projects\/\d+\/files?$/.test(u.pathname)) LOG.push(u.pathname.split("/").pop() + ":" + q);
+    if (slow && /\/projects\/\d+\/file$/.test(u.pathname)) await sleep(slow);
+    if (failOnce && q === failOnce) { failOnce = ""; return J({ error: "x" }, 500); }
     if (u.pathname === "/api/ui/apps" || /\/terminal\/sessions\/[^/]+\/apps$/.test(u.pathname)) return J({ apps: [] });
     if (/\/terminal\/sessions\/[^/]+\/ls$/.test(u.pathname)) return J({ items: [{ name: "d", type: "dir" }, ...SESS.map((name) => ({ name, type: "file", size: 1, mtime: 1 }))] });
     if (/\/terminal\/sessions\/[^/]+\/file$/.test(u.pathname)) return T("세션 " + q);
     const mm = /\/projects\/(\d+)(\/.*)?$/.exec(u.pathname);
     if (mm && mm[2] === "/files") return listDown ? J({ error: "down" }, 500)
-      : J({ items: [...FS.keys()].filter((p) => up(p) === q).map((p, i) => ({ name: p.split("/").pop(), type: FS.get(p), size: 5, mtime: 1000 + i })) });
+      : J({ items: [...FS.keys()].filter((p) => up(p) === q).map((p, i) => ({ name: p.split("/").pop(), type: FS.get(p), size: 5, mtime: VER[p] || 1000 + i })) });
     if (mm && mm[2] === "/file") return FS.get(q) === "file" ? T(BODY[q] ?? ("내용 " + q)) : J({ error: "no" }, 404);
     if (mm && !mm[2]) return J({ project: { id: Number(mm[1]), name: "P", status_category: "started" } });
     return J({ error: "no" }, 404);
@@ -186,6 +192,20 @@ async function PAGE_MAIN() {
     await start();
     listDown = true;
     await open({ path: "shots/a.txt" }); R.f12 = st();
+
+    //  P — 미리 받기
+    for (let i = 1; i <= 9; i++) FS.set("many/f" + i + ".txt", "file"); FS.set("many", "dir");
+    listDown = false; await start(); slow = 700; LOG.length = 0;
+    await open({ path: "many/f1.txt" }); await sleep(2600);
+    R.p1 = LOG.slice(); LOG.length = 0;
+    btn(1)?.click(); await sleep(60); R.p2 = { ...st(), list: LOG.filter((x) => x.startsWith("files:")).length };
+    await sleep(3000);
+    BODY["many/f3.txt"] = "바뀐 셋째"; VER["many/f3.txt"] = 9999;
+    handle.tick?.(); await sleep(8600);
+    btn(1)?.click(); await sleep(900); R.p3 = st();
+    slow = 0; await start(); failOnce = "many/f2.txt";
+    await open({ path: "many/f1.txt" }); await sleep(300);
+    await next(); R.p4 = st();
   } catch (e) { R.err = String(e && e.stack || e); }
 
   R.pageErrors = pageErrors;
@@ -197,7 +217,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <style>html,body{margin:0}</style><div id="toasts"></div><pre id="out">PENDING</pre>
 <script type="text/plain" id="pfsrc">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
-const dom = await dumpDom(chrome, { html: PAGE, copy: CSS, prefix: "viewer-flip-", virtualTimeBudget: 60000, args: ["--window-size=1400,900"] });
+const dom = await dumpDom(chrome, { html: PAGE, copy: CSS, prefix: "viewer-flip-", virtualTimeBudget: 90000, args: ["--window-size=1400,900"] });
 const res = readOut(dom);
 if (res.text === null) { console.error(`FAIL  페이지가 결과를 안 냈다(out=${JSON.stringify(res.out)})\n` + dom.slice(0, 1500)); process.exit(1); }
 const R = JSON.parse(res.text);
@@ -231,6 +251,10 @@ check(!!R.i6 && R.i6.idle === false, "I6 알약에 손을 얹고 있으면 걷�
 check(!!R.c1 && J(R.c1.th) === J(["#", "월", "매출"]) && J(R.c1.td) === J([["1", "1월", "100"], ["2", "2월", "120"]]), "C1 CSV 는 표로 — 머리줄 · 줄 번호 · 칸(#6629 C2, 종전엔 글자 그대로)", R.c1);
 check(R.c2 === '{\n  "x": 1,\n  "y": [\n    1,\n    2\n  ]\n}', "C2 한 줄 JSON 은 들여 써서 보인다", R.c2);
 check(R.c3 === '{"x":1,', "C3 깨진 JSON 은 원문 그대로(보기가 내용을 바꾸지 않는다)", R.c3);
+check((R.p1 || []).includes("file:many/f2.txt") && (R.p1 || []).includes("file:many/f4.txt") && !(R.p1 || []).includes("file:many/f6.txt"), "P1·P5 ★ 열어 두면 옆 파일 셋을 미리 받는다 · 폴더가 커도 둘레만", R.p1);
+check(is(R.p2, { lbl: "2 / 9", body: "내용 many/f2.txt", list: 0 }), "P2 ★ 서버가 700ms 걸려도 넘기자마자(60ms) 선다 · 폴더 목록을 다시 안 묻는다", R.p2);
+check(is(R.p3, { lbl: "3 / 9", body: "바뀐 셋째" }), "P3 그 사이 바뀐 옆 파일은 새 내용으로 선다", R.p3);
+check(is(R.p4, { lbl: "2 / 9", body: "내용 many/f2.txt" }), "P4 미리 받기가 실패해도 넘기면 연다", R.p4);
 check(!R.err && !R.fatal && !(R.pageErrors || []).length, "W 페이지 오류 0 · 장면이 안 던졌다", { err: R.err, fatal: R.fatal, pageErrors: R.pageErrors });
 
 console.log(`\n${pass} ok · ${fail} 실패`);

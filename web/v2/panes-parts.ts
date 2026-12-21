@@ -1519,6 +1519,56 @@ function viewerPart(ctx: PartCtx): Part {
   let sibs: string[] = [];      // 지금 파일이 든 폴더의 파일들(보이는 순서)
   let sibsAt = '';              // 그 목록이 어느 폴더 것인가
   let sibSeq = 0;
+  //  ── 미리 받기 (#6629, 원준 2026-12-21 «넘겨보는데 로딩이 너무 미친듯이 길어») ───────────────────────
+  //   파일 하나는 서버에서 0.4~0.5초가 고정으로 들고(멤버 저장소 왕복 — 12바이트도 같다) 여럿이 겹치면 1초를 넘는다. 누른 뒤에 받으면
+  //   아무리 작은 그림도 그만큼 기다린다. 그래서 보고 있는 동안 옆 파일을 받아 두고, 넘기면 그것을 그 자리에서 편다.
+  //   · 열쇠 = 출처 · 경로 · 목록이 준 판(수정 시각 · 크기). 파일이 바뀌면 목록의 판이 바뀌어 열쇠가 달라지고, 그 틈의 옛 것은 HEAD 감시가 다시 편다.
+  //   · 지금 파일 둘레만 쥔다(AHEAD_KEEP) — 폴더가 커도 메모리가 쌓이지 않는다. 영상 · 너무 큰 파일은 미리 받지 않는다.
+  const AHEAD_MAX = 12_000_000, AHEAD_KEEP = 4;
+  let sibVer = new Map<string, { mtime: number; size: number }>();
+  const ahead = new Map<string, Promise<Response | null>>();
+  let aheadBusy = 0;
+  let flipDir: 1 | -1 = 1;
+  let landed = '';             // 다 편 파일 — 지금 파일을 받는 동안엔 옆 파일이 끼어들지 않는다
+  const aheadKey = (p2: string): string => { const v = sibVer.get(p2); return v && v.mtime > 0 ? srcKey() + '|' + p2 + '|' + v.mtime + '.' + v.size : ''; };
+  const canAhead = (p2: string): boolean => {
+    const k = kindOf(p2).kind;
+    return !!aheadKey(p2) && (sibVer.get(p2)?.size || 0) <= AHEAD_MAX && (k === 'img' || k === 'pdf' || k === 'text' || k === 'page');
+  };
+  /** 그 파일을 통째로 받아 둔다. 실패는 남기지 않는다 — 넘길 때 다시 받는다. */
+  const fetchAhead = (p2: string): Promise<Response | null> => {
+    const key = aheadKey(p2);
+    const had = ahead.get(key);
+    if (had) return had;
+    const p = (async () => {
+      //  프로젝트 자료는 판을 주소에 싣는다 — 판이 맞으면 브라우저가 보관한다(project-routes fileCacheHeaders). 다음에 이 폴더를 다시 볼 때도 바로 선다.
+      const v = src ? '' : '&v=' + encodeURIComponent(key.slice(key.lastIndexOf('|') + 1));
+      const r = await fetch(fileUrl(p2) + v, { headers: authHeaders() });
+      if (!r.ok) return null;
+      return new Response(await r.blob(), { status: r.status, headers: r.headers });
+    })().catch(() => null).then((r) => { if (!r) ahead.delete(key); return r; });
+    ahead.set(key, p);
+    return p;
+  };
+  /** 넘겨 온 파일 — 받아 둔(또는 받는 중인) 것이 있으면 그것을, 없으면 지금 받는다. */
+  const takeAhead = async (p2: string, opts: RequestInit): Promise<Response | null> => {
+    const r = canAhead(p2) ? await fetchAhead(p2) : null;
+    return r ? r.clone() : fetch(fileUrl(p2), opts).catch(() => null);
+  };
+  /** 지금 파일 둘레를 채운다 — 가던 쪽 셋, 되돌아갈 쪽 하나. 한 번에 둘까지(서버가 겹친 요청에 느려진다). 지금 파일을 다 편 뒤에 부른다. */
+  function fillAhead(): void {
+    const i = sibs.indexOf(path);
+    if (i < 0 || ed || landed !== path || !visible()) return;   // 안 보이는 탭은 받지 않는다
+    const keep = new Set(sibs.slice(Math.max(0, i - AHEAD_KEEP), i + AHEAD_KEEP + 1).map(aheadKey));
+    for (const k of [...ahead.keys()]) if (!keep.has(k)) ahead.delete(k);
+    for (const d of [1, -1, 2, 3]) {
+      if (aheadBusy >= 2) return;
+      const p2 = sibs[i + d * flipDir];
+      if (!p2 || !canAhead(p2) || ahead.has(aheadKey(p2))) continue;
+      aheadBusy++;
+      void fetchAhead(p2).then((r) => { aheadBusy--; if (r && !ctx.dead()) fillAhead(); });
+    }
+  }
   function paintFlip(): void {
     const i = sibs.indexOf(path);
     flip.hidden = !!ed || i < 0 || sibs.length < 2;
@@ -1533,7 +1583,7 @@ function viewerPart(ctx: PartCtx): Part {
     const dir = dirOf(path);
     const at = srcKey() + '|' + dir;
     const seq = ++sibSeq;
-    if (!path || at !== sibsAt) { sibs = []; sibsAt = path ? at : ''; }
+    if (!path || at !== sibsAt) { sibs = []; sibVer = new Map(); sibsAt = path ? at : ''; }
     paintFlip();
     if (!path || (!src && !(ctx.id > 0))) return;
     const q = 'path=' + encodeURIComponent(dir);
@@ -1546,12 +1596,15 @@ function viewerPart(ctx: PartCtx): Part {
       .map((it) => ({ name: String(it.name), path: inDir(dir, String(it.name)), type: 'file', size: Number(it.size || 0), mtime: Number(it.mtime || 0) }));
     const pref = fileSortPref();
     sibs = (src ? files : sortFileItems(files, pref.key, pref.asc)).map((f) => f.path);
+    sibVer = new Map(files.map((f) => [f.path, { mtime: Math.floor(f.mtime || 0), size: f.size || 0 }]));
     paintFlip();
+    fillAhead();
   }
   function step(d: 1 | -1): void {
     const i = sibs.indexOf(path);
     const to = i < 0 ? undefined : sibs[i + d];
     if (!to || ed) return;
+    flipDir = d;
     footIdle.wake();      // 키로 넘겨도 지금 몇 번째인지 잠깐 보인다
     if (src) src = { ...src, alt: src.alt ? inDir(dirOf(src.alt), base(to)) : null };
     void open(to, false, false, true);
@@ -1574,6 +1627,7 @@ function viewerPart(ctx: PartCtx): Part {
     step(e.key === 'ArrowRight' ? 1 : -1);
   };
   document.addEventListener('pointerdown', onTouch, true);
+  root.addEventListener('pointerenter', () => fillAhead());   // 숨어 있던 탭에 돌아왔다 — 8초 틱을 기다리지 않는다
   document.addEventListener('keydown', onFlipKey);
 
   function paintBar(): void {
@@ -1740,6 +1794,11 @@ function viewerPart(ctx: PartCtx): Part {
    *  `quiet` 면 «여는 중…» 을 안 띄운다 — 살아 있는 미리보기가 다시 펼 때 화면이 깜빡이지 않게(옛 그림이 새 그림이 올 때까지 남는다). */
   //  `flipping` 이면 앞 파일을 잠깐 남겨 둔다(#6629) — 넘길 때마다 «여는 중…» 이 번쩍이지 않게. 늦으면 그때 띄운다.
   async function open(p2: string, fresh = false, quiet = false, flipping = false): Promise<void> {
+    landed = '';
+    await openNow(p2, fresh, quiet, flipping);
+    if (p2 && path === p2 && !ctx.dead()) { landed = p2; fillAhead(); }
+  }
+  async function openNow(p2: string, fresh: boolean, quiet: boolean, flipping: boolean): Promise<void> {
     //  ⚠ **같은 파일을 다시 그리지 않는다** — 그리면 프레임이 새로 서서 PDF·시안이 맨 위로 튄다.
     //   이 길로 오는 부름이 여럿이다(세션 알림·탭 전환·기억·셸의 배달 신호). 진짜 다시 그릴 때(fresh)만 통과시킨다.
     //   «받는 중»(opening)도 같은 파일이다 — 다 받기 전에 온 두 번째 부름이 fetch 를 한 번 더 띄우지 않게.
@@ -1748,7 +1807,8 @@ function viewerPart(ctx: PartCtx): Part {
     shownSrc = srcKey();
     if (!src) remember(p2);
     paintBar();
-    void loadSibs();
+    //  넘기는 중이면 같은 폴더다 — 목록을 다시 묻지 않는다(그 요청이 파일 받기와 겹쳐 서로 늦췄다). 새로 생긴 파일은 8초 틱이 싣는다.
+    if (!flipping || !sibs.length) void loadSibs();
     if (!p2) { shownStamp = ''; paintEmpty(); return; }
     //  다시 펼 때 보던 자리를 지킨다 — 무대(그림·글)는 우리가 굴리므로 되돌릴 수 있다.
     //   프레임 안의 자리는 우리 것이 아니다 — 시안(HTML)은 문서가 제 자리를 다리로 알려 스스로 되돌린다(#4523, withScrollKeeper).
@@ -1774,6 +1834,7 @@ function viewerPart(ctx: PartCtx): Part {
       const f = list.find((x) => x.path === p2);
       return f ? f.mtime + ':' + f.size : '';
     };
+    const get = (): Promise<Response | null> => (flipping ? takeAhead(p2, fetchOpts) : fetch(fileUrl(p2), fetchOpts).catch(() => null));
     const waiting = (): void => showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: '여는 중…' }));
     if (flipping) {
       shownStamp = '';   // 앞 파일의 도장으로 새 파일이 «바뀌었나» 를 재지 않게
@@ -1781,7 +1842,7 @@ function viewerPart(ctx: PartCtx): Part {
       window.setTimeout(() => { if (path === p2 && stage.firstElementChild === was && !ctx.dead()) waiting(); }, 200);
     } else if (!quiet) waiting();
     if (k.kind === 'text' || k.kind === 'page') {
-      const r = await fetch(fileUrl(p2), fetchOpts).catch(() => null);
+      const r = await get();
       if (!r || !r.ok) { if (!viaAlt(r)) showFail(r, p2); return; }
       const txt = await r.text();
       if (path !== p2) return;                       // 그 사이 다른 걸 골랐다
@@ -1847,7 +1908,7 @@ function viewerPart(ctx: PartCtx): Part {
       return;
     }
     if (k.kind === 'img' || k.kind === 'pdf' || k.kind === 'video') {
-      const r = await fetch(fileUrl(p2), fetchOpts).catch(() => null);
+      const r = await get();
       if (!r || !r.ok) { if (!viaAlt(r)) showFail(r, p2); return; }
       const bl = await r.blob();
       if (path !== p2) return;

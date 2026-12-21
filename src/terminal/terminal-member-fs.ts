@@ -11,7 +11,7 @@ import type { Readable, Writable } from "node:stream";
 import { memberExecConfigured, wrapAsMember } from "./terminal-isolation.js";
 import { tenantSlug } from "./catalog.js";
 import { execTopology } from "../exec-topology.js";   // #2599 T2 — 중계 설정의 단일 출처
-import { PROBE_JS, type PathProbe } from "./path-jail.js";   // #3668 T1 — 경로 해소 한 줄(판정은 path-jail.confined)
+import { PROBE_JS, PROBE_STAT_JS, type PathProbe } from "./path-jail.js";   // #3668 T1 — 경로 해소 한 줄(판정은 path-jail.confined)
 import { sessionSpawnArgv } from "./session-exec.js";   // #3668 T2 — 프로그램 실행 op 의 두 번째 자리(세션 컨테이너)
 import { collectText } from "./stream-text.js";   // #4135 — 조각을 모아 한 번에 UTF-8 로(경계에 걸린 한글이 깨지지 않게)
 
@@ -213,6 +213,21 @@ export function memberPathProbe(osUser: string, base: string, target: string): P
     c.on("close", (code) => {
       if (code !== 0) return reject(new Error(err.get() || `member realpath exit ${code}`));
       try { resolve(JSON.parse(out.get() || "null") as PathProbe); } catch (e) { reject(e as Error); }
+    });
+  });
+}
+
+/** 해소 + stat 을 중계 한 번으로(#6629) — 값은 memberPathProbe · memberStat 이 따로 주던 것과 같다. */
+export function memberProbeStat(osUser: string, base: string, target: string)
+  : Promise<{ probe: PathProbe; st: { size: number; file: boolean; dir: boolean; mtime: number } | null }> {
+  return new Promise((resolve, reject) => {
+    const c = memberSpawn(osUser, ["node", "-e", PROBE_STAT_JS, base, target], ["ignore", "pipe", "pipe"]);
+    const err = collectErr(c);
+    const out = collectText(c.stdout);
+    c.on("error", reject);
+    c.on("close", (code) => {
+      if (code !== 0) return reject(new Error(err.get() || `member realpath+stat exit ${code}`));
+      try { resolve(JSON.parse(out.get())); } catch (e) { reject(e as Error); }
     });
   });
 }

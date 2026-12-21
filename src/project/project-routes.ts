@@ -374,8 +374,10 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
   app.get(`${prefix}/:id/file`, auth, wrap(async (req, res) => {
     const { project, store, base } = await projStore(Number(req.params.id), req);
     let abs = resolveIn(base, req.query.path, true);
-    await jailIfMember(store, abs);
-    let st = await store.stat(abs);
+    //  #6629 봉쇄 판정과 stat 을 한 번에 — 멤버 저장소에선 중계 한 번이 0.1~0.2초라, 파일 하나를 여는 데 세 번(봉쇄 · stat · 읽기) 줄 서던 것을 두 번으로.
+    const probed = await store.statForRead(abs);
+    if (!probed.ok) throw new HttpError(400, "허용 경로를 벗어났습니다");
+    let st = probed.st;
     //  #4822 — 없으면 옮긴 기록을 따라 이 프로젝트 안의 지금 자리를 연다(본문 그림 주소가 이름 바꾸기에 안 깨지게). 옛 자리에 무엇이 있으면 그것이 이긴다.
     let movedTo: string | null = null;
     if (!st) {

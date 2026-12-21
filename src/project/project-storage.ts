@@ -34,9 +34,9 @@ import { manifestFiles, isGitRepoRoot, MANIFEST_FILE_CAP, type Manifest } from "
 import { resolveRootPath, userSlug } from "../terminal/profiles.js";
 import { resolveMemberOsUser, memberExecConfigured, fileOpsAtMemberBoundary } from "../terminal/terminal-isolation.js";
 import {
-  memberNodeJson, memberStat, memberReadTo, memberMv, memberRm, memberPathProbe, memberWriteFrom, memberMkdir,
+  memberNodeJson, memberStat, memberReadTo, memberMv, memberRm, memberPathProbe, memberProbeStat, memberWriteFrom, memberMkdir,
 } from "../terminal/terminal-member-fs.js";
-import { isConfined, probeLocal } from "../terminal/path-jail.js";
+import { confined, isConfined, probeLocal } from "../terminal/path-jail.js";
 import { receiveUpload } from "../terminal/upload-file.js";
 import { tenantSlug } from "../terminal/catalog.js";
 import { CLAUDE_IMPORT, sameRules, isAgentsMdOf } from "../v6/agents-md-rules.js";
@@ -82,6 +82,9 @@ export interface ProjectStorage {
   grantGroup(abs: string, kind: "dir" | "file"): Promise<void>;
   /** 심링크를 해소한 뒤에도 base 안인가(#3668 T1) — op 가 도는 자리에서 해소한다 */
   confined(abs: string): Promise<boolean>;
+  /** 읽기 입구 — 봉쇄 판정과 stat 을 함께(#6629: 멤버 저장소면 중계 한 번). ok=false 면 st 는 null 이다(밖의 것을 말하지 않는다).
+   *  로컬 저장소는 종전 읽기 그대로 봉쇄를 재지 않는다(project-routes jailIfMember 와 같은 범위). */
+  statForRead(abs: string): Promise<{ ok: boolean; st: StorageStat | null }>;
 }
 
 /** 저장소가 속한 프로젝트 — 이름은 AGENTS.md 머리 대조에만 쓴다 */
@@ -206,6 +209,7 @@ function localStorage(base: string, project: StorageProject | null): ProjectStor
     grantGroup: (abs, kind) => grantSharedGroupWrite(abs, base, kind),
     //  프로젝트 폴더는 그룹 rw 라 게이트웨이가 직접 읽는다(격리 uid 프로브가 필요 없다).
     confined: (abs) => isConfined(base, abs, probeLocal),
+    async statForRead(abs) { return { ok: true, st: await this.stat(abs) }; },
   };
 }
 
@@ -302,6 +306,10 @@ function memberStorage(base: string, osUser: string, localBase: string, project:
     remove: (abs) => memberRm(osUser, abs),
     grantGroup: async () => { /* 머리말 — 멤버 모드는 권한 비트를 건드리지 않는다 */ },
     confined: (abs) => isConfined(base, abs, (b, t) => memberPathProbe(osUser, b, t)),
+    async statForRead(abs) {
+      const r = await memberProbeStat(osUser, base, abs);
+      return confined(r.probe) ? { ok: true, st: r.st } : { ok: false, st: null };
+    },
   };
   return self;
 }
