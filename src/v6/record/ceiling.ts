@@ -14,6 +14,7 @@ import { agentToolNames } from "./agent-run.js";
 import { ALWAYS_TOOLS, ANY, confirmerOf, toolsOfCapability } from "./access-spec.js";
 import { readDefaultAgent } from "./default-agent.js";
 import { forbiddenToolsOfAgent } from "./denied-tools.js";
+import { isAgileTool, recordToolsHere } from "./enabled.js";
 import { askerOf, memberTools, type MemberTools } from "./member-tools.js";
 import type { RunRow } from "./run-store.js";
 import type { Row } from "./service.js";
@@ -68,8 +69,8 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
   const [{ RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS }, { toolRulesOf }, { liveGrants }] = await Promise.all([
     import("../../capabilities/record-spec.js"), import("../../org/store/harness-rules.js"), import("./access.js")]);
   const personal = run.identity.kind === "member";
-  const [writes, can, denied, agentRules, personRules, grants, byDefault] = await Promise.all([
-    writers(), grantableTools(), forbiddenToolsOfAgent(String(agent.key)), toolRulesOf({ agent: String(agent.key) }),
+  const [records, writes, can, denied, agentRules, personRules, grants, byDefault] = await Promise.all([
+    only === undefined || isAgileTool(only) ? recordToolsHere(RECORD_MCP_TOOL_NAMES) : [...RECORD_MCP_TOOL_NAMES], writers(), grantableTools(), forbiddenToolsOfAgent(String(agent.key)), toolRulesOf({ agent: String(agent.key) }),
     personal ? toolRulesOf({ member: run.identity.memberId }) : Promise.resolve({ on: [] as string[], off: [] as string[], forbid: [] as string[] }), liveGrants(run), defaultsOf(agent, run, only)]);
   const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid, ...(personal ? [OUTSIDE_WRITE] : [])]);
   const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name));
@@ -78,7 +79,7 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
     .concat(grants.filter((g) => g.kind === "tool" || g.kind === "external_write").flatMap((g) => [...toolsOfCapability(g.capability)]));
   const mine = new Set(grants.filter((g) => g.kind === "act" && g.resource === ANY).map((g) => g.capability)), confirm = [...byDefault.confirm].filter((t) => !off.has(t));   // 대상이 적힌 act 는 확인 하나다 — 그 도구를 연 것이 아니다
   const held = (t: string): boolean => personal && writes(t) && !mine.has(t);
-  const base = new Set<string>([...RECORD_MCP_TOOL_NAMES.filter((t) => !personal || reads.has(t)), ...ALWAYS_TOOLS,
+  const base = new Set<string>([...records.filter((t) => !personal || reads.has(t)), ...ALWAYS_TOOLS,
     ...hands.filter((t) => !held(t)), ...shared, ...confirm,
     ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : [])]);
   const resourceOnly = new Set(grants.filter((g) => g.kind === "data").map((g) => g.capability).filter((t) => !base.has(t)));

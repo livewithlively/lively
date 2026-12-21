@@ -117,9 +117,9 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     //  #5827 에이전트 실행 — 지시 · 도구 · 리듬은 에이전트 기록(코어)의 설정에서 짓는다(앱 판을 올리지 않는다). 기본 기록 도구는 세션에 싣는 기록 도구 전부.
     jobRecordAgent: async (jobId) => (await import("../agent-jobs/store.js")).agentJobRecordAgent(jobId),
     agentRun: async (key, o) => {
-      const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
+      const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }, { recordToolsHere }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js"), import("../v6/record/enabled.js")]);
       const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null, ...(o.bridge ? { bridge: o.bridge } : {}) });
-      return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES, ...p.assignedTools], routine: p.routine?.key ?? null, timeoutMin: p.routine?.timeout_min ?? null,
+      return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...await recordToolsHere(RECORD_MCP_TOOL_NAMES), ...p.assignedTools], routine: p.routine?.key ?? null, timeoutMin: p.routine?.timeout_min ?? null,
         feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions,
         //  #5827 1단계 — 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 허용 목록 안으로 좁힌다(submitRun).
         memberId: p.memberId, toolFilter: p.memberId ? [...await agentToolNames(RECORD_MCP_TOOL_NAMES)] : null };

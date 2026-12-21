@@ -20,6 +20,7 @@
 //   D13 스위치를 켜는 창구 → 켠 관리자가 책임자인 기본 에이전트가 선다 · 정비를 또 돌려도 하나
 //   D14 세션에 붙인 에이전트가 없으면 session_agent 가 기본 에이전트를 말한다 · 그래도 default:true
 //   D17 책임자를 부르는 쪽이 주지 않음 → 물러나지 않은 에이전트를 가장 많이 맡은 관리자 → 기능을 켠 관리자 → 첫 관리자(여럿이 쓰는 회사 계정이 이름 차례로 앞에 서도 뽑히지 않는다)
+//   D18 셀프호스트에서 사람이 워크스페이스를 만든다(workspace_create) → 그 워크스페이스에 리브가 서고 책임자는 만든 사람이다 · 다른 워크스페이스에는 생기지 않는다(매니지드의 새 워크스페이스는 agent-everywhere.pg-test)
 //   D16 사람이 온보딩의 확정 문구를 판정 메모로 적음 → 거절 · 그 에이전트는 기본이 되지 않는다
 //   D15 셀프호스트의 둘째 워크스페이스 → 들어오지 않은 박스 관리자가 아니라 그 워크스페이스의 소유자(부른 사람이 구성원이면 그 사람)가 책임자다 · 아무도 없으면 만들지 않는다
 import "../../../scripts/test-apps-root.mjs";
@@ -91,6 +92,7 @@ try {
   setBuiltinAppsRootForTest(FIX);
 
   // ── D0 ──
+  await setAgentRecordEnabled(false, "pgt", "pgt");   // 기본은 켜짐이다 — 관리자가 끈 워크스페이스
   const d0 = await ensureDefaultAgent();
   const d0s = await sweepDefaultAgent();
   chk("D0 스위치가 꺼짐 — 만들지 않는다(정비도)", d0.agent === null && d0.why === "off" && d0s.why === "off" && same(await counts(), { agents: 0, pointers: 0, changes: 0, releases: 0, members: 0 }), { d0, d0s });
@@ -259,6 +261,15 @@ try {
     await wipe();
     const byMate = await in2({ sponsor: MATE });
     chk("D15 부른 사람이 그 워크스페이스의 구성원이면 그 사람이 책임자다", byMate.agent?.sponsor === MATE, byMate);
+
+    // ── D18 사람이 워크스페이스를 만든다 ──
+    await wipe();
+    const { registry } = await import(`${D}/capabilities/index.js`), { installTenantResolver, clearTenantResolver } = await import(`${D}/db/client.js`), { currentTenant } = await import(`${D}/org/tenant-context.js`);
+    installTenantResolver(() => currentTenant()?.id ?? null);
+    const made = await registry.get("workspace_create").handler({ name: "새 팀", kind: "team" }, { userId: MATE, email: "", scopes, projects: ["*"] }, { source: "web" });
+    clearTenantResolver();
+    const born = await sql(`SELECT a.name, a.sponsor_member, a.tenant_id = w.id AS here FROM agent a JOIN agent_default d ON d.agent_id = a.id, gw_workspace w WHERE w.slug = $1`, [made.workspace.slug]);
+    chk("★ D18 사람이 만든 워크스페이스에는 리브가 처음부터 있다 — 책임자는 박스 관리자가 아니라 만든 사람이고, 다른 워크스페이스에는 생기지 않는다", born.length === 1 && born[0].name === "리브" && born[0].sponsor_member === MATE && born[0].here === true, born);
   } finally {
     if (modeBefore === undefined) delete process.env.LIVELY_TENANCY_MODE; else process.env.LIVELY_TENANCY_MODE = modeBefore;
   }

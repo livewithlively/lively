@@ -26,7 +26,7 @@ import { appMayCall, effectiveRequesters, externalMayRequest, personMayRequest, 
 import { AgentIdentityNotReady, ensureAgentMember } from "./agent-member.js";
 import { ceilingOf } from "./ceiling.js";
 import { CONFIRM_ONLY, type ConfirmCard } from "./confirm-tools.js";
-import { ensureDefaultAgent, readDefaultAgent } from "./default-agent.js";
+import { chosenTexts, ensureDefaultAgent, readDefaultAgent } from "./default-agent.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import { composeInstructions } from "./run-instructions.js";
 import { runAssetsOf, runSkillsOf } from "./run-assets.js";
@@ -121,12 +121,14 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const [{ tools, confirm }, base, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), readDefaultAgent(), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
   const its = { key: String(agent.key), isDefault: base?.id === Number(agent.id) };
   const assets = await runAssetsOf(its, personal ? me : null);
-  const say = (extra: string): string => composeInstructions({
+  const { runOpenings } = await import("../../org/delivery/publish.js");
+  const openings = await runOpenings(assets.filter((a) => a.kind === "opening"), identity.memberId, its.isDefault);
+  const say = (extra: string, texts = openings): string => composeInstructions({
     agent: { key: String(agent!.key), name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: agent!.instructions_md ?? null },
     sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
-    audience: i.audience, openings: assets.filter((a) => a.kind === "opening"), extra, confirms: confirm.size > 0, likeMember: its.isDefault && base?.likeMember === true,
+    audience: i.audience, openings: texts, chosen: chosenTexts(agent!), extra, confirms: confirm.size > 0, likeMember: its.isDefault && base?.likeMember === true,
   });
-  const room = RUN_INSTRUCTIONS_MAX - say("").length - 2;
+  const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
   const extra = room > 400 ? await agentMemorySkillsMd(String(agent.key), identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(its, null, assets)).map((s) => s.id)) }) : "";
   const instructions = say(extra);
   const list = [...tools].sort();

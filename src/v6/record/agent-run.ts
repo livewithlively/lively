@@ -126,7 +126,7 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   //   맡긴 쪽 — 정해 둔 업무는 에이전트 자신의 것이다(만든 변경안을 책임자가 판정했다). 봇 글이 깨운 신호는 누가 썼는지 모르므로 구성원이 맡긴 일로 보지 않는다.
   const asker: Asker = o.trigger === "schedule" || (o.trigger === "now" && !o.wokenBy) ? "itself"
     : o.trigger === "now" ? { member: o.wokenBy! } : o.requester && !o.bridge?.external && !o.bridge?.signal ? { member: o.requester } : "outside";
-  const { openings, assignedTools } = memberId ? await assignedTo(key, Number(a.id), RUN_INSTRUCTIONS_MAX - composed.text.length - 2, { asker, memberId }) : NOTHING_ASSIGNED;
+  const { openings, assignedTools } = memberId ? await assignedTo(key, Number(a.id), RUN_INSTRUCTIONS_MAX - composed.text.length - 2, { asker, memberId, agent: a }) : NOTHING_ASSIGNED;
   const text = openings ? `${composed.text}\n\n${openings}` : composed.text, feedbackIds = composed.feedbackIds;
   //  #5827 4단계 — 그 에이전트의 기억(주인 라벨 지식 — 에이전트 구성원이 볼 수 있는 것) · 스킬(주인 라벨 하네스 자산)을 지시 끝에 싣는다.
   //   구성원이 아직 없는 롤 창이면 싣지 않는다(누구의 눈으로 거를지 모른다).
@@ -143,17 +143,18 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
 
 const NOTHING_ASSIGNED: { openings: string; assignedTools: string[] } = { openings: "", assignedTools: [] };
 /** 이 에이전트에게 배정된 시작 문구의 절과 도구. 읽지 못하면 배정 없이 돈다 — 문구는 막는 장치가 아니고 도구는 줄어드는 쪽이라, 이것 때문에 정기 업무가 멈추지 않게 한다. */
-async function assignedTo(key: string, agentId: number, room: number, by: { asker: Asker; memberId: string }): Promise<{ openings: string; assignedTools: string[] }> {
+async function assignedTo(key: string, agentId: number, room: number, by: { asker: Asker; memberId: string; agent: Row }): Promise<{ openings: string; assignedTools: string[] }> {
   try {
-    const [{ readDefaultAgent }, { runAssetsOf }, { openingsSection }, { toolRulesOf }, { memberTools }] = await Promise.all([
-      import("./default-agent.js"), import("./run-assets.js"), import("./run-instructions.js"), import("../../org/store/harness-rules.js"), import("./member-tools.js")]);
+    const [{ chosenTexts, readDefaultAgent }, { runAssetsOf }, { openingsSection }, { toolRulesOf }, { memberTools }, { runOpenings }] = await Promise.all([
+      import("./default-agent.js"), import("./run-assets.js"), import("./run-instructions.js"), import("../../org/store/harness-rules.js"), import("./member-tools.js"), import("../../org/delivery/publish.js")]);
     const base = await readDefaultAgent(), isDefault = base?.id === agentId;
     const [assets, rules, byDefault] = await Promise.all([runAssetsOf({ key, isDefault }, null), toolRulesOf({ agent: key }),
       isDefault && base?.likeMember ? memberTools({ asker: by.asker, as: { kind: "agent", memberId: by.memberId } }) : null]);
     const off = new Set([...rules.off, ...rules.forbid]), follows = byDefault ? [...byDefault.own, ...byDefault.shared].filter((t) => !off.has(t)) : [];
     //  배정한 뒤에 고를 수 없게 된 도구(관리 도구가 됨 · 사라짐)는 싣지 않는다.
     const can = rules.on.length ? await agentToolNames() : new Set<string>();
-    return { openings: openingsSection(assets.filter((x) => x.kind === "opening"), room), assignedTools: [...new Set([...rules.on.filter((t) => can.has(t)), ...follows])] };
+    const texts = await runOpenings(assets.filter((x) => x.kind === "opening"), by.memberId, isDefault);
+    return { openings: openingsSection(texts, { chars: room, chosen: chosenTexts(by.agent) }), assignedTools: [...new Set([...rules.on.filter((t) => can.has(t)), ...follows])] };
   } catch (e) {
     logger.warn({ agent: key, err: (e as Error)?.message ?? String(e) }, "[agent-run] 배정을 읽지 못했다 — 배정 없이 돈다");
     return NOTHING_ASSIGNED;

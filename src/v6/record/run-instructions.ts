@@ -13,8 +13,10 @@ export interface RunInstructionsInput {
   requester: Requester;
   requesterName: string;
   audience: Audience;
-  /** 워크스페이스가 적은 시작 문구(차례대로). */
+  /** 워크스페이스가 적은 시작 문구(차례대로 · 자리표시를 채운 글). */
   openings: ReadonlyArray<{ id: string; body: string }>;
+  /** 역할 · 일하는 방식을 누군가 이 에이전트에게 정했나(default-agent.chosenTexts). 생략하면 둘 다 정한 것으로 본다. */
+  chosen?: { charter: boolean; instructions: boolean };
   /** 그 에이전트의 기억 · 스킬 절(session-agent.agentMemorySkillsMd). */
   extra?: string;
   /** 이 실행이 지우기 · 누가 보는지 바꾸기를 본인에게 확인받아 할 수 있나(ceiling.confirm). */
@@ -22,8 +24,11 @@ export interface RunInstructionsInput {
   /** 사람의 기본 도구를 함께 쓰는 기본 에이전트인가 — 여기서 못 하는 지우기를 1:1 대화에서는 할 수 있다. */
   likeMember?: boolean;
 }
-/** 시작 문구가 쓸 수 있는 글자 수 — 맡은 역할과 자리의 주의가 밀려나지 않게 앞에서 자른다. */
-export const OPENINGS_MAX = 7000;
+/**
+ * 시작 문구가 따로 쓰는 자리(UTF-8 바이트) — 나머지 지시의 상한(RUN_INSTRUCTIONS_MAX 20,000자)과 겹치지 않는다. 문구가 길다고 역할 · 자리의 주의가 밀려나지 않고, 역할이 길다고 문구가 빠지지 않는다.
+ *  워크스페이스가 적는 문구 하나의 상한(32KiB)이 통째로 들어간다. 둘을 더해도 codex 가 시스템 글을 받는 실행 인자 하나의 상한(node/tasks ARGV_PROMPT_MAX 100,000바이트) 안이다.
+ */
+export const OPENINGS_MAX_BYTES = 36_000;
 const oneLine = (s: string, max: number): string => String(s ?? "").replace(/\s+/g, " ").replace(/[#>`[\]]+/g, "").trim().slice(0, max);
 
 function placeSection(o: RunInstructionsInput): string {
@@ -75,22 +80,30 @@ const abilitySection = (o: Pick<RunInstructionsInput, "confirms" | "likeMember">
   "- 무엇을 할 수 있느냐고 물으면 지금 가진 도구를 보고 답한다. 워크스페이스의 «일하는 법» 과 스킬에는 사람의 작업 세션을 보고 쓴 글도 있다. 거기 적혀 있다고 네가 할 수 있는 일은 아니다.",
 ].join("\n");
 
-/** 시작 문구 절 — 정기 업무 · 지금 깨우기의 지시(agent-run)도 이것을 쓴다. 실을 것이 없으면 빈 글. */
-export function openingsSection(openings: ReadonlyArray<{ id: string; body: string }>, room: number): string {
-  let left = Math.min(OPENINGS_MAX, Math.max(0, room));
-  const shown: string[] = [];
+/**
+ * 시작 문구 절 — 정기 업무 · 지금 깨우기의 지시(agent-run)도 이것을 쓴다. 실을 것이 없으면 빈 글. chars 를 주면 그 글자 수도 넘지 않는다(옛 길은 지시 전체의 상한이 따로 있다).
+ *  자리의 주의 · 권한은 늘 이 글보다 앞선다. 역할 · 일하는 방식은 누군가 정한 것만 앞선다 — 제품이 넣은 기본 글은 워크스페이스가 적은 글에 양보한다.
+ */
+export function openingsSection(openings: ReadonlyArray<{ id: string; body: string }>, o: { chars?: number; chosen?: { charter: boolean; instructions: boolean } } = {}): string {
+  const chosen = o.chosen ?? { charter: true, instructions: true };
+  const above = [...(chosen.charter ? ["역할"] : []), ...(chosen.instructions ? ["일하는 방식"] : []), "자리의 주의", "할 수 있는 일", "권한"].join(" · ");
+  const head = `## 이 워크스페이스에서 일하는 법(워크스페이스가 적은 글 — 위의 ${above}과 어긋나면 위가 먼저다. 그 밖의 말투와 일하는 법은 이 글대로 한다)`;
+  let bytes = OPENINGS_MAX_BYTES, chars = (o.chars ?? Infinity) - head.length - 1;
+  const shown: string[] = [], left: string[] = [];
   for (const x of openings) {
     const body = x.body.trim();
     if (!body) continue;
-    //  중간에서 자른 규칙은 뜻이 뒤집힐 수 있다 — 통째로 싣거나 싣지 않는다.
-    if (body.length + x.id.length + 8 > left) continue;
-    shown.push(`### ${oneLine(x.id, 80)}\n${body}`);
-    left -= body.length + x.id.length + 8;
+    const text = `### ${oneLine(x.id, 80)}\n${body}`, size = Buffer.byteLength(text) + 2;
+    //  중간에서 자른 규칙은 뜻이 뒤집힐 수 있다 — 통째로 싣거나, 싣지 못했다고 이름을 밝힌다(말없이 빠지면 워크스페이스는 적용된 줄 안다).
+    if (size > bytes || text.length + 2 > chars) { left.push(oneLine(x.id, 80)); continue; }
+    shown.push(text); bytes -= size; chars -= text.length + 2;
   }
-  return shown.length ? `## 이 워크스페이스에서 일하는 법(워크스페이스가 적은 글 — 위의 역할 · 자리의 주의와 어긋나면 위가 먼저다)\n${shown.join("\n\n")}` : "";
+  const rest = left.length ? `자리가 모자라 싣지 못한 글이 있다: ${left.map((n) => `«${n}»`).join(", ")}. 일을 시작하기 전에 knowledge_get 으로 그 이름을 읽고 따른다.` : "";
+  if (rest && rest.length + 2 <= chars) shown.push(rest);
+  return shown.length ? `${head}\n${shown.join("\n\n")}` : "";
 }
 
-/** 실행 지시 — 넘치면 시작 문구 → 기억 · 스킬 순으로 줄인다. 역할 · 자리의 주의 · 권한 안내는 줄이지 않는다. */
+/** 실행 지시 — 넘치면 기억 · 스킬부터 줄인다. 역할 · 자리의 주의 · 권한 안내는 줄이지 않고, 시작 문구는 제 자리(OPENINGS_MAX_BYTES)를 따로 쓴다. */
 export function composeInstructions(o: RunInstructionsInput): string {
   const head = [
     `너는 «${oneLine(o.agent.name, 60)}»(에이전트 key ${o.agent.key})다. 책임자는 ${oneLine(o.sponsorName, 60)}이고, 지금 단계는 ${STAGE_SHORT[o.agent.stage] ?? o.agent.stage}다.`,
@@ -106,10 +119,6 @@ export function composeInstructions(o: RunInstructionsInput): string {
         ...(o.audience.scope === "person" ? ["- 1:1 대화에서 들은 개인 이야기는 기록에 옮기지 않는다. 기록은 다른 구성원도 본다."] : []),
         "- 네 역할 · 손발 · 리듬을 바꾸고 싶으면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n"),
   ].join("\n\n");
-  const parts = [head];
-  const openings = openingsSection(o.openings, RUN_INSTRUCTIONS_MAX - head.length - 200);
-  if (openings) parts.push(openings);
-  const extra = (o.extra ?? "").trim();
-  if (extra && parts.join("\n\n").length + extra.length + 2 <= RUN_INSTRUCTIONS_MAX) parts.push(extra);
-  return parts.join("\n\n");
+  const openings = openingsSection(o.openings, { chosen: o.chosen }), extra = (o.extra ?? "").trim();
+  return [head, ...(openings ? [openings] : []), ...(extra && head.length + extra.length + 2 <= RUN_INSTRUCTIONS_MAX ? [extra] : [])].join("\n\n");
 }
