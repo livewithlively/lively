@@ -203,7 +203,7 @@ test("V6 이어 쓰는 글은 메신저가 닫기 전에 우리가 닫고 다음
 test("V7 물음 — 답 글을 닫은 뒤에 묻고, 기다리는 동안은 suspended, 답하면 새 글로 잇는다", () => {
   const s = new Sim(FULL, 1000);
   s.delta("두 가지 방법이 있습니다. 골라 주세요. "); s.pump();
-  s.event("choice_required", { waitId: "w1", question: "어느 쪽?", options: [], multiple: false, allowText: false, answerers: [], answerBy: null }); s.prompts = true;
+  s.event("choice_required", { waitId: "w1", question: "어느 쪽?", options: [], multiple: false, allowText: false, answerers: [], answerBy: null, visibleTo: D1 }); s.prompts = true;
   s.pump();
   assert.deepEqual(s.msgs.map((m) => [m.text, m.open]), [["두 가지 방법이 있습니다. 골라 주세요. ", false], ["물음", false]]);
   assert.equal(s.session, "suspended");

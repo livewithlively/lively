@@ -81,8 +81,7 @@ export async function takeEvent(t: DeliveryTarget, e: OutboundEvent): Promise<st
   const finale = await finaleOf(inst, before, e);
   let answerers = e.kind === "choice_required" ? await externalIds(inst, e.payload.answerers) : e.kind === "approval_required" ? await externalIds(inst, e.payload.approvers) : [];
   //  개인 자료를 읽은 실행의 물음에는 그 내용이 실릴 수 있다 — 볼 수 있는 그 사람에게만 묻는다.
-  const seenBy = e.kind === "choice_required" ? (e.payload as { visibleTo?: Audience }).visibleTo : undefined;
-  const ask = seenBy ? await reachOf(inst, before, seenBy) : { here: true as const };
+  const ask = e.kind === "choice_required" ? await reachOf(inst, before, e.payload.visibleTo) : { here: true as const };
   if (!ask.here) answerers = answerers.filter((x) => x === ask.to);
   return withTx(async (db) => {
     const r = await store.lockRun(db, e.runId);

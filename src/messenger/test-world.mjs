@@ -179,7 +179,7 @@ export async function flowTest(name, body) {
   const ask = async (text, o = {}) => { const n = rt.of(T1).length, root = slack.newTs(); await mention("U0000001", text, { ts: root, ...o }); await waitReq(n + 1); return { root, id: `r${rt.n[W1]}`, n: n + 1 }; };
   const U1 = { system: "slack", externalId: "U0000001", kind: "person", memberId: "u1", standing: "member", assurance: "proven" };
   const U2 = { ...U1, externalId: "U0000002", memberId: "u2" };
-  const choice = (o = {}) => ({ waitId: "w1", question: "어느 주로 할까요?", options: [{ id: "this", label: "이번 주" }, { id: "next", label: "다음 주" }], multiple: false, allowText: false, answerers: [U1], answerBy: null, ...o });
+  const choice = (o = {}) => ({ waitId: "w1", question: "어느 주로 할까요?", options: [{ id: "this", label: "이번 주" }, { id: "next", label: "다음 주" }], multiple: false, allowText: false, answerers: [U1], answerBy: null, visibleTo: { scope: "channel", placeKey: "slack:channel:C1", memberId: null, hasExternal: false }, ...o });
     await body({
       chk, slack, rt, engine, mgr, bridges, jobs, port, owner, T1, T2, W1, W2, ON, U1, U2, BOT, BOT_B, BOT_W2, SIGN, SIGN_W2, URL0, connectRuntime, sweepMessenger, clearSlackMessengerCaches, withTenant, signRelay,
       signed, event, mention, reply, dm, press, last, waitReq, quiet, conv, done, ask, choice, row,
