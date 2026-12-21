@@ -69,7 +69,7 @@ await policyWorld("confirm_tools", async ({ D1, P, U1, U1_MATCHED, W1, access, a
 
   //  옮기기 — 잠긴 자리를 드나드는 것만 묻는다. 시험 영역은 지금 u1 · u2 만 본다.
   const open1 = Number((await inW(W1, () => createProjectList({ name: "열린 영역" }, { actor: "boss" }))).id), open2 = Number((await inW(W1, () => createProjectList({ name: "다른 열린 영역" }, { actor: "boss" }))).id);
-  const pMove = Number((await inW(W1, () => createProject({ name: "옮길 일", invite_only: false, list_id: open1 }, { actor: "u1" }))).id), whereIs = async () => Number((await sql(W1, `SELECT list_id FROM project WHERE id = $1`, [pMove]))[0].list_id); fresh();
+  const pMove = Number((await inW(W1, () => createProject({ name: "옮길 <@W999|CEO> 일", invite_only: false, list_id: open1 }, { actor: "u1" }))).id), whereIs = async () => Number((await sql(W1, `SELECT list_id FROM project WHERE id = $1`, [pMove]))[0].list_id); fresh();
   const plain = await callIt(tl22, "project_set_list_v6", { id: pMove, list_id: open2 }), hide = await callIt(tl22, "project_set_list_v6", { id: pMove, list_id: area.id }), at1 = await whereIs();
   await sql(W1, `INSERT INTO project_list_member(list_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [area.id, inChannel.r.policy.agent.memberId]); fresh();
   const hide2 = await callIt(tl22, "project_set_list_v6", { id: pMove, list_id: area.id });
@@ -79,7 +79,7 @@ await policyWorld("confirm_tools", async ({ D1, P, U1, U1_MATCHED, W1, access, a
   const pry = [], n22 = asks.length; for (const t of [tl22, c1.tok]) for (const id of [hers, 987654]) pry.push((await callIt(t, "project_set_list_v6", { id, list_id: open2 })).text.replaceAll(String(id), "N"));
   chk("★ E15 볼 수 없는 것을 옮기려 하면 없는 것과 같은 답이다 — 채널이든 1:1 이든 · 잠긴 자리에 있다는 것이 드러나지 않는다", pry[0] === pry[1] && pry[2] === pry[3] && !/1:1/.test(pry.join()) && asks.length === n22, pry);
   const goIn = await yes(c1.tok, "project_set_list_v6", { id: pMove, list_id: area.id }), wentIn = await callIt(c1.tok, "project_set_list_v6", { id: pMove, list_id: area.id }), inAt = await whereIs(), goOut = await yes(c1.tok, "project_set_list_v6", { id: pMove, list_id: null });
-  chk("★ E22 1:1 에서는 확인을 받아 옮긴다 — 옮기면 누가 보게 되는지 말한다", goIn.ask?.title === "프로젝트 «옮길 일»을 옮길까요?" && /정한 사람만 보는 자리/.test(goIn.ask.detail) && said(wentIn) === "됨" && inAt === Number(area.id) && /워크스페이스의 모두가 보고/.test(goOut.ask?.detail ?? "") && (await whereIs()) === inAt, [goIn.ask, wentIn.text.slice(0, 200), goOut.ask]);
+  chk("★ E22 1:1 에서는 확인을 받아 옮긴다 — 옮기면 누가 보게 되는지 말한다", goIn.ask?.title === "프로젝트 «옮길 <@W999|CEO> 일»을 옮길까요?" && /정한 사람만 보는 자리/.test(goIn.ask.detail) && said(wentIn) === "됨" && inAt === Number(area.id) && /워크스페이스의 모두가 보고/.test(goOut.ask?.detail ?? "") && (await whereIs()) === inAt, [goIn.ask, wentIn.text.slice(0, 200), goOut.ask]);
   const folder = async (name, parent, vis = "open") => Number((await sql(W1, `INSERT INTO project_folder(name, parent_id, visibility) VALUES ($1, $2, $3) RETURNING id`, [name, parent, vis]))[0].id);
   const fOpen = await folder("열린 폴더", null), fLock = await folder("잠긴 폴더", null, "members"), fIn = await folder("안쪽 폴더", null); await sql(W1, `INSERT INTO project_folder_member(folder_id, member_id) VALUES ($1, 'u1'), ($1, $2)`, [fLock, inChannel.r.policy.agent.memberId]); fresh();
   const f1 = await callIt(tl22, "project_folder_update_v6", { id: fIn, parent_id: fOpen }), f2 = await callIt(tl22, "project_folder_update_v6", { id: fIn, parent_id: fLock }), f3 = await callIt(tl22, "project_list_set_folder_v6", { id: open1, folder_id: fLock });

@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import { itemsPool } from "../../db/client.js";
 import type { LivelyUser } from "../../context.js";
 import { activeMemberIdsAmong, getMember } from "../../org/store/members.js";
-import { josa, plainText } from "./access-spec.js";
+import { josa, nameText } from "./access-spec.js";
 import { axisOn } from "../visibility-axes.js";
 
 export type ConfirmAct = "delete" | "restore" | "share";
@@ -53,11 +53,11 @@ const NAMES_MAX = 10;
 /** 사람들의 이름 — 카드에서 누가 보게 되는지를 이름으로 읽게. 모르는 사람이 섞였으면 그 id 를 bad 로 돌려준다. */
 async function people(list: readonly string[]): Promise<{ text: string; bad: string[] }> {
   const live = new Set(list.length ? await activeMemberIdsAmong([...list]) : []), here = [...list].filter((x) => live.has(x)).sort(byId), bad = list.filter((x) => !live.has(x));
-  const names = await Promise.all(here.slice(0, NAMES_MAX).map(async (id) => { const m = await getMember(id); return plainText((m?.use_nickname && m.nickname) || m?.display_name || id, 40); }));
+  const names = await Promise.all(here.slice(0, NAMES_MAX).map(async (id) => { const m = await getMember(id); return nameText((m?.use_nickname && m.nickname) || m?.display_name || id, 40); }));
   const rest = here.length - names.length;
   return { text: `${names.join(", ")}${rest > 0 ? ` 외 ${rest}명` : ""}`, bad };
 }
-const unknownPeople = (bad: readonly string[]): string => `구성원이 아니거나 떠난 사람이 있습니다: ${bad.map((x) => plainText(x, 40)).join(", ")}. org_members 로 id 를 확인해 다시 부릅니다`;
+const unknownPeople = (bad: readonly string[]): string => `구성원이 아니거나 떠난 사람이 있습니다: ${bad.map((x) => nameText(x, 40)).join(", ")}. org_members 로 id 를 확인해 다시 부릅니다`;
 /** 들어오는 사람 · 빠지는 사람을 말로. */
 async function changes(prev: readonly string[], next: readonly string[]): Promise<{ text: string } | { why: string }> {
   const add = next.filter((x) => !prev.includes(x)), cut = prev.filter((x) => !next.includes(x));
@@ -120,7 +120,7 @@ async function restoreCard(a: Args, as: LivelyUser): Promise<ConfirmCard | strin
   //  볼 수 없는 것은 «없는 것» 과 같은 말로 답한다 — 지운 글의 제목이 새지 않게(되살리기의 판정과 같은 함수다).
   if (!was || !(await isDeletedNow(entity, key)) || !(await canRestore(was, entity, as.userId))) return "휴지통에서 그 대상을 찾지 못했습니다";
   const kind = entity === "knowledge" ? "지식" : entity === "source" ? "자료" : was.level && was.level !== "project" ? "태스크" : "프로젝트";
-  const label = `지운 ${kind} «${plainText(was.title || was.name || key, 120)}»`;
+  const label = `지운 ${kind} «${nameText(was.title || was.name || key, 120)}»`;
   return { title: `${eul(label)} 되살릴까요?`, what: `${label} 되살리기`, detail: "지울 때의 내용 그대로 돌아와요. 이어 둔 것은 돌아오지 않아요." };
 }
 
@@ -135,7 +135,7 @@ async function projectAccessCard(a: Args, as: LivelyUser): Promise<ConfirmCard |
   const closed = p.invite_only === "true", draft = p.draft === "true";
   if (a.access === "open") {
     if (!closed && !draft) return "이미 모두가 볼 수 있는 프로젝트입니다";
-    const who = p.list_vis === "members" ? `리스트 «${plainText(p.list_name, 80)}»를 볼 수 있는 사람 모두가` : "워크스페이스의 모두가";
+    const who = p.list_vis === "members" ? `리스트 «${nameText(p.list_name, 80)}»를 볼 수 있는 사람 모두가` : "워크스페이스의 모두가";
     return { title: `${eul(label)} ${who} 보게 바꿀까요?`, what: `${label} 공개하기`, detail: "나중에 다시 닫을 수 있지만, 그 사이에 본 것은 되돌릴 수 없어요." };
   }
   if (a.access !== "invite") return "access 는 open · invite 가운데 하나입니다";
@@ -162,7 +162,7 @@ async function projectMembersCard(a: Args, as: LivelyUser): Promise<ConfirmCard 
 async function listSeen(id: number, viewer: string): Promise<{ name: string; visibility: string } | null> {
   const [{ visibleListIds, listVisible }, { getProjectListRow }] = await Promise.all([import("../visibility.js"), import("../list-store.js")]);
   const l = id && listVisible(await visibleListIds(viewer), id) ? await getProjectListRow(id) : undefined;
-  return l ? { name: `리스트 «${plainText(l.name, 120)}»`, visibility: String(l.visibility) } : null;
+  return l ? { name: `리스트 «${nameText(l.name, 120)}»`, visibility: String(l.visibility) } : null;
 }
 const VIS: ReadonlySet<unknown> = new Set(["open", "members"]), BAD_VIS = "visibility 는 open · members 가운데 하나입니다";
 const NEED_ME = "본인이 볼 사람에 들어 있지 않습니다. 이대로 바꾸면 본인도 볼 수 없으니, 본인을 넣은 뒤에 바꿉니다";
@@ -191,7 +191,7 @@ async function folderAccessCard(a: Args, as: LivelyUser): Promise<ConfirmCard | 
   const f = (await listProjectFolders(as.userId)).find((x) => Number(x.id) === id) as { name: string; visibility?: string } | undefined;
   if (!f) return NOT_FOUND;
   if (a.visibility !== undefined && !VIS.has(a.visibility)) return BAD_VIS;
-  const label = `폴더 «${plainText(f.name, 120)}»`, prev = (await getProjectFolderMembers(id)).map((m) => m.member_id).sort();
+  const label = `폴더 «${nameText(f.name, 120)}»`, prev = (await getProjectFolderMembers(id)).map((m) => m.member_id).sort();
   const vis = String(a.visibility ?? f.visibility ?? "open"), next = a.members === undefined ? prev : ids(a.members);
   if (vis === (f.visibility ?? "open") && J(prev) === J(next)) return "이미 그대로입니다. 바꿀 것이 없습니다";
   if (vis !== "members") return { title: `${eul(label)} 워크스페이스의 모두가 보게 바꿀까요?`, what: `${label} 공개하기`, detail: "안에 든 리스트와 프로젝트도 함께 보여요. 그 사이에 본 것은 되돌릴 수 없어요." };
@@ -201,7 +201,7 @@ async function folderAccessCard(a: Args, as: LivelyUser): Promise<ConfirmCard | 
   return { title: `${eul(label)} 정한 사람만 보게 바꿀까요?`, what: `${label} 볼 사람 정하기`, detail: `볼 수 있는 사람: ${who.text}. 안에 든 리스트와 프로젝트도 함께 가려져요. 언제든 다시 공개할 수 있어요.` };
 }
 async function sharedFolderCard(a: Args, as: LivelyUser): Promise<ConfirmCard | string> {
-  const path = plainText(a.path, 300);
+  const path = nameText(a.path, 300);
   if (!path) return NOT_FOUND;
   if (!VIS.has(a.visibility)) return BAD_VIS;
   const label = `공유 폴더 «${path}»`;
@@ -226,7 +226,7 @@ async function listLocks(id: number | null): Promise<string[]> {
   return l ? [...(l.visibility === "members" ? [`리스트 ${id}`] : []), ...await folderLocks(l.folder_id == null ? null : Number(l.folder_id))] : [];
 }
 const at = (r: Record<string, unknown> | undefined, k: string): { at: number | null } | null => (r ? { at: r[k] == null ? null : Number(r[k]) } : null);
-const folderName = async (id: number, viewer: string): Promise<string | null> => { const { listProjectFolders } = await import("../folder-store.js"), f = (await listProjectFolders(viewer)).find((x) => Number(x.id) === id); return f ? `폴더 «${plainText(f.name, 120)}»` : null; };
+const folderName = async (id: number, viewer: string): Promise<string | null> => { const { listProjectFolders } = await import("../folder-store.js"), f = (await listProjectFolders(viewer)).find((x) => Number(x.id) === id); return f ? `폴더 «${nameText(f.name, 120)}»` : null; };
 const listName = async (id: number, viewer: string): Promise<string | null> => (await listSeen(id, viewer))?.name ?? null;
 const MOVES: Readonly<Record<string, Move>> = {
   project_set_list_v6: { to: "list_id", from: async (id) => at(await row(`SELECT list_id FROM project WHERE id = $1 AND level = 'project'`, [id]), "list_id"), locks: listLocks, label: (id, viewer) => seen(`project:${id}`, { userId: viewer }), place: listName },

@@ -157,6 +157,14 @@ export const provenMember = (a: ActorRef): string | null =>
 export function plainText(raw: unknown, max: number): string {
   return String(raw ?? "").replace(/<(?:[@#!]|https?:|mailto:|tel:)[^<>]*>/gi, " ").replace(/@(channel|here|everyone)\b/gi, "").replace(/</g, "‹").replace(/>/g, "›").replace(/\s+/g, " ").trim().slice(0, max);
 }
+/**
+ * 승인 · 확인 글에 적는 이름(문서 · 프로젝트 · 폴더 · 사람) — 글자 그대로 둔다. 지울 것을 이름으로 알아보는 자리라, 꺾쇠를 걷거나 바꾸면 사람이 보는 이름이 실제와 달라진다.
+ *  부름 · 링크로 읽히지 않게 푸는 일은 그리는 쪽이 한다(메신저 #6668 · 화면은 글자로만 그린다). 여기서는 한 줄로 접고, 글의 방향을 뒤집는 글자를 빼고, 길면 줄였다고 밝힌다.
+ */
+export function nameText(raw: unknown, max: number): string {
+  const s = String(raw ?? "").replace(/[\u202A-\u202E\u2066-\u2069]/g, "").replace(/[\p{Cc}\s]+/gu, " ").trim(), chars = [...s];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : s;
+}
 /** 이유 글을 한 줄로 — 굵게 · 코드 같은 꾸밈도 걷는다. */
 export const cleanReason = (raw: unknown): string => plainText(String(raw ?? "").replace(/[`*_~]/g, ""), REASON_MAX);
 /** 다른 사람에게 묻는 이유를 싣지 않을 때의 글 — 그 실행이 그 사람만 보는 것을 들고 있으면, 이유 글에 그 내용이 실려 나갈 수 있다. */

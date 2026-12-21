@@ -14,7 +14,7 @@ import { effectiveScopes } from "../../auth/permissions.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { ASK_DETAIL_MAX, type ActorRef, type ApprovalAsk, type ApprovalChoice, type Audience, type AuthorizeInput, type AuthorizeResult, type DecideResult } from "../../agent-runtime/contract.js";
 import {
-  josa, plainText, REASON_WITHHELD, ANY, PENDING_MAX, PUBLISH, GRANT_TTL_MS, REQUEST_TTL_MS, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isLent, isOnlyMember, kindOfAccess, onlyMember,
+  josa, nameText, REASON_WITHHELD, ANY, PENDING_MAX, PUBLISH, GRANT_TTL_MS, REQUEST_TTL_MS, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isLent, isOnlyMember, kindOfAccess, onlyMember,
   confirmerOf, DM_ONLY, isBrowserCapability, parseResource, provenMember, toolsOfCapability, withinPlace, type AccessKind,
 } from "./access-spec.js";
 import { mayWrite, normalizeWrites } from "./agent-spec.js";
@@ -77,7 +77,7 @@ export async function markGrantUsed(id: string): Promise<void> {
 }
 
 /** 승인 화면에 나가는 이름 — 남이 지은 제목이라 부름 · 링크로 읽히는 것을 걷는다. */
-const named = (s: unknown): string => plainText(s, 120);
+const named = (s: unknown): string => nameText(s, 120);
 
 // ── 자료 ───────────────────────────────────────────────────────────────────────────────────
 /** 그 자료가 있고 이 구성원에게 보이나. 이름표는 보이는 사람에게만 준다. */
