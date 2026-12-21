@@ -30,9 +30,9 @@ export const jobDirOf = (agentKey: string, conversation: string | null, root: st
 export const JOB_PANE_SOURCE = `"use strict";
 const fs = require("fs"), http = require("http"), https = require("https");
 const C = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); fs.rmSync(process.argv[2], { force: true });
-const to = new URL(C.gateway), lib = to.protocol === "https:" ? https : http, mine = "/api/agent-jobs/" + C.jobId + "/";
+const to = new URL(C.gateway), lib = to.protocol === "https:" ? https : http, mine = new RegExp("^/api/agent-jobs/" + Number(C.jobId) + "/[a-z-]+$");
 const srv = http.createServer((q, r) => {
-  if (!String(q.url).startsWith(mine)) { r.writeHead(404); return r.end(); }
+  if (!mine.test(String(q.url))) { r.writeHead(404); return r.end(); }
   const p = lib.request({ hostname: to.hostname, port: to.port || undefined, path: q.url, method: q.method, headers: Object.assign({}, q.headers, { host: to.host }) }, (a) => { r.writeHead(a.statusCode, a.headers); a.pipe(r); });
   p.on("error", () => r.destroy()); r.on("close", () => p.destroy()); q.pipe(p);
 });

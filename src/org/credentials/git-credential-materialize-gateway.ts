@@ -11,6 +11,7 @@
 import { listGitCredentialsPublic, getGitSecret, memberOwner } from "./git-credential-store.js";
 import { memberSh, execAt, type ExecAt } from "../../terminal/terminal-member-fs.js";
 import { safeHost, buildSshConfigBlock, buildGitCredLines } from "./git-credential-materialize.js";
+import { getMember } from "../store/members.js";
 
 // 멤버의 등록 자격(SSH/HTTPS)을 홈에 반영. 등록 자격이 없으면 기본 no-op(쓰기 안 함).
 //  evenIfEmpty(#1077): 자격이 0건이어도 아래 ①③④(우리가 뿌린 것 회수)를 끝까지 돌린다. **회수 경로 전용**이다 —
@@ -72,4 +73,21 @@ export async function materializeMemberGit(at: ExecAt, memberId: string, opts: {
     );
     await memberSh(at, 'git config --global credential.helper "store --file=$HOME/.lively/git-credentials"');
   }
+}
+
+/**
+ * 에이전트의 새 홈에 둘 git 파일(#6667) — 그 에이전트 구성원에게 등록된 자격. 디스크에 남기지 않는다: 판이 구간마다 새 홈에 쓰고, 컨테이너와 함께 사라진다.
+ *  {{HOME}} 은 판이 홈의 경로로 바꾼다. 이름은 커밋에 적힐 그 에이전트의 이름이다(메일이 없으면 받는 사람이 없는 주소).
+ */
+export async function gitHomeFiles(memberId: string): Promise<Array<{ path: string; text: string; mode?: number }>> {
+  const owner = memberOwner(memberId), pubs = await listGitCredentialsPublic(owner), m = await getMember(memberId);
+  const secrets = (await Promise.all(pubs.map((p) => getGitSecret(owner, p.host)))).filter((s): s is NonNullable<typeof s> => !!s);
+  const ssh = secrets.filter((s) => s.kind === "ssh" && s.ssh_private_key), https = secrets.filter((s) => s.kind === "https" && s.https_token);
+  const quote = (v: string): string => `"${v.replace(/[\r\n]/g, " ").replace(/["\\]/g, "\\$&")}"`;
+  return [
+    { path: ".gitconfig", text: `[safe]\n\tdirectory = *\n[user]\n\tname = ${quote(m?.display_name || memberId)}\n\temail = ${quote(m?.email || `${memberId}@localhost`)}\n${https.length ? `[credential]\n\thelper = "store --file={{HOME}}/.lively/git-credentials"\n` : ""}` },
+    ...(https.length ? [{ path: ".lively/git-credentials", text: `${buildGitCredLines(https.map((s) => ({ host: s.host, https_username: s.https_username, https_token: s.https_token! })))}\n` }] : []),
+    ...ssh.flatMap((s) => [{ path: `.ssh/id_lively_${safeHost(s.host)}`, text: s.ssh_private_key!.endsWith("\n") ? s.ssh_private_key! : `${s.ssh_private_key}\n` }, ...(s.ssh_public_key ? [{ path: `.ssh/id_lively_${safeHost(s.host)}.pub`, text: s.ssh_public_key, mode: 0o644 }] : [])]),
+    ...(ssh.length ? [{ path: ".ssh/config", text: buildSshConfigBlock(ssh.map((s) => s.host)) }] : []),
+  ];
 }

@@ -91,19 +91,17 @@ export async function stopAgentRuntime(ms = 1_200): Promise<void> {
 }
 export function agentRuntime(): Promise<Runtime> {
   return (runtimeOnce ??= (async () => {
-    const [accounts, jobsLive, jobStore, cred, { AGENT_RECORD_APP_ID }, bridge] = await Promise.all([
-      agentAccounts(), import("../agent-jobs/live.js"), import("../agent-jobs/store.js"), import("../node/sandbox-credentials.js"), import("../v6/record/enabled.js"), import("./job-bridge.js")]);
+    const [accounts, jobsLive, jobStore, cred, { AGENT_RECORD_APP_ID }] = await Promise.all([
+      agentAccounts(), import("../agent-jobs/live.js"), import("../agent-jobs/store.js"), import("../node/sandbox-credentials.js"), import("../v6/record/enabled.js")]);
     return createRuntime({
       policy: policyPort, messenger: messengerFor,
       executor: jobExecutor({
-        jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID, workDirOf: bridge.agentWorkDir,
+        jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID,
         nodeCheck: async (id, o) => {
-          const [{ getNode }, { nodeOnline }, { nodeRunRefusal }, { getMember }, { effectiveScopes }] = await Promise.all([
-            import("../node/store.js"), import("../node/registry.js"), import("../agent-jobs/launch-node.js"), import("../org/store/members.js"), import("../auth/permissions.js")]);
-          const n = (await getNode(id)) ?? null, owner = n?.owner_member ? await getMember(n.owner_member) : null;
-          const why = nodeRunRefusal(n, { sponsor: o.sponsor, account: o.account, ownerIsAdmin: !!owner && owner.state === "active" && effectiveScopes(owner).includes("admin") });
+          const why = await jobsLive.nodeRefusalNow(id, o);
           if (why) return { why, transient: false };
-          return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${n!.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
+          const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
+          return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${(await getNode(id))?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
         },
         leaseState: async (m) => ((await cred.sandboxLeaseFor({ requester: m, harness: "claude" })) ? "ready" : (await cred.sessionLeasePending(m)) ? "pending" : "none"),
       }),

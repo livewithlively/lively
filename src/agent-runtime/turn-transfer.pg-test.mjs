@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { itemsPool } from "../../dist/db/client.js";
+import { captureTurnCheckpoint } from "../../dist/agent-runtime/transfer-checkpoint.js";
+import { sha256 } from "../../dist/agent-runtime/transfer-artifacts.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
 import { finishTransferSource, pendingTransfers, transferJournal, transferFor, attemptCanWrite, claimTransferEffect, finishTransferEffect } from "../../dist/agent-runtime/turn-transfer-store.js";
 
@@ -13,10 +15,19 @@ const to={...from,attempt:randomUUID(),place:{kind:"node",id:"pc"}};
 const seat={id:randomUUID(),attempt:to.attempt,place:to.place,expiresAt:Date.now()+120000};
 const reserved={id:randomUUID(),from,to,seat,stage:"reserved",created:Date.now(),request:{reason:"test",remaining:"finish",tools:[]}};
 const checkpoint={id:randomUUID(),attempt:from.attempt,transcript:"history",files:"v1",approvals:"approval",tools:"record",inputSeq:1,unknownWrites:0,runningJobs:0,conflicted:false};
-const fenced={...reserved,stage:"fenced",checkpoint};
+const conversation=randomUUID();
+const transcript=Buffer.from(["user","assistant"].map(type=>JSON.stringify({sessionId:conversation,type,message:{content:type}})).join("\n")+"\n");
+const receipt={session:run,transcript:{bytes:transcript.length,sha256:sha256(transcript)},files:{project:null,digest:sha256("files")},
+  runningJobs:0,unknownWrites:0,conflicted:false};
+async function append(node) {
+  await itemsPool.query("INSERT INTO session(node_id,session_id,owner,harness) VALUES ($1,$2,$3,$4)",[node,conversation,from.identity,from.harness]);
+  await itemsPool.query("INSERT INTO session_log(node_id,session_id,bytes) VALUES ($1,$2,$3)",[node,conversation,transcript.length]);
+  await itemsPool.query("INSERT INTO session_log_chunk(node_id,session_id,at_offset,data) VALUES ($1,$2,0,$3)",[node,conversation,transcript]);
+}
 const book=transferJournal();
 try {
-  await itemsPool.query("INSERT INTO org_session_state(id,owner,harness) VALUES ($1,$2,$3)",[run,from.identity,from.harness]);
+  await itemsPool.query("INSERT INTO org_session_state(id,owner,harness,claude_session_id) VALUES ($1,$2,$3,$4)",[run,from.identity,from.harness,conversation]);
+  await append("");
   assert.equal(await attemptCanWrite({...from,workspace:"other"}),false);
   assert.equal(await attemptCanWrite({...from,identity:"other"}),false);
   assert.equal(await attemptCanWrite(to),false);
@@ -40,10 +51,16 @@ try {
   assert.equal((await pendingTransfers()).some(m=>m.id===incomplete.id),false);
   assert.equal(await book.insert(reserved),true);
   assert.equal(await book.insert({...reserved,id:randomUUID()}),false);
+  assert.equal(await book.replace(reserved,{...reserved,stage:"fenced",checkpoint}),false,"장부는 검증할 수 없는 문자열을 받지 않는다");
+  const beforeEffect=await captureTurnCheckpoint(reserved,receipt);
+  assert.ok(beforeEffect);
   assert.equal(await claimTransferEffect(from,1),"claimed");
   assert.equal(await claimTransferEffect(from,1),"uncertain");
-  assert.equal(await book.replace(reserved,fenced),false);
+  assert.equal(await book.replace(reserved,{...reserved,stage:"fenced",checkpoint:beforeEffect}),false);
   assert.equal(await finishTransferEffect(from,1),true);
+  assert.equal(await book.replace(reserved,{...reserved,stage:"fenced",checkpoint:beforeEffect}),false,"동작 기록이 바뀌었다");
+  const fenced={...reserved,stage:"fenced",checkpoint:await captureTurnCheckpoint(reserved,receipt)};
+  assert.ok(fenced.checkpoint);
   assert.equal(await book.replace(reserved,fenced),true);
   assert.equal(await finishTransferSource(from,reserved,cleanup),"moved");
   assert.equal(recovered,1);
@@ -66,8 +83,10 @@ try {
   const next={...from,attempt:randomUUID()};
   await itemsPool.query("UPDATE org_session_state SET node_id='pc' WHERE id=$1",[run]);
   const second={...reserved,id:randomUUID(),from:to,to:next,seat:{...seat,id:randomUUID(),attempt:next.attempt,place:next.place}};
-  const secondFence={...second,stage:"fenced",checkpoint:{...checkpoint,attempt:to.attempt}};
+  await append("pc");
   assert.equal(await book.insert(second),true);
+  const secondFence={...second,stage:"fenced",checkpoint:await captureTurnCheckpoint(second,receipt)};
+  assert.ok(secondFence.checkpoint);
   assert.equal(await book.replace(second,secondFence),true);
   const secondStopped={...secondFence,stage:"stopped"};
   assert.equal(await book.replace(secondFence,secondStopped),true);
@@ -82,5 +101,6 @@ try {
     await itemsPool.query("DELETE FROM org_execution_effect WHERE run_ref=$1",[run]);
     await itemsPool.query("DELETE FROM org_execution_transfer WHERE run_ref=$1",[run]);
     await itemsPool.query("DELETE FROM org_session_state WHERE id=$1",[run]);
+    for (const table of ["session_log_chunk","session_log","session"]) await itemsPool.query(`DELETE FROM ${table} WHERE session_id=$1`,[conversation]);
   } finally { await itemsPool.end(); }
 }

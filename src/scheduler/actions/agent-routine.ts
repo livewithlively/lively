@@ -38,6 +38,10 @@ export async function runAgentRoutine(params: Record<string, unknown>, job: Cron
     if (out.status === "accepted") return { status: "ok", summary: { run: `conversation:${out.runId}`, agent: agentKey, routine } };
     if (out.status === "duplicate") return { status: "ok", summary: { run: out.runId ? `conversation:${out.runId}` : null, agent: agentKey, routine, note: "이 차례는 이미 시작했습니다" } };
     if (out.status === "busy") return { status: "skipped", summary: { reason: "앞 실행이 아직 끝나지 않았습니다", run: `conversation:${out.runId}`, agent: agentKey, routine } };
+    //  아직 준비가 안 됐다(배포 중 — 이관 전 · 모듈을 꽂기 전) — 이 차례를 쓴 것으로 치지 않는다. 다음 틱이 같은 차례를 다시 본다(엔진의 deferred). 하루 한 번 도는 업무가 배포에 걸려 그날을 거르지 않게.
+    if (out.status === "refused" && out.code === "policy_unavailable") return { status: "deferred", summary: { reason: out.message, agent: agentKey, routine } };
+    //  부르는 쪽이 틀린 것은 고장이다 — 건너뜀으로 적으면 아무도 모른 채 영영 돌지 않는다(연속 고장은 브레이커가 끄고 알린다).
+    if (out.status === "refused" && (out.code === "bad_input" || out.code === "wrong_workspace")) return { status: "error", summary: { reason: out.message, agent: agentKey, routine } };
     return { status: "skipped", summary: { reason: `실행을 시작하지 않았습니다: ${"message" in out ? out.message : out.status}`, agent: agentKey, routine } };
   } catch (e) {
     return { status: "error", summary: { reason: `실행을 시작하지 못했습니다: ${(e as Error)?.message ?? String(e)}`, agent: agentKey, routine } };

@@ -38,6 +38,8 @@ export const ANSWERS_MAX = 50;
 export const ASK_MARKS: Readonly<Record<string, string>> = Object.freeze({
   mcp__lively__conversation_ask: String.raw`"asked"\s*:\s*true`,
   mcp__lively__access_request: String.raw`"effect"\s*:\s*"approval_required"`,
+  //  그 밖의 라이블리 도구 — 지우기 · 공개범위 바꾸기처럼 본인 확인을 먼저 받는 도구는 스스로 이 표시를 돌려준다(capabilities/index). 확인받는 도구가 늘어도 여기는 그대로다.
+  "mcp__lively__*": String.raw`"code"\s*:\s*"confirm_first"`,
 });
 /** 라벨 상한(문자). */
 export const LABEL_MAX = 120;
@@ -126,32 +128,37 @@ export function jobAppTokenOpts(job: { homeless: boolean }, ttlSec: number, appS
 }
 
 /**
- * (순수) #6667 에이전트의 홈 이름 — 자기 홈이면 `box_agent--<key>`, 그 대화만의 홈이면 `box_agentc<대화 번호>--<key>`.
- *  사람의 홈(`box_<slug>`)과 겹치지 않는다: 사람의 slug 는 이어진 `-` 를 하나로 줄여 `--` 가 없다(terminal-isolation.memberSlug). 그 slug 는 24자에서 잘리므로 에이전트에 쓰면
- *  앞 글자가 같은 두 에이전트가 한 홈을 쓴다 — 그래서 구성원 id 로 짓지 않고 key 를 그대로 싣는다. 첫 `--` 앞이 «누구 몫» 이라 key 에 `--` 가 있어도 헷갈리지 않는다.
+ * (순수) #6667 에이전트의 작업 폴더 — 자기 폴더는 `/work/agents/<key>`, 그 대화만의 폴더는 `/work/agents/<key>@c<대화 번호>`(며칠 쉬면 브로커가 지운다).
+ *  남는 것은 이 폴더뿐이고 홈은 구간마다 새로 만든다: 홈에는 셸 설정 · 실행 파일(~/.local/bin 은 PATH 의 맨 앞이다) · 하네스 설정이 있어, 앞 실행이 거기 심은 것이 다음 실행의
+ *  모델 토큰과 도구를 가로챌 수 있다. git 자격도 디스크에 두지 않고 띄울 때마다 넘긴다.
+ *  key 에는 `@` 가 없다(agent.key 의 꼴) — 대화 폴더처럼 생긴 이름의 에이전트로 남의 폴더를 얻지 못한다.
  */
-export function agentHomeName(agentKey: string, conversation?: string | null): string {
+export const AGENT_FOLDER_ROOT = "/work/agents";
+export function agentFolder(agentKey: string, conversation?: string | null): string {
   if (!/^[a-z][a-z0-9-]{1,39}$/.test(agentKey)) throw new Error(`에이전트 key 꼴이 아닙니다: ${JSON.stringify(agentKey.slice(0, 60))}`);
   if (conversation != null && !/^c[1-9][0-9]{0,14}$/.test(conversation)) throw new Error(`대화 번호 꼴이 아닙니다: ${JSON.stringify(conversation.slice(0, 40))}`);
-  return `box_agent${conversation ?? ""}--${agentKey}`;
+  return `${AGENT_FOLDER_ROOT}/${agentKey}${conversation ? `@${conversation}` : ""}`;
 }
-const AGENT_HOME_RE = /^box_agent(c[1-9][0-9]{0,14})?--([a-z][a-z0-9-]{1,39})$/;
-/** 홈 이름 → 그 에이전트와 대화(자기 홈이면 null). 에이전트의 홈이 아니면 null. */
-export function agentOfHome(name: string): { agentKey: string; conversation: string | null } | null {
-  const m = AGENT_HOME_RE.exec(name);
-  return m ? { agentKey: m[2]!, conversation: m[1] ?? null } : null;
+const AGENT_FOLDER_RE = /^\/work\/agents\/([a-z][a-z0-9-]{1,39})(?:@(c[1-9][0-9]{0,14}))?$/;
+/** 작업 폴더 → 그 에이전트와 대화(자기 폴더면 null). 에이전트의 폴더가 아니면 null. */
+export function agentOfFolder(cwd: string): { agentKey: string; conversation: string | null } | null {
+  const m = AGENT_FOLDER_RE.exec(cwd);
+  return m ? { agentKey: m[1]!, conversation: m[2] ?? null } : null;
 }
 
 /**
  * (순수) 홈 없는 작업이 될 수 있나(#4891) — API 키 실행 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더. 어기면 사유, 맞으면 null.
  *  구독은 그 사람의 로그인(홈)으로만 돌고, 프로젝트 폴더는 사람 경계(공개범위)라 홈 없는 자리에 붙이지 않는다. 홈 없는 작업이 아니면 null.
- *  예외 하나(#6667): 에이전트의 작업(agent)은 그 에이전트에 지정한 구독으로도 홈 없이 돈다 — 그 사람의 홈은 붙이지 않고 접근 토큰만 판의 env 로 빌린다(agent-runtime/job-bridge.leasedEnv).
+ *  예외 하나(#6667): 에이전트의 작업(agent = 그 에이전트의 key)은 그 에이전트에 지정한 구독으로도 홈 없이 돈다 — 그 사람의 홈은 붙이지 않고 접근 토큰만 판의 env 로 빌린다(agent-runtime/job-bridge.leasedEnv).
  */
-export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; account_member?: string | null; app_id: string | null; project_id: number | null; cwd: string }, agent = false): string | null {
+export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; account_member?: string | null; app_id: string | null; project_id: number | null; cwd: string }, agent: string | null = null): string | null {
   if (job.homeless !== true) return null;
   if (job.account_kind !== "api_key" && !(agent && job.account_kind === "subscription" && job.account_member)) return "홈 없는 작업은 API 키 실행만 됩니다";
   if (!job.app_id || !APP_ID_RE.test(job.app_id)) return "홈 없는 작업은 앱 작업만 됩니다";
   if (job.project_id != null) return "홈 없는 작업은 프로젝트 폴더에서 돌 수 없습니다(앱 폴더에서만)";
+  //  #6667 에이전트의 작업은 그 에이전트의 폴더에서도 돈다 — 다른 에이전트의 폴더는 안 된다.
+  const folder = agentOfFolder(job.cwd);
+  if (folder) return agent && folder.agentKey === agent ? null : "이 작업의 폴더가 그 에이전트의 것이 아닙니다";
   if (job.cwd !== appFolderCwd(job.app_id)) return "홈 없는 작업의 작업 폴더는 그 앱 폴더여야 합니다";
   return null;
 }

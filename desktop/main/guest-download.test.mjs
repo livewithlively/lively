@@ -76,6 +76,7 @@ macTest("동의 후 앱 전용 디렉터리에만 설치하며 재사용·재기
   await assert.rejects(installGuest({pkg,root,request:fake}),/consent-required/);
   await prepare(root,pkg,()=>assert.fail("cache"));
   await machine.claim();
+  await machine.confirm();
   const record=await recoverGuest({root,bundle:async()=>pkg,mac:({binary})=>{
     assert.equal(binary,join(cache,files[1]));return {};
   }});
@@ -191,6 +192,7 @@ macTest("명세 순서와 주소만 바뀌면 재사용하고 원본 이미지�
   const root=await dir(t), pkg=await pkgFor(root);
   const machine=await prepare(root,pkg);
   await machine.claim();
+  await machine.confirm();
   const reordered=await pkgFor(root,entries.map(e=>({...e,url:prefix+"new/"+e.path})).reverse());
   assert.equal(reordered.download.id,pkg.download.id);
   authorizeGuestDownload(reordered);

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { CONFIG_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER, RUNNER_SOURCE } from "../agent-jobs/runner.js";
@@ -54,8 +55,9 @@ await t("P1 판이 제 작업의 보고만 게이트웨이로 잇고, 부트 비
 await t("P1b 중계는 다른 주소로 가는 말을 잇지 않는다", async () => {
   const w = await world("hang"); await spawnJobPane(w.input(), w.d); assert.ok(await until(w.ready)); const pid = w.rec().me as number; const out = (await import("node:child_process")).execFileSync("/bin/sh", ["-c", `lsof -nP -iTCP -sTCP:LISTEN -a -p $(ps -o ppid= -p ${pid}) 2>/dev/null | awk 'NR>1{print $9}'`], { encoding: "utf8" }).trim(); const port = /:(\d+)$/.exec(out)?.[1];
   if (!port) { console.log("  (건너뜀 — 이 컴퓨터에 lsof 가 없다)"); } else {
-    const code = async (p: string): Promise<number> => (await fetch(`http://127.0.0.1:${port}${p}`, { method: "POST" })).status; const before = w.seen.length;
-    assert.deepEqual([await code("/mcp"), await code("/api/agent-jobs/8/tick"), await code("/api/agent-jobs/7"), await code("/api/agent-jobs/7/../8/tick")], [404, 404, 404, 404]); assert.ok(w.seen.slice(before).every((x) => x.url.startsWith("/api/agent-jobs/7/")));
+    //  글자 그대로 보낸다 — fetch 는 보내기 전에 «..» 를 접어 버려 중계가 무엇을 받는지 재지 못한다.
+    const code = (p: string): Promise<number> => new Promise((ok, no) => { const c = net.connect(Number(port), "127.0.0.1", () => c.write(`POST ${p} HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`)); let b = ""; c.on("data", (d) => { b += d; }); c.on("close", () => ok(Number(/^HTTP\/1\.1 (\d+)/.exec(b)?.[1]))); c.on("error", no); }); const before = w.seen.length;
+    for (const p of ["/mcp", "/api/agent-jobs/8/tick", "/api/agent-jobs/7", "/api/agent-jobs/7/", "/api/agent-jobs/7/../8/tick", "/api/agent-jobs/7/%2e%2e/8/tick", "/api/agent-jobs/7/tick?x=1", "/api/agent-jobs/7/tick/../../8/tick", "/api/agent-jobs/77/tick"]) assert.equal(await code(p), 404, p); assert.equal(await code("/api/agent-jobs/7/tick"), 200); assert.ok(w.seen.slice(before).every((x) => /^\/api\/agent-jobs\/7\/[a-z]+$/.test(x.url)));
   }
   await stopJobPane("job-7-0a1b2c3d", w.d); assert.ok(await until(() => !alive(pid))); w.close();
 });
