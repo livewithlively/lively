@@ -55,7 +55,7 @@ export function handsTile(spec: J, now: SpecLike, dirty: () => void): HTMLElemen
     sw = el('label', { class: 'ag-tool' }, b, el('span', {}, el('strong', {}, '구성원과 같은 기본 도구 쓰기'), el('small', {}, MEMBER_TOOLS_TEXT.what)));
     detail = el('div', {}, el('details', { class: 'ag-asset-g' }, el('summary', {}, `지금 함께 쓰는 도구 ${all.reduce((n, g) => n + g.names.length, 0)}개`),
       ...all.map((g) => el('p', { class: 'ag-mute' }, el('strong', {}, g.group), ` — ${g.names.join(' · ')}`))),
-    el('p', { class: 'ag-mute' }, MEMBER_TOOLS_TEXT.who), el('p', { class: 'ag-mute' }, MEMBER_TOOLS_TEXT.not), el('p', { class: 'ag-mute' }, MEMBER_TOOLS_TEXT.one));
+    el('p', { class: 'ag-mute' }, MEMBER_TOOLS_TEXT.who), el('p', { class: 'ag-mute' }, MEMBER_TOOLS_TEXT.ask), el('p', { class: 'ag-mute' }, MEMBER_TOOLS_TEXT.not), el('p', { class: 'ag-mute' }, MEMBER_TOOLS_TEXT.one));
   }
   find.addEventListener('input', paint);
   paint();

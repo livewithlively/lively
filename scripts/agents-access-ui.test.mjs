@@ -31,6 +31,11 @@ eq(M.choicesOf({ choices: ["deny", "always", "once", "conversation"] }), ["once"
 eq(M.choicesOf({ choices: ["once", "deny"] }), ["once", "deny"], "C1 서버가 주지 않은 답(계속 허용)은 보이지 않는다");
 eq([M.choicesOf({ choices: ["forever", "once"] }), M.choicesOf({}), M.choicesOf(null)], [["once"], [], []], "C1 모르는 답 · 빈 응답");
 ok(["once", "conversation", "always", "deny"].every((c) => M.CHOICE_LABEL[c] && M.CHOICE_DONE[c]), "C1 답마다 단추 글과 끝난 뒤의 글이 있다");
+const ASK = { confirm: true, labels: { once: "지우기", deny: "취소" }, choices: ["once", "deny"] };
+eq([M.choiceLabel(ASK, "once"), M.choiceLabel(ASK, "deny"), M.choiceLabel({}, "once"), M.choiceLabel(null, "deny"), M.choiceLabel({ labels: { deny: "" } }, "deny")], ["지우기", "취소", "이번만 허용", "거절", "거절"], "C2 그 일의 단추 글자가 오면 그것으로, 없거나 비었으면 늘 쓰는 말로");
+ok(!/지웠|바꿨|허용했/.test(M.choiceDone(ASK, "once")) && /바뀌지 않았/.test(M.choiceDone(ASK, "deny")) && M.choiceDone({}, "once") === M.CHOICE_DONE.once, "C2 본인 확인을 누른 뒤 «했다» 고 말하지 않는다 — 아직 한 것이 아니다");
+const VIEW = code(read("web/v2/agents-access.ts"));
+ok(/choiceLabel\(x, c\)/.test(VIEW) && /x\.detail \?/.test(VIEW) && /\[x\.audienceText, deadlineText/.test(VIEW), "C2 판정함 카드가 덧붙임을 보이고 빈 줄을 두지 않는다");
 eq([M.leftText(after(24 * 60), NOW), M.leftText(after(61), NOW), M.leftText(after(59), NOW), M.leftText(after(2), NOW)], ["24시간 남음", "1시간 남음", "59분 남음", "2분 남음"], "L1 시간 · 분");
 eq([M.leftText(after(1), NOW), M.leftText(after(0), NOW), M.leftText(after(-5), NOW), M.leftText("", NOW), M.leftText(null, NOW), M.leftText("엉뚱", NOW)], Array(6).fill("곧 끝나요"), "L1 1분 이하 · 지남 · 빈 값 · 못 읽는 값");
 eq([M.deadlineText(after(23 * 60 + 59), NOW), M.deadlineText(after(5), NOW), M.deadlineText(after(0), NOW), M.deadlineText(null, NOW)], ["23시간 안에 정하지 않으면 요청이 끝나요.", "5분 안에 정하지 않으면 요청이 끝나요.", "곧 요청이 끝나요.", "곧 요청이 끝나요."], "L1 정할 수 있는 기한");
@@ -90,6 +95,7 @@ ok(/기본 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ru
 eq(M.memberToolGroups({ own: ["project_list_v6", "knowledge_get", "zz"], shared: [{ name: "ext__a__b", title: "a: b" }] }, [{ name: "project_list_v6", title: "프로젝트 목록(v6)", group: "프로젝트 · 태스크" }, { name: "knowledge_get", title: "지식 상세", group: "지식" }]),
   [{ group: "프로젝트 · 태스크", names: ["프로젝트 목록"] }, { group: "지식", names: ["지식 상세"] }, { group: "그 밖", names: ["zz"] }, { group: "연결된 바깥 앱", names: ["a: b"] }], "M1 함께 쓰는 도구를 묶음마다 사람이 읽는 이름으로");
 eq(M.memberToolGroups({ own: [], shared: [] }, []), [], "M1 없으면 빈 목록");
+ok(/1:1 대화/.test(M.MEMBER_TOOLS_TEXT.ask) && /완전히 지우기/.test(M.MEMBER_TOOLS_TEXT.not) && !/^지우기/.test(M.MEMBER_TOOLS_TEXT.not) && /MEMBER_TOOLS_TEXT\.ask/.test(code(read("web/v2/agents-hands.ts"))), "M3 지우기는 1:1 에서 확인받아 한다고 말하고, 하지 않는 일에는 완전히 지우기만 적는다");
 const HANDS = code(read("web/v2/agents-hands.ts"));
 ok(/now\.like_member = b\.checked/.test(HANDS) && /like && has\.has\(r\.c\.name\)/.test(HANDS) && /handsTile\(spec, now, dirty\)/.test(code(read("web/v2/agents.ts"))), "M2 켜고 끄면 저장할 것이 되고, 이미 든 도구는 고르기에서 숨긴다");
 

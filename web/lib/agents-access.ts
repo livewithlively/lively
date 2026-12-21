@@ -16,6 +16,10 @@ export const CHOICE_LABEL: Readonly<Record<Choice, string>> = { once: '이번만
 export const CHOICE_DONE: Readonly<Record<Choice, string>> = {
   once: '이번 일에만 허용했어요', conversation: '이 대화에서 허용했어요', always: '계속 허용했어요. 에이전트의 설정이 바뀌었어요', deny: '거절했어요',
 };
+/** 단추 글자 — 서버가 그 일의 말로 준 것이 있으면 그것(«지우기» · «취소»), 없으면 늘 쓰는 말이다. */
+export const choiceLabel = (x: J, c: Choice): string => String(x?.labels?.[c] || CHOICE_LABEL[c]);
+/** 누른 뒤의 말 — 본인 확인은 아직 한 것이 아니다. 에이전트가 이어서 한다. */
+export const choiceDone = (x: J, c: Choice): string => (x?.confirm ? (c === 'deny' ? '취소했어요. 아무것도 바뀌지 않았어요' : '확인했어요. 에이전트가 이어서 해요') : CHOICE_DONE[c]);
 export const ACCESS_KIND_LABEL: Readonly<Record<string, string>> = { tool: '도구 쓰기', act: '내 이름으로 쓰기', data: '자료 읽기', personal: '내 계정 쓰기', external_write: '바깥에 글쓰기', publish: '답 공개' };
 const ORDER: readonly Choice[] = ['once', 'conversation', 'always', 'deny'];
 /** 누를 수 있는 답 — 서버가 준 것만, 좁은 것부터. 거절은 맨 끝이다. */
@@ -77,7 +81,8 @@ export function accountOptions(view: J, choices: J[], nameOf: (id: string) => st
 export const MEMBER_TOOLS_TEXT = {
   what: '새로 들어온 구성원의 AI가 기본으로 쓰는 도구를 똑같이 써요. 워크스페이스에 새 도구가 켜지거나 바깥 앱이 연결되면 함께 따라와요.',
   who: '구성원이 맡긴 일에만 쓰고, 맡긴 사람의 권한이 더 좁으면 그만큼만 써요.',
-  not: '사람이 확인하고 해야 하는 일은 빠져 있어요. 지우기, 누가 보는지와 구성원 바꾸기, 수집과 정기 작업 같은 워크스페이스 설정 바꾸기, 바깥 앱에 쓰기, 본인 계정이나 브라우저가 필요한 일이에요.',
+  ask: '지우기, 되살리기, 누가 보는지 바꾸기는 부탁한 사람과의 1:1 대화에서만 해요. 그때마다 본인이 확인 단추를 눌러야 하고, 채널에서는 하지 않아요.',
+  not: '완전히 지우기, 구성원 바꾸기, 수집과 정기 작업 같은 워크스페이스 설정 바꾸기, 바깥 앱에 쓰기, 본인 계정이나 브라우저가 필요한 일은 하지 않아요.',
   one: '하나만 빼려면 관리의 «AI 도구»에서 그 도구를 이 에이전트에게 금지로 배정해요.',
 } as const;
 /** 도구의 이름 — 판 번호를 뗀다. */
