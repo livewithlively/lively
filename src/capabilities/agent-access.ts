@@ -47,8 +47,9 @@ const accessRequest: Capability = {
     + "capability 는 도구 이름(예 project_get_v6 프로젝트 하나와 그 태스크 · project_list_v6 프로젝트 목록 · task_detail_v6 · source_get) · google_calendar_events 처럼 부탁한 사람이 연결한 앱을 그 사람의 계정으로 읽는 도구 · 'publish'(그 사람의 자료로 만든 답을 이 자리에 보이기). "
     + "이름을 모르면 하려는 일을 한두 낱말로 적는다(예 «프로젝트 조회») — effect 가 ask_again 이면 아무에게도 묻지 않은 것이니, 함께 온 이름 가운데 맞는 것으로 다시 청한다. "
     + "resource 는 자료 하나(knowledge:<이름> · source:<번호> · project:<번호>)나 바깥 자리(bridge:<다리>/<채널>) — 도구 자체를 청하면 비운다. 누가 정할지는 서버가 고른다. "
-    + "결과의 effect 가 allow 면 바로 하고, deny 면 다시 묻지 말고 다른 방법을 찾고, approval_required 면 여기서 턴을 마친다 — 사람에게는 승인 글이 이미 갔고, 이 턴에 더 쓴 글은 가지 않는다. 허락이나 거절이 같은 일의 다음 말로 오면 그때 지금까지 된 것까지 담아 답한다.",
+    + "결과의 effect 가 allow 면 이미 쓸 수 있는 것이니 바로 하고(목록에 이름만 있으면 도구 찾기로 불러온다), deny 면 다시 묻지 말고 다른 방법을 찾고, approval_required 면 여기서 턴을 마친다 — 사람에게는 승인 글이 이미 갔고, 이 턴에 더 쓴 글은 가지 않는다. 허락이나 거절이 같은 일의 다음 말로 오면 그때 지금까지 된 것까지 담아 답한다.",
   scope: "memory",
+  meta: { "anthropic/alwaysLoad": true },   // 도구가 많아 이름만 싣는 실행에서도 처음부터 보인다 — 못 찾으면 권한을 청하지 못한다
   input: {
     capability: z.string().max(80).optional().describe("청하는 도구 이름 · 'publish' · 이름을 모르면 하려는 일(예 «프로젝트 조회») · 비우면 청할 수 있는 도구 전부를 돌려준다"),
     resource: z.string().max(220).optional().describe("자료나 자리 하나. 도구 자체를 청하면 비운다"),

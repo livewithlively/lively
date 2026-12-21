@@ -64,7 +64,7 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
   if (user.userId !== run.identity.memberId) return refuse("identity_changed", "이 실행의 신원이 바뀌었습니다. 새 토큰으로 이어야 합니다");
   if (run.identity.kind === "member" && !(await hasPersonalUse(run.agentId, user.userId))) return refuse("consent_revoked", "본인이 이 에이전트의 개인 권한 사용을 거뒀습니다");
 
-  const { tools, resourceOnly, lentOnly, needsMe } = await ceilingOf(agent, run);
+  const { tools, resourceOnly, lentOnly, needsMe } = await ceilingOf(agent, run, tool);
   //  본인의 계정을 빌린 도구 — 그 사람으로 바꿔 부른다. 읽는 것만이다(적는 도구였다면 여기서 막힌다).
   if (lentOnly.has(tool)) {
     const g = await findGrant(run, tool, ANY), lender = g?.lender ? await lenderFor(g.lender, tool, user) : null;
@@ -81,6 +81,8 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
       const lender = g?.lender ? await lenderFor(g.lender, tool, user) : null;
       //  빌려준 사람이 지금도 그 자료를 볼 수 있을 때만 — 못 보면 바꾸지 않는다(에이전트의 신원으로 불러 «없음» 이 된다).
       if (g && lender && (await resourceSeenBy(resource, lender.userId)).ok) { await usedLent(g, run); return lender; }
+      //  도구가 «없음» 이라고 답하게 두면 에이전트가 «그런 자료는 없다» 고 전한다. 있는지는 말하지 않고, 청할 수 있다는 것만 알린다.
+      if (!resourceOnly.has(tool)) return refuse("not_visible", `이 자료는 네 권한으로는 보이지 않는다. 없거나, 볼 수 있는 사람이 정해져 있다. 이름이나 번호가 맞다면 ${ACCESS_TOOL} 에 capability «${tool}», resource «${resource}» 를 적어 청한다. 부탁한 사람이 볼 수 있는 자료면 그 사람에게 묻는다`);
     }
   }
   if (!tools.has(tool) || resourceOnly.has(tool)) return refuse("not_in_ceiling", needsMe.has(tool) ? `'${tool}' 은(는) 본인 이름으로 적거나 바꾸는 도구라 본인의 허락이 먼저입니다. ${ACCESS_TOOL} 로 청합니다`

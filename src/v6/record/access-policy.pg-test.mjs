@@ -124,7 +124,8 @@ try {
     && both24.filter((x) => x.done === "created").length === 2 && both24.every((x, i) => String(x.agent.id) === String(perWs.find((r) => r.ws === (i % 2 ? W1 : W2)).agent)), perWs);
   const web = { surface: "web", member: "boss", admin: true };
   const define = (ws, o) => inW(ws, () => record.call("agent_define", web, { reason: "시험", apply: true, ...o }));
-  await define(W1, { key: "liv", sponsor_member: "sp" });
+  //  이 시험의 앞부분은 손발을 하나하나 고른 에이전트의 규칙이다. 기본 에이전트의 «구성원과 같은 기본 도구» 는 L 묶음에서 켜고 잰다(기본값이 켬인 것은 W2 에서 본다).
+  await define(W1, { key: "liv", sponsor_member: "sp", like_member: false });
   await define(W1, { key: "closed", name: "좁은 에이전트", sponsor_member: "sp", charter_md: "몇 사람의 일", requesters: [{ kind: "member", id: "u1" }] });
   await define(W1, { key: "open-out", name: "바깥도 받는 에이전트", sponsor_member: "sp", charter_md: "답한다", requesters: [{ kind: "all" }, { kind: "external" }] });
 
@@ -538,6 +539,85 @@ try {
   await inW(W1, () => P.closeRun(rec.id, "cancelled"));
   const stale = await decide(late.approvalId, lively("sp2"), "once"), afterClose = await rest(recTok, "GET", "/api/ui/record/agents/liv/brief");
   chk("★ R1 끝난 실행의 버튼은 지난 요청이다 · 끝난 실행은 기록도 못 읽고 못 적는다", stale.status === "expired" && afterClose.status === 401, [stale, afterClose.status]);
+
+  // ══════════ L 구성원과 같은 기본 도구 — 기본 에이전트는 새로 들어온 구성원의 AI 가 기본으로 쓰는 것을 함께 쓴다(member-tools.ts) ══════════
+  const { createProject } = await import(`${D}/v6/project-store.js`), { createProjectList } = await import(`${D}/v6/list-store.js`), { createCategory } = await import(`${D}/v6/category-store.js`);
+  const EVERYDAY = ["project_list_v6", "project_get_v6", "project_create_v6", "task_create_v6", "task_set_status_v6", "knowledge_save", "source_list", "team_list", "org_members", "cron_list", "org_pipeline_overview"];
+  const PERSON_ONLY = /^(me_|session_|browser_|vault_|app_|store_|run_|delegate_|broker_|agent_job_|preview_env_|workspace_|bridge_|notify_|slack_)|(_delete|_purge|_trash|_restore|_remove|_upsert)(_v6)?$|^(cron_set|cron_run_now|category_create|category_update|nas_manage|project_set_(members|access)_v6|org_[a-z_]+_set)$/;
+  const rl1 = await open({ ws: W2, conv: "l1", run: "l1" });
+  chk("★ L1 켬이 기본이다 — 아무것도 하지 않은 워크스페이스의 리브가 프로젝트 · 태스크 · 지식 쓰기 · 자료 · 사람 목록 · 설정 보기까지 가진다", EVERYDAY.every((t) => rl1.r.policy.tools.includes(t)) && !["file_url", "knowledge_set_wiki", "knowledge_set_lifecycle", "project_archive_v6"].some((t) => rl1.r.policy.tools.includes(t)), EVERYDAY.filter((t) => !rl1.r.policy?.tools?.includes(t)));
+  chk("★ L1 지우기 · 누가 보는지 · 설정 바꾸기 · 본인의 것 · 바깥에 쓰기 · 다른 실행 띄우기는 없다", !rl1.r.policy.tools.some((t) => PERSON_ONLY.test(t)), rl1.r.policy.tools.filter((t) => PERSON_ONLY.test(t)));
+  await inW(W1, () => upsertMember({ id: "newbie", display_name: "새 사람" }, "pgt")); await inW(W1, () => upsertMember({ id: "visitor", display_name: "손님", role: "guest" }, "pgt"));
+  await own.query(`UPDATE org_member SET role = 'guest', grants = '{}'::jsonb WHERE id = 'visitor'`);   // 이 시험은 구성원 표가 워크스페이스 공용이라 저장 함수가 역할 칸을 못 찾는다
+  const peopleTok = (await inW(W1, () => mintToken({ userId: "newbie", memberId: "newbie", scopes: ["items", "context", "memory", "code", "db"], followMemberScopes: true, expiresInSec: 600, label: "새 사람의 세션" }, "pgt"))).token, theirs = await listed(peopleTok);
+  await define(W1, { key: "liv", like_member: true, requesters: [{ kind: "all" }, { kind: "external" }] });
+  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
+  chk("★ L1 새 구성원의 AI 에게 없는 도구는 하나도 갖지 않는다", theirs.length > 300 && over.length === 0, [theirs.length, over]);
+  const area = await inW(W1, () => createProjectList({ name: "시험 영역" }, { actor: "boss" })); await inW(W1, () => createCategory({ key: "ltest", name: "시험" }, { actor: "boss" }));
+  const callIt = async (tok, name, args) => { const x = (await mcp(tok, "tools/call", { name, arguments: args })).result, text = x?.content?.[0]?.text ?? ""; let json = null; try { json = JSON.parse(text); } catch { /* 글 */ } return { ok: !!x && !x.isError, text, json }; };
+  const listedP = await callIt(tl2, "project_list_v6", {}), madeP = await callIt(tl2, "project_create_v6", { name: "리브가 만든 것", list_id: area.id }), pid = Number(madeP.json?.project?.id), madeT = await callIt(tl2, "task_create_v6", { projectId: pid, name: "할 일 하나" });
+  (await import(`${D}/v6/visibility.js`)).invalidateVisibilityCache();
+  const seen2 = await inW(W1, async () => [(await access.resourceSeenBy(`project:${pid}`, "u1")).ok, (await access.resourceSeenBy(`project:${pid}`, "u2")).ok]), by2 = (await sql(W1, `SELECT created_by FROM project WHERE id = $1`, [pid]))[0]?.created_by;
+  const askArchive = await ask(rl2.id, "project_archive_v6", "");
+  chk("★ L1 저절로 주지 않는 것은 책임자에게 청할 수 있다", askArchive.effect === "approval_required" && J(askArchive.approvers.map((x) => x.memberId)) !== J(["u1"]), askArchive);
+  chk("★ L2 허락 없이 정말 된다 — 목록을 보고, 프로젝트와 태스크를 제 이름으로 만든다", listedP.ok && madeP.ok && madeT.ok && by2 === rl2.r.policy.agent.memberId, [listedP.ok, madeP.ok, madeT.text.slice(0, 300), by2]);
+  chk("★ L2 에이전트가 만든 프로젝트는 맡긴 사람도 · 다른 구성원도 본다(#5827 — 에이전트가 한 일은 모두 본다)", J(seen2) === J([true, true]), seen2);
+  const savedK = await callIt(tl2, "knowledge_save", { name: "liv-saved", title: "리브가 적은 것", body_md: "본문입니다", category: "ltest", type: "reference" });
+  chk("L2 지식을 적으면 부탁한 사람이 읽을 수 있다", savedK.ok && (await inW(W1, () => access.resourceSeenBy("knowledge:liv-saved", "u1"))).ok, savedK.text.slice(0, 300));
+  const GUEST = { ...U1, externalId: "U0000G01", memberId: "visitor", displayName: "손님" }, rl3 = await open({ conv: "l3", actor: GUEST }), rl4 = await open({ conv: "l4", actor: U3_COLLEAGUE }), rl5 = await open({ conv: "l5", actor: U1_MATCHED });
+  chk("★ L3 맡긴 사람이 손님(보기만)이면 보는 것만 — 에이전트를 시켜 제 권한을 넘지 못한다", ["project_list_v6", "knowledge_search"].every((t) => rl3.r.policy.tools.includes(t)) && !["knowledge_save", "task_create_v6", "project_create_v6", "cron_list", "org_pipeline_overview", "repo_file"].some((t) => rl3.r.policy.tools.includes(t)), ["project_list_v6", "knowledge_search", "knowledge_save", "task_create_v6", "project_create_v6", "cron_list", "org_pipeline_overview", "repo_file"].filter((t) => rl3.r.policy?.tools?.includes(t)));
+  chk("★ L4 가입하지 않은 동료가 맡기면 종전 그대로 — 지식 읽기 셋", J(rl4.r.policy.tools.filter((t) => /^(knowledge|project|task|source|org|cron)_/.test(t))) === J(["knowledge_get", "knowledge_grep", "knowledge_search"]), rl4.r);
+  chk("L5 이메일로만 이어진 구성원이 맡겨도 같다 — 쓰는 것은 에이전트의 권한이다", rl5.r.policy.identity.kind === "agent" && EVERYDAY.every((t) => rl5.r.policy.tools.includes(t)), rl5.r.policy?.tools?.length);
+  const tlg = await token(rl3.id); await inW(W1, () => upsertMember({ id: "visitor", state: "inactive" }, "pgt"));
+  const cutG = await callIt(tlg, "project_list_v6", {}); await inW(W1, () => upsertMember({ id: "visitor", state: "active" }, "pgt"));
+  chk("★ L3 도는 중에 맡긴 사람이 나가면 다음 호출부터 막힌다", !cutG.ok && /쓸 수 없습니다|not found/.test(cutG.text), cutG.text);
+
+  // ── L6 워크스페이스가 정한 것을 사람과 함께 따른다 ──
+  const has6 = async () => { const r = await open({ conv: `l6-${n}` }); return (t) => r.r.policy.tools.includes(t); };
+  await sql(W1, `INSERT INTO org_tool(name, kind, enabled) VALUES ('project_search', 'builtin', false)`);
+  await inW(W1, () => setHarnessRule({ kind: "tool", id: "source_list", subject: { kind: "people", id: "" } }, "forbid", null, { actor: "boss" })); await inW(W1, () => setHarnessRule({ kind: "tool", id: "org_members", subject: { kind: "agent", id: "liv" } }, "off", null, { actor: "boss" }));
+  await inW(W1, () => setHarnessRule({ kind: "tool", id: "task_create_v6", subject: { kind: "agent", id: "liv" } }, "forbid", null, { actor: "boss" }));
+  const hasA6 = await has6(), rl6 = await open({ conv: "l6x" }), askOff = await ask(rl6.id, "org_members", ""), askBan = await ask(rl6.id, "task_create_v6", ""), late6 = await callIt(tl2, "task_create_v6", { projectId: pid, name: "금지 뒤" });
+  chk("★ L6 워크스페이스가 끈 도구 · 사람 전체에게 막은 도구 · 이 에이전트에게 끈 것 · 금지한 것은 기본에서 빠진다", !["project_search", "source_list", "org_members", "task_create_v6"].some(hasA6) && hasA6("project_list_v6"), ["project_search", "source_list", "org_members", "task_create_v6"].map(hasA6));
+  chk("★ L6 끈 것은 청할 수 있고 금지한 것은 청하지도 못한다 · 이미 구운 토큰도 다음 호출부터 막힌다", askOff.effect === "approval_required" && askBan.effect === "deny" && askBan.code === "forbidden" && !late6.ok, [askOff, askBan, late6.text]);
+  await sql(W1, `DELETE FROM org_tool WHERE name = 'project_search'`); for (const [t, k, i] of [["source_list", "people", ""], ["org_members", "agent", "liv"], ["task_create_v6", "agent", "liv"]]) await inW(W1, () => setHarnessRule({ kind: "tool", id: t, subject: { kind: k, id: i } }, null, null, { actor: "boss" }));
+  chk("L6 되돌리면 다시 생긴다", (await has6())("task_create_v6") && (await has6())("source_list"));
+
+  // ── L7 바깥 앱 — 워크스페이스의 공용 자격으로 읽는 것만 ──
+  const { GATEWAY_OWNER: GW, deleteMemberSecret: dropSecret } = await import(`${D}/org/credentials/member-secret-store.js`), EXT = "github_list_issues";
+  await inW(W1, () => dropSecret(memberOwner("u1"), "github_token", ""));
+  const none7 = (await has6())(EXT); await inW(W1, () => setMemberSecret(GW, "github_token", "", { secret: "not-a-real-credential-shared" }, "boss"));
+  const r7l = await open({ conv: "l7" }), tl7 = await token(r7l.id), call7 = await callIt(tl7, EXT, {}), ask7 = await ask(r7l.id, EXT, ""), priv7 = (await sql(W1, `SELECT private_owner FROM agent_run_policy WHERE run_id = $1`, [r7l.id]))[0].private_owner;
+  chk("★ L7 워크스페이스에 바깥 앱이 이어지면 저절로 따라온다 — 공용 자격으로 나가고, 누구의 계정도 빌리지 않는다", !none7 && r7l.r.policy.tools.includes(EXT) && !/자격 없음|쓸 수 없습니다/.test(call7.text) && ask7.effect === "allow" && priv7 === null, [none7, call7.text, ask7, priv7]);
+  await sql(W1, `UPDATE org_tool SET level = 'L2' WHERE name = $1`, [EXT]); const w7 = (await has6())(EXT), late7 = await callIt(tl7, EXT, {}); await sql(W1, `UPDATE org_tool SET level = 'L0' WHERE name = $1`, [EXT]);
+  chk("★ L7 바깥에 쓰는 도구가 되면 빠지고, 이미 구운 토큰으로도 못 쓴다", !w7 && !late7.ok, [w7, late7.text]);
+  await inW(W1, async () => setPersonalUse(rl2.r.policy ? Number((await itemsPool.query(`SELECT id FROM agent WHERE key='liv'`)).rows[0].id) : 0, "u1", true));
+  const mine7a = await open({ audience: D1, conv: "l7d" }); await inW(W1, () => setMemberSecret(memberOwner("u1"), "github_token", "", { secret: "not-a-real-credential-u1" }, "u1")); const mine7b = await open({ audience: D1, conv: "l7e" });
+  chk("★ L7 본인 권한으로 도는 1:1 — 본인이 그 앱을 이어 두었으면 저절로 쓰지 않는다(본인 계정은 본인이 허락한 때만)", mine7a.r.policy.identity.kind === "member" && mine7a.r.policy.tools.includes(EXT) && !mine7b.r.policy.tools.includes(EXT), [mine7a.r.policy?.identity, mine7b.r.policy?.identity]);
+  chk("★ L7 1:1 에서 적는 도구는 여전히 본인에게 묻는다", !["knowledge_save", "task_create_v6"].some((t) => mine7b.r.policy.tools.includes(t)) && ["project_list_v6", "org_members"].every((t) => mine7b.r.policy.tools.includes(t)));
+  await sql(W1, `INSERT INTO org_mcp_server(name, transport, url, enabled, mode, scope, level, tools_snapshot, auth_mode, auth_kind) VALUES
+    ('wiki', 'http', 'https://unreachable.invalid/mcp', true, 'proxy', 'items', 'L1', '[{"name":"search_pages"},{"name":"create_page"},{"name":"frobnicate"}]', NULL, NULL),
+    ('mine', 'http', 'https://unreachable.invalid/mcp', true, 'proxy', 'items', 'L1', '[{"name":"list_things"}]', 'oauth', 'wiki_oauth'), ('off', 'http', 'https://unreachable.invalid/mcp', false, 'proxy', 'items', 'L1', '[{"name":"list_off"}]', NULL, NULL)`);
+  await inW(W1, () => setMemberSecret(GW, "wiki_oauth", "", { secret: "not-a-real-credential-oauth" }, "boss"));   // 공용 칸에 자격이 있어도 사람마다 로그인하는 서버는 부를 때 그 칸을 쓰지 않는다
+  const rl8 = await open({ conv: "l8" }), tl8 = await token(rl8.id), ext8 = rl8.r.policy.tools.filter((t) => t.startsWith("ext__")), call8 = await callIt(tl8, "ext__wiki__search_pages", {});
+  chk("★ L8 외부 도구 서버도 같다 — 켜진 서버의 읽는 도구만 · 사람마다 로그인하는 서버는 빼고", J(ext8) === J(["ext__wiki__search_pages"]) && /프록시 호출 실패/.test(call8.text), [ext8, call8.text]);
+  await sql(W1, `DELETE FROM org_mcp_server WHERE name IN ('wiki','mine','off')`);
+
+  // ── L9 켜고 끄기 ──
+  const selfOff = await callIt(await token((await open({ conv: "l9a" })).id), "agent_define", { key: "liv", like_member: false, reason: "덜 쓰겠습니다" }), still9 = (await has6())("project_list_v6");
+  chk("★ L9 에이전트가 스스로 바꾸지 못한다 — 책임자의 판정을 기다린다", selfOff.ok && selfOff.json?.status === "proposed" && still9, [selfOff.text.slice(0, 300), still9]);
+  const wrongOne = await attempt(() => define(W1, { key: "closed", like_member: true })), notBool = await attempt(() => define(W1, { key: "liv", like_member: "yes" }));
+  chk("L9 다른 에이전트에는 없다 · 켜고 끄는 값만 받는다", wrongOne.threw && /기본 에이전트에서만/.test(wrongOne.msg) && notBool.threw, [wrongOne.msg, notBool.msg]);
+  const closedRun = await open({ conv: "l9b", agent: "closed" }), offNow = await define(W1, { key: "liv", like_member: false }), off9 = await has6(), view9 = (await sql(W1, `SELECT payload FROM change_request WHERE kind = 'agent_change' AND payload->'patch' ? 'like_member' AND status = 'applied' ORDER BY id DESC LIMIT 1`))[0]?.payload;
+  chk("★ L9 끄면 손발에서 고른 것만 · 무엇을 바꿨는지 앞의 값과 함께 남는다 · 다른 에이전트는 늘 종전 그대로", offNow.status === "applied" && !off9("project_list_v6") && off9("knowledge_search") && view9?.before?.like_member === true && !closedRun.r.policy.tools.includes("project_list_v6"), [offNow, view9, closedRun.r.policy?.tools?.length]);
+  await define(W1, { key: "liv", like_member: true });
+
+  // ── L11 볼 수 없는 자료 — «없다» 고 답하게 두지 않는다 ──
+  const secret11 = await inW(W1, () => createProject({ name: "하나의 비공개 일", invite_only: true }, { actor: "u1" })), rl11 = await open({ conv: "l11" }), tl11 = await token(rl11.id), sid = Number(secret11.id);
+  const blind = await callIt(tl11, "project_get_v6", { id: sid }), ghost = await callIt(tl11, "project_get_v6", { id: 987654 }), askIt = await want(tl11, { capability: "project_get_v6", resource: `project:${sid}`, reason: "태스크 수를 세려고 합니다" });
+  chk("★ L11 네 권한으로 보이지 않는다고 알리고 청하라고 한다 · 있는 것과 없는 것의 답이 같은 꼴이다", !blind.ok && /access_request/.test(blind.text) && blind.text.replaceAll(String(sid), "N") === ghost.text.replaceAll("987654", "N"), [blind.text, ghost.text]);
+  await decide((await sql(W1, `SELECT 'a' || id AS id FROM agent_access_request WHERE run_id = $1`, [rl11.id]))[0]?.id, U1, "once"); const open11 = await callIt(await token(rl11.id), "project_get_v6", { id: sid });
+  chk("★ L11 본인이 허락하면 그 프로젝트만 읽는다", askIt.effect === "approval_required" && open11.ok && /하나의 비공개 일/.test(open11.text), [askIt, open11.text.slice(0, 200)]);
 } catch (e) {
   fail++;
   console.error("FAIL 예외 —", e?.stack || e);

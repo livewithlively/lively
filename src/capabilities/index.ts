@@ -396,12 +396,12 @@ export function buildToolCandidates(): ToolCandidate[] {
       defaultExposed: cap.expose.mcp, kind: "capability", inputSchema: toInputSchema(cap.input),
       alwaysLoadDefault: cap.meta?.["anthropic/alwaysLoad"] === true,
       autoApproveDefault: builtinAutoApproveDefault(cap.name),
-      scope: cap.scope ?? null, mutates: isReadOnlyBlocked(cap),
+      scope: cap.scope ?? null, need: capNeed(cap), mutates: isReadOnlyBlocked(cap),
     });
   }
   for (const d of DB_TOOLS) out.push({
     name: d.name, title: d.title, description: d.description,
-    defaultExposed: true, kind: "db", inputSchema: d.inputSchema, alwaysLoadDefault: false, mutates: false,   // DB 조회 3종 — 읽기 전용 트랜잭션이다 autoApproveDefault: builtinAutoApproveDefault(d.name),
+    defaultExposed: true, kind: "db", inputSchema: d.inputSchema, alwaysLoadDefault: false, mutates: false, need: { perm: "db", level: "read" },   // DB 조회 3종 — 읽기 전용 트랜잭션이다 autoApproveDefault: builtinAutoApproveDefault(d.name),
   });
   return out;
 }

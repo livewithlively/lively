@@ -18,7 +18,7 @@ import { agentRecordEnabled } from "./enabled.js";
 import { DEFAULT_AGENT_KEYS, ONBOARDING_AGENT_KEY, defaultAgentCreate } from "./default-agent-spec.js";
 import { callInternal, fail, review, ONBOARDING_CREATE_NOTE, type Q, type RecordCtx, type Row } from "./service.js";
 
-export interface DefaultAgent { id: number; key: string; name: string; stage: string; sponsor: string; source: "created" | "onboarding" }
+export interface DefaultAgent { id: number; key: string; name: string; stage: string; sponsor: string; source: "created" | "onboarding"; /** 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓰나(member-tools.ts). 기본은 켬 — 끄면 손발에서 고른 것만 쓴다. */ likeMember: boolean }
 export type EnsureDefaultAgent =
   | { agent: DefaultAgent; done: "kept" | "adopted" | "created" }
   /** off = 에이전트 기록이 꺼졌다 · not_installed = 표가 아직 없는 롤 창 · no_sponsor = 책임질 관리자가 아직 없다(다음 정비가 다시 본다) */
@@ -28,8 +28,9 @@ export type EnsureDefaultAgent =
 export const DEFAULT_AGENT_REVIEWER = "policy:default-agent";
 
 const absent = (e: unknown): boolean => ["42P01", "42703"].includes(String((e as { code?: string })?.code));
-const SELECT_DEFAULT = `SELECT a.id, a.key, a.name, a.stage, a.sponsor_member, d.source FROM agent_default d JOIN agent a ON a.id = d.agent_id WHERE d.id = 1`;
-const viewOf = (r: Row): DefaultAgent => ({ id: Number(r.id), key: String(r.key), name: String(r.name), stage: String(r.stage), sponsor: String(r.sponsor_member), source: r.source === "onboarding" ? "onboarding" : "created" });
+//  like_member 칸이 아직 없는 롤 창에는 켜진 것으로 본다(그 칸의 기본값).
+const SELECT_DEFAULT = `SELECT a.id, a.key, a.name, a.stage, a.sponsor_member, d.source, COALESCE((to_jsonb(d)->>'like_member')::boolean, true) AS like_member FROM agent_default d JOIN agent a ON a.id = d.agent_id WHERE d.id = 1`;
+const viewOf = (r: Row): DefaultAgent => ({ id: Number(r.id), key: String(r.key), name: String(r.name), stage: String(r.stage), sponsor: String(r.sponsor_member), source: r.source === "onboarding" ? "onboarding" : "created", likeMember: r.like_member !== false });
 
 /** 지금 정해진 기본 에이전트(없거나 표가 아직 없으면 null). 만들지 않는다. */
 export async function readDefaultAgent(): Promise<DefaultAgent | null> {

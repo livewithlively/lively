@@ -22,6 +22,8 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       set_by TEXT NOT NULL,
       set_at TIMESTAMPTZ NOT NULL DEFAULT now());
     ${ensureCheck("agent_default", { agent_default_source_chk: "source IN ('created','onboarding')" })}
+    -- 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다(v6/record/member-tools). 끄면 손발에서 고른 것만 쓴다.
+    ALTER TABLE agent_default ADD COLUMN IF NOT EXISTS like_member BOOLEAN NOT NULL DEFAULT true;
   `);
 
   await pool.query(`
