@@ -6,6 +6,8 @@
 //
 // 숫자(상민님 2026-10-16 결정 — 추천안): 동시 2 · 대기 20건 · 대기 30분 넘으면 실패 · 실행 기본 15분 / 최대 60분 ·
 //  판이 90초 말이 없으면 끊긴 것. «관리 설정으로 바꿀 수 있게» 가 같은 결정의 조건이다.
+// 동시 5(상민님 2026-12-21 «모든 워크스페이스에서 5개로» — #6667): 메신저 대화가 예약 실행과 같은 자리를 나눠 써, 둘이 돌면 다음 사람이 기다리던 것.
+//  공용 시트 하나의 상한도 5다 — 2로 두면 공용 구독으로 도는 에이전트만 전처럼 둘에서 막힌다. 한 사람당은 2 그대로다(한 사람이 다섯 자리를 다 쓰지 않게).
 // 보존(#4828 · 상민님 2026-10-19 결정 — 추천안): 끝난 작업 기록(지시 · 답 · 진행 꼬리)은 90일 뒤 행째 지운다 · 0 = 무기한.
 //  «누가 언제 보냈나» 는 도구 호출 기록(mcp_call_log)에 따로 남고, 앱 AI 실행(#4488)은 결과를 실행 기록에 옮겨 두므로 행째 지운다.
 //
@@ -67,9 +69,9 @@ export interface AgentJobPolicy {
 export type AgentJobPolicyPatch = Partial<AgentJobPolicy>;
 
 export const DEFAULT_AGENT_JOB_POLICY: AgentJobPolicy = {
-  max_running: 2,
+  max_running: 5,
   max_running_per_member: 2,
-  max_running_per_service_seat: 2,
+  max_running_per_service_seat: 5,
   max_queued: 20,
   queue_wait_min: 30,
   default_timeout_min: 15,
@@ -79,7 +81,8 @@ export const DEFAULT_AGENT_JOB_POLICY: AgentJobPolicy = {
   keep_days: 90,
   //  #5101 — 이어받기는 보통 답을 검사한 직후다(몇 초 ~ 몇 분). 다음 날 이어 묻는 앱을 위해 두 주 둔다(대화 기록은 작업 행보다 커 공용 DB 를 아낀다).
   transcript_keep_days: 14,
-  //  상민 2026-10-28 결정(#5082) — 램 16GB 박스 · 동시 2 기준 작업당 약 3GiB, 관리자가 바꾼다.
+  //  상민 2026-10-28 결정(#5082) — 작업당 약 3GiB, 관리자가 바꾼다. 정할 때의 기준은 램 16GB 박스 · 동시 2 였다. 동시 5 가 모두 상한까지 쓰면 15GiB 라,
+  //   작은 셀프호스트 박스는 이 값이나 동시 수를 낮춘다(박스 메모리가 모자라면 작업이 먼저 끊긴다 — launch-docker 의 oom-score-adj · launch-host 의 MemoryMax).
   memory_max_mb: 3072,
 };
 
