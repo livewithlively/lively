@@ -22,6 +22,8 @@
 //  E12 새 헬퍼가 빔 — 고정 줄이 하나도 없으면 「고정」 이름표도 카드도 없다
 //  E13 새 헬퍼가 일부 빔 — 고정 줄이 전부 프로젝트 소속이면 머리 없는 카드가 없고, 전부 프로젝트 없음이면 조각 카드가 없다
 //  E14 조각 카드는 「지난 세션 n」 접힘을 들지 않고, 줄은 한 줄 구조다(머리가 소속을 말한다)
+//  E15 접어 둔 조각 카드의 프로젝트에서 세션을 하나 더 꽂으면 그 카드가 펴진다(꽂은 줄이 접힌 카드 안으로 사라지지 않는다)
+//      — fail-first: side.ts toggleAppPin 의 «꽂을 때 접힘 풀기» 세 줄을 뺀 변이에서 빨강(2026-12-21).
 //  W1  배선 — 묶음 이름표가 실제로 서고 줄이 화면까지 간다(«아무것도 안 그리는 페이지» 에서 초록이 되지 않게)
 //
 // fail-first(2026-12-21): 고치기 전 side.ts(SIDE_SRC 로 origin/main 판을 물림)에서 9건 빨강(E1 · E2 · E5 · E6·E8 · E7 · E10 · E11 · E13a · E14) —
@@ -114,6 +116,21 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
       R.reopened = snap();
     }
 
+    //  E15 — 접어 둔 조각 카드의 프로젝트에서 세션을 하나 더 꽂는다 → 그 카드가 펴진다(방금 꽂은 줄이 접힌 카드 안으로 사라지지 않게).
+    //   꽂는 단추는 날짜 아래 제 카드의 줄에 있다 — 그 카드를 펴서 누르고, 끝나면 도로 풀고 접어 처음 그림으로 돌린다.
+    const pinOf = (id) => host.querySelector('.v2-app-inst[data-instance="sess:' + id + '"] .v2-app-inst-pin');
+    const h1c = head('pin:p:1');
+    if (h1c) {
+      h1c.click(); await sleep(40);
+      R.e15closed = (snap().flatMap((g) => g.cards).find((c) => c.anch === 'pin:p:1') || {}).open;
+      const d1 = head('p:1'); if (d1) { d1.click(); await sleep(40); }
+      const pq = pinOf('q1'); R.e15hasPin = !!pq;
+      if (pq) { pq.click(); await sleep(40); }
+      R.e15 = snap();
+      const pq2 = pinOf('q1'); if (pq2) { pq2.click(); await sleep(40); }
+      const d1b = head('p:1'); if (d1b) { d1b.click(); await sleep(40); }
+    }
+
     //  E12 · E13 — 재료를 바꿔 다시 그린다(같은 페이지 · 같은 축).
     cur = quiet; await draw(); R.none = snap();
     cur = [pa1, pb1].concat(quiet); await draw(); R.allProj = snap();
@@ -196,6 +213,10 @@ check(j(brief(R.back)) === j(brief(R.proj)), "E13c 재료가 돌아오면 처음
 
 check(slices(R.proj).length === 3 && slices(R.proj).every((c) => !c.pastFold && c.one),
   "E14 조각 카드는 「지난 세션 n」 접힘을 들지 않고, 줄은 한 줄 구조다(머리가 소속을 말한다)", j(slices(R.proj).map((c) => [c.anch, c.pastFold, c.one])));
+
+const e15 = card(R.e15, "pin:p:1");
+check(R.e15closed === false && R.e15hasPin === true && !!e15 && e15.open === true && e15.rows.length === 2,
+  "E15 접어 둔 조각 카드의 프로젝트에서 세션을 꽂으면 그 카드가 펴진다 — 방금 꽂은 줄이 접힌 카드 안으로 사라지지 않는다", j([R.e15closed, R.e15hasPin, e15]));
 
 console.log(`\n#6650 「고정」 조각 카드 런타임: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
 process.exit(fail ? 1 : 0);

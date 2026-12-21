@@ -3685,6 +3685,12 @@ export function sidePeople(): Record<string, any> { return people; }
 function toggleAppPin(key: string, ev?: Event): void {
   if (appPinned.has(key)) appPinned.delete(key); else appPinned.add(key);
   saveSet(APP_PIN_STORE, appPinned);
+  //  #6650 — 방금 꽂은 줄은 보여야 한다. 프로젝트별 축에서 그 줄이 설 「고정」 조각 카드를 사람이 예전에 접어 두었으면,
+  //   꽂는 순간 줄이 접힌 카드 안으로 사라진다(격리 리뷰 2026-12-21). 꽂을 때 그 카드의 접힘을 푼다 — 푸는 쪽은 건드리지 않는다.
+  if (appPinned.has(key)) {
+    const pid = Number((hooks.instances?.() || []).find((r) => r.id === key)?.project?.id) || 0;
+    if (pid && grpClosed.delete(PIN_CARD + 'p:' + pid)) saveSet(GRPCLOSED_STORE, grpClosed);
+  }
   hooks.onPinChanged?.();
   //  자리 이동은 **포인터로 압정을 눌렀을 때만** 보여 준다(Emil 안 04). 키보드(Enter · Space 의 click 은 detail 0) ·
   //   사건 없이 부른 자리 · 움직임 줄이기는 지금처럼 바로 다시 그린다.
