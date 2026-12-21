@@ -213,6 +213,22 @@ try {
   await set("hook", "hr-guard", "agent", "ops", null);
   await sql(`DELETE FROM org_harness_asset WHERE id = ANY($1)`, [Object.keys(TRAPS).filter((id) => id !== "hr-risky")]);
 
+  // ── H7c 정기 업무 · 지금 깨우기 — 등록된 에이전트가 도는 길. 배정이 없으면 지시도 도구도 종전 그대로여야 한다 ──
+  const { planAgentRun } = await import(`${D}/v6/record/agent-run.js`), { liveAiRunDeps } = await import(`${D}/ai-runs/live.js`);
+  const plan = (k) => planAgentRun(k, { trigger: "now", now: new Date("2026-12-21T00:00:00Z") }), OPENING = /이 워크스페이스에서 일하는 법/;
+  await set("opening", "hr-tone", "agent", "ops", null);
+  const bare = await plan("ops"), livPlan = await plan(liv.key);
+  chk("★ H7c 배정하지 않은 에이전트 — 모두에게 가는 시작 문구가 있어도 지시에 실리지 않고 도구도 늘지 않는다 · 기본 에이전트만 배정 없이 받는다",
+    !OPENING.test(bare.instructions) && !/HR_TONE_BODY/.test(bare.instructions) && J(bare.assignedTools) === "[]" && /HR_TONE_BODY/.test(livPlan.instructions) && J(livPlan.assignedTools) === "[]", [bare.instructions.slice(-300), livPlan.assignedTools]);
+  await set("opening", "hr-tone", "agent", "ops", "require"); await set("tool", "project_list_v6", "agent", "ops", "on");
+  const given = await plan("ops"), other2 = await plan(liv.key), wired = await (await liveAiRunDeps()).agentRun("ops", { appId: "agent-record", routine: null, trigger: "now" });
+  const role = bare.instructions.split("\n\n## 이 에이전트의 스킬")[0];
+  chk("★ H7c 배정하면 정기 업무 · 지금 깨우기에도 실린다 — 시작 문구는 역할과 할 일 뒤에, 도구는 상한에. 다른 에이전트에는 섞이지 않는다", given.instructions.startsWith(role) && /HR_TONE_BODY/.test(given.instructions) && J(given.assignedTools) === J(["project_list_v6"])
+    && wired.base.includes("project_list_v6") && wired.base.includes("decision_record") && J(other2.assignedTools) === "[]", [given.assignedTools, given.instructions.slice(-400), wired.base?.length]);
+  await set("opening", "hr-tone", "agents", "", "forbid"); await set("tool", "project_list_v6", "agents", "", "forbid");
+  const barred = await plan("ops");
+  chk("★ H7c 넓게 건 금지가 좁은 «필수» 보다 앞선다", !/HR_TONE_BODY/.test(barred.instructions) && J(barred.assignedTools) === "[]" && role === barred.instructions.split("\n\n## 이 에이전트의 스킬")[0], barred.assignedTools);
+
   // ── H8 ──
   for (const x of await listHarnessRules()) await set(x.asset_kind, x.asset_id, x.subject_kind, x.subject_id, null);
   const audits = Number((await sql(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity = 'org_harness_rule' AND actor = $1`, [BOSS]))[0].n);

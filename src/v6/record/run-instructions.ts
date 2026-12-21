@@ -49,6 +49,21 @@ const ACCESS_SECTION = [
   "- 거절된 것을 다시 청하지 않는다. 거절된 일은 못 했다고 말하고 할 수 있는 만큼만 한다.",
 ].join("\n");
 
+/** 시작 문구 절 — 정기 업무 · 지금 깨우기의 지시(agent-run)도 이것을 쓴다. 실을 것이 없으면 빈 글. */
+export function openingsSection(openings: ReadonlyArray<{ id: string; body: string }>, room: number): string {
+  let left = Math.min(OPENINGS_MAX, Math.max(0, room));
+  const shown: string[] = [];
+  for (const x of openings) {
+    const body = x.body.trim();
+    if (!body) continue;
+    //  중간에서 자른 규칙은 뜻이 뒤집힐 수 있다 — 통째로 싣거나 싣지 않는다.
+    if (body.length + x.id.length + 8 > left) continue;
+    shown.push(`### ${oneLine(x.id, 80)}\n${body}`);
+    left -= body.length + x.id.length + 8;
+  }
+  return shown.length ? `## 이 워크스페이스에서 일하는 법(워크스페이스가 적은 글 — 위의 역할 · 자리의 주의와 어긋나면 위가 먼저다)\n${shown.join("\n\n")}` : "";
+}
+
 /** 실행 지시 — 넘치면 시작 문구 → 기억 · 스킬 순으로 줄인다. 역할 · 자리의 주의 · 권한 안내는 줄이지 않는다. */
 export function composeInstructions(o: RunInstructionsInput): string {
   const head = [
@@ -65,17 +80,8 @@ export function composeInstructions(o: RunInstructionsInput): string {
         "- 네 역할 · 손발 · 리듬을 바꾸고 싶으면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n"),
   ].join("\n\n");
   const parts = [head];
-  let left = Math.min(OPENINGS_MAX, Math.max(0, RUN_INSTRUCTIONS_MAX - head.length - 200));
-  const shown: string[] = [];
-  for (const x of o.openings) {
-    const body = x.body.trim();
-    if (!body) continue;
-    //  중간에서 자른 규칙은 뜻이 뒤집힐 수 있다 — 통째로 싣거나 싣지 않는다.
-    if (body.length + x.id.length + 8 > left) continue;
-    shown.push(`### ${oneLine(x.id, 80)}\n${body}`);
-    left -= body.length + x.id.length + 8;
-  }
-  if (shown.length) parts.push(`## 이 워크스페이스에서 일하는 법(워크스페이스가 적은 글 — 위의 역할 · 자리의 주의와 어긋나면 위가 먼저다)\n${shown.join("\n\n")}`);
+  const openings = openingsSection(o.openings, RUN_INSTRUCTIONS_MAX - head.length - 200);
+  if (openings) parts.push(openings);
   const extra = (o.extra ?? "").trim();
   if (extra && parts.join("\n\n").length + extra.length + 2 <= RUN_INSTRUCTIONS_MAX) parts.push(extra);
   return parts.join("\n\n");
