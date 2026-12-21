@@ -460,7 +460,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
       //  #5100 앱 맥락 범위 — 앱 토큰(앱 서버 · 앱 작업이 부르는 REST)이면 그 앱의 읽기 범위 안에서 돌린다. 앱 토큰이 아니면 그대로.
       const out = await runWithAppReadScope(user, () => cap.handler(input, user, {
         source: "web",
-        actor: caller.userId || caller.email,
+        actor: user.confirmed ? user.userId : caller.userId || caller.email,   // #6666 본인이 확인한 일은 그 사람이 한 일이다(MCP 어댑터와 같다)
         // 세션(#852) — REST(스크립트)도 x-lively-session 을 실으면 MCP 와 같은 규칙으로 기록된다(형식 검증 + 소비처 canAttach).
         //  ⚠ agent 는 일부러 안 채운다 — 여기서 User-Agent 를 읽으면 curl/스크립트의 UA("curl/8.4.0")가
         //   author_agent 를 이겨 버린다(normalizeHarness 는 모르는 값을 원문 보존). REST 는 body.author_agent 폴백 유지.

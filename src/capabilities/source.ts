@@ -225,7 +225,7 @@ type SourceDeleteInput = z.infer<z.ZodObject<typeof sourceDeleteInput>>;
 const sourceDelete: Capability = {
   name: "source_delete",
   title: "자료 삭제",
-  description: "자료를 삭제한다(감사 스냅샷 보존, knowledge_source 인용은 CASCADE 정리·지식은 생존). ⚠ 사람(웹)만 — 에이전트(MCP)는 403.",
+  description: "자료를 삭제한다(감사 스냅샷 보존, knowledge_source 인용은 CASCADE 정리·지식은 생존). ⚠ 사람이 정한다 — AI 가 스스로 부르면 403. 메신저의 1:1 대화에서 도는 기본 에이전트가 부르면 본인에게 확인 단추가 가고, 누르면 지워진다.",
   scope: "memory",
   input: sourceDeleteInput,
   expose: {
@@ -234,7 +234,7 @@ const sourceDelete: Capability = {
       parse: (req) => ({ id: Number(req.params?.id) }) }],
   },
   handler: async (input: SourceDeleteInput, user: LivelyUser, ctx?: CapabilityCtx) => {
-    if (ctx?.source === "mcp") throw new HttpError(403, "자료 삭제는 사람(웹)만 가능합니다 — 에이전트는 거부됩니다");
+    if (ctx?.source === "mcp" && !ctx.confirmed) throw new HttpError(403, "자료 삭제는 사람(웹)만 가능합니다 — 에이전트는 거부됩니다");
     await assertSourceVisible(input.id, ctx?.viewer ?? null);   // 공개범위(#1291) — 안 보이는 자료는 지울 수도 없다
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
     const before = await deleteSource(input.id, writeCtx);

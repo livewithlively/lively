@@ -25,6 +25,9 @@ export interface CapabilityCtx {
   //  admin 은 어댑터에서 null 로 정규화된다 — 그래서 핸들러는 admin 분기를 따로 쓰지 않는다.
   //  두 어댑터(capabilities/index.ts, web.ts)와 앱 화면 다리(app-tool-call.ts runAppTool)가 이 한 필드를 채우므로 MCP·REST·앱 화면이 같은 규칙을 탄다.
   viewer?: string | null;
+  // 본인이 확인 단추를 누른 바로 그 호출인가(#6666 — LivelyUser.confirmed 그대로). «사람만» 하는 일(지식 · 자료 지우기 · 되살리기)이 source='mcp' 를 막을 때 이것은 통과시킨다:
+  //  무엇을 하는지 본 사람이 그 일 하나를 정했다. 에이전트가 스스로 부른 호출에는 없다.
+  confirmed?: boolean;
 }
 
 // REST 마운트 1개 — paths 배열로 기존 alias(propose/confirm 이중 경로 등)를 표현.

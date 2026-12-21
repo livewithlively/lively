@@ -8,12 +8,14 @@
 //
 //  누가 정하나
 //   tool            손발 하나 더              → 그 에이전트의 판정자(결정권 «권한» 의 승인 주체, 없으면 책임자)
-//   act             본인과의 1:1 에서 그 사람 이름으로 적기 · 바꾸기 → 요청한 본인(«내 권한으로 읽게 하기» 는 읽는 것만의 동의다)
+//   act             본인과의 1:1 에서 그 사람 이름으로 적기 · 바꾸기 → 요청한 본인(«내 권한으로 읽게 하기» 는 읽는 것만의 동의다).
+//                   대상이 'confirm:…' 이면 지우기 · 누가 보는지 바꾸기 같은 일 하나의 확인이다(confirm-tools) — 그 입력 그대로 한 번만 쓰고 끝난다
 //   data            요청한 사람이 볼 수 있는 자료 하나 → 요청한 본인
 //   personal        요청한 사람이 연결한 앱을 그 사람의 계정으로 읽기 → 요청한 본인
 //   publish         그 자료로 만든 답을 이 자리에     → 자료를 빌려준 본인
 //   external_write  바깥 앱의 새 자리에 쓰기         → 관리자
-import type { ActorRef, ApprovalChoice, Audience } from "../../agent-runtime/contract.js";
+import { HttpError } from "../../http-error.js";
+import { runModeOf, type ActorRef, type ApprovalChoice, type Audience, type Requester } from "../../agent-runtime/contract.js";
 
 export type AccessKind = "tool" | "act" | "data" | "personal" | "external_write" | "publish";
 /** 대상을 따로 가리지 않는다. */
@@ -110,6 +112,20 @@ export function choicesOf(kind: AccessKind, o: { conversation: boolean; external
   return [...out, "deny"];
 }
 
+// ── 본인에게 확인받기 ───────────────────────────────────────────────────────────────────────
+/**
+ * 이 실행이 지우기 · 누가 보는지 바꾸기를 본인에게 확인받을 수 있는 자리인가 — 그 사람이면 id, 아니면 null.
+ *  본인 확인이 끝난 구성원과의 1:1 대화뿐이다. 여럿이 보는 자리에서는 묻지 않는다: 확인하는 글에 비공개 자료의 이름이 실리고, 되돌리기 어려운 일은 부탁한 사람만 보는 데서 정한다.
+ */
+export const confirmerOf = (run: { requester: Requester; requesterMember: string | null; audience: Audience }): string | null =>
+  run.requesterMember && runModeOf(run.requester, run.audience) === "personal" ? run.requesterMember : null;
+export const DM_ONLY = "지우기와 누가 보는지 바꾸기는 부탁한 분과의 1:1 대화에서만 합니다. 거기서 확인 단추를 눌러야 하기 때문입니다. 지금 여기서는 하지 말고, 이 에이전트에게 1:1 대화로 다시 부탁해 달라고 답하세요";
+/** 확인을 청했다 — 아직 하지 않았다. 오류가 아니라 «여기서 멈추고 기다린다» 는 답이라, 도구를 싣는 쪽이 이것을 결과로 돌려준다(confirmAsked). */
+export class ConfirmAsked extends HttpError {
+  constructor(answer: Record<string, unknown>) { super(409, "본인에게 확인을 청했습니다. 아직 하지 않았습니다", { body: { code: "confirm_first", ...answer } }); }
+}
+export const confirmAsked = (e: unknown): Record<string, unknown> | null => (e instanceof ConfirmAsked ? e.body ?? {} : null);
+
 // ── 답을 볼 사람 ───────────────────────────────────────────────────────────────────────────
 /** 같은 범위인가를 재는 열쇠 — 자리 · 보는 사람 · 바깥 사람이 있는지까지 같아야 같다. */
 export const audienceKey = (a: Audience): string => [a.scope, a.placeKey, a.memberId ?? "", a.hasExternal ? "ext" : "in"].join("|");
@@ -157,6 +173,11 @@ const LENT_VIEW: Readonly<Record<string, Keep>> = {
   //  태스크마다 그 일을 하는 세션의 이름 · 주인이 붙어 온다 — 태스크 자체의 칸만 남긴다.
   project_get_v6: [["project", [...WORK, ["tasks", WORK], "tags", "fields", "time"]]],
   task_detail_v6: [["task", WORK], "tags", "time", "checklists", "feed", "fields", "field_values"],
+  //  본인이 확인한 일의 응답 — 무엇을 했는지만 남긴다. 지우거나 되살린 글의 본문이 에이전트에게 딸려 오지 않게.
+  project_trash_v6: [["project", ["id", "name", "trashed_at"]], "sessions"],
+  task_delete_v6: ["deleted", "id", ["task", ["id", "name", "level"]]],
+  content_restore: ["restored", "entity", "key", ["item", ["id", "name", "title"]]],
+  project_set_access_v6: [["project", ["id", "name", "invite_only", "draft"]], "member_ids"],
 };
 function kept(v: unknown, keep: Keep): unknown {
   if (keep === true || !v || typeof v !== "object") return v;
@@ -165,6 +186,6 @@ function kept(v: unknown, keep: Keep): unknown {
   for (const k of keep) { const [name, inner] = typeof k === "string" ? [k, true as const] : k; if (name in o) out[name] = kept(o[name], inner); }
   return out;
 }
-/** 본인이 빌려준 자료를 연 호출인가 — 부른 주체와 쓴 주체가 다르거나, 허용 하나로만 사는 좁은 토큰이다. */
+/** 본인이 빌려준 자료를 열었거나 본인이 확인한 호출인가 — 부른 주체와 쓴 주체가 다르거나, 허용 하나로만 사는 좁은 토큰이다. */
 export const lentCall = (caller: { run?: { run: string; grant?: string } } | null | undefined, used: unknown): boolean => !!caller?.run && (used !== caller || !!caller.run.grant);
 export const lentView = (tool: string, out: unknown): unknown => kept(out, LENT_VIEW[tool] ?? true);

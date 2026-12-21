@@ -21,10 +21,11 @@ import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
 import { ACCESS_TOOL, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability } from "./access-spec.js";
-import { authorize, decide, endRunAccess, liveGrantById } from "./access.js";
+import { askConfirm, authorize, decide, endRunAccess, liveGrantById } from "./access.js";
 import { appMayCall, effectiveRequesters, externalMayRequest, personMayRequest, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { AgentIdentityNotReady, ensureAgentMember } from "./agent-member.js";
 import { ceilingOf } from "./ceiling.js";
+import { CONFIRM_ONLY, type ConfirmCard } from "./confirm-tools.js";
 import { ensureDefaultAgent, readDefaultAgent } from "./default-agent.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import { composeInstructions } from "./run-instructions.js";
@@ -116,14 +117,14 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const identity = personal ? { kind: "member" as const, memberId: me! } : { kind: "agent" as const, memberId: agentMember };
   const requesterKey = actorKey(i.requester.actor);
   const requesterMember = me !== null && (await livePerson(me)) ? me : null;
-  const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember, requester: i.requester };
-  const [{ tools }, base, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), readDefaultAgent(), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
+  const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember, requester: i.requester, audience: i.audience };
+  const [{ tools, confirm }, base, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), readDefaultAgent(), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
   const its = { key: String(agent.key), isDefault: base?.id === Number(agent.id) };
   const assets = await runAssetsOf(its, personal ? me : null);
   const say = (extra: string): string => composeInstructions({
     agent: { key: String(agent!.key), name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: agent!.instructions_md ?? null },
     sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
-    audience: i.audience, openings: assets.filter((a) => a.kind === "opening"), extra,
+    audience: i.audience, openings: assets.filter((a) => a.kind === "opening"), extra, confirms: confirm.size > 0, likeMember: its.isDefault && base?.likeMember === true,
   });
   const room = RUN_INSTRUCTIONS_MAX - say("").length - 2;
   const extra = room > 400 ? await agentMemorySkillsMd(String(agent.key), identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(its, null, assets)).map((s) => s.id)) }) : "";
@@ -200,6 +201,8 @@ export async function requestAccess(runId: string, i: { capability: string; reso
   //  손발로 가질 수 있는 도구와, 부탁한 사람이 연결한 앱을 읽는 도구(그 사람이 허락해야 한다 — 빌려줄 수 없는 사람에게는 보이지 않는다). 금지된 것은 뺀다.
   const can = [...(await agentToolChoices()).map((t) => ({ name: t.name, title: t.title, about: t.description, reads: real.get(t.name)?.mutates === false })),
     ...(run.requesterMember ? await listEnabledProxyTools() : []).filter((t) => t.level === "L0" && isPersonalCapability(t.name)).map((t) => ({ name: t.name, title: t.title || t.name, about: line(t.description), reads: true })),
+    //  지우기 · 누가 보는지 바꾸기 — 하려는 일을 말로 적어도 맞는 이름을 찾게. 할 수 있는 자리인지는 authorize 가 답한다.
+    ...toolCandidates().filter((t) => CONFIRM_ONLY.has(t.name)).map((t) => ({ name: t.name, title: t.title, about: line(t.description), reads: false })),
   ].filter((t) => !forbidden.has(t.name));
   const fit = resolveAsk(i.capability, i.resource ?? "", can, (t) => real.has(t));
   if (!fit.ok) return { effect: "ask_again", message: fit.message, tools: fit.tools };
@@ -214,6 +217,17 @@ export async function requestAccess(runId: string, i: { capability: string; reso
 }
 
 export { ACCESS_TOOL };
+/** 도는 에이전트가 확인받을 일을 불렀다(run-gate) — 본인에게 물을 카드를 적고 실행 코어에 알려 그 실행을 대기로 돌린다. */
+export async function requestConfirm(run: RunRow, me: string, tool: string, key: string, card: ConfirmCard): Promise<Awaited<ReturnType<typeof authorize>>> {
+  const out = await askConfirm(run, me, tool, key, card);
+  if (out.effect === "approval_required") {
+    const { effect: _e, ...ask } = out;
+    if (askListener) await askListener(run.runId, ask);
+    else logger.warn({ run: run.runId, approval: ask.approvalId }, "[policy] 확인을 받을 실행 코어가 꽂혀 있지 않다 — 판정함에서만 정할 수 있다");
+  }
+  return out;
+}
+
 /** 그 실행의 신원에 배정된 스킬 — 토큰처럼 열린 실행에만 준다. */
 export async function runSkills(runId: string): Promise<RunSkill[]> {
   const run = await loadRun(runId), agent = run && !run.closed ? await agentById(run.agentId) : null;

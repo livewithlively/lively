@@ -8,9 +8,10 @@ import type { LivelyUser } from "../../context.js";
 import { DANGEROUS_PERMISSIONS, effectiveScopes, grantsField, type Grants } from "../../auth/permissions.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { getMember } from "../../org/store/members.js";
-import { ALWAYS_TOOLS, ANY, ACCESS_TOOL, onlyMember, resourceOfCall, toolsOfCapability } from "./access-spec.js";
-import { findGrant, liveGrantById, markGrantUsed, narrowsTo, resourceSeenBy, type Grant } from "./access.js";
+import { ALWAYS_TOOLS, ANY, ACCESS_TOOL, ConfirmAsked, confirmerOf, DM_ONLY, onlyMember, resourceOfCall, toolsOfCapability } from "./access-spec.js";
+import { findGrant, liveGrantById, markGrantUsed, narrowsTo, resourceSeenBy, takeConfirm, type Grant } from "./access.js";
 import { ceilingOf } from "./ceiling.js";
+import { confirmOf, type ConfirmNeed } from "./confirm-tools.js";
 import { agentById, hasPersonalUse, loadRun, markPrivateRead, type RunRow } from "./run-store.js";
 
 export interface ToolCallFacts {
@@ -43,6 +44,28 @@ async function stillReadable(tool: string, lender: string, facts: ToolCallFacts)
   if (typeof (await (await import("../../mcp/dynamic-tools.js")).personalToolFor(tool, lender)) === "string") refuse("not_connected", "계정을 빌려준 분이 그 앱의 연결을 끊었거나, AI 가 직접 쓰는 것을 꺼 두었습니다");
 }
 
+/**
+ * 본인의 확인을 받고 하는 일(지우기 · 되살리기 · 누가 보는지 바꾸기) — 확인이 없으면 청하고 멈춘다(ConfirmAsked). 있으면 그 하나를 써서, 그 사람으로 · 그 호출 하나만 하게 한다.
+ *  카드는 지금의 자료로 다시 쓴다: 이미 지워졌거나 볼 수 없게 됐으면 하지 않고, 사람이 본 것과 달라졌으면 새로 묻는다.
+ */
+async function requireConfirm(user: LivelyUser, run: RunRow, tool: string, need: ConfirmNeed | string): Promise<LivelyUser> {
+  if (typeof need === "string") return refuse("bad_input", need);
+  const me = confirmerOf(run);
+  if (!me) return refuse("dm_only", DM_ONLY);
+  const as = run.identity.kind === "member" ? user : await lenderFor(me, tool, user);
+  if (!as) return refuse("identity_changed", "부탁한 분이 지금 이 워크스페이스의 활성 구성원이 아닙니다");
+  const card = await need.card(as);
+  if (typeof card === "string") return refuse("cannot_do", card);
+  const used = await takeConfirm(run, tool, need.key, card);
+  if (used === "ok") return { ...as, confirmed: true };
+  const { requestConfirm } = await import("./policy.js");   // policy 가 이 검사의 이웃(ceiling · access)을 이미 부른다 — 서로 불러 도는 것을 피한다
+  const out = await requestConfirm(run, me, tool, need.key, card);
+  if (out.effect === "deny") return refuse(out.code, out.message);
+  if (out.effect === "allow") return refuse("cannot_do", "확인을 청하지 못했습니다. 잠시 뒤 다시 부릅니다");
+  throw new ConfirmAsked({ effect: out.effect, approval_id: out.approvalId, asked: out.title, done: false, expires_at: out.expiresAt,
+    note: `아직 하지 않았다. 본인에게 확인 단추를 보냈다${used === "changed" ? "(앞서 확인한 뒤로 대상이 달라져 다시 묻는다)" : ""}. 여기서 이 턴을 마친다. 이 턴에 더 쓴 글은 사람에게 가지 않는다. 본인이 확인했다는 말이 오면 «${tool}» 을(를) 똑같은 입력으로 한 번 더 부른다. 취소했다는 말이 오면 하지 않았다고 답한다` });
+}
+
 export async function requireRunTool(user: LivelyUser, tool: string, facts: ToolCallFacts = {}): Promise<LivelyUser> {
   const ref = user.run!;
   const run = await loadRun(ref.run);
@@ -65,6 +88,9 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
   if (run.identity.kind === "member" && !(await hasPersonalUse(run.agentId, user.userId))) return refuse("consent_revoked", "본인이 이 에이전트의 개인 권한 사용을 거뒀습니다");
 
   const { tools, resourceOnly, lentOnly, needsMe } = await ceilingOf(agent, run, tool);
+  //  본인의 확인을 받을 일이면 그 확인이 이 호출의 허락이다 — 아래의 개인 자료 · 공용 기록 규칙보다 먼저 본다(그 사람이 무엇을 하는지 보고 정한 일이다).
+  const need = confirmOf(tool, facts.args);
+  if (need) return tools.has(tool) ? requireConfirm(user, run, tool, need) : refuse("dm_only", DM_ONLY);
   //  본인의 계정을 빌린 도구 — 그 사람으로 바꿔 부른다. 읽는 것만이다(적는 도구였다면 여기서 막힌다).
   if (lentOnly.has(tool)) {
     const g = await findGrant(run, tool, ANY), lender = g?.lender ? await lenderFor(g.lender, tool, user) : null;

@@ -17,6 +17,10 @@ export interface RunInstructionsInput {
   openings: ReadonlyArray<{ id: string; body: string }>;
   /** 그 에이전트의 기억 · 스킬 절(session-agent.agentMemorySkillsMd). */
   extra?: string;
+  /** 이 실행이 지우기 · 누가 보는지 바꾸기를 본인에게 확인받아 할 수 있나(ceiling.confirm). */
+  confirms?: boolean;
+  /** 사람의 기본 도구를 함께 쓰는 기본 에이전트인가 — 여기서 못 하는 지우기를 1:1 대화에서는 할 수 있다. */
+  likeMember?: boolean;
 }
 /** 시작 문구가 쓸 수 있는 글자 수 — 맡은 역할과 자리의 주의가 밀려나지 않게 앞에서 자른다. */
 export const OPENINGS_MAX = 7000;
@@ -52,10 +56,21 @@ const ACCESS_SECTION = [
 ].join("\n");
 
 //  시작 문구 · 스킬에는 사람의 작업 세션을 보고 쓴 글이 섞여 있다 — 거기 적힌 일을 제 일로 말하지 않게 한다(2026-12-21 실제 대화에서 «배포까지 맡는다» 고 답했다).
-const ABILITY_SECTION = [
+const PERSON_ONLY = "사람이 라이블리에서 한다. 부탁받으면 그렇게 알려 준다";
+/** 지우기 · 누가 보는지 바꾸기 — 할 수 있는 자리면 어떻게 하는지, 아니면 어디로 안내하는지. */
+function guardedLines(o: Pick<RunInstructionsInput, "confirms" | "likeMember">): string[] {
+  const rest = `구성원 바꾸기, 수집 · 정기 작업 같은 워크스페이스 설정 바꾸기는 ${PERSON_ONLY}.`;
+  if (o.confirms) return [
+    "- 지우기(지식 · 자료 · 프로젝트 · 태스크), 되살리기, 누가 보는지 바꾸기(프로젝트 · 리스트 · 폴더 · 공유 폴더)는 대상이 맞는지 읽어 본 뒤 그 도구를 바로 부른다. 부르면 서버가 본인에게 확인 단추를 보낸다. 확인을 청했다는 답을 받으면 거기서 턴을 마친다. 본인이 눌렀다는 말이 오면 똑같은 입력으로 한 번 더 부른다. 대상이 여럿이면 하나씩 한다.",
+    `- 완전히 지우기, ${rest}`];
+  if (o.likeMember) return [`- 지우기와 누가 보는지 바꾸기는 부탁한 사람과의 1:1 대화에서만 한다(거기서 본인이 확인 단추를 누른다). 여기서 부탁받으면 너에게 1:1 대화로 말해 달라고 한다. 완전히 지우기, ${rest}`];
+  return [`- 지우기, 누가 보는지와 ${rest}`];
+}
+const abilitySection = (o: Pick<RunInstructionsInput, "confirms" | "likeMember">): string => [
   "## 할 수 있는 일",
   "- 네가 하는 일은 라이블리 도구로 되는 일이다(모자란 도구는 아래처럼 청한다). 도구가 많으면 이름만 먼저 보인다. 맞는 것이 있으면 도구 찾기로 불러와 쓴다.",
-  "- 셸 · 로컬 파일 · 웹 검색 도구는 없고 청해도 받을 수 없다. 그래서 코드를 고치거나 배포하는 일은 하지 못한다. 지우기, 누가 보는지와 구성원 바꾸기, 수집 · 정기 작업 같은 워크스페이스 설정 바꾸기는 사람이 라이블리에서 한다. 부탁받으면 그렇게 알려 준다.",
+  "- 셸 · 로컬 파일 · 웹 검색 도구는 없고 청해도 받을 수 없다. 그래서 코드를 고치거나 배포하는 일은 하지 못한다.",
+  ...guardedLines(o),
   "- 라이블리에 무엇을 만들거나 고치는 일은 부탁받은 만큼만 한다. 하고 나면 무엇을 만들고 고쳤는지 이름과 번호를 답에 적는다. 네가 만든 프로젝트와 지식은 구성원 모두가 본다. 몇 사람만 봐야 하는 내용이면 만들지 말고 그렇게 알린다.",
   "- 무엇을 할 수 있느냐고 물으면 지금 가진 도구를 보고 답한다. 워크스페이스의 «일하는 법» 과 스킬에는 사람의 작업 세션을 보고 쓴 글도 있다. 거기 적혀 있다고 네가 할 수 있는 일은 아니다.",
 ].join("\n");
@@ -82,7 +97,7 @@ export function composeInstructions(o: RunInstructionsInput): string {
     `## 맡은 역할\n${(o.agent.charter_md ?? "").trim() || "(적힌 역할이 없다)"}`,
     ...(o.agent.instructions_md?.trim() ? [`## 일하는 방식\n${o.agent.instructions_md.trim()}`] : []),
     placeSection(o),
-    ABILITY_SECTION,
+    abilitySection(o),
     ACCESS_SECTION,
     //  본인 권한으로 도는 대화에는 기록 도구가 없다(ceiling) — 없는 도구를 쓰라고 하지 않는다.
     o.identity === "member"

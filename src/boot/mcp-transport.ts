@@ -15,6 +15,7 @@ import { logger } from "../log.js";
 import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
 import { forbiddenToolsFor } from "../org/store/harness-rules.js";
 import { APP_ONLY_TOOLS, RUN_ONLY_TOOLS } from "../agent-runtime/contract.js";
+import { OFF_UNTIL_CONFIRMED } from "../v6/record/confirm-tools.js";
 import { distillAlwaysLoad, distillToolCeiling, mergeCeilings } from "../org/distill/distill-tools.js";   // #6114 증류 판은 증류 도구만(#6110 후속 — 상시 로드)
 
 // 모든 MCP 요청은 bearer 인증 필수 → req.auth 가 핸들러의 extra.authInfo 로 전달됨.
@@ -32,6 +33,9 @@ async function buildRegisteredServer(req: express.Request): Promise<McpServer> {
   //  #6667 도는 에이전트(실행 토큰)에게만 뜻이 있는 도구는 사람의 세션 도구 목록에 싣지 않는다. 경계는 핸들러다(실행 토큰이 아니면 거절).
   if (!(req as unknown as { auth?: { extra?: LivelyUser } }).auth?.extra?.run) overrides = withToolsOff(overrides, new Set(RUN_ONLY_TOOLS));
   if (!(req as unknown as { auth?: { extra?: LivelyUser } }).auth?.extra?.appId) overrides = withToolsOff(overrides, new Set(APP_ONLY_TOOLS));
+  //  #6666 확인 없이 지우지 못하게 처음부터 꺼 둔 지우기 — 본인의 확인 단추를 거치는 실행에는 싣는다. 그 실행이 쓸 수 있는지(관리자가 직접 껐는지 포함)는 토큰의 상한이 이미 정했고, 부를 때 다시 본다.
+  const run = (req as unknown as { auth?: { extra?: LivelyUser } }).auth?.extra, opened = run?.run ? [...OFF_UNTIL_CONFIRMED].filter((n) => run.toolCeiling?.includes(n)) : [];
+  if (opened.length) overrides = new Map([...(overrides ?? []), ...opened.map((n) => [n, true] as const)]);
   let alwaysLoad: Map<string, boolean> | undefined;
   try { alwaysLoad = await listBuiltinAlwaysLoad(); } catch { alwaysLoad = undefined; }
   const harness = agentFromHeaders(req.headers); // 하네스 신원(x-lively-harness>UA) — _meta 하네스별(#187)
