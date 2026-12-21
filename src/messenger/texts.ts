@@ -61,12 +61,19 @@ export const ASKED_APPROVAL = "담당자에게 따로 승인을 요청했어요.
 export const ASKED_YOUR_APPROVAL = "허락이 필요한 일이라 1:1 대화로 여쭤봤어요. 거기서 골라 주시면 이어서 할게요.";
 /** 본인 확인 카드(지우기 · 공개범위 바꾸기)에 단추 대신 글로 답했을 때. */
 export const PRESS_ONLY = "이 확인은 글로 받지 않아요. 카드의 단추를 눌러 주세요.";
+/** 보이지 않거나 글의 방향을 바꾸는 글자 — 이름에 섞이면 카드의 문장이 다르게 읽힌다. 이모지를 잇는 글자(U+200D)는 둔다. */
+const UNSEEN = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+const LITERAL_MAX = 500;
 /**
  * 글자 그대로 보일 말(자료 · 사람 이름이 든 제목) — 마크다운이 꾸밈으로 읽을 글자를 풀고 줄바꿈은 빈칸으로 바꾼다. 지울 것의 이름이 다르게 보이면 안 된다.
- *  낱말 가운데의 _ 는 꾸밈이 아니므로 둔다(주소가 깨지지 않게). 줄 처음의 > # - 1. 은 앞에 보이지 않는 글자를 두어 푼다.
+ *  낱말 가운데의 _ 는 꾸밈이 아니므로 둔다(주소가 깨지지 않게). 여는 꺾쇠 뒤와 줄 처음의 > # - 1. 앞에는 보이지 않는 글자를 둔다 — 메신저의 부르기 표기(<@…>)와 닮은 이름을
+ *  뒤의 처리가 고쳐 쓰지 않게. 너무 길면 가운데를 줄인다: 앞의 이름과 끝의 «지울까요?» 가 모두 보이게.
  */
-export const literal = (s: string): string => String(s ?? "").replace(/\s+/g, " ").trim()
-  .replace(/[\\`*~[\]<>]|&(?=#?\w+;)|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&").replace(/^(?=\\?[>#+-]|\d+[.)])/, "\u2060");
+export function literal(s: string): string {
+  const t = [...String(s ?? "").replace(UNSEEN, "").replace(/\s+/g, " ").trim()];
+  const kept = t.length > LITERAL_MAX ? [...t.slice(0, LITERAL_MAX - 101), "…", ...t.slice(-100)] : t;
+  return kept.join("").replace(/[\\`*~[\]<>]|&(?=#?\w+;)|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (c) => (c === "<" ? "\\<\u2060" : `\\${c}`)).replace(/^(?=\\?[>#+-]|\d+[.)])/, "\u2060");
+}
 /** 승인 카드에서 부탁한 글로 가는 줄. */
 export const WHERE_ASKED = "부탁한 글";
 const KIND_OF: Readonly<Record<string, string>> = { project: "프로젝트 #", source: "자료 #", knowledge: "지식 " };

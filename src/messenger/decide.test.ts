@@ -103,7 +103,8 @@ test("P6 본인 확인 카드 — 단추로만 받는다", () => {
   assert.deepEqual([say("지우기"), say(" 지우기. ")], [{ do: "reply", text: PRESS_ONLY }, { do: "reply", text: PRESS_ONLY }]);
   assert.deepEqual(say("취소"), { do: "cancel", runId: "r1" }, "글로 쓴 취소는 하던 일을 멈춘다");
   assert.deepEqual(say("지우기 전에 내용부터 보여 줘"), { do: "followup", runId: "r1" });
-  assert.deepEqual(say("지우기", { pressOnly: false }), { do: "approval", token: "tok", choice: "once" }, "보통 승인은 종전대로");
+  assert.deepEqual(say("지우기", { pressOnly: false }), { do: "reply", text: PRESS_ONLY }, "그 일의 말로 바꾼 단추는 표시가 없어도 단추로만");
+  assert.deepEqual(say("이번만 허용", { pressOnly: false, options: [{ id: "once", label: "이번만 허용" }, { id: "deny", label: "거절" }] }), { do: "approval", token: "tok", choice: "once" }, "보통 승인은 종전대로");
   assert.deepEqual([answerOf(p, [0]), answerOf(p, [1])], [{ do: "approval", token: "tok", choice: "once" }, { do: "approval", token: "tok", choice: "deny" }], "단추");
 });
 

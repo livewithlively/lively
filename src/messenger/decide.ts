@@ -6,7 +6,7 @@
 //   · 다른 사람이 부른 글 = 그 사람의 새 요청. 앞 사람의 일에 붙이지 않는다.
 //   · 부르지 않은 글 = 맡긴 사람이 이어 쓴 것만 받는다. 나머지는 다음 요청의 앞 글로 적어 둔다.
 import type { ApprovalChoice, ProgressStage } from "../agent-runtime/contract.js";
-import { PRESS_ONLY } from "./texts.js";
+import { APPROVAL_LABEL, PRESS_ONLY } from "./texts.js";
 import type { Signal } from "./signal.js";
 
 export interface OpenRun { runId: string; requesterExt: string; threadTs: string | null; stage: ProgressStage }
@@ -130,8 +130,9 @@ export function decidePost(s: Extract<Signal, { kind: "post" }>, f: Conversation
   if (p) {
     //  승인은 단추에 적힌 글자를 그대로 쓴 것만 받는다 — «1» 같은 짧은 말이 뜻하지 않게 허락이 되지 않게.
     const said = p.options.findIndex((o) => plain(o.label) === plain(s.text));
-    //  지우기 같은 일은 «지우기» 라고 쓴 글을 허락으로 치지 않는다 — 다른 뜻으로 쓴 말일 수 있다.
-    if (p.pressOnly && said >= 0) return { do: "reply", text: PRESS_ONLY };
+    //  지우기 같은 일은 «지우기» 라고 쓴 글을 허락으로 치지 않는다 — 다른 뜻으로 쓴 말일 수 있다. 그 일의 말로 바꾼 단추(지우기 · 공개하기)는 표시가 없어도 같다.
+    const own = p.kind === "approval" && p.options.some((o) => o.label !== APPROVAL_LABEL[o.id as ApprovalChoice]);
+    if ((p.pressOnly || own) && said >= 0) return { do: "reply", text: PRESS_ONLY };
     const picked = p.kind === "approval" ? (said >= 0 ? [said] : null) : parsePick(s.text, p.options, p.multiple);
     const a = picked ? answerOf(p, picked) : p.kind === "choice" && p.allowText ? answerOf(p, [], s.text) : null;
     if (a) return a;
