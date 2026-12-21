@@ -18,7 +18,7 @@ import { removeInstalledApp } from "./remove-run.js";
 import { isBuiltinSource } from "./store-ddl.js";
 import { builtinAppsRoot } from "./builtin-root.js";
 import { isOverrideSource, seedShouldSkipOverride } from "./app-versions.js";
-import { AGENT_RECORD_APP_ID, AGILE_APP_ID, agentRecordEnabled } from "../v6/record/enabled.js";
+import { AGENT_RECORD_APP_ID, AGILE_APP_ID, agentRecordEnabled, agileEnabled } from "../v6/record/enabled.js";
 import { VAULT_APP_ID, vaultEnabled } from "../vault/enabled.js";
 
 export interface SeedBuiltinAppsResult { seeded: string[]; skipped: string[]; updated: string[]; retired: string[] }
@@ -40,11 +40,11 @@ export interface SeedDeps {
 }
 
 // 워크스페이스 스위치에 묶인 빌트인 앱(#5827) — 스위치가 켜진 워크스페이스에만 깐다. 여기 없는 앱은 늘 깐다.
-//  · agent-record(「에이전트」) — 에이전트 기록의 스위치(v6/record/enabled.ts · 기본 꺼짐). 켜는 창구(capabilities/record-switch)가 켠 그 자리에서 이 앱만 깐다(only).
-//  · agile(「애자일」 #5975) — 같은 스위치. 계획의 기록(주기 · 계획 항목 · 스크럼 · 회고)이 에이전트 기록과 한 묶음이라 함께 깐다.
+//  · agent-record(「에이전트」) — 에이전트의 스위치(v6/record/enabled.ts · 기본 켜짐). 다시 켜는 창구(capabilities/record-switch)가 켠 그 자리에서 이 앱만 깐다(only).
+//  · agile(「애자일」 #5975) — 제 스위치(agileEnabled · 기본 꺼짐). 에이전트를 모두에게 켤 때 앞서 쓰던 곳에만 남겼다.
 //  · passwords(「암호 관리」 #5918, #6283) — 암호 관리의 스위치(vault/enabled.ts · 기본 켜짐). 다시 켜는 창구(org_vault_set)가 이 앱만 깐다.
 //  꺼진 워크스페이스에 이미 깔려 있는 것(켰다가 끈 경우 · 스위치가 생기기 전에 깔린 경우)은 건드리지 않는다 — 고치지도 지우지도 않는다. 화면이 그 앱을 세우지 않을 뿐이다.
-const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agentRecordEnabled, [VAULT_APP_ID]: vaultEnabled };
+const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agileEnabled, [VAULT_APP_ID]: vaultEnabled };
 /** 이 빌트인 앱을 지금 이 워크스페이스에 깔까 — 스위치에 묶이지 않은 앱은 늘 참. 스위치를 읽지 못하면 던진다(부르는 쪽이 이번 시딩에서 건너뛴다). */
 export async function builtinAppOn(id: string): Promise<boolean> {
   const gate = GATED_BUILTIN_APPS[id];
@@ -55,9 +55,12 @@ const realSeedDeps: SeedDeps = { getApp, installLoadedApp, setAppBuiltinVersion,
 // 은퇴한 빌트인 앱(#4554) — 패키지를 제품에서 뺀 앱. 패키지 폴더를 지우는 것만으로는 이미 설치된 워크스페이스에 그대로 남는다
 //  (시더는 있는 폴더만 돌고, 제거 verb 는 builtin 을 막는다). 그래서 뺀 앱은 여기 적고 시더가 회수한다.
 //   · hello(「안녕 앱」) — 앱이 어떻게 도는지 보여 주던 예시 앱(원준 2026-10-04 "안녕앱은 그냥 지워버려줘").
+//   · inbox(「확인할 것」, #6578) — 앱이라는 개념으로 있을 이유가 없다. 화면(#/inbox)은 홈의 종이 여는 OS 표면으로 남는다(web/v2/shell-surfaces.ts).
+//     알림은 앱이 아니라 알림 표(org_app_notification)에 산다 — 외래키가 없고 회수 코어(remove-run.ts)가 건드리지 않아 이력은 그대로다
+//     (seed-retire-inbox.pg-test.mjs). 워크스페이스가 꺼 둔(enabled false) 행도 같은 판정으로 회수된다(켜짐은 판정에 들어가지 않는다).
 //  ⚠ «폴더에 없는 builtin 은 전부 회수» 로 일반화하지 않는다 — 폴더가 통째로 빠진 배포(seed-shipped.test.ts 가 막는 사고)에서
 //   빌트인 앱 전부를 지우게 된다. 지울 앱은 이름으로 적는다.
-export const RETIRED_BUILTIN_APPS: readonly string[] = ["hello"];
+export const RETIRED_BUILTIN_APPS: readonly string[] = ["hello", "inbox"];
 
 /**
  * 은퇴한 빌트인 앱을 회수할지 — 순수 판정.

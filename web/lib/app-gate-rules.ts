@@ -150,7 +150,7 @@ export function laterUpload(a: GateUpload, b: GateUpload): GateUpload {
 //
 //  ★ 2026-12-12 원준(#6152) — 받는 **파일**은 운영체제마다 하나다. 그 전엔 같은 [앱 받기] 가 계정 서버 중계(103MB) · GitHub 원본(103MB) ·
 //   설치 도우미(90KB) 셋으로 갈렸다(받기 주소를 버린 #6051 버그가 겹쳐 사람마다 다른 파일을 받았다). 이제:
-//   · 윈도우 — 늘 **설치 도우미**(win-installer/Lively-Setup.exe, 90KB · connect-own-ai.ts WIN_INSTALLER). 버전마다 바뀌는 설치 파일은
+//   · 윈도우 — 늘 **설치 도우미**(win-installer/Lively-Setup.exe, 90KB · desktop-download.ts WIN_INSTALLER). 버전마다 바뀌는 설치 파일은
 //     SmartScreen 평판이 쌓이지 않아 «Windows의 PC 보호» 경고가 뜬다 — 바뀌지 않는 도우미에 평판을 모은다(#4066). 진짜 설치 파일은 도우미가 받는다.
 //     90KB 라 누르자마자 받아진다 — 잠깐 «받는 중» 을 보인 뒤 «다운로드 완료» 로 넘어간다(HELPER_READY_MS).
 //   · 맥 — 늘 같은 .dmg(최신 릴리스). ★ 2026-12-12 원준 «다운 다 받았는지 감지를 못하고 계속 빙빙» — GitHub 은 다른 사이트의 화면이

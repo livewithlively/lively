@@ -19,6 +19,7 @@
 import { TOKEN_KEY, api, apiUrl, el, toast } from '../core.js';
 import { buildFilePreview } from '../lib/file-preview.js';
 import { copyFileLink, fileLinkUrl, shareLinkIcon } from '../lib/sharelink.js';
+import { authDownload } from '../projects/files-upload.js';
 import { fmtSize } from '../projects/files-format.js';
 
 export interface FilesOpts {
@@ -162,7 +163,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
         streamUrl: apiUrl(viewUrl),   // #5480 — 영상·소리는 주소로(구간 응답 · 상한 없음)
         path: rel, fetchRel: (p: string) => authFetch(sUrl('/file?path=' + encodeURIComponent(p))),   // #4582 md 상대경로 그림
         cls: { img: 'fx-p-img', pdf: 'fx-p-pdf', md: 'fx-p-md', code: 'fx-p-code', html: 'fx-p-pdf', table: 'fx-p-table', audio: 'fx-p-audio', video: 'fx-p-video', msg: 'fx-p-msg' },
-        pdfHash: '#navpanes=0&toolbar=1&view=FitH',   // 우패널은 좁다 — 썸네일 사이드바를 끈다
+        pdfHash: '#navpanes=0&toolbar=0&view=FitH',   // 우패널은 좁다 — 썸네일 사이드바를 끈다
         mkBtn,
         save: async (text: string) => {
           const res = await authFetch(viewUrl, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([text]) });
@@ -182,15 +183,8 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
     stage.replaceChildren(out.body);
   }
 
-  async function download(rel: string, name: string): Promise<void> {
-    try {
-      const res = await authFetch(sUrl('/file?path=' + encodeURIComponent(rel) + '&download=1'));
-      if (!res.ok) throw new Error('' + res.status);
-      const url = URL.createObjectURL(await res.blob());
-      const a = el('a', { href: url, download: name }) as HTMLAnchorElement;
-      document.body.append(a); a.click(); a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    } catch (e: any) { toast('다운로드 실패 — ' + (e?.message || e), true); }
+  function download(rel: string, name: string): Promise<void> {
+    return authDownload(apiUrl(sUrl('/file?path=' + encodeURIComponent(rel) + '&download=1')), name);
   }
 
   // ── 업로드 — [⬆] 와 끌어다 놓기 둘 다 지금 폴더로. ──

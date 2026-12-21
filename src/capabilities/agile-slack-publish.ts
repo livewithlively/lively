@@ -7,7 +7,7 @@ import { itemsPool } from '../db/client.js';
 import { currentTenant } from '../org/tenant-context.js';
 import { orgTimezone } from '../org/timezone.js';
 import { sourceVisWhere } from '../v6/source-store.js';
-import { agentRecordEnabled } from '../v6/record/enabled.js';
+import { agileEnabled } from '../v6/record/enabled.js';
 import { call } from '../v6/record/index.js';
 import { browserRelay, relayKey, isAppPrincipal } from '../browser/relay.js';
 import { slackScrumPageSource, type SlackPageInput } from '../browser/slack-scrum-page.js';
@@ -30,7 +30,7 @@ export function assertScrumSlackAccess(user: LivelyUser, write = false): void {
 }
 async function active(user: LivelyUser, write = false): Promise<void> {
   assertScrumSlackAccess(user, write);
-  if (!(await agentRecordEnabled())) throw new HttpError(404, '애자일 앱을 사용할 수 없습니다.');
+  if (!(await agileEnabled())) throw new HttpError(404, '애자일 앱을 사용할 수 없습니다.');
   const r = await itemsPool.query("SELECT id FROM org_member WHERE id=$1 AND state='active' AND kind='human'", [user.userId]);
   if (!r.rows.length) throw new HttpError(403, '활성화된 본인 계정이 필요합니다.');
 }
@@ -154,7 +154,7 @@ async function mapped<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn(); } catch (e) { if (e instanceof ScrumPublishError) throw new HttpError(409, e.message, { body: { code: e.code } }); throw e; }
 }
 function checkedConfig(value: unknown): PublishConfig { const r = z.object(configInput).strict().safeParse(value); if (!r.success) throw new ScrumPublishError('not_configured', '슬랙 설정에서 계정과 기기를 먼저 연결해 주세요.'); return { ...r.data, vault_item: r.data.vault_item || null }; }
-const base = { scope: 'memory' as const, gate: async () => { if (!(await agentRecordEnabled())) throw new HttpError(404, '애자일 앱을 사용할 수 없습니다.'); } };
+const base = { scope: 'memory' as const, gate: async () => { if (!(await agileEnabled())) throw new HttpError(404, '애자일 앱을 사용할 수 없습니다.'); } };
 const getSettings: Capability = {
   ...base, name: 'agile_slack_publish_settings', title: '내 Slack 게시 설정', description: '내 스크럼 Slack 게시 설정과 기기를 본다.', mutates: false, input: {}, expose: { mcp: false, rest: [{ method: 'GET', paths: ['/api/ui/record/scrum/slack/publish'], parse: () => ({}) }] },
   handler: async (_input: unknown, user: LivelyUser) => mapped(async () => {

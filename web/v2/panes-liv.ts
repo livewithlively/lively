@@ -49,7 +49,7 @@ export function livDeskPart(ctx: PartCtx): Part {
       //  있는 리브 세션에만 — 세션이 사라진 사이 이 말이 새 리브 세션의 첫 지시가 되지 않게(격리 리뷰).
       const r = await openLiv({ text, onlyExisting: true });
       if (!r.ai) {
-        toast(r.reason === 'no-session' ? '리브 세션이 없어요 — 레일의 [리브]를 눌러 다시 시작해 주세요.' : '로그인된 AI 가 없어 리브에게 전하지 못했어요 — [AI 계정 연결]에서 로그인해 주세요.', true);
+        toast(r.reason === 'no-session' ? '리브 세션이 없어요 — 레일의 [리브]를 눌러 다시 시작해 주세요.' : '로그인된 AI 가 없어 리브에게 전하지 못했어요 — [AI 계정]에서 로그인해 주세요.', true);
         return false;
       }
       //  못 넣었으면 openLiv 가 그 세션 입력칸에 담아 두었다(떠 있으면 지금 · 아니면 다음에 열 때).

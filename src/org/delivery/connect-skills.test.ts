@@ -218,7 +218,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(common, /예외는 하나뿐이다 — `liv-connect` 의 «자료 정리 승인»/, "S2 공통 규칙 쪽도 예외가 하나뿐이라고 말한다");
   // S3
   const sect = common.slice(common.indexOf("### 브라우저로 대신 한다"), common.indexOf("### 지키는 것"));
-  assert.match(sect, /사람 몫은 로그인뿐이다/, "★ S3 공통 규칙이 «사람 몫은 로그인뿐» 을 말하지 않는다");
+  assert.match(sect, /로그인과 사람이 결정할 동의 화면을 넘긴다/, "★ S3 공통 규칙에 로그인과 권한 동의 넘김이 없다");
   assert.match(sect, /넘기기 전에 정말 로그인 화면인지 본다/, "S3 넘기기 전에 로그인 화면인지 본다");
   assert.match(sect, /워크스페이스 주소/, "S3 로그인이 아닌 화면의 예(워크스페이스 주소)");
   assert.match(common, /로그인이 아닌 일\(워크스페이스 주소 넣기 · 토큰 만들기와 복사/, "S3 «하지 말 것» 에 로그인 아닌 일 넘기기");
@@ -500,9 +500,9 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok(`S8 모을 범위는 AI 가 고르고 알린다 — 묻는 경우 셋 · 앱 스킬 ${apps}개 본문에 붙음`);
 }
 
-// ── S14 (#5999 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도») ChatGPT 길의 스킬 — 연결까지만 ──
+// ── S14 (#5999 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도») ChatGPT 길의 스킬과 첫 수집 ──
 //  S14a 목록 — liv-connect-chatgpt 가 잠긴 스킬 목록 · 생성물에 있고 앱 스킬이 아니다(상태 도구의 앱 목록과 짝이 없다)
-//  S14b ★ «수집이 아직 시작되지 않는다» 를 말한다 — 끝 절의 문장 · 원칙 · 수집 도구를 부르는 모양이 제 본문에 없다
+//  S14b 수집 가능 여부, 본인 메일함과 공개범위, 제공자별 목록·수집 호출
 //  S14c ★ 주소는 서버가 준 것만 — 그 길의 ai_connect_url 을 연다 · 본문에 chatgpt.com 의 속 주소가 박혀 있지 않다 · 없을 때의 길
 //  S14d 확인 — refresh {provider:"chatgpt"} · 건너뜀 둘 · 사유 일곱을 사람 말로
 //  S14e 붙이기 — 단추는 읽어서 찾는다 · 구글 계정은 라이블리 계정 이메일 · 창이 닫히는 것은 실패가 아니다 · 읽기 밖 권한은 사람에게
@@ -515,19 +515,27 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.ok(isLockedSkill("liv-connect-chatgpt") && lockedSkillIds().includes("liv-connect-chatgpt"), "S14a 잠긴 id 가 아니다");
   assert.ok(CONNECT_NON_APP_SKILLS.has("liv-connect-chatgpt"), "S14a 앱 스킬로 세어진다 — 상태 도구의 앱 목록과 어긋난다");
   assert.ok(typeof CONNECT_SKILL_SOURCES["chatgpt-connector"] === "string" && CONNECT_SKILL_SOURCES["chatgpt-connector"]!.length > 500, "★ S14a 생성물에 원본이 없다(sync 를 빠뜨렸다)");
-  assert.match(spec!.description, /연결까지만[^.]*수집은 아직 시작되지 않는다/, "S14a 설명이 «모은다» 로 읽힌다");
+  assert.match(spec!.description, /서버가 수집을 허용하면/, "S14a 설명에 수집 전제 조건이 없다");
   const c = fs.readFileSync(path.join(SRC_DIR, "chatgpt-connector.md"), "utf8");
   const sec = (from: string, to: string | null): string => { const i = c.indexOf(from); assert.ok(i >= 0, `절 «${from}» 이 없다`); return c.slice(i, to ? c.indexOf(to, i + from.length) : undefined); };
 
   // S14b
   const end = sec("## 3. 끝", null);
-  assert.match(end, /\*\*«ChatGPT 에 지메일을 연결했어요\. ChatGPT 로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않아요\.»\*\*/, "★ S14b 끝에 «수집이 시작되지 않는다» 는 말이 없다");
-  assert.match(end, /`connected` 로 확인됐을 때만 연결됐다고 말한다/, "S14b 확인 없이 연결됐다고 말할 수 있다");
-  assert.match(end, /«모으고 있어요» · «곧 들어와요» 라고 말하지 않는다/);
+  assert.match(end, /`connected` 로 확인됐을 때만 연결됐다고 말한다/);
+  assert.match(end, /`ai_collect:true`가 없거나[^\n]*연결까지 확인했다고 알리고 끝낸다/);
+  assert.match(end, /`collect_claude_run \{ provider:"chatgpt", mode:"listing", app:"gmail" \}`/);
+  assert.match(end, /`visibility_enforced:true`이고[^\n]*`whoami`의 이메일과 `ref`가 일치/);
+  assert.match(end, /`collect_unit_update \{ id, state:"active", visibility:"me" \}`/);
+  assert.match(end, /`collect_claude_run \{ provider:"chatgpt", mode:"collect", app:"gmail" \}`/);
+  //  (#6533) 슬랙 — 라이블리 앱이 이미 모으면 겹쳐 모으지 않는다 · 목록 · 공개범위는 서버 제안대로 · 첫 수집
+  const slackPart = end.slice(end.indexOf("- **슬랙**"), end.indexOf("- 확인되지 않았으면"));
+  assert.match(slackPart, /라이블리 앱 길이 `collecting` 이면 같은 대화를 두 길로 모으지 않는다/, "★ S14b 슬랙을 두 길로 겹쳐 모은다");
+  assert.match(slackPart, /`collect_claude_run \{ provider:"chatgpt", mode:"listing", app:"slack" \}`/);
+  assert.match(slackPart, /`collect_claude_run \{ provider:"chatgpt", mode:"collect", app:"slack" \}`/);
+  assert.match(slackPart, /공개 채널 = 모두 · 비공개 채널 = 볼 수 있는 사람만 · DM = 나만/, "★ S14b 비공개 대화의 공개범위 안내가 없다");
+  assert.match(slackPart, /`active` 이거나 `excluded` 인 곳, 라이블리 수집기가 맡은 곳은 그대로 둔다/);
   const rule = sec("## 원칙", "## 1. ");
-  assert.match(rule, /\*\*연결까지만 한다 — 수집 도구를 부르지 않는다\.\*\*[^\n]*`collect_claude_run` 은[^\n]*ChatGPT 판을 띄우지 못한다/, "★ S14b 원칙에 수집 도구를 부르지 않는다는 말이 없다");
-  assert.doesNotMatch(c, /`collect_[a-z_]+ \{/, "★ S14b 제 본문이 수집 도구를 부르라고 한다(부르는 모양)");
-  assert.match(c, /\*\*이 길은 지금 «연결까지»다\.\*\*/, "S14b 머리에 «연결까지» 가 없다");
+  assert.match(rule, /라이블리 수집 실행으로만 읽는다/);
 
   // S14c
   assert.match(rule, /\*\*주소는 서버가 준 것만 연다\.\*\*[^\n]*`ai_connect_url`[^\n]*지어내거나 기억으로 만들지 않는다/, "★ S14c 원칙에 «주소는 서버가 준 것만» 이 없다");
@@ -563,10 +571,14 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   const g = fs.readFileSync(path.join(SRC_DIR, "google.md"), "utf8");
   const pick = g.slice(g.indexOf("## 길 고르기"), g.indexOf("## 라이블리 앱"));
   assert.match(pick, /`provider:"chatgpt"` 면[^\n]*요청에 «ChatGPT 로 연결» 이 있거나[^\n]*`liv-connect-chatgpt` 스킬로 넘긴다/, "★ S14f 구글 스킬의 «길 고르기» 가 ChatGPT 길로 넘기지 않는다");
-  assert.match(pick, /연결까지만 된다 — ChatGPT 로 모으기는 준비 중/, "S14f 구글 스킬이 그 길이 모은다고 읽힌다");
+  assert.match(pick, /`ai_collect:true`가 있으면 지메일 수집도 지원한다/, "S14f 구글 스킬이 수집 가능 조건을 놓쳤다");
   assert.match(pick, /`ai` → `liv-connect-claude` 스킬로 넘긴다/, "S14f 대조 — Claude 길 줄이 사라졌다");
+  const slackSkill = fs.readFileSync(path.join(SRC_DIR, "slack.md"), "utf8");
+  const slackPick = slackSkill.slice(slackSkill.indexOf("## 길 고르기"), slackSkill.indexOf("## 라이블리 앱"));
+  assert.match(slackPick, /`provider:"chatgpt"` 면[^\n]*요청에 «ChatGPT 로 연결» 이 있거나[^\n]*`liv-connect-chatgpt` 스킬로 넘긴다/, "★ S14f 슬랙 스킬의 «길 고르기» 가 ChatGPT 길로 넘기지 않는다");
+  assert.match(slackPick, /사람이 고른 길이 없으면 서버의 `recommended` 를 따른다/, "S14f 슬랙 스킬이 ChatGPT 길을 먼저 권할 수 있다");
   const router = fs.readFileSync(path.join(SRC_DIR, "_router.md"), "utf8");
-  assert.match(router, /`ai` 길에 `provider:"chatgpt"` 가 있으면[^\n]*`recommended` 가 가리키지 않는다[^\n]*`liv-connect-chatgpt`/, "S14f 입구 스킬이 provider chatgpt 를 모른다");
+  assert.match(router, /`ai` 길에 `provider:"chatgpt"` 가 있으면[^\n]*지메일과 슬랙은 `ai_collect:true`[^\n]*`liv-connect-chatgpt`/, "S14f 입구 스킬이 provider chatgpt 를 모른다");
   const claude = fs.readFileSync(path.join(SRC_DIR, "claude-connector.md"), "utf8");
   //  Claude 스킬은 ChatGPT 길을 다루지 않는다 — 그 말이 나오는 곳은 «그 길은 내 것이 아니다» 라고 제 길을 한정하는 0절의 한 줄뿐이다(격리 리뷰).
   const gptLines = claude.split("\n").filter((l) => /chatgpt|ChatGPT/.test(l));
@@ -581,7 +593,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(zero, /`needs:"chatgpt_login"` 이 있으면 먼저 ChatGPT 로그인이다/);
   const body = assembleConnectBody(spec!);
   assert.match(body, /^# liv-connect-chatgpt — /, "S14 제목");
-  ok("S14 ChatGPT 길의 스킬 — 연결까지만(수집은 시작되지 않는다고 말한다) · 주소는 서버가 준 것만 · 화면은 읽어서 · 구글 스킬이 넘긴다");
+  ok("S14 ChatGPT 연결 및 자료 공개범위를 확인한 첫 수집");
 }
 
 // ── E19 (#4970 길) 앱 스킬은 길 상태로 고른다 — «길 고르기» · recommended · 옛 next= 갈림 없음 ──
@@ -842,7 +854,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.equal(claude.split("\n").filter((l) => /chatgpt|ChatGPT/.test(l)).length, 1, "S16d Claude 스킬은 ChatGPT 를 한 줄에서만 말한다(S14f)");
   const gpt = fs.readFileSync(path.join(SRC_DIR, "chatgpt-connector.md"), "utf8");
   const lead = gpt.split("\n").find((l) => l.startsWith("이 사람의 **ChatGPT 계정에 앱(")) ?? "";
-  assert.match(lead, /앱\(지메일, 아웃룩 메일, 회사·학교 원드라이브, 드롭박스\)/, "★ S16d ChatGPT 스킬 첫 문단의 앱 목록에 드롭박스가 없다");
+  assert.match(lead, /앱\(지메일, 슬랙, 아웃룩 메일, 회사·학교 원드라이브, 드롭박스\)/, "★ S16d ChatGPT 스킬 첫 문단의 앱 목록에 드롭박스가 없다");
   const gzero = gpt.slice(gpt.indexOf("## 0. 길 상태"), gpt.indexOf("## 원칙"));
   const gDrop = gzero.split("\n").find((l) => /드롭박스/.test(l)) ?? "";
   assert.match(gDrop, /드롭박스는 Dropbox\(`dropbox`\)로 확인한다/, "★ S16d ChatGPT 스킬 0절에 드롭박스가 없다");
@@ -852,6 +864,85 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   const router = fs.readFileSync(path.join(SRC_DIR, "_router.md"), "utf8");
   assert.match(router, /^- 아웃룩·원드라이브·드롭박스의 `connection_only:true` 길은 지정한 제공자의 연결만 확인하고 끝낸다/m, "★ S16d 입구 스킬의 connection_only 줄에 드롭박스가 없다");
   ok("S16 드롭박스 연결 스킬 — 카탈로그 · 길 고르기 · 확인 · 계정 선택은 사람에게 · 관리자가 막으면 멈춤 · 마이크로소프트 말 없음 · 길 스킬과 입구에 드롭박스");
+}
+
+// ── S17 (#6584 · 대표 결정 2026-12-18) 슬랙에서 답하는 AI 팀원 — 팀 랜딩 온보딩에서만 ──
+//  사양 엣지 표
+//   S17a ★ 절이 슬랙 스킬에 있고, 맨 앞에서 «연결 상태에 team_onboarding 칸이 있을 때만» 이라고 가른다 — 칸이 없으면 따르지도 꺼내지도 않는다
+//   S17b ★ 걸음의 차례 — 앱 만들기 화면 → 워크스페이스는 사람 → [Create] 는 AI → 앱 수준 토큰 저장 → 설치 [허용] 은 사람 → 봇 토큰 저장 →
+//        바깥 사람 안내와 동의 → 채널 고르기와 초대(이름을 대고 확인) → 온보딩 도구 → 다리 연결 확인 → «불러 보세요»
+//   S17c ★ 토큰은 browser_capture_secret 으로만 — 값을 읽으라거나 대화 · org_credential_set 으로 넣으라는 말이 없다
+//   S17d 동의 없이 도구를 부르지 않는다(동의 걸음이 도구 걸음 앞 · 거절이면 건너뜀) · 사람이 할 수 없는 때(끝남 · 관리자 아님 · 브라우저 없음)의 끝
+//   S17e 실패하면 같은 입력으로 다시 · 인사가 올라갔는지 모르면 기다렸다 한 번 더 · 답할 실행 계정이 없으면 사실대로 알리고 끝낸다
+//   S17f ★ 온보딩 도구와 슬랙 다리 토큰 칸은 이 절에만 나온다 — 다른 연결 스킬 · 공통 규칙 · 입구 스킬은 말하지 않는다
+{
+  const slack = fs.readFileSync(path.join(SRC_DIR, "slack.md"), "utf8");
+  const at = slack.indexOf("\n## 슬랙에서 답하는 AI 팀원");
+  assert.ok(at > 0, "★ S17a 슬랙 스킬에 «슬랙에서 답하는 AI 팀원» 절이 없다");
+  const sec = slack.slice(at);
+  assert.ok(sec.length > 1500 && !/\n## /.test(sec.slice(4)), "S17a 절이 슬랙 스킬의 마지막 절이다(절을 통째로 읽었다 — 배선)");
+  assert.ok(slack.indexOf("### 확인") < at && slack.indexOf("### 모을 채널") < at, "S17a 수집 절차(모을 채널 · 확인) 뒤에 온다");
+  const head = sec.split("\n").filter((l) => l.trim())[1]!;
+  assert.match(head, /^\*\*이 절은 `org_connect_status` 응답 맨 위에 `team_onboarding` 칸이 있을 때만 있다\.\*\*/, "★ S17a 절의 첫 문장이 표시로 가르지 않는다");
+  assert.match(head, /그 칸이 없으면 이 절은 없는 것이다 — 따르지 않고, 사람에게 꺼내지도 권하지도 않는다/, "★ S17a 표시가 없을 때 꺼내지 말라는 말이 없다");
+  //  절 밖(앞의 수집 절차)에서는 이 절을 가리키지 않는다 — 표시가 없는 워크스페이스에서 «이어서 AI 팀원도 만들까요» 가 나오지 않게.
+  assert.doesNotMatch(slack.slice(0, at), /AI 팀원|team_onboarding|Lively Bridge|리브/, "★ S17a 절 밖에서 AI 팀원을 꺼낸다");
+
+  assert.match(sec, /team_onboarding\.slack_app\.unified[^\n]*with_data:true/, "통합 설치의 두 권한을 함께 요청하는 조건이 없다");
+  assert.match(sec, /채널 이름을 대고 한 번 확인받은 뒤[^\n]*`\/invite @Lively`/, "공용 앱 초대 확인이 없다");
+  const order = [
+    "`team_onboarding.slack_app.create_url`", "워크스페이스는 사람이 고른다", "[Create] 는 당신이 누른다", 'browser_capture_secret { target:"slack_bridge_app" }',
+    "설치의 [허용] 도 당신이 누른다", 'browser_capture_secret { target:"slack_bridge_bot" }', "바깥 사람 요청을 알리고 동의를 한 번 받는다",
+    "채널을 고르고 봇을 초대한다", "`org_team_onboarding_run {", "`status.connected`", "@리브 로 불러 보세요. 가입하지 않은 팀원도",
+  ];
+  let last = -1;
+  for (const mark of order) {
+    const i = sec.indexOf(mark);
+    assert.ok(i >= 0, `★ S17b 걸음이 없다: ${mark}`);
+    assert.ok(i > last, `★ S17b 걸음의 차례가 어긋났다: ${mark}`);
+    last = i;
+  }
+  assert.match(sec, /2\. \*\*워크스페이스는 사람이 고른다\.\*\*[^\n]*`browser_handoff`/, "S17b 워크스페이스 고르기는 넘긴다");
+  //  (#6584 5판 08 · 원준 2026-12-21) 설치의 [허용] 은 AI 가 누른다 — 어디에 설치할지는 2에서 사람이 골랐다. 누르기 전에 앱 이름과 워크스페이스를 읽어 확인하고,
+  //   다른 워크스페이스가 골라져 있거나 · 앱 이름이 다르거나 · 관리자 승인이 필요하면 누르지 않는다.
+  assert.match(sec, /2\. \*\*워크스페이스는 사람이 고른다\.\*\*[^\n]*`browser_handoff`[^\n]*설치하는 것까지 제가 이어서 할게요/, "★ S17b 워크스페이스를 고를 때 «설치는 이어서 한다» 를 알리지 않는다");
+  const install = sec.slice(sec.indexOf("5. **설치의 [허용] 도 당신이 누른다.**"), sec.indexOf("6. **봇 토큰을 저장한다.**"));
+  assert.match(install, /`browser_read` 로 읽어 두 가지를 확인한다: 설치하는 앱의 이름이 «리브» 이고, 설치되는 워크스페이스가 2에서 사람이 고른 그 워크스페이스다/, "★ S17b 누르기 전에 앱 이름 · 워크스페이스를 확인하지 않는다");
+  assert.match(install, /\[허용\]\(Allow\)을 `browser_act` 로 누른다/, "S17b 설치 허용을 AI 가 누르지 않는다");
+  assert.match(install, /다른 곳이 골라져 있으면 누르지 않는다 — `browser_handoff` 로 넘긴다/, "★ S17b 다른 워크스페이스여도 누른다");
+  assert.match(install, /앱 이름이 «리브» 가 아니거나[^\n]*누르지 않고[^\n]*`browser_handoff`/, "★ S17b 다른 앱이어도 누른다");
+  assert.match(install, /그 밖의 권한\(관리자 · 삭제\)이 보이면 누르지 않고 넘긴다/, "★ S17b 절차에 없는 권한이어도 누른다");
+  assert.match(install, /«관리자 승인이 필요합니다» 가 나오면[^\n]*`outcome:"skipped"`[^\n]*승인 요청을 당신이 보내지 않는다/, "★ S17b 관리자 승인 요청을 AI 가 보낸다");
+  assert.match(sec, /3\. \*\*\[Create\] 는 당신이 누른다\.\*\*[^\n]*`browser_act`/, "S17b [Create] 는 AI 가 누른다");
+  assert.match(sec, /`connections:write`/, "S17b 앱 수준 토큰의 권한");
+  assert.match(sec, /채널 이름을 대고 한 번 확인받은 뒤[^\n]*`\/invite @리브`/, "★ S17b 초대 전에 채널 이름을 대고 확인받지 않는다");
+
+  assert.match(sec, /토큰 값은 읽지 않고, 대화 · 진행 메모 · 도구 입력 어디에도 쓰지 않는다\. 저장은 `browser_capture_secret` 만 쓴다/, "★ S17c 토큰을 싣지 말라는 말이 없다");
+  assert.match(sec, /토큰이 화면에 나오면 `browser_read` · `browser_text` · 스크린샷을 부르지 않고 곧바로 `browser_capture_secret/, "S17c 토큰이 나온 화면을 읽지 않는다");
+  assert.doesNotMatch(sec, /org_credential_set|me_credential_set|session_ask_secret|붙여 넣|복사해/, "★ S17c 토큰을 다른 길(붙여 넣기 · 자격 도구)로 넣게 한다");
+  assert.doesNotMatch(sec, /xapp-[A-Za-z0-9]|xoxb-[A-Za-z0-9]/, "S17c 토큰 모양의 예시가 없다");
+
+  const consent = sec.indexOf("바깥 사람 요청을 알리고 동의를 한 번 받는다"), tool = sec.indexOf("`org_team_onboarding_run {");
+  assert.ok(sec.slice(consent, tool).includes("`session_ask_choice`") && sec.slice(consent, tool).includes("동의 없이 다음 걸음으로 가지 않는다"), "★ S17d 동의를 카드로 받지 않거나, 동의 없이 넘어갈 수 있다");
+  assert.match(sec.slice(consent, tool), /가입하지 않은 같은 슬랙의 사람[^\n]*회사 자료가 그 사람에게 닿을 수 있어요/, "S17d 안내가 무엇이 닿는지 말한다");
+  assert.match(sec.slice(consent, tool), /`later` 면 `outcome:"skipped"` 로 끝낸다/);
+  assert.match(sec, /external_ack:true/);
+  assert.ok(sec.indexOf("external_ack:true") > consent, "★ S17d 동의 걸음 앞에서 동의했다고 적는다");
+  assert.match(sec, /`team_onboarding\.done` 이 true 면 이미 끝났다/); assert.match(sec, /`team_onboarding\.can_run` 이 false 면 이 사람은 할 수 없다/);
+  assert.match(sec, /`browser_status` 의 `connected` 가 false 면 이 절은 할 수 없다/);
+  assert.equal((sec.match(/session_connect_step \{ app:"슬랙 AI 팀원"/g) ?? []).length >= 3, true, "S17d 칸의 끝은 그 칸 이름으로 알린다");
+
+  assert.match(sec, /\*\*같은 입력으로 다시\*\* 부른다 — 끝난 걸음은 건너뛰고 이어 간다/, "S17e 실패하면 다시 부른다");
+  assert.match(sec, /`unknown` 이면 2분 뒤 한 번 더 부른다/, "S17e 인사가 올라갔는지 모를 때");
+  assert.match(sec, /«워크스페이스 API 키» 때문에 실패하면 당신이 풀 수 없다\. 사실대로 알린다/, "S17e 답할 실행 계정이 없을 때");
+
+  for (const [key, text] of Object.entries(CONNECT_SKILL_SOURCES)) {
+    if (key === "slack") continue;
+    assert.doesNotMatch(text, /org_team_onboarding_run|slack_bridge_app|slack_bridge_bot|team_onboarding/, `★ S17f '${key}' 가 팀 랜딩 온보딩의 도구 · 칸을 말한다`);
+  }
+  assert.ok(registry.get("org_team_onboarding_run") && registry.get("org_bridges") && registry.get("session_ask_choice"), "S17f 절이 부르는 도구가 등록부에 있다");
+  assert.ok(CAPTURE_TARGET_NAMES.includes("slack_bridge_app") && CAPTURE_TARGET_NAMES.includes("slack_bridge_bot"), "S17f 절이 말하는 저장 칸이 있다");
+  ok("S17 슬랙에서 답하는 AI 팀원 — 표시가 있을 때만 · 걸음의 차례 · 토큰은 저장 도구로만 · 동의 뒤에만 · 실패하면 다시 · 이 절 밖에서는 말하지 않는다");
 }
 
 console.log(`\n${pass} passed`);

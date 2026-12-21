@@ -1,4 +1,5 @@
 // Device facts for Import. Missing probe data remains unknown.
+import { computerDisplayNames } from './computer-name.js';
 export interface ImportDevice {
   shared?: boolean; mine?: boolean; memberProfile?: boolean;
   remoteAi?: boolean; id: string; name: string; online: boolean; local: boolean; central: boolean;
@@ -9,6 +10,12 @@ export interface ImportDevice {
 export const CENTRAL_DEVICE = '@central';
 export function readImportDevices(raw: unknown): ImportDevice[] {
   if (!Array.isArray(raw)) return [];
+  const rows = readRows(raw);
+  //  #6631 — 주소 꼴로 저장된 이름(«laibeulliui-Macmini.local»)은 기기 종류 이름으로 보인다(lib/computer-name.ts). 탭 · 더보기 · 로그인 칸 · 로그아웃 확인이 모두 이 이름을 쓴다.
+  const names = computerDisplayNames(rows);
+  return rows.map((d, i) => ({ ...d, name: names[i]! }));
+}
+function readRows(raw: any[]): ImportDevice[] {
   return raw.flatMap((n) => {
     if (!n || typeof n !== 'object' || typeof n.id !== 'string' || !n.id || n.id.startsWith('@')) return [];
     const logins: Record<string, boolean> = {};

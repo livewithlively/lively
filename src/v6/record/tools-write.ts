@@ -5,16 +5,17 @@
 //  · 빠진 것은 한 번에 전부 알려 준다(오류 문구에 목록을 싣는다 — 코어의 MCP 어댑터는 오류의 body 를 싣지 않는다).
 //  · 서버가 채우는 것: 누가(구성원 · 에이전트) · 어느 세션 · 그때의 판 번호 · 쓴 결정권과 층 · 그때의 계산법 · 믿음의 그때 판 · 본 지식.
 // =====================================================================
-import { fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, openVersion, rightFor, maxRelease,
+import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, openVersion, rightFor, maxRelease,
   gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, steeredBy, insWithOptional,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { limitsToolsValid } from "./denied-tools.js";
-import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
+import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
 import { agentToolNames } from "./agent-run.js";
+import { isDefaultAgent } from "./default-agent.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -174,8 +175,10 @@ export function registerWrites(def: Def): void {
       const allowed = await agentToolNames();
       const r = normalizeTools(i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
     }
+    if (i.like_member !== undefined && (typeof i.like_member !== 'boolean' || !cur || !(await isDefaultAgent(q, cur.id)))) bad.push('like_member(구성원과 같은 기본 도구)는 기본 에이전트에서만 true · false 로 정한다');
     let routines: unknown[] | undefined;
     if (i.routines !== undefined) { const r = normalizeRoutines(i.routines, isValidCron); routines = r.routines; bad.push(...r.errors); }
+    if (typeof i.charter_md === 'string' && i.charter_md.length > CHARTER_MAX) bad.push(`charter_md 는 ${CHARTER_MAX.toLocaleString()}자까지다(${i.charter_md.length.toLocaleString()}자) — 자세한 방법은 instructions_md 에 적는다`);
     if (i.instructions_md !== undefined && typeof i.instructions_md === 'string' && i.instructions_md.length > INSTRUCTIONS_MAX)
       bad.push(`instructions_md 는 ${INSTRUCTIONS_MAX.toLocaleString()}자까지다(${i.instructions_md.length.toLocaleString()}자)`);
     //  «돌리는 앱» 은 없어졌다(대표 결정 2026-12-02 — 에이전트는 자기 신원으로 게이트웨이에서 돈다). 앱이 이 에이전트를 부르게 하려면 요청 관계에 앱을 넣는다.
@@ -203,10 +206,11 @@ export function registerWrites(def: Def): void {
       }
     }
     if (bad.length) fail('invalid', `에이전트 설정을 받지 못했다 — ${bad.join(' · ')}`);
+    if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);
     const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
       ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),
-      ...(writes !== undefined ? { writes } : {}) };
-    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · routines · requesters · writes 가운데 하나 이상');
+      ...(writes !== undefined ? { writes } : {}), ...(i.like_member !== undefined ? { like_member: i.like_member } : {}) };
+    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · like_member · routines · requesters · writes 가운데 하나 이상');
     //  새 에이전트의 요청 관계는 기본 «모두»(대표 결정 — 만들 때 바꿀 수 있다).
     const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', requesters: [{ kind: 'all' }], ...patch } };
     return propose(q, c, { kind: 'agent_change', target_kind: cur ? 'agent' : undefined, target_id: cur?.id, payload, reason: i.reason, agent: cur ?? undefined, apply: i.apply });
@@ -908,6 +912,8 @@ export function registerWrites(def: Def): void {
       if (cr.proposed_by === me) fail('self_review', '자기가 낸 변경안은 판정하지 못한다');
     } else if (!(c.admin || c.member === judge)) fail('not_judge', `이 변경안의 판정 주체는 ${judge} 다`);
     if (!['approve', 'reject'].includes(i.action)) fail('incomplete', '판정하려면 — 빠진 것 1가지: action(approve · reject)');
+    //  이 문구는 «팀 온보딩이 만든 에이전트» 의 증거다(default-agent) — 사람의 판정에 같은 글이 남으면 사람이 만든 에이전트가 기본으로 넘어간다.
+    if (String(i.note ?? '').trim() === ONBOARDING_CREATE_NOTE) fail('invalid', '이 판정 메모는 온보딩 도구만 쓰는 문구다 — 다른 말로 적는다');
     const tk = cr.kind.startsWith('belief') ? 'belief' : cr.target_kind === 'goal' ? 'goal' : null;
     if (tk && !(await canSeeRecord(q, c, tk, await q.one(`SELECT * FROM ${tk} WHERE id=$1`, [cr.payload?.belief_id ?? cr.target_id])))) fail('not_found', `변경안 ${i.id} 없음`);
     return { change_request_id: cr.id, kind: cr.kind, ...(await review(q, c, cr, { action: i.action, by: me, note: i.note, edits: i.edits })) };

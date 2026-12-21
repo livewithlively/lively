@@ -44,6 +44,8 @@ export interface Capture {
    *  저장 단계는 실패한 호출을 결과와 섞지 않는다(run-ingest 가 갈라 «없는 스레드» 판정에만 넘긴다).
    */
   error?: string;
+  /** (#5999) Claude 가 아닌 제공자의 원문을 이 꼴로 푼 것이면 그 제공자(chatgpt-parse) — 자료의 via 칸이 갈린다. Claude 는 칸이 없다. */
+  provider?: "chatgpt";
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -65,11 +67,15 @@ export function readCapture(c: CaptureFile): Capture | null {
   const name = str(c.tool_name) ?? "";
   const m = /^mcp__claude_ai_([A-Za-z0-9_]+?)__(.+)$/.exec(name);
   if (!m) return null;
-  const connector = m[1].replace(/_/g, " ");
+  return captureOf(m[1].replace(/_/g, " "), m[2], c);
+}
+
+/** (#5999) 원문 한 건의 공통 풀이 — 실패한 호출 · 결과 글 · 글 속 JSON. 이름(커넥터 · 도구)은 제공자마다 다르게 읽으므로 부르는 쪽이 준다. */
+export function captureOf(connector: string, tool: string, c: CaptureFile): Capture {
   const input = isRec(c.tool_input) ? c.tool_input : {};
-  if (c.failed === true) return { connector, tool: m[2], input, text: "", json: null, error: String(c.error ?? "").slice(0, 500) };
+  if (c.failed === true) return { connector, tool, input, text: "", json: null, error: String(c.error ?? "").slice(0, 500) };
   const text = str(c.saved_text) ?? responseText(c.tool_response);
-  return { connector, tool: m[2], input, text, json: tryJson(text) };
+  return { connector, tool, input, text, json: tryJson(text) };
 }
 
 /** 슬랙·노션은 안쪽 JSON 의 글 칸(result · messages · text)을 본다. */
@@ -95,6 +101,12 @@ export function firstLineTitle(body: string, max = 80): string | undefined {
 }
 
 // ── 슬랙 ─────────────────────────────────────────────────────────────────────
+
+/**
+ * 수집이 부르는 슬랙 읽기 도구 — 두 제공자가 같은 이름을 쓴다. Claude 의 Slack 커넥터(맥 실측 2026-10-16)와 ChatGPT 의 Slack 앱(앱 디렉터리
+ *  `app/read` 실측 2026-12-21 — 다섯 다 있고 «읽기» 표시가 있다). 직접 부르는 관문(direct/access)과 ChatGPT 원문 풀이(chatgpt-parse)가 이 표를 함께 쓴다.
+ */
+export const SLACK_READ_TOOLS = ["slack_list_user_channels", "slack_read_channel", "slack_read_thread", "slack_search_public", "slack_search_public_and_private"] as const;
 
 const SLACK_TS = /^\d{9,11}\.\d{1,6}$/;
 
@@ -147,17 +159,23 @@ function slackAuthor(s: string): { user_id: string | null; user_name: string | n
   return { user_id: m[3], user_name: m[1].trim() || null, email: m[2] ? m[2].toLowerCase() : null };
 }
 
-/** 메시지 몸통(«Message TS:» 다음 줄부터) — 꼬리의 메타 줄(답글 수 · 반응 · 파일)을 떼어 낸다. 본문 중간의 같은 낱말은 남는다. */
+/**
+ * 메시지 몸통(«Message TS:» 다음 줄부터) — 꼬리의 메타 줄(답글 수 · 반응 · 파일)을 떼어 낸다. 본문 중간의 같은 낱말은 남는다.
+ *  꼬리 줄의 꼴이 둘이다: `Thread: 3 replies (latest: …)`(실측 2026-10-16) · 앞에 «> » 가 붙은 `> Thread: 3 replies (latest: …)`(실측 2026-12-21).
+ *  한 글의 꼬리는 한 꼴이다 — 맨 끝 줄의 꼴과 다른 줄은 사람이 쓴 본문으로 남긴다.
+ */
 function slackBody(lines: string[]): { body: string; reply_count: number | null } {
   const rest = [...lines];
   let replies: number | null = null;
+  let quoted: boolean | null = null;
   while (rest.length) {
     const last = rest[rest.length - 1].trim();
     if (last === "") { rest.pop(); continue; }
-    const t = /^Thread:\s*(\d+)\s+repl(?:y|ies)\b/.exec(last);
-    if (t) { replies = Number(t[1]); rest.pop(); continue; }
-    if (/^(Reactions|Files):\s/.test(last)) { rest.pop(); continue; }
-    break;
+    const m = /^(> ?)?(?:Thread:\s*(\d+)\s+repl(?:y|ies)\b|(?:Reactions|Files):\s)/.exec(last);
+    if (!m || (quoted ?? !!m[1]) !== !!m[1]) break;
+    quoted = !!m[1];
+    if (m[2]) replies = Number(m[2]);
+    rest.pop();
   }
   while (rest.length && rest[0].trim() === "") rest.shift();
   return { body: rest.join("\n"), reply_count: replies };
@@ -311,7 +329,7 @@ export function slackTsIso(ts: string): string | undefined {
 }
 
 /** 메시지 → RawItem(connectors/slack.ts toRawItem 과 같은 좌표·칸). threadParentTs 가 있고 자기 ts 와 다르면 답글. */
-export function slackItem(m: SlackMsg, ctx: { instance: string; channel: string; channelName?: string | null; threadParentTs?: string | null }): RawItem {
+export function slackItem(m: SlackMsg, ctx: { instance: string; channel: string; channelName?: string | null; threadParentTs?: string | null; via?: string }): RawItem {
   const parent = ctx.threadParentTs && ctx.threadParentTs !== m.ts ? ctx.threadParentTs : null;
   return {
     type: "message",
@@ -330,7 +348,7 @@ export function slackItem(m: SlackMsg, ctx: { instance: string; channel: string;
       ts: m.ts,
       thread_ts: parent ?? (m.reply_count ? m.ts : undefined),
       reply_count: m.reply_count ?? undefined,
-      via: "claude_connector",
+      via: ctx.via ?? "claude_connector",
     },
   };
 }
@@ -393,6 +411,16 @@ export function isGmailSearch(cap: Capture): boolean {
   return j.threads === undefined && Object.keys(j).every((k) => k === "resultCountEstimate" || k === "resultSizeEstimate") && !j.nextPageToken;
 }
 
+/** 검색 결과의 스레드(스레드 id · 그 안의 메시지 id)와 다음 쪽 — 무엇을 펼칠지(직접 읽는 러너)와 다 펼쳤는지(harvestUnits)가 같은 풀이를 쓴다. */
+export function gmailSearchPage(cap: Capture): { threads: Array<{ id: string; msgs: string[] }>; next: string | null } {
+  const j = isRec(cap.json) ? cap.json : {};
+  const threads = (Array.isArray(j.threads) ? j.threads : []).map((t) => {
+    if (!isRec(t) || !str(t.id)) return null;
+    return { id: String(t.id), msgs: Array.isArray(t.messages) ? t.messages.map((m) => (isRec(m) ? str(m.id) : null)).filter((x): x is string => !!x) : [] };
+  }).filter((t): t is { id: string; msgs: string[] } => !!t);
+  return { threads, next: str(j.nextPageToken) || null };
+}
+
 /** get_thread · get_message 결과가 제 모양인가 — {id, messages:[…]} · {id, …메시지 칸}. */
 export function isGmailFetch(cap: Capture): boolean {
   const j = cap.json;
@@ -418,7 +446,7 @@ function parseSender(s: string | null): { email: string | null; name: string | n
 }
 
 /** 메시지 → RawItem(connectors/gmail.ts toRawItem 과 같은 좌표). */
-export function gmailItem(m: GmailMsg, ctx: { instance: string; mailbox: string }): RawItem {
+export function gmailItem(m: GmailMsg, ctx: { instance: string; mailbox: string; via?: string }): RawItem {
   const who = parseSender(m.sender);
   const iso = m.date ?? undefined;
   return {
@@ -431,7 +459,7 @@ export function gmailItem(m: GmailMsg, ctx: { instance: string; mailbox: string 
     body: clean(m.body ?? m.snippet) || undefined,
     occurred_at: iso,
     updated_at: iso,
-    fields: { threadId: m.threadId ?? undefined, labelIds: m.labelIds, snippet: clean(m.snippet), date_header: m.dateHeader ?? undefined, via: "claude_connector" },
+    fields: { threadId: m.threadId ?? undefined, labelIds: m.labelIds, snippet: clean(m.snippet), date_header: m.dateHeader ?? undefined, via: ctx.via ?? "claude_connector" },
   };
 }
 

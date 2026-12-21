@@ -4,6 +4,8 @@
 import { itemsPool } from "../../db/client.js";
 import { audit, sha256, type WriteCtx } from "./audit.js";
 import type { HookHarness } from "./hooks.js";
+import { effectiveVisible } from "../asset-visibility.js";
+import { ruleKey, rulesFor } from "./harness-rules.js";
 
 // ════════ 하네스 자산(스킬·서브에이전트·커맨드) — org_harness_asset ════════
 // 훅과 같은 runtime 자산군이나 디스크 materialize 대상(하네스 스캔 발견). materializer(session-preload)가
@@ -78,23 +80,21 @@ export async function listOrgHarnessAssets(): Promise<OrgHarnessAsset[]> {
 }
 
 // materializer fetch 용 — enabled 자산만. harness(그 하네스 또는 'all'), kind 옵션, memberId 로 per-member 유효성.
-//  #699: 개인 오버라이드(org_asset_pref) 있으면 그 state, 없으면 target_members(NULL/빈=전원, 지정 시 memberId 포함 —
-//  익명/미지 멤버는 타깃 자산에서 제외 = 안전 기본). enabled=false 는 마스터킬(오버라이드 무시).
+//  누구에게 가나는 org/asset-visibility.effectiveVisible 하나가 정한다(배정 규칙 #6666 · 개인 오버라이드 #699 · target_members). 여기서는 재료만 읽는다.
 export async function listEnabledAssets(harness?: string, kind?: string, memberId?: string | null): Promise<OrgHarnessAsset[]> {
+  const rules = await rulesFor({ member: memberId ?? null }, ["skill", "subagent", "command"]);
   const r = await itemsPool.query(
-    `SELECT ${ASSET_COLS_Q} FROM org_harness_asset a
+    `SELECT ${ASSET_COLS_Q}, p.state AS pref_state FROM org_harness_asset a
        LEFT JOIN org_asset_pref p ON p.target_kind='harness_asset' AND p.ref_id=a.id AND p.member_id=$3
       WHERE a.enabled=true
         AND (to_jsonb(a)->>'agent_key') IS NULL   -- #5827 4단계 — 주인 에이전트가 있는 자산은 머신에 깔지 않는다(그 에이전트의 세션 · 실행에만 실린다)
         AND ($1::text IS NULL OR a.harness=$1 OR a.harness='all')
         AND ($2::text IS NULL OR a.kind=$2)
-        AND (CASE WHEN p.member_id IS NOT NULL THEN p.state
-                  ELSE (a.target_members IS NULL OR jsonb_array_length(a.target_members)=0
-                        OR ($3::text IS NOT NULL AND a.target_members @> to_jsonb($3::text))) END)
       ORDER BY a.kind, a.sort, a.id`,
     [harness ?? null, kind ?? null, memberId ?? null],
   );
-  return r.rows.map(mapAsset);
+  return r.rows.filter((row) => effectiveVisible({ enabled: true, targetMembers: Array.isArray(row.target_members) ? row.target_members : null, memberId: memberId ?? null,
+    override: typeof row.pref_state === "boolean" ? row.pref_state : null, rule: rules.get(ruleKey(String(row.kind), String(row.id))) ?? null })).map(mapAsset);
 }
 
 export async function getOrgHarnessAsset(id: string): Promise<OrgHarnessAsset | null> {

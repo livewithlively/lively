@@ -19,6 +19,26 @@ export const RESULT_TEXT_MAX = 200_000;
 export const STDERR_TAIL_MAX = 8_000;
 /** 판의 박동 간격 — silent_sec(기본 90초)의 1/18. 진행 꼬리도 이 간격으로 올라온다. */
 export const TICK_MS = 5_000;
+/** #6667 도는 중에 말을 더 받는 작업(대화 실행)의 박동 간격 — 사람이 보낸 말이 이 안에 전해진다. */
+export const LIVE_TICK_MS = 3_000;
+/**
+ * #6667 부분 답 — 대화 실행의 판은 하네스가 쓰는 글을 이 간격으로 싣는다. 글이 DRAFT_MIN 자 쌓인 뒤부터다: 도구를 부르기 전에 쓰는 «찾아볼게요» 같은 짧은 말은 답이 아니다.
+ *  한 번 실은 글은 사람이 봤을 수 있으므로 그 턴의 답에 남는다.
+ */
+export const DRAFT_GAP_MS = 1_000;
+export const DRAFT_MIN = 150;
+/** 답이 이보다 길어지면 부분 답을 더 싣지 않는다(박동마다 앞에서부터 싣기 때문이다) — 나머지는 끝난 뒤의 전문이 채운다. */
+export const DRAFT_MAX = 40_000;
+/** 한 작업이 남기는 답의 개수 상한 — 턴마다 하나다. */
+export const ANSWERS_MAX = 50;
+/**
+ * 사람에게 묻는 도구와, 그 답에서 «물음이 정말 열렸다» 를 읽는 정규식. 물음이 열린 턴의 끝 글(«답을 기다립니다» 따위)은 답이 아니다 — 물음 글이 이미 말한다.
+ *  도구를 불렀어도 열리지 않았으면(오류 · 이미 허용 · 거절) 그 턴의 글은 답이다. 도구가 돌려주는 칸은 capabilities/conversation-ask · agent-access 가 정한다(runner-answers.test 가 견준다).
+ */
+export const ASK_MARKS: Readonly<Record<string, string>> = Object.freeze({
+  mcp__lively__conversation_ask: String.raw`"asked"\s*:\s*true`,
+  mcp__lively__access_request: String.raw`"effect"\s*:\s*"approval_required"`,
+});
 /** 라벨 상한(문자). */
 export const LABEL_MAX = 120;
 /**
@@ -108,10 +128,11 @@ export function jobAppTokenOpts(job: { homeless: boolean }, ttlSec: number, appS
 /**
  * (순수) 홈 없는 작업이 될 수 있나(#4891) — API 키 실행 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더. 어기면 사유, 맞으면 null.
  *  구독은 그 사람의 로그인(홈)으로만 돌고, 프로젝트 폴더는 사람 경계(공개범위)라 홈 없는 자리에 붙이지 않는다. 홈 없는 작업이 아니면 null.
+ *  예외 하나(#6667): 에이전트의 작업(agent)은 그 에이전트에 지정한 구독으로도 홈 없이 돈다 — 그 사람의 홈은 붙이지 않고 접근 토큰만 판의 env 로 빌린다(agent-runtime/job-bridge.leasedEnv).
  */
-export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; app_id: string | null; project_id: number | null; cwd: string }): string | null {
+export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; account_member?: string | null; app_id: string | null; project_id: number | null; cwd: string }, agent = false): string | null {
   if (job.homeless !== true) return null;
-  if (job.account_kind !== "api_key") return "홈 없는 작업은 API 키 실행만 됩니다";
+  if (job.account_kind !== "api_key" && !(agent && job.account_kind === "subscription" && job.account_member)) return "홈 없는 작업은 API 키 실행만 됩니다";
   if (!job.app_id || !APP_ID_RE.test(job.app_id)) return "홈 없는 작업은 앱 작업만 됩니다";
   if (job.project_id != null) return "홈 없는 작업은 프로젝트 폴더에서 돌 수 없습니다(앱 폴더에서만)";
   if (job.cwd !== appFolderCwd(job.app_id)) return "홈 없는 작업의 작업 폴더는 그 앱 폴더여야 합니다";
@@ -311,7 +332,7 @@ export interface RunnerReport {
   conversation_id: string | null;
   model: string | null;
   /** 하네스의 마지막 result 이벤트에서 고른 칸(없으면 null — 하네스가 답 없이 끝났다). */
-  result: { text: string | null; is_error: boolean; subtype: string | null; num_turns: number | null; duration_ms: number | null; cost_usd: number | null; usage: Record<string, unknown> | null } | null;
+  result: { text: string | null; answers?: string[]; is_error: boolean; subtype: string | null; num_turns: number | null; duration_ms: number | null; cost_usd: number | null; usage: Record<string, unknown> | null } | null;
   stderr_tail: string;
   tail: string;
   /** #5101 판이 대화 기록을 되돌리거나 올리지 못한 까닭(stderr_tail 과 따로 — 실패 글이 쓰는 끝 세 줄을 차지하지 않게). 없으면 null. */
@@ -336,24 +357,46 @@ export interface AgentJobStep {
 /**
  * 로그인이 안 된(자격이 없는) 하네스가 남기는 말 — 사람에게 «AI 연결 필요» 로 바꿔 말한다(설계 §12 ④ «파일 존재 ≠ 유효»).
  *  ⚠ 맨 `/login` 은 넣지 않는다 — 작업이 고치던 파일 경로(`src/pages/login.tsx`)가 오류문에 실리면 «AI 연결 필요» 로 잘못 읽힌다(격리 리뷰 실측).
+ *  문구는 Claude Code 2.1.353 이 실제로 쓰는 것과 제공사가 주는 본문에서 모았다(#6667 — 틀린 토큰은 «Failed to authenticate. API Error: 401 OAuth access token is invalid.»
+ *   이라 종전 목록에 걸리지 않았고, 그래서 다음 공용 구독으로 넘어가지 않았다. 매니지드 QA 실측 2026-12-21).
  */
-export const AUTH_FAIL_RE = /(not logged in|please run \/login|invalid api key|authentication_error|oauth token (has )?expired|credit balance is too low)/i;
+export const AUTH_FAIL_RE = /(not logged in|\brun \/login(?![\w./-])|login (?:expired|reached its time limit)|invalid api key|authentication_error|failed to authenticate|oauth (?:access )?token (?:is invalid|revoked|expired|has (?:expired|been revoked))|organization has been disabled|credit balance is too low)/i;
 
 /**
  * (순수) 판의 마지막 보고 → 작업 상태·오류 문장.
  *  · 판이 끊었으면 그 사유(시간 초과 · 취소).
  *  · 하네스가 result 이벤트를 냈고 오류가 아니면 done — 종료코드가 0 이 아니어도 답이 있으면 답을 믿는다(하네스는 답을 내고 1 로 끝날 때가 있다).
- *  · 그 밖은 failed — 자격 문제로 보이면 «AI 연결 필요», 아니면 종료코드와 stderr 꼬리.
+ *  · 그 밖은 failed — 자격 문제로 보이면 «AI 연결 필요»(무엇을 고쳐야 하는지는 실행 계정의 종류로 가른다 — #6667), 아니면 종료코드와 stderr 꼬리.
  */
-export function finalOutcome(r: RunnerReport): { status: "done" | "failed" | "timeout" | "canceled"; error: string | null } {
+export function finalOutcome(r: RunnerReport, accountKind: "subscription" | "api_key"): { status: "done" | "failed" | "timeout" | "canceled"; error: string | null } {
   if (r.stopped === "canceled") return { status: "canceled", error: "취소했습니다" };
   if (r.stopped === "timeout") return { status: "timeout", error: "실행 시간 상한을 넘겨 멈췄습니다" };
   if (r.result && !r.result.is_error && typeof r.result.text === "string") return { status: "done", error: null };
   const blob = `${r.result?.text ?? ""}\n${r.stderr_tail ?? ""}`;
-  if (AUTH_FAIL_RE.test(blob)) return { status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다" };
+  if (AUTH_FAIL_RE.test(blob)) {
+    if (accountKind !== "api_key") return { status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다" };
+    return { status: "failed", error: /credit balance is too low/i.test(blob) ? "AI 연결 필요 — 워크스페이스 API 키의 크레딧이 모자랍니다" : "AI 연결 필요 — 워크스페이스 API 키가 맞지 않습니다. 관리자가 새 키를 등록해야 합니다" };
+  }
   if (r.result?.is_error) return { status: "failed", error: `하네스가 오류로 끝났습니다(${r.result.subtype ?? "error"}): ${(r.result.text ?? "").slice(0, 300)}` };
   const tail = (r.stderr_tail ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 400);
   return { status: "failed", error: `하네스가 답 없이 끝났습니다(종료코드 ${r.exit_code ?? "?"}${r.signal ? ` · ${r.signal}` : ""})${tail ? `: ${tail}` : ""}` };
+}
+
+/**
+ * (순수) 끝난 작업이 라이블리 도구를 썼나(#6667 — 구독이 막힌 일을 다른 구독으로 처음부터 다시 해도 되나). steps = 적힌 단계(agentJobSteps).
+ *  판이 끝을 알린 적이 없으면 뜨지 못한 것이라 안 썼고, 끝을 알렸는데 단계가 없으면(옛 판 · 못 적음) 썼다고 본다 — 한 일을 되풀이하지 않는 쪽이다.
+ */
+export const usedTools = (j: { exit_code: number | null; result: unknown }, steps: readonly unknown[] | null): boolean => (steps ? steps.length > 0 : j.exit_code !== null || j.result !== null);
+
+/** (순수) 판이 보낸 답들을 고른다(#6667 · 끝 보고의 answers 와 박동의 draft) — 빈 것은 버리고, 개수와 모두 더한 글자를 막는다. */
+export function parseAnswers(v: unknown): string[] {
+  const out: string[] = [];
+  let left = RESULT_TEXT_MAX;
+  for (const x of Array.isArray(v) ? v.slice(0, ANSWERS_MAX) : []) {
+    const t = typeof x === "string" ? wellFormed(noNul(x)).trim().slice(0, left) : "";
+    if (t) { out.push(t); left -= t.length; }
+  }
+  return out;
 }
 
 /** (순수) 보고 본문을 모양대로 고른다 — 판이 보낸 것은 컨테이너 안(작업 AI 가 닿는 자리)에서 왔으므로 칸마다 거르고 자른다. */
@@ -371,6 +414,7 @@ export function parseRunnerReport(body: unknown): RunnerReport {
     model: str(b.model, 120),
     result: res ? {
       text: str(res.text, RESULT_TEXT_MAX),
+      ...(Array.isArray(res.answers) ? { answers: parseAnswers(res.answers) } : {}),
       is_error: res.is_error === true,
       subtype: str(res.subtype, 60),
       num_turns: num(res.num_turns),

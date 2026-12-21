@@ -458,7 +458,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   for (const e of ["timeout", "external-policy", "probe-output", "no-cli", "unconfirmed-empty", null]) assert.equal(chatgptLoginOf({ ok: false, error: e }), null, `H6 ${e} 는 로그인 탓이 아니다`);
 
   // H7
-  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.chatgptApp).map((a) => `${a.app}:${a.routes.chatgptApp}`), ["google:gmail", "outlook:outlookmail", "onedrive:sharepoint", "dropbox:dropbox"], "H7 ChatGPT 지원 앱");
+  assert.deepEqual(CONNECT_APPS.filter((a) => a.routes.chatgptApp).map((a) => `${a.app}:${a.routes.chatgptApp}`), ["slack:slack", "google:gmail", "outlook:outlookmail", "onedrive:sharepoint", "dropbox:dropbox"], "H7 ChatGPT 지원 앱");
   //  (#6546) 설치 주소는 잰 앱에만 있다(chatgpt-apps 머리말 — 지어내지 않는다). 드롭박스는 잰 적이 없어 비어 있고, 스킬이 ChatGPT 의 앱 메뉴에서 이름으로 찾는다.
   const UNMEASURED_URL = new Set(["dropbox"]);
   for (const a of CONNECT_APPS.filter((x) => x.routes.chatgptApp)) {
@@ -544,7 +544,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(await status({ app: "nope", enabled: false }), 404, "J6 모르는 앱");
   assert.equal(await status({ app: "github", enabled: false }), 404, "J6 ai 길이 없는 앱");
   assert.equal(await status({ app: "gmail", enabled: false }), 404, "J6 ★ 단위의 앱 키(gmail)는 가져오기의 앱 키가 아니다");
-  assert.equal(await status({ app: "slack", provider: "chatgpt", enabled: false }), 404, "J6 슬랙에는 ChatGPT 길이 없다");
+  assert.equal(await status({ app: "notion", provider: "chatgpt", enabled: false }), 404, "J6 노션에는 ChatGPT 길이 없다");
   assert.equal(await status({ app: "google", enabled: "no" }), 400, "J6 enabled 가 참거짓이 아니다");
   assert.equal(await status({ app: "google" }), 400, "J6 enabled 가 없다");
   assert.equal(await status({ app: "google", provider: "gemini", enabled: false }), 400, "J6 모르는 제공자");
@@ -568,6 +568,10 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.ok(/ChatGPT 계정으로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않는다/.test(wg) && /«꺼 두셨던 구글\(Gmail\)의 ChatGPT 계정 연결을 다시 켰어요\. ChatGPT 로 모으기는 아직 준비 중이라 지금은 수집이 시작되지 않아요\./.test(wg), `J8 ★ ChatGPT 길의 경고 — ${wg}`);
   assert.ok(!/다시 모(은다|아요)/.test(wg) && !/Claude/.test(wg), `J8 ★ ChatGPT 길의 경고가 «다시 모은다» 고 말한다 — ${wg}`);
   assert.ok(/반드시 알려라/.test(wg) && /가져오기에서 다시 끌 수 있어요/.test(wg) && /직접 꺼 두었던 길/.test(wg), "J8 ChatGPT 길의 경고에도 지시 · 되돌리는 길");
+  const wgCollect = memberRouteReenabledWarning("구글", "chatgpt", "Gmail", true);
+  assert.match(wgCollect, /ChatGPT 계정에 연결돼 있고 모으도록 켠 곳을 이 계정이 맡으면 이어서 모아요/);
+  assert.match(memberRouteReenabledWarning("슬랙", "chatgpt", null, true), /«꺼 두셨던 슬랙의 ChatGPT 계정 연결을 다시 켰어요\. ChatGPT 계정에 연결돼 있고 모으도록 켠 곳을/);
+  assert.doesNotMatch(wgCollect, /준비 중|Claude/);
   assert.ok(!/undefined|null|\$\{/.test(w + wg), "J8 빈 값 · 틀 자국이 없다");
   assert.ok(/enabled:true 인데 changed:true\) 응답에 warning/.test(cap!.description) && /AI 도 켤 수 있다 — 사람이 켜 달라고 했을 때 켠다\(스스로 켜지 않는다\)/.test(cap!.description), "J8 도구 설명이 경고 칸과 «AI 도 켤 수 있다» 를 말한다(스킬의 «켜 달라고 하면» 과 같은 말)");
   assert.ok(!/AI 가 스스로 켜지 않는다 — 사람이 켜 달라고 했을 때만/.test(cap!.description), "J8 «AI 는 켜지 않는다» 는 옛 문장이 남아 있다");

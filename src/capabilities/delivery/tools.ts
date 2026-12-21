@@ -7,6 +7,7 @@ import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { isBuiltinToolName, liveToolCandidates } from "../../mcp/mcp-surface.js";   // live — 이 워크스페이스에 지금 있는 도구(#5827 꺼진 스위치에 묶인 도구는 빠진다)
 import { assertNoHardSecrets } from "../../org/ingest/redact.js";
+import { managedMode } from "../../org/tenancy/state.js";
 import { getRuntimeConfig, listTools, getTool, upsertTool, removeTool, type ToolKind, type OrgToolInput } from "../../org/store.js";
 import { HTTP_TOOL_PRESETS } from "../../org/delivery/http-tool-presets.js";
 import { applyHttpToolPresetGroup, findHttpToolPresetGroup } from "../../org/delivery/http-tool-preset-apply.js";
@@ -74,7 +75,9 @@ export const toolsCapabilities: Capability[] = [
           if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(authEnv)) throw new HttpError(400, "auth_env 는 환경변수 이름 형식이어야 합니다(시크릿 값 금지)");
           const cfg = await getRuntimeConfig();
           if (!cfg.allowed_auth_envs.includes(authEnv)) {
-            throw new HttpError(400, `auth_env '${authEnv}' 는 허용 목록(allowed_auth_envs)에 없습니다 — 런타임 설정에 먼저 추가하세요`);
+            throw new HttpError(400, managedMode()
+              ? "이 라이블리에서는 서버의 환경변수를 도구 인증에 쓸 수 없습니다. 구성원 자격(auth_kind)을 골라 주세요."
+              : `auth_env '${authEnv}' 는 허용 목록(allowed_auth_envs)에 없습니다 — 런타임 설정에 먼저 추가하세요`);
           }
         }
         base.scope = scope;

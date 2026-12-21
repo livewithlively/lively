@@ -1,6 +1,7 @@
 // org_runtime_config — 런타임 설정 단일행(훅 on/off·화이트리스트·정책 seam 들).
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리. ⚠ #688 '원본 재조회' 분기·정책 seam import 는 그대로(단순화 금지).
 import { itemsPool } from "../../db/client.js";
+import { managedMode } from "../tenant-context.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";   // #4051 — 조건부 UPDATE 를 이 워크스페이스 행으로 못박는다
 import { readOidcSettings, mergeOidcSettings, type OidcSettings, type OidcSettingsPatch } from "../../auth/oidc-config.js"; // #1520 외부 IdP 로그인 설정 seam
 // 임베딩(벡터검색 #172) config seam — embedding_config 정규화/병합(env 시드 + DB 우선). 무순환(provider 모듈은 store 미import).
@@ -168,6 +169,33 @@ export const ontologyLoopsSafe = (v: unknown): OntologyLoops => {
 const uiProfileSafe = (v: unknown): UiProfile => (v === "personal" ? "personal" : "full");
 const usageUrlSafe = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
+/**
+ * **서버 주인만** 여는 허용 목록 넷 — 서버의 환경변수(도구 인증 · DB 비밀번호 참조)와 서버가 닿는 내부 호스트(DB · MCP · 경보).
+ *  자가호스팅은 워크스페이스 관리자가 곧 서버 주인이라 스스로 연다. 매니지드는 서버 하나를 여러 워크스페이스가 함께 쓰므로,
+ *  관리자가 적어도 듣지 않는다 — 읽는 자리가 여기 하나라 이 목록을 보는 기능이 전부 «빈 목록 = 전부 거절» 이 된다(#6677).
+ */
+export const HOST_ALLOWLISTS = ["allowed_auth_envs", "allowed_db_secret_refs", "allowed_db_hosts", "allowed_internal_hosts"] as const;
+export type HostAllowlists = Record<(typeof HOST_ALLOWLISTS)[number], string[]>;
+
+/** DB 행에 적힌 그대로(순수) — 판정이 아니라 저장된 값이다. */
+function storedHostAllowlists(row: Record<string, unknown> | undefined): HostAllowlists {
+  const hosts = (v: unknown): string[] => strArrSafe(v).map((s) => s.toLowerCase());
+  return {
+    allowed_auth_envs: strArrSafe(row?.allowed_auth_envs),
+    allowed_db_secret_refs: strArrSafe(row?.allowed_db_secret_refs),
+    allowed_db_hosts: hosts(row?.allowed_db_hosts),
+    allowed_internal_hosts: hosts(row?.allowed_internal_hosts),
+  };
+}
+
+/** 이 저장을 받지 않을 까닭(순수). 괜찮으면 null. 비우는 저장은 언제나 받는다. */
+export function hostAllowlistRefusal(patch: Partial<HostAllowlists>, managed: boolean = managedMode()): string | null {
+  const opened = HOST_ALLOWLISTS.filter((k) => (patch[k]?.length ?? 0) > 0);
+  if (!managed || !opened.length) return null;
+  return `이 라이블리에서는 서버의 환경변수와 내부 호스트를 열 수 없습니다(${opened.join(", ")}). `
+    + "도구의 토큰은 구성원 자격이나 통합 자격에, DB 비밀번호는 라이블리 금고(lively:<소스 이름>)에 넣어 주세요.";
+}
+
 export async function getRuntimeConfig(): Promise<OrgRuntimeConfig> {
   const r = await itemsPool.query(
     `SELECT hooks, writeback_notice, work_roots, allowed_auth_envs, url_allowlist, allowed_db_secret_refs, allowed_db_hosts, allowed_internal_hosts, write_tools, pull_tools, embedding_config, storage_policy, call_log_policy, session_memory_policy, session_reclaim_policy, delegate_policy, hook_relay_decisions, session_share, hook_grace_ms, embedding_backfill_paused, knowledge_chunk_search, inject_ontology_guide, oidc_config, ui_nav, announcement, ui_profile, usage_url, ui_mode, workspace_kind, workspace_hub_url, worker_policy, context_job_policy, writing_format, ontology_loops, version, updated_at, updated_by
@@ -190,11 +218,8 @@ export async function getRuntimeConfig(): Promise<OrgRuntimeConfig> {
     },
     writeback_notice: (row?.writeback_notice as string) ?? null,
     work_roots: strArrSafe(row?.work_roots),
-    allowed_auth_envs: strArrSafe(row?.allowed_auth_envs),
+    ...storedHostAllowlists(managedMode() ? undefined : row),
     url_allowlist: strArrSafe(row?.url_allowlist).map((s) => s.toLowerCase()),
-    allowed_db_secret_refs: strArrSafe(row?.allowed_db_secret_refs),
-    allowed_db_hosts: strArrSafe(row?.allowed_db_hosts).map((s) => s.toLowerCase()),
-    allowed_internal_hosts: strArrSafe(row?.allowed_internal_hosts).map((s) => s.toLowerCase()),
     write_tools: strArrSafe(row?.write_tools),
     // #906 — 컬럼 부재(구 DB)면 [] = 꺼짐. 마이그레이션이 ADD COLUMN DEFAULT 로 기존 행까지 켜준다.
     pull_tools: strArrSafe(row?.pull_tools),
@@ -274,11 +299,14 @@ export async function updateRuntimeConfig(
   const hooks = { ...before.hooks, ...(patch.hooks ?? {}) };
   const writebackNotice = patch.writeback_notice !== undefined ? patch.writeback_notice : before.writeback_notice;
   const workRoots = patch.work_roots !== undefined ? patch.work_roots : before.work_roots;
-  const allowedAuthEnvs = patch.allowed_auth_envs !== undefined ? patch.allowed_auth_envs : before.allowed_auth_envs;
+  //  안 건드린 목록은 DB 원본을 그대로 둔다 — before 는 매니지드에서 늘 빈 목록이라, 그것을 되쓰면 무관한 저장이 적힌 값을 지운다.
+  const hostStored = storedHostAllowlists((await itemsPool.query(
+    `SELECT ${HOST_ALLOWLISTS.join(", ")} FROM org_runtime_config WHERE id=1`)).rows[0] as Record<string, unknown> | undefined);
+  const allowedAuthEnvs = patch.allowed_auth_envs !== undefined ? patch.allowed_auth_envs : hostStored.allowed_auth_envs;
   const urlAllowlist = patch.url_allowlist !== undefined ? patch.url_allowlist.map((s) => s.toLowerCase()) : before.url_allowlist;
-  const allowedDbSecretRefs = patch.allowed_db_secret_refs !== undefined ? patch.allowed_db_secret_refs : before.allowed_db_secret_refs;
-  const allowedDbHosts = patch.allowed_db_hosts !== undefined ? patch.allowed_db_hosts.map((s) => s.toLowerCase()) : before.allowed_db_hosts;
-  const allowedInternalHosts = patch.allowed_internal_hosts !== undefined ? patch.allowed_internal_hosts.map((s) => s.toLowerCase()) : before.allowed_internal_hosts;
+  const allowedDbSecretRefs = patch.allowed_db_secret_refs !== undefined ? patch.allowed_db_secret_refs : hostStored.allowed_db_secret_refs;
+  const allowedDbHosts = patch.allowed_db_hosts !== undefined ? patch.allowed_db_hosts.map((s) => s.toLowerCase()) : hostStored.allowed_db_hosts;
+  const allowedInternalHosts = patch.allowed_internal_hosts !== undefined ? patch.allowed_internal_hosts.map((s) => s.toLowerCase()) : hostStored.allowed_internal_hosts;
   const writeTools = patch.write_tools !== undefined ? patch.write_tools : before.write_tools;
   const pullTools = patch.pull_tools !== undefined ? patch.pull_tools : before.pull_tools;
   // #892 — before 는 이미 resolve 된 값이라 되써도 기본값이 굳는 문제가 없다(embedding/storage 와 달리
@@ -561,6 +589,25 @@ export async function getUiSurface(): Promise<UiSurfaceConfig> {
 async function collectSessionPolicyRaw(): Promise<unknown> {
   const r = await itemsPool.query(`SELECT collect_session_policy FROM org_runtime_config WHERE id=1`);
   return (r.rows[0] as { collect_session_policy?: unknown } | undefined)?.collect_session_policy ?? null;
+}
+
+export type ClaudeCollectRunner = "model" | "direct";
+
+/** 워크스페이스 설정을 읽어 기존 실행과 직접 읽기 중 하나를 고른다. 읽기 실패를 기본값으로 접지 않는다. */
+export async function getClaudeCollectRunner(): Promise<ClaudeCollectRunner> {
+  // 새 칸을 만들기 전인 배포 창에도 기존 모델 수집은 계속 돈다. DB 오류는 호출자에게 보낸다.
+  const r = await itemsPool.query("SELECT to_jsonb(c)->>'collect_claude_direct' AS collect_claude_direct FROM org_runtime_config c WHERE id=1");
+  return r.rows[0]?.collect_claude_direct === "true" ? "direct" : "model";
+}
+
+export async function setClaudeCollectRunner(runner: ClaudeCollectRunner, ctx: { actor?: string; source?: string } = {}): Promise<void> {
+  const before = await getClaudeCollectRunner();
+  await itemsPool.query(
+    `INSERT INTO org_runtime_config(id, collect_claude_direct, updated_at, updated_by) VALUES(1,$1,now(),$2)
+     ON CONFLICT (tenant_id,id) DO UPDATE SET collect_claude_direct=EXCLUDED.collect_claude_direct,
+       version=org_runtime_config.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by`,
+    [runner === "direct", ctx.actor ?? null]);
+  await audit("org_runtime_config", "1", "collect_claude_direct", { runner: before }, { runner }, ctx.actor, ctx.source);
 }
 
 /** 유효 크기 — DB 우선, 비면 env 시드 → 1,024/640. 못 읽으면 **던진다**(세션 생성 쪽 캐시가 마지막 값 → 기본값으로 받는다). */

@@ -283,6 +283,95 @@ bashKept ? ok("⑤ 다른 matcher 의 동일 스크립트 항목 보존") : bad(
   rmSync(box, { recursive: true, force: true });
 }
 
+// ⑯ ★ #6053(2026-12-21 실측) — 여럿이 쓰는 컴퓨터의 세션은 구성원별 CODEX_HOME 으로 뜬다(#6355). codex 는 그 폴더만 읽는데
+//   설치기는 늘 <HOME>/.codex 에만 써서, 그 구성원의 codex 세션이 라이블리 MCP · 훅 없이 떴다(«No MCP servers configured yet»).
+//   (a) CODEX_HOME 을 주면 **그 폴더의** config.toml 에 배선하고(있던 설정 줄은 지키고) <HOME>/.codex 는 만들지 않는다.
+//   (b) LIVELY_HOME(샌드박스) 밖의 CODEX_HOME 은 상속된 실 홈이다 — 무접촉, <HOME>/.codex 에 쓴다(⑬ 과 같은 계약).
+{
+  const { cpSync, existsSync } = await import("node:fs");
+  const { execFileSync, spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const HERE = join(fileURLToPath(import.meta.url), "..");
+  const box = mkdtempSync(join(tmpdir(), "ui-codex-home-"));
+  const bundle = join(box, "bundle");
+  mkdirSync(join(bundle, ".claude", "hooks"), { recursive: true });
+  cpSync(join(HERE, "..", "hooks"), join(bundle, ".claude", "hooks"), { recursive: true });
+  cpSync(HERE, join(bundle, "setup"), { recursive: true });
+  const tables = (p) => (existsSync(p) ? (readFileSync(p, "utf8").match(/^\[mcp_servers\.lively\]\r?$/gm) || []).length : 0);
+  const install = (home, codexHome) => execFileSync(process.execPath,
+    [join(bundle, "setup", "user-install.mjs"), "--harness", "codex", "--clone-root", bundle],
+    { env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: codexHome }, stdio: "ignore" });
+
+  // (a) 구성원 홈(샌드박스 안) — 세션을 띄우는 쪽이 만든 한 줄짜리 설정이 이미 있다
+  const homeA = join(box, "home-a");
+  const member = join(homeA, ".lively", "profiles", "shared-ai", "k", "codex");
+  mkdirSync(member, { recursive: true });
+  const SEED = 'cli_auth_credentials_store = "file"\n';
+  writeFileSync(join(member, "config.toml"), SEED);
+  install(homeA, member);
+  const cfgA = readFileSync(join(member, "config.toml"), "utf8");
+  tables(join(member, "config.toml")) === 1 && cfgA.startsWith(SEED) && !existsSync(join(homeA, ".codex", "config.toml"))
+    ? ok("⑯a ★ CODEX_HOME(구성원 홈)의 config.toml 에 배선 · 있던 설정 줄 보존 · <HOME>/.codex 는 안 만든다")
+    : bad("⑯a ★ CODEX_HOME 에 배선이 안 갔다", `memberTables=${tables(join(member, "config.toml"))} seedKept=${cfgA.startsWith(SEED)} hostCreated=${existsSync(join(homeA, ".codex", "config.toml"))}`);
+  // 구성원 홈의 설정 백업은 그 홈 안에 둔다 — ~/.lively/backups 의 같은 이름(이 컴퓨터 원래 설정의 백업)을 덮지 않는다
+  const bkMember = join(member, ".lively-backups", "config.toml.codex.orig");
+  const bkShared = join(homeA, ".lively", "backups", "config.toml.codex.orig");
+  existsSync(bkMember) && readFileSync(bkMember, "utf8") === SEED && !existsSync(bkShared)
+    ? ok("⑯a2 구성원 홈의 config.toml 백업은 그 홈 안에 — 기본 홈 백업 자리와 섞이지 않는다")
+    : bad("⑯a2 구성원 홈 백업 자리", `inMember=${existsSync(bkMember)} inShared=${existsSync(bkShared)}`);
+  // 다시 돌려도 관리 블록은 하나다(멱등)
+  install(homeA, member);
+  const againA = readFileSync(join(member, "config.toml"), "utf8");
+  tables(join(member, "config.toml")) === 1 && againA.startsWith(SEED)
+    ? ok("⑯a3 다시 돌려도 [mcp_servers.lively] 는 하나 · 설정 줄 보존(멱등)")
+    : bad("⑯a3 재실행 멱등", `tables=${tables(join(member, "config.toml"))} seedKept=${againA.startsWith(SEED)}`);
+
+  // (b) 샌드박스 밖 CODEX_HOME — 상속된 실 홈 흉내
+  const homeB = join(box, "home-b");
+  const decoy = join(box, "real-codex-home");
+  mkdirSync(homeB, { recursive: true }); mkdirSync(decoy, { recursive: true });
+  writeFileSync(join(decoy, "config.toml"), SEED);
+  install(homeB, decoy);
+  const decoyAfter = readFileSync(join(decoy, "config.toml"), "utf8");
+  decoyAfter === SEED && !existsSync(join(decoy, ".lively-backups")) && tables(join(homeB, ".codex", "config.toml")) === 1
+    ? ok("⑯b ★ LIVELY_HOME 밖 CODEX_HOME(실 홈) 무접촉 · 샌드박스 <HOME>/.codex 에 배선")
+    : bad("⑯b ★ 샌드박스 밖 CODEX_HOME 누수", `decoyChanged=${decoyAfter !== SEED} sbTables=${tables(join(homeB, ".codex", "config.toml"))}`);
+
+  // (c) 제거기는 설치기가 쓴 **그 폴더**에서 걷는다 — CODEX_HOME 으로 깐 배선이 남으면 codex 가 없는 서버를 계속 부른다.
+  //     (구성원 홈을 ~/.lively 밖에 둔다 — 마지막 하네스가 걷히면 제거기가 ~/.lively 를 통째로 지워 결과를 가린다.)
+  const uninstall = (home, codexHome) => spawnSync(process.execPath,
+    [join(bundle, "setup", "user-uninstall.mjs"), "--harness", "codex", "--yes"],
+    { env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: codexHome }, encoding: "utf8" });
+  const homeC = join(box, "home-c");
+  const memberC = join(homeC, "member-codex");
+  mkdirSync(memberC, { recursive: true });
+  writeFileSync(join(memberC, "config.toml"), SEED);
+  install(homeC, memberC);
+  const wiredC = tables(join(memberC, "config.toml"));
+  const rc = uninstall(homeC, memberC);
+  const afterC = existsSync(join(memberC, "config.toml")) ? readFileSync(join(memberC, "config.toml"), "utf8") : "";
+  wiredC === 1 && rc.status === 0 && !/lively-managed|mcp_servers\.lively/.test(afterC) && afterC.includes(SEED.trim())
+    ? ok("⑯c ★ 제거 라운드트립 — CODEX_HOME 의 관리 블록만 걷고 있던 설정 줄은 남긴다")
+    : bad("⑯c ★ CODEX_HOME 제거 라운드트립", `wired=${wiredC} exit=${rc.status} left=${/lively-managed|mcp_servers\.lively/.test(afterC)} seedKept=${afterC.includes(SEED.trim())}`);
+  existsSync(join(memberC, ".lively-backups", "config.toml.codex.uninstall.bak")) && !existsSync(join(homeC, ".lively", "backups", "config.toml.codex.uninstall.bak"))
+    ? ok("⑯c2 제거 전 백업도 그 홈 안에 둔다")
+    : bad("⑯c2 제거 백업 자리", `inMember=${existsSync(join(memberC, ".lively-backups", "config.toml.codex.uninstall.bak"))}`);
+
+  // (d) 샌드박스 밖 CODEX_HOME 은 제거기도 건드리지 않는다 — 거기 관리 블록이 있어도(실 홈) 그대로, 샌드박스 <HOME>/.codex 만 걷는다.
+  const homeD = join(box, "home-d");
+  const decoyD = join(box, "real-codex-home-d");
+  mkdirSync(homeD, { recursive: true }); mkdirSync(decoyD, { recursive: true });
+  install(homeD, decoyD);
+  const WIRED = readFileSync(join(homeD, ".codex", "config.toml"), "utf8");
+  writeFileSync(join(decoyD, "config.toml"), WIRED);
+  const rd = uninstall(homeD, decoyD);
+  const sbAfter = existsSync(join(homeD, ".codex", "config.toml")) ? readFileSync(join(homeD, ".codex", "config.toml"), "utf8") : "";
+  rd.status === 0 && /mcp_servers\.lively/.test(WIRED) && readFileSync(join(decoyD, "config.toml"), "utf8") === WIRED && !/mcp_servers\.lively/.test(sbAfter)
+    ? ok("⑯d ★ LIVELY_HOME 밖 CODEX_HOME(실 홈)은 제거기도 무접촉 · 샌드박스 <HOME>/.codex 만 걷는다")
+    : bad("⑯d ★ 제거기 샌드박스 누수", `exit=${rd.status} decoyChanged=${readFileSync(join(decoyD, "config.toml"), "utf8") !== WIRED} sbLeft=${/mcp_servers\.lively/.test(sbAfter)}`);
+  rmSync(box, { recursive: true, force: true });
+}
+
 rmSync(SANDBOX, { recursive: true, force: true });
 console.log(`user-install tests: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
 if (fail) process.exit(1);

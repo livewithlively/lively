@@ -128,13 +128,13 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     summary: "Claude 에 연결해 둔 슬랙·지메일·노션으로 자료를 모읍니다.",
     description: "구성원이 Claude 에 이미 연결해 둔 앱(슬랙·지메일·노션)으로 자료를 모은다 — 사람이 그 길을 골랐거나, 이미 Claude 에 연결해 둔 앱이거나, 라이블리 앱 길이 준비 중일 때. 트리거 «Claude 커넥터로 모아 줘» / «Claude 에 연결된 앱으로 모아 줘».",
   },
-  // (#5999) 또 하나의 «길» — 구성원의 ChatGPT 계정에 앱을 연결해 둔다(지금은 지메일 · 연결까지만 — 모으는 실행은 아직 없다).
+  // 구성원의 ChatGPT 계정에 지메일을 연결하고, 읽을 수 있는 워크스페이스에서 수집을 켠다.
   //  가져오기 상세의 [ChatGPT 로 연결] 이 «liv-connect 스킬로 ○○을 ChatGPT 로 연결해 줘» 로 부르면 앱 스킬의 «길 고르기» 가 여기로 넘긴다.
   //  길은 출시 스위치가 켜진 워크스페이스에만 나가지만 스킬은 모두에게 간다(잠긴 스킬은 스위치를 모른다) — 길이 없으면 본문 0절이 그렇게 말하고 돌아간다.
   {
     id: "liv-connect-chatgpt", source: "chatgpt-connector", label: "ChatGPT 에 앱 연결하기",
-    summary: "내 ChatGPT 계정에 지메일을 연결해 둡니다(모으기는 준비 중).",
-    description: "구성원의 ChatGPT 계정에 앱(지금은 지메일)을 연결해 둔다 — 연결까지만 하고 수집은 아직 시작되지 않는다. 사람이 그 길을 골랐을 때만. 트리거 «ChatGPT 로 연결해 줘» / «ChatGPT 에 지메일 연결».",
+    summary: "내 ChatGPT 계정으로 지메일 · 슬랙을 연결하고 모읍니다.",
+    description: "구성원의 ChatGPT 계정에 지메일이나 슬랙을 연결한다. 서버가 수집을 허용하면 같은 계정으로 모을 메일함 · 대화를 확인하고 처음 수집을 시작한다. 트리거 «ChatGPT 로 연결해 줘» / «ChatGPT 에 지메일 연결» / «ChatGPT 에 슬랙 연결».",
   },
 ];
 

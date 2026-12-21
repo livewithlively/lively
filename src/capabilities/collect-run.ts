@@ -10,15 +10,17 @@ import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http/rest-util.js";
 import { readCollectRun, startCollectRun } from "../terminal/collect-run.js";
+import { directCollectionAvailable } from "../terminal/direct-collect-seat.js";
 import { collectRunStats } from "../org/collect/run-log.js";
 import { waitForCollectRun } from "../org/collect/run-wait.js";
-import { getCollectSessionPolicyView, setCollectSessionPolicy } from "../org/store/runtime-config.js";
+import { getClaudeCollectRunner, getCollectSessionPolicyView, setClaudeCollectRunner, setCollectSessionPolicy } from "../org/store/runtime-config.js";
 import {
   DEFAULT_COLLECT_SESSION_POLICY, COLLECT_MEM_MAX_MB_MIN, COLLECT_MEM_REQUEST_MB_MIN, COLLECT_MEM_MB_MAX,
   normalizeCollectSessionPolicy, type CollectSessionPolicyPatch,
 } from "../sessions/session-memory-policy.js";
 
 const startInput = {
+  provider: z.enum(["claude", "chatgpt"]).optional().describe("어느 중앙 AI 계정에 연결된 앱을 읽을지 선택한다. 생략하면 Claude. ChatGPT는 지메일·슬랙의 목록·수집을 모델 없이 직접 호출한다"),
   mode: z.enum(["probe", "listing", "collect"]).optional().describe(
     "실행 종류 — probe(기본, 점검: 앱마다 읽기 도구를 작게 한 번) · listing(그 사람 커넥터로 볼 수 있는 대화·페이지·메일함 목록을 훑어 " +
     "수집 단위 표에 «볼 수 있는 구성원» 으로 올린다 — 새 단위는 후보) · collect(그 사람이 지금 담당인 수집 중 단위를 읽어 자료로 넣고 읽은 위치를 옮긴다). " +
@@ -44,18 +46,17 @@ const optInt = (v: unknown): number | undefined => {
 
 const collectRunStart: Capability = {
   name: "collect_claude_run",
-  title: "수집 실행 띄우기(내 Claude 커넥터)",
+  title: "수집 실행 띄우기(내 AI 계정)",
   description:
-    "내 Claude 로그인으로 claude.ai 커넥터(Slack·Notion·Gmail 등)를 읽는 수집 실행을 한 판 띄운다(#4213 T11). " +
-    "매니지드에서는 내 홈이 붙은 작은 세션 컨테이너에서 `claude -p` 가 돌고, 끝나면 그 세션이 내려간다. " +
-    "도구는 허락한 커넥터의 **읽기 도구만** 부를 수 있고(쓰기·보내기는 훅이 막는다), 결과 원문은 훅이 내 홈의 실행 폴더에 그대로 남긴다. " +
+    "내 중앙 AI 계정에 연결한 앱을 읽는 수집 실행을 한 판 띄운다. provider를 생략하면 Claude(Slack·Notion·Gmail), chatgpt면 Gmail·Slack이다. " +
+    "모델 없이 부르는 직접 수집은 ChatGPT(지메일·슬랙)와 워크스페이스에서 직접 읽기를 고른 Claude에서 허용된 읽기 도구를 부른다. Claude의 기존 실행도 읽기만 허용한다. " +
     "바로 run_id 를 돌려준다 — 상태는 collect_claude_run_get. 한 사람에 한 번에 하나. " +
     "mode listing(app 필수)은 볼 수 있는 대화·페이지·메일함 목록을 수집 단위 표에 올리고, mode collect 는 지금 담당인 단위를 읽어 자료로 넣는다. " +
     "이미 자료가 모인 비공개 단위(공개범위가 «모두» 가 아닌 단위 · 메일함 제외)는 목록만으로 열리지 않고 «확인 대기» 로 남는다 — 다음 mode collect " +
     "판이 작은 확인 읽기(가장 새로 저장된 글과 같은 글을 내 커넥터로 읽어 오는지)로 확인한다. 맡은 단위가 없어도 확인할 것이 있으면 판을 띄운다. " +
     "내가 가져오기에서 그 앱의 «내 Claude 계정으로 모으기» 를 꺼 두었으면(me_connect_route_set) 그 앱의 목록 실행 · 그 앱을 정한 수집 실행은 409 로 거절된다 — " +
     "대신 켜지 말고 그 사실을 알린다(앱을 정하지 않은 수집 실행은 꺼 둔 앱의 단위만 빼고 돈다). " +
-    "REST 등가: POST /api/ui/collect/claude-runs {mode?, app?, due_only?, apps?, prompt?, model?, max_turns?, timeout_sec?}.",
+    "REST 등가: POST /api/ui/collect/claude-runs {provider?, mode?, app?, due_only?, apps?, prompt?, model?, max_turns?, timeout_sec?}.",
   scope: "memory",
   input: startInput,
   mutates: true,
@@ -66,7 +67,9 @@ const collectRunStart: Capability = {
         const b = (req.body ?? {}) as Record<string, unknown>;
         if (b.apps != null && !Array.isArray(b.apps)) throw new HttpError(400, "apps 는 앱 이름 배열이어야 합니다");
         if (b.mode != null && !["probe", "listing", "collect"].includes(String(b.mode))) throw new HttpError(400, "mode 는 probe · listing · collect 가운데 하나입니다");
+        if (b.provider != null && b.provider !== "claude" && b.provider !== "chatgpt") throw new HttpError(400, "provider는 claude 또는 chatgpt여야 합니다");
         return {
+          provider: b.provider ?? undefined,
           mode: b.mode == null || b.mode === "" ? undefined : String(b.mode) as "probe" | "listing" | "collect",
           app: b.app == null || b.app === "" ? undefined : String(b.app).slice(0, 32),
           due_only: b.due_only == null ? undefined : b.due_only === true || b.due_only === "true",
@@ -80,7 +83,7 @@ const collectRunStart: Capability = {
   },
   handler: async (input: StartInput, user: LivelyUser) => {
     const r = await startCollectRun(user, {
-      mode: input.mode, app: input.app, dueOnly: input.due_only,
+      provider: input.provider, mode: input.mode, app: input.app, dueOnly: input.due_only,
       apps: input.apps, prompt: input.prompt, model: input.model, maxTurns: input.max_turns, timeoutSec: input.timeout_sec,
     });
     return { ok: true, run_id: r.runId, session_id: r.sessionId, mode: r.mode, model: r.model, apps: r.apps, timeout_sec: r.timeoutSec, ...(r.units != null ? { units: r.units } : {}) };
@@ -152,7 +155,7 @@ const collectRunStatsCap: Capability = {
   description:
     "Claude 커넥터 수집 실행(collect_claude_run)의 지표 — 기간 안 실행 수 · 실패율 · 실패 사유별 건수 · 최고 메모리(중앙값·상위 25%·상위 5%·최대) · " +
     "상한의 90% 를 넘은 실행 · 메모리 탓일 수 있는 실패(강제 종료·끝 신호 없이 사라짐) · 걸린 시간 · 비용 · 날짜별 추이 · 최근 실행 목록, " +
-    "그리고 지금 수집 세션 크기(상한·예약)와 그 출처 · 표본 10회 이상이면 크기 추천. 크기는 collect_session_policy_set 으로 바꾼다. " +
+    "그리고 지금 수집 세션 크기(상한·예약)와 그 출처 · 표본 10회 이상이면 크기 추천 · Claude 수집 방식(runner.value = model · direct). 크기와 방식은 collect_session_policy_set 으로 바꾼다. " +
     "원문·결과 문장은 싣지 않는다. 관리자만. REST 등가: GET /api/ui/collect/claude-run-stats?days=&tz=&recent=.",
   scope: "admin",
   input: statsInput,
@@ -173,13 +176,16 @@ const collectRunStatsCap: Capability = {
     const tz = tzOf(input.tz);
     const until = new Date();
     const since = new Date(until.getTime() - days * 86400_000);
-    const [{ stats, recent, truncated }, policy] = await Promise.all([
+    const [{ stats, recent, truncated }, policy, runner] = await Promise.all([
       collectRunStats({ since, until, tz, recent: input.recent ?? 50 }),
       getCollectSessionPolicyView(),
+      getClaudeCollectRunner(),
     ]);
     return {
       window: { since: since.toISOString(), until: until.toISOString(), days, tz },
       policy: { ...policy, defaults: DEFAULT_COLLECT_SESSION_POLICY, bounds: POLICY_BOUNDS },
+      //  (#6533) Claude 로 모으는 방법(화면의 «수집 방식» 칸) · 이 서버에 직접 부르기를 돌릴 자리가 있나.
+      runner: { value: runner, can_direct: directCollectionAvailable() },
       stats, recent, truncated,
     };
   },
@@ -188,6 +194,7 @@ const collectRunStatsCap: Capability = {
 const POLICY_BOUNDS = { max_mb_min: COLLECT_MEM_MAX_MB_MIN, request_mb_min: COLLECT_MEM_REQUEST_MB_MIN, max: COLLECT_MEM_MB_MAX };
 
 const policyInput = {
+  runner: z.enum(["model", "direct"]).optional().describe("Claude 목록·수집 실행 방식. model은 기존 방식, direct는 읽기 도구 직접 호출. 크기 변경과 별도로 설정한다"),
   max_mb: z.number().int().min(COLLECT_MEM_MAX_MB_MIN).max(COLLECT_MEM_MB_MAX).optional().describe("수집 세션 상한(MB) — 넘으면 그 실행이 메모리 초과로 끝난다. 기본 1024"),
   request_mb: z.number().int().min(COLLECT_MEM_REQUEST_MB_MIN).max(COLLECT_MEM_MB_MAX).optional().describe("수집 세션 배치 예약치(MB) — 노드에 앉힐 때 차지하는 것으로 치는 양. 상한 이하. 기본 640"),
   reset: z.boolean().optional().describe("true 면 저장값을 비워 기본값으로 되돌린다(max_mb·request_mb 와 함께 주지 않는다)"),
@@ -204,12 +211,13 @@ function policyMb(v: unknown, field: string, min: number): number | undefined {
 
 const collectSessionPolicySet: Capability = {
   name: "collect_session_policy_set",
-  title: "수집 세션 크기 저장",
+  title: "수집 세션 설정 저장",
   description:
     "Claude 커넥터 수집 실행(collect_claude_run)이 띄우는 작은 세션의 상한·예약(MB)을 저장한다(#4213 T11). 다음 수집 실행부터 쓴다. " +
     "범위: 상한 256~8192 · 예약 128~8192 · 예약 ≤ 상한(어기면 400). 한 칸만 주면 다른 칸은 지금 값을 둔다. reset:true 는 저장값을 비워 기본값(1024/640, " +
     ".env 시드가 있으면 그 값)으로 되돌린다. 일반 세션 메모리 정책과 따로다. 판단 근거는 collect_claude_run_stats(실패율·최고 메모리·추천). 관리자만. " +
-    "REST 등가: POST /api/ui/collect/session-policy {max_mb?, request_mb?, reset?}.",
+    "runner를 주면 Claude 수집 방식을 저장한다(model = 모델이 도구를 부름 · direct = 모델 없이 커넥터 도구를 직접 부름 — 셀프호스트 · 매니지드). 크기 설정은 별도로 바꾼다. " +
+    "REST 등가: POST /api/ui/collect/session-policy {runner?, max_mb?, request_mb?, reset?}.",
   scope: "admin",
   input: policyInput,
   mutates: true,
@@ -219,11 +227,18 @@ const collectSessionPolicySet: Capability = {
       parse: (req) => {
         const b = (req.body ?? {}) as Record<string, unknown>;
         if (b.reset != null && typeof b.reset !== "boolean") throw new HttpError(400, "reset 은 true/false 여야 합니다");
-        return { max_mb: b.max_mb as number | undefined, request_mb: b.request_mb as number | undefined, reset: b.reset as boolean | undefined };
+        if (b.runner != null && b.runner !== "model" && b.runner !== "direct") throw new HttpError(400, "runner는 model 또는 direct여야 합니다");
+        return { runner: b.runner ?? undefined, max_mb: b.max_mb as number | undefined, request_mb: b.request_mb as number | undefined, reset: b.reset as boolean | undefined };
       } }],
   },
   handler: async (input: PolicyInput, user: LivelyUser, ctx?: { source?: string }) => {
     const actor = String(user.userId || user.email || "") || undefined;
+    if (input.runner) {
+      if (input.max_mb != null || input.request_mb != null || input.reset) throw new HttpError(400, "수집 방식과 세션 크기는 따로 설정해 주세요");
+      if (input.runner === "direct" && !directCollectionAvailable()) throw new HttpError(403, "직접 수집을 실행할 자리가 없습니다");
+      await setClaudeCollectRunner(input.runner, { actor, source: ctx?.source ?? "web" });
+      return { ok: true, runner: await getClaudeCollectRunner(), policy: await getCollectSessionPolicyView() };
+    }
     if (input.reset === true) {
       if (input.max_mb != null || input.request_mb != null) throw new HttpError(400, "reset 과 크기 값을 함께 줄 수 없습니다");
       await setCollectSessionPolicy(null, { actor, source: ctx?.source ?? "web" });

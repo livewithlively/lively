@@ -14,6 +14,7 @@ import { agentChangeEffect, effectiveRequesters, normalizeRequesters, normalizeW
 import { audienceOf, exposureOf, workspacePeople } from "./exposure.js";
 import { identitySummary } from "./agent-member.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
+import { isDefaultAgent } from "./default-agent.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -484,7 +485,9 @@ export function registerReads(def: Def): void {
 
   def('agent_list', R, async (q, c) => {
     const out: Row[] = [];
-    for (const a of await q.all(`SELECT * FROM agent ORDER BY id`)) {
+    //  기본 에이전트(#6666)를 맨 앞에 — 따로 고르지 않은 대화가 가는 곳이다. 어느 것인가는 이름이 아니라 agent_default 가 정한다.
+    const defaultId = num(await readOr(q, 'default_agent', async () => (await q.one(`SELECT agent_id FROM agent_default WHERE id = 1`))?.agent_id ?? null, () => null));
+    for (const a of await q.all(`SELECT * FROM agent ORDER BY (id = $1::bigint) DESC NULLS LAST, id`, [defaultId])) {
       const goals: Row[] = [];
       for (const g of await q.all(`SELECT * FROM goal g WHERE g.agent_id=$1 AND g.status IN ('proposed','agreed','active') AND ${visSql(c, 'goal', 'g', 2)} ORDER BY g.id`, [a.id, c.member])) {
         const v = await goalView(q, c, g, { tail: 8 });
@@ -495,7 +498,7 @@ export function registerReads(def: Def): void {
       const last = lastRow ? { note: (await canSeeChange(q, c, lastRow)) ? lastRow.note : hiddenNote(lastRow.kind), released_at: lastRow.released_at } : null;
       const d = await q.one(`SELECT d.id, d.title, d.status FROM decision d WHERE d.agent_id=$1 AND d.status <> 'draft' AND ${goalVis(c, 'd', 2)} ORDER BY d.id DESC LIMIT 1`, [a.id, c.member]);
       const run = (await runsOfAgent(q, a, 1))[0] ?? null;
-      out.push({ key: a.key, name: a.name, stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, goals, waiting_on_humans: waiting,
+      out.push({ key: a.key, name: a.name, default: defaultId !== null && Number(a.id) === defaultId, stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, goals, waiting_on_humans: waiting,
         last_change: last ? { note: last.note, at: day(last.released_at) } : null, last_decision: d,
         last_run: run ? { id: run.id, label: run.label, status: run.status, at: run.at } : null, routines: Array.isArray(a.routines) ? a.routines.length : 0 });
     }
@@ -749,7 +752,10 @@ export function registerReads(def: Def): void {
     //  #5827 1단계 — 에이전트는 자기 신원(구성원)으로 일한다. 설정에는 요청 관계(정하기 전이면 «모두 + 돌리던 앱») · 신원의 권한 요약 · 게이트웨이 도구 전체의 손발 후보를 싣는다.
     //   «돌리는 앱» · 책임자 동의는 없어졌다(에이전트는 책임자 이름으로 돌지 않는다).
     const memberId: string | null = await viewMember(c, a);
+    //  #6666 — 기본 에이전트는 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다(켜고 끈다). 지금 무엇이 거기 드는지 이름으로 보인다.
+    const base = await (await import('./default-agent.js')).readDefaultAgent(), isBase = base?.id === Number(a.id);
     const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools : null,
+      like_member: isBase ? base!.likeMember : null, member_tools: isBase && memberId ? await (await import('./member-tools.js')).memberToolsView(memberId) : null,
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
       requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),
       tool_choices: await agentToolChoices(),
@@ -763,7 +769,7 @@ export function registerReads(def: Def): void {
     //  보는 사람이 이 에이전트에게 일을 맡길 수 있나(피드백 · 요청) — 화면이 피드백 칸을 보일지 정한다(서버도 같은 판정으로 막는다 — tools-write feedback_add).
     const viewerTeams = c.member ? (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id)) : [];
     const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));
-    return { agent: { key: a.key, name: a.name, stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
+    return { agent: { key: a.key, name: a.name, default: await isDefaultAgent(q, a.id), stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
       goals, waiting, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
       spec, runs: await runsOfAgent(q, a, 20), feedback: await feedbackOf(q, Number(a.id), 30), viewer_may_request: viewerMayRequest };
   });

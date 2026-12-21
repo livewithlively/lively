@@ -103,6 +103,7 @@ test("R5 일곱 개를 다 가진 사람은 전부 된다", () => {
 
 test("R6 넓어지는 자리는 이 표가 전부다", () => {
   // 옛 scope A 의 기능이, A 없이 B 만 가진 사람에게 새로 열리는 수. 키 = «A←B».
+  // #6685 session_resources도 맥락 권한을 쓰며 세션 소유자·실행 토큰을 별도로 확인한다.
   const widened: Record<string, number> = {};
   for (const c of scoped) {
     for (const other of SCOPES) {
@@ -176,7 +177,7 @@ test("R8 역할이 여는 것", () => {
   ]);
   assert.deepEqual(names(TEAM_EDITS.map(cap).filter((c) => !allows(member, need(c)))), [], "팀 편집은 구성원 역할에게도 표로는 열려 있다");
   assert.deepEqual(names(gained), [   // 하네스 설정 보기 — 무엇이 깔려 있는지는 구성원도 본다
-    "org_asset_members", "org_asset_prefs", "org_harness_assets", "org_hooks", "org_http_tool_presets", "org_tools",
+    "org_asset_members", "org_asset_prefs", "org_harness_assets", "org_harness_rules", "org_hooks", "org_http_tool_presets", "org_tools",
   ]);
 });
 
@@ -202,7 +203,7 @@ function newAllowsNeed(scopes: readonly string[], n: Need | null): boolean {
 // 넓어지는 쌍마다 새로 열리는 기능 수 — 표를 고쳐 이 수가 바뀌면 «누구에게 무엇이 더 열리는가» 가 바뀐 것이다.
 const EXPECTED_WIDENED: Record<string, number> = {
   "context←memory": 39,   // context 의 맥락 34 + 수집 설정 조회 1(member_ai_connectors) + 팀 편집 4(«맥락» 고치기 — 팀이 권한 단위인 조직에서는 핸들러가 관리자만 받는다)
-  "memory←context": 212,  // memory 의 맥락 전부(#5827 동적 설정 — 피드백 · 회사 목표 · 지금 깨우기 셋 · 1단계 노출 경고 하나 · 2단계 바깥 앱 쓰기 · 채널 목록 둘 · 4단계 세션 에이전트 셋이 더해졌다 · #5975 계획 도구 열 · 옮겨 적기 하나 · #5918 슬랙에서 가져오기 읽기 하나 · #6081 슬랙 맞추기 하나 · #6183 자동 소환 v2 나중 전달 하나 — knowledge_recall 과 같은 자리 · #6183 자동 소환 품질 도구 하나 — knowledge_recall_quality, 숫자만)
+  "memory←context": 226,  // memory 의 맥락 전부(#6666 에이전트의 권한 요청 · 판정 · 거두기 · 내 권한 쓰게 하기 · 받는 자산 · 실행 계정 열하나 — 누가 되는지는 핸들러가 본다 · #5827 동적 설정 — 피드백 · 회사 목표 · 지금 깨우기 셋 · 1단계 노출 경고 하나 · 2단계 바깥 앱 쓰기 · 채널 목록 둘 · 4단계 세션 에이전트 셋이 더해졌다 · #5975 계획 도구 열 · 옮겨 적기 하나 · #5918 슬랙에서 가져오기 읽기 하나 · #6081 슬랙 맞추기 하나 · #6183 자동 소환 v2 나중 전달 하나 — knowledge_recall 과 같은 자리 · #6183 자동 소환 품질 도구 하나 — knowledge_recall_quality, 숫자만 · #6667 도는 에이전트가 대화의 사람에게 묻기 하나 — 실행 토큰만)
   "context←code": 13,     // 레포 등록부 조회 4 + 위탁 · 에이전트 작업 9
   "code←context": 12,     // code 의 기능 전부(레포 판 읽기 5 + 프리뷰 · 브로커 7)
 };

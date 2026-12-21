@@ -117,13 +117,14 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     //  #5827 에이전트 실행 — 지시 · 도구 · 리듬은 에이전트 기록(코어)의 설정에서 짓는다(앱 판을 올리지 않는다). 기본 기록 도구는 세션에 싣는 기록 도구 전부.
     jobRecordAgent: async (jobId) => (await import("../agent-jobs/store.js")).agentJobRecordAgent(jobId),
     agentRun: async (key, o) => {
-      const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
+      const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }, { recordToolsHere }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js"), import("../v6/record/enabled.js")]);
       const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null, ...(o.bridge ? { bridge: o.bridge } : {}) });
-      return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null, timeoutMin: p.routine?.timeout_min ?? null,
+      return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...await recordToolsHere(RECORD_MCP_TOOL_NAMES), ...p.assignedTools], routine: p.routine?.key ?? null, timeoutMin: p.routine?.timeout_min ?? null,
         feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions,
         //  #5827 1단계 — 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 허용 목록 안으로 좁힌다(submitRun).
         memberId: p.memberId, toolFilter: p.memberId ? [...await agentToolNames(RECORD_MCP_TOOL_NAMES)] : null };
     },
+    agentAccount: async (q) => (await (await import("../agent-runtime/live.js")).agentAccounts()).judge(q),
     //  #5827 1단계 — 실행에 박힌 에이전트 · 그 책임자(칸이 아직 없으면 null — 롤 창).
     //   박힌 에이전트 읽기는 실패하면 던진다(이어받기를 막는 판정이라 못 읽은 채 열지 않는다) — 칸이 없는 롤 창은 to_jsonb 가 null 을 준다.
     runRecordAgent: async (runId) => {
@@ -231,7 +232,7 @@ export async function resumeTargetOf(jobId: number, o: { subscriptionTranscripts
   if (!j.conversation_id) return { ...base, resumable: false, why: "그 작업에 대화가 남지 않았습니다 — 하네스가 대화를 시작하기 전에 끝났습니다" };
   const { bundledTranscript } = await import("../agent-jobs/service.js");
   const subscriptionTranscripts = o.subscriptionTranscripts ?? (j.account_kind === "subscription" && (await (await import("../agent-jobs/surface.js")).jobSurface()).subscriptionTranscripts);
-  const bundled = bundledTranscript(j.account_kind, { subscriptionTranscripts });
+  const bundled = bundledTranscript(j.account_kind, { subscriptionTranscripts }, j.homeless === true);
   if (bundled && (await store.agentJobTranscriptConv(j.id)) !== j.conversation_id) {
     return { ...base, resumable: false, why: "작업의 대화 기록이 없습니다 — 게이트웨이는 끝난 뒤 transcript_keep_days 동안만 두고, 이 기능 전에 끝난 작업 · 기록이 상한을 넘은 작업은 남지 않습니다" };
   }

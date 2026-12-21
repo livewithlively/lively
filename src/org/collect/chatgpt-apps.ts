@@ -28,7 +28,8 @@ export interface ChatgptWorkApp {
 
 /** ChatGPT 앱 id → 업무 앱. 표에 없는 id 는 기록하지 않는다(머리말). 앱을 더할 때는 `app/list` 로 id 를 재서 넣는다 — 지어내지 않는다. */
 export const CHATGPT_WORK_APPS: Readonly<Record<string, ChatgptWorkApp>> = {
-  asdk_app_69a1d78e929881919bba0dbda1f6436d: { name: "Slack", key: "slack" },
+  //  installUrl 실측: 맥 codex-cli 0.178.0 `app/read {appIds:[<id>], includeTools:true}`(2026-12-21 · 읽기 전용 · 모델 실행 없음).
+  asdk_app_69a1d78e929881919bba0dbda1f6436d: { name: "Slack", key: "slack", installUrl: "https://chatgpt.com/apps/slack/asdk_app_69a1d78e929881919bba0dbda1f6436d" },
   asdk_app_69c18c28f1188191bf5b8445c4ab0a2e: { name: "Notion", key: "notion" },
   //  installUrl 실측: 맥 codex-cli 0.172.0 `app/read {appIds:[<id>], includeTools:false}`(2026-12-14 · 읽기 전용 · 모델 실행 없음).
   connector_2128aebfecb84f64a069897515042a44: { name: "Gmail", key: "gmail", installUrl: "https://chatgpt.com/apps/gmail/connector_2128aebfecb84f64a069897515042a44" },

@@ -87,6 +87,16 @@ export function verifyState(token: string): StatePayload {
   return payload;
 }
 
+/**
+ * 계정 서버가 중계해 준 완료의 state — 연결을 시작한 워크스페이스에서만 마칠 수 있다. 콜백을 직접 받는 길의 withConsentWorkspace 와 같은 판정이다.
+ *  중계로 마치는 함수(complete…Install)는 모두 verifyState 가 아니라 이것으로 읽는다(시험: oauth-consent-workspace.test).
+ */
+export function verifyRelayState(stateToken: string): StatePayload {
+  const p = verifyState(stateToken);
+  if ((p.w ?? null) !== (currentTenant()?.slug ?? null)) throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+  return p;
+}
+
 // ── 토큰 코덱 — OAuthTokens 는 통째로 암호화 secret 슬롯에 저장(meta 는 평문이라 토큰 금지). 비밀 아닌 만료/scope 만 meta 로. ──
 export function encodeTokenBlob(tokens: OAuthTokens): string { return JSON.stringify(tokens); }
 export function decodeTokenBlob(secret: string | null | undefined): OAuthTokens | null {
@@ -305,12 +315,19 @@ async function fireAppConnected(app: ConnectedApp, memberId: string, chooseRepos
 }
 
 // 설치 결과 → 금고. 유저 토큰 → 그 사람의 금고(A/B 어댑터가 읽는 슬롯). 봇 토큰 → 조직 슬롯(수집기 봇 모드가 읽는다, team_id 로 구분).
-async function saveSlackInstall(p: StatePayload, authKind: string, install: SlackInstall, actor?: string): Promise<void> {
+async function saveSlackInstall(p: Pick<StatePayload, "m" | "k">, authKind: string, install: SlackInstall, actor?: string): Promise<void> {
   const slots = slackInstallToSlots(install);
   await setMemberSecret(memberOwner(p.m), authKind, p.k, { secret: slots.user.secret, meta: slots.user.meta }, actor ?? "oauth");
   if (slots.bot) await setMemberSecret(GATEWAY_OWNER, SLACK_BOT_KIND, slots.bot.scopeKey, { secret: slots.bot.secret, meta: slots.bot.meta }, actor ?? "oauth");
   await fireAppConnected("slack", p.m);   // 직결 콜백 · 중계 완료 둘 다 이 함수로 온다(갱신 경로 없음)
 }
+/** 통합 설치의 개인 자료는 기존 슬랙 연결과 같은 저장 위치와 연결 알림을 사용한다. */
+export async function prepareSlackDataInstall(member: string): Promise<(install: SlackInstall) => Promise<void>> {
+  const srv = await loadProxyServer("slack");
+  if (!isSlackOAuthKind(srv.authKind)) throw new Error("슬랙 자료 연결 설정을 확인해 주세요.");
+  return install => saveSlackInstall({ m: member, k: srv.scopeKey }, srv.authKind, install, member);
+}
+
 async function finishSlackConsent(p: StatePayload, srv: { authKind: string }, code: string, redirectUrl: string, actor?: string): Promise<void> {
   const client = await loadOAuthClient(srv.authKind);
   if (!client?.client_id || !client.client_secret) throw new Error("Slack 앱 client 가 없어 토큰을 교환할 수 없습니다(연결 도중 설정이 지워졌습니다).");
@@ -504,7 +521,7 @@ async function finishNotionPublicConsent(p: StatePayload, code: string, actor?: 
  *  서명한 것이라 위조·만료·멤버 귀속을 여기서 검증한다(CP 는 통과만 시킨다). 노션 공개 통합 state 가 아니면 거부.
  */
 export async function completeNotionInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; workspace_id: string; workspace_name: string | null }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isNotionPublicServer(p.s)) throw new Error("이 state 는 노션 팀 자료 연결이 아닙니다");
   const install = parseNotionTokenResponse(tokenResponse);
   await saveNotionInstall(p, install, actor);
@@ -609,7 +626,7 @@ async function finishGoogleConsent(p: StatePayload, code: string, actor?: string
  *  위조·만료·멤버 귀속을 여기서 검증한다(CP 는 통과만 시킨다). 구글 직결 state 가 아니면 거부.
  */
 export async function completeGoogleInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; email: string | null }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isGoogleServer(p.s)) throw new Error("이 state 는 구글 연결이 아닙니다");
   const merged = mergeGoogleTokens(await loadGoogleInstall(p.m), parseGoogleTokenResponse(tokenResponse));
   await saveGoogleInstall(p.m, merged, actor);
@@ -773,7 +790,7 @@ async function finishMicrosoftConsent(p: StatePayload, code: string, actor?: str
 }
 /** 릴레이 완료(#4211) — CP 가 Microsoft 와 교환한 토큰 응답 원문. state 검증·귀속·병합은 여기서(CP 는 통과만). */
 export async function completeMicrosoftInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; email: string | null; account_type: string | null }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isMicrosoftServer(p.s)) throw new Error("이 state 는 Outlook 연결이 아닙니다");
   const saved = await saveMicrosoftInstall(p.m, parseMicrosoftTokenResponse(tokenResponse), actor ?? "cp-relay");
   return { ok: true, memberId: p.m, email: saved.email, account_type: (microsoftInstallToSlot(saved).meta.account_type as string | null) ?? null };
@@ -791,7 +808,7 @@ export async function completeMicrosoftInstall(stateToken: string, tokenResponse
 export async function completeGithubAppInstall(
   stateToken: string, tokenResponse: unknown, installationId: string | null, actor?: string,
 ): Promise<{ ok: true; memberId: string; saved: { token: boolean; installation: boolean } }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isGithubAppServer(p.s)) throw new Error("이 state 는 GitHub 연결이 아닙니다");
   // 설치만 하고 돌아온 콜백으로는 계정 연결도 수집도 시작할 수 없다.
   if (!tokenResponse) throw new Error("깃허브 계정 사용 승인이 필요합니다.");
@@ -811,7 +828,7 @@ export async function completeGithubAppInstall(
 
 /** 릴레이 완료(#2247) — CP 가 Linear 와 교환한 토큰 응답 원문. state 검증·귀속은 여기서. */
 export async function completeLinearAppInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isLinearAppServer(p.s)) throw new Error("이 state 는 Linear 연결이 아닙니다");
   await saveLinearAppInstall(p.m, parseLinearTokenResponse(tokenResponse), actor);
   return { ok: true, memberId: p.m };
@@ -822,7 +839,7 @@ export async function completeLinearAppInstall(stateToken: string, tokenResponse
  *  위조·만료·멤버 귀속을 여기서 검증한다(CP 는 통과만 시킨다). 슬랙 직결 서버가 아니면 거부.
  */
 export async function completeSlackInstall(stateToken: string, access: unknown, actor?: string): Promise<{ ok: true; memberId: string; serverName: string; team_id: string | null }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   const srv = await loadProxyServer(p.s);
   if (!isSlackOAuthKind(srv.authKind)) throw new Error(`'${p.s}' 는 슬랙 연결 창구가 아닙니다`);
   const install = parseSlackAccessResponse(access);

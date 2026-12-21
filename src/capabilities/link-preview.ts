@@ -1,19 +1,19 @@
 // 링크 미리보기(#4769) — 앱 화면이 붙인 링크의 제목 · 설명 · 그림을 서버가 대신 읽어 준다(슬랙의 unfurl).
 //
 //  앱 화면은 샌드박스(CSP)라 남의 사이트를 못 읽고 남의 그림도 못 싣는다 — 그래서 그림까지 data URL 로 넘긴다.
-//  ⚠ SSRF: 풀린 IP 가 사설 · 루프백 · 링크로컬 · 메타데이터 주소면 나가지 않는다(apps/link-preview isForbiddenAddress). 리다이렉트 홉마다 다시 푼다.
+//  ⚠ 내부 주소로는 나가지 않는다 — 판정 · 연결 · 리다이렉트는 net/public-fetch.ts 가 한다.
 //   크기 · 시간 상한(HTML 512KB · 그림 1.5MB · 아이콘 64KB · 6초) — 남의 서버가 우리 메모리를 못 먹게.
 //  같은 주소는 10분 기억한다(한 채널에 같은 링크가 여러 번 붙어도 한 번만 나간다). 앱은 받은 것을 제 표에 적어 두는 것이 맞다(여기는 짧은 기억).
 import { z } from "zod";
-import { lookup } from "node:dns/promises";
 import type { LivelyUser } from "../context.js";
 import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
 import { RateWindow } from "../apps/app-chat-send.js";
 import {
   LINK_PREVIEW_HTML_MAX, LINK_PREVIEW_ICON_MAX, LINK_PREVIEW_IMAGE_MAX, LINK_PREVIEW_REDIRECTS, LINK_PREVIEW_TIMEOUT_MS,
-  isForbiddenAddress, normalizePreviewUrl, parseLinkMeta,
+  normalizePreviewUrl, parseLinkMeta,
 } from "../apps/link-preview.js";
+import { fetchPublic, PublicFetchError } from "../net/public-fetch.js";
 
 export const LINK_PREVIEW_PER_MINUTE = 60;
 const rate = new RateWindow(LINK_PREVIEW_PER_MINUTE);
@@ -41,13 +41,11 @@ function remember(key: string, value: LinkPreviewResult): LinkPreviewResult {
   return value;
 }
 
-/** 호스트를 IP 로 풀어 막힌 자리인지 본다 — 하나라도 막힌 IP 면 나가지 않는다(리졸버가 여럿을 줄 때 한쪽만 사설인 속임수). */
-async function assertSafeHost(u: URL): Promise<void> {
-  const host = u.hostname.replace(/^\[|\]$/g, "");
+/** 미리보기만의 규칙 — 자격이 들었거나 너무 긴 주소, 내부에서 쓰는 이름은 주소를 풀어 보기 전에 거절한다(홉마다). */
+function assertPreviewable(u: URL): void {
+  const host = u.hostname;
   if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) throw new Error("forbidden-host");
-  const addrs = await lookup(host, { all: true }).catch(() => []);
-  if (!addrs.length) throw new Error("unresolved");
-  for (const a of addrs) if (isForbiddenAddress(a.address)) throw new Error("forbidden-address");
+  if (!normalizePreviewUrl(u.toString())) throw new Error("bad-url");
 }
 
 /** 상한까지만 읽는다 — 그 이상은 끊는다(헤더의 content-length 는 믿지 않는다). */
@@ -63,24 +61,13 @@ async function readCapped(res: Response, max: number): Promise<Buffer> {
   return Buffer.concat(parts.map((p) => Buffer.from(p))).subarray(0, max);
 }
 
-/** 리다이렉트를 손으로 따라간다 — 홉마다 주소를 다시 판정한다. */
 async function fetchSafe(url: string, accept: string, signal: AbortSignal): Promise<{ res: Response; url: string }> {
-  let cur = url;
-  for (let hop = 0; hop <= LINK_PREVIEW_REDIRECTS; hop++) {
-    const u = new URL(cur);
-    await assertSafeHost(u);
-    const res = await fetch(cur, { redirect: "manual", signal, headers: { "user-agent": UA, accept, "accept-language": "ko,en;q=0.8" } });
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get("location");
-      await res.body?.cancel().catch(() => {});
-      if (!loc) throw new Error("redirect-without-location");
-      const next = normalizePreviewUrl(new URL(loc, cur).toString());
-      if (!next) throw new Error("redirect-bad-url");
-      cur = next; continue;
-    }
-    return { res, url: cur };
-  }
-  throw new Error("too-many-redirects");
+  try {
+    return await fetchPublic(url, {
+      signal, headers: { "user-agent": UA, accept, "accept-language": "ko,en;q=0.8" },
+      maxRedirects: LINK_PREVIEW_REDIRECTS, checkUrl: assertPreviewable,
+    });
+  } catch (e) { throw e instanceof PublicFetchError ? new Error(e.code) : e; }   // 앱에는 사유를 짧은 부호로 준다
 }
 
 async function fetchDataUrl(url: string | null, max: number, signal: AbortSignal): Promise<string | null> {
@@ -128,7 +115,7 @@ export async function previewLink(rawUrl: unknown, now = Date.now()): Promise<Li
     const site = meta.site_name || new URL(finalUrl).hostname.replace(/^www\./, "");
     return remember(url, { url, final_url: finalUrl, kind: "page", title: meta.title, description: meta.description, site_name: site, image, favicon, ok: !!(meta.title || meta.description || image) });
   } catch (e) {
-    const msg = (e as Error)?.name === "AbortError" ? "timeout" : String((e as Error)?.message || e).slice(0, 80);
+    const msg = ctl.signal.aborted ? "timeout" : String((e as Error)?.message || e).slice(0, 80);
     return fail(msg);
   } finally { clearTimeout(timer); }
 }

@@ -230,6 +230,25 @@ export async function retryAiRun(id: number, newJobId: number | null): Promise<b
   return (r.rowCount ?? 0) > 0;
 }
 
+/**
+ * #6667 이 실행이 그 공용 구독에서 막혔다고 적고, 다음 구독으로 잇는 일을 쥔다 — 같은 작업 · 같은 구독으로는 한 번만(여러 프로세스가 함께 봐도). 쥐었으면 지금까지 막힌 구독들, 아니면 null.
+ *  칸이 아직 없는 롤 창이면 false — 잇지 못하니 부르는 쪽이 종전대로 곧바로 실패로 끝낸다.
+ */
+export async function claimSeatSwitch(id: number, jobId: number, seat: string): Promise<string[] | null | false> {
+  try {
+    const r = await itemsPool.query(
+      `UPDATE org_app_ai_run SET spent_seats = array_append(spent_seats, $3::text), updated_at=now()
+        WHERE id=$1 AND job_id=$2 AND status IN ('queued','running') AND NOT ($3::text = ANY(spent_seats)) RETURNING spent_seats`, [id, jobId, seat]);
+    return r.rows[0] ? (r.rows[0].spent_seats as string[]).map(String) : null;
+  } catch (e) { if (isUndefinedColumn(e)) return false; throw e; }
+}
+/** 다음 공용 구독의 작업으로 갈아 끼운다 — 그 사이 끝났거나(취소) 작업이 바뀌었으면 false. */
+export async function switchAiRunSeat(id: number, fromJob: number, toJob: number, seat: string): Promise<boolean> {
+  const r = await itemsPool.query(
+    `UPDATE org_app_ai_run SET job_id=$3, account_member=$4, updated_at=now() WHERE id=$1 AND job_id=$2 AND status IN ('queued','running') RETURNING id`, [id, fromJob, toJob, seat]);
+  return (r.rowCount ?? 0) > 0;
+}
+
 export interface FinishAiRun {
   status: "done" | "failed" | "canceled";
   result: Record<string, unknown> | null;
@@ -321,12 +340,15 @@ export async function appConversations(appId: string, requester: string, limit =
 export interface NewLlmCall {
   appId: string; runId: number | null; caller: "run" | "run_token" | "app_server"; member: string | null; model: string | null; path: string; stream: boolean;
   status: number | null; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; durationMs: number | null; error: string | null;
+  /** #6667 대화 실행이 부른 호출이면 그 실행(org_agent_run.id). 칸은 값이 있을 때만 적는다(롤 창 — 대화 실행은 이관 뒤에만 생긴다). */
+  agentRun?: number;
 }
 export async function insertLlmCall(c: NewLlmCall): Promise<void> {
+  const own = c.agentRun != null;
   await itemsPool.query(
-    `INSERT INTO org_app_llm_call(app_id, run_id, caller, member, model, path, stream, status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, duration_ms, error)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-    [c.appId, c.runId, c.caller, c.member, c.model, c.path.slice(0, 200), c.stream, c.status, c.inputTokens, c.outputTokens, c.cacheReadTokens, c.cacheWriteTokens, c.durationMs, c.error ? c.error.slice(0, 600) : null]);
+    `INSERT INTO org_app_llm_call(app_id, run_id, caller, member, model, path, stream, status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, duration_ms, error${own ? ", agent_run" : ""})
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14${own ? ",$15" : ""})`,
+    [c.appId, c.runId, c.caller, c.member, c.model, c.path.slice(0, 200), c.stream, c.status, c.inputTokens, c.outputTokens, c.cacheReadTokens, c.cacheWriteTokens, c.durationMs, c.error ? c.error.slice(0, 600) : null, ...(own ? [c.agentRun] : [])]);
 }
 
 /** 오늘(UTC) 이 앱이 프록시로 쓴 토큰(입력 + 출력 + 캐시 읽기·쓰기). */

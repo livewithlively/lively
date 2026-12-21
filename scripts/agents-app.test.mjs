@@ -26,7 +26,7 @@ const at = (value) => ({ at: "2027-01-01", value });
 let M = null, loadErr = "";
 try { M = await import(pathToFileURL(join(root, "public/app/lib/agents-model.js")).href); } catch (e) { loadErr = String(e && e.message); }
 ok(!!M, "W0 셈이 잎 모듈(lib/agents-model.ts)에 있고 빌드 산출물로 불린다", loadErr);
-const SRC = read("web/lib/agents-model.ts"), UI = code(read("web/v2/agents.ts"));
+const SRC = read("web/lib/agents-model.ts"), UI = code(read("web/v2/agents.ts") + read("web/v2/agents-hands.ts"));
 if (M) {
   //  소스가 내보내는 이름이 빌드 산출물에 전부 있다 — 빌드가 소스보다 낡았으면(새 이름이 빠지면) 여기서 빨간불.
   const exported = [...SRC.matchAll(/^export (?:async )?(?:function|const) ([A-Za-z_0-9]+)/gm)].map((m) => m[1]);
@@ -270,7 +270,7 @@ if (M) {
 //  사양 엣지 표(행 = 단언 하나 이상)
 //   A1 내 정보에 agent_record 가 없음(옛 서버 · 내 정보를 아직 못 받음) · false · 참이 아닌 값 → 「에이전트」 가 서지 않는다
 //   A2 true → 선다
-//   A3 꺼진 채 주소(#/agents)로 들어옴 → 기록을 부르지 않고 «켜져 있지 않다» 를 보인다(최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다)
+//   A3 꺼진 채 주소(#/agents)로 들어옴 → 기록을 부르지 않고 «꺼 두었다» 를 보인다(최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다)
 //   A4 깔린 빌트인 앱의 정본 주소가 셸 앱의 주소와 같음(id 는 다름 — agent-record ↔ agents) → 같은 문이다(앱 찾기에 한 번만)
 //   A5 system 이 없는 앱(세션이 만든 보통 앱)은 id 가 셸 앱의 키와 같아도 같은 문이 아니다 · 정본 주소가 어느 셸 앱과도 다르면 아니다 · 주소가 비슷하기만 하면 아니다
 //   A6 스위치에 묶이지 않은 줄은 종전 조건 그대로다(hidden · 탭) · 스위치에 묶인 줄도 hidden · 탭이 꺼지면 서지 않는다
@@ -310,7 +310,7 @@ if (M) {
   const row = (APPS.match(/\{ key: 'agents',[^\n]*\}/) || [""])[0];
   ok(/needs: 'agent_record'/.test(row), "A1 앱 표의 에이전트 줄이 스위치(agent_record)에 묶여 있다", row.slice(0, 160));
   //  #5918 — 암호 관리(vault)도 스위치에 묶였다(scripts/vault-switch.test.mjs). 그 밖의 줄은 종전 그대로다.
-  ok(isDeepStrictEqual((APPS.match(/needs: '[a-z_]+'/g) || []), ["needs: 'agent_record'", "needs: 'agent_record'", "needs: 'vault'"]), "A6 스위치에 묶인 줄은 에이전트 · 애자일(#5975 — 같은 스위치) · 암호 관리 셋이다(다른 줄은 종전 그대로)", (APPS.match(/needs: '[a-z_]+'/g) || []));
+  ok(isDeepStrictEqual((APPS.match(/needs: '[a-z_]+'/g) || []), ["needs: 'agent_record'", "needs: 'agile'", "needs: 'vault'"]), "A6 스위치에 묶인 줄은 에이전트 · 애자일(#5975 — 제 스위치) · 암호 관리 셋이다(다른 줄은 종전 그대로)", (APPS.match(/needs: '[a-z_]+'/g) || []));
   ok(/export function appShown\(a: AppDef\): boolean \{ return appShownBy\(a, navOn, featureOn\); \}/.test(APPS) && /export function visibleApps\(\): AppDef\[\] \{ return APPS\.filter\(appShown\); \}/.test(APPS), "A1 앱 찾기 · 통합검색 · 최근 줄이 읽는 목록(visibleApps)이 이 판정을 쓴다");
   ok(/!shadowedByNative\(a, natives\)/.test(APPS) && /const natives = APPS\.filter\(\(x\) => x\.kind === 'native'\)/.test(APPS) && !/x\.kind === 'native' && x\.key === a\.id/.test(APPS), "A4 앱 찾기의 깔린 앱 줄이 같은 문 판정을 쓴다(id 만 견주던 사본이 없다)");
   ok((RAIL.match(/appShown\(a\)/g) || []).length === 2 && !/!a\.hidden && \(!a\.tab \|\| navOn\(a\.tab\)\)/.test(RAIL) && !/!a\.hidden && !order\.includes\(a\.key\) && \(!a\.tab/.test(RAIL), "A1 레일의 최근 칸 · 고정 칸이 같은 판정을 쓴다(조건의 사본이 없다)", (RAIL.match(/appShown\(a\)/g) || []).length);
@@ -322,7 +322,7 @@ if (M) {
   const render = (UI2.match(/export async function renderAgentsApp[\s\S]*?\n\}/) || [""])[0];
   const offAt = render.indexOf("if (!featureOn('agent_record'))"), firstLoad = Math.min(...["renderList(", "renderInbox(", "renderAgent("].map((n) => { const i = render.indexOf(n); return i < 0 ? Infinity : i; }));
   const offBlock = offAt >= 0 ? render.slice(offAt, firstLoad) : "";
-  ok(offAt > 0 && offAt < firstLoad && /return;/.test(offBlock) && /켜져 있지 않아요/.test(offBlock) && !/api\(/.test(offBlock), "A3 꺼진 채 주소로 들어오면 기록을 부르기 전에 «켜져 있지 않다» 를 보이고 끝낸다", [offAt, firstLoad]);
+  ok(offAt > 0 && offAt < firstLoad && /return;/.test(offBlock) && /꺼 두었어요/.test(offBlock) && !/api\(/.test(offBlock), "A3 꺼진 채 주소로 들어오면 기록을 부르기 전에 «꺼 두었다» 를 보이고 끝낸다", [offAt, firstLoad]);
 }
 
 // ───────────────────────── D. 동적 설정(#5827 · 대표 결정 2026-12-01 «앱 판을 올리지 않고 에이전트 설정을 바꾼다») ─────────────────────────

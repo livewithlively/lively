@@ -40,7 +40,7 @@ import {
 import { unitEmbeddingText } from "./unit-find-plan.js";   // #4744 설명 벡터의 글(순수) — 바뀌었을 때만 다시 임베딩
 import { collectProviderOf, isCollectProvider, type CollectProvider } from "./run-provider.js";   // #5999 건강 칸의 제공자 축(순수)
 import { chatgptCollectEnabled } from "../store/member-ai-connectors.js";   // #5999 ChatGPT 길의 출시 스위치(담당 판정의 관문)
-import { loadAiOffRows } from "../store/connect-pref.js";   // #5999 구성원이 끈 «AI 계정으로 모으기»(담당 판정이 그 쌍을 건너뛴다)
+import { loadAiOffRows, lockAiCollectionAllowed } from "../store/connect-pref.js";
 import { aiOffIndex, aiOffPairs, aiOffProvidersFor, type AiOffIndex } from "../connect-ai-off.js";
 
 type Q = Pick<pg.PoolClient, "query">;
@@ -378,7 +378,9 @@ export interface PlannedUnits { units: UnitRow[]; plans: Map<number, UnitPlan>; 
  */
 async function openProviders(units: readonly UnitRow[], q: Q): Promise<CollectProvider[]> {
   const seen = units.some((u) => u.members.some((m) => m.ai && m.seen_via.includes("chatgpt")));
-  return seen && (await chatgptCollectEnabled({ q })) ? ["chatgpt"] : [];
+  const enabled = seen && await chatgptCollectEnabled({ q })
+    && await import("../../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable());
+  return enabled ? ["chatgpt"] : [];
 }
 
 /**
@@ -517,7 +519,7 @@ export async function dueAssignments(now = Date.now(), provider: CollectProvider
  */
 export async function advanceUnitCursor(
   unitId: number, by: { member?: string | null; collector_id?: number | null; provider?: CollectProvider | null },
-  next: { cursor?: Record<string, unknown> | null; readAt?: string | Date | null; lastItemAt?: string | Date | null },
+  next: { cursor?: Record<string, unknown> | null; readAt?: string | Date | null; lastItemAt?: string | Date | null; markRead?: boolean },
 ): Promise<{ ok: boolean; reason?: string }> {
   const u = await getUnit(unitId);
   if (!u) return { ok: false, reason: "no_unit" };
@@ -528,13 +530,14 @@ export async function advanceUnitCursor(
   await itemsPool.query(
     `UPDATE collect_unit SET
         cursor = COALESCE($2::jsonb, cursor),
-        read_at = COALESCE($3::timestamptz, now()), read_by = $4,
+        read_at = CASE WHEN $6::boolean THEN COALESCE($3::timestamptz, now()) ELSE read_at END,
+        read_by = CASE WHEN $6::boolean THEN $4 ELSE read_by END,
         last_item_at = CASE WHEN $5::timestamptz IS NULL THEN last_item_at
                             WHEN last_item_at IS NULL OR $5::timestamptz > last_item_at THEN $5::timestamptz
                             ELSE last_item_at END,
         updated_at = now()
       WHERE id = $1`,
-    [unitId, next.cursor == null ? null : JSON.stringify(next.cursor), next.readAt ?? null, readBy, next.lastItemAt ?? null]);
+    [unitId, next.cursor == null ? null : JSON.stringify(next.cursor), next.readAt ?? null, readBy, next.lastItemAt ?? null, next.markRead !== false]);
   return { ok: true };
 }
 
@@ -711,7 +714,7 @@ export interface StoreResult {
  *  한계: 쪼개기 전에 부모로 모은 자료는 부모 대상 그대로다(쪼개기는 앞으로 모을 것만 나눈다).
  */
 export async function storeUnitItems(
-  unitId: number, items: readonly RawItem[], by: { member?: string | null; collector_id?: number | null },
+  unitId: number, items: readonly RawItem[], by: { member?: string | null; collector_id?: number | null; directProvider?: CollectProvider },
 ): Promise<StoreResult> {
   const u = await getUnit(unitId);
   if (!u) throw new UnitError(404, `수집 단위 #${unitId} 가 없습니다`);
@@ -742,6 +745,11 @@ export async function storeUnitItems(
       };
       await client.query("BEGIN");
       try {
+        if (member && by.directProvider && !await lockAiCollectionAllowed(client, member, by.directProvider, [u.app])) {
+          await client.query("ROLLBACK");
+          res.refused++;
+          continue;
+        }
         //  단위 행을 먼저 잡고(FOR SHARE) 잡은 뒤의 값으로 «나만» 을 다시 본다 — 저장 도중 공개범위가 바뀌었을 수 있다.
         const now = (await client.query(`SELECT visibility, owner_member FROM collect_unit WHERE id=$1 FOR SHARE`, [unitId])).rows[0];
         if (!now || (member && now.visibility === "me" && now.owner_member !== member)) {
@@ -821,6 +829,7 @@ export interface ListingInput {
    *  (바꾸면 그 신고가 Claude 담당 후보에서 빠진다). 모르는 값은 400 — claude 로 접으면 다른 제공자가 본 것을 Claude 가 본 것으로 적는다.
    */
   provider?: CollectProvider | null;
+  direct?: boolean;
 }
 export interface ListingResult {
   created: number; joined: number; seen: number; verified: number; left: number; refused: string[]; audience_changed: number;
@@ -880,6 +889,9 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
     const touched = new Set<number>();
     try {
       await client.query("BEGIN");
+      if (input.direct && !await lockAiCollectionAllowed(client, member, provider, [app])) {
+        throw new UnitError(403, "꺼 둔 연결로 수집 목록을 저장할 수 없습니다");
+      }
       for (const it of allowed) {
         const kind = MAIL_APPS.has(app) ? "mailbox" : it.kind;
         //  공개범위의 첫 제안(종류별 — 공개 채널=모두 · DM·메일함=나만)은 **서버가 연 목록(verified)만** 쓴다. 본인 신고는 종류를 믿지
@@ -976,11 +988,27 @@ type NotifyFn = (input: {
   appId: string; memberId: string; title: string; body: string; href: string; dedupe_key: string; cooldownMs: number;
 }) => Promise<{ ok: boolean; denial?: string }>;
 
-/** (순수) «다시 로그인» 알림 한 건의 모양. connectorLabel = 사람에게 보일 커넥터 이름(단위에 적힌 그대로). */
-export function collectNotice(t: Pick<NoticeTarget, "kind" | "connector">, unitNames: readonly string[], connectorLabel?: string | null): {
-  title: string; body: string; href: string; dedupe_key: string;
-} {
+/** (순수) «다시 로그인» 알림 한 건의 모양. connectorLabel = 사람에게 보일 커넥터 이름(단위에 적힌 그대로). provider 를 생략하면 claude. */
+export function collectNotice(
+  t: Pick<NoticeTarget, "kind" | "connector">, unitNames: readonly string[], connectorLabel?: string | null, provider: CollectProvider = "claude",
+): { title: string; body: string; href: string; dedupe_key: string } {
   const shown = unitNames.slice(0, 3).join(", ") + (unitNames.length > 3 ? ` 외 ${unitNames.length - 3}개` : "");
+  if (provider === "chatgpt") {
+    //  (#6533) ChatGPT 쌍의 끊김 — 고칠 곳이 다르다(로그인은 내 AI 계정의 ChatGPT · 앱은 ChatGPT 의 앱 설정). 중복 막기 키도 Claude 와 나눈다.
+    if (t.kind === "login") {
+      return {
+        title: "ChatGPT 로그인이 끊겨 수집이 멈췄어요",
+        body: `${shown} 수집을 맡은 내 ChatGPT 로그인이 끊겼어요. 대신 모을 수 있는 사람이 없어 멈춰 있어요. 내 AI 계정에서 ChatGPT 에 다시 로그인해 주세요.`,
+        href: HEADLESS_NOTICE_HREF, dedupe_key: "collect-unit:chatgpt:login",
+      };
+    }
+    const app = connectorLabel || t.connector;
+    return {
+      title: `ChatGPT 에서 ${app} 연결이 필요해요`,
+      body: `${shown} 수집에 쓰는 내 ChatGPT 계정에 ${app} 앱이 연결돼 있지 않아요(연결이 끊겼을 수도 있어요). 대신 모을 수 있는 사람이 없어 멈춰 있어요. ChatGPT 의 앱 설정에서 ${app} 를 다시 연결해 주세요.`,
+      href: HEADLESS_NOTICE_HREF, dedupe_key: `collect-unit:chatgpt:connector:${connectorKey(t.connector)}`,
+    };
+  }
   if (t.kind === "login") {
     return {
       title: "Claude 로그인이 끊겨 수집이 멈췄어요",
@@ -1036,15 +1064,18 @@ async function setHealth(q: Q, member: string, provider: CollectProvider, change
  * 멈춘 단위(아무도 못 메우는 단위)의 볼 사람에게 «다시 로그인» 을 알린다. **던지지 않는다**(호출부는 실행 정리 중이다).
  *  대상 고르기는 unit-plan.noticeTargets — 볼 사람이 한 명뿐이면 그 사람, 여럿이 다 끊겼으면 우선순위가 가장 높은 사람.
  *  알림이 실제로 나갔을 때만 «이번 끊김에 알렸다» 를 적는다 — 못 나갔는데 적으면 그 끊김 동안 사람이 영영 모른다.
+ *  provider = 방금 끝난 판의 제공자 — 그 제공자의 끊김만 알린다(noticeTargets). 생략하면 claude.
  */
-export async function notifyStalledUnits(memberScope: readonly string[] | null, notify?: NotifyFn, now = Date.now()): Promise<number> {
+export async function notifyStalledUnits(
+  memberScope: readonly string[] | null, notify?: NotifyFn, now = Date.now(), provider: CollectProvider = "claude",
+): Promise<number> {
   try {
     const units = memberScope && memberScope.length
       ? await loadUnits(itemsPool, `u.state='active' AND EXISTS (SELECT 1 FROM collect_unit_member x WHERE x.unit_id=u.id AND x.member_id = ANY($1::text[]))`, [memberScope])
       : await loadUnits(itemsPool, `u.state='active'`);
     if (!units.length) return 0;
     const { plans, idx } = await planUnits(units, itemsPool, now);
-    const targets = noticeTargets([...plans.values()], idx);
+    const targets = noticeTargets([...plans.values()], idx, provider);
     if (!targets.length) return 0;
     const send: NotifyFn = notify ?? (async (i) => (await import("../../apps/notify.js")).notifyMember(i));
     const byId = new Map(units.map((u) => [u.id, u]));
@@ -1053,7 +1084,7 @@ export async function notifyStalledUnits(memberScope: readonly string[] | null, 
       const us = t.unit_ids.map((id) => byId.get(id)).filter((u): u is UnitRow => !!u);
       const names = us.map((u) => u.name || u.ref);
       const label = us.find((u) => u.connector)?.connector ?? (us[0] ? connectorOfApp(us[0].app) : null);
-      const n = collectNotice(t, names, label);
+      const n = collectNotice(t, names, label, provider);
       let r: { ok: boolean; denial?: string };
       try { r = await send({ appId: HEADLESS_NOTICE_APP, memberId: t.member_id, ...n, cooldownMs: NOTICE_COOLDOWN_MS }); }
       catch (e) { r = { ok: false, denial: (e as Error)?.message }; }
@@ -1063,10 +1094,10 @@ export async function notifyStalledUnits(memberScope: readonly string[] | null, 
       }
       //  GREATEST — 끊김 시각(since)은 그 사람 컨테이너 시계(실행이 끝난 시각)라 게이트웨이 시계보다 조금 앞설 수 있다.
       //   «이번 끊김에 알렸다(notified_at ≥ since)» 가 시계 차이로 거짓이 되어 매 결과마다 다시 알리지 않게.
-      //  (#5999) 알림 대상은 Claude 줄에서만 나온다(unit-plan.noticeTargets) — 표시도 Claude 줄에 한다.
+      //  (#5999) 알림 대상은 그 제공자의 줄에서 나온다(unit-plan.noticeTargets) — 표시도 그 줄에 한다.
       await itemsPool.query(
         `UPDATE collect_assignee_state SET notified_at = GREATEST($3::timestamptz, since) WHERE member_id=$1 AND connector=$2`,
-        [t.member_id, healthKey("claude", t.kind === "login" ? ANY_CONNECTOR : t.connector), new Date(now)]);
+        [t.member_id, healthKey(provider, t.kind === "login" ? ANY_CONNECTOR : t.connector), new Date(now)]);
       sent++;
     }
     return sent;
@@ -1106,11 +1137,8 @@ export async function recordCollectOutcome(input: {
     const atRaw = input.at ? new Date(input.at) : null;
     const at = atRaw && Number.isFinite(atRaw.getTime()) ? atRaw : new Date(nowMs);
     for (const c of verdict.changes) await setHealth(itemsPool, member, provider, c, input.runId ?? null, at);
-    //  (#5999) 멈춘 단위 알림은 Claude 줄로 고른 담당 판정에서 나온다 — 다른 제공자의 판이 끝났다고 Claude 끊김 알림을 띄우거나
-    //   그 줄에 «알렸다» 를 적지 않는다. 그 제공자의 알림(받는 사람 · 문구가 사유마다 다르다)은 그 길의 알림 문안과 함께 놓는다.
-    const notified = provider === "claude" && verdict.changes.some((c) => c.state !== "ok")
-      ? await notifyStalledUnits([member], input.notify, nowMs)
-      : 0;
+    //  (#5999 · #6533) 그 제공자의 끊김만 알린다 — 다른 제공자의 판이 끝났다고 Claude 끊김 알림을 띄우거나 그 줄에 «알렸다» 를 적지 않는다.
+    const notified = verdict.changes.some((c) => c.state !== "ok") ? await notifyStalledUnits([member], input.notify, nowMs, provider) : 0;
     return { changes: verdict.changes, notified };
   } catch (e) {
     logger.warn({ member, err: (e as Error)?.message }, "[collect-unit] 실행 결과 반영 실패 — 담당 건강은 그대로");

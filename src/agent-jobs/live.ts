@@ -90,9 +90,10 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     store,
     policy: () => pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow())),
     available: () => surface.available(),
+    homeless: surface.kind !== "host",
     unavailableMessage: () => surface.unavailableMessage(),
     //  #5081 — 공용 시트 작업이면 실행면이 시트 홈에 키트 · git 자격을 심지 않는다(매니지드 launch.ts · 박스 위 launch-host.ts 둘 다). #1639 앱 서버의 본인 구독 작업도 같다.
-    launch: async (job, boot) => surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job) }),
+    launch: async (job, boot) => surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent: (await store.agentJobRecordAgent(job.id)) !== null }),
     kill: (sid) => surface.kill(sid),
     paneView: (job) => surface.paneView(job),
     //  #5082 — 구독 작업의 기록 자리를 작업마다 덮는 실행면(도커)이면 그 대화를 묶음으로 잇는다(surface.subscriptionTranscripts).
@@ -103,6 +104,12 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       const { getMember } = await import("../org/store/members.js");
       //  #5827 1단계 — 에이전트가 박힌 작업이고 그 에이전트에 구성원이 이어져 있으면 그 구성원으로 돈다(작업 토큰 — mintMcpToken). 앱 동의는 보지 않는다
       //   (에이전트는 요청자의 앱 동의가 아니라 자기 손발로 좁혀진다). 구성원이 활성인가만 본다 — 멈춤 · 물러남이면 구성원이 꺼져 있다(agent-member.stateOf).
+      //  #6667 에이전트의 작업이면 실행 계정부터 본다 — 지정이 바뀌었거나 주인이 허락을 거뒀으면 멈춘다(구성원이 아직 이어지지 않은 에이전트도).
+      const agentKey = await store.agentJobRecordAgent(job.id);
+      if (agentKey) {
+        const [{ assertAccountStillAllowed }, { agentAccounts }] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]);
+        await assertAccountStillAllowed(job, agentKey, await agentAccounts());
+      }
       const agentMember = await agentJobMember(job);
       if (agentMember) {
         const am = await getMember(agentMember);
@@ -122,10 +129,21 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       const { parseAccountSettings, serviceSeatConsented } = await import("../ai-runs/plan.js");
       const { aiAccountRow } = await import("../ai-runs/store.js");
       const s = parseAccountSettings(await aiAccountRow());
-      return new Set(Object.keys(s.service_seats ?? {}).filter((m) => serviceSeatConsented(s, m)));
+      //  #6667 공용 구독도 같은 자로 센다(맡긴 사람마다 + 구독 하나로 도는 전체).
+      return new Set([...Object.keys(s.service_seats ?? {}).filter((m) => serviceSeatConsented(s, m)), ...(s.shared_subscriptions ?? []).map((x) => x.id)]);
     },
     //  #4488 — API 키 실행의 판 환경(프록시 주소 · 실행 토큰 · 빈 설정 폴더). 구독 실행은 빈 객체. #5082 — 프록시 주소는 판이 보는 게이트웨이 아래.
-    jobEnv: async (job, at) => { const ai = await import("../ai-runs/live.js"); return (await import("../ai-runs/service.js")).bootEnvForJob(job, await ai.liveAiRunDeps(), at); },
+    //  #6667 — 에이전트에 지정한 개인 · 공용 구독은 접근 토큰만 빌린다(홈 없는 작업). 대화 실행이 공용 키로 돌면 그 구간의 프록시 토큰을 단다.
+    jobEnv: async (job, at) => {
+      const bridge = await import("../agent-runtime/job-bridge.js");
+      if (job.homeless && job.account_kind === "subscription" && job.account_member) {
+        const { sandboxLeaseFor } = await import("../node/sandbox-credentials.js");
+        return bridge.leasedEnv(job.account_member, async (m) => (await sandboxLeaseFor({ requester: m, harness: "claude" }))?.CLAUDE_CODE_OAUTH_TOKEN ?? null);
+      }
+      const conv = job.account_kind === "api_key" ? await bridge.segmentOfJob(job.id) : null;
+      if (conv) return bridge.conversationProxyEnv(conv.segmentId, at);
+      const ai = await import("../ai-runs/live.js"); return (await import("../ai-runs/service.js")).bootEnvForJob(job, await ai.liveAiRunDeps(), at);
+    },
     //  #5082 앱 판 지시 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적었다 · 판이 뜰 때 다시 고르지 않는다).
     jobSystem: async (job) => (await import("./store.js")).agentJobAppInstructions(job.id),
     //  «라이블리 MCP 만» 표시 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적었다 · 판이 뜰 때 다시 고르지 않는다).
@@ -142,7 +160,21 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     },
     //  하네스 생각 깊이 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 받은 값 · 이어받기 · 형식 재시도는 앞 작업의 값). 판이 `--effort` 로 싣는다.
     jobEffort: async (job) => (await import("./store.js")).agentJobEffort(job.id),
-    onJobEnded: async (job) => { const ai = await import("../ai-runs/live.js"); await (await import("../ai-runs/service.js")).onJobEnded(job, await ai.liveAiRunDeps()); },
+    onJobEnded: async (job) => {
+      const ai = await import("../ai-runs/live.js");
+      await (await import("../ai-runs/service.js")).onJobEnded(job, await ai.liveAiRunDeps());
+      await (await (await import("../agent-runtime/live.js")).agentRuntime()).segmentEnded(String(job.id));
+    },
+    //  #6667 — 판의 마지막 보고를 받자마자: 에이전트의 실행 계정에 난 막힘(한도 · 로그인)을 적고, 대화 실행이면 답을 곧바로 내보낸다.
+    onJobResult: async (job) => {
+      const [{ jobReported }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]);
+      await jobReported(job, await live.agentRuntime(), await live.agentAccounts());
+    },
+    conversation: {
+      is: async (id) => (await store.agentJobRunSegment(id)) !== null,
+      skills: async (id) => (await import("../agent-runtime/job-bridge.js")).conversationSkills(id),
+      tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },
+    },
     listeningSince: () => LISTENING_SINCE,
     //  #5806 작업의 권한 상한 — 작업 행에 실려 있다(좁힌 주체가 보낸 작업만). 판이 뜰 때 작업 토큰을 이 범위로 굽는다.
     jobScopeCeiling: async (job) => (await import("./store.js")).agentJobScopeCeiling(job.id),
@@ -155,6 +187,10 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     },
     mintMcpToken: async (job, { toolCeiling, scopeCeiling }) => {
       const ttlSec = job.timeout_sec + MCP_TOKEN_SLACK_SEC;
+      //  #6667 대화 실행의 작업 — 그 실행에 정한 신원과 지금의 도구 상한으로 신원 모듈이 굽는다(여기 실린 상한은 접수 때의 것이라 쓰지 않는다).
+      const bridge = await import("../agent-runtime/job-bridge.js");
+      const conv = await bridge.segmentOfJob(job.id);
+      if (conv) return bridge.mintConversationToken(conv.runId, ttlSec);
       //  #5827 1단계 — 에이전트가 박힌 작업(record_agent)은 그 에이전트 구성원의 토큰으로 돈다(앱 토큰이 아니다 — 요청자의 신원 · 앱 동의를 빌리지 않는다).
       //   구성원의 지금 권한을 따르고(followMemberScopes) 도구 상한(기록 도구 ∪ 손발)을 싣는다. 위험 권한은 검증이 뺀다(tokens.verifyDbToken).
       //   이름표 agent-job:<작업> 으로 기록 신원이 그 작업을 찾는다(capabilities/record-identity). 구성원이 아직 없으면(롤 창) 아래 종전 길.

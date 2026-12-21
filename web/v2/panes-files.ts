@@ -14,7 +14,7 @@ import { api, apiUrl, el, relTime, toast } from '../core.js';
 import { fmtSize } from '../projects/files.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { authDownload, upDirSupported, upDropZone, upFromInput, upSend, upToast, type UpItem } from '../projects/files-upload.js';
-import { openInViewerPart, FILES_TO_EVT, filesPending, FV_NOTE, FV_SIZE, FV_SORT, FV_VIEW, ICON_STEPS, MACHINE_FILES, NOISE_RE, SORT_LABEL, TRASH_DIR, attachName, authHeaders, ctxMenu, folderIcon, freeName, kindOf, lsGet, lsSet, pnIcon, stamp, type FileItem, type SortKey } from './panes-kit.js';
+import { openInViewerPart, FILES_TO_EVT, filesPending, FV_NOTE, FV_SIZE, FV_SORT, FV_VIEW, ICON_STEPS, MACHINE_FILES, NOISE_RE, SORT_LABEL, TRASH_DIR, attachName, authHeaders, ctxMenu, fileSortPref, folderIcon, freeName, kindOf, lsGet, lsSet, pnIcon, sortFileItems, stamp, type FileItem, type SortKey } from './panes-kit.js';
 import { findMatcher } from '../lib/find.js';
 import { copyName, finderKey, isMacPlatform, keyHint, navIndex, typeChar, typeSelect, type FinderAction } from '../lib/finder-keys.js';
 import { createPreviewKit } from './file-preview.js';
@@ -89,9 +89,7 @@ export function filesPart(ctx: FilesCtx): Part {
   let revealNext = false;                       // 그걸 골랐으면 한 번 보이는 자리로 굴린다
   let view = lsGet(FV_VIEW, 'icon') === 'list' ? 'list' : 'icon';
   let iconSz = Math.max(ICON_STEPS[0], Math.min(ICON_STEPS[ICON_STEPS.length - 1], Number(lsGet(FV_SIZE, '110')) || 110));
-  let sortKey = (lsGet(FV_SORT, 'date:desc').split(':')[0] as SortKey) || 'date';
-  let sortAsc = lsGet(FV_SORT, 'date:desc').split(':')[1] === 'asc';
-  if (!SORT_LABEL[sortKey]) sortKey = 'date';
+  let { key: sortKey, asc: sortAsc } = fileSortPref();
   //  뒤로·앞으로(⌘[ ⌘] · Alt+← Alt+→ · 마우스 옆 단추) — 이 칸 안에서 다닌 폴더.
   const backStack: string[] = [], fwdStack: string[] = [];
   //  되돌리기(⌘Z) — 이 칸에서 한 일. run 이 없는 줄은 «되돌리지 않는 일»의 표시다(삭제·올리기): 그걸 건너뛰고
@@ -143,7 +141,8 @@ export function filesPart(ctx: FilesCtx): Part {
   //  (프로젝트의 모든 세션이 여기를 읽는다) 많이 올릴수록 이득이라는 걸 올리기 전에 알려야 한다.
   const noteEl = el('div', { class: 'pn-fnote' },
     pnIcon('spark', 'pn-i sm'),
-    el('p', { text: '여기 있는 자료는 이 프로젝트의 모든 세션이 자동으로 참고합니다. 관련 자료를 넉넉히 올려 둘수록 답이 좋아져요.' }),
+    //  #6629 B1 — 한 줄로(원준 2026-12-20). 340px 곁칸에서 세 줄이 매번 목록 맨 위를 차지했다. 나머지 말은 툴팁에.
+    el('p', { text: '이 프로젝트의 모든 세션이 여기 자료를 참고해요', title: '여기 있는 자료는 이 프로젝트의 모든 세션이 자동으로 참고합니다. 관련 자료를 넉넉히 올려 둘수록 답이 좋아져요.' }),
     el('button', { class: 'pn-fnote-x', type: 'button', title: '안내 접기', 'aria-label': '안내 접기', text: '✕', onclick: () => { lsSet(FV_NOTE, '0'); noteEl.hidden = true; } }));
   noteEl.hidden = !!ctx.noNote || lsGet(FV_NOTE, '1') === '0';
 
@@ -556,16 +555,7 @@ export function filesPart(ctx: FilesCtx): Part {
       })
       .map((it) => ({ name: String(it.name), path: at(String(it.name)), type: it.type === 'dir' ? 'dir' : 'file', size: Number(it.size || 0), mtime: Number(it.mtime || 0), empty: !!it.empty } as FileItem));
   }
-  function sortItems(list: FileItem[]): FileItem[] {
-    const dir = sortAsc ? 1 : -1;
-    return list.slice().sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;   // 폴더 먼저 — 파인더 기본과 같다
-      if (sortKey === 'size') return (a.size - b.size) * dir || a.name.localeCompare(b.name, 'ko');
-      if (sortKey === 'date') return (a.mtime - b.mtime) * dir || a.name.localeCompare(b.name, 'ko');
-      if (sortKey === 'kind') { const ka = a.type === 'dir' ? '폴더' : kindOf(a.path).type; const kb = b.type === 'dir' ? '폴더' : kindOf(b.path).type; return (ka.localeCompare(kb, 'ko') || a.name.localeCompare(b.name, 'ko')) * dir; }
-      return a.name.localeCompare(b.name, 'ko') * dir;
-    });
-  }
+  const sortItems = (list: FileItem[]): FileItem[] => sortFileItems(list, sortKey, sortAsc);
   /** 찾기용 전체 목록 — 매니페스트 한 번(평평하고, 화면과 같은 규칙으로 잡동사니를 뺀다). */
   function loadAll(): Promise<void> {
     if (allFlight) return allFlight;

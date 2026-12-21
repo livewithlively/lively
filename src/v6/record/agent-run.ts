@@ -6,8 +6,10 @@
 //  꼴 · 지시 글은 agent-spec.ts(순수). 실행 자체(작업 컨테이너 · 토큰)는 ai-runs · agent-jobs 가 맡는다.
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
+import { logger } from "../../log.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, externalMayRequest, RUN_INSTRUCTIONS_MAX, type Routine } from "./agent-spec.js";
+import type { Asker } from "./member-tools.js";
 import { toolMeta, type Q, type Row } from "./service.js";
 import { toolCandidates } from "../../mcp/mcp-surface.js";
 
@@ -35,6 +37,8 @@ export interface AgentRunPlan {
   instructions: string;
   /** 에이전트의 손발(null = 아직 정하지 않음 — 부르는 쪽이 그 앱 작업의 선언을 쓴다). 기본 기록 도구는 runCeiling 이 더한다. */
   tools: string[] | null;
+  /** #6666 워크스페이스가 «필수 · 기본 켬» 으로 배정한 도구 — 손발을 정했든 아니든 더한다. 배정이 없으면 빈 목록(종전과 같다). */
+  assignedTools: string[];
   routine: Routine | null;
   feedbackIds: number[];
   label: string;
@@ -112,22 +116,51 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
     fb = fb.filter((f) => ok.get(f.author_member));
   }
   const now = o.now ?? new Date();
-  const { text, feedbackIds } = composeRunInstructions({
+  const composed = composeRunInstructions({
     agent: { key: String(a.key), name: String(a.name), stage: String(a.stage), charter_md: a.charter_md ?? null, instructions_md: a.instructions_md ?? null },
     sponsorName, routine, trigger: o.trigger, nowText: kst(now), ...(o.trigger === "bridge" && o.bridge ? { bridge: o.bridge } : {}),
     feedback: fb.map((f) => ({ id: Number(f.id), author: f.author, at: kst(new Date(f.created_at)).slice(0, 10), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member })),
   });
+  //  #6666 배정된 시작 문구 · 도구. 배정하지 않았으면 지시도 도구도 종전 그대로다 — 기본 에이전트만 «모두에게 가는 문구» 를 배정 없이 받는다.
+  //   구성원이 아직 없는 롤 창이면 싣지 않는다.
+  //   맡긴 쪽 — 정해 둔 업무는 에이전트 자신의 것이다(만든 변경안을 책임자가 판정했다). 봇 글이 깨운 신호는 누가 썼는지 모르므로 구성원이 맡긴 일로 보지 않는다.
+  const asker: Asker = o.trigger === "schedule" || (o.trigger === "now" && !o.wokenBy) ? "itself"
+    : o.trigger === "now" ? { member: o.wokenBy! } : o.requester && !o.bridge?.external && !o.bridge?.signal ? { member: o.requester } : "outside";
+  const { openings, assignedTools } = memberId ? await assignedTo(key, Number(a.id), RUN_INSTRUCTIONS_MAX - composed.text.length - 2, { asker, memberId, agent: a }) : NOTHING_ASSIGNED;
+  const text = openings ? `${composed.text}\n\n${openings}` : composed.text, feedbackIds = composed.feedbackIds;
   //  #5827 4단계 — 그 에이전트의 기억(주인 라벨 지식 — 에이전트 구성원이 볼 수 있는 것) · 스킬(주인 라벨 하네스 자산)을 지시 끝에 싣는다.
   //   구성원이 아직 없는 롤 창이면 싣지 않는다(누구의 눈으로 거를지 모른다).
   //   실행 지시 상한(RUN_INSTRUCTIONS_MAX) 안에서 남은 만큼만 싣는다(격리 리뷰 4단계 R1 F9 — 상한을 계산한 뒤에 덧붙였다).
   const extra = memberId ? await (await import("./session-agent.js")).agentMemorySkillsMd(key, memberId, { budget: RUN_INSTRUCTIONS_MAX - text.length - 2, where: "run" }).catch(() => "") : "";
   return {
     key: String(a.key), name: String(a.name), appId: host, sponsor: String(a.sponsor_member), instructions: extra ? `${text}\n\n${extra}` : text, memberId,
-    tools: Array.isArray(a.tools) ? (a.tools as string[]) : null, routine, feedbackIds,
+    tools: Array.isArray(a.tools) ? (a.tools as string[]) : null, assignedTools, routine, feedbackIds,
     //  책임자가 아닌 사람이 깨웠으면 그 사람을 이름표에 남긴다(관계 밖 관리자가 깨우면 요청자는 에이전트 구성원이라 이름표가 유일한 흔적이다 — record-run 머리말).
     label: `${a.name} · ${routine ? routine.title : o.trigger === "now" ? "지금 깨움" : "요청"}${o.wokenBy && o.wokenBy !== a.sponsor_member ? ` · ${await displayNameOf(o.wokenBy)} 깨움` : ""}`.slice(0, 120),
     hasInstructions: typeof a.instructions_md === "string" && a.instructions_md.trim() !== "",
   };
+}
+
+const NOTHING_ASSIGNED: { openings: string; assignedTools: string[] } = { openings: "", assignedTools: [] };
+/** 이 에이전트에게 배정된 시작 문구의 절과 도구. 읽지 못하면 배정 없이 돈다 — 문구는 막는 장치가 아니고 도구는 줄어드는 쪽이라, 이것 때문에 정기 업무가 멈추지 않게 한다. */
+async function assignedTo(key: string, agentId: number, room: number, by: { asker: Asker; memberId: string; agent: Row }): Promise<{ openings: string; assignedTools: string[] }> {
+  try {
+    const [{ chosenTexts, readDefaultAgent }, { runAssetsOf }, { openingsSection }, { toolRulesOf }, { memberTools }, { runOpenings }] = await Promise.all([
+      import("./default-agent.js"), import("./run-assets.js"), import("./run-instructions.js"), import("../../org/store/harness-rules.js"), import("./member-tools.js"), import("../../org/delivery/publish.js")]);
+    const base = await readDefaultAgent(), isDefault = base?.id === agentId;
+    const [assets, rules, byDefault] = await Promise.all([runAssetsOf({ key, isDefault }, null), toolRulesOf({ agent: key }),
+      isDefault && base?.likeMember ? memberTools({ asker: by.asker, as: { kind: "agent", memberId: by.memberId } }) : null]);
+    const off = new Set([...rules.off, ...rules.forbid]), follows = byDefault ? [...byDefault.own, ...byDefault.shared].filter((t) => !off.has(t)) : [];
+    //  배정한 뒤에 고를 수 없게 된 도구(관리 도구가 됨 · 사라짐)는 싣지 않는다.
+    const can = rules.on.length ? await agentToolNames() : new Set<string>();
+    //  채울 값(팀 · 분류 · 고정한 글)을 읽지 못했으면 적힌 글 그대로 싣는다 — 그것 때문에 문구와 도구가 함께 빠지지 않게.
+    const own = assets.filter((x) => x.kind === "opening").map(({ id, body }) => ({ id, body }));
+    const texts = await runOpenings(own, by.memberId, isDefault).catch((e: unknown) => { logger.warn({ agent: key, err: String((e as Error)?.message ?? e) }, "[agent-run] 시작 문구의 자리표시를 채우지 못했다 — 적힌 글 그대로 싣는다"); return own; });
+    return { openings: openingsSection(texts, { chars: room, chosen: chosenTexts(by.agent) }), assignedTools: [...new Set([...rules.on.filter((t) => can.has(t)), ...follows])] };
+  } catch (e) {
+    logger.warn({ agent: key, err: (e as Error)?.message ?? String(e) }, "[agent-run] 배정을 읽지 못했다 — 배정 없이 돈다");
+    return NOTHING_ASSIGNED;
+  }
 }
 
 /** 그 사람이 든 팀(보관하지 않은 팀) — 요청 관계의 팀 판정. */
@@ -270,7 +303,8 @@ const APP_CONTEXT_TOOL_SET: ReadonlySet<string> = new Set(["app_notify", "app_cr
 /** 손발 후보의 묶음 — 화면이 묶어 보인다. */
 export function toolGroupOf(name: string): string {
   const pre: Array<[RegExp, string]> = [[/^knowledge_|^category_/, "지식"], [/^source_/, "자료"], [/^(project|task|board)_/, "프로젝트 · 태스크"],
-    [/^activity_/, "활동"], [/^repo_/, "코드 저장소"], [/^db_/, "데이터"], [/^nas_|^file_/, "파일 · 공유 폴더"], [/^team_|^whoami$/, "사람 · 팀"], [/^bridge_/, "바깥 앱"]];
+    [/^activity_/, "활동"], [/^repo_/, "코드 저장소"], [/^db_/, "데이터"], [/^nas_|^file_/, "파일 · 공유 폴더"], [/^team_|^whoami$/, "사람 · 팀"], [/^bridge_/, "바깥 앱"],
+    [WORKSPACE_READ_RE, "워크스페이스 설정 보기"]];
   return pre.find(([re]) => re.test(name))?.[1] ?? "그 밖";
 }
 
@@ -279,13 +313,14 @@ export function toolGroupOf(name: string): string {
  *  할 수 있는 일의 끝이다. 그런데 어떤 도구는 그 끝을 넘는 일을 한다 — 그래서 묶음으로 열고, 묶음 안에서도 막는다.
  *  연다: 라이블리 안에서 읽고 일하는 묶음(지식 · 자료 · 프로젝트 · 태스크 · 활동 · 데이터 조회 · 코드 읽기 · 팀 · 파일 주소 · 공유 폴더 읽기).
  *  막는다(묶음 밖이라 안 열린다): 자기 계정 · 연결 · 동의(me_*) · 워크스페이스 연결 · 승격 · 초대(workspace_*) · 정기 작업(cron_*) · 실행 띄우기(agent_job_run ·
- *   app_ai_run · delegate_* · broker_run) · 세션(session_*) · 앱 만들기 · 앱 문맥(app_* · store_* — 4단계) · 바깥 전송 · 바깥 읽기(browser_* · link_preview ·
+ *   app_ai_run · delegate_* · broker_run) · 세션(session_* 중 실행 토큰으로 자기 작업만 조정하는 session_resources 제외) · 앱 만들기 · 앱 문맥(app_* · store_* — 4단계) · 바깥 전송 · 바깥 읽기(browser_* · link_preview ·
  *   슬랙 · 깃허브 … — 2단계에서 앱마다 범위와 함께) · 관리(org_*).
  *  묶음 안에서도 막는다: 지우기 · 비우기 · 되살리기(사람의 일) · 공개범위 · 구성원 바꾸기(누가 보는지를 바꾼다) · 저장소 만들기 · 이름 바꾸기 · 카테고리 고치기(조직의 틀).
+ *  읽기만 연다(#6666): 워크스페이스가 어떻게 돌아가는지 — 수집 · 증류 · 정기 작업 · 하네스 · 사람 목록. 일반 구성원이면 누구나 보는 것이다. 바꾸는 것은 위와 같이 막는다.
  */
 const AGENT_TOOL_FAMILIES: readonly string[] = ["knowledge_", "source_", "project_", "task_", "board_", "activity_", "repo_", "team_", "file_", "nas_", "category_"];
 //  bridge_post — 바깥 앱에 쓰기(#5827 2단계). 손발로 골라도 그 에이전트의 쓰기 범위(agent.writes) 밖에는 쓰지 못한다.
-const AGENT_TOOL_SINGLES: ReadonlySet<string> = new Set(["db_query", "db_schema", "db_sources", "whoami", "context_overview", "debt_list", "list_unmapped", "bridge_post"]);
+const AGENT_TOOL_SINGLES: ReadonlySet<string> = new Set(["db_query", "db_schema", "db_sources", "whoami", "context_overview", "debt_list", "list_unmapped", "bridge_post", "session_move", "session_resources"]);
 const AGENT_TOOL_DENY: readonly RegExp[] = [
   /(_delete|_purge|_trash|_restore|_remove)(_v6)?$/,
   /^project_(set_access|set_members|list_set_members|list_set_teams|list_set_settings|list_delete|folder_delete)(_v6)?$/,
@@ -293,8 +328,16 @@ const AGENT_TOOL_DENY: readonly RegExp[] = [
   /^category_(create|update|edge_set|group_upsert|set_repos)$/,
   /^nas_manage$/, /^shared_folder_acl_set$/,
 ];
-export function agentToolAllowed(name: string): boolean {
+const WORKSPACE_READ_RE = /^(org|cron|collect|feed_target)_|^(shared_folder_acl_get|deleted_list)$/;
+//  부르는 사람 자신의 연결 · 실행을 보거나, 사람이 누를 링크 · 화면을 돌려주는 것 — 에이전트에게는 뜻이 없다.
+const WORKSPACE_READ_SKIP: ReadonlySet<string> = new Set(["org_app_ui", "org_slack_app_manifest", "org_outlook_admin_consent", "org_connect_registration", "org_collect_scope_options", "org_github_connect_status",
+  "org_liv_answers", "org_mcp_server_presets", "org_http_tool_presets", "org_asset_prefs", "collect_claude_run_get", "collect_unit_find", "org_app_activity", "org_classifier_list",
+  //   상태와 목록이 아니라 담긴 내용이 나온다(실행 로그 · 자료 표본 · 채널 이름 · 사람의 외부 계정) — 에이전트의 답은 그 채널에 있는 사람이 모두 본다.
+  "org_connector_run_log", "org_auto_run_detail", "org_distiller_preview", "org_distiller_category_preview", "org_source_channels", "org_manager_findings", "org_connector_members"]);
+/** reads 는 읽기만 하는 도구인가(mcp-surface 의 mutates === false). 모르면 넘기지 않는다 — 워크스페이스 설정 묶음은 읽기로 확인된 것만 연다. */
+export function agentToolAllowed(name: string, reads = false): boolean {
   if (isAppContextTool(name)) return false;
+  if (WORKSPACE_READ_RE.test(name)) return reads && !WORKSPACE_READ_SKIP.has(name);
   if (!(AGENT_TOOL_SINGLES.has(name) || AGENT_TOOL_FAMILIES.some((p) => name.startsWith(p)))) return false;
   return !AGENT_TOOL_DENY.some((re) => re.test(name));
 }
@@ -308,8 +351,8 @@ export async function agentToolChoices(base: readonly string[] = []): Promise<Ar
   const out: Array<{ name: string; title: string; description: string; group: string }> = [];
   for (const c of toolCandidates()) {
     //  기록 도구(늘 켜짐)는 기록 서비스의 등록(toolMeta)으로 뺀다 — base 를 주면 그것도 뺀다(실행 접수는 능력 층의 이름 목록을 준다).
-    if (baseSet.has(c.name) || toolMeta(c.name) || !agentToolAllowed(c.name)) continue;
-    if (c.scope === "admin" || c.scope === "runtime") continue;
+    if (baseSet.has(c.name) || toolMeta(c.name) || !agentToolAllowed(c.name, c.mutates === false)) continue;
+    if (c.scope === "admin" || c.scope === "runtime" || c.need?.perm === "admin" || c.need?.perm === "secrets") continue;
     out.push({ name: c.name, title: c.title, description: String(c.description ?? "").split("\n")[0].slice(0, 160), group: toolGroupOf(c.name) });
   }
   return out.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));

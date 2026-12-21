@@ -1,0 +1,214 @@
+// #6686. 이동 계획과 외부에 영향을 주는 동작의 장부. 한 실행의 제출·인계·쓰기 시작은 같은 DB 잠금으로 순서를 정한다.
+// 외부 호출 중에는 DB 연결을 잡고 있지 않는다. 프로세스가 중간에 죽어도 이미 점유한 동작은 다시 보내지 않는다.
+import { isDeepStrictEqual } from "node:util";
+import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
+import { confirmTurnCheckpoint } from "./transfer-checkpoint.js";
+import { currentWorkspaceId } from "./ports.js";
+import { inId } from "./plan.js";
+import { lockConversation, type Tx } from "./store.js";
+import { effectKey, safeCheckpoint, samePlace, type Attempt, type Transfer, type TransferHost, type TransferJournal } from "./turn-transfer.js";
+
+function scoped(a: Attempt) {
+  return a.workspace === currentWorkspaceId() && [a.attempt, a.run, a.conversation, a.identity, a.account, a.audience, a.harness]
+    .every(v => typeof v === "string" && v.length > 0);
+}
+function extracted(row: Record<string,unknown> | undefined) {
+  const m = row?.payload as Transfer | undefined;
+  return m && scoped(m.from) && scoped(m.to) ? m : null;
+}
+async function load(db: Db, id: string) {
+  return extracted(await one(db, "SELECT payload FROM org_execution_transfer WHERE move_id=$1", [id]));
+}
+async function last(db: Db, a: Attempt) {
+  return extracted(await one(db, "SELECT payload FROM org_execution_transfer WHERE run_ref=$1 AND (stage<>'aborted' OR payload ? 'checkpoint') ORDER BY id DESC LIMIT 1", [a.run]));
+}
+export async function transferFor(a: Attempt) {
+  if (!scoped(a)) return null;
+  const m = extracted(await one(itemsPool,`SELECT payload FROM org_execution_transfer
+    WHERE run_ref=$1 AND (from_attempt=$2 OR to_attempt=$2) AND (stage<>'aborted' OR payload ? 'checkpoint')
+    ORDER BY id DESC LIMIT 1`,[a.run,a.attempt]));
+  return m && (isDeepStrictEqual(m.from,a) || isDeepStrictEqual(m.to,a)) ? m : null;
+}
+export async function pendingTransfers(limit=50): Promise<Transfer[]> {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw Error("invalid-limit");
+  const rows = await q(itemsPool, `SELECT payload FROM org_execution_transfer WHERE stage NOT IN ('running','aborted') OR (stage='aborted' AND payload->>'releasePending'='true') ORDER BY updated_at, id LIMIT $1`, [limit]);
+  return rows.map(extracted).filter((m): m is Transfer => !!m);
+}
+
+async function lock(c: Tx, a: Attempt) {
+  if (!scoped(a)) throw Error("foreign-attempt");
+  const conv = inId("c",a.conversation);
+  // #6667의 취소·추가 입력·종료와 같은 잠금 순서.
+  if (conv) await lockConversation(c,conv);
+  await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 6686))", [JSON.stringify([a.workspace,a.run])]);
+}
+
+async function activeSource(c: Tx, a: Attempt, requireSource: boolean): Promise<boolean> {
+  const run = inId("r",a.run), conv = inId("c",a.conversation);
+  if (run && conv) {
+    const row = await one(c, `SELECT id FROM org_agent_run WHERE id=$1 AND conversation_id=$2
+      AND ended_at IS NULL AND cancel_requested_at IS NULL AND identity->>'memberId'=$3 FOR UPDATE`, [run,conv,a.identity]);
+    if (!row || !requireSource) return !!row;
+    // 목적지로 발급한 물리 시도 번호는 job id와 별개다. 인계된 경우 현재 장부의 시도를 비교한다.
+    if (!a.attempt.startsWith("job-")) {
+      const inbound = extracted(await one(c,`SELECT payload FROM org_execution_transfer WHERE run_ref=$1 AND to_attempt=$2 AND stage='running'`,[a.run,a.attempt]));
+      return !!inbound && isDeepStrictEqual(inbound.to,a);
+    }
+    // 결과를 최종 커밋하기 전에 인계한다. 종료된 작업은 승인하지 않는다.
+    return !!await one(c, `SELECT s.id FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment=s.id
+      WHERE s.run_id=$1 AND s.state='running' AND j.session_id=$2 AND j.status='running'
+        AND NOT j.cancel_requested FOR UPDATE OF s,j`, [run,a.attempt]);
+  }
+  if (!a.run.startsWith("box-") || a.run !== a.conversation) return false;
+  return !!await one(c, `SELECT id FROM org_session_state WHERE id=$1 AND owner=$2 AND harness=$3
+    AND superseded_by IS NULL AND exited_at IS NULL
+    AND ($4::boolean=false OR node_id IS NOT DISTINCT FROM $5) FOR UPDATE`,
+    [a.run,a.identity,a.harness,requireSource,a.place.kind==="node" ? a.place.id : null]);
+}
+
+async function canWrite(c: Tx, a: Attempt) {
+  const m = await last(c,a);
+  if (m) {
+    if (m.stage === "reserved") return isDeepStrictEqual(a,m.from) && activeSource(c,a,true);
+    return m.stage==="running" && isDeepStrictEqual(a,m.to) && activeSource(c,a,false);
+  }
+  if (a.run.startsWith("box-") && a.attempt!==a.run) return false;
+  return activeSource(c,a,true);
+}
+export async function attemptCanWrite(a: Attempt) {
+  if (!scoped(a)) return false;
+  return withTx(async c => { await lock(c,a); return canWrite(c,a); });
+}
+
+// 번호는 실제 동작을 계획하는 시점에 코어가 발급한다. 동일 번호의 결과 불명은 자동 재전송 금지다.
+export async function claimTransferEffect(a: Attempt, operation: number): Promise<"blocked"|"claimed"|"done"|"uncertain"> {
+  effectKey(a,operation);
+  if (!scoped(a)) return "blocked";
+  return withTx(async c => {
+    await lock(c,a);
+    if (!await canWrite(c,a)) return "blocked";
+    const row = await one(c,`INSERT INTO org_execution_effect(run_ref,op,attempt) VALUES ($1,$2,$3)
+      ON CONFLICT DO NOTHING RETURNING id`, [a.run,operation,a.attempt]);
+    if (row) return "claimed";
+    return (await one(c,"SELECT done_at FROM org_execution_effect WHERE run_ref=$1 AND op=$2", [a.run,operation]))?.done_at ? "done" : "uncertain";
+  });
+}
+export async function finishTransferEffect(a: Attempt, operation: number): Promise<boolean> {
+  effectKey(a,operation);
+  if (!scoped(a)) return false;
+  return withTx(async c => {
+    await lock(c,a);
+    return !!await one(c,`UPDATE org_execution_effect SET done_at=COALESCE(done_at,now())
+      WHERE run_ref=$1 AND op=$2 AND attempt=$3 RETURNING id`,[a.run,operation,a.attempt]);
+  });
+}
+
+async function revokeAttempt(c: Tx, a: Attempt) {
+  const run = inId("r",a.run);
+  // 사람 세션의 구성원 공용 토큰은 다른 세션에서도 쓴다. 그 토큰을 거두지 않는다.
+  if (!run) return;
+  await c.query("UPDATE org_agent_run_segment SET proxy_token_hash=NULL WHERE run_id=$1 AND state<>'ended'",[run]);
+  // auth_token은 워크스페이스 공용 표이므로 두 좌표를 함께 비교한다.
+  await c.query(`UPDATE auth_token SET revoked_at=now() WHERE revoked_at IS NULL
+    AND run_ref->>'ws'=$1 AND run_ref->>'run'=$2`, [a.workspace,a.run]);
+}
+
+const edges: Record<Transfer["stage"],readonly Transfer["stage"][]> = {
+  reserved:["fenced","aborted"], fenced:["stopped"], stopped:["starting","aborted"],
+  starting:["running","aborted"], running:[], aborted:[],
+};
+
+export function transferJournal(): TransferJournal {
+  return {
+    load: id => load(itemsPool,id),
+    released: markReleased,
+    insert: m => withTx(async c => {
+      const {from,to} = m;
+      if (!scoped(from) || !isDeepStrictEqual({...from,place:to.place,attempt:to.attempt},to) ||
+        from.attempt===to.attempt || samePlace(from.place,to.place) || m.stage!=="reserved" ||
+        m.seat.attempt!==to.attempt || !samePlace(m.seat.place,to.place) || m.checkpoint) return false;
+      await lock(c,from);
+      const existing = await last(c,from);
+      if (existing && (existing.stage!=="running" || !isDeepStrictEqual(existing.to,from))) return false;
+      if (!await canWrite(c,from)) return false;
+      if (await one(c,`SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND from_attempt=$2
+        AND payload->>'sourceDone'='true' LIMIT 1`,[from.run,from.attempt])) return false;
+      // 이미 사용했던 출발 시도 번호(늦은 결과가 남을 수 있음)를 재발급하지 않는다.
+      return !!await one(c,`INSERT INTO org_execution_transfer(move_id,run_ref,from_attempt,to_attempt,stage,payload)
+        SELECT $1,$2,$3,$4,'reserved',$5::jsonb WHERE clock_timestamp()<to_timestamp($6::double precision / 1000)
+          AND NOT EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$2 AND from_attempt=$4)
+        ON CONFLICT DO NOTHING RETURNING id`, [m.id,from.run,from.attempt,to.attempt,JSON.stringify(m),m.seat.expiresAt]);
+    }),
+    renew: (prev,seat) => withTx(async c => {
+      await lock(c,prev.from);
+      if (prev.stopping || (prev.stage!=="stopped" && prev.stage!=="starting") || !samePlace(seat.place,prev.to.place) ||
+          seat.attempt!==prev.to.attempt || !await activeSource(c,prev.from,false)) return false;
+      return !!await one(c,`UPDATE org_execution_transfer SET payload=$1::jsonb, updated_at=now()
+        WHERE move_id=$2 AND payload=$3::jsonb AND clock_timestamp()>=to_timestamp($4::double precision/1000)
+        AND clock_timestamp()<to_timestamp($5::double precision/1000) RETURNING id`,
+        [JSON.stringify({...prev,seat}),prev.id,JSON.stringify(prev),prev.seat.expiresAt,seat.expiresAt]);
+    }),
+    replace: (prev,next) => withTx(async c => {
+      const a = prev.from;
+      await lock(c,a);
+      const cancelling = prev.stage==="starting" && !prev.stopping && next.stage==="starting" && next.stopping===true;
+      if (!edges[prev.stage]?.includes(next.stage) && !cancelling) return false;
+      if (prev.stopping && next.stage!=="aborted") return false;
+      const expected = {...prev,stage:next.stage,...(next.stage==="fenced"?{checkpoint:next.checkpoint}:{}),
+        ...(cancelling?{stopping:true}:{}),...(next.stage==="aborted" && next.releasePending?{releasePending:true}:{})};
+      if (!isDeepStrictEqual(expected,JSON.parse(JSON.stringify(next)))) return false;
+      if (!isDeepStrictEqual(await load(c,prev.id),JSON.parse(JSON.stringify(prev)))) return false;
+      if (next.stage==="fenced") {
+        if (!safeCheckpoint(a,next.checkpoint) || !await activeSource(c,a,true)) return false;
+        if (await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND done_at IS NULL LIMIT 1",[a.run])) return false;
+        if (!await confirmTurnCheckpoint(c,prev,next.checkpoint)) return false;
+        if (await one(c,"SELECT 1 WHERE clock_timestamp() >= to_timestamp($1::double precision/1000)",[prev.seat.expiresAt])) return false;
+        await revokeAttempt(c,a);
+      }
+      if (!cancelling && (next.stage==="starting" || next.stage==="running") && !await activeSource(c,a,false)) return false;
+      const changed = await one(c,`UPDATE org_execution_transfer SET payload=$1::jsonb,stage=$2,updated_at=now()
+        WHERE move_id=$3 AND stage=$4 AND run_ref=$5 RETURNING id`,[JSON.stringify(next),next.stage,prev.id,prev.stage,a.run]);
+      if (!changed) throw Error("transfer-race");
+      return true;
+    }),
+  };
+}
+
+// 자리를 반납한 다음에만 대기 표시를 지운다. 반납 응답이 없으면 같은 예약만 다시 회수한다.
+async function markReleased(m:Transfer):Promise<void> {
+  if (!scoped(m.from)) throw Error("foreign-attempt");
+  await itemsPool.query(`UPDATE org_execution_transfer SET payload=payload-'releasePending',updated_at=now()
+    WHERE move_id=$1 AND run_ref=$2 AND stage='aborted' AND payload->'seat'->>'id'=$3`,
+    [m.id,m.from.run,m.seat.id]);
+}
+
+// 최종 결과가 도착했는데 체크포인트가 불완전하면 기존 작업이 완료를 기록한다.
+// 새 예약 접수와 인계가 잡는 같은 잠금 안에서 실행권을 확인하고 재예약까지 닫아야 한다.
+export async function finishTransferSource(a:Attempt, move:Transfer, host:Pick<TransferHost,"release">):Promise<"source"|"moved"|"retry"> {
+  if (!scoped(a) || !isDeepStrictEqual(move.from,a)) return "retry";
+  let release:Transfer|null = null;
+  try {
+    const result = await withTx(async c => {
+      await lock(c,a);
+      const current = await load(c,move.id);
+      if (!current || !isDeepStrictEqual(current.from,a)) return "retry" as const;
+      if (current.checkpoint || !["reserved","aborted"].includes(current.stage)) return "moved" as const;
+      const active = await last(c,a);
+      if (active?.stage==="reserved" && active.id!==move.id) return "retry" as const;
+      if (!await canWrite(c,a)) return "retry" as const;
+      const next:Transfer={...current,stage:"aborted",...(inId("r",a.run)?{sourceDone:true}:{}),
+        ...(current.stage==="reserved"?{releasePending:true}:{})};
+      if (!await one(c,`UPDATE org_execution_transfer SET payload=$1::jsonb,stage='aborted',updated_at=now()
+        WHERE move_id=$2 AND run_ref=$3 AND payload=$4::jsonb RETURNING id`,
+        [JSON.stringify(next),move.id,a.run,JSON.stringify(current)])) return "retry" as const;
+      if (next.releasePending) release=next;
+      return "source" as const;
+    });
+    if (release) {
+      const aborted=release as Transfer;
+      try { await host.release(aborted.seat); await markReleased(aborted); }
+      catch { /* 이미 철회된 예약이다. 완료 저장을 막지 않고 pendingTransfers에서 다시 반납한다. */ }
+    }
+    return result;
+  } catch { return "retry"; }
+}

@@ -19,6 +19,7 @@
 //  ③ placeKey · dragSlot · dropSlot — 끌어 옮기기. 고정 탭은 고정 탭끼리, 나머지는 고정 탭 뒤에서만(크롬).
 //  ④ planTabs — 폭. 들어가면 이름을 다 편다 → 모자라면 **긴 이름부터** 줄인다 → 그래도 모자라면 선택 탭까지 정사각 아이콘으로 바꾸고
 //     아이콘으로 접는다 → 그래도 넘치면 가로로 미끄러진다(⌄ 목록이 나머지를 말한다).
+//     독 아래 파일 줄(SUB_TAB_METRICS)은 아이콘으로 접지 않는다 — 이름을 지키고 바로 미끄러진다(#6629).
 //  ⑤ pushClosed · popClosed — 닫은 탭 다시 열기. 한꺼번에 닫은 것은 한꺼번에 되살린다(크롬).
 //  ⑥ touchRecent — 최근에 본 순서(독이 «최근에 쓴 것» 을 보여 줄 때 쓴다 — 닫은 뒤 켤 탭은 2026-12-06 부터 이것을 안 본다).
 
@@ -194,7 +195,10 @@ export const TAB_METRICS: Metrics = { icon: 34, minLabel: 64, max: 184, activeMa
  *     선택할수가 없음») — 구별하는 것은 이름이다. 그래서 «icon» 치수가 이 줄에선 «이름만 남은 탭» 의 폭이다(셸 CSS 42-v2-dock).
  *   · 켜진 탭만 아이콘 · 이름 · × — 216 까지. 줄이 넘치면 136 까지만 양보하고 그 너머는 옆으로 미끄러진다(끝 흐림 · [n ▾] 목록).
  *   · 온전한 이름은 마우스를 올리면(툴팁) 본다. minLabel · max 는 nameOnly 라 쓰이지 않는다(icon 과 같게 둔다). */
-export const SUB_TAB_METRICS: Metrics = { icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 };
+//  #6629 원준 2026-12-21 «자료탭 이따위로» — 다른 탭도 작은 아이콘 + 이름(112). 아이콘을 빼면 «자료» 가 맨 글자로 읽혀 탭 같지 않았다.
+//  #6629 원준 2026-12-21 «곁...후비교» — 자리가 있는데도 다른 탭이 112 에 갇혀 이름이 잘렸다. 다른 탭도 이름만큼(176 까지) 펴고, 붐비면 96 까지 고르게 줄인다(짧은 «자료» 는 84).
+//  #6629 원준 2026-12-21 «누르니까 파비콘같은거만 나오고» — 이 줄은 아무리 붐벼도 아이콘만 남기지 않는다(squareSize 없음). 96 밑으로는 안 줄이고 줄이 옆으로 미끄러진다(끝 흐림 · [n ▾] 목록).
+export const SUB_TAB_METRICS: Metrics = { icon: 84, minLabel: 96, max: 176, activeMax: 216, activeMin: 136, nameOnly: true };
 /** 앱을 여는 것과 별개로, 현재 앱 안에서 새로 고를 수 있는 탭의 종류. */
 export function newTabPart(app: string, hasProject: boolean): 'files' | 'knowledge' | 'web' | 'sessfiles' | null {
   if (app === 'files') return hasProject ? 'files' : 'sessfiles';
@@ -307,38 +311,20 @@ export function stripRoom(clientWidth: number, padLeft: number, padRight: number
 }
 
 /**
- * 파일 이름을 px 안에 줄인다(파인더 문법 — **가운데**를 줄인다). measure(글) = 그 글의 그려질 폭.
- *  · 끝을 줄이면 「붙여넣은 그림 20260930-….png」 여럿이 같은 글자가 된다 — 끝(날짜 · 판 이름)을 남겨야 서로 가린다.
- *  · 확장자(.png · .html)는 통째로 남긴다 — 단 확장자를 남기면 본 이름이 네 자(앞 둘 · 뒤 둘)도 안 남을 만큼 좁으면 확장자를 빼고
- *    본 이름을 줄이되 **뒤를 더** 남긴다(#5577 — 좁은 탭이 흔해졌다. 「세션복제_…_지금라이브.png」·「…_고친판.png」 가 둘 다 «세….png» 가
- *    되지 않고 «세…이브» · «세…친판»).
- *    확장자만 빼면 본 이름이 통째로 들어가면 본 이름 그대로.
- *  · 그마저 두 자도 안 남으면 끝 말줄임(앞 글자라도 남긴다).
+ * 파일 이름을 px 안에 줄인다. measure(글) = 그 글의 그려질 폭.
+ *  #6629 원준 2026-12-21 «곁...후비교? 이렇게 줄이는건 누구 아이디어야 진짜 개에바야» — 가운데 말줄임(파인더 문법 · #5577 «뒤를 더»)을 걷었다.
+ *   사람은 이름을 앞에서부터 읽는다 — «곁…후비교» 는 무슨 파일인지 읽히지 않았다. 이제는:
+ *  · 다 들어가면 그대로.
+ *  · 확장자(.png)를 빼면 들어가면 본 이름 그대로(«곁칸_전후비교»). 무슨 종류인지는 탭 아이콘이 말한다.
+ *  · 그래도 넘치면 본 이름의 **끝**을 줄인다(«곁칸_전후…») — 브라우저 탭과 같은 문법. 온전한 이름은 툴팁이 갖는다.
+ *   이름이 비슷한 파일끼리 가르는 일은 탭 폭(다른 탭도 이름이 들어갈 만큼 넓힌다 — SUB_TAB_METRICS)이 맡는다.
  */
 export function fitName(full: string, px: number, measure: (s: string) => number): string {
   if (!(px > 0) || measure(full) <= px) return full;
   const ext = (/\.[A-Za-z0-9]{1,6}$/.exec(full) || [''])[0];
-  const stem = [...full.slice(0, full.length - ext.length)];
-  //  본 이름에서 keep 자(앞 절반 · 뒤 절반)를 남긴 꼴 중 px 안에 드는 가장 긴 것 — keep 이 minKeep 보다 적어야 하면 ''.
-  //  확장자를 뺀 좁은 꼴은 **뒤를 더** 남긴다(앞 1/3 · 뒤 2/3) — 같은 앞머리(«붙여넣은 그림 2026…» · «세션복제_…»)가 흔하고 가르는 것은 끝이다.
-  const mid = (suffix: string, minKeep: number, headOf: (k: number) => number): string => {
-    const shape = (k: number): string => { const head = headOf(k); return stem.slice(0, head).join('') + '…' + stem.slice(stem.length - (k - head)).join('') + suffix; };
-    let lo = minKeep, hi = stem.length - 1, best = '';
-    while (lo <= hi) {
-      const keep = (lo + hi) >> 1;
-      const t = shape(keep);
-      if (measure(t) <= px) { best = t; lo = keep + 1; } else hi = keep - 1;
-    }
-    return best;
-  };
-  const withExt = ext ? mid(ext, 4, (k) => Math.ceil(k / 2)) : '';
-  if (withExt) return withExt;
-  //  확장자만 빼면 본 이름이 통째로 들어가면 그대로(«AGENTS.md» → «AGENTS», «A…ENTS» 가 아니라).
-  const whole = stem.join('');
-  if (ext && stem.length && measure(whole) <= px) return whole;   // «.env» 처럼 본 이름이 없으면 빈 글자가 되지 않게 끝 말줄임으로
-  const kept = mid('', 2, (k) => Math.max(1, Math.floor(k / 3)));
-  if (kept) return kept;
-  const chars = [...full];
+  const stem = ext && full.length > ext.length ? full.slice(0, full.length - ext.length) : full;
+  if (measure(stem) <= px) return stem;
+  const chars = [...stem];
   let n = chars.length - 1;
   while (n > 1 && measure(chars.slice(0, n).join('') + '…') > px) n--;
   return chars.slice(0, n).join('') + '…';
@@ -370,7 +356,8 @@ export function planTabs(tabs: readonly TabIn[], avail: number, m: Metrics = TAB
   const room = avail - fixed;
   //  물높이 L — Σ min(w_i, L) = room 이 되는 L. 가장 낮아도 minLabel.
   const floorOf = (i: number): number => Math.min(w[i], m.minLabel);
-  if (!m.nameOnly && idx.length && sum(idx.map(floorOf)) <= room) {
+  //  nameOnly(독 아래 줄)도 다른 탭이 minLabel 아래로 내려가지 않는 한 여기서 고르게 편다 — 모양은 접힌 꼴(아이콘 · 이름) 그대로(mode 'icons').
+  if (idx.length && sum(idx.map(floorOf)) <= room) {
     const ws = idx.map((i) => w[i]).sort((a, b) => a - b);
     let L = m.minLabel;
     let used = 0;             // L 아래에 이미 다 들어간 탭들의 폭 합
@@ -383,15 +370,16 @@ export function planTabs(tabs: readonly TabIn[], avail: number, m: Metrics = TAB
     }
     const out = w.slice();
     for (const i of idx) out[i] = Math.min(w[i], L);
-    return { mode: 'shrink', widths: out, overflow: sum(out) > avail + 0.5 };
+    return { mode: m.nameOnly ? 'icons' : 'shrink', widths: out, overflow: sum(out) > avail + 0.5 };
   }
 
   //  접는다(nameOnly 면 늘 여기) — 켜진 탭만 이름을 남긴다. 그래도 넘치면 켜진 탭도 activeMin 까지는 양보하고(이름이 읽히는 폭), 그 너머는
   //   squareSize가 있으면 이보다 더 줄이지 않고 모든 탭을 정사각 아이콘으로 바꾼다. 넘치면 줄 안에서 스크롤한다.
-  const out = tabs.map((t, i) => (t.active && !t.pinned ? w[i] : m.icon));
+  //   독 아래 줄(nameOnly)의 다른 탭은 이름이 읽히는 폭(minLabel)에서 멈춘다 — 어차피 미끄러질 줄이라 더 깎아 봐야 이름만 잃는다(#6629).
+  const out = tabs.map((t, i) => (t.active && !t.pinned ? w[i] : m.nameOnly && !t.pinned ? floorOf(i) : m.icon));
   const ai = tabs.findIndex((t) => t.active && !t.pinned);
   if (ai >= 0 && sum(out) > avail) out[ai] = Math.max(Math.min(w[ai], m.activeMin), Math.floor(avail - (sum(out) - out[ai])));
-  if (m.squareSize && tabs.length > 1 && (!m.nameOnly || sum(out) > avail + 0.5)) {
+  if (m.squareSize && tabs.length > 1) {
     const widths = tabs.map(() => m.squareSize!);
     return { mode: 'icons', widths, overflow: sum(widths) > avail + 0.5, iconOnly: true };
   }

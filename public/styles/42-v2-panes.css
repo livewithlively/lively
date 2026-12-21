@@ -851,6 +851,17 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-zoom-lbl:hover { background: var(--bg-punch); }
 /* 맞춤일 때만 파랗다 — '지금 칸을 따라가는 중'이라는 뜻이고, 사람이 배율을 정하면 잉크로 돌아온다. */
 .pn-zoom.is-fit .pn-zoom-lbl { color: var(--blue); }
+/* 뷰어 아래 줄(#6629) — 왼쪽은 같은 폴더의 파일 넘기기, 오른쪽은 배율. 좁으면 두 줄로 꺾인다.
+   줄 자체는 누름을 안 받는다(밑의 글·그림을 가리지 않게) — 알약만 받는다. */
+.pn-ed-foot { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 3; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; pointer-events: none; }
+.pn-ed-foot > .pn-zoom { position: static; flex: none; pointer-events: auto; }
+.pn-ed-foot > .pn-zoom:not(.pn-flip) { margin-left: auto; }
+/* #6629 안 쓸 때 걷힌다(fadeWhenIdle) — 가리던 글·그림이 드러난다. 그 자리에 손을 얹으면 다시 선다. */
+.pn-zoom, .pn-ed-foot > .pn-zoom { transition: opacity .25s ease; }
+.pn-zoom.pn-idle:not(:hover):not(:focus-within), .pn-ed-foot.pn-idle > .pn-zoom:not(:hover):not(:focus-within) { opacity: 0; }
+.pn-flip .pn-zoom-b { width: 34px; }
+.pn-flip .pn-zoom-b .pn-i { width: 17px; height: 17px; stroke-width: 2.2; }
+.pn-flip-lbl { min-width: 44px; padding: 0 2px; text-align: center; font-size: 11.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 데스크톱 앱(#1829)에서는 이 칸이 <webview> 다 — 교체 요소라 내재 크기로 버티므로 flex 자식임을 명시한다. */
 webview.pn-webframe { display: flex; }
 
@@ -945,6 +956,8 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 .pn-ed-stage > .pn-ed-pre, .pn-ed-stage > .pn-md { flex: none; overflow: visible; }
 .pn-ed-name { flex: 1; min-width: 0; font-size: 12.5px; }
 .pn-ed-pv { width: 100%; height: 100%; border: 0; background: var(--surface); }
+/* #6629 C3 시안(HTML)은 제 바탕을 안 칠하면 흰 종이다(브라우저 기본) — 어두운 곁칸 바탕이 비치면 깨진 시안으로 읽혔다. */
+.pn-ed-pv.full { background: #fff; }
 /* 그림·영상 — 크기는 **가로만** 정한다(세로는 따라온다). 종전 object-fit: contain 은 칸의 세로에 걸려
    가로를 넓혀도 그대로였다(원준 2026-09-04 신고). 칸보다 좁으면 가운데에 선다. */
 .pn-ed-img { display: block; margin: 0 auto; max-width: none; background: var(--gray-bg); }
@@ -1260,3 +1273,10 @@ input.pn-ffind { flex: 0 1 200px; min-width: 96px; height: 28px; padding: 0 9px;
 .pn-door-side:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .pn-door-side .pn-i { width: 18px; height: 18px; }
 .pn-door-side:not(.on) { color: var(--ink-sub); }
+/* #6629 B1 자료 칸 안내는 한 줄 — 넘치면 말줄임(온전한 말은 툴팁). */
+.pn-files .pn-fnote { align-items: center; padding: 5px 6px 5px 10px; }
+.pn-files .pn-fnote p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pn-files .pn-fnote svg { margin-top: 0; }
+/* #6629 C2 곁칸 뷰어의 표(CSV · TSV) — 공용 표 렌더러를 칸에 맞춘다. */
+.pn-ed-table { height: 100%; overflow: auto; }
+.pn-ed-table .fp-table { font-size: 13px; }

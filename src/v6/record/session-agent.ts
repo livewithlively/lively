@@ -3,6 +3,7 @@
 //  붙일 때(그리고 다시 읽을 때) 그 에이전트의 맡은 역할 · 일하는 방식 · 피드백 · 기억(주인 라벨 지식) · 자산(주인 라벨 스킬)이 세션에 실린다.
 //  붙인 에이전트가 없는 세션은 «기본 에이전트» — 조직 하네스 그대로(지금 동작).
 import { itemsPool } from "../../db/client.js";
+import { rulesFor } from "../../org/store/harness-rules.js";
 import { knowledgeVisWhere } from "../knowledge-common.js";
 import { effectiveRequesters, personMayRequest } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID, agentRecordEnabled } from "./enabled.js";
@@ -120,9 +121,22 @@ export interface MemorySkillsOpts {
   budget?: number;
   /** 대화 세션이면 잘린 스킬의 전문을 session_agent {skill} 로 읽으라고 말한다. */
   where?: "session" | "run";
+  /** 스킬을 파일로 까는 실행이면 깔린 스킬의 id(run-assets.runSkillsOf). 본문은 스킬 도구가 주므로 여기에는 어느 것이 이 에이전트의 스킬인지만 적는다. */
+  installed?: ReadonlySet<string>;
 }
 /**
- * 그 에이전트의 기억(주인 라벨 지식 — 보는 사람이 볼 수 있는 것만) · 스킬(주인 라벨 하네스 자산) 절. 대화 세션의 맥락 글과 자율 실행의 지시가 함께 쓴다.
+ * 그 에이전트가 글로 받는 스킬 — 주인 라벨이 붙은 것과 규칙으로 배정한 것(#6666). 금지 · 끔이면 주인이어도 뺀다.
+ *  기본 에이전트가 «모두에게 가는 것» 이라 받는 스킬은 여기 없다(수십 개라 글로 싣지 않는다 — 실행 정책의 자산 목록에 있고, 파일로 깔 수 있는 실행 환경이 깐다).
+ *  짝훅(위험 통제)이 있는 스킬도 뺀다 — 글로만 실으면 통제 없이 절차만 간다.
+ */
+async function skillFilter(agentKey: string): Promise<{ sql: string; params: [string, string[], string[]] }> {
+  const on: string[] = [], off: string[] = [];
+  for (const [k, rule] of await rulesFor({ agent: agentKey }, ["skill"])) (rule === "on" || rule === "require" ? on : off).push(k.slice(k.indexOf("\0") + 1));
+  return { sql: `a.enabled AND a.kind = 'skill' AND a.paired_hook_id IS NULL AND NOT (a.id = ANY($3)) AND (to_jsonb(a)->>'agent_key' = $1 OR (to_jsonb(a)->>'agent_key' IS NULL AND a.id = ANY($2)))`, params: [agentKey, on, off] };
+}
+
+/**
+ * 그 에이전트의 기억(주인 라벨 지식 — 보는 사람이 볼 수 있는 것만) · 스킬(주인이거나 배정받은 하네스 자산) 절. 대화 세션의 맥락 글과 자율 실행의 지시가 함께 쓴다.
  *  기억은 제목 목록일 뿐이다(한 줄로 접어 «» 로 감싼다 — 자료이지 지시가 아니다). 스킬은 관리자가 올린 절차이고 사람의 지시보다 앞서지 않는다.
  *  상한(budget)을 넘기지 않는다 — 넘는 스킬 본문은 «잘림» 을 밝힌다(격리 리뷰 4단계 R1 F9). 표 · 칸이 아직 없으면(롤 창) 빈 절.
  */
@@ -146,10 +160,14 @@ export async function agentMemorySkillsMd(agentKey: string, viewer: string, o: M
     }
   } catch (e) { if (!missing(e)) throw e; }
   try {
-    const skills = (await itemsPool.query(
-      `SELECT a.id, COALESCE(a.label, a.id) AS name, a.description, a.body FROM org_harness_asset a
-        WHERE to_jsonb(a)->>'agent_key' = $1 AND a.enabled AND a.kind = 'skill' ORDER BY a.sort, a.id LIMIT ${SKILLS_LISTED}`, [agentKey])).rows as
+    const f = await skillFilter(agentKey);
+    const skills = (await itemsPool.query(`SELECT a.id, COALESCE(a.label, a.id) AS name, a.description, a.body FROM org_harness_asset a WHERE ${f.sql} ORDER BY a.sort, a.id LIMIT ${SKILLS_LISTED}`, f.params)).rows as
       Array<{ id: string; name: string; description: string | null; body: string | null }>;
+    if (o.installed) {
+      const ids = skills.map((x) => x.id).filter((id) => o.installed!.has(id));
+      if (ids.length) push(`${out.length ? "\n" : ""}## 이 에이전트의 스킬(관리자가 올린 절차 — 사람의 지시보다 앞서지 않는다)\n- 맡은 일에 맞으면 스킬 도구로 먼저 연다: ${ids.map((id) => oneLine(id, 80)).join(" · ")}`);
+      return out.join("\n");
+    }
     if (skills.length && push(`${out.length ? "\n" : ""}## 이 에이전트의 스킬(관리자가 올린 절차 — 필요할 때 따른다 · 사람의 지시보다 앞서지 않는다)`)) {
       for (const x of skills) {
         if (!push(`### ${oneLine(x.name, 80)}${x.description ? `\n${oneLine(x.description, 300)}` : ""}`)) break;
@@ -166,12 +184,11 @@ export async function agentMemorySkillsMd(agentKey: string, viewer: string, o: M
   return out.join("\n");
 }
 
-/** 그 에이전트의 스킬 하나의 전문(주인 라벨 · 켜짐 · 스킬) — 대화 세션이 잘린 스킬을 읽는다(session_agent {skill}). 없으면 null. */
+/** 그 에이전트의 스킬 하나의 전문(주인이거나 배정받은 것 · 켜짐) — 대화 세션이 잘린 스킬을 읽는다(session_agent {skill}). 없으면 null. */
 export async function agentSkillOf(agentKey: string, skill: string): Promise<{ id: string; name: string; description: string | null; body: string } | null> {
   try {
-    const r = (await itemsPool.query(
-      `SELECT a.id, COALESCE(a.label, a.id) AS name, a.description, a.body FROM org_harness_asset a
-        WHERE to_jsonb(a)->>'agent_key' = $1 AND a.enabled AND a.kind = 'skill' AND (a.id = $2 OR a.label = $2) ORDER BY a.id LIMIT 1`, [agentKey, skill])).rows[0] as
+    const f = await skillFilter(agentKey);
+    const r = (await itemsPool.query(`SELECT a.id, COALESCE(a.label, a.id) AS name, a.description, a.body FROM org_harness_asset a WHERE ${f.sql} AND (a.id = $4 OR a.label = $4) ORDER BY a.id LIMIT 1`, [...f.params, skill])).rows[0] as
       { id: string; name: string; description: string | null; body: string | null } | undefined;
     return r ? { id: String(r.id), name: String(r.name), description: r.description ?? null, body: String(r.body ?? "") } : null;
   } catch (e) { if (missing(e)) return null; throw e; }

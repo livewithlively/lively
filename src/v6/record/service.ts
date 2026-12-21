@@ -43,6 +43,12 @@ export interface RecordCtx {
   /** #5827 4단계 — 사람이 대화(세션)에서 이 에이전트로 일한다(그 사람). 기록은 에이전트의 이름으로 적히지만 결정권의 바로 확정 · 판정은 쓰지 않는다. */
   steered_by?: string | null;
   session_reads?: SessionRead[];
+  /**
+   * #6584 — 팀 랜딩 온보딩 도구(capabilities/team-onboarding)가 낸 호출이다. 그 도구가 만드는 **새 에이전트 하나**(agent_change 의 create)만
+   *  조직 설정 «관리자 세션의 바로 확정» 없이 확정한다. 그 밖의 변경(기존 에이전트 고치기 · 결정권 · 목적 …)에는 아무 뜻이 없다.
+   *  이 칸은 그 도구가 계정 서버의 표시 · 관리자 · 아직 끝나지 않음을 확인한 뒤에만 켠다 — 능력의 입력이나 세션에서는 켤 수 없다(recordCtxOf 는 이 칸을 채우지 않는다).
+   */
+  team_onboarding?: boolean;
   /** 자료 공개범위를 거르지 않는다 — 코어의 판정이 «거를 필요 없음» 일 때(공개범위 축이 꺼졌거나 긴급 열람 중 — v6/source-store resolveSourceViewer). */
   src_all?: boolean;
   now: string;
@@ -55,7 +61,7 @@ export type RecordCallCtx = Omit<RecordCtx, "agent" | "now" | "after"> & { agent
 const STATUS: Record<string, number> = {
   not_found: 404,
   human_only: 403, forbidden: 403, not_judge: 403, not_visible: 403, not_yours: 403, self_review: 403, not_measurer: 403, agent_stopped: 403,
-  bad_state: 409, exists: 409, immutable: 409, op_key_reused: 409,
+  bad_state: 409, exists: 409, immutable: 409, op_key_reused: 409, stale: 409,
 };
 /** 기록 서비스의 오류 — code 는 기계가 가르는 이름, 문구는 사람과 AI 가 읽고 고칠 수 있게 쓴다. REST 는 status · body.code 로, MCP 는 문구로 나간다. */
 export class RecordError extends HttpError {
@@ -255,6 +261,8 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
     //  #5827 2단계 — 바깥 앱 쓰기 범위(회사 봇으로 어느 채널에 쓰나)는 관리자가 판정한다 — 수집기의 채널 고르기와 같다(대표 결정 3).
     //   책임자 혼자 정하면 자기가 없는 비공개 채널에 회사 봇 이름으로 쓰게 할 수 있다(격리 리뷰 2단계 R1 F9).
     if (cr.kind === "agent_change" && cr.payload?.patch && Object.prototype.hasOwnProperty.call(cr.payload.patch, "writes")) return "role:admin";
+    //  #6666 — 기본 에이전트의 이름 · 맡은 역할은 구성원 모두의 세션 첫머리에도 실린다(org/delivery/publish). 공통 문구를 고치는 것과 같은 일이라, 그것과 같이 관리자가 판정한다.
+    if (cr.kind === "agent_change" && cr.payload?.patch && ["name", "charter_md"].some((k) => k in cr.payload.patch) && (await (await import("./default-agent.js")).isDefaultAgent(q, agent.id))) return "role:admin";
     const r = area ? await rightFor(q, agent.id, area) : null;
     return humanJudge(r?.tier === "pre_approval" ? r.ratifier : null, area, agent.sponsor_member);
   }
@@ -271,6 +279,10 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
 }
 
 // ---------- 변경안: 내기 · 판정 · 반영 ----------
+/** 기본 에이전트를 물러나게 하려 할 때의 거절 — 낼 때(agent_define)와 반영할 때(applyChange) 둘 다 본다. */
+export const DEFAULT_KEEPS = "기본 에이전트는 물러나게 할 수 없다 — 이 워크스페이스의 대화가 맡길 곳을 잃는다. 잠시 쉬게 하려면 단계를 paused(멈춤)로 바꾼다";
+/** 팀 랜딩 온보딩이 새 에이전트를 확정할 때 남기는 말 — 그 온보딩이 만든 에이전트인지 나중에 이 말로 알아본다(default-agent.ts). 바꾸면 이미 만든 것을 못 알아본다. */
+export const ONBOARDING_CREATE_NOTE = "팀 랜딩 온보딩 도구가 기본 팀 에이전트를 바로 확정(관리자가 그 도구를 불렀다)";
 export interface ProposeArgs {
   kind: string; target_kind?: string | null; target_id?: unknown; payload?: Row; reason?: string | null; agent?: Row | null;
   decision_id?: unknown; review_id?: unknown; task_id?: unknown; apply?: boolean; noAuto?: boolean;
@@ -283,6 +295,18 @@ export interface ProposeArgs {
 export async function insWithOptional(q: Q, table: string, row: Row, optional: Row): Promise<Row> {
   const extra = Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined && v !== null));
   return q.ins(table, Object.keys(extra).length ? { ...row, ...extra } : row);
+}
+
+/** 이 변경이 «기본 에이전트의 요청 관계에 바깥 사람을 더하는 것» 하나뿐인가 — 다른 칸을 함께 고치거나, 다른 에이전트이거나, 있던 관계를 빼면 아니다. */
+async function onlyOpensExternal(q: Q, agentId: unknown, payload: Row | undefined): Promise<boolean> {
+  const patch = payload?.patch as Row | undefined;
+  if (!patch || Object.keys(patch).length !== 1 || !Array.isArray(patch.requesters)) return false;
+  const [{ isDefaultAgent }, { effectiveRequesters }, { AGENT_RECORD_APP_ID }] = await Promise.all([import("./default-agent.js"), import("./agent-spec.js"), import("./enabled.js")]);
+  if (!(await isDefaultAgent(q, agentId))) return false;
+  const a = await q.one(`SELECT requesters, app_id FROM agent WHERE id = $1`, [agentId]);
+  const keys = (xs: ReadonlyArray<{ kind: string; id?: string }>): string => xs.map((x) => `${x.kind}:${x.id ?? ""}`).sort().join("|");
+  const before = effectiveRequesters(a?.requesters ?? null, a?.app_id ?? null, AGENT_RECORD_APP_ID).filter((x) => x.kind !== "external");
+  return keys(patch.requesters) === keys([...before, { kind: "external" }]);
 }
 
 export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id, payload, reason, agent, decision_id, review_id, task_id, apply, noAuto }: ProposeArgs): Promise<Row> {
@@ -305,16 +329,22 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
     //  화면(web)에서 한다. (#6107) 조직 설정 «관리자 세션의 바로 확정» 이 켜진 워크스페이스에서는 관리자의 대화 세션(에이전트로 일하지 않는 세션)도 —
     //   사람이 세션에 시킨 변경을 판정함에서 한 번 더 누르지 않게(상민 2026-12-11 «사람이 일일히 판정이 의무인 건 너무 별로»). 에이전트의 실행은 이 갈래에 오지 않는다(via agent).
     const fromSession = c.surface !== "web";
+    //  (#6584) 팀 랜딩 온보딩 도구가 만드는 기본 팀 에이전트 — 새로 만드는 것 하나만 조직 설정 없이 확정한다(RecordCtx.team_onboarding 머리말).
+    const onboardingCreate = fromSession && c.team_onboarding === true && kind === "agent_change" && !!payload?.create && !target_id;
+    //  (#6666) 기본 에이전트가 이미 있는 워크스페이스의 온보딩 — 새로 만들지 않고 그 에이전트가 «바깥 사람» 의 요청도 받게만 한다(사람이 그 자리에서 동의했다). 그 한 가지뿐이다.
+    const onboardingOpen = fromSession && c.team_onboarding === true && kind === "agent_change" && !!target_id && (await onlyOpensExternal(q, target_id, payload));
     if (fromSession) {
       const adminSession = c.surface === "mcp" && !!c.admin && !c.agent && !steered;
       if (!adminSession) fail("human_only", "바로 확정은 화면이나 관리자의 대화 세션에서 된다 — 이 세션은 해당하지 않는다. apply 없이 내면 변경안으로 남는다");
-      if (!(await recordSessionApplyEnabled())) {
+      if (!onboardingCreate && !onboardingOpen && !(await recordSessionApplyEnabled())) {
         fail("human_only", "이 워크스페이스는 조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 바로 확정하지 못한다 — 관리자가 「에이전트 ▸ 판정함」 위에서 켤 수 있다. apply 없이 내면 변경안으로 남는다");
       }
     }
     if (c.admin || c.member === judge) {
-      const r = await review(q, c, cr, { action: "approve", by: String(c.member), note: fromSession ? "관리자가 대화 세션에서 바로 확정(조직 설정 «관리자 세션의 바로 확정»)" : "낸 사람이 바로 확정" });
-      return { change_request_id: cr.id, ...r, status: "applied", ...(fromSession ? { confirmed_via: "session" } : {}) };
+      const r = await review(q, c, cr, { action: "approve", by: String(c.member),
+        note: onboardingCreate ? ONBOARDING_CREATE_NOTE : onboardingOpen ? "팀 랜딩 온보딩 도구가 기본 에이전트의 바깥 사람 요청을 켬(관리자가 안내를 듣고 동의했다)"
+          : fromSession ? "관리자가 대화 세션에서 바로 확정(조직 설정 «관리자 세션의 바로 확정»)" : "낸 사람이 바로 확정" });
+      return { change_request_id: cr.id, ...r, status: "applied", ...(fromSession ? { confirmed_via: onboardingCreate || onboardingOpen ? "team_onboarding" : "session" } : {}) };
     }
     return { change_request_id: cr.id, status: "proposed", judge, note: "이 변경의 판정 주체가 아니어서 바로 확정하지 않고 판정을 기다린다" };
   }
@@ -384,6 +414,7 @@ async function narrowBeliefVisibility(q: Q, beliefId: unknown, candidateId: unkn
 const quote = (text: unknown, max = 60): string => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return `«${t.length > max ? `${t.slice(0, max)}…` : t}»`; };
 export const TIER_KO: Readonly<Record<string, string>> = { forbidden: "금지", pre_approval: "사전 승인", post_review: "사후 검증", sole: "단독 결정" };
 const CLOSED_KO: Readonly<Record<string, string>> = { superseded: "새 판으로 바뀜", refuted: "틀린 것으로 판정", stale: "낡음" };
+const SETTING_KO: Readonly<Record<string, string>> = { instructions_md: "일하는 방식", tools: "손발", like_member: "손발", routines: "리듬" };
 export const STAGE_KO: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 const GOAL_END_KO: Readonly<Record<string, string>> = { closed: "닫음", dropped: "버림", carried_over: "다음 기간으로 넘김" };
 /** 목적의 지표를 고칠 때 바꿀 수 있는 칸 — 도구 정의(measures_change)가 약속한 것만. 그 밖의 칸(goal_id · metric_id · status …)은 변경안에 실려도 쓰지 않는다. */
@@ -570,12 +601,15 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         out.agent_id = a.id; msg = `에이전트를 만듦 — ${a.name}`;
       } else {
         const before = (await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id])) ?? fail("not_found", `에이전트 ${p.agent_id} 없음`);
-        await setBefore(pick(before, Object.keys(p.patch)));
+        if (p.patch?.stage === "retired" && (await (await import("./default-agent.js")).isDefaultAgent(q, before.id))) fail("bad_state", DEFAULT_KEEPS);
+        const likeMember = typeof p.patch?.like_member === "boolean" ? { like_member: p.patch.like_member } : null;
+        await setBefore({ ...pick(before, Object.keys(p.patch)), ...(likeMember ? pick(await q.one(`SELECT like_member FROM agent_default WHERE id = 1 AND agent_id = $1`, [before.id]), ["like_member"]) : {}) });
+        if (likeMember) await q.all(`UPDATE agent_default SET like_member = $1 WHERE id = 1 AND agent_id = $2`, [likeMember.like_member, before.id]);
         a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), updated_at: now });
         const what = Object.keys(p.patch);
         msg = p.patch.stage ? `단계: ${STAGE_KO[before.stage]} → ${STAGE_KO[p.patch.stage]}`
-          : what.some((k) => ["instructions_md", "tools", "routines"].includes(k))
-            ? `설정을 고침 — ${what.filter((k) => ["instructions_md", "tools", "routines"].includes(k)).map((k) => ({ instructions_md: "일하는 방식", tools: "손발", routines: "리듬" } as Row)[k]).join(" · ")}`
+          : what.some((k) => SETTING_KO[k])
+            ? `설정을 고침 — ${[...new Set(what.map((k) => SETTING_KO[k]).filter(Boolean))].join(" · ")}`
             : p.patch.app_id ? "에이전트에 앱을 이음" : "에이전트의 역할 · 책임자를 고침";
       }
       //  #5827 4단계 — 붙은 대화 세션에 다시 싣는다(단계 · 요청 관계 · 역할이 바뀌면 그 세션의 글도 · 일할 수 있는지도 바뀐다 · 격리 리뷰 4단계 R2 N3).
@@ -659,6 +693,18 @@ export async function call(name: string, ctx: RecordCallCtx, input: Input = {}):
     const bad = Object.keys(input).filter((k) => input[k] !== undefined && !allow.has(k));
     if (bad.length) fail("unknown_input", `모르는 입력: ${bad.join(", ")} — ${name} 이(가) 받는 입력: ${[...allow].join(", ")}`);
   }
+  return runTool(t, name, ctx, input);
+}
+
+/**
+ * 서버 안에서만 하는 기록 하나(기본 에이전트 세우기) — 도구로 싣지 않는다. 트랜잭션 하나 · 커밋 뒤 작업 · 칸 자료형 다시 읽기는 call() 과 같다.
+ *  부르는 쪽은 사람도 에이전트도 아니다(surface 'system').
+ */
+export async function callInternal<T>(name: string, fn: (q: Q, c: RecordCtx) => Promise<T>): Promise<T> {
+  return (await runTool({ name, kind: "write", surfaces: ["system"], fn }, name, { surface: "system", member: null, admin: false }, {})) as T;
+}
+
+async function runTool(t: Tool, name: string, ctx: RecordCallCtx, input: Input): Promise<unknown> {
   //  칸 자료형은 처음 부를 때 한 번 읽어 둔다. 매니지드 롤은 새 게이트웨이가 먼저 뜨고 스키마 마이그레이션이 뒤에 돈다 — 그 사이 읽어 둔 표에는
   //   새 칸이 없어, 마이그레이션 뒤에도 그 칸을 쓰는 호출이 «스키마에 없는 칸» 으로 계속 깨진다(재시작 전까지). 그 오류면 한 번만 다시 읽고 다시 부른다
   //   (트랜잭션은 통째로 되돌려졌다 — 두 번 써지지 않는다). 다시 읽어도 없으면(아직 마이그레이션 전) 그대로 던진다.

@@ -11,6 +11,14 @@
 //   · 그 앱의 사이트(https)에서 읽은 값만 받는다 — 깃랩은 회사 깃랩이 있어 사이트를 정해 둘 수 없으니, 읽은 사이트가 곧 저장 칸의 구분값(호스트)이다
 //     (토큰은 그 토큰을 만든 사이트로만 실려 간다).
 //   · 값이 그 앱 토큰 모양이 아니면 저장하지 않는다(엉뚱한 글을 금고에 넣지 않는다). 여러 개면 고르지 않고 ref 를 달라고 한다.
+//
+//  (#6584 · 대표 결정 2026-12-18) 슬랙 다리 토큰 둘 — 팀 랜딩 온보딩 전용
+//   · 칸 둘(slack_bridge_app = 앱 수준 토큰 xapp- · slack_bridge_bot = 봇 토큰 xoxb-)은 본인 금고가 아니라 **조직 금고**로 간다
+//     (다리가 읽는 칸 — kind 그대로 · 구분값은 온보딩이 만드는 다리의 id 하나로 고정). 다른 조직 금고 칸은 여전히 이 길로 못 넣는다.
+//   · 이 둘은 **계정 서버의 표시가 켜진 워크스페이스의 관리자가, 그 온보딩이 끝나기 전에만** 쓸 수 있다(assertTeamOnboardingOpen —
+//     온보딩 도구와 같은 문). 문은 페이지를 읽기 **전에** 본다: 표시가 없으면 탭의 값을 읽지도 않는다.
+//   · 슬랙 앱 설정 사이트(api.slack.com · https)에서 읽은 값만, 그 토큰의 꼴(xapp- · xoxb-)일 때만 받는다. 값은 결과 · 오류 · 기록에 없다.
+//
 //  알아 둘 것: 데스크톱 앱은 AI 가 eval 을 돌린 탭 · 사이트에 암호 관리 값을 넣지 않는다(browser-host opFillSecret) — 이 도구도 eval 길을 쓰므로
 //   같은 사이트에 암호 관리 로그인을 넣어야 하면 그 전에 한다(로그인은 토큰을 만들기 전 단계라 보통 순서가 맞다).
 import { z } from "zod";
@@ -18,6 +26,7 @@ import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { APP_PRINCIPAL_REFUSAL, isAppPrincipal } from "../browser/relay.js";
+import { TEAM_BRIDGE_APP_KIND, TEAM_BRIDGE_BOT_KIND, TEAM_BRIDGE_ID } from "../org/team-onboarding/plan.js";
 
 export interface CaptureTarget {
   /** 본인 금고의 칸 종류 — me_credential_set 의 kind 와 같다. */
@@ -31,8 +40,13 @@ export interface CaptureTarget {
   shape: RegExp;
   /** 저장할 비밀 아닌 부속(연결 스킬이 me_credential_set 에 주던 값 그대로). */
   meta: Readonly<Record<string, string>>;
-  /** 칸의 구분값 — "host" 면 읽은 사이트의 호스트. */
-  scope: "" | "host";
+  /** 칸의 구분값 — "host" 면 읽은 사이트의 호스트 · "team_bridge" 면 팀 랜딩 온보딩이 만드는 다리의 id(고정). */
+  scope: "" | "host" | "team_bridge";
+  /**
+   * 어느 금고로 가나 — 없으면 본인 금고(me_credential_set 과 같은 칸). "org_team_onboarding" 이면 조직 금고의 슬랙 다리 칸이고,
+   *  팀 랜딩 온보딩의 문(표시 · 관리자 · 아직 끝나지 않음)을 지난 요청만 쓴다(#6584).
+   */
+  vault?: "org_team_onboarding";
   /** 저장 뒤 확인할 도구 한 줄(연결 스킬의 확인 단계와 같다). */
   verify: string;
 }
@@ -44,8 +58,15 @@ export const CAPTURE_TARGETS: Readonly<Record<string, CaptureTarget>> = Object.f
   gitlab_pat: { kind: "gitlab_pat", label: "깃랩 개인 액세스 토큰", hosts: null, scan: "glpat-[A-Za-z0-9_.-]{20,}", shape: /^[A-Za-z0-9_][A-Za-z0-9_.-]{19,}$/, meta: { auth_header: "PRIVATE-TOKEN", token_prefix: "" }, scope: "host", verify: "org_gitlab_collect 의 me_connected" },
   zotero_token: { kind: "zotero_token", label: "Zotero API 키", hosts: ["www.zotero.org", "zotero.org"], scan: "\\b(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{24}\\b", shape: /^(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9]{24}$/, meta: { auth_header: "Zotero-API-Key", token_prefix: "" }, scope: "", verify: 'me_credential_verify { kind:"zotero_token" }' },
   github_pat: { kind: "github_pat", label: "깃허브 개인 토큰", hosts: ["github.com"], scan: "github_pat_[A-Za-z0-9_]{50,}|ghp_[A-Za-z0-9]{36}", shape: /^(github_pat_[A-Za-z0-9_]{50,}|ghp_[A-Za-z0-9]{36})$/, meta: { auth_header: "Authorization", token_prefix: "Bearer " }, scope: "", verify: "org_github_collect 의 me_connected" },
+  //  (#6584) 슬랙 다리 토큰 — 조직 금고 · 팀 랜딩 온보딩 전용. 슬랙 앱 설정 사이트(api.slack.com)에서만 읽는다.
+  //   앱 수준 토큰: Basic Information ▸ App-Level Tokens 의 만들기 창 · 봇 토큰: OAuth & Permissions 의 Bot User OAuth Token.
+  slack_bridge_app: { kind: TEAM_BRIDGE_APP_KIND, label: "슬랙 앱 수준 토큰(xapp-)", hosts: ["api.slack.com"], scan: "xapp-[0-9]-[A-Za-z0-9]+-[0-9]+-[A-Za-z0-9]{16,}", shape: /^xapp-[0-9]-[A-Za-z0-9]+-[0-9]+-[A-Za-z0-9]{16,}$/, meta: {}, scope: "team_bridge", vault: "org_team_onboarding", verify: "org_team_onboarding_run 의 bridge 걸음(토큰 둘이 다 있어야 다리가 선다)" },
+  slack_bridge_bot: { kind: TEAM_BRIDGE_BOT_KIND, label: "슬랙 봇 토큰(xoxb-)", hosts: ["api.slack.com"], scan: "xoxb-[0-9]+-[0-9]+-[A-Za-z0-9]{16,}", shape: /^xoxb-[0-9]+-[0-9]+-[A-Za-z0-9]{16,}$/, meta: {}, scope: "team_bridge", vault: "org_team_onboarding", verify: "org_team_onboarding_run 의 bridge 걸음(토큰 둘이 다 있어야 다리가 선다)" },
 });
 export const CAPTURE_TARGET_NAMES = Object.keys(CAPTURE_TARGETS) as [string, ...string[]];
+/** 본인 금고로 가는 칸(누구나 자기 칸에) · 조직 금고로 가는 칸(팀 랜딩 온보딩의 문을 지난 관리자만) — 시험이 두 목록을 따로 못박는다. */
+export const OWN_CAPTURE_TARGET_NAMES = CAPTURE_TARGET_NAMES.filter((n) => !CAPTURE_TARGETS[n]!.vault);
+export const ORG_CAPTURE_TARGET_NAMES = CAPTURE_TARGET_NAMES.filter((n) => CAPTURE_TARGETS[n]!.vault === "org_team_onboarding");
 
 /** 페이지에서 돌 코드 — 서버가 짓는다(AI 가 준 글은 JSON 으로만 끼운다). eval · new Function 없이(사이트 CSP). 값은 서버로만 돌아온다. */
 export function captureSource(o: { ref?: string; selector?: string; scan: string }): string {
@@ -97,7 +118,7 @@ export function siteScope(t: CaptureTarget, page: { protocol?: unknown; host?: u
   const host = String(page.host ?? "").toLowerCase();
   if (String(page.protocol ?? "") !== "https:" || !host || host.includes(":")) return { ok: false };
   if (t.hosts && !t.hosts.includes(host)) return { ok: false };
-  return { ok: true, scope_key: t.scope === "host" ? host : "", host };
+  return { ok: true, scope_key: t.scope === "host" ? host : t.scope === "team_bridge" ? TEAM_BRIDGE_ID : "", host };
 }
 
 export interface CaptureDeps {
@@ -105,15 +126,38 @@ export interface CaptureDeps {
   evalInTab: (user: LivelyUser, ctx: CapabilityCtx | undefined, code: string, tab?: string) => Promise<unknown>;
   /** 본인 금고에 넣는다 — saveOwnCredential(me_credential_set 과 같은 길). */
   save: (memberId: string, i: { kind: string; scope_key: string; secret: string; meta: Record<string, unknown>; label: string | null }) => Promise<unknown>;
+  /**
+   * (#6584) 팀 랜딩 온보딩의 문 — 계정 서버의 표시 · 관리자 · 아직 끝나지 않음. 아니면 던진다(403 · 409). 조직 금고 칸을 받기 전에,
+   *  페이지를 읽기 전에 부른다.
+   */
+  teamOnboardingGate: (user: LivelyUser) => Promise<void>;
+  /** (#6584) 조직 금고의 슬랙 다리 칸에 넣는다 — 다리가 읽는 그 칸(owner = gateway). actor 는 넣은 관리자. */
+  saveOrgBridgeToken: (actor: string, i: { kind: string; scope_key: string; secret: string }, ctx?: CapabilityCtx) => Promise<unknown>;
 }
 
-const REAL_DEPS: CaptureDeps = {
+/** 진짜 바깥(브라우저 중계 · 금고 · 온보딩의 문) — 시험이 일부만 갈아 끼울 때 나머지를 여기서 가져간다. */
+export const REAL_DEPS: CaptureDeps = {
   evalInTab: async (user, ctx, code, tab) => (await import("./browser.js")).run(user, ctx, "eval", { code, ...(tab ? { tab } : {}) }, 35_000),
   save: async (memberId, i) => (await import("./member-secret.js")).saveOwnCredential(memberId, i),
+  teamOnboardingGate: async (user) => {
+    const { assertTeamOnboardingOpen } = await import("./team-onboarding.js");
+    const [{ teamOnboardingOn }, { readTeamOnboarding }] = await Promise.all([import("../org/team-onboarding/flag.js"), import("../org/team-onboarding/state.js")]);
+    await assertTeamOnboardingOpen(user, { flagOn: teamOnboardingOn, readState: readTeamOnboarding }, "슬랙 다리 토큰을 조직 금고에 넣을");
+  },
+  saveOrgBridgeToken: async (actor, i, ctx) => {
+    const [{ setMemberSecret, GATEWAY_OWNER }, { secretsEnabled }] = await Promise.all([import("../org/credentials/member-secret-store.js"), import("../org/credentials/secret-box.js")]);
+    if (!secretsEnabled()) throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
+    const out = await setMemberSecret(GATEWAY_OWNER, i.kind, i.scope_key, { secret: i.secret, meta: { via: "team_onboarding" }, label: "팀 랜딩 온보딩 — 슬랙 다리" }, actor);
+    //  누가 · 언제 · 어느 칸에 넣었나를 남긴다 — 값은 싣지 않는다(칸 이름만).
+    const { audit } = await import("../org/store/audit.js");
+    await audit("org_team_onboarding", `token:${i.kind}:${i.scope_key}`, "update", null, { tool: "browser_capture_secret", vault: "org", kind: i.kind, scope_key: i.scope_key },
+      actor, ctx?.source ?? "mcp", { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null }).catch(() => {});
+    return out;
+  },
 };
 
 const INPUT = {
-  target: z.enum(CAPTURE_TARGET_NAMES).describe("저장할 칸 — clickup_token · figma_token · gitlab_pat · zotero_token · github_pat(이 밖은 받지 않는다)"),
+  target: z.enum(CAPTURE_TARGET_NAMES).describe("저장할 칸 — clickup_token · figma_token · gitlab_pat · zotero_token · github_pat(이 밖은 받지 않는다). slack_bridge_app · slack_bridge_bot 은 팀 랜딩 온보딩 대상 워크스페이스의 관리자만(조직 금고의 슬랙 다리 칸 — 그 밖에서는 거절)"),
   ref: z.string().max(16).optional().describe("토큰이 든 요소의 ref(값이 화면에 나오기 **전에** browser_read 로 받아 둔 것). 생략하면 화면 전체에서 그 앱 토큰 모양을 찾는다"),
   selector: z.string().max(300).optional().describe("ref 대신 CSS 선택자(그 요소의 값 · 글을 읽는다)"),
   tab: z.string().max(16).optional().describe("탭 번호(browser_tabs 가 주는 tab). 생략하면 이 세션이 지금 쓰는 탭"),
@@ -134,7 +178,8 @@ export function makeBrowserCaptureCapability(deps: CaptureDeps = REAL_DEPS): Cap
     description:
       "브라우저 탭에 보이는 앱 토큰(클릭업 API 토큰 · 피그마 · 깃랩 · 깃허브 개인 토큰 · Zotero 키)을 **읽어 오지 않고** 내 자격 칸(me_credential_set 과 같은 칸)에 바로 저장한다. " +
       "값은 서버에서만 다루고 결과에는 saved 와 칸 이름만 온다. 토큰이 화면에 나온 뒤에는 browser_read · browser_text · browser_screenshot 을 부르지 말고 곧바로 이것을 부른다. " +
-      "ref · selector 를 안 주면 화면 전체에서 그 앱 토큰 모양을 찾는다(하나일 때만 저장). 그 앱 사이트(https)에서만 된다 — 깃랩은 읽은 사이트가 칸의 호스트가 된다. 저장 뒤 결과의 next 대로 확인한다.",
+      "ref · selector 를 안 주면 화면 전체에서 그 앱 토큰 모양을 찾는다(하나일 때만 저장). 그 앱 사이트(https)에서만 된다 — 깃랩은 읽은 사이트가 칸의 호스트가 된다. 저장 뒤 결과의 next 대로 확인한다. " +
+      "슬랙 다리 토큰 둘(slack_bridge_app = 앱 수준 토큰 xapp- · slack_bridge_bot = 봇 토큰 xoxb-)은 내 칸이 아니라 조직 금고의 슬랙 다리 칸으로 가고, 팀 랜딩 온보딩 대상 워크스페이스의 관리자가 그 온보딩을 끝내기 전에만 된다(슬랙 앱 설정 사이트 api.slack.com 에서).",
     scope: "memory",
     input: INPUT,
     expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/browser/capture-secret"], parse: parseBody }] },
@@ -143,7 +188,9 @@ export function makeBrowserCaptureCapability(deps: CaptureDeps = REAL_DEPS): Cap
       if (isAppPrincipal(user)) throw new HttpError(403, APP_PRINCIPAL_REFUSAL);
       const name = String(input?.target ?? "");
       const t = Object.prototype.hasOwnProperty.call(CAPTURE_TARGETS, name) ? CAPTURE_TARGETS[name] : undefined;
-      if (!t) throw new HttpError(400, `이 칸은 저장할 수 없습니다 — ${CAPTURE_TARGET_NAMES.join(" · ")} 만 됩니다`);
+      if (!t) throw new HttpError(400, `이 칸은 저장할 수 없습니다 — ${OWN_CAPTURE_TARGET_NAMES.join(" · ")} 만 됩니다`);
+      //  (#6584) 조직 금고로 가는 칸은 팀 랜딩 온보딩의 문을 먼저 지난다 — 표시가 없는 워크스페이스에서는 탭을 읽지도 않고 거절한다.
+      if (t.vault === "org_team_onboarding") await deps.teamOnboardingGate(user);
       const out = (await deps.evalInTab(user, ctx, captureSource({ ref: input.ref, selector: input.selector, scan: t.scan }), input.tab)) as { value?: unknown } | null;
       const page = (out?.value ?? null) as { host?: unknown; protocol?: unknown; values?: unknown; miss?: unknown } | null;
       if (!page || typeof page !== "object") throw new HttpError(502, "탭에서 값을 찾지 못했습니다 — 페이지가 바뀌었는지 browser_navigate 결과를 확인하세요");
@@ -156,6 +203,13 @@ export function makeBrowserCaptureCapability(deps: CaptureDeps = REAL_DEPS): Cap
         throw new HttpError(pick.why === "none" ? 404 : 409, pick.why === "none"
           ? `${t.label} 모양의 값을 화면에서 찾지 못했습니다 — 토큰을 만든 직후 화면인지 보고, 가려져 있으면 [보기]를 누른 뒤 다시 부르세요`
           : `${t.label} 모양의 값이 ${pick.found}개 보입니다 — 새로 만든 토큰이 든 요소의 ref 를 주세요(값은 읽지 말고, 값이 나오기 전에 받아 둔 ref)`);
+      }
+      if (t.vault === "org_team_onboarding") {
+        await deps.saveOrgBridgeToken(user.userId, { kind: t.kind, scope_key: site.scope_key, secret: pick.value }, ctx);
+        return {
+          saved: true, target: name, kind: t.kind, scope_key: site.scope_key, site: site.host, vault: "org",
+          next: `조직 금고의 ${t.kind}:${site.scope_key} 칸에 넣었습니다. 토큰 둘(slack_bridge_app · slack_bridge_bot)이 다 들어가면 ${t.verify}. 토큰이 보이는 화면은 닫거나 벗어나세요.`,
+        };
       }
       await deps.save(user.userId, { kind: t.kind, scope_key: site.scope_key, secret: pick.value, meta: { ...t.meta }, label: null });
       return {

@@ -28,6 +28,7 @@ import { finishConsent, abandonConsent, describeMicrosoftConsentError, withConse
 import { parseInstallCallback } from "./org/credentials/github-app.js";
 import { buildInstallBundle } from "./org/delivery/publish.js";
 import { domainmapWebhookRouter } from "./domainmap/webhook.js";
+import { agentPhoto, photoRoute } from "./messenger/slack/profile.js";
 import { bridgeWebhookRouter } from "./org/bridge/webhook/route.js";
 import { fileUrlRouter } from "./files/signed-routes.js";   // #4673 서명 주소 받는 곳
 import { appFrontServerRouter } from "./apps/app-front-routes.js";   // #4485 앱 서버 쓰기 요청(본문 날것)
@@ -58,6 +59,7 @@ import { schemaBootPhase, schemaBootChangedAt, schedulerBootPhase } from "./boot
 import { loadEnterprise } from "./enterprise/load.js";
 import { logger } from "./log.js";
 import { shutdownGatewayWorkers } from "./apps/worker-service.js";
+import { stopMessenger } from "./messenger/index.js";
 import { shutdownAttachWorkers } from "./terminal/attach-worker-host.js"; // #2228 C안 — attach 워커 일괄 회수
 import { freezeExecTopology } from "./exec-topology.js";   // #2599 T2 — 실행 토폴로지를 부팅 때 한 번 확정
 import { hostCredentialPresent } from "./browser/routes.js";   // #5470 — 브라우저 답 앞단과 routes.ts 가 같은 판정을 쓴다
@@ -91,7 +93,10 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.once(sig, () => {
     logger.info({ sig }, "shutdown — attach PTY·앱 worker 정리 후 종료");
     try { killAttachedPtys(); } catch { /* noop */ }
-    void Promise.allSettled([shutdownGatewayWorkers(), shutdownAttachWorkers()]).finally(() => process.exit(0));
+    void Promise.allSettled([shutdownGatewayWorkers(), shutdownAttachWorkers(),
+      stopMessenger(),   // 메신저 대화(#6668) — 답을 보이던 걸음을 마치고 자리를 놓는다. 쥔 채 꺼지면 다음 게이트웨이가 그 답을 1분 넘게 잇지 못한다.
+      import("./agent-runtime/live.js").then((m) => m.stopAgentRuntime()),   // 대화 실행(#6667) — 하던 띄우기 · 보내기를 마치고 차지를 놓는다
+    ]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 1_500).unref();
   });
 }
@@ -193,6 +198,8 @@ app.use("/api/webhook", domainmapWebhookRouter());
 // 다리 웹훅(공통 다리 · 2026-12-02 — POST /hooks/bridge/<id>). 역시 전역 express.json() **이전**: 검증 서명은 파싱 전 바이트로 잰다.
 //  인증 미들웨어 밖이다 — 다리마다의 검증 비밀(쿼리 토큰 · 머리 토큰 · HMAC)이 자격이다. 테넌트 미들웨어 뒤라 워크스페이스 주소의 요청은 그 워크스페이스로 돈다.
 app.use("/hooks/bridge", bridgeWebhookRouter());
+// 인증 대신 워크스페이스와 실행에 묶인 기한부 서명을 확인한다.
+app.get(photoRoute, agentPhoto);
 
 // 서명 주소 받는 곳(#4673 — GET·HEAD·PUT /api/files/s/<토큰>). 역시 전역 express.json() **이전**: PUT 본문이 그대로 파일 바이트라
 //  앱이 `Content-Type: application/json` 으로 JSON 파일을 올리면 전역 파서가 먼저 본문을 먹어 빈 파일이 된다(다른 업로드 입구는
@@ -437,6 +444,9 @@ registerPreviewRoutes(app, verifier);
 //  띄운 뒤에야 공용 DB 에 새 칸을 만들고, 자체 호스팅도 스키마 체인이 listen 뒤에 돈다 — 재지 않고 받으면 그 사이 첫 프로젝트 조회가
 //  «없는 칸» 으로 실패한다. 없으면 초대제 없이 돌다가 칸이 생기는 대로 스스로 켜진다. DB 가 느려도 부팅을 붙잡지 않는다(3초 상한).
 await Promise.race([ensureInviteOnlyColumn(), new Promise((r) => setTimeout(r, 3_000).unref?.())]).catch(() => undefined);
+
+// #6667 메신저 대화 · 실행 — 신원 · 메신저 · 실행 코어를 잇는다. 요청을 받기 전에 한다(agent-runtime/connect.ts 머리말). 잇지 못해도 부팅은 간다 — 대화 방식만 닫혀 있고 종전 경로는 그대로다.
+await import("./agent-runtime/connect.js").then((m) => m.connectAgentRuntime()).catch((err) => logger.error({ err }, "[agent-runtime] 대화 · 실행을 잇지 못했다 — 대화 방식은 닫혀 있다"));
 
 const server = app.listen(PORT, BIND_HOST, () => {
   logger.info(`Lively gateway listening on ${BIND_HOST}:${PORT}/mcp`);

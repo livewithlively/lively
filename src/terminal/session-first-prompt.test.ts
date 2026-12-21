@@ -395,4 +395,58 @@ await ta("[F6·#4852] 뒤에서 지킬 때는 누르기 직전에 한 번 더 �
   assert.deepEqual(b.keys, ["enter"], "다시 봐도 우리 글이면 누른다");
 });
 
+// ── #6591 되살린 세션에 보낸 말이 확인 창에 먹혀 사라지던 것 — 입력창이 보일 때만 친다 ─────────────────────────
+//  화면은 시각(ms)의 함수다. 가짜 하네스는 실측대로 군다: 입력칸이 아닌 화면에 친 글은 사라진다(lost).
+const TRUST_ASK = " Trust this folder?\n /some/dir\n ❯ No, exit\n   Yes, I trust this folder\n enter to confirm · esc to cancel";
+const RESUME_ASK = " This session is old\n ❯ 1. Resume from summary (instant, recommended)\n   2. Resume full session as-is\n Enter to select · Esc to cancel";
+const EMPTY_BOX = claudeBox([`❯${NBSP}`]);
+function heldWorld(id: string, screen: (ms: number) => string | null) {
+  let now = 0;
+  const got: string[] = []; const lost: string[] = []; const at: number[] = [];
+  const runtime = {
+    peek: async () => { const pane = screen(now); if (pane === null) throw new Error("can't find pane"); return { pane, paneCmd: "claude" }; },
+    sleep: async (ms: number) => { now += ms; await new Promise((r) => setImmediate(r)); },
+    now: () => now,
+    send: async (_id: string, text: string) => { at.push(now); (screen(now) === EMPTY_BOX ? got : lost).push(text); },
+    trustKeys: { down: async () => {}, enter: async () => {} },
+  };
+  const settle = async (done: () => boolean) => { for (let i = 0; i < 40_000 && !done(); i++) await new Promise((r) => setImmediate(r)); };
+  return { runtime, got, lost, at, settle, send: (text: string, paste = true) => sfp.sendWhenInputReady(id, text, paste, runtime) as Promise<string> };
+}
+await ta("[H1·#6591] 입력창이 보이면 곧바로 친다(종전 그대로 · 기다림 0)", async () => {
+  const w = heldWorld("h1", () => EMPTY_BOX);
+  assert.equal(await w.send("말"), "sent");
+  assert.deepEqual([w.got, w.at], [["말"], [0]]);
+});
+for (const [name, ask] of [["뜨는 중(빈 화면)", ""], ["폴더 신뢰 창", TRUST_ASK], ["이어 열기 방식 고르기", RESUME_ASK]] as const) {
+  await ta(`[H2·#6591] ★ ${name} — 치지 않고 들고 있다가, 입력창이 뜨면 순서대로 넣는다(잃는 말 0)`, async () => {
+    const w = heldWorld("h2" + name, (ms) => (ms < 5_000 ? ask : EMPTY_BOX));
+    assert.equal(await w.send("첫 말"), "held");
+    assert.equal(await w.send("둘째 말"), "held");
+    await w.settle(() => w.got.length + w.lost.length >= 2);
+    assert.deepEqual([w.got, w.lost], [["첫 말", "둘째 말"], []]);
+    assert.ok(w.at[0]! >= 5_000, `입력창 전에 쳤다 ${w.at[0]}ms`);
+  });
+}
+await ta("[H3·#6591] 입력창이 한 번 비쳤다가 창이 뜨면 그 사이에 치지 않는다(두 번 이어 보여야 친다)", async () => {
+  const w = heldWorld("h3", (ms) => (ms < 400 ? "" : ms < 800 ? EMPTY_BOX : ms < 6_000 ? RESUME_ASK : EMPTY_BOX));
+  assert.equal(await w.send("말"), "held");
+  await w.settle(() => w.got.length + w.lost.length >= 1);
+  assert.deepEqual([w.got, w.lost], [["말"], []]);
+  assert.ok(w.at[0]! >= 6_000, `창이 뜨기 직전에 쳤다 ${w.at[0]}ms`);
+});
+await ta("[H4·#6591] 설정 명령(키로 시작)·다른 하네스는 종전대로 곧바로 · 화면을 못 읽으면 종전대로 쳐서 실패가 부른 쪽에 간다", async () => {
+  const a = heldWorld("h4a", () => TRUST_ASK);
+  assert.equal(await a.send("\x13/model opus"), "sent");
+  assert.equal(await a.send("codex 말", false), "sent");
+  const b = heldWorld("h4b", () => null);
+  b.runtime.send = async () => { throw new Error("세션 없음"); };
+  await assert.rejects(b.send("말"), /세션 없음/);
+});
+await ta("[H5·#6591] 일하는 중·기본 권한 모드(꼬리 안내 감춤)에서도 입력칸이 보이면 들고 있지 않는다", async () => {
+  const bare = EMPTY_BOX.split("\n").filter((l) => !/mode on|for shortcuts|shift\+tab/.test(l)).join("\n");
+  assert.ok(sfp.claudeInputReady(bare), "입력칸이 보이는데 들고 있는다");
+  assert.ok(!sfp.claudeInputReady(TRUST_ASK) && !sfp.claudeInputReady(RESUME_ASK) && !sfp.claudeInputReady(""));
+});
+
 console.log(`session-first-prompt: ${pass + asyncPass} passed`);

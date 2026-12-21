@@ -12,7 +12,7 @@ import { RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS, type RecordToolSpec } from ".
 import { addToolGate } from "../mcp/mcp-surface.js";
 import { recordCtxOf } from "./record-identity.js";
 import { call, allowInputs } from "../v6/record/index.js";
-import { agentRecordEnabled } from "../v6/record/enabled.js";
+import { agentRecordEnabled, agileEnabled, isAgileTool } from "../v6/record/enabled.js";
 
 type Kind = "number" | "boolean" | "string" | "array" | "object";
 /** zod 타입 → REST 가 글자로 받은 값을 무엇으로 읽을지(선택 · 설명 래핑은 벗긴다). */
@@ -108,4 +108,6 @@ export const recordCapabilities: Capability[] = RECORD_TOOL_SPECS.map(capOf);
 
 //  세션에 싣는 기록 도구는 에이전트 기록이 켜진 워크스페이스에만 있다 — 세션의 도구 목록과 보여 주는 목록(관리 화면의 도구 · 자동 승인)이 이 묶음을 읽는다(mcp/mcp-surface).
 //   등록부가 뜨면(= 도구 후보가 생기면) 이 모듈도 떠 있으므로, 후보가 있는 곳에는 늘 이 묶음이 걸려 있다.
-addToolGate(RECORD_MCP_TOOL_NAMES, agentRecordEnabled);
+addToolGate(RECORD_MCP_TOOL_NAMES.filter((n) => !isAgileTool(n)), agentRecordEnabled);
+//  계획 · 스크럼 · 회고의 도구는 「애자일」 앱을 쓰는 워크스페이스에만 싣는다 — 그 앱이 없는 곳에서는 적어도 볼 화면이 없다. 주소(REST)는 종전대로 에이전트 스위치를 따른다.
+addToolGate(RECORD_MCP_TOOL_NAMES.filter(isAgileTool), agileEnabled);

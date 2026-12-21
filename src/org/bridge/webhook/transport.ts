@@ -14,6 +14,7 @@
 //   진짜 트래픽(검증 통과)은 이 몫을 쓰지 않는다(바쁜 다리가 여럿이어도 서로 막지 않는다). 남이 무작위 id · 틀린 토큰으로 몰아치면 상한에 닿은 뒤 그
 //   워크스페이스의 웹훅이 1분 동안 검증 전에 429 를 받는다 — **받아들인 위험**이다: 보낸 쪽 IP 는 앞단(매니지드 라우터 · 셀프호스트 프록시) 설정 없이
 //   믿을 수 없어 사람마다 가르지 못한다. 그 대신 이 입구의 DB · 금고 조회와 본문 읽기는 몰아쳐도 이 상한에 묶인다.
+//   계정 서버가 넘긴 슬랙 요청은 이 상한에서 뺀다(looksRelayed — 그 머리는 공개 라우터가 바깥 요청에서 떼므로 남이 붙일 수 없다).
 //  ③ 다리마다 분당 상한은 **검증을 통과한 요청만** 센다 — 검증 실패가 진짜 보낸 쪽의 몫을 깎으면, id 를 아는 누구나 그 보낸 쪽을 429 로 막을 수 있다
 //   (채널톡은 100번 잇따라 실패하면 웹훅을 막는다). 상한 표는 열쇠마다 숫자 둘이고, 치우기는 30초에 한 번만 한다.
 import { currentTenant } from "../../tenant-context.js";
@@ -25,6 +26,8 @@ import {
   claimKeys, countReceived, enqueue, failed, filtered, newReceiver, queueHasRoom, receiverOf, rejected, setError, setReceiver,
   type BridgeTransportHooks, type CoreDeps, type Receiver, type WorkItem,
 } from "../core.js";
+import type { SlackDeps } from "../slack/transport.js";
+import { looksRelayed, relaySecret } from "../slack/http-plan.js";
 import {
   MinuteCounter, parseWebhookBody, safeHeadersOf, verifyWebhook, webhookJobBody, webhookJobLabel, webhookVerdict, type WebhookActor, type WebhookVerdict,
 } from "./plan.js";
@@ -63,9 +66,9 @@ const countFailure = (now: number): void => { tenantFailures.take(tenantKey(), N
  * 입구의 첫 문(본문을 읽기 전) — id 꼴이 아니면 404, 이 워크스페이스의 이번 1분 실패가 상한에 닿았으면 429. 통과하면 null. 여기서는 세지 않는다.
  *  id 꼴을 먼저 본다 — 꼴이 틀린 id 는 상한 표에도 DB 에도 닿지 않는다.
  */
-export function admitWebhook(id: string, now: number): WebhookOut | null {
+export function admitWebhook(id: string, now: number, relayed = false): WebhookOut | null {
   if (!BRIDGE_ID_RE.test(id.trim())) return notFound();
-  if (tenantFailures.over(tenantKey(), perTenant, now)) return { status: 429, body: { error: "요청이 너무 많습니다 — 잠시 뒤 다시 보내 주세요" } };
+  if (!relayed && tenantFailures.over(tenantKey(), perTenant, now)) return { status: 429, body: { error: "요청이 너무 많습니다 — 잠시 뒤 다시 보내 주세요" } };
   return null;
 }
 
@@ -88,7 +91,7 @@ export interface WebhookIn {
   headers: Record<string, string | undefined>;
   query: Record<string, string | undefined>;
 }
-export interface WebhookOut { status: number; body: Record<string, unknown> }
+export interface WebhookOut { status: number; body: Record<string, unknown> | string | null }
 
 const notFound = (): WebhookOut => ({ status: 404, body: { error: "not found" } });
 const unauthorized = (): WebhookOut => ({ status: 401, body: { error: "검증에 실패했습니다" } });
@@ -97,7 +100,7 @@ const unavailable = (): WebhookOut => ({ status: 503, body: { error: "일시적�
 const JOB_BODY_SLACK = 512;
 
 /** 요청 하나를 받는다 — 답(상태 · 본문)을 돌려준다. 던지지 않는다(우리 쪽 오류는 503). */
-export async function acceptWebhook(inp: WebhookIn, deps: CoreDeps): Promise<WebhookOut> {
+export async function acceptWebhook(inp: WebhookIn, deps: CoreDeps & SlackDeps): Promise<WebhookOut> {
   const id = inp.id.trim();
   if (!BRIDGE_ID_RE.test(id)) { countFailure(deps.now()); return notFound(); }
   let row: BridgeRow | null;
@@ -107,6 +110,11 @@ export async function acceptWebhook(inp: WebhookIn, deps: CoreDeps): Promise<Web
     //  DB 오류 글은 무인증 호출자에게 돌려주지 않는다 — 기록에만.
     logger.warn({ bridge: id, err: shortError(e) }, "[bridge:webhook] 다리를 읽지 못했다 — 503");
     return unavailable();
+  }
+  if (row?.enabled && row.transport === "slack_http") {
+    const out = await (await import("../slack/http.js")).acceptSlackHttp(row, inp, deps);
+    if (out.unverified && !looksRelayed(relaySecret(), inp.headers)) countFailure(deps.now());
+    return { status: out.status, body: out.body };
   }
   //  없는 · 꺼진 · 웹훅이 아닌 다리는 똑같이 404 — 그중 무엇인지는 알려 주지 않는다. 워크스페이스 실패 몫에 센다.
   if (!row || !row.enabled || row.transport !== "webhook" || !row.webhook) { countFailure(deps.now()); return notFound(); }

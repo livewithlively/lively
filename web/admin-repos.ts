@@ -7,22 +7,29 @@ import { overlay, overlayBox, skeleton } from './ui-primitives.js';
 import { embeddedHost, psBlock, psInputStyle, sectionHead } from './admin-widgets.js';
 import { openRepoChoices } from './repository-picker.js';
 import { openGitCredentialManager } from './admin-credentials.js';
+import { CODE_HOSTS, reposAt } from './lib/connect-hub-view.js';
 
 // ── 레포(git) 관리 — repo 테이블(=실제 git 레포)을 등록·git 연결·폐기·삭제. ──
 //  레거시('repo 통제어휘 CRUD' = repo>domain vocab 계층, 웹 미와이어)를 폐기하고 git 레포 관리로 대체.
 //  repo 는 code_unit 이 매핑되는 실 git 레포다. 여기 설정한 git_url/default_branch 는 도메인맵 스캔(webhook)과
 //  '내 컴퓨터에서 작업' 클론이 함께 쓰는 단일 소스. 편집은 context 스코프(없으면 읽기 전용).
-async function reposPanel(detail, data) {
+//  (#6539) opts.host — 가져오기의 저장소 상세는 저장소가 있는 곳(github · gitlab · other)마다 그 곳의 것만 보인다(reposAt — 첫 화면 숫자와 같은 잣대).
+//   비우면 전부(관리탭). 다른 곳에 있는 저장소는 숨기지 않고 «어디서 보는지» 한 줄로 알린다.
+async function reposPanel(detail, data, opts: { host?: string | null } = {}) {
   let canEdit = state.admin.canContext;
-  const reload = () => reposPanel(detail, data);
+  const reload = () => reposPanel(detail, data, opts);
   busy(detail, el('div', { class: 'card' }, skeleton('레포를 불러오는 중')));
-  let repos;
-  try { const r = await api('/api/ui/repos'); repos = (r && r.domainmapRepos) || []; canEdit = r?.can_register ?? canEdit; }
+  let all, repos;
+  try { const r = await api('/api/ui/repos'); all = (r && r.domainmapRepos) || []; canEdit = r?.can_register ?? canEdit; }
   catch (e) { detail.replaceChildren(el('div', { class: 'card' }, errorNote(e, '레포를 불러오지 못했습니다'))); return; }
+  const host = opts.host || null;
+  repos = reposAt(all, host);
+  const elsewhere = host ? CODE_HOSTS.filter((h) => h.id !== host && h.id !== 'other')
+    .map((h) => ({ h, n: reposAt(all, h.id).length })).filter((x) => x.n > 0) : [];
 
   const rows = el('div', { class: 'wikicat-rows' });
   if (!repos.length) {
-    rows.append(el('div', { class: 'wikicat-empty', text: '아직 등록된 레포가 없습니다.' }));
+    rows.append(el('div', { class: 'wikicat-empty', text: host ? '여기 등록된 저장소가 없습니다.' : '아직 등록된 레포가 없습니다.' }));
   } else {
     for (const r of repos) {
       const deprecated = (r.state || 'active') === 'deprecated';
@@ -57,9 +64,14 @@ async function reposPanel(detail, data) {
     //  ⚠ [게이트웨이 git 계정 관리]는 흡수된 자리(#2556 [코드 저장소])에서는 그리지 않는다 — 그 화면은 열쇠를
     //   [git 인증] 칸에 모아 두고 있어서, 여기서도 그리면 같은 열쇠 창을 여는 버튼이 한 화면에 둘이 된다.
     (canEdit || (state.admin.canEdit && !embeddedHost(detail))) ? el('div', { class: 'admin-actions', style: 'margin:0 0 14px' },
-      canEdit ? el('button', { class: 'btn btn-ghost btn-sm', text: '+ 레포 추가', onclick: () => openRepoChoices(null, reload, () => openRepoForm(null, reload)) }) : null,
+      //  곳이 정해진 패널은 그 곳의 길로 바로 — 깃허브 · 깃랩은 그 계정의 저장소 목록, 다른 Git 저장소는 주소 입력.
+      canEdit ? el('button', { class: 'btn btn-ghost btn-sm', text: host ? '+ 저장소 추가' : '+ 레포 추가', onclick: () => (host === 'other'
+        ? openRepoForm(null, reload)
+        : openRepoChoices(host === 'github' || host === 'gitlab' ? host : null, reload, () => openRepoForm(null, reload))) }) : null,
       (state.admin.canEdit && !embeddedHost(detail)) ? el('button', { class: 'btn btn-ghost btn-sm', text: '게이트웨이 git 계정 관리', onclick: () => openGitCredentialManager('gateway') }) : null) : null,
     el('div', { class: 'wikicat' }, el('div', { class: 'wikicat-group' }, rows)),
+    ...elsewhere.map(({ h, n }) => el('p', { class: 'admin-hint', style: 'margin:10px 0 0' },
+      `${h.label} 주소의 저장소 ${n}개는 `, el('a', { href: '#/connect/' + h.id, text: h.label }), ' 화면에서 봅니다.')),
   ].filter(Boolean));
 }
 

@@ -294,7 +294,7 @@ const ME_TABS: Array<{ tab: string; title: string; aka: string }> = [
   { tab: 'account', title: '계정', aka: '계정 비밀번호 로그인 설정' },
   { tab: 'look', title: '화면 설정', aka: '화면 테마 다크 밝기 글꼴 설정' },
   { tab: 'notify', title: '알림 설정', aka: '알림 소리 배너 설정' },
-  { tab: 'aiacct', title: 'AI 계정 연결', aka: 'ai 계정 연결 클로드 코덱스 로그인 설정' },
+  { tab: 'aiacct', title: 'AI 계정', aka: 'ai 계정 연결 클로드 코덱스 로그인 설정 자동 실행 팀 한도' },
   { tab: 'ai', title: 'AI 개인화', aka: 'ai 개인화 주입 문구 말투 설정' },
 ];
 

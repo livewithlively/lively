@@ -24,7 +24,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { uninstallClaude } from "../adapters/claude/uninstall.mjs";
-import { uninstallCodex } from "../adapters/codex/uninstall.mjs";
+import { uninstallCodex, CODEX_DIR } from "../adapters/codex/uninstall.mjs";
 import { uninstallOpencode } from "../adapters/opencode/uninstall.mjs";
 import { uninstallAntigravity } from "../adapters/antigravity/uninstall.mjs";
 import { uninstallGrok } from "../adapters/grok/uninstall.mjs";
@@ -126,7 +126,7 @@ const HARNESS_UNINSTALL = {
     label: "Codex",
     // ~/.codex/config.toml 에 lively 센티넬 + 우리 MCP 테이블이 있으면 배선된 것.
     detect: () => {
-      const cp = join(HOME, ".codex", "config.toml");
+      const cp = join(CODEX_DIR, "config.toml");   // 제거기(어댑터)가 걷는 자리와 같은 폴더 — CODEX_HOME 이면 그 폴더(#6053)
       if (!existsSync(cp)) return false;
       try {
         const t = readFileSync(cp, "utf8");

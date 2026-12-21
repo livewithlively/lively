@@ -46,6 +46,8 @@ export interface InlineLoginView {
   failed(message: string): void;
   /** 주소가 상한(30초)을 넘도록 안 왔다 — **기다림은 계속된다**(화면을 지우지 말 것). */
   stalled(): void;
+  /** (#6667 공용 구독) 이 서버에는 로그인을 대신 돌릴 자리가 없다 — 화면이 토큰을 직접 받는 칸으로 바꾼다. */
+  manual?(): void;
 }
 
 export interface InlineLoginHandle {
@@ -53,6 +55,8 @@ export interface InlineLoginHandle {
   paste(code: string): Promise<void>;
   /** 폴링을 멈춘다(화면이 사라질 때). 서버 절차는 건드리지 않는다. */
   stop(): void;
+  /** (#6324) 칸 밖(목록)이 먼저 그 로그인이 된 것을 봤다 — 폴링을 멈추고, 스스로 끝을 봤을 때처럼 그 자리를 치운다(만료될 코드를 남기지 않는다). */
+  settle?(): void;
 }
 
 /**
@@ -87,10 +91,10 @@ const TICK_MS = 2_000;
  */
 export function startInlineAiLogin(
   harness: string, view: InlineLoginView,
-  opts: { restart?: boolean; alive?: () => boolean; purpose?: InlineLoginPurpose } = {},
+  opts: { restart?: boolean; alive?: () => boolean; purpose?: InlineLoginPurpose; /** 내 계정이 아닌 로그인(공용 구독) — 서버 길과, 요청마다 함께 보낼 값. */ to?: { base: string; extra: Record<string, string> } } = {},
 ): InlineLoginHandle {
   const purpose: InlineLoginPurpose = opts.purpose === 'headless' ? 'headless' : 'login';
-  const base = LOGIN_BASE[purpose];
+  const base = opts.to?.base ?? LOGIN_BASE[purpose], extra = opts.to?.extra ?? {};
   let stopped = false;
   const alive = (): boolean => !stopped && (opts.alive ? opts.alive() : true);
   let lastUrl = ''; let lastCode = ''; let saidPaste = false;
@@ -111,7 +115,7 @@ export function startInlineAiLogin(
   const tick = async (): Promise<void> => {
     if (!alive()) return;
     let st: Record<string, unknown> | null = null;
-    try { st = await api(`${base}/state?harness=${encodeURIComponent(harness)}`) as Record<string, unknown>; }
+    try { st = await api(`${base}/state?${new URLSearchParams({ harness, ...extra })}`) as Record<string, unknown>; }
     catch (_) { /* 잠깐 못 물었다 — 다음 틱에. 조회 실패로 화면을 지우지 않는다 */ }
     if (!alive()) return;
 
@@ -134,7 +138,7 @@ export function startInlineAiLogin(
         saidDone = true; stopped = true;
         view.done();
         //  끝났으면 그 자리를 치운다 — 남겨 두면 다음 사람이 **만료된 코드**를 본다.
-        try { await api(`${base}/cancel`, { method: 'POST', body: JSON.stringify({ harness }) }); }
+        try { await api(`${base}/cancel`, { method: 'POST', body: JSON.stringify({ harness, ...extra }) }); }
         catch (_) { /* 정리 실패는 사람에게 알릴 일이 아니다 */ }
       }
       return;
@@ -159,8 +163,10 @@ export function startInlineAiLogin(
   };
 
   void (async () => {
-    try { await api(`${base}/start`, { method: 'POST', body: JSON.stringify({ harness, restart: opts.restart === true }) }); }
-    catch (e) {
+    try {
+      const r = await api(`${base}/start`, { method: 'POST', body: JSON.stringify({ harness, restart: opts.restart === true, ...extra }) }) as { mode?: string } | null;
+      if (r?.mode === 'token' && view.manual) { if (!stopped) { stopped = true; saidDone = true; view.manual(); } return; }
+    } catch (e) {
       view.failed(`여기서 바로 시작하지 못했어요 — ${(e as Error)?.message || e}`);
       //  헤드리스(#4051)는 시작이 실패하면 조회하지 않는다 — 띄운 것이 없으니 조회는 «시작 중»·«늦네요» 로 방금 보인
       //   구체적 사유(암호화 키 없음 · tmux 없음 · 중계 실패)를 덮을 뿐이다. [다시 시도]가 새로 띄운다.
@@ -171,9 +177,14 @@ export function startInlineAiLogin(
 
   return {
     async paste(code: string): Promise<void> {
-      await api(`${base}/paste`, { method: 'POST', body: JSON.stringify({ harness, code }) });
+      await api(`${base}/paste`, { method: 'POST', body: JSON.stringify({ harness, code, ...extra }) });
     },
     stop(): void { stopped = true; },
+    settle(): void {
+      if (saidDone) return;
+      saidDone = true; stopped = true;
+      void api(`${base}/cancel`, { method: 'POST', body: JSON.stringify({ harness, ...extra }) }).catch(() => { /* 정리 실패는 사람에게 알릴 일이 아니다 */ });
+    },
   };
 }
 

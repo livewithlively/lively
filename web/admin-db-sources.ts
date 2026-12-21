@@ -62,7 +62,8 @@ function dbSourceEditor(detail, data) {
     void renderSubjectKeyPanel(spanel, sel, data);
   }
   const rcDb = data.runtimeConfig || { allowed_db_hosts: [], allowed_db_secret_refs: [] };
-  const dbSafety = allowlistCard(data, 'DB 접속 안전범위 (allowlist)',
+  //  매니지드는 서버 환경변수 · 내부 호스트를 열 수 없으므로 이 카드를 그리지 않는다(#6677).
+  const dbSafety = data.host_settings === false ? null : allowlistCard(data, 'DB 접속 안전범위 (allowlist)',
     'db_query/db_schema 의 DB 접속을 아래 두 목록으로 제한합니다. 목록에 없는 대상은 차단됩니다.',
     [
       { key: 'allowed_db_hosts', label: '허용 DB host (allowed_db_hosts)', initial: rcDb.allowed_db_hosts, placeholder: 'localhost\ndb.internal.acme.com\n줄당 host 한 개',
@@ -91,13 +92,17 @@ function dbSourceForm(root, s, data, detail, isNew) {
     el('option', { value: 'mysql', text: 'mysql (Aurora MySQL)' }));
   drvSel.value = s.driver === 'mysql' ? 'mysql' : 'postgres';
   const modeSel = el('select', {},
-    el('option', { value: 'password', text: 'password (환경변수 · 시크릿 저장소 참조)' }),
+    el('option', { value: 'password', text: data.host_settings === false ? 'password (라이블리 금고)' : 'password (환경변수 · 시크릿 저장소 참조)' }),
     el('option', { value: 'iam', text: 'iam (후속)', disabled: '' }),
     el('option', { value: 'mtls', text: 'mtls (후속)', disabled: '' }),
     el('option', { value: 'vault', text: 'vault (후속)', disabled: '' }));
   modeSel.value = s.auth_mode || 'password';
-  const refIn = el('input', { type: 'text', value: s.auth_ref || '', placeholder: '예: ANALYTICS_DB_PW · gcp-sm:my-project/db-password · aws-sm:ap-northeast-2/prod/db (값 아님)' });
-  const refHint = el('p', { class: 'admin-hint', text: allowed.length
+  const vaultOnly = data.host_settings === false;
+  const refIn = el('input', { type: 'text', value: s.auth_ref || '', placeholder: vaultOnly ? 'lively:소스이름 (값 아님)'
+    : '예: ANALYTICS_DB_PW · gcp-sm:my-project/db-password · aws-sm:ap-northeast-2/prod/db (값 아님)' });
+  const refHint = el('p', { class: 'admin-hint', text: vaultOnly
+    ? '비밀번호가 있는 DB면 lively:소스이름 을 적습니다. 비밀번호 값은 AI에게 이 소스의 비밀번호를 넣겠다고 말하면 열리는 안전 입력칸에 넣으세요.'
+    : allowed.length
     ? '허용된 참조: ' + allowed.join(', ') + ' — 시크릿 값이 {"username":…,"password":…} JSON 이면 password 를 쓰고, 접속 URL 에 사용자 이름이 없을 때만 username 을 씁니다.'
     : '⚠ 비밀번호 있는 DB면 아래 안전범위의 allowed_db_secret_refs 에 그 참조가 먼저 등록돼 있어야 합니다(비밀번호 없는 DB면 비워도 됩니다).' });
   const rlsIn = el('input', { type: 'text', value: s.rls || '', placeholder: 'app.current_user (비우면 행수준 격리 없음)' });

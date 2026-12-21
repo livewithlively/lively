@@ -8,7 +8,9 @@
 //   ② 창은 왜 필요한지 · 내 컴퓨터 로그인은 그대로라는 것 · 쓰던 글은 남는다는 것을 말한다. 고를 것은 셋이다 —
 //      [중앙 컴퓨터에 로그인](주) · [🖥 그 AI 가 로그인된 내 컴퓨터에서 열기](있을 때만) · [취소].
 //   ③ 로그인은 **새 탭**의 가져오기에서 한다(#/connect/_ai?login=<AI>&back=<지금 주소>) — 지금 탭(쓰던 글 · 고른 칸)은 그대로 둔다.
-//      그 자리는 까닭을 말하고 그 AI 의 로그인을 곧바로 펼친다. 끝나면 [하던 화면으로] 가 이 탭으로 데려온다(connect-hub.ts).
+//      그 자리는 까닭을 말하고 그 AI 의 로그인을 곧바로 펼친다. 끝나면 «로그인을 마쳤어요» 창의 [확인] 이 이 탭으로 데려온다(connect-hub.ts).
+//   (#6324 · 원준 2026-12-18) 돌아가는 단추를 로그인 **전** 에는 두지 않는다 — 쓰던 글로 돌아가 [시키기] 를 누르면 같은 안내로 다시 온다.
+//      마치면 단추를 찾게 하지 않고 창 하나로 알린 뒤 돌려보낸다. 돌아가는 곳은 **그 글을 쓰던 탭**이다(같은 주소의 첫 홈 탭이 아니다 — 홈 탭이 여럿일 수 있다).
 //  (#5999 · 2026-12-15) Claude · ChatGPT 는 가져오기의 «AI 로그인» 창 하나로 선다 — 로그인 → (서버가 필요하다고 할 때만) 자료 정리 승인. 알림 ·
 //   앱 연결 · 다른 화면의 [다시 로그인] 이 모두 이 주소로 온다(까닭 why · 끝나는 날 ends · 이어서 연결할 앱 app). 그 밖의 AI 는 종전 띠다.
 import { closeOverlay, el, openOverlay } from '../core.js';
@@ -83,15 +85,17 @@ export function takeLoginPress(o: CentralLogin): boolean {
   pressed = null;
   return Date.now() - p.at < PRESS_MS;
 }
-/** 가져오기의 중앙 로그인 자리를 새 탭으로 연다(같은 주소의 탭이 이미 있으면 그 탭으로). 지금 탭은 그대로다. */
-export function openCentralLogin(ai: string, back?: string | null, o: { why?: string | null; ends?: string | null; app?: string | null } = {}): void {
+/** 가져오기의 중앙 로그인 자리를 새 탭으로 연다(같은 주소의 탭이 이미 있으면 그 탭으로). 지금 탭은 그대로다.
+ *  fromHere — (#6324) 그 탭이 **지금 탭에서 열렸다** 고 셸에 적는다(tabs.openFromCurrent). 마치면 이 탭으로 돌아온다 — 주소로 찾으면 홈 탭이 여럿일 때 쓰던 글이 없는 탭으로 간다. */
+export function openCentralLogin(ai: string, back?: string | null, o: { why?: string | null; ends?: string | null; app?: string | null } = {}, fromHere = false): void {
   const href = centralLoginHref(ai, back, o);
   const to = readCentralLogin(new URLSearchParams(href.slice(href.indexOf('?') + 1)));
   pressed = to ? { key: pressKey(to), at: Date.now() } : null;
-  requestOpenRoute(href, true);
+  requestOpenRoute(href, true, fromHere);
 }
+/** 새 세션의 [시키기] 가 보내는 로그인 자리 — 중앙이든 그 PC 든 지금 탭(쓰던 글)에서 열렸다고 적는다. */
 export function openImportLogin(ai: string, back?: string | null, pc?: string): void {
-  if (!pc) return openCentralLogin(ai, back);
+  if (!pc) return openCentralLogin(ai, back, {}, true);
   requestOpenRoute(centralLoginHref(ai, back, pc), true, true);
 }
 
@@ -107,15 +111,16 @@ export type CentralChoice = 'login' | 'alt' | null;
 export function centralLoginCopy(label: string, alt: string | null, pc?: string): { title: string; msg: string; line: string; login: string; alt: string | null } {
   if (pc) return {
     title: `${pc}에서 ${label} 로그인이 필요해요`,
-    msg: `가져오기에서 ${pc}의 ${label} 카드로 이동해요. 여기서 로그인을 마치고 돌아오면 돼요.`,
-    line: '하던 화면에 쓰던 글을 남겨 둘게요.',
+    //  (원준 2026-12-18 «가져오기에서 … 카드로 이동해요 ~ 돌아와요 → ‹PC›에서 Claude에 로그인해주세요») 할 일 하나만 말한다.
+    msg: `${pc}에서 ${label}에 로그인해주세요.`,
+    line: '쓰던 글은 이 자리에 그대로 남아 있어요.',
     login: '가져오기에서 로그인',
     alt: null,
   };
   return {
     title: `중앙 컴퓨터에 ${label} 로그인이 필요해요`,
     msg: `이 세션은 중앙 컴퓨터에서 열려요. 중앙 컴퓨터에서 ${aiObj(label)} 쓰려면 ${label} 계정을 한 번 연결해야 해요.`,
-    line: '내 컴퓨터의 로그인은 그대로예요. 쓰던 글도 이 자리에 남겨 둘게요.',
+    line: '내 컴퓨터의 로그인은 그대로예요. 로그인을 마치면 쓰던 글로 돌아와요.',
     login: '중앙 컴퓨터에 로그인',
     alt: alt ? `🖥 ${alt} 에서 열기` : null,
   };
@@ -156,5 +161,51 @@ export function askImportLogin(o: { label: string; alt?: string | null; pc?: str
   });
 }
 
+
+/**
+ * 로그인을 마치고 돌아갈 곳의 이름(순수) — 홈(#/)이면 «홈 화면», 그 밖(프로젝트 · 설정 · 알림에서 온 로그인)은 «원래 화면».
+ *  (원준 2026-12-18 «쓰던 글로 돌아갈게요. 글은 그대로 있으니 다시 보내 주세요 — 이런 말 쓰지 마라 · 홈 화면으로 돌아갑니다. 이렇게 바꿔»)
+ *  가는 곳을 말한다 — 글을 다시 보내라고 시키지 않는다. 띠 · 단추 · 창이 모두 이 이름을 쓴다.
+ */
+export function backPlace(back: string | null | undefined): string {
+  return typeof back === 'string' && /^#?\/?(\?.*)?$/.test(back) ? '홈 화면' : '원래 화면';
+}
+/**
+ * (#6324 · 원준 2026-12-18 «로그인 마쳤으면 로그인 마쳤다는 팝업 띄우고 그거 확인 누르면 홈으로 자동으로 보내면 되지») 다 마쳤다는 창의 글(순수).
+ *  pc — 그 컴퓨터 이름(없으면 중앙 컴퓨터) · back — 돌아갈 주소(backPlace).
+ */
+export function loginDoneCopy(label: string, o: { pc?: string | null; back?: string | null }): { title: string; msg: string; ok: string } {
+  return {
+    title: o.pc ? `${o.pc}에서 ${label} 로그인을 마쳤어요` : `중앙 컴퓨터에 ${label} 로그인을 마쳤어요`,
+    msg: `${backPlace(o.back)}으로 돌아갑니다.`,
+    ok: '확인',
+  };
+}
+/**
+ * 다 마쳤다는 창 — 단추는 [확인] 하나다. 닫는 길(확인 · Esc · 바깥 누름)은 모두 같은 답이다: 돌아간다.
+ *  가져오기의 띠에서 돌아가는 단추를 뺐으니, 닫는 길마다 다른 답을 주면 Esc 로 닫은 사람이 돌아갈 길 없이 남는다.
+ */
+export function showLoginDone(o: { title: string; msg: string; ok: string }): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (): void => {
+      if (done) return; done = true;
+      closeOverlay(back); document.removeEventListener('keydown', onKey);
+      resolve();
+    };
+    const ok = el('button', { class: 'btn btn-primary', type: 'button', 'data-act': 'done-ok', text: o.ok, onclick: finish }) as HTMLButtonElement;
+    const box = el('div', { class: 'ov-box ov-confirm cl-box cl-done', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'clDoneTitle' },
+      el('div', { class: 'ov-head' }, el('h3', { id: 'clDoneTitle', text: '✓ ' + o.title })),
+      el('div', { class: 'ov-confirm-body' }, el('p', { class: 'ov-confirm-msg', text: o.msg })),
+      el('div', { class: 'ov-confirm-acts' }, ok)) as HTMLElement;
+    const back = el('div', { class: 'ov-back ov-confirm-back' }, box) as HTMLElement;
+    back.addEventListener('click', (e) => { if (e.target === back) finish(); });
+    const onKey = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') finish(); };
+    document.addEventListener('keydown', onKey);
+    openOverlay(back);
+    document.body.append(back);
+    ok.focus();
+  });
+}
 
 export { askImportLogin as askCentralLogin };

@@ -24,9 +24,9 @@ import { scrubPii } from "../org/ingest/pii-scrub.js";
 import { EXT_PREFIX, markExternalTool } from "../org/policies/tool-log.js";
 import { resolveUser, requireNeed } from "../context.js";
 import { needForExternalTool } from "../capabilities/permission-map.js";
-import { requireAppTool } from "../apps/principal.js";
+import { requireMcpTool } from "../apps/principal.js";
 import { isScope, type Scope } from "../auth/scopes.js";
-import { jsonSchemaToZodShape, buildProxyAuthHeaders, proxyAuthFallback, CALLABLE_SCOPES } from "./dynamic-tools.js";
+import { jsonSchemaToZodShape, buildProxyAuthHeaders, proxyAuthFallback, CALLABLE_SCOPES, type SharedTool } from "./dynamic-tools.js";
 import { appOfMcpServer, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
 import { logger } from "../log.js";
 
@@ -336,6 +336,22 @@ export async function callProxyToolForCollect(serverName: string, toolName: stri
   return callUpstream(server, toolName, args, callerId, undefined, { skipPii: true, collect: true });
 }
 
+/** 제 계정을 잇지 않은 일반 구성원도 읽을 수 있는 외부 도구 서버의 도구(#6666) — dynamic-tools.sharedAppTools 와 같은 뜻이다. 사람마다 로그인하는 서버(oauth · AWS)는 공용이 아니라 뺀다. */
+export async function sharedServerTools(as: { kind: "member" | "agent"; memberId: string }, only?: string): Promise<SharedTool[]> {
+  if (only && !only.startsWith(NS)) return [];
+  const out: SharedTool[] = [];
+  for (const srv of await listProxyServers()) {
+    if (!proxyScopeAllowed(srv.scope) || srv.auth_mode === "sigv4" || (srv.auth_mode === "oauth" && srv.auth_kind)) continue;
+    const reads = (srv.tools_snapshot ?? []).filter((t) => typeof t?.name === "string" && classifyToolLevel(t.name, defaultLevelOf(srv)) === "L0")
+      .map((t): SharedTool => ({ name: proxyToolName(srv.name, t.name), title: `${srv.name}: ${t.name}`, scope: srv.scope as string, need: needForExternalTool(srv.scope as Scope, "L0") })).filter((t) => !only || t.name === only);
+    if (!reads.length) continue;
+    const s = srv.auth_kind ? await resolveMemberSecret(as.memberId, srv.auth_kind, { scopeKey: srv.auth_scope_key ?? "", allowFallback: true }) : null;
+    if (!srv.auth_kind || (s?.secret && (as.kind === "agent" || s.owner === GATEWAY_OWNER))) out.push(...reads);
+  }
+  return out;
+}
+const defaultLevelOf = (srv: McpServerRow): "L0" | "L1" | "L2" => (srv.level === "L0" || srv.level === "L1" || srv.level === "L2" ? srv.level : "L1");
+
 // buildServer 후 호출 — pinned 스냅샷의 툴을 네임스페이스 붙여 /mcp 에 등록. fail-open(실패해도 게이트웨이 동작).
 export async function registerProxiedMcpTools(server: McpServer): Promise<void> {
   let servers: McpServerRow[];
@@ -348,7 +364,7 @@ export async function registerProxiedMcpTools(server: McpServer): Promise<void> 
       continue;
     }
     const callScope = srv.scope as Scope;   // proxyScopeAllowed 가 방금 isScope 로 확인했다
-    const serverDefault = (srv.level === "L0" || srv.level === "L1" || srv.level === "L2") ? srv.level : "L1";
+    const serverDefault = defaultLevelOf(srv);
     for (const tool of (srv.tools_snapshot ?? [])) {
       if (!tool || typeof tool.name !== "string") continue;
       const toolName = proxyToolName(srv.name, tool.name);
@@ -368,7 +384,7 @@ export async function registerProxiedMcpTools(server: McpServer): Promise<void> 
           async (args: Record<string, unknown>, extra: unknown) => {
             const u = resolveUser(extra);
             requireNeed(u, needForExternalTool(callScope, toolLevel), callScope);   // 권한 게이트(#5799 — 외부 앱 · 조회 등급은 보기로 충분)
-            await requireAppTool(u, toolName);   // #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과)
+            await requireMcpTool(u, toolName, { args, writes: toolLevel !== "L0" });   // #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과)
             try {
               const r = await callUpstream(srv, tool.name, args ?? {}, u.userId, toolLevel);
               return { content: r.content as never, isError: r.isError }; // 상류 content 는 임의 구조 — SDK 블록 유니온으로 정적 검증 불가

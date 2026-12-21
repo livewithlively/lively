@@ -46,6 +46,21 @@ const isImg = (n: string): boolean => /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.tes
 //  ⚠ 여기서 'file' 은 **썸네일이 없다**는 뜻이지 «미리보기가 없다»가 아니다 — 뷰어(panes-parts)는
 //   file 도 공용 렌더러(lib/file-preview)로 보내 압축 목록·16진까지 그린다. 두 뜻을 섞지 말 것.
 const TEXTY = /\.(md|markdown|txt|log|csv|tsv|json|jsonl|ya?ml|toml|ini|conf|env|sql|sh|bash|zsh|ps1|py|rb|go|rs|java|kt|swift|c|h|cpp|cc|hpp|cs|php|pl|lua|r|ts|tsx|js|jsx|mjs|cjs|css|scss|less|xml|svg|gitignore|dockerfile|makefile)$/i;
+/** #6629 파일 탭의 얼굴(아이콘 · 색) — 종류마다 다르게. 원준 2026-12-20 «이미지든 비디오든 다 탭에 똑같은 것도 맘에 안 든다».
+ *  탭 줄이 아이콘만 남아도(#6229 밀집) 그림 · 영상 · PDF · 시안 · 표 · 코드가 갈린다. 자료 칸의 종류 이름(kindOf().type)과 같은 갈래.
+ *  모르는 이름(아직 파일이 서기 전의 «뷰어»)은 문서 얼굴 — 이름이 서면 한 번 바뀐다. */
+export function fileFace(name: string): { icon: string; color: string } {
+  const n = String(name || '');
+  if (isImg(n)) return { icon: 'img', color: 'ctx' };
+  if (/\.(mp4|webm|mov|m4v|ogv|mkv|avi)$/i.test(n)) return { icon: 'play', color: 'learn' };
+  if (/\.(mp3|wav|m4a|aac|flac|ogg|oga|opus)$/i.test(n)) return { icon: 'play', color: 'bell' };
+  if (/\.pdf$/i.test(n)) return { icon: 'doc', color: 'deck' };
+  if (/\.html?$/i.test(n)) return { icon: 'window', color: 'web' };
+  if (/\.(csv|tsv|xlsx|xlsm|xls|ods|numbers)$/i.test(n)) return { icon: 'grid', color: 'agile' };
+  if (/\.(pptx|pptm|ppt|key|odp)$/i.test(n)) return { icon: 'deck', color: 'deck' };
+  if (/\.(json|jsonl|ya?ml|toml|js|mjs|cjs|ts|tsx|jsx|py|rb|go|rs|java|kt|swift|c|h|cpp|cs|php|sh|sql|css|scss|xml)$/i.test(n)) return { icon: 'code', color: 'proj' };
+  return { icon: 'doc', color: 'tags' };
+}
 export function kindOf(p: string): { kind: string; type: string } {
   if (isImg(p)) return { kind: 'img', type: '그림' };
   if (/\.pdf$/i.test(p)) return { kind: 'pdf', type: 'PDF' };
@@ -78,6 +93,22 @@ export const FV_SIZE = 'lively_pn_files_iconsz';  // 아이콘 한 변(px) — �
 export const FV_SORT = 'lively_pn_files_sort';    // '<key>:<asc|desc>'
 export const FV_NOTE = 'lively_pn_files_note';    // '0' = 맨 위 안내를 접어 둠
 export type SortKey = 'name' | 'kind' | 'size' | 'date';
+/** 자료 칸의 정렬 순서 — 자료 목록(panes-files)과 뷰어의 파일 넘기기(#6629 panes-parts)가 **같은 순서**로 서게 한 자리에 둔다. */
+export function sortFileItems(list: FileItem[], key: SortKey, asc: boolean): FileItem[] {
+  const dir = asc ? 1 : -1;
+  return list.slice().sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;   // 폴더 먼저 — 파인더 기본과 같다
+    if (key === 'size') return (a.size - b.size) * dir || a.name.localeCompare(b.name, 'ko');
+    if (key === 'date') return (a.mtime - b.mtime) * dir || a.name.localeCompare(b.name, 'ko');
+    if (key === 'kind') { const ka = a.type === 'dir' ? '폴더' : kindOf(a.path).type; const kb = b.type === 'dir' ? '폴더' : kindOf(b.path).type; return (ka.localeCompare(kb, 'ko') || a.name.localeCompare(b.name, 'ko')) * dir; }
+    return a.name.localeCompare(b.name, 'ko') * dir;
+  });
+}
+/** 사람이 자료 칸에서 고른 정렬(기억한 값) — 없거나 모르는 값이면 최근 것 먼저. */
+export function fileSortPref(): { key: SortKey; asc: boolean } {
+  const [k, d] = lsGet(FV_SORT, 'date:desc').split(':');
+  return { key: SORT_LABEL[k as SortKey] ? (k as SortKey) : 'date', asc: d === 'asc' };
+}
 export const ICON_STEPS = [64, 84, 110, 148, 196];
 export const SORT_LABEL: Record<SortKey, string> = { name: '이름', kind: '종류', size: '크기', date: '날짜' };
 // ── 세션 이름의 임시 자리 ─────────────────────────────────────────────────────────────
@@ -206,6 +237,9 @@ export const VIEWER_EVT = 'pn-viewer-open';
 /** **배달** — 셸이 «어느 뷰어에 펼지» 정한 뒤 그 탭 앞으로 보내는 신호(#762). 요청(VIEWER_EVT)과 이름이
  *  달라야 한다: 같으면 셸이 자기 신호를 되받아 무한고리가 된다. 뷰어는 이 신호만 듣는다. */
 export const VIEWER_TO_EVT = 'pn-viewer-to';
+/** «이 뷰어 탭이 이제 이 파일을 편다» — 뷰어가 같은 폴더의 앞·뒤 파일로 넘어갔을 때(#6629) 셸에 알린다. 셸은 «어느 탭에 어느 파일» 짝을
+ *  고쳐 적는다 — 안 적으면 먼저 열었던 파일을 다시 눌렀을 때 넘겨 보던 탭을 갈아입힌다. detail = 배달 신호(VIEWER_TO_EVT)와 같은 꼴. */
+export const VIEWER_MOVED_EVT = 'pn-viewer-moved';
 /** "이 주소를 웹 칸에 실어라" — 칸이 아직 없으면 셸(panes.ts)이 듣고 칸부터 켠다. 세 웹 칸(iframe · 데스크톱 탭 · 웹 판 원격 화면)이 다 듣는다.
  *  ⚠ 이 신호는 **곁칸 한 벌 안에서만** 돈다(ctx.paneRoot). 문서 전체로 뿌리면 다른 세션 탭까지 물든다. */
 export const WEB_OPEN_EVT = 'pn:open-web';

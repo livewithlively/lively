@@ -242,9 +242,14 @@ async function buildTeamBlock(memberId: string): Promise<string> {
 // 항상-주입 섹션(injection='always' 행)을 sort 순으로 전부 조립한다(#335 — 섹션이 곧 항상-주입의 전부, 죽은 ${rules}/지식-always 경로 폐기).
 //  각 본문에 ${team}/${categories}/${wiki} 치환. 본문 비면 코드 기본값(가이드) 폴백. 어떤 섹션도 ${team} 를 안 쓰면 팀블록을 말미에 폴백 부착.
 //  managed-policy(데이터 없음·구 'AI 필수 규칙')는 listSections 에 안 나오므로 자연히 빠진다 — 별도 특수처리 불요.
-async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wikiUnits: any[]; wikiCats: Map<string, string> }): Promise<string> {
+async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wikiUnits: any[]; wikiCats: Map<string, string>; memberId: string | null }): Promise<string> {
   const { substituteBlocks, effectiveSectionTemplate, GUIDE_SECTION_DEFAULTS } = await import("./knowledge-index.js");
-  const sections = await listSections(); // ORDER BY sort, name
+  //  #6666 신원별 배정 — 이 사람에게 끄거나 금지한 시작 문구는 싣지 않는다. 규칙이 없으면 종전대로 모두 싣는다. 문구는 안내일 뿐이고 권한은 다른 자리(도구 검사)가 지킨다.
+  const { rulesFor, ruleKey } = await import("../store/harness-rules.js");
+  const rules = await rulesFor({ member: opts.memberId }, ["opening"]);
+  const off = (name: string): boolean => { const r = rules.get(ruleKey("opening", name)); return r === "forbid" || r === "off"; };
+  const all = await listSections(); // ORDER BY sort, name
+  const sections = all.filter((s) => !off(s.section));
   // (#1245) 잠금(제품 소유) 섹션 = GUIDE_SECTION_DEFAULTS 키: DB 행 본문을 무시하고 항상 코드 기본값을 렌더한다
   //  (릴리스 = 갱신 — #537/#1242 행 동결 드리프트 차단). org 는 주입 여부(inject_ontology_guide)만 정한다.
   //  조회 실패는 켜짐(fail-open — 가이드는 시스템 사용법의 골격이라 빠지는 쪽이 더 큰 사고).
@@ -271,7 +276,7 @@ async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wiki
   // context-ontology-guide(시스템 사용법 골격)는 행이 없어도 렌더(토글 on 일 때) — 신규 조직의 ${categories}/${wiki}/가이드 보존.
   //  org_overview 도 같은 DEFAULT 로 에디터에 패딩하므로 화면=주입 일치. 행 삭제는 이제 무영향(본문은 어차피 코드 소유).
   const GUIDE_KEY = "context-ontology-guide";
-  if (guideOn && !sections.some((s) => s.section === GUIDE_KEY)) {
+  if (guideOn && !off(GUIDE_KEY) && !sections.some((s) => s.section === GUIDE_KEY)) {
     const def = GUIDE_SECTION_DEFAULTS[GUIDE_KEY];
     if (def) {
       const filled = substituteBlocks(strip(def), { team: opts.team, categoryMap: opts.categoryMap, wikiUnits: opts.wikiUnits, wikiCats: opts.wikiCats, consumedTeam, memberAiConnectorsAllowed: connectorsAllowed });
@@ -280,7 +285,7 @@ async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wiki
   }
   // Every workspace gets the shared desktop browser as the default for web tasks.
   // An organization can provide its own section under this key instead.
-  if (!sections.some((s) => s.section === "desktop-browser-default")) {
+  if (!off("desktop-browser-default") && !sections.some((s) => s.section === "desktop-browser-default")) {
     out.push([
       "## 웹브라우저 작업",
       "웹사이트 열기·검색·읽기·화면 확인·양식 입력 등 브라우저 작업을 받으면 먼저 라이블리 MCP의 `browser_status`로 이 세션의 데스크톱 앱 브라우저 연결을 확인한다. 연결돼 있으면 곁칸 [웹]에 나타나는 `browser_*` 도구로 작업한다. 사용자가 다른 브라우저를 명시하거나 곁칸 브라우저로 할 수 없는 경우에만 다른 경로를 쓴다. 연결되지 않았으면 그 상태를 사실대로 알린다.",
@@ -291,6 +296,59 @@ async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wiki
   if (writingBlock) out.push(redactString(writingBlock));
   if (opts.team.trim() && !consumedTeam.v) out.push(opts.team.trim()); // ${team} 미사용 시 폴백(마이그레이션으로 org-defaults 에 ${team} 시드 시 in-position)
   return out.join("\n\n");
+}
+
+/** 세션 첫머리의 재료 — 이 사람(· 이 에이전트의 구성원)이 볼 수 있는 팀 · 카테고리 · WIKI 핀. */
+async function indexBlocksFor(memberId: string): Promise<{ team: string; categoryMap: any[]; wikiUnits: any[]; wikiCats: Map<string, string>; memberAiConnectorsAllowed: boolean }> {
+  const [{ listWikiPins }, { categoryMapForIndex, wikiCategoryMap }] = await Promise.all([import("../../v6/knowledge-store.js"), import("./knowledge-index.js")]);
+  const [team, categoryMap, wikiUnits, wikiCats, memberAiConnectors] = await Promise.all([buildTeamBlock(memberId), categoryMapForIndex(memberId), listWikiPins(memberId), wikiCategoryMap(), memberAiConnectorsAllowed()]);
+  return { team, categoryMap, wikiUnits, wikiCats, memberAiConnectorsAllowed: memberAiConnectors };
+}
+export interface RunOpening { id: string; body: string; /** 자리가 모자라 싣지 못했을 때 대신 보는 길(없으면 그 이름의 지식이다) */ how?: string }
+/** 고정해 둔 글(WIKI 핀)의 목록이 쓰는 줄 수 — 사람의 세션은 전부 싣는다. 실행 지시는 자리가 정해져 있어 넘으면 «더 있다» 고 밝힌다. */
+const RUN_WIKI_LINES = 120;
+/**
+ * 에이전트의 실행에 실을 시작 문구(#6666) — 사람의 세션과 같은 글을 같은 방법으로 채운다. 자리표시(\${team} · \${categories} · \${wiki})를 그대로 두면 에이전트만 빈 글을 받는다.
+ *  own 은 워크스페이스가 적은 문구다. likePeople 이면(기본 에이전트) 사람의 세션이 함께 받는 이 워크스페이스의 것 둘을 더한다: 라이블리에 적는 글의 형식, 모인 지식의 주제와 고정해 둔 글.
+ *   제품의 사용 안내에서 나머지(세션 · 워크트리 · 화면 쓰는 법)는 사람의 작업 세션을 위한 글이라 싣지 않는다. 안내를 끈 워크스페이스에는 뒤의 것도 싣지 않는다.
+ *  ★ 개수처럼 저절로 바뀌는 값은 넣지 않는다 — 실행 정책의 판(version)은 «설정이 바뀌었나» 를 말한다.
+ */
+export async function runOpenings(own: readonly RunOpening[], memberId: string, likePeople: boolean): Promise<RunOpening[]> {
+  const { substituteBlocks } = await import("./knowledge-index.js");
+  const { categoryMap, ...rest } = await indexBlocksFor(memberId), blocks = { ...rest, categoryMap: categoryMap.map((c) => ({ ...c, active_units: 0 })) };
+  const out: RunOpening[] = own.map((x) => ({ id: x.id, body: substituteBlocks(strip(x.body), blocks) }));
+  if (likePeople) {
+    const rc = await getRuntimeConfig();
+    out.push({ id: "라이블리에 적는 글의 형식", body: redactString(buildWritingGuideBlock(rc.writing_format)), how: "형식에 어긋난 글을 저장하면 까닭과 함께 거절된다. 그 까닭대로 고쳐 다시 저장한다" });
+    const said = own.map((x) => x.body).join("\n"), topics = said.includes("${categories}") ? "" : substituteBlocks("${categories}", blocks), pins = (said.includes("${wiki}") ? "" : substituteBlocks("${wiki}", blocks)).split("\n").filter((l) => l.startsWith("- "));
+    if (rc.inject_ontology_guide && (topics || pins.length)) out.push({ id: "모인 지식", how: "category_list 와 knowledge_list {is_wiki: true} 로 본다", body: [
+      ...(topics ? ["지식의 주제(분류)다. 찾을 때 좁히는 데 쓰고, 새 지식은 이 가운데 하나에 넣는다.", topics] : []),
+      ...(pins.length ? [`${topics ? "\n" : ""}워크스페이스가 늘 알고 있으라고 고정해 둔 글이다. 일과 닿아 있으면 knowledge_get 으로 본문을 읽는다.`, ...pins.slice(0, RUN_WIKI_LINES), ...(pins.length > RUN_WIKI_LINES ? [`- 이 밖에 ${pins.length - RUN_WIKI_LINES}개가 더 있다 — knowledge_list {is_wiki: true} 로 본다`] : [])] : []),
+    ].join("\n") });
+  }
+  return out.filter((x) => x.body.trim() !== "");
+}
+
+/** 글에 AI 의 성격을 정하는 절이 있나 — 제목이 «페르소나» 로 시작하거나 «에이전트 페르소나 · AI 페르소나» 꼴이다. «고객 페르소나» 처럼 다른 것의 페르소나는 아니다. 세션을 열 때마다 도므로 제목 줄만, 앞의 200자만 본다. */
+export const hasPersona = (md: string): boolean => md.split("\n").some((l) => {
+  if (!l.startsWith("#")) return false;
+  const h = l.slice(0, 200).replace(/^#{1,6}\s*/, ""), at = h.search(/페르소나|persona/i);
+  return at === 0 || (at > 0 && /에이전트|agent|\bai\b|어시스턴트|assistant|봇|\bbot\b/i.test(h.slice(0, at)));
+});
+/**
+ * 기본 에이전트의 역할을 사람의 세션에도 싣는다(#6666) — 세션과 메신저의 AI 는 같은 기본 에이전트다. 역할을 적는 곳은 「에이전트 ▸ 리브」의 «맡은 역할» 한 곳이고, 여기서는 읽기만 한다.
+ *  ★ 한 번만 싣는다: 워크스페이스가 공통 문구에 페르소나를 적어 두었으면 그것이 이 워크스페이스의 정한 바다 — 여기서 하나를 더 얹어 둘이 다른 말을 하게 두지 않는다.
+ *  제품의 기본 역할 그대로면 싣지 않는다 — 정한 것이 없다는 뜻이라 사람의 세션은 종전과 같다.
+ */
+async function defaultAgentRole(sectionsText: string): Promise<string> {
+  if (hasPersona(sectionsText)) return "";
+  try {
+    const [{ readDefaultAgent }, { agentRecordEnabled }] = await Promise.all([import("../../v6/record/default-agent.js"), import("../../v6/record/enabled.js")]);
+    const a = (await agentRecordEnabled()) ? await readDefaultAgent() : null;
+    if (!a?.role || ["paused", "retired"].includes(a.stage)) return "";
+    const name = a.name.replace(/[#`\n\r]+/g, " ").trim();
+    return `## 에이전트 — ${name}\n이 대화의 AI 는 이 워크스페이스의 기본 에이전트 «${name}» 다. 슬랙 같은 메신저에서 부르는 «${name}» 와 같은 에이전트이고, 아래는 그 에이전트에게 정해 둔 역할이다. 이 세션에 다른 에이전트를 붙였으면 그 에이전트의 역할이 먼저다.\n\n${a.role}`;
+  } catch (err) { logger.warn({ err: (err as Error)?.message ?? String(err) }, "기본 에이전트의 역할을 세션 글에 싣지 못했다(나머지는 그대로 나간다)"); return ""; }
 }
 
 // 개인 층(#846) — 그 멤버만의 규칙(org_member.body_md). me_profile_update 로 저장은 됐지만 **어떤 주입 경로도 읽지
@@ -382,7 +440,7 @@ export async function previewMemberContext(orgName: string, memberId?: string): 
   // 카테고리 지도는 라이브 조회(domainmap+items 조인, non-stale).
   const categoryMap = await categoryMapForIndex(viewer);
   // 항상-주입 섹션 전부를 sort 순으로 조립(injection='always' 행 = 섹션). 각 본문에 ${team}/${categories}/${wiki} 치환.
-  const sectionsText = await buildSectionBlocks({ team, categoryMap, wikiUnits: wikiPins, wikiCats: await wikiCategoryMap() });
+  const sectionsText = await buildSectionBlocks({ team, categoryMap, wikiUnits: wikiPins, wikiCats: await wikiCategoryMap(), memberId: memberId ?? null });
   // (2026-08-12) 온보딩 baseline 블록(#269) **폐지** — 셋업 체크리스트를 매 세션 컨텍스트 맨 앞에 붙이던
   //  자리다. 없앤 이유는 이 파일이 아니라 onboarding.ts 헤더에 적어 뒀다(요약: 체크리스트를 세션에 밀어
   //  넣으면 '영원히 미완 → 매 세션 잔소리'가 되고, 파이프라인처럼 정상 운영 중에도 미완일 수 있는 항목이
@@ -391,8 +449,9 @@ export async function previewMemberContext(orgName: string, memberId?: string): 
   //   아래 buildSectionBlocks 가 렌더한다(그게 '라이블리가 뭔지'를 설명하는 실제 출처였다).
   // 나 층·개인 층 — 본인 세션에만(memberId=bearer principal). memberId 없으면 둘 다 "" → 정적(멤버 무관) 출력 불변.
   const { me, personal } = memberId ? await buildMemberBlocks(memberId) : { me: "", personal: "" };
+  const role = await defaultAgentRole(sectionsText);
   // '나'는 헤더 직후(누구의 맥락인지 먼저), 개인 규칙은 조직·팀 층 뒤(조직 규칙을 덮어쓰는 것처럼 읽히지 않게).
-  const parts = [header, me, sectionsText, personal];
+  const parts = [header, me, role, sectionsText, personal];
   // H1-b 시크릿 출력게이트(v3 P-V3-1): 이 미리보기는 구성원 AI 가 매 세션 읽는 항상-주입 컨텍스트(=훅 fetchOrgContext live 소스).
   //  substituteBlocks 가 섹션마다 이미 마스킹하나, 레거시 섹션 본문의 평문 시크릿 대비 조립 후 한 번 더 redactString(fail-open).
   return redactString(parts.filter(Boolean).join("\n\n")) + "\n";

@@ -19,7 +19,7 @@
 //   P4 모르는 값은 claude 로 접지 않고 거절한다(빈 글자 · 대소문자 다른 값 · 숫자 · 모르는 이름 · 깨진 계획)
 //   P5 실행 기록에서 읽기 — 행 없음 · 계획 없음 → claude · 읽기 실패 → null
 //   P6 저장 단계는 다른 제공자의 판을 넣지 않고 실패로 닫는다(저장을 한 줄도 부르지 않는다)
-//   P7 수집 실행 띄우기 — chatgpt · 모르는 값은 400(자리 · 폴더를 만들기 전)
+//   P7 수집 실행 띄우기 — ChatGPT 출시 스위치, 지원하는 실행과 앱만 허용(자리 · 폴더를 만들기 전) · 매니지드에서도 문을 연다(#6533)
 //   ── K 건강 칸의 키 ──
 //   K1 claude 키는 종전 키(connectorKey) 그대로        K2 chatgpt 는 «chatgpt:<앱>» · 로그인 전체는 «chatgpt:*»
 //   K3 parseHealthKey 가 둘을 되돌린다 — 앱 이름 안의 «:» 도      K4 제공자 앞머리로 시작하는 Claude 이름은 ChatGPT 줄과 겹치지 않는다
@@ -29,6 +29,8 @@
 //   H2 Claude 정상 끝은 chatgpt 끊김을 되살리지 않는다        H3 chatgpt 정상 끝은 Claude 끊김을 되살리지 않는다
 //   H4 markAssigneeHealthy 에 제공자를 주면 그 줄만            H5 모르는 제공자의 결과는 아무 줄도 안 바꾼다
 //   H6 chatgpt 판의 끊김은 아직 안 알린 Claude 끊김 알림을 대신 띄우지 않는다
+//   H7 (#6533) ChatGPT 로만 볼 수 있는 단위의 끊김 → 그 사람에게 ChatGPT 의 말로 한 번 · chatgpt 줄에 «알렸다» · 같은 끊김은 다시 안 알림 · 다시 로그인한 뒤 또 끊기면 알림
+//   H8 (#6533) 앱 연결이 끊긴 것은 ChatGPT 의 앱 설정으로 안내한다 · 중복 막기 키는 Claude 와 다르다 · Claude 판의 끊김은 그 단위의 알림을 만들지 않는다
 //   ── R 사유 ──
 //   R1 건강 목록이 사유(reason)와 제공자를 돌려준다      R2 사유가 NULL 인 옛 줄도 읽힌다
 //   ── S 커넥터 기록 ──
@@ -58,6 +60,7 @@ const writes: Array<[string, unknown[]]> = [];
 const runPlans = new Map<string, { member: string; plan: unknown }>();
 let unitRows: Array<Record<string, unknown>> = [];
 let runReadFails = false;
+let chatgptEnabled = false;
 const frozen = (p: unknown[]): unknown[] => JSON.parse(JSON.stringify(p)) as unknown[];
 const hOf = (member: unknown, connector: unknown): HRow | undefined => health.find((h) => h.member_id === member && h.connector === connector);
 
@@ -126,6 +129,7 @@ async function fakeQuery(sqlIn: unknown, p: unknown[] = []): Promise<{ rows: Arr
     return done([{ provider: v === undefined || v === null ? null : typeof v === "string" ? v : JSON.stringify(v) }]);
   }
   if (sql === "SELECT allow_member_ai_connectors FROM org_runtime_config WHERE id=1") return done([{ allow_member_ai_connectors: true }]);
+  if (sql === "SELECT collect_chatgpt_enabled FROM org_runtime_config WHERE id=1") return done([{ collect_chatgpt_enabled: chatgptEnabled }]);
   // ── member_ai_connector(_scan) ──
   if (sql.startsWith("SELECT scanned_at FROM member_ai_connector_scan")) return done();
   if (sql.startsWith("INSERT INTO member_ai_connector_scan(")) { writes.push(["aiconn.scan", frozen(p)]); return done(); }
@@ -333,7 +337,9 @@ await t("P5 실행 기록에서 읽기 — 행 없음 · 계획 없음(점검) �
 
 await t("P6 저장 단계는 다른 제공자의 판을 넣지 않고 실패로 닫는다 — 저장을 한 줄도 부르지 않는다", async () => {
   const n = writes.length;
-  for (const plan of [toIngestPlan("collect", planWithProvider(OLD_PLAN, "chatgpt"))!, toIngestPlan("listing", { mode: "listing", app: "slack", provider: "chatgpt" })!]) {
+  //  (#6533) 슬랙은 ChatGPT 로도 모은다 — 풀 줄 모르는 앱의 예는 노션이다.
+  const notionPlan = { ...OLD_PLAN, units: [{ id: 2, app: "notion", instance: "", ref: "11111111-1111-1111-1111-111111111111", kind: "page", connector: "Notion", since: null }] };
+  for (const plan of [toIngestPlan("collect", planWithProvider(notionPlan, "chatgpt"))!, toIngestPlan("listing", { mode: "listing", app: "notion", provider: "chatgpt" })!]) {
     //  가짜 저장은 저장 단계의 문장을 모른다 — 넣으려 들면 던지고, 그 문장이 error 에 실려 아래 단언이 깨진다.
     const r = await ingestRun({ member: "m1", plan, files: [], runId: "cr-p6" });
     assert.deepEqual([r.state, r.error, r.mode], ["failed", INGEST_PROVIDER_UNSUPPORTED, plan.mode]);
@@ -341,9 +347,25 @@ await t("P6 저장 단계는 다른 제공자의 판을 넣지 않고 실패로 
   assert.deepEqual(since(n), []);
 });
 
-await t("P7 수집 실행 띄우기 — chatgpt · 모르는 값은 400 으로 거절한다(자리 · 폴더를 만들기 전)", async () => {
+await t("P7 수집 실행은 출시 스위치와 지원하는 종류·앱을 자리 잡기 전에 확인한다", async () => {
   const user = { userId: "m1", email: "", scopes: ["memory"], projects: [] } as unknown as Parameters<typeof startCollectRun>[0];
-  await assert.rejects(startCollectRun(user, { mode: "probe", provider: "chatgpt" }), (e: { status?: number; message?: string }) => e.status === 400 && /아직 띄울 수 없습니다/.test(String(e.message)));
+  await assert.rejects(startCollectRun(user, { mode: "listing", app: "gmail", provider: "chatgpt" }), (e: { status?: number }) => e.status === 404);
+  chatgptEnabled = true;
+  try {
+    await assert.rejects(startCollectRun(user, { mode: "probe", provider: "chatgpt" }), (e: { status?: number; message?: string }) => e.status === 400 && /목록이나 수집/.test(String(e.message)));
+    await assert.rejects(startCollectRun(user, { mode: "listing", app: "notion", provider: "chatgpt" }), (e: { status?: number }) => e.status === 400);
+    const prior = process.env.LIVELY_SESSION_ENSURE;
+    process.env.LIVELY_SESSION_ENSURE = "qa-hosted-fixture";
+    try {
+      //  (#6533) 사양이 바뀌었다 — 종전엔 매니지드에서 403(«매니지드 직접 수집에는 …»)으로 거절했다(윤상민 2026-12-17 «매니지드에서 되게해»).
+      //   이제 실행 자리 판정에서 막지 않고 구성원 확인(가짜 저장이 모르는 members 조회)까지 간다.
+      await assert.rejects(startCollectRun(user, { mode: "listing", app: "gmail", provider: "chatgpt" }),
+        (e: { status?: number; message?: string }) => e.status !== 403 && /가짜 저장이 모르는 문장: SELECT id, kind/.test(String(e.message)));
+    } finally {
+      if (prior === undefined) delete process.env.LIVELY_SESSION_ENSURE;
+      else process.env.LIVELY_SESSION_ENSURE = prior;
+    }
+  } finally { chatgptEnabled = false; }
   await assert.rejects(startCollectRun(user, { mode: "probe", provider: "gemini" as never }), (e: { status?: number; message?: string }) => e.status === 400 && /claude · chatgpt/.test(String(e.message)));
 });
 
@@ -584,6 +606,46 @@ await t("W3 건강 반영에 제공자를 싣고 · 계획에 제공자를 적�
   assert.ok(held.includes("const plan = planned.plan ? planWithProvider(planned.plan, provider) : null;"));
   assert.match(held, /goneStrikes: 0, mode, plan, provider,/);
   assert.match(held, /mode, plan, deadlineAt: new Date\(rec\.deadline\),/);
+});
+
+// ═══ H7 · H8 ChatGPT 쌍의 알림(#6533) ═══════════════════════════════════════════════
+
+const viaChatgpt = (id: number, member: string): Record<string, unknown> => {
+  const u = unit(id, "slack", "Slack", `C00000000${id}`, [member]);
+  return { ...u, members: (u.members as Array<Record<string, unknown>>).map((m) => ({ ...m, seen_via: ["chatgpt"] })) };
+};
+await t("H7 ChatGPT 로만 볼 수 있는 단위의 로그인 끊김 — ChatGPT 의 말로 한 번 알리고, 다시 로그인한 뒤 또 끊기면 다시 알린다", async () => {
+  chatgptEnabled = true; unitRows.push(viaChatgpt(81, "m81"));
+  try {
+    const broke = (runId: string, ms: number) => recordCollectOutcome({
+      member: "m81", runId, provider: "chatgpt", exit: { error: "codex exit 1", code: 1 }, summary: { stderrTail: "Not logged in" }, requested: ["Slack"],
+      at: iso(T0 + ms), notify: notify as never, now: T0 + ms + 1000,
+    });
+    const sent = notices.length, n = writes.length;
+    assert.equal((await broke("cr-h7a", 0)).notified, 1);
+    const got = notices.at(-1)!;
+    assert.deepEqual([notices.length - sent, got.memberId, got.title, got.dedupe_key], [1, "m81", "ChatGPT 로그인이 끊겨 수집이 멈췄어요", "collect-unit:chatgpt:login"]);
+    assert.match(String(got.body), /#u81 .*내 AI 계정에서 ChatGPT 에 다시 로그인해 주세요/); assert.doesNotMatch(String(got.body), /Claude/);
+    assert.deepEqual(since(n).map(([k, p]) => [k, p[1]]), [["health.set", "chatgpt:*"], ["health.notified", "chatgpt:*"]]);
+    assert.equal((await broke("cr-h7b", 2 * H)).notified, 0, "같은 끊김을 또 알렸다");
+    await markAssigneeHealthy("m81", ANY_CONNECTOR, "chatgpt");
+    const later = Date.now() - T0 + H;   // 되살린 시각(지금)보다 뒤의 판이어야 반영된다
+    assert.equal((await broke("cr-h7c", later)).notified, 1, "다시 로그인한 뒤의 새 끊김을 알리지 않았다");
+  } finally { chatgptEnabled = false; unitRows.pop(); }
+});
+
+await t("H8 ChatGPT 에서 앱 연결이 끊긴 것 — ChatGPT 의 앱 설정으로 안내한다 · Claude 판의 끊김은 이 단위의 알림을 만들지 않는다", async () => {
+  chatgptEnabled = true; unitRows.push(viaChatgpt(82, "m82"));
+  try {
+    const run = (provider: "claude" | "chatgpt", runId: string, ms: number) => recordCollectOutcome({
+      member: "m82", runId, provider, exit: { error: "no-connector", code: 1 }, summary: null, requested: ["Slack"], at: iso(T0 + ms), notify: notify as never, now: T0 + ms + 1000,
+    });
+    assert.equal((await run("claude", "cr-h8a", 0)).notified, 0);
+    assert.equal((await run("chatgpt", "cr-h8b", 1000)).notified, 1);
+    const got = notices.at(-1)!;
+    assert.deepEqual([got.title, got.dedupe_key], ["ChatGPT 에서 Slack 연결이 필요해요", "collect-unit:chatgpt:connector:slack"]);
+    assert.match(String(got.body), /ChatGPT 의 앱 설정에서 Slack 를 다시 연결/); assert.doesNotMatch(String(got.body), /claude/i);
+  } finally { chatgptEnabled = false; unitRows.pop(); }
 });
 
 console.log(`provider-flow: ${pass} passed`);

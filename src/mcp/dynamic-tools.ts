@@ -12,11 +12,13 @@ import { markExternalTool } from "../org/policies/tool-log.js";
 import { googleToolAuthHint } from "../org/credentials/google-oauth.js";
 import { microsoftToolAuthHint } from "../org/credentials/microsoft-oauth.js";
 import { resolveProxyBearer, resolveOAuthMemberSecret } from "../org/credentials/oauth-proxy-auth.js";
+import { GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
 import { channelSystemOf, channelPreCheck, channelPostFilter } from "../org/channels/channel-enforce.js";
 import { appOfToolName, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
 import { resolveUser, requireNeed, type LivelyUser } from "../context.js";
 import { needForExternalTool } from "../capabilities/permission-map.js";
-import { requireAppTool } from "../apps/principal.js";
+import { requireMcpTool } from "../apps/principal.js";
+import type { Need } from "../auth/permissions.js";
 import { isScope } from "../auth/scopes.js";
 import { logger } from "../log.js";
 import { assertSafeJsonSchema, jsonSchemaToZodShape } from "./json-schema.js";
@@ -274,6 +276,38 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
   return { status: res.status, body: cleanBody, truncated: res.truncated, ok };
 }
 
+/**
+ * 이 사람이 연결한 계정으로 지금 읽을 수 있는 앱 도구인가 — 도는 에이전트가 계정을 빌려 달라고 묻기 전과, 빌린 계정으로 부를 때마다 본다(#6666).
+ *  등급이 조회(L0)로 적힌 것만이다(비어 있으면 쓰는 도구로 본다). 회사 공용 자격은 «연결됨» 으로 치지 않는다 — 그 사람은 자기 계정을 빌려준다고 알고 허락한다.
+ */
+export async function personalToolFor(name: string, memberId: string): Promise<{ title: string } | "absent" | "not_connected"> {
+  const tool = (await listEnabledProxyTools()).find((t) => t.name === name && t.level === "L0");
+  if (!tool?.url || !tool.auth_kind) return "absent";
+  if (!(await memberToolsAllowed(memberId, appOfToolName(tool.name)))) return "not_connected";
+  const secret = await resolveOAuthMemberSecret(memberId, tool.auth_kind, { scopeKey: tool.auth_scope_key ?? "", allowFallback: false });
+  return secret?.secret ? { title: tool.title || tool.name } : "not_connected";
+}
+
+/** need 는 조회 한 번이 요구하는 권한이다(needForExternalTool). */
+export interface SharedTool { name: string; title: string; scope: string; need: Need }
+/**
+ * 제 계정을 잇지 않은 일반 구성원도 읽을 수 있는 바깥 앱의 도구(#6666) — 자격이 필요 없거나 워크스페이스의 공용 자격이 있는 것. 조회(L0)만이다. only 를 주면 그 이름만 본다.
+ *  as 가 사람이면 그 사람의 계정으로 나가는 것은 뺀다 — 본인 계정은 본인이 허락한 실행에서만 쓴다. 에이전트면 그 에이전트에게 따로 등록한 자격도 친다.
+ */
+export async function sharedAppTools(as: { kind: "member" | "agent"; memberId: string }, only?: string): Promise<SharedTool[]> {
+  const usable = new Map<string, boolean>(), out: SharedTool[] = [];
+  for (const t of await listEnabledProxyTools()) {
+    if ((only && t.name !== only) || !t.url || t.level !== "L0" || !t.scope || !isScope(t.scope) || !CALLABLE_SCOPES.has(t.scope)) continue;
+    const slot = `${t.auth_kind ?? ""} ${t.auth_scope_key ?? ""}`;
+    if (!usable.has(slot)) {
+      const s = t.auth_kind ? await resolveOAuthMemberSecret(as.memberId, t.auth_kind, { scopeKey: t.auth_scope_key ?? "", allowFallback: true }) : null;
+      usable.set(slot, !t.auth_kind || (!!s?.secret && (as.kind === "agent" || s.owner === GATEWAY_OWNER)));
+    }
+    if (usable.get(slot)) out.push({ name: t.name, title: t.title || t.name, scope: t.scope, need: needForExternalTool(t.scope, "L0") });
+  }
+  return out;
+}
+
 // 요청별 buildServer 후 호출 — enabled http_proxy 툴을 server 에 등록. fail-open: 실패해도 게이트웨이는 동작.
 export async function registerDynamicTools(server: McpServer): Promise<void> {
   let tools: OrgTool[];
@@ -302,10 +336,13 @@ export async function registerDynamicTools(server: McpServer): Promise<void> {
       },
       async (args: Record<string, unknown>, extra: unknown) => {
         const u: LivelyUser = resolveUser(extra);
-        requireNeed(u, needForExternalTool(callScope, tool.level), callScope);   // #5799 — 외부 앱 권한(조회 등급은 보기로 충분)
-        await requireAppTool(u, tool.name); // #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과)
+        const need = (who: LivelyUser): void => requireNeed(who, needForExternalTool(callScope, tool.level), callScope);   // #5799 — 외부 앱 권한(조회 등급은 보기로 충분)
+        if (!u.run) need(u);
+        //  #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과). #6666: 도는 에이전트가 계정을 빌렸으면 빌려준 사람이 돌아온다 — 권한도 자격도 그 사람의 것으로 본다.
+        const as = await requireMcpTool(u, tool.name, { args, writes: tool.level !== "L0" });
+        if (u.run) need(as);
         try {
-          const r = await runHttpProxyTool(tool, args ?? {}, u.userId); // P1: 요청자 신원으로 vault 자격 해소
+          const r = await runHttpProxyTool(tool, args ?? {}, as.userId); // P1: 요청자 신원으로 vault 자격 해소
           return {
             content: [{ type: "text" as const, text: JSON.stringify({ status: r.status, ok: r.ok, truncated: r.truncated, body: r.body }, null, 2) }],
             isError: !r.ok,

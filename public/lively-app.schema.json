@@ -148,6 +148,16 @@
             "ai_runs": {
               "type": "boolean",
               "default": false
+            },
+            "app_calls": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{1,31}\\.[a-z][a-z0-9_]{0,63}$"
+              },
+              "maxItems": 20,
+              "default": [],
+              "description": "이 앱이 부를 다른 앱의 공개 기능 — \"앱 id.기능\"(예 \"messenger.send\"). 무엇이 있는지는 app_functions. 부르기는 app_call(앱 서버는 POST /api/ui/app-calls)"
             }
           },
           "additionalProperties": false,
@@ -335,7 +345,8 @@
                 "archive",
                 "trash",
                 "agents",
-                "passwords"
+                "passwords",
+                "agile"
               ]
             },
             "route": {

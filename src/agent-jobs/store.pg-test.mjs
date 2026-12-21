@@ -290,7 +290,7 @@ try {
     const id = await running("l1");
     await st.finishAgentJob(id, { status: "done", result: { text: "가".repeat(1000) }, tail: "꼬리", from: ["running"] });
     const a = await st.getAgentJobAuth(id);
-    chk("I1 콜백 대조는 여섯 칸만 읽는다(비밀 셋 — 부트 · 실패 보고 #4829 · 콜백 · 실행 계정 종류 #5101 — 기록 받는 문이 본문 전에 본다)", a && Object.keys(a).sort().join(",") === "account_kind,boot_hash,fail_hash,id,secret_hash,status", JSON.stringify(a && Object.keys(a)));
+    chk("I1 콜백 대조는 일곱 칸만 읽는다(비밀 셋 — 부트 · 실패 보고 #4829 · 콜백 · 실행 계정 종류 #5101 · 홈 없음 #6667 — 기록 받는 문이 본문 전에 본다)", a && Object.keys(a).sort().join(",") === "account_kind,boot_hash,fail_hash,homeless,id,secret_hash,status", JSON.stringify(a && Object.keys(a)));
     chk("I1 없는 작업은 null", (await st.getAgentJobAuth(987654321)) === null);
     const [l] = await st.listAgentJobs({ requester: `${REQ}l1`, limit: 5 });
     const leaked = ["prompt", "result", "output_tail", "boot_hash", "fail_hash", "secret_hash", "mcp_token_hash"].filter((k) => k in l);
@@ -1024,7 +1024,7 @@ try {
     chk("J5 보존 일수(keep_days)를 고친다 — 기본 90 · 0(무기한)은 받고 3651 은 400",
       r4.policy.keep_days === 90 && r5.policy.keep_days === 0 && r5.workspace_setting.keep_days === 0 && tooLong?.status === 400,
       JSON.stringify({ before: r4.policy.keep_days, after: r5.workspace_setting, status: tooLong?.status }));
-    //  J6 #5081 — 공용 시트 칸이 생기기 전에 동시 1 로 적어 둔 워크스페이스. 다른 칸을 고쳐도 «공용 시트 기본 2 > 동시 1» 로 거절하지 않고,
+    //  J6 #5081 — 공용 시트 칸이 생기기 전에 동시 1 로 적어 둔 워크스페이스. 다른 칸을 고쳐도 «공용 시트 기본 5 > 동시 1» 로 거절하지 않고,
     //   읽을 때 동시 1 로 접는다. 공용 시트 칸을 직접 2 로 적으면 그때는 거절한다.
     await set.handler({ reset: true }, admin, ctx);
     await itemsPool.query(`UPDATE org_runtime_config SET agent_job_policy=$1::jsonb WHERE id=1`, [JSON.stringify({ max_running: 1, max_running_per_member: 1 })]);

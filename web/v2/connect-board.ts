@@ -90,7 +90,7 @@ export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { 
     const a = d.board.apps.find((x) => x.key === aiApp);
     const people = a ? a.cells.filter((c) => LINKED_CELLS.has(c.state)) : [];
     //  이 길(구성원 Claude 커넥터)로 모으는 곳만 — 라이블리 수집기가 맡은 곳은 아래 «자료 가져오기» 칸의 범위다.
-    const units = a ? a.units.list.filter((u) => u.route === 'member_ai') : [];
+    const units = a ? a.units.list.filter((u) => u.route === 'member_ai' && u.assignee?.provider !== 'chatgpt') : [];
     const count = (st: string): number => units.filter((u) => u.state === st).length;
     const unitSum = units.length ? [count('active') ? `모으는 중 ${count('active')}` : '', count('candidate') ? `후보 ${count('candidate')}` : '', count('excluded') ? `뺌 ${count('excluded')}` : ''].filter(Boolean).join(' · ') : '';
     host.replaceChildren(
@@ -117,8 +117,30 @@ export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { 
   await paint();
 }
 
+/** 내 ChatGPT 계정이 지금 맡아 모으는 곳 — 지메일은 메일함, 슬랙은 대화(채널 · DM). 앱마다 말만 다르다. */
+const CHATGPT_UNIT_WORD = { gmail: '메일함', slack: '대화' } as const;
+export async function renderChatgptUnits(host: HTMLElement, app: keyof typeof CHATGPT_UNIT_WORD, onChanged: () => void): Promise<void> {
+  const me = String(state.me?.userId ?? '');
+  const what = CHATGPT_UNIT_WORD[app], obj = app === 'gmail' ? '메일함이' : '대화가';
+  const paint = async (): Promise<void> => {
+    try {
+      const res = await api(`/api/ui/collect/units?app=${app}&mine=1`);
+      const units = ((res?.units ?? []) as UnitIn[]).filter((u) => u.access === 'full' && (app !== 'gmail' || u.kind === 'mailbox') && u.assignee?.provider === 'chatgpt');
+      host.replaceChildren(el('div', { class: 'cn-rt-sub' }, el('b', { text: `모으는 ${what}` }),
+        units.length && res.visibility_enforced === true
+          ? el('div', { class: 'cn-bd-unitlist' }, ...units.map((u) => unitNode(u, { me, isAdmin: hasScope('admin') }, (id) => id, paint, onChanged)))
+          : el('p', { class: 'cn-bd-note', text: `현재 이 계정으로 모으는 ${obj} 없어요.` })));
+    } catch {
+      host.replaceChildren(el('p', { class: 'cn-bd-note', text: `${what} 설정을 불러오지 못했어요.` }),
+        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '다시 불러오기', onclick: () => void paint() }));
+    }
+  };
+  host.replaceChildren(el('p', { class: 'cn-bd-note', text: `${what} 설정을 불러오는 중이에요…` }));
+  await paint();
+}
+
 /** 단위 한 줄 — 이름 · 종류 · 상태 · 공개범위(고를 수 있으면 고르는 칸) · 모으는 사람 · 마지막으로 읽은 때 · 설명. */
-function unitNode(u: UnitIn, d: BoardData, nameOf: (id: string) => string, repaint: () => Promise<void>, onChanged?: () => void): HTMLElement {
+function unitNode(u: UnitIn, d: Pick<BoardData, 'me' | 'isAdmin'>, nameOf: (id: string) => string, repaint: () => Promise<void>, onChanged?: () => void): HTMLElement {
   const full = u.access === 'full';
   const name = unitDisplayName(u);
   const editable = canEditUnit(u, d.me, d.isAdmin);
@@ -130,6 +152,7 @@ function unitNode(u: UnitIn, d: BoardData, nameOf: (id: string) => string, repai
     }, ...choices.map((v) => el('option', { value: v, text: VIS_LABEL[v], ...(v === u.visibility ? { selected: 'selected' } : {}) })))
     : el('span', { text: VIS_LABEL[u.visibility] });
   const read = unitReadText(u, relTime);
+  const assignee = u.assignee?.provider === 'chatgpt' && u.assignee.member_id === d.me ? '내 ChatGPT 계정' : assigneeText(u, nameOf);
   const acts: HTMLElement[] = [];
   if (editable) {
     if (u.state !== 'active') acts.push(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: u.state === 'excluded' ? '다시 모으기' : '모으기',
@@ -144,7 +167,7 @@ function unitNode(u: UnitIn, d: BoardData, nameOf: (id: string) => string, repai
       el('span', { class: 'cn-bd-ust', text: STATE_LABEL[u.state] })),
     el('div', { class: 'cn-bd-umeta' },
       el('span', { class: 'cn-bd-ulab', text: '공개범위' }), visNode,
-      el('span', { class: 'cn-bd-ulab', text: '모으는 사람' }), el('span', { text: assigneeText(u, nameOf) }),
+      el('span', { class: 'cn-bd-ulab', text: '모으는 사람' }), el('span', { text: assignee }),
       read ? el('span', { class: 'cn-bd-uread', text: read }) : null),
     full && u.description ? el('p', { class: 'cn-bd-udesc', text: u.description }) : null,
     acts.length ? el('div', { class: 'cn-bd-uact' }, ...acts) : null);

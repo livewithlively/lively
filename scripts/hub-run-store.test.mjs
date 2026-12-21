@@ -273,6 +273,15 @@ t("S13 ★ (#6531) 계정 고르기 칸 · 고른 계정의 칸이 왕복한다 
   const raw = JSON.parse(text(r)); raw.run.plan[1].askVia = "yes";
   assert.equal(back(JSON.stringify(raw)), null, "꼴이 틀린 계정 고르기 표시를 되살렸다");
 });
+t("S14 ★ (#6584) 팀 랜딩 온보딩의 «슬랙 AI 팀원» 칸이 왕복한다 — 페이지를 다시 실어도 차례에서 빠지지 않는다 · 모르는 칸 종류는 여전히 버린다", () => {
+  const AGENT = { key: "agent:slack", kind: "agent", label: "슬랙 AI 팀원", icon: "slack" };
+  const r = live({ plan: [{ ...LOGIN, pc: false }, { ...SLACK }, { ...AGENT }], done: new Set(["login:claude", "app:slack"]), sent: "agent:slack" });
+  const got = back(text(r));
+  assert.ok(got, "★ AI 팀원 칸이 든 차례를 통째로 버렸다(칸 종류를 모른다)");
+  assert.deepEqual(got.run.plan, r.plan); assert.equal(got.run.sent, "agent:slack");
+  const raw = JSON.parse(text(r)); raw.run.plan[2].kind = "agents";
+  assert.equal(back(JSON.stringify(raw)), null, "모르는 칸 종류를 되살렸다");
+});
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

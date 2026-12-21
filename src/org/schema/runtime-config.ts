@@ -167,9 +167,11 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     --  l2_autoresolve: 관리기(mismatch·outdated)가 실행 끝에 열린 발견을 다시 판정해 성립하지 않으면 닫는다.
     --  l3_derive: 커밋 작업 기록의 변경 파일로 activity_touch 를 유도한다(activity/derive-touches.ts).
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS ontology_loops JSONB NOT NULL DEFAULT '{}'::jsonb;
-    -- #5827 에이전트 기록(목적 · 결정 · 믿음의 기록과 도구, 「에이전트」 앱) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
+    -- #5827 · #6666 에이전트(기본 에이전트 리브 · 목적과 결정의 기록 · 「에이전트」 앱) 스위치. 기본 켜짐 — 기존 기본값은 테넌트 컬럼이 준비된 뒤 migrateAgentRecordDefault 에서 바꾼다.
     --  꺼진 워크스페이스에는 기록 도구 · 주소 · 앱이 없다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다(이 표의 긴 읽기 · 쓰기 문장에 끼우지 않는다).
-    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agent_record BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agent_record BOOLEAN NOT NULL DEFAULT true;
+    -- #5975 「애자일」(계획 · 스크럼 · 회고) 스위치. 기본 꺼짐 — 에이전트를 모두에게 켤 때 앞서 켜서 쓰던 곳만 켠 채로 남겼다(migrateAgentRecordDefault).
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agile BOOLEAN NOT NULL DEFAULT false;
     -- #6107 관리자 세션의 바로 확정 스위치. 기본 꺼짐 — 켜면 관리자의 대화 세션에서 «바로 확정»(apply)으로 낸 변경안이 판정함을 거치지 않고 반영된다.
     --  에이전트의 실행 · 에이전트로 일하는 세션은 이 스위치와 상관없이 판정을 받는다. 사람이 화면에서만 켠다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS record_session_apply BOOLEAN NOT NULL DEFAULT false;
@@ -314,6 +316,40 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   //  세터는 아직 없다(코드 기본값을 올리는 판에서 연다 — 먼저 열면 관리자가 미리 켠다). 읽기는 chatgptCollectEnabled 가 이 칸만.
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_chatgpt_enabled BOOLEAN;
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_claude_direct BOOLEAN;
+  `);
+  // ── org_runtime_config 확장(#6584): 팀 랜딩 온보딩의 **진행 기록** — 어느 걸음까지 했나 · 첫 인사를 올렸나 · 끝났나(org/team-onboarding/state.ts).
+  //  ⚠ 이 칸은 «이 워크스페이스가 그 온보딩 대상인가» 가 아니다 — 그 표시는 계정 서버가 쥐고 코어에는 저장하지 않는다(org/team-onboarding/flag.ts).
+  //   이 칸을 누가 고쳐도 열리는 문은 없다(문은 늘 계정 서버의 표시를 다시 묻는다). 세터 도구 · REST 는 없고 온보딩 도구만 쓴다.
+  //  NULL = 시작한 적 없음.
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS team_onboarding JSONB;
+  `);
+}
+
+/**
+ * 이전 기본값으로 꺼져 있던 에이전트를 모든 워크스페이스에 켠다(#6666 · 대표 결정 2026-12-21). 감사 이력에 관리자가 직접 끈 기록이 있는 곳은 그대로 둔다.
+ *  앞서 켜서 쓰던 곳은 「애자일」 도 함께 쓰고 있었으므로, 스위치를 나누면서 그곳만 켠 채로 남긴다. 기본값이 이미 켜짐이면(새 DB · 두 번째 부팅) 아무것도 하지 않는다.
+ */
+export async function migrateAgentRecordDefault(pool: Pool): Promise<void> {
+  await pool.query(`
+    DO $$ BEGIN
+      -- 스키마 초기화가 겹쳐도 기본값 판정과 이전이 한 번에 끝나야 한다.
+      LOCK TABLE org_runtime_config IN ACCESS EXCLUSIVE MODE;
+      IF EXISTS (SELECT 1 FROM pg_attribute a
+                   JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                  WHERE a.attrelid = 'org_runtime_config'::regclass AND a.attname = 'agent_record'
+                    AND pg_get_expr(d.adbin, d.adrelid) = 'false') THEN
+        UPDATE org_runtime_config SET agile = true WHERE agent_record = true;
+        UPDATE org_runtime_config AS config SET agent_record = true
+         WHERE config.agent_record = false
+           AND NOT EXISTS (SELECT 1 FROM org_content_audit AS audit
+                            WHERE audit.tenant_id = config.tenant_id
+                              AND audit.entity = 'org_runtime_config' AND audit.entity_key = '1' AND audit.op = 'update'
+                              AND audit.after->'agent_record' = 'false'::jsonb);
+        ALTER TABLE org_runtime_config ALTER COLUMN agent_record SET DEFAULT true;
+      END IF;
+    END $$;
   `);
 }
 

@@ -4,6 +4,7 @@
 //  X1 자격 없음 401 · X2 모르는 토큰 401(whoIs) · X3 사람 토큰 403 · X4 다른 경로 404 · X5 키 교체(앱 x-api-key · authorization 버림) + 계측 ·
 //  X6 스트리밍 바이트 그대로 · X7 클라이언트가 중간에 끊음 → 위쪽 abort · 슬롯 반환 · X8 위쪽이 중간에 끊김 → 응답 닫힘 · 슬롯 반환 · 계측 오류 ·
 //  X9 동시 상한 가득 429 · X10 하루 토큰 429 · X11 키 없음 503 · X12 위쪽에 못 닿음 502
+//  X13 다시 부르라 · 말라(x-should-retry)는 위쪽의 말은 그대로, 여기서 거절한 것은 다시 불러도 같은 것만 «말라» — 빠지면 하네스가 틀린 키로 3분을 다시 부른다(#6667)
 import assert from "node:assert/strict";
 import http from "node:http";
 import express from "express";
@@ -21,6 +22,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 // ── 가짜 위쪽(Anthropic) — 받은 헤더를 기록하고, 모드대로 답한다. 끊김을 본다. ──
 interface Seen { headers: http.IncomingHttpHeaders; body: string; aborted: boolean }
 const seen: Seen[] = [];
+let refuse: { status: number; retry: string | null } | null = null;
 let mode: "json" | "stream-short" | "stream-slow" | "stream-break" | "stall" = "json";
 const upstream = http.createServer((req, res) => {
   let body = "";
@@ -33,6 +35,11 @@ const upstream = http.createServer((req, res) => {
       //  머리글조차 3초 뒤에 — 클라이언트가 그 전에 끊으면 프록시는 위쪽 응답을 기다리지 말고 끊어야 한다(X7b).
       const t = setTimeout(() => { if (!res.writableEnded) { res.writeHead(200, { "content-type": "application/json" }); res.end("{}"); } }, 3_000);
       res.on("close", () => clearTimeout(t));
+      return;
+    }
+    if (refuse) {
+      res.writeHead(refuse.status, { "content-type": "application/json", ...(refuse.retry === null ? {} : { "x-should-retry": refuse.retry }) });
+      res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }));
       return;
     }
     if (mode === "json") {
@@ -170,20 +177,29 @@ try {
   assert.ok(rel2 && Date.now() - t0 < 1_500, `끊은 뒤 ${Date.now() - t0}ms — 위쪽 머리글(3초)을 기다리지 않아야 한다`);
   ok("X7b 위쪽 응답 전에 끊어도 바로 슬롯 반환(res close 로 듣는다)");
 
+  // X13 다시 부를지 — [상태, x-should-retry]
+  mode = "json";
+  const said = async (headers: Record<string, string> = { authorization: "Bearer lvai_ok" }): Promise<[number, string | null]> => { const r = await post("/v1/messages", headers, {}); await r.text(); return [r.status, r.headers.get("x-should-retry")]; };
+  for (const [status, retry] of [[401, "false"], [529, "true"], [500, null]] as const) { refuse = { status, retry }; assert.deepEqual(await said(), [status, retry], "위쪽의 말을 그대로 넘긴다"); }
+  refuse = null;
+  assert.deepEqual(await said(), [200, null]);
+  assert.deepEqual(await said({}), [401, "false"]); assert.deepEqual(await said({ authorization: "Bearer lvai_nope" }), [401, "false"]);
+  ok("X13 위쪽의 재시도 지시는 그대로 · 자격 없음 · 끝난 토큰은 다시 부르지 말라");
+
   // X9~X12 상한 · 키 없음 · 못 닿음
   inflightN = policy.max_inflight;
-  assert.equal((await post("/v1/messages", { authorization: "Bearer lvai_ok" }, {})).status, 429);
+  assert.deepEqual(await said(), [429, null], "잠시 뒤면 자리가 난다 — 다시 부르게 둔다");
   inflightN = 0;
   usedToday = policy.daily_tokens_per_app;
-  assert.equal((await post("/v1/messages", { authorization: "Bearer lvai_ok" }, {})).status, 429);
+  assert.deepEqual(await said(), [429, "false"], "오늘은 다시 불러도 같다");
   usedToday = 0;
   key = null;
-  assert.equal((await post("/v1/messages", { authorization: "Bearer lvai_ok" }, {})).status, 503);
+  assert.deepEqual(await said(), [503, "false"]);
   key = "sk-ws";
   const before = seen.length;
   await new Promise<void>((r) => upstream.close(() => r()));
   const r12 = await post("/v1/messages", { authorization: "Bearer lvai_ok" }, {});
-  assert.equal(r12.status, 502);
+  assert.equal(r12.status, 502); assert.equal(r12.headers.get("x-should-retry"), null, "잠깐의 끊김일 수 있다 — 다시 부르게 둔다");
   assert.equal(seen.length, before);
   assert.equal(inflightN, 0, "못 닿아도 슬롯 반환");
   ok("X9~X12 동시 가득 429 · 하루 토큰 429 · 키 없음 503 · 못 닿음 502 · 슬롯 반환");

@@ -27,7 +27,7 @@ import {
 import { kitVersion } from "../../org/delivery/publish.js";
 import { DEFAULT_WRITEBACK_NOTICE } from "../../org/delivery/hook-defaults.js";
 import {
-  getRuntimeConfig, updateRuntimeConfig, HOOK_RELAY_DECISIONS, type HookRelayDecision, type OrgRuntimeConfig,
+  getRuntimeConfig, updateRuntimeConfig, hostAllowlistRefusal, HOOK_RELAY_DECISIONS, type HookRelayDecision, type OrgRuntimeConfig,
   type UiNavConfig, type UiAnnouncement, type UiProfile, // #1454 S2~S5 — 매니지드 표면 노브
 } from "../../org/store.js";
 import { listAutoApproveToolIds } from "../../org/delivery/auto-approve.js";
@@ -764,6 +764,8 @@ export const runtimeConfigCapabilities: Capability[] = [
         }
         patch.ontology_loops = out;
       }
+      const refusal = hostAllowlistRefusal(patch);
+      if (refusal) throw new HttpError(400, refusal);
       return { runtimeConfig: await updateRuntimeConfig(patch, actorOf(user), ctx?.source ?? "web",
         { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null }) };
     }, {

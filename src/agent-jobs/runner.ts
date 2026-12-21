@@ -80,12 +80,25 @@ export interface RunnerJob {
   mcp: Record<string, unknown> | null;
   /** 하네스의 시스템 지시(#5082 앱 판 지시 · ai.instructions) — 판이 파일로 써서 SYSTEM_PROMPT_PLACEHOLDER 자리에 넣는다. 없으면 이 칸이 없다. */
   system?: string;
+  /** #6667 대화 실행의 신원에 배정된 스킬 — 판이 이 작업만의 빈 설정 폴더에 skills/<id>/SKILL.md 로 깐다. 사람의 설정 폴더를 쓰는 작업에는 깔지 않는다. */
+  skills?: Array<{ id: string; md: string }>;
   /** 하네스에 더 줄 env — 지금은 늘 비어 있다(service.onBoot). API 키 갈래(v2-9)의 프록시 주소·실행 토큰이 들어올 자리다. */
   env: Record<string, string>;
   /** 작업 폴더(컨테이너 경로). */
   cwd: string;
   timeoutMs: number;
   tickMs: number;
+  /**
+   * #6667 도는 중에 말을 더 받는 작업(대화 실행) — 판이 하네스의 입력을 열어 두고(`--input-format stream-json`), 박동의 답에 실린 말을 넣는다. 하네스가 그 말을 읽으면
+   *  다음 박동에 번호를 돌려준다. 한 턴이 끝났는데 더 읽을 말이 없으면 입력을 닫아 끝낸다. 없으면 종전 작업(지시 하나로 끝까지)이다.
+   *  실측(2026-12-21, claude 2.1.353): 도구를 부르는 사이 넣은 말은 그 턴 안에서 읽고, 답을 쓰는 사이 넣은 말은 다음 턴이 된다. 읽을 때 같은 uuid 로 되비춘다(isReplay).
+   */
+  live?: boolean;
+  /**
+   * #6667 부분 답(live 만) — 하네스가 쓰는 글을 박동에 싣는다(draft: 끝난 답들 + 지금 쓰는 답). min 자가 쌓인 뒤부터 max 자까지, gapMs 마다. asks = 사람에게 묻는 도구 → 그 답에서 «열렸다» 를
+   *  읽는 정규식(plan.ts ASK_MARKS). 없으면(옛 게이트웨이) 부분 답을 싣지 않고, 턴의 글은 모두 답이다.
+   */
+  draft?: { min: number; max: number; gapMs: number; asks: Record<string, string> };
   tailMax: number;
   resultMax: number;
   stderrMax: number;
@@ -188,6 +201,12 @@ const CONV_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const SEG_RE = /^[A-Za-z0-9._-]{1,200}$/;
 const BUNDLE_FILES_MAX = 2000;
 const RAW_MAX = J.transcriptRawMax || 67108864;
+if (cfgDir && Array.isArray(J.skills)) for (const s of J.skills) {
+  if (!s || !SEG_RE.test(s.id) || /^\.+$/.test(s.id)) continue;
+  const d = path.join(cfgDir, "skills", s.id);
+  fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(d, "SKILL.md"), String(s.md), { mode: 0o600 });
+}
 const projDir = () => path.join(convCfg, "projects");
 const safeRel = (rel) => typeof rel === "string" && rel.length < 1024 && rel.split("/").every((s) => SEG_RE.test(s) && s !== "." && s !== "..");
 const listProjectFiles = () => {
@@ -278,8 +297,13 @@ const onLine = (line) => {
   if (!line.trim()) return;
   events++;
   let ev; try { ev = JSON.parse(line); } catch (e) { pushTail(line); return; }
+  if (ev && ev.type === "stream_event") { if (!ev.parent_tool_use_id) onPartial(ev.event); return; }
   if (ev && ev.type === "system" && ev.subtype === "init") { if (typeof ev.session_id === "string") conv = ev.session_id; if (typeof ev.model === "string") model = ev.model; }
-  if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; }
+  if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; if (LIVE) onTurnEnd(ev); }
+  if (LIVE && ev && ev.type === "user" && ev.isReplay === true && said.has(ev.uuid)) {
+    readIds.push(said.get(ev.uuid)); said.delete(ev.uuid);
+    if (between) { between = false; if (D && answers.length && !beating) beat(1); }
+  }
   if (ev && ev.type === "assistant" && ev.message && Array.isArray(ev.message.content)) {
     for (const c of ev.message.content) {
       if (c && c.type === "text" && c.text) pushTail(c.text);
@@ -287,12 +311,71 @@ const onLine = (line) => {
     }
   }
   if (ev && ev.type === "user" && ev.message && Array.isArray(ev.message.content)) {
-    for (const c of ev.message.content) if (c && c.type === "tool_result") onToolResult(c);
+    for (const c of ev.message.content) if (c && c.type === "tool_result") { onToolResult(c); onAsked(c); }
   }
 };
 let child;
+// #6667 도는 중에 말을 더 받는 작업 — 넣은 말은 하네스가 되비출 때(isReplay) 읽은 것이다. 넣었지만 못 읽고 끝나면 번호를 돌려주지 않는다(게이트웨이가 다음 구간에 싣는다).
+const LIVE = J.live === true;
+const said = new Map(), answers = [];
+let readIds = [], closing = false;
+// #6667 부분 답 — cur = 지금 쓰는 글 · out = 그 글을 싣기 시작했다 · kept = 이 턴에서 이미 실은 앞 글(도구를 부르기 전에 쓴 긴 글) · asked = 이 턴에 물음이 열렸다(끝 글은 답이 아니다).
+const D = LIVE && J.draft ? J.draft : null;
+//  between = 턴이 끝나고 다음 턴이 아직 시작하지 않았다 — 그대로 끝나면 전문이 곧 가므로 그 사이엔 싣지 않는다(같은 답을 두 번 보이지 않게). 다음 턴이 시작하면 끝난 답을 곧바로 싣는다.
+let cur = "", out = false, kept = [], asked = false, between = false, beating = 0, beatAt = 0;
+const dropCur = () => { if (out && cur.trim()) kept.push(cur.trim()); cur = ""; out = false; };
+const onPartial = (e) => {
+  if (!D || !e) return;
+  if (e.type === "message_start") { cur = ""; out = false; }
+  // 한 메시지에 글 덩이가 둘이면 하네스는 마지막 것을 답으로 친다 — 앞 덩이는 따로 센다.
+  else if (e.type === "content_block_start" && e.content_block && e.content_block.type === "text") dropCur();
+  else if (e.type === "content_block_delta" && e.delta && e.delta.type === "text_delta" && typeof e.delta.text === "string") {
+    cur += e.delta.text;
+    if (!out && !asked && cur.trim().length >= D.min) out = true;
+    if (out && !beating && Date.now() - beatAt >= D.gapMs) beat(1);
+  } else if (e.type === "message_delta" && e.delta && e.delta.stop_reason === "tool_use") dropCur();
+};
+const onAsked = (c) => {
+  const st = D && c.is_error !== true ? stepById.get(c.tool_use_id) : null, mark = st && D.asks[st.name];
+  if (!mark) return;
+  const text = typeof c.content === "string" ? c.content : Array.isArray(c.content) ? c.content.map((x) => (x && typeof x.text === "string" ? x.text : "")).join("\n") : "";
+  if (new RegExp(mark).test(text)) asked = true;
+};
+// 지금까지의 답 — 끝난 답들과, 싣기 시작한 이 턴의 글. 쓰는 중인 글은 낱말이 끝난 데까지만 싣는다(끝난 답의 앞머리와 같게 앞뒤 빈칸을 뗀다).
+const soFar = () => {
+  const t = cur.trimStart(), now = out ? kept.concat([t.slice(0, Math.max(0, t.search(/\s\S*$/))).trim()]) : kept;
+  const all = answers.concat([now.filter(Boolean).join("\n\n")]).filter(Boolean);
+  return all.join("").length <= D.max ? all : [];
+};
+const say = (text, id) => {
+  const u = require("crypto").randomUUID();
+  if (id != null) said.set(u, id);
+  child.stdin.write(JSON.stringify({ type: "user", uuid: u, message: { role: "user", content: String(text) } }) + "\n");
+};
+const endInput = () => { if (!closing) { closing = true; try { child.stdin.end(); } catch (e) {} } };
+const beat = async (tries) => {
+  const read = readIds.slice(), draft = D && !between ? soFar() : [];
+  beating++; beatAt = Date.now();
+  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}, draft.length ? { draft } : {}), tries);
+  beating--;
+  if (r && !r.status) readIds = readIds.filter((x) => !read.includes(x));
+  if (r && (r.cancel === true || r.gone === true)) kill("canceled");
+  else if (LIVE && !closing && r && Array.isArray(r.inputs)) for (const x of r.inputs) say(x.text, x.id);
+  return r;
+};
+// 한 턴이 끝났다 — 넣은 말이 남았으면 하네스가 곧 그 턴을 돈다. 없으면 곧바로 한 번 더 묻고, 더 넣을 말이 없으면 입력을 닫는다.
+const onTurnEnd = async (ev) => {
+  const quiet = asked, seen = kept;
+  cur = ""; out = false; kept = []; asked = false; between = true;
+  if (ev.is_error === true) return endInput();
+  const a = seen.concat(!quiet && typeof ev.result === "string" ? [ev.result.trim()] : []).filter(Boolean).join("\n\n");
+  if (a) answers.push(a);
+  if (said.size) return;
+  await beat(2);
+  if (!said.size) endInput();
+};
 try {
-  child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio: [fs.openSync(promptPath, "r"), "pipe", "pipe"] });
+  child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio: [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"] });
 } catch (e) {
   errTail = "spawn: " + (e && e.message);
 }
@@ -306,7 +389,10 @@ const finish = async (code, signal) => {
   clearTimeout(deadline);
   if (buf.trim()) { onLine(buf); buf = ""; }
   const r = last ? {
-    text: typeof last.result === "string" ? last.result.slice(0, J.resultMax) : null,
+    text: LIVE && last.is_error !== true && answers.length ? answers.join("\n\n").slice(0, J.resultMax) : typeof last.result === "string" ? last.result.slice(0, J.resultMax) : null,
+    // 답이 아주 길면(text 와 두 벌이 본문 상한을 넘는다) 나눈 것은 싣지 않는다 — 이어 붙인 text 하나로 간다.
+    //  오류로 끝나도 그 전에 다 쓴 답은 싣는다 — 계정이 막혀 다른 구독으로 이어 갈 때 그 답을 잃지 않게.
+    ...(LIVE && answers.join("").length * 2 <= J.resultMax ? { answers } : {}),
     is_error: last.is_error === true, subtype: typeof last.subtype === "string" ? last.subtype : null,
     num_turns: typeof last.num_turns === "number" ? last.num_turns : null,
     duration_ms: typeof last.duration_ms === "number" ? last.duration_ms : null,
@@ -314,18 +400,16 @@ const finish = async (code, signal) => {
     usage: last.usage && typeof last.usage === "object" ? last.usage : null,
   } : null;
   await saveTranscript();
-  await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps }, 24);
+  await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps, ...(LIVE ? { read: readIds } : {}) }, 24);
   clearInterval(ticker);
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
   process.exit(0);
 };
 const deadline = setTimeout(() => kill("timeout"), J.timeoutMs);
-const ticker = setInterval(async () => {
-  const r = await call("tick", { events, tail: tail.join("\n"), conversation_id: conv, model, steps }, 1);
-  if (r && (r.cancel === true || r.gone === true)) kill("canceled");
-}, J.tickMs);
+const ticker = setInterval(() => { beat(1); }, J.tickMs);
 if (!child) { finish(127, null); }
 else {
+  if (LIVE) { child.stdin.on("error", () => {}); say(J.prompt); }
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); onLine(line); } });
   child.stderr.setEncoding("utf8");
@@ -374,25 +458,33 @@ export const isEffort = (v: unknown): v is Effort => typeof v === "string" && (E
  *    (apiKeyHelper 등 — 실측 2026-10-30, claude 2.1.314: tools [] 인데 그 명령이 돌고, user 만 주면 돌지 않는다). 앱 폴더는 구성원 · 작업 AI 가 고칠 수 있다.
  *    ⚠ 위 앱 판 지시의 ⚠ 와 같이 user(실행 계정 홈의 ~/.claude)는 그대로 읽는다 — 그 계정으로 도는 다른 작업(도구가 열린 작업)이 그 settings 에
  *     apiKeyHelper 를 심으면 이 작업도 그 명령을 돌린다. «MCP 만» 은 이 작업의 AI 를 막는 것이지, 같은 계정의 다른 작업이 남긴 설정까지 막지는 않는다.
+ *  · #6667 skills(대화 실행의 신원에 배정된 스킬이 깔렸다) — 내장 도구 가운데 스킬 도구 하나만 켠다(`--tools Skill`). 스킬 본문의 셸 끼워넣기(!`…`)와 하네스에 딸려 온 스킬(설정 고치기 · 코드 리뷰 … — 여기서는 못 쓰는데 요청마다 6천 자가 실린다)은 끈다.
+ *    실측(2026-12-21, claude 2.1.353): 설명이 요청에 실리고, 부르면 본문이 오고, 그 자리의 셸 명령은 돌지 않는다.
+ *  · #6666 search(라이블리 도구가 많은 작업 — TOOL_SEARCH_MIN) — 도구 찾기(ToolSearch)를 함께 켠다. 하네스가 도구의 정의를 이름만 싣고, 쓸 때 불러온다(alwaysLoad 를 단 도구는 처음부터 실린다).
+ *    실측(2026-12-21, claude 2.1.353 · 도구 153개): 요청에 실리는 도구 정의가 13만 6천 자에서 8천 자로 준다. 기본 주소로 부르든 우리 프록시로 부르든 같다. 작업이 닿는 도구는 그대로다. 내장 도구를 끄지 않은 작업은 하네스가 기본으로 켜 두므로 따로 켜지 않는다.
  *  · effort(앱 AI 실행이 준 생각 깊이 — `--effort <level>`)는 준 작업에만 싣는다. 안 주면 인자가 없다(하네스 · 실행 계정의 기본 그대로).
  *    같은 에이전트를 깊이만 바꿔 재 보는 앱(정책 질의응답의 high · xhigh · max 비교)이 이 인자로 잰다 — 빠지면 모든 판이 기본 깊이로 돌아 비교가 거짓이 된다.
  *    단발(bare)도 싣는다 — 구독 단발도 작업 컨테이너의 하네스로 돈다. 값은 EFFORT_LEVELS 중 하나만(모델 이름과 같은 까닭 — 접수가 이미 거르지만 여기서 한 번 더).
  */
-export function claudeJobArgv(o: { model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean }): string[] {
+/** 라이블리 도구가 이만큼 넘게 열린 작업은 도구 찾기를 켠다 — 그 아래는 정의를 다 싣는 종전 그대로다. */
+export const TOOL_SEARCH_MIN = 100;
+export function claudeJobArgv(o: { model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean }): string[] {
   if (o.model && !MODEL_RE.test(o.model)) throw new Error(`모델 이름 형식 밖: ${JSON.stringify(o.model)}`);
   if (o.effort && !isEffort(o.effort)) throw new Error(`effort 값 형식 밖: ${JSON.stringify(o.effort)} — ${EFFORT_LEVELS.join(" · ")} 중 하나`);
   return [
     "claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
-    "--settings", JSON.stringify({ disableAllHooks: true }),
+    "--settings", JSON.stringify({ disableAllHooks: true, ...(o.skills ? { disableSkillShellExecution: true, disableBundledSkills: true } : {}) }),
     "--strict-mcp-config",
     //  #4488 단발 — 도구 없이 글만(`--tools ""` = 내장 도구 전부 끔 · 실측 2026-10-16 claude 2.1.301: init 이벤트 tools []). 파일 · 셸에 닿지 않는다.
     //  MCP 만 쓰는 작업도 같은 인자다 — 단발과 달리 아래 --mcp-config 는 남는다.
-    ...(o.bare || o.mcpOnly ? ["--tools", ""] : []),
+    ...(o.bare || o.mcpOnly ? ["--tools", o.bare ? "" : [...(o.skills ? ["Skill"] : []), ...(o.search ? ["ToolSearch"] : [])].join(",")] : []),
     ...(o.mcp ? ["--mcp-config", MCP_CONFIG_PLACEHOLDER] : []),
     ...(o.system ? ["--append-system-prompt-file", SYSTEM_PROMPT_PLACEHOLDER] : []),
     ...(o.system || o.mcpOnly ? ["--setting-sources", "user"] : []),
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.resume ? ["--resume", o.resume, "--fork-session"] : []),
+    //  #6667 도는 중에 말을 더 받는 작업(RunnerJob.live) — 입력을 줄마다 읽고, 읽은 말을 되비춘다. 쓰는 글을 쓰는 대로 낸다(부분 답).
+    ...(o.live ? ["--input-format", "stream-json", "--replay-user-messages", "--include-partial-messages"] : []),
   ];
 }

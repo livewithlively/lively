@@ -31,6 +31,16 @@
 .v2me-nav-b.on { background: var(--bg-punch); color: var(--ink); }
 .v2me-nav-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 .v2me-nav-b.on .v2me-nav-ic { color: var(--blue); }
+/*  하위 분류(#5577 [⋯] 설정 창 «화면») — 부모 글자보다 안쪽에서 시작하고 한 단계 작고 옅다. 장식선은 두지 않는다.
+    부모는 하위 분류를 보는 동안 굵게만(.pa), 펼침 표시는 오른쪽 끝의 작은 꺾쇠. */
+.v2me-nav-b.pa { color: var(--ink); }
+.v2me-nav-b.pa .v2me-nav-ic { color: var(--blue); }
+.v2me-nav-chev { margin-left: auto; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translate(-2px, -2px); opacity: .5; }
+.v2me-nav-subs { display: flex; flex-direction: column; gap: 1px; margin-bottom: 2px; }
+.v2me-nav-subs[hidden] { display: none; }
+.v2me-nav-sub { min-height: 30px; padding: 6px 10px 6px 46px; font-size: 12.5px; font-weight: 500; color: var(--muted-head); }
+.v2me-nav-sub.on { color: var(--ink); font-weight: 600; }
 .v2me-nav-sp { flex: 1; min-height: 12px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
 /* 로그아웃 = 목록 맨 아래(슬랙과 같은 자리). 떠나는 일이라 위 항목들과 선으로 가른다(선은 위 여백이 그린다). */
 .v2me-nav-out { color: var(--muted-head); }
@@ -116,6 +126,10 @@
   .v2me-nav { width: auto; flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
   .v2me-nav-b { width: auto; flex: none; white-space: nowrap; }
   .v2me-nav-sp { display: none; }
+  /* 하위 분류는 탭 줄 아래 한 줄로 눕는다(#5577). */
+  .v2me-nav-subs { flex-direction: row; flex-wrap: wrap; flex-basis: 100%; gap: 4px; margin: 0; }
+  .v2me-nav-sub { padding: 6px 10px; }
+  .v2me-nav-chev { display: none; }
   .v2me-cont { padding: 16px 16px 24px; }
   .v2me-ob-r { flex-direction: column; gap: 2px; }
   .v2me-ob-r dt { width: auto; }
@@ -313,6 +327,80 @@
 .pill.pill-na { background: transparent; color: var(--muted); border: 1px dashed var(--line-net); }
 .v2me-pblock > .aiacct-login { margin: 0 0 14px; }
 
+/* ── AI 계정(#6657 web/v2/ai-account-pane.ts) — 이름 · 상태 · 단추만. 이 창의 다른 칸을 고칠 때도 이 모양을 쓴다. ── */
+.v2ac ul { margin: 0; padding: 0; list-style: none; }
+.v2ac :is(button, input, a):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.v2ac-tabs { display: inline-grid; grid-template-columns: auto auto; margin-top: 14px; padding: 3px; border-radius: 9px; background: var(--bg-tint-2); }
+.v2ac-tabs button { border: 0; border-radius: 7px; background: none; padding: 5px 16px; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink-sub); cursor: pointer; }
+.v2ac-tabs button:hover { color: var(--ink); }
+.v2ac-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(var(--shadow-ink), .14); }
+.v2ac-tabs .off { font-weight: 500; color: var(--muted); }
+.v2ac-sec { margin-top: 26px; }
+.v2ac-sec h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15.5px; font-weight: 800; color: var(--ink); }
+.v2ac-bx { margin-top: 10px; border: 1px solid var(--line); border-radius: 14px; }
+.v2ac-bx > * + *, .v2ac-bx ul > li + li { border-top: 1px solid var(--line-row); }
+.v2ac-rw { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.v2ac-lg { flex: none; width: 28px; height: 28px; display: grid; place-items: center; color: var(--ink); }
+.v2ac-lg svg { width: 26px; height: 26px; display: block; }
+.v2ac-tx { flex: 1; min-width: 0; }
+.v2ac-tx > div { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
+.v2ac-tx b { font-size: 15px; font-weight: 700; color: var(--ink); }
+.v2ac-ml { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.v2ac-st { display: flex; align-items: flex-start; gap: 7px; font-size: 13.5px; color: var(--ink-sub); }
+.v2ac-st::before { content: ""; flex: none; width: 7px; height: 7px; margin-top: 7px; border-radius: 50%; background: var(--muted-3-line); }
+.v2ac-st.on::before { background: var(--ok-fill); }
+.v2ac-st.bad { color: var(--ink); font-weight: 600; }
+.v2ac-st.bad::before { background: var(--warn); }
+.v2ac-ac { flex: none; display: flex; gap: 8px; align-items: center; }
+/* 구성원에게 보이는 팀 칸 — 볼 수는 있고 누를 것은 없다. */
+.v2ac-sec.off h4, .v2ac-sec.off .v2ac-tx b { color: var(--muted); font-weight: 600; }
+.v2ac-sec.off .v2ac-bx { background: var(--bg-tint); }
+.v2ac-sec.off .v2ac-lg { opacity: .45; filter: grayscale(1); }
+.v2ac-only { padding: 1px 8px; border-radius: 999px; background: var(--bg-tint-2); font-size: 13px; font-weight: 500; color: var(--muted-head); }
+/* 관리 메뉴 */
+.v2ac-mn { position: relative; }
+.v2ac-mb { display: inline-flex; align-items: center; gap: 3px; padding-right: 8px; }
+.v2ac-mb svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
+.v2ac-mp { position: absolute; z-index: 5; right: 0; top: calc(100% + 5px); min-width: 160px; padding: 5px; border: 1px solid var(--line); border-radius: 11px;
+  background: var(--surface); box-shadow: 0 8px 24px rgba(var(--shadow-ink), .16); }
+.v2ac-mp button { display: block; width: 100%; padding: 9px 11px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; white-space: nowrap; cursor: pointer; }
+.v2ac-mp button:hover, .v2ac-mp button:focus-visible { background: var(--bg-tint); }
+.v2ac-mp .red { color: var(--danger-ink); }
+.v2ac-swr, .v2ac-ft { display: flex; align-items: center; gap: 16px; padding: 12px 16px; }
+.v2ac-ft { flex-wrap: wrap; gap: 8px; }
+.v2ac-swr b, .v2ac-ft b { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+/* 줄 아래 펼침 — 로그인 · 확인 */
+.v2ac-sub { margin: 0 16px 16px; padding: 14px 16px; border-radius: 10px; background: var(--bg-tint); }
+.v2ac-sub > b { font-size: 14.5px; color: var(--ink); }
+.v2ac-sub p { margin: 3px 0 0; font-size: 13.5px; color: var(--ink-sub); }
+.v2ac-end { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.v2ac-fl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.v2ac-fl + .v2ac-fl:has(.v2ac-say:not(:empty)) { margin-top: 10px; }
+.v2ac-fl > :is(input, code) { flex: 1 1 160px; min-width: 0; padding: 6px 11px; border: 1px solid var(--line-net-2); border-radius: 9px; background: var(--bg); color: var(--ink); font-size: 14px; }
+.v2ac-fl > code { font-weight: 700; letter-spacing: .06em; }
+.v2ac-fl a[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.v2ac-sub .v2ac-say { flex: 1 1 160px; margin: 0; }
+/* 컴퓨터 탭 */
+.v2ac-note { margin: 9px 2px 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.v2ac-sub p code { padding: 1px 6px; border-radius: 6px; background: var(--bg-tint-2); font-size: 13px; }
+.v2ac-pcs { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--line); }
+.v2ac-pcs button { max-width: 100%; margin-bottom: -1px; padding: 9px 1px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: 14.5px; font-weight: 600; color: var(--ink-sub); cursor: pointer; }
+.v2ac-pcs button.off { font-weight: 500; color: var(--muted); }
+.v2ac-pcs button:hover { color: var(--ink); }
+.v2ac-pcs button[aria-selected="true"] { border-color: var(--blue); font-weight: 700; color: var(--ink); }
+.v2ac-pcs + .v2ac-bx { margin-top: 16px; }
+.v2ac-adv { margin-bottom: 26px; }
+@media (max-width: 560px) {
+  .v2ac-tabs { display: grid; grid-template-columns: auto 1fr; }
+  .v2ac-tabs button { padding: 5px 10px; }
+  .v2ac-tabs button:first-child { white-space: nowrap; }
+  .v2ac-rw { position: relative; flex-wrap: wrap; }
+  .v2ac-ac { flex-basis: 100%; padding-left: 42px; }
+  .v2ac-ac:empty { display: none; }
+  .v2ac-mn { position: static; }
+  .v2ac-mp { right: auto; left: 58px; top: calc(100% - 9px); }
+}
+
 /* AI 주입 문구 — «실행되는 동안» 스위치를 끄면 무엇이 멈추는지(경고 한 줄). */
 .v2a-d-s.v2a-warn { color: var(--warn-ink, #7A4B00); background: var(--warn-bg, #FFF6E5); border-radius: 8px; padding: 6px 10px; margin-top: 8px; }
 
@@ -396,6 +484,24 @@
 .v2mc-power select:disabled { cursor: default; opacity: .65; }
 .v2mc-power option { color: var(--ink); background: var(--surface); }
 .v2mc-pc .v2-def-tip { grid-column: 1 / -1; margin: 10px 0 2px; word-break: keep-all; }
+/* 잠자기 물음표(#6555, 원준 2026-12-18 «왼쪽 회색 선 · 한쪽만 둥근 상자는 촌스럽다») — 선 없이 사방이 둥근 연한 바탕.
+   선택지는 흰 묶음 목록(지금 설정은 파란 바탕), 그 기기만의 주의는 아래에 안내 표시와 함께. */
+.v2mc-pc .v2-def-tip.v2mc-help { padding: 14px; border: 0; border-radius: 12px; background: var(--bg-tint); }
+.v2mc-help-intro { color: var(--ink-sub); }
+.v2mc-help-opts { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.v2mc-help-opts li { padding: 9px 12px; }
+.v2mc-help-opts li + li { border-top: 1px solid var(--line); }
+.v2mc-help-opts li[aria-current] { background: var(--bg-punch, var(--surface-2)); }
+.v2mc-help-name { display: flex; align-items: center; gap: 6px; }
+.v2mc-help-name b { font-weight: 700; }
+.v2mc-help-opts li[aria-current] .v2mc-help-name b { color: var(--blue); }
+.v2mc-help-now { padding: 0 7px; border-radius: 999px; background: var(--surface); color: var(--blue); font-size: 11.5px; font-weight: 700; line-height: 1.6; }
+.v2mc-help-what { display: block; color: var(--ink-sub); font-size: 12.5px; line-height: 1.6; }
+.v2mc-help-notes { display: grid; gap: 6px; margin-top: 10px; color: var(--ink-sub); font-size: 12.5px; line-height: 1.6; }
+.v2-def-tip .v2mc-help-notes p { position: relative; margin: 0; padding-left: 21px; }
+.v2mc-help-notes p::before { content: ""; position: absolute; left: 0; top: 3px; width: 15px; height: 15px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 11v5M12 7.5h.01'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 11v5M12 7.5h.01'/%3E%3C/svg%3E") center / contain no-repeat; }
 @media (max-width: 540px) {
   .v2mc-pc:has(.v2mc-pc-txt) { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px; }
   .v2mc-pc:has(.v2mc-pc-txt) .v2mc-pc-ic, .v2mc-power::before { display: none; }

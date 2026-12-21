@@ -212,32 +212,41 @@ const rep = (o: Partial<RunnerReport>): RunnerReport => ({
   exit_code: 0, signal: null, stopped: null, conversation_id: null, model: null, result: null, stderr_tail: "", tail: "", ...o,
 });
 const res = (o: Partial<NonNullable<RunnerReport["result"]>>) => ({ text: "답", is_error: false, subtype: "success", num_turns: 1, duration_ms: 1, cost_usd: 0, usage: null, ...o });
+const outcome = (r: RunnerReport, account: "subscription" | "api_key" = "subscription") => finalOutcome(r, account);
 t("F1·F2 판이 끊었으면 그 사유가 이긴다(답이 있어도)", () => {
-  assert.equal(finalOutcome(rep({ stopped: "canceled", result: res({}) })).status, "canceled");
-  assert.equal(finalOutcome(rep({ stopped: "timeout", result: res({}) })).status, "timeout");
+  assert.equal(outcome(rep({ stopped: "canceled", result: res({}) })).status, "canceled");
+  assert.equal(outcome(rep({ stopped: "timeout", result: res({}) })).status, "timeout");
 });
 t("F3 result 가 오류 아니면 done — 종료코드가 1 이어도", () => {
-  assert.deepEqual(finalOutcome(rep({ exit_code: 1, result: res({}) })), { status: "done", error: null });
+  assert.deepEqual(outcome(rep({ exit_code: 1, result: res({}) })), { status: "done", error: null });
 });
 t("F4 result 없음 + stderr «Not logged in» → AI 연결 필요", () => {
-  const o = finalOutcome(rep({ exit_code: 1, stderr_tail: "Invalid API key · Please run /login" }));
+  const o = outcome(rep({ exit_code: 1, stderr_tail: "Invalid API key · Please run /login" }));
   assert.equal(o.status, "failed");
   assert.match(o.error ?? "", /AI 연결 필요/);
 });
 t("F5 result 가 오류면 failed(subtype 과 문장)", () => {
-  const o = finalOutcome(rep({ result: res({ is_error: true, subtype: "error_max_turns", text: "max turns" }) }));
+  const o = outcome(rep({ result: res({ is_error: true, subtype: "error_max_turns", text: "max turns" }) }));
   assert.equal(o.status, "failed");
   assert.match(o.error ?? "", /error_max_turns/);
 });
 t("F4b 고치던 파일 경로에 login 이 있어도 «AI 연결 필요» 로 읽지 않는다(맨 /login 은 자격 신호가 아니다)", () => {
-  const o = finalOutcome(rep({ exit_code: 1, stderr_tail: "Error: cannot edit src/pages/login.tsx — permission denied" }));
+  const o = outcome(rep({ exit_code: 1, stderr_tail: "Error: cannot edit src/pages/login.tsx — permission denied" }));
   assert.equal(o.status, "failed");
   assert.doesNotMatch(o.error ?? "", /AI 연결 필요/);
   assert.match(o.error ?? "", /login\.tsx/);
-  assert.match(finalOutcome(rep({ exit_code: 1, stderr_tail: "Please run /login" })).error ?? "", /AI 연결 필요/);
+  assert.match(outcome(rep({ exit_code: 1, stderr_tail: "Please run /login" })).error ?? "", /AI 연결 필요/);
+  assert.match(outcome(rep({ exit_code: 1, stderr_tail: "Failed to authenticate. API Error: 401 OAuth access token is invalid." })).error ?? "", /AI 연결 필요/);
+});
+t("F4c 자격 실패는 고칠 것을 말한다 — 구독이면 로그인, API 키면 키, 크레딧이 떨어졌으면 크레딧(#6667)", () => {
+  const bad = rep({ exit_code: 1, stderr_tail: "Invalid API key · Please run /login" }), poor = rep({ result: res({ is_error: true, text: "Credit balance is too low" }) });
+  assert.match(outcome(bad).error!, /^AI 연결 필요 — .*Claude 로그인/);
+  assert.match(outcome(bad, "api_key").error!, /^AI 연결 필요 — 워크스페이스 API 키가 맞지 않/); assert.doesNotMatch(outcome(bad, "api_key").error!, /로그인/);
+  assert.match(outcome(poor, "api_key").error!, /^AI 연결 필요 — 워크스페이스 API 키의 크레딧/);
+  assert.equal(outcome(rep({ result: res({}) }), "api_key").status, "done");
 });
 t("F6 result 없음 · 자격과 무관한 stderr → failed(종료코드 · stderr 꼬리)", () => {
-  const o = finalOutcome(rep({ exit_code: 137, signal: "SIGKILL", stderr_tail: "a\nb\nsegfault" }));
+  const o = outcome(rep({ exit_code: 137, signal: "SIGKILL", stderr_tail: "a\nb\nsegfault" }));
   assert.equal(o.status, "failed");
   assert.match(o.error ?? "", /137/);
   assert.match(o.error ?? "", /segfault/);
@@ -349,6 +358,14 @@ t("BF2 시작 실패 문장 — 본체 · 응답이 닿지 않은 부트(도는 
   assert.equal(bootFailureError(f({ status: null }), "starting"), "작업 컨테이너가 게이트웨이에 닿지 못했습니다");
   assert.equal(bootFailureError(f({ status: 503, message: "busy" }), "starting"), "작업 컨테이너가 게이트웨이에서 시작 응답을 받지 못했습니다(503): busy");
   assert.ok(bootFailureError(f({ status: 502, message: "x".repeat(300) }), "starting").length <= 600);
+});
+
+t("HL1b 에이전트의 작업(#6667)만 구독으로도 홈 없이 돈다 — 계정 주인이 있어야 하고, 앱 폴더 · 프로젝트 조건은 그대로다", () => {
+  const sub = { homeless: true, account_kind: "subscription", account_member: "alice", app_id: "agent-record", project_id: null, cwd: "/work/apps/agent-record" };
+  assert.equal(homelessJobRefusal(sub, true), null);
+  assert.match(homelessJobRefusal(sub) ?? "", /API 키 실행만/); assert.match(homelessJobRefusal(sub, false) ?? "", /API 키 실행만/);
+  assert.match(homelessJobRefusal({ ...sub, account_member: null }, true) ?? "", /API 키 실행만/);
+  assert.match(homelessJobRefusal({ ...sub, project_id: 3 }, true) ?? "", /프로젝트 폴더/); assert.match(homelessJobRefusal({ ...sub, cwd: "/work/apps/other" }, true) ?? "", /그 앱 폴더/);
 });
 
 t("HL1 홈 없는 작업의 조건(#4891) — API 키 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더 / 홈 없는 작업이 아니면 판정에 안 걸린다", () => {

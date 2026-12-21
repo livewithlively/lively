@@ -30,6 +30,7 @@ import { deviceStore, onShellPrefsAdopted, shellPrefStore, shellPrefsPush, shell
 import { watchStaleShell } from '../gen-watch.js';   // #1841 — 앱 창이 낡은 판을 영영 들고 있던 것
 import { workDayStart } from '../lib/sess-fold.js';   // #762 — 홈이 '오늘 일감'을 자르는 자(달력 자정이 아니다)
 import { renderLiv } from '../liv.js';   // #4970 — 리브 화면(단독). 리브 세션이 있으면 그 세션 화면으로 간다(lib/liv-desk livRoute)
+import { renderMessengerLink } from './messenger-link.js';   // #6668 메신저 본인 확인(#/messenger-link/<글>)
 import { askHash, renderAskPage } from './ask-page.js';   // #5713 — 요청 주소(#/ask/<id>): 로컬 터미널의 AI 가 주는 링크가 오는 자리
 import { focusAsk, mountFloatingAsks } from './session-ask-pane.js';
 import { getAsk } from '../asks/api.js';
@@ -93,6 +94,7 @@ import { forkOthers, openForkPopover } from './session-fork.js';
 import { refreshNodes, runNodes, runPrefs } from './run-picker.js';
 import { computerLabel } from '../lib/node-platform.js';   // 곁칸 머리의 «도는 컴퓨터» 도 id 가 아니라 컴퓨터 이름으로
 import { openMeModal, type MeModalOpts } from './me-modal.js';   // #1898 — 클래식에서 올라온 부팅이 [화면] 자리를 되연다
+import type { AiAccountTab } from './ai-account-pane.js';
 import { bindOmniKey, omniOpen, setOmniHooks } from './omni.js';
 import { omniKeyHint } from '../lib/omni-chord.js';   // #5807 맨 윗줄 맨 왼쪽 단추가 검색일 때의 단축키 이름 — 검색칸 · 레일 [검색] 칸과 같은 이름
 import { isMacPlatform } from '../lib/finder-keys.js';
@@ -558,7 +560,9 @@ const PROJ_TTL_MS = 5 * 60 * 1000;
  *   브라우저가 조용히 무시한다(오류도 안 난다). 그래서 잠시 뒤 아직 열려 있으면 직접 닫는 법을 말하고, 이 탭에서 이어 갈 길을 준다. */
 function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; ok: boolean; err: string; admin?: boolean }): void {
   root.className = 'v2-relay-landing';
-  const back = location.pathname + '#/connect/' + encodeURIComponent(l.app);
+  //  #6668 리브 슬랙 앱 설치 — 자료 연결이 아니라 «가져오기» 화면에 이어질 것이 없다. 결과는 슬랙의 첫 인사로 확인한다.
+  const liv = l.app === 'slack_agent';
+  const back = location.pathname + (liv ? '#/' : '#/connect/' + encodeURIComponent(l.app));
   const blocked = el('p', { class: 'v2-relay-blocked', hidden: true,
     text: '브라우저가 이 창을 자동으로 닫지 못했어요. 탭의 ✕ 를 누르거나 ⌘W(윈도우는 Ctrl+W)로 닫아 주세요.' });
   const closeBtn = el('button', { type: 'button', class: 'btn btn-primary v2-relay-close', text: '이 창 닫기' }) as HTMLButtonElement;
@@ -575,7 +579,7 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
     el('div', { class: 'v2-relay-card', role: 'status' },
       mark,
       el('h1', { class: 'v2-relay-title', text: l.ok ? `${l.label} 연결을 마쳤어요` : `${l.label} 연결을 마치지 못했어요` }),
-      el('p', { class: 'v2-relay-sub', text: l.ok
+      el('p', { class: 'v2-relay-sub', text: liv ? (l.ok ? '슬랙에서 리브가 보낸 첫 인사를 확인해 주세요. 이 창은 닫으셔도 됩니다.' : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
         ? '라이블리를 보던 원래 탭이 «연결됨» 으로 저절로 바뀌었어요. 이 창은 닫으셔도 됩니다.'
         : l.admin ? '회사 계정이라 관리자의 허용이 먼저 필요해요. 관리자가 허용한 뒤 원래 탭의 가져오기에서 [Outlook 연결]을 한 번 더 누르세요.'
         : '원래 탭으로 돌아가 가져오기에서 다시 시도해 주세요.' }),
@@ -610,7 +614,7 @@ export async function bootV2(): Promise<void> {
     const q = new URLSearchParams(location.search);
     let seen = false;
     let landing: { app: string; label: string; ok: boolean; err: string; admin?: boolean } | null = null;
-    for (const [app, label] of [['slack', 'Slack'], ['notion', '노션'], ['outlook', 'Outlook']] as const) {
+    for (const [app, label] of [['slack', 'Slack'], ['notion', '노션'], ['outlook', 'Outlook'], ['slack_agent', '슬랙 리브']] as const) {
       if (q.get(app) === 'ok') {
         seen = true; landing = { app, label, ok: true, err: '' };
         //  #2232 — 이 탭은 [허용]을 누르느라 열린 **새 탭**이다. 원래 탭(처음 설정·외부 앱 연결)이 곧바로 알게 신호를
@@ -897,6 +901,7 @@ export async function bootV2(): Promise<void> {
   if (boot && routeKey(boot) === 'raw:welcome' && !boot.includes('resume=1')) boot = null;
   // #4051 — «내 AI 계정» 창 주소로 켰으면 탭은 평소대로 되살리고 창만 연다(ME_AI_ROUTE 머리말).
   const openAiAcct = !!boot && ME_AI_ROUTE.test(boot);
+  const bootHash = boot || '';
   if (openAiAcct) boot = null;
   // #5598 — «누가 무엇을 보나요» 다시 보기 주소(CLI 설치 끝 상자의 링크)로 켰으면 탭은 평소대로 되살리고 창만 연다.
   const openShare = !!boot && SHARE_GUIDE_ROUTE.test(boot);
@@ -1004,7 +1009,7 @@ export async function bootV2(): Promise<void> {
     //  주소는 지금 탭의 자리로 — 창을 닫고 새로고침해도 다시 안 열린다. replaceState 는 hashchange 를 안 낸다.
     const back = tabsApi.active().route || '#/';
     history.replaceState(null, '', location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
-    openMeModal({ tab: 'aiacct' });
+    openMeModal({ tab: 'aiacct', aiTab: meAiTab(bootHash) });
   }
   if (openShare) {
     const back = tabsApi.active().route || '#/';
@@ -1670,7 +1675,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   }
   if (p === 'taxonomy') return { title: '분류체계', noAside: true };
   if (p === 'agents') return { title: segs[1] === 'inbox' ? '판정함' : '에이전트', noAside: true };   // #5827
-  if (p === 'agile') return { title: segs[1] === 'scrum' ? '스크럼' : segs[1] === 'retro' ? '회고' : '애자일', noAside: true };   // #5975
+  if (p === 'agile') return { title: segs[1] === 'scrum' ? '스크럼' : segs[1] === 'retro' ? '회고' : segs[1] === 'backlog' ? '백로그' : '애자일', noAside: true };   // #5975 · #6639
   if (p === 'builder') return { title: builderTabTitleFor(segs, parseRoute(route).params), noAside: true };   // #4632 앱빌더
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
   if (p === 'learn') return { title: guideTabTitle(parseGuideRoute(segs, parseRoute(route).params)), noAside: true };
@@ -1683,6 +1688,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   if (p === 'open') return { title: '앱 여는 중', noAside: true };   // #4769 설치한 앱의 문(#/open/<앱 id>) — 인스턴스를 확보해 #/i/ 로 넘긴다
   if (p === 'app-grant') return { title: '앱 사용 동의', noAside: true };   // #4482 앱 주소(새 탭 · 폰)에서 동의를 받으러 왔다 돌아가는 자리
   if (p === 'liv') return { title: '리브', noAside: true };
+  if (p === 'messenger-link') return { title: '메신저 본인 확인', noAside: true };   // #6668
   if (p === 'ask') return { title: '요청', noAside: true };   // #5713 AI 가 나에게 건 요청(값 입력 · 고르기 · 파일 올리기)
   if (p === 'welcome') return { title: '처음 설정', noAside: true };   // 온보딩(#1813) — 우패널 없이, 리브와 둘이서
   // 실험장 v4(2026-08-19 바탕화면): 프로젝트 화면은 우패널 없이 — 판이 폭 전체를 쓴다. 타임라인은 문패 [타임라인](알림 센터),
@@ -1792,6 +1798,8 @@ function applyTabChrome(tab: ShellTab): void {
  *  않고 창만 연다. 한 곳에서 판정해야 두 자리가 어긋나지 않는다(어긋나면 부팅에서만 «모르는 화면» 탭이 선다).
  */
 const ME_AI_ROUTE = /^#\/me\/ai(?:[/?]|$)/;
+/** 그 창을 어느 쪽으로 펼지 — 자동 실행이 멈췄다는 알림은 for=work 를 싣는다(#6657 · 서버 HEADLESS_NOTICE_HREF). */
+const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'work' : 'sessions');
 
 async function onHash(): Promise<void> {
   if (!tabsApi) return;
@@ -1817,7 +1825,7 @@ async function onHash(): Promise<void> {
   // #4051 — «내 AI 계정» 창으로 가는 주소(알림 «사람 없이 도는 작업이 멈췄어요» 가 가리킨다). 화면(탭)이 아니라 **창**이라
   //  탭을 만들지 않는다 — 창을 열고 주소만 지금 탭의 자리로 되돌린다(안 되돌리면 창을 닫은 뒤 새로고침에서 다시 열린다).
   if (ME_AI_ROUTE.test(hash)) {
-    openMeModal({ tab: 'aiacct' });
+    openMeModal({ tab: 'aiacct', aiTab: meAiTab(hash) });
     const back = tabsApi.active().route || '#/';
     suppressHash++;
     location.replace(location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
@@ -1994,14 +2002,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       markActive('inbox');
       renderInbox(tab.center, data);
       tab.aside.replaceChildren();
-      // #1891 — inbox 는 앱이다(builtin, project=global, single). 주소는 #/inbox 를 정본으로 두고
-      //  인스턴스는 **뒤에서** 멱등 확보한다(세션의 #/s/ 와 같은 규칙, v2.2 §7).
-      //  ⚠ 실패해도 화면은 그대로 산다 — 인스턴스는 정체성·귀속을 주는 것이지 화면을 그리는 조건이 아니다.
-      void ensureSingletonAppInstance('inbox', '확인할 것')
-        .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
-        .catch(() => { /* 앱이 아직 안 깔린 게이트웨이 — 무회귀 */ });
+      //  #6578 — 「확인할 것」은 앱이 아니다(종이 여는 페이지 · shell-surfaces.ts). 앱 인스턴스를 확보하지 않는다 — 기본 앱 패키지가 빠졌고 시더가 회수한다.
     } else if (page === 'sources') {
-      // #2423 자료 앱 — builtin(project=global·single). 주소가 정본이고 인스턴스는 뒤에서 멱등 확보(inbox 와 같은 규칙).
+      // #2423 자료 앱 — builtin(project=global·single). 주소가 정본이고 인스턴스는 뒤에서 멱등 확보(세션의 #/s/ 와 같은 규칙, v2.2 §7).
       //  `#/sources` = 목록(선택은 query 로 담아 채널 하나를 링크로 줄 수 있다), `#/sources/<id>` = 자료 하나.
       markActive('sources');
       noteAppUse('sources');   // ② 최근 연 앱에 선다 — 자료의 문은 런치패드 하나이고, 독 고정은 거기서 사람이 한다(#2423)
@@ -2052,7 +2055,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 무회귀 */ });
     } else if (page === 'agents') {
       // #5827 에이전트 앱. builtin(project=global·single). 주소가 정본: `#/agents` 목록 · `#/agents/<key>` 한 에이전트 · `#/agents/inbox` 판정함.
-      //  에이전트 기록이 꺼진 워크스페이스(기본)에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다 — 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다.
+      //  에이전트를 끈 워크스페이스에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다 — 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다.
       markActive('agents');
       tab.aside.replaceChildren();
       if (featureOn('agent_record')) {
@@ -2065,10 +2068,10 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       if (seq !== tab.seq) return;
     } else if (page === 'agile') {
       // #5975 애자일 앱. builtin(project=global·single). 주소가 정본: `#/agile` 계획 · `#/agile/scrum` 스크럼 · `#/agile/retro` 회고.
-      //  계획의 기록은 에이전트 기록과 같은 스위치 아래 있다 — 꺼진 워크스페이스에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다.
+      //  이 앱을 쓰지 않는 워크스페이스(기본)에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다.
       markActive('agile');
       tab.aside.replaceChildren();
-      if (featureOn('agent_record')) {
+      if (featureOn('agile')) {
         noteAppUse('agile');
         void ensureSingletonAppInstance('agile', '애자일')
           .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
@@ -2203,6 +2206,13 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       const host = el('div', { class: 'v2-livpage' });
       tab.center.append(host);
       await renderLiv(host, { embedded: true, sessionId: livId });
+    } else if (page === 'messenger-link') {
+      //  #6668 메신저(슬랙)에서 리브가 준 한 번짜리 주소 — 그 메신저 계정이 본인 것임을 확인하고 잇는다.
+      if (tab.chat) { tab.chat.destroy(); tab.chat = null; }
+      tab.aside.replaceChildren();
+      const host = el('div', { class: 'v2-askpage' });
+      tab.center.replaceChildren(host);
+      renderMessengerLink(host, /^[A-Za-z0-9_-]{20,100}$/.test(segs[1] || '') ? segs[1]! : '');
     } else if (page === 'ask') {
       //  #5713 요청 주소 — `#/ask/<id>`(로컬 터미널의 AI 가 사람에게 준 링크) · `#/ask`(내 열린 요청 전부).
       //   그 요청을 건 세션이 이 화면의 세션 목록에 있으면 **그 세션 화면**으로 넘긴다 — 곁칸 «요청» 칸이 그 카드를 짚는다(focusAsk).
@@ -2364,7 +2374,20 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       //  이미 떠 있던 앱 화면에도 새 값을 민다(다시 띄우지 않은 프레임은 인사 때 받은 옛 state 만 안다 — 알림을 눌렀는데 그 글로 안 가던 것).
       if (Object.keys(state).length) pushAppState(a.id, state);
     } else if (page === 'i' && segs[1]) {
-      const instance = await getAppInstance(decodeURIComponent(segs[1]));
+      let instance: AppInstanceRecord;
+      try { instance = await getAppInstance(decodeURIComponent(segs[1])); }
+      catch (e: any) {
+        if (seq !== tab.seq) return;
+        //  #6578 — 서버에 없는 인스턴스(지운 앱 · 회수한 기본 앱의 것 — 「확인할 것」(inbox)은 앱에서 빠져 그 인스턴스도 지워졌다)를 가리키는
+        //   옛 주소 · 저장된 탭은 오류 화면 대신 홈으로 조용히 넘긴다(replace — 뒤로 가기에 빈 칸을 남기지 않는다). 그 밖의 실패는 종전대로 보인다.
+        if (!e || e.status !== 404) throw e;
+        const to = '#/';
+        tab.route = to;
+        if (tabsApi?.current() === tab && location.hash !== to) { suppressHash++; location.replace(location.pathname + location.search + to); }
+        tabsApi?.routed(tab);
+        void renderRoute(tab);
+        return;
+      }
       if (seq !== tab.seq) return;
       setTabAppInstance(tab, instance.id, instance.app_id);
       //  #4769 설치한 앱도 최근 줄에 선다(원준 2026-10-17 «팀 채널 여러 번 눌렀는데 안 뜸») — 기록은 `i:<앱 id>`, 목록에 올려 레일이 그린다.
@@ -2946,7 +2969,7 @@ function pinnedAt(key: string, group: string, at: number): number {
  *  묶음: 사람이 볼 일 있는 것(작업 중·확인 필요·완료 미확인)이 맨 위, 나머지는 마지막 작업 날짜별로.
  */
 /** 정본 주소를 갖는 단일 인스턴스 빌트인 — 좌측 목록에서 인스턴스 행과 창 행이 한 줄로 접힌다(#2423). */
-const CANON_ROUTE_APP: Record<string, string> = { inbox: '#/inbox', sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents', agile: '#/agile' };
+const CANON_ROUTE_APP: Record<string, string> = { sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents', agile: '#/agile' };
 
 /**
  * ③(열린 창)이 세우려는 화면을 **서버가 아직 아는가** (#2460).

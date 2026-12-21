@@ -13,6 +13,7 @@
 import { api, el, replaceKids, state, toast, uiText } from './core.js';
 import { mcpFieldsEl } from './admin-widgets.js';
 import { dlvBox, dlvHead, dlvSwitch, dlvTitleN } from './lib/dlv.js';
+import { harnessRulesField } from './admin-harness-rules.js';
 
 export type ToolPage = 'builtin' | 'api' | 'mcp';
 
@@ -152,8 +153,11 @@ function builtinPage(data, onChange: () => void): HTMLElement {
       mcpFieldsEl(c.inputSchema));
     const nameBtn = el('button', { class: 'dlv-tool-n', type: 'button', 'aria-expanded': 'false' },
       el('code', { text: name }), c.title ? el('span', { text: c.title }) : null);
+    let ruled = false;
     nameBtn.addEventListener('click', () => {
       const open = more.hidden; more.hidden = !open; nameBtn.setAttribute('aria-expanded', String(open));
+      //  누구에게 막고 어느 에이전트에 줄지(#6666) — 펼친 도구만 읽는다(목록을 그릴 때마다 도구 수만큼 부르지 않게).
+      if (open && !ruled) { ruled = true; more.append(el('div', { class: 'dlv-f-l', text: '팀 · 에이전트별 배정' }), harnessRulesField('tool', name)); }
     });
     const row = el('div', { class: 'dlv-tool' },
       el('div', { class: 'dlv-tool-main' },

@@ -494,12 +494,13 @@ t("[42·K1~K4·#4852] 치는 인자 하나는 UTF-16 4,000 단위 이하 — 매
 const srcOf = async (rel: string): Promise<string> => (await import("node:fs")).readFileSync(new URL(rel, import.meta.url), "utf8");
 const OPS_SRC = await srcOf("../../src/terminal/session-ops.ts");
 const INJECT_SRC = await srcOf("../../src/node/session-inject.ts");
-t("[43·N7·#4852] 노드 sendKeys · 로컬 주입 — 넣은 **뒤에** 지킴이(guardAfterSend)를 띄운다 · 기다리지 않는다(void) · 붙였는지를 넘긴다", () => {
+t("[43·N7·#4852] 노드 sendKeys · 로컬 주입 — 입력창을 보고 넣는 한 함수(sendWhenInputReady)로 간다 · 화면을 안 보고 치는 길이 없다(#6591)", () => {
   //  무엇을 지키나(붙인 글만 · 설정 명령 빼고 · 던져도 안 던짐)는 session-first-prompt.test F4~F6 이 함수로 잰다. 여기는 두 실행부의 배선만.
   const caseBody = /case "sendKeys": \{([\s\S]*?)\n {4}\}/.exec(OPS_SRC)?.[1] ?? "";
   assert.ok(caseBody, "session-ops 의 sendKeys 갈래를 못 찾았다");
-  assert.match(caseBody, /await sendKeysToSession\(id, text, \{ paste \}\);\s*(?:\/\/[^\n]*\n\s*)*void guardAfterSend\(id, text, paste\);/, "노드 sendKeys 가 넣은 뒤 지키지 않는다(또는 기다린다)");
-  assert.match(INJECT_SRC, /await sendKeysToSession\(sessionId, text, \{ paste \}\);\s*(?:\/\/[^\n]*\n\s*)*void guardAfterSend\(sessionId, text, paste\);/, "로컬 주입이 넣은 뒤 지키지 않는다(또는 기다린다)");
+  assert.match(caseBody, /await sendWhenInputReady\(id, text, paste\)/, "노드 sendKeys 가 입력창을 안 보고 친다");
+  assert.match(INJECT_SRC, /await sendWhenInputReady\(sessionId, text, paste\)/, "로컬 주입이 입력창을 안 보고 친다");
+  for (const src of [caseBody, INJECT_SRC]) assert.doesNotMatch(src, /sendKeysToSession/, "화면을 안 보고 치는 길이 남았다");
 });
 
 //  #4852 격리 리뷰 — 글 속의 붙여넣기 표지 · 조각 경계의 제어열. 제어열을 지우는 규칙은 Claude Code 와 같게 둔 ANSI_SEQ(submit-check)로 잰다.

@@ -22,7 +22,7 @@ import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
 import {
   HARNESS, HARNESS_IDS, resolveHarness, isKnownHarness,
   harness, placementFor, assetDirsFor, assetDirNames, toolMatcher, mcpMatcher, allToolNames, mcpToolName,
-  claudeConfigDir, isInsideDir,
+  claudeConfigDir, codexHomeDir, isInsideDir,
 } from "./harness-registry.mjs";
 
 const HOOKS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -138,6 +138,38 @@ const eqPath = (n, got, want) => eq(n, slash(got), want);
   } else {
     eq("C6h[posix] 대소문자는 구분한다", isInsideDir("/SB/home/.claude", "/sb/home"), false);
     eq("C6i[posix] 후행 슬래시 무시", isInsideDir("/sb/home/.claude", "/sb/home/"), true);
+  }
+  // ★ #6053(2026-12-21 실측) — 여럿이 쓰는 컴퓨터의 세션은 구성원별 CODEX_HOME 으로 뜬다(#6355). codex 는 그 폴더만 읽으므로
+  //  배선 · 조직 자산도 그 폴더로 가야 한다(종전엔 늘 <HOME>/.codex — 그 세션의 codex 는 라이블리 MCP · 훅 없이 떴다).
+  //  규칙은 claude(C6b~g)와 같다: LIVELY_HOME(샌드박스) 밖의 값은 상속된 실 홈이라 무시한다.
+  eqPath("C6j CODEX_HOME 없으면 <HOME>/.codex", codexHomeDir(H, {}), "/h/.codex");
+  eqPath("C6k LIVELY_HOME 없으면 CODEX_HOME 그대로", codexHomeDir(H, { CODEX_HOME: "/m/codex" }), "/m/codex");
+  eqPath("C6l LIVELY_HOME 안의 CODEX_HOME 은 존중", codexHomeDir(H, { LIVELY_HOME: "/sb/home", CODEX_HOME: "/sb/home/profiles/x/codex" }), "/sb/home/profiles/x/codex");
+  eqPath("C6m LIVELY_HOME 밖의 CODEX_HOME 은 무시 → <HOME>/.codex", codexHomeDir(H, { LIVELY_HOME: "/sb/home", CODEX_HOME: "/Users/dev/.lively/profiles/shared-ai/k/codex" }), "/h/.codex");
+  eqPath("C6n 접두어만 같은 형제 디렉터리는 '안'이 아니다", codexHomeDir(H, { LIVELY_HOME: "/sb/home", CODEX_HOME: "/sb/home2/codex" }), "/h/.codex");
+  eqPath("C6o 빈 CODEX_HOME 은 지목이 아니다", codexHomeDir(H, { CODEX_HOME: "  " }), "/h/.codex");
+  eqPath("C6p HARNESS.codex.home 도 같은 계산", HARNESS.codex.home(H, { CODEX_HOME: "/m/codex" }), "/m/codex");
+  eqPath("C6q HARNESS.codex.home — 샌드박스 밖 값은 무시", HARNESS.codex.home(H, { LIVELY_HOME: "/sb/home", CODEX_HOME: "/m/codex" }), "/h/.codex");
+  eqPath("C6r codex 조직 스킬은 CODEX_HOME 아래에 놓인다", placementFor("codex", "skill", "s1", H, { CODEX_HOME: "/m/codex" }),
+    { file: "/m/codex/skills/s1/SKILL.md", skillDir: "/m/codex/skills/s1", root: "/m/codex/skills" });
+  // 발행물 배치 때문에 이 규칙을 인라인으로 들고 있는 사본들(설치기 · 제거기 · CLI · self-update)이 정본과 같은 답을 내는가.
+  //  설치기만 따르고 제거기가 빠지면 CODEX_HOME 에 깐 배선이 제거 뒤에도 남는다(#6053 리뷰) — 사본을 꺼내 같은 표로 돌린다.
+  {
+    const COPIES = ["setup/user-install.mjs", "setup/user-uninstall.mjs", "adapters/codex/uninstall.mjs", "cli/lively.mjs", "hooks/self-update.mjs"];
+    const TABLE = [
+      {}, { CODEX_HOME: "/m/codex" }, { CODEX_HOME: "  " },
+      { LIVELY_HOME: "/sb/home", CODEX_HOME: "/sb/home/profiles/x/codex" }, { LIVELY_HOME: "/sb/home", CODEX_HOME: "/sb/home" },
+      { LIVELY_HOME: "/sb/home/", CODEX_HOME: "/sb/home/codex" }, { LIVELY_HOME: "/sb/home", CODEX_HOME: "/sb/home2/codex" },
+      { LIVELY_HOME: "/sb/home", CODEX_HOME: "/Users/dev/.codex" },
+    ];
+    for (const rel of COPIES) {
+      const src = readFileSync(join(KIT, rel), "utf8");
+      const m = src.match(/^function codexHomeDir\(home, env = process\.env\) \{\r?\n[\s\S]*?^\}/m);
+      if (!m) { bad(`C6s ${rel} — codexHomeDir 사본이 없다`, "설치 · 제거 · 감지가 같은 폴더를 보려면 이 파일도 같은 규칙을 들고 있어야 한다"); continue; }
+      const copy = new Function("join", "process", `${m[0]}\nreturn codexHomeDir;`)(join, process);
+      const diff = TABLE.filter((env) => slash(copy(H, env)) !== slash(codexHomeDir(H, env)));
+      diff.length === 0 ? ok(`C6s ${rel} 의 사본이 정본과 같은 답(${TABLE.length}행)`) : bad(`C6s ${rel} 의 사본이 정본과 어긋난다`, JSON.stringify(diff));
+    }
   }
   eqPath("C7[E11] 모르는 하네스는 claude 배치로 폴백", placementFor("nope", "skill", "s1", H, env),
     { file: "/h/.claude/skills/s1/SKILL.md", skillDir: "/h/.claude/skills/s1", root: "/h/.claude/skills" });

@@ -23,8 +23,8 @@ import {
   sessionGone, getSessionLabel, markSessionActive, markSessionSeen, isReportedPhase, isBgCount, isReportedSched,
   type CreateInput,
 } from "./terminal-sessions.js";
-import { sendKeysToSession, sessionPastes } from "./send-keys.js";
-import { injectFirstPrompt, guardAfterSend } from "./session-first-prompt.js";
+import { sessionPastes } from "./send-keys.js";
+import { injectFirstPrompt, sendWhenInputReady } from "./session-first-prompt.js";
 import { runOutboxStep } from "./outbox-host-step.js";
 import { applySessionProject } from "./session-project.js";
 import { writeSessionTokens, removeSessionTokens } from "./session-token-file.js";   // #4135 — 살아 있는 세션에 자격을 나중에 심는 길
@@ -87,10 +87,9 @@ export async function runSessionOp(op: SessionOp, args: Record<string, unknown>)
       const id = String(args.id);
       const text = String(args.text ?? "");
       const paste = await sessionPastes(id, typeof args.harness === "string" ? args.harness : null);
-      await sendKeysToSession(id, text, { paste });
-      //  #4852 — 넣은 뒤 입력칸을 지킨다(뒤에서 — RPC 응답을 막지 않는다 · 무엇을 지키나는 guardAfterSend 머리말).
-      void guardAfterSend(id, text, paste);
-      return { ok: true };
+      //  #6591 — 입력창이 보일 때만 친다(뜨는 중·확인 창이면 들고 있다가). 넣은 뒤 지킴이(#4852)도 그 안에서 띄운다.
+      const how = await sendWhenInputReady(id, text, paste);
+      return how === "held" ? { ok: true, held: true } : { ok: true };
     }
 
     // 세션 프로젝트 소속(붙이기·떼기). 게이트웨이가 소유권·공개범위를 검증하고 DB desired 를 먼저 기록한다.

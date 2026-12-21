@@ -88,7 +88,7 @@ t("[S3] 어댑터는 PTY 일괄 회수(killAttachedPtys)를 직접 부르지 않
 //   나머지 12 종은 어댑터가 부를 이유가 없다(`runOutboxStep` — #3773 아웃박스 걸음).
 const OP_IMPLS = [
   "createSession", "killSession", "editSession", "applyValidatedInvites",
-  "sendKeysToSession", "injectFirstPrompt", "applySessionProject",
+  "sendWhenInputReady", "injectFirstPrompt", "applySessionProject",
   "markSessionActive", "markSessionSeen", "getSessionLabel", "sessionGone",
   "runOutboxStep",
 ];

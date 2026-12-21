@@ -22,12 +22,16 @@ const bundle = await build({
       ? 'export const onPeopleChanged = () => {}'
       : `export const api=(...a)=>window.fixtureApi(...a), loadPeopleAvatars=async()=>{},
           personDisplayName=()=> '검토자', personFace=()=>document.createElement('span'),
-          state={me:{userId:'reviewer'}}, toast=()=>{};` }));
+          state={me:{userId:'reviewer'}}, toast=()=>{}, currentWorkspace=()=>'', wsKey=(b)=>b;` }));
   } }],
 });
 const css = readFileSync(path.join(root, 'public/styles/41-agile.css'), 'utf8');
 async function scenario(fallback, rowCount) {
   localStorage.clear();
+  // Pin the page clock to a weekday. On Saturday and Sunday the scrum page writes the next business day's plan
+  // (agile-sr planDay), so today's entry has no carry controls and this fixture stopped matching (CI red on 2026-12-19/20).
+  const FIXED = new Date(2026, 11, 16, 10, 0, 0).getTime(), RealDate = Date;
+  window.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [FIXED])); } static now() { return FIXED; } };
   if (fallback) {
     const supports = CSS.supports.bind(CSS);
     CSS.supports = (...args) => args[0] === 'field-sizing' ? false : supports(...args);

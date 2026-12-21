@@ -291,6 +291,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
         //  잡이 아니라 워크스페이스 설정(D1)이 정하게 둔다. 둘 다 비치명: 실패해도 화면에서 켜고 고를 수 있다.
         await seedDefaultContextJobs(actorOf(user)).catch((err) => logger.warn({ err, slug }, "새 워크스페이스 자동 실행 기본값 실패(비치명 — 맥락 관리 화면에서 켤 수 있다)"));
         await fillContextJobRunnerIfUnset(id, actorOf(user), "workspace_create").catch((err) => logger.warn({ err, slug }, "새 워크스페이스 기본 실행 멤버 지정 실패(비치명)"));
+        await (await import("../../v6/record/default-agent.js")).standDefaultAgent(id);   // #6666 기본 에이전트 «리브» — 만든 사람이 책임자다
       });
       return { workspace: wsView({ ...ws, role: "owner" }), header: { "x-lively-workspace": slug } };
     }, {

@@ -1,0 +1,246 @@
+// 실행 정책(#6666) — 실행 코어가 묻는 여섯 가지에 답한다(agent-runtime/contract PolicyPort). 꽂는 것은 실행 코어의 연결 파일이다(여기서 스스로 꽂지 않는다).
+//
+//  resolvePolicy     이 부탁을 어느 에이전트가 · 누구의 권한으로 · 무슨 도구와 자산으로 하나. 답은 어디까지 보이나
+//  authorize·decide  모자란 권한을 청하고 정하기(access.ts)
+//  mintRunToken      그 실행만 쓰는 토큰
+//  closeRun          끝난 실행의 «이번만» 허용과 토큰을 끊기
+//
+//  누구의 권한으로 도나
+//   · 본인 확인이 끝난 사람과의 1:1 대화이고, 그 사람이 «내 권한으로 일해도 된다» 고 켜 두었으면 그 사람.
+//   · 그 밖은 모두 에이전트 자신 — 채널 · 그룹 대화 · 자동화 · 이메일만 맞은 사람 · 동의하지 않은 사람. 대화에 있는 사람들의 권한을 모으지 않고, 책임자나 비용을 내는 사람의
+//     권한으로 돌지도 않는다.
+//  판정에 실패하면 돌지 않는다. 더 넓은 신원이나 «상한 없음» 으로 바꿔 답하지 않는다.
+import { createHash } from "node:crypto";
+import { itemsPool } from "../../db/client.js";
+import { logger } from "../../log.js";
+import { getMember } from "../../org/store/members.js";
+import { listEnabledProxyTools } from "../../org/store/tools.js";
+import { currentWorkspaceId } from "../../agent-runtime/ports.js";
+import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunSkill } from "../../agent-runtime/contract.js";
+import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
+import { effectiveScopes } from "../../auth/permissions.js";
+import { resolveAsk, type ToolName } from "./ask-names.js";
+import { ACCESS_TOOL, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability } from "./access-spec.js";
+import { askConfirm, authorize, decide, endRunAccess, liveGrantById } from "./access.js";
+import { appMayCall, effectiveRequesters, externalMayRequest, personMayRequest, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
+import { AgentIdentityNotReady, ensureAgentMember } from "./agent-member.js";
+import { ceilingOf } from "./ceiling.js";
+import { CONFIRM_ONLY, type ConfirmCard } from "./confirm-tools.js";
+import { chosenTexts, ensureDefaultAgent, readDefaultAgent } from "./default-agent.js";
+import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
+import { composeInstructions } from "./run-instructions.js";
+import { runAssetsOf, runSkillsOf } from "./run-assets.js";
+import { agentById, closeRunRow, hasPersonalUse, loadRun, saveRun, type RunRow } from "./run-store.js";
+import { agentMemorySkillsMd } from "./session-agent.js";
+import type { Row } from "./service.js";
+
+const RUNS_IN: ReadonlySet<string> = new Set(["learning", "probation", "working"]);
+const RUN_ID_RE = /^[A-Za-z0-9._:-]{1,120}$/;
+/** 실행 토큰의 수명 상한 — 실행 코어가 더 길게 달라고 해도 여기까지다(고아 토큰이 하루를 넘기지 않게). */
+const TOKEN_TTL_MAX = 12 * 3600;
+const sha = (x: unknown): string => createHash("sha256").update(JSON.stringify(x)).digest("hex");
+const no = (code: RefusalCode, message: string): PolicyResult => ({ ok: false, code, message });
+const byKey = async (key: string): Promise<Row | null> => ((await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Row | undefined) ?? null;
+const nameOf = async (id: string | null): Promise<string> => { const m = id ? await getMember(id) : null; return m ? String((m.use_nickname && m.nickname) || m.display_name || m.id) : ""; };
+
+/** 활성인 사람 구성원이고 이 워크스페이스에 들어올 수 있나 — 떠난 사람 · 이 워크스페이스 밖의 사람의 이름으로 온 부탁을 받지 않는다. */
+async function livePerson(id: string | null): Promise<boolean> {
+  if (!id) return false;
+  const m = await getMember(id);
+  if (!m || m.kind !== "human" || m.state !== "active") return false;
+  return (await import("../../org/tenancy/gate.js")).workspaceAccessAllowed(id);
+}
+
+/** 이 에이전트에게 이 일을 맡길 수 있나 — 안 되면 요청한 사람에게 보일 까닭. 사람마다 · 앱마다 책임자가 정한 «요청할 수 있는 사람» 을 본다. */
+async function mayAsk(agent: Row, r: Requester): Promise<string | null> {
+  const reqs = effectiveRequesters(agent.requesters ?? null, agent.app_id ?? null, AGENT_RECORD_APP_ID);
+  const { teamsOfMember } = await import("./agent-run.js");
+  const person = async (id: string): Promise<boolean> => (await livePerson(id)) && personMayRequest(reqs, id, await teamsOfMember(id), String(agent.sponsor_member));
+  const NOT_YOU = "이 에이전트에게 일을 맡길 수 있는 사람이 아닙니다. 에이전트의 책임자가 요청할 수 있는 사람을 넓혀야 합니다";
+  if (r.trigger === "app_call") {
+    if (!appMayCall(reqs, r.appId)) return "이 앱은 이 에이전트를 부를 수 있는 앱이 아닙니다";
+    return r.actor.memberId && (await person(r.actor.memberId)) ? null : NOT_YOU;
+  }
+  if (r.trigger === "schedule" || r.trigger === "event") {
+    //  정해 둔 업무 · 연결된 앱의 신호 — 사람이 누른 것이 아니라 그 업무를 만든 사람이 맡긴 일이다. 만든 사람이 떠났거나 더는 맡길 수 없으면 돌지 않는다.
+    //   만든 사람이 없는 것은 그 에이전트 자신의 리듬뿐이다(라이블리 안에서 확정된 변경안으로만 생긴다).
+    if (r.createdBy) return (await person(r.createdBy)) ? null : "이 업무를 만든 사람이 더는 이 에이전트에게 일을 맡길 수 없습니다";
+    return r.actor.system === "lively" && r.actor.kind !== "person" ? null : "누가 만든 업무인지 확인되지 않았습니다";
+  }
+  if (r.actor.kind !== "person") return "사람이 부탁한 것이 아닙니다";
+  if (r.actor.standing === "member") return r.actor.memberId && (await person(r.actor.memberId)) ? null : NOT_YOU;
+  if (r.actor.standing === "colleague") return externalMayRequest(reqs) ? null : "이 에이전트는 라이블리에 가입한 사람의 요청만 받습니다";
+  return "우리 조직 사람인지 확인되지 않아 받지 않았습니다";
+}
+
+/** 같은 실행을 다시 물을 때 — 요청자 · 에이전트 · 대화 · 자리 · 방식이 처음과 같은가. 다르면 다른 일이다(남의 실행 번호로 다른 권한을 얻지 못하게). */
+function changed(run: RunRow, i: PolicyInput, agent: Row): string | null {
+  if (run.requesterKey !== actorKey(i.requester.actor)) return "요청한 사람이 처음과 다릅니다";
+  if (run.conversationId !== (i.conversationId ?? null)) return "대화가 처음과 다릅니다";
+  if (run.agentId !== Number(agent.id)) return "에이전트가 처음과 다릅니다";
+  if (run.mode !== i.mode) return "도는 방식이 처음과 다릅니다";
+  const a = run.audience, b = i.audience;
+  return a.scope !== b.scope || a.placeKey !== b.placeKey || a.memberId !== b.memberId ? "대화의 자리가 처음과 다릅니다" : null;
+}
+
+export async function resolvePolicy(i: PolicyInput): Promise<PolicyResult> {
+  try { return await resolve(i); }
+  catch (e) {
+    if (e instanceof AgentIdentityNotReady) return no("policy_unavailable", "에이전트의 신원을 준비하고 있습니다. 잠시 뒤 다시 시도해 주세요");
+    logger.error({ err: String((e as Error)?.stack ?? e), run: i?.runId }, "[policy] 실행 정책을 정하지 못했다 — 돌리지 않는다");
+    return no("policy_unavailable", "에이전트의 권한을 확인하지 못해 시작하지 않았습니다. 잠시 뒤 다시 시도해 주세요");
+  }
+}
+
+async function resolve(i: PolicyInput): Promise<PolicyResult> {
+  if (i.workspaceId !== currentWorkspaceId()) return no("wrong_workspace", "이 워크스페이스의 요청이 아닙니다");
+  if (!RUN_ID_RE.test(String(i.runId ?? ""))) return no("bad_input", "실행 번호가 올바르지 않습니다");
+  if (!(await agentRecordEnabled())) return no("off", "이 워크스페이스에는 에이전트가 켜져 있지 않습니다");
+  const run = await loadRun(i.runId);
+  if (run?.closed) return no("no_such_run", "이미 끝난 실행입니다");
+  let agent: Row | null;
+  if (i.agentKey) agent = await byKey(i.agentKey);
+  else if (run) agent = await agentById(run.agentId);
+  else { const d = await ensureDefaultAgent(); agent = d.agent ? await agentById(d.agent.id) : null; }
+  if (!agent) return no("policy_denied", i.agentKey ? "부탁한 에이전트가 이 워크스페이스에 없습니다" : "이 워크스페이스의 기본 에이전트가 아직 준비되지 않았습니다");
+  if (!RUNS_IN.has(String(agent.stage))) { const name = plainText(agent.name, 120); return no("policy_denied", `«${name}»${josa(name, "은", "는")} 지금 멈춰 있습니다`); }
+  const diff = run ? changed(run, i, agent) : null;
+  if (diff) return no("policy_denied", `${diff}. 새로 부탁해 주세요`);
+  const refusal = await mayAsk(agent, i.requester);
+  if (refusal) return no("not_allowed", refusal);
+  //  «개인» 은 여기서 다시 센다 — 부르는 쪽이 개인이라 했어도 본인 확인 · 혼자 보는 자리가 아니면 받지 않는다. 거꾸로(개인으로 볼 수 있는데 공유로 부름)는 더 좁은 것이라 그대로 둔다.
+  if (i.mode === "personal" && runModeOf(i.requester, i.audience) !== "personal") return no("policy_denied", "본인 확인이 끝난 1:1 대화에서만 개인 권한을 쓸 수 있습니다");
+
+  const agentMember = await ensureAgentMember({ id: Number(agent.id), key: String(agent.key), name: String(agent.name), stage: String(agent.stage) });
+  const me = provenMember(i.requester.actor);
+  const personal = i.mode === "personal" && me !== null && (await livePerson(me)) && (await hasPersonalUse(Number(agent.id), me));
+  const identity = personal ? { kind: "member" as const, memberId: me! } : { kind: "agent" as const, memberId: agentMember };
+  const requesterKey = actorKey(i.requester.actor);
+  const requesterMember = me !== null && (await livePerson(me)) ? me : null;
+  const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember, requester: i.requester, audience: i.audience };
+  const [{ tools, confirm }, base, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), readDefaultAgent(), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
+  const its = { key: String(agent.key), isDefault: base?.id === Number(agent.id) };
+  const assets = await runAssetsOf(its, personal ? me : null);
+  const { runOpenings } = await import("../../org/delivery/publish.js");
+  const openings = await runOpenings(assets.filter((a) => a.kind === "opening"), identity.memberId, its.isDefault);
+  const say = (extra: string, texts = openings): string => composeInstructions({
+    agent: { key: String(agent!.key), name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: agent!.instructions_md ?? null },
+    sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
+    audience: i.audience, openings: texts, chosen: chosenTexts(agent!), extra, confirms: confirm.size > 0, likeMember: its.isDefault && base?.likeMember === true,
+  });
+  const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
+  const extra = room > 400 ? await agentMemorySkillsMd(String(agent.key), identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(its, null, assets)).map((s) => s.id)) }) : "";
+  const instructions = say(extra);
+  const list = [...tools].sort();
+  const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));
+  const version = sha({ agent: agent.id, identity, instructions, tools: list, assets: pub, mode: i.mode }).slice(0, 24);
+  const saved = await saveRun({ ...facts, mode: i.mode, requester: i.requester, audience: i.audience, version });
+  if (!saved) return no("no_such_run", "이미 끝난 실행입니다");   // 세는 사이에 닫혔다
+  return { ok: true, policy: {
+    agent: { key: String(agent.key), name: String(agent.name), memberId: agentMember, sponsor: String(agent.sponsor_member) },
+    identity, version, instructions, assets: pub, tools: list, output: saved.output,
+  } };
+}
+
+/**
+ * 그 실행만 쓰는 토큰 — 정책이 정한 신원과 지금의 도구 상한으로 굽는다. grantId 를 주면 그 허용을 빌려준 본인의 신원으로, 그 허용이 여는 도구만 된다(격리해서 돌릴 단계).
+ *  상한은 구울 때 한 번 싣고, 부를 때마다 실행과 허용을 다시 본다(run-gate). 끝난 실행 · 거둔 허용으로는 굽지 않는다.
+ */
+export async function mintRunToken(i: { runId: string; ttlSec: number; grantId?: string }): Promise<{ token: string; tokenHash: string }> {
+  const run = await loadRun(i.runId);
+  const agent = run && !run.closed ? await agentById(run.agentId) : null;
+  if (!run || !agent || !RUNS_IN.has(String(agent.stage))) throw new Error("열린 실행이 아니라 토큰을 굽지 않습니다");
+  let member = run.identity.memberId, ceiling: string[];
+  if (i.grantId !== undefined) {
+    const g = await liveGrantById(i.grantId, run);
+    if (!g?.lender || (g.kind !== "data" && g.kind !== "personal")) throw new Error("살아 있는 허용이 아니라 토큰을 굽지 않습니다");
+    member = g.lender; ceiling = [...toolsOfCapability(g.capability)];
+  } else {
+    if (run.identity.kind === "member" && !(await hasPersonalUse(run.agentId, member))) throw new Error("본인이 개인 권한 사용을 거둬 토큰을 굽지 않습니다");
+    ceiling = [...(await ceilingOf(agent, run)).tools];
+  }
+  const m = await getMember(member);
+  if (!m || m.state !== "active") throw new Error("실행의 신원이 활성이 아니라 토큰을 굽지 않습니다");
+  const ttl = Math.min(TOKEN_TTL_MAX, Math.max(60, Math.floor(Number(i.ttlSec) || 0)));
+  const { mintToken } = await import("../../org/store/tokens.js");
+  const t = await mintToken({
+    //  권한은 그 신원의 지금 권한을 따른다 — 관리자가 줄이면 곧바로 듣는다. 관리 · 실행 환경 권한은 누구의 신원이어도 실리지 않는다(tokens.verifyDbToken 이 한 번 더 뺀다).
+    userId: member, memberId: member, scopes: effectiveScopes(m).filter((s) => !DANGEROUS_SCOPES.has(s as never)), followMemberScopes: true, toolCeiling: ceiling, expiresInSec: ttl,
+    label: `agent-run:${run.runId}`, runRef: { ws: currentWorkspaceId(), run: run.runId, ...(i.grantId !== undefined ? { grant: i.grantId } : {}) },
+  }, "agent-run", "agent-policy");
+  return { token: t.token, tokenHash: t.tokenHash };
+}
+
+/** 실행이 끝났다 — 먼저 닫고(그 순간부터 도구가 막힌다) 허용 · 기다리던 요청 · 토큰을 거둔다. 여러 번 불러도 같다. */
+export async function closeRun(runId: string, why: string): Promise<void> {
+  await closeRunRow(runId, why);
+  await endRunAccess(runId);
+  await (await import("../../org/store/tokens.js")).revokeRunTokens({ ws: currentWorkspaceId(), run: runId });
+}
+
+type AskListener = (runId: string, ask: ApprovalAsk) => Promise<void>;
+let askListener: AskListener | null = null;
+export function onApprovalRequested(fn: AskListener): void { askListener = fn; }
+
+/**
+ * 도는 에이전트가 도구(access_request)로 권한을 청했다 — 실행 코어에 알려 그 실행을 대기로 돌리게 한다. 요청자 · 자리는 실행에 적힌 것이다(에이전트가 적지 못한다).
+ *  답을 본인만 보게 할지(show_to 'requester')는 에이전트가 고를 수 있다 — 더 좁은 쪽이다.
+ */
+/** 무엇을 청하는지 정해지지 않았다 — 아무에게도 묻지 않았고, 맞는 이름으로 다시 청하면 된다. */
+export interface AskAgain { effect: "ask_again"; message: string; tools: ToolName[] }
+export async function requestAccess(runId: string, i: { capability: string; resource?: string; reason: string; showTo?: "here" | "requester" }): Promise<Awaited<ReturnType<typeof authorize>> | AskAgain> {
+  const run = await loadRun(runId);
+  if (!run || run.closed) return { effect: "deny", code: "no_such_run", message: "이미 끝난 실행입니다" };
+  const { onlyMember } = await import("./access-spec.js");
+  const audience = i.showTo === "requester" && run.requesterMember ? onlyMember(run.requesterMember) : run.audience;
+  const agent = await agentById(run.agentId);
+  if (!agent) return { effect: "deny", code: "agent_stopped", message: "이 에이전트는 지금 멈춰 있습니다" };
+  const [{ agentToolChoices }, { toolCandidates }, { forbidden, tools, resourceOnly }] = await Promise.all([import("./agent-run.js"), import("../../mcp/mcp-surface.js"), ceilingOf(agent, run)]);
+  //  이미 가진 것 — 이름이 어느 목록에 있든(바깥 앱의 도구 포함) 그대로 쓰라고 답한다.
+  const held = i.capability.trim().replace(/^mcp__[a-z0-9-]+__/i, "");
+  if (tools.has(held) && !resourceOnly.has(held) && !(i.resource ?? "").trim()) return { effect: "allow" };
+  const real = new Map(toolCandidates().map((t) => [t.name, t])), line = (s: unknown): string => String(s ?? "").split("\n")[0].slice(0, 160);
+  //  손발로 가질 수 있는 도구와, 부탁한 사람이 연결한 앱을 읽는 도구(그 사람이 허락해야 한다 — 빌려줄 수 없는 사람에게는 보이지 않는다). 금지된 것은 뺀다.
+  const can = [...(await agentToolChoices()).map((t) => ({ name: t.name, title: t.title, about: t.description, reads: real.get(t.name)?.mutates === false })),
+    ...(run.requesterMember ? await listEnabledProxyTools() : []).filter((t) => t.level === "L0" && isPersonalCapability(t.name)).map((t) => ({ name: t.name, title: t.title || t.name, about: line(t.description), reads: true })),
+    //  지우기 · 누가 보는지 바꾸기 — 하려는 일을 말로 적어도 맞는 이름을 찾게. 할 수 있는 자리인지는 authorize 가 답한다.
+    ...toolCandidates().filter((t) => CONFIRM_ONLY.has(t.name)).map((t) => ({ name: t.name, title: t.title, about: line(t.description), reads: false })),
+  ].filter((t) => !forbidden.has(t.name));
+  const fit = resolveAsk(i.capability, i.resource ?? "", can, (t) => real.has(t));
+  if (!fit.ok) return { effect: "ask_again", message: fit.message, tools: fit.tools };
+  const input: AuthorizeInput = { runId, actorRef: run.requester.actor, capability: fit.capability, resource: fit.resource, audience, reason: i.reason };
+  const out = await authorize(input);
+  if (out.effect === "approval_required") {
+    const { effect: _e, ...ask } = out;
+    if (askListener) await askListener(runId, ask);
+    else logger.warn({ run: runId, approval: ask.approvalId }, "[policy] 권한 요청을 받을 실행 코어가 꽂혀 있지 않다 — 판정함에서만 정할 수 있다");
+  }
+  return out;
+}
+
+export { ACCESS_TOOL };
+/** 도는 에이전트가 확인받을 일을 불렀다(run-gate) — 본인에게 물을 카드를 적고 실행 코어에 알려 그 실행을 대기로 돌린다. */
+export async function requestConfirm(run: RunRow, me: string, tool: string, key: string, card: ConfirmCard): Promise<Awaited<ReturnType<typeof authorize>>> {
+  const out = await askConfirm(run, me, tool, key, card);
+  if (out.effect === "approval_required") {
+    const { effect: _e, ...ask } = out;
+    if (askListener) await askListener(run.runId, ask);
+    else logger.warn({ run: run.runId, approval: ask.approvalId }, "[policy] 확인을 받을 실행 코어가 꽂혀 있지 않다 — 판정함에서만 정할 수 있다");
+  }
+  return out;
+}
+
+/** 그 실행의 신원에 배정된 스킬 — 토큰처럼 열린 실행에만 준다. */
+export async function runSkills(runId: string): Promise<RunSkill[]> {
+  const run = await loadRun(runId), agent = run && !run.closed ? await agentById(run.agentId) : null;
+  if (!run || !agent) throw new Error("열린 실행이 아니라 스킬을 싣지 않습니다");
+  return runSkillsOf({ key: String(agent.key), isDefault: (await readDefaultAgent())?.id === Number(agent.id) }, run.identity.kind === "member" ? run.identity.memberId : null);
+}
+
+/** 지금 답을 볼 수 있는 범위 — 도구가 개인 자료를 읽는 순간 좁아진 값(run-gate usedLent)을 그대로 읽는다. 기억해 두지 않는다. */
+export async function outputNow(runId: string): Promise<Audience | null> {
+  const run = await loadRun(runId);
+  return run && !run.closed ? run.output : null;
+}
+
+export const agentPolicyPort: PolicyPort = { resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, closeRun, onApprovalRequested };

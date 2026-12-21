@@ -107,9 +107,11 @@ for (const [v, n] of [[null, "null"], [undefined, "undefined"], [[], "빈 배열
     "projListKids 가 shown 을 훑지 않는다");
 
   const passes = (kids.match(/projGrpCard\(g, o, [^,)]+, standingSess\)/g) || []).length;
-  check(passes === 2,
-    "C2 ★ 카드를 그리는 **두 자리**(「고정」 층 · 날짜 층) 모두에 그 집합을 넘긴다",
-    `넘기는 자리 ${passes}곳 — 한 곳이라도 빠지면 그 층만 조용히 옛 동작으로 돌아간다`);
+  //  #6650 — 「고정」 층에 고정 세션 조각 카드가 생겨 자리가 셋이 됐다. 수를 세는 것에 더해, 카드를 그리는 호출이 **전부** 넘기는지 본다.
+  const draws = (kids.match(/projGrpCard\(/g) || []).length;
+  check(passes === 3 && draws === passes,
+    "C2 ★ 카드를 그리는 **세 자리**(「고정」 층의 조각 카드 · 카드째 고정한 프로젝트 · 날짜 층) 모두에 그 집합을 넘긴다",
+    `그리는 자리 ${draws}곳 중 넘기는 자리 ${passes}곳 — 한 곳이라도 빠지면 그 층만 조용히 옛 동작으로 돌아간다`);
 
   const FOLD = readFileSync(path.join(root, "web/lib/sess-fold.ts"), "utf8");
   const fn = FOLD.slice(FOLD.indexOf("export function projectPastRows"));

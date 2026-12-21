@@ -141,15 +141,16 @@ export const SLACK_BRIDGE_BOT_EVENTS = ["app_mention", "message.channels", "mess
  * #1782 슬랙 다리용 앱 매니페스트 — buildSlackAppManifest 의 다른 갈래. 소켓 모드 · 이벤트 구독 · 상호작용(버튼)을 켜고, OAuth 돌아올 주소는 두지 않는다
  *  (봇 토큰은 [Install to Workspace] 로 받는다). 게이트웨이가 바깥으로 나가는 연결만 쓰므로 사내 IP 로 막아 둔 게이트웨이에서도 된다.
  *  앱 수준 토큰(xapp- · connections:write)은 매니페스트로 만들 수 없다 — 만든 뒤 Basic Information ▸ App-Level Tokens 에서 사람이 만든다.
+ *  (#6584) 이름 · 봇 이름 · 설명만 바꿔 받을 수 있다 — 팀 랜딩 온보딩은 슬랙에서 보이는 이름을 팀원의 이름(«리브»)으로 낸다. 권한 · 이벤트는 같다.
  */
-export function buildSlackBridgeManifest(): Record<string, unknown> {
+export function buildSlackBridgeManifest(o: { name?: string; botName?: string; description?: string } = {}): Record<string, unknown> {
   return {
     display_information: {
-      name: "Lively Bridge",
-      description: "라이블리 앱이 슬랙 글을 받아 답합니다.",
+      name: o.name ?? "Lively Bridge",
+      description: o.description ?? "라이블리 앱이 슬랙 글을 받아 답합니다.",
       background_color: "#1f2937",
     },
-    features: { bot_user: { display_name: "lively-bridge", always_online: true } },
+    features: { bot_user: { display_name: o.botName ?? "lively-bridge", always_online: true } },
     oauth_config: { scopes: { bot: [...SLACK_BRIDGE_BOT_SCOPES] } },
     settings: {
       event_subscriptions: { bot_events: [...SLACK_BRIDGE_BOT_EVENTS] },

@@ -13,13 +13,13 @@
 //   H3 〃 · 질의 대기 → [기본 선택으로 답하기]·[거부] · [거부] → deny 키 요청
 //   H4 〃 · 대화창에서 보내기 → 상태 줄에 «그 컴퓨터» 없음 · 보낸 뒤 큐를 다시 묻는다
 //   H5 〃 · 기록 아직 없음 → 빈 안내에 «그 컴퓨터»·«중앙 기록» 없음 · 박스 기록을 다시 묻고 중앙 기록은 폴링하지 않는다
-//   H6 〃 · 머리줄 → 노드 칩 없음 · 설정 창 «돌아가는 컴퓨터 — 중앙 컴퓨터»(#5577)
+//   H6 〃 · 머리줄 → 노드 칩 없음 · 설정 창 «사용하는 컴퓨터 — 중앙 컴퓨터»(#5577)
 //   H7 옛 축 세션 호스트(sesshost-46e3) · 멈춤 → H2 와 같다
 //   H9 〃 · 못 읽는 하네스(409 문장) · 목록 갱신 세 번 → 기록을 다시 열지 않는다(같은 답)
 //   P1~P6 멤버 PC(laibeulliui-macmini) · 같은 장면 → 종전 그대로(큐 안 물음 · «멈출 턴이 없어요.» · 단추 없음 · «그 컴퓨터로 전달했어요…» ·
-//          중앙 기록 폴링) · 단 #5577 부터 머리줄 노드 칩은 없다 — 설정 창 «돌아가는 컴퓨터» 에만 그 이름
-//   N1 좌표 없음(중앙) · 열기 · 멈춤 → 큐를 묻고 interrupt 키 요청(회귀 가드) · 설정 창 «돌아가는 컴퓨터 — 중앙 컴퓨터»(#5577)
-//   Q1~Q4 설정 창 «돌아가는 컴퓨터» 는 컴퓨터 id 가 아니라 **컴퓨터 이름**을 말한다(원준 2026-12-17 «컴퓨터 이름을 띄워야 하는데 id 를 띄운다»)
+//          중앙 기록 폴링) · 단 #5577 부터 머리줄 노드 칩은 없다 — 설정 창 «사용하는 컴퓨터» 에만 그 이름
+//   N1 좌표 없음(중앙) · 열기 · 멈춤 → 큐를 묻고 interrupt 키 요청(회귀 가드) · 설정 창 «사용하는 컴퓨터 — 중앙 컴퓨터»(#5577)
+//   Q1~Q4 설정 창 «사용하는 컴퓨터» 는 컴퓨터 id 가 아니라 **컴퓨터 이름**을 말한다(원준 2026-12-17 «컴퓨터 이름을 띄워야 하는데 id 를 띄운다»)
 //   Q1 멤버 PC · 행 배지에 이름('사무실 모니터 PC') → 그 이름, id(desktop-h5vvtbv) 없음
 //   Q2 멤버 PC · 이름 끝 «.local»('laibeulliui-Macmini.local') → «.local» 뗀 이름
 //   Q3 멤버 PC · 배지에 이름 없음(문자열 좌표만) → id 로 폴백(이름을 지어내지 않는다)
@@ -124,7 +124,7 @@ async function PAGE_MAIN() {
         failed: (q(".sc-chat") || box).innerText.includes("전달 안 됨"),
         said: (q(".sc-chat") || box).innerText.includes(firstPrompt || "\u0000"),
       }),
-      //  [⋯ 더 보기] 설정 창의 줄들 — «돌아가는 컴퓨터» 줄이 서는지 본다(창은 읽고 걷는다).
+      //  [⋯ 더 보기] 설정 창의 줄들 — «사용하는 컴퓨터» 줄이 서는지 본다(창은 읽고 걷는다).
       settings: async () => {
         const more = [...box.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || b.title || "") === "더 보기");
         if (!more) return null;
@@ -211,14 +211,14 @@ async function PAGE_MAIN() {
     box.remove();
     return { first, after };
   };
-  //  설정 창 «돌아가는 컴퓨터» 줄 — 행의 node 배지(이름 · 없음)만 바꿔 본다. 줄 글을 돌려준다.
+  //  설정 창 «사용하는 컴퓨터» 줄 — 행의 node 배지(이름 · 없음)만 바꿔 본다. 줄 글을 돌려준다.
   const machineRow = async (sid, node, badge, kind) => {
     KIND[sid] = kind; EMPTY.add(sid);
     const v = mount(live(sid, node, badge === undefined ? {} : { node: badge }));
     await sleep(1500);
     const rows = await v.settings();
     v.done();
-    return (rows || []).find((r) => r.includes("돌아가는 컴퓨터")) || null;
+    return (rows || []).find((r) => r.includes("사용하는 컴퓨터")) || null;
   };
   const stopOnly = async (sid, node, kind) => {
     KIND[sid] = kind;
@@ -281,8 +281,8 @@ check(h.sent && eq(h.sent.prompt, ["새로 보내는 말"]) && h.sent.qstates.le
 check(h.sentEarly && eq(h.sentEarly.prompt, ["새로 보내는 말"]) && h.sentEarly.qstates.every(noRemoteWords),
   "H4 세션 호스트 · 보낸 직후 큐 응답 전에도 상태 줄에 «그 컴퓨터로 전달했어요» 가 뜨지 않는다", h.sentEarly);
 check(h.opened && h.opened.chip === "", "H6 세션 호스트 · 머리줄에 노드 칩(인스턴스 id)이 없다", h.opened);
-check(h.opened && Array.isArray(h.opened.settings) && h.opened.settings.some((r) => r.includes("돌아가는 컴퓨터") && r.includes("중앙 컴퓨터") && !r.includes("sesshost")),
-  "H6 세션 호스트 · 설정 창 «돌아가는 컴퓨터» 줄이 «중앙 컴퓨터» 라고 말한다(인스턴스 id 아님 · #5577)", h.opened && h.opened.settings);
+check(h.opened && Array.isArray(h.opened.settings) && h.opened.settings.some((r) => r.includes("사용하는 컴퓨터") && r.includes("중앙 컴퓨터") && !r.includes("sesshost")),
+  "H6 세션 호스트 · 설정 창 «사용하는 컴퓨터» 줄이 «중앙 컴퓨터» 라고 말한다(인스턴스 id 아님 · #5577)", h.opened && h.opened.settings);
 check(h.opened && h.opened.aria === "이 세션에 보내기", "H4 세션 호스트 · 입력칸 이름에 «그 컴퓨터로 전달» 이 없다", h.opened && h.opened.aria);
 const hf = R.hostFirst || {};
 check(hf.said && hf.qstates.every(noRemoteWords) && noRemoteWords(hf.empty),
@@ -309,10 +309,10 @@ check(p.stopped && p.stopped.keys.length === 0 && p.stopped.note === "멈출 턴
 check(p.sent && p.sentEarly.qstates.some((s) => s.includes("그 컴퓨터로 전달했어요")) && p.sent.qstates.some((s) => s.includes("그 컴퓨터로 전달했어요")) && p.later.outbox === 0,
   "P4 멤버 PC · 보내기 → «그 컴퓨터로 전달했어요…» · 큐는 안 묻는다(종전)", { sentEarly: p.sentEarly, sent: p.sent, later: p.later });
 check(p.opened && p.opened.chip === "" && !p.opened.head.includes("laibeulliui-macmini"), "P6 멤버 PC · 머리줄에 노드 칩이 없다(#5577 — 설정 창에서 본다)", p.opened);
-check(p.opened && Array.isArray(p.opened.settings) && p.opened.settings.some((r) => r.includes("돌아가는 컴퓨터") && r.includes("laibeulliui-macmini")),
-  "P6 멤버 PC · 배지에 이름이 없을 때 설정 창 «돌아가는 컴퓨터» 는 id 로 폴백(Q3 와 같은 갈래)", p.opened && p.opened.settings);
+check(p.opened && Array.isArray(p.opened.settings) && p.opened.settings.some((r) => r.includes("사용하는 컴퓨터") && r.includes("laibeulliui-macmini")),
+  "P6 멤버 PC · 배지에 이름이 없을 때 설정 창 «사용하는 컴퓨터» 는 id 로 폴백(Q3 와 같은 갈래)", p.opened && p.opened.settings);
 check(typeof R.q1 === "string" && R.q1.includes("사무실 모니터 PC") && !R.q1.includes("desktop-h5vvtbv"),
-  "Q1 멤버 PC · 배지에 이름 → 설정 창 «돌아가는 컴퓨터» 가 그 이름을 말한다(id 아님)", R.q1);
+  "Q1 멤버 PC · 배지에 이름 → 설정 창 «사용하는 컴퓨터» 가 그 이름을 말한다(id 아님)", R.q1);
 check(typeof R.q2 === "string" && R.q2.includes("laibeulliui-Macmini") && !R.q2.includes(".local") && !R.q2.includes("laibeulliui-macmini"),
   "Q2 멤버 PC · 이름 끝 «.local» 을 뗀다 · id 는 말하지 않는다", R.q2);
 check(typeof R.q3 === "string" && R.q3.includes("laibeulliui-macmini"),
@@ -331,8 +331,8 @@ check(pw.first && !pw.first.waitBtns.includes("거부") && !pw.first.waitBtns.in
 
 check(c.opened && c.opened.outbox >= 1 && c.opened.failed && c.opened.chip === "" && c.stopped && eq(c.stopped.keys, ["interrupt"]),
   "N1 좌표 없음(중앙) · 큐를 묻고 · 멈춤은 interrupt 키 요청(회귀 가드)", { opened: c.opened, stopped: c.stopped });
-check(c.opened && Array.isArray(c.opened.settings) && c.opened.settings.some((r) => r.includes("돌아가는 컴퓨터") && r.includes("중앙 컴퓨터")),
-  "N1 좌표 없음(중앙) · 설정 창 «돌아가는 컴퓨터» 줄이 «중앙 컴퓨터» 라고 말한다(#5577 — 종전엔 줄이 없었다)", c.opened && c.opened.settings);
+check(c.opened && Array.isArray(c.opened.settings) && c.opened.settings.some((r) => r.includes("사용하는 컴퓨터") && r.includes("중앙 컴퓨터")),
+  "N1 좌표 없음(중앙) · 설정 창 «사용하는 컴퓨터» 줄이 «중앙 컴퓨터» 라고 말한다(#5577 — 종전엔 줄이 없었다)", c.opened && c.opened.settings);
 
 check(!(R.pageErrors || []).length, "페이지 오류 없음", R.pageErrors);
 console.log(`\n${pass} passed, ${fail} failed — 대화창 노드 좌표(#4904)`);

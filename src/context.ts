@@ -4,6 +4,12 @@
 import { SELF_SOURCE } from "./db/self-source.js"; // 값 상수만(런타임 의존 없음 — self-source.ts 는 무-import)
 import { allows, permits, type Grants, type Need } from "./auth/permissions.js";
 
+/**
+ * 이 토큰이 돌리는 실행(#6666 · auth_token.run_ref) — 대화 한 건의 실행만 쓰는 토큰이다. 신원(userId)은 그 실행의 정책이 정한 사람이나 에이전트이고,
+ *  도구를 부를 때마다 그 실행이 아직 열려 있는지 · 그 허용이 살아 있는지를 다시 본다(v6/record/run-gate). ws 는 구운 워크스페이스 — 다른 워크스페이스에서는 통하지 않는다.
+ */
+export interface RunRef { ws: string; run: string; /** 이 허용 한 가지만 되는 좁은 토큰이면 그 번호. */ grant?: string }
+
 export interface LivelyUser {
   userId: string;
   email: string;
@@ -44,6 +50,10 @@ export interface LivelyUser {
   // 도구 상한(auth_token.tool_ceiling) — 앱 AI 작업 토큰이 앱의 작업별 허용 목록(매니페스트 ai.tools)을 싣는다. 있으면 그 이름들만 부를 수 있다
   //  (앱 동의와 둘 다 — apps/principal.appToolAllowed · 세션 배관 면제보다 앞선다). MCP 도구 목록에서도 그 밖은 감춘다(server.buildServer).
   toolCeiling?: readonly string[];
+  // 실행 토큰이면 그 실행(위 RunRef). 늘 toolCeiling 과 함께 있다.
+  run?: RunRef;
+  // 본인이 확인 단추를 누른 바로 그 호출이면 true(#6666 v6/record/run-gate 만 채운다 — 토큰에는 없다). 이 주체는 그 호출 하나에만 쓰고 버린다.
+  confirmed?: true;
   // 이 DB 토큰이 **구성원의 비위험 권한(admin · runtime 밖)을 따르는 토큰**이면 true(#5712 — org/store/tokens.verifyDbToken 이 채운다).
   //  이 자격으로 디바이스 로그인을 승인하거나 본인 토큰을 다시 구울 때, 새 토큰도 구성원을 따르게 구워도 되는가의 근거다
   //  (org/auth/grant-util.credentialFollowsMember). 범위가 고정된 토큰(관리자가 scope 를 골라 구운 것 · OAuth · 앱 토큰)은 없다(undefined).

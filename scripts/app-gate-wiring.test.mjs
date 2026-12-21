@@ -187,7 +187,7 @@ ok(/\{ const pc = computerPane\(pane\); panes\.set\('computer', pc\.node\); lazy
   "M2 ★ «내 컴퓨터» 는 처음 펼 때 묻는다(lazy)");
 ok(/if \(secs\.includes\(USAGE_SEC\)\) \{ const us = usagePane\(pane\); panes\.set\('usage', us\.node\); lazy\.set\('usage', us\.init\); \}/.test(ME),
   "M2 ★ «사용량» 도 처음 펼 때 묻는다 — 목록에 있을 때만 만든다");
-ok(/if \(openBack\) \{ if \(opts\.tab && showOpen\) showOpen\(opts\.tab\); return; \}/.test(ME), "M3 ★ 창이 떠 있는데 다른 칸을 지목받으면 그 칸으로 옮긴다(두 장을 띄우지 않는다)");
+ok(/if \(openBack\) \{ if \(opts\.tab && showOpen\) \{ showOpen\(opts\.tab\);[^\n]*\} return; \}/.test(ME), "M3 ★ 창이 떠 있는데 다른 칸을 지목받으면 그 칸으로 옮긴다(두 장을 띄우지 않는다)");
 ok(/showOpen = \(k\) => \{ if \(panes\.has\(k\)\) show\(k\); \};/.test(ME), "M3 없는 칸으로는 옮기지 않는다");
 ok(/openBack = null; showOpen = null;/.test(ME), "M3 닫으면 그 손잡이를 놓는다(닫힌 창을 움직이지 않는다)");
 ok(/secs\.some\(\(x\) => x\.key === opts\.tab\) \? opts\.tab : 'profile'|secs\.find\(\(x\) => x\.key === opts\.tab\)[^\n]*'profile'/.test(ME), "M3 목록에 없는 칸을 지목받으면 프로필에서 연다");

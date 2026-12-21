@@ -61,7 +61,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "task_tag_delete_v6", "task_time_v6", "task_checklist_v6", "task_links_v6", "task_link_targets_v6", "task_comment_v6", "task_comment_reaction_v6",
     "project_comments_v6", "notify_feed", "notify_prefs", "notify_prefs_set", "task_field_create_v6", "task_field_update_v6", "task_field_delete_v6",
     "task_field_value_set_v6", "task_field_catalog_v6", "deleted_list", "trash_counts", "content_restore", "content_snapshot", "content_purge",
-    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "knowledge_recall_quality", "nas_find",
+    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_move", "session_resources", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "knowledge_recall_quality", "nas_find",
     "nas_list", "nas_manage",
     //  팀 편집 넷 — 종전 scope(context) 그대로 «맥락» 이다. 팀이 권한을 받는 단위가 된 조직(팀 대상 공개범위 · DB 지정 · 팀이 주는 권한이 하나라도 있음)에서는
     //   핸들러(teams.ts requireTeamWrite)가 관리자만 받는다 — 종전과 같은 조건부 규칙이다. 표에서 «관리» 로 올리면 그런 것이 없는 조직의 구성원이 팀 편집을 잃는다
@@ -85,6 +85,11 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "bridge_post", "bridge_places",
     //  #5827 4단계 — 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기 — 핸들러가 사람의 세션 · 요청 관계를 본다).
     "session_agent_attach", "session_agent_detach", "session_agent",
+    //  #6666 — 에이전트의 권한 요청(도는 실행만) · 판정과 거두기(사람 — 누가 정할 수 있는지는 요청마다 핸들러가 본다) · 내 권한 쓰게 하기(본인) · 실행 계정(책임자 · 관리자 · 계정 주인).
+    "access_request", "agent_access", "agent_access_decide", "agent_access_revoke", "agent_personal_use", "agent_personal_use_set", "agent_assets",
+    "agent_account", "agent_account_set", "agent_account_consent", "agent_account_revoke",
+    //  #6667 — 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만 — 핸들러가 본다).
+    "conversation_ask",
   ],
   // 수집 · 증류 · 분류 · 관리기 · 예약 · 경보 · 임베딩 · AI 전달 · 외부 도구 서버 · 앱 켜기
   pipeline: [
@@ -145,14 +150,14 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_update_section", "org_delete_section", "org_reorder_sections",   // 세션 주입 문구 — 관리자만 바꾼다(#5801)
     "org_db_source_access", "org_db_source_access_set",                  // DB 소스를 조회할 수 있는 사람 · 팀(대상 지정)
     "org_member_role_plan", "org_member_role_apply",                     // 옛 방식 구성원을 역할로 옮기기(미리보기 · 적용)
-    "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_record_session_apply_set", "org_vault_set", "org_context_job_runner_fill", "org_recall_v2", "org_recall_v2_budget", "org_recall_v2_set",
+    "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_record_session_apply_set", "org_team_onboarding_run", "org_vault_set", "org_context_job_runner_fill", "org_recall_v2", "org_recall_v2_budget", "org_recall_v2_set",
     "org_record_scope_get", "org_record_scope_set", "org_storage_status", "org_workspace_status", "org_workspace_analyze", "org_workspace_reclaim",
     "org_canary_status", "org_canary_run", "org_canary_probes", "org_db_sources", "org_db_source_upsert", "org_db_source_remove",
     "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
     "vis_axis_list", "vis_axis_set", "project_access_set", "project_access_existing",
     "project_access_existing_close", "org_app_job_set", "managed_session_list", "managed_session_set", "managed_session_delete",
     "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "org_context_job_session_login_set", "org_connect_route_set", "stack_profile_set",
-    "stack_profile_delete", "tool_usage_stats", "org_slack_bridges", "org_slack_bridge_set", "org_slack_bridge_remove", "org_bridges", "org_bridge_set", "org_bridge_remove", "org_app_grant_set",
+    "stack_profile_delete", "tool_usage_stats", "org_slack_bridges", "org_slack_bridge_set", "org_slack_bridge_remove", "org_bridges", "org_bridge_set", "org_bridge_remove", "org_messenger_install", "org_messenger_contacts", "org_messenger_contact_set", "org_app_grant_set",
     "org_app_credentials", "org_app_credential_set", "org_app_credential_remove",   // 앱 자격 — 금고 칸을 한 앱의 서버에 빌려준다
     "org_app_install", "app_edit_policy_set", "app_owner_set", "org_app_remove", "app_data_snapshots", "app_data_restore", "app_archives",
     "app_archive_clear", "app_folder_archives", "app_folder_archive_clear", "app_folder_restore", "app_folder_orphans_archive", "app_sql_stats",
@@ -163,8 +168,10 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   // 토큰 · 서비스 로그인 · OAuth 앱 등록 · 조직 git 자격
   secrets: [
     "org_tokens", "org_token_mint", "org_session_mint", "org_git_credential_get", "org_git_credential_set", "org_git_credential_delete",
-    "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set",
-    "org_credential_delete", "org_slack_oauth_complete", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
+    "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set", "shared_subscriptions", "shared_subscription_login_state",
+    "shared_subscription_login_start", "shared_subscription_login_paste", "shared_subscription_login_cancel", "shared_subscription_token", "shared_subscription_order",
+    "shared_subscription_rename", "shared_subscription_remove",
+    "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
     "org_outlook_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
   ],
   // 커스텀 훅 · AI 도구 정의 · 하네스 자산
@@ -172,6 +179,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_hooks", "org_hook_upsert", "org_hook_remove", "org_tools", "org_tool_upsert", "org_http_tool_presets", "org_http_tool_preset_apply",
     "org_tool_remove", "org_harness_assets", "org_harness_asset_upsert", "org_harness_asset_remove", "org_harness_asset_adopt",
     "org_harness_asset_risk_policy_set", "org_asset_prefs", "org_asset_pref_set", "org_asset_members", "org_asset_prefs_clear",
+    "org_harness_rules", "org_harness_rule_set",   // #6666 신원별 배정(시작 문구의 배정은 핸들러가 관리자만 받는다)
   ],
 };
 
