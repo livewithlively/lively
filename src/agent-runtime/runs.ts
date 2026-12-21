@@ -64,7 +64,7 @@ export const fromSession = (s: Row): RunInfo => {
   const state: RunState = s.awaiting || s.agentState === "waiting" ? "waiting" : s.working || s.agentState === "busy" ? "running" : "idle";
   const gone = s.agentState === "exited";
   return {
-    ref: `session:${s.id}`, source: "session", kind: "session", state, title: s.label || String(s.id), requester: s.owner ?? null, where: s.node?.name ?? s.node?.id ?? null, started_at: s.created ? new Date(s.created).toISOString() : null, ended_at: null,
+    ref: `session:${s.id}`, source: "session", kind: "session", state, title: s.label || String(s.id), requester: s.owner ?? null, where: s.node?.name ?? s.node?.id ?? null, started_at: s.created ? new Date(s.created * 1000).toISOString() : null, ended_at: null,   // 세션의 created 는 초다
     note: gone ? "세션은 열려 있지만 AI 가 끝나 있습니다" : null,
     can: { cancel: state === "idle" ? "지금 하는 일이 없습니다" : s.node ? "다른 컴퓨터의 세션은 여기서 멈추지 못합니다 — 그 터미널에서 멈춥니다" : true, say: gone ? "AI 가 끝나 있어 말을 받지 못합니다 — 세션을 다시 엽니다" : true },
   };

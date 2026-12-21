@@ -37,8 +37,8 @@ import { resolveAgentJobPolicy, type AgentJobPolicy } from "../org/policies/agen
 import { isAppScreenSource } from "../apps/app-screen-sources.js";
 import {
   LABEL_MAX, PROMPT_MAX, RESULT_TEXT_MAX, STDERR_TAIL_MAX, STEP_INPUT_MAX, STEPS_MAX, TAIL_MAX, TICK_MS, LIVE_TICK_MS, appFolderCwd, bootFailureError, convIdOf, finalOutcome, isEnded,
-  jobSessionId, noNul, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
-  PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep,
+  jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
+  ASK_MARKS, DRAFT_GAP_MS, DRAFT_MAX, DRAFT_MIN, PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep,
 } from "./plan.js";
 import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, claudeJobArgv, type Effort, type RunnerJob } from "./runner.js";
 import { BROKER_GATEWAY, type PaneView } from "./surface.js";
@@ -121,8 +121,8 @@ export interface AgentJobDeps {
     is(jobId: number): Promise<boolean>;
     /** 그 실행의 신원에 배정된 스킬 — 판이 빈 설정 폴더에 깐다. */
     skills(jobId: number): Promise<NonNullable<RunnerJob["skills"]>>;
-    /** 읽은 말의 번호 · 지금 부르는 도구 → 더 넣을 말(take 가 false 면 읽은 것만 적는다). */
-    tick(jobId: number, t: { read: number[]; tool: string | null; take: boolean }): Promise<Array<{ id: number; text: string }>>;
+    /** 읽은 말의 번호 · 지금 부르는 도구 · 지금까지 쓴 답(부분 답 — 없으면 []) → 더 넣을 말(take 가 false 면 읽은 것만 적는다). */
+    tick(jobId: number, t: { read: number[]; tool: string | null; take: boolean; draft?: string[] }): Promise<Array<{ id: number; text: string }>>;
   };
   revokeToken(tokenHash: string): Promise<void>;
   /** 그 프로젝트 폴더에서 이 사람이 셸을 띄울 수 있나(사람 세션과 같은 판정 — 안 되면 던진다). */
@@ -502,7 +502,7 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
     argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, skills: skills.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
-    prompt: booted.prompt, ...(live ? { live: true } : {}), mcp, env, cwd: view.cwd, ...(system ? { system } : {}), ...(skills.length ? { skills } : {}),
+    prompt: booted.prompt, ...(live ? { live: true, draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}), mcp, env, cwd: view.cwd, ...(system ? { system } : {}), ...(skills.length ? { skills } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
     //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·
     //   관리자가 보관을 껐으면 안 올린다) · 이어받는 작업이면 앞 기록을 되돌려 놓는다(풀기 상한은 둘 다).
@@ -599,7 +599,7 @@ export async function onTick(id: number, presented: string, body: unknown, d: Ag
   await saveSteps(id, steps, d);
   if (b.live !== true || !d.conversation) return r;
   //  말을 못 전해도 박동은 받는다 — 전하지 못한 말은 남아 있다가 다음 박동이나 다음 구간이 싣는다.
-  const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel })
+  const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel, draft: r.cancel ? [] : parseAnswers(b.draft) })
     .catch((e) => { logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 대화 실행의 말을 전하지 못했다 — 다음 박동에 다시 본다"); return []; });
   return inputs.length ? { ...r, inputs } : r;
 }
@@ -616,7 +616,7 @@ export async function onResult(id: number, presented: string, body: unknown, d: 
   const rep = parseRunnerReport(body);
   const out = finalOutcome(rep, auth.account_kind);
   const result = rep.result ? {
-    text: rep.result.text, is_error: rep.result.is_error, subtype: rep.result.subtype, num_turns: rep.result.num_turns,
+    text: rep.result.text, ...(rep.result.answers ? { answers: rep.result.answers } : {}), is_error: rep.result.is_error, subtype: rep.result.subtype, num_turns: rep.result.num_turns,
     duration_ms: rep.result.duration_ms, cost_usd: rep.result.cost_usd, usage: rep.result.usage, model: rep.model,
     truncated: (rep.result.text?.length ?? 0) >= RESULT_TEXT_MAX,
   } : null;

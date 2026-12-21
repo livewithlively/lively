@@ -5,6 +5,7 @@ import {
   buildSlackAuthorizeUrl, parseSlackAccessResponse, slackInstallToSlots, exchangeSlackCode, isSlackOAuthKind,
   SLACK_BOT_SCOPES, SLACK_USER_SCOPES, SLACK_BOT_KIND,
 } from "./slack-oauth.js";
+import { parseUnifiedSlackInstall, SLACK_AGENT_BOT_SCOPES } from "./slack-agent-app.js";
 import { decodeTokenBlob } from "./oauth-broker.js";
 
 let pass = 0;
@@ -15,6 +16,18 @@ const FULL = {
   team: { id: "T0TEAM0001", name: "lively" },
   authed_user: { id: "U0YOON0001", scope: "search:read,chat:write", access_token: "xoxp-1-user", token_type: "user" },
 };
+
+await t("U3 수집과 대화에 모두 필요한 권한을 저장 전에 확인한다", () => {
+  const both = { ...FULL, app_id: "A1ABC", scope: [...SLACK_AGENT_BOT_SCOPES, ...SLACK_BOT_SCOPES].join(","),
+    authed_user: { ...FULL.authed_user, scope: SLACK_USER_SCOPES.join(",") } };
+  const { agent, data } = parseUnifiedSlackInstall(both);
+  assert.equal(agent.team.id, data.team?.id);
+  assert.equal(agent.installer, data.user.slack_user_id);
+  for (const bad of [{ authed_user: null }, { scope: SLACK_BOT_SCOPES.join(",") }, { scope: SLACK_AGENT_BOT_SCOPES.join(",") },
+    { authed_user: { ...both.authed_user, scope: "chat:write" } }, { access_token: null }]) {
+    assert.throws(() => parseUnifiedSlackInstall({ ...both, ...bad }));
+  }
+});
 
 await t("C10 isSlackOAuthKind — slack_oauth 만(대소문자 무시), 다른 OAuth 는 아님", () => {
   assert.equal(isSlackOAuthKind("slack_oauth"), true);

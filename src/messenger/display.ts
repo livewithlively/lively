@@ -2,11 +2,11 @@
 //  한 실행은 한 프로세스만 그린다(leaseRun). 메신저가 느리면 이 고리만 늦어지고, 실행 코어와 다른 대화는 그대로 돈다.
 import crypto from "node:crypto";
 import { logger } from "../log.js";
-import { MessengerError, type Controls, type OutMessage, type OutPlace } from "./adapter.js";
+import { MessengerError, type Controls, type MessengerAdapter, type OutMessage, type OutPlace } from "./adapter.js";
 import type { Installation } from "./installation.js";
 import * as store from "./store.js";
-import { ASKED_APPROVAL, ASKED_PRIVATELY, NOBODY_TO_ASK, TAKEN_BACK } from "./texts.js";
-import { afterFailure, applied, found, marked, NO_EDIT, plan, type Caps, type Pending, type Shown, type Step } from "./view.js";
+import { ASKED_APPROVAL, ASKED_PRIVATELY, ASKED_YOUR_APPROVAL, NOBODY_TO_ASK, TAKEN_BACK, WHERE_ASKED } from "./texts.js";
+import { afterFailure, applied, found, marked, NO_EDIT, plan, splitAnswers, type Caps, type Pending, type Shown, type Step } from "./view.js";
 
 const LEASE_S = 90;
 /** 이만큼 잇달아 안 되면 다리 상태에 남긴다. */
@@ -47,23 +47,31 @@ export async function draw(runId: string, d: DrawDeps): Promise<number | null> {
   return d.now() + 5_000;
 }
 
+/** 그릴 모습 — 답 글은 이 메신저가 제대로 그리게 다듬고, 끝 글은 진행 글 뒤로 사람이 쓴 글이 있으면(«중단» 이라고 쓴 글 · 추가 지시) 맨 아래에 새로 올린다. 표에는 받은 그대로 둔다. */
+async function dressed(r: store.RunRow, a: MessengerAdapter): Promise<store.RunRow> {
+  const f = r.finale, note = r.shown.note;
+  const below = f?.kind === "notice" && f.keep && note !== null && !r.shown.ended && await store.saidAfter(r, note.born ?? note.at);
+  return { ...r, view: { ...r.view, text: a.tidy(splitAnswers(r.view.text, r.view.ends ?? []), r.view.ended === null) }, finale: !f ? f : f.kind === "notice" ? { ...f, keep: f.keep && !below } : { ...f, text: a.tidy(f.text, false) } };
+}
+
 /** 한 걸음 — 모습과 보인 것을 견줘 할 일 하나를 한다. */
-async function once(r: store.RunRow, d: DrawDeps): Promise<Next> {
-  const settle = async (error: string | null): Promise<Next> => ((await store.settleRun(r, d.me, error)) ? "stop" : null);
-  if (r.endedAt !== null && !r.shown.done && d.now() - r.endedAt > GIVE_UP_MS) {
-    logger.warn({ install: r.install, run: r.runId, ended: r.view.ended }, "[messenger] 답을 기한 안에 보이지 못했다");
-    (await d.open(r.install).catch(() => null))?.problem(`답을 기한 안에 보이지 못했습니다(실행 ${r.runId}): ${r.error ?? "다리가 꺼져 있었습니다"}`);
+async function once(row: store.RunRow, d: DrawDeps): Promise<Next> {
+  const settle = async (error: string | null): Promise<Next> => ((await store.settleRun(row, d.me, error)) ? "stop" : null);
+  if (row.endedAt !== null && !row.shown.done && d.now() - row.endedAt > GIVE_UP_MS) {
+    logger.warn({ install: row.install, run: row.runId, ended: row.view.ended }, "[messenger] 답을 기한 안에 보이지 못했다");
+    (await d.open(row.install).catch(() => null))?.problem(`답을 기한 안에 보이지 못했습니다(실행 ${row.runId}): ${row.error ?? "다리가 꺼져 있었습니다"}`);
     return settle("기한 안에 보이지 못했습니다");
   }
   //  다리가 꺼져 있다 — 다시 켜면 이어서 보인다. 다리를 지우면 이 행도 함께 지워진다(forgetInstallation).
-  const inst = await d.open(r.install);
+  const inst = await d.open(row.install);
   if (!inst) return d.now() + OFF_RETRY_MS;
+  const r = await dressed(row, inst.adapter);
   const asks = await store.undrawnPrompts(r.runId);
   const own = inst.adapter.caps(), off = new Set(r.capsOff);
   const caps: Caps = { session: own.session && !off.has("session"), stop: own.stop && !off.has("session") && !off.has("stop"), stream: own.stream && !off.has("stream") };
   const priv = r.view.stage === "waiting" ? await store.privateAsk(r.runId) : null;
   const step = plan({
-    askedPrivately: priv === "approval" ? ASKED_APPROVAL : priv === "choice" ? ASKED_PRIVATELY : null, frozen: off.has(NO_EDIT),
+    askedPrivately: !priv ? null : priv.kind === "choice" ? ASKED_PRIVATELY : r.requester && priv.answerers.includes(r.requester) ? ASKED_YOUR_APPROVAL : ASKED_APPROVAL, frozen: off.has(NO_EDIT),
     view: r.view, shown: r.shown, caps, finale: r.finale, createdAt: r.createdAt, ahead: r.ahead, othersOpen: await store.othersOpen(r), promptsWaiting: asks.length > 0, now: d.now(), partMax: inst.adapter.partMax,
   });
   if (step.do === "settled") return settle(null);
@@ -158,7 +166,9 @@ async function drawPrompt(inst: Installation, r: store.RunRow, p: store.PromptRo
   if (!p.tried) await store.promptTrying(p.id);
   const past = (what: string): { mark: string; head: string; since: number } => ({ mark: markOf(r, what, 0), head: "", since: p.createdAt });
   if (p.private && p.answerers.length) {
-    //  본인에게만 묻는다 — 대화에는 «따로 물었다» 까지만 보인다(진행 글 · view.askedPrivately).
+    //  본인에게만 묻는다 — 대화에는 «따로 물었다» 까지만 보인다(진행 글 · view.askedPrivately). 1:1 에서는 어느 대화의 일인지 보이지 않으므로 부탁한 글로 가는 줄을 단다.
+    const from = r.scope !== "person" && r.sourceTs && posts.length < p.answerers.length ? await a.linkTo(at, r.sourceTs) : null;
+    if (from) m.fields = [...(m.fields ?? []), { name: WHERE_ASKED, value: `[열기](${from})` }];
     for (const who of p.answerers.slice(posts.length)) {
       const q = past(`ask:${p.id}:${who}`);
       posts.push((p.tried ? await inDirect(inst, who, q) : null) ?? await a.direct(who, { ...m, mark: q.mark }));

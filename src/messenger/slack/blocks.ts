@@ -2,7 +2,7 @@
 //  글은 표준 마크다운(markdown 블록 · markdown_text)으로 보낸다. 슬랙의 한 글 상한은 12,000자다(docs.slack.dev/reference/block-kit/blocks/markdown-block).
 import type { Controls, OutMessage } from "../adapter.js";
 import type { Signal, SignalPlace } from "../signal.js";
-import { escapeMrkdwn, quiet } from "./text.js";
+import { escapeMrkdwn, quiet, solidBold } from "./text.js";
 
 /** 우리 단추의 action_id 앞 글 — 이 앞 글이 없는 단추는 앱의 것이다(종전 경로로 넘긴다). */
 export const ACTION_PREFIX = "lvm:";
@@ -39,7 +39,7 @@ function controlBlocks(c: Controls): Array<Record<string, unknown>> {
 export function bodyText(m: OutMessage): string {
   const fields = (m.fields ?? []).map((f) => `**${cut(f.name, 40)}**: ${f.value}`).join("\n");
   const choice = m.controls?.kind === "choice" ? choiceText(m.controls) : "";
-  return quiet([m.text, fields, choice].filter((x) => x.trim()).join("\n\n"));
+  return solidBold(quiet([m.text, fields, choice].filter((x) => x.trim()).join("\n\n")));
 }
 
 /**

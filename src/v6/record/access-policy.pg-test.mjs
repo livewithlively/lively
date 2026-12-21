@@ -526,7 +526,7 @@ try {
   inW(W1, () => P.onApprovalRequested(async (id, a) => { heard.push([id, a.approvalId]); }));
   const viaTool = await mcp(recTok, "tools/call", { name: "access_request", arguments: { capability: "knowledge_get", resource: "knowledge:doc-u1", reason: "정리에 필요합니다" } });
   const shown = JSON.parse(viaTool.result?.content?.[0]?.text ?? "{}");
-  chk("R1 에이전트가 도구로 청하면 실행 코어가 듣고, 에이전트에게는 기다리라고 답한다", shown.effect === "approval_required" && heard.length === 1 && heard[0][0] === rec.id && heard[0][1] === shown.approval_id && /여기서 멈춘다/.test(shown.note), [viaTool.text, heard]);
+  chk("R1 에이전트가 도구로 청하면 실행 코어가 듣고, 에이전트에게는 기다리라고 답한다", shown.effect === "approval_required" && heard.length === 1 && heard[0][0] === rec.id && heard[0][1] === shown.approval_id && /여기서 이 턴을 마친다/.test(shown.note), [viaTool.text, heard]);
   const decided = [];
   access.onAccessDecided(async (id, a, out) => { decided.push([id, a, out.status]); });
   const inbox = await inW(W1, () => access.pendingFor("u1")), inboxU2 = await inW(W1, () => access.pendingFor("u2"));
