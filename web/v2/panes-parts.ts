@@ -29,7 +29,7 @@ import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세�
 import { tasksPart } from './panes-tasks.js';
 import { knDocPart, knowledgePart } from './panes-knowledge.js';   // #4443 지식은 그 칸 안에서 읽는다(오른쪽 시트 없음)
 import { ED_PATH_KEY, MACHINE_FILES, NOISE_RE, TRASH_DIR, VIEWER_MOVED_EVT, VIEWER_TO_EVT, WEB_OPEN_EVT, authHeaders, fileSortPref, kindOf, pnIcon, seedSessName, sessNameCache, sortFileItems, type FileItem } from './panes-kit.js';
-import { canStream, codeBlock, htmlFrame, markdownBody, mdImgFetch } from '../lib/file-preview.js';        // #4075 — 시안(HTML)은 공용 렌더러의 격리 프레임으로(자르지 않고 스크립트 허용)
+import { canStream, codeBlock, htmlFrame, markdownBody, mdImgFetch, tablePreview } from '../lib/file-preview.js';        // #4075 — 시안(HTML)은 공용 렌더러의 격리 프레임으로(자르지 않고 스크립트 허용)
 import { inlineHtmlAssets } from '../lib/html-assets.js';   // #5869
 import { sessFallbackPath, viewerFailText } from '../lib/sess-file-fallback.js';   // #5869
 import { attachFrameBridge, withScrollKeeper } from '../lib/frame-bridge.js'; // #4075 — 격리 프레임 안 문서의 저장·복사·내려받기를 셸이 대신한다 · #4523 보던 자리
@@ -1815,6 +1815,15 @@ function viewerPart(ctx: PartCtx): Part {
           //  #4582 — md 의 상대경로 그림(`![](img/a.png)`)은 이 파일 폴더 기준으로 같은 파일 API 로 받는다.
           imgFetch: mdImgFetch(p2, (p) => fetch(fileUrl(p), fetchOpts)),
         }, 'pn-md-body')), 'scale', () => 0);
+      } else if (/\.(csv|tsv)$/i.test(p2)) {
+        //  #6629 C2 — 표는 표로(원준 2026-12-20 «미리보기 이런 거 하나도 안 된다»). 종전엔 «월,매출,비용» 글자 그대로였다.
+        //   공용 렌더러(lib/file-preview tablePreview — 팀 공유 폴더 미리보기와 같은 것)가 머리줄 고정 · 긴 표는 «더 보기» 로 잇는다. 고치기는 원문 그대로(✎).
+        show(tablePreview(txt, /\.tsv$/i.test(p2) ? '\t' : ',', 'pn-ed-table'), 'scale', () => 0);
+      } else if (/\.json$/i.test(p2) && txt.length <= 2_000_000) {
+        //  #6629 C2 — 한 줄로 뭉친 JSON 은 들여 써서 보인다(보기만 — 고치기는 원문). 깨진 JSON 은 원문 그대로.
+        let pretty = txt;
+        try { pretty = JSON.stringify(JSON.parse(txt), null, 2); } catch (_) { pretty = txt; }
+        show(el('pre', { class: 'pn-ed-pre', text: pretty }), 'scale', () => 0);
       } else {
         //  #5480 — 40만 자에서 말없이 자르던 것을 걷었다. 100만 자까지는 종전 모양 그대로 통째로, 그보다 길면(수백 MB 로그)
         //   공용 글 상자가 100만 자씩 그리고 나머지를 «더 보기» 로 잇는다.
