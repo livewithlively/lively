@@ -36,6 +36,14 @@
 .up-prog-bar { height: 6px; border-radius: 999px; background: var(--bg-tint-2); overflow: hidden; }
 .up-prog-fill { height: 100%; width: 0; border-radius: 999px; background: var(--blue-fill); transition: width .12s linear; }
 .up-prog-cancel { flex-shrink: 0; }
+.dl-list {
+  position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 3000;
+  display: flex; flex-direction: column; gap: 8px; width: min(360px, 100vw - 32px);
+  max-height: 45vh; overflow: auto; border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(var(--shadow-ink), .12);
+}
+.dl-row.up-prog { flex-shrink: 0; margin: 0; background: var(--bg); color: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; }
+.dl-row progress { width: 100%; height: 8px; accent-color: var(--blue-fill); }
 /* '전체 보기' 팝업 — 넓은 모달 + 여러 행 그리드(횡스크롤 없이 다 보임). */
 .ov-box-wide { max-width: 920px; }
 /* '전체 보기' — 깔끔한 파일 목록(행 호버 시 아이콘 액션). */

@@ -1926,7 +1926,7 @@ function viewerPart(ctx: PartCtx): Part {
         show(vd, 'px', () => vd.videoWidth || 0);
         vd.addEventListener('loadedmetadata', () => { if (shown && shown.node === vd) zoom.apply(); });
       } else {
-        show(el('iframe', { class: 'pn-ed-pv full', src: u + '#toolbar=1&view=FitH' }), 'scale', () => PDF_BASE);
+        show(el('iframe', { class: 'pn-ed-pv full', src: u + '#toolbar=0&view=FitH' }), 'scale', () => PDF_BASE);
       }
       return;
     }

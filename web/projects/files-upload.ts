@@ -4,17 +4,73 @@
 //  순수 잎 — UpItem/UpResult 계약도 여기 산다.
 import { TOKEN_KEY, api, el, toast } from '../core.js';
 import { pjvPopover } from './popover.js';
+import { fmtSize } from './files-format.js';
 
-async function authDownload(url, filename) {
-  const token = localStorage.getItem(TOKEN_KEY);
-  let res: any;
-  try { res = await fetch(url, { headers: token ? { Authorization: 'Bearer ' + token } : {} }); }
-  catch (e) { toast('다운로드 실패 — ' + e.message, true); return; }
-  if (!res.ok) { toast('다운로드 실패 (' + res.status + ')', true); return; }
-  const blob = await res.blob();
-  const a = el('a', { href: URL.createObjectURL(blob), download: filename || 'download' });
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+// 목록과 미리보기가 같은 파일을 요청할 수 있다. 파일명은 다른 폴더에서도 같을 수 있다.
+const downloading = new Set<string>();
+
+async function authDownload(url: string, filename: string): Promise<void> {
+  const key = new URL(url, document.baseURI);
+  key.searchParams.sort();
+  if (downloading.has(key.href)) return;
+  const ctrl = new AbortController();
+  const name = filename || 'download';
+  const status = el('span', { role: 'status', text: '다운로드를 준비하고 있어요.' });
+  const bar = el('progress', { 'aria-label': name + ' 다운로드' }) as HTMLProgressElement;
+  const row = el('div', { class: 'up-prog dl-row' },
+    el('div', { class: 'up-prog-main' },
+      el('span', { class: 'up-prog-label', text: name, title: name }), status, bar),
+    el('button', { type: 'button', class: 'btn btn-ghost btn-sm up-prog-cancel',
+      text: '취소', 'aria-label': name + ' 다운로드 취소', onclick: () => ctrl.abort() }));
+  const list = document.querySelector('.dl-list') || el('div', { class: 'dl-list' });
+  if (!list.isConnected) document.body.append(list);
+  list.prepend(row);
+  downloading.add(key.href);
+  try {
+    const token = localStorage.getItem(TOKEN_KEY);
+    const res = await fetch(url, {
+      headers: token ? { Authorization: 'Bearer ' + token } : {}, signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error('서버 응답 ' + res.status);
+    // fetch가 압축을 푼 뒤의 바이트를 센다. 압축된 응답의 Content-Length는 쓸 수 없다.
+    const total = Number(res.headers.get('X-File-Size')) ||
+      (res.headers.has('Content-Encoding') ? 0 : Number(res.headers.get('Content-Length')));
+    let received = 0;
+    let last = -Infinity;
+    status.textContent = '파일을 받고 있어요.';
+    const stream = res.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, sink) {
+        sink.enqueue(chunk);
+        received += chunk.byteLength;
+        const now = performance.now();
+        if (now - last < 100 && received !== total) return;
+        last = now;
+        if (total > 0 && received <= total) {
+          bar.max = total;
+          bar.value = received;
+          status.textContent = Math.floor(received / total * 100) + '% · ' + fmtSize(received) + ' / ' + fmtSize(total);
+        } else {
+          bar.removeAttribute('value');
+          status.textContent = fmtSize(received) + ' 받았어요.';
+        }
+      },
+    }));
+    const blob = stream
+      ? await new Response(stream, { headers: { 'Content-Type': res.headers.get('Content-Type') || '' } }).blob()
+      : await res.blob();
+    if (ctrl.signal.aborted) return;
+    if (total > 0 && blob.size !== total) throw new Error('파일 크기가 달라졌어요. 다시 시도해 주세요.');
+    const href = URL.createObjectURL(blob);
+    const a = el('a', { href, download: name });
+    document.body.append(a);
+    try { a.click(); } finally { a.remove(); setTimeout(() => URL.revokeObjectURL(href), 60_000); }
+  } catch (e) {
+    if (!ctrl.signal.aborted) toast('다운로드에 실패했어요. ' + e.message, true);
+  } finally {
+    downloading.delete(key.href);
+    row.remove();
+    if (!list.childElementCount) list.remove();
+  }
 }
 
 // 업로드 취소(#797) — 취소는 어느 경로로 끊었든 name==='AbortError' 하나로 알아본다(XHR·fetch·루프 공통).
