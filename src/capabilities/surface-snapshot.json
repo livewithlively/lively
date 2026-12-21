@@ -4226,6 +4226,14 @@
   "input_hash": "b6f9caef520909c3"
  },
  {
+  "name": "session_move",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [],
+  "input_hash": "d25f2100849469c1"
+ },
+ {
   "name": "session_resources",
   "scope": "memory",
   "mcp": true,

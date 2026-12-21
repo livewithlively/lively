@@ -318,7 +318,7 @@ export function toolGroupOf(name: string): string {
  */
 const AGENT_TOOL_FAMILIES: readonly string[] = ["knowledge_", "source_", "project_", "task_", "board_", "activity_", "repo_", "team_", "file_", "nas_", "category_"];
 //  bridge_post — 바깥 앱에 쓰기(#5827 2단계). 손발로 골라도 그 에이전트의 쓰기 범위(agent.writes) 밖에는 쓰지 못한다.
-const AGENT_TOOL_SINGLES: ReadonlySet<string> = new Set(["db_query", "db_schema", "db_sources", "whoami", "context_overview", "debt_list", "list_unmapped", "bridge_post", "session_resources"]);
+const AGENT_TOOL_SINGLES: ReadonlySet<string> = new Set(["db_query", "db_schema", "db_sources", "whoami", "context_overview", "debt_list", "list_unmapped", "bridge_post", "session_move", "session_resources"]);
 const AGENT_TOOL_DENY: readonly RegExp[] = [
   /(_delete|_purge|_trash|_restore|_remove)(_v6)?$/,
   /^project_(set_access|set_members|list_set_members|list_set_teams|list_set_settings|list_delete|folder_delete)(_v6)?$/,

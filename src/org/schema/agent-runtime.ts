@@ -4,6 +4,34 @@
 import type { Pool } from "pg";
 
 export async function initAgentRuntime(pool: Pool): Promise<void> {
+  // #6686. 실행 위치를 바꿔도 같은 대화와 실행을 유지한다. payload에는 체크포인트 위치만 보관한다.
+  // 한 실행은 한 계획만 진행 중일 수 있다. 실행 번호가 같은 다른 워크스페이스는 tenant_id가 가른다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_execution_transfer (
+      id BIGSERIAL PRIMARY KEY,
+      move_id TEXT NOT NULL UNIQUE,
+      run_ref TEXT NOT NULL,
+      from_attempt TEXT NOT NULL,
+      to_attempt TEXT NOT NULL,
+      stage TEXT NOT NULL CHECK (stage IN ('reserved','fenced','stopped','starting','running','aborted')),
+      payload JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (run_ref, to_attempt));
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_execution_transfer_run_idx ON org_execution_transfer(run_ref, id DESC)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_execution_transfer_pending_idx ON org_execution_transfer(updated_at) WHERE stage NOT IN ('running','aborted')`);
+
+  // 전송·쓰기 시작 전에 번호를 점유한다. 결과가 불명확한 채 프로세스가 죽으면 재시도하지 않고 보류한다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_execution_effect (
+      id BIGSERIAL PRIMARY KEY,
+      run_ref TEXT NOT NULL,
+      op BIGINT NOT NULL,
+      attempt TEXT NOT NULL,
+      done_at TIMESTAMPTZ,
+      UNIQUE (run_ref, op));
+  `);
+
   // ── 대화 — 메신저의 자리 하나(DM · 스레드)와 내부 번호를 잇는다. 이 행의 잠금이 그 대화의 모든 상태 바꾸기를 한 줄로 세운다.
   //  installation_id · conversation_key 는 메신저 모듈이 정한 글이고 여기서는 뜻을 풀지 않는다.
   //  deliver_lease — 사건을 내보내는 쪽이 하나만 되게 하는 임대(두 게이트웨이가 함께 돌아도 차례가 지켜진다).

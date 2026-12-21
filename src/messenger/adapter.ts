@@ -6,7 +6,8 @@ import type { Caps, SessionStatus } from "./view.js";
 export type Controls =
   | { kind: "stop"; token: string }
   | { kind: "choice"; token: string; options: Array<{ label: string; description?: string }>; multiple: boolean; allowText: boolean }
-  | { kind: "approval"; token: string; options: Array<{ label: string; tone: "yes" | "no" }> };
+  /** tone — yes 허락 · no 거절 · risky 되돌리기 어려운 일을 한다 · back 그만둔다 */
+  | { kind: "approval"; token: string; options: Array<{ label: string; tone: "yes" | "no" | "risky" | "back" }> };
 
 /** 보낼 글 하나 — 표준 마크다운. fields 는 «이름 · 값» 줄(승인 내용). */
 export interface OutMessage {

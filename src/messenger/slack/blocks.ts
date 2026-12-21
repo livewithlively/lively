@@ -27,7 +27,7 @@ function choiceText(c: Extract<Controls, { kind: "choice" }>): string {
 }
 function controlBlocks(c: Controls): Array<Record<string, unknown>> {
   if (c.kind === "stop") return actions([button(c.token, "stop", "중단")]);
-  if (c.kind === "approval") return actions(c.options.map((o, n) => button(c.token, `pick:${n}`, o.label, o.tone === "no" ? "danger" : n === 0 ? "primary" : undefined)));
+  if (c.kind === "approval") return actions(c.options.map((o, n) => button(c.token, `pick:${n}`, o.label, o.tone === "no" || o.tone === "risky" ? "danger" : o.tone === "yes" && n === 0 ? "primary" : undefined)));
   if (!c.multiple) return actions(c.options.map((o, n) => button(c.token, `pick:${n}`, `${n + 1}. ${o.label}`)));
   if (c.options.length > CHECKBOX_MAX) return [];
   return actions([
@@ -42,6 +42,9 @@ export function bodyText(m: OutMessage): string {
   return solidBold(quiet([m.text, fields, choice].filter((x) => x.trim()).join("\n\n")));
 }
 
+/** 알림에 쓸 맨글 — 블록이 있는 글의 알림(휴대폰 · 화면 읽기)은 마크다운을 풀지 않아 별표와 주소가 그대로 보인다. */
+const unmarked = (md: string): string => md.replace(/(?<!\\)\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/\*\*|~~|\u2060/g, "").replace(/\\([!-/:-@[-`{-~])/g, "$1");
+
 /**
  * 보낼 칸. 단추가 있거나 나중에 단추를 뗄 글(rich)은 블록으로, 답 글은 markdown_text 하나로 보낸다. 고칠 때도 같은 꼴로 보내야 슬랙이 앞 블록을 남기지 않는다.
  *  text 는 알림과 화면 읽기에 쓰는 글이다.
@@ -51,7 +54,7 @@ export function messageArgs(m: OutMessage, rich: boolean): Record<string, unknow
   if (!rich && !m.controls) return { markdown_text: text };
   const people = (m.call?.people ?? []).filter((id) => /^[UW][A-Z0-9]{1,30}$/.test(id)).slice(0, 10);
   return {
-    text: cut(text, 2000),
+    text: cut(escapeMrkdwn(unmarked(text)), 2000),
     blocks: [
       { type: "markdown", text },
       ...(people.length ? [{ type: "context", elements: [{ type: "mrkdwn", text: `${escapeMrkdwn(m.call!.label)}: ${people.map((id) => `<@${id}>`).join(" ")}` }] }] : []),
