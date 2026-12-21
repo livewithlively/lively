@@ -11,7 +11,6 @@ import { requireAppTool, requireMcpTool } from "../apps/principal.js";
 import { capAllowed, capDenialText } from "./cap-permission.js";
 import { isAdmin } from "./principal.js";
 import { parseBody } from "./parse-body.js";
-import { applySoftCaps, SOFT_CAPS, softCapHint } from "./soft-cap.js";
 
 const RUNTIME_STATE: Record<string, string> = { queued: "queued", starting: "queued", running: "running", resuming: "running", waiting: "waiting", done: "done", failed: "failed", cancelled: "cancelled" };
 
@@ -56,9 +55,8 @@ function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
 
 const REF = z.string().min(3).max(200).describe("실행 번호 — run_list 가 준 «길:번호» 그대로(예 ai:12 · node:7 · conversation:r3 · session:box-…)");
 const startInput = {
-  to: z.string().max(200).describe("맡길 곳 — agent(워크스페이스의 기본 에이전트) · agent:<key> · node(빈 노드) · node:<노드 id> · schedule:<정기 업무 id>(지금 한 번) · session:<세션 id>(그 세션에 말하기)"),
-  prompt: z.string().max(100_000).optional().describe("할 일 — schedule 은 적어 둔 지시로 돌아 주지 않는다"),
-  label: z.string().optional().describe(`짧은 이름(에이전트에 맡길 때). ${softCapHint(SOFT_CAPS.run_start!.label!)}`),
+  to: z.string().max(200).describe("맡길 곳 — agent(워크스페이스의 기본 에이전트를 지금 깨운다) · agent:<key> · node(빈 노드) · node:<노드 id> · schedule:<정기 업무 id>(지금 한 번) · session:<세션 id>(그 세션에 말하기)"),
+  prompt: z.string().max(100_000).optional().describe("할 일 — node · session 에만 준다. 에이전트는 깨어나 스스로 정하고, 정기 업무는 적어 둔 지시로 돈다"),
 };
 const sayInput = { ref: REF, text: z.string().min(1).max(100_000).describe("보낼 말") };
 const refInput = { ref: REF };
@@ -81,10 +79,10 @@ export const runsCapabilities: Capability[] = [{
   handler: async (i: any, user: LivelyUser, ctx) => getRun(i.ref, depsFor(user, ctx)),
 }, {
   name: "run_start", title: "일 맡기기",
-  description: "에이전트 · 노드 · 정기 업무 · 내 세션 가운데 한 곳에 일을 맡긴다. 돌아오는 것은 «받았다» 까지다 — state 가 queued · running · delivered 이고, 끝났는지는 run_get 으로 본다.",
+  description: "노드 · 정기 업무 · 내 세션 가운데 한 곳에 일을 맡기거나 에이전트를 깨운다(에이전트는 사람이 화면에서만 · 그 책임자나 관리자만). 돌아오는 것은 «받았다» 까지다 — state 가 queued · running · delivered 이고, 끝났는지는 run_get 으로 본다.",
   scope: null, mutates: true, input: startInput,
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/runs"], parse: parseBody(startInput) }] },
-  handler: async (i: any, user: LivelyUser, ctx) => { const capped = applySoftCaps("run_start", i, SOFT_CAPS.run_start!); return { ...(await startRun(i, depsFor(user, ctx))), ...capped }; },
+  handler: async (i: any, user: LivelyUser, ctx) => startRun(i, depsFor(user, ctx)),
 }, {
   name: "run_say", title: "도는 실행에 말 보태기",
   description: "도는 실행에 말을 보탠다. 지금은 내 세션만 받는다 — 그 밖의 길은 can.say 의 까닭을 그대로 돌려준다(메신저에서 맡긴 일은 그 대화에서 이어 말한다).",

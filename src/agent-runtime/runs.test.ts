@@ -83,10 +83,12 @@ await t("Y1 말 보태기 — 세션에 넣은 것은 «전했다» 까지 · �
   assert.equal((await err(sayToRun("session:box-a-1", "  ", w.d))).status, 400); assert.equal((await err(sayToRun("session:box-a-1", "x", world({ sessions: [S({ agentState: "exited" })] }).d))).status, 409);
   assert.equal((await err(sayToRun("session:box-a-9", "x", w.d))).status, 404); assert.equal(w.did.length, 1);
 });
-await t("T1 에이전트에 맡기기 — 고르지 않으면 기본 에이전트, 없으면 시작하지 않는다", async () => {
-  const made = { app_ai_run: { id: 5, status: "queued" } }; const a = world({ replies: made }); assert.equal((await startRun({ to: "agent", prompt: "정리" }, a.d)).state, "queued"); assert.equal(a.calls[0]![1].agent_key, "liv");
-  const b = world({ replies: made }); await startRun({ to: "agent:raon", prompt: "정리", label: "이름" }, b.d); assert.deepEqual([b.calls[0]![1].agent_key, b.calls[0]![1].label], ["raon", "이름"]);
-  const c = world({ agent: null }); assert.equal((await err(startRun({ to: "agent", prompt: "정리" }, c.d))).status, 409); assert.equal((await err(startRun({ to: "agent" }, a.d))).status, 400); assert.equal(c.calls.length, 0);
+await t("T1 에이전트 깨우기 — 고르지 않으면 기본 에이전트, 없으면 시작하지 않는다 · 할 일은 받지 않는다", async () => {
+  const made = { agent_run_now: { run: { id: 5, status: "queued", label: "리브 · 지금 깨움" }, agent: "liv", routine: null } }; const a = world({ replies: made }), r = await startRun({ to: "agent" }, a.d);
+  assert.deepEqual([r.ref, r.state, r.kind, r.title], ["ai:5", "queued", "agent", "리브 · 지금 깨움"]); assert.deepEqual(a.calls, [["agent_run_now", { agent: "liv" }]]);
+  const b = world({ replies: made }); await startRun({ to: "agent:raon" }, b.d); assert.deepEqual(b.calls[0]![1], { agent: "raon" });
+  const c = world({ agent: null }); assert.equal((await err(startRun({ to: "agent" }, c.d))).status, 409); assert.equal((await err(startRun({ to: "agent:raon", prompt: "정리" }, c.d))).status, 400); assert.equal(c.calls.length, 0);
+  assert.equal((await err(startRun({ to: "node" }, c.d))).status, 400); assert.equal((await err(startRun({ to: "session:box-a-1" }, c.d))).status, 400);
 });
 await t("T2 노드에 맡기기 — 자리가 없으면 거절, 줄을 섰으면 대기 중", async () => {
   const no = await err(startRun({ to: "node", prompt: "빌드" }, world({ replies: { delegate_run: { no_capacity: true, reason: "노드 없음" } } }).d)); assert.equal(no.status, 409); assert.ok(no.message.includes("노드 없음"));

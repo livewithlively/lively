@@ -8,7 +8,7 @@ const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { registry } = await import(`${DIST}/capabilities/index.js`);
 const X = await import(`${DIST}/agent-runtime/examples.js`);
 const ports = await import(`${DIST}/agent-runtime/ports.js`);
-const J = JSON.stringify, P = "__runs_pg_";
+const J = JSON.stringify, P = "__runs_pg_", AG = "runs-pg-ag";
 let pass = 0, fail = 0;
 const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : J(why)}`); } };
 const sql = async (s, a = []) => (await itemsPool.query(s, a)).rows;
@@ -18,7 +18,7 @@ const alice = U("alice"), bob = U("bob"), admin = U("admin", ["admin", "memory",
 const run = (name, input, user) => registry.get(name).handler(input, user, { source: "mcp" });
 const clean = async () => {
   await sql(`DELETE FROM org_app_ai_run WHERE requester LIKE '${P}%'`); await sql(`DELETE FROM org_agent_job WHERE requester LIKE '${P}%'`); await sql(`DELETE FROM org_task WHERE requester LIKE '${P}%'`); await sql(`DELETE FROM org_app_job WHERE requester LIKE '${P}%'`);
-  await sql(`DELETE FROM org_agent_run WHERE conversation_id IN (SELECT id FROM org_agent_conversation WHERE installation_id LIKE '${P}%')`); await sql(`DELETE FROM org_agent_conversation WHERE installation_id LIKE '${P}%'`); await sql(`DELETE FROM org_agent_inbound WHERE installation_id LIKE '${P}%'`); await sql(`DELETE FROM agent WHERE key LIKE '${P}%'`);
+  await sql(`DELETE FROM org_agent_run WHERE conversation_id IN (SELECT id FROM org_agent_conversation WHERE installation_id LIKE '${P}%')`); await sql(`DELETE FROM org_agent_conversation WHERE installation_id LIKE '${P}%'`); await sql(`DELETE FROM org_agent_inbound WHERE installation_id LIKE '${P}%'`); await sql(`DELETE FROM agent WHERE key = '${AG}'`);
 };
 try {
   await clean();
@@ -31,10 +31,10 @@ try {
   const task = (who, o = {}) => id(`INSERT INTO org_task(requester, prompt, status, exec_profile) VALUES ($1,$2,$3,$4)`, [who, o.prompt ?? "빌드\n비밀 자세히", o.status ?? "queued", o.profile ?? null]);
   const t1 = await task(alice.userId), tAct = await task(alice.userId, { prompt: "디스크 정리", profile: "action" }), tBob = await task(bob.userId, { prompt: "밥의 빌드" });
   const aj = await id(`INSERT INTO org_app_job(app_id, status, requester, variant, alias, function_name, lambda_version, route, body, timeout_s, label) VALUES ('crm','queued',$1,'pub','pub','f','1','/api/jobs/x','{}',60,'회의 전사')`, [alice.userId]);
-  await sql(`INSERT INTO agent(key, name, sponsor_member, created_by) VALUES ($1,'시험',$2,$2)`, [`${P}ag`, bob.userId]);
+  await sql(`INSERT INTO agent(key, name, sponsor_member, created_by) VALUES ($1,'시험',$2,$2)`, [AG, bob.userId]);
   const inst = `${P}inst`, conv = await id(`INSERT INTO org_agent_conversation(system, installation_id, conversation_key, audience) VALUES ('slack',$1,'k',$2::jsonb)`, [inst, J(X.C1 ?? X.D1)]);
   const actor = (m, assurance) => ({ system: "slack", externalId: `S-${m}`, kind: "person", memberId: m, standing: "member", assurance });
-  const talk = async (m, assurance, prompt) => { const a = actor(m, assurance); return id(`INSERT INTO org_agent_run(conversation_id, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, state, result_text) VALUES ($1,$2::jsonb,$3,$4,'shared',$5::jsonb,$6,$7,'waiting','중간 비밀')`, [conv, J({ actor: a, trigger: "message", createdBy: null, appId: null }), `slack:${a.externalId}`, m, J(X.D1), `${P}ag`, prompt]); };
+  const talk = async (m, assurance, prompt) => { const a = actor(m, assurance); return id(`INSERT INTO org_agent_run(conversation_id, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, state, result_text) VALUES ($1,$2::jsonb,$3,$4,'shared',$5::jsonb,$6,$7,'waiting','중간 비밀')`, [conv, J({ actor: a, trigger: "message", createdBy: null, appId: null }), `slack:${a.externalId}`, m, J(X.D1), AG, prompt]); };
   const r1 = await talk(alice.userId, "proven", "합계 내 줘"), r2 = await talk(alice.userId, "matched", "이메일만 맞은 사람의 비밀");
   const refs = (r) => r.runs.map((x) => x.ref);
 
@@ -63,6 +63,10 @@ try {
   const capped = { ...alice, toolCeiling: ["run_start", "run_cancel", "run_list", "app_ai_runs"] }, viaStart = await errOf(run("run_start", { to: "node", prompt: "몰래 맡기기" }, capped)), seen = await run("run_list", { limit: 100 }, capped);
   chk("W10 금지로 배정한 도구 · 상한 밖의 도구에는 run_start · run_cancel 로도 닿지 못한다", barred?.status === 403 && barred.code === "tool_forbidden" && direct2 === null && viaStart?.status === 403 && (await sql(`SELECT status FROM org_task WHERE id=$1`, [t3]))[0].status === "queued" && (await sql(`SELECT count(*)::int AS n FROM org_task WHERE prompt='몰래 맡기기'`))[0].n === 0
     && refs(seen).includes(`ai:${aiOpen}`) && !!seen.unavailable.node && !refs(seen).some((x) => x.startsWith("node:")), { barred, direct2, viaStart, un: seen.unavailable }); await rule(null);
+  //  에이전트 깨우기는 그 기능의 규칙 그대로다 — 세션의 AI 는 못 하고, 화면에서도 책임자나 관리자만. 책임자는 접수까지 닿는다(이 시험 DB 에는 「에이전트」 앱이 없어 거기서 멈춘다).
+  const { setAgentRecordEnabled, agentRecordEnabled } = await import(`${DIST}/v6/record/enabled.js`), was = await agentRecordEnabled(); await setAgentRecordEnabled(true, admin.userId, "pgt");
+  const wake = (user, source) => errOf(registry.get("run_start").handler({ to: `agent:${AG}` }, { ...user, tokenSource: "session" }, { source })), byAi = await wake(bob, "mcp"), byOther = await wake(U("carol"), "web"), bySponsor2 = await wake(bob, "web"); if (!was) await setAgentRecordEnabled(false, admin.userId, "pgt");
+  chk("W11 에이전트 깨우기 — 세션의 AI · 남은 못 하고, 책임자는 화면에서 접수까지 닿는다", byAi?.code === "human_only" && byOther?.code === "not_sponsor" && ![400, 403].includes(bySponsor2?.status) && bySponsor2?.code !== "agent_run_not_here", { byAi, byOther, bySponsor2 });
   const app = await errOf(run("run_list", {}, { ...alice, appId: "crm" })); chk("W9 앱의 자격으로는 쓰지 않는다", app?.status === 403 && app.code === "person_only", app);
 } catch (e) { fail++; console.error("FAIL (예외)", e?.stack ?? e); }
 finally { ports.resetPortsForTest(); await clean().catch((e) => console.error(String(e))); await itemsPool.end().catch(() => {}); }
