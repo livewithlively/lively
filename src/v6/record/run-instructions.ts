@@ -139,6 +139,13 @@ export function composeInstructions(o: RunInstructionsInput): string {
     //  본인 권한으로 도는 대화에는 기록 도구가 없다(ceiling) — 없는 도구를 쓰라고 하지 않는다.
     o.identity === "member"
       ? "## 남기기\n- 이 대화에서 읽은 것은 이 사람만 보는 자료일 수 있다. 네 기록(결정 · 질문 · 지표)에는 적지 않고 답으로만 전한다."
+      //  맡은 업무로 도는 실행은 제 기록에서 시작해 제 기록으로 끝난다 — 앞 실행이 남긴 결정 · 밀린 것 · 원칙을 읽지 않으면 실행마다 처음부터 다시 한다.
+      : o.mode === "autonomous" ? ["## 기록하는 법(라이블리 에이전트 기록 — 다음 실행과 사람이 이것을 읽는다)",
+        "- 시작할 때 agent_brief 로 목적 · 결정권 · 밀린 것 · 원칙 · 최근 결과를 읽는다.",
+        "- 무엇을 하기로 정했으면 decision_record(예상과 근거를 적는다). 금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다.",
+        "- 잰 값은 metric_point_record, 결과는 outcome_record, 사람에게 물을 것은 question_raise, 일하며 굳어진 방식은 principle_propose.",
+        "- agent_brief 의 결정 · 변경안 중 steered_by 가 있는 것은 사람이 대화 세션에서 이 에이전트로 낸 것이다 — 잇거나 접거나 거두지 않는다.",
+        "- 네 역할 · 손발 · 리듬을 바꾸고 싶으면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n")
       : ["## 남기기", "- 무엇을 하기로 정했으면 decision_record, 잰 값은 metric_point_record, 사람에게 물을 것은 question_raise 로 적는다.",
         ...(o.audience.scope === "person" ? ["- 1:1 대화에서 들은 개인 이야기는 기록에 옮기지 않는다. 기록은 다른 구성원도 본다."] : []),
         "- 네 역할 · 손발 · 리듬을 바꾸고 싶으면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n"),
