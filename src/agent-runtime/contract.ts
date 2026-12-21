@@ -219,7 +219,7 @@ export interface OutboundPayloads {
     choices: ApprovalChoice[]; approvers: ActorRef[]; answerBy: string | null;
     /** private 면 승인자에게만 보이게 묻는다. 대화에는 «승인을 기다린다» 까지만 보인다. */
     delivery: "thread" | "private";
-  };
+  } & AskWords;
   /**
    * text 는 언제나 답 전체다. answers 는 답이 둘 이상일 때 그것을 차례대로 나눈 것이다(도는 중에 말을 보태면 답이 하나 더 생긴다 · 빈 줄로 이으면 text). visibleTo 는 이 답을 볼 수 있는 범위다 — 보통 대화의 자리와 같고, 개인 자료를 읽은 실행이면 더 좁다.
    *  대화의 자리보다 좁으면 그 사람에게만 보내고, 원래 자리에는 «본인에게 보냈다» 까지만 보인다.
@@ -325,8 +325,17 @@ export type PolicyResult = { ok: true; policy: RunPolicy } | { ok: false; code: 
 
 /** reason = 에이전트가 적은 «왜 필요한가». 승인 화면에 그대로 나간다. */
 export interface AuthorizeInput { runId: string; actorRef: ActorRef; capability: string; resource: string; audience: Audience; reason?: string }
+/**
+ * 묻는 카드의 모양(모두 없어도 되는 칸이다) — 일 하나를 «지우기 · 취소» 처럼 그 일의 말로 확인받을 때 쓴다. 없거나 모르면 종전의 모양으로 묻는다: 고른 값(choice)은 같다.
+ *  detail   제목 아래 덧붙이는 한두 문장(ASK_DETAIL_MAX 자까지). 자료와 사람의 이름이 섞이므로 그리는 쪽이 글자를 풀어 쓴다.
+ *  labels   단추 글자(ASK_LABEL_MAX 자까지).
+ *  confirm  되돌리기 어려운 일 하나를 본인에게 확인받는 카드다 — 단추로만 답을 받는다(단추 글자를 대화에 쓴 것은 답이 아니다). 하는 쪽 단추가 조심할 쪽이다.
+ */
+export interface AskWords { detail?: string; labels?: Partial<Record<ApprovalChoice, string>>; confirm?: true }
+export const ASK_DETAIL_MAX = 400;
+export const ASK_LABEL_MAX = 20;
 /** 사람에게 물어야 할 승인 하나. */
-export interface ApprovalAsk {
+export interface ApprovalAsk extends AskWords {
   approvalId: string;
   title: string; reason: string; resource: string; audienceText: string;
   choices: ApprovalChoice[]; approvers: ActorRef[]; expiresAt: string;

@@ -367,11 +367,11 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         return end({ status: "stale", ...ids, message: "이미 지난 승인 요청이에요" });
       }
       if (outcome === "expired") {
-        await resumeWith(c, now, "approval", approvalAnswerText(String(wait.ask.title ?? ""), "deny"));
+        await resumeWith(c, now, "approval", approvalAnswerText(String(wait.ask.title ?? ""), "deny", wait.ask.confirm === true));
         return end({ status: "stale", ...ids, message: verdict.status === "expired" ? verdict.message : "기한이 지났어요" });
       }
       if (outcome !== "deny" && outcome !== "already") await st.countApproval(c, run.id);
-      await resumeWith(c, now, "approval", approvalAnswerText(String(wait.ask.title ?? ""), outcome));
+      await resumeWith(c, now, "approval", approvalAnswerText(String(wait.ask.title ?? ""), outcome, wait.ask.confirm === true));
       return end({ status: "recorded", ...ids });
     });
     push(conv.id);
@@ -651,7 +651,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       const run = await st.getRun(c, w.run_id);
       if (!run || run.ended_at || run.cancel_requested_at) return;
       if (outcome !== "deny" && outcome !== "expired") await st.countApproval(c, run.id);
-      await resumeWith(c, run, "approval", approvalAnswerText(String(w.ask.title ?? ""), outcome === "expired" ? "deny" : outcome));
+      await resumeWith(c, run, "approval", approvalAnswerText(String(w.ask.title ?? ""), outcome === "expired" ? "deny" : outcome, w.ask.confirm === true && outcome !== "expired"));
     });
     push(run0.conversation_id);
   }

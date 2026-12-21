@@ -69,6 +69,15 @@ test("보낼 칸 — 답은 마크다운 하나, 단추가 붙었다 떨어지�
   assert.ok(((one.blocks as Array<{ elements?: Array<{ text: { text: string } }> }>)[1]!.elements![0]!.text.text).length <= 75);
 });
 
+test("승인 단추의 색 — 되돌리기 어려운 일은 빨강이 «하기» 쪽이다 · 알림에는 꾸밈 글자가 보이지 않는다", () => {
+  const styles = (options: Array<{ label: string; tone: "yes" | "no" | "risky" | "back" }>): unknown => (messageArgs({ text: "?", controls: { kind: "approval", token: TOKEN, options } }, true).blocks as Array<{ elements?: Array<{ style?: string; text: { text: string } }> }>)[1]!.elements!.map((e) => [e.text.text, e.style]);
+  assert.deepEqual(styles([{ label: "이번만 허용", tone: "yes" }, { label: "계속 허용", tone: "yes" }, { label: "거절", tone: "no" }]), [["이번만 허용", "primary"], ["계속 허용", undefined], ["거절", "danger"]]);
+  assert.deepEqual(styles([{ label: "지우기", tone: "risky" }, { label: "취소", tone: "back" }]), [["지우기", "danger"], ["취소", undefined]]);
+  const a = messageArgs({ text: "**지식 «a\\*b (초안)»를 지울까요?**", fields: [{ name: "부탁한 글", value: "[열기](https://t.slack.com/archives/C1/p1)" }] }, true) as { text: string; blocks: Array<{ text: string }> };
+  assert.equal(a.text, "지식 «a*b (초안)»를 지울까요? 부탁한 글: 열기"); assert.ok(a.blocks[0]!.text.startsWith("**지식 «a\\*b") && a.blocks[0]!.text.includes("(https://t.slack.com/"));
+  assert.equal((messageArgs({ text: "1 < 2 & \\[글\\](x)" }, true) as { text: string }).text, "1 &lt; 2 &amp; [글](x)");
+});
+
 test("누름 — 우리 단추만 · 몇 번째인지만 읽는다", () => {
   const press = (action: Record<string, unknown>, more: Record<string, unknown> = {}): ReturnType<typeof readPress> => readPress({ type: "block_actions", actions: [action], ...more }, PLACE, "U1");
   assert.equal(press({ action_id: "ok", value: TOKEN }), null, "앱의 단추");

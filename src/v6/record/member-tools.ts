@@ -3,10 +3,11 @@
 //
 //   사람의 기본    새로 들어온 구성원의 역할(DEFAULT_MEMBER_ROLE)로 되는 도구. 워크스페이스가 끈 도구와 «사람 전체» 에게 금지하거나 꺼 둔 도구는 기본이 아니다.
 //   그 가운데     에이전트가 가질 수 있는 것만(agent-run.agentToolAllowed). 사람의 AI 는 지우기 · 공개범위 · 워크스페이스 설정 같은 일을 할 때 그 자리에서 사람이 확인하지만,
-//                 메신저의 에이전트는 확인 없이 바로 한다. 본인의 계정 · 브라우저 · 작업 세션이 있어야 되는 것도 뺀다.
+//                 메신저의 에이전트는 확인 없이 바로 한다. 그 가운데 지우기와 누가 보는지 바꾸기는 본인과의 1:1 대화에서 확인 단추를 누른 것만 한다(confirm-tools). 본인의 계정 · 브라우저 · 작업 세션이 있어야 되는 것도 뺀다.
 //                 가질 수는 있어도 저절로 주지 않는 것(NOT_BY_DEFAULT)은 책임자가 손발에서 고르거나 그때 청해서 쓴다.
 //   바깥 앱       워크스페이스의 공용 자격으로 읽는 것만. 그 사람의 계정으로 되는 것은 본인에게 청한다(access.ts personal).
 //   맡긴 사람     저보다 넓은 권한을 에이전트를 시켜 얻지 못하게, 맡긴 사람이 할 수 있는 만큼만 준다. 구성원으로 확인되지 않은 사람이 맡긴 일에는 주지 않는다.
+import { itemsPool } from "../../db/client.js";
 import { DEFAULT_MEMBER_ROLE, ROLE_GRANTS, effectiveScopes, grantsToLegacyScopes, memberGrants, permits, type GrantHolder } from "../../auth/permissions.js";
 import { rulesFor } from "../../org/store/harness-rules.js";
 import { getMember } from "../../org/store/members.js";
@@ -14,6 +15,7 @@ import { listBuiltinOverrides } from "../../org/store/tools.js";
 import { logger } from "../../log.js";
 import type { Requester } from "../../agent-runtime/contract.js";
 import { agentToolNames } from "./agent-run.js";
+import { CONFIRM_ONLY, OFF_UNTIL_CONFIRMED } from "./confirm-tools.js";
 
 /**
  * 에이전트가 가질 수 있지만 저절로 주지 않는 것 — 되돌릴 수는 있어도 부탁한 일을 넘어 모두에게 미치거나, 사람 한 명의 컴퓨터 · 세션에 붙은 일이다.
@@ -56,23 +58,31 @@ export async function memberToolsView(agentMember: string): Promise<{ own: strin
   } catch (e) { logger.warn({ err: (e as Error)?.message ?? String(e) }, "[member-tools] 함께 쓰는 도구를 세지 못했다"); return null; }
 }
 
-export interface MemberTools { /** 라이블리의 도구 */ own: Set<string>; /** 공용 자격으로 읽는 바깥 앱의 도구 */ shared: Set<string> }
+export interface MemberTools { /** 라이블리의 도구 */ own: Set<string>; /** 공용 자격으로 읽는 바깥 앱의 도구 */ shared: Set<string>; /** 본인에게 확인을 받고 쓰는 것(confirm-tools) — confirm 을 준 실행만 */ confirm: Set<string> }
+/** 확인 단추가 없어 처음부터 꺼 둔 지우기 가운데 아무도 손대지 않은 것 — 관리자가 직접 껐으면 여기 없다. */
+async function offUntilConfirmed(): Promise<Set<string>> {
+  const r = await itemsPool.query(`SELECT name FROM org_tool WHERE kind = 'builtin' AND NOT enabled AND updated_by IS NULL AND name = ANY($1)`, [[...OFF_UNTIL_CONFIRMED]]);
+  return new Set((r.rows as Array<{ name: string }>).map((x) => x.name));
+}
 /**
  * 에이전트가 «사람의 기본» 으로 갖는 도구. as 는 그 실행이 도는 구성원(에이전트의 구성원, 본인과의 1:1 이면 그 사람)이다.
- *  only 를 주면 그 도구 하나만 센다 — 도구를 부를 때마다 자격을 모두 읽지 않게.
+ *  only 를 주면 그 도구 하나만 센다 — 도구를 부를 때마다 자격을 모두 읽지 않게. confirm 은 본인에게 확인받을 수 있는 자리인가(access-spec.confirmerOf).
  */
-export async function memberTools(o: { asker: Asker; as: { kind: "member" | "agent"; memberId: string }; only?: string }): Promise<MemberTools> {
-  const none: MemberTools = { own: new Set(), shared: new Set() };
+export async function memberTools(o: { asker: Asker; as: { kind: "member" | "agent"; memberId: string }; only?: string; confirm?: boolean }): Promise<MemberTools> {
+  const none: MemberTools = { own: new Set(), shared: new Set(), confirm: new Set() };
   const who = await holderOf(o.asker);
   if (!who) return none;
   const [{ RECORD_MCP_TOOL_NAMES }, { gatedOffToolNames, toolCandidates }] = await Promise.all([import("../../capabilities/record-spec.js"), import("../../mcp/mcp-surface.js")]);
   const [can, switched, gated, people] = await Promise.all([agentToolNames(RECORD_MCP_TOOL_NAMES), listBuiltinOverrides(), gatedOffToolNames(), rulesFor({ member: null }, ["tool"])]);
   const byDefault = (name: string): boolean => !["forbid", "off"].includes(people.get(`tool\0${name}`) ?? "");
   const both = (scope: string | null, need: Parameters<typeof permits>[2]): boolean => permits(NEW_MEMBER, scope, need) && permits(who, scope, need);
-  const own = new Set(toolCandidates().filter((c) => (!o.only || c.name === o.only) && can.has(c.name) && !NOT_BY_DEFAULT.has(c.name) && (switched.get(c.name) ?? c.defaultExposed) && !gated.has(c.name) && byDefault(c.name)
-    && both(c.scope ?? (c.kind === "db" ? "db" : null), c.need ?? null)).map((c) => c.name));
-  if (o.only && toolCandidates().some((c) => c.name === o.only)) return { own, shared: new Set() };
+  const mine = toolCandidates().filter((c) => (!o.only || c.name === o.only) && !gated.has(c.name) && byDefault(c.name) && both(c.scope ?? (c.kind === "db" ? "db" : null), c.need ?? null));
+  const on = (c: { name: string; defaultExposed: boolean }): boolean => switched.get(c.name) ?? c.defaultExposed;
+  const own = new Set(mine.filter((c) => can.has(c.name) && !NOT_BY_DEFAULT.has(c.name) && on(c)).map((c) => c.name));
+  const asks = o.confirm ? mine.filter((c) => CONFIRM_ONLY.has(c.name)) : [], reopened = asks.some((c) => !on(c)) ? await offUntilConfirmed() : new Set<string>();
+  const confirm = new Set(asks.filter((c) => on(c) || reopened.has(c.name)).map((c) => c.name));
+  if (o.only && toolCandidates().some((c) => c.name === o.only)) return { own, shared: new Set(), confirm };
   const [{ sharedAppTools }, { sharedServerTools }] = await Promise.all([import("../../mcp/dynamic-tools.js"), import("../../mcp/mcp-proxy.js")]);
   const apps = [...await sharedAppTools(o.as, o.only), ...await sharedServerTools(o.as, o.only)];
-  return { own, shared: new Set(apps.filter((t) => byDefault(t.name) && both(t.scope, t.need)).map((t) => t.name)) };
+  return { own, shared: new Set(apps.filter((t) => byDefault(t.name) && both(t.scope, t.need)).map((t) => t.name)), confirm };
 }

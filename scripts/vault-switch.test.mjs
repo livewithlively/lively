@@ -91,7 +91,7 @@ ok(!!G && !!ST, "W0 판정 모듈이 빌드 산출물로 불린다", gErr);
 const row = (APPS.match(/\{ key: 'passwords',[^\n]*\}/) || [""])[0];
 const needs = (row.match(/needs: '([a-z_]+)'/) || [, undefined])[1];
 ok(needs === "vault", "W1 앱 표의 암호 관리 줄이 스위치(vault)에 묶여 있다", row.slice(0, 160));
-ok(/needs\?: 'agent_record' \| 'vault';/.test(APPS), "W1 앱 표의 스위치 이름 타입에 vault 가 있다");
+ok(/needs\?: 'agent_record' \| 'agile' \| 'vault';/.test(APPS), "W1 앱 표의 스위치 이름 타입에 vault 가 있다");
 if (G && ST) {
   const meBefore = ST.state.me;
   const feat = (me) => { ST.state.me = me; try { return ST.featureOn("vault"); } finally { ST.state.me = meBefore; } };

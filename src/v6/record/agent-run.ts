@@ -126,7 +126,7 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   //   맡긴 쪽 — 정해 둔 업무는 에이전트 자신의 것이다(만든 변경안을 책임자가 판정했다). 봇 글이 깨운 신호는 누가 썼는지 모르므로 구성원이 맡긴 일로 보지 않는다.
   const asker: Asker = o.trigger === "schedule" || (o.trigger === "now" && !o.wokenBy) ? "itself"
     : o.trigger === "now" ? { member: o.wokenBy! } : o.requester && !o.bridge?.external && !o.bridge?.signal ? { member: o.requester } : "outside";
-  const { openings, assignedTools } = memberId ? await assignedTo(key, Number(a.id), RUN_INSTRUCTIONS_MAX - composed.text.length - 2, { asker, memberId }) : NOTHING_ASSIGNED;
+  const { openings, assignedTools } = memberId ? await assignedTo(key, Number(a.id), RUN_INSTRUCTIONS_MAX - composed.text.length - 2, { asker, memberId, agent: a }) : NOTHING_ASSIGNED;
   const text = openings ? `${composed.text}\n\n${openings}` : composed.text, feedbackIds = composed.feedbackIds;
   //  #5827 4단계 — 그 에이전트의 기억(주인 라벨 지식 — 에이전트 구성원이 볼 수 있는 것) · 스킬(주인 라벨 하네스 자산)을 지시 끝에 싣는다.
   //   구성원이 아직 없는 롤 창이면 싣지 않는다(누구의 눈으로 거를지 모른다).
@@ -143,17 +143,20 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
 
 const NOTHING_ASSIGNED: { openings: string; assignedTools: string[] } = { openings: "", assignedTools: [] };
 /** 이 에이전트에게 배정된 시작 문구의 절과 도구. 읽지 못하면 배정 없이 돈다 — 문구는 막는 장치가 아니고 도구는 줄어드는 쪽이라, 이것 때문에 정기 업무가 멈추지 않게 한다. */
-async function assignedTo(key: string, agentId: number, room: number, by: { asker: Asker; memberId: string }): Promise<{ openings: string; assignedTools: string[] }> {
+async function assignedTo(key: string, agentId: number, room: number, by: { asker: Asker; memberId: string; agent: Row }): Promise<{ openings: string; assignedTools: string[] }> {
   try {
-    const [{ readDefaultAgent }, { runAssetsOf }, { openingsSection }, { toolRulesOf }, { memberTools }] = await Promise.all([
-      import("./default-agent.js"), import("./run-assets.js"), import("./run-instructions.js"), import("../../org/store/harness-rules.js"), import("./member-tools.js")]);
+    const [{ chosenTexts, readDefaultAgent }, { runAssetsOf }, { openingsSection }, { toolRulesOf }, { memberTools }, { runOpenings }] = await Promise.all([
+      import("./default-agent.js"), import("./run-assets.js"), import("./run-instructions.js"), import("../../org/store/harness-rules.js"), import("./member-tools.js"), import("../../org/delivery/publish.js")]);
     const base = await readDefaultAgent(), isDefault = base?.id === agentId;
     const [assets, rules, byDefault] = await Promise.all([runAssetsOf({ key, isDefault }, null), toolRulesOf({ agent: key }),
       isDefault && base?.likeMember ? memberTools({ asker: by.asker, as: { kind: "agent", memberId: by.memberId } }) : null]);
     const off = new Set([...rules.off, ...rules.forbid]), follows = byDefault ? [...byDefault.own, ...byDefault.shared].filter((t) => !off.has(t)) : [];
     //  배정한 뒤에 고를 수 없게 된 도구(관리 도구가 됨 · 사라짐)는 싣지 않는다.
     const can = rules.on.length ? await agentToolNames() : new Set<string>();
-    return { openings: openingsSection(assets.filter((x) => x.kind === "opening"), room), assignedTools: [...new Set([...rules.on.filter((t) => can.has(t)), ...follows])] };
+    //  채울 값(팀 · 분류 · 고정한 글)을 읽지 못했으면 적힌 글 그대로 싣는다 — 그것 때문에 문구와 도구가 함께 빠지지 않게.
+    const own = assets.filter((x) => x.kind === "opening").map(({ id, body }) => ({ id, body }));
+    const texts = await runOpenings(own, by.memberId, isDefault).catch((e: unknown) => { logger.warn({ agent: key, err: String((e as Error)?.message ?? e) }, "[agent-run] 시작 문구의 자리표시를 채우지 못했다 — 적힌 글 그대로 싣는다"); return own; });
+    return { openings: openingsSection(texts, { chars: room, chosen: chosenTexts(by.agent) }), assignedTools: [...new Set([...rules.on.filter((t) => can.has(t)), ...follows])] };
   } catch (e) {
     logger.warn({ agent: key, err: (e as Error)?.message ?? String(e) }, "[agent-run] 배정을 읽지 못했다 — 배정 없이 돈다");
     return NOTHING_ASSIGNED;
@@ -250,11 +253,11 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise
 }
 
 /**
- * 그 에이전트의 실행 기록(최근 것부터) — 실행 행(org_app_ai_run)의 record_agent 로 찾는다.
+ * 옛 길(앱 AI 실행)로 돈 기록 — 실행 행(org_app_ai_run)의 record_agent 로 찾는다.
  *  record_agent 가 생기기 전의 실행(옛 실행)은 그 앱에 에이전트가 하나뿐일 때만 그 앱의 실행으로 센다(여럿이면 누구의 실행인지 모른다).
  *  칸이 아직 없는 DB(롤 창 — 42703)는 옛 실행만 본다.
  */
-export async function runsOfAgent(q: Q, agent: Row, limit = 20): Promise<Row[]> {
+async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
   const cols = `r.id, r.label, r.status, r.source, r.job_name, r.created_at, r.started_at, r.ended_at, r.error, r.input_tokens, r.output_tokens,
                 r.result->>'cost_usd' AS cost_usd, r.result->>'num_turns' AS turns`;
   const soleAgent = agent.app_id
@@ -279,6 +282,34 @@ export async function runsOfAgent(q: Q, agent: Row, limit = 20): Promise<Row[]> 
     tokens: r.input_tokens == null && r.output_tokens == null ? null : Number(r.input_tokens ?? 0) + Number(r.output_tokens ?? 0),
     cost_usd: r.cost_usd == null || r.cost_usd === "" ? null : Number(r.cost_usd),
   }));
+}
+
+/** 실행 코어(#6667)의 상태를 화면이 아는 말로 — 사람의 답을 기다리는 것은 도는 중과 가른다. */
+const RUN_STATE: Readonly<Record<string, string>> = { queued: "queued", starting: "running", running: "running", resuming: "running", waiting: "waiting", done: "done", failed: "failed", cancelled: "canceled" };
+/**
+ * 실행 코어로 돈 기록 — 대화와 맡긴 일(정기 업무 · 깨우기 · 신호)이 한 표(org_agent_run)에 있다. 표나 칸이 아직 없는 DB(롤 창)면 빈 목록이다.
+ *  ★ 대화는 그 사람의 것이다 — 무엇을 물었고 뭐라고 답했는지, 왜 실패했는지는 싣지 않는다(어디서 돈 대화였고 어떻게 끝났는지까지만). 맡긴 일의 결과는 그 에이전트를 책임지는 사람과 관리자가 본다.
+ */
+async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: string | null; admin?: boolean }): Promise<Row[]> {
+  try {
+    await q.all(`SAVEPOINT core_runs_of_agent`);
+    const rows = await q.all(
+      `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text FROM org_agent_run r
+        WHERE COALESCE(r.agent->>'key', r.asked_agent, r.work->>'agentKey') = $1 ORDER BY r.id DESC LIMIT $2`, [agent.key, limit]);
+    await q.all(`RELEASE SAVEPOINT core_runs_of_agent`);
+    const responsible = viewer.admin === true || (!!viewer.member && viewer.member === String(agent.sponsor_member));
+    return rows.map((r) => ({ id: Number(r.id), ref: `conversation:r${r.id}`, label: r.work ? String(r.work.title ?? "맡긴 일") : r.scope === "person" ? "1:1 대화" : "채널 대화", status: RUN_STATE[String(r.state)] ?? "running", source: r.work ? "work" : "conversation", routine: r.work?.routine ?? null, at: r.created_at, ended_at: r.ended_at,
+      error: r.work && r.error_message ? String(r.error_message).slice(0, 300) : null, tokens: null, cost_usd: null, ...(r.work && responsible && r.result_text ? { result: String(r.result_text) } : {}) }));
+  } catch (e) {
+    if (!["42703", "42P01"].includes((e as { code?: string })?.code ?? "")) throw e;
+    await q.all(`ROLLBACK TO SAVEPOINT core_runs_of_agent`);
+    return [];
+  }
+}
+/** 그 에이전트의 실행 기록(최근 것부터) — 옛 길과 실행 코어의 것을 때로 섞는다. */
+export async function runsOfAgent(q: Q, agent: Row, limit = 20, viewer: { member?: string | null; admin?: boolean } = {}): Promise<Row[]> {
+  const all = [...await coreRunsOf(q, agent, limit, viewer), ...await oldRunsOf(q, agent, limit)];
+  return all.sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, limit);
 }
 
 /**

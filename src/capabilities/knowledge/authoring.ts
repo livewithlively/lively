@@ -1093,7 +1093,7 @@ export const knowledgeDelete: Capability = {
   description:
     "지식을 삭제한다 — 활성 목록·검색·주입에서 사라지되 감사 스냅샷(before)으로 보존되어 content_restore(휴지통)로 복원 가능. " +
     "연결(카테고리·프로젝트 필요/산출·활동)은 FK CASCADE 로 정리된다(복원 시 링크는 돌아오지 않음). " +
-    "지식 제거의 유일 경로(가역 숨김 '반려' 는 폐기). ⚠ 사람(웹)만 — 에이전트(MCP)는 403(비가역).",
+    "지식 제거의 유일 경로(가역 숨김 '반려' 는 폐기). ⚠ 사람이 정한다 — AI 가 스스로 부르면 403(비가역). 메신저의 1:1 대화에서 도는 기본 에이전트가 부르면 본인에게 확인 단추가 가고, 누르면 지워진다.",
   scope: "memory",
   input: knowledgeDeleteInput,
   expose: {
@@ -1103,7 +1103,7 @@ export const knowledgeDelete: Capability = {
   },
   handler: async (input: KnowledgeDeleteInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
-    if (ctx?.source === "mcp") {
+    if (ctx?.source === "mcp" && !ctx.confirmed) {
       throw new HttpError(403, "지식 삭제는 사람(웹)만 가능합니다 — 에이전트는 거부됩니다(비가역). 정정은 같은 이름으로 덮어쓰기(저장)하세요");
     }
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };

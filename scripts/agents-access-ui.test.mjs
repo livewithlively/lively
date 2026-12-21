@@ -31,6 +31,11 @@ eq(M.choicesOf({ choices: ["deny", "always", "once", "conversation"] }), ["once"
 eq(M.choicesOf({ choices: ["once", "deny"] }), ["once", "deny"], "C1 서버가 주지 않은 답(계속 허용)은 보이지 않는다");
 eq([M.choicesOf({ choices: ["forever", "once"] }), M.choicesOf({}), M.choicesOf(null)], [["once"], [], []], "C1 모르는 답 · 빈 응답");
 ok(["once", "conversation", "always", "deny"].every((c) => M.CHOICE_LABEL[c] && M.CHOICE_DONE[c]), "C1 답마다 단추 글과 끝난 뒤의 글이 있다");
+const ASK = { confirm: true, labels: { once: "지우기", deny: "취소" }, choices: ["once", "deny"] };
+eq([M.choiceLabel(ASK, "once"), M.choiceLabel(ASK, "deny"), M.choiceLabel({}, "once"), M.choiceLabel(null, "deny"), M.choiceLabel({ labels: { deny: "" } }, "deny")], ["지우기", "취소", "이번만 허용", "거절", "거절"], "C2 그 일의 단추 글자가 오면 그것으로, 없거나 비었으면 늘 쓰는 말로");
+ok(!/지웠|바꿨|허용했/.test(M.choiceDone(ASK, "once")) && /바뀌지 않았/.test(M.choiceDone(ASK, "deny")) && M.choiceDone({}, "once") === M.CHOICE_DONE.once, "C2 본인 확인을 누른 뒤 «했다» 고 말하지 않는다 — 아직 한 것이 아니다");
+const VIEW = code(read("web/v2/agents-access.ts"));
+ok(/choiceLabel\(x, c\)/.test(VIEW) && /x\.detail \?/.test(VIEW) && /\[x\.audienceText, deadlineText/.test(VIEW), "C2 판정함 카드가 덧붙임을 보이고 빈 줄을 두지 않는다");
 eq([M.leftText(after(24 * 60), NOW), M.leftText(after(61), NOW), M.leftText(after(59), NOW), M.leftText(after(2), NOW)], ["24시간 남음", "1시간 남음", "59분 남음", "2분 남음"], "L1 시간 · 분");
 eq([M.leftText(after(1), NOW), M.leftText(after(0), NOW), M.leftText(after(-5), NOW), M.leftText("", NOW), M.leftText(null, NOW), M.leftText("엉뚱", NOW)], Array(6).fill("곧 끝나요"), "L1 1분 이하 · 지남 · 빈 값 · 못 읽는 값");
 eq([M.deadlineText(after(23 * 60 + 59), NOW), M.deadlineText(after(5), NOW), M.deadlineText(after(0), NOW), M.deadlineText(null, NOW)], ["23시간 안에 정하지 않으면 요청이 끝나요.", "5분 안에 정하지 않으면 요청이 끝나요.", "곧 요청이 끝나요.", "곧 요청이 끝나요."], "L1 정할 수 있는 기한");
@@ -73,23 +78,24 @@ eq([
   "모두가 받는 것이라 기본 에이전트도 받아요", "몇 사람만 받는 것이라 싣지 않아요", "배정하지 않아 받지 않아요"], "R1 까닭 — 직접 적은 규칙과 넓게 적은 규칙을 가른다");
 eq(M.assetGroups([{ kind: "skill", label: "나", on: false }, { kind: "skill", label: "가", on: false }, { kind: "skill", label: "하", on: true }, { kind: "hook", label: "훅", on: true }, { kind: "이상함", label: "x", on: true }]).map((g) => [g.kind, g.on, g.rows.map((r) => r.label)]),
   [["skill", 1, ["하", "가", "나"]], ["hook", 1, ["훅"]]], "R2 받는 것 먼저 · 이름 차례 · 빈 종류와 모르는 종류는 없다");
-eq(["kind", "paired_hook", "person_only", "other_harness", "empty", "모르는 까닭"].map((not_carried) => M.assetWhy({ rule: "require", own_rule: "require", on: true, not_carried })),
-  ["배정했지만 에이전트의 실행에서는 아직 돌지 않아요", "함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요", "사람만 부르는 스킬이라 싣지 않아요", "다른 AI 도구 전용이라 싣지 않아요", "본문이 비어 있어 싣지 않아요", "실행에 싣지 않아요"], "R4 배정했지만 실리지 않는 까닭 — «배정했어요» 로만 끝내지 않는다");
-ok(M.assetWhy({ rule: "forbid", own_rule: "forbid", on: false, not_carried: "kind" }) === "이 에이전트에게 금지했어요", "R4 받지 않는 것은 배정의 까닭을 말한다");
-eq(M.assetGroups([{ kind: "hook", label: "가 통제", on: true, not_carried: "kind" }, { kind: "hook", label: "나", on: false, not_carried: "kind" }, { kind: "skill", label: "다", on: true, not_carried: "paired_hook" }, { kind: "skill", label: "라", on: true, not_carried: null }]).map((g) => [g.kind, g.on, g.idle, g.rows.map((r) => r.label)]),
+eq(["session_hook", "paired_hook", "person_only", "other_harness", "empty", "모르는 까닭"].map((not_carried) => M.assetWhy({ rule: "require", own_rule: "require", on: true, not_carried })),
+  ["사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요", "함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요", "사람만 부르는 것이라 싣지 않아요", "다른 AI 도구 전용이라 싣지 않아요", "본문이 비어 있어 싣지 않아요", "실행에 싣지 않아요"], "R4 배정했지만 실리지 않는 까닭 — «배정했어요» 로만 끝내지 않는다");
+ok(M.assetWhy({ rule: "forbid", own_rule: "forbid", on: false, not_carried: "session_hook" }) === "이 에이전트에게 금지했어요", "R4 받지 않는 것은 배정의 까닭을 말한다");
+eq(M.assetGroups([{ kind: "hook", label: "가 통제", on: true, not_carried: "session_hook" }, { kind: "hook", label: "나", on: false, not_carried: "session_hook" }, { kind: "skill", label: "다", on: true, not_carried: "paired_hook" }, { kind: "skill", label: "라", on: true, not_carried: null }]).map((g) => [g.kind, g.on, g.idle, g.rows.map((r) => r.label)]),
   [["skill", 1, 1, ["라", "다"]], ["hook", 0, 1, ["가 통제", "나"]]], "R4 «받음» 은 실행에 정말 실리는 것만 센다");
-ok(["all:", "agents:", "agent:liv"].every((s) => /실행에서는 아직 돌지 않습니다/.test(M.ruleHint("hook", "require", s))) && ["people:", "team:3", "member:u1", ""].every((s) => !/실행에서는/.test(M.ruleHint("hook", "require", s)))
-  && !/실행에서는/.test(M.ruleHint("skill", "require", "agent:liv")) && !/실행에서는/.test(M.ruleHint("tool", "forbid", "agent:liv")) && !/실행에서는/.test(M.ruleHint("hook", "off", "agent:liv")), "R5 훅 · 서브에이전트 · 커맨드를 에이전트에게 배정할 때만 «아직 돌지 않는다» 고 알린다");
+ok(["all:", "agents:", "agent:liv"].every((s) => /구성원이 부탁한 일과 정해 둔 업무에서만/.test(M.ruleHint("hook", "require", s))) && ["people:", "team:3", "member:u1", ""].every((s) => !/정해 둔 업무/.test(M.ruleHint("hook", "require", s)))
+  && !/정해 둔 업무/.test(M.ruleHint("skill", "require", "agent:liv")) && !/정해 둔 업무/.test(M.ruleHint("tool", "forbid", "agent:liv")) && !/정해 둔 업무/.test(M.ruleHint("hook", "off", "agent:liv")), "R5 훅 · 서브에이전트 · 커맨드를 에이전트에게 배정할 때만 어느 실행에서 도는지 알린다");
 ok(M.AGENT_RULE_CHOICES[0].value === "" && ["forbid", "require", "on", "off"].every((r) => M.RULE_LABEL[r] && M.RULE_HINT[r]), "R1 «기본값» 은 규칙을 지우는 것이다 · 규칙마다 이름과 설명이 있다");
 
 ok(["forbid", "require", "on", "off"].every((r) => M.ruleHint("opening", r) && !/본인/.test(M.ruleHint("opening", r))) && /본인이 끌 수 있습니다/.test(M.ruleHint("skill", "on")) && /화면에서 직접/.test(M.ruleHint("tool", "forbid")) && M.ruleHint("tool", "off") === "", "R3 배정 설명 — 시작 문구에는 본인이 켜고 끄는 자리가 없다 · 도구는 뜻이 다르다");
 
-ok(/기본 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ruleHint("skill", "off", "people:")) && /기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다/.test(M.ruleHint("tool", "forbid", "people:")) && !/기본 에이전트/.test(M.ruleHint("hook", "on", "people:")) && M.ruleHint("tool", "off", "people:") === "", "R6 사람 전체의 배정은 기본 에이전트도 따른다고 알린다 · 에이전트의 실행에서 돌지 않는 것에는 붙이지 않는다");
+ok(/기본 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ruleHint("skill", "off", "people:")) && /기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다/.test(M.ruleHint("tool", "forbid", "people:")) && /기본 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ruleHint("hook", "on", "people:")) && M.ruleHint("tool", "off", "people:") === "", "R6 사람 전체의 배정은 기본 에이전트도 따른다고 알린다 — 훅 · 서브에이전트 · 커맨드도");
 
 // ── 구성원과 같은 기본 도구 ──
 eq(M.memberToolGroups({ own: ["project_list_v6", "knowledge_get", "zz"], shared: [{ name: "ext__a__b", title: "a: b" }] }, [{ name: "project_list_v6", title: "프로젝트 목록(v6)", group: "프로젝트 · 태스크" }, { name: "knowledge_get", title: "지식 상세", group: "지식" }]),
   [{ group: "프로젝트 · 태스크", names: ["프로젝트 목록"] }, { group: "지식", names: ["지식 상세"] }, { group: "그 밖", names: ["zz"] }, { group: "연결된 바깥 앱", names: ["a: b"] }], "M1 함께 쓰는 도구를 묶음마다 사람이 읽는 이름으로");
 eq(M.memberToolGroups({ own: [], shared: [] }, []), [], "M1 없으면 빈 목록");
+ok(/1:1 대화/.test(M.MEMBER_TOOLS_TEXT.ask) && /완전히 지우기/.test(M.MEMBER_TOOLS_TEXT.not) && !/^지우기/.test(M.MEMBER_TOOLS_TEXT.not) && /MEMBER_TOOLS_TEXT\.ask/.test(code(read("web/v2/agents-hands.ts"))), "M3 지우기는 1:1 에서 확인받아 한다고 말하고, 하지 않는 일에는 완전히 지우기만 적는다");
 const HANDS = code(read("web/v2/agents-hands.ts"));
 ok(/now\.like_member = b\.checked/.test(HANDS) && /like && has\.has\(r\.c\.name\)/.test(HANDS) && /handsTile\(spec, now, dirty\)/.test(code(read("web/v2/agents.ts"))), "M2 켜고 끄면 저장할 것이 되고, 이미 든 도구는 고르기에서 숨긴다");
 

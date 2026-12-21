@@ -640,7 +640,7 @@ const projectTrashV6Input = {
   trashed: z.boolean().describe("true=휴지통으로(프로젝트+내 세션 묶음) · false=복원(묶음이 함께 돌아온다)"),
 };
 type ProjectTrashV6Input = z.infer<z.ZodObject<typeof projectTrashV6Input>>;
-async function myProjectSessionIds(user: LivelyUser, me: string, projectId: number): Promise<{ ids: string[]; liveMine: number; liveOthers: number }> {
+export async function myProjectSessionIds(user: LivelyUser, me: string, projectId: number): Promise<{ ids: string[]; liveMine: number; liveOthers: number }> {
   const live = await listSessions(user).catch(() => []);
   const inProj = live.filter((s) => Number(s.projectId) === projectId);
   const liveMine = inProj.filter((s) => s.owned && s.owner === me);
