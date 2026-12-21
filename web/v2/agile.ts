@@ -22,10 +22,10 @@ import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없�
 import { showAgile } from './agile-sr.js';
 import {
   CYCLE_STATUS_LABEL, DRAFT_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
-  addDays, backlogAge, backlogCounts, backlogFilter, backlogMove, backlogStackers, backlogSumKey, backlogUseLanes, blankDraft, boardGroups, closeVerdict, cycleProgress, draftBody, draftChanges, draftProblem, goalGroups,
+  addDays, askDest, askSpec, backlogAge, backlogCounts, backlogFilter, backlogMove, backlogStackers, backlogSumKey, backlogUseLanes, blankDraft, boardGroups, closeVerdict, cycleProgress, draftBody, draftChanges, draftProblem, goalGroups,
   itemDraftOf, itemHasMore, itemStale, mmdd, mondayOf, newItemBody, nextCycleOf, openCycles, ownerToken, peopleGroups, periodLabel,
   pickTargetCycle, planOrder, priorityPill, progressText, putInBody, rebaseDraft, removeItemBody, reopenPlan, restoreItemBody, sessionPromptFor, shortDay, stackedDay, stackerOf, statusChoices, statusTone, stepItems,
-  type CarriedCopy, type Cycle, type DraftKey, type ItemDraft, type Owner, type PersonLite, type PlanItem, type Stacker, type StackerCol,
+  type AskButton, type AskSpec, type CarriedCopy, type Cycle, type DraftKey, type ItemDraft, type Owner, type PersonLite, type PlanItem, type Stacker, type StackerCol,
 } from '../lib/agile-model.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -297,15 +297,33 @@ function modalPanel(title: string, onClose: () => void, body: unknown[],
   o.bands ?? null, el('div', { class: 'aj-md-b' }, ...body), o.foot ? el('footer', { class: 'aj-md-f' }, o.foot) : null) as HTMLElement;
   return panel;
 }
-/** 모달의 뒤(어둡게) — 바깥을 누르면 닫는다. 안에서 누르기 시작해 밖에서 뗀 것(글을 끌어 고르다 벗어남)은 닫기로 치지 않는다. */
-function modalBack(panel: HTMLElement, onClose: () => void): HTMLElement {
+/** 모달의 뒤(어둡게) — 바깥을 누르면 닫는다. 안에서 누르기 시작해 밖에서 뗀 것(글을 끌어 고르다 벗어남)은 닫기로 치지 않는다. cls = 확인 창의 뒤는 다른 이름으로 그린다. */
+function modalBack(panel: HTMLElement, onClose: () => void, cls = 'aj-md-back'): HTMLElement {
   let downOnBack = false;
-  return el('div', { class: 'aj-md-back',
+  return el('div', { class: cls,
     onmousedown: (e: MouseEvent) => { downOnBack = e.target === e.currentTarget; },
     onclick: (e: MouseEvent) => { const hit = downOnBack && e.target === e.currentTarget; downOnBack = false; if (hit) onClose(); } }, panel) as HTMLElement;
 }
 /** 가운데 모달(#6639) — 계획 · 백로그 탭에서 오른쪽에 나오던 서랍을 모두 이 틀로 띄운다. 주소(?i= · ?new= …)가 정본이라 뒤로 가기로 닫힌다. */
 const modal = (title: string, onClose: () => void, body: unknown[], o: Parameters<typeof modalPanel>[3] = {}): HTMLElement => modalBack(modalPanel(title, onClose, body, o), onClose);
+/** 확인 창 — 모달 위에 뜨는 작은 창(role=alertdialog). 무엇을 보일지는 askSpec 이 정하고, 단추를 누르면 그 key 로 on 을 부른다.
+ *  Esc · 바깥 누르기는 «취소», Ctrl/⌘+Enter 는 spec.submit(저장), Tab 은 이 창 안에서만 돈다. 열릴 때 초점을 둘 단추에 data-aj-focus 를 단다. */
+function askDialog(spec: AskSpec, on: (key: AskButton['key']) => void): HTMLElement {
+  const side = (at: AskButton['side']): HTMLButtonElement[] => spec.buttons.filter((b) => b.side === at).map((b) => {
+    const n = chipBtn(b.label, () => on(b.key), b.tone ? `aj-${b.tone}` : '');
+    if (b.key === spec.focus) n.setAttribute('data-aj-focus', '1');
+    return n;
+  });
+  const panel = el('section', { class: 'aj-md-ask', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'aj-md-ask-t', 'aria-describedby': 'aj-md-ask-d', tabindex: '-1',
+    onkeydown: (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); on('cancel'); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (spec.submit) on(spec.submit); }
+      else if (e.key === 'Tab') trapTab(panel, e);
+    } },
+  el('h3', { id: 'aj-md-ask-t' }, spec.title), el('p', { id: 'aj-md-ask-d' }, spec.text),
+  el('div', { class: 'aj-md-askf' }, side('left'), el('span', { class: 'aj-md-askr' }, side('right')))) as HTMLElement;
+  return modalBack(panel, () => on('cancel'), 'aj-md-askback');
+}
 /** 속을 다시 지어도 하던 자리를 잃지 않게 — 몸통의 스크롤과 초점(같은 마디, 없으면 같은 이름의 칸 · 글 칸은 커서 자리까지)을 지은 뒤에 되살린다. 되살렸으면 true. */
 function keepFocus(root: HTMLElement | null, rebuild: () => void, after: ParentNode | null = root): boolean {
   const act = document.activeElement as HTMLElement | null;
@@ -337,21 +355,22 @@ function cycleModal(cycles: Cycle[], today: string): HTMLElement {
       .then((r) => { toast('주기를 만들었어요'); go(href({ new: null, c: String(r.cycle_id) })); }, (e) => toast(errText(e), true));
   }, 'aj-primary');
   return modal('새 주기', close, [el('div', { class: 'aj-md-s aj-pl-grid2' }, field('첫날', start), field('끝날', end)), el('div', { class: 'aj-md-s' }, field('이름', title), field('집중할 것', note))],
-    { small: true, sub: el('span', { class: 'aj-md-sub' }, '주기는 스프린트 하나예요. 보통 한 주로 잡아요.'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('그만두기', close), save), submit: () => save.click() });
+    { small: true, sub: el('span', { class: 'aj-md-sub' }, '주기는 스프린트 하나예요. 보통 한 주로 잡아요.'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('취소', close), save), submit: () => save.click() });
 }
 // ═══ 항목 모달(#6639) — 고치고 저장 ══════════════════════════════════════════════════════════════════
 //  원준 2026-12-21 «우측에서 사이드바처럼 튀어나오는 거 너무 불편하고 … 저장하기 버튼 같은 것도 없고 … 모달로 띄우면 좋겠어».
 //  서랍은 칸을 고칠 때마다 바로 보냈고 글 칸은 초점을 잃어야 보냈다. 모달은 고친 것을 여기(ed)에 담아 두고 [저장] 에 바뀐 칸만 한 번에 보낸다.
-//  실제 쓰임(주기 5 · 6)에 맞춘 차례: 결과 한 줄 → 맡은 사람 · 우선순위 · 상태 → 기한 · 주기 · 구분 → 자세한 내용. 거의 안 쓰는 칸(목적 · 지표 · 실행 · 스크럼 줄)은 [더 보기] 에 접는다.
-//  담아 둔 것은 화면을 다시 그려도(쓰기 뒤 · 주소 바뀜) 남는다 — 고친 채 다른 곳으로 가면(뒤로 가기 · 다른 항목 · 다른 화면) 모달이 그대로 서서 띠로 묻는다. window.confirm 은 쓰지 않는다.
+//  실제 쓰임(주기 5 · 6)에 맞춘 차례: 제목 → 맡은 사람 · 우선순위 · 상태 → 기한 · 주기 · 구분 → 자세한 내용. 거의 안 쓰는 칸(목적 · 지표 · 실행 · 스크럼 줄)은 [더 보기] 에 접는다.
+//  담아 둔 것은 화면을 다시 그려도(쓰기 뒤 · 주소 바뀜) 남는다 — 고친 채 다른 곳으로 가면(뒤로 가기 · 다른 항목 · 다른 화면) 모달이 그대로 서서 그 위에 작은 확인 창으로 묻는다. window.confirm 은 쓰지 않는다.
+//  원준 2026-12-21(화면을 보고) «제목은 어디서 설정하는 거임 … 저장하지 않은 고침이 있어요는 그냥 모달 하나 띄워 … 보통 저장 취소 삭제 이 정도로 적지 않냐» — 제목은 이름표 달린 칸으로, 묻는 것은 확인 창(askDialog)으로, 단추는 [삭제] [취소] [저장] 으로.
 //  무엇을 보낼지 · 물을지 · 앞뒤 항목이 무엇인지는 lib/agile-model.ts 가 값으로 센다(draftBody · closeVerdict · stepItems · removeItemBody …).
 /** 모달이 그릴 때 읽는 둘레 — 그 탭이 다시 그릴 때마다 새로 준다. cycle = 새 항목이 들어갈 주기(열린 주기를 볼 때), target = 백로그 항목을 넣을 주기, order = 지금 화면에 보이는 차례. */
 interface EdCtx { cycles: Cycle[]; goals: J[]; people: PersonLite[]; cycle: Cycle | null; target: Cycle | null; today: string; order: () => number[] }
-/** 열린 항목 모달 하나 — key 'i:<번호>'(있는 항목) 또는 'new'(만들기). orig = 서버의 값, now = 고친 값. ask = 모달 안 띠로 묻는 중(away = 주소는 이미 떠났다). */
+/** 열린 항목 모달 하나 — key 'i:<번호>'(있는 항목) 또는 'new'(만들기). orig = 서버의 값, now = 고친 값. ask = 확인 창으로 묻는 중(away = 주소는 이미 떠났다). noTitle = 제목을 비운 채 저장하려 했다(칸 아래에 알린다). */
 interface Ed {
   key: string; hash: string; x: J | null; orig: ItemDraft; now: ItemDraft; ctx: EdCtx; el: HTMLElement;
   ask: { kind: 'close' | 'remove'; then: string | null; away: boolean } | null;
-  stale: J | null; err: string; saving: boolean; more: boolean;
+  stale: J | null; err: string; noTitle: boolean; saving: boolean; more: boolean;
   /** 내 쓰기 뒤 새 값을 못 읽었다 — 다음 다시 읽기가 그 값을 조용히 받아들인다(내가 고친 것을 «다른 사람의 고침» 으로 알리지 않게). */
   adopt?: boolean;
   paint: () => void; close: () => void;
@@ -379,7 +398,7 @@ function askIfAway(params: URLSearchParams): void {
 }
 /**
  * 주소가 가리키는 항목 모달 — 없으면 null. 같은 항목이 이미 열려 있으면 담아 둔 것을 그대로 다시 쓴다(다시 그려도 적던 글이 남는다).
- *  고친 채 주소가 다른 데로 갔으면(뒤로 가기 · 다른 항목 · 다른 화면에서 돌아옴) 그 모달을 그대로 세우고 띠로 묻는다.
+ *  고친 채 주소가 다른 데로 갔으면(뒤로 가기 · 다른 항목 · 다른 화면에서 돌아옴) 그 모달을 그대로 세우고 확인 창으로 묻는다.
  */
 async function itemModalFor(params: URLSearchParams, ctx: EdCtx): Promise<HTMLElement | null> {
   const want = wantKey(params);
@@ -421,7 +440,7 @@ async function itemModalFor(params: URLSearchParams, ctx: EdCtx): Promise<HTMLEl
     now = { ...orig, with: [], ...(newSeed ?? {}) };
     newSeed = null;
   }
-  const e: Ed = { key: want, hash: location.hash, x, orig, now, ctx, el: null as unknown as HTMLElement, ask: null, stale: null, err: '', saving: false,
+  const e: Ed = { key: want, hash: location.hash, x, orig, now, ctx, el: null as unknown as HTMLElement, ask: null, stale: null, err: '', noTitle: false, saving: false,
     more: x ? itemHasMore(x) : false, paint: () => {}, close: () => {} };
   e.el = modalBack(el('div', {}) as HTMLElement, () => e.close());
   //  붙은 뒤에야 글 칸의 높이를 잴 수 있다(swapKids 가 알린다).
@@ -437,11 +456,14 @@ function fitText(ta: HTMLTextAreaElement): void {
   ta.style.height = `${ta.scrollHeight + (ta.offsetHeight - ta.clientHeight)}px`;
   if (body) body.scrollTop = top;
 }
-/** 고친 칸을 보낸다(만들기면 새로 적는다) — 되면 true, 그때 보낸 값이 원래 값이 된다. 막히면 고친 것을 그대로 둔 채 까닭을 띠로 보인다. */
+/** 고친 칸을 보낸다(만들기면 새로 적는다) — 되면 true, 그때 보낸 값이 원래 값이 된다. 막히면 고친 것을 그대로 둔 채 까닭을 띠로 보인다. 제목이 비었으면 보내지 않고 그 칸 아래에 알리며 초점을 둔다. */
 async function sendDraft(e: Ed, extra?: (base: ItemDraft) => Record<string, unknown>): Promise<boolean> {
   if (e.saving) return false;
-  const problem = draftProblem(e.now);
-  if (problem) { e.err = problem; e.paint(); return false; }
+  if (draftProblem(e.now)) {
+    e.noTitle = true; e.paint();
+    (e.el.querySelector('.aj-md-title') as HTMLElement | null)?.focus();
+    return false;
+  }
   const base: ItemDraft = { ...e.now, with: [...e.now.with] };
   const body = extra ? extra(base) : e.x ? draftBody(e.orig, base) : newItemBody(base);
   if (!body) return true;
@@ -485,28 +507,29 @@ function mountEd(e: Ed): void {
     goOr(to);
   };
   const leave = (then?: string | null): void => depart(then ?? closedHref());
-  /** 닫으려 한다(✕ · Esc · 바깥 누르기 · 닫기 · 앞뒤 항목) — 고친 것이 있으면 띠로 묻는다. then = 닫고 갈 주소(없으면 모달만 닫는다). */
+  /** 닫으려 한다(✕ · Esc · 바깥 누르기 · 취소 · 앞뒤 항목) — 고친 것이 있으면 확인 창으로 묻는다. then = 닫고 갈 주소(없으면 모달만 닫는다). */
   const tryClose = (then?: string | null): void => {
     const v = closeVerdict(edChanges(e).length, e.saving);
     if (v === 'wait') return;
     if (v === 'ask') { e.ask = { kind: 'close', then: then ?? null, away: !!e.ask?.away }; e.paint(); return; }
     leave(then);
   };
+  /** 확인 창만 닫고 계속 고친다(취소 · Esc · 바깥 누르기) — 초점은 paintAsk 가 있던 자리로 돌려준다. 주소가 이미 떠나 있었으면 이 항목의 주소로 되돌린다. */
   const keepEditing = (): void => {
     const a = e.ask;
     e.ask = null;
     e.paint();
-    if (a?.away && location.hash !== e.hash) go(e.hash); else (e.el.querySelector('.aj-md') as HTMLElement | null)?.focus({ preventScroll: true });
+    if (a?.away && location.hash !== e.hash) go(e.hash);
   };
-  /** 물음에 답했다(저장했거나 버렸다) — 가려던 곳(then)으로 간다. 갈 곳 없이 주소가 이미 떠나 있으면 그 주소를 다시 그린다. */
-  const goOn = (a: Ed['ask']): void => { if (a?.then) depart(a.then); else if (a?.away) depart(location.hash); else depart(closedHref()); };
+  /** 물음에 답했다(저장했거나 저장 안 함) — 가려던 곳으로 간다(어디인지는 askDest). 갈 곳 없이 주소가 이미 떠나 있으면 그 주소를 다시 그린다. */
+  const goOn = (a: Ed['ask']): void => depart(askDest(a, location.hash, closedHref()));
+  /** 확인 창의 [저장] — 저장하고 가려던 곳으로. 못 보냈으면 창만 닫고 고친 것을 그대로 둔 채 까닭(띠 · 제목 칸 아래)을 보인다. */
   const saveAndClose = async (): Promise<void> => {
     const a = e.ask;
     if (await sendDraft(e)) { toast('저장했어요'); goOn(a); return; }
-    e.ask = null;   // 못 보냈다 — 고친 것을 그대로 둔 채 까닭(띠)을 보인다
-    if (a?.away && location.hash !== e.hash) go(e.hash); else e.paint();
+    keepEditing();
   };
-  e.close = (): void => { if (e.ask) keepEditing(); else if (!menu.hidden) menu.hidden = true; else tryClose(); };
+  e.close = (): void => { if (e.ask) keepEditing(); else if (!closeMenu()) tryClose(); };
 
   // ── 사람(맡은 사람 · 함께 하는 사람) ──
   const known = new Map<string, Owner>();
@@ -519,18 +542,20 @@ function mountEd(e: Ed): void {
   const strayOwner = e.now.owner && !person(e.now.owner) ? [{ value: e.now.owner, label: known.get(e.now.owner)?.kind === 'agent' ? `${nameOf(e.now.owner)}(에이전트)` : nameOf(e.now.owner) }] : [];
 
   // ── 글 칸 ──
-  const statement = el('textarea', { class: 'aj-md-title', rows: '1', 'data-fit': '1', 'aria-label': '끝내기로 한 결과', placeholder: '끝내기로 한 결과를 한 줄로 적어요', ...(x ? {} : { 'data-aj-focus': '1' }) }) as HTMLTextAreaElement;
+  //  제목 — 다른 칸처럼 이름표와 테두리가 있는 글 칸(글자만 조금 크고 굵다). 긴 제목은 줄이 바뀌며 칸이 늘어난다. 새 항목은 열리자마자 여기에 초점이 간다.
+  const statement = el('textarea', { class: 'aj-pl-in aj-md-title', rows: '1', 'data-fit': '1', 'aria-label': '제목', 'aria-describedby': 'aj-md-title-err', placeholder: '제목을 적어요', ...(x ? {} : { 'data-aj-focus': '1' }) }) as HTMLTextAreaElement;
   statement.value = e.now.statement;
+  const titleErr = el('span', { class: 'aj-md-err', id: 'aj-md-title-err', role: 'alert' }) as HTMLElement;
   statement.addEventListener('input', () => {
-    if (/[\r\n]/.test(statement.value)) statement.value = statement.value.replace(/\s*[\r\n]+\s*/g, ' ');   // 결과는 한 줄이다
+    if (/[\r\n]/.test(statement.value)) statement.value = statement.value.replace(/\s*[\r\n]+\s*/g, ' ');   // 제목은 한 줄이다
     e.now.statement = statement.value;
-    if (e.err && !draftProblem(e.now)) e.err = '';
+    if (e.noTitle && !draftProblem(e.now)) e.noTitle = false;
     fitText(statement); e.paint();
   });
   const detail = el('textarea', { class: 'aj-pl-in aj-md-detail', rows: '8', 'data-fit': '1', 'aria-label': '자세한 내용', placeholder: '회의에서 나온 이야기, 끝났다고 볼 기준, 참고할 것을 적어요' }) as HTMLTextAreaElement;
   detail.value = e.now.detail;
   detail.addEventListener('input', () => { e.now.detail = detail.value; fitText(detail); e.paint(); });
-  //  결과 칸의 Enter 는 줄을 바꾸지 않고 자세한 내용으로 내려간다(Ctrl/⌘+Enter 는 저장 — 틀이 받는다).
+  //  제목 칸의 Enter 는 줄을 바꾸지 않고 자세한 내용으로 내려간다(Ctrl/⌘+Enter 는 저장 — 틀이 받는다).
   statement.addEventListener('keydown', (ev: KeyboardEvent) => {
     if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229 || ev.ctrlKey || ev.metaKey) return;
     ev.preventDefault();
@@ -658,20 +683,22 @@ function mountEd(e: Ed): void {
   const nextB = el('button', { type: 'button', class: 'aj-chip aj-md-step', 'aria-label': '다음 항목', title: '다음 항목', onclick: () => step('next') }, el('span', {}, '다음 항목'), icon('chevR')) as HTMLButtonElement;
   const tools = x ? el('div', { class: 'aj-md-nav' }, cnt, prevB, nextB) : null;
 
-  // ── 띠 — 못 저장한 까닭 · 닫기 물음 · 지우기 물음 · 다른 사람의 고침 ──
+  // ── 띠 — 못 저장한 까닭 · 다른 사람의 고침(묻는 것은 띠가 아니라 확인 창이다) ──
   const bands = el('div', { class: 'aj-md-bands' }) as HTMLElement;
   const band = (tone: string, text: string, ...acts: unknown[]): HTMLElement =>
     el('div', { class: `aj-md-band${tone ? ` aj-t-${tone}` : ''}`, role: tone === 'bad' ? 'alert' : 'status' }, el('span', { class: 'aj-md-bt' }, text), el('span', { class: 'aj-md-ba' }, ...acts));
   let bandSig = '';
 
-  // ── 아래 줄 — 왼쪽 [⋯], 오른쪽 «고친 곳 N» [닫기] [저장] ──
+  // ── 아래 줄 — 왼쪽 [삭제] [⋯](넘길 주기가 있을 때만), 오른쪽 «고친 곳 N» [취소] [저장] · 새 항목은 [취소] [저장 후 추가] [저장] ──
   const later = x ? cycles.filter((c) => c.status !== 'closed' && c.id !== x.cycle_id) : [];
   const canCarry = !!x && ['planned', 'active'].includes(e.orig.status) && x.cycle_id != null && later.length > 0;
   const canRemove = !!x && e.orig.status !== 'carried_over';
+  /** 삭제를 되돌리는 body — 없으면(닫힌 주기의 항목) 확인 창이 «바로 되돌릴 수 있어요» 를 말하지 않고 알림에 [되돌리기] 도 없다. */
+  const back = x && canRemove ? restoreItemBody(x as PlanItem, closedCycle) : null;
   let removing = false;
   /** 다음 주기로 넘긴다(지금 동작 그대로) — 고친 것이 있으면 먼저 저장한다(넘겨받는 쪽에 고친 내용이 가게). */
   const carry = async (c: Cycle): Promise<void> => {
-    menu.hidden = true;
+    closeMenu();
     if (!x || (edChanges(e).length && !(await sendDraft(e)))) return;
     try { await post(ITEM_URL, { id: x.id, status: 'carried_over', carry_to: c.id }); }
     catch (err) { e.err = `넘기지 못했어요. ${errText(err)}`; e.paint(); return; }
@@ -679,27 +706,28 @@ function mountEd(e: Ed): void {
     await reloadEd(e);
     redraw();
   };
-  /** 지운다 — 띠로 한 번 더 물은 뒤. «버림» 으로 닫고 주기에서 빼 어느 목록에도 안 보이게 한다(기록은 남는다). 알림의 [되돌리기] 로 제자리에. */
+  /** 삭제한다 — 확인 창으로 한 번 더 물은 뒤. «버림» 으로 닫고 주기에서 빼 어느 목록에도 안 보이게 한다(기록은 남는다). 알림의 [되돌리기] 로 제자리에. */
   const remove = async (): Promise<void> => {
     if (!x || id == null || removing) return;
-    removing = true;
-    const back = restoreItemBody(x as PlanItem, closedCycle);
+    removing = true; e.paint();
     try { await post(ITEM_URL, removeItemBody(id)); }
-    catch (err) { removing = false; e.ask = null; e.err = `지우지 못했어요. ${errText(err)}`; e.paint(); return; }
+    catch (err) { removing = false; e.ask = null; e.err = `삭제하지 못했어요. ${errText(err)}`; e.paint(); return; }
     bl.picked.delete(id);
-    toast('지웠어요', back ? { ms: 10000, action: { label: '되돌리기', run: () => { void post(ITEM_URL, back).then(() => { toast('되돌렸어요'); redraw(); }, (err) => toast(errText(err), true)); } } } : undefined);
+    toast('삭제했어요', back ? { ms: 10000, action: { label: '되돌리기', run: () => { void post(ITEM_URL, back).then(() => { toast('되돌렸어요'); redraw(); }, (err) => toast(errText(err), true)); } } } : undefined);
     leave();
   };
-  const menu = el('div', { class: 'aj-md-menu', role: 'menu' },
-    canCarry ? later.map((c) => el('button', { type: 'button', class: 'aj-md-mi', role: 'menuitem', onclick: () => { void carry(c); } }, icon('moveto'), `«${c.title}» 로 넘기기`)) : null,
-    canRemove ? el('button', { type: 'button', class: 'aj-md-mi aj-danger', role: 'menuitem', onclick: () => { menu.hidden = true; e.ask = { kind: 'remove', then: null, away: false }; e.paint(); } }, icon('trash'), '지우기') : null) as HTMLElement;
-  menu.hidden = true;
-  const menuBtn = (canCarry || canRemove) ? el('button', { type: 'button', class: 'aj-chip aj-md-menub', 'aria-label': '더 할 일', title: canCarry ? '다음 주기로 넘기기 · 지우기' : '지우기', 'aria-haspopup': 'menu',
+  //  [⋯] 에는 «다음 주기로 넘기기» 만 남는다 — 넘길 주기가 없으면 [⋯] 를 그리지 않는다.
+  const menu = canCarry ? el('div', { class: 'aj-md-menu', role: 'menu' },
+    later.map((c) => el('button', { type: 'button', class: 'aj-md-mi', role: 'menuitem', onclick: () => { void carry(c); } }, icon('moveto'), `«${c.title}» 로 넘기기`))) as HTMLElement : null;
+  if (menu) menu.hidden = true;
+  /** 열린 메뉴를 닫는다 — 닫았으면 true(Esc 한 번은 메뉴만 닫는다). */
+  const closeMenu = (): boolean => { if (!menu || menu.hidden) return false; menu.hidden = true; return true; };
+  const menuBtn = menu ? el('button', { type: 'button', class: 'aj-chip aj-md-menub', 'aria-label': '더 할 일', title: '다음 주기로 넘기기', 'aria-haspopup': 'menu',
     onclick: () => { menu.hidden = !menu.hidden; if (!menu.hidden) (menu.querySelector('button') as HTMLElement | null)?.focus(); } }, '⋯') as HTMLButtonElement : null;
+  const delB = canRemove ? chipBtn('삭제', () => { closeMenu(); e.ask = { kind: 'remove', then: null, away: false }; e.paint(); }, 'aj-md-del') : null;
   const note = el('span', { class: 'aj-md-dirty', 'aria-live': 'polite' }) as HTMLElement;
   /** [저장] — 보낸 뒤 서버의 값으로 모달을 다시 짓고 뒤의 보드도 다시 그린다. 모달은 열어 둔다(이어서 고치거나 다음 항목으로). */
   const save = async (): Promise<void> => {
-    if (e.ask?.kind === 'close') { await saveAndClose(); return; }   // 닫을지 묻는 중의 저장(Ctrl/⌘+Enter)은 «저장하고 닫기» 다
     if (!x) { await create(false); return; }
     if (!edChanges(e).length || !(await sendDraft(e))) return;
     toast('저장했어요');
@@ -732,11 +760,39 @@ function mountEd(e: Ed): void {
   const putB = x && inBacklog && live
     ? (target ? chipBtn(`«${target.title}» 에 넣기`, () => { void putIn(target); }, '', 'plus') : chipBtn('새 주기 만들기', () => tryClose('#/agile?new=cycle'), '', 'plus'))
     : null;
-  const againB = x ? null : chipBtn('저장하고 하나 더', () => { void create(true); });
-  const foot = el('div', { class: 'aj-md-foot' }, menuBtn, menu, el('div', { class: 'aj-md-fr' }, note, chipBtn('닫기', () => tryClose()), putB, againB, saveB));
+  const againB = x ? null : chipBtn('저장 후 추가', () => { void create(true); });
+  const foot = el('div', { class: 'aj-md-foot' }, delB, menuBtn ? el('span', { class: 'aj-md-menuw' }, menuBtn, menu) : null,
+    el('div', { class: 'aj-md-fr' }, note, chipBtn('취소', () => tryClose()), putB, againB, saveB));
+
+  // ── 확인 창 — 저장하지 않고 닫을 때 · 삭제할 때 모달 위에 작은 창으로 묻는다. 그동안 모달은 못 만진다(inert) ──
+  let askEl: HTMLElement | null = null, askKind = '', askFrom: HTMLElement | null = null;
+  /** 확인 창의 단추 — 저장 = 저장하고 가려던 곳으로, 저장 안 함 = 고친 것을 버리고 가려던 곳으로, 취소 = 창만 닫고 계속 고친다, 삭제 = 삭제한다. */
+  const answer = (key: AskButton['key']): void => {
+    if (!e.ask || e.saving || removing) return;
+    if (key === 'save') void saveAndClose();
+    else if (key === 'discard') goOn(e.ask);
+    else if (key === 'remove') void remove();
+    else keepEditing();
+  };
+  const focusAsk = (): void => { (askEl?.querySelector('[data-aj-focus]') as HTMLElement | null)?.focus({ preventScroll: true }); };
+  const paintAsk = (): void => {
+    const kind = e.ask?.kind ?? '';
+    if (kind !== askKind) {
+      const act = document.activeElement as HTMLElement | null;
+      if (!askKind) askFrom = act && panel.contains(act) ? act : null;   // 창이 닫히면 초점을 돌려줄 자리
+      askKind = kind;
+      askEl?.remove();
+      askEl = e.ask ? askDialog(askSpec(e.ask.kind, !!back), answer) : null;
+      panel.inert = !!askEl;
+      if (askEl) { e.el.append(askEl); focusAsk(); }
+      else (e.noTitle ? statement : askFrom?.isConnected ? askFrom : panel).focus({ preventScroll: true });
+    }
+    //  보내는 동안은 단추를 잠근다(두 번 눌러 두 번 보내지 않게).
+    if (askEl) for (const b of Array.from(askEl.querySelectorAll('button'))) b.disabled = e.saving || removing;
+  };
 
   e.paint = (): void => {
-    const ch = edChanges(e), n = ch.length, blocked = e.saving || !!draftProblem(e.now);
+    const ch = edChanges(e), n = ch.length;
     const cy = cycles.find((c) => String(c.id) === e.now.cycle);
     replaceKids(lead, el('h2', { class: 'aj-md-crumb' }, x ? null : el('b', {}, '새 항목'), el('span', {}, cy ? cy.title : '백로그'), el('span', {}, TRACK_LABEL[e.now.track] ?? e.now.track)),
       x ? pill(ITEM_STATUS_LABEL[e.now.status] ?? e.now.status, statusTone(e.now.status)) : null,
@@ -747,37 +803,39 @@ function mountEd(e: Ed): void {
       prevB.disabled = s.prev == null; nextB.disabled = s.next == null;
     }
     //  띠는 내용이 바뀔 때만 다시 짓는다(글을 칠 때마다 지으면 띠의 단추가 초점을 잃는다).
-    const sig = JSON.stringify([e.err, e.ask, !!e.stale, n > 0]);
+    const sig = JSON.stringify([e.err, !!e.stale, n > 0]);
     if (sig !== bandSig) {
       bandSig = sig;
       replaceKids(bands,
         e.err ? band('bad', e.err, el('button', { type: 'button', class: 'aj-ib aj-md-x', 'aria-label': '알림 닫기', onclick: () => { e.err = ''; e.paint(); } }, icon('x'))) : null,
-        e.ask?.kind === 'close' ? band('watch', '저장하지 않은 고침이 있어요', chipBtn('저장하고 닫기', () => { void saveAndClose(); }, 'aj-primary'), chipBtn('버리고 닫기', () => goOn(e.ask)), chipBtn('계속 고치기', keepEditing)) : null,
-        e.ask?.kind === 'remove' ? band('bad', closedCycle ? '이 항목을 지울까요? 어느 목록에도 안 보이게 돼요. 닫힌 주기의 항목이라 되돌릴 수 없어요.' : '이 항목을 지울까요? 어느 목록에도 안 보이게 돼요. 기록은 남아요.', chipBtn('지우기', () => { void remove(); }, 'aj-danger'), chipBtn('그만두기', keepEditing)) : null,
         e.stale ? band('', n ? '다른 사람이 이 항목을 고쳤어요. 새로 불러와도 내가 고친 칸은 그대로 둬요.' : '다른 사람이 이 항목을 고쳤어요', chipBtn('새로 불러오기', () => { void reloadEd(e, e.stale); }, '', 'refresh')) : null);
-      //  묻는 띠가 서면 초점을 띠로 — 닫기 물음은 첫 단추(저장하고 닫기), 지우기 물음은 [그만두기](Enter 한 번에 지워지지 않게).
-      const chips = Array.from(bands.querySelectorAll('.aj-md-band:not(.aj-md-quiet) .aj-chip')) as HTMLElement[];
-      if (e.ask) (e.ask.kind === 'remove' ? chips[chips.length - 1] : chips[0])?.focus({ preventScroll: true });
     }
     note.textContent = x && n ? `고친 곳 ${n}` : '';
     note.title = ch.map((k) => DRAFT_LABEL[k]).join(' · ');
-    saveB.disabled = blocked || (!!x && !n);
+    //  제목이 비어도 [저장] 은 눌린다 — 눌러야 칸 아래에 «제목을 적어 주세요» 가 나오고 초점이 간다.
+    titleErr.textContent = e.noTitle ? draftProblem(e.now) ?? '' : '';
+    titleErr.hidden = !e.noTitle;
+    if (e.noTitle) statement.setAttribute('aria-invalid', 'true'); else statement.removeAttribute('aria-invalid');
+    saveB.disabled = e.saving || (!!x && !n);
     saveB.textContent = e.saving ? '저장하는 중' : '저장';
-    if (putB) putB.disabled = blocked;
-    if (againB) againB.disabled = blocked;
+    if (putB) putB.disabled = e.saving;
+    if (againB) againB.disabled = e.saving;
+    paintAsk();
   };
 
   const panel = modalPanel(x ? '계획 항목' : '새 계획 항목', () => e.close(), [
-    el('div', { class: 'aj-md-s aj-md-top' }, statement),
+    el('div', { class: 'aj-md-s aj-md-top' }, el('label', { class: 'aj-pl-field' }, el('span', { class: 'aj-pl-fl' }, '제목'), statement, titleErr)),
     el('div', { class: 'aj-md-s' }, props),
     el('div', { class: 'aj-md-s' }, el('label', { class: 'aj-pl-field' }, el('span', { class: 'aj-pl-fl' }, '자세한 내용'), detail)),
     el('div', { class: 'aj-md-s aj-md-mores' }, moreBtn, moreBody),
   ], { lead, tools, bands, foot, submit: () => { if (!saveB.disabled) void save(); } });
   if (id != null) panel.dataset.item = String(id);
   //  메뉴 밖을 누르면 메뉴를 닫는다.
-  panel.addEventListener('click', (ev: MouseEvent) => { if (!menu.hidden && menuBtn && !menu.contains(ev.target as Node) && !menuBtn.contains(ev.target as Node)) menu.hidden = true; });
+  panel.addEventListener('click', (ev: MouseEvent) => { if (menu && menuBtn && !menu.contains(ev.target as Node) && !menuBtn.contains(ev.target as Node)) closeMenu(); });
   e.paint();
-  keepFocus(e.el, () => replaceKids(e.el, panel));
+  //  묻는 중에 다시 지었으면(드물다) 확인 창도 새 판 위에 다시 세우고 초점을 그 창에 둔다.
+  keepFocus(e.el, () => replaceKids(e.el, panel, askEl));
+  focusAsk();
   if (e.el.isConnected) { fitText(statement); fitText(detail); }
 }
 /** 지난 계획 복사(#6081) — 앞 주기의 항목을 골라 이 주기에 같은 내용으로 적는다. 원래 항목은 그대로 둔다.
@@ -828,7 +886,7 @@ async function copyModal(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): Prom
       el('p', { class: 'aj-pl-hint' }, `고른 항목을 «${cycle.title}» 에 같은 내용(맡은 쪽 · 함께 하는 쪽 · 우선순위 · 목적 · 자세한 내용)으로 적어요. 원래 항목은 그대로 두고, 앞 주기를 닫을 때 복사해 온 일은 또 넘기지 않아요.`)),
     el('div', { class: 'aj-md-s' }, el('div', { class: 'aj-sub-l' }, '항목', el('span', { class: 'aj-sec-s' }, `${rows.length}개`)), list),
     noteBox ? el('div', { class: 'aj-md-s' }, el('label', { class: 'aj-pl-copynote' }, noteBox, el('span', {}, '«이 주기에 집중할 것» 도 복사'), el('small', {}, from.note_md ?? ''))) : null,
-  ], { small: true, sub: el('span', { class: 'aj-md-sub' }, '계획'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('그만두기', close), go2) });
+  ], { small: true, sub: el('span', { class: 'aj-md-sub' }, '계획'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('취소', close), go2) });
 }
 /** 이 주기의 지표 판 — 스크럼의 «지난주와 견주면» 과 같은 꼴. */
 function kpi(v: string, label: string, sub?: string | null, tone = ''): HTMLElement {
@@ -892,7 +950,7 @@ function closeModal(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): HTMLEleme
     pick ? el('div', { class: 'aj-pl-field' }, el('span', { class: 'aj-pl-fl' }, '못 끝낸 일은'), pick, (hint.textContent = hintText(), hint)) : null)];
   if (live.length) body.push(el('div', { class: 'aj-md-s' }, el('div', { class: 'aj-pl-rows' }, live.map((x) => el('div', { class: `aj-pl-row aj-s-${x.status}` },
     dot(statusTone(x.status)), face(x.owner), el('span', { class: 'aj-pl-rt' }, x.statement), el('span', { class: 'aj-pl-rr' }, ITEM_STATUS_LABEL[x.status] ?? x.status))))));
-  return modal(`${cycle.title} 닫기`, close, body, { small: true, sub: el('span', { class: 'aj-md-sub' }, '주기 닫기'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('그만두기', close), go2) });
+  return modal(`${cycle.title} 닫기`, close, body, { small: true, sub: el('span', { class: 'aj-md-sub' }, '주기 닫기'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('취소', close), go2) });
 }
 /** 주기 다시 열기 — 닫을 때 넘긴 일을 다음 주기에서 되가져오니(그쪽에서 사라진다) 한 번 더 묻는다. */
 function reopenModal(cycle: Cycle, items: PlanItem[]): HTMLElement {
@@ -913,7 +971,7 @@ function reopenModal(cycle: Cycle, items: PlanItem[]): HTMLElement {
       ? `닫을 때 다음 주기로 넘긴 일이 ${moved.length}개 있어요. 다시 열면 그 가운데 다음 주기에서 아직 끝내거나 버리지 않은 것을 이 주기로 되가져와요. 다음 주기에서는 빠져요.`
       : '이 주기를 다시 진행 중으로 돌려요.')),
   moved.length ? el('div', { class: 'aj-md-s' }, el('div', { class: 'aj-pl-rows' }, moved.map((x) => el('div', { class: 'aj-pl-row' }, face(x.owner), el('span', { class: 'aj-pl-rt' }, x.statement))))) : null],
-  { small: true, sub: el('span', { class: 'aj-md-sub' }, '주기 다시 열기'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('그만두기', close), ok) });
+  { small: true, sub: el('span', { class: 'aj-md-sub' }, '주기 다시 열기'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('취소', close), ok) });
 }
 let planSeq = 0, lastPlanSig = '';
 /** quiet = 조용히 다시 읽기(아래 polling) — 읽은 것이 지난번과 같으면 화면을 건드리지 않고, 못 읽어도 지금 화면을 그대로 둔다. */
@@ -1011,7 +1069,7 @@ function focusOpener(host: HTMLElement, o: typeof opener): void {
 }
 /** 칸의 내용을 새로 그린 것으로 바꿔 끼운다(계획 · 백로그가 함께 쓴다).
  *  다시 그려도 하던 자리를 잃지 않게 — 모달의 스크롤과 초점(같은 마디 · 같은 이름의 칸), 적다 만 «한 줄 더하기» 의 글을 새 화면에 옮긴다.
- *  모달이 새로 열리면 초점을 모달에 가두고(판 또는 만들기의 첫 글 칸), 닫히면 연 자리로 돌려준다. */
+ *  모달이 새로 열리면 초점을 모달에 가두고(확인 창이 서 있으면 그 창 · 아니면 판 또는 만들기의 제목 칸), 닫히면 연 자리로 돌려준다. */
 function swapKids(host: HTMLElement, kids: unknown[]): void {
   const was = host.querySelector('.aj-md-back') as HTMLElement | null;
   if (!was) opener = openerOf(host) ?? opener;
@@ -1023,7 +1081,7 @@ function swapKids(host: HTMLElement, kids: unknown[]): void {
     if (!was) now.classList.add('aj-md-pop');   // 처음 열릴 때만 떠오른다(앞 · 다음 항목으로 넘길 때는 깜빡이지 않게)
     now.dispatchEvent(new CustomEvent('aj-attached'));
     //  모달이 열려 있으면 초점을 모달에 둔다 — Esc 가 바로 닫고, 화면 낭독기가 모달부터 읽는다(붙은 뒤라야 초점이 간다).
-    if (!kept) ((now.querySelector('[data-aj-focus]') ?? now.querySelector('.aj-md')) as HTMLElement | null)?.focus({ preventScroll: true });
+    if (!kept) ((now.querySelector('.aj-md-ask [data-aj-focus]') ?? now.querySelector('[data-aj-focus]') ?? now.querySelector('.aj-md')) as HTMLElement | null)?.focus({ preventScroll: true });
   } else if (was) { focusOpener(host, lastItem ? { item: lastItem } : opener); opener = null; }
 }
 

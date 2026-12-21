@@ -235,7 +235,7 @@ export interface ItemDraft {
 export type DraftKey = keyof ItemDraft;
 /** 칸의 이름 — «고친 곳» 을 말로 보일 때(단추의 title). 차례는 화면의 차례다. */
 export const DRAFT_LABEL: Readonly<Record<DraftKey, string>> = {
-  statement: '결과 한 줄', owner: '맡은 사람', with: '함께 하는 사람', priority: '우선순위', status: '상태', due: '기한', cycle: '주기', track: '구분', detail: '자세한 내용', goal: '이어진 목적', measure: '지표',
+  statement: '제목', owner: '맡은 사람', with: '함께 하는 사람', priority: '우선순위', status: '상태', due: '기한', cycle: '주기', track: '구분', detail: '자세한 내용', goal: '이어진 목적', measure: '지표',
 };
 /** 맡은 쪽을 고르기 칸의 값으로 — 사람은 구성원 id, 구성원으로 이어진 에이전트는 그 구성원 id(명부에 그렇게 선다), 그 밖의 에이전트는 'agent:<key>', 없으면 ''. */
 export const ownerToken = (o: Owner | null | undefined): string =>
@@ -273,8 +273,8 @@ export function draftChanges(orig: ItemDraft, now: ItemDraft): DraftKey[] {
   if (now.goal && (now.goal !== orig.goal ? now.measure !== '' : now.measure !== orig.measure)) out.push('measure');
   return out;
 }
-/** 저장을 막는 까닭 — 없으면 null. 결과 한 줄은 비울 수 없다. */
-export const draftProblem = (now: Pick<ItemDraft, 'statement'>): string | null => (oneLine(now.statement) ? null : '결과 한 줄을 적어 주세요.');
+/** 저장을 막는 까닭 — 없으면 null. 제목은 비울 수 없다(화면은 이 글을 제목 칸 아래에 보인다). */
+export const draftProblem = (now: Pick<ItemDraft, 'statement'>): string | null => (oneLine(now.statement) ? null : '제목을 적어 주세요');
 /**
  * 고친 칸만 담은 저장 body(plan_item_set 에 id 와 함께 보낸다) — 고친 것이 없으면 null.
  *  비운 칸은 clear 에 이름을 싣는다(자세한 내용 · 우선순위 · 기한 · 주기 · 목적 · 지표). 맡은 사람을 비우면 {none:true}, 함께 하는 사람은 통째로 맞춘다([] = 비움).
@@ -326,6 +326,23 @@ export function restoreItemBody(x: Pick<PlanItem, 'id' | 'status' | 'cycle_id'> 
 }
 /** 닫으려 할 때(✕ · Esc · 바깥 누르기 · 뒤로 가기 · 다른 항목으로) — 고친 것이 있으면 묻고(ask), 보내는 중이면 기다리고(wait), 없으면 닫는다(close). */
 export const closeVerdict = (changes: number, saving = false): 'close' | 'ask' | 'wait' => (saving ? 'wait' : changes > 0 ? 'ask' : 'close');
+/** 확인 창(항목 모달 위에 뜨는 작은 창)의 단추 — side = 아래 줄의 어느 쪽에 서는가, tone = 강조(primary) · 빨강(danger). */
+export interface AskButton { key: 'save' | 'discard' | 'cancel' | 'remove'; label: string; side: 'left' | 'right'; tone: '' | 'primary' | 'danger' }
+/** 확인 창이 보일 것 — focus = 열릴 때 초점을 둘 단추, submit = Ctrl/⌘+Enter 가 누르는 단추(없으면 null). Esc 와 바깥 누르기는 늘 «취소» 다. */
+export interface AskSpec { title: string; text: string; buttons: AskButton[]; focus: AskButton['key']; submit: AskButton['key'] | null }
+/**
+ * 확인 창 — close = 저장하지 않고 닫으려 할 때, remove = 삭제할 때. undoable = 삭제를 바로 되돌릴 수 있는가(닫힌 주기의 항목은 못 한다).
+ *  닫기 물음은 세 갈래다: [저장 안 함](왼쪽 · 고친 것을 버리고 가려던 곳으로) · [취소](창만 닫고 계속 고친다) · [저장](강조 · 저장하고 가려던 곳으로).
+ *  삭제 물음의 초점은 [취소] 에 둔다(Enter 한 번에 지워지지 않게).
+ */
+export function askSpec(kind: 'close' | 'remove', undoable = true): AskSpec {
+  if (kind === 'remove') return { title: '이 항목을 삭제할까요?', text: undoable ? '목록에서 사라져요. 바로 되돌릴 수 있어요.' : '목록에서 사라져요.',
+    buttons: [{ key: 'cancel', label: '취소', side: 'right', tone: '' }, { key: 'remove', label: '삭제', side: 'right', tone: 'danger' }], focus: 'cancel', submit: null };
+  return { title: '저장하지 않은 내용이 있어요', text: '저장하지 않고 닫으면 고친 내용이 사라져요.',
+    buttons: [{ key: 'discard', label: '저장 안 함', side: 'left', tone: '' }, { key: 'cancel', label: '취소', side: 'right', tone: '' }, { key: 'save', label: '저장', side: 'right', tone: 'primary' }], focus: 'save', submit: 'save' };
+}
+/** 확인 창에 답한 뒤(저장했거나 저장 안 함) 갈 주소 — 가려던 곳(then)이 있으면 거기로, 주소가 이미 떠나 있으면(away) 지금 주소(here) 그대로, 아니면 모달만 닫은 주소(closed). */
+export const askDest = (ask: { then: string | null; away: boolean } | null, here: string, closed: string): string => ask?.then || (ask?.away ? here : closed);
 /** 앞 · 다음 항목 — order 는 지금 화면에 보이는 차례(거르기 포함). at = 몇 번째(0부터 · 목록에 없으면 -1 이고 앞뒤도 없다). */
 export function stepItems(order: readonly number[], id: number | null): { prev: number | null; next: number | null; at: number; total: number } {
   const ids = [...new Set(order)];
