@@ -47,7 +47,7 @@ export function requesterOfAgentRun(o: { trigger: "now" | "schedule" | "bridge" 
   return o.trigger === "app" ? { actor, trigger: "app_call", createdBy: null, appId: o.appId } : { actor, trigger: "manual", createdBy: null, appId: null };
 }
 
-/** 로그인이 만료돼 실패한 뒤 다시 해 볼 때까지 — 다시 로그인했는지 알 길이 없어 잠시만 막는다. */
+/** 로그인 · 키가 틀려 실패한 뒤 다시 해 볼 때까지 — 다시 로그인했는지 알 길이 없어 잠시만 막는다. */
 export const LOGIN_RETRY_MS = 10 * 60_000;
 
 /** 판정에 쓰는 사실. null 은 «확인하지 못했다» 다. */
@@ -65,6 +65,7 @@ export interface AccountFacts {
   seatOn: boolean | null;
   login: boolean | null;
   limitedUntil: number | null;
+  /** 이 계정이 로그인 · 키 때문에 마지막으로 실패한 때. 그 뒤에 키가 바뀌었으면 null 이다(부르는 쪽이 지운다). */
   loginFailedAt: number | null;
   now: number;
 }
@@ -82,9 +83,11 @@ export function judgeAccount(f: AccountFacts): ExecutionAvailability {
   if (f.account.provider !== "anthropic") return no("unsupported", "지금은 이 종류의 계정으로 에이전트를 돌릴 수 없어요.", { who: "admin", text: "관리자가 Claude 계정이나 워크스페이스 API 키를 지정합니다" });
   if (f.surface === null) return UNKNOWN;
   const limited = f.limitedUntil !== null && f.now < f.limitedUntil;
+  const refused = f.loginFailedAt !== null && f.now - f.loginFailedAt < LOGIN_RETRY_MS;
   if (f.account.kind === "workspace_key") {
     if (f.key === null) return UNKNOWN;
     if (!f.key) return no("no_account", "이 에이전트를 돌릴 계정이 아직 없어요.", { who: "admin", text: ADMIN_KEY });
+    if (refused) return no("login_required", "이 에이전트가 쓰는 워크스페이스 API 키가 맞지 않아요.", { who: "admin", text: "관리자가 워크스페이스 API 키를 다시 등록합니다" });
     return limited ? no("limit_reached", "이 에이전트의 공용 계정에 사용 한도가 찼어요.", { who: "admin", text: "관리자가 크레딧을 채우거나 한도를 올립니다" }, f.limitedUntil) : READY;
   }
   if (f.account.kind === "service_seat") {
@@ -108,7 +111,7 @@ export function judgeAccount(f: AccountFacts): ExecutionAvailability {
   }
   const who = f.account.kind === "member" ? "account_owner" as const : "admin" as const;
   const relogin = { who, text: "그 계정으로 Claude 에 다시 로그인합니다" };
-  if (f.login === false || (f.loginFailedAt !== null && f.now - f.loginFailedAt < LOGIN_RETRY_MS)) return no("login_required", "이 에이전트에 지정한 계정의 로그인이 없거나 만료됐어요.", relogin);
+  if (f.login === false || refused) return no("login_required", "이 에이전트에 지정한 계정의 로그인이 없거나 만료됐어요.", relogin);
   if (f.login === null) return UNKNOWN;
   if (limited) return no("limit_reached", "이 에이전트에 지정한 계정의 사용 한도가 찼어요.", null, f.limitedUntil);
   return READY;

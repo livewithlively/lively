@@ -47,7 +47,12 @@ export function agentAccounts(): Promise<AgentAccounts> {
     const seatOn = async (m: string): Promise<boolean> => plan.seatShared({ consented: plan.serviceSeatConsented(await settings(), m), ...(await ai.memberFactsOf(m)) });
     return createAccounts({
       surface: async () => { const j = await jobsLive.liveAgentJobDeps(); return j.homeless !== false && (await j.available()); },
-      workspaceKey: async () => !!(await ai.workspaceApiKey()),
+      workspaceKey: async () => {
+        if (!(await ai.workspaceApiKey())) return { has: false, since: null };
+        const { getMemberSecretPublic, GATEWAY_OWNER } = await import("../org/credentials/member-secret-store.js");
+        const s = await getMemberSecretPublic(GATEWAY_OWNER, ai.ANTHROPIC_KEY_KIND, "");
+        return { has: true, since: s?.updated_at ? +new Date(s.updated_at) : null };
+      },
       dailyLimitUntil: async () => {
         const p = await (await ai.liveAiRunDeps()).policy();
         if (!plan.overDailyBudget(await aiStore.tokensUsedTodayByApp(AGENT_RECORD_APP_ID), p.daily_tokens_per_app)) return null;

@@ -72,6 +72,9 @@ export function llmProxyHandler(p: LlmProxyDeps): express.RequestHandler {
   return wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const path = req.path.slice(LLM_PROXY_PREFIX.length).replace(/\/+$/, "");
+    //  여기서 거절하는 것(자격 없음 · 끝난 토큰 · 키 없음 · 오늘 상한)은 다시 불러도 같다. 이 말이 없으면 하네스가 열 번을 다시 불러 3분 뒤에야 실패한다(2026-12-21 실측 · claude 2.1.351).
+    //  위쪽에 닿은 뒤에는 위쪽의 말(x-should-retry)을 그대로 넘긴다.
+    res.setHeader("x-should-retry", "false");
     if (!PROXY_PATHS.has(path)) throw new HttpError(404, `이 프록시는 ${[...PROXY_PATHS].join(" · ")} 만 흘려 보냅니다`);
     const token = tokenOfRequest(req.headers);
     if (!token) throw new HttpError(401, "자격이 없습니다 — Authorization: Bearer <실행 토큰> 또는 x-api-key");
@@ -86,6 +89,7 @@ export function llmProxyHandler(p: LlmProxyDeps): express.RequestHandler {
       throw new HttpError(429, `이 앱의 오늘 토큰 상한(${pol.daily_tokens_per_app.toLocaleString()})을 다 썼습니다`);
     }
     const tenant = d.tenant();
+    res.removeHeader("x-should-retry");
     if (!d.inflight.take(tenant, pol.max_inflight)) throw new HttpError(429, `이 워크스페이스의 AI 호출이 동시에 ${pol.max_inflight}개 돌고 있습니다 — 잠시 뒤 다시`);
     const body: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}), "utf8");
     let stream = false, model: string | null = null;

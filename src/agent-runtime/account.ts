@@ -9,7 +9,8 @@ import { accountKey, accountRefError, ACCOUNT_USES, DEFAULT_ACCOUNT, judgeAccoun
 export interface AccountDeps {
   /** 사람 홈 없이 에이전트를 띄울 자리가 있는 배포인가. */
   surface(): Promise<boolean>;
-  workspaceKey(): Promise<boolean>;
+  /** 공용 키가 있나 · 언제 등록했나(ms). 실패한 뒤에 바꾼 키는 앞의 실패를 잇지 않는다. */
+  workspaceKey(): Promise<{ has: boolean; since: number | null }>;
   /** 공용 키로 에이전트가 오늘 쓸 수 있는 양을 다 썼으면 풀리는 때(ms). 아니면 null. */
   dailyLimitUntil(): Promise<number | null>;
   /** 이 워크스페이스의 활성 사람 구성원인가. */
@@ -67,7 +68,8 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       unknown(d.surface()), who ? null : d.dailyLimitUntil(), who ? null : unknown(d.workspaceKey()), account.kind === "member" ? unknown(d.activeHuman(who!)) : null,
       account.kind === "service_seat" ? unknown(d.seatOn(who!)) : null, who ? unknown(d.loggedIn(who)) : null, blockOf(account)]);
     const limitedUntil = daily === null ? block.limitedUntil : Math.max(daily, block.limitedUntil ?? 0);
-    return judgeAccount({ account, uses, requester, surface, key, ownerActive, seatOn, login, loginFailedAt: block.loginFailedAt, limitedUntil, now: d.now() });
+    const replaced = key?.since != null && block.loginFailedAt !== null && key.since > block.loginFailedAt;
+    return judgeAccount({ account, uses, requester, surface, key: key?.has ?? null, ownerActive, seatOn, login, loginFailedAt: replaced ? null : block.loginFailedAt, limitedUntil, now: d.now() });
   }
   async function judge(x: { agentKey: string | null; requester: Requester | null }): Promise<{ account: AccountRef; availability: ExecutionAvailability }> {
     const agentKey = x.agentKey ?? (await d.defaultAgent());

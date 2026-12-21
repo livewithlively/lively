@@ -18,7 +18,7 @@ const said = (actor) => ({ actor, trigger: "message", createdBy: null, appId: nu
 const make = (o = {}) => {
   const w = { audits: [], rechecks: 0, now: Date.now(), key: true, active: new Set(["u1", "u2", "__acct_a"]), seats: new Set(["__acct_seat"]), login: new Set(["u1", "u2", "__acct_a", "__acct_seat"]), failAudit: false, ...o };
   w.a = createAccounts({
-    surface: async () => true, dailyLimitUntil: async () => w.daily ?? null, workspaceKey: async () => w.key, activeHuman: async (m) => w.active.has(m), seatOn: async (m) => w.seats.has(m), seats: async () => [...w.seats], loggedIn: async (m) => w.login.has(m),
+    surface: async () => true, dailyLimitUntil: async () => w.daily ?? null, workspaceKey: async () => ({ has: w.key, since: w.keySince ?? null }), activeHuman: async (m) => w.active.has(m), seatOn: async (m) => w.seats.has(m), seats: async () => [...w.seats], loggedIn: async (m) => w.login.has(m),
     manages: async (m, k) => (k.startsWith(AG) ? m === "boss" || m === "u1" : null), defaultAgent: async () => AG, nameOf: async (m) => `이름-${m}`,
     audit: async (c, k, op, before, after, actor) => { if (w.slowAudit) await new Promise((r) => setTimeout(r, w.slowAudit)); if (w.failAudit) throw new Error("감사 실패"); w.audits.push({ k, op, before, after, actor }); }, recheck: () => { w.rechecks++; }, now: () => w.now,
   });
@@ -55,6 +55,15 @@ const T = {
   async "C15 고를 것 — 공용 키 · 켜진 공용 구독 · 내 계정, 지금 지정이 그 밖이면 그것도"() {
     const w = make(); await w.a.port.choose(AG, me("u2"), "boss", { expectedVersion: 0 }); const c = await w.a.port.choices(AG, "u1"); const kinds = c.map((x) => `${x.account.kind}:${x.account.memberId ?? ""}:${x.needsConsent}:${x.availability.code}`);
     return [J(kinds) === J(["workspace_key::false:ready", "service_seat:__acct_seat:false:ready", "member:u1:true:consent_required", "member:u2:true:consent_required"]), kinds];
+  },
+  async "K1 공용 키가 틀려 실패하면 잠시 막고, 그 뒤에 키를 바꾸면 곧바로 풀린다 · 앞서 등록한 키는 그대로 막힌다"() {
+    const w = make({ now: Date.UTC(2026, 11, 21, 9) }); const q = { agentKey: AG, requester: said(U2) }; const code = async () => (await w.a.judge(q)).availability.code;
+    try {
+      const before = await code(); await w.a.note(KEY, { ok: false, text: "Not logged in · Please run /login" }); const failed = await code();
+      w.keySince = w.now; const same = await code(); w.keySince = w.now + 1; const replaced = await code(); w.keySince = w.now - 1; const older = await code();
+      await w.a.note(KEY, { ok: true, text: null }); const done = await code();
+      return [J([before, failed, same, replaced, older, done]) === J(["ready", "login_required", "login_required", "ready", "login_required", "ready"]), [before, failed, same, replaced, older, done]];
+    } finally { await itemsPool.query(`DELETE FROM org_model_account_state WHERE account_key='workspace:anthropic'`); }
   },
   async "L1 한도로 실패하면 그 계정에 적히고, 풀릴 때까지 막힌다 — 다른 계정으로 바뀌지 않는다"() {
     const w = make({ now: Date.UTC(2026, 11, 21, 9) }); const A = me("__acct_a"); const who = { ...U1, memberId: "__acct_a" }; await itemsPool.query(`INSERT INTO org_agent_account(agent_key, account, chosen_by, consent_uses) VALUES ($1,$2::jsonb,'x','{own_requests}')`, [AG, J(A)]);

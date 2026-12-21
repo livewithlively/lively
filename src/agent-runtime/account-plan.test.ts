@@ -20,6 +20,11 @@ t("공용 키 — 있으면 누구의 요청이든 · 없으면 no_account · �
   for (const r of [said(), said(U2), said(U3_COLLEAGUE), said(U4_EXTERNAL), timer("u2"), null]) assert.equal(code({ account: DEFAULT_ACCOUNT, requester: r, uses: [], login: null, ownerActive: null, seatOn: null }), "ready");
   assert.equal(code({ account: DEFAULT_ACCOUNT, key: false }), "no_account"); assert.equal(code({ account: DEFAULT_ACCOUNT, key: null }), "unknown");
 });
+t("공용 키 — 방금 틀렸으면 관리자에게 다시 등록하라고 하고, 정확히 정한 때부터 다시 해 본다", () => {
+  const v = judgeAccount(facts({ account: DEFAULT_ACCOUNT, loginFailedAt: NOW - LOGIN_RETRY_MS + 1 }));
+  assert.equal(v.code, "login_required"); assert.equal(v.fix?.who, "admin"); assert.match(v.message, /API 키/);
+  assert.equal(code({ account: DEFAULT_ACCOUNT, loginFailedAt: NOW - LOGIN_RETRY_MS }), "ready"); assert.equal(code({ account: DEFAULT_ACCOUNT, key: false, loginFailedAt: NOW }), "no_account");
+});
 t("한도 — 풀릴 때 전에는 막고 정확히 그때부터 된다 · 그때를 알려 준다", () => {
   for (const account of [DEFAULT_ACCOUNT, MINE, SEAT]) {
     assert.equal(code({ account, limitedUntil: NOW + 1 }), "limit_reached"); assert.equal(code({ account, limitedUntil: NOW }), "ready"); assert.equal(code({ account, limitedUntil: NOW - 1 }), "ready");

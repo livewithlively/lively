@@ -31,14 +31,14 @@ export const accountOfJob = (j: Pick<AgentJobRow, "account_kind" | "account_memb
 export const failureText = (j: Pick<AgentJobRow, "error" | "result">): string => [String((j.result as { text?: unknown } | null)?.text ?? ""), j.error ?? ""].filter(Boolean).join("\n");
 
 /** 끝난 작업 → 구간의 끝. 문장은 맡긴 사람에게 보인다 — 하네스 · 컨테이너의 말은 싣지 않는다. */
-export function outcomeOfJob(j: Pick<AgentJobRow, "status" | "error" | "result" | "ended_at">): SegmentOutcome {
+export function outcomeOfJob(j: Pick<AgentJobRow, "status" | "error" | "result" | "ended_at" | "account_kind">): SegmentOutcome {
   if (j.status === "done") return { status: "done", text: String((j.result as { text?: unknown } | null)?.text ?? "") };
   if (j.status === "canceled") return { status: "cancelled", reason: j.error?.replace(/^더 돌릴 수 없게 돼 멈췄습니다 — /, "") ?? null };
   const fail = (code: string, message: string): SegmentOutcome => ({ status: "failed", code, message });
   if (j.status === "timeout") return fail("timeout", "정해진 시간 안에 끝내지 못해 멈췄어요. 일을 나눠서 다시 맡겨 주세요.");
   const text = failureText(j), trouble = troubleOf(text, j.ended_at ? +new Date(j.ended_at) : Date.now());
   if (trouble?.kind === "limit" || /오늘 토큰 상한/.test(text)) return fail("limit_reached", "이 에이전트가 쓰는 계정의 사용 한도가 찼어요. 한도가 풀린 뒤 다시 맡겨 주세요.");
-  if (trouble?.kind === "login") return fail("login_required", "이 에이전트가 쓰는 계정의 로그인이 만료됐어요. 다시 로그인해야 이어 갈 수 있어요.");
+  if (trouble?.kind === "login") return fail("login_required", j.account_kind === "api_key" ? "이 에이전트가 쓰는 API 키가 맞지 않아요. 관리자가 키를 다시 등록해야 이어 갈 수 있어요." : "이 에이전트가 쓰는 계정의 로그인이 만료됐어요. 다시 로그인해야 이어 갈 수 있어요.");
   if (/응답하지 않았습니다/.test(text)) return fail("executor_lost", "실행하던 컴퓨터와 연결이 끊겨 결과를 확인하지 못했어요. 어디까지 됐는지 확인한 뒤 다시 맡겨 주세요.");
   if (/자리가 .*나지 않았습니다|시작하지 못했습니다/.test(text)) return fail("start_failed", "지금은 시작하지 못했어요. 잠시 뒤 다시 맡겨 주세요.");
   return fail("job_failed", "일을 마치지 못했어요. 다시 맡겨 주세요.");

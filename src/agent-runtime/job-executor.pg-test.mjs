@@ -10,7 +10,7 @@ const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { SINGLE_TENANT_ID } = await import(`${DIST}/db/tenant-column.js`);
 const { createRuntime } = await import(`${DIST}/agent-runtime/runtime.js`);
 const { createAccounts } = await import(`${DIST}/agent-runtime/account.js`);
-const { jobExecutor } = await import(`${DIST}/agent-runtime/job-executor.js`);
+const { jobExecutor, outcomeOfJob } = await import(`${DIST}/agent-runtime/job-executor.js`);
 const bridge = await import(`${DIST}/agent-runtime/job-bridge.js`);
 const rtStore = await import(`${DIST}/agent-runtime/store.js`);
 const ports = await import(`${DIST}/agent-runtime/ports.js`);
@@ -40,7 +40,7 @@ let n = 0, ev = 0;
 function world(o = {}) {
   const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], quick: [], delayed: [], revoked: [], login: new Set(["u1", "u2"]), key: true, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
   const later = (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); };
-  w.accounts = createAccounts({ surface: async () => true, workspaceKey: async () => w.key, dailyLimitUntil: async () => null, activeHuman: async () => true, seatOn: async () => false, seats: async () => [], loggedIn: async (m) => w.login.has(m),
+  w.accounts = createAccounts({ surface: async () => true, workspaceKey: async () => ({ has: w.key, since: null }), dailyLimitUntil: async () => null, activeHuman: async () => true, seatOn: async () => false, seats: async () => [], loggedIn: async (m) => w.login.has(m),
     manages: async () => true, defaultAgent: async () => "liv", nameOf: async (m) => m, audit: async () => {}, recheck: () => later(() => svc.sweepAgentJobs(w.jobs), 0), now: () => w.now ?? Date.now() });
   w.jobs = {
     store, policy: async () => ({ ...DEFAULT_AGENT_JOB_POLICY, ...w.limits }), available: async () => w.available, launch: async (job, boot) => { w.launched.push({ id: job.id, boot }); return { container: "fake" }; }, kill: async () => {},
@@ -142,6 +142,10 @@ const T = {
   async "A6 로그인이 없으면 띄우지 않고, 뜬 뒤 못 빌리면 그 작업은 돌지 않는다"() {
     const w = world(); await w.member(); w.login.delete("u1"); const r = await w.say("해 줘"); const e = w.last(r.runId); w.login.add("u1"); const b = await w.say("다시"); w.login.delete("u1"); const x = await errOf(w.boot(b.runId)); await w.drain(); const f = w.last(b.runId);
     return [e.payload.code === "login_required" && x?.status === 410 && f.kind === "failed" && f.payload.code === "login_required", { e, x: x?.message, f }];
+  },
+  async "A9 로그인 때문에 못 돌았다 — 공용 키면 키를, 구독이면 로그인을 말한다"() {
+    const of = (account_kind) => outcomeOfJob({ status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", result: { text: "Not logged in · Please run /login" }, ended_at: new Date().toISOString(), account_kind }); const k = of("api_key"), m = of("subscription");
+    return [k.code === "login_required" && m.code === "login_required" && /API 키/.test(k.message) && !/로그인/.test(k.message) && /로그인/.test(m.message) && !/login|Claude/.test(k.message + m.message), { k, m }];
   },
   async "A8 있다던 로그인을 막상 못 빌리면 띄우지 않고, 갱신하는 중이면 잠시 뒤 다시 한다"() {
     const w = world(); await w.member(); w.lease = "none"; const r = await w.say("해 줘"); const e = w.last(r.runId); w.lease = "pending"; const b = await w.say("다시"); const n0 = (await w.jobsOf(b.runId)).length; const st = (await rows(`SELECT state FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].state;
