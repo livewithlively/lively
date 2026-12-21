@@ -135,7 +135,7 @@ export async function factsOf(c: Conv): Promise<ConversationFacts> {
   const open: OpenRun[] = runs.map((x) => ({ runId: String(x.run_id), requesterExt: str(x.requester) ?? "", threadTs: str(x.thread), stage: String(x.stage) as ProgressStage }));
   //  본인에게만 물은 것(private)은 대화의 글로 답할 수 없다 — 물은 자리의 단추로만 받는다.
   const prompts: OpenPrompt[] = asks.map(promptOf).filter((p) => !p.private).map((p) => ({
-    token: p.token, runId: p.runId, kind: p.kind, threadTs: p.thread, options: p.options, multiple: p.multiple, allowText: p.allowText, answerers: p.answerers,
+    token: p.token, runId: p.runId, kind: p.kind, threadTs: p.thread, options: p.options, multiple: p.multiple, allowText: p.allowText, answerers: p.answerers, pressOnly: p.body?.confirm === true,
   }));
   return { known: !!v, open, prompts, last: v?.last_requester && ms(v.last_ended_at) !== null ? { requesterExt: String(v.last_requester), endedAt: ms(v.last_ended_at)! } : null };
 }
@@ -252,7 +252,8 @@ export async function quietRuns(limit: number): Promise<Array<{ runId: string; l
 
 // ── 물음(선택 · 승인) ────────────────────────────────────────────────────────────────────────
 export interface PromptPost { channel: string; ref: string }
-export interface PromptBody { text: string; fields?: Array<{ name: string; value: string }> }
+/** confirm = 본인 확인 카드 — 되돌리기 어려운 일이라 단추로만 받는다 */
+export interface PromptBody { text: string; fields?: Array<{ name: string; value: string }>; confirm?: true }
 export interface PromptRow extends Conv {
   id: number; token: string; runId: string; kind: "choice" | "approval"; waitId: string; approvalId: string | null; body: PromptBody | null;
   options: Array<{ id: string; label: string; description?: string }>; multiple: boolean; allowText: boolean; answerers: string[]; private: boolean; thread: string | null;

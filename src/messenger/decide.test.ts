@@ -7,11 +7,13 @@
 //   D8 끝난 일에 이어 쓴 글 — 24시간 안이면 새 요청 · 지나면 기억만
 //   S1 «중단» 만 쓴 글 → 중단 · 문장 속의 중단은 지시   S2 도는 일이 없으면 안내   S3 남의 일을 멈추라는 말도 넘긴다(자격은 실행 코어가 본다)
 //   P1 번호 · 단추 글자 답 → 선택   P2 답할 사람이 아니면 답이 아니라 새 요청   P3 글로 답하기는 켠 물음만   P4 승인은 하나만 · 모르는 값은 받지 않는다
+//   P6 본인 확인 카드(지우기)는 단추로만 — 단추와 같은 글을 써도 허락이 아니다 · «취소» 는 중단
 //   P5 물음이 둘이면 꼭대기 글의 번호를 답으로 보지 않는다
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answerOf, decidePost, DEFAULT_SETTINGS, isStopText, NOTHING_RUNNING, parsePick, REPLY_WINDOW_MS, runToStop, type ConversationFacts, type OpenPrompt, type OpenRun } from "./decide.js";
 import type { Signal } from "./signal.js";
+import { PRESS_ONLY } from "./texts.js";
 
 const NOW = 1_800_000_000_000;
 const ON = { ...DEFAULT_SETTINGS, enabled: true };
@@ -93,6 +95,17 @@ test("P2 · P3 답할 사람 · 글로 답하기", () => {
   assert.deepEqual(decidePost(post({ by: "U2", root: "100.1", text: "2" }), f(), ON, NOW), { do: "message" }, "답할 사람이 아니면 물음에 닿지 않는다");
   assert.deepEqual(decidePost(post({ root: "100.1", text: "금요일만" }), f({ allowText: true }), ON, NOW), { do: "choice", token: "tok", optionIds: [], text: "금요일만" });
   assert.deepEqual(decidePost(post({ root: "100.1", text: "금요일만" }), f(), ON, NOW), { do: "followup", runId: "r1" });
+});
+
+test("P6 본인 확인 카드 — 단추로만 받는다", () => {
+  const p = ask({ kind: "approval", options: [{ id: "once", label: "지우기" }, { id: "deny", label: "취소" }], pressOnly: true });
+  const say = (text: string, o: Partial<OpenPrompt> = {}): unknown => decidePost(post({ text, root: "100.1" }), facts({ open: [run({ stage: "waiting" })], prompts: [{ ...p, ...o }] }), ON, NOW);
+  assert.deepEqual([say("지우기"), say(" 지우기. ")], [{ do: "reply", text: PRESS_ONLY }, { do: "reply", text: PRESS_ONLY }]);
+  assert.deepEqual(say("취소"), { do: "cancel", runId: "r1" }, "글로 쓴 취소는 하던 일을 멈춘다");
+  assert.deepEqual(say("지우기 전에 내용부터 보여 줘"), { do: "followup", runId: "r1" });
+  assert.deepEqual(say("지우기", { pressOnly: false }), { do: "reply", text: PRESS_ONLY }, "그 일의 말로 바꾼 단추는 표시가 없어도 단추로만");
+  assert.deepEqual(say("이번만 허용", { pressOnly: false, options: [{ id: "once", label: "이번만 허용" }, { id: "deny", label: "거절" }] }), { do: "approval", token: "tok", choice: "once" }, "보통 승인은 종전대로");
+  assert.deepEqual([answerOf(p, [0]), answerOf(p, [1])], [{ do: "approval", token: "tok", choice: "once" }, { do: "approval", token: "tok", choice: "deny" }], "단추");
 });
 
 test("P4 승인 — 하나만 · 아는 값만", () => {

@@ -1,14 +1,14 @@
 // 실행 코어의 사건을 받는다(#6668) — 사건은 표의 모습만 바꾼다. 메신저를 부르지 않으므로 메신저가 느려도 실행 코어를 붙잡지 않는다(보이는 일은 display.ts).
 //  던지면 실행 코어가 다시 보낸다(적지 못한 것과 다리가 꺼져 있는 동안의 것만 던진다 — 다시 보내도 같을 일은 기록만 남기고 받은 것으로 둔다).
 //  같은 사건이 두 번 와도, 끝난 뒤에 늦게 와도 모습은 한 번만 바뀐다(contract.applyEvent).
-import { applyEvent, type ActorRef, type Audience, type DeliveryTarget, type OutboundEvent } from "../agent-runtime/contract.js";
+import { applyEvent, type ActorRef, type ApprovalChoice, type Audience, type DeliveryTarget, type OutboundEvent } from "../agent-runtime/contract.js";
 import { currentWorkspaceId } from "../agent-runtime/ports.js";
 import { withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import { installationExists, openInstallation, type Installation } from "./installation.js";
 import { parseConversationKey, placeKeyOf } from "./keys.js";
 import * as store from "./store.js";
-import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, PRIVATE_UNSENT, resourceText, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
+import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, literal, PRIVATE_UNSENT, resourceText, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
 import { ANSWER_END, answerEnds, noMarks, type Finale } from "./view.js";
 
 type EventOf<K extends OutboundEvent["kind"]> = Extract<OutboundEvent, { kind: K }>;
@@ -67,6 +67,9 @@ async function placeOfRun(inst: Installation, t: DeliveryTarget, e: OutboundEven
 /** 받지 않는 사건 — 어느 쪽 연결이 어긋났는지 찾을 수 있게 남긴다. 사건의 글은 적지 않는다. */
 const drop = (e: OutboundEvent, why: string): null => { logger.error({ run: e.runId, kind: e.kind, seq: e.seq, why }, "[messenger] 받지 않는 사건"); return null; };
 
+/** 본인 확인 카드의 칸(#6666) — 단추 글자 · 제목 아래 한 줄 · 단추로만 받는가. 없으면 보통 승인 카드다. */
+interface ConfirmCard { labels?: Partial<Record<ApprovalChoice, string>>; detail?: string; confirm?: boolean }
+
 /** 사건 하나를 모습에 더한다. 바뀌었으면 그 실행 번호를, 바뀐 것이 없으면 null 을 돌려준다. */
 export async function takeEvent(t: DeliveryTarget, e: OutboundEvent): Promise<string | null> {
   if (t.workspaceId !== currentWorkspaceId() || e.workspaceId !== t.workspaceId) return drop(e, "다른 워크스페이스의 사건");
@@ -96,11 +99,11 @@ export async function takeEvent(t: DeliveryTarget, e: OutboundEvent): Promise<st
         answerers, private: !ask.here, expiresAt: e.payload.answerBy,
       });
     } else if (e.kind === "approval_required") {
-      const p = e.payload;
+      const p: typeof e.payload & ConfirmCard = e.payload;
       await store.addPrompt(db, r, {
         kind: "approval", waitId: p.waitId, approvalId: p.approvalId,
-        body: { text: `**${p.title}**`, fields: [{ name: "까닭", value: p.reason }, { name: "대상", value: resourceText(p.resource) }, { name: "결과를 보는 사람", value: p.audienceText }].filter((f) => f.value.trim()) },
-        options: p.choices.map((c) => ({ id: c, label: APPROVAL_LABEL[c] })), multiple: false, allowText: false, answerers, private: p.delivery === "private", expiresAt: p.answerBy,
+        body: { text: [`**${literal(p.title)}**`, p.detail?.trim() ? literal(p.detail) : ""].filter(Boolean).join("\n\n"), ...(p.confirm ? { confirm: true as const } : {}), fields: [{ name: "까닭", value: p.reason }, { name: "대상", value: resourceText(p.resource) }, { name: "결과를 보는 사람", value: p.audienceText }].filter((f) => f.value.trim()) },
+        options: p.choices.map((c) => ({ id: c, label: p.labels?.[c]?.trim() || APPROVAL_LABEL[c] })), multiple: false, allowText: false, answerers, private: p.delivery === "private", expiresAt: p.answerBy,
       });
     } else if (r.view.waiting && !a.view.waiting) await store.closePrompts(db, r.runId);
     const was = r.view.ends ?? [], ends = e.kind === "text_delta" ? answerEnds(r.view.text, was, e.payload) : was;

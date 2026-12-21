@@ -164,7 +164,7 @@ async function drawPrompt(inst: Installation, r: store.RunRow, p: store.PromptRo
     return;
   }
   const controls: Controls | undefined = !p.answerers.length ? undefined : p.kind === "approval"
-    ? { kind: "approval", token: p.token, options: p.options.map((o) => ({ label: o.label, tone: o.id === "deny" ? "no" : "yes" })) }
+    ? { kind: "approval", token: p.token, options: p.options.map((o) => ({ label: o.label, tone: o.id === "deny" ? (p.body?.confirm ? "back" : "no") : p.body?.confirm ? "risky" : "yes" })) }
     : { kind: "choice", token: p.token, options: p.options.map((o) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) })), multiple: p.multiple, allowText: p.allowText };
   const m: OutMessage = {
     text: p.body?.text ?? "", ...(p.body?.fields?.length ? { fields: p.body.fields } : {}), ...(controls ? { controls } : {}), rich: true,
