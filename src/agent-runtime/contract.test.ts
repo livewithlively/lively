@@ -150,6 +150,12 @@ t("E3 빠진 부분 답은 완성된 글로 메운다", () => {
   assert.deepEqual([done.gap, done.text, done.ended], [false, "하나 둘 셋", "completed"]);
 });
 
+t("E3b 답이 둘이어도 조각을 이으면 전문이다 — part 는 글을 나눌 자리만 말한다", () => {
+  const answers = ["첫 답", "둘째 답"], done = { text: answers.join("\n\n"), answers, files: [], visibleTo: T1 };
+  const v = run([ev(1, "text_delta", { offset: 0, text: "첫 답" }), ev(2, "text_delta", { offset: 3, text: "\n\n둘째", part: 1 }), ev(3, "text_delta", { offset: 7, text: " 답", part: 1 })]);
+  assert.deepEqual([v.gap, v.text], [false, done.text]); assert.equal(run([ev(4, "completed", done)], v).text, v.text);
+});
+
 t("E4 기다림은 이어 가면 풀리고, 멈추는 중은 끝이 아니다", () => {
   const ask = run([ev(1, "choice_required", { waitId: "w1", question: "어느 쪽?", options: [{ id: "a", label: "가" }], multiple: false, allowText: true, answerers: [U1], answerBy: null, visibleTo: T1 })]);
   assert.deepEqual([ask.stage, ask.waiting], ["waiting", { kind: "choice", waitId: "w1" }]);
