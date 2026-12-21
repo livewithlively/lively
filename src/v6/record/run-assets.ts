@@ -7,7 +7,7 @@ import { listOrgHarnessAssets, listAssetPrefs } from "../../org/store/harness-as
 import { listOrgHooks } from "../../org/store/hooks.js";
 import { listSections } from "../../org/store/sections.js";
 import { listHarnessRules, ruleKey, rulesFor, toolRulesOf, type RuleAssetKind } from "../../org/store/harness-rules.js";
-import type { PolicyAsset } from "../../agent-runtime/contract.js";
+import type { PolicyAsset, RunSkill } from "../../agent-runtime/contract.js";
 
 const KINDS: readonly RuleAssetKind[] = ["opening", "skill", "subagent", "command", "hook"];
 export interface RunAsset extends PolicyAsset { /** 화면 · 목록에 보일 이름 */ label: string; /** 글로 실을 수 있는 것(시작 문구 · 스킬 …)의 본문 */ body: string; description: string }
@@ -47,6 +47,20 @@ export async function runAssetsOf(agent: { key: string; isDefault: boolean }, me
   }
   //  짝훅(위험 통제)이 함께 실리지 않는 스킬은 뺀다 — 통제 없이 절차만 실리지 않게.
   return out.filter((a) => { const h = needsHook.get(ruleKey(a.kind, a.id)); return !h || seen.has(ruleKey("hook", h)); });
+}
+
+/**
+ * 작업 컨테이너에 파일로 깔 스킬. 실행에서는 훅이 돌지 않으므로 짝훅이 있는 스킬은 뺀다(통제 없이 절차만 실리지 않게). 사람만 부르게 한 스킬과 다른 하네스 전용도 뺀다.
+ *  머리글(frontmatter)의 나머지 — 허용 도구 · 훅 · 모델 — 는 넘기지 않는다. 실행의 도구와 계정은 정책이 정한다.
+ */
+export async function runSkillsOf(agent: { key: string; isDefault: boolean }, member: string | null): Promise<RunSkill[]> {
+  const [on, all] = await Promise.all([runAssetsOf(agent, member), listOrgHarnessAssets()]);
+  const rows = new Map(all.filter((a) => a.kind === "skill").map((a) => [a.id, a]));
+  return on.filter((a) => a.kind === "skill").flatMap((a) => {
+    const r = rows.get(a.id);
+    if (!r || r.paired_hook_id || !r.body.trim() || !["all", "claude"].includes(r.harness) || String(r.frontmatter?.["disable-model-invocation"]) === "true") return [];
+    return [{ id: r.id, description: r.description, body: r.body }];
+  });
 }
 
 export interface AgentAssetRow { kind: Candidate["kind"]; id: string; label: string; description: string; on: boolean; rule: HarnessRule | null; own_rule: HarnessRule | null; own: boolean; some_members: boolean }

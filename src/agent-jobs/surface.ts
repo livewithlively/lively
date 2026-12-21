@@ -99,6 +99,8 @@ export function jobsUnavailableMessage(kind: JobSurfaceKind, t?: SurfaceTopology
 }
 
 let cached: JobSurface | null = null;
+/** 시험이 컨테이너 자리만 바꿔 끼운다 — 접수 · 배차 · 판의 첫 말 · 보고는 진짜로 돈다. */
+export function setJobSurfaceForTest(s: JobSurface | null): void { cached = s; }
 
 /** 이 프로세스의 실행면(토폴로지가 부팅에 얼므로 한 번 고르면 그대로다). */
 export async function jobSurface(): Promise<JobSurface> {
