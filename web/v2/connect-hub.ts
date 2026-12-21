@@ -972,10 +972,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** (#6584 5판) 팀 랜딩 차례의 AI 계정 고르기 — 로그인 칸이 서기 전의 자리(Claude · ChatGPT 중 하나). */
   const teamPickBox = el('div', { class: 'cnh-tpick', hidden: true }) as HTMLElement;
   loginBox.after(teamPickBox);
-  /** 사람이 이 창에서 AI 계정을 골랐다 — 고르기 전에는 로그인 칸을 열지 않는다. [다른 AI 계정 고르기] 가 되돌린다. */
+  /**
+   * 사람이 이 창에서 AI 계정을 골랐다 — 고르기 전에는 로그인 칸을 열지 않는다. [다른 AI 계정 고르기] 가 되돌린다.
+   *  이 값은 «고른 뒤 로그인 칸이 서기까지» 만 잇는다. 그 밖은 저장되는 차례(RUN)에서 읽는다(teamPickNow) — 화면을 새로 세워도 · 새로고침해도 같다:
+   *  로그인 칸을 이미 열었으면(RUN.loginRun) 고른 것이고, 건너뛴 로그인 칸이 있으면 남은 것이 하나라 묻지 않는다.
+   */
   let teamPicked = false;
-  /** 고르느라 건너뛴 로그인 칸 — 사람이 [건너뛰기] 로 미룬 것과 다르다: «○○ 로그인 건너뜀» 을 알리지 않고, 다시 고르면 되살린다. */
-  const teamPickSkipped = new Set<string>();
   const teamBackBtn = el('button', { class: 'cnh-tlh-back', type: 'button', hidden: true, text: HUB_COPY.teamPickBack, onclick: () => teamRepick() }) as HTMLElement;
   loginBox.append(teamBackBtn);
   const aiHome = aiHost.parentElement as HTMLElement;
@@ -2326,9 +2328,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  하나만 남았으면(다른 하나를 건너뛰었다 · 목록에 하나뿐이다) 묻지 않고 그 로그인으로 간다.
    */
   const teamPickNow = (): boolean => {
-    if (teamPicked || !teamRun() || RUN.approvalCheck) return false;
+    if (!teamRun()) { teamPicked = false; return false; }   // 차례가 끝났다 · 걷혔다 — 다음 팀 차례는 다시 묻는다
+    if (teamPicked || RUN.approvalCheck) return false;
     const c = curItem();
-    return !!c && c.kind === 'login' && teamOpenLogins().length > 1;
+    return !!c && c.kind === 'login' && RUN.loginRun !== c.key && teamOpenLogins().length > 1;
   };
   /** 그 AI 계정을 골랐다 — 차례에서 그 앞에 선 로그인 칸은 건너뛴다(하나면 된다). 뒤에 선 칸은 그대로 둔다(이 로그인을 건너뛰면 그 칸이 선다). */
   function teamPick(key: string): void {
@@ -2337,15 +2340,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const at = open.findIndex((l) => l.key === key);
     if (at < 0) return;
     teamPicked = true;
-    for (const l of open.slice(0, at)) { RUN.skipped.add(l.key); RUN.told.add(l.key); teamPickSkipped.add(l.key); }
+    for (const l of open.slice(0, at)) { RUN.skipped.add(l.key); RUN.told.add(l.key); }   // told — 도우미에게 «사용자가 [건너뛰기]를 눌렀어» 라고 알리지 않는다
     paint();
   }
-  /** [다른 AI 계정 고르기] — 고르기로 돌아간다. 고르느라 건너뛴 로그인 칸을 되살린다(사람이 [건너뛰기] 로 미룬 칸은 그대로 둔다). */
+  /**
+   * [다른 AI 계정 고르기] — 고르기로 돌아간다. 건너뛴 로그인 칸을 전부 되살린다(고르느라 건너뛴 칸 · 사람이 [건너뛰기] 로 넘긴 칸 모두 —
+   *  되살리지 않으면 고를 것이 하나라 이 단추가 아무 일도 하지 않는다). 하던 로그인은 잇지 않는다(다시 고르면 새로 시작한다).
+   */
   function teamRepick(): void {
     if (gone || !teamRun()) return;
     teamPicked = false;
-    for (const k of teamPickSkipped) { RUN.skipped.delete(k); RUN.told.delete(k); }
-    teamPickSkipped.clear();
+    RUN.loginRun = '';
+    for (const l of RUN.plan) if (l.kind === 'login' && RUN.skipped.has(l.key)) { RUN.skipped.delete(l.key); RUN.told.delete(l.key); RUN.later.delete(l.key); RUN.why.delete(l.key); }
     paint();
   }
   /** 고르기 칸 — 로그인 칸마다 카드 하나. */
@@ -2465,7 +2471,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     planHost.replaceChildren(...[
       end,
       el('div', { class: 'cnh-plan-h cnh-tp-h' }, el('p', { class: 'cnh-plan-t', text: HUB_COPY.teamMine }), el('span', { class: 'cnh-tp-n', text: `${doneN} / 2` })),
-      RUN.note && !b.finished && !(RUN.noteOf && teamPickSkipped.has(RUN.noteOf.key)) ? el('p', { class: 'cnh-plan-note', role: 'status', text: RUN.note }) : null,
+      //  로그인 칸에서 로그인 칸으로 넘어간 한 줄(«Claude 로그인 건너뜀 · 다음은 ChatGPT 로그인»)은 걷는다 — 이 차례에서는 AI 계정을 고른 것이지 건너뛴 것이 아니다.
+      RUN.note && !b.finished && !(RUN.noteOf?.next?.kind === 'login' && RUN.plan.some((x) => x.kind === 'login' && x.key === RUN.noteOf!.key)) ? el('p', { class: 'cnh-plan-note', role: 'status', text: RUN.note }) : null,
       el('ol', { class: 'cnh-plan-list cnh-tp-list' }, ...mine),
       box,
     ].filter((x): x is HTMLElement => !!x));

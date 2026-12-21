@@ -3778,8 +3778,15 @@ async function PAGE_MAIN() {
     const claude = at();
     await sleep(900); await press(q('.cnh-tp[data-key="login:claude"] .cnh-plan-skip'), 600);
     const skipped = at();
+    //  건너뛴 뒤에도 [다른 AI 계정 고르기] 가 듣는다(건너뛴 칸을 되살린다) → Claude 를 다시 고르고 → 화면을 새로 세운다(차례는 그대로다).
+    await press(q(".cnh-tlh-back"), 300);
+    const again = at();
+    await press(q('.cnh-tpick-c[data-ai="claude"]'), 600);
+    await mount("onboarding", { drive: D, admin: true, keepRun: true }); await sleep(300);
+    if (!vis(".cnh-sheet") && q(".cnh-qbar")) await press(q(".cnh-qbar"), 400);
+    const remount = at();
     srv = base();
-    return { codex, back, claude, skipped };
+    return { codex, back, claude, skipped, again, remount };
   });
   //  tl2 — 표시 켬 · AI 로그인됨 · 슬랙 연결 전: 슬랙 → 슬랙 AI 팀원(로그인 칸 없음). 첫 말은 슬랙 연결이다.
   await step("tl2", async () => {
@@ -3930,7 +3937,9 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
 //   TL5a  ChatGPT 를 고른다 → 그 앞의 Claude 로그인 칸은 건너뛰고(알림 줄 «○○ 로그인 건너뜀» 없음) ChatGPT 로그인이 한 번 시작된다 · 창 그림(탭 ChatGPT · 코드 칸 그림) · 되돌리기 · [건너뛰기]
 //   TL5b  [다른 AI 계정 고르기] → 고르기로 돌아간다(카드 둘 · Claude 칸이 되살아난다 · 로그인 칸은 걷힌다)
 //   TL5c  Claude 를 고른다 → 건너뛴 칸 없이 Claude 로그인이 시작된다 · 창 그림(탭 Claude · 코드 칸 그림 없음)
-//   TL5d  고른 로그인을 [건너뛰기] → 다시 묻지 않고 남은 ChatGPT 로그인이 선다(종전 차례 그대로)
+//   TL5d  고른 로그인을 [건너뛰기] → 다시 묻지 않고 남은 ChatGPT 로그인이 선다(종전 차례 그대로) · 로그인 칸 사이의 «건너뜀» 한 줄은 없다
+//   TL5e  그 뒤 [다른 AI 계정 고르기] → 사람이 건너뛴 칸까지 되살려 고르기로 돌아간다
+//   TL5f  고른 뒤 화면을 새로 세운다(차례는 남는다) → 다시 묻지 않고 하던 로그인 칸이 선다(고른 사실은 저장되는 차례에서 읽는다)
 t("TL5a ★ ChatGPT 를 고르면 그 로그인이 선다 — Claude 칸은 조용히 건너뛰고 · 창 그림이 ChatGPT 의 것이다", () => {
   const r = got("tl5").codex;
   assert.deepEqual(r.plan, ["login:claude:skip", "login:codex:turn"], "★ 고른 AI 의 로그인 칸이 지금 칸이 아니다");
@@ -3957,6 +3966,18 @@ t("TL5d 고른 로그인을 [건너뛰기] — 다시 묻지 않고 남은 로�
   assert.deepEqual(r.plan, ["login:claude:skip", "login:codex:turn"]);
   assert.equal(r.pick.on, false, "건너뛴 뒤 또 골라 달라고 했다");
   assert.equal(r.pick.tab, "ChatGPT");
+  assert.equal(r.note, null, "로그인 칸 사이의 «건너뜀» 한 줄이 남았다");
+});
+t("TL5e ★ 건너뛴 뒤의 [다른 AI 계정 고르기] — 건너뛴 로그인 칸까지 되살려 고르기로 돌아간다(누른 단추가 아무 일도 안 하지 않는다)", () => {
+  const r = got("tl5").again;
+  assert.deepEqual(r.plan, ["login:claude:turn", "login:codex:wait"], "★ 건너뛴 칸이 되살아나지 않았다");
+  assert.deepEqual({ on: r.pick.on, cards: r.pick.cards, login: r.pick.login }, { on: true, cards: ["claude", "codex"], login: false });
+  assert.equal(r.note, null);
+});
+t("TL5f ★ 고른 뒤 화면을 새로 세워도(차례는 그대로) 다시 묻지 않는다 — 하던 로그인 칸이 선다", () => {
+  const r = got("tl5").remount;
+  assert.deepEqual(r.plan, ["login:claude:turn", "login:codex:wait"]);
+  assert.deepEqual({ on: r.pick.on, login: r.pick.login, tab: r.pick.tab, back: r.pick.back }, { on: false, login: true, tab: "Claude", back: true }, "★ 로그인하던 사람에게 AI 계정을 또 골라 달라고 했다");
 });
 t("TL4 ★ 평소 가져오기의 차례는 종전 모양 — 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸 없음", () => {
   const r = got("tl4");
