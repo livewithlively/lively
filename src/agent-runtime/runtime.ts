@@ -403,7 +403,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     catch (e) {
       //  정책 · DB · 실행기가 잠깐 막힌 것 — 더 넓은 권한으로 다시 묻지 않고, 같은 물음을 간격을 두고 다시 한다.
       const err = e instanceof SegmentStartError ? e : new SegmentStartError(short(e), true);
-      if (err.retry && seg.attempts < START_ATTEMPTS_MAX) {
+      if (err.retry && seg.attempts < (err.attempts ?? START_ATTEMPTS_MAX)) {
         const wait = startBackoffMs(seg.attempts);
         logger.warn({ segment: seg.id, run: seg.run_id, attempt: seg.attempts, err: err.message }, "[agent-runtime] 띄우지 못했다 — 잠시 뒤 다시 한다");
         await st.postponeSegment(seg.id, wait);
@@ -411,7 +411,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         return;
       }
       logger.warn({ segment: seg.id, run: seg.run_id, attempt: seg.attempts, err: err.message }, "[agent-runtime] 띄우지 못해 끝낸다");
-      await settle(seg.id, { status: "failed", code: err.code, message: err.retry ? "지금은 시작하지 못했어요. 잠시 뒤 다시 보내 주세요." : err.message, ...(err.seat ? { seat: err.seat, touched: false } : {}) });
+      await settle(seg.id, { status: "failed", code: err.code, message: err.retry && err.code !== "executor_off" ? "지금은 시작하지 못했어요. 잠시 뒤 다시 보내 주세요." : err.message, ...(err.seat ? { seat: err.seat, touched: false } : {}) });
     }
   }
   async function relaunch(segmentId: number): Promise<void> {

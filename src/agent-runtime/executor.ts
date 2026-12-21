@@ -39,7 +39,8 @@ export type SegmentLook = { state: "running" } | { state: "ended"; outcome: Segm
 
 /** 띄우기 실패. retry 면 잠시 뒤 다시 해 볼 만하다(자리가 없음 · DB 가 잠깐 막힘). seat = 로그인을 빌리지 못한 구독. */
 export class SegmentStartError extends Error {
-  constructor(message: string, readonly retry: boolean, readonly code = "start_failed", readonly seat: string | null = null) { super(message); }
+  /** attempts = 이 까닭이면 몇 번까지 다시 해 보나(없으면 START_ATTEMPTS_MAX). 기다릴 사람이 없는 정해 둔 업무는 컴퓨터가 잠깐 끊긴 것을 더 오래 기다린다. */
+  constructor(message: string, readonly retry: boolean, readonly code = "start_failed", readonly seat: string | null = null, readonly attempts: number | null = null) { super(message); }
 }
 
 export interface SegmentExecutor {

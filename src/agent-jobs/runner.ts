@@ -41,6 +41,9 @@ export const JOB_BOOT_ENV = "LVLY_JOB_BOOT";
  */
 export const JOB_PORT_ENV = "LVLY_JOB_PORT";
 export const JOB_WS_ENV = "LVLY_JOB_WS";
+/** #6667 노드에서 도는 판의 작업 폴더 — 그 컴퓨터가 정한다(node/job-pane). 게이트웨이는 자리표(JOB_DIR_PLACEHOLDER)만 보낸다. */
+export const JOB_DIR_ENV = "LVLY_JOB_DIR";
+export const JOB_DIR_PLACEHOLDER = "{{LVLY_JOB_DIR}}";
 /** 브로커 tmux 인자 상한(lvly-cloud validateTmuxArgv) — 부트가 넘으면 판이 아예 안 뜬다. */
 export const TMUX_ARG_MAX = 4096;
 
@@ -172,6 +175,10 @@ function call(kind, body, tries, raw) {
     once(tries);
   });
 }
+if (process.env.${JOB_DIR_ENV}) {
+  if (J.cwd === "${JOB_DIR_PLACEHOLDER}") J.cwd = process.env.${JOB_DIR_ENV};
+  const b = J.computer && J.computer.browser; if (b && b.profile) b.profile = String(b.profile).replace("${JOB_DIR_PLACEHOLDER}", process.env.${JOB_DIR_ENV});
+}
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lvly-job-"));
 fs.chmodSync(dir, 0o700);
 const promptPath = path.join(dir, "prompt.txt");
@@ -201,7 +208,7 @@ const env = Object.assign({}, process.env, J.env || {});
 const TOKEN_FD = 4;
 const seatToken = env.CLAUDE_CODE_OAUTH_TOKEN || null;
 if (seatToken) { delete env.CLAUDE_CODE_OAUTH_TOKEN; env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR = String(TOKEN_FD); if (J.env) delete J.env.CLAUDE_CODE_OAUTH_TOKEN; }
-delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV};
+delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV}; delete env.${JOB_DIR_ENV};
 // 빈 설정 폴더 자리표(#4488 API 키 실행) — 하네스가 멤버 홈의 로그인을 읽지 않게 이 작업만의 설정 폴더를 만든다. 빈 값은 «그 변수를 지워라» 다.
 let cfgDir = null;
 for (const k of Object.keys(env)) {
@@ -434,6 +441,8 @@ try {
 } catch (e) {
   errTail = "spawn: " + (e && e.message);
 }
+// 판이 밖에서 끊긴다(노드의 kill-session — 컨테이너가 없어 함께 사라지지 않는다) — 하네스와 그것이 켜 둔 것까지 거두고 끝난다. 보고는 하지 않는다(게이트웨이가 끊은 것이다).
+if (GROUP) for (const s of ["SIGHUP", "SIGTERM"]) process.on(s, () => { if (child) { killGroup("SIGKILL"); killStrays(); } try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {} process.exit(1); });
 const kill = (why) => {
   if (stopped || !child) return;
   stopped = why;

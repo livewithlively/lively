@@ -196,8 +196,11 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
  *  라이블리 도구는 판의 실행 토큰으로만 부르고, 설정 폴더는 작업마다 새로 만든다. 실패해도 띄운다 — git 을 안 쓰는 일이 대부분이고, 쓰면 그 자리에서 까닭이 보인다.
  */
 async function prepareAgentHome(memberId: string, at: { osUser: string; sessionId: string }, jobId: number): Promise<void> {
-  const [{ ensureGitSafeDirectory }, { materializeMemberGit }] = await Promise.all([import("../org/credentials/git-credential-materialize.js"), import("../org/credentials/git-credential-materialize-gateway.js")]);
+  const [{ ensureGitSafeDirectory }, { materializeMemberGit }, { memberSh }] = await Promise.all([
+    import("../org/credentials/git-credential-materialize.js"), import("../org/credentials/git-credential-materialize-gateway.js"), import("../terminal/terminal-member-fs.js")]);
   const soft = (what: string) => (e: unknown): void => logger.warn({ job: jobId, member: memberId, err: String((e as Error)?.message ?? e).slice(0, 300) }, `[agent-job] 에이전트 홈 준비 — ${what} 실패(작업은 띄운다)`);
+  //  작업 폴더를 먼저 만들며 생긴 홈은 기본 권한이다 — 사람의 홈(700)과 같게 닫는다.
+  await memberSh(at, 'chmod 700 "$HOME"').catch(soft("권한"));
   await ensureGitSafeDirectory(at).catch(soft("git 신뢰"));
   await materializeMemberGit(at, memberId).catch(soft("git 자격"));
 }
