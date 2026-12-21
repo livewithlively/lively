@@ -343,24 +343,25 @@ const T = {
     const { w, id } = await running(); await w.draft(id, ["첫 답"]); await w.draft(id, ["첫 답입니다.", "둘째"]); await w.done(id, "첫 답입니다.\n\n둘째 답입니다.", ["첫 답입니다.", "둘째 답입니다."]); const d = w.deltas(id), e = w.last(id).payload;
     return [J(d.map((x) => [x.part ?? 0, x.text])) === J([[0, "첫 답"], [0, "입니다."], [1, "\n\n둘째"]]) && e.text.startsWith(joined(d)) && J(e.answers) === J(["첫 답입니다.", "둘째 답입니다."]), { d, e }];
   },
-  async "P4 볼 사람이 좁거나 정책을 못 읽으면 부분 답을 내지 않는다 — 끝난 답은 그대로 간다"() {
-    const out = []; for (const how of ["narrow", "refuse", "throw"]) { const { w, id } = await running(), real = w.policy.resolvePolicy.bind(w.policy); w.policy.resolvePolicy = async (i) => { if (how === "throw") throw new Error("잠깐 막힘"); if (how === "refuse") return { ok: false, code: "policy_denied", message: "거둠" }; const p = await real(i); p.policy.output = D1; return p; };
-      await w.draft(id, ["개인 자료로 쓴 답의 앞머리"]); w.policy.resolvePolicy = real; const early = w.deltas(id).length; await w.done(id, "답", ["답"]); out.push(early === 0 && w.last(id).kind === "completed"); }
-    return [out.every(Boolean), out];
+  async "P4 볼 사람이 좁거나 · 정책이 거두거나 · 못 읽으면 부분 답을 내지 않는다 — 끝난 답은 그대로 간다"() {
+    const out = []; for (const how of ["narrow", "refuse", "throw", "gone", "unread"]) { const { w, id } = await running(), p = w.policy, real = p.resolvePolicy.bind(p), now = p.outputNow.bind(p);
+      if (how === "narrow") p.narrowed.set(id, D1); if (how === "refuse") p.refuse = { ok: false, code: "policy_denied", message: "거둠" }; if (how === "throw") p.resolvePolicy = async () => { throw new Error("잠깐 막힘"); };
+      if (how === "gone") p.outputNow = async () => null; if (how === "unread") p.outputNow = async () => { throw new Error("잠깐 막힘"); };
+      await w.draft(id, ["개인 자료로 쓴 답의 앞머리"]); p.resolvePolicy = real; p.outputNow = now; p.refuse = null; const early = w.deltas(id).length; await w.done(id, "답", ["답"]); out.push([how, early === 0 && w.last(id).kind === "completed"]); }
+    return [out.every((x) => x[1]), out];
   },
   async "P5 사람에게 물은 것이 열려 있으면 그 턴의 글을 내지 않는다 · 끝난 실행 · 멈추는 중인 실행에도"() {
     const { w, id } = await running(); await w.rt.askChoice(id, ASK); await w.draft(id, ["답을 기다립니다"]); const a = w.deltas(id).length;
     const b = await running(); await b.w.send("cancel", {}); await b.w.draft(b.id, ["늦은 글"]); const c = await running(), ref = c.w.ref(c.id); await c.w.done(c.id, "끝", ["끝"]); await c.w.rt.segmentTick(ref, { draft: ["끝난 뒤의 글"] }); await c.w.drain();
     return [a === 0 && b.w.deltas(b.id).length === 0 && c.w.deltas(c.id).length === 0, { a, b: b.w.kinds(b.id), c: c.w.kinds(c.id) }];
   },
-  async "P6 허락을 받으면 곧바로 정책을 다시 본다 — 좁아졌으면 거기서 멈춘다"() {
-    const { w, id } = await running(); w.now = Date.now(); await w.draft(id, ["공개된 앞머리"]); const real = w.policy.resolvePolicy.bind(w.policy); let asked = 0; w.policy.resolvePolicy = async (i) => { asked++; const p = await real(i); p.policy.output = D1; return p; };
-    await w.draft(id, ["공개된 앞머리 더"]); const cached = asked === 0 && w.deltas(id).length === 2; const a = approval(`ap-p6-${w.inst}`); await w.rt.askApproval(id, a); await w.rt.approvalDecided(a.approvalId, "once"); await w.drain();
-    await w.draft(id, ["공개된 앞머리 더 개인 자료 888"]); return [cached && asked === 1 && w.deltas(id).length === 2 && !J(w.deltas(id)).includes("888"), { cached, asked, d: w.deltas(id) }];
+  async "P6 도는 중에 개인 자료를 읽어 볼 범위가 좁아지면 바로 다음 조각부터 멈춘다 — 새 허락도 새 구간도 없이, 방금 정책을 봤어도"() {
+    const { w, id } = await running(); w.now = Date.now(); await w.draft(id, ["공개된 앞머리"]); w.policy.narrowed.set(id, D1); w.now += 5; await w.draft(id, ["공개된 앞머리 개인 자료 888"]);
+    const held = w.deltas(id).length === 1; w.policy.narrowed.delete(id); w.now += 5; await w.draft(id, ["공개된 앞머리 공개해도 된다고 했다"]); return [held && w.deltas(id).length === 2 && !J(w.deltas(id)).includes("888"), w.deltas(id)];
   },
-  async "P6b 허락이 없어도 십 초가 지나면 다시 본다"() {
+  async "P6b 정책이 거둬지면 십 초 안에 멈춘다"() {
     const { w, id } = await running(); w.now = Date.now(); let asked = 0; const real = w.policy.resolvePolicy.bind(w.policy); w.policy.resolvePolicy = async (i) => { asked++; return real(i); };
-    await w.draft(id, ["하나"]); w.now += 9_999; await w.draft(id, ["하나 둘"]); const a = asked; w.now += 1; await w.draft(id, ["하나 둘 셋"]); return [a === 1 && asked === 2 && w.deltas(id).length === 3, { a, asked }];
+    await w.draft(id, ["하나"]); w.now += 9_999; await w.draft(id, ["하나 둘"]); const a = asked; w.policy.refuse = { ok: false, code: "policy_denied", message: "거둠" }; w.now += 1; await w.draft(id, ["하나 둘 셋"]); return [a === 1 && asked === 2 && w.deltas(id).length === 2, { a, asked, d: w.deltas(id) }];
   },
   async "P7 게이트웨이가 바뀌어도 적힌 데서 이어 낸다"() { const { w, id } = await running(); await w.draft(id, ["앞부분"]); const v = world(w); await v.draft(id, ["앞부분 뒷부분"]); const d = w.deltas(id); return [d.length === 2 && joined(d) === "앞부분 뒷부분", d]; },
   async "P8 앞에 낸 글과 어긋나면 더 내지 않고, 끝난 전문이 고친다"() { const { w, id } = await running(); await w.draft(id, ["이렇게 시작한 글"]); await w.draft(id, ["전혀 다른 긴 글이 왔습니다"]); await w.done(id, "전혀 다른 긴 글이 왔습니다.", ["전혀 다른 긴 글이 왔습니다."]); return [w.deltas(id).length === 1 && w.last(id).payload.text === "전혀 다른 긴 글이 왔습니다.", w.deltas(id)]; },

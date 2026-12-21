@@ -322,7 +322,7 @@ let readIds = [], closing = false;
 // #6667 부분 답 — cur = 지금 쓰는 글 · out = 그 글을 싣기 시작했다 · kept = 이 턴에서 이미 실은 앞 글(도구를 부르기 전에 쓴 긴 글) · asked = 이 턴에 물음이 열렸다(끝 글은 답이 아니다).
 const D = LIVE && J.draft ? J.draft : null;
 //  between = 턴이 끝나고 다음 턴이 아직 시작하지 않았다 — 그대로 끝나면 전문이 곧 가므로 그 사이엔 싣지 않는다(같은 답을 두 번 보이지 않게). 다음 턴이 시작하면 끝난 답을 곧바로 싣는다.
-let cur = "", out = false, kept = [], asked = false, between = false, beating = false, beatAt = 0;
+let cur = "", out = false, kept = [], asked = false, between = false, beating = 0, beatAt = 0;
 const dropCur = () => { if (out && cur.trim()) kept.push(cur.trim()); cur = ""; out = false; };
 const onPartial = (e) => {
   if (!D || !e) return;
@@ -355,9 +355,9 @@ const say = (text, id) => {
 const endInput = () => { if (!closing) { closing = true; try { child.stdin.end(); } catch (e) {} } };
 const beat = async (tries) => {
   const read = readIds.slice(), draft = D && !between ? soFar() : [];
-  beating = true; beatAt = Date.now();
+  beating++; beatAt = Date.now();
   const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}, draft.length ? { draft } : {}), tries);
-  beating = false;
+  beating--;
   if (r && !r.status) readIds = readIds.filter((x) => !read.includes(x));
   if (r && (r.cancel === true || r.gone === true)) kill("canceled");
   else if (LIVE && !closing && r && Array.isArray(r.inputs)) for (const x of r.inputs) say(x.text, x.id);

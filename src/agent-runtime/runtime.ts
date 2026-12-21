@@ -40,7 +40,7 @@ const LAUNCH_LEASE_SEC = 90;
 const DELIVER_LEASE_SEC = 90;
 /** 진행 문구는 이 간격보다 자주 바꾸지 않는다. */
 const PROGRESS_GAP_MS = 8_000;
-/** 부분 답을 보여도 되는지 정책에 묻는 간격. 구간이 바뀌거나 허락을 받으면 그 전에라도 다시 묻는다. */
+/** 부분 답을 내는 동안 정책 전체(멈춤 · 거둠)를 다시 보는 간격. 답을 볼 범위는 이것과 상관없이 낼 때마다 새로 읽는다. */
 const DRAFT_POLICY_MS = 10_000;
 
 const refused = (code: RefusalCode, message: string): ReceiveResult => ({ status: "refused", code, message });
@@ -74,7 +74,7 @@ export class AskError extends Error {}
 
 export function createRuntime(d: RuntimeDeps): Runtime {
   const progressAt = new Map<number, { text: string; at: number }>();
-  const openFor = new Map<number, { key: string; at: number; ok: boolean }>();
+  const policyOk = new Map<number, { segment: number; at: number; ok: boolean }>();
   const push = (conversationId: number): void => {
     d.later(() => startNext(conversationId), 0);
     d.later(() => flush(conversationId), 0);
@@ -411,7 +411,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       });
     });
     progressAt.delete(seg.run_id);
-    openFor.delete(seg.run_id);
+    policyOk.delete(seg.run_id);
     d.later(() => closePolicy(seg.run_id), 0);
     push(before.conversation_id);
   }
@@ -429,20 +429,25 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   }
 
   // ── 도는 중 ─────────────────────────────────────────────────────────────────────────────
-  /** 부분 답을 대화의 자리에 보여도 되나 — 답을 볼 범위가 그 자리와 같을 때만(좁은 답의 앞머리가 끝나기 전에 새지 않게). 못 정하면 보이지 않는다. */
+  /**
+   * 부분 답을 대화의 자리에 보여도 되나 — 답을 볼 범위가 그 자리와 같을 때만(좁은 답의 앞머리가 끝나기 전에 새지 않게). 못 정하면 보이지 않는다.
+   *  ★ 범위는 매번 새로 읽는다. 도는 중에 개인 자료를 읽는 순간 좁아지고, 그때 허락이나 구간이 새로 생기지는 않는다(앞서 받아 둔 허용이면 묻지도 않는다) — 기억해 두면 그 사이에 쓴 글이 샌다.
+   */
   async function mayShowNow(seg: SegmentRow): Promise<boolean> {
     const run = await st.getRun(itemsPool, seg.run_id);
     if (!run || run.ended_at || run.cancel_requested_at) return false;
-    const key = `${seg.id}:${run.approvals}`, had = openFor.get(run.id);
-    if (had?.key === key && d.now() - had.at < DRAFT_POLICY_MS) return had.ok;
-    const pr = await d.policy().resolvePolicy(policyInput(run)).catch((e) => { logger.warn({ run: run.id, err: short(e) }, "[agent-runtime] 부분 답을 보여도 되는지 정하지 못했다 — 끝난 뒤에 보인다"); return null; });
-    const ok = !!pr?.ok && sameAudience(pr.policy.output, run.audience);
-    openFor.set(run.id, { key, at: d.now(), ok });
-    return ok;
+    const closed = (e: unknown): null => { logger.warn({ run: run.id, err: short(e) }, "[agent-runtime] 부분 답을 보여도 되는지 정하지 못했다 — 끝난 뒤에 보인다"); return null; };
+    let had = policyOk.get(run.id);
+    if (had?.segment !== seg.id || d.now() - had.at >= DRAFT_POLICY_MS) {
+      const pr = await d.policy().resolvePolicy(policyInput(run)).catch(closed);
+      policyOk.set(run.id, had = { segment: seg.id, at: d.now(), ok: !!pr?.ok });
+    }
+    const now = had.ok ? await d.policy().outputNow(outId("r", run.id)).catch(closed) : null;
+    return !!now && sameAudience(now, run.audience);
   }
   /** 아직 안 보인 답을 사건으로 낸다. 사람에게 물은 것이 열려 있으면 그 턴의 글은 답이 아니다. 낸 조각 수. */
   async function showDraft(c: Tx, run: RunRow, seg: SegmentRow, draft: readonly string[]): Promise<number> {
-    if (!(await st.lockRunning(c, run.id)) || (await st.openWait(c, run.id))) return 0;
+    if (await st.openWait(c, run.id)) return 0;
     const pieces = draftPieces([...heldAnswers(run, await st.segmentsOf(c, run.id), seg.id), ...trimAnswers(draft)], await st.lastDelta(c, run.id));
     for (const p of pieces) await st.emit(c, run, "text_delta", p);
     return pieces.length;
@@ -454,6 +459,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const say = t.doing && t.doing !== last?.text && d.now() - (last?.at ?? 0) >= PROGRESS_GAP_MS ? t.doing : null;
     const show = !!t.draft?.length && (await mayShowNow(seg));
     const out = await st.withTx(async (c) => {
+      //  실행의 행을 먼저 잠근다 — 띄우기 · 끝내기와 같은 차례(실행 → 말)로 잡고, 두 박동이 같은 조각을 함께 내지 않게.
+      if (say || show) await st.lockRunning(c, seg.run_id);
       await st.markRead(c, seg.run_id, seg.id, t.read ?? []);
       const run = await st.getRun(c, seg.run_id);
       if (!run || run.ended_at || run.cancel_requested_at) return { conv: null, shown: 0, inputs: [] };

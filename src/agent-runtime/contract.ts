@@ -280,6 +280,11 @@ export interface PolicyPort {
    *  그 사이 읽은 자료 때문에 output 이 좁아질 수 있다. B 는 답을 내보내기 직전의 값을 쓴다.
    */
   resolvePolicy(input: PolicyInput): Promise<PolicyResult>;
+  /**
+   * 지금 이 실행의 답을 볼 수 있는 범위 — 부를 때마다 적힌 값을 읽는다. 개인 자료를 읽는 도구는 결과를 돌려주기 전에 이 범위를 좁혀 두므로, 그 자료로 쓴 글이 왔을 때는 이미 좁다.
+   *  부분 답은 조각을 낼 때마다 이것을 본다(resolvePolicy 의 output 은 부른 때의 값이라 그 뒤에 읽은 자료를 모른다). 실행이 없거나 끝났으면 null.
+   */
+  outputNow(runId: string): Promise<Audience | null>;
   authorize(input: AuthorizeInput): Promise<AuthorizeResult>;
   decide(approvalId: string, verifiedActor: ActorRef, choice: ApprovalChoice): Promise<DecideResult>;
   /** 정책이 정한 신원과 도구 상한으로 그 실행만의 토큰을 굽는다. grantId 를 주면 그 허용 한 가지만 되는 좁은 토큰이다(격리해서 돌릴 단계). */
