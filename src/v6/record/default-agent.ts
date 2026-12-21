@@ -64,18 +64,29 @@ export async function onboardingMadeAgent(): Promise<{ key: string; name: string
   } catch (e) { if (absent(e)) return null; throw e; }
 }
 
-/** 책임질 사람 — 부른 쪽이 준 관리자, 아니면 이 워크스페이스의 소유자 · 활성 관리자 가운데 첫 사람. 없으면 null(에이전트의 책임자는 사람이어야 한다). */
+/**
+ * 책임질 사람 — 부른 쪽이 준 사람, 아니면 이 워크스페이스에서 실제로 에이전트를 맡고 있는 사람. 권한 요청이 이 사람에게 가므로 «아무 관리자» 로 정하지 않는다
+ *  (관리자 가운데에는 여럿이 쓰는 회사 계정도 있어, 거기로 잡히면 물음에 답할 사람이 없다). 차례: 물러나지 않은 에이전트를 가장 많이 맡은 관리자 → 에이전트 기록을 켠 관리자 → 첫 관리자.
+ *  없으면 null(에이전트의 책임자는 사람이어야 한다).
+ */
 async function sponsorFor(wanted: string | null | undefined): Promise<string | null> {
   const admins = await listActiveAdminIds();
   const t = currentTenant();
+  let may = admins;
   if (registryModeActive() && t && t.id !== PRIMARY_TENANT_ID) {
-    //  셀프호스트의 둘째 워크스페이스 — 구성원 표는 박스 전체의 것이라 박스 관리자를 그대로 쓰면 그 워크스페이스에 들어오지 않은 사람이 책임자가 된다.
+    //  셀프호스트의 둘째 워크스페이스 — 구성원 표는 박스 전체의 것이라 박스 관리자를 그대로 쓰면 그 워크스페이스에 들어오지 않은 사람이 책임자가 된다. 소유자가 앞이다.
     const people = await listWorkspaceMembers(t.id);
     const active = new Set(((await itemsPool.query(`SELECT id FROM org_member WHERE kind = 'human' AND state = 'active' AND id = ANY($1)`, [people.map((p) => p.member_id)])).rows as Array<{ id: string }>).map((r) => r.id));
     if (wanted && active.has(wanted)) return wanted;
-    return people.find((p) => p.role === "owner" && active.has(p.member_id))?.member_id ?? people.find((p) => active.has(p.member_id) && admins.includes(p.member_id))?.member_id ?? null;
-  }
-  return wanted && admins.includes(wanted) ? wanted : admins[0] ?? null;
+    const here = people.filter((p) => active.has(p.member_id));
+    may = [...here.filter((p) => p.role === "owner"), ...here.filter((p) => p.role !== "owner" && admins.includes(p.member_id))].map((p) => p.member_id);
+  } else if (wanted && admins.includes(wanted)) return wanted;
+  if (may.length < 2) return may[0] ?? null;
+  const seen = (await itemsPool.query(
+    `SELECT id FROM (SELECT sponsor_member AS id, 1 AS rank, count(*) AS n FROM agent WHERE stage <> 'retired' AND sponsor_member = ANY($1) GROUP BY 1
+       UNION ALL (SELECT actor, 2, 0 FROM org_content_audit WHERE entity = 'org_runtime_config' AND after->>'agent_record' = 'true' AND actor = ANY($1) ORDER BY id DESC LIMIT 1)) x
+      ORDER BY rank, n DESC, id LIMIT 1`, [may])).rows[0] as { id: string } | undefined;
+  return seen?.id ?? may[0];
 }
 
 /**

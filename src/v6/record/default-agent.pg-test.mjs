@@ -19,6 +19,7 @@
 //   D12 만들다 실패(표시를 적는 줄이 깨짐) → 에이전트 · 변경안도 남지 않는다
 //   D13 스위치를 켜는 창구 → 켠 관리자가 책임자인 기본 에이전트가 선다 · 정비를 또 돌려도 하나
 //   D14 세션에 붙인 에이전트가 없으면 session_agent 가 기본 에이전트를 말한다 · 그래도 default:true
+//   D17 책임자를 부르는 쪽이 주지 않음 → 물러나지 않은 에이전트를 가장 많이 맡은 관리자 → 기능을 켠 관리자 → 첫 관리자(여럿이 쓰는 회사 계정이 이름 차례로 앞에 서도 뽑히지 않는다)
 //   D16 사람이 온보딩의 확정 문구를 판정 메모로 적음 → 거절 · 그 에이전트는 기본이 되지 않는다
 //   D15 셀프호스트의 둘째 워크스페이스 → 들어오지 않은 박스 관리자가 아니라 그 워크스페이스의 소유자(부른 사람이 구성원이면 그 사람)가 책임자다 · 아무도 없으면 만들지 않는다
 import "../../../scripts/test-apps-root.mjs";
@@ -222,6 +223,24 @@ try {
   await record.call("change_review", web, { id: pend.change_request_id, action: "approve", note: "좋습니다" });
   const d16 = await ensureDefaultAgent();
   chk("★ D16 사람의 판정 메모로는 온보딩의 문구를 적지 못한다 — 사람이 만든 team-agent 는 기본이 되지 않는다", forged.threw === true && d16.done === "created" && d16.agent.key !== "team-agent", { forged, d16 });
+
+  // ── D17 책임자 — 권한 요청이 갈 사람이라 «첫 관리자» 가 아니라 실제로 맡고 있는 사람이다 ──
+  const SHARED = "aa-shared";   // 이름 차례로 맨 앞에 서는, 여럿이 쓰는 회사 계정
+  await upsertMember({ id: SHARED, display_name: "회사 계정", state: "active", identities: [{ system: "lvly_account", external_id: SHARED }], scopes: [...scopes, "admin"] }, "pgt");
+  await wipe();
+  await sql(`DELETE FROM org_content_audit WHERE entity = 'org_runtime_config'`);
+  const nobodyYet = await ensureDefaultAgent();
+  await wipe();
+  await setAgentRecordEnabled(false, LATER, "pgt"); await setAgentRecordEnabled(true, LATER, "pgt");
+  const whoTurnedOn = await ensureDefaultAgent();
+  await wipe();
+  await define({ key: "ops-a", name: "운영 가" }); await define({ key: "ops-b", name: "운영 나" }); await define({ key: "ops-c", name: "운영 다", sponsor_member: LATER });
+  const whoRuns = await ensureDefaultAgent();
+  await wipe();
+  await define({ key: "ops-a", name: "운영 가" });
+  const asked = await ensureDefaultAgent({ sponsor: LATER });
+  chk("★ D17 책임자 — 에이전트를 가장 많이 맡은 관리자 · 없으면 기능을 켠 관리자 · 그것도 모르면 첫 관리자 · 부른 관리자가 있으면 그 사람",
+    whoRuns.agent.sponsor === ADMIN && whoTurnedOn.agent.sponsor === LATER && nobodyYet.agent.sponsor === SHARED && asked.agent.sponsor === LATER, { whoRuns, whoTurnedOn, nobodyYet, asked });
 
   // ── D15 셀프호스트의 둘째 워크스페이스 — 구성원 표는 박스 전체의 것이다. 그 워크스페이스에 들어오지 않은 박스 관리자를 책임자로 세우지 않는다 ──
   const { withTenant } = await import(`${D}/org/tenant-context.js`);
