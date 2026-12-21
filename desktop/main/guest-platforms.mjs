@@ -1,5 +1,5 @@
 // #6683 #6684. 이 프로세스만 호스트 도구를 고른다. 웹 입력이나 모델이 보낸 명령을 실행하지 않는다.
-import { verifyFolders } from "./guest-host.mjs";
+import { canStopGuest,verifyFolders } from "./guest-host.mjs";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -62,14 +62,41 @@ export const readinessMessage = {
 export function mountFingerprint(mounts) {
   return createHash("sha256").update(JSON.stringify(mounts.map(m=>[m.path,m.write]))).digest("hex");
 }
+
+// 새 VM의 첫 기동에서만 쓰는 일회성 증거다. 한 번이라도 위탁 가능, 사용 중,
+// 잘못된 응답을 관찰했거나 시험을 보냈다면 일반 회수 절차만 사용할 수 있다.
+function firstBoot() {
+  let fresh=false,answered=false;
+  const offline=s=>s?.version===1 && s.executorReady===false && canStopGuest(s);
+  return {
+    begin(created) { fresh=created;answered=false; },
+    close() { fresh=false; },
+    observe(raw) {
+      answered=true;
+      let s;
+      try { s=JSON.parse(raw);return s; }
+      finally { if (!offline(s)) fresh=false; }
+    },
+    async confirm(snapshot,missing) {
+      if (!fresh) return false;
+      fresh=false;
+      if (answered) return offline(await snapshot());
+      return missing ? await missing() : false;
+    },
+  };
+}
+
 export function macGuest({binary, home, name, mounts=[], image, imageSha256, recoveryHash, run=execute}) {
   if (!/^liv-[a-f0-9]{12}$/.test(name) || !binary.startsWith("/") || !home.startsWith("/")) throw Error("invalid-host");
-  const lima = args => run(binary,args,{ env:hostEnv({LIMA_HOME:home}), timeout:390_000 });
+  const boot=firstBoot();
+  const lima = (args,signal) => run(binary,args,{env:hostEnv({LIMA_HOME:home}),timeout:390_000,signal});
+  const shell=(args,timeout=10_000,signal)=>run(binary,["shell","--workdir=/",name,"--",...args],
+    {env:hostEnv({LIMA_HOME:home}),timeout,signal});
   const mountArgs = mounts.length ? mounts.map(m=>"--mount-only="+m.path+(m.write?":w":"")) : ["--mount-none"];
-  const status = async (allowRebind=false, detached=false) => {
+  const status = async (allowRebind=false, detached=false, signal) => {
     const dir = await stat(home);
     if (!dir.isDirectory() || (dir.mode&0o077) || dir.uid !== process.getuid() || await realpath(home)!==home) throw Error("private-home");
-    const output = await lima(["list","--format","json"]);
+    const output = await lima(["list","--format","json"],signal);
     const rows = output ? output.split("\n").map(row=>JSON.parse(row)) : [];
     if (!rows.length) return "absent";
     const row = rows[0];
@@ -84,13 +111,24 @@ export function macGuest({binary, home, name, mounts=[], image, imageSha256, rec
     }
     return row.status === "Running" ? "running" : row.status === "Stopped" ? "stopped" : "unknown";
   };
+  const snapshot=async()=>{
+    if (await status()!=="running") throw Error("not-running");
+    return boot.observe(await shell(["/usr/local/bin/lively-guest","status","--json"]));
+  };
+  const stop=async()=>{
+    boot.close();
+    if (await status()==="running") await lima(["stop",name]);
+    if (!["absent","stopped"].includes(await status())) throw Error("stop-unconfirmed");
+  };
   return {
-    status,
+    status,snapshot,stop,
     async start() {
       if (recoveryHash) throw Error("recovery-only");
+      boot.close();
       await mkdir(home,{recursive:true,mode:0o700});
       await verifyFolders(mounts);
       let state = await status(true);
+      const created=state==="absent";
       if (state === "absent") {
         if (!image?.startsWith("/") || !/^[a-f0-9]{64}$/.test(imageSha256)) throw Error("missing-image");
         // 새 판을 먼저 만들고 실제 마운트 목록을 확인한 다음에만 부팅한다.
@@ -105,14 +143,31 @@ export function macGuest({binary, home, name, mounts=[], image, imageSha256, rec
         state=await status();
       }
       await verifyFolders(mounts);
-      if (state==="stopped") await lima(["start","--tty=false","--timeout=6m",name]);
-      else if (state!=="running") throw Error("unknown-vm");
+      if (state==="stopped") state=await status();
+      if (state==="running") return "already-running";
+      if (state!=="stopped") throw Error("unknown-vm");
+      await lima(["start","--tty=false","--timeout=6m",name]);
       if (await status() !== "running") throw Error("not-running");
+      boot.begin(created);
+      return "started";
     },
-    async snapshot() {
-      if (await status() !== "running") throw Error("not-running");
-      return JSON.parse(await run(binary,["shell","--workdir=/",name,"--","/usr/local/bin/lively-guest","status","--json"],
-        {env:hostEnv({LIMA_HOME:home}),timeout:10_000}));
+    async probe(signal) {
+      if (recoveryHash) throw Error("recovery-only");
+      boot.close();
+      signal?.throwIfAborted();
+      if (await status(false,false,signal)!=="running") throw Error("not-running");
+      signal?.throwIfAborted();
+      return JSON.parse(await shell(["/usr/local/bin/lively-guest","probe","--json"],120_000,signal));
+    },
+    async stopIfUninitialized() {
+      if (!await boot.confirm(snapshot,async()=>{
+        if (await status()!=="running") return false;
+        // SSH 실패와 실행 파일 부재를 구분한다. test의 정상 종료만 부재의 증거다.
+        try { return await shell(["/usr/bin/test","!","-e","/usr/local/bin/lively-guest"])===""; }
+        catch { return false; }
+      })) return false;
+      await stop();
+      return true;
     },
     async detach() {
       const state=await status();
@@ -123,42 +178,60 @@ export function macGuest({binary, home, name, mounts=[], image, imageSha256, rec
         if (await status(false,true)!=="stopped") throw Error("detach-unconfirmed");
       }
     },
-    async stop() {
-      const state = await status();
-      if (state === "running") await lima(["stop",name]);
-      if (!["absent","stopped"].includes(await status())) throw Error("stop-unconfirmed");
-    },
   };
 }
 
 // 윈도우에서는 설치기가 준비한 전용 2세대 리눅스 디스크만 쓴다.
 // 이름은 조회 조건이 아니다. 기록한 VM GUID와 구성 폴더·디스크가 모두 같을 때만 조작한다.
-export function windowsGuest({id,home,binary,run=execute}) {
+export function windowsGuest({id,home,binary,run=execute,newlyProvisioned=false}) {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
       !/^[a-z]:\\/i.test(home) || win32.normalize(home)!==home || home.length<=3) throw Error("invalid-guest");
-  const action = command => run(powershell(),psArgs([
+  const boot=firstBoot();
+  const action = (command,signal) => run(powershell(),psArgs([
     "$vm=Get-VM -Id ([guid]$env:LIV_GUEST_ID)",
     "$disks=@(Get-VMHardDiskDrive -VM $vm)",
     "if ($vm.Generation -ne 2 -or ($vm.ConfigurationLocation -ne $env:LIV_GUEST_DIR -and $vm.ConfigurationLocation -ne (Join-Path $env:LIV_GUEST_DIR $vm.Name)) -or $disks.Count -ne 1 -or $disks[0].Path -ne $env:LIV_GUEST_DISK) {throw 'foreign-vm'}",
     command,
-  ].join("; ")),{env:hostEnv({LIV_GUEST_ID:id,LIV_GUEST_DIR:home,LIV_GUEST_DISK:win32.join(home,"linux.vhdx")}),timeout:120_000});
-  const status = async () => {
-    const state = await action("[string]$vm.State");
+  ].join("; ")),{env:hostEnv({LIV_GUEST_ID:id,LIV_GUEST_DIR:home,LIV_GUEST_DISK:win32.join(home,"linux.vhdx")}),timeout:120_000,signal});
+  const stateOf = async signal => {
+    const state = await action("[string]$vm.State",signal);
     return state==="Running"?"running":state==="Off"?"stopped":"unknown";
   };
+  const status=()=>stateOf();
+  const snapshot=async()=>{
+    if (await status()!=="running") throw Error("not-running");
+    return boot.observe(await run(binary,["status","--vm-id",id,"--json"]));
+  };
+  const stop=async()=>{
+    boot.close();
+    if (await status()==="running") await action("Stop-VM -VM $vm -Confirm:$false");
+    if (await status()!=="stopped") throw Error("stop-unconfirmed");
+  };
   return {
-    status,
-    async snapshot() {
-      if (await status() !== "running") throw Error("not-running");
-      return JSON.parse(await run(binary,["status","--vm-id",id,"--json"]));
+    status,snapshot,stop,
+    async probe(signal) {
+      boot.close();
+      signal?.throwIfAborted();
+      if (await stateOf(signal)!=="running") throw Error("not-running");
+      signal?.throwIfAborted();
+      return JSON.parse(await run(binary,["probe","--vm-id",id,"--json"],{timeout:120_000,signal}));
     },
     async start() {
-      if (await status()==="stopped") await action("Start-VM -VM $vm | Out-Null");
+      boot.close();
+      const created=newlyProvisioned;
+      newlyProvisioned=false;
+      const state=await status();
+      if (state==="running") return "already-running";
+      if (state!=="stopped") throw Error("unknown-vm");
+      await action("if ($vm.State -ne 'Off') {throw 'already-running'}; Start-VM -VM $vm -WarningAction Stop | Out-Null");
       if (await status()!=="running") throw Error("not-running");
+      boot.begin(created);
+      return "started";
     },
-    async stop() {
-      if (await status()==="running") await action("Stop-VM -VM $vm -Confirm:$false");
-      if (await status()!=="stopped") throw Error("stop-unconfirmed");
+    async stopIfUninitialized() {
+      if (!await boot.confirm(snapshot)) return false;
+      await stop();
+      return true;
     },
   };
 }
