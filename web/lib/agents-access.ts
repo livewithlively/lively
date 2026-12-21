@@ -72,6 +72,23 @@ export function accountOptions(view: J, choices: J[], nameOf: (id: string) => st
   return rows;
 }
 
+// ── 구성원과 같은 기본 도구(기본 에이전트) ──────────────────────────────────────────────────────────
+export const MEMBER_TOOLS_TEXT = {
+  what: '새로 들어온 구성원의 AI가 기본으로 쓰는 도구를 똑같이 써요. 워크스페이스에 새 도구가 켜지거나 바깥 앱이 연결되면 함께 따라와요.',
+  who: '구성원이 맡긴 일에만 쓰고, 맡긴 사람의 권한이 더 좁으면 그만큼만 써요.',
+  not: '사람이 확인하고 해야 하는 일은 빠져 있어요. 지우기, 누가 보는지와 구성원 바꾸기, 수집과 정기 작업 같은 워크스페이스 설정 바꾸기, 바깥 앱에 쓰기, 본인 계정이나 브라우저가 필요한 일이에요.',
+  one: '하나만 빼려면 관리의 «AI 도구»에서 그 도구를 이 에이전트에게 금지로 배정해요.',
+} as const;
+/** 도구의 이름 — 판 번호를 뗀다. */
+export const toolLabel = (c: { title?: string | null; name: string }): string => String(c.title || c.name).replace(/\s*\(v\d+\)$/, '');
+/** 지금 함께 쓰는 도구를 묶음마다 이름으로 — 바깥 앱의 것은 따로 묶는다. */
+export function memberToolGroups(t: { own: string[]; shared: J[] }, choices: J[]): Array<{ group: string; names: string[] }> {
+  const by = new Map((choices ?? []).map((c) => [c.name, c])), out = new Map<string, string[]>();
+  for (const n of t.own ?? []) { const c = by.get(n), g = String(c?.group ?? '그 밖'); out.set(g, [...(out.get(g) ?? []), toolLabel(c ?? { name: n })]); }
+  if (t.shared?.length) out.set('연결된 바깥 앱', t.shared.map((x) => toolLabel(x)));
+  return [...out].map(([group, names]) => ({ group, names }));
+}
+
 // ── 배정 규칙 ───────────────────────────────────────────────────────────────────────────────────
 export const ASSET_KIND_LABEL: Readonly<Record<string, string>> = { opening: '시작 문구', skill: '스킬', subagent: '서브에이전트', command: '커맨드', hook: '훅', tool: '도구' };
 export const SUBJECT_LABEL: Readonly<Record<string, string>> = { all: '모두', people: '사람 전체', agents: '에이전트 전체', team: '팀', member: '구성원', agent: '에이전트' };
@@ -96,6 +113,7 @@ export const NOT_IN_RUNS_NOTE = '훅 · 서브에이전트 · 커맨드는 아�
 export function ruleHint(kind: string, rule: string, subject = ''): string {
   const hint = (kind === 'tool' ? TOOL_RULE_HINT : kind === 'opening' ? OPENING_RULE_HINT : RULE_HINT)[rule] ?? '';
   const toAgents = /^(all|agents|agent)(:|$)/.test(subject);
+  if (/^people(:|$)/.test(subject) && hint && !NOT_IN_RUNS.has(kind)) return `${hint} ${kind === 'tool' ? '기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '기본 에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
   return toAgents && NOT_IN_RUNS.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 다만 에이전트의 실행에서는 아직 돌지 않습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
 }
 const NOT_CARRIED: Readonly<Record<string, string>> = {

@@ -175,6 +175,7 @@ export function registerWrites(def: Def): void {
       const allowed = await agentToolNames();
       const r = normalizeTools(i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
     }
+    if (i.like_member !== undefined && (typeof i.like_member !== 'boolean' || !cur || !(await isDefaultAgent(q, cur.id)))) bad.push('like_member(구성원과 같은 기본 도구)는 기본 에이전트에서만 true · false 로 정한다');
     let routines: unknown[] | undefined;
     if (i.routines !== undefined) { const r = normalizeRoutines(i.routines, isValidCron); routines = r.routines; bad.push(...r.errors); }
     if (i.instructions_md !== undefined && typeof i.instructions_md === 'string' && i.instructions_md.length > INSTRUCTIONS_MAX)
@@ -207,8 +208,8 @@ export function registerWrites(def: Def): void {
     if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);
     const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
       ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),
-      ...(writes !== undefined ? { writes } : {}) };
-    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · routines · requesters · writes 가운데 하나 이상');
+      ...(writes !== undefined ? { writes } : {}), ...(i.like_member !== undefined ? { like_member: i.like_member } : {}) };
+    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · like_member · routines · requesters · writes 가운데 하나 이상');
     //  새 에이전트의 요청 관계는 기본 «모두»(대표 결정 — 만들 때 바꿀 수 있다).
     const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', requesters: [{ kind: 'all' }], ...patch } };
     return propose(q, c, { kind: 'agent_change', target_kind: cur ? 'agent' : undefined, target_id: cur?.id, payload, reason: i.reason, agent: cur ?? undefined, apply: i.apply });

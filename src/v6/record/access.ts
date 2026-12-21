@@ -146,7 +146,7 @@ async function weigh(run: RunRow, agent: Row, capability: string, resource: stri
   const kind = kindOfAccess(capability, resource, (t) => can.has(t));
   //  늘 켜진 도구(기록 · 묻기)는 청할 수 있는 목록에 없다 — 이미 가진 것을 «줄 수 없다» 고 답하지 않는다.
   if (!kind && resource === ANY && (await ceilingOf(agent, run)).tools.has(capability)) return { effect: "allow" };
-  if (!kind) return deny("not_delegable", `'${capability}' 은(는) 이 길로 청할 수 없습니다. 관리 설정 · 비밀번호 · 보내기는 사람이 직접 합니다`);
+  if (!kind) return deny("not_delegable", `'${capability}' 은(는) 이 길로 청할 수 없습니다. 지우기 · 공개범위와 구성원 · 워크스페이스 설정 · 비밀번호 · 바깥에 보내기는 사람이 라이블리에서 직접 합니다`);
   if (run.identity.kind === "member" && (kind === "external_write" || capability === OUTSIDE_WRITE)) {
     return deny("personal_run", "본인 권한으로 도는 1:1 대화에서는 바깥 채널에 글을 쓰지 않습니다. 보낼 글을 답으로 드리면 본인이 올리거나, 그 채널에서 다시 부탁할 수 있습니다");
   }
@@ -181,6 +181,7 @@ async function weigh(run: RunRow, agent: Row, capability: string, resource: stri
     if (!mine.ok || (await openedByEmergency(me))) return deny("not_found", NOT_FOUND);
     return { kind, label: `${by} 회원님이 볼 수 있는 ${mine.label}${josa(mine.label, "을", "를")} 읽으려고 합니다`, what: `${mine.label} 읽기`, approver: me, standing: false, lender: me };
   }
+  if (kind === "personal" && ceiling.tools.has(capability) && !ceiling.lentOnly.has(capability)) return { effect: "allow" };   // 워크스페이스의 공용 자격으로 이미 읽는다
   if (!me) return deny("identity_not_proven", PROVE_FIRST);
   if (kind === "personal") {
     //  허락해도 쓸 수 없는 것을 묻지 않는다 — 그 도구가 켜져 있고, 이 사람이 그 앱을 연결해 둔 때만.

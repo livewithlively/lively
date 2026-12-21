@@ -258,8 +258,8 @@ export const newAgentKey = (now: number = Date.now()): string => `ag-${now.toStr
 export interface Requester { kind: 'all' | 'member' | 'team' | 'app' | 'external'; id?: string }
 /** 바깥 앱에 쓰기 범위 한 줄(#5827 2단계) — 다리 · 그 다리의 채널 id. */
 export interface WriteScope { bridge: string; places: string[] }
-export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
-const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
+export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; /** 구성원과 같은 기본 도구를 함께 쓰나(기본 에이전트만) */ like_member?: boolean; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
+const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'like_member', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
 /** 쓰기 범위를 견줄 꼴 — 다리 · 채널 차례와 무관 · 채널이 빈 다리는 뺀다. */
 export const writesNorm = (v: unknown): WriteScope[] => (Array.isArray(v) ? (v as WriteScope[]) : [])
   .map((w) => ({ bridge: String(w?.bridge ?? ''), places: [...new Set((Array.isArray(w?.places) ? w.places : []).map(String))].sort() }))

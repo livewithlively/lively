@@ -360,6 +360,7 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       case "charter_md": parts.push("맡은 역할"); break;
       case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "일하는 방식" : "일하는 방식 비움"); break;
       case "tools": { const x = toolsChange(b.tools, patch.tools, known); if (x) parts.push(x); break; }
+      case "like_member": parts.push(patch.like_member ? "구성원과 같은 기본 도구를 함께 쓴다" : "구성원과 같은 기본 도구를 쓰지 않는다(손발에서 고른 것만)"); break;
       case "routines": { const x = routinesChange(b.routines, patch.routines, known); if (x) parts.push(x); break; }
       case "requesters": { const x = requestersChange(b.requesters, patch.requesters, known, names); if (x) parts.push(x); break; }
       case "writes": { const x = writesChange(b.writes, patch.writes, known); if (x) parts.push(x); break; }

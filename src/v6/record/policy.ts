@@ -16,7 +16,7 @@ import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
 import { listEnabledProxyTools } from "../../org/store/tools.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
-import { runModeOf, type ApprovalAsk, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunSkill } from "../../agent-runtime/contract.js";
+import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
@@ -116,7 +116,7 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const identity = personal ? { kind: "member" as const, memberId: me! } : { kind: "agent" as const, memberId: agentMember };
   const requesterKey = actorKey(i.requester.actor);
   const requesterMember = me !== null && (await livePerson(me)) ? me : null;
-  const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember };
+  const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember, requester: i.requester };
   const [{ tools }, base, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), readDefaultAgent(), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
   const its = { key: String(agent.key), isDefault: base?.id === Number(agent.id) };
   const assets = await runAssetsOf(its, personal ? me : null);
@@ -192,7 +192,10 @@ export async function requestAccess(runId: string, i: { capability: string; reso
   const audience = i.showTo === "requester" && run.requesterMember ? onlyMember(run.requesterMember) : run.audience;
   const agent = await agentById(run.agentId);
   if (!agent) return { effect: "deny", code: "agent_stopped", message: "이 에이전트는 지금 멈춰 있습니다" };
-  const [{ agentToolChoices }, { toolCandidates }, { forbidden }] = await Promise.all([import("./agent-run.js"), import("../../mcp/mcp-surface.js"), ceilingOf(agent, run)]);
+  const [{ agentToolChoices }, { toolCandidates }, { forbidden, tools, resourceOnly }] = await Promise.all([import("./agent-run.js"), import("../../mcp/mcp-surface.js"), ceilingOf(agent, run)]);
+  //  이미 가진 것 — 이름이 어느 목록에 있든(바깥 앱의 도구 포함) 그대로 쓰라고 답한다.
+  const held = i.capability.trim().replace(/^mcp__[a-z0-9-]+__/i, "");
+  if (tools.has(held) && !resourceOnly.has(held) && !(i.resource ?? "").trim()) return { effect: "allow" };
   const real = new Map(toolCandidates().map((t) => [t.name, t])), line = (s: unknown): string => String(s ?? "").split("\n")[0].slice(0, 160);
   //  손발로 가질 수 있는 도구와, 부탁한 사람이 연결한 앱을 읽는 도구(그 사람이 허락해야 한다 — 빌려줄 수 없는 사람에게는 보이지 않는다). 금지된 것은 뺀다.
   const can = [...(await agentToolChoices()).map((t) => ({ name: t.name, title: t.title, about: t.description, reads: real.get(t.name)?.mutates === false })),
@@ -218,4 +221,10 @@ export async function runSkills(runId: string): Promise<RunSkill[]> {
   return runSkillsOf({ key: String(agent.key), isDefault: (await readDefaultAgent())?.id === Number(agent.id) }, run.identity.kind === "member" ? run.identity.memberId : null);
 }
 
-export const agentPolicyPort: PolicyPort = { resolvePolicy, authorize, decide, mintRunToken, runSkills, closeRun, onApprovalRequested };
+/** 지금 답을 볼 수 있는 범위 — 도구가 개인 자료를 읽는 순간 좁아진 값(run-gate usedLent)을 그대로 읽는다. 기억해 두지 않는다. */
+export async function outputNow(runId: string): Promise<Audience | null> {
+  const run = await loadRun(runId);
+  return run && !run.closed ? run.output : null;
+}
+
+export const agentPolicyPort: PolicyPort = { resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, closeRun, onApprovalRequested };

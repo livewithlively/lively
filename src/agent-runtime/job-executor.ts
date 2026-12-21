@@ -35,7 +35,10 @@ export const failureText = (j: Pick<AgentJobRow, "error" | "result">): string =>
 
 /** 끝난 작업 → 구간의 끝. 문장은 맡긴 사람에게 보인다 — 하네스 · 컨테이너의 말은 싣지 않는다. */
 export function outcomeOfJob(j: Pick<AgentJobRow, "status" | "error" | "result" | "ended_at" | "account_kind">): SegmentOutcome {
-  if (j.status === "done") return { status: "done", text: String((j.result as { text?: unknown } | null)?.text ?? "") };
+  if (j.status === "done") {
+    const r = j.result as { text?: unknown; answers?: unknown } | null;
+    return { status: "done", text: String(r?.text ?? ""), ...(Array.isArray(r?.answers) ? { answers: r.answers.map(String) } : {}) };
+  }
   if (j.status === "canceled") return { status: "cancelled", reason: j.error?.replace(/^더 돌릴 수 없게 돼 멈췄습니다 — /, "") ?? null };
   const fail = (code: string, message: string): SegmentOutcome => ({ status: "failed", code, message });
   if (j.status === "timeout") return fail("timeout", "정해진 시간 안에 끝내지 못해 멈췄어요. 일을 나눠서 다시 맡겨 주세요.");

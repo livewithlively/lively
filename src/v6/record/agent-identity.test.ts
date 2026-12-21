@@ -89,6 +89,14 @@ t("A2 손발 막음 — 묶음 밖(자기 계정 · 연결 · 승인 · 스케�
     assert.equal(agentToolAllowed(n), false, n);
 });
 
+t("A2b 워크스페이스가 어떻게 돌아가는지는 읽기만 — 읽는 도구라고 확인된 때만 연다", () => {
+  for (const n of ["org_members", "org_collectors", "org_pipeline_overview", "org_apps", "cron_list", "collect_units", "feed_target_list", "shared_folder_acl_get", "deleted_list"]) {
+    assert.equal(agentToolAllowed(n, true), true, n); assert.equal(agentToolAllowed(n), false, `★ 읽는지 모르는데 열었다: ${n}`);
+  }
+  for (const n of ["org_app_ui", "org_outlook_admin_consent", "org_collect_scope_options", "collect_claude_run_get", "me_credentials", "session_apps", "run_list", "browser_read", "vault_list", "delegate_list", "agent_job_get", "app_spec", "store_tables", "workspace_people", "notify_feed"])
+    assert.equal(agentToolAllowed(n, true), false, `★ 본인의 것 · 앱의 것 · 실행을 열었다: ${n}`);
+});
+
 t("A3 손발 막음 — 묶음 안의 지우기 · 공개범위 · 구성원 · 조직의 틀", () => {
   for (const n of ["knowledge_delete", "source_delete", "task_delete_v6", "project_delete_v6", "project_trash_v6", "project_purge_v6", "content_restore",
     "project_set_access_v6", "project_set_members_v6", "project_list_set_members_v6", "project_list_set_teams_v6", "repo_create", "repo_delete", "repo_rename",

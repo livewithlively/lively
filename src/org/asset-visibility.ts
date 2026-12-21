@@ -39,7 +39,8 @@ export type HarnessRule = "forbid" | "require" | "on" | "off";
 export type RuleSubject = "all" | "people" | "agents" | "team" | "member" | "agent";
 export interface AssetRule { subject_kind: RuleSubject; subject_id: string; rule: HarnessRule }
 /** 배정을 받는 신원 — 사람이거나 에이전트다(둘 다는 아니다). 둘이 함께 일하는 1:1 대화는 각자 정한 뒤 combineVisible 로 합친다. */
-export type HarnessIdentity = { member: string; teams: readonly string[] } | { agent: string };
+//  likePeople — 기본 에이전트. 사람에게 기본으로 적용되는 것을 함께 받는다(#6666).
+export type HarnessIdentity = { member: string; teams: readonly string[] } | { agent: string; likePeople?: boolean };
 
 const SPECIFICITY: Readonly<Record<RuleSubject, number>> = { all: 0, people: 1, agents: 1, team: 2, member: 3, agent: 3 };
 function subjectMatches(r: AssetRule, who: HarnessIdentity): boolean {
@@ -55,14 +56,20 @@ function subjectMatches(r: AssetRule, who: HarnessIdentity): boolean {
 /**
  * 자산 하나의 규칙들 가운데 이 신원에게 정해진 것 — 없으면 null.
  *  금지는 어디에 적혀 있든 이긴다(좁은 «켬» 으로 전체 금지를 푸는 길이 없다). 그다음 필수. 기본값(on · off)은 더 좁게 적은 것이 이기고, 같은 좁기에서 갈리면(두 팀) 켠 쪽이다.
+ *  기본 에이전트는 에이전트에게 적은 기본값이 없으면 «사람 전체» 에 적은 것을 따른다. 따르는 것은 기본값이다 — 사람에게 필수면 켬, 금지면 끔이고, 에이전트에게 따로 적으면 그것이 이긴다
+ *   (사람만 막고 에이전트에게는 맡기는 배정을 적을 수 있게).
  */
 export function resolveRule(rules: readonly AssetRule[], who: HarnessIdentity): HarnessRule | null {
   const mine = rules.filter((r) => subjectMatches(r, who));
   if (mine.some((r) => r.rule === "forbid")) return "forbid";
   if (mine.some((r) => r.rule === "require")) return "require";
   const defaults = mine.filter((r) => r.rule === "on" || r.rule === "off");
+  const top = Math.max(-1, ...defaults.map((r) => SPECIFICITY[r.subject_kind]));
+  if ("agent" in who && who.likePeople && top < SPECIFICITY.agents) {
+    const people = rules.find((r) => r.subject_kind === "people");
+    if (people) return people.rule === "on" || people.rule === "require" ? "on" : "off";
+  }
   if (!defaults.length) return null;
-  const top = Math.max(...defaults.map((r) => SPECIFICITY[r.subject_kind]));
   return defaults.some((r) => SPECIFICITY[r.subject_kind] === top && r.rule === "on") ? "on" : "off";
 }
 /** 본인이 켜고 끌 수 있나 — 금지 · 필수로 정해진 것은 못 바꾼다. */

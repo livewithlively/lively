@@ -59,12 +59,12 @@ async function ruleRows(kinds: readonly RuleAssetKind[]): Promise<HarnessRuleRow
   try { return (await itemsPool.query(`SELECT ${COLS} FROM org_harness_rule WHERE asset_kind = ANY($1)`, [[...kinds]])).rows as HarnessRuleRow[]; }
   catch (e) { if (absent(e)) return []; throw e; }
 }
-type Who = { member: string | null } | { agent: string };
+type Who = { member: string | null } | { agent: string; likePeople?: boolean };
 async function resolveFor(rows: readonly HarnessRuleRow[], who: Who): Promise<Map<string, HarnessRule>> {
   const out = new Map<string, HarnessRule>();
   if (!rows.length) return out;
   //  누구인지 모르는 호출(익명)은 «모두» · «사람 전체» 의 규칙만 받는다.
-  const identity: HarnessIdentity = "agent" in who ? { agent: who.agent } : { member: who.member ?? "", teams: who.member && rows.some((r) => r.subject_kind === "team") ? await teamsOf(who.member) : [] };
+  const identity: HarnessIdentity = "agent" in who ? { agent: who.agent, likePeople: who.likePeople } : { member: who.member ?? "", teams: who.member && rows.some((r) => r.subject_kind === "team") ? await teamsOf(who.member) : [] };
   const byAsset = new Map<string, AssetRule[]>();
   for (const r of rows) { const k = ruleKey(r.asset_kind, r.asset_id); byAsset.set(k, [...(byAsset.get(k) ?? []), r]); }
   for (const [k, xs] of byAsset) { const rule = resolveRule(xs, identity); if (rule) out.set(k, rule); }
@@ -98,13 +98,13 @@ export async function forbiddenToolsFor(user: { userId?: string; appId?: string;
   return split(await resolveFor(rows, who)).forbid;
 }
 
-const split = (rules: ReadonlyMap<string, HarnessRule>): { on: string[]; forbid: string[] } => {
-  const on: string[] = [], forbid: string[] = [];
+const split = (rules: ReadonlyMap<string, HarnessRule>): { on: string[]; off: string[]; forbid: string[] } => {
+  const on: string[] = [], off: string[] = [], forbid: string[] = [];
   for (const [k, rule] of rules) {
     const name = k.slice(k.indexOf("\0") + 1);
-    if (rule === "forbid") forbid.push(name); else if (rule !== "off") on.push(name);
+    (rule === "forbid" ? forbid : rule === "off" ? off : on).push(name);
   }
-  return { on, forbid };
+  return { on, off, forbid };
 };
-/** 도구 배정 — 켠 것(필수 · 기본 켬)과 금지한 것. */
-export async function toolRulesOf(who: { member: string } | { agent: string }): Promise<{ on: string[]; forbid: string[] }> { return split(await rulesFor(who, ["tool"])); }
+/** 도구 배정 — 켠 것(필수 · 기본 켬) · 기본에서 뺀 것 · 금지한 것. */
+export async function toolRulesOf(who: { member: string } | { agent: string }): Promise<{ on: string[]; off: string[]; forbid: string[] }> { return split(await rulesFor(who, ["tool"])); }
