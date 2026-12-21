@@ -95,6 +95,15 @@ function setup() {
     ta.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
     return ta;
   };
+  window.newRow = (root, i) => {   // Enter at the end of line i opens a new line below it (focused)
+    const ta = root.querySelectorAll('.aj-today textarea')[i];
+    ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }));
+  };
+  window.removeRow = (root, i) => {   // empty line i, then Backspace at its start joins it into the line above
+    const ta = type(root, i, '');
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
+  };
   window.stored = (needle) => Object.keys(localStorage).some((k) => String(localStorage.getItem(k)).includes(needle));
 }
 async function pageFocus(breathe) {
@@ -260,6 +269,51 @@ const SCENARIOS = {
     const line = fx.srv[fx.previous].find((l) => l.body === '어제 한 일');
     ok(fx.stale >= 1 && !!line && line.done === true, 'done mark lost in the merge: ' + JSON.stringify(fx.srv[fx.previous]));
     ok(fx.srv[fx.previous].some((l) => l.body === '다른 곳에서 어제에 더한 줄'), 'merged save dropped the line added elsewhere: ' + JSON.stringify(fx.srv[fx.previous]));
+  },
+  // F: after a merge, keep writing in the same (still focused) editor with pauses between saves, delete a line, then leave.
+  //  Each half-written save must not stay behind as its own line, and lines added elsewhere (before or after the merge) stay once.
+  async 'F keep writing after a merge (new line)'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    newRow(c, 1);
+    if (texts(c).length !== 3) throw new Error('could not open a new line: ' + JSON.stringify(texts(c)));
+    fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });   // written elsewhere before the first save goes out
+    type(c, 2, '새 줄 초'); await sleep(1500);
+    ok(fx.stale >= 1, 'first save did not hit the conflict check');
+    type(c, 2, '새 줄 초안을'); await sleep(1500);
+    fx.srv[fx.today].push({ id: 52, body: '합친 뒤 다른 곳에서 더한 줄' });   // written elsewhere after the merge
+    type(c, 2, '새 줄 초안을 다 썼'); await sleep(1500);
+    const ta = type(c, 2, '새 줄 초안을 다 썼다'); await sleep(1500);
+    ok(document.activeElement === ta && ta.value === '새 줄 초안을 다 썼다' && ta.selectionStart === ta.value.length, 'saving moved focus or cursor of the line being written');
+    removeRow(c, 1); await sleep(1500);   // delete «앱 확인»
+    document.activeElement.blur();
+    await sleep(25000);
+    const b = fx.srv[fx.today].map((l) => l.body), n = (t) => b.filter((x) => x === t).length;
+    ok(n('새 줄 초안을 다 썼다') === 1 && n('다른 곳에서 적은 줄') === 1 && n('합친 뒤 다른 곳에서 더한 줄') === 1 && n('화면 검토') === 1, 'final lines are not each kept once: ' + JSON.stringify(b));
+    ok(!b.some((x) => x !== '새 줄 초안을 다 썼다' && x.startsWith('새 줄 초')), 'half-written saves stayed as lines: ' + JSON.stringify(b));
+    ok(!b.includes('앱 확인'), 'deleted line came back: ' + JSON.stringify(b));
+    ok(JSON.stringify(texts(c)) === JSON.stringify(b), 'editor does not show the server lines after leaving it: ' + JSON.stringify({ editor: texts(c), server: b }));
+  },
+  async 'F keep writing after a merge (existing line)'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });
+    type(c, 0, '화면 검토 시'); await sleep(1500);
+    ok(fx.stale >= 1, 'first save did not hit the conflict check');
+    type(c, 0, '화면 검토 시작'); await sleep(1500);
+    fx.srv[fx.today].push({ id: 52, body: '합친 뒤 다른 곳에서 더한 줄' });
+    type(c, 0, '화면 검토 시작하고'); await sleep(1500);
+    const ta = type(c, 0, '화면 검토 시작하고 끝냄'); await sleep(1500);
+    ok(document.activeElement === ta && ta.value === '화면 검토 시작하고 끝냄' && ta.selectionStart === ta.value.length, 'saving moved focus or cursor of the line being written');
+    removeRow(c, 1); await sleep(1500);   // delete «앱 확인»
+    document.activeElement.blur();
+    await sleep(25000);
+    const b = fx.srv[fx.today].map((l) => l.body), n = (t) => b.filter((x) => x === t).length;
+    ok(n('화면 검토 시작하고 끝냄') === 1 && n('다른 곳에서 적은 줄') === 1 && n('합친 뒤 다른 곳에서 더한 줄') === 1, 'final lines are not each kept once: ' + JSON.stringify(b));
+    ok(!b.some((x) => x !== '화면 검토 시작하고 끝냄' && x.startsWith('화면 검토')), 'half-written saves stayed as lines: ' + JSON.stringify(b));
+    ok(!b.includes('앱 확인'), 'deleted line came back: ' + JSON.stringify(b));
+    ok(fx.srv[fx.today][0] && fx.srv[fx.today][0].id === 2, 'edited line lost its place or id: ' + JSON.stringify(fx.srv[fx.today]));
+    ok(JSON.stringify(texts(c)) === JSON.stringify(b), 'editor does not show the server lines after leaving it: ' + JSON.stringify({ editor: texts(c), server: b }));
   },
   // F against a server that does not know base_updated_at yet: saves still go through (as before).
   async 'F old server'(ok) {
