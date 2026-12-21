@@ -1,13 +1,15 @@
 // 작업 컨테이너 실행기(#6667) — 대화 실행의 구간 하나를 작업(agent-jobs) 하나로 돌린다.
-//  · 사람 홈 없는 컨테이너 · 빈 설정 폴더 · 라이블리 도구만(셸 · 파일 · 웹 내장 도구는 끈다). 계정 주인의 홈 · 파일 · 라이블리 권한은 붙지 않는다.
+//  · 자리는 정책이 정한 실행 환경(RunSetup)을 따른다: 컴퓨터를 쓰는 실행(builtin)은 그 에이전트의 자기 홈이나 이 구간만의 빈 홈에서 셸 · 파일 · 코드 · 웹 · 브라우저를 쓰고,
+//    아니면 빈 홈에서 라이블리 도구만 쓴다. 어느 쪽이든 설정 폴더는 비어 있고, 계정 주인의 홈 · 파일 · 라이블리 권한은 붙지 않는다(접근 토큰만 빌린다).
 //  · 작업의 보낸 사람(requester)은 메신저 신원 글(«slack:U…»)이다 — 구성원 id 가 아니라 아무도 작업 목록에서 남의 지시 · 답을 열지 못하고, 동시 상한은 맡긴 사람마다 센다.
 //  · 한 구간은 작업 하나다. 띄우다 죽어 다시 불러도 구간 번호로 같은 작업을 찾는다(org_agent_job.run_segment 유니크).
 import { HttpError } from "../http-error.js";
-import { isEnded, appFolderCwd, timeoutSecOf, usedTools } from "../agent-jobs/plan.js";
+import { agentHomeName, isEnded, appFolderCwd, timeoutSecOf, usedTools, LABEL_MAX } from "../agent-jobs/plan.js";
+import { isEffort, MODEL_RE, type Effort } from "../agent-jobs/runner.js";
 import { enqueueAgentJob, stopAgentJob, type AgentJobDeps } from "../agent-jobs/service.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { troubleOf } from "./account-plan.js";
-import type { RunAccountRef } from "./contract.js";
+import { PLAIN_SETUP, type RunAccountRef } from "./contract.js";
 import { SegmentStartError, type SegmentExecutor, type SegmentOutcome, type SegmentStart } from "./executor.js";
 import { actorKey } from "./store.js";
 
@@ -17,8 +19,16 @@ export interface JobExecutorDeps {
   jobOfSegment(segmentId: number): Promise<number | null>;
   /** 그 사람의 Claude 로그인을 지금 빌릴 수 있나. pending = 갱신하는 중이라 곧 된다. */
   leaseState(memberId: string): Promise<"ready" | "pending" | "none">;
-  /** 작업을 돌릴 앱 폴더(「에이전트」 앱). */
+  /** 작업을 돌릴 앱 폴더(「에이전트」 앱) — 빈 홈에서 도는 작업의 자리다. */
   appId: string;
+  /** 그 홈 안의 작업 폴더. */
+  workDirOf(home: string): string;
+}
+/** 에이전트 설정의 모델 · 생각 깊이 — 하네스가 모르는 값이면 띄우지 않는다(말없이 기본값으로 바꾸지 않는다). */
+function modelOf(model: string | null, effort: string | null): { model: string | null; effort: Effort | null } {
+  if (model && !MODEL_RE.test(model)) throw new SegmentStartError("이 에이전트에 정한 모델 이름이 맞지 않아요. 에이전트 설정에서 다시 골라 주세요.", false, "start_failed");
+  if (effort && !isEffort(effort)) throw new SegmentStartError("이 에이전트에 정한 생각 깊이가 맞지 않아요. 에이전트 설정에서 다시 골라 주세요.", false, "start_failed");
+  return { model, effort: effort && isEffort(effort) ? effort : null };
 }
 
 const segmentIdOf = (key: string): number => Number(/^s([1-9][0-9]*)$/.exec(key)?.[1] ?? NaN);
@@ -72,12 +82,13 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
         if (lease === "none") throw new SegmentStartError("이 에이전트에 지정한 계정의 로그인이 없거나 만료됐어요.", false, "login_required", own);
       }
       const prev = s.resumeRef ? await jobs.store.getAgentJob(jobIdOf(s.resumeRef)) : null;
-      const p = await jobs.policy();
+      const p = await jobs.policy(), setup = s.policy.setup ?? PLAIN_SETUP, use = modelOf(setup.model, setup.effort);
+      const home = setup.builtin && setup.home !== "fresh" && jobs.agentHomes === true ? agentHomeName(s.policy.agent.key, setup.home === "conversation" ? s.conversationId : null) : null;
       try {
         const row = await enqueueAgentJob({
-          requester: actorKey(s.requester.actor), accountKind: own ? "subscription" : "api_key", accountMember: own, appId: d.appId, projectId: null, cwd: appFolderCwd(d.appId), harness: "claude",
-          model: null, label: `대화 실행 ${s.runId}`, prompt: s.prompt, resumeConversation: prev?.conversation_id ?? null, resumeJobId: prev?.id ?? null, timeoutSec: timeoutSecOf(null, p),
-          homeless: true, sharedSeat: s.account.kind === "service_seat", appServerOwn: false, appInstructions: s.policy.instructions, mcpOnly: true, toolAllowlist: s.policy.tools, effort: null,
+          requester: actorKey(s.requester.actor), accountKind: own ? "subscription" : "api_key", accountMember: own, appId: d.appId, projectId: null, cwd: home ? d.workDirOf(home) : appFolderCwd(d.appId), harness: "claude",
+          model: use.model, label: (s.title ?? `대화 실행 ${s.runId}`).slice(0, LABEL_MAX), prompt: s.prompt, resumeConversation: prev?.conversation_id ?? null, resumeJobId: prev?.id ?? null, timeoutSec: timeoutSecOf(s.timeoutMin, p),
+          homeless: !home, agentHome: home, sharedSeat: s.account.kind === "service_seat", appServerOwn: false, appInstructions: s.policy.instructions, mcpOnly: !setup.builtin, toolAllowlist: s.policy.tools, effort: use.effort,
           recordAgent: s.policy.agent.key, runSegment: segment,
         }, p, jobs);
         return { ref: String(row.id) };

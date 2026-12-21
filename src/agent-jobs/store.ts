@@ -79,6 +79,10 @@ export function secretMatches(hash: string | null | undefined, presented: string
 }
 
 export interface NewAgentJob {
+  /** #6667 자기 홈에서 도는 에이전트의 홈 이름(plan.agentHomeName) — 자리(OS 계정 · 홈 · 작업 폴더)가 그것이다. 없으면 종전 자리. homeless 와 함께 쓰지 않는다. */
+  agentHome?: string | null;
+  /** #6667 이 작업을 돌릴 컴퓨터(노드 id). 없으면 이 배포의 실행 자리. */
+  nodeId?: string | null;
   requester: string;
   accountKind: "subscription" | "api_key";
   accountMember: string | null;
@@ -183,8 +187,9 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
     const ceiling = Array.isArray(j.scopeCeiling) ? j.scopeCeiling.map(String) : null;   // #5806 SCOPE_CEILING_COL 머리말(롤 창)
     const ceilingRef = ceiling != null ? param(ceiling) : null;
     const segmentRef = j.runSegment != null ? param(j.runSegment) : null;   // #6667 RUN_SEGMENT_COL 머리말(롤 창)
-    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}${segmentRef ? `, ${RUN_SEGMENT_COL}` : ""}`;
-    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}${segmentRef ? `, ${segmentRef}` : ""}`;
+    const homeRef = j.agentHome ? param(j.agentHome) : null, nodeRef = j.nodeId ? param(j.nodeId) : null;   // #6667 PLACE_COLS 머리말(롤 창)
+    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}${segmentRef ? `, ${RUN_SEGMENT_COL}` : ""}${homeRef ? `, agent_home` : ""}${nodeRef ? `, node_id` : ""}`;
+    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}${segmentRef ? `, ${segmentRef}` : ""}${homeRef ? `, ${homeRef}` : ""}${nodeRef ? `, ${nodeRef}` : ""}`;
     const rows = await q(c,
       `INSERT INTO org_agent_job(requester, account_kind, account_member, app_id, project_id, cwd, harness, model, label, prompt,
                                  resume_conversation, resume_job_id, timeout_sec, bare, homeless${extraCols})
@@ -254,6 +259,32 @@ export async function agentJobRecordAgent(id: number): Promise<string | null> {
     if ((e as { code?: string })?.code === "42703") return null;   // undefined_column — 마이그레이션 전(머리말)
     throw e;
   }
+}
+
+/**
+ * #6667 PLACE_COLS — 이 작업이 도는 자리(org_agent_job.agent_home · node_id)도 COLS 에 넣지 않고 따로 읽는다 — SHARED_SEAT_COL 과 같은 까닭(롤 창).
+ *  칸이 아직 없으면(42703) 둘 다 null 이다 — 칸이 없으면 그 칸을 단 행도 없다.
+ */
+export async function agentJobPlace(id: number): Promise<{ agentHome: string | null; nodeId: string | null }> {
+  if (!Number.isSafeInteger(id) || id < 1) return { agentHome: null, nodeId: null };
+  try {
+    const r = (await q(itemsPool, `SELECT agent_home, node_id FROM org_agent_job WHERE id=$1`, [id]))[0];
+    return { agentHome: (r?.agent_home as string | null) || null, nodeId: (r?.node_id as string | null) || null };
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42703") return { agentHome: null, nodeId: null };
+    throw e;
+  }
+}
+/** 그 대화만의 홈 가운데 이만큼(시간) 아무 작업도 없던 것 — 비울 차례다. 도는 작업이 있으면 오지 않는다. */
+export async function idleConversationHomes(idleHours: number, limit: number): Promise<string[]> {
+  try {
+    return (await q(itemsPool, `SELECT agent_home FROM org_agent_job WHERE agent_home LIKE 'box\\_agentc%' GROUP BY agent_home
+      HAVING bool_and(status IN ('done','failed','timeout','canceled')) AND max(updated_at) < now() - make_interval(hours => $1) ORDER BY max(updated_at) LIMIT $2`, [idleHours, limit])).map((r) => String(r.agent_home));
+  } catch (e) { if (undefinedColumn(e)) return []; throw e; }
+}
+/** 비웠다 — 다시 비울 것으로 나오지 않게 그 홈을 쓴 옛 작업에서 이름을 지운다. 그 사이 새로 생긴 작업의 이름은 남는다. */
+export async function forgetIdleHome(home: string, idleHours: number): Promise<void> {
+  await q(itemsPool, `UPDATE org_agent_job SET agent_home = NULL WHERE agent_home=$1 AND status IN ('done','failed','timeout','canceled') AND updated_at < now() - make_interval(hours => $2)`, [home, idleHours]);
 }
 
 /**

@@ -28,6 +28,7 @@ import { finishConsent, abandonConsent, describeMicrosoftConsentError, withConse
 import { parseInstallCallback } from "./org/credentials/github-app.js";
 import { buildInstallBundle } from "./org/delivery/publish.js";
 import { domainmapWebhookRouter } from "./domainmap/webhook.js";
+import { agentPhoto, photoRoute } from "./messenger/slack/profile.js";
 import { bridgeWebhookRouter } from "./org/bridge/webhook/route.js";
 import { fileUrlRouter } from "./files/signed-routes.js";   // #4673 서명 주소 받는 곳
 import { appFrontServerRouter } from "./apps/app-front-routes.js";   // #4485 앱 서버 쓰기 요청(본문 날것)
@@ -197,6 +198,8 @@ app.use("/api/webhook", domainmapWebhookRouter());
 // 다리 웹훅(공통 다리 · 2026-12-02 — POST /hooks/bridge/<id>). 역시 전역 express.json() **이전**: 검증 서명은 파싱 전 바이트로 잰다.
 //  인증 미들웨어 밖이다 — 다리마다의 검증 비밀(쿼리 토큰 · 머리 토큰 · HMAC)이 자격이다. 테넌트 미들웨어 뒤라 워크스페이스 주소의 요청은 그 워크스페이스로 돈다.
 app.use("/hooks/bridge", bridgeWebhookRouter());
+// 인증 대신 워크스페이스와 실행에 묶인 기한부 서명을 확인한다.
+app.get(photoRoute, agentPhoto);
 
 // 서명 주소 받는 곳(#4673 — GET·HEAD·PUT /api/files/s/<토큰>). 역시 전역 express.json() **이전**: PUT 본문이 그대로 파일 바이트라
 //  앱이 `Content-Type: application/json` 으로 JSON 파일을 올리면 전역 파서가 먼저 본문을 먹어 빈 파일이 된다(다른 업로드 입구는

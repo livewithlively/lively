@@ -38,7 +38,7 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   chk("P1 도구 — 손발 · 기록 도구 · 청하는 도구가 있고 관리 도구는 없다", ["knowledge_get", "decision_record", "access_request"].every((t) => pol1.tools.includes(t)) && !pol1.tools.some((t) => /^org_|^me_|secret|^cron_|^browser_/.test(t)), pol1.tools);
   const again = await open({ run: p1.id });
   chk("P1 다시 물어도 같은 판 · 같은 답", again.r.ok && again.r.policy.version === pol1.version && J(again.r.policy.tools) === J(pol1.tools), [pol1.version, again.r.policy?.version]);
-  chk("P1 지시 — 이름 · 역할 · 자리의 주의 · 권한을 청하는 법이 실리고 시각은 없다", /«리브»/.test(pol1.instructions) && /여럿이 함께 보는 자리/.test(pol1.instructions) && /access_request/.test(pol1.instructions) && /코드를 고치거나 배포하는 일은 하지 못한다/.test(pol1.instructions) && /이름을 모르면 하려는 일을 적어/.test(pol1.instructions) && !/\d{4}-\d{2}-\d{2}/.test(pol1.instructions), pol1.instructions.slice(0, 500));
+  chk("P1 지시 — 이름 · 역할 · 자리의 주의 · 권한을 청하는 법이 실리고 시각은 없다", /«리브»/.test(pol1.instructions) && /여럿이 함께 보는 자리/.test(pol1.instructions) && /access_request/.test(pol1.instructions) && /코드를 고치는 일도 한다/.test(pol1.instructions) && /이름을 모르면 하려는 일을 적어/.test(pol1.instructions) && !/\d{4}-\d{2}-\d{2}/.test(pol1.instructions), pol1.instructions.slice(0, 500));
   const p2 = await open({ agent: "closed" }), p2none = await open({ agent: "nobody" });
   chk("P2 고른 에이전트가 우선한다 · 없는 에이전트를 기본으로 바꿔 답하지 않는다", p2.r.ok && p2.r.policy.agent.key === "closed" && !p2none.r.ok && p2none.r.code === "policy_denied", [p2.r.policy?.agent, p2none.r]);
   await define(W1, { key: "closed", stage: "paused" });

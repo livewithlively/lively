@@ -1,8 +1,10 @@
 // 작업 컨테이너의 작업(agent-jobs) 쪽에서 에이전트 실행을 묻는 자리(#6667) — 돌려도 되나 · 판의 env · 도구 토큰 · 끝 알림.
 //  agent-jobs/live.ts 가 이 함수들만 부른다. 대화 실행의 작업은 구간 번호(org_agent_job.run_segment)로, 등록 에이전트의 작업은 record_agent 로 알아본다.
 import type { AgentJobRow } from "../agent-jobs/store.js";
-import { agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
+import { agentJobMcpOnly, agentJobPlace, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
+import path from "node:path";
 import { CONFIG_DIR_PLACEHOLDER } from "../agent-jobs/runner.js";
+import { MEMBER_HOME_BASE } from "../terminal/profiles.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
@@ -12,6 +14,9 @@ import { doingText, outId } from "./plan.js";
 import { policyPort } from "./ports.js";
 import type { Runtime } from "./runtime.js";
 import { getSegment, setProxyToken } from "./store.js";
+
+/** 에이전트의 홈(plan.agentHomeName) 안의 작업 폴더 — 사람의 «개인 폴더» 와 같은 자리다(profiles.resolveRootPath). */
+export const agentWorkDir = (home: string): string => path.join(MEMBER_HOME_BASE, home, "box");
 
 type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member">;
 const accountOf = async (job: Job): Promise<ReturnType<typeof accountOfJob>> => accountOfJob(job, job.account_kind === "subscription" && (await agentJobSharedSeat(job.id)));
@@ -48,17 +53,26 @@ export const mintConversationToken = (runId: string, ttlSec: number): Promise<{ 
  *  실측(2026-12-21, 매니지드 QA · claude 2.1.351): 자르지 않으면 기본 스킬만으로 4만 자가 매번 실렸다.
  */
 export const SKILL_LISTING_CHARS = 6000;
-/** 스킬 → 판이 깔 파일. 이름과 설명만 머리글로 싣는다. 사람의 작업 세션을 보고 쓴 절차도 있어, 여기에 없는 도구를 만났을 때 할 일을 앞에 적는다. */
-export function skillFiles(skills: readonly RunSkill[]): Array<{ id: string; md: string }> {
+/** 스킬 → 판이 깔 파일. 이름과 설명만 머리글로 싣는다. 사람의 작업 세션을 보고 쓴 절차도 있어, 내장 도구가 없는 실행이면 여기에 없는 도구를 만났을 때 할 일을 앞에 적는다. */
+export function skillFiles(skills: readonly RunSkill[], computer = false): Array<{ path: string; text: string }> {
   const max = Math.max(60, Math.min(600, Math.floor(SKILL_LISTING_CHARS / Math.max(skills.length, 1))));
   const short = (d: string): string => { const t = d.replace(/\s+/g, " ").trim(); return t.length <= max ? t : `${t.slice(0, max - 1)}…`; };
-  return skills.map((s) => ({ id: s.id, md: `---\nname: ${JSON.stringify(s.id)}\ndescription: ${JSON.stringify(short(s.description))}\n---\n\n${NO_TOOLS_HERE}\n\n${s.body.trim()}\n` }));
+  return skills.map((s) => ({ path: `skills/${s.id}/SKILL.md`, text: `---\nname: ${JSON.stringify(s.id)}\ndescription: ${JSON.stringify(short(s.description))}\n---\n\n${computer ? "" : `${NO_TOOLS_HERE}\n\n`}${s.body.trim()}\n` }));
 }
 const NO_TOOLS_HERE = "(이 실행에는 셸 · 파일 · 웹 도구가 없다. 아래 절차가 그것을 시키면 라이블리 도구로 할 수 있는 단계만 하고, 하지 못한 단계는 답에 적는다.)";
-/** 대화 실행의 작업에 깔 스킬 — 그 실행의 신원에 배정된 것. */
-export async function conversationSkills(jobId: number): Promise<Array<{ id: string; md: string }>> {
+/** 에이전트의 브라우저 로그인이 남는 자리(그 에이전트의 홈 안). 빈 홈에서 도는 실행은 남기지 않는다. */
+const BROWSER_PROFILE = ".lively/browser";
+/**
+ * 대화 실행의 작업에 깔 것 — 그 실행의 신원에 배정된 스킬. 컴퓨터를 쓰는 실행이면 서브에이전트 · 커맨드 · 훅과 브라우저도.
+ *  내장 도구가 없는 실행에는 스킬만 온다(서브에이전트 · 커맨드 · 훅은 셸과 파일을 전제로 쓴 것이다).
+ */
+export async function conversationKit(jobId: number): Promise<{ files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null; browser: { profile: string | null } | null }> {
   const s = await segmentOfJob(jobId);
-  return s ? skillFiles(await policyPort().runSkills(s.runId)) : [];
+  if (!s) return { files: [], hooks: null, browser: null };
+  const p = policyPort(), computer = !(await agentJobMcpOnly(jobId)), skills = skillFiles(await p.runSkills(s.runId), computer);
+  if (!computer) return { files: skills, hooks: null, browser: null };
+  const more = (await p.runKit?.(s.runId)) ?? { files: [], hooks: null }, { agentHome } = await agentJobPlace(jobId);
+  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { profile: agentHome ? path.join(MEMBER_HOME_BASE, agentHome, BROWSER_PROFILE) : null } };
 }
 /** 공용 키로 도는 구간의 프록시 토큰을 새로 달고 그 env 를 준다. */
 export async function conversationProxyEnv(segmentId: number, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>> {

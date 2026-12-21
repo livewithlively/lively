@@ -6,6 +6,8 @@ export interface SegmentStart {
   key: string;
   /** 바깥 번호("r12") — 정책 모듈과 토큰이 쓰는 값. */
   runId: string;
+  /** 대화의 바깥 번호("c12") — 그 대화만의 홈을 이어 쓴다. */
+  conversationId: string;
   prompt: string;
   policy: RunPolicy;
   /** 이 구간이 모델에 로그인할 계정 — 공용 구독이면 그중 고른 하나다. */
@@ -15,6 +17,10 @@ export interface SegmentStart {
   audience: Audience;
   /** 앞 구간의 대화 기록을 이으면 그 구간의 번호. */
   resumeRef: string | null;
+  /** 제한 시간(분) — 그 업무에 정한 것, 없으면 실행 환경의 것. null 이면 실행기의 기본값. */
+  timeoutMin: number | null;
+  /** 실행 목록에 보일 이름. */
+  title: string | null;
 }
 
 export type SegmentOutcome =

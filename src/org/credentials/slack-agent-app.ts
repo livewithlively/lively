@@ -3,7 +3,7 @@ import { parseSlackAccessResponse, SLACK_AUTHORIZE_URL, SLACK_BOT_SCOPES, SLACK_
 
 /** 봇 권한 — 대화에 쓰는 것만. 채널 글은 봇이 든 채널의 것만 온다. */
 export const SLACK_AGENT_BOT_SCOPES = [
-  "assistant:write", "chat:write",                                           // 처리 중 표시 · 답
+  "assistant:write", "chat:write", "chat:write.customize",                   // 처리 중 표시 · 답 · 담당 에이전트 이름과 사진
   "app_mentions:read", "im:history", "mpim:history", "channels:history", "groups:history",   // 부른 글 · DM · 맡긴 스레드의 이어진 글
   "im:read", "mpim:read", "channels:read", "groups:read",                    // 답을 누가 볼 수 있는 자리인가(공개 · 비공개 · 외부 공유)
   "users:read", "users:read.email",                                          // 보낸 사람을 라이블리 구성원으로 잇기

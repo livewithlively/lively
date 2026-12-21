@@ -64,6 +64,8 @@ export interface JobLaunchOpts {
   sharedSeat: boolean; appServerOwn: boolean;
   /** #6667 등록 에이전트 · 대화 실행의 작업인가(작업 행의 record_agent) — 지정한 구독으로 사람 홈 없이 돌 수 있다(plan.homelessJobRefusal). 생략 = 아니다. */
   agent?: boolean;
+  /** #6667 이 작업이 붙일 에이전트의 홈 — osUser(작업 행의 agent_home)와 git 자격의 주인(그 에이전트의 구성원). 생략 · null = 종전 자리. */
+  home?: { osUser: string; memberId: string } | null;
 }
 
 export interface JobSurface {

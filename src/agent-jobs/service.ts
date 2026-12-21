@@ -40,7 +40,7 @@ import {
   jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
   ASK_MARKS, DRAFT_GAP_MS, DRAFT_MAX, DRAFT_MIN, PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep,
 } from "./plan.js";
-import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, claudeJobArgv, type Effort, type RunnerJob } from "./runner.js";
+import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, WORK_DIR_PLACEHOLDER, claudeJobArgv, type Effort, type RunnerJob } from "./runner.js";
 import { BROKER_GATEWAY, type PaneView } from "./surface.js";
 import type { AgentJobAuthRow, AgentJobRow, AgentJobSummaryRow, NewAgentJob } from "./store.js";
 
@@ -50,7 +50,8 @@ export interface AgentJobDeps {
   store: Pick<Store, "insertAgentJob" | "claimAgentJobs" | "getAgentJob" | "getAgentJobAuth" | "bootAgentJob" | "setAgentJobMcpToken" | "tickAgentJob"
     | "finishAgentJob" | "requeueAgentJob" | "requestCancelAgentJob" | "openAgentJobs" | "markAgentJobReaped" | "listAgentJobs" | "queuePosition"
     | "isAgentJobToken" | "newJobSecret" | "secretMatches" | "pruneAgentJobs" | "failBootAgentJob" | "agentJobPolicyRow" | "agentJobSharedSeat"
-    | "setAgentJobTranscript" | "agentJobTranscript" | "agentJobTranscriptConv" | "pruneAgentJobTranscripts" | "setAgentJobSteps" | "agentJobSteps">;
+    | "setAgentJobTranscript" | "agentJobTranscript" | "agentJobTranscriptConv" | "pruneAgentJobTranscripts" | "setAgentJobSteps" | "agentJobSteps">
+    & Partial<Pick<Store, "idleConversationHomes" | "forgetIdleHome">>;
   policy(): Promise<AgentJobPolicy>;
   /** 작업 판을 띄울 수 있는 배포인가(매니지드 브로커 · 셀프호스트 박스 위 실행면 — surface.ts). */
   available(): Promise<boolean>;
@@ -112,6 +113,10 @@ export interface AgentJobDeps {
    *  없거나 false 면 종전대로(구독 작업의 대화는 홈에 남는다).
    */
   subscriptionTranscripts?: boolean;
+  /** #6667 이 배포가 에이전트의 자기 홈을 붙일 수 있나(매니지드) — 아니면 에이전트의 실행은 늘 빈 홈에서 돈다. 생략 = 못 한다. */
+  agentHomes?: boolean;
+  /** #6667 며칠 쉰 대화만의 홈을 비운다. 실패는 던진다(다음 감시에 다시 한다). 생략 = 그런 홈이 없는 배포. */
+  clearHome?(home: string): Promise<void>;
   /** #6667 이 배포가 사람 홈 없는 작업을 띄울 수 있나 — 박스 위 실행면(host)은 못 한다(launch-host). 에이전트의 실행은 늘 홈 없이 돌아 실행 가능 판정이 이것을 본다. 생략 = 된다. */
   homeless?: boolean;
   /** #6667 판의 마지막 보고를 받았다 — 걷기(REAP_DELAY)를 기다리지 않고 곧바로 알린다. 실행 계정의 막힘을 적고, 대화 실행이면 답을 내보낸다. */
@@ -119,8 +124,8 @@ export interface AgentJobDeps {
   /** #6667 대화 실행이 돌리는 작업 — 도는 중에 말을 더 받는다. 없으면 모든 작업이 종전대로다. */
   conversation?: {
     is(jobId: number): Promise<boolean>;
-    /** 그 실행의 신원에 배정된 스킬 — 판이 빈 설정 폴더에 깐다. */
-    skills(jobId: number): Promise<NonNullable<RunnerJob["skills"]>>;
+    /** 그 실행의 신원에 배정된 것 — 판이 빈 설정 폴더에 깐다. browser 는 컴퓨터를 쓰는 실행에만(내장 도구를 연 작업). */
+    kit(jobId: number): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { profile: string | null } | null }>;
     /** 읽은 말의 번호 · 지금 부르는 도구 · 지금까지 쓴 답(부분 답 — 없으면 []) → 더 넣을 말(take 가 false 면 읽은 것만 적는다). */
     tick(jobId: number, t: { read: number[]; tool: string | null; take: boolean; draft?: string[] }): Promise<Array<{ id: number; text: string }>>;
   };
@@ -136,6 +141,9 @@ export interface AgentJobDeps {
   now(): number;
 }
 
+/** #6667 대화만의 홈을 비우기까지 쉬는 시간 — 그 안에 이어 말하면 앞에서 만든 파일이 그대로 있다. */
+export const CONVERSATION_HOME_IDLE_HOURS = 72;
+const IDLE_HOMES_PER_RUN = 20;
 /** 결과를 받은 뒤 걷기까지 — 판이 결과 응답을 받고 스스로 빠질 틈(로그인 판 REAP_DELAY 와 같은 자리). */
 export const REAP_DELAY_MS = 8_000;
 /** 끝난 뒤 이만큼 걷기(kill)를 못 하면 놓는다 — 영구 실패가 감시 목록을 막지 않게. 그 뒤는 브로커 안전망(닻 없음 · 장부)의 몫이다. */
@@ -467,13 +475,13 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   let system: string | null = null;
   let mcpOnly = false;
   let effort: Effort | null = null;
-  let live = false, skills: NonNullable<RunnerJob["skills"]> = [];
+  let live = false, kit: Awaited<ReturnType<NonNullable<AgentJobDeps["conversation"]>["kit"]>> = { files: [], hooks: null, browser: null };
   try {
     if (d.conversation) live = await d.conversation.is(booted.id);
-    if (live) skills = await d.conversation!.skills(booted.id);
+    if (live) kit = await d.conversation!.kit(booted.id);
     if (d.paneView) view = await d.paneView(booted);
     env = d.jobEnv ? await d.jobEnv(booted, { gateway: view.gateway, workspace: view.workspace }) : {};
-    if (bundledTranscript(booted.account_kind, d, booted.homeless) && booted.resume_job_id != null && booted.resume_conversation) {
+    if (bundledTranscript(booted.account_kind, d, booted.homeless || live) && booted.resume_job_id != null && booted.resume_conversation) {
       const kept = await d.store.agentJobTranscript(booted.resume_job_id);
       if (!kept || convIdOf(kept.conv) !== convIdOf(booted.resume_conversation)) {
         throw new Error("이어받을 대화 기록이 없습니다 — 작업의 대화 기록은 보관 기간(agent_job_limits 의 transcript_keep_days) 동안만 남습니다");
@@ -495,19 +503,22 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
     throw new HttpError(410, "작업을 시작하지 못했습니다");
   }
   const slug = d.workspaceSlug();
+  //  #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 연다. 홈 없는 자리면 앱 폴더(다른 작업과 나눠 쓴다)가 아니라 이 작업만의 빈 폴더에서 돈다.
+  const computer = live && !mcpOnly && !booted.bare, ownTranscript = bundledTranscript(booted.account_kind, d, booted.homeless || live);
   //  단발(bare)은 MCP 도 싣지 않는다 — 도구 없이 글만.
   const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: `${view.gateway}/mcp`,
     headers: { Authorization: `Bearer ${t.token}`, ...(slug ? { "x-lively-workspace": slug } : {}) } } } };
-  logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, skills: skills.length, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
+  logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, skills: skills.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
-    prompt: booted.prompt, ...(live ? { live: true, draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}), mcp, env, cwd: view.cwd, ...(system ? { system } : {}), ...(skills.length ? { skills } : {}),
+    argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
+    prompt: booted.prompt, ...(live ? { live: true, draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}), mcp, env, cwd: computer && booted.homeless ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
+    ...(computer ? { computer: kit.browser ? { browser: kit.browser } : {} } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
     //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·
     //   관리자가 보관을 껐으면 안 올린다) · 이어받는 작업이면 앞 기록을 되돌려 놓는다(풀기 상한은 둘 다).
-    ...(bundledTranscript(booted.account_kind, d, booted.homeless) && (await transcriptKept(d)) ? { transcriptMax: TRANSCRIPT_GZ_MAX } : {}),
-    ...(bundledTranscript(booted.account_kind, d, booted.homeless) ? { transcriptRawMax: TRANSCRIPT_RAW_MAX } : {}),
+    ...(ownTranscript && (await transcriptKept(d)) ? { transcriptMax: TRANSCRIPT_GZ_MAX } : {}),
+    ...(ownTranscript ? { transcriptRawMax: TRANSCRIPT_RAW_MAX } : {}),
     ...(transcript ? { transcript } : {}),
   };
 }
@@ -517,12 +528,15 @@ async function transcriptKept(d: Pick<AgentJobDeps, "policy">): Promise<boolean>
   return (await d.policy()).transcript_keep_days > 0;
 }
 
+/** #6667 대화 실행의 작업인가 — 자기 홈에서 돌아도 설정 폴더는 비어 있다. */
+const inConversation = async (id: number, d: Pick<AgentJobDeps, "conversation">): Promise<boolean> => (d.conversation ? d.conversation.is(id) : false);
+
 /**
  * 이 작업의 대화가 묶음(게이트웨이 보관)으로 이어지나 — API 키 작업은 늘, 구독 작업은 실행면이 projects/ 를 작업마다 덮거나(#5082 도커)
- *  홈 없이 돌 때(#6667 — 빈 설정 폴더라 대화가 어디에도 남지 않는다).
+ *  빈 설정 폴더에서 돌 때(#6667 — 홈 없는 작업 · 대화 실행. 대화가 어디에도 남지 않는다).
  */
-export function bundledTranscript(kind: AgentJobRow["account_kind"], d: Pick<AgentJobDeps, "subscriptionTranscripts">, homeless = false): boolean {
-  return kind === "api_key" || (kind === "subscription" && (d.subscriptionTranscripts === true || homeless));
+export function bundledTranscript(kind: AgentJobRow["account_kind"], d: Pick<AgentJobDeps, "subscriptionTranscripts">, emptyConfig = false): boolean {
+  return kind === "api_key" || (kind === "subscription" && (d.subscriptionTranscripts === true || emptyConfig));
 }
 
 /**
@@ -530,9 +544,9 @@ export function bundledTranscript(kind: AgentJobRow["account_kind"], d: Pick<Age
  *  요청이 8MiB 본문을 읽히지 못하고, 받을 일이 없는 보고(구독 작업 · 두 번째 보고)는 풀어 보지도 않는다(격리 리뷰). 받을 일이 없으면 take false —
  *  판에는 200 으로 답한다(판은 곧바로 결과로 넘어간다).
  */
-export async function transcriptGate(id: number, presented: string, d: Pick<AgentJobDeps, "store" | "policy" | "subscriptionTranscripts">): Promise<{ take: boolean }> {
+export async function transcriptGate(id: number, presented: string, d: Pick<AgentJobDeps, "store" | "policy" | "subscriptionTranscripts" | "conversation">): Promise<{ take: boolean }> {
   const auth = await authed(id, presented, "secret", d);
-  if (!bundledTranscript(auth.account_kind, d, auth.homeless) || !(await transcriptKept(d))) return { take: false };
+  if (!bundledTranscript(auth.account_kind, d, auth.homeless || (await inConversation(auth.id, d))) || !(await transcriptKept(d))) return { take: false };
   return { take: (await d.store.agentJobTranscriptConv(auth.id)) === null };
 }
 
@@ -561,7 +575,7 @@ export async function onTranscript(id: number, presented: string, body: unknown,
     z.on("error", reject);
     z.end(body);
   }).catch(() => { throw new HttpError(400, `대화 기록을 풀 수 없습니다(손상 · 풀면 ${TRANSCRIPT_RAW_MAX} 바이트 초과)`); });
-  const stored = await d.store.setAgentJobTranscript(id, conv, body, raw, { subscription: d.subscriptionTranscripts === true });
+  const stored = await d.store.setAgentJobTranscript(id, conv, body, raw, { subscription: d.subscriptionTranscripts === true || (await inConversation(id, d)) });
   logger.info({ job: id, gz: body.length, raw, stored }, "[agent-job] 대화 기록");
   return { ok: true, stored };
 }
@@ -752,8 +766,8 @@ export async function sweepAgentJobs(d: AgentJobDeps): Promise<{ ended: number; 
  *  #5101 같은 정비가 API 키 작업의 대화 기록(이어받기용)도 비운다 — 끝난 지 transcript_keep_days(기본 14일 · 0 = 보관 안 함)가 지나면 기록만(행은 keep_days 까지).
  */
 export async function pruneAgentJobRecords(
-  d: Pick<AgentJobDeps, "store">, o: { batch?: number; maxRounds?: number } = {},
-): Promise<{ deleted: number; keep_days: number; transcripts: number; transcript_keep_days: number }> {
+  d: Pick<AgentJobDeps, "store" | "clearHome">, o: { batch?: number; maxRounds?: number } = {},
+): Promise<{ deleted: number; keep_days: number; transcripts: number; transcript_keep_days: number; homes?: number }> {
   const p = resolveAgentJobPolicy(await d.store.agentJobPolicyRow());
   const batch = o.batch ?? PRUNE_BATCH, rounds = o.maxRounds ?? PRUNE_ROUNDS_MAX;
   const drain = async (step: () => Promise<number>): Promise<number> => {
@@ -767,7 +781,14 @@ export async function pruneAgentJobRecords(
   //   행은 그대로 둔다. keep_days 가 0(행 무기한)이어도 돈다.
   const transcripts = await drain(() => d.store.pruneAgentJobTranscripts(p.transcript_keep_days, batch));
   if (transcripts > 0) logger.info({ transcripts, keepDays: p.transcript_keep_days }, "[agent-job] 보관 기간이 지난 대화 기록을 비웠다");
-  return { deleted, keep_days: p.keep_days, transcripts, transcript_keep_days: p.transcript_keep_days };
+  //  #6667 — 며칠 쉰 «그 대화만의 홈» 을 비운다(한 판에 몇 개 — 하나마다 멤버 경계를 지난다). 못 비우면 이름이 남아 다음 판에 다시 한다.
+  let homes = 0;
+  for (const h of (d.clearHome && (await d.store.idleConversationHomes?.(CONVERSATION_HOME_IDLE_HOURS, IDLE_HOMES_PER_RUN))) || []) {
+    try { await d.clearHome!(h); await d.store.forgetIdleHome?.(h, CONVERSATION_HOME_IDLE_HOURS); homes++; }
+    catch (e) { logger.warn({ home: h, err: String((e as Error)?.message ?? e).slice(0, 300) }, "[agent-job] 쉰 대화의 홈을 비우지 못했다 — 다음 판에 다시 한다"); }
+  }
+  if (homes > 0) logger.info({ homes }, "[agent-job] 며칠 쉰 대화의 홈을 비웠다");
+  return { deleted, keep_days: p.keep_days, transcripts, transcript_keep_days: p.transcript_keep_days, ...(d.clearHome ? { homes } : {}) };
 }
 
 // ── 사람·앱이 쓰는 조회·취소 ──────────────────────────────────────────────────
