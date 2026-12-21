@@ -17,6 +17,10 @@ const REFRESH_TIMEOUT_MS = 150_000;
 const CODEX_LOCK_WAIT_SEC = 5;
 const CODEX_RPC_TIMEOUT_MS = 12_000;
 const CODEX_REFRESH_TIMEOUT_MS = CODEX_LOCK_WAIT_SEC * 1000 + CODEX_RPC_TIMEOUT_MS + 4000;
+/** (#6533) 매니지드의 코덱스 갱신 자리 — Claude 갱신(`lease-claude`) · 앱 확인(`ac-codex`) · 대화형 로그인(`codex`) 자리와 섞지 않는다. */
+const CODEX_LEASE_SEAT_KEY = "lease-codex";
+/** 매니지드의 갱신 요청 하나의 상한 — 막 띄운 컨테이너에서 코덱스가 처음 뜨는 시간을 넉넉히 본다. */
+const CODEX_SEAT_RPC_TIMEOUT_MS = 45_000;
 
 // 파일을 통째로 중계하지 않는다. Linux에서는 디렉터리 fd를 붙잡아 두어 검사 뒤 링크로 교체돼도 따라가지 않는다.
 const ACCESS_FILE_JS = String.raw`
@@ -202,8 +206,23 @@ respond(async ({ home, minimumExpiry, rpcTimeoutMs }) => {
 type Access = {
   claudeAiOauth?: { expiresAt?: number };
   auth_mode?: string;
-  tokens?: { access_token?: string };
+  tokens?: { access_token?: string; account_id?: string };
 };
+
+/**
+ * (#6533 · 순수) 매니지드에서 그 사람 자리의 코덱스가 스스로 로그인을 갱신하게 하는 셸. 갱신은 로컬과 같은 스크립트(REFRESH_CODEX_JS — 잠금 ·
+ *  만료 확인 · 계정이 그대로인지)가 한다. **자격은 출력으로 내보내지 않는다**(버린다) — 갱신됐는지는 로그인 파일을 종전 읽기 통로로 다시 읽어 판정한다.
+ *  세션에 주입된 인증 환경변수는 물려주지 않는다.
+ */
+export function codexSeatRefreshScript(home: string, minimumExpiry: number, rpcTimeoutMs = CODEX_SEAT_RPC_TIMEOUT_MS): string {
+  const input = JSON.stringify({ home, minimumExpiry, rpcTimeoutMs });
+  return [
+    `export HOME=${loginShQuote(home)}`,
+    "command -v node >/dev/null 2>&1 && command -v codex >/dev/null 2>&1 || { echo '@@nocli'; exit 0; }",
+    `printf '%s' ${loginShQuote(input)} | env -i HOME="$HOME" PATH="$PATH" node -e ${loginShQuote(REFRESH_CODEX_JS)} >/dev/null 2>&1`,
+    'echo "@@exit $?"',
+  ].join("\n");
+}
 
 export interface DirectCollectLoginDeps {
   read: typeof memberNodeJson;
@@ -214,6 +233,8 @@ export interface DirectCollectLoginDeps {
   readSeat?: typeof memberNodeJson;
   mayBorrow(memberId: string, managed: boolean): Promise<boolean>;
   refresh(user: LivelyUser, osUser: string, home: string): Promise<void>;
+  /** (#6533) 매니지드의 ChatGPT 로그인 갱신 — 그 사람 자리의 코덱스가 한다. 결과는 로그인 파일을 다시 읽어 판정한다. 없으면 갱신하지 않는다. */
+  refreshCodexSeat?(user: LivelyUser, osUser: string, home: string, minimumExpiry: number): Promise<void>;
   now(): number;
 }
 
@@ -229,6 +250,19 @@ async function refreshOwnerLogin(user: LivelyUser, osUser: string, home: string)
   } finally {
     clearTimeout(timer);
     await dropLoginSession(user, LEASE_SEAT_KEY).catch(() => undefined);
+  }
+}
+
+async function refreshCodexAtSeat(user: LivelyUser, osUser: string, home: string, minimumExpiry: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      spawnAtLoginSeat(user, osUser, CODEX_LEASE_SEAT_KEY, codexSeatRefreshScript(home, minimumExpiry)),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, REFRESH_TIMEOUT_MS); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    await dropLoginSession(user, CODEX_LEASE_SEAT_KEY).catch(() => undefined);
   }
 }
 
@@ -262,6 +296,7 @@ const defaults: DirectCollectLoginDeps = {
     return ![...await workspacePersonIds({ managed })].some((other) => other !== id && memberSlug(other) === slug);
   },
   refresh: refreshOwnerLogin,
+  refreshCodexSeat: refreshCodexAtSeat,
   now: Date.now,
 };
 
@@ -270,7 +305,9 @@ function codexExpiresAt(raw: Access): number | null {
   return typeof exp === "number" && Number.isFinite(exp * 1000) ? exp * 1000 : null;
 }
 
-const codexRelogin = (): HttpError => new HttpError(409, "수집을 실행하는 컴퓨터의 코덱스에서 챗지피티 계정에 다시 로그인해 주세요");
+const codexRelogin = (managed: boolean): HttpError => new HttpError(409, managed
+  ? "ChatGPT 로그인이 없거나 곧 끝납니다. 라이블리 [가져오기]의 AI 계정에서 ChatGPT에 다시 로그인해 주세요"
+  : "수집을 실행하는 컴퓨터의 코덱스에서 챗지피티 계정에 다시 로그인해 주세요");
 
 export async function borrowDirectCollectLogin(
   user: LivelyUser, seat: { osUser: string; home: string; managed: boolean },
@@ -305,24 +342,32 @@ export async function borrowDirectCollectLogin(
     raw = await read();
   }
   if (provider === "chatgpt") {
-    if (raw?.auth_mode !== "chatgpt") throw codexRelogin();
+    if (raw?.auth_mode !== "chatgpt") throw codexRelogin(seat.managed);
     const exp = codexExpiresAt(raw);
     if (exp !== null && exp <= d.now() + requiredMs) {
-      const t = execTopology();
-      if (seat.managed !== false || t.sessionHost !== "local" || t.storage !== "colocated" || t.isolation !== "os-user"
-          || t.hooks.sessionEnsure || process.env.LIVELY_CODE_ROOT) {
-        throw codexRelogin();
+      const account = raw.tokens?.account_id;
+      const minimumExpiry = d.now() + requiredMs;
+      if (seat.managed) {
+        if (!d.refreshCodexSeat) throw codexRelogin(true);
+        await d.refreshCodexSeat(user, seat.osUser, seat.home, minimumExpiry).catch(() => undefined);
+        raw = await read();
+      } else {
+        const t = execTopology();
+        if (t.sessionHost !== "local" || t.storage !== "colocated" || t.isolation !== "os-user" || t.hooks.sessionEnsure || process.env.LIVELY_CODE_ROOT) {
+          throw codexRelogin(false);
+        }
+        raw = await d.read<Access | null>(seat.osUser, REFRESH_CODEX_JS, {
+          home: seat.home, minimumExpiry, rpcTimeoutMs: CODEX_RPC_TIMEOUT_MS,
+        }, { timeoutMs: CODEX_REFRESH_TIMEOUT_MS }).catch(() => null);
       }
-      raw = await d.read<Access | null>(seat.osUser, REFRESH_CODEX_JS, {
-        home: seat.home, minimumExpiry: d.now() + requiredMs, rpcTimeoutMs: CODEX_RPC_TIMEOUT_MS,
-      }, { timeoutMs: CODEX_REFRESH_TIMEOUT_MS }).catch(() => null);
       const renewed = raw?.auth_mode === "chatgpt" ? codexExpiresAt(raw) : null;
-      if (renewed === null || renewed <= d.now() + requiredMs) throw codexRelogin();
+      //  갱신 사이에 다른 계정으로 바뀐 로그인은 쓰지 않는다 — 이 판은 앞의 계정을 보고 시작했다.
+      if (renewed === null || renewed <= d.now() + requiredMs || raw?.tokens?.account_id !== account) throw codexRelogin(seat.managed);
     }
   }
   const file = loginFileOf(provider, raw, d.now());
   if (!raw || !file) {
-    if (provider === "chatgpt") throw codexRelogin();
+    if (provider === "chatgpt") throw codexRelogin(seat.managed);
     throw new HttpError(409, "직접 수집에 필요한 구성원 AI 로그인을 찾지 못했습니다");
   }
   if (file.expired || (provider === "claude" && needsRefresh(raw))) {
