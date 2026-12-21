@@ -23,6 +23,8 @@ import { itemsPool } from "../../db/client.js";
 import { ensureWikiRepoCollector } from "../../org/wiki-repo.js";
 import { ensureFigmaCommentsDistiller } from "../../org/distill/figma-preset.js";
 import { ensureZoteroPapersDistiller } from "../../org/distill/zotero-preset.js";
+import { managedMode } from "../../org/tenancy/state.js";
+import { privateNetworkRefusal } from "../../connectors/generic/url-guard.js";
 import { logger } from "../../log.js";
 import { actorOf, restRead, restWork, str } from "./shared.js";
 
@@ -63,6 +65,8 @@ export const collectorsReadCapabilities: Capability[] = [
     async (_input: unknown, user: LivelyUser) => ({
       collectors: await listCollectors(), presets: await collectorPresetCatalog(),
       canEdit: canManageWorkspace(user),
+      //  «사내망 주소 허용» 을 켤 수 있는 배포인가 — 화면이 이 값으로 체크박스를 그린다(판정은 url-guard.ts 와 같은 축).
+      private_network: !managedMode(),
       meaning: MEANING["connector"],
     }), true),
 ];
@@ -208,9 +212,12 @@ export const collectorsCapabilities: Capability[] = [
     "수집 **프리셋**을 만들거나 고친다. 두 갈래: driver='clone'(내장 프리셋을 복제해 라벨·기본값만 바꾼 템플릿) 또는 " +
     "driver='http'|'rss'|'webhook'(코드 배포 없이 새 수집 방식을 정의 — 사내 API·공개 피드·웹훅 수신). " +
     "⚠ 자격(토큰)은 프리셋이 아니라 **수집기**가 갖는다 — 프리셋의 fields 에 secret:true 항목을 선언하면 각 수집기가 자기 값을 채운다. " +
-    "⚠ parser_script 는 격리 자식 프로세스에서 실행되는 **관리자 작성 코드**다(fs·child_process 차단, 환경변수 미주입, 10초 타임아웃 — 단 네트워크는 막지 못한다).",
+    "⚠ driver_config.allowPrivateNetwork(사내망 주소 허용)는 자가호스팅에서만 켤 수 있다. " +
+    "⚠ parser_script 는 격리 자식 프로세스에서 실행되는 **관리자 작성 코드**다(fs·child_process 차단, 환경변수 미주입, 10초 타임아웃 — 단 인터넷으로 나가는 것은 막지 못한다). 매니지드에서는 수집할 때만 돌고 미리보기에서는 돌지 않는다.",
     [{ method: "POST", paths: ["/api/ui/org/collector-presets"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
+      const refusal = privateNetworkRefusal(input.driver_config);
+      if (refusal) throw new HttpError(400, refusal);
       const preset = await upsertCollectorPreset({
         id: input.id === undefined || input.id === null ? undefined : Number(input.id),
         key: input.key === undefined ? undefined : str(input.key, "key", 64),
