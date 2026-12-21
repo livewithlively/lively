@@ -64,8 +64,9 @@ export interface SetupInput {
 }
 export function setupOf(i: SetupInput): RunSetup {
   const builtin = !i.audience.hasExternal && (i.byMember || isOwnWork(i.requester, i.agentKey));
-  //  에이전트의 홈은 그 에이전트의 다음 실행이 셸로 읽는다(파일 · 대화 기록). 그래서 모두가 보는 채널의 일과 그 에이전트의 업무만 제 홈에서 돌고,
-  //   1:1 · 그룹 대화 · 비공개 채널 · 한 사람만 볼 자료를 가진 실행은 그 대화만의 홈에서 돈다 — 거기서 만든 파일을 다른 자리의 사람이 꺼내 보지 못하게. 같은 대화의 다음 말은 이어서 쓴다.
+  //  에이전트의 작업 폴더(own)는 그 에이전트의 다음 실행이 셸로 읽는다. 그래서 모두가 보는 채널의 일과 그 에이전트의 업무만 거기서 돌고,
+  //   1:1 · 그룹 대화 · 비공개 채널 · 한 사람만 볼 자료를 가진 실행은 그 대화만의 폴더(conversation)에서 돈다 — 거기서 만든 파일을 다른 자리의 사람이 꺼내 보지 못하게. 같은 대화의 다음 말은 이어서 쓴다.
+  //   남는 것은 이 폴더뿐이다. 홈과 하네스의 설정은 구간마다 새로 만든다(#6667) — 앞 실행이 남긴 설정이 다음 사람의 실행을 바꾸지 못하게.
   const open = i.audience.scope === "channel" || unplaced(i.audience);
   const home = !builtin ? "fresh" : i.identity === "agent" && open && !i.holdsPrivate ? "own" : "conversation";
   return { ...PLAIN_SETUP, builtin, home, ...i.choice };

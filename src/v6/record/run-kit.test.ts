@@ -11,6 +11,7 @@
 //   K6  실을 훅이 없으면 설정은 null
 import assert from "node:assert/strict";
 import test from "node:test";
+import { hookCommand } from "./run-hook-call.js";
 import { kitOf, subagentTools } from "./run-kit.js";
 import type { RunAsset } from "./run-assets.js";
 
@@ -20,9 +21,9 @@ const entries = (a: RunAsset[], event = "PreToolUse"): Array<{ matcher?: string;
 
 test("★ K1 도구에 붙는 훅 — 사람의 러너와 같은 도구에 붙는다", () => {
   const k = kitOf([hook("guard-shell"), hook("all-tools", { matcher: null }), hook("after-edit", { event: "PostToolUse", matcher: "Edit|Write" })]);
-  assert.deepEqual(k.files.map((f) => f.path), ["hooks/guard-shell.mjs", "hooks/all-tools.mjs", "hooks/after-edit.mjs"]); assert.equal(k.files[0]!.text, "// guard-shell");
+  assert.deepEqual(k.files.map((f) => f.path), ["hooks/guard-shell.mjs", "hooks/all-tools.mjs", "hooks/after-edit.mjs", "hooks/_call.mjs"]); assert.equal(k.files[0]!.text, "// guard-shell");
   const [a, b] = entries([hook("guard-shell"), hook("all-tools", { matcher: null })]);
-  assert.equal(a!.hooks[0]!.command, 'node "$CLAUDE_CONFIG_DIR/hooks/guard-shell.mjs"'); assert.equal(b!.matcher, undefined);
+  assert.equal(a!.hooks[0]!.command, hookCommand("guard-shell", 15)); assert.equal(b!.matcher, undefined);
   const hits = (m: string, tool: string): boolean => new RegExp(`^(?:${m})$`).test(tool);   // 하네스는 이름 전체로 가른다
   assert.ok(hits(a!.matcher!, "Bash") && hits(a!.matcher!, "BashOutput") && !hits(a!.matcher!, "Read"));
   const post = entries([hook("after-edit", { event: "PostToolUse", matcher: "Edit|Write" })], "PostToolUse")[0]!.matcher!;
@@ -30,7 +31,7 @@ test("★ K1 도구에 붙는 훅 — 사람의 러너와 같은 도구에 붙�
   assert.equal(entries([hook("star", { matcher: ".*" })])[0]!.matcher, undefined);
 });
 test("★ K2 깨진 매처는 싣지 않는다", () => { assert.deepEqual(kitOf([hook("broken", { matcher: "Bash(" })]), { files: [], hooks: null }); });
-test("K3 시간의 경계 — 사람의 러너와 같다", () => { assert.deepEqual([15, 0, -3, 61, 120, 121, 900, 1.4].map((timeout_sec) => entries([hook("t", { timeout_sec })])[0]!.hooks[0]!.timeout), [15, 10, 1, 61, 120, 120, 120, 1]); });
+test("K3 시간의 경계 — 사람의 러너와 같다", () => { assert.deepEqual([15, 0, -3, 61, 120, 121, 900, 1.4].map((timeout_sec) => entries([hook("t", { timeout_sec })])[0]!.hooks[0]!).map((h) => [h.command.split(" ").at(-1), h.timeout]), [15, 10, 1, 61, 120, 120, 120, 1].map((s) => [String(s), s + 5])); });
 test("★ K7 적어 둔 도구를 읽지 못한 서브에이전트는 모든 도구를 갖게 되지 않는다", () => {
   const files = (tools: unknown): string[] => kitOf([asset("subagent", "narrow", { frontmatter: { tools } })]).files.map((f) => f.text.split("\n---\n")[0]!.split("\n").at(-1)!);
   for (const tools of ["Bash(git status:*)", ["Bash(rm:*)", "Bash(ls)"], "", "  ", [], null, 3, {}]) { assert.deepEqual(files(tools), [], JSON.stringify(tools)); assert.equal(subagentTools(tools), null, JSON.stringify(tools)); }
