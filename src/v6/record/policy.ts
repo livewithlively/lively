@@ -28,8 +28,10 @@ import { ceilingOf } from "./ceiling.js";
 import { CONFIRM_ONLY, type ConfirmCard } from "./confirm-tools.js";
 import { chosenTexts, ensureDefaultAgent, readDefaultAgent } from "./default-agent.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
+import { askerOf } from "./member-tools.js";
 import { composeInstructions } from "./run-instructions.js";
 import { runAssetsOf, runSkillsOf } from "./run-assets.js";
+import { runChoiceOf, setupOf } from "./run-setup.js";
 import { agentById, closeRunRow, hasPersonalUse, loadRun, saveRun, type RunRow } from "./run-store.js";
 import { agentMemorySkillsMd } from "./session-agent.js";
 import { workBrief, workTaken } from "./work-brief.js";
@@ -119,27 +121,29 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const requesterKey = actorKey(i.requester.actor);
   const requesterMember = me !== null && (await livePerson(me)) ? me : null;
   const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember, requester: i.requester, audience: i.audience };
-  const [{ tools, confirm }, base, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), readDefaultAgent(), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
+  const [{ tools, confirm, borrows }, base, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), readDefaultAgent(), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
   const its = { key: String(agent.key), isDefault: base?.id === Number(agent.id) };
   const assets = await runAssetsOf(its, personal ? me : null);
+  //  맡긴 사람이 지금도 활성인지 · 맡길 수 있는지는 위(mayAsk)에서 봤다.
+  const setup = setupOf({ agentKey: its.key, requester: i.requester, audience: i.audience, byMember: typeof askerOf(i.requester) === "object", identity: identity.kind, holdsPrivate: borrows || !!run?.privateOwner, choice: runChoiceOf(agent.run_setup) });
   const { runOpenings } = await import("../../org/delivery/publish.js");
   const openings = await runOpenings(assets.filter((a) => a.kind === "opening"), identity.memberId, its.isDefault);
   const say = (extra: string, texts = openings): string => composeInstructions({
     agent: { key: String(agent!.key), name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: agent!.instructions_md ?? null },
     sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
-    audience: i.audience, openings: texts, chosen: chosenTexts(agent!), extra, confirms: confirm.size > 0, likeMember: its.isDefault && base?.likeMember === true,
+    audience: i.audience, openings: texts, chosen: chosenTexts(agent!), extra, confirms: confirm.size > 0, likeMember: its.isDefault && base?.likeMember === true, computer: setup.builtin ? setup.home : null,
   });
   const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
   const extra = room > 400 ? await agentMemorySkillsMd(String(agent.key), identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(its, null, assets)).map((s) => s.id)) }) : "";
   const instructions = say(extra);
   const list = [...tools].sort();
   const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));
-  const version = sha({ agent: agent.id, identity, instructions, tools: list, assets: pub, mode: i.mode }).slice(0, 24);
+  const version = sha({ agent: agent.id, identity, instructions, tools: list, assets: pub, mode: i.mode, setup }).slice(0, 24);
   const saved = await saveRun({ ...facts, mode: i.mode, requester: i.requester, audience: i.audience, version });
   if (!saved) return no("no_such_run", "이미 끝난 실행입니다");   // 세는 사이에 닫혔다
   return { ok: true, policy: {
     agent: { key: String(agent.key), name: String(agent.name), memberId: agentMember, sponsor: String(agent.sponsor_member) },
-    identity, version, instructions, assets: pub, tools: list, output: saved.output,
+    identity, version, instructions, assets: pub, tools: list, output: saved.output, setup,
   } };
 }
 
