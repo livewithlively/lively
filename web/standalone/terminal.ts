@@ -277,42 +277,78 @@ function linkTargetHere(uri: string): 'shell' | 'pane' | 'tab' {
 //  · hard — ★ Claude Code 는 제가 줄을 끊는다(2.1.277 번들 실측: Ink 의 wrap-ansi `{trim:false, hard:true}`). 폭보다 긴 토큰은
 //    폭에서 잘려 다음 행 왼쪽 들여쓰기 뒤로 이어지고, 그 행은 isWrapped 가 아니다 — 종전 판정은 누른 행의 조각만 봐서 잘린
 //    주소를 열고 복사했다(원준님 2026-09-19 «화면이 작아서 두세 줄로 보이면 복사나 링크 클릭이 문제»).
-//    hard 이음 조건 셋 — 넷 다 맞아야 잇는다:
-//    ① 앞 행이 폭을 채웠다(끝 칸 −1 까지 — 오른쪽 여백 1칸 허용)  ② 앞 행 끝 덩어리와 뒤 행 첫 덩어리(들여쓰기 ≤ 8칸 뒤)가 둘 다
-//    URL 글자(ASCII)  ③ 그 둘을 이은 길이가 뒤 행의 글 폭(cols − 들여쓰기)보다 길다 — hard:true 는 **폭보다 긴 토큰만** 자른다.
-//    ③ 이 없으면 보통 줄바꿈이 우연히 폭을 꽉 채운 행(실측 흔하다)의 끝 URL 에 다음 행 첫 낱말이 붙는다.
+//    hard 이음 조건 셋 — 셋 다 맞아야 잇는다:
+//    ① 앞 행이 폭을 채웠다(끝 칸 −1 까지 — 오른쪽 여백 1칸 허용. 다음 행이 넓은 글자로 시작하면 한 칸 더 — 아래 fullRow)
+//    ② 앞 행 끝 덩어리가 URL 글자(ASCII)이고, 뒤 행 첫 덩어리(들여쓰기 ≤ 8칸 뒤)가 URL 글자로 **시작한다** — #6579 그 뒤에 붙은
+//       조사(`…/6579에`)까지 hard:true 는 빈칸 없는 덩어리 하나로 자른다. 종전엔 덩어리 전체가 ASCII 여야 해서 한국어 답의 흔한
+//       꼴(«…/p/6579에 정리했습니다»)이 좁은 창에서 줄을 넘으면 잇지 못했다(밑줄·클릭 없음, 창을 넓히면 그제야 링크).
+//    ③ 그 둘을 이은 길이가 뒤 행의 글 폭(cols − 들여쓰기, 오른쪽 여백 1칸이면 그보다 1칸 짧다) 이상이다 — hard:true 는
+//       **폭보다 긴 토큰만** 자른다. ③ 이 없으면 보통 줄바꿈이 우연히 폭을 꽉 채운 행(실측 흔하다)의 끝 URL 에 다음 행 첫 낱말이 붙는다.
 //  · space — (#4562) 이름에 **빈칸**이 든 경로(`…/데모데이 발표덱/…`)는 Claude Code 가 그 빈칸에서 낱말 단위로 끊는다. 다음 행이
 //    `발표덱/…` 으로 시작해 엉뚱한 경로가 링크가 됐다(원준님 10-05 «파일 경로 클릭해도 안되는데?»). 빈칸 한 칸으로 잇는 조건:
 //    ① 앞 행이 **시작이 분명한 경로의 앞부분**(`/…` · `~/…` · `project/<번호>/…`)으로 끝났다(확장자로 끝났어도 무해하다 —
 //       뒤에 붙은 낱말은 pathMatches 가 확장자에서 끊거나 따로 읽는다)
 //    ② 다음 행 첫 낱말(들여쓰기 ≤ 8칸 뒤)이 앞 행에 안 들어갔을 만큼 길다 — 낱말 줄바꿈이 일어난 자리다.
+//  · #6579 세 행 이상에 걸친 경로 — 가운데 행은 들여쓰기 뒤가 통째로 경로의 중간 조각이라 그 행만 봐서는 경로의 시작이 없다.
+//    앞 행이 빈칸 없이 이어진 조각이면 그 앞 행들까지 이은 끝 낱말(lastWord)에서 경로의 시작을 찾는다.
 export function joinRows(rows: string[], soft: boolean[], row: number, cols: number): { text: string; segs: { row: number; at: number; cut: number; len: number }[]; seams: number[] } {
-  const URLCH = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/;
+  const URL_HEAD = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]/;
+  const LEAD = /^( {0,8})(\S+)/;   // 이어지는 행의 들여쓰기와 첫 덩어리
   const trimEnd = (s: string): string => (s || '').replace(/ +$/, '');
+  //  lastWord 가 앞 행들의 이음을 되묻는다(늘 더 위 행으로만) — 한 번 잰 행은 기억한다.
+  const memo = new Map<number, 'soft' | 'hard' | 'space' | null>();
   const joinKind = (i: number): 'soft' | 'hard' | 'space' | null => {   // i 행이 i-1 행에 이어지나
     if (i <= 0 || i >= rows.length) return null;
     if (soft[i]) return 'soft';
-    return urlJoin(i) || pathJoin(i);
+    if (!memo.has(i)) memo.set(i, urlJoin(i) || pathJoin(i));
+    return memo.get(i)!;
+  };
+  //  앞 행이 폭을 채웠나 — 넓은 글자(한글)는 끝 한 칸에 들어가지 못하고 다음 행으로 넘어가므로, 다음 행이 넓은 글자로 시작하면
+  //   앞 행은 한 칸 덜 차 있다(오른쪽 여백 1칸과 겹치면 두 칸).
+  const fullRow = (i: number): boolean => {
+    const wideNext = /^ {0,8}[^ \u0000]\u0000/.test(rows[i] || '');
+    return trimEnd(rows[i - 1]).length >= cols - 1 - (wideNext ? 1 : 0);
+  };
+  //  #6579 빈칸에서 끊긴 자리 — wrap-ansi `trim:false` 는 앞 행이 폭을 꽉 채우면 사이 빈칸을 **다음 행 맨 앞**에 둔다. 그래서 다음 행은
+  //   앞 행의 글 시작 칸(들여쓰기 · `● ` `- ` `1. ` `⎿ ` 같은 머리표 뒤)보다 한 칸 더 들어가 있다. 낱말을 자른 행은 글 시작 칸에 바로
+  //   이어지므로 이 행은 hard 이음이 아니다(꽉 찬 행 끝의 링크에 다음 낱말 `PR을` 이 붙던 오탐). 앞 행이 들여쓰기도 머리표도 없이
+  //   0칸에서 시작하면 글 시작 칸을 알 수 없으니 이 판정은 하지 않는다.
+  const MARK = /^( *)(?:(?:[●⏺•◦▪▸›>*+\-⎿]|\d{1,3}[.)])\u0000? +)?/;
+  const spaceBreak = (i: number, indent: number): boolean => {
+    const at = MARK.exec(rows[i - 1] || '')![0].length;
+    return at > 0 && indent > at;
   };
   const urlJoin = (i: number): 'hard' | null => {
     const a = trimEnd(rows[i - 1]);
-    if (a.length < cols - 1) return null;                                   // ①
+    if (!fullRow(i)) return null;                                           // ①
     const tail = /[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/.exec(a)?.[0] || '';
-    const m = /^( {0,8})(\S+)/.exec(rows[i] || '');
-    if (!tail || !m || !URLCH.test(m[2])) return null;                       // ②
-    return tail.length + m[2].length > cols - m[1].length ? 'hard' : null;   // ③
+    const m = LEAD.exec(rows[i] || '');
+    if (!tail || !m || !URL_HEAD.test(m[2]) || spaceBreak(i, m[1].length)) return null;   // ②
+    //  ③ 의 길이는 **빈칸 없는 덩어리 전체**다 — `프로젝트(https://…)에서` 는 앞의 한글까지 한 낱말로 잘린다(앞 행들에 걸쳤으면 그것까지).
+    return lastWord(i - 1).length + m[2].length >= cols - m[1].length ? 'hard' : null;   // ③
+  };
+  //  i 행까지 이은 글의 끝 낱말 — 행 안에 빈칸이 없고(들여쓰기 뒤 통째로 한 덩어리) 앞 행에 빈칸 없이 이어졌으면 앞 행 끝 낱말과 붙인다.
+  const lastWord = (i: number, depth = 0): string => {
+    const r = trimEnd(rows[i]);
+    const tok = /\S*$/.exec(r)![0];
+    if (depth >= 12 || tok.length !== r.replace(/^ +/, '').length) return tok;
+    const k = joinKind(i);
+    return k === 'hard' || k === 'soft' ? lastWord(i - 1, depth + 1) + tok : tok;
   };
   //  (#4562) 경로 앞부분으로 끝난 행 — 한 낱말이 폭보다 길어 잘렸으면(한글이 든 긴 경로) 빈칸 없이, 아니면 빈칸에서 끊긴 것.
   const pathJoin = (i: number): 'hard' | 'space' | null => {
     const a = trimEnd(rows[i - 1]);
-    const head = /(?:^|[\s:=(*→])((?:\/|~\/|project\/\d+\/|[A-Za-z]:[\\/])\S*)$/.exec(a)?.[1] || '';   // #5650 윈도우 드라이브도
-    const nw = /^( {0,8})(\S+)/.exec(rows[i] || '');
-    const tok = /\S*$/.exec(a)![0];
+    const word = lastWord(i - 1);
+    const head = /(?:^|[:=(*→「『"'`])((?:\/|~\/|project\/\d+\/|[A-Za-z]:[\\/])\S*)$/.exec(word)?.[1] || '';   // #5650 윈도우 드라이브도
+    const nw = LEAD.exec(rows[i] || '');
     //  URL 이 든 낱말(`https://…` 의 `:` 뒤도 `/` 로 시작한다)은 URL 이음(urlJoin)의 몫이다.
-    if (!head || tok.includes('://') || !nw) return null;   // ① (`/clear` 같은 명령 뒤에 이어 붙어도 pathMatches 가 경로로 안 읽는다)
+    if (!head || word.includes('://') || !nw) return null;   // ① (`/clear` 같은 명령 뒤에 이어 붙어도 pathMatches 가 경로로 안 읽는다)
     // Codex는 경로 자체가 한 행보다 짧아도, 앞의 설명 뒤 남은 폭에서 경로를 자른다.
     const complete = pathLinkTarget(head.replace(/\u0000/g, ''));
-    if (a.length >= cols - 1 && (!complete || /^[A-Za-z0-9]{1,9}[)\],;!?]?$/.test(nw[2]))) return 'hard';
+    //  확장자 안에서 잘렸을 수 있다(`.pa|tch`) — 다음 행이 짧은 영숫자 조각(뒤에 닫는 괄호·문장부호·조사가 붙어도 — `tch에`)이면
+    //   빈칸 없이 잇는다.
+    const extTail = /^[A-Za-z0-9]{1,9}[)\]」』,;:!?.]*(?:[\u3131-\u318E\uAC00-\uD7A3]|$)/.test(nw[2]);
+    if (fullRow(i) && (!complete || extTail) && !spaceBreak(i, nw[1].length)) return 'hard';
     return a.length + 1 + nw[2].length > cols - 1 ? 'space' : null;                                     // ② 낱말 줄바꿈
   };
   let top = row;
