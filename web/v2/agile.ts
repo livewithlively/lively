@@ -1363,11 +1363,11 @@ function onPaneShown(c: HTMLElement): void {
 // ── 들머리 ──────────────────────────────────────────────────────────────────────────────────────
 /** `#/agile…` 를 그린다. segs = 해시를 `/` 로 가른 것(segs[0] = 'agile'). 틀(페이지 탭)과 스크럼 · 회고는 agile-sr.ts 가 맡고, 계획 · 백로그는 여기서 그린다. */
 export async function renderAgileApp(center: HTMLElement, segs: string[], params: URLSearchParams): Promise<void> {
-  //  계획은 에이전트 기록과 같은 스위치 아래에 있다(목표가 거기 있다) — 꺼진 워크스페이스에서는 기록을 부르지 않는다(주소가 없다 · 404).
-  if (!featureOn('agent_record')) {
+  //  이 앱은 쓰기로 한 워크스페이스에만 있다(기본은 꺼짐 · 서버 v6/record/enabled.agileEnabled) — 쓰지 않는 곳에서는 기록을 부르지 않는다.
+  if (!featureOn('agile')) {
     cur = null;
     replaceKids(center, el('div', { class: 'aj-page ds3' }, el('main', { class: 'aj-scroll' }, el('div', { class: 'aj-wrap' }, el('div', { class: 'aj-card aj-emptybox' },
-      el('h2', {}, '이 워크스페이스에는 애자일 앱이 켜져 있지 않아요'), el('p', {}, '목표와 계획의 기록은 워크스페이스마다 관리자가 켜야 쓸 수 있어요.'), el('a', { class: 'aj-chip', href: '#/' }, '홈으로'))))));
+      el('h2', {}, '이 워크스페이스에는 애자일 앱이 켜져 있지 않아요'), el('p', {}, '애자일 앱은 관리자가 켠 워크스페이스에서만 쓸 수 있어요.'), el('a', { class: 'aj-chip', href: '#/' }, '홈으로'))))));
     return;
   }
   const seg1 = segs[1] ? decodeURIComponent(segs[1]) : '';

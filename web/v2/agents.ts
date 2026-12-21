@@ -632,7 +632,8 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   return el('div', { class: 'ag-set' },
     tile('', head('역할', 'person', ''),
       el('div', { class: 'ag-f-row' }, lab('이름', name), lab('책임자', sponsor), lab('단계', stage)),
-      lab('맡은 일', charter)),
+      //  기본 에이전트의 역할은 사람의 세션에도 실린다(서버 org/delivery/publish.defaultAgentRole) — 고치기 전에 알 수 있게 적는다.
+      lab('맡은 일', charter, a.default ? '구성원의 AI 세션이 시작될 때도 실려요. 관리 화면의 공통 문구에 페르소나를 적어 두었으면 그 글이 대신 쓰여요. 이름과 맡은 일을 바꾸면 관리자가 확정해요.' : undefined)),
     tile('', head('요청할 수 있는 사람', 'people', ''), reqPicker, exp.node),
     tile('', head('일하는 방식', 'note', ''), lab('', instr, '실행할 때마다 지시에 실려요. 사람이 남긴 피드백은 따로 덧붙어요.')),
     handsTile(spec, now, dirty),
@@ -934,8 +935,8 @@ export async function renderAgentsApp(center: HTMLElement, segs: string[], param
   const stage = el('div', { class: 'ag-wrap' }) as HTMLElement;
   //  에이전트 기록이 꺼진 워크스페이스(기본) — 기록을 부르지 않는다(주소가 없다 · 404). 주소로 들어온 사람에게 왜 비어 있는지만 말한다.
   if (!featureOn('agent_record')) {
-    replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '이 워크스페이스에는 에이전트 앱이 켜져 있지 않아요'),
-      el('p', {}, '에이전트 기록은 워크스페이스마다 관리자가 켜야 쓸 수 있어요.'), el('a', { class: 'ag-btn', href: '#/' }, '홈으로')));
+    replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '이 워크스페이스는 에이전트를 꺼 두었어요'),
+      el('p', {}, '관리자가 다시 켜면 쓸 수 있어요. 앞서 남긴 기록은 그대로 있어요.'), el('a', { class: 'ag-btn', href: '#/' }, '홈으로')));
     replaceKids(page, stage);
     return;
   }

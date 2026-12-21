@@ -2052,7 +2052,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 무회귀 */ });
     } else if (page === 'agents') {
       // #5827 에이전트 앱. builtin(project=global·single). 주소가 정본: `#/agents` 목록 · `#/agents/<key>` 한 에이전트 · `#/agents/inbox` 판정함.
-      //  에이전트 기록이 꺼진 워크스페이스(기본)에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다 — 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다.
+      //  에이전트를 끈 워크스페이스에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다 — 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다.
       markActive('agents');
       tab.aside.replaceChildren();
       if (featureOn('agent_record')) {
@@ -2065,10 +2065,10 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       if (seq !== tab.seq) return;
     } else if (page === 'agile') {
       // #5975 애자일 앱. builtin(project=global·single). 주소가 정본: `#/agile` 계획 · `#/agile/scrum` 스크럼 · `#/agile/retro` 회고.
-      //  계획의 기록은 에이전트 기록과 같은 스위치 아래 있다 — 꺼진 워크스페이스에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다.
+      //  이 앱을 쓰지 않는 워크스페이스(기본)에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다.
       markActive('agile');
       tab.aside.replaceChildren();
-      if (featureOn('agent_record')) {
+      if (featureOn('agile')) {
         noteAppUse('agile');
         void ensureSingletonAppInstance('agile', '애자일')
           .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })

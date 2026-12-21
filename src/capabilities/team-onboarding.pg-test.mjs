@@ -51,7 +51,7 @@ const { itemsPool } = await import(`${D}/db/client.js`);
 const { upsertMember } = await import(`${D}/org/store/members.js`);
 const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
 const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
-const { agentRecordEnabled, recordSessionApplyEnabled } = await import(`${D}/v6/record/enabled.js`);
+const { agentRecordEnabled, recordSessionApplyEnabled, setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
 const { setBuiltinAppsRootForTest } = await import(`${D}/apps/builtin-root.js`);
 const { setMemberSecret, GATEWAY_OWNER } = await import(`${D}/org/credentials/member-secret-store.js`);
 const { setSlackApiForTest } = await import(`${D}/org/bridge/slack/api.js`);
@@ -133,6 +133,8 @@ try {
     slack: calls.length,
   });
   const CLEAN = { record: false, agents: 0, bridges: 0, state: null, secrets: 0, changes: 0, slack: 0 };
+
+  await setAgentRecordEnabled(false, OWNER, "pgt");   // 에이전트를 꺼 둔 워크스페이스에서 시작한다(기본은 켜짐 — 리브가 이미 있는 곳의 온보딩은 T7b)
 
   // ── T0 표시 없음 ──
   const t0 = await attempt(() => run.handler(INPUT, admin, ctx));

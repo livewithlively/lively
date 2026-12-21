@@ -315,7 +315,7 @@ if (M) {
 {
   const APPS = code(read("web/v2/apps.ts"));
   const row = (APPS.match(/\{ key: 'agile',[^\n]*\}/) || [""])[0];
-  ok(/route: 'agile'/.test(row) && /kind: 'native'/.test(row) && /icon: 'agile'/.test(row) && /title: '애자일'/.test(row) && /needs: 'agent_record'/.test(row), "S1 앱 표에 애자일 앱 한 줄(주소 agile · native · 아이콘 agile · 에이전트 기록과 같은 스위치)", row.slice(0, 120));
+  ok(/route: 'agile'/.test(row) && /kind: 'native'/.test(row) && /icon: 'agile'/.test(row) && /title: '애자일'/.test(row) && /needs: 'agile'/.test(row), "S1 앱 표에 애자일 앱 한 줄(주소 agile · native · 아이콘 agile · 제 스위치)", row.slice(0, 120));
   let pkg = null;
   try { pkg = JSON.parse(read("apps/builtin/agile/lively-app.json")); } catch { /* 아래 단언이 빨간불 */ }
   ok(!!pkg && pkg.id === "agile" && pkg.system?.renderer === "agile" && pkg.system?.route === "#/agile" && pkg.instances?.project === "global" && pkg.instances?.multiplicity === "single", "S2 빌트인 패키지 — 전역 · 하나 · 렌더러 agile · 주소 #/agile", pkg && pkg.system);
@@ -323,12 +323,14 @@ if (M) {
   ok(/agile: \{ kind: "app", appId: "agile"/.test(code(read("web/v2/shell-surfaces.ts"))), "S4 셸 대장 — #/agile 은 앱 agile 의 화면");
   const MAIN = code(read("web/v2/main.ts"));
   const branch = (MAIN.match(/else if \(page === 'agile'\) \{[\s\S]*?\n {4}\} else if/) || [""])[0];
-  ok(/ensureSingletonAppInstance\('agile'/.test(branch) && /await renderAgileApp\(tab\.center, segs, params\)/.test(branch) && /markActive\('agile'\)/.test(branch) && /featureOn\('agent_record'\)/.test(branch),
+  ok(/ensureSingletonAppInstance\('agile'/.test(branch) && /await renderAgileApp\(tab\.center, segs, params\)/.test(branch) && /markActive\('agile'\)/.test(branch) && /featureOn\('agile'\)/.test(branch) && !/agent_record/.test(branch),
     "S5 라우터 — #/agile 갈래가 스위치를 보고 인스턴스를 확보하고 화면을 그린다", branch.slice(0, 80));
   ok(/agile: '#\/agile'/.test(MAIN), "S5 앱 인스턴스의 정본 주소가 #/agile");
   ok(/s0 === 'agile'/.test(code(read("web/lib/side-owner.ts"))), "S6 사이드바의 주인 판정이 #/agile 을 안다");
   const SEED = code(read("src/apps/seed.ts")), SWITCH = code(read("src/capabilities/record-switch.ts"));
-  ok(/\[AGILE_APP_ID\]: agentRecordEnabled/.test(SEED) && /only: \[AGENT_RECORD_APP_ID, AGILE_APP_ID\]/.test(SWITCH), "S6 빌트인 패키지는 에이전트 기록의 스위치에 묶이고, 켜는 그 자리에서 함께 깔린다");
+  ok(/\[AGILE_APP_ID\]: agileEnabled/.test(SEED) && /only: \[AGENT_RECORD_APP_ID, AGILE_APP_ID\]/.test(SWITCH), "S6 빌트인 패키지는 제 스위치에 묶이고(#6666 — 에이전트를 모두에게 켜도 이 앱은 쓰기로 한 곳에만), 켜는 그 자리에서 함께 깔린다");
+  const AGILE_UI = code(read("web/v2/agile.ts"));
+  ok(/if \(!featureOn\('agile'\)\) \{/.test(AGILE_UI) && !/featureOn\('agent_record'\)/.test(AGILE_UI), "S7 주소로 곧장 들어와도 제 스위치를 본다");
   const HTML = read("public/index.html");
   ok(HTML.indexOf("styles/41-agile.css") > HTML.indexOf("styles/39-ds3.css") && HTML.indexOf("styles/39-ds3.css") > 0, "S7 스타일이 3판 토큰 뒤에 걸린다");
   const CSS = read("public/styles/41-agile.css").replace(/\/\*[\s\S]*?\*\//g, "");
