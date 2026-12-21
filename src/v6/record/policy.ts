@@ -69,6 +69,9 @@ async function mayAsk(agent: Row, r: Requester): Promise<string | null> {
     //  정해 둔 업무 · 연결된 앱의 신호 — 사람이 누른 것이 아니라 그 업무를 만든 사람이 맡긴 일이다. 만든 사람이 떠났거나 더는 맡길 수 없으면 돌지 않는다.
     //   만든 사람이 없는 것은 그 에이전트 자신의 리듬뿐이다(라이블리 안에서 확정된 변경안으로만 생긴다).
     if (r.createdBy) return (await person(r.createdBy)) ? null : "이 업무를 만든 사람이 더는 이 에이전트에게 일을 맡길 수 없습니다";
+    //  관리자가 만든 봇 글 경로를 지나온 신호는 받는다(kind automation) — 경로를 만든 것이 허락이다. 경로를 지나지 않은 봇의 말은 bot 이고 받지 않는다.
+    //   경로에 못 박은 봇의 글은 에이전트 자신의 일(agent:<key>)로 온다. 못 박지 않은 경로의 글은 그 봇이 맡긴 일이라, 에이전트의 손발로만 하고 컴퓨터는 켜지 않는다(run-setup.isOwnWork).
+    if (r.trigger === "event" && r.actor.kind === "automation") return null;
     return r.actor.system === "lively" && r.actor.kind !== "person" ? null : "누가 만든 업무인지 확인되지 않았습니다";
   }
   if (r.actor.kind !== "person") return "사람이 부탁한 것이 아닙니다";

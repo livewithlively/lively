@@ -83,11 +83,14 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
     external: await who({ actor: U4_EXTERNAL, agent: "open-out" }), app: await who({ requester: { actor: U1, trigger: "app_call", createdBy: null, appId: "some-app" } }),
     cronGone: await who({ requester: { actor: { system: "lively", externalId: "cron:1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: "gone", appId: null }, mode: "autonomous" }),
     cronOwn: await who({ requester: { actor: { system: "lively", externalId: "agent:liv:daily", kind: "agent", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null }, mode: "autonomous" }),
+    signal: await who({ requester: { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: null, appId: null }, mode: "autonomous" }),
+    signalAsCron: await who({ requester: { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null }, mode: "autonomous" }),
+    signalSays: await who({ requester: { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "message", createdBy: null, appId: null } }),
     cronWho: await who({ requester: { actor: { system: "slack", externalId: "B1", kind: "bot", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: null, appId: null }, mode: "autonomous" }),
   };
-  chk("P5 맡길 수 없는 쪽 — 관계 밖 · 떠난 사람 · 가입 전 동료 · 다른 조직 · 부를 수 없는 앱 · 만든 사람이 떠난 업무 · 누가 만들었는지 모르는 신호",
-    ["outside", "gone", "colleague", "external", "app", "cronGone", "cronWho"].every((k) => !p5[k].ok && p5[k].code === "not_allowed"), p5);
-  chk("P5 맡길 수 있는 쪽 — 바깥 사람을 받기로 한 에이전트의 동료 · 에이전트 자신의 리듬", p5.colleagueOk.ok && p5.colleagueOk.policy.identity.kind === "agent" && p5.cronOwn.ok, [p5.colleagueOk, p5.cronOwn]);
+  chk("P5 맡길 수 없는 쪽 — 관계 밖 · 떠난 사람 · 가입 전 동료 · 다른 조직 · 부를 수 없는 앱 · 만든 사람이 떠난 업무 · 경로를 지나지 않은 봇의 말 · 정기 업무나 대화인 척하는 신호",
+    ["outside", "gone", "colleague", "external", "app", "cronGone", "cronWho", "signalAsCron", "signalSays"].every((k) => !p5[k].ok && p5[k].code === "not_allowed"), p5);
+  chk("P5 맡길 수 있는 쪽 — 바깥 사람을 받기로 한 에이전트의 동료 · 에이전트 자신의 리듬 · 관리자가 만든 경로를 지나온 봇의 신호", p5.colleagueOk.ok && p5.colleagueOk.policy.identity.kind === "agent" && p5.cronOwn.ok && p5.signal.ok && p5.signal.policy.identity.kind === "agent", [p5.colleagueOk, p5.cronOwn, p5.signal]);
 
   // ══════════ T1 · P6 ══════════
   const run = await open(), tok = await token(run.id);

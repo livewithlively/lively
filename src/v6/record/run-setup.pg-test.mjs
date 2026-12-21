@@ -7,6 +7,7 @@
 //   T3  실행 도중 한 사람의 자료를 허락받음 → 다시 물으면 그 대화만의 홈으로 바뀌고 판도 바뀐다 · 거두어도 읽은 뒤면 돌아가지 않는다
 //   T4  에이전트 설정의 모델 · 생각 깊이 · 컴퓨터 → 그대로 실린다 · 다른 에이전트에는 섞이지 않는다
 //   T5  정해 둔 업무(그 에이전트 자신) → 켬 · 제 홈 / 다른 에이전트의 이름을 댄 업무 → 끔
+//   T7  관리자가 만든 경로의 신호 — 봇을 못 박지 않았으면 끔(손발은 그대로) · 못 박은 봇의 글은 에이전트 자신의 일이라 켬
 //   T6  칸이 아직 없는 DB(롤 창) → 기본값으로 돈다
 //   C1  설정 화면 — 모델 · 생각 깊이 · 컴퓨터와 고를 수 있는 컴퓨터를 준다(남의 컴퓨터는 이름도 없다)
 //   C2  책임자가 모델만 바꾼다 → 바로 된다 · 컴퓨터를 바꾼다 → 관리자의 판정을 기다린다 · 확정하면 다음 실행부터 그 컴퓨터다 · 기다리는 사이 바꾼 모델은 되돌아가지 않는다
@@ -43,6 +44,10 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const work = (key) => ({ actor: { system: "lively", externalId: `agent:${key}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null }), place = { scope: "group", placeKey: "lively:work:closed", memberId: null, hasExternal: false };
   const t5 = await open({ conv: "t5", agent: "closed", requester: work("closed"), audience: place, mode: "autonomous" }), t5b = await open({ conv: "t5b", agent: "closed", requester: work("liv"), audience: place, mode: "autonomous" });
   chk("★ T5 정해 둔 업무는 제 홈에서 컴퓨터를 쓴다 · 다른 에이전트의 이름을 댄 업무에는 켜지 않는다", t5.r.ok && t5.r.policy.setup.builtin && t5.r.policy.setup.home === "own" && (!t5b.r.ok || t5b.r.policy.setup.builtin === false), [t5.r.ok ? t5.r.policy.setup : t5.r, t5b.r.ok ? t5b.r.policy.setup : t5b.r]);
+
+  const bot = { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: null, appId: null };
+  const t7 = await open({ conv: "t7", agent: "closed", requester: bot, mode: "autonomous" }), t7own = await open({ conv: "t7o", agent: "closed", requester: { ...work("closed"), trigger: "event" }, mode: "autonomous" }), same = (r) => JSON.stringify(r.r.policy.tools);
+  chk("★ T7 못 박지 않은 봇의 신호는 컴퓨터 없이 돈다 — 에이전트의 손발은 제 신호와 같다 · 못 박은 봇의 글(에이전트 자신의 일)은 켠다", t7.r.ok && eq([t7.r.policy.setup.builtin, t7.r.policy.setup.home], [false, "fresh"]) && /이 자리에 없다|이 자리에 없고/.test(t7.r.policy.instructions) && t7own.r.ok && t7own.r.policy.setup.builtin && same(t7) === same(t7own), [t7.r.ok ? t7.r.policy.setup : t7.r, t7own.r.ok ? t7own.r.policy.setup : t7own.r]);
 
   // ══════════ 설정 — 모델 · 생각 깊이 · 컴퓨터 ══════════
   await sql(W1, `UPDATE agent SET run_setup = NULL WHERE key = 'closed'`);
