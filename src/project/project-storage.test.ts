@@ -347,6 +347,14 @@ test("★★ S6 저장소 분리면 모든 op 가 그 멤버 경계를 거친다
     assert.equal(await st.confined(path.join(b, "a", "y.md")), true);
     assert.equal(await st.confined(path.join(b, "새 폴더", "새 파일.txt")), true, "아직 없는 꼬리는 안쪽이다");
 
+    //  #6629 읽기 입구 — 봉쇄와 stat 이 중계 **한 번**. 밖을 가리키면 ok=false 이고 그 파일의 크기 · 시각을 말하지 않는다.
+    fs.writeFileSync(path.join(TMP, "outside", "z.txt"), "밖");
+    const n0 = relayCalls().length;
+    assert.deepEqual(await st.statForRead(path.join(b, "a", "y.md")), { ok: true, st: await st.stat(path.join(b, "a", "y.md")) });
+    assert.equal(relayCalls().length - n0, 2, "statForRead 는 중계 한 번(+ 견주려고 부른 stat 한 번)");
+    assert.deepEqual(await st.statForRead(path.join(b, "out", "z.txt")), { ok: false, st: null });
+    assert.deepEqual(await st.statForRead(path.join(b, "a", "없는 파일")), { ok: true, st: null }, "없는 파일은 봉쇄가 아니라 없음(404)이다");
+
     const calls = relayCalls().slice(before);                                             // O7
     assert.ok(calls.length >= 16, `멤버 경계 호출이 너무 적다(${calls.length}) — 로컬 fs 로 샌 op 가 있다`);
     assert.ok(calls.every((l) => l.startsWith(`${OS_USER} `)), "모든 op 가 그 멤버 이름으로 가야 한다");
@@ -782,7 +790,12 @@ test("W7 ★ 목록 라우트도 목록을 읽기 **전에** 멤버 모드 링�
   const list = body.indexOf("await store.list(abs)");
   assert.ok(jail > 0, "목록 라우트에 봉쇄가 없다 — 세션이 심은 링크로 폴더 밖 목록이 곁칸에 나간다");
   assert.ok(list > jail, "봉쇄가 목록을 읽은 뒤에 오면 소용없다");
-  for (const head of ["app.get(`${prefix}/:id/file`", "app.post(`${prefix}/:id/file/rename`", "app.post(`${prefix}/:id/move`", "app.delete(`${prefix}/:id/file`"]) {
+  //  #6629 파일 읽기는 봉쇄와 stat 을 한 번에 묻는다(statForRead) — 밖이면 읽기 · 옮긴 기록 따라가기보다 **먼저** 던져야 한다.
+  const file = routeBody(src("./project-routes.ts"), "app.get(`${prefix}/:id/file`");
+  const gate = file.search(/const probed = await store\.statForRead\(abs\);\n\s*if \(!probed\.ok\) throw new HttpError\(400/);
+  assert.ok(gate > 0, "파일 읽기 라우트에 봉쇄가 없다");
+  assert.ok(file.indexOf("store.readTo(") > gate && file.indexOf("movedInProject(") > gate, "봉쇄가 읽은 뒤에 오면 소용없다");
+  for (const head of ["app.post(`${prefix}/:id/file/rename`", "app.post(`${prefix}/:id/move`", "app.delete(`${prefix}/:id/file`"]) {
     assert.match(routeBody(src("./project-routes.ts"), head), /await jailIfMember\(store, /, `${head} 에 봉쇄가 없다`);
   }
   for (const head of ["app.put(`${prefix}/:id/file`", "app.post(`${prefix}/:id/folder`"]) {

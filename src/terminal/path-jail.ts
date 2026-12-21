@@ -61,8 +61,7 @@ export function probeSaysAbsent(probe: PathProbe | null | undefined): boolean {
   return !!probe && (probe.error === "ENAMETOOLONG" || probe.error === "ENOTDIR");
 }
 
-/** 멤버 경계에서 도는 한 줄(argv[1]=base, argv[2]=target → PathProbe JSON). 로컬 probeLocal 과 **같은 사양**이다. */
-export const PROBE_JS =
+const PROBE_BODY =
   "const fs=require('fs'),path=require('path'),b=path.resolve(process.argv[1]),t=path.resolve(process.argv[2]);" +
   "let rb=null;try{rb=fs.realpathSync(b)}catch{}" +
   "let out=rb===null?{base:null,real:null,rest:[]}:null;" +
@@ -74,8 +73,13 @@ export const PROBE_JS =
   "if(l){out={base:rb,real:null,rest:[],dangling:true};break}" +
   "const up=path.dirname(cur);if(up===cur){out={base:rb,real:null,rest:[],error:'ROOT'};break}" +
   "rest.unshift(path.basename(cur));cur=up}}" +
-  "if(!out)out={base:rb,real:rb,rest:rest}}" +
-  "process.stdout.write(JSON.stringify(out))";
+  "if(!out)out={base:rb,real:rb,rest:rest}}";
+/** 멤버 경계에서 도는 한 줄(argv[1]=base, argv[2]=target → PathProbe JSON). 로컬 probeLocal 과 **같은 사양**이다. */
+export const PROBE_JS = PROBE_BODY + "process.stdout.write(JSON.stringify(out))";
+/** 해소와 stat 을 **한 번에**(#6629) — 멤버 경계 중계는 한 번이 0.1~0.2초라, 파일 하나를 열 때 둘을 따로 묻지 않는다. 판정은 부르는 쪽(confined)이 한다. */
+export const PROBE_STAT_JS = PROBE_BODY +
+  "let st=null;try{const s=fs.statSync(t);st={size:s.size,file:s.isFile(),dir:s.isDirectory(),mtime:Math.floor(s.mtimeMs)}}catch{}" +
+  "process.stdout.write(JSON.stringify({probe:out,st}))";
 
 /**
  * 로컬 fs 해소(게이트웨이가 그 파일을 직접 보는 배포 · 노드 세션). PROBE_JS 와 **같은 사양**이어야 한다 —
