@@ -5,6 +5,7 @@
 //  재시도는 열린 실행만 — 이 전부 **SQL 한 문장의 조건**이다. 가짜 저장소(service.test)는 그 조건을 흉내 낼 뿐이라 조건을 지워도 초록이다.
 //  T1~T11 · #5081 T12~T16(설정 칸 잠금 · 감사는 같은 트랜잭션 · 공용 시트로 돈 실행은 시트 계정의 «내 실행» 이 아님 · 지정 도구 · 비활성 회수 · 실행 계정 설정 도구 · 처리기 단위 원자성).
 //  T19 생각 깊이(effort — 준 실행만 칸에 적음 · COLS 밖 · 목록 · 롤 창에서 공용 시트 표시를 지키며 칸 하나씩 빼고 다시 읽기).
+//  T20 에이전트에게 맡긴 일의 손잡이(agent_run — 대화 실행 번호를 한 번만 잇기 · 갈아 끼우기 · 거꾸로 찾기 · 정비 · 롤 창).
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -246,18 +247,21 @@ try {
     rollErr === null && (rollList ?? []).length >= 3 && (rollList ?? []).every((r) => r.shared_seat === false) && rollMark === false && plainInsert?.id > 0 && sharedInsert?.code === "42703",
     JSON.stringify({ err: rollErr?.message, rows: (rollList ?? []).map((r) => [r.id, r.shared_seat]), rollMark, plain: plainInsert?.id, code: sharedInsert?.code }));
 
-  // ── T19 다음 공용 구독으로 잇기(#6667) — 같은 작업 · 같은 구독으로는 한 번 · 그 사이 바뀌었거나 끝난 실행은 갈아 끼우지 않는다 ──
-  const sw = async (job) => { const r = await st.insertAiRun(base({ accountKind: "subscription", accountMember: "s1", prompt: "구독 일" })); await st.setAiRunJob(r.id, job); return r.id; };
-  const runA = await sw(9001), claims = await Promise.all(Array.from({ length: 6 }, () => st.claimSeatSwitch(runA, 9001, "s1")));
-  const moved = await st.switchAiRunSeat(runA, 9001, 9002, "s2"), late = await st.switchAiRunSeat(runA, 9001, 9003, "s3"), oldJob = await st.claimSeatSwitch(runA, 9001, "s2"), next = await st.claimSeatSwitch(runA, 9002, "s2"), now19 = await st.getAiRun(runA);
-  chk("T19 여섯이 함께 쥐어도 하나 · 작업이 바뀐 뒤의 늦은 갈아 끼우기는 안 먹는다 · 막힌 구독이 차례로 쌓인다",
-    claims.filter(Boolean).length === 1 && JSON.stringify(claims.find(Boolean)) === '["s1"]' && moved === true && late === false && oldJob === null && JSON.stringify(next) === '["s1","s2"]' && now19.job_id === 9002 && now19.account_member === "s2",
-    JSON.stringify({ claims, moved, late, oldJob, next, now: [now19.job_id, now19.account_member] }));
-  const runB = await sw(9004); await st.claimSeatSwitch(runB, 9004, "s1"); await st.finishAiRun(runB, { status: "canceled", result: null, error: "취소" });
-  await itemsPool.query(`ALTER TABLE org_app_ai_run DROP COLUMN IF EXISTS spent_seats`);
-  let roll19; try { roll19 = [await st.claimSeatSwitch(await sw(9005), 9005, "s1")]; } catch (e) { roll19 = [e.message]; } finally { await itemsPool.query(`ALTER TABLE org_app_ai_run ADD COLUMN IF NOT EXISTS spent_seats TEXT[] NOT NULL DEFAULT '{}'`); }
-  chk("T19b 끝난 실행은 갈아 끼우지 않는다 · 칸이 아직 없는 롤 창에서는 잇지 않을 뿐 던지지 않는다 · 행 읽기(COLS)엔 그 칸이 없다",
-    (await st.switchAiRunSeat(runB, 9004, 9006, "s2")) === false && (await st.claimSeatSwitch(runB, 9004, "s2")) === null && roll19[0] === false && !Object.keys(now19).includes("spent_seats"), JSON.stringify({ roll19 }));
+  // ── T20 에이전트에게 맡긴 일의 손잡이(#6667) — 대화 실행 번호를 한 번만 잇고, «다시» 는 앞 번호를 아는 쪽만 갈아 끼운다 · 끝난 손잡이는 그대로 ──
+  const handle = () => st.insertAiRun(base({ executor: "agent", status: "queued", kind: "agent", prompt: "에이전트에게 맡긴 일" })), R19 = 6_667_000_000 + (Date.now() % 1_000_000) * 10;
+  const runA = await handle(), first = await Promise.all([1, 2, 3, 4, 5, 6].map((k) => st.setAiRunAgentRun(runA.id, R19 + k, null))), won = R19 + 1 + first.indexOf(true), got = await st.aiRunAgentRun(runA.id);
+  const swap = await st.setAiRunAgentRun(runA.id, R19 + 7, won), lateSwap = await st.setAiRunAgentRun(runA.id, R19 + 8, won), reopened = await st.setAiRunAgentRun(runA.id, R19 + 8, null), now19 = await st.getAiRun(runA.id);
+  chk("T20 여섯이 함께 이어도 하나만 이어진다 · 앞 번호를 아는 쪽만 갈아 끼운다(늦은 쪽 · 처음인 척하는 쪽은 안 된다) · 다시 한 횟수가 남는다",
+    runA.executor === "agent" && first.filter(Boolean).length === 1 && got === won && swap === true && lateSwap === false && reopened === false && (await st.aiRunAgentRun(runA.id)) === R19 + 7 && now19.retries === 1, JSON.stringify({ first, won, got, swap, lateSwap, reopened, now19 }));
+  const back = await st.aiRunOfAgentRun(R19 + 7), runB = await handle(); let twin = null; try { await st.setAiRunAgentRun(runB.id, R19 + 7, null); } catch (e) { twin = e.code; }
+  chk("T20b 실행 번호로 손잡이를 찾는다 · 갈아 끼운 앞 번호 · 없는 번호 · 이상한 번호는 null · 두 손잡이가 한 실행을 가리키지 못한다 · 행 읽기(COLS)엔 그 칸이 없다",
+    back?.id === runA.id && (await st.aiRunOfAgentRun(won)) === null && (await st.aiRunOfAgentRun(R19 + 9)) === null && (await st.aiRunOfAgentRun(0)) === null && (await st.aiRunOfAgentRun(NaN)) === null && twin === "23505" && !Object.keys(now19).includes("agent_run"), JSON.stringify({ back: back?.id, twin }));
+  const openIds = async () => (await st.openJobRuns()).filter((r) => r.app_id === APP).map((r) => r.id), open19 = await openIds();
+  await st.finishAiRun(runB.id, { status: "canceled", result: null, error: "취소" });
+  chk("T20c 정비가 도는 손잡이를 본다 · 끝난 손잡이는 보지 않고 새 번호도 잇지 않는다", open19.includes(runA.id) && open19.includes(runB.id) && !(await openIds()).includes(runB.id) && (await st.setAiRunAgentRun(runB.id, R19 + 5, null)) === false && (await st.aiRunAgentRun(runB.id)) === null, JSON.stringify(open19));
+  await itemsPool.query(`ALTER TABLE org_app_ai_run RENAME COLUMN agent_run TO agent_run_gone`);
+  let roll19; try { roll19 = [await st.aiRunAgentRun(runA.id), await st.aiRunOfAgentRun(R19 + 7), (await st.getAiRun(runA.id))?.id, (await st.listAiRuns({ appId: APP, requester: `${REQ}b`, status: null, limit: 5 })).length > 0, await st.setAiRunAgentRun(runA.id, R19 + 6, R19 + 7).catch((e) => e.code)]; } finally { await itemsPool.query(`ALTER TABLE org_app_ai_run RENAME COLUMN agent_run_gone TO agent_run`); }
+  chk("T20d 칸이 아직 없는 롤 창 — 읽기는 null 로 돌고(보기 · 목록은 그대로) 잇기만 42703(접수가 503 «배포 중» 으로 바꾼다)", JSON.stringify(roll19) === JSON.stringify([null, null, runA.id, true, "42703"]), JSON.stringify(roll19));
 
   // ── T17 이어받기 줄(#5101) — 이어받은 실행만 넷을 적는다 · 따로 읽는다(COLS 밖) · 한 질문(root)의 이어받기를 갈래까지 센다 ──
   const q0 = await st.insertAiRun(base({ prompt: "처음 질문" }));

@@ -47,9 +47,10 @@ const aiRunInput = {
     "(앱 화면에서 시작한 대화는 앱 화면에서, 앱 서버가 시작한 대화는 앱 서버에서)만. 실행 계정 · 작업 종류 · 작업 폴더 · 작업 이름 · system 은 앞 실행 것" +
     "(schema 는 안 주면 앞 실행 것 · model · effort 는 바꿀 수 있다 — 안 주면 앞 실행 것). 한 질문(처음 실행)당 상한 max_resumes(app_ai_limits · 갈래 포함) — 넘으면 409 resume_limit"),
   agent_key: z.string().max(40).optional().describe(
-    "에이전트 실행(#5827) — 이 실행을 그 에이전트(에이전트 기록의 key)의 실행으로 돌린다. 지시 · 도구 상한 · 리듬은 그 에이전트의 설정(「에이전트」 화면)에서 읽는다 — 앱 판을 올리지 않고 바뀐다. " +
-    "그 에이전트를 돌리는 앱(에이전트의 app_id)의 화면 · 서버에서만 보낸다(그 밖의 앱은 403 not_this_app · 사람이 이 도구로 곧장 보내면 403). 늘 워크스페이스 API 키 · 사람 홈 없는 자리 · 라이블리 MCP 만. 이어받기 · project_id 와 함께 쓰지 못한다"),
-  routine: z.string().max(40).optional().describe("agent_key 와 함께 — 그 에이전트의 리듬 key(그 리듬의 할 일로 돈다 · 없는 리듬은 404)"),
+    "등록 에이전트에게 맡긴다 — 그 에이전트(「에이전트」 화면의 key)가 제 신원 · 도구 · 모델 · 계정 · 작업 폴더로 prompt 의 부탁을 한다. 그 설정은 화면에서 바꾸고 앱 판을 올리지 않는다. " +
+    "책임자가 «부를 수 있는 앱» 에 넣은 앱의 화면 · 서버에서만 보내고, 부탁한 사람도 그 에이전트에게 맡길 수 있어야 한다 — 아니면 이 실행이 까닭과 함께 실패로 끝난다(사람이 이 도구로 곧장 보내면 403). " +
+    "에이전트는 되물을 수 없으니 필요한 것을 prompt 에 다 적는다. job · model · effort · timeout_min · project_id · files · resume_run_id 와 함께 쓰지 못한다(400)"),
+  routine: z.string().max(40).optional().describe("agent_key 와 함께 — 그 에이전트의 업무 key(그 업무의 할 일로 돈다 · 없는 업무는 400)"),
   reason: z.string().optional().describe(`이어받는 까닭 — 실행 기록(resume.reason)에 남는 짧은 이름표(선택 · 안 주면 null — 사유 원문은 그 실행의 prompt). AI 에게는 prompt 가 간다. ${softCapHint(SOFT_CAPS.app_ai_run!.reason!)}`),
 };
 const AI_RUN_KEYS = Object.keys(aiRunInput);
