@@ -418,14 +418,13 @@ async function startedJob(w: World, who = "alice", app = "memo"): Promise<{ id: 
   return { id, boot: l.boot, sid: w.rows.get(id)!.session_id! };
 }
 
-await t("X0 배차 — 워크스페이스 상한만큼 띄우고(세션 id job-…) 나머지는 기다린다", async () => {
-  const w = world();
-  w.usable.add("alice:memo"); w.usable.add("bob:memo"); w.usable.add("carol:memo");
-  for (const who of ["alice", "bob", "carol"]) await submitAgentJob({ prompt: "일" }, appUser(who, "memo"), w.deps, UI);
+await t("X0 배차 — 기본 상한(동시 5 · 한 사람당 2)만큼 띄우고(세션 id job-…) 나머지는 기다린다", async () => {
+  const w = world(), order = ["alice", "alice", "alice", "bob", "carol", "dave", "erin"];
+  for (const who of order) { w.usable.add(`${who}:memo`); await submitAgentJob({ prompt: "일" }, appUser(who, "memo"), w.deps, UI); }
   await w.drain(0);
-  assert.deepEqual(w.launched.map((x) => x.id), [1, 2]);
+  assert.deepEqual(w.launched.map((x) => x.id), [1, 2, 4, 5, 6], "alice 의 셋째는 한 사람당 2 에, erin 은 동시 5 에 걸린다");
   assert.match(w.rows.get(1)!.session_id!, /^job-1-[0-9a-f]{8}$/);
-  assert.equal(w.rows.get(3)!.status, "queued");
+  assert.deepEqual([w.rows.get(3)!.status, w.rows.get(7)!.status], ["queued", "queued"]);
 });
 
 await t("B1 부트 — 비밀 틀림 401 · 두 번째 부트 401(부트 비밀은 쓰면 지운다) · 끝난 작업의 부트 401 · 없는 작업 401", async () => {
