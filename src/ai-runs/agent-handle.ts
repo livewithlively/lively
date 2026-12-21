@@ -85,7 +85,8 @@ export async function syncAgentRun(run: AiRunRow, d: AgentHandleDeps, o: { cance
   if (now.state !== "done") return d.store.finishAiRun(run.id, { status: now.state, result: text ? result : null, error: now.error ?? (now.state === "canceled" ? "취소했습니다" : "에이전트가 끝내지 못했습니다"), ...tokens });
   const judged = judgeOutput(text, run.schema);
   if (judged.ok) return d.store.finishAiRun(run.id, { status: "done", result: { ...result, ...(judged.json !== undefined ? { json: judged.json } : {}) }, error: null, ...tokens });
-  if (o.cancelled) return d.store.finishAiRun(run.id, { status: "canceled", result, error: "취소했습니다", ...tokens });
+  //  취소는 다른 프로세스가 받았을 수도 있다 — 코어에 적힌 것도 본다.
+  if (o.cancelled || now.cancelRequested) return d.store.finishAiRun(run.id, { status: "canceled", result, error: "취소했습니다", ...tokens });
   if (run.schema && run.retries === 0) {
     const again = await d.agentWork.again(ref, { eventId: `app-run:${run.id}:again`, text: retryInstruction(judged.errors, run.schema), context: [{ who: "앞 답", standing: "self", text }] }).catch((e) => { logger.warn({ run: run.id, err: (e as Error)?.message }, "[ai-run] 형식에 맞게 다시 맡기지 못했다"); return null; });
     const next = again && "runId" in again && again.runId ? numOf(again.runId) : NaN;
