@@ -45,7 +45,7 @@ await t("S4 세션 — 일하는 중 · 사람을 기다림 · 쉼 · AI 가 끝
 const mixed = () => world({
   replies: { app_ai_runs: { runs: [{ id: 5, status: "done", started_at: "2026-12-21T03:00:00Z", prompt_preview: "끝난 것" }, { id: 6, status: "running", started_at: "2026-12-21T02:00:00Z", label: "도는 것" }] }, agent_job_list: { jobs: [{ id: 8, status: "running" }, { id: 9, status: "running", label: "직접 보낸 것", started_at: "2026-12-21T00:30:00Z" }] },
     delegate_list: { tasks: [{ id: 7, status: "queued", prompt: "\n  빌드\n자세히", result: { 비밀: 1 } }] }, app_jobs: () => { throw new HttpError(403, "권한 없음"); } },
-  sessions: [S(), S({ id: "box-a-2", agentState: "busy", created: Date.parse("2026-12-21T04:00:00Z") })], conversations: [conv()], ofRuns: [8],
+  sessions: [S(), S({ id: "box-a-2", agentState: "busy", created: Date.parse("2026-12-21T04:00:00Z") / 1000 })], conversations: [conv()], ofRuns: [8],
 });
 await t("L1·L3·L4 열린 것만 — 시작 전이 앞, 그다음 새것부터 · 다른 길이 띄운 작업은 두 번 나오지 않는다", async () => {
   const r = await listRuns({ open: true, limit: 20 }, mixed().d); assert.deepEqual(r.runs.map((x) => x.ref), ["node:7", "session:box-a-2", "ai:6", "conversation:r3", "job:9"]); assert.equal(r.runs[0]!.title, "빌드");
