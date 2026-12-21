@@ -89,45 +89,99 @@ export function defaultProfileSeedDeps(): ProfileSeedDeps {
 }
 
 const inflight = new Map<string, Promise<boolean>>();
-const lastFailed = new Map<string, number>();   // profileDir → 마지막 실패 시각(백오프)
+const lastFailed = new Map<string, number>();   // 설정 dir → 마지막 실패 시각(백오프)
+
+/** 한 하네스의 설정 dir 에 배선을 보장하는 데 드는 것 — 어느 파일을 보고(file · wired), 설치기를 무엇으로 겨냥하나(args · env). */
+interface SeedTarget {
+  /** 사람이 읽는 이름(로그). */
+  what: string;
+  /** 배선 여부를 읽는 파일(그 dir 안). */
+  file: string;
+  /** 그 파일 본문에 배선이 있나 — 순수. */
+  wired: (text: string | null) => boolean;
+  /** 키트 CLI 인자(`install …`). */
+  args: string[];
+  /** 설치기가 그 dir 을 겨냥하게 하는 env. */
+  env: NodeJS.ProcessEnv;
+}
 
 /**
- * 이 프로필 dir 에 키트 배선이 있음을 보장한다(멱등·best-effort). 돌려주는 값은 «지금 배선돼 있나».
- *  호출자는 CLAUDE_CONFIG_DIR 을 주입하기로 **이미 정한 뒤**에, 세션(판)을 띄우기 전에 부른다 — 첫 턴부터 훅이 돌아야 한다.
+ * 이 설정 dir 에 키트 배선이 있음을 보장한다(멱등·best-effort). 돌려주는 값은 «지금 배선돼 있나».
  *  절대 던지지 않고, 상한(deps.timeoutMs) 을 넘겨 기다리지도 않는다 — run 이 어떻게 매달리든 세션 생성은 그 안에 풀린다.
  */
-export async function ensureProfileKitWired(profileDir: string, deps: ProfileSeedDeps = defaultProfileSeedDeps()): Promise<boolean> {
-  const settings = path.join(profileDir, "settings.json");
-  const read = (): Promise<string | null> => fsp.readFile(settings, "utf8").catch(() => null);
-  if (profileHooksWired(await read())) return true;           // 빠른 경로 — 이미 심겨 있다(대부분의 세션)
+async function ensureWired(dir: string, t: SeedTarget, deps: ProfileSeedDeps): Promise<boolean> {
+  const read = (): Promise<string | null> => fsp.readFile(path.join(dir, t.file), "utf8").catch(() => null);
+  if (t.wired(await read())) return true;           // 빠른 경로 — 이미 심겨 있다(대부분의 세션)
   const retryAfter = deps.retryAfterMs ?? RETRY_AFTER_MS;
-  const failedAt = lastFailed.get(profileDir);
+  const failedAt = lastFailed.get(dir);
   if (failedAt !== undefined && Date.now() - failedAt < retryAfter) return false;   // 방금 실패했다 — 매 세션마다 상한까지 기다리지 않는다
-  let p = inflight.get(profileDir);
+  let p = inflight.get(dir);
   if (!p) {
     p = (async (): Promise<boolean> => {
       try { await fsp.access(deps.cli); }
-      catch { logger.warn({ profileDir, cli: deps.cli }, "프로필 키트 배선 건너뜀 — 이 호스트에 키트 CLI 가 없다(키트 미설치)"); return false; }
-      logger.info({ profileDir }, "프로필 키트 배선 시작 — 빈 CLAUDE_CONFIG_DIR 에 훅·MCP 를 심는다");
-      // CLI 는 CLAUDE_CONFIG_DIR 을 그대로 겨냥한다(kit/cli/lively.mjs claudeConfigDir). 브라우저는 절대 띄우지 않는다.
-      const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: profileDir, LIVELY_NO_BROWSER: "1" };
+      catch { logger.warn({ dir, cli: deps.cli }, `${t.what} 키트 배선 건너뜀 — 이 호스트에 키트 CLI 가 없다(키트 미설치)`); return false; }
+      logger.info({ dir }, `${t.what} 키트 배선 시작 — 빈 설정 폴더에 훅·MCP 를 심는다`);
+      // 브라우저는 절대 띄우지 않는다.
+      const env: NodeJS.ProcessEnv = { ...process.env, ...t.env, LIVELY_NO_BROWSER: "1" };
       const timeoutMs = deps.timeoutMs ?? SEED_TIMEOUT_MS;
       //  run 자체의 상한 위에 한 겹 더 — run 이 상한을 안 지키는 구현이어도 세션 생성이 매달리지 않는다(약간의 여유를 준다).
       let guard: ReturnType<typeof setTimeout> | undefined;
       const wall = new Promise<never>((_, reject) => { guard = setTimeout(() => reject(new Error(`설치기가 ${timeoutMs}ms 상한을 넘겼다`)), timeoutMs + 2_000); });
-      try { await Promise.race([deps.run(process.execPath, [deps.cli, "install", "--harness", "claude"], env, timeoutMs), wall]); }
+      try { await Promise.race([deps.run(process.execPath, [deps.cli, ...t.args], env, timeoutMs), wall]); }
       catch (e) {
-        lastFailed.set(profileDir, Date.now());
-        logger.warn({ profileDir, err: (e as Error)?.message || String(e), retryAfterMs: retryAfter }, "프로필 키트 배선 실패 — 세션은 그대로 뜨고, 잠시 뒤 세션 생성이 다시 시도한다");
+        lastFailed.set(dir, Date.now());
+        logger.warn({ dir, err: (e as Error)?.message || String(e), retryAfterMs: retryAfter }, `${t.what} 키트 배선 실패 — 세션은 그대로 뜨고, 잠시 뒤 세션 생성이 다시 시도한다`);
         return false;
       } finally { clearTimeout(guard); }
-      const ok = profileHooksWired(await read());
-      if (ok) { lastFailed.delete(profileDir); logger.info({ profileDir }, "프로필 키트 배선 완료(settings.json 훅 + lively MCP)"); }
-      else { lastFailed.set(profileDir, Date.now()); logger.warn({ profileDir }, "프로필 키트 배선을 돌렸는데 settings.json 에 훅이 없다 — 설치기 출력을 확인하라"); }
+      const ok = t.wired(await read());
+      if (ok) { lastFailed.delete(dir); logger.info({ dir }, `${t.what} 키트 배선 완료(${t.file})`); }
+      else { lastFailed.set(dir, Date.now()); logger.warn({ dir }, `${t.what} 키트 배선을 돌렸는데 ${t.file} 에 배선이 없다 — 설치기 출력을 확인하라`); }
       return ok;
     })();
-    inflight.set(profileDir, p);
-    p.finally(() => inflight.delete(profileDir)).catch(() => { /* 위에서 다 잡는다 — unhandled 방지 */ });
+    inflight.set(dir, p);
+    p.finally(() => inflight.delete(dir)).catch(() => { /* 위에서 다 잡는다 — unhandled 방지 */ });
   }
   return p;
+}
+
+/**
+ * 이 프로필 dir 에 키트 배선이 있음을 보장한다(멱등·best-effort). 돌려주는 값은 «지금 배선돼 있나».
+ *  호출자는 CLAUDE_CONFIG_DIR 을 주입하기로 **이미 정한 뒤**에, 세션(판)을 띄우기 전에 부른다 — 첫 턴부터 훅이 돌아야 한다.
+ */
+export function ensureProfileKitWired(profileDir: string, deps: ProfileSeedDeps = defaultProfileSeedDeps()): Promise<boolean> {
+  // CLI 는 CLAUDE_CONFIG_DIR 을 그대로 겨냥한다(kit/cli/lively.mjs claudeConfigDir).
+  return ensureWired(profileDir, {
+    what: "프로필", file: "settings.json", wired: profileHooksWired,
+    args: ["install", "--harness", "claude"], env: { CLAUDE_CONFIG_DIR: profileDir },
+  }, deps);
+}
+
+// ── 구성원별 CODEX_HOME 의 배선 보장 (#6053) ───────────────────────────────────────────────
+//  ── 무엇이 고장나 있었나(2026-12-21 실측 — 노드 laibeulliui-macmini · 멤버 wonjoon-jang) ──
+//  여럿이 쓰는 컴퓨터에서 세션은 구성원별 CODEX_HOME 으로 뜬다(#6355 — node/member-ai.ts). prepareMemberHomes 는 그 폴더에
+//  `cli_auth_credentials_store = "file"` 한 줄짜리 config.toml 만 만든다. codex 는 CODEX_HOME 이 있으면 그 폴더만 읽으므로,
+//  그 구성원의 **모든** codex 세션이 라이블리 MCP · 훅 · 조직 지침(AGENTS.md) 없이 떴다(`codex mcp list` = «No MCP servers configured
+//  yet» · 구성원 홈 config.toml 416B 에 mcp_servers · hooks 0). 위 claude 쪽(#4135)과 같은 구멍이고 같은 방법으로 막는다.
+//  ⚠ 설치기가 CODEX_HOME 을 겨냥하는 것은 번들의 user-install.mjs(codexHomeDir)다 — 그 전 번들은 늘 <HOME>/.codex 에만 썼다.
+//   그런 번들로 돌면 이 폴더엔 배선이 안 생기고, 아래 판정(결과물)이 «없다» 로 남아 백오프 뒤 다시 시도한다.
+//  ⚠ `--only` — codex 만 잇는다. 이 호출의 env 엔 구성원의 CLAUDE_CONFIG_DIR 이 없어서, 안 붙이면 이 컴퓨터 기본 claude 설정까지 다시 쓴다.
+
+/**
+ * config.toml 본문에 라이블리 배선이 있나 — 순수. 신호는 `[mcp_servers.lively]` 표다(설치기가 심는 관리 블록의 첫 표이고,
+ *  사람이 같은 이름의 표를 손으로 둔 폴더는 설치기가 «충돌» 로 건너뛴다 — 그 폴더를 매 세션마다 다시 두드리지 않게 그것도 «있다» 로 본다).
+ */
+export function codexHomeWired(configToml: string | null | undefined): boolean {
+  return !!configToml && /^[ \t]*\[mcp_servers\.lively\][ \t]*(?:#.*)?\r?$/m.test(configToml);
+}
+
+/**
+ * 이 CODEX_HOME 에 키트 배선이 있음을 보장한다(멱등·best-effort). 돌려주는 값은 «지금 배선돼 있나».
+ *  호출자는 CODEX_HOME 을 주입하기로 **이미 정한 뒤**에, 세션(판)을 띄우기 전에 부른다(훅 신뢰 조회 ensureCodexHooksTrusted 보다도 앞이다 —
+ *  신뢰할 훅이 config.toml 에 먼저 있어야 한다).
+ */
+export function ensureCodexHomeKitWired(codexHome: string, deps: ProfileSeedDeps = defaultProfileSeedDeps()): Promise<boolean> {
+  return ensureWired(codexHome, {
+    what: "구성원 codex 홈", file: "config.toml", wired: codexHomeWired,
+    args: ["install", "--harness", "codex", "--only"], env: { CODEX_HOME: codexHome },
+  }, deps);
 }

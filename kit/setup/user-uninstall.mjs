@@ -36,7 +36,19 @@ const fetch = (...args) => hostEffects.fetch(...args);
 
 const HOME = process.env.LIVELY_HOME || homedir();
 const LIVELY = join(HOME, ".lively");
-const CODEX = join(HOME, ".codex");
+// codex 설정 디렉터리 — 설치기(user-install.mjs)와 **같은 계산**이어야 한다(정본 harness-registry.codexHomeDir · #6053).
+//  CODEX_HOME 으로 깐 배선을 <HOME>/.codex 에서 찾으면 그 폴더의 관리 블록이 남는다(설치 · 제거 비대칭).
+function codexHomeDir(home, env = process.env) {
+  const ch = String(env.CODEX_HOME || "").trim();
+  if (!ch) return join(home, ".codex");
+  if (!env.LIVELY_HOME) return ch;
+  const norm = (p) => { const s = String(p || "").replace(/[\\/]+/g, "/").replace(/\/+$/, ""); return process.platform === "win32" ? s.toLowerCase() : s; };
+  const c = norm(ch), r = norm(env.LIVELY_HOME);
+  return (c === r || c.startsWith(r + "/")) ? ch : join(home, ".codex");
+}
+const CODEX = codexHomeDir(HOME);
+// 백업 자리도 설치기와 같다 — 기본 홈은 ~/.lively/backups, 구성원별 홈이면 그 홈 안(이름이 같은 백업이 서로 덮이지 않게).
+const CODEX_BACKUPS = CODEX === join(HOME, ".codex") ? join(LIVELY, "backups") : join(CODEX, ".lively-backups");
 // opencode(XDG — 설치기와 같은 계산·LIVELY_HOME 격리 우선) · antigravity(~/.gemini — env 오버라이드 없음, #1689).
 const OPENCODE = join(process.env.LIVELY_HOME ? join(HOME, ".config") : (process.env.XDG_CONFIG_HOME || join(HOME, ".config")), "opencode");
 const GEMINI = join(HOME, ".gemini");
@@ -102,8 +114,8 @@ function stripSentinel(text, begin, end) {
   return { text: next, had: true };
 }
 
-const backup = (src, name) => {
-  try { mkdirSync(join(LIVELY, "backups"), { recursive: true }); copyFileSync(src, join(LIVELY, "backups", name)); return true; }
+const backup = (src, name, dir = join(LIVELY, "backups")) => {
+  try { mkdirSync(dir, { recursive: true }); copyFileSync(src, join(dir, name)); return true; }
   catch { try { copyFileSync(src, src + ".uninstall.bak"); return true; } catch { return false; } }
 };
 
@@ -260,7 +272,7 @@ function uninstallCodexConfig() {
     log("  ⚠️ ~/.codex/config.toml — 블록 제거 후 lively 잔재 — 무수정(수동 확인 필요)"); return;
   }
   if (DRY) { log(`  [dry-run] ~/.codex/config.toml — lively-managed 블록 제거 예정${user.trim() ? " · 사용자 키 보존" : " · 빈 파일이라 파일 삭제 예정"}`); return; }
-  backup(cp, "config.toml.codex.uninstall.bak");
+  backup(cp, "config.toml.codex.uninstall.bak", CODEX_BACKUPS);
   if (user.trim()) {
     writeFileSync(cp, user);
     log("  ✓ ~/.codex/config.toml — lively-managed 블록 제거(사용자 키 보존, 백업됨)");
@@ -281,7 +293,7 @@ function uninstallCodexAgents() {
   const ei = cur.indexOf(AG_END, bi);
   const user = (cur.slice(0, bi) + (ei === -1 ? "" : cur.slice(ei + AG_END.length))).replace(/\n{3,}/g, "\n\n").trim();
   if (DRY) { log(`  [dry-run] ~/.codex/AGENTS.md — lively 블록 제거 ${user ? "(사용자 내용 보존)" : "(파일 비면 제거)"}`); return; }
-  backup(ap, "codex-AGENTS.md.uninstall.bak");
+  backup(ap, "codex-AGENTS.md.uninstall.bak", CODEX_BACKUPS);
   if (user) { writeFileSync(ap, user + "\n"); log("  ✓ ~/.codex/AGENTS.md — lively 블록 제거(사용자 내용 보존, 백업됨)"); }
   else { rmSync(ap, { force: true }); log("  ✓ ~/.codex/AGENTS.md 제거(lively 전용이었음, 백업됨)"); }
 }

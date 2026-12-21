@@ -2352,6 +2352,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
         writeVis: st.write_vis ?? undefined, restrictRead: !!st.restrict_read,
         appId: st.app_id || undefined,
         ...nodePlan,   // #3870 — resume | resumePick | 새 대화(빈 객체). 판정은 resume-plan.ts(엣지 표 시험).
+        // #6053 — codex 대화를 이어 열 때, 그 기록이 그 컴퓨터의 기본 codex 홈에만 있으면 구성원 홈으로 가져오게 한다
+        //  (CreateInput.resumeRollout 머리말). 경로를 모르면 빈 글자 — 노드가 대화 id 로 찾는다. 이 필드를 모르는 옛 노드 번들은 무시한다(종전 동작).
+        ...(nodePlan.resume && (st.harness || "claude") === "codex" ? { resumeRollout: st.transcript_path || "" } : {}),
       };
       const owner = st.owner;
       // #1541 hostProfile — 원 소유자 기준(생성 때와 같은 판정). 조회 실패 = false(주입 유지).
