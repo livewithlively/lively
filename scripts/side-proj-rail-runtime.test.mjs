@@ -28,6 +28,10 @@
 //  V4  머리에 손을 얹음 — 점은 물러나고 압정이 점 칸으로, ＋ 가 압정 칸으로, [→] 가 그 앞 칸으로 · 이름은 [→] 앞에서 끝난다
 //  V5  키보드 — 줄 안에 초점이 있으면 손을 얹은 것과 같다(압정 · ⋯ 가 Tab 으로 닿는 자리에 선다)
 //  V6  단추가 없는 머리(프로젝트 없음)에 손을 얹어도 점은 그대로다(내줄 자리가 없다)
+//  F1  남의 세션 줄에 손을 얹어도 얼굴이 제 칸에 그대로 선다(얼굴 칸은 점 · 압정 칸과 겹치지 않는다)
+//  T1  터치 화면 — 더보기(⋯)는 손 없이 압정 칸에 선다(내 세션 · 남의 세션 줄)
+//  T2  터치 화면 — 고정한 줄은 압정이 점 칸으로 오고 점은 물러난다 · **지금 연 줄(.on)** 도 점이 압정 위에 겹치지 않는다
+//  T3  터치 화면 — 고정 안 한 줄은 압정을 띄우지 않고 점이 제 칸에 그대로다
 //  S1  세션별 축은 종전 그대로 — 「고정」 카드 줄만 고정 칸을 쓰고, 그 자리는 #5577 과 같다 · 머리 점 부품(.v2-pg-st)이 없다 ·
 //      날짜 카드 줄은 ✓ · 휴지통 단추를 그대로 든다
 //  W1  배선 — 묶는 축이 실제로 켜지고 카드 · 줄이 화면까지 간다(«아무것도 안 그리는 페이지» 에서 초록이 되지 않게)
@@ -56,15 +60,21 @@ const bundle = execFileSync(ESBUILD, [SRC, "--bundle", "--format=iife", "--globa
   { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 //  마우스 화면으로 못박는다 — 헤드리스 크롬은 면마다 (hover: none) 이 갈린다(side-row-done-trash-runtime 머리말).
 //   70ms 뒤에 서는 전환 · 굵은 포인터 규칙도 끈다 — 여기서 보는 것은 마우스 화면의 자리이지 시간이 아니다.
-const CSS = ["01-base.css", "40-v2.css", "47-v2-rail.css"].map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n")
+const RAW = ["01-base.css", "40-v2.css", "47-v2-rail.css"].map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n");
+const CSS = RAW
   .replace(/@media \(hover: none\)/g, "@media not all")
   .replace(/@media \(hover: hover\) and \(pointer: fine\)/g, "@media not all")
   .replace(/@media \(pointer: coarse\)[^{]*/g, "@media not all ");
 //  손을 얹은 모양 — 헤드리스 dump 로는 :hover 를 못 만든다. 같은 스타일시트에서 :hover 를 클래스(.h)로 바꾼 사본을 뒤에 얹고,
 //   실제로 그려진 줄 · 머리에 .h 를 달아 잰다.
 const HCSS = CSS.replace(/:hover/g, ".h");
+//  터치 화면(T1~T3) — (hover: none) 규칙을 켜고 마우스 전용 · 굵은 포인터 규칙은 끈 사본. 손 얹기 사본은 쓰지 않는다.
+const TCSS = RAW
+  .replace(/@media \(hover: none\)/g, "@media all")
+  .replace(/@media \(hover: hover\) and \(pointer: fine\)/g, "@media not all")
+  .replace(/@media \(pointer: coarse\)[^{]*/g, "@media not all ");
 
-const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><style>${CSS.replace(/<\/style/gi, "<\\/style")}
+const pageFor = (MODE, CSS, HCSS) => `<!doctype html><html data-theme="light"><meta charset="utf-8"><style>${CSS.replace(/<\/style/gi, "<\\/style")}
   html,body{margin:0} #v2-root{display:block} .v2-side{width:300px;height:1600px}
 </style><style>${HCSS.replace(/<\/style/gi, "<\\/style")}</style>
 <div id="v2-root"><nav class="v2-side stu-side"><div class="stu-panel"><div class="stu-panel-tree" id="host"></div></div></nav></div>
@@ -73,6 +83,7 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
 <script>${bundle.replace(/<\/script/gi, "<\\/script")}</script>
 <script>
 (async function(){
+  const MODE = '${MODE}';
   const R = {};
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
@@ -86,7 +97,7 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
       status: null, group: DAY, rank: 9, at: t-- }, o || {});
     const pin = (id, pid, o) => row(id, pid, Object.assign({ pinned: true, group: PIN }, o || {}));
     const rows = [
-      pin('pa1', 1, { status: ST.busy }), pin('pa2', 1, { status: ST.done }), pin('pa3', 1),
+      pin('pa1', 1, { status: ST.busy, active: MODE === 'touch' }), pin('pa2', 1, { status: ST.done }), pin('pa3', 1),
       row('q1', 2, { status: ST.busy, title: 'ROW-q1-WITH-A-VERY-LONG-TITLE-THAT-MUST-ELLIPSIZE-0123456789' }), row('q2', 2, { status: ST.done }), row('q3', 2),
       row('qo', 2, { status: ST.waiting, owner: { id: 'someone', name: 'Someone' } }),
       row('r1', 3, { status: ST.busy }),
@@ -136,9 +147,11 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
     R.opened = ['p:3', 'p:5', 'p:0:normal'].map((a) => !!card(a) && card(a).classList.contains('open'));
     R.rows = {}; for (const id of ['pa1', 'pa2', 'pa3', 'q1', 'q2', 'q3', 'qo', 'r1', 's1', 's2', 't1', 'u1']) R.rows[id] = rowGeo(id);
     R.heads = {}; for (const a of ['pin:p:1', 'p:2', 'p:3', 'p:4', 'p:5', 'p:6', 'p:0:normal']) R.heads[a] = headGeo(a);
+    if (MODE === 'touch') throw 'TOUCH-DONE';   // 터치 화면은 가만히 둔 자리만 잰다(손 얹기 · 클릭 시나리오는 마우스 판의 몫)
 
     //  V1 · V2 — 줄에 손을 얹는다
-    R.hov = { pa1: await hovered(rowEl('pa1'), () => rowGeo('pa1')), q1: await hovered(rowEl('q1'), () => rowGeo('q1')), pa3: await hovered(rowEl('pa3'), () => rowGeo('pa3')) };
+    R.hov = { pa1: await hovered(rowEl('pa1'), () => rowGeo('pa1')), q1: await hovered(rowEl('q1'), () => rowGeo('q1')), pa3: await hovered(rowEl('pa3'), () => rowGeo('pa3')),
+      qo: await hovered(rowEl('qo'), () => rowGeo('qo')) };
     //  V3 — ⋯ 메뉴
     { const sm = rowEl('q1') && rowEl('q1').querySelector('.v2-app-inst-more summary');
       if (sm) { sm.click(); await sleep(20); R.menu = Array.from(rowEl('q1').querySelectorAll('.v2-app-inst-menu button')).map((b) => b.textContent);
@@ -155,17 +168,22 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
         const tb = card('p:3').querySelector('.v2-pg-t'); tb.click(); await sleep(60); R.pinnedClosed = headGeo('p:3');
         const tb2 = card('p:3').querySelector('.v2-pg-t'); tb2.click(); await sleep(60);
         const pb2 = card('p:3').querySelector('.v2-pinb'); if (pb2) { pb2.click(); await sleep(60); } } }
-  } catch (e) { R.error = String((e && e.stack) || e).slice(0, 700); }
+  } catch (e) { if (e !== 'TOUCH-DONE') R.error = String((e && e.stack) || e).slice(0, 700); }
   document.getElementById('out').textContent = 'RESULT' + JSON.stringify(R) + 'ENDRESULT';
 })();
 </script></html>`;
 
-const dom = await dumpDom(chrome, { html: PAGE, prefix: "side-proj-rail-", args: ["--window-size=1200,1700"] });
-const m = /RESULT(\{.*\})ENDRESULT/s.exec(dom.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
-if (!m) { console.error("FAIL  결과 표지를 못 받았다 — 페이지가 끝까지 못 돌았다\n" + dom.slice(-600)); process.exit(1); }
-const R = JSON.parse(m[1]);
-if (R.error) { console.error("FAIL  페이지 예외 — " + R.error); process.exit(1); }
-if (process.env.RAIL_DUMP) console.log(JSON.stringify(R, null, 1));
+async function run(mode, css, hcss) {
+  const dom = await dumpDom(chrome, { html: pageFor(mode, css, hcss), prefix: "side-proj-rail-", args: ["--window-size=1200,1700"] });
+  const m = /RESULT(\{.*\})ENDRESULT/s.exec(dom.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
+  if (!m) { console.error(`FAIL  결과 표지를 못 받았다(${mode}) — 페이지가 끝까지 못 돌았다\n` + dom.slice(-600)); process.exit(1); }
+  const out = JSON.parse(m[1]);
+  if (out.error) { console.error(`FAIL  페이지 예외(${mode}) — ` + out.error); process.exit(1); }
+  if (process.env.RAIL_DUMP) console.log(mode, JSON.stringify(out, null, 1));
+  return out;
+}
+const R = await run("mouse", CSS, HCSS);
+const T = await run("touch", TCSS, "");
 const j = (o) => JSON.stringify(o);
 const near = (a, b, eps = 0.5) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= eps;
 const shown = (g) => !!g && g.d !== "none" && g.v !== "hidden" && g.w > 0;
@@ -252,6 +270,22 @@ check(!!fq && shown(fq.pin) && near(fq.pin.cx, dotX) && shown(fq.more) && near(f
 const lh = R.looseHov;
 check(!!lh && lh.n === 1 && shown(lh.dot) && near(lh.dot.cx, dotX) && !lh.pin && !lh.plus,
   "V6 단추 없는 머리(프로젝트 없음)에 손 — 점이 그대로 같은 자리", j(lh && { dot: lh.dot, pin: lh.pin, plus: lh.plus }));
+
+// F1 — 얼굴 줄 호버
+const hqo = R.hov && R.hov.qo;
+check(!!hqo && shown(hqo.face) && near(hqo.face.cx, qo.face.cx) && hqo.face.r <= hqo.pin.l - 2,
+  "F1 남의 세션 줄에 손 — 얼굴이 제 칸에 그대로(압정 · ⋯ 칸과 안 겹친다)", j(hqo && { face: hqo.face, rest: qo && qo.face && qo.face.cx, pin: hqo.pin }));
+
+// T1~T3 — 터치 화면(가만히 둔 자리)
+const tr = T.rows || {};
+check(["pa1", "pa2", "q1", "q2", "qo"].every((id) => tr[id] && shown(tr[id].more) && near(tr[id].more.cx, pinX)),
+  "T1 터치 — 더보기(⋯)가 손 없이 압정 칸에 선다(내 세션 · 남의 세션 줄)", j(["pa1", "pa2", "q1", "q2", "qo"].map((id) => [id, tr[id] && tr[id].more && tr[id].more.cx])));
+const t1 = tr.pa1, t2 = tr.pa2;
+check(!!t1 && /\bon\b/.test(t1.cls) && !!t2 && !/\bon\b/.test(t2.cls) && [t1, t2].every((g) => shown(g.pin) && near(g.pin.cx, dotX) && g.dot.v === "hidden"),
+  "T2 터치 — 고정한 줄은 압정이 점 칸, 점은 물러난다 · 지금 연 줄(.on)도 점이 압정 위에 겹치지 않는다",
+  j([t1, t2].map((g) => g && { cls: g.cls, pin: g.pin && g.pin.cx, dot: g.dot && [g.dot.cx, g.dot.v] })));
+check(["q1", "q2"].every((id) => tr[id] && !shown(tr[id].pin) && shown(tr[id].dot) && near(tr[id].dot.cx, dotX)),
+  "T3 터치 — 고정 안 한 줄은 압정을 안 띄우고 점이 제 칸에", j(["q1", "q2"].map((id) => [id, tr[id] && tr[id].pin, tr[id] && tr[id].dot && [tr[id].dot.cx, tr[id].dot.v]])));
 
 // S1 — 세션별 축 불변
 const S = R.sAxis || {};
