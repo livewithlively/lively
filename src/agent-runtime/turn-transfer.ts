@@ -24,6 +24,7 @@ export interface Transfer {
   id:string; from:Attempt; to:Attempt; request:MoveRequest; seat:Seat;
   stage:"reserved"|"fenced"|"stopped"|"starting"|"running"|"aborted";
   checkpoint?:Checkpoint; created:number;
+  stopping?:true; releasePending?:true; sourceDone?:true;
 }
 
 // 각 단계의 로그는 중앙 저장소에 남긴다. replace는 행 잠금 안에서 단계와 원래 시도를 비교한다.
@@ -34,6 +35,7 @@ export interface TransferJournal {
   replace(previous:Transfer, next:Transfer):Promise<boolean>;
   // 시작 여부가 불분명할 때는 재예약하지 않는다. 확실히 멈춘 경우에만 같은 기기와 시도로 갱신한다.
   renew?(previous:Transfer, seat:Seat):Promise<boolean>;
+  released?(m:Transfer):Promise<void>;
 }
 
 export interface TransferHost {
@@ -45,6 +47,7 @@ export interface TransferHost {
   // 목적지에서 시도 번호로 멱등 처리한다. 예약이 만료되면 아직 시작하지 않은 시도는 거절한다.
   reserve(to:Attempt,need:MoveRequest):Promise<Seat|null>;
   valid(seat:Seat):Promise<boolean>;
+  // 같은 예약의 반납은 멱등이다. 반납이 확정된 예약으로 늦게 들어오는 기동은 거절한다.
   release(seat:Seat):Promise<void>;
   // 턴이 끝나지 않았거나 중앙 저장이 끝나지 않았으면 null. 짧은 인수인계 문구는 허용하지 않는다.
   checkpoint(from:Attempt):Promise<Checkpoint|null>;
@@ -114,20 +117,48 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
       const m=await journal.load(id);
       if (!m) return "absent";
       const change=(stage:Transfer["stage"],checkpoint=m.checkpoint) => journal.replace(m,{...m,stage,...(checkpoint?{checkpoint}:{})});
-      const abort=async () => {
-        if (m.stage==="starting" && await host.stop(m.to)!=="gone") return "waiting-stop";
-        if (!await change("aborted")) return "conflict";
-        await host.release(m.seat);
+      const release=async (record:Transfer) => {
+        if (record.releasePending) {
+          try { await host.release(record.seat); await journal.released?.(record); }
+          catch { return "waiting-release"; }
+        }
         return "aborted";
       };
+      const abort=async () => {
+        // 취소 표시가 먼저 확정되어야 늦은 시작 응답이 running으로 되살릴 수 없다.
+        let previous=m;
+        if (m.stage==="starting") {
+          if (!m.stopping) {
+            previous={...m,stopping:true};
+            if (!await journal.replace(m,previous)) return "conflict";
+          }
+          if (await host.stop(m.to)!=="gone") return "waiting-stop";
+        }
+        const cancelled:Transfer={...previous,stage:"aborted",releasePending:true};
+        if (!await journal.replace(previous,cancelled)) return "conflict";
+        return release(cancelled);
+      };
       const accept=async () => {
+        const latest=await journal.load(m.id);
+        if (!latest) return "waiting-start";
+        if (latest.stopping || latest.stage==="aborted") {
+          // 기동 호출이 진행되는 동안 다른 작업자가 이미 취소를 마쳤을 수 있다.
+          return await host.stop(m.to)==="gone" ? "conflict" : "waiting-stop";
+        }
+        if (latest.stage==="running") return "running";
         const now=await host.current(m.from);
         if (now==="unknown") return "waiting";
         if (now==="cancelled" || !await host.allowed(m.from,m.to,m.request)) return abort();
-        return await change("running")?"running":"conflict";
+        if (await change("running")) return "running";
+        const live=await journal.load(m.id);
+        if (live?.stopping || live?.stage==="aborted") {
+          if (await host.stop(m.to)!=="gone") return "waiting-stop";
+        }
+        return "conflict";
       };
       if (m.stage==="running") return "running";
-      if (m.stage==="aborted") { await host.release(m.seat);return "aborted"; }
+      if (m.stage==="aborted") return release(m);
+      if (m.stopping) return abort();
       const state=await host.current(m.from);
       if (state==="unknown") return "waiting";
       if (m.stage==="reserved") {
@@ -173,8 +204,18 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
         if (!await change("starting")) return "conflict";
         continue;
       }
+      // status/valid를 기다리는 사이 다른 작업자가 취소했을 수 있다.
+      const beforeStart=await host.current(m.from);
+      if (beforeStart==="unknown") return "waiting";
+      const live=await journal.load(id);
+      if (!live || live.stopping || live.stage!=="starting" || !isDeepStrictEqual(live.seat,m.seat)) return "conflict";
+      if (beforeStart==="cancelled") return abort();
       const started=await host.start(m,m.checkpoint);
-      if (started!=="running") return started==="refused"?"waiting-destination":"waiting-start";
+      if (started!=="running") {
+        const latest=await journal.load(id);
+        if (latest?.stopping || latest?.stage==="aborted") return await host.stop(m.to)==="gone" ? "conflict" : "waiting-stop";
+        return started==="refused"?"waiting-destination":"waiting-start";
+      }
       return accept();
     }
     return "waiting";

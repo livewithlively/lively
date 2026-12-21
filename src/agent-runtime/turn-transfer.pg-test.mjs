@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { itemsPool } from "../../dist/db/client.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
-import { transferJournal, transferFor, attemptCanWrite, claimTransferEffect, finishTransferEffect } from "../../dist/agent-runtime/turn-transfer-store.js";
+import { finishTransferSource, pendingTransfers, transferJournal, transferFor, attemptCanWrite, claimTransferEffect, finishTransferEffect } from "../../dist/agent-runtime/turn-transfer-store.js";
 
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 const run = "box-pgt-"+randomUUID();
@@ -25,6 +25,19 @@ try {
   assert.equal(await book.insert(abandoned),true);
   assert.equal(await book.replace(abandoned,{...abandoned,stage:"aborted"}),true);
   assert.equal(await attemptCanWrite(from),true);
+  const incomplete={...reserved,id:randomUUID(),to:{...to,attempt:"incomplete"},seat:{...seat,id:randomUUID(),attempt:"incomplete"}};
+  assert.equal(await book.insert(incomplete),true);
+  const failRelease={release:async()=>{throw Error("unreachable");}};
+  assert.equal(await finishTransferSource({...from,identity:"someone"},incomplete,failRelease),"retry");
+  assert.equal(await finishTransferSource(from,incomplete,failRelease),"source");
+  assert.equal(await attemptCanWrite(from),true);
+  assert.equal((await pendingTransfers()).some(m=>m.id===incomplete.id && m.releasePending),true);
+  assert.equal(await book.replace(incomplete,{...incomplete,stage:"fenced",checkpoint}),false);
+  let recovered=0;
+  const cleanup={release:async()=>{recovered++;}};
+  assert.equal(await finishTransferSource(from,incomplete,cleanup),"source");
+  assert.equal(recovered,1);
+  assert.equal((await pendingTransfers()).some(m=>m.id===incomplete.id),false);
   assert.equal(await book.insert(reserved),true);
   assert.equal(await book.insert({...reserved,id:randomUUID()}),false);
   assert.equal(await claimTransferEffect(from,1),"claimed");
@@ -32,6 +45,8 @@ try {
   assert.equal(await book.replace(reserved,fenced),false);
   assert.equal(await finishTransferEffect(from,1),true);
   assert.equal(await book.replace(reserved,fenced),true);
+  assert.equal(await finishTransferSource(from,reserved,cleanup),"moved");
+  assert.equal(recovered,1);
   assert.equal(await transferJournal().replace(reserved,fenced),false);
   assert.equal(await attemptCanWrite(from),false);
   assert.equal(await attemptCanWrite(to),false);

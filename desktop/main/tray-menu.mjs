@@ -104,13 +104,13 @@ export function trayMenuModel(st) {
   items.push({ id: "open", label: signedIn ? "라이블리 열기" : "창 열기" });
   if (signedIn && ready) items.push({ id: "settings", label: "설치·노드 설정…" });
   const guestAction = {
-    preparing:"격리 실행 준비 취소", cancelling:"격리 실행 준비를 취소하고 있습니다",
+    recovering:"이전 가상 머신을 확인하고 있습니다", preparing:"격리 실행 준비 취소", cancelling:"격리 실행 준비를 취소하고 있습니다",
     ready:"격리 실행 허용 해제", draining:"실행 중인 작업을 확인하고 있습니다",
     unconfirmed:"가상 머신 종료 다시 확인",
   }[s.guestPhase];
   // 연결을 끊은 뒤에도 준비 취소·회수 확인은 가능하다.
   if (guestAction) {
-    items.push({id:"guest-revoke",label:guestAction,enabled:!["cancelling","draining"].includes(s.guestPhase)});
+    items.push({id:"guest-revoke",label:guestAction,enabled:!["cancelling","draining","recovering"].includes(s.guestPhase)});
   } else if (signedIn && ready && ["win32","darwin"].includes(process.platform)) {
     items.push({ id:"guest-readiness", label:"격리 실행 지원 확인…", enabled:!busy });
   }

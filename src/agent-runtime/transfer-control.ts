@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { currentWorkspaceId } from "./ports.js";
 import { samePlace, transfers, type Attempt, type MoveRequest, type TransferHost, type Transfer } from "./turn-transfer.js";
-import { attemptCanWrite, pendingTransfers, transferFor, transferJournal } from "./turn-transfer-store.js";
+import { HttpError } from "../http-error.js";
+import { attemptCanWrite, finishTransferSource, pendingTransfers, transferFor, transferJournal } from "./turn-transfer-store.js";
 import { one, itemsPool } from "../db/client.js";
 
 export interface TransferBackend extends TransferHost {
@@ -17,6 +18,10 @@ export interface TransferBackend extends TransferHost {
 // 팩터리는 현재 요청의 워크스페이스에서만 호스트를 찾는다.
 let backend: (workspace:string)=>TransferBackend|null=()=>null;
 export function bindTransferBackend(resolve:typeof backend) { backend=resolve; }
+
+export function transferEnabled() {
+  try { return backend(currentWorkspaceId()) !== null; } catch { return false; }
+}
 
 export async function assessMove(a:Attempt,q:MoveRequest,h:Pick<TransferBackend,"relayAvailable"|"resizeAvailable">) {
   if (q.destination && samePlace(a.place,q.destination)) return "already-here";
@@ -66,10 +71,15 @@ export async function transferAtBoundary(source:{session:string}|{job:number}) {
   if (!a || a.workspace!==currentWorkspaceId()) return false;
   const m=await transferFor(a);
   if (!m || m.from.attempt!==a.attempt) return false;
-  const result=await transfers(transferJournal(),h).advance(m.id);
-  if (result==="absent") return false;
-  if (result==="aborted") return !!m.checkpoint || !await attemptCanWrite(a);
-  return true;
+  const result=await transfers(transferJournal(),h).advance(m.id).catch(()=>"unknown");
+  if ("job" in source) {
+    // 결과 보고는 재시도 기회가 한정되어 있다. 저장 전이면 인계를 철회하고 원래 결과를 기록한다.
+    // 이미 인계했다면 늦은 결과를 차단한다. DB가 불명확할 때만 판에서 다시 보고한다.
+    const owner=await finishTransferSource(a,m,h);
+    if (owner==="retry") throw new HttpError(503,"실행권을 확인할 수 없어 완료 처리를 재시도합니다.");
+    return owner==="moved";
+  }
+  return result!=="absent" && result!=="aborted";
 }
 
 

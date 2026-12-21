@@ -4,6 +4,12 @@ import { guestPackage } from "./guest-install.mjs";
 import { guestReadiness,readinessMessage } from "./guest-platforms.mjs";
 import { pinFolder } from "./guest-host.mjs";
 
+// 이 비교값은 메모리 안에만 유지하고, VM 프로필이나 메뉴에 남기지 않는다.
+export function guestIdentity({gateway,member,generation,binding}) {
+  if (!gateway || !Number.isSafeInteger(generation)) return null;
+  return JSON.stringify([gateway,member??null,generation,binding??null]);
+}
+
 const title="이 컴퓨터의 격리 실행";
 const central="중앙 실행과 기존 노드 설정은 그대로 유지합니다.";
 
@@ -58,4 +64,25 @@ export function guestControl({runtime,dialog,account,probe=guestReadiness,bundle
     return owner!==account() && runtime.phase()!=="draining" ? runtime.revoke() : runtime.tick();
   }
   return {open,tick};
+}
+
+// 정리가 끝나지 않았다면 창을 닫아도 VM과 파일 접근 권한이 남을 수 있다.
+// 로그아웃·계정 전환 뒤에는 이전 사용자의 경로와 작업 내용은 보여 주지 않는다.
+export async function guestQuitAllowed(runtime,dialog,timeoutMs=15_000) {
+  let timer;
+  const timeout=new Promise(resolve=>{ timer=setTimeout(resolve,timeoutMs); });
+  try { await Promise.race([runtime.shutdown(),timeout]); }
+  catch { /* 종료 확인 실패도 잔여 자원 안내를 거친다. */ }
+  finally { clearTimeout(timer); }
+  const {phase,folders,writable}=runtime.remaining();
+  if (phase==="off") return true;
+  const share=folders===0 ? "" : folders===null ? "공유 폴더의 연결이 남아 있을 수 있습니다. " :
+    "연결한 폴더 "+folders+"개에 대한 "+(writable?"읽기·쓰기":"읽기")+" 권한이 남아 있을 수 있습니다. ";
+  const choice=await dialog.showMessageBox({
+    title:"격리 실행 확인",type:"warning",message:"가상 머신의 종료를 확인하지 못했습니다.",
+    detail:"앱을 종료해도 가상 머신이 계속 실행되며 CPU와 메모리를 사용할 수 있습니다. "+share+
+      "실행 중인 작업은 강제로 중단하지 않습니다. 앱을 열어 두거나 다시 시작하면 종료 여부를 재확인합니다.",
+    buttons:["앱을 열어 두기","앱만 종료"],defaultId:0,cancelId:0,noLink:true,
+  });
+  return choice.response===1;
 }

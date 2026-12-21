@@ -1,5 +1,6 @@
 // #6683 #6684. 이 프로세스만 호스트 도구를 고른다. 웹 입력이나 모델이 보낸 명령을 실행하지 않는다.
 import { verifyFolders } from "./guest-host.mjs";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join, win32 } from "node:path";
@@ -57,19 +58,27 @@ export const readinessMessage = {
 };
 
 // LIMA_HOME은 앱이 단독으로 소유한다. 기존 개인 인스턴스나 기본 홈 마운트는 재사용하지 않는다.
-export function macGuest({binary, home, name, mounts=[], image, imageSha256, run=execute}) {
+// 폴더 이름과 경로는 회수 기록에 쓰지 않는다. 재기동 후 원래 연결 상태인지 비교하는 용도다.
+export function mountFingerprint(mounts) {
+  return createHash("sha256").update(JSON.stringify(mounts.map(m=>[m.path,m.write]))).digest("hex");
+}
+export function macGuest({binary, home, name, mounts=[], image, imageSha256, recoveryHash, run=execute}) {
   if (!/^liv-[a-f0-9]{12}$/.test(name) || !binary.startsWith("/") || !home.startsWith("/")) throw Error("invalid-host");
   const lima = args => run(binary,args,{ env:hostEnv({LIMA_HOME:home}), timeout:390_000 });
   const mountArgs = mounts.length ? mounts.map(m=>"--mount-only="+m.path+(m.write?":w":"")) : ["--mount-none"];
-  const status = async (allowRebind=false) => {
+  const status = async (allowRebind=false, detached=false) => {
+    const dir = await stat(home);
+    if (!dir.isDirectory() || (dir.mode&0o077) || dir.uid !== process.getuid() || await realpath(home)!==home) throw Error("private-home");
     const output = await lima(["list","--format","json"]);
     const rows = output ? output.split("\n").map(row=>JSON.parse(row)) : [];
     if (!rows.length) return "absent";
     const row = rows[0];
     const actual = row.config?.mounts ?? [];
     if (rows.length !== 1 || row.name !== name || row.dir !== join(home,name) || row.vmType !== "vz") throw Error("foreign-vm");
-    if (actual.length !== mounts.length || !mounts.every(m=>actual.some(a=>a.location===m.path &&
-        (a.mountPoint??a.location)===m.path && Boolean(a.writable)===m.write))) {
+    const seen = actual.map(a=>({path:a.location,write:Boolean(a.writable)}));
+    const matches = actual.every(a=>(a.mountPoint??a.location)===a.location) &&
+      mountFingerprint(seen)===(recoveryHash??mountFingerprint(mounts));
+    if (detached ? actual.length>0 : !matches && !(recoveryHash && !actual.length && row.status==="Stopped")) {
       if (allowRebind && row.status==="Stopped") return "rebind";
       throw Error("invalid-mounts");
     }
@@ -78,9 +87,8 @@ export function macGuest({binary, home, name, mounts=[], image, imageSha256, run
   return {
     status,
     async start() {
+      if (recoveryHash) throw Error("recovery-only");
       await mkdir(home,{recursive:true,mode:0o700});
-      const dir = await stat(home);
-      if (!dir.isDirectory() || (dir.mode&0o077) || dir.uid !== process.getuid() || await realpath(home)!==home) throw Error("private-home");
       await verifyFolders(mounts);
       let state = await status(true);
       if (state === "absent") {
@@ -105,6 +113,15 @@ export function macGuest({binary, home, name, mounts=[], image, imageSha256, run
       if (await status() !== "running") throw Error("not-running");
       return JSON.parse(await run(binary,["shell","--workdir=/",name,"--","/usr/local/bin/lively-guest","status","--json"],
         {env:hostEnv({LIMA_HOME:home}),timeout:10_000}));
+    },
+    async detach() {
+      const state=await status();
+      if (state==="absent") return;
+      if (state!=="stopped") throw Error("stop-unconfirmed");
+      if ((recoveryHash??mountFingerprint(mounts))!==mountFingerprint([])) {
+        await lima(["edit","--tty=false","--mount-none",name]);
+        if (await status(false,true)!=="stopped") throw Error("detach-unconfirmed");
+      }
     },
     async stop() {
       const state = await status();

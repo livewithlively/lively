@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import assert from "node:assert/strict";
 import { transfers, effectKey, type Attempt, type Location, type Transfer, type Checkpoint, type TransferHost, type TransferJournal } from "./turn-transfer.js";
 
@@ -13,7 +14,7 @@ function scenario(source:Location=a, target:Location=b) {
     load:async()=>structuredClone(entry),
     insert:async m=>{if(entry) return false;entry=structuredClone(m);return true;},
     replace:async (old,m)=>{
-      if(!entry||entry.stage!==old.stage) return false;
+      if(!entry||!isDeepStrictEqual(entry,old)) return false;
       entry=structuredClone(m);log.push(m.stage);return true;
     },
   };
@@ -144,4 +145,52 @@ test("원본 종료 뒤 예약이 만료되면 같은 목적지와 시도 번호
   s.host.reserve=async to=>({id:"new",attempt:to.attempt,place:to.place,expiresAt:200});
   assert.equal(await transfers(s.journal,s.host).advance("key"),"running");
   assert.equal(s.log.filter(v=>v==="start").length,1);
+});
+
+test("취소를 기록하기 직전에 실행권이 넘어갔으면 이전 예약을 반납하지 않는다",async()=>{
+  const s=scenario();
+  const m=await s.plan();assert.ok(m);
+  s.host.valid=async()=>{
+    await s.journal.replace(m,{...m,stage:"fenced",checkpoint:s.proof});
+    return false;
+  };
+  assert.equal(await s.svc.advance("key"),"conflict");
+  assert.equal(s.log.includes("release"),false);
+});
+
+test("예약 반납 중 연결이 끊어지면 취소를 유지한 채 같은 자리만 다시 회수한다",async()=>{
+  const s=scenario();await s.plan();
+  s.host.now=()=>102;
+  s.host.release=async()=>{throw Error("lost");};
+  assert.equal(await s.svc.advance("key"),"waiting-release");
+  assert.equal((await s.journal.load("key"))?.stage,"aborted");
+  s.host.release=async seat=>{assert.equal(seat.id,"ticket");s.log.push("release");};
+  assert.equal(await transfers(s.journal,s.host).advance("key"),"aborted");
+  assert.deepEqual(s.log,["aborted","release"]);
+});
+
+test("목적지 확인을 기다리던 요청은 동시에 취소가 확정되면 새 프로세스를 시작하지 않는다",async()=>{
+  const s=scenario();await s.plan();
+  s.host.status=async()=>{
+    s.host.current=async()=>"cancelled";
+    assert.equal(await transfers(s.journal,s.host).advance("key"),"aborted");
+    return "gone";
+  };
+  assert.equal(await s.svc.advance("key"),"conflict");
+  assert.equal(s.log.includes("start"),false);
+  assert.equal((await s.journal.load("key"))?.stage,"aborted");
+});
+
+test("취소 뒤에 늦게 기동했다는 응답이 오면 목적지 종료를 다시 확인한다",async()=>{
+  const s=scenario();await s.plan();
+  let stops=0;
+  s.host.stop=async a=>{if(a.attempt==="dst") stops++;return "gone";};
+  s.host.start=async()=>{
+    s.host.current=async()=>"cancelled";
+    assert.equal(await transfers(s.journal,s.host).advance("key"),"aborted");
+    return "running";
+  };
+  assert.equal(await s.svc.advance("key"),"conflict");
+  assert.equal(stops,2);
+  assert.equal((await s.journal.load("key"))?.stage,"aborted");
 });

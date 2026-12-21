@@ -2,9 +2,9 @@
 // 릴리스에 맞는 게스트 파일이 없을 때는 기기에 아무것도 설치하지 않는다.
 import { createHash,randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir,readFile,realpath,stat,writeFile } from "node:fs/promises";
+import { mkdir,readFile,realpath,stat,writeFile,unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { macGuest,provisionWindowsGuest,windowsGuest } from "./guest-platforms.mjs";
+import { macGuest,provisionWindowsGuest,windowsGuest,mountFingerprint } from "./guest-platforms.mjs";
 import { verifyFolders } from "./guest-host.mjs";
 
 const digestRE=/^[a-f0-9]{64}$/;
@@ -55,8 +55,39 @@ export async function installGuest({pkg,root,folders=[],signal,verify=verifyArti
     await writeFile(record,JSON.stringify(profile),{flag:"wx",mode:0o600});
   }
   if (!/^liv-[a-f0-9]{12}$/.test(profile.name) || profile.imageSha256!==pkg.imageSha256) throw Error("image-changed");
+  if (pkg.platform==="darwin") await mkdir(join(root,"vz"),{recursive:true,mode:0o700});
   const machine=pkg.platform==="darwin"?
     macGuest({...pkg,name:profile.name,home:join(root,"vz"),mounts:folders}):
     windowsGuest({id:profile.id,home:join(root,profile.name),binary:pkg.binary});
-  return machine;
+  // 부팅 전에 기록한다. 완료 여부를 모르는 동안 다음 설치가 이 기록을 덮지 못한다.
+  const claim={name:profile.name,imageSha256:profile.imageSha256,folders:folders.length,
+    writable:folders.some(m=>m.write),mountHash:mountFingerprint(folders)};
+  const file=join(root,"reclaim.json");
+  return {...machine,
+    claim:()=>writeFile(file,JSON.stringify(claim),{flag:"wx",mode:0o600,flush:true}),
+    clear:()=>unlink(file),
+  };
+}
+
+// 재기동 시 실행을 재개하거나 이전 동의를 복원하지 않는다. 설치한 도구·VM의 신원과
+// 연결 목록을 일치시킨 뒤 상태 확인, 유휴 종료, 연결 해제만 허용한다.
+export async function recoverGuest({root,bundle=guestPackage,verify=verifyArtifact,mac=macGuest,win=windowsGuest}) {
+  const file=join(root,"reclaim.json");
+  let claim;
+  try { claim=JSON.parse(await readFile(file,"utf8")); }
+  catch (err) { if (err.code==="ENOENT") return null;throw err; }
+  const pkg=await bundle();
+  const record=join(root,"instance.json");
+  if (!pkg || await realpath(root)!==root || await realpath(file)!==file ||
+      await realpath(record)!==record) throw Error("missing-runtime");
+  const profile=JSON.parse(await readFile(record,"utf8"));
+  if (!/^liv-[a-f0-9]{12}$/.test(profile.name) || claim.name!==profile.name ||
+      claim.imageSha256!==profile.imageSha256 || !digestRE.test(claim.mountHash) ||
+      !Number.isSafeInteger(claim.folders) || claim.folders<0 || typeof claim.writable!=="boolean") throw Error("invalid-claim");
+  await verify(pkg.binary,pkg.helperSha256);
+  const machine=pkg.platform==="darwin"?
+    mac({...pkg,name:profile.name,home:join(root,"vz"),recoveryHash:claim.mountHash}):
+    win({id:profile.id,home:join(root,profile.name),binary:pkg.binary});
+  return {machine:{status:machine.status,snapshot:machine.snapshot,stop:machine.stop,
+    detach:machine.detach,clear:()=>unlink(file)},folders:claim.folders,writable:claim.writable};
 }

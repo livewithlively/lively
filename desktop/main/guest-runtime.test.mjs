@@ -168,3 +168,121 @@ test("맥의 기존 게스트가 완전히 정지했을 때만 승인한 폴더�
   assert.deepEqual(await vm.snapshot(),idle);
   assert.deepEqual(calls,["list","list","edit","list","start","list","list","shell"]);
 });
+
+import { guestIdentity,guestQuitAllowed } from "./guest-control.mjs";
+import { recoverGuest } from "./guest-install.mjs";
+
+test("같은 서버에서 계정·로그인 판·기기 연결 중 하나만 바뀌어도 동의가 끝난다",async()=>{
+  const first={gateway:"https://example.invalid",member:"one",generation:2,binding:"slot"};
+  for (const change of [{member:"two"},{generation:3},{binding:"other"}]) {
+    const {runtime,status}=rig();
+    let current=first;
+    const settings=guestControl({runtime,account:()=>guestIdentity(current),
+      probe:async()=>"available",bundle:async()=>({platform:"darwin"}),
+      dialog:{showMessageBox:async()=>({response:0})}});
+    await settings.open();assert.equal(runtime.phase(),"ready");
+    current={...first,...change};
+    await settings.tick();assert.equal(runtime.phase(),"off");assert.equal(status.stops,1);
+  }
+});
+test("미회수 상태가 남으면 종료 전 폴더 권한과 자원 사용을 알리고 유지가 기본이다",async()=>{
+  const active={phase:"draining",folders:2,writable:true};
+  let seen;
+  const dialog={showMessageBox:async spec=>{seen=spec;return {response:0};}};
+  const runtime={shutdown:async()=>{},remaining:()=>active};
+  assert.equal(await guestQuitAllowed(runtime,dialog),false);
+  assert.equal(seen.cancelId,0);assert.equal(seen.defaultId,0);
+  assert.match(seen.detail,/2개/);assert.match(seen.detail,/읽기·쓰기/);assert.match(seen.detail,/메모리/);
+  const accept={showMessageBox:async()=>({response:1})};
+  assert.equal(await guestQuitAllowed(runtime,accept),true);
+  runtime.remaining=()=>({phase:"off"});
+  assert.equal(await guestQuitAllowed(runtime,{showMessageBox:async()=>assert.fail()}),true);
+});
+test("종료 대기 시간이 지났다고 강제 종료하지 않는다",async()=>{
+  const runtime={shutdown:()=>new Promise(()=>{}),remaining:()=>({phase:"unconfirmed",folders:null})};
+  const dialog={showMessageBox:async spec=>{assert.match(spec.detail,/연결이 남아/);return {response:0};}};
+  assert.equal(await guestQuitAllowed(runtime,dialog,1),false);
+});
+test("앱을 다시 띄우면 승인·작업이 끝날 때까지 기다리고 VM 종료·폴더 해제·기록 정리를 순차 확인한다",async()=>{
+  const calls=[];
+  let proof={...idle,pendingApproval:true};
+  const machine={
+    status:async()=>"running",start:async()=>assert.fail("회수 중에 기동"),
+    snapshot:async()=>proof,stop:async()=>{calls.push("stop");},
+    detach:async()=>{calls.push("detach");},clear:async()=>{calls.push("clear");},
+  };
+  const runtime=guestRuntime({reopen:async()=>({machine,folders:1,writable:false})});
+  assert.equal(await runtime.recover(),"draining");
+  assert.deepEqual(runtime.remaining(),{phase:"draining",folders:1,writable:false});
+  assert.equal(await runtime.prepare({}),"busy");
+  proof=null;await runtime.tick();assert.deepEqual(calls,[]);
+  proof={...idle};await runtime.tick();
+  assert.deepEqual(calls,["stop","detach","clear"]);assert.equal(runtime.phase(),"off");
+});
+test("게스트 관리 도구가 없으면 회수 표시와 기록을 남기고 신규 실행을 막는다",async()=>{
+  let offline=true;
+  const runtime=guestRuntime({reopen:async()=>{
+    if (offline) throw Error("unavailable");
+    return {machine:{status:async()=>"stopped",clear:async()=>{}},folders:0,writable:false};
+  }});
+  assert.equal(await runtime.recover(),"unconfirmed");
+  assert.equal(await runtime.prepare({}),"busy");
+  offline=false;await runtime.tick();assert.equal(runtime.phase(),"off");
+});
+test("게스트 기동 기록이 디스크에 남고 기존 인스턴스만 회수하며 경로와 동의를 복원하지 않는다",{skip:process.platform==="win32"},async t=>{
+  const root=await folder(t);
+  const pkg={platform:"darwin",image:join(root,"linux.img"),binary:join(root,"helper"),imageSha256:"2".repeat(64)};
+  const verify=async()=>{};
+  const options={pkg,root,verify};
+  const machine=await installGuest(options);
+  await machine.claim();
+  const log=await readFile(join(root,"reclaim.json"),"utf8");
+  assert.equal(log.includes(root),false);
+  const other=await installGuest(options);
+  await assert.rejects(other.claim(),{code:"EEXIST"});
+  const params={root,verify,bundle:async()=>pkg,mac:({recoveryHash})=>{
+    assert.equal(recoveryHash,JSON.parse(log).mountHash);
+    return {status:async()=>"stopped",start:async()=>assert.fail("복원 중 시작")};
+  }};
+  const record=await recoverGuest(params);
+  assert.equal(record.machine.start,undefined);
+  const runtime=guestRuntime({root,reopen:()=>recoverGuest(params)});
+  assert.equal(await runtime.recover(),"off");
+  assert.equal(await recoverGuest(params),null);
+});
+
+import { mountFingerprint } from "./guest-platforms.mjs";
+
+test("재시작 후에는 이전 VM의 종료를 확인하고 폴더 연결을 해제한 뒤에만 회수 기록을 비운다",{skip:process.platform==="win32"},async t=>{
+  const home=await folder(t),name="liv-000000000003",calls=[];
+  let status="Running",mounts=[{location:"/approved",writable:true}];
+  const machine=macGuest({home,name,binary:"/mock/limactl",
+    recoveryHash:mountFingerprint([{path:"/approved",write:true}]),
+    run:async(_bin,args)=>{
+      if (args[0]==="list") return JSON.stringify({vmType:"vz",name,dir:join(home,name),status,config:{mounts}});
+      calls.push(args[0]);
+      if (args[0]==="shell") return JSON.stringify(idle);
+      if (args[0]==="stop") status="Stopped";
+      if (args[0]==="edit") {
+        assert.equal(status,"Stopped");assert.ok(args.includes("--mount-none"));mounts=[];
+      }
+      return "";
+    }});
+  await assert.rejects(machine.start(),/recovery-only/);
+  machine.clear=async()=>{assert.equal(mounts.length,0);calls.push("clear");};
+  const runtime=guestRuntime({reopen:async()=>({machine,folders:1,writable:true})});
+  await runtime.recover();
+  assert.equal(runtime.phase(),"off");
+  assert.deepEqual(calls,["shell","stop","edit","clear"]);
+});
+test("연결 해제가 실패한 경우 기록을 보존하고 해제만 다시 시도한다",async()=>{
+  let disconnected=false,stop=0,clear=0;
+  const machine={status:async()=>"stopped",stop:async()=>{stop++;},clear:async()=>{clear++;},
+    detach:async()=>{if (!disconnected) throw Error("unconfirmed");}};
+  const runtime=guestRuntime({reopen:async()=>({machine,folders:1,writable:false})});
+  assert.equal(await runtime.recover(),"unconfirmed");
+  assert.equal(clear,0);
+  disconnected=true;
+  await runtime.tick();
+  assert.equal(clear,1);assert.equal(stop,0);assert.equal(runtime.phase(),"off");
+});

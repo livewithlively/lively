@@ -25,7 +25,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { locateCli, cliMissingHelp, cliLaunchSpec } from "./cli-locate.mjs";
 import { runBootstrap, bootstrapPreview, bootstrapManualHint } from "./bootstrap.mjs";
 import { runCli, cliContractVerdict } from "./cli-runner.mjs";
-import { guestControl } from "./guest-control.mjs";
+import { guestControl, guestQuitAllowed, guestIdentity } from "./guest-control.mjs";
 import { guestRuntime } from "./guest-runtime.mjs";
 import { trayMenuModel } from "./tray-menu.mjs";
 import { createPasskeyChooser, siteHome } from "./browser-auth.mjs";
@@ -368,10 +368,25 @@ const localGuest = guestRuntime({
     return {battery:powerMonitor.isOnBatteryPower(), pressure:!!mem && mem.free < 512*1024, lowPower:["serious","critical"].includes(thermal)};
   },
 });
+// 같은 서버라도 로그인 판이 바뀌면 동의가 끝난다. 쿠키의 실제 값은 전달하지 않는다.
+let guestLoginGeneration=0;
 const guestSettings=guestControl({
   runtime:localGuest,dialog,
-  account:()=>signedInOf(state) && appReady(state) && !quitting ? state.gatewayUrl : null,
+  account:()=>signedInOf(state) && appReady(state) && !quitting ? guestIdentity({
+    gateway:selectedGatewayUrl||state.gatewayUrl,
+    member:selectedGatewayUrl?accountEmail:state.cliAccount,
+    generation:guestLoginGeneration,
+    binding:state.loggedIn ? currentGatewayBind(state.gatewayUrl).token_sha : null,
+  }) : null,
 });
+function watchGuestLogin() {
+  session.defaultSession.cookies.on("changed",(_event,cookie)=>{
+    if (cookie.name!==ACCOUNT_COOKIE && cookie.name!==GATEWAY_SESSION_COOKIE) return;
+    guestLoginGeneration++;
+    if (localGuest.phase()!=="off") void localGuest.revoke();
+  });
+  void localGuest.recover();
+}
 function renderTray() {
   if (!tray) return;
   const model = trayMenuModel({...state,guestPhase:localGuest.phase()});
@@ -3971,6 +3986,7 @@ else {
     tray.on("click", () => showMain());            // Windows·Linux 는 좌클릭이 자연스럽다
     try { startedHidden = startedHiddenFrom({ platform: process.platform, argv: process.argv, loginItem: app.getLoginItemSettings({ args: AUTOLAUNCH_ARGS }) }); } catch { startedHidden = false; }
     await refreshState({ deep: true });
+    watchGuestLogin();
     // 어느 창을 띄울지는 web-shell.startupWindow 하나가 정한다 — **로그인 여부만** 본다(#5965 2026-12-07 «창은 하나»):
     //  · 로그인 안 됐으면 로그인 창 — 로그인 자동시작으로 숨겨 떴어도(안 뜨면 "앱이 안 켜진다" 로 보인다).
     //  · 로그인됐고 사람이 켰으면 워크스페이스 화면. 로그인 때 자동으로 숨겨 떴으면 트레이만.
@@ -4012,16 +4028,22 @@ else {
   });
   // ★ 창을 다 닫아도 종료하지 않는다(트레이 상주). 기본 동작(win/linux 종료)을 반드시 덮어야 한다.
   app.on("window-all-closed", () => { /* noop — 트레이로 산다 */ });
-  // 진행 중인 기동·회수의 응답을 잠시 기다린다. 게스트가 응답하지 않아도 앱 종료를 막지 않는다.
-  let guestQuitStarted=false;
+  // 재시도 중 중복 종료 요청으로 확인 창을 우회할 수 없다.
+  let guestExitPending=false, guestExitAuthorized=false;
   app.on("before-quit", (event) => {
-    if (localGuest.phase()==="off" || guestQuitStarted) return;
-    guestQuitStarted=true;
+    if (guestExitAuthorized || (!guestExitPending && localGuest.phase()==="off")) return;
     event.preventDefault();
-    const timeout=new Promise(resolve=>setTimeout(resolve,15_000).unref());
-    void Promise.race([localGuest.shutdown(),timeout]).catch(()=>{}).then(()=>app.quit());
+    if (guestExitPending) return;
+    guestExitPending=true;
+    quitting=true;
+    void guestQuitAllowed(localGuest,dialog).catch(()=>false).then(allow=>{
+      guestExitPending=false;
+      if (!allow) { quitting=false;return; }
+      guestExitAuthorized=true;
+      app.quit();
+    });
   });
-  app.on("before-quit", () => { quitting = true; if (updateCheckTimer) clearTimeout(updateCheckTimer); aiLoginSlot.abort(); stopFolderWatchers(); });   // 도는 AI 로그인(#6015)은 멈춘다 — 띄운 CLI 와 임시 홈을 남기지 않는다
+  app.on("before-quit", () => { if (guestExitPending) return; quitting = true; if (updateCheckTimer) clearTimeout(updateCheckTimer); aiLoginSlot.abort(); stopFolderWatchers(); });   // 도는 AI 로그인(#6015)은 멈춘다 — 띄운 CLI 와 임시 홈을 남기지 않는다
   app.on("activate", () => showMain());            // macOS dock 클릭 — 로그인됐으면 워크스페이스 화면, 아니면 로그인 창
   process.on("uncaughtException", (e) => {
     try { dialog.showErrorBox("라이블리", String(e?.stack || e)); } catch { /* 다이얼로그도 못 뜨는 상황 */ }

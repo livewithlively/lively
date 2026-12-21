@@ -2675,8 +2675,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, st.label, { dir: st.dir }, st); });   // 응답을 막지 않는다 — 훅은 핫패스다
       //  #5790 — 턴이 끝났다(idle) → 이 세션이 프로젝트 폴더에 만든 결과물을 자료로. 중앙 세션은 공유 저장소에 직접 써서
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
+      // 판이 마지막 훅 응답을 받은 뒤에만 기존 세션의 실행권을 넘길 수 있다.
+      if (phase === "idle" && bg === 0 && sched?.wake === 0 && sched.cron === 0) res.once("finish", () => { void onTransferBoundary(id); });
       if (phase === "idle") void sweepSessionOutputs(st);
-      if (phase === "idle" && bg === 0 && sched?.wake === 0 && sched.cron === 0) void onTransferBoundary(id);
       res.json({ ok: true });
       return;
     }
@@ -2704,7 +2705,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // #1842 — 노드가 돌려준 전이를 그대로 민다. 구 노드는 change 를 안 보내므로 undefined → 폴링이 커버한다(무회귀).
       const change = relayedChange(relay);   // #5964 — 모양을 다시 본다(구 노드는 change 가 없다 → null)
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
-      if (relay !== null && phase === "idle" && bg === 0 && sched?.wake === 0 && sched.cron === 0) void onTransferBoundary(id);
+      if (relay !== null && phase === "idle" && bg === 0 && sched?.wake === 0 && sched.cron === 0) res.once("finish", () => { void onTransferBoundary(id); });
       if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
     }
     res.json({ ok: true });
