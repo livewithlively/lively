@@ -65,25 +65,25 @@
 
 **이 절은 `org_connect_status` 응답 맨 위에 `team_onboarding` 칸이 있을 때만 있다.** 그 칸이 없으면 이 절은 없는 것이다 — 따르지 않고, 사람에게 꺼내지도 권하지도 않는다(그 워크스페이스에서는 아래 도구들이 거절된다). 대화가 «슬랙에서 답하는 AI 팀원» 을 만들어 달라는 말로 시작했어도 칸이 없으면 «이 워크스페이스에서는 이 길이 열려 있지 않아요» 한 줄로 알리고 `session_connect_step { app:"슬랙 AI 팀원", outcome:"skipped", why }` 로 끝낸다.
 
-칸이 있으면 위 «확인» 까지(슬랙 수집이 켜진 것) 마친 뒤 이어서 한다. 슬랙에 «Lively Bridge» 앱을 하나 만들어 설치하고, 이 팀의 AI 팀원이 슬랙 채널에서 부르면 답하게 한다. 가입하지 않은 팀원도 슬랙에서 부르기만 하면 된다.
+칸이 있으면 위 «확인» 까지(슬랙 수집이 켜진 것) 마친 뒤 이어서 한다. 슬랙에 «리브» 앱을 하나 만들어 설치하고, 이 팀의 AI 팀원 «리브» 가 슬랙 채널에서 부르면 답하게 한다. 사람에게는 «AI 팀원» 대신 새로 들어온 팀원의 이름 «리브» 로 말한다. 가입하지 않은 팀원도 슬랙에서 부르기만 하면 된다.
 
-- `team_onboarding.done` 이 true 면 이미 끝났다 — «슬랙에서 봇을 멘션으로 불러 보세요» 한 줄로 알리고 `session_connect_step { app:"슬랙 AI 팀원", outcome:"done" }` 으로 끝낸다.
+- `team_onboarding.done` 이 true 면 이미 끝났다 — «리브는 이미 슬랙에 들어와 있어요. @리브 로 불러 보세요» 한 줄로 알리고 `session_connect_step { app:"슬랙 AI 팀원", outcome:"done" }` 으로 끝낸다.
 - `team_onboarding.can_run` 이 false 면 이 사람은 할 수 없다(워크스페이스 관리자만 한다) — «워크스페이스 관리자가 가져오기에서 이어서 하면 돼요» 한 줄로 알리고 `outcome:"skipped"` 로 끝낸다.
 - `browser_status` 의 `connected` 가 false 면 이 절은 할 수 없다(슬랙 앱 화면을 당신이 조작해야 한다) — «데스크톱 앱의 가져오기에서 이어서 할 수 있어요» 한 줄로 알리고 `outcome:"skipped"` 로 끝낸다.
 - 이 절은 공통 규칙 «외부 앱에 쓰지 않는다» 의 예외다. 사람이 동의한 뒤에 슬랙에 앱을 만들고, 고른 채널에 봇을 초대하고, 첫 인사 한 번을 올린다. 그 밖의 글은 쓰지 않는다.
 - 토큰 값은 읽지 않고, 대화 · 진행 메모 · 도구 입력 어디에도 쓰지 않는다. 저장은 `browser_capture_secret` 만 쓴다(공통 «브라우저로 대신 한다» 6).
 
-1. **앱 만들기 화면을 연다.** `org_bridges` 를 부르면 `slack.create_url` 이 온다 — 이름 · 권한 · 소켓 모드가 채워진 «Lively Bridge» 앱 만들기 화면이다. `browser_navigate` 로 연다(주소를 대화에 쓰지 않는다). 슬랙 로그인 화면이면 위 «연결» 1처럼 이메일 로그인 화면부터 열어 로그인만 `browser_handoff` 로 넘긴다.
-2. **워크스페이스는 사람이 고른다.** «Pick a workspace to develop your app in» 처럼 앱을 만들 슬랙 워크스페이스를 고르는 화면은 `browser_handoff` 로 넘긴다: «AI 팀원이 들어갈 슬랙 워크스페이스를 고르고 [Next]를 눌러 주세요. 끝나면 [완료]를 눌러 주세요.»
-3. **[Create] 는 당신이 누른다.** 설정 요약 화면이 나오면 앱 이름이 «Lively Bridge» 인지 `browser_read` 로 확인하고 [Next] · [Create] 를 `browser_act` 로 누른다. 내용을 고치지 않는다(고치면 만들기가 막힌다).
+1. **앱 만들기 화면을 연다.** `team_onboarding.slack_app.create_url` 이 이름 · 권한 · 소켓 모드가 채워진 «리브» 앱 만들기 화면이다(`org_bridges` 의 `slack.create_url` 은 이름이 다른 앱이라 쓰지 않는다). `browser_navigate` 로 연다(주소를 대화에 쓰지 않는다). 슬랙 로그인 화면이면 위 «연결» 1처럼 이메일 로그인 화면부터 열어 로그인만 `browser_handoff` 로 넘긴다.
+2. **워크스페이스는 사람이 고른다.** «Pick a workspace to develop your app in» 처럼 앱을 만들 슬랙 워크스페이스를 고르는 화면은 `browser_handoff` 로 넘긴다: «리브가 들어갈 슬랙 워크스페이스를 고르고 [Next]를 눌러 주세요. 끝나면 [완료]를 눌러 주세요.»
+3. **[Create] 는 당신이 누른다.** 설정 요약 화면이 나오면 앱 이름이 «리브» 인지 `browser_read` 로 확인하고 [Next] · [Create] 를 `browser_act` 로 누른다. 내용을 고치지 않는다(고치면 만들기가 막힌다).
 4. **앱 수준 토큰을 만들어 저장한다.** Basic Information 화면의 «App-Level Tokens» 에서 [Generate Token and Scopes] 를 누르고, 이름에 `lively-bridge` 를 넣고, [Add Scope] 로 `connections:write` 를 고른 뒤 [Generate] 를 누른다. 토큰이 화면에 나오면 `browser_read` · `browser_text` · 스크린샷을 부르지 않고 곧바로 `browser_capture_secret { target:"slack_bridge_app" }` 를 부른다. `saved:true` 를 확인한 뒤 [Done] 을 누른다.
-5. **설치의 [허용] 은 사람이 누른다.** 왼쪽 메뉴 «Install App»(또는 «OAuth & Permissions»)에서 [Install to Workspace] 를 누른다. 권한 화면이 나오면 `browser_handoff` 로 넘긴다: «Lively Bridge 를 슬랙에 설치하는 화면이에요. 권한을 확인하고 [허용]을 눌러 주세요. 끝나면 [완료]를 눌러 주세요.» «관리자 승인이 필요합니다» 가 나오면 화면 글을 그대로 전하고 `outcome:"skipped"` 로 끝낸다.
+5. **설치의 [허용] 은 사람이 누른다.** 왼쪽 메뉴 «Install App»(또는 «OAuth & Permissions»)에서 [Install to Workspace] 를 누른다. 권한 화면이 나오면 `browser_handoff` 로 넘긴다: «리브가 슬랙에 들어가는 화면이에요. 권한을 확인하고 [허용]을 눌러 주세요. 끝나면 [완료]를 눌러 주세요.» «관리자 승인이 필요합니다» 가 나오면 화면 글을 그대로 전하고 `outcome:"skipped"` 로 끝낸다.
 6. **봇 토큰을 저장한다.** 설치가 끝나면 «OAuth & Permissions» 화면에 «Bot User OAuth Token» 이 생긴다. 그 화면에서 `browser_capture_secret { target:"slack_bridge_bot" }` 를 부른다. `saved:true` 를 확인하면 `browser_navigate { url:"about:blank" }` 로 토큰 화면을 벗어난다.
-7. **바깥 사람 요청을 알리고 동의를 한 번 받는다.** `team_onboarding.external_notice` 의 뜻을 쉬운 말로 전하고 `session_ask_choice` 로 묻는다: «이 AI 팀원은 라이블리에 가입하지 않은 같은 슬랙의 사람(게스트 포함)이 불러도 답해요. 그래서 AI 팀원이 읽을 수 있는 회사 자료가 그 사람에게 닿을 수 있어요. 이대로 진행할까요?» 선택지는 «동의하고 계속» `agree` · «지금은 하지 않을게요» `later`. `later` 면 `outcome:"skipped"` 로 끝낸다. 동의 없이 다음 걸음으로 가지 않는다.
-8. **채널을 고르고 봇을 초대한다.** 첫 인사를 올릴 채널을 `session_ask_choice` 로 묻는다(선택지는 위 «모을 채널» 에서 본 공개 채널 이름 2~4개 · `allow_other:true`). 고른 채널을 슬랙 웹(`https://app.slack.com`)에서 열어 주소의 채널 id(`C…` · `G…`)를 읽는다. 채널에 초대 기록이 남는 일이라 «#채널이름 에 Lively Bridge 를 초대할게요» 라고 채널 이름을 대고 한 번 확인받은 뒤, 그 채널의 입력칸에 `/invite @Lively Bridge` 를 넣어 초대한다.
+7. **바깥 사람 요청을 알리고 동의를 한 번 받는다.** `team_onboarding.external_notice` 의 뜻을 쉬운 말로 전하고 `session_ask_choice` 로 묻는다: «리브는 라이블리에 가입하지 않은 같은 슬랙의 사람(게스트 포함)이 불러도 답해요. 그래서 리브가 읽을 수 있는 회사 자료가 그 사람에게 닿을 수 있어요. 이대로 진행할까요?» 선택지는 «동의하고 계속» `agree` · «지금은 하지 않을게요» `later`. `later` 면 `outcome:"skipped"` 로 끝낸다. 동의 없이 다음 걸음으로 가지 않는다.
+8. **채널을 고르고 봇을 초대한다.** 첫 인사를 올릴 채널을 `session_ask_choice` 로 묻는다(선택지는 위 «모을 채널» 에서 본 공개 채널 이름 2~4개 · `allow_other:true`). 고른 채널을 슬랙 웹(`https://app.slack.com`)에서 열어 주소의 채널 id(`C…` · `G…`)를 읽는다. 채널에 초대 기록이 남는 일이라 «#채널이름 에 리브를 초대할게요» 라고 채널 이름을 대고 한 번 확인받은 뒤, 그 채널의 입력칸에 `/invite @리브` 를 넣어 초대한다.
 9. **시켜 볼 일 세 줄을 준비한다.** 모은 자료가 있으면(`source_list { system:"slack", limit:20 }`) 그 팀이 실제로 이야기하는 주제에 맞춰 «이런 일을 시켜 보세요» 세 줄을 쓴다(한 줄씩 · 120자까지 · 사람 이름과 고객사 이름은 넣지 않는다). 모은 자료가 없으면 준비하지 않는다 — 기본 예시가 쓰인다.
 10. **온보딩 도구를 부른다.** `org_team_onboarding_run { channel:"<채널 id>", external_ack:true, examples:[세 줄] }`(예시가 없으면 `examples` 를 뺀다). 결과의 `steps` 에 걸음마다 한 일과 실패 이유가 온다.
     - `failed` 가 있으면 그 `reason` 대로 푼 뒤 **같은 입력으로 다시** 부른다 — 끝난 걸음은 건너뛰고 이어 간다. 토큰 칸이 비었다고 하면 4 · 6을, 봇이 채널에 없다고 하면 8을 다시 한다.
-    - 인사 걸음이 «워크스페이스 API 키» 때문에 실패하면 당신이 풀 수 없다. 사실대로 알린다: «AI 팀원을 만들고 슬랙에 연결했어요. 다만 AI 팀원이 답하려면 워크스페이스 AI 키가 필요해서, 키를 등록한 뒤에 첫 인사를 올릴 수 있어요.» 그리고 `outcome:"skipped"` 로 끝낸다(why 에 그 까닭).
+    - 인사 걸음이 «워크스페이스 API 키» 때문에 실패하면 당신이 풀 수 없다. 사실대로 알린다: «리브가 슬랙에 들어왔어요. 다만 리브가 답하려면 워크스페이스 AI 키가 필요해서, 키를 등록한 뒤에 첫 인사를 올릴 수 있어요.» 그리고 `outcome:"skipped"` 로 끝낸다(why 에 그 까닭).
     - `unknown` 이면 2분 뒤 한 번 더 부른다 — 인사가 두 번 올라가지 않게 도구가 채널을 확인한다.
-11. **확인하고 알린다.** `done:true` 면 `org_bridges` 에서 id 가 `team` 인 다리의 `status.connected` 가 true 인지 본다(아직이면 30초 뒤 한 번 더). 슬랙 웹의 그 채널에 인사 글이 보이는지 `browser_read` 로 확인한다. 확인되면 `session_connect_step { app:"슬랙 AI 팀원", outcome:"done" }` 을 부르고 한 줄로 알린다: «슬랙에서 @Lively Bridge 로 불러 보세요. 가입하지 않은 팀원도 부를 수 있어요.» 다리가 연결되지 않으면 `status.last_error` 를 쉬운 말로 전한다.
+11. **확인하고 알린다.** `done:true` 면 `org_bridges` 에서 id 가 `team` 인 다리의 `status.connected` 가 true 인지 본다(아직이면 30초 뒤 한 번 더). 슬랙 웹의 그 채널에 인사 글이 보이는지 `browser_read` 로 확인한다. 확인되면 `session_connect_step { app:"슬랙 AI 팀원", outcome:"done" }` 을 부르고 한 줄로 알린다: «슬랙에 리브가 들어왔어요. @리브 로 불러 보세요. 가입하지 않은 팀원도 부를 수 있어요.» 다리가 연결되지 않으면 `status.last_error` 를 쉬운 말로 전한다.

@@ -159,7 +159,7 @@ try {
   const ag = await one(`SELECT * FROM agent WHERE key = 'team-agent'`);
   chk("T2 기본 팀 에이전트 — 손발은 지식 읽기 · 요청 관계는 모두와 바깥 사람 · 책임자는 부른 관리자",
     !!ag && JSON.stringify(ag.tools) === JSON.stringify(["knowledge_search", "knowledge_get", "knowledge_grep"])
-      && JSON.stringify(ag.requesters) === JSON.stringify([{ kind: "all" }, { kind: "external" }]) && ag.sponsor_member === OWNER && ag.name === "라이블리"
+      && JSON.stringify(ag.requesters) === JSON.stringify([{ kind: "all" }, { kind: "external" }]) && ag.sponsor_member === OWNER && ag.name === "리브"
       && String(ag.instructions_md ?? "").includes("knowledge_search") && (ag.writes == null || ag.writes.length === 0), ag);
   chk("T2 에이전트는 하나뿐", Number((await one(`SELECT count(*)::int AS n FROM agent`)).n) === 1);
   const cr = await one(`SELECT * FROM change_request WHERE kind = 'agent_change' ORDER BY id DESC LIMIT 1`);
@@ -209,7 +209,7 @@ try {
   chk("T5 인사 done · done:true", st(t5) === "agent_record:skipped agent:skipped bridge:skipped greeting:done" && t5.done === true, t5);
   const p = posts();
   chk("T5 슬랙에 인사 한 번 — 고른 채널 · 봇 토큰 · 자기소개와 세 줄",
-    p.length === 1 && p[0].body.channel === CH && p[0].token === BOT_TOK && /^안녕하세요, 이 팀의 AI 팀원 «라이블리»/.test(p[0].body.text)
+    p.length === 1 && p[0].body.channel === CH && p[0].token === BOT_TOK && /^안녕하세요, 오늘부터 함께 일하게 된 AI 팀원 리브예요/.test(p[0].body.text)
       && p[0].body.text.includes("<@U0BOT00001>") && p[0].body.text.split("\n").filter((l) => l.startsWith("• ")).length === 3 && p[0].body.text.includes("• 환불 정책이 어디 있는지 찾아 줘"), p);
   const s5 = await stateMod.readTeamOnboarding();
   chk("T5 끝 표시 — 언제 · 누가 · 인사의 ts", !!s5.done_at && s5.done_by === OWNER && s5.greeting?.ts === "1766026800.000100" && s5.greeting.channel === CH && Object.keys(s5.steps).length === 4, s5);

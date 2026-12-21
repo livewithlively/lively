@@ -252,14 +252,14 @@ test("R3 에이전트 — 확정되지 않으면 failed · 이미 있으면 새�
   assert.equal(x.w.calls.save.length, 0, "★ R3 확정되지 않은 에이전트로 다리를 만들었다"); assert.equal(x.w.calls.post, 0);
   assert.equal(x.w.state.steps.agent, undefined, "R3 끝난 걸음으로 적지 않는다");
 
-  x = world({ agent: { key: TEAM_AGENT_KEY, name: "라이블리", stage: "working" } });
+  x = world({ agent: { key: TEAM_AGENT_KEY, name: "리브", stage: "working" } });
   out = await x.run();
   assert.equal(statuses(out.steps), "agent_record:done agent:skipped bridge:done greeting:done");
   assert.equal(x.w.calls.define.length, 0, "R3 이미 있는 에이전트를 다시 만들지 않는다");
   assert.equal(out.done, true);
 
   for (const stage of ["paused", "retired"]) {
-    x = world({ agent: { key: TEAM_AGENT_KEY, name: "라이블리", stage } });
+    x = world({ agent: { key: TEAM_AGENT_KEY, name: "리브", stage } });
     out = await x.run();
     assert.equal(statuses(out.steps), "agent_record:done agent:failed bridge:pending greeting:pending", `R3 ${stage}`);
     assert.equal(x.w.calls.save.length, 0); assert.equal(x.w.calls.post, 0);
@@ -294,7 +294,7 @@ test("R4b 같은 id 의 다른 다리는 덮지 않는다 · 이미 바라는 �
   await x.run();                                   // 한 번 끝까지 — 다리가 섰다
   const ready = x.w.bridge!, routes = x.w.routes;
   assert.equal(bridgeReady(ready, routes), true);
-  const y = world({ state: { steps: { agent_record: "t", agent: "t" }, agent_key: TEAM_AGENT_KEY } as never, recordOn: true, agent: { key: TEAM_AGENT_KEY, name: "라이블리", stage: "learning" } });
+  const y = world({ state: { steps: { agent_record: "t", agent: "t" }, agent_key: TEAM_AGENT_KEY } as never, recordOn: true, agent: { key: TEAM_AGENT_KEY, name: "리브", stage: "learning" } });
   y.w.bridge = ready; y.w.routes = routes;
   out = await y.run();
   assert.equal(statuses(out.steps), "agent_record:skipped agent:skipped bridge:skipped greeting:done");
@@ -391,7 +391,7 @@ test("R10 인사 글 — 자기소개 한 줄과 «시켜 보세요» 세 줄", 
   await x.run();
   let lines = x.w.channelPosts[0]!.text.split("\n");
   assert.equal(lines.length, 5, "R10 소개 · 부르는 법 · 세 줄");
-  assert.match(lines[0]!, /^안녕하세요, 이 팀의 AI 팀원 «라이블리»/);
+  assert.match(lines[0]!, /^안녕하세요, 오늘부터 함께 일하게 된 AI 팀원 리브예요\./);
   assert.match(lines[1]!, /<@U0BOT00001>/, "R10 봇을 부르는 멘션이 실린다"); assert.match(lines[1]!, /이런 일을 시켜 보세요/);
   assert.deepEqual(lines.slice(2), DEFAULT_GREETING_EXAMPLES.map((e) => `• ${e}`), "R10 기본 예시 셋");
   x = world();
@@ -402,7 +402,7 @@ test("R10 인사 글 — 자기소개 한 줄과 «시켜 보세요» 세 줄", 
   assert.ok(!x.w.channelPosts[0]!.text.includes("<!channel>"), "★ R10 예시가 채널 전체 알림을 실었다");
   assert.equal(lines[4], "• 신규 입점사 응대 순서를 알려 줘");
   //  순수 — 멘션은 슬랙 사용자 꼴일 때만 · 거절 까닭은 사람 말로
-  assert.ok(!greetingText({ agentName: "라이블리", botUserId: "<!channel>", examples: ["a", "b", "c"] }).includes("<"), "R10 꼴이 아닌 id 는 멘션으로 싣지 않는다");
+  assert.ok(!greetingText({ agentName: "리브", botUserId: "<!channel>", examples: ["a", "b", "c"] }).includes("<"), "R10 꼴이 아닌 id 는 멘션으로 싣지 않는다");
   assert.match(greetingRefusal("channel_not_found", CH), /찾지 못했습니다/);
   assert.match(greetingRefusal("is_archived", CH), /보관/);
   assert.deepEqual(greetingExamples(undefined), { ok: true, examples: [...DEFAULT_GREETING_EXAMPLES], custom: false });
@@ -430,6 +430,14 @@ test("V1 한눈 보기 — 표시 없음이면 on:false 뿐", async () => {
   assert.equal(x.w.calls.readState, 0, "V1 표시가 없으면 진행 기록을 읽지 않는다");
   x = world();
   const a = await teamOnboardingView(ADMIN, x.d);
+  //  (#6584 · 원준 2026-12-21) 슬랙에 만드는 앱의 이름이 팀원의 이름이다 — 만들기 화면의 매니페스트가 그 이름 · 소켓 모드 · 다리와 같은 권한을 싣는다.
+  if (a.on) {
+    assert.equal(a.agent.name, "리브"); assert.equal(a.slack_app.name, "리브");
+    assert.ok(a.slack_app.create_url, "V1 슬랙 규칙에 어긋나 만들기 주소가 비었다");
+    const mf = JSON.parse(new URL(a.slack_app.create_url!).searchParams.get("manifest_json")!) as { display_information: { name: string }; features: { bot_user: { display_name: string } }; settings: { socket_mode_enabled: boolean }; oauth_config: { scopes: { bot: string[] } } };
+    assert.deepEqual([mf.display_information.name, mf.features.bot_user.display_name, mf.settings.socket_mode_enabled], ["리브", "liv", true]);
+    assert.ok(mf.oauth_config.scopes.bot.includes("chat:write") && mf.oauth_config.scopes.bot.includes("app_mentions:read"), "V1 다리와 같은 권한이 아니다");
+  }
   assert.equal(a.on, true); assert.equal(a.on && a.can_run, true); assert.equal(a.on && a.done, false);
   const m = await teamOnboardingView(MEMBER, x.d);
   assert.equal(m.on && m.can_run, false, "V1 관리자가 아니면 부를 수 없다");

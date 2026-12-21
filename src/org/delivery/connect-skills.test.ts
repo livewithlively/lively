@@ -874,12 +874,12 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(head, /^\*\*이 절은 `org_connect_status` 응답 맨 위에 `team_onboarding` 칸이 있을 때만 있다\.\*\*/, "★ S17a 절의 첫 문장이 표시로 가르지 않는다");
   assert.match(head, /그 칸이 없으면 이 절은 없는 것이다 — 따르지 않고, 사람에게 꺼내지도 권하지도 않는다/, "★ S17a 표시가 없을 때 꺼내지 말라는 말이 없다");
   //  절 밖(앞의 수집 절차)에서는 이 절을 가리키지 않는다 — 표시가 없는 워크스페이스에서 «이어서 AI 팀원도 만들까요» 가 나오지 않게.
-  assert.doesNotMatch(slack.slice(0, at), /AI 팀원|team_onboarding|Lively Bridge/, "★ S17a 절 밖에서 AI 팀원을 꺼낸다");
+  assert.doesNotMatch(slack.slice(0, at), /AI 팀원|team_onboarding|Lively Bridge|리브/, "★ S17a 절 밖에서 AI 팀원을 꺼낸다");
 
   const order = [
-    "`slack.create_url`", "워크스페이스는 사람이 고른다", "[Create] 는 당신이 누른다", 'browser_capture_secret { target:"slack_bridge_app" }',
+    "`team_onboarding.slack_app.create_url`", "워크스페이스는 사람이 고른다", "[Create] 는 당신이 누른다", 'browser_capture_secret { target:"slack_bridge_app" }',
     "설치의 [허용] 은 사람이 누른다", 'browser_capture_secret { target:"slack_bridge_bot" }', "바깥 사람 요청을 알리고 동의를 한 번 받는다",
-    "채널을 고르고 봇을 초대한다", "`org_team_onboarding_run {", "`status.connected`", "슬랙에서 @Lively Bridge 로 불러 보세요",
+    "채널을 고르고 봇을 초대한다", "`org_team_onboarding_run {", "`status.connected`", "@리브 로 불러 보세요. 가입하지 않은 팀원도",
   ];
   let last = -1;
   for (const mark of order) {
@@ -892,7 +892,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(sec, /5\. \*\*설치의 \[허용\] 은 사람이 누른다\.\*\*[^\n]*`browser_handoff`/, "S17b 설치 허용은 넘긴다");
   assert.match(sec, /3\. \*\*\[Create\] 는 당신이 누른다\.\*\*[^\n]*`browser_act`/, "S17b [Create] 는 AI 가 누른다");
   assert.match(sec, /`connections:write`/, "S17b 앱 수준 토큰의 권한");
-  assert.match(sec, /채널 이름을 대고 한 번 확인받은 뒤[^\n]*`\/invite @Lively Bridge`/, "★ S17b 초대 전에 채널 이름을 대고 확인받지 않는다");
+  assert.match(sec, /채널 이름을 대고 한 번 확인받은 뒤[^\n]*`\/invite @리브`/, "★ S17b 초대 전에 채널 이름을 대고 확인받지 않는다");
 
   assert.match(sec, /토큰 값은 읽지 않고, 대화 · 진행 메모 · 도구 입력 어디에도 쓰지 않는다\. 저장은 `browser_capture_secret` 만 쓴다/, "★ S17c 토큰을 싣지 말라는 말이 없다");
   assert.match(sec, /토큰이 화면에 나오면 `browser_read` · `browser_text` · 스크린샷을 부르지 않고 곧바로 `browser_capture_secret/, "S17c 토큰이 나온 화면을 읽지 않는다");

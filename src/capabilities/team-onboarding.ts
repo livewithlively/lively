@@ -32,11 +32,13 @@ import {
 } from "../org/team-onboarding/state.js";
 import {
   TEAM_AGENT_KEY, TEAM_AGENT_NAME, TEAM_BRIDGE_ID, EXTERNAL_NOTICE, GREETING_CHANNEL_RE,
+  TEAM_SLACK_APP_NAME, TEAM_SLACK_BOT_NAME, TEAM_SLACK_APP_DESCRIPTION,
   teamAgentDefinition, teamBridgeInput, greetingExamples, greetingText, greetingRefusal,
 } from "../org/team-onboarding/plan.js";
 import type { BridgeRow, TokenRef } from "../org/bridge/plan.js";
 import type { AgentRoute } from "../org/bridge/agent-plan.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
+import { buildSlackBridgeManifest, slackAppCreateUrl, slackManifestProblems } from "../org/credentials/slack-oauth.js";
 
 export const TEAM_ONBOARDING_TOOL = "org_team_onboarding_run";
 /** 자리만 잡힌 인사(올라갔는지 모름)를 «아직 올리는 중» 으로 보는 시간 — 그 안에 다시 부르면 기다리게 한다. */
@@ -367,9 +369,17 @@ export type TeamOnboardingView = { on: false } | {
   tool: string;
   agent: { key: string; name: string };
   bridge: { id: string; token_targets: readonly string[] };
+  /** 슬랙에 만들 앱 — 이름이 팀원의 이름이다. create_url 은 이름 · 권한 · 소켓 모드가 채워진 만들기 화면(매니페스트가 슬랙 규칙에 어긋나면 null). */
+  slack_app: { name: string; create_url: string | null };
   greeting: { channel: string; posted: boolean } | null;
   external_notice: string;
 };
+
+/** (#6584) 팀 랜딩 온보딩이 슬랙에 만드는 앱 — 다리용 매니페스트에서 이름만 팀원의 이름으로 바꾼 것이다(권한 · 이벤트 · 소켓 모드는 같다). */
+export function teamSlackApp(): { name: string; create_url: string | null } {
+  const manifest = buildSlackBridgeManifest({ name: TEAM_SLACK_APP_NAME, botName: TEAM_SLACK_BOT_NAME, description: TEAM_SLACK_APP_DESCRIPTION });
+  return { name: TEAM_SLACK_APP_NAME, create_url: slackManifestProblems(manifest).length ? null : slackAppCreateUrl(manifest) };
+}
 
 export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardingDeps, "flagOn" | "readState"> = LIVE): Promise<TeamOnboardingView> {
   if (!user?.userId || user.appId || user.appServer || user.toolCeiling != null) return { on: false };
@@ -381,6 +391,7 @@ export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardin
     tool: TEAM_ONBOARDING_TOOL,
     agent: { key: TEAM_AGENT_KEY, name: TEAM_AGENT_NAME },
     bridge: { id: TEAM_BRIDGE_ID, token_targets: ["slack_bridge_app", "slack_bridge_bot"] },
+    slack_app: teamSlackApp(),
     greeting: st.greeting ? { channel: st.greeting.channel, posted: !!st.greeting.ts } : null,
     external_notice: EXTERNAL_NOTICE,
   };
