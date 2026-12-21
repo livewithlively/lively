@@ -62,8 +62,9 @@ export async function installGuest({pkg,root,folders=[],signal,verify=verifyArti
   signal?.throwIfAborted();
   await mkdir(root,{recursive:true,mode:0o700});
   const dir=await stat(root);
+  // 디렉터리 소유권은 설치할 이미지의 종류와 무관하게 호스트 파일 시스템에서 검사한다.
   if (await realpath(root)!==root || !dir.isDirectory() ||
-      (pkg.platform==="darwin" && (dir.uid!==process.getuid() || (dir.mode&0o077)!==0))) throw Error("unsafe-root");
+      (process.platform!=="win32" && (dir.uid!==process.getuid() || (dir.mode&0o077)!==0))) throw Error("unsafe-root");
   const original=pkg;
   pkg=await materialize({pkg,root,signal,request,verify});
   if (pkg.binary===original.binary) await verify(pkg.binary,pkg.helperSha256,signal);
