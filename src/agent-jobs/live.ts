@@ -171,6 +171,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     },
     conversation: {
       is: async (id) => (await store.agentJobRunSegment(id)) !== null,
+      skills: async (id) => (await import("../agent-runtime/job-bridge.js")).conversationSkills(id),
       tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },
     },
     listeningSince: () => LISTENING_SINCE,

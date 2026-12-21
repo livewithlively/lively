@@ -51,7 +51,7 @@ function world(o = {}) {
     mintMcpToken: async (job) => { const c = await bridge.segmentOfJob(job.id); return c ? bridge.mintConversationToken(c.runId, 60) : null; },
     jobEnv: async (job, at) => (job.homeless && job.account_kind === "subscription" ? bridge.leasedEnv(job.account_member, async (m) => (w.login.has(m) ? LEASE : null)) : bridge.conversationProxyEnv((await bridge.segmentOfJob(job.id)).segmentId, at)),
     onJobEnded: async (job) => w.rt.segmentEnded(String(job.id)), onJobResult: async (job) => bridge.jobReported(job, w.rt, w.accounts),
-    conversation: { is: async (id) => (await store.agentJobRunSegment(id)) !== null, tick: (id, t) => bridge.tickConversation(id, t, w.rt) },
+    conversation: { is: async (id) => (await store.agentJobRunSegment(id)) !== null, skills: bridge.conversationSkills, tick: (id, t) => bridge.tickConversation(id, t, w.rt) },
     revokeToken: async (h) => { w.revoked.push(h); }, assertProjectCwd: async () => {}, assertAppUsable: async () => {}, later, workspaceSlug: () => null, hex8: () => "0a1b2c3d", now: () => w.now ?? Date.now(),
   };
   w.exec = jobExecutor({ jobs: async () => w.jobs, jobOfSegment: store.agentJobOfSegment, appId: "agent-record", leaseState: async (m) => w.lease ?? (w.login.has(m) ? "ready" : "none") });
@@ -84,6 +84,11 @@ const T = {
   async "J3 도구 토큰은 신원 모듈이 그 실행에 굽고, 판은 도는 중에 말을 더 받게 뜬다"() {
     const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const auth = p.mcp.mcpServers.lively.headers.Authorization;
     return [w.policy.minted.length === 1 && w.policy.minted[0].runId === r.runId && auth === `Bearer ${w.policy.minted[0].token}` && p.live === true && p.argv.includes("--replay-user-messages") && p.argv.includes("--append-system-prompt-file") && p.system === "맡은 일을 한다.", { minted: w.policy.minted, argv: p.argv }];
+  },
+  async "J3b 그 실행의 신원에 배정된 스킬이 판에 실린다 — 이름과 설명만 머리글로 · 스킬 도구만 켠다 · 없으면 내장 도구는 모두 꺼진 그대로"() {
+    const w = world(); w.policy.skills = [{ id: "refund", description: "환불 요청을\n  확인하는 \"절차\"", body: "기준 번호는 5588 이다." }]; const p = await w.boot((await w.say("해 줘")).runId); const md = p.skills?.[0]?.md ?? "", tools = p.argv[p.argv.indexOf("--tools") + 1];
+    const v = world(); const none = await v.boot((await v.say("해 줘")).runId);
+    return [p.skills.length === 1 && p.skills[0].id === "refund" && md.startsWith('---\nname: "refund"\ndescription: "환불 요청을 확인하는 \\"절차\\""\n---\n') && md.includes("기준 번호는 5588") && /셸 · 파일 · 웹 도구가 없다/.test(md) && tools === "Skill" && none.skills === undefined && none.argv[none.argv.indexOf("--tools") + 1] === "", { md, tools, none: none.argv }];
   },
   async "J4 같은 구간을 겹쳐 띄워도 작업은 하나"() {
     const w = world(); const r = await w.say("해 줘"); const seg = (await rows(`SELECT id FROM org_agent_run_segment WHERE run_id=$1`, [Number(r.runId.slice(1))]))[0].id; await itemsPool.query(`DELETE FROM org_agent_job WHERE run_segment=$1`, [seg]);

@@ -15,7 +15,7 @@ import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
-import { runModeOf, type ApprovalAsk, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester } from "../../agent-runtime/contract.js";
+import { runModeOf, type ApprovalAsk, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { ACCESS_TOOL, actorKey, provenMember, toolsOfCapability } from "./access-spec.js";
@@ -26,7 +26,7 @@ import { ceilingOf } from "./ceiling.js";
 import { ensureDefaultAgent, readDefaultAgent } from "./default-agent.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import { composeInstructions } from "./run-instructions.js";
-import { runAssetsOf } from "./run-assets.js";
+import { runAssetsOf, runSkillsOf } from "./run-assets.js";
 import { agentById, closeRunRow, hasPersonalUse, loadRun, saveRun, type RunRow } from "./run-store.js";
 import { agentMemorySkillsMd } from "./session-agent.js";
 import type { Row } from "./service.js";
@@ -196,4 +196,11 @@ export async function requestAccess(runId: string, i: { capability: string; reso
 }
 
 export { ACCESS_TOOL };
-export const agentPolicyPort: PolicyPort = { resolvePolicy, authorize, decide, mintRunToken, closeRun, onApprovalRequested };
+/** 그 실행의 신원에 배정된 스킬 — 토큰처럼 열린 실행에만 준다. */
+export async function runSkills(runId: string): Promise<RunSkill[]> {
+  const run = await loadRun(runId), agent = run && !run.closed ? await agentById(run.agentId) : null;
+  if (!run || !agent) throw new Error("열린 실행이 아니라 스킬을 싣지 않습니다");
+  return runSkillsOf({ key: String(agent.key), isDefault: (await readDefaultAgent())?.id === Number(agent.id) }, run.identity.kind === "member" ? run.identity.memberId : null);
+}
+
+export const agentPolicyPort: PolicyPort = { resolvePolicy, authorize, decide, mintRunToken, runSkills, closeRun, onApprovalRequested };

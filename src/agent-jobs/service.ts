@@ -119,6 +119,8 @@ export interface AgentJobDeps {
   /** #6667 대화 실행이 돌리는 작업 — 도는 중에 말을 더 받는다. 없으면 모든 작업이 종전대로다. */
   conversation?: {
     is(jobId: number): Promise<boolean>;
+    /** 그 실행의 신원에 배정된 스킬 — 판이 빈 설정 폴더에 깐다. */
+    skills(jobId: number): Promise<NonNullable<RunnerJob["skills"]>>;
     /** 읽은 말의 번호 · 지금 부르는 도구 → 더 넣을 말(take 가 false 면 읽은 것만 적는다). */
     tick(jobId: number, t: { read: number[]; tool: string | null; take: boolean }): Promise<Array<{ id: number; text: string }>>;
   };
@@ -461,9 +463,10 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   let system: string | null = null;
   let mcpOnly = false;
   let effort: Effort | null = null;
-  let live = false;
+  let live = false, skills: NonNullable<RunnerJob["skills"]> = [];
   try {
     if (d.conversation) live = await d.conversation.is(booted.id);
+    if (live) skills = await d.conversation!.skills(booted.id);
     if (d.paneView) view = await d.paneView(booted);
     env = d.jobEnv ? await d.jobEnv(booted, { gateway: view.gateway, workspace: view.workspace }) : {};
     if (bundledTranscript(booted.account_kind, d, booted.homeless) && booted.resume_job_id != null && booted.resume_conversation) {
@@ -494,8 +497,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live }),
-    prompt: booted.prompt, ...(live ? { live: true } : {}), mcp, env, cwd: view.cwd, ...(system ? { system } : {}),
+    argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, skills: skills.length > 0 }),
+    prompt: booted.prompt, ...(live ? { live: true } : {}), mcp, env, cwd: view.cwd, ...(system ? { system } : {}), ...(skills.length ? { skills } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
     //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·
     //   관리자가 보관을 껐으면 안 올린다) · 이어받는 작업이면 앞 기록을 되돌려 놓는다(풀기 상한은 둘 다).

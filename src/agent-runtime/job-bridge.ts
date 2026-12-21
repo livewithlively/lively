@@ -7,6 +7,7 @@ import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
 import { accountOfJob, failureText } from "./job-executor.js";
+import type { RunSkill } from "./contract.js";
 import { doingText, outId } from "./plan.js";
 import { policyPort } from "./ports.js";
 import type { Runtime } from "./runtime.js";
@@ -42,6 +43,14 @@ export async function segmentOfJob(jobId: number): Promise<{ segmentId: number; 
 }
 /** 이 작업의 도구 토큰 — 신원 모듈이 그 실행에 정한 신원과 지금의 도구 상한으로 굽는다. */
 export const mintConversationToken = (runId: string, ttlSec: number): Promise<{ token: string; tokenHash: string }> => policyPort().mintRunToken({ runId, ttlSec });
+/** 스킬 → 판이 깔 파일. 이름과 설명만 머리글로 싣는다. 사람의 작업 세션을 보고 쓴 절차도 있어, 여기에 없는 도구를 만났을 때 할 일을 앞에 적는다. */
+export const skillFile = (s: RunSkill): { id: string; md: string } => ({ id: s.id, md: `---\nname: ${JSON.stringify(s.id)}\ndescription: ${JSON.stringify(s.description.replace(/\s+/g, " ").trim())}\n---\n\n`
+  + `(이 실행에는 셸 · 파일 · 웹 도구가 없다. 아래 절차가 그것을 시키면 라이블리 도구로 할 수 있는 단계만 하고, 하지 못한 단계는 답에 적는다.)\n\n${s.body.trim()}\n` });
+/** 대화 실행의 작업에 깔 스킬 — 그 실행의 신원에 배정된 것. */
+export async function conversationSkills(jobId: number): Promise<Array<{ id: string; md: string }>> {
+  const s = await segmentOfJob(jobId);
+  return s ? (await policyPort().runSkills(s.runId)).map(skillFile) : [];
+}
 /** 공용 키로 도는 구간의 프록시 토큰을 새로 달고 그 env 를 준다. */
 export async function conversationProxyEnv(segmentId: number, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>> {
   const [{ newProxyToken }, { proxyEnv }] = await Promise.all([import("../ai-runs/live.js"), import("../ai-runs/service.js")]);
