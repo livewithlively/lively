@@ -1,13 +1,13 @@
 // 실행이 지금 쓸 수 있는 도구(#6666) — 정책을 세울 때 · 토큰을 구울 때 · 도구를 부를 때가 모두 이 함수로 센다. 부를 때마다 표를 다시 읽는다.
 //
-//   늘 켜진 것      기록 도구(에이전트가 자기 일을 적는다 — 판정을 거친다) · 권한을 청하는 도구
+//   늘 켜진 것      기록 도구(에이전트가 자기 일을 적는다 — 판정을 거친다) · 사람에게 묻는 도구(권한 청하기 · 고르기)
 //   그 에이전트의 손발  관리자 · 책임자가 정한 것(agent.tools) 가운데 지금도 고를 수 있는 것
 //   배정된 도구     워크스페이스가 그 신원에게 «필수» · «기본 켬» 으로 배정한 것(org_harness_rule)
 //   본인과의 1:1    그 사람의 자료를 읽는 도구(그 사람의 권한으로 읽는다)
 //   허용받은 것     이 실행 · 이 대화에 살아 있는 허용
 //   뺀다          금지된 결정 유형에 묶인 도구 · 워크스페이스가 금지한 도구 — 다른 모든 것보다 앞선다
 import { agentToolNames } from "./agent-run.js";
-import { ACCESS_TOOL, toolsOfCapability } from "./access-spec.js";
+import { ALWAYS_TOOLS, toolsOfCapability } from "./access-spec.js";
 import { forbiddenToolsOfAgent } from "./denied-tools.js";
 import type { RunRow } from "./run-store.js";
 import type { Row } from "./service.js";
@@ -41,7 +41,7 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
     grantableTools(), forbiddenToolsOfAgent(String(agent.key)), toolRulesOf({ agent: String(agent.key) }),
     personal ? toolRulesOf({ member: run.identity.memberId }) : Promise.resolve({ on: [] as string[], forbid: [] as string[] }), liveGrants(run)]);
   const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid]);
-  const base = new Set<string>([...RECORD_MCP_TOOL_NAMES, ACCESS_TOOL,
+  const base = new Set<string>([...RECORD_MCP_TOOL_NAMES, ...ALWAYS_TOOLS,
     ...(Array.isArray(agent.tools) ? (agent.tools as string[]) : []).filter((t) => can.has(t)),
     ...[...agentRules.on, ...personRules.on].filter((t) => can.has(t)),
     ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : []),

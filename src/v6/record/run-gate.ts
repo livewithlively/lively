@@ -8,7 +8,7 @@ import type { LivelyUser } from "../../context.js";
 import { DANGEROUS_PERMISSIONS, effectiveScopes, grantsField, type Grants } from "../../auth/permissions.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { getMember } from "../../org/store/members.js";
-import { ANY, ACCESS_TOOL, onlyMember, resourceOfCall, toolsOfCapability } from "./access-spec.js";
+import { ALWAYS_TOOLS, ANY, ACCESS_TOOL, onlyMember, resourceOfCall, toolsOfCapability } from "./access-spec.js";
 import { findGrant, liveGrantById, markGrantUsed, narrowsTo, resourceSeenBy, type Grant } from "./access.js";
 import { ceilingOf } from "./ceiling.js";
 import { agentById, hasPersonalUse, loadRun, markPrivateRead, type RunRow } from "./run-store.js";
@@ -69,7 +69,7 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
     }
   }
   if (!tools.has(tool) || resourceOnly.has(tool)) return refuse("not_in_ceiling", `이 실행은 '${tool}' 도구를 쓸 수 없습니다. 꼭 필요하면 ${ACCESS_TOOL} 로 무엇이 왜 필요한지 밝혀 청합니다`);
-  if (run.privateOwner && run.identity.kind === "agent" && facts.writes !== false && tool !== ACCESS_TOOL) {
+  if (run.privateOwner && run.identity.kind === "agent" && facts.writes !== false && !ALWAYS_TOOLS.includes(tool)) {
     return refuse("private_read", "이 실행은 개인 자료를 읽었습니다. 그 내용이 공용 기록으로 새지 않도록 라이블리에 적거나 바깥에 쓰는 도구는 막혀 있습니다. 답으로만 전하세요");
   }
   return user;

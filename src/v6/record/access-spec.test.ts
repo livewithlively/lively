@@ -33,7 +33,7 @@ test("종류 — 관리 도구 · 비밀번호 · 권한 바꾸기는 이 길로
   assert.equal(kindOfAccess("google_gmail_search", ANY, known), "personal");
   assert.equal(kindOfAccess("bridge_post", "bridge:team/C0TEAM0001", known), "external_write");
   assert.equal(kindOfAccess(PUBLISH, ANY, known), "publish");
-  for (const c of ["org_member_upsert", "org_credential_set", "me_credential_set", "agent_define", "change_review", "access_request", "browser_fill_secret", "browser_capture_secret", "browser_eval", "browser_upload",
+  for (const c of ["org_member_upsert", "org_credential_set", "me_credential_set", "agent_define", "change_review", "access_request", "conversation_ask", "browser_fill_secret", "browser_capture_secret", "browser_eval", "browser_upload",
     "slack_send_message", "slack_schedule_message", "github_create_issue", "github_comment_issue", "google_drive_delete", "cron_set", "delegate_run", ""]) {
     assert.equal(kindOfAccess(c, ANY, known), null, `★ ${c} 가 승인으로 열린다`);
   }

@@ -21,6 +21,10 @@ export const ANY = "*";
 export const PUBLISH = "publish";
 /** 에이전트가 권한을 청하는 도구. 실행 토큰의 상한에 늘 든다. */
 export const ACCESS_TOOL = "access_request";
+/** 도는 에이전트가 사람에게 고르기를 묻는 도구(agent-runtime 이 만든다). 권한을 넓히지 않아 상한에 늘 든다. */
+export const CHOICE_TOOL = "conversation_ask";
+/** 어느 실행이나 갖는 도구 — 사람에게 묻는 일이라 손발 설정과 상관없다. */
+export const ALWAYS_TOOLS: readonly string[] = [ACCESS_TOOL, CHOICE_TOOL];
 
 export const REASON_MAX = 500;
 /** 한 실행이 한꺼번에 기다리게 할 수 있는 요청 수 — 사람에게 버튼을 쏟아내지 못하게. */

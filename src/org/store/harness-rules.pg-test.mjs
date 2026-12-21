@@ -1,0 +1,189 @@
+// 하네스 배정(#6666) — 규칙이 실제 배포 · 화면 · 세션 문구 · 도구에 닿는가. 실제 Postgres 필요(run-tests --pg 가 자동 수집).
+//    npm run build && ITEMS_DATABASE_URL=... node src/org/store/harness-rules.pg-test.mjs
+//  이게 틀리면: 금지한 스킬이 구성원 컴퓨터에 계속 깔리거나, 한 사람에게 켠 것이 모두에게 가거나, 화면은 «꺼짐» 인데 실제로는 배포되거나,
+//   사람이 개인으로 켠 스킬이 여럿이 쓰는 에이전트에 섞이거나, 규칙을 하나도 안 쓴 워크스페이스의 배포가 달라진다.
+//
+//  사양 엣지 표(행 = 확인 하나 이상)
+//   H0 규칙 없음 → 종전 배포 그대로(대상 지정 · 개인 켬 · 개인 끔 · 익명) · 표가 없는 롤 창도 같다
+//   H1 스킬 — 모두 금지 · 한 사람 켬 · 팀 켬 · 필수(개인 끔을 이김) — 실제 배포와 내 화면과 관리 화면이 같은 답을 낸다
+//   H2 금지 · 필수인 것은 본인이 못 바꾼다(409) · 기본값은 바꾼다   H3 훅 — 같은 규칙 · 짝훅은 못 끈다
+//   H4 시작 문구 — 한 사람에게 끄면 그 사람의 세션 문구에서만 빠진다 · 관리자만 배정한다   H5 도구 — 사람에게 금지하면 도구 목록에서 빠지고 불러도 막힌다 · 화면(REST)은 그대로
+//   H6 없는 자산 · 없는 대상 · 에이전트가 가질 수 없는 도구 · 사람에게 도구 켜기 · 잠긴 스킬 → 거절하고 적지 않는다
+//   H7 실행에 실리는 자산 — 채널: 에이전트의 것만(개인으로 켠 것 X) · 1:1: 합치되 한 번씩 · 이름이 같아도 id 가 다르면 둘 다 · 한쪽의 금지가 이긴다 · 다른 에이전트의 것 X
+//   H8 규칙을 지우면 종전으로 돌아간다 · 감사가 남는다 · 다른 워크스페이스의 규칙은 닿지 않는다(표의 격리 — access-policy.pg-test 가 잰다)
+import "../../../scripts/test-apps-root.mjs";
+import "../../../scripts/test-tmux-isolation.mjs";
+import pg from "pg";
+import http from "node:http";
+import express from "express";
+
+const BASE = process.env.ITEMS_DATABASE_URL;
+if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
+const DB = "lively_pgt_harness_rules_6666";
+const dsnFor = (db) => { const u = new URL(BASE); u.pathname = "/" + db; return u.toString(); };
+const su = new pg.Client({ connectionString: BASE }); await su.connect();
+await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+await su.query(`CREATE DATABASE ${DB}`);
+process.env.ITEMS_DATABASE_URL = dsnFor(DB);
+for (const k of ["LIVELY_APP_DDL_DATABASE_URL", "LIVELY_OWNER_DATABASE_URL", "LIVELY_APP_DB_ROLE", "LIVELY_APP_TABLE_FUSE", "EMBEDDINGS_PROVIDER", "MCP_SESSIONED"]) delete process.env[k];
+const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
+const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
+await initAllSchemas({ quiet: true });
+const { itemsPool } = await import(`${D}/db/client.js`);
+const { upsertMember } = await import(`${D}/org/store/members.js`);
+const { mintToken } = await import(`${D}/org/store/tokens.js`);
+const { upsertOrgHarnessAsset, listEnabledAssets, setAssetPref, getOrgHarnessAsset } = await import(`${D}/org/store/harness-assets.js`);
+const { upsertOrgHook, listEnabledHooks } = await import(`${D}/org/store/hooks.js`);
+const { listHarnessRules } = await import(`${D}/org/store/harness-rules.js`);
+const { previewMemberContext } = await import(`${D}/org/delivery/publish.js`);
+const { runAssetsOf } = await import(`${D}/v6/record/run-assets.js`);
+const { setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
+const { ensureDefaultAgent } = await import(`${D}/v6/record/default-agent.js`);
+const { registry, buildToolCandidates } = await import(`${D}/capabilities/index.js`);
+const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
+const { lockedSkillIds } = await import(`${D}/org/delivery/connect-skills.js`);
+const { BearerVerifier } = await import(`${D}/auth/bearer.js`);
+const { bearerWithResourceMetadata } = await import(`${D}/auth/http-auth.js`);
+const { registerWebUi } = await import(`${D}/web.js`);
+const { registerMcpTransport } = await import(`${D}/boot/mcp-transport.js`);
+const record = await import(`${D}/v6/record/index.js`);
+setToolCandidates(buildToolCandidates());
+
+let pass = 0, fail = 0, server = null;
+process.on("unhandledRejection", (e) => { console.error(`FAIL 처리되지 않은 거절 — ${e?.stack ?? e}`); process.exit(1); });
+const J = JSON.stringify;
+const chk = (n, c, why) => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : J(why ?? "").slice(0, 700)}`); } };
+const attempt = async (fn) => { try { return { out: await fn() }; } catch (e) { return { threw: true, status: e?.status, code: e?.body?.code ?? e?.code, msg: String(e?.message ?? e) }; } };
+const sql = async (t, p = []) => (await itemsPool.query(t, p)).rows;
+const BOSS = "hr-boss", ANA = "hr-ana", BEN = "hr-ben";
+const scopes = ["items", "context", "memory"];
+const boss = { userId: BOSS, email: "", scopes: [...scopes, "admin", "runtime"], projects: ["*"], tokenSource: "session" };
+const op = { userId: ANA, email: "", scopes: [...scopes, "runtime"], projects: ["*"], tokenSource: "session" };
+const cap = (n) => registry.get(n);
+const as = (id) => ({ userId: id, email: "", scopes, projects: ["*"], tokenSource: "session" });
+const set = (kind, id, sk, sid, rule, who = boss) => cap("org_harness_rule_set").handler({ asset_kind: kind, asset_id: id, subject_kind: sk, subject_id: sid, rule }, who, { source: "web" });
+
+try {
+  for (const [id, more] of [[BOSS, ["admin", "runtime"]], [ANA], [BEN]]) await upsertMember({ id, display_name: id, state: "active", identities: [{ system: "lvly_account", external_id: id }], scopes: [...scopes, ...(more ?? [])] }, "pgt");
+  const team = (await sql(`INSERT INTO team(key, name) VALUES ('hr-team', '분석') RETURNING id`))[0].id;
+  await sql(`INSERT INTO team_member(team_id, member_id) VALUES ($1, $2)`, [team, BEN]);
+  await setAgentRecordEnabled(true, "pgt", "pgt");
+  const liv = (await ensureDefaultAgent({ sponsor: BOSS })).agent;
+  await record.call("agent_define", { surface: "web", member: BOSS, admin: true }, { key: "ops", name: "운영", sponsor_member: BOSS, charter_md: "운영", reason: "시험", apply: true });
+  const skill = (id, o = {}) => upsertOrgHarnessAsset({ id, kind: "skill", label: o.label ?? id, description: "설명", body: `본문 ${id}`, enabled: true, ...o });
+  await skill("hr-all"); await skill("hr-ana-only", { target_members: [ANA] }); await skill("hr-twin-a", { label: "같은 이름" }); await skill("hr-twin-b", { label: "같은 이름" });
+  await skill("hr-owned"); await sql(`UPDATE org_harness_asset SET agent_key = 'ops' WHERE id = 'hr-owned'`);
+  await upsertOrgHook({ id: "hr-hook", event: "Stop", harness: "all", source_code: "//", enabled: true }); await upsertOrgHook({ id: "hr-guard", event: "PreToolUse", harness: "all", source_code: "//", enabled: true });
+  await skill("hr-risky", { paired_hook_id: "hr-guard" });
+  await setAssetPref("harness_asset", "hr-ana-only", BEN, true); await setAssetPref("harness_asset", "hr-twin-b", ANA, false);
+  await sql(`INSERT INTO knowledge(name, title, body_md, injection) VALUES ('hr-tone', '말투', 'HR_TONE_BODY 존댓말로 답한다', 'always')`);
+
+  const mine = async (id) => (await listEnabledAssets("claude", undefined, id)).map((a) => a.id).filter((x) => x.startsWith("hr-")).sort();
+  const hooks = async (id) => (await listEnabledHooks("claude", id)).map((h) => h.id).filter((x) => x.startsWith("hr-")).sort();
+  /** 실제 배포 · 내 화면 · 관리 화면이 그 사람에 대해 같은 답을 내나. */
+  const agree = async (id) => {
+    const real = await mine(id), view = (await cap("me_assets_get").handler({}, as(id), {})).skills.filter((s) => s.id.startsWith("hr-") && s.effective).map((s) => s.id).sort();
+    const admin = [];
+    for (const a of ["hr-all", "hr-ana-only", "hr-twin-a", "hr-twin-b", "hr-risky"]) if ((await cap("org_asset_members").handler({ target_kind: "harness_asset", ref_id: a }, boss, {})).members.find((m) => m.id === id)?.effective) admin.push(a);
+    return { ok: J(real) === J(view) && J(real) === J(admin.sort()), real, view, admin };
+  };
+
+  // ── H0 ──
+  const h0 = { ana: await mine(ANA), ben: await mine(BEN), anon: await mine(null) };
+  chk("H0 규칙 없음 — 대상 지정 · 개인 켬 · 개인 끔 · 익명이 종전 그대로", J(h0) === J({ ana: ["hr-all", "hr-ana-only", "hr-risky", "hr-twin-a"], ben: ["hr-all", "hr-ana-only", "hr-risky", "hr-twin-a", "hr-twin-b"], anon: ["hr-all", "hr-risky", "hr-twin-a", "hr-twin-b"] }), h0);
+  await sql(`ALTER TABLE org_harness_rule RENAME TO org_harness_rule_hidden`);
+  const roll = await attempt(async () => ({ ana: await mine(ANA), hooks: await hooks(ANA), ctx: (await previewMemberContext("조직", ANA)).includes("HR_TONE_BODY") }));
+  await sql(`ALTER TABLE org_harness_rule_hidden RENAME TO org_harness_rule`);
+  chk("H0 표가 아직 없는 롤 창도 종전 그대로", !roll.threw && J(roll.out.ana) === J(h0.ana) && roll.out.ctx === true, roll);
+  const a0 = [await agree(ANA), await agree(BEN)];
+  chk("H0 실제 배포 · 내 화면 · 관리 화면이 같다", a0.every((x) => x.ok), a0);
+
+  // ── H1 ──
+  await set("skill", "hr-all", "all", "", "forbid");
+  await set("skill", "hr-all", "member", ANA, "on");
+  await set("skill", "hr-twin-a", "all", "", "off"); await set("skill", "hr-twin-a", "team", String(team), "on");
+  await set("skill", "hr-twin-b", "people", "", "require");
+  const h1 = { ana: await mine(ANA), ben: await mine(BEN) };
+  chk("★ H1 모두 금지는 한 사람 켬으로 풀리지 않는다 · 팀에 켠 것은 그 팀만 · 필수는 개인 끔을 이긴다", J(h1) === J({ ana: ["hr-ana-only", "hr-risky", "hr-twin-b"], ben: ["hr-ana-only", "hr-risky", "hr-twin-a", "hr-twin-b"] }), h1);
+  const a1 = [await agree(ANA), await agree(BEN)];
+  chk("★ H1 규칙이 있어도 실제 배포 · 내 화면 · 관리 화면이 같다", a1.every((x) => x.ok), a1);
+
+  // ── H2 ──
+  const pref = (who, id, state) => attempt(() => cap("me_asset_pref_set").handler({ target_kind: "harness_asset", ref_id: id, state }, as(who), {}));
+  const h2 = [await pref(ANA, "hr-all", true), await pref(ANA, "hr-twin-b", false), await pref(ANA, "hr-twin-a", true)];
+  chk("H2 금지 · 필수는 본인이 못 바꾸고(409) 기본 끔은 켤 수 있다", h2[0].status === 409 && h2[1].status === 409 && !h2[2].threw && (await mine(ANA)).includes("hr-twin-a"), h2);
+  const view = (await cap("me_assets_get").handler({}, as(ANA), {})).skills;
+  chk("H2 내 화면 — 못 바꾸는 것은 잠김과 까닭을 말한다", view.find((s) => s.id === "hr-all").locked === true && view.find((s) => s.id === "hr-all").policy === "forbid" && view.find((s) => s.id === "hr-twin-b").policy === "require" && !view.find((s) => s.id === "hr-twin-a").locked);
+
+  // ── H3 ──
+  await set("hook", "hr-hook", "member", BEN, "forbid");
+  const pairOff = await attempt(() => set("hook", "hr-guard", "all", "", "forbid"));
+  chk("H3 훅 — 그 사람에게만 빠진다 · 스킬의 짝훅은 끄지 못한다", J(await hooks(ANA)) === J(["hr-guard", "hr-hook"]) && J(await hooks(BEN)) === J(["hr-guard"]) && pairOff.status === 400, [await hooks(ANA), await hooks(BEN), pairOff]);
+
+  // ── H4 ──
+  const byOp = await attempt(() => set("opening", "hr-tone", "member", BEN, "off", op));
+  await set("opening", "hr-tone", "member", BEN, "off");
+  const ctx = async (id) => (await previewMemberContext("조직", id)).includes("HR_TONE_BODY");
+  chk("H4 시작 문구 — 관리자만 배정하고 · 그 사람의 세션에서만 빠진다", byOp.status === 403 && (await ctx(ANA)) === true && (await ctx(BEN)) === false && (await ctx(undefined)) === true, byOp);
+
+  // ── H5 ──
+  const app = express(); app.use(express.json());
+  const verifier = new BearerVerifier();
+  registerMcpTransport(app, bearerWithResourceMetadata(verifier)); registerWebUi(app, verifier);
+  server = http.createServer(app); await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const at = `http://127.0.0.1:${server.address().port}`;
+  const mcp = async (tok, method, params) => {
+    const text = await (await fetch(`${at}/mcp`, { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: J({ jsonrpc: "2.0", id: 1, method, params }) })).text();
+    const line = text.split("\n").find((l) => l.startsWith("data: "));
+    return JSON.parse(line ? line.slice(6) : text);
+  };
+  const tok = async (id) => (await mintToken({ userId: id, memberId: id, scopes, label: "device-cli" }, "pgt")).token;
+  const [tAna, tBen] = [await tok(ANA), await tok(BEN)];
+  await set("tool", "category_list", "member", BEN, "forbid");
+  const names = async (t) => (await mcp(t, "tools/list", {})).result.tools.map((x) => x.name);
+  const called = await mcp(tBen, "tools/call", { name: "category_list", arguments: {} });
+  chk("H5 도구 — 그 사람의 목록에서만 빠지고 불러도 안 된다", (await names(tAna)).includes("category_list") && !(await names(tBen)).includes("category_list") && (called.error || called.result?.isError), called);
+  const { requireMcpTool } = await import(`${D}/apps/principal.js`);
+  const direct = await attempt(() => requireMcpTool(as(BEN), "category_list")), other = await attempt(() => requireMcpTool(as(ANA), "category_list"));
+  chk("H5 경계 — 목록에 남아 있던 세션이 불러도 막힌다", direct.status === 403 && direct.code === "tool_forbidden" && !other.threw, [direct, other]);
+  chk("H5 사람이 화면에서 보는 것은 그대로", (await fetch(`${at}/api/ui/categories`, { headers: { authorization: `Bearer ${tBen}` } })).status === 200);
+
+  // ── H6 ──
+  const before = (await listHarnessRules()).length, locked = [...lockedSkillIds()][0];
+  const h6 = {
+    noAsset: await attempt(() => set("skill", "hr-nope", "all", "", "forbid")), noKind: await attempt(() => set("command", "hr-all", "all", "", "forbid")), noMember: await attempt(() => set("skill", "hr-all", "member", "nobody", "forbid")),
+    noAgent: await attempt(() => set("skill", "hr-all", "agent", "nobody", "on")), wideId: await attempt(() => set("skill", "hr-all", "all", "x", "forbid")), adminTool: await attempt(() => set("tool", "org_member_upsert", "agent", "ops", "on")),
+    toolPeople: await attempt(() => set("tool", "category_list", "people", "", "on")), badRule: await attempt(() => set("skill", "hr-all", "all", "", "maybe")), ...(locked ? { locked: await attempt(() => set("skill", locked, "all", "", "forbid")) } : {}),
+  };
+  chk("H6 받을 수 없는 배정 — 모두 거절하고 아무것도 적지 않는다", Object.values(h6).every((x) => x.threw && x.status >= 400 && x.status < 500) && (await listHarnessRules()).length === before, h6);
+
+  // ── H7 ──
+  for (const x of await listHarnessRules()) await set(x.asset_kind, x.asset_id, x.subject_kind, x.subject_id, null);
+  const ids = async (agent, member) => (await runAssetsOf(agent, member)).filter((a) => /^hr-/.test(a.id)).map((a) => `${a.kind}:${a.id}`);
+  const L = { key: liv.key, isDefault: true }, O = { key: "ops", isDefault: false };
+  const inChannel = await ids(L, null), dm = await ids(L, ANA), ops = await ids(O, null);
+  chk("★ H7 채널의 기본 에이전트 — 모두에게 가는 것만. 한 사람에게만 가는 것 · 개인으로 켠 것 · 다른 에이전트의 것은 섞이지 않는다", J(inChannel.sort()) === J(["hook:hr-guard", "hook:hr-hook", "opening:hr-tone", "skill:hr-all", "skill:hr-risky", "skill:hr-twin-a", "skill:hr-twin-b"]), inChannel);
+  chk("H7 1:1 — 그 사람의 것이 더해지고 같은 자산은 한 번 · 이름이 같은 둘은 둘 다", dm.includes("skill:hr-ana-only") && new Set(dm).size === dm.length && dm.includes("skill:hr-twin-a") && dm.includes("skill:hr-twin-b"), dm);
+  chk("H7 다른 에이전트 — 자기 것만(종전 그대로)", J(ops) === J(["skill:hr-owned"]), ops);
+  await set("skill", "hr-twin-a", "member", ANA, "forbid"); await set("skill", "hr-all", "agent", liv.key, "forbid"); await set("skill", "hr-all", "agent", "ops", "on"); await set("opening", "hr-tone", "agent", "ops", "on");
+  const dm2 = await ids(L, ANA), ops2 = await ids(O, null);
+  chk("★ H7 충돌 — 사람에게 금지된 것 · 에이전트에게 금지된 것 모두 1:1 에 실리지 않는다", !dm2.includes("skill:hr-twin-a") && !dm2.includes("skill:hr-all") && dm2.includes("skill:hr-twin-b"), dm2);
+  chk("H7 같은 자산을 베끼지 않고 다른 에이전트에도 배정한다", J(ops2.sort()) === J(["opening:hr-tone", "skill:hr-all", "skill:hr-owned"]), ops2);
+  const v = (await runAssetsOf(O, null)).find((a) => a.id === "hr-all");
+  chk("H7 판 — 자산을 고치면 실리는 판이 바뀐다", v.version === String((await getOrgHarnessAsset("hr-all")).version) && await (async () => { await skill("hr-all", { body: "고친 본문" }); return (await runAssetsOf(O, null)).find((a) => a.id === "hr-all").version !== v.version; })());
+
+  // ── H8 ──
+  for (const x of await listHarnessRules()) await set(x.asset_kind, x.asset_id, x.subject_kind, x.subject_id, null);
+  const audits = Number((await sql(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity = 'org_harness_rule' AND actor = $1`, [BOSS]))[0].n);
+  chk("H8 규칙을 지우면 종전 배포로 돌아간다(ANA 가 켠 것은 그 사람의 선택으로 남는다) · 배정마다 감사가 남는다", J(await mine(BEN)) === J(h0.ben) && J(await mine(null)) === J(h0.anon) && audits >= 20, [await mine(BEN), audits]);
+} catch (e) {
+  fail++;
+  console.error("FAIL 예외 —", e?.stack || e);
+} finally {
+  if (server) await new Promise((r) => server.close(() => r()));
+  await itemsPool.end().catch(() => {});
+  await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`).catch(() => {});
+  await su.end().catch(() => {});
+}
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
