@@ -15,6 +15,10 @@ export interface SegmentStart {
   audience: Audience;
   /** 앞 구간의 대화 기록을 이으면 그 구간의 번호. */
   resumeRef: string | null;
+  /** 제한 시간(분) — 그 업무에 정한 것, 없으면 실행 환경의 것. null 이면 실행기의 기본값. */
+  timeoutMin: number | null;
+  /** 실행 목록에 보일 이름. */
+  title: string | null;
 }
 
 export type SegmentOutcome =

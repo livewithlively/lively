@@ -85,14 +85,18 @@ export function connectDefaultAgent(fn: (() => Promise<string | null>) | null): 
 export const defaultAgentKey = async (): Promise<string | null> => (defaultAgent ? defaultAgent() : null);
 
 let runtimeOnce: Promise<Runtime> | null = null;
+/** 게이트웨이가 꺼질 때(index.ts 의 SIGTERM) — 하던 띄우기 · 보내기를 마치고 차지를 놓는다. 그쪽이 1.5초 뒤에 무조건 끝내므로 그 안에 돌아온다. 쓴 적이 없으면 곧바로 끝난다. */
+export async function stopAgentRuntime(ms = 1_200): Promise<void> {
+  await (await runtimeOnce?.catch(() => null))?.close(ms);
+}
 export function agentRuntime(): Promise<Runtime> {
   return (runtimeOnce ??= (async () => {
-    const [accounts, jobsLive, jobStore, cred, { AGENT_RECORD_APP_ID }] = await Promise.all([
-      agentAccounts(), import("../agent-jobs/live.js"), import("../agent-jobs/store.js"), import("../node/sandbox-credentials.js"), import("../v6/record/enabled.js")]);
+    const [accounts, jobsLive, jobStore, cred, { AGENT_RECORD_APP_ID }, bridge] = await Promise.all([
+      agentAccounts(), import("../agent-jobs/live.js"), import("../agent-jobs/store.js"), import("../node/sandbox-credentials.js"), import("../v6/record/enabled.js"), import("./job-bridge.js")]);
     return createRuntime({
       policy: policyPort, messenger: messengerFor,
       executor: jobExecutor({
-        jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID,
+        jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID, workDirOf: bridge.agentWorkDir,
         leaseState: async (m) => ((await cred.sandboxLeaseFor({ requester: m, harness: "claude" })) ? "ready" : (await cred.sessionLeasePending(m)) ? "pending" : "none"),
       }),
       account: (q) => accounts.judge(q),

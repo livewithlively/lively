@@ -79,6 +79,10 @@ export function secretMatches(hash: string | null | undefined, presented: string
 }
 
 export interface NewAgentJob {
+  /** #6667 자기 홈에서 도는 에이전트의 구성원 id — 자리(OS 계정 · 홈 · 작업 폴더)가 그 에이전트의 것이다. 없으면 종전 자리. homeless 와 함께 쓰지 않는다. */
+  homeMember?: string | null;
+  /** #6667 이 작업을 돌릴 컴퓨터(노드 id). 없으면 이 배포의 실행 자리. */
+  nodeId?: string | null;
   requester: string;
   accountKind: "subscription" | "api_key";
   accountMember: string | null;
@@ -183,8 +187,9 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
     const ceiling = Array.isArray(j.scopeCeiling) ? j.scopeCeiling.map(String) : null;   // #5806 SCOPE_CEILING_COL 머리말(롤 창)
     const ceilingRef = ceiling != null ? param(ceiling) : null;
     const segmentRef = j.runSegment != null ? param(j.runSegment) : null;   // #6667 RUN_SEGMENT_COL 머리말(롤 창)
-    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}${segmentRef ? `, ${RUN_SEGMENT_COL}` : ""}`;
-    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}${segmentRef ? `, ${segmentRef}` : ""}`;
+    const homeRef = j.homeMember ? param(j.homeMember) : null, nodeRef = j.nodeId ? param(j.nodeId) : null;   // #6667 PLACE_COLS 머리말(롤 창)
+    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}${segmentRef ? `, ${RUN_SEGMENT_COL}` : ""}${homeRef ? `, home_member` : ""}${nodeRef ? `, node_id` : ""}`;
+    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}${segmentRef ? `, ${segmentRef}` : ""}${homeRef ? `, ${homeRef}` : ""}${nodeRef ? `, ${nodeRef}` : ""}`;
     const rows = await q(c,
       `INSERT INTO org_agent_job(requester, account_kind, account_member, app_id, project_id, cwd, harness, model, label, prompt,
                                  resume_conversation, resume_job_id, timeout_sec, bare, homeless${extraCols})
@@ -252,6 +257,21 @@ export async function agentJobRecordAgent(id: number): Promise<string | null> {
     return typeof a === "string" && a !== "" ? a : null;
   } catch (e) {
     if ((e as { code?: string })?.code === "42703") return null;   // undefined_column — 마이그레이션 전(머리말)
+    throw e;
+  }
+}
+
+/**
+ * #6667 PLACE_COLS — 이 작업이 도는 자리(org_agent_job.home_member · node_id)도 COLS 에 넣지 않고 따로 읽는다 — SHARED_SEAT_COL 과 같은 까닭(롤 창).
+ *  칸이 아직 없으면(42703) 둘 다 null 이다 — 칸이 없으면 그 칸을 단 행도 없다.
+ */
+export async function agentJobPlace(id: number): Promise<{ homeMember: string | null; nodeId: string | null }> {
+  if (!Number.isSafeInteger(id) || id < 1) return { homeMember: null, nodeId: null };
+  try {
+    const r = (await q(itemsPool, `SELECT home_member, node_id FROM org_agent_job WHERE id=$1`, [id]))[0];
+    return { homeMember: (r?.home_member as string | null) || null, nodeId: (r?.node_id as string | null) || null };
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42703") return { homeMember: null, nodeId: null };
     throw e;
   }
 }

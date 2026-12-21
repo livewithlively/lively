@@ -8,9 +8,10 @@ import { randomUUID } from "node:crypto";
 import { itemsPool, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import {
-  CONTRACT_VERSION, inboundError, runModeOf, sameAudience,
-  type ActorRef, type ApprovalAsk, type ApprovalChoice, type ApprovalPayload, type ChoicePayload, type DeliveryTarget, type ExecutionAvailability, type InboundRequest, type MessengerPort,
+  CONTRACT_VERSION, inboundError, KEY_MAX, runModeOf, sameAudience, workError,
+  type ActorRef, type ApprovalAsk, type ApprovalChoice, type ApprovalPayload, type Audience, type ChoicePayload, type DeliveryTarget, type ExecutionAvailability, type InboundRequest, type MessengerPort,
   type OutboundEvent, type OutboundPayloads, type PolicyInput, type PolicyPort, type ProgressStage, type ReceiveResult, type RefusalCode, type Requester, type RuntimePort, type TextPayload,
+  type WorkRequest, type WorkResult, type WorkTrigger,
 } from "./contract.js";
 import type { Judged } from "./account.js";
 import { sameAccount } from "./account-plan.js";
@@ -18,7 +19,7 @@ import { SegmentStartError, type SegmentExecutor, type SegmentOutcome } from "./
 import { closedPolicy, currentWorkspaceId } from "./ports.js";
 import {
   approvalAnswerText, choiceAnswerError, choiceAnswerText, choiceAskError, clipContext, composePrompt, composeResume, deliveryBackoffMs, deliveryExpireMs, draftPieces, inId, isRetryable, joinAnswers,
-  mayCarryTranscript, outId, outputOf, pastLines, startBackoffMs, trimAnswers, CHOICE_WAIT_MS, MAX_OPEN_PER_CONVERSATION, PER_HOUR_MEMBER, PER_HOUR_OTHER, START_ATTEMPTS_MAX, type ChoiceAsk,
+  mayCarryTranscript, outId, outputOf, pastLines, startBackoffMs, trimAnswers, CHOICE_WAIT_MS, MAX_OPEN_PER_CONVERSATION, PER_DAY_OUTSIDE, PER_DAY_SIGNAL, PER_HOUR_MEMBER, PER_HOUR_OTHER, START_ATTEMPTS_MAX, type ChoiceAsk,
 } from "./plan.js";
 import * as st from "./store.js";
 import type { ConversationRow, RunRow, SegmentRow, Tx } from "./store.js";
@@ -39,6 +40,8 @@ export interface RuntimeDeps {
 /** 띄우기 한 번을 쥐는 시간 · 사건 하나를 내보내는 동안 쥐는 시간(초). */
 const LAUNCH_LEASE_SEC = 90;
 const DELIVER_LEASE_SEC = 90;
+/** 남이 쥐고 있어 돌아섰을 때 다시 보는 간격 — 쥔 쪽이 꺼지며 차지를 일찍 놓을 수 있어, 끝나는 때까지 한 번에 기다리지 않는다. */
+const LEASE_RECHECK_MS = 3_000;
 /** 진행 문구는 이 간격보다 자주 바꾸지 않는다. */
 const PROGRESS_GAP_MS = 8_000;
 /** 부분 답을 내는 동안 정책 전체(멈춤 · 거둠)를 다시 보는 간격. 답을 볼 범위는 이것과 상관없이 낼 때마다 새로 읽는다. */
@@ -53,6 +56,11 @@ const spentSeats = (segments: readonly SegmentRow[]): string[] => segments.flatM
 /** 구독이 막혀 도구 하나 쓰지 않고 끝난 구간. */
 const untouched = (s: SegmentRow): boolean => s.outcome?.status === "failed" && !!s.outcome.seat && s.outcome.touched === false;
 const NOT_READY = "아직 준비 중이에요. 잠시 뒤 다시 보내 주세요.";
+/** 답할 메신저의 자리가 없는 일(정기 업무 · 깨우기)이 도는 자리 — 사건은 실행 기록에만 남는다(live 가 받아 주는 쪽을 꽂는다). */
+export const LIVELY = "lively";
+const WORK_INSTALLATION = "lively-work";
+const workAudience = (agentKey: string): Audience => ({ scope: "group", placeKey: `lively:work:${agentKey}`.slice(0, KEY_MAX), memberId: null, hasExternal: false });
+const unplaced = (run: Pick<RunRow, "work" | "audience">): boolean => !!run.work && run.audience.placeKey.startsWith("lively:work:");
 const STOPPED = "멈췄어요.";
 
 export interface Runtime extends RuntimePort {
@@ -62,6 +70,11 @@ export interface Runtime extends RuntimePort {
   startNext(conversationId: number): Promise<void>;
   /** 못 보낸 사건을 차례대로 내보낸다. 보낸 수. */
   flush(conversationId: number): Promise<number>;
+  /**
+   * 이 프로세스가 곧 꺼진다 — 하던 일을 마치고 차지를 놓을 때까지 기다린다(최대 ms). 반이 지나면 새 차지(띄우기 · 보내기)를 잡지 않는다.
+   *  차지를 쥔 채 사라지면 다른 게이트웨이가 그것이 끝날 때까지 이 대화의 답을 내지 못한다(실측 2026-12-21 — 롤과 겹친 답이 40초 늦었다).
+   */
+  close(ms: number): Promise<void>;
   /** 실행기가 «그 작업이 끝났다» 고 알린다. 몇 번 불러도 같다. */
   segmentEnded(ref: string): Promise<void>;
   /** 도는 구간의 박동 — 읽은 말을 적고, 더 넣을 말을 돌려준다(take 가 false 면 적기만). doing 은 사람에게 보여도 되는 문구다. */
@@ -80,9 +93,25 @@ export class AskError extends Error {}
 export function createRuntime(d: RuntimeDeps): Runtime {
   const progressAt = new Map<number, { text: string; at: number }>();
   const policyOk = new Map<number, { segment: number; at: number; ok: boolean }>();
+
+  /** 하고 있거나 곧 할 일의 수. 꺼질 때 이것이 빌 때까지 기다린다(close). */
+  let doing = 0, closeAt: number | null = null;
+  const closed = (): boolean => closeAt !== null && d.now() >= closeAt;
+  const during = async <T>(fn: () => Promise<T>): Promise<T> => { doing++; try { return await fn(); } finally { doing--; } };
+  const soon = (fn: () => Promise<unknown>): void => { doing++; d.later(async () => { try { await fn(); } finally { doing--; } }, 0); };
+  const after = (ms: number, fn: () => Promise<unknown>): void => d.later(() => during(fn), ms);
+  /** 남이 차지를 쥐고 있어 돌아선 일 — 조금 뒤 다시 본다. 쥔 쪽이 꺼졌으면 잇고, 끝냈으면 할 일이 없어 그친다. 정비는 요청이 와야 돌아 그것만 믿지 않는다. 같은 일은 하나만 건다. */
+  const rechecks = new Set<string>();
+  const again = (what: string, fn: () => Promise<unknown>): void => {
+    const key = `${currentWorkspaceId()} ${what}`;
+    if (rechecks.has(key)) return;
+    rechecks.add(key);
+    after(LEASE_RECHECK_MS, () => { rechecks.delete(key); return fn(); });
+  };
+
   const push = (conversationId: number): void => {
-    d.later(() => startNext(conversationId), 0);
-    d.later(() => flush(conversationId), 0);
+    soon(() => startNext(conversationId));
+    soon(() => flush(conversationId));
   };
   const policyInput = (run: RunRow): PolicyInput => ({
     workspaceId: currentWorkspaceId(), conversationId: outId("c", run.conversation_id), runId: outId("r", run.id), requester: run.requester,
@@ -102,13 +131,13 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       const done = await st.withTx(async (c) => {
         const inbound = await st.claimInbound(c, req);
         if (inbound === null) return null;
-        const conv = await st.openConversation(c, req);
+        const conv = await st.openConversation(c, { ...req, system: req.actorRef.system });
         const h = await handle(c, conv, req);
         await st.finishInbound(c, inbound, conv.id, h.runId, h.result);
         return { conv, h };
       });
       if (!done) return await duplicateOf(req);
-      for (const runId of done.h.stop ?? []) d.later(() => stopSegments(runId), 0);
+      for (const runId of done.h.stop ?? []) soon(() => stopSegments(runId));
       push(done.conv.id);
       return done.h.result;
     } catch (e) {
@@ -116,9 +145,62 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       throw e;
     }
   }
-  async function duplicateOf(req: InboundRequest): Promise<ReceiveResult> {
+  async function duplicateOf(req: { installationId: string; eventId: string }): Promise<ReceiveResult> {
     const p = await st.priorInbound(itemsPool, req);
     return { status: "duplicate", conversationId: p?.conversationId == null ? null : outId("c", p.conversationId), runId: p?.runId == null ? null : outId("r", p.runId) };
+  }
+
+  /**
+   * 정기 업무 · 깨우기 · 신호 · 앱의 부탁 — 할 일을 신원 모듈에서 받아 실행 하나를 만든다. 그 뒤의 길은 대화의 말과 같다.
+   *  지금 돌릴 수 없는 것(멈춘 에이전트 · 없는 업무 · 쓸 수 없는 계정)은 실행으로 남기지 않고 까닭을 돌려준다. 정기 업무라면 다음 차례에 다시 본다.
+   */
+  async function startWork(req: WorkRequest): Promise<WorkResult> {
+    const bad = workError(req);
+    if (bad) return refused("bad_input", bad);
+    if (req.workspaceId !== currentWorkspaceId()) return refused("wrong_workspace", "다른 워크스페이스의 요청입니다");
+    if (d.policy() === closedPolicy) return refused("policy_unavailable", NOT_READY);
+    const { requester, agentKey, routine } = req, trigger = requester.trigger as WorkTrigger;
+    const b = await d.policy().workBrief({ agentKey, routine, trigger, wokenBy: trigger === "manual" ? requester.actor.memberId : null });
+    if (!b.ok) return refused(b.code, b.message);
+    const { availability: can } = await d.account({ agentKey, requester });
+    if (!can.available) return refused("account_unavailable", [can.message, can.fix?.text].filter(Boolean).join(" "));
+    const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: `work:${agentKey}:${req.eventId}`.slice(0, KEY_MAX), audience: workAudience(agentKey) };
+    const from = { installationId: at.installationId, eventId: req.eventId };
+    try {
+      const done = await st.withTx(async (c) => {
+        const inbound = await st.claimInbound(c, { ...from, kind: "work" });
+        if (inbound === null) return null;
+        const busy = routine === null ? null : await st.openWork(c, agentKey, routine);
+        if (busy !== null) { await st.forgetInbound(inbound, c); return { busy }; }
+        const over = trigger === "manual" && requester.actor.kind === "person" ? await overAsked(c, requester.actor, at.installationId)
+          : trigger === "event" && (await st.signalsLastDay(c, agentKey)) >= PER_DAY_SIGNAL ? `이 에이전트가 오늘 신호로 깨어난 횟수가 상한(${PER_DAY_SIGNAL}번)에 닿았어요. 내일 다시 받아요.` : null;
+        if (over) { await st.forgetInbound(inbound, c); return { over }; }
+        const conv = await st.openConversation(c, { ...at, kind: "work" });
+        //  이 스레드에 부르지 않고 이어 쓴 글도 이 에이전트가 받는다. 이미 다른 에이전트와 나누던 대화면 그대로 둔다 — 이 일만 이 에이전트가 하고, 대화의 상대는 바뀌지 않는다.
+        if (req.reply && !conv.agent_key) await st.pinAgent(c, conv.id, agentKey);
+        const open = await st.openRuns(c, conv.id);
+        if (open.length >= MAX_OPEN_PER_CONVERSATION) { await st.forgetInbound(inbound, c); return { full: open.length }; }
+        const run = await st.insertRun(c, {
+          conversationId: conv.id, sourceEvent: req.eventId, requester, mode: req.reply ? runModeOf(requester, at.audience) : "autonomous", audience: at.audience, askedAgent: agentKey, prompt: req.text,
+          attachments: req.attachments ?? [], context: req.context ?? [], work: { agentKey, routine, title: b.brief.title, text: b.brief.text, timeoutMin: b.brief.timeoutMin },
+        });
+        const ahead = open.filter((r) => r.state !== "waiting").length;
+        await st.emit(c, run, "accepted", { ahead, agent: null, sourceEventId: req.eventId, requester: requester.actor });
+        const result: ReceiveResult = { status: "accepted", conversationId: outId("c", conv.id), runId: outId("r", run.id), ahead };
+        await st.finishInbound(c, inbound, conv.id, run.id, result);
+        return { result, conv: conv.id, run: run.id };
+      });
+      if (!done) return await duplicateOf(from);
+      if ("busy" in done) return { status: "busy", runId: outId("r", done.busy!) };
+      if ("over" in done) return refused("limit", done.over!);
+      if ("full" in done) return refused("limit", `이 대화에 아직 끝나지 않은 일이 ${done.full}개 있어요. 끝난 뒤 다시 보내 주세요.`);
+      soon(() => d.policy().workTaken(outId("r", done.run), b.brief));
+      push(done.conv);
+      return done.result;
+    } catch (e) {
+      if (st.notMigrated(e)) return refused("off", NOT_READY);
+      throw e;
+    }
   }
 
   async function handle(c: Tx, conv: ConversationRow, req: Exclude<InboundRequest, { kind: "approval" }>): Promise<Handled> {
@@ -128,11 +210,19 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     return cancel(c, conv, req);
   }
 
+  /** 이 사람이 더 맡길 수 없으면 그 까닭 — 한 사람의 한 시간 몫, 구성원이 아닌 사람들의 하루 몫(그 연결 전체). */
+  async function overAsked(c: Tx, who: ActorRef, installationId: string): Promise<string | null> {
+    const cap = who.standing === "member" ? PER_HOUR_MEMBER : PER_HOUR_OTHER;
+    if ((await st.newRunsLastHour(c, st.actorKey(who))) >= cap) return `한 시간에 ${cap}번까지 맡길 수 있어요. 잠시 뒤 다시 보내 주세요.`;
+    const outside = who.kind === "person" && (who.standing === "external" || who.standing === "unknown");
+    return outside && (await st.outsideLastDay(c, installationId)) >= PER_DAY_OUTSIDE ? "오늘은 더 받을 수 없어요. 내일 다시 보내 주세요." : null;
+  }
+
   async function newRun(c: Tx, conv: ConversationRow, req: InboundRequest, p: TextPayload): Promise<Handled> {
     const open = await st.openRuns(c, conv.id);
     if (open.length >= MAX_OPEN_PER_CONVERSATION) return { runId: null, result: refused("limit", `이 대화에 아직 끝나지 않은 일이 ${open.length}개 있어요. 끝난 뒤 다시 보내 주세요.`) };
-    const cap = req.actorRef.standing === "member" ? PER_HOUR_MEMBER : PER_HOUR_OTHER;
-    if ((await st.newRunsLastHour(c, st.actorKey(req.actorRef))) >= cap) return { runId: null, result: refused("limit", `한 시간에 ${cap}번까지 맡길 수 있어요. 잠시 뒤 다시 보내 주세요.`) };
+    const over = await overAsked(c, req.actorRef, conv.installation_id);
+    if (over) return { runId: null, result: refused("limit", over) };
     const requester: Requester = { actor: req.actorRef, trigger: "message", createdBy: null, appId: null };
     const asked = p.agentKey?.trim() || conv.agent_key;
     if (p.agentKey?.trim()) await st.pinAgent(c, conv.id, p.agentKey.trim());
@@ -246,7 +336,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const begun = await st.withTx(async (c) => {
       const inbound = await st.claimInbound(c, req);
       if (inbound === null) return null;
-      const conv = await st.openConversation(c, req);
+      const conv = await st.openConversation(c, { ...req, system: req.actorRef.system });
       const f = await waitFor(c, conv, p.waitId, req.targetRunId);
       let h: Handled | null = null;
       if (!f || f.w.kind !== "approval" || f.w.approval_id !== p.approvalId) h = { runId: null, result: refused("no_such_run", "이 대화의 승인 요청이 아니에요") };
@@ -290,6 +380,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
 
   // ── 띄우기 ──────────────────────────────────────────────────────────────────────────────
   async function startNext(conversationId: number): Promise<void> {
+    if (closed()) return;
     const seg = await st.withTx(async (c) => {
       if (!(await st.lockConversation(c, conversationId))) return null;
       const open = await st.openRuns(c, conversationId);
@@ -303,7 +394,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       return s;
     });
     if (!seg) return;
-    d.later(() => flush(conversationId), 0);
+    soon(() => flush(conversationId));
     await launch(seg);
   }
 
@@ -316,7 +407,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         const wait = startBackoffMs(seg.attempts);
         logger.warn({ segment: seg.id, run: seg.run_id, attempt: seg.attempts, err: err.message }, "[agent-runtime] 띄우지 못했다 — 잠시 뒤 다시 한다");
         await st.postponeSegment(seg.id, wait);
-        d.later(() => relaunch(seg.id), wait + 50);
+        after(wait + 50, () => relaunch(seg.id));
         return;
       }
       logger.warn({ segment: seg.id, run: seg.run_id, attempt: seg.attempts, err: err.message }, "[agent-runtime] 띄우지 못해 끝낸다");
@@ -324,8 +415,10 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     }
   }
   async function relaunch(segmentId: number): Promise<void> {
+    if (closed()) return;
     const s = await st.reclaimSegment(segmentId, LAUNCH_LEASE_SEC);
-    if (s) await launch(s);
+    if (s) return launch(s);
+    if ((await st.getSegment(itemsPool, segmentId))?.state === "starting") again(`launch:${segmentId}`, () => relaunch(segmentId));
   }
 
   /**
@@ -364,10 +457,11 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const prompt = resume ? composeResume(inputs) : composePrompt({
       requester: run.requester, audience: run.audience, mode: run.mode, text: run.prompt, attachments: run.attachments, nowText: kst(d.now()),
       past: [...clipContext(run.context), ...pastLines(await st.pastRuns(run.conversation_id, run.id), run.audience), ...own],
-      inputs: inputs.map((x) => ({ kind: x.kind, text: x.text })),
+      inputs: inputs.map((x) => ({ kind: x.kind, text: x.text })), work: run.work ? { ...run.work, placed: !unplaced(run) } : null,
     });
     const { ref } = await d.executor.start({
       key: segmentKey(seg), runId: outId("r", run.id), prompt, policy: pr.policy, account: acc.use, requester: run.requester, mode: run.mode, audience: run.audience, resumeRef: resume ? prev!.exec_ref : null,
+      timeoutMin: run.work?.timeoutMin ?? pr.policy.setup?.timeoutMin ?? null, title: run.work ? `${pr.policy.agent.name} · ${run.work.title}` : null,
     });
     const late = await st.withTx(async (c) => {
       await st.lockConversation(c, run.conversation_id);
@@ -440,7 +534,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     });
     progressAt.delete(seg.run_id);
     policyOk.delete(seg.run_id);
-    d.later(() => closePolicy(seg.run_id), 0);
+    soon(() => closePolicy(seg.run_id));
     push(before.conversation_id);
   }
   async function closePolicy(runId: number): Promise<void> {
@@ -501,7 +595,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       return { conv: run.conversation_id, shown, inputs: d.executor.can.liveInput && t.take !== false ? await st.takeInputs(c, seg.run_id, seg.id) : [] };
     });
     if (say && out.conv) progressAt.set(seg.run_id, { text: say, at: d.now() });
-    if (out.conv && (say || out.shown)) d.later(() => flush(out.conv!), 0);
+    if (out.conv && (say || out.shown)) soon(() => flush(out.conv!));
     return { inputs: out.inputs.map((x) => ({ id: x.id, text: x.text })) };
   }
 
@@ -519,14 +613,14 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       if (await st.openWait(c, run.id)) throw new AskError("이미 사람에게 물은 것이 있습니다. 하던 말을 마치고 답을 기다리세요.");
       return put(c, run);
     });
-    d.later(() => flush(run0.conversation_id), 0);
+    soon(() => flush(run0.conversation_id));
     return { waitId: outId("w", w.id) };
   }
   async function askChoice(runId: string, a: ChoiceAsk): Promise<{ waitId: string }> {
     const bad = choiceAskError(a);
     if (bad) throw new AskError(bad);
     const run0 = await openRunOf(runId);
-    if (run0.requester.actor.kind !== "person") throw new AskError("이 실행에는 물어볼 사람이 없습니다. 지금 아는 것으로 판단해 하세요.");
+    if (run0.requester.actor.kind !== "person" || unplaced(run0)) throw new AskError("이 실행에는 물어볼 사람이 없습니다. 지금 아는 것으로 판단해 하세요.");
     //  물음도 답과 같은 범위로만 보인다 — 개인 자료를 읽은 실행의 물음이 채널에 뜨지 않게.
     const pr = await d.policy().resolvePolicy(policyInput(run0));
     if (!pr.ok) throw new AskError(pr.message);
@@ -570,10 +664,14 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const to: DeliveryTarget = { workspaceId: currentWorkspaceId(), installationId: conv.installation_id, conversationKey: conv.conversation_key };
     let sent = 0;
     for (;;) {
-      if (!(await st.takeDelivery(conversationId, DELIVER_LEASE_SEC))) return sent;
+      if (closed()) return sent;
+      if (!(await st.takeDelivery(conversationId, DELIVER_LEASE_SEC))) {
+        if (await st.nextPending(to.workspaceId, conversationId)) again(`deliver:${conversationId}`, () => flush(conversationId));
+        return sent;
+      }
       let wait: number | null = null;
       try {
-        for (;;) {
+        while (!closed()) {
           const p = await st.nextPending(to.workspaceId, conversationId);
           if (!p) break;
           if (p.waitMs > 0) { wait = p.waitMs; break; }
@@ -588,7 +686,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
           }
         }
       } finally { await st.dropDelivery(conversationId); }
-      if (wait !== null) { d.later(() => flush(conversationId), wait + 50); return sent; }
+      if (wait !== null) { after(wait + 50, () => flush(conversationId)); return sent; }
       //  차례를 놓는 사이에 적힌 사건은 그쪽의 flush 가 «남이 쥐고 있다» 며 돌아갔다 — 한 번 더 본다.
       if (!(await st.nextPending(to.workspaceId, conversationId))) return sent;
     }
@@ -607,7 +705,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     push(run0.conversation_id);
   }
   /** 정비 한 판 — 프로세스가 죽어 놓친 일을 잇는다. 하나가 실패해도 나머지를 한다. */
-  async function sweep(): Promise<void> {
+  const sweep = (): Promise<void> => during(async () => {
     const each = async <T>(what: string, items: readonly T[], fn: (x: T) => Promise<unknown>): Promise<void> => {
       for (const x of items) await fn(x).catch((e) => logger.warn({ what, err: short(e) }, "[agent-runtime] 정비에서 하나를 처리하지 못했다 — 다음 판에 다시 본다"));
     };
@@ -620,10 +718,14 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       await each("사건", await st.undeliveredConversations(), flush);
       await each("정책 닫기", await st.unclosedPolicies(), closePolicy);
     } catch (e) { if (!st.notMigrated(e)) throw e; }
-  }
+  });
 
   return {
-    receive, startNext, flush, segmentEnded, segmentTick, askChoice, askApproval, approvalDecided, sweep,
+    async close(ms) {
+      closeAt = Math.min(closeAt ?? Infinity, d.now() + ms / 2);   // 종료 신호가 두 번 와도 늦어지지 않게
+      for (const end = Date.now() + ms; doing > 0 && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+    },
+    receive, startWork, startNext, flush, segmentEnded, segmentTick, askChoice, askApproval, approvalDecided, sweep,
     async eventsSince(runId, afterSeq): Promise<OutboundEvent[]> { const id = inId("r", runId); return id === null ? [] : st.eventsAfter(currentWorkspaceId(), id, afterSeq); },
     async openRun(t) {
       const conv = await st.findConversation(t.installationId, t.conversationKey);

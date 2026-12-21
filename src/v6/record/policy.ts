@@ -32,6 +32,7 @@ import { composeInstructions } from "./run-instructions.js";
 import { runAssetsOf, runSkillsOf } from "./run-assets.js";
 import { agentById, closeRunRow, hasPersonalUse, loadRun, saveRun, type RunRow } from "./run-store.js";
 import { agentMemorySkillsMd } from "./session-agent.js";
+import { workBrief, workTaken } from "./work-brief.js";
 import type { Row } from "./service.js";
 
 const RUNS_IN: ReadonlySet<string> = new Set(["learning", "probation", "working"]);
@@ -191,6 +192,8 @@ export interface AskAgain { effect: "ask_again"; message: string; tools: ToolNam
 export async function requestAccess(runId: string, i: { capability: string; resource?: string; reason: string; showTo?: "here" | "requester" }): Promise<Awaited<ReturnType<typeof authorize>> | AskAgain> {
   const run = await loadRun(runId);
   if (!run || run.closed) return { effect: "deny", code: "no_such_run", message: "이미 끝난 실행입니다" };
+  //  정해 둔 업무 · 신호는 앞에 사람이 없다 — 허락을 기다리며 서 있으면 다음 차례까지 막는다. 가진 권한으로 하고, 모자란 것은 책임자에게 남긴다.
+  if (run.mode === "autonomous") return { effect: "deny", code: "unattended", message: "사람이 지켜보고 있지 않은 업무라 지금은 허락을 받을 수 없습니다. 가진 권한으로 할 수 있는 만큼 하고, 필요한 권한은 question_raise 로 책임자에게 남깁니다" };
   const { onlyMember } = await import("./access-spec.js");
   const audience = i.showTo === "requester" && run.requesterMember ? onlyMember(run.requesterMember) : run.audience;
   const agent = await agentById(run.agentId);
@@ -243,4 +246,4 @@ export async function outputNow(runId: string): Promise<Audience | null> {
   return run && !run.closed ? run.output : null;
 }
 
-export const agentPolicyPort: PolicyPort = { resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, closeRun, onApprovalRequested };
+export const agentPolicyPort: PolicyPort = { resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, workBrief, workTaken, closeRun, onApprovalRequested };
