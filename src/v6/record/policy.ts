@@ -16,7 +16,7 @@ import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
 import { listEnabledProxyTools } from "../../org/store/tools.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
-import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunSkill } from "../../agent-runtime/contract.js";
+import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunKit, RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
@@ -31,6 +31,7 @@ import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import { askerOf } from "./member-tools.js";
 import { composeInstructions } from "./run-instructions.js";
 import { runAssetsOf, runSkillsOf } from "./run-assets.js";
+import { kitOf } from "./run-kit.js";
 import { runChoiceOf, setupOf } from "./run-setup.js";
 import { agentById, closeRunRow, hasPersonalUse, loadRun, saveRun, type RunRow } from "./run-store.js";
 import { agentMemorySkillsMd } from "./session-agent.js";
@@ -134,7 +135,7 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
     audience: i.audience, openings: texts, chosen: chosenTexts(agent!), extra, confirms: confirm.size > 0, likeMember: its.isDefault && base?.likeMember === true, computer: setup.builtin ? setup.home : null,
   });
   const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
-  const extra = room > 400 ? await agentMemorySkillsMd(String(agent.key), identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(its, null, assets)).map((s) => s.id)) }) : "";
+  const extra = room > 400 ? await agentMemorySkillsMd(String(agent.key), identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(its, null, setup.builtin, assets)).map((s) => s.id)) }) : "";
   const instructions = say(extra);
   const list = [...tools].sort();
   const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));
@@ -237,12 +238,17 @@ export async function requestConfirm(run: RunRow, me: string, tool: string, key:
   return out;
 }
 
-/** 그 실행의 신원에 배정된 스킬 — 토큰처럼 열린 실행에만 준다. */
-export async function runSkills(runId: string): Promise<RunSkill[]> {
+/** 깔 것을 물은 실행 — 토큰처럼 열린 실행에만 준다. computer 는 구간을 띄울 때의 정책(resolve)과 같은 판정이다. */
+async function kitRun(runId: string): Promise<{ its: { key: string; isDefault: boolean }; member: string | null; computer: boolean }> {
   const run = await loadRun(runId), agent = run && !run.closed ? await agentById(run.agentId) : null;
-  if (!run || !agent) throw new Error("열린 실행이 아니라 스킬을 싣지 않습니다");
-  return runSkillsOf({ key: String(agent.key), isDefault: (await readDefaultAgent())?.id === Number(agent.id) }, run.identity.kind === "member" ? run.identity.memberId : null);
+  if (!run || !agent) throw new Error("열린 실행이 아니라 스킬 · 훅을 싣지 않습니다");
+  const key = String(agent.key), { builtin } = setupOf({ agentKey: key, requester: run.requester, audience: run.audience, byMember: typeof askerOf(run.requester) === "object", identity: run.identity.kind, holdsPrivate: false, choice: runChoiceOf(null) });
+  return { its: { key, isDefault: (await readDefaultAgent())?.id === Number(agent.id) }, member: run.identity.kind === "member" ? run.identity.memberId : null, computer: builtin };
 }
+/** 그 실행의 신원에 배정된 스킬. */
+export async function runSkills(runId: string): Promise<RunSkill[]> { const { its, member, computer } = await kitRun(runId); return runSkillsOf(its, member, computer); }
+/** 컴퓨터를 쓰는 실행에 더 까는 서브에이전트 · 커맨드 · 훅. */
+export async function runKit(runId: string): Promise<RunKit> { const { its, member, computer } = await kitRun(runId); return computer ? kitOf(await runAssetsOf(its, member)) : { files: [], hooks: null }; }
 
 /** 지금 답을 볼 수 있는 범위 — 도구가 개인 자료를 읽는 순간 좁아진 값(run-gate usedLent)을 그대로 읽는다. 기억해 두지 않는다. */
 export async function outputNow(runId: string): Promise<Audience | null> {
@@ -250,4 +256,4 @@ export async function outputNow(runId: string): Promise<Audience | null> {
   return run && !run.closed ? run.output : null;
 }
 
-export const agentPolicyPort: PolicyPort = { resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, workBrief, workTaken, closeRun, onApprovalRequested };
+export const agentPolicyPort: PolicyPort = { resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, runKit, workBrief, workTaken, closeRun, onApprovalRequested };

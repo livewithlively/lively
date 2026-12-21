@@ -7,7 +7,7 @@
 import { api, el, hasScope, replaceKids, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import {
-  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, NOT_IN_RUNS_NOTE, USE_LABEL,
+  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, WITH_COMPUTER_NOTE, USE_LABEL,
   accountKey, accountLabel, accountOptions, assetGroups, assetWhy, availabilityLine, carried, choiceDone, choiceLabel, choicesOf, consentLine, deadlineText, grantLine, optionNote,
 } from '../lib/agents-access.js';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
@@ -204,5 +204,5 @@ export function assetsTile(o: J): HTMLElement {
   };
   void draw();
   return tile('', head('받는 것', 'layers', ''),
-    el('p', { class: 'ag-mute' }, '이 에이전트의 실행에 실리는 시작 문구와 스킬이에요. 같은 것을 여러 에이전트에 배정해도 원본은 하나라서, 원본을 고치면 모두 바뀌어요.'), el('p', { class: 'ag-mute' }, NOT_IN_RUNS_NOTE), slot);
+    el('p', { class: 'ag-mute' }, '이 에이전트의 실행에 실리는 시작 문구 · 스킬 · 훅이에요. 같은 것을 여러 에이전트에 배정해도 원본은 하나라서, 원본을 고치면 모두 바뀌어요.'), el('p', { class: 'ag-mute' }, WITH_COMPUTER_NOTE), slot);
 }

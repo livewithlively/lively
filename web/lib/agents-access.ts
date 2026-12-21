@@ -112,18 +112,18 @@ const OPENING_RULE_HINT: Readonly<Record<string, string>> = {
   forbid: '싣지 않습니다. 다른 배정보다 앞섭니다.', require: '항상 싣습니다. 금지만 이보다 앞섭니다.',
   on: '싣습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.', off: '싣지 않습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.',
 };
-/** 에이전트의 실행에서 돌지 않는 종류 — 배정은 남지만 막아 주지도 거들지도 않는다. 막는 배정(금지)에는 해당이 없다. */
-const NOT_IN_RUNS = new Set(['hook', 'subagent', 'command']);
-export const NOT_IN_RUNS_NOTE = '훅 · 서브에이전트 · 커맨드는 아직 에이전트의 실행에서 돌지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
-/** 고른 배정의 뜻. 에이전트에게 가는 훅 · 서브에이전트 · 커맨드면 지금은 돌지 않는다고 덧붙인다. */
+/** 컴퓨터를 쓰는 실행에서만 도는 종류 — 가입하지 않은 사람의 부탁 · 다른 조직 사람이 보는 자리에는 컴퓨터가 없다(서버 v6/record/run-setup). 막는 배정(금지)에는 해당이 없다. */
+const WITH_COMPUTER = new Set(['hook', 'subagent', 'command']);
+export const WITH_COMPUTER_NOTE = '훅 · 서브에이전트 · 커맨드는 구성원이 부탁한 일과 정해 둔 업무에서 돌아요. 다른 조직 사람이 보는 자리나 가입하지 않은 사람의 부탁에서는 돌지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
+/** 고른 배정의 뜻. 에이전트에게 가는 훅 · 서브에이전트 · 커맨드면 어느 실행에서 도는지 덧붙인다. */
 export function ruleHint(kind: string, rule: string, subject = ''): string {
   const hint = (kind === 'tool' ? TOOL_RULE_HINT : kind === 'opening' ? OPENING_RULE_HINT : RULE_HINT)[rule] ?? '';
   const toAgents = /^(all|agents|agent)(:|$)/.test(subject);
-  if (/^people(:|$)/.test(subject) && hint && !NOT_IN_RUNS.has(kind)) return `${hint} ${kind === 'tool' ? '기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '기본 에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
-  return toAgents && NOT_IN_RUNS.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 다만 에이전트의 실행에서는 아직 돌지 않습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
+  if (/^people(:|$)/.test(subject) && hint) return `${hint} ${kind === 'tool' ? '기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '기본 에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
+  return toAgents && WITH_COMPUTER.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 에이전트는 구성원이 부탁한 일과 정해 둔 업무에서만 이것을 싣습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
 }
 const NOT_CARRIED: Readonly<Record<string, string>> = {
-  kind: '배정했지만 에이전트의 실행에서는 아직 돌지 않아요', paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 스킬이라 싣지 않아요',
+  paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 것이라 싣지 않아요', session_hook: '사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요',
   other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요',
 };
 /** 실행에 정말 실리나 — 배정(on)만으로는 모른다. */

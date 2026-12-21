@@ -8,6 +8,12 @@
 //   T4  에이전트 설정의 모델 · 생각 깊이 · 컴퓨터 → 그대로 실린다 · 다른 에이전트에는 섞이지 않는다
 //   T5  정해 둔 업무(그 에이전트 자신) → 켬 · 제 홈 / 다른 에이전트의 이름을 댄 업무 → 끔
 //   T6  칸이 아직 없는 DB(롤 창) → 기본값으로 돈다
+//   H1  모두에게 가는 훅 — 도구에 붙는 것만 기본 에이전트에게 실린다 · 세션의 시작과 끝에 붙는 것은 실리지 않는다 · 다른 에이전트는 배정받은 것만
+//   H2  세션에 붙는 훅도 그 에이전트에게 따로 배정하면 실린다 · 금지하면 도구에 붙는 것도 빠진다 · 몇 사람만 받는 훅은 오지 않는다
+//   H3  짝훅이 있는 스킬 — 컴퓨터를 쓰는 실행에는 훅과 함께 오고, 쓰지 않는 실행에는 오지 않는다 · 짝훅이 실리지 않으면 스킬도 오지 않는다
+//   H4  컴퓨터를 쓰지 않는 실행(가입하지 않은 사람의 부탁) → 훅 · 서브에이전트 · 커맨드가 하나도 없다
+//   H5  설정 화면이 같은 말을 한다 — 실리는 것과 까닭
+//   H6  끝난 실행 · 없는 실행에는 주지 않는다
 import { policyWorld } from "./test-world.mjs";
 
 await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, decide, inW, itemsPool, open, own, sql }) => {
@@ -30,6 +36,28 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const work = (key) => ({ actor: { system: "lively", externalId: `agent:${key}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null }), place = { scope: "group", placeKey: "lively:work:closed", memberId: null, hasExternal: false };
   const t5 = await open({ conv: "t5", agent: "closed", requester: work("closed"), audience: place, mode: "autonomous" }), t5b = await open({ conv: "t5b", agent: "closed", requester: work("liv"), audience: place, mode: "autonomous" });
   chk("★ T5 정해 둔 업무는 제 홈에서 컴퓨터를 쓴다 · 다른 에이전트의 이름을 댄 업무에는 켜지 않는다", t5.r.ok && t5.r.policy.setup.builtin && t5.r.policy.setup.home === "own" && (!t5b.r.ok || t5b.r.policy.setup.builtin === false), [t5.r.ok ? t5.r.policy.setup : t5.r, t5b.r.ok ? t5b.r.policy.setup : t5b.r]);
+
+  // ══════════ 훅 · 서브에이전트 · 커맨드 ══════════
+  const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, ""), { upsertOrgHook } = await import(`${D}/org/store/hooks.js`), { upsertOrgHarnessAsset } = await import(`${D}/org/store/harness-assets.js`), { setHarnessRule } = await import(`${D}/org/store/harness-rules.js`), { agentAssets } = await import(`${D}/v6/record/run-assets.js`);
+  const ctx = { actor: "boss", source: "pgt" }, mkHook = (id, event, matcher, more = {}) => inW(W1, () => upsertOrgHook({ id, harness: "all", event, matcher, source_code: `process.exit(0); // ${id}`, enabled: true, ...more }, ctx)), mkAsset = (id, kind, more = {}) => inW(W1, () => upsertOrgHarnessAsset({ id, kind, description: `${id} 설명`, body: `${id} 본문`, enabled: true, ...more }, ctx));
+  await mkHook("guard-shell", "PreToolUse", "Bash"); await mkHook("name-session", "SessionStart", null); await mkHook("few-only", "PreToolUse", "Bash", { target_members: ["u2"] }); await mkHook("codex-only", "PreToolUse", "Bash", { harness: "codex" });
+  await mkAsset("reviewer", "subagent"); await mkAsset("greet", "command"); await mkAsset("danger", "skill", { paired_hook_id: "guard-shell" }); await mkAsset("loose", "skill", { paired_hook_id: "name-session" }); await mkAsset("plain", "skill");
+  const rule = (kind, id, agent, r) => inW(W1, () => setHarnessRule({ kind, id, subject: { kind: "agent", id: agent } }, r, null, ctx)), kit = (id) => inW(W1, () => P.runKit(id)), skills = async (id) => (await inW(W1, () => P.runSkills(id))).map((s) => s.id).filter((x) => ["danger", "loose", "plain"].includes(x)).sort().join();
+  const mine = (k) => k.files.map((f) => f.path).filter((p) => /guard-shell|name-session|few-only|codex-only|reviewer|greet/.test(p)).sort().join(" "), LIV = "agents/reviewer.md commands/greet.md hooks/guard-shell.mjs";
+  const h1 = await open({ conv: "h1" }), k1 = await kit(h1.id), k1o = await kit((await open({ conv: "h1o", agent: "closed" })).id);
+  chk("★ H1 기본 에이전트는 모두에게 가는 것 가운데 도구에 붙는 훅과 서브에이전트 · 커맨드를 싣는다 · 다른 에이전트는 배정받지 않은 것을 싣지 않는다", mine(k1) === LIV && k1.hooks.PreToolUse.some((e) => /guard-shell/.test(e.hooks[0].command) && e.matcher === ".*(?:Bash).*") && !k1.hooks.SessionStart && mine(k1o) === "", [mine(k1), mine(k1o)]);
+  chk("★ H3 짝훅이 있는 스킬은 훅과 함께 온다 · 짝훅이 실리지 않는 스킬은 오지 않는다", (await skills(h1.id)) === "danger,plain", await skills(h1.id));
+  await rule("hook", "name-session", "liv", "on"); const k2 = await kit(h1.id), s2 = await skills(h1.id); await rule("hook", "guard-shell", "liv", "forbid"); const k3 = await kit(h1.id), s3 = await skills(h1.id);
+  chk("★ H2 세션에 붙는 훅도 따로 배정하면 실린다(그 훅을 기다리던 스킬도) · 금지한 훅은 빠지고 그 훅이 지키던 스킬도 빠진다", !!k2.hooks.SessionStart && /name-session/.test(mine(k2)) && s2 === "danger,loose,plain" && !/guard-shell/.test(mine(k3)) && s3 === "loose,plain", [mine(k2), s2, mine(k3), s3]);
+  const view = Object.fromEntries((await inW(W1, () => agentAssets({ key: "liv", isDefault: true }))).assets.map((a) => [`${a.kind}:${a.id}`, `${a.on ? "받음" : "안 받음"} ${a.not_carried ?? "-"}`]));
+  await rule("hook", "guard-shell", "liv", null); await rule("hook", "name-session", "liv", null);
+  const view2 = Object.fromEntries((await inW(W1, () => agentAssets({ key: "liv", isDefault: true }))).assets.map((a) => [`${a.kind}:${a.id}`, `${a.on ? "받음" : "안 받음"} ${a.not_carried ?? "-"}`]));
+  chk("★ H5 설정 화면이 실행과 같은 말을 한다", view["hook:guard-shell"].startsWith("안 받음") && view["hook:name-session"] === "받음 -" && view["skill:danger"].endsWith("paired_hook") && view2["hook:name-session"] === "받음 session_hook" && view2["hook:guard-shell"] === "받음 -" && view2["hook:codex-only"].endsWith("other_harness") && view2["skill:loose"] === "받음 paired_hook" && view2["subagent:reviewer"] === "받음 -" && view2["hook:few-only"].startsWith("안 받음"), [view, view2]);
+  const h4 = await open({ conv: "h4", actor: U3_COLLEAGUE, agent: "open-out" }); for (const [k, id] of [["hook", "guard-shell"], ["subagent", "reviewer"], ["skill", "danger"], ["skill", "plain"]]) await rule(k, id, "open-out", "on");
+  const k4 = await kit(h4.id), same4 = await kit((await open({ conv: "h4b", agent: "open-out" })).id);
+  chk("★ H4 · H3 컴퓨터를 쓰지 않는 실행에는 훅 · 서브에이전트가 없고 짝훅이 있는 스킬도 오지 않는다 · 같은 에이전트라도 구성원의 부탁이면 온다", eq(k4, { files: [], hooks: null }) && (await skills(h4.id)) === "plain" && mine(same4) === "agents/reviewer.md hooks/guard-shell.mjs", [k4, await skills(h4.id), mine(same4)]);
+  await inW(W1, () => P.closeRun(h1.id, "시험")); const gone = []; for (const id of [h1.id, "no-such-run"]) { try { await kit(id); gone.push("줌"); } catch { gone.push("거절"); } }
+  chk("H6 끝난 실행 · 없는 실행에는 주지 않는다", gone.join() === "거절,거절", gone);
 
   await own.query(`ALTER TABLE agent DROP COLUMN run_setup`);
   const t6 = await open({ conv: "t6", agent: "closed" });
