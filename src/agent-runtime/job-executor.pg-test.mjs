@@ -274,9 +274,9 @@ const T = {
   async "X2 아직 판이 서지 않은 일은 곧바로 멈춘다"() { const w = world(); const r = await w.say("해 줘"); await w.send("cancel", {}); const e = w.last(r.runId); return [e.kind === "cancelled" && (await w.jobsOf(r.runId))[0].status === "canceled", e]; },
 
   async "V1 작업 목록 · 보기로 남의 대화가 열리지 않는다 — 관리자도 상태까지만"() {
-    const w = world(); const r = await w.say("비밀 지시 999"); const p = await w.boot(r.runId); await w.result(p, "비밀 답 888"); const id = p.id;
+    const w = world(); const r = await w.say("비밀 지시"); const p = await w.boot(r.runId); await w.result(p, "비밀 답"); const id = p.id;
     const mine = await errOf(svc.getAgentJobFor(id, { userId: "u1", scopes: ["items"] }, w.jobs)); const admin = await svc.getAgentJobFor(id, { userId: "boss", scopes: ["admin"] }, w.jobs); const list = await svc.listAgentJobsFor({}, { userId: "boss", scopes: ["admin"] }, w.jobs);
-    return [mine?.status === 404 && admin.status === "done" && !J(admin).includes("999") && !J(admin).includes("888") && !J(list).includes("888"), { mine: mine?.status, admin }];
+    return [mine?.status === 404 && admin.status === "done" && !J(admin).includes("비밀 지시") && !J(admin).includes("비밀 답") && !J(list).includes("비밀 답"), { mine: mine?.status, admin }];
   },
 };
 const only = process.argv[2];

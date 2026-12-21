@@ -185,7 +185,7 @@ if (process.env.${JOB_DIR_ENV}) {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lvly-job-"));
 fs.chmodSync(dir, 0o700);
 // 작업 폴더 — 자리표면 이 작업만의 빈 폴더다. 에이전트의 폴더를 붙이지 못한 자리(그 폴더를 모르는 옛 브로커)면 폴더가 없다 — 그때도 빈 폴더에서 돈다.
-if (J.cwd === "${WORK_DIR_PLACEHOLDER}" || (J.computer && !fs.existsSync(J.cwd))) { J.cwd = path.join(dir, "work"); fs.mkdirSync(J.cwd, { mode: 0o700 }); if (J.computer && J.computer.browser) J.computer.browser.keep = false; }
+if (J.cwd === "${WORK_DIR_PLACEHOLDER}" || (J.computer && !fs.existsSync(J.cwd))) { J.cwd = path.join(dir, "work"); fs.mkdirSync(J.cwd, { mode: 0o700 }); }
 const promptPath = path.join(dir, "prompt.txt");
 fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
 // 에이전트의 브라우저(#6667) — 이 컴퓨터에 브라우저와 도구(playwright-mcp)가 있을 때만 붙인다. 사람의 브라우저가 아니라 그 에이전트의 것이다(keep 이면 로그인이 작업 폴더에 남는다).
