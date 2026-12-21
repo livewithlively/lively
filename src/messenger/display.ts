@@ -78,7 +78,7 @@ async function once(row: store.RunRow, d: DrawDeps): Promise<Next> {
   const r = await dressed(row, inst.adapter);
   const asks = await store.undrawnPrompts(r.runId);
   const own = inst.adapter.caps(), off = new Set(r.capsOff);
-  const caps: Caps = { session: own.session && !off.has("session"), stop: own.stop && !off.has("session") && !off.has("stop"), stream: own.stream && !off.has("stream") };
+  const caps: Caps = { session: own.session && !off.has("session"), stop: own.stop && !off.has("session") && !off.has("stop"), stream: own.stream && !off.has("stream") && (r.scope === "person" || r.requester !== null) };   // 채널의 이어 쓰기는 읽을 사람을 정해야 한다 — 맡긴 사람이 없으면 고쳐 쓰기로 보인다
   const priv = r.view.stage === "waiting" ? await store.privateAsk(r.runId) : null;
   // 접수 뒤 실행 정책이 담당자를 확정하면 진행 중 표시도 새 담당자로 한 번 갱신한다.
   let pending: Promise<ReplyProfile | null> | undefined;
