@@ -19,6 +19,7 @@
 //  ③ placeKey · dragSlot · dropSlot — 끌어 옮기기. 고정 탭은 고정 탭끼리, 나머지는 고정 탭 뒤에서만(크롬).
 //  ④ planTabs — 폭. 들어가면 이름을 다 편다 → 모자라면 **긴 이름부터** 줄인다 → 그래도 모자라면 선택 탭까지 정사각 아이콘으로 바꾸고
 //     아이콘으로 접는다 → 그래도 넘치면 가로로 미끄러진다(⌄ 목록이 나머지를 말한다).
+//     독 아래 파일 줄(SUB_TAB_METRICS)은 아이콘으로 접지 않는다 — 이름을 지키고 바로 미끄러진다(#6629).
 //  ⑤ pushClosed · popClosed — 닫은 탭 다시 열기. 한꺼번에 닫은 것은 한꺼번에 되살린다(크롬).
 //  ⑥ touchRecent — 최근에 본 순서(독이 «최근에 쓴 것» 을 보여 줄 때 쓴다 — 닫은 뒤 켤 탭은 2026-12-06 부터 이것을 안 본다).
 
@@ -195,8 +196,9 @@ export const TAB_METRICS: Metrics = { icon: 34, minLabel: 64, max: 184, activeMa
  *   · 켜진 탭만 아이콘 · 이름 · × — 216 까지. 줄이 넘치면 136 까지만 양보하고 그 너머는 옆으로 미끄러진다(끝 흐림 · [n ▾] 목록).
  *   · 온전한 이름은 마우스를 올리면(툴팁) 본다. minLabel · max 는 nameOnly 라 쓰이지 않는다(icon 과 같게 둔다). */
 //  #6629 원준 2026-12-21 «자료탭 이따위로» — 다른 탭도 작은 아이콘 + 이름(112). 아이콘을 빼면 «자료» 가 맨 글자로 읽혀 탭 같지 않았다.
-//  #6629 원준 2026-12-21 «곁...후비교» — 자리가 있는데도 다른 탭이 112 에 갇혀 이름이 잘렸다. 다른 탭도 이름만큼(176 까지) 펴고, 붐비면 96 까지 고르게, 그다음 84 까지 줄인다(짧은 «자료» 는 84).
-export const SUB_TAB_METRICS: Metrics = { icon: 84, minLabel: 96, max: 176, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 };
+//  #6629 원준 2026-12-21 «곁...후비교» — 자리가 있는데도 다른 탭이 112 에 갇혀 이름이 잘렸다. 다른 탭도 이름만큼(176 까지) 펴고, 붐비면 96 까지 고르게 줄인다(짧은 «자료» 는 84).
+//  #6629 원준 2026-12-21 «누르니까 파비콘같은거만 나오고» — 이 줄은 아무리 붐벼도 아이콘만 남기지 않는다(squareSize 없음). 96 밑으로는 안 줄이고 줄이 옆으로 미끄러진다(끝 흐림 · [n ▾] 목록).
+export const SUB_TAB_METRICS: Metrics = { icon: 84, minLabel: 96, max: 176, activeMax: 216, activeMin: 136, nameOnly: true };
 /** 앱을 여는 것과 별개로, 현재 앱 안에서 새로 고를 수 있는 탭의 종류. */
 export function newTabPart(app: string, hasProject: boolean): 'files' | 'knowledge' | 'web' | 'sessfiles' | null {
   if (app === 'files') return hasProject ? 'files' : 'sessfiles';
@@ -373,14 +375,12 @@ export function planTabs(tabs: readonly TabIn[], avail: number, m: Metrics = TAB
 
   //  접는다(nameOnly 면 늘 여기) — 켜진 탭만 이름을 남긴다. 그래도 넘치면 켜진 탭도 activeMin 까지는 양보하고(이름이 읽히는 폭), 그 너머는
   //   squareSize가 있으면 이보다 더 줄이지 않고 모든 탭을 정사각 아이콘으로 바꾼다. 넘치면 줄 안에서 스크롤한다.
-  const out = tabs.map((t, i) => (t.active && !t.pinned ? w[i] : m.icon));
+  //   독 아래 줄(nameOnly)의 다른 탭은 이름이 읽히는 폭(minLabel)에서 멈춘다 — 어차피 미끄러질 줄이라 더 깎아 봐야 이름만 잃는다(#6629).
+  const out = tabs.map((t, i) => (t.active && !t.pinned ? w[i] : m.nameOnly && !t.pinned ? floorOf(i) : m.icon));
   const ai = tabs.findIndex((t) => t.active && !t.pinned);
   if (ai >= 0 && sum(out) > avail) out[ai] = Math.max(Math.min(w[ai], m.activeMin), Math.floor(avail - (sum(out) - out[ai])));
-  if (m.squareSize && tabs.length > 1 && (!m.nameOnly || sum(out) > avail + 0.5)) {
-    //  #6629(원준 2026-12-20 «켜진 탭도 이름이 없다») — 독 아래 파일 줄(nameOnly)은 아이콘만 남겨도 **켜진 탭은 이름을 지킨다**(activeMin 까지).
-    //   지금 보는 파일이 무엇인지는 탭이 말해야 한다(뷰어엔 이름 줄이 따로 없다 — 이 줄이 그 자리다). 다른 탭은 종류 아이콘(panes-kit fileFace)으로 가른다.
-    //   옛 곁칸 줄(TAB_METRICS)은 종전대로 켜진 탭도 정사각.
-    const widths = tabs.map((t, i) => (m.nameOnly && t.active && !t.pinned ? Math.max(m.squareSize!, Math.min(w[i], m.activeMin)) : m.squareSize!));
+  if (m.squareSize && tabs.length > 1) {
+    const widths = tabs.map(() => m.squareSize!);
     return { mode: 'icons', widths, overflow: sum(widths) > avail + 0.5, iconOnly: true };
   }
   return { mode: 'icons', widths: out, overflow: sum(out) > avail + 0.5 };

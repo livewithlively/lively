@@ -782,7 +782,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const r = on.getBoundingClientRect();
     const b = p.tabs.getBoundingClientRect();
     //  #6629 왼쪽에 붙은 앱 탭(pn-stick) 밑으로 켜진 탭이 숨지 않게 — 그 폭만큼 왼쪽 경계를 민다.
-    const st = on.classList.contains('pn-stick') ? null : p.tabs.querySelector('.pn-tabwrap.pn-stick') as HTMLElement | null;
+    const st = on.classList.contains('pn-stick') || p.tabs.classList.contains('no-stick') ? null : p.tabs.querySelector('.pn-tabwrap.pn-stick') as HTMLElement | null;
     const lead = st ? st.getBoundingClientRect().width : 0;
     if (r.right > b.right - 8) p.tabs.scrollLeft += r.right - b.right + 8;     // 줄 안 여백(4)까지 — 끝 탭이면 끝까지 민다
     else if (r.left < b.left + 8 + lead) p.tabs.scrollLeft -= b.left + lead - r.left + 8;
@@ -809,7 +809,6 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
    *   안 펴지는' 이력(hysteresis)이 생긴다. ②·③ 이면 ⌄ 가 서므로 그 폭을 뺀 줄에 다시 앉힌다. 폭을 읽는 순간 레이아웃이
    *   동기 계산되므로 이 되돌림은 화면에 안 보인다.
    *  ⚠ 얼려 둔 줄(마우스로 닫은 직후)은 재지 않는다 — 다시 나누면 다음 × 가 커서 밑에서 달아난다(thaw 가 푼 뒤에 잰다). */
-  const VIEWER_MORE_W = 44;   // 좁은 줄에서 뷰어가 켜지면 서는 [⋯] 의 폭(단추 + 간격)
   function fit(p: Pane): void {
     if (p.frozen) { syncMore(p); return; }
     const wraps = wrapsOf(p);
@@ -835,28 +834,24 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       p.bar.classList.add('shrunk');                            // ⌄ 가 선다 — 그 폭을 뺀 줄에 다시 앉힌다
       plan = planTabs(tabsIn, room(p.tabs.clientWidth), met);
     }
-    //  #6629 원준 2026-12-21 «누르니까 파비콘같은거만 나오고 … 개 삐걱거려» — 자료 탭에선 이름이 다 보이다가 파일 탭을 누르면 뷰어 단추([⋯])가 서고
-    //   켜진 탭이 넓어져 나머지가 아이콘으로 접혔다. 접을지 말지는 **어느 탭이 켜졌든 같아야** 한다 — 파일이 켜졌을 때를 미리 셈해, 그때 접힐 줄이면 지금도 접는다.
-    const isFileAt = (i: number): boolean => isFileTab(wraps[i].dataset.tab || '');
-    const onAt = tabsIn.findIndex((t) => t.active);
-    if (sub && !plan.iconOnly && onAt >= 0 && !isFileAt(onAt)) {
-      const fi = tabsIn.findIndex((_, i) => isFileAt(i));
-      const sim = fi < 0 ? null : planTabs(tabsIn.map((t, i) => ({ ...t, active: i === fi, natural: i === fi ? met.activeMax : t.natural })), room(p.tabs.clientWidth) - VIEWER_MORE_W, met);
-      if (sim?.iconOnly) plan = { mode: 'icons', iconOnly: true, overflow: false, widths: tabsIn.map((t, i) => (i === onAt ? plan.widths[i] : met.squareSize!)) };
-    }
     //  아주 좁은 곁칸(240 안팎)에선 탭 하나도 줄보다 넓다 — 줄 폭에서 멈추고 이름은 가운데를 줄인다(아이콘 · × 가 잘려 나가지 않게).
     if (sub) { const cap = Math.max(met.icon, Math.floor(room(p.tabs.clientWidth))); plan = { ...plan, widths: plan.widths.map((w) => Math.min(w, cap)) }; }
-    //  #6629 밀집 줄에서 켜진 탭은 이름 폭 — 왼쪽에 붙은 앱 탭(pn-stick) 옆에 통째로 보여야 한다. 아주 좁으면 그 남은 폭까지 줄인다(이름은 가운데 말줄임).
-    if (sub && plan.iconOnly && met.squareSize) {
-      const left = Math.floor(p.tabs.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - met.squareSize - (parseFloat(cs.columnGap) || 0));
-      //   이름이 길면 activeMax(216)까지 넓힌다 — 지금 보는 파일 이름이 «세…캡처» 로 줄던 것(원준 2026-12-20 «png 제목이 제대로 안 뜬다»).
-      const natural = (i: number): number => Math.min(Math.max(met.squareSize!, Math.ceil(tabsIn[i].natural)), met.activeMax);
-      //   다만 다른 탭이 줄 밖으로 밀리면 안 된다 — 다른 탭(정사각)이 다 보이는 폭까지 양보하되 activeMin(136) 밑으로는 안 줄인다(그 너머는 스크롤).
-      const gap = parseFloat(cs.columnGap) || 0;
-      const fitAll = left - (tabsIn.length - 1) * (met.squareSize! + gap) + met.squareSize! + gap;
-      plan = { ...plan, widths: plan.widths.map((w, i) => (tabsIn[i].active && w > met.squareSize! ? Math.max(met.squareSize!, Math.min(Math.max(w, Math.min(natural(i), Math.max(fitAll, met.activeMin))), left)) : w)) };
+    //  #6629 넘쳐서 옆으로 미는 줄 — 왼쪽에 붙은 앱 탭(pn-stick) 옆 자리를 켜진 탭이 쓴다: 이름만큼 넓히되(216 까지) 다음 탭이 살짝 보일 만큼(PEEK)은
+    //   남겨 «옆에 더 있다» 가 읽히게 하고, 아주 좁으면 그 남은 폭까지 줄인다(붙은 탭 밑으로 숨지 않게).
+    p.tabs.classList.remove('no-stick');
+    if (sub && plan.overflow) {
+      p.bar.classList.add('has-more');                          // [n ▾] 가 선다(A7) — 그 폭을 뺀 줄에 다시 앉힌다
+      plan = planTabs(tabsIn, room(p.tabs.clientWidth), met);
+      const PEEK = 36, STICK_MIN = 100;
+      const inner = Math.floor(p.tabs.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0));
+      const si = wraps.findIndex((w) => w.classList.contains('pn-stick'));
+      let left = inner - (si >= 0 ? plan.widths[si] + (parseFloat(cs.columnGap) || 0) : 0);
+      //   남은 폭이 이름을 못 읽을 만큼이면(곁칸 320 안팎) 앱 탭을 붙이지 않는다 — 켜진 파일 이름이 먼저고, 앱 탭은 왼쪽으로 밀려 조각이 보인다.
+      if (left < STICK_MIN) { p.tabs.classList.add('no-stick'); left = inner; }
+      plan = { ...plan, widths: plan.widths.map((w, i) => (!tabsIn[i].active || i === si ? w
+        : Math.max(met.icon, Math.min(left, Math.max(w, Math.min(Math.ceil(tabsIn[i].natural), met.activeMax, left - PEEK)))))) };
     }
-    wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; w.style.height = plan.iconOnly ? (met.squareSize ?? plan.widths[i]) + 'px' : ''; });   // #6629 켜진 탭은 이름 폭이라 높이는 정사각 한 변
+    wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; w.style.height = plan.iconOnly ? plan.widths[i] + 'px' : ''; });
     p.bar.classList.toggle('icon-tabs', !!plan.iconOnly);
     //  #5577 독 아래 줄은 늘 접힌다(nameOnly) — 켜진 탭만 아이콘을 지키고 나머지는 이름만(lib/pane-tabs SUB_TAB_METRICS 머리말 · CSS 42-v2-dock «이름만 남은 탭»).
     p.bar.classList.toggle('compact', plan.mode === 'icons');
@@ -917,8 +912,10 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       const px = m.get(k);
       const newlyOn = w.classList.contains('on') && k !== p.frozenAct;
       const square = p.bar.classList.contains('icon-tabs');
-      w.style.width = px != null && (!newlyOn || square) ? px + 'px' : '';
-      w.style.height = square && px != null ? (p.root.classList.contains('dock-sub') ? SUB_TAB_METRICS : TAB_METRICS).squareSize + 'px' : '';
+      //  독 아래 줄은 새로 켜진 탭도 제 이름 폭으로 다 펴지 않는다 — 좁은 곁칸에선 긴 이름 하나가 줄을 통째로 덮는다(#6629). 이름이 읽히는 폭까지만.
+      const sub = p.root.classList.contains('dock-sub');
+      w.style.width = px == null ? '' : !newlyOn || square ? px + 'px' : sub ? Math.max(px, SUB_TAB_METRICS.activeMin) + 'px' : '';
+      w.style.height = square && px != null ? px + 'px' : '';
     }
     fitTitles(p);
     syncMore(p);
