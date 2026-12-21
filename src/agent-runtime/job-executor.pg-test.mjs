@@ -88,7 +88,10 @@ const T = {
   async "J3b 그 실행의 신원에 배정된 스킬이 판에 실린다 — 이름과 설명만 머리글로 · 스킬 도구만 켠다 · 없으면 내장 도구는 모두 꺼진 그대로"() {
     const w = world(); w.policy.skills = [{ id: "refund", description: "환불 요청을\n  확인하는 \"절차\"", body: "기준 번호는 5588 이다." }]; const p = await w.boot((await w.say("해 줘")).runId); const md = p.skills?.[0]?.md ?? "", tools = p.argv[p.argv.indexOf("--tools") + 1];
     const v = world(); const none = await v.boot((await v.say("해 줘")).runId);
-    return [p.skills.length === 1 && p.skills[0].id === "refund" && md.startsWith('---\nname: "refund"\ndescription: "환불 요청을 확인하는 \\"절차\\""\n---\n') && md.includes("기준 번호는 5588") && /셸 · 파일 · 웹 도구가 없다/.test(md) && tools === "Skill" && none.skills === undefined && none.argv[none.argv.indexOf("--tools") + 1] === "", { md, tools, none: none.argv }];
+    //  설명은 모든 요청에 실린다 — 많으면 고르게 줄이고, 몇 개 없으면 길어도 600자까지 둔다. 본문은 자르지 않는다.
+    const many = bridge.skillFiles(Array.from({ length: 48 }, (_, i) => ({ id: `s${i}`, description: `${i}번 `.padEnd(1500, "가"), body: "본".repeat(9000) }))), desc = (m) => JSON.parse(/^description: (.*)$/m.exec(m.md)[1]), one = bridge.skillFiles([{ id: "x", description: "나".repeat(1500), body: "b" }]);
+    const cut = many.map(desc), trimmed = cut.reduce((n, d) => n + d.length, 0) <= bridge.SKILL_LISTING_CHARS && cut.every((d, i) => d.startsWith(`${i}번 `) && d.endsWith("…") && d.length > 100) && many.every((m) => m.md.includes("본".repeat(9000))) && desc(one[0]).length === 600 && bridge.skillFiles([]).length === 0;
+    return [p.skills.length === 1 && p.skills[0].id === "refund" && md.startsWith('---\nname: "refund"\ndescription: "환불 요청을 확인하는 \\"절차\\""\n---\n') && md.includes("기준 번호는 5588") && /셸 · 파일 · 웹 도구가 없다/.test(md) && tools === "Skill" && none.skills === undefined && none.argv[none.argv.indexOf("--tools") + 1] === "" && trimmed, { md, tools, none: none.argv, cut: cut.slice(0, 2), sum: cut.reduce((n, d) => n + d.length, 0) }];
   },
   async "J4 같은 구간을 겹쳐 띄워도 작업은 하나"() {
     const w = world(); const r = await w.say("해 줘"); const seg = (await rows(`SELECT id FROM org_agent_run_segment WHERE run_id=$1`, [Number(r.runId.slice(1))]))[0].id; await itemsPool.query(`DELETE FROM org_agent_job WHERE run_segment=$1`, [seg]);
