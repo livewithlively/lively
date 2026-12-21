@@ -80,7 +80,7 @@ export function agentAccounts(): Promise<AgentAccounts> {
 /** 워크스페이스의 기본 에이전트 — 신원 모듈이 정한다(connect.ts 가 꽂는다). 꽂기 전에는 없다. */
 let defaultAgent: (() => Promise<string | null>) | null = null;
 export function connectDefaultAgent(fn: (() => Promise<string | null>) | null): void { defaultAgent = fn; }
-const defaultAgentKey = async (): Promise<string | null> => (defaultAgent ? defaultAgent() : null);
+export const defaultAgentKey = async (): Promise<string | null> => (defaultAgent ? defaultAgent() : null);
 
 let runtimeOnce: Promise<Runtime> | null = null;
 export function agentRuntime(): Promise<Runtime> {

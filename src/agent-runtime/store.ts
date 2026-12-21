@@ -100,6 +100,17 @@ export async function insertRun(c: Tx, n: NewRun): Promise<RunRow> {
     [n.conversationId, n.sourceEvent, J(n.requester), actorKey(a), a.memberId, n.mode, J(n.audience), n.askedAgent, n.prompt, J(n.attachments), J(n.context)]))!;
 }
 export async function getRun(db: Db, id: number): Promise<RunRow | null> { return runOf(await one(db, `SELECT ${RUN_COLS} FROM org_agent_run WHERE id=$1`, [id])); }
+/**
+ * 이 사람이 라이블리에서 볼 수 있는 대화 실행(새것부터). mine = 본인으로 증명된 요청자다 — 이메일만 맞은 사람(matched)의 것은 본인의 것으로 세지 않는다.
+ *  책임지는 에이전트의 실행과 관리자에게는 상태까지만 보인다(내용은 부르는 쪽이 mine 으로 가른다).
+ */
+export async function seenRuns(memberId: string, o: { admin: boolean; open: boolean; limit: number; id?: number }): Promise<Array<RunRow & { mine: boolean }>> {
+  return (await q(itemsPool,
+    `SELECT * FROM (SELECT ${RUN_COLS}, COALESCE(requester_member=$1 AND requester->'actor'->>'assurance'='proven', false) AS mine FROM org_agent_run) r
+      WHERE (mine OR $2::boolean OR COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1))
+        AND ($3::boolean IS FALSE OR ended_at IS NULL) AND ($4::bigint IS NULL OR id=$4) ORDER BY id DESC LIMIT $5`,
+    [memberId, o.admin, o.open, o.id ?? null, o.limit]).catch((e) => { if (notMigrated(e)) return []; throw e; })).map((r) => runOf(r) as RunRow & { mine: boolean });
+}
 /** 그 대화에서 끝나지 않은 실행(먼저 생긴 것부터). */
 export async function openRuns(db: Db, conversationId: number): Promise<RunRow[]> {
   return (await q(db, `SELECT ${RUN_COLS} FROM org_agent_run WHERE conversation_id=$1 AND ended_at IS NULL ORDER BY id`, [conversationId])).map((r) => runOf(r)!);
@@ -296,10 +307,11 @@ export async function unclosedPolicies(limit = 100): Promise<number[]> {
   return (await q(itemsPool, `SELECT id FROM org_agent_run WHERE ended_at IS NOT NULL AND NOT policy_closed ORDER BY id LIMIT $1`, [limit])).map((r) => Number(r.id));
 }
 export async function markPolicyClosed(runId: number): Promise<void> { await itemsPool.query(`UPDATE org_agent_run SET policy_closed=true WHERE id=$1 AND ended_at IS NOT NULL`, [runId]); }
-/** 보낸 사건 · 받은 이벤트 열쇠는 30일. 실행과 답은 대화의 기록이라 남긴다. */
+/** 보낸 사건 · 받은 이벤트 열쇠 · 앱 사이의 부름은 30일. 실행과 답은 대화의 기록이라 남긴다. */
 export async function pruneRuntime(days = 30): Promise<number> {
   if (!(await one(itemsPool, `SELECT to_regclass('org_agent_event') AS t`))?.t) return 0;   // 이관 전
   const a = (await itemsPool.query(`DELETE FROM org_agent_event WHERE at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
   const b = (await itemsPool.query(`DELETE FROM org_agent_inbound WHERE received_at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
-  return a + b;
+  const c = (await itemsPool.query(`DELETE FROM org_app_function_call WHERE created_at < now() - make_interval(days => $1)`, [days]).catch((e) => { if (notMigrated(e)) return { rowCount: 0 }; throw e; })).rowCount ?? 0;
+  return a + b + c;
 }

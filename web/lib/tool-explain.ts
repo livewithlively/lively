@@ -39,6 +39,10 @@ export const TOOL_EXPLAIN: Readonly<Record<string, string>> = {
   slack_bridge_call: '이 앱의 서버가 관리자가 연결한 슬랙 봇으로 글을 달고 고치고 지워요. 봇이 있는 채널 글과 사람 정보(이메일 포함)도 읽어요. 내 슬랙 계정이 아니에요.',
   //  앱 자격 — 관리자가 이 앱에 빌려준 바깥 서비스 자격. 값은 앱에 보이지 않고, 관리자가 정한 주소로만 나간다.
   app_credential_call: '이 앱의 서버가 관리자가 이 앱에 연결해 둔 바깥 서비스 자격으로 그 서비스를 불러요. 관리자가 정한 주소로만 나가고 자격 값은 앱에 보이지 않아요.',
+  //  #6667 다른 앱의 기능 — 부를 기능마다 이름이 하나씩 선다(app_call__<앱>__<기능>).
+  app_call: '이 앱이 다른 앱에서 열어 둔 기능을 내 이름으로 불러요. 동의한 기능만 부를 수 있어요.',
+  app_call_get: '이 앱이 부른 다른 앱의 기능이 끝났는지, 결과가 무엇인지 봐요.',
+  app_call__messenger__send: '이 앱이 메신저(슬랙 등)로 구성원이나 관리자가 정해 둔 채널에 글을 보내요. 글 끝에 내 요청으로 이 앱이 보냈다고 적혀요.',
   source_list: '자료(올린 파일과 모아 온 글)의 목록을 봐요.',
   source_get: '자료 하나를 열어 내용을 읽어요.',
   source_tree: '자료가 어떤 폴더에 들어 있는지 폴더 구조를 봐요.',
@@ -63,6 +67,7 @@ export const TOOL_EXPLAIN: Readonly<Record<string, string>> = {
 const PREFIX: ReadonlyArray<readonly [string, string]> = [
   ['category_group_', '위키 분류를 묶은 묶음을 다뤄요.'],
   ['store_', '이 앱의 기록을 다뤄요.'],
+  ['app_call__', '이 앱이 다른 앱에서 열어 둔 기능을 내 이름으로 불러요.'],
   ['knowledge_', '위키 문서를 다뤄요.'],
   ['category_', '위키 분류를 다뤄요.'],
   ['source_', '자료(올린 파일과 모아 온 글)를 다뤄요.'],
