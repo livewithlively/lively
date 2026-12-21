@@ -100,8 +100,11 @@ await flowTest("ms", async ({ chk, slack, rt, owner, T1, W1, U1, U2, BOT, connec
 
   // ── B 굵은 글씨 ──
   { const { root, id } = await ask("누구세요"); const text = "저는 기본 에이전트 **리브(Liv)**이고, 정확도는 **30%**로 봅니다. 파일은 **`a.ts`**를 고칩니다.";
-    await rt.emit(T1, id, "text_delta", { offset: 0, text: text.slice(0, 22) }); await until(() => slack.visible("C1", root).length === 1); await sleep(20);
-    await rt.emit(T1, id, "text_delta", { offset: 22, text: text.slice(22, 40) }); await quiet(); await rt.emit(T1, id, "completed", done(text)); await until(() => slack.sessions.get(`C1|${root}`) === "active"); await quiet();
+    const cut = text.indexOf("(Liv)*") + 6;   // 닫는 별표 둘 사이에서 끊긴 조각
+    await rt.emit(T1, id, "text_delta", { offset: 0, text: text.slice(0, cut) }); await until(() => slack.visible("C1", root).length === 1); await sleep(20);
+    chk("B1 별표 가운데서 끊긴 조각은 별표를 빼고 보인다", slack.texts("C1", root)[0] === "저는 기본 에이전트 **리브(Liv)", slack.texts("C1", root));
+    await rt.emit(T1, id, "text_delta", { offset: cut, text: text.slice(cut, 40) }); await until(() => slack.texts("C1", root)[0].includes("이고, 정확도")); chk("B1 그 뒤의 조각도 이어서 보인다 — 화면이 멈추지 않는다", slack.texts("C1", root)[0].startsWith("저는 기본 에이전트 **리브(Liv)\u2060**이고, 정확도"), slack.texts("C1", root));
+    await rt.emit(T1, id, "completed", done(text)); await until(() => slack.sessions.get(`C1|${root}`) === "active"); await quiet();
     const m = slack.visible("C1", root), edits = slack.calls.filter((c) => c.method === "chat.update" && c.body.ts === m[0].ts).length;
     chk("B1 닫는 별표 앞의 문장 부호 뒤에 보이지 않는 글자를 끼운다 — 이어 쓰던 글을 고쳐 쓰지 않고", m.length === 1 && m[0].text === text.replace("(Liv)**", "(Liv)\u2060**").replace("30%**", "30%\u2060**").replace("`a.ts`**", "`a.ts`\u2060**") && edits === 0, [m.map((x) => x.text), edits]); }
 
@@ -118,8 +121,9 @@ await flowTest("ms", async ({ chk, slack, rt, owner, T1, W1, U1, U2, BOT, connec
 
   // ── S 중단 ──
   { const { root, id, n } = await ask("글로 멈출 일"); await rt.emit(T1, id, "progress", { stage: "running", text: "자료를 찾고 있어요" }); await until(() => slack.texts("C1", root).includes("자료를 찾고 있어요"));
-    const said = slack.newTs(); await reply("U0000001", "중단", root, { ts: said }); await waitReq(n + 1); await until(() => slack.texts("C1", root).includes("중단하고 있어요."));
+    const said = slack.newTs(), seen = slack.reactions.length; await reply("U0000001", "중단", root, { ts: said }); await waitReq(n + 1); await until(() => slack.texts("C1", root).includes("중단하고 있어요."));
     await rt.emit(T1, id, "cancelled", { by: "requester", message: "" }); await until(() => slack.sessions.get(`C1|${root}`) === "active"); await quiet();
+    chk("S3 «중단» 이라고 쓴 글에 받았다는 표시를 단다", slack.reactions.length === seen + 1 && slack.reactions.at(-1).ts === said, slack.reactions.at(-1));
     chk("S3 «중단» 이라고 쓴 글 아래에 끝 글이 온다 — 진행 글은 걷는다", J(slack.texts("C1", root)) === J(["작업을 중단했어요."]) && Number(slack.visible("C1", root)[0].ts) > Number(said), slack.visible("C1", root)); }
   { const { root, id, n } = await ask("단추로 멈출 일"); await rt.emit(T1, id, "progress", { stage: "running", text: "자료를 찾고 있어요" }); await until(() => slack.texts("C1", root).includes("자료를 찾고 있어요")); const note = slack.visible("C1", root)[0].ts;
     await event({ type: "agent_session_stopped", channel: "C1", user: "U0000001", thread_ts: root, event_ts: slack.newTs(), streaming_message_ts: [] }); await waitReq(n + 1);

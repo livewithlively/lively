@@ -6,7 +6,7 @@ import { MessengerError, type Controls, type MessengerAdapter, type OutMessage, 
 import type { Installation } from "./installation.js";
 import * as store from "./store.js";
 import { ASKED_APPROVAL, ASKED_PRIVATELY, ASKED_YOUR_APPROVAL, NOBODY_TO_ASK, TAKEN_BACK, WHERE_ASKED } from "./texts.js";
-import { afterFailure, ANSWER_END, applied, found, marked, NO_EDIT, plan, type Caps, type Pending, type Shown, type Step } from "./view.js";
+import { afterFailure, applied, found, marked, NO_EDIT, plan, splitAnswers, type Caps, type Pending, type Shown, type Step } from "./view.js";
 
 const LEASE_S = 90;
 /** 이만큼 잇달아 안 되면 다리 상태에 남긴다. */
@@ -47,16 +47,11 @@ export async function draw(runId: string, d: DrawDeps): Promise<number | null> {
   return d.now() + 5_000;
 }
 
-/** 부분 답변의 답 사이(빈 줄)를 글을 나누는 표시로 바꾼다 — 끝의 전문(events.finaleOf)과 같은 꼴이 된다. */
-export function splitAnswers(text: string, ends: number[] | undefined): string {
-  const clean = text.replaceAll(ANSWER_END, " ");
-  return (ends ?? []).reduceRight((s, at) => (s.startsWith("\n\n", at) ? `${s.slice(0, at)}${ANSWER_END}${s.slice(at + 2)}` : s), clean);
-}
 /** 그릴 모습 — 답 글은 이 메신저가 제대로 그리게 다듬고, 끝 글은 진행 글 뒤로 사람이 쓴 글이 있으면(«중단» 이라고 쓴 글 · 추가 지시) 맨 아래에 새로 올린다. 표에는 받은 그대로 둔다. */
 async function dressed(r: store.RunRow, a: MessengerAdapter): Promise<store.RunRow> {
   const f = r.finale, note = r.shown.note;
   const below = f?.kind === "notice" && f.keep && note !== null && !r.shown.ended && await store.saidAfter(r, note.born ?? note.at);
-  return { ...r, view: { ...r.view, text: a.tidy(splitAnswers(r.view.text, r.view.ends)) }, finale: !f ? f : f.kind === "notice" ? { ...f, keep: f.keep && !below } : { ...f, text: a.tidy(f.text) } };
+  return { ...r, view: { ...r.view, text: a.tidy(splitAnswers(r.view.text, r.view.ends ?? []), r.view.ended === null) }, finale: !f ? f : f.kind === "notice" ? { ...f, keep: f.keep && !below } : { ...f, text: a.tidy(f.text, false) } };
 }
 
 /** 한 걸음 — 모습과 보인 것을 견줘 할 일 하나를 한다. */

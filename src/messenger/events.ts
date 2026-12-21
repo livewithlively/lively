@@ -9,7 +9,7 @@ import { installationExists, openInstallation, type Installation } from "./insta
 import { parseConversationKey, placeKeyOf } from "./keys.js";
 import * as store from "./store.js";
 import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, PRIVATE_UNSENT, resourceText, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
-import { ANSWER_END, type Finale } from "./view.js";
+import { ANSWER_END, answerEnds, noMarks, type Finale } from "./view.js";
 
 type EventOf<K extends OutboundEvent["kind"]> = Extract<OutboundEvent, { kind: K }>;
 
@@ -37,22 +37,14 @@ async function reachOf(inst: Installation, r: store.RunRow, v: Audience): Promis
 }
 
 /** 끝난 실행에 보일 것. */
-/** 답 사이의 표시로 쓰는 글자가 답 안에 있으면 빈칸으로 — 글자 수는 그대로다(부분 답변의 자리가 어긋나지 않게). */
-const plain = (s: string): string => s.replaceAll(ANSWER_END, " ");
-/** 부분 답변이 다음 답으로 넘어간 자리들 — 새 답의 첫 조각은 빈 줄로 시작한다. 첫 조각을 놓쳤으면 자리를 모르므로 두고, 끝에 전문으로 맞춘다. */
-export function endsOf(r: store.RunRow, e: OutboundEvent): number[] | undefined {
-  if (e.kind !== "text_delta") return r.view.ends;
-  const p = e.payload as { offset: number; text: string; part?: number }, ends = r.view.ends ?? [];
-  return p.part && p.part > ends.length && p.offset === r.view.text.length && p.text.startsWith("\n\n") ? [...ends, p.offset] : r.view.ends;
-}
 async function finaleOf(inst: Installation, r: store.RunRow, e: OutboundEvent): Promise<Finale | null> {
   if (e.kind === "cancelled") return { kind: "notice", text: e.payload.by === "system" ? STOPPED_BY_SYSTEM : CANCELLED, keep: true };
   if (e.kind === "failed") return { kind: "notice", text: failureText(e.payload.code, e.payload.message, e.payload.retryable, r.scope === "person"), keep: true };
   if (e.kind !== "completed") return null;
   const files = e.payload.files.map((f) => f.name).filter(Boolean);
   //  도는 중에 말을 보태 답이 여럿이면 답마다 글을 따로 올린다.
-  const answers = ((e.payload as { answers?: string[] }).answers ?? []).map(plain).filter((x) => x.trim());
-  const text = [answers.length > 1 ? answers.join(ANSWER_END) : e.payload.text.trim() ? plain(e.payload.text) : EMPTY_ANSWER, files.length ? `파일: ${files.join(", ")} (라이블리에서 볼 수 있어요)` : ""].filter(Boolean).join("\n\n");
+  const answers = ((e.payload as { answers?: string[] }).answers ?? []).map(noMarks).filter((x) => x.trim());
+  const text = [answers.length > 1 ? answers.join(ANSWER_END) : e.payload.text.trim() ? noMarks(e.payload.text) : EMPTY_ANSWER, files.length ? `파일: ${files.join(", ")} (라이블리에서 볼 수 있어요)` : ""].filter(Boolean).join("\n\n");
   const reach = await reachOf(inst, r, e.payload.visibleTo);
   if (reach.here) return { kind: "answer", text };
   //  보낼 사람을 못 찾았어도 «좁은 답» 이다 — 먼저 보인 부분 답변이 있으면 걷는다. 글은 적지 않는다.
@@ -111,8 +103,8 @@ export async function takeEvent(t: DeliveryTarget, e: OutboundEvent): Promise<st
         options: p.choices.map((c) => ({ id: c, label: APPROVAL_LABEL[c] })), multiple: false, allowText: false, answerers, private: p.delivery === "private", expiresAt: p.answerBy,
       });
     } else if (r.view.waiting && !a.view.waiting) await store.closePrompts(db, r.runId);
-    const ends = endsOf(r, e);
-    await store.saveView(db, r, ends ? { ...a.view, ends } : a.view, { finale, ...(e.kind === "accepted" ? { ahead: e.payload.ahead } : {}) });
+    const was = r.view.ends ?? [], ends = e.kind === "text_delta" ? answerEnds(r.view.text, was, e.payload) : was;
+    await store.saveView(db, r, ends.length ? { ...a.view, ends } : a.view, { finale, ...(e.kind === "accepted" ? { ahead: e.payload.ahead } : {}) });
     return r.runId;
   });
 }

@@ -168,7 +168,11 @@ async function cancel(row: store.InboxRow, runId: string, inst: Installation, rt
   const res = await rt.receive(request(row, actor, where.audience, "cancel", {}, { target: runId }));
   switch (res.status) {
     //  받았다는 답일 뿐이다 — «중단하고 있다» 까지만 보이고, 멈춘 것은 cancelled 사건이 온 뒤에 말한다.
-    case "recorded": await store.markCancelling(runId); return done(`cancel:${runId}`, runId);
+    case "recorded":
+      await store.markCancelling(runId);
+      //  글로 멈췄으면 그 글에 받았다는 표시를 단다 — 1:1 에서는 다른 스레드의 일을 멈추는 말일 수 있어, 쓴 자리에서도 알아듣게.
+      if (s.kind === "post" && s.place.ts) await inst.adapter.ack({ channel: s.place.channel, thread: s.place.root }, s.place.ts);
+      return done(`cancel:${runId}`, runId);
     case "refused": await say(refusalText(res.code, res.message)); return done(`refused:${res.code}`, runId);
     case "stale": await say(RUN_ENDED); return done("stale", runId);
     default: return done(res.status, runId);

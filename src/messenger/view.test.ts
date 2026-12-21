@@ -14,7 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEvent, emptyRunView, type OutboundEvent, type OutboundPayloads, type RunView } from "../agent-runtime/contract.js";
 import {
-  afterFailure, ANSWER_END, applied, cutAt, emptyShown, fenceAt, found, layoutOf, marked, NO_EDIT, NOTE_CANCELLING, NOTE_CHECKING, NOTE_QUEUED, partText, pendingOf, plan, SESSION_REFRESH_MS, STREAM_MAX_AGE_MS,
+  afterFailure, ANSWER_END, answerEnds, applied, cutAt, emptyShown, fenceAt, found, layoutOf, marked, NO_EDIT, NOTE_CANCELLING, NOTE_CHECKING, NOTE_QUEUED, partText, pendingOf, plan, SESSION_REFRESH_MS, splitAnswers, STREAM_MAX_AGE_MS,
   type Caps, type Finale, type PlanInput, type SessionStatus, type Shown, type Step,
 } from "./view.js";
 import type { MessengerErrorKind } from "./adapter.js";
@@ -300,7 +300,7 @@ test("V22 답이 여럿이면 답마다 글이 따로다", () => {
   for (const caps of [FULL, { ...FULL, stream: false }, NONE]) {
     const s = new Sim(caps, 1000); s.pump();
     for (let at = 0; at < whole.length; at += 17) { s.delta(whole.slice(at, at + 17), at); s.tick(3_000); }
-    assert.deepEqual(s.msgs.filter((m) => !m.note).map((m) => m.text).slice(0, 1), [one], "도는 중에도 앞 답은 제 글로 닫혔다");
+    const live = s.msgs.filter((m) => !m.note); assert.deepEqual(live.map((m) => m.text), [one, two], "도는 중에도 다음 답은 새 글로 이어진다"); assert.equal(live[0]!.open, false, "앞 답의 글은 닫혔다");
     s.complete(whole); s.pump(); assert.deepEqual(s.msgs.map((m) => m.text), [one, two]);
     const b = new Sim(caps, 1000); b.complete(whole); b.pump(); assert.deepEqual(b.msgs.map((m) => m.text), [one, two], "조각 없이 한꺼번에 와도");
     const p = new Sim(caps, 1000); p.delta(one); p.pump(); p.event("completed", { text: whole, files: [], visibleTo: D1 }, { kind: "private", to: "U1", text: whole, notice: "본인에게 보냈어요." }); p.pump();
@@ -309,6 +309,16 @@ test("V22 답이 여럿이면 답마다 글이 따로다", () => {
   //  앞 답이 닫지 않은 코드 묶음은 뒤 답과 상관없다.
   const open = "```js\nconst a = 1;", s = new Sim(FULL, 1000); s.complete(open + ANSWER_END + two); s.pump(); assert.deepEqual(s.msgs.map((m) => m.text), [open + "\n```", two]);
   assert.deepEqual(layoutOf(`가${ANSWER_END}${ANSWER_END}나`, 100), [{ from: 0, to: 1 }, { from: 3, to: 4 }], "빈 답은 글이 되지 않는다");
+});
+
+test("V22 조각으로 온 답 여럿 — 빈 줄로 시작하는 다음 답의 첫 조각에서만 나눈다", () => {
+  const answers = ["첫 답.\n\n둘째 문단\f끝", "둘째 답.\n\n또 문단", "셋째"], pieces: Array<{ text: string; part?: number }> = [];
+  for (const [n, a] of answers.entries()) { const t = (n ? "\n\n" : "") + a; for (let i = 0; i < t.length; i += 4) pieces.push({ text: t.slice(i, i + 4), ...(n ? { part: n } : {}) }); }
+  const run = (skip = -1): string => { let text = "", ends: number[] = [], offset = 0; for (const [i, p] of pieces.entries()) { if (i !== skip) { ends = answerEnds(text, ends, { ...p, offset }); if (offset === text.length) text += p.text; } offset += p.text.length; } return splitAnswers(text, ends); };
+  assert.equal(run(), answers.map((a) => a.replaceAll("\f", " ")).join(ANSWER_END), "답 안의 빈 줄에서는 나누지 않고, 답 안에 든 표시 글자는 빈칸이 된다");
+  const lost = pieces.findIndex((p) => p.part === 1); assert.equal(run(lost).includes(ANSWER_END), false, "첫 조각을 놓치면 자리를 짐작하지 않는다");
+  assert.deepEqual([answerEnds("가나", [2], { offset: 2, text: "\n\n다", part: 1 }), answerEnds("가나", [], { offset: 2, text: "\n\n다", part: 2 }), answerEnds("가나", [], { offset: 1, text: "\n\n다", part: 1 }), answerEnds("가나", [], { offset: 2, text: "다", part: 1 })], [[2], [], [], []], "이미 적은 답 · 건너뛴 답 · 어긋난 자리 · 빈 줄이 아닌 시작");
+  assert.equal(splitAnswers("가나다라", [1]), "가나다라", "적어 둔 자리에 빈 줄이 없으면 건드리지 않는다");
 });
 
 test("V17 아무렇게나 섞어도 끝에 남는 글은 전문과 같다", () => {

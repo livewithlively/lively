@@ -136,6 +136,19 @@ const oneLine = (s: string, n: number): string => { const t = String(s ?? "").re
 export const ANSWER_END = "\f";
 /** 다음 글이 시작할 자리 — 답 사이의 표시는 건너뛴다. */
 export function skipEnd(text: string, at: number): number { let n = at; while (text[n] === ANSWER_END) n++; return n; }
+/** 답 사이의 표시로 쓰는 글자가 답 안에 있으면 빈칸으로 — 글자 수는 그대로다(부분 답변의 자리가 어긋나지 않게). */
+export const noMarks = (s: string): string => s.replaceAll(ANSWER_END, " ");
+/**
+ * 부분 답변이 다음 답으로 넘어간 자리들에 이 조각을 더한다. part = 몇 번째 답의 조각인가(첫 답이면 없다) · 새 답의 첫 조각은 앞 글에 바로 이어지고 빈 줄로 시작한다.
+ *  첫 조각을 놓쳤으면 자리를 짐작하지 않는다 — 끝에 전문으로 맞춘다.
+ */
+export function answerEnds(text: string, ends: number[], piece: { offset: number; text: string; part?: number }): number[] {
+  return piece.part === ends.length + 1 && piece.offset === text.length && piece.text.startsWith("\n\n") ? [...ends, piece.offset] : ends;
+}
+/** 그 자리들의 빈 줄을 글을 나누는 표시로 바꾼다 — 끝의 전문(events.finaleOf)과 같은 꼴이 된다. */
+export function splitAnswers(text: string, ends: number[]): string {
+  return ends.reduceRight((s, at) => (s.startsWith("\n\n", at) ? `${s.slice(0, at)}${ANSWER_END}${s.slice(at + 2)}` : s), noMarks(text));
+}
 /** from 부터 max 글자 안에서 끊을 자리 — 답이 끝나는 자리를 넘지 않는다. 문단 · 줄 · 빈칸 순서로 뒤쪽 절반에서 찾고, 없으면 그대로 자른다(글자 하나를 반으로 가르지 않는다). */
 export function cutAt(text: string, from: number, max: number): number {
   const stop = text.indexOf(ANSWER_END, from), upto = stop < 0 ? text.length : stop;

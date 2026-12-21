@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { bodyText, messageArgs, readPress } from "./blocks.js";
-import { fromSlackText, mentionedIds, quiet, solidBold } from "./text.js";
+import { firmPart, fromSlackText, mentionedIds, quiet, solidBold } from "./text.js";
 import { conversationVerdict, slackSignal } from "./receive.js";
 import type { BridgeRow } from "../../org/bridge/plan.js";
 import type { SocketEnvelope } from "../../org/bridge/slack/plan.js";
@@ -47,17 +47,13 @@ test("코드 안의 별표는 건드리지 않는다 · 두 번 지나도 같다
   assert.equal(fromSlackText(once, { botUserId: null, names: new Map() }), "**리브(Liv)**이고 `(1)**2` 와 **`b`**를");
   assert.equal(seen(bodyText({ text: "«**리브(Liv)**이» 묻습니다", fields: [{ name: "대상", value: "**표(1)**을" }] })), "«**리브(Liv)⁑**이» 묻습니다\n\n**대상**: **표(1)⁑**을");
 });
-test("이어 쓰는 답 — 앞부분을 다듬은 글이 늘 전체를 다듬은 글의 앞부분이다", () => {
-  const bits = ["**", "**", "(", ")", "가", "나", " ", "\n", ".", "%", "\"", "a", "1", "`x`", "`(1)**2`", "**리브(Liv)**이고", "- "];
+test("이어 쓰는 답 — 어디서 끊겨 와도, 정해진 데까지 다듬은 글이 늘 전체를 다듬은 글의 앞부분이다", () => {
+  assert.deepEqual(["안녕 **리브(Liv)*", "안녕 **", "값은 `a(1)**b", "값은 `a`와 `b", "닫지 않은 `줄\n다음 (1)*", "```\n(2)**3", "끝."].map(firmPart), ["안녕 **리브(Liv)", "안녕 ", "값은 ", "값은 `a`와 ", "닫지 않은 `줄\n다음 (1)", "```\n(2)**3", "끝."]);
+  const bits = ["**", "**", "*", "***", "`", "```", "\n```\n", "(", ")", "가", "나", " ", "\n", ".", "%", "\"", "a", "1", "`x`", "`(1)**2`", "**리브(Liv)**이고", "- "];
   let seed = 7; const pick = (n: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
-  for (let round = 0; round < 3000; round++) {
-    const parts = Array.from({ length: 2 + pick(12) }, () => bits[pick(bits.length)]!), full = parts.join("").replace(/\*{3,}/g, "**");
-    if (/`[^`]*$/.test(full.replace(/`[^`\n]*`/g, ""))) continue;
-    for (let n = 1; n < full.length; n++) {
-      const head = full.slice(0, n);
-      if (head.endsWith("*") || (head.match(/`/g) ?? []).length % 2) continue;   // 별표 · 코드 표시 가운데서 끊긴 때는 다르다
-      assert.ok(solidBold(full).startsWith(solidBold(head)), JSON.stringify([head, full]));
-    }
+  for (let round = 0; round < 6000; round++) {
+    const full = Array.from({ length: 2 + pick(12) }, () => bits[pick(bits.length)]!).join(""), whole = solidBold(full);
+    for (let n = 1; n < full.length; n++) assert.ok(whole.startsWith(solidBold(firmPart(full.slice(0, n)))), JSON.stringify([full.slice(0, n), full]));
   }
 });
 

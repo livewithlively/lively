@@ -44,7 +44,7 @@ const MARK = /[!-/:-@[-`{-~]/;
 /**
  * 굵은 글씨가 별표로 보이지 않게 한다. 마크다운은 닫는 별표 앞이 문장 부호이고 뒤가 글자면 굵게 읽지 않는다 — 띄어 쓰는 말에서는 드물지만 한국어는 조사가 붙어 늘 생긴다
  *  («**리브(Liv)**이고» · «**30%**로» · «**`파일`**을»). 별표와 문장 부호 사이에 보이지 않는 글자를 끼운다(슬랙의 Block Kit Builder 로 확인, 2026-12-21). 코드 안은 두고, 이미 끼운 글은 다시 바꾸지 않는다.
- *  앞에서부터 읽어 정하므로 글의 앞부분만 넣어도 결과는 전체 결과의 앞부분이다 — 이어 쓰는 답에 쓸 수 있다(별표나 코드 표시 가운데서 끊긴 때만 다르다).
+ *  앞에서부터 읽어 정하므로, 글의 앞부분이라도 모양이 정해진 데까지(firmPart)면 결과는 전체 결과의 앞부분이다 — 이어 쓰는 답에 쓸 수 있다.
  */
 export function solidBold(md: string): string {
   const s = String(md ?? ""), code = [...s.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length] as const);
@@ -60,6 +60,17 @@ export function solidBold(md: string): string {
     open = after === "" || after.trim() !== "";
     return before.trim() && !MARK.test(before) && MARK.test(after) ? `${run}${GLUE}` : run;
   });
+}
+
+/**
+ * 뒤에 글이 더 올 때, 지금까지의 글에서 모양이 정해진 데까지. 끝의 별표와 그 줄에서 닫지 않은 코드 표시는 다음 글자에 따라 달리 읽히므로 남겨 둔다(줄이 바뀌면 정해진다).
+ *  남기지 않으면 «**리브(Liv)*» 를 먼저 보인 뒤 «*이고» 가 왔을 때 앞 글이 달라져, 이어 쓰기가 끝날 때까지 멈춘다.
+ */
+export function firmPart(md: string): string {
+  let end = 0;
+  for (const m of md.matchAll(CODE)) end = m.index + m[0].length;
+  const open = md.indexOf("`", Math.max(end, md.lastIndexOf("\n") + 1));
+  return (open < 0 ? md : md.slice(0, open)).replace(/\*+$/, "");
 }
 
 /** 블록의 mrkdwn 칸에 넣을 글 — 슬랙이 뜻을 붙이는 세 글자를 바꾼다. */

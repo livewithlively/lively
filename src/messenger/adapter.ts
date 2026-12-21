@@ -65,8 +65,8 @@ export interface MessengerAdapter {
   find(at: OutPlace, q: { mark: string; head: string; since: number; known: string[] }): Promise<string | null>;
   /** 받았다는 표시(반응). 못 달아도 일은 그대로라 던지지 않는다. */
   ack(at: OutPlace, ref: string): Promise<void>;
-  /** 답 글을 이 메신저가 제대로 그리게 다듬는다. 앞부분만 넣어도 결과가 전체 결과의 앞부분이어야 한다 — 이어 쓰는 답도 이것을 지난다. */
-  tidy(markdown: string): string;
+  /** 답 글을 이 메신저가 제대로 그리게 다듬는다. more 면 뒤에 글이 더 온다 — 그때의 결과는 전체 결과의 앞부분이어야 한다(아직 모양이 정해지지 않은 끝은 빼고 준다). */
+  tidy(markdown: string, more: boolean): string;
   /** 그 글로 가는 주소. 만들 수 없으면 null. */
   linkTo(at: OutPlace, ref: string): Promise<string | null>;
   /** 메신저 서식을 푼 글 — 이 봇을 부른 표시는 떼고, 남을 부른 것은 이름으로. */
