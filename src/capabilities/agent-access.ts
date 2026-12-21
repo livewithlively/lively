@@ -11,7 +11,7 @@ import { isHumanSurface } from "./record-identity.js";
 import { itemsPool } from "../db/client.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
 import { agentRecordEnabled } from "../v6/record/enabled.js";
-import { ACCESS_TOOL, REASON_MAX } from "../v6/record/access-spec.js";
+import { ACCESS_TOOL, josa, REASON_MAX } from "../v6/record/access-spec.js";
 import { decideFromInbox, grantsFor, pendingFor, revokeGrant } from "../v6/record/access.js";
 import { requestAccess } from "../v6/record/policy.js";
 import { agentAccounts, executionAvailability } from "../v6/record/agent-account.js";
@@ -24,7 +24,7 @@ async function requireOn(): Promise<void> {
   if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
 }
 async function requireHuman(user: LivelyUser, ctx: CapabilityCtx | undefined, what: string): Promise<string> {
-  if (!(await isHumanSurface(user, ctx))) throw new HttpError(403, `${what}은(는) 사람이 화면에서 합니다`, { body: { code: "human_only" } });
+  if (!(await isHumanSurface(user, ctx))) throw new HttpError(403, `${what}${josa(what, "은", "는")} 사람이 화면에서 합니다`, { body: { code: "human_only" } });
   return user.userId;
 }
 /** 사람 본인의 요청인가 — 앱 · 에이전트의 작업 토큰이 아니면 된다(세션 포함). */

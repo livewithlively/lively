@@ -3,6 +3,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;
 
+/** 받침에 맞는 조사 — 한글로 끝나지 않으면 어느 쪽인지 알 수 없어 둘 다 적는다. ㄹ 받침 뒤의 «으로» 는 «로» 다. */
+export function josa(word: string, withFinal: string, without: string): string {
+  const code = (String(word).trim().slice(-1).charCodeAt(0) || 0) - 0xac00;
+  if (code < 0 || code > 11171) return `${withFinal}(${without})`;
+  return code % 28 && !(withFinal === '으로' && code % 28 === 8) ? withFinal : without;
+}
+
 // ── 권한 요청 ───────────────────────────────────────────────────────────────────────────────────
 export type Choice = 'once' | 'conversation' | 'always' | 'deny';
 export const CHOICE_LABEL: Readonly<Record<Choice, string>> = { once: '이번만 허용', conversation: '이 대화에서 허용', always: '계속 허용', deny: '거절' };
@@ -35,8 +42,8 @@ export function grantLine(g: J, now: number): string {
 export const USE_LABEL: Readonly<Record<string, string>> = { own_requests: '내가 직접 부탁한 일', own_schedules: '내가 만든 정기 업무' };
 export const accountKey = (a: J): string => (a?.kind === 'workspace_key' ? `workspace_key:${a.provider}` : a?.kind ? `${a.kind}:${a.provider}:${a.memberId}` : '');
 /** 계정의 이름 — 서버가 준 이름(choices 의 label)이 있으면 그것, 없으면 종류로 짓는다. */
-export function accountLabel(a: J, nameOf: (id: string) => string): string {
-  if (a?.kind === 'member') return `${nameOf(String(a.memberId))} 님의 개인 계정`;
+export function accountLabel(a: J, nameOf: (id: string) => string, me = ''): string {
+  if (a?.kind === 'member') return me && String(a.memberId) === me ? '내 개인 계정' : `${nameOf(String(a.memberId))} 님의 개인 계정`;
   if (a?.kind === 'service_seat') return '공용 구독';
   return a?.provider === 'openai' ? '워크스페이스 API 키(OpenAI)' : '워크스페이스 API 키';
 }
@@ -55,6 +62,8 @@ export function consentLine(view: J, me: string, nameOf: (id: string) => string)
   if (view.consent.granted) return { ok: true, mine, text: mine ? `내 계정을 쓰게 허락했어요 · ${uses.join(' · ')}` : `${nameOf(owner)} 님이 허락했어요. ${nameOf(owner)} 님이 직접 부탁한 일에 쓰여요` };
   return { ok: false, mine, text: mine ? '내 계정을 쓰겠다고 해요. 허락하기 전에는 돌지 않아요' : `${nameOf(owner)} 님의 허락을 기다려요. 허락하기 전에는 돌지 않아요` };
 }
+/** 고르는 목록에서 이름 뒤에 붙는 말. 내 계정이 허락만 남은 것은 고르면서 허락하므로 «쓸 수 없다» 고 하지 않는다. */
+export const optionNote = (x: { key: string; available: boolean; needsConsent: boolean }, cur: string): string => (x.key === cur ? ' · 지금' : x.available || x.needsConsent ? '' : ' · 지금은 쓸 수 없음');
 /** 고를 수 있는 계정 — 서버가 준 것에 «지금 지정된 것» 이 빠져 있으면 맨 앞에 더한다(화면이 지금 값을 다른 것으로 보이지 않게). */
 export function accountOptions(view: J, choices: J[], nameOf: (id: string) => string): Array<{ key: string; label: string; account: J; needsConsent: boolean; available: boolean }> {
   const rows = (choices ?? []).map((c) => ({ key: accountKey(c.account), label: String(c.label || accountLabel(c.account, nameOf)), account: c.account, needsConsent: c.needsConsent === true, available: c.availability?.available === true }));
@@ -80,9 +89,24 @@ const OPENING_RULE_HINT: Readonly<Record<string, string>> = {
   forbid: '싣지 않습니다. 다른 배정보다 앞섭니다.', require: '항상 싣습니다. 금지만 이보다 앞섭니다.',
   on: '싣습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.', off: '싣지 않습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.',
 };
-export const ruleHint = (kind: string, rule: string): string => (kind === 'tool' ? TOOL_RULE_HINT : kind === 'opening' ? OPENING_RULE_HINT : RULE_HINT)[rule] ?? '';
-/** 이 에이전트가 받는 자산 한 줄의 상태 글 — 왜 켜졌나 · 왜 꺼졌나. */
+/** 에이전트의 실행에서 돌지 않는 종류 — 배정은 남지만 막아 주지도 거들지도 않는다. 막는 배정(금지)에는 해당이 없다. */
+const NOT_IN_RUNS = new Set(['hook', 'subagent', 'command']);
+export const NOT_IN_RUNS_NOTE = '훅 · 서브에이전트 · 커맨드는 아직 에이전트의 실행에서 돌지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
+/** 고른 배정의 뜻. 에이전트에게 가는 훅 · 서브에이전트 · 커맨드면 지금은 돌지 않는다고 덧붙인다. */
+export function ruleHint(kind: string, rule: string, subject = ''): string {
+  const hint = (kind === 'tool' ? TOOL_RULE_HINT : kind === 'opening' ? OPENING_RULE_HINT : RULE_HINT)[rule] ?? '';
+  const toAgents = /^(all|agents|agent)(:|$)/.test(subject);
+  return toAgents && NOT_IN_RUNS.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 다만 에이전트의 실행에서는 아직 돌지 않습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
+}
+const NOT_CARRIED: Readonly<Record<string, string>> = {
+  kind: '배정했지만 에이전트의 실행에서는 아직 돌지 않아요', paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 스킬이라 싣지 않아요',
+  other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요',
+};
+/** 실행에 정말 실리나 — 배정(on)만으로는 모른다. */
+export const carried = (r: J): boolean => r?.on === true && !r.not_carried;
+/** 이 에이전트가 받는 자산 한 줄의 상태 글 — 왜 켜졌나 · 왜 꺼졌나 · 배정했는데 왜 실리지 않나. */
 export function assetWhy(r: J): string {
+  if (r?.on && r.not_carried) return NOT_CARRIED[r.not_carried] ?? '실행에 싣지 않아요';
   if (r?.rule === 'forbid') return r.own_rule === 'forbid' ? '이 에이전트에게 금지했어요' : '워크스페이스가 금지했어요';
   if (r?.rule) return r.own_rule ? (r.on ? '이 에이전트에게 배정했어요' : '이 에이전트에게 껐어요') : (r.on ? '워크스페이스 배정으로 받아요' : '워크스페이스 배정으로 꺼져 있어요');
   if (r?.own) return '이 에이전트의 것이에요';
@@ -91,10 +115,11 @@ export function assetWhy(r: J): string {
 }
 /** 에이전트의 설정에서 고르는 값 — 규칙을 지우는 것이 «기본값» 이다. */
 export const AGENT_RULE_CHOICES: ReadonlyArray<{ value: string; label: string }> = [{ value: '', label: '기본값' }, { value: 'on', label: '받기' }, { value: 'off', label: '받지 않기' }, { value: 'forbid', label: '금지' }];
-/** 종류마다 묶는다 — 받는 것이 먼저, 그다음 이름 차례. */
-export function assetGroups(rows: J[]): Array<{ kind: string; label: string; on: number; rows: J[] }> {
+/** 종류마다 묶는다 — 실리는 것이 먼저, 배정만 한 것, 그다음 이름 차례. on 은 실행에 정말 실리는 수, idle 은 배정했지만 실리지 않는 수다. */
+export function assetGroups(rows: J[]): Array<{ kind: string; label: string; on: number; idle: number; rows: J[] }> {
+  const rank = (r: J): number => (carried(r) ? 2 : r.on ? 1 : 0);
   return ['opening', 'skill', 'subagent', 'command', 'hook'].map((kind) => {
-    const mine = (rows ?? []).filter((r) => r.kind === kind).sort((a, b) => Number(b.on) - Number(a.on) || String(a.label).localeCompare(String(b.label)));
-    return { kind, label: ASSET_KIND_LABEL[kind], on: mine.filter((r) => r.on).length, rows: mine };
+    const mine = (rows ?? []).filter((r) => r.kind === kind).sort((a, b) => rank(b) - rank(a) || String(a.label).localeCompare(String(b.label)));
+    return { kind, label: ASSET_KIND_LABEL[kind], on: mine.filter(carried).length, idle: mine.filter((r) => r.on && !carried(r)).length, rows: mine };
   }).filter((g) => g.rows.length);
 }
