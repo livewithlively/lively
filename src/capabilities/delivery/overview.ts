@@ -1,6 +1,7 @@
 // delivery ▸ 관리탭 단일 로드(org_overview) — 화면 한 장을 그리는 REST 전용 표면(#1169).
 //  payload 조립기는 각 도메인 모듈에서 import 한다(복제 금지 — 복제하면 화면과 메뉴 단위 API 가 갈린다).
 import type { Capability } from "../types.js";
+import { managedMode } from "../../org/tenancy/state.js";
 import { canManageWorkspace } from "../principal.js";
 import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
@@ -61,6 +62,8 @@ export const overviewCapabilities: Capability[] = [
       //  #1247 과 같은 LIMIT-후-필터라 핀 목록으로 읽으면 조용히 잘렸다. 핀은 knowledge_list{is_wiki:true}.
       return {
         profile, sections: sectionMap, sectionDefaults, writebackNoticeDefault,
+        //  서버 주인만 여는 허용 목록(HOST_ALLOWLISTS)을 이 배포에서 고칠 수 있나 — 화면이 이 값으로 그 칸을 그린다(#6677).
+        host_settings: !managedMode(),
         members: memberRows, tokens, runtimeConfig, injectionConfig, mcpServers, connectors,
         dbSources: await maskDbSourcesWithVault(dbSources, isAdmin ? undefined : null), envSources,   // password_in_vault(#5999) — 값 아님
         orgHooks, lockedHookIds: isRuntime ? seedHookIds() : [], orgHarnessAssets, lockedAssetIds: isRuntime ? lockedSkillIds() : [], orgAssetPrefs, tools, builtins: isRuntime ? await liveToolCandidates() : [], toolPolicy,

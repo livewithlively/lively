@@ -57,7 +57,7 @@ export { mintSessionCode, exchangeSessionCode, exchangeLandingPath, SESSION_MINT
 // ── org_runtime_config(런타임 설정 단일행 + 정책 seam 출처 판정) ──
 export {
   HOOK_RELAY_DECISIONS, DEFAULT_HOOK_RELAY_DECISIONS,
-  getRuntimeConfig, updateRuntimeConfig, getUiSurface,
+  getRuntimeConfig, updateRuntimeConfig, hostAllowlistRefusal, getUiSurface,
   getEmbeddingConfigSource, getStoragePolicySource, getCallLogPolicySource,
   getSessionMemoryPolicySource, getSessionReclaimPolicySource, getDelegatePolicySource, getContextJobPolicySource,
   getOrgRecordScope, setOrgRecordScope,

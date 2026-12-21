@@ -27,3 +27,15 @@ test("키가 없으면 빈 문자열 — 헤더를 생략하는 종전 동작을
   assert.equal(tenantScopedKey(undefined, "11111111-1111-1111-1111-111111111111"), "");
   assert.equal(tenantScopedKey("", null), "");
 });
+
+// ★★ 매니지드인데 어느 워크스페이스인지 모르면 원래 값을 내보내지 않는다 (#6677) — 받는 주소는 워크스페이스가 정한다.
+test("매니지드에서 테넌트를 모르면 키를 보내지 않는다 · 알면 종전대로 유도한 값이다", () => {
+  const KEY = "LIVELY_TENANT_HEADER_SECRET", before = process.env[KEY], id = "11111111-1111-1111-1111-111111111111";
+  const selfHosted = tenantScopedKey("서버-비밀", id);
+  process.env[KEY] = "시험용";
+  try {
+    assert.equal(tenantScopedKey("서버-비밀", null), "");
+    assert.equal(tenantScopedKey("서버-비밀"), "");          // 문맥 밖에서 부른 자리
+    assert.equal(tenantScopedKey("서버-비밀", id), selfHosted);
+  } finally { if (before === undefined) delete process.env[KEY]; else process.env[KEY] = before; }
+});
