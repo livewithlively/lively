@@ -61,10 +61,10 @@ const { setBuiltinAppsRootForTest } = await import(`${D}/apps/builtin-root.js`);
 const { sessionAgentCapabilities } = await import(`${D}/capabilities/session-agent.js`);
 const { recordCtxOf } = await import(`${D}/capabilities/record-identity.js`);
 const { knowledgeSave } = await import(`${D}/capabilities/knowledge/authoring.js`);
-const { resolvePolicy } = await import(`${D}/v6/record/policy.js`), { currentWorkspaceId } = await import(`${D}/agent-runtime/ports.js`);
+const { resolvePolicy, agentPolicyPort: { runSkills } } = await import(`${D}/v6/record/policy.js`), { currentWorkspaceId } = await import(`${D}/agent-runtime/ports.js`);
 let runSeq = 0;
 /** 그 에이전트가 정해 둔 업무로 돌 때의 지시. */
-const workInstructions = async (key) => { const r = await resolvePolicy({ workspaceId: currentWorkspaceId(), conversationId: null, runId: `pgt-${++runSeq}`, requester: { actor: { system: "lively", externalId: `agent:${key}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null }, agentKey: key, audience: { scope: "group", placeKey: `lively:work:${key}`, memberId: null, hasExternal: false }, mode: "autonomous" }); if (!r.ok) throw new Error(`${r.code} ${r.message}`); return { instructions: r.policy.instructions }; };
+const workInstructions = async (key) => { const r = await resolvePolicy({ workspaceId: currentWorkspaceId(), conversationId: null, runId: `pgt-${++runSeq}`, requester: { actor: { system: "lively", externalId: `agent:${key}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null }, agentKey: key, audience: { scope: "group", placeKey: `lively:work:${key}`, memberId: null, hasExternal: false }, mode: "autonomous" }); if (!r.ok) throw new Error(`${r.code} ${r.message}`); return { instructions: r.policy.instructions, skills: await runSkills(`pgt-${runSeq}`) }; };
 const { harnessAssetsCapabilities } = await import(`${D}/capabilities/delivery/harness-assets.js`);
 const { hooksCapabilities } = await import(`${D}/capabilities/delivery/hooks.js`);
 const { listEnabledAssets } = await import(`${D}/org/store/harness-assets.js`);
@@ -208,9 +208,9 @@ try {
 
   // ── A7 자율 실행 지시 ──
   const plan = await workInstructions("sa-main");
-  chk("A7 자율 실행 지시에 그 에이전트의 기억(에이전트가 볼 수 있는 것) · 스킬",
-    /내 기억/.test(plan.instructions) && /고객 이탈 메모/.test(plan.instructions) && !/비밀 메모/.test(plan.instructions) && /지난주 이탈 수/.test(plan.instructions),
-    plan.instructions.slice(-500));
+  chk("A7 자율 실행 지시에 그 에이전트의 기억(에이전트가 볼 수 있는 것) · 스킬의 이름 — 본문은 파일로 깔린다",
+    /내 기억/.test(plan.instructions) && /고객 이탈 메모/.test(plan.instructions) && !/비밀 메모/.test(plan.instructions) && /이 에이전트의 스킬[\s\S]*sa-skill/.test(plan.instructions) && !/지난주 이탈 수/.test(plan.instructions) && plan.skills.some((x) => x.id === "sa-skill" && /지난주 이탈 수/.test(x.body)),
+    [plan.instructions.slice(-500), plan.skills]);
 
   // ── A8 자산 · 훅 주인 ──
   const ids = async () => (await listEnabledAssets("claude", undefined, MATE)).map((a) => a.id);

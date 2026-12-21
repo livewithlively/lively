@@ -28,7 +28,8 @@ const ASKED = "맡긴 사람의 부탁이 아래에 있다. 그것을 한다.";
 async function freshFeedback(a: Row): Promise<Array<{ id: number; author: string; at: string; body_md: string; bySponsor: boolean }>> {
   const rows = (await itemsPool.query(
     `SELECT f.id, f.body_md, f.created_at, f.author_member, COALESCE(m.display_name, f.author_member) AS author
-       FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 AND f.delivered_run IS NULL ORDER BY f.id`, [a.id])).rows as Array<{ id: string; body_md: string; created_at: Date; author: string; author_member: string }>;
+       FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 AND f.delivered_run IS NULL ORDER BY f.id`, [a.id])
+    .catch((e: unknown) => { if ((e as { code?: string })?.code === "42P01") return { rows: [] }; throw e; })).rows as Array<{ id: string; body_md: string; created_at: Date; author: string; author_member: string }>;   // 배포 중 — 표가 아직 없으면 실을 피드백도 없다
   const reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), ok = new Map<string, boolean>();
   for (const f of rows) if (!ok.has(f.author_member)) ok.set(f.author_member, personMayRequest(reqs, f.author_member, await teamsOfMember(f.author_member), String(a.sponsor_member)));
   return rows.filter((f) => ok.get(f.author_member)).map((f) => ({ id: Number(f.id), author: f.author, at: kstDay(new Date(f.created_at)), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member }));

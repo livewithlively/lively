@@ -112,8 +112,8 @@ try {
   const briefOf = (agentKey, routine = null, trigger = "manual") => workBrief({ agentKey, routine, trigger, wokenBy: trigger === "manual" ? SPONSOR : null });
   const p1 = [await briefOf("ar-nope"), await briefOf("ar-paused"), await policyOf("ar-m1", byApp("ar-other-app", SPONSOR), { mode: "shared" }), await briefOf("ar-solo", "weekly")];
   chk("P1 없는 에이전트 · 멈춘 에이전트 · 부를 수 있는 앱이 아닌 앱 · 없는 리듬은 까닭과 함께 거절한다", p1.every((x) => x.ok === false) && p1[0].code === "policy_denied" && /멈춰/.test(p1[1].message) && p1[2].code === "not_allowed" && /부를 수 있는 앱이 아닙니다/.test(p1[2].message) && p1[3].code === "bad_input" && /daily/.test(p1[3].message), p1);
-  const soloHere = await policyOf("ar-solo", byApp("agent-record", SPONSOR), { mode: "shared" }), soloOther = await policyOf("ar-solo", byApp("ar-app", SPONSOR), { mode: "shared" });
-  chk("P2 앱을 정하지 않은 에이전트는 기본 「에이전트」 앱만 부른다 · 다른 앱은 받지 않는다", soloHere.ok === true && soloOther.ok === false && soloOther.code === "not_allowed", { soloHere: soloHere.ok, soloOther });
+  const listed = await policyOf("ar-m1", byApp("ar-app", SPONSOR), { mode: "shared" }), soloAny = [await policyOf("ar-solo", byApp("ar-app", SPONSOR), { mode: "shared" }), await policyOf("ar-solo", byApp("agent-record", SPONSOR), { mode: "shared" })];
+  chk("P2 책임자가 넣은 앱만 부른다 — 앱을 정하지 않은 에이전트는 책임자의 부탁이어도 앱에서 부를 수 없다", listed.ok === true && soloAny.every((x) => x.ok === false && x.code === "not_allowed" && /부를 수 있는 앱이 아닙니다/.test(x.message)), { listed: listed.ok || listed, soloAny });
   const f1 = await record.call("feedback_add", { surface: "web", member: SPONSOR }, { agent: "ar-solo", body_md: "보고를 짧게" });
   const f2 = await record.call("feedback_add", { surface: "web", member: OTHER }, { agent: "ar-solo", body_md: "숫자에 단위를" });
   const fOld = await record.call("feedback_add", { surface: "web", member: OTHER }, { agent: "ar-solo", body_md: "이미 전한 말" });

@@ -300,7 +300,7 @@ try {
   //  S1b — 봇을 정하지 않은 경로: 누가 쓴 글인지 모른다. 그 봇의 이름으로 넘기고, 셸은 켜지지 않는다.
   const loose = { seq: 2, agent_key: "ab-main", match: { on: "message", from_bot: true }, routine: null, external: false, enabled: true }, nB = (await runRows()).length;
   const s1b = await fwd(loose, { kind: "bot", external_id: "B0ANYBOT1", type: null }, { ...sig("70.3"), sender: "B0ANYBOT1", text: "아무 봇의 글" }, false), cB = await launched((await runRows())[nB]?.id);
-  chk("S1b 봇을 정하지 않은 경로의 봇 글 — 맡긴 쪽 = 그 봇 · 경로를 만든 사람의 업무로 본다 · 컴퓨터는 켜지지 않는다", /^forwarded:/.test(s1b ?? "") && cB?.requester.actor.externalId === "B0ANYBOT1" && cB.requester.actor.standing === "unknown" && cB.requester.createdBy === OWNER && (!cB.job || cB.mcp_only === true), { s1b, cB });
+  chk("S1b 봇을 정하지 않은 경로의 봇 글 — 맡긴 쪽 = 그 봇 · 경로를 만든 사람의 업무로 본다 · 컴퓨터는 켜지지 않는다", /^forwarded:/.test(s1b ?? "") && cB?.requester.actor.externalId === "B0ANYBOT1" && cB.requester.actor.standing === "unknown" && cB.requester.createdBy === OWNER && !!cB.job && cB.mcp_only === true, { s1b, cB });
   await finish((await runRows())[nB].id, "네");
   //  S4 — 옛 판이 맞춘 정기 행(빈 cron 을 10분 간격으로)이 남아도 돌리지 않고 끈다
   await sql(`INSERT INTO org_cron(id, label, action, params, interval_sec, cron_expr, enabled, note, created_by, updated_by, last_run_at)
