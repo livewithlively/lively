@@ -1,0 +1,240 @@
+import XCTest
+
+/// 아이폰 공유 창(#6565)을 시뮬레이터에서 사람처럼 눌러 본다 — 사진 앱 · 사파리의 공유 시트 → «Lively» → 작은 홈 → 보내기.
+///
+///  앱(io.lvly.app)은 따로 깔아 둔다(.github/workflows/mobile-share-e2e.yml). 이 시험은 앱의 소스를 모른다 — 화면에 보이는 것만 누른다.
+///  화면 사진은 SHOT_DIR 에 PNG 로 남긴다(시뮬레이터의 시험 프로세스는 맥의 폴더에 쓸 수 있다).
+///  ⚠ 공개 저장소라 산출물을 누구나 볼 수 있다. 로그인 칸은 찍지 않고, 화면 구조를 적을 때 이메일은 가린다. xcresult 는 올리지 않는다(친 글자가 남는다).
+final class ShareFlowTests: XCTestCase {
+    private let app = XCUIApplication(bundleIdentifier: "io.lvly.app")
+    private let photos = XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow")
+    private let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private var current: XCUIApplication?
+    private var quiet = false   // 로그인 칸이 떠 있는 동안 — 실패해도 찍지 않는다
+
+    private func env(_ k: String) -> String { ProcessInfo.processInfo.environment[k] ?? "" }
+
+    override func setUp() { continueAfterFailure = false }
+
+    override func tearDown() {
+        guard let run = testRun, !run.hasSucceeded, !run.hasBeenSkipped else { return }
+        let who = name.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.last ?? "test"
+        if !quiet { shot("fail-\(who)") }
+        if let c = current { dump("fail-\(who)", c) }
+    }
+
+    // ── 남기기 ────────────────────────────────────────────────────────────────
+
+    private func shot(_ name: String) {
+        guard !env("SHOT_DIR").isEmpty else { return }
+        let url = URL(fileURLWithPath: env("SHOT_DIR")).appendingPathComponent(name + ".png")
+        do { try XCUIScreen.main.screenshot().pngRepresentation.write(to: url) } catch { XCTFail("화면 사진을 못 남겼다: \(error)") }
+    }
+
+    private func dump(_ name: String, _ a: XCUIApplication) {
+        guard !env("SHOT_DIR").isEmpty else { return }
+        var s = a.debugDescription
+        if !env("QA_EMAIL").isEmpty { s = s.replacingOccurrences(of: env("QA_EMAIL"), with: "<email>") }
+        if !env("QA_PASSWORD").isEmpty { s = s.replacingOccurrences(of: env("QA_PASSWORD"), with: "<password>") }
+        try? s.write(to: URL(fileURLWithPath: env("SHOT_DIR")).appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8)
+    }
+
+    // ── 누르기 ────────────────────────────────────────────────────────────────
+
+    /// 이 가운데 지금 누를 수 있는 단추 — 한국어 · 영어 시뮬레이터 모두.
+    private func hittable(_ a: XCUIApplication, _ labels: [String]) -> XCUIElement? {
+        for l in labels {
+            let b = a.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@", l, l)).firstMatch
+            if b.exists && b.isHittable { return b }
+        }
+        return nil
+    }
+
+    private func waitFor(_ seconds: TimeInterval, _ what: String, _ check: () -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if check() { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+        XCTFail("\(Int(seconds))초 안에 보이지 않았다: \(what)")
+    }
+
+    private func pause(_ s: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
+
+    /// 사진 앱에서 가장 최근 사진(시험이 넣은 것)을 열고 공유 시트를 띄운다.
+    private func sharePhoto() {
+        current = photos
+        photos.terminate()
+        photos.launch()
+        let cells = photos.images.matching(NSPredicate(format: "label BEGINSWITH '사진' OR label BEGINSWITH 'Photo' OR label BEGINSWITH '스크린샷' OR identifier == 'PXGGridLayout-Info'"))
+        waitFor(60, "사진 앱의 사진 목록") {
+            //  처음 켠 사진 앱의 안내를 넘긴다.
+            if let b = hittable(photos, ["계속", "Continue", "지금 안 함", "Not Now", "나중에"]) { b.tap(); return false }
+            if let b = hittable(springboard, ["허용 안 함", "Don’t Allow", "Don't Allow"]) { b.tap(); return false }
+            return cells.count > 0
+        }
+        pause(1.5)
+        let all = cells.allElementsBoundByIndex.filter { $0.isHittable }
+        guard let newest = all.max(by: { ($0.frame.midY, $0.frame.midX) < ($1.frame.midY, $1.frame.midX) }) else { XCTFail("누를 사진이 없다"); return }
+        newest.tap()
+        waitFor(20, "사진의 공유 단추") { hittable(photos, ["공유", "Share"]) != nil }
+        hittable(photos, ["공유", "Share"])?.tap()
+    }
+
+    /// 떠 있는 공유 시트에서 «Lively» 를 고른다 — 앱 줄에 없으면 «더 보기» 에서.
+    private func pickLively(_ host: XCUIApplication, sheetShot: String) {
+        let lively = host.cells.matching(NSPredicate(format: "label BEGINSWITH 'Lively'")).firstMatch
+        let anyApp = host.cells.matching(NSPredicate(format: "label IN %@", ["메시지", "Messages", "미리 알림", "Reminders", "메일", "Mail", "더 보기", "More", "메모", "Notes"])).firstMatch
+        waitFor(30, "공유 시트의 앱 줄") { lively.exists || anyApp.exists }
+        pause(1)
+        for _ in 0..<6 where !(lively.exists && lively.isHittable) {
+            let y = (lively.exists ? lively : anyApp).frame.midY
+            let w = host.frame.width
+            let from = host.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.85, dy: y))
+            from.press(forDuration: 0.05, thenDragTo: host.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.25, dy: y)))
+            pause(0.8)
+        }
+        if !(lively.exists && lively.isHittable) {
+            let more = host.cells.matching(NSPredicate(format: "label IN %@", ["더 보기", "More"])).firstMatch
+            if more.exists { more.tap(); pause(1.5) }
+        }
+        shot(sheetShot)
+        dump(sheetShot, host)
+        XCTAssertTrue(lively.exists && lively.isHittable, "공유 시트에 «Lively» 가 없다")
+        lively.tap()
+    }
+
+    private func text(_ host: XCUIApplication, contains s: String) -> XCUIElement {
+        host.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
+    }
+
+    // ── 1. 로그인한 적이 없는 휴대폰 ───────────────────────────────────────────
+
+    func test1_signedOutSheetSaysOpenTheApp() {
+        sharePhoto()
+        pickLively(photos, sheetShot: "e0-share-sheet")
+        let msg = text(photos, contains: "라이블리 앱에서 먼저 로그인해 주세요")
+        waitFor(30, "로그인 안내") { msg.exists }
+        shot("e1-signed-out")
+        dump("e1-signed-out", photos)
+        let close = photos.buttons["닫기"].firstMatch
+        XCTAssertTrue(close.exists)
+        close.tap()
+        waitFor(10, "공유 창이 닫힘") { !msg.exists }
+        shot("e2-closed")
+    }
+
+    // ── 2. 앱에서 로그인 ──────────────────────────────────────────────────────
+
+    func test2_signInToTheApp() throws {
+        try XCTSkipIf(env("QA_EMAIL").isEmpty || env("QA_PASSWORD").isEmpty, "시험 계정이 없다")
+        current = app
+        app.launch()
+        let start = app.buttons["라이블리에 로그인"].firstMatch
+        waitFor(60, "앱 시작 화면") { start.exists && start.isHittable }
+        shot("a0-app-start")
+        quiet = true
+        start.tap()
+        let email = app.textFields.firstMatch
+        waitFor(60, "로그인 화면의 이메일 칸") { email.exists }
+        pause(1.5)
+        if !focused(email) { email.tap(); pause(1) }
+        email.typeText(env("QA_EMAIL"))
+        let pw = app.secureTextFields.firstMatch
+        //  키보드 위 띠가 비밀번호 칸을 가려 눌러도 초점이 안 갈 수 있다 — 차례로: 칸 누르기 · 띠의 ∨(다음 칸) · 엔터(빈 칸으로 초점이 간다).
+        if pw.isHittable { pw.tap(); pause(0.8) }
+        if !focused(pw) { app.coordinate(withNormalizedOffset: CGVector(dx: 94.0 / 402.0, dy: 505.0 / 874.0)).tap(); pause(0.8) }
+        if !focused(pw) { email.typeText("\n"); pause(0.8) }
+        XCTAssertTrue(focused(pw), "비밀번호 칸에 초점이 가지 않는다")
+        pw.typeText(env("QA_PASSWORD") + "\n")
+        //  로그인 → (이 계정으로 계속) → 앱으로 돌아와 워크스페이스. 처음 방문의 안내와 알림 허용을 넘긴다.
+        let apps = app.buttons["모든 앱"].firstMatch
+        waitFor(150, "워크스페이스 홈") {
+            if let b = hittable(springboard, ["허용", "Allow", "열기", "Open", "나중에", "지금 안 함", "Not Now"]) { b.tap(); return false }
+            if let b = hittable(app, ["지금 안 함", "Not Now", "계속", "나중에 할게요", "끝내기", "닫기", "브라우저에서 사용"]) { b.tap(); return false }
+            return apps.exists && apps.isHittable
+        }
+        quiet = false
+        pause(4)
+        if let b = hittable(springboard, ["허용", "Allow"]) { b.tap(); pause(1) }
+        shot("a1-app-home")
+        dump("a1-app-home", app)
+        //  앱을 떠날 때 공유 창 몫을 다시 옮긴다.
+        XCUIDevice.shared.press(.home)
+        pause(3)
+    }
+
+    private func focused(_ e: XCUIElement) -> Bool { e.exists && (e.value(forKey: "hasKeyboardFocus") as? Bool ?? false) }
+
+    // ── 3. 사진 → 작은 홈 → 보내기 ─────────────────────────────────────────────
+
+    func test3_photoToMiniHomeAndSend() throws {
+        try XCTSkipIf(env("QA_EMAIL").isEmpty, "시험 계정이 없다")
+        sharePhoto()
+        pickLively(photos, sheetShot: "b1-share-sheet")
+        let title = text(photos, contains: "라이블리에 보내기")
+        waitFor(60, "작은 홈의 제목") { title.exists }
+        shot("b2-mini-home")
+        dump("b2-mini-home", photos)
+        let send = photos.buttons["보내기"].firstMatch
+        XCTAssertTrue(send.exists, "보내기 단추")
+        XCTAssertTrue(photos.buttons["취소"].firstMatch.exists, "취소 단추")
+        let uploading = photos.staticTexts.matching(NSPredicate(format: "label MATCHES %@", ".* · [0-9]+%")).firstMatch
+        pause(1)
+        waitFor(60, "올리기가 끝남") { !uploading.exists }
+        shot("b3-uploaded")
+        let input = photos.textViews.firstMatch
+        XCTAssertTrue(input.exists, "글 칸")
+        input.tap()
+        input.typeText("공유 시험: 이 사진 설명해 줘")
+        pause(1)
+        shot("b4-typed")
+        dump("b4-typed", photos)
+        send.tap()
+        let done = text(photos, contains: "보냈어요")
+        var noticed = false
+        waitFor(90, "보냈어요") {
+            //  내 컴퓨터가 없는 계정에는 보내기 직전 «중앙 컴퓨터에서 열려요» 안내가 뜬다.
+            if !noticed, let b = hittable(photos, ["중앙 컴퓨터로 시작"]) { shot("b5-central-notice"); noticed = true; b.tap(); return false }
+            return done.exists
+        }
+        shot("b6-sent")
+        waitFor(15, "공유 창이 닫힘") { !done.exists && !title.exists }
+        shot("b7-closed")
+        //  세션이 정말 생겼나 — 앱에서 본다.
+        current = app
+        app.activate()
+        pause(6)
+        shot("b8-app-after")
+        dump("b8-app-after", app)
+        XCTAssertTrue(text(app, contains: "공유 시험").waitForExistence(timeout: 40) || app.links.matching(NSPredicate(format: "label CONTAINS '공유 시험'")).firstMatch.exists, "앱 홈의 최근 세션에 보낸 것이 없다")
+        shot("b9-app-session-listed")
+    }
+
+    // ── 4. 사파리 주소 → 글 칸 ─────────────────────────────────────────────────
+
+    func test4_safariLinkFillsTheText() throws {
+        try XCTSkipIf(env("QA_EMAIL").isEmpty, "시험 계정이 없다")
+        current = safari
+        safari.launch()
+        pause(3)
+        waitFor(40, "사파리의 공유 단추") {
+            if let b = hittable(safari, ["계속", "Continue", "닫기", "Close"]) { b.tap(); return false }
+            return hittable(safari, ["공유", "Share", "ShareButton"]) != nil || hittable(safari, ["더 보기", "More", "MoreMenuButton"]) != nil
+        }
+        if hittable(safari, ["공유", "Share", "ShareButton"]) == nil { hittable(safari, ["더 보기", "More", "MoreMenuButton"])?.tap(); pause(1) }
+        hittable(safari, ["공유", "Share", "ShareButton"])?.tap()
+        pickLively(safari, sheetShot: "c0-share-sheet")
+        let title = text(safari, contains: "라이블리에 보내기")
+        waitFor(60, "작은 홈의 제목") { title.exists }
+        pause(1.5)
+        shot("c1-link")
+        dump("c1-link", safari)
+        let input = safari.textViews.firstMatch
+        XCTAssertTrue(((input.value as? String) ?? "").contains("example.com"), "글 칸에 주소가 없다: \(input.value ?? "")")
+        safari.buttons["취소"].firstMatch.tap()
+        waitFor(10, "공유 창이 닫힘") { !title.exists }
+        shot("c2-cancelled")
+    }
+}

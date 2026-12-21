@@ -1,0 +1,26 @@
+# 공유 창 화면 시험의 Xcode 프로젝트 정의(XcodeGen) — 앱 프로젝트(ios/App)와 따로 둔다. 앱 판에 시험 타깃이 섞이지 않게.
+#  만들기: cd mobile/e2e/ios-share && xcodegen generate  (산출 ShareE2E.xcodeproj 는 커밋하지 않는다)
+name: ShareE2E
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  ShareE2E:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - ShareFlowTests.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.lvly.share-e2e
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  ShareE2E:
+    build:
+      targets:
+        ShareE2E: [test]
+    test:
+      targets:
+        - ShareE2E
