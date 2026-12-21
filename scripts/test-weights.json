@@ -87,6 +87,7 @@
  "scripts/app-sdk-bridge.test.mjs": 4,
  "scripts/app-side-foot-phone.test.mjs": 27,
  "scripts/app-ui-focus-runtime.test.mjs": 17,
+ "scripts/app-ui-overlay-chrome-runtime.test.mjs": 25,
  "scripts/bg-upload-runtime.test.mjs": 10,
  "scripts/browser-host-pure.test.mjs": 3,
  "scripts/builder-app-spec.test.mjs": 4,
