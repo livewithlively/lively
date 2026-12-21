@@ -167,9 +167,10 @@ export interface OutboundPayloads {
   /** text 는 사람에게 보여도 되는 문장만 싣는다. 도구 출력 · 내부 추론은 싣지 않는다. */
   progress: { stage: ProgressStage; text: string };
   /**
-   * 답의 일부. 볼 사람을 적는 칸이 없으므로 대화의 자리에 그대로 보여도 되는 실행에서만 낸다 — 좁은 답의 앞부분이 끝나기 전에 보이지 않게(첫 판의 B 는 내지 않는다).
-   *  offset = 답 전체에서 이 조각이 시작하는 글자 자리. 빈 자리가 생기면 completed.text 로 채운다. */
-  text_delta: { offset: number; text: string };
+   * 답의 일부. 볼 사람을 적는 칸이 없으므로 대화의 자리에 그대로 보여도 되는 실행에서만 낸다 — 좁은 답의 앞부분이 끝나기 전에 보이지 않게.
+   *  offset = 답 전체에서 이 조각이 시작하는 글자 자리. 빈 자리가 생기면 completed.text 로 채운다.
+   *  part = 몇 번째 답의 조각인가(0부터 · 첫 답이면 싣지 않는다). 둘째 답부터의 첫 조각은 빈 줄(\n\n)로 시작한다 — 조각을 모두 이으면 completed.text 다. */
+  text_delta: { offset: number; text: string; part?: number };
   choice_required: {
     waitId: string; question: string; options: ChoiceOption[]; multiple: boolean; allowText: boolean;
     /** 답할 수 있는 사람(system + externalId 로 맞춘다). 보통 요청자 한 사람이다. B 도 받을 때 다시 본다. */
@@ -186,10 +187,10 @@ export interface OutboundPayloads {
     delivery: "thread" | "private";
   };
   /**
-   * text 는 언제나 답 전체다. visibleTo 는 이 답을 볼 수 있는 범위다 — 보통 대화의 자리와 같고, 개인 자료를 읽은 실행이면 더 좁다.
+   * text 는 언제나 답 전체다. answers 는 답이 둘 이상일 때 그것을 차례대로 나눈 것이다(도는 중에 말을 보태면 답이 하나 더 생긴다 · 빈 줄로 이으면 text). visibleTo 는 이 답을 볼 수 있는 범위다 — 보통 대화의 자리와 같고, 개인 자료를 읽은 실행이면 더 좁다.
    *  대화의 자리보다 좁으면 그 사람에게만 보내고, 원래 자리에는 «본인에게 보냈다» 까지만 보인다.
    */
-  completed: { text: string; files: AttachmentRef[]; visibleTo: Audience };
+  completed: { text: string; answers?: string[]; files: AttachmentRef[]; visibleTo: Audience };
   failed: { code: string; message: string; retryable: boolean };
   cancelled: { by: "requester" | "manager" | "system"; message: string };
 }

@@ -3,7 +3,7 @@
 //
 // 왜 이 계층인가: 한 번만 받기 · 차례 · 끝은 한 번 · 띄우기는 하나 — 이 약속은 전부 행 잠금과 유니크 제약이 지킨다. 가짜 저장소로는 재지 못한다.
 //  신원(A) · 메신저(C) · 실행기는 공용 예시(examples.ts)의 모의다. 타이머는 돌리지 않고 모아 두었다가 시험이 직접 돌린다(프로세스가 죽은 것도 «모아 둔 것을 버린다» 로 만든다).
-//  엣지 표: R 받기 · F 추가 지시 · Q 선택 · A 승인 · X 중단 · S 띄우기와 이어 가기 · D 내보내기 · K 재시작 복구 · E 비었을 때.
+//  엣지 표: R 받기 · F 추가 지시 · Q 선택 · A 승인 · X 중단 · S 띄우기와 이어 가기 · D 내보내기 · P 부분 답과 답 나누기 · K 재시작 복구 · E 비었을 때.
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -51,7 +51,9 @@ function world(share = null) {
   w.say = (text, o = {}) => w.send("message", { text }, o);
   w.ref = (runId) => w.exec.of(runId).at(-1)?.ref;
   w.end = async (runId, outcome) => { const ref = w.ref(runId); w.exec.end(ref, outcome); await w.rt.segmentEnded(ref); await w.drain(); };
-  w.done = (runId, text) => w.end(runId, { status: "done", text });
+  w.done = (runId, text, answers) => w.end(runId, { status: "done", text, ...(answers ? { answers } : {}) });
+  w.draft = async (runId, draft) => { await w.rt.segmentTick(w.ref(runId), { draft }); await w.drain(); };
+  w.deltas = (runId) => w.messenger.sent.filter((s) => s.event.runId === runId && s.event.kind === "text_delta").map((s) => s.event.payload);
   w.kinds = (runId) => w.messenger.kinds(runId);
   w.last = (runId) => w.messenger.sent.filter((s) => s.event.runId === runId).at(-1)?.event;
   w.run = async (runId) => (await rows(`SELECT * FROM org_agent_run WHERE id=$1`, [Number(runId.slice(1))]))[0];
@@ -60,6 +62,8 @@ function world(share = null) {
 }
 const ASK = { question: "어느 쪽으로 할까요?", options: [{ id: "a", label: "가안" }, { id: "b", label: "나안" }], multiple: false, allowText: false };
 const approval = (id, over = {}) => ({ approvalId: id, title: "매출 표 읽기", reason: "합계를 내려고", resource: "db:sales", audienceText: "이 스레드", choices: ["once", "deny"], approvers: [U1], expiresAt: new Date(Date.now() + 3600_000).toISOString(), delivery: "thread", ...over });
+/** 조각들을 자리대로 잇는다 — 겹치거나 비면 null. */
+const joined = (d) => d.reduce((t, x) => (t !== null && x.offset === t.length ? t + x.text : null), "");
 const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
 
 /** 실행을 하나 띄운 채로 돌려준다. */
@@ -325,6 +329,54 @@ const T = {
   async "D7 받는 쪽이 놓친 사건을 번호 뒤부터 다시 준다"() { const { w, id } = await running(); await w.done(id, "답"); const all = await w.rt.eventsSince(id, 0); const tail = await w.rt.eventsSince(id, all.at(-2).seq); const none = await w.rt.eventsSince("r999999999", 0); return [all.at(-1).kind === "completed" && tail.length === 1 && tail[0].kind === "completed" && none.length === 0 && all[0].payload.sourceEventId, { n: all.length }]; },
   async "D8 두 프로세스가 함께 내보내도 한 번씩만"() { const { w, id, conv } = await running(); const v = world(w); w.exec.end(w.ref(id), { status: "done", text: "답" }); await w.rt.segmentEnded(w.ref(id)); w.quick.length = 0; await Promise.all([w.rt.flush(conv), v.rt.flush(conv), w.rt.flush(conv)]); return [w.kinds(id).filter((k) => k === "completed").length === 1, w.kinds(id)]; },
   async "D9 진행 문구는 자주 바꾸지 않고, 도구 이름을 싣지 않는다"() { const { w, id } = await running(); w.now = Date.now(); const ref = w.ref(id); const before = w.messenger.sent.length; await w.rt.segmentTick(ref, { doing: "지식을 찾아보고 있어요" }); await w.rt.segmentTick(ref, { doing: "다른 일을 하고 있어요" }); await w.drain(); w.now += 9000; await w.rt.segmentTick(ref, { doing: "다른 일을 하고 있어요" }); await w.drain(); const t = w.messenger.sent.slice(before).map((s) => s.event.payload.text); return [J(t) === J(["지식을 찾아보고 있어요", "다른 일을 하고 있어요"]), t]; },
+
+  // ── P 부분 답 · 답 나누기 ──
+  async "P1 자라는 답을 겹침도 빈틈도 없이 이어 낸다 — 두 칸짜리 글자(이모지)가 있어도"() {
+    const { w, id } = await running(), whole = "회의록 세 건을 읽었습니다 🎉 요지는 이렇습니다. 첫째, 일정이 밀렸습니다."; for (const n of [14, 20, 20, 31]) await w.draft(id, [whole.slice(0, n)]); await w.done(id, whole, [whole]);
+    const d = w.deltas(id); return [d.length === 3 && joined(d) === whole.slice(0, 31) && w.last(id).payload.text === whole && w.last(id).payload.answers === undefined, { d, last: w.last(id) }];
+  },
+  async "P2 늦게 온 짧은 조각 · 같은 조각은 새 사건을 만들지 않는다 — 두 프로세스가 함께 받아도 한 번"() {
+    const { w, id } = await running(), v = world(w); await w.draft(id, ["하나 둘 셋"]); await w.draft(id, ["하나"]); await Promise.all([w.draft(id, ["하나 둘 셋 넷 다섯"]), v.draft(id, ["하나 둘 셋 넷 다섯"])]); await w.drain(); await v.drain();
+    const n = (await rows(`SELECT payload FROM org_agent_event WHERE run_id=$1 AND kind='text_delta' ORDER BY seq`, [Number(id.slice(1))])).map((r) => r.payload); return [n.length === 2 && joined(n) === "하나 둘 셋 넷 다섯", n];
+  },
+  async "P3 답이 둘이면 둘째 조각은 part 1 이고 빈 줄로 시작한다 — 이으면 전문이고 answers 는 둘"() {
+    const { w, id } = await running(); await w.draft(id, ["첫 답"]); await w.draft(id, ["첫 답입니다.", "둘째"]); await w.done(id, "첫 답입니다.\n\n둘째 답입니다.", ["첫 답입니다.", "둘째 답입니다."]); const d = w.deltas(id), e = w.last(id).payload;
+    return [J(d.map((x) => [x.part ?? 0, x.text])) === J([[0, "첫 답"], [0, "입니다."], [1, "\n\n둘째"]]) && e.text.startsWith(joined(d)) && J(e.answers) === J(["첫 답입니다.", "둘째 답입니다."]), { d, e }];
+  },
+  async "P4 볼 사람이 좁거나 정책을 못 읽으면 부분 답을 내지 않는다 — 끝난 답은 그대로 간다"() {
+    const out = []; for (const how of ["narrow", "refuse", "throw"]) { const { w, id } = await running(), real = w.policy.resolvePolicy.bind(w.policy); w.policy.resolvePolicy = async (i) => { if (how === "throw") throw new Error("잠깐 막힘"); if (how === "refuse") return { ok: false, code: "policy_denied", message: "거둠" }; const p = await real(i); p.policy.output = D1; return p; };
+      await w.draft(id, ["개인 자료로 쓴 답의 앞머리"]); w.policy.resolvePolicy = real; const early = w.deltas(id).length; await w.done(id, "답", ["답"]); out.push(early === 0 && w.last(id).kind === "completed"); }
+    return [out.every(Boolean), out];
+  },
+  async "P5 사람에게 물은 것이 열려 있으면 그 턴의 글을 내지 않는다 · 끝난 실행 · 멈추는 중인 실행에도"() {
+    const { w, id } = await running(); await w.rt.askChoice(id, ASK); await w.draft(id, ["답을 기다립니다"]); const a = w.deltas(id).length;
+    const b = await running(); await b.w.send("cancel", {}); await b.w.draft(b.id, ["늦은 글"]); const c = await running(), ref = c.w.ref(c.id); await c.w.done(c.id, "끝", ["끝"]); await c.w.rt.segmentTick(ref, { draft: ["끝난 뒤의 글"] }); await c.w.drain();
+    return [a === 0 && b.w.deltas(b.id).length === 0 && c.w.deltas(c.id).length === 0, { a, b: b.w.kinds(b.id), c: c.w.kinds(c.id) }];
+  },
+  async "P6 허락을 받으면 곧바로 정책을 다시 본다 — 좁아졌으면 거기서 멈춘다"() {
+    const { w, id } = await running(); w.now = Date.now(); await w.draft(id, ["공개된 앞머리"]); const real = w.policy.resolvePolicy.bind(w.policy); let asked = 0; w.policy.resolvePolicy = async (i) => { asked++; const p = await real(i); p.policy.output = D1; return p; };
+    await w.draft(id, ["공개된 앞머리 더"]); const cached = asked === 0 && w.deltas(id).length === 2; const a = approval(`ap-p6-${w.inst}`); await w.rt.askApproval(id, a); await w.rt.approvalDecided(a.approvalId, "once"); await w.drain();
+    await w.draft(id, ["공개된 앞머리 더 개인 자료 888"]); return [cached && asked === 1 && w.deltas(id).length === 2 && !J(w.deltas(id)).includes("888"), { cached, asked, d: w.deltas(id) }];
+  },
+  async "P6b 허락이 없어도 십 초가 지나면 다시 본다"() {
+    const { w, id } = await running(); w.now = Date.now(); let asked = 0; const real = w.policy.resolvePolicy.bind(w.policy); w.policy.resolvePolicy = async (i) => { asked++; return real(i); };
+    await w.draft(id, ["하나"]); w.now += 9_999; await w.draft(id, ["하나 둘"]); const a = asked; w.now += 1; await w.draft(id, ["하나 둘 셋"]); return [a === 1 && asked === 2 && w.deltas(id).length === 3, { a, asked }];
+  },
+  async "P7 게이트웨이가 바뀌어도 적힌 데서 이어 낸다"() { const { w, id } = await running(); await w.draft(id, ["앞부분"]); const v = world(w); await v.draft(id, ["앞부분 뒷부분"]); const d = w.deltas(id); return [d.length === 2 && joined(d) === "앞부분 뒷부분", d]; },
+  async "P8 앞에 낸 글과 어긋나면 더 내지 않고, 끝난 전문이 고친다"() { const { w, id } = await running(); await w.draft(id, ["이렇게 시작한 글"]); await w.draft(id, ["전혀 다른 긴 글이 왔습니다"]); await w.done(id, "전혀 다른 긴 글이 왔습니다.", ["전혀 다른 긴 글이 왔습니다."]); return [w.deltas(id).length === 1 && w.last(id).payload.text === "전혀 다른 긴 글이 왔습니다.", w.deltas(id)]; },
+  async "P9 물음이 열렸던 턴의 글은 답에 들어가지 않는다 — 거절이 곧바로 와서 같은 판이 이어 가도"() {
+    const { w, id } = await running(); const a = approval(`ap-p9-${w.inst}`); await w.rt.askApproval(id, a); await w.rt.approvalDecided(a.approvalId, "deny"); await w.drain(); const t = await w.rt.segmentTick(w.ref(id), {}); await w.rt.segmentTick(w.ref(id), { read: t.inputs.map((x) => x.id) });
+    await w.done(id, "거절되어 멈춥니다.", ["거절되어 멈춥니다."]); return [w.last(id).payload.text === "거절되어 멈춥니다." && w.last(id).payload.answers === undefined, w.last(id)];
+  },
+  async "P10 구간이 나뉘어도 앞 구간의 답이 먼저다 — 물음이 열린 채 끝난 구간은 이미 보인 글만 남긴다"() {
+    const { w, id } = await running(); await w.draft(id, ["먼저 보인 긴 설명"]); const { waitId } = await w.rt.askChoice(id, ASK); await w.done(id, "기다립니다", ["먼저 보인 긴 설명"]); await w.send("choice", { waitId, optionIds: ["a"] });
+    await w.draft(id, ["가안으로"]); await w.done(id, "가안으로 했습니다.", ["가안으로 했습니다."]); const d = w.deltas(id), e = w.last(id).payload;
+    return [J(e.answers) === J(["먼저 보인 긴 설명", "가안으로 했습니다."]) && e.text.startsWith(joined(d)) && d.at(-1).part === 1, { d, e }];
+  },
+  async "P11 답을 나눠 주지 않던 판이 끝낸 구간이 섞이면 이어 붙여 둔 글로 대신한다"() {
+    const { w, id } = await running(); await w.send("followup", { text: "작년 것도" }); await w.done(id, "올해 합계 10"); await w.done(id, "작년 합계 7", ["작년 합계 7"]); const e = w.last(id).payload; return [J(e.answers) === J(["올해 합계 10", "작년 합계 7"]) && e.text === "올해 합계 10\n\n작년 합계 7", e];
+  },
+  async "P12 답이 비었는데 글이 있으면 그 글을 답으로 한다"() { const { w, id } = await running(); await w.done(id, "남긴 글", []); const e = w.last(id).payload; return [e.text === "남긴 글" && e.answers === undefined, e]; },
 
   // ── K 재시작 복구 ──
   async "K1 받고 곧바로 죽어도 정비가 띄운다"() { const w = world(); const r = await w.say("해 줘", { hold: true }); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.exec.of(r.runId).length === 1 && w.kinds(r.runId)[0] === "accepted", w.kinds(r.runId)]; },

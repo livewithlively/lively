@@ -68,8 +68,8 @@ export async function conversationProxyEnv(segmentId: number, at: { gateway: str
   return proxyEnv(t.token, at);
 }
 
-export async function tickConversation(jobId: number, t: { read: number[]; tool: string | null; take: boolean }, rt: Pick<Runtime, "segmentTick">): Promise<Array<{ id: number; text: string }>> {
-  return (await rt.segmentTick(String(jobId), { read: t.read, doing: t.tool ? doingText(t.tool) : null, take: t.take })).inputs;
+export async function tickConversation(jobId: number, t: { read: number[]; tool: string | null; take: boolean; draft?: string[] }, rt: Pick<Runtime, "segmentTick">): Promise<Array<{ id: number; text: string }>> {
+  return (await rt.segmentTick(String(jobId), { read: t.read, doing: t.tool ? doingText(t.tool) : null, take: t.take, draft: t.draft })).inputs;
 }
 
 /** 판의 마지막 보고를 받았다 — 에이전트 작업이면 계정의 막힘을 적고(지우고), 대화 실행이면 곧바로 답을 내보낸다. */

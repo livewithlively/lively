@@ -94,6 +94,11 @@ export interface RunnerJob {
    *  실측(2026-12-21, claude 2.1.353): 도구를 부르는 사이 넣은 말은 그 턴 안에서 읽고, 답을 쓰는 사이 넣은 말은 다음 턴이 된다. 읽을 때 같은 uuid 로 되비춘다(isReplay).
    */
   live?: boolean;
+  /**
+   * #6667 부분 답(live 만) — 하네스가 쓰는 글을 박동에 싣는다(draft: 끝난 답들 + 지금 쓰는 답). min 자가 쌓인 뒤부터 max 자까지, gapMs 마다. asks = 사람에게 묻는 도구 → 그 답에서 «열렸다» 를
+   *  읽는 정규식(plan.ts ASK_MARKS). 없으면(옛 게이트웨이) 부분 답을 싣지 않고, 턴의 글은 모두 답이다.
+   */
+  draft?: { min: number; max: number; gapMs: number; asks: Record<string, string> };
   tailMax: number;
   resultMax: number;
   stderrMax: number;
@@ -292,9 +297,13 @@ const onLine = (line) => {
   if (!line.trim()) return;
   events++;
   let ev; try { ev = JSON.parse(line); } catch (e) { pushTail(line); return; }
+  if (ev && ev.type === "stream_event") { if (!ev.parent_tool_use_id) onPartial(ev.event); return; }
   if (ev && ev.type === "system" && ev.subtype === "init") { if (typeof ev.session_id === "string") conv = ev.session_id; if (typeof ev.model === "string") model = ev.model; }
   if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; if (LIVE) onTurnEnd(ev); }
-  if (LIVE && ev && ev.type === "user" && ev.isReplay === true && said.has(ev.uuid)) { readIds.push(said.get(ev.uuid)); said.delete(ev.uuid); }
+  if (LIVE && ev && ev.type === "user" && ev.isReplay === true && said.has(ev.uuid)) {
+    readIds.push(said.get(ev.uuid)); said.delete(ev.uuid);
+    if (between) { between = false; if (D && answers.length && !beating) beat(1); }
+  }
   if (ev && ev.type === "assistant" && ev.message && Array.isArray(ev.message.content)) {
     for (const c of ev.message.content) {
       if (c && c.type === "text" && c.text) pushTail(c.text);
@@ -302,7 +311,7 @@ const onLine = (line) => {
     }
   }
   if (ev && ev.type === "user" && ev.message && Array.isArray(ev.message.content)) {
-    for (const c of ev.message.content) if (c && c.type === "tool_result") onToolResult(c);
+    for (const c of ev.message.content) if (c && c.type === "tool_result") { onToolResult(c); onAsked(c); }
   }
 };
 let child;
@@ -310,6 +319,34 @@ let child;
 const LIVE = J.live === true;
 const said = new Map(), answers = [];
 let readIds = [], closing = false;
+// #6667 부분 답 — cur = 지금 쓰는 글 · out = 그 글을 싣기 시작했다 · kept = 이 턴에서 이미 실은 앞 글(도구를 부르기 전에 쓴 긴 글) · asked = 이 턴에 물음이 열렸다(끝 글은 답이 아니다).
+const D = LIVE && J.draft ? J.draft : null;
+//  between = 턴이 끝나고 다음 턴이 아직 시작하지 않았다 — 그대로 끝나면 전문이 곧 가므로 그 사이엔 싣지 않는다(같은 답을 두 번 보이지 않게). 다음 턴이 시작하면 끝난 답을 곧바로 싣는다.
+let cur = "", out = false, kept = [], asked = false, between = false, beating = false, beatAt = 0;
+const dropCur = () => { if (out && cur.trim()) kept.push(cur.trim()); cur = ""; out = false; };
+const onPartial = (e) => {
+  if (!D || !e) return;
+  if (e.type === "message_start") { cur = ""; out = false; }
+  // 한 메시지에 글 덩이가 둘이면 하네스는 마지막 것을 답으로 친다 — 앞 덩이는 따로 센다.
+  else if (e.type === "content_block_start" && e.content_block && e.content_block.type === "text") dropCur();
+  else if (e.type === "content_block_delta" && e.delta && e.delta.type === "text_delta" && typeof e.delta.text === "string") {
+    cur += e.delta.text;
+    if (!out && !asked && cur.trim().length >= D.min) out = true;
+    if (out && !beating && Date.now() - beatAt >= D.gapMs) beat(1);
+  } else if (e.type === "message_delta" && e.delta && e.delta.stop_reason === "tool_use") dropCur();
+};
+const onAsked = (c) => {
+  const st = D && c.is_error !== true ? stepById.get(c.tool_use_id) : null, mark = st && D.asks[st.name];
+  if (!mark) return;
+  const text = typeof c.content === "string" ? c.content : Array.isArray(c.content) ? c.content.map((x) => (x && typeof x.text === "string" ? x.text : "")).join("\n") : "";
+  if (new RegExp(mark).test(text)) asked = true;
+};
+// 지금까지의 답 — 끝난 답들과, 싣기 시작한 이 턴의 글. 쓰는 중인 글은 낱말이 끝난 데까지만 싣는다(끝난 답의 앞머리와 같게 앞뒤 빈칸을 뗀다).
+const soFar = () => {
+  const t = cur.trimStart(), now = out ? kept.concat([t.slice(0, Math.max(0, t.search(/\s\S*$/))).trim()]) : kept;
+  const all = answers.concat([now.filter(Boolean).join("\n\n")]).filter(Boolean);
+  return all.join("").length <= D.max ? all : [];
+};
 const say = (text, id) => {
   const u = require("crypto").randomUUID();
   if (id != null) said.set(u, id);
@@ -317,8 +354,10 @@ const say = (text, id) => {
 };
 const endInput = () => { if (!closing) { closing = true; try { child.stdin.end(); } catch (e) {} } };
 const beat = async (tries) => {
-  const read = readIds.slice();
-  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}), tries);
+  const read = readIds.slice(), draft = D && !between ? soFar() : [];
+  beating = true; beatAt = Date.now();
+  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}, draft.length ? { draft } : {}), tries);
+  beating = false;
   if (r && !r.status) readIds = readIds.filter((x) => !read.includes(x));
   if (r && (r.cancel === true || r.gone === true)) kill("canceled");
   else if (LIVE && !closing && r && Array.isArray(r.inputs)) for (const x of r.inputs) say(x.text, x.id);
@@ -326,8 +365,11 @@ const beat = async (tries) => {
 };
 // 한 턴이 끝났다 — 넣은 말이 남았으면 하네스가 곧 그 턴을 돈다. 없으면 곧바로 한 번 더 묻고, 더 넣을 말이 없으면 입력을 닫는다.
 const onTurnEnd = async (ev) => {
+  const quiet = asked, seen = kept;
+  cur = ""; out = false; kept = []; asked = false; between = true;
   if (ev.is_error === true) return endInput();
-  if (typeof ev.result === "string" && ev.result.trim()) answers.push(ev.result.trim());
+  const a = seen.concat(!quiet && typeof ev.result === "string" ? [ev.result.trim()] : []).filter(Boolean).join("\n\n");
+  if (a) answers.push(a);
   if (said.size) return;
   await beat(2);
   if (!said.size) endInput();
@@ -348,6 +390,8 @@ const finish = async (code, signal) => {
   if (buf.trim()) { onLine(buf); buf = ""; }
   const r = last ? {
     text: LIVE && last.is_error !== true && answers.length ? answers.join("\n\n").slice(0, J.resultMax) : typeof last.result === "string" ? last.result.slice(0, J.resultMax) : null,
+    // 답이 아주 길면(text 와 두 벌이 본문 상한을 넘는다) 나눈 것은 싣지 않는다 — 이어 붙인 text 하나로 간다.
+    ...(LIVE && last.is_error !== true && answers.join("").length * 2 <= J.resultMax ? { answers } : {}),
     is_error: last.is_error === true, subtype: typeof last.subtype === "string" ? last.subtype : null,
     num_turns: typeof last.num_turns === "number" ? last.num_turns : null,
     duration_ms: typeof last.duration_ms === "number" ? last.duration_ms : null,
@@ -435,7 +479,7 @@ export function claudeJobArgv(o: { model?: string | null; effort?: string | null
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.resume ? ["--resume", o.resume, "--fork-session"] : []),
-    //  #6667 도는 중에 말을 더 받는 작업(RunnerJob.live) — 입력을 줄마다 읽고, 읽은 말을 되비춘다.
-    ...(o.live ? ["--input-format", "stream-json", "--replay-user-messages"] : []),
+    //  #6667 도는 중에 말을 더 받는 작업(RunnerJob.live) — 입력을 줄마다 읽고, 읽은 말을 되비춘다. 쓰는 글을 쓰는 대로 낸다(부분 답).
+    ...(o.live ? ["--input-format", "stream-json", "--replay-user-messages", "--include-partial-messages"] : []),
   ];
 }

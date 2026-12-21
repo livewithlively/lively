@@ -36,6 +36,7 @@ await t("S3 AI 가 일하는 것 · 모델을 한 번 부른 것 · AI 없는 �
 });
 await t("S4 세션 — 일하는 중 · 사람을 기다림 · 쉼 · AI 가 끝남", () => {
   assert.deepEqual([S({ agentState: "busy" }), S({ agentState: "offline", working: true }), S({ agentState: "waiting" }), S({ agentState: "offline", awaiting: true, working: true }), S()].map((x) => fromSession(x).state), ["running", "running", "waiting", "waiting", "idle"]);
+  assert.deepEqual([fromSession(S({ created: 1797854806 })).started_at, fromSession(S({ created: 0 })).started_at], ["2026-12-21T12:06:46.000Z", null], "세션의 created 는 초다");
   const far = fromSession(S({ agentState: "busy", node: { id: "n-1", name: "집 노트북", online: true } }));
   assert.deepEqual([far.where, far.state, far.can.say], ["집 노트북", "running", true]); assert.match(String(far.can.cancel), /다른 컴퓨터/, "못 멈추는 것을 멈출 수 있다고 하지 않는다"); assert.equal(fromSession(S({ agentState: "busy" })).can.cancel, true);
   const gone = fromSession(S({ agentState: "exited" })); assert.equal(typeof gone.can.say, "string"); assert.equal(fromSession(S()).can.say, true);

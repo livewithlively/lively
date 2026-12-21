@@ -46,7 +46,7 @@ const accessRequest: Capability = {
   description: "도는 에이전트가 부탁받은 일에 꼭 필요한데 지금 권한으로는 안 되는 것 하나를 청한다. 먼저 지금 가진 도구와 권한으로 할 방법을 찾고, 편하거나 빠르다는 이유로는 부르지 않는다. "
     + "capability 는 도구 이름(예 knowledge_get · source_get · project_update_v6) · 'browser'(부탁한 사람의 브라우저) · 'publish'(그 사람의 자료로 만든 답을 이 자리에 보이기). "
     + "resource 는 자료 하나(knowledge:<이름> · source:<번호> · project:<번호>)나 바깥 자리(bridge:<다리>/<채널>) — 도구 자체를 청하면 비운다. 누가 정할지는 서버가 고른다. "
-    + "결과의 effect 가 allow 면 바로 하고, deny 면 다시 묻지 말고 다른 방법을 찾고, approval_required 면 지금까지 된 것과 무엇을 기다리는지를 답으로 남기고 멈춘다(허락되면 이어진다).",
+    + "결과의 effect 가 allow 면 바로 하고, deny 면 다시 묻지 말고 다른 방법을 찾고, approval_required 면 여기서 턴을 마친다 — 사람에게는 승인 글이 이미 갔고, 이 턴에 더 쓴 글은 가지 않는다. 허락이나 거절이 같은 일의 다음 말로 오면 그때 지금까지 된 것까지 담아 답한다.",
   scope: "memory",
   input: {
     capability: z.string().max(80).optional().describe("청하는 도구 이름 · 'browser' · 'publish'"),
@@ -63,7 +63,7 @@ const accessRequest: Capability = {
     const out = await requestAccess(user.run.run, { capability, resource: str(input.resource), reason: str(input.reason), showTo: input.show_to === "requester" ? "requester" : "here" });
     if (out.effect !== "approval_required") return out;
     return { effect: out.effect, approval_id: out.approvalId, asked: out.title, seen_by: out.audienceText, decided_by: out.approvers.map((a) => a.displayName || a.memberId), expires_at: out.expiresAt,
-      note: "사람의 답을 기다린다. 지금까지 된 것과 무엇을 기다리는지를 답으로 남기고 여기서 멈춘다 — 같은 것을 다시 청하지 않는다" };
+      note: "승인 글을 보냈다. 여기서 이 턴을 마친다 — 답은 같은 일의 다음 말로 온다. 이 턴에 더 쓴 글은 사람에게 가지 않으니, 지금까지 된 것은 그때 함께 답한다. 같은 것을 다시 청하지 않는다" };
   },
 };
 
