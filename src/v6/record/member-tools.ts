@@ -35,8 +35,10 @@ export const NOT_BY_DEFAULT: ReadonlySet<string> = new Set([
 export type Asker = { member: string } | "itself" | "outside";
 /** 이메일로만 이어진 구성원도 구성원으로 본다 — 여기서 쓰는 것은 에이전트의 권한이고, 그 사람의 것은 아무것도 빌리지 않는다. */
 export function askerOf(r: Pick<Requester, "actor" | "trigger" | "createdBy">): Asker {
-  //  바깥에서 온 신호는 만든 사람을 알 때만 그 사람이 맡긴 일이다 — 누가 보냈는지 모르는 글이 적는 도구를 열지 않게.
-  if (r.trigger === "schedule" || r.trigger === "event") return r.createdBy ? { member: r.createdBy } : r.trigger === "schedule" ? "itself" : "outside";
+  //  바깥에서 온 신호는 누가 경로를 만들었든 바깥의 글이다 — 만든 사람(createdBy)은 깨워도 된다고 허락한 것이지 그 글을 쓴 것이 아니다.
+  //   그 사람이 맡긴 일로 치면 아무 봇의 글이나 관리자의 도구와 컴퓨터를 연다.
+  if (r.trigger === "event") return "outside";
+  if (r.trigger === "schedule") return r.createdBy ? { member: r.createdBy } : "itself";
   return r.actor.kind === "person" && r.actor.standing === "member" && r.actor.memberId ? { member: r.actor.memberId } : "outside";
 }
 

@@ -45,9 +45,14 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const t5 = await open({ conv: "t5", agent: "closed", requester: work("closed"), audience: place, mode: "autonomous" }), t5b = await open({ conv: "t5b", agent: "closed", requester: work("liv"), audience: place, mode: "autonomous" });
   chk("★ T5 정해 둔 업무는 제 홈에서 컴퓨터를 쓴다 · 다른 에이전트의 이름을 댄 업무에는 켜지 않는다", t5.r.ok && t5.r.policy.setup.builtin && t5.r.policy.setup.home === "own" && (!t5b.r.ok || t5b.r.policy.setup.builtin === false), [t5.r.ok ? t5.r.policy.setup : t5.r, t5b.r.ok ? t5b.r.policy.setup : t5b.r]);
 
-  const bot = { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: null, appId: null };
-  const t7 = await open({ conv: "t7", agent: "closed", requester: bot, mode: "autonomous" }), t7own = await open({ conv: "t7o", agent: "closed", requester: { ...work("closed"), trigger: "event" }, mode: "autonomous" }), same = (r) => JSON.stringify(r.r.policy.tools);
-  chk("★ T7 못 박지 않은 봇의 신호는 컴퓨터 없이 돈다 — 에이전트의 손발은 제 신호와 같다 · 못 박은 봇의 글(에이전트 자신의 일)은 켠다", t7.r.ok && eq([t7.r.policy.setup.builtin, t7.r.policy.setup.home], [false, "fresh"]) && /이 자리에 없다|이 자리에 없고/.test(t7.r.policy.instructions) && t7own.r.ok && t7own.r.policy.setup.builtin && same(t7) === same(t7own), [t7.r.ok ? t7.r.policy.setup : t7.r, t7own.r.ok ? t7own.r.policy.setup : t7own.r]);
+  //  ★ 만든 사람(관리자)을 적어도 그 사람이 맡긴 일이 되지 않는다 — 그렇게 읽던 때에는 아무 봇의 글이나 셸을 켜고 기본 에이전트의 도구를 37개에서 160개로 늘렸다(2026-12-22 실측).
+  const bot = { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: "boss", appId: null }, like = (on) => inW(W1, () => record.call("agent_define", { surface: "web", member: "boss", admin: true }, { key: "liv", like_member: on, reason: "시험", apply: true }));
+  const t7 = await open({ conv: "t7", agent: "closed", requester: bot, mode: "autonomous" }), t7own = await open({ conv: "t7o", agent: "closed", requester: { ...work("closed"), trigger: "event" }, mode: "autonomous" }); await like(true);
+  const t7liv = await open({ conv: "t7l", agent: "liv", requester: bot, mode: "autonomous" }), t7ask = await open({ conv: "t7a", agent: "liv" }); await like(false); const MAKE = "project_create_v6", at = (r) => (r.r.ok ? [r.r.policy.setup.builtin, r.r.policy.setup.home, r.r.policy.tools.includes(MAKE)] : r.r);
+  //  관리자가 아닌 사람이 만든 것으로 적힌 경로 — 강등된 관리자다. 요청할 수 있는 사람이면 살고, 좁혀 둔 에이전트에서는 멈춘다.
+  const by = async (createdBy, agent, conv) => (await open({ conv, agent, requester: { ...bot, createdBy }, mode: "autonomous" })).r.ok, demoted = [await by("u2", "liv", "t7d1"), await by("u2", "closed", "t7d2"), await by("u1", "closed", "t7d3")];
+  chk("T7 강등된 관리자의 경로는 요청할 수 있는 사람의 것일 때만 산다", eq(demoted, [true, false, true]), demoted);
+  chk("★ T7 못 박지 않은 봇의 신호는 컴퓨터도 구성원의 도구도 열지 않는다 — 경로를 만든 관리자를 적어도 같다 · 못 박은 봇의 글(에이전트 자신의 일)은 컴퓨터를 켠다", eq(at(t7), [false, "fresh", false]) && /이 자리에 없고/.test(t7.r.policy.instructions) && eq(at(t7liv), [false, "fresh", false]) && eq(at(t7own), [true, "own", false]) && eq(at(t7ask), [true, "own", true]), [at(t7), at(t7liv), at(t7own), at(t7ask)]);
 
   // ══════════ 설정 — 모델 · 생각 깊이 · 컴퓨터 ══════════
   await sql(W1, `UPDATE agent SET run_setup = NULL WHERE key = 'closed'`);

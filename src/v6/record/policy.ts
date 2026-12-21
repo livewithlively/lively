@@ -55,6 +55,9 @@ async function livePerson(id: string | null): Promise<boolean> {
   return (await import("../../org/tenancy/gate.js")).workspaceAccessAllowed(id);
 }
 
+/** 지금도 이 워크스페이스의 관리자인가. */
+const adminNow = async (id: string): Promise<boolean> => { const m = (await livePerson(id)) ? await getMember(id) : null; return !!m && effectiveScopes(m).includes("admin"); };
+
 /** 이 에이전트에게 이 일을 맡길 수 있나 — 안 되면 요청한 사람에게 보일 까닭. 사람마다 · 앱마다 책임자가 정한 «요청할 수 있는 사람» 을 본다. */
 async function mayAsk(agent: Row, r: Requester): Promise<string | null> {
   const reqs = effectiveRequesters(agent.requesters ?? null, agent.app_id ?? null, AGENT_RECORD_APP_ID);
@@ -66,13 +69,13 @@ async function mayAsk(agent: Row, r: Requester): Promise<string | null> {
     return r.actor.memberId && (await person(r.actor.memberId)) ? null : NOT_YOU;
   }
   if (r.trigger === "schedule" || r.trigger === "event") {
-    //  정해 둔 업무 · 연결된 앱의 신호 — 사람이 누른 것이 아니라 그 업무를 만든 사람이 맡긴 일이다. 만든 사람이 떠났거나 더는 맡길 수 없으면 돌지 않는다.
+    //  정해 둔 업무 · 연결된 앱의 신호 — 사람이 누른 것이 아니라 그 업무 · 그 경로를 만든 사람이 허락한 일이다. 만든 사람이 떠났거나 더는 맡길 수 없으면 돌지 않는다.
+    //   신호에서 만든 사람은 «깨워도 된다» 고 허락했을 뿐이다. 글을 쓴 것은 봇이라 그 사람의 도구도 컴퓨터도 빌려주지 않는다(member-tools.askerOf · run-setup.isOwnWork).
     //   만든 사람이 없는 것은 그 에이전트 자신의 리듬뿐이다(라이블리 안에서 확정된 변경안으로만 생긴다).
+    //   신호의 경로는 관리자만 만든다. 지금도 관리자면, 책임자가 요청할 수 있는 사람을 좁혀 둔 에이전트여도 그 경로는 산다.
+    if (r.trigger === "event" && r.createdBy) return (await person(r.createdBy)) || (await adminNow(r.createdBy)) ? null : "이 경로를 만든 사람이 더는 이 에이전트에게 일을 맡길 수 없습니다. 관리자가 경로를 다시 저장하면 됩니다";
     if (r.createdBy) return (await person(r.createdBy)) ? null : "이 업무를 만든 사람이 더는 이 에이전트에게 일을 맡길 수 없습니다";
-    //  관리자가 만든 봇 글 경로를 지나온 신호는 받는다(kind automation) — 경로를 만든 것이 허락이다. 경로를 지나지 않은 봇의 말은 bot 이고 받지 않는다.
-    //   경로에 못 박은 봇의 글은 에이전트 자신의 일(agent:<key>)로 온다. 못 박지 않은 경로의 글은 그 봇이 맡긴 일이라, 에이전트의 손발로만 하고 컴퓨터는 켜지 않는다(run-setup.isOwnWork).
-    if (r.trigger === "event" && r.actor.kind === "automation") return null;
-    return r.actor.system === "lively" && r.actor.kind !== "person" ? null : "누가 만든 업무인지 확인되지 않았습니다";
+    return r.actor.system === "lively" && r.actor.kind !== "person" ? null : r.trigger === "event" ? "누가 만든 경로인지 확인되지 않았습니다. 관리자가 경로를 다시 저장하면 됩니다" : "누가 만든 업무인지 확인되지 않았습니다";
   }
   if (r.actor.kind !== "person") return "사람이 부탁한 것이 아닙니다";
   if (r.actor.standing === "member") return r.actor.memberId && (await person(r.actor.memberId)) ? null : NOT_YOU;
