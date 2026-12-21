@@ -61,6 +61,8 @@ export const ASKED_APPROVAL = "담당자에게 따로 승인을 요청했어요.
 export const ASKED_YOUR_APPROVAL = "허락이 필요한 일이라 1:1 대화로 여쭤봤어요. 거기서 골라 주시면 이어서 할게요.";
 /** 이미 도는 업무를 사람이 또 깨웠다. */
 export const TASK_BUSY = "이 일은 이미 하고 있어요. 끝나면 결과가 올라와요.";
+/** 같은 업무의 앞 실행이 아직 돈다 — 신호의 스레드에 남긴다. */
+export const TASK_SKIPPED = "앞서 시작한 같은 일이 아직 끝나지 않아 이번에는 건너뛰었어요.";
 /** 봇 글 신호로 시작하려던 업무를 받지 못했다 — 부른 사람이 없으므로 그 글의 스레드에 남긴다(조용히 사라지지 않게). 누구나 보는 자리라 고정 문장만 쓴다. */
 export function taskMissed(code: string): string {
   const account = accountText(code);

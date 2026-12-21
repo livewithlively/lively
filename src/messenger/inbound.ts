@@ -15,7 +15,7 @@ import { confirmText } from "./link.js";
 import { placeKeyOf } from "./keys.js";
 import type { Signal, SignalPlace } from "./signal.js";
 import * as store from "./store.js";
-import { ALREADY_ANSWERED, NOT_LINKED, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY, TASK_BUSY, taskMissed } from "./texts.js";
+import { ALREADY_ANSWERED, NOT_LINKED, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY, TASK_BUSY, TASK_SKIPPED, taskMissed } from "./texts.js";
 
 type Post = Extract<Signal, { kind: "post" }>;
 /** 조금 뒤 다시 할 일 — 아직 준비되지 않았다(물음을 올리는 중). */
@@ -92,7 +92,7 @@ function admits(a: ActorRef, inst: Installation, outside: boolean): boolean {
 async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst: Installation, rt: RuntimePort, say: Say): Promise<Handled> {
   const actor = await inst.actor(s.sender.externalId);
   if (!admits(actor, inst, row.inbound.outside)) {
-    if (actor.kind === "person") await say(NOT_LINKED);
+    if (actor.kind === "person" && !row.inbound.byRoute) await say(NOT_LINKED);
     await store.forgetUnstarted(row);
     return done(`filtered:받지 않는 사람(${actor.standing})`);
   }
@@ -146,6 +146,8 @@ async function bindRun(row: store.InboxRow, s: Post, where: Where, who: string |
 }
 
 // ── 에이전트의 업무 ────────────────────────────────────────────────────────────────────────────
+/** 신원을 준비하는 중이라는 거절을 다시 넘겨 보는 횟수 — 3초씩 약 1분. */
+const STARTING_TRIES = 20;
 /** 봇 글 신호 · 정기 업무는 그 에이전트 자신의 일이다(contract.WorkRequest «맡긴 쪽 적기»). */
 const itself = (agentKey: string): ActorRef => ({ system: "lively", externalId: `agent:${agentKey}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
 
@@ -156,7 +158,7 @@ const itself = (agentKey: string): ActorRef => ({ system: "lively", externalId: 
 async function startTask(row: store.InboxRow, s: Post, agentKey: string, task: store.Task, inst: Installation, rt: RuntimePort, say: Say): Promise<Handled> {
   const person = s.sender.bot ? null : await inst.actor(s.sender.externalId);
   if (person && !admits(person, inst, row.inbound.outside)) {
-    if (person.kind === "person") await say(NOT_LINKED);
+    if (person.kind === "person" && !row.inbound.byRoute) await say(NOT_LINKED);
     await store.forgetUnstarted(row);
     return done(`filtered:받지 않는 사람(${person.standing})`);
   }
@@ -168,16 +170,21 @@ async function startTask(row: store.InboxRow, s: Post, agentKey: string, task: s
     text: s.text.trim().slice(0, TEXT_MAX), ...(context.length ? { context } : {}), ...(s.attachments.length ? { attachments: s.attachments } : {}),
     reply: { system: inst.adapter.system, installationId: row.install, conversationKey: row.key, audience: where.audience },
   });
+  //  신호에는 안내할 사람이 없다 — 시작하지 못한 까닭을 그 글의 스레드에 남긴다. 남기지 못해도 일은 끝난 것이다(다시 넘기면 같은 말이 또 나간다).
+  const tell = async (toPerson: string, toThread: string): Promise<void> => {
+    await store.forgetUnstarted(row);
+    if (person) return say(toPerson);
+    await inst.adapter.post({ channel: s.place.channel, thread: threadOf(s.place) }, { text: toThread }).catch((e) => { inst.problem(`업무를 시작하지 못한 것을 스레드에 남기지 못했습니다: ${String((e as Error)?.message ?? e).slice(0, 200)}`); });
+  };
   switch (res.status) {
     case "accepted": await bindRun(row, s, where, who, res.runId, res.conversationId); return done(`run:${res.runId}`, res.runId);
     case "duplicate": if (res.runId) await bindRun(row, s, where, who, res.runId, res.conversationId); return done("duplicate", res.runId);
-    //  앞의 것이 아직 돈다. 사람에게만 말한다 — 신호는 때마다 오므로 조용히 넘긴다.
-    case "busy": if (person) await say(TASK_BUSY); await store.forgetUnstarted(row); return done(`busy:${res.runId}`);
+    //  앞의 것이 아직 돈다. 신호도 조용히 넘기지 않는다 — 앞의 것이 멈춰 있으면 날마다 빠지는데 아무도 모르게 된다.
+    case "busy": await tell(TASK_BUSY, TASK_SKIPPED); return done(`busy:${res.runId}`);
     case "refused":
+      if (res.code === "policy_unavailable" && row.attempts < STARTING_TRIES) throw new NotYet(3_000);   // 배포 직후 잠깐이다
       inst.problem(`업무를 시작하지 못했습니다(에이전트 ${agentKey}${task.routine ? ` · 업무 ${task.routine}` : ""} · ${res.code}): ${res.message}`);
-      if (person) await say(refusalText(res.code, res.message));
-      else await inst.adapter.post({ channel: s.place.channel, thread: threadOf(s.place) }, { text: taskMissed(res.code) });
-      await store.forgetUnstarted(row);
+      await tell(refusalText(res.code, res.message), taskMissed(res.code));
       return done(`refused:${res.code}`);
     default: return done(res.status);
   }

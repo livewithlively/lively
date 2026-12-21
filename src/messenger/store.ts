@@ -19,7 +19,8 @@ export const newToken = (): string => crypto.randomBytes(24).toString("base64url
 // ── 받은 일 ─────────────────────────────────────────────────────────────────────────────────
 export interface Conv { install: string; key: string }
 /** 받은 일과 받을 때 이미 정한 것. agentKey = 다리 경로가 고른 에이전트 · outside = 라이블리 구성원이 아닌 사람의 요청도 받는 경로인가. */
-export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean; task?: Task }
+/** byRoute = 부르지 않은 글을 경로가 골랐다 — 받지 못해도 쓴 사람에게 안내하지 않는다(채널의 보통 글이다). */
+export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean; task?: Task; byRoute?: true }
 /** 대화가 아니라 그 에이전트의 업무를 깨우는 글 — routine 은 에이전트 설정의 업무 key(없으면 이 글을 할 일로 준다). 봇 글(sender.bot)이면 신호, 사람의 글이면 그 사람이 깨운 것이다. */
 export interface Task { routine: string | null }
 export interface InboxRow extends Conv { id: number; eventKey: string; inbound: Inbound; attempts: number; nextAt: number }
