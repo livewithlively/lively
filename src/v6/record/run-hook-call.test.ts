@@ -8,6 +8,7 @@
 //   N4  2 로 끝난 훅 → 2 와 까닭을 그대로 넘긴다(하네스의 «막기»)
 //   N5  끝나지 않는 훅 → 정한 초에 끊고 그때까지의 답은 살린다
 //   N6  입력을 읽지 않고 끝나는 훅 · 출력을 쥔 자식을 남기는 훅 → 매달리지 않는다
+//   N9  큰 답(2MB)은 잘리지 않는다 · 끝없이 찍는 훅은 시간보다 먼저 상한에서 끊긴다
 //   N7  훅이 받는 환경 — 끊기는 때 · 하네스 이름
 //   N8  PATH 에 node 가 없어도 돈다 · 훅 파일이 없으면 까닭을 남기고 막지 않는다
 import assert from "node:assert/strict";
@@ -24,8 +25,8 @@ after(() => { fs.rmSync(DIR, { recursive: true, force: true }); });
 async function call(id: string, source: string | null, input: string, o: { seconds?: number; env?: Record<string, string> } = {}): Promise<{ code: number | null; out: string; err: string; ms: number }> {
   if (source !== null) fs.writeFileSync(path.join(DIR, "hooks", `${id}.mjs`), source);
   const from = Date.now(), p = spawn("/bin/sh", ["-c", hookCommand(id, o.seconds ?? 10)], { env: { PATH: process.env.PATH ?? "", CLAUDE_CONFIG_DIR: DIR, LVLY_NODE: process.execPath, ...o.env }, stdio: ["pipe", "pipe", "pipe"] });
-  let out = "", err = ""; p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { err += d; }); p.stdin.on("error", () => { /* 먼저 끝났다 */ }); p.stdin.end(input);
-  const code = await new Promise<number | null>((ok) => p.on("close", ok)); return { code, out, err, ms: Date.now() - from };
+  const out: Buffer[] = [], err: Buffer[] = []; p.stdout.on("data", (d) => { out.push(d); }); p.stderr.on("data", (d) => { err.push(d); }); p.stdin.on("error", () => { /* 먼저 끝났다 */ }); p.stdin.end(input);
+  const code = await new Promise<number | null>((ok) => p.on("close", ok)); return { code, out: Buffer.concat(out).toString("utf8"), err: Buffer.concat(err).toString("utf8"), ms: Date.now() - from };
 }
 const ECHO = `let s = ""; for await (const c of process.stdin) s += c; process.stdout.write(s);`;
 const DENY = JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "안 된다" } });
@@ -54,4 +55,10 @@ test("N7 훅이 받는 환경 — 끊기는 때와 하네스 이름", async () =
 test("★ N8 PATH 에 node 가 없어도 돈다 · 훅 파일이 없으면 까닭을 남기고 막지 않는다", async () => {
   assert.equal((await call("echo", ECHO, "{}", { env: { PATH: "/nonexistent" } })).out, "{}");
   const r = await call("missing", null, "{}"); assert.deepEqual([r.code, r.out], [0, ""]); assert.match(r.err, /missing\.mjs/);
+});
+test("★ N9 큰 답은 잘리지 않고, 끝없이 찍는 훅은 상한에서 끊긴다", async () => {
+  const r = await call("big", `process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "가".repeat(700000) } }));`, "{}");
+  assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "deny"); assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecisionReason.length, 700000);
+  const f = await call("flood", `const x = "y".repeat(1 << 20); const go = () => { while (process.stdout.write(x)); process.stdout.once("drain", go); }; go();`, "{}", { seconds: 60 });
+  assert.equal(f.code, 0); assert.ok(f.ms < 20000 && f.out.length < 8_000_000, `${f.ms}ms · ${f.out.length}자`);
 });
