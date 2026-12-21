@@ -91,7 +91,9 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.once(sig, () => {
     logger.info({ sig }, "shutdown — attach PTY·앱 worker 정리 후 종료");
     try { killAttachedPtys(); } catch { /* noop */ }
-    void Promise.allSettled([shutdownGatewayWorkers(), shutdownAttachWorkers()]).finally(() => process.exit(0));
+    void Promise.allSettled([shutdownGatewayWorkers(), shutdownAttachWorkers(),
+      import("./agent-runtime/live.js").then((m) => m.stopAgentRuntime()), // #6667 대화 실행 — 하던 것을 마치고 차지를 놓는다
+    ]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 1_500).unref();
   });
 }

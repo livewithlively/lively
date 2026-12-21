@@ -39,6 +39,8 @@ export interface RuntimeDeps {
 /** 띄우기 한 번을 쥐는 시간 · 사건 하나를 내보내는 동안 쥐는 시간(초). */
 const LAUNCH_LEASE_SEC = 90;
 const DELIVER_LEASE_SEC = 90;
+/** 남이 쥐고 있어 돌아섰을 때 다시 보는 간격 — 쥔 쪽이 꺼지며 차지를 일찍 놓을 수 있어, 끝나는 때까지 한 번에 기다리지 않는다. */
+const LEASE_RECHECK_MS = 3_000;
 /** 진행 문구는 이 간격보다 자주 바꾸지 않는다. */
 const PROGRESS_GAP_MS = 8_000;
 /** 부분 답을 내는 동안 정책 전체(멈춤 · 거둠)를 다시 보는 간격. 답을 볼 범위는 이것과 상관없이 낼 때마다 새로 읽는다. */
@@ -62,6 +64,11 @@ export interface Runtime extends RuntimePort {
   startNext(conversationId: number): Promise<void>;
   /** 못 보낸 사건을 차례대로 내보낸다. 보낸 수. */
   flush(conversationId: number): Promise<number>;
+  /**
+   * 이 프로세스가 곧 꺼진다 — 하던 일을 마치고 차지를 놓을 때까지 기다린다(최대 ms). 반이 지나면 새 차지(띄우기 · 보내기)를 잡지 않는다.
+   *  차지를 쥔 채 사라지면 다른 게이트웨이가 그것이 끝날 때까지 이 대화의 답을 내지 못한다(실측 2026-12-21 — 롤과 겹친 답이 40초 늦었다).
+   */
+  close(ms: number): Promise<void>;
   /** 실행기가 «그 작업이 끝났다» 고 알린다. 몇 번 불러도 같다. */
   segmentEnded(ref: string): Promise<void>;
   /** 도는 구간의 박동 — 읽은 말을 적고, 더 넣을 말을 돌려준다(take 가 false 면 적기만). doing 은 사람에게 보여도 되는 문구다. */
@@ -80,9 +87,25 @@ export class AskError extends Error {}
 export function createRuntime(d: RuntimeDeps): Runtime {
   const progressAt = new Map<number, { text: string; at: number }>();
   const policyOk = new Map<number, { segment: number; at: number; ok: boolean }>();
+
+  /** 하고 있거나 곧 할 일의 수. 꺼질 때 이것이 빌 때까지 기다린다(close). */
+  let doing = 0, closeAt: number | null = null;
+  const closed = (): boolean => closeAt !== null && d.now() >= closeAt;
+  const during = async <T>(fn: () => Promise<T>): Promise<T> => { doing++; try { return await fn(); } finally { doing--; } };
+  const soon = (fn: () => Promise<unknown>): void => { doing++; d.later(async () => { try { await fn(); } finally { doing--; } }, 0); };
+  const after = (ms: number, fn: () => Promise<unknown>): void => d.later(() => during(fn), ms);
+  /** 남이 차지를 쥐고 있어 돌아선 일 — 조금 뒤 다시 본다. 쥔 쪽이 꺼졌으면 잇고, 끝냈으면 할 일이 없어 그친다. 정비는 요청이 와야 돌아 그것만 믿지 않는다. 같은 일은 하나만 건다. */
+  const rechecks = new Set<string>();
+  const again = (what: string, fn: () => Promise<unknown>): void => {
+    const key = `${currentWorkspaceId()} ${what}`;
+    if (rechecks.has(key)) return;
+    rechecks.add(key);
+    after(LEASE_RECHECK_MS, () => { rechecks.delete(key); return fn(); });
+  };
+
   const push = (conversationId: number): void => {
-    d.later(() => startNext(conversationId), 0);
-    d.later(() => flush(conversationId), 0);
+    soon(() => startNext(conversationId));
+    soon(() => flush(conversationId));
   };
   const policyInput = (run: RunRow): PolicyInput => ({
     workspaceId: currentWorkspaceId(), conversationId: outId("c", run.conversation_id), runId: outId("r", run.id), requester: run.requester,
@@ -108,7 +131,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         return { conv, h };
       });
       if (!done) return await duplicateOf(req);
-      for (const runId of done.h.stop ?? []) d.later(() => stopSegments(runId), 0);
+      for (const runId of done.h.stop ?? []) soon(() => stopSegments(runId));
       push(done.conv.id);
       return done.h.result;
     } catch (e) {
@@ -290,6 +313,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
 
   // ── 띄우기 ──────────────────────────────────────────────────────────────────────────────
   async function startNext(conversationId: number): Promise<void> {
+    if (closed()) return;
     const seg = await st.withTx(async (c) => {
       if (!(await st.lockConversation(c, conversationId))) return null;
       const open = await st.openRuns(c, conversationId);
@@ -303,7 +327,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       return s;
     });
     if (!seg) return;
-    d.later(() => flush(conversationId), 0);
+    soon(() => flush(conversationId));
     await launch(seg);
   }
 
@@ -316,7 +340,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         const wait = startBackoffMs(seg.attempts);
         logger.warn({ segment: seg.id, run: seg.run_id, attempt: seg.attempts, err: err.message }, "[agent-runtime] 띄우지 못했다 — 잠시 뒤 다시 한다");
         await st.postponeSegment(seg.id, wait);
-        d.later(() => relaunch(seg.id), wait + 50);
+        after(wait + 50, () => relaunch(seg.id));
         return;
       }
       logger.warn({ segment: seg.id, run: seg.run_id, attempt: seg.attempts, err: err.message }, "[agent-runtime] 띄우지 못해 끝낸다");
@@ -324,8 +348,10 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     }
   }
   async function relaunch(segmentId: number): Promise<void> {
+    if (closed()) return;
     const s = await st.reclaimSegment(segmentId, LAUNCH_LEASE_SEC);
-    if (s) await launch(s);
+    if (s) return launch(s);
+    if ((await st.getSegment(itemsPool, segmentId))?.state === "starting") again(`launch:${segmentId}`, () => relaunch(segmentId));
   }
 
   /**
@@ -440,7 +466,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     });
     progressAt.delete(seg.run_id);
     policyOk.delete(seg.run_id);
-    d.later(() => closePolicy(seg.run_id), 0);
+    soon(() => closePolicy(seg.run_id));
     push(before.conversation_id);
   }
   async function closePolicy(runId: number): Promise<void> {
@@ -501,7 +527,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       return { conv: run.conversation_id, shown, inputs: d.executor.can.liveInput && t.take !== false ? await st.takeInputs(c, seg.run_id, seg.id) : [] };
     });
     if (say && out.conv) progressAt.set(seg.run_id, { text: say, at: d.now() });
-    if (out.conv && (say || out.shown)) d.later(() => flush(out.conv!), 0);
+    if (out.conv && (say || out.shown)) soon(() => flush(out.conv!));
     return { inputs: out.inputs.map((x) => ({ id: x.id, text: x.text })) };
   }
 
@@ -519,7 +545,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       if (await st.openWait(c, run.id)) throw new AskError("이미 사람에게 물은 것이 있습니다. 하던 말을 마치고 답을 기다리세요.");
       return put(c, run);
     });
-    d.later(() => flush(run0.conversation_id), 0);
+    soon(() => flush(run0.conversation_id));
     return { waitId: outId("w", w.id) };
   }
   async function askChoice(runId: string, a: ChoiceAsk): Promise<{ waitId: string }> {
@@ -570,10 +596,11 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const to: DeliveryTarget = { workspaceId: currentWorkspaceId(), installationId: conv.installation_id, conversationKey: conv.conversation_key };
     let sent = 0;
     for (;;) {
-      if (!(await st.takeDelivery(conversationId, DELIVER_LEASE_SEC))) return sent;
+      if (closed()) return sent;
+      if (!(await st.takeDelivery(conversationId, DELIVER_LEASE_SEC))) { again(`deliver:${conversationId}`, () => flush(conversationId)); return sent; }
       let wait: number | null = null;
       try {
-        for (;;) {
+        while (!closed()) {
           const p = await st.nextPending(to.workspaceId, conversationId);
           if (!p) break;
           if (p.waitMs > 0) { wait = p.waitMs; break; }
@@ -588,7 +615,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
           }
         }
       } finally { await st.dropDelivery(conversationId); }
-      if (wait !== null) { d.later(() => flush(conversationId), wait + 50); return sent; }
+      if (wait !== null) { after(wait + 50, () => flush(conversationId)); return sent; }
       //  차례를 놓는 사이에 적힌 사건은 그쪽의 flush 가 «남이 쥐고 있다» 며 돌아갔다 — 한 번 더 본다.
       if (!(await st.nextPending(to.workspaceId, conversationId))) return sent;
     }
@@ -607,7 +634,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     push(run0.conversation_id);
   }
   /** 정비 한 판 — 프로세스가 죽어 놓친 일을 잇는다. 하나가 실패해도 나머지를 한다. */
-  async function sweep(): Promise<void> {
+  const sweep = (): Promise<void> => during(async () => {
     const each = async <T>(what: string, items: readonly T[], fn: (x: T) => Promise<unknown>): Promise<void> => {
       for (const x of items) await fn(x).catch((e) => logger.warn({ what, err: short(e) }, "[agent-runtime] 정비에서 하나를 처리하지 못했다 — 다음 판에 다시 본다"));
     };
@@ -619,9 +646,13 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       await each("사건", await st.undeliveredConversations(), flush);
       await each("정책 닫기", await st.unclosedPolicies(), closePolicy);
     } catch (e) { if (!st.notMigrated(e)) throw e; }
-  }
+  });
 
   return {
+    async close(ms) {
+      closeAt = d.now() + ms / 2;
+      for (const end = Date.now() + ms; doing > 0 && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+    },
     receive, startNext, flush, segmentEnded, segmentTick, askChoice, askApproval, approvalDecided, sweep,
     async eventsSince(runId, afterSeq): Promise<OutboundEvent[]> { const id = inId("r", runId); return id === null ? [] : st.eventsAfter(currentWorkspaceId(), id, afterSeq); },
     async openRun(t) {
