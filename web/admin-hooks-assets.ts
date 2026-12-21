@@ -7,6 +7,7 @@ import { api, cardHead, el, state, toast, uiText } from './core.js';
 import { field } from './ui-primitives.js';
 import { loadAdmin, rerenderPanel } from './admin-rerender.js';
 import { targetMembersField } from './admin-widgets.js';
+import { harnessRulesField } from './admin-harness-rules.js';
 
 // 위험 패턴 차단(서버 org/harness-asset-risk.ts) — 서버가 risk_ack 로 넘길 수 있다고 알려 오면 사유를 받아 한 번 다시 보낸다.
 //  차단이 꺼진 조직에선 저장은 되고 risk_findings 가 경고로 온다 → 저장 토스트에 건수를 붙인다.
@@ -240,6 +241,7 @@ function hookForm(root, h, data, detail, isNew, locked) {
     field('코드 (Node.js)', codeTa),
     field('타임아웃(초, 1~120)', timeoutIn),
     field('대상 구성원', tm.node),
+    field('팀 · 에이전트별 배정', harnessRulesField('hook', h.id, isNew)),
     actions);
 }
 
@@ -390,6 +392,7 @@ function assetForm(root, a, data, detail, isNew) {
     field('추가 frontmatter (JSON, 선택)', fmTa),
     field('연결 훅 id(선택 — 위험 통제)', pairedIn),
     field('대상 구성원', tm.node),
+    field('팀 · 에이전트별 배정', harnessRulesField(a.kind || 'skill', a.id, isNew)),
     actions);
 }
 

@@ -8,6 +8,7 @@
 //   context-deliver.ts 가 그리고, 여기는 `only` 로 받은 시점 하나만 2단으로 그린다. 저장 경로·필드는 그대로다.
 import { api, busy, el, errorNote, renderMarkdown, replaceKids, state, toast, uiText } from './core.js';
 import { overlay } from './ui-primitives.js';
+import { harnessRulesField } from './admin-harness-rules.js';
 import { dlvBox, dlvHead, dlvSwitch, dlvTitleN } from './lib/dlv.js';
 // 변경 이력(#1562) — 위키 문서 패널을 그대로 쓴다. 섹션은 knowledge 행이라 같은 엔드포인트가 덮고,
 //  서버가 org_section 축 감사까지 합쳐 준다(관리탭에서 한 편집과 위키에서 한 편집이 한 타임라인에 온다).
@@ -303,6 +304,13 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
       el('div', { class: 'admin-actions' }, historyBtn(name, cur, false))));
   }
 
+  // #6666 — 이 문서를 누구의 세션 · 실행에 실을지. 규칙이 없으면 종전처럼 모든 구성원의 세션과 기본 에이전트에 실린다.
+  function openSectionRules(name) {
+    overlay('주입 문서 배정 · ' + name, el('div', { class: 'mem-modal' },
+      el('p', { class: 'admin-hint' }, ...uiText('따로 배정하지 않은 문서는 모든 구성원의 세션과 기본 에이전트의 실행에 실립니다. 여기서 뺀다고 정책이 풀리지는 않습니다. 하면 안 되는 일은 도구와 권한이 막습니다.')),
+      harnessRulesField('opening', name)));
+  }
+
   // 섹션 본문 편집/생성 모달 — overlay + textarea. 저장 → POST /api/ui/org/section.
   function openSectionEditor(name, sopts) {
     sopts = sopts || {};
@@ -377,7 +385,8 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
         // #1245 — 제품 소유(잠금): 편집·삭제 없음. [보기] + 주입 토글만.
         acts.push(el('button', { class: 'btn btn-text', type: 'button', text: '보기', onclick: () => openGuideViewer(s.name) }), guideInjectToggle());
       } else if (canText) {
-        acts.push(el('button', { class: 'btn btn-text', type: 'button', text: '편집', onclick: () => openSectionEditor(s.name, {}) }),
+        acts.push(el('button', { class: 'btn btn-text', type: 'button', text: '배정', title: '누구의 세션과 실행에 실을지 정합니다', onclick: () => openSectionRules(s.name) }),
+          el('button', { class: 'btn btn-text', type: 'button', text: '편집', onclick: () => openSectionEditor(s.name, {}) }),
           el('button', { class: 'btn btn-text btn-text-danger', type: 'button', text: '삭제', onclick: () => deleteSectionUi(s) }));
       } else {
         acts.push(el('button', { class: 'btn btn-text', type: 'button', text: '보기', onclick: () => openSectionViewer(s.name) }));

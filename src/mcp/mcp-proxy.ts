@@ -24,7 +24,7 @@ import { scrubPii } from "../org/ingest/pii-scrub.js";
 import { EXT_PREFIX, markExternalTool } from "../org/policies/tool-log.js";
 import { resolveUser, requireNeed } from "../context.js";
 import { needForExternalTool } from "../capabilities/permission-map.js";
-import { requireAppTool } from "../apps/principal.js";
+import { requireMcpTool } from "../apps/principal.js";
 import { isScope, type Scope } from "../auth/scopes.js";
 import { jsonSchemaToZodShape, buildProxyAuthHeaders, proxyAuthFallback, CALLABLE_SCOPES } from "./dynamic-tools.js";
 import { appOfMcpServer, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
@@ -368,7 +368,7 @@ export async function registerProxiedMcpTools(server: McpServer): Promise<void> 
           async (args: Record<string, unknown>, extra: unknown) => {
             const u = resolveUser(extra);
             requireNeed(u, needForExternalTool(callScope, toolLevel), callScope);   // 권한 게이트(#5799 — 외부 앱 · 조회 등급은 보기로 충분)
-            await requireAppTool(u, toolName);   // #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과)
+            await requireMcpTool(u, toolName, { args, writes: toolLevel !== "L0" });   // #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과)
             try {
               const r = await callUpstream(srv, tool.name, args ?? {}, u.userId, toolLevel);
               return { content: r.content as never, isError: r.isError }; // 상류 content 는 임의 구조 — SDK 블록 유니온으로 정적 검증 불가

@@ -12,6 +12,7 @@ import { planMaskTargets, applyRowMasking, type FieldMeta, type MaskStyle } from
 import { resolveUser, hasAnyDbAccess, visibleDbSources, confinedToAppTools, type LivelyUser } from "../context.js";
 import { dbSourceAllowed, requireDbSourceAccess } from "../org/store/db-source-grants.js";
 import { requireAppTool } from "../apps/principal.js";
+import { HttpError } from "../http-error.js";
 
 import { SELF_SOURCE } from "../db/self-source.js";
 import { SELF_RLS_ROLE, plantScope, clearScope, selfRlsReady } from "../db/self-rls.js";
@@ -25,7 +26,9 @@ import { execReadQuery, enrichSchemaError, requireSelfSourceAllowed, unknownTabl
  *  종전대로 scope 만 — 새 길만 닫는다(격리 리뷰). 이름은 #4891 때 지은 것이다.
  */
 export async function requireDbToolForAppServer(user: LivelyUser, name: string): Promise<void> {
-  if (confinedToAppTools(user)) await requireAppTool(user, name);
+  if (confinedToAppTools(user)) await requireAppTool(user, name, { writes: false });   // 조회 전용 도구다
+  const { forbiddenToolsFor } = await import("../org/store/harness-rules.js");
+  if ((await forbiddenToolsFor(user)).includes(name)) throw new HttpError(403, `워크스페이스가 '${name}' 도구를 쓰지 않기로 정했습니다`, { body: { code: "tool_forbidden" } });   // #6666 신원별 배정
 }
 
 // db 직접등록 툴(capability 레지스트리 밖) — 등록 정의 단일 출처(#1313 R24).

@@ -59,8 +59,9 @@ t("C4 인증 문 — 두 갈래 모두 범위 안에서 next 한다", () => {
 
 t("C5 세 어댑터 — 앱 도구 판정 바로 뒤, 핸들러 앞에서 범위를 못 지키는 도구를 거절한다", () => {
   const mcp = between(src("capabilities/index.ts"), "server.registerTool(", "const out = await cap.handler(");
-  assert.match(mcp, /await requireAppTool\(u, cap\.name\);[^\n]*\n\s*await assertAppContextSafeTool\(u, cap\.name, "mcp"\);/);
-  const rest = between(src("web.ts"), "await requireAppTool(user, cap.name);", "cap.handler(input, user, {");
+  const gateAt = mcp.indexOf("const u = await requireMcpTool(caller, cap.name"), safeAt = mcp.indexOf('await assertAppContextSafeTool(u, cap.name, "mcp");');
+  assert.ok(gateAt >= 0 && gateAt < safeAt, `MCP: 앱 도구 판정(${gateAt}) < 거절(${safeAt}) < 핸들러`);
+  const rest = between(src("web.ts"), "user = await requireAppTool(user, cap.name", "cap.handler(input, user, {");
   assert.match(rest, /await assertAppContextSafeTool\(user, cap\.name, "web"\);/);
   const bridge = between(src("capabilities/app-tool-call.ts"), "export async function runAppTool(");
   const tryAt = bridge.indexOf("  try {\n"), guardAt = bridge.indexOf("await assertAppContextSafeTool(appUser, name, opts.source);"), handlerAt = bridge.indexOf("cap.handler(args");

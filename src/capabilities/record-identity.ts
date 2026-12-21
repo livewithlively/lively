@@ -94,6 +94,19 @@ async function agentMemberJob(user: LivelyUser): Promise<{ key: string; stage: s
   return { key: a.key, stage: a.stage, jobId: row?.id != null ? Number(row.id) : null };
 }
 
+/**
+ * 실행 토큰(#6666)이면 그 실행의 에이전트 — 실행이 끝났으면 던진다(끝난 실행의 토큰으로 기록을 남기지 못하게).
+ *  본인과의 1:1 대화에서 그 사람의 권한으로 도는 실행이면 그 사람이 조종하는 것으로 적는다(결정권의 바로 확정을 쓰지 않는다 — steered_by).
+ */
+async function runAgentOf(user: LivelyUser): Promise<{ key: string; stage: string; steeredBy: string | null } | null> {
+  if (!user.run) return null;
+  const { loadRun, agentById } = await import("../v6/record/run-store.js");
+  const run = await loadRun(user.run.run);
+  const a = run && !run.closed ? await agentById(run.agentId) : null;
+  if (!run || !a) throw new RecordError("forbidden", "이 실행은 끝났다 — 끝난 실행으로는 기록을 적지 않는다");
+  return { key: String(a.key), stage: String(a.stage), steeredBy: run.identity.kind === "member" ? run.identity.memberId : null };
+}
+
 /** 후보가 여럿이면 입력의 agent 로 고른다. 하나면 그것, 없으면 null. */
 function pickAgent(keys: string[], asked: unknown, where: string): string | null {
   if (!keys.length) return null;
@@ -177,8 +190,15 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   let agent: string | null = null;
   let agentJobId: number | null = null;
   let steeredBy: string | null = null;
-  const own = surface === "mcp" ? await agentMemberJob(user) : null;
-  if (own) {
+  const inRun = surface === "mcp" ? await runAgentOf(user) : null;
+  const own = surface === "mcp" && !inRun ? await agentMemberJob(user) : null;
+  if (inRun) {
+    if (inRun.stage === "retired") throw new RecordError("agent_stopped", `에이전트 '${inRun.key}' 는 물러났다`);
+    if (typeof opts.askedAgent === "string" && opts.askedAgent && opts.askedAgent !== inRun.key)
+      throw new RecordError("invalid", `이 실행은 에이전트 '${inRun.key}' 의 실행이다 — 다른 에이전트('${opts.askedAgent}')로 적지 못한다`);
+    agent = inRun.key;
+    steeredBy = inRun.steeredBy;
+  } else if (own) {
     //  #5827 1단계 — 에이전트 구성원의 작업 토큰. 그 에이전트가 신원이다(입력 agent 로 다른 에이전트를 고르지 못한다).
     if (own.jobId == null) throw new RecordError("forbidden", `에이전트 '${own.key}' 의 작업이 끝났거나 이 토큰의 작업이 아니다 — 에이전트의 기록은 도는 작업에서만 적는다`);
     if (own.stage === "retired") throw new RecordError("agent_stopped", `에이전트 '${own.key}' 는 물러났다`);
