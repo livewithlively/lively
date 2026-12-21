@@ -89,8 +89,8 @@ async function PAGE_MAIN() {
   //  ⚠ 멈춤은 n 번째 세션 조회(열고 0 · 10 · 20 · 30초 …)에서 정해진다 — 고정 초(32초)로 읽으면 조회가 조금만 늦게 서도 네 번째 조회 전에 읽어
   //   «만들고 있어요» 로 빨갛다(CI T8 · T12). 그래서 «멈췄다» 는 그 조회를 화면이 받아 처리한 뒤에 읽는다(polled). «아직 아니다» 는 고정 초로 잰다 —
   //   조회가 늦으면 멈춤도 늦게 말할 뿐이라 그 단언은 흔들리지 않는다.
-  const polled = (n) => new Promise((done) => {
-    const cap = setTimeout(go, n * 10000 + 60000);
+  const polled = (n) => new Promise((done, fail) => {
+    const cap = setTimeout(() => { window.__onPoll = () => {}; fail(new Error("polled(" + n + ") — 세션 조회가 " + window.__polled + "번에서 더 오지 않았다")); }, n * 10000 + 60000);
     function go() { clearTimeout(cap); window.__onPoll = () => {}; setTimeout(() => done(window.__polled), 1); }
     window.__onPoll = () => { if (window.__polled >= n) go(); };
     window.__onPoll();
@@ -205,7 +205,7 @@ same(R.t5 && R.t5.calls, ["prompt"], "T5 세션이 살아 있으면 되살리지
 check(R.t5 && !stalled(R.t5.after) && R.t5.after.spin && !stalled(R.t5.quiet), "T5 보낸 뒤엔 멈춤 표시를 걷고 60초 동안은 다시 말하지 않는다", R.t5 && [R.t5.after, R.t5.quiet]);
 same(R.t5 && R.t5.rec, 3, "T5 받은 걸음은 기록에 남아 있다");
 check(R.t6 && /LVLYui-MacBookAir\)가 꺼져 있거나 잠들어/.test(R.t6.now || "") && R.t6.btns.some(([t, d]) => t === "이어서 만들기" && d === true), "T6 세션이 돌던 컴퓨터가 꺼짐 — 그 컴퓨터 이름 · 「이어서 만들기」 는 잠김", R.t6);
-check(R.t7 && /세션이 꺼져서/.test(R.t7.v.now || "") && R.t7.pressed, "T7 세션이 꺼짐(줄 없음) — 까닭과 「이어서 만들기」", R.t7 && R.t7.v);
+check(R.t7 && /세션이 꺼져서/.test(R.t7.v.now || "") && R.t7.pressed, "T7 세션이 꺼짐(줄 없음) — 까닭과 「이어서 만들기」", R.t7);
 same(R.t7 && R.t7.calls, ["restore", "prompt"], "T7 「이어서 만들기」 — 세션을 되살린 뒤 글을 보낸다");
 check(R.t8 && /확인을 기다리고 있어요/.test(R.t8.now || "") && R.t8.btns.some(([t]) => t === "AI 세션 보기"), "T8 AI 가 확인을 기다림 — 「AI 세션 보기」", R.t8);
 check(R.t9 && !stalled(R.t9) && R.t9.spin && R.t9.rows >= 3, "T9 지어낸 줄(observed:false) — 모르면 멈췄다 하지 않는다", R.t9);
@@ -214,7 +214,7 @@ check(R.t11 && !stalled(R.t11.early) && /끝내지 못하고 멈췄어요/.test(
 check(R.t12 && /끝내지 못하고 멈췄어요/.test(R.t12.before.now || "") && !stalled(R.t12.cleared), "T12 ② 카드 기다림도 멈춤을 말하고 · 다시 돌면 걷힌다", R.t12);
 same(R.t13, 0, "T13 닫으면 세션 상태를 더 묻지 않는다");
 check(R.t14 && /그리고 있어요/.test(R.t14.early || "") && !/꺼져서/.test(R.t14.early || ""), "T14 ④ 아이콘 — 막 보낸 때는 그냥 기다린다", R.t14 && R.t14.early);
-check(R.t14 && /세션이 꺼져서/.test(R.t14.late || "") && /다시 켜고 다시 그려요/.test(R.t14.late || "") && R.t14.resume, "T14 꺼진 세션이면 아이콘 칸이 까닭과 「다시 부탁하기」 를 말한다", R.t14 && R.t14.late);
+check(R.t14 && /세션이 꺼져서/.test(R.t14.late || "") && /다시 켜고 다시 그려요/.test(R.t14.late || "") && R.t14.resume, "T14 꺼진 세션이면 아이콘 칸이 까닭과 「다시 부탁하기」 를 말한다", R.t14);
 check(R.t14 && /다섯 가지/.test(R.t14.now.now || "") && R.t14.now.btns.some(([t, d]) => /완료 · 다음 단계로/.test(t) && !d), "T14 위 줄은 그대로(「완료 · 다음 단계로」 를 가리지 않는다)", R.t14 && R.t14.now);
 same(R.t14 && [R.t14.calls, R.t14.resent], [["restore", "prompt"], [true]], "T14 「다시 부탁하기」 — 세션을 되살리고 처음 아이콘 글 그대로 다시 보낸다");
 check(R.t14 && /보통 1분/.test(R.t14.after || ""), "T14 다시 보낸 뒤엔 기다림을 처음부터(멈춤 표시를 걷는다)", R.t14 && R.t14.after);
