@@ -45,17 +45,25 @@ export function bodyText(m: OutMessage): string {
 /** 알림에 쓸 맨글 — 블록이 있는 글의 알림(휴대폰 · 화면 읽기)은 마크다운을 풀지 않아 별표와 주소가 그대로 보인다. */
 const unmarked = (md: string): string => md.replace(/(?<!\\)\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/\*\*|~~|\u2060/g, "").replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
+export function profileBlocks(profile: NonNullable<OutMessage["profile"]>): Record<string, unknown>[] {
+  return [{ type: "context", elements: [
+    ...(profile.image ? [{ type: "image", image_url: profile.image, alt_text: profile.name }] : []),
+    { type: "plain_text", text: profile.name + " · 에이전트", emoji: false },
+  ] }];
+}
+
 /**
  * 보낼 칸. 단추가 있거나 나중에 단추를 뗄 글(rich)은 블록으로, 답 글은 markdown_text 하나로 보낸다. 고칠 때도 같은 꼴로 보내야 슬랙이 앞 블록을 남기지 않는다.
  *  text 는 알림과 화면 읽기에 쓰는 글이다.
  */
 export function messageArgs(m: OutMessage, rich: boolean): Record<string, unknown> {
   const text = bodyText(m).slice(0, 11_900);
-  if (!rich && !m.controls) return { markdown_text: text };
+  if (!rich && !m.controls && !m.profile) return { markdown_text: text };
   const people = (m.call?.people ?? []).filter((id) => /^[UW][A-Z0-9]{1,30}$/.test(id)).slice(0, 10);
   return {
     text: cut(escapeMrkdwn(unmarked(text)), 2000),
     blocks: [
+      ...(m.profile ? profileBlocks(m.profile) : []),
       { type: "markdown", text },
       ...(people.length ? [{ type: "context", elements: [{ type: "mrkdwn", text: `${escapeMrkdwn(m.call!.label)}: ${people.map((id) => `<@${id}>`).join(" ")}` }] }] : []),
       ...(m.controls ? controlBlocks(m.controls) : []),

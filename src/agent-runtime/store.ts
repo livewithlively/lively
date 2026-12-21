@@ -287,9 +287,9 @@ export async function setWait(c: Db, id: number, from: ReadonlyArray<WaitRow["st
 }
 
 // ── 앞에서 오간 말 ─────────────────────────────────────────────────────────────────────────
-export async function pastRuns(conversationId: number, beforeRunId: number, limit = 20): Promise<PastRun[]> {
+export async function pastRuns(conversationId: number, beforeRunId: number, agentKey: string, limit = 20): Promise<PastRun[]> {
   const rows = await q(itemsPool,
-    `SELECT requester, prompt, result_text, audience, visible_to, mode, ended_at FROM org_agent_run WHERE conversation_id=$1 AND id<$2 ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit]);
+    `SELECT requester, prompt, result_text, audience, visible_to, mode, ended_at FROM org_agent_run WHERE conversation_id=$1 AND id<$2 AND agent->>'key'=$4 ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit, agentKey]);
   return rows.reverse().map((r) => ({
     requesterName: String((r.requester as Requester).actor.displayName ?? ""), prompt: String(r.prompt), answer: (r.result_text as string | null) ?? null,
     audience: r.audience as Audience, visibleTo: (r.visible_to as Audience | null) ?? null, mode: r.mode as RunMode, ended: r.ended_at != null,

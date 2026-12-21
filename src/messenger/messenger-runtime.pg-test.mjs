@@ -9,7 +9,7 @@
 //   E10 쓰는 동안 이어서 보인다(굵은 글씨의 별표 가운데서 끊겨도) · 도중에 보탠 말의 답은 새 글로 · 끝에 고쳐 쓰지 않는다   E11 승인을 기다리는 동안의 글은 보이지 않고 끝 답에도 섞이지 않는다
 import { flowTest, J, sleep, until } from "./test-world.mjs";
 
-await flowTest("me", async ({ chk, slack, owner, U1, W1, connectRuntime, withTenant, T1, mention, reply, dm, press, quiet, port }) => {
+await flowTest("me", async ({ chk, slack, owner, U1, W1, URL0, connectRuntime, withTenant, T1, mention, reply, dm, press, quiet, port }) => {
   const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
   const { createRuntime } = await import(`${D}/agent-runtime/runtime.js`), { FixedPolicy, FakeExecutor } = await import(`${D}/agent-runtime/examples.js`);
   const policy = new FixedPolicy(), exec = new FakeExecutor(), KEY = { kind: "workspace_key", provider: "anthropic" }, asked = [];
@@ -78,6 +78,46 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, connectRuntime, withTen
     await inT(() => rt.segmentTick(s.ref, { draft: ["승인을 기다리고 있습니다. 요청은 내일까지 유효합니다."] })); await quiet(); const q = await button(root); chk("E11 승인을 기다리는 동안의 글은 보이지 않는다", !slack.texts("C1", root).some((x) => x.includes("내일까지")), slack.texts("C1", root));
     await end(s, { status: "done", text: "승인을 기다리고 있습니다. 요청은 내일까지 유효합니다." }); await press("U0000001", q, slack.buttons(q)[1]); const s2 = await started(n + 2); await end(s2, { status: "done", text: "거절돼서 목록을 읽지 못했습니다." }); await shown(root, "거절돼서"); await until(() => slack.sessions.get(`C1|${root}`) === "active", 6000); await quiet();
     chk("E11 끝 답에 지난 «기다린다» 는 말이 섞이지 않는다", slack.texts("C1", root).filter((x) => !x.includes("목록 읽기")).join() === "거절돼서 목록을 읽지 못했습니다.", slack.texts("C1", root)); }
+  { const root = slack.newTs(), n = exec.started.length;
+    process.env.PUBLIC_URL = "https://test.example.org";
+    const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+kdEOAAAAAElFTkSuQmCC";
+    await owner(`INSERT INTO org_member(tenant_id,id,kind,display_name,avatar) VALUES ($1,'agent-sales','agent','영업팀장',$2)`, [W1, image]);
+    await owner(`INSERT INTO agent(tenant_id,key,name,sponsor_member,stage,created_by,member_id) VALUES ($1,'sales','영업팀장','u1','working','u1','agent-sales')`, [W1]);
+    const base = policy.resolvePolicy.bind(policy);
+    policy.resolvePolicy = async input => {
+      const v = await base(input);
+      if (v.ok && input.agentKey === "sales") v.policy.agent = { key: "sales", name: "영업팀장", memberId: "agent-sales", sponsor: "u1" };
+      return v;
+    };
+    await mention("U0000001", "영업팀장한테 이번 주 매출 물어봐", { ts: root });
+    const a = await started(n+1);
+    chk("E12 지명한 담당자의 정책과 계정으로 실행", a.policy.agent.key === "sales" && a.requester.actor.memberId === "u1" && asked.at(-1).agentKey === "sales" && a.prompt.includes("이번 주 매출"), a.policy.agent.key);
+    await inT(() => rt.segmentTick(a.ref, { draft: ["이번 주 숫자는 123"] }));
+    await shown(root, "123");
+    await end(a, { status: "done", text: "이번 주 숫자는 123입니다." });
+    await shown(root, "123입니다.");
+    const posted = slack.visible("C1", root).find(m => m.text.includes("123"));
+    chk("E12 답변 첫 줄은 실제 실행한 에이전트", posted?.blocks?.[0]?.elements?.at(-1)?.text === "영업팀장 · 에이전트", posted?.blocks);
+    const url = posted?.blocks?.[0]?.elements?.[0]?.image_url;
+    chk("E12 담당자의 사진은 본문과 별도로 보낸다", url?.startsWith("https://test.example.org/api/messenger/agent-photo/") && posted.text.includes("123입니다."));
+    if (url) {
+      const path = new URL(url).pathname;
+      const read = (ws, p = path) => fetch(new URL(p, URL0), { headers: { "x-test-ws": ws } });
+      const photo = await read("w1");
+      chk("E12 담당자의 사진만 보인다", photo.headers.get("content-type") === "image/png" && Buffer.from(await photo.arrayBuffer()).toString("base64") === image.split(",")[1]);
+      chk("E12 다른 워크스페이스, 변조, 만료 주소로는 볼 수 없다", (await read("w2")).status === 404 && (await read("w1", path.replace(/.{8}$/, "aaaaaaaa"))).status === 404 && (await read("w1", path.replace(/\/\d{13}\//, "/1/"))).status === 404);
+      await owner(`UPDATE org_member SET avatar=NULL WHERE tenant_id=$1 AND id='agent-sales'`, [W1]);
+      chk("E12 사진을 내리면 주소도 폐기된다", (await read("w1")).status === 404);
+    }
+    await reply("U0000001", "전주도 확인해 줘", root);
+    const b = await started(n+2);
+    chk("E12 같은 스레드의 같은 사람은 담당자를 이어 간다", b.policy.agent.key === "sales" && b.prompt.includes("123"), b.policy.agent.key);
+    await end(b, { status: "done", text: "지난 주 숫자는 456입니다." }); await shown(root, "456");
+    await mention("U0000002", "내 일정 알려줘", { root });
+    const other = await started(n+3);
+    chk("E12 다른 사람에게는 담당자와 그 담당자의 실행 기록을 넘기지 않는다", other.policy.agent.key === "liv" && !other.prompt.includes("456") && !other.prompt.includes("123"), other.policy.agent.key);
+    await end(other, { status: "done", text: "확인했어요." }); await shown(root, "확인했어요");
+  }
   const stuck = await owner(`SELECT run_id FROM org_messenger_run WHERE settled_at IS NULL AND tenant_id = $1`, [W1]); await until(async () => (await owner(`SELECT 1 FROM org_messenger_run WHERE settled_at IS NULL AND tenant_id = $1`, [W1])).length === 0, 5000);
   chk("끝난 실행이 «보이는 중» 으로 남지 않는다", (await owner(`SELECT 1 FROM org_messenger_run WHERE settled_at IS NULL AND tenant_id = $1`, [W1])).length === 0, stuck);
 });

@@ -12,9 +12,12 @@ import { memberBySlackEmail, memberBySlackLogin, type SlackPersonCtx } from "../
 import { isBotToken, type BotIdentity } from "../../org/bridge/slack/plan.js";
 import { isSlackTransport, shortError, type BridgeRow } from "../../org/bridge/plan.js";
 import * as bridges from "../../org/bridge/store.js";
+import { getMemberSecretPublic } from "../../org/credentials/member-secret-store.js";
 import { getMember } from "../../org/store/members.js";
 import { currentTenant } from "../../org/tenant-context.js";
 import type { Installation } from "../installation.js";
+import { replyProfile } from "./profile.js";
+import { assignSlack } from "./assignment.js";
 import { SlackMessenger } from "./adapter.js";
 
 const OPEN_MS = 10_000, BOT_MS = 60 * 60_000;
@@ -57,15 +60,18 @@ export async function openSlackInstallation(id: string): Promise<Installation | 
   //  설정 · 토큰이 그대로면 어댑터를 이어 쓴다(그 안의 기억을 버리지 않는다).
   const stamp = crypto.createHash("sha256").update(JSON.stringify([row.updated_at, row.conversation, token])).digest("hex");
   if (hit && hit.stamp === stamp) { hit.at = d.now(); return hit.inst; }
-  const inst = build(row, token, await slackBotOf(row, token), key);
+  const ref = row.bot_token_ref;
+  const meta = await getMemberSecretPublic(ref.owner, ref.kind, ref.scope_key).catch(() => null);
+  const customize = String(meta?.meta?.scope ?? "").split(",").includes("chat:write.customize");
+  const inst = build(row, token, await slackBotOf(row, token), key, customize);
   if (opened.size > 2000) opened.clear();
   opened.set(key, { at: d.now(), stamp, inst });
   return inst;
 }
 
-function build(row: BridgeRow, token: string, bot: BotIdentity, key: string): Installation {
+function build(row: BridgeRow, token: string, bot: BotIdentity, key: string, customize: boolean): Installation {
   const d = liveBridgeDeps();
-  const adapter = new SlackMessenger({ install: key, token, bot, api: d.api, now: d.now, onDisabled: (f, why) => { logger.info({ bridge: row.id, feature: f, why }, "[messenger] 슬랙 기능을 대체 표시로 바꾼다"); } });
+  const adapter = new SlackMessenger({ install: key, token, bot, customize, api: d.api, now: d.now, onDisabled: (f, why) => { logger.info({ bridge: row.id, feature: f, why }, "[messenger] 슬랙 기능을 대체 표시로 바꾼다"); } });
   const ctx: SlackPersonCtx = { key, api: d.api, botToken: token, teamId: bot.team_id, now: d.now };
 
   /** proven = 관리자가 확인한 신원 표 · 본인 계정 증명 · matched = 같은 이메일. 어느 쪽도 아니면 연결되지 않은 사람이다. */
@@ -86,6 +92,8 @@ function build(row: BridgeRow, token: string, bot: BotIdentity, key: string): In
   };
   return {
     id: row.id, settings: row.conversation, adapter, actor,
+    profile: run => replyProfile(row.id, run),
+    assign: (raw, prior) => assignSlack(bot.user_id, raw, prior),
     externalOf: async (memberId) => {
       const r = await itemsPool.query(
         `SELECT DISTINCT pi.external_id FROM person_identity pi JOIN org_member om ON om.id = pi.person_id AND om.tenant_id = ${TENANT_DEFAULT_EXPR}

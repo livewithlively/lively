@@ -11,6 +11,7 @@ export type Controls =
 
 /** 보낼 글 하나 — 표준 마크다운. fields 는 «이름 · 값» 줄(승인 내용). */
 export interface OutMessage {
+  profile?: ReplyProfile;
   text: string;
   fields?: Array<{ name: string; value: string }>;
   controls?: Controls;
@@ -23,7 +24,8 @@ export interface OutMessage {
 }
 
 /** 글이 놓일 자리. thread 가 null 이면 꼭대기에 쓴다. */
-export interface OutPlace { channel: string; thread: string | null }
+export interface ReplyProfile { name: string; image?: string }
+export interface OutPlace { channel: string; thread: string | null; profile?: ReplyProfile }
 
 /** 스레드의 앞 글 한 줄(메신저 서식을 푼 글). */
 export interface PastLine { externalId: string | null; botId: string | null; mine: boolean; text: string; at: string }

@@ -1,6 +1,6 @@
 // 메신저 설치 하나(#6668) — 흐름(inbound · display)이 아는 설치의 꼴. 메신저마다 여는 함수는 자기 폴더에 있다(slack/installation.ts).
 import type { ActorRef } from "../agent-runtime/contract.js";
-import type { MessengerAdapter } from "./adapter.js";
+import type { MessengerAdapter, ReplyProfile } from "./adapter.js";
 import type { ConversationSettings } from "./decide.js";
 import { getBridge } from "../org/bridge/store.js";
 
@@ -9,6 +9,8 @@ export interface Installation {
   id: string;
   settings: ConversationSettings;
   adapter: MessengerAdapter;
+  profile?(runId: string): Promise<ReplyProfile | null>;
+  assign?(raw: string, prior: { install: string; key: string; thread: string; sender: string; member: string } | null): Promise<{ key: string; text: string } | { problem: string } | null>;
   /** 보낸 사람의 신원 — 서버가 확인한 것만으로 만든다(글 본문 · 단추 값은 쓰지 않는다). */
   actor(externalId: string): Promise<ActorRef>;
   /** 구성원의 이 메신저 식별자 — 확인된 신원 표만 본다. 모르면 null */
