@@ -1,7 +1,7 @@
-// #4769 링크 미리보기 — 순수 판정(주소 정규화 · SSRF 판정 · HTML 파싱). 사양 표(L1~L12)는 스크래치 spec-link-preview.md.
+// #4769 링크 미리보기 — 순수 판정(주소 정규화 · HTML 파싱). 어디로 나가도 되는지는 net/ssrf.test.ts · net/public-fetch.test.ts 가 본다. 사양 표(L1~L12)는 스크래치 spec-link-preview.md.
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { isForbiddenAddress, normalizePreviewUrl, parseLinkMeta, LINK_PREVIEW_URL_MAX } from "./link-preview.js";
+import { normalizePreviewUrl, parseLinkMeta, LINK_PREVIEW_URL_MAX } from "./link-preview.js";
 
 // ── A. 주소 ──
 test("L1 http · https 만 — 조각은 떼고 자격이 든 주소는 거부", () => {
@@ -17,26 +17,6 @@ test("L2 길이 경계 — 2048자 통과 · 2049자 거부", () => {
   const base = "https://example.com/";
   assert.ok(normalizePreviewUrl(base + "a".repeat(LINK_PREVIEW_URL_MAX - base.length)));
   assert.equal(normalizePreviewUrl(base + "a".repeat(LINK_PREVIEW_URL_MAX - base.length + 1)), null);
-});
-
-// ── B. SSRF — 풀린 IP 로 판정 ──
-test("L3 ★ 사설 · 루프백 · 링크로컬 · 메타데이터 · CGNAT · 멀티캐스트 · 미지정은 막는다", () => {
-  for (const ip of ["127.0.0.1", "127.9.9.9", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.255.255", "224.0.0.1", "255.255.255.255", "0.0.0.0"]) {
-    assert.equal(isForbiddenAddress(ip), true, ip);
-  }
-});
-test("L4 공인 IPv4 는 연다 — 경계값(172.15 · 172.32 · 100.63 · 100.128 · 9.255 · 11.0)", () => {
-  for (const ip of ["8.8.8.8", "172.15.0.1", "172.32.0.1", "100.63.255.255", "100.128.0.1", "9.255.255.255", "11.0.0.1", "223.255.255.255"]) {
-    assert.equal(isForbiddenAddress(ip), false, ip);
-  }
-});
-test("L5 ★ IPv6 — 루프백 · 링크로컬 · 고유 로컬 · 멀티캐스트 · IPv4 매핑(사설) · NAT64 는 막고 공인은 연다", () => {
-  for (const ip of ["::1", "::", "fe80::1", "fc00::1", "fd12::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:10.1.2.3", "64:ff9b::a00:1"]) assert.equal(isForbiddenAddress(ip), true, ip);
-  for (const ip of ["2606:4700::1111", "::ffff:8.8.8.8"]) assert.equal(isForbiddenAddress(ip), false, ip);
-});
-test("L6 IP 가 아닌 글자(이름)는 판정 불가 → 막는다(호출자가 먼저 풀어 넘긴다)", () => {
-  assert.equal(isForbiddenAddress("example.com"), true);
-  assert.equal(isForbiddenAddress(""), true);
 });
 
 // ── C. HTML 파싱 ──

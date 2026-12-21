@@ -15,7 +15,7 @@ import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import type { ActorRef, ApprovalAsk, ApprovalChoice, Audience, AuthorizeInput, AuthorizeResult, DecideResult } from "../../agent-runtime/contract.js";
 import {
   josa, plainText, REASON_WITHHELD, ANY, PENDING_MAX, PUBLISH, GRANT_TTL_MS, REQUEST_TTL_MS, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isLent, isOnlyMember, kindOfAccess, onlyMember,
-  parseResource, provenMember, toolsOfCapability, withinPlace, type AccessKind,
+  isBrowserCapability, parseResource, provenMember, toolsOfCapability, withinPlace, type AccessKind,
 } from "./access-spec.js";
 import { mayWrite, normalizeWrites } from "./agent-spec.js";
 import { ceilingOf, grantableTools, OUTSIDE_WRITE } from "./ceiling.js";
@@ -139,8 +139,13 @@ const PROVE_FIRST = "본인 확인이 된 구성원만 자기 자료 · 계정�
 interface Weighed { kind: AccessKind; /** 정할 사람에게 보이는 한 문장 */ label: string; /** 허용한 뒤의 목록에 쓰는 이름 */ what: string; approver: string; standing: boolean; lender: string | null }
 /** 청한 것을 잰다 — 이미 되면 allow, 안 되는 것이면 deny, 사람이 정할 것이면 누가 정하는지. authorize 와 decide(누른 순간의 재확인)가 함께 쓴다. */
 async function weigh(run: RunRow, agent: Row, capability: string, resource: string): Promise<AuthorizeResult | Weighed> {
+  if (isBrowserCapability(capability)) {
+    return deny("not_in_runs", "사람의 브라우저는 그 사람이 라이블리에서 열어 둔 작업 세션에서만 움직입니다. 여기서는 쓸 수 없으니, 필요한 내용을 직접 붙여 달라고 하거나 작업 세션에서 부탁해 달라고 답하세요");
+  }
   const can = await grantableTools();
   const kind = kindOfAccess(capability, resource, (t) => can.has(t));
+  //  늘 켜진 도구(기록 · 묻기)는 청할 수 있는 목록에 없다 — 이미 가진 것을 «줄 수 없다» 고 답하지 않는다.
+  if (!kind && resource === ANY && (await ceilingOf(agent, run)).tools.has(capability)) return { effect: "allow" };
   if (!kind) return deny("not_delegable", `'${capability}' 은(는) 이 길로 청할 수 없습니다. 관리 설정 · 비밀번호 · 보내기는 사람이 직접 합니다`);
   if (run.identity.kind === "member" && (kind === "external_write" || capability === OUTSIDE_WRITE)) {
     return deny("personal_run", "본인 권한으로 도는 1:1 대화에서는 바깥 채널에 글을 쓰지 않습니다. 보낼 글을 답으로 드리면 본인이 올리거나, 그 채널에서 다시 부탁할 수 있습니다");
@@ -178,8 +183,12 @@ async function weigh(run: RunRow, agent: Row, capability: string, resource: stri
   }
   if (!me) return deny("identity_not_proven", PROVE_FIRST);
   if (kind === "personal") {
-    const tool = capability === "browser" ? "" : await toolTitle(capability);
-    return { kind, label: tool ? `${by} 회원님의 연결된 계정으로 ${tool} 도구를 쓰려고 합니다` : `${by} 회원님의 브라우저로 일하려고 합니다`, what: tool ? `본인 계정으로 ${tool} 도구 쓰기` : "본인 브라우저로 일하기", approver: me, standing: false, lender: me };
+    //  허락해도 쓸 수 없는 것을 묻지 않는다 — 그 도구가 켜져 있고, 이 사람이 그 앱을 연결해 둔 때만.
+    const { personalToolFor } = await import("../../mcp/dynamic-tools.js"), found = await personalToolFor(capability, me);
+    if (found === "absent") return deny("not_found", `이 워크스페이스에는 '${capability}' 도구가 켜져 있지 않습니다`);
+    if (found === "not_connected") return deny("not_connected", "부탁한 분이 그 앱을 라이블리에 연결하지 않았거나, AI 가 그 계정을 직접 쓰는 것을 꺼 두었습니다. 라이블리의 가져오기에서 연결한 뒤 다시 부탁해 달라고 답하세요");
+    const tool = `«${named(found.title)}»`;
+    return { kind, label: `${by} 회원님의 연결된 계정으로 ${tool} 도구를 쓰려고 합니다`, what: `본인 계정으로 ${tool} 도구 쓰기`, approver: me, standing: false, lender: me };
   }
   if (!run.privateOwner || audienceKey(run.output) === audienceKey(run.audience)) return { effect: "allow" };   // 좁혀 둔 답이 없다 — 공개를 따로 정할 것이 없다
   if (run.privateOwner !== me) return deny("forbidden", "이 답에 쓴 자료를 빌려준 사람만 공개를 정할 수 있습니다");

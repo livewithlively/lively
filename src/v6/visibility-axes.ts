@@ -11,6 +11,7 @@
 //  기본값은 전부 **켜짐** — 지금 동작 그대로다(끄기 전까지 아무것도 달라지지 않는다).
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
+import { currentTenant } from "../org/tenant-context.js";
 import { ensureInviteOnlyColumn, inviteOnlySql } from "./project-invite-column.js";   // #5598 롤 창
 
 /** 공개범위를 걸 수 있는 맥락 유형. 새 축이 생기면 여기에 한 줄 + 강제 지점에서 axisOn 확인. */
@@ -26,34 +27,41 @@ export const AXIS_LABEL: Record<VisAxis, string> = {
 };
 
 const TTL_MS = 30_000;
-let cache: { v: Record<VisAxis, boolean>; at: number } | null = null;
+const cache = new Map<string | null, { v: Record<VisAxis, boolean>; at: number }>();
 const ALL_ON = (): Record<VisAxis, boolean> =>
   Object.fromEntries(VIS_AXES.map((a) => [a, true])) as Record<VisAxis, boolean>;
+
+async function readVisAxes(): Promise<Record<VisAxis, boolean>> {
+  const r = await itemsPool.query(`SELECT visibility_axes FROM org_runtime_config WHERE id=1`);
+  const raw = (r.rows[0]?.visibility_axes ?? {}) as Record<string, unknown>;
+  const v = ALL_ON();
+  // 명시적으로 false인 축만 끈다. 새 축은 기존 워크스페이스에서도 켜진다.
+  for (const a of VIS_AXES) if (raw[a] === false) v[a] = false;
+  return v;
+}
 
 /** 축 설정 전체. 조회 실패 시 **켜짐(현행 동작)** 으로 답한다 — 설정을 못 읽었다고 잠금이 풀리면 그게 유출이다. */
 export async function visAxes(): Promise<Record<VisAxis, boolean>> {
   const now = Date.now();
-  if (cache && now - cache.at < TTL_MS) return cache.v;
-  let v = ALL_ON();
+  const key = currentTenant()?.id ?? null;
+  const saved = cache.get(key);
+  if (saved && now - saved.at < TTL_MS) return saved.v;
   try {
-    const r = await itemsPool.query(`SELECT visibility_axes FROM org_runtime_config WHERE id=1`);
-    const raw = (r.rows[0]?.visibility_axes ?? {}) as Record<string, unknown>;
-    // 명시적으로 false 인 것만 끈다(키가 없으면 켜짐) — 새 축이 추가돼도 기존 조직에서 자동으로 켜진 채 시작한다.
-    for (const a of VIS_AXES) if (raw[a] === false) v[a] = false;
+    const v = await readVisAxes();
+    cache.set(key, { v, at: now });
+    return v;
   } catch (e) {
     logger.warn({ err: (e as Error)?.message }, "[vis-axes] 설정 조회 실패 — 전부 켜짐으로 간주(안전한 쪽)");
-    v = ALL_ON();
+    return ALL_ON();
   }
-  cache = { v, at: now };
-  return v;
 }
 
-/** 이 축의 공개범위 강제가 켜져 있나. 강제 지점들이 이걸 보고 필터를 건너뛴다. */
-export async function axisOn(axis: VisAxis): Promise<boolean> {
-  return (await visAxes())[axis];
+/** fresh 읽기는 캐시와 기본값을 쓰지 않는다. 민감한 자료를 새로 가져오는 쪽이 설정 오류 시 멈추는 데 쓴다. */
+export async function axisOn(axis: VisAxis, { fresh = false } = {}): Promise<boolean> {
+  return (await (fresh ? readVisAxes() : visAxes()))[axis];
 }
 
-export function invalidateVisAxes(): void { cache = null; }
+export function invalidateVisAxes(): void { cache.delete(currentTenant()?.id ?? null); }
 
 /** 설정 저장. 캐시를 즉시 버려 다음 요청부터 반영된다. */
 export async function setVisAxes(patch: Partial<Record<VisAxis, boolean>>): Promise<Record<VisAxis, boolean>> {

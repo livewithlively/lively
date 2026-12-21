@@ -44,6 +44,8 @@ export interface Capture {
    *  저장 단계는 실패한 호출을 결과와 섞지 않는다(run-ingest 가 갈라 «없는 스레드» 판정에만 넘긴다).
    */
   error?: string;
+  /** (#5999) Claude 가 아닌 제공자의 원문을 이 꼴로 푼 것이면 그 제공자(chatgpt-parse) — 자료의 via 칸이 갈린다. Claude 는 칸이 없다. */
+  provider?: "chatgpt";
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -65,11 +67,15 @@ export function readCapture(c: CaptureFile): Capture | null {
   const name = str(c.tool_name) ?? "";
   const m = /^mcp__claude_ai_([A-Za-z0-9_]+?)__(.+)$/.exec(name);
   if (!m) return null;
-  const connector = m[1].replace(/_/g, " ");
+  return captureOf(m[1].replace(/_/g, " "), m[2], c);
+}
+
+/** (#5999) 원문 한 건의 공통 풀이 — 실패한 호출 · 결과 글 · 글 속 JSON. 이름(커넥터 · 도구)은 제공자마다 다르게 읽으므로 부르는 쪽이 준다. */
+export function captureOf(connector: string, tool: string, c: CaptureFile): Capture {
   const input = isRec(c.tool_input) ? c.tool_input : {};
-  if (c.failed === true) return { connector, tool: m[2], input, text: "", json: null, error: String(c.error ?? "").slice(0, 500) };
+  if (c.failed === true) return { connector, tool, input, text: "", json: null, error: String(c.error ?? "").slice(0, 500) };
   const text = str(c.saved_text) ?? responseText(c.tool_response);
-  return { connector, tool: m[2], input, text, json: tryJson(text) };
+  return { connector, tool, input, text, json: tryJson(text) };
 }
 
 /** 슬랙·노션은 안쪽 JSON 의 글 칸(result · messages · text)을 본다. */
@@ -393,6 +399,16 @@ export function isGmailSearch(cap: Capture): boolean {
   return j.threads === undefined && Object.keys(j).every((k) => k === "resultCountEstimate" || k === "resultSizeEstimate") && !j.nextPageToken;
 }
 
+/** 검색 결과의 스레드(스레드 id · 그 안의 메시지 id)와 다음 쪽 — 무엇을 펼칠지(직접 읽는 러너)와 다 펼쳤는지(harvestUnits)가 같은 풀이를 쓴다. */
+export function gmailSearchPage(cap: Capture): { threads: Array<{ id: string; msgs: string[] }>; next: string | null } {
+  const j = isRec(cap.json) ? cap.json : {};
+  const threads = (Array.isArray(j.threads) ? j.threads : []).map((t) => {
+    if (!isRec(t) || !str(t.id)) return null;
+    return { id: String(t.id), msgs: Array.isArray(t.messages) ? t.messages.map((m) => (isRec(m) ? str(m.id) : null)).filter((x): x is string => !!x) : [] };
+  }).filter((t): t is { id: string; msgs: string[] } => !!t);
+  return { threads, next: str(j.nextPageToken) || null };
+}
+
 /** get_thread · get_message 결과가 제 모양인가 — {id, messages:[…]} · {id, …메시지 칸}. */
 export function isGmailFetch(cap: Capture): boolean {
   const j = cap.json;
@@ -418,7 +434,7 @@ function parseSender(s: string | null): { email: string | null; name: string | n
 }
 
 /** 메시지 → RawItem(connectors/gmail.ts toRawItem 과 같은 좌표). */
-export function gmailItem(m: GmailMsg, ctx: { instance: string; mailbox: string }): RawItem {
+export function gmailItem(m: GmailMsg, ctx: { instance: string; mailbox: string; via?: string }): RawItem {
   const who = parseSender(m.sender);
   const iso = m.date ?? undefined;
   return {
@@ -431,7 +447,7 @@ export function gmailItem(m: GmailMsg, ctx: { instance: string; mailbox: string 
     body: clean(m.body ?? m.snippet) || undefined,
     occurred_at: iso,
     updated_at: iso,
-    fields: { threadId: m.threadId ?? undefined, labelIds: m.labelIds, snippet: clean(m.snippet), date_header: m.dateHeader ?? undefined, via: "claude_connector" },
+    fields: { threadId: m.threadId ?? undefined, labelIds: m.labelIds, snippet: clean(m.snippet), date_header: m.dateHeader ?? undefined, via: ctx.via ?? "claude_connector" },
   };
 }
 

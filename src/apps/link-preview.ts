@@ -3,9 +3,7 @@
 //  왜 서버가 하나: 앱 화면은 샌드박스(CSP connect-src 가 제 앱 폴더뿐)라 남의 사이트를 못 읽는다. 슬랙이 링크를 붙이면
 //  제목 · 설명 · 그림 카드(unfurl)를 그리는 것은 슬랙 서버가 그 주소를 대신 읽기 때문이다. 우리도 같은 자리에 둔다.
 //
-//  ⚠ 서버가 남이 준 주소로 나가는 것은 SSRF 다 — 사설망 · 루프백 · 링크로컬 · 메타데이터 주소(169.254.169.254)로는 절대 나가지 않는다.
-//   주소(호스트 이름)가 아니라 **풀린 IP** 로 판정한다(DNS 가 사설 IP 를 가리킬 수 있다 — DNS 리바인딩). 리다이렉트도 홉마다 다시 판정한다.
-import { isIP } from "node:net";
+//  ⚠ 서버가 남이 준 주소로 나간다 — 주소 판정 · 연결 · 리다이렉트는 net/public-fetch.ts 한 벌이 한다(여기에 판정을 따로 두지 않는다 #6677).
 
 export const LINK_PREVIEW_URL_MAX = 2048;
 export const LINK_PREVIEW_HTML_MAX = 512 * 1024;      // 머리(meta)는 앞쪽에 있다 — 그 이상은 읽지 않는다
@@ -32,36 +30,6 @@ export function normalizePreviewUrl(raw: unknown): string | null {
   if (u.username || u.password) return null;   // 자격이 든 주소는 밖으로 안 보낸다
   u.hash = "";
   return u.toString();
-}
-
-/** 이 IP 로는 나가지 않는다 — 사설 · 루프백 · 링크로컬 · 멀티캐스트 · 미지정 · 공유 주소(100.64/10) · IPv4 매핑 IPv6 도 같은 잣대. */
-export function isForbiddenAddress(ip: string): boolean {
-  const kind = isIP(ip);
-  if (kind === 4) return forbiddenV4(ip);
-  if (kind === 6) {
-    const low = ip.toLowerCase();
-    const mapped = /^(?:0*:)*ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(low) || /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(low);
-    if (mapped) return forbiddenV4(mapped[1]);
-    if (low === "::" || low === "::1") return true;
-    if (/^fe[89ab]/.test(low)) return true;        // 링크로컬 fe80::/10
-    if (/^f[cd]/.test(low)) return true;           // 고유 로컬 fc00::/7
-    if (/^ff/.test(low)) return true;              // 멀티캐스트
-    if (/^64:ff9b:/.test(low)) return true;        // NAT64 — 안의 v4 가 사설일 수 있다
-    return false;
-  }
-  return true;   // IP 가 아니면(이름) 판정 불가 → 막는다. 호출자는 먼저 풀어서 넘긴다.
-}
-function forbiddenV4(ip: string): boolean {
-  const p = ip.split(".").map((x) => Number(x));
-  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-  const [a, b] = p;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;                 // 링크로컬 · 클라우드 메타데이터
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;       // CGNAT 공유
-  if (a >= 224) return true;                               // 멀티캐스트 · 예약 · 브로드캐스트
-  return false;
 }
 
 const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };

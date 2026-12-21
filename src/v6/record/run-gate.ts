@@ -37,6 +37,12 @@ async function usedLent(g: Grant, run: RunRow): Promise<void> {
   await markGrantUsed(g.id);
 }
 
+/** 빌린 계정으로 부르기 직전 — 읽는 것이고, 그 사람이 그 앱을 지금도 연결해 두었나. 허락한 뒤에 도구의 등급이 바뀌거나 연결을 끊었을 수 있다. */
+async function stillReadable(tool: string, lender: string, facts: ToolCallFacts): Promise<void> {
+  if (facts.writes !== false) refuse("read_only", "빌린 계정으로는 읽기만 합니다");
+  if (typeof (await (await import("../../mcp/dynamic-tools.js")).personalToolFor(tool, lender)) === "string") refuse("not_connected", "계정을 빌려준 분이 그 앱의 연결을 끊었거나, AI 가 직접 쓰는 것을 꺼 두었습니다");
+}
+
 export async function requireRunTool(user: LivelyUser, tool: string, facts: ToolCallFacts = {}): Promise<LivelyUser> {
   const ref = user.run!;
   const run = await loadRun(ref.run);
@@ -50,6 +56,7 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
     if (!g || !g.lender || g.lender !== user.userId) return refuse("grant_ended", "허용이 끝났거나 거둬졌습니다");
     if (!toolsOfCapability(g.capability).includes(tool)) return refuse("not_in_ceiling", `이 허용으로는 '${tool}' 도구를 쓸 수 없습니다`);
     if (g.resource !== ANY && resourceOfCall(tool, facts.args) !== g.resource) return refuse("not_this_resource", "허용받은 자료가 아닙니다");
+    if (g.kind === "personal") await stillReadable(tool, g.lender, facts);
     await usedLent(g, run);
     return user;
   }
@@ -57,7 +64,15 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
   if (user.userId !== run.identity.memberId) return refuse("identity_changed", "이 실행의 신원이 바뀌었습니다. 새 토큰으로 이어야 합니다");
   if (run.identity.kind === "member" && !(await hasPersonalUse(run.agentId, user.userId))) return refuse("consent_revoked", "본인이 이 에이전트의 개인 권한 사용을 거뒀습니다");
 
-  const { tools, resourceOnly, needsMe } = await ceilingOf(agent, run);
+  const { tools, resourceOnly, lentOnly, needsMe } = await ceilingOf(agent, run);
+  //  본인의 계정을 빌린 도구 — 그 사람으로 바꿔 부른다. 읽는 것만이다(적는 도구였다면 여기서 막힌다).
+  if (lentOnly.has(tool)) {
+    const g = await findGrant(run, tool, ANY), lender = g?.lender ? await lenderFor(g.lender, tool, user) : null;
+    if (!g || !lender) return refuse("grant_ended", "계정을 빌려준 허용이 끝났거나 거둬졌습니다");
+    await stillReadable(tool, lender.userId, facts);
+    await usedLent(g, run);
+    return lender;
+  }
   const resource = resourceOfCall(tool, facts.args);
   if (resource && run.identity.kind === "agent" && tools.has(tool)) {
     const own = !resourceOnly.has(tool) && (await resourceSeenBy(resource, run.identity.memberId)).ok;

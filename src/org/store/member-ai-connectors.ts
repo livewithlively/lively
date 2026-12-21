@@ -395,13 +395,15 @@ export function chatgptCollectEffective(value: unknown, codeDefault: boolean = C
  *  명시로 끈 워크스페이스가 DB 가 잠깐 막힌 사이에 열린다.
  *  deps.codeDefault 는 시험 이음매다(«기본값이 참인 판» 의 동작을 지금 못박으려고) — 부르는 자리는 넘기지 않는다.
  *  deps.q 는 읽을 연결이다 — 트랜잭션 연결을 쥔 채 부르는 자리(수집 단위의 담당 판정)가 풀에서 연결을 하나 더 집지 않게. 비우면 풀.
+ *  requireKnown은 이미 읽어 놓은 판에서 조회 오류와 명시 중단을 구분한다. 오류가 나면 저장을 보류하고 나중에 다시 확인한다.
  */
-export async function chatgptCollectEnabled(deps: { codeDefault?: boolean; q?: { query: (sql: string) => Promise<{ rows: any[] }> } } = {}): Promise<boolean> {
+export async function chatgptCollectEnabled(deps: { codeDefault?: boolean; requireKnown?: boolean; q?: { query: (sql: string) => Promise<{ rows: any[] }> } } = {}): Promise<boolean> {
   try {
     const r = await (deps.q ?? itemsPool).query(`SELECT collect_chatgpt_enabled FROM org_runtime_config WHERE id=1`);
     return chatgptCollectEffective(r.rows[0]?.collect_chatgpt_enabled, deps.codeDefault ?? CHATGPT_COLLECT_DEFAULT);
   } catch (err) {
     logger.error({ err: String(err) }, "ChatGPT 수집 출시 스위치를 읽지 못했다 — 꺼짐으로 본다(fail-closed, #5999)");
+    if (deps.requireKnown) throw new Error("ChatGPT 지메일 수집 설정을 확인하지 못했습니다");
     return false;
   }
 }
