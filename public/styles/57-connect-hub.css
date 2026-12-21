@@ -961,3 +961,43 @@
 /* 그 창 안의 로그인 걸음 — 초록 테두리 대신 옅은 선 · 개발자용 터미널 길은 걷는다(이 차례는 터미널을 모르는 사람의 것이다). */
 .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login .aiacct-login { border-color: var(--d3-line); box-shadow: none; }
 .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login .aiacct-dev { display: none; }
+
+/* ── (#6584 5판 03) 첫 카드 — 팀 랜딩 차례가 처음 설 때 한 번. 왼쪽 칸 없이 창 한가운데에 선다([시작하기] 를 누르면 AI 계정 고르기). */
+.cnh-tintro[hidden] { display: none; }
+.cnh .cnh-sheet[data-team="true"][data-intro="true"] > .cnh-sh-b { grid-template-columns: minmax(0, 1fr); }
+.cnh-sheet[data-team="true"][data-intro="true"] > .cnh-sh-b > :not(.cnh-tintro) { display: none; }
+.cnh-tintro { display: flex; flex-direction: column; align-items: center; padding: 8px 24px 28px; overflow-y: auto; text-align: center; word-break: keep-all; }
+.cnh-tintro-art { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.25fr); align-items: center; gap: 22px; width: 100%; max-width: 760px; padding: 22px 24px; border-radius: 20px; background: linear-gradient(135deg, color-mix(in srgb, var(--d3-mint) 26%, var(--d3-surface)), color-mix(in srgb, var(--d3-mint) 8%, var(--d3-surface)) 60%, color-mix(in srgb, var(--d3-blue) 10%, var(--d3-surface))); text-align: left; }
+.cnh-tintro-pills { display: flex; flex-direction: column; gap: 12px; }
+.cnh-tintro-pill { padding: 10px 14px; border-radius: 999px; background: var(--d3-surface); box-shadow: var(--d3-shadow-1); font-size: 13.5px; font-weight: 600; color: var(--d3-ink); }
+.cnh-tintro-sl { padding: 12px 14px 14px; border: 1px solid var(--d3-line); border-radius: 14px; background: var(--d3-surface); box-shadow: var(--d3-shadow-2); }
+.cnh-tintro-ch { margin: 0 0 10px; padding-bottom: 9px; border-bottom: 1px solid var(--d3-line); font-size: 13px; color: var(--d3-ink); }
+.cnh-tintro-msg { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 9px; margin-top: 10px; }
+.cnh-tintro-msg > .cnh-tintro-av, .cnh-tintro-msg > .cnh-tmark { width: 30px; height: 30px; border-radius: 8px; }
+.cnh-tintro-av { display: grid; place-items: center; background: var(--d3-blue); font-size: 13px; font-weight: 700; color: #fff; }
+.cnh-tintro-msg p { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 13px; line-height: 1.55; color: var(--d3-ink-2); }
+.cnh-tintro-msg p b { font-size: 13px; color: var(--d3-ink); }
+.cnh-tintro-msg p em { padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--d3-blue) 14%, transparent); font-style: normal; font-weight: 600; color: var(--d3-blue); }
+.cnh-tintro-src { align-self: flex-start; margin-top: 6px; padding: 2px 8px; border: 1px solid var(--d3-line); border-radius: 6px; font-size: 11.5px; font-style: normal; color: var(--d3-ink-3); }
+.cnh-tintro-h { margin: 26px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; color: var(--d3-ink); }
+.cnh-tintro-p { margin: 12px 0 22px; font-size: 15px; line-height: 1.65; color: var(--d3-ink-3); }
+.cnh-tintro-p > span { display: block; }
+.cnh-tintro-cs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 560px; margin: 0; padding: 0; list-style: none; text-align: left; }
+.cnh-tintro-c { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border: 1px solid var(--d3-line); border-radius: var(--d3-r4); background: var(--d3-surface); }
+.cnh-tintro-n { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; color: var(--d3-ink-3); }
+.cnh-tintro-n i { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--d3-fill); font-size: 12px; font-style: normal; font-weight: 700; color: var(--d3-ink-2); }
+.cnh-tintro-c b { font-size: 17px; letter-spacing: -.01em; color: var(--d3-ink); }
+.cnh-tintro-sub { font-size: 13.5px; color: var(--d3-ink-3); }
+.cnh-tintro-ai { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 560px; margin: 12px 0 0; padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--d3-mint) 45%, var(--d3-line)); border-radius: var(--d3-r4); background: color-mix(in srgb, var(--d3-mint) 10%, var(--d3-surface)); font-size: 13.5px; text-align: left; color: var(--d3-ink-3); }
+.cnh-tintro-ai > .cnh-tmark { flex: none; width: 22px; height: 22px; border-radius: 6px; }
+.cnh-tintro-ai b { flex: none; font-size: 14.5px; color: var(--d3-ink); }
+.cnh-tintro-go { min-width: 240px; margin-top: 22px; padding: 14px 28px; border: 0; border-radius: 12px; background: var(--d3-primary); font: inherit; font-size: 15.5px; font-weight: 700; color: var(--d3-on-primary); cursor: pointer; }
+.cnh-tintro-go:hover, .cnh-tintro-go:focus-visible { filter: brightness(1.12); outline: none; }
+@media (max-width: 860px) {
+  .cnh-tintro { padding: 4px 14px 20px; }
+  .cnh-tintro-art { grid-template-columns: minmax(0, 1fr); padding: 16px; }
+  .cnh-tintro-pills { flex-direction: row; flex-wrap: wrap; gap: 8px; }
+  .cnh-tintro-h { font-size: 23px; }
+  .cnh-tintro-cs { grid-template-columns: minmax(0, 1fr); }
+  .cnh-tintro-ai { flex-wrap: wrap; }
+}
