@@ -19,6 +19,7 @@
 //   D12 만들다 실패(표시를 적는 줄이 깨짐) → 에이전트 · 변경안도 남지 않는다
 //   D13 스위치를 켜는 창구 → 켠 관리자가 책임자인 기본 에이전트가 선다 · 정비를 또 돌려도 하나
 //   D14 세션에 붙인 에이전트가 없으면 session_agent 가 기본 에이전트를 말한다 · 그래도 default:true
+//   D15 셀프호스트의 둘째 워크스페이스 → 들어오지 않은 박스 관리자가 아니라 그 워크스페이스의 소유자(부른 사람이 구성원이면 그 사람)가 책임자다 · 아무도 없으면 만들지 않는다
 import "../../../scripts/test-apps-root.mjs";
 import "../../../scripts/test-tmux-isolation.mjs";
 import pg from "pg";
@@ -211,6 +212,27 @@ try {
   await es.claimExecutionSession(sid, MATE, "claude");
   const view = await attempt(() => sessionAgentCapabilities.find((c) => c.name === "session_agent").handler({}, { userId: MATE, email: "", scopes, projects: ["*"] }, { source: "mcp", session: sid }));
   chk("D14 붙인 에이전트가 없으면 기본 에이전트를 말한다", !view.threw && view.out.default === true && view.out.agent?.name === "리브" && view.out.agent.key === (await readDefaultAgent()).key, view);
+
+  // ── D15 셀프호스트의 둘째 워크스페이스 — 구성원 표는 박스 전체의 것이다. 그 워크스페이스에 들어오지 않은 박스 관리자를 책임자로 세우지 않는다 ──
+  const { withTenant } = await import(`${D}/org/tenant-context.js`);
+  const WS2 = "00000000-0000-4000-8000-000000000152";
+  const OWNER = "da-owner";
+  await upsertMember({ id: OWNER, display_name: "둘째의 주인", state: "active", identities: [{ system: "lvly_account", external_id: OWNER }], scopes }, "pgt");
+  const modeBefore = process.env.LIVELY_TENANCY_MODE;
+  process.env.LIVELY_TENANCY_MODE = "registry";
+  try {
+    const in2 = (o) => withTenant({ id: WS2, slug: "second" }, () => ensureDefaultAgent(o));
+    await wipe();
+    const nobody = await in2({ sponsor: ADMIN });
+    await sql(`INSERT INTO gw_workspace_member(workspace_id, member_id, role) VALUES ($1, $2, 'member'), ($1, $3, 'owner')`, [WS2, MATE, OWNER]);
+    const byAdmin = await in2({ sponsor: ADMIN });
+    chk("★ D15 둘째 워크스페이스 — 구성원이 없으면 만들지 않고 · 들어오지 않은 박스 관리자가 불러도 그 워크스페이스의 소유자가 책임자다", nobody.agent === null && nobody.why === "no_sponsor" && byAdmin.done === "created" && byAdmin.agent.sponsor === OWNER, { nobody, byAdmin });
+    await wipe();
+    const byMate = await in2({ sponsor: MATE });
+    chk("D15 부른 사람이 그 워크스페이스의 구성원이면 그 사람이 책임자다", byMate.agent?.sponsor === MATE, byMate);
+  } finally {
+    if (modeBefore === undefined) delete process.env.LIVELY_TENANCY_MODE; else process.env.LIVELY_TENANCY_MODE = modeBefore;
+  }
 } catch (e) {
   fail++;
   console.error("FAIL 예외 —", e?.stack || e);
