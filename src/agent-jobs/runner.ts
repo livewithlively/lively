@@ -187,7 +187,7 @@ fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
 //  같은 에이전트가 동시에 두 일을 하면 크롬이 profile 하나를 나눠 쓰지 못한다 — 쓰는 중이면 이 작업만의 빈 자리로 연다.
 const browserServer = (b) => {
   const has = (p) => { try { return fs.existsSync(p); } catch (e) { return false; } };
-  const exe = [process.env.LVLY_BROWSER].filter(Boolean).concat(process.platform === "darwin" ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"] : ["/usr/bin/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium-browser"]).find(has);
+  const exe = [process.env.LVLY_BROWSER].filter(Boolean).concat(process.platform === "darwin" ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"] : ["/usr/bin/chromium-headless-shell", "/usr/bin/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium-browser"]).find(has);
   const bin = (n) => String(process.env.PATH || "").split(path.delimiter).map((d) => path.join(d, n)).find(has);
   const cli = bin("playwright-mcp"), npx = cli ? null : bin("npx");
   if (!exe || !(cli || npx)) return null;

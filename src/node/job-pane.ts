@@ -37,7 +37,8 @@ const srv = http.createServer((q, r) => {
   p.on("error", () => r.destroy()); r.on("close", () => p.destroy()); q.pipe(p);
 });
 srv.listen(0, "127.0.0.1", () => {
-  Object.assign(process.env, { ${JOB_ID_ENV}: String(C.jobId), ${JOB_BOOT_ENV}: C.boot, ${JOB_PORT_ENV}: String(srv.address().port), ${JOB_DIR_ENV}: C.dir }, C.workspace ? { ${JOB_WS_ENV}: C.workspace } : {});
+  // 이 판 프로세스의 환경이다(노드 에이전트의 것이 아니다) — 부트가 읽고 지운다. 명령줄 · 처음 환경에 없으니 프로세스 목록에도 보이지 않는다.
+  for (const [k, v] of [["${JOB_ID_ENV}", String(C.jobId)], ["${JOB_BOOT_ENV}", C.boot], ["${JOB_PORT_ENV}", String(srv.address().port)], ["${JOB_DIR_ENV}", C.dir], ["${JOB_WS_ENV}", C.workspace]]) if (v) process.env[k] = v;
   new Function("require", C.source)(require);
 });
 `;
