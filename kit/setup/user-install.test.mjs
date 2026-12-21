@@ -289,7 +289,7 @@ bashKept ? ok("⑤ 다른 matcher 의 동일 스크립트 항목 보존") : bad(
 //   (b) LIVELY_HOME(샌드박스) 밖의 CODEX_HOME 은 상속된 실 홈이다 — 무접촉, <HOME>/.codex 에 쓴다(⑬ 과 같은 계약).
 {
   const { cpSync, existsSync } = await import("node:fs");
-  const { execFileSync } = await import("node:child_process");
+  const { execFileSync, spawnSync } = await import("node:child_process");
   const { fileURLToPath } = await import("node:url");
   const HERE = join(fileURLToPath(import.meta.url), "..");
   const box = mkdtempSync(join(tmpdir(), "ui-codex-home-"));
@@ -336,6 +336,39 @@ bashKept ? ok("⑤ 다른 matcher 의 동일 스크립트 항목 보존") : bad(
   decoyAfter === SEED && !existsSync(join(decoy, ".lively-backups")) && tables(join(homeB, ".codex", "config.toml")) === 1
     ? ok("⑯b ★ LIVELY_HOME 밖 CODEX_HOME(실 홈) 무접촉 · 샌드박스 <HOME>/.codex 에 배선")
     : bad("⑯b ★ 샌드박스 밖 CODEX_HOME 누수", `decoyChanged=${decoyAfter !== SEED} sbTables=${tables(join(homeB, ".codex", "config.toml"))}`);
+
+  // (c) 제거기는 설치기가 쓴 **그 폴더**에서 걷는다 — CODEX_HOME 으로 깐 배선이 남으면 codex 가 없는 서버를 계속 부른다.
+  //     (구성원 홈을 ~/.lively 밖에 둔다 — 마지막 하네스가 걷히면 제거기가 ~/.lively 를 통째로 지워 결과를 가린다.)
+  const uninstall = (home, codexHome) => spawnSync(process.execPath,
+    [join(bundle, "setup", "user-uninstall.mjs"), "--harness", "codex", "--yes"],
+    { env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: codexHome }, encoding: "utf8" });
+  const homeC = join(box, "home-c");
+  const memberC = join(homeC, "member-codex");
+  mkdirSync(memberC, { recursive: true });
+  writeFileSync(join(memberC, "config.toml"), SEED);
+  install(homeC, memberC);
+  const wiredC = tables(join(memberC, "config.toml"));
+  const rc = uninstall(homeC, memberC);
+  const afterC = existsSync(join(memberC, "config.toml")) ? readFileSync(join(memberC, "config.toml"), "utf8") : "";
+  wiredC === 1 && rc.status === 0 && !/lively-managed|mcp_servers\.lively/.test(afterC) && afterC.includes(SEED.trim())
+    ? ok("⑯c ★ 제거 라운드트립 — CODEX_HOME 의 관리 블록만 걷고 있던 설정 줄은 남긴다")
+    : bad("⑯c ★ CODEX_HOME 제거 라운드트립", `wired=${wiredC} exit=${rc.status} left=${/lively-managed|mcp_servers\.lively/.test(afterC)} seedKept=${afterC.includes(SEED.trim())}`);
+  existsSync(join(memberC, ".lively-backups", "config.toml.codex.uninstall.bak")) && !existsSync(join(homeC, ".lively", "backups", "config.toml.codex.uninstall.bak"))
+    ? ok("⑯c2 제거 전 백업도 그 홈 안에 둔다")
+    : bad("⑯c2 제거 백업 자리", `inMember=${existsSync(join(memberC, ".lively-backups", "config.toml.codex.uninstall.bak"))}`);
+
+  // (d) 샌드박스 밖 CODEX_HOME 은 제거기도 건드리지 않는다 — 거기 관리 블록이 있어도(실 홈) 그대로, 샌드박스 <HOME>/.codex 만 걷는다.
+  const homeD = join(box, "home-d");
+  const decoyD = join(box, "real-codex-home-d");
+  mkdirSync(homeD, { recursive: true }); mkdirSync(decoyD, { recursive: true });
+  install(homeD, decoyD);
+  const WIRED = readFileSync(join(homeD, ".codex", "config.toml"), "utf8");
+  writeFileSync(join(decoyD, "config.toml"), WIRED);
+  const rd = uninstall(homeD, decoyD);
+  const sbAfter = existsSync(join(homeD, ".codex", "config.toml")) ? readFileSync(join(homeD, ".codex", "config.toml"), "utf8") : "";
+  rd.status === 0 && /mcp_servers\.lively/.test(WIRED) && readFileSync(join(decoyD, "config.toml"), "utf8") === WIRED && !/mcp_servers\.lively/.test(sbAfter)
+    ? ok("⑯d ★ LIVELY_HOME 밖 CODEX_HOME(실 홈)은 제거기도 무접촉 · 샌드박스 <HOME>/.codex 만 걷는다")
+    : bad("⑯d ★ 제거기 샌드박스 누수", `exit=${rd.status} decoyChanged=${readFileSync(join(decoyD, "config.toml"), "utf8") !== WIRED} sbLeft=${/mcp_servers\.lively/.test(sbAfter)}`);
   rmSync(box, { recursive: true, force: true });
 }
 

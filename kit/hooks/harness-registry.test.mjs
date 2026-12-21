@@ -152,6 +152,25 @@ const eqPath = (n, got, want) => eq(n, slash(got), want);
   eqPath("C6q HARNESS.codex.home — 샌드박스 밖 값은 무시", HARNESS.codex.home(H, { LIVELY_HOME: "/sb/home", CODEX_HOME: "/m/codex" }), "/h/.codex");
   eqPath("C6r codex 조직 스킬은 CODEX_HOME 아래에 놓인다", placementFor("codex", "skill", "s1", H, { CODEX_HOME: "/m/codex" }),
     { file: "/m/codex/skills/s1/SKILL.md", skillDir: "/m/codex/skills/s1", root: "/m/codex/skills" });
+  // 발행물 배치 때문에 이 규칙을 인라인으로 들고 있는 사본들(설치기 · 제거기 · CLI · self-update)이 정본과 같은 답을 내는가.
+  //  설치기만 따르고 제거기가 빠지면 CODEX_HOME 에 깐 배선이 제거 뒤에도 남는다(#6053 리뷰) — 사본을 꺼내 같은 표로 돌린다.
+  {
+    const COPIES = ["setup/user-install.mjs", "setup/user-uninstall.mjs", "adapters/codex/uninstall.mjs", "cli/lively.mjs", "hooks/self-update.mjs"];
+    const TABLE = [
+      {}, { CODEX_HOME: "/m/codex" }, { CODEX_HOME: "  " },
+      { LIVELY_HOME: "/sb/home", CODEX_HOME: "/sb/home/profiles/x/codex" }, { LIVELY_HOME: "/sb/home", CODEX_HOME: "/sb/home" },
+      { LIVELY_HOME: "/sb/home/", CODEX_HOME: "/sb/home/codex" }, { LIVELY_HOME: "/sb/home", CODEX_HOME: "/sb/home2/codex" },
+      { LIVELY_HOME: "/sb/home", CODEX_HOME: "/Users/dev/.codex" },
+    ];
+    for (const rel of COPIES) {
+      const src = readFileSync(join(KIT, rel), "utf8");
+      const m = src.match(/^function codexHomeDir\(home, env = process\.env\) \{\r?\n[\s\S]*?^\}/m);
+      if (!m) { bad(`C6s ${rel} — codexHomeDir 사본이 없다`, "설치 · 제거 · 감지가 같은 폴더를 보려면 이 파일도 같은 규칙을 들고 있어야 한다"); continue; }
+      const copy = new Function("join", "process", `${m[0]}\nreturn codexHomeDir;`)(join, process);
+      const diff = TABLE.filter((env) => slash(copy(H, env)) !== slash(codexHomeDir(H, env)));
+      diff.length === 0 ? ok(`C6s ${rel} 의 사본이 정본과 같은 답(${TABLE.length}행)`) : bad(`C6s ${rel} 의 사본이 정본과 어긋난다`, JSON.stringify(diff));
+    }
+  }
   eqPath("C7[E11] 모르는 하네스는 claude 배치로 폴백", placementFor("nope", "skill", "s1", H, env),
     { file: "/h/.claude/skills/s1/SKILL.md", skillDir: "/h/.claude/skills/s1", root: "/h/.claude/skills" });
   // '어디에 쓰나'(placement)와 '어디를 훑나'(assetDirs)가 같은 출처여야 한다 —
