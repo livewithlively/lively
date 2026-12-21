@@ -339,12 +339,12 @@ export function registerMcpCapabilities(
         if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(u.userId, session);
         //  #6123 — 그 세션 안에서 띄운 안쪽 실행의 호출인가(x-lively-nested). 세션 도구가 바깥 세션에 적용하지 않는다(nested-caller.ts).
         const nested = nestedFromExtra(extra) || undefined;
-        const raw = await cap.handler(args, u, { source: "mcp", actor: caller.userId, agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
+        const out = await cap.handler(args, u, { source: "mcp", actor: caller.userId, agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
         //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다 — 딸려 오는 이웃의 이름은 빌려준 것이 아니다.
-        const out = lentCall(caller, u) ? lentView(cap.name, raw) : raw;
+        const shown = lentCall(caller, u) ? lentView(cap.name, out) : out;
         // #4993 — 그림(스크린샷)이 든 결과는 조각으로 낸다. 훅이 없거나 null 이면 종전대로 JSON 글 한 덩어리.
-        const parts = cap.mcpContent ? cap.mcpContent(out) : null;
-        return parts && parts.length ? { content: parts } : json(out);
+        const parts = cap.mcpContent ? cap.mcpContent(shown) : null;
+        return parts && parts.length ? { content: parts } : json(shown);
       },
     );
   }
