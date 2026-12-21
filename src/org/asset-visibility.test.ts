@@ -64,39 +64,39 @@ const ev = (enabled: boolean, targetMembers: string[] | null, memberId: string |
 
 // ── 신원별 배정 규칙(#6666) ──
 const r = (subject_kind: AssetRule["subject_kind"], rule: HarnessRule, subject_id = ""): AssetRule => ({ subject_kind, subject_id, rule });
-const YOON = { member: "yoon", teams: ["7"] }, LIV = { agent: "liv" };
+const ANA = { member: "ana", teams: ["7"] }, LIV = { agent: "liv" };
 {
-  assert.equal(resolveRule([], YOON), null);
+  assert.equal(resolveRule([], ANA), null);
   assert.equal(resolveRule([r("people", "on")], LIV), null, "사람 전체의 규칙은 에이전트에게 닿지 않는다");
-  assert.equal(resolveRule([r("agents", "forbid")], YOON), null, "★ 에이전트 전체의 금지가 사람에게 걸렸다");
-  assert.equal(resolveRule([r("member", "off", "alice")], YOON), null);
-  assert.equal(resolveRule([r("team", "on", "7")], YOON), "on"); assert.equal(resolveRule([r("team", "on", "8")], YOON), null);
+  assert.equal(resolveRule([r("agents", "forbid")], ANA), null, "★ 에이전트 전체의 금지가 사람에게 걸렸다");
+  assert.equal(resolveRule([r("member", "off", "alice")], ANA), null);
+  assert.equal(resolveRule([r("team", "on", "7")], ANA), "on"); assert.equal(resolveRule([r("team", "on", "8")], ANA), null);
   assert.equal(resolveRule([r("agent", "on", "liv")], LIV), "on"); assert.equal(resolveRule([r("agent", "on", "other")], LIV), null);
   ok("배정: 대상 — 모두 · 사람 전체 · 에이전트 전체 · 팀 · 그 사람 · 그 에이전트");
 }
 {
-  assert.equal(resolveRule([r("all", "forbid"), r("member", "on", "yoon"), r("member", "require", "yoon")], YOON), "forbid", "★ 좁은 켬으로 전체 금지가 풀렸다");
-  assert.equal(resolveRule([r("all", "require"), r("member", "off", "yoon")], YOON), "require");
-  assert.equal(resolveRule([r("all", "off"), r("people", "on")], YOON), "on"); assert.equal(resolveRule([r("people", "on"), r("team", "off", "7")], YOON), "off");
-  assert.equal(resolveRule([r("team", "off", "7"), r("member", "on", "yoon")], YOON), "on");
-  assert.equal(resolveRule([r("team", "off", "7"), r("team", "on", "9")], { member: "yoon", teams: ["7", "9"] }), "on", "두 팀이 갈리면 켠 쪽");
+  assert.equal(resolveRule([r("all", "forbid"), r("member", "on", "ana"), r("member", "require", "ana")], ANA), "forbid", "★ 좁은 켬으로 전체 금지가 풀렸다");
+  assert.equal(resolveRule([r("all", "require"), r("member", "off", "ana")], ANA), "require");
+  assert.equal(resolveRule([r("all", "off"), r("people", "on")], ANA), "on"); assert.equal(resolveRule([r("people", "on"), r("team", "off", "7")], ANA), "off");
+  assert.equal(resolveRule([r("team", "off", "7"), r("member", "on", "ana")], ANA), "on");
+  assert.equal(resolveRule([r("team", "off", "7"), r("team", "on", "9")], { member: "ana", teams: ["7", "9"] }), "on", "두 팀이 갈리면 켠 쪽");
   assert.equal(resolveRule([r("all", "on"), r("agents", "off"), r("agent", "on", "liv")], LIV), "on");
   ok("배정: 금지 > 필수 > 더 좁게 적은 기본값");
 }
 {
-  const v = (rule: HarnessRule | null, override: boolean | null, target: string[] | null = null, enabled = true) => effectiveVisible({ enabled, targetMembers: target, memberId: "yoon", override, rule });
+  const v = (rule: HarnessRule | null, override: boolean | null, target: string[] | null = null, enabled = true) => effectiveVisible({ enabled, targetMembers: target, memberId: "ana", override, rule });
   assert.equal(v("forbid", true), false, "★ 본인이 금지를 풀었다"); assert.equal(v("require", false), true, "★ 본인이 필수를 껐다");
   assert.equal(v("on", false), false, "기본 켬은 본인이 끌 수 있다"); assert.equal(v("off", true), true, "기본 끔은 본인이 켤 수 있다");
   assert.equal(v("on", null, ["alice"]), true, "배정이 종전 대상보다 앞선다"); assert.equal(v("off", null), false);
   assert.equal(v("require", null, null, false), false, "마스터킬이 필수보다 앞선다");
-  for (const o of [null, true, false]) for (const t of [null, [], ["yoon"], ["alice"]]) for (const e of [true, false]) assert.equal(v(null, o, t, e), ev(e, t, "yoon", o), "★ 규칙이 없는데 종전과 다르다");
+  for (const o of [null, true, false]) for (const t of [null, [], ["ana"], ["alice"]]) for (const e of [true, false]) assert.equal(v(null, o, t, e), ev(e, t, "ana", o), "★ 규칙이 없는데 종전과 다르다");
   assert.deepEqual([ruleLocked("forbid"), ruleLocked("require"), ruleLocked("on"), ruleLocked("off"), ruleLocked(null)], [true, true, false, false, false]);
   ok("배정: 금지 · 필수는 본인이 못 바꾸고 · 기본값은 바꾸고 · 규칙이 없으면 종전 그대로");
 }
 {
   const a = (o: Partial<Parameters<typeof agentVisible>[0]>) => agentVisible({ enabled: true, targetMembers: null, owner: null, agent: "liv", isDefault: true, rule: null, ...o });
   assert.equal(a({}), true, "기본 에이전트는 조직 하네스 그대로"); assert.equal(a({ isDefault: false }), false, "★ 다른 에이전트에 조직 자산이 저절로 실렸다(종전엔 없었다)");
-  assert.equal(a({ targetMembers: ["yoon"] }), false, "★ 몇 사람만 받는 자산이 여럿이 쓰는 에이전트에 실렸다");
+  assert.equal(a({ targetMembers: ["ana"] }), false, "★ 몇 사람만 받는 자산이 여럿이 쓰는 에이전트에 실렸다");
   assert.equal(a({ owner: "liv", isDefault: false }), true); assert.equal(a({ owner: "other" }), false, "★ 남의 에이전트의 자산이 실렸다");
   assert.equal(a({ isDefault: false, rule: "on" }), true); assert.equal(a({ rule: "off" }), false); assert.equal(a({ owner: "liv", rule: "forbid" }), false); assert.equal(a({ enabled: false, rule: "require" }), false);
   ok("에이전트에 실리나: 주인 · 기본 에이전트 · 배정");
