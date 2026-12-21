@@ -155,7 +155,7 @@ const collectRunStatsCap: Capability = {
   description:
     "Claude 커넥터 수집 실행(collect_claude_run)의 지표 — 기간 안 실행 수 · 실패율 · 실패 사유별 건수 · 최고 메모리(중앙값·상위 25%·상위 5%·최대) · " +
     "상한의 90% 를 넘은 실행 · 메모리 탓일 수 있는 실패(강제 종료·끝 신호 없이 사라짐) · 걸린 시간 · 비용 · 날짜별 추이 · 최근 실행 목록, " +
-    "그리고 지금 수집 세션 크기(상한·예약)와 그 출처 · 표본 10회 이상이면 크기 추천. 크기는 collect_session_policy_set 으로 바꾼다. " +
+    "그리고 지금 수집 세션 크기(상한·예약)와 그 출처 · 표본 10회 이상이면 크기 추천 · Claude 수집 방식(runner.value = model · direct). 크기와 방식은 collect_session_policy_set 으로 바꾼다. " +
     "원문·결과 문장은 싣지 않는다. 관리자만. REST 등가: GET /api/ui/collect/claude-run-stats?days=&tz=&recent=.",
   scope: "admin",
   input: statsInput,
@@ -176,13 +176,16 @@ const collectRunStatsCap: Capability = {
     const tz = tzOf(input.tz);
     const until = new Date();
     const since = new Date(until.getTime() - days * 86400_000);
-    const [{ stats, recent, truncated }, policy] = await Promise.all([
+    const [{ stats, recent, truncated }, policy, runner] = await Promise.all([
       collectRunStats({ since, until, tz, recent: input.recent ?? 50 }),
       getCollectSessionPolicyView(),
+      getClaudeCollectRunner(),
     ]);
     return {
       window: { since: since.toISOString(), until: until.toISOString(), days, tz },
       policy: { ...policy, defaults: DEFAULT_COLLECT_SESSION_POLICY, bounds: POLICY_BOUNDS },
+      //  (#6533) Claude 로 모으는 방법(화면의 «수집 방식» 칸) · 이 서버에 직접 부르기를 돌릴 자리가 있나.
+      runner: { value: runner, can_direct: directCollectionAvailable() },
       stats, recent, truncated,
     };
   },

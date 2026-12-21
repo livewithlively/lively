@@ -6,6 +6,7 @@
 //
 //  화면:
 //   · renderClaudeRunsScreen — 기간(24시간·7일·30일) · 숫자 타일 · 실패 사유 · 메모리 · 크기 설정 · 날짜별 · 최근 실행.
+//   · (#6533) «수집 방식» 칸 — 모델이 부르기 · 직접 부르기(모델 없이). 저장: POST /api/ui/collect/session-policy {runner}.
 //  데이터: GET /api/ui/collect/claude-run-stats(collect_claude_run_stats — 관리자만) 하나. 저장: POST /api/ui/collect/session-policy
 //   {max_mb, request_mb} · 되돌리기 {reset:true}(collect_session_policy_set) — 범위·예약 ≤ 상한은 서버가 400 으로 알린다(여기서 다시 판정하지 않는다).
 import { api, el, fmtNum, hasScope, relTime, replaceKids, toast } from './core.js';
@@ -93,6 +94,7 @@ export async function renderClaudeRunsScreen(host: HTMLElement): Promise<void> {
   replaceKids(body, 
     v.truncated ? el('p', { class: 'cxcr-warn', text: '실행이 많아 최근 2만 회만 세었습니다 — 아래 숫자는 그 안의 값입니다. 기간을 줄이면 전부 셉니다.' }) : null,
     tiles(s, p),
+    runnerCard(v.runner, reload),
     el('div', { class: 'cxcr-grid' }, outcomesCard(s), memoryCard(s, p)),
     sizeCard(p, s.suggestion, reload),
     dailyCard(s),
@@ -170,6 +172,39 @@ function memoryCard(s: any, p: any): HTMLElement {
   card.append(el('p', { class: 'admin-hint', text: '메모리는 수집 세션 컨테이너 전체 사용량입니다(시작할 때 이미 약 120MB). 예약은 보통 쓰는 양, 상한은 가장 무거운 실행보다 여유 있게 둡니다.' }));
   if (m.excluded) card.append(el('p', { class: 'admin-hint', text: '잰 값이 그 실행의 상한과 맞지 않는 실행 ' + fmtNum(m.excluded) + '회(서버 전체 메모리를 잰 경우 등)는 위 숫자에서 뺐습니다.' }));
   return card;
+}
+
+/**
+ * (#6533) Claude 에 연결된 앱을 읽는 방법 — 모델이 읽기 도구를 부르게 하나, 라이블리가 바로 부르나. 다음 수집 실행부터 쓴다.
+ *  옛 서버(runner 칸이 없다)면 칸을 두지 않는다. 직접 부를 자리가 없는 서버에서는 고를 수 없다(서버도 403 으로 막는다).
+ */
+const RUNNERS: ReadonlyArray<{ value: 'model' | 'direct'; label: string; now: string }> = [
+  { value: 'model', label: '모델이 부르기', now: 'Claude 가 읽기 도구를 하나씩 부릅니다. 구성원의 Claude 사용 한도를 쓰고, 한도에 걸리면 수집이 멈춥니다.' },
+  { value: 'direct', label: '직접 부르기', now: '모델 없이 라이블리가 연결된 앱의 읽기 도구를 바로 부릅니다. Claude 사용 한도를 쓰지 않습니다.' },
+];
+function runnerCard(r: { value?: string; can_direct?: boolean } | null | undefined, reload: () => void): HTMLElement | null {
+  const cur = RUNNERS.find((x) => x.value === r?.value);
+  if (!r || !cur) return null;
+  const group = el('div', { class: 'cxcr-periods', role: 'group', 'aria-label': '수집 방식' });
+  for (const x of RUNNERS) {
+    const on = x.value === cur.value;
+    const b = el('button', { type: 'button', class: 'ctx-chip' + (on ? ' ctx-chip-on' : ''), 'aria-pressed': on ? 'true' : 'false', text: x.label }) as HTMLButtonElement;
+    b.disabled = !on && x.value === 'direct' && r.can_direct === false;
+    b.addEventListener('click', () => {
+      if (on) return;
+      group.querySelectorAll('button').forEach((k) => { (k as HTMLButtonElement).disabled = true; });
+      void api('/api/ui/collect/session-policy', { method: 'POST', body: JSON.stringify({ runner: x.value }) })
+        .then(() => toast(`수집 방식을 «${x.label}» 로 바꿨습니다 — 다음 수집 실행부터 씁니다`), (e: Error) => toast('바꾸지 못했습니다 — ' + e.message, true))
+        .then(reload);
+    });
+    group.append(b);
+  }
+  return el('section', { class: 'card cxcr-card' },
+    el('h4', { class: 'cxcr-h', text: '수집 방식' }),
+    el('p', { class: 'admin-hint', text: '구성원의 Claude 에 연결된 앱을 읽는 방법입니다. 읽는 곳과 저장하는 자료, 볼 수 있는 사람은 같습니다. 바꾸면 다음 수집 실행부터 씁니다.' }),
+    group,
+    el('p', { class: 'cxcr-src', text: `지금: ${cur.label} — ${cur.now}` }),
+    r.can_direct === false ? el('p', { class: 'admin-hint', text: '이 서버에는 직접 부르기를 돌릴 자리가 없어 고를 수 없습니다.' }) : null);
 }
 
 function sizeCard(p: any, sug: any, reload: () => void): HTMLElement {
