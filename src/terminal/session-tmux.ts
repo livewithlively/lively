@@ -85,6 +85,8 @@ export interface SessionEnsureRequest {
    *  `LVLY_NO_SESSION_CONTAINER` 로 답하고 아무것도 만들지 않는다 — 앱 하나 붙이자고 끝난 세션을 되살리지 않는다.
    */
   noCreate?: boolean;
+  /** 기존 컨테이너만 대상으로 하는 자원 조정. */
+  resources?: { action: "inspect" | "resize" | "release"; version?: string; cpus?: number; memMb?: number };
   /**
    * #4891 — 사람 홈 없는 작업 컨테이너(앱 서버가 보낸 API 키 에이전트 작업). 브로커는 멤버 홈을 붙이지 않고 컨테이너 안에 빈 홈을 만든다 —
    *  작업 세션(`job-`) · 앱 폴더 작업 폴더 · 전용 계정(agent-jobs/plan.HOMELESS_OS_USER)일 때만 받는다. 받으면 응답에 `homeless: true` 를 싣는다 —

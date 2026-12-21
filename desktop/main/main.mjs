@@ -25,6 +25,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { locateCli, cliMissingHelp, cliLaunchSpec } from "./cli-locate.mjs";
 import { runBootstrap, bootstrapPreview, bootstrapManualHint } from "./bootstrap.mjs";
 import { runCli, cliContractVerdict } from "./cli-runner.mjs";
+import { guestReadiness, readinessMessage } from "./guest-platforms.mjs";
 import { trayMenuModel } from "./tray-menu.mjs";
 import { createPasskeyChooser, siteHome } from "./browser-auth.mjs";
 import { contextMenuModel, runContextMenuAction } from "./context-menu.mjs";
@@ -370,6 +371,13 @@ function renderTray() {
   tray.setContextMenu(Menu.buildFromTemplate([...channelTrayItems(), ...model].map(toTemplate)));
 }
 function onMenu(id) {
+  if (id === "guest-readiness") {
+    return guestReadiness().then(result => dialog.showMessageBox({
+      type:"info", buttons:["확인"], title:"이 컴퓨터의 격리 실행",
+      message:readinessMessage[result],
+      detail:"설치나 설정 변경은 하지 않았습니다. 기존 실행 방식이 유지됩니다.",
+    }));
+  }
   if (id === "open") return showMain();          // 로그인됐으면 워크스페이스 화면, 아니면 로그인 창
   //  로그인 안 된 사람의 유일한 할 일. showMain 이 로그인 여부를 다시 보고 고른다 — 메뉴는 그려 둔 뒤에 눌리므로(그 사이 앱 주소로 로그인됐을 수 있다)
   //   이 항목이 곧장 로그인 창을 열면 로그인된 사람 앞에 로그인 창이 뜬다.

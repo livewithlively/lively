@@ -103,6 +103,9 @@ export function trayMenuModel(st) {
   //  설정 전이면 위의 '이 컴퓨터 설정…' 이 같은 칸을 열므로 여기엔 갖춰진 뒤에만 둔다(같은 문을 두 번 그리지 않는다).
   items.push({ id: "open", label: signedIn ? "라이블리 열기" : "창 열기" });
   if (signedIn && ready) items.push({ id: "settings", label: "설치·노드 설정…" });
+  if (signedIn && ready && ["win32","darwin"].includes(process.platform)) {
+    items.push({ id: "guest-readiness", label:"격리 실행 지원 확인…", enabled:!busy });
+  }
   items.push({ id: "open-web", label: "브라우저에서 열기", enabled: !!s.gatewayUrl });
   items.push({ id: "logs", label: "로그 폴더 열기" });
   items.push({ type: "separator" });
