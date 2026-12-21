@@ -17,6 +17,7 @@
 //   안 고친 칸까지 보내는 판 · 비운 칸을 clear 에 안 싣는 판 · 글의 앞뒤 빈칸을 고침으로 세는 판 · 함께 하는 사람의 차례를 고침으로 세는 판 · 맡은 사람을 함께에서 안 빼는 판 ·
 //   목적을 비울 때 지표까지 clear 에 싣는 판 · 고친 게 있어도 묻지 않고 닫는 판 · 보내는 중에 닫는 판 · 앞뒤 항목을 한 칸 건너뛰는 판 · 목록에 없는 항목에 앞뒤를 주는 판 ·
 //   지우기가 주기를 안 비우는 판 · 넘긴 항목을 되돌리는 판 · 제안을 계획으로 넣는 판 · 내가 고친 칸을 서버 값으로 덮는 판 · 닫힌 주기에서 다시 여는 판 · 보드 차례를 표 차례로 세는 판.
+//   #6639 화면을 보고 고친 것(2026-12-21 · 제목 칸 · 확인 창 · 단추 이름): 새 시험(AS · TT · CF · FT)과 고친 시험(DR22 · BL22 · MD8 · MD11 · MD13 · MD16 · MD17 · MD19)은 고치기 전 코드(띠로 묻던 판)에서 빨간불을 먼저 봤다.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -45,7 +46,7 @@ if (M) {
     "priorityPill", "backlogFilter", "backlogCounts", "backlogMove", "openCycles", "pickTargetCycle",
     "backlogStackers", "stackerOf", "backlogUseLanes", "backlogAge", "stackedDay", "backlogSumKey", "mmdd",
     "itemDraftOf", "blankDraft", "draftChanges", "draftProblem", "draftBody", "newItemBody", "putInBody", "removeItemBody", "restoreItemBody", "closeVerdict", "stepItems", "planOrder", "itemStale", "rebaseDraft",
-    "statusChoices", "itemHasMore", "ownerToken", "DRAFT_LABEL"];
+    "statusChoices", "itemHasMore", "ownerToken", "DRAFT_LABEL", "askSpec", "askDest"];
   const imp = [...UI.matchAll(/import \{([\s\S]*?)\} from '\.\.\/lib\/agile-model\.js'/g)].map((m) => m[1]).join(",");
   ok(used.every((n) => new RegExp(`\\b${n}\\b`).test(imp)), "W0 화면이 셈을 모듈에서 가져온다", used.filter((n) => !new RegExp(`\\b${n}\\b`).test(imp)));
   const copies = [...used, "coreText", "cleanSlack", "itemGroups", "listText", "listHtml", "escHtml", "cleanLines", "ownerArg"];
@@ -389,7 +390,8 @@ if (M) {
     eq(M.draftBody(base, many), { statement: "한도 재설계 끝내기", with: [{ member: "m-b" }, { member: "m-c" }], status: "active", clear: ["detail_md", "priority", "due_on"] }, "DR19 여러 칸을 한 번에 — 바뀐 칸만 body 하나에, 비운 칸은 clear 한 줄에");
     eq(M.draftChanges(base, many), ["statement", "with", "priority", "status", "due", "detail"], "DR20 고친 곳은 화면의 차례로 센다(«고친 곳 6»)");
     ok(!("owner" in M.draftBody(base, many)) && !("cycle_id" in M.draftBody(base, many)) && !("track" in M.draftBody(base, many)), "DR21 안 고친 칸(맡은 사람 · 주기 · 구분)은 싣지 않는다", M.draftBody(base, many));
-    eq([M.draftProblem(D({ statement: " \n " })), M.draftProblem(base), M.draftBody(base, D({ statement: "", priority: "low" }))], ["결과 한 줄을 적어 주세요.", null, { priority: "low" }], "DR22 결과 한 줄은 비울 수 없다(막는 까닭 · 빈 결과는 body 에 싣지 않는다)");
+    eq([M.draftProblem(D({ statement: " \n " })), M.draftProblem(base), M.draftBody(base, D({ statement: "", priority: "low" }))], ["제목을 적어 주세요", null, { priority: "low" }], "DR22 제목은 비울 수 없다(막는 까닭 «제목을 적어 주세요» · 빈 제목은 body 에 싣지 않는다)");
+    eq([M.DRAFT_LABEL.statement, M.draftProblem(D({ statement: "한 글자" }))], ["제목", null], "DR23 그 칸의 이름은 «제목» · 한 글자라도 적으면 막지 않는다");
     eq(Object.keys(M.DRAFT_LABEL).sort(), Object.keys(base).sort(), "DR23 칸 이름표가 모달의 칸과 같다");
   });
   group("DO", () => {
@@ -428,6 +430,23 @@ if (M) {
   group("CV", () => {
     eq([M.closeVerdict(0), M.closeVerdict(1), M.closeVerdict(3)], ["close", "ask", "ask"], "CV1 고친 것이 없으면 닫고, 하나라도 있으면 묻는다");
     eq([M.closeVerdict(0, true), M.closeVerdict(2, true)], ["wait", "wait"], "CV2 보내는 중에는 닫지도 묻지도 않고 기다린다");
+  });
+  //  확인 창(#6639 · 원준 «저장하지 않은 고침이 있어요는 그냥 모달 하나 띄워 … 보통 저장 취소 삭제 이 정도로 적지 않냐»)
+  group("AS", () => {
+    const c = M.askSpec("close"), r = M.askSpec("remove"), r0 = M.askSpec("remove", false);
+    const at = (spec, side) => spec.buttons.filter((b) => b.side === side).map((b) => b.label);
+    eq([c.title, c.text], ["저장하지 않은 내용이 있어요", "저장하지 않고 닫으면 고친 내용이 사라져요."], "AS1 닫기 물음 — 제목 «저장하지 않은 내용이 있어요» · 본문 한 줄");
+    eq([at(c, "left"), at(c, "right")], [["저장 안 함"], ["취소", "저장"]], "AS2 닫기 물음의 세 갈래 — 왼쪽 [저장 안 함], 오른쪽 [취소] [저장]");
+    eq(c.buttons.map((b) => [b.key, b.tone]), [["discard", ""], ["cancel", ""], ["save", "primary"]], "AS3 세 갈래의 뜻 — 저장 안 함(discard) · 취소(cancel) · 저장(save · 강조는 저장뿐)");
+    eq([c.focus, c.submit], ["save", "save"], "AS4 닫기 물음 — 초점은 [저장] · Ctrl/⌘+Enter 는 저장");
+    eq([r.title, r.text, M.askSpec("remove", true).text], ["이 항목을 삭제할까요?", "목록에서 사라져요. 바로 되돌릴 수 있어요.", "목록에서 사라져요. 바로 되돌릴 수 있어요."], "AS5 삭제 물음 — «이 항목을 삭제할까요?» · 되돌릴 수 있으면 둘째 문장까지");
+    eq(r0.text, "목록에서 사라져요.", "AS6 되돌리기가 없는 항목(닫힌 주기)은 둘째 문장 없이");
+    eq([r.buttons.map((b) => [b.key, b.label, b.side, b.tone]), r0.buttons.map((b) => b.label)], [[["cancel", "취소", "right", ""], ["remove", "삭제", "right", "danger"]], ["취소", "삭제"]], "AS7 삭제 물음의 단추 — 오른쪽 [취소] [삭제](빨강) · 왼쪽 단추 없음");
+    eq([r.focus, r.submit, r0.focus], ["cancel", null, "cancel"], "AS8 삭제 물음 — 초점은 [취소](Enter 한 번에 지워지지 않는다) · Ctrl/⌘+Enter 로는 지우지 않는다");
+    ok([c, r, r0].every((x) => !/—/.test(x.title + x.text) && /요[.?]?$/.test(x.title) && /요\.$/.test(x.text)), "AS9 확인 창의 글은 ~해요 말투 · 줄표(—) 없음");
+    eq([M.askDest({ then: "#/agile?c=5&i=40", away: false }, "#/agile?c=5&i=39", "#/agile?c=5"), M.askDest({ then: "#/agile?c=5&i=40", away: true }, "#/agile/scrum", "#/agile?c=5")], ["#/agile?c=5&i=40", "#/agile?c=5&i=40"], "AS10 답한 뒤 — 가려던 곳(앞 · 다음 항목)이 있으면 거기로(주소가 떠나 있어도)");
+    eq(M.askDest({ then: null, away: true }, "#/agile/scrum", "#/agile?c=5"), "#/agile/scrum", "AS11 답한 뒤 — 갈 곳 없이 주소가 이미 떠나 있으면(뒤로 가기 · 다른 화면) 지금 주소 그대로");
+    eq([M.askDest({ then: null, away: false }, "#/agile?c=5&i=39", "#/agile?c=5"), M.askDest(null, "#/agile?c=5&i=39", "#/agile?c=5")], ["#/agile?c=5", "#/agile?c=5"], "AS12 답한 뒤 — 그 밖(✕ · Esc · 바깥 누르기 · 취소)에는 모달만 닫은 주소로");
   });
   group("SP", () => {
     eq(M.stepItems([39, 40, 41], 40), { prev: 39, next: 41, at: 1, total: 3 }, "SP1 가운데 항목 — 앞 · 다음 · 몇 번째");
@@ -614,8 +633,8 @@ if (M) {
   ok(/const inBacklog = e\.orig\.cycle === '';/.test(dr) && /if \(inBacklog\) \{[\s\S]{0,700}ownerCell = cell\('쌓은 사람'/.test(dr) && /\} else \{\s*const ownerSel = select\(/.test(dr) && /ownerCell = cell\('맡은 사람', ownerSel/.test(dr),
     "BL21 항목 모달 — 주기가 없는 항목일 때만 «맡은 사람» · «함께 하는 사람» 대신 «쌓은 사람»");
   ok(/`\$\{mmdd\(on\)\} 에 쌓음`/.test(dr) && /'맡을 사람은 주기에 넣은 뒤 계획 탭에서 정해요\.'/.test(dr) && /stackerOf\(x \? x\.created_by :/.test(dr), "BL21 «쌓은 사람» 칸: 얼굴 · 이름 · «MM/DD 에 쌓음» · 도움말");
-  ok(/const putB = x && inBacklog && live\s*\? \(target \? chipBtn\(`«\$\{target\.title\}» 에 넣기`, \(\) => \{ void putIn\(target\); \}/.test(dr) && /class: 'aj-md-fr' \}, note, chipBtn\('닫기', \(\) => tryClose\(\)\), putB, againB, saveB\)/.test(dr),
-    "BL22 백로그 항목 모달의 아래 줄 — [닫기] [«주기» 에 넣기] [저장]([넣기] 는 [저장] 곁의 둘째 단추)");
+  ok(/const putB = x && inBacklog && live\s*\? \(target \? chipBtn\(`«\$\{target\.title\}» 에 넣기`, \(\) => \{ void putIn\(target\); \}/.test(dr) && /class: 'aj-md-fr' \}, note, chipBtn\('취소', \(\) => tryClose\(\)\), putB, againB, saveB\)/.test(dr),
+    "BL22 백로그 항목 모달의 아래 줄 — [취소] [«주기» 에 넣기] [저장]([넣기] 는 그대로 [저장] 곁의 둘째 단추)");
   ok(/sendDraft\(e, \(base\) => putInBody\(e\.orig, base, c\.id\)\)/.test(dr), "BL22 [«주기» 에 넣기] 는 고친 것이 있으면 함께 보낸다(셈 putInBody · 쓰기 한 번)");
   ok(/if \(mine !== blSeq\) return;\n\s*lastBlSig = sig;/.test(rb) && (rb.match(/lastBlSig = sig;/g) || []).length === 1, "BL25 읽은 서명은 그린 판만 남긴다(뒤 판에 밀려 못 그린 판이 남기면 조용한 다시 읽기가 건너뛴다)");
   ok(/if \(tab !== 'backlog'\) \{ blWatch\?\.disconnect\(\); blWatch = null; \}/.test(app) && /blWatch\?\.disconnect\(\);\s*blWatch = null;\s*if \(onResize\)/.test(rb), "BL26 폭 지켜보기(ResizeObserver)는 다시 그릴 때와 백로그를 떠날 때 놓는다");
@@ -636,24 +655,48 @@ if (M) {
   ok(/@container aj \(max-width: 640px\) \{(?:(?!\n\})[\s\S])*좁은 화면 — 모달은 화면을 꽉 채운 시트/.test(mdCss) && /\.aj-md-back \{ padding: 0; align-items: stretch; \}\s*\.aj-page \.aj-md, \.aj-page \.aj-md\.aj-md-sm \{ width: 100%; max-height: none;/.test(narrow), "MD5 좁은 화면(640px 이하)은 화면을 꽉 채운 시트");
   ok(/const want = wantKey\(params\);[\s\S]{0,120}const mine = \+\+edSeq;\s*if \(ed && ed\.key !== want\)/.test(imf) && (imf.match(/\+\+edSeq/g) || []).length === 1 && /params\.get\('i'\) \? `i:\$\{Number\(params\.get\('i'\)\)\}` : params\.get\('new'\) === 'item' \? 'new' : ''/.test(PL) && /const closedHref = \(\): string => href\(\{ i: null, new: null/.test(PL), "MD6 주소가 정본 — ?i= 는 그대로, 만들기는 ?new=item(뒤로 가기로 닫힌다) · 부를 때마다 판 번호를 올려 뒤늦게 끝난 앞 판이 모달을 차지하지 못한다");
   ok(/if \(ed && ed\.key !== want\) \{\s*const v = closeVerdict\(edChanges\(ed\)\.length, ed\.saving\);\s*if \(v !== 'close'\) \{[\s\S]{0,200}if \(v === 'ask'\) ed\.ask = \{ kind: 'close', then: null, away: true \};[\s\S]{0,80}return ed\.el;/.test(imf),
-    "MD7 고친 채 주소가 떠나면(뒤로 가기 · 다른 항목 · 다른 화면) 모달이 그대로 서서 띠로 묻는다(셈 closeVerdict)");
+    "MD7 고친 채 주소가 떠나면(뒤로 가기 · 다른 항목 · 다른 화면) 모달이 그대로 서서 확인 창으로 묻는다(셈 closeVerdict)");
   ok(/if \(ed && ed\.key === want\) \{\s*ed\.ctx = ctx; ed\.hash = location\.hash;/.test(imf), "MD7 같은 항목이 열려 있으면 담아 둔 것을 다시 쓴다(다시 그려도 적던 글이 남는다)");
   ok(/if \(!ed \|\| ed\.key === wantKey\(params\) \|\| ed\.ask\?\.away \|\| closeVerdict\(edChanges\(ed\)\.length, ed\.saving\) !== 'ask'\) return;\s*ed\.ask = \{ kind: 'close', then: null, away: true \};/.test(fnOf(PL, "askIfAway")) && /const mine = \+\+planSeq;\s*if \(!quiet\) askIfAway\(params\);/.test(rp) && /const mine = \+\+blSeq;\s*if \(!quiet\) askIfAway\(params\);/.test(rb),
     "MD7 주소가 떠나면 그 화면을 읽기 전에 바로 묻는다(읽는 동안 말없이 서 있지 않는다)");
   ok(/if \(ed && ed\.key === want && !ed\.el\.getClientRects\(\)\.length && closeVerdict\(edChanges\(ed\)\.length, ed\.saving\) === 'close'\) ed = null;\s*if \(ed && ed\.key === want\) \{/.test(imf), "MD7 화면에 없던 사이(다른 탭 · 다른 화면) 고친 것이 없으면 담아 둔 것을 버리고 새로 읽는다(낡은 값으로 열지 않는다)");
   ok(/const tryClose = \(then\?: string \| null\): void => \{\s*const v = closeVerdict\(edChanges\(e\)\.length, e\.saving\);\s*if \(v === 'wait'\) return;\s*if \(v === 'ask'\) \{ e\.ask = \{ kind: 'close', then: then \?\? null, away: !!e\.ask\?\.away \}; e\.paint\(\); return; \}\s*leave\(then\);/.test(dr) && /const leave = \(then\?: string \| null\): void => depart\(then \?\? closedHref\(\)\);/.test(dr),
-    "MD8 ✕ · Esc · 바깥 누르기 · 닫기 · 앞뒤 항목은 한 길(tryClose) — 고친 게 있으면 띠로 묻고 없으면 닫는다");
-  ok(/band\('watch', '저장하지 않은 고침이 있어요', chipBtn\('저장하고 닫기', [^\n]*chipBtn\('버리고 닫기', [^\n]*chipBtn\('계속 고치기', keepEditing\)\)/.test(dr) && !/\bconfirm\(/.test(PL), "MD8 묻는 띠 — «저장하지 않은 고침이 있어요» [저장하고 닫기] [버리고 닫기] [계속 고치기] · window.confirm 은 쓰지 않는다");
+    "MD8 ✕ · Esc · 바깥 누르기 · 취소 · 앞뒤 항목은 한 길(tryClose) — 고친 게 있으면 확인 창으로 묻고 없으면 닫는다");
+  const ad = fnOf(PL, "askDialog");
+  ok(/class: 'aj-md-ask', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'aj-md-ask-t', 'aria-describedby': 'aj-md-ask-d'/.test(ad) && /el\('h3', \{ id: 'aj-md-ask-t' \}, spec\.title\), el\('p', \{ id: 'aj-md-ask-d' \}, spec\.text\)/.test(ad) && /askEl = e\.ask \? askDialog\(askSpec\(e\.ask\.kind, !!back\), answer\) : null;/.test(dr),
+    "CF1 묻는 것은 모달 위의 작은 확인 창(role=alertdialog · 제목과 본문이 이름) — 무엇을 보일지는 셈(askSpec)이 정한다");
+  ok(!/저장하지 않은 고침|저장하고 닫기|버리고 닫기|계속 고치기|band\('watch'/.test(PL) && !/e\.ask\?\.kind === '(close|remove)' \? band\(/.test(dr) && !/\bconfirm\(/.test(PL), "CF2 묻는 띠(«저장하지 않은 고침이 있어요» [저장하고 닫기] [버리고 닫기] [계속 고치기])는 없앴다 · window.confirm 은 쓰지 않는다");
+  ok(/if \(e\.key === 'Escape'\) \{ e\.stopPropagation\(\); e\.preventDefault\(\); on\('cancel'\); \}/.test(ad) && /return modalBack\(panel, \(\) => on\('cancel'\), 'aj-md-askback'\);/.test(ad) && /function modalBack\(panel: HTMLElement, onClose: \(\) => void, cls = 'aj-md-back'\)/.test(PL),
+    "CF3 확인 창의 Esc · 바깥 누르기는 «취소»(창만 닫는다)");
+  ok(/e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)\) \{ e\.preventDefault\(\); if \(spec\.submit\) on\(spec\.submit\); \}/.test(ad) && /else if \(e\.key === 'Tab'\) trapTab\(panel, e\);/.test(ad), "CF4 확인 창의 Ctrl/⌘+Enter 는 저장(셈이 정한 단추) · Tab 은 이 창 안에서만 돈다");
+  ok(/if \(b\.key === spec\.focus\) n\.setAttribute\('data-aj-focus', '1'\);/.test(ad) && /if \(askEl\) \{ e\.el\.append\(askEl\); focusAsk\(\); \}/.test(dr) && /panel\.inert = !!askEl;/.test(dr) && /askEl\?\.querySelector\('\[data-aj-focus\]'\)/.test(dr),
+    "CF5 창이 열리면 초점을 셈이 정한 단추([저장] · 삭제 물음은 [취소])에 두고, 그동안 뒤의 모달은 못 만진다(inert)");
+  ok(/if \(!e\.ask \|\| e\.saving \|\| removing\) return;\s*if \(key === 'save'\) void saveAndClose\(\);\s*else if \(key === 'discard'\) goOn\(e\.ask\);\s*else if \(key === 'remove'\) void remove\(\);\s*else keepEditing\(\);/.test(dr),
+    "CF6 세 갈래 — 저장 = 저장하고 가려던 곳으로 · 저장 안 함 = 고친 것을 버리고 가려던 곳으로 · 취소 = 창만 닫고 계속 고친다(보내는 중에는 받지 않는다)");
+  ok(/const a = e\.ask;\s*if \(await sendDraft\(e\)\) \{ toast\('저장했어요'\); goOn\(a\); return; \}\s*keepEditing\(\);/.test(dr) && /const a = e\.ask;\s*e\.ask = null;\s*e\.paint\(\);\s*if \(a\?\.away && location\.hash !== e\.hash\) go\(e\.hash\);/.test(dr),
+    "CF7 확인 창의 [저장] 이 막히면 창만 닫고 고친 것을 그대로 둔다 · [취소] 는 주소가 떠나 있었으면 이 항목의 주소로 되돌린다");
+  ok(/else \(e\.noTitle \? statement : askFrom\?\.isConnected \? askFrom : panel\)\.focus\(\{ preventScroll: true \}\);/.test(dr) && /if \(!askKind\) askFrom = act && panel\.contains\(act\) \? act : null;/.test(dr) && /if \(askEl\) for \(const b of Array\.from\(askEl\.querySelectorAll\('button'\)\)\) b\.disabled = e\.saving \|\| removing;/.test(dr),
+    "CF8 창이 닫히면 초점은 있던 자리로(제목이 비어 막혔으면 제목 칸으로) · 보내는 동안은 창의 단추를 잠근다");
+  ok(/\.aj-md-askback \{ position: absolute; inset: 0;[^}]*align-items: center; justify-content: center;[^}]*background: color-mix\(in srgb, black \d+%, transparent\)/.test(mdCss) && /\.aj-md-ask \{ width: min\(380px, 100%\);/.test(mdCss) && !/\.aj-md-ask(back)?\b/.test(narrow),
+    "CF9 확인 창은 가운데 · 너비 380px(360~400px) · 뒤는 한 겹 더 어둡게 · 좁은 화면에서도 시트가 아니라 작은 창");
   ok(!/\bpost\([^\n]*\{ id(?:: x\.id)?, (?:statement|detail_md|owner|with|priority|due_on|track|goal_id|measure_id|clear)\b/.test(dr) && !/addEventListener\('change', \(\) => \{[^\n]*post\(/.test(dr) && !/flush\b/.test(PL),
     "MD9 칸을 고칠 때마다 보내지 않는다(초점을 잃을 때 저장 · 닫을 때 몰래 저장하던 길도 없다)", dr.match(/[^\n]*\bpost\([^\n]*\{ id[^\n]*/)?.[0]?.slice(0, 200));
   ok(/const body = extra \? extra\(base\) : e\.x \? draftBody\(e\.orig, base\) : newItemBody\(base\);/.test(sd) && /await post\(ITEM_URL, e\.x \? \{ id: e\.x\.id, \.\.\.body \} : body\);\s*e\.orig = base;/.test(sd) && (sd.match(/\bpost\(/g) || []).length === 1,
     "MD9 [저장] 은 바뀐 칸만 담은 body(draftBody) 하나를 쓰기 한 번으로 보낸다(만들기는 newItemBody)");
   ok(/catch \(err\) \{ e\.err = `저장하지 못했어요\. \$\{errText\(err\)\}`; return false; \}/.test(sd) && !/e\.now = /.test(sd) && /e\.err \? band\('bad', e\.err,/.test(dr), "MD10 저장이 막히면 고친 것을 그대로 둔 채 까닭을 띠로 보인다");
-  ok(/if \(e\.ask\?\.kind === 'close'\) \{ await saveAndClose\(\); return; \}/.test(dr) && /const goOn = \(a: Ed\['ask'\]\): void => \{ if \(a\?\.then\) depart\(a\.then\); else if \(a\?\.away\) depart\(location\.hash\); else depart\(closedHref\(\)\); \};/.test(dr) && /if \(ed === e\) ed = null;\s*if \(!wantKey\(new URLSearchParams\(to\.split\('\?'\)\[1\] \?\? ''\)\)\) e\.el\.hidden = true;\s*goOr\(to\);/.test(dr) && /\.aj-md-back\[hidden\] \{ display: none; \}/.test(mdCss) && /const goOr = \(hash: string\): void => \{ if \(location\.hash === hash\) redraw\(\); else go\(hash\); \};/.test(PL),
-    "MD8 묻는 중의 저장(Ctrl/⌘+Enter)은 «저장하고 닫기» · 답한 뒤에는 가려던 곳으로(이미 그 주소면 다시 그린다) · 닫을 때는 뒤 화면을 읽기 전에 바로 걷는다");
+  ok(!/e\.ask\?\.kind === 'close'\) \{ await saveAndClose/.test(dr) && /const goOn = \(a: Ed\['ask'\]\): void => depart\(askDest\(a, location\.hash, closedHref\(\)\)\);/.test(dr) && /if \(ed === e\) ed = null;\s*if \(!wantKey\(new URLSearchParams\(to\.split\('\?'\)\[1\] \?\? ''\)\)\) e\.el\.hidden = true;\s*goOr\(to\);/.test(dr) && /\.aj-md-back\[hidden\] \{ display: none; \}/.test(mdCss) && /const goOr = \(hash: string\): void => \{ if \(location\.hash === hash\) redraw\(\); else go\(hash\); \};/.test(PL),
+    "MD8 답한 뒤에는 가려던 곳으로(셈 askDest · 이미 그 주소면 다시 그린다) · 닫을 때는 뒤 화면을 읽기 전에 바로 걷는다");
   ok(/if \(!edChanges\(e\)\.length \|\| !\(await sendDraft\(e\)\)\) return;\s*toast\('저장했어요'\);\s*await reloadEd\(e\);\s*redraw\(\);/.test(dr), "MD10 저장 뒤 알림 «저장했어요» · 서버 값으로 다시 짓고 뒤의 보드도 다시 그린다");
-  ok(/note\.textContent = x && n \? `고친 곳 \$\{n\}` : '';/.test(dr) && /saveB\.disabled = blocked \|\| \(!!x && !n\);/.test(dr) && /submit: \(\) => \{ if \(!saveB\.disabled\) void save\(\); \}/.test(dr),
+  ok(/note\.textContent = x && n \? `고친 곳 \$\{n\}` : '';/.test(dr) && /saveB\.disabled = e\.saving \|\| \(!!x && !n\);/.test(dr) && /submit: \(\) => \{ if \(!saveB\.disabled\) void save\(\); \}/.test(dr),
     "MD11 아래 줄 — 고친 것이 없으면 [저장] 이 흐리고, 있으면 «고친 곳 N» · Ctrl/⌘+Enter 로 저장");
+  ok(!/blocked/.test(dr) && /if \(putB\) putB\.disabled = e\.saving;\s*if \(againB\) againB\.disabled = e\.saving;/.test(dr) && /if \(draftProblem\(e\.now\)\) \{\s*e\.noTitle = true; e\.paint\(\);\s*\(e\.el\.querySelector\('\.aj-md-title'\) as HTMLElement \| null\)\?\.focus\(\);\s*return false;\s*\}/.test(sd),
+    "TT1 제목을 비운 채 저장하면(단추는 눌린다) 보내지 않고 제목 칸에 초점을 둔다");
+  ok(/titleErr\.textContent = e\.noTitle \? draftProblem\(e\.now\) \?\? '' : '';\s*titleErr\.hidden = !e\.noTitle;\s*if \(e\.noTitle\) statement\.setAttribute\('aria-invalid', 'true'\); else statement\.removeAttribute\('aria-invalid'\);/.test(dr) && /const titleErr = el\('span', \{ class: 'aj-md-err', id: 'aj-md-title-err', role: 'alert' \}\)/.test(dr) && /if \(e\.noTitle && !draftProblem\(e\.now\)\) e\.noTitle = false;/.test(dr) && !/e\.err = problem/.test(sd),
+    "TT2 그 까닭(«제목을 적어 주세요» · 셈 draftProblem)은 띠가 아니라 제목 칸 아래에 보이고, 글을 적으면 사라진다");
+  ok(/class: 'aj-pl-in aj-md-title', rows: '1', 'data-fit': '1', 'aria-label': '제목', 'aria-describedby': 'aj-md-title-err', placeholder: '제목을 적어요', \.\.\.\(x \? \{\} : \{ 'data-aj-focus': '1' \}\)/.test(dr),
+    "TT3 제목 칸 — 다른 칸과 같은 테두리 있는 글 칸(aj-pl-in) · 빈 칸 안내 «제목을 적어요» · 새 항목은 열리자마자 초점");
+  ok(/\.aj-pl-in\.aj-md-title \{[^}]*font-size: 17px; font-weight: 700;[^}]*resize: none; overflow: hidden; \}/.test(mdCss) && !/\.aj-md-title \{[^}]*border: 0;/.test(mdCss) && /\.aj-md-title\[aria-invalid=true\] \{ border-color: var\(--red\); \}/.test(mdCss) && /\.aj-md-err \{[^}]*color: var\(--red\); \}/.test(mdCss) && /fitText\(statement\); e\.paint\(\);/.test(dr),
+    "TT4 제목 글자는 다른 칸보다 조금 크고 굵게(17px · 700) · 테두리 없는 큰 글씨는 없앴다 · 긴 제목은 줄이 바뀌며 늘어난다 · 빈 채 저장하면 빨간 테두리");
   const tick = PL.slice(PL.indexOf("const tick = (): void => {"), PL.indexOf("setInterval(tick, 20_000)"));
   ok(/if \(ed && ed\.el\.isConnected && !document\.hidden && ed\.el\.getClientRects\(\)\.length\) \{ void checkStale\(ed\); return; \}/.test(tick) && /host\.querySelector\('\.aj-md-back, details\[open\]'\)/.test(fnOf(PL, "planIdle")),
     "MD12 20초 다시 읽기는 열린 모달의 칸을 건드리지 않는다(항목 모달은 그 항목이 바뀌었는지만 본다)");
@@ -661,36 +704,40 @@ if (M) {
   ok(/if \(itemStale\(e\.x\.updated_at, got\.updated_at\)\) \{ e\.stale = got; e\.paint\(\); \}/.test(cs) && !/mountEd|e\.now|e\.orig/.test(cs) && /'다른 사람이 이 항목을 고쳤어요'/.test(dr) && /chipBtn\('새로 불러오기', \(\) => \{ void reloadEd\(e, e\.stale\); \}/.test(dr) && /if \(e\.adopt\) \{ e\.adopt = false; e\.x\.updated_at = got\.updated_at; return; \}/.test(cs),
     "MD12 그사이 서버의 항목이 바뀌었으면 «다른 사람이 이 항목을 고쳤어요 [새로 불러오기]» 띠만 보인다");
   ok(/e\.now = rebaseDraft\(e\.orig, e\.now, fd\);\s*e\.orig = fd; e\.x = got; e\.stale = null; e\.adopt = false;\s*mountEd\(e\);/.test(rl), "MD12 새로 불러와도 내가 고친 칸은 그대로 둔다(셈 rebaseDraft)");
-  //  배치 — 결과 한 줄 → 속성 줄(맡은 사람 · 우선순위 · 상태 · 기한 · 주기 · 구분) → 자세한 내용 → 더 보기
+  //  배치 — 제목 → 속성 줄(맡은 사람 · 우선순위 · 상태 · 기한 · 주기 · 구분) → 자세한 내용 → 더 보기
   const propsSrc = dr.slice(dr.indexOf("const props = el("), dr.indexOf("const goalOpts = ["));
   eq([...propsSrc.matchAll(/^\s*(ownerCell|statusCell|dueCell|field\('([^']+)')/gm)].map((m) => m[2] ?? m[1]), ["ownerCell", "우선순위", "statusCell", "dueCell", "주기", "구분"], "MD13 속성 줄의 차례 — 맡은 사람(함께 하는 사람 칩을 같은 칸에서) · 우선순위 · 상태 · 기한 · 주기 · 구분");
-  ok(/class: 'aj-md-s aj-md-top' \}, statement\),\s*el\('div', \{ class: 'aj-md-s' \}, props\),\s*el\('div', \{ class: 'aj-md-s' \}, el\('label', \{ class: 'aj-pl-field' \}, el\('span', \{ class: 'aj-pl-fl' \}, '자세한 내용'\), detail\)\),\s*el\('div', \{ class: 'aj-md-s aj-md-mores' \}, moreBtn, moreBody\)/.test(dr),
-    "MD13 몸통의 차례 — 결과 한 줄 → 속성 줄 → 자세한 내용 → 더 보기");
+  ok(/class: 'aj-md-s aj-md-top' \}, el\('label', \{ class: 'aj-pl-field' \}, el\('span', \{ class: 'aj-pl-fl' \}, '제목'\), statement, titleErr\)\),\s*el\('div', \{ class: 'aj-md-s' \}, props\),\s*el\('div', \{ class: 'aj-md-s' \}, el\('label', \{ class: 'aj-pl-field' \}, el\('span', \{ class: 'aj-pl-fl' \}, '자세한 내용'\), detail\)\),\s*el\('div', \{ class: 'aj-md-s aj-md-mores' \}, moreBtn, moreBody\)/.test(dr),
+    "MD13 몸통의 차례 — 제목(다른 칸처럼 위에 이름표 «제목») → 속성 줄 → 자세한 내용 → 더 보기");
   ok(/class: 'aj-pl-in aj-md-detail', rows: '8', 'data-fit': '1'/.test(dr) && /\.aj-md-detail \{[^}]*white-space: pre-wrap;/.test(mdCss) && /ta\.style\.height = `\$\{ta\.scrollHeight \+ \(ta\.offsetHeight - ta\.clientHeight\)\}px`;/.test(fnOf(PL, "fitText")), "MD13 자세한 내용 — 처음 8줄 높이 · 글에 맞춰 늘어남 · 줄바꿈 그대로");
   ok(/more: x \? itemHasMore\(x\) : false/.test(imf) && /moreBody\.hidden = !e\.more;/.test(dr) && /'aria-expanded': String\(e\.more\)/.test(dr) && /const moreKids: unknown\[\] = \[el\('div', \{ class: 'aj-md-s aj-pl-grid2' \}, field\('이어진 목적', goalSel\), measureSel \? field\('움직이려는 지표', measureSel\) : null\)\];/.test(dr) && /moreKids\.push\([^\n]*'실행'/.test(dr) && /moreKids\.push\([^\n]*'스크럼에 적힌 줄'/.test(dr) && /const moreBody = el\('div', \{ class: 'aj-md-moreb', id: 'aj-md-more' \}, \.\.\.moreKids\)/.test(dr),
     "MD14 [더 보기] 에 목적 · 지표 · 실행 · 스크럼 줄 · 몇 주기째를 접는다 — 하나라도 값이 있으면 펼친 채 연다(셈 itemHasMore)");
   ok(/const link = \(body: Record<string, unknown>, done: string\): void => \{ void post\(`\$\{ITEM_URL\}\/\$\{id\}\/links`, body\)\.then\(\(\) => \{ toast\(done\); void reloadEd\(e\); \}/.test(dr), "MD14 실행 잇기 · 떼기는 저장과 따로 바로 보낸다(고치던 칸은 그대로)");
   ok(/const step = \(dir: 'prev' \| 'next'\): void => \{ const to = stepItems\(e\.ctx\.order\(\), id\)\[dir\]; if \(to != null\) tryClose\(href\(\{ i: String\(to\), new: null \}\)\); \};/.test(dr) && /order: \(\) => planOrder\(view, items, backlog\)/.test(rp) && /order: \(\) => shownOrder/.test(rb) && /shownOrder = cols\.flatMap\(\(c\) => c\.items\.map\(\(x\) => x\.id\)\);/.test(rb),
     "MD15 [앞 항목] [다음 항목] 은 지금 화면에 보이는 차례(보기 방식 · 거르기 포함)로 넘긴다(셈 stepItems · planOrder)");
-  ok(/canRemove \? el\('button', \{ type: 'button', class: 'aj-md-mi aj-danger', role: 'menuitem', onclick: \(\) => \{ menu\.hidden = true; e\.ask = \{ kind: 'remove', then: null, away: false \}; e\.paint\(\); \} \}, icon\('trash'\), '지우기'\)/.test(dr) && /'이 항목을 지울까요\? 어느 목록에도 안 보이게 돼요\. 기록은 남아요\.', chipBtn\('지우기', \(\) => \{ void remove\(\); \}, 'aj-danger'\), chipBtn\('그만두기', keepEditing\)\)/.test(dr) && /e\.ask\.kind === 'remove' \? chips\[chips\.length - 1\] : chips\[0\]/.test(dr),
-    "MD16 [⋯] 의 «지우기» 는 모달 안 띠로 한 번 더 묻는다(초점은 [그만두기] · Enter 한 번에 지워지지 않는다)");
-  ok(/try \{ await post\(ITEM_URL, removeItemBody\(id\)\); \}/.test(dr) && /const canRemove = !!x && e\.orig\.status !== 'carried_over';/.test(dr) && /const back = restoreItemBody\(x as PlanItem, closedCycle\);/.test(dr) && /if \(!x \|\| id == null \|\| removing\) return;/.test(dr) && /label: '되돌리기', run: \(\) => \{ void post\(ITEM_URL, back\)/.test(dr), "MD16 지우기는 셈(removeItemBody)대로 보내고 알림의 [되돌리기] 로 제자리에(넘긴 항목은 지우기를 내지 않는다)");
-  ok(/canCarry \? later\.map\(\(c\) => el\('button', \{[^\n]*onclick: \(\) => \{ void carry\(c\); \} \}, icon\('moveto'\), `«\$\{c\.title\}» 로 넘기기`\)\)/.test(dr) && /if \(!x \|\| \(edChanges\(e\)\.length && !\(await sendDraft\(e\)\)\)\) return;\s*try \{ await post\(ITEM_URL, \{ id: x\.id, status: 'carried_over', carry_to: c\.id \}\); \}/.test(dr),
-    "MD16 [⋯] 의 «다음 주기로 넘기기» 는 지금 동작 그대로(고친 것이 있으면 먼저 저장하고 넘긴다)");
+  ok(/const delB = canRemove \? chipBtn\('삭제', \(\) => \{ closeMenu\(\); e\.ask = \{ kind: 'remove', then: null, away: false \}; e\.paint\(\); \}, 'aj-md-del'\) : null;/.test(dr) && /class: 'aj-md-foot' \}, delB, menuBtn \? el\('span', \{ class: 'aj-md-menuw' \}, menuBtn, menu\) : null,/.test(dr) && /\.aj-chip\.aj-md-del \{[^}]*border-color: transparent; background: transparent; color: var\(--red\); \}/.test(mdCss),
+    "MD16 [삭제] 는 [⋯] 밖 아래 줄 왼쪽에(조용한 빨간 글씨) · 누르면 확인 창으로 한 번 더 묻는다");
+  ok((dr.match(/지우기/g) || []).length === (dr.match(/기한 지우기/g) || []).length && !/지웠어요|지우지 못했어요|지울까요|aj-md-mi aj-danger/.test(PL) && !/\.aj-md-mi\.aj-danger|\.aj-md-band\.aj-t-watch|aj-md-quiet/.test(mdCss), "MD16 «지우기» 라는 말과 [⋯] 안의 그 줄 · 묻는 띠의 규칙은 없앴다(«기한 지우기» 는 칸을 비우는 것이라 그대로)");
+  ok(/try \{ await post\(ITEM_URL, removeItemBody\(id\)\); \}/.test(dr) && /const canRemove = !!x && e\.orig\.status !== 'carried_over';/.test(dr) && /const back = x && canRemove \? restoreItemBody\(x as PlanItem, closedCycle\) : null;/.test(dr) && /if \(!x \|\| id == null \|\| removing\) return;\s*removing = true; e\.paint\(\);/.test(dr) && /toast\('삭제했어요', back \? \{ ms: 10000, action: \{ label: '되돌리기', run: \(\) => \{ void post\(ITEM_URL, back\)/.test(dr) && /e\.err = `삭제하지 못했어요\. \$\{errText\(err\)\}`/.test(dr),
+    "MD16 삭제는 셈(removeItemBody)대로 보내고 알림 «삭제했어요 [되돌리기]» 로 제자리에(넘긴 항목은 삭제를 내지 않는다 · 되돌릴 길이 없으면 [되돌리기] 도 없다)");
+  ok(/const menu = canCarry \? el\('div', \{ class: 'aj-md-menu', role: 'menu' \},\s*later\.map\(\(c\) => el\('button', \{[^\n]*onclick: \(\) => \{ void carry\(c\); \} \}, icon\('moveto'\), `«\$\{c\.title\}» 로 넘기기`\)\)\) as HTMLElement : null;/.test(dr) && /const menuBtn = menu \? el\('button', \{ type: 'button', class: 'aj-chip aj-md-menub'/.test(dr) && /if \(!x \|\| \(edChanges\(e\)\.length && !\(await sendDraft\(e\)\)\)\) return;\s*try \{ await post\(ITEM_URL, \{ id: x\.id, status: 'carried_over', carry_to: c\.id \}\); \}/.test(dr),
+    "MD16 [⋯] 에는 «다음 주기로 넘기기» 만 남는다(지금 동작 그대로 · 고친 것이 있으면 먼저 저장하고 넘긴다) · 넘길 주기가 없으면 [⋯] 를 그리지 않는다");
   ok(/open && \(g\.key === 'planned' \|\| g\.key === 'active'\) \? el\('button', \{ type: 'button', class: 'aj-mini aj-pl-colnew'[^\n]*onclick: \(\) => openNewItem\(\{ st: g\.key \}\) \}, icon\('plus'\), '자세히 적기'\)/.test(fnOf(PL, "boardView")) && /quickAdd\(cycle\.id, '이번 주기에 끝낼 일을 적고 Enter', \{\}, '', \(statement\) => openNewItem\(\{ st: 'planned', statement \}\)\)/.test(fnOf(PL, "boardView")),
     "MD17 보드의 한 줄 더하기는 그대로 · 칸 머리와 그 곁에 [자세히 적기](그 칸의 상태를 미리 채운 만들기 모달)");
   ok(/orig = blankDraft\(\{ status: \['planned', 'active', 'done', 'dropped'\]\.includes\(st\) \? st : 'planned', cycle: backlog \|\| !ctx\.cycle \? '' : String\(ctx\.cycle\.id\),\s*owner: backlog \? '' : params\.get\('o'\) \?\? String\(\(state\.me as \{ userId\?: string \} \| null\)\?\.userId \?\? ''\) \}\);/.test(imf),
     "MD17 만들기 — 그 칸의 상태 · 맡은 사람(없으면 나)과 지금 주기를 미리 채운다 · 백로그는 맡은 사람 없이");
-  ok(/const againB = x \? null : chipBtn\('저장하고 하나 더', \(\) => \{ void create\(true\); \}\);/.test(dr) && /const kept = \{ owner: e\.now\.owner, status: e\.now\.status, cycle: e\.now\.cycle, track: e\.now\.track \};/.test(dr) && /e\.orig = blankDraft\(kept\);/.test(dr),
-    "MD17 [저장하고 하나 더] — 같은 모달에 남아 글만 비운다(맡은 사람 · 상태 · 주기 · 구분은 그대로)");
+  ok(/const againB = x \? null : chipBtn\('저장 후 추가', \(\) => \{ void create\(true\); \}\);/.test(dr) && /const kept = \{ owner: e\.now\.owner, status: e\.now\.status, cycle: e\.now\.cycle, track: e\.now\.track \};/.test(dr) && /e\.orig = blankDraft\(kept\);/.test(dr) && !/저장하고 하나 더/.test(PL),
+    "MD17 새 항목의 아래 줄 — [취소] [저장 후 추가] [저장] · [저장 후 추가] 는 같은 모달에 남아 글만 비운다(맡은 사람 · 상태 · 주기 · 구분은 그대로)");
+  ok(!/그만두기/.test(PL) && ["cycleModal", "copyModal", "closeModal", "reopenModal"].every((n) => /chipBtn\('취소', close\)/.test(fnOf(PL, n))) && !/chipBtn\('닫기'/.test(PL),
+    "FT1 새 주기 · 지난 계획 복사 · 주기 닫기 · 다시 열기 모달의 «그만두기» 도, 항목 모달의 «닫기» 도 «취소»");
   ok(/if \(e\.orig\.status === 'carried_over'\)/.test(dr) && /\} else if \(e\.now\.status === 'proposed'\) \{\s*statusCell = cell\('상태', el\('div', \{ class: 'aj-md-stbox' \}, pill\(ITEM_STATUS_LABEL\.proposed, 'watch'\), chipBtn\('계획으로 받기', \(\) => \{ e\.now\.status = 'planned'; remount\(\); \}, 'aj-primary'\)\)\);/.test(dr) && /statusChoices\(e\.orig\.status, closedCycle\)/.test(dr),
     "MD18 상태는 칸 고르기(계획 · 진행 · 끝냄 · 버림 · 셈 statusChoices) · 제안인 항목은 «제안» 과 [계획으로 받기](받기도 저장할 때 보낸다)");
-  ok(/if \(!was\) opener = openerOf\(host\) \?\? opener;/.test(sk) && /\} else if \(was\) \{ focusOpener\(host, lastItem \? \{ item: lastItem \} : opener\); opener = null; \}/.test(sk) && /\(\(now\.querySelector\('\[data-aj-focus\]'\) \?\? now\.querySelector\('\.aj-md'\)\) as HTMLElement \| null\)\?\.focus/.test(sk),
-    "MD19 열리면 초점을 모달에(만들기는 첫 글 칸) · 닫으면 연 자리(마지막에 본 항목의 카드)로 돌려준다");
+  ok(/if \(!was\) opener = openerOf\(host\) \?\? opener;/.test(sk) && /\} else if \(was\) \{ focusOpener\(host, lastItem \? \{ item: lastItem \} : opener\); opener = null; \}/.test(sk) && /\(\(now\.querySelector\('\.aj-md-ask \[data-aj-focus\]'\) \?\? now\.querySelector\('\[data-aj-focus\]'\) \?\? now\.querySelector\('\.aj-md'\)\) as HTMLElement \| null\)\?\.focus/.test(sk),
+    "MD19 열리면 초점을 모달에(확인 창이 서 있으면 그 창 · 만들기는 제목 칸) · 닫으면 연 자리(마지막에 본 항목의 카드)로 돌려준다");
   ok(/window\.addEventListener\('beforeunload'/.test(PL) && /if \(!ed \|\| !edChanges\(ed\)\.length \|\| \(window as unknown as \{ livelyDesktop\?: unknown \}\)\.livelyDesktop\) return;/.test(PL), "MD20 고친 것을 담아 둔 채 창을 닫으면 브라우저가 묻는다(데스크톱 앱은 걸지 않는다)");
   const mdText = [...PL.slice(PL.indexOf("function trapTab"), PL.indexOf("let planSeq = 0")).matchAll(/'[^'\n]*'|`[^`\n]*`|"[^"\n]*"/g)].map((m) => m[0]).join("\n");
   ok(mdText.length > 2000 && !/—/.test(mdText), "MD21 모달의 문구에 줄표(—)를 쓰지 않는다", mdText.match(/[^\n]*—[^\n]*/)?.[0]?.slice(0, 120));
-  ok(/\.aj-md-(title|props|detail|more|band|menu|foot|fr|dirty)\b/.test(mdCss) && ["aj-md-title", "aj-md-props", "aj-md-detail", "aj-md-more", "aj-md-band", "aj-md-menu", "aj-md-foot", "aj-md-dirty", "aj-md-with", "aj-md-nav"].every((c) => new RegExp(`\\.${c}\\b`).test(mdCss) && new RegExp(`\\b${c}\\b`).test(PL)),
+  ok(/\.aj-md-(title|props|detail|more|band|menu|foot|fr|dirty)\b/.test(mdCss) && ["aj-md-title", "aj-md-props", "aj-md-detail", "aj-md-more", "aj-md-band", "aj-md-menu", "aj-md-foot", "aj-md-dirty", "aj-md-with", "aj-md-nav", "aj-md-ask", "aj-md-askback", "aj-md-askf", "aj-md-askr", "aj-md-del", "aj-md-err", "aj-md-menuw"].every((c) => new RegExp(`\\.${c}\\b`).test(mdCss) && new RegExp(`\\b${c}\\b`).test(PL)),
     "MD22 새 부품은 aj-md-* 이름으로 41-agile.css 에 있고 화면이 그 이름을 쓴다");
   ok(!/aj-md|itemModalFor|openNewItem/.test(SR), "MD23 스크럼 · 회고(agile-sr.ts)는 모달을 모른다(손대지 않았다)");
   const srv = read("src/v6/record/tools-plan.ts");
