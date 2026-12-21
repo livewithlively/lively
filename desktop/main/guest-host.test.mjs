@@ -46,6 +46,9 @@ test("개인 홈·겹치는 경로·심볼릭 링크·같은 경로의 새 디�
   const folder=join(root,"project");
   await mkdir(folder);
   const m=await pinFolder(folder);
+  await assert.rejects(verifyFolders([m],join(folder,".lively","guest")),/private-folder/);
+  await assert.rejects(verifyFolders([m],root),/private-folder/);
+  await verifyFolders([m],join(root,"app"));
   assert.equal(m.write,false);
   await assert.rejects(pinFolder(homedir()));
   await assert.rejects(pinFolder("/"));

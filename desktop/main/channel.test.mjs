@@ -412,6 +412,11 @@ t("Q1 ★ QA 빌드 설정 — 운영 설정을 물려받되 이름 · 식별자
   assert.equal(cfg.publish, null);
   // 물려받는 것 — 묶는 파일 · 서명 설정 · 설치 방식(win-signing.mjs configure 가 package.json 에 끼운 값도 이 길로 온다).
   assert.deepEqual(cfg.files, base.files);
+  // 빌더는 다른 경로에서 가져오는 객체 앞뒤의 문자열 묶음을 역순으로 합친다.
+  // 시험 파일 제외 규칙을 본체 파일과 같은 묶음의 마지막에 두어야 실제 묶음에서 빠진다.
+  const appFiles=cfg.files.slice(0,cfg.files.findIndex(item=>typeof item!=="string"));
+  assert.ok(appFiles.includes("main/**/*"));
+  assert.equal(appFiles.at(-1),"!**/*.test.mjs");
   assert.equal(cfg.icon, base.icon);
   assert.equal(cfg.mac.hardenedRuntime, base.mac.hardenedRuntime);
   assert.deepEqual(cfg.win.signtoolOptions, base.win.signtoolOptions);

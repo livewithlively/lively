@@ -1,47 +1,76 @@
-// #6683 #6684 배포물의 해시는 서명된 앱 안에서만 읽는다. 원격 URL과 웹에서 넘어오는 실행 경로는 없다.
+// #6683 #6684 배포물의 해시는 서명된 앱 안에서만 읽는다. 원격 경로와 크기도 이 명세에 고정한다.
 // 릴리스에 맞는 게스트 파일이 없을 때는 기기에 아무것도 설치하지 않는다.
 import { createHash,randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdir,readFile,realpath,stat,writeFile,unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { downloadPackage,materialize,signedBundle } from "./guest-download.mjs";
+import { mkdir,readFile,realpath,stat,writeFile,unlink,lstat,open } from "node:fs/promises";
 import { join } from "node:path";
 import { macGuest,provisionWindowsGuest,windowsGuest,mountFingerprint } from "./guest-platforms.mjs";
 import { verifyFolders } from "./guest-host.mjs";
 
 const digestRE=/^[a-f0-9]{64}$/;
 export async function guestPackage({platform=process.platform,arch=process.arch,resources=process.resourcesPath,
-  manifest=key=>readFile(new URL("./guest-"+key+".json",import.meta.url),"utf8")}={}) {
+  signed=signedBundle,manifest=key=>readFile(new URL("./guest-"+key+".json",import.meta.url),"utf8")}={}) {
   const key=platform+"-"+arch;
   if (!["win32-x64","darwin-arm64"].includes(key) || !resources) return null;
-  let record;
-  try { record=JSON.parse(await manifest(key)); }
+  let record,raw;
+  try { raw=await manifest(key);record=JSON.parse(raw); }
   catch (e) { if (e.code==="ENOENT") return null; throw e; }
   if (record.version!==1 || !digestRE.test(record.imageSha256) || !digestRE.test(record.helperSha256)) throw Error("bad-manifest");
   const dir=join(resources,"guest",key);
   const image=join(dir,platform==="darwin"?"linux.img":"linux.vhdx");
   const binary=join(dir,"bin",platform==="darwin"?"limactl":"guestctl.exe");
-  return {platform,image,binary,imageSha256:record.imageSha256,helperSha256:record.helperSha256};
+  const pkg={platform,image,binary,imageSha256:record.imageSha256,helperSha256:record.helperSha256};
+  if (record.downloads===undefined) return pkg;
+  if (!await signed(platform,resources)) {
+    try { return (await lstat(binary)).isFile() && (await lstat(image)).isFile()?pkg:null; }
+    catch (e) { if (e.code==="ENOENT") return null;throw e; }
+  }
+  if (raw!==await manifest(key)) throw Error("changed-manifest");
+  return downloadPackage(pkg,key,record.downloads);
 }
 
 export async function verifyArtifact(path,expected,signal) {
-  if (await realpath(path)!==path || !(await stat(path)).isFile()) throw Error("missing-artifact");
-  const hash=createHash("sha256");
-  for await (const data of createReadStream(path,{signal})) hash.update(data);
-  if (hash.digest("hex")!==expected) throw Error("wrong-artifact");
+  signal?.throwIfAborted();
+  const before=await lstat(path,{bigint:true});
+  if (!before.isFile() || await realpath(path)!==path) throw Error("missing-artifact");
+  const file=await open(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+  try {
+    const same=info=>["dev","ino","ctimeNs","size"].every(k=>info[k]===before[k]);
+    if (!same(await file.stat({bigint:true}))) throw Error("changed-artifact");
+    const hash=createHash("sha256");
+    for await (const data of file.createReadStream({signal,autoClose:false})) hash.update(data);
+    if (hash.digest("hex")!==expected) throw Error("wrong-artifact");
+    if (!same(await lstat(path,{bigint:true})) || await realpath(path)!==path) throw Error("changed-artifact");
+  } finally { await file.close(); }
+}
+
+function protect(machine,checkCache) {
+  if (!checkCache) return machine;
+  return Object.fromEntries(Object.entries(machine).map(([name,action])=>[name,async (...args)=>{
+    await checkCache(name==="start");
+    return action(...args);
+  }]));
 }
 
 // 이 디렉터리는 앱 전용이다. 사용자 동의는 프로세스 수명까지만 유효하며 파일에는 VM 신원만 남긴다.
 // 앱을 다시 열 때 검증되지 않은 기존 VM의 기동 설정이나 폴더를 이어받지 않는다.
-export async function installGuest({pkg,root,folders=[],signal,verify=verifyArtifact}) {
+export async function installGuest({pkg,root,folders=[],signal,verify=verifyArtifact,request}) {
   if (!pkg || !["darwin","win32"].includes(pkg.platform)) throw Error("unavailable");
   if (pkg.platform==="win32" && folders.length) throw Error("win-folder-unsupported");
   await verifyFolders(folders);
-  await verify(pkg.binary,pkg.helperSha256,signal);
-  await verify(pkg.image,pkg.imageSha256,signal);
   signal?.throwIfAborted();
   await mkdir(root,{recursive:true,mode:0o700});
   const dir=await stat(root);
+  // 디렉터리 소유권은 설치할 이미지의 종류와 무관하게 호스트 파일 시스템에서 검사한다.
   if (await realpath(root)!==root || !dir.isDirectory() ||
-      (pkg.platform==="darwin" && (dir.uid!==process.getuid() || (dir.mode&0o077)!==0))) throw Error("unsafe-root");
+      (process.platform!=="win32" && (dir.uid!==process.getuid() || (dir.mode&0o077)!==0))) throw Error("unsafe-root");
+  const original=pkg;
+  pkg=await materialize({pkg,root,signal,request,verify});
+  if (pkg.binary===original.binary) await verify(pkg.binary,pkg.helperSha256,signal);
+  if (pkg.image===original.image) await verify(pkg.image,pkg.imageSha256,signal);
+  await verifyFolders(folders);
+  signal?.throwIfAborted();
   const record=join(root,"instance.json");
   let profile;
   try {
@@ -60,10 +89,10 @@ export async function installGuest({pkg,root,folders=[],signal,verify=verifyArti
     macGuest({...pkg,name:profile.name,home:join(root,"vz"),mounts:folders}):
     windowsGuest({id:profile.id,home:join(root,profile.name),binary:pkg.binary});
   // 부팅 전에 기록한다. 완료 여부를 모르는 동안 다음 설치가 이 기록을 덮지 못한다.
-  const claim={name:profile.name,imageSha256:profile.imageSha256,folders:folders.length,
+  const claim={name:profile.name,cacheId:pkg.download?.id,imageSha256:profile.imageSha256,folders:folders.length,
     writable:folders.some(m=>m.write),mountHash:mountFingerprint(folders)};
   const file=join(root,"reclaim.json");
-  return {...machine,
+  return {...protect(machine,pkg.checkCache),
     claim:()=>writeFile(file,JSON.stringify(claim),{flag:"wx",mode:0o600,flush:true}),
     clear:()=>unlink(file),
   };
@@ -76,7 +105,7 @@ export async function recoverGuest({root,bundle=guestPackage,verify=verifyArtifa
   let claim;
   try { claim=JSON.parse(await readFile(file,"utf8")); }
   catch (err) { if (err.code==="ENOENT") return null;throw err; }
-  const pkg=await bundle();
+  let pkg=await bundle();
   const record=join(root,"instance.json");
   if (!pkg || await realpath(root)!==root || await realpath(file)!==file ||
       await realpath(record)!==record) throw Error("missing-runtime");
@@ -84,10 +113,12 @@ export async function recoverGuest({root,bundle=guestPackage,verify=verifyArtifa
   if (!/^liv-[a-f0-9]{12}$/.test(profile.name) || claim.name!==profile.name ||
       claim.imageSha256!==profile.imageSha256 || !digestRE.test(claim.mountHash) ||
       !Number.isSafeInteger(claim.folders) || claim.folders<0 || typeof claim.writable!=="boolean") throw Error("invalid-claim");
-  await verify(pkg.binary,pkg.helperSha256);
+  const original=pkg;
+  pkg=await materialize({pkg,root,verify,recover:true,recoveryId:claim.cacheId});
+  if (pkg.binary===original.binary) await verify(pkg.binary,pkg.helperSha256);
   const machine=pkg.platform==="darwin"?
     mac({...pkg,name:profile.name,home:join(root,"vz"),recoveryHash:claim.mountHash}):
     win({id:profile.id,home:join(root,profile.name),binary:pkg.binary});
-  return {machine:{status:machine.status,snapshot:machine.snapshot,stop:machine.stop,
-    detach:machine.detach,clear:()=>unlink(file)},folders:claim.folders,writable:claim.writable};
+  const {status,snapshot,stop,detach}=protect(machine,pkg.checkCache);
+  return {machine:{status,snapshot,stop,detach,clear:()=>unlink(file)},folders:claim.folders,writable:claim.writable};
 }

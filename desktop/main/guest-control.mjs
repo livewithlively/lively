@@ -1,5 +1,6 @@
 // 설치·폴더 선택·쓰기 허용은 운영체제의 네이티브 대화상자로만 한다.
 // 원격 페이지에는 IPC도 폴더 목록도 노출하지 않는다.
+import { authorizeGuestDownload } from "./guest-download.mjs";
 import { guestPackage } from "./guest-install.mjs";
 import { guestReadiness,readinessMessage } from "./guest-platforms.mjs";
 import { pinFolder } from "./guest-host.mjs";
@@ -32,6 +33,7 @@ export function guestControl({runtime,dialog,account,probe=guestReadiness,bundle
       if (!pkg) return await info("가상화 기능을 사용할 수 있지만 이 앱에는 격리 실행 설치 파일이 없습니다.");
       const mac=pkg.platform==="darwin";
       const choice=await ask("이 컴퓨터에 전용 리눅스 가상 머신을 준비할까요?",
+        (pkg.download?"설치 파일이 없으면 라이블리에서 최대 "+Math.ceil(pkg.download.bytes/1_000_000)+"MB를 받아 이 앱 전용 폴더에 저장합니다. 메뉴에서 준비를 취소할 수 있습니다.\n\n":"")+
         "실행 중에는 CPU 3코어와 메모리 4GB를 사용합니다. 작업이 없으면 5분 뒤 종료합니다. " +
         (mac?"디스크 상한은 14GB입니다. 공유할 폴더는 직접 선택합니다.":"개인 WSL과 드라이브는 연결하지 않습니다."),
         mac?["폴더 없이 준비","폴더 선택…"]:["준비"]);
@@ -48,6 +50,7 @@ export function guestControl({runtime,dialog,account,probe=guestReadiness,bundle
       }
       if (account()!==who) return;
       owner=who;
+      authorizeGuestDownload(pkg);
       const status=await runtime.prepare(pkg,folders);
       if (account()!==who) { await runtime.revoke(); return; }
       if (status==="ready") return await info("가상 머신과 격리 실행기의 응답을 확인했습니다.",
