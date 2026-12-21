@@ -98,8 +98,11 @@ t("공용 구독이 하나도 안 될 때의 까닭 — 목록이 빔 · 모두 
 t("실패 글 — 한도 · 크레딧 · 로그인을 읽고, 그 밖의 실패는 계정 탓으로 돌리지 않는다", () => {
   assert.deepEqual(troubleOf("하네스가 오류로 끝났습니다(error): You've hit your weekly limit · resets 9pm (UTC)", NOW), { kind: "limit", until: Date.UTC(2026, 11, 21, 21) });
   assert.equal(troubleOf("Credit balance is too low", NOW)?.kind, "limit"); assert.ok((troubleOf("Credit balance is too low", NOW) as { until: number }).until > NOW);
-  for (const x of ["AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", "Not logged in · Please run /login", "OAuth token has expired"]) assert.equal(troubleOf(x, NOW)?.kind, "login", x);
-  for (const x of [null, "", "실행 시간 상한을 넘겨 멈췄습니다", "src/pages/login.tsx 를 읽지 못했다", "rate limit 문서를 정리했다"]) assert.equal(troubleOf(x, NOW), null, String(x));
+  //  Claude Code 2.1.353 과 제공사가 실제로 주는 글(2026-12-21).
+  for (const x of ["AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", "Not logged in · Please run /login", "OAuth token has expired", "하네스가 오류로 끝났습니다(success): Failed to authenticate. API Error: 401 OAuth access token is invalid.",
+    "Failed to authenticate: OAuth token revoked. Log in again.", "Login expired · Run /login to sign in again", "Login reached its time limit · Please run /login", "This organization has been disabled. If you think this is a mistake, contact your admin or Claude support."]) assert.equal(troubleOf(x, NOW)?.kind, "login", x);
+  for (const [x, at] of [["You've hit your 5-hour limit · resets 11pm (UTC)", Date.UTC(2026, 11, 21, 23)], ["You've hit your org's monthly usage limit", NOW + 3600_000], ["You're out of extra usage · resets 11pm (UTC)", Date.UTC(2026, 11, 21, 23)], ["Your org is out of usage · contact your admin", NOW + 3600_000], ["You're out of usage credits. Run /usage-credits to keep using Opus", NOW + 3600_000]] as const) assert.deepEqual(troubleOf(x, NOW), { kind: "limit", until: at }, x);
+  for (const x of [null, "", "실행 시간 상한을 넘겨 멈췄습니다", "src/pages/login.tsx 를 읽지 못했다", "run /login.tsx 가 없다", "rate limit 문서를 정리했다", "API Error: 529 Overloaded"]) assert.equal(troubleOf(x, NOW), null, String(x));
 });
 t("계정 적기 — 꼴이 틀리면 까닭 · 종류와 제공사까지 다르면 다른 계정", () => {
   assert.equal(accountRefError(DEFAULT_ACCOUNT), null); assert.equal(accountRefError(MINE), null);

@@ -8,6 +8,7 @@
 //   · OpenAI: 계정은 만든 사람만 쓴다(help.openai.com/en/articles/10471989).
 //   그래서 주인이 허락해도 «주인이 직접 시킨 일» 과 «주인이 만든 정기 업무» 까지다. 여럿이 부르는 에이전트에는 공용 키나 공용 구독을 지정한다.
 import type { AccountRef, AccountUse, AvailabilityCode, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
+import { AUTH_FAIL_RE } from "../agent-jobs/plan.js";
 import { quotaHoldUntil } from "../scheduler/actions/quota-hold.js";
 
 /** 사람이 지정하지 않은 에이전트 — 워크스페이스 공용 API 키(종전 등록 에이전트와 같다). */
@@ -155,7 +156,8 @@ const CREDIT_RETRY_MS = 60 * 60_000;
 export function troubleOf(text: string | null | undefined, atMs: number): AccountTrouble | null {
   if (!text) return null;
   if (/credit balance is too low/i.test(text)) return { kind: "limit", until: atMs + CREDIT_RETRY_MS };
-  const until = quotaHoldUntil(text, atMs);
+  //  «You're out of extra usage» · «Your org is out of usage» — 한도 글과 달리 «hit your … limit» 이 없다. 풀리는 때가 적혀 있으면 그때까지, 없으면 한 시간 쉰다.
+  const until = quotaHoldUntil(/\bout of (?:extra )?usage\b/i.test(text) ? `You've hit your limit · ${text}` : text, atMs);
   if (until !== null) return { kind: "limit", until };
-  return /(not logged in|please run \/login|invalid api key|authentication_error|oauth token (has )?expired|AI 연결 필요)/i.test(text) ? { kind: "login" } : null;
+  return AUTH_FAIL_RE.test(text) || text.includes("AI 연결 필요") ? { kind: "login" } : null;
 }

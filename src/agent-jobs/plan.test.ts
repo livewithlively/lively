@@ -236,6 +236,7 @@ t("F4b 고치던 파일 경로에 login 이 있어도 «AI 연결 필요» 로 �
   assert.doesNotMatch(o.error ?? "", /AI 연결 필요/);
   assert.match(o.error ?? "", /login\.tsx/);
   assert.match(outcome(rep({ exit_code: 1, stderr_tail: "Please run /login" })).error ?? "", /AI 연결 필요/);
+  assert.match(outcome(rep({ exit_code: 1, stderr_tail: "Failed to authenticate. API Error: 401 OAuth access token is invalid." })).error ?? "", /AI 연결 필요/);
 });
 t("F4c 자격 실패는 고칠 것을 말한다 — 구독이면 로그인, API 키면 키, 크레딧이 떨어졌으면 크레딧(#6667)", () => {
   const bad = rep({ exit_code: 1, stderr_tail: "Invalid API key · Please run /login" }), poor = rep({ result: res({ is_error: true, text: "Credit balance is too low" }) });
