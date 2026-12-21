@@ -66,6 +66,7 @@ import { mappingCapabilities } from "./mapping.js";
 import { managedSessionCapabilities } from "./managed-session.js";
 import { sessionProjectCapabilities } from "./session-project.js";
 import { sessionRenameCapabilities } from "./session-rename.js";
+import { sessionMoveCapabilities } from "./session-move.js";
 import { sessionResourceCapabilities } from "./session-resources.js";
 import { sessionTaskCapabilities } from "./session-task.js";
 import { sessionAskCapabilities } from "./session-ask.js";
@@ -171,6 +172,7 @@ const all: Capability[] = [
   ...managedSessionCapabilities, // 상시 에이전트 세션 — admin scope. managed_session_list/set/delete/ensure. 격리 워크스페이스+keep-alive(createSession 재사용), 크론 타깃.
   ...sessionProjectCapabilities, // 세션↔프로젝트 변경(MCP+REST) + 실행 세션 동적 문맥(REST 전용). cwd가 아니라 x-lively-session/DB를 쓴다.
   ...sessionRenameCapabilities,  // #1979 세션 이름 짓기 — 세션이 자기 이름을 짓는다(헤드리스 스폰 없음). 세션당 1회 걸쇠.
+  ...sessionMoveCapabilities,
   ...sessionResourceCapabilities,
   ...sessionTaskCapabilities,    // #4084 세션 = 태스크 — 이 세션이 맡은 태스크 조회·완료 처리(id 없이).
   ...sessionAskCapabilities,     // #5713 세션 요청 — 세션의 AI 가 사람에게 화면으로 받는 것(값 입력 · 고르기 · 파일 올리기). 종류는 등록부(asks/kinds).
