@@ -4,7 +4,7 @@ import type { AgentJobRow } from "../agent-jobs/store.js";
 import { agentJobMcpOnly, agentJobPlace, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
 import path from "node:path";
 import { CONFIG_DIR_PLACEHOLDER } from "../agent-jobs/runner.js";
-import { MEMBER_HOME_BASE, memberOsUser } from "../terminal/profiles.js";
+import { MEMBER_HOME_BASE } from "../terminal/profiles.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
@@ -15,9 +15,8 @@ import { policyPort } from "./ports.js";
 import type { Runtime } from "./runtime.js";
 import { getSegment, setProxyToken } from "./store.js";
 
-/** 에이전트 구성원의 홈 · 작업 폴더(사람의 «개인 폴더» 와 같은 자리 — profiles.resolveRootPath). */
-export const agentHomeDir = (memberId: string): string => path.join(MEMBER_HOME_BASE, memberOsUser(memberId));
-export const agentWorkDir = (memberId: string): string => path.join(agentHomeDir(memberId), "box");
+/** 에이전트의 홈(plan.agentHomeName) 안의 작업 폴더 — 사람의 «개인 폴더» 와 같은 자리다(profiles.resolveRootPath). */
+export const agentWorkDir = (home: string): string => path.join(MEMBER_HOME_BASE, home, "box");
 
 type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member">;
 const accountOf = async (job: Job): Promise<ReturnType<typeof accountOfJob>> => accountOfJob(job, job.account_kind === "subscription" && (await agentJobSharedSeat(job.id)));
@@ -72,8 +71,8 @@ export async function conversationKit(jobId: number): Promise<{ files: Array<{ p
   if (!s) return { files: [], hooks: null, browser: null };
   const p = policyPort(), computer = !(await agentJobMcpOnly(jobId)), skills = skillFiles(await p.runSkills(s.runId), computer);
   if (!computer) return { files: skills, hooks: null, browser: null };
-  const more = (await p.runKit?.(s.runId)) ?? { files: [], hooks: null }, { homeMember } = await agentJobPlace(jobId);
-  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { profile: homeMember ? path.join(agentHomeDir(homeMember), BROWSER_PROFILE) : null } };
+  const more = (await p.runKit?.(s.runId)) ?? { files: [], hooks: null }, { agentHome } = await agentJobPlace(jobId);
+  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { profile: agentHome ? path.join(MEMBER_HOME_BASE, agentHome, BROWSER_PROFILE) : null } };
 }
 /** 공용 키로 도는 구간의 프록시 토큰을 새로 달고 그 env 를 준다. */
 export async function conversationProxyEnv(segmentId: number, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>> {

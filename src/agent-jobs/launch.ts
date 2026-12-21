@@ -65,16 +65,6 @@ export async function accountUser(memberId: string): Promise<LivelyUser> {
 }
 
 /**
- * #6667 자기 홈에서 도는 에이전트 — 활성인 에이전트 구성원만. 사람 구성원의 홈은 이 길로 붙지 않는다(비용을 내는 사람 · 책임자의 홈이 따라오지 않게).
- */
-export async function agentHomeUser(memberId: string): Promise<LivelyUser> {
-  const { getMember } = await import("../org/store/members.js");
-  const m = await getMember(memberId);
-  if (!m || m.state !== "active" || m.kind !== "agent") throw new JobLaunchError(`홈의 주인(${memberId})이 활성 에이전트 구성원이 아닙니다`);
-  return { userId: m.id, scopes: [] } as unknown as LivelyUser;
-}
-
-/**
  * (순수) 판 명령 tmux argv — 부트 비밀은 env(-e)로 한 번만 넘긴다. 부트가 브로커 인자 상한을 넘으면 던진다(판이 아예 안 뜬다).
  *  판 명령 꼬리(`<box-spawn> --cwd <작업 폴더> <명령>`)는 사람 세션의 session-tmux.sessionPaneArgv 와 같은 꼴이다 — launch.test 가 둘을 맞대 본다.
  */
@@ -148,9 +138,9 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
   const { assertCloudCompute } = await import("../capabilities/delivery/plan-gate.js");
   try { await assertCloudCompute(); } catch (e) { throw new JobLaunchError((e as Error).message); }
   if (homeless && o.home) throw new JobLaunchError("홈 없는 작업에는 에이전트의 홈을 붙이지 않습니다");
-  //  #6667 — 자기 홈에서 도는 에이전트는 계정 주인이 아니라 그 에이전트의 구성원이 자리의 주인이다(계정은 판의 토큰으로만 빌린다).
-  const user = homeless ? null : o.home ? await agentHomeUser(o.home) : await accountUser(seat);
-  let osUser: string = HOMELESS_OS_USER;
+  //  #6667 — 자기 홈에서 도는 에이전트의 자리는 계정 주인의 것이 아니라 그 에이전트의 것이다(계정은 판의 토큰으로만 빌린다).
+  const user = homeless || o.home ? null : await accountUser(seat);
+  let osUser: string = o.home?.osUser ?? HOMELESS_OS_USER;
   if (user) {
     const { ensureMemberOsUser } = await import("../terminal/profiles.js");
     const mine = await ensureMemberOsUser(user).catch((e) => { throw stepFailure("os-user", e); });
@@ -183,7 +173,7 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
   const skew = homelessEnsureMismatch(homeless, made);
   if (skew) throw stepFailure("ensure", skew);
   //  #5081 — 공용 시트 작업은 시트 홈에 키트 · git 자격을 심지 않는다(머리말). #1639 앱 서버의 본인 구독 작업도 같다.
-  if (o.home) await prepareAgentHome(o.home, { osUser, sessionId: sid }, job.id);
+  if (o.home) await prepareAgentHome(o.home.memberId, { osUser, sessionId: sid }, job.id);
   else if (user && !o.sharedSeat && !o.appServerOwn) {
     const { prepareMemberHome } = await import("../terminal/sessions.js");
     try { await prepareMemberHome(user, { osUser, sessionId: sid }); }

@@ -175,7 +175,7 @@ await t("SW1 공용 시트 배선(#5081 · live.ts) — 띄울 때 표시를 넘
   //  판정 자체는 plan.test G1 · service.test SS3 가 잰다 — 여기서는 «부르는 자리» 와 «사실의 출처» 가 그대로인지만 본다
   //   (배선이 빠지면 공용 시트 작업이 시트 계정의 동의로 돌거나 시트 홈에 키트가 심긴다).
   const live = readFileSync(new URL("../../src/agent-jobs/live.ts", import.meta.url), "utf8");
-  assert.match(live, /launch: async \(job, boot\) => surface\.launch\(job, boot, \{ sharedSeat: await sharedSeatJob\(job\), appServerOwn: await appServerOwnJob\(job\), agent: \(await store\.agentJobRecordAgent\(job\.id\)\) !== null \}\),/);
+  assert.match(live, /launch: async \(job, boot\) => surface\.launch\(job, boot, \{ sharedSeat: await sharedSeatJob\(job\), appServerOwn: await appServerOwnJob\(job\), agent: \(await store\.agentJobRecordAgent\(job\.id\)\) !== null, home: await agentHomeOf\(job\) \}\),/);
   //  #5082 실행면 — 두 갈래 모두 표시를 넘긴다(매니지드 launch.ts · 박스 위 launch-host.ts)
   const surf = readFileSync(new URL("../../src/agent-jobs/surface.ts", import.meta.url), "utf8");
   assert.match(surf, /launch: \(job, boot, o\) => launch\.launchJobContainer\(job, boot, o\),/);
