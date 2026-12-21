@@ -10,7 +10,8 @@ import {
   setAssetPref, clearAssetPref, getOrgHook, getOrgHarnessAsset, type AssetPrefKind, type HookHarness, type AssetKind,
   type LocalSessionMode, type HarnessSnapshotAsset
 } from "../../org/store.js";
-import { effectiveVisible, targetsMember } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
+import { effectiveVisible, ruleLocked } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
+import { ruleKey, rulesFor } from "../../org/store/harness-rules.js"; // #6666 신원별 배정(금지 · 필수 · 기본 켬 · 기본 끔)
 import { effectiveAsset, effectiveAssets, isLockedSkill, lockedSkillMessage } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
 import { announcePeopleChanged, touchesFace } from "../../org/people-notify.js";
 import { HARNESS_ASSET_KINDS, HOOK_HARNESSES, HOOK_HARNESSES_MSG, actorOf, assertPrefKind, parseAssetFrontmatter, restRead, str, wctx } from "./shared.js";
@@ -68,6 +69,23 @@ export const meProfileCapabilities: Capability[] = [
     }),
 ];
 
+/**
+ * 내 스킬 · 훅 하나의 상태 — 관리자가 정한 기본값(byDefault) · 내가 고른 값(override) · 실제로 받는가(effective). 배포와 같은 함수로 잰다(org/asset-visibility).
+ *  locked = 내가 못 바꾼다: 잠긴 연결 스킬(#4970 — 모두에게 늘 켜짐)이거나, 워크스페이스가 금지 · 필수로 배정했다(#6666 policy). 화면은 스위치 대신 그 상태를 그린다.
+ */
+const myAssetMeta = (userId: string, prefs: Awaited<ReturnType<typeof listAssetPrefs>>, rules: Awaited<ReturnType<typeof rulesFor>>) => {
+  const prefMap = new Map(prefs.map((p) => [`${p.target_kind}:${p.ref_id}`, p.state]));
+  return (kind: AssetPrefKind, id: string, targetMembers: string[] | null, assetKind: string): { override: boolean | null; byDefault: boolean; effective: boolean; locked?: true; policy?: string } => {
+    if (kind === "harness_asset" && isLockedSkill(id)) return { override: null, byDefault: true, effective: true, locked: true };
+    const override = prefMap.get(`${kind}:${id}`) ?? null;
+    const rule = rules.get(ruleKey(assetKind, id)) ?? null;
+    return {
+      override, byDefault: effectiveVisible({ enabled: true, targetMembers, memberId: userId, override: null, rule }),
+      effective: effectiveVisible({ enabled: true, targetMembers, memberId: userId, override, rule }), ...(rule && ruleLocked(rule) ? { locked: true as const, policy: rule } : {}),
+    };
+  };
+};
+
 export const meSelfCapabilities: Capability[] = [
   // ── 내 온보딩 현황 (#846/850) — 웹 #/start 페이지와 AI 스킬이 **같은 함수**를 읽는다(드리프트 0). ──
   //  ⚠ 상태의 SoT 는 computeMemberOnboarding 이지 화면이 아니다. 화면은 진입·완주 표면일 뿐.
@@ -111,21 +129,13 @@ export const meSelfCapabilities: Capability[] = [
     async (_input: unknown, user: LivelyUser) => {
       const userId = user?.userId;
       if (!userId) throw new HttpError(401, "인증이 필요합니다");
-      const [assets, hooks, prefs] = await Promise.all([listOrgHarnessAssets().then(effectiveAssets), listOrgHooks(), listAssetPrefs({ member_id: userId })]);
+      const [assets, hooks, prefs, rules] = await Promise.all([listOrgHarnessAssets().then(effectiveAssets), listOrgHooks(), listAssetPrefs({ member_id: userId }),
+        rulesFor({ member: userId }, ["skill", "subagent", "command", "hook"])]);
       //  #5827 4단계 — 주인 에이전트가 있는 스킬 · 훅은 이 사람 컴퓨터에 깔리지 않는다 — 아래 목록에서 뺀다(격리 리뷰 4단계 R1 F7).
-      const prefMap = new Map(prefs.map((p) => [`${p.target_kind}:${p.ref_id}`, p.state]));
-      const meta = (kind: AssetPrefKind, id: string, targetMembers: string[] | null) => {
-        // #4970 — 잠긴 연결 스킬은 모두에게 늘 켜져 있다(개인 설정이 없다). 화면은 locked 로 스위치 대신 «항상 켜짐»을 그린다.
-        if (kind === "harness_asset" && isLockedSkill(id)) return { override: null, byDefault: true, effective: true, locked: true };
-        const key = `${kind}:${id}`;
-        const override = prefMap.has(key) ? (prefMap.get(key) as boolean) : null; // null=오버라이드 없음(관리자 기본값)
-        const byDefault = targetsMember(targetMembers, userId);
-        // enabled 은 이미 필터됨(아래 .filter) → 유효성 = 오버라이드 우선, 없으면 기본값. store SQL CASE 와 동일 규칙.
-        return { override, byDefault, effective: effectiveVisible({ enabled: true, targetMembers, memberId: userId, override }) };
-      };
+      const meta = myAssetMeta(userId, prefs, rules);
       return {
-        skills: assets.filter((a) => a.enabled && !a.agent_key).map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, harness: a.harness, paired_hook_id: a.paired_hook_id, ...meta("harness_asset", a.id, a.target_members) })),
-        hooks: hooks.filter((h) => h.enabled && !h.agent_key).map((h) => ({ id: h.id, label: h.label, event: h.event, matcher: h.matcher, note: h.note, harness: h.harness, ...meta("org_hook", h.id, h.target_members) })),
+        skills: assets.filter((a) => a.enabled && !a.agent_key).map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, harness: a.harness, paired_hook_id: a.paired_hook_id, ...meta("harness_asset", a.id, a.target_members, a.kind) })),
+        hooks: hooks.filter((h) => h.enabled && !h.agent_key).map((h) => ({ id: h.id, label: h.label, event: h.event, matcher: h.matcher, note: h.note, harness: h.harness, ...meta("org_hook", h.id, h.target_members, "hook") })),
       };
     }),
   restRead("me_asset_pref_set", "내 스킬·훅 설정",
@@ -141,7 +151,12 @@ export const meSelfCapabilities: Capability[] = [
       const exists = targetKind === "org_hook" ? await getOrgHook(refId) : await getOrgHarnessAsset(refId);
       if (!exists || exists.enabled === false) throw new HttpError(404, "대상 스킬/훅이 없거나 비활성입니다");
       const wc = { actor: actorOf(user), source: "web-self" };
+      //  기본값으로 되돌리기는 잠긴 뒤에도 된다 — 듣지 않는 옛 값을 지우는 일이고, 남겨 두면 규칙이 풀릴 때 되살아난다.
       if (input.clear === true) { await clearAssetPref(targetKind, refId, userId, wc); return { ok: true, cleared: true }; }
+      //  #6666 — 워크스페이스가 금지 · 필수로 배정한 것은 본인이 바꾸지 못한다(적어 두어도 듣지 않는 값을 남기지 않게 여기서 말한다).
+      const ruleKind = targetKind === "org_hook" ? "hook" as const : (exists as { kind: "skill" | "subagent" | "command" }).kind;
+      const rule = (await rulesFor({ member: userId }, [ruleKind])).get(ruleKey(ruleKind, refId)) ?? null;
+      if (ruleLocked(rule)) throw new HttpError(409, rule === "forbid" ? "워크스페이스가 쓰지 않기로 정한 항목이라 켤 수 없습니다" : "워크스페이스가 모두 쓰기로 정한 항목이라 끌 수 없습니다", { body: { code: "policy_locked", policy: rule } });
       const pref = await setAssetPref(targetKind, refId, userId, Boolean(input.state), wc);
       return { pref };
     }),
@@ -248,21 +263,17 @@ export const meSelfCapabilities: Capability[] = [
       const userId = user?.userId;
       if (!userId) throw new HttpError(401, "인증이 필요합니다");
       const { getHarnessSnapshots, getHarnessLocalPref, getHarnessMachineAlias, getLocalModePreferences, getLocalScopePreferences, getOrgRecordScope, localScopeView } = await import("../../org/store.js");
-      const [assets, hooks, prefs, snaps, localPref, aliases, modePrefs, scopePrefs, orgScope] = await Promise.all([
+      const [assets, hooks, prefs, snaps, localPref, aliases, modePrefs, scopePrefs, orgScope, rules] = await Promise.all([
         listOrgHarnessAssets().then(effectiveAssets), listOrgHooks(), listAssetPrefs({ member_id: userId }), getHarnessSnapshots(userId), getHarnessLocalPref(userId), getHarnessMachineAlias(userId), getLocalModePreferences(userId), getLocalScopePreferences(userId),
         //  조직 기록 범위를 못 읽어도 이 화면(스킬·훅)은 떠야 한다 — 그땐 기록 범위 칸만 «못 읽음» 으로 둔다.
         getOrgRecordScope().catch(() => null),
+        rulesFor({ member: userId }, ["skill", "subagent", "command", "hook"]),
       ]);
-      const prefMap = new Map(prefs.map((p) => [`${p.target_kind}:${p.ref_id}`, p.state]));
-      const meta = (kind: AssetPrefKind, id: string, targetMembers: string[] | null) => {
-        if (kind === "harness_asset" && isLockedSkill(id)) return { override: null, byDefault: true, effective: true, locked: true };   // #4970
-        const override = prefMap.has(`${kind}:${id}`) ? (prefMap.get(`${kind}:${id}`) as boolean) : null;
-        return { override, byDefault: targetsMember(targetMembers, userId), effective: effectiveVisible({ enabled: true, targetMembers, memberId: userId, override }) };
-      };
+      const meta = myAssetMeta(userId, prefs, rules);
       const lively = {
         // summary — 화면에 보이는 '쉬운 한 줄'(#1085). description(하네스 트리거 문장)과 별개다.
-        skills: assets.filter((a) => a.enabled && !a.agent_key).map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, summary: a.summary, harness: a.harness, ...meta("harness_asset", a.id, a.target_members) })),
-        hooks: hooks.filter((h) => h.enabled && !h.agent_key).map((h) => ({ id: h.id, label: h.label, event: h.event, note: h.note, summary: h.summary, harness: h.harness, ...meta("org_hook", h.id, h.target_members) })),
+        skills: assets.filter((a) => a.enabled && !a.agent_key).map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, summary: a.summary, harness: a.harness, ...meta("harness_asset", a.id, a.target_members, a.kind) })),
+        hooks: hooks.filter((h) => h.enabled && !h.agent_key).map((h) => ({ id: h.id, label: h.label, event: h.event, note: h.note, summary: h.summary, harness: h.harness, ...meta("org_hook", h.id, h.target_members, "hook") })),
       };
       const livelyIds = new Set<string>([...lively.skills, ...lively.hooks].map((x) => x.id));
       // 머신별로 라이블리 자산과 대조 + 그 머신의 로컬 토글 지시(disabled) 반영.

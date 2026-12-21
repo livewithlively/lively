@@ -106,7 +106,7 @@ t("G6 표시가 토큰까지 가는 사슬 — 작업 AI 토큰 옵션(plan.jobA
   assert.match(live, /const who = jobIdentityMember\(job, shared\);/);
   assert.match(read("apps/principal.ts"), /\.\.\.\(opts\.appServerPrincipal === true \? \{ appServerPrincipal: true \} : \{\}\),/);
   const tok = read("org/store/tokens.ts");
-  assert.match(tok, /input\.followMemberScopes === true, input\.appServerPrincipal === true, \.\.\.\(ceiling != null \? \[ceiling\] : \[\]\)\]/);
+  assert.match(tok, /input\.followMemberScopes === true, input\.appServerPrincipal === true, \.\.\.\(ceiling != null \? \[ceiling\] : \[\]\), \.\.\.\(runRef \? \[JSON\.stringify\(runRef\)\] : \[\]\)\]/);   // #6666 실행 토큰의 표시가 맨 끝에 붙는다
   assert.match(tok, /\.\.\.\(appServer \? \{ appServer: true as const \} : \{\}\),/);
   assert.match(read("ai-runs/live.ts"), /svc\.enqueueAgentJob\(ai\.agentJobOfRun\(j, \{/);
 });

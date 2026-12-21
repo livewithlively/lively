@@ -277,6 +277,10 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
 }
 
 // ---------- 변경안: 내기 · 판정 · 반영 ----------
+/** 기본 에이전트를 물러나게 하려 할 때의 거절 — 낼 때(agent_define)와 반영할 때(applyChange) 둘 다 본다. */
+export const DEFAULT_KEEPS = "기본 에이전트는 물러나게 할 수 없다 — 이 워크스페이스의 대화가 맡길 곳을 잃는다. 잠시 쉬게 하려면 단계를 paused(멈춤)로 바꾼다";
+/** 팀 랜딩 온보딩이 새 에이전트를 확정할 때 남기는 말 — 그 온보딩이 만든 에이전트인지 나중에 이 말로 알아본다(default-agent.ts). 바꾸면 이미 만든 것을 못 알아본다. */
+export const ONBOARDING_CREATE_NOTE = "팀 랜딩 온보딩 도구가 기본 팀 에이전트를 바로 확정(관리자가 그 도구를 불렀다)";
 export interface ProposeArgs {
   kind: string; target_kind?: string | null; target_id?: unknown; payload?: Row; reason?: string | null; agent?: Row | null;
   decision_id?: unknown; review_id?: unknown; task_id?: unknown; apply?: boolean; noAuto?: boolean;
@@ -289,6 +293,18 @@ export interface ProposeArgs {
 export async function insWithOptional(q: Q, table: string, row: Row, optional: Row): Promise<Row> {
   const extra = Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined && v !== null));
   return q.ins(table, Object.keys(extra).length ? { ...row, ...extra } : row);
+}
+
+/** 이 변경이 «기본 에이전트의 요청 관계에 바깥 사람을 더하는 것» 하나뿐인가 — 다른 칸을 함께 고치거나, 다른 에이전트이거나, 있던 관계를 빼면 아니다. */
+async function onlyOpensExternal(q: Q, agentId: unknown, payload: Row | undefined): Promise<boolean> {
+  const patch = payload?.patch as Row | undefined;
+  if (!patch || Object.keys(patch).length !== 1 || !Array.isArray(patch.requesters)) return false;
+  const [{ isDefaultAgent }, { effectiveRequesters }, { AGENT_RECORD_APP_ID }] = await Promise.all([import("./default-agent.js"), import("./agent-spec.js"), import("./enabled.js")]);
+  if (!(await isDefaultAgent(q, agentId))) return false;
+  const a = await q.one(`SELECT requesters, app_id FROM agent WHERE id = $1`, [agentId]);
+  const keys = (xs: ReadonlyArray<{ kind: string; id?: string }>): string => xs.map((x) => `${x.kind}:${x.id ?? ""}`).sort().join("|");
+  const before = effectiveRequesters(a?.requesters ?? null, a?.app_id ?? null, AGENT_RECORD_APP_ID).filter((x) => x.kind !== "external");
+  return keys(patch.requesters) === keys([...before, { kind: "external" }]);
 }
 
 export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id, payload, reason, agent, decision_id, review_id, task_id, apply, noAuto }: ProposeArgs): Promise<Row> {
@@ -313,18 +329,20 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
     const fromSession = c.surface !== "web";
     //  (#6584) 팀 랜딩 온보딩 도구가 만드는 기본 팀 에이전트 — 새로 만드는 것 하나만 조직 설정 없이 확정한다(RecordCtx.team_onboarding 머리말).
     const onboardingCreate = fromSession && c.team_onboarding === true && kind === "agent_change" && !!payload?.create && !target_id;
+    //  (#6666) 기본 에이전트가 이미 있는 워크스페이스의 온보딩 — 새로 만들지 않고 그 에이전트가 «바깥 사람» 의 요청도 받게만 한다(사람이 그 자리에서 동의했다). 그 한 가지뿐이다.
+    const onboardingOpen = fromSession && c.team_onboarding === true && kind === "agent_change" && !!target_id && (await onlyOpensExternal(q, target_id, payload));
     if (fromSession) {
       const adminSession = c.surface === "mcp" && !!c.admin && !c.agent && !steered;
       if (!adminSession) fail("human_only", "바로 확정은 화면이나 관리자의 대화 세션에서 된다 — 이 세션은 해당하지 않는다. apply 없이 내면 변경안으로 남는다");
-      if (!onboardingCreate && !(await recordSessionApplyEnabled())) {
+      if (!onboardingCreate && !onboardingOpen && !(await recordSessionApplyEnabled())) {
         fail("human_only", "이 워크스페이스는 조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 바로 확정하지 못한다 — 관리자가 「에이전트 ▸ 판정함」 위에서 켤 수 있다. apply 없이 내면 변경안으로 남는다");
       }
     }
     if (c.admin || c.member === judge) {
       const r = await review(q, c, cr, { action: "approve", by: String(c.member),
-        note: onboardingCreate ? "팀 랜딩 온보딩 도구가 기본 팀 에이전트를 바로 확정(관리자가 그 도구를 불렀다)"
+        note: onboardingCreate ? ONBOARDING_CREATE_NOTE : onboardingOpen ? "팀 랜딩 온보딩 도구가 기본 에이전트의 바깥 사람 요청을 켬(관리자가 안내를 듣고 동의했다)"
           : fromSession ? "관리자가 대화 세션에서 바로 확정(조직 설정 «관리자 세션의 바로 확정»)" : "낸 사람이 바로 확정" });
-      return { change_request_id: cr.id, ...r, status: "applied", ...(fromSession ? { confirmed_via: onboardingCreate ? "team_onboarding" : "session" } : {}) };
+      return { change_request_id: cr.id, ...r, status: "applied", ...(fromSession ? { confirmed_via: onboardingCreate || onboardingOpen ? "team_onboarding" : "session" } : {}) };
     }
     return { change_request_id: cr.id, status: "proposed", judge, note: "이 변경의 판정 주체가 아니어서 바로 확정하지 않고 판정을 기다린다" };
   }
@@ -580,6 +598,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         out.agent_id = a.id; msg = `에이전트를 만듦 — ${a.name}`;
       } else {
         const before = (await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id])) ?? fail("not_found", `에이전트 ${p.agent_id} 없음`);
+        if (p.patch?.stage === "retired" && (await (await import("./default-agent.js")).isDefaultAgent(q, before.id))) fail("bad_state", DEFAULT_KEEPS);
         await setBefore(pick(before, Object.keys(p.patch)));
         a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), updated_at: now });
         const what = Object.keys(p.patch);
@@ -669,6 +688,18 @@ export async function call(name: string, ctx: RecordCallCtx, input: Input = {}):
     const bad = Object.keys(input).filter((k) => input[k] !== undefined && !allow.has(k));
     if (bad.length) fail("unknown_input", `모르는 입력: ${bad.join(", ")} — ${name} 이(가) 받는 입력: ${[...allow].join(", ")}`);
   }
+  return runTool(t, name, ctx, input);
+}
+
+/**
+ * 서버 안에서만 하는 기록 하나(기본 에이전트 세우기) — 도구로 싣지 않는다. 트랜잭션 하나 · 커밋 뒤 작업 · 칸 자료형 다시 읽기는 call() 과 같다.
+ *  부르는 쪽은 사람도 에이전트도 아니다(surface 'system').
+ */
+export async function callInternal<T>(name: string, fn: (q: Q, c: RecordCtx) => Promise<T>): Promise<T> {
+  return (await runTool({ name, kind: "write", surfaces: ["system"], fn }, name, { surface: "system", member: null, admin: false }, {})) as T;
+}
+
+async function runTool(t: Tool, name: string, ctx: RecordCallCtx, input: Input): Promise<unknown> {
   //  칸 자료형은 처음 부를 때 한 번 읽어 둔다. 매니지드 롤은 새 게이트웨이가 먼저 뜨고 스키마 마이그레이션이 뒤에 돈다 — 그 사이 읽어 둔 표에는
   //   새 칸이 없어, 마이그레이션 뒤에도 그 칸을 쓰는 호출이 «스키마에 없는 칸» 으로 계속 깨진다(재시작 전까지). 그 오류면 한 번만 다시 읽고 다시 부른다
   //   (트랜잭션은 통째로 되돌려졌다 — 두 번 써지지 않는다). 다시 읽어도 없으면(아직 마이그레이션 전) 그대로 던진다.

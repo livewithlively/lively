@@ -583,7 +583,9 @@ const bridgePost: Capability = {
     const bridge = String(input.bridge ?? "").trim().toLowerCase(), channel = String(input.channel ?? "").trim(), text = String(input.text ?? "").trim();
     if (!bridge || !channel || !text) throw new HttpError(400, "bridge · channel · text 가 필요하다");
     const { mayWrite, normalizeWrites } = await import("../v6/record/agent-spec.js");
-    if (!mayWrite(a.writes, bridge, channel)) {
+    //  #6666 — 쓰기 범위 밖이어도 관리자가 이번 일 · 이 대화에 이 자리를 허용했으면 쓴다(그 실행의 살아 있는 허용을 지금 다시 본다).
+    const allowedNow = mayWrite(a.writes, bridge, channel) || (!!user.run && (await (await import("../v6/record/access.js")).hasWriteGrant(user.run.run, bridge, channel)));
+    if (!allowedNow) {
       const allowed = Array.isArray(a.writes) ? normalizeWrites(a.writes).writes.map((w) => `${w.bridge}: ${w.places.join(", ")}`).join(" / ") : "";
       throw new HttpError(403, `에이전트 '${a.key}' 는 다리 '${bridge}' 의 채널 ${channel} 에 쓸 수 없다 — 쓸 수 있는 곳: ${allowed || "없음"}(에이전트 설정 «바깥 앱» 에서 고르면 관리자가 판정한다)`);
     }

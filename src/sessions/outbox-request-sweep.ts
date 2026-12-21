@@ -172,6 +172,11 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //  ⚠ 반드시 **테넌트 스코프**다 — 전역으로 달면 딱 한 테넌트만 앱을 받는다.
   { key: "builtin-app-seed", intervalMs: SIX_HOURS_MS,
     run: () => import("../apps/seed.js").then((m) => m.seedBuiltinApps()) },
+  // 기본 에이전트(#6666) — 에이전트 기록이 켜진 워크스페이스에 정식 «리브» 가 아직 없으면 하나 세운다(이 기능보다 먼저 켠 곳 · 켤 때 관리자가 없던 곳).
+  //  꺼진 워크스페이스는 스위치 조회 한 번, 이미 있는 곳은 조회 두 번으로 끝난다. 동시에 돌아도 하나만 생긴다(v6/record/default-agent.ts).
+  //  ⚠ 테넌트 스코프 — 에이전트는 그 워크스페이스 것이다(RLS). 셀프호스트도 같은 정의로 돈다(housekeeping).
+  { key: "default-agent", intervalMs: TEN_MIN_MS, housekeeping: true,
+    run: () => import("../v6/record/default-agent.js").then((m) => m.sweepDefaultAgent()) },
   // 쓰지 않는 수집기 빈 칸 정리(#6533) — CP 프로비저너가 새 워크스페이스마다 심는 «토큰 붙여넣기» 칸(슬랙 · 노션)은 가져오기 연결로 리브가 수집기를
   //  만든 뒤에는 할 일이 없는데, 남으면 수집기 설정에 «직접 만듦 · 토큰을 넣어 주세요» 로 서서 가져오기 화면(«모으는 중»)과 말이 갈린다.
   //  슬랙 켜기가 그 자리에서 치우고, 이 정비는 그 전에 연결한 워크스페이스와 노션의 남은 칸을 줍는다. 손대지 않은 칸만 지운다(org/collector-shells.ts).

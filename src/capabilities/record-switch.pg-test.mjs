@@ -20,6 +20,7 @@
 //   W11b 켰는데 앱 패키지를 깔지 못함(패키지 폴더가 없는 배포) → 스위치는 켜지고 기록의 주소가 열린다 · 앱은 «failed» 로 답한다(«그대로» 가 아니다)
 //   W12 켜짐: 기록의 주소 · 도구 목록 · 내 정보 · 관리 화면 · 자동 승인 · 금지 도구 → 전부 선다
 //   W13 켜짐: 관리자가 기록 도구 하나를 따로 꺼 둠 → 그 도구만 목록에 없다
+//   W11c 켜면 기본 에이전트가 하나 선다(#6666) — 책임자는 켠 관리자 · 껐다 켜도 늘지 않는다
 //   W14 켰다가 끔 → 기록의 행 수 그대로 · 주소 404 · 도구 0개 · 다시 켜면 읽힌다
 //   W15 같은 값으로 다시 저장 → changed=false · 감사 기록이 늘지 않는다
 //   W16 enabled 가 불이 아님(문자열 · 없음) → 400 · 그대로
@@ -252,10 +253,14 @@ try {
   chk("S8 끈다 — 꺼짐 · 감사 기록 한 줄 더", sOff.status === 200 && sOff.json?.enabled === false && (await recordSessionApplyEnabled()) === false && (await auditsApply()) === sA0 + 2, sOff);
 
   // ══════════ 끔 ══════════
+  const rowsOn = await rowsNow();
+  const def = (await itemsPool.query(`SELECT a.name, a.sponsor_member FROM agent_default d JOIN agent a ON a.id = d.agent_id`)).rows;
+  chk("W11c 켜면 기본 에이전트가 하나 선다 — 여러 번 껐다 켜도 하나", def.length === 1 && def[0].name === "리브" && def[0].sponsor_member === OWNER
+    && JSON.stringify(rowsOn) === JSON.stringify({ ...rows0, agents: rows0.agents + 1, changes: rows0.changes + 1 }), [def, rows0, rowsOn]);
   const offAgain = await setSwitch(loginA, { enabled: false });
   const offAll = await hitAll(), t3 = await toolNames(loginA), me3 = await call("GET", "/api/ui/me", loginA);
   chk("W14 끄면 기록의 행은 그대로이고 길만 닫힌다(주소 404 · 도구 0개 · 내 정보 false · 금지 도구 빼기도 멈춘다)", offAgain.status === 200 && offAgain.json?.changed === true && offAgain.json?.app === null
-    && JSON.stringify(await rowsNow()) === JSON.stringify(rows0) && offAll.every(closed) && !t3.names.some((n) => REC.has(n)) && me3.json?.agent_record === false
+    && JSON.stringify(await rowsNow()) === JSON.stringify(rowsOn) && offAll.every(closed) && !t3.names.some((n) => REC.has(n)) && me3.json?.agent_record === false
     && JSON.stringify(await deniedToolsOfJobApp(APP)) === "[]" && (await audits()) === a0 + 2, [offAgain, await rowsNow(), offAll.filter((r) => !closed(r)).length, t3.names.filter((n) => REC.has(n)).length]);
   const seed2 = await seedBuiltinApps();
   chk("W14 끈 워크스페이스에 이미 깔린 앱 행은 시딩이 건드리지 않는다(지우지 않는다)", seed2.skipped.includes("agent-record") && (await appIds()).includes("agent-record"), seed2);
