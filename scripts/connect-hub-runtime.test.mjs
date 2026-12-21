@@ -3874,8 +3874,8 @@ t("TL1 ★ 표시 켬 · AI 로그인 없음 — AI 로그인 → 슬랙 → 슬
   assert.equal(r.starts, 0, "★ AI 로그인 전에 도우미에게 일을 맡겼다");
   assert.match(r.nowT, /로그인해 주세요/);
   //  (#6584 5판 · 원준 2026-12-21 «할 일이 너무 많아 보인다») 사람 몫은 두 줄(AI 계정 연결 · 슬랙 로그인) — 로그인 칸 둘은 한 줄로 서고, AI 팀원은 AI 칸의 칩이다.
-  assert.deepEqual(r.face, { team: "true", ds3: true, name: "AI 팀원 만들기", bar: ["now", "todo", "todo"], mine: ["AI 계정 연결", "슬랙 로그인"], n: "0 / 2",
-    ai: "wait", aiT: "나머지는 AI가 해요", chips: ["wait", "wait", "wait"], end: null });
+  assert.deepEqual(r.face, { team: "true", ds3: true, name: "슬랙에 리브 초대하기", bar: ["now", "todo", "todo"], mine: ["AI 계정 연결", "슬랙 로그인"], n: "0 / 2",
+    ai: "wait", aiT: "나머지는 리브가 해요", chips: ["wait", "wait", "wait"], end: null });
 });
 t("TL2 표시 켬 · AI 로그인됨 — 슬랙 → 슬랙 AI 팀원 · 첫 말은 슬랙 연결", () => {
   const r = got("tl2");
@@ -3889,18 +3889,18 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   assert.deepEqual(r.first.plan, ["agent:slack:doing"]);
   assert.deepEqual(r.first.start, [TEAMMATE], "★ AI 팀원 칸의 지시문");
   assert.equal(r.first.step.label, "슬랙 AI 팀원", "칸 이름 — 도우미가 session_connect_step 에 적는 이름과 같다");
-  assert.equal(r.first.nowT, "슬랙 AI 팀원 만드는 중");
+  assert.equal(r.first.nowT, "리브가 슬랙에 들어오는 중");
   assert.deepEqual(r.notYet.plan, ["agent:slack:doing"], "★ 서버의 온보딩이 끝나지 않았는데 칸을 끝냈다");
   assert.deepEqual(r.done.plan, ["agent:slack:done"], "★ 서버가 끝남으로 답했는데 칸이 끝나지 않았다");
-  assert.match(r.done.toasts, /슬랙 AI 팀원이 준비됐어요/);
+  assert.match(r.done.toasts, /슬랙에 리브가 들어왔어요/);
   assert.equal(r.done.starts, 1, "끝난 뒤 같은 일을 또 맡겼다");
-  assert.deepEqual([r.first.face.bar, r.first.face.n, r.first.face.ai, r.first.face.aiT, r.first.face.chips], [["done", "done", "now"], "2 / 2", "doing", "AI가 슬랙 AI 팀원을 만드는 중", ["now", "wait", "wait"]]);
-  assert.deepEqual([r.done.face.bar, r.done.face.ai, r.done.face.chips, r.done.face.end], [["done", "done", "done"], "done", ["done", "done", "done"], "슬랙 AI 팀원이 준비됐어요"]);
+  assert.deepEqual([r.first.face.bar, r.first.face.n, r.first.face.ai, r.first.face.aiT, r.first.face.chips], [["done", "done", "now"], "2 / 2", "doing", "리브가 슬랙에 들어오는 중", ["now", "wait", "wait"]]);
+  assert.deepEqual([r.done.face.bar, r.done.face.ai, r.done.face.chips, r.done.face.end], [["done", "done", "done"], "done", ["done", "done", "done"], "슬랙에 리브가 들어왔어요"]);
 });
 t("TL4 ★ 평소 가져오기의 차례는 종전 모양 — 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸 없음", () => {
   const r = got("tl4");
   assert.deepEqual({ team: r.face.team, ds3: r.face.ds3, bar: r.face.bar, ai: r.face.ai, n: r.face.n }, { team: "false", ds3: false, bar: [], ai: null, n: null });
-  assert.notEqual(r.face.name, "AI 팀원 만들기");
+  assert.notEqual(r.face.name, "슬랙에 리브 초대하기");
   assert.ok(r.steps > 0, "종전 걸음(열기 · 로그인 …)이 머리에 없다");
   assert.equal(r.head, "이번에 가져오는 것");
 });
