@@ -7,7 +7,9 @@
 // 규칙(순서가 전부다):
 //  ① 명시(잡 params.harness · delegate_run harness) — 유효하면 그대로, 헤드리스 불가 하네스면 **던진다**(조용히 바꾸지 않는다).
 //  ② 의뢰자가 로그인한 하네스 ∩ 헤드리스 규약을 아는 하네스(tasks.ts HEADLESS 표) [∩ 노드가 띄울 수 있는 것]
-//     — 둘 이상이면 claude 우선(claude 사용자는 종전과 바이트 동일), 아니면 HEADLESS 표 순(로그인 나열 순이 아니다 — 결정적).
+//     — 둘 이상이면 **사람이 고른 기본 AI**(#6657 환경설정 «AI 계정») → claude → HEADLESS 표 순(로그인 나열 순이 아니다 — 결정적).
+//  ②' 고른 AI 가 사용 한도에 걸려 쉬는 중이면 연결된 다른 AI(claude · codex)로 넘어간다(#6657 — 그 사람이 넘어가기를 껐으면 안 넘어간다).
+//     명시(①)에는 적용하지 않는다 — 그 일은 그 AI 로 돌리기로 정한 것이다.
 //  ③ 아무것도 모르면 claude(종전 기본 — 프로브 실패·미프로비저닝·비격리 박스의 '모름'을 전부 여기로 접는다).
 //
 // ⚠ 게이트웨이 전용이다 — profiles(DB·drop-priv)를 읽는다. 노드 번들(tasks.ts 가 끌려가는 쪽)에서 import 하지 말 것.
@@ -19,7 +21,11 @@ import { logger } from "../log.js";
 export const HEADLESS_KEYS: readonly string[] = Object.keys(HEADLESS);
 
 /** (순수 — 테스트 seam) 선택 규칙 그 자체. 프로브는 하지 않는다. */
-export function pickHeadlessHarness(i: { explicit?: string | null; loggedIn: readonly string[]; nodeSupports?: readonly string[] | null }): string {
+export function pickHeadlessHarness(i: {
+  explicit?: string | null; loggedIn: readonly string[]; nodeSupports?: readonly string[] | null;
+  /** 사람이 고른 기본 AI(없으면 claude 먼저) · 지금 한도에 걸려 쉬는 AI(org/credentials/headless-choice). */
+  preferred?: string | null; held?: readonly string[];
+}): string {
   const explicit = String(i.explicit ?? "").trim();
   if (explicit) {
     if (!HEADLESS_KEYS.includes(explicit)) {
@@ -31,8 +37,24 @@ export function pickHeadlessHarness(i: { explicit?: string | null; loggedIn: rea
   const node = i.nodeSupports == null ? null : new Set(i.nodeSupports);
   const candidates = HEADLESS_KEYS.filter((k) => logged.has(k) && (!node || node.has(k)));
   if (!candidates.length) return "claude";
-  return candidates.includes("claude") ? "claude" : candidates[0];
+  const first = i.preferred && candidates.includes(i.preferred) ? i.preferred : candidates.includes("claude") ? "claude" : candidates[0];
+  const held = i.held ?? [];
+  if (!held.includes(first)) return first;
+  //  넘어갈 곳이 없으면 첫 선택 그대로 — 접수 단계가 «한도 소진 — 풀릴 때까지 대기» 로 말한다(_headless.enqueueHeadlessTask).
+  return LIMIT_FALLBACK_KEYS.find((k) => candidates.includes(k) && !held.includes(k)) ?? first;
 }
+
+/** 한도에 걸렸을 때 넘어갈 수 있는 AI — 화면에서 연결하고 고를 수 있는 둘뿐이다. */
+const LIMIT_FALLBACK_KEYS: readonly string[] = ["claude", "codex"];
+
+/** 고를 것이 하나뿐이면 설정 · 한도를 묻지 않는다(어느 쪽이든 답이 같다). */
+async function choiceFor(memberId: string, usable: readonly string[], context: boolean, load: LoadChoice): Promise<{ preferred: string | null; held: readonly string[] }> {
+  if (usable.length < 2) return { preferred: null, held: [] };
+  return load(memberId, context);
+}
+type LoadChoice = (memberId: string, context: boolean) => Promise<{ preferred: string | null; held: readonly string[] }>;
+const defaultLoadChoice: LoadChoice = async (memberId, context) =>
+  (await import("../org/credentials/headless-choice.js")).loadHeadlessChoice(memberId, context);
 
 /**
  * 맥락 잡 **샌드박스 판**의 실행 하네스(#4052 후속) — 대화형 로그인을 재지 않고 **저장된 헤드리스 자격**으로 고른다.
@@ -43,7 +65,7 @@ export function pickHeadlessHarness(i: { explicit?: string | null; loggedIn: rea
  *   한 번도 안 들어온 새 워크스페이스에도 그 세션이 «일하는 중» 으로 남아 관리 서버가 테넌트를 재우지 못했다
  *   (실측 2026-09-17 sangmin-yoon-37de: 분류 잡이 돈 05:09·06:13 에 하나씩 · 절전 «busy» 보류). 자리 기억이 게이트웨이
  *   메모리라 교대마다 새 자리가 또 생긴다. 프로브의 전제(«사람이 AI 연결을 하려는 순간») 가 크론에선 성립하지 않는다.
- *  규칙: 명시가 있으면 종전처럼 검증만 한다. 없으면 자격이 있는 하네스 중 claude 우선, 하나도 없으면 claude —
+ *  규칙: 명시가 있으면 종전처럼 검증만 한다. 없으면 자격이 있는 하네스 중 고르고(pickHeadlessHarness), 하나도 없으면 claude —
  *   그 경우 배정이 no_credential 로 정직하게 끝나고 멤버에게 알린다(task-scheduler, 종전과 같은 끝).
  *  자격 조회가 실패하면 그 하네스는 «자격 없음» 으로 본다(던지지 않는다 — 잡이 멈추지 않게).
  */
@@ -51,6 +73,7 @@ export async function resolveSandboxHarness(
   memberId: string,
   explicit?: string | null,
   hasCred: (memberId: string, harness: string) => Promise<boolean> = defaultHasSandboxCred,
+  loadChoice: LoadChoice = defaultLoadChoice,
 ): Promise<string> {
   const ex = String(explicit ?? "").trim();
   if (ex) return pickHeadlessHarness({ explicit: ex, loggedIn: [] });
@@ -59,7 +82,7 @@ export async function resolveSandboxHarness(
   for (const h of Object.keys(SANDBOX_CREDS)) {
     if (await hasCred(memberId, h).catch(() => false)) withCred.push(h);
   }
-  const picked = pickHeadlessHarness({ loggedIn: withCred });
+  const picked = pickHeadlessHarness({ loggedIn: withCred, ...await choiceFor(memberId, withCred, true, loadChoice) });
   logger.debug({ member: memberId, harness: picked, withCred }, `샌드박스 판 하네스 선택: ${picked} — 저장된 자격 [${withCred.join(",")}]`);
   return picked;
 }
@@ -73,8 +96,9 @@ async function defaultHasSandboxCred(memberId: string, harness: string): Promise
 /**
  * 의뢰자(멤버 id/이메일) 기준으로 실행 하네스를 정한다. 명시가 있으면 프로브 없이 검증만 한다(무효면 던진다).
  *  프로브(로그인 확인)가 실패해도 던지지 않는다 — 종전 기본(claude)으로 접어 잡이 멈추지 않게 한다.
+ *  context — 맥락 잡(증류 · 분류 · 관리)인가. 한도를 같은 부류의 지난 실행으로 읽는다(headless-choice.readLimits).
  */
-export async function resolveHeadlessHarness(memberId: string, explicit?: string | null): Promise<string> {
+export async function resolveHeadlessHarness(memberId: string, explicit?: string | null, context = false): Promise<string> {
   const ex = String(explicit ?? "").trim();
   if (ex) return pickHeadlessHarness({ explicit: ex, loggedIn: [] });
   let loggedIn: string[] = [];
@@ -85,7 +109,7 @@ export async function resolveHeadlessHarness(memberId: string, explicit?: string
   } catch (e) {
     why = `로그인 프로브 실패(${(e as Error)?.message ?? String(e)}) → 기본`;
   }
-  const picked = pickHeadlessHarness({ loggedIn });
+  const picked = pickHeadlessHarness({ loggedIn, ...await choiceFor(memberId, loggedIn, context, defaultLoadChoice) });
   logger.debug({ member: memberId, harness: picked, loggedIn }, `헤드리스 하네스 선택: ${picked} — ${why}`);
   return picked;
 }

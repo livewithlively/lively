@@ -81,9 +81,11 @@ eq(read("login=claude&why=soon&ends=2026-12-20T03:00:00.000Z").ends.slice(0, 8),
 eq([read("login=claude&ends=2026-02-30").ends, read("login=claude&ends=").ends], [undefined, undefined], "Y6b 없는 날짜 · 빈 값");
 {
   const { readFileSync } = await import("node:fs");
-  const MM = readFileSync(join(root, "web/v2/me-modal.ts"), "utf8");
-  assert.match(MM, /openCentralLogin\(ai, back, \{ why \}\)/); assert.match(MM, /myAiAccountsGrid\(\{ onFlow \}\)/);
-  pass++; console.log("ok  Y7 배선 — 내 프로필 창의 로그인 · 수집·증류 연결은 이 주소로 보낸다");
+  //  (#6657 원준 2026-12-21) 환경설정 [AI 계정] 은 가져오기로 보내지 않고 그 줄 아래에서 로그인을 끝낸다 — 세션과 자동 실행은 용도(purpose)로 가른다.
+  const PANE = readFileSync(join(root, "web/v2/ai-account-pane.ts"), "utf8");
+  assert.match(PANE, /startInlineAiLogin\(key, v, \{ restart: true, purpose: 'login', alive \}\)/); assert.match(PANE, /startInlineAiLogin\(key, v, \{ restart: true, purpose: 'headless', alive \}\)/);
+  assert.match(readFileSync(join(root, "web/v2/me-modal.ts"), "utf8"), /mountAiAccountPane\(host, \{ tab \}\)/);
+  pass++; console.log("ok  Y7 배선 — 환경설정 창의 로그인은 그 자리에서 끝낸다(세션 · 자동 실행 용도를 가른다)");
 }
 
 console.log(`\ncentral-login: ${pass}건 통과`);

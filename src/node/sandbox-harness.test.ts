@@ -24,8 +24,35 @@ test("H1 ★ 자격이 없으면 claude — 배정이 no_credential 로 끝나�
 test("H2 ★ codex 자격만 있으면 codex — 대화형 로그인과 무관하게 자격이 있는 쪽", async () => {
   assert.equal(await resolveSandboxHarness("m1", null, creds(["codex"]).fn), "codex");
 });
-test("H3 둘 다 있으면 claude 우선", async () => {
-  assert.equal(await resolveSandboxHarness("m1", null, creds(["codex", "claude"]).fn), "claude");
+const choice = (preferred: string | null, held: string[] = []) => {
+  const calls: Array<[string, boolean]> = [];
+  return { calls, fn: async (m: string, context: boolean) => { calls.push([m, context]); return { preferred, held }; } };
+};
+test("H3 둘 다 있고 고른 것이 없으면 claude 우선", async () => {
+  assert.equal(await resolveSandboxHarness("m1", null, creds(["codex", "claude"]).fn, choice(null).fn), "claude");
+});
+// ── #6657 — 사람이 고른 기본 AI · 한도에 걸리면 다른 AI ──
+test("P1 ★ 둘 다 있으면 사람이 고른 AI", async () => {
+  const c = choice("codex");
+  assert.equal(await resolveSandboxHarness("m1", null, creds(["codex", "claude"]).fn, c.fn), "codex");
+  assert.deepEqual(c.calls, [["m1", true]], "맥락 잡의 한도를 묻는다");
+});
+test("P2 고른 AI 의 자격이 없으면 있는 쪽 — 설정은 묻지도 않는다", async () => {
+  const c = choice("codex");
+  assert.equal(await resolveSandboxHarness("m1", null, creds(["claude"]).fn, c.fn), "claude");
+  assert.equal(c.calls.length, 0);
+});
+test("P3 ★ 고른 AI 가 한도에 걸렸으면 다른 AI 로 넘어간다(양쪽 다)", async () => {
+  assert.equal(await resolveSandboxHarness("m1", null, creds(["codex", "claude"]).fn, choice(null, ["claude"]).fn), "codex");
+  assert.equal(await resolveSandboxHarness("m1", null, creds(["codex", "claude"]).fn, choice("codex", ["codex"]).fn), "claude");
+});
+test("P4 둘 다 한도면 고른 AI 그대로(접수 단계가 쉰다)", async () => {
+  assert.equal(await resolveSandboxHarness("m1", null, creds(["codex", "claude"]).fn, choice("codex", ["claude", "codex"]).fn), "codex");
+});
+test("P5 ★ AI 를 명시한 일은 한도여도 바꾸지 않는다", async () => {
+  const c = choice("codex", ["claude"]);
+  assert.equal(await resolveSandboxHarness("m1", "claude", creds(["codex", "claude"]).fn, c.fn), "claude");
+  assert.equal(c.calls.length, 0);
 });
 test("H4 claude 만 있으면 claude", async () => {
   assert.equal(await resolveSandboxHarness("m1", undefined, creds(["claude"]).fn), "claude");
@@ -67,12 +94,12 @@ const fnBody = (rel: string, head: string): string => {
 test("W1 ★ 샌드박스 판 하네스 선택은 로그인 프로브를 부르지 않는다(세션을 띄우는 길이 없다)", () => {
   const body = fnBody("src/node/headless-harness.ts", "export async function resolveSandboxHarness(");
   assert.ok(!/memberUsableHarnesses|aiLoginCheck|ensureHarnessSeat|resolveHeadlessHarness/.test(body), "프로브 경로를 타지 않는다");
-  assert.match(body, /pickHeadlessHarness\(\{ loggedIn: withCred \}\)/, "고르기 규칙은 종전과 같은 순수 함수");
+  assert.match(body, /pickHeadlessHarness\(\{ loggedIn: withCred, \.\.\.await choiceFor\(/, "고르기 규칙은 두 길이 같은 순수 함수");
 });
 test("W2 ★ 접수 — 샌드박스로 갈 맥락 잡은 자격으로, 그 밖은 종전(로그인 프로브)으로", () => {
   const body = fnBody("src/scheduler/actions/_headless.ts", "export async function enqueueHeadlessTask(");
-  assert.match(body, /const sandboxed = isContextJob\(\{ exec_profile: o\.execProfile \?\? null \}\) && sandboxAvailable\(\);/);
-  assert.match(body, /harness = sandboxed\s*\? await resolveSandboxHarness\(o\.requester, o\.harness \?\? null\)\s*: await resolveHeadlessHarness\(o\.requester, o\.harness \?\? null\);/);
+  assert.match(body, /const context = isContextJob\(\{ exec_profile: o\.execProfile \?\? null \}\);\s*const sandboxed = context && sandboxAvailable\(\);/);
+  assert.match(body, /harness = sandboxed\s*\? await resolveSandboxHarness\(o\.requester, o\.harness \?\? null\)\s*: await resolveHeadlessHarness\(o\.requester, o\.harness \?\? null, context\);/);
   assert.equal((body.match(/resolveHeadlessHarness\(/g) || []).length, 1, "프로브 경로 호출은 비샌드박스 갈래 한 곳뿐");
 });
 test("W3 배정과 같은 술어 — 스케줄러도 sandboxAvailable·isContextJob 으로 샌드박스 판을 가른다", () => {

@@ -10,6 +10,8 @@ export interface PlanItem {
   /** 맡은 쪽 말고 같이 하는 쪽(#6081). 끝냄은 맡은 쪽이 적는다. */
   with?: Owner[];
   carried_from_id?: number | null; carried_to_id?: number | null; copied_from_id?: number | null;
+  /** 적은 쪽(구성원 id 또는 'agent:<key>')과 적은 때 — 백로그는 이것으로 «쌓은 사람» 칸을 나눈다(#6639). */
+  created_by?: string | null; created_at?: string | null;
   projects: LinkedProject[]; progress: { linked: number; done: number }; scrum: { lines: number; done: number };
 }
 export interface Cycle { id: number; title: string; period: [string, string]; status: string; note_md?: string | null; items?: number; done?: number }
@@ -62,6 +64,318 @@ export function goalGroups(items: readonly PlanItem[]): Array<Group<PlanItem> & 
   const rank = (k: string): number => (k === '' ? 2 : k === 'hidden' ? 1 : 0);
   return [...by.values()].sort((a, b) => rank(a.key) - rank(b.key) || Number(a.key) - Number(b.key));
 }
+// ── 우선순위 알약 · 백로그(#6639) ──────────────────────────────────────────────────────────────────
+/** 우선순위의 차례 — 급한 것부터. */
+export const PRIORITY_ORDER: readonly string[] = ['urgent', 'high', 'normal', 'low'];
+/** 우선순위 알약의 글과 색조 — 긴급 bad · 높음 watch · 보통 · 낮음은 색 없이. 우선순위를 정하지 않은 항목은 알약이 없다(null).
+ *  예전에는 화면이 «보통» 만 빼고 그려서 보통인 항목과 안 정한 항목이 똑같아 보였다(12/18 회의 «보통은 왜 라벨이 안 붙어»). */
+export function priorityPill(priority: string | null | undefined): { label: string; tone: string } | null {
+  if (!priority) return null;
+  return { label: PRIORITY_LABEL[priority] ?? priority, tone: priority === 'urgent' ? 'bad' : priority === 'high' ? 'watch' : '' };
+}
+/** 서버가 주는 차례(sort 다음 번호). */
+const bySort = (a: Pick<PlanItem, 'id' | 'sort'>, b: Pick<PlanItem, 'id' | 'sort'>): number => a.sort - b.sort || a.id - b.id;
+export interface BacklogFilter { track?: string | null; q?: string | null }
+/** 백로그 거르기 — 구분 · 글 찾기(낱말이 모두 들어야 한다). 빈 칸은 거르지 않는다. 맡은 쪽으로는 거르지 않는다(백로그는 맡기는 자리가 아니라 쌓아 두는 자리다). */
+export function backlogFilter(items: readonly PlanItem[], f: BacklogFilter): PlanItem[] {
+  const words = String(f.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((x) => {
+    if (f.track && x.track !== f.track) return false;
+    if (!words.length) return true;
+    const hay = [x.statement, x.detail_md ?? '', x.goal && !x.goal.hidden ? x.goal.statement ?? '' : ''].join('\n').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+// ── 쌓은 사람별 칸(#6639 고친 안, 원준 2026-12-21 «담당자를 지정한다고 생각하지 말고 그냥 쌓아둔다고 생각하고 … 누가 쌓느냐만 구분») ──
+/** 백로그에 그 일을 쌓은 쪽 — 계획 항목의 created_by(구성원 id 또는 'agent:<key>'). member_id 는 얼굴 명부의 열쇠(에이전트는 이어진 구성원). */
+export interface Stacker { id: string; name: string; agent: boolean; member_id: string | null }
+export interface StackerCol { key: string; who: Stacker; me: boolean; items: PlanItem[] }
+/** 얼굴 명부의 한 줄(lib/avatar.ts peopleFaces) — 에이전트 구성원은 kind 가 'agent' 다. */
+export interface PersonLite { id: string; name: string; kind?: string }
+/** 쌓은 쪽의 이름과 종류 — 명부에서 찾고, 'agent:<key>' 는 항목에 실린 얼굴(맡은 쪽 · 함께 하는 쪽)에서 이름을 찾는다. 못 찾으면 적힌 글 그대로. */
+export function stackerOf(id: string | null | undefined, people: ReadonlyArray<PersonLite> = [], items: readonly PlanItem[] = []): Stacker {
+  const key = String(id ?? '');
+  if (!key) return { id: '', name: '알 수 없음', agent: false, member_id: null };
+  if (key.startsWith('agent:')) {
+    let seen: Owner | null = null;
+    for (const x of items) { seen = [x.owner, ...(x.with ?? [])].find((o) => !!o && o.id === key) ?? null; if (seen) break; }
+    return { id: key, name: seen?.name || key.slice(6), agent: true, member_id: seen?.member_id ?? null };
+  }
+  const p = people.find((m) => m.id === key);
+  if (p) return { id: key, name: p.name || key, agent: p.kind === 'agent', member_id: key };
+  let seen: Owner | null = null;
+  for (const x of items) { seen = [x.owner, ...(x.with ?? [])].find((o) => !!o && (o.id === key || o.member_id === key)) ?? null; if (seen) break; }
+  return { id: key, name: seen?.name || key, agent: seen?.kind === 'agent', member_id: key };
+}
+/**
+ * 백로그를 쌓은 사람별 칸으로 나눈다. 차례: 나 → 다른 사람(이름 가나다) → 에이전트(이름 가나다). 칸 안은 서버와 같은 차례(sort 다음 번호).
+ *  내 칸은 쌓은 일이 없어도 선다(한 줄 더하기가 거기 있다). 남의 칸은 일이 있을 때만 선다. faces = 이름을 찾을 항목(거르기 전 전체 · 기본은 items).
+ */
+export function backlogStackers(items: readonly PlanItem[], me: string | null | undefined, people: ReadonlyArray<PersonLite> = [], faces: readonly PlanItem[] = items): StackerCol[] {
+  const mine = String(me ?? '');
+  const by = new Map<string, StackerCol>();
+  if (mine) by.set(mine, { key: mine, who: stackerOf(mine, people, faces), me: true, items: [] });
+  for (const x of items) {
+    const key = String(x.created_by ?? '');
+    let col = by.get(key);
+    if (!col) { col = { key, who: stackerOf(key, people, faces), me: false, items: [] }; by.set(key, col); }
+    col.items.push(x);
+  }
+  const rank = (c: StackerCol): number => (c.me ? 0 : c.who.agent ? 2 : 1);
+  const cols = [...by.values()].sort((a, b) => rank(a) - rank(b) || a.who.name.localeCompare(b.who.name, 'ko') || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  for (const c of cols) c.items.sort(bySort);
+  return cols;
+}
+/** 칸 하나가 이보다 좁아지면 사람마다 한 줄로 바꾼다(px). */
+export const BACKLOG_COL_MIN = 260;
+/** 화면(애자일 칸)이 이 폭 이하면 칸을 위아래로 쌓는다(px) — 41-agile.css 의 @container aj (max-width: 640px) 와 같은 값. */
+export const BACKLOG_STACK_MAX = 640;
+/** 사람마다 한 줄(가로로 넘기는 줄)로 그릴지 — 칸 수로 나눈 폭이 BACKLOG_COL_MIN 보다 좁을 때. 좁은 화면(쌓이는 폭)에서는 칸을 그대로 위아래로 쌓는다.
+ *  width = 칸들이 나눠 쓸 폭, containerWidth = 애자일 칸의 폭(기본 width). 폭을 아직 못 쟀으면(0) 칸으로 둔다.
+ *  was = 지금 줄로 그려져 있나 — 그때는 폭이 24px 더 넓어져야 칸으로 돌아간다(세로 스크롤 막대가 생겼다 사라지며 경계에서 오락가락하지 않게). */
+export function backlogUseLanes(cols: number, width: number, containerWidth: number = width, was = false): boolean {
+  if (!(cols > 0) || !(width > 0) || containerWidth <= BACKLOG_STACK_MAX) return false;
+  return (width - (was ? 24 : 0)) / cols < BACKLOG_COL_MIN;
+}
+/** 쌓아 둔 지 이 날수를 넘으면 «2주 넘음» 이다. */
+export const BACKLOG_OLD_DAYS = 14;
+/** 쌓은 날(created_at)의 달력 날짜 — 보는 사람의 시간대로. 못 읽으면 null.
+ *  서버는 시간대가 붙은 시각(ISO · 끝에 Z)을 준다. 시간대 없는 시각 글은 브라우저가 이곳 시각으로 읽는다. */
+export function stackedDay(createdAt: string | null | undefined): string | null {
+  if (!createdAt) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(createdAt)) return createdAt;
+  const d = new Date(createdAt);
+  if (Number.isNaN(d.getTime())) return null;
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+/** 날짜를 «MM/DD» 로(두 자리씩) — 백로그 카드의 기한 · 쌓은 날. */
+export const mmdd = (d: string | null | undefined): string => (d ? `${d.slice(5, 7)}/${d.slice(8, 10)}` : '');
+/** 쌓은 날 곁말 — «12/18» · 14일을 넘겼으면 «12/02 · 2주 넘음»(old). 쌓은 날을 모르면 null. today = YYYY-MM-DD. */
+export function backlogAge(createdAt: string | null | undefined, today: string): { day: string; label: string; old: boolean } | null {
+  const day = stackedDay(createdAt);
+  if (!day) return null;
+  const old = Math.round((utc(today) - utc(day)) / 86_400_000) > BACKLOG_OLD_DAYS;
+  return { day, label: old ? `${mmdd(day)} · 2주 넘음` : mmdd(day), old };
+}
+/** 한눈에 보기를 켰는지 기억하는 자리 — 사람마다 따로(같은 브라우저를 여럿이 써도 섞이지 않게). */
+export const backlogSumKey = (me: string | null | undefined): string => `lively_agile_backlog_sum:${String(me ?? '') || 'anon'}`;
+/** 백로그 한눈에 — 거르기와 상관없이 백로그 전체를 센다. old = 2주 넘게 쌓인 일. 맡은 쪽은 세지 않는다(백로그에서는 맡기지 않는다). */
+export function backlogCounts(items: readonly PlanItem[], today: string): { total: number; hot: number; unprioritized: number; proposed: number; old: number } {
+  const n = (f: (x: PlanItem) => boolean): number => items.filter(f).length;
+  return { total: items.length, hot: n((x) => x.priority === 'urgent' || x.priority === 'high'), unprioritized: n((x) => !x.priority || !PRIORITY_ORDER.includes(x.priority)),
+    proposed: n((x) => x.status === 'proposed'), old: n((x) => !!backlogAge(x.created_at, today)?.old) };
+}
+/** 항목을 넣을 수 있는 주기 — 열린 것(계획 중 · 진행 중)만, 이른 것부터. */
+export function openCycles(cycles: ReadonlyArray<Cycle>): Cycle[] {
+  return cycles.filter((c) => c.status === 'planned' || c.status === 'active').sort((a, b) => (a.period[0] < b.period[0] ? -1 : a.period[0] > b.period[0] ? 1 : a.id - b.id));
+}
+/** 백로그에서 «넣을 주기» 의 기본 — 오늘을 품은 열린 주기(둘이면 진행 중인 것), 없으면 가장 가까운 열린 주기(거리가 같으면 올 주기). 열린 주기가 없으면 null. */
+export function pickTargetCycle(cycles: ReadonlyArray<Cycle>, today: string): Cycle | null {
+  const open = openCycles(cycles);
+  const holds = open.filter((c) => c.period[0] <= today && today <= c.period[1]);
+  if (holds.length) return holds.find((c) => c.status === 'active') ?? holds[0];
+  let best: Cycle | null = null, gap = Infinity;
+  for (const c of open) {
+    const ahead = c.period[0] > today;
+    const g = ahead ? utc(c.period[0]) - utc(today) : utc(today) - utc(c.period[1]);
+    if (g < gap || (g === gap && ahead)) { best = c; gap = g; }
+  }
+  return best;
+}
+/** 끌어다 놓은 뒤 보낼 고침 한 줄 — 차례(sort)만 바뀐다. */
+export interface BacklogChange { id: number; sort: number }
+/**
+ * 백로그에서 항목을 끌어다 놓은 뒤 보낼 고침 — 바뀐 항목만 돌려준다(옮긴 항목이 맨 앞).
+ *  toKey = 놓은 칸(쌓은 쪽 · created_by), beforeId = 그 카드 앞에 놓는다(null = 칸 맨 끝 · 못 찾으면 맨 끝).
+ *  같은 칸 안에서 차례만 바꾼다 — 다른 사람 칸에는 놓을 수 없다(쌓은 사람은 바뀌지 않는다 · 빈 배열).
+ *  차례는 서버가 (sort, 번호)로 세우므로 옮긴 항목의 sort 하나로 그 자리에 설 수 있으면 그것만 고치고, 앞뒤 사이에 빈 차례가 없으면 뒤 항목을 필요한 데까지 민다.
+ */
+export function backlogMove(items: readonly PlanItem[], moveId: number, toKey: string, beforeId: number | null): BacklogChange[] {
+  const keyOf = (x: PlanItem): string => String(x.created_by ?? '');
+  const it = items.find((x) => x.id === moveId);
+  if (!it || keyOf(it) !== toKey) return [];
+  const all = items.filter((x) => keyOf(x) === toKey).sort(bySort);
+  const rest = all.filter((x) => x.id !== moveId);
+  //  자기 자신 앞에 놓았으면 제자리다 — 지금 바로 뒤에 선 카드 앞으로 읽는다.
+  if (beforeId === moveId) { const self = all.findIndex((x) => x.id === moveId); beforeId = all[self + 1]?.id ?? null; }
+  let at = beforeId == null ? rest.length : rest.findIndex((x) => x.id === beforeId);
+  if (at < 0) at = rest.length;
+  const order = [...rest.slice(0, at), it, ...rest.slice(at)];
+  const sorts = new Map<number, number>();
+  type At = [sort: number, id: number];
+  const lt = (a: At, b: At): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+  const p = order[at - 1], n = order[at + 1];
+  const fits = (s: number): boolean => (!p || lt([p.sort, p.id], [s, it.id])) && (!n || lt([s, it.id], [n.sort, n.id]));
+  const one = [it.sort, ...(p ? [p.sort, p.sort + 1] : []), ...(n ? [n.sort, n.sort - 1] : [])].find(fits);
+  if (one !== undefined) sorts.set(it.id, one);
+  else {
+    let prev: At | null = null;
+    for (const x of order) {
+      let v = x.sort;
+      if (prev && (x === it || !lt(prev, [v, x.id]))) v = x.id > prev[1] ? prev[0] : prev[0] + 1;
+      sorts.set(x.id, v);
+      prev = [v, x.id];
+    }
+  }
+  const out: BacklogChange[] = [];
+  for (const x of [it, ...rest]) {
+    const s = sorts.get(x.id);
+    if (s !== undefined && s !== x.sort) out.push({ id: x.id, sort: s });
+  }
+  return out;
+}
+// ── 항목 모달(#6639) — 고치고 저장 ─────────────────────────────────────────────────────────────────
+//  서랍은 칸을 고칠 때마다 바로 보냈고 글 칸은 초점을 잃어야 보냈다(12/11 회의 «내가 엔터를 안 쳐서 그런가?» · 계획 항목 56 «쓰다가 날라가는 문제»).
+//  모달은 고친 것을 담아 두었다가 [저장] 에 바뀐 칸만 한 번에 보낸다(plan_item_set 은 여러 칸을 한 번에 받는다). 무엇을 보낼지는 여기서 값으로 센다.
+/** 모달이 담아 두는 칸 — 전부 글이다(고르기 칸의 값 그대로). 맡은 사람 · 함께 하는 사람은 ownerToken, 주기 '' = 백로그, 빈 글 = 정하지 않음. */
+export interface ItemDraft {
+  statement: string; detail: string; owner: string; with: string[]; priority: string; status: string; due: string; cycle: string; track: string; goal: string; measure: string;
+}
+export type DraftKey = keyof ItemDraft;
+/** 칸의 이름 — «고친 곳» 을 말로 보일 때(단추의 title). 차례는 화면의 차례다. */
+export const DRAFT_LABEL: Readonly<Record<DraftKey, string>> = {
+  statement: '제목', owner: '맡은 사람', with: '함께 하는 사람', priority: '우선순위', status: '상태', due: '기한', cycle: '주기', track: '구분', detail: '자세한 내용', goal: '이어진 목적', measure: '지표',
+};
+/** 맡은 쪽을 고르기 칸의 값으로 — 사람은 구성원 id, 구성원으로 이어진 에이전트는 그 구성원 id(명부에 그렇게 선다), 그 밖의 에이전트는 'agent:<key>', 없으면 ''. */
+export const ownerToken = (o: Owner | null | undefined): string =>
+  (!o ? '' : o.kind === 'agent' ? (o.member_id ? String(o.member_id) : `agent:${o.key ?? o.id.replace(/^agent:/, '')}`) : o.id);
+/** 고르기 칸의 값을 서버에 보낼 꼴로 — {member} · {agent} · {none:true}. 에이전트의 구성원 id 를 {member} 로 보내면 서버가 그 에이전트로 읽는다. */
+export const ownerArg = (token: string): Record<string, unknown> => (!token ? { none: true } : token.startsWith('agent:') ? { agent: token.slice(6) } : { member: token });
+const oneLine = (s: string | null | undefined): string => String(s ?? '').replace(/\s*[\r\n]+\s*/g, ' ').trim();   // 결과는 한 줄이다
+const prose = (s: string | null | undefined): string => String(s ?? '').replace(/\r\n?/g, '\n').trim();          // 자세한 내용 — 줄바꿈은 그대로
+/** 함께 하는 사람 — 맡은 사람과 겹치는 쪽 · 빈 값 · 같은 쪽 두 번은 뺀다(서버도 그렇게 읽는다). */
+const coOwners = (d: Pick<ItemDraft, 'owner' | 'with'>): string[] => [...new Set(d.with.filter((t) => t && t !== d.owner))];
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+/** 서버의 항목을 모달의 칸으로. 볼 수 없는 목적도 번호는 들고 있다(안 건드리면 그대로 남게). */
+export function itemDraftOf(x: Pick<PlanItem, 'statement' | 'status' | 'track' | 'cycle_id' | 'owner' | 'goal'> & Partial<Pick<PlanItem, 'detail_md' | 'with' | 'priority' | 'due_on' | 'measure'>>): ItemDraft {
+  return {
+    statement: x.statement ?? '', detail: x.detail_md ?? '', owner: ownerToken(x.owner), with: (x.with ?? []).map(ownerToken), priority: x.priority ?? '', status: x.status, due: x.due_on ?? '',
+    cycle: x.cycle_id != null ? String(x.cycle_id) : '', track: x.track, goal: x.goal ? String(x.goal.id) : '', measure: x.measure ? String(x.measure.id) : '',
+  };
+}
+/** 새 항목의 빈 칸 — 미리 채울 것(그 칸의 맡은 사람 · 상태 · 지금 주기)만 받는다. */
+export const blankDraft = (pre: Partial<ItemDraft> = {}): ItemDraft =>
+  ({ statement: '', detail: '', owner: '', with: [], priority: '', status: 'planned', due: '', cycle: '', track: 'sprint', goal: '', measure: '', ...pre });
+/** 한 칸이 같은가 — 글은 앞뒤 빈칸을 떼고(결과는 한 줄로) 견주고, 함께 하는 사람은 차례 없이 견준다. */
+function sameField(k: DraftKey, a: ItemDraft, b: ItemDraft): boolean {
+  if (k === 'statement') return oneLine(a.statement) === oneLine(b.statement);
+  if (k === 'detail') return prose(a.detail) === prose(b.detail);
+  if (k === 'with') return sameSet(coOwners(a), coOwners(b));
+  return a[k] === b[k];
+}
+/**
+ * 고친 칸 — 원래(orig)와 지금(now)이 다른 칸의 이름(화면의 차례). 개수가 «고친 곳 N» 이다.
+ *  지표는 목적에 딸린 칸이다 — 목적을 바꾸면 앞 목적의 지표는 서버가 뗀다. 그래서 목적을 바꿨을 때는 새 지표를 골랐을 때만, 목적이 없으면 세지 않는다.
+ */
+export function draftChanges(orig: ItemDraft, now: ItemDraft): DraftKey[] {
+  const out = (Object.keys(DRAFT_LABEL) as DraftKey[]).filter((k) => k !== 'measure' && !sameField(k, orig, now));
+  if (now.goal && (now.goal !== orig.goal ? now.measure !== '' : now.measure !== orig.measure)) out.push('measure');
+  return out;
+}
+/** 저장을 막는 까닭 — 없으면 null. 제목은 비울 수 없다(화면은 이 글을 제목 칸 아래에 보인다). */
+export const draftProblem = (now: Pick<ItemDraft, 'statement'>): string | null => (oneLine(now.statement) ? null : '제목을 적어 주세요');
+/**
+ * 고친 칸만 담은 저장 body(plan_item_set 에 id 와 함께 보낸다) — 고친 것이 없으면 null.
+ *  비운 칸은 clear 에 이름을 싣는다(자세한 내용 · 우선순위 · 기한 · 주기 · 목적 · 지표). 맡은 사람을 비우면 {none:true}, 함께 하는 사람은 통째로 맞춘다([] = 비움).
+ *  제목이 비어 있으면 그 칸은 싣지 않는다(draftProblem 이 먼저 막는다).
+ */
+export function draftBody(orig: ItemDraft, now: ItemDraft): Record<string, unknown> | null {
+  const ch = new Set(draftChanges(orig, now));
+  const body: Record<string, unknown> = {}, clear: string[] = [];
+  const put = (k: DraftKey, name: string, v: unknown): void => { if (!ch.has(k)) return; if (v === '' || v == null) clear.push(name); else body[name] = v; };
+  if (ch.has('statement') && oneLine(now.statement)) body.statement = oneLine(now.statement);
+  put('detail', 'detail_md', prose(now.detail));
+  if (ch.has('owner')) body.owner = ownerArg(now.owner);
+  if (ch.has('with')) body.with = coOwners(now).map(ownerArg);
+  put('priority', 'priority', now.priority);
+  if (ch.has('status')) body.status = now.status;
+  put('due', 'due_on', now.due);
+  put('cycle', 'cycle_id', now.cycle ? Number(now.cycle) : '');
+  if (ch.has('track')) body.track = now.track;
+  put('goal', 'goal_id', now.goal ? Number(now.goal) : '');
+  put('measure', 'measure_id', now.measure ? Number(now.measure) : '');
+  if (clear.length) body.clear = clear;
+  return Object.keys(body).length ? body : null;
+}
+/** 새 항목을 적는 body — 채운 칸만 싣는다. 맡은 사람은 늘 싣는다(안 실으면 서버가 적은 사람으로 채운다 · 비웠으면 {none:true}). */
+export function newItemBody(now: ItemDraft): Record<string, unknown> {
+  const co = coOwners(now), detail = prose(now.detail);
+  return {
+    statement: oneLine(now.statement), owner: ownerArg(now.owner), track: now.track,
+    ...(now.cycle ? { cycle_id: Number(now.cycle) } : {}), ...(now.status && now.status !== 'planned' ? { status: now.status } : {}),
+    ...(co.length ? { with: co.map(ownerArg) } : {}), ...(detail ? { detail_md: detail } : {}), ...(now.priority ? { priority: now.priority } : {}), ...(now.due ? { due_on: now.due } : {}),
+    ...(now.goal ? { goal_id: Number(now.goal), ...(now.measure ? { measure_id: Number(now.measure) } : {}) } : {}),
+  };
+}
+/** 백로그 항목을 주기에 넣는 body — 고친 것이 있으면 함께 싣는다. 제안은 제안인 채, 나머지는 계획으로(보드의 [넣기] 와 같다).
+ *  모달에서 상태를 직접 골랐으면(고친 곳에 센 것) 그 상태로 넣는다. */
+export function putInBody(orig: ItemDraft, now: ItemDraft, cycleId: number): Record<string, unknown> {
+  const body = draftBody(orig, { ...now, cycle: String(cycleId) }) ?? {};
+  if (now.status === orig.status) { if (now.status === 'proposed') delete body.status; else body.status = 'planned'; }
+  return { ...body, cycle_id: cycleId };
+}
+/** 지우기 — 서버에 지우는 길이 없다. «버림» 으로 닫고 주기에서 빼면 어느 목록에도 안 보인다(주기 다시 열기가 사본을 거두는 것과 같은 방식 · 기록은 남는다). */
+export const REMOVED_NOTE = '지움';
+export const removeItemBody = (id: number): Record<string, unknown> => ({ id, status: 'dropped', clear: ['cycle_id'], close_note: REMOVED_NOTE });
+/** 지우기를 되돌리는 body — 지우기 전의 상태 · 주기 · 닫은 까닭으로. 되돌릴 길이 없으면 null:
+ *  넘긴 항목(carried_over · 화면은 지우기를 내지 않는다)과 닫힌 주기의 항목(서버가 닫힌 주기에는 다시 넣지 않는다 · 화면은 되돌리기를 내지 않는다). */
+export function restoreItemBody(x: Pick<PlanItem, 'id' | 'status' | 'cycle_id'> & { close_note?: string | null }, closedCycle = false): Record<string, unknown> | null {
+  if (x.status === 'carried_over' || (closedCycle && x.cycle_id != null)) return null;
+  return { id: x.id, status: x.status, ...(x.cycle_id != null ? { cycle_id: x.cycle_id } : {}), ...(x.close_note ? { close_note: x.close_note } : {}) };
+}
+/** 닫으려 할 때(✕ · Esc · 바깥 누르기 · 뒤로 가기 · 다른 항목으로) — 고친 것이 있으면 묻고(ask), 보내는 중이면 기다리고(wait), 없으면 닫는다(close). */
+export const closeVerdict = (changes: number, saving = false): 'close' | 'ask' | 'wait' => (saving ? 'wait' : changes > 0 ? 'ask' : 'close');
+/** 확인 창(항목 모달 위에 뜨는 작은 창)의 단추 — side = 아래 줄의 어느 쪽에 서는가, tone = 강조(primary) · 빨강(danger). */
+export interface AskButton { key: 'save' | 'discard' | 'cancel' | 'remove'; label: string; side: 'left' | 'right'; tone: '' | 'primary' | 'danger' }
+/** 확인 창이 보일 것 — focus = 열릴 때 초점을 둘 단추, submit = Ctrl/⌘+Enter 가 누르는 단추(없으면 null). Esc 와 바깥 누르기는 늘 «취소» 다. */
+export interface AskSpec { title: string; text: string; buttons: AskButton[]; focus: AskButton['key']; submit: AskButton['key'] | null }
+/**
+ * 확인 창 — close = 저장하지 않고 닫으려 할 때, remove = 삭제할 때. undoable = 삭제를 바로 되돌릴 수 있는가(닫힌 주기의 항목은 못 한다).
+ *  닫기 물음은 세 갈래다: [저장 안 함](왼쪽 · 고친 것을 버리고 가려던 곳으로) · [취소](창만 닫고 계속 고친다) · [저장](강조 · 저장하고 가려던 곳으로).
+ *  삭제 물음의 초점은 [취소] 에 둔다(Enter 한 번에 지워지지 않게).
+ */
+export function askSpec(kind: 'close' | 'remove', undoable = true): AskSpec {
+  if (kind === 'remove') return { title: '이 항목을 삭제할까요?', text: undoable ? '목록에서 사라져요. 바로 되돌릴 수 있어요.' : '목록에서 사라져요.',
+    buttons: [{ key: 'cancel', label: '취소', side: 'right', tone: '' }, { key: 'remove', label: '삭제', side: 'right', tone: 'danger' }], focus: 'cancel', submit: null };
+  return { title: '저장하지 않은 내용이 있어요', text: '저장하지 않고 닫으면 고친 내용이 사라져요.',
+    buttons: [{ key: 'discard', label: '저장 안 함', side: 'left', tone: '' }, { key: 'cancel', label: '취소', side: 'right', tone: '' }, { key: 'save', label: '저장', side: 'right', tone: 'primary' }], focus: 'save', submit: 'save' };
+}
+/** 확인 창에 답한 뒤(저장했거나 저장 안 함) 갈 주소 — 가려던 곳(then)이 있으면 거기로, 주소가 이미 떠나 있으면(away) 지금 주소(here) 그대로, 아니면 모달만 닫은 주소(closed). */
+export const askDest = (ask: { then: string | null; away: boolean } | null, here: string, closed: string): string => ask?.then || (ask?.away ? here : closed);
+/** 앞 · 다음 항목 — order 는 지금 화면에 보이는 차례(거르기 포함). at = 몇 번째(0부터 · 목록에 없으면 -1 이고 앞뒤도 없다). */
+export function stepItems(order: readonly number[], id: number | null): { prev: number | null; next: number | null; at: number; total: number } {
+  const ids = [...new Set(order)];
+  const at = id == null ? -1 : ids.indexOf(id);
+  return { prev: at > 0 ? ids[at - 1] : null, next: at >= 0 && at < ids.length - 1 ? ids[at + 1] : null, at, total: ids.length };
+}
+/** 계획 탭에 보이는 차례 — 보기 방식대로(보드는 칸 차례 · 사람별과 목적별은 묶음 차례) 그리고 아래 백로그 칸. 두 번 보이는 항목(함께 하는 사람의 묶음)은 처음 자리로 센다. */
+export function planOrder(view: string, items: readonly PlanItem[], backlog: readonly PlanItem[] = []): number[] {
+  const shown = view === 'table' ? [...items] : view === 'people' ? peopleGroups(items).flatMap((g) => g.items) : view === 'goals' ? goalGroups(items).flatMap((g) => g.items) : boardGroups(items).flatMap((g) => g.items);
+  return [...new Set([...shown, ...backlog].map((x) => x.id))];
+}
+/** 그사이 서버의 항목이 바뀌었나(20초마다 다시 읽을 때) — 고친 때(updated_at)로 본다. 못 읽은 값은 바뀐 것으로 치지 않는다. */
+export const itemStale = (mine: string | null | undefined, theirs: string | null | undefined): boolean => !!mine && !!theirs && mine !== theirs;
+/**
+ * 서버의 새 값(fresh)을 받아들이되 내가 고친 칸은 그대로 둔다 — base 는 내가 고치기 시작한 값이다.
+ *  «다른 사람이 이 항목을 고쳤어요 [새로 불러오기]» 와 저장 뒤(보내는 사이에 더 적은 글)가 쓴다.
+ */
+export function rebaseDraft(base: ItemDraft, now: ItemDraft, fresh: ItemDraft): ItemDraft {
+  const out: ItemDraft = { ...fresh, with: [...fresh.with] };
+  for (const k of Object.keys(DRAFT_LABEL) as DraftKey[]) if (!sameField(k, base, now)) (out as unknown as Record<string, unknown>)[k] = k === 'with' ? [...now.with] : now[k];
+  return out;
+}
+/** 상태 고르기의 줄 — 계획 · 진행 · 끝냄 · 버림. 닫힌 주기의 항목은 다시 열지 않는다(지금 상태와 끝냄 · 버림만). 넘긴 항목은 고르지 않는다(빈 배열). */
+export function statusChoices(status: string, closedCycle = false): string[] {
+  if (status === 'carried_over') return [];
+  const from = status === 'proposed' ? 'planned' : status;
+  return closedCycle ? [...new Set([from, 'done', 'dropped'])] : ['planned', 'active', 'done', 'dropped'];
+}
+/** [더 보기] 를 펼친 채 열까 — 접어 둔 칸(목적 · 지표 · 실행 · 스크럼 줄 · 몇 주기째 · 복사해 온 항목) 가운데 하나라도 값이 있으면. */
+export function itemHasMore(x: Pick<PlanItem, 'goal'> & Partial<Pick<PlanItem, 'measure' | 'projects' | 'copied_from_id'>> & { scrum_lines?: readonly unknown[]; carried_chain?: readonly unknown[] }): boolean {
+  return !!(x.goal || x.measure || x.projects?.length || x.scrum_lines?.length || x.carried_chain?.length || x.copied_from_id != null);
+}
+
 /** 붙은 실행 한 줄 — «실행 3개 · 2개 끝» · 없으면 «실행 없음». 세션 없이 하는 일은 없는 것이 정상이라 경고로 쓰지 않는다. */
 export function progressText(x: Pick<PlanItem, 'progress'>): string {
   const { linked, done } = x.progress;

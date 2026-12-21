@@ -92,6 +92,7 @@ import { forkOthers, openForkPopover } from './session-fork.js';
 import { refreshNodes, runNodes, runPrefs } from './run-picker.js';
 import { computerLabel } from '../lib/node-platform.js';   // 곁칸 머리의 «도는 컴퓨터» 도 id 가 아니라 컴퓨터 이름으로
 import { openMeModal, type MeModalOpts } from './me-modal.js';   // #1898 — 클래식에서 올라온 부팅이 [화면] 자리를 되연다
+import type { AiAccountTab } from './ai-account-pane.js';
 import { bindOmniKey, omniOpen, setOmniHooks } from './omni.js';
 import { omniKeyHint } from '../lib/omni-chord.js';   // #5807 맨 윗줄 맨 왼쪽 단추가 검색일 때의 단축키 이름 — 검색칸 · 레일 [검색] 칸과 같은 이름
 import { isMacPlatform } from '../lib/finder-keys.js';
@@ -894,6 +895,7 @@ export async function bootV2(): Promise<void> {
   if (boot && routeKey(boot) === 'raw:welcome' && !boot.includes('resume=1')) boot = null;
   // #4051 — «내 AI 계정» 창 주소로 켰으면 탭은 평소대로 되살리고 창만 연다(ME_AI_ROUTE 머리말).
   const openAiAcct = !!boot && ME_AI_ROUTE.test(boot);
+  const bootHash = boot || '';
   if (openAiAcct) boot = null;
   // #5598 — «누가 무엇을 보나요» 다시 보기 주소(CLI 설치 끝 상자의 링크)로 켰으면 탭은 평소대로 되살리고 창만 연다.
   const openShare = !!boot && SHARE_GUIDE_ROUTE.test(boot);
@@ -1001,7 +1003,7 @@ export async function bootV2(): Promise<void> {
     //  주소는 지금 탭의 자리로 — 창을 닫고 새로고침해도 다시 안 열린다. replaceState 는 hashchange 를 안 낸다.
     const back = tabsApi.active().route || '#/';
     history.replaceState(null, '', location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
-    openMeModal({ tab: 'aiacct' });
+    openMeModal({ tab: 'aiacct', aiTab: meAiTab(bootHash) });
   }
   if (openShare) {
     const back = tabsApi.active().route || '#/';
@@ -1667,7 +1669,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   }
   if (p === 'taxonomy') return { title: '분류체계', noAside: true };
   if (p === 'agents') return { title: segs[1] === 'inbox' ? '판정함' : '에이전트', noAside: true };   // #5827
-  if (p === 'agile') return { title: segs[1] === 'scrum' ? '스크럼' : segs[1] === 'retro' ? '회고' : '애자일', noAside: true };   // #5975
+  if (p === 'agile') return { title: segs[1] === 'scrum' ? '스크럼' : segs[1] === 'retro' ? '회고' : segs[1] === 'backlog' ? '백로그' : '애자일', noAside: true };   // #5975 · #6639
   if (p === 'builder') return { title: builderTabTitleFor(segs, parseRoute(route).params), noAside: true };   // #4632 앱빌더
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
   if (p === 'learn') return { title: guideTabTitle(parseGuideRoute(segs, parseRoute(route).params)), noAside: true };
@@ -1789,6 +1791,8 @@ function applyTabChrome(tab: ShellTab): void {
  *  않고 창만 연다. 한 곳에서 판정해야 두 자리가 어긋나지 않는다(어긋나면 부팅에서만 «모르는 화면» 탭이 선다).
  */
 const ME_AI_ROUTE = /^#\/me\/ai(?:[/?]|$)/;
+/** 그 창을 어느 쪽으로 펼지 — 자동 실행이 멈췄다는 알림은 for=work 를 싣는다(#6657 · 서버 HEADLESS_NOTICE_HREF). */
+const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'work' : 'sessions');
 
 async function onHash(): Promise<void> {
   if (!tabsApi) return;
@@ -1814,7 +1818,7 @@ async function onHash(): Promise<void> {
   // #4051 — «내 AI 계정» 창으로 가는 주소(알림 «사람 없이 도는 작업이 멈췄어요» 가 가리킨다). 화면(탭)이 아니라 **창**이라
   //  탭을 만들지 않는다 — 창을 열고 주소만 지금 탭의 자리로 되돌린다(안 되돌리면 창을 닫은 뒤 새로고침에서 다시 열린다).
   if (ME_AI_ROUTE.test(hash)) {
-    openMeModal({ tab: 'aiacct' });
+    openMeModal({ tab: 'aiacct', aiTab: meAiTab(hash) });
     const back = tabsApi.active().route || '#/';
     suppressHash++;
     location.replace(location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
@@ -1991,14 +1995,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       markActive('inbox');
       renderInbox(tab.center, data);
       tab.aside.replaceChildren();
-      // #1891 — inbox 는 앱이다(builtin, project=global, single). 주소는 #/inbox 를 정본으로 두고
-      //  인스턴스는 **뒤에서** 멱등 확보한다(세션의 #/s/ 와 같은 규칙, v2.2 §7).
-      //  ⚠ 실패해도 화면은 그대로 산다 — 인스턴스는 정체성·귀속을 주는 것이지 화면을 그리는 조건이 아니다.
-      void ensureSingletonAppInstance('inbox', '확인할 것')
-        .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
-        .catch(() => { /* 앱이 아직 안 깔린 게이트웨이 — 무회귀 */ });
+      //  #6578 — 「확인할 것」은 앱이 아니다(종이 여는 페이지 · shell-surfaces.ts). 앱 인스턴스를 확보하지 않는다 — 기본 앱 패키지가 빠졌고 시더가 회수한다.
     } else if (page === 'sources') {
-      // #2423 자료 앱 — builtin(project=global·single). 주소가 정본이고 인스턴스는 뒤에서 멱등 확보(inbox 와 같은 규칙).
+      // #2423 자료 앱 — builtin(project=global·single). 주소가 정본이고 인스턴스는 뒤에서 멱등 확보(세션의 #/s/ 와 같은 규칙, v2.2 §7).
       //  `#/sources` = 목록(선택은 query 로 담아 채널 하나를 링크로 줄 수 있다), `#/sources/<id>` = 자료 하나.
       markActive('sources');
       noteAppUse('sources');   // ② 최근 연 앱에 선다 — 자료의 문은 런치패드 하나이고, 독 고정은 거기서 사람이 한다(#2423)
@@ -2361,7 +2360,20 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       //  이미 떠 있던 앱 화면에도 새 값을 민다(다시 띄우지 않은 프레임은 인사 때 받은 옛 state 만 안다 — 알림을 눌렀는데 그 글로 안 가던 것).
       if (Object.keys(state).length) pushAppState(a.id, state);
     } else if (page === 'i' && segs[1]) {
-      const instance = await getAppInstance(decodeURIComponent(segs[1]));
+      let instance: AppInstanceRecord;
+      try { instance = await getAppInstance(decodeURIComponent(segs[1])); }
+      catch (e: any) {
+        if (seq !== tab.seq) return;
+        //  #6578 — 서버에 없는 인스턴스(지운 앱 · 회수한 기본 앱의 것 — 「확인할 것」(inbox)은 앱에서 빠져 그 인스턴스도 지워졌다)를 가리키는
+        //   옛 주소 · 저장된 탭은 오류 화면 대신 홈으로 조용히 넘긴다(replace — 뒤로 가기에 빈 칸을 남기지 않는다). 그 밖의 실패는 종전대로 보인다.
+        if (!e || e.status !== 404) throw e;
+        const to = '#/';
+        tab.route = to;
+        if (tabsApi?.current() === tab && location.hash !== to) { suppressHash++; location.replace(location.pathname + location.search + to); }
+        tabsApi?.routed(tab);
+        void renderRoute(tab);
+        return;
+      }
       if (seq !== tab.seq) return;
       setTabAppInstance(tab, instance.id, instance.app_id);
       //  #4769 설치한 앱도 최근 줄에 선다(원준 2026-10-17 «팀 채널 여러 번 눌렀는데 안 뜸») — 기록은 `i:<앱 id>`, 목록에 올려 레일이 그린다.
@@ -2943,7 +2955,7 @@ function pinnedAt(key: string, group: string, at: number): number {
  *  묶음: 사람이 볼 일 있는 것(작업 중·확인 필요·완료 미확인)이 맨 위, 나머지는 마지막 작업 날짜별로.
  */
 /** 정본 주소를 갖는 단일 인스턴스 빌트인 — 좌측 목록에서 인스턴스 행과 창 행이 한 줄로 접힌다(#2423). */
-const CANON_ROUTE_APP: Record<string, string> = { inbox: '#/inbox', sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents', agile: '#/agile' };
+const CANON_ROUTE_APP: Record<string, string> = { sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents', agile: '#/agile' };
 
 /**
  * ③(열린 창)이 세우려는 화면을 **서버가 아직 아는가** (#2460).

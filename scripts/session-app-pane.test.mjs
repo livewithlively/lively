@@ -167,7 +167,7 @@ globalThis.location = { origin: "http://x", pathname: "/ui/", search: "", hash: 
   ok(/^\s*tabTitles\.set\(SESSAPP_TAB, sessAppTabTitle\(apps\)\);/m.test(PANES), "S10-9 탭 이름은 셸이 목록으로 먼저 건다(부품이 서기 전에도 앱 이름)");
   ok(/^\s*\{ const f = sessAppTabFace\(apps\); if \(f\) tabFaces\.set\(SESSAPP_TAB, f\); else tabFaces\.delete\(SESSAPP_TAB\); \}/m.test(PANES),
     "S10-10 탭의 얼굴도 셸이 목록으로 먼저 건다(탭을 한 번도 안 켜도 그 앱의 아이콘)");
-  ok(/^\s*const face = tabFaces\.get\(key\);\n\s*if \(face\) return appGlyphName\(face\);/m.test(PANES) && /const tabColor = \(key: TabKey\): string => tabFaces\.get\(key\) \|\| appColor\(tabBase\(key\)\);/.test(PANES),
+  ok(/^\s*const face = tabFaces\.get\(key\);\n\s*if \(face\) return appGlyphName\(face\);/m.test(PANES) && /const tabColor = \(key: TabKey\): string => tabFaces\.get\(key\) \|\| \(tabBase\(key\) === 'editor' \? fileFace\(tabName\(key\)\)\.color : appColor\(tabBase\(key\)\)\);/.test(PANES),
     "S10-11 탭의 그림 · 색은 얼굴이 있으면 그 앱의 것(없으면 종류의 기본)");
   ok(/^\s*face: \(k\) => tabFaces\.get\(k\) \?\? null,/m.test(PANES), "S10-12 독도 같은 얼굴을 받는다(host.face)");
   ok(/^\s*tabFaces\.delete\(key\);/m.test(PANES), "S10-13 탭이 빠지면 얼굴도 지운다(다음 세션의 앱 탭에 옛 앱의 아이콘이 안 남게)");

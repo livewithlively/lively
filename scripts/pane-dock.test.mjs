@@ -262,11 +262,11 @@ check(/if \(home === 'top'\) return \[\{ label: '고정한 앱 되돌리기'/.te
   "W16c 머리 줄 독의 설정은 고정 되돌리기 하나 · 이름표는 아래로");
 const topTail = /if \(top\) \{\s+sideHide = null;[\s\S]*?pane\.tail\.replaceChildren\(\.\.\.\[([\s\S]*?)\]\.filter\(Boolean\) as HTMLElement\[\]\);/.exec(PANES_TS)?.[1] || '';
 check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-name/.test(PANES_TS)
-  && !!topTail && /!loose && act && isFileTab\(act\)/.test(topTail)
-  && /'aria-label': '보던 자료 목록으로 돌아가기'/.test(topTail)
+  && !!topTail
+  && !/자료 목록/.test(topTail) && /const listBack = zone === 'side' && top && !loose && act && isFileTab\(act\)/.test(PANES_TS)
   && /sessionOnly \? null : addBtn\(zone\),/.test(topTail) && !/moreBtn\(/.test(topTail)
   && /\.pn-pane\.dock-top > \.pn-tabbar > \.pn-tabs \{ display: none; \}/.test(DOCK_CSS),
-  "W16d 머리 줄 독이면 곁칸 탭 띠를 감추고 [＋] 와 파일의 자료 목록 복귀를 둔다([열린 탭 ∨] 없음 — 독 아래 탭 줄이 하나하나를 다 보인다) · 켜진 앱 이름은 아이콘 아래 이름표가 말한다");
+  "W16d 머리 줄 독이면 곁칸 탭 띠를 감추고 [＋] 를 둔다 · 파일의 자료 목록 복귀는 독 줄이 아니라 파일 줄 오른쪽(#6629 A1 — 독 타일을 덮었다)([열린 탭 ∨] 없음 — 독 아래 탭 줄이 하나하나를 다 보인다) · 켜진 앱 이름은 아이콘 아래 이름표가 말한다");
 {
   const RAIL_CSS = read("public/styles/47-v2-rail.css");
   check(/\.pn-body:not\(\.cm\) \.sc-head--big \.sc-titlebox \.sc-title-t \{ max-width: 22em; \}/.test(read("public/styles/36-chat.css")),
@@ -300,7 +300,7 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
   //  #5577(원준 2026-12-11 «제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → 12-12 «여전히 너무 긴데» → «다른 탭은 늘 이름만») — 종전
   //   «아이콘으로 접지 않고 이름 일곱 자쯤(190)에서 멈춘 뒤 미끄러진다» 를 걷었다: 이 줄은 늘 접힌다 — 켜진 탭만 아이콘 · 이름(216 까지), 다른 탭은
   //   아이콘을 빼고 이름만(84). 값은 pane-tabs SW0 · NO1–NO7, 화면은 pane-shell-runtime TW.
-  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 \};/.test(TABS_LIB)
+  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 84, minLabel: 96, max: 176, activeMax: 216, activeMin: 136, nameOnly: true \};/.test(TABS_LIB)
     && /const met = sub \? SUB_TAB_METRICS : TAB_METRICS;/.test(PANES_TS)
     && !/if \(sub && plan\.mode === 'icons'\)/.test(PANES_TS)
     && /p\.bar\.classList\.toggle\('compact', plan\.mode === 'icons'\);/.test(PANES_TS)
@@ -309,21 +309,21 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar\.compact \.pn-tabwrap:not\(\.on\) \.pn-tab-lead \{ display: none; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar\.compact \.pn-tabwrap:not\(\.on\) \.pn-tab-t \{ display: block; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-tabs \{ flex-wrap: nowrap;[^}]*overflow-x: auto;/.test(DOCK_CSS),
-    "W16m 3안 — 파일 탭 줄은 한 줄 · #5577 늘 접힌다 — 켜진 탭만 아이콘 · 이름, 다른 탭은 이름만(아이콘이 하나라 이름이 가른다) · 셸이 lib fitName 으로 이름을 줄인다 · 밀집 시에는 선택 탭까지 정사각 아이콘으로 바뀐다");
+    "W16m 3안 — 파일 탭 줄은 한 줄 · #5577 늘 접힌다 — 켜진 탭만 아이콘 · 이름, 다른 탭은 이름만(아이콘이 하나라 이름이 가른다) · 셸이 lib fitName 으로 이름을 줄인다 · 아무리 붐벼도 아이콘만 남기지 않는다(squareSize 없음 · #6629)");
   check(/function dockViewerBar\(pane: Pane, key: TabKey \| null\): void \{/.test(PANES_TS)
     && /dockViewerBar\(pane, top && pane\.root\.classList\.contains\('dock-sub'\) && !!act && isFileTab\(act\) \? act : null\)/.test(PANES_TS)
     && /\.pn-sub-acts \.pn-ed-name \{ display: none; \}/.test(DOCK_CSS)
-    && /@container pnsidebar \(max-width: 519px\) \{\n\s*\.pn-sub-acts \.pn-ed-bar \.pn-web-btn\.ic \{ display: none; \}\n\s*\.pn-sub-acts \.pn-ed-bar \.pn-sub-fold \{ display: none; \}/.test(DOCK_CSS)
+    && /@container pnsidebar \(max-width: 719px\) \{\n\s*\.pn-sub-acts \.pn-ed-bar \.pn-web-btn\.ic \{ display: none; \}\n\s*\.pn-sub-acts \.pn-ed-bar \.pn-sub-fold \{ display: none; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top > \.pn-tabbar \{ container: pnsidebar \/ inline-size; \}/.test(DOCK_CSS)
     && /\.pn-sub-acts \.pn-web-btn\.ic\.pn-sub-more \{ display: none;/.test(DOCK_CSS)
     && /\.pn-sub-acts \.pn-web-btn\.ic\.pn-sub-more:not\(\[hidden\]\) \{ display: inline-flex; \}/.test(DOCK_CSS),
-    "W16o 3안 — 뷰어의 이름 줄을 걷고 단추를 파일 탭 줄 오른쪽 끝으로 옮긴다 · 곁칸이 좁으면(머리 줄 520 미만) 아이콘 단추를 [⋯] 로 접고 넓으면 늘어선다");
-  check(/return tabBase\(key\) === 'editor' \? 'doc' : d\.icon;/.test(PANES_TS)
+    "W16o 3안 — 뷰어의 이름 줄을 걷고 단추를 파일 탭 줄 오른쪽 끝으로 옮긴다 · 곁칸이 좁으면(머리 줄 720 미만) 아이콘 단추를 [⋯] 로 접고 넓으면 늘어선다");
+  check(/return tabBase\(key\) === 'editor' \? fileFace\(tabName\(key\)\)\.icon : d\.icon;/.test(PANES_TS)
     && /\.pn-pane\.dock-top\.dock-sub \.pn-tabwrap\.on \.pn-tab-x \{ opacity: 1; pointer-events: auto; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub \.pn-tab-x \{ left: auto; right: 8px;/.test(DOCK_CSS)
     && /if \(nx && px != null\) \{ pane\.frozen\.set\(nx, px\);/.test(PANES_TS)
-    && /moreBtn\(zone, inSub\)/.test(PANES_TS),
-    "W16p 파일 탭 아이콘은 하나(종류마다 바꾸지 않는다) · × 는 탭 오른쪽 끝, 켜진 탭은 늘 보인다 · 마우스로 닫으면 오른쪽 탭이 그 폭을 물려받아 × 가 커서 밑에 · [n ▾] 는 열어 둔 파일만");
+    && /moreBtn\(zone, \(k\) => inSub\(k\) && !isDefaultApp\(k\)\)/.test(PANES_TS),
+    "W16p 파일 탭 아이콘은 종류마다(#6629 원준 2026-12-20 — 종전 «하나» 를 뒤집음) · × 는 탭 오른쪽 끝, 켜진 탭은 늘 보인다 · 마우스로 닫으면 오른쪽 탭이 그 폭을 물려받아 × 가 커서 밑에 · [n ▾] 는 열어 둔 파일만");
   check(/function edgeFade\(sc: HTMLElement\): void \{/.test(PANES_TS) && /dockSlot\.addEventListener\('wheel'/.test(PANES_TS)
     && /if \(zone === 'side'\) \{ dock\?\.sync\(\); if \(top\) requestAnimationFrame\(revealDockOn\); \}/.test(PANES_TS)
     && /\.pn-pane\.dock-top > \.pn-tabbar > \.pn-dock-slot\.fade-r, \.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-tabs\.fade-r \{/.test(DOCK_CSS),

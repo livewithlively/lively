@@ -22,7 +22,7 @@ const bundle = await build({
       ? 'export const onPeopleChanged = () => {}'
       : `export const api=(...a)=>window.fixtureApi(...a), loadPeopleAvatars=async()=>{},
           personDisplayName=()=> '검토자', personFace=()=>document.createElement('span'),
-          state={me:{userId:'reviewer'}}, toast=()=>{};` }));
+          state={me:{userId:'reviewer'}}, toast=()=>{}, currentWorkspace=()=>'', wsKey=(b)=>b;` }));
   } }],
 });
 const css = readFileSync(path.join(root, 'public/styles/41-agile.css'), 'utf8');

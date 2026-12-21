@@ -141,7 +141,8 @@ export function filesPart(ctx: FilesCtx): Part {
   //  (프로젝트의 모든 세션이 여기를 읽는다) 많이 올릴수록 이득이라는 걸 올리기 전에 알려야 한다.
   const noteEl = el('div', { class: 'pn-fnote' },
     pnIcon('spark', 'pn-i sm'),
-    el('p', { text: '여기 있는 자료는 이 프로젝트의 모든 세션이 자동으로 참고합니다. 관련 자료를 넉넉히 올려 둘수록 답이 좋아져요.' }),
+    //  #6629 B1 — 한 줄로(원준 2026-12-20). 340px 곁칸에서 세 줄이 매번 목록 맨 위를 차지했다. 나머지 말은 툴팁에.
+    el('p', { text: '이 프로젝트의 모든 세션이 여기 자료를 참고해요', title: '여기 있는 자료는 이 프로젝트의 모든 세션이 자동으로 참고합니다. 관련 자료를 넉넉히 올려 둘수록 답이 좋아져요.' }),
     el('button', { class: 'pn-fnote-x', type: 'button', title: '안내 접기', 'aria-label': '안내 접기', text: '✕', onclick: () => { lsSet(FV_NOTE, '0'); noteEl.hidden = true; } }));
   noteEl.hidden = !!ctx.noNote || lsGet(FV_NOTE, '1') === '0';
 

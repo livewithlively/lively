@@ -145,3 +145,10 @@ export async function headlessStatusOf(u: LivelyUser) {
   const { sandboxAvailable } = await import("../node/sandbox-task.js");
   return { ...(await headlessStatusFor({ memberId: me, isAdmin: await headlessAdminFor(u, me) })), needed: sandboxAvailable() };
 }
+
+/** [환경설정 ▸ AI 계정] 의 자세한 한 벌(#6657) — 한도 · 지금 쓰는 AI · 팀 계정까지. */
+export async function headlessAccountOf(u: LivelyUser) {
+  const { headlessAccountViewFor, headlessAdminBasis, headlessAdminFor } = await import("../org/credentials/headless-connect.js");
+  const me = headlessMemberOf(u);
+  return headlessAccountViewFor({ memberId: me, isAdmin: await headlessAdminFor(u, me), basis: headlessAdminBasis(u) });
+}
