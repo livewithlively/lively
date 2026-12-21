@@ -31,9 +31,9 @@ test("중계 서명 — 워크스페이스 · 다리 · 시각 · 본문이 모�
   assert.equal(v({}, Buffer.from("{}")), false);
   assert.equal(v({ header: undefined }), false); assert.equal(v({ header: "t=1,v1=zz" }), false);
   assert.equal(v({}, body, "other"), false); assert.equal(v({}, body, null), false, "비밀이 없는 배포는 중계를 받지 않는다");
-  //  계정 서버(lvly-cloud)의 시험이 같은 값을 맞춘다 — 한쪽만 바뀌면 여기서 드러난다.
+  //  계정 서버(lvly-cloud control/src/slackagent.test.ts)에도 같은 값이 적혀 있다 — 한쪽의 꼴이 바뀌면 그쪽 시험이 진다.
   assert.equal(signRelay("relay-example", { workspaceId: "00000000-0000-4000-8000-0000000000a1", bridgeId: "liv-t0000001", ts: 1700000000 }, Buffer.from('{"a":1}')),
-    `t=1700000000,v1=${crypto.createHmac("sha256", crypto.createHmac("sha256", "relay-example").update("lively-slack-relay/v1").digest()).update('v1:1700000000:00000000-0000-4000-8000-0000000000a1:liv-t0000001:{"a":1}').digest("hex")}`);
+    "t=1700000000,v1=18a45dd0de760d12406dc14a4bb2d9d9b6b16156e189a0da52e61a5fd52cfd6c");
 });
 
 test("본문 — 주소 확인 · 이벤트 · 버튼 · 명령 · 깨진 것", () => {
