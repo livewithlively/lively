@@ -1,13 +1,21 @@
 // #6683 #6684. 이 프로세스만 호스트 도구를 고른다. 웹 입력이나 모델이 보낸 명령을 실행하지 않는다.
 import { verifyFolders } from "./guest-host.mjs";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join, win32 } from "node:path";
-import { mkdir, realpath, stat } from "node:fs/promises";
+import { mkdir, realpath, stat, copyFile, constants } from "node:fs/promises";
 
 const runFile = promisify(execFile);
+// 데스크톱 프로세스의 로그인·서버·SSH 환경은 게스트 도구에 넘기지 않는다.
+function hostEnv(extra={}) {
+  const names=["SystemRoot","SystemDrive","ProgramFiles","ProgramData","USERPROFILE","LOCALAPPDATA","TEMP","TMP","HOME","USER","TMPDIR","LANG"];
+  const env=Object.fromEntries(names.filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+  env.PATH=process.platform==="win32"?win32.join(env.SystemRoot||"C:\\Windows","System32"):"/usr/bin:/bin:/usr/sbin:/sbin";
+  return {...env,...extra};
+}
 async function execute(file, args, options = {}) {
-  const {stdout} = await runFile(file, args, { encoding:"utf8", windowsHide:true, timeout:12_000, ...options });
+  const {stdout} = await runFile(file, args, { encoding:"utf8", windowsHide:true, timeout:12_000, env:hostEnv(), ...options });
   return stdout.trim();
 }
 const powershell = () => win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -50,37 +58,70 @@ export const readinessMessage = {
 };
 
 // LIMA_HOME은 앱이 단독으로 소유한다. 기존 개인 인스턴스나 기본 홈 마운트는 재사용하지 않는다.
-export function macGuest({binary, home, name, mounts=[], run=execute}) {
+// 폴더 이름과 경로는 회수 기록에 쓰지 않는다. 재기동 후 원래 연결 상태인지 비교하는 용도다.
+export function mountFingerprint(mounts) {
+  return createHash("sha256").update(JSON.stringify(mounts.map(m=>[m.path,m.write]))).digest("hex");
+}
+export function macGuest({binary, home, name, mounts=[], image, imageSha256, recoveryHash, run=execute}) {
   if (!/^liv-[a-f0-9]{12}$/.test(name) || !binary.startsWith("/") || !home.startsWith("/")) throw Error("invalid-host");
-  const lima = args => run(binary,args,{ env:{ ...process.env,LIMA_HOME: home }, timeout:390_000 });
-  const status = async () => {
+  const lima = args => run(binary,args,{ env:hostEnv({LIMA_HOME:home}), timeout:390_000 });
+  const mountArgs = mounts.length ? mounts.map(m=>"--mount-only="+m.path+(m.write?":w":"")) : ["--mount-none"];
+  const status = async (allowRebind=false, detached=false) => {
+    const dir = await stat(home);
+    if (!dir.isDirectory() || (dir.mode&0o077) || dir.uid !== process.getuid() || await realpath(home)!==home) throw Error("private-home");
     const output = await lima(["list","--format","json"]);
     const rows = output ? output.split("\n").map(row=>JSON.parse(row)) : [];
     if (!rows.length) return "absent";
     const row = rows[0];
     const actual = row.config?.mounts ?? [];
-    if (rows.length !== 1 || row.name !== name || row.dir !== join(home,name) || row.vmType !== "vz" ||
-      actual.length !== mounts.length || !mounts.every(m=>actual.some(a=>a.location===m.path &&
-        (a.mountPoint??a.location)===m.path && Boolean(a.writable)===m.write))) throw Error("foreign-vm");
+    if (rows.length !== 1 || row.name !== name || row.dir !== join(home,name) || row.vmType !== "vz") throw Error("foreign-vm");
+    const seen = actual.map(a=>({path:a.location,write:Boolean(a.writable)}));
+    const matches = actual.every(a=>(a.mountPoint??a.location)===a.location) &&
+      mountFingerprint(seen)===(recoveryHash??mountFingerprint(mounts));
+    if (detached ? actual.length>0 : !matches && !(recoveryHash && !actual.length && row.status==="Stopped")) {
+      if (allowRebind && row.status==="Stopped") return "rebind";
+      throw Error("invalid-mounts");
+    }
     return row.status === "Running" ? "running" : row.status === "Stopped" ? "stopped" : "unknown";
   };
   return {
     status,
     async start() {
+      if (recoveryHash) throw Error("recovery-only");
       await mkdir(home,{recursive:true,mode:0o700});
-      const dir = await stat(home);
-      if (!dir.isDirectory() || (dir.mode&0o077) || dir.uid !== process.getuid() || await realpath(home)!==home) throw Error("private-home");
       await verifyFolders(mounts);
-      const state = await status();
+      let state = await status(true);
       if (state === "absent") {
-        const folders = mounts.map(m=>"--mount-only="+m.path+(m.write?":w":""));
-        await lima(["start","--tty=false","--name="+name,"--vm-type=vz","--cpus=3","--memory=4","--disk=14",
-          "--containerd=none","--mount-type=virtiofs",...(folders.length?folders:["--mount-none"]),
+        if (!image?.startsWith("/") || !/^[a-f0-9]{64}$/.test(imageSha256)) throw Error("missing-image");
+        // 새 판을 먼저 만들고 실제 마운트 목록을 확인한 다음에만 부팅한다.
+        const images = JSON.stringify([{location:image,arch:"aarch64",digest:"sha256:"+imageSha256}]);
+        await lima(["create","--tty=false","--name="+name,"--vm-type=vz","--cpus=3","--memory=4","--disk=14",
+          "--containerd=none","--mount-type=virtiofs",...mountArgs,
           "--set",'.portForwards = [{"guestPortRange":[1,65535],"ignore":true}] | .ssh.forwardAgent = false | .ssh.loadDotSSHPubKeys = false',
-          "--timeout=6m","template:ubuntu-24.04"]);
-      } else if (state==="stopped") await lima(["start","--tty=false",name]);
+          "--set",".images = "+images,"template:ubuntu-24.04"]);
+        state=await status();
+      } else if (state==="rebind") {
+        await lima(["edit","--tty=false",...mountArgs,name]);
+        state=await status();
+      }
+      await verifyFolders(mounts);
+      if (state==="stopped") await lima(["start","--tty=false","--timeout=6m",name]);
       else if (state!=="running") throw Error("unknown-vm");
       if (await status() !== "running") throw Error("not-running");
+    },
+    async snapshot() {
+      if (await status() !== "running") throw Error("not-running");
+      return JSON.parse(await run(binary,["shell","--workdir=/",name,"--","/usr/local/bin/lively-guest","status","--json"],
+        {env:hostEnv({LIMA_HOME:home}),timeout:10_000}));
+    },
+    async detach() {
+      const state=await status();
+      if (state==="absent") return;
+      if (state!=="stopped") throw Error("stop-unconfirmed");
+      if ((recoveryHash??mountFingerprint(mounts))!==mountFingerprint([])) {
+        await lima(["edit","--tty=false","--mount-none",name]);
+        if (await status(false,true)!=="stopped") throw Error("detach-unconfirmed");
+      }
     },
     async stop() {
       const state = await status();
@@ -92,21 +133,25 @@ export function macGuest({binary, home, name, mounts=[], run=execute}) {
 
 // 윈도우에서는 설치기가 준비한 전용 2세대 리눅스 디스크만 쓴다.
 // 이름은 조회 조건이 아니다. 기록한 VM GUID와 구성 폴더·디스크가 모두 같을 때만 조작한다.
-export function windowsGuest({id,home,run=execute}) {
+export function windowsGuest({id,home,binary,run=execute}) {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
       !/^[a-z]:\\/i.test(home) || win32.normalize(home)!==home || home.length<=3) throw Error("invalid-guest");
   const action = command => run(powershell(),psArgs([
     "$vm=Get-VM -Id ([guid]$env:LIV_GUEST_ID)",
     "$disks=@(Get-VMHardDiskDrive -VM $vm)",
-    "if ($vm.Generation -ne 2 -or $vm.ConfigurationLocation -ne $env:LIV_GUEST_DIR -or $disks.Count -ne 1 -or $disks[0].Path -ne $env:LIV_GUEST_DISK) {throw 'foreign-vm'}",
+    "if ($vm.Generation -ne 2 -or ($vm.ConfigurationLocation -ne $env:LIV_GUEST_DIR -and $vm.ConfigurationLocation -ne (Join-Path $env:LIV_GUEST_DIR $vm.Name)) -or $disks.Count -ne 1 -or $disks[0].Path -ne $env:LIV_GUEST_DISK) {throw 'foreign-vm'}",
     command,
-  ].join("; ")),{env:{...process.env,LIV_GUEST_ID:id,LIV_GUEST_DIR:home,LIV_GUEST_DISK:win32.join(home,"linux.vhdx")},timeout:120_000});
+  ].join("; ")),{env:hostEnv({LIV_GUEST_ID:id,LIV_GUEST_DIR:home,LIV_GUEST_DISK:win32.join(home,"linux.vhdx")}),timeout:120_000});
   const status = async () => {
     const state = await action("[string]$vm.State");
     return state==="Running"?"running":state==="Off"?"stopped":"unknown";
   };
   return {
     status,
+    async snapshot() {
+      if (await status() !== "running") throw Error("not-running");
+      return JSON.parse(await run(binary,["status","--vm-id",id,"--json"]));
+    },
     async start() {
       if (await status()==="stopped") await action("Start-VM -VM $vm | Out-Null");
       if (await status()!=="running") throw Error("not-running");
@@ -116,4 +161,23 @@ export function windowsGuest({id,home,run=execute}) {
       if (await status()!=="stopped") throw Error("stop-unconfirmed");
     },
   };
+}
+
+// 별도 승인으로 받은 디스크 사본만 쓴다. 기존 배포판과 VM은 검색·변경하지 않는다.
+// 디스크와 설정 폴더가 이미 있으면 새로 만들지 않고 중단한다.
+export async function provisionWindowsGuest({name,home,image,run=execute,copy=copyFile,make=mkdir}) {
+  if (!/^liv-[a-f0-9]{12}$/.test(name) || !/^[a-z]:\\/i.test(home) ||
+      win32.normalize(home)!==home || win32.basename(home)!==name) throw Error("invalid-guest");
+  await make(home,{recursive:false});
+  const disk=win32.join(home,"linux.vhdx");
+  await copy(image,disk,constants.COPYFILE_EXCL);
+  const id=await run(powershell(),psArgs([
+    "$vm=New-VM -Name $env:LIV_GUEST_NAME -Path $env:LIV_GUEST_DIR -Generation 2 -MemoryStartupBytes 4GB -VHDPath $env:LIV_GUEST_DISK",
+    "Set-VM -VM $vm -AutomaticStartAction Nothing -AutomaticStopAction ShutDown -CheckpointType Disabled",
+    "Set-VMProcessor -VM $vm -Count 3",
+    "Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplate MicrosoftUEFICertificateAuthority",
+    "[string]$vm.Id",
+  ].join("; ")),{env:hostEnv({LIV_GUEST_NAME:name,LIV_GUEST_DIR:home,LIV_GUEST_DISK:disk}),timeout:120_000});
+  if (await windowsGuest({id,home,run}).status()!=="stopped") throw Error("unexpected-guest");
+  return id;
 }

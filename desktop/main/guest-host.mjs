@@ -1,6 +1,6 @@
 // 한 기기의 모든 격리 세션이 같은 전용 리눅스 VM을 사용한다.
 // 각 시도의 gVisor를 먼저 내리고 사라진 것을 확인할 때까지 VM 소유권을 유지한다.
-import { homedir } from "node:os";
+import { homedir,tmpdir } from "node:os";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, normalize, relative, sep } from "node:path";
 
@@ -15,7 +15,9 @@ export async function pinFolder(folder, write=false) {
       /[\x00-\x1f,:~]/.test(folder) || folder.split(sep).some(p=>p.startsWith("."))) throw Error("invalid-folder");
   const path = await realpath(folder);
   const user = await realpath(homedir());
-  if (path!==folder || inside(path,user) || inside(user+sep+"Library",path) ||
+  const temp=await realpath(tmpdir());
+  const project=inside(user,path) || /^\/Volumes\/[^/]+\/.+/.test(path) || (path!==temp && inside(temp,path));
+  if (!project || path!==folder || inside(path,user) || inside(user+sep+"Library",path) ||
       /^\/(?:Users\/[^/]+|Volumes\/[^/]+)\/?$/.test(path) || /^\/(?:etc|var|System|Library|Applications|usr|bin|sbin|dev|opt)(?:\/|$)/.test(path)) {
     throw Error("unsafe-folder");
   }

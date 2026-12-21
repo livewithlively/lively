@@ -15,7 +15,7 @@
 //     · 로그인 안 된 사람만 작은 로그인 창(renderer/)을 본다 — 단추 하나(브라우저에서 로그인)와 맨 아래 작은 링크(서버 주소로 연결).
 //     · 이 컴퓨터 설정(설치·노드·점검)은 워크스페이스 화면의 설정 칸이 `livelyDesktop.computer` 다리로 한다(computer-bridge.mjs).
 //     · 가입 · 초대 · 비밀번호는 브라우저의 웹이 한다. 앱은 그 로그인을 넘겨받는다(lively://open?…&code=… → app-first.exchangeCode).
-import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
+import { app, BrowserWindow, Tray, powerMonitor, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
 import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, readdirSync, rmSync, renameSync, realpathSync, watch as fsWatch } from "node:fs";
 import { spawnSync, spawn, execFile } from "node:child_process";
 import { join, dirname } from "node:path";
@@ -25,7 +25,8 @@ import { randomBytes, createHash } from "node:crypto";
 import { locateCli, cliMissingHelp, cliLaunchSpec } from "./cli-locate.mjs";
 import { runBootstrap, bootstrapPreview, bootstrapManualHint } from "./bootstrap.mjs";
 import { runCli, cliContractVerdict } from "./cli-runner.mjs";
-import { guestReadiness, readinessMessage } from "./guest-platforms.mjs";
+import { guestControl, guestQuitAllowed, guestIdentity } from "./guest-control.mjs";
+import { guestRuntime } from "./guest-runtime.mjs";
 import { trayMenuModel } from "./tray-menu.mjs";
 import { createPasskeyChooser, siteHome } from "./browser-auth.mjs";
 import { contextMenuModel, runContextMenuAction } from "./context-menu.mjs";
@@ -217,6 +218,7 @@ function syncWindows(wasSignedIn) {
   const plan = windowSyncPlan({ was: wasSignedIn, now, appVisible: appWinVisible(), signinVisible: signinVisible(), flowBusy: signingIn || linkBusy });
   // 로그인이 풀렸으면 실려 있던 화면은 **보이든 말든** 내린다 — 로그인 없는 화면을 숨긴 창에 살려 두지 않는다(그 화면도 다리를 부를 수 있다).
   if (wasSignedIn && !now) dropAppPage();
+  if (!now && localGuest.phase() !== "off") void localGuest.revoke();
   if (plan === "to-signin") { showSignIn(); return; }
   if (plan === "to-app") { showMain(); hideSignIn(); }
 }
@@ -357,9 +359,37 @@ function trayImage() {
   img.setTemplateImage(true);   // macOS 메뉴바 다크/라이트 자동 반전
   return img;
 }
+// 지원 여부 확인과 준비는 트레이에서만 요청한다. 로그인·설치 자체로 VM을 켜지 않는다.
+const localGuest = guestRuntime({
+  root:join(LIVELY_DIR,"guest"), notify:()=>renderTray(),
+  signals:()=>{
+    const thermal=process.platform==="darwin"?powerMonitor.getCurrentThermalState?.():"unknown";
+    const mem=process.getSystemMemoryInfo?.();
+    return {battery:powerMonitor.isOnBatteryPower(), pressure:!!mem && mem.free < 512*1024, lowPower:["serious","critical"].includes(thermal)};
+  },
+});
+// 같은 서버라도 로그인 판이 바뀌면 동의가 끝난다. 쿠키의 실제 값은 전달하지 않는다.
+let guestLoginGeneration=0;
+const guestSettings=guestControl({
+  runtime:localGuest,dialog,
+  account:()=>signedInOf(state) && appReady(state) && !quitting ? guestIdentity({
+    gateway:selectedGatewayUrl||state.gatewayUrl,
+    member:selectedGatewayUrl?accountEmail:state.cliAccount,
+    generation:guestLoginGeneration,
+    binding:state.loggedIn ? currentGatewayBind(state.gatewayUrl).token_sha : null,
+  }) : null,
+});
+function watchGuestLogin() {
+  session.defaultSession.cookies.on("changed",(_event,cookie)=>{
+    if (cookie.name!==ACCOUNT_COOKIE && cookie.name!==GATEWAY_SESSION_COOKIE) return;
+    guestLoginGeneration++;
+    if (localGuest.phase()!=="off") void localGuest.revoke();
+  });
+  void localGuest.recover();
+}
 function renderTray() {
   if (!tray) return;
-  const model = trayMenuModel(state);
+  const model = trayMenuModel({...state,guestPhase:localGuest.phase()});
   tray.setToolTip(`${channelTitle("라이블리")} — ${model[0]?.label ?? ""}`);
   // 서브메뉴(알림 #1842)를 위해 재귀로 그린다 — 항목이 submenu 를 가지면 클릭이 아니라 펼침이다.
   const toTemplate = (m) => (m.type === "separator"
@@ -371,13 +401,8 @@ function renderTray() {
   tray.setContextMenu(Menu.buildFromTemplate([...channelTrayItems(), ...model].map(toTemplate)));
 }
 function onMenu(id) {
-  if (id === "guest-readiness") {
-    return guestReadiness().then(result => dialog.showMessageBox({
-      type:"info", buttons:["확인"], title:"이 컴퓨터의 격리 실행",
-      message:readinessMessage[result],
-      detail:"설치나 설정 변경은 하지 않았습니다. 기존 실행 방식이 유지됩니다.",
-    }));
-  }
+  if (id === "guest-readiness") return guestSettings.open();
+  if (id === "guest-revoke") return localGuest.revoke();
   if (id === "open") return showMain();          // 로그인됐으면 워크스페이스 화면, 아니면 로그인 창
   //  로그인 안 된 사람의 유일한 할 일. showMain 이 로그인 여부를 다시 보고 고른다 — 메뉴는 그려 둔 뒤에 눌리므로(그 사이 앱 주소로 로그인됐을 수 있다)
   //   이 항목이 곧장 로그인 창을 열면 로그인된 사람 앞에 로그인 창이 뜬다.
@@ -3961,6 +3986,7 @@ else {
     tray.on("click", () => showMain());            // Windows·Linux 는 좌클릭이 자연스럽다
     try { startedHidden = startedHiddenFrom({ platform: process.platform, argv: process.argv, loginItem: app.getLoginItemSettings({ args: AUTOLAUNCH_ARGS }) }); } catch { startedHidden = false; }
     await refreshState({ deep: true });
+    watchGuestLogin();
     // 어느 창을 띄울지는 web-shell.startupWindow 하나가 정한다 — **로그인 여부만** 본다(#5965 2026-12-07 «창은 하나»):
     //  · 로그인 안 됐으면 로그인 창 — 로그인 자동시작으로 숨겨 떴어도(안 뜨면 "앱이 안 켜진다" 로 보인다).
     //  · 로그인됐고 사람이 켰으면 워크스페이스 화면. 로그인 때 자동으로 숨겨 떴으면 트레이만.
@@ -3983,6 +4009,12 @@ else {
     //  트레이가 옛 상태를 계속 보여준다. 30초 — 사람이 느끼기엔 실시간이고 `status` 호출은 가볍다.
     const poll = setInterval(() => { if (!running && !computerBusy) void refreshState({ deep: true }); syncFolderWatchers(); }, 30_000);
     if (poll.unref) poll.unref();
+    const guestTick=()=>{ void guestSettings.tick()?.catch(()=>{}); };
+    const guestTimer=setInterval(guestTick,30_000);
+    guestTimer.unref?.();
+    powerMonitor.on("on-battery",guestTick);
+    powerMonitor.on("resume",guestTick);
+    powerMonitor.on("suspend",()=>{ void localGuest.revoke(); });
     syncFolderWatchers();   // 자동으로 가져올 폴더(#6065) — 앱이 켜져 있는 동안 지켜본다
     void startUpdateCheckLoop();
     // Windows: 다른 자리에 옛 설치본이 남아 있나 — 있으면 트레이에 정리 항목이 뜬다(옛 바로가기가 옛 버전을 여는 것의 뿌리).
@@ -3996,7 +4028,22 @@ else {
   });
   // ★ 창을 다 닫아도 종료하지 않는다(트레이 상주). 기본 동작(win/linux 종료)을 반드시 덮어야 한다.
   app.on("window-all-closed", () => { /* noop — 트레이로 산다 */ });
-  app.on("before-quit", () => { quitting = true; if (updateCheckTimer) clearTimeout(updateCheckTimer); aiLoginSlot.abort(); stopFolderWatchers(); });   // 도는 AI 로그인(#6015)은 멈춘다 — 띄운 CLI 와 임시 홈을 남기지 않는다
+  // 재시도 중 중복 종료 요청으로 확인 창을 우회할 수 없다.
+  let guestExitPending=false, guestExitAuthorized=false;
+  app.on("before-quit", (event) => {
+    if (guestExitAuthorized || (!guestExitPending && localGuest.phase()==="off")) return;
+    event.preventDefault();
+    if (guestExitPending) return;
+    guestExitPending=true;
+    quitting=true;
+    void guestQuitAllowed(localGuest,dialog).catch(()=>false).then(allow=>{
+      guestExitPending=false;
+      if (!allow) { quitting=false;return; }
+      guestExitAuthorized=true;
+      app.quit();
+    });
+  });
+  app.on("before-quit", () => { if (guestExitPending) return; quitting = true; if (updateCheckTimer) clearTimeout(updateCheckTimer); aiLoginSlot.abort(); stopFolderWatchers(); });   // 도는 AI 로그인(#6015)은 멈춘다 — 띄운 CLI 와 임시 홈을 남기지 않는다
   app.on("activate", () => showMain());            // macOS dock 클릭 — 로그인됐으면 워크스페이스 화면, 아니면 로그인 창
   process.on("uncaughtException", (e) => {
     try { dialog.showErrorBox("라이블리", String(e?.stack || e)); } catch { /* 다이얼로그도 못 뜨는 상황 */ }

@@ -6,10 +6,12 @@
 //   R4 실행 코어의 사건이 receive 의 답보다 먼저 와도 자리를 찾는다   R5 놓친 사건을 정비가 채운다 — 오래 조용한 실행이 스무 개 넘게 앞에 있어도
 //   R6 이어 쓴 뒤 적기 전에 죽어도 같은 조각이 둘이 되지 않는다   R7 메신저가 오래 멈춰도 끝난 답을 버리지 않는다   R8 다리를 껐다 켜도 답이 온다
 //   R9 우리 쪽 고장(금고에 토큰이 없다)은 간격을 늘려 다시 한다   R10 올린 뒤 적기 전에 죽은 물음 · 본인에게만 보낸 답도 하나   R11 지울 수 없는 자리에서도 좁은 답의 앞부분이 남지 않는다
+//   R13 다른 프로세스가 자리를 쥔 채 꺼져도(배포 교대) 자리가 풀리면 스스로 잇는다 — 정비가 돌지 않아도: 매니지드의 조용한 워크스페이스에는 정비가 5분에 한 번 온다
+//   R14 꺼질 때는 하던 걸음을 마치고 자리를 놓는다 · 끝낼 때를 넘기면 다음 걸음 앞에서 놓는다 · 꺼지는 중에 온 사건도 다음 프로세스가 잇는다
 //   R12 한 번 막혔다 풀린 실행도 다음 사건을 곧바로 보인다
 import { flowTest, J, sleep, until } from "./test-world.mjs";
 
-await flowTest("mt", async ({ chk, slack, rt, engine, port, bridges, owner, T1, W1, U1, BOT, connectRuntime, sweepMessenger, withTenant, dm, waitReq, quiet, done, ask, choice, press }) => {
+await flowTest("mt", async ({ chk, slack, rt, engine, port, bridges, owner, T1, W1, U1, BOT, connectRuntime, sweepMessenger, withTenant, dm, reply, waitReq, quiet, done, ask, choice, press }) => {
   connectRuntime(rt);
   const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, ""), { clearSlackInstallations } = await import(`${D}/messenger/slack/installation.js`), { GATEWAY_OWNER, setMemberSecret, deleteMemberSecret } = await import(`${D}/org/credentials/member-secret-store.js`);
   const inT = (fn) => withTenant(T1, fn), sweep = async () => { await inT(() => sweepMessenger()); await quiet(); }, rowOf = async (id) => (await owner(`SELECT * FROM org_messenger_run WHERE run_id = $1 AND tenant_id = $2`, [id, W1]))[0];
@@ -35,6 +37,31 @@ await flowTest("mt", async ({ chk, slack, rt, engine, port, bridges, owner, T1, 
     chk("R4 사건이 접수 답보다 먼저 와도 부른 글의 스레드에 답한다", J(slack.texts("D0000001", root)) === J(["번개 같은 답"]), slack.texts("D0000001")); }
   { const { root, id } = await ask("놓친 사건"); await rt.emit(T1, id, "completed", done("정비가 찾아온 답"), { silent: true }); await owner(`UPDATE org_messenger_run SET updated_at = now() - interval '5 minutes' WHERE run_id = $1`, [id]);
     await withTenant(T1, () => sweepMessenger()); await until(() => slack.texts("C1", root).includes("정비가 찾아온 답")); await quiet(); chk("R5 전해지지 않은 사건을 정비가 실행 코어에 물어 채운다", J(slack.texts("C1", root)) === J(["정비가 찾아온 답"])); }
+  // ── R13 · R14 배포 교대 ──
+  { const { root, id } = await ask("교대와 겹친 일"); await quiet(); const held = (sec) => owner(`UPDATE org_messenger_run SET lease_until = now() + make_interval(secs => $3), lease_by = 'dead' WHERE run_id = $1 AND tenant_id = $2`, [id, W1, sec]);
+    await held(2); const t0 = Date.now(); await rt.emit(T1, id, "completed", done("교대 뒤에 스스로 보인 답")); await quiet(); const early = slack.texts("C1", root).length;
+    await until(() => slack.texts("C1", root).includes("교대 뒤에 스스로 보인 답"), 6000); await quiet(); const took = Date.now() - t0;
+    chk("R13 꺼진 쪽이 쥔 자리가 풀리면 정비 없이 스스로 보인다", early === 0 && took > 1500 && took < 5000 && J(slack.texts("C1", root)) === J(["교대 뒤에 스스로 보인 답"]), [early, took, slack.texts("C1", root)]); }
+  { const st = await import(`${D}/messenger/store.js`), { id } = await ask("막 풀린 자리"); await quiet(); const left = () => inT(() => st.runHeldFor(id)); const free = await left(); await owner(`UPDATE org_messenger_run SET lease_until = now() + interval '5 seconds', lease_by = 'dead' WHERE run_id = $1 AND tenant_id = $2`, [id, W1]); const held = await left();
+    await owner(`UPDATE org_messenger_run SET lease_until = NULL, lease_by = NULL WHERE run_id = $1 AND tenant_id = $2`, [id, W1]); await rt.emit(T1, id, "completed", done("끝")); await until(async () => (await rowOf(id)).settled_at !== null); await quiet();
+    chk("R13 못 잡은 사이에 풀린 자리는 곧바로 다시 잡아 본다 · 다 보인 실행은 깨우지 않는다", free === 0 && held > 4000 && held <= 5000 && (await left()) === null, [free, held, await left()]); }
+  { const { root, id, n } = await ask("받는 자리도"); await quiet(); await owner(`UPDATE org_messenger_conversation SET lease_until = now() + interval '2 seconds', lease_by = 'dead' WHERE tenant_id = $1 AND conversation_key LIKE $2`, [W1, `%${root}%`]);
+    const t0 = Date.now(); await reply("U0000001", "이것도 봐 줘", root); await sleep(300); const early = rt.of(T1).length; await until(() => rt.of(T1).length > n, 6000); const took = Date.now() - t0;
+    chk("R13 꺼진 쪽이 쥔 대화의 새 말도 정비 없이 이어서 받는다", early === n && rt.of(T1).length === n + 1 && took > 1500 && took < 5000, [early, rt.of(T1).length, n, took]); await rt.emit(T1, id, "completed", done("끝")); await quiet(); }
+  { const { root, id } = await ask("일찍 놓은 자리"); await quiet(); const hold = (sec) => owner(`UPDATE org_messenger_run SET lease_until = now() + make_interval(secs => $3), lease_by = 'old' WHERE run_id = $1 AND tenant_id = $2`, [id, W1, sec]);
+    await hold(80); await rt.emit(T1, id, "completed", done("옛 쪽이 일찍 놓은 뒤의 답")); await quiet(); const early = slack.texts("C1", root).length; await owner(`UPDATE org_messenger_run SET lease_until = NULL, lease_by = NULL WHERE run_id = $1 AND tenant_id = $2`, [id, W1]);
+    const t0 = Date.now(); await until(() => slack.texts("C1", root).length === 1, 9000); await quiet(); chk("R13 꺼지는 쪽이 일찍 놓으면 풀릴 때(80초)까지 기다리지 않는다", early === 0 && Date.now() - t0 < 8000 && J(slack.texts("C1", root)) === J(["옛 쪽이 일찍 놓은 뒤의 답"]), [early, Date.now() - t0, slack.texts("C1", root)]); }
+  { const { root, id } = await ask("꺼지는 순간의 답"); await quiet(); let calling = false; slack.then("chat.postMessage", async () => { calling = true; await sleep(250); });
+    try { await rt.emit(T1, id, "completed", done("꺼지면서 마친 답")); await until(() => calling); await inT(() => engine.stopMessenger(6_000)); const w = await rowOf(id);
+      chk("R14 꺼질 때 하던 일을 마치고 자리를 놓는다", J(slack.texts("C1", root)) === J(["꺼지면서 마친 답"]) && w.lease_until === null && w.settled_at !== null, [slack.texts("C1", root), w.lease_until, w.settled_at]);
+    } finally { engine.resumeMessengerForTest(); } }
+  { const { root, id } = await ask("다 못 마치고 꺼짐"); await quiet(); let calling = false, answer; const answered = new Promise((r) => { answer = r; }); slack.then("chat.startStream", async () => { calling = true; await answered; });
+    try { await rt.emit(T1, id, "text_delta", { offset: 0, text: "꺼지기 전에 보인 앞부분입니다. " }); await until(() => calling); await inT(() => engine.stopMessenger(150)); const mid = await rowOf(id); answer(); await quiet(); const w = await rowOf(id);
+      await rt.emit(T1, id, "completed", done("꺼지기 전에 보인 앞부분입니다. 뒤는 다음 쪽이 보입니다.")); await quiet(); const off = slack.texts("C1", root).join("");
+      chk("R14 부른 결과를 모르는 걸음의 자리는 그대로 두고, 결과를 적은 뒤에 놓는다 · 꺼진 쪽은 새로 그리지 않는다", mid.lease_until !== null && w.lease_until === null && new Date(w.next_at) <= new Date() && !off.includes("다음 쪽"), [mid.lease_until, w.lease_until, w.next_at, off]);
+    } finally { answer(); engine.resumeMessengerForTest(); } await sweep(); await until(() => slack.texts("C1", root).join("").includes("다음 쪽"), 6000); await quiet();
+    chk("R14 꺼지는 중에 온 사건까지 다음 프로세스의 첫 정비가 이어서 마친다 — 겹치지 않게", J(slack.texts("C1", root)) === J(["꺼지기 전에 보인 앞부분입니다. 뒤는 다음 쪽이 보입니다."]), slack.texts("C1", root)); }
+
   // ── R6 이어 쓴 뒤 적기 전에 죽음 ──
   { const { root, id } = await ask("이어 쓰다 죽음"), whole = "첫 문장을 보였습니다. 둘째 문장도 보였습니다. 셋째로 끝냅니다.";
     await rt.emit(T1, id, "text_delta", { offset: 0, text: "첫 문장을 보였습니다. " }); await until(() => slack.visible("C1", root).length === 1); await sleep(1300); await quiet();
