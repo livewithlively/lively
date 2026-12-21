@@ -60,7 +60,12 @@ const { registerWebUi } = await import(`${D}/web.js`);
 const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
 const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
 const { setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
-const { planAgentRun, markFeedbackDelivered } = await import(`${D}/v6/record/agent-run.js`);
+const { markFeedbackDelivered } = await import(`${D}/v6/record/agent-run.js`), { workBrief } = await import(`${D}/v6/record/work-brief.js`), { resolvePolicy } = await import(`${D}/v6/record/policy.js`), { currentWorkspaceId } = await import(`${D}/agent-runtime/ports.js`);
+let runSeq = 0;
+/** 그 에이전트가 이 부탁을 받나 — 받으면 정책, 아니면 까닭. */
+const policyOf = (agentKey, requester, o = {}) => resolvePolicy({ workspaceId: currentWorkspaceId(), conversationId: null, runId: `pgt-${++runSeq}`, requester, agentKey, audience: { scope: "group", placeKey: `lively:work:${agentKey}`, memberId: null, hasExternal: false }, mode: "autonomous", ...o });
+const personOf = (id) => ({ system: "lively", externalId: id, kind: "person", memberId: id, standing: "member", assurance: "matched" });
+const byApp = (appId, id) => ({ actor: personOf(id), trigger: "app_call", createdBy: null, appId });
 const { deniedToolsOfJob } = await import(`${D}/v6/record/denied-tools.js`);
 const { runAgentRoutine } = await import(`${D}/scheduler/actions/agent-routine.js`);
 const { seedBuiltinApps } = await import(`${D}/apps/seed.js`);
@@ -103,26 +108,22 @@ try {
   await record.call("agent_define", web, { key: "ar-paused", name: "멈춤", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
   await record.call("agent_define", web, { key: "ar-paused", stage: "paused", reason: "멈춤", apply: true });
 
-  // ── P1 · P2 · P3 실행 짓기 ──
-  const p1 = [];
-  p1.push(await attempt(() => planAgentRun("ar-nope", { trigger: "now" })));
-  p1.push(await attempt(() => planAgentRun("ar-paused", { trigger: "now" })));
-  p1.push(await attempt(() => planAgentRun("ar-m1", { appId: "ar-other-app", trigger: "app" })));
-  p1.push(await attempt(() => planAgentRun("ar-solo", { routine: "weekly", trigger: "now" })));
-  chk("P1 없는 에이전트 404 · 멈춤 409 · 부를 수 있는 앱이 아닌 앱 403 not_requester_app · 없는 리듬 404",
-    p1[0].status === 404 && p1[1].status === 409 && p1[2].status === 403 && p1[2].code === "not_requester_app" && p1[3].status === 404 && /daily/.test(p1[3].msg), p1);
-  const solo = await planAgentRun("ar-solo", { trigger: "now" });
-  const soloWrongApp = await attempt(() => planAgentRun("ar-solo", { appId: "ar-app", trigger: "app" }));
-  chk("P2 앱을 정하지 않은 에이전트는 기본 「에이전트」 앱으로 돈다 · 다른 앱의 토큰은 받지 않는다", solo.appId === "agent-record" && soloWrongApp.status === 403, { solo: solo.appId, soloWrongApp });
+  // ── P1 · P2 · P3 할 일 짓기 · 누가 부를 수 있나 ──
+  const briefOf = (agentKey, routine = null, trigger = "manual") => workBrief({ agentKey, routine, trigger, wokenBy: trigger === "manual" ? SPONSOR : null });
+  const p1 = [await briefOf("ar-nope"), await briefOf("ar-paused"), await policyOf("ar-m1", byApp("ar-other-app", SPONSOR), { mode: "shared" }), await briefOf("ar-solo", "weekly")];
+  chk("P1 없는 에이전트 · 멈춘 에이전트 · 부를 수 있는 앱이 아닌 앱 · 없는 리듬은 까닭과 함께 거절한다", p1.every((x) => x.ok === false) && p1[0].code === "policy_denied" && /멈춰/.test(p1[1].message) && p1[2].code === "not_allowed" && /부를 수 있는 앱이 아닙니다/.test(p1[2].message) && p1[3].code === "bad_input" && /daily/.test(p1[3].message), p1);
+  const soloHere = await policyOf("ar-solo", byApp("agent-record", SPONSOR), { mode: "shared" }), soloOther = await policyOf("ar-solo", byApp("ar-app", SPONSOR), { mode: "shared" });
+  chk("P2 앱을 정하지 않은 에이전트는 기본 「에이전트」 앱만 부른다 · 다른 앱은 받지 않는다", soloHere.ok === true && soloOther.ok === false && soloOther.code === "not_allowed", { soloHere: soloHere.ok, soloOther });
   const f1 = await record.call("feedback_add", { surface: "web", member: SPONSOR }, { agent: "ar-solo", body_md: "보고를 짧게" });
   const f2 = await record.call("feedback_add", { surface: "web", member: OTHER }, { agent: "ar-solo", body_md: "숫자에 단위를" });
   const fOld = await record.call("feedback_add", { surface: "web", member: OTHER }, { agent: "ar-solo", body_md: "이미 전한 말" });
   await markFeedbackDelivered([fOld.feedback_id], 1);
-  const withRoutine = await planAgentRun("ar-solo", { routine: "daily", trigger: "schedule" });
-  chk("P3 아직 전하지 않은 피드백만 들어온 차례로 · 리듬의 할 일 · 이름표 · 일하는 방식",
-    JSON.stringify(withRoutine.feedbackIds) === JSON.stringify([f1.feedback_id, f2.feedback_id]) && withRoutine.instructions.includes("어제 전환을 잰다")
-      && withRoutine.instructions.includes("숫자를 먼저 말한다") && withRoutine.instructions.indexOf("보고를 짧게") < withRoutine.instructions.indexOf("숫자에 단위를")
-      && !withRoutine.instructions.includes("이미 전한 말") && withRoutine.label === "혼자 · 아침 확인" && withRoutine.hasInstructions === true, { ids: withRoutine.feedbackIds, label: withRoutine.label });
+  const withRoutine = (await briefOf("ar-solo", "daily", "schedule")).brief, how = await policyOf("ar-solo", { actor: { system: "lively", externalId: "agent:ar-solo", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: SPONSOR, appId: null });
+  chk("P3 아직 전하지 않은 피드백만 들어온 차례로 · 리듬의 할 일 · 이름 · 일하는 방식",
+    JSON.stringify(withRoutine.feedbackIds) === JSON.stringify([f1.feedback_id, f2.feedback_id]) && withRoutine.text.includes("어제 전환을 잰다") && withRoutine.text.indexOf("보고를 짧게") < withRoutine.text.indexOf("숫자에 단위를")
+      && !withRoutine.text.includes("이미 전한 말") && withRoutine.title === "아침 확인" && how.ok && how.policy.instructions.includes("숫자를 먼저 말한다"), { withRoutine, how: how.ok ? how.policy.instructions.slice(0, 400) : how });
+  const byWords = await workBrief({ agentKey: "ar-solo", routine: null, trigger: "manual", wokenBy: SPONSOR, asked: true }), justWake = await briefOf("ar-solo");
+  chk("P3b 말로 맡긴 일이면 그 말이 할 일이다 — 밀린 것을 보라고 하지 않는다 · 말 없이 깨우면 밀린 것부터 · 업무를 골랐으면 그 업무", byWords.brief.title === "요청" && !/밀린 것/.test(byWords.brief.text) && justWake.brief.title === "지금 깨움" && /밀린 것/.test(justWake.brief.text) && (await workBrief({ agentKey: "ar-solo", routine: "daily", trigger: "manual", wokenBy: SPONSOR, asked: true })).brief.title === "아침 확인", { byWords, justWake });
 
   // ── 진짜 Express · 진짜 토큰 검증기 ──
   const app = express(); app.use(express.json());
@@ -217,7 +218,7 @@ try {
   await finish((await runRows()).at(-1).id);
   await setAgentRecordEnabled(false, "pgt", "pgt");
   const off = await runAgentRoutine({ agent_key: "ar-solo", routine: "daily" }, job("agent:ar-solo:daily"));
-  const offPlan = await attempt(() => planAgentRun("ar-solo", { trigger: "now" }));
+  const offPlan = await briefOf("ar-solo");
   const offWake = await wake("ar-solo", loginS);
   const offDenied = await deniedToolsOfJob({ app_id: "ar-app", record_agent: "ar-m1" });
   await setAgentRecordEnabled(true, "pgt", "pgt");
@@ -226,7 +227,7 @@ try {
   chk("C2 정상 리듬은 그 에이전트 자신의 일로 돈다(실행 행 · 리듬 key · 출처 schedule) — 정기 작업에는 실행 번호가 남는다",
     ok2.status === "ok" && ok2.summary.run === `conversation:r${after.at(-1).id}` && after.length === before + 1 && after.at(-1).requester.actor.externalId === "agent:ar-solo" && after.at(-1).requester.trigger === "schedule" && after.at(-1).work.routine === "daily", { ok2, last: after.at(-1) });
   chk("P1 · N1 스위치가 꺼진 워크스페이스는 실행 짓기 404 not_enabled · 지금 깨우기 404 · 금지 도구 빈 목록",
-    offPlan.status === 404 && offPlan.code === "not_enabled" && offWake.status === 404 && offWake.json?.code === "not_enabled" && offDenied.length === 0, { offPlan, offWake: offWake.status, offDenied });
+    offPlan.ok === false && offPlan.code === "off" && offWake.status === 404 && offWake.json?.code === "not_enabled" && offDenied.length === 0, { offPlan, offWake: offWake.status, offDenied });
 
   // ── C3 일반 크론 도구는 agent_routine 을 만들지 못한다 ──
   const c3 = await call("POST", "/api/ui/cron", loginO, { id: "sneaky", action: "agent_routine", params: { agent_key: "ar-solo", routine: "daily" }, cron_expr: "0 9 * * *" });
@@ -296,12 +297,12 @@ try {
   const k2 = {
     brief: await attempt(() => record.call("agent_brief", { surface: "mcp", member: SPONSOR, agent: "ar-solo", agent_job_id: 1 }, {})),
     overview: await attempt(() => record.call("agent_overview", { surface: "web", member: SPONSOR }, { agent: "ar-solo" })),
-    plan: await attempt(() => planAgentRun("ar-solo", { trigger: "now" })),
+    plan: await attempt(() => briefOf("ar-solo")),
   };
   await itemsPool.query(`ALTER TABLE agent_feedback_gone RENAME TO agent_feedback`);
   chk("K2 피드백 표가 아직 없어도 깨어날 때 받는 글 · 한눈에 보기 · 실행 짓기가 선다(피드백은 빈 목록)",
     !k2.brief.threw && Array.isArray(k2.brief.out.feedback) && k2.brief.out.feedback.length === 0 && !k2.overview.threw && k2.overview.out.feedback.length === 0
-      && !k2.plan.threw && k2.plan.out.feedbackIds.length === 0, k2);
+      && !k2.plan.threw && k2.plan.out.ok === true && k2.plan.out.brief.feedbackIds.length === 0, k2);
   const { CRON_ACTION_ALLOWLIST } = await import(`${D}/org/schema/sessions-infra.js`);
   await itemsPool.query(`ALTER TABLE org_cron DROP CONSTRAINT org_cron_action_chk`);
   await itemsPool.query(`ALTER TABLE org_cron ADD CONSTRAINT org_cron_action_chk CHECK (action IN (${CRON_ACTION_ALLOWLIST.filter((x) => x !== "agent_routine").map((x) => `'${x}'`).join(",")})) NOT VALID`);

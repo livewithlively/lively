@@ -61,7 +61,10 @@ const { setBuiltinAppsRootForTest } = await import(`${D}/apps/builtin-root.js`);
 const { sessionAgentCapabilities } = await import(`${D}/capabilities/session-agent.js`);
 const { recordCtxOf } = await import(`${D}/capabilities/record-identity.js`);
 const { knowledgeSave } = await import(`${D}/capabilities/knowledge/authoring.js`);
-const { planAgentRun } = await import(`${D}/v6/record/agent-run.js`);
+const { resolvePolicy } = await import(`${D}/v6/record/policy.js`), { currentWorkspaceId } = await import(`${D}/agent-runtime/ports.js`);
+let runSeq = 0;
+/** 그 에이전트가 정해 둔 업무로 돌 때의 지시. */
+const workInstructions = async (key) => { const r = await resolvePolicy({ workspaceId: currentWorkspaceId(), conversationId: null, runId: `pgt-${++runSeq}`, requester: { actor: { system: "lively", externalId: `agent:${key}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null }, agentKey: key, audience: { scope: "group", placeKey: `lively:work:${key}`, memberId: null, hasExternal: false }, mode: "autonomous" }); if (!r.ok) throw new Error(`${r.code} ${r.message}`); return { instructions: r.policy.instructions }; };
 const { harnessAssetsCapabilities } = await import(`${D}/capabilities/delivery/harness-assets.js`);
 const { hooksCapabilities } = await import(`${D}/capabilities/delivery/hooks.js`);
 const { listEnabledAssets } = await import(`${D}/org/store/harness-assets.js`);
@@ -204,7 +207,7 @@ try {
     live.length === 1 && live[0].agent_key === "sa-other" && now.agent?.key === "sa-other" && after.default === true && after.agent === null, { live, now: now.agent, after });
 
   // ── A7 자율 실행 지시 ──
-  const plan = await planAgentRun("sa-main", { trigger: "now" });
+  const plan = await workInstructions("sa-main");
   chk("A7 자율 실행 지시에 그 에이전트의 기억(에이전트가 볼 수 있는 것) · 스킬",
     /내 기억/.test(plan.instructions) && /고객 이탈 메모/.test(plan.instructions) && !/비밀 메모/.test(plan.instructions) && /지난주 이탈 수/.test(plan.instructions),
     plan.instructions.slice(-500));
@@ -322,7 +325,7 @@ try {
   // 9 — 긴 스킬 · 실행 지시 상한
   const ctx9 = (await cap("session_agent").handler({}, human(MATE), { session: SID })).context_md ?? "";
   const full9 = await cap("session_agent").handler({ skill: "sa-long" }, human(MATE), { session: SID });
-  const plan9 = await planAgentRun("sa-main", { trigger: "now" });
+  const plan9 = await workInstructions("sa-main");
   chk("R1-9 긴 스킬은 잘렸다고 밝히고 전문은 session_agent {skill} 로 · 자율 실행 지시는 상한(20,000자) 안",
     /여기서 잘림|싣지 못했다/.test(ctx9) && full9.skill?.body?.length === 25000 && plan9.instructions.length <= 20000,
     { trunc: /여기서 잘림|싣지 못했다/.test(ctx9), full: full9.skill?.body?.length, plan: plan9.instructions.length });

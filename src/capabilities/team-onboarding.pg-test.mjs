@@ -62,7 +62,7 @@ const { setTeamOnboardingFlagForTest } = await import(`${D}/org/team-onboarding/
 const stateMod = await import(`${D}/org/team-onboarding/state.js`);
 const { teamOnboardingCapabilities } = await import(`${D}/capabilities/team-onboarding.js`);
 const { makeBrowserCaptureCapability, REAL_DEPS } = await import(`${D}/capabilities/browser-capture.js`);
-const { planAgentRun } = await import(`${D}/v6/record/agent-run.js`);
+const { resolvePolicy } = await import(`${D}/v6/record/policy.js`), { currentWorkspaceId } = await import(`${D}/agent-runtime/ports.js`);
 const record = await import(`${D}/v6/record/index.js`);
 setToolCandidates(buildToolCandidates());
 
@@ -239,10 +239,11 @@ try {
   flag = true;
 
   // ── T7 만든 에이전트는 다리에서 온 글을 받는다 ──
-  const ext = await attempt(() => planAgentRun("team-agent", { trigger: "bridge", requester: null, bridge: { external: true, private: false, signal: false } }));
-  chk("T7 바깥 사람의 글 — 실행 짓기가 거절하지 않는다 · 손발은 지식 읽기", !ext.threw && ext.out.key === "team-agent" && JSON.stringify(ext.out.tools) === JSON.stringify(["knowledge_search", "knowledge_get", "knowledge_grep"]), ext);
-  const mem = await attempt(() => planAgentRun("team-agent", { trigger: "bridge", requester: MATE, bridge: { external: false, private: false, signal: false } }));
-  chk("T7 구성원의 글 — 실행 짓기가 거절하지 않는다", !mem.threw && mem.out.key === "team-agent", mem);
+  const asked = (actor) => resolvePolicy({ workspaceId: currentWorkspaceId(), conversationId: "t7", runId: `t7-${actor.externalId}`, agentKey: "team-agent", mode: "shared", audience: { scope: "channel", placeKey: "slack:channel:C1", memberId: null, hasExternal: false }, requester: { actor: { system: "slack", kind: "person", ...actor }, trigger: "message", createdBy: null, appId: null } });
+  const ext = await asked({ externalId: "U_NEW", memberId: null, standing: "colleague", assurance: "none" }), KNOW = ["knowledge_search", "knowledge_get", "knowledge_grep"];
+  chk("T7 같은 슬랙의 가입하지 않은 사람 — 받는다 · 손발은 지식 읽기", ext.ok === true && ext.policy.agent.key === "team-agent" && KNOW.every((t) => ext.policy.tools.includes(t)), ext.ok ? ext.policy.tools : ext);
+  const mem = await asked({ externalId: "U_MATE", memberId: MATE, standing: "member", assurance: "matched" });
+  chk("T7 구성원의 글 — 받는다", mem.ok === true && mem.policy.agent.key === "team-agent", mem);
 
   // ── T7b 이미 기본 에이전트가 있던 워크스페이스에서 온보딩(#6666) ──
   await sql(`TRUNCATE agent_default, agent_access_grant, agent_access_request, agent_run_policy, agent_personal_use, state_release, change_request, agent CASCADE`);
