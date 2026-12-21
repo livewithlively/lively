@@ -3836,6 +3836,13 @@ async function PAGE_MAIN() {
     srv = base();
     return r;
   });
+  //  장면이 다 돌았다 — 남은 타이머를 전부 걷는다. 크롬은 가상 시간 예산(virtualTimeBudget — 75분)을 다 흘려보낸 뒤에야 결과를 내는데,
+  //   마지막 장면의 화면이 살아 있으면 그 폴링(차례 · 도우미 말 · 로그인 상태)이 남은 예산 내내 돈다. 장면 수와 무관하게 파일마다 그 값을 치러,
+  //   몫을 아무리 나눠도 CI 에서 파일당 40초대였다(2026-12-21 실측: 장면 3개짜리 decline-edge 몫 48초 · team 몫 45초).
+  try { if (cur) cur.destroy(); } catch (_) { /* 마지막 판 */ }
+  const lastTimer = window.setTimeout(() => {}, 0);
+  for (let i = 1; i <= lastTimer; i++) { window.clearTimeout(i); window.clearInterval(i); }
+  window.setTimeout = () => 0; window.setInterval = () => 0; window.requestAnimationFrame = () => 0;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
