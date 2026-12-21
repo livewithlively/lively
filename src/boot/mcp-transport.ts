@@ -14,7 +14,7 @@ import { sessionedEnabled, newSessionId, getSession, putSession, dropSession } f
 import { logger } from "../log.js";
 import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
 import { forbiddenToolsFor } from "../org/store/harness-rules.js";
-import { ACCESS_TOOL } from "../v6/record/access-spec.js";
+import { RUN_ONLY_TOOLS } from "../agent-runtime/contract.js";
 import { distillAlwaysLoad, distillToolCeiling, mergeCeilings } from "../org/distill/distill-tools.js";   // #6114 증류 판은 증류 도구만(#6110 후속 — 상시 로드)
 
 // 모든 MCP 요청은 bearer 인증 필수 → req.auth 가 핸들러의 extra.authInfo 로 전달됨.
@@ -29,8 +29,8 @@ async function buildRegisteredServer(req: express.Request): Promise<McpServer> {
   //  #6666 이 사람 · 이 에이전트에게 금지로 배정된 도구도 목록에서 뺀다. 못 읽으면 목록에는 남지만 부르면 막힌다(apps/principal requireMcpTool 이 그때 다시 읽는다) —
   //   이 함수가 던지면 요청 하나의 실패가 프로세스를 내린다.
   overrides = withToolsOff(overrides, new Set(await forbiddenToolsFor((req as unknown as { auth?: { extra?: LivelyUser } }).auth?.extra).catch(() => [] as string[])));
-  //  #6666 권한을 청하는 도구는 도는 에이전트(실행 토큰)에게만 뜻이 있다 — 사람의 세션 도구 목록에 싣지 않는다.
-  if (!(req as unknown as { auth?: { extra?: LivelyUser } }).auth?.extra?.run) overrides = withToolsOff(overrides, new Set([ACCESS_TOOL]));
+  //  #6667 도는 에이전트(실행 토큰)에게만 뜻이 있는 도구는 사람의 세션 도구 목록에 싣지 않는다. 경계는 핸들러다(실행 토큰이 아니면 거절).
+  if (!(req as unknown as { auth?: { extra?: LivelyUser } }).auth?.extra?.run) overrides = withToolsOff(overrides, new Set(RUN_ONLY_TOOLS));
   let alwaysLoad: Map<string, boolean> | undefined;
   try { alwaysLoad = await listBuiltinAlwaysLoad(); } catch { alwaysLoad = undefined; }
   const harness = agentFromHeaders(req.headers); // 하네스 신원(x-lively-harness>UA) — _meta 하네스별(#187)

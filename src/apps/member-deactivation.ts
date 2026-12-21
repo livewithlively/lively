@@ -35,6 +35,8 @@ export interface ReclaimDeps {
    *  다시 만들어질 때 두 동의가 되살아난다. 지운 줄이 있으면 true. 없으면 건너뛴다.
    */
   dropServiceSeat?(memberId: string): Promise<boolean>;
+  /** #6667 — 그 사람의 개인 계정을 지정한 에이전트들에서 사용 허락을 지운다(같은 까닭 — 다시 활성화될 때 되살아나지 않게). 지운 수. 없으면 건너뛴다. */
+  dropAgentConsents?(memberId: string): Promise<number>;
 }
 
 export interface ReclaimResult { grants: number; workers: number; sessions: string[]; failed: string[]; apps_transferred?: string[]; service_seat_dropped?: true }
@@ -49,6 +51,10 @@ export async function reclaimMemberAppFootprint(memberId: string, deps: ReclaimD
   if (deps.dropServiceSeat) {
     try { seatDropped = await deps.dropServiceSeat(memberId); }
     catch (err) { logger.warn({ err, member: memberId }, "member deactivation: service seat drop failed"); }
+  }
+  if (deps.dropAgentConsents) {
+    try { await deps.dropAgentConsents(memberId); }
+    catch (err) { logger.warn({ err, member: memberId }, "member deactivation: agent account consent drop failed"); }
   }
   //  #4667 — 책임자 이관은 회수와 따로 실패한다(로그만) — 세션 회수가 이관 실패에 막히지 않게.
   let appsTransferred: string[] | undefined;
@@ -102,6 +108,7 @@ export function defaultReclaimDeps(): ReclaimDeps {
     transferApps: transferOwnedAppsToAdmins,
     notifyAdmins: notifyAdminsOfTransfer,
     dropServiceSeat: async (memberId) => (await import("../ai-runs/live.js")).dropServiceSeatOf(memberId),
+    dropAgentConsents: async (memberId) => (await (await import("../agent-runtime/live.js")).agentAccounts()).dropOwner(memberId, "system"),
   };
 }
 

@@ -86,6 +86,12 @@ export interface RunnerJob {
   cwd: string;
   timeoutMs: number;
   tickMs: number;
+  /**
+   * #6667 도는 중에 말을 더 받는 작업(대화 실행) — 판이 하네스의 입력을 열어 두고(`--input-format stream-json`), 박동의 답에 실린 말을 넣는다. 하네스가 그 말을 읽으면
+   *  다음 박동에 번호를 돌려준다. 한 턴이 끝났는데 더 읽을 말이 없으면 입력을 닫아 끝낸다. 없으면 종전 작업(지시 하나로 끝까지)이다.
+   *  실측(2026-12-21, claude 2.1.353): 도구를 부르는 사이 넣은 말은 그 턴 안에서 읽고, 답을 쓰는 사이 넣은 말은 다음 턴이 된다. 읽을 때 같은 uuid 로 되비춘다(isReplay).
+   */
+  live?: boolean;
   tailMax: number;
   resultMax: number;
   stderrMax: number;
@@ -279,7 +285,8 @@ const onLine = (line) => {
   events++;
   let ev; try { ev = JSON.parse(line); } catch (e) { pushTail(line); return; }
   if (ev && ev.type === "system" && ev.subtype === "init") { if (typeof ev.session_id === "string") conv = ev.session_id; if (typeof ev.model === "string") model = ev.model; }
-  if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; }
+  if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; if (LIVE) onTurnEnd(ev); }
+  if (LIVE && ev && ev.type === "user" && ev.isReplay === true && said.has(ev.uuid)) { readIds.push(said.get(ev.uuid)); said.delete(ev.uuid); }
   if (ev && ev.type === "assistant" && ev.message && Array.isArray(ev.message.content)) {
     for (const c of ev.message.content) {
       if (c && c.type === "text" && c.text) pushTail(c.text);
@@ -291,8 +298,34 @@ const onLine = (line) => {
   }
 };
 let child;
+// #6667 도는 중에 말을 더 받는 작업 — 넣은 말은 하네스가 되비출 때(isReplay) 읽은 것이다. 넣었지만 못 읽고 끝나면 번호를 돌려주지 않는다(게이트웨이가 다음 구간에 싣는다).
+const LIVE = J.live === true;
+const said = new Map(), answers = [];
+let readIds = [], closing = false;
+const say = (text, id) => {
+  const u = require("crypto").randomUUID();
+  if (id != null) said.set(u, id);
+  child.stdin.write(JSON.stringify({ type: "user", uuid: u, message: { role: "user", content: String(text) } }) + "\n");
+};
+const endInput = () => { if (!closing) { closing = true; try { child.stdin.end(); } catch (e) {} } };
+const beat = async (tries) => {
+  const read = readIds.slice();
+  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}), tries);
+  if (r && !r.status) readIds = readIds.filter((x) => !read.includes(x));
+  if (r && (r.cancel === true || r.gone === true)) kill("canceled");
+  else if (LIVE && !closing && r && Array.isArray(r.inputs)) for (const x of r.inputs) say(x.text, x.id);
+  return r;
+};
+// 한 턴이 끝났다 — 넣은 말이 남았으면 하네스가 곧 그 턴을 돈다. 없으면 곧바로 한 번 더 묻고, 더 넣을 말이 없으면 입력을 닫는다.
+const onTurnEnd = async (ev) => {
+  if (ev.is_error === true) return endInput();
+  if (typeof ev.result === "string" && ev.result.trim()) answers.push(ev.result.trim());
+  if (said.size) return;
+  await beat(2);
+  if (!said.size) endInput();
+};
 try {
-  child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio: [fs.openSync(promptPath, "r"), "pipe", "pipe"] });
+  child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio: [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"] });
 } catch (e) {
   errTail = "spawn: " + (e && e.message);
 }
@@ -306,7 +339,7 @@ const finish = async (code, signal) => {
   clearTimeout(deadline);
   if (buf.trim()) { onLine(buf); buf = ""; }
   const r = last ? {
-    text: typeof last.result === "string" ? last.result.slice(0, J.resultMax) : null,
+    text: LIVE && last.is_error !== true && answers.length ? answers.join("\n\n").slice(0, J.resultMax) : typeof last.result === "string" ? last.result.slice(0, J.resultMax) : null,
     is_error: last.is_error === true, subtype: typeof last.subtype === "string" ? last.subtype : null,
     num_turns: typeof last.num_turns === "number" ? last.num_turns : null,
     duration_ms: typeof last.duration_ms === "number" ? last.duration_ms : null,
@@ -314,18 +347,16 @@ const finish = async (code, signal) => {
     usage: last.usage && typeof last.usage === "object" ? last.usage : null,
   } : null;
   await saveTranscript();
-  await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps }, 24);
+  await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps, ...(LIVE ? { read: readIds } : {}) }, 24);
   clearInterval(ticker);
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
   process.exit(0);
 };
 const deadline = setTimeout(() => kill("timeout"), J.timeoutMs);
-const ticker = setInterval(async () => {
-  const r = await call("tick", { events, tail: tail.join("\n"), conversation_id: conv, model, steps }, 1);
-  if (r && (r.cancel === true || r.gone === true)) kill("canceled");
-}, J.tickMs);
+const ticker = setInterval(() => { beat(1); }, J.tickMs);
 if (!child) { finish(127, null); }
 else {
+  if (LIVE) { child.stdin.on("error", () => {}); say(J.prompt); }
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); onLine(line); } });
   child.stderr.setEncoding("utf8");
@@ -378,7 +409,7 @@ export const isEffort = (v: unknown): v is Effort => typeof v === "string" && (E
  *    같은 에이전트를 깊이만 바꿔 재 보는 앱(정책 질의응답의 high · xhigh · max 비교)이 이 인자로 잰다 — 빠지면 모든 판이 기본 깊이로 돌아 비교가 거짓이 된다.
  *    단발(bare)도 싣는다 — 구독 단발도 작업 컨테이너의 하네스로 돈다. 값은 EFFORT_LEVELS 중 하나만(모델 이름과 같은 까닭 — 접수가 이미 거르지만 여기서 한 번 더).
  */
-export function claudeJobArgv(o: { model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean }): string[] {
+export function claudeJobArgv(o: { model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean }): string[] {
   if (o.model && !MODEL_RE.test(o.model)) throw new Error(`모델 이름 형식 밖: ${JSON.stringify(o.model)}`);
   if (o.effort && !isEffort(o.effort)) throw new Error(`effort 값 형식 밖: ${JSON.stringify(o.effort)} — ${EFFORT_LEVELS.join(" · ")} 중 하나`);
   return [
@@ -394,5 +425,7 @@ export function claudeJobArgv(o: { model?: string | null; effort?: string | null
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.resume ? ["--resume", o.resume, "--fork-session"] : []),
+    //  #6667 도는 중에 말을 더 받는 작업(RunnerJob.live) — 입력을 줄마다 읽고, 읽은 말을 되비춘다.
+    ...(o.live ? ["--input-format", "stream-json", "--replay-user-messages"] : []),
   ];
 }

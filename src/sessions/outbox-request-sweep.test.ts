@@ -260,8 +260,11 @@ t("[G1] 표에 열 정비가 있고 첫 목격에 전부 발사한다", () => {
   //   지우는 것은 가져오기 연결이 넘겨받은, 손대지 않은 수집기 행뿐이다(org/collector-shells.test S1~S17) — 하네스 · 컨테이너는 건드리지 않는다.
   //  #6666 — 기본 에이전트 세우기(default-agent)가 테넌트 정비로 하나 늘었다. 켜 둔 워크스페이스에 관리자가 나중에 생기거나 이 기능 전에 켠 곳을 줍는 길이다.
   //   있으면 조회 한 번으로 끝나고(멱등), 만드는 것은 에이전트 한 행과 그 변경안뿐이다(v6/record/default-agent.pg-test) — 하네스 · 컨테이너는 건드리지 않는다.
-  assert.equal(perTenant.length, 33, "테넌트 정비 서른셋(기본 에이전트 세우기 #6666 + 쓰지 않는 수집기 빈 칸 정리 #6533 + 연결 도우미 닫기 #5999 + 휴대폰 푸시 사람 알림 #6197 + 옛 방식 구성원 자동 이관 #5799 + 슬랙 다리 #1782 + 초안 풀기 #5522 + 옮기기 배치 정리 #5458 + background-sweeps 일곱 + 아웃박스 + 빌트인앱 시딩 + 표식 되채우기 + 묶음 보정 + 로그인 판 정리 + 대화 색인 + 세션 요약 카드 + 하네스 종료 규칙 + 원격 PC 하네스 종료 규칙 + 작업 컨테이너 감시 + 앱 폴더 주기 재조정 + 앱 AI 실행 정비 + 작업 기록 보존 정리 + 앱 백그라운드 작업 감시 + 그 기록 보존 + 앱 서버 동기 부르기 기록 + 지식 낱말 색인)");
-  assert.equal(SWEEP_JOBS.length, 34, "전역 하나(task-dispatch)가 더 있다");
+  //  #6667 — 대화 실행 정비(agent-run-sweep)와 그 기록 정리(agent-run-prune)가 테넌트 정비로 둘 늘었다. 대화 · 실행 · 사건이 그 워크스페이스 것이라(RLS) 그 컨텍스트
+  //   안에서만 이어 갈 수 있고, 게이트웨이가 다시 뜬 뒤 줄 선 실행을 띄우고 못 보낸 답을 보내는 길이 요청에 얹는 것뿐이다. DB 행 · 작업 멈추기 요청 · 메신저 보내기만 한다
+  //   (컨테이너는 작업 컨테이너 감시가 걷는다). 기록 정리는 30일 지난 사건 · 받은 이벤트 열쇠만 지운다(대화 · 답은 남긴다).
+  assert.equal(perTenant.length, 35, "테넌트 정비 서른다섯(기본 에이전트 세우기 #6666 + 대화 실행 정비 · 기록 정리 #6667 + 쓰지 않는 수집기 빈 칸 정리 #6533 + 연결 도우미 닫기 #5999 + 휴대폰 푸시 사람 알림 #6197 + 옛 방식 구성원 자동 이관 #5799 + 슬랙 다리 #1782 + 초안 풀기 #5522 + 옮기기 배치 정리 #5458 + background-sweeps 일곱 + 아웃박스 + 빌트인앱 시딩 + 표식 되채우기 + 묶음 보정 + 로그인 판 정리 + 대화 색인 + 세션 요약 카드 + 하네스 종료 규칙 + 원격 PC 하네스 종료 규칙 + 작업 컨테이너 감시 + 앱 폴더 주기 재조정 + 앱 AI 실행 정비 + 작업 기록 보존 정리 + 앱 백그라운드 작업 감시 + 그 기록 보존 + 앱 서버 동기 부르기 기록 + 지식 낱말 색인)");
+  assert.equal(SWEEP_JOBS.length, 36, "전역 하나(task-dispatch)가 더 있다");
   asManaged(() => { run(); });
   //  ⚠ 전역 정비의 키는 `<정비>:*` 다 — 전부 `키:테넌트` 로 가정하면 안 된다.
   assert.deepEqual(sweptKeys().sort(),
@@ -292,6 +295,8 @@ t("[G2] 각 정비의 주기가 원래 하우스키핑과 같은 값이다 — �
     "agent-job-sweep": STOP_RULE_SWEEP_MS,           // #4490 — 새 정비. 판 무응답 상한(90초)보다 짧아야 끊긴 작업이 제때 끝난다
     "app-folders": SWEEP_MIN_INTERVAL_MS,            // #4786 — 새 정비. 사건 경로가 놓친 앱 폴더 맞추기를 아웃박스 회수와 같은 5분마다 다시 본다
     "ai-run-sweep": STOP_RULE_SWEEP_MS,              // #4488 — 새 정비. 작업 감시와 같은 박자로 그 뒤를 따라간다(작업이 끝난 뒤 실행 행을 맞춘다)
+    "agent-run-sweep": STOP_RULE_SWEEP_MS,           // #6667 — 새 정비. 작업 감시와 같은 박자로 그 뒤를 따라간다(감시가 끝낸 작업을 대화 실행에 맞추고, 못 보낸 답을 다시 보낸다)
+    "agent-run-prune": SIX_HOURS_MS,                 // #6667 — 새 정비. 일 단위 보존(30일)이라 작업 기록 보존 정리와 같은 6시간
     "job-record-prune": SIX_HOURS_MS,                // #4828 — 새 정비. 일 단위 보존이라 세션 기록 정리(session-log-reap)와 같은 6시간
     "app-job-sweep": STOP_RULE_SWEEP_MS,             // #4486 — 새 정비. 박동 없음 상한(90초)보다 짧아야 끊긴 작업이 제때 끝나고, 기다린 작업이 30초 안에 불린다
     "app-job-prune": SIX_HOURS_MS,                   // #4486 — 새 정비. 일 단위 보존(30일)이라 작업 기록 보존 정리(job-record-prune)와 같은 6시간
@@ -466,7 +471,7 @@ t("[I5] 테넌트가 둘이면 **각각** 시드된다 — 전역 디바운스�
 //  이 표는 셀프호스트 · registry 에서 무동작이다(maybeSweep) — 박스 위 작업(LIVELY_AGENT_JOBS=host)의 감시 · 보존 · 앱 AI 실행 정비가
 //   거기서 돌 길은 하우스키핑뿐이다(격리 리뷰 · 막을 것). 표시(housekeeping)와 하우스키핑의 배선을 함께 본다.
 t("[H1] 하우스키핑에도 거는 정비 — 작업 감시 · 작업 기록 보존 · 앱 AI 실행 정비 · 앱 도구 부르기 정비(#5053) · 지식 낱말 색인(#5201) · 지식 조각 임베딩(#5203) · 옮기기 배치 정리(#5458) · 초안 풀기(#5522) · 슬랙 다리 맞추기(#1782 — 사내 IP 로 막힌 셀프호스트가 주 사용처) · 휴대폰 푸시 사람 알림(#6197 — 계정 서버가 없는 셀프호스트에선 곧바로 끝난다) · 연결 도우미 닫기(#5999 — 셀프호스트의 도우미도 같은 규칙으로 닫는다) · 쓰지 않는 수집기 빈 칸 정리(#6533 — 셀프호스트도 같은 기준으로 줍는다)", () => {
-  assert.deepEqual(SWEEP_JOBS.filter((j) => j.housekeeping).map((j) => j.key).sort(), ["agent-job-sweep", "ai-run-sweep", "app-call-sweep", "bridge", "collector-shell-prune", "connect-helper-close", "default-agent", "draft-release", "job-record-prune", "knowledge-chunk-embed", "knowledge-lex", "member-role-migration", "push-person", "transfer-housekeeping"]);
+  assert.deepEqual(SWEEP_JOBS.filter((j) => j.housekeeping).map((j) => j.key).sort(), ["agent-job-sweep", "agent-run-prune", "agent-run-sweep", "ai-run-sweep", "app-call-sweep", "bridge", "collector-shell-prune", "connect-helper-close", "default-agent", "draft-release", "job-record-prune", "knowledge-chunk-embed", "knowledge-lex", "member-role-migration", "push-person", "transfer-housekeeping"]);
   for (const j of SWEEP_JOBS.filter((x) => x.housekeeping)) assert.equal(j.scope ?? "tenant", "tenant", `${j.key} 은 워크스페이스마다 돈다`);
 });
 

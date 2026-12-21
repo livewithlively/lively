@@ -11,11 +11,12 @@ import {
   type AccountRef, type ActorRef, type ApprovalAsk, type ApprovalChoice, type ApprovalPayload, type ChoicePayload, type DeliveryTarget, type ExecutionAvailability, type InboundRequest, type MessengerPort,
   type OutboundEvent, type OutboundPayloads, type PolicyInput, type PolicyPort, type ProgressStage, type ReceiveResult, type RefusalCode, type Requester, type RuntimePort, type TextPayload,
 } from "./contract.js";
+import { sameAccount } from "./account-plan.js";
 import { SegmentStartError, type SegmentExecutor, type SegmentOutcome } from "./executor.js";
 import { closedPolicy, currentWorkspaceId } from "./ports.js";
 import {
-  approvalAnswerText, choiceAnswerError, choiceAnswerText, choiceAskError, composePrompt, composeResume, deliveryBackoffMs, deliveryExpireMs, inId, isRetryable, joinAnswers, outId, outputOf, pastLines,
-  sameAccount, samePolicy, startBackoffMs, CHOICE_WAIT_MS, MAX_OPEN_PER_CONVERSATION, PER_HOUR_MEMBER, PER_HOUR_OTHER, START_ATTEMPTS_MAX, type ChoiceAsk,
+  approvalAnswerText, choiceAnswerError, choiceAnswerText, choiceAskError, clipContext, composePrompt, composeResume, deliveryBackoffMs, deliveryExpireMs, inId, isRetryable, joinAnswers,
+  mayCarryTranscript, outId, outputOf, pastLines, startBackoffMs, CHOICE_WAIT_MS, MAX_OPEN_PER_CONVERSATION, PER_HOUR_MEMBER, PER_HOUR_OTHER, START_ATTEMPTS_MAX, type ChoiceAsk,
 } from "./plan.js";
 import * as st from "./store.js";
 import type { ConversationRow, RunRow, SegmentRow, Tx } from "./store.js";
@@ -53,8 +54,8 @@ export interface Runtime extends RuntimePort {
   flush(conversationId: number): Promise<number>;
   /** 실행기가 «그 작업이 끝났다» 고 알린다. 몇 번 불러도 같다. */
   segmentEnded(ref: string): Promise<void>;
-  /** 도는 구간의 박동 — 읽은 말을 적고, 더 넣을 말을 돌려준다. doing 은 사람에게 보여도 되는 문구다. */
-  segmentTick(ref: string, t: { doing?: string | null; read?: readonly number[] }): Promise<{ inputs: Array<{ id: number; text: string }> }>;
+  /** 도는 구간의 박동 — 읽은 말을 적고, 더 넣을 말을 돌려준다(take 가 false 면 적기만). doing 은 사람에게 보여도 되는 문구다. */
+  segmentTick(ref: string, t: { doing?: string | null; read?: readonly number[]; take?: boolean }): Promise<{ inputs: Array<{ id: number; text: string }> }>;
   /** 도는 에이전트가 사람에게 묻는다. */
   askChoice(runId: string, ask: ChoiceAsk): Promise<{ waitId: string }>;
   askApproval(runId: string, ask: ApprovalAsk): Promise<{ waitId: string }>;
@@ -326,35 +327,38 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     }
     if (!acc.availability.available) return settle(seg.id, { status: "failed", code: acc.availability.code, message: acc.availability.message });
 
-    //  앞 구간과 정책 · 신원 · 계정이 모두 같을 때만 그 기록(보이지 않은 글 포함)을 잇는다. 하나라도 다르면 대화에 보인 말만 싣는다.
+    //  신원 · 계정이 같고 도구가 줄지 않았을 때만 앞 구간의 기록(보이지 않은 글 포함)을 잇는다. 아니면 대화에 보인 말만 싣는다.
     const before = (await st.segmentsOf(itemsPool, run.id)).filter((s) => s.id !== seg.id && s.exec_ref);
     const prev = before.at(-1) ?? null;
-    const same = !!prev && samePolicy({ policyVersion: prev.policy_version, identity: prev.identity, account: run.account }, { policyVersion: pr.policy.version, identity: pr.policy.identity, account: acc.account });
-    const resume = same && d.executor.can.resume;
+    const same = !!prev && mayCarryTranscript({ tools: prev.tools, identity: prev.identity, account: run.account }, { tools: pr.policy.tools, identity: pr.policy.identity, account: acc.account });
+    const resume = same && (await d.executor.resumable(prev!.exec_ref!));
     const own = same && prev.outcome?.status === "done" && prev.outcome.text ? [{ who: "나", standing: "self" as const, text: prev.outcome.text }] : [];
     const inputs = await st.inputsOf(itemsPool, run.id, resume);
     const prompt = resume ? composeResume(inputs) : composePrompt({
       requester: run.requester, audience: run.audience, mode: run.mode, text: run.prompt, attachments: run.attachments, nowText: kst(d.now()),
-      past: [...run.context, ...pastLines(await st.pastRuns(run.conversation_id, run.id), run.audience), ...own],
+      past: [...clipContext(run.context), ...pastLines(await st.pastRuns(run.conversation_id, run.id), run.audience), ...own],
       inputs: inputs.map((x) => ({ kind: x.kind, text: x.text })),
     });
     const { ref } = await d.executor.start({
       key: segmentKey(seg), runId: outId("r", run.id), prompt, policy: pr.policy, account: acc.account, requester: run.requester, mode: run.mode, audience: run.audience, resumeRef: resume ? prev!.exec_ref : null,
     });
-    await st.withTx(async (c) => {
+    const late = await st.withTx(async (c) => {
       await st.lockConversation(c, run.conversation_id);
-      if (!(await st.segmentStarted(c, seg.id, ref, pr.policy, resume ? prev!.exec_ref : null))) return;
+      if (!(await st.segmentStarted(c, seg.id, ref, pr.policy, resume ? prev!.exec_ref : null))) return (await st.getSegment(c, seg.id))?.state === "ended";
       await st.bindRun(c, run.id, pr.policy, acc.account);
       await st.markRead(c, run.id, seg.id, inputs.map((x) => x.id));
       await st.setRunState(c, run.id, "running");
+      return false;
     });
+    //  띄우는 사이 구간이 끝났다(임대가 지나 다른 쪽이 끝냈다) — 번호가 적히지 않아 아무도 이 작업을 찾지 못한다. 지금 거둔다.
+    if (late) return d.executor.abandon(segmentKey(seg));
     //  적기 전에 이미 끝났거나 중단을 받았을 수 있다(그때의 알림은 번호를 못 찾아 버려졌다) — 한 번 맞춰 본다.
     await segmentEnded(ref);
   }
 
   // ── 끝 ──────────────────────────────────────────────────────────────────────────────────
   async function segmentEnded(ref: string): Promise<void> {
-    const seg = await st.segmentByRef(d.executor.name, ref);
+    const seg = await st.segmentByRef(d.executor.name, ref).catch((e) => { if (st.notMigrated(e)) return null; throw e; });
     if (seg && seg.state === "running") await reconcile(seg);
   }
   async function reconcile(seg: SegmentRow): Promise<void> {
@@ -408,7 +412,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   }
 
   // ── 도는 중 ─────────────────────────────────────────────────────────────────────────────
-  async function segmentTick(ref: string, t: { doing?: string | null; read?: readonly number[] }): Promise<{ inputs: Array<{ id: number; text: string }> }> {
+  async function segmentTick(ref: string, t: { doing?: string | null; read?: readonly number[]; take?: boolean }): Promise<{ inputs: Array<{ id: number; text: string }> }> {
     const seg = await st.segmentByRef(d.executor.name, ref);
     if (!seg || seg.state !== "running") return { inputs: [] };
     const last = progressAt.get(seg.run_id);
@@ -418,16 +422,19 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       const run = await st.getRun(c, seg.run_id);
       if (!run || run.ended_at || run.cancel_requested_at) return { conv: null, inputs: [] };
       if (say) await st.emit(c, run, "progress", { stage: "working", text: say });
-      return { conv: run.conversation_id, inputs: d.executor.can.liveInput ? await st.takeInputs(c, seg.run_id, seg.id) : [] };
+      return { conv: run.conversation_id, inputs: d.executor.can.liveInput && t.take !== false ? await st.takeInputs(c, seg.run_id, seg.id) : [] };
     });
     if (say && out.conv) { progressAt.set(seg.run_id, { text: say, at: d.now() }); d.later(() => flush(out.conv!), 0); }
     return { inputs: out.inputs.map((x) => ({ id: x.id, text: x.text })) };
   }
 
-  async function ask(runId: string, put: (c: Tx, run: RunRow) => Promise<st.WaitRow>): Promise<{ waitId: string }> {
+  async function openRunOf(runId: string): Promise<RunRow> {
     const id = inId("r", runId);
-    const run0 = id === null ? null : await st.getRun(itemsPool, id);
-    if (!run0) throw new AskError("없는 실행입니다");
+    const run = id === null ? null : await st.getRun(itemsPool, id);
+    if (!run || run.ended_at) throw new AskError("없는 실행이거나 이미 끝난 실행입니다");
+    return run;
+  }
+  async function ask(run0: RunRow, put: (c: Tx, run: RunRow) => Promise<st.WaitRow>): Promise<{ waitId: string }> {
     const w = await st.withTx(async (c) => {
       await st.lockConversation(c, run0.conversation_id);
       const run = (await st.getRun(c, run0.id))!;
@@ -438,16 +445,24 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     d.later(() => flush(run0.conversation_id), 0);
     return { waitId: outId("w", w.id) };
   }
-  const askChoice = (runId: string, a: ChoiceAsk): Promise<{ waitId: string }> => ask(runId, async (c, run) => {
+  async function askChoice(runId: string, a: ChoiceAsk): Promise<{ waitId: string }> {
     const bad = choiceAskError(a);
     if (bad) throw new AskError(bad);
-    if (run.requester.actor.kind !== "person") throw new AskError("이 실행에는 물어볼 사람이 없습니다. 지금 아는 것으로 판단해 하세요.");
-    const by = new Date(d.now() + CHOICE_WAIT_MS);
-    const w = await st.insertWait(c, run.id, "choice", a, null, by);
-    await st.emit(c, run, "choice_required", { waitId: outId("w", w.id), ...a, answerers: [run.requester.actor], answerBy: by.toISOString() });
-    return w;
-  });
-  const askApproval = (runId: string, a: ApprovalAsk): Promise<{ waitId: string }> => ask(runId, async (c, run) => {
+    const run0 = await openRunOf(runId);
+    if (run0.requester.actor.kind !== "person") throw new AskError("이 실행에는 물어볼 사람이 없습니다. 지금 아는 것으로 판단해 하세요.");
+    //  물음도 답과 같은 범위로만 보인다 — 개인 자료를 읽은 실행의 물음이 채널에 뜨지 않게.
+    const pr = await d.policy().resolvePolicy(policyInput(run0));
+    if (!pr.ok) throw new AskError(pr.message);
+    const visibleTo = outputOf(pr.policy.output, run0.audience, run0.requester_member);
+    if (!visibleTo) throw new AskError("이 물음을 누구에게 보여도 되는지 확인하지 못했습니다. 묻지 말고 지금 아는 것으로 하세요.");
+    return ask(run0, async (c, run) => {
+      const by = new Date(d.now() + CHOICE_WAIT_MS);
+      const w = await st.insertWait(c, run.id, "choice", a, null, by);
+      await st.emit(c, run, "choice_required", { waitId: outId("w", w.id), ...a, answerers: [run.requester.actor], answerBy: by.toISOString(), visibleTo });
+      return w;
+    });
+  }
+  const askApproval = async (runId: string, a: ApprovalAsk): Promise<{ waitId: string }> => ask(await openRunOf(runId), async (c, run) => {
     const { approvalId, expiresAt, ...shown } = a;
     const w = await st.insertWait(c, run.id, "approval", a, approvalId, new Date(expiresAt));
     await st.emit(c, run, "approval_required", { waitId: outId("w", w.id), approvalId, ...shown, answerBy: expiresAt });

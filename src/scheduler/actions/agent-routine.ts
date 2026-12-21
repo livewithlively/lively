@@ -2,7 +2,7 @@
 //  행은 에이전트 변경안의 반영만 만든다(v6/record/agent-run.syncRoutineCrons — id agent:<key>:<리듬>). 일반 크론 도구(cron_set)는 이 액션을 받지 않고
 //   콜론 id 도 받지 않는다(capabilities/cron.ts) — 그래서 ① id 가 params 의 에이전트 · 리듬과 같아야 돈다(app-server-job 의 앵커와 같은 방식).
 //  누구로 도나(#5827 1단계): 그 에이전트의 구성원 — 요청자도 실행 신원도 에이전트 구성원이고, 실행은 그 구성원의 권한 ∩ 그 에이전트의 손발이다(사람 홈 없는 자리 ·
-//   워크스페이스 API 키 · 기본 「에이전트」 앱 폴더). 결과는 책임자도 본다(ai-runs getRunFor). 칸이 아직 없는 롤 창(구성원 없음)은 종전 갈래 — 책임자 ∩ 그 앱의 동의.
+//   그 에이전트에 지정한 실행 계정(없으면 워크스페이스 API 키 · agent-runtime/account) · 기본 「에이전트」 앱 폴더). 결과는 책임자도 본다(ai-runs getRunFor). 칸이 아직 없는 롤 창(구성원 없음)은 종전 갈래 — 책임자 ∩ 그 앱의 동의.
 //  돌리지 않음(skipped)과 고장(error)을 가른다 — 스위치 꺼짐 · 멈춘 에이전트 · 앞 실행이 아직 도는 중 · 동의 없음 · 하루 상한은 사람이 고칠 일이라 고장으로 세지 않는다
 //   (연속 고장은 브레이커가 잡을 끈다 — 고친 뒤 사람이 다시 켜야 하는 일을 만들지 않게).
 import type { CronJob } from "../registry.js";
@@ -68,8 +68,10 @@ export async function runAgentRoutine(params: Record<string, unknown>, job: Cron
   }
   try {
     const [{ submitRun }, { liveAiRunDeps }] = await Promise.all([import("../../ai-runs/service.js"), import("../../ai-runs/live.js")]);
+    //  개인 계정을 지정한 에이전트는 그 계정의 주인이 만든 정기 업무만 돈다 — 마지막으로 고친 사람이 지금 모양을 만든 사람이다(#6667).
+    const by = (await itemsPool.query(`SELECT COALESCE(updated_by, created_by) AS by FROM org_cron WHERE id = $1`, [job.id])).rows[0] as { by?: string | null } | undefined;
     const out = await submitRun({ app_id: host, agent_key: agentKey, routine, prompt: "리듬에 따라 깨어났다. 이번 실행의 할 일을 한다." },
-      user, { source: "schedule", agentTrigger: "schedule" }, await liveAiRunDeps());
+      user, { source: "schedule", agentTrigger: "schedule", scheduledBy: by?.by ?? null }, await liveAiRunDeps());
     return { status: "ok", summary: { run: out.id ?? null, agent: agentKey, routine, run_as: user.userId } };
   } catch (e) {
     const status = (e as { status?: number })?.status;

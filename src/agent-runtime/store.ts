@@ -25,7 +25,7 @@ export interface RunRow {
 }
 export interface SegmentRow {
   id: number; run_id: number; n: number; why: string; state: "starting" | "running" | "ended"; executor: string; exec_ref: string | null; policy_version: string | null;
-  identity: RunPolicy["identity"] | null; resumed_from: string | null; outcome: SegmentOutcome | null; attempts: number; updated_at: Date;
+  identity: RunPolicy["identity"] | null; tools: string[] | null; resumed_from: string | null; outcome: SegmentOutcome | null; attempts: number; updated_at: Date;
 }
 export interface InputRow { id: number; run_id: number; kind: "followup" | "choice" | "approval"; text: string; attachments: AttachmentRef[]; sent_segment: number | null; sent_at: Date | null }
 export interface WaitRow {
@@ -34,7 +34,7 @@ export interface WaitRow {
 
 const RUN_COLS = `id, conversation_id, state, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context, agent, identity,
   policy_version, account, visible_to, held_text, result_text, error_code, error_message, cancel_requested_at, cancel_by, approvals, last_seq, created_at, started_at, ended_at, updated_at`;
-const SEG_COLS = `id, run_id, n, why, state, executor, exec_ref, policy_version, identity, resumed_from, outcome, attempts, updated_at`;
+const SEG_COLS = `id, run_id, n, why, state, executor, exec_ref, policy_version, identity, tools, resumed_from, outcome, attempts, updated_at`;
 const num = <T extends Record<string, unknown>>(r: T | undefined, keys: string[]): T | null =>
   r ? { ...r, ...Object.fromEntries(keys.map((k) => [k, r[k] == null ? null : Number(r[k])])) } : null;
 const runOf = (r: Record<string, unknown> | undefined): RunRow | null => num(r, ["id", "conversation_id"]) as RunRow | null;
@@ -71,7 +71,8 @@ export async function openConversation(c: Tx, r: InboundRequest): Promise<Conver
   await c.query(`INSERT INTO org_agent_conversation(system, installation_id, conversation_key, audience) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,
     [r.actorRef.system, ...args, J(r.audience)]);
   const row = await one(c, `SELECT id, system, installation_id, conversation_key, agent_key, audience FROM org_agent_conversation WHERE installation_id=$1 AND conversation_key=$2 FOR UPDATE`, args);
-  await c.query(`UPDATE org_agent_conversation SET audience=$2::jsonb, updated_at=now() WHERE id=$1`, [row.id, J(r.audience)]);
+  //  자리는 글을 받을 때만 고친다 — 버튼은 본인 DM 에서도 눌린다(비공개 물음 · 비공개 승인).
+  if (r.kind === "message" || r.kind === "followup") await c.query(`UPDATE org_agent_conversation SET audience=$2::jsonb, updated_at=now() WHERE id=$1`, [row.id, J(r.audience)]);
   return num(row, ["id"]) as ConversationRow;
 }
 export async function lockConversation(c: Tx, id: number): Promise<ConversationRow | null> {
@@ -195,12 +196,21 @@ export async function segmentByRef(executor: string, ref: string): Promise<Segme
 }
 export async function segmentStarted(c: Tx, id: number, ref: string, p: RunPolicy, resumedFrom: string | null): Promise<boolean> {
   return !!(await one(c,
-    `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, policy_version=$3, identity=$4::jsonb, resumed_from=$5, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`,
-    [id, ref, p.version, J(p.identity), resumedFrom]));
+    `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, policy_version=$3, identity=$4::jsonb, resumed_from=$5, tools=$6::jsonb, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`,
+    [id, ref, p.version, J(p.identity), resumedFrom, J(p.tools)]));
 }
 /** 구간을 닫는다 — 열려 있을 때 한 번만. */
 export async function endSegment(c: Tx, id: number, outcome: SegmentOutcome): Promise<boolean> {
   return !!(await one(c, `UPDATE org_agent_run_segment SET state='ended', outcome=$2::jsonb, ended_at=now(), lease_until=NULL, updated_at=now() WHERE id=$1 AND state<>'ended' RETURNING id`, [id, J(outcome)]));
+}
+/** 이 구간의 프록시 토큰을 바꾼다 — 판이 뜰 때마다 새로 굽는다. */
+export async function setProxyToken(segmentId: number, hash: string): Promise<boolean> {
+  return !!(await one(itemsPool, `UPDATE org_agent_run_segment SET proxy_token_hash=$2, updated_at=now() WHERE id=$1 AND state<>'ended' RETURNING id`, [segmentId, hash]));
+}
+/** 프록시 토큰 → 열린 구간의 실행. 끝난 구간이면 null. */
+export async function runByProxyToken(hash: string): Promise<{ runId: number; identity: string | null } | null> {
+  const r = await one(itemsPool, `SELECT s.run_id, r.identity->>'memberId' AS m FROM org_agent_run_segment s JOIN org_agent_run r ON r.id=s.run_id WHERE s.proxy_token_hash=$1 AND s.state<>'ended' AND r.ended_at IS NULL`, [hash]);
+  return r ? { runId: Number(r.run_id), identity: r.m ?? null } : null;
 }
 /** 띄우기를 뒤로 미룬다 — retryMs 뒤에 다시 쥘 수 있다. */
 export async function postponeSegment(id: number, retryMs: number): Promise<void> {
@@ -288,6 +298,7 @@ export async function unclosedPolicies(limit = 100): Promise<number[]> {
 export async function markPolicyClosed(runId: number): Promise<void> { await itemsPool.query(`UPDATE org_agent_run SET policy_closed=true WHERE id=$1 AND ended_at IS NOT NULL`, [runId]); }
 /** 보낸 사건 · 받은 이벤트 열쇠는 30일. 실행과 답은 대화의 기록이라 남긴다. */
 export async function pruneRuntime(days = 30): Promise<number> {
+  if (!(await one(itemsPool, `SELECT to_regclass('org_agent_event') AS t`))?.t) return 0;   // 이관 전
   const a = (await itemsPool.query(`DELETE FROM org_agent_event WHERE at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
   const b = (await itemsPool.query(`DELETE FROM org_agent_inbound WHERE received_at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
   return a + b;

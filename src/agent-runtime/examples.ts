@@ -105,7 +105,9 @@ export class MemoryMessenger implements MessengerPort {
 /** 띄운 것을 모아 두는 실행기. 끝은 시험이 정한다(finish). 같은 열쇠는 한 번만 띄운다. */
 export class FakeExecutor implements SegmentExecutor {
   readonly name = "fake";
-  can = { liveInput: true, resume: true };
+  can = { liveInput: true };
+  /** false 로 두면 앞 기록을 못 잇는 실행기다(보관 기간이 지났거나 지원하지 않음). */
+  keepsTranscript = true;
   readonly started: Array<SegmentStart & { ref: string }> = [];
   readonly cancelled: string[] = [];
   readonly abandoned: string[] = [];
@@ -123,6 +125,7 @@ export class FakeExecutor implements SegmentExecutor {
     if (err === "after") throw new Error("띄운 뒤 연결이 끊겼다");
     return { ref };
   }
+  async resumable(): Promise<boolean> { return this.keepsTranscript; }
   async look(ref: string): Promise<SegmentLook> { return this.state.get(ref) ?? { state: "gone" }; }
   async cancel(ref: string): Promise<void> { this.cancelled.push(ref); }
   async abandon(key: string): Promise<void> { this.abandoned.push(key); }

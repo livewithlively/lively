@@ -14,6 +14,11 @@
 
 export const CONTRACT_VERSION = 1;
 
+/** 도는 에이전트가 사람에게 고르기를 묻는 도구(capabilities/conversation-ask). */
+export const CONVERSATION_ASK_TOOL = "conversation_ask";
+/** 실행 토큰(도는 에이전트)에게만 뜻이 있는 도구 — 사람의 세션 도구 목록에는 싣지 않는다(boot/mcp-transport). access_request 는 신원 모듈의 «모자란 권한 청하기» 다. */
+export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, "access_request"]) as readonly string[];
+
 // ── 사람과 자리 ─────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -165,6 +170,8 @@ export interface OutboundPayloads {
     waitId: string; question: string; options: ChoiceOption[]; multiple: boolean; allowText: boolean;
     /** 답할 수 있는 사람(system + externalId 로 맞춘다). 보통 요청자 한 사람이다. B 도 받을 때 다시 본다. */
     answerers: ActorRef[]; answerBy: string | null;
+    /** 이 물음을 볼 수 있는 범위 — completed.visibleTo 와 같다(개인 자료를 읽은 실행이 되물으면 질문에 그 내용이 실릴 수 있다). */
+    visibleTo: Audience;
   };
   approval_required: {
     waitId: string; approvalId: string;

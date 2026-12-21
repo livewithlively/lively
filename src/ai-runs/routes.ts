@@ -20,7 +20,9 @@ export const LLM_PROXY_BODY_LIMIT = "32mb";
 /** 위쪽(Anthropic) 응답을 기다리는 상한 — 스트리밍 긴 답까지. */
 export const LLM_PROXY_TIMEOUT_MS = 10 * 60_000;
 
-export type ProxyCaller = { caller: "run_token"; appId: string; runId: number; member: string } | { caller: "app_server"; appId: string; runId: null; member: null };
+export type ProxyCaller = { caller: "run_token"; appId: string; runId: number; member: string } | { caller: "app_server"; appId: string; runId: null; member: null }
+  /** #6667 대화 실행의 구간 — 앱 AI 실행 행이 없다(agentRun 이 그 실행). 쓴 토큰은 「에이전트」 앱의 하루 상한에 센다. */
+  | { caller: "run_token"; appId: string; runId: null; member: string | null; agentRun: number };
 
 /** 시험이 바꿔 끼우는 자리 — 살아 있는 의존(DB · 자격 금고) · 토큰 판정 · 위쪽 호출 · 시간 상한. */
 export interface LlmProxyDeps {
@@ -37,7 +39,12 @@ export async function liveWhoIs(verifier: BearerVerifier, token: string): Promis
   if (token.startsWith(PROXY_TOKEN_PREFIX)) {
     const store = await import("./store.js");
     const run = await store.getAiRunByToken(live.hashProxyToken(token));
-    if (!run) throw new HttpError(401, "실행 토큰이 유효하지 않습니다(끝난 실행이거나 모르는 토큰)");
+    if (!run) {
+      const [{ runByProxyToken, notMigrated }, { AGENT_RECORD_APP_ID }] = await Promise.all([import("../agent-runtime/store.js"), import("../v6/record/enabled.js")]);
+      const conv = await runByProxyToken(live.hashProxyToken(token)).catch((e) => { if (notMigrated(e)) return null; throw e; });
+      if (conv) return { caller: "run_token", appId: AGENT_RECORD_APP_ID, runId: null, member: conv.identity, agentRun: conv.runId };
+      throw new HttpError(401, "실행 토큰이 유효하지 않습니다(끝난 실행이거나 모르는 토큰)");
+    }
     return { caller: "run_token", appId: run.app_id, runId: run.id, member: run.requester };
   }
   let auth: Awaited<ReturnType<BearerVerifier["verifyAccessToken"]>>;
@@ -65,6 +72,9 @@ export function llmProxyHandler(p: LlmProxyDeps): express.RequestHandler {
   return wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const path = req.path.slice(LLM_PROXY_PREFIX.length).replace(/\/+$/, "");
+    //  여기서 거절하는 것(자격 없음 · 끝난 토큰 · 키 없음 · 오늘 상한)은 다시 불러도 같다. 이 말이 없으면 하네스가 열 번을 다시 불러 3분 뒤에야 실패한다(2026-12-21 실측 · claude 2.1.351).
+    //  위쪽에 닿은 뒤에는 위쪽의 말(x-should-retry)을 그대로 넘긴다.
+    res.setHeader("x-should-retry", "false");
     if (!PROXY_PATHS.has(path)) throw new HttpError(404, `이 프록시는 ${[...PROXY_PATHS].join(" · ")} 만 흘려 보냅니다`);
     const token = tokenOfRequest(req.headers);
     if (!token) throw new HttpError(401, "자격이 없습니다 — Authorization: Bearer <실행 토큰> 또는 x-api-key");
@@ -79,6 +89,7 @@ export function llmProxyHandler(p: LlmProxyDeps): express.RequestHandler {
       throw new HttpError(429, `이 앱의 오늘 토큰 상한(${pol.daily_tokens_per_app.toLocaleString()})을 다 썼습니다`);
     }
     const tenant = d.tenant();
+    res.removeHeader("x-should-retry");
     if (!d.inflight.take(tenant, pol.max_inflight)) throw new HttpError(429, `이 워크스페이스의 AI 호출이 동시에 ${pol.max_inflight}개 돌고 있습니다 — 잠시 뒤 다시`);
     const body: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}), "utf8");
     let stream = false, model: string | null = null;
@@ -94,7 +105,7 @@ export function llmProxyHandler(p: LlmProxyDeps): express.RequestHandler {
       await d.store.insertLlmCall({
         appId: who.appId, runId: who.runId, caller: who.caller, member: who.member, model: m ?? model, path, stream, status,
         inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_tokens, cacheWriteTokens: usage.cache_write_tokens,
-        durationMs: Date.now() - started, error,
+        durationMs: Date.now() - started, error, ...("agentRun" in who ? { agentRun: who.agentRun } : {}),
       }).catch((e) => logger.warn({ app: who.appId, err: (e as Error)?.message }, "[llm-proxy] 계측 기록 실패"));
     };
     try {
