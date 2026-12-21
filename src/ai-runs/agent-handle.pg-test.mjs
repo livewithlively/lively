@@ -64,7 +64,7 @@ try {
   // ── H1 · H13 앱 화면의 사람 ──
   const h1 = await send({ agent_key: "ah-main", prompt: "이번 주 숫자를 정리해 줘" }, inApp(MATE)), c1 = await launched(h1.id);
   chk("H1 번호가 나오고 코어의 실행이 하나 생긴다 — 맡긴 쪽 = 그 사람 · 계기 = 앱 · 볼 사람 = 그 앱의 자리 · 계정은 «에이전트의 설정»", h1.id > 0 && ["queued", "running"].includes(h1.status) && h1.executor === "agent" && h1.job_id === null && JSON.stringify(h1.account) === '{"kind":"agent"}'
-    && c1.requester.trigger === "app_call" && c1.requester.appId === "crm" && c1.requester.actor.memberId === MATE && c1.requester.actor.assurance === "matched" && c1.asked_agent === "ah-main" && c1.job_agent === "ah-main" && c1.audience.placeKey === "lively:app:crm" && c1.audience.hasExternal === false, { h1, c1 });
+    && c1.requester.trigger === "app_call" && c1.requester.appId === "crm" && c1.requester.actor.memberId === MATE && c1.requester.actor.assurance === "matched" && c1.asked_agent === "ah-main" && c1.job_agent === "ah-main" && c1.audience.placeKey === "lively:app:crm" && c1.audience.hasExternal === false && c1.mode === "shared", { h1, c1 });
   chk("H1b 부탁은 «부탁한 말» 로, 답이 어디로 가는지와 함께 실린다", /부탁한 말:\n> 이번 주 숫자를 정리해 줘/.test(c1.said) && /이 부탁을 한 앱 «고객 관리» 이 받아 쓴다/.test(c1.said) && !/밀린 것부터/.test(c1.said), c1.said);
   chk("H13 앱 화면의 구성원이 부탁하면 컴퓨터가 켜지고 그 일만의 폴더에서 돈다", c1.mcp_only === false && /^\/work\/agents\/ah-main@c\d+$/.test(c1.cwd), [c1.mcp_only, c1.cwd]);
   await finish(h1.id, "이번 주는 12건입니다"); const r1 = await ended(h1.id), seen1 = await getRunFor(h1.id, inApp(MATE), live);
@@ -99,8 +99,8 @@ try {
 
   // ── H9 · H10 취소 ──
   const h9 = await send({ agent_key: "ah-main", prompt: "오래 걸리는 일" }, inApp(MATE)), c9 = await launched(h9.id), no9 = await attempt(() => cancelRunFor(h9.id, inApp(OTHER), live)), still9 = (await rowOf(h9.id)).status, sp9 = await attempt(() => cancelRunFor(h9.id, person(SPONSOR), live));
-  await cancelRunFor(h9.id, inApp(MATE), live); await jobStore.finishAgentJob(Number(c9.job), { status: "canceled", error: "취소", result: null, from: ["queued", "starting", "running"] }); await rt.segmentEnded(String(c9.job)); const r9 = await ended(h9.id), k9 = await core(h9.id);
-  chk("H9 남 · 책임자는 취소하지 못한다(404) · 부탁한 사람이 취소하면 도는 일이 멈추고 번호도 취소로 끝난다", no9.status === 404 && sp9.status === 404 && ["queued", "running"].includes(still9) && r9.status === "canceled" && k9.state === "cancelled", { no9, sp9, still9, r9: r9?.status, k9: k9?.state });
+  await cancelRunFor(h9.id, inApp(MATE), live); const asked9 = await core(h9.id); await jobStore.finishAgentJob(Number(c9.job), { status: "canceled", error: "취소", result: null, from: ["queued", "starting", "running"] }); await rt.segmentEnded(String(c9.job)); const r9 = await ended(h9.id), k9 = await core(h9.id);
+  chk("H9 남 · 책임자는 취소하지 못한다(404) · 부탁한 사람이 취소하면 도는 일이 멈추고 번호도 취소로 끝난다", no9.status === 404 && sp9.status === 404 && ["queued", "running"].includes(still9) && !c9.cancel_requested_at && !!asked9.cancel_requested_at && r9.status === "canceled" && k9.state === "cancelled", { no9, sp9, still9, r9: r9?.status, k9: k9?.state });
   await jobStore.finishAgentJob(Number(c9.job), { status: "done", error: null, result: { text: "늦은 답" }, from: ["queued", "starting", "running", "canceled"] }).catch(() => {}); await rt.segmentEnded(String(c9.job)).catch(() => {}); await sweepAiRuns(live);
   chk("H10 취소한 뒤에 온 답이 덮지 않는다", (await rowOf(h9.id)).status === "canceled" && !/늦은 답/.test(JSON.stringify(await rowOf(h9.id))), await rowOf(h9.id));
   const h9b = await send({ agent_key: "ah-main", prompt: "관리자가 멈출 일" }, inApp(MATE)), c9b = await launched(h9b.id); await cancelRunFor(h9b.id, admin, live); await jobStore.finishAgentJob(Number(c9b.job), { status: "canceled", error: "취소", result: null, from: ["queued", "starting", "running"] }); await rt.segmentEnded(String(c9b.job));
