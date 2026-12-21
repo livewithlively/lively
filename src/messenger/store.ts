@@ -24,8 +24,9 @@ export interface Inbound { signal: Signal; agentKey: string | null; outside: boo
 /**
  * 대화가 아니라 그 에이전트의 업무를 깨우는 글 — routine 은 에이전트 설정의 업무 key(없으면 이 글을 할 일로 준다). 봇 글(sender.bot)이면 신호, 사람의 글이면 그 사람이 깨운 것이다.
  *  own = 관리자가 경로에 «이 봇» 이라고 못 박은 봇의 글 — 그 에이전트 자신의 일로 친다. 자신의 일에는 셸까지 켜지므로, 정하지 않은 봇의 글에는 붙이지 않는다.
+ *  maker = 정하지 않은 봇의 글일 때, 그 경로를 만든 관리자. 깨워도 된다고 허락한 사람일 뿐이다 — 그 사람의 도구 · 컴퓨터 · 계정은 쓰지 않고, 떠났으면 받지 않는다(정책이 본다).
  */
-export interface Task { routine: string | null; own?: true }
+export interface Task { routine: string | null; own?: true; maker?: string }
 export interface InboxRow extends Conv { id: number; eventKey: string; inbound: Inbound; attempts: number; nextAt: number }
 
 /**

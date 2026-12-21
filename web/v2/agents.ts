@@ -254,7 +254,7 @@ function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
   const routeList = routes.length
     ? el('div', { class: 'ag-list' }, routes.map((r) => el('div', { class: 'ag-li' }, dot(r.enabled ? 'ok' : 'off'),
       el('span', {}, el('strong', {}, `다리 ${r.bridge_id} · ${onWord(r.match)}${r.match?.places?.length ? ` · 채널 ${r.match.places.length}개` : r.match?.on === 'dm' ? '' : ' · 어느 채널이든'}`),
-        el('small', {}, [r.routine ? `리듬 ${r.routine}` : null, r.match?.text_has ? `«${r.match.text_has}» 가 든 글` : null, r.match?.from_bot ? '봇 글' : null,
+        el('small', {}, [r.routine ? `리듬 ${r.routine}` : null, r.match?.text_has ? `«${r.match.text_has}» 가 든 글` : null, r.match?.from_bot ? (r.match.bots?.length ? '고른 봇의 글 — 정해 둔 업무로 돌고 컴퓨터도 써요' : '봇 글(봇을 고르지 않음) — 라이블리 도구로만 돌아요') : null,
           r.external ? '라이블리 밖 사람의 요청도 받음' : null].filter(Boolean).join(' · ') || '요청을 받아 그 스레드에 답해요')))))
     : el('p', { class: 'ag-mute' }, '아직 이 에이전트를 부르는 다리가 없어요 — 관리자가 정해요(AI 에게 «org_bridge_set 의 agent_routes 로 이어 줘» 라고 하면 돼요).');
   const writeBox = el('div', { class: 'ag-tool-groups' }) as HTMLElement;

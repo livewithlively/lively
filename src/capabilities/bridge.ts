@@ -160,12 +160,13 @@ const bridgeSetInput = {
     enabled: z.boolean().optional().describe("켜면 봇을 부른 글(멘션 · DM)을 에이전트와의 대화로 잇는다 — 진행 표시 · 부분 답변 · 추가 지시 · 선택 · 승인 · 중단. 기본 꺼짐"),
     colleagues: z.boolean().optional().describe("라이블리에 가입하지 않은 같은 슬랙 팀 사람의 요청도 에이전트에 넘긴다(기본 꺼짐). 실제로 받을지는 에이전트의 «요청할 수 있는 사람» 이 정하고, 개인 권한은 쓰지 않는다"),
     thread_replies: z.enum(["requester", "mention"]).optional().describe("부르지 않은 스레드 답글 — requester: 맡긴 사람이 이어 쓴 것은 받는다(기본) · mention: 부른 글만"),
-  }).nullable().optional().describe("슬랙 — 대화 방식(#6668). 칸 단위로 덮는다. 봇 글 신호와 리듬 경로는 켜도 종전대로 돈다. null 이면 끈다"),
+  }).nullable().optional().describe("슬랙 — 대화 방식(#6668). 칸 단위로 덮는다. 켜면 agent_routes 도 모두 이 길로 돈다(봇 글 신호 · 리듬 포함 — 진행과 답이 그 글의 스레드에 보인다). null 이면 끈다"),
   agent_routes: z.array(z.object({}).passthrough()).max(30).optional().describe(
     "슬랙만 — 에이전트 경로(#5827). [{ agent, match: { on: mention|dm|message, places?: [채널 id], from_bot?, top_level?, text_has? }, routine?, external?, enabled? }] — "
     + "받은 글을 앞에서부터 맞춰 처음 맞는 경로의 에이전트에게 넘긴다(앱 작업 대신 에이전트 실행 · 답은 다리의 봇으로 그 스레드에). 맞는 경로가 없으면 위 앱 · 라우트로. "
     + "보낸 사람은 구성원으로 맞춰 그 에이전트의 요청 관계 안이어야 한다. external=true 면 같은 슬랙의 구성원으로 맞추지 못한 사람(게스트 등)의 글도 받는다(기본 false — 켜면 바깥 사람이 회사 자료에 닿을 수 있다 · 그 에이전트의 요청 관계에 {kind:'external'} 도 있어야 한다). "
     + "봇 글(from_bot:true — on=message 만)은 신호다(리마인더 · 워크플로가 리듬을 깨움 · 요청자 = 에이전트 구성원) — match.bots 로 그 봇(bot id)만 고른다. "
+    + "고른 봇의 글은 에이전트 자신의 정해 둔 업무로 돌고 컴퓨터(셸 · 파일)도 쓴다. bots 를 비우면 그 자리의 어느 봇 글이든 신호가 되고, 에이전트에게 정해 둔 라이블리 도구로만 돈다. "
     + "routine = 그 에이전트의 리듬 key(그 리듬의 할 일로 돈다). 통째로 갈아 끼운다 · [] 면 지운다"),
 };
 type BridgeSetInput = z.infer<z.ZodObject<typeof bridgeSetInput>>;
@@ -236,7 +237,7 @@ export async function saveBridge(raw: Record<string, unknown>, user: LivelyUser)
       const rt = r.routine && Array.isArray(a.routines) ? (a.routines as Array<{ key?: string; cron?: string; enabled?: boolean }>).find((x) => x.key === r.routine) : undefined;
       if (rt && rt.cron && rt.cron.trim() && rt.enabled !== false) warnings.push(`에이전트 경로 ${r.seq} — 리듬 '${r.routine}' 에 정해 둔 때(${rt.cron})도 있어 신호와 정기 실행이 둘 다 돈다 — 신호로만 돌리려면 그 리듬의 때를 비운다`);
       if (r.external) warnings.push(`에이전트 경로 ${r.seq} — 바깥 사람 요청을 켰습니다: 같은 슬랙 워크스페이스에서 라이블리 구성원으로 맞추지 못한 사람(게스트 · 연결하지 않은 사람)의 글도 에이전트 '${r.agent_key}' 가 받아, 그 에이전트가 볼 수 있는 회사 자료가 그 사람에게 닿을 수 있습니다. 다른 회사(슬랙 커넥트)의 글은 다리가 먼저 거릅니다. 그 에이전트의 책임자가 «요청할 수 있는 사람» 에 «바깥 사람» 을 넣어야 실제로 받습니다(에이전트 설정의 노출 경고를 보세요)`);
-      if (r.match.from_bot && !r.match.bots?.length) warnings.push(`에이전트 경로 ${r.seq} — 봇 글 경로에 bots 를 비워 두면 그 채널의 어느 봇 · 워크플로 글이든 신호가 됩니다 — 리마인더 · 워크플로의 bot id 를 적으세요`);
+      if (r.match.from_bot && !r.match.bots?.length) warnings.push(`에이전트 경로 ${r.seq} — 봇 글 경로에 bots 를 비워 두면 그 채널의 어느 봇 · 워크플로 글이든 신호가 됩니다 — 리마인더 · 워크플로의 bot id 를 적으세요. 비워 두면 라이블리 도구로만 돌고 컴퓨터는 쓰지 않습니다`);
       if (r.match.on === "message" && !r.match.text_has && !r.match.from_bot) warnings.push(`에이전트 경로 ${r.seq} — 말(text_has) 없이 글 경로를 두면 ${r.match.places?.length ? "그 채널의" : "봇이 든 모든 채널의"} 글마다 실행이 납니다(하루 상한이 있습니다)`);
       if (r.match.on !== "dm" && !r.match.places?.length) warnings.push(`에이전트 경로 ${r.seq} — 채널(places)을 고르지 않아 봇이 든 어느 채널에서나 불립니다`);
     }

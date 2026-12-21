@@ -175,7 +175,7 @@ async function startTask(row: store.InboxRow, s: Post, agentKey: string, task: s
   const context = s.place.root !== null && s.place.ts ? (await pastLines(inst, s.place)).slice(-CONTEXT_LINES_MAX) : [];
   const res = await rt.startWork({
     v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), eventId: row.eventKey, agentKey, routine: task.routine,
-    requester: { actor: person ?? (task.own ? itself(agentKey) : theBot(inst.adapter.system, s.sender.externalId)), trigger: person ? "manual" : "event", createdBy: null, appId: null },
+    requester: { actor: person ?? (task.own ? itself(agentKey) : theBot(inst.adapter.system, s.sender.externalId)), trigger: person ? "manual" : "event", createdBy: person ? null : task.maker ?? null, appId: null },
     text: s.text.trim().slice(0, TEXT_MAX), ...(context.length ? { context } : {}), ...(s.attachments.length ? { attachments: s.attachments } : {}),
     reply: { system: inst.adapter.system, installationId: row.install, conversationKey: row.key, audience: where.audience },
   });

@@ -4979,7 +4979,7 @@
   "rest": [
    "POST /api/ui/org/bridge"
   ],
-  "input_hash": "f454a233584edfbf"
+  "input_hash": "2a6136c4243fe01a"
  },
  {
   "name": "org_bridge_remove",
