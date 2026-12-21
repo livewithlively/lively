@@ -3,7 +3,7 @@
 //
 // 왜 이 계층인가: 한 번만 받기 · 차례 · 끝은 한 번 · 띄우기는 하나 — 이 약속은 전부 행 잠금과 유니크 제약이 지킨다. 가짜 저장소로는 재지 못한다.
 //  신원(A) · 메신저(C) · 실행기는 공용 예시(examples.ts)의 모의다. 타이머는 돌리지 않고 모아 두었다가 시험이 직접 돌린다(프로세스가 죽은 것도 «모아 둔 것을 버린다» 로 만든다).
-//  엣지 표: R 받기 · F 추가 지시 · Q 선택 · A 승인 · X 중단 · S 띄우기와 이어 가기 · D 내보내기 · P 부분 답과 답 나누기 · Y 공용 구독 · K 재시작 복구 · E 비었을 때.
+//  엣지 표: R 받기 · F 추가 지시 · Q 선택 · A 승인 · X 중단 · S 띄우기와 이어 가기 · D 내보내기 · P 부분 답과 답 나누기 · Y 공용 구독 · K 재시작 복구 · W 꺼진 쪽의 차지 · E 비었을 때.
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -12,6 +12,7 @@ const { createRuntime, AskError } = await import(`${DIST}/agent-runtime/runtime.
 const { SegmentStartError } = await import(`${DIST}/agent-runtime/executor.js`);
 const { closedPolicy } = await import(`${DIST}/agent-runtime/ports.js`);
 const store = await import(`${DIST}/agent-runtime/store.js`);
+const { withTenant } = await import(`${DIST}/org/tenant-context.js`);
 const X = await import(`${DIST}/agent-runtime/examples.js`);
 const { U1, U2, U4_EXTERNAL, D1, T1, KEY_D1, KEY_T1, KEY_T2 } = X;
 
@@ -77,6 +78,13 @@ const running = async (o = {}) => { const w = world(o.share); if (o.pool) w.acco
 /** 질문하고 멈춘 실행. */
 const waiting = async (ask = ASK, o = {}) => { const s = await running(o); const { waitId } = await s.w.rt.askChoice(s.id, ask); await s.w.done(s.id, "물었습니다"); return { ...s, waitId }; };
 const awaiting = async (over = {}, o = {}) => { const s = await running(o); const a = approval(`ap-${s.w.inst}`, over); const { waitId } = await s.w.rt.askApproval(s.id, a); await s.w.done(s.id, "청했습니다"); return { ...s, waitId, approvalId: a.approvalId }; };
+
+/** 보내기 차지를 sec 초 뒤에 끝나게 둔다(음수면 이미 끝난 것). null 이면 비운다. */
+const lease = (conv, sec) => itemsPool.query(`UPDATE org_agent_conversation SET deliver_lease = now() + make_interval(secs => $2::float8) WHERE id=$1`, [conv, sec]);
+const leaseOf = async (conv) => (await rows(`SELECT deliver_lease FROM org_agent_conversation WHERE id=$1`, [conv]))[0].deliver_lease;
+const until = async (f) => { for (let i = 0; i < 200; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error("기다리던 일이 일어나지 않았다"); };
+/** 보내지 못한 사건을 여럿 쌓아 둔다. 그때까지 나간 수를 돌려준다. */
+const piled = async (w, id, conv) => { await lease(conv, 60); await w.done(id, "답"); await w.say("다음 일"); await itemsPool.query(`UPDATE org_agent_conversation SET deliver_lease = NULL WHERE id=$1`, [conv]); w.delayed.length = 0; return w.messenger.sent.length; };
 
 const T = {
   // ── R 받기 ──
@@ -437,6 +445,77 @@ const T = {
   async "K5 답을 고른 뒤 죽어도 이어 간다"() { const { w, id, waitId } = await waiting(); await w.send("choice", { waitId, optionIds: ["a"] }, { hold: true }); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.exec.of(id).length === 2, w.exec.of(id).length]; },
   async "K6 중단을 받고 죽어도 정비가 실행기에 다시 멈추라고 한다"() { const { w, id } = await running(); await w.send("cancel", {}, { hold: true }); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.exec.cancelled.includes(w.ref(id)), w.exec.cancelled]; },
   async "K7 원래 대화로 돌아온다 — 재시작 뒤 같은 대화의 말이 앞 말을 잇는다"() { const { w, id } = await running(); await w.done(id, "합계 10"); const v = world(w); const b = await v.say("두 배로"); return [b.conversationId === "c" + (await v.run(id)).conversation_id && w.exec.of(b.runId)[0].prompt.includes("합계 10"), b]; },
+
+  // ── W 꺼진 쪽이 쥐고 있던 차지 — 정비 없이 스스로 잇는다 ──
+  async "W1 보내기 차지를 쥔 쪽이 사라져도, 차지가 끝나면 새 사건 · 정비 없이 나간다 — 아직이면 또 본다. 거절이 여러 번이어도 하나만 건다"() {
+    const { w, id, conv } = await running(); await lease(conv, 60); await w.done(id, "답"); await w.rt.flush(conv); const held = w.kinds(id).includes("completed"), a = w.delayed.length;
+    await w.delayed.shift()(); const b = w.delayed.length; await lease(conv, -1); await w.delayed.shift()();
+    return [!held && a === 1 && b === 1 && w.last(id).kind === "completed" && w.kinds(id).filter((k) => k === "completed").length === 1 && w.delayed.length === 0 && (await leaseOf(conv)) === null, { held, a, b, kinds: w.kinds(id), left: w.delayed.length }];
+  },
+  async "W2 쥔 쪽이 살아서 다 보냈으면 다시 본 쪽은 보내지 않고, 더 걸지 않는다"() {
+    const { w, id, conv } = await running(); const v = world(w); const real = w.messenger.deliver.bind(w.messenger); let go; const gate = new Promise((r) => { go = r; }); w.messenger.deliver = async (t, e) => { await gate; return real(t, e); };
+    w.exec.end(w.ref(id), { status: "done", text: "답" }); await w.rt.segmentEnded(w.ref(id)); const all = Promise.all(w.quick.splice(0).map((f) => f())); await until(async () => (await leaseOf(conv)) !== null); await v.rt.flush(conv); const hung = v.delayed.length;
+    go(); await all; await w.drain(); const n = w.messenger.sent.length; while (v.delayed.length && v.delayed.length < 5) await v.delayed.shift()();
+    return [hung === 1 && w.messenger.sent.length === n && v.delayed.length === 0 && w.kinds(id).filter((k) => k === "completed").length === 1, { hung, n, now: w.messenger.sent.length, left: v.delayed.length }];
+  },
+  async "W3 두 대화가 함께 거절되면 대화마다 하나씩 다시 본다"() {
+    const a = await running(), b = await a.w.say("다른 일", { conversationKey: "slack:T0000001:C0000009:9.9" }), cb = Number(b.conversationId.slice(1)); await lease(a.conv, 60); await lease(cb, 60); a.w.delayed.length = 0;
+    await a.w.done(a.id, "하나"); await a.w.done(b.runId, "둘"); const n = a.w.delayed.length; await lease(a.conv, -1); await lease(cb, -1); for (const f of a.w.delayed.splice(0)) await f();
+    return [cb !== a.conv && n === 2 && a.w.last(a.id).payload.text === "하나" && a.w.last(b.runId).payload.text === "둘", { n, a: a.w.kinds(a.id), b: a.w.kinds(b.runId) }];
+  },
+  async "W4 띄우던 쪽이 사라져도, 정비가 한 번 본 뒤에는 차지가 끝나는 대로 뜬다 — 한 번만"() {
+    const w = world(); const real = w.exec.start.bind(w.exec); let hung = false; w.exec.start = () => { hung = true; return new Promise(() => {}); }; const r = await w.say("해 줘", { hold: true }), run = Number(r.runId.slice(1)); void w.quick.shift()(); await until(async () => hung);
+    w.exec.start = real; const v = world(w); await v.rt.sweep(); await v.drain(); const early = w.exec.of(r.runId).length, a = v.delayed.length; await v.delayed.shift()(); const b = v.delayed.length;
+    await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [run]); await v.delayed.shift()(); await v.drain();
+    return [early === 0 && a === 1 && b === 1 && w.exec.of(r.runId).length === 1 && (await w.run(r.runId)).state === "running" && v.delayed.length === 0, { early, a, b, n: w.exec.of(r.runId).length, left: v.delayed.length }];
+  },
+  async "W5 띄우던 쪽이 살아서 띄웠으면 다시 본 쪽은 띄우지 않고, 더 걸지 않는다"() {
+    const w = world(); const real = w.exec.start.bind(w.exec); let go; const gate = new Promise((r) => { go = r; }); w.exec.start = async (s) => { await gate; return real(s); }; const r = await w.say("해 줘", { hold: true }), run = Number(r.runId.slice(1)); const first = w.quick.shift()();
+    await until(async () => (await rows(`SELECT 1 FROM org_agent_run_segment WHERE run_id=$1`, [run])).length > 0); const v = world(w); await v.rt.sweep(); const a = v.delayed.length; go(); await first; await w.drain(); await v.delayed.shift()();
+    return [a === 1 && w.exec.of(r.runId).length === 1 && v.delayed.length === 0, { a, n: w.exec.of(r.runId).length, left: v.delayed.length }];
+  },
+  async "W6 보내던 중 꺼지면 하던 하나는 끝까지, 차지는 비우고, 나머지는 새 쪽이 차례대로 한 번씩"() {
+    const { w, id, conv } = await running(); const n0 = await piled(w, id, conv), real = w.messenger.deliver.bind(w.messenger); w.messenger.deliver = async (t, e) => { void w.rt.close(0); await new Promise((r) => setTimeout(r, 30)); return real(t, e); };
+    const pend = await rows(`SELECT id FROM org_agent_event WHERE conversation_id=$1 AND delivered_at IS NULL ORDER BY id`, [conv]), sent = await w.rt.flush(conv), freed = (await leaseOf(conv)) === null; w.messenger.deliver = real;
+    const v = world(w); await v.rt.flush(conv); const got = w.messenger.sent.slice(n0).map((x) => `${x.event.runId}:${x.event.seq}`), want = (await rows(`SELECT run_id, seq FROM org_agent_event WHERE id = ANY($1::bigint[]) ORDER BY id`, [pend.map((x) => x.id)])).map((x) => `r${x.run_id}:${x.seq}`);
+    return [pend.length >= 3 && sent === 1 && freed && J(got) === J(want), { pend: pend.length, sent, freed, got, want }];
+  },
+  async "W7 여유가 남아 있으면 남은 사건도 마저 보내고, 다 보낸 뒤에 돌아온다"() {
+    const { w, id, conv } = await running(); await piled(w, id, conv); const real = w.messenger.deliver.bind(w.messenger); let closing = null, seen = -1; const t0 = Date.now();
+    w.messenger.deliver = async (t, e) => { closing ??= w.rt.close(20_000).then(() => { seen = w.messenger.sent.length; }); await new Promise((r) => setTimeout(r, 30)); return real(t, e); };
+    await w.rt.sweep(); await closing; const left = (await rows(`SELECT count(*)::int AS n FROM org_agent_event WHERE conversation_id=$1 AND delivered_at IS NULL`, [conv]))[0].n;
+    return [left === 0 && seen === w.messenger.sent.length && Date.now() - t0 < 5_000 && (await leaseOf(conv)) === null, { left, seen, n: w.messenger.sent.length, ms: Date.now() - t0 }];
+  },
+  async "W8 여유가 끝난 쪽은 새 부탁 · 새 사건을 쥐지 않는다 — 새 쪽이 곧바로 한다"() {
+    const { w, id, conv } = await running(); await w.rt.close(0); await w.done(id, "답"); const b = await w.say("다음 일"); await w.rt.sweep(); await w.drain(); const own = [w.kinds(id).includes("completed"), w.exec.of(b.runId).length, await leaseOf(conv), w.delayed.length];
+    const v = world(w); await v.rt.sweep(); await v.drain(); return [J(own) === J([false, 0, null, 0]) && w.last(id).payload.text !== undefined && w.kinds(id).includes("completed") && w.exec.of(b.runId).length === 1, { own, kinds: w.kinds(id), n: w.exec.of(b.runId).length }];
+  },
+  async "W9 멎은 일은 정한 시간까지만 기다린다"() {
+    const { w, id, conv } = await running(); await piled(w, id, conv); w.messenger.deliver = () => new Promise(() => {}); void w.rt.sweep(); await until(async () => (await leaseOf(conv)) !== null);
+    const t0 = Date.now(); await w.rt.close(200); const ms = Date.now() - t0; return [ms >= 180 && ms < 1_000, { ms }];
+  },
+  async "W10 받아 두고 아직 시작하지 않은 띄우기도 기다린다 — 할 일이 없으면 곧바로 돌아온다"() {
+    const w = world(); const t0 = Date.now(); await w.rt.close(5_000); const idle = Date.now() - t0; const v = world(w); const r = await v.say("해 줘", { hold: true }); let back = false; const closing = v.rt.close(5_000).then(() => { back = true; });
+    await new Promise((x) => setTimeout(x, 60)); const waited = !back; await v.drain(); await closing; return [idle < 200 && waited && v.exec.of(r.runId).length === 1, { idle, waited, n: v.exec.of(r.runId).length }];
+  },
+
+  async "W11 여유가 끝난 쪽은 멈춘 띄우기도 다시 쥐지 않는다"() {
+    const w = world(); w.exec.failStart.push(new SegmentStartError("자리 없음", true)); const r = await w.say("해 줘"), run = Number(r.runId.slice(1)); await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [run]);
+    await w.rt.close(0); await w.rt.sweep(); await w.delayed.shift()(); await w.drain(); const own = w.exec.of(r.runId).length; const v = world(w); await v.rt.sweep(); await v.drain(); return [own === 0 && w.exec.of(r.runId).length === 1, { own, n: w.exec.of(r.runId).length }];
+  },
+  async "W12 보낼 것이 많아도 기다리는 시간 안에 차지를 비운다"() {
+    const { w, id, conv } = await running(); await piled(w, id, conv); await itemsPool.query(`INSERT INTO org_agent_event(conversation_id, run_id, seq, kind, payload) SELECT $1, $2, 500 + g, 'progress', '{"stage":"working","text":"t"}'::jsonb FROM generate_series(1, 8) g`, [conv, Number(id.slice(1))]);
+    let closing = null, free = null; w.messenger.deliver = async () => { closing ??= w.rt.close(600).then(async () => { free = (await leaseOf(conv)) === null; }); await new Promise((r) => setTimeout(r, 120)); };
+    const all = w.rt.sweep(); await until(async () => closing !== null); await closing; await all; const left = (await rows(`SELECT count(*)::int AS n FROM org_agent_event WHERE conversation_id=$1 AND delivered_at IS NULL`, [conv]))[0].n; return [free === true && left > 0, { free, left }];
+  },
+  async "W14 보낼 것이 없으면 다시 볼 것을 걸지 않는다 · 종료 신호가 또 와도 마감이 밀리지 않는다"() {
+    const { w, id, conv } = await running(); await lease(conv, 60); w.delayed.length = 0; await w.rt.flush(conv); const idle = w.delayed.length; await itemsPool.query(`UPDATE org_agent_conversation SET deliver_lease = NULL WHERE id=$1`, [conv]);
+    await w.rt.close(0); void w.rt.close(60_000); await w.done(id, "답"); return [idle === 0 && !w.kinds(id).includes("completed"), { idle, kinds: w.kinds(id) }];
+  },
+  async "W13 번호가 같은 다른 워크스페이스의 대화를 같은 것으로 보지 않는다"() {
+    const { w, id, conv } = await running(); await lease(conv, 60); await w.done(id, "답"); w.delayed.length = 0; const v = world(w), T1 = { id: "00000000-0000-4000-8000-0000000000a1", slug: "a1" }, T2 = { id: "00000000-0000-4000-8000-0000000000a2", slug: "a2" };
+    for (const t of [T1, T2, T1]) await withTenant(t, () => v.rt.flush(conv)); return [v.delayed.length === 2, v.delayed.length];
+  },
 
   // ── E 비었을 때 ──
   async "E1 도구를 하나도 안 주는 정책이면 도구 없이 띄운다"() { const w = world(); w.policy.tools = []; const r = await w.say("해 줘"); const s = w.exec.of(r.runId)[0]; return [Array.isArray(s.policy.tools) && s.policy.tools.length === 0, s.policy.tools]; },
