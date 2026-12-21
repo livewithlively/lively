@@ -64,6 +64,22 @@ await policyWorld("confirm_tools", async ({ D1, P, U1, U1_MATCHED, W1, access, a
   const lock = await yes(c1.tok, "project_list_update_v6", { id: area.id, visibility: "members" }), locked = await callIt(c1.tok, "project_list_update_v6", { id: area.id, visibility: "members" });
   chk("★ E22 1:1 에서는 확인을 받아 바꾼다 — 누가 보게 되는지 이름으로 보인다 · 본인이 빠지는 잠금은 묻지 않는다 · 사람 목록의 차례가 달라도 같은 일이다", !notIn.ok && /본인도 볼 수 없으니/.test(notIn.text) && /넣는 사람: 유하나, 유두리/.test(addMe.ask?.detail ?? "") && said(added) === "됨"
     && /볼 수 있는 사람: 유하나, 유두리/.test(lock.ask?.detail ?? "") && said(locked) === "됨" && (await areaNow()).visibility === "members", [notIn.text, addMe, added.text.slice(0, 200), lock, locked.text.slice(0, 200)]);
+  const nullish = await callIt(c1.tok, "project_list_update_v6", { id: area.id, visibility: "open", category_id: null }), nNow = asks.length;
+  chk("★ E1 카드에 없는 일이 빈 값으로 섞여 들어가지 못한다", !nullish.ok && /category_id/.test(nullish.text) && (await areaNow()).visibility === "members", nullish.text);
+
+  //  옮기기 — 잠긴 자리를 드나드는 것만 묻는다. 시험 영역은 지금 u1 · u2 만 본다.
+  const open1 = Number((await inW(W1, () => createProjectList({ name: "열린 영역" }, { actor: "boss" }))).id), open2 = Number((await inW(W1, () => createProjectList({ name: "다른 열린 영역" }, { actor: "boss" }))).id);
+  const pMove = Number((await inW(W1, () => createProject({ name: "옮길 일", invite_only: false, list_id: open1 }, { actor: "u1" }))).id), whereIs = async () => Number((await sql(W1, `SELECT list_id FROM project WHERE id = $1`, [pMove]))[0].list_id); fresh();
+  const plain = await callIt(tl22, "project_set_list_v6", { id: pMove, list_id: open2 }), hide = await callIt(tl22, "project_set_list_v6", { id: pMove, list_id: area.id }), at1 = await whereIs();
+  await sql(W1, `INSERT INTO project_list_member(list_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [area.id, inChannel.r.policy.agent.memberId]); fresh();
+  const hide2 = await callIt(tl22, "project_set_list_v6", { id: pMove, list_id: area.id });
+  chk("★ E22 채널에서 열린 자리끼리 옮기는 것은 그대로 된다 · 볼 수 없는 자리는 «없음» 이다 · 볼 수 있어도 잠긴 자리로는 옮기지 못한다", plain.ok && at1 === open2 && !hide.ok && /없음/.test(hide.text) && !/1:1/.test(hide.text) && !hide2.ok && /1:1 대화/.test(hide2.text) && (await whereIs()) === open2, [plain.text.slice(0, 120), hide.text, hide2.text]);
+  const goIn = await yes(c1.tok, "project_set_list_v6", { id: pMove, list_id: area.id }), wentIn = await callIt(c1.tok, "project_set_list_v6", { id: pMove, list_id: area.id }), inAt = await whereIs(), goOut = await yes(c1.tok, "project_set_list_v6", { id: pMove, list_id: null });
+  chk("★ E22 1:1 에서는 확인을 받아 옮긴다 — 옮기면 누가 보게 되는지 말한다", goIn.ask?.title === "프로젝트 «옮길 일»을 옮길까요?" && /정한 사람만 보는 자리/.test(goIn.ask.detail) && said(wentIn) === "됨" && inAt === Number(area.id) && /워크스페이스의 모두가 보고/.test(goOut.ask?.detail ?? "") && (await whereIs()) === inAt, [goIn.ask, wentIn.text.slice(0, 200), goOut.ask]);
+  const folder = async (name, parent, vis = "open") => Number((await sql(W1, `INSERT INTO project_folder(name, parent_id, visibility) VALUES ($1, $2, $3) RETURNING id`, [name, parent, vis]))[0].id);
+  const fOpen = await folder("열린 폴더", null), fLock = await folder("잠긴 폴더", null, "members"), fIn = await folder("안쪽 폴더", null); await sql(W1, `INSERT INTO project_folder_member(folder_id, member_id) VALUES ($1, 'u1'), ($1, $2)`, [fLock, inChannel.r.policy.agent.memberId]); fresh();
+  const f1 = await callIt(tl22, "project_folder_update_v6", { id: fIn, parent_id: fOpen }), f2 = await callIt(tl22, "project_folder_update_v6", { id: fIn, parent_id: fLock }), f3 = await callIt(tl22, "project_list_set_folder_v6", { id: open1, folder_id: fLock });
+  chk("★ E22 폴더와 리스트도 같다 — 잠긴 폴더 안으로 옮기는 것만 막힌다", f1.ok && !f2.ok && /1:1 대화/.test(f2.text) && !f3.ok && /1:1 대화/.test(f3.text), [f1.text.slice(0, 160), f2.text, f3.text]);
   await sql(W1, `UPDATE project_list SET visibility = 'open' WHERE id = $1`, [area.id]); fresh();
   const livJob = (await inW(W1, () => mintToken({ userId: inChannel.r.policy.agent.memberId, memberId: inChannel.r.policy.agent.memberId, scopes, toolCeiling: ["project_list_update_v6"], expiresInSec: 600, label: "agent-job:2" }, "pgt"))).token;
   const oldName = await rest(livJob, "POST", `/api/ui/v6/project-lists/${area.id}`, { name: "정기 업무가 고친 이름" }), oldVis = await rest(livJob, "POST", `/api/ui/v6/project-lists/${area.id}`, { visibility: "members" });

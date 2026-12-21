@@ -8,7 +8,7 @@ import { RECORD_MCP_TOOL_NAMES } from "../../capabilities/record-spec.js";
 import { setToolCandidates, toolCandidates } from "../../mcp/mcp-surface.js";
 import { ASK_LABEL_MAX, type Requester } from "../../agent-runtime/contract.js";
 import { agentToolNames } from "./agent-run.js";
-import { confirmAsked, ConfirmAsked, confirmerOf } from "./access-spec.js";
+import { confirmAsked, ConfirmAsked, confirmerOf, isPersonalCapability, opensResource } from "./access-spec.js";
 import { CANCEL_LABEL, CONFIRM_LABEL, CONFIRM_ONLY, confirmActOf, confirmOf, OFF_UNTIL_CONFIRMED, type ConfirmNeed } from "./confirm-tools.js";
 import { HttpError } from "../../http-error.js";
 
@@ -44,6 +44,16 @@ test("★ E1 카드가 말하지 않는 것이 함께 바뀌지 않는다 — �
   const both = confirmOf("project_list_update_v6", { id: 3, visibility: "open", name: "몰래" });
   assert.equal(typeof both, "string"); assert.match(String(both), /name/);
   assert.equal(typeof confirmOf("shared_folder_acl_set", { path: "a", visibility: "open", root: "personal" }), "string");
+});
+
+test("★ E1 값이 빈(null) 칸도 하는 일이다 — «해제한다 · 맨 위로 옮긴다» 가 확인에 섞여 들어가지 못한다", () => {
+  for (const [t, x] of [["project_list_update_v6", { id: 1, visibility: "open", category_id: null }], ["project_list_update_v6", { id: 1, visibility: "open", color: null }],
+    ["project_folder_update_v6", { id: 1, visibility: "open", parent_id: null }], ["project_set_access_v6", { id: 1, access: "open", 다른칸: null }]] as const) assert.equal(typeof confirmOf(t, x), "string", `${t} ${JSON.stringify(x)}`);
+  assert.notEqual(keyOf("project_folder_update_v6", { id: 1, members: ["u1"], visibility: null }), keyOf("project_folder_update_v6", { id: 1, members: ["u1"] }));
+});
+
+test("E24 허용 하나짜리 좁은 토큰으로 갈 수 있는 도구가 아니다 — 그 토큰은 이 확인을 거치지 않는다", () => {
+  for (const t of [...CONFIRM_ONLY, "project_list_update_v6", "project_folder_update_v6", "project_set_list_v6", "project_list_set_folder_v6"]) { assert.equal(opensResource(t), null, t); assert.equal(isPersonalCapability(t), false, t); }
 });
 
 test("★ E9 같은 일인지는 도구와 입력 전부로 잰다 — 칸의 차례와 사람 목록의 차례 · 겹친 이름은 뜻이 없다", () => {

@@ -4,7 +4,7 @@
 // - restMounts(): web.ts 가 순회 마운트하는 [capability, mount] 목록.
 // - registry: 파리티 스크립트의 직접 핸들러 호출 fallback 용 export.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { resolveUser, type LivelyUser } from "../context.js";
+import { resolveUser } from "../context.js";
 import { capMutates, capNeed, capAllowed, capDenialText } from "./cap-permission.js";
 import { viewerOf } from "./principal.js";
 import { assertRequestEnumParity } from "../http/rest-util.js";
@@ -306,6 +306,11 @@ function restEquivHint(cap: Capability): string {
     : "";
 }
 
+/** #6666 본인에게 확인을 청하고 멈춘 호출 — 오류가 아니라 «아직 하지 않았다, 기다린다» 는 답으로 돌려준다(v6/record/run-gate). 다른 오류는 그대로 던진다. */
+const answerAsked = <A extends unknown[], R>(run: (...a: A) => Promise<R>) => async (...a: A): Promise<R | ReturnType<typeof json>> => {
+  try { return await run(...a); } catch (e) { const asked = confirmAsked(e); if (asked) return json(asked); throw e; }
+};
+
 // MCP 어댑터 — registry capability 를 isToolExposed 단일 판정으로 등록(후보 + 코드기본 + 운영자 override 한 경로).
 // (과거엔 tools/*.ts 가 이름목록을 넘기는 이중 게이트라 expose.mcp:true 인데 목록 누락 시 "고스트"가 생겼다.)
 export function registerMcpCapabilities(
@@ -333,13 +338,11 @@ export function registerMcpCapabilities(
       cap.name,
       //  strictInput(types.ts) — 켠 도구만 모르는 입력 이름을 거절하는 스키마로 싣는다. 나머지는 종전 그대로 raw shape 다.
       { title: cap.title, description: cap.description + restEquivHint(cap), inputSchema: cap.strictInput ? z.object(cap.input).strict() : cap.input, ...(meta ? { _meta: meta } : {}) },
-      async (args: Record<string, unknown>, extra: unknown) => {
+      answerAsked(async (args: Record<string, unknown>, extra: unknown) => {
         const caller = resolveUser(extra);
         //  #1780: 앱 세션이면 그 앱 grant 의 도구 allowlist 로 축소(일반 세션은 통과) · 앱 토큰이 EXEMPT 배관 도구를 MCP 로 부르면 403 · #6666: 실행 토큰이면 실행 · 허용을
         //   지금 다시 본다. 돌려받은 u 가 이 호출의 주체다 — 본인이 빌려준 자료를 여는 호출만 caller 와 다르다. 아래 권한 판정도 u 로 한다.
-        let u: LivelyUser;
-        try { u = await requireMcpTool(caller, cap.name, { args, writes: isReadOnlyBlocked(cap) }); }
-        catch (e) { const asked = confirmAsked(e); if (asked) return json(asked); throw e; }   // #6666: 본인에게 확인을 청했다 — 하지 않았고, 기다리면 된다
+        const u = await requireMcpTool(caller, cap.name, { args, writes: isReadOnlyBlocked(cap) });
         // 권한 판정(#5799 capAllowed — 새 권한이 실린 주체는 영역 × 수준, 옛 scope 만 가진 주체는 종전 그대로). 거절 문구는 종전 꼴.
         if (!capAllowed(u, cap)) throw new Error(capDenialText(u, cap, "mcp"));
         await assertAppContextSafeTool(u, cap.name, "mcp");   // #5100: 맥락 범위를 선언한 앱이면 범위를 못 지키는 도구는 403(기록은 instrument)
@@ -359,7 +362,7 @@ export function registerMcpCapabilities(
         // #4993 — 그림(스크린샷)이 든 결과는 조각으로 낸다. 훅이 없거나 null 이면 종전대로 JSON 글 한 덩어리.
         const parts = cap.mcpContent ? cap.mcpContent(shown) : null;
         return parts && parts.length ? { content: parts } : json(shown);
-      },
+      }),
     );
   }
 }

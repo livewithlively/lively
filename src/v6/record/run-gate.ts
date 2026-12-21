@@ -11,7 +11,7 @@ import { getMember } from "../../org/store/members.js";
 import { ALWAYS_TOOLS, ANY, ACCESS_TOOL, ConfirmAsked, confirmerOf, DM_ONLY, onlyMember, resourceOfCall, toolsOfCapability } from "./access-spec.js";
 import { findGrant, liveGrantById, markGrantUsed, narrowsTo, resourceSeenBy, takeConfirm, type Grant } from "./access.js";
 import { ceilingOf } from "./ceiling.js";
-import { confirmOf, type ConfirmNeed } from "./confirm-tools.js";
+import { confirmFor, type ConfirmNeed } from "./confirm-tools.js";
 import { agentById, hasPersonalUse, loadRun, markPrivateRead, type RunRow } from "./run-store.js";
 
 export interface ToolCallFacts {
@@ -89,7 +89,7 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
 
   const { tools, resourceOnly, lentOnly, needsMe } = await ceilingOf(agent, run, tool);
   //  본인의 확인을 받을 일이면 그 확인이 이 호출의 허락이다 — 아래의 개인 자료 · 공용 기록 규칙보다 먼저 본다(그 사람이 무엇을 하는지 보고 정한 일이다).
-  const need = confirmOf(tool, facts.args);
+  const need = await confirmFor(tool, facts.args, run.identity.memberId);
   if (need) return tools.has(tool) ? requireConfirm(user, run, tool, need) : refuse("dm_only", DM_ONLY);
   //  본인의 계정을 빌린 도구 — 그 사람으로 바꿔 부른다. 읽는 것만이다(적는 도구였다면 여기서 막힌다).
   if (lentOnly.has(tool)) {

@@ -149,7 +149,7 @@ export async function requireAppTool(user: LivelyUser, toolName: string, facts: 
   if (user.toolCeiling != null && !user.appId) {
     await refuseForbidden(user, toolName);
     //  정기 업무처럼 물을 사람이 없는 실행 — «고치기» 도구에 섞인 공개범위 칸은 본인의 확인을 받을 일이라 하지 않는다(v6/record/confirm-tools).
-    if ((await import("../v6/record/confirm-tools.js")).confirmOf(toolName, facts.args)) throw new HttpError(403, "누가 보는지를 바꾸는 일은 사람에게 확인받을 수 있는 1:1 대화에서만 합니다. 그 칸을 빼고 부릅니다", { body: { code: "dm_only" } });
+    if (await (await import("../v6/record/confirm-tools.js")).confirmFor(toolName, facts.args, user.userId)) throw new HttpError(403, "누가 보는지를 바꾸는 일은 사람에게 확인받을 수 있는 1:1 대화에서만 합니다. 그 칸을 빼고 부릅니다", { body: { code: "dm_only" } });
   }
   return user;
 }
