@@ -8,7 +8,7 @@ import type { AgentJobRow } from "./store.js";
 let pass = 0;
 const t = async (name: string, fn: () => Promise<void> | void): Promise<void> => { try { await fn(); } catch (e) { console.log(`not ok  ${name}`); throw e; } pass++; console.log(`ok  ${name}`); };
 const job = (o: Partial<AgentJobRow> = {}): AgentJobRow => ({ id: 7, session_id: "job-7-0a1b2c3d", label: "CI 지킴이 · 아침", ...o }) as AgentJobRow;
-const deps = (fail?: string) => { const calls: Array<[string, string, Record<string, unknown>]> = []; return { calls, d: { rpc: async (n: string, op: "runJob" | "stopJob", a: Record<string, unknown>) => { calls.push([n, op, a]); if (fail) throw new Error(fail); return {}; }, gatewayUrl: async () => "https://acme.example.com" as string | null, workspace: () => "acme" } }; };
+const deps = (fail?: string, refuse: string | null = null) => { const calls: Array<[string, string, Record<string, unknown>]> = []; return { calls, d: { rpc: async (n: string, op: "runJob" | "stopJob", a: Record<string, unknown>) => { calls.push([n, op, a]); if (fail) throw new Error(fail); return {}; }, gatewayUrl: async () => "https://acme.example.com" as string | null, workspace: () => "acme", refusal: async () => refuse } }; };
 const O = { nodeId: "mac", agentKey: "ci-keeper", home: "box_agent--ci-keeper" };
 const err = async (p: Promise<unknown>): Promise<JobLaunchError> => { try { await p; } catch (e) { return e as JobLaunchError; } throw new Error("던지지 않았다"); };
 
@@ -26,6 +26,7 @@ await t("L3 남의 홈 · 세션 번호가 없는 작업 · 바깥 주소를 모
   const w = deps(); for (const o of [{ ...O, home: "box_agent--liv" }, { ...O, home: "box_sangmin" }]) assert.equal((await err(launchNodeJob(job(), "S", o, w.d))).transient, false);
   await err(launchNodeJob(job({ session_id: null }), "S", O, w.d)); await err(launchNodeJob(job({ session_id: "box-a-1" }), "S", O, w.d)); await err(launchNodeJob(job(), "S", O, { ...w.d, gatewayUrl: async () => null })); assert.equal(w.calls.length, 0);
 });
+await t("L3b 접수 뒤에 쓸 수 없게 된 컴퓨터면 비밀을 보내기 전에 멈춘다", async () => { const w = deps(undefined, "이 컴퓨터를 쓸 수 없어요"); const e = await err(launchNodeJob(job(), "SECRET", O, w.d)); assert.deepEqual([e.message, e.transient, w.calls.length], ["이 컴퓨터를 쓸 수 없어요", false, 0]); });
 await t("L4 걷기는 그 노드에, 판이 볼 자리는 자리표와 바깥 주소", async () => {
   const w = deps(); await killNodeJob("job-7-0a1b2c3d", "mac", w.d); assert.deepEqual(w.calls, [["mac", "stopJob", { sessionId: "job-7-0a1b2c3d" }]]); await assert.rejects(killNodeJob("job-7-0a1b2c3d", "mac", deps("node-offline").d));
   assert.deepEqual(await nodePaneView({ gatewayUrl: async () => "https://acme.example.com/" }), { cwd: JOB_DIR_PLACEHOLDER, gateway: "https://acme.example.com", workspace: null }); await assert.rejects(nodePaneView({ gatewayUrl: async () => null }));
@@ -34,6 +35,7 @@ await t("L5 어느 컴퓨터에서 돌아도 되나 — 책임자의 것이거�
   const mine = { owner_member: "sm", shared: false }, shared = { owner_member: "wj", shared: true }, other = { owner_member: "wj", shared: false }, KEY = { kind: "workspace_key" }, me = { kind: "member", memberId: "sm" }, pool = { kind: "shared", memberId: "shared-claude-1" }, seat = { kind: "service_seat", memberId: "sm" };
   const r = (n: typeof mine | null, account: { kind: string; memberId?: string }, ownerIsAdmin = false, sponsor: string | null = "sm"): boolean => nodeRunRefusal(n, { sponsor, account, ownerIsAdmin }) === null;
   assert.deepEqual([r(mine, KEY), r(shared, KEY), r(other, KEY), r(null, KEY), r(mine, KEY, false, null), r(shared, KEY, false, null)], [true, true, false, false, false, false]);
+  assert.deepEqual([r({ ...mine, enabled: false } as never, KEY), r({ ...shared, session_host: true } as never, KEY)], [false, false], "꺼 둔 노드 · 세션 호스트");
   assert.deepEqual([r(mine, me), r(shared, me), r(shared, me, true)], [true, false, false], "개인 계정은 그 주인의 컴퓨터로만"); assert.deepEqual([r(mine, pool), r(mine, pool, true), r(shared, pool, true), r(mine, seat), r(mine, seat, true)], [false, true, true, false, true], "공용 구독은 주인이 관리자일 때만");
 });
 console.log(`# ${pass} pass`);

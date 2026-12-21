@@ -275,11 +275,11 @@ export async function agentJobPlace(id: number): Promise<{ agentHome: string | n
     throw e;
   }
 }
-/** 그 대화만의 홈 가운데 이만큼(시간) 아무 작업도 없던 것 — 비울 차례다. 도는 작업이 있으면 오지 않는다. */
+/** 그 대화만의 홈 가운데 이만큼(시간) 아무 작업도 없던 것 — 비울 차례다. 도는 작업이 있으면 오지 않는다. 차례는 아무렇게나다 — 비우지 못하는 홈이 여럿이어도 뒤의 것을 막지 않는다. */
 export async function idleConversationHomes(idleHours: number, limit: number): Promise<string[]> {
   try {
     return (await q(itemsPool, `SELECT agent_home FROM org_agent_job WHERE agent_home LIKE 'box\\_agentc%' GROUP BY agent_home
-      HAVING bool_and(status IN ('done','failed','timeout','canceled')) AND max(updated_at) < now() - make_interval(hours => $1) ORDER BY max(updated_at) LIMIT $2`, [idleHours, limit])).map((r) => String(r.agent_home));
+      HAVING bool_and(status IN ('done','failed','timeout','canceled')) AND max(updated_at) < now() - make_interval(hours => $1) ORDER BY random() LIMIT $2`, [idleHours, limit])).map((r) => String(r.agent_home));
   } catch (e) { if (undefinedColumn(e)) return []; throw e; }
 }
 /** 비웠다 — 다시 비울 것으로 나오지 않게 그 홈을 쓴 옛 작업에서 이름을 지운다. 그 사이 새로 생긴 작업의 이름은 남는다. */

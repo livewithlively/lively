@@ -84,7 +84,20 @@ async function clearConversationHome(home: string): Promise<void> {
 /** 노드에 판을 띄우고 걷는 길 — 노드와의 연결은 이 게이트웨이 프로세스가 쥐고 있다(node/registry). */
 async function nodeLaunchDeps(): Promise<import("./launch-node.js").NodeLaunchDeps> {
   const [{ nodeRpc }, { gatewayUrl }, { tenantSlug }] = await Promise.all([import("../node/registry.js"), import("../gateway-url.js"), import("../terminal/catalog.js")]);
-  return { rpc: (n, op, args) => nodeRpc(n, op, args), gatewayUrl, workspace: () => tenantSlug() };
+  return {
+    rpc: (n, op, args) => nodeRpc(n, op, args), gatewayUrl, workspace: () => tenantSlug(),
+    refusal: async (job, nodeId, agentKey) => {
+      const [{ itemsPool }, { accountOfJob }] = await Promise.all([import("../db/client.js"), import("../agent-runtime/job-executor.js")]);
+      const a = (await itemsPool.query(`SELECT sponsor_member FROM agent WHERE key=$1`, [agentKey])).rows[0] as { sponsor_member?: string } | undefined;
+      return nodeRefusalNow(nodeId, { sponsor: a?.sponsor_member ?? null, account: accountOfJob(job, await sharedSeatJob(job)) });
+    },
+  };
+}
+/** 이 에이전트의 일을 그 컴퓨터에서 돌려도 되나(launch-node.nodeRunRefusal 에 지금의 사실을 잇는다) — 접수할 때(agent-runtime)와 띄우기 직전이 같은 판정을 쓴다. */
+export async function nodeRefusalNow(nodeId: string, o: { sponsor: string | null; account: { kind: string; memberId?: string | null } }): Promise<string | null> {
+  const [{ getNode }, { nodeRunRefusal }, { getMember }, { effectiveScopes }] = await Promise.all([import("../node/store.js"), import("./launch-node.js"), import("../org/store/members.js"), import("../auth/permissions.js")]);
+  const n = (await getNode(nodeId)) ?? null, owner = n?.owner_member ? await getMember(n.owner_member) : null;
+  return nodeRunRefusal(n, { ...o, ownerIsAdmin: !!owner && owner.state === "active" && effectiveScopes(owner).includes("admin") });
 }
 
 const LISTENING_SINCE = Date.now() - Math.round(process.uptime() * 1000);

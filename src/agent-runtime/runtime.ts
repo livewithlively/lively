@@ -4,7 +4,7 @@
 //   ② 끝은 한 번이다. 중단을 받은 실행은 그 뒤에 온 완료를 답으로 내지 않는다.
 //   ③ 받은 것 · 띄운 것 · 전한 것을 완료로 말하지 않는다. 멈춤도 실행기가 멈췄다고 할 때 말한다.
 //  타이머(later)는 빠르게 하려는 것이고, 프로세스가 죽어도 sweep 이 같은 일을 이어 한다.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { itemsPool, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import {
@@ -59,6 +59,8 @@ const NOT_READY = "아직 준비 중이에요. 잠시 뒤 다시 보내 주세�
 /** 답할 메신저의 자리가 없는 일(정기 업무 · 깨우기)이 도는 자리 — 사건은 실행 기록에만 남는다(live 가 받아 주는 쪽을 꽂는다). */
 export const LIVELY = "lively";
 const WORK_INSTALLATION = "lively-work";
+/** 일마다 제 대화다 — 번호가 길면 줄여 적되, 앞이 같은 두 번호가 한 대화로 합쳐지지 않게 한다. */
+const workKey = (agentKey: string, eventId: string): string => { const k = `work:${agentKey}:${eventId}`; return k.length <= KEY_MAX ? k : `work:${agentKey}:${createHash("sha256").update(eventId).digest("hex")}`; };
 const workAudience = (agentKey: string): Audience => ({ scope: "group", placeKey: `lively:work:${agentKey}`.slice(0, KEY_MAX), memberId: null, hasExternal: false });
 const unplaced = (run: Pick<RunRow, "work" | "audience">): boolean => !!run.work && run.audience.placeKey.startsWith("lively:work:");
 const STOPPED = "멈췄어요.";
@@ -164,7 +166,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (!b.ok) return refused(b.code, b.message);
     const { availability: can } = await d.account({ agentKey, requester });
     if (!can.available) return refused("account_unavailable", [can.message, can.fix?.text].filter(Boolean).join(" "));
-    const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: `work:${agentKey}:${req.eventId}`.slice(0, KEY_MAX), audience: workAudience(agentKey) };
+    const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: workKey(agentKey, req.eventId), audience: workAudience(agentKey) };
     const from = { installationId: at.installationId, eventId: req.eventId };
     try {
       const done = await st.withTx(async (c) => {
@@ -182,7 +184,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         if (open.length >= MAX_OPEN_PER_CONVERSATION) { await st.forgetInbound(inbound, c); return { full: open.length }; }
         const run = await st.insertRun(c, {
           conversationId: conv.id, sourceEvent: req.eventId, requester, mode: req.reply ? runModeOf(requester, at.audience) : "autonomous", audience: at.audience, askedAgent: agentKey, prompt: req.text,
-          attachments: req.attachments ?? [], context: req.context ?? [], work: { agentKey, routine, title: b.brief.title, text: b.brief.text, timeoutMin: b.brief.timeoutMin },
+          attachments: req.attachments ?? [], context: req.context ?? [], work: { agentKey, routine, title: b.brief.title, text: b.brief.text, timeoutMin: b.brief.timeoutMin, feedbackIds: b.brief.feedbackIds },
         });
         const ahead = open.filter((r) => r.state !== "waiting").length;
         await st.emit(c, run, "accepted", { ahead, agent: null, sourceEventId: req.eventId, requester: requester.actor });
@@ -194,11 +196,11 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       if ("busy" in done) return { status: "busy", runId: outId("r", done.busy!) };
       if ("over" in done) return refused("limit", done.over!);
       if ("full" in done) return refused("limit", `이 대화에 아직 끝나지 않은 일이 ${done.full}개 있어요. 끝난 뒤 다시 보내 주세요.`);
-      soon(() => d.policy().workTaken(outId("r", done.run), b.brief));
       push(done.conv);
       return done.result;
     } catch (e) {
-      if (st.notMigrated(e)) return refused("off", NOT_READY);
+      //  배포 중 — 새 칸이 아직 없다. 꺼져 있는 것("off")과 가른다: 곧 되므로 부르는 쪽이 같은 번호로 다시 부른다.
+      if (st.notMigrated(e)) return refused("policy_unavailable", NOT_READY);
       throw e;
     }
   }

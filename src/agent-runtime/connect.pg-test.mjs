@@ -50,7 +50,7 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
     await add("sk-common"); await add("sk-mine", { to: ["u1"] }); await add("sk-codex", { harness: "codex" }); await itemsPool.query(`INSERT INTO org_hook(id, event) VALUES ('pgt-hook','PreToolUse')`); await add("sk-hook", { hook: "pgt-hook" }); await add("sk-human", { fm: { "disable-model-invocation": true } }); await add("sk-barred");
     await (await at("org/store/harness-rules.js")).setHarnessRule({ kind: "skill", id: "sk-barred", subject: { kind: "agent", id: liv.key } }, "forbid", null, { actor: "pgt" });
   });
-  const skillsOf = (p) => (p.skills ?? []).map((s) => s.id).filter((x) => x.startsWith("sk-")).sort().join();
+  const skillsOf = (p) => (p.files ?? []).map((f) => /^skills\/([^/]+)\/SKILL\.md$/.exec(f.path)?.[1] ?? "").filter((x) => x.startsWith("sk-")).sort().join();
 
   /** 다음에 뜬 판의 첫 말 — 받은 것(지시 · 도구 토큰)과 그 뒤의 말을 할 손을 준다. */
   let seen = 0;

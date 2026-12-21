@@ -17,7 +17,7 @@ export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => 
 
 export interface ConversationRow { id: number; system: string; installation_id: string; conversation_key: string; agent_key: string | null; audience: Audience }
 /** 대화의 말이 아니라 맡긴 일이면 그 할 일(contract WorkBrief). */
-export interface RunWork { agentKey: string; routine: string | null; title: string; text: string; timeoutMin: number | null }
+export interface RunWork { agentKey: string; routine: string | null; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[] }
 export interface RunRow {
   id: number; conversation_id: number; state: RunState; source_event: string | null; requester: Requester; requester_key: string; requester_member: string | null;
   mode: RunMode; audience: Audience; asked_agent: string | null; prompt: string; attachments: AttachmentRef[]; context: ContextLine[];
@@ -34,8 +34,9 @@ export interface WaitRow {
   id: number; run_id: number; kind: "choice" | "approval"; state: "open" | "deciding" | "answered" | "expired" | "closed"; ask: Record<string, unknown>; approval_id: string | null; answer_by: Date;
 }
 
+//  work 는 행을 통째로 옮겨 읽는다 — 배포는 새 게이트웨이를 먼저 띄우고 이관을 맨 끝에 한다. 칸 이름을 바로 쓰면 그 몇 분 동안 모든 대화가 «없는 칸» 으로 멎는다(칸이 없으면 null 이다).
 const RUN_COLS = `id, conversation_id, state, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context, agent, identity,
-  policy_version, account, visible_to, held_text, result_text, error_code, error_message, cancel_requested_at, cancel_by, approvals, last_seq, created_at, started_at, ended_at, updated_at, work`;
+  policy_version, account, visible_to, held_text, result_text, error_code, error_message, cancel_requested_at, cancel_by, approvals, last_seq, created_at, started_at, ended_at, updated_at, to_jsonb(org_agent_run)->'work' AS work`;
 const SEG_COLS = `id, run_id, n, why, state, executor, exec_ref, policy_version, identity, tools, resumed_from, outcome, attempts, updated_at`;
 const num = <T extends Record<string, unknown>>(r: T | undefined, keys: string[]): T | null =>
   r ? { ...r, ...Object.fromEntries(keys.map((k) => [k, r[k] == null ? null : Number(r[k])])) } : null;
@@ -106,10 +107,11 @@ export interface NewRun {
 }
 export async function insertRun(c: Tx, n: NewRun): Promise<RunRow> {
   const a = n.requester.actor;
+  //  work 칸은 맡긴 일일 때만 적는다 — 이관 전에도 대화의 말은 그대로 받는다(RUN_COLS 머리말). 맡긴 일은 이관이 끝난 뒤에 시작한다.
   return runOf(await one(c,
-    `INSERT INTO org_agent_run(conversation_id, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context, work)
-     VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb,$12::jsonb) RETURNING ${RUN_COLS}`,
-    [n.conversationId, n.sourceEvent, J(n.requester), actorKey(a), a.memberId, n.mode, J(n.audience), n.askedAgent, n.prompt, J(n.attachments), J(n.context), n.work ? J(n.work) : null]))!;
+    `INSERT INTO org_agent_run(conversation_id, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context${n.work ? ", work" : ""})
+     VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb${n.work ? ",$12::jsonb" : ""}) RETURNING ${RUN_COLS}`,
+    [n.conversationId, n.sourceEvent, J(n.requester), actorKey(a), a.memberId, n.mode, J(n.audience), n.askedAgent, n.prompt, J(n.attachments), J(n.context), ...(n.work ? [J(n.work)] : [])]))!;
 }
 /** 그 에이전트의 그 업무에서 끝나지 않은 실행. 트랜잭션이 끝날 때까지 같은 업무를 시작하는 다른 쪽을 세워 둔다(정기 실행과 깨우기가 겹쳐도 하나만). */
 export async function openWork(c: Tx, agentKey: string, routine: string): Promise<number | null> {
@@ -308,7 +310,7 @@ export async function setWait(c: Db, id: number, from: ReadonlyArray<WaitRow["st
 // ── 앞에서 오간 말 ─────────────────────────────────────────────────────────────────────────
 export async function pastRuns(conversationId: number, beforeRunId: number, limit = 20): Promise<PastRun[]> {
   const rows = await q(itemsPool,
-    `SELECT requester, CASE WHEN work IS NULL THEN prompt ELSE concat_ws(E'\\n', '(' || (work->>'title') || ')', NULLIF(prompt, '')) END AS prompt, result_text, audience, visible_to, mode, ended_at FROM org_agent_run WHERE conversation_id=$1 AND id<$2 ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit]);
+    `SELECT requester, concat_ws(E'\\n', '(' || (to_jsonb(org_agent_run)->'work'->>'title') || ')', NULLIF(prompt, '')) AS prompt, result_text, audience, visible_to, mode, ended_at FROM org_agent_run WHERE conversation_id=$1 AND id<$2 ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit]);
   return rows.reverse().map((r) => ({
     requesterName: String((r.requester as Requester).actor.displayName ?? ""), prompt: String(r.prompt), answer: (r.result_text as string | null) ?? null,
     audience: r.audience as Audience, visibleTo: (r.visible_to as Audience | null) ?? null, mode: r.mode as RunMode, ended: r.ended_at != null,

@@ -375,10 +375,10 @@ export interface PolicyPort {
   runKit?(runId: string): Promise<RunKit>;
   /**
    * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
-   *  아무것도 바꾸지 않는다. 실행이 접수되면 workTaken 으로 알린다.
+   *  아무것도 바꾸지 않는다. 그 할 일로 실행이 뜨면 workTaken 으로 알린다.
    */
   workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null }): Promise<WorkBriefResult>;
-  /** 그 할 일로 실행이 생겼다 — 실은 피드백을 «전했다» 로 적는다. */
+  /** 그 할 일이 실제로 떴다 — 실은 피드백을 «전했다» 로 적는다. 띄우지 못한 일의 피드백은 다음 실행에 다시 실린다. 같은 일에 여러 번 불러도 같다. */
   workTaken(runId: string, brief: WorkBrief): Promise<void>;
   /** 실행이 끝났다 — «이번만» 허용과 실행 토큰을 곧바로 끊는다. 여러 번 불러도 같다. */
   closeRun(runId: string, why: string): Promise<void>;

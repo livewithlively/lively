@@ -93,12 +93,14 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       if (no) throw new SegmentStartError(no.why, no.transient, "executor_off", null, s.requester.trigger === "schedule" ? NODE_WAIT_ATTEMPTS : null);
       const home = setup.builtin && setup.home !== "fresh" && (node || jobs.agentHomes === true) ? agentHomeName(s.policy.agent.key, setup.home === "conversation" ? s.conversationId : null) : null;
       try {
-        const row = await enqueueAgentJob({
+        const put = (home: string | null): Promise<AgentJobRow> => enqueueAgentJob({
           requester: actorKey(s.requester.actor), accountKind: own ? "subscription" : "api_key", accountMember: own, appId: d.appId, projectId: null, cwd: home ? (node ? JOB_DIR_PLACEHOLDER : d.workDirOf(home)) : appFolderCwd(d.appId), harness: "claude",
           model: use.model, label: (s.title ?? `대화 실행 ${s.runId}`).slice(0, LABEL_MAX), prompt: s.prompt, resumeConversation: prev?.conversation_id ?? null, resumeJobId: prev?.id ?? null, timeoutSec: timeoutSecOf(s.timeoutMin, p),
           homeless: !home, agentHome: home, nodeId: node, sharedSeat: s.account.kind === "service_seat", appServerOwn: false, appInstructions: s.policy.instructions, mcpOnly: !setup.builtin, toolAllowlist: s.policy.tools, effort: use.effort,
           recordAgent: s.policy.agent.key, runSegment: segment,
         }, p, jobs);
+        //  이관 전(새 게이트웨이가 먼저 뜬 몇 분)에는 홈 칸이 없다 — 그동안은 이 구간만의 빈 홈에서 돈다. 정한 컴퓨터가 있으면 다른 곳에서 돌리지 않고 기다린다.
+        const row = await put(home).catch((e) => { if (home && !node && (e as { code?: string })?.code === "42703") return put(null); throw e; });
         return { ref: String(row.id) };
       } catch (e) {
         //  같은 구간을 다른 쪽이 먼저 띄웠다 — 그 작업을 쓴다.

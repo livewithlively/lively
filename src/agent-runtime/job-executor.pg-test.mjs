@@ -159,6 +159,12 @@ const T = {
     const w = world({ agentHomes: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId);
     return [js.length === 2 && js.every((j) => j.agent_home === "box_agent--liv" && j.account_kind === "subscription") && q.transcript?.conv === `${SID}1` && q.argv.includes("--resume"), { t: q.transcript?.conv, js: js.map((x) => [x.agent_home, x.resume_job_id]) }];
   },
+  async "H12 배포 중 — 홈 칸이 아직 없으면 이 구간만의 빈 홈에서 돌고, 정한 컴퓨터가 있으면 다른 곳에서 돌리지 않고 기다린다"() {
+    const w = world({ agentHomes: true }), v = world({ agentHomes: true, nodes: { mac: null } }); w.policy.setup = SETUP; let r, j, q; for (const c of ["agent_home", "node_id"]) await itemsPool.query(`ALTER TABLE org_agent_job RENAME COLUMN ${c} TO ${c}_not_yet`);
+    try { ports.registerPolicy(w.policy); r = await w.say("해 줘"); [j] = await w.jobsOf(r.runId); const p = await w.boot(r.runId); await w.result(p, "했어요"); ports.registerPolicy(v.policy); v.policy.setup = { ...SETUP, node: "mac" }; q = await v.say("해 줘"); } finally { for (const c of ["agent_home", "node_id"]) await itemsPool.query(`ALTER TABLE org_agent_job RENAME COLUMN ${c}_not_yet TO ${c}`); }
+    const none = (await v.jobsOf(q.runId)).length; await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [q.runId.slice(1)]); await v.rt.sweep(); await v.drain(); const [late] = await v.jobsOf(q.runId);
+    return [j.homeless === true && w.last(r.runId).payload.text === "했어요" && none === 0 && late?.node_id === "mac", { j, last: w.last(r.runId), none, late }];
+  },
   async "H9 이름은 업무의 이름으로 — 작업 목록에서 무슨 일인지 보인다"() { const w = world(); const r = await w.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `jw${++ev}` })); await w.drain(); const [j] = await w.jobsOf(r.runId); return [j.label === "리브 · 하루 점검" && j.requester === "lively:agent:liv" && j.timeout_sec === 20 * 60, j]; },
 
   async "J4 같은 구간을 겹쳐 띄워도 작업은 하나"() {
