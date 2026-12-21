@@ -6783,7 +6783,9 @@
   "scope": "memory",
   "mcp": true,
   "mutates": true,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/agent-runs/ask"
+  ],
   "input_hash": "8ebdfed51f66cb1a"
  },
  {
