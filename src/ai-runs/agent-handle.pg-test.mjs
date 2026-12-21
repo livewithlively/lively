@@ -120,7 +120,7 @@ try {
   // ── S1 누가 내용을 보나 ──
   const s1 = { sponsor: await attempt(() => getRunFor(h1.id, person(SPONSOR), live)), other: await attempt(() => getRunFor(h1.id, inApp(OTHER), live)), admin: await attempt(() => getRunFor(h1.id, admin, live)) };
   const screens = [], own = { sponsor: { surface: "web", member: SPONSOR }, admin: web }; for (const who of Object.values(own)) screens.push((await record.call("agent_overview", who, { agent: "ah-main" })).runs);
-  chk("S1b 「에이전트」 화면의 최근 실행 — 책임자 · 관리자에게도 앱에서 맡긴 일은 한 줄씩 상태만 보인다(답 · 부탁한 말이 없다)", screens.every((rs) => rs.length >= 8 && rs.filter((r) => r.ref === `conversation:r${c1.id}`).length === 1 && !rs.some((r) => r.id === h1.id && !r.ref) && !/12건|합계|이번 주 숫자/.test(JSON.stringify(rs)) && rs.some((r) => /부를 수 있는 앱이 아닙니다/.test(r.error ?? ""))), screens.map((rs) => rs.map((r) => [r.id, r.ref, r.label, r.status, r.result, r.error])));
+  chk("S1b 「에이전트」 화면의 최근 실행 — 책임자 · 관리자에게도 앱에서 맡긴 일은 한 줄씩 상태만 보인다(답 · 부탁한 말이 없다)", screens.every((rs) => rs.length >= 8 && rs.filter((r) => r.ref === `conversation:r${c1.id}`).length === 1 && rs.filter((r) => !r.ref).every((r) => r.label === "받지 못한 부탁" && r.status === "failed") && !/12건|합계|이번 주 숫자/.test(JSON.stringify(rs)) && rs.some((r) => /부를 수 있는 앱이 아닙니다/.test(r.error ?? ""))), screens.map((rs) => rs.map((r) => [r.id, r.ref, r.label, r.status, r.result, r.error])));
   chk("S1 책임자 · 남은 앱에서 맡긴 일의 내용을 보지 못한다(404) · 관리자는 상태만 본다", s1.sponsor.status === 404 && s1.other.status === 404 && s1.admin.out?.status === "done" && s1.admin.out.result === undefined && !/12건/.test(JSON.stringify(s1.admin.out)), s1);
 } catch (e) { fail++; console.error("FAIL 예외 —", e?.stack || e); }
 finally {
