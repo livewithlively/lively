@@ -21,13 +21,20 @@ const why = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 
 /** 글을 나중에 찾을 표식 — 실행의 무작위 열쇠에서 뽑는다. 메신저의 다른 앱이 볼 수 있는 칸이라 뜻이 있는 값을 싣지 않는다. */
 const markOf = (r: store.RunRow, what: string, n: number): string => crypto.createHash("sha256").update(`${r.stopToken}|${what}|${n}`).digest("hex").slice(0, 24);
 
-export interface DrawDeps { me: string; now(): number; open(id: string): Promise<Installation | null> }
+export interface DrawDeps { me: string; now(): number; open(id: string): Promise<Installation | null>; /** 프로세스가 꺼지는 중인가 */ stopping(): boolean }
+/** 못 잡은 자리는 풀리는 때에서 이만큼 뒤에 다시 잡아 본다. */
+export const HELD_SLACK_MS = 200;
 
-/** 그릴 것이 없을 때까지 그린다. 돌려주는 수 = 다음에 깨울 때(ms), null = 더 깨울 일이 없다(다 보였거나 다른 프로세스가 그린다). */
+/** 그릴 것이 없을 때까지 그린다. 돌려주는 수 = 다음에 깨울 때(ms), null = 더 깨울 일이 없다(다 보였거나, 꺼지는 중이라 다음 프로세스에 넘긴다). */
 export async function draw(runId: string, d: DrawDeps): Promise<number | null> {
   for (let n = 0; n < 1000; n++) {
+    if (d.stopping()) { await store.releaseRun(runId, d.me, d.now()); return null; }
     const r = await store.leaseRun(runId, d.me, LEASE_S);
-    if (!r) return null;
+    if (!r) {
+      //  다른 프로세스가 그린다 — 살아 있으면 새 일도 그쪽이 본다(releaseRun 의 rev). 자리를 쥔 채 꺼졌으면 볼 쪽이 없으므로 풀리는 때에 다시 온다.
+      const left = await store.runHeldFor(runId);
+      return left === null ? null : d.now() + left + HELD_SLACK_MS;
+    }
     //  막혀서 쉬는 중이다 — 새 사건이 왔어도 메신저가 말한 때(또는 늘려 온 간격)까지는 부르지 않는다.
     if (r.attempts > 0 && r.nextAt > d.now()) { await store.releaseRun(runId, d.me, r.nextAt); return r.nextAt; }
     let until: Next;

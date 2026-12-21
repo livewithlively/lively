@@ -7,7 +7,7 @@ import { logger } from "../log.js";
 import type { DeliveryTarget, MessengerPort, OutboundEvent, RuntimePort } from "../agent-runtime/contract.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import { shortError } from "../org/bridge/plan.js";
-import { backoffMs, draw } from "./display.js";
+import { backoffMs, draw, HELD_SLACK_MS } from "./display.js";
 import { takeEvent } from "./events.js";
 import { giveUp, handleSignal, NotYet } from "./inbound.js";
 import { openInstallation } from "./installation.js";
@@ -31,6 +31,29 @@ function background(fn: () => Promise<void>): void {
   running.add(p);
 }
 
+// ── 꺼질 때 ─────────────────────────────────────────────────────────────────────────────────
+let stopping = false;
+/**
+ * 프로세스가 꺼진다(배포 교대) — 하던 일을 마치고 자리를 놓는다. 쥔 채 꺼지면 다음 프로세스가 자리가 풀릴 때까지(LEASE_S) 답을 보이지 못한다.
+ *  앞의 2/3 동안은 끝까지 마치게 두고, 그 뒤에는 다음 걸음 앞에서 놓는다. ms 안에 메신저의 답이 오지 않은 걸음의 자리는 그대로 둔다 — 했는지 모르는 일을 다음 쪽이 곧바로 또 하지 않게.
+ */
+export async function stopMessenger(ms = 1_200): Promise<void> {
+  for (const x of timers.values()) clearTimeout(x.t);
+  timers.clear();
+  const end = Date.now() + ms, settle = async (until: number): Promise<void> => {
+    while (running.size && Date.now() < until) {
+      let t: NodeJS.Timeout | undefined;
+      await Promise.race([Promise.allSettled([...running]), new Promise((r) => { t = setTimeout(r, until - Date.now()); })]);
+      clearTimeout(t);
+    }
+  };
+  await settle(end - ms / 3);
+  stopping = true;
+  await settle(end);
+}
+/** 시험 전용 — 꺼지는 중을 되돌린다(다음 프로세스를 흉내 낸다). */
+export function resumeMessengerForTest(): void { stopping = false; }
+
 // ── 깨우기 ──────────────────────────────────────────────────────────────────────────────────
 const timers = new Map<string, { at: number; t: NodeJS.Timeout }>();
 /** at(ms)에 깨운다 — 이미 더 이른 때에 깨우기로 했으면 그대로 둔다. 멀면 정비가 깨운다. */
@@ -48,6 +71,7 @@ function wakeAt(key: string, at: number, fn: () => void): void {
 /** 하나만 도는 고리 — 도는 중에 또 부르면 끝나고 한 번 더 돈다. */
 const active = new Map<string, { again: boolean }>();
 function single(key: string, fn: () => Promise<void>): void {
+  if (stopping) return;   // 다음 프로세스의 몫이다 — 표에는 이미 적혀 있다
   const a = active.get(key);
   if (a) { a.again = true; return; }
   const me = { again: false };
@@ -63,7 +87,7 @@ export function kick(runId: string): void {
   const key = here(`run|${runId}`);
   single(key, async () => {
     try {
-      const at = await draw(runId, { me: ME, now: clock, open: openInstallation });
+      const at = await draw(runId, { me: ME, now: clock, open: openInstallation, stopping: () => stopping });
       if (at !== null) wakeAt(key, at, () => kick(runId));
     } catch (e) {
       //  자리를 잡지도 놓지도 못했다(표에 닿지 못한다) — 까닭이 다른 고장은 draw 가 간격을 적고 돌아온다.
@@ -84,11 +108,16 @@ export function drain(c: store.Conv): void {
 
 async function drainOnce(c: store.Conv): Promise<number | null> {
   for (;;) {
-    if (!(await store.leaseConversation(c, ME, LEASE_S))) return null;   // 다른 프로세스가 처리한다 — 그쪽이 놓은 뒤 남은 것을 다시 본다
+    if (stopping) return null;
+    if (!(await store.leaseConversation(c, ME, LEASE_S))) {
+      //  다른 프로세스가 처리한다 — 그쪽이 놓으며 남은 것을 다시 본다. 쥔 채 꺼졌으면 볼 쪽이 없으므로 풀리는 때에 다시 온다.
+      const left = await store.conversationHeldFor(c);
+      return left === null ? null : clock() + left + HELD_SLACK_MS;
+    }
     let wait: number | null = null;
     try {
       for (;;) {
-        const row = await store.nextInbox(c);
+        const row = stopping ? null : await store.nextInbox(c);
         if (!row) break;
         if (row.nextAt > clock()) { wait = row.nextAt; break; }
         await store.leaseConversation(c, ME, LEASE_S);

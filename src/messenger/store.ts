@@ -61,6 +61,12 @@ export async function leaseConversation(c: Conv, by: string, sec: number): Promi
 export async function releaseConversation(c: Conv, by: string): Promise<void> {
   await itemsPool.query(`UPDATE ${T_CONV} SET lease_until = NULL, lease_by = NULL WHERE installation_id = $1 AND conversation_key = $2 AND lease_by = $3`, [c.install, c.key, by]);
 }
+/** 자리가 풀리기까지 남은 시간(ms) — 그사이 풀렸으면 0(꺼지는 쪽은 놓기만 하고 남은 일을 보지 않는다), 그 줄이 없으면 null. */
+const HELD_MS = "GREATEST(0, EXTRACT(EPOCH FROM (lease_until - now())) * 1000)::float8";
+const heldFor = (r: Row[]): number | null => (r[0] ? Number(r[0].ms) : null);
+export async function conversationHeldFor(c: Conv): Promise<number | null> {
+  return heldFor(await rows(`SELECT ${HELD_MS} AS ms FROM ${T_CONV} WHERE installation_id = $1 AND conversation_key = $2`, [c.install, c.key]));
+}
 /** 다음에 처리할 일 — 앞의 것이 다시 해 보기를 기다리면 뒤의 것도 기다린다(차례를 지킨다). */
 export async function nextInbox(c: Conv): Promise<InboxRow | null> {
   const x = (await rows(`SELECT id, event_key, signal, attempts, next_at FROM ${T_IN} WHERE installation_id = $1 AND conversation_key = $2 AND done_at IS NULL ORDER BY id LIMIT 1`, [c.install, c.key]))[0];
@@ -195,6 +201,10 @@ export async function leaseRun(runId: string, by: string, sec: number): Promise<
         AND (lease_until IS NULL OR lease_until < now() OR lease_by = $2) RETURNING *`, [runId, by, sec]))[0];
   return x ? runOf(x) : null;
 }
+/** 이 실행을 그리는 자리가 풀리기까지 — 다 보인 실행이면 null. */
+export async function runHeldFor(runId: string): Promise<number | null> {
+  return heldFor(await rows(`SELECT ${HELD_MS} AS ms FROM ${T_RUN} WHERE run_id = $1 AND settled_at IS NULL`, [runId]));
+}
 export interface DrawnPatch { shown?: Shown; capsOff?: string[]; attempts?: number; error?: string | null }
 /** 그린 만큼 적는다(자리를 쥔 쪽만 쓴다). */
 export async function saveDrawn(runId: string, by: string, p: DrawnPatch): Promise<boolean> {
@@ -222,9 +232,9 @@ export async function settleRun(r: RunRow, by: string, error: string | null): Pr
 export async function othersOpen(r: RunRow): Promise<boolean> {
   return (await rows(`SELECT 1 FROM ${T_RUN} WHERE installation_id = $1 AND channel = $2 AND thread IS NOT DISTINCT FROM $3 AND run_id <> $4 AND ended_at IS NULL LIMIT 1`, [r.install, r.channel, r.thread, r.runId])).length > 0;
 }
-/** 깨울 때가 된 실행(그리는 프로세스가 없다). */
+/** 깨울 때가 된 실행 — 다른 프로세스가 쥔 것도 준다(그쪽이 꺼졌으면 자리가 풀리는 때에 이어받는다). */
 export async function dueRuns(limit: number): Promise<string[]> {
-  return (await rows(`SELECT run_id FROM ${T_RUN} WHERE settled_at IS NULL AND next_at <= now() AND (lease_until IS NULL OR lease_until < now()) ORDER BY next_at LIMIT $1`, [limit])).map((x) => String(x.run_id));
+  return (await rows(`SELECT run_id FROM ${T_RUN} WHERE settled_at IS NULL AND next_at <= now() ORDER BY next_at LIMIT $1`, [limit])).map((x) => String(x.run_id));
 }
 /**
  * 한동안 사건이 없는 열린 실행 — 놓친 사건을 실행 코어에 묻는다. 물은 때를 적어 돌아가며 보고, 오래 조용한 것일수록 뜸하게 본다(조용한 지 두 시간이면 12분마다 · 길어도 30분마다):
