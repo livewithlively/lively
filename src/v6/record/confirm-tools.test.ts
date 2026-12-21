@@ -1,6 +1,7 @@
 // 본인에게 확인을 받고 하는 일(#6666) — 어떤 호출이 확인을 받을 일이고, 무엇이 «같은 일» 인가.
 //  이게 틀리면: 이름만 «고치기» 인 도구로 확인 없이 공개범위가 바뀌거나, «이 문서 지우기» 를 누른 확인으로 다른 문서가 지워진다.
 //  카드의 글 · 누가 누를 수 있는지 · 한 번만 쓰이는지는 access-policy.pg-test 의 C 가 진짜 표로 잰다.
+import { approvalAnswerText } from "../../agent-runtime/plan.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildToolCandidates, registry } from "../../capabilities/index.js";
@@ -114,4 +115,12 @@ test("E1 확인을 청한 것은 오류가 아니라 답이다 — 다른 거절
   assert.equal(a?.effect, "approval_required"); assert.equal(a?.done, false);
   assert.equal(confirmAsked(new HttpError(403, "안 된다", { body: { code: "confirm_first" } })), null);
   assert.equal(confirmAsked(new Error("x")), null); assert.equal(confirmAsked(null), null);
+});
+
+test("★ E1 본인이 누른 뒤 모델이 받는 말 — 아직 하지 않았고 똑같은 입력으로 다시 부르라고 한다 · 취소면 하지 않았다고 알리게 한다", () => {
+  const t = "지식 «버릴 글»을 지울까요?", yes = approvalAnswerText(t, "once", true), no = approvalAnswerText(t, "deny", true);
+  assert.match(yes, /버릴 글/); assert.match(yes, /아직 아무것도 하지 않았다/); assert.match(yes, /똑같은 입력으로 한 번 더/); assert.doesNotMatch(yes, /이번 실행에서만/);
+  assert.match(no, /취소했다/); assert.match(no, /다시 청하지 않/); assert.doesNotMatch(no, /거절/);
+  assert.equal(approvalAnswerText(t, "already", true), approvalAnswerText(t, "already"), "이미 끝난 판정은 종전대로 다시 불러 확인한다");
+  assert.match(approvalAnswerText("도구를 쓰려고 합니다", "once"), /허용됐다\(이번 실행에서만\)/, "보통 승인의 글은 그대로다");
 });
