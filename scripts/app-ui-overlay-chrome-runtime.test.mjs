@@ -189,6 +189,9 @@ try {
   const leave = () => move(300, -20);
   const closeBtn = () => ev(`(() => { const x = [...document.querySelectorAll('.v2-appui-h button')].find((y) => (y.textContent || '').trim() === '닫기'); if (!x) return null; const r = x.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   await cdp("Page.enable");
+  //  마우스가 있는 화면으로 못박는다 — 마우스 장치가 없는 러너(리눅스 CI 의 헤드리스 크롬)는 (hover: none) 이라 띠가 10px 로 선다
+  //   (CI 실측 2026-12-22: C2 가 strip 10 으로 빨갰다). 손가락 화면은 C11 이 따로 바꿔서 잰다.
+  await cdp("Emulation.setEmulatedMedia", { features: [{ name: "hover", value: "hover" }, { name: "pointer", value: "fine" }] });
   await load();
 
   // C0 — 다른 앱: 억지로 청해도(force) 받을 쪽이 없다
