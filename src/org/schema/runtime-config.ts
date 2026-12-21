@@ -314,6 +314,7 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   //  세터는 아직 없다(코드 기본값을 올리는 판에서 연다 — 먼저 열면 관리자가 미리 켠다). 읽기는 chatgptCollectEnabled 가 이 칸만.
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_chatgpt_enabled BOOLEAN;
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_claude_direct BOOLEAN;
   `);
   // ── org_runtime_config 확장(#6584): 팀 랜딩 온보딩의 **진행 기록** — 어느 걸음까지 했나 · 첫 인사를 올렸나 · 끝났나(org/team-onboarding/state.ts).
   //  ⚠ 이 칸은 «이 워크스페이스가 그 온보딩 대상인가» 가 아니다 — 그 표시는 계정 서버가 쥐고 코어에는 저장하지 않는다(org/team-onboarding/flag.ts).

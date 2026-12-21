@@ -4363,7 +4363,7 @@
   "rest": [
    "POST /api/ui/collect/claude-runs"
   ],
-  "input_hash": "bdeaf820fcf3a11f"
+  "input_hash": "9dfd29efeb3b6cde"
  },
  {
   "name": "collect_claude_run_get",
@@ -4393,7 +4393,7 @@
   "rest": [
    "POST /api/ui/collect/session-policy"
   ],
-  "input_hash": "f020a566b9d44618"
+  "input_hash": "28d4295d9085920e"
  },
  {
   "name": "collect_units",

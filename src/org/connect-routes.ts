@@ -34,6 +34,8 @@ export interface ConnectRoute {
   connection_only?: true;
   /** (#5999) ai 길의 제공자 — 없으면 Claude(AiRouteProvider 머리말). */
   provider?: AiRouteProvider;
+  /** 연결해 둔 ChatGPT 앱의 자료를 이 워크스페이스에서 읽고 저장할 수 있다. */
+  ai_collect?: true;
   /**
    * 그 길을 시작하기 전에 먼저 할 일 — 화면이 첫 단추를 고르고 스킬이 첫 걸음을 고른다.
    *  claude_login = 서버가 이 사람의 Claude 로그인을 확인하지 못했다(마지막 확인이 not-logged-in · not-claude-ai-login).
@@ -113,6 +115,8 @@ export interface AppRouteFacts {
     login?: boolean | null;
     /** ChatGPT 웹에서 그 앱을 붙이는 화면 주소(잰 앱만). */
     connectUrl?: string | null;
+    canRead?: boolean;
+    collecting?: boolean;
     /** (#5999) 이 사람이 이 앱의 «ChatGPT 계정으로 모으기» 를 꺼 두었나(MemberOff) — Claude 길과 따로 끈다. */
     memberOff?: MemberOff;
   };
@@ -152,13 +156,9 @@ export function aiRouteState(f: NonNullable<AppRouteFacts["ai"]>): RouteState {
   return "connect";                                       // 없음 · 끊음 · 아직 모름 — 권해도 해롭지 않다(사람이 Claude 에서 연결하면 다음 확인에 보인다)
 }
 
-/**
- * (#5999) ChatGPT 길의 상태 — connected · reconnect · connect · off.
- *  ★ **collecting 을 내지 않는다.** ChatGPT 에 연결해 둔 앱으로 모으는 실행(codex 러너 · 저장 단계)이 아직 없다 — 이 길은 «연결해 두기»
- *   까지다. 러너를 놓는 판에서 «모으는 중» 을 여기에 더한다(그때 recommend 의 자리도 함께 정한다 — chatgptRoute 머리말).
- */
 export function chatgptRouteState(f: NonNullable<AppRouteFacts["chatgpt"]>): RouteState {
-  return aiRouteState({ aiApp: f.aiApp, policy: f.policy, mine: f.mine, memberOff: f.memberOff });
+  const state = aiRouteState({ aiApp: f.aiApp, policy: f.policy, mine: f.mine, memberOff: f.memberOff });
+  return state === "connected" && f.canRead && f.collecting ? "collecting" : state;
 }
 
 /**
@@ -170,6 +170,7 @@ export function chatgptRoute(f: NonNullable<AppRouteFacts["chatgpt"]>): ConnectR
   const acts = state === "connect" || state === "reconnect";
   return {
     kind: "ai", provider: "chatgpt", state, ai_app: f.aiApp,
+    ...(f.canRead ? { ai_collect: true as const } : {}),
     ...(acts && f.login === false ? { needs: "chatgpt_login" as const } : {}),
     ...(state === "off" ? { off_reason: aiOffReason(f) ?? "unknown" } : {}),
     ...(state !== "off" && f.connectUrl ? { ai_connect_url: f.connectUrl } : {}),
@@ -262,12 +263,12 @@ export function decideRoutes(f: AppRouteFacts, opts: { pref?: MemberTokenRoute |
     return { ...recommend(shown), hidden, member_token_kinds };
   }
   const d = { ...recommend(shown), hidden, member_token_kinds };
-  //  (#5999) ChatGPT 길은 **권하는 길을 정한 뒤에, 맨 뒤에** 붙인다.
-  //   · 권하는 길 계산에 넣지 않는다 — 이 길은 아직 모으지 못한다(chatgptRouteState). 넣으면 «ChatGPT 에 연결됨» 이 «이미 이어진 길» 로
-  //     읽혀 Claude 길 · 라이블리 앱의 «지금 연결» 을 밀어내고, 사람은 모이지 않는 길을 권받는다.
-  //   · 맨 뒤라 앞 길들의 자리(recommended · blocked_before 가 가리키는 번호)가 밀리지 않는다 — 같은 앱의 Claude 길보다 늘 뒤다.
-  //   · 구성원 토큰 길이 아니다(member_token_kinds · hidden 과 무관) — «구성원 토큰 길은 한 사람에게 하나» 규칙은 app · token 사이의 일이다.
-  if (f.chatgpt) d.routes = [...d.routes, chatgptRoute(f.chatgpt)];
+  // 이미 맡아 모으는 ChatGPT 경로만 권하는 경로 계산에 넣는다.
+  if (f.chatgpt) {
+    const route = chatgptRoute(f.chatgpt);
+    d.routes = [...d.routes, route];
+    if (route.state === "collecting") Object.assign(d, recommend(d.routes));
+  }
   return d;
 }
 

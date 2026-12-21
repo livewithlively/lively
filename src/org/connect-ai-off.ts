@@ -36,11 +36,7 @@ export function aiRouteAppOf(app: string, provider: CollectProvider): string | n
   return AI_ROUTE_APPS[String(app ?? "").trim().toLowerCase()]?.[provider] ?? null;
 }
 
-/**
- * 그 제공자의 `ai` 길이 지금 자료를 **모으는** 길인가. ChatGPT 길은 아직 연결까지만이다(모으기는 준비 중 — connect-routes chatgptRouteState 가
- *  collecting 을 내지 않는다). 화면의 같은 잣대는 web/lib/connect-routes-view.ts routeCollects 다 — 둘이 어긋나면 서버의 말(다시 켠 호출의 경고)과
- *  화면의 말이 갈린다(scripts/connect-routes-view.test N7 이 맞춘다). ChatGPT 로 모으기를 여는 날 여기도 함께 바꾼다.
- */
+/** 별도 수집 가능 표시가 없는 `ai` 길의 기본값. ChatGPT 지메일은 워크스페이스별 `ai_collect`로 연다. */
 export const AI_ROUTE_COLLECTS: Readonly<Record<CollectProvider, boolean>> = Object.freeze({ claude: true, chatgpt: false });
 
 /** 저장된 한 줄(member_connect_pref) — 그 사람이 그 앱에서 끈 제공자들. */
