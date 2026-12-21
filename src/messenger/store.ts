@@ -19,7 +19,9 @@ export const newToken = (): string => crypto.randomBytes(24).toString("base64url
 // ── 받은 일 ─────────────────────────────────────────────────────────────────────────────────
 export interface Conv { install: string; key: string }
 /** 받은 일과 받을 때 이미 정한 것. agentKey = 다리 경로가 고른 에이전트 · outside = 라이블리 구성원이 아닌 사람의 요청도 받는 경로인가. */
-export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean }
+export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean; task?: Task }
+/** 대화가 아니라 그 에이전트의 업무를 깨우는 글 — routine 은 에이전트 설정의 업무 key(없으면 이 글을 할 일로 준다). 봇 글(sender.bot)이면 신호, 사람의 글이면 그 사람이 깨운 것이다. */
+export interface Task { routine: string | null }
 export interface InboxRow extends Conv { id: number; eventKey: string; inbound: Inbound; attempts: number; nextAt: number }
 
 /**
@@ -41,7 +43,7 @@ export async function claimAndPut(c: Conv, key: string, altKey: string | null, k
     await db.query(
       `INSERT INTO ${T_IN}(installation_id, event_key, conversation_key, channel, ts, root, scope, sender, signal) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
        ON CONFLICT (tenant_id, installation_id, event_key) DO NOTHING`,
-      [c.install, key, c.key, p.channel, p.ts, p.root, p.scope, inbound.signal.sender.externalId, JSON.stringify(inbound)]);
+      [c.install, key, c.key, p.channel, p.ts, p.root, p.scope, inbound.signal.sender.externalId, JSON.stringify(inbound)]);   // 봇 글이면 보낸 쪽은 그 봇의 id 다
     return "stored";
   });
 }
@@ -61,6 +63,12 @@ export async function leaseConversation(c: Conv, by: string, sec: number): Promi
 export async function releaseConversation(c: Conv, by: string): Promise<void> {
   await itemsPool.query(`UPDATE ${T_CONV} SET lease_until = NULL, lease_by = NULL WHERE installation_id = $1 AND conversation_key = $2 AND lease_by = $3`, [c.install, c.key, by]);
 }
+/** 자리가 풀리기까지 남은 시간(ms) — 그사이 풀렸으면 0(꺼지는 쪽은 놓기만 하고 남은 일을 보지 않는다), 그 줄이 없으면 null. */
+const HELD_MS = "GREATEST(0, EXTRACT(EPOCH FROM (lease_until - now())) * 1000)::float8";
+const heldFor = (r: Row[]): number | null => (r[0] ? Number(r[0].ms) : null);
+export async function conversationHeldFor(c: Conv): Promise<number | null> {
+  return heldFor(await rows(`SELECT ${HELD_MS} AS ms FROM ${T_CONV} WHERE installation_id = $1 AND conversation_key = $2`, [c.install, c.key]));
+}
 /** 다음에 처리할 일 — 앞의 것이 다시 해 보기를 기다리면 뒤의 것도 기다린다(차례를 지킨다). */
 export async function nextInbox(c: Conv): Promise<InboxRow | null> {
   const x = (await rows(`SELECT id, event_key, signal, attempts, next_at FROM ${T_IN} WHERE installation_id = $1 AND conversation_key = $2 AND done_at IS NULL ORDER BY id LIMIT 1`, [c.install, c.key]))[0];
@@ -79,7 +87,7 @@ export async function openInboxes(limit: number): Promise<Conv[]> {
   return (await rows(`SELECT DISTINCT installation_id, conversation_key FROM ${T_IN} WHERE done_at IS NULL AND next_at <= now() LIMIT $1`, [limit]))
     .map((x) => ({ install: String(x.installation_id), key: String(x.conversation_key) }));
 }
-/** 그 이벤트가 온 자리 — 실행 코어가 «이 이벤트에서 난 실행» 이라고 알려 줄 때 답할 자리를 찾는다. */
+/** 그 이벤트가 온 자리 — 실행 코어가 «이 이벤트에서 난 실행» 이라고 알려 줄 때 답할 자리를 찾는다. sender 는 봇 글일 수도 있다. */
 export async function placeOfEvent(c: Conv, eventKey: string): Promise<(Pick<SignalPlace, "channel" | "ts" | "root" | "scope"> & { sender: string }) | null> {
   const x = (await rows(`SELECT channel, ts, root, scope, sender FROM ${T_IN} WHERE installation_id = $1 AND conversation_key = $2 AND event_key = $3`, [c.install, c.key, eventKey]))[0];
   return x ? { channel: String(x.channel), ts: str(x.ts), root: str(x.root), scope: (str(x.scope) as SignalPlace["scope"]) ?? null, sender: String(x.sender) } : null;
@@ -111,8 +119,8 @@ export async function aheadLines(c: Conv): Promise<{ lines: ContextLine[]; start
   return { lines: (x?.ahead_lines as ContextLine[] | undefined) ?? [], started: !!x?.runtime_id };
 }
 /** 실행 코어가 요청을 받았다 — 대화 번호 · 맡긴 사람을 적고, 함께 넘긴 앞 글을 비운다. */
-export async function conversationTook(c: Conv, runtimeId: string, requester: string): Promise<void> {
-  await itemsPool.query(`UPDATE ${T_CONV} SET runtime_id = $3, last_requester = $4, ahead_lines = '[]'::jsonb, updated_at = now() WHERE installation_id = $1 AND conversation_key = $2`, [c.install, c.key, runtimeId, requester]);
+export async function conversationTook(c: Conv, runtimeId: string, requester: string | null): Promise<void> {
+  await itemsPool.query(`UPDATE ${T_CONV} SET runtime_id = $3, last_requester = COALESCE($4, last_requester), ahead_lines = '[]'::jsonb, updated_at = now() WHERE installation_id = $1 AND conversation_key = $2`, [c.install, c.key, runtimeId, requester]);
 }
 /** 시작하지 못한 대화의 앞 글을 지운다. */
 export async function forgetUnstarted(c: Conv): Promise<void> {
@@ -129,7 +137,7 @@ export async function factsOf(c: Conv): Promise<ConversationFacts> {
   const open: OpenRun[] = runs.map((x) => ({ runId: String(x.run_id), requesterExt: str(x.requester) ?? "", threadTs: str(x.thread), stage: String(x.stage) as ProgressStage }));
   //  본인에게만 물은 것(private)은 대화의 글로 답할 수 없다 — 물은 자리의 단추로만 받는다.
   const prompts: OpenPrompt[] = asks.map(promptOf).filter((p) => !p.private).map((p) => ({
-    token: p.token, runId: p.runId, kind: p.kind, threadTs: p.thread, options: p.options, multiple: p.multiple, allowText: p.allowText, answerers: p.answerers,
+    token: p.token, runId: p.runId, kind: p.kind, threadTs: p.thread, options: p.options, multiple: p.multiple, allowText: p.allowText, answerers: p.answerers, pressOnly: p.body?.confirm === true,
   }));
   return { known: !!v, open, prompts, last: v?.last_requester && ms(v.last_ended_at) !== null ? { requesterExt: String(v.last_requester), endedAt: ms(v.last_ended_at)! } : null };
 }
@@ -195,6 +203,10 @@ export async function leaseRun(runId: string, by: string, sec: number): Promise<
         AND (lease_until IS NULL OR lease_until < now() OR lease_by = $2) RETURNING *`, [runId, by, sec]))[0];
   return x ? runOf(x) : null;
 }
+/** 이 실행을 그리는 자리가 풀리기까지 — 다 보인 실행이면 null. */
+export async function runHeldFor(runId: string): Promise<number | null> {
+  return heldFor(await rows(`SELECT ${HELD_MS} AS ms FROM ${T_RUN} WHERE run_id = $1 AND settled_at IS NULL`, [runId]));
+}
 export interface DrawnPatch { shown?: Shown; capsOff?: string[]; attempts?: number; error?: string | null }
 /** 그린 만큼 적는다(자리를 쥔 쪽만 쓴다). */
 export async function saveDrawn(runId: string, by: string, p: DrawnPatch): Promise<boolean> {
@@ -205,8 +217,8 @@ export async function saveDrawn(runId: string, by: string, p: DrawnPatch): Promi
   return (r.rowCount ?? 0) > 0;
 }
 /** 자리를 놓고 다음에 깨울 때를 적는다. 돌려주는 수(rev)가 그리기 시작할 때와 다르면 그사이 새 일이 왔다 — 곧바로 다시 그린다. */
-export async function releaseRun(runId: string, by: string, nextAt: number): Promise<number | null> {
-  const x = (await rows(`UPDATE ${T_RUN} SET lease_until = NULL, lease_by = NULL, next_at = to_timestamp($3::double precision / 1000) WHERE run_id = $1 AND lease_by = $2 RETURNING rev`, [runId, by, nextAt]))[0];
+export async function releaseRun(runId: string, by: string, nextAt: number | null): Promise<number | null> {
+  const x = (await rows(`UPDATE ${T_RUN} SET lease_until = NULL, lease_by = NULL, next_at = COALESCE(to_timestamp($3::double precision / 1000), next_at) WHERE run_id = $1 AND lease_by = $2 RETURNING rev`, [runId, by, nextAt]))[0];
   return x ? Number(x.rev) : null;
 }
 /** 끝까지 보였다(또는 더 보일 수 없다) — 글은 지우고 올린 글의 자리만 남긴다(답의 정본은 실행 코어에 있다). 그사이 새 일이 왔으면 닫지 않는다(false). */
@@ -222,9 +234,9 @@ export async function settleRun(r: RunRow, by: string, error: string | null): Pr
 export async function othersOpen(r: RunRow): Promise<boolean> {
   return (await rows(`SELECT 1 FROM ${T_RUN} WHERE installation_id = $1 AND channel = $2 AND thread IS NOT DISTINCT FROM $3 AND run_id <> $4 AND ended_at IS NULL LIMIT 1`, [r.install, r.channel, r.thread, r.runId])).length > 0;
 }
-/** 깨울 때가 된 실행(그리는 프로세스가 없다). */
+/** 깨울 때가 된 실행 — 다른 프로세스가 쥔 것도 준다(그쪽이 꺼졌으면 자리가 풀리는 때에 이어받는다). */
 export async function dueRuns(limit: number): Promise<string[]> {
-  return (await rows(`SELECT run_id FROM ${T_RUN} WHERE settled_at IS NULL AND next_at <= now() AND (lease_until IS NULL OR lease_until < now()) ORDER BY next_at LIMIT $1`, [limit])).map((x) => String(x.run_id));
+  return (await rows(`SELECT run_id FROM ${T_RUN} WHERE settled_at IS NULL AND next_at <= now() ORDER BY next_at LIMIT $1`, [limit])).map((x) => String(x.run_id));
 }
 /**
  * 한동안 사건이 없는 열린 실행 — 놓친 사건을 실행 코어에 묻는다. 물은 때를 적어 돌아가며 보고, 오래 조용한 것일수록 뜸하게 본다(조용한 지 두 시간이면 12분마다 · 길어도 30분마다):
@@ -242,7 +254,8 @@ export async function quietRuns(limit: number): Promise<Array<{ runId: string; l
 
 // ── 물음(선택 · 승인) ────────────────────────────────────────────────────────────────────────
 export interface PromptPost { channel: string; ref: string }
-export interface PromptBody { text: string; fields?: Array<{ name: string; value: string }> }
+/** confirm = 본인 확인 카드 — 되돌리기 어려운 일이라 단추로만 받는다 */
+export interface PromptBody { text: string; fields?: Array<{ name: string; value: string }>; confirm?: true }
 export interface PromptRow extends Conv {
   id: number; token: string; runId: string; kind: "choice" | "approval"; waitId: string; approvalId: string | null; body: PromptBody | null;
   options: Array<{ id: string; label: string; description?: string }>; multiple: boolean; allowText: boolean; answerers: string[]; private: boolean; thread: string | null;

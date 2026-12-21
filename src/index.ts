@@ -58,6 +58,7 @@ import { schemaBootPhase, schemaBootChangedAt, schedulerBootPhase } from "./boot
 import { loadEnterprise } from "./enterprise/load.js";
 import { logger } from "./log.js";
 import { shutdownGatewayWorkers } from "./apps/worker-service.js";
+import { stopMessenger } from "./messenger/index.js";
 import { shutdownAttachWorkers } from "./terminal/attach-worker-host.js"; // #2228 C안 — attach 워커 일괄 회수
 import { freezeExecTopology } from "./exec-topology.js";   // #2599 T2 — 실행 토폴로지를 부팅 때 한 번 확정
 import { hostCredentialPresent } from "./browser/routes.js";   // #5470 — 브라우저 답 앞단과 routes.ts 가 같은 판정을 쓴다
@@ -91,8 +92,9 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.once(sig, () => {
     logger.info({ sig }, "shutdown — attach PTY·앱 worker 정리 후 종료");
     try { killAttachedPtys(); } catch { /* noop */ }
-    void Promise.allSettled([shutdownGatewayWorkers(), shutdownAttachWorkers(),
-      import("./agent-runtime/live.js").then((m) => m.stopAgentRuntime()), // #6667 대화 실행 — 하던 것을 마치고 차지를 놓는다
+    //  대화 실행(#6667)과 메신저 대화(#6668)는 하던 걸음을 마치고 차지를 놓는다 — 쥔 채 꺼지면 다음 게이트웨이가 그 답을 1분 넘게 잇지 못한다.
+    void Promise.allSettled([shutdownGatewayWorkers(), shutdownAttachWorkers(), stopMessenger(),
+      import("./agent-runtime/live.js").then((m) => m.stopAgentRuntime()),
     ]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 1_500).unref();
   });

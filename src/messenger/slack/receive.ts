@@ -33,6 +33,17 @@ export function conversationVerdict(env: SocketEnvelope, bridge: BridgeRow, bot:
   return envelopeVerdict(env, { ...bridge, events, places: ours ? [] : bridge.places }, bot);
 }
 
+/** (순수) 봇 · 워크플로가 쓴 새 글 — 에이전트의 업무를 깨우는 신호일 수 있다(경로가 정한다). 우리 봇의 글은 다리 판정이 이미 걸렀다. */
+export function slackBotPost(env: SocketEnvelope, v: EnvelopeVerdict): Extract<Signal, { kind: "post" }> | null {
+  if (!v.forward || !v.bot_authored || !v.channel || v.kind !== "events_api") return null;
+  const at = slackAgentPlace(env, v), ev = objOf(objOf(env.payload).event), type = sOf(ev.channel_type);
+  if (!at?.sender || at.on !== "message") return null;
+  return {
+    kind: "post", sender: { externalId: at.sender, bot: true }, text: at.text, called: false, forOthers: false, attachments: [],
+    place: { channel: v.channel, ts: at.ts, root: at.in_thread ? at.thread_ts : null, external: null, scope: type === "mpim" || type === "group" ? "group" : type === "channel" ? "channel" : null },
+  };
+}
+
 /** (순수) 슬랙 이벤트 → 메신저 공통 꼴. 대화의 일이 아니면 null, 우리 것이지만 할 일이 없으면 "idle". */
 export function slackSignal(env: SocketEnvelope, v: EnvelopeVerdict, bot: BotIdentity): Signal | "idle" | null {
   if (!v.forward || v.bot_authored || !v.slack_user || !v.channel) return null;
@@ -78,19 +89,22 @@ export type Received =
 export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: SocketEnvelope): Promise<Received> {
   if (!conversationOn(bridge)) return { took: false };
   const v = conversationVerdict(env, bridge, bot);
-  const signal = slackSignal(env, v, bot);
+  let signal = slackSignal(env, v, bot) ?? slackBotPost(env, v);
   if (signal === "idle") return { took: true, conv: null, why: "idle" };
   if (!signal || !v.key) return { took: false };
   let key: string;
   try { key = conversationKeyOf(placeOfKey(signal.place)); } catch { return { took: false }; }   // 자리의 꼴이 우리가 아는 것이 아니다 — 여기서 던지는 것은 표에 닿지 못한 것뿐이게 한다
-  let agentKey: string | null = null, outside = false;
+  let agentKey: string | null = null, outside = false, task: store.Task | undefined;
   if (signal.kind === "post") {
-    const at = slackAgentPlace(env, v)!;
+    //  에이전트 경로 — 부른 글 · 봇 글 · 아무도 부르지 않은 새 글에서 본다. 이미 하던 대화의 답글은 그 대화의 말이다(경로로 다른 에이전트에 새지 않게).
+    const inTalk = !signal.called && !signal.sender.bot && await store.conversationExists({ install: bridge.id, key });
+    const at = slackAgentPlace(env, v)!, routes = inTalk ? [] : await agentRoutesOf(bridge.id);
     //  부른 글이 글 이벤트로 먼저 왔어도 «멘션» 경로로 찾는다. 없으면 글 경로도 본다 — 멘션 이벤트를 고르지 않은 다리의 리듬은 글 경로에 걸려 있다.
-    const routes = signal.called ? await agentRoutesOf(bridge.id) : [];
-    const route = matchAgentRoute(routes, at.on === "message" ? { ...at, on: "mention" } : at) ?? (at.on === "message" ? matchAgentRoute(routes, at) : null);
-    if (route?.routine) return { took: false };   // 리듬을 깨우는 말 — 대화가 아니라 정해 둔 일이다
-    if (!signal.called && !(await store.conversationExists({ install: bridge.id, key }))) return { took: false };
+    const route = (signal.called ? matchAgentRoute(routes, at.on === "message" ? { ...at, on: "mention" } : at) : null) ?? (at.on === "message" ? matchAgentRoute(routes, at) : null);
+    if (signal.sender.bot && route?.match.from_bot !== true) return { took: false };   // 봇 글은 봇 글 경로로만 — 채널의 아무 알림이나 에이전트를 깨우지 않게
+    if (!signal.called && !route && !inTalk) return { took: false };
+    if (signal.sender.bot || route?.routine) task = { routine: route!.routine };
+    if (route && !signal.called) signal = { ...signal, called: true };   // 경로가 고른 글은 부른 글과 같다
     agentKey = route?.agent_key ?? null;
     outside = route?.external === true;
   } else if (signal.kind === "press") {
@@ -99,6 +113,6 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
     if (owner && parseConversationKey(owner.key)) key = owner.key;
   }
   const conv = { install: bridge.id, key };
-  const done = await store.claimAndPut(conv, v.key, v.alt_key, v.kind, { signal, agentKey, outside }, signal.kind === "post" && signal.called);
+  const done = await store.claimAndPut(conv, v.key, v.alt_key, v.kind, { signal, agentKey, outside, ...(task ? { task } : {}) }, signal.kind === "post" && signal.called);
   return done === "duplicate" ? { took: true, conv: null, why: "duplicate" } : { took: true, conv };
 }

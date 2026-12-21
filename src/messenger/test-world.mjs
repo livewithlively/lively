@@ -48,7 +48,7 @@ export async function flowTest(name, body) {
   const { SINGLE_TENANT_ID } = await import(`${D}/db/tenant-column.js`);
   client.installTenantResolver(() => currentTenant()?.id ?? SINGLE_TENANT_ID);
   const { W1, W2 } = await import(`${D}/agent-runtime/examples.js`);
-  const { inboundError } = await import(`${D}/agent-runtime/contract.js`);
+  const { inboundError, workError } = await import(`${D}/agent-runtime/contract.js`);
   const { currentWorkspaceId } = await import(`${D}/agent-runtime/ports.js`);
   const T1 = { id: W1, slug: "w1" }, T2 = { id: W2, slug: "w2" };
   const { setMemberSecret, GATEWAY_OWNER } = await import(`${D}/org/credentials/member-secret-store.js`);
@@ -107,7 +107,7 @@ export async function flowTest(name, body) {
 
   // ── 가짜 실행 코어 ──
   class FakeRuntime {
-    constructor() { this.requests = []; this.runs = new Map(); this.events = new Map(); this.seen = new Map(); this.n = {}; this.next = []; this.bad = []; }
+    constructor() { this.requests = []; this.runs = new Map(); this.events = new Map(); this.seen = new Map(); this.n = {}; this.next = []; this.bad = []; this.works = []; this.nextWork = []; }
     of(t) { return this.requests.filter((r) => r.workspaceId === t.id); }
     async receive(req) {
       const err = inboundError(req) ?? (req.workspaceId !== currentWorkspaceId() ? "워크스페이스가 다르다" : null);
@@ -124,6 +124,16 @@ export async function flowTest(name, body) {
       this.runs.set(`${req.workspaceId}|${id}`, { id, req, open: true, target: { workspaceId: req.workspaceId, installationId: req.installationId, conversationKey: req.conversationKey } });
       this.seen.set(k, id);
       return { status: "accepted", conversationId: "c1", runId: id, ahead: 0 };
+    }
+    /** 업무 — 답할 대화(reply)를 대화의 요청과 같은 자리로 연다. */
+    async startWork(req) {
+      const err = workError(req) ?? (req.workspaceId !== currentWorkspaceId() ? "워크스페이스가 다르다" : null);
+      if (err) this.bad.push(err);
+      const k = `${req.workspaceId}|${req.reply?.installationId}|${req.eventId}`;
+      if (this.seen.has(k)) return { status: "duplicate", conversationId: "c1", runId: this.seen.get(k) };
+      this.works.push(structuredClone(req));
+      const special = this.nextWork.shift();
+      return special ? await special(req, k) : this.open({ ...req, installationId: req.reply.installationId, conversationKey: req.reply.conversationKey }, k);
     }
     answer(req, k) {
       if (req.kind === "message") return this.open(req, k);
