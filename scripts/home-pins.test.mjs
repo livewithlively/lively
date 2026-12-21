@@ -110,6 +110,47 @@ if (pins) {
       ok([...per.values()].every((n) => n === 1), `N10·${name} ★★ 「지난 세션」 접힘을 드는 카드는 프로젝트마다 정확히 한 장(두 번도 0번도 아니다)`);
     }
   }
+
+  //  K — 프로젝트별 축의 「고정」 조각 카드(planPinCards · #6650, 원준 2026-12-21 «고정 란에 있는 애들 한해서 프로젝트 단위로 묶어서»).
+  //   고정한 세션을 프로젝트마다 조각 카드(pin:p:<id>)로 묶는다. 묶을 머리가 없는 줄(프로젝트 없음 · 자기 화면)은 loose 로 남는다.
+  //   fail-first(2026-12-21): 고치기 전 잎 모듈(origin/main)에는 planPinCards 가 없어 K0 가 빨강이고 K1~K9 는 돌지 못한다.
+  const { planPinCards } = pins;
+  ok(typeof planPinCards === "function", "K0 「고정」 조각 카드 잣대(planPinCards)가 잎 모듈에 있다");
+  if (typeof planPinCards === "function" && typeof planNowCards === "function") {
+    const P = (id, pid, o = {}) => R(id, { pinned: true, group: "고정", project: pid === null ? null : { id: pid }, ...o });
+    const pshape = (p) => [p.cards.map((c) => [c.key, ids(c.rows)]), ids(p.loose)];
+    const k1 = planPinCards([P("a", 1), P("b", 1), P("c", 2)], self);
+    eq(pshape(k1), [[["pin:p:1", ["a", "b"]], ["pin:p:2", ["c"]]], []],
+      "K1 ★★ 고정한 세션은 프로젝트마다 조각 카드 한 장으로 묶인다(같은 프로젝트의 고정 세션 둘은 한 카드)");
+    const k2 = planPinCards([P("a", 1), P("c", 2), P("b", 1)], self);
+    eq(pshape(k2), [[["pin:p:1", ["a", "b"]], ["pin:p:2", ["c"]]], []],
+      "K2 같은 프로젝트의 줄이 떨어져 나와도 한 카드 · 카드 순서는 처음 나온 순서(순서를 지어내지 않는다)");
+    const k3 = planPinCards([P("x", null), P("a", 1), P("z", 0)], self);
+    eq(pshape(k3), [[["pin:p:1", ["a"]]], ["x", "z"]],
+      "K3 ★ 경계: 프로젝트가 없는 고정 줄(null · id 0)은 묶을 머리가 없다 — 머리 없는 카드(loose)에 남는다(걷히지 않는다)");
+    const k4 = planPinCards([P("pg", 5, { project: { id: 5, self: true } }), P("s", 5)], self);
+    eq(pshape(k4), [[["pin:p:5", ["s"]]], ["pg"]],
+      "K4 ★ 경계: 프로젝트 자신의 화면 줄은 카드 안에 안 선다(#3870) — 꽂은 자리(loose)에 남고, 같은 프로젝트의 세션은 조각 카드로");
+    eq(k1.cards.map((c) => [c.pkey, c.id, c.pin, c.now, c.fold, c.liv]), [["p:1", 1, true, false, false, false], ["p:2", 2, true, false, false, false]],
+      "K5 ★ 조각 카드는 「지난 세션」 접힘을 들지 않는다(fold 거짓 — «고정 란에 있는 애들 한해서») · 프로젝트 키는 그 프로젝트(압정 · 새 세션)");
+    const k6a = planPinCards(null, self), k6b = planPinCards([], self);
+    ok(!k6a.cards.length && !k6a.loose.length && !k6b.cards.length && !k6b.loose.length, "K6 행이 없거나 null 이면 빈 결과");
+    eq(pshape(planPinCards([P("x", null), P("z", 0)], self)), [[], ["x", "z"]], "K6b 경계: 고정 줄이 전부 프로젝트 없음이면 조각 카드가 없다(빈 카드를 만들지 않는다)");
+    const k7in = [P("x", 0), P("a", 1), P("y", null), P("b", 2)];
+    const k7before = ids(k7in).join(",");
+    eq([ids(planPinCards(k7in, self).loose), ids(k7in).join(",") === k7before], [["x", "y"], true], "K7 loose 의 순서는 들어온 그대로 · 들어온 배열을 건드리지 않는다");
+    ok(planNowCards([R("a"), R("w", { group: "지금 볼 것" })], isP, "지금 볼 것").every((c) => c.pin === false),
+      "K8 「지금 볼 것」 조각 · 날짜 카드는 「고정」 조각이 아니다(pin 거짓 — 두 조각의 접힘 · 자리 규칙이 섞이지 않는다)");
+    //  K9 — 화면이 부르는 순서 그대로(splitHomePins → planPinCards · planNowCards). 프로젝트 7 은 카드째 고정.
+    const k9rows = [P("a", 1), P("n", 7), P("x", null), R("q1"), R("q7", { project: { id: 7 } }), R("w", { group: "지금 볼 것" })];
+    const k9cut = splitHomePins(k9rows, isP);
+    const k9pin = planPinCards(k9cut.pinnedRows, self);
+    const k9rest = planNowCards(k9cut.rest, isP, "지금 볼 것");
+    const k9all = [...k9pin.loose, ...k9pin.cards.flatMap((c) => c.rows), ...k9rest.flatMap((c) => c.rows)];
+    eq([pshape(k9pin), k9rest.map((c) => [c.key, ids(c.rows)]), ids(k9all).sort().join(","), new Set(k9all).size],
+      [[[["pin:p:1", ["a"]]], ["x"]], [["p:7", ["n", "q7"]], ["p:1", ["q1"]], ["now:p:1", ["w"]]], "a,n,q1,q7,w,x", 6],
+      "K9 ★★ 한 줄은 한 자리에만 선다 — 고정 세션은 조각 카드에, 그 프로젝트의 나머지는 제 카드에 · 고정한 프로젝트 안의 고정 세션은 그 카드 안에 남는다");
+  }
 }
 
 if (ask) {
@@ -125,9 +166,23 @@ if (ask) {
 // ───────────────────────── W. 배선 ─────────────────────────
 const SIDE = code(read("web/v2/side.ts"));
 const kids = cut(SIDE, "function projListKids(", "function projGrpCard(");
+//  #6650 — 고정한 세션은 프로젝트마다 조각 카드로 서고(planPinCards), 머리 없는 세션 카드(pinCard)에는 묶을 프로젝트가 없는 줄만 남는다.
 ok(/const pins = splitHomePins\(shown, projPinnedId\);/.test(kids) && /const rest = projCardRows\(pins\.rest\);/.test(kids)
-  && /if \(pinnedRows\.length\) kids\.push\(pinCard\(pinnedRows, o\)\);/.test(kids),
-  "W1a ★프로젝트별 축: 잎 모듈로 나누고, 고정한 세션은 「고정」 세션 카드(pinCard)에 선다 — 카드 밖 줄이 없다");
+  && /const pinPlan = planPinCards\(pinnedRows, \(r\) => projCardRows\(\[r\]\)\.length === 0\);/.test(kids)
+  && /if \(pinPlan\.loose\.length\) kids\.push\(pinCard\(pinPlan\.loose, o\)\);/.test(kids) && !/pinCard\(pinnedRows, o\)/.test(kids),
+  "W1a ★프로젝트별 축: 잎 모듈로 나누고, 묶을 프로젝트가 없는 고정 줄만 머리 없는 세션 카드(pinCard)에 선다 — 카드 밖 줄이 없다");
+ok(/const pinSlices = pinSliceGroups\(pinPlan\.cards\);/.test(kids)
+  && /kids\.push\(pinCard\(pinPlan\.loose, o\)\);\s*for \(const g of pinSlices\) kids\.push\(projGrpCard\(g, o, false, standingSess\)\);\s*for \(const g of pinnedGrps\) kids\.push\(projGrpCard\(g, o, false, standingSess\)\);/.test(kids),
+  "W8a ★★ 프로젝트별 축의 「고정」 층: 머리 없는 카드 → 고정 세션 조각 카드(프로젝트마다) → 카드째 고정한 프로젝트 순서로 선다(#6650)");
+{
+  const psg = cut(SIDE, "function pinSliceGroups(", "\n}\n");
+  ok(/g\.open = !grpClosed\.has\(g\.key\);/.test(psg) && !/cardOpenVerdict|stepCardHold|cardHolds|orderCards|pastPeek/.test(psg),
+    "W8b 「고정」 조각 카드는 기본이 펴짐 — 사람이 접은 것만 접힌다(끝난 세션만 든 카드도 · 자리 자물쇠 · 줄 세우기를 타지 않는다)");
+  ok(/if \(key\.startsWith\(PIN_CARD\)\) \{\s*if \(wasOpen\) grpClosed\.add\(key\); else grpClosed\.delete\(key\);\s*saveSet\(GRPCLOSED_STORE, grpClosed\);\s*repaintList\(\);\s*return;\s*\}/.test(cut(SIDE, "function toggleGrp(", "\n}\n")),
+    "W8c 「고정」 조각 카드를 접고 편 것은 남는다(grpClosed) — 끝난 세션만 든 카드여도 페이지 수명 엿보기(pastPeek)로 새지 않는다");
+  ok(!/planPinCards|pinSliceGroups/.test(cut(SIDE, "function sessAxisKids(", "\n}\n")),
+    "W8d 세션별 축은 그대로 — 고정한 세션은 머리 없는 세션 카드 한 장에 선다(묶기를 켠 축에서만 묶는다)");
+}
 const card = cut(SIDE, "function projGrpCard(", "function cardPastHead(");
 ok(/const pinIn = pinnedFirst\(g\.rows\)\.filter\(\(r\) => r\.pinned\);/.test(card) && /foldCardRows\(g\.rows\.filter\(\(r\) => !r\.pinned\)/.test(card)
   && /\.\.\.pinIn\.map\(row\),\s*\.\.\.fold\.now\.map\(row\)/.test(card),
