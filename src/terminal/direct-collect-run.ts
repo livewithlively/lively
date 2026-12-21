@@ -7,7 +7,7 @@ import { COLLECT_APPS, unitsToLease, type CollectPlan } from "../org/collect/col
 import { directJob, jobApps, type DirectOutput } from "../org/collect/direct/job.js";
 import { ingestRun, toIngestPlan } from "../org/collect/run-ingest.js";
 import * as log from "../org/collect/run-log.js";
-import { gatewayExit } from "../org/collect/run-outcome.js";
+import { gatewayExit, refusedStart } from "../org/collect/run-outcome.js";
 import { planProviderOf, type CollectProvider } from "../org/collect/run-provider.js";
 import { leaseUnits, LEASE_MARGIN_MS, releaseRunLeases } from "../org/collect/unit-schedule.js";
 import { recordCollectOutcome } from "../org/collect/unit-store.js";
@@ -16,6 +16,7 @@ import { getMember } from "../org/store/members.js";
 import { aiCollectionAllowed, lockAiCollectionAllowed } from "../org/store/connect-pref.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { axisOn } from "../v6/visibility-axes.js";
+import { DirectCollectLoginError } from "./direct-collect-login.js";
 import {
   directCollectSeatTimeout, DirectCollectStartUnconfirmedError, directCollectionAvailable, directCollectionRecoveryAvailable, directCollectOwnerAvailable,
   reapDirectCollectSeat, readDirectCollectSeat, startDirectCollectSeat, type DirectCollectSeatState,
@@ -78,15 +79,32 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
       logger.warn({ runId }, "[collect-run] 시작 응답을 확인하지 못했다. 실행 기록으로 결과를 확인한다");
       return job.timeoutSec;
     }
-    if (await log.failReservedCollectStart(reservation)) {
-      if (leased.length) await releaseRunLeases(runId);
-      await reap(user, member.id, runId, true);
-    }
+    if (await closeRefusedStart({ ...reservation, provider, leased: leased.length > 0 }, error)) await reap(user, member.id, runId, true);
     throw error;
   }
   // 해제와 겹친 실행은 먼저 종료와 저장 결과를 확정하고 그 다음 회수한다.
   if (!await allowed()) await readDirectRun(user, runId).catch(() => undefined);
   return job.timeoutSec;
+}
+
+const REFUSED_DEPS = { again: log.unrenewedBefore, fail: log.failReservedCollectStart, release: releaseRunLeases, health: recordCollectOutcome };
+/**
+ * 시작 전에 확정된 실패를 남긴다 — 예약을 닫고, 붙잡은 단위를 놓는다. 못 닫았으면 false(마감 뒤 상태 확인이 이어받는다 — 단위도 그때 놓는다).
+ *  다시 로그인해야 풀리는 거절이면 담당 건강에도 «로그인 끊김» 을 적는다: 그 사람을 건너뛰고 다음 후보가 이어받고, 메울 사람이 없으면 본인에게
+ *   알린다 — 모델 방식의 판이 로그인 끊김으로 끝났을 때와 같다. 갱신하지 못한 것은 앞 판에 이어 두 번째일 때만이다(잠깐의 장애로 알리지 않는다).
+ *   그 밖의 실패는 그 사람 탓인지 모르므로 건강을 건드리지 않는다.
+ */
+export async function closeRefusedStart(
+  o: { runId: string; member: string; mode: CollectPlan["mode"]; started: Date; apps: readonly string[]; provider: CollectProvider; leased: boolean },
+  error: unknown, d: typeof REFUSED_DEPS = REFUSED_DEPS,
+): Promise<boolean> {
+  const kind = error instanceof DirectCollectLoginError ? error.kind : null;
+  const login = kind === "absent" || (kind === "unrenewed" && await d.again(o));
+  const end = refusedStart(o.apps, login ? "login" : kind === "unrenewed" ? "unrenewed" : "other");
+  if (!await d.fail(o, end)) return false;
+  if (o.leased) await d.release(o.runId);
+  if (login) await d.health({ member: o.member, runId: o.runId, provider: o.provider, exit: end.exit, summary: end.summary, at: o.started });
+  return true;
 }
 
 /** 러너 오류에서 본문과 토큰이 들어갈 수 있는 글은 버린다. 알려진 상태와 집계만 실행 기록에 넣는다. */

@@ -110,6 +110,9 @@ t("⑥ 프로브는 **뜨거운 경로에 없다** — /welcome 폴링이 매번
   assert.match(snap, /memberLoggedInHarnessesAny\(userId\)/, "폴링 스냅샷이 싼 판정을 안 쓴다");
   assert.doesNotMatch(snap, /memberUsableHarnesses/,
     "폴링 스냅샷이 프로브 판정을 쓴다 — 조회마다 최대 25초가 붙는다(#1631)");
+  //  (#6533) 다시 로그인한 것을 본 자리 — 그 AI 계정으로 모으는 줄만 되살린다(Codex 로그인 = ChatGPT 로 모으는 줄).
+  assert.match(ROUTES, /const provider = harness === "claude" \? "claude" as const : harness === "codex" \? "chatgpt" as const : null;\s+if \(provider && check\.loggedIn === true && user\.userId\) \{\s+void import\("\.\.\/org\/collect\/unit-store\.js"\)\.then\(\(m\) => m\.markAssigneeHealthy\(user\.userId, undefined, provider\)\)/,
+    "다시 로그인해도 그 계정의 «로그인 끊김» 이 풀리지 않는다");
   assert.match(ROUTES, /app\.post\("\/api\/ui\/me\/ai-accounts\/check"/,
     "프로브를 돌리는 자리가 POST 가 아니다 — 부수효과 있는 조회를 GET 계약에 얹으면 캐시·프리페치가 붙는다");
 });

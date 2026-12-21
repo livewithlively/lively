@@ -26,8 +26,9 @@
 //  · chatgpt 는 **띄우기 전에** 둘을 더 본다 — 출시 스위치(꺼졌으면 switch-off)와 구성원 전용 홈(없으면 shared-home). Codex 는
 //    세션에 CODEX_HOME 을 주지 않고 늘 그 자리 홈의 `.codex` 를 쓴다. 전용 홈이 없는 자리(비격리 박스 · 맥 · 계정이 아직 없는 구성원)의
 //    홈은 게이트웨이 홈이고 그 Codex 로그인은 박스 공용이라, 재면 박스 주인의 앱이 이 사람의 기록이 된다.
-//  · chatgpt 확인은 수집 단위 표의 건강을 건드리지 않는다 — 건강 칸은 지금 Claude 길의 것이다(같은 «Slack» 칸을 ChatGPT 확인이 풀면
-//    Claude 커넥터가 끊긴 사람이 담당 후보로 되돌아온다). ChatGPT 의 건강 칸은 뒤 단계가 따로 둔다.
+//  · 수집 단위 표의 건강은 **그 제공자의 칸만** 푼다(같은 «Slack» 칸을 ChatGPT 확인이 풀면 Claude 커넥터가 끊긴 사람이 담당 후보로 되돌아온다).
+//    chatgpt 는 로그인 전체 칸도 푼다(#6533) — 목록을 읽어 왔으면 그 로그인이 지금 통한다. ChatGPT 길은 모델을 부르지 않아 그 칸에 사용 한도가 없다
+//    (커넥터가 «잠시 뒤» 라 한 것은 남을 수 있는데, 다음 판이 다시 판정한다). Claude 는 종전대로 앱 칸만 푼다(아래 markReconnected).
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
@@ -36,7 +37,7 @@ import { resolveMemberOsUser } from "./terminal-isolation.js";
 import { ownerId, userSlug } from "./profiles.js";
 import { dropLoginSession, loginHomeOf, loginShQuote, spawnAtLoginSeat } from "./ai-login-run.js";
 import {
-  chatgptCollectEnabled, claudeAiConnectorsOf, connectorsOfProvider, listMemberAiConnectors, memberAiConnectorsPolicy, parseClaudeMcpList, recordMemberAiConnectors,
+  chatgptCollectEnabled, connectorsOfProvider, listMemberAiConnectors, memberAiConnectorsPolicy, parseClaudeMcpList, recordMemberAiConnectors,
   type AiConnectorProvider, type MemberAiConnectorView,
 } from "../org/store/member-ai-connectors.js";
 import { CODEX_PROBE_SEAT_KEY, codexProbeScript, parseCodexProbeOutput } from "./member-ai-connector-probe-codex.js";
@@ -184,7 +185,7 @@ export async function probeMemberAiConnectors(user: LivelyUser, deps: {
   run?: (user: LivelyUser, osUser: string | null, script: string, seat: string) => Promise<string>;
   now?: () => number;
   /** 시험 이음매 — 수집 단위 표(T10)에 «다시 연결됨» 을 알리는 자리. 기본은 unit-store.markAssigneeHealthy. */
-  markHealthy?: (member: string, connector: string) => Promise<void>;
+  markHealthy?: (member: string, connector: string, provider: AiConnectorProvider) => Promise<void>;
   /** 시험 이음매 — 그 구성원 전용 홈의 OS 계정(없으면 null = 공유 홈). 기본은 terminal-isolation.resolveMemberOsUser. */
   resolveOsUser?: (slug: string) => Promise<string | null>;
 } = {}): Promise<ProbeResult> {
@@ -242,8 +243,7 @@ export async function probeMemberAiConnectors(user: LivelyUser, deps: {
     }
     const record = await recordMemberAiConnectors({ memberId, provider, origin: "probe", servers: parsed.servers, error: parsed.error });
     lastDone.set(key, (deps.now ?? Date.now)());
-    //  건강 되살림은 Claude 확인만 한다(머리말 «제공자» 절).
-    if (provider === "claude" && parsed.servers) await markReconnected(memberId, claudeAiConnectorsOf(parsed.servers).filter((c) => c.status === "connected").map((c) => c.app), deps.markHealthy);
+    if (parsed.servers) await markReconnected(memberId, provider, connectorsOfProvider(provider, parsed.servers).filter((c) => c.status === "connected").map((c) => c.app), deps.markHealthy);
     return { probed: true, skipped: null, record };
   })().finally(() => inflight.delete(key));
   inflight.set(key, p);
@@ -253,16 +253,19 @@ export async function probeMemberAiConnectors(user: LivelyUser, deps: {
 /**
  * 확인에서 «connected» 로 본 앱마다 수집 단위 표(T10)에 «다시 연결됨» 을 알린다 — 그 사람이 그 앱의 담당 후보 줄에 다시 선다
  *  (unit-store 머리말 «T6 커넥터 상태·로그인: markAssigneeHealthy(member, connector?) — 다시 연결된 것을 본 쪽이 부른다»).
- *  · 앱별 칸만 푼다. 전체 칸(`*`)은 건드리지 않는다 — 그 칸은 로그인 끊김과 **한도 초과**를 함께 담는데, 목록 확인은 모델을 부르지
+ *  · Claude 는 앱별 칸만 푼다. 전체 칸(`*`)은 건드리지 않는다 — 그 칸은 로그인 끊김과 **한도 초과**를 함께 담는데, 목록 확인은 모델을 부르지
  *    않아 한도가 풀렸는지 모른다(로그인 회복은 [로그인했어요] 확인과 수집 실행이 푼다).
  *  · 끊긴 적 없는 칸은 만들지 않는다(setHealth 가 그렇게 한다) — 연결된 앱이 많아도 칸마다 조회 한 번이다.
  *  · 던지지 않는다 — 확인 결과는 이미 적었고, 단위 표 알림이 실패해도 다음 수집 실행이 그 칸을 다시 판정한다.
  */
-async function markReconnected(memberId: string, apps: readonly string[], markHealthy?: (member: string, connector: string) => Promise<void>): Promise<void> {
-  if (!apps.length) return;
+async function markReconnected(
+  memberId: string, provider: AiConnectorProvider, apps: readonly string[], markHealthy?: (member: string, connector: string, provider: AiConnectorProvider) => Promise<void>,
+): Promise<void> {
+  const cells = provider === "chatgpt" ? ["*", ...apps] : apps;
+  if (!cells.length) return;
   try {
     const mark = markHealthy ?? (await import("../org/collect/unit-store.js")).markAssigneeHealthy;
-    for (const app of apps) await mark(memberId, app);
+    for (const cell of cells) await mark(memberId, cell, provider);
   } catch (e) {
     logger.warn({ memberId, err: (e as Error)?.message }, "수집 단위 표에 «다시 연결됨» 을 알리지 못했다 — 다음 수집 실행이 다시 판정한다(#4427)");
   }

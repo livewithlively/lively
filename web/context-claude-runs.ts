@@ -14,7 +14,7 @@ import { CTX_APP_NAME, CTX_TAB } from './lib/ctx-names.js';
 
 type Outcome = 'ok' | 'login' | 'quota' | 'no_connector' | 'connector_load' | 'oom' | 'gone' | 'timeout' | 'lost' | 'max_turns' | 'canceled' | 'error';
 const OUTCOME_LABEL: Record<Outcome, string> = {
-  ok: '성공', login: 'Claude 로그인 끊김', quota: '사용 한도 초과', no_connector: '연결된 커넥터 없음', connector_load: '커넥터를 불러오지 못함',
+  ok: '성공', login: 'AI 로그인 끊김', quota: '사용 한도 초과', no_connector: '연결된 커넥터 없음', connector_load: '커넥터를 불러오지 못함',
   oom: '강제 종료(메모리 초과 추정)', gone: '끝 신호 없이 세션이 사라짐', timeout: '시간 상한 초과', lost: '끝 신호를 못 받음',
   max_turns: '턴 상한 도달', canceled: '취소됨', error: '실행 오류',
 };
@@ -180,7 +180,7 @@ function memoryCard(s: any, p: any): HTMLElement {
  */
 const RUNNERS: ReadonlyArray<{ value: 'model' | 'direct'; label: string; now: string }> = [
   { value: 'model', label: '모델이 부르기', now: 'Claude 가 읽기 도구를 하나씩 부릅니다. 구성원의 Claude 사용 한도를 쓰고, 한도에 걸리면 수집이 멈춥니다.' },
-  { value: 'direct', label: '직접 부르기', now: '모델 없이 라이블리가 연결된 앱의 읽기 도구를 바로 부릅니다. Claude 사용 한도를 쓰지 않습니다.' },
+  { value: 'direct', label: '직접 부르기', now: '모델 없이 라이블리가 연결된 앱의 읽기 도구를 바로 부릅니다. 읽는 데 Claude 사용 한도를 쓰지 않습니다.' },
 ];
 function runnerCard(r: { value?: string; can_direct?: boolean } | null | undefined, reload: () => void): HTMLElement | null {
   const cur = RUNNERS.find((x) => x.value === r?.value);

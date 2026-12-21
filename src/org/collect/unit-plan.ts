@@ -270,7 +270,7 @@ export function planUnit(unit: PlanUnit, idx: HealthIndex, opts: PlanOpts): Unit
 
 export interface NoticeTarget {
   member_id: string;
-  /** login = Claude 로그인이 끊김 · connector = 그 앱 커넥터가 Claude 에서 끊김. */
+  /** login = 그 제공자의 로그인이 끊김 · connector = 그 앱이 그 제공자의 계정에서 끊김. */
   kind: "login" | "connector";
   connector: string;
   unit_ids: number[];
@@ -280,16 +280,16 @@ export interface NoticeTarget {
  * 멈춘 단위(담당 없음 · 모두 끊김)마다, 사람이 고칠 수 있는 끊김(로그인·커넥터)인 **가장 앞 후보 한 명**을 고른다.
  *  볼 사람이 한 명뿐이면 그 사람이다(설계 §2). 다른 사람이 메우는 단위는 아무도 부르지 않는다.
  *  한도 초과는 기다리면 풀리므로 부르지 않는다. 이번 끊김에 이미 알린 사람은 다시 고르지 않는다(notified_at ≥ since).
+ *  (#5999 · #6533) **한 제공자의 쌍만** 본다 — 문구 · 고칠 곳 · 중복 막기 키가 제공자마다 다르다. 방금 끝난 판의 제공자를 넘긴다: 다른 제공자의
+ *   끊김을 대신 알리지 않는다(ChatGPT 판이 끝났다고 «Claude 에 다시 로그인» 을 보내지 않고, 반대도 같다). 생략하면 claude.
  */
-export function noticeTargets(plans: readonly UnitPlan[], idx: HealthIndex): NoticeTarget[] {
+export function noticeTargets(plans: readonly UnitPlan[], idx: HealthIndex, provider: CollectProvider = "claude"): NoticeTarget[] {
   const out = new Map<string, NoticeTarget>();
   for (const p of plans) {
     if (p.reason !== "all_unhealthy") continue;
-    //  (#5999) Claude 쌍만 본다 — 이 알림의 문구 · 가야 할 화면 · 중복 막기 키가 모두 Claude 것이다. 다른 제공자의 끊김은 받는 사람과
-    //   문구가 사유마다 달라(설계 §8) 그 길의 알림과 함께 놓는다. 그때까지 ChatGPT 쌍의 끊김으로 «Claude 에 다시 로그인» 을 보내지 않는다.
-    const first = p.skipped.find((s) => (s.provider ?? "claude") === "claude" && (s.state === "login_broken" || s.state === "connector_missing"));
+    const first = p.skipped.find((s) => (s.provider ?? "claude") === provider && (s.state === "login_broken" || s.state === "connector_missing"));
     if (!first) continue;
-    const h = healthRowOf(idx, first.member_id, "claude", first.connector);
+    const h = healthRowOf(idx, first.member_id, provider, first.connector);
     if (h && h.notified_at != null && h.notified_at >= h.since) continue;
     const kind = first.state === "login_broken" ? "login" : "connector";
     const k = `${first.member_id}\u0000${kind}\u0000${connectorKey(first.connector)}`;
