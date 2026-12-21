@@ -117,7 +117,7 @@ try {
   // ── F. 앱의 자격 · 사람 · 상한 ──
   { const n = got.length; const human = (await mintToken({ userId: "alice", memberId: "alice", scopes: SC, label: "t" }, "pgt")).token; const body = { app_id: "messenger", capability: "send", input: { to: "bob", text: "x" }, request_id: id() };
     const a = await rest("POST", "/api/ui/app-calls", { authorization: `Bearer ${human}` }, body); const b = await rest("POST", "/api/ui/app-calls", { authorization: `Bearer ${token.crm}` }, body);
-    chk("F2 사람의 토큰으로도, 사람 없는 앱 서버 자신으로도 부르지 못한다", a.status === 403 && a.body?.code === "app_only" && b.status === 403 && got.length === n, { a, b });
+    chk("F2 사람의 토큰으로도, 사람 없는 앱 서버 자신으로도 부르지 못한다", a.status === 403 && a.body?.code === "app_only" && b.status === 401 && got.length === n, { a, b });
     const f = await rest("GET", "/api/ui/app-functions", { authorization: `Bearer ${human}` }); chk("F4 무엇을 부를 수 있는지는 누구나 본다(이름 · 하는 일 · 입력 모양)", f.status === 200 && f.body.functions.some((x) => x.name === "messenger.send" && x.title === "메신저로 보내기" && x.input.required.includes("to")), f); }
   { await itemsPool.query(`INSERT INTO org_app_function_call(caller_app, member_id, target_app, capability, request_id, input_hash, status) SELECT 'crm','alice','x','y','fill-' || g, 'h', 'done' FROM generate_series(1, $1::int - (SELECT count(*)::int FROM org_app_function_call WHERE caller_app='crm' AND created_at > now() - interval '1 minute') - 1) g`, [APP_CALLS_PER_MIN]);
     const n = got.length; const last = await call("alice"); const over = await call("alice"); const other = await call("alice", {}, "other"); const same = await call("alice", { request_id: "race" });

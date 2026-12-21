@@ -166,7 +166,9 @@ export interface OutboundPayloads {
   accepted: { ahead: number; agent: { key: string; name: string } | null; sourceEventId: string | null; requester: ActorRef };
   /** text 는 사람에게 보여도 되는 문장만 싣는다. 도구 출력 · 내부 추론은 싣지 않는다. */
   progress: { stage: ProgressStage; text: string };
-  /** 답의 일부. offset = 답 전체에서 이 조각이 시작하는 글자 자리. 빈 자리가 생기면 completed.text 로 채운다. */
+  /**
+   * 답의 일부. 볼 사람을 적는 칸이 없으므로 대화의 자리에 그대로 보여도 되는 실행에서만 낸다 — 좁은 답의 앞부분이 끝나기 전에 보이지 않게(첫 판의 B 는 내지 않는다).
+   *  offset = 답 전체에서 이 조각이 시작하는 글자 자리. 빈 자리가 생기면 completed.text 로 채운다. */
   text_delta: { offset: number; text: string };
   choice_required: {
     waitId: string; question: string; options: ChoiceOption[]; multiple: boolean; allowText: boolean;

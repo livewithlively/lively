@@ -16,11 +16,9 @@ const WAIT_MS = 20_000;
 
 const refuse = (status: number, code: string, message: string, extra: Record<string, unknown> = {}): HttpError => new HttpError(status, message, { body: { code, ...extra } });
 
-/** 부른 앱과 사람 — 토큰의 것이다. 앱 서버 자신(사람 신원 없음)은 부르지 못한다: 누구의 동의로 하는 일인지 없다. */
-async function callerOf(user: LivelyUser): Promise<AppCaller> {
+/** 부른 앱과 사람 — 토큰의 것이다. 사람 없이 앱 서버 자신으로 온 요청은 앞문이 막고(auth/http-auth), 구성원이 아니면 아래 동의 판정이 닫힌다. */
+function callerOf(user: LivelyUser): AppCaller {
   if (!user?.appId) throw refuse(403, "app_only", "앱의 자격으로만 부릅니다 — 앱 서버 · 앱 화면에서 부릅니다");
-  const { parseAppServerUserId } = await import("../apps/app-server-id.js");
-  if (!user.userId || parseAppServerUserId(user.userId)) throw refuse(403, "person_required", "사람의 신원 없이 앱 자신으로는 다른 앱의 기능을 부를 수 없습니다 — 요청한 사람의 신원을 실어 부릅니다");
   return { appId: user.appId, memberId: user.userId, workspaceId: currentWorkspaceId() };
 }
 
@@ -54,7 +52,7 @@ const appCall: Capability = {
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/app-calls"], parse: parseBody(callInput) }] },
   handler: async (raw: Record<string, unknown>, user: LivelyUser) => {
     const i = raw as { app_id: string; capability: string; input?: Record<string, unknown>; request_id: string; notify_route?: string };
-    const who = await callerOf(user);
+    const who = callerOf(user);
     if (i.notify_route !== undefined) {
       const bad = (await import("../apps/app-jobs-plan.js")).jobRouteError(i.notify_route);
       if (bad) throw refuse(400, "bad_input", `notify_route — ${bad}`);
@@ -78,7 +76,7 @@ const appCallGet: Capability = {
   scope: null, mutates: false,
   input: { call_id: z.string().max(32).describe("app_call 이 준 call_id") },
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/app-calls/:id"], parse: (req) => ({ call_id: String((req.params as Record<string, string> | undefined)?.id ?? "") }) }] },
-  handler: async (raw: Record<string, unknown>, user: LivelyUser) => wire(await (await core()).getAppCall(await callerOf(user), String(raw.call_id ?? ""))),
+  handler: async (raw: Record<string, unknown>, user: LivelyUser) => wire(await (await core()).getAppCall(callerOf(user), String(raw.call_id ?? ""))),
 };
 
 const appFunctionsList: Capability = {

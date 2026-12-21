@@ -6779,6 +6779,36 @@
   "input_hash": "6c9f16e97bc4049d"
  },
  {
+  "name": "app_call",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/app-calls"
+  ],
+  "input_hash": "f1b2eeb645712d2d"
+ },
+ {
+  "name": "app_call_get",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/app-calls/:id"
+  ],
+  "input_hash": "93fed1ec68548c7f"
+ },
+ {
+  "name": "app_functions",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/app-functions"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
   "name": "conversation_ask",
   "scope": "memory",
   "mcp": true,
