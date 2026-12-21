@@ -57,4 +57,15 @@ export function failureText(code: string, message: string, retryable: boolean, a
 export const APPROVAL_LABEL: Readonly<Record<ApprovalChoice, string>> = { once: "이번만 허용", conversation: "이 대화에서 허용", always: "계속 허용", deny: "거절" };
 export const NOBODY_TO_ASK = "답할 분을 이 메신저에서 찾지 못했어요. 라이블리에서 답해 주세요.";
 export const ASKED_APPROVAL = "담당자에게 따로 승인을 요청했어요. 답이 오면 이어서 할게요.";
+/** 승인할 사람이 부탁한 본인일 때 — 어디를 보면 되는지 말한다. */
+export const ASKED_YOUR_APPROVAL = "허락이 필요한 일이라 1:1 대화로 여쭤봤어요. 거기서 골라 주시면 이어서 할게요.";
+/** 승인 카드에서 부탁한 글로 가는 줄. */
+export const WHERE_ASKED = "부탁한 글";
+const KIND_OF: Readonly<Record<string, string>> = { project: "프로젝트 #", source: "자료 #", knowledge: "지식 " };
+/** 승인 대상 — 규약의 표기(project:12 · *)를 사람이 읽는 말로. 가릴 것이 없으면 빈 글(줄을 두지 않는다). */
+export function resourceText(resource: string): string {
+  const m = /^([a-z_]+):(.+)$/s.exec(resource.trim());
+  if (!m) return resource.trim() === "*" ? "" : resource.trim();
+  return m[1] === "bridge" ? "" : KIND_OF[m[1]!] ? `${KIND_OF[m[1]!]}${m[2]!.trim()}` : resource.trim();   // 바깥 자리(bridge)는 제목에 이름으로 적혀 온다
+}
 export const ASKED_PRIVATELY = "이 질문은 요청하신 분만 볼 수 있어 본인에게 따로 여쭤봤어요.";

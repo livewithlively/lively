@@ -8,12 +8,13 @@
 //   V13 금방 끝난 일에는 진행 글을 올리지 않는다   V14 45분마다 표시를 다시 건다   V15 올렸는지 모르는 글은 먼저 찾아본다
 //   V16 다 보인 실행은 물음 글만 고친다   V17 아무렇게나 섞어도(기능 꺼짐 · 결과 모름 · 조각 빠짐) 끝에 남는 글은 전문과 같다
 //   V18 메신저를 부른 뒤 적기 전에(또는 부르기 직전에) 죽기와, 메신저가 받지 않기(답을 못 들음 · 속도 제한 · 기능 없음 · 거절)를 되풀이해도 — 글이 겹치거나 빠지지 않고 · 좁은 답은 채널에 남지 않고 · 중단한 글에 같은 조각이 둘이 아니다
+//   V22 답이 여럿이면(도는 중에 말을 보탰다) 답마다 글이 따로다 — 이어 쓰든 고쳐 쓰든 · 한 글에 두 답이 섞이지 않는다
 //   V19 부분 답변을 올리던 사이에 끝났으면 전문으로 고쳐 쓴다   V20 보낼 사람을 못 찾은 좁은 답도 앞부분을 걷는다   V21 글을 고칠 수 없는 자리는 끝에 한 번만 올린다
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEvent, emptyRunView, type OutboundEvent, type OutboundPayloads, type RunView } from "../agent-runtime/contract.js";
 import {
-  afterFailure, applied, cutAt, emptyShown, fenceAt, found, layoutOf, marked, NO_EDIT, NOTE_CANCELLING, NOTE_CHECKING, NOTE_QUEUED, partText, pendingOf, plan, SESSION_REFRESH_MS, STREAM_MAX_AGE_MS,
+  afterFailure, ANSWER_END, applied, cutAt, emptyShown, fenceAt, found, layoutOf, marked, NO_EDIT, NOTE_CANCELLING, NOTE_CHECKING, NOTE_QUEUED, partText, pendingOf, plan, SESSION_REFRESH_MS, STREAM_MAX_AGE_MS,
   type Caps, type Finale, type PlanInput, type SessionStatus, type Shown, type Step,
 } from "./view.js";
 import type { MessengerErrorKind } from "./adapter.js";
@@ -287,12 +288,35 @@ test("V16 다 보인 실행은 다시 열려도 답을 건드리지 않는다", 
   assert.equal(s.step().do, "settled"); s.prompts = true; assert.equal(s.step().do, "prompts");
 });
 
+/** 남은 글들이 전문과 같고, 답과 답 사이마다 글이 나뉘었나. */
+const splitRight = (left: string[], whole: string, why: string): void => {
+  assert.equal(left.join(""), whole.replaceAll(ANSWER_END, ""), why);
+  const edges = new Set<number>(); let at = 0; for (const t of left) edges.add(at += t.length);
+  let seen = 0; for (const a of whole.split(ANSWER_END).slice(0, -1)) assert.ok(edges.has(seen += a.length), `한 글에 두 답이 섞였다 ${why}`);
+};
+
+test("V22 답이 여럿이면 답마다 글이 따로다", () => {
+  const one = words(12, "첫"), two = words(9, "둘"), whole = one + ANSWER_END + two;
+  for (const caps of [FULL, { ...FULL, stream: false }, NONE]) {
+    const s = new Sim(caps, 1000); s.pump();
+    for (let at = 0; at < whole.length; at += 17) { s.delta(whole.slice(at, at + 17), at); s.tick(3_000); }
+    assert.deepEqual(s.msgs.filter((m) => !m.note).map((m) => m.text).slice(0, 1), [one], "도는 중에도 앞 답은 제 글로 닫혔다");
+    s.complete(whole); s.pump(); assert.deepEqual(s.msgs.map((m) => m.text), [one, two]);
+    const b = new Sim(caps, 1000); b.complete(whole); b.pump(); assert.deepEqual(b.msgs.map((m) => m.text), [one, two], "조각 없이 한꺼번에 와도");
+    const p = new Sim(caps, 1000); p.delta(one); p.pump(); p.event("completed", { text: whole, files: [], visibleTo: D1 }, { kind: "private", to: "U1", text: whole, notice: "본인에게 보냈어요." }); p.pump();
+    assert.deepEqual([p.msgs.map((m) => m.text), p.dms], [["본인에게 보냈어요."], [one, two]], "본인에게만 보낼 때도");
+  }
+  //  앞 답이 닫지 않은 코드 묶음은 뒤 답과 상관없다.
+  const open = "```js\nconst a = 1;", s = new Sim(FULL, 1000); s.complete(open + ANSWER_END + two); s.pump(); assert.deepEqual(s.msgs.map((m) => m.text), [open + "\n```", two]);
+  assert.deepEqual(layoutOf(`가${ANSWER_END}${ANSWER_END}나`, 100), [{ from: 0, to: 1 }, { from: 3, to: 4 }], "빈 답은 글이 되지 않는다");
+});
+
 test("V17 아무렇게나 섞어도 끝에 남는 글은 전문과 같다", () => {
   let x = 20261221;
   const rnd = (n: number): number => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return x % n; };
   for (let round = 0; round < 400; round++) {
     const s = new Sim({ session: rnd(2) === 0, stop: rnd(2) === 0, stream: rnd(3) > 0 }, 40 + rnd(80));
-    const whole = words(5 + rnd(80), "낱"), said = rnd(4) === 0 ? words(5 + rnd(60), "틀") : whole;
+    const whole = words(5 + rnd(80), "낱") + (rnd(3) === 0 ? ANSWER_END + words(2 + rnd(30), "뒤") : ""), said = rnd(4) === 0 ? words(5 + rnd(60), "틀") : whole;
     for (let at = 0; at < said.length && rnd(20) > 0;) {
       const len = 1 + rnd(30), skip = rnd(25) === 0;
       if (!skip) s.delta(said.slice(at, at + len), at);
@@ -303,7 +327,7 @@ test("V17 아무렇게나 섞어도 끝에 남는 글은 전문과 같다", () =
     }
     s.complete(whole);
     assert.equal(s.pump().do, "settled", `${round}`);
-    assert.equal(s.answer(), whole, `${round}번째: ${s.log.join(" ")}`);
+    splitRight(s.msgs.filter((m) => !m.note).map((m) => m.text), whole, `${round}번째: ${s.log.join(" ")}`);
     assert.equal(s.msgs.some((m) => m.open || m.note || m.stop), false, `${round}: 열린 글 · 진행 글 · 단추가 남았다`);
     if (s.session) assert.equal(s.session, "active", `${round}`);
   }
@@ -327,7 +351,7 @@ test("V18 죽기 · 답을 못 듣기 · 속도 제한 · 기능 없음 · 거�
       if (pick === 1 && rough && (step.do === "part_edit" || step.do === "part_add")) { count("고치기 거절"); return { kind: "refused" }; }
       count("못 들음"); return { kind: "unknown", lost: rnd(2) === 0 };
     };
-    const whole = words(5 + rnd(60), "낱"), end = rnd(4);
+    const whole = words(5 + rnd(60), "낱") + (rnd(3) === 0 ? ANSWER_END + words(2 + rnd(30), "뒤") : ""), end = rnd(4);
     for (let at = 0; at < whole.length && rnd(25) > 0;) { const len = 1 + rnd(30); s.delta(whole.slice(at, at + len), at); at += len; s.tick(rnd(6_000)); }
     const said = s.view.text;
     if (end === 0) s.event("completed", { text: whole, files: [], visibleTo: D1 }, { kind: "private", to: "U1", text: whole, notice: "본인에게 보냈어요." });
@@ -336,11 +360,10 @@ test("V18 죽기 · 답을 못 듣기 · 속도 제한 · 기능 없음 · 거�
     assert.equal(s.pump().do, "settled", `${round}`);
     const left = s.msgs.map((m) => m.text), log = `${round}번째(${end}): ${s.log.join(" ")}`;
     assert.equal(s.closed, false, `포기했다 ${log}`);
-    if (end === 0) { assert.deepEqual(left, ["본인에게 보냈어요."], log); assert.equal(s.dms.join(""), whole, log); }
-    else if (end === 1) { assert.equal(left.filter((t) => t === "작업을 중단했어요.").length, 1, log); if (!s.frozen) assert.ok(said.startsWith(left.filter((t) => t !== "작업을 중단했어요.").join("")), log); }
+    if (end === 0) { assert.deepEqual(left, ["본인에게 보냈어요."], log); splitRight(s.dms, whole, log); }
+    else if (end === 1) { assert.equal(left.filter((t) => t === "작업을 중단했어요.").length, 1, log); if (!s.frozen) assert.ok(said.replaceAll(ANSWER_END, "").startsWith(left.filter((t) => t !== "작업을 중단했어요.").join("")), log); }
     //  고칠 수 없는 자리는 앞의 글을 두고 전문을 새로 올린다 — 새로 올린 글들이 전문이다.
-    else if (s.frozen) assert.equal(s.shown.parts.map((p) => s.msgs.find((m) => m.ref === p.ref)!.text).join(""), whole, log);
-    else assert.equal(left.join(""), whole, log);
+    else splitRight(s.frozen ? s.shown.parts.map((p) => s.msgs.find((m) => m.ref === p.ref)!.text) : left, whole, log);
     assert.equal(s.msgs.some((m) => m.note || m.stop || (m.open && !s.shown.strays.includes(m.ref))), false, log);
     if (s.session && s.caps.session) assert.equal(s.session, "active", log);
   }

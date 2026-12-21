@@ -133,6 +133,7 @@ export class FakeSlack {
         this.sessions.set(`${b.channel_id}|${b.thread_ts}`, b.status);
         return { ok: true, status: b.status, ...(feature.noStop ? { warning: "missing_agent_session_stopped_event_subscription" } : {}) };
       }
+      case "chat.getPermalink": return feature.link ? { ok: false, error: feature.link } : { ok: true, permalink: `https://t.slack.com/archives/${b.channel}/p${String(b.message_ts).replace(".", "")}` };
       case "reactions.add": this.reactions.push({ channel: b.channel, ts: b.timestamp, name: b.name }); return { ok: true };
       default: return { ok: false, error: "unknown_method" };
     }

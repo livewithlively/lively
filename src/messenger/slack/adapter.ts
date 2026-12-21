@@ -10,7 +10,7 @@ import type { BotIdentity } from "../../org/bridge/slack/plan.js";
 import { MessengerError, type MessengerAdapter, type OutMessage, type OutPlace, type PastLine, type PersonFacts } from "../adapter.js";
 import type { Caps, SessionStatus } from "../view.js";
 import { messageArgs } from "./blocks.js";
-import { fromSlackText, mentionedIds, quiet } from "./text.js";
+import { fromSlackText, mentionedIds, quiet, solidBold } from "./text.js";
 
 /** 한 글에 담는 글자 — 슬랙 상한 12,000 에서 코드 묶음을 닫고 여는 몫을 뺐다. */
 export const SLACK_PART_MAX = 11_000;
@@ -194,6 +194,11 @@ export class SlackMessenger implements MessengerAdapter {
     const ids = [...new Set(texts.flatMap(mentionedIds))].filter((id) => id !== this.o.bot.user_id).slice(0, 15);
     const got = await Promise.all(ids.map(async (id) => [id, (await this.person(id).catch(() => null))?.name ?? null] as const));
     return new Map(got.filter((x): x is readonly [string, string] => x[1] !== null));
+  }
+  tidy(markdown: string): string { return solidBold(markdown); }
+  async linkTo(at: OutPlace, ref: string): Promise<string | null> {
+    try { return sOf((await this.call("chat.getPermalink", { channel: at.channel, message_ts: ref }, { json: false })).permalink); }
+    catch (e) { if (e instanceof MessengerError) return null; throw e; }   // 링크가 없어도 물음은 보낸다
   }
   async readable(text: string): Promise<string> { return fromSlackText(text, { botUserId: this.o.bot.user_id, names: await this.namesIn([text]) }); }
 

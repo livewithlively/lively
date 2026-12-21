@@ -22,7 +22,7 @@ export function fromSlackText(text: string, o: { botUserId: string | null; names
     .replace(/<!subteam\^[A-Z0-9]+(?:\|@?([^>]*))?>/g, (_m, label?: string) => (label ? `@${label}` : "@그룹"))
     .replace(/<!date\^[^>|]*\|([^>]*)>/g, "$1")
     .replace(/<((?:https?|mailto|tel):[^>|]+)(?:\|([^>]*))?>/g, (_m, url: string, label?: string) => (label && label !== url && !url.endsWith(label) ? `[${label}](${url})` : url.replace(/^mailto:/, "")))
-    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replaceAll(GLUE, "")
     .trim();
 }
 
@@ -35,6 +35,31 @@ export function quiet(text: string): string {
     .replace(/<!(channel|here|everyone)(?:\|[^>]*)?>/gi, (_m, w: string) => `@${w.toLowerCase()}`)
     .replace(/<!subteam\^[A-Z0-9]+(?:\|@?([^>]*))?>/gi, (_m, label?: string) => (label ? `@${label}` : "@그룹"))
     .replace(/<@([UWB][A-Z0-9]{1,30})(?:\|([^>]*))?>/g, (_m, _id: string, label?: string) => (label ? `@${label}` : "@사용자"));
+}
+
+/** 보이지 않는 글자(WORD JOINER) — 문장 부호도 빈칸도 아니다. */
+const GLUE = "\u2060";
+const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]+`/g;
+const MARK = /[!-/:-@[-`{-~]/;
+/**
+ * 굵은 글씨가 별표로 보이지 않게 한다. 마크다운은 닫는 별표 앞이 문장 부호이고 뒤가 글자면 굵게 읽지 않는다 — 띄어 쓰는 말에서는 드물지만 한국어는 조사가 붙어 늘 생긴다
+ *  («**리브(Liv)**이고» · «**30%**로» · «**`파일`**을»). 별표와 문장 부호 사이에 보이지 않는 글자를 끼운다(슬랙의 Block Kit Builder 로 확인, 2026-12-21). 코드 안은 두고, 이미 끼운 글은 다시 바꾸지 않는다.
+ *  앞에서부터 읽어 정하므로 글의 앞부분만 넣어도 결과는 전체 결과의 앞부분이다 — 이어 쓰는 답에 쓸 수 있다(별표나 코드 표시 가운데서 끊긴 때만 다르다).
+ */
+export function solidBold(md: string): string {
+  const s = String(md ?? ""), code = [...s.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length] as const);
+  let k = 0, open = false, last = 0;
+  return s.replace(/(?<!\*)\*\*(?!\*)/g, (run, at: number) => {
+    while (k < code.length && code[k]![1] <= at) k++;
+    if (k < code.length && code[k]![0] <= at) return run;
+    const before = s[at - 1] ?? "", after = s[at + 2] ?? "";
+    //  굵은 글씨는 줄을 넘기지 않는다고 본다 — 닫지 않은 별표 하나가 뒤의 짝을 모두 뒤집지 않게.
+    if (s.slice(last, at).includes("\n")) open = false;
+    last = at;
+    if (open && before.trim()) { open = false; return MARK.test(before) ? `${GLUE}${run}` : run; }
+    open = after === "" || after.trim() !== "";
+    return before.trim() && !MARK.test(before) && MARK.test(after) ? `${run}${GLUE}` : run;
+  });
 }
 
 /** 블록의 mrkdwn 칸에 넣을 글 — 슬랙이 뜻을 붙이는 세 글자를 바꾼다. */

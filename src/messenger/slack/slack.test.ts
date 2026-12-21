@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { bodyText, messageArgs, readPress } from "./blocks.js";
-import { fromSlackText, mentionedIds, quiet } from "./text.js";
+import { fromSlackText, mentionedIds, quiet, solidBold } from "./text.js";
 import { conversationVerdict, slackSignal } from "./receive.js";
 import type { BridgeRow } from "../../org/bridge/plan.js";
 import type { SocketEnvelope } from "../../org/bridge/slack/plan.js";
@@ -29,6 +29,36 @@ test("슬랙 글 → 표준 글", () => {
 test("답 글은 채널 전체도 사람도 부르지 않는다", () => {
   assert.equal(quiet("<!channel> <!here|여기> <!subteam^S1|@팀> <@U1> <@U2|두리>"), "@channel @here @팀 @사용자 @두리");
   assert.equal(bodyText({ text: "<!channel> 공지" }), "@channel 공지");
+});
+
+//  슬랙의 Block Kit Builder 로 확인한 꼴(2026-12-21) — 왼쪽은 별표가 그대로 보이고 오른쪽은 굵게 보인다. ⁑ 는 끼워 넣은 보이지 않는 글자다.
+const seen = (s: string): string => s.replaceAll("\u2060", "⁑");
+test("굵은 글씨 뒤에 조사가 붙어도 별표가 보이지 않게 한다", () => {
+  for (const [from, to] of [
+    ["기본 에이전트 **리브(Liv)**이고", "기본 에이전트 **리브(Liv)⁑**이고"], ["**30%**로 올리고 **\"인용\"**이라고 **끝.**입니다", "**30%⁑**로 올리고 **\"인용\"⁑**이라고 **끝.⁑**입니다"],
+    ["**`파일`**을 고칩니다", "**`파일`⁑**을 고칩니다"], ["파일은**`a.ts`** 입니다", "파일은**⁑`a.ts`⁑** 입니다"], ["값은**(약)** 입니다", "값은**⁑(약)⁑** 입니다"],
+  ] as const) assert.equal(seen(solidBold(from)), to);
+  for (const same of ["**리브**는 됩니다", "- **제목** 설명", "*(약)*은", "***(강조)***은", "2*(3+4)*5", "**", "", "별표 ** 하나", "**대상**: 표", "(**굵게**) \"**굵게**\"", "**가**(나) **다**.", "**닫지 않은 (줄)\n**다음**: 줄"]) assert.equal(solidBold(same), same, same);
+});
+test("코드 안의 별표는 건드리지 않는다 · 두 번 지나도 같다 · 읽을 때는 뺀다", () => {
+  const code = "값은 `a(1)**b` 이고\n```\nx = (1)**2\n```\n열린 묶음 ```\n(2)**3";
+  assert.equal(solidBold(code), code);
+  const once = solidBold("**리브(Liv)**이고 `(1)**2` 와 **`b`**를"); assert.equal(solidBold(once), once); assert.equal(seen(once), "**리브(Liv)⁑**이고 `(1)**2` 와 **`b`⁑**를");
+  assert.equal(fromSlackText(once, { botUserId: null, names: new Map() }), "**리브(Liv)**이고 `(1)**2` 와 **`b`**를");
+  assert.equal(seen(bodyText({ text: "«**리브(Liv)**이» 묻습니다", fields: [{ name: "대상", value: "**표(1)**을" }] })), "«**리브(Liv)⁑**이» 묻습니다\n\n**대상**: **표(1)⁑**을");
+});
+test("이어 쓰는 답 — 앞부분을 다듬은 글이 늘 전체를 다듬은 글의 앞부분이다", () => {
+  const bits = ["**", "**", "(", ")", "가", "나", " ", "\n", ".", "%", "\"", "a", "1", "`x`", "`(1)**2`", "**리브(Liv)**이고", "- "];
+  let seed = 7; const pick = (n: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+  for (let round = 0; round < 3000; round++) {
+    const parts = Array.from({ length: 2 + pick(12) }, () => bits[pick(bits.length)]!), full = parts.join("").replace(/\*{3,}/g, "**");
+    if (/`[^`]*$/.test(full.replace(/`[^`\n]*`/g, ""))) continue;
+    for (let n = 1; n < full.length; n++) {
+      const head = full.slice(0, n);
+      if (head.endsWith("*") || (head.match(/`/g) ?? []).length % 2) continue;   // 별표 · 코드 표시 가운데서 끊긴 때는 다르다
+      assert.ok(solidBold(full).startsWith(solidBold(head)), JSON.stringify([head, full]));
+    }
+  }
 });
 
 test("보낼 칸 — 답은 마크다운 하나, 단추가 붙었다 떨어지는 글은 블록 · 단추에는 뜻을 싣지 않는다", () => {
