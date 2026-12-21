@@ -256,7 +256,9 @@ async function press(row: store.InboxRow, s: Extract<Signal, { kind: "press" }>,
 
 async function answer(row: store.InboxRow, p: store.PromptRow, a: Extract<Decision, { do: "choice" | "approval" }>, inst: Installation, rt: RuntimePort, say: Say, now: number): Promise<Handled> {
   const s = row.inbound.signal;
-  if (p.state === "answered") { await say(ALREADY_ANSWERED); return done("already_answered"); }
+  const picked = (a.do === "approval" ? [p.options.find((o) => o.id === a.choice)?.label ?? a.choice] : [...a.optionIds.map((id) => p.options.find((o) => o.id === id)?.label ?? id), ...(a.text ? [a.text] : [])]).join(", ");
+  //  같은 단추를 두 번 누른 것이면 말하지 않는다 — 카드에 그 답이 이미 적혀 있다.
+  if (p.state === "answered") { if (p.answer !== picked) await say(ALREADY_ANSWERED); return done("already_answered"); }
   if (p.state === "closed" || (p.expiresAt !== null && p.expiresAt <= now)) { await say(PAST_ITEM); return done("stale"); }
   if (!p.answerers.includes(s.sender.externalId)) { await say(NOT_YOURS); return done("refused:not_allowed"); }
   if (!(await store.takePrompt(p.id))) throw new NotYet(1_000);   // 다른 답을 넘기는 중이다 — 그 결과를 보고 다시 가른다
@@ -274,8 +276,7 @@ async function answer(row: store.InboxRow, p: store.PromptRow, a: Extract<Decisi
       return done(`refused:${res.code}`);
     }
     if (res.status === "stale") { await store.closePrompt(p, null); await say(PAST_ITEM); return done("stale", p.runId); }
-    const picked = a.do === "approval" ? [p.options.find((o) => o.id === a.choice)?.label ?? a.choice] : [...a.optionIds.map((id) => p.options.find((o) => o.id === id)?.label ?? id), ...(a.text ? [a.text] : [])];
-    await store.closePrompt(p, { text: picked.join(", "), by: actor.displayName ?? null });
+    await store.closePrompt(p, { text: picked, by: actor.displayName ?? null });
     return done(`${a.do}:${p.runId}`, p.runId);
   } catch (e) { await store.reopenPrompt(p.id).catch(() => undefined); throw e; }
 }

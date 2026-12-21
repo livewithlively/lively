@@ -8,12 +8,12 @@
 //   S1 «중단» 만 쓴 글 → 중단 · 문장 속의 중단은 지시   S2 도는 일이 없으면 안내   S3 남의 일을 멈추라는 말도 넘긴다(자격은 실행 코어가 본다)
 //   P1 번호 · 단추 글자 답 → 선택   P2 답할 사람이 아니면 답이 아니라 새 요청   P3 글로 답하기는 켠 물음만   P4 승인은 하나만 · 모르는 값은 받지 않는다
 //   P6 본인 확인 카드(지우기)는 단추로만 — 단추와 같은 글을 써도 허락이 아니다 · «취소» 는 중단
-//   P5 물음이 둘이면 꼭대기 글의 번호를 답으로 보지 않는다
+//   P5 물음이 둘이면 꼭대기 글의 번호를 답으로 보지 않는다   P7 1:1 로 따로 물은 승인은 이 대화의 글로 받지 않는다
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answerOf, decidePost, DEFAULT_SETTINGS, isStopText, NOTHING_RUNNING, parsePick, REPLY_WINDOW_MS, runToStop, type ConversationFacts, type OpenPrompt, type OpenRun } from "./decide.js";
 import type { Signal } from "./signal.js";
-import { PRESS_ONLY } from "./texts.js";
+import { PRESS_ONLY, PRESS_THERE } from "./texts.js";
 
 const NOW = 1_800_000_000_000;
 const ON = { ...DEFAULT_SETTINGS, enabled: true };
@@ -106,6 +106,17 @@ test("P6 본인 확인 카드 — 단추로만 받는다", () => {
   assert.deepEqual(say("지우기", { pressOnly: false }), { do: "reply", text: PRESS_ONLY }, "그 일의 말로 바꾼 단추는 표시가 없어도 단추로만");
   assert.deepEqual(say("이번만 허용", { pressOnly: false, options: [{ id: "once", label: "이번만 허용" }, { id: "deny", label: "거절" }] }), { do: "approval", token: "tok", choice: "once" }, "보통 승인은 종전대로");
   assert.deepEqual([answerOf(p, [0]), answerOf(p, [1])], [{ do: "approval", token: "tok", choice: "once" }, { do: "approval", token: "tok", choice: "deny" }], "단추");
+});
+
+test("P7 1:1 로 따로 물은 승인 — 이 대화의 글로는 받지 않고, 단추의 말이면 어디를 누르면 되는지 말한다", () => {
+  const p = ask({ kind: "approval", token: "far", options: [{ id: "once", label: "이번만 허용" }, { id: "deny", label: "거절" }], away: true });
+  const say = (text: string, o: Partial<OpenPrompt> = {}, more: OpenPrompt[] = [], by = "U1"): unknown => decidePost(post({ text, by, root: "100.1" }), facts({ open: [run({ stage: "waiting" })], prompts: [{ ...p, ...o }, ...more] }), ON, NOW);
+  assert.deepEqual([say("이번만 허용"), say("거절")], [{ do: "reply", text: PRESS_THERE }, { do: "reply", text: PRESS_THERE }]);
+  assert.deepEqual(say("이번만 허용", { pressOnly: true }), { do: "reply", text: PRESS_THERE }, "본인 확인 카드여도 누를 곳은 1:1 이다");
+  assert.deepEqual(say("왜 필요한데?"), { do: "followup", runId: "r1" }, "다른 말은 그대로 보탠다");
+  assert.deepEqual(say("이번만 허용", { threadTs: "200.1" }), { do: "followup", runId: "r1" }, "다른 스레드에서 물은 것은 여기 말과 상관없다");
+  assert.deepEqual(say("이번만 허용", {}, [], "U2"), { do: "message" }, "답할 사람이 아니면 물음에 닿지 않는다");
+  assert.deepEqual(say("2", {}, [ask()]), { do: "choice", token: "tok", optionIds: ["b"] }, "여기서 물은 것이 함께 있으면 그것에 답한다");
 });
 
 test("P4 승인 — 하나만 · 아는 값만", () => {
