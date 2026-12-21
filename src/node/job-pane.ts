@@ -56,7 +56,7 @@ export async function spawnJobPane(i: JobPaneInput, d: JobPaneDeps = live()): Pr
   if (!i.boot) throw new Error("부트 비밀이 없습니다");
   const root = agentsRoot(d.home), dir = jobDirOf(i.agentKey, conversation, root), run = path.join(d.home, ".lively", "agent-jobs");
   await fs.mkdir(dir, { recursive: true }); await fs.mkdir(run, { recursive: true, mode: 0o700 });
-  if (conversation) { const t = new Date(d.now()); await fs.utimes(dir, t, t); await pruneIdle(path.dirname(dir), dir, d.now()); }
+  if (conversation) { const t = new Date(d.now()); await fs.utimes(dir, t, t); await pruneIdle(path.dirname(dir), d.now()); }
   const program = path.join(run, "pane.cjs"), conf = path.join(run, `${i.sessionId}.json`);
   await fs.writeFile(program, JOB_PANE_SOURCE, { mode: 0o600 });
   await fs.writeFile(conf, JSON.stringify({ jobId: i.jobId, boot: i.boot, gateway, dir, workspace: i.workspace ?? null, source: BOOT_SOURCE }), { mode: 0o600 });
@@ -76,11 +76,11 @@ export async function stopJobPane(sessionId: string, d: Pick<JobPaneDeps, "tmux"
   return { ok: true };
 }
 
-/** 며칠 쉰 «그 대화만의 폴더» 를 지운다 — 마지막으로 쓴 때는 폴더의 시각이다(띄울 때마다 새로 적는다). */
-async function pruneIdle(root: string, keep: string, now: number): Promise<void> {
+/** 며칠 쉰 «그 대화만의 폴더» 를 지운다 — 마지막으로 쓴 때는 폴더의 시각이다(띄울 때마다 새로 적으므로 지금 쓰는 것은 걸리지 않는다). */
+async function pruneIdle(root: string, now: number): Promise<void> {
   for (const n of await fs.readdir(root).catch(() => [] as string[])) {
     const p = path.join(root, n);
-    if (p === keep || !/^[a-z][a-z0-9-]*-c[1-9][0-9]*$/.test(n)) continue;
+    if (!/^[a-z][a-z0-9-]*-c[1-9][0-9]*$/.test(n)) continue;
     const s = await fs.lstat(p).catch(() => null);
     if (s?.isDirectory() && now - s.mtimeMs > IDLE_MS) await fs.rm(p, { recursive: true, force: true }).catch(() => undefined);
   }

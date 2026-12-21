@@ -138,7 +138,7 @@ const T = {
   },
   async "H11 사흘 쉰 대화의 홈만 비운다 — 도는 일이 있거나 자기 홈이면 두고, 못 비우면 다음에 다시 한다"() {
     const w = world({ agentHomes: true }); w.policy.setup = { ...SETUP, home: "conversation" }; const cleared = []; w.jobs.clearHome = async (h) => { if (w.failClear) throw new Error("닿지 못했다"); cleared.push(h); }; const conv = async (key) => { const r = await w.say("해 줘", { conversationKey: key }); const p = await w.boot(r.runId); await w.result(p, "끝"); return (await w.jobsOf(r.runId))[0]; };
-    const old = await conv("a"), fresh = await conv("b"), busy = await conv("c"); w.policy.setup = SETUP; const own = await conv("d"); w.policy.setup = { ...SETUP, home: "conversation" }; const again = await w.say("이어서", { conversationKey: "c" }); await itemsPool.query(`UPDATE org_agent_job SET updated_at = now() - interval '73 hours' WHERE id = ANY($1)`, [[old.id, busy.id, own.id]]);
+    const old = await conv("a"), fresh = await conv("b"), busy = await conv("c"); w.policy.setup = SETUP; const own = await conv("d"); w.policy.setup = { ...SETUP, home: "conversation" }; const again = await w.say("이어서", { conversationKey: "c" }); await itemsPool.query(`UPDATE org_agent_job SET updated_at = now() - interval '73 hours' WHERE id = ANY($1)`, [[old.id, busy.id, own.id, (await w.jobsOf(again.runId))[0].id]]);
     await itemsPool.query(`UPDATE org_agent_job SET updated_at = now() - interval '71 hours' WHERE id=$1`, [fresh.id]); w.failClear = true; const no = await svc.pruneAgentJobRecords(w.jobs); w.failClear = false; const kept = (await rows(`SELECT agent_home FROM org_agent_job WHERE id=$1`, [old.id]))[0].agent_home; const did = await svc.pruneAgentJobRecords(w.jobs), twice = await svc.pruneAgentJobRecords(w.jobs);
     return [again.status === "accepted" && no.homes === 0 && did.homes === 1 && twice.homes === 0 && kept === old.agent_home && J(cleared) === J([old.agent_home]) && own.agent_home === "box_agent--liv", { cleared, old: old.agent_home, kept, busy: busy.agent_home }];
   },
@@ -155,6 +155,10 @@ const T = {
     return [quick < 6 && e.kind === "failed" && e.payload.message === off.why && waiting && (await v.jobsOf(b.runId)).length === 1, { quick, e, waiting }];
   },
   async "N4 라이블리 도구만 쓰는 실행은 컴퓨터를 정해 두었어도 이 배포의 자리에서 돈다"() { const w = world({ agentHomes: true, nodes: { mac: { why: "x", transient: false } } }); w.policy.setup = { ...SETUP, builtin: false, node: "mac" }; const r = await w.say("해 줘"); const [j] = await w.jobsOf(r.runId); return [j.node_id === null && j.homeless === true && w.nodeAsked.length === 0, j]; },
+  async "H8b 자기 홈에서 도는 일도 되물은 뒤 앞 대화를 잇는다 — 기록은 홈이 아니라 게이트웨이에서 돌려받는다"() {
+    const w = world({ agentHomes: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId);
+    return [js.length === 2 && js.every((j) => j.agent_home === "box_agent--liv" && j.account_kind === "subscription") && q.transcript?.conv === `${SID}1` && q.argv.includes("--resume"), { t: q.transcript?.conv, js: js.map((x) => [x.agent_home, x.resume_job_id]) }];
+  },
   async "H9 이름은 업무의 이름으로 — 작업 목록에서 무슨 일인지 보인다"() { const w = world(); const r = await w.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `jw${++ev}` })); await w.drain(); const [j] = await w.jobsOf(r.runId); return [j.label === "리브 · 하루 점검" && j.requester === "lively:agent:liv" && j.timeout_sec === 20 * 60, j]; },
 
   async "J4 같은 구간을 겹쳐 띄워도 작업은 하나"() {
