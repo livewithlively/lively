@@ -456,6 +456,8 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
 /* ── #6629 곁칸 탭 줄 다듬기(원준 2026-12-20 «곁칸 너무 불편해 · 사소한 디테일이 너무 많다») ──
    A3 아이콘만 남는 밀집 줄에서도 켜진 탭은 아이콘 · 이름 · × (lib/pane-tabs planTabs — 켜진 탭 폭 activeMin). */
 .pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab { gap: 8px; padding: 0 30px 0 8px; justify-content: flex-start; }
+/* × 가 없는 탭(고정된 «자료»)은 × 자리를 비우지 않는다 — 84 폭에서 «자» 로 잘렸다(운영 420px 실측 2026-12-21). */
+.pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on:not(:has(.pn-tab-x)) .pn-tab { padding-right: 8px; }
 .pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab-t { display: block; }
 .pn-wrap .pn-pane.dock-top.dock-sub > .pn-tabbar.compact.icon-tabs .pn-tabwrap.on .pn-tab-x { left: auto; right: 4px; top: 50%; margin-top: -11px; width: 22px; height: 22px;
   border-radius: 6px; opacity: 1; pointer-events: auto; background: none; box-shadow: none; }

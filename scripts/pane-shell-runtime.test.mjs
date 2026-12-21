@@ -772,7 +772,7 @@ async function PAGE_MAIN() {
     for (const px of [320, 340, 360, 380, 400, 420, 600]) {
       await setup(2, px, 0); refitTabs(); await sleep(30); const onFile = row();
       $('#app .pn-tabwrap[data-tab="files"] .pn-tab').click(); await sleep(60); refitTabs(); await sleep(30); const onFiles = row();
-      tw.R6.push([px, onFile.iconOnly, onFiles.iconOnly, onFiles.tabs.find((t) => t.on)?.k]);
+      tw.R6.push([px, onFile.iconOnly, onFiles.iconOnly, onFiles.tabs.find((t) => t.on)?.k, onFiles.tabs.find((t) => t.on)?.over]);
     }
     //  #6629 TW7 옛 줄 폭을 쥔 밑줄 층(--mk-w)이 남아 있어도 다 들어간 줄을 «넘쳤다» 로 세지 않는다
     await setup(2, 600, 0); refitTabs(); await sleep(30);
@@ -980,6 +980,7 @@ const T1 = tw.R1, f1 = files(T1);
 check(!!T1 && T1.sub && T1.side >= 700 && f1.length === 2 && !T1.slides, "TW0 (배선) 곁칸 720 · 독 아래 줄에 파일 탭 둘이 섰고 한 줄에 다 들어간다", T1 && { side: T1.side, sub: T1.sub, n: f1.length, slides: T1.slides });
 check((tw.R6 || []).length === 7 && tw.R6.every(([, a, b, k]) => a === b && k === "files") && tw.R6[0][1] === true && tw.R6[6][1] === false, "TW6 파일 탭 ↔ 자료 탭을 오가도 접힘이 같다(320 은 둘 다 접고 600 은 둘 다 편다)", tw.R6);
 check(tw.R7pre === true && tw.R7 === false, "TW7 옮겨 가던 밑줄의 옛 폭 때문에 [n ▾] 가 서지 않는다", [tw.R7pre, tw.R7]);
+check((tw.R6 || []).some((r) => r[2]) && tw.R6.every((r) => r[4] === false), "TW6b 줄이 아이콘으로 접혀도 켜진 «자료» 는 잘리지 않는다(운영 420px 실측 «자»)", tw.R6);
 const on1 = (T1 ? T1.tabs : []).find((t) => t.on), off1 = (T1 ? T1.tabs : []).filter((t) => !t.on);
 check(!!T1 && T1.compact && !!on1 && on1.lead && !!on1.text && on1.w <= 216 && off1.length === 2 && off1.every((t) => t.lead && !!t.text && t.over === false && t.w >= 84 && t.w <= 176)
   && f1.every((t) => /…/.test(t.text || "") && t.over === false),
