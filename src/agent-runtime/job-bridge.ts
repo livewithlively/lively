@@ -8,10 +8,10 @@ import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
 import { accountOfJob, failureText } from "./job-executor.js";
 import type { RunSkill } from "./contract.js";
-import { doingText, outId } from "./plan.js";
+import { doingText, inId, outId } from "./plan.js";
 import { policyPort } from "./ports.js";
 import type { Runtime } from "./runtime.js";
-import { getSegment, setProxyToken } from "./store.js";
+import { getRun, getSegment, setProxyToken } from "./store.js";
 
 type HomeFile = NonNullable<RunnerJob["home"]>[number];
 type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member">;
@@ -69,7 +69,9 @@ export async function conversationKit(jobId: number): Promise<{ files: Array<{ p
   //  git 자격은 홈이 새로 만들어지는 컨테이너에만 넘긴다 — 노드의 홈은 사람의 것이고, 거기에는 그 컴퓨터에 이미 있는 자격이 있다.
   const [{ memberOfAgentKey }, { gitHomeFiles }] = await Promise.all([import("../v6/record/agent-member.js"), import("../org/credentials/git-credential-materialize-gateway.js")]);
   const member = (await agentJobNode(jobId)) ? null : await memberOfAgentKey(await agentJobRecordAgent(jobId));
-  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { keep: true }, ...(member ? { home: await gitHomeFiles(member) } : {}) };
+  //  앱이 부탁한 일에는 자격을 싣지 않는다 — 답을 앱이 받아 가므로 부탁 글로 토큰을 꺼낼 수 있다(capabilities/agent-git). 실행을 읽지 못하면 싣지 않는 쪽이다.
+  const run = member ? await getRun(itemsPool, inId("r", s.runId)!) : null, keys = !!run && run.requester.trigger !== "app_call";
+  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { keep: true }, ...(member ? { home: await gitHomeFiles(member, keys) } : {}) };
 }
 /** 공용 키로 도는 구간의 프록시 토큰을 새로 달고 그 env 를 준다. */
 export async function conversationProxyEnv(segmentId: number, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>> {
