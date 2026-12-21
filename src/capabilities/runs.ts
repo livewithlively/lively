@@ -23,7 +23,7 @@ function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
     return [...new Map(all.map((s) => [s.id, s])).values()].filter((s) => s.owned) as unknown as Array<Record<string, unknown>>;
   };
   const conversation = async (o: { open: boolean; limit: number; id?: number }): Promise<RunInfo[]> => (await (await store()).seenRuns(me, { admin: isAdmin(user), ...o })).map((r) => fromConversation({
-    id: outId("r", r.id), state: RUNTIME_STATE[r.state] ?? "running", stopping: !!r.cancel_requested_at, title: r.mine ? r.prompt.split("\n")[0]!.slice(0, 80) : null, agent: r.agent?.name ?? r.asked_agent, requester: r.requester_member, where: "메신저 대화",
+    id: outId("r", r.id), state: RUNTIME_STATE[r.state] ?? "running", stopping: !!r.cancel_requested_at, title: r.work ? `${r.agent?.name ?? r.asked_agent ?? "에이전트"} · ${r.work.title}` : r.mine ? r.prompt.split("\n")[0]!.slice(0, 80) : null, agent: r.agent?.name ?? r.asked_agent, requester: r.requester_member, where: "메신저 대화",
     startedAt: r.started_at?.toISOString() ?? null, endedAt: r.ended_at?.toISOString() ?? null, note: r.error_message, ...(o.id && r.mine ? { result: r.result_text } : {}),
   }));
   return {

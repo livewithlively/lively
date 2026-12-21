@@ -2,13 +2,13 @@
 //  새 저장소도 새 권한도 아니다. 길마다 있던 기능을 그대로 불러(d.call) 같은 꼴로 옮긴다 — 볼 수 있는 것 · 멈출 수 있는 것은 그 기능이 정한 그대로다.
 //
 //   길             무엇                                            종류
-//   conversation   메신저 대화의 실행(이 코어)                       agent
-//   ai             앱 AI 실행 · 등록 에이전트(지금 깨우기 · 정기 · 다리)   agent · one_shot(모델 한 번 — 도구 없음)
+//   conversation   등록 에이전트의 실행(메신저 대화 · 정기 업무 · 깨우기)     agent
+//   ai             앱 AI 실행                                      agent · one_shot(모델 한 번 — 도구 없음)
 //   job            작업 컨테이너에 직접 보낸 작업                      agent
 //   node           노드 · 중앙 위탁(정기 헤드리스 포함)                  agent · server_work(AI 없는 노드 작업)
 //   app_job        앱 서버의 뒷작업(AI 없음)                          server_work
 //   session        사람이 연 대화형 세션 · 상시 세션                     session
-//  정기 업무(schedule)는 실행이 아니라 계기다 — 맡기는 곳(to)으로만 있고, 그것이 낳은 실행은 ai · node 에 나온다.
+//  정기 업무(schedule)는 실행이 아니라 계기다 — 맡기는 곳(to)으로만 있고, 그것이 낳은 실행은 conversation · node 에 나온다.
 //  수집 전용 실행(terminal/collect-run)은 여기 없다 — 제 권한과 제 도구(collect_claude_run)를 그대로 쓴다.
 //
 //  «맡겼다» 와 «끝났다» 를 가른다: 세션에 글을 넣은 것은 delivered 다. 그 세션이 언제 끝냈는지는 세션의 상태(running · waiting · idle)로 본다.
@@ -165,7 +165,7 @@ export async function startRun(o: { to: string; prompt?: string }, d: RunsDeps):
     const r = await d.call("cron_run_now", { id }), s = (r.summary && typeof r.summary === "object" ? r.summary : {}) as Row;
     const why = String(s.error ?? s.skipped ?? s.reason ?? s.deferred ?? (typeof r.summary === "string" ? r.summary : "")) || null;
     if (r.status !== "ok" || s.skipped) throw refuse(409, "not_started", why ?? "시작하지 못했습니다");
-    if (s.run != null) return getRun(`ai:${s.run}`, d);
+    if (s.run != null) return getRun(String(s.run).includes(":") ? String(s.run) : `ai:${s.run}`, d);
     if (s.task_id != null) return getRun(`node:${s.task_id}`, d);
     //  상시 세션에 주입한 것은 글을 넣은 데까지다. 그 밖(동기화 · 정리 같은 서버 작업)은 부른 자리에서 끝났다.
     const sent = s.injected === true;
@@ -177,7 +177,7 @@ export async function startRun(o: { to: string; prompt?: string }, d: RunsDeps):
     if (prompt) throw refuse(400, "bad_input", "에이전트는 깨우기만 합니다 — prompt 를 주지 않습니다. 글로 맡기는 것은 메신저에서 그 에이전트를 부릅니다");
     const key = id ?? (await d.defaultAgent());
     if (!key) throw refuse(409, "no_agent", "이 워크스페이스에는 아직 기본 에이전트가 없습니다 — agent:<key> 로 고릅니다");
-    return fromAi({ kind: "agent", executor: "job", ...(await d.call("agent_run_now", { agent: key })).run });
+    return getRun(String((await d.call("agent_run_now", { agent: key })).run.ref), d);
   }
   if (!prompt) throw refuse(400, "bad_input", "무엇을 할지(prompt)가 비었습니다");
   if (where === "session") return sayToRun(`session:${id}`, prompt, d);

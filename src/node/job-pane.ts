@@ -1,0 +1,87 @@
+// 이 컴퓨터(노드)에서 도는 에이전트 작업의 판(#6667) — 작업 컨테이너와 같은 판(agent-jobs/runner 의 BOOT_SOURCE)을 이 컴퓨터의 tmux 에 띄운다. 다른 것은 둘이다:
+//  ① 판은 루프백으로만 말한다 — 같은 프로세스 안에 작은 중계를 두어 그 작업의 보고만 게이트웨이로 잇는다(노드 에이전트가 다시 떠도 판은 그대로 말한다).
+//  ② 컨테이너가 없어 끝내기가 프로그램을 함께 거두지 않는다 — 판이 스스로 거둔다(runner killStrays · 끊는 신호).
+//  이 컴퓨터의 OS 계정으로 돈다: 그 계정이 할 수 있는 일(gh · 키체인 · 파일)을 에이전트의 셸도 할 수 있다. 어느 컴퓨터에서 돌지는 에이전트의 책임자가 정하고 게이트웨이가 띄울 때마다 다시 본다.
+//  부트 비밀은 명령줄 · 환경에 싣지 않는다 — 0600 파일로 두고 판이 읽자마자 지운다(위탁의 자격 파일과 같은 원칙 · #4422).
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { BOOT_SOURCE, JOB_BOOT_ENV, JOB_DIR_ENV, JOB_ID_ENV, JOB_PORT_ENV, JOB_WS_ENV } from "../agent-jobs/runner.js";
+import { tmux } from "../terminal/tmux-exec.js";
+import { PANE_LOCALE } from "../terminal/catalog.js";
+import { SESSION_KIND_ENV } from "../sessions/session-kind.js";
+
+export interface JobPaneInput {
+  jobId: number; sessionId: string; boot: string; gatewayUrl: string; workspace?: string | null;
+  /** 그 에이전트와, 그 대화만의 폴더에서 돌면 대화 번호. */
+  agentKey: string; conversation?: string | null; label?: string | null;
+}
+const SESSION_RE = /^job-([1-9][0-9]{0,15})-[0-9a-f]{8}$/, KEY_RE = /^[a-z][a-z0-9-]{1,39}$/, CONV_RE = /^c[1-9][0-9]{0,14}$/;
+/** 바깥 주소는 https 만 — 비밀이 평문으로 나가지 않게. 이 컴퓨터 안의 게이트웨이(개발 · 셀프호스트)만 http 다. */
+const GATEWAY_RE = /^(https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?|http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?)$/i;
+const IDLE_MS = 72 * 3600_000;
+
+export const agentsRoot = (home: string = os.homedir()): string => path.join(home, "workspace", "agents");
+/** 그 에이전트의 작업 폴더 — 사람이 함께 볼 수 있는 자리다. 대화만의 폴더는 며칠 쉬면 지운다. */
+export const jobDirOf = (agentKey: string, conversation: string | null, root: string = agentsRoot()): string =>
+  (conversation ? path.join(root, ".conversations", `${agentKey}-${conversation}`) : path.join(root, agentKey));
+
+/** 판 프로그램 — 받은 것(argv[2] 의 파일)을 읽고 지운 뒤, 중계를 열고 부트를 같은 프로세스에서 돌린다. */
+export const JOB_PANE_SOURCE = `"use strict";
+const fs = require("fs"), http = require("http"), https = require("https");
+const C = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); fs.rmSync(process.argv[2], { force: true });
+const to = new URL(C.gateway), lib = to.protocol === "https:" ? https : http, mine = "/api/agent-jobs/" + C.jobId + "/";
+const srv = http.createServer((q, r) => {
+  if (!String(q.url).startsWith(mine)) { r.writeHead(404); return r.end(); }
+  const p = lib.request({ hostname: to.hostname, port: to.port || undefined, path: q.url, method: q.method, headers: Object.assign({}, q.headers, { host: to.host }) }, (a) => { r.writeHead(a.statusCode, a.headers); a.pipe(r); });
+  p.on("error", () => r.destroy()); r.on("close", () => p.destroy()); q.pipe(p);
+});
+srv.listen(0, "127.0.0.1", () => {
+  Object.assign(process.env, { ${JOB_ID_ENV}: String(C.jobId), ${JOB_BOOT_ENV}: C.boot, ${JOB_PORT_ENV}: String(srv.address().port), ${JOB_DIR_ENV}: C.dir }, C.workspace ? { ${JOB_WS_ENV}: C.workspace } : {});
+  new Function("require", C.source)(require);
+});
+`;
+
+export interface JobPaneDeps { tmux(args: string[]): Promise<unknown>; home: string; node: string; now(): number }
+const live = (): JobPaneDeps => ({ tmux, home: os.homedir(), node: process.execPath, now: () => Date.now() });
+
+export async function spawnJobPane(i: JobPaneInput, d: JobPaneDeps = live()): Promise<{ sessionId: string; dir: string }> {
+  const m = SESSION_RE.exec(String(i.sessionId));
+  if (!m || Number(m[1]) !== i.jobId) throw new Error("작업 세션 id 꼴이 아닙니다");
+  if (!KEY_RE.test(String(i.agentKey))) throw new Error("에이전트 key 꼴이 아닙니다");
+  const conversation = i.conversation ?? null;
+  if (conversation !== null && !CONV_RE.test(conversation)) throw new Error("대화 번호 꼴이 아닙니다");
+  const gateway = String(i.gatewayUrl).replace(/\/+$/, "");
+  if (!GATEWAY_RE.test(gateway)) throw new Error("게이트웨이 주소가 https 가 아닙니다");
+  if (!i.boot) throw new Error("부트 비밀이 없습니다");
+  const root = agentsRoot(d.home), dir = jobDirOf(i.agentKey, conversation, root), run = path.join(d.home, ".lively", "agent-jobs");
+  await fs.mkdir(dir, { recursive: true }); await fs.mkdir(run, { recursive: true, mode: 0o700 });
+  if (conversation) { const t = new Date(d.now()); await fs.utimes(dir, t, t); await pruneIdle(path.dirname(dir), dir, d.now()); }
+  const program = path.join(run, "pane.cjs"), conf = path.join(run, `${i.sessionId}.json`);
+  await fs.writeFile(program, JOB_PANE_SOURCE, { mode: 0o600 });
+  await fs.writeFile(conf, JSON.stringify({ jobId: i.jobId, boot: i.boot, gateway, dir, workspace: i.workspace ?? null, source: BOOT_SOURCE }), { mode: 0o600 });
+  const q = (v: string): string => `'${v.replaceAll("'", "'\"'\"'")}'`;
+  const args = ["new-session", "-d", "-s", i.sessionId, "-x", "200", "-y", "50", "-e", `LANG=${PANE_LOCALE}`, "-e", `LC_CTYPE=${PANE_LOCALE}`, "-e", `LC_ALL=${PANE_LOCALE}`,
+    //  사람의 작업 세션이 아니다 — 사람 세션만 보는 훅 · 이름 짓기가 스스로 비켜선다(모르는 값은 사람으로 읽히므로 있는 값만 쓴다 — sessions/session-kind).
+    "-e", `${SESSION_KIND_ENV}=task`, "-c", dir, "sh", "-lc", `exec ${q(d.node)} ${q(program)} ${q(conf)}`];
+  try { await d.tmux(args); } catch (e) { await fs.rm(conf, { force: true }).catch(() => undefined); throw e; }
+  return { sessionId: i.sessionId, dir };
+}
+
+/** 판을 끊는다 — 판이 끊는 신호를 받아 에이전트가 켜 둔 프로그램까지 거둔다. 이미 없으면 조용히. */
+export async function stopJobPane(sessionId: string, d: Pick<JobPaneDeps, "tmux"> = live()): Promise<{ ok: true }> {
+  if (!SESSION_RE.test(String(sessionId))) throw new Error("작업 세션 id 꼴이 아닙니다");
+  try { await d.tmux(["kill-session", "-t", sessionId]); }
+  catch (e) { if (!/can't find session|no server running|session not found/i.test(String((e as Error)?.message ?? e))) throw e; }
+  return { ok: true };
+}
+
+/** 며칠 쉰 «그 대화만의 폴더» 를 지운다 — 마지막으로 쓴 때는 폴더의 시각이다(띄울 때마다 새로 적는다). */
+async function pruneIdle(root: string, keep: string, now: number): Promise<void> {
+  for (const n of await fs.readdir(root).catch(() => [] as string[])) {
+    const p = path.join(root, n);
+    if (p === keep || !/^[a-z][a-z0-9-]*-c[1-9][0-9]*$/.test(n)) continue;
+    const s = await fs.lstat(p).catch(() => null);
+    if (s?.isDirectory() && now - s.mtimeMs > IDLE_MS) await fs.rm(p, { recursive: true, force: true }).catch(() => undefined);
+  }
+}

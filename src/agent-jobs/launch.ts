@@ -137,8 +137,10 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
   //   며칠 뒤에야 풀리는 일이라 대기열에 쌓지 않고, 까닭을 작업에 남기고 끝낸다(예약 작업은 크레딧이 차면 다음 차례에 다시 생긴다).
   const { assertCloudCompute } = await import("../capabilities/delivery/plan-gate.js");
   try { await assertCloudCompute(); } catch (e) { throw new JobLaunchError((e as Error).message); }
-  const user = homeless ? null : await accountUser(seat);
-  let osUser: string = HOMELESS_OS_USER;
+  if (homeless && o.home) throw new JobLaunchError("홈 없는 작업에는 에이전트의 홈을 붙이지 않습니다");
+  //  #6667 — 자기 홈에서 도는 에이전트의 자리는 계정 주인의 것이 아니라 그 에이전트의 것이다(계정은 판의 토큰으로만 빌린다).
+  const user = homeless || o.home ? null : await accountUser(seat);
+  let osUser: string = o.home?.osUser ?? HOMELESS_OS_USER;
   if (user) {
     const { ensureMemberOsUser } = await import("../terminal/profiles.js");
     const mine = await ensureMemberOsUser(user).catch((e) => { throw stepFailure("os-user", e); });
@@ -153,7 +155,7 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
   const memRequestMb = mp?.per_session_request_mb ?? 0;
   //  작업 폴더 — 프로젝트 폴더는 사람 세션처럼 멤버 경계에서 먼저 만든다(createSession 과 같은 순서 · 없으면 바인드가 실패한다).
   //   앱 폴더(`/work/apps/<앱>`)는 브로커가 확보 때 원본을 보장한다(lvly-cloud #4490 — 링크 없이 O_NOFOLLOW 사슬). 홈 없는 작업은 앱 폴더뿐이다.
-  if (job.project_id != null) {
+  if (job.project_id != null || o.home) {
     const { memberMkdir } = await import("../terminal/terminal-member-fs.js");
     try { await memberMkdir(osUser, job.cwd); }
     catch (e) { throw stepFailure("workdir", `${job.cwd} — ${(e as Error)?.message ?? e}`); }
@@ -171,7 +173,8 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
   const skew = homelessEnsureMismatch(homeless, made);
   if (skew) throw stepFailure("ensure", skew);
   //  #5081 — 공용 시트 작업은 시트 홈에 키트 · git 자격을 심지 않는다(머리말). #1639 앱 서버의 본인 구독 작업도 같다.
-  if (user && !o.sharedSeat && !o.appServerOwn) {
+  if (o.home) await prepareAgentHome(o.home.memberId, { osUser, sessionId: sid }, job.id);
+  else if (user && !o.sharedSeat && !o.appServerOwn) {
     const { prepareMemberHome } = await import("../terminal/sessions.js");
     try { await prepareMemberHome(user, { osUser, sessionId: sid }); }
     catch (e) { throw stepFailure("home", e); }
@@ -186,6 +189,20 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
     throw stepFailure("pane", redactSecret((e as Error)?.message ?? String(e), bootSecret).slice(0, 400));
   }
   return { container: made.container };
+}
+
+/**
+ * #6667 에이전트의 홈 준비 — 그 에이전트에 등록된 git 자격과 공유 폴더의 git 신뢰만 심는다. 사람 세션의 키트(라이블리 토큰 · 훅 · MCP 배선)는 심지 않는다:
+ *  라이블리 도구는 판의 실행 토큰으로만 부르고, 설정 폴더는 작업마다 새로 만든다. 실패해도 띄운다 — git 을 안 쓰는 일이 대부분이고, 쓰면 그 자리에서 까닭이 보인다.
+ */
+async function prepareAgentHome(memberId: string, at: { osUser: string; sessionId: string }, jobId: number): Promise<void> {
+  const [{ ensureGitSafeDirectory }, { materializeMemberGit }, { memberSh }] = await Promise.all([
+    import("../org/credentials/git-credential-materialize.js"), import("../org/credentials/git-credential-materialize-gateway.js"), import("../terminal/terminal-member-fs.js")]);
+  const soft = (what: string) => (e: unknown): void => logger.warn({ job: jobId, member: memberId, err: String((e as Error)?.message ?? e).slice(0, 300) }, `[agent-job] 에이전트 홈 준비 — ${what} 실패(작업은 띄운다)`);
+  //  작업 폴더를 먼저 만들며 생긴 홈은 기본 권한이다 — 사람의 홈(700)과 같게 닫는다.
+  await memberSh(at, 'chmod 700 "$HOME"').catch(soft("권한"));
+  await ensureGitSafeDirectory(at).catch(soft("git 신뢰"));
+  await materializeMemberGit(at, memberId).catch(soft("git 자격"));
 }
 
 type TmuxRun = (args: string[]) => Promise<unknown>;

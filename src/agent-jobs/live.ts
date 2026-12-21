@@ -23,7 +23,7 @@ import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import { MCP_TOKEN_SLACK_SEC, assertSharedSeatJob, type AgentJobDeps } from "./service.js";
-import { appServerOwnJobRefusal, jobAppTokenOpts, jobIdentityMember, jobSeatMember } from "./plan.js";
+import { agentOfHome, appServerOwnJobRefusal, jobAppTokenOpts, jobIdentityMember, jobSeatMember } from "./plan.js";
 import type { AgentJobRow } from "./store.js";
 
 /** 이 작업이 공용 시트로 도는 작업인가(#5081) — 구독 작업만 표시를 읽는다(API 키 작업은 그 표시가 생기지 않는다). */
@@ -65,6 +65,28 @@ async function agentJobMember(job: { id: number }): Promise<string | null> {
   return memberOfAgentKey(await agentJobRecordAgent(job.id));
 }
 
+/** #6667 이 작업이 붙일 에이전트의 홈 — 그 작업에 박힌 에이전트의 것일 때만이다. 다르면 띄우지 않는다(다른 에이전트 · 사람의 홈). */
+async function agentHomeOf(job: { id: number }): Promise<{ osUser: string; memberId: string } | null> {
+  const { agentJobPlace, agentJobRecordAgent } = await import("./store.js");
+  const { agentHome } = await agentJobPlace(job.id);
+  if (!agentHome) return null;
+  const [key, memberId] = [await agentJobRecordAgent(job.id), await agentJobMember(job)];
+  if (!key || !memberId || agentOfHome(agentHome)?.agentKey !== key) throw new HttpError(409, `이 작업의 홈(${agentHome})이 그 에이전트의 것이 아닙니다`);
+  return { osUser: agentHome, memberId };
+}
+/** 며칠 쉰 대화의 홈을 비운다 — 이름이 «그 대화만의 홈» 꼴일 때만, 그 자리 안에서만. 막 쓰기 시작한 것(반나절 안에 바뀐 것)은 남긴다. */
+async function clearConversationHome(home: string): Promise<void> {
+  if (!agentOfHome(home)?.conversation) throw new Error(`그 대화만의 홈이 아닙니다: ${home}`);
+  const [{ memberSh }, { MEMBER_HOME_BASE }] = await Promise.all([import("../terminal/terminal-member-fs.js"), import("../terminal/profiles.js")]);
+  await memberSh(home, `d='${MEMBER_HOME_BASE}/${home}'; [ -d "$d" ] || exit 0; find "$d" -mindepth 1 -mmin +720 -delete 2>/dev/null || true`);
+}
+
+/** 노드에 판을 띄우고 걷는 길 — 노드와의 연결은 이 게이트웨이 프로세스가 쥐고 있다(node/registry). */
+async function nodeLaunchDeps(): Promise<import("./launch-node.js").NodeLaunchDeps> {
+  const [{ nodeRpc }, { gatewayUrl }, { tenantSlug }] = await Promise.all([import("../node/registry.js"), import("../gateway-url.js"), import("../terminal/catalog.js")]);
+  return { rpc: (n, op, args) => nodeRpc(n, op, args), gatewayUrl, workspace: () => tenantSlug() };
+}
+
 const LISTENING_SINCE = Date.now() - Math.round(process.uptime() * 1000);
 
 /** 이 사람이 이 앱을 지금 쓸 수 있나(보임 · 켜짐 · 동의) — 접수 때와 띄우기 직전이 같은 판정을 쓴다. 안 되면 던진다. */
@@ -91,11 +113,21 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     policy: () => pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow())),
     available: () => surface.available(),
     homeless: surface.kind !== "host",
+    agentHomes: surface.kind === "broker",
+    clearHome: clearConversationHome,
     unavailableMessage: () => surface.unavailableMessage(),
     //  #5081 — 공용 시트 작업이면 실행면이 시트 홈에 키트 · git 자격을 심지 않는다(매니지드 launch.ts · 박스 위 launch-host.ts 둘 다). #1639 앱 서버의 본인 구독 작업도 같다.
-    launch: async (job, boot) => surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent: (await store.agentJobRecordAgent(job.id)) !== null }),
-    kill: (sid) => surface.kill(sid),
-    paneView: (job) => surface.paneView(job),
+    //  #6667 — 에이전트 설정이 «이 컴퓨터에서» 라고 정한 작업은 그 노드에 띄운다(launch-node). 그 밖은 이 배포의 실행면이다.
+    launch: async (job, boot) => {
+      const nodeId = (await store.agentJobPlace(job.id)).nodeId;
+      if (nodeId) return (await import("./launch-node.js")).launchNodeJob(job, boot, { nodeId, agentKey: (await store.agentJobRecordAgent(job.id)) ?? "", home: (await agentHomeOf(job))?.osUser ?? null }, await nodeLaunchDeps());
+      return surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent: (await store.agentJobRecordAgent(job.id)) !== null, home: await agentHomeOf(job) });
+    },
+    kill: async (sid) => {
+      const nodeId = (await store.agentJobPlace(Number(/^job-([0-9]+)-/.exec(sid)?.[1] ?? NaN))).nodeId;
+      return nodeId ? (await import("./launch-node.js")).killNodeJob(sid, nodeId, await nodeLaunchDeps()) : surface.kill(sid);
+    },
+    paneView: async (job) => ((await store.agentJobPlace(job.id)).nodeId ? (await import("./launch-node.js")).nodePaneView(await nodeLaunchDeps()) : surface.paneView(job)),
     //  #5082 — 구독 작업의 기록 자리를 작업마다 덮는 실행면(도커)이면 그 대화를 묶음으로 잇는다(surface.subscriptionTranscripts).
     subscriptionTranscripts: surface.subscriptionTranscripts,
     assertJobAllowed: async (job) => {
@@ -136,12 +168,12 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     //  #6667 — 에이전트에 지정한 개인 · 공용 구독은 접근 토큰만 빌린다(홈 없는 작업). 대화 실행이 공용 키로 돌면 그 구간의 프록시 토큰을 단다.
     jobEnv: async (job, at) => {
       const bridge = await import("../agent-runtime/job-bridge.js");
-      if (job.homeless && job.account_kind === "subscription" && job.account_member) {
+      const seg = await bridge.segmentOfJob(job.id);
+      if ((job.homeless || seg) && job.account_kind === "subscription" && job.account_member) {
         const { sandboxLeaseFor } = await import("../node/sandbox-credentials.js");
         return bridge.leasedEnv(job.account_member, async (m) => (await sandboxLeaseFor({ requester: m, harness: "claude" }))?.CLAUDE_CODE_OAUTH_TOKEN ?? null);
       }
-      const conv = job.account_kind === "api_key" ? await bridge.segmentOfJob(job.id) : null;
-      if (conv) return bridge.conversationProxyEnv(conv.segmentId, at);
+      if (seg) return bridge.conversationProxyEnv(seg.segmentId, at);
       const ai = await import("../ai-runs/live.js"); return (await import("../ai-runs/service.js")).bootEnvForJob(job, await ai.liveAiRunDeps(), at);
     },
     //  #5082 앱 판 지시 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적었다 · 판이 뜰 때 다시 고르지 않는다).
@@ -172,7 +204,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     },
     conversation: {
       is: async (id) => (await store.agentJobRunSegment(id)) !== null,
-      skills: async (id) => (await import("../agent-runtime/job-bridge.js")).conversationSkills(id),
+      kit: async (id) => (await import("../agent-runtime/job-bridge.js")).conversationKit(id),
       tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },
     },
     listeningSince: () => LISTENING_SINCE,
