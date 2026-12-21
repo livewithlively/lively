@@ -25,7 +25,7 @@ import { aiLoginStep, isAiLoginHarness, parseAiLogin, type AiLoginHarness } from
 import { cancelAiLogin, dropLoginSession, pasteAiLogin, readAiLogin, startAiLogin, touchHarnessSeat } from "./ai-login-run.js";
 import { isHeadlessLoginHarness, type HeadlessLoginHarness } from "./headless-login-flow.js";   // #4051 사람 없이 도는 작업의 자격을 화면에서
 import {   // #5965 — 헤드리스 발급 · 판 위임 · 로그인 자리 한 벌(AI 도구 me_headless_login 과 같이 쓴다)
-  headlessLoginCancel, headlessLoginPaste, headlessLoginStart, headlessLoginState, headlessMemberOf, headlessStatusOf,
+  headlessLoginCancel, headlessLoginPaste, headlessLoginStart, headlessLoginState, headlessAccountOf, headlessMemberOf, headlessStatusOf,
   loginJobCancelFor, loginJobPasteFor, loginJobStartFor, loginSeatOf, seatDepsOf, type LoginPurpose,
 } from "./headless-login-service.js";
 import { logger } from "../log.js";
@@ -567,6 +567,12 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   }));
   app.post("/api/ui/me/ai-login/start", auth, wrap(async (req, res) => {
     const h = loginHarnessOf(req);
+    //  #6657 — 중앙 컴퓨터 로그인을 빌려 도는 작업이 지난 계정의 «한도 초과» 에 묶여 있지 않게.
+    const loginMember = userOf(req).userId;
+    if (loginMember) {
+      try { await (await import("../org/credentials/headless-choice.js")).noteCentralLogin(loginMember, h); }
+      catch (e) { logger.warn({ err: (e as Error)?.message }, "로그인 시각 기록 실패"); }   // 로그인을 막지 않는다
+    }
     if (await loginJobStart(req, "login", h)) {
       res.setHeader("Cache-Control", "no-store");
       res.json({ ok: true });
@@ -678,10 +684,20 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   //  [내 AI 계정] «사람 없이 도는 작업» 행 — 연결 여부 · 연결 뒤에 난 실패 · 워크스페이스 실행 멤버.
   //  «정할 수 있나» 도 저장과 같은 판정이다 — 데스크톱의 관리자에게도 버튼·안내가 맞게 나온다.
   //  needed(#5167) — 이 서버의 자동 정리가 따로 받은 자격으로만 도나. 처음 설정 AI 연결 화면이 이 값이 참일 때만 그 자격을 함께 받는다.
+  //  detail=1(#6657) — [환경설정 ▸ AI 계정] 만 쓰는 더 자세한 한 벌(한도 · 지금 쓰는 AI · 팀 계정). 자주 묻는 다른 화면은 종전 것을 받는다.
   app.get("/api/ui/me/headless", auth, wrap(async (req, res) => {
-    const st = await headlessStatusOf(userOf(req));
+    const user = userOf(req);
     res.setHeader("Cache-Control", "no-store");
-    res.json(st);
+    res.json(req.query.detail === "1" ? await headlessAccountOf(user) : await headlessStatusOf(user));
+  }));
+  //  자동 실행 업무의 기본 AI · 한도 초과 시 다른 AI 쓰기(#6657) — 언제나 본인 것만 바꾼다.
+  app.post("/api/ui/me/headless/prefs", auth, wrap(async (req, res) => {
+    const me = headlessMemberOf(userOf(req));
+    const { headlessPrefPatch, saveHeadlessPref } = await import("../org/credentials/headless-choice.js");
+    const patch = headlessPrefPatch(req.body);
+    if (!patch) throw new HttpError(400, "바꿀 설정이 올바르지 않습니다.");
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, ...await saveHeadlessPref(me, patch) });
   }));
   //  [이 워크스페이스의 실행 멤버로 정하기] — 연결은 됐는데 실행 멤버가 비어 있을 때 사람이 스스로 마무리한다.
   //   대상은 언제나 요청한 본인이다(몸통의 멤버 id 를 읽지 않는다 — claimRunnerFromScreen 머리말).
@@ -693,6 +709,16 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     if (!out.ok) throw new HttpError(out.status, out.error);
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, runner: out.runner });   // 화면은 이 뒤에 칸을 다시 그린다(상태를 여기서 또 만들지 않는다)
+  }));
+  //  이미 정해진 팀 계정을 내 것으로 바꾼다(#6657) — 위와 같이 대상은 본인뿐이고, 권한은 더 좁다(replaceRunnerFromScreen 머리말).
+  app.post("/api/ui/me/headless/runner/replace", auth, wrap(async (req, res) => {
+    const me = headlessMemberOf(userOf(req));
+    const { headlessAdminBasis, replaceRunnerFromScreen } = await import("../org/credentials/headless-connect.js");
+    const out = await replaceRunnerFromScreen({ memberId: me, actor: me, basis: headlessAdminBasis(userOf(req)) });
+    logger.info({ member: me, ok: out.ok, jobs: out.ok ? out.jobs : null }, "headless: 팀 계정 바꾸기");
+    if (!out.ok) throw new HttpError(out.status, out.error);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, runner: out.runner });
   }));
 
   app.get("/api/ui/me/ai-accounts/identity", auth, wrap(async (req, res) => {

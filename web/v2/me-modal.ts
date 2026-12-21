@@ -5,11 +5,11 @@
 //   프로필/환경설정을 오버레이로 두는 이유가 이것이고, 우리 발치의 [나] 행도 같은 문법을 따른다.
 //
 //  구조(슬랙 환경설정 문법): [좌 목록 | 우 내용] 2단. 왼쪽은 **주제**(프로필 · 계정 · 보안 · 화면 · 알림 |
-//   AI 계정 연결 · AI 개인화 · AI 주입 문구 | 고급 설정)이고, 오른쪽만 갈아 끼운다. 발치에는 로그아웃 — 슬랙과
+//   AI 계정 · AI 개인화 · AI 주입 문구 | 고급 설정)이고, 오른쪽만 갈아 끼운다. 발치에는 로그아웃 — 슬랙과
 //   같은 자리다(계정을 떠나는 일은 목록 맨 아래). 순서의 근거는 SECS 위 주석.
 //
 //  ── #1898 — 내보내던 링크를 창 안으로 ────────────────────────────────────────────────
-//  [AI 계정 연결]은 종전에 이 창이 관리탭으로 **내보내던 링크**였다([계정 · 보안 ▸ 더 자세한 설정]). 개인
+//  [AI 계정]은 종전에 이 창이 관리탭으로 **내보내던 링크**였다([계정 · 보안 ▸ 더 자세한 설정]). 개인
 //   설정을 보러 들어와서 다른 앱으로 튕겨 나가면 그건 창을 닫는 것과 같다 — 그래서 이 창으로 들였다.
 //   **새로 만들지 않는다**: 관리탭이 쓰던 바로 그 부품(myAiAccountsCard)을 그대로 부른다. 부품 소유는
 //   저쪽에 두고 여기선 자리만 내준다 — 두 벌이 되면 한쪽만 고쳐진다.
@@ -21,10 +21,14 @@
 //   맨 끝 [고급 설정] 하나다 — 목차는 설정 화면의 정보구조(admin-shell adminDirectory)를 그대로 읽고, 고르면 창이
 //   닫히며 그 화면이 가운데 액자로 뜬다. [계정 · 보안]에 있던 [내 스킬 · 훅] 링크도 그 목차로 옮겼다(문은 하나).
 //
+//  ── #6657 — 이 창의 디자인 규칙 ────────────────────────────────────────────────
+//  이름 · 상태 · 단추만 둔다. 설명 문장을 붙이지 않는다(원준 2026-12-21 «저 모달로 뜨는 설정 수정할 때 이 방식을 꼭 써라»).
+//   규칙 전문 = 지식 `settings-modal-design-rule-6657` · 본보기 = ai-account-pane.ts([AI 계정]). 이 창을 고치기 전에 읽는다.
+//
 //  ⚠ 저장 규약: 서버(POST /api/ui/me/profile)는 **미전송 필드를 보존**하는 patch 다. 그래서 [프로필]은
 //   body_md 를 안 보내고 [AI 개인화]는 이름·아바타를 안 보낸다 — 한 창에 둘이 같이 있어도 서로를 지우지 않는다.
 //  ⚠ 칸에 적던 것이 탭을 옮기면 사라지면 안 된다 → 화면을 **한 번 만들어 두고 보이기만 토글**한다(다시 짓지 않는다).
-//  ⚠ 단 서버를 더 부르는 화면([AI 계정 연결]·[AI 주입 문구]·[고급 설정])은 **처음 펼 때** 그린다 — 열 때마다
+//  ⚠ 단 서버를 더 부르는 화면([AI 계정]·[AI 주입 문구]·[고급 설정])은 **처음 펼 때** 그린다 — 열 때마다
 //   ai-accounts·sessions 까지 부르면 안 볼 수도 있는 화면 때문에 창이 늦게 뜨고, 그러면 '잠깐 들르는 창'이
 //   아니게 된다.
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
@@ -37,8 +41,8 @@ import {
 } from '../me-profile.js';
 import { THEME_ORDER, applyToOpenTabs, harnessThemeSync, pushThemeToOpenTabs, setApplyToOpenTabs, setHarnessThemeSync, setThemePref, themePref, type ThemePref } from '../theme.js';
 //  #1898 — 관리탭 화면의 본체를 그대로 부른다(소유는 그쪽 — 여기서 다시 만들지 않는다).
-import { myAiAccountsGrid, type AiFlowHook } from '../me-ai.js';
-import { openCentralLogin } from './central-login.js';   // #5999 — 로그인 · 자료 정리 승인은 가져오기의 로그인 흐름으로
+import { headlessLoginPanel } from '../me-ai.js';
+import { aiAccountAdvanced, mountAiAccountPane, type AiAccountTab } from './ai-account-pane.js';   // #6657 [AI 계정]
 import { autoPane } from './me-auto.js';   // #1898 [자동으로 하는 일] — 세션 주입 화면과 같은 행을 본다(사본 없음)
 //  #2199 — [고급 설정]은 설정 화면의 정보구조(그룹 · 섹션 · 권한 숨김)를 **그쪽 표 그대로** 읽는다(사본 없음).
 import { adminDirectory, type AdminDirGroup } from '../admin-shell.js';
@@ -52,6 +56,8 @@ export interface MeModalOpts {
   onSaved?: () => void;
   /** 처음 펼 화면. 기본 '프로필'. */
   tab?: SecKey;
+  /** [AI 계정] 을 어느 쪽으로 펼지(#6657). 기본 «AI 세션». */
+  aiTab?: AiAccountTab;
 }
 
 type SecKey = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai' | 'auto' | 'computer' | 'advanced';
@@ -60,22 +66,22 @@ interface Sec { key: SecKey; label: string; icon: string[] }
 // 좌 목록 — 순서가 곧 위계다. **나**에 관한 것을 먼저 다 보고, 그다음 **내 AI**, 마지막이 그 너머로 가는 문이다
 //  (원준 2026-09-03 — 이 순서·이 이름으로 정했다).
 //  ① 나 — 나를 가리키는 것(프로필) → 내가 들어오는 법(계정 · 보안) → 내가 보는 것(화면) → 나를 부르는 법(알림)
-//  ② 내 AI — 무엇으로 도나(AI 계정 연결) → 나를 어떻게 대하나(AI 개인화) → 매 대화에 늘 실리는 것(AI 주입 문구)
+//  ② 내 AI — 무엇으로 도나(AI 계정) → 나를 어떻게 대하나(AI 개인화) → 매 대화에 늘 실리는 것(AI 주입 문구)
 //  ③ 고급 설정 — 그 너머(조직 · AI 능력 · 데이터 · 운영)로 가는 문
 //  ⚠ AI 묶음 안의 순서는 **닿는 순서**다: 계정이 안 이어져 있으면 개인화도 주입 문구도 실릴 데가 없다.
-//   그래서 [AI 계정 연결]이 먼저고, 그다음이 '어떻게 일하나'(개인화) · '무엇을 늘 읽나'(주입 문구)다.
+//   그래서 [AI 계정]이 먼저고, 그다음이 '어떻게 일하나'(개인화) · '무엇을 늘 읽나'(주입 문구)다.
 //  ⚠ 알림이 AI 묶음 **앞**으로 온 것은 종전 판단(2026-08-26 — AI 묶음 뒤·화면 앞)을 뒤집은 것이다. 알림·화면은
 //   'AI 를 어떻게 세팅하나'가 아니라 **내가 무엇을 언제 받고 무엇을 보나** 라서, AI 가 아니라 '나' 묶음에 붙는다.
 //  ⚠ '무엇에 닿나'(외부 서비스)는 여기 없다 — 사이드바 발치 [외부 앱 연결]이 그 자리다(2026-09-03).
 const SECS: Sec[] = [
   { key: 'profile', label: '프로필', icon: ['M12 12.2a4.1 4.1 0 1 0 0-8.2 4.1 4.1 0 0 0 0 8.2', 'M4.6 20.2a7.4 7.4 0 0 1 14.8 0'] },
-  // 방패 — 내가 이 서비스에 '들어오는 법'(로그인 수단 · 비밀번호). 아래 [AI 계정 연결]의 열쇠와 겹치지 않는 붓.
+  // 방패 — 내가 이 서비스에 '들어오는 법'(로그인 수단 · 비밀번호). 아래 [AI 계정]의 열쇠와 겹치지 않는 붓.
   { key: 'account', label: '계정 · 보안', icon: ['M12 3.4 19 6v5.6c0 4.2-2.9 7.4-7 9-4.1-1.6-7-4.8-7-9V6z', 'M9.3 12.1l1.9 1.9 3.5-3.6'] },
   { key: 'look', label: '화면', icon: ['M4 5.5h16v10H4z', 'M9 19.5h6', 'M12 15.5v4'] },
   // 종 — 나를 부르는 법(#1842). 화면(위)이 '내가 무엇을 보나'면, 이건 '내가 무엇을 언제 받나'다.
   { key: 'notify', label: '알림', icon: [ICONS.bell] },   // #4233: 홈의 알림과 같은 그림
   // 열쇠 — 이 화면이 하는 일은 '로그인' 하나다(상태 확인 + 다시 로그인). 위 방패(계정 · 보안)와 겹치지 않는 붓.
-  { key: 'aiacct', label: 'AI 계정 연결', icon: ['M16 4.9a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2', 'M13.5 11 5 19.5', 'M7 17.5l2 2', 'M9.5 15l2 2'] },
+  { key: 'aiacct', label: 'AI 계정', icon: ['M16 4.9a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2', 'M13.5 11 5 19.5', 'M7 17.5l2 2', 'M9.5 15l2 2'] },
   { key: 'ai', label: 'AI 개인화', icon: ['M12 3.4l1.9 5.7 5.7 1.9-5.7 1.9L12 18.6l-1.9-5.7-5.7-1.9 5.7-1.9z', 'M18.5 16.5l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7z'] },
   // 시계 — 이 화면은 '언제 무슨 일이 자동으로 일어나나'를 다룬다(#1898). 개인화(위)가 '무엇을'이면 이건 '언제'.
   { key: 'auto', label: 'AI 주입 문구', icon: ['M12 4.6a7.4 7.4 0 1 0 0 14.8 7.4 7.4 0 0 0 0-14.8', 'M12 8.2V12l2.6 1.6'] },
@@ -104,6 +110,8 @@ function secList(): Sec[] {
 let openBack: HTMLElement | null = null;   // 열려 있는 창 — 두 번 눌러 두 장이 겹치지 않게
 /** 열려 있는 창의 «이 항목 펴기» — 창이 떠 있는 채로 다른 항목을 지목받으면(앱 메뉴의 «이 컴퓨터 설정…») 그 항목으로 옮긴다. */
 let showOpen: ((k: SecKey) => void) | null = null;
+/** 열려 있는 창의 [AI 계정] 을 그쪽으로 — 아직 안 그렸으면 그릴 때 쓴다. */
+let showAiTab: ((t: AiAccountTab) => void) | null = null;
 
 function ic(paths: string[], cls: string): SVGElement {
   return sv('svg', { viewBox: '0 0 24 24', class: cls, 'aria-hidden': 'true' }, ...paths.map((d) => sv('path', { d })));
@@ -111,7 +119,7 @@ function ic(paths: string[], cls: string): SVGElement {
 
 /** 내 프로필 · 환경설정 창을 연다. 이미 열려 있으면 그 창을 그대로 둔다. */
 export function openMeModal(opts: MeModalOpts = {}): void {
-  if (openBack) { if (opts.tab && showOpen) showOpen(opts.tab); return; }
+  if (openBack) { if (opts.tab && showOpen) { showOpen(opts.tab); if (opts.aiTab) showAiTab?.(opts.aiTab); } return; }
   const secs = secList();
   //  없는 항목을 지목받으면(브라우저에서 «이 컴퓨터») 첫 항목으로 — 빈 창을 띄우지 않는다.
   let cur: SecKey = opts.tab && secs.some((x) => x.key === opts.tab) ? opts.tab : 'profile';
@@ -122,7 +130,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
   const panel = el('section', { class: 'v2me', role: 'dialog', 'aria-modal': 'true', 'aria-label': '내 프로필 · 환경설정' });
   const close = (): void => {
     if (!openBack) return;
-    openBack = null; showOpen = null;
+    openBack = null; showOpen = null; showAiTab = null;
     closeOverlay(back);
     document.removeEventListener('keydown', onKey, true);
     if (opener && document.contains(opener)) opener.focus();
@@ -132,6 +140,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape') return;
     if (document.body.lastElementChild !== back) return;
+    if (back.querySelector('.v2ac-mp')) return;   // [AI 계정] 의 [관리] 메뉴가 열려 있으면 메뉴만 닫는다(#6657)
     e.stopPropagation();
     close();
   };
@@ -209,7 +218,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     panes.set('account', accountPane(data, logins, close));
     panes.set('look', lookPane(close));
     panes.set('notify', notifyPane());
-    const acct = aiAccountPane(close);  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
+    const acct = aiAccountPane(opts.aiTab);  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
     panes.set('ai', aiPane(data, liv));
     const auto = autoPane({ close, pane });  panes.set('auto', auto.node); lazy.set('auto', auto.init);
     { const pc = computerPane(pane); panes.set('computer', pc.node); lazy.set('computer', pc.init); }   // #5965 — 목록 · 앱 상태를 묻는 일은 처음 펼 때
@@ -225,7 +234,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
 function pane(title: string, hint: string, ...kids: any[]): HTMLElement {
   return el('div', { class: 'v2me-pane', hidden: true },
     el('h3', { class: 'v2me-t', text: title }),
-    el('p', { class: 'v2me-hint' }, ...uiText(hint)),
+    hint ? el('p', { class: 'v2me-hint' }, ...uiText(hint)) : null,
     ...kids);
 }
 function saveRow(btn: HTMLElement, status: HTMLElement): HTMLElement {
@@ -404,18 +413,14 @@ function aiPane(data: any, liv: any): HTMLElement {
       saveRow(btn, status)));
 }
 
-// ── ③ AI 계정 연결 — 내 세션이 **무엇으로, 누구 계정으로** 도나(#1085 카드 그대로). ──
-//  카드 본체는 me-ai.ts 소유다 — 로그인 세션을 여는 법(claude 는 그 하네스로, codex 는 셸 + device-auth)이
-//  거기 적혀 있고, 그 규칙이 두 벌이 되면 한쪽이 낡는다. 여기선 자리와 문구만 준다.
-function aiAccountPane(close: () => void): { node: HTMLElement; init: () => void } {
+// ── ③ AI 계정 — 내 세션과 자동 실행 업무가 누구 계정으로 도나. 본체는 ai-account-pane.ts(#6657). ──
+function aiAccountPane(first?: AiAccountTab): { node: HTMLElement; init: () => void } {
   const host = el('div');
-  const node = pane('AI 계정 연결',
-    'AI 세션과 수집·증류에 사용할 AI 계정을 연결합니다. AI 세션에서 로그인 오류가 나면 여기서 다시 로그인하세요.',
-    host);
-  node.classList.add('v2me-pane-wide');   // 계정 행은 [이름 · 배지 · 버튼] 한 줄이라 520px 에선 버튼이 접힌다
-  //  (#5999) Claude · ChatGPT 의 로그인과 자료 정리 승인은 가져오기의 로그인 흐름 하나로 보낸다 — 창을 닫고 그 자리를 새 탭으로 연다(하던 화면은 그대로 남는다).
-  const onFlow: AiFlowHook = ({ ai, why }) => { const back = location.hash || '#/'; close(); openCentralLogin(ai, back, { why }); };
-  return { node, init: () => host.replaceChildren(myAiAccountsGrid({ onFlow })) };
+  const node = pane('AI 계정', '', host);
+  node.classList.add('v2me-pane-wide');
+  let tab = first;
+  showAiTab = (t) => { tab = t; };
+  return { node, init: () => { const p = mountAiAccountPane(host, { tab }); showAiTab = p.show; } };
 }
 
 // ── 외부 서비스 — 이 창에서 **뺐다**(2026-09-03, 원준). ──────────────────────────────
@@ -515,7 +520,7 @@ function accountPane(data: any, logins: any, close: () => void): HTMLElement {
   if (featureOn('vault')) kids.push(el('div', { class: 'v2me-more-k', text: '사이트 로그인' }),
     moreLink('#/passwords', '암호 관리', 'AI 가 값을 보지 않고 넣는 사이트 로그인(아이디 · 비밀번호 · 2단계 인증) · 이 컴퓨터 연결', close));
   kids.push(selfUpdateField());
-  //  [AI 계정 연결]은 이 창의 화면이 됐다(#1898) — 더는 밖으로 내보내지 않는다.
+  //  [AI 계정]은 이 창의 화면이 됐다(#1898) — 더는 밖으로 내보내지 않는다.
   //  [내 스킬 · 훅]으로 건너가던 '더 자세한 설정' 줄도 뺐다(원준 지시 2026-08-27): 이 칸은
   //  '어떻게 들어오는가'인데 그 줄만 축이 달랐고, 관리탭에 같은 자리가 이미 있다.
   //  남아 있던 [내 스킬 · 훅] 링크는 [고급 설정] ▸ 내 설정으로 옮겼다(#2199) — 설정 화면으로 가는 문은 그 탭 하나다.
@@ -717,9 +722,10 @@ const ADV_DESC: Record<string, string> = {
 };
 function advancedPane(close: () => void): { node: HTMLElement; init: () => void } {
   const host = el('div', { class: 'v2me-dir' }, skeleton('설정 목록을 불러오는 중'));
+  const ai = el('div', { class: 'v2me-dir' });
   const node = pane('고급 설정',
     '조직 전체에 적용되는 설정과 운영 화면입니다. 항목을 선택하면 이 창이 닫히고 해당 설정 화면이 열립니다.',
-    host);
+    ai, host);
   node.classList.add('v2me-pane-wide');   // 행이 [이름 · 배지 · 설명 · ›] 한 줄이라 520px 에선 설명이 다 잘린다
   const paint = (groups: AdminDirGroup[]): void => {
     if (!groups.length) { host.replaceChildren(el('p', { class: 'prof-hint', text: '지금 권한으로 열 수 있는 설정 화면이 없습니다.' })); return; }
@@ -733,6 +739,7 @@ function advancedPane(close: () => void): { node: HTMLElement; init: () => void 
     host.replaceChildren(...kids);
   };
   const init = (): void => {
+    ai.replaceChildren(aiAccountAdvanced((h) => headlessLoginPanel(h, () => { /* 이 칸은 상태를 보이지 않는다 */ }).pasteToken()));
     void loadAdmin()
       .then((data: any) => paint(adminDirectory(data)))
       .catch((e: any) => host.replaceChildren(errorNote(e, '설정 목록을 불러오지 못했습니다')));

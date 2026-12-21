@@ -58,7 +58,7 @@ test("★ M11 실행 멤버 줄 — 연결됐는데 비어 있으면 그 자리�
 
 test("★ 알림이 여는 창 — 서버가 적는 주소를 v2 가 창으로 받는다(탭을 만들지 않는다)", () => {
   const href = (CONNECT.match(/HEADLESS_NOTICE_HREF = "([^"]+)"/) || [])[1];
-  assert.equal(href, "#/me/ai");
+  assert.equal(href, "#/me/ai?for=work");
   const m = MAIN.match(/const ME_AI_ROUTE = (\/.*\/);/);
   assert.ok(m, "판정 정규식이 한 곳에 있다");
   const re = eval(m[1]);   // 소스의 정규식 그대로 — 서버 주소를 실제로 받는지 잰다
@@ -68,7 +68,12 @@ test("★ 알림이 여는 창 — 서버가 적는 주소를 v2 가 창으로 �
   assert.equal(re.test("#/s/abc"), false);
   const c = code(MAIN);
   assert.equal((c.match(/ME_AI_ROUTE\.test\(/g) || []).length, 2, "hashchange 와 부팅 두 자리가 같은 판정을 쓴다");
-  assert.equal((c.match(/openMeModal\(\{ tab: 'aiacct' \}\)/g) || []).length, 2, "두 자리 모두 [AI 계정 연결] 창을 연다");
+  assert.equal((c.match(/openMeModal\(\{ tab: 'aiacct', aiTab: meAiTab\((?:hash|bootHash)\) \}\)/g) || []).length, 2, "두 자리 모두 [AI 계정] 창을 연다");
+  const tabOf = c.match(/const meAiTab = \(h: string\): AiAccountTab => \(\/(.+)\/\.test\(h\) \? 'work' : 'sessions'\);/);
+  assert.ok(tabOf, "어느 쪽으로 펼지 한 곳에서 정한다");
+  const forWork = new RegExp(tabOf[1]);
+  assert.equal(forWork.test(href), true, "멈췄다는 알림은 자동 실행 쪽을 연다");
+  assert.equal(forWork.test("#/me/ai"), false);
   const k = c.indexOf("if (ME_AI_ROUTE.test(hash))");
   assert.ok(k > 0 && k < c.indexOf("const canon = canonSessionHash(hash)"), "탭을 고르기 전에 가로챈다");
   assert.match(c.slice(k, k + 400), /suppressHash\+\+;\s*location\.replace\(/, "주소를 되돌릴 때 라우터가 다시 그리지 않게 한다");
