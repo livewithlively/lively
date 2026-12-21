@@ -2,7 +2,7 @@
 //  한 실행은 한 프로세스만 그린다(leaseRun). 메신저가 느리면 이 고리만 늦어지고, 실행 코어와 다른 대화는 그대로 돈다.
 import crypto from "node:crypto";
 import { logger } from "../log.js";
-import { MessengerError, type Controls, type MessengerAdapter, type OutMessage, type OutPlace } from "./adapter.js";
+import { MessengerError, type Controls, type MessengerAdapter, type OutMessage, type OutPlace, type ReplyProfile } from "./adapter.js";
 import type { Installation } from "./installation.js";
 import * as store from "./store.js";
 import { ASKED_APPROVAL, ASKED_PRIVATELY, ASKED_YOUR_APPROVAL, NOBODY_TO_ASK, TAKEN_BACK, WHERE_ASKED } from "./texts.js";
@@ -80,12 +80,21 @@ async function once(row: store.RunRow, d: DrawDeps): Promise<Next> {
   const own = inst.adapter.caps(), off = new Set(r.capsOff);
   const caps: Caps = { session: own.session && !off.has("session"), stop: own.stop && !off.has("session") && !off.has("stop"), stream: own.stream && !off.has("stream") };
   const priv = r.view.stage === "waiting" ? await store.privateAsk(r.runId) : null;
+  // 접수 뒤 실행 정책이 담당자를 확정하면 진행 중 표시도 새 담당자로 한 번 갱신한다.
+  let pending: Promise<ReplyProfile | null> | undefined;
+  const profile = () => pending ??= inst.profile?.(r.runId).catch(() => null) ?? Promise.resolve(null);
+  if (caps.session && r.shown.session && !r.shown.session.agentName && !r.view.ended && await profile()) {
+    r.shown = { ...r.shown, session: { ...r.shown.session, at: 0 } };
+  }
   const step = plan({
     askedPrivately: !priv ? null : priv.kind === "choice" ? ASKED_PRIVATELY : r.requester && priv.answerers.includes(r.requester) ? ASKED_YOUR_APPROVAL : ASKED_APPROVAL, frozen: off.has(NO_EDIT),
     view: r.view, shown: r.shown, caps, finale: r.finale, createdAt: r.createdAt, ahead: r.ahead, othersOpen: await store.othersOpen(r), promptsWaiting: asks.length > 0, now: d.now(), partMax: inst.adapter.partMax,
   });
   if (step.do === "settled") return settle(null);
-  if (step.do !== "wait") return perform(inst, r, step, asks, d);
+  if (step.do !== "wait") {
+    const sends = ["session", "part_post", "part_edit", "part_add", "part_close", "private_post", "find"].includes(step.do);
+    return perform(inst, r, step, asks, d, sends ? await profile() : null);
+  }
   //  지금 할 것이 없다 = 막혔던 것이 풀렸다. 횟수를 되돌려야 다음 사건을 곧바로 보인다(attempts 가 남아 있으면 «쉬는 중» 으로 읽는다).
   if (r.attempts > 0 && !(await store.saveDrawn(r.runId, d.me, { attempts: 0, error: null }))) return "stop";
   return step.until;
@@ -96,14 +105,15 @@ type Next = number | null | "stop";
 /** 메신저에 쓰지 않는 걸음 — 되었다고 막힌 것이 풀린 것이 아니다. 실패 횟수를 되돌리면 읽기만 되는 장애에서 쉬지 않고 다시 올리게 된다. */
 const SILENT: ReadonlySet<Step["do"]> = new Set(["find", "layout", "part_seal", "part_settle"]);
 /** 할 일 하나를 한다. null = 곧바로 다음 것 · 수 = 그때까지 쉰다 · "stop" = 닫았다. */
-async function perform(inst: Installation, r: store.RunRow, step: Step, asks: store.PromptRow[], d: DrawDeps): Promise<Next> {
+async function perform(inst: Installation, r: store.RunRow, step: Step, asks: store.PromptRow[], d: DrawDeps, profile: ReplyProfile | null): Promise<Next> {
   const save = (p: store.DrawnPatch): Promise<boolean> => store.saveDrawn(r.runId, d.me, p);
   //  부르기 전에 적는다 — 부른 뒤 적기 전에 죽어도 다음에 찾아보거나 고쳐 써서 잇는다. 적지 못했으면 자리를 잃은 것이다: 새로 쥔 쪽이 그린다.
   const ahead = marked(r.shown, step, d.now());
   if (ahead !== r.shown && !(await save({ shown: ahead }))) return "stop";
   try {
-    const ref = await run(inst, r, step, asks, step.do === "find" ? null : ahead.pending, d);
+    const ref = await run(inst, r, step, asks, step.do === "find" ? null : ahead.pending, d, profile);
     const shown = step.do === "find" ? found(r.shown, r.view, r.finale, ref, d.now()) : step.do === "prompts" ? r.shown : applied(r.shown, r.view, r.finale, step, d.now(), ref);
+    if (step.do === "session" && step.status !== "active" && shown.session && profile) shown.session.agentName = profile.name;
     return (await save({ shown, ...(r.attempts && !SILENT.has(step.do) ? { attempts: 0, error: null } : {}) })) ? null : "stop";
   } catch (e) {
     if (!(e instanceof MessengerError)) throw e;
@@ -111,8 +121,10 @@ async function perform(inst: Installation, r: store.RunRow, step: Step, asks: st
   }
 }
 
-async function run(inst: Installation, r: store.RunRow, step: Step, asks: store.PromptRow[], fresh: Pending | null, d: DrawDeps): Promise<string | null> {
+async function run(inst: Installation, r: store.RunRow, step: Step, asks: store.PromptRow[], fresh: Pending | null, d: DrawDeps, profile: ReplyProfile | null): Promise<string | null> {
   const a = inst.adapter, at: OutPlace = { channel: r.channel, thread: r.thread };
+  // 설정은 설치 전체가 아니라 지금 보낼 답 하나에만 붙인다. 사진 조회가 실패해도 답은 보낸다.
+  if (profile) at.profile = profile;
   const mark = fresh ? markOf(r, fresh.what, fresh.from) : undefined;
   const stop = (on: boolean): { controls?: Controls } => (on ? { controls: { kind: "stop", token: r.stopToken } } : {});
   const part = (n: number): string => r.shown.parts[n]!.ref;
@@ -138,7 +150,7 @@ async function run(inst: Installation, r: store.RunRow, step: Step, asks: store.
     case "part_edit": await a.edit(at, part(step.index), { text: step.text }); return null;
     case "part_remove": await takeBack(part(step.index)); return null;
     case "stray_remove": await takeBack(step.ref); return null;
-    case "private_post": await a.direct(step.to, { text: step.text, mark }); return null;
+    case "private_post": await a.direct(step.to, { text: step.text, mark, profile: at.profile }); return null;
     case "end_post": return a.post(at, { text: step.text, mark });
     case "prompts": for (const p of asks) await drawPrompt(inst, r, p, d); return null;
     default: return null;   // part_seal · part_settle · layout — 메신저를 부르지 않는다

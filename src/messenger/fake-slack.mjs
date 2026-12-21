@@ -110,7 +110,7 @@ export class FakeSlack {
         if (feature.stream) return { ok: false, error: feature.stream };
         if (!b.thread_ts) return { ok: false, error: "invalid_thread_ts" };
         if (!String(b.channel).startsWith("D") && (!b.recipient_user_id || !b.recipient_team_id)) return { ok: false, error: "missing_recipient_user_id" };
-        const m = { channel: b.channel, ts: this.newTs(), thread: b.thread_ts, text: b.markdown_text ?? "", blocks: null, streaming: true, user: bot.user_id, bot_id: bot.bot_id, metadata: null };
+        const m = { channel: b.channel, ts: this.newTs(), thread: b.thread_ts, text: b.markdown_text ?? b.chunks?.filter(x => x.type === "markdown_text").map(x => x.text).join("") ?? "", blocks: b.chunks?.find(x => x.type === "blocks")?.blocks ?? null, chunks: !!b.chunks, streaming: true, user: bot.user_id, bot_id: bot.bot_id, metadata: null };
         this.msgs.push(m); this.sessions.set(`${b.channel}|${b.thread_ts}`, "processing");
         return { ok: true, channel: b.channel, ts: m.ts };
       }
@@ -118,14 +118,16 @@ export class FakeSlack {
         const m = find();
         if (!m) return { ok: false, error: "message_not_found" };
         if (!m.streaming) return { ok: false, error: m.stopped ? "stopped_by_user" : "message_not_in_streaming_state" };
-        m.text += b.markdown_text ?? "";
+        if ((b.chunks || b.markdown_text) && m.chunks !== !!b.chunks) return { ok: false, error: "streaming_mode_mismatch" };
+        m.text += b.markdown_text ?? b.chunks?.map(x => x.text).join("") ?? "";
         return { ok: true };
       }
       case "chat.stopStream": {
         const m = find();
         if (!m) return { ok: false, error: "message_not_found" };
         if (!m.streaming) return { ok: false, error: m.stopped ? "stopped_by_user" : "message_not_in_streaming_state" };
-        m.text += b.markdown_text ?? ""; m.streaming = false; this.sessions.set(`${b.channel}|${m.thread}`, b.session_status ?? "active");
+        if ((b.chunks || b.markdown_text) && m.chunks !== !!b.chunks) return { ok: false, error: "streaming_mode_mismatch" };
+        m.text += b.markdown_text ?? b.chunks?.map(x => x.text).join("") ?? ""; m.streaming = false; this.sessions.set(`${b.channel}|${m.thread}`, b.session_status ?? "active");
         return { ok: true };
       }
       case "agents.sessions.setStatus": {
