@@ -3,7 +3,7 @@
 import {
   CONTRACT_VERSION,
   type ActorRef, type ApprovalAsk, type ApprovalChoice, type Audience, type AuthorizeInput, type AuthorizeResult, type DecideResult, type DeliveryTarget, type InboundKind, type InboundPayloads,
-  type InboundRequest, type MessengerPort, type OutboundEvent, type PolicyInput, type PolicyPort, type PolicyResult,
+  type InboundRequest, type MessengerPort, type OutboundEvent, type PolicyInput, type PolicyPort, type PolicyResult, type RunSkill,
 } from "./contract.js";
 import type { SegmentExecutor, SegmentLook, SegmentOutcome, SegmentStart, SegmentStartError } from "./executor.js";
 
@@ -83,6 +83,9 @@ export class FixedPolicy implements PolicyPort {
     this.minted.push(t);
     return { token: t.token, tokenHash: t.tokenHash };
   }
+  /** 이 실행에 깔 스킬. */
+  skills: RunSkill[] = [];
+  async runSkills(): Promise<RunSkill[]> { return this.skills; }
   async closeRun(runId: string): Promise<void> { if (!this.closed.includes(runId)) this.closed.push(runId); }
   onApprovalRequested(fn: (runId: string, ask: ApprovalAsk) => Promise<void>): void { this.ask = fn; }
   /** 도는 에이전트가 권한을 청한 것처럼 만든다. */

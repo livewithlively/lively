@@ -3,7 +3,9 @@
 // 실행: npm run build && node dist/org/credentials/oauth-consent-workspace.test.js
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { signState, verifyState, withConsentWorkspace } from "./oauth-broker.js";
+import { readFileSync } from "node:fs";
+import * as broker from "./oauth-broker.js";
+import { signState, verifyRelayState, verifyState, withConsentWorkspace } from "./oauth-broker.js";
 import { currentTenant, withTenant } from "../tenant-context.js";
 
 process.env.CONNECTOR_SECRET_KEY ||= "0".repeat(64);
@@ -79,6 +81,35 @@ await t("withConsentWorkspace: 등록부 모드가 아니거나 매니지드면 
 
 await t("withConsentWorkspace: 위조·만료 state 는 fn 에 맡긴다(fn 안의 verifyState 가 거절한다)", async () => {
   assert.equal(await withConsentWorkspace("garbage", async () => "ran", { lookup: async () => null, env: REGISTRY }), "ran");
+});
+
+// ── 계정 서버가 중계해 마치는 연결 ──
+const WC = { id: "cccccccc-0000-4000-8000-00000000000c", slug: "wc" };
+const src = readFileSync(new URL("../../../src/org/credentials/oauth-broker.ts", import.meta.url), "utf8");
+const RELAYED = [...src.matchAll(/export async function (complete\w+Install)\(/g)].map((m) => m[1]!);
+type Complete = (state: string, response: unknown, third?: unknown) => Promise<unknown>;
+
+await t("중계로 마치는 연결: 여섯 개를 모두 잰다(새로 생기면 여기서 늘어난다)", () => {
+  assert.deepEqual([...RELAYED].sort(), ["completeGithubAppInstall", "completeGoogleInstall", "completeLinearAppInstall", "completeMicrosoftInstall", "completeNotionInstall", "completeSlackInstall"]);
+  for (const name of RELAYED) {
+    const body = src.slice(src.indexOf(`export async function ${name}(`)).split(/\n}\n/)[0]!;
+    assert.ok(body.includes("verifyRelayState(stateToken)") && !body.includes("verifyState(stateToken)"), `${name} 이 시작한 워크스페이스를 보지 않는다`);
+  }
+});
+
+for (const name of RELAYED) {
+  await t(`중계로 마치는 연결(${name}): 다른 워크스페이스에서 시작한 것 · 문맥 없이 온 것은 아무것도 저장하지 않고 거절한다`, async () => {
+    const complete = (broker as unknown as Record<string, Complete>)[name]!;
+    const other = withTenant(WB, () => signState(base)), none = signState(base);
+    await assert.rejects(withTenant(WC, () => complete(other, { ok: true, access_token: "x" }, "1")), /워크스페이스가 다릅니다/);
+    await assert.rejects(withTenant(WC, () => complete(none, { ok: true, access_token: "x" }, "1")), /워크스페이스가 다릅니다/, "워크스페이스를 싣지 않은 state");
+    await assert.rejects(complete(other, { ok: true, access_token: "x" }, "1"), /워크스페이스가 다릅니다/, "워크스페이스 문맥 없이 온 완료");
+  });
+}
+
+await t("verifyRelayState: 시작한 워크스페이스에서는 통과한다 · 워크스페이스가 없는 배포는 종전대로", () => {
+  assert.equal(withTenant(WB, () => verifyRelayState(signState(base))).m, "mem");
+  assert.equal(verifyRelayState(signState(base)).m, "mem");
 });
 
 console.log(`\n${pass} passed, ${failed.length} failed`);

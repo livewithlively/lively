@@ -438,6 +438,9 @@ registerPreviewRoutes(app, verifier);
 //  «없는 칸» 으로 실패한다. 없으면 초대제 없이 돌다가 칸이 생기는 대로 스스로 켜진다. DB 가 느려도 부팅을 붙잡지 않는다(3초 상한).
 await Promise.race([ensureInviteOnlyColumn(), new Promise((r) => setTimeout(r, 3_000).unref?.())]).catch(() => undefined);
 
+// #6667 메신저 대화 · 실행 — 신원 · 메신저 · 실행 코어를 잇는다. 요청을 받기 전에 한다(agent-runtime/connect.ts 머리말). 잇지 못해도 부팅은 간다 — 대화 방식만 닫혀 있고 종전 경로는 그대로다.
+await import("./agent-runtime/connect.js").then((m) => m.connectAgentRuntime()).catch((err) => logger.error({ err }, "[agent-runtime] 대화 · 실행을 잇지 못했다 — 대화 방식은 닫혀 있다"));
+
 const server = app.listen(PORT, BIND_HOST, () => {
   logger.info(`Lively gateway listening on ${BIND_HOST}:${PORT}/mcp`);
   // 부팅 하우스키핑(#1313 R17) — 종전 이 콜백의 ~120줄 .then 체인. 스텝 선언(이름·게이트·순서)·스키마 직렬

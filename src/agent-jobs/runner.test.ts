@@ -35,6 +35,8 @@ process.stdin.on("end", () => {
   const path = require("path");
   const cfg = process.env.CLAUDE_CONFIG_DIR || null;
   let restored = null, restoredRef = null, strays = null;
+  const sk = cfg ? path.join(cfg, "skills") : null;
+  const skills = sk && fs.existsSync(sk) ? Object.fromEntries(fs.readdirSync(sk).map((n) => [n, fs.readFileSync(path.join(sk, n, "SKILL.md"), "utf8")])) : null;
   if (process.env.FAKE_TRANSCRIPT && cfg) {
     const pj = path.join(cfg, "projects");
     const conv = process.env.FAKE_RESUME_CONV || "none";
@@ -62,7 +64,7 @@ process.stdin.on("end", () => {
   const si = process.argv.indexOf("--append-system-prompt-file");
   const sysFile = si > 0 ? process.argv[si + 1] : null;
   fs.writeFileSync(rec, JSON.stringify({
-    cfg, restored, restoredRef, strays,
+    cfg, restored, restoredRef, strays, skills,
     argv: process.argv.slice(2), stdin, cwd: process.cwd(),
     env: { boot: process.env.${JOB_BOOT_ENV} ?? null, id: process.env.${JOB_ID_ENV} ?? null, extra: process.env.EXTRA ?? null,
       port: process.env.${JOB_PORT_ENV} ?? null, ws: process.env.${JOB_WS_ENV} ?? null },
@@ -432,6 +434,27 @@ await t("mcp_only S17 claudeJobArgv — «MCP 만» 은 `--tools` 바로 뒤 빈
   const n = claudeJobArgv({ mcp: true, mcpOnly: true });
   assert.equal(n[n.indexOf("--tools") + 1], "");
   assert.deepEqual(without(n, "--tools", "--setting-sources"), claudeJobArgv({ mcp: true }), "모델 · 이어받기가 없어도");
+});
+
+await t("스킬 K1(#6667) claudeJobArgv — 스킬이 깔린 작업은 내장 도구 가운데 스킬 도구 하나만 켜고 본문의 셸 끼워넣기를 끈다 · 단발에는 켜지 않는다 · 안 깔렸으면 종전 그대로", () => {
+  const a = claudeJobArgv({ mcp: true, mcpOnly: true, skills: true });
+  assert.equal(a[a.indexOf("--tools") + 1], "Skill"); assert.equal(count(a, "--tools"), 1);
+  assert.deepEqual(JSON.parse(a[a.indexOf("--settings") + 1]!), { disableAllHooks: true, disableSkillShellExecution: true, disableBundledSkills: true });
+  assert.deepEqual(without(a, "--tools", "--settings"), without(claudeJobArgv({ mcp: true, mcpOnly: true }), "--tools", "--settings"));
+  const bare = claudeJobArgv({ mcp: false, bare: true, skills: true }); assert.equal(bare[bare.indexOf("--tools") + 1], "", "단발은 글만");
+  assert.deepEqual(claudeJobArgv({ mcp: true, mcpOnly: true, skills: false }), claudeJobArgv({ mcp: true, mcpOnly: true }));
+  assert.equal(count(claudeJobArgv({ mcp: true, skills: true }), "--tools"), 0, "내장 도구를 쓰는 작업의 도구를 줄이지 않는다");
+});
+
+await t("스킬 K2(#6667) 판 — 받은 스킬을 이 작업만의 설정 폴더에 깔고 끝나면 지운다 · 폴더 밖을 가리키는 이름은 버린다 · 사람의 설정 폴더에는 쓰지 않는다", async () => {
+  const skills = [{ id: "refund-check", md: "---\nname: refund-check\n---\n환불" }, { id: "../evil", md: "x" }, { id: "..", md: "x" }, { id: "a/b", md: "x" }, { id: "", md: "x" }];
+  const go = async (name: string, envExtra: Record<string, string>): Promise<{ cfg: string; skills: unknown }> => {
+    const record = path.join(tmp, `${name}.json`), g = await gateway({ mode: "ok", timeoutMs: 20_000, record, envExtra, bootExtra: { skills } });
+    try { assert.equal(await runBoot(g.port), 0); assert.equal(g.seen.results.length, 1); return JSON.parse(fs.readFileSync(record, "utf8")); } finally { await g.close(); }
+  };
+  const own = await go("k2a", { CLAUDE_CONFIG_DIR: CONFIG_DIR_PLACEHOLDER }); assert.deepEqual(own.skills, { "refund-check": skills[0]!.md }); assert.ok(!fs.existsSync(own.cfg));
+  const home = path.join(tmp, "home-claude"); fs.mkdirSync(home, { recursive: true });
+  const person = await go("k2b", { CLAUDE_CONFIG_DIR: home }); assert.equal(person.skills, null); assert.deepEqual(fs.readdirSync(home), []);
 });
 
 await t("mcp_only S18 claudeJobArgv — 단발(bare)은 종전처럼 도구 끔 + MCP 없음 · «MCP 만» 이 겹쳐도 `--tools` 는 한 번(그 밖은 단발 인자 그대로 · S23 설정 출처 말고)", () => {

@@ -245,6 +245,9 @@ export interface RunPolicy {
   output: Audience;
 }
 
+/** 그 실행의 신원에 배정된 스킬 하나. B 가 실행 환경에 파일로 깔고, 모델은 설명을 보고 필요할 때 본문을 읽는다. */
+export interface RunSkill { id: string; description: string; body: string }
+
 /** 실패하면 돌리지 않는다. 더 넓은 권한으로 다시 묻지 않는다. message 는 요청한 사람에게 보여도 되는 문장이다. */
 export type PolicyResult = { ok: true; policy: RunPolicy } | { ok: false; code: RefusalCode; message: string };
 
@@ -280,6 +283,8 @@ export interface PolicyPort {
   decide(approvalId: string, verifiedActor: ActorRef, choice: ApprovalChoice): Promise<DecideResult>;
   /** 정책이 정한 신원과 도구 상한으로 그 실행만의 토큰을 굽는다. grantId 를 주면 그 허용 한 가지만 되는 좁은 토큰이다(격리해서 돌릴 단계). */
   mintRunToken(input: { runId: string; ttlSec: number; grantId?: string }): Promise<{ token: string; tokenHash: string }>;
+  /** 그 실행의 신원에 배정된 스킬 — 판이 뜰 때마다 다시 묻는다. 금지된 것과 이 환경에서 통제할 수 없는 것은 오지 않는다. */
+  runSkills(runId: string): Promise<RunSkill[]>;
   /** 실행이 끝났다 — «이번만» 허용과 실행 토큰을 곧바로 끊는다. 여러 번 불러도 같다. */
   closeRun(runId: string, why: string): Promise<void>;
   /** 에이전트가 도는 중에 도구로 권한을 청하면 부를 함수를 받는다. B 는 그 실행을 대기로 돌리고 approval_required 를 낸다. */
