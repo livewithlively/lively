@@ -51,10 +51,6 @@ export const SOFT_CAPS: Readonly<Record<string, Readonly<Record<string, SoftCapS
   agent_job_run: {
     label: { limit: 120, policy: "clamp", effect: "작업 이름이 상한을 넘어 앞부분만 남기고 잘라 적었습니다(작업은 그대로 보냈습니다)." },
   },
-  //  #6667 — 일 맡기기(prompt 최대 10만 자)의 이름표. 같은 규칙.
-  run_start: {
-    label: { limit: 120, policy: "clamp", effect: "실행 이름이 상한을 넘어 앞부분만 남기고 잘라 적었습니다(일은 그대로 맡겼습니다)." },
-  },
   //  #4488 — 앱 AI 실행(prompt 최대 10만 자)의 이름표. 작업 컨테이너와 같은 규칙.
   app_ai_run: {
     label: { limit: 120, policy: "clamp", effect: "실행 이름이 상한을 넘어 앞부분만 남기고 잘라 적었습니다(실행은 그대로 보냈습니다)." },

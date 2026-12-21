@@ -156,7 +156,7 @@ export async function sayToRun(ref: string, text: string, d: RunsDeps): Promise<
 }
 
 /** 맡기기 — to: agent · agent:<key> · node · node:<id> · schedule:<id> · session:<id>. 돌려주는 것은 «받았다» 까지다. */
-export async function startRun(o: { to: string; prompt?: string; label?: string }, d: RunsDeps): Promise<RunInfo> {
+export async function startRun(o: { to: string; prompt?: string }, d: RunsDeps): Promise<RunInfo> {
   const m = /^(agent|node|schedule|session)(?::([A-Za-z0-9][A-Za-z0-9_.:-]{0,127}))?$/.exec(o.to);
   if (!m || ((m[1] === "schedule" || m[1] === "session") && !m[2])) throw refuse(400, "bad_input", "to 는 agent · agent:<key> · node · node:<id> · schedule:<id> · session:<id> 가운데 하나입니다");
   const [, where, id] = m, prompt = (o.prompt ?? "").trim();
@@ -172,13 +172,15 @@ export async function startRun(o: { to: string; prompt?: string; label?: string 
     return { ref: sent && s.tmux ? `session:${s.tmux}` : `schedule:${id}`, source: sent ? "session" : "app_job", kind: sent ? "session" : "server_work", state: sent ? "delivered" : "done", title: String(id), requester: null, where: null, started_at: null, ended_at: null,
       note: sent ? "상시 세션에 글을 넣었습니다. 일을 끝냈다는 뜻이 아닙니다" : null, can: { cancel: sent ? true : "이미 끝났습니다", say: sent ? true : "이미 끝났습니다" } };
   }
-  if (!prompt) throw refuse(400, "bad_input", "무엇을 할지(prompt)가 비었습니다");
-  if (where === "session") return sayToRun(`session:${id}`, prompt, d);
   if (where === "agent") {
+    //  깨우는 것이다 — 무엇을 할지는 그 에이전트가 정한다. 누가 깨울 수 있는지는 agent_run_now 가 본다(사람의 화면 · 책임자나 관리자).
+    if (prompt) throw refuse(400, "bad_input", "에이전트는 깨우기만 합니다 — prompt 를 주지 않습니다. 글로 맡기는 것은 메신저에서 그 에이전트를 부릅니다");
     const key = id ?? (await d.defaultAgent());
     if (!key) throw refuse(409, "no_agent", "이 워크스페이스에는 아직 기본 에이전트가 없습니다 — agent:<key> 로 고릅니다");
-    return fromAi(await d.call("app_ai_run", { app_id: "agent-record", agent_key: key, prompt, ...(o.label ? { label: o.label } : {}) }));
+    return fromAi({ kind: "agent", executor: "job", ...(await d.call("agent_run_now", { agent: key })).run });
   }
+  if (!prompt) throw refuse(400, "bad_input", "무엇을 할지(prompt)가 비었습니다");
+  if (where === "session") return sayToRun(`session:${id}`, prompt, d);
   const r = await d.call("delegate_run", { prompt, ...(id ? { node: id } : {}), wait: false, queue: true });
   if (!r.task) throw refuse(409, "no_capacity", r.reason ? `지금 맡길 수 있는 노드가 없습니다 — ${r.reason}` : "지금 맡길 수 있는 노드가 없습니다");
   return fromTask(r.task);
