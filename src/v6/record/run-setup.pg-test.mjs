@@ -52,6 +52,10 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   //  관리자가 아닌 사람이 만든 것으로 적힌 경로 — 강등된 관리자다. 요청할 수 있는 사람이면 살고, 좁혀 둔 에이전트에서는 멈춘다.
   const by = async (createdBy, agent, conv) => (await open({ conv, agent, requester: { ...bot, createdBy }, mode: "autonomous" })).r.ok, demoted = [await by("u2", "liv", "t7d1"), await by("u2", "closed", "t7d2"), await by("u1", "closed", "t7d3")];
   chk("T7 강등된 관리자의 경로는 요청할 수 있는 사람의 것일 때만 산다", eq(demoted, [true, false, true]), demoted);
+  //  떠난 관리자 — 관리 권한이 적힌 채 비활성이 된 사람이다.
+  const { upsertMember } = await import(new URL("../../../dist/org/store/members.js", import.meta.url).href), ex = (state) => inW(W1, () => upsertMember({ id: "exboss", display_name: "떠날 관리자", state, scopes: ["items", "context", "memory", "admin", "runtime"] }, "pgt"));
+  await ex("active"); const before = [await by("exboss", "closed", "t7e1"), await by("exboss", "liv", "t7e2")]; await ex("inactive"); const left = [await by("exboss", "closed", "t7e3"), await by("exboss", "liv", "t7e4")];
+  chk("★ T7 관리자가 떠나면 그 사람이 만든 경로는 어느 에이전트에서도 멈춘다", eq(before, [true, true]) && eq(left, [false, false]), [before, left]);
   chk("★ T7 못 박지 않은 봇의 신호는 컴퓨터도 구성원의 도구도 열지 않는다 — 경로를 만든 관리자를 적어도 같다 · 못 박은 봇의 글(에이전트 자신의 일)은 컴퓨터를 켠다", eq(at(t7), [false, "fresh", false]) && /이 자리에 없고/.test(t7.r.policy.instructions) && eq(at(t7liv), [false, "fresh", false]) && eq(at(t7own), [true, "own", false]) && eq(at(t7ask), [true, "own", true]), [at(t7), at(t7liv), at(t7own), at(t7ask)]);
 
   // ══════════ 설정 — 모델 · 생각 깊이 · 컴퓨터 ══════════
