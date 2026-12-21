@@ -278,7 +278,7 @@ export const draftProblem = (now: Pick<ItemDraft, 'statement'>): string | null =
 /**
  * 고친 칸만 담은 저장 body(plan_item_set 에 id 와 함께 보낸다) — 고친 것이 없으면 null.
  *  비운 칸은 clear 에 이름을 싣는다(자세한 내용 · 우선순위 · 기한 · 주기 · 목적 · 지표). 맡은 사람을 비우면 {none:true}, 함께 하는 사람은 통째로 맞춘다([] = 비움).
- *  결과 한 줄이 비어 있으면 그 칸은 싣지 않는다(draftProblem 이 먼저 막는다).
+ *  제목이 비어 있으면 그 칸은 싣지 않는다(draftProblem 이 먼저 막는다).
  */
 export function draftBody(orig: ItemDraft, now: ItemDraft): Record<string, unknown> | null {
   const ch = new Set(draftChanges(orig, now));
