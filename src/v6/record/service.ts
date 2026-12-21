@@ -61,7 +61,7 @@ export type RecordCallCtx = Omit<RecordCtx, "agent" | "now" | "after"> & { agent
 const STATUS: Record<string, number> = {
   not_found: 404,
   human_only: 403, forbidden: 403, not_judge: 403, not_visible: 403, not_yours: 403, self_review: 403, not_measurer: 403, agent_stopped: 403,
-  bad_state: 409, exists: 409, immutable: 409, op_key_reused: 409,
+  bad_state: 409, exists: 409, immutable: 409, op_key_reused: 409, stale: 409,
 };
 /** 기록 서비스의 오류 — code 는 기계가 가르는 이름, 문구는 사람과 AI 가 읽고 고칠 수 있게 쓴다. REST 는 status · body.code 로, MCP 는 문구로 나간다. */
 export class RecordError extends HttpError {

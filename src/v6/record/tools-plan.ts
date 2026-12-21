@@ -329,7 +329,7 @@ export function registerPlan(def: Def): void {
     for (const e of entries) {
       const of = (section: string): Row[] => lines.filter((l: V) => Number(l.entry_id) === Number(e.id) && l.section === section)
         .map((l: V) => ({ ...lineView(l), first_day: day(l.first_day), plan_item_id: l.plan_item_id, plan_item_statement: l.plan_item_statement }));
-      out.push({ id: e.id, owner: await face(q, e.owner, faces), day: day(e.day), note_md: e.note_md, written_at: e.written_at, plan: of('plan'), extra: of('extra'),
+      out.push({ id: e.id, owner: await face(q, e.owner, faces), day: day(e.day), note_md: e.note_md, written_at: e.written_at, updated_at: e.updated_at, plan: of('plan'), extra: of('extra'),
         //  옮겨 온 것(슬랙 스레드 등에서 관리자가 옮겨 적은 것)이면 어디서 · 누가 — 옮겨 적기가 «주인이 손댄 것» 을 가르는 데 쓴다(화면에는 표시하지 않는다).
         imported_from: e.imported_from ?? null, imported_by: e.imported_by ?? null });
     }
@@ -575,6 +575,7 @@ export function registerPlan(def: Def): void {
     if (i.check !== undefined) m.req(Array.isArray(i.check) && i.check.every((x: V) => x && x.id != null && typeof x.done === 'boolean'), 'check', '[{id, done}] — 끝냄 표시만 바꿀 줄');
     m.req(i.plan !== undefined || i.extra !== undefined || i.note_md !== undefined || (i.check ?? []).length || (i.clear ?? []).length, 'plan | extra | note_md | check', '무엇을 적을지');
     m.req((i.clear ?? []).every((k: V) => k === 'note_md'), 'clear', '비울 수 있는 칸: note_md');
+    if (i.base_updated_at !== undefined) m.req(i.base_updated_at === '' || i.base_updated_at === 'none' || (typeof i.base_updated_at === 'string' && !Number.isNaN(Date.parse(i.base_updated_at))), 'base_updated_at', "읽은 그날의 updated_at(아직 없던 날이면 'none')");
     m.stop('스크럼을 적으려면');
     const out: Row = { owner: me };
     //  끝냄 표시만 — 날을 가리지 않는다(직전 영업일의 줄을 오늘 체크한다). 자기 줄만.
@@ -585,7 +586,8 @@ export function registerPlan(def: Def): void {
       if (l.done !== x.done) {
         await q.upd('scrum_line', { id: l.id }, { done: x.done, done_at: x.done ? c.now : null });
         //  옮겨 온 하루를 주인이 고쳤다 — 이제 주인의 것이다(옮겨 적기의 replace 가 이 표시를 덮지 않게 옮겨 온 표를 뗀다).
-        if (l.imported_from) await q.upd('scrum_entry', { id: l.entry_id }, { imported_from: null, imported_by: null, updated_at: c.now });
+        //  끝냄 표시만 바꿔도 그날의 판(updated_at)을 올린다(#6578) — 옛 판을 보고 통째로 맞추는 저장이 이 표시를 되돌리지 않고 stale 이 되게.
+        await q.upd('scrum_entry', { id: l.entry_id }, l.imported_from ? { imported_from: null, imported_by: null, updated_at: c.now } : { updated_at: c.now });
         checked.push(Number(l.id));
       }
     }
@@ -597,6 +599,14 @@ export function registerPlan(def: Def): void {
     for (const x of [...(i.plan ?? []), ...(i.extra ?? [])]) if (x.first_day != null && !isDay(x.first_day)) fail('invalid', 'first_day 는 YYYY-MM-DD 다');
     await serialize(q, `scrum:${me}:${d}`);
     let e = await q.one(`SELECT * FROM scrum_entry WHERE owner=$1 AND day=$2::date`, [me, d]);
+    //  #6578 보던 판 — plan · extra 는 통째로 맞추기라, 옛 화면에서 한 글자만 고쳐도 그 사이 다른 곳(세션 · 다른 창)에서 더한 줄이 지워졌다.
+    //   읽은 그날의 updated_at(없던 날이면 'none')을 실어 오면, 그 사이 바뀌었을 때 쓰지 않고 stale 로 답한다 — 부른 쪽이 다시 읽어 합친다.
+    //   주지 않으면 종전 그대로 쓴다. 잠근(serialize) 뒤에 견주므로 같은 날의 다른 쓰기와 엇갈리지 않는다.
+    if (i.base_updated_at !== undefined) {
+      const at = e?.updated_at ? new Date(e.updated_at).toISOString() : '';
+      const seen = i.base_updated_at && i.base_updated_at !== 'none' ? new Date(i.base_updated_at).toISOString() : '';   // 'none' — REST 는 빈 글자를 «안 줌» 으로 버린다(record.ts restParse)
+      if (at !== seen) fail('stale', `그 사이 ${d} 의 스크럼이 바뀌었다 — scrum_get 으로 다시 읽어 합친 뒤 그 updated_at 으로 다시 적는다`, { updated_at: at || null });
+    }
     //  주인이 적으면 옮겨 온 표를 뗀다 — 옮겨 온 그대로인 것만 «옮겨 온 것» 이다(옮겨 적기가 주인의 손질을 덮지 않게).
     const epatch: Row = { updated_at: c.now, imported_from: null, imported_by: null };
     if (i.note_md !== undefined) epatch.note_md = i.note_md;
@@ -612,7 +622,7 @@ export function registerPlan(def: Def): void {
         (x, old) => ({ first_day: x.first_day === undefined ? old?.first_day ?? null : x.first_day, plan_item_id: x.plan_item_id === undefined ? old?.plan_item_id ?? null : x.plan_item_id }));
     }
     const n = await q.one(`SELECT count(*) FILTER (WHERE section='plan')::int AS plan, count(*) FILTER (WHERE section='extra')::int AS extra, count(*) FILTER (WHERE done)::int AS done FROM scrum_line WHERE entry_id=$1`, [e.id]);
-    return { ...out, entry_id: e.id, day: day(e.day), plan: n.plan, extra: n.extra, done: n.done, line_ids: lineIds };
+    return { ...out, entry_id: e.id, day: day(e.day), plan: n.plan, extra: n.extra, done: n.done, line_ids: lineIds, updated_at: e.updated_at };
   });
 
   // 회고 — 부른 쪽의 Keep · Problem · Try 를 적는다(남의 것은 적지 못한다). 닫힌 주기에도 적는다(회고는 주기가 끝난 뒤에 쓴다).

@@ -291,6 +291,28 @@ try {
     const salDay = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
     chk("P6 같은 열쇠의 재시도는 줄을 다시 넣지 않는다 · 같은 번호를 두 번 실으면 앞 줄은 제자리에서, 뒤 줄은 새 줄로", k2.replayed === true && k2.entry_id === k1.entry_id && dup.line_ids.plan[0] === k1.line_ids.plan[0] && dup.line_ids.plan[1] !== k1.line_ids.plan[0]
       && salDay.plan.length === 2 && salDay.plan[0].body === "견적서를 보냈다" && salDay.plan[0].done === true && salDay.plan[1].body === "같은 번호를 단 둘째 줄", { k2, dup, plan: salDay.plan });
+    //  #6578 보던 판 — 읽은 그날의 updated_at 을 실어 오면 그 사이 바뀐 날은 쓰지 않고 stale(409) · 안 실으면 종전 그대로
+    const iso = (v) => (v ? new Date(v).toISOString() : "");
+    const seen = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
+    const fresh = await h.call(who.sales(T("2027-05-04", 10)), "scrum_write", { day: "2027-05-04", plan: [...seen.plan.map((l) => ({ id: l.id, body: l.body })), { body: "다른 창에서 더한 줄" }], base_updated_at: iso(seen.updated_at) });
+    const stale = await h.blocked(who.sales(T("2027-05-04", 11)), "scrum_write", { day: "2027-05-04", plan: [{ id: seen.plan[0].id, body: "옛 화면에서 고친 줄" }], base_updated_at: iso(seen.updated_at) }, "stale", "P6 옛 판을 보고 통째로 맞춘다");
+    await h.blocked(who.sales(T("2027-05-04", 11)), "scrum_write", { day: "2027-05-04", note_md: "옛 판", base_updated_at: "none" }, "stale", "P6 없던 날이라 믿고 적는데 그날이 이미 있다");
+    const after = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
+    const nextOk = await h.call(who.sales(T("2027-05-04", 12)), "scrum_write", { day: "2027-05-04", plan: after.plan.map((l) => ({ id: l.id, body: l.body })), base_updated_at: iso(after.updated_at) });
+    const newDay = await h.call(who.sales(T("2027-05-07", 9)), "scrum_write", { day: "2027-05-07", plan: [{ body: "새 날의 첫 줄" }], base_updated_at: "none" });
+    await h.blocked(who.sales(T("2027-05-04", 12)), "scrum_write", { day: "2027-05-04", plan: [{ body: "틀린 판" }], base_updated_at: "어제쯤" }, "incomplete", "P6 판이 시각이 아니다");
+    chk("P6 보던 판이 같으면 쓰고 새 판(updated_at)을 돌려준다 · 다르면 쓰지 않는다(그 사이 더한 줄이 남는다) · 없던 날은 'none' 으로 처음 쓴다",
+      iso(fresh.updated_at) === iso(after.updated_at) && iso(fresh.updated_at) !== iso(seen.updated_at) && stale.status === 409 && stale.extra?.updated_at === iso(after.updated_at)
+      && after.plan.some((l) => l.body === "다른 창에서 더한 줄") && !after.plan.some((l) => l.body === "옛 화면에서 고친 줄") && after.note_md !== "옛 판"
+      && iso(nextOk.updated_at) !== iso(after.updated_at) && newDay.plan === 1, { fresh: fresh.updated_at, seen: seen.updated_at, after: after.updated_at, stale: stale.extra, plan: after.plan.map((l) => l.body) });
+    //  끝냄 표시만 바꾼 것(check)도 그날의 판을 올린다 — 옛 판을 보고 통째로 맞추는 저장이 그 표시를 되돌리지 않는다
+    const cur = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
+    const open1 = cur.plan.find((l) => !l.done);
+    if (open1) await h.call(who.sales(T("2027-05-04", 13)), "scrum_write", { check: [{ id: open1.id, done: true }] });
+    if (open1) await h.blocked(who.sales(T("2027-05-04", 14)), "scrum_write", { day: "2027-05-04", plan: cur.plan.map((l) => ({ id: l.id, body: l.body, done: !!l.done })), base_updated_at: iso(cur.updated_at) }, "stale", "P6 옛 판을 보고 끝냄 표시를 되돌린다");
+    const cur2 = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
+    chk("P6 끝냄 표시만 바꿔도 판이 오른다 · 옛 판의 저장은 그 표시를 되돌리지 않는다",
+      !!open1 && cur2.plan.find((l) => l.id === open1.id)?.done === true && iso(cur2.updated_at) !== iso(cur.updated_at), { open1, before: cur.updated_at, after: cur2.updated_at, plan: cur2.plan });
     //  같은 사람이 같은 날을 동시에 처음 쓴다(탭 둘 · 화면과 세션) — 둘 다 되고 그날은 하나다
     const both = await Promise.allSettled([call("scrum_write", who.sales(T("2027-05-05")), { day: "2027-05-05", plan: [{ body: "동시에 쓴 첫째" }] }), call("scrum_write", who.sales(T("2027-05-05")), { day: "2027-05-05", plan: [{ body: "동시에 쓴 둘째" }] })]);
     const dayRows = (await itemsPool.query(`SELECT count(*)::int AS n FROM scrum_entry WHERE owner='m-sales' AND day='2027-05-05'`)).rows[0];
