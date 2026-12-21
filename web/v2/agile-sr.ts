@@ -5,7 +5,7 @@
 //  스크럼은 사람 × 날, 회고는 사람 × 주기(plan_cycle). 줄은 기록의 줄(번호 · 끝냄 · 처음 계획한 날 · 계획 항목)이다.
 //
 //  화면(주소가 정본 — 들머리는 agile.ts)
-//   · 페이지 셋: 계획 · 스크럼 · 회고(크게, 맨 위). 계획은 agile.ts 가 이 틀 안의 #aj-planView 에 그린다.
+//   · 페이지 넷: 계획 · 스크럼 · 회고 · 백로그(크게, 맨 위). 계획 · 백로그는 agile.ts 가 이 틀 안의 #aj-planView · #aj-backlogView 에 그린다.
 //   · 스크럼: 팀 보기(요일별 · 일 이어 보기) / 내 스크럼 쓰기(직전 영업일 → 오늘 두 칸, 슬랙 형식 복사, 내 한 주, 지난주와 견주기).
 //   · 회고: 팀 회고(Keep · Problem · Try 세 칸) / 내 회고 쓰기(지난 회고의 Try · 이 주기에 끝낸 일). 주기를 옮겨 본다.
 //  같은 일 알아보기 · 붙여 넣은 글 읽기 · 슬랙 글 만들기는 lib/agile-model.ts(규칙 — AI 를 쓰지 않는다).
@@ -761,6 +761,14 @@ function carryToToday(list?: any, fromDay?: any) {
   renderSoon();
   toast(topsN(add2) + '개를 ' + word + ' 할 일로 이어서 썼습니다.');
 }
+/** 스크럼 · 회고의 한 줄을 백로그에 올린다(#6639) — 그 줄의 글로 주기 없는 계획 항목을 적는다. 맡은 쪽은 비워 두고(쌓은 사람 = 누른 사람 · 서버가 적는다), 어디서 올렸는지는 자세한 내용에 남긴다. 원래 줄은 그대로 둔다. */
+function raiseToBacklog(text: string, from: string): void {
+  var statement = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!statement) return;
+  post('/api/ui/record/plan/items', { statement: statement, owner: { none: true }, detail_md: from }).then(function () {
+    toast('백로그에 올렸어요', '백로그에서 보기', function () { navTab('backlog'); });
+  }, function (e: any) { toast('백로그에 올리지 못했어요. ' + ((e && e.message) || '')); });
+}
 function itemMenu(m?: any, day?: any, sec?: any, n?: any) {
   var r = scrumOf(m, day), it = parseItems(r && r[sec])[n]; if (!it) return null;
   var own = isMe(m), write = own && S.mode === 'mine', out: any = [];
@@ -768,6 +776,7 @@ function itemMenu(m?: any, day?: any, sec?: any, n?: any) {
   if (write && sec === 'plan' && !it.d && day < todayKey()) out.push({ label: '오늘 할 일로 넘기기', run: function () { carryToToday([it], day); } });
   if (!own) out.push({ label: '내 오늘 할 일에 넣기', run: function () { carryToToday([{ t: it.t, l: 0, c: null }], null); } });
   out.push({ label: '글 복사', run: function () { copyText(it.t); } });
+  out.push({ label: '백로그에 올리기', run: function () { raiseToBacklog(it.t, '스크럼 ' + mdw(day) + ' ' + shortName(m) + '의 줄에서 올림'); } });
   out.push('-');
   if (own) out.push({ label: write ? '이 날 스크럼 고치기' : '내 스크럼에서 고치기', run: function () { editDay(day); } });
   if (write) { out.push('-'); out.push({ label: '이 줄 지우기', danger: true, run: function () { removeScrumItem(m, day, sec, n); } }); }
@@ -1893,6 +1902,10 @@ function retroItemMenu(m: string, key: string, sec: string, n: number): any {
     out.push({ label: '이번 회고 Problem에 옮겨 적기', run: function () { retroEd.eds.problem.append([{ t: it.t, l: 0 }]); toast('이번 회고 Problem에 넣었습니다.', '되돌리기', retroEd.eds.problem.undo); } });
   }
   out.push({ label: '글 복사', run: function () { copyText(it.t); } });
+  if (sec === 'problem' || sec === 'tries') out.push({ label: '백로그에 올리기', run: function () {
+    var cy = S.cycles.find(function (c: any) { return 'c' + c.id === key; }) || (S.prev && S.prev.cycle && 'c' + S.prev.cycle.id === key ? S.prev.cycle : S.cycle);
+    raiseToBacklog(it.t, cycleName(cy) + ' 회고 ' + (sec === 'problem' ? 'Problem' : 'Try') + ', ' + shortName(m) + '의 줄에서 올림');
+  } });
   return { title: it.t, items: out };
 }
 function retroCardMenu(m: string, key: string): any {
@@ -2019,8 +2032,8 @@ function doneCard(m: string): any {
   return card;
 }
 
-// ───────── 페이지 — 계획 · 스크럼 · 회고(크게, 맨 위)
-var TABS: Array<{ key: string; id: string; label: string }> = [{ key: 'plan', id: 'Plan', label: '계획' }, { key: 'scrum', id: 'Scrum', label: '스크럼' }, { key: 'retro', id: 'Retro', label: '회고' }];
+// ───────── 페이지 — 계획 · 스크럼 · 회고 · 백로그(크게, 맨 위). 백로그는 맨 뒤다(#6639 · 원준 2026-12-21 «회고보다도 오른쪽»)
+var TABS: Array<{ key: string; id: string; label: string }> = [{ key: 'plan', id: 'Plan', label: '계획' }, { key: 'scrum', id: 'Scrum', label: '스크럼' }, { key: 'retro', id: 'Retro', label: '회고' }, { key: 'backlog', id: 'Backlog', label: '백로그' }];
 function navTab(t: string): void { location.hash = '#/agile' + (t === 'plan' ? '' : '/' + t); }
 function buildPage(): any {
   var page = h('div', { class: 'page ds3' });
@@ -2136,6 +2149,7 @@ function renderAll(): void {
   if (!$('#aj-scrumView')) {
     view.textContent = '';
     view.appendChild(h('div', { class: 'bar', id: 'bar' }));
+    view.appendChild(h('div', { id: 'backlogView' }));
     view.appendChild(h('div', { id: 'planView' }));
     view.appendChild(h('div', { id: 'scrumView' },
       h('div', { id: 'slackSlot', hidden: true }),
@@ -2147,11 +2161,13 @@ function renderAll(): void {
       h('div', { id: 'retroTeam' })));
     view.appendChild(h('div', { class: 'loading', id: 'loading' }, '불러오고 있습니다.'));
   }
-  var tab = S.tab, plan = tab === 'plan', scrum = tab === 'scrum';
-  $('#aj-planView').hidden = !plan; $('#aj-bar').hidden = plan || !S.loaded;
-  $('#aj-scrumView').hidden = !scrum || !S.loaded; $('#aj-retroView').hidden = scrum || plan || !S.loaded;
-  var ld = $('#aj-loading'); if (ld) ld.hidden = plan || S.loaded;
-  if (plan || !S.loaded) { view.classList.remove('aj-doc'); updateNudges(); return; }
+  //  백로그 · 계획은 agile.ts 가 그린다(own) — 그 두 탭에서는 이 틀의 막대 · 스크럼 · 회고 칸을 숨긴다.
+  var tab = S.tab, plan = tab === 'plan', backlog = tab === 'backlog', own = plan || backlog, scrum = tab === 'scrum';
+  $('#aj-backlogView').hidden = !backlog;
+  $('#aj-planView').hidden = !plan; $('#aj-bar').hidden = own || !S.loaded;
+  $('#aj-scrumView').hidden = !scrum || !S.loaded; $('#aj-retroView').hidden = scrum || own || !S.loaded;
+  var ld = $('#aj-loading'); if (ld) ld.hidden = own || S.loaded;
+  if (own || !S.loaded) { view.classList.remove('aj-doc'); updateNudges(); return; }
   if (!S.mode) { var r0 = scrumOf(S.me.id, t0); S.mode = dow(t0) < 5 && !(r0 && parseItems(r0.plan).length) ? 'mine' : 'team'; }
   // 회고도 스크럼처럼 두 보기 — 팀 보기(모두의 Keep · Problem · Try) / 내 회고 쓰기(쓰는 칸 + 곁). 원준 2026-12-11
   if (!S.rmode) S.rmode = rkey() && !hasRetro(retroOf(S.me.id, rkey() as string)) && isCurCycle(S.cycle) ? 'mine' : 'team';
@@ -2263,14 +2279,14 @@ function loadPrefs(): void {
 }
 
 // ───────── 들머리 — agile.ts 가 주소마다 부른다
-export interface AgileHooks { renderPlan: (host: HTMLElement, params: URLSearchParams) => Promise<void> }
+export interface AgileHooks { renderPlan: (host: HTMLElement, params: URLSearchParams) => Promise<void>; renderBacklog: (host: HTMLElement, params: URLSearchParams) => Promise<void> }
 var started = false;
 function startOnce(): void {
   if (started) return;
   started = true;
   loadPrefs();
   onPeopleChanged(function () { if (live() && S.loaded) renderLive(); });
-  setInterval(function () { if (!doc.hidden && live() && S.tab !== 'plan' && !Menu.isOpen()) refresh(); }, 20000);
+  setInterval(function () { if (!doc.hidden && live() && (S.tab === 'scrum' || S.tab === 'retro') && !Menu.isOpen()) refresh(); }, 20000);
 }
 /** 주소의 물음표 뒤 — 스크럼 `?on=<날>`(그 날이 든 주) · `?d=<날>`(그 날 스크럼 쓰기), 회고 `?c=<주기>`. 바뀌었을 때만 따른다(안에서 옮긴 것을 덮지 않게). */
 function applyParams(tab: string, params: URLSearchParams): void {
@@ -2288,7 +2304,7 @@ function applyParams(tab: string, params: URLSearchParams): void {
   }
 }
 /** 애자일 앱의 한 화면을 그린다 — 틀(페이지 탭)은 한 번 짓고 그대로 두며, 쓰던 칸(편집기)은 다시 그려도 살아 있다. */
-export async function showAgile(center: HTMLElement, tab: 'plan' | 'scrum' | 'retro', params: URLSearchParams, hooks: AgileHooks): Promise<void> {
+export async function showAgile(center: HTMLElement, tab: 'backlog' | 'plan' | 'scrum' | 'retro', params: URLSearchParams, hooks: AgileHooks): Promise<void> {
   P.hooks = hooks; P.params = params;
   var page = center.querySelector(':scope > .aj-page');
   if (!page) { page = buildPage(); center.replaceChildren(page as HTMLElement); }
@@ -2304,6 +2320,7 @@ export async function showAgile(center: HTMLElement, tab: 'plan' | 'scrum' | 're
   S.tab = tab;
   if (tab === 'retro' && S.rc !== rcWas) { retroEd = null; lastSig = ''; }
   renderAll();
+  if (tab === 'backlog') { await hooks.renderBacklog($('#aj-backlogView'), params); if (!S.loaded) void refresh(); return; }
   if (tab === 'plan') { await hooks.renderPlan($('#aj-planView'), params); if (!S.loaded) void refresh(); return; }
   if (!S.loaded || was !== tab || S.rc !== rcWas) await refresh();
 }

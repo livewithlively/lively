@@ -826,6 +826,94 @@
   .aj-page .aj-pl-df { padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px)); }
 }
 
+/* ══ 백로그(#6639) — 아직 주기에 넣지 않은 일. 계획 보드와 같은 판 · 칸 · 카드 · 알약 · 단추로, 쌓은 사람마다 칸 하나(고친 안 2026-12-21) ══ */
+.aj-page #aj-backlogView { display: flex; flex-direction: column; gap: 18px; }
+.aj-page #aj-backlogView > .aj-bar { margin-bottom: 4px; }
+.aj-page .aj-scard h3 .aj-bl-more { margin-left: auto; }
+.aj-page .aj-bl-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.aj-page .aj-bl-track { display: inline-flex; }
+.aj-page .aj-pl-in.aj-bl-sel { width: auto; max-width: 100%; min-height: 36px; padding: 5px 10px; font-size: 14px; font-weight: 600; }
+.aj-page .aj-pl-in.aj-bl-q { width: 220px; min-height: 36px; padding: 5px 12px; font-size: 14px; }
+.aj-page .aj-bl-unf[hidden] { display: none; }
+.aj-page .aj-bl-target { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.aj-page .aj-bl-target .aj-pl-fl { white-space: nowrap; }
+/*  쌓은 사람별 칸 — 계획 보드의 판(aj-pl-board · aj-pl-col · aj-pl-colh · aj-pl-list · aj-pl-card)을 그대로 쓴다. 칸 머리: 얼굴 · 이름 · 꼬리표(나 · 에이전트) · 개수. */
+.aj-page .aj-bl-board { overflow: clip; }
+.aj-page .aj-pl-colh.aj-bl-colh { align-items: center; }
+.aj-page .aj-bl-colh .aj-av, .aj-page .aj-bl-laneh .aj-av { width: 24px; height: 24px; font-size: 11.5px; color: var(--on-fill); }
+.aj-page .aj-bl-colh .aj-av.aj-noone, .aj-page .aj-bl-laneh .aj-av.aj-noone { color: var(--faint); }
+.aj-page .aj-bl-colh .aj-bl-n, .aj-page .aj-bl-laneh .aj-bl-n { margin-left: auto; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.aj-page .aj-bl-me { flex: 0 0 auto; font-style: normal; font-size: 11.5px; font-weight: 700; line-height: 19px; padding: 0 6px; border-radius: 5px; background: var(--mint-bg); color: var(--mint2); }
+.aj-page .aj-bl-me.aj-bl-agent { background: var(--amber-bg); color: var(--amber); }
+/*  카드 — 고르기 칸 · 결과 한 줄 · 곁말(우선순위 · 구분 · 제안 · 기한 · 쌓은 날). [넣기] 는 마우스를 올리면 오른쪽 아래에 뜬다. */
+.aj-page .aj-pl-card.aj-bl-card { position: relative; display: flex; align-items: flex-start; gap: 10px; }
+.aj-page .aj-bl-ck { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--mint); cursor: pointer; }
+.aj-page .aj-bl-card .aj-bl-ck { margin-top: 4px; }
+.aj-page .aj-bl-cb { flex: 1 1 0%; min-width: 0; }
+.aj-page .aj-bl-cb > .aj-pl-ct { color: var(--ink); text-decoration: none; }
+.aj-page .aj-bl-cb > .aj-pl-ct:hover { text-decoration: underline; }
+.aj-page .aj-bl-cb > .aj-pl-meta { margin-top: 6px; }
+.aj-page .aj-bl-cb > .aj-pl-meta:empty { display: none; }
+.aj-page .aj-bl-age { color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.aj-page .aj-bl-age.aj-old { color: var(--amber); font-weight: 600; }
+.aj-page .aj-bl-put { flex: none; align-self: center; }
+.aj-page .aj-bl-card .aj-bl-put { position: absolute; right: 8px; bottom: 7px; min-height: 24px; padding: 0 8px; background: var(--card); box-shadow: 0 0 0 1px var(--line); color: var(--ink2); opacity: 0; transition: opacity .12s; }
+.aj-page .aj-bl-card:hover .aj-bl-put, .aj-page .aj-bl-card:focus-within .aj-bl-put { opacity: 1; }
+.aj-page .aj-pl-card.aj-bl-card.aj-bl-on { background: var(--mint-bg); border-color: color-mix(in srgb, var(--mint) 45%, var(--line)); }
+/*  끌기 — 같은 칸 안에서 차례만 바꾼다. 놓일 자리는 카드 가장자리의 줄로 보인다(칸은 위아래, 사람별 줄은 좌우). */
+.aj-page .aj-bl-card.aj-bl-dragging { opacity: .45; }
+.aj-page .aj-bl-card.aj-bl-before { box-shadow: 0 -3px 0 0 var(--mint); }
+.aj-page .aj-bl-card.aj-bl-after { box-shadow: 0 3px 0 0 var(--mint); }
+.aj-page .aj-bl-lanel > .aj-bl-card.aj-bl-before { box-shadow: -3px 0 0 0 var(--mint); }
+.aj-page .aj-bl-lanel > .aj-bl-card.aj-bl-after { box-shadow: 3px 0 0 0 var(--mint); }
+.aj-page .aj-bl-lane.aj-over .aj-bl-lanel { background: color-mix(in srgb, var(--mint) 6%, var(--card)); }
+/*  내 칸의 한 줄 더하기 · 서랍의 «쌓은 사람». */
+.aj-page .aj-bl-list > .aj-bl-addme { margin-top: 2px; }
+.aj-page .aj-bl-by { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 40px; }
+.aj-page .aj-bl-by .aj-pl-who { font-size: 14px; color: var(--ink); }
+.aj-page .aj-bl-by .aj-pl-who .aj-av { width: 22px; height: 22px; font-size: 11px; }
+.aj-page .aj-bl-by .aj-bl-age { font-size: 13px; color: var(--muted); }
+/*  사람이 많을 때 — 사람마다 한 줄. 머리 228px · 카드 262px 고정 · 줄 안에서 가로로 넘긴다. */
+.aj-page .aj-bl-lanes { overflow: clip; }
+.aj-page .aj-bl-lane { display: grid; grid-template-columns: 228px minmax(0, 1fr); align-items: stretch; }
+.aj-page .aj-bl-lane + .aj-bl-lane { border-top: 1px solid var(--line2); }
+.aj-page .aj-bl-laneh { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 10px 16px 10px 20px; background: var(--tint); border-right: 1px solid var(--line2); white-space: nowrap; }
+.aj-page .aj-bl-laneh b { font-size: 14.5px; font-weight: 800; letter-spacing: -.2px; overflow: hidden; text-overflow: ellipsis; }
+.aj-page .aj-bl-laneh > b { flex: 0 0 auto; max-width: 110px; }
+.aj-page .aj-bl-laneh > .aj-bl-me { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aj-page .aj-bl-lanel { display: flex; align-items: stretch; gap: 8px; min-width: 0; padding: 8px 12px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; transition: background-color .12s; }
+.aj-page .aj-bl-lanel > .aj-bl-card { flex: 0 0 262px; width: 262px; min-width: 0; padding: 9px 12px; }
+.aj-page .aj-bl-lanel .aj-pl-ct { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aj-page .aj-bl-lanel .aj-pl-meta { margin-top: 4px; }
+.aj-page .aj-bl-lanel > .aj-bl-addme { flex: 0 0 176px; align-items: center; }
+.aj-page .aj-bl-lanel > .aj-bl-addme .aj-pl-add { padding: 7px 0; }
+.aj-page .aj-bl-lanel > .aj-bl-addme svg { margin-top: 0; }
+/*  고른 항목의 띠 — 목록을 내려 보는 동안에도 아래에 붙어 있다. */
+.aj-page .aj-bl-pickbar { position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 12px 16px 12px 20px; border: 1px solid var(--line); border-radius: var(--r3); background: var(--card); box-shadow: var(--pop); }
+.aj-page .aj-bl-pickbar[hidden] { display: none; }
+.aj-page .aj-bl-pickbar b { font-size: 14.5px; font-weight: 800; margin-right: 4px; white-space: nowrap; }
+.aj-page .aj-bl-say { font-size: 13.5px; color: var(--muted); }
+.aj-page .aj-bl-empty .aj-pl-addrow { width: min(560px, 100%); text-align: left; }
+@container aj (max-width: 640px) {
+  .aj-page .aj-bl-filters { width: 100%; }
+  .aj-page .aj-pl-in.aj-bl-sel { flex: 1 1 140px; }
+  .aj-page .aj-bl-track { width: 100%; }
+  .aj-page .aj-pl-in.aj-bl-q { flex: 1 1 100%; width: 100%; }
+  .aj-page .aj-bl-bar .aj-tools { width: 100%; margin-left: 0; flex-wrap: wrap; row-gap: 10px; }
+  .aj-page .aj-bl-target { width: 100%; }
+  .aj-page .aj-bl-target .aj-bl-sel { flex: 1; min-width: 0; }
+  /*  좁은 화면에서는 [넣기] 가 늘 보인다(올릴 마우스가 없다) — 곁말 줄의 오른쪽 끝에 선다. */
+  .aj-page .aj-bl-card .aj-bl-put { position: static; margin-left: auto; min-height: 22px; padding: 0 6px; background: none; box-shadow: none; color: var(--muted); opacity: 1; }
+  .aj-page .aj-bl-lane { grid-template-columns: minmax(0, 1fr); }
+  .aj-page .aj-bl-laneh { border-right: 0; }
+  .aj-page .aj-bl-pickbar { bottom: 10px; padding: 10px 12px 10px 14px; }
+}
+/*  손가락 화면에서는 끌지 않는다 — 올릴 마우스도 없으니 [넣기] 를 늘 보이고 고르기 칸을 키운다. */
+@media (pointer: coarse) {
+  .aj-page .aj-bl-card .aj-bl-put { opacity: 1; }
+  .aj-page .aj-bl-ck { width: 20px; height: 20px; margin-top: 1px; }
+}
+
 /* 스크럼 · 슬랙에서 가져오기 카드(원준 2026-12-09) — 팀 보기 위에 한 장. 빈 날만 채운다 */
 .aj-page .aj-slk { margin: 0 0 16px; }
 .aj-page .aj-slk-row { display: flex; align-items: center; gap: 10px; margin: 8px 0 10px; }
