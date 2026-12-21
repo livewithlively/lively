@@ -115,6 +115,8 @@ const INVITE_ONLY_FILES = new Set([
   "src/sessions/session-state.ts",       // 42703 을 잡아 초안만 보는 조건으로 다시 돌린다
   "src/index.ts",                        // 주석(부팅 때 가드를 한 번 잰다)
   "src/v6/project-access-backfill.ts",   // 기존 프로젝트 한꺼번에 닫기 — 미리보기 · 실행 둘 다 ensureInviteOnlyColumn 을 먼저 잰다
+  "src/v6/record/access-spec.ts",        // 빌려준 신원의 응답에 남길 칸의 이름(SQL 아님)
+  "src/v6/record/confirm-tools.ts",      // 행을 통째로 JSON 으로 읽는다(to_jsonb(p)->>'…') — 칸이 없으면 null 이라 롤 창에서도 깨지지 않는다
 ]);
 test("★ invite_only 라는 글자가 나오는 파일은 못 박은 목록뿐이다(주석 포함)", () => {
   const found = walk("src").filter((p) => /\binvite_only\b/.test(readFileSync(p, "utf8"))).map((p) => p.replace(/\\/g, "/"))
