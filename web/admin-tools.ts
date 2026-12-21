@@ -33,13 +33,14 @@ function toolsEditor(detail, data) {
   if (editing) toolForm(right, editing, data, detail, sel === '__new__');
   // 빌트인 토글은 #837 에서 [기본 제공 도구] 서브탭으로, #5159 후속에서 [수집·증류 ▸ AI 주입기 설정 ▸ MCP 도구]로 옮겼다.
   else right.append(
-    el('p', { class: 'admin-hint' }, ...uiText('사내 API를 AI가 호출할 수 있는 도구로 등록합니다. 저장 즉시(재설치 없이) 구성원 AI가 쓸 수 있습니다. 호출은 아래 [외부 호출 안전범위]에 등록한 호스트로만 나가고, 인증은 환경변수 이름으로만 지정합니다.')));
+    el('p', { class: 'admin-hint' }, ...uiText('사내 API를 AI가 호출할 수 있는 도구로 등록합니다. 저장 즉시(재설치 없이) 구성원 AI가 쓸 수 있습니다. 호출은 아래 [외부 호출 안전범위]에 등록한 호스트로만 나갑니다.' + (data.host_settings === false ? ' 토큰은 구성원 자격이나 통합 자격에 넣습니다.' : ' 인증은 환경변수 이름으로만 지정합니다.'))));
   const pol = data.toolPolicy || { url_allowlist: [], allowed_auth_envs: [] };
+  const hostEnv = data.host_settings !== false;   // 매니지드는 서버 환경변수를 도구 인증에 쓸 수 없다(#6677)
   const toolsSafety = allowlistCard(data, '외부 호출 안전범위 (allowlist)',
     '사내 API 도구가 호출할 수 있는 외부 호스트 범위 — 이 목록 밖은 차단됩니다(SSRF 방어). 사내 API 도구를 안 쓰면 비워둬도 됩니다.',
     [
       { key: 'url_allowlist', label: '허용 호스트 (url_allowlist)', initial: pol.url_allowlist, placeholder: 'api.acme.com\n.internal.acme.com (앞에 . = 서브도메인)' },
-      { key: 'allowed_auth_envs', label: '허용 인증 환경변수 이름 (allowed_auth_envs)', initial: pol.allowed_auth_envs, placeholder: 'ACME_API_TOKEN\n줄당 환경변수 이름(값 아님)' },
+      ...(hostEnv ? [{ key: 'allowed_auth_envs', label: '허용 인증 환경변수 이름 (allowed_auth_envs)', initial: pol.allowed_auth_envs, placeholder: 'ACME_API_TOKEN\n줄당 환경변수 이름(값 아님)' }] : []),
     ]);
   detail.replaceChildren(
     el('div', { class: 'card' }, cardHead('등록된 AI 도구'), el('div', { class: 'admin-two admin-two-cols' }, listCol, right)),
@@ -48,6 +49,7 @@ function toolsEditor(detail, data) {
 
 function toolForm(root, t, data, detail, isNew) {
   const policy = data.toolPolicy || { allowed_auth_envs: [], url_allowlist: [] };
+  const hostEnv = data.host_settings !== false;
   const nameIn = el('input', { type: 'text', value: t.name, placeholder: '도구 이름 (소문자/숫자/_-)', disabled: isNew ? null : '' });
   const titleIn = el('input', { type: 'text', value: t.title || '', placeholder: '표시 이름(선택)' });
   const descTa = el('textarea', { rows: '2', placeholder: 'AI에게 이 도구가 무엇인지 설명(AI가 언제 쓸지 판단)' }); descTa.value = t.description || '';
@@ -70,10 +72,10 @@ function toolForm(root, t, data, detail, isNew) {
   const authKindSel = el('select', {}, ...CRED_KINDS.map((k) => el('option', { value: k.kind, text: k.label })));
   if (t.auth_kind) authKindSel.value = t.auth_kind;
   const authScopeIn = el('input', { type: 'text', value: t.auth_scope_key || '', placeholder: '대상 구분(선택 · 예 git 호스트)' });
-  const initialMode = t.auth_kind ? 'kind' : (t.auth_env ? 'env' : 'none');
+  const initialMode = t.auth_kind ? 'kind' : (t.auth_env && hostEnv ? 'env' : 'none');
   const authModeSel = el('select', {},
     el('option', { value: 'none', text: '인증 없음 (공개 API)' }),
-    el('option', { value: 'env', text: '조직 공용 (환경변수) — 전원 같은 자격' }),
+    hostEnv ? el('option', { value: 'env', text: '조직 공용 (환경변수) — 전원 같은 자격' }) : null,
     el('option', { value: 'kind', text: '구성원 개인 자격 (요청자별)' }));
   authModeSel.value = initialMode;
   const envField = field('공용 자격 (auth_env)', authEnvSel);

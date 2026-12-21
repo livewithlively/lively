@@ -10,6 +10,7 @@ import {
   removeColumnMask, type DbSourceInput, type DbSourceRow
 } from "../../org/store.js";
 import { hostOfUrl, isHostBlocked, secretRefVerdict, inspectConnString, inspectMysqlUrl, sourceHostOf } from "../../db/source-guard.js";
+import { managedMode } from "../../org/tenancy/state.js";
 import { parseSecretRef, livelyRefOf, SECRET_REF_FORMS, SECRET_REF_MAX } from "../../db/secret-ref.js";
 import { forgetDbSecret } from "../../db/secret-store.js";
 import { listDbSourcePasswordNames, deleteDbSourcePassword, dbSourceVaultReady } from "../../db/source-password.js";
@@ -152,7 +153,9 @@ export const dbSourcesCapabilities: Capability[] = [
           }
           if (!verdict.ok && verdict.reason === "bad-ref") throw new HttpError(400, "auth_ref — lively:<소스 이름> 꼴이어야 합니다");
           if (!verdict.ok) {
-            throw new HttpError(400, `auth_ref '${authRef}' 는 허용목록(allowed_db_secret_refs)에 없습니다 — 런타임 설정에 먼저 추가하세요`);
+            throw new HttpError(400, managedMode()
+              ? `이 라이블리에서는 서버의 환경변수나 시크릿 저장소를 비밀번호로 쓸 수 없습니다. auth_ref 를 ${livelyRefOf(name)} 로 적고 비밀번호는 안전 입력칸에 넣어 주세요.`
+              : `auth_ref '${authRef}' 는 허용목록(allowed_db_secret_refs)에 없습니다 — 런타임 설정에 먼저 추가하세요`);
           }
           // 금고가 꺼진 배포에서는 lively: 를 받지 않는다 — 받아 두면 접속할 때마다 실패하는 소스가 «등록됨» 으로 보인다.
           if (verdict.vault && !dbSourceVaultReady()) {

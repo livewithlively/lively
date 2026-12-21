@@ -31,7 +31,8 @@ function mcpEditor(detail, data) {
   //  증상: 내부 MCP 를 등록하면 SSRF 가드에 조용히 막히고, 에러가 "allowed_internal_hosts 등록 필요" 라며
   //  **관리탭에서 도달할 수 없는 필드 이름**을 댔다. 등록하다 막히는 바로 이 화면에 둔다.
   const rcMcp = data.runtimeConfig || { allowed_internal_hosts: [] };
-  const mcpSafety = allowlistCard(data, '내부 접속 안전범위 (allowlist)',
+  //  매니지드는 서버가 닿는 내부 호스트를 열 수 없으므로 이 카드를 그리지 않는다(#6677).
+  const mcpSafety = data.host_settings === false ? null : allowlistCard(data, '내부 접속 안전범위 (allowlist)',
     '사설·localhost 주소로 나가는 접속은 기본 전면 차단입니다(SSRF 방어). 여기 등록한 호스트만 통과합니다 — ①내부 MCP 서버 ②OAuth 브로커 ③내부 경보 웹훅 셋에 공통 적용됩니다. 외부 공인 주소(https)는 등록할 필요가 없습니다.',
     [
       { key: 'allowed_internal_hosts', label: '허용 내부 호스트 (allowed_internal_hosts)', initial: rcMcp.allowed_internal_hosts,
@@ -40,7 +41,7 @@ function mcpEditor(detail, data) {
   detail.replaceChildren(el('div', { class: 'card' },
     cardHead('등록된 외부 도구 서버', '하네스가 호출할 수 있는 외부 MCP 서버입니다. 자료를 라이블리 자료함으로 가져오는 ' + ctxPath('sources') + '과 반대로, 여기 등록된 서버는 세션에서 그때그때 호출됩니다.'),
     el('div', { class: 'admin-two admin-two-cols' }, listCol, right)),
-    mcpSafety);
+    ...(mcpSafety ? [mcpSafety] : []));
 }
 
 // 프록시 자격 종류 힌트(datalist) — 오타 방지용 제안. 신규 커넥터가 확장 가능(자유입력 허용).

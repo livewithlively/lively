@@ -7,7 +7,7 @@
 //  config SoT: org_runtime_config.embedding_config(DB, 무재시작) — 비어있으면 env 부트스트랩(EMBEDDINGS_*)이 시드.
 //   (이 모듈은 store 를 import 하지 않는다 — getRuntimeConfig 가 resolveEmbeddingConfig 로 정규화해 들고 온다. 무순환.)
 import { createHmac } from "node:crypto";
-import { currentTenant } from "../org/tenant-context.js";
+import { currentTenant, managedMode } from "../org/tenant-context.js";
 import type pg from "pg";
 
 // 'off' = 벡터 비활성(렉시컬만). 'http' = OpenAI-compatible /v1/embeddings 엔드포인트(원격/로컬 사이드카 공통).
@@ -169,9 +169,12 @@ function isContextLengthError(e: unknown): boolean {
  *
  * 저장하지 않고 **유도**한다: 상류가 같은 방식으로 유도해 검증하면 새 저장소가 필요 없다.
  *  컨텍스트가 없으면(단일 테넌트) 값 그대로 — 종전 동작이다.
+ *  ⚠ 매니지드인데 컨텍스트가 없으면(수집 자식처럼 문맥 밖에서 도는 자리) **보내지 않는다.** 값은 서버의 비밀이고
+ *   받는 주소(base_url)는 워크스페이스 설정이라, 그대로 보내면 서버의 비밀이 그 주소로 나간다(#6677).
  */
 export function tenantScopedKey(raw: string | undefined, tenantId = currentTenant()?.id ?? null): string {
-  if (!raw || !tenantId) return raw ?? "";
+  if (!raw) return "";
+  if (!tenantId) return managedMode() ? "" : raw;
   return createHmac("sha256", raw).update(`embed:${tenantId}`).digest("hex");
 }
 
