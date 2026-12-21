@@ -597,7 +597,10 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     let sent = 0;
     for (;;) {
       if (closed()) return sent;
-      if (!(await st.takeDelivery(conversationId, DELIVER_LEASE_SEC))) { again(`deliver:${conversationId}`, () => flush(conversationId)); return sent; }
+      if (!(await st.takeDelivery(conversationId, DELIVER_LEASE_SEC))) {
+        if (await st.nextPending(to.workspaceId, conversationId)) again(`deliver:${conversationId}`, () => flush(conversationId));
+        return sent;
+      }
       let wait: number | null = null;
       try {
         while (!closed()) {
@@ -650,7 +653,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
 
   return {
     async close(ms) {
-      closeAt = d.now() + ms / 2;
+      closeAt = Math.min(closeAt ?? Infinity, d.now() + ms / 2);   // 종료 신호가 두 번 와도 늦어지지 않게
       for (const end = Date.now() + ms; doing > 0 && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
     },
     receive, startNext, flush, segmentEnded, segmentTick, askChoice, askApproval, approvalDecided, sweep,

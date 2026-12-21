@@ -508,6 +508,10 @@ const T = {
     let closing = null, free = null; w.messenger.deliver = async () => { closing ??= w.rt.close(600).then(async () => { free = (await leaseOf(conv)) === null; }); await new Promise((r) => setTimeout(r, 120)); };
     const all = w.rt.sweep(); await until(async () => closing !== null); await closing; await all; const left = (await rows(`SELECT count(*)::int AS n FROM org_agent_event WHERE conversation_id=$1 AND delivered_at IS NULL`, [conv]))[0].n; return [free === true && left > 0, { free, left }];
   },
+  async "W14 보낼 것이 없으면 다시 볼 것을 걸지 않는다 · 종료 신호가 또 와도 마감이 밀리지 않는다"() {
+    const { w, id, conv } = await running(); await lease(conv, 60); w.delayed.length = 0; await w.rt.flush(conv); const idle = w.delayed.length; await itemsPool.query(`UPDATE org_agent_conversation SET deliver_lease = NULL WHERE id=$1`, [conv]);
+    await w.rt.close(0); void w.rt.close(60_000); await w.done(id, "답"); return [idle === 0 && !w.kinds(id).includes("completed"), { idle, kinds: w.kinds(id) }];
+  },
   async "W13 번호가 같은 다른 워크스페이스의 대화를 같은 것으로 보지 않는다"() {
     const { w, conv } = await running(); await lease(conv, 60); w.delayed.length = 0; const T1 = { id: "00000000-0000-4000-8000-0000000000a1", slug: "a1" }, T2 = { id: "00000000-0000-4000-8000-0000000000a2", slug: "a2" };
     for (const t of [T1, T2, T1]) await withTenant(t, () => w.rt.flush(conv)); return [w.delayed.length === 2, w.delayed.length];
