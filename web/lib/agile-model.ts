@@ -225,6 +225,157 @@ export function backlogMove(items: readonly PlanItem[], moveId: number, toKey: s
   }
   return out;
 }
+// ── 항목 모달(#6639) — 고치고 저장 ─────────────────────────────────────────────────────────────────
+//  서랍은 칸을 고칠 때마다 바로 보냈고 글 칸은 초점을 잃어야 보냈다(12/11 회의 «내가 엔터를 안 쳐서 그런가?» · 계획 항목 56 «쓰다가 날라가는 문제»).
+//  모달은 고친 것을 담아 두었다가 [저장] 에 바뀐 칸만 한 번에 보낸다(plan_item_set 은 여러 칸을 한 번에 받는다). 무엇을 보낼지는 여기서 값으로 센다.
+/** 모달이 담아 두는 칸 — 전부 글이다(고르기 칸의 값 그대로). 맡은 사람 · 함께 하는 사람은 ownerToken, 주기 '' = 백로그, 빈 글 = 정하지 않음. */
+export interface ItemDraft {
+  statement: string; detail: string; owner: string; with: string[]; priority: string; status: string; due: string; cycle: string; track: string; goal: string; measure: string;
+}
+export type DraftKey = keyof ItemDraft;
+/** 칸의 이름 — «고친 곳» 을 말로 보일 때(단추의 title). 차례는 화면의 차례다. */
+export const DRAFT_LABEL: Readonly<Record<DraftKey, string>> = {
+  statement: '제목', owner: '맡은 사람', with: '함께 하는 사람', priority: '우선순위', status: '상태', due: '기한', cycle: '주기', track: '구분', detail: '자세한 내용', goal: '이어진 목적', measure: '지표',
+};
+/** 맡은 쪽을 고르기 칸의 값으로 — 사람은 구성원 id, 구성원으로 이어진 에이전트는 그 구성원 id(명부에 그렇게 선다), 그 밖의 에이전트는 'agent:<key>', 없으면 ''. */
+export const ownerToken = (o: Owner | null | undefined): string =>
+  (!o ? '' : o.kind === 'agent' ? (o.member_id ? String(o.member_id) : `agent:${o.key ?? o.id.replace(/^agent:/, '')}`) : o.id);
+/** 고르기 칸의 값을 서버에 보낼 꼴로 — {member} · {agent} · {none:true}. 에이전트의 구성원 id 를 {member} 로 보내면 서버가 그 에이전트로 읽는다. */
+export const ownerArg = (token: string): Record<string, unknown> => (!token ? { none: true } : token.startsWith('agent:') ? { agent: token.slice(6) } : { member: token });
+const oneLine = (s: string | null | undefined): string => String(s ?? '').replace(/\s*[\r\n]+\s*/g, ' ').trim();   // 결과는 한 줄이다
+const prose = (s: string | null | undefined): string => String(s ?? '').replace(/\r\n?/g, '\n').trim();          // 자세한 내용 — 줄바꿈은 그대로
+/** 함께 하는 사람 — 맡은 사람과 겹치는 쪽 · 빈 값 · 같은 쪽 두 번은 뺀다(서버도 그렇게 읽는다). */
+const coOwners = (d: Pick<ItemDraft, 'owner' | 'with'>): string[] => [...new Set(d.with.filter((t) => t && t !== d.owner))];
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+/** 서버의 항목을 모달의 칸으로. 볼 수 없는 목적도 번호는 들고 있다(안 건드리면 그대로 남게). */
+export function itemDraftOf(x: Pick<PlanItem, 'statement' | 'status' | 'track' | 'cycle_id' | 'owner' | 'goal'> & Partial<Pick<PlanItem, 'detail_md' | 'with' | 'priority' | 'due_on' | 'measure'>>): ItemDraft {
+  return {
+    statement: x.statement ?? '', detail: x.detail_md ?? '', owner: ownerToken(x.owner), with: (x.with ?? []).map(ownerToken), priority: x.priority ?? '', status: x.status, due: x.due_on ?? '',
+    cycle: x.cycle_id != null ? String(x.cycle_id) : '', track: x.track, goal: x.goal ? String(x.goal.id) : '', measure: x.measure ? String(x.measure.id) : '',
+  };
+}
+/** 새 항목의 빈 칸 — 미리 채울 것(그 칸의 맡은 사람 · 상태 · 지금 주기)만 받는다. */
+export const blankDraft = (pre: Partial<ItemDraft> = {}): ItemDraft =>
+  ({ statement: '', detail: '', owner: '', with: [], priority: '', status: 'planned', due: '', cycle: '', track: 'sprint', goal: '', measure: '', ...pre });
+/** 한 칸이 같은가 — 글은 앞뒤 빈칸을 떼고(결과는 한 줄로) 견주고, 함께 하는 사람은 차례 없이 견준다. */
+function sameField(k: DraftKey, a: ItemDraft, b: ItemDraft): boolean {
+  if (k === 'statement') return oneLine(a.statement) === oneLine(b.statement);
+  if (k === 'detail') return prose(a.detail) === prose(b.detail);
+  if (k === 'with') return sameSet(coOwners(a), coOwners(b));
+  return a[k] === b[k];
+}
+/**
+ * 고친 칸 — 원래(orig)와 지금(now)이 다른 칸의 이름(화면의 차례). 개수가 «고친 곳 N» 이다.
+ *  지표는 목적에 딸린 칸이다 — 목적을 바꾸면 앞 목적의 지표는 서버가 뗀다. 그래서 목적을 바꿨을 때는 새 지표를 골랐을 때만, 목적이 없으면 세지 않는다.
+ */
+export function draftChanges(orig: ItemDraft, now: ItemDraft): DraftKey[] {
+  const out = (Object.keys(DRAFT_LABEL) as DraftKey[]).filter((k) => k !== 'measure' && !sameField(k, orig, now));
+  if (now.goal && (now.goal !== orig.goal ? now.measure !== '' : now.measure !== orig.measure)) out.push('measure');
+  return out;
+}
+/** 저장을 막는 까닭 — 없으면 null. 제목은 비울 수 없다(화면은 이 글을 제목 칸 아래에 보인다). */
+export const draftProblem = (now: Pick<ItemDraft, 'statement'>): string | null => (oneLine(now.statement) ? null : '제목을 적어 주세요');
+/**
+ * 고친 칸만 담은 저장 body(plan_item_set 에 id 와 함께 보낸다) — 고친 것이 없으면 null.
+ *  비운 칸은 clear 에 이름을 싣는다(자세한 내용 · 우선순위 · 기한 · 주기 · 목적 · 지표). 맡은 사람을 비우면 {none:true}, 함께 하는 사람은 통째로 맞춘다([] = 비움).
+ *  제목이 비어 있으면 그 칸은 싣지 않는다(draftProblem 이 먼저 막는다).
+ */
+export function draftBody(orig: ItemDraft, now: ItemDraft): Record<string, unknown> | null {
+  const ch = new Set(draftChanges(orig, now));
+  const body: Record<string, unknown> = {}, clear: string[] = [];
+  const put = (k: DraftKey, name: string, v: unknown): void => { if (!ch.has(k)) return; if (v === '' || v == null) clear.push(name); else body[name] = v; };
+  if (ch.has('statement') && oneLine(now.statement)) body.statement = oneLine(now.statement);
+  put('detail', 'detail_md', prose(now.detail));
+  if (ch.has('owner')) body.owner = ownerArg(now.owner);
+  if (ch.has('with')) body.with = coOwners(now).map(ownerArg);
+  put('priority', 'priority', now.priority);
+  if (ch.has('status')) body.status = now.status;
+  put('due', 'due_on', now.due);
+  put('cycle', 'cycle_id', now.cycle ? Number(now.cycle) : '');
+  if (ch.has('track')) body.track = now.track;
+  put('goal', 'goal_id', now.goal ? Number(now.goal) : '');
+  put('measure', 'measure_id', now.measure ? Number(now.measure) : '');
+  if (clear.length) body.clear = clear;
+  return Object.keys(body).length ? body : null;
+}
+/** 새 항목을 적는 body — 채운 칸만 싣는다. 맡은 사람은 늘 싣는다(안 실으면 서버가 적은 사람으로 채운다 · 비웠으면 {none:true}). */
+export function newItemBody(now: ItemDraft): Record<string, unknown> {
+  const co = coOwners(now), detail = prose(now.detail);
+  return {
+    statement: oneLine(now.statement), owner: ownerArg(now.owner), track: now.track,
+    ...(now.cycle ? { cycle_id: Number(now.cycle) } : {}), ...(now.status && now.status !== 'planned' ? { status: now.status } : {}),
+    ...(co.length ? { with: co.map(ownerArg) } : {}), ...(detail ? { detail_md: detail } : {}), ...(now.priority ? { priority: now.priority } : {}), ...(now.due ? { due_on: now.due } : {}),
+    ...(now.goal ? { goal_id: Number(now.goal), ...(now.measure ? { measure_id: Number(now.measure) } : {}) } : {}),
+  };
+}
+/** 백로그 항목을 주기에 넣는 body — 고친 것이 있으면 함께 싣는다. 제안은 제안인 채, 나머지는 계획으로(보드의 [넣기] 와 같다).
+ *  모달에서 상태를 직접 골랐으면(고친 곳에 센 것) 그 상태로 넣는다. */
+export function putInBody(orig: ItemDraft, now: ItemDraft, cycleId: number): Record<string, unknown> {
+  const body = draftBody(orig, { ...now, cycle: String(cycleId) }) ?? {};
+  if (now.status === orig.status) { if (now.status === 'proposed') delete body.status; else body.status = 'planned'; }
+  return { ...body, cycle_id: cycleId };
+}
+/** 지우기 — 서버에 지우는 길이 없다. «버림» 으로 닫고 주기에서 빼면 어느 목록에도 안 보인다(주기 다시 열기가 사본을 거두는 것과 같은 방식 · 기록은 남는다). */
+export const REMOVED_NOTE = '지움';
+export const removeItemBody = (id: number): Record<string, unknown> => ({ id, status: 'dropped', clear: ['cycle_id'], close_note: REMOVED_NOTE });
+/** 지우기를 되돌리는 body — 지우기 전의 상태 · 주기 · 닫은 까닭으로. 되돌릴 길이 없으면 null:
+ *  넘긴 항목(carried_over · 화면은 지우기를 내지 않는다)과 닫힌 주기의 항목(서버가 닫힌 주기에는 다시 넣지 않는다 · 화면은 되돌리기를 내지 않는다). */
+export function restoreItemBody(x: Pick<PlanItem, 'id' | 'status' | 'cycle_id'> & { close_note?: string | null }, closedCycle = false): Record<string, unknown> | null {
+  if (x.status === 'carried_over' || (closedCycle && x.cycle_id != null)) return null;
+  return { id: x.id, status: x.status, ...(x.cycle_id != null ? { cycle_id: x.cycle_id } : {}), ...(x.close_note ? { close_note: x.close_note } : {}) };
+}
+/** 닫으려 할 때(✕ · Esc · 바깥 누르기 · 뒤로 가기 · 다른 항목으로) — 고친 것이 있으면 묻고(ask), 보내는 중이면 기다리고(wait), 없으면 닫는다(close). */
+export const closeVerdict = (changes: number, saving = false): 'close' | 'ask' | 'wait' => (saving ? 'wait' : changes > 0 ? 'ask' : 'close');
+/** 확인 창(항목 모달 위에 뜨는 작은 창)의 단추 — side = 아래 줄의 어느 쪽에 서는가, tone = 강조(primary) · 빨강(danger). */
+export interface AskButton { key: 'save' | 'discard' | 'cancel' | 'remove'; label: string; side: 'left' | 'right'; tone: '' | 'primary' | 'danger' }
+/** 확인 창이 보일 것 — focus = 열릴 때 초점을 둘 단추, submit = Ctrl/⌘+Enter 가 누르는 단추(없으면 null). Esc 와 바깥 누르기는 늘 «취소» 다. */
+export interface AskSpec { title: string; text: string; buttons: AskButton[]; focus: AskButton['key']; submit: AskButton['key'] | null }
+/**
+ * 확인 창 — close = 저장하지 않고 닫으려 할 때, remove = 삭제할 때. undoable = 삭제를 바로 되돌릴 수 있는가(닫힌 주기의 항목은 못 한다).
+ *  닫기 물음은 세 갈래다: [저장 안 함](왼쪽 · 고친 것을 버리고 가려던 곳으로) · [취소](창만 닫고 계속 고친다) · [저장](강조 · 저장하고 가려던 곳으로).
+ *  삭제 물음의 초점은 [취소] 에 둔다(Enter 한 번에 지워지지 않게).
+ */
+export function askSpec(kind: 'close' | 'remove', undoable = true): AskSpec {
+  if (kind === 'remove') return { title: '이 항목을 삭제할까요?', text: undoable ? '목록에서 사라져요. 바로 되돌릴 수 있어요.' : '목록에서 사라져요.',
+    buttons: [{ key: 'cancel', label: '취소', side: 'right', tone: '' }, { key: 'remove', label: '삭제', side: 'right', tone: 'danger' }], focus: 'cancel', submit: null };
+  return { title: '저장하지 않은 내용이 있어요', text: '저장하지 않고 닫으면 고친 내용이 사라져요.',
+    buttons: [{ key: 'discard', label: '저장 안 함', side: 'left', tone: '' }, { key: 'cancel', label: '취소', side: 'right', tone: '' }, { key: 'save', label: '저장', side: 'right', tone: 'primary' }], focus: 'save', submit: 'save' };
+}
+/** 확인 창에 답한 뒤(저장했거나 저장 안 함) 갈 주소 — 가려던 곳(then)이 있으면 거기로, 주소가 이미 떠나 있으면(away) 지금 주소(here) 그대로, 아니면 모달만 닫은 주소(closed). */
+export const askDest = (ask: { then: string | null; away: boolean } | null, here: string, closed: string): string => ask?.then || (ask?.away ? here : closed);
+/** 앞 · 다음 항목 — order 는 지금 화면에 보이는 차례(거르기 포함). at = 몇 번째(0부터 · 목록에 없으면 -1 이고 앞뒤도 없다). */
+export function stepItems(order: readonly number[], id: number | null): { prev: number | null; next: number | null; at: number; total: number } {
+  const ids = [...new Set(order)];
+  const at = id == null ? -1 : ids.indexOf(id);
+  return { prev: at > 0 ? ids[at - 1] : null, next: at >= 0 && at < ids.length - 1 ? ids[at + 1] : null, at, total: ids.length };
+}
+/** 계획 탭에 보이는 차례 — 보기 방식대로(보드는 칸 차례 · 사람별과 목적별은 묶음 차례) 그리고 아래 백로그 칸. 두 번 보이는 항목(함께 하는 사람의 묶음)은 처음 자리로 센다. */
+export function planOrder(view: string, items: readonly PlanItem[], backlog: readonly PlanItem[] = []): number[] {
+  const shown = view === 'table' ? [...items] : view === 'people' ? peopleGroups(items).flatMap((g) => g.items) : view === 'goals' ? goalGroups(items).flatMap((g) => g.items) : boardGroups(items).flatMap((g) => g.items);
+  return [...new Set([...shown, ...backlog].map((x) => x.id))];
+}
+/** 그사이 서버의 항목이 바뀌었나(20초마다 다시 읽을 때) — 고친 때(updated_at)로 본다. 못 읽은 값은 바뀐 것으로 치지 않는다. */
+export const itemStale = (mine: string | null | undefined, theirs: string | null | undefined): boolean => !!mine && !!theirs && mine !== theirs;
+/**
+ * 서버의 새 값(fresh)을 받아들이되 내가 고친 칸은 그대로 둔다 — base 는 내가 고치기 시작한 값이다.
+ *  «다른 사람이 이 항목을 고쳤어요 [새로 불러오기]» 와 저장 뒤(보내는 사이에 더 적은 글)가 쓴다.
+ */
+export function rebaseDraft(base: ItemDraft, now: ItemDraft, fresh: ItemDraft): ItemDraft {
+  const out: ItemDraft = { ...fresh, with: [...fresh.with] };
+  for (const k of Object.keys(DRAFT_LABEL) as DraftKey[]) if (!sameField(k, base, now)) (out as unknown as Record<string, unknown>)[k] = k === 'with' ? [...now.with] : now[k];
+  return out;
+}
+/** 상태 고르기의 줄 — 계획 · 진행 · 끝냄 · 버림. 닫힌 주기의 항목은 다시 열지 않는다(지금 상태와 끝냄 · 버림만). 넘긴 항목은 고르지 않는다(빈 배열). */
+export function statusChoices(status: string, closedCycle = false): string[] {
+  if (status === 'carried_over') return [];
+  const from = status === 'proposed' ? 'planned' : status;
+  return closedCycle ? [...new Set([from, 'done', 'dropped'])] : ['planned', 'active', 'done', 'dropped'];
+}
+/** [더 보기] 를 펼친 채 열까 — 접어 둔 칸(목적 · 지표 · 실행 · 스크럼 줄 · 몇 주기째 · 복사해 온 항목) 가운데 하나라도 값이 있으면. */
+export function itemHasMore(x: Pick<PlanItem, 'goal'> & Partial<Pick<PlanItem, 'measure' | 'projects' | 'copied_from_id'>> & { scrum_lines?: readonly unknown[]; carried_chain?: readonly unknown[] }): boolean {
+  return !!(x.goal || x.measure || x.projects?.length || x.scrum_lines?.length || x.carried_chain?.length || x.copied_from_id != null);
+}
+
 /** 붙은 실행 한 줄 — «실행 3개 · 2개 끝» · 없으면 «실행 없음». 세션 없이 하는 일은 없는 것이 정상이라 경고로 쓰지 않는다. */
 export function progressText(x: Pick<PlanItem, 'progress'>): string {
   const { linked, done } = x.progress;
