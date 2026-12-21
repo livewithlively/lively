@@ -174,13 +174,18 @@ export interface WorkRequest {
   routine: string | null;
   /** 맡긴 쪽. trigger 는 WorkTrigger 가운데 하나. 정기 업무의 createdBy 는 그 업무를 마지막으로 고친 사람이다(개인 계정을 쓸 수 있는지 본다). */
   requester: Requester;
-  /** 할 일에 덧붙이는 말(신호로 온 글 · 앱이 적은 지시). 비어도 된다. */
+  /** 덧붙이는 말. manual · app_call 이면 맡긴 쪽의 부탁이고(업무가 없으면 이것이 곧 할 일이다), schedule · event 면 함께 온 글이라 자료로 다룬다. 비어도 된다. */
   text: string;
   /** 앞선 글. 지시가 아니라 자료로 다룬다. */
   context?: ContextLine[];
   attachments?: AttachmentRef[];
   /** 답할 대화. 신호가 온 스레드처럼 메신저의 자리다. */
   reply: { system: string; installationId: string; conversationKey: string; audience: Audience } | null;
+  /**
+   * 답을 부르는 쪽이 직접 전하는 일(앱의 실행 번호로 가져간다 · 옛 다리가 스레드에 올린다). reply 와 함께 쓰지 않는다.
+   *  audience = 그 답을 볼 사람들 · how = 에이전트에게 알릴 말(답이 어디로 가나). 되물을 자리가 없으므로 물음 · 승인은 열리지 않는다.
+   */
+  handed?: { audience: Audience; how: string } | null;
 }
 /** busy = 같은 에이전트의 같은 업무가 아직 돌고 있어 새로 시작하지 않았다. */
 export type WorkResult = ReceiveResult | { status: "busy"; runId: string };
@@ -378,10 +383,10 @@ export interface PolicyPort {
   /** 서브에이전트 · 커맨드 · 훅 — 컴퓨터를 쓰는 실행의 판이 뜰 때마다 묻는다. 없으면 깔지 않는다. */
   runKit?(runId: string): Promise<RunKit>;
   /**
-   * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
+   * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터», asked 면 «부탁한 말대로»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
    *  아무것도 바꾸지 않는다. 그 할 일로 실행이 뜨면 workTaken 으로 알린다.
    */
-  workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null }): Promise<WorkBriefResult>;
+  workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null; asked?: boolean }): Promise<WorkBriefResult>;
   /** 그 할 일이 실제로 떴다 — 실은 피드백을 «전했다» 로 적는다. 띄우지 못한 일의 피드백은 다음 실행에 다시 실린다. 같은 일에 여러 번 불러도 같다. */
   workTaken(runId: string, brief: WorkBrief): Promise<void>;
   /** 실행이 끝났다 — «이번만» 허용과 실행 토큰을 곧바로 끊는다. 여러 번 불러도 같다. */
@@ -592,6 +597,11 @@ export function workError(r: unknown): string | null {
   if (who) return who;
   if (q.trigger === "manual" && (q.actor as { kind?: unknown }).kind !== "person") return "깨우기는 사람이 합니다";
   if ((q.trigger === "app_call") !== (typeof q.appId === "string" && q.appId !== "")) return "requester.appId 는 앱의 부탁에만, 그때는 반드시 채웁니다";
+  if (r.handed != null) {
+    if (!isObj(r.handed) || r.reply !== null) return "handed 는 reply 가 없을 때만 씁니다";
+    if (typeof r.handed.how !== "string" || !r.handed.how.trim() || r.handed.how.length > 1000) return "handed.how 는 답이 어디로 가는지 적은 글입니다(1,000자까지)";
+    return audienceError(r.handed.audience);
+  }
   if (r.reply === null) return null;
   if (!isObj(r.reply)) return "reply 는 대화의 자리이거나 null 입니다";
   for (const k of ["system", "installationId", "conversationKey"] as const) { const e = keyError(`reply.${k}`, r.reply[k]); if (e) return e; }

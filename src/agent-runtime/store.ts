@@ -17,7 +17,7 @@ export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => 
 
 export interface ConversationRow { id: number; system: string; installation_id: string; conversation_key: string; agent_key: string | null; audience: Audience }
 /** 대화의 말이 아니라 맡긴 일이면 그 할 일(contract WorkBrief). */
-export interface RunWork { agentKey: string; routine: string | null; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[] }
+export interface RunWork { agentKey: string; routine: string | null; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
 export interface RunRow {
   id: number; conversation_id: number; state: RunState; source_event: string | null; requester: Requester; requester_key: string; requester_member: string | null;
   mode: RunMode; audience: Audience; asked_agent: string | null; prompt: string; attachments: AttachmentRef[]; context: ContextLine[];

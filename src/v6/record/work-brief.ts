@@ -21,6 +21,8 @@ const NO_ROUTINE: Readonly<Record<WorkTrigger, string>> = {
   event: "연결된 앱에서 너를 불렀다. 아래 글에 답한다.",
   app_call: "앱이 부탁했다. 아래 부탁을 처리한다.",
 };
+/** 사람이 업무를 고르지 않고 말로 맡겼다 — 밀린 것이 아니라 그 말이 할 일이다. */
+const ASKED = "맡긴 사람의 부탁이 아래에 있다. 그것을 한다.";
 
 /** 아직 전하지 않은 피드백 — 지금도 이 에이전트에게 말할 수 있는 사람의 것만. 거른 것은 남겨 둔다(관계를 다시 넓히면 실린다). */
 async function freshFeedback(a: Row): Promise<Array<{ id: number; author: string; at: string; body_md: string; bySponsor: boolean }>> {
@@ -32,16 +34,16 @@ async function freshFeedback(a: Row): Promise<Array<{ id: number; author: string
   return rows.filter((f) => ok.get(f.author_member)).map((f) => ({ id: Number(f.id), author: f.author, at: kstDay(new Date(f.created_at)), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member }));
 }
 
-export async function workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null }): Promise<WorkBriefResult> {
+export async function workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null; asked?: boolean }): Promise<WorkBriefResult> {
   if (!(await agentRecordEnabled())) return { ok: false, code: "off", message: "이 워크스페이스에는 에이전트가 켜져 있지 않습니다" };
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [i.agentKey])).rows[0] as Row | undefined;
   if (!a) return { ok: false, code: "policy_denied", message: `에이전트 '${i.agentKey}' 가 없습니다` };
   if (!RUNS_IN.has(String(a.stage))) { const name = plainText(a.name, 120); return { ok: false, code: "policy_denied", message: `«${name}»${josa(name, "은", "는")} 지금 ${a.stage === "paused" ? "멈춰" : "물러나"} 있습니다` }; }
   const routines = Array.isArray(a.routines) ? (a.routines as Routine[]) : [], r = i.routine === null ? null : routines.find((x) => x.key === i.routine) ?? null;
   if (i.routine !== null && !r) return { ok: false, code: "bad_input", message: `에이전트 '${i.agentKey}' 에 리듬 '${i.routine}' 이(가) 없습니다. 있는 리듬: ${routines.map((x) => x.key).join(", ") || "(없음)"}` };
-  const task = r ? r.task_md.trim() : NO_ROUTINE[i.trigger];
+  const byWords = !r && i.trigger === "manual" && i.asked === true, task = r ? r.task_md.trim() : byWords ? ASKED : NO_ROUTINE[i.trigger];
   const fb = feedbackSection(await freshFeedback(a), BRIEF_MAX - task.length);
-  return { ok: true, brief: { title: r ? r.title : i.trigger === "manual" ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids } };
+  return { ok: true, brief: { title: r ? r.title : i.trigger === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids } };
 }
 
 export async function workTaken(runId: string, brief: WorkBrief): Promise<void> {

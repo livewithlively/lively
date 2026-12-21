@@ -42,6 +42,8 @@ export interface AgentPlace {
   files?: string[];
   /** 비공개 채널 · DM 인가 — 받는 코드가 채널 종류로 정한다(모르면 비공개로 본다). 넘기기 전에 채운다. */
   private?: boolean;
+  /** 다른 조직 사람이 함께 있는 자리인가 — 이벤트가 말해 준다(슬랙 is_ext_shared_channel). 말하지 않으면 비운다. */
+  external?: boolean;
 }
 
 export const AGENT_ROUTES_MAX = 30;

@@ -10,6 +10,7 @@
 //  ⚠ «오래 맞추지 않은 워크스페이스의 연결 내리기» 는 두지 않는다 — 매니지드의 멈춘 워크스페이스는 맞추기가 오지 않지만 슬랙으로는 계속 쓰인다
 //   (웹을 열지 않고 슬랙으로만 묻는 모양). 지운 워크스페이스의 연결은 게이트웨이가 다시 뜰 때 사라지고, 그사이 이벤트는 앱이 없어 걸러진다.
 //  게이트웨이가 둘이면(청/녹 두 슬롯) 둘 다 붙는다. 슬랙은 같은 앱의 연결이 여럿이면 이벤트를 그중 하나에만 주고, 재전송은 열쇠(org_slack_bridge_event)가 막는다.
+import { slackOutsider } from "../../../messenger/slack/adapter.js";
 import crypto from "node:crypto";
 import type WebSocket from "ws";
 import { itemsPool } from "../../../db/client.js";
@@ -90,6 +91,7 @@ export const slackHooks: BridgeTransportHooks<SlackMeta> = {
   agentPlace: (_r, item) => slackAgentPlace(item.meta.env, item.meta.v),
   threadContext: (r, _item, place, agentKey) => slackThread(r, place, agentKey),
   placePrivate: (r, place) => slackPlacePrivate(r, place),
+  senderOutside: (r, externalId) => slackSender(r, externalId),
   postReply: (r, channel, threadTs, text) => slackPost(r, channel, threadTs, text),
 };
 
@@ -151,6 +153,14 @@ async function slackPlacePrivate(r: Receiver, place: AgentPlace): Promise<boolea
   const priv = c.is_private === true || c.is_im === true || c.is_mpim === true || c.is_group === true;
   channelTypes.set(r.bridge.id, place.channel, priv, Date.now());
   return priv;
+}
+
+/** 그 사람이 우리 슬랙의 사람인가(메신저와 같은 자) — 못 읽으면 null. */
+async function slackSender(r: Receiver, externalId: string): Promise<{ outside: boolean; name: string | null } | null> {
+  const s = slackOf(r), res = await slackCall(s.botToken, "users.info", { user: externalId }, { json: false }, s.deps.api).catch(() => null);
+  if (!res || !slackOk(res)) return null;
+  const u = (res.body?.user ?? {}) as Record<string, unknown>, p = (u.profile ?? {}) as Record<string, unknown>;
+  return { outside: slackOutsider(u, s.bot.team_id), name: [p.display_name, p.real_name, u.name].find((x): x is string => typeof x === "string" && !!x.trim()) ?? null };
 }
 
 /** 에이전트의 답을 그 스레드에 보낸다(다리의 봇). 보낸 글의 ts. 실패하면 던진다(까닭에 슬랙 오류 이름 — 다시 보낼지 가른다). */

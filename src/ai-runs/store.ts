@@ -231,21 +231,23 @@ export async function retryAiRun(id: number, newJobId: number | null): Promise<b
 }
 
 /**
- * #6667 이 실행이 그 공용 구독에서 막혔다고 적고, 다음 구독으로 잇는 일을 쥔다 — 같은 작업 · 같은 구독으로는 한 번만(여러 프로세스가 함께 봐도). 쥐었으면 지금까지 막힌 구독들, 아니면 null.
- *  칸이 아직 없는 롤 창이면 false — 잇지 못하니 부르는 쪽이 종전대로 곧바로 실패로 끝낸다.
+ * #6667 이 손잡이가 가리키는 대화 실행(org_app_ai_run.agent_run · 없으면 null). COLS 에 넣지 않고 따로 읽는다 — RUN_SHARED_SEAT_COL 과 같은 까닭(롤 창: 칸이 없으면 그 칸을 단 행도 없다).
  */
-export async function claimSeatSwitch(id: number, jobId: number, seat: string): Promise<string[] | null | false> {
-  try {
-    const r = await itemsPool.query(
-      `UPDATE org_app_ai_run SET spent_seats = array_append(spent_seats, $3::text), updated_at=now()
-        WHERE id=$1 AND job_id=$2 AND status IN ('queued','running') AND NOT ($3::text = ANY(spent_seats)) RETURNING spent_seats`, [id, jobId, seat]);
-    return r.rows[0] ? (r.rows[0].spent_seats as string[]).map(String) : null;
-  } catch (e) { if (isUndefinedColumn(e)) return false; throw e; }
+export async function aiRunAgentRun(id: number): Promise<number | null> {
+  try { const v = (await itemsPool.query(`SELECT agent_run FROM org_app_ai_run WHERE id=$1`, [id])).rows[0]?.agent_run; return v == null ? null : Number(v); }
+  catch (e) { if (isUndefinedColumn(e)) return null; throw e; }
 }
-/** 다음 공용 구독의 작업으로 갈아 끼운다 — 그 사이 끝났거나(취소) 작업이 바뀌었으면 false. */
-export async function switchAiRunSeat(id: number, fromJob: number, toJob: number, seat: string): Promise<boolean> {
+/** 그 대화 실행을 가리키는 손잡이(없으면 null — 대화 · 정기 업무에는 손잡이가 없다). */
+export async function aiRunOfAgentRun(agentRun: number): Promise<AiRunRow | null> {
+  if (!Number.isSafeInteger(agentRun) || agentRun < 1) return null;
+  try { return norm((await itemsPool.query(`SELECT ${COLS} FROM org_app_ai_run WHERE agent_run=$1`, [agentRun])).rows[0]); }
+  catch (e) { if (isUndefinedColumn(e)) return null; throw e; }
+}
+/** 손잡이를 실행에 잇는다 — from 이 null 이면 처음(번호가 비어 있을 때만), 아니면 «형식에 맞게 다시» 로 갈아 끼우기(횟수를 센다). 이미 끝났거나 남이 먼저 바꿨으면 false. */
+export async function setAiRunAgentRun(id: number, agentRun: number, from: number | null): Promise<boolean> {
   const r = await itemsPool.query(
-    `UPDATE org_app_ai_run SET job_id=$3, account_member=$4, updated_at=now() WHERE id=$1 AND job_id=$2 AND status IN ('queued','running') RETURNING id`, [id, fromJob, toJob, seat]);
+    `UPDATE org_app_ai_run SET agent_run=$2, retries=retries + CASE WHEN $3::bigint IS NULL THEN 0 ELSE 1 END, updated_at=now()
+      WHERE id=$1 AND status IN ('queued','running') AND agent_run IS NOT DISTINCT FROM $3::bigint RETURNING id`, [id, agentRun, from]);
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -268,9 +270,9 @@ export async function finishAiRun(id: number, f: FinishAiRun): Promise<AiRunRow 
   return norm(r.rows[0]);
 }
 
-/** 작업 컨테이너에 붙은 열린 실행(정비가 본다). */
+/** 작업 컨테이너 · 에이전트에 붙은 열린 실행(정비가 본다). */
 export async function openJobRuns(limit = 500): Promise<AiRunRow[]> {
-  const r = await itemsPool.query(`SELECT ${COLS} FROM org_app_ai_run WHERE status IN ('queued','running') AND executor='job' ORDER BY id LIMIT $1`, [limit]);
+  const r = await itemsPool.query(`SELECT ${COLS} FROM org_app_ai_run WHERE status IN ('queued','running') AND executor IN ('job','agent') ORDER BY id LIMIT $1`, [limit]);
   return r.rows.map((x) => norm(x)!);
 }
 

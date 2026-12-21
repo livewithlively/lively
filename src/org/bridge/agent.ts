@@ -1,20 +1,22 @@
 // 다리 → 에이전트(#5827 2단계 · 대표 결정 2026-12-02) — 행(경로 · 실행) · 넘기기 · 답 보내기. 순수 판정은 agent-plan.ts.
-//  ① 넘기기: 다리 판정을 지난 글이 에이전트 경로에 맞으면(core.forwardClaimed) 앱 작업 대신 에이전트 실행(ai-runs submitRun · 부른 자리 bridge)을 낸다.
-//     보낸 사람을 구성원으로 맞추면 그 사람이 요청자이고 에이전트의 요청 관계 안이어야 한다. 맞추지 못한 사람 · 봇은 경로의 external 이 켜졌을 때만
-//     에이전트 구성원의 이름으로 받는다. 스레드의 앞 글은 다리의 봇으로 읽어 싣는다.
+//  ① 넘기기: 다리 판정을 지난 글이 에이전트 경로에 맞으면(core.forwardClaimed) 앱 작업 대신 에이전트에게 맡긴다(ai-runs/agent-handle → 대화 실행 코어).
+//     맡긴 쪽은 서버가 아는 사실로 적는다: 맞춘 구성원 · 같은 슬랙의 가입하지 않은 사람(경로의 external 이 켜졌을 때만) · 경로에 못 박은 봇이면 그 에이전트 자신 · 그 밖의 봇.
+//     받을지 · 무엇을 할 수 있는지는 코어의 정책이 정한다. 스레드의 앞 글은 다리의 봇으로 읽어 자료로 싣는다.
+//     이 다리에는 단추가 없어 에이전트가 되묻지 못한다. 단추 · 진행 표시 · 중단은 메신저 모듈(대화 방식을 켠 다리)의 것이다.
 //  ② 답 보내기: 실행마다 답할 자리(채널 · 스레드)를 적어 두고, 받는 쪽이 3초마다 끝난 실행을 훑어 임대(next_try_at)를 조건부로 잡은 쪽 하나만 그 스레드에 보내고 replied_at 을 적는다
 //     (실행의 끝은 다른 프로세스에서 날 수 있어 끝 갈고리 대신 훑는다 — 청/녹 두 슬롯이 함께 훑어도 잡기가 하나로 묶는다).
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { getMember } from "../store/members.js";
-import { grantsField, effectiveScopes } from "../../auth/permissions.js";
-import type { LivelyUser } from "../../context.js";
+import type { ActorRef, Audience, ContextLine } from "../../agent-runtime/contract.js";
+import { agentItself } from "../../agent-runtime/work.js";
+import { placeKeyOf } from "../../messenger/keys.js";
 import * as store from "./store.js";
 import { isSlackTransport, shortError } from "./plan.js";
 import { allReceivers, failed, inTenant, memberGate, resolveActor, setError, type Receiver, type WorkItem } from "./core.js";
 import {
-  normalizeAgentRoutes, matchAgentRoute, splitReply, bridgePrompt, quietBroadcasts, retryableReplyError, replyBackoffMs,
-  SENDER_PER_HOUR, ROUTE_PER_DAY, EXTERNAL_ROUTE_PER_DAY, REPLY_MAX_ATTEMPTS, REPLY_EXPIRE_HOURS, type AgentRoute, type AgentPlace,
+  normalizeAgentRoutes, matchAgentRoute, splitReply, quietBroadcasts, retryableReplyError, replyBackoffMs,
+  SENDER_PER_HOUR, ROUTE_PER_DAY, EXTERNAL_ROUTE_PER_DAY, REPLY_MAX_ATTEMPTS, REPLY_EXPIRE_HOURS, type AgentRoute, type AgentPlace, type ThreadLine,
 } from "./agent-plan.js";
 
 const T_ROUTE = "org_bridge_agent_route";
@@ -67,10 +69,6 @@ export async function routeFor(bridgeId: string, place: AgentPlace): Promise<Age
 }
 
 // ── 넘기기 ────────────────────────────────────────────────────────────────────────────────────
-/** 시험 자리 — 실행 접수 의존성을 바꿔 끼운다(작업 컨테이너 없이 접수까지 · 실행 짓기의 관계 판정은 그대로 돈다). */
-let depsOverride: ((d: import("../../ai-runs/service.js").AiRunDeps) => import("../../ai-runs/service.js").AiRunDeps) | null = null;
-export function setAgentBridgeDepsForTest(f: typeof depsOverride): void { depsOverride = f; }
-const kstNow = (ms: number): string => new Date(ms + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
 const filteredAgent = async (r: Receiver, key: string, why: string): Promise<void> => {
   r.status.filtered = (r.status.filtered ?? 0) + 1;
   r.status.last_filtered = why.slice(0, 300);
@@ -82,19 +80,12 @@ const failedAgent = async (r: Receiver, key: string, why: string): Promise<void>
   await store.markBridgeEvent(r.bridge.id, key, `failed:${why}`.slice(0, 500)).catch(() => {});
 };
 /** 거름으로 셀 거절 — 사람 · 관계 · 단계 판정(예상한 거절). 나머지 4xx(키 없음 · 줄 가득 · 리듬 없음 …)는 운영 고장이다. */
-const EXPECTED_REFUSALS: ReadonlySet<string> = new Set(["not_requester", "not_requester_external", "not_requester_app", "bad_state"]);
+const EXPECTED_REFUSALS: ReadonlySet<string> = new Set(["not_allowed", "policy_denied", "busy", "limit"]);
 
-/** 거절 까닭 → 부른 사람에게 보일 안내(직접 부른 것만). */
-function refusalNotice(code: string | undefined, status: number | undefined, agentName: string, fallback: string): string {
-  if (code === "not_requester") return `«${agentName}» 에게 일을 맡길 수 있는 사람이 아니에요 — 이 에이전트의 책임자에게 «요청할 수 있는 사람» 에 넣어 달라고 해 주세요.`;
-  if (code === "not_requester_external") return `«${agentName}» 는 라이블리 구성원이 아닌 분의 요청을 받지 않아요.`;
-  if (code === "account_unavailable") return `워크스페이스 AI 키가 없어 «${agentName}» 가 일하지 못해요 — 관리자에게 알려 주세요.`;
-  if (code === "bad_state") return `«${agentName}» 는 지금 멈춰 있어요.`;
-  if (status === 429) return `지금 «${agentName}» 가 일을 받지 못해요 — ${fallback}`;
-  return `«${agentName}» 에게 넘기지 못했어요 — ${fallback}`;
-}
+/** 거절 까닭 → 부른 사람에게 보일 안내(직접 부른 것만). 코어의 까닭은 이미 사람에게 보여도 되는 글이다. */
+const refusalNotice = (agentName: string, why: string): string => `지금 «${agentName}» 에게 일을 맡기지 못했어요 — ${why}`;
 
-/** 상한 · 겹침 — 걸리면 까닭과 부른 사람에게 보일 안내. 같은 스레드 · 같은 에이전트의 앞 질문이 아직이면 기다리게 한다(답의 차례 · 맥락 — R1 F8). */
+/** 이 다리의 상한 · 같은 스레드의 겹침 — 걸리면 까닭과 부른 사람에게 보일 안내. 같은 스레드 · 같은 에이전트의 앞 질문이 아직이면 기다리게 한다(답의 차례 · 맥락 — R1 F8). */
 async function limitOf(r: Receiver, agentKey: string, agentName: string, place: AgentPlace, route: AgentRoute, external: boolean): Promise<{ why: string; notice: string | null } | null> {
   const one = async (sql: string, params: unknown[]): Promise<Record<string, unknown> | undefined> => (await itemsPool.query(sql, params)).rows[0] as Record<string, unknown> | undefined;
   const busy = await one(
@@ -102,10 +93,6 @@ async function limitOf(r: Receiver, agentKey: string, agentName: string, place: 
       WHERE b.bridge_id = $1 AND b.channel = $2 AND b.thread_ts = $3 AND b.agent_key = $4 AND b.replied_at IS NULL AND x.status IN ('queued','running') LIMIT 1`,
     [r.bridge.id, place.channel, place.thread_ts, agentKey]);
   if (busy) return { why: `같은 스레드의 앞 질문(실행 #${busy.run_id})에 아직 답하는 중입니다`, notice: `«${agentName}» 가 이 스레드의 앞 질문에 답하는 중이에요 — 답이 올라온 뒤 이어서 불러 주세요.` };
-  if (route.routine) {
-    const open = await one(`SELECT id FROM org_app_ai_run WHERE job_name = $1 AND record_agent = $2 AND status IN ('queued','running') ORDER BY id DESC LIMIT 1`, [route.routine, agentKey]);
-    if (open) return { why: `리듬 '${route.routine}' 의 앞 실행(#${open.id})이 아직 끝나지 않았습니다`, notice: null };
-  }
   if (place.sender) {
     const n = Number((await one(`SELECT count(*)::int AS n FROM ${T_RUN} WHERE bridge_id = $1 AND sender = $2 AND created_at > now() - interval '1 hour'`, [r.bridge.id, place.sender]))?.n ?? 0);
     if (n >= SENDER_PER_HOUR) return { why: `보낸 사람 ${place.sender} 의 실행이 한 시간 상한(${SENDER_PER_HOUR})에 닿았습니다`, notice: `한 시간에 ${SENDER_PER_HOUR}번까지 부를 수 있어요 — 잠시 뒤 다시 불러 주세요.` };
@@ -117,10 +104,14 @@ async function limitOf(r: Receiver, agentKey: string, agentName: string, place: 
   return null;
 }
 
+const SLACK_USER = /^[UW][A-Z0-9]{4,20}$/;
+const THREAD_STANDING: Readonly<Record<ThreadLine["kind"], ContextLine["standing"]>> = { member: "member", self: "self", agent: "agent", outside: "unknown", bot: "bot" };
+/** 그 경로를 만든 사람 — 봇을 정하지 않은 신호는 그 사람이 만든 업무로 본다(그 사람이 떠났거나 더는 맡길 수 없으면 코어가 받지 않는다). */
+const routeMaker = async (bridgeId: string, seq: number): Promise<string | null> =>
+  ((await itemsPool.query(`SELECT created_by FROM ${T_ROUTE} WHERE bridge_id = $1 AND seq = $2`, [bridgeId, seq])).rows[0]?.created_by as string | null | undefined) ?? null;
+
 /**
  * 맞는 경로가 있는 글을 에이전트 실행으로 넘긴다 — 열쇠는 이미 쥐었다(core.work). 거른 · 실패한 까닭은 열쇠 행과 상태에 남기고, 직접 부른 사람에게만 안내한다.
- *  누가: 봇 글 경로(from_bot)의 봇 글 = 신호(요청자 = 에이전트 구성원) · 맞춘 구성원(관문을 지남) = 그 사람 · 그 밖(못 맞춘 사람 · 바깥 사람) = 경로가 external 일 때만
- *  에이전트 구성원의 이름으로(책임자가 요청 관계에 «바깥 사람» 을 넣었는지는 planAgentRun 이 본다). 다리의 run_as 는 쓰지 않는다 — 에이전트는 남의 이름으로 돌지 않는다.
  */
 export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPlace, route: AgentRoute): Promise<void> {
   const v = item.verdict;
@@ -144,7 +135,7 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
   if (agent.stage === "paused" || agent.stage === "retired") {
     await filteredAgent(r, key, `에이전트 '${agent.key}' 는 ${agent.stage === "paused" ? "멈춤" : "물러남"} 상태입니다`);
     await signalNote(`«${agent.name}» 는 지금 ${agent.stage === "paused" ? "멈춰" : "물러나"} 있어요`);
-    if (v.explicit) await r.hooks.notice?.(r, item as never, refusalNotice("bad_state", undefined, agent.name, ""));
+    if (v.explicit) await r.hooks.notice?.(r, item as never, refusalNotice(agent.name, agent.stage === "paused" ? "지금 멈춰 있어요." : "물러난 에이전트예요."));
     return;
   }
   const signal = route.match.from_bot === true && place.from_bot;
@@ -173,34 +164,38 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
     const lim = await limitOf(r, agent.key, agent.name, place, route, external);
     if (lim) { await filteredAgent(r, key, lim.why); if (lim.notice && v.explicit) await r.hooks.notice?.(r, item as never, lim.notice); await signalNote(lim.why); return; }
   } catch (e) { if (!missing(e)) { await failNote(`상한을 세지 못했습니다: ${shortError(e)}`); return; } }
-  const { agentRunMember, agentMemberUser } = await import("../../v6/record/agent-member.js");
+  const { agentRunMember } = await import("../../v6/record/agent-member.js");
   const agentMember = await agentRunMember(agent.key).catch(() => null);
   if (!agentMember) { await failNote(`에이전트 '${agent.key}' 의 신원이 아직 없습니다(배포 중)`); return; }
-  let user: LivelyUser | null;
-  if (requester) {
-    const m = await getMember(requester);
-    user = m ? { userId: m.id, email: m.email ?? "", scopes: effectiveScopes(m), ...grantsField(m), projects: ["*"] } : null;
-  } else user = await agentMemberUser(agentMember);
-  if (!user) { await failNote("요청자를 찾지 못했습니다"); return; }
   const priv = r.hooks.placePrivate ? await r.hooks.placePrivate(r, place).catch(() => true) : true;
   const thread = place.in_thread && r.hooks.threadContext ? await r.hooks.threadContext(r, item as never, place, agent.key).catch(() => []) : [];
-  const prompt = bridgePrompt({ agentName: agent.name, who, whoId: place.sender, kind, on: place.on, text: place.text, files: place.files, thread, nowText: kstNow(r.deps.now()), routine: route.routine });
+  const known = kind === "outside" && place.sender ? (await r.hooks.senderOutside?.(r, place.sender).catch(() => null)) ?? null : null, sender = place.sender ?? "?";
+  //  경로에 못 박은 봇의 글만 «그 에이전트 자신의 일» 이다(관리자가 정한 신호). 봇을 정하지 않은 경로의 봇 글은 누가 썼는지 모르는 것이라 그 봇의 이름으로 넘긴다 — 셸은 켜지지 않는다.
+  const pinned = signal && !!route.match.bots?.length;
+  const actor: ActorRef = pinned ? agentItself(agent.key)
+    : { system: "slack", externalId: sender, kind: kind === "bot" ? "automation" : "person", memberId: requester, standing: requester ? "member" : known ? (known.outside ? "external" : "colleague") : "unknown", assurance: requester ? "matched" : "none", displayName: requester ? who : known?.name ?? sender };
+  const dm = place.on === "dm", scope: Audience["scope"] = dm ? "person" : priv ? "group" : "channel";
+  const audience: Audience = { scope, placeKey: placeKeyOf("slack", scope, place.channel), memberId: dm ? requester : null, hasExternal: place.external ?? true };
+  const tags = [...(kind !== "bot" && place.sender ? [{ who: actor.displayName ?? sender, id: place.sender }] : []), ...thread.flatMap((l) => (l.id ? [{ who: l.who, id: l.id }] : []))].filter((x, n, all) => SLACK_USER.test(x.id) && all.findIndex((y) => y.id === x.id) === n).slice(0, 12);
+  const how = `네 답은 이 슬랙 스레드에 그대로 올라간다. 슬랙 mrkdwn 으로 쓴다.${tags.length ? ` 사람을 부를 때 쓸 태그: ${tags.map((x) => `${x.who.replace(/[<>\n]/g, "").slice(0, 40)} <@${x.id}>`).join(" · ")}.` : ""}`;
   let runId: number;
   try {
-    const [{ submitRun }, { liveAiRunDeps }, { AGENT_RECORD_APP_ID }] = await Promise.all([
-      import("../../ai-runs/service.js"), import("../../ai-runs/live.js"), import("../../v6/record/enabled.js")]);
-    const out = await submitRun({ app_id: AGENT_RECORD_APP_ID, agent_key: agent.key, ...(route.routine ? { routine: route.routine } : {}), prompt,
-      label: `${agent.name} · 슬랙 ${place.on === "dm" ? "DM" : place.on === "mention" ? "멘션" : "글"}${signal ? " · 신호" : external ? " · 바깥 사람" : ` · ${who}`}`.slice(0, 120) },
-    user, { source: r.hooks.jobSource, agentTrigger: "bridge", bridge: { external, private: priv, signal } }, depsOverride ? depsOverride(await liveAiRunDeps()) : await liveAiRunDeps());
-    runId = Number(out.id);
+    const [{ askAgent }, { liveAiRunDeps }, { AGENT_RECORD_APP_ID }] = await Promise.all([import("../../ai-runs/agent-handle.js"), import("../../ai-runs/live.js"), import("../../v6/record/enabled.js")]);
+    runId = (await askAgent({
+      appId: AGENT_RECORD_APP_ID, requester: requester ?? agentMember, requesterKind: "member", source: r.hooks.jobSource, agentKey: agent.key, routine: route.routine,
+      label: `${agent.name} · 슬랙 ${dm ? "DM" : place.on === "mention" ? "멘션" : "글"}${signal ? " · 신호" : external ? " · 바깥 사람" : ` · ${who}`}`.slice(0, 120),
+      who: { actor, trigger: signal ? "event" : "manual", createdBy: signal && !pinned ? await routeMaker(r.bridge.id, route.seq) : null, appId: null },
+      text: place.text.slice(0, 20_000), context: thread.map((l): ContextLine => ({ who: l.who, standing: THREAD_STANDING[l.kind], text: l.text })), attachments: (place.files ?? []).map((name, n) => ({ id: `file-${n + 1}`, name })),
+      handed: { audience, how },
+    }, await liveAiRunDeps())).id;
   } catch (e) {
     const status = (e as { status?: number })?.status;
     const code = (e as { body?: { code?: string } })?.body?.code;
     const why = shortError(e);
-    if (code && EXPECTED_REFUSALS.has(code)) await filteredAgent(r, key, `에이전트 실행을 받지 않았습니다(${status} ${code}): ${why}`);
-    else await failedAgent(r, key, `에이전트 실행을 시작하지 못했습니다(${status ?? "?"}${code ? ` ${code}` : ""}): ${why}`);
-    logger.warn({ bridge: r.bridge.id, agent: agent.key, status, code, err: why }, "[bridge] 에이전트 실행을 시작하지 못했다");
-    if (v.explicit) await r.hooks.notice?.(r, item as never, refusalNotice(code, status, agent.name, why));
+    if (code && EXPECTED_REFUSALS.has(code)) await filteredAgent(r, key, `에이전트가 받지 않았습니다(${status} ${code}): ${why}`);
+    else await failedAgent(r, key, `에이전트에게 맡기지 못했습니다(${status ?? "?"}${code ? ` ${code}` : ""}): ${why}`);
+    logger.warn({ bridge: r.bridge.id, agent: agent.key, status, code, err: why }, "[bridge] 에이전트에게 맡기지 못했다");
+    if (v.explicit) await r.hooks.notice?.(r, item as never, refusalNotice(agent.name, why));
     await signalNote(why);
     return;
   }
