@@ -5,7 +5,7 @@
 //  스크럼은 사람 × 날, 회고는 사람 × 주기(plan_cycle). 줄은 기록의 줄(번호 · 끝냄 · 처음 계획한 날 · 계획 항목)이다.
 //
 //  화면(주소가 정본 — 들머리는 agile.ts)
-//   · 페이지 넷: 백로그 · 계획 · 스크럼 · 회고(크게, 맨 위). 백로그 · 계획은 agile.ts 가 이 틀 안의 #aj-backlogView · #aj-planView 에 그린다.
+//   · 페이지 넷: 계획 · 스크럼 · 회고 · 백로그(크게, 맨 위). 계획 · 백로그는 agile.ts 가 이 틀 안의 #aj-planView · #aj-backlogView 에 그린다.
 //   · 스크럼: 팀 보기(요일별 · 일 이어 보기) / 내 스크럼 쓰기(직전 영업일 → 오늘 두 칸, 슬랙 형식 복사, 내 한 주, 지난주와 견주기).
 //   · 회고: 팀 회고(Keep · Problem · Try 세 칸) / 내 회고 쓰기(지난 회고의 Try · 이 주기에 끝낸 일). 주기를 옮겨 본다.
 //  같은 일 알아보기 · 붙여 넣은 글 읽기 · 슬랙 글 만들기는 lib/agile-model.ts(규칙 — AI 를 쓰지 않는다).
@@ -761,11 +761,11 @@ function carryToToday(list?: any, fromDay?: any) {
   renderSoon();
   toast(topsN(add2) + '개를 ' + word + ' 할 일로 이어서 썼습니다.');
 }
-/** 스크럼 · 회고의 한 줄을 백로그에 올린다(#6639) — 그 줄의 글로 주기 없는 계획 항목을 적는다. 맡은 쪽은 누른 사람, 어디서 올렸는지는 자세한 내용에 남긴다. 원래 줄은 그대로 둔다. */
+/** 스크럼 · 회고의 한 줄을 백로그에 올린다(#6639) — 그 줄의 글로 주기 없는 계획 항목을 적는다. 맡은 쪽은 비워 두고(쌓은 사람 = 누른 사람 · 서버가 적는다), 어디서 올렸는지는 자세한 내용에 남긴다. 원래 줄은 그대로 둔다. */
 function raiseToBacklog(text: string, from: string): void {
   var statement = String(text || '').replace(/\s+/g, ' ').trim();
   if (!statement) return;
-  post('/api/ui/record/plan/items', { statement: statement, owner: { member: S.me.id }, detail_md: from }).then(function () {
+  post('/api/ui/record/plan/items', { statement: statement, owner: { none: true }, detail_md: from }).then(function () {
     toast('백로그에 올렸어요', '백로그에서 보기', function () { navTab('backlog'); });
   }, function (e: any) { toast('백로그에 올리지 못했어요. ' + ((e && e.message) || '')); });
 }
@@ -2032,8 +2032,8 @@ function doneCard(m: string): any {
   return card;
 }
 
-// ───────── 페이지 — 백로그 · 계획 · 스크럼 · 회고(크게, 맨 위). 쌓기 → 계획 → 매일 → 돌아보기(#6639)
-var TABS: Array<{ key: string; id: string; label: string }> = [{ key: 'backlog', id: 'Backlog', label: '백로그' }, { key: 'plan', id: 'Plan', label: '계획' }, { key: 'scrum', id: 'Scrum', label: '스크럼' }, { key: 'retro', id: 'Retro', label: '회고' }];
+// ───────── 페이지 — 계획 · 스크럼 · 회고 · 백로그(크게, 맨 위). 백로그는 맨 뒤다(#6639 · 원준 2026-12-21 «회고보다도 오른쪽»)
+var TABS: Array<{ key: string; id: string; label: string }> = [{ key: 'plan', id: 'Plan', label: '계획' }, { key: 'scrum', id: 'Scrum', label: '스크럼' }, { key: 'retro', id: 'Retro', label: '회고' }, { key: 'backlog', id: 'Backlog', label: '백로그' }];
 function navTab(t: string): void { location.hash = '#/agile' + (t === 'plan' ? '' : '/' + t); }
 function buildPage(): any {
   var page = h('div', { class: 'page ds3' });
