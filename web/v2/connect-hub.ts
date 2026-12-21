@@ -402,17 +402,18 @@ export const HUB_COPY = {
   seatLater: (l: string): string => `${l} 자료 정리는 나중에 허용해도 돼요`,
   flowName: ' 로그인', flowList: '이번에 할 일', flowDone: '다 됐어요', flowDoneS: (l: string): string => `${l} 로그인이 준비돼 있어요. 더 할 일이 없어요.`, flowBack: '원래 화면으로',
   //  (#6584) 팀 랜딩 온보딩 — AI 로그인이 하나도 없어 «슬랙 AI 팀원» 칸을 세울 수 없을 때 · 그 칸이 끝났을 때.
-  teamNoAi: 'Claude 나 ChatGPT 구독으로 로그인해야 슬랙 AI 팀원을 만들 수 있어요. 로그인한 뒤 가져오기에서 슬랙을 다시 고르면 이어서 해요.',
-  teamAgentDone: '슬랙 AI 팀원이 준비됐어요',
-  teamAgentNow: '슬랙 AI 팀원 만드는 중', teamAgentNowS: 'AI가 슬랙에서 답할 팀원을 만들고 있어요. 로그인과 [허용]처럼 직접 할 일이 생기면 알려 드릴게요.',
+  teamNoAi: 'Claude 나 ChatGPT 구독으로 로그인해야 리브가 슬랙에 들어올 수 있어요. 로그인한 뒤 가져오기에서 슬랙을 다시 고르면 이어서 해요.',
+  teamAgentDone: '슬랙에 리브가 들어왔어요',
+  teamAgentNow: '리브가 슬랙에 들어오는 중', teamAgentNowS: '리브가 슬랙에 들어올 준비를 하고 있어요. 로그인과 [허용]처럼 직접 할 일이 생기면 알려 드릴게요.',
   teamAgentMe: '슬랙에서 직접 확인해 주세요',
+  //  (원준 2026-12-21 «AI 팀원이 아니라 그냥 사람 팀원인 것처럼 · 슬랙에 리브가 들어왔어요») 화면 말은 사람 팀원 «리브» 로 쓴다. 칸 이름(TEAM_AGENT_ITEM_LABEL)은 도우미와의 약속이라 그대로다.
   //  (#6584 5판 · 원준 2026-12-21 «할 일이 너무 많아 보인다 · AI가 해 주는 티 · 퍼널 길지 않은 것처럼») 팀 랜딩 창 — 내가 할 일 둘 + 나머지는 AI.
-  teamSheet: 'AI 팀원 만들기', teamMine: '내가 할 일', teamBar: ['AI 계정', '슬랙', 'AI 팀원'],
+  teamSheet: '슬랙에 리브 초대하기', teamMine: '내가 할 일', teamBar: ['AI 계정', '슬랙', '리브'],
   teamRowAi: 'AI 계정 연결', teamRowSlack: '슬랙 로그인', teamRowSlackS: '워크스페이스 고르기', teamRowPre: '이미 연결돼 있어요',
-  teamAiIdle: '나머지는 AI가 해요', teamAiNow: 'AI가 슬랙 AI 팀원을 만드는 중', teamAiDone: '슬랙 AI 팀원이 준비됐어요', teamAiSkip: '슬랙 AI 팀원은 건너뛰었어요',
-  teamChips: ['슬랙 앱 만들기', '슬랙에 설치', '첫 인사'],
-  teamFinS: '고른 슬랙 채널에 AI 팀원이 첫 인사를 올렸어요.',
-  teamLoginS: '로그인하면 이 AI가 슬랙 연결과 AI 팀원 만들기를 이어서 해요.',
+  teamAiIdle: '나머지는 리브가 해요', teamAiNow: '리브가 슬랙에 들어오는 중', teamAiDone: '슬랙에 리브가 들어왔어요', teamAiSkip: '리브 초대는 건너뛰었어요',
+  teamChips: ['슬랙 앱 만들기', '슬랙에 들어가기', '첫 인사'],
+  teamFinS: '고른 슬랙 채널에 리브가 첫 인사를 올렸어요.',
+  teamLoginS: '로그인하면 리브가 슬랙 연결부터 첫 인사까지 이어서 해요.',
   loginNext: '로그인하면 바로 이어서 연결해요.', loginDone: (l: string): string => `${l}에 로그인했어요`,
   loginLater: '로그인하면 이어서 할 수 있어요', loginSkipped: (l: string): string => `${l}에 로그인하면 이어서 할 수 있어요`,
   //  가져오는 중(덮는 창)
@@ -2465,7 +2466,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const me = handoff || asking || waiting || dir || rest || codeNow || askNow || (check ? check.failed : lg);
     const fin = (b.finished && !talk) || flowDone;
     const flowAi = flowDone ? groups?.ai.find((x) => x.icon === RUN.flow!.ai) ?? null : null;
-    //  (#6584 5판) 팀 랜딩 차례 — 3판 디자인 토큰(.ds3) 위에 «AI 팀원 만들기» 로 그린다. 그 밖의 가져오기는 종전 그대로다.
+    //  (#6584 5판) 팀 랜딩 차례 — 3판 디자인 토큰(.ds3) 위에 «슬랙에 리브 초대하기» 로 그린다. 그 밖의 가져오기는 종전 그대로다.
     const team = teamRun() && !flowDone;
     sheetEl.dataset.team = team ? 'true' : 'false';
     sheetEl.classList.toggle('ds3', team);
