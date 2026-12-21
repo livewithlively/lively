@@ -439,7 +439,7 @@ await t("mcp_only S17 claudeJobArgv — «MCP 만» 은 `--tools` 바로 뒤 빈
 await t("스킬 K1(#6667) claudeJobArgv — 스킬이 깔린 작업은 내장 도구 가운데 스킬 도구 하나만 켜고 본문의 셸 끼워넣기를 끈다 · 단발에는 켜지 않는다 · 안 깔렸으면 종전 그대로", () => {
   const a = claudeJobArgv({ mcp: true, mcpOnly: true, skills: true });
   assert.equal(a[a.indexOf("--tools") + 1], "Skill"); assert.equal(count(a, "--tools"), 1);
-  assert.deepEqual(JSON.parse(a[a.indexOf("--settings") + 1]!), { disableAllHooks: true, disableSkillShellExecution: true });
+  assert.deepEqual(JSON.parse(a[a.indexOf("--settings") + 1]!), { disableAllHooks: true, disableSkillShellExecution: true, disableBundledSkills: true });
   assert.deepEqual(without(a, "--tools", "--settings"), without(claudeJobArgv({ mcp: true, mcpOnly: true }), "--tools", "--settings"));
   const bare = claudeJobArgv({ mcp: false, bare: true, skills: true }); assert.equal(bare[bare.indexOf("--tools") + 1], "", "단발은 글만");
   assert.deepEqual(claudeJobArgv({ mcp: true, mcpOnly: true, skills: false }), claudeJobArgv({ mcp: true, mcpOnly: true }));
