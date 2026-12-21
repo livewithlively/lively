@@ -6,6 +6,7 @@
 //   E1 부른 글 → 실행 하나 → 진행 → 답 · 처리 중 표시가 풀린다   E2 도는 중의 답글은 그 실행에 말로 들어간다   E3 되묻기 → 단추 → 이어서 답   E3b 단추 대신 말로 답해도 이어진다
 //   E4 승인 — 승인할 사람만 · 판정이 실행 정책까지 간다   E5 중단 — 실행기가 멎은 뒤에만 «중단했어요»   E6 끝난 뒤의 답글은 새 실행
 //   E7 같은 스레드에서 말하는 사람이 바뀌고 글에 계정을 적어도 에이전트에 지정된 계정 그대로   E8 쓸 수 있는 계정이 없으면 시작하지 않고 고정 문장   E9 DM 과 채널의 말이 섞이지 않는다
+//   E10 쓰는 동안 이어서 보인다(굵은 글씨의 별표 가운데서 끊겨도) · 도중에 보탠 말의 답은 새 글로 · 끝에 고쳐 쓰지 않는다   E11 승인을 기다리는 동안의 글은 보이지 않고 끝 답에도 섞이지 않는다
 import { flowTest, J, sleep, until } from "./test-world.mjs";
 
 await flowTest("me", async ({ chk, slack, owner, U1, W1, connectRuntime, withTenant, T1, mention, reply, dm, press, quiet, port }) => {
@@ -62,6 +63,21 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, connectRuntime, withTen
   { const n = exec.started.length; await dm("U0000001", "비밀 메모: 연봉 협상"); const a = await started(n + 1); await end(a, { status: "done", text: "메모했습니다." }); await until(() => slack.texts("D0000001").includes("메모했습니다."));
     await mention("U0000001", "방금 이야기한 것 정리해 줘"); const b = await started(n + 2); chk("E9 DM 의 말이 채널의 실행에 실리지 않는다", !b.prompt.includes("연봉") && a.mode === "personal" && b.mode === "shared", b.prompt.slice(0, 300)); await end(b, { status: "done", text: "정리할 것이 없습니다." });
     await until(() => slack.texts("C1").includes("정리할 것이 없습니다.")); }
+  { const root = slack.newTs(), n = exec.started.length; await mention("U0000001", "네 문장으로 정리해 줘", { ts: root }); const s = await started(n + 1), tick = (o) => inT(() => rt.segmentTick(s.ref, o));
+    const one = "정리했습니다. 담당은 **유하나(기획)**이고, 마감은 이번 주 금요일입니다. 남은 일은 표 두 개입니다.", two = "바꿨어요. 담당은 **유하나(기획)**이고 마감은 금요일입니다.", glue = (x) => x.replace("(기획)**", "(기획)\u2060**");
+    const cut = one.indexOf("(기획)*") + 5, edits = () => slack.calls.filter((c) => c.method === "chat.update" && c.body.channel === "C1").length, before = edits();
+    for (const len of [18, cut, cut + 12, one.length]) { await tick({ draft: [one.slice(0, len)] }); await quiet(); await sleep(30); }
+    await until(() => slack.texts("C1", root).some((x) => x === glue(one)), 6000); chk("E10 쓰는 동안 이어서 보인다 — 별표 가운데서 끊겨도 멈추지 않는다", J(slack.texts("C1", root)) === J([glue(one)]) && slack.visible("C1", root)[0].streaming, slack.texts("C1", root));
+    await reply("U0000001", "한 문장으로 줄여 줘", root); let t = { inputs: [] }; await until(async () => { if (!t.inputs.length) t = await tick({}); return t.inputs.length > 0; }, 4000); await tick({ read: t.inputs.map((x) => x.id) });
+    for (const len of [16, 24, two.length]) { await tick({ draft: [one, two.slice(0, len)] }); await quiet(); await sleep(30); }
+    await until(() => slack.texts("C1", root).length === 2 && slack.texts("C1", root)[1] === glue(two), 6000); chk("E10 도중에 보탠 말의 답은 새 글로 — 앞 글은 닫힌다", !slack.visible("C1", root)[0].streaming && slack.visible("C1", root)[1].streaming, slack.visible("C1", root).map((m) => [m.text, m.streaming]));
+    await end(s, { status: "done", text: `${one}\n\n${two}`, answers: [one, two] }); await until(() => slack.sessions.get(`C1|${root}`) === "active", 6000); await quiet();
+    chk("E10 끝나면 답마다 글 하나 · 고쳐 쓰지 않았다", J(slack.texts("C1", root)) === J([glue(one), glue(two)]) && edits() === before && !slack.visible("C1", root).some((m) => m.streaming), [slack.texts("C1", root), edits() - before]); }
+  { const root = slack.newTs(), n = exec.started.length; await mention("U0000001", "허락이 필요한 일", { ts: root }); const s = await started(n + 1);
+    await inT(() => rt.askApproval(s.runId, { approvalId: "ap-9", title: "목록 읽기", reason: "세려고", resource: "*", audienceText: "이 스레드", choices: ["once", "deny"], approvers: [U1], expiresAt: new Date(Date.now() + 3600_000).toISOString(), delivery: "thread" }));
+    await inT(() => rt.segmentTick(s.ref, { draft: ["승인을 기다리고 있습니다. 요청은 내일까지 유효합니다."] })); await quiet(); const q = await button(root); chk("E11 승인을 기다리는 동안의 글은 보이지 않는다", !slack.texts("C1", root).some((x) => x.includes("내일까지")), slack.texts("C1", root));
+    await end(s, { status: "done", text: "승인을 기다리고 있습니다. 요청은 내일까지 유효합니다." }); await press("U0000001", q, slack.buttons(q)[1]); const s2 = await started(n + 2); await end(s2, { status: "done", text: "거절돼서 목록을 읽지 못했습니다." }); await shown(root, "거절돼서"); await until(() => slack.sessions.get(`C1|${root}`) === "active", 6000); await quiet();
+    chk("E11 끝 답에 지난 «기다린다» 는 말이 섞이지 않는다", slack.texts("C1", root).filter((x) => !x.includes("목록 읽기")).join() === "거절돼서 목록을 읽지 못했습니다.", slack.texts("C1", root)); }
   const stuck = await owner(`SELECT run_id FROM org_messenger_run WHERE settled_at IS NULL AND tenant_id = $1`, [W1]); await until(async () => (await owner(`SELECT 1 FROM org_messenger_run WHERE settled_at IS NULL AND tenant_id = $1`, [W1])).length === 0, 5000);
   chk("끝난 실행이 «보이는 중» 으로 남지 않는다", (await owner(`SELECT 1 FROM org_messenger_run WHERE settled_at IS NULL AND tenant_id = $1`, [W1])).length === 0, stuck);
 });
