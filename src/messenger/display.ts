@@ -178,18 +178,20 @@ async function drawPrompt(inst: Installation, r: store.RunRow, p: store.PromptRo
   const controls: Controls | undefined = !p.answerers.length ? undefined : p.kind === "approval"
     ? { kind: "approval", token: p.token, options: p.options.map((o) => ({ label: o.label, tone: o.id === "deny" ? (p.body?.confirm ? "back" : "no") : p.body?.confirm ? "risky" : "yes" })) }
     : { kind: "choice", token: p.token, options: p.options.map((o) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) })), multiple: p.multiple, allowText: p.allowText };
+  //  승인할 분은 이 대화를 보고 있지 않을 수 있다 — 스레드에서는 이름을 불러 알린다(1:1 은 본인뿐이라 부를 것이 없다). 다른 분께 따로 물을 때는 누가 부탁했는지 적는다.
+  const mine = r.requester !== null && p.answerers.includes(r.requester);
+  const call = p.kind !== "approval" || !p.answerers.length ? null : !p.private ? (r.scope === "person" ? null : { label: "승인할 분", people: p.answerers }) : mine || !r.requester ? null : { label: "부탁한 분", people: [r.requester] };
   const m: OutMessage = {
     text: p.body?.text ?? "", ...(p.body?.fields?.length ? { fields: p.body.fields } : {}), ...(controls ? { controls } : {}), rich: true,
-    //  승인할 사람은 이 대화를 보고 있지 않을 수 있다 — 이름을 불러 알린다.
-    ...(p.kind === "approval" && !p.private && p.answerers.length ? { call: { label: "승인할 분", people: p.answerers } } : {}),
+    ...(call ? { call } : {}),
   };
   const posts = [...p.posts];
   //  앞서 올리다 끊겼으면 먼저 찾아본다 — 같은 물음이 둘 뜨지 않게.
   if (!p.tried) await store.promptTrying(p.id);
   const past = (what: string): { mark: string; head: string; since: number } => ({ mark: markOf(r, what, 0), head: "", since: p.createdAt });
   if (p.private && p.answerers.length) {
-    //  본인에게만 묻는다 — 대화에는 «따로 물었다» 까지만 보인다(진행 글 · view.askedPrivately). 1:1 에서는 어느 대화의 일인지 보이지 않으므로 부탁한 글로 가는 줄을 단다.
-    const from = r.scope !== "person" && r.sourceTs && posts.length < p.answerers.length ? await a.linkTo(at, r.sourceTs) : null;
+    //  따로 묻는다 — 대화에는 «따로 물었다» 까지만 보인다(진행 글 · view.askedPrivately). 1:1 에서는 어느 대화의 일인지 보이지 않으므로 부탁한 글로 가는 줄을 단다(그 글을 열 수 있는 사람에게만).
+    const from = (r.scope === "channel" || (mine && r.scope !== "person")) && r.sourceTs && posts.length < p.answerers.length ? await a.linkTo(at, r.sourceTs) : null;
     if (from) m.fields = [...(m.fields ?? []), { name: WHERE_ASKED, value: `[열기](${from})` }];
     for (const who of p.answerers.slice(posts.length)) {
       const q = past(`ask:${p.id}:${who}`);
