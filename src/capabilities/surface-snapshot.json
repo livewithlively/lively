@@ -6809,6 +6809,16 @@
   "input_hash": "71e7ede6ba6d5af4"
  },
  {
+  "name": "conversation_ask",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/agent-runs/ask"
+  ],
+  "input_hash": "afec623137d6eaee"
+ },
+ {
   "name": "session_agent_attach",
   "scope": "memory",
   "mcp": true,

@@ -208,6 +208,12 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //  ⚠ 테넌트 스코프 — 작업 행도 보존 기간 설정도 그 워크스페이스 것이다(RLS). #5082 — 하우스키핑에도 건다(위 감시와 짝).
   { key: "job-record-prune", intervalMs: SIX_HOURS_MS, housekeeping: true,
     run: () => import("../agent-jobs/live.js").then(async (m) => (await import("../agent-jobs/service.js")).pruneAgentJobRecords(await m.liveAgentJobDeps())) },
+  // 대화 실행 정비(#6667) — 게이트웨이가 죽어 놓친 일을 잇는다: 줄 선 실행 띄우기 · 끝난 작업 맞추기 · 답을 기다리는 기한 · 못 보낸 사건 다시 보내기.
+  //  작업 감시(agent-job-sweep) 뒤에 둔다 — 그 감시가 끝낸 작업을 같은 판에서 맞춘다. 파괴적 동작 없음(DB 행 · 작업 멈추기 요청만). ⚠ 테넌트 스코프(RLS).
+  { key: "agent-run-sweep", intervalMs: STOP_RULE_SWEEP_MS, housekeeping: true,
+    run: () => import("../agent-runtime/live.js").then(async (m) => (await m.agentRuntime()).sweep()) },
+  { key: "agent-run-prune", intervalMs: SIX_HOURS_MS, housekeeping: true,
+    run: () => import("../agent-runtime/store.js").then((m) => m.pruneRuntime()) },
   // 앱 AI 실행 정비(#4488 앱 v2-9) — 작업 컨테이너에 붙은 열린 실행을 작업 상태에 맞추고(결과 형식 판정 · 재시도), 게이트웨이가 죽어 끝맺지 못한 단발(프록시)
   //  실행을 끝낸다. 파괴적 동작 없음(DB 행만). ⚠ 테넌트 스코프 — 실행 행은 RLS 로 그 워크스페이스 것만 보인다.
   //  #5082 — 하우스키핑에도 건다: 셀프호스트도 단발(프록시) 실행이 돌고(끝맺지 못한 행을 닫는 길이 이것뿐) 박스 위 작업에 붙은 실행을 맞춘다.

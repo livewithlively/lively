@@ -13,6 +13,7 @@ import type { AiAccountSettings, ResumeLink } from "./plan.js";
 import { STEPS_MAX } from "../agent-jobs/plan.js";
 import type { Viewer } from "../apps/visibility.js";
 import { EFFORT_LEVELS, type Effort } from "../agent-jobs/runner.js";
+import type { Requester } from "../agent-runtime/contract.js";
 import { CONFIG_DIR_PLACEHOLDER, PROXY_BASE_IN_CONTAINER, agentJobOfRun, bootEnvForJob, callerUnattended, cancelRunFor, composeSystem, getRunFor, listRunsFor, publicRun, submitRun, syncRun, targetsFor, type AiRunDeps, type AgentRunPrep, type SubmitJobInput } from "./service.js";
 
 let pass = 0;
@@ -2313,6 +2314,54 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     const r = await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, y.d);
     assert.deepEqual(r.account, { kind: "api_key" }, "구독이 기본이어도 에이전트는 API 키");
     ok("R6 에이전트는 워크스페이스 API 키로만");
+  }
+  // R6b #6667 에이전트에 지정한 실행 계정 — 그 계정으로 · 여전히 사람 홈 없이 · 쓸 수 없으면 까닭을 말하고 멈춘다(API 키가 있어도 넘어가지 않는다)
+  {
+    const READY = { available: true, code: "ready" as const, message: "", fix: null, until: null };
+    const mine = { kind: "member" as const, provider: "anthropic" as const, memberId: "carol" };
+    const x = agentWorld();
+    const q: Array<{ agentKey: string; requester: Requester }> = [];
+    x.d.agentAccount = async (i) => { q.push(i); return { account: mine, availability: READY }; };
+    const r = await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "지금" }, member("bob"), { source: "web", agentTrigger: "now", wokenBy: "carol" }, x.d);
+    assert.deepEqual(r.account, { kind: "subscription", member: "carol" });
+    const j = x.w.submitted[0]!;
+    assert.deepEqual([j.accountKind, j.accountMember, j.homeless, j.mcpOnly, j.sharedSeat, j.appServerOwn], ["subscription", "carol", true, true, false, false], "개인 계정이어도 그 사람의 홈 없이 · 라이블리 도구만");
+    assert.equal(j.requester, "bob", "보낸 사람은 그대로 — 계정 주인으로 바꾸지 않는다");
+    assert.deepEqual([q[0]!.agentKey, q[0]!.requester.trigger, q[0]!.requester.actor.memberId, q[0]!.requester.actor.assurance], ["raon", "manual", "carol", "proven"], "깨운 사람으로 묻는다");
+    const seat = agentWorld();
+    seat.d.agentAccount = async () => ({ account: { ...mine, kind: "service_seat" }, availability: READY });
+    await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, seat.d);
+    assert.equal(seat.w.submitted[0]!.sharedSeat, true, "공용 구독으로 돈 실행은 구독 주인의 것이 아니다"); assert.equal(seat.inserted[0]!.sharedSeat, true);
+    const no = agentWorld();
+    no.d.agentAccount = async () => ({ account: mine, availability: { available: false, code: "limit_reached", message: "사용 한도가 찼어요.", fix: { who: "admin", text: "다른 계정을 지정합니다" }, until: null } });
+    await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, no.d), 409, /사용 한도가 찼어요\. 다른 계정을 지정합니다/, "account_unavailable");
+    assert.equal(no.inserted.length + no.w.submitted.length, 0, "실행 행도 작업도 없다 — API 키가 있어도 그리로 넘어가지 않는다");
+    const off = agentWorld();
+    off.d.agentAccount = async () => ({ account: { kind: "workspace_key", provider: "anthropic" }, availability: { available: false, code: "executor_off", message: "자리가 없어요", fix: null, until: null } });
+    off.d.submitJob = async () => { throw new HttpError(501, "이 배포에서는 에이전트 작업을 띄울 수 없습니다"); };
+    await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, off.d), 501, /띄울 수 없습니다/);
+    const key = agentWorld(prepOf(), { key: null });
+    key.d.agentAccount = async () => ({ account: mine, availability: READY });
+    assert.deepEqual((await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, key.d)).account, { kind: "subscription", member: "carol" }, "지정한 계정이 있으면 API 키가 없어도 돈다");
+    ok("R6b 지정한 계정으로 돌고, 쓸 수 없으면 멈춘다 — 홈 없음 · 도구 상한 · 보낸 사람은 그대로");
+  }
+  // R6c #6667 누가 맡겼나 — 정기는 만든 사람 · 앱은 app_call · 다리의 사람은 이메일로 이은 것(matched) · 봇 신호는 사람이 아니다
+  {
+    const seen: Requester[] = [];
+    const go = async (u: LivelyUser, ctx: Parameters<typeof submitRun>[2]): Promise<Requester> => {
+      const x = agentWorld(); x.d.agentAccount = async (i) => { seen.push(i.requester); return { account: { kind: "workspace_key", provider: "anthropic" }, availability: { available: true, code: "ready", message: "", fix: null, until: null } }; };
+      await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "p" }, u, ctx, x.d); return seen.at(-1)!;
+    };
+    const s = await go(member("agent-raon"), { agentTrigger: "schedule", scheduledBy: "carol" });
+    assert.deepEqual([s.trigger, s.createdBy, s.actor.kind, s.actor.memberId], ["schedule", "carol", "automation", null]);
+    assert.equal((await go(appUser("carol", "agents"), {})).trigger, "app_call");
+    const b = await go(member("carol"), { agentTrigger: "bridge", bridge: { external: false, private: false, signal: false } });
+    assert.deepEqual([b.trigger, b.actor.memberId, b.actor.assurance], ["message", "carol", "matched"]);
+    const ext = await go(member("agent-raon"), { agentTrigger: "bridge", bridge: { external: true, private: false, signal: false } });
+    assert.deepEqual([ext.actor.standing, ext.actor.memberId], ["external", null]);
+    const sig = await go(member("agent-raon"), { agentTrigger: "bridge", bridge: { external: false, private: false, signal: true } });
+    assert.deepEqual([sig.trigger, sig.createdBy, sig.actor.kind], ["event", null, "automation"]);
+    ok("R6c 맡긴 쪽을 사실대로 묻는다 — 짐작이 섞이면 개인 계정을 못 쓰는 쪽으로");
   }
   // R7 손발을 정하지 않은 에이전트(null) — 그 앱 작업의 선언(ai.tools) ∪ 기본 · 선언도 없으면 좁히지 않음(null) · 손발 [] 는 기본만
   {

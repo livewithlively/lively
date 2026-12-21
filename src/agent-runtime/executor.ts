@@ -32,8 +32,10 @@ export class SegmentStartError extends Error {
 
 export interface SegmentExecutor {
   readonly name: string;
-  /** liveInput = 도는 중에 말을 더할 수 있다 · resume = 앞 구간의 대화 기록을 이을 수 있다. */
-  readonly can: { liveInput: boolean; resume: boolean };
+  /** liveInput = 도는 중에 말을 더할 수 있다. */
+  readonly can: { liveInput: boolean };
+  /** 그 구간의 대화 기록을 지금 이을 수 있나(남아 있나). 아니면 새로 띄우고 대화에 보인 말만 싣는다. */
+  resumable(ref: string): Promise<boolean>;
   /** 같은 열쇠로 다시 부르면 이미 띄운 것의 번호를 준다(두 번 띄우지 않는다). */
   start(s: SegmentStart): Promise<{ ref: string }>;
   look(ref: string): Promise<SegmentLook>;

@@ -151,7 +151,7 @@ t("E3 빠진 부분 답은 완성된 글로 메운다", () => {
 });
 
 t("E4 기다림은 이어 가면 풀리고, 멈추는 중은 끝이 아니다", () => {
-  const ask = run([ev(1, "choice_required", { waitId: "w1", question: "어느 쪽?", options: [{ id: "a", label: "가" }], multiple: false, allowText: true, answerers: [U1], answerBy: null })]);
+  const ask = run([ev(1, "choice_required", { waitId: "w1", question: "어느 쪽?", options: [{ id: "a", label: "가" }], multiple: false, allowText: true, answerers: [U1], answerBy: null, visibleTo: T1 })]);
   assert.deepEqual([ask.stage, ask.waiting], ["waiting", { kind: "choice", waitId: "w1" }]);
   assert.equal(run([ev(2, "progress", { stage: "waiting", text: "답을 기다려요" })], ask).waiting?.waitId, "w1");
   assert.equal(run([ev(2, "progress", { stage: "resuming", text: "이어서 해요" })], ask).waiting, null);

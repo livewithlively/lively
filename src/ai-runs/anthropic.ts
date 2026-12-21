@@ -90,7 +90,7 @@ export async function forwardToAnthropic(
   const body: BodyInit = typeof o.body === "string" ? o.body : o.body.buffer.slice(o.body.byteOffset, o.body.byteOffset + o.body.byteLength) as ArrayBuffer;
   const res = await f(anthropicBase() + o.path, { method: "POST", headers: o.headers, body, signal: o.signal });
   const headers: Record<string, string> = {};
-  for (const k of ["content-type", "request-id", "x-request-id", "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-tokens-remaining", "retry-after"]) {
+  for (const k of ["content-type", "request-id", "x-request-id", "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-tokens-remaining", "retry-after", "x-should-retry"]) {
     const v = res.headers.get(k); if (v) headers[k] = v;
   }
   const ct = res.headers.get("content-type") ?? "";

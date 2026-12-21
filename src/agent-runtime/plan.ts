@@ -3,6 +3,7 @@ import {
   mayCarryContext, sameAudience,
   type AccountRef, type ApprovalChoice, type AttachmentRef, type Audience, type ChoiceOption, type ChoicePayload, type ContextLine, type OutboundKind, type Requester, type RunMode, type RunPolicy,
 } from "./contract.js";
+import { sameAccount } from "./account-plan.js";
 
 // ── 번호 — 바깥에는 앞 글자가 붙은 글로 나간다(contract.ts 머리말) ──
 type Prefix = "r" | "c" | "w";
@@ -75,15 +76,17 @@ export function approvalAnswerText(title: string, result: ApprovalChoice | "alre
 }
 
 // ── 이어 가기 ──
-/** 앞 구간의 대화 기록을 그대로 이어도 되나. 하나라도 다르면 새로 띄우고 허용된 말만 싣는다. */
-export interface ResumeFacts { policyVersion: string | null; identity: RunPolicy["identity"] | null; account: AccountRef | null }
-export function samePolicy(prev: ResumeFacts, next: ResumeFacts): boolean {
-  return !!prev.policyVersion && prev.policyVersion === next.policyVersion
-    && !!prev.identity && !!next.identity && prev.identity.kind === next.identity.kind && prev.identity.memberId === next.identity.memberId
-    && sameAccount(prev.account, next.account);
+/**
+ * 앞 구간의 대화 기록(사람에게 보이지 않은 글 포함)을 그대로 이어도 되나 — 신원과 계정이 같고, 쓸 수 있던 도구가 하나도 줄지 않았을 때만.
+ *  승인을 받아 도구가 늘어난 것은 잇는다. 줄었으면 앞에서 읽은 것이 이제는 못 읽는 것일 수 있어, 새로 띄우고 대화에 보인 말만 싣는다.
+ */
+export interface ResumeFacts { tools: readonly string[] | null; identity: RunPolicy["identity"] | null; account: AccountRef | null }
+export function mayCarryTranscript(prev: ResumeFacts, next: ResumeFacts): boolean {
+  if (!prev.identity || !next.identity || prev.identity.kind !== next.identity.kind || prev.identity.memberId !== next.identity.memberId) return false;
+  if (!sameAccount(prev.account, next.account) || !prev.tools || !next.tools) return false;
+  const now = new Set(next.tools);
+  return prev.tools.every((t) => now.has(t));
 }
-export const accountKey = (a: AccountRef): string => a.kind === "workspace_key" ? `workspace:${a.provider}` : `${a.kind}:${a.memberId}:${a.provider}`;
-export const sameAccount = (a: AccountRef | null, b: AccountRef | null): boolean => !!a && !!b && accountKey(a) === accountKey(b);
 
 // ── 답의 범위 ──
 /**
@@ -100,6 +103,13 @@ export const isNarrower = (visible: Audience, place: Audience): boolean => !same
 export interface PastRun { requesterName: string; prompt: string; answer: string | null; audience: Audience; visibleTo: Audience | null; mode: RunMode; ended: boolean }
 const PAST_RUNS_MAX = 12;
 const PAST_CHARS_MAX = 24_000;
+/** 메신저가 준 앞 글도 최근 것부터 예산만큼(줄 수는 규약이 막지만 글자는 아니다). */
+export function clipContext(lines: readonly ContextLine[], max = PAST_CHARS_MAX): ContextLine[] {
+  const out: ContextLine[] = [];
+  let left = max;
+  for (const l of [...lines].reverse()) { if (l.text.length > left) break; left -= l.text.length; out.unshift(l); }
+  return out;
+}
 /**
  * 이 대화의 앞 실행에서 새 실행에 실을 말 — 같은 자리에서 나온 것만, 그 자리에 보인 답만, 최근 것부터 예산만큼.
  *  본인에게만 보낸 답은 싣지 않는다(다음에 말하는 사람이 다를 수 있다).

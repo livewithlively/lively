@@ -1,0 +1,61 @@
+// 작업 컨테이너의 작업(agent-jobs) 쪽에서 에이전트 실행을 묻는 자리(#6667) — 돌려도 되나 · 판의 env · 도구 토큰 · 끝 알림.
+//  agent-jobs/live.ts 가 이 함수들만 부른다. 대화 실행의 작업은 구간 번호(org_agent_job.run_segment)로, 등록 에이전트의 작업은 record_agent 로 알아본다.
+import type { AgentJobRow } from "../agent-jobs/store.js";
+import { agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
+import { CONFIG_DIR_PLACEHOLDER } from "../agent-jobs/runner.js";
+import { itemsPool } from "../db/client.js";
+import { HttpError } from "../http-error.js";
+import type { AgentAccounts } from "./account.js";
+import { accountOfJob, failureText } from "./job-executor.js";
+import { doingText, outId } from "./plan.js";
+import { policyPort } from "./ports.js";
+import type { Runtime } from "./runtime.js";
+import { getSegment, setProxyToken } from "./store.js";
+
+type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member">;
+const accountOf = async (job: Job): Promise<ReturnType<typeof accountOfJob>> => accountOfJob(job, job.account_kind === "subscription" && (await agentJobSharedSeat(job.id)));
+
+/** 이 에이전트 작업을 아직 돌려도 되나 — 실행 계정의 지정이 바뀌었거나 허락이 거둬졌으면 던진다(배차 직전 · 도는 동안 감시가 부른다). */
+export async function assertAccountStillAllowed(job: Job, agentKey: string, accounts: Pick<AgentAccounts, "stopReason">): Promise<void> {
+  const why = await accounts.stopReason(agentKey, await accountOf(job));
+  if (why) throw new HttpError(409, why);
+}
+
+/**
+ * 개인 · 공용 구독으로 도는 홈 없는 작업의 판 env — 그 사람의 접근 토큰만 빌리고 설정 폴더는 비어 있다. 토큰은 판의 하네스 env 에만 있고 작업 행 · 명령줄 · 로그에 남지 않는다.
+ *  빌리지 못하면 던진다(그 작업은 돌지 않는다) — 다른 계정이나 공용 키로 바꾸지 않는다.
+ */
+export async function leasedEnv(memberId: string, lease: (memberId: string) => Promise<string | null>): Promise<Record<string, string>> {
+  const token = await lease(memberId);
+  if (!token) throw new Error("AI 연결 필요 — 지정한 계정의 Claude 로그인을 빌리지 못했습니다");
+  return {
+    CLAUDE_CODE_OAUTH_TOKEN: token, ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "", CLAUDE_CONFIG_DIR: CONFIG_DIR_PLACEHOLDER,
+    DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  };
+}
+
+/** 대화 실행의 작업이면 그 구간. 아니면 null. */
+export async function segmentOfJob(jobId: number): Promise<{ segmentId: number; runId: string } | null> {
+  const id = await agentJobRunSegment(jobId);
+  const s = id === null ? null : await getSegment(itemsPool, id);
+  return s ? { segmentId: s.id, runId: outId("r", s.run_id) } : null;
+}
+/** 이 작업의 도구 토큰 — 신원 모듈이 그 실행에 정한 신원과 지금의 도구 상한으로 굽는다. */
+export const mintConversationToken = (runId: string, ttlSec: number): Promise<{ token: string; tokenHash: string }> => policyPort().mintRunToken({ runId, ttlSec });
+/** 공용 키로 도는 구간의 프록시 토큰을 새로 달고 그 env 를 준다. */
+export async function conversationProxyEnv(segmentId: number, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>> {
+  const [{ newProxyToken }, { proxyEnv }] = await Promise.all([import("../ai-runs/live.js"), import("../ai-runs/service.js")]);
+  const t = newProxyToken();
+  if (!(await setProxyToken(segmentId, t.hash))) throw new Error("끝난 구간입니다");
+  return proxyEnv(t.token, at);
+}
+
+export async function tickConversation(jobId: number, t: { read: number[]; tool: string | null; take: boolean }, rt: Pick<Runtime, "segmentTick">): Promise<Array<{ id: number; text: string }>> {
+  return (await rt.segmentTick(String(jobId), { read: t.read, doing: t.tool ? doingText(t.tool) : null, take: t.take })).inputs;
+}
+
+/** 판의 마지막 보고를 받았다 — 에이전트 작업이면 계정의 막힘을 적고(지우고), 대화 실행이면 곧바로 답을 내보낸다. */
+export async function jobReported(job: AgentJobRow, rt: Pick<Runtime, "segmentEnded">, accounts: Pick<AgentAccounts, "note">): Promise<void> {
+  if (await agentJobRecordAgent(job.id)) await accounts.note(await accountOf(job), { ok: job.status === "done", text: failureText(job) });
+  await rt.segmentEnded(String(job.id));
+}
