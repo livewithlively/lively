@@ -1,0 +1,517 @@
+// 대화 · 실행 공통 규약(#6647) — 메신저(C) · 실행 코어(B) · 신원과 승인(A)이 함께 쓰는 형식과 순수 판정.
+//  명세: 지식 liv-agent-implementation-6647 «세 작업이 공유할 첫 규약». 이 파일은 DB · 네트워크 · 슬랙을 모른다.
+//
+//  흐름:
+//   C ── InboundRequest ──▶ B.receive ──▶ A.resolvePolicy ──▶ 실행기
+//   C ◀── OutboundEvent ── B            ◀── A.authorize · decide
+//
+//  말뜻:
+//   · 대화(conversation) — 사람에게 보이는 한 줄기. DM 하나 · 채널의 루트 글 하나와 그 답글. 실행이 여러 번 생긴다.
+//   · 실행(run) — 맡긴 일 하나. 번호가 하나고 끝도 한 번이다. 선택 · 승인을 기다렸다 이어 가도 같은 실행이다.
+//   · 구간(segment) — 실행을 실제로 돌린 프로세스 한 번. 기다렸다 다시 띄우면 구간이 늘어난다. C 와 A 는 몰라도 된다.
+//   · 요청자 · 실행 신원 · 책임자 · 사용 계정은 서로 다른 칸이다(명세 «요청과 권한»). 한 칸에서 다른 칸을 짐작하지 않는다.
+//   · 번호 — 실행 «r12» · 대화 «c3» · 기다리는 항목 «w7» 처럼 앞 글자가 붙은 글이다. 앱 실행 · 작업 컨테이너의 숫자 번호와 섞이지 않는다.
+
+export const CONTRACT_VERSION = 1;
+
+// ── 사람과 자리 ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 보낸 쪽. C 가 서명 · 설치를 확인한 뒤 서버에서 채운다. 글 본문이 주장하는 이름 · 식별자는 넣지 않는다.
+ *  memberId 는 확인된 라이블리 구성원일 때만 채운다. 연결되지 않은 사람에게 남의 신원을 넣지 않는다.
+ */
+export interface ActorRef {
+  /** 바깥 서비스 이름("slack" …) — 라이블리 안에서 보냈으면 "lively". */
+  system: string;
+  /** 그 서비스 안의 식별자. */
+  externalId: string;
+  kind: "person" | "bot" | "app" | "automation" | "agent";
+  memberId: string | null;
+  /**
+   * member = 이 워크스페이스의 활성 구성원 · colleague = 같은 메신저 팀이지만 아직 가입 전 · external = 다른 조직 사람 · unknown = 확인하지 못함.
+   *  모르면 unknown 이다. colleague 로 올려 적지 않는다.
+   */
+  standing: "member" | "colleague" | "external" | "unknown";
+  /**
+   * 구성원으로 이은 근거. proven = 관리자가 확인한 신원 표 · 본인 계정 증명 · matched = 같은 이메일 같은 짐작 · none = 잇지 못함.
+   *  개인 권한 · 개인 설정은 proven 일 때만 쓴다(runModeOf).
+   */
+  assurance: "proven" | "matched" | "none";
+  /** 화면 · 이름표에만 쓴다. 판정에 쓰지 않는다. */
+  displayName?: string;
+}
+
+/** 답을 실제로 볼 수 있는 범위. 자료를 읽을 수 있는지와 별개다. */
+export interface Audience {
+  /** person = 한 사람만 보는 자리(DM) · group = 정해진 몇 사람(그룹 DM · 비공개 채널) · channel = 채널에 든 모두. */
+  scope: "person" | "group" | "channel";
+  /** 그 자리의 식별자(설치 안에서 하나). scope 가 같아도 자리가 다르면 다른 범위다. */
+  placeKey: string;
+  /** scope 가 person 일 때 그 사람(확인된 구성원) — 아니면 null. */
+  memberId: string | null;
+  /** 다른 조직 사람이 볼 수 있는 자리인가. 모르면 true(닫힌 쪽). */
+  hasExternal: boolean;
+}
+
+/** 일을 맡긴 쪽 — 자동화는 만든 사람(createdBy)과 계기(trigger)를 따로 남긴다. */
+export interface Requester {
+  actor: ActorRef;
+  trigger: "message" | "manual" | "schedule" | "event" | "app_call";
+  createdBy: string | null;
+  /** 앱이 맡겼으면 그 앱 id(서버가 확정한 값). */
+  appId: string | null;
+}
+
+/**
+ * 도는 방식 — personal = 확인된 본인과의 1:1(그 사람 권한 · 그 사람 설정) · shared = 여럿이 보는 자리(에이전트 신원) · autonomous = 사람이 보고 있지 않은 업무(에이전트 신원).
+ */
+export type RunMode = "personal" | "shared" | "autonomous";
+
+// ── C → B 입력 ─────────────────────────────────────────────────────────────────────────────
+
+export type InboundKind = "message" | "followup" | "choice" | "approval" | "cancel";
+
+export interface AttachmentRef { id: string; name: string; mime?: string; size?: number }
+
+/** message — 새로 맡기는 일 · followup — 도는(또는 줄 선) 실행에 보태는 말. */
+export interface TextPayload {
+  text: string;
+  attachments?: AttachmentRef[];
+  /** 사람이 이 에이전트를 직접 골랐으면 그 key. 없으면 대화에 정해 둔 에이전트, 그것도 없으면 워크스페이스 기본 에이전트. */
+  agentKey?: string | null;
+  /** 이 대화의 앞 글 가운데 B 가 아직 모르는 것(메신저에서 읽어 온 것 · 오래된 것부터). 지시가 아니라 자료로 다룬다. */
+  context?: ContextLine[];
+}
+export interface ContextLine { who: string; standing: ActorRef["standing"] | "self" | "agent" | "bot"; text: string; at?: string }
+
+/** 버튼 · 번호 답 — 기다리는 항목 하나에 묶인다. */
+export interface ChoicePayload { waitId: string; optionIds: string[]; text?: string }
+
+/** 이번만 = 이 실행이 끝날 때까지 · 이 대화 = 같은 요청자 · 에이전트 · 대화 · 대상 · 동작 · 공개 범위 안에서 · 계속 = 정식 변경 절차. */
+export type ApprovalChoice = "once" | "conversation" | "always" | "deny";
+export interface ApprovalPayload { waitId: string; approvalId: string; choice: ApprovalChoice }
+
+export interface CancelPayload { reason?: string }
+
+export interface InboundPayloads {
+  message: TextPayload;
+  followup: TextPayload;
+  choice: ChoicePayload;
+  approval: ApprovalPayload;
+  cancel: CancelPayload;
+}
+
+/**
+ * 식별자(workspaceId · installationId · conversationKey · eventId · actorRef · audience)는 모두 C 의 서버가 확인해서 채운다.
+ *  workspaceId = 지금 워크스페이스의 id(ports.currentWorkspaceId). B 는 요청이 도는 워크스페이스와 다르면 받지 않는다.
+ */
+export type InboundRequest = {
+  [K in InboundKind]: {
+    v: typeof CONTRACT_VERSION;
+    workspaceId: string;
+    installationId: string;
+    /** 메신저 종류 · 설치 · DM 대화 또는 채널과 최상위 글을 담은 열쇠. B 는 뜻을 풀지 않는다. */
+    conversationKey: string;
+    /** 원본 이벤트의 식별자. (워크스페이스 · 설치 · 이 값)으로 한 번만 받는다. 메신저가 다시 보내도 같은 값이어야 한다. */
+    eventId: string;
+    actorRef: ActorRef;
+    audience: Audience;
+    kind: K;
+    payload: InboundPayloads[K];
+    /** followup · choice · approval · cancel 이 가리키는 실행. 비면 그 대화에서 지금 열린 실행. */
+    targetRunId?: string | null;
+  };
+}[InboundKind];
+
+export type RefusalCode =
+  | "bad_input" | "wrong_workspace" | "off"
+  | "no_such_run" | "not_requester" | "not_allowed"
+  | "policy_denied" | "policy_unavailable" | "account_unavailable" | "limit";
+
+/** receive 의 답 — «받았다» 까지다. 일이 끝났다는 뜻이 아니다(끝은 completed · failed · cancelled 사건이 말한다). */
+export type ReceiveResult =
+  /** 새 실행이 생겼다. ahead = 이 대화에서 먼저 끝나야 하는 실행 수(0 이면 곧 시작한다). */
+  | { status: "accepted"; conversationId: string; runId: string; ahead: number }
+  /** 도는 실행에 말을 전했다(live) · 지금은 전할 수 없어 다음 실행으로 이어 간다(next — runId 가 그 새 실행). */
+  | { status: "delivered"; conversationId: string; runId: string; how: "live" | "next" }
+  /** 기다리던 선택 · 승인을 받았거나 중단 요청을 받았다. 중단은 cancelled 사건이 와야 끝난 것이다. */
+  | { status: "recorded"; conversationId: string; runId: string }
+  /** 이미 받은 이벤트다. 아무 일도 하지 않았다. */
+  | { status: "duplicate"; conversationId: string | null; runId: string | null }
+  /** 끝난 실행 · 지난 버튼 · 이미 답한 항목. 화면을 «지난 항목» 으로 바꾸면 된다. */
+  | { status: "stale"; conversationId: string; runId: string | null; message: string }
+  | { status: "refused"; code: RefusalCode; message: string };
+
+// ── B → C 사건 ─────────────────────────────────────────────────────────────────────────────
+
+export type OutboundKind =
+  | "accepted" | "progress" | "text_delta" | "choice_required" | "approval_required" | "completed" | "failed" | "cancelled";
+export const TERMINAL_KINDS: ReadonlySet<OutboundKind> = new Set(["completed", "failed", "cancelled"]);
+export const isTerminalKind = (k: OutboundKind): boolean => TERMINAL_KINDS.has(k);
+
+/** 단계 이름은 화면 표시를 고르는 데 쓴다. cancelling 은 «멈추는 중» 이지 «멈췄다» 가 아니다. */
+export type ProgressStage = "queued" | "starting" | "working" | "waiting" | "resuming" | "cancelling";
+
+export interface ChoiceOption { id: string; label: string; description?: string }
+
+export interface OutboundPayloads {
+  /** sourceEventId = 이 실행을 낳은 원본 이벤트. C 가 답할 자리를 찾는 데 쓴다. */
+  accepted: { ahead: number; agent: { key: string; name: string } | null; sourceEventId: string | null; requester: ActorRef };
+  /** text 는 사람에게 보여도 되는 문장만 싣는다. 도구 출력 · 내부 추론은 싣지 않는다. */
+  progress: { stage: ProgressStage; text: string };
+  /** 답의 일부. offset = 답 전체에서 이 조각이 시작하는 글자 자리. 빈 자리가 생기면 completed.text 로 채운다. */
+  text_delta: { offset: number; text: string };
+  choice_required: {
+    waitId: string; question: string; options: ChoiceOption[]; multiple: boolean; allowText: boolean;
+    /** 답할 수 있는 사람(system + externalId 로 맞춘다). 보통 요청자 한 사람이다. B 도 받을 때 다시 본다. */
+    answerers: ActorRef[]; answerBy: string | null;
+  };
+  approval_required: {
+    waitId: string; approvalId: string;
+    /** 무엇을 · 왜 · 결과를 누가 보는지 — 사람에게 그대로 보인다. */
+    title: string; reason: string; resource: string; audienceText: string;
+    choices: ApprovalChoice[]; approvers: ActorRef[]; answerBy: string | null;
+    /** private 면 승인자에게만 보이게 묻는다. 대화에는 «승인을 기다린다» 까지만 보인다. */
+    delivery: "thread" | "private";
+  };
+  /**
+   * text 는 언제나 답 전체다. visibleTo 는 이 답을 볼 수 있는 범위다 — 보통 대화의 자리와 같고, 개인 자료를 읽은 실행이면 더 좁다.
+   *  대화의 자리보다 좁으면 그 사람에게만 보내고, 원래 자리에는 «본인에게 보냈다» 까지만 보인다.
+   */
+  completed: { text: string; files: AttachmentRef[]; visibleTo: Audience };
+  failed: { code: string; message: string; retryable: boolean };
+  cancelled: { by: "requester" | "manager" | "system"; message: string };
+}
+
+export type OutboundEvent = {
+  [K in OutboundKind]: {
+    v: typeof CONTRACT_VERSION;
+    workspaceId: string;
+    conversationId: string;
+    runId: string;
+    /** 그 실행 안에서 커지기만 하는 번호. 진행 문구를 합치면 건너뛸 수 있다. */
+    seq: number;
+    kind: K;
+    payload: OutboundPayloads[K];
+    at: string;
+  };
+}[OutboundKind];
+
+/** 메신저(C)가 구현한다. 던지면 B 가 간격을 두고 같은 사건을 다시 보낸다(적어도 한 번) — C 는 (runId, seq)로 거른다. */
+export interface MessengerPort {
+  /** 이 메신저가 보여 줄 수 있는 것. 없는 것은 C 가 대신할 표시(메시지 갱신 · 번호 답변 · 중단 명령)를 쓴다. */
+  readonly system: string;
+  deliver(target: DeliveryTarget, event: OutboundEvent): Promise<void>;
+}
+export interface DeliveryTarget { workspaceId: string; installationId: string; conversationKey: string }
+
+// ── B → A 판정 ─────────────────────────────────────────────────────────────────────────────
+
+export interface PolicyInput {
+  workspaceId: string;
+  conversationId: string | null;
+  runId: string;
+  requester: Requester;
+  /** 직접 고른 에이전트. 없으면 A 가 워크스페이스 기본 에이전트를 준다. */
+  agentKey: string | null;
+  audience: Audience;
+  mode: RunMode;
+}
+
+export interface PolicyAsset { kind: "opening" | "skill" | "hook" | "subagent" | "command" | "mcp"; id: string; version: string }
+
+export interface RunPolicy {
+  agent: { key: string; name: string; memberId: string; sponsor: string | null };
+  /** 도구 호출 · 데이터 접근 · 귀속의 기준. personal 이면 그 사람, 아니면 에이전트다. */
+  identity: { kind: "member" | "agent"; memberId: string };
+  /** 설정의 판. 지시 · 자산 · 도구 상한 · 신원이 하나라도 달라지면 값이 달라진다. */
+  version: string;
+  instructions: string;
+  assets: PolicyAsset[];
+  /** 쓸 수 있는 도구 이름. 빈 배열은 «도구 없음» 이다. 상한이 없다는 뜻의 값은 두지 않는다. */
+  tools: string[];
+  /** 이 실행의 답을 보일 수 있는 범위 — 입력 audience 보다 넓을 수 없다. */
+  output: Audience;
+}
+
+/** 실패하면 돌리지 않는다. 더 넓은 권한으로 다시 묻지 않는다. message 는 요청한 사람에게 보여도 되는 문장이다. */
+export type PolicyResult = { ok: true; policy: RunPolicy } | { ok: false; code: RefusalCode; message: string };
+
+/** reason = 에이전트가 적은 «왜 필요한가». 승인 화면에 그대로 나간다. */
+export interface AuthorizeInput { runId: string; actorRef: ActorRef; capability: string; resource: string; audience: Audience; reason?: string }
+/** 사람에게 물어야 할 승인 하나. */
+export interface ApprovalAsk {
+  approvalId: string;
+  title: string; reason: string; resource: string; audienceText: string;
+  choices: ApprovalChoice[]; approvers: ActorRef[]; expiresAt: string;
+  /** 개인 자료처럼 묻는 것 자체를 남에게 보이면 안 되면 private. */
+  delivery: "thread" | "private";
+}
+export type AuthorizeResult =
+  | { effect: "allow" }
+  | { effect: "deny"; code: string; message: string }
+  | ({ effect: "approval_required" } & ApprovalAsk);
+
+/** already = 이미 판정됐다(먼저 누른 답이 남는다) · expired = 기한이 지났거나 거둬졌다 · not_allowed = 이 사람은 판정할 수 없다. */
+export type DecideResult =
+  | { status: "granted"; choice: Exclude<ApprovalChoice, "deny">; expiresAt: string | null }
+  | { status: "denied" }
+  | { status: "already" | "expired" | "not_allowed"; message: string };
+
+/** 신원과 승인(A)이 구현한다. verifiedActor 는 C 가 확인한 사람이고, 판정할 자격이 있는지는 A 가 그때의 권한으로 다시 본다. */
+export interface PolicyPort {
+  /**
+   * 구간을 띄우기 전마다, 그리고 답을 내보내기 직전에 같은 runId 로 다시 부른다. 요청자 · 에이전트 · 대화 · 자리가 처음과 다르면 거절한다.
+   *  그 사이 읽은 자료 때문에 output 이 좁아질 수 있다. B 는 답을 내보내기 직전의 값을 쓴다.
+   */
+  resolvePolicy(input: PolicyInput): Promise<PolicyResult>;
+  authorize(input: AuthorizeInput): Promise<AuthorizeResult>;
+  decide(approvalId: string, verifiedActor: ActorRef, choice: ApprovalChoice): Promise<DecideResult>;
+  /** 정책이 정한 신원과 도구 상한으로 그 실행만의 토큰을 굽는다. grantId 를 주면 그 허용 한 가지만 되는 좁은 토큰이다(격리해서 돌릴 단계). */
+  mintRunToken(input: { runId: string; ttlSec: number; grantId?: string }): Promise<{ token: string; tokenHash: string }>;
+  /** 실행이 끝났다 — «이번만» 허용과 실행 토큰을 곧바로 끊는다. 여러 번 불러도 같다. */
+  closeRun(runId: string, why: string): Promise<void>;
+  /** 에이전트가 도는 중에 도구로 권한을 청하면 부를 함수를 받는다. B 는 그 실행을 대기로 돌리고 approval_required 를 낸다. */
+  onApprovalRequested(fn: (runId: string, ask: ApprovalAsk) => Promise<void>): void;
+}
+
+// ── 실행 계정(모델에 로그인하거나 비용을 내는 계정) ──────────────────────────────────────────
+
+export type ModelProvider = "anthropic" | "openai";
+
+/**
+ * 에이전트에 지정한 계정(상민 2026-12-21 — 리브를 포함한 모든 에이전트).
+ *  workspace_key = 워크스페이스 공용 API 키 · service_seat = 관리자가 승인하고 주인이 동의한 공용 구독 · member = 지정한 개인 계정.
+ *  지정은 발화자가 바뀌어도 그대로다. 쓸 수 없으면 멈추고 알린다. 다른 계정으로 넘어가지 않는다.
+ */
+export type AccountRef =
+  | { kind: "workspace_key"; provider: ModelProvider }
+  | { kind: "service_seat"; provider: ModelProvider; memberId: string }
+  | { kind: "member"; provider: ModelProvider; memberId: string };
+
+/** 개인 계정 주인이 허락한 쓰임. own_requests = 주인이 직접 시킨 일 · own_schedules = 주인이 만든 정기 업무. 남의 요청은 어느 쪽에도 없다. */
+export type AccountUse = "own_requests" | "own_schedules";
+
+export type AvailabilityCode =
+  | "ready"
+  | "no_account"        // 지정한 공용 키가 없다
+  | "consent_required"  // 개인 계정 주인이 아직 허락하지 않았다 · 거뒀다
+  | "use_not_allowed"   // 주인은 허락했지만 이 요청에는 쓸 수 없다(제공사가 본인 사용만 허용 · 허락한 쓰임 밖)
+  | "login_required"    // 그 계정의 로그인이 없거나 만료됐다
+  | "limit_reached"     // 사용 한도 · 크레딧이 찼다
+  | "unsupported"       // 이 실행 환경이 그 계정으로 돌지 못한다
+  | "executor_off"      // 에이전트를 띄울 자리가 없는 배포다
+  | "unknown";          // 확인하지 못했다. 있다고도 없다고도 말하지 않는다
+
+/** 지금 이 에이전트를 이 요청으로 돌릴 수 있나 — 설정 화면(A) · 첫 인사 전 검사(A) · 메신저 안내(C) · 실제 실행(B)이 같은 판정을 쓴다. */
+export interface ExecutionAvailability {
+  available: boolean;
+  code: AvailabilityCode;
+  /** 사람에게 그대로 보여도 되는 문장. 계정 주인의 이름 · 이메일 · 키는 싣지 않는다(대화에 다른 사람이 있을 수 있다). */
+  message: string;
+  /** 누가 무엇을 하면 되는지. 할 일이 없으면 null. */
+  fix: { who: "admin" | "account_owner"; text: string } | null;
+  /** limit_reached 일 때 풀리는 때를 알면 그 시각(ISO). */
+  until: string | null;
+}
+
+export interface AgentAccountView {
+  agentKey: string;
+  account: AccountRef;
+  /** 사람이 지정했나. false 면 기본값(워크스페이스 공용 API 키)이다. */
+  chosen: boolean;
+  consent: { required: boolean; granted: boolean; uses: AccountUse[]; at: string | null };
+  /** 지정한 뒤로 바뀔 때마다 커진다. 고치는 쪽이 읽은 판을 함께 보내 덮어쓰기를 막는다. */
+  version: number;
+}
+export interface AccountChoice { account: AccountRef; label: string; needsConsent: boolean; availability: ExecutionAvailability }
+
+// ── B 가 내는 것 ───────────────────────────────────────────────────────────────────────────
+
+/** 실행 코어(B)가 구현한다. C 는 이 함수들만 부른다. */
+export interface RuntimePort {
+  receive(req: InboundRequest): Promise<ReceiveResult>;
+  /** 그 번호 뒤의 사건(차례대로). C 가 재시작한 뒤 놓친 것을 맞춘다. 없는 실행이면 빈 배열. */
+  eventsSince(runId: string, afterSeq: number): Promise<OutboundEvent[]>;
+  /** 그 대화에서 열린 실행 — 뒤따라온 글을 followup 으로 보낼지 고르는 데 쓴다. 마지막 판단은 receive 가 한다. */
+  openRun(target: DeliveryTarget): Promise<{ runId: string; requester: ActorRef; stage: ProgressStage } | null>;
+  /** requester 를 빼면 «이 에이전트에 쓸 계정이 준비돼 있나» 까지만 본다. */
+  availability(q: { agentKey: string | null; requester: Requester | null }): Promise<ExecutionAvailability>;
+}
+
+/** 에이전트의 실행 계정(B 가 구현 · A 의 설정 화면이 부른다). actorMemberId 는 서버가 확인한 사람이다. */
+export interface AgentAccountPort {
+  view(agentKey: string): Promise<AgentAccountView>;
+  choices(agentKey: string, actorMemberId: string): Promise<AccountChoice[]>;
+  /** 책임자 · 관리자가 지정한다. 개인 계정은 주인의 허락(consent)이 따로 있어야 돈다. 주인이 자기 계정을 지정하면 uses 로 함께 허락할 수 있다. */
+  choose(agentKey: string, account: AccountRef, actorMemberId: string, o: { expectedVersion: number; uses?: AccountUse[] }): Promise<AgentAccountView>;
+  /** 계정 주인 본인만. 거두면 그 뒤로 시작하는 구간부터 돌지 않고, 도는 구간은 멈춘다. */
+  consent(agentKey: string, ownerMemberId: string, uses: AccountUse[]): Promise<AgentAccountView>;
+  revoke(agentKey: string, ownerMemberId: string): Promise<AgentAccountView>;
+}
+
+// ── 앱 → 앱 ───────────────────────────────────────────────────────────────────────────────
+
+/** 부르는 앱 · 워크스페이스 · 실행 신원 · 동의는 서버가 붙인다. 앱은 아래 네 칸만 보낸다. */
+export interface AppCallInput { appId: string; capability: string; input: unknown; requestId: string }
+export type AppCallStatus = "accepted" | "running" | "done" | "failed" | "refused";
+/** 코어가 확정해 받는 쪽에 넘기는 사실 — 부른 앱의 본문에서 온 값이 아니다. */
+export interface AppCallContext { callId: string; workspaceId: string; callerAppId: string; requesterMemberId: string; requestId: string }
+/**
+ * 앱 서버 없이 게이트웨이 안에서 도는 공개 기능(공식 메시지 앱의 보내기 …). 받는 쪽 모듈이 내고 B 가 등록한다.
+ *  같은 (callerAppId, requestId)는 코어가 한 번만 부른다. 부르는 중에 프로세스가 죽었을 수 있으니 handle 도 callId 로 두 번 보내지 않게 한다.
+ */
+export interface AppFunction {
+  appId: string; capability: string; title: string;
+  /** JSON Schema — 코어가 먼저 검사한다. */
+  input: Record<string, unknown>;
+  /** 바깥으로 나가는 일인가(발송 · 결제 …). */
+  sideEffect: boolean;
+  handle(ctx: AppCallContext, input: Record<string, unknown>): Promise<{ output: unknown }>;
+}
+export interface AppCallView { callId: string; appId: string; capability: string; requestId: string; status: AppCallStatus; output: unknown; error: { code: string; message: string } | null }
+
+// ── 순수 판정 ──────────────────────────────────────────────────────────────────────────────
+
+export const TEXT_MAX = 40_000;
+export const KEY_MAX = 300;
+export const CONTEXT_LINES_MAX = 60;
+export const OPTIONS_MAX = 25;
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const keyError = (name: string, v: unknown): string | null =>
+  typeof v !== "string" || !v.trim() ? `${name} 이(가) 비었습니다`
+    : v.length > KEY_MAX ? `${name} 이(가) 너무 깁니다(${KEY_MAX}자 이하)`
+      : CONTROL_RE.test(v) ? `${name} 에 쓸 수 없는 문자가 있습니다` : null;
+
+const ACTOR_KINDS: ReadonlySet<string> = new Set(["person", "bot", "app", "automation", "agent"]);
+const STANDINGS: ReadonlySet<string> = new Set(["member", "colleague", "external", "unknown"]);
+const ASSURANCES: ReadonlySet<string> = new Set(["proven", "matched", "none"]);
+const SCOPES: ReadonlySet<string> = new Set(["person", "group", "channel"]);
+const INBOUND_KINDS: ReadonlySet<string> = new Set(["message", "followup", "choice", "approval", "cancel"]);
+const APPROVAL_CHOICES: ReadonlySet<string> = new Set(["once", "conversation", "always", "deny"]);
+
+function actorError(a: unknown): string | null {
+  if (!isObj(a)) return "actorRef 가 없습니다";
+  const k = keyError("actorRef.system", a.system) ?? keyError("actorRef.externalId", a.externalId);
+  if (k) return k;
+  if (!ACTOR_KINDS.has(String(a.kind))) return "actorRef.kind 를 모릅니다";
+  if (!STANDINGS.has(String(a.standing))) return "actorRef.standing 을 모릅니다";
+  if (!ASSURANCES.has(String(a.assurance))) return "actorRef.assurance 를 모릅니다";
+  if (a.memberId !== null && typeof a.memberId !== "string") return "actorRef.memberId 는 구성원 id 이거나 null 입니다";
+  //  구성원이라고 했으면 그 구성원이 있어야 하고, 구성원 id 가 있으면 구성원이어야 한다 — 한쪽만 채워 오면 신원이 모호하다.
+  const linked = typeof a.memberId === "string" && a.memberId !== "";
+  if ((a.standing === "member") !== linked || (a.assurance === "none") === linked) return "actorRef 의 standing · assurance · memberId 가 맞지 않습니다";
+  return null;
+}
+
+function audienceError(a: unknown): string | null {
+  if (!isObj(a)) return "audience 가 없습니다";
+  if (!SCOPES.has(String(a.scope))) return "audience.scope 를 모릅니다";
+  const k = keyError("audience.placeKey", a.placeKey);
+  if (k) return k;
+  if (typeof a.hasExternal !== "boolean") return "audience.hasExternal 은 참 · 거짓입니다(모르면 true)";
+  if (a.memberId !== null && typeof a.memberId !== "string") return "audience.memberId 는 구성원 id 이거나 null 입니다";
+  if (a.scope !== "person" && a.memberId !== null) return "audience.memberId 는 한 사람만 보는 자리에서만 채웁니다";
+  return null;
+}
+
+function payloadError(kind: InboundKind, p: unknown): string | null {
+  if (!isObj(p)) return "payload 가 없습니다";
+  if (kind === "message" || kind === "followup") {
+    const files = p.attachments === undefined ? [] : p.attachments;
+    if (!Array.isArray(files)) return "payload.attachments 는 배열입니다";
+    if (typeof p.text !== "string" || (!p.text.trim() && files.length === 0)) return "payload.text 가 비었습니다";
+    if (p.text.length > TEXT_MAX) return `payload.text 가 너무 깁니다(${TEXT_MAX.toLocaleString()}자 이하)`;
+    if (p.context !== undefined && (!Array.isArray(p.context) || p.context.length > CONTEXT_LINES_MAX)) return `payload.context 는 ${CONTEXT_LINES_MAX}줄까지입니다`;
+    return null;
+  }
+  if (kind === "choice") {
+    const k = keyError("payload.waitId", p.waitId);
+    if (k) return k;
+    if (!Array.isArray(p.optionIds) || p.optionIds.some((x) => typeof x !== "string")) return "payload.optionIds 는 글 배열입니다";
+    if (p.optionIds.length === 0 && !(typeof p.text === "string" && p.text.trim())) return "고른 것이 없습니다";
+    return null;
+  }
+  if (kind === "approval") {
+    const k = keyError("payload.waitId", p.waitId) ?? keyError("payload.approvalId", p.approvalId);
+    if (k) return k;
+    return APPROVAL_CHOICES.has(String(p.choice)) ? null : "payload.choice 를 모릅니다";
+  }
+  return null;   // cancel — 까닭은 있어도 없어도 된다
+}
+
+/** (순수) 받을 수 있는 입력인가 — 아니면 까닭 한 문장. receive 가 맨 처음 부르고, C 는 시험에서 같은 함수로 제 출력을 잰다. */
+export function inboundError(r: unknown): string | null {
+  if (!isObj(r)) return "요청이 객체가 아닙니다";
+  if (r.v !== CONTRACT_VERSION) return `규약 판이 다릅니다(${String(r.v)} · 지금 ${CONTRACT_VERSION})`;
+  for (const k of ["workspaceId", "installationId", "conversationKey", "eventId"] as const) {
+    const e = keyError(k, r[k]);
+    if (e) return e;
+  }
+  if (!INBOUND_KINDS.has(String(r.kind))) return "kind 를 모릅니다";
+  if (r.targetRunId !== undefined && r.targetRunId !== null) { const e = keyError("targetRunId", r.targetRunId); if (e) return e; }
+  return actorError(r.actorRef) ?? audienceError(r.audience) ?? payloadError(r.kind as InboundKind, r.payload);
+}
+
+/** (순수) 두 범위가 같은 자리인가. */
+export const sameAudience = (a: Audience, b: Audience): boolean =>
+  a.scope === b.scope && a.placeKey === b.placeKey && a.memberId === b.memberId && a.hasExternal === b.hasExternal;
+
+/**
+ * (순수) from 자리에서 나온 맥락을 to 자리로 가져가도 되나 — 같은 자리일 때만 된다.
+ *  채널에서 나온 말을 그 채널에 든 사람의 DM 으로 가져가는 것도 하지 않는다. 그 사람이 지금도 채널에 있는지 여기서는 모르기 때문이다.
+ *  바깥 사람이 새로 들어온 자리(hasExternal 이 켜짐)는 같은 자리여도 앞 맥락을 잇지 않는다.
+ */
+export function mayCarryContext(from: Audience, to: Audience): boolean {
+  if (from.scope !== to.scope || from.placeKey !== to.placeKey || from.memberId !== to.memberId) return false;
+  return from.hasExternal || !to.hasExternal;
+}
+
+/**
+ * (순수) 요청자와 자리로 도는 방식을 정한다 — 본인으로 증명된 사람이 혼자 보는 자리일 때만 personal 이다.
+ *  이메일만 맞은 사람(matched)의 DM 은 shared 다: 에이전트 신원으로 돌고 개인 설정 · 개인 자료를 싣지 않는다.
+ */
+export function runModeOf(requester: Requester, audience: Audience): RunMode {
+  if (requester.trigger === "schedule" || requester.trigger === "event") return "autonomous";
+  const a = requester.actor;
+  const own = audience.scope === "person" && !audience.hasExternal && a.kind === "person" && a.standing === "member" && a.assurance === "proven"
+    && !!a.memberId && audience.memberId === a.memberId;
+  return own ? "personal" : "shared";
+}
+
+/** 받는 쪽(C)이 화면을 그릴 때 들고 있는 실행 하나의 모습. */
+export interface RunView {
+  runId: string; lastSeq: number; stage: ProgressStage; note: string; text: string;
+  /** 부분 답이 중간에 빠졌나 — completed 가 오면 전체로 바뀐다. */
+  gap: boolean;
+  waiting: { kind: "choice" | "approval"; waitId: string } | null;
+  ended: "completed" | "failed" | "cancelled" | null;
+}
+export const emptyRunView = (runId: string): RunView => ({ runId, lastSeq: 0, stage: "queued", note: "", text: "", gap: false, waiting: null, ended: null });
+
+/**
+ * (순수) 사건 하나를 실행 모습에 적용한다. applied 가 false 면 화면을 바꾸지 않는다.
+ *  duplicate = 이미 본 번호 · ended = 끝난 뒤에 온 것(늦은 부분 답 · 두 번째 끝) · other_run = 다른 실행의 것.
+ */
+export function applyEvent(view: RunView, e: OutboundEvent): { view: RunView; applied: true } | { view: RunView; applied: false; why: "duplicate" | "ended" | "other_run" } {
+  if (e.runId !== view.runId) return { view, applied: false, why: "other_run" };
+  if (view.ended) return { view, applied: false, why: "ended" };
+  if (e.seq <= view.lastSeq) return { view, applied: false, why: "duplicate" };
+  const next: RunView = { ...view, lastSeq: e.seq };
+  switch (e.kind) {
+    case "accepted": next.stage = "queued"; break;
+    case "progress": next.stage = e.payload.stage; next.note = e.payload.text; if (e.payload.stage !== "waiting") next.waiting = null; break;
+    case "text_delta":
+      next.stage = "working"; next.waiting = null;
+      if (e.payload.offset === view.text.length) next.text = view.text + e.payload.text; else next.gap = true;
+      break;
+    case "choice_required": next.stage = "waiting"; next.waiting = { kind: "choice", waitId: e.payload.waitId }; break;
+    case "approval_required": next.stage = "waiting"; next.waiting = { kind: "approval", waitId: e.payload.waitId }; break;
+    case "completed": next.text = e.payload.text; next.gap = false; next.waiting = null; next.ended = "completed"; break;
+    case "failed": next.note = e.payload.message; next.waiting = null; next.ended = "failed"; break;
+    case "cancelled": next.note = e.payload.message; next.waiting = null; next.ended = "cancelled"; break;
+  }
+  return { view: next, applied: true };
+}
