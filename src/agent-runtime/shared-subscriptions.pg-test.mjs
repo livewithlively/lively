@@ -1,7 +1,8 @@
 // 공용 구독의 목록 · 순서 · 토큰 PG 통합 시험(#6667) — **실제 Postgres 필요**(node scripts/run-tests.mjs --pg).
 //    npm run build && ITEMS_DATABASE_URL=… node src/agent-runtime/shared-subscriptions.pg-test.mjs
 // 왜 이 계층인가: 목록은 다른 설정과 한 칸을 나눠 쓰고, 토큰은 다른 표에 있다 — 한쪽만 바뀐 채 남거나 남의 설정을 지우는 사고는 SQL 에서만 보인다.
-//  화면이 부르는 길(REST 등록부) 그대로 부른다. 로그인을 대신 돌리는 판(login-job)은 이 시험의 배포에 없다 — 토큰을 직접 넣는 길로 채운다.
+//  화면이 부르는 길(REST 등록부) 그대로 부른다. 대개는 토큰을 직접 넣어 채우고, 화면 로그인(L11 · L12)은 로그인을 대신 돌리는 판의 자리(lvly-cloud task-op 소켓)만 가짜로 세워
+//   진짜 로그인 작업(terminal/login-job)을 끝까지 돌린다 — 운영에서 쓰는 것이 이 길이다.
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
 process.env.CONNECTOR_SECRET_KEY ??= "6667".repeat(16);
@@ -25,6 +26,19 @@ const clean = async () => {
   await itemsPool.query(`DELETE FROM member_secret WHERE owner LIKE 'member:shared-claude-%'`); await itemsPool.query(`DELETE FROM org_model_account_state WHERE account_key LIKE 'service_seat:shared-claude-%'`); await itemsPool.query(`DELETE FROM org_content_audit WHERE op LIKE 'shared_subscription_%'`);
   await updateAiAccountRow(async () => ({ next: { default: { kind: "api_key" }, service_seats: { carol: { admin: { by: "boss", at: "2026-12-21" } } } }, out: null }));
 };
+
+/** 로그인을 대신 돌리는 판의 자리 — 띄우라는 말을 받아 적고 «띄웠다» 고 답한다. 판이 하는 말(박동 · 결과)은 시험이 그 작업의 비밀로 진짜 문에 대고 한다. */
+const paneWorld = async (fn) => {
+  const net = await import("node:net"), fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "lvop-")), sock = path.join(dir, "op.sock"), ops = [];
+  const srv = net.createServer({ allowHalfOpen: true }, (c) => { const b = []; c.on("data", (d) => b.push(d)); c.on("end", () => { const all = Buffer.concat(b), nl = all.indexOf(10), h = JSON.parse(all.subarray(0, nl)); let at = nl + 1; const parts = {};
+    for (const f of [...(h.files ?? []), ...(h.creds ?? [])]) { parts[f.name] = all.subarray(at, at + f.size).toString(); at += f.size; } ops.push({ ...h, parts }); c.end(JSON.stringify(h.op === "hello" ? { ok: true, profiles: ["login"] } : { ok: true, unit: `lvly-task-login-${h.task_id}` }) + "\n"); }); });
+  await new Promise((r) => srv.listen(sock, r)); const had = { sock: process.env.LIVELY_TASK_OP_SOCK, url: process.env.PUBLIC_URL }, job = await at("terminal/login-job.js"), cat = await at("terminal/catalog.js");
+  process.env.LIVELY_TASK_OP_SOCK = sock; process.env.PUBLIC_URL = "https://gw.example.test"; cat.installTenantSlugResolver(() => "pgt"); job.resetLoginJobCaches();
+  const launched = () => ops.filter((o) => o.op === "launch").at(-1);
+  try { return await fn({ ops, job, launched, pane: () => { const l = launched(), id = Number(l.env.LIVELY_LOGIN_JOB); return { id, l, tick: (screen) => job.onLoginJobTick(id, l.parts.job, { screen }), result: (secret) => job.onLoginJobResult(id, l.parts.job, { secret }) }; } }); }
+  finally { srv.close(); for (const [k, v] of [["LIVELY_TASK_OP_SOCK", had.sock], ["PUBLIC_URL", had.url]]) if (v === undefined) delete process.env[k]; else process.env[k] = v; cat.installTenantSlugResolver(() => null); job.resetLoginJobCaches(); fs.rmSync(dir, { recursive: true, force: true }); await itemsPool.query(`DELETE FROM org_login_job WHERE member_id LIKE 'shared-claude-%'`); }
+};
+const PAGE = "Browser didn't open? Use the url below to sign in\nhttps://claude.com/cai/oauth/authorize?code=true&x=1\nPaste code here if prompted >";
 
 const T = {
   async "L1 로그인한 차례대로 뒤에 붙고, 이름을 붙이고, 순서를 바꾼다 — 같은 칸의 다른 설정은 그대로다"() {
@@ -79,6 +93,20 @@ const T = {
   async "L9 로그인해도 자료 정리의 실행 계정으로 앉지 않는다 · 응답과 목록 어디에도 토큰이 없다"() {
     const r = await put(1), l = J([r, await list()]), t = (await rows(`SELECT (to_jsonb(c) - 'app_ai_account')::text AS rest, to_jsonb(c)::text AS whole FROM org_runtime_config c WHERE id=1`))[0];
     return [!t.rest.includes(ID(1)) && !t.whole.includes("sk-ant") && !l.includes("sk-ant"), { l }];
+  },
+  async "L11 화면 로그인 — 주소가 뜨고, 넣은 코드가 판에 가고, 판이 토큰을 돌려주면 목록 맨 뒤에 붙는다. 구성원이 아닌 이름표로도 끝까지 된다"() {
+    await put(1); return paneWorld(async (w) => {
+      const s = await call("shared_subscription_login_start", { id: ID(2), restart: false }), p = w.pane(); await p.tick(PAGE); const a = await call("shared_subscription_login_state", { id: ID(2) }), mid = await ids(); await call("shared_subscription_login_paste", { id: ID(2), code: "the-code#st" }); const got = await p.tick(PAGE);
+      await p.result(tok(2)); const b = await call("shared_subscription_login_state", { id: ID(2) }), lent = await sandboxLeaseFor({ requester: ID(2), harness: "claude" }); await call("shared_subscription_login_cancel", { id: ID(2) });
+      return [s.mode === "page" && w.launched().profile === "login" && w.launched().env.LIVELY_LOGIN_PURPOSE === "headless" && /^https:\/\/claude\.com\/cai\/oauth\/authorize/.test(a.url) && a.needsPaste === true && !a.stored && mid === "1" && got.paste === "the-code#st" && b.stored === true && !J(b).includes("sk-ant") && (await ids()) === "12" && lent.CLAUDE_CODE_OAUTH_TOKEN === tok(2) && !J(w.launched().env).includes(ID(2)), { s, a, mid, got, b, ids: await ids() }];
+    });
+  },
+  async "L12 그만두면 판을 멈추고, 뒤늦게 온 토큰은 받지 않는다 · 있던 구독의 다시 로그인을 그만두면 쓰던 토큰이 그대로다"() {
+    await put(1); return paneWorld(async (w) => {
+      await call("shared_subscription_login_start", { id: ID(2) }); const p = w.pane(); await p.tick(PAGE); await call("shared_subscription_login_cancel", { id: ID(2) }); const late = await errOf(p.result(tok(2))), gone = await secret(2);
+      await call("shared_subscription_login_start", { id: ID(1), restart: true }); await call("shared_subscription_login_cancel", { id: ID(1) }); const lent = await sandboxLeaseFor({ requester: ID(1), harness: "claude" });
+      return [late?.status === 410 && gone === null && w.ops.some((o) => o.op === "stop") && (await ids()) === "1" && lent.CLAUDE_CODE_OAUTH_TOKEN === tok(1), { late, gone: !!gone, ops: w.ops.map((o) => o.op), ids: await ids() }];
+    });
   },
   async "L10 화면 로그인이 끝난 뒤 상태를 물으면 다시 하라고 답한다 — 없는 시도에 코드를 넣지 못한다"() { const s = await call("shared_subscription_login_state", { id: ID(1) }), p = await errOf(call("shared_subscription_login_paste", { id: ID(1), code: "abcd1234" })); return [s.step === "failed" && p?.status === 409 && (await list()).length === 0, { s, p }]; },
 };
