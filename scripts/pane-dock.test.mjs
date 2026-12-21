@@ -300,7 +300,7 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
   //  #5577(원준 2026-12-11 «제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → 12-12 «여전히 너무 긴데» → «다른 탭은 늘 이름만») — 종전
   //   «아이콘으로 접지 않고 이름 일곱 자쯤(190)에서 멈춘 뒤 미끄러진다» 를 걷었다: 이 줄은 늘 접힌다 — 켜진 탭만 아이콘 · 이름(216 까지), 다른 탭은
   //   아이콘을 빼고 이름만(84). 값은 pane-tabs SW0 · NO1–NO7, 화면은 pane-shell-runtime TW.
-  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 112, minLabel: 112, max: 112, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 \};/.test(TABS_LIB)
+  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 84, minLabel: 96, max: 176, activeMax: 216, activeMin: 136, nameOnly: true, squareSize: 34 \};/.test(TABS_LIB)
     && /const met = sub \? SUB_TAB_METRICS : TAB_METRICS;/.test(PANES_TS)
     && !/if \(sub && plan\.mode === 'icons'\)/.test(PANES_TS)
     && /p\.bar\.classList\.toggle\('compact', plan\.mode === 'icons'\);/.test(PANES_TS)
@@ -313,11 +313,11 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
   check(/function dockViewerBar\(pane: Pane, key: TabKey \| null\): void \{/.test(PANES_TS)
     && /dockViewerBar\(pane, top && pane\.root\.classList\.contains\('dock-sub'\) && !!act && isFileTab\(act\) \? act : null\)/.test(PANES_TS)
     && /\.pn-sub-acts \.pn-ed-name \{ display: none; \}/.test(DOCK_CSS)
-    && /@container pnsidebar \(max-width: 519px\) \{\n\s*\.pn-sub-acts \.pn-ed-bar \.pn-web-btn\.ic \{ display: none; \}\n\s*\.pn-sub-acts \.pn-ed-bar \.pn-sub-fold \{ display: none; \}/.test(DOCK_CSS)
+    && /@container pnsidebar \(max-width: 719px\) \{\n\s*\.pn-sub-acts \.pn-ed-bar \.pn-web-btn\.ic \{ display: none; \}\n\s*\.pn-sub-acts \.pn-ed-bar \.pn-sub-fold \{ display: none; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top > \.pn-tabbar \{ container: pnsidebar \/ inline-size; \}/.test(DOCK_CSS)
     && /\.pn-sub-acts \.pn-web-btn\.ic\.pn-sub-more \{ display: none;/.test(DOCK_CSS)
     && /\.pn-sub-acts \.pn-web-btn\.ic\.pn-sub-more:not\(\[hidden\]\) \{ display: inline-flex; \}/.test(DOCK_CSS),
-    "W16o 3안 — 뷰어의 이름 줄을 걷고 단추를 파일 탭 줄 오른쪽 끝으로 옮긴다 · 곁칸이 좁으면(머리 줄 520 미만) 아이콘 단추를 [⋯] 로 접고 넓으면 늘어선다");
+    "W16o 3안 — 뷰어의 이름 줄을 걷고 단추를 파일 탭 줄 오른쪽 끝으로 옮긴다 · 곁칸이 좁으면(머리 줄 720 미만) 아이콘 단추를 [⋯] 로 접고 넓으면 늘어선다");
   check(/return tabBase\(key\) === 'editor' \? fileFace\(tabName\(key\)\)\.icon : d\.icon;/.test(PANES_TS)
     && /\.pn-pane\.dock-top\.dock-sub \.pn-tabwrap\.on \.pn-tab-x \{ opacity: 1; pointer-events: auto; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub \.pn-tab-x \{ left: auto; right: 8px;/.test(DOCK_CSS)

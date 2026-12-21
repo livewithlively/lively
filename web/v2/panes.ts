@@ -809,10 +809,12 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
    *   안 펴지는' 이력(hysteresis)이 생긴다. ②·③ 이면 ⌄ 가 서므로 그 폭을 뺀 줄에 다시 앉힌다. 폭을 읽는 순간 레이아웃이
    *   동기 계산되므로 이 되돌림은 화면에 안 보인다.
    *  ⚠ 얼려 둔 줄(마우스로 닫은 직후)은 재지 않는다 — 다시 나누면 다음 × 가 커서 밑에서 달아난다(thaw 가 푼 뒤에 잰다). */
+  const VIEWER_MORE_W = 44;   // 좁은 줄에서 뷰어가 켜지면 서는 [⋯] 의 폭(단추 + 간격)
   function fit(p: Pane): void {
     if (p.frozen) { syncMore(p); return; }
     const wraps = wrapsOf(p);
     p.bar.classList.remove('compact', 'shrunk', 'has-more', 'icon-tabs');
+    p.tabs.classList.remove('mk-on', 'mk-jump');               // #6629 옮겨 가던 밑줄 층은 옛 줄 폭(--mk-w)을 쥐고 있어, 줄이 좁아지면 다 들어가는데도 «넘쳤다» 로 셈하게 했다([n ▾] 가 서서 탭을 더 밀었다)
     for (const w of wraps) { w.style.width = ''; w.style.height = ''; }
     restoreTitles(p);
     const full = p.tabs.clientWidth;
@@ -832,6 +834,15 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (plan.mode !== 'full') {
       p.bar.classList.add('shrunk');                            // ⌄ 가 선다 — 그 폭을 뺀 줄에 다시 앉힌다
       plan = planTabs(tabsIn, room(p.tabs.clientWidth), met);
+    }
+    //  #6629 원준 2026-12-21 «누르니까 파비콘같은거만 나오고 … 개 삐걱거려» — 자료 탭에선 이름이 다 보이다가 파일 탭을 누르면 뷰어 단추([⋯])가 서고
+    //   켜진 탭이 넓어져 나머지가 아이콘으로 접혔다. 접을지 말지는 **어느 탭이 켜졌든 같아야** 한다 — 파일이 켜졌을 때를 미리 셈해, 그때 접힐 줄이면 지금도 접는다.
+    const isFileAt = (i: number): boolean => isFileTab(wraps[i].dataset.tab || '');
+    const onAt = tabsIn.findIndex((t) => t.active);
+    if (sub && !plan.iconOnly && onAt >= 0 && !isFileAt(onAt)) {
+      const fi = tabsIn.findIndex((_, i) => isFileAt(i));
+      const sim = fi < 0 ? null : planTabs(tabsIn.map((t, i) => ({ ...t, active: i === fi, natural: i === fi ? met.activeMax : t.natural })), room(p.tabs.clientWidth) - VIEWER_MORE_W, met);
+      if (sim?.iconOnly) plan = { mode: 'icons', iconOnly: true, overflow: false, widths: tabsIn.map((t, i) => (i === onAt ? plan.widths[i] : met.squareSize!)) };
     }
     //  아주 좁은 곁칸(240 안팎)에선 탭 하나도 줄보다 넓다 — 줄 폭에서 멈추고 이름은 가운데를 줄인다(아이콘 · × 가 잘려 나가지 않게).
     if (sub) { const cap = Math.max(met.icon, Math.floor(room(p.tabs.clientWidth))); plan = { ...plan, widths: plan.widths.map((w) => Math.min(w, cap)) }; }
@@ -853,8 +864,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (sub) { revealSubOn(p); requestAnimationFrame(() => revealSubOn(p)); }   // #6629 줄 오른쪽 단추가 접힘(compact · icon-tabs)에 따라 서고 빠지면 줄 폭이 한 번 더 바뀐다 — 그 뒤에 한 번 더 켜진 탭을 보인다(좁은 곁칸에서 켜진 탭이 오른쪽에 잘리던 것)
     syncMore(p);        // 접고도 남는 넘침만 '더 있다'(그늘)로 말한다
   }
-  //  파일 이름은 **가운데**를 줄인다(파인더 문법) — 끝을 줄이면 「붙여넣은 그림 20260930-….png」 여럿이 모두 「붙여넣은 그…」
-  //   같은 글자가 된다(실측: 자료의 붙여넣은 그림 탭 다섯이 앞머리가 같다). 끝(날짜·확장자)을 남겨야 서로 가린다.
+  //  파일 이름은 확장자를 먼저 빼고 끝을 줄인다(#6629 원준 2026-12-21 «곁...후비교 개에바» — 옛 가운데 말줄임을 걷었다 · lib/pane-tabs fitName).
   //   다른 탭(자료·지식…)은 짧은 이름이라 끝 말줄임(CSS) 그대로 둔다.
   let measureCtx: CanvasRenderingContext2D | null | undefined;
   function midEllipsis(full: string, px: number, font: string): string {

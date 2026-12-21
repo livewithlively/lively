@@ -275,14 +275,14 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
 .pn-pane.dock-top .pn-sub-acts .pn-tab-more.pn-sub-list { display: inline-flex; align-items: center; gap: 2px; width: auto; height: 34px; padding: 0 6px 0 10px;
   border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font-size: 14px; font-weight: 600; }
 .pn-pane.dock-top .pn-sub-acts .pn-tab-more.pn-sub-list svg { width: 14px; height: 14px; }
-/* 넓으면 단추가 늘어서고 [⋯] 는 없다 · 좁으면(머리 줄 520 미만) 아이콘 단추를 [⋯] 하나로 접는다. 고치는 중의 [← 보기] · [저장](글자 단추)은 늘 선다. */
+/* 넓으면 단추가 늘어서고 [⋯] 는 없다 · 좁으면(머리 줄 720 미만) 아이콘 단추를 [⋯] 하나로 접는다. 고치는 중의 [← 보기] · [저장](글자 단추)은 늘 선다. */
 .pn-sub-acts .pn-sub-more { display: none; }
 /* [⋯] 도 아이콘 단추(.pn-web-btn.ic)라 위 크기 규칙(0,3,0)이 «넓을 땐 숨김» 을 이겼다(실측 600px 에서 [⋯] 가 단추들과 같이 섰다) — 한 단 높여 숨긴다. */
 .pn-sub-acts .pn-web-btn.ic.pn-sub-more { display: none; color: var(--ink-sub); }
-@container pnsidebar (max-width: 519px) {
+@container pnsidebar (max-width: 719px) {
   .pn-sub-acts .pn-web-btn.ic.pn-sub-more:not([hidden]) { display: inline-flex; }
 }
-@container pnsidebar (max-width: 519px) {
+@container pnsidebar (max-width: 719px) {
   .pn-sub-acts .pn-ed-bar .pn-web-btn.ic { display: none; }
   .pn-sub-acts .pn-ed-bar .pn-sub-fold { display: none; }
   .pn-sub-acts .pn-ed-bar .pn-fine { display: none; }
@@ -476,9 +476,9 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
 .pn-pane.dock-top.dock-sub > .pn-tabbar:not(.has-more) > .pn-sub-acts .pn-tab-more.pn-sub-list { display: none; }
 .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.fade-l.fade-r {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
-/* 좁은 곁칸(머리 줄 520 미만) — 줄 오른쪽 단추가 파일 줄 폭의 절반을 먹었다(340 에서 탭 자리 131px · 켜진 탭 이름이 잘림).
+/* 좁은 곁칸(머리 줄 720 미만) — 줄 오른쪽 단추가 파일 줄 폭의 절반을 먹었다(340 에서 탭 자리 131px · 켜진 탭 이름이 잘림).
    [＋ 새 탭] 은 ＋ 하나로 · [n ▾] 는 여백을 줄여 탭에 폭을 돌려준다. 이름은 툴팁 · 읽어 주는 이름이 그대로 말한다. */
-@container pnsidebar (max-width: 519px) {
+@container pnsidebar (max-width: 719px) {
   .pn-sub-acts .pn-blank-new { width: 34px; padding: 0; justify-content: center; gap: 0; }
   .pn-sub-acts .pn-blank-new > span { display: none; }
   .pn-pane.dock-top .pn-sub-acts .pn-tab-more.pn-sub-list { padding: 0 4px 0 7px; }
@@ -489,9 +489,9 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
 .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.fade-r, .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.fade-l.fade-r {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); }
 /* 좁은 곁칸 — [자료 목록] 아이콘은 걷는다. 왼쪽에 붙은 자료 탭(가장 최근에 본 자료 탭 · panes.ts pn-stick)이 같은 일을 하고, 그 폭은 지금 보는 파일 이름에 돌려준다. */
-@container pnsidebar (max-width: 519px) { .pn-sub-acts .pn-web-btn.ic.pn-sub-back { display: none; } }
+@container pnsidebar (max-width: 719px) { .pn-sub-acts .pn-web-btn.ic.pn-sub-back { display: none; } }
 /* #6629 원준 2026-12-21 «자료탭 이따위로 나오는데» — 이름만 남은 탭(compact)도 작은 아이콘을 지킨다. 아이콘을 빼면 «자료» 가 맨 글자로
-   읽혀 탭 같지 않았고, 종류별 아이콘(panes-kit fileFace)이 생긴 뒤로는 아이콘이 곧 «무슨 파일인지». 폭은 SUB_TAB_METRICS.icon(112). */
+   읽혀 탭 같지 않았고, 종류별 아이콘(panes-kit fileFace)이 생긴 뒤로는 아이콘이 곧 «무슨 파일인지». 폭은 SUB_TAB_METRICS(84~176). */
 .pn-pane.dock-top.dock-sub > .pn-tabbar.compact .pn-tabwrap:not(.on) .pn-tab { gap: 6px; padding: 0 8px; justify-content: flex-start; }
 .pn-pane.dock-top.dock-sub > .pn-tabbar.compact:not(.icon-tabs) .pn-tabwrap:not(.on) .pn-tab-lead { display: inline-flex; visibility: visible; width: 22px; height: 22px; border-radius: 7px; }
 .pn-pane.dock-top.dock-sub > .pn-tabbar.compact:not(.icon-tabs) .pn-tabwrap:not(.on) .pn-tab-lead .pn-i.sm { width: 15px; height: 15px; }

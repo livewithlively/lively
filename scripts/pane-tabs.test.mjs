@@ -128,34 +128,38 @@ eq(p.widths, [220, 184], "W6 긴 이름도 켜진 탭 220 · 나머지 184 까�
 //  다른 탭은 이름만 84 → 넘치면 켜진 탭 136 까지 양보 → 미끄러짐. 옛 곁칸 줄(TAB_METRICS)은 그대로.
 //  #6629 원준 2026-12-21 «자료탭 이따위로 나오는데» — 아이콘이 빠진 탭은 맨 글자로 읽혀 탭 같지 않았다(종류별 아이콘이 생긴 뒤로는 아이콘이 곧 정보). 다른 탭도 작은 아이콘 + 이름(112).
 const SM = L.SUB_TAB_METRICS;
-eq([SM.icon, SM.activeMax, SM.activeMin, SM.nameOnly], [112, 216, 136, true], "SW0 독 아래 줄 치수 — 아이콘 · 이름 112 · 켜진 탭 216(넘치면 136) · 늘 접힘");
+eq([SM.icon, SM.activeMax, SM.activeMin, SM.nameOnly], [84, 216, 136, true], "SW0 독 아래 줄 치수 — 아이콘 · 이름 84(자리가 있으면 176 까지) · 켜진 탭 216(넘치면 136) · 늘 접힘");
 p = L.planTabs([T(200), T(300, true)], 1000, SM);
-eq([p.mode, p.widths, p.overflow], ["icons", [112, 216], false], "NO1 자리가 넉넉해도 다른 탭은 아이콘 · 이름 112 — 켜진 탭은 216 까지(접힘)");
+eq([p.mode, p.widths, p.overflow], ["icons", [176, 216], false], "NO1 #6629 자리가 넉넉하면 다른 탭도 이름만큼(176 까지) — 켜진 탭은 216 까지(원준 2026-12-21 «곁...후비교» — 자리가 남는데 112 에 갇혀 잘렸다)");
 p = L.planTabs([T(60), T(100, true)], 1000, SM);
-eq([p.mode, p.widths], ["icons", [112, 112]], "NO2 짧은 이름도 다른 탭은 112 · 켜진 탭도 다른 탭보다 좁아지지 않는다(112)");
+eq([p.mode, p.widths], ["icons", [84, 100]], "NO2 짧은 이름 — 다른 탭은 84 · 켜진 탭은 제 이름만큼(100)");
 p = L.planTabs([T(400, true)], 1000, SM);
 eq([p.mode, p.widths], ["icons", [216]], "NO3 켜진 탭 하나뿐 — 216 까지");
 p = L.planTabs([T(200), T(60), T(300)], 1000, SM);
-eq([p.mode, p.widths], ["icons", [112, 112, 112]], "NO4 켜진 탭이 없으면 모두 112");
+eq([p.mode, p.widths], ["icons", [176, 84, 176]], "NO4 켜진 탭이 없어도 다른 탭은 이름만큼(176 까지) · 짧은 이름은 84");
+p = L.planTabs([T(200), T(200), T(300, true)], 216 + 280, SM);
+eq([p.mode, p.widths, p.overflow], ["icons", [140, 140, 216], false], "NO4b 붐비면 다른 탭을 고르게 줄인다(176 → 140) — 켜진 탭 216 은 지킨다");
+p = L.planTabs([T(200), T(200), T(300, true)], 216 + 192, SM);
+eq(p.widths, [96, 96, 216], "NO4c 경계 — 다른 탭이 정확히 96 까지 내려가면 그 폭으로 앉는다(그 아래로는 접는다)");
 const crowd = [T(300), T(300), T(300), T(300), T(216, true)];
-p = L.planTabs(crowd, 4 * 112 + 216, SM);
-eq([p.widths, p.overflow], [[112, 112, 112, 112, 216], false], "NO5 경계 — 다른 탭 112 × 4 + 켜진 탭 216 에 딱 들어간다");
-p = L.planTabs(crowd, 4 * 112 + 216 - 1, SM);
-eq([p.widths, p.overflow], [[112, 112, 112, 112, 215], false], "NO5b 1px 모자라면 켜진 탭이 1px 양보(215) — 다른 탭 112 그대로");
+p = L.planTabs(crowd, 4 * 96 + 216, SM);
+eq([p.widths, p.overflow], [[96, 96, 96, 96, 216], false], "NO5 경계 — 다른 탭 96 × 4 + 켜진 탭 216 에 딱 들어간다");
+p = L.planTabs(crowd, 4 * 84 + 216 - 1, SM);
+eq([p.widths, p.overflow], [[84, 84, 84, 84, 215], false], "NO5b 더 모자라면 다른 탭은 84 에서 멈추고 켜진 탭이 양보(215)");
 p = L.planTabs([T(250, true), ...Array(7).fill(0).map(() => T(300))], 238, SM);
 eq([p.mode, p.widths[0], p.widths.slice(1).every((w) => w === 34), p.overflow, p.iconOnly], ["icons", 136, true, true, true], "NO6 좁은 곁칸의 여덟 탭 — 다른 탭은 34px 아이콘, 켜진 탭은 이름이 읽히는 136(#6629 원준 2026-12-20 «켜진 탭도 이름이 없다»), 넘치면 스크롤");
 p = L.planTabs([T(300, true), T(300)], 1000);
 eq([p.mode, p.widths], ["full", [220, 184]], "NO7 옛 곁칸 줄(TAB_METRICS · nameOnly 없음)은 넉넉하면 그대로 편다");
 
 // #6229: 조밀한 아이콘의 경계, 넓혔을 때 복원, 새 탭 대상.
-p = L.planTabs(crowd, 4 * 112 + 136, SM);
+p = L.planTabs(crowd, 4 * 84 + 136, SM);
 check(!p.iconOnly, "SQ1 최소 이름 폭에 정확히 들어가면 이름 유지");
-p = L.planTabs(crowd, 4 * 112 + 136 - 1, SM);
+p = L.planTabs(crowd, 4 * 84 + 136 - 1, SM);
 check(p.iconOnly && p.widths.slice(0, -1).every(w => w === 34) && p.widths.at(-1) === 136, "SQ2 1px 모자라면 다른 탭은 정사각 아이콘 · 켜진 탭은 이름(136) 그대로(#6629)");
 p = L.planTabs([T(300), T(300), T(300)], 50, SM);
 check(p.iconOnly && p.widths.every(w => w === 34), "SQ2b 켜진 탭이 없으면(다른 앱이 켜짐) 모두 34 아이콘");
 p = L.planTabs([T(90, true), ...Array(6).fill(0).map(() => T(300))], 100, SM);
-check(p.iconOnly && p.widths[0] === 112, "SQ2c 켜진 탭 이름이 짧으면 탭 바닥 폭(112)까지만 — 136 으로 부풀리지 않는다");
+check(p.iconOnly && p.widths[0] === 90, "SQ2c 켜진 탭 이름이 짧으면 제 이름 폭(90)까지만 — 136 으로 부풀리지 않는다");
 p = L.planTabs([T(300, true), T(300)], 60, L.TAB_METRICS);
 check(p.iconOnly && p.widths.every(w => w === 34), "SQ2d 옛 곁칸 줄(TAB_METRICS)은 종전대로 켜진 탭도 34");
 p = L.planTabs(crowd, 1000, SM);
@@ -171,14 +175,14 @@ eq(L.newTabPart?.('', false), null, "NT6 앱이 없으면 새 탭 대상 없음"
 // 파일 이름 줄이기 (FN1–FN6) — 글자마다 10px 인 가짜 자(측정은 셸이 캔버스로 한다)
 const W10 = (s) => [...s].length * 10;
 eq(L.fitName("붙여넣은그림_1.png", 999, W10), "붙여넣은그림_1.png", "FN1 다 들어가면 그대로");
-eq(L.fitName("세션복제_띄울컴퓨터_고친판.png", 120, W10), "세션복제…고친판.png", "FN2 확장자 + 본 이름 네 자 이상 — 앞 반 · 뒤 반 + 확장자(종전 파인더 꼴)");
-eq(L.fitName("가나다라마바사.png", 90, W10), "가나…바사.png", "FN2b 확장자 + 본 이름 정확히 네 자(경계, 9칸) — 확장자를 남긴다");
+eq(L.fitName("세션복제_띄울컴퓨터_고친판.png", 120, W10), "세션복제_띄울컴퓨터_…", "FN2 #6629 넘치면 확장자를 빼고 **끝**을 줄인다 — 앞에서부터 읽힌다(원준 2026-12-21 «곁...후비교 개에바» — 가운데 말줄임을 걷었다)");
+eq(L.fitName("가나다라마바사.png", 110, W10), "가나다라마바사.png", "FN2b 경계 — 확장자까지 정확히 들어가면(110) 그대로");
 eq(L.fitName("가나다라마바사.png", 89, W10), "가나다라마바사", "FN2c 1px 모자라면 확장자를 빼고 — 본 이름(70)이 통째로 들어가니 그대로");
 eq(L.fitName("AGENTS.md", 70, W10), "AGENTS", "FN3 네 자도 안 남는데 본 이름은 통째로 들어간다 — 확장자만 뺀다(«A…ENTS» 가 아니라)");
 const a3 = L.fitName("세션복제_띄울컴퓨터_지금라이브.png", 60, W10), b3 = L.fitName("세션복제_띄울컴퓨터_고친판.png", 60, W10);
-eq([a3, b3], ["세…금라이브", "세…_고친판"], "FN3b 확장자를 빼고 뒤를 더 남긴다 — 끝만 다른 두 이름이 서로 다르다(종전 꼴이면 둘 다 «세….png»)");
+eq([a3, b3], ["세션복제_…", "세션복제_…"], "FN3b 가운데를 파내지 않는다 — 앞에서부터(«세…금라이브» 꼴 금지). 끝만 다른 이름은 탭 폭(NO1 176)과 툴팁이 가른다");
 eq(L.fitName("세션복제_띄울컴퓨터_고친판.png", 25, W10), "세…", "FN4 두 자도 안 남으면 끝 말줄임(앞 글자라도)");
-eq(L.fitName("README_긴_이름_파일", 60, W10), "R…름_파일", "FN5 확장자 없는 이름 — 뒤를 더 남겨 줄인다");
+eq(L.fitName("README_긴_이름_파일", 60, W10), "READM…", "FN5 확장자 없는 이름 — 끝을 줄인다");
 eq([L.fitName(".env", 20, W10), L.fitName(".bashrc", 30, W10)], [".…", ".b…"], "FN7 본 이름이 없는 이름(«.env») — 빈 글자가 아니라 끝 말줄임(격리 리뷰)");
 eq([L.fitName("가나다.png", 0, W10), L.fitName("가나다.png", NaN, W10), L.fitName("가나다.png", 30, () => 0)], ["가나다.png", "가나다.png", "가나다.png"], "FN6 폭이 0 · NaN 이거나 자가 0 을 돌려주면 그대로(던지지 않는다)");
 
