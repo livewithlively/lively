@@ -7,6 +7,7 @@
 //  · *_get · *_find · record_resolve
 //  공개범위: 목적 · 믿음은 자리의 공개범위로, 근거 줄은 가리키는 자료의 공개범위로 거른다(보는 사람 = ctx.member, 관리자는 거르지 않는다).
 // =====================================================================
+import { nodeUsable, runChoiceOf } from "./run-setup.js";
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256, steeredBy,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
 import { runsOfAgent, feedbackOf, routineStatusOf, readOr, agentToolChoices } from "./agent-run.js";
@@ -759,6 +760,8 @@ export function registerReads(def: Def): void {
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
       requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),
       tool_choices: await agentToolChoices(),
+      //  #6666 — 모델 · 생각 깊이 · 도는 컴퓨터와 고를 수 있는 컴퓨터(함께 쓰는 것 · 책임자의 것).
+      run: { ...runChoiceOf(a.run_setup), nodes: (await (await import('../../node/store.js')).listNodes()).filter((n) => nodeUsable(n, String(a.sponsor_member))).map((n) => ({ id: n.id, name: n.name, shared: n.shared, last_seen: n.last_seen })) },
       identity: memberId ? await identitySummary(memberId) : null,
       //  #5827 2단계 — 바깥 앱: 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다) · 쓰기 범위(관리자가 판정) · 고를 수 있는 슬랙 다리.
       writes: Array.isArray(a.writes) ? a.writes : [],
@@ -771,6 +774,6 @@ export function registerReads(def: Def): void {
     const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));
     return { agent: { key: a.key, name: a.name, default: await isDefaultAgent(q, a.id), stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
       goals, waiting, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
-      spec, runs: await runsOfAgent(q, a, 20), feedback: await feedbackOf(q, Number(a.id), 30), viewer_may_request: viewerMayRequest };
+      spec, runs: await runsOfAgent(q, a, 20, { member: c.member, admin: c.admin }), feedback: await feedbackOf(q, Number(a.id), 30), viewer_may_request: viewerMayRequest };
   });
 }

@@ -10,12 +10,16 @@
 //   S6  한 사람의 자료를 읽었거나 읽을 허용이 있는 실행 → 켬 · 그 대화만의 홈
 //   S7  꺼진 실행의 홈은 늘 이번만의 홈이다
 //   S8  에이전트 설정의 모델 · 생각 깊이 · 컴퓨터 → 그대로 · 꼴이 아닌 값은 정하지 않은 것
+//   C1  설정 고치기 — 준 칸만 바뀐다 · 빈 글 · null 은 기본값으로 · 틀린 값은 까닭과 함께 거절되고 저장되지 않는다
+//   C2  고를 수 있는 컴퓨터 — 함께 쓰는 것 · 책임자의 것만. 남의 것 · 꺼 둔 것 · 세션 호스트 · 없는 것은 안 된다
+//   C3  책임자를 바꾸면 전에 고른 그 사람의 컴퓨터는 더 쓸 수 없다고 말한다 · 함께 바꾸면 된다
 //   S9  지시가 이 판정과 같은 말을 한다 — 켜졌으면 못 한다고 하지 않고, 꺼졌으면 있다고 하지 않는다 · 홈이 남는지도 맞게 말한다
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ActorRef, Audience, Requester } from "../../agent-runtime/contract.js";
 import { composeInstructions, type RunInstructionsInput } from "./run-instructions.js";
-import { isOwnWork, runChoiceOf, setupOf, type SetupInput } from "./run-setup.js";
+import { EFFORT_LEVELS } from "../../agent-jobs/runner.js";
+import { choiceText, EFFORTS, isOwnWork, nextChoice, nodeUsable, runChoiceOf, setupOf, type NodeLite, type SetupInput } from "./run-setup.js";
 
 const person = (o: Partial<ActorRef> = {}): ActorRef => ({ system: "slack", externalId: "U1", kind: "person", memberId: "u1", standing: "member", assurance: "proven", displayName: "유하나", ...o });
 const bot = (externalId: string): ActorRef => ({ system: "lively", externalId, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
@@ -58,4 +62,24 @@ test("★ S9 지시가 판정과 같은 말을 한다", () => {
   assert.match(own, /다음 실행에도 남아/); assert.match(fresh, /끝나면 사라진다/); assert.match(conv, /이 대화의 것이다/); for (const t of [fresh, conv]) assert.doesNotMatch(t, /다음 실행에도 남아/);
   assert.match(off, /이 자리에 없고 청해도 받을 수 없다/); assert.doesNotMatch(off, /네게는 컴퓨터가/);
   assert.equal(say(undefined), off, "환경을 적지 않으면 꺼진 것이다");
+});
+
+const N = (o: Partial<NodeLite>): NodeLite => ({ id: "x", name: "x", owner_member: "sp", shared: false, enabled: true, session_host: false, ...o });
+const NODES = [N({ id: "mine" }), N({ id: "team-mac", owner_member: "boss", shared: true }), N({ id: "others", owner_member: "u2" }), N({ id: "off", enabled: false }), N({ id: "host", shared: true, session_host: true })];
+const fix = (now: Partial<typeof NONE>, i: Record<string, unknown>, sponsor = "sp"): ReturnType<typeof nextChoice> => nextChoice({ ...NONE, ...now } as never, i, { sponsor, nodes: NODES });
+test("★ C1 설정 고치기 — 준 칸만 바뀌고, 빈 글은 기본값이고, 틀린 값은 저장되지 않는다", () => {
+  assert.deepEqual(fix({ model: "claude-opus-5-5" as never, node: "mine" as never }, { effort: "high" }), { choice: { model: "claude-opus-5-5", effort: "high", node: "mine" }, errors: [] });
+  assert.deepEqual(fix({ model: "claude-opus-5-5" as never, effort: "max" as never }, { model: "", effort: null }).choice, NONE);
+  for (const bad of [{ model: "a b" }, { model: 3 }, { effort: "아주 깊게" }, { effort: "HIGH" }, { node: ["mine"] }]) { const r = fix({}, bad); assert.equal(r.errors.length, 1, JSON.stringify(bad)); assert.deepEqual(r.choice, NONE); }
+  assert.deepEqual([...EFFORTS], [...EFFORT_LEVELS], "하네스가 받는 깊이와 다르다");
+  assert.equal(choiceText({ model: "claude-opus-5-5", node: "mine" }), "모델 claude-opus-5-5 · 생각 깊이 기본 · 컴퓨터 mine"); assert.equal(choiceText(null), "모델 기본 · 생각 깊이 기본 · 워크스페이스의 실행 자리");
+});
+test("★ C2 고를 수 있는 컴퓨터 — 함께 쓰는 것과 책임자의 것만", () => {
+  assert.deepEqual(NODES.filter((n) => nodeUsable(n, "sp")).map((n) => n.id), ["mine", "team-mac"]);
+  for (const id of ["mine", "team-mac"]) assert.deepEqual(fix({}, { node: id }).errors, [], id);
+  for (const id of ["others", "off", "host", "없는-것", "no-such", "../x"]) { const r = fix({}, { node: id }); assert.equal(r.errors.length, 1, id); assert.equal(r.choice.node, null); }
+});
+test("★ C3 책임자가 바뀌면 그 사람의 컴퓨터는 더 쓸 수 없다", () => {
+  assert.equal(fix({ node: "mine" as never }, {}, "u2").errors.length, 1); assert.deepEqual(fix({ node: "mine" as never }, { node: "others" }, "u2"), { choice: { ...NONE, node: "others" }, errors: [] });
+  assert.deepEqual(fix({ node: "mine" as never }, { node: "" }, "u2").errors, []); assert.deepEqual(fix({ node: "team-mac" as never }, {}, "u2").errors, []);
 });

@@ -16,12 +16,39 @@ const unplaced = (a: Audience): boolean => a.placeKey.startsWith("lively:work:")
 
 /** 에이전트 설정의 실행 칸(agent.run_setup) — 정하지 않은 칸은 null 이고, 그때는 계정과 워크스페이스의 기본값이다. */
 export interface RunChoice { model: string | null; effort: string | null; node: string | null }
+/** 하네스가 받는 생각 깊이(agent-jobs/runner EFFORT_LEVELS 와 같다 — 시험이 견준다). */
+export const EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9.\-[\]]{1,63}$/, NODE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 const word = (v: unknown, re: RegExp): string | null => (typeof v === "string" && re.test(v.trim()) ? v.trim() : null);
 /** 저장된 값을 읽는다 — 꼴이 아닌 것은 정하지 않은 것으로 본다. */
 export function runChoiceOf(raw: unknown): RunChoice {
   const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  return { model: word(o.model, /^[A-Za-z0-9][A-Za-z0-9._\-[\]]{0,79}$/), effort: word(o.effort, /^[a-z]{1,20}$/), node: word(o.node, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/) };
+  return { model: word(o.model, MODEL), effort: word(o.effort, /^[a-z]{1,20}$/), node: word(o.node, NODE) };
 }
+/** 고를 수 있는 컴퓨터인가 — 워크스페이스가 함께 쓰는 것이거나 그 에이전트의 책임자가 주인인 것. 남의 컴퓨터에서 셸을 돌리게 하지 않는다. 실행기도 띄울 때 같은 자로 다시 본다. */
+export interface NodeLite { id: string; name: string; owner_member: string; shared: boolean; enabled: boolean; session_host?: boolean }
+export const nodeUsable = (n: NodeLite, sponsor: string): boolean => n.enabled && n.session_host !== true && (n.shared || n.owner_member === sponsor);
+/**
+ * 설정을 고친다 — 준 칸만 바꾸고 빈 글은 «기본값으로» 다. 틀린 값은 까닭과 함께 돌려준다(말없이 버리지 않는다).
+ *  책임자가 바뀌면 전에 고른 컴퓨터가 남의 것이 될 수 있어 함께 본다.
+ */
+export function nextChoice(now: RunChoice, i: { model?: unknown; effort?: unknown; node?: unknown }, o: { sponsor: string; nodes: readonly NodeLite[] }): { choice: RunChoice; errors: string[] } {
+  const errors: string[] = [], choice = { ...now };
+  const put = (k: keyof RunChoice, ok: (v: string) => boolean, why: string): void => {
+    if (i[k] === undefined) return;
+    const v = i[k] === null ? "" : i[k];
+    if (typeof v !== "string" || (v.trim() && !ok(v.trim()))) { errors.push(why); return; }
+    choice[k] = v.trim() || null;
+  };
+  put("model", (v) => MODEL.test(v), "model 은 모델 id 다(예: claude-opus-5-5) — 빈 글이면 계정의 기본값");
+  put("effort", (v) => EFFORTS.includes(v), `effort 는 ${EFFORTS.join(" · ")} 가운데 하나다 — 빈 글이면 계정의 기본값`);
+  const usable = (id: string): boolean => { const n = o.nodes.find((x) => x.id === id); return !!n && nodeUsable(n, o.sponsor); };
+  put("node", usable, "node 는 워크스페이스가 함께 쓰는 컴퓨터이거나 책임자의 컴퓨터여야 한다 — 빈 글이면 워크스페이스의 실행 자리");
+  if (i.node === undefined && choice.node && !usable(choice.node)) errors.push(`지금 정한 컴퓨터 '${choice.node}' 는 이 책임자가 쓸 수 있는 것이 아니다 — node 를 다시 정한다(빈 글이면 워크스페이스의 실행 자리)`);
+  return { choice, errors };
+}
+/** 사람이 읽는 말 — 변경안과 화면이 함께 쓴다. */
+export const choiceText = (raw: unknown): string => { const c = runChoiceOf(raw); return `모델 ${c.model ?? "기본"} · 생각 깊이 ${c.effort ?? "기본"} · ${c.node ? `컴퓨터 ${c.node}` : "워크스페이스의 실행 자리"}`; };
 
 export interface SetupInput {
   agentKey: string;

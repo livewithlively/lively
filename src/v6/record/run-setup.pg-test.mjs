@@ -8,6 +8,11 @@
 //   T4  에이전트 설정의 모델 · 생각 깊이 · 컴퓨터 → 그대로 실린다 · 다른 에이전트에는 섞이지 않는다
 //   T5  정해 둔 업무(그 에이전트 자신) → 켬 · 제 홈 / 다른 에이전트의 이름을 댄 업무 → 끔
 //   T6  칸이 아직 없는 DB(롤 창) → 기본값으로 돈다
+//   C1  설정 화면 — 모델 · 생각 깊이 · 컴퓨터와 고를 수 있는 컴퓨터를 준다(남의 컴퓨터는 이름도 없다)
+//   C2  책임자가 모델만 바꾼다 → 바로 된다 · 컴퓨터를 바꾼다 → 관리자의 판정을 기다린다 · 관리자가 바꾼다 → 다음 실행부터 그 컴퓨터다
+//   C3  고를 수 없는 컴퓨터 · 모르는 깊이 → 거절되고 그대로다 · 책임자를 바꾸면 그 사람의 컴퓨터를 다시 고르라고 한다
+//   R1  최근 실행 — 실행 코어의 것과 옛 길의 것이 때 차례로 섞인다 · 다른 에이전트의 것은 없다
+//   R2  대화는 어디서 돌아 어떻게 끝났는지만 — 물은 말 · 답 · 실패한 까닭이 책임자에게도 실리지 않는다 / 맡긴 일의 결과는 책임자와 관리자만 본다
 //   H1  모두에게 가는 훅 — 도구에 붙는 것만 기본 에이전트에게 실린다 · 세션의 시작과 끝에 붙는 것은 실리지 않는다 · 다른 에이전트는 배정받은 것만
 //   H2  세션에 붙는 훅도 그 에이전트에게 따로 배정하면 실린다 · 금지하면 도구에 붙는 것도 빠진다 · 몇 사람만 받는 훅은 오지 않는다
 //   H3  짝훅이 있는 스킬 — 컴퓨터를 쓰는 실행에는 훅과 함께 오고, 쓰지 않는 실행에는 오지 않는다 · 짝훅이 실리지 않으면 스킬도 오지 않는다
@@ -16,7 +21,7 @@
 //   H6  끝난 실행 · 없는 실행에는 주지 않는다
 import { policyWorld } from "./test-world.mjs";
 
-await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, decide, inW, itemsPool, open, own, sql }) => {
+await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, decide, inW, open, own, record, sql }) => {
   const bare = { model: null, effort: null, node: null, timeoutMin: null }, eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const c1 = await open({ conv: "t1" }), d1 = await open({ conv: "t1d", audience: D1 });
   chk("★ T1 채널의 부탁은 제 홈, 1:1 은 그 대화만의 홈에서 컴퓨터를 쓴다 · 지시도 그렇게 말한다", eq(c1.r.policy.setup, { builtin: true, home: "own", ...bare }) && eq(d1.r.policy.setup, { builtin: true, home: "conversation", ...bare })
@@ -36,6 +41,30 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const work = (key) => ({ actor: { system: "lively", externalId: `agent:${key}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null }), place = { scope: "group", placeKey: "lively:work:closed", memberId: null, hasExternal: false };
   const t5 = await open({ conv: "t5", agent: "closed", requester: work("closed"), audience: place, mode: "autonomous" }), t5b = await open({ conv: "t5b", agent: "closed", requester: work("liv"), audience: place, mode: "autonomous" });
   chk("★ T5 정해 둔 업무는 제 홈에서 컴퓨터를 쓴다 · 다른 에이전트의 이름을 댄 업무에는 켜지 않는다", t5.r.ok && t5.r.policy.setup.builtin && t5.r.policy.setup.home === "own" && (!t5b.r.ok || t5b.r.policy.setup.builtin === false), [t5.r.ok ? t5.r.policy.setup : t5.r, t5b.r.ok ? t5b.r.policy.setup : t5b.r]);
+
+  // ══════════ 설정 — 모델 · 생각 깊이 · 컴퓨터 ══════════
+  await sql(W1, `UPDATE agent SET run_setup = NULL WHERE key = 'closed'`);
+  for (const [id, name, owner, shared, on] of [["mac-sp", "책임자의 맥", "sp", false, true], ["team-mac", "함께 쓰는 맥", "boss", true, true], ["mac-u2", "두리의 맥", "u2", false, true], ["mac-off", "꺼 둔 맥", "sp", false, false]]) await sql(W1, `INSERT INTO org_node(id, name, kind, owner_member, shared, enabled) VALUES ($1, $2, 'member', $3, $4, $5)`, [id, name, owner, shared, on]);
+  const as = (who, admin) => (o) => inW(W1, async () => { try { return await record.call("agent_define", { surface: "web", member: who, admin }, { key: "closed", reason: "시험", apply: true, ...o }); } catch (e) { return { threw: true, msg: String(e?.message ?? e) }; } }), sponsor = as("sp", false), boss = as("boss", true);
+  const saved = async () => (await sql(W1, `SELECT run_setup FROM agent WHERE key = 'closed'`))[0].run_setup, see = (who, admin = false) => inW(W1, () => record.call("agent_overview", { surface: "web", member: who, admin }, { agent: "closed" }));
+  const o1 = await see("sp");
+  chk("★ C1 설정 화면은 고를 수 있는 컴퓨터만 준다 — 함께 쓰는 것과 책임자의 것", eq([o1.spec.run.model, o1.spec.run.effort, o1.spec.run.node], [null, null, null]) && o1.spec.run.nodes.map((n) => n.id).sort().join() === "mac-sp,team-mac" && !JSON.stringify(o1.spec.run).includes("두리의 맥"), o1.spec.run);
+  const m1 = await sponsor({ model: "claude-opus-5-5", effort: "high" }), after1 = await saved(), m2 = await sponsor({ node: "mac-sp" }), after2 = await saved(), m3 = await boss({ node: "mac-sp" }), t5n = await open({ conv: "c2", agent: "closed" });
+  chk("★ C2 모델은 책임자가 바로 바꾸고, 컴퓨터는 관리자가 확정한다 · 다음 실행부터 실린다", m1.status === "applied" && eq(after1, { node: null, model: "claude-opus-5-5", effort: "high" }) | (after1.model === "claude-opus-5-5" && after1.effort === "high" && after1.node === null) && m2.status === "proposed" && m2.judge === "role:admin" && after2.node === null && m3.status === "applied" && eq([t5n.r.policy.setup.model, t5n.r.policy.setup.effort, t5n.r.policy.setup.node], ["claude-opus-5-5", "high", "mac-sp"]), [m1, after1, m2, m3, t5n.r.policy?.setup]);
+  const bad = [await boss({ node: "mac-u2" }), await boss({ node: "mac-off" }), await boss({ effort: "아주 깊게" }), await boss({ sponsor_member: "sp2" })], kept = await saved(), moved = await boss({ sponsor_member: "sp2", node: "" });
+  chk("★ C3 고를 수 없는 것은 거절되고 그대로다 · 책임자를 바꾸면 그 사람의 컴퓨터를 다시 고르게 한다", bad.every((x) => x.threw) && /책임자의 컴퓨터/.test(bad[0].msg) && /node 를 다시 정한다/.test(bad[3].msg) && kept.node === "mac-sp" && moved.status === "applied" && (await saved()).node === null, [bad.map((x) => x.msg), kept, moved]);
+  await boss({ sponsor_member: "sp", model: "", effort: "" });
+
+  // ══════════ 최근 실행 ══════════
+  const conv = async (key, scope) => Number((await sql(W1, `INSERT INTO org_agent_conversation(system, installation_id, conversation_key, agent_key, audience) VALUES ('slack', 'i1', $1, 'closed', $2::jsonb) RETURNING id`, [key, JSON.stringify({ scope, placeKey: key, memberId: null, hasExternal: false })]))[0].id);
+  const run = async (o) => sql(W1, `INSERT INTO org_agent_run(conversation_id, state, requester, requester_key, requester_member, mode, audience, asked_agent, agent, prompt, result_text, error_message, work, created_at, ended_at) VALUES ($1, $2, '{}'::jsonb, 'k', $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11::jsonb, now() - ($12 || ' minutes')::interval, now())`,
+    [o.conv, o.state, o.by ?? "u1", o.mode ?? "shared", JSON.stringify({ scope: o.scope, placeKey: "p", memberId: null, hasExternal: false }), o.key ?? "closed", JSON.stringify({ key: o.key ?? "closed", name: "x" }), o.prompt ?? "연봉이 얼마인지 알려 줘", o.result ?? null, o.error ?? null, o.work ? JSON.stringify(o.work) : null, String(o.ago)]);
+  const cDm = await conv("dm1", "person"), cCh = await conv("ch1", "channel"), cW = await conv("w1", "group");
+  await run({ conv: cDm, state: "done", scope: "person", mode: "personal", result: "연봉은 비밀입니다", ago: 5 }); await run({ conv: cCh, state: "failed", scope: "channel", error: "채널에서 물은 것이 실패한 까닭", ago: 4 }); await run({ conv: cW, state: "done", scope: "group", mode: "autonomous", work: { agentKey: "closed", routine: "daily", title: "매일 점검" }, result: "점검 결과 이상 없음", ago: 3 }); await run({ conv: cCh, state: "waiting", scope: "channel", ago: 2 }); await run({ conv: cCh, state: "done", scope: "channel", key: "liv", ago: 1 });
+  await sql(W1, `INSERT INTO org_app_ai_run(app_id, label, status, source, record_agent, requester, requester_kind, kind, account_kind, executor, prompt, created_at) VALUES ('agent-record', '옛 길의 실행', 'done', 'schedule', 'closed', 'boss', 'member', 'agent', 'api_key', 'job', 'p', now() - interval '210 seconds')`).catch(async (e) => { chk("준비 — 옛 길의 실행 행", false, String(e?.message ?? e)); });
+  const bySp = (await see("sp")).runs, byU2 = (await see("u2")).runs, byBoss = (await see("boss", true)).runs, list = (await inW(W1, () => record.call("agent_list", { surface: "web", member: "u2" }, {}))).agents.find((a) => a.key === "closed").last_run;
+  chk("★ R1 실행 코어와 옛 길의 것이 때 차례로 섞인다 · 다른 에이전트의 것은 없다 · 목록의 마지막 실행도 같다", bySp.map((r) => `${r.label}:${r.status}`).join(" | ") === "채널 대화:waiting | 매일 점검:done | 옛 길의 실행:done | 채널 대화:failed | 1:1 대화:done" && list.status === "waiting", [bySp.map((r) => `${r.label}:${r.status}`), list]);
+  chk("★ R2 대화의 내용은 책임자에게도 실리지 않는다 · 맡긴 일의 결과는 책임자와 관리자만 본다", [bySp, byU2, byBoss].every((x) => !/연봉|실패한 까닭/.test(JSON.stringify(x))) && /점검 결과 이상 없음/.test(JSON.stringify(bySp)) && /점검 결과 이상 없음/.test(JSON.stringify(byBoss)) && !/점검 결과/.test(JSON.stringify(byU2)), [bySp, byU2]);
 
   // ══════════ 훅 · 서브에이전트 · 커맨드 ══════════
   const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, ""), { upsertOrgHook } = await import(`${D}/org/store/hooks.js`), { upsertOrgHarnessAsset } = await import(`${D}/org/store/harness-assets.js`), { setHarnessRule } = await import(`${D}/org/store/harness-rules.js`), { agentAssets } = await import(`${D}/v6/record/run-assets.js`);
