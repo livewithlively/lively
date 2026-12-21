@@ -4,7 +4,7 @@
 //  · 작업의 보낸 사람(requester)은 메신저 신원 글(«slack:U…»)이다 — 구성원 id 가 아니라 아무도 작업 목록에서 남의 지시 · 답을 열지 못하고, 동시 상한은 맡긴 사람마다 센다.
 //  · 한 구간은 작업 하나다. 띄우다 죽어 다시 불러도 구간 번호로 같은 작업을 찾는다(org_agent_job.run_segment 유니크).
 import { HttpError } from "../http-error.js";
-import { isEnded, appFolderCwd, timeoutSecOf, usedTools, LABEL_MAX } from "../agent-jobs/plan.js";
+import { agentHomeName, isEnded, appFolderCwd, timeoutSecOf, usedTools, LABEL_MAX } from "../agent-jobs/plan.js";
 import { isEffort, MODEL_RE, type Effort } from "../agent-jobs/runner.js";
 import { enqueueAgentJob, stopAgentJob, type AgentJobDeps } from "../agent-jobs/service.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
@@ -21,8 +21,8 @@ export interface JobExecutorDeps {
   leaseState(memberId: string): Promise<"ready" | "pending" | "none">;
   /** 작업을 돌릴 앱 폴더(「에이전트」 앱) — 빈 홈에서 도는 작업의 자리다. */
   appId: string;
-  /** 그 에이전트 구성원의 작업 폴더(자기 홈 안). */
-  workDirOf(agentMember: string): string;
+  /** 그 홈 안의 작업 폴더. */
+  workDirOf(home: string): string;
 }
 /** 에이전트 설정의 모델 · 생각 깊이 — 하네스가 모르는 값이면 띄우지 않는다(말없이 기본값으로 바꾸지 않는다). */
 function modelOf(model: string | null, effort: string | null): { model: string | null; effort: Effort | null } {
@@ -83,12 +83,12 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       }
       const prev = s.resumeRef ? await jobs.store.getAgentJob(jobIdOf(s.resumeRef)) : null;
       const p = await jobs.policy(), setup = s.policy.setup ?? PLAIN_SETUP, use = modelOf(setup.model, setup.effort);
-      const home = setup.builtin && setup.home === "own" && jobs.agentHomes === true ? s.policy.agent.memberId : null;
+      const home = setup.builtin && setup.home !== "fresh" && jobs.agentHomes === true ? agentHomeName(s.policy.agent.key, setup.home === "conversation" ? s.conversationId : null) : null;
       try {
         const row = await enqueueAgentJob({
           requester: actorKey(s.requester.actor), accountKind: own ? "subscription" : "api_key", accountMember: own, appId: d.appId, projectId: null, cwd: home ? d.workDirOf(home) : appFolderCwd(d.appId), harness: "claude",
           model: use.model, label: (s.title ?? `대화 실행 ${s.runId}`).slice(0, LABEL_MAX), prompt: s.prompt, resumeConversation: prev?.conversation_id ?? null, resumeJobId: prev?.id ?? null, timeoutSec: timeoutSecOf(s.timeoutMin, p),
-          homeless: !home, homeMember: home, sharedSeat: s.account.kind === "service_seat", appServerOwn: false, appInstructions: s.policy.instructions, mcpOnly: !setup.builtin, toolAllowlist: s.policy.tools, effort: use.effort,
+          homeless: !home, agentHome: home, sharedSeat: s.account.kind === "service_seat", appServerOwn: false, appInstructions: s.policy.instructions, mcpOnly: !setup.builtin, toolAllowlist: s.policy.tools, effort: use.effort,
           recordAgent: s.policy.agent.key, runSegment: segment,
         }, p, jobs);
         return { ref: String(row.id) };

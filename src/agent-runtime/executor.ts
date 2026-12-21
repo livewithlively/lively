@@ -6,6 +6,8 @@ export interface SegmentStart {
   key: string;
   /** 바깥 번호("r12") — 정책 모듈과 토큰이 쓰는 값. */
   runId: string;
+  /** 대화의 바깥 번호("c12") — 그 대화만의 홈을 이어 쓴다. */
+  conversationId: string;
   prompt: string;
   policy: RunPolicy;
   /** 이 구간이 모델에 로그인할 계정 — 공용 구독이면 그중 고른 하나다. */

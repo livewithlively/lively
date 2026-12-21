@@ -126,6 +126,23 @@ export function jobAppTokenOpts(job: { homeless: boolean }, ttlSec: number, appS
 }
 
 /**
+ * (순수) #6667 에이전트의 홈 이름 — 자기 홈이면 `box_agent--<key>`, 그 대화만의 홈이면 `box_agentc<대화 번호>--<key>`.
+ *  사람의 홈(`box_<slug>`)과 겹치지 않는다: 사람의 slug 는 이어진 `-` 를 하나로 줄여 `--` 가 없다(terminal-isolation.memberSlug). 그 slug 는 24자에서 잘리므로 에이전트에 쓰면
+ *  앞 글자가 같은 두 에이전트가 한 홈을 쓴다 — 그래서 구성원 id 로 짓지 않고 key 를 그대로 싣는다. 첫 `--` 앞이 «누구 몫» 이라 key 에 `--` 가 있어도 헷갈리지 않는다.
+ */
+export function agentHomeName(agentKey: string, conversation?: string | null): string {
+  if (!/^[a-z][a-z0-9-]{1,39}$/.test(agentKey)) throw new Error(`에이전트 key 꼴이 아닙니다: ${JSON.stringify(agentKey.slice(0, 60))}`);
+  if (conversation != null && !/^c[1-9][0-9]{0,14}$/.test(conversation)) throw new Error(`대화 번호 꼴이 아닙니다: ${JSON.stringify(conversation.slice(0, 40))}`);
+  return `box_agent${conversation ?? ""}--${agentKey}`;
+}
+const AGENT_HOME_RE = /^box_agent(c[1-9][0-9]{0,14})?--([a-z][a-z0-9-]{1,39})$/;
+/** 홈 이름 → 그 에이전트와 대화(자기 홈이면 null). 에이전트의 홈이 아니면 null. */
+export function agentOfHome(name: string): { agentKey: string; conversation: string | null } | null {
+  const m = AGENT_HOME_RE.exec(name);
+  return m ? { agentKey: m[2]!, conversation: m[1] ?? null } : null;
+}
+
+/**
  * (순수) 홈 없는 작업이 될 수 있나(#4891) — API 키 실행 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더. 어기면 사유, 맞으면 null.
  *  구독은 그 사람의 로그인(홈)으로만 돌고, 프로젝트 폴더는 사람 경계(공개범위)라 홈 없는 자리에 붙이지 않는다. 홈 없는 작업이 아니면 null.
  *  예외 하나(#6667): 에이전트의 작업(agent)은 그 에이전트에 지정한 구독으로도 홈 없이 돈다 — 그 사람의 홈은 붙이지 않고 접근 토큰만 판의 env 로 빌린다(agent-runtime/job-bridge.leasedEnv).

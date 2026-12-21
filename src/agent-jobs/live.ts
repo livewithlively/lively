@@ -23,7 +23,7 @@ import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import { MCP_TOKEN_SLACK_SEC, assertSharedSeatJob, type AgentJobDeps } from "./service.js";
-import { appServerOwnJobRefusal, jobAppTokenOpts, jobIdentityMember, jobSeatMember } from "./plan.js";
+import { agentOfHome, appServerOwnJobRefusal, jobAppTokenOpts, jobIdentityMember, jobSeatMember } from "./plan.js";
 import type { AgentJobRow } from "./store.js";
 
 /** 이 작업이 공용 시트로 도는 작업인가(#5081) — 구독 작업만 표시를 읽는다(API 키 작업은 그 표시가 생기지 않는다). */
@@ -65,12 +65,20 @@ async function agentJobMember(job: { id: number }): Promise<string | null> {
   return memberOfAgentKey(await agentJobRecordAgent(job.id));
 }
 
-/** #6667 이 작업이 붙일 에이전트의 홈 — 그 작업에 박힌 에이전트의 구성원과 같을 때만이다. 다르면 띄우지 않는다(다른 에이전트 · 사람의 홈). */
-async function agentHomeOf(job: { id: number }): Promise<string | null> {
-  const { agentJobPlace } = await import("./store.js");
-  const { homeMember } = await agentJobPlace(job.id);
-  if (homeMember && homeMember !== (await agentJobMember(job))) throw new HttpError(409, `이 작업의 홈(${homeMember})이 그 에이전트의 것이 아닙니다`);
-  return homeMember;
+/** #6667 이 작업이 붙일 에이전트의 홈 — 그 작업에 박힌 에이전트의 것일 때만이다. 다르면 띄우지 않는다(다른 에이전트 · 사람의 홈). */
+async function agentHomeOf(job: { id: number }): Promise<{ osUser: string; memberId: string } | null> {
+  const { agentJobPlace, agentJobRecordAgent } = await import("./store.js");
+  const { agentHome } = await agentJobPlace(job.id);
+  if (!agentHome) return null;
+  const [key, memberId] = [await agentJobRecordAgent(job.id), await agentJobMember(job)];
+  if (!key || !memberId || agentOfHome(agentHome)?.agentKey !== key) throw new HttpError(409, `이 작업의 홈(${agentHome})이 그 에이전트의 것이 아닙니다`);
+  return { osUser: agentHome, memberId };
+}
+/** 며칠 쉰 대화의 홈을 비운다 — 이름이 «그 대화만의 홈» 꼴일 때만, 그 자리 안에서만. 막 쓰기 시작한 것(반나절 안에 바뀐 것)은 남긴다. */
+async function clearConversationHome(home: string): Promise<void> {
+  if (!agentOfHome(home)?.conversation) throw new Error(`그 대화만의 홈이 아닙니다: ${home}`);
+  const [{ memberSh }, { MEMBER_HOME_BASE }] = await Promise.all([import("../terminal/terminal-member-fs.js"), import("../terminal/profiles.js")]);
+  await memberSh(home, `d='${MEMBER_HOME_BASE}/${home}'; [ -d "$d" ] || exit 0; find "$d" -mindepth 1 -mmin +720 -delete 2>/dev/null || true`);
 }
 
 const LISTENING_SINCE = Date.now() - Math.round(process.uptime() * 1000);
@@ -100,6 +108,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     available: () => surface.available(),
     homeless: surface.kind !== "host",
     agentHomes: surface.kind === "broker",
+    clearHome: clearConversationHome,
     unavailableMessage: () => surface.unavailableMessage(),
     //  #5081 — 공용 시트 작업이면 실행면이 시트 홈에 키트 · git 자격을 심지 않는다(매니지드 launch.ts · 박스 위 launch-host.ts 둘 다). #1639 앱 서버의 본인 구독 작업도 같다.
     launch: async (job, boot) => surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent: (await store.agentJobRecordAgent(job.id)) !== null, home: await agentHomeOf(job) }),
